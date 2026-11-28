@@ -883,10 +883,10 @@ const followsBodyFace = (p: Shape, vf: VirtualFace | undefined): boolean =>
   && !(((p.parameters as any)?.transformSteps ?? []) as Array<{ type?: string }>).some(st => st?.type === 'move' || st?.type === 'rotate');
 /** İki panel GÖNYEYLE birleşen komşu yüzlerde mi? Öyleyse ikisi de açıortayda biter ve birbirine yalnız değer: sıraya göre kesimler
  *  (kardeşin kutusu / yüz düzlemi / siluet prizması) atlanır — yoksa sonra gelen panelin gönye ucunu geri kesip üçgen boşluk bırakırlar. */
-function miterJoined(parent: Shape, a: Shape, b: Shape, vfs?: VirtualFace[]): boolean {
+function miterJoined(parent: Shape, a: Shape, b: Shape, vfs?: VirtualFace[], /** `a` yüzünü izlemese de (yeni taşınmış / döndürülmüş) komşuluk sayılır. */ looseA = false): boolean {
   if (!bodyIsShaped(parent) || !parent.geometry) return false;
   const va = vfOfPanel(a, vfs), vb = vfOfPanel(b, vfs);
-  if (!followsBodyFace(a, va) || !followsBodyFace(b, vb)) return false;
+  if (!(looseA ? !!va : followsBodyFace(a, va)) || !followsBodyFace(b, vb)) return false;
   const sa = panelSurfaceIds(parent, va), sb = panelSurfaceIds(parent, vb);
   if (!sa.size || !sb.size) return false;
   for (const c of bodyCreases(parent.geometry)) {
@@ -949,6 +949,8 @@ const STEEP_JOIN = 1.2;
 function fitVertsToBodyEdges(
   geo: THREE.BufferGeometry, normal: Vec3, verts: Vec3[], t: number, tilted: boolean,
   /** Eğri komşuya DİK kenarlar (ön / arka yüzün yay kenarı) bu kadar dışa taşırılıp gövdeyle kesilir. */ curvedGrow = 0,
+  /** Komşu yüzeyde (kimlik) panel var mı? Gönye yalnız KARŞISINDA panel olan kırığa uygulanır; verilmezse her kırığa (eski davranış). */
+  miterWith?: (sid: number) => boolean,
 ): BodyEdgeFit | null {
   const creases = bodyCreases(geo);
   if (!creases.length) return null;
@@ -1015,7 +1017,10 @@ function fitVertsToBodyEdges(
     if (!found) { if (tilted) off[i] = t * 3 + 2; continue; }
     const m = found.m, mo = m.dot(o3), c = m.dot(n);
     // Gönye: kırık 75°'den azsa (teğet değilse) panel açıortayda biter; içbükeyde önce oraya kadar uzar. Gövde kesimi gerekmez.
-    if (c > MITER_COS && Math.abs(mo) >= 0.05) {
+    // Yalnız komşu yüzde panel VARSA: yoksa açıortayda biten uç köşede boş kama bırakıyordu (panel tek başına, karşısında gönyelenecek
+    // panel yok) → komşusuz kırıkta aşağıdaki kurallar geçerli (uç komşu yüze kadar uzar, gövdeyle kesilir). Komşu panel yerleşince
+    // iki panel birlikte yeniden üretilir ve gönyeye döner.
+    if (c > MITER_COS && Math.abs(mo) >= 0.05 && (!miterWith || miterWith(found.s))) {
       const mt = miterOf(a3, n, m, mo, c, t);
       if (mt.ext > 0) off[i] = Math.min(mt.ext, MAX);
       limits.push(mt.limit);
@@ -1070,7 +1075,7 @@ function fitVertsToBodyEdges(
       });
       k += n;   // yayın son köşesi sıradaki (yay olmayan) kenarın başıdır → döngü onu ekler
     }
-    const grown = fitVertsToBodyEdges(geo, normal, outV.map(q => vec3(fromPlaneUV(u, v, n, q.x, q.y, planeD))), t, tilted, 0);
+    const grown = fitVertsToBodyEdges(geo, normal, outV.map(q => vec3(fromPlaneUV(u, v, n, q.x, q.y, planeD))), t, tilted, 0, miterWith);
     return grown ? { ...grown, clip: true } : { verts: outV.map(q => vec3(fromPlaneUV(u, v, n, q.x, q.y, planeD))), clip: true, limits: [] };
   }
   if (!off.some(x => x > 0)) return clip || limits.length ? { verts, clip, limits } : null;
@@ -1099,6 +1104,7 @@ const _curvedSolidCache = new WeakMap<THREE.BufferGeometry, Map<string, any>>();
 async function curvedPanelSolid(
   parent: Shape, vf: VirtualFace, t: number,
   /** Sırada ÖNCE gelen eğri panellerin yüzeyleri: verilirse içbükey eğri komşuda sınır iç yüzeye eğilir (o komşu önce değilse). */ earlierSids?: Set<number>,
+  /** Paneli olan komşu yüzeyler: verilirse gönye yalnız karşısında panel olan kırığa uygulanır (fitVertsToBodyEdges ile aynı kural). */ panelSids?: Set<number>,
 ): Promise<any | null> {
   const solid = parent.replicadShape, geo = parent.geometry;
   const brep = geo?.userData?.brep as BrepTriInfo | undefined;
@@ -1107,7 +1113,10 @@ async function curvedPanelSolid(
   const hit = matchCurvedFaceGroup(toVector3(vf.center), vfNormal(vf), faces, groups);
   if (!hit) return null;
   // Kalınlaştırma + gövde kesişimi yalnız gövdeye bağlı → gövde mesh'i başına saklanır (elipste ≈ 3 s).
-  const cacheKey = `${groups.indexOf(hit.group)}|${t}|${earlierSids ? [...earlierSids].sort().join(',') : '-'}`;
+  // Gönye komşuları: bu yüzeye kırıkla bitişik olup paneli bulunan yüzeyler (anahtara yalnız onlar girer — başka yüze panel eklenince saklanan katı düşmesin).
+  const sid0 = brep.tri[hit.group.faceIndices[0]];
+  const mitered = panelSids ? [...new Set(bodyCreases(geo).filter(c => (c.s[0] === sid0) !== (c.s[1] === sid0)).map(c => (c.s[0] === sid0 ? c.s[1] : c.s[0])).filter(s => panelSids.has(s)))].sort() : null;
+  const cacheKey = `${groups.indexOf(hit.group)}|${t}|${earlierSids ? [...earlierSids].sort().join(',') : '-'}|${mitered ? mitered.join(',') : '*'}`;
   let bucket = _curvedSolidCache.get(geo);
   if (!bucket) { bucket = new Map(); _curvedSolidCache.set(geo, bucket); }
   const cached = bucket.get(cacheKey);
@@ -1139,8 +1148,8 @@ async function curvedPanelSolid(
     if (Math.abs(mo) < 0.05) continue;   // teğet / eş-düzlem komşu
     // Dışbükey dik komşuda uç zaten komşu yüzde; içbükey dik komşuda uç t uzar. Dik birleşimde (m·n > STEEP_JOIN·m·o) uzatma
     // incecik kama verirdi → uzatılmaz, iki panel sıraya göre birleşir.
-    if (cn > MITER_COS) {
-      // Gönye: içbükeyde uç açıortaya kadar uzar (sınır yalnız uzantıya); dışbükeyde ucun açıortayın ötesindeki kısmı YEREL kesilir.
+    if (cn > MITER_COS && (!mitered || mitered.includes(c.s[j]))) {
+      // Gönye (yalnız komşu yüzde panel varsa): içbükeyde uç açıortaya kadar uzar (sınır yalnız uzantıya); dışbükeyde ucun açıortayın ötesindeki kısmı YEREL kesilir.
       const mt = miterOf(c.a, n, m, mo, cn, t);
       if (mo < 0) ends.push({ mid, o, ext: mt.ext, limit: mt.limit });
       else {
@@ -2134,7 +2143,9 @@ async function rebuildOnce(parentShapeId: string, opts?: RebuildOpts): Promise<v
     const onBody = (g: { shapeId: string }) => g.shapeId === parentShapeId;
     const boundsGroups = !isInteriorPanel(changedChild) && !isSheetPanel(changedChild)
       && (fresh.panelGroups.some(onBody) || fresh.doorGroups.some(onBody) || fresh.backGroups.some(onBody));
-    singleMode = !(pressesSibling || cornerPartner || hasRefDependents || stepRefTargets(changedChild).rotate.size > 0 || boundsGroups);
+    // Gönye ortağı: ortağın ucu bu panelin yüzünü izleyip izlemediğine bağlıdır (izliyorsa açıortay, izlemiyorsa komşu yüze kadar) → birlikte üretilir.
+    const miterPartner = children.some(c => c.id !== changedChild.id && miterJoined(parentFresh, changedChild, c, fresh.virtualFaces, true));
+    singleMode = !(pressesSibling || cornerPartner || hasRefDependents || stepRefTargets(changedChild).rotate.size > 0 || boundsGroups || miterPartner);
   }
 
   const parentPos = [...parentFresh.position] as Vec3;
@@ -2175,6 +2186,18 @@ async function rebuildOnce(parentShapeId: string, opts?: RebuildOpts): Promise<v
         }
         return _earlierSids;
       };
+      /** Gövde yüzünü izleyen ÖTEKİ panellerin oturduğu yüzeyler: gönye yalnız karşısında panel olan kırığa uygulanır. */
+      let _panelSids: Set<number> | null = null;
+      const neighbourSids = (): Set<number> => {
+        if (!_panelSids) {
+          _panelSids = new Set();
+          for (const c of children) {
+            const vc = c.id === panel.id ? undefined : vfOfPanel(c, vfsIn);
+            if (vc && followsBodyFace(c, vc)) for (const s of panelSurfaceIds(parentFresh, vc)) _panelSids.add(s);
+          }
+        }
+        return _panelSids;
+      };
       // Eğri yüz paneli: dönmüş panel gibi gövdeye sığdırılır ve önce gelen kardeşlerle kesilir; `curved` yazılır.
       const isCurved = !!vf.curved && !isSheetPanel(panel);
       // Kapak/arkalık gövdeyle sığdırılmaz/kesilmez (gövdenin önünde/arkasında durur); adımları yine uygulanır.
@@ -2192,13 +2215,13 @@ async function rebuildOnce(parentShapeId: string, opts?: RebuildOpts): Promise<v
       const edgeFit = shaped && !isCurved && !hasXform && !isInteriorPanel(panel) && !vf.stackBaseVfId && !(vf.stackDepth && vf.stackDepth > 0)
         // Eğri komşuya dik kenar HER ZAMAN büyütülüp gövdeyle kesilir (kenar gerçek yüzey olur): eğri panel sonra gelse de önce gelse de
         // düz panelin ucu ile eğri yüzey arasında hilal kalmaz.
-        ? fitVertsToBodyEdges(parentFresh.geometry, vf.normal, buildVerts, thickness, vfTilted, 2) : null;
+        ? fitVertsToBodyEdges(parentFresh.geometry, vf.normal, buildVerts, thickness, vfTilted, 2, s => neighbourSids().has(s)) : null;
       if (edgeFit) { genVerts = edgeFit.verts; if (!isRotated && edgeFit.clip) needsBodyClip = true; }
       // Üst üste panel ve gövde yüzüne oturan eğik panel büyütülmez (içbükeyde levha gövdenin öbür ucuna uzanıyordu).
       // Kendi düzleminde dönen panel de büyütülmez: büyütülüp gövdeyle kesilen döndürülmüş dikdörtgen yine aynı levhayı veriyor, dönüş
       // görünmüyordu (üst / alt panel, raf Y'de dönmüyordu). Levha kendi ölçüsünde döner; taşan köşeleri gövde ve önceki kardeşler keser.
       const grow = isRotated && !isCurved && !vf.stackBaseVfId && !edgeFit && !rotatesInPlaneOnly(steps, vf) ? growForRotated : 0;
-      let rp = isCurved ? await curvedPanelSolid(parentFresh, vf, thickness, earlierCurvedSids()) : null;
+      let rp = isCurved ? await curvedPanelSolid(parentFresh, vf, thickness, earlierCurvedSids(), neighbourSids()) : null;
       const curvedFitted = !!rp && !hasXform;
       if (!rp) {
         try { rp = await createPanelFromVirtualFace(genVerts, vf.normal, thickness, grow); } catch { rp = null; }
