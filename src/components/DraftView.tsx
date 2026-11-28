@@ -4,7 +4,7 @@ import { Line, Html } from '@react-three/drei';
 import { useThree, useFrame } from '@react-three/fiber';
 import { useAppStore, OrthoMode, SnapType, type Shape, type SketchFeature, childPanelsOf, requestRebuild, shapeById, vfOfPanel } from '../store';
 import {
-  createFaceHighlightGeometry, footprintGeometry, genId, getFacesAndGroups, getShapeMatrix, groupIndexOfFace, placeSketchShapes,
+  createFaceHighlightGeometry, sketchFrameGeometry, genId, getFacesAndGroups, getShapeMatrix, groupIndexOfFace, placeSketchShapes,
   rebuildBodySolid, setSketchSuppressed, sketchFrameOf, sketchVarsOf, SKETCH_HIDDEN_VARS, fitDrivenBody, shiftBodyLocal, type SketchFrame,
 } from './Geometry';
 import { panelStepRotation, whenRebuildIdle } from './PanelEngine';
@@ -111,7 +111,7 @@ function facePickOf(shape: Shape, hit: THREE.Intersection, shapes: Shape[]): Fac
   const uW = new THREE.Vector3().crossVectors(vW, nW).normalize();
   vW = new THREE.Vector3().crossVectors(nW, uW).normalize();
   const uL = uW.clone().transformDirection(hostInv), vL = vW.clone().transformDirection(hostInv), pL = hit.point.clone().applyMatrix4(hostInv);
-  const src = (isPanel(shape) ? footprintGeometry(shape) : null) ?? geo;
+  const src = (isPanel(shape) ? sketchFrameGeometry(shape) : null) ?? geo;
   const pos = src.getAttribute('position'), q = new THREE.Vector3();
   let u0 = Infinity, v0 = Infinity, u1 = -Infinity, v1 = -Infinity;
   for (let i = 0; i < pos.count; i++) {
@@ -440,7 +440,7 @@ useDraft.subscribe((st, prev) => {
 /** Hedefin çizim adımları UYGULANMAMIŞ mesh'i (yüz çerçevesinin okunduğu): panelde ayak izi mesh'i, gövdede adımsız katı. */
 const uncutCache = new WeakMap<THREE.BufferGeometry, THREE.BufferGeometry>();   // gövde mesh'i → adımsız mesh'i (gövde yeniden kurulunca düşer)
 async function uncutMeshOf(target: Shape): Promise<THREE.BufferGeometry> {
-  if (isPanel(target)) return footprintGeometry(target) ?? target.geometry;
+  if (isPanel(target)) return sketchFrameGeometry(target) ?? target.geometry;
   if (!sketchFeaturesOf(target).length) return target.geometry;
   const hit = uncutCache.get(target.geometry);
   if (hit) return hit;

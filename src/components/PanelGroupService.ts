@@ -697,7 +697,9 @@ export function liveFaceBox(parent: Shape, axis: 0 | 1 | 2, side: 1 | -1, stored
 
 /** Panel geometrisi gövde çerçevesindedir; yalnız konum farkı eklenir. */
 export function panelLocalBox(p: Shape, parent: Shape): CavityBox | null {
-  const bb = localBboxOf(p.geometry);
+  // "Yüzeyin şeklini al" ile komşunun çizim boşluğundan geçmiş panel LEVHASIYLA sınırlar (motorun yazdığı uzantı öncesi kutu).
+  const fb = (p.parameters as { _fitBase?: CavityBox } | undefined)?._fitBase;
+  const bb = fb ? new THREE.Box3(new THREE.Vector3(...fb.min), new THREE.Vector3(...fb.max)) : localBboxOf(p.geometry);
   if (!bb || (p.geometry.getAttribute('position') as THREE.BufferAttribute).count === 0) return null;
   const d = [0, 1, 2].map(i => (p.position?.[i] ?? 0) - (parent.position?.[i] ?? 0));
   return toCavityBox(bb.translate(new THREE.Vector3(d[0], d[1], d[2])));
@@ -1536,14 +1538,16 @@ function candidateFamily(
   if (!g.pockets?.length) return out;
   return out.flatMap(pick => { const fit = pocketsTouching(g.pockets!, pick); return fit ? [pick, { ...pick, key: `${pick.key}+fit`, fit }] : [pick]; });
 }
-/** Adayın kutularına YÜZ YÜZE değen cepler; cep, değdiği kutunun öteki iki eksendeki kapsamına kırpılır (komşu gözün üstü katılmaz). */
+/** Adayın kutularına değen ya da giren cepler (kardeş döndürülmüşse cebin kutusu hacme girer); cep, hacme en az girdiği eksen dışında kutunun
+ *  kapsamına kırpılır (komşu gözün üstü katılmaz). */
 function pocketsTouching(pockets: SketchPocket[], pick: CavityPick): CavityPick['fit'] | null {
   const ids = new Set<string>(), boxes: CavityBox[] = [], seen = new Set<string>();
-  for (const pk of pockets) for (const b of pick.boxes) for (let a = 0; a < 3; a++) {
-    if (!(Math.abs(pk.box.min[a] - b.max[a]) <= 1 || Math.abs(pk.box.max[a] - b.min[a]) <= 1)) continue;
-    const c = cloneBox(pk.box);
+  for (const pk of pockets) for (const b of pick.boxes) {
+    const ov = [0, 1, 2].map(a => Math.min(pk.box.max[a], b.max[a]) - Math.max(pk.box.min[a], b.min[a]));
+    if (ov.some(x => x < -1)) continue;
+    const through = ov.indexOf(Math.min(...ov)), c = cloneBox(pk.box);
     let ok = true;
-    for (const o of [0, 1, 2]) if (o !== a) { c.min[o] = Math.max(c.min[o], b.min[o]); c.max[o] = Math.min(c.max[o], b.max[o]); if (c.max[o] - c.min[o] < 1) ok = false; }
+    for (const o of [0, 1, 2]) if (o !== through) { c.min[o] = Math.max(c.min[o], b.min[o]); c.max[o] = Math.min(c.max[o], b.max[o]); if (c.max[o] - c.min[o] < 1) ok = false; }
     if (!ok) continue;
     const k = fmtBox(c);
     if (!seen.has(k)) { seen.add(k); boxes.push(c); }

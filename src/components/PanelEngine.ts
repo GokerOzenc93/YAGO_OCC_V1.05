@@ -18,7 +18,7 @@ import {
   createPanelFromVirtualFace, createReplicadBox, createReplicadBoxAt, cutWithTools, deepCopyShape, dot3, errMsg, findFaceByDescriptor,
   fromPlaneUV, getFacePlaneAxes, getFacesAndGroups, getShapeMatrix, halfSpaceSlab, isFlatNormal, localBboxOf, normDeg, panelThickness,
   pointFromFracBox, projRange, resolveVfFracPoint, rotateAboutAxis, round1, round3, spanAlong, toVector3, uniqueMeshPoints, uniquePoints, vec3,
-  vfRawMinAlong, worldBboxOf, keepMainSolid, setSketchPockets, solidsOf,
+  vfRawMinAlong, worldBboxOf, keepMainSolid, setSketchPockets, solidsOf, shadowPieces, outlineGeometry, setSketchFrameGeometry,
 } from './Geometry';
 import { isInteriorPanel, isInteriorVf, makeInsideMeshTest, recalculateInteriorVfs, syncPanelGroups } from './PanelGroupService';
 import { edgeGapsOf, isDoorPanel, isDoorVf, recalculateDoorVfs, syncDoorGroups } from './DoorService';
@@ -424,37 +424,90 @@ function softGrownVerts(parent: Shape, normal: Vec3, verts: Vec3[], t: number): 
   }
   return res;
 }
-/* ÇİZİM CEBİ — "YÜZEYİN ŞEKLİNİ AL" açık panel, sırada ÖNCE gelen kardeşin çizimle (Drawing › Cut / Shape) açılan boşluğuna uzar.
+/* ÇİZİM CEBİ — "YÜZEYİN ŞEKLİNİ AL" açık panel, sırada ÖNCE gelen kardeşin çizimle (Drawing › Cut / Shape) açılan boşluğundan GEÇER ve
+   gidebildiği yere kadar uzar.
    Damga sözleşmesi değişmez: bölge çözümü kardeşi çizim ÖNCESİ iziyle görür (kapalıyken panel kardeşin eski kenarında düz kalır). Açıkken
-   cep katı düzeyinde eklenir: kardeşin çizimle yitirdiği hacmin (çizim öncesi katı − biçim katısı; kanal / delik katılmaz) panelin KENDİ
-   katmanında kalan kısmı, önce gelen öteki kardeşlerle kesilip panele kaynatılır → kenar, kardeşin gerçek (eğik / yay) kesim yüzünü izler.
-   Panele değmeyen cep parçası düşer; panel cebin ötesine (kardeşin öbür yüzünden dışarı) geçmez. */
-const _sketchPockets = new Map<string, { sig: string; uuid: string; rp: Shape3D; pieces: THREE.BufferGeometry[] }>();
-async function fillSketchPockets(rp: Shape3D, panel: Shape, earlier: Shape[], axis: number, near: THREE.Vector3): Promise<Shape3D> {
+   uzantı katı düzeyinde eklenir:
+   · CEP = kardeşin çizimle yitirdiği hacim (çizim öncesi katı − biçim katısı; kanal / delik katılmaz), kardeş döndürülmüş / taşınmışsa
+     onunla birlikte.
+   · GÖLGE = cebin, kardeşin bağlı olduğu gövde yüzünün normali boyunca panelden UZAĞA süpürülmüşü: panel boşluktan geçtikten sonra aynı
+     doğrultuda sürer (kardeş döndürülünce boşluk kardeşin kalınlığıyla sınırlı kalmaz — panel gövdeye / öteki panele kadar gider).
+   · Gölgenin panelin KENDİ katmanında kalan kısmı; kardeşin biçim katısı, önce gelen öteki kardeşler ve gövdeyle kesilip panele kaynatılır
+     → kenar kardeşin gerçek (eğik / yay) kesim yüzünü izler. Panele değmeyen parça düşer. */
+interface SketchPocket { sig: string; uuid: string; rp: Shape3D; shaped: Shape3D; n: Vec3; pieces: THREE.BufferGeometry[] }
+const _sketchPockets = new Map<string, SketchPocket>();
+/** Kardeşi kesen araç: düz dikdörtgen levhada KUTUSU (deliklerine / kanalına tıkaç dolmasın), biçimlide katısı. */
+async function plainCutterOf(c: Shape): Promise<Shape3D | null> {
+  const g = outlineGeometry(c) as THREE.BufferGeometry | undefined, bb = localBboxOf(g);
+  const pos = g?.getAttribute('position') as THREE.BufferAttribute | undefined;
+  // Eksene hizalı kutu: 12 üçgen ve her köşe kutunun bir köşesinde (döndürülmüş levhanın kutusu levha değildir).
+  let box = !!bb && !!pos && (g!.getIndex() ? g!.getIndex()!.count : pos.count) === 36;
+  for (let i = 0; box && i < pos!.count; i++) for (let k = 0; k < 3; k++) {
+    const x = pos!.getComponent(i, k);
+    if (Math.abs(x - bb!.min.getComponent(k)) > 0.01 && Math.abs(x - bb!.max.getComponent(k)) > 0.01) { box = false; break; }
+  }
+  if (box) return createReplicadBoxAt(bb!.min.toArray(), bb!.max.toArray());
+  return c.replicadShape ? deepCopyShape(c.replicadShape) : null;
+}
+/** Cebin panele göre gölgesi, parça parça (süpürme yönü: kardeşin yüz normali, panelin merkezinden cebe doğru); yön panelin kalınlık
+ *  eksenindeyse (aynı yüzdeki kardeş) cebin kendisi. */
+function pocketShadow(pk: SketchPocket, axis: number, center: THREE.Vector3, reach: number): { pieces: Shape3D[]; swept: boolean } {
+  const n = new THREE.Vector3(...pk.n);
+  if (Math.abs(n.getComponent(axis)) > 0.5 || n.lengthSq() < 0.5) return { pieces: [pk.rp], swept: false };
+  const [plo, phi] = pk.rp.boundingBox.bounds as number[][];
+  const pc = new THREE.Vector3((plo[0] + phi[0]) / 2, (plo[1] + phi[1]) / 2, (plo[2] + phi[2]) / 2);
+  // Panele doğru 0,05 mm bindirilir: döndürülmüş kardeşte panelin kesim düzlemi (ağdan) ile cebin tabanı (katıdan) arasında mikron düzeyinde
+  // aralık kalabiliyor, kaynak iki ayrı katı veriyordu.
+  const d = n.normalize().multiplyScalar(pc.sub(center).dot(n) >= 0 ? 1 : -1), LAP = 0.05;
+  return { pieces: shadowPieces(deepCopyShape(pk.rp).translate(-d.x * LAP, -d.y * LAP, -d.z * LAP) as Shape3D, d.clone().multiplyScalar(reach)), swept: true };
+}
+async function fillSketchPockets(rp: Shape3D, panel: Shape, parent: Shape, earlier: Shape[], axis: number, near: THREE.Vector3): Promise<Shape3D> {
   if (!earlier.some(t => _sketchPockets.get(t.id)?.uuid === t.geometry?.uuid)) return rp;
   const { measureVolume } = await import('replicad');
   const [lo, hi] = rp.boundingBox.bounds as number[][];
+  const bodyBox = localBboxOf(parent.geometry);
+  if (!bodyBox) return rp;
+  const bmin = bodyBox.min.toArray(), bmax = bodyBox.max.toArray(), reach = bodyBox.getSize(new THREE.Vector3()).length() + 50;
+  const center = new THREE.Vector3((lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, (lo[2] + hi[2]) / 2);
   let out = rp;
   for (const t of earlier) {
     const pk = _sketchPockets.get(t.id);
     if (!pk || pk.uuid !== t.geometry?.uuid) continue;
+    const [plo, phi] = pk.rp.boundingBox.bounds as number[][];
+    // Cep panelin katmanına girmiyor ya da panelin kutusuna değmiyorsa iş yok.
+    if (Math.min(hi[axis], phi[axis]) - Math.max(lo[axis], plo[axis]) < 0.5) continue;
+    if ([0, 1, 2].some(k => k !== axis && (plo[k] > hi[k] + 0.5 || phi[k] < lo[k] - 0.5))) continue;
+    const shadow = pocketShadow(pk, axis, center, reach);
+    // Parçalar sırayla eklenir (eğik cepte önce cep, sonra ondan çıkan sütunlar); panele bağlanmayan parça sonda düşer.
+    let grown = out, any = false;
+    for (const piece of shadow.pieces) {
+      try {
+        const [slo, shi] = piece.boundingBox.bounds as number[][];
+        const mn = [0, 1, 2].map(k => Math.max(slo[k] - 1, bmin[k])), mx = [0, 1, 2].map(k => Math.min(shi[k] + 1, bmax[k]));
+        mn[axis] = lo[axis]; mx[axis] = hi[axis];
+        if ([0, 1, 2].some(k => mx[k] - mn[k] < 0.5)) continue;
+        let add = piece.intersect(await createReplicadBoxAt(mn, mx)) as Shape3D;
+        const live = () => volOf(measureVolume, add) > 1;
+        if (!live()) continue;
+        if (shadow.swept) {
+          // Gölge kardeşin kalan malzemesinden (eğik kesim yüzünün üstü, kör cebin tavanı) ve gövdenin dışından geçebilir.
+          add = (await robustCut(add, deepCopyShape(pk.shaped), null, `${panel.id} gölge − ${t.id}`)).rp;
+          if (live() && parent.replicadShape && bodyIsShaped(parent)) { const st = { ok: true }; const x = await intersectWithBody(add, parent, false, st); if (st.ok) add = x; }
+        }
+        for (const c of live() ? earlier : []) {
+          if (c.id === t.id || !c.replicadShape || !c.geometry) continue;
+          if (!boundsOverlapBox(add.boundingBox.bounds, localBboxOf(c.geometry)!)) continue;
+          const tool = await plainCutterOf(c);
+          if (tool) add = (await robustCut(add, tool, null, `${panel.id} cep − ${c.id}`)).rp;
+          if (!live()) break;
+        }
+        if (!live()) continue;
+        grown = deepCopyShape(grown).fuse(add) as Shape3D; any = true;
+      } catch (err) { console.warn('[YAGO][MOTOR] çizim cebi panele eklenemedi:', panel.id, '←', t.id, errMsg(err)); }
+    }
+    if (!any) continue;
     try {
-      const [plo, phi] = pk.rp.boundingBox.bounds as number[][];
-      // Cep panelin katmanına girmiyor ya da panelin kutusuna değmiyorsa iş yok.
-      if (Math.min(hi[axis], phi[axis]) - Math.max(lo[axis], plo[axis]) < 0.5) continue;
-      if ([0, 1, 2].some(k => k !== axis && (plo[k] > hi[k] + 0.5 || phi[k] < lo[k] - 0.5))) continue;
-      const mn = [plo[0] - 1, plo[1] - 1, plo[2] - 1], mx = [phi[0] + 1, phi[1] + 1, phi[2] + 1];
-      mn[axis] = lo[axis]; mx[axis] = hi[axis];
-      let add = deepCopyShape(pk.rp).intersect(await createReplicadBoxAt(mn, mx)) as Shape3D;
-      const live = () => volOf(measureVolume, add) > 1;
-      for (const c of live() ? earlier : []) {
-        if (c.id === t.id || !c.replicadShape || !c.geometry) continue;
-        if (!boundsOverlapBox(add.boundingBox.bounds, localBboxOf(c.geometry)!)) continue;
-        add = (await robustCut(add, deepCopyShape(c.replicadShape), c.geometry, `${panel.id} cep − ${c.id}`)).rp;
-        if (!live()) break;
-      }
-      if (!live()) continue;
-      const grown = keepMainSolid(deepCopyShape(out).fuse(add) as Shape3D, near);
+      grown = keepMainSolid(grown, near);
       assertBounds(grown);
       if (measureVolume(grown) > measureVolume(out) + 0.5) out = grown;
     } catch (err) { console.warn('[YAGO][MOTOR] çizim cebi panele eklenemedi:', panel.id, '←', t.id, errMsg(err)); }
@@ -1500,8 +1553,29 @@ export async function refinedVolumeSurface(
     for (const b of boxes) { const x = await createReplicadBoxAt(b.min, b.max); rp = rp ? rp.fuse(x) : x; }
     if (bodyIsShaped(parent)) { const c = await intersectByCut(rp, deepCopyShape(parent.replicadShape)); if (!c) return null; rp = c; }
     rp = cutByPanels(rp, cutters);
-    for (const pk of pockets) for (const b of fit!.boxes) {
-      try { const add = deepCopyShape(pk.rp).intersect(await createReplicadBoxAt(b.min, b.max)); assertBounds(add); rp = rp.fuse(add); } catch { /* bu kutuda cep yok */ }
+    // Cepler ve gölgeleri (boşluktan geçip gidilebilen yere kadar): kutu, süpürme ekseninde gövdeye kadar uzatılır; öteki paneller keser.
+    const bodyBox = localBboxOf(parent.geometry), others = childPanelsOf(parent.id, st.shapes).filter(p => !!p.replicadShape && !!p.geometry && !isSheetPanel(p));
+    for (const pk of bodyBox ? pockets : []) {
+      const n = new THREE.Vector3(...pk.n), k = [0, 1, 2].reduce((m, a) => (Math.abs(n.getComponent(a)) > Math.abs(n.getComponent(m)) ? a : m), 0);
+      const [plo, phi] = pk.rp.boundingBox.bounds as number[][];
+      const s = (plo[k] + phi[k]) / 2 >= seed[k] ? 1 : -1;
+      const d = n.normalize().multiplyScalar(n.getComponent(k) * s >= 0 ? 1 : -1);
+      const pieces = shadowPieces(deepCopyShape(pk.rp).translate(-d.x * 0.05, -d.y * 0.05, -d.z * 0.05) as Shape3D, d.multiplyScalar(bodyBox!.getSize(new THREE.Vector3()).length() + 50));
+      const owner = [...fit!.ids].find(id => _sketchPockets.get(id) === pk);
+      for (const b of fit!.boxes) {
+        const mn = [...b.min], mx = [...b.max];
+        if (s > 0) mx[k] = bodyBox!.max.getComponent(k); else mn[k] = bodyBox!.min.getComponent(k);
+        for (const piece of pieces) {
+          try {
+            let add = piece.intersect(await createReplicadBoxAt(mn, mx)) as Shape3D;
+            assertBounds(add);
+            try { const c = add.cut(deepCopyShape(pk.shaped)) as Shape3D; assertBounds(c); add = c; } catch { /* kardeşin malzemesiyle kesişmiyor */ }
+            add = cutByPanels(add, others.filter(p => p.id !== owner));
+            assertBounds(add);
+            rp = rp.fuse(add);
+          } catch { /* bu kutuda parça yok */ }
+        }
+      }
     }
     return soupComponentAt(soupOf(rp), seed);
   } catch (e) { console.warn('[YAGO][MOTOR] hacim önizlemesi inceltilemedi:', errMsg(e)); return null; }
@@ -2273,6 +2347,8 @@ async function rebuildOnce(parentShapeId: string, opts?: RebuildOpts): Promise<v
       }
 
       let meshed: { shape: any; geometry: THREE.BufferGeometry } | null = null;
+      let fitBase: CavityBox | null = null;
+      let fitFrameGeo: THREE.BufferGeometry | null = null;
       let dimsUpdate: { width: number; height: number; depth: number } | null = null;
       let resolvedStepsUpdate: ExtrudeStep[] | null = null;
       const extrudeSteps: ExtrudeStep[] | undefined = (panel.parameters as any)?.extrudeSteps;
@@ -2316,7 +2392,15 @@ async function rebuildOnce(parentShapeId: string, opts?: RebuildOpts): Promise<v
         const myIdx = children.findIndex(c => c.id === panel.id), now = useAppStore.getState().shapes;
         const earlier = children.slice(0, Math.max(0, myIdx)).map(c => shapeById(c.id, now)).filter((c): c is Shape => !!c && !isSheetPanel(c));
         const n = vfNormal(vf), k = [0, 1, 2].reduce((m, a) => (Math.abs(n.getComponent(a)) > Math.abs(n.getComponent(m)) ? a : m), 0);
-        rp = await fillSketchPockets(rp, panel, earlier, k, toVector3(vf.center).add(movedBy).addScaledVector(n, -thickness / 2));
+        const b0 = rp.boundingBox.bounds as number[][];
+        const grown = await fillSketchPockets(rp, panel, parentFresh, earlier, k, toVector3(vf.center).add(movedBy).addScaledVector(n, -thickness / 2));
+        // Uzantı öncesi kutu panele yazılır: hacim / kapak / arkalık çözümü paneli LEVHASIYLA görür (dil ve sütun engel kutusunu büyütmesin).
+        if (grown !== rp) {
+          fitBase = { min: b0[0].map(round1) as Vec3, max: b0[1].map(round1) as Vec3 };
+          // Panelin kendi çizim adımları uzantı ÖNCESİ levhanın çerçevesine bağlı kalır (dil / sütun çapa kutusunu büyütmesin).
+          if (liveSketchFeatures(panel).length) fitFrameGeo = meshed && meshed.shape === rp ? meshed.geometry : convertReplicadToThreeGeometry(rp);
+          rp = grown;
+        }
       }
 
       // Son geçiş kesicileri — arkalık kanalı + aksesuar delikleri: yalnız görünüm / katı (kesilmemiş mesh `ungroovedGeometry`).
@@ -2385,7 +2469,8 @@ async function rebuildOnce(parentShapeId: string, opts?: RebuildOpts): Promise<v
       let sketchArgs: { baseGeo: THREE.BufferGeometry; vars: Record<string, number> } | null = null;
       if (feats.length) {
         preGeo = grooved ? grooved.geometry : meshed && meshed.shape === rp ? meshed.geometry : convertReplicadToThreeGeometry(rp);
-        const baseGeo = ungrooved ?? preGeo;
+        // Çerçeve ağı: kesilmemiş mesh; komşunun boşluğundan geçmiş panelde uzantı öncesi levha.
+        const baseGeo = fitFrameGeo ?? ungrooved ?? preGeo;
         // Parametric adımların formül değişkenleri üst gövdeden okunur (ölçüler + özel parametreler); değerleri önbellek anahtarına girer.
         const vars = feats.some(f => f.mode === 'points') ? sketchVarsOf((shapeById(parentShapeId) ?? parentFresh)?.parameters) : {};
         sketchArgs = { baseGeo, vars };
@@ -2399,7 +2484,7 @@ async function rebuildOnce(parentShapeId: string, opts?: RebuildOpts): Promise<v
           if (_sketchCache.size > 200) _sketchCache.clear();
           _sketchCache.set(panel.id, { sig, rp: sketched?.rp ?? null, geometry: sketched?.geometry ?? null, errors: sketchErrors });
         }
-        if (sketched) { ungrooved = baseGeo; rp = sketched.rp; }
+        if (sketched) { ungrooved = ungrooved ?? preGeo; rp = sketched.rp; }
       }
 
       // Çizim sonrası extrude (`postExtrudeSteps`): çizim uygulanmış son katının yüzlerine; yalnız son geçişte, katı düzeyinde.
@@ -2421,6 +2506,7 @@ async function rebuildOnce(parentShapeId: string, opts?: RebuildOpts): Promise<v
       // Katı extrude'dan sonra değişmediyse mevcut mesh yeniden kullanılır (aynı tessellation).
       const geometry = posted ?? (sketched ? sketched.geometry : preGeo ?? (grooved ? grooved.geometry : meshed && meshed.shape === rp ? meshed.geometry : convertReplicadToThreeGeometry(rp)));
       if (ungrooved) ungrooved.userData.groovedUuid = geometry.uuid;
+      if (fitFrameGeo) { setSketchFrameGeometry(geometry, fitFrameGeo); if (ungrooved) setSketchFrameGeometry(ungrooved, fitFrameGeo); }
       // BİÇİM AĞI (`shapedGeometry`, bkz. Geometry.outlineGeometry): çizim / çizim sonrası extrude uygulanmış, kanal / delik / bağlayıcı
       // kesilmemiş ağ. Kesici yoksa son ağın kendisi; varsa aynı adımlar kesilmemiş katıya bir kez daha uygulanır (sonuç saklanır).
       let shapedGeo: THREE.BufferGeometry | null = null;
@@ -2428,7 +2514,7 @@ async function rebuildOnce(parentShapeId: string, opts?: RebuildOpts): Promise<v
         if (!grooved) shapedGeo = geometry;
         else {
           const cacheable = !postSteps.some((s: any) => s?.refShapeId);
-          const sig = `${meshSignature(sketchArgs?.baseGeo ?? ungrooved ?? geometry)}|${stepRot.toArray().map(x => x.toFixed(5)).join(',')}|${sketchFeaturesKey(feats)}|${JSON.stringify(sketchArgs?.vars ?? {})}|${JSON.stringify(postSteps)}`;
+          const sig = `${fitFrameGeo && ungrooved ? `${meshSignature(ungrooved)}|` : ''}${meshSignature(sketchArgs?.baseGeo ?? ungrooved ?? geometry)}|${stepRot.toArray().map(x => x.toFixed(5)).join(',')}|${sketchFeaturesKey(feats)}|${JSON.stringify(sketchArgs?.vars ?? {})}|${JSON.stringify(postSteps)}`;
           const hit = cacheable ? _shapedCache.get(panel.id) : undefined;
           if (hit && hit.sig === sig) shapedGeo = hit.geometry;
           else {
@@ -2449,7 +2535,7 @@ async function rebuildOnce(parentShapeId: string, opts?: RebuildOpts): Promise<v
       if (groove) {
         if (!sketched || !sketchArgs) _sketchPockets.delete(panel.id);
         else {
-          const sig = `${meshSignature(sketchArgs.baseGeo)}|${stepRot.toArray().map(x => x.toFixed(5)).join(',')}|${sketchFeaturesKey(feats)}|${JSON.stringify(sketchArgs.vars)}`;
+          const sig = `${fitFrameGeo && ungrooved ? `${meshSignature(ungrooved)}|` : ''}${meshSignature(sketchArgs.baseGeo)}|${stepRot.toArray().map(x => x.toFixed(5)).join(',')}|${sketchFeaturesKey(feats)}|${JSON.stringify(sketchArgs.vars)}`;
           let pk = _sketchPockets.get(panel.id);
           if (pk && pk.sig === sig) pk.uuid = geometry.uuid;
           else {
@@ -2462,7 +2548,7 @@ async function rebuildOnce(parentShapeId: string, opts?: RebuildOpts): Promise<v
               const { measureVolume } = await import('replicad');
               if (pocket && volOf(measureVolume, pocket) > 1) {
                 const pieces = solidsOf(pocket).filter(x => volOf(measureVolume, x) > 1).map(x => convertReplicadToThreeGeometry(x));
-                pk = { sig, uuid: geometry.uuid, rp: pocket, pieces };
+                pk = { sig, uuid: geometry.uuid, rp: pocket, shaped: shapedSolid!, n: [...vf.normal] as Vec3, pieces };
                 if (_sketchPockets.size > 200) _sketchPockets.clear();
                 _sketchPockets.set(panel.id, pk);
               }
@@ -2482,6 +2568,7 @@ async function rebuildOnce(parentShapeId: string, opts?: RebuildOpts): Promise<v
       if (resolvedStepsUpdate) paramPatch.extrudeSteps = resolvedStepsUpdate;
       if (resolvedPostUpdate) paramPatch.postExtrudeSteps = resolvedPostUpdate;
       if (refDeltaApplied) paramPatch._refDeltaApplied = refDeltaApplied;
+      if (groove && JSON.stringify((panel.parameters as { _fitBase?: CavityBox } | undefined)?._fitBase ?? null) !== JSON.stringify(fitBase)) paramPatch._fitBase = fitBase ?? undefined;
       if (stepsChanged) paramPatch.transformSteps = steps;
       // ANINDA YAZ: sonraki panel ve VF yeniden hesabı güncel ayak izini görsün.
       updateShape(panel.id, {

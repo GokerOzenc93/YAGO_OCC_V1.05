@@ -1359,6 +1359,15 @@ export function outlineGeometry(panel: any): THREE.BufferGeometry | undefined {
   const sg = panel?.shapedGeometry as THREE.BufferGeometry | undefined, g = panel?.geometry as THREE.BufferGeometry | undefined;
   return sg && g && (sg === g || sg.userData?.shapedFor === g.uuid) ? sg : footprintGeometry(panel);
 }
+/* ÇİZİM ÇERÇEVESİ AĞI: çizim adımının yüz çerçevesi (çapa kutusu) bu ağdan okunur — motor da çizim arayüzü de. Normalde ayak izi ağı;
+   "yüzeyin şeklini al" ile komşunun boşluğundan geçmiş panelde UZANTI ÖNCESİ levha (dil / sütun kutuyu büyütüp çapayı kaydırmasın: komşu
+   döndürülünce panelin kendi çizimi yerinden oynuyordu). Motor yazar; anahtar ayak izi ağı. */
+const _sketchFrameGeo = new WeakMap<THREE.BufferGeometry, THREE.BufferGeometry>();
+export function setSketchFrameGeometry(footprint: THREE.BufferGeometry, base: THREE.BufferGeometry): void { _sketchFrameGeo.set(footprint, base); }
+export function sketchFrameGeometry(panel: { geometry?: THREE.BufferGeometry } | null | undefined): THREE.BufferGeometry | undefined {
+  const f = footprintGeometry(panel);
+  return (f && _sketchFrameGeo.get(f)) ?? f;
+}
 /** Panelin yüz düzlemine değen 2B ayak izi; değmiyorsa null (o yüzeyde engel değil). */
 function panelFootprintOnPlane(
   panel: any, facePlaneNormal: THREE.Vector3, facePlaneOrigin: THREE.Vector3, u: THREE.Vector3, v: THREE.Vector3, planeTolerance = 5.0
@@ -2665,6 +2674,34 @@ function groupSamplePoints(faces: FaceData[], group: CoplanarFaceGroup, step = 1
     }
   }
   return out;
+}
+/** Katının `v` yönündeki GÖLGESİ, parça parça (kaynaksız — parçaları çağıran sırayla ekler):
+ *  · DİK katı (`v`'ye tam karşı bakan düzlem yüzü var: boydan boya kesimin cebi, kardeş dönmemiş): o ARKA yüzlerin `v` prizmaları — her
+ *    prizma kendi parçasını içinden geçerek örter, katıyla kaynak gerekmez (yan yüzleri çakışan kaynak OCC'de atıyordu).
+ *  · EĞİK katı (kardeş döndürülmüş): katının kendisi + `v`'ye bakan düzlem yüzlerinin prizmaları (prizma katıdan dışarı uzar, onunla yalnız
+ *    taban yüzünü paylaşır). Eğri yüz süpürülmez (kendini keser). */
+export function shadowPieces<T>(shape: T, v: THREE.Vector3): T[] {
+  const oc = window.__ocInstance, L = v.length(), src = shape as unknown as Shape3D;
+  if (!oc || L < 1e-3) return [shape];
+  const prism = (face: { wrapped: unknown }): Shape3D | null => {
+    try {
+      const pb = new oc.BRepPrimAPI_MakePrism_1(face.wrapped, new oc.gp_Vec_4(v.x, v.y, v.z), false, true);
+      pb.Build(new oc.Message_ProgressRange_1());
+      const pr = cast(pb.Shape()) as Shape3D;
+      return Math.abs(measureVolume(pr)) > 1 ? pr : null;
+    } catch { return null; }
+  };
+  try {
+    const back: Shape3D[] = [], front: Shape3D[] = [];
+    for (const face of src.faces) {
+      if (String(face.geomType) !== 'PLANE') continue;
+      const nv = face.normalAt(), c = (nv.x * v.x + nv.y * v.y + nv.z * v.z) / L;
+      if (c > -0.9999 && c < 0.2) continue;
+      const pr = prism(face);
+      if (pr) (c < 0 ? back : front).push(pr);
+    }
+    return (back.length ? back : [src, ...front]) as unknown as T[];
+  } catch { return [shape]; }
 }
 /** Katının parçaları (tek parçalıysa kendisi). */
 export function solidsOf<T>(shape: T): T[] {
