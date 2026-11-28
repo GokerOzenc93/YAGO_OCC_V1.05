@@ -601,6 +601,47 @@ export type OccTool = { wrapped: unknown };
 
 /** Güvenli kesişim ölçüsü: vol(a) − vol(a − b). OCC Common çok eş-düzlem yüzlü çiftlerde boş dönebiliyor (aynı çiftte Cut doğru);
  *  yalnız Common'a güvenilirse kardeş kesimi atlanıp paneller iç içe kalıyordu. Ölçülemezse 0. */
+/* KATI PARMAK İZİ — pahalı boolean sonuçlarının SAKLAMA ANAHTARI. Hacim + ağırlık merkezi + atalet matrisi (hacim integrali) + kenarların
+   toplam boyu ve merkezi + köşe konumlarının toplamı + köşe / yüz sayıları; hepsi gövde çerçevesinde, konuma duyarlı. Aynı izli iki katı
+   aynı katıdır kabul edilir: üretim her rebuild'de (ve her geçişte) aynı panelleri aynı gövdeyle / aynı kardeşlerle yeniden kesiyordu —
+   girdi değişmediyse sonuç da değişmez. İz ≈ 1–2 ms (yüzey alanı integrali 10–30 ms tuttuğu için alınmaz), kesim 40–400 ms.
+   Okunamazsa null (çağıran saklamadan hesaplar). */
+interface OcPnt { X(): number; Y(): number; Z(): number; delete(): void }
+interface OcGProps { Mass(): number; CentreOfMass(): OcPnt; MatrixOfInertia(): { Value(i: number, j: number): number; delete(): void }; delete(): void }
+interface OcExplorer { More(): boolean; Next(): void; Current(): unknown; delete(): void }
+export function solidFingerprint(shape: unknown): string | null {
+  const oc = window.__ocInstance, w = (shape as { wrapped?: unknown } | null)?.wrapped;
+  if (!oc || !w) return null;
+  let vp: OcGProps | null = null, lp: OcGProps | null = null, ex: OcExplorer | null = null;
+  try {
+    const gv: OcGProps = new oc.GProp_GProps_1(), gl: OcGProps = new oc.GProp_GProps_1();
+    vp = gv; lp = gl;
+    oc.BRepGProp.VolumeProperties_1(w, gv, false, false, false);
+    oc.BRepGProp.LinearProperties(w, gl, false, false);
+    const c = gv.CentreOfMass(), m = gv.MatrixOfInertia(), lc = gl.CentreOfMass();
+    const r = (x: number, k: number) => Math.round(x * k).toString(36);
+    // Atalet hacim × uzunluk² ölçeğindedir: göreli yuvarlama (11 anlamlı basamak), ötekiler mutlak.
+    const rel = (x: number) => Number(x.toPrecision(11)).toString(36);
+    let nv = 0, sx = 0, sy = 0, sz = 0, faces = 0;
+    const it: OcExplorer = new oc.TopExp_Explorer_2(w, oc.TopAbs_ShapeEnum.TopAbs_VERTEX, oc.TopAbs_ShapeEnum.TopAbs_SHAPE);
+    ex = it;
+    for (; it.More(); it.Next()) { const p = oc.BRep_Tool.Pnt(oc.TopoDS.Vertex_1(it.Current())); sx += p.X(); sy += p.Y(); sz += p.Z(); nv++; p.delete(); }
+    for (const f of iterTopo(w as Parameters<typeof iterTopo>[0], 'face')) faces += f ? 1 : 0;
+    const out = [r(gv.Mass(), 1e3), r(c.X(), 1e4), r(c.Y(), 1e4), r(c.Z(), 1e4), rel(m.Value(1, 1)), rel(m.Value(2, 2)), rel(m.Value(3, 3)), rel(m.Value(1, 2)), rel(m.Value(1, 3)), rel(m.Value(2, 3)),
+      r(gl.Mass(), 1e3), r(lc.X(), 1e3), r(lc.Y(), 1e3), r(lc.Z(), 1e3), nv, r(sx, 1e2), r(sy, 1e2), r(sz, 1e2), faces].join('_');
+    try { c.delete(); m.delete(); lc.delete(); } catch { /* bırakılmış */ }
+    return out;
+  } catch { return null; }
+  finally { try { vp?.delete(); lp?.delete(); ex?.delete(); } catch { /* bırakılmış */ } }
+}
+/** Parmak iziyle anahtarlanan küçük sonuç deposu (en eski düşer). */
+export class SolidMemo<V> {
+  private m = new Map<string, V>();
+  constructor(private max: number) {}
+  get(k: string | null): V | undefined { if (k === null) return undefined; const v = this.m.get(k); if (v !== undefined) { this.m.delete(k); this.m.set(k, v); } return v; }
+  set(k: string | null, v: V): void { if (k === null) return; this.m.delete(k); this.m.set(k, v); if (this.m.size > this.max) this.m.delete(this.m.keys().next().value as string); }
+  clear(): void { this.m.clear(); }
+}
 export async function overlapVolumeByCut(a: any, b: any): Promise<number> {
   try {
     const { measureVolume } = await import('replicad');
@@ -1434,7 +1475,29 @@ export function findPanelCoveringPoint(worldPt: THREE.Vector3, childPanels: any[
 /** Seed'in bağlantılı bileşeninin konturu, sınır kenarları ve merkezi. VF her zaman tıklanan bileşenin gerçek konturu. */
 export function computeFaceComponentContour(
   faces: FaceData[], faceIndices: number[], seedLocal: THREE.Vector3, groupNormal: THREE.Vector3
-): { comp: number[]; seedFi: number; corners: THREE.Vector3[]; center: THREE.Vector3; boundary: Array<{ a: THREE.Vector3; b: THREE.Vector3 }> } | null {
+): FaceContour | null {
+  // Aynı ağ + aynı yüz grubu + aynı tohum → aynı kontur: VF yeniden hesabı her panelden sonra gövdenin BÜTÜN yüzlerini yeniden
+  // dolaşıyordu (eğri gövdede yüz başına yüzlerce üçgen, karesel tarama). Anahtar dizilerin kimliği (getFacesAndGroups ağ başına saklar)
+  // + tam sayı değerleri; çağırana her seferinde KOPYA verilir (depodaki vektörlere dokunulmaz).
+  let byGroup = _contourMemo.get(faces);
+  if (!byGroup) { byGroup = new WeakMap(); _contourMemo.set(faces, byGroup); }
+  let m = byGroup.get(faceIndices);
+  if (!m) { m = new Map(); byGroup.set(faceIndices, m); }
+  const key = `${seedLocal.x},${seedLocal.y},${seedLocal.z}|${groupNormal.x},${groupNormal.y},${groupNormal.z}`;
+  const hit = m.get(key);
+  if (hit !== undefined) return hit ? cloneContour(hit) : null;
+  const res = faceComponentContourRaw(faces, faceIndices, seedLocal, groupNormal);
+  if (m.size > 64) m.clear();
+  m.set(key, res ? cloneContour(res) : null);
+  return res;
+}
+type FaceContour = { comp: number[]; seedFi: number; corners: THREE.Vector3[]; center: THREE.Vector3; boundary: Array<{ a: THREE.Vector3; b: THREE.Vector3 }> };
+const _contourMemo = new WeakMap<FaceData[], WeakMap<number[], Map<string, FaceContour | null>>>();
+const cloneContour = (c: FaceContour): FaceContour => ({
+  comp: c.comp.slice(), seedFi: c.seedFi, corners: c.corners.map(p => p.clone()), center: c.center.clone(),
+  boundary: c.boundary.map(e => ({ ...e, a: e.a.clone(), b: e.b.clone() })),
+});
+function faceComponentContourRaw(faces: FaceData[], faceIndices: number[], seedLocal: THREE.Vector3, groupNormal: THREE.Vector3): FaceContour | null {
   let seedFi = -1, bestD = Infinity;
   for (const fi of faceIndices) {
     const f = faces[fi];

@@ -1331,7 +1331,7 @@ export interface PanelBanding {
   thin: THREE.Vector3 | null; tRange: [number, number]; paint: BandPaintEdge[];
 }
 /** Örten panel: kalınlık yönü + kalınlık aralığı + geniş yüz üçgenleri (kalınlık yönüne dik düzlemde). */
-interface BandSlab { id: string; name: string; thin: THREE.Vector3; t0: number; t1: number; u: THREE.Vector3; v: THREE.Vector3; box: THREE.Box3; tris: number[] }
+interface BandSlab { id: string; name: string; uuid: string; thin: THREE.Vector3; t0: number; t1: number; u: THREE.Vector3; v: THREE.Vector3; box: THREE.Box3; tris: number[] }
 const v3 = (a: THREE.Vector3): Vec3 => [round1(a.x), round1(a.y), round1(a.z)];
 /** Panelin kalınlık yönü (gövde-yerel): VF normalinin ekseni panelin kendi çerçevesinde (dönmüş panelde geri döndürülür); eğri panelde yok. */
 function bandThinDir(panel: Shape, vf: VirtualFace | undefined, geo: THREE.BufferGeometry): THREE.Vector3 | null {
@@ -1366,7 +1366,7 @@ function bandSlabOf(s: BandSource, st: St): BandSlab | null {
     for (const p of f.vertices) { const t = p.dot(s.thin); if (t < t0) t0 = t; if (t > t1) t1 = t; box.expandByPoint(p); }
     if (Math.abs(f.normal.dot(s.thin)) > 0.95) for (const p of f.vertices) tris.push(p.dot(u), p.dot(v));
   }
-  return tris.length ? { id: s.panel.id, name: panelNameOf(s.vf, st), thin: s.thin, t0, t1, u, v, box: box.expandByScalar(1), tris } : null;
+  return tris.length ? { id: s.panel.id, name: panelNameOf(s.vf, st), uuid: s.geo.uuid, thin: s.thin, t0, t1, u, v, box: box.expandByScalar(1), tris } : null;
 }
 /** Kenar yüzünün başka panellere dayanan boy oranı + dayandığı paneller. `cols` = boy boyunca örnek sütunları (her biri yüz üstünde noktalar). */
 function bandCoverOf(cols: THREE.Vector3[][], weights: number[] | null, slabs: BandSlab[], selfId: string): { cover: number; by: string[] } {
@@ -1473,6 +1473,11 @@ function panelBandingOf(s: BandSource, body: Shape, slabs: BandSlab[], cfg: Edge
   return { key, panelId: s.panel.id, vfId: s.vf.id, type: s.type, edges, size, cut, thin: T, tRange: [t0, t1], paint: raws.map(r => r.paint) };
 }
 const _bandBody = new Map<string, { sig: string; list: PanelBanding[] }>();
+/** Panel başına bellek: panelin kendi girdileri + gövde ayarları + yalnız ona DEĞEBİLECEK komşu levhalar aynıysa sonuç aynıdır
+ *  (başka bir panel değişince bütün gövde yeniden örneklenmez). Levha ağı da geometri başına saklanır. */
+const _bandPanel = new Map<string, { k: string; b: PanelBanding }>();
+const _bandSlab = new WeakMap<THREE.BufferGeometry, { k: string; slab: BandSlab | null }>();
+const bandVecKey = (v: THREE.Vector3 | null): string => (v ? `${v.x.toFixed(5)},${v.y.toFixed(5)},${v.z.toFixed(5)}` : '-');
 /** Gövdenin bütün panellerinin kenar bandı durumu. Sonuç panel geometrileri / tipler / kurallar / elle kayıtlar değişene kadar saklanır. */
 export function bodyBanding(bodyId: string, st: St = useAppStore.getState()): PanelBanding[] {
   const body = shapeById(bodyId, st.shapes); if (!body) return [];
@@ -1483,13 +1488,34 @@ export function bodyBanding(bodyId: string, st: St = useAppStore.getState()): Pa
     const vf = vfOfPanel(p, st.virtualFaces), geo = outlineGeometry(p); if (!vf || !geo?.getAttribute('position')) continue;
     srcs.push({ panel: p, vf, geo, type: bandTypeOf(vf, st), thin: bandThinDir(p, vf, geo), door: isDoorPanel(p) });
   }
-  const sig = `${srcs.map(s => `${s.panel.id}:${s.geo.uuid}:${s.type}:${s.vf.edgeBands ? JSON.stringify(s.vf.edgeBands) : ''}`).join('|')}#${JSON.stringify(cfg.rules)}#${cfg.skipJoints}${cfg.deduct}#${bodyFrontAxis(body, st).facing}#${body.geometry.uuid}#${JSON.stringify(bodyFaceRolesOf(body))}`;
+  const tail = `#${JSON.stringify(cfg.rules)}#${cfg.skipJoints}${cfg.deduct}#${bodyFrontAxis(body, st).facing}#${body.geometry.uuid}#${JSON.stringify(bodyFaceRolesOf(body))}`;
+  const sig = `${srcs.map(s => `${s.panel.id}:${s.geo.uuid}:${s.type}:${s.vf.edgeBands ? JSON.stringify(s.vf.edgeBands) : ''}`).join('|')}${tail}`;
   const hit = _bandBody.get(bodyId);
   if (hit && hit.sig === sig) return hit.list;
   // Panel başına korumalı: beklenmedik bir ağ yalnız o paneli bantsız (boyasız) bırakır, gövdenin kalanı etkilenmez.
   const guard = <T,>(s: BandSource, fn: () => T): T | null => { try { return fn(); } catch (err) { console.warn(`[YAGO][KENAR BANDI] ${s.vf.description || s.panel.id} hesaplanamadı:`, err); return null; } };
-  const slabs = srcs.map(s => guard(s, () => bandSlabOf(s, st))).filter((x): x is BandSlab => !!x);
-  const list = srcs.map(s => guard(s, () => panelBandingOf(s, body, slabs, cfg, st))).filter((x): x is PanelBanding => !!x);
+  const slabs = srcs.map(s => guard(s, () => {
+    const k = `${s.panel.id}|${bandVecKey(s.thin)}|${s.door}`, name = panelNameOf(s.vf, st), hit = _bandSlab.get(s.geo);
+    if (hit && hit.k === k) return hit.slab && hit.slab.name !== name ? { ...hit.slab, name } : hit.slab;
+    const slab = bandSlabOf(s, st);
+    _bandSlab.set(s.geo, { k, slab });
+    return slab;
+  })).filter((x): x is BandSlab => !!x);
+  if (_bandPanel.size > 600) _bandPanel.clear();
+  const list = srcs.map(s => guard(s, () => {
+    // Örnek noktaları panel kutusunun BAND_REACH dışına çıkmaz: kutusu buna değmeyen levha hiçbir örneği örtemez (sıra korunur).
+    if (!s.geo.boundingBox) s.geo.computeBoundingBox();
+    const reach = s.geo.boundingBox!.clone().expandByScalar(BAND_REACH + 0.05);
+    const near = s.door ? [] : slabs.filter(sl => sl.id !== s.panel.id && sl.box.intersectsBox(reach));
+    const fr = panelFrameOf(s.panel);
+    const k = `${s.geo.uuid}:${s.vf.id}:${s.type}:${s.vf.edgeBands ? JSON.stringify(s.vf.edgeBands) : ''}:${bandVecKey(s.thin)}:${s.door}:${fr ? fr.inv.toArray().map(x => x.toFixed(5)).join(',') : '-'}:${s.panel.parameters?.panelThickness ?? ''}`
+      + `|${near.map(n => `${n.id}:${n.uuid}:${n.name}:${bandVecKey(n.thin)}`).join(';')}${tail}`;
+    const hit = _bandPanel.get(s.panel.id);
+    if (hit && hit.k === k) return hit.b;
+    const b = panelBandingOf(s, body, near, cfg, st);
+    _bandPanel.set(s.panel.id, { k, b });
+    return b;
+  })).filter((x): x is PanelBanding => !!x);
   if (_bandBody.size > 40) _bandBody.clear();
   _bandBody.set(bodyId, { sig, list });
   return list;

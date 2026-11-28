@@ -2012,7 +2012,7 @@ const boxPlanes = (b: CavityBox): StepPlane[] => [0, 1, 2].flatMap(a => [{ axis:
 const cellsOutsideBoxes = (g: CavityGrid, cells: Set<number>, boxes: CavityBox[]): Set<number> =>
   new Set([...cells].filter(c => !boxes.some(b => strictlyInside(boxCenter(cellBox(g, c)), b))));
 /** Kesme düzlemleri bölgeyi gereksiz böler: iki eksende eş, üçüncüde bitişik kutular birleştirilir (bölge kutu sayısı kesimsiz halle aynı kalsın). */
-function mergeRegionBoxes(boxes: CavityBox[]): CavityBox[] {
+export function mergeRegionBoxes(boxes: CavityBox[]): CavityBox[] {
   const out = boxes.map(cloneBox);
   const eq = (a: number, b: number) => Math.abs(a - b) <= TOL;
   for (let changed = true; changed;) {
