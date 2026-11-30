@@ -46,7 +46,7 @@ import {
 import { confirmBodyPanelPlacement } from './Scene';
 import {
   bodyJoints, customPanelName, edgeConnectorNames, panelNameOf, panelOrientation, panelTypeChoice, panelTypeCode, panelTypeLabel, panelTypeShort, setGroupPanelType, setVfPanelType,
-  surfaceRuleOf, defaultSetOf, groupLabel, setGroupConnectorSet, setVfConnectorSet, setsOfGroup, typeGroupsOf,
+  surfaceRuleOf, defaultSetOf, groupLabel, setGroupConnectorSet, setVfConnectorSet, setsOfGroup, typeGroupsOf, panelRuleSummary, CONN_GROUP_COLOR,
   type PanelPlane, holeFaceHint, holeFaceOptions, panelTypeDef, setGroupConnectorFlip, setVfConnectorFlip, typeFlipOf,
   EDGE_LABEL as EDGE_NAME, edgeRulesOf, panelEdgeFlip, panelEdgeSetOf, panelFlipPick, panelSetOf, setVfEdgeConnector,
   BAND_COLORS, type BandRoleSummary, bandRoles, bandTypeDef, clearVfEdgeBands, fmtBand, panelBandKey, panelBanding, setVfEdgeBand,
@@ -2020,7 +2020,7 @@ function PlacementDock({ tag, defaultName, showName = true, ready, status, onCon
   tag: string; defaultName: string; showName?: boolean; ready: boolean; status: string;
   onConfirm: () => void; onExit: () => void; confirmTitle: string; lead?: React.ReactNode;
   /** Durum satırının altında ek satır (ör. baza seti: ayak seti + ön yön). */ extra?: React.ReactNode;
-  /** O yüzeyde sunulan roller + otomatik olanı (Accessories › Connector rules). */ roles?: { options: PanelTypeId[]; auto: PanelTypeId } | null;
+  /** O yüzeyde sunulan roller + otomatik olanı (Accessories › Panel rules). */ roles?: { options: PanelTypeId[]; auto: PanelTypeId } | null;
 }) {
   const { placementName: name, placementPanelType: picked } = useStoreFields('placementName', 'placementPanelType');
   const { setPlacementName, setPlacementPanelType } = useAppStore.getState();
@@ -2042,8 +2042,34 @@ function PlacementDock({ tag, defaultName, showName = true, ready, status, onCon
         <ApplyBtn enabled={ready} onClick={onConfirm} title={confirmTitle} />
         <ExitBtn onClick={onExit} />
       </div>
+      {showName && roles && current && roles.options.length > 1 && (
+        <RoleChips options={roles.options} auto={roles.auto} current={current} onPick={t => { setPlacementPanelType(t === roles.auto ? null : t); setPlacementName(''); }} />
+      )}
       {showName && <div style={{ ...DOCK_ROW, paddingTop: 0 }}><DockStatus ready={ready} text={status} /></div>}
       {extra}
+    </div>
+  );
+}
+/** YERLEŞTİRİRKEN ROL SEÇİMİ: o yüzeyde / araçta sunulan bütün roller (Accessories › Panel rules'taki kopyalar dahil — "Fixed shelf 2") açık çip
+ *  olarak durur. Çipte rolün kuralı küçük işaretlerle: mavi = bantlı kenarı var · nokta = bağlayıcılı kenarı var (renk = grup). */
+function RoleChips({ options, auto, current, onPick }: { options: PanelTypeId[]; auto: PanelTypeId; current: PanelTypeId; onPick: (t: PanelTypeId) => void }) {
+  const { panelTypeConfig, edgeBandConfig } = useStoreFields('panelTypeConfig', 'edgeBandConfig');
+  return (
+    <div data-role-chips style={{ ...DOCK_ROW, paddingTop: 0, flexWrap: 'wrap' }} onClick={stop}>
+      <span className={`shrink-0 pl-1 pr-0.5 ${CELL_LABEL}`} title="The role (panel type) the new panel gets — its edge bands and connectors come from this role (Accessories › Panel rules)">Role</span>
+      {options.map(t => {
+        const on = t === current, groups = typeGroupsOf(t, panelTypeConfig), banded = Object.values(edgeBandConfig.rules[t] ?? {}).some(v => (v ?? 0) > 0);
+        return (
+          <button key={t} type="button" data-role={t} onClick={() => onPick(t)} title={`${panelTypeLabel(t)}${t === auto ? ' — automatic for this place' : ''} · ${panelRuleSummary(t)}`}
+            className={`shrink-0 h-[22px] pl-2 pr-2 rounded-full text-[10.5px] font-semibold whitespace-nowrap flex items-center gap-1 transition-colors duration-150
+              ${on ? 'bg-[#292524] text-white' : 'bg-white text-stone-600 ring-1 ring-[#e3ddd4] hover:ring-[#bfb7ab] hover:text-stone-900 hover:bg-[#faf8f5]'}`}>
+            {panelTypeLabel(t)}
+            {t === auto && <span className={`font-medium ${on ? 'text-stone-300' : 'text-stone-400'}`}>auto</span>}
+            {banded && <BandSwatch state="band" w={8} h={5} />}
+            {groups.map(g => <span key={g} className="shrink-0 w-[6px] h-[6px] rounded-full" style={{ background: CONN_GROUP_COLOR[g], boxShadow: on ? '0 0 0 1px #fff' : undefined }} />)}
+          </button>
+        );
+      })}
     </div>
   );
 }
@@ -2071,10 +2097,10 @@ export function ConnectorSetSelect({ group, pick, onChange, scope = 'this panel'
     <SelectBox label={`${name} set`} className={value !== SET_DEFAULT ? 'is-accent' : ''} value={value}
       options={[[SET_DEFAULT, def ? `Default · ${def.name}` : `No ${name.toLowerCase()} set yet`], ...list.map(x => [x.id, x.name] as [string, string]), [SET_NONE, 'None']]}
       onChange={v => onChange(v === SET_NONE ? null : v === SET_DEFAULT ? undefined : v)}
-      title={`Connector set used on the ${name.toLowerCase()} edges of ${scope} — only ${name.toLowerCase()} sets are listed (made under Accessories › Connector layout). Which edges are ${name.toLowerCase()} comes from the panel type (Accessories › Connector rules).`} />
+      title={`Connector set used on the ${name.toLowerCase()} edges of ${scope} — only ${name.toLowerCase()} sets are listed (made under Accessories › Connector layout). Which edges are ${name.toLowerCase()} comes from the panel type (Accessories › Panel rules).`} />
   );
 }
-/** PANELİN DELİK YÜZÜ: bağlayıcıların yüz delikleri (ör. kam yuvası) panelin hangi geniş yüzüne delinecek. Tipin ayarını (Accessories › Connector rules)
+/** PANELİN DELİK YÜZÜ: bağlayıcıların yüz delikleri (ör. kam yuvası) panelin hangi geniş yüzüne delinecek. Tipin ayarını (Accessories › Panel rules)
  *  gösterir; öteki yüze tık = bu panel için TERSİNE çevir (turuncu çerçeve + geri al düğmesi). Tipin kenarları karışıksa hiçbiri seçili görünmez. */
 export function HoleFaceSelect({ type, plane, pick, onChange, scope = 'this panel' }: {
   type: PanelTypeId; plane: Exclude<PanelPlane, 'any'>; pick: boolean | undefined; onChange: (flip: boolean | undefined) => void; scope?: string;
@@ -2083,7 +2109,7 @@ export function HoleFaceSelect({ type, plane, pick, onChange, scope = 'this pane
   const faces = holeFaceOptions(type, plane), fromType = typeFlipOf(type, panelTypeConfig), eff = pick ?? fromType;
   return (
     <div data-hole-face="panel" className={`yago-cell flex-1 min-w-0 h-[28px] pl-2 pr-1 flex items-center gap-1.5 ${pick !== undefined ? 'is-accent' : ''}`} onClick={stop}
-      title={`Which wide face of ${scope} gets the connectors' face holes (e.g. the cam housing). ${pick !== undefined ? 'Reversed by hand for ' + scope + '.' : 'Follows the panel type (Accessories › Connector rules) — click the other face to reverse it for ' + scope + '.'} ${holeFaceHint(type, plane)}`}>
+      title={`Which wide face of ${scope} gets the connectors' face holes (e.g. the cam housing). ${pick !== undefined ? 'Reversed by hand for ' + scope + '.' : 'Follows the panel type (Accessories › Panel rules) — click the other face to reverse it for ' + scope + '.'} ${holeFaceHint(type, plane)}`}>
       <span className={`shrink-0 ${CELL_LABEL}`}>Holes on</span>
       <div className="flex-1 min-w-0">
         <Segmented items={faces.map(f => ({ key: f.flip ? 'flip' : 'def', label: f.label }))} active={eff == null ? null : eff ? 'flip' : 'def'} height={20}
@@ -2120,7 +2146,7 @@ export function BandPicker({ value, presets, ruleText, noNone, onChange }: {
     <div className="flex flex-wrap items-center gap-1" onClick={stop}>
       {ruleText !== undefined && (
         <button type="button" data-band-pick="rule" className={chip(value === undefined)} onClick={() => onChange(undefined)}
-          title="Follow the rule of the panel type (Accessories › Edge banding) and the joint rule">{ruleText}</button>
+          title="Follow the rule of the panel type (Accessories › Panel rules) and the joint rule">{ruleText}</button>
       )}
       {!noNone && (
         <button type="button" data-band-pick="0" className={chip(value === 0)} onClick={() => onChange(0)} title="No band on this edge — raw board edge">
@@ -2267,7 +2293,7 @@ function PanelEdgePreview({ vf, panel, arrowRotated }: { vf: VirtualFace; panel:
             </div>
             {banding?.cut && (
               <span data-band-cut className={`text-[9.5px] font-semibold tabular-nums ${cutDiffers ? 'text-stone-700' : 'text-stone-400'}`}
-                title={cutDiffers ? `Cut size = finished size ${dimsTxt(banding.size!)} minus the band thickness on the outer edges (Accessories › Edge banding › Cut size)` : 'Cut size equals the finished size (no band is deducted)'}>
+                title={cutDiffers ? `Cut size = finished size ${dimsTxt(banding.size!)} minus the band thickness on the outer edges (Accessories › Panel rules › Edge band options)` : 'Cut size equals the finished size (no band is deducted)'}>
                 CUT {dimsTxt(banding.cut)}</span>
             )}
           </div>
@@ -2381,7 +2407,7 @@ function PanelTypeStrip({ vf, panel }: { vf: VirtualFace; panel: Shape | undefin
     <>
     <div className="flex items-center gap-1 mt-1.5" onClick={stop}>
       <SelectBox label="Type" className={c.manual ? 'is-accent' : ''} value={c.current} options={opts} onChange={t => setVfPanelType(vf.id, t)}
-        title={`Panel type — only the types offered on this face (Accessories › Connector rules). ${c.manual ? `Set by hand; automatic would be ${panelTypeLabel(c.auto)}.` : 'Automatic: follows the panel\'s position.'}`} />
+        title={`Panel type — only the types offered on this face (Accessories › Panel rules). ${c.manual ? `Set by hand; automatic would be ${panelTypeLabel(c.auto)}.` : 'Automatic: follows the panel\'s position.'}`} />
       {o && (
         <div className="yago-cell is-passive shrink-0 h-[28px] pl-2 pr-1 flex items-center gap-1.5"
           title="Edges of this panel named by the body's face roles — connectors and edge banding are applied by these names. The mark shows the edge band (blue = banded, brown = raw board, dashed = joined to another panel); the number is the connectors placed on that edge">
@@ -3349,7 +3375,7 @@ export function AssemblyPanel() {
               {(groupTypes.allowed.length > 1 || g.panelType) && (
                 <SelectBox label="Type" className={g.panelType ? 'is-accent' : ''} value={g.panelType ?? groupTypes.def}
                   options={[...new Set([...(g.panelType ? [g.panelType] : []), ...groupTypes.allowed])].map(t => [t, panelTypeShort(t)] as [PanelTypeId, string])}
-                  title="Panel type of every member of this group — the types offered by this tool (Accessories › Connector rules)"
+                  title="Panel type of every member of this group — the types offered by this tool (Accessories › Panel rules)"
                   onChange={t => setGroupPanelType(g.id, t === groupTypes.def ? null : t)} />
               )}
               <FieldBox label="Quantity" title="Number of panels in this group">

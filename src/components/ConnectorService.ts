@@ -8,12 +8,15 @@
    delineceği) · panel → o grubun hangi SETİ (seçilmezse varsayılan) + istenirse delik yüzünü kendisi için değiştirir · set → hangi
    bağlayıcı, hangi ölçüyle.
    8) KENAR BANDI: bant tipi (panel tipi + kapak) × kenar rolü → bant kalınlığı; panelin her kalınlık yüzü baktığı role göre bant alır, iki
-      panelin birleştiği kenara bant atılmaz, panel kendi kenarını elle değiştirebilir (dosyanın sonu). */
+      panelin birleştiği kenara bant atılmaz, panel kendi kenarını elle değiştirebilir (dosyanın sonu).
+   TİP KOPYASI: yerleşik tip çoğaltılır ("Fixed shelf 2"), kendi adı + kendi kenar kuralları (bağlayıcı + bant) olur; tabanının sunulduğu her
+      yüzeyde seçenek olarak çıkar (yerleştirme şeridi, panel satırı). Kimlik `<taban>~<kimlik>`; tanım `PanelTypeConfig.copies`. */
 import * as THREE from 'three';
 import {
   type CavityBox, type ConnHole, type ConnOp, type ConnOpType, type ConnPart, type ConnShape, type ConnSurface, type Connector, type ConnectorGroup, type ConnectorLayoutSet,
   type EdgeConnectorRule, type LayoutKind, type LayoutLine, type LegacyEdgeRule, type LegacyLayout, type PanelEdgeDir, type PanelGroup, type PanelSurface,
   type PanelSurfaceRule, type PanelTypeConfig, type PanelTypeId, type PanelTypeRule, type Shape, type VirtualFace, panelOfVf, requestRebuild, shapeById, useAppStore,
+  type BasePanelTypeId, type PanelTypeCopy,
   vfOfPanel, type BandTypeId, type EdgeBandConfig, type EdgeBandRule,
 } from '../store';
 import { type Vec3, genId, getFacesAndGroups, largestFaceNormal, localBboxOf, outlineGeometry, panelHasRotation, round1, isFaceKind, roleOfNormal } from './Geometry';
@@ -34,8 +37,9 @@ export type PanelPlane = 'side' | 'horizontal' | 'frontal' | 'any';
 /** Yüzeydeki yeri: otomatik tip seçimi bununla ayırır (üst yüzde öndeki dar şerit = ön kayıt gibi). */
 type PanelZone = 'full' | 'front' | 'rear' | 'top' | 'bottom';
 type PanelTypeGroup = 'carcass' | 'interior' | 'traverse' | 'plinth' | 'boxing' | 'free';
-export interface PanelTypeDef { id: PanelTypeId; label: string; short: string; code: string; group: PanelTypeGroup; plane: PanelPlane; zone?: PanelZone }
+export interface PanelTypeDef { id: PanelTypeId; label: string; short: string; code: string; group: PanelTypeGroup; plane: PanelPlane; zone?: PanelZone; /** kopyada: çoğaltıldığı yerleşik tip */ base?: BasePanelTypeId }
 
+/** Yerleşik tipler (kopyalar hariç — hepsi için `allPanelTypes`). */
 export const PANEL_TYPES: PanelTypeDef[] = [
   { id: 'leftSide', label: 'Left side', short: 'Left side', code: 'LS', group: 'carcass', plane: 'side' },
   { id: 'rightSide', label: 'Right side', short: 'Right side', code: 'RS', group: 'carcass', plane: 'side' },
@@ -63,12 +67,30 @@ export const PANEL_TYPES: PanelTypeDef[] = [
   { id: 'beamHoriz', label: 'Beam horizontal panel', short: 'Beam horizontal', code: 'BH', group: 'boxing', plane: 'horizontal' },
   { id: 'free', label: 'Free panel', short: 'Free', code: 'FR', group: 'free', plane: 'any' },
 ];
-const TYPE_BY_ID = new Map(PANEL_TYPES.map(t => [t.id, t]));
+const TYPE_BY_ID = new Map<string, PanelTypeDef>(PANEL_TYPES.map(t => [t.id, t]));
 export const PANEL_TYPE_GROUPS: Array<{ key: PanelTypeGroup; label: string }> = [
   { key: 'carcass', label: 'Carcass' }, { key: 'interior', label: 'Interior' }, { key: 'traverse', label: 'Traverses' }, { key: 'plinth', label: 'Plinth' },
   { key: 'boxing', label: 'Column / beam' }, { key: 'free', label: 'Other' },
 ];
-export const panelTypeDef = (id: PanelTypeId | null | undefined): PanelTypeDef | undefined => (id ? TYPE_BY_ID.get(id) : undefined);
+/** Kopyanın (ya da yerleşik tipin kendisinin) yerleşik tipi. */
+export const baseTypeOf = (id: PanelTypeId): BasePanelTypeId => id.split('~')[0] as BasePanelTypeId;
+export const isTypeCopy = (id: PanelTypeId | 'door' | null | undefined): boolean => !!id && id.includes('~');
+export const panelTypeCopies = (cfg: PanelTypeConfig = useAppStore.getState().panelTypeConfig): PanelTypeCopy[] => cfg.copies ?? [];
+/** Yerleşik tipin kopyaları (oluşturulma sırasıyla). */
+export const copiesOf = (base: BasePanelTypeId, cfg?: PanelTypeConfig): PanelTypeCopy[] => panelTypeCopies(cfg).filter(c => c.base === base);
+/** Tip tanımı. Kopya: tabanının tanımı + kendi adı (kod = taban kodu + sıra: FS2). Silinmiş kopya → undefined. */
+export function panelTypeDef(id: PanelTypeId | null | undefined, cfg?: PanelTypeConfig): PanelTypeDef | undefined {
+  if (!id) return undefined;
+  const own = TYPE_BY_ID.get(id); if (own) return own;
+  const list = panelTypeCopies(cfg), copy = list.find(c => c.id === id), base = copy ? TYPE_BY_ID.get(copy.base) : undefined;
+  if (!copy || !base) return undefined;
+  return { ...base, id, base: copy.base, label: copy.name, short: copy.name, code: `${base.code}${list.filter(c => c.base === copy.base).indexOf(copy) + 2}` };
+}
+/** Kayıtlı tip hâlâ var mı (silinmiş kopya → undefined: panel tabanına / konumuna döner). */
+export const liveType = (id: PanelTypeId | null | undefined, cfg?: PanelTypeConfig): PanelTypeId | undefined => (id && panelTypeDef(id, cfg) ? id : undefined);
+/** Bütün tipler: her yerleşik tipin hemen ardından kopyaları. */
+export const allPanelTypes = (cfg?: PanelTypeConfig): PanelTypeDef[] =>
+  PANEL_TYPES.flatMap(t => [t, ...copiesOf(t.id as BasePanelTypeId, cfg).map(c => panelTypeDef(c.id, cfg)!)]);
 export const panelTypeLabel = (id: PanelTypeId | null | undefined): string => panelTypeDef(id)?.label ?? 'Panel';
 export const panelTypeShort = (id: PanelTypeId | null | undefined): string => panelTypeDef(id)?.short ?? 'Panel';
 export const panelTypeCode = (id: PanelTypeId | null | undefined): string => panelTypeDef(id)?.code ?? '';
@@ -118,13 +140,14 @@ const DEFAULT_SURFACES: Record<PanelSurface, PanelSurfaceRule> = {
 /** Yüzeye KONABİLECEK tipler (arayüzde açılıp kapatılan çipler): düzlemi uyanlar + serbest. */
 export const candidateTypesFor = (surface: PanelSurface): PanelTypeId[] =>
   PANEL_TYPES.filter(t => t.plane === SURFACE_PLANE[surface] || t.id === 'free').map(t => t.id);
-/** Yüzey kuralı: kayıt yoksa / bozuksa varsayılan; varsayılan tip her zaman izinli listede. */
+/** Yüzey kuralı: kayıt yoksa / bozuksa varsayılan; varsayılan tip her zaman izinli listede. Kayıt YERLEŞİK tipleri tutar; KOPYALAR tabanlarını
+ *  izler — tabanı sunulan her yüzeyde, tabanının hemen ardından sunulur (yerleştirme şeridi + panel satırı listeleri buradan). Varsayılan kopya olabilir. */
 export function surfaceRuleOf(surface: PanelSurface, cfg: PanelTypeConfig = useAppStore.getState().panelTypeConfig): PanelSurfaceRule {
   const stored = cfg.surfaces?.[surface];
   const cand = new Set(candidateTypesFor(surface));
-  const allowed = (stored?.allowed ?? []).filter(t => cand.has(t));
-  if (!allowed.length) return DEFAULT_SURFACES[surface];
-  return { allowed, def: stored && allowed.includes(stored.def) ? stored.def : allowed[0] };
+  const bases = (stored?.allowed ?? []).filter(t => cand.has(t)), rule = bases.length ? { allowed: bases, def: stored!.def } : DEFAULT_SURFACES[surface];
+  const allowed = rule.allowed.flatMap(t => [t, ...copiesOf(t as BasePanelTypeId, cfg).map(c => c.id)]);
+  return { allowed, def: allowed.includes(rule.def) ? rule.def : allowed[0] };
 }
 
 // ═════════════════════════════════════════════════ 2. OTOMATİK TİP ═════════════════════════════════════════════════
@@ -190,10 +213,10 @@ function zoneOfVf(vf: VirtualFace, surface: PanelSurface, st: St = useAppStore.g
   if (surface === 'front' || surface === 'rear') return along(1, 1, 'top', 'bottom');
   return 'full';
 }
-const fitsZone = (t: PanelTypeDef, zone: PanelZone) => (t.zone ? t.zone === zone : t.id !== 'free' && zone === 'full');
+const fitsZone = (t: PanelTypeDef, zone: PanelZone) => (t.zone ? t.zone === zone : (t.base ?? t.id) !== 'free' && zone === 'full');
 /** İzinli tipler arasında (varsayılan önce) bölgeye uyan ilk tip; hiçbiri uymuyorsa serbest (izinliyse) ya da varsayılan. */
 function pickTypeForZone(rule: PanelSurfaceRule, zone: PanelZone): PanelTypeId {
-  for (const id of [rule.def, ...rule.allowed.filter(t => t !== rule.def)]) { const t = TYPE_BY_ID.get(id); if (t && fitsZone(t, zone)) return id; }
+  for (const id of [rule.def, ...rule.allowed.filter(t => t !== rule.def)]) { const t = panelTypeDef(id); if (t && fitsZone(t, zone)) return id; }
   return rule.allowed.includes('free') ? 'free' : rule.def;
 }
 /** Hızlı gövde parçası → tip (kayıt yatay mı dikey mi: VF normalinden). */
@@ -220,16 +243,18 @@ const groupOfVf = (vf: VirtualFace, st: St): PanelGroup | undefined => (vf.group
 /** Panelin tipi: elle seçim → grubun tipi → otomatik. Bağlayıcıların gerçek panellere işlenmesi (sonraki adım) bunu okur. */
 export function panelTypeOf(vf: VirtualFace | undefined | null, st: St = useAppStore.getState()): PanelTypeId | null {
   if (!vf) return null;
-  return vf.panelType ?? groupOfVf(vf, st)?.panelType ?? autoPanelType(vf, st);
+  return liveType(vf.panelType, st.panelTypeConfig) ?? liveType(groupOfVf(vf, st)?.panelType, st.panelTypeConfig) ?? autoPanelType(vf, st);
 }
 export interface PanelTypeChoice { surface: PanelSurface; current: PanelTypeId; auto: PanelTypeId; manual: boolean; options: PanelTypeId[] }
 /** Satırdaki tip seçimi: yalnız o yüzeyin izinli tipleri (geçerli tip listede yoksa başa eklenir). */
 export function panelTypeChoice(vf: VirtualFace, st: St = useAppStore.getState()): PanelTypeChoice | null {
   const surface = surfaceOfVf(vf, st); if (!surface) return null;
-  const auto = groupOfVf(vf, st)?.panelType ?? autoPanelType(vf, st); if (!auto) return null;
-  const current = vf.panelType ?? auto, allowed = surfaceRuleOf(surface, st.panelTypeConfig).allowed;
-  const options = [...new Set([...(allowed.includes(current) ? [] : [current]), ...(allowed.includes(auto) ? [] : [auto]), ...allowed])];
-  return { surface, current, auto, manual: !!vf.panelType && vf.panelType !== auto, options };
+  const auto = liveType(groupOfVf(vf, st)?.panelType, st.panelTypeConfig) ?? autoPanelType(vf, st); if (!auto) return null;
+  const current = liveType(vf.panelType, st.panelTypeConfig) ?? auto, allowed = surfaceRuleOf(surface, st.panelTypeConfig).allowed;
+  // Hızlı gövde parçasında (yüzey varsayılanından farklı tip: kayıt, baza …) o tipin kopyaları da sunulur.
+  const kin = [current, auto].flatMap(t => copiesOf(baseTypeOf(t), st.panelTypeConfig).map(c => c.id));
+  const options = [...new Set([...(allowed.includes(current) ? [] : [current]), ...(allowed.includes(auto) ? [] : [auto]), ...allowed, ...kin])];
+  return { surface, current, auto, manual: current !== auto, options };
 }
 /* PANEL ADI = ROL. Elle ad yazılmamışsa panel, tipinin (rolünün) adını taşır ve tip değişince ad da değişir. Boş ad ile eski otomatik adlar
    ("Panel", hızlı gövdenin "Top" · "Left 2" · "Plinth" …) elle yazılmış SAYILMAZ. */
@@ -258,7 +283,7 @@ export function placementTypeFor(vf: VirtualFace, picked: PanelTypeId | null, st
 /** Elle tip: otomatiğe eşitse kayıt silinir (panel konumunu izlemeye devam eder). */
 export function setVfPanelType(vfId: string, type: PanelTypeId | null): void {
   const st = useAppStore.getState(), vf = st.virtualFaces.find(f => f.id === vfId); if (!vf) return;
-  const auto = groupOfVf(vf, st)?.panelType ?? autoPanelType({ ...vf, panelType: undefined }, st);
+  const auto = liveType(groupOfVf(vf, st)?.panelType, st.panelTypeConfig) ?? autoPanelType({ ...vf, panelType: undefined }, st);
   st.updateVirtualFace(vfId, { panelType: type && type !== auto ? type : undefined });
   refreshConnectorBodies(vf.shapeId);
 }
@@ -323,6 +348,8 @@ export const CONNECTOR_GROUPS: Array<{ key: ConnectorGroup; label: string; sub: 
   { key: 'movable', label: 'Movable', sub: 'movable parts — adjustable-shelf supports' },
 ];
 export const groupLabel = (g: ConnectorGroup): string => CONNECTOR_GROUPS.find(x => x.key === g)?.label ?? g;
+/** Grubun arayüz rengi (kural ekranındaki işaretler, rol çipleri): sabit = petrol · hareketli = mor. */
+export const CONN_GROUP_COLOR: Record<ConnectorGroup, string> = { fixed: '#0f766e', movable: '#6d5fa3' };
 export const setGroupOf = (s: Pick<ConnectorLayoutSet, 'group'>): ConnectorGroup => s.group ?? 'fixed';
 export const setsOfGroup = (group: ConnectorGroup, sets: ConnectorLayoutSet[] = useAppStore.getState().connectorLayouts): ConnectorLayoutSet[] =>
   sets.filter(s => setGroupOf(s) === group);
@@ -388,14 +415,14 @@ export const panelEdgeFlip = (vf: VirtualFace, edge: PanelEdgeDir, ruleFlip: boo
 export interface HoleFaceOption { flip: boolean; label: string }
 /** Tipin iki geniş yüzü, doğal sırayla (üst / alt · dış / iç · ön / arka) + her birinin `flipFace` karşılığı. */
 export function holeFaceOptions(type: PanelTypeId, plane: Exclude<PanelPlane, 'any'>): [HoleFaceOption, HoleFaceOption] {
-  if (TYPE_BY_ID.get(type)?.group === 'boxing') return [{ flip: true, label: 'Visible face' }, { flip: false, label: 'Hidden face' }];
+  if (TYPE_BY_ID.get(baseTypeOf(type))?.group === 'boxing') return [{ flip: true, label: 'Visible face' }, { flip: false, label: 'Hidden face' }];
   if (plane === 'horizontal') { const top = type === 'top' || type.startsWith('top'); return [{ flip: !top, label: 'Top face' }, { flip: top, label: 'Underside' }]; }
   if (plane === 'frontal') return [{ flip: true, label: 'Front face' }, { flip: false, label: 'Rear face' }];
   return [{ flip: false, label: 'Outer face' }, { flip: true, label: 'Inner face' }];
 }
 /** Yüz adının açıklaması (ipucu) — yalnız adın açıklama istediği yerde (dış / iç · görünmeyen / görünen); üst / alt ve ön / arka kendini anlatır. */
 export function holeFaceHint(type: PanelTypeId, plane: Exclude<PanelPlane, 'any'>): string {
-  if (TYPE_BY_ID.get(type)?.group === 'boxing') return 'Hidden face = the face that looks at the column / beam.';
+  if (TYPE_BY_ID.get(baseTypeOf(type))?.group === 'boxing') return 'Hidden face = the face that looks at the column / beam.';
   return plane === 'side' ? 'Outer face = the face that looks away from the middle of the cabinet (on a divider standing exactly in the middle: its left face).' : '';
 }
 /** Tipin bağlayıcılı kenarlarındaki yüz ayarı: hepsi aynıysa o değer · karışıksa null · bağlayıcılı kenar yoksa undefined. */
@@ -585,9 +612,10 @@ export function setEdgeGroup(type: PanelTypeId, edge: PanelEdgeDir, group: Conne
   if (group) edges[edge] = [{ group, ...(flip ? { flipFace: true } : {}) }]; else delete edges[edge];
   return savePanelTypeConfig({ ...cfg, rules: { ...cfg.rules, [type]: { edges } } });
 }
+/** Yüzey kuralı: izinli listede yalnız YERLEŞİK tipler saklanır (kopyalar tabanlarını izler); varsayılan kopya olabilir. */
 export function setSurfaceRule(surface: PanelSurface, rule: PanelSurfaceRule): Promise<void> {
   const cfg = useAppStore.getState().panelTypeConfig;
-  return savePanelTypeConfig({ ...cfg, surfaces: { ...cfg.surfaces, [surface]: rule } });
+  return savePanelTypeConfig({ ...cfg, surfaces: { ...cfg.surfaces, [surface]: { allowed: rule.allowed.filter(t => !isTypeCopy(t)), def: rule.def } } });
 }
 /** Tipi kullanan kenar kuralı sayısı (liste rozeti). */
 export const typeEdgeCount = (type: PanelTypeId, cfg?: PanelTypeConfig): number => {
@@ -598,6 +626,86 @@ export const typeEdgeCount = (type: PanelTypeId, cfg?: PanelTypeConfig): number 
 export function edgeConnectorNames(vf: VirtualFace, type: PanelTypeId, edge: PanelEdgeDir, st: St = useAppStore.getState()): string[] {
   const ids = edgeRulesOf(type, edge, st.panelTypeConfig).flatMap(r => panelEdgeSetOf(vf, edge, r.group!, st)?.lines ?? []).map(l => l.connectorId);
   return [...new Set(ids)].map(id => st.connectors.find(c => c.id === id)?.name).filter((x): x is string => !!x);
+}
+
+/* ───────── TİP KOPYALARI + KURALLARIN TOPLU İŞLERİ (Accessories › Panel rules) ───────── */
+/** Tipi ELLE taşıyan panel + raf / dikme grubu sayısı (silmeden önce gösterilir). */
+export const panelTypeUseCount = (id: PanelTypeId, st: St = useAppStore.getState()): number =>
+  st.virtualFaces.filter(f => f.panelType === id).length + st.panelGroups.filter(g => g.panelType === id).length;
+/** Adı role bağlı raf / dikme gruplarının üyelerindeki kayıtlı ad yeni rol adına döner (kopya yeniden adlandırılınca / silinince). */
+function syncGroupNames(match: (g: PanelGroup) => boolean): void {
+  for (const g of useAppStore.getState().panelGroups) if (match(g)) renameMemberVfs(g.memberVfIds, groupName(g));
+}
+/** Tipi ÇOĞALTIR: yeni kopya kaynağın (yerleşik tip ya da başka bir kopya) bağlayıcı + bant kurallarıyla başlar. Ad verilmezse "<taban adı> 2",
+ *  "… 3" (boş ilk sayı). Kopya tabanının sunulduğu her yüzeyde seçenek olur. Dönen değer yeni tipin kimliği. */
+export async function duplicatePanelType(src: PanelTypeId, name?: string): Promise<PanelTypeId> {
+  const st = useAppStore.getState(), cfg = st.panelTypeConfig, base = baseTypeOf(src), id = `${base}~${genId('pt')}` as PanelTypeId;
+  const taken = new Set([panelTypeLabel(base), ...copiesOf(base, cfg).map(c => c.name)].map(n => n.toLowerCase()));
+  let n = 2; while (taken.has(`${panelTypeLabel(base)} ${n}`.toLowerCase())) n++;
+  const rule = cfg.rules?.[src], band = st.edgeBandConfig.rules[src];
+  if (band) await saveEdgeBandConfig({ ...st.edgeBandConfig, rules: { ...st.edgeBandConfig.rules, [id]: { ...band } } });
+  await savePanelTypeConfig({ ...cfg, copies: [...panelTypeCopies(cfg), { id, base, name: name?.trim() || `${panelTypeLabel(base)} ${n}` }],
+    rules: rule ? { ...cfg.rules, [id]: JSON.parse(JSON.stringify(rule)) as PanelTypeRule } : cfg.rules });
+  return id;
+}
+/** Kopyanın adı (boş ad yazılmaz). Bu rolü taşıyan panellerin adı rolü izlediği için kendiliğinden değişir. */
+export async function renamePanelType(id: PanelTypeId, name: string): Promise<void> {
+  const cfg = useAppStore.getState().panelTypeConfig, nm = name.trim();
+  if (!nm || !panelTypeCopies(cfg).some(c => c.id === id)) return;
+  await savePanelTypeConfig({ ...cfg, copies: panelTypeCopies(cfg).map(c => (c.id === id ? { ...c, name: nm } : c)) });
+  syncGroupNames(g => g.panelType === id);
+}
+/** Kopyayı siler: kuralları (bağlayıcı + bant) kalkar; onu taşıyan paneller / gruplar TABAN tipe döner; yüzey varsayılanıysa taban varsayılan olur. */
+export async function deletePanelType(id: PanelTypeId): Promise<void> {
+  const st = useAppStore.getState(), cfg = st.panelTypeConfig; if (!panelTypeCopies(cfg).some(c => c.id === id)) return;
+  const base = baseTypeOf(id), groups = st.panelGroups.filter(g => g.panelType === id).map(g => g.id);
+  const rules = { ...cfg.rules }; delete rules[id];
+  const surfaces = Object.fromEntries(Object.entries(cfg.surfaces ?? {}).map(([k, r]) => [k, r && r.def === id ? { ...r, def: base } : r])) as PanelTypeConfig['surfaces'];
+  useAppStore.setState(s => ({
+    virtualFaces: s.virtualFaces.some(f => f.panelType === id) ? s.virtualFaces.map(f => (f.panelType === id ? { ...f, panelType: base } : f)) : s.virtualFaces,
+    panelGroups: groups.length ? s.panelGroups.map(g => (g.panelType === id ? { ...g, panelType: base } : g)) : s.panelGroups,
+  }));
+  const bands = { ...st.edgeBandConfig.rules }; delete bands[id];
+  await saveEdgeBandConfig({ ...st.edgeBandConfig, rules: bands });
+  await savePanelTypeConfig({ ...cfg, copies: panelTypeCopies(cfg).filter(c => c.id !== id), rules, surfaces });
+  syncGroupNames(g => groups.includes(g.id));
+}
+/** Tipin kenar ayarlarını (bağlayıcı grubu + delik yüzü + bant) başka tiplere KOPYALAR — hedefin o kenar rollerindeki ayarı tümüyle değişir.
+ *  `roles`: kaynağın düzlemindeki kenar rolleri (hedef aynı düzlemde olmalı; arayüz yalnız onları sunar). Kapak hedefse yalnız bant kopyalanır. */
+export async function copyPanelRules(src: BandTypeId, targets: BandTypeId[], roles: PanelEdgeDir[]): Promise<void> {
+  const st = useAppStore.getState(), cfg = st.panelTypeConfig, bandCfg = st.edgeBandConfig;
+  const list = targets.filter(t => t !== src); if (!list.length) return;
+  const rules = { ...cfg.rules }, bands = { ...bandCfg.rules };
+  for (const t of list) {
+    const b: EdgeBandRule = { ...(bands[t] ?? {}) };
+    for (const r of roles) { const mm = bandCfg.rules[src]?.[r] ?? 0; if (mm > 0) b[r] = mm; else delete b[r]; }
+    bands[t] = b;
+    if (t === 'door' || src === 'door') continue;
+    const edges = { ...typeRuleOf(t, cfg).edges };
+    for (const r of roles) { const from = rulesIn(typeRuleOf(src, cfg).edges, r); if (from.length) edges[r] = from.map(x => ({ ...x })); else delete edges[r]; }
+    rules[t] = { edges };
+  }
+  await saveEdgeBandConfig({ ...bandCfg, rules: bands });
+  await savePanelTypeConfig({ ...cfg, rules });
+}
+/** Tipin kenar ayarlarının tek satır özeti (yerleştirme şeridindeki rol çiplerinin ipucu, kural ekranındaki özet). */
+export function panelRuleSummary(type: BandTypeId, st: St = useAppStore.getState()): string {
+  const roles = Object.keys(EDGE_LABEL) as PanelEdgeDir[], low = (r: PanelEdgeDir) => EDGE_LABEL[r].toLowerCase();
+  const bands = roles.filter(r => (st.edgeBandConfig.rules[type]?.[r] ?? 0) > 0).map(r => `${low(r)} ${fmtBand(st.edgeBandConfig.rules[type]![r]!)}`);
+  const conns = type === 'door' ? [] : roles.flatMap(r => { const g = edgeRulesOf(type, r, st.panelTypeConfig)[0]?.group; return g ? [`${low(r)} ${groupLabel(g).toLowerCase()}`] : []; });
+  return `${bands.length ? `band: ${bands.join(', ')} mm` : 'no edge band'} · ${conns.length ? `connectors: ${conns.join(', ')}` : 'no connectors'}`;
+}
+/** Tipin bütün kenar ayarlarını siler (bağlayıcı yok, bant yok). */
+export async function clearPanelRules(type: BandTypeId): Promise<void> {
+  const st = useAppStore.getState();
+  await saveEdgeBandConfig({ ...st.edgeBandConfig, rules: { ...st.edgeBandConfig.rules, [type]: {} } });
+  if (type !== 'door') await savePanelTypeConfig({ ...st.panelTypeConfig, rules: { ...st.panelTypeConfig.rules, [type]: { edges: {} } } });
+}
+/** Tipin bağlayıcılı BÜTÜN kenarlarının delik yüzü (tek tıkla hepsi; kenar kenar için `setEdgeGroup`). */
+export async function setTypeFlip(type: PanelTypeId, flipFace: boolean): Promise<void> {
+  const cfg = useAppStore.getState().panelTypeConfig, cur = typeRuleOf(type, cfg).edges, edges: PanelTypeRule['edges'] = {};
+  for (const e of Object.keys(cur) as PanelEdgeDir[]) edges[e] = rulesIn(cur, e).map(r => ({ group: r.group, ...(flipFace ? { flipFace: true } : {}) }));
+  await savePanelTypeConfig({ ...cfg, rules: { ...cfg.rules, [type]: { edges } } });
 }
 
 // ═════════════════════════════════════════════════ 5. BAĞLAYICI ═════════════════════════════════════════════════
@@ -891,7 +999,7 @@ export function bodyJoints(bodyId: string, st: St = useAppStore.getState()): Pan
       const aSign = roleOfDir(body, unit(a, 1), st, ec) === endRole ? 1 : roleOfDir(body, unit(a, -1), st, ec) === endRole ? -1 : 1;
       // Kolon / kiriş panelinde görünmeyen yüz = kolona / kirişe bakan yüz (panelin oturduğu gövde yüzünün dış yönü).
       const want = hiddenFaceRole(B.type, plane, body, B.info.box, B.thin, st);
-      const hidden = TYPE_BY_ID.get(B.type)?.group === 'boxing' ? (B.vf.normal[B.thin] >= 0 ? 1 : -1) : faceRoles[0] === want ? 1 : faceRoles[1] === want ? -1 : 1;
+      const hidden = TYPE_BY_ID.get(baseTypeOf(B.type))?.group === 'boxing' ? (B.vf.normal[B.thin] >= 0 ? 1 : -1) : faceRoles[0] === want ? 1 : faceRoles[1] === want ? -1 : 1;
       for (const A of slabs) {
         if (A === B || A.thin !== i) continue;
         const faceAt = s > 0 ? A.info.box.min.getComponent(i) : A.info.box.max.getComponent(i);
@@ -1253,7 +1361,7 @@ export async function seedConnectorSample(): Promise<void> {
 }
 
 // ═════════════════════════════════════════════════ 8. KENAR BANDI ═════════════════════════════════════════════════
-/* KİM NEYİ SÖYLER: bant tipi (panel tipi · kapak) × KENAR ROLÜ → bant kalınlığı (Accessories › Edge banding) · panel → kendi kenarını elle
+/* KİM NEYİ SÖYLER: bant tipi (panel tipi · kapak) × KENAR ROLÜ → bant kalınlığı (Accessories › Panel rules) · panel → kendi kenarını elle
    değiştirir (VirtualFace.edgeBands; kuralı da birleşim kuralını da ezer) · BİRLEŞİM → o kenarın boyu başka bir panele dayanıyorsa bant atılmaz
    (kural bant dese de).
    KENAR = panelin biçim ağındaki (Geometry.outlineGeometry: çizim uygulanmış, kanal / delik kesilmemiş) her KALINLIK YÜZÜ. Rolü, yüzün
@@ -1273,7 +1381,11 @@ export interface BandTypeDef { id: BandTypeId; label: string; short: string; gro
 export const BAND_TYPES: BandTypeDef[] = [...PANEL_TYPES.map(({ id, label, short, group, plane }) => ({ id, label, short, group, plane })),
   { id: 'door', label: 'Door', short: 'Door', group: 'door', plane: 'frontal' }];
 export const BAND_TYPE_GROUPS: Array<{ key: BandTypeDef['group']; label: string }> = [...PANEL_TYPE_GROUPS.filter(g => g.key !== 'free'), { key: 'door', label: 'Doors' }, { key: 'free', label: 'Other' }];
-export const bandTypeDef = (id: BandTypeId | null | undefined): BandTypeDef | undefined => BAND_TYPES.find(t => t.id === id);
+export const bandTypeDef = (id: BandTypeId | null | undefined, cfg?: PanelTypeConfig): BandTypeDef | undefined => {
+  const own = BAND_TYPES.find(t => t.id === id); if (own || !id || id === 'door') return own;
+  const d = panelTypeDef(id, cfg);
+  return d && { id: d.id, label: d.label, short: d.short, group: d.group, plane: d.plane };
+};
 /** Panelin bant tipi: kapak → 'door' · baza seti → yok · ötekiler panel tipi. */
 export function bandTypeOf(vf: VirtualFace | undefined | null, st: St = useAppStore.getState()): BandTypeId | null {
   if (!vf || vf.plinthId) return null;

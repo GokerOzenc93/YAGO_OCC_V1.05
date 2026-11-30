@@ -17,7 +17,7 @@ import {
   deleteBackGroupWithMembers,
 } from './BackService';
 import { doorJointForBond, moveDoorJointTo, isDoorPanel } from './DoorService';
-import { panelNameOf, panelTypeLabel, surfaceRuleOf } from './ConnectorService';
+import { liveType, panelNameOf, panelTypeLabel, surfaceRuleOf } from './ConnectorService';
 import {
   type BodyFace, type PlinthLegs, axisDirOfNormal, bodyFaceAt, bodyFaces, bodyFacesByRole, bodyFacesByRoleAll, bodyFrontAxis, plinthLegBoxes, plinthLegsOf,
   plinthSetsOf, removeQuickBodyPlinth, syncQuickBodyPlinth, setBodyFaceRole, setBodyFrontAxis,
@@ -2633,7 +2633,7 @@ export const customGroupName = (g: Pick<PanelGroup, 'name' | 'kind'>): string =>
   return n && n !== groupKindLabel(g.kind) ? n : '';
 };
 /** Grubun rolü (panel tipi): elle seçim, yoksa aracın varsayılanı (Accessories › Connector rules). */
-export const groupPanelType = (g: Pick<PanelGroup, 'kind' | 'panelType'>): PanelTypeId => g.panelType ?? surfaceRuleOf(g.kind === 'divider' ? 'divider' : 'shelf').def;
+export const groupPanelType = (g: Pick<PanelGroup, 'kind' | 'panelType'>): PanelTypeId => liveType(g.panelType) ?? surfaceRuleOf(g.kind === 'divider' ? 'divider' : 'shelf').def;
 /** Grubun adı: elle ad yoksa ROLÜN adı ("Fixed shelf" · "Adjustable shelf" · "Divider") — rol değişince ad da değişir. */
 export const groupName = (g: Pick<PanelGroup, 'name' | 'kind' | 'panelType'>): string => customGroupName(g) || panelTypeLabel(groupPanelType(g));
 

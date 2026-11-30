@@ -412,7 +412,8 @@ export const PANEL_EDGE_DIRS: Record<QuickBodyPanelKey, PanelEdgeDir[]> = {
 export const panelEdgeOf = (cfg: QuickBodyConfig, key: QuickBodyPanelKey, dir: PanelEdgeDir): number => cfg.ext?.[key]?.[dir] ?? 0;
 /* ───────── AKSESUAR KÜTÜPHANESİ (AccessoryService) ───────── */
 export type AccessoryUnit = 'mm' | 'cm' | 'm' | 'in';
-export type AccessoryCategory = 'legs' | 'rails' | 'hinges' | 'layers' | 'connectors' | 'layouts' | 'panelTypes' | 'edgeBands';
+/** 'panelTypes' = Panel rules: kenar bandı + bağlayıcı kuralları tek ekranda (eski ayrı 'edgeBands' ekranı bununla birleşti). */
+export type AccessoryCategory = 'legs' | 'rails' | 'hinges' | 'layers' | 'connectors' | 'layouts' | 'panelTypes';
 /** Aksesuar katmanı: kütüphane geneli liste; parça `layerId` ile bağlanır, katman rengi parçayı boyar. */
 export interface AccessoryLayer { id: string; name: string; color: string; createdAt: number }
 /** Delik (genel): aksesuar çerçevesinde silindir. `dir` delme yönü, `pos` ağız merkezi, `diameter` / `depth` mm.
@@ -448,11 +449,15 @@ export interface LegPreset {
 /* ───────── PANEL TİPLERİ + BAĞLAYICILAR (ConnectorService) ─────────
    Panel tipi = panelin dolaptaki görevi. Tip başına kenar kuralları (hangi kenara hangi bağlayıcı, nasıl dizilir) ve yüzey başına
    izinli tipler + varsayılan kütüphanede saklanır; ileride kenar bandı da aynı tip / kenar rolünü kullanır. */
-export type PanelTypeId =
+export type BasePanelTypeId =
   | 'leftSide' | 'rightSide' | 'top' | 'bottom' | 'rearPanel' | 'back' | 'divider' | 'fixedShelf' | 'adjustableShelf'
   | 'topFrontRailH' | 'topFrontRailV' | 'topRearRailH' | 'topRearRailV'
   | 'bottomFrontRailH' | 'bottomFrontRailV' | 'bottomRearRailH' | 'bottomRearRailV'
   | 'frontPlinth' | 'rearPlinth' | 'columnSide' | 'columnFront' | 'beamFront' | 'beamHoriz' | 'free';
+/** Panel tipi: yerleşik tip ya da onun KOPYASI (`<taban>~<kimlik>` — Accessories › Panel rules'ta "Duplicate"). Kopya tabanının yerine geçer
+ *  (aynı düzlem, aynı yüzeylerde sunulur), kendi adı ve kendi kenar kuralları (bağlayıcı + bant) vardır: "Fixed shelf 2 — arkada bağlayıcı yok". */
+export type PanelTypeId = BasePanelTypeId | `${BasePanelTypeId}~${string}`;
+export interface PanelTypeCopy { id: PanelTypeId; base: BasePanelTypeId; name: string }
 /** Panelin yerleştiği yüzey: gövde yüzü rolü, yüzün özel görevi (kolon / kiriş — Geometry.FaceKind) ya da iç panel aracı (raf / dikme / arkalık). */
 export type PanelSurface = PanelEdgeDir | 'shelf' | 'divider' | 'back' | 'columnSide' | 'columnFront' | 'beamFront' | 'beamHoriz';
 /* BAĞLAYICI SETİ (Accessories › Layout) — bağlayıcıdan ve panel tipinden BAĞIMSIZ kütüphane kaydı: birleşim boyunca hangi bağlayıcının nereye
@@ -511,9 +516,9 @@ export interface LegacyEdgeRule extends LegacyLayout { connectorId: string | nul
 /** Tip kuralı: kenar rolü (ön / arka / üst / alt / sol / sağ) → o kenar başka panele dayanıyorsa atılacak bağlayıcı grubu. */
 export interface PanelTypeRule { edges: Partial<Record<PanelEdgeDir, EdgeConnectorRule[]>> }
 export interface PanelSurfaceRule { allowed: PanelTypeId[]; def: PanelTypeId }
-export interface PanelTypeConfig { rules: Partial<Record<PanelTypeId, PanelTypeRule>>; surfaces: Partial<Record<PanelSurface, PanelSurfaceRule>> }
+export interface PanelTypeConfig { rules: Partial<Record<PanelTypeId, PanelTypeRule>>; surfaces: Partial<Record<PanelSurface, PanelSurfaceRule>>; /** tip kopyaları (sıra = oluşturulma) */ copies?: PanelTypeCopy[] }
 /** Kayıttan gelen ayar → güncel biçim (liste). Dizilimsiz ESKİ kurallar (bağlayıcı + gömülü dizilim) açılışta çevrilmek üzere korunur. */
-export function normalizePanelTypeConfig(raw: { rules?: unknown; surfaces?: unknown } | null | undefined): PanelTypeConfig {
+export function normalizePanelTypeConfig(raw: { rules?: unknown; surfaces?: unknown; copies?: unknown } | null | undefined): PanelTypeConfig {
   const rules: PanelTypeConfig['rules'] = {};
   for (const [type, rule] of Object.entries((raw?.rules ?? {}) as Record<string, { edges?: Record<string, unknown> } | undefined>)) {
     const edges: PanelTypeRule['edges'] = {};
@@ -523,7 +528,11 @@ export function normalizePanelTypeConfig(raw: { rules?: unknown; surfaces?: unkn
     }
     rules[type as PanelTypeId] = { edges };
   }
-  return { rules, surfaces: (raw?.surfaces ?? {}) as PanelTypeConfig['surfaces'] };
+  const seen = new Set<string>();
+  const copies = (Array.isArray(raw?.copies) ? raw.copies as Array<Partial<PanelTypeCopy> | null> : []).filter((c): c is PanelTypeCopy =>
+    !!c && typeof c.id === 'string' && typeof c.base === 'string' && c.id.startsWith(`${c.base}~`) && !seen.has(c.id) && !!seen.add(c.id))
+    .map(c => ({ id: c.id, base: c.base, name: String(c.name ?? '').trim() || 'Panel' }));
+  return { rules, surfaces: (raw?.surfaces ?? {}) as PanelTypeConfig['surfaces'], ...(copies.length ? { copies } : {}) };
 }
 /* KENAR BANDI (ConnectorService › 8, arayüz Accessories › Edge banding). Kural = BANT TİPİ (panel tipi + kapak) × KENAR ROLÜ → bant kalınlığı
    (mm; 0 / yok = bantsız). Kenar rolü panelin o yüzünün baktığı gövde yüzü rolüdür (ön / arka / sol / sağ / üst / alt) — çıkarma ile oluşan

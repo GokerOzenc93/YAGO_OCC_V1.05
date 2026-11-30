@@ -1,5 +1,5 @@
-/* AKSESUAR SEKMESİ — kategori soldaki raydan (Legs · Connector · Layout · Rules · Edge banding · Layers); Assembly / Parameters ile aynı parçalar.
-   Panel tipleri (temsili dolap · üstten görünüş · kenar dizilimi) ve bağlayıcılar dosyanın ikinci yarısında (çekirdek: ConnectorService).
+/* AKSESUAR SEKMESİ — kategori soldaki raydan (Legs · Connector · Connector layout · Panel rules · Layers); Assembly / Parameters ile aynı parçalar.
+   Panel kuralları (temsili dolap → tek parça: kenar bandı + bağlayıcı, rol kopyaları) ve bağlayıcılar dosyanın ikinci yarısında (çekirdek: ConnectorService).
    Ayak modeli: 3 yuva (Top · Middle · Bottom), her parça nihai ölçü + taşıma + Stretch + katman; delikler önizlemede parça yüzüne
    tıklanarak eklenir (yön = yüz normali, parçaya bağlı). Ayak seti ("kaset") = model + köşe düzeni + mesafeler + yükseklik; yerleşim
    otomatik (gövde yüz rolleri). Katmanlar kütüphane geneli (ad + renk). Kütüphane IndexedDB'de. */
@@ -7,11 +7,11 @@ import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 're
 import * as THREE from 'three';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { ContactShadows, GizmoHelper, Grid, Html, Line, OrbitControls, useGizmoContext } from '@react-three/drei';
-import { Plus, Trash2, Upload, Pencil, RotateCcw, Drill, Check, ChevronDown, Copy, FlaskConical, Crosshair, Magnet, Maximize2, Minus, MousePointer2, PenLine, Scissors, Spline, Square, BoxSelect, Star, Circle as CircleIcon } from 'lucide-react';
+import { Plus, Trash2, Upload, Pencil, RotateCcw, Drill, Check, ChevronDown, Copy, CopyPlus, ArrowLeft, RefreshCw, FlaskConical, Crosshair, Magnet, Maximize2, Minus, MousePointer2, PenLine, Scissors, Spline, Square, BoxSelect, Star, Circle as CircleIcon } from 'lucide-react';
 import {
   type AccessoryLayer, type AccessoryUnit, type ConnHole, type ConnOp, type ConnOpType, type ConnPart, type ConnShape, type ConnSurface, type Connector, type ConnectorGroup, type ConnectorLayoutSet,
   type HoleSpec, type LayoutKind, type LayoutLine, type LegModel, type LegModelPart, type LegPartRole, type LegPreset, type PanelEdgeDir, type PanelSurface,
-  type PanelTypeConfig, type PanelTypeId, type StepEnds, type BandTypeId, type EdgeBandConfig, useAppStore, useStoreFields,
+  type PanelTypeConfig, type PanelTypeId, type BasePanelTypeId, type StepEnds, type BandTypeId, useAppStore, useStoreFields,
 } from '../store';
 import { UI_FONT, useEscapeOwner } from './Ui';
 import { type AxisDir, type Vec3, round1, standardLegRules } from './Geometry';
@@ -27,12 +27,14 @@ import {
   BandPicker, BandSwatch, unitTxt,
 } from './Assembly';
 import {
-  CONN_REP, CONN_SURFACES, EDGE_ENDS, EDGE_LABEL, PANEL_SURFACES, PANEL_TYPES, PANEL_TYPE_GROUPS, PLANE_EDGES, PLANE_LABEL, type PanelPlane, candidateTypesFor, cloneConnector,
+  CONN_REP, CONN_SURFACES, EDGE_ENDS, EDGE_LABEL, PANEL_SURFACES, type PanelPlane, candidateTypesFor, cloneConnector,
   connOpSummary, connShapeClosed, connShapePoints, connSurfaceCoords, connSurfaceDepth, connSurfaceExtent, connSurfacePoint, connThickness, connectorUseCount, deleteConnector, addSampleConnector,
-  edgeRulesOf, newConnHole, newConnOp, newConnPart, newConnector, panelTypeDef, panelTypeLabel, panelTypeShort, saveConnector, setEdgeGroup, setSurfaceRule,
-  surfaceLabel, surfaceRuleOf, typeEdgeCount, LAYOUT_KINDS, MAX_LAYOUT_POINTS, MAX_LAYOUT_STEPS, cloneLayoutSet, deleteLayoutSet, layoutKindLabel, layoutUseCount, lineApplies,
-  linePositions, lineRangeText, lineSummary, newLayoutLine, pointD, pointPos, rearIsMin, frontIsMin, stepEndsOf, isHandList, LIST_EQUAL_COUNT, LIST_EQUAL_GAP, newLayoutSet, saveLayoutSet, holeFaceHint, holeFaceOptions, CONNECTOR_GROUPS, defaultSetOf, groupLabel, newRuleLine, ruleIdOf, setDefaultLayout, setGroupOf, setsOfGroup,
-  BAND_COLORS, BAND_TYPES, BAND_TYPE_GROUPS, bandEdgeCount, bandMm, bandRuleOf, bandTypeDef, bodyBandTotals, fmtBand, patchEdgeBandConfig, setBandRule,
+  edgeRulesOf, newConnHole, newConnOp, newConnPart, newConnector, panelTypeLabel, panelTypeShort, saveConnector, setEdgeGroup, setSurfaceRule,
+  surfaceLabel, surfaceRuleOf, LAYOUT_KINDS, MAX_LAYOUT_POINTS, MAX_LAYOUT_STEPS, cloneLayoutSet, deleteLayoutSet, layoutKindLabel, layoutUseCount, lineApplies,
+  linePositions, lineSummary, newLayoutLine, pointD, pointPos, rearIsMin, frontIsMin, stepEndsOf, isHandList, LIST_EQUAL_COUNT, LIST_EQUAL_GAP, newLayoutSet, saveLayoutSet, holeFaceHint, holeFaceOptions, CONNECTOR_GROUPS, defaultSetOf, groupLabel, newRuleLine, ruleIdOf, setDefaultLayout, setGroupOf, setsOfGroup,
+  BAND_COLORS, bandMm, bandRuleOf, bandTypeDef, bodyBandTotals, fmtBand, patchEdgeBandConfig, setBandRule,
+  CONN_GROUP_COLOR, allPanelTypes, baseTypeOf, clearPanelRules, copiesOf, copyPanelRules, deletePanelType, duplicatePanelType, isTypeCopy, liveType, panelRuleSummary, panelTypeUseCount,
+  renamePanelType, setTypeFlip, typeFlipOf,
 } from './ConnectorService';
 import { syncPlinthSetsUsingPreset } from './PlinthService';
 import { fmt1, stop } from './PanelSchematics';
@@ -723,13 +725,18 @@ function LayersPanel() {
   );
 }
 
-/* ═════════════════════════════════ PANEL TİPLERİ ═════════════════════════════════
-   1) TEMSİLİ DOLAP (3B, döndürülebilir): her parça bir panel tipi — tıkla, seç. Sol arka köşede kolon, üst arkada kiriş: onları dönen paneller
-      (Column side / front · Beam front / horizontal) de dolabın parçası. Üst / alt tam panel ↔ kayıtlar sol üstteki seçimle değişir.
-   2) Seçili tipin ÜSTTEN GÖRÜNÜŞÜ: dört kenar, üzerlerinde bağlayıcıların gerçek delik izleri. Kenara tık → o kenar açılır.
-   3) KENAR ŞERİDİ: seçili kenar boyunca dizilim — bir kenarda 4'e kadar ayrı bağlayıcı, her biri kendi renginde ve kendi dizilimiyle. Baştaki /
-      sondaki bağlayıcı şeritte SÜRÜKLENİR; "Joint length" kaydırıcısı dizilimin kısa / uzun birleşimde nasıl davrandığını gösterir.
-   Her değişiklik anında kaydedilir ve gövdeler yeniden üretilir (sürükleme bırakılınca). */
+/* ═════════════════════════════════ PANEL KURALLARI (kenar bandı + bağlayıcı — tek ekran) ═════════════════════════════════
+   Kural = panel rolü (tipi) × kenar rolü → BANT kalınlığı + BAĞLAYICI grubu (sabit · hareketli) + DELİK YÜZÜ. İkisi de aynı parçanın aynı
+   kenarlarına verildiği için tek ekranda, panelin kendi üzerinde tanımlanır (çekirdek: ConnectorService).
+   1) TEMSİLİ DOLAP (3B, döndürülebilir): her parça bir rol. Kalınlık yüzleri kurala göre boyalı — mavi = bantlı · kahverengi = ham levha;
+      bağlayıcılı kenarda, deliklerin gireceği geniş yüzün kenarı boyunca grup renginde çizgi (petrol = sabit · mor = hareketli). Parçaya tık →
+      seçilir; "Edit" (ya da çift tık) → öteki parçalar animasyonla DAĞILIR, yalnız o parça kalır, kamera ona döner.
+   2) TEK PARÇA (düzenleme): kenara (ya da kenarın etiketine) tık → o kenarın kartı açılır: bant · bağlayıcı grubu · delik yüzü · dizilim
+      önizlemesi. Parçanın GENİŞ YÜZÜNE tık → delikler o yüze alınır (kenar seçiliyse o kenarın, değilse bütün kenarların). Bağlayıcı noktaları
+      grubun varsayılan setinden, parçanın gerçek kenar boyunda, gerçek delik iziyle çizilir.
+   3) ROL KOPYALARI: rol çoğaltılır ("Fixed shelf 2"), adı değişir, kendi kuralı olur ("arkada bağlayıcı yok"); panel yerleştirilirken o yüzeyin
+      rol seçenekleri arasında çıkar (Assembly › yerleştirme şeridi). Ayarlar aynı bakıştaki başka rollere kopyalanabilir.
+   Her değişiklik anında kaydedilir; sahne yeniden boyanır / bağlayıcılı gövdeler yeniden üretilir. */
 const PT = { stroke: '#8a8073', fill: '#efe6d4', ghost: '#cfc7bc', sel: '#ea580c', ink: '#44403c', mute: '#a39b91', dark: '#292524' } as const;
 /** Kenardaki bağlayıcıların renkleri (sıra numarasına göre): turuncu · petrol · mor · hardal. */
 const RULE_COLORS = ['#ea580c', '#0f766e', '#6d5fa3', '#a16207'] as const;
@@ -740,49 +747,55 @@ const MESH_RAY = THREE.Mesh.prototype.raycast, NO_RAY = () => null;
 /** Temsili dolap (mm, gövde-yerel: x sol → sağ · y yukarı · z arka → ön). cw × cd = kolon (sol arka köşe) · bh × bd = kiriş (üst arka). */
 const CAB = { W: 900, H: 780, D: 540, T: 18, PL: 100, cw: 160, cd: 140, bh: 130, bd: 200 } as const;
 type CabBuild = 'panels' | 'railsH' | 'railsV';
-/** Parça: kutu ya da `ax` ekseni boyunca çekilmiş çokgen (çentikli yan / alt / raf). Çokgen ekseni izleyen iki eksende: ax 0 → (y, z) · 1 → (z, x). */
-type CabPart = { type: PanelTypeId; box?: [Vec3, Vec3]; ex?: { ax: 0 | 1; from: number; to: number; poly: Array<[number, number]> }; pale?: boolean };
-function cabinetParts(build: CabBuild, rearPanel: boolean): CabPart[] {
+/** Dolaptaki parça = yerleşik rol (kopyalar tabanlarının parçasında gösterilir) ya da kapak. */
+type CabKey = BasePanelTypeId | 'door';
+/** Parça: `ax` (kalınlık) ekseni boyunca çekilmiş çokgen. Çokgen ekseni izleyen iki eksende: ax 0 → (y, z) · 1 → (z, x) · 2 → (x, y). */
+type CabPart = { key: CabKey; ax: 0 | 1 | 2; from: number; to: number; poly: Array<[number, number]>; pale?: boolean };
+const AXV = [new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, 0, 1)];
+const to3 = (ax: number, u: number, v: number, t: number): Vec3 => { const p: Vec3 = [0, 0, 0]; p[ax] = t; p[(ax + 1) % 3] = u; p[(ax + 2) % 3] = v; return p; };
+/** Kutu → parça: kalınlık = en küçük ölçü. */
+function boxPart(key: CabKey, a: Vec3, b: Vec3, pale?: boolean): CabPart {
+  const size = [0, 1, 2].map(i => b[i] - a[i]), ax = size.indexOf(Math.min(...size)) as 0 | 1 | 2, u = (ax + 1) % 3, v = (ax + 2) % 3;
+  return { key, ax, from: a[ax], to: b[ax], poly: [[a[u], a[v]], [b[u], a[v]], [b[u], b[v]], [a[u], b[v]]], pale };
+}
+function cabinetParts(build: CabBuild, rearPanel: boolean, door: boolean): CabPart[] {
   const { W, H, D, T, PL, cw, cd, bh, bd } = CAB;
   const yB = PL + T, yU = H - bh - T, zB = 18, xd = 500;
-  const box = (type: PanelTypeId, a: Vec3, b: Vec3, pale?: boolean): CabPart => ({ type, box: [a, b], pale });
   const parts: CabPart[] = [
-    { type: 'leftSide', ex: { ax: 0, from: 0, to: T, poly: [[0, cd], [H - bh, cd], [H - bh, bd], [H, bd], [H, D], [0, D]] } },
-    { type: 'rightSide', ex: { ax: 0, from: W - T, to: W, poly: [[0, 0], [H - bh, 0], [H - bh, bd], [H, bd], [H, D], [0, D]] } },
-    rearPanel ? box('rearPanel', [cw + T, yB, 0], [W - T, yU, 18]) : box('back', [cw + T, yB, 10], [W - T, yU, 18], true),
-    box('columnSide', [cw, yB, 0], [cw + T, yU, cd + T]), box('columnFront', [T, yB, cd], [cw, yU, cd + T]),
-    { type: 'beamHoriz', ex: { ax: 1, from: yU, to: yU + T, poly: [[zB, cw], [zB, W - T], [bd + T, W - T], [bd + T, T], [cd, T], [cd, cw]] } },
-    box('beamFront', [T, H - bh, bd], [W - T, H - T, bd + T]),
-    { type: 'divider', ex: { ax: 0, from: xd, to: xd + T, poly: [[yB, zB], [yU, zB], [yU, bd + T], [H - T, bd + T], [H - T, D - 20], [yB, D - 20]] } },
-    { type: 'fixedShelf', ex: { ax: 1, from: 430, to: 448, poly: [[zB, cw + T], [zB, xd], [D - 20, xd], [D - 20, T], [cd + T, T], [cd + T, cw + T]] } },
-    box('adjustableShelf', [xd + T + 1, 330, zB + 2], [W - T - 1, 348, D - 45]),
-    box('frontPlinth', [T, 0, D - 50 - T], [W - T, PL, D - 50]), box('rearPlinth', [cw + T, 0, 60], [W - T, PL, 60 + T]),
+    { key: 'leftSide', ax: 0, from: 0, to: T, poly: [[0, cd], [H - bh, cd], [H - bh, bd], [H, bd], [H, D], [0, D]] },
+    { key: 'rightSide', ax: 0, from: W - T, to: W, poly: [[0, 0], [H - bh, 0], [H - bh, bd], [H, bd], [H, D], [0, D]] },
+    rearPanel ? boxPart('rearPanel', [cw + T, yB, 0], [W - T, yU, 18]) : boxPart('back', [cw + T, yB, 10], [W - T, yU, 18], true),
+    boxPart('columnSide', [cw, yB, 0], [cw + T, yU, cd + T]), boxPart('columnFront', [T, yB, cd], [cw, yU, cd + T]),
+    { key: 'beamHoriz', ax: 1, from: yU, to: yU + T, poly: [[zB, cw], [zB, W - T], [bd + T, W - T], [bd + T, T], [cd, T], [cd, cw]] },
+    boxPart('beamFront', [T, H - bh, bd], [W - T, H - T, bd + T]),
+    { key: 'divider', ax: 0, from: xd, to: xd + T, poly: [[yB, zB], [yU, zB], [yU, bd + T], [H - T, bd + T], [H - T, D - 20], [yB, D - 20]] },
+    { key: 'fixedShelf', ax: 1, from: 430, to: 448, poly: [[zB, cw + T], [zB, xd], [D - 20, xd], [D - 20, T], [cd + T, T], [cd + T, cw + T]] },
+    boxPart('adjustableShelf', [xd + T + 1, 330, zB + 2], [W - T - 1, 348, D - 45]),
+    boxPart('frontPlinth', [T, 0, D - 50 - T], [W - T, PL, D - 50]), boxPart('rearPlinth', [cw + T, 0, 60], [W - T, PL, 60 + T]),
   ];
   if (build === 'panels') {
-    parts.push(box('top', [T, H - T, bd], [W - T, H, D]),
-      { type: 'bottom', ex: { ax: 1, from: PL, to: PL + T, poly: [[0, cw], [0, W - T], [D, W - T], [D, T], [cd, T], [cd, cw]] } });
+    parts.push(boxPart('top', [T, H - T, bd], [W - T, H, D]),
+      { key: 'bottom', ax: 1, from: PL, to: PL + T, poly: [[0, cw], [0, W - T], [D, W - T], [D, T], [cd, T], [cd, cw]] });
   } else if (build === 'railsH') {
-    parts.push(box('topFrontRailH', [T, H - T, D - 110], [W - T, H, D]), box('topRearRailH', [T, H - T, bd], [W - T, H, bd + 110]),
-      box('bottomFrontRailH', [T, PL, D - 110], [W - T, PL + T, D]), box('bottomRearRailH', [cw, PL, 0], [W - T, PL + T, 110]));
+    parts.push(boxPart('topFrontRailH', [T, H - T, D - 110], [W - T, H, D]), boxPart('topRearRailH', [T, H - T, bd], [W - T, H, bd + 110]),
+      boxPart('bottomFrontRailH', [T, PL, D - 110], [W - T, PL + T, D]), boxPart('bottomRearRailH', [cw, PL, 0], [W - T, PL + T, 110]));
   } else {
-    parts.push(box('topFrontRailV', [T, H - 90, D - T], [W - T, H, D]), box('topRearRailV', [T, H - 90, bd + T], [W - T, H, bd + 2 * T]),
-      box('bottomFrontRailV', [T, PL, D - T], [W - T, PL + 90, D]), box('bottomRearRailV', [cw + T, PL, zB], [W - T, PL + 90, zB + T]));
+    parts.push(boxPart('topFrontRailV', [T, H - 90, D - T], [W - T, H, D]), boxPart('topRearRailV', [T, H - 90, bd + T], [W - T, H, bd + 2 * T]),
+      boxPart('bottomFrontRailV', [T, PL, D - T], [W - T, PL + 90, D]), boxPart('bottomRearRailV', [cw + T, PL, zB], [W - T, PL + 90, zB + T]));
   }
+  // Kapak: önü örter (içerisi görünmez) — yalnız "Door" seçiliyken çizilir.
+  if (door) parts.push(boxPart('door', [3, PL + 3, D + 2], [W - 3, H - 3, D + 2 + T]));
   return parts;
 }
-/** Tipin göründüğü kuruluş: kayıt tipi → kayıtlı kuruluş, üst / alt panel → tam panelli; ötekiler kuruluşu değiştirmez. */
-const buildOfType = (t: PanelTypeId): CabBuild | null =>
-  (/Rail[HV]$/.test(t) ? (t.endsWith('H') ? 'railsH' : 'railsV') : t === 'top' || t === 'bottom' ? 'panels' : null);
-function cabGeometry(p: Pick<CabPart, 'box' | 'ex'>): THREE.BufferGeometry {
-  if (p.box) {
-    const [a, b] = p.box, g = new THREE.BoxGeometry(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
-    return g.translate((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2);
-  }
-  const { ax, from, to, poly } = p.ex!;
-  const g = new THREE.ExtrudeGeometry(new THREE.Shape(poly.map(([u, v]) => new THREE.Vector2(u, v))), { depth: to - from, bevelEnabled: false });
+function cabGeometry(p: Pick<CabPart, 'ax' | 'from' | 'to' | 'poly'>): THREE.BufferGeometry {
+  const g = new THREE.ExtrudeGeometry(new THREE.Shape(p.poly.map(([u, v]) => new THREE.Vector2(u, v))), { depth: p.to - p.from, bevelEnabled: false });
   // Çokgen düzlemi (u, v) + çekme yönü → gövde eksenleri; taban sağ-elli kalır (yüzler ters dönmez).
-  const e = [new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, 0, 1)];
-  return g.applyMatrix4(new THREE.Matrix4().makeBasis(e[(ax + 1) % 3], e[(ax + 2) % 3], e[ax]).setPosition(e[ax].clone().multiplyScalar(from)));
+  return g.applyMatrix4(new THREE.Matrix4().makeBasis(AXV[(p.ax + 1) % 3], AXV[(p.ax + 2) % 3], AXV[p.ax]).setPosition(AXV[p.ax].clone().multiplyScalar(p.from)));
+}
+/** Parçanın geniş yüzü (düz çokgen; `sign` + → `to` yüzü): üzerine gelinen yüzün vurgusu. */
+function cabFaceGeometry(p: CabPart, sign: 1 | -1): THREE.BufferGeometry {
+  const g = new THREE.ShapeGeometry(new THREE.Shape(p.poly.map(([u, v]) => new THREE.Vector2(u, v))));
+  return g.applyMatrix4(new THREE.Matrix4().makeBasis(AXV[(p.ax + 1) % 3], AXV[(p.ax + 2) % 3], AXV[p.ax]).setPosition(AXV[p.ax].clone().multiplyScalar(sign > 0 ? p.to + 0.7 : p.from - 0.7)));
 }
 /** Katının keskin kenarları → çizgi parçası noktaları (kalın çizgi için; ince `lineSegments` panelleri seçtirmiyordu). */
 function edgeSegments(geo: THREE.BufferGeometry): Vec3[] {
@@ -791,122 +804,505 @@ function edgeSegments(geo: THREE.BufferGeometry): Vec3[] {
   e.dispose();
   return out;
 }
-const CAB_TONE = { wood: '#efe0c6', pale: '#f8f2e6', hover: '#e0c79c', sel: '#f4a261', edge: '#4d453c', selEdge: '#b93c08', concrete: '#c4bfb7', concreteEdge: '#8d8780' } as const;
-/** Dolap parçası: ahşap tonunda katı + koyu kenar çizgisi. Seçili parça turuncu ve öteki panellerin ARKASINDAN da görünür (röntgen). */
-/** Örnek dolabın eksen yönü → kenar rolü (x sol → sağ · y yukarı · z arka → ön). */
+const CAB_TONE = { wood: '#efe0c6', pale: '#f8f2e6', hover: '#e0c79c', edge: '#4d453c', selEdge: '#b93c08', concrete: '#c4bfb7', concreteEdge: '#8d8780' } as const;
+/** Örnek dolabın eksen yönü → kenar rolü (x sol → sağ · y yukarı · z arka → ön) ve tersi. */
 const CAB_ROLE: Array<[PanelEdgeDir, PanelEdgeDir]> = [['left', 'right'], ['bottom', 'top'], ['rear', 'front']];
-type CabBand = { of: (type: PanelTypeId, role: PanelEdgeDir) => number; sig: string };
-/** Kenar bandı kipinde parçanın köşe renkleri: geniş yüzler + bantlı kenarlar ahşap tonu, bantsız kenarlar ham levha rengi. */
-function cabBandColors(geo: THREE.BufferGeometry, part: CabPart, band: CabBand): THREE.BufferAttribute {
+const ROLE_VEC: Record<PanelEdgeDir, Vec3> = { left: [-1, 0, 0], right: [1, 0, 0], bottom: [0, -1, 0], top: [0, 1, 0], rear: [0, 0, -1], front: [0, 0, 1] };
+const CAB_PLANE = ['side', 'horizontal', 'frontal'] as const;
+/** Kenar satırlarının sırası (önce ön: en çok ayarlanan kenar). */
+const EDGE_ROW_ORDER: PanelEdgeDir[] = ['front', 'rear', 'left', 'right', 'top', 'bottom'];
+const add3 = (a: Vec3, b: Vec3, k = 1): Vec3 => [a[0] + b[0] * k, a[1] + b[1] * k, a[2] + b[2] * k];
+const dotV = (a: Vec3, b: Vec3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+/** Parçanın kenarı = çokgenin bir kenarı (kalınlığın ortasında a → b); rol = dış normalin baktığı yön. Çentikli parçada aynı role birden çok kenar bakar. */
+type PartEdge = { role: PanelEdgeDir; a: Vec3; b: Vec3; n: Vec3; len: number };
+type PartInfo = { plane: Exclude<PanelPlane, 'any'>; roles: PanelEdgeDir[]; edges: PartEdge[]; center: Vec3; /** kutunun yarı ölçüleri */ half: Vec3; mid: number; thick: number };
+function partInfo(p: CabPart): PartInfo {
+  const { ax, poly } = p, mid = (p.from + p.to) / 2, n = poly.length;
+  let area = 0;
+  for (let i = 0; i < n; i++) { const [u, v] = poly[i], [u2, v2] = poly[(i + 1) % n]; area += u * v2 - u2 * v; }
+  const k = area > 0 ? 1 : -1;
+  const edges: PartEdge[] = poly.map(([u, v], i) => {
+    const [u2, v2] = poly[(i + 1) % n], du = u2 - u, dv = v2 - v, len = Math.hypot(du, dv) || 1;
+    const nrm = to3(ax, (k * dv) / len, (-k * du) / len, 0), a = [0, 1, 2].reduce((m, j) => (Math.abs(nrm[j]) > Math.abs(nrm[m]) ? j : m), 0);
+    return { role: CAB_ROLE[a][nrm[a] > 0 ? 1 : 0], a: to3(ax, u, v, mid), b: to3(ax, u2, v2, mid), n: nrm, len: round1(len) };
+  });
+  const us = poly.map(q => q[0]), vs = poly.map(q => q[1]);
+  const lo = to3(ax, Math.min(...us), Math.min(...vs), p.from), hi = to3(ax, Math.max(...us), Math.max(...vs), p.to);
+  const plane = CAB_PLANE[ax];
+  return {
+    plane, roles: EDGE_ROW_ORDER.filter(r => edges.some(e => e.role === r)), edges, mid, thick: p.to - p.from,
+    center: [(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, (lo[2] + hi[2]) / 2], half: [(hi[0] - lo[0]) / 2, (hi[1] - lo[1]) / 2, (hi[2] - lo[2]) / 2],
+  };
+}
+/** Rolün en uzun kenarı (etiketin durduğu, dizilim önizlemesinin boyunu veren kenar). */
+const mainEdgeOf = (info: PartInfo, role: PanelEdgeDir): PartEdge | undefined => info.edges.filter(e => e.role === role).sort((x, y) => y.len - x.len)[0];
+/** Yüz deliklerinin VARSAYILAN (görünmeyen) geniş yüzü, kalınlık ekseninde işaret olarak — çekirdekteki `hiddenFaceRole` ile aynı kural:
+ *  üst panel / üst kayıt → üst · öteki yataylar → alt · önsel → arka · yan → dolabın ortasından uzağa (tam ortada sol) · kolon / kiriş paneli →
+ *  kolona / kirişe bakan yüz. `flip` öteki yüze alır. */
+function holeFaceSign(part: CabPart, info: PartInfo, flip: boolean): 1 | -1 {
+  const hidden = part.key === 'beamHoriz' ? 1 : part.key === 'columnSide' || part.key === 'columnFront' || part.key === 'beamFront' ? -1
+    : info.plane === 'horizontal' ? (part.key.startsWith('top') ? 1 : -1) : info.plane === 'frontal' ? -1 : info.mid > CAB.W / 2 + 1 ? 1 : -1;
+  return (flip ? -hidden : hidden) as 1 | -1;
+}
+/** Parçanın köşe renkleri: geniş yüzler ahşap tonu · kalınlık yüzleri kurala göre — bantlı = bant rengi (mavi), bantsız = ham levha (kahverengi). */
+function cabColors(geo: THREE.BufferGeometry, part: CabPart, bandOf: (role: PanelEdgeDir) => number): THREE.BufferAttribute {
   const pos = geo.getAttribute('position'), nrm = geo.getAttribute('normal'), col = new Float32Array(pos.count * 3);
-  const size = part.box ? [0, 1, 2].map(a => part.box![1][a] - part.box![0][a]) : null, thin = part.ex ? part.ex.ax : size!.indexOf(Math.min(...size!));
-  const tone = new THREE.Color(part.pale ? CAB_TONE.pale : CAB_TONE.wood), raw = new THREE.Color(BAND_COLORS.raw);
+  const tone = new THREE.Color(part.pale ? CAB_TONE.pale : CAB_TONE.wood), raw = new THREE.Color(BAND_COLORS.raw), band = new THREE.Color(BAND_COLORS.band);
   for (let i = 0; i < pos.count; i++) {
     const n = [nrm.getX(i), nrm.getY(i), nrm.getZ(i)], a = [0, 1, 2].reduce((m, k) => (Math.abs(n[k]) > Math.abs(n[m]) ? k : m), 0);
-    const c = a === thin || band.of(part.type, CAB_ROLE[a][n[a] > 0 ? 1 : 0]) > 0 ? tone : raw;
+    const c = a === part.ax ? tone : bandOf(CAB_ROLE[a][n[a] > 0 ? 1 : 0]) > 0 ? band : raw;
     col[i * 3] = c.r; col[i * 3 + 1] = c.g; col[i * 3 + 2] = c.b;
   }
   return new THREE.BufferAttribute(col, 3);
 }
-function CabinetPartMesh({ part, state, band, onOver, onOut, onPick }: { part: CabPart; state: 'sel' | 'hover' | 'idle'; band?: CabBand; onOver: () => void; onOut: () => void; onPick: () => void }) {
+/** Yüz normali → geniş yüz (işaret) ya da kenar rolü. */
+function hitOf(part: CabPart, n: THREE.Vector3 | undefined): { face: 1 | -1 } | { role: PanelEdgeDir } | null {
+  if (!n) return null;
+  const v = [n.x, n.y, n.z], a = [0, 1, 2].reduce((m, k) => (Math.abs(v[k]) > Math.abs(v[m]) ? k : m), 0);
+  return a === part.ax ? { face: v[a] > 0 ? 1 : -1 } : { role: CAB_ROLE[a][v[a] > 0 ? 1 : 0] };
+}
+/** Dolap parçası: ahşap tonunda katı (kalınlık yüzleri bant kuralına göre boyalı) + koyu kenar çizgisi. Seçili parça turuncu çerçeveli ve öteki
+ *  panellerin ARKASINDAN da görünür (röntgen). `mode`: 'pick' = dolapta seçilir · 'edit' = tek parça: geniş yüzü delik yüzü olarak tıklanır ·
+ *  'off' = ışına yanıt vermez (dağılmış parça). */
+function CabinetPartMesh({ part, state, mode, bandOf, paintSig, faceTint, onOver, onOut, onPick, onEdit, onFaceHover, onFace }: {
+  part: CabPart; state: 'sel' | 'hover' | 'idle'; mode: 'pick' | 'edit' | 'off'; bandOf: (role: PanelEdgeDir) => number; paintSig: string;
+  /** düzenlemede üzerine gelinen geniş yüz + rengi */ faceTint?: { sign: 1 | -1; color: string } | null;
+  onOver?: () => void; onOut?: () => void; onPick?: () => void; onEdit?: () => void; onFaceHover?: (sign: 1 | -1 | null) => void; onFace?: (sign: 1 | -1) => void;
+}) {
   const gl = useThree(s => s.gl), invalidate = useThree(s => s.invalidate);
   const geo = useMemo(() => cabGeometry(part), [part]);
   const lines = useMemo(() => edgeSegments(geo), [geo]);
+  const tintGeo = useMemo(() => (faceTint ? cabFaceGeometry(part, faceTint.sign) : null), [part, faceTint?.sign]);   // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => geo.dispose(), [geo]);
-  // Kenar bandı kipi: renk köşelerde (malzeme beyaz); seçili parça yalnız turuncu çerçeve + ince örtüyle belirtilir (bantlar görünür kalsın).
-  useMemo(() => { if (band) { geo.setAttribute('color', cabBandColors(geo, part, band)); invalidate(); } }, [geo, part, band?.sig]);   // eslint-disable-line react-hooks/exhaustive-deps
-  const sel = state === 'sel';
+  useEffect(() => () => tintGeo?.dispose(), [tintGeo]);
+  useMemo(() => { geo.setAttribute('color', cabColors(geo, part, bandOf)); invalidate(); }, [geo, part, paintSig]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const sel = state === 'sel', edit = mode === 'edit';
+  const cursor = (c: string) => { gl.domElement.style.cursor = c; };
   return (
     <group>
-      <mesh geometry={geo} onClick={e => { e.stopPropagation(); if (e.delta < 5) onPick(); }}
-        onPointerOver={e => { e.stopPropagation(); onOver(); gl.domElement.style.cursor = 'pointer'; }} onPointerOut={() => { onOut(); gl.domElement.style.cursor = ''; }}>
-        <meshStandardMaterial key={band ? 'band' : 'plain'} vertexColors={!!band} roughness={0.92} polygonOffset polygonOffsetFactor={1} polygonOffsetUnits={1}
-          color={band ? (state === 'hover' ? '#ecdfca' : '#ffffff') : sel ? CAB_TONE.sel : state === 'hover' ? CAB_TONE.hover : part.pale ? CAB_TONE.pale : CAB_TONE.wood} />
+      <mesh geometry={geo} raycast={mode === 'off' ? NO_RAY : MESH_RAY}
+        onClick={e => { e.stopPropagation(); if (e.delta >= 5) return; if (edit) { const h = hitOf(part, e.face?.normal); if (h && 'face' in h) onFace?.(h.face); } else onPick?.(); }}
+        onDoubleClick={e => { e.stopPropagation(); if (!edit) onEdit?.(); }}
+        onPointerMove={edit ? e => { e.stopPropagation(); const h = hitOf(part, e.face?.normal); onFaceHover?.(h && 'face' in h ? h.face : null); } : undefined}
+        onPointerOver={e => { e.stopPropagation(); if (!edit) { onOver?.(); cursor('pointer'); } }}
+        onPointerOut={() => { if (edit) onFaceHover?.(null); else onOut?.(); cursor(''); }}>
+        <meshStandardMaterial vertexColors roughness={0.92} polygonOffset polygonOffsetFactor={1} polygonOffsetUnits={1} color={state === 'hover' ? '#ecdfca' : '#ffffff'} />
       </mesh>
-      <Line points={lines} segments color={sel ? CAB_TONE.selEdge : CAB_TONE.edge} lineWidth={sel ? 1.8 : 1.25} raycast={NO_RAY} />
-      {sel && (
+      <Line points={lines} segments color={sel && !edit ? CAB_TONE.selEdge : CAB_TONE.edge} lineWidth={sel && !edit ? 1.8 : edit ? 0.9 : 1.25} raycast={NO_RAY} />
+      {sel && !edit && (
         <>
-          <mesh geometry={geo} raycast={NO_RAY} renderOrder={20}><meshBasicMaterial color={SEL} transparent opacity={band ? 0.06 : 0.14} depthTest={false} depthWrite={false} /></mesh>
+          <mesh geometry={geo} raycast={NO_RAY} renderOrder={20}><meshBasicMaterial color={SEL} transparent opacity={0.07} depthTest={false} depthWrite={false} /></mesh>
           <Line points={lines} segments color={SEL} lineWidth={1.6} transparent opacity={0.9} depthTest={false} renderOrder={21} raycast={NO_RAY} />
         </>
+      )}
+      {edit && tintGeo && faceTint && (
+        <mesh geometry={tintGeo} raycast={NO_RAY} renderOrder={8}>
+          <meshBasicMaterial color={faceTint.color} transparent opacity={0.16} side={THREE.DoubleSide} depthWrite={false} polygonOffset polygonOffsetFactor={-1} polygonOffsetUnits={-1} />
+        </mesh>
       )}
     </group>
   );
 }
 /** Duvardaki kolon / kiriş: beton tonunda yarı saydam hacim + ad etiketi (tıklanmaz). */
-function CabinetGhost({ min, max, label, labelAt }: { min: Vec3; max: Vec3; label: string; labelAt: Vec3 }) {
-  const geo = useMemo(() => cabGeometry({ box: [min, max] }), []);   // eslint-disable-line react-hooks/exhaustive-deps
+function CabinetGhost({ min, max, label, labelAt }: { min: Vec3; max: Vec3; label: string | null; labelAt: Vec3 }) {
+  const geo = useMemo(() => cabGeometry(boxPart('free', min, max)), []);   // eslint-disable-line react-hooks/exhaustive-deps
   const lines = useMemo(() => edgeSegments(geo), [geo]);
   useEffect(() => () => geo.dispose(), [geo]);
   return (
     <group>
       <mesh geometry={geo} raycast={NO_RAY} renderOrder={2}><meshStandardMaterial color={CAB_TONE.concrete} roughness={1} transparent opacity={0.5} depthWrite={false} /></mesh>
       <Line points={lines} segments color={CAB_TONE.concreteEdge} lineWidth={1} transparent opacity={0.85} raycast={NO_RAY} />
-      <Html position={labelAt} center zIndexRange={[20, 30]} style={{ pointerEvents: 'none' }}>
-        <span style={{ fontFamily: UI_FONT, fontSize: 8.5, fontWeight: 700, letterSpacing: '0.1em', color: '#6f6a62', whiteSpace: 'nowrap', textShadow: '0 0 3px #fff, 0 0 3px #fff' }}>{label}</span>
-      </Html>
+      {label && (
+        <Html position={labelAt} center zIndexRange={[20, 30]} style={{ pointerEvents: 'none' }}>
+          <span style={{ fontFamily: UI_FONT, fontSize: 8.5, fontWeight: 700, letterSpacing: '0.1em', color: '#6f6a62', whiteSpace: 'nowrap', textShadow: '0 0 3px #fff, 0 0 3px #fff' }}>{label}</span>
+        </Html>
+      )}
     </group>
   );
 }
+
+// ───────── Bağlayıcı işaretleri (parçanın üzerinde) ─────────
+type RoleRule = { band: number; group?: ConnectorGroup; flip: boolean };
+type PartMarks = Record<ConnectorGroup, { edge: Vec3[]; hole: Vec3[]; dots: Array<{ c: Vec3; n: Vec3 }> }>;
+/** Parçanın bağlayıcı işaretleri: her bağlayıcılı kenarda DELİK YÜZÜNÜN kenarı boyunca grup renginde çizgi (`edge` — yüzü ve kenarı birlikte
+ *  gösterir). `detail`: grubun varsayılan setinin o kenar boyunda geçerli satırlarından bağlayıcı noktaları — kalınlık yüzünde nokta (`dots`),
+ *  delik yüzünde gerçek delik izi (`hole`: yüz deliği halka, uç deliği kenardan içeri çizgi). Dizilim başlangıç ucundan (EDGE_ENDS). */
+function partMarksOf(part: CabPart, info: PartInfo, ruleOf: (role: PanelEdgeDir) => RoleRule, sets: ConnectorLayoutSet[], connectors: Connector[], detail: boolean): PartMarks {
+  const out: PartMarks = { fixed: { edge: [], hole: [], dots: [] }, movable: { edge: [], hole: [], dots: [] } };
+  for (const e of info.edges) {
+    const r = ruleOf(e.role); if (!r.group) continue;
+    const m = out[r.group], s = holeFaceSign(part, info, r.flip), tFace = (s > 0 ? part.to : part.from) + s * 1.1, inw: Vec3 = [-e.n[0], -e.n[1], -e.n[2]];
+    const endRole = EDGE_ENDS[info.plane][e.role]?.[1], fwd = endRole ? dotV(add3(e.b, e.a, -1), ROLE_VEC[endRole]) >= 0 : true;
+    const start = fwd ? e.a : e.b, dir = add3(fwd ? e.b : e.a, start, -1).map(x => x / e.len) as Vec3;
+    /** Kenar boyunca `d`, kenardan içeri `across` — delik yüzünün üstünde. */
+    const onFace = (d: number, across: number): Vec3 => { const q = add3(add3(start, dir, d), inw, across); q[part.ax] = tFace; return q; };
+    m.edge.push(onFace(0, detail ? 11 : 4), onFace(e.len, detail ? 11 : 4));
+    if (!detail) continue;
+    for (const row of lineViews(defaultSetOf(r.group, sets), connectors)) {
+      if (!row.conn || !lineApplies(row.line, e.len)) continue;
+      for (const d of linePositions(row.line, e.len)) {
+        m.dots.push({ c: add3(add3(start, dir, d), e.n, 1.2), n: e.n });
+        for (const h of row.conn.holes) {
+          if (h.surface === 'bEdge') m.hole.push(onFace(d + h.along, 0), onFace(d + h.along, Math.min(h.depth, 60)));
+          if (h.surface === 'bFace') {
+            const c = onFace(d + h.along, h.across), rr = Math.max(4, h.diameter / 2), N = 18;
+            for (let i = 0; i < N; i++) {
+              const a0 = (i / N) * Math.PI * 2, a1 = ((i + 1) / N) * Math.PI * 2;
+              m.hole.push(add3(add3(c, dir, Math.cos(a0) * rr), inw, Math.sin(a0) * rr), add3(add3(c, dir, Math.cos(a1) * rr), inw, Math.sin(a1) * rr));
+            }
+          }
+        }
+      }
+    }
+  }
+  return out;
+}
+/** Noktalar → tek ağ (her nokta, normaline dik küçük daire). */
+function dotsGeometry(dots: Array<{ c: Vec3; n: Vec3 }>, r: number): THREE.BufferGeometry {
+  const pos: number[] = [], N = 14, up = new THREE.Vector3(), t1 = new THREE.Vector3(), t2 = new THREE.Vector3();
+  for (const d of dots) {
+    const n = new THREE.Vector3(...d.n);
+    up.set(Math.abs(n.y) > 0.9 ? 1 : 0, Math.abs(n.y) > 0.9 ? 0 : 1, 0); t1.crossVectors(n, up).normalize(); t2.crossVectors(n, t1);
+    for (let i = 0; i < N; i++) {
+      const a0 = (i / N) * Math.PI * 2, a1 = ((i + 1) / N) * Math.PI * 2;
+      pos.push(...d.c);
+      for (const a of [a0, a1]) pos.push(d.c[0] + (t1.x * Math.cos(a) + t2.x * Math.sin(a)) * r, d.c[1] + (t1.y * Math.cos(a) + t2.y * Math.sin(a)) * r, d.c[2] + (t1.z * Math.cos(a) + t2.z * Math.sin(a)) * r);
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  return g;
+}
+/** İşaretlerin çizimi. `look`: 'solid' = parçanın üzerinde (arkada kalan görünmez) · 'xray' = dolapta seçili parçanın işaretleri öteki panellerin
+ *  arkasından da görünür (seçim örtüsüyle aynı katman) · 'ghost' = tek parçada ARKA yüzde kalan işaretler panelin içinden soluk görünür
+ *  (delikler öteki yüzdeyse "hiçbir şey olmadı" sanılmasın). */
+function PartMarksView({ marks, look, detail }: { marks: PartMarks; look: 'solid' | 'xray' | 'ghost'; detail: boolean }) {
+  const dots = useMemo(() => CONNECTOR_GROUPS.map(g => (marks[g.key].dots.length ? dotsGeometry(marks[g.key].dots, 6.5) : null)), [marks]);
+  useEffect(() => () => dots.forEach(g => g?.dispose()), [dots]);
+  const through = look !== 'solid', alpha = look === 'ghost' ? 0.26 : look === 'xray' ? 0.95 : 1, order = look === 'xray' ? 25 : look === 'ghost' ? 2 : 3;
+  return (
+    <>
+      {CONNECTOR_GROUPS.map((g, i) => {
+        const m = marks[g.key], color = CONN_GROUP_COLOR[g.key];
+        return (
+          <React.Fragment key={g.key}>
+            {m.edge.length > 1 && <Line points={m.edge} segments color={color} lineWidth={detail ? 3 : 2.4} transparent={through} opacity={alpha} depthTest={!through} renderOrder={order} raycast={NO_RAY} />}
+            {m.hole.length > 1 && <Line points={m.hole} segments color={color} lineWidth={1.5} transparent={through} opacity={alpha} depthTest={!through} renderOrder={order + 1} raycast={NO_RAY} />}
+            {dots[i] && (
+              <mesh geometry={dots[i]!} raycast={NO_RAY} renderOrder={order + 4}>
+                <meshBasicMaterial color={color} side={THREE.DoubleSide} transparent={through} opacity={alpha} depthTest={!through} depthWrite={!through} polygonOffset polygonOffsetFactor={-2} polygonOffsetUnits={-2} />
+              </mesh>
+            )}
+          </React.Fragment>
+        );
+      })}
+    </>
+  );
+}
+
+// ───────── Dağılma animasyonu + kamera ─────────
+const easeIO = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
+/** Önceki kareden bu yana geçen süre (sn). Çerçeve döngüsü istek üzerine çalıştığı için saat animasyon başlarken sıfırlanır (`clock.current = 0`);
+ *  ilk kare 0 döner, tek karede en çok 0,12 sn ilerlenir. */
+const frameStep = (clock: React.MutableRefObject<number>): number => {
+  const now = performance.now(), dt = clock.current ? Math.min(0.12, (now - clock.current) / 1000) : 0;
+  clock.current = now;
+  return dt;
+};
+/** İşletim sisteminde "hareketi azalt" açıksa animasyon yok: parçalar ve kamera doğrudan yerine geçer. */
+const REDUCED_MOTION = typeof window !== 'undefined' && !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+/** DAĞILMA: `away` olunca içerik dolabın ortasından dışarı doğru uçar, hafifçe döner, küçülür ve solar; geri dönünce yerine oturur. Parçalar
+ *  sırayla (dalga) çıkar. Çerçeve döngüsü istek üzerine çalıştığı için hareket sürerken her karede yeniden çizim istenir. */
+function Scatter({ away, order, center, children }: { away: boolean; order: number; center: Vec3; children: React.ReactNode }) {
+  const outer = useRef<THREE.Group>(null), spin = useRef<THREE.Group>(null), invalidate = useThree(s => s.invalidate);
+  const p = useRef(away ? 1 : 0), wait = useRef(0), clock = useRef(0);
+  const fly = useMemo(() => {
+    const rnd = (k: number) => { const x = Math.sin((order + 1) * 12.9898 + k * 78.233) * 43758.5453; return x - Math.floor(x) - 0.5; };
+    const dir = new THREE.Vector3(center[0] - CAB.W / 2 + rnd(1) * 240, center[1] - CAB.H / 2 + rnd(2) * 240, center[2] - CAB.D / 2 + rnd(3) * 240);
+    if (dir.lengthSq() < 1) dir.set(0, 1, 0);
+    return { dir: dir.normalize().multiplyScalar(1300 + rnd(4) * 500), axis: new THREE.Vector3(rnd(5), rnd(6), rnd(7)).normalize(), turn: 0.9 + rnd(8) };
+  }, [order, center]);
+  /** Solma malzemelerin kendi saydamlığı üzerinden: hareket boyunca asıl değer `userData`da tutulur, yerine oturunca geri yazılıp silinir
+   *  (aradaki sürede React'in malzemeye verdiği değerler ezilmesin diye yalnız hareket ederken dokunulur). */
+  const dirty = useRef(false);
+  const apply = (v: number) => {
+    const g = outer.current, s = spin.current; if (!g || !s) return;
+    const e = easeIO(v);
+    if (e === 0 && !dirty.current) return;
+    g.position.copy(fly.dir).multiplyScalar(e); g.visible = e < 0.985;
+    s.quaternion.setFromAxisAngle(fly.axis, e * fly.turn); s.scale.setScalar(1 - 0.4 * e);
+    g.traverse(o => {
+      const m = (o as THREE.Mesh).material as THREE.Material | THREE.Material[] | undefined; if (!m || Array.isArray(m)) return;
+      const u = m.userData as { o0?: number; t0?: boolean };
+      if (e === 0) {
+        if (u.o0 !== undefined) { m.opacity = u.o0; if (m.transparent !== !!u.t0) { m.transparent = !!u.t0; m.needsUpdate = true; } delete u.o0; delete u.t0; }
+        return;
+      }
+      if (u.o0 === undefined) { u.o0 = m.opacity; u.t0 = m.transparent; }
+      if (!m.transparent) { m.transparent = true; m.needsUpdate = true; }
+      m.opacity = u.o0 * (1 - e);
+    });
+    dirty.current = e > 0;
+  };
+  useLayoutEffect(() => { apply(p.current); });   // ilk çizim + yeniden çizimde (yeni gelen malzemeler) aynı duruma getir
+  useEffect(() => { wait.current = REDUCED_MOTION ? 0 : away ? order * 0.03 : order * 0.012; clock.current = 0; invalidate(); }, [away]);   // eslint-disable-line react-hooks/exhaustive-deps
+  useFrame(() => {
+    const goal = away ? 1 : 0; if (p.current === goal) return;
+    // Gerçek süre (çerçeve hızından bağımsız — yavaş ekran kartında animasyon uzamaz); ilk karede 0 (bekleme süresi sayılmaz).
+    const step = frameStep(clock);
+    if (wait.current > 0) { wait.current -= step; invalidate(); return; }
+    p.current = REDUCED_MOTION ? goal : away ? Math.min(1, p.current + step / 0.62) : Math.max(0, p.current - step / 0.5);
+    apply(p.current); invalidate();
+  });
+  return (
+    <group ref={outer}>
+      <group position={center}><group ref={spin}><group position={[-center[0], -center[1], -center[2]]}>{children}</group></group></group>
+    </group>
+  );
+}
+type CamGoal = { key: string; pos: Vec3; target: Vec3; free: boolean };
+const CAB_VIEW_H = 292, CAB_FOV = 25;
+/** Kamera: önden, biraz sağdan ve yukarıdan — açık ön yüzden dolabın içi (raflar, kolon / kiriş panelleri) görünür. */
+const CAB_TARGET: Vec3 = [CAB.W / 2 - 70, CAB.H / 2 - 4, CAB.D / 2];
+const CAB_GOAL: CamGoal = { key: 'cabinet', pos: [CAB_TARGET[0] + 2680 * 0.44, CAB_TARGET[1] + 2680 * 0.25, CAB_TARGET[2] + 2680 * 0.86], target: CAB_TARGET, free: false };
+/** Tek parçaya bakış: geniş yüze karşıdan, kalınlık yüzleri de görünsün diye biraz eğik. `side` = bakılan geniş yüz (kalınlık ekseninde işaret).
+ *  Uzaklık parçanın ekrandaki eni / boyu + kenar etiketlerinin payına göre (dik duran yan panel de, enli alt panel de etiketleriyle sığar). */
+function partGoal(part: CabPart, info: PartInfo, side: 1 | -1, turn: number): CamGoal {
+  const d = new THREE.Vector3(...(part.ax === 1 ? [0.2, 0.62 * side, 0.76] : part.ax === 2 ? [0.44, 0.38, 0.81 * side] : [0.8 * side, 0.38, 0.47])).normalize();
+  const h = info.half, tan = Math.tan((CAB_FOV / 2) * (Math.PI / 180));
+  const [right, up] = part.ax === 1 ? [h[0] + h[2] * 0.25, h[2] * 0.72] : part.ax === 2 ? [h[0], h[1] + h[0] * 0.2] : [h[2], h[1] + h[2] * 0.2];
+  const dist = Math.max(900, (up + 150) / tan, (right + 210) / (tan * 1.55));
+  return { key: `${part.key}:${side}:${turn}`, pos: [info.center[0] + d.x * dist, info.center[1] + d.y * dist, info.center[2] + d.z * dist], target: info.center, free: true };
+}
+/** Kamera + döndürme: hedef değişince yumuşakça oraya gider; kullanıcı döndürmeye başlarsa geçiş bırakılır. */
+function CabRig({ goal, axis, onSide }: { goal: CamGoal; /** tek parçanın kalınlık ekseni: bakılan geniş yüz değişince `onSide` */ axis: number | null; onSide: (s: 1 | -1) => void }) {
+  const ctl = useRef<{ target: THREE.Vector3; update: () => void } | null>(null), camera = useThree(s => s.camera), invalidate = useThree(s => s.invalidate);
+  const anim = useRef<{ t: number; p0: THREE.Vector3; t0: THREE.Vector3 } | null>(null), first = useRef(true), seen = useRef(0), clock = useRef(0);
+  const report = () => {
+    const c = ctl.current; if (!c || axis == null) { seen.current = 0; return; }
+    const s = camera.position.getComponent(axis) - c.target.getComponent(axis) >= 0 ? 1 : -1;
+    if (s !== seen.current) { seen.current = s; onSide(s); }
+  };
+  useLayoutEffect(() => {
+    const c = ctl.current; if (!c) return;
+    if (first.current || REDUCED_MOTION) { first.current = false; camera.position.set(...goal.pos); c.target.set(...goal.target); c.update(); invalidate(); return; }
+    anim.current = { t: 0, p0: camera.position.clone(), t0: c.target.clone() }; clock.current = 0; invalidate();
+  }, [goal.key]);   // eslint-disable-line react-hooks/exhaustive-deps
+  useFrame(() => {
+    const a = anim.current, c = ctl.current; if (!a || !c) return;
+    a.t = Math.min(1, a.t + frameStep(clock) / 0.7);
+    const e = easeIO(a.t);
+    camera.position.lerpVectors(a.p0, new THREE.Vector3(...goal.pos), e); c.target.lerpVectors(a.t0, new THREE.Vector3(...goal.target), e); c.update();
+    if (a.t >= 1) anim.current = null; else invalidate();
+  });
+  return (
+    <OrbitControls ref={ctl as never} enableZoom={false} enablePan={false} rotateSpeed={0.7} onStart={() => { anim.current = null; }} onChange={report}
+      minPolarAngle={goal.free ? 0.06 : 0.5} maxPolarAngle={goal.free ? Math.PI - 0.06 : Math.PI / 2 + 0.2} />
+  );
+}
+
+// ───────── Tek parça: kenar hedefleri · vurgular · etiketler ─────────
+const axisOf = (v: Vec3): number => [0, 1, 2].reduce((m, k) => (Math.abs(v[k]) > Math.abs(v[m]) ? k : m), 0);
+/** Kenarın çevresindeki kutu: kenar boyu × dışa / içe `across` × kalınlık + `over`. */
+function edgeBox(part: CabPart, info: PartInfo, e: PartEdge, across: number, over: number, out = 0): { pos: Vec3; size: Vec3 } {
+  const size: Vec3 = [0, 0, 0];
+  size[axisOf(add3(e.b, e.a, -1))] = e.len + over; size[axisOf(e.n)] = across; size[part.ax] = info.thick + over;
+  return { pos: add3([(e.a[0] + e.b[0]) / 2, (e.a[1] + e.b[1]) / 2, (e.a[2] + e.b[2]) / 2], e.n, out), size };
+}
+const CHIP_FONT: React.CSSProperties = { fontFamily: UI_FONT, fontSize: 9.5, fontWeight: 700, letterSpacing: '0.06em', whiteSpace: 'nowrap', lineHeight: 1 };
+/** DÜZENLEME KATMANI: her kenarın çevresinde görünmez geniş tıklama hedefi (18 mm'lik kalınlık yüzü tek başına tıklanamayacak kadar ince),
+ *  üzerine gelinen / seçili kenarın turuncu vurgusu ve her rolün etiketi (bant işareti + kalınlık + bağlayıcı noktası; tık = o kenarı aç). */
+function PartEditLayer({ part, info, ruleOf, cur, hover, onHover, onPick }: {
+  part: CabPart; info: PartInfo; ruleOf: (role: PanelEdgeDir) => RoleRule; cur: PanelEdgeDir | null; hover: PanelEdgeDir | null;
+  onHover: (r: PanelEdgeDir | null) => void; onPick: (r: PanelEdgeDir) => void;
+}) {
+  const gl = useThree(s => s.gl);
+  // BANT ÇİZGİSİ: her kenarın iki geniş yüzdeki sınırı boyunca — bantlı mavi, ham kahverengi (panel önizlemesiyle aynı dil). Kalınlık yüzü
+  // bakışa yan kaldığında / arkada kaldığında da kenarın durumu geniş yüzden okunur.
+  const bandLines = useMemo(() => {
+    const out: { band: Vec3[]; raw: Vec3[] } = { band: [], raw: [] };
+    for (const e of info.edges) for (const t of [part.from - 0.8, part.to + 0.8]) {
+      const a: Vec3 = [...e.a], b: Vec3 = [...e.b]; a[part.ax] = t; b[part.ax] = t;
+      (ruleOf(e.role).band > 0 ? out.band : out.raw).push(a, b);
+    }
+    return out;
+  }, [part, info, info.roles.map(r => ruleOf(r).band).join()]);   // eslint-disable-line react-hooks/exhaustive-deps
+  return (
+    <group>
+      {bandLines.raw.length > 1 && <Line points={bandLines.raw} segments color={BAND_COLORS.raw} lineWidth={2.2} raycast={NO_RAY} renderOrder={5} />}
+      {bandLines.band.length > 1 && <Line points={bandLines.band} segments color={BAND_COLORS.band} lineWidth={3.2} raycast={NO_RAY} renderOrder={6} />}
+      {info.edges.map((e, i) => {
+        const hit = edgeBox(part, info, e, 76, 40), glow = edgeBox(part, info, e, 2.4, 2.4, 0.5), on = cur === e.role, hv = hover === e.role;
+        return (
+          <React.Fragment key={i}>
+            <mesh position={hit.pos} onClick={ev => { ev.stopPropagation(); if (ev.delta < 5) onPick(e.role); }}
+              onPointerOver={ev => { ev.stopPropagation(); onHover(e.role); gl.domElement.style.cursor = 'pointer'; }}
+              onPointerMove={ev => ev.stopPropagation()} onPointerOut={() => { onHover(null); gl.domElement.style.cursor = ''; }}>
+              <boxGeometry args={hit.size} /><meshBasicMaterial transparent opacity={0} depthWrite={false} colorWrite={false} />
+            </mesh>
+            {(on || hv) && (
+              <mesh position={glow.pos} raycast={NO_RAY} renderOrder={9}>
+                <boxGeometry args={glow.size} /><meshBasicMaterial color={SEL} transparent opacity={on ? 0.85 : 0.5} depthWrite={false} />
+              </mesh>
+            )}
+          </React.Fragment>
+        );
+      })}
+      {info.roles.map(role => {
+        const e = mainEdgeOf(info, role)!, r = ruleOf(role), on = cur === role, hv = hover === role;
+        return (
+          <Html key={role} position={add3([(e.a[0] + e.b[0]) / 2, (e.a[1] + e.b[1]) / 2, (e.a[2] + e.b[2]) / 2], e.n, 96)} center zIndexRange={[30, 40]}>
+            <button type="button" data-edge-chip={role} data-band={r.band} data-group={r.group ?? ''} onClick={ev => { stop(ev); onPick(role); }} onPointerDown={stop}
+              onMouseEnter={() => onHover(role)} onMouseLeave={() => onHover(null)}
+              title={`${EDGE_LABEL[role]} edge — ${r.band > 0 ? `${fmtBand(r.band)} mm band` : 'raw, no band'} · ${r.group ? `${groupLabel(r.group).toLowerCase()} connectors` : 'no connectors'} · click to set`}
+              style={{
+                ...CHIP_FONT, height: 20, padding: '0 7px', borderRadius: 10, display: 'flex', alignItems: 'center', gap: 5, cursor: 'pointer', border: 'none', outline: 'none',
+                background: on ? PT.dark : hv ? '#fff1e6' : '#ffffff', color: on ? '#fff' : PT.ink,
+                boxShadow: on ? '0 1px 4px rgba(40,30,20,0.3)' : `0 0 0 1px ${hv ? '#f3b48a' : '#d6cfc3'}, 0 1px 3px rgba(40,30,20,0.12)`, transition: 'background 0.12s',
+              }}>
+              <BandSwatch state={r.band > 0 ? 'band' : 'raw'} w={10} h={6} />
+              {EDGE_LABEL[role].toUpperCase()}
+              <span style={{ fontWeight: 600, letterSpacing: 0, color: on ? '#d6d3d1' : PT.mute, fontVariantNumeric: 'tabular-nums' }}>{r.band > 0 ? fmtBand(r.band) : 'raw'}</span>
+              {r.group && <span style={{ width: 7, height: 7, borderRadius: 4, background: CONN_GROUP_COLOR[r.group], boxShadow: on ? '0 0 0 1px #fff' : undefined }} />}
+            </button>
+          </Html>
+        );
+      })}
+    </group>
+  );
+}
+
 const CAB_BUILDS: Array<{ key: CabBuild; label: string; title: string }> = [
   { key: 'panels', label: 'Panels', title: 'Sample cabinet with a full top and bottom panel' },
   { key: 'railsH', label: 'Traverses · H', title: 'Sample cabinet with horizontal (lying) traverses at the top and bottom, front and rear' },
   { key: 'railsV', label: 'Traverses · V', title: 'Sample cabinet with vertical (standing) traverses at the top and bottom, front and rear' },
 ];
-const CAB_VIEW_H = 270;
-/** Kamera: önden, biraz sağdan ve yukarıdan — açık ön yüzden dolabın içi (raflar, kolon / kiriş panelleri) görünür. */
-const CAB_TARGET: Vec3 = [CAB.W / 2 - 70, CAB.H / 2 - 4, CAB.D / 2];
-const CAB_CAMERA = { position: [CAB_TARGET[0] + 2680 * 0.44, CAB_TARGET[1] + 2680 * 0.25, CAB_TARGET[2] + 2680 * 0.86] as Vec3, fov: 25, near: 10, far: 14000 };
-/** TEMSİLİ DOLAP: parçaya tık → tipi seçilir. Sol sürükle döndürür. Seçili tip turuncu; üzerine gelinen tipin adı altta yazar. */
-function CabinetView({ sel, onSel, build, onBuild, band }: { sel: PanelTypeId | 'door'; onSel: (t: PanelTypeId) => void; build: CabBuild; onBuild: (b: CabBuild) => void; /** kenar bandı kipi: kenarlar kurala göre boyanır */ band?: CabBand }) {
-  const [hover, setHover] = useState<PanelTypeId | null>(null);
-  const parts = useMemo(() => cabinetParts(build, sel === 'rearPanel'), [build, sel === 'rearPanel']);   // eslint-disable-line react-hooks/exhaustive-deps
-  const { W, H, cw, cd, bh, bd } = CAB;
-  const shown = parts.some(p => p.type === sel);
+const HUD_CAP: React.CSSProperties = { ...HUD, fontSize: 8.5, fontWeight: 700, letterSpacing: '0.09em' };
+/** Gösterge: bant · ham · sabit · hareketli (yalnız kullanılan gruplar). */
+function RulesLegend({ groups }: { groups: ConnectorGroup[] }) {
   return (
-    <div onContextMenu={e => e.preventDefault()} className="relative w-full rounded-[9px] overflow-hidden ring-1 ring-[#e3ddd4]" style={{ height: CAB_VIEW_H, background: '#faf8f5' }}>
-      <Canvas flat dpr={[1, 2]} frameloop="demand" gl={{ antialias: true, alpha: true }} style={{ touchAction: 'none' }}
-        camera={CAB_CAMERA}>
+    <div className="flex items-center gap-2.5 h-[20px] px-2 rounded-full bg-white/85 ring-1 ring-[#e3ddd4]" style={{ ...HUD, fontSize: 9.5, fontWeight: 600, color: '#6f6a62' }}>
+      <span className="flex items-center gap-1"><BandSwatch state="band" w={10} h={6} />band</span>
+      <span className="flex items-center gap-1"><BandSwatch state="raw" w={10} h={6} />raw</span>
+      {groups.map(g => <span key={g} className="flex items-center gap-1"><span className="w-[7px] h-[7px] rounded-full" style={{ background: CONN_GROUP_COLOR[g] }} />{groupLabel(g).toLowerCase()}</span>)}
+    </div>
+  );
+}
+/** TEMSİLİ DOLAP + TEK PARÇA. Dolap: parçaya tık → seçilir, "Edit" balonu / çift tık → düzenleme. Düzenleme (`edit`): öteki parçalar dağılır,
+ *  kamera seçili parçaya döner; kenar / etiket tık → `onEdge`, geniş yüz tık → `onFace` (delik yüzü). Sol sürükle her iki kipte döndürür. */
+function RulesCabinet({ parts, selKey, selLabel, typeOfKey, rulesOf, paintSig, sets, connectors, edit, edge, hover, view, faceInfo,
+  build, rear, door, onSel, onEdit, onExit, onEdge, onHover, onFace, onTurn, onBuild, onRear, onDoor }: {
+  parts: CabPart[]; selKey: CabKey; selLabel: string; typeOfKey: (k: CabKey) => BandTypeId; rulesOf: (type: BandTypeId, role: PanelEdgeDir) => RoleRule; paintSig: string;
+  sets: ConnectorLayoutSet[]; connectors: Connector[]; edit: boolean; edge: PanelEdgeDir | null; hover: PanelEdgeDir | null;
+  /** düzenlemede bakılan geniş yüz (`turn` artınca kamera o yüze yeniden döner) */ view: { side: 1 | -1; turn: number };
+  /** geniş yüzün adı + o yüze tıklanınca ne olacağı (`scope` yok = bağlayıcılı kenar yok: tık bir şey yapmaz; kapakta null) */
+  faceInfo: (sign: 1 | -1) => { label: string; current: boolean; scope: string | null; color: string } | null;
+  build: CabBuild; rear: boolean; door: boolean; onSel: (k: CabKey) => void; onEdit: (k: CabKey) => void; onExit: () => void; onEdge: (r: PanelEdgeDir) => void;
+  onHover: (r: PanelEdgeDir | null) => void; onFace: (sign: 1 | -1) => void; /** öteki geniş yüze dön (`seen` = şu an bakılan) */ onTurn: (seen: 1 | -1) => void; onBuild: (b: CabBuild) => void; onRear: (on: boolean) => void; onDoor: (on: boolean) => void;
+}) {
+  const [over, setOver] = useState<CabKey | null>(null);
+  const [face, setFace] = useState<1 | -1 | null>(null);
+  const [seen, setSeen] = useState<1 | -1>(1);
+  const infos = useMemo(() => new Map(parts.map(p => [p.key, partInfo(p)])), [parts]);
+  const selPart = parts.find(p => p.key === selKey), selInfo = selPart ? infos.get(selKey)! : null;
+  const goal = edit && selPart && selInfo ? partGoal(selPart, selInfo, view.side, view.turn) : CAB_GOAL;
+  // İşaretler: dolapta her parçanın kenar çizgisi (seçilinin noktaları da), düzenlemede yalnız kalan parçanın tam izi.
+  const marks = useMemo(() => new Map(parts.map(p => {
+    const t = typeOfKey(p.key);
+    return [p.key, t === 'door' ? null : partMarksOf(p, infos.get(p.key)!, r => rulesOf(t, r), sets, connectors, p.key === selKey)] as const;
+  })), [parts, infos, paintSig, sets, connectors, selKey]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const usedGroups = useMemo(() => CONNECTOR_GROUPS.map(g => g.key).filter(g => [...marks.values()].some(m => !!m && m[g].edge.length > 0)), [marks]);
+  useEffect(() => { if (!edit) setFace(null); }, [edit]);
+  const { W, H, cw, cd, bh, bd } = CAB;
+  const fi = edit && face ? faceInfo(face) : null, selType = typeOfKey(selKey), seenFace = edit ? faceInfo(seen) : null;
+  return (
+    <div onContextMenu={e => e.preventDefault()} data-rules-view={edit ? 'part' : 'cabinet'} className="relative w-full rounded-[9px] overflow-hidden ring-1 ring-[#e3ddd4]" style={{ height: CAB_VIEW_H, background: '#faf8f5' }}>
+      <Canvas flat dpr={[1, 2]} frameloop="demand" gl={{ antialias: true, alpha: true }} style={{ touchAction: 'none' }} camera={{ position: CAB_GOAL.pos, fov: CAB_FOV, near: 10, far: 16000 }}>
         <hemisphereLight args={['#ffffff', '#e6dccb', 2.25]} />
         <directionalLight position={[1300, 2100, 2300]} intensity={1.45} />
         <directionalLight position={[-1900, 700, 500]} intensity={0.5} />
-        <CabinetGhost label="COLUMN" min={[-34, 0, -34]} max={[cw, H - bh, cd]} labelAt={[cw / 2 - 14, H * 0.3, cd + 2]} />
-        <CabinetGhost label="BEAM" min={[-34, H - bh, -34]} max={[W + 34, H + 44, bd]} labelAt={[W * 0.72, H + 18, bd + 2]} />
-        {parts.map(p => (
-          <CabinetPartMesh key={p.type} part={p} band={band} state={p.type === sel ? 'sel' : p.type === hover ? 'hover' : 'idle'}
-            onOver={() => setHover(p.type)} onOut={() => setHover(h => (h === p.type ? null : h))} onPick={() => onSel(p.type)} />
-        ))}
-        <OrbitControls target={CAB_TARGET} enableZoom={false} enablePan={false} rotateSpeed={0.7} minPolarAngle={0.5} maxPolarAngle={Math.PI / 2 + 0.2} />
+        <CabRig goal={goal} axis={edit && selPart ? selPart.ax : null} onSide={setSeen} />
+        <Scatter away={edit} order={1} center={[cw / 2, (H - bh) / 2, cd / 2]}>
+          <CabinetGhost label={edit || door ? null : 'COLUMN'} min={[-34, 0, -34]} max={[cw, H - bh, cd]} labelAt={[cw / 2 - 14, H * 0.3, cd + 2]} />
+        </Scatter>
+        <Scatter away={edit} order={3} center={[W / 2, H - bh / 2, bd / 2]}>
+          <CabinetGhost label={edit || door ? null : 'BEAM'} min={[-34, H - bh, -34]} max={[W + 34, H + 44, bd]} labelAt={[W * 0.72, H + 18, bd + 2]} />
+        </Scatter>
+        {parts.map((p, i) => {
+          const info = infos.get(p.key)!, t = typeOfKey(p.key), isSel = p.key === selKey, m = marks.get(p.key);
+          return (
+            <Scatter key={p.key} away={edit && !isSel} order={i} center={info.center}>
+              <CabinetPartMesh part={p} paintSig={`${t}|${paintSig}`} bandOf={r => rulesOf(t, r).band} state={isSel ? 'sel' : p.key === over ? 'hover' : 'idle'}
+                mode={!edit ? 'pick' : isSel ? 'edit' : 'off'} faceTint={isSel && fi?.scope && !fi.current ? { sign: face!, color: fi.color } : null}
+                onOver={() => setOver(p.key)} onOut={() => setOver(h => (h === p.key ? null : h))} onPick={() => onSel(p.key)} onEdit={() => onEdit(p.key)}
+                onFaceHover={setFace} onFace={onFace} />
+              {m && <PartMarksView key={isSel && !edit ? 'xray' : 'solid'} marks={m} look={isSel && !edit ? 'xray' : 'solid'} detail={isSel} />}
+              {m && isSel && edit && <PartMarksView marks={m} look="ghost" detail />}
+            </Scatter>
+          );
+        })}
+        {edit && selPart && selInfo && <PartEditLayer part={selPart} info={selInfo} ruleOf={r => rulesOf(selType, r)} cur={edge} hover={hover} onHover={onHover} onPick={onEdge} />}
+        {!edit && selPart && selInfo && (
+          <Html position={selInfo.center} center zIndexRange={[30, 40]}>
+            <button type="button" data-rules-edit onClick={e => { stop(e); onEdit(selKey); }} onPointerDown={stop} title={`Edit ${selLabel}: the other panels move aside and you set its edge bands and connectors on the panel itself (double-click a panel does the same)`}
+              className="h-[24px] pl-2 pr-2.5 rounded-full bg-[#ea580c] hover:bg-[#c2410c] text-white text-[11px] font-semibold flex items-center gap-1.5 shadow-[0_2px_8px_rgba(194,65,12,0.35)] transition-colors duration-150"
+              style={{ fontFamily: UI_FONT, whiteSpace: 'nowrap' }}>
+              <Pencil size={11} strokeWidth={2.3} />Edit
+            </button>
+          </Html>
+        )}
       </Canvas>
-      {/* Sol üst: örnek dolabın üstü / altı tam panel mi, kayıt mı (kayıt tiplerini görmek için) */}
-      <div className="absolute left-2 top-2 flex flex-col gap-1" style={{ fontFamily: UI_FONT }} onClick={stop}>
-        <span className="pl-0.5" style={{ ...HUD, fontSize: 8.5, fontWeight: 700, letterSpacing: '0.09em' }}>TOP / BOTTOM</span>
-        {CAB_BUILDS.map(b => <button key={b.key} type="button" title={b.title} onClick={e => { stop(e); onBuild(b.key); }} className={`${PREVIEW_TOOL(build === b.key)} w-[94px]`}>{b.label}</button>)}
-      </div>
-      <div className="absolute right-2.5 top-2.5" style={HUD}>drag to turn</div>
-      <div className="absolute left-2.5 right-2.5 bottom-2 flex items-center gap-1.5" style={{ ...HUD, fontSize: 11.5 }}>
-        <span className="shrink-0 w-[8px] h-[8px] rounded-full" style={{ background: SEL }} />
-        <span className="shrink-0 font-semibold text-stone-800">{bandTypeDef(sel)?.label ?? 'Panel'}</span>
-        {!shown && <span className="truncate">{sel === 'free' || sel === 'door' ? '· not a fixed part of the sample cabinet' : '· switch the top-left option to see it'}</span>}
-        <span className="flex-1" />
-        {hover && hover !== sel && <span className="shrink-0 h-[20px] px-2 rounded-full bg-[#292524] text-white text-[10.5px] font-semibold flex items-center">{panelTypeLabel(hover)}</span>}
-      </div>
+      {!edit ? (
+        <>
+          {/* Sol üst: örnek dolabın üstü / altı tam panel mi, kayıt mı · sağ üst: arkalık ↔ arka panel, kapak */}
+          <div className="absolute left-2 top-2 flex flex-col gap-1" style={{ fontFamily: UI_FONT }} onClick={stop}>
+            <span className="pl-0.5" style={HUD_CAP}>TOP / BOTTOM</span>
+            {CAB_BUILDS.map(b => <button key={b.key} type="button" title={b.title} onClick={e => { stop(e); onBuild(b.key); }} className={`${PREVIEW_TOOL(build === b.key)} w-[94px]`}>{b.label}</button>)}
+          </div>
+          <div className="absolute right-2 top-2 flex flex-col items-end gap-1" style={{ fontFamily: UI_FONT }} onClick={stop}>
+            <span className="pr-0.5" style={HUD_CAP}>BACK</span>
+            <button type="button" data-cab-back="back" title="Thin back panel (nailed / in a groove)" onClick={e => { stop(e); onRear(false); }} className={`${PREVIEW_TOOL(!rear && !door)} w-[84px]`}>Back panel</button>
+            <button type="button" data-cab-back="rear" title="Full-thickness rear panel standing between the sides" onClick={e => { stop(e); onRear(true); }} className={`${PREVIEW_TOOL(rear && !door)} w-[84px]`}>Rear panel</button>
+            <span className="pr-0.5 pt-1" style={HUD_CAP}>FRONT</span>
+            <button type="button" data-cab-door title="Door — covers the front (edge band only; doors take no connectors)" onClick={e => { stop(e); onDoor(!door); }} className={`${PREVIEW_TOOL(door)} w-[84px]`}>Door</button>
+          </div>
+          <div className="absolute left-2.5 right-2.5 bottom-2 flex items-center gap-1.5" style={{ ...HUD, fontSize: 11.5 }}>
+            <span className="shrink-0 w-[8px] h-[8px] rounded-full" style={{ background: SEL }} />
+            <span className="shrink min-w-0 truncate font-semibold text-stone-800">{selLabel}</span>
+            {over && over !== selKey && <span className="shrink-0 h-[20px] px-2 rounded-full bg-[#292524] text-white text-[10.5px] font-semibold flex items-center">{bandTypeDef(typeOfKey(over))?.label}</span>}
+            <span className="flex-1" />
+            <RulesLegend groups={usedGroups} />
+          </div>
+        </>
+      ) : (
+        <>
+          <div className="absolute left-2 top-2" onClick={stop}>
+            <button type="button" data-rules-back title="Back to the cabinet — the other panels come back (Esc)" onClick={e => { stop(e); onExit(); }} className={PREVIEW_TOOL(false)} style={{ fontFamily: UI_FONT }}>
+              <ArrowLeft size={12} strokeWidth={2.2} />Cabinet
+            </button>
+          </div>
+          <div className="absolute right-2 top-2 flex items-center gap-1.5" onClick={stop}>
+            {seenFace && <span data-rules-seen className="h-[24px] px-2 flex items-center rounded-[6px] bg-white/80" style={{ ...HUD_CAP, color: '#57534e' }} title="The wide face of the panel you are looking at">{seenFace.label.toUpperCase()}</span>}
+            <button type="button" data-rules-turn title="Turn the panel over — look at its other wide face" onClick={e => { stop(e); onTurn(seen); }} className={PREVIEW_TOOL(false)} style={{ fontFamily: UI_FONT }}>
+              <RefreshCw size={12} strokeWidth={2.1} />Turn over
+            </button>
+          </div>
+          <div className="absolute left-2.5 right-2.5 bottom-2 flex items-center gap-2" style={{ ...HUD, fontSize: 10.5 }}>
+            <span className="flex-1 min-w-0 truncate" data-rules-hint>
+              {hover ? <><b className="font-semibold text-stone-700">{EDGE_LABEL[hover]} edge</b> — click to set its band and connectors</>
+                : fi?.scope ? (fi.current ? <><b className="font-semibold text-stone-700">{fi.label}</b> — holes of {fi.scope} are drilled into this face</>
+                  : <>Click: holes of {fi.scope} go into the <b className="font-semibold text-stone-700">{fi.label.toLowerCase()}</b></>)
+                  : 'click an edge · drag to turn'}
+            </span>
+            <RulesLegend groups={usedGroups} />
+          </div>
+        </>
+      )}
     </div>
   );
 }
 
-// ───────── 2. Panelin üstten görünüşü ─────────
-/** Tipin örnek ölçüsü (mm): şemanın oranı ve dizilim önizlemesinin başlangıç boyu. [yatay, düşey] — tipin doğal bakışında. */
-function sampleSizeOf(type: PanelTypeId, plane: Exclude<PanelPlane, 'any'>): [number, number] {
-  const def = panelTypeDef(type), rail = def?.group === 'traverse';
-  if (type === 'columnSide') return [158, 520];
-  if (type === 'columnFront') return [142, 520];
-  if (type === 'beamFront') return [864, 112];
-  if (type === 'beamHoriz') return [864, 200];
-  if (plane === 'side') return [CAB.D, type === 'divider' ? 644 : CAB.H];
-  if (plane === 'horizontal') return [864, rail ? 110 : def?.group === 'interior' ? 500 : CAB.D];
-  return [864, rail ? 90 : def?.group === 'plinth' ? CAB.PL : 520];
-}
+// ───────── 2. Dizilim satırları ─────────
 /** Çizime hazır dizilim satırı: bağlayıcısı + rengi (renk bağlayıcıya göre — aynı bağlayıcının farklı boy kuralları aynı renkte). */
 type LineView = { line: LayoutLine; conn: Connector | undefined; color: string };
 const NO_CONN_COLOR = '#a8a29e';
@@ -924,74 +1320,6 @@ function ruleViews(views: LineView[]): RuleView[] {
   const out: RuleView[] = [];
   for (const v of views) { const id = ruleIdOf(v.line), r = out.find(x => x.id === id); if (r) r.lines.push(v); else out.push({ id, lines: [v] }); }
   return out;
-}
-type EdgeGeom = { role: PanelEdgeDir; x1: number; y1: number; x2: number; y2: number; nx: number; ny: number; length: number; fromStart: boolean };
-/** PANELİN ÜSTTEN GÖRÜNÜŞÜ (geniş yüzüne dik bakış): dört kenar rolüyle etiketli; her kenarda atanmış dizilimin o boyda geçerli satırları
- *  gerçek delik iziyle (yüz deliği = halka, uç deliği = kenardan içeri çizgi), her bağlayıcı kendi renginde. Kenara tık → o kenar seçilir. */
-function PanelFaceView({ type, plane, size, cur, rowsOf, onEdge }: {
-  type: PanelTypeId; plane: Exclude<PanelPlane, 'any'>; size: [number, number]; cur: PanelEdgeDir | null; rowsOf: (e: PanelEdgeDir) => LineView[] | null; onEdge: (e: PanelEdgeDir) => void;
-}) {
-  const [hover, setHover] = useState<PanelEdgeDir | null>(null);
-  const VW = 480, VH = 232, [mw, mh] = size;
-  const k = Math.min(300 / mw, 136 / mh), w = Math.max(mw * k, 16), h = Math.max(mh * k, 16), x0 = (VW - w) / 2, y0 = (VH - h) / 2 + 4;
-  const [eTop, eBottom, eLeft, eRight] = PLANE_EDGES[plane], ends = EDGE_ENDS[plane];
-  // Dizilimin başlangıç ucu şemada nerede: yatay kenarda sol mu, düşey kenarda alt mı.
-  const edges: EdgeGeom[] = [
-    { role: eTop, x1: x0, y1: y0, x2: x0 + w, y2: y0, nx: 0, ny: -1, length: mw, fromStart: ends[eTop]?.[0] === eLeft },
-    { role: eBottom, x1: x0, y1: y0 + h, x2: x0 + w, y2: y0 + h, nx: 0, ny: 1, length: mw, fromStart: ends[eBottom]?.[0] === eLeft },
-    { role: eLeft, x1: x0, y1: y0 + h, x2: x0, y2: y0, nx: -1, ny: 0, length: mh, fromStart: ends[eLeft]?.[0] === eBottom },
-    { role: eRight, x1: x0 + w, y1: y0 + h, x2: x0 + w, y2: y0, nx: 1, ny: 0, length: mh, fromStart: ends[eRight]?.[0] === eBottom },
-  ];
-  return (
-    <svg viewBox={`0 0 ${VW} ${VH}`} className="block w-full select-none" style={{ fontFamily: UI_FONT }}>
-      <rect x={x0} y={y0} width={w} height={h} rx={1.5} fill={PT.fill} stroke={PT.stroke} strokeWidth={1.2} />
-      {w > 120 && h > 46 && (
-        <>
-          <text x={VW / 2} y={y0 + h / 2 + 1} textAnchor="middle" fontSize={12} fontWeight={600} fill={PT.ink}>{panelTypeShort(type)}</text>
-          <text x={VW / 2} y={y0 + h / 2 + 14} textAnchor="middle" fontSize={9} fontWeight={500} fill={PT.mute} style={{ fontVariantNumeric: 'tabular-nums' }}>{fmt1(mw)} × {fmt1(mh)} mm</text>
-        </>
-      )}
-      <text x={8} y={14} fontSize={8} fontWeight={600} fill={PT.mute} style={{ letterSpacing: '0.09em' }}>{PLANE_LABEL[plane].toUpperCase()} OF THE PANEL</text>
-      {edges.map(e => {
-        const all = rowsOf(e.role), has = !!all, on = cur === e.role, hv = hover === e.role;
-        const rows = (all ?? []).filter(r => !!r.conn && lineApplies(r.line, e.length)), dots = [...new Set((all ?? []).filter(r => !!r.conn).map(r => r.color))];
-        const ux = (e.x2 - e.x1) / e.length, uy = (e.y2 - e.y1) / e.length;
-        const at = (d: number, inward = 0) => { const t = e.fromStart ? d : e.length - d; return { x: e.x1 + ux * t - e.nx * inward * k, y: e.y1 + uy * t - e.ny * inward * k }; };
-        const mx = (e.x1 + e.x2) / 2, my = (e.y1 + e.y2) / 2;
-        const label = EDGE_LABEL[e.role].toUpperCase(), lw = label.length * 5.6 + (dots.length ? 24 + dots.length * 5.5 : 16);
-        const lx = mx + e.nx * (lw / 2 + 12), ly = my + e.ny * 21;
-        return (
-          <g key={e.role} onClick={ev => { stop(ev); onEdge(e.role); }} onMouseEnter={() => setHover(e.role)} onMouseLeave={() => setHover(null)} style={{ cursor: 'pointer' }}>
-            <title>{`${EDGE_LABEL[e.role]} edge — ${has ? `${[...new Set((all ?? []).map(r => r.conn?.name).filter(Boolean))].join(' + ') || 'layout without a connector'} · click to ${on ? 'close' : 'open'}` : 'click to choose a connector layout for this edge'}`}</title>
-            <line x1={e.x1} y1={e.y1} x2={e.x2} y2={e.y2} stroke="transparent" strokeWidth={24} />
-            {(on || has || hv) && <line x1={e.x1} y1={e.y1} x2={e.x2} y2={e.y2} stroke={on ? PT.dark : has ? '#b5a998' : '#7d756b'} strokeWidth={on ? 3.2 : 2}
-              strokeLinecap="round" strokeDasharray={on || has ? undefined : '4 3'} />}
-            {rows.map((r, ri) => linePositions(r.line, e.length).map((d, i) => {
-              const holes = r.conn?.holes ?? [], p = at(d);
-              return (
-                <g key={`${ri}-${i}`}>
-                  {holes.filter(hh => hh.surface === 'bEdge').map(hh => {
-                    const a = at(d + hh.along), b = at(d + hh.along, Math.min(hh.depth, 60));
-                    return <line key={hh.id} x1={a.x} y1={a.y} x2={b.x} y2={b.y} stroke={r.color} strokeWidth={Math.max(1.2, hh.diameter * k * 0.5)} strokeOpacity={0.45} />;
-                  })}
-                  {holes.filter(hh => hh.surface === 'bFace').map(hh => {
-                    const c = at(d + hh.along, hh.across);
-                    return <circle key={hh.id} cx={c.x} cy={c.y} r={Math.max(1.8, (hh.diameter / 2) * k)} fill="#fff" stroke={r.color} strokeWidth={1.3} />;
-                  })}
-                  <circle cx={p.x} cy={p.y} r={2.3} fill={r.color} stroke="#fff" strokeWidth={0.8} />
-                </g>
-              );
-            }))}
-            <rect x={lx - lw / 2} y={ly - 9} width={lw} height={18} rx={9} fill={on ? PT.dark : hv ? '#ece7e0' : '#fff'} stroke={on ? PT.dark : has ? '#cfc7bc' : '#e3ddd4'} strokeWidth={0.9}
-              style={{ transition: 'fill 0.12s' }} />
-            <text x={lx - (dots.length ? 4 + dots.length * 2.75 : 0)} y={ly + 3.2} textAnchor="middle" fontSize={8.6} fontWeight={700} fill={on ? '#fff' : PT.ink} style={{ letterSpacing: '0.07em' }}>{label}</text>
-            {/* kenardaki bağlayıcıların renk noktaları */}
-            {dots.map((c, i) => <circle key={i} cx={lx + lw / 2 - 9 - (dots.length - 1 - i) * 5.5} cy={ly} r={2.6} fill={c} stroke={on ? PT.dark : '#fff'} strokeWidth={0.8} />)}
-          </g>
-        );
-      })}
-    </svg>
-  );
 }
 
 // ───────── 3. Dizilim: önizleme şeridi (Rules) · boy aralıkları listesi · bağlayıcı şeritleri (Layout) ─────────
@@ -1799,14 +2127,76 @@ function ConnectorLayoutsPanel({ draft, setDraft }: { draft: ConnectorLayoutSet 
 const CHIP = 'h-[22px] px-2 rounded-full text-[10.5px] font-semibold whitespace-nowrap transition-colors duration-150 flex items-center gap-1';
 const CHIP_ON = 'bg-[#292524] text-white ring-1 ring-[#292524]', CHIP_IDLE = 'bg-white text-stone-600 ring-1 ring-[#e3ddd4] hover:ring-[#bfb7ab] hover:text-stone-900 hover:bg-[#faf8f5]';
 const CHIP_OFF = 'bg-transparent text-stone-400 border border-dashed border-[#d6cfc3] hover:text-stone-700 hover:border-[#bfb7ab]';
-/** Yüzey satırı: sunulan tipler çip olarak (koyu = varsayılan; çipe tık → varsayılan olur). Açınca yüzeye konabilecek tüm tipler aç / kapa. */
+const EDGE_GROUP_SEG: SegItem[] = [
+  { key: 'none', label: 'None', title: 'No connectors on this edge' },
+  ...CONNECTOR_GROUPS.map(g => ({ key: g.key, label: g.label, title: `${g.label} connectors on this edge — ${g.sub}` })),
+];
+const RULE_LABEL = 'yago-label shrink-0 w-[92px] pl-1';
+/** Kapalı gelen ayar satırı (seyrek değişen ayarlar): başlık + tek satır özet; tık → açılır. */
+function FoldRow({ title, sub, open, onToggle, tag, children }: { title: string; sub: string; open: boolean; onToggle: () => void; tag: string; children: React.ReactNode }) {
+  return (
+    <div className={rowCardClass(open, false, false)} data-fold={tag}>
+      <div onClick={e => { stop(e); onToggle(); }} className="min-h-[34px] pl-3 pr-1 flex items-center gap-2 cursor-pointer transition-colors duration-150 hover:bg-[#faf8f5]">
+        <span style={SECTION_LABEL}>{title}</span>
+        <span className="flex-1 min-w-0 truncate text-[10.5px] text-stone-400">{sub}</span>
+        <RowChevron open={open} onClick={e => { stop(e); onToggle(); }} title={open ? 'Close' : 'Open'} />
+      </div>
+      {open && <div className={`${CARD_BODY} flex flex-col gap-1`} style={CARD_BODY_STYLE} onClick={stop}>{children}</div>}
+    </div>
+  );
+}
+/** Kopyanın adı: yazılır, Enter / odaktan çıkınca kaydedilir (boş ad yazılmaz). */
+function CopyNameField({ id, name, focusKey }: { id: PanelTypeId; name: string; focusKey: number }) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const el = useRef<HTMLInputElement>(null);
+  useEffect(() => { if (focusKey) { el.current?.focus(); el.current?.select(); } }, [focusKey]);
+  const commit = () => { if (draft != null && draft.trim() && draft.trim() !== name) void renamePanelType(id, draft); setDraft(null); };
+  return (
+    <FieldBox label="Name" title="Name of this role — panels that carry it take this name (until you type a name on the panel itself)">
+      <input ref={el} type="text" data-copy-name value={draft ?? name} spellCheck={false} onChange={e => setDraft(e.target.value)} onBlur={commit}
+        onKeyDown={e => { if (e.key === 'Enter') { commit(); el.current?.blur(); } if (e.key === 'Escape') { e.stopPropagation(); setDraft(null); el.current?.blur(); } }}
+        className="yago-field yago-field-text" style={{ ...FIELD_INPUT, flex: 1, width: 'auto', textAlign: 'left', fontFamily: UI_FONT }} />
+    </FieldBox>
+  );
+}
+/** KENAR SATIRI: rol · bant · bağlayıcı — tek bakışta; açıkken (düzenlemede) o kenarın ayarları. Üzerine gelince parçadaki kenar vurgulanır. */
+function EdgeRuleRow({ role, rule, faceName, open, hot, onToggle, onHover, children }: {
+  role: PanelEdgeDir; rule: RoleRule; faceName: string; open: boolean; hot: boolean; onToggle: () => void; onHover: (on: boolean) => void; children?: React.ReactNode;
+}) {
+  return (
+    <div className={rowCardClass(open, false, false)} data-edge-row={role} data-band={rule.band} data-group={rule.group ?? ''} data-flip={rule.flip ? '1' : '0'}
+      onMouseEnter={() => onHover(true)} onMouseLeave={() => onHover(false)}>
+      <div onClick={e => { stop(e); onToggle(); }} title={`${EDGE_LABEL[role]} edge — click to ${open ? 'close' : 'set its edge band and connectors'}`}
+        className={`relative h-[32px] pl-2.5 pr-1 flex items-center gap-2 cursor-pointer transition-colors duration-150 hover:bg-[#faf8f5] ${open ? ROW_SEL_HEAD : hot ? 'bg-[#fff7f0]' : ''}`}>
+        {open && <span className={ROW_SEL_BAR} />}
+        <span className="shrink-0 w-[54px] text-[10px] font-bold tracking-[0.08em] text-stone-700">{EDGE_LABEL[role].toUpperCase()}</span>
+        <span className="shrink-0 w-[78px] flex items-center gap-1.5">
+          <BandSwatch state={rule.band > 0 ? 'band' : 'raw'} />
+          <span className={`text-[11.5px] font-semibold tabular-nums ${rule.band > 0 ? 'text-stone-800' : 'text-stone-400'}`}>{rule.band > 0 ? `${fmtBand(rule.band)} mm` : 'raw'}</span>
+        </span>
+        <span className="flex-1 min-w-0 flex items-center gap-1.5">
+          {rule.group ? (
+            <>
+              <span className="shrink-0 w-[8px] h-[8px] rounded-full" style={{ background: CONN_GROUP_COLOR[rule.group] }} />
+              <span className="min-w-0 truncate text-[11.5px] font-semibold text-stone-800">{groupLabel(rule.group)} <span className="font-normal text-stone-400">· holes on {faceName.toLowerCase()}</span></span>
+            </>
+          ) : <span className="text-[11.5px] text-stone-400">no connectors</span>}
+        </span>
+        <RowChevron open={open} onClick={e => { stop(e); onToggle(); }} title={open ? 'Close' : 'Set this edge'} />
+      </div>
+      {open && children && <div className={CARD_BODY} style={CARD_BODY_STYLE} onClick={stop}>{children}</div>}
+    </div>
+  );
+}
+/** Yüzey satırı: sunulan tipler çip olarak (koyu = varsayılan; çipe tık → varsayılan olur). Açınca yüzeye konabilecek yerleşik tipler aç / kapa;
+ *  kopyalar tabanlarını izler (tabanı sunulan yerde sunulur) ve varsayılan yapılabilir. */
 function SurfaceRow({ surface, cfg, open, onToggle }: { surface: PanelSurface; cfg: PanelTypeConfig; open: boolean; onToggle: () => void }) {
-  const rule = surfaceRuleOf(surface, cfg), cands = candidateTypesFor(surface);
+  const rule = surfaceRuleOf(surface, cfg), cands = candidateTypesFor(surface), bases = rule.allowed.filter(t => !isTypeCopy(t));
   const toggleAllowed = (t: PanelTypeId) => {
-    const on = rule.allowed.includes(t);
-    if (on && rule.allowed.length === 1) return;   // en az bir tip kalır
-    const allowed = on ? rule.allowed.filter(x => x !== t) : cands.filter(x => x === t || rule.allowed.includes(x));
-    void setSurfaceRule(surface, { allowed, def: allowed.includes(rule.def) ? rule.def : allowed[0] });
+    const on = bases.includes(t);
+    if (on && bases.length === 1) return;   // en az bir tip kalır
+    const allowed = on ? bases.filter(x => x !== t) : cands.filter(x => x === t || bases.includes(x));
+    void setSurfaceRule(surface, { allowed, def: allowed.includes(baseTypeOf(rule.def)) ? rule.def : allowed[0] });
   };
   return (
     <div className={rowCardClass(open, false, false)}>
@@ -1816,18 +2206,18 @@ function SurfaceRow({ surface, cfg, open, onToggle }: { surface: PanelSurface; c
         <div className="flex-1 min-w-0 flex flex-wrap gap-1">
           {rule.allowed.map(t => (
             <button key={t} type="button" onClick={e => { stop(e); if (t !== rule.def) void setSurfaceRule(surface, { ...rule, def: t }); }}
-              title={t === rule.def ? `${panelTypeLabel(t)} — the type a new panel gets on this ${surfaceLabel(surface).toLowerCase()}` : `${panelTypeLabel(t)} — offered here · click to make it the default`}
+              title={t === rule.def ? `${panelTypeLabel(t)} — the role a new panel gets on this ${surfaceLabel(surface).toLowerCase()}` : `${panelTypeLabel(t)} — offered here · click to make it the default`}
               className={`${CHIP} ${t === rule.def ? CHIP_ON : CHIP_IDLE}`}>{panelTypeShort(t)}</button>
           ))}
         </div>
-        <RowChevron open={open} onClick={e => { stop(e); onToggle(); }} title={open ? 'Close' : 'Choose which types are offered on this face'} />
+        <RowChevron open={open} onClick={e => { stop(e); onToggle(); }} title={open ? 'Close' : 'Choose which roles are offered on this face'} />
       </div>
       {open && (
         <div className={CARD_BODY} style={CARD_BODY_STYLE} onClick={stop}>
-          <div className="yago-hint pb-1.5">Types offered when a panel is placed here — only these appear in the panel's type list. The dark one above is the default.</div>
+          <div className="yago-hint pb-1.5">Roles offered when a panel is placed here — only these appear while placing. The dark one above is the default. A duplicated role is offered wherever its original is.</div>
           <div className="flex flex-wrap gap-1">
             {cands.map(t => {
-              const on = rule.allowed.includes(t);
+              const on = bases.includes(t);
               return (
                 <button key={t} type="button" onClick={e => { stop(e); toggleAllowed(t); }}
                   title={`${panelTypeLabel(t)} — ${on ? 'offered · click to remove' : 'not offered · click to add'}`}
@@ -1842,347 +2232,311 @@ function SurfaceRow({ surface, cfg, open, onToggle }: { surface: PanelSurface; c
     </div>
   );
 }
-const EDGE_GROUP_SEG: SegItem[] = [
-  { key: 'none', label: 'None', title: 'No connectors on this edge' },
-  ...CONNECTOR_GROUPS.map(g => ({ key: g.key, label: g.label, title: `${g.label} connectors on this edge — ${g.sub}` })),
-];
-const PLANE_SEG: SegItem[] = [
-  { key: 'side', label: 'Side', title: 'Free panel standing like a side / divider' }, { key: 'horizontal', label: 'Horizontal', title: 'Free panel lying like a top / shelf' },
-  { key: 'frontal', label: 'Frontal', title: 'Free panel standing like a back / plinth' },
-];
-/** Tip seçimi: gruplu tek liste; bağlayıcı tanımlı tipler "●" ile işaretli. */
-function TypeSelect({ value, onChange, cfg }: { value: PanelTypeId; onChange: (t: PanelTypeId) => void; cfg: PanelTypeConfig }) {
-  return (
-    <FieldBox label="Panel type" title="Pick the panel type to set up — or click a panel on the cabinet">
-      <div className="relative min-w-0">
-        <select value={value} onChange={e => onChange(e.target.value as PanelTypeId)} style={{ fontFamily: UI_FONT }}
-          className="h-[22px] pl-1 pr-5 rounded-[5px] bg-transparent text-[12px] font-semibold text-stone-800 appearance-none outline-none cursor-pointer text-right">
-          {PANEL_TYPE_GROUPS.map(g => (
-            <optgroup key={g.key} label={g.label}>
-              {PANEL_TYPES.filter(t => t.group === g.key).map(t => <option key={t.id} value={t.id}>{t.label}{typeEdgeCount(t.id, cfg) ? '  ●' : ''}</option>)}
-            </optgroup>
-          ))}
-        </select>
-        <ChevronDown size={11} strokeWidth={2.2} className="pointer-events-none absolute right-1 top-1/2 -translate-y-1/2 text-stone-400" />
-      </div>
-    </FieldBox>
-  );
-}
-function PanelTypesPanel({ onEditLayout }: { /** dizilimi Layout bölümünde düzenlemeye aç */ onEditLayout: (l: ConnectorLayoutSet) => void }) {
-  const { panelTypeConfig: cfg, connectors, connectorLayouts: sets, setAccessoryCategory } = useStoreFields('panelTypeConfig', 'connectors', 'connectorLayouts', 'setAccessoryCategory');
-  const [sel, setSel] = useState<PanelTypeId>('bottom');
+/** PANEL KURALLARI PANELİ — dolap (genel bakış) ↔ tek parça (düzenleme). */
+function PanelRulesPanel({ onEditLayout }: { /** seti Connector layout bölümünde düzenlemeye aç */ onEditLayout: (l: ConnectorLayoutSet) => void }) {
+  const { panelTypeConfig: cfg, edgeBandConfig: bandCfg, connectors, connectorLayouts: sets, setAccessoryCategory, selectedShapeId } =
+    useStoreFields('panelTypeConfig', 'edgeBandConfig', 'connectors', 'connectorLayouts', 'setAccessoryCategory', 'selectedShapeId', 'shapes', 'virtualFaces', 'panelGroups');
+  const [selKey, setSelKey] = useState<CabKey>('bottom');
+  /** Parçada gösterilen rol: yerleşik rolün kendisi ya da kopyalarından biri (rol başına son seçilen). */
+  const [shown, setShown] = useState<Partial<Record<CabKey, PanelTypeId>>>({});
   const [build, setBuild] = useState<CabBuild>('panels');
+  const [rear, setRear] = useState(false);
+  const [door, setDoor] = useState(false);
+  const [edit, setEdit] = useState(false);
   const [edge, setEdge] = useState<PanelEdgeDir | null>(null);
+  const [hover, setHover] = useState<PanelEdgeDir | null>(null);
+  const [view, setView] = useState<{ side: 1 | -1; turn: number }>({ side: 1, turn: 0 });
+  const [tool, setTool] = useState<'copy' | 'delete' | null>(null);
+  const [targets, setTargets] = useState<BandTypeId[]>([]);
+  const [len, setLen] = useState<number | null>(null);
   const [active, setActive] = useState(0);
-  const [freePlane, setFreePlane] = useState<Exclude<PanelPlane, 'any'>>('side');
-  const [facesOpen, setFacesOpen] = useState(false);
+  const [nameFocus, setNameFocus] = useState(0);
+  const [fold, setFold] = useState<'faces' | 'band' | 'body' | null>(null);
   const [openSurface, setOpenSurface] = useState<PanelSurface | null>(null);
-  const def = panelTypeDef(sel)!;
-  const plane = def.plane === 'any' ? freePlane : def.plane;
-  // Önizleme ölçüsü: tip / düzlem değişince örnek ölçüye döner; "Joint length" seçili kenarın boyunu değiştirir.
-  const [size, setSize] = useState<[number, number]>(() => sampleSizeOf(sel, plane));
-  useEffect(() => { setSize(sampleSizeOf(sel, plane)); }, [sel, plane]);
-  const pick = (t: PanelTypeId) => { setSel(t); setEdge(null); setActive(0); const b = buildOfType(t); if (b) setBuild(b); };
-  const cur = edge && PLANE_EDGES[plane].includes(edge) ? edge : null;
-  const horizontal = cur ? cur === PLANE_EDGES[plane][0] || cur === PLANE_EDGES[plane][1] : true;
-  const length = horizontal ? size[0] : size[1];
-  const setLength = (v: number) => setSize(s => (horizontal ? [v, s[1]] : [s[0], v]));
-  const ruleOf = (e: PanelEdgeDir) => edgeRulesOf(sel, e, cfg)[0];
-  /** Kenarın önizleme seti: kenarın grubunun VARSAYILAN seti (gerçek panel Assembly'de başka set seçebilir). */
-  const setOf = (e: PanelEdgeDir) => { const r = ruleOf(e); return r?.group ? defaultSetOf(r.group, sets) : undefined; };
-  /** Kenarın satırları (grubu seçilmişse; grupta set yoksa boş liste), seçilmemişse null. */
-  const rowsOf = (e: PanelEdgeDir): LineView[] | null => (ruleOf(e) ? lineViews(setOf(e), connectors) : null);
-  const rule = cur ? ruleOf(cur) : undefined, set = cur ? setOf(cur) : undefined;
-  const views = lineViews(set, connectors), rows = views.filter(v => !!v.conn && lineApplies(v.line, length));
-  // Kenara tık: seçilir; seçili kenara tık → kapanır.
-  const onEdge = (e: PanelEdgeDir) => { setActive(0); setEdge(cur === e ? null : e); };
-  const ends = (cur ? EDGE_ENDS[plane][cur] : undefined) ?? (['left', 'right'] as [PanelEdgeDir, PanelEdgeDir]);
-  const n = PLANE_EDGES[plane].filter(e => !!ruleOf(e)).length;
+
+  const typeOfKey = (k: CabKey): BandTypeId => (k === 'door' ? 'door' : liveType(shown[k], cfg) ?? k);
+  const sel = typeOfKey(selKey), isDoor = sel === 'door', def = bandTypeDef(sel, cfg)!, copies = isDoor ? [] : copiesOf(selKey as BasePanelTypeId, cfg);
+  const parts = useMemo(() => cabinetParts(build, rear, door), [build, rear, door]);
+  const part = parts.find(p => p.key === selKey), info = useMemo(() => (part ? partInfo(part) : null), [part]);
+  const rulesOf = (type: BandTypeId, role: PanelEdgeDir): RoleRule => {
+    const r = type === 'door' ? undefined : edgeRulesOf(type, role, cfg)[0];
+    return { band: bandRuleOf(type, role, bandCfg), group: r?.group, flip: !!r?.flipFace };
+  };
+  const paintSig = `${JSON.stringify(bandCfg.rules)}#${JSON.stringify(cfg.rules ?? {})}#${JSON.stringify(shown)}`;
+  const roles = info?.roles ?? [], plane = info?.plane ?? 'horizontal';
+  const faces = isDoor ? null : holeFaceOptions(sel, plane), faceName = (flip: boolean) => faces?.find(f => f.flip === flip)?.label ?? '';
+  const connRoles = roles.filter(r => !!rulesOf(sel, r).group), bandRoles = roles.filter(r => rulesOf(sel, r).band > 0);
+  const typeFlip = isDoor ? undefined : typeFlipOf(sel, cfg);
+
+  const pickKey = (k: CabKey) => { setSelKey(k); setEdge(null); setTool(null); };
+  /** Düzenlemeye gir: bakış, deliklerin girdiği yüze (bağlayıcı yoksa doğal yüze: üst · ön · yan panelde sol). */
+  const enterEdit = (k: CabKey = selKey, open: PanelEdgeDir | null = null) => {
+    const p = parts.find(x => x.key === k); if (!p) return;
+    const pi = partInfo(p), t = typeOfKey(k), first = pi.roles.map(r => rulesOf(t, r)).find(r => !!r.group);
+    setSelKey(k); setEdge(open); setTool(null); setLen(null); setActive(0);
+    setView(v => ({ side: first ? holeFaceSign(p, pi, first.flip) : pi.plane === 'side' ? -1 : 1, turn: v.turn + 1 }));
+    setEdit(true);
+  };
+  const exitEdit = () => { setEdit(false); setEdge(null); setHover(null); setTool(null); };
+  useEscapeOwner('panel-rules', edit);
+  useEffect(() => {
+    if (!edit) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && !(e.target instanceof HTMLInputElement)) exitEdit(); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [edit]);
+  const openEdge = (r: PanelEdgeDir) => { setLen(null); setActive(0); setEdge(e => (e === r ? null : r)); };
+
+  const setBand = (r: PanelEdgeDir | PanelEdgeDir[], mm: number) => {
+    void setBandRule(sel, r, mm).then(() => { if (mm > 0 && mm !== useAppStore.getState().edgeBandConfig.brush) void patchEdgeBandConfig({ brush: mm }); });
+  };
+  const setGroup = (r: PanelEdgeDir, g: ConnectorGroup | null) => { if (!isDoor) void setEdgeGroup(sel, r, g); };
+  const setFlip = (r: PanelEdgeDir, flip: boolean) => { const g = rulesOf(sel, r).group; if (!isDoor && g) void setEdgeGroup(sel, r, g, flip); };
+  const setAllFlip = (flip: boolean) => { if (!isDoor) void setTypeFlip(sel, flip); };
+  /** Geniş yüze tık: seçili kenar bağlayıcılıysa onun, değilse bütün bağlayıcılı kenarların delikleri o yüze. */
+  const faceScope = edge && rulesOf(sel, edge).group ? edge : null;
+  const faceInfo = (sign: 1 | -1) => {
+    if (!part || !info || !faces) return null;
+    const flip = holeFaceSign(part, info, false) !== sign;
+    if (!connRoles.length) return { label: faceName(flip), current: false, scope: null, color: SEL };
+    const on = faceScope ? rulesOf(sel, faceScope).flip === flip : typeFlip === flip, g = rulesOf(sel, faceScope ?? connRoles[0]).group!;
+    return { label: faceName(flip), current: on, scope: faceScope ? `the ${EDGE_LABEL[faceScope].toLowerCase()} edge` : connRoles.length > 1 ? 'all edges' : `the ${EDGE_LABEL[connRoles[0]].toLowerCase()} edge`, color: CONN_GROUP_COLOR[g] };
+  };
+  const onFace = (sign: 1 | -1) => {
+    if (!part || !info || !connRoles.length) return;
+    const flip = holeFaceSign(part, info, false) !== sign;
+    if (faceScope) setFlip(faceScope, flip); else setAllFlip(flip);
+  };
+  const duplicate = () => {
+    if (isDoor) return;
+    void duplicatePanelType(sel).then(id => { setShown(s => ({ ...s, [selKey]: id })); setTool(null); setNameFocus(n => n + 1); });
+  };
+  const remove = () => { if (isDoor || !isTypeCopy(sel)) return; const id = sel; setShown(s => ({ ...s, [selKey]: undefined })); setTool(null); void deletePanelType(id); };
+  /** Ayarların kopyalanabileceği roller: aynı bakıştaki (aynı kenar rollerine sahip) öteki roller + önsel panelde kapak (yalnız bant). */
+  const copyTargets = useMemo<Array<{ id: BandTypeId; label: string }>>(() => [
+    ...allPanelTypes(cfg).filter(t => t.plane === plane && t.id !== sel).map(t => ({ id: t.id as BandTypeId, label: t.label })),
+    ...(plane === 'frontal' && !isDoor ? [{ id: 'door' as BandTypeId, label: 'Door' }] : []),
+  ], [cfg, plane, sel, isDoor]);
+  const openCopy = () => { setTargets([]); setTool(t => (t === 'copy' ? null : 'copy')); };
+
+  // Seçili kenarın dizilim önizlemesi: grubun VARSAYILAN seti, parçanın o kenarının gerçek boyunda (kaydırıcıyla başka boy denenir).
+  const cur = edit && edge && roles.includes(edge) ? edge : null, curRule = cur ? rulesOf(sel, cur) : null;
+  const curSet = curRule?.group ? defaultSetOf(curRule.group, sets) : undefined;
+  const length = len ?? (cur && info ? mainEdgeOf(info, cur)?.len : undefined) ?? 500;
+  const rows = lineViews(curSet, connectors).filter(v => !!v.conn && lineApplies(v.line, length));
   const total = rows.reduce((k, r) => k + linePositions(r.line, length).length, 0);
-  const faces = holeFaceOptions(sel, plane);
+  const ends = (cur ? EDGE_ENDS[plane][cur] : undefined) ?? (['left', 'right'] as [PanelEdgeDir, PanelEdgeDir]);
+  const totals = selectedShapeId ? bodyBandTotals(selectedShapeId) : null, sum = totals?.rows.reduce((m, r) => m + r.length, 0) ?? 0;
+  const uses = isDoor ? 0 : panelTypeUseCount(sel);
+  const summary = `${bandRoles.length ? `band on ${bandRoles.length} edge${bandRoles.length === 1 ? '' : 's'}` : 'no band'} · ${isDoor ? 'doors take no connectors' : connRoles.length ? `connectors on ${connRoles.length}` : 'no connectors'}`;
+  const typeChip = (on: boolean) => `${CHIP} ${on ? CHIP_ON : CHIP_IDLE}`;
   return (
-    <div className="px-1.5 pt-1.5 pb-2 flex flex-col gap-1.5" style={{ fontFamily: UI_FONT }}>
-      <QbSection title="Connector rules" sub="per panel type — click a panel on the cabinet, or pick from the list">
+    <div className="px-1.5 pt-1.5 pb-2 flex flex-col gap-1.5" style={{ fontFamily: UI_FONT }} data-panel-rules={edit ? 'edit' : 'cabinet'}>
+      {/* Düzenlemede parça görünümü yukarıda YAPIŞIK kalır: aşağıdaki kenar kartlarında ayar değişirken sonucu parçada görülür. */}
+      <div className={edit ? 'sticky top-0 z-30 -mx-1.5 -mt-1.5 px-1.5 pt-1.5 pb-1.5' : ''} style={edit ? { background: '#f8f6f2', boxShadow: '0 6px 10px -8px rgba(40,30,20,0.18)' } : undefined}>
+      <QbSection title="Panel rules" sub={edit ? 'one panel — click an edge, or a face for the holes' : 'edge bands + connectors — click a panel, then Edit'}
+        trailing={edit
+          ? <CardAction compact icon={Check} label="Done" active title="Back to the cabinet — the other panels come back (Esc)" onClick={exitEdit} className="!h-[24px]" />
+          : <CardAction compact icon={Pencil} label="Edit" title={`Edit ${def.label}: the other panels move aside`} onClick={() => enterEdit()} className="!h-[24px]" />}>
         <div className="flex flex-col gap-1.5" onClick={stop}>
-          <CabinetView sel={sel} onSel={pick} build={build} onBuild={setBuild} />
-          <TypeSelect value={sel} onChange={pick} cfg={cfg} />
-        </div>
-      </QbSection>
-      <QbSection title={def.label} sub={n ? `connectors on ${n} edge${n === 1 ? '' : 's'}` : 'no connectors yet — click an edge'}>
-        <div className="flex flex-col gap-1.5" onClick={stop}>
-          {def.plane === 'any' && <Segmented items={PLANE_SEG} active={freePlane} onPick={k => { setFreePlane(k as Exclude<PanelPlane, 'any'>); setEdge(null); }} height={24} />}
-          <div className="rounded-[9px] ring-1 ring-[#e3ddd4]" style={{ background: '#faf8f5' }}>
-            <PanelFaceView type={sel} plane={plane} size={size} cur={cur} rowsOf={rowsOf} onEdge={onEdge} />
+          <RulesCabinet parts={parts} selKey={selKey} selLabel={def.label} typeOfKey={typeOfKey} rulesOf={rulesOf} paintSig={paintSig} sets={sets} connectors={connectors}
+            edit={edit} edge={cur} hover={hover} view={view} faceInfo={faceInfo} build={build} rear={rear} door={door}
+            onSel={pickKey} onEdit={k => enterEdit(k)} onExit={exitEdit} onEdge={openEdge} onHover={setHover} onFace={onFace} onTurn={seen => setView(v => ({ side: seen > 0 ? -1 : 1, turn: v.turn + 1 }))}
+            onBuild={b => { setBuild(b); if (/Rail[HV]$|^top$|^bottom$/.test(selKey)) pickKey(b === 'panels' ? 'bottom' : b === 'railsH' ? 'bottomFrontRailH' : 'bottomFrontRailV'); }}
+            onRear={on => { setRear(on); setDoor(false); pickKey(on ? 'rearPanel' : 'back'); }}
+            onDoor={on => { setDoor(on); pickKey(on ? 'door' : 'bottom'); if (on) setBuild('panels'); }} />
+          {/* ROL + KOPYALARI: çip = dolaptaki parçanın gösterdiği rol; Duplicate = bu rolün ayarlarıyla yeni bir rol */}
+          <div className="flex items-center flex-wrap gap-1 min-h-[24px]" data-type-chips>
+            <span className="yago-label shrink-0 pl-1 pr-0.5" title="The role this panel of the cabinet stands for. A role can be duplicated: the copy has its own name and its own edge rules, and is offered next to the original when a panel is placed.">Role</span>
+            {isDoor ? <span className={typeChip(true)}>Door</span> : (
+              <>
+                <button type="button" data-type-chip={selKey} title={`${panelTypeLabel(selKey as BasePanelTypeId)} — built-in role`} onClick={() => { setShown(s => ({ ...s, [selKey]: undefined })); setTool(null); }}
+                  className={typeChip(sel === selKey)}>{panelTypeLabel(selKey as BasePanelTypeId)}</button>
+                {copies.map(c => (
+                  <button key={c.id} type="button" data-type-chip={c.id} title={`${c.name} — a copy of ${panelTypeLabel(c.base)} with its own rules · ${panelRuleSummary(c.id)}`}
+                    onClick={() => { setShown(s => ({ ...s, [selKey]: c.id })); setTool(null); }} className={typeChip(sel === c.id)}>{c.name}</button>
+                ))}
+                <button type="button" data-type-duplicate onClick={duplicate} title={`Duplicate ${def.label}: a new role that starts with the same edge bands and connectors — rename it, change its rules (e.g. no connectors at the rear); it is offered next to ${panelTypeLabel(selKey as BasePanelTypeId)} when you place a panel`}
+                  className={`${CHIP} ${CHIP_OFF}`}><CopyPlus size={11} strokeWidth={2.2} />Duplicate</button>
+              </>
+            )}
           </div>
-          {!cur ? (
-            <div className="yago-hint px-1">Click an edge and say whether its connectors are Fixed or Movable, and which face of the panel their holes go into. Which connector set a panel uses is chosen on the panel itself (Assembly); until then it uses the default set of that group.</div>
-          ) : (
-            <>
-              <div className="flex items-center gap-1.5 min-h-[28px]">
-                <span className="shrink-0 h-[20px] px-2 rounded-full bg-[#292524] text-white text-[9.5px] font-bold tracking-[0.07em] flex items-center">{EDGE_LABEL[cur].toUpperCase()} EDGE</span>
-                <span className="yago-label shrink-0 pl-1">Connectors</span>
-                <div className="flex-1 min-w-0" title="Connector group of this edge — the panel then chooses among the sets of this group">
-                  <Segmented items={EDGE_GROUP_SEG} active={rule?.group ?? 'none'} height={22}
-                    onPick={k => { setActive(0); void setEdgeGroup(sel, cur, k === 'none' ? null : (k as ConnectorGroup)); }} />
-                </div>
-              </div>
-              {rule?.group && (
-                <>
-                  <div className="flex items-center gap-1.5 min-h-[28px]" data-hole-face="type">
-                    <span className="yago-label shrink-0 pl-1 w-[96px]">Holes on</span>
-                    <div className="flex-1 min-w-0" title={`Which wide face of the panel gets the face holes of this edge (e.g. the cam housing). ${holeFaceHint(sel, plane)}`}>
-                      <Segmented items={faces.map(f => ({ key: f.flip ? 'flip' : 'def', label: f.label, title: `Face holes of this edge are drilled into the ${f.label.toLowerCase()} of the panel` }))}
-                        active={rule.flipFace ? 'flip' : 'def'} height={22} onPick={k => void setEdgeGroup(sel, cur, rule.group!, k === 'flip')} />
-                    </div>
-                  </div>
-                  <div className="yago-hint px-1">Face holes of this edge (e.g. the cam housing) go into the <b className="font-semibold text-stone-700">{faces.find(f => f.flip === !!rule.flipFace)!.label.toLowerCase()}</b> of the panel. {holeFaceHint(sel, plane)} A single panel can reverse this under Assembly.</div>
-                </>
-              )}
-              {rule?.group && !set && (
-                <div className="yago-hint px-1 flex items-center gap-1">
-                  <span>No {groupLabel(rule.group).toLowerCase()} set in the library yet — nothing is placed on this edge.</span>
-                  <button type="button" onClick={e => { stop(e); setAccessoryCategory('layouts'); }} className="font-semibold text-orange-700 hover:underline">Create one</button>
-                </div>
-              )}
-              {rule?.group && set && (
-                <>
-                  <div className="flex items-center gap-1.5 min-h-[24px] pl-1">
-                    <span className="flex-1 min-w-0 yago-hint">Preview: default {groupLabel(rule.group).toLowerCase()} set <b className="font-semibold text-stone-700">{set.name}</b>. A panel can use another {groupLabel(rule.group).toLowerCase()} set — choose it on the panel under Assembly.</span>
-                    <CardAction compact icon={Pencil} label="Edit" title={`Open “${set.name}” in the set editor (Layout)`} onClick={() => onEditLayout(set)} />
-                  </div>
-                  <div className="rounded-[9px] ring-1 ring-[#e3ddd4] px-1 pt-1" style={{ background: '#faf8f5' }}>
-                    <LayoutBand length={length} ends={[ends[0], ends[1]]} rows={rows} active={Math.min(active, rows.length - 1)} onPick={setActive} />
-                  </div>
-                  <LengthSlider value={length} onChange={setLength} marks={setMarks(set)} />
-                  <div className="flex flex-col gap-[3px]">
-                    {views.map((v, i) => {
-                      const hit = !!v.conn && lineApplies(v.line, length), ri = rows.indexOf(v);
-                      return (
-                        <div key={v.line.id} onClick={() => { if (ri >= 0) setActive(ri); }}
-                          className={`yago-cell h-[26px] pl-2 pr-2 flex items-center gap-2 ${ri >= 0 ? 'cursor-pointer' : ''} ${ri >= 0 && ri === Math.min(active, rows.length - 1) ? 'is-accent' : ''}`} style={{ opacity: hit ? 1 : 0.55 }}
-                          title={hit ? 'Used on the previewed joint — click to show its dimensions' : `Not used on the previewed joint (${fmt1(length)} mm)`}>
-                          <span className="shrink-0 w-[9px] h-[9px] rounded-full" style={{ background: v.color }} />
-                          <span className="shrink-0 text-[10.5px] font-semibold tabular-nums text-stone-400">{i + 1}</span>
-                          <span className="shrink min-w-0 truncate text-[11.5px] font-semibold text-stone-700">{v.conn?.name ?? 'No connector'}</span>
-                          <span className={`shrink-0 h-[16px] px-1.5 rounded-full text-[9.5px] font-semibold tabular-nums flex items-center ${hit ? 'bg-[#292524] text-white' : 'bg-[#ece7e0] text-stone-500'}`}>{lineRangeText(v.line)}</span>
-                          <span className={`flex-1 min-w-0 truncate text-right ${MUTED}`}>{layoutKindLabel(v.line.kind)} · {lineSummary(v.line)}</span>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </>
-              )}
-              {rule?.group && set && <div className="h-[18px] pr-1 truncate yago-hint text-right">{total} connector{total === 1 ? '' : 's'} on a {fmt1(length)} mm joint</div>}
-            </>
+          {/* Kopyanın adı + silme: rol çiplerinin hemen altında (düzenlemede, yapışık bölümde — çoğaltınca ad alanı göz önünde) */}
+          {edit && !isDoor && isTypeCopy(sel) && (
+            <div className="flex items-center gap-1" data-copy-tools>
+              <CopyNameField key={sel} id={sel} name={def.label} focusKey={nameFocus} />
+              <button type="button" data-copy-delete title={`Delete the role “${def.label}”`} onClick={() => setTool(t => (t === 'delete' ? null : 'delete'))} className={`${DEL_BTN} ${tool === 'delete' ? '!text-red-600 !bg-red-50' : ''}`}><Trash2 size={12} strokeWidth={1.9} /></button>
+            </div>
+          )}
+          {edit && tool === 'delete' && (
+            <div className="rounded-[8px] ring-1 ring-red-200 bg-red-50/60 px-2 py-1.5 flex items-center gap-2" data-copy-confirm>
+              <span className="flex-1 min-w-0 text-[11px] text-stone-700">Delete <b className="font-semibold">{def.label}</b>? {uses ? `${uses} panel${uses === 1 ? '' : 's'} carry it — they go back to ${panelTypeLabel(selKey as BasePanelTypeId)}.` : 'No panel carries it.'}</span>
+              <button type="button" onClick={remove} className="shrink-0 h-[24px] px-2.5 rounded-[7px] bg-red-600 hover:bg-red-700 text-white text-[11px] font-semibold">Delete</button>
+              <button type="button" onClick={() => setTool(null)} className="shrink-0 h-[24px] px-2 rounded-[7px] bg-white ring-1 ring-[#e3ddd4] text-stone-600 text-[11px] font-semibold hover:bg-[#f6f3ee]">Keep</button>
+            </div>
           )}
         </div>
       </QbSection>
-      {/* Yüz varsayılanları: seyrek değişen ayar → kapalı gelir */}
-      <div className={rowCardClass(facesOpen, false, false)}>
-        <div onClick={e => { stop(e); setFacesOpen(o => !o); }} className="min-h-[34px] pl-3 pr-1 flex items-center gap-2 cursor-pointer transition-colors duration-150 hover:bg-[#faf8f5]">
-          <span style={SECTION_LABEL}>Default type by face</span>
-          <span className="flex-1 min-w-0 truncate text-[10.5px] text-stone-400">which type a new panel gets, and which types are offered</span>
-          <RowChevron open={facesOpen} onClick={e => { stop(e); setFacesOpen(o => !o); }} title={facesOpen ? 'Close' : 'Open'} />
-        </div>
-        {facesOpen && (
-          <div className={`${CARD_BODY} flex flex-col gap-1`} style={CARD_BODY_STYLE} onClick={stop}>
-            {PANEL_SURFACES.map(s => <SurfaceRow key={s.key} surface={s.key} cfg={cfg} open={openSurface === s.key}
-              onToggle={() => setOpenSurface(o => (o === s.key ? null : s.key))} />)}
-          </div>
-        )}
       </div>
-    </div>
-  );
-}
 
-/* ═════════════════════════════════ KENAR BANDI ═════════════════════════════════
-   Kural = bant tipi (panel tipi + kapak) × kenar rolü → bant kalınlığı (çekirdek: ConnectorService › 8).
-   1) TEMSİLİ DOLAP: kenarlar kurala göre boyalı — ham levha (kahverengi) = bantsız · ahşap tonu = bantlı. Parçaya tık → o tip seçilir.
-   2) Seçili tipin PANELİ: dört kenarı kalın şerit — şeride tık → seçili kalınlıkla bantlanır / bant kalkar; altındaki kutucuklara kalınlık yazılır.
-   3) BÜTÜN TİPLER küçük kartlarda (hangi kenarı bantlı tek bakışta) · seçenekler (birleşim kuralı, kesim ölçüsü, hazır kalınlıklar) · seçili
-      gövdenin bant toplamı. Her değişiklik anında kaydedilir; sahnedeki paneller yeniden boyanır (motor çalışmaz). */
-const BAND_INK = '#292524';
-const bandPlaneOf = (id: BandTypeId, free: Exclude<PanelPlane, 'any'>): Exclude<PanelPlane, 'any'> => { const p = bandTypeDef(id)?.plane ?? 'any'; return p === 'any' ? free : p; };
-const bandSampleSize = (id: BandTypeId, plane: Exclude<PanelPlane, 'any'>): [number, number] => (id === 'door' ? [430, 640] : sampleSizeOf(id, plane));
-/** Tipin PANELİ (geniş yüzüne dik bakış): dört kenarı gönyeli kalın şerit. Ham = kahverengi benekli · bantlı = beyaz + koyu çerçeve + kalınlık. */
-function BandFaceView({ type, plane, cfg, onEdge }: { type: BandTypeId; plane: Exclude<PanelPlane, 'any'>; cfg: EdgeBandConfig; onEdge: (e: PanelEdgeDir) => void }) {
-  const [hover, setHover] = useState<PanelEdgeDir | null>(null);
-  const VW = 480, VH = 252, S = 13, [mw, mh] = bandSampleSize(type, plane);
-  const k = Math.min(280 / mw, 132 / mh), w = Math.max(mw * k, 46), h = Math.max(mh * k, 30), x0 = (VW - w) / 2, y0 = (VH - h) / 2 + 5, x1 = x0 + w, y1 = y0 + h;
-  const [eTop, eBottom, eLeft, eRight] = PLANE_EDGES[plane];
-  const strips: Array<{ role: PanelEdgeDir; pts: string; lx: number; ly: number; anchor: 'middle' | 'start' | 'end' }> = [
-    { role: eTop, pts: `${x0},${y0} ${x1},${y0} ${x1 + S},${y0 - S} ${x0 - S},${y0 - S}`, lx: VW / 2, ly: y0 - S - 15, anchor: 'middle' },
-    { role: eBottom, pts: `${x0},${y1} ${x1},${y1} ${x1 + S},${y1 + S} ${x0 - S},${y1 + S}`, lx: VW / 2, ly: y1 + S + 15, anchor: 'middle' },
-    { role: eLeft, pts: `${x0},${y0} ${x0},${y1} ${x0 - S},${y1 + S} ${x0 - S},${y0 - S}`, lx: x0 - S - 9, ly: (y0 + y1) / 2, anchor: 'end' },
-    { role: eRight, pts: `${x1},${y0} ${x1},${y1} ${x1 + S},${y1 + S} ${x1 + S},${y0 - S}`, lx: x1 + S + 9, ly: (y0 + y1) / 2, anchor: 'start' },
-  ];
-  const brush = cfg.brush;
-  return (
-    <svg viewBox={`0 0 ${VW} ${VH}`} className="block w-full select-none" style={{ fontFamily: UI_FONT }}>
-      <defs>
-        <pattern id="yago-band-raw" width="5" height="5" patternUnits="userSpaceOnUse">
-          <rect width="5" height="5" fill={BAND_COLORS.raw} />
-          <circle cx="1.2" cy="1.3" r="0.55" fill={BAND_COLORS.rawEdge} opacity="0.55" /><circle cx="3.7" cy="3.6" r="0.5" fill="#e6cfae" opacity="0.7" />
-        </pattern>
-      </defs>
-      <text x={8} y={14} fontSize={8} fontWeight={600} fill={PT.mute} style={{ letterSpacing: '0.09em' }}>{PLANE_LABEL[plane].toUpperCase()} OF THE PANEL</text>
-      <rect x={x0} y={y0} width={w} height={h} fill="#fbf8f3" stroke="#cfc7bc" strokeWidth={0.8} />
-      {w > 120 && h > 44 && (
-        <>
-          <text x={VW / 2} y={y0 + h / 2 + 1} textAnchor="middle" fontSize={12} fontWeight={600} fill={PT.ink}>{bandTypeDef(type)?.short}</text>
-          <text x={VW / 2} y={y0 + h / 2 + 14} textAnchor="middle" fontSize={9} fontWeight={500} fill={PT.mute}>click an edge · {fmtBand(brush)} mm</text>
-        </>
-      )}
-      {strips.map(st => {
-        const t = cfg.rules[type]?.[st.role] ?? 0, on = t > 0, hv = hover === st.role;
-        const label = EDGE_LABEL[st.role].toUpperCase(), txt = on ? `${fmtBand(t)} mm` : 'raw', lw = label.length * 6.9 + txt.length * 5.4 + 40;
-        const px = st.anchor === 'middle' ? st.lx - lw / 2 : st.anchor === 'end' ? st.lx - lw : st.lx;
-        return (
-          <g key={st.role} data-band-edge={st.role} data-band={t} onClick={ev => { stop(ev); onEdge(st.role); }} onMouseEnter={() => setHover(st.role)} onMouseLeave={() => setHover(null)} style={{ cursor: 'pointer' }}>
-            <title>{`${EDGE_LABEL[st.role]} edge — ${on ? `${fmtBand(t)} mm band · click to ${t === brush ? 'remove it' : `make it ${fmtBand(brush)} mm`}` : `raw (no band) · click to band it with ${fmtBand(brush)} mm`}`}</title>
-            <polygon points={st.pts} fill="transparent" stroke="transparent" strokeWidth={14} strokeLinejoin="round" />
-            <polygon points={st.pts} data-band-strip fill={on ? '#ffffff' : 'url(#yago-band-raw)'} stroke={hv ? PT.sel : on ? BAND_INK : BAND_COLORS.rawEdge} strokeWidth={hv ? 2 : on ? 1.7 : 0.8} strokeLinejoin="round"
-              style={{ transition: 'stroke 0.12s' }} />
-            <rect x={px} y={st.ly - 9} width={lw} height={18} rx={9} fill={on ? BAND_INK : hv ? '#f1ede6' : '#fff'} stroke={on ? BAND_INK : '#d6cfc3'} strokeWidth={0.9} />
-            <rect x={px + 7} y={st.ly - 3.5} width={11} height={7} rx={1.5} fill={on ? '#fff' : BAND_COLORS.raw} stroke={on ? '#fff' : BAND_COLORS.rawEdge} strokeWidth={0.8} />
-            <text x={px + 23} y={st.ly + 3.1} fontSize={8.6} fontWeight={700} fill={on ? '#fff' : PT.ink} style={{ letterSpacing: '0.07em' }}>{label}</text>
-            <text x={px + lw - 8} y={st.ly + 3.1} textAnchor="end" fontSize={9} fontWeight={600} fill={on ? '#d6d3d1' : PT.mute} style={{ fontVariantNumeric: 'tabular-nums' }}>{txt}</text>
-          </g>
-        );
-      })}
-    </svg>
-  );
-}
-/** Tip kartı: küçük panel (bantlı kenar koyu kalın çizgi, ham kenar ince kahverengi) + ad. */
-function BandTypeCard({ id, plane, cfg, on, onPick }: { id: BandTypeId; plane: Exclude<PanelPlane, 'any'>; cfg: EdgeBandConfig; on: boolean; onPick: () => void }) {
-  const def = bandTypeDef(id)!, [mw, mh] = bandSampleSize(id, plane), k = Math.min(30 / mw, 20 / mh), w = Math.max(mw * k, 9), h = Math.max(mh * k, 6);
-  const x0 = 20 - w / 2, y0 = 14 - h / 2, [eT, eB, eL, eR] = PLANE_EDGES[plane], n = bandEdgeCount(id, cfg);
-  const ln = (role: PanelEdgeDir, x1: number, y1: number, x2: number, y2: number) => {
-    const t = cfg.rules[id]?.[role] ?? 0;
-    return <line x1={x1} y1={y1} x2={x2} y2={y2} stroke={t > 0 ? BAND_INK : BAND_COLORS.raw} strokeWidth={t > 0 ? 2.6 : 1.3} strokeLinecap={t > 0 ? 'square' : 'butt'} />;
-  };
-  return (
-    <button type="button" data-band-type={id} onClick={e => { stop(e); onPick(); }}
-      title={`${def.label} — ${n ? `band on ${(Object.keys(cfg.rules[id] ?? {}) as PanelEdgeDir[]).filter(e => (cfg.rules[id]?.[e] ?? 0) > 0).map(e => `${EDGE_LABEL[e].toLowerCase()} ${fmtBand(cfg.rules[id]![e]!)}`).join(', ')} mm` : 'no edge band'}`}
-      className={`min-w-0 h-[34px] pl-1 pr-1.5 rounded-[8px] flex items-center gap-1 text-left transition-[box-shadow,background-color] duration-150
-        ${on ? 'bg-[#fff4ec] ring-[1.5px] ring-orange-400' : 'bg-white ring-1 ring-[#e3ddd4] hover:ring-[#bfb7ab] hover:bg-[#faf8f5]'}`}>
-      <svg width={40} height={28} viewBox="0 0 40 28" className="shrink-0">
-        <rect x={x0} y={y0} width={w} height={h} fill="#fbf8f3" />
-        {ln(eT, x0, y0, x0 + w, y0)}{ln(eB, x0, y0 + h, x0 + w, y0 + h)}{ln(eL, x0, y0, x0, y0 + h)}{ln(eR, x0 + w, y0, x0 + w, y0 + h)}
-      </svg>
-      <span className={`flex-1 min-w-0 truncate text-[10.5px] font-semibold ${on ? 'text-[#9a3412]' : n ? 'text-stone-700' : 'text-stone-400'}`}>{def.short}</span>
-    </button>
-  );
-}
-function EdgeBandPanel() {
-  const { edgeBandConfig: cfg, selectedShapeId } = useStoreFields('edgeBandConfig', 'selectedShapeId', 'shapes', 'virtualFaces', 'panelTypeConfig', 'panelGroups');
-  const [sel, setSel] = useState<BandTypeId>('bottom');
-  const [build, setBuild] = useState<CabBuild>('panels');
-  const [freePlane, setFreePlane] = useState<Exclude<PanelPlane, 'any'>>('side');
-  const def = bandTypeDef(sel)!, plane = bandPlaneOf(sel, freePlane), roles = PLANE_EDGES[plane];
-  const pick = (t: BandTypeId) => { setSel(t); const b = t === 'door' ? null : buildOfType(t); if (b) setBuild(b); };
-  const rule = cfg.rules[sel] ?? {}, n = roles.filter(e => (rule[e] ?? 0) > 0).length;
-  // Şeride tık: ham → seçili kalınlık · aynı kalınlık → kalkar · başka kalınlık → seçili kalınlığa döner.
-  const onEdge = (e: PanelEdgeDir) => void setBandRule(sel, e, (rule[e] ?? 0) === cfg.brush ? 0 : cfg.brush);
-  const band = useMemo<CabBand>(() => ({ of: (t, role) => bandRuleOf(t, role, cfg), sig: JSON.stringify(cfg.rules) }), [cfg]);
-  const totals = selectedShapeId ? bodyBandTotals(selectedShapeId) : null;
-  const sum = totals?.rows.reduce((m, r) => m + r.length, 0) ?? 0;
-  return (
-    <div className="px-1.5 pt-1.5 pb-2 flex flex-col gap-1.5" style={{ fontFamily: UI_FONT }} data-band-panel>
-      <QbSection title="Edge banding" sub="per panel type — brown = raw board edge, surface colour = banded">
-        <div className="flex flex-col gap-1.5" onClick={stop}>
-          <CabinetView sel={sel} onSel={pick} build={build} onBuild={setBuild} band={band} />
-        </div>
-      </QbSection>
-      <QbSection title={def.label} sub={n ? `band on ${n} of 4 edges` : 'no band yet — click an edge'}
-        trailing={<div className="flex items-center gap-1">
-          <CardAction compact icon={BoxSelect} label="All" title={`Band all four edges with ${fmtBand(cfg.brush)} mm`} onClick={() => void setBandRule(sel, [...roles], cfg.brush)} className="!h-[24px]" />
-          <CardAction compact icon={Minus} label="None" title="Remove the band from every edge of this panel type" onClick={() => void setBandRule(sel, [...roles], 0)} className="!h-[24px]" />
-        </div>}>
-        <div className="flex flex-col gap-1.5" onClick={stop}>
-          {def.plane === 'any' && <Segmented items={PLANE_SEG} active={freePlane} onPick={k => setFreePlane(k as Exclude<PanelPlane, 'any'>)} height={24} />}
-          <div className="flex items-center gap-1.5 pl-1" data-band-brush>
-            <span className="yago-label shrink-0" title="The thickness a click on an edge applies">Band thickness</span>
-            <BandPicker noNone value={cfg.brush} presets={cfg.presets} onChange={mm => { if (mm && mm > 0) void patchEdgeBandConfig({ brush: mm }); }} />
+      <QbSection title={def.label} sub={summary}
+        trailing={edit ? (
+          <div className="flex items-center gap-1">
+            <CardAction compact icon={Copy} label="Copy to" active={tool === 'copy'} title="Copy these edge bands and connectors to other roles with the same edges" onClick={openCopy} className="!h-[24px]" />
+            <CardAction compact icon={RotateCcw} label="Clear" title="Remove every edge band and connector from this role" onClick={() => void clearPanelRules(sel)} className="!h-[24px]" />
           </div>
-          <div className="rounded-[9px] ring-1 ring-[#e3ddd4]" style={{ background: '#faf8f5' }}>
-            <BandFaceView type={sel} plane={plane} cfg={cfg} onEdge={onEdge} />
-          </div>
-          <div className="grid grid-cols-4 gap-1">
-            {roles.map(e => (
-              <FieldBox key={e} label={EDGE_LABEL[e]} accent={(rule[e] ?? 0) > 0} title={`Band thickness on the ${EDGE_LABEL[e].toLowerCase()} edge (mm) — 0 = no band`}>
-                <QbNum fine value={rule[e] ?? 0} w={30} min={0} max={10} onCommit={v => void setBandRule(sel, e, v)} />{unitTxt('mm')}
-              </FieldBox>
-            ))}
-          </div>
-          <div className="yago-hint px-1">Edges are named by the body face they look at, so a panel finds its own front, rear, left and right wherever it stands — cut-outs made later take the band of the side they face. A single panel can be changed on its preview under Assembly.</div>
-        </div>
-      </QbSection>
-      <QbSection title="All panel types" sub="thick dark edge = banded">
+        ) : undefined}>
         <div className="flex flex-col gap-1.5" onClick={stop}>
-          {BAND_TYPE_GROUPS.map(g => {
-            const list = BAND_TYPES.filter(t => t.group === g.key); if (!list.length) return null;
-            return (
-              <div key={g.key} className="flex flex-col gap-1">
-                <span className="yago-label pl-1">{g.label}</span>
-                <div className="grid grid-cols-3 gap-1">
-                  {list.map(t => <BandTypeCard key={t.id} id={t.id} plane={bandPlaneOf(t.id, freePlane)} cfg={cfg} on={t.id === sel} onPick={() => pick(t.id)} />)}
-                </div>
+          {edit && tool === 'copy' && (
+            <div className="rounded-[8px] ring-1 ring-[#e3ddd4] bg-[#faf8f5] px-2 py-1.5 flex flex-col gap-1.5" data-copy-to>
+              <span className="yago-hint">Copy the edge bands{isDoor ? '' : ', connectors and hole faces'} of <b className="font-semibold text-stone-700">{def.label}</b> to — their own settings are replaced:</span>
+              <div className="flex flex-wrap gap-1">
+                {copyTargets.map(t => {
+                  const on = targets.includes(t.id);
+                  return (
+                    <button key={t.id} type="button" data-copy-target={t.id} onClick={() => setTargets(l => (on ? l.filter(x => x !== t.id) : [...l, t.id]))} className={`${CHIP} ${on ? CHIP_ON : CHIP_IDLE}`}>
+                      {on && <Check size={10} strokeWidth={2.6} className="-ml-0.5" />}{t.label}
+                    </button>
+                  );
+                })}
+                {!copyTargets.length && <span className="yago-hint">No other role has the same edges.</span>}
               </div>
-            );
-          })}
-        </div>
-      </QbSection>
-      <QbSection title="Options">
-        <div className="flex flex-col gap-1" onClick={stop}>
-          <div className="yago-cell min-h-[30px] py-1 pl-2 pr-2 flex items-center gap-2" data-band-opt="joints"
-            title="An edge that butts against another panel (its whole length touches the panel, lies against its end, or sits in its groove) gets no band — even when the rule bands that edge. A panel can still be banded by hand under Assembly.">
-            <BandSwatch state="joint" />
-            <span className="flex-1 min-w-0 text-[11.5px] font-semibold text-stone-700">No band where two panels join <span className="font-normal text-stone-400">— overrides the rule</span></span>
-            <QbSwitch on={cfg.skipJoints} onToggle={() => void patchEdgeBandConfig({ skipJoints: !cfg.skipJoints })} />
-          </div>
-          <div className="yago-cell min-h-[30px] py-1 pl-2 pr-2 flex items-center gap-2" data-band-opt="deduct"
-            title="Cut size of a panel = finished size minus the band thickness on its outer edges (shown as CUT on the panel preview)">
-            <span className="flex-1 min-w-0 text-[11.5px] font-semibold text-stone-700">Cut size = finished size − band <span className="font-normal text-stone-400">— the board is cut smaller by the band</span></span>
-            <QbSwitch on={cfg.deduct} onToggle={() => void patchEdgeBandConfig({ deduct: !cfg.deduct })} />
-          </div>
-          <div className="yago-cell min-h-[30px] py-1 pl-2 pr-1 flex items-center gap-1.5 flex-wrap" data-band-opt="presets" title="Thicknesses offered as quick picks (here and on the panel preview)">
-            <span className="yago-label shrink-0 pr-1">Quick thicknesses</span>
-            {cfg.presets.map(t => (
-              <span key={t} className="shrink-0 h-[20px] pl-2 pr-0.5 rounded-full bg-[#f1ede6] text-[10.5px] font-semibold tabular-nums text-stone-700 flex items-center gap-0.5">
-                {fmtBand(t)}
-                <button type="button" title={`Remove ${fmtBand(t)} mm from the quick picks`} disabled={cfg.presets.length < 2}
-                  onClick={() => void patchEdgeBandConfig({ presets: cfg.presets.filter(x => x !== t), ...(cfg.brush === t ? { brush: cfg.presets.find(x => x !== t)! } : {}) })}
-                  className="w-[16px] h-[16px] rounded-full flex items-center justify-center text-stone-400 hover:text-red-600 hover:bg-white disabled:opacity-30"><Minus size={9} strokeWidth={2.6} /></button>
-              </span>
-            ))}
-            <span className="flex-1" />
-            <div className="shrink-0 flex items-center gap-0.5 text-stone-400" title="Type a thickness and press Enter to add it to the quick picks">
-              <Plus size={11} strokeWidth={2.4} />
-              <QbNum fine value={0} w={30} min={0} max={10} onCommit={v => { const t = bandMm(v); if (t > 0 && !cfg.presets.includes(t) && cfg.presets.length < 8) void patchEdgeBandConfig({ presets: [...cfg.presets, t].sort((x, y) => x - y) }); }} />{unitTxt('mm')}
+              <div className="flex items-center justify-end gap-1">
+                <button type="button" onClick={() => setTool(null)} className="h-[24px] px-2 rounded-[7px] bg-white ring-1 ring-[#e3ddd4] text-stone-600 text-[11px] font-semibold hover:bg-[#f6f3ee]">Cancel</button>
+                <button type="button" data-copy-apply disabled={!targets.length} onClick={() => { void copyPanelRules(sel, targets, roles); setTool(null); }}
+                  className="h-[24px] px-2.5 rounded-[7px] bg-[#292524] hover:bg-[#44403c] disabled:bg-[#e8e3dc] disabled:text-[#a39b91] text-white text-[11px] font-semibold">Copy to {targets.length || '…'}</button>
+              </div>
             </div>
+          )}
+          {edit && (
+            <div className="flex items-center gap-1 flex-wrap" data-all-edges>
+              <span className="yago-label shrink-0 pl-1 pr-0.5">All edges</span>
+              <CardAction compact icon={BoxSelect} label={`Band ${fmtBand(bandCfg.brush)} mm`} title={`Band every edge with ${fmtBand(bandCfg.brush)} mm (the thickness picked last)`} onClick={() => setBand([...roles], bandCfg.brush)} className="!h-[24px]" />
+              <CardAction compact icon={Minus} label="No band" title="Remove the band from every edge of this role" onClick={() => setBand([...roles], 0)} className="!h-[24px]" />
+              {faces && connRoles.length > 0 && (
+                <div className="flex-1 min-w-[170px]" data-hole-face="all" title={`Which wide face gets the face holes (e.g. the cam housing) on EVERY connector edge of this role. ${holeFaceHint(sel as PanelTypeId, plane)} You can also click that face on the panel above.`}>
+                  <Segmented items={faces.map(f => ({ key: f.flip ? 'flip' : 'def', label: `Holes · ${f.label}` }))} active={typeFlip == null ? null : typeFlip ? 'flip' : 'def'} height={22} onPick={k => setAllFlip(k === 'flip')} />
+                </div>
+              )}
+            </div>
+          )}
+          <div className="flex flex-col gap-1">
+            {roles.map(r => {
+              const rule = rulesOf(sel, r), open = cur === r;
+              return (
+                <EdgeRuleRow key={r} role={r} rule={rule} faceName={faceName(rule.flip)} open={open} hot={hover === r} onHover={on => setHover(h => (on ? r : h === r ? null : h))}
+                  onToggle={() => { if (edit) openEdge(r); else enterEdit(selKey, r); }}>
+                  {open && (
+                    <div className="flex flex-col gap-1.5">
+                      <div className="flex items-center gap-1.5 min-h-[26px]" data-edge-band>
+                        <span className={RULE_LABEL} title="Edge band on this edge — where two panels join, the joint rule still leaves the edge raw">Edge band</span>
+                        <BandPicker value={rule.band} presets={bandCfg.presets} onChange={mm => setBand(r, mm ?? 0)} />
+                      </div>
+                      {!isDoor && (
+                        <div className="flex items-center gap-1.5 min-h-[26px]" data-edge-group>
+                          <span className={RULE_LABEL} title="Connector group of this edge — connectors are placed where this edge butts against the face of another panel">Connectors</span>
+                          <div className="flex-1 min-w-0"><Segmented items={EDGE_GROUP_SEG} active={rule.group ?? 'none'} height={22} onPick={k => { setActive(0); setGroup(r, k === 'none' ? null : (k as ConnectorGroup)); }} /></div>
+                        </div>
+                      )}
+                      {rule.group && faces && (
+                        <>
+                          <div className="flex items-center gap-1.5 min-h-[26px]" data-hole-face="type">
+                            <span className={RULE_LABEL} title={`Which wide face of the panel gets the face holes of this edge (e.g. the cam housing). ${holeFaceHint(sel as PanelTypeId, plane)}`}>Holes on</span>
+                            <div className="flex-1 min-w-0">
+                              <Segmented items={faces.map(f => ({ key: f.flip ? 'flip' : 'def', label: f.label, title: `Face holes of this edge are drilled into the ${f.label.toLowerCase()} of the panel` }))}
+                                active={rule.flip ? 'flip' : 'def'} height={22} onPick={k => setFlip(r, k === 'flip')} />
+                            </div>
+                          </div>
+                          {!curSet ? (
+                            <div className="yago-hint px-1 flex items-center gap-1">
+                              <span>No {groupLabel(rule.group).toLowerCase()} set in the library yet — nothing is placed on this edge.</span>
+                              <button type="button" onClick={e => { stop(e); setAccessoryCategory('layouts'); }} className="font-semibold text-orange-700 hover:underline">Create one</button>
+                            </div>
+                          ) : (
+                            <>
+                              <div className="flex items-center gap-1.5 min-h-[24px] pl-1">
+                                <span className="flex-1 min-w-0 yago-hint">Positions come from the default {groupLabel(rule.group).toLowerCase()} set <b className="font-semibold text-stone-700">{curSet.name}</b>; a single panel can pick another set under Assembly.</span>
+                                <CardAction compact icon={Pencil} label="Edit set" title={`Open “${curSet.name}” in the set editor (Connector layout)`} onClick={() => onEditLayout(curSet)} className="!h-[24px]" />
+                              </div>
+                              <div className="rounded-[9px] ring-1 ring-[#e3ddd4] px-1 pt-1" style={{ background: '#faf8f5' }}>
+                                <LayoutBand length={length} ends={[ends[0], ends[1]]} rows={rows} active={Math.min(active, rows.length - 1)} onPick={setActive} />
+                              </div>
+                              <LengthSlider value={length} onChange={setLen} marks={setMarks(curSet)} />
+                              <div className="h-[16px] pr-1 truncate yago-hint text-right">{total} connector{total === 1 ? '' : 's'} on a {fmt1(length)} mm joint{rows.length ? ` · ${[...new Set(rows.map(v => v.conn!.name))].join(' + ')}` : ''}</div>
+                            </>
+                          )}
+                        </>
+                      )}
+                    </div>
+                  )}
+                </EdgeRuleRow>
+              );
+            })}
+          </div>
+          <div className="yago-hint px-1">
+            {edit ? 'Edges are named by the cabinet face they look at, so a panel finds its own front, rear, left and right wherever it stands — a notch made later takes the rule of the side it faces. Connectors go only where the edge meets another panel; a joined edge stays raw even when the rule bands it.'
+              : 'Click a panel on the cabinet, then Edit — or click a row to open that edge. Blue = banded edge, brown = raw board; the coloured line shows which edges get connectors and on which face their holes go.'}
           </div>
         </div>
       </QbSection>
-      {totals && (totals.rows.length > 0 || totals.joints > 0) && (
-        <QbSection title="Selected body" sub={`${(sum / 1000).toFixed(2)} m of edge band`}>
-          <div className="flex flex-col gap-[3px]" data-band-totals>
-            {totals.rows.map(r => (
-              <div key={`${r.band}x${r.width}`} className="yago-cell is-passive h-[26px] pl-2 pr-2 flex items-center gap-2">
-                <BandSwatch state="band" />
-                <span className="shrink-0 text-[11.5px] font-semibold tabular-nums text-stone-700">{fmtBand(r.band)} mm</span>
-                <span className={`flex-1 min-w-0 truncate ${MUTED}`}>on {fmt1(r.width)} mm board · {r.edges} edge{r.edges === 1 ? '' : 's'}</span>
-                <span className="shrink-0 text-[11.5px] font-semibold tabular-nums text-stone-800">{(r.length / 1000).toFixed(2)} m</span>
+
+      {!edit && (
+        <>
+          {/* Seyrek değişen ayarlar → kapalı gelir */}
+          <FoldRow tag="faces" title="Roles by face" sub="which role a new panel gets, and which are offered while placing" open={fold === 'faces'} onToggle={() => setFold(f => (f === 'faces' ? null : 'faces'))}>
+            {PANEL_SURFACES.map(s => <SurfaceRow key={s.key} surface={s.key} cfg={cfg} open={openSurface === s.key} onToggle={() => setOpenSurface(o => (o === s.key ? null : s.key))} />)}
+          </FoldRow>
+          <FoldRow tag="band" title="Edge band options" sub={`${bandCfg.skipJoints ? 'joints stay raw' : 'joints banded'} · ${bandCfg.deduct ? 'cut = size − band' : 'cut = size'} · ${bandCfg.presets.map(fmtBand).join(' / ')} mm`}
+            open={fold === 'band'} onToggle={() => setFold(f => (f === 'band' ? null : 'band'))}>
+            <div className="yago-cell min-h-[30px] py-1 pl-2 pr-2 flex items-center gap-2" data-band-opt="joints"
+              title="An edge that butts against another panel (its whole length touches the panel, lies against its end, or sits in its groove) gets no band — even when the rule bands that edge. A panel can still be banded by hand under Assembly.">
+              <BandSwatch state="joint" />
+              <span className="flex-1 min-w-0 text-[11.5px] font-semibold text-stone-700">No band where two panels join <span className="font-normal text-stone-400">— overrides the rule</span></span>
+              <QbSwitch on={bandCfg.skipJoints} onToggle={() => void patchEdgeBandConfig({ skipJoints: !bandCfg.skipJoints })} />
+            </div>
+            <div className="yago-cell min-h-[30px] py-1 pl-2 pr-2 flex items-center gap-2" data-band-opt="deduct"
+              title="Cut size of a panel = finished size minus the band thickness on its outer edges (shown as CUT on the panel preview)">
+              <span className="flex-1 min-w-0 text-[11.5px] font-semibold text-stone-700">Cut size = finished size − band <span className="font-normal text-stone-400">— the board is cut smaller by the band</span></span>
+              <QbSwitch on={bandCfg.deduct} onToggle={() => void patchEdgeBandConfig({ deduct: !bandCfg.deduct })} />
+            </div>
+            <div className="yago-cell min-h-[30px] py-1 pl-2 pr-1 flex items-center gap-1.5 flex-wrap" data-band-opt="presets" title="Thicknesses offered as quick picks (here and on the panel preview)">
+              <span className="yago-label shrink-0 pr-1">Quick thicknesses</span>
+              {bandCfg.presets.map(t => (
+                <span key={t} className="shrink-0 h-[20px] pl-2 pr-0.5 rounded-full bg-[#f1ede6] text-[10.5px] font-semibold tabular-nums text-stone-700 flex items-center gap-0.5">
+                  {fmtBand(t)}
+                  <button type="button" title={`Remove ${fmtBand(t)} mm from the quick picks`} disabled={bandCfg.presets.length < 2}
+                    onClick={() => void patchEdgeBandConfig({ presets: bandCfg.presets.filter(x => x !== t), ...(bandCfg.brush === t ? { brush: bandCfg.presets.find(x => x !== t)! } : {}) })}
+                    className="w-[16px] h-[16px] rounded-full flex items-center justify-center text-stone-400 hover:text-red-600 hover:bg-white disabled:opacity-30"><Minus size={9} strokeWidth={2.6} /></button>
+                </span>
+              ))}
+              <span className="flex-1" />
+              <div className="shrink-0 flex items-center gap-0.5 text-stone-400" title="Type a thickness and press Enter to add it to the quick picks">
+                <Plus size={11} strokeWidth={2.4} />
+                <QbNum fine value={0} w={30} min={0} max={10} onCommit={v => { const t = bandMm(v); if (t > 0 && !bandCfg.presets.includes(t) && bandCfg.presets.length < 8) void patchEdgeBandConfig({ presets: [...bandCfg.presets, t].sort((x, y) => x - y) }); }} />{unitTxt('mm')}
               </div>
-            ))}
-            {(totals.joints > 0 || totals.manual > 0) && (
-              <div className="yago-hint px-1 pt-0.5">
-                {totals.joints > 0 && <>{totals.joints} edge{totals.joints === 1 ? '' : 's'} left raw by the joint rule. </>}
-                {totals.manual > 0 && <>{totals.manual} edge{totals.manual === 1 ? '' : 's'} set by hand on a panel.</>}
+            </div>
+          </FoldRow>
+          {totals && (totals.rows.length > 0 || totals.joints > 0) && (
+            <FoldRow tag="body" title="Selected body" sub={`${(sum / 1000).toFixed(2)} m of edge band`} open={fold === 'body'} onToggle={() => setFold(f => (f === 'body' ? null : 'body'))}>
+              <div className="flex flex-col gap-[3px]" data-band-totals>
+                {totals.rows.map(r => (
+                  <div key={`${r.band}x${r.width}`} className="yago-cell is-passive h-[26px] pl-2 pr-2 flex items-center gap-2">
+                    <BandSwatch state="band" />
+                    <span className="shrink-0 text-[11.5px] font-semibold tabular-nums text-stone-700">{fmtBand(r.band)} mm</span>
+                    <span className={`flex-1 min-w-0 truncate ${MUTED}`}>on {fmt1(r.width)} mm board · {r.edges} edge{r.edges === 1 ? '' : 's'}</span>
+                    <span className="shrink-0 text-[11.5px] font-semibold tabular-nums text-stone-800">{(r.length / 1000).toFixed(2)} m</span>
+                  </div>
+                ))}
+                {(totals.joints > 0 || totals.manual > 0) && (
+                  <div className="yago-hint px-1 pt-0.5">
+                    {totals.joints > 0 && <>{totals.joints} edge{totals.joints === 1 ? '' : 's'} left raw by the joint rule. </>}
+                    {totals.manual > 0 && <>{totals.manual} edge{totals.manual === 1 ? '' : 's'} set by hand on a panel.</>}
+                  </div>
+                )}
               </div>
-            )}
-          </div>
-        </QbSection>
+            </FoldRow>
+          )}
+        </>
       )}
     </div>
   );
@@ -3040,8 +3394,7 @@ export function AccessoriesPanel() {
   if (accessoryCategory === 'layers') return <LayersPanel />;
   if (accessoryCategory === 'connectors') return <ConnectorsPanel draft={connDraft} setDraft={setConnDraft} keepModels={legKeep} />;
   if (accessoryCategory === 'layouts') return <ConnectorLayoutsPanel draft={layoutDraft} setDraft={setLayoutDraft} />;
-  if (accessoryCategory === 'panelTypes') return <PanelTypesPanel onEditLayout={l => { setLayoutDraft(editableLayoutSet(l)); setCategory('layouts'); }} />;
-  if (accessoryCategory === 'edgeBands') return <EdgeBandPanel />;
+  if (accessoryCategory === 'panelTypes') return <PanelRulesPanel onEditLayout={l => { setLayoutDraft(editableLayoutSet(l)); setCategory('layouts'); }} />;
   if (accessoryCategory !== 'legs') return null;
   return (
     <div className="px-1.5 pt-1.5 pb-2 flex flex-col gap-1.5" style={{ fontFamily: UI_FONT }}>
