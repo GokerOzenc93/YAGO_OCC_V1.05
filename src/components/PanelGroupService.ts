@@ -10,7 +10,7 @@ import {
   type CavityBox, type Shape, type VirtualFace, panelOfVf, type GapSpec, useAppStore, type PanelGroup, type CavityPick, type CavityStep, shapeById,
   requestRebuild, type RefFacePick, type CornerKey, type QuickBodyConfig, type JoinPass, type BodyLegs, childPanelsOf, type QuickBodyPart, type QuickBodyPartBase,
   type QuickBodyRails, type RailSpec, type RailBackRel, railsOf, type PanelEdgeDir, PANEL_EDGE_DIRS, panelEdgeOf, type QuickBackRefKey, type BackGroup,
-  type RailStripSpec, type RailExt, type RailExtTarget, type PanelTypeId, DEFAULT_QUICK_BODY, DEFAULT_RAILS,
+  type RailStripSpec, type RailExt, type RailExtTarget, type PanelTypeId, DEFAULT_QUICK_BODY, DEFAULT_RAILS, cornerOf,
 } from '../store';
 import {
   backObstacleFor, backMemberCutFor, isBackPanel, backPreviewStamp, backCandidatesAt, BACK_AXIS, BACK_SIDE, createBackGroupFromPick, setBackDefaults,
@@ -3017,6 +3017,23 @@ export async function applyQuickBody(shapeId: string, cfg: QuickBodyConfig): Pro
     return res;
   });
 }
+/** KÖŞE DOLABI mı: eksen-hizalı iki ARKA yüz dış (dışbükey) köşede birleşiyor mu. `a` = büyük yüz, `b` = öteki, `at` = köşe çizgisinin gövde
+ *  ortası yüksekliğindeki noktası. Yoksa null (düz dolap, arka çentikli gövde …). */
+export function rearCornerOf(body: Shape | undefined | null): { a: RearWall; b: RearWall; at: Vec3 } | null {
+  const rears = bodyFacesByRole(body, 'rear').filter(f => f.axis !== 1).sort((x, y) => y.area - x.area);
+  for (const a of rears) for (const b of rears) {
+    if (a === b || a.axis === b.axis || a.area < b.area) continue;
+    const ca = a.center[a.axis], cb = b.center[b.axis], tol = 2;
+    // Dışbükey: her yüz, ötekinin düzleminde ve ötekinin dışa baktığı uçta biter.
+    const endsAt = (f: RearWall, o: RearWall, c: number) => Math.abs((o.side > 0 ? f.bounds.max[o.axis] : f.bounds.min[o.axis]) - c) < tol;
+    if (!endsAt(a, b, cb) || !endsAt(b, a, ca)) continue;
+    const at: Vec3 = [0, (Math.max(a.bounds.min[1], b.bounds.min[1]) + Math.min(a.bounds.max[1], b.bounds.max[1])) / 2, 0];
+    at[a.axis] = ca; at[b.axis] = cb;
+    return { a, b, at };
+  }
+  return null;
+}
+type RearWall = ReturnType<typeof bodyFacesByRole>[number];
 async function applyQuickBodyInner(shapeId: string, cfg: QuickBodyConfig): Promise<QuickBodyResult | null> {
   const st = useAppStore.getState();
   const body = shapeById(shapeId, st.shapes); if (!body) return null;
@@ -3305,6 +3322,28 @@ async function applyQuickBodyInner(shapeId: string, cfg: QuickBodyConfig): Promi
     }
   }
   for (const key of railsAfter) await pushRails(key, FACE[key], true, 'after');
+
+  // KÖŞE DOLABI — arka köşe dikmeleri: iki arka duvarın dış köşesinde, içeride, arkalıkların ÖNÜNDE (kanallı arkalıkta çektirme + kalınlık
+  // kadar içeride), alt ↔ üst panel arasında dik kayıt. Arkalık sınırı değil (arkalık arkasından geçer). Duvar a = büyük arka yüz.
+  const corner = cornerOf(cfg), cornerWalls = rearCornerOf(body);
+  if (corner.post !== 'none' && !cornerWalls) warnings.push('Corner post: the body has no corner between two Rear faces.');
+  if (corner.post !== 'none' && cornerWalls) {
+    const off = cfg.back.enabled && cfg.back.placement === 'inner' ? Math.max(0, cfg.back.setback) + Math.max(1, cfg.back.thickness) : 0;
+    const width = Math.max(2 * t, corner.width), cy = (y0 + lift + t + (y1 - t)) / 2;
+    const list = (corner.post === 'ab' ? ['a', 'b'] : corner.post === 'ba' ? ['b', 'a'] : [corner.post]) as Array<'a' | 'b'>;
+    for (const [i, w] of list.entries()) {
+      const wall = cornerWalls[w], other = cornerWalls[w === 'a' ? 'b' : 'a'];
+      const away = neg(other.normal), ax = inward(wall.normal); if (!ax) continue;
+      // GEÇEN (ilk) dikme köşeden öteki arkalığın önü kadar içeride başlar (dyn kısaltma). İkincisi kısaltılmaz: sırada sonra geldiği için
+      // motor onu ilk dikmenin ön yüzüne dayar (VF sırası = basma kuralı).
+      const seed = new THREE.Vector3(...cornerWalls.at);
+      seed.y = cy; seed.addScaledVector(new THREE.Vector3(...away), off + (i ? t : 0) + width / 2);
+      const cuts: QuickCut[] = [...(i === 0 && off > 0.01 ? [[other.normal, axisLabelOf(other.normal), -off] as QuickCut] : []), [away, axisLabelOf(away), width, true]];
+      await push(partKey('cornerPost', i), wall.normal, seed, partName('Corner post', i), {
+        ...(off > 0.01 ? { move: [ax, off] as [MoveTransformStep['axis'], number] } : {}), cuts, proxyVerts: vs => clampVerts(vs, cuts), bound: false,
+      });
+    }
+  }
 
   if (cfg.base === 'plinth' && lift > 0) {
     // Bazalar: her front yüzün alt şeridine ön baza (setback), her rear yüze arka baza (inset); sınır değil. Kayıtlı altta fixed yükseklik.

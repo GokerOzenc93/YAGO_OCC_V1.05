@@ -335,7 +335,15 @@ export interface PanelGroup {
 export type FaceExtrudeValueMode = 'fixed' | 'dyn' | 'ref';
 export type QuickBodyBase = 'plain' | 'legs' | 'plinth';
 /** Hızlı gövde parçaları (VF.quickBody); aynı rolde birden çok yüz → `key#n`. topFront / … = üst / alt panel yerine kayıtlar. */
-export type QuickBodyPartBase = 'top' | 'left' | 'right' | 'bottom' | 'plinth' | 'rearPlinth' | 'topFront' | 'topRear' | 'bottomFront' | 'bottomRear';
+export type QuickBodyPartBase = 'top' | 'left' | 'right' | 'bottom' | 'plinth' | 'rearPlinth' | 'topFront' | 'topRear' | 'bottomFront' | 'bottomRear' | 'cornerPost';
+/* ───────── KÖŞE DOLABI (iki ARKA duvarı olan gövde) ─────────
+   İki arka duvarın birleştiği dış köşede, içeride, arkalıkların ÖNÜNDE dik kayıt(lar) = köşe dikmesi; alt ↔ üst panel arasında, genişlik `width`.
+   Duvar 'a' = büyük arka yüz (ilk arkalık "Back"), 'b' = öteki ("Back 2"). `post`: yok · yalnız a duvarında · yalnız b duvarında · ikisi de
+   ('ab' = a'daki geçer, b'deki onun önüne dayanır · 'ba' = tersi). Köşeden büyük duvarın arkalığı geçer (arkalık servisinin kuralı). */
+export type CornerPostKind = 'none' | 'a' | 'b' | 'ab' | 'ba';
+export interface QuickCorner { post: CornerPostKind; width: number }
+export const DEFAULT_CORNER: QuickCorner = { post: 'none', width: 100 };
+export const cornerOf = (cfg: Pick<QuickBodyConfig, 'corner'>): QuickCorner => ({ ...DEFAULT_CORNER, ...(cfg.corner ?? {}) });
 export type QuickBodyPart = QuickBodyPartBase | `${QuickBodyPartBase}#${number}`;
 /* ───────── KAYITLAR ─────────
    Üst / alt panel yerine kısa paneller. `kind`: 'horizontal' (yatay şerit) · 'vertical' (ön / arka yüzde dik) · 'none'.
@@ -398,6 +406,8 @@ export interface QuickBodyConfig {
   /** Arkalık referansı: setback bu parçanın arka yüzünden ölçülür (parça kısalınca arkalık izler). null → kanallı arka kayıt, o da yoksa
    *  gövdenin arka yüzü; 'body' → her zaman gövdenin arka yüzü. */
   backRef?: QuickBackRefKey | 'body' | null;
+  /** Köşe dolabı: arka köşe dikmeleri + köşeden geçen arkalık (yalnız iki arka duvarlı gövdede okunur; yoksa dikme yok). */
+  corner?: QuickCorner;
 }
 export type QuickBackRefKey = QuickBodyPanelKey | 'topRear' | 'bottomRear';
 export type QuickBodyPanelKey = 'left' | 'right' | 'top' | 'bottom';
@@ -453,7 +463,9 @@ export type BasePanelTypeId =
   | 'leftSide' | 'rightSide' | 'top' | 'bottom' | 'rearPanel' | 'back' | 'divider' | 'fixedShelf' | 'adjustableShelf'
   | 'topFrontRailH' | 'topFrontRailV' | 'topRearRailH' | 'topRearRailV'
   | 'bottomFrontRailH' | 'bottomFrontRailV' | 'bottomRearRailH' | 'bottomRearRailV'
-  | 'frontPlinth' | 'rearPlinth' | 'columnSide' | 'columnFront' | 'beamFront' | 'beamHoriz' | 'free';
+  | 'frontPlinth' | 'rearPlinth' | 'columnSide' | 'columnFront' | 'beamFront' | 'beamHoriz'
+  // köşe dolapları: kör kapak · ekstra parça (kör kapağın yanındaki dolgu) · iç ekstra parça · arka köşe dikmesi (iki arkalığın birleştiği kayıt)
+  | 'blindDoor' | 'filler' | 'fillerInner' | 'cornerPost' | 'free';
 /** Panel tipi: yerleşik tip ya da onun KOPYASI (`<taban>~<kimlik>` — Accessories › Panel rules'ta "Duplicate"). Kopya tabanının yerine geçer
  *  (aynı düzlem, aynı yüzeylerde sunulur), kendi adı ve kendi kenar kuralları (bağlayıcı + bant) vardır: "Fixed shelf 2 — arkada bağlayıcı yok". */
 export type PanelTypeId = BasePanelTypeId | `${BasePanelTypeId}~${string}`;

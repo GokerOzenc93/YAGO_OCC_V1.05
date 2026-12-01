@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import {
-  Check, X, type LucideIcon, LayoutPanelTop, Rows3, Columns3, DoorClosed, SendToBack, Footprints, Shapes,
+  Check, X, type LucideIcon, LayoutPanelTop, Rows3, Columns3, DoorClosed, SendToBack, Footprints, Shapes, CornerUpLeft,
   ChevronRight, Minus, Plus, ChevronDown, Pencil, Trash2, Unlink, MoveVertical, Move, RotateCw, GripVertical, ArrowUp, Box, Move3d, Equal,
   RotateCcw, Container, ChevronLeft, PenLine, Ruler,
 } from 'lucide-react';
@@ -13,7 +13,7 @@ import {
 } from './PanelSchematics';
 import {
   type BackPlacement, type DoorType, type CornerKey, type Shape, type QuickBodyConfig, type QuickBodyBase, type PanelGroup,   useStoreFields, useAppStore, type VirtualFace, type DoorGroup, type BackGroup, shapeById, childPanelsOf, panelOfVf, requestRebuild,
-  type QuickBodyRails, type RailKind, type RailSpec, type RailBackRel, railsOf, type QuickBodyPanelKey, type PanelEdgeDir, type PanelTypeId, PANEL_EDGE_DIRS,
+  type QuickBodyRails, type RailKind, type RailSpec, type RailBackRel, railsOf, type CornerPostKind, cornerOf, type QuickBodyPanelKey, type PanelEdgeDir, type PanelTypeId, PANEL_EDGE_DIRS,
   type QuickBackRefKey, type ConnectorGroup,
 } from '../store';
 import {
@@ -41,7 +41,7 @@ import {
   confirmVolumePick, type TreeNode, findNode, treeLeaves, memberThicknessesOf, boxSpan, customGroupName, groupPanelType,
   renamePanelGroup, deletePanelGroupWithMembers, setGroupCount, startCavityEdit, startGroupRepick, setGroupTargetGap, equalizeGroupGaps,
   previewGroupGap, editGroupGap, toggleGroupGapLock, groupLayoutSnapshot, restoreGroupLayout, type GroupLayoutSnap, previewGroupMemberThickness,
-  setGroupMemberThickness, applyQuickBody, quickBodyOf, quickBodyVfsOf, removeQuickBody, quickLegsOf, lockedCorners, railCountOf, railBackRelOf, facePartCountOf, railPassesPanel,
+  setGroupMemberThickness, applyQuickBody, rearCornerOf, quickBodyOf, quickBodyVfsOf, removeQuickBody, quickLegsOf, lockedCorners, railCountOf, railBackRelOf, facePartCountOf, railPassesPanel,
   panelEdgeValue, panelEdgeLimits, backRefOf, setGroupFitShape,
 } from './PanelGroupService';
 import { confirmBodyPanelPlacement } from './Scene';
@@ -1693,7 +1693,9 @@ export function QuickBodyPanel({ shape, cfg, setCfg, busy, existingCount, onAppl
   const legCount = legsLive ? legsLive.count : 0;
   const legsOwn = cfg.legs.ownLayout ?? !!cfg.legs.custom;
   const topR = railsOf(cfg, 'top'), botR = railsOf(cfg, 'bottom');
-  const panelCount = 2 + facePartCountOf(topR) + facePartCountOf(botR) + (isPlinth ? 1 + (cfg.plinth.rearPlinth ? 1 : 0) : 0);
+  // Köşe dolabı (iki arka duvar dış köşede birleşiyor): arka köşe dikmesi adımı açılır.
+  const corner = cornerOf(cfg), isCorner = !!rearCornerOf(shape);
+  const panelCount = 2 + facePartCountOf(topR) + facePartCountOf(botR) + (isPlinth ? 1 + (cfg.plinth.rearPlinth ? 1 : 0) : 0) + (isCorner ? (corner.post === 'none' ? 0 : corner.post.length) : 0);
   // Üst / alt seçimi: None · Rails · Full panel. "Rails" seçildiyse iki kayıt da "None" yapılsa bile Rails kalır (kayıt arayüzü açık).
   const [railsPicked, setRailsPicked] = useState({ top: false, bottom: false });
   /** yüz "Traverse" yapılınca açılacak yuva (TopBottomBlock key ile yeniden kurulur → başlangıç seçimi) */
@@ -1825,8 +1827,57 @@ export function QuickBodyPanel({ shape, cfg, setCfg, busy, existingCount, onAppl
             </div>
           ) : null}
         </QbSection>
+
+        {/* 4 · KÖŞE DOLABI (iki arka duvarlı gövde): arka köşe dikmeleri — plan görünüşünde seçilir */}
+        {isCorner && (
+          <QbSection icon={CornerUpLeft} title="Back corner" sub={corner.post === 'none' ? 'no corner post' : `${corner.post.length > 1 ? 'two posts' : 'one post'} · in front of the back panels`}>
+            <div className="flex flex-col gap-1.5" data-corner-posts>
+              <div className="grid grid-cols-5 gap-1">
+                {CORNER_POSTS.map(it => {
+                  const on = corner.post === it.key;
+                  return (
+                    <button key={it.key} type="button" data-corner-post={it.key} aria-pressed={on} title={it.title} onClick={() => setCfg({ corner: { ...corner, post: it.key } })}
+                      className={`relative rounded-[8px] px-1 pt-1.5 pb-1 flex flex-col items-center gap-1 transition-colors duration-150 ${on ? 'bg-[#fff7f0] ring-[1.5px] ring-[#ea580c]' : 'bg-white ring-1 ring-[#e3ddd4] hover:ring-[#bfb7ab] hover:bg-[#faf8f5]'}`}>
+                      <CornerPostArt kind={it.key} on={on} />
+                      <span className={`text-[10px] leading-tight text-center ${on ? 'font-semibold text-stone-900' : 'font-medium text-stone-600'}`}>{it.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+              <div className="grid grid-cols-2 gap-x-1" style={QB_CELL_ROW}>
+                {num('Post width', 'cpw', corner.width, v => setCfg({ corner: { ...corner, width: v } }), corner.post === 'none', 2 * cfg.thickness)}
+                <ReadCell label="Post" className={corner.post === 'none' ? 'opacity-60' : ''}>
+                  <ReadValue color="#57534e" className="whitespace-nowrap">{corner.post === 'none' ? '—' : <>{fmt1(cfg.thickness)}{sub(' thick · bottom to top')}</>}</ReadValue>
+                </ReadCell>
+              </div>
+            </div>
+          </QbSection>
+        )}
       </div>
     </div>
+  );
+}
+/* KÖŞE DİKMESİ SEÇENEKLERİ — plan görünüşü (yukarıdan): L gövdenin dış köşesi sol üstte; uzun ince çizgiler iki arkalık (üstteki = büyük arka
+   duvar "Back", soldaki = "Back 2"), kısa kalın parçalar dikmeler. İkisi de varsa hangisinin köşeden geçtiği çizimde okunur. */
+const CORNER_POSTS: Array<{ key: CornerPostKind; label: string; title: string }> = [
+  { key: 'none', label: 'None', title: 'No corner post — the two back panels simply meet in the corner' },
+  { key: 'a', label: 'On back 1', title: 'One post on the long rear wall, in front of its back panel (Back), starting at the corner' },
+  { key: 'b', label: 'On back 2', title: 'One post on the other rear wall, in front of its back panel (Back 2), starting at the corner' },
+  { key: 'ab', label: 'Both · 1 passes', title: 'A post on each rear wall — the one on the long wall runs into the corner, the other ends on its face' },
+  { key: 'ba', label: 'Both · 2 passes', title: 'A post on each rear wall — the one on the other wall runs into the corner, the first ends on its face' },
+];
+function CornerPostArt({ kind, on }: { kind: CornerPostKind; on: boolean }) {
+  const line = '#a59b8e', ink = on ? '#ea580c' : '#2b2622', back = '#cfc6b8';
+  const a = kind === 'a' || kind === 'ab' || kind === 'ba', b = kind === 'b' || kind === 'ab' || kind === 'ba';
+  // Dikmeler arkalıkların önünde (x / y 9'dan): geçen 16 boy köşeden, öteki onun ön yüzünden.
+  const aX = kind === 'ba' ? 15 : 9, bY = kind === 'ab' ? 15 : 9;
+  return (
+    <svg viewBox="0 0 56 56" width={48} height={48} aria-hidden>
+      <path d="M3 3 H53 V27 H27 V53 H3 Z" fill="#fbfaf7" stroke={line} strokeWidth={1} strokeLinejoin="round" />
+      <rect x={5} y={5} width={46} height={2.4} fill={back} /><rect x={5} y={7.4} width={2.4} height={43.6} fill={back} />
+      {a && <rect x={aX} y={9} width={16} height={6} rx={0.6} fill={ink} />}
+      {b && <rect x={9} y={bY} width={6} height={16} rx={0.6} fill={ink} />}
+    </svg>
   );
 }
 

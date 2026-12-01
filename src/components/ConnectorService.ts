@@ -35,8 +35,8 @@ type St = ReturnType<typeof useAppStore.getState>;
 /** Panelin düzlemi: yan (kalınlık sol–sağ) · yatay (kalınlık üst–alt) · önsel (kalınlık ön–arka) · serbest. Kenar rolleri bundan çıkar. */
 export type PanelPlane = 'side' | 'horizontal' | 'frontal' | 'any';
 /** Yüzeydeki yeri: otomatik tip seçimi bununla ayırır (üst yüzde öndeki dar şerit = ön kayıt gibi). */
-type PanelZone = 'full' | 'front' | 'rear' | 'top' | 'bottom';
-type PanelTypeGroup = 'carcass' | 'interior' | 'traverse' | 'plinth' | 'boxing' | 'free';
+type PanelZone = 'full' | 'front' | 'rear' | 'top' | 'bottom' | /** otomatik seçilmez: yalnız elle (ya da hızlı gövdenin kendi parçası) */ 'pick';
+type PanelTypeGroup = 'carcass' | 'interior' | 'traverse' | 'plinth' | 'boxing' | 'corner' | 'free';
 export interface PanelTypeDef { id: PanelTypeId; label: string; short: string; code: string; group: PanelTypeGroup; plane: PanelPlane; zone?: PanelZone; /** kopyada: çoğaltıldığı yerleşik tip */ base?: BasePanelTypeId }
 
 /** Yerleşik tipler (kopyalar hariç — hepsi için `allPanelTypes`). */
@@ -65,12 +65,18 @@ export const PANEL_TYPES: PanelTypeDef[] = [
   { id: 'columnFront', label: 'Column front panel', short: 'Column front', code: 'CF', group: 'boxing', plane: 'frontal' },
   { id: 'beamFront', label: 'Beam front panel', short: 'Beam front', code: 'BF', group: 'boxing', plane: 'frontal' },
   { id: 'beamHoriz', label: 'Beam horizontal panel', short: 'Beam horizontal', code: 'BH', group: 'boxing', plane: 'horizontal' },
+  // Köşe dolapları: kör köşede öndeki sabit "kör kapak" + yanındaki ekstra parça (dolgu) ve onun arkasındaki iç parça; köşe dolabında iki
+  // arkalığın birleştiği arka köşe dikmesi. Konumdan otomatik seçilmezler (zone 'pick'): yerleştirirken rol olarak seçilir / hızlı gövde verir.
+  { id: 'blindDoor', label: 'Blind door', short: 'Blind door', code: 'BD', group: 'corner', plane: 'frontal', zone: 'pick' },
+  { id: 'filler', label: 'Extra piece', short: 'Extra piece', code: 'EX', group: 'corner', plane: 'frontal', zone: 'pick' },
+  { id: 'fillerInner', label: 'Inner extra piece', short: 'Inner extra', code: 'EXI', group: 'corner', plane: 'frontal', zone: 'pick' },
+  { id: 'cornerPost', label: 'Corner post', short: 'Corner post', code: 'CP', group: 'corner', plane: 'frontal', zone: 'pick' },
   { id: 'free', label: 'Free panel', short: 'Free', code: 'FR', group: 'free', plane: 'any' },
 ];
 const TYPE_BY_ID = new Map<string, PanelTypeDef>(PANEL_TYPES.map(t => [t.id, t]));
 export const PANEL_TYPE_GROUPS: Array<{ key: PanelTypeGroup; label: string }> = [
   { key: 'carcass', label: 'Carcass' }, { key: 'interior', label: 'Interior' }, { key: 'traverse', label: 'Traverses' }, { key: 'plinth', label: 'Plinth' },
-  { key: 'boxing', label: 'Column / beam' }, { key: 'free', label: 'Other' },
+  { key: 'boxing', label: 'Column / beam' }, { key: 'corner', label: 'Corner cabinets' }, { key: 'free', label: 'Other' },
 ];
 /** Kopyanın (ya da yerleşik tipin kendisinin) yerleşik tipi. */
 export const baseTypeOf = (id: PanelTypeId): BasePanelTypeId => id.split('~')[0] as BasePanelTypeId;
@@ -127,8 +133,8 @@ const DEFAULT_SURFACES: Record<PanelSurface, PanelSurfaceRule> = {
   right: { allowed: ['rightSide', 'free'], def: 'rightSide' },
   top: { allowed: ['top', 'topFrontRailH', 'topRearRailH', 'free'], def: 'top' },
   bottom: { allowed: ['bottom', 'bottomFrontRailH', 'bottomRearRailH', 'free'], def: 'bottom' },
-  front: { allowed: ['frontPlinth', 'topFrontRailV', 'bottomFrontRailV', 'free'], def: 'frontPlinth' },
-  rear: { allowed: ['rearPanel', 'rearPlinth', 'topRearRailV', 'bottomRearRailV', 'free'], def: 'rearPanel' },
+  front: { allowed: ['frontPlinth', 'topFrontRailV', 'bottomFrontRailV', 'blindDoor', 'filler', 'fillerInner', 'free'], def: 'frontPlinth' },
+  rear: { allowed: ['rearPanel', 'rearPlinth', 'topRearRailV', 'bottomRearRailV', 'cornerPost', 'free'], def: 'rearPanel' },
   columnSide: { allowed: ['columnSide', 'free'], def: 'columnSide' },
   columnFront: { allowed: ['columnFront', 'free'], def: 'columnFront' },
   beamFront: { allowed: ['beamFront', 'free'], def: 'beamFront' },
@@ -224,7 +230,7 @@ function quickBodyType(vf: VirtualFace): PanelTypeId | null {
   const key = String(vf.quickBody).split('#')[0], flat = Math.abs(vf.normal[1]) > 0.7;
   switch (key) {
     case 'top': return 'top'; case 'bottom': return 'bottom'; case 'left': return 'leftSide'; case 'right': return 'rightSide';
-    case 'plinth': return 'frontPlinth'; case 'rearPlinth': return 'rearPlinth';
+    case 'plinth': return 'frontPlinth'; case 'rearPlinth': return 'rearPlinth'; case 'cornerPost': return 'cornerPost';
     case 'topFront': return flat ? 'topFrontRailH' : 'topFrontRailV'; case 'topRear': return flat ? 'topRearRailH' : 'topRearRailV';
     case 'bottomFront': return flat ? 'bottomFrontRailH' : 'bottomFrontRailV'; case 'bottomRear': return flat ? 'bottomRearRailH' : 'bottomRearRailV';
     default: return null;
@@ -260,7 +266,7 @@ export function panelTypeChoice(vf: VirtualFace, st: St = useAppStore.getState()
    ("Panel", hızlı gövdenin "Top" · "Left 2" · "Plinth" …) elle yazılmış SAYILMAZ. */
 let _genericNames: Set<string> | null = null;
 const genericNames = (): Set<string> =>
-  (_genericNames ??= new Set([...Object.values(QUICK_PANEL_NAME), ...Object.values(QUICK_RAIL_NAME), 'Plinth', 'Rear plinth'].map(n => n.toLowerCase())));
+  (_genericNames ??= new Set([...Object.values(QUICK_PANEL_NAME), ...Object.values(QUICK_RAIL_NAME), 'Plinth', 'Rear plinth', 'Corner post'].map(n => n.toLowerCase())));
 /** Panele ELLE yazılmış ad (yoksa boş). */
 export function customPanelName(vf: Pick<VirtualFace, 'description' | 'quickBody'>): string {
   const d = (vf.description ?? '').trim();
