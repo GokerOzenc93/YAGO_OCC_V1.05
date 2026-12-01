@@ -7,11 +7,12 @@ import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 're
 import * as THREE from 'three';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { ContactShadows, GizmoHelper, Grid, Html, Line, OrbitControls, useGizmoContext } from '@react-three/drei';
-import { Plus, Trash2, Upload, Pencil, RotateCcw, Drill, Check, ChevronDown, ChevronLeft, ChevronRight, Copy, CopyPlus, ArrowLeft, RefreshCw, SlidersHorizontal, FlaskConical, Crosshair, Magnet, Maximize2, Minus, MousePointer2, PenLine, Scissors, Spline, Square, BoxSelect, Star, Circle as CircleIcon } from 'lucide-react';
+import { Plus, Trash2, Upload, Pencil, RotateCcw, Drill, Check, ChevronDown, ChevronLeft, ChevronRight, Copy, CopyPlus, ArrowLeft, RefreshCw, SlidersHorizontal, FlaskConical, Crosshair, Magnet, Maximize2, Minus, MousePointer2, PenLine, Scissors, Spline, Square, BoxSelect, Star, Circle as CircleIcon, Move, MoveVertical, Ruler } from 'lucide-react';
 import {
   type AccessoryLayer, type AccessoryUnit, type ConnHole, type ConnOp, type ConnOpType, type ConnPart, type ConnShape, type ConnSurface, type Connector, type ConnectorGroup, type ConnectorLayoutSet,
   type HoleSpec, type LayoutKind, type LayoutLine, type LegModel, type LegModelPart, type LegPartRole, type LegPreset, type PanelEdgeDir, type PanelSurface,
   type PanelTypeConfig, type PanelTypeId, type BasePanelTypeId, type StepEnds, type BandTypeId, useAppStore, useStoreFields,
+  type DrawerBoxConfig, type DrawerBoxType, type DrawerBottomMount, type DrawerCornerKey, type DrawerEdit, type DrawerPartKey, type DrawerSlot, DRAWER_BOX_DEFAULTS,
 } from '../store';
 import { UI_FONT, useEscapeOwner } from './Ui';
 import { type AxisDir, type Vec3, round1, standardLegRules } from './Geometry';
@@ -25,6 +26,7 @@ import {
   ApplyBtn, CARD_BODY, CARD_BODY_STYLE, CardAction, ExitBtn, FIELD_INPUT, LegLayoutCells, LegLayoutDiagram, QB_CELL_ROW, QbNum, QbSection, QbSelect,
   FieldBox, QbSwitch, ROW_SEL_BAR, ROW_SEL_HEAD, ReadCell, ReadValue, RowCells, RowChevron, SECTION_LABEL, type SegItem, Segmented, SelectBox, rectLegPoints, rowCardClass,
   unitTxt, BandMark, ConnMark, EdgeRuleTable, type EdgeRuleRow,
+  DOCK_ROW, DOCK_STRIP, DockStatus, PanelSteps, SectionHead, type StepEdit, dockAxisTag, hintCells,
 } from './Assembly';
 import {
   CONN_REP, CONN_SURFACES, EDGE_ENDS, PANEL_SURFACES, type PanelPlane, candidateTypesFor, cloneConnector,
@@ -35,7 +37,16 @@ import {
   bandMm, bandRuleOf, bandTypeDef, bodyBandTotals, fmtBand, patchEdgeBandConfig,
   allPanelTypes, baseTypeOf, clearPanelRules, copiesOf, copyPanelRules, deletePanelType, duplicatePanelType, isTypeCopy, liveType, panelRuleSummary, panelTypeUseCount,
   renamePanelType, setTypeFlip, typeFlipOf, clearNotchRules, notchRulesOf, setNotchGroup, edgeKeyLabel, edgeKeyOf, edgeKeyRole, isNotchKey,
+  PLANE_EDGES, panelOrientation, panelTypeChoice, setVfPanelType,
 } from './ConnectorService';
+import {
+  DRAWER_CORNERS, DRAWER_CORNER_LABEL, DRAWER_MOUNT_LABEL, DRAWER_PARTS, DRAWER_SLOTS, DRAWER_SLOT_LABEL, DRAWER_TYPE_LABEL, DRAWER_TYPE_SUB, closeDrawerWorkshop,
+  deleteDrawerBox, drawerConfigOf, drawerJoinsEffective, drawerSlotBox, drawerSlotOn, drawerSlotThickness, drawerSlotVf, drawerSummary, duplicateDrawerBox,
+  normalizeDrawerConfig, openDrawerWorkshop, renameDrawerWorkshop, selectDrawerSlot, selectedDrawerSlot, setDrawerBottom, setDrawerJoin, setDrawerSize, setDrawerSlotOn,
+  setDrawerSlotThickness, setDrawerType, type DrawerPartTool, activeDrawerTool, toggleDrawerTool,
+} from './DrawerService';
+import { useDraft as useSketch } from './Draft';
+import { PANEL_W } from './DraftView';
 import { syncPlinthSetsUsingPreset } from './PlinthService';
 import { fmt1, stop } from './PanelSchematics';
 
@@ -756,7 +767,7 @@ type CabBase = 'plinth' | 'legs';
 /** SİHİRBAZ SAYFASI = bir örnek dolap. Sırayla: düz gövde · yatay kayıtlı · dikey kayıtlı · kolonlu · kirişli · kör köşe · köşe. Her sayfa yalnız
  *  KENDİ rollerini sorar (CAB_OWN); önceki sayfada tanımlanan roller sonrakilerde soluk durur, yeniden sorulmaz. Kolon / kiriş sayfasında
  *  çentik alan paneller (CAB_NOTCH) yalnız ÇENTİK kenarları için sorulur. */
-type CabTemplate = 'cabinet' | 'railsH' | 'railsV' | 'column' | 'beam' | 'blind' | 'corner';
+type CabTemplate = 'cabinet' | 'railsH' | 'railsV' | 'column' | 'beam' | 'blind' | 'corner' | 'drawer';
 const CAB_PAGES: Array<{ key: CabTemplate; label: string; sub: string }> = [
   { key: 'cabinet', label: 'Standard cabinet', sub: 'Sides, top, bottom, shelves, divider and plinth' },
   { key: 'railsH', label: 'Traverses · horizontal', sub: 'Lying traverses instead of a full top / bottom panel' },
@@ -765,6 +776,7 @@ const CAB_PAGES: Array<{ key: CabTemplate; label: string; sub: string }> = [
   { key: 'beam', label: 'Beam cabinet', sub: 'Panels boxing the beam + the notch edges it leaves' },
   { key: 'blind', label: 'Blind corner', sub: 'Blind door, extra piece and inner extra piece' },
   { key: 'corner', label: 'Corner cabinet', sub: 'The corner post where the two backs meet' },
+  { key: 'drawer', label: 'Drawer box', sub: 'Left and right side, front, back and bottom of a drawer box' },
 ];
 /** Dolaptaki parçanın rolü (yerleşik rol; kopyalar tabanlarının parçasında gösterilir). */
 type CabKey = BasePanelTypeId;
@@ -920,6 +932,7 @@ const CAB_OWN: Record<CabTemplate, CabKey[]> = {
   railsV: ['topFrontRailV', 'topRearRailV', 'bottomFrontRailV', 'bottomRearRailV'],
   column: ['columnSide', 'columnFront'], beam: ['beamFront', 'beamHoriz'],
   blind: ['blindDoor', 'filler', 'fillerInner'], corner: ['cornerPost'],
+  drawer: ['drawerLeft', 'drawerRight', 'drawerFront', 'drawerBack', 'drawerBottom'],
 };
 /** Sayfada ÇENTİK kenarları sorulan paneller (öteki kenarları daha önce tanımlı). */
 const CAB_NOTCH: Partial<Record<CabTemplate, CabKey[]>> = { column: ['fixedShelf', 'bottom', 'top'], beam: ['leftSide', 'rightSide', 'divider'] };
@@ -934,6 +947,18 @@ function cabSceneOf(template: CabTemplate, legs: boolean): CabScene {
   const { W, H, D, T, PL, cw, cd, bh, bd } = CAB, k = 70;   // k = ayağın alt panelin köşesinden içeri mesafesi
   const four = (w: number): Array<[number, number]> => [[k, k], [w - k, k], [k, D - k], [w - k, D - k]];
   const mid: Vec3 = [W / 2, H / 2, D / 2];
+  if (template === 'drawer') {
+    // ÇEKMECE KASASI (Accessories › Drawer box): yanlar geçer, ön / arka arada, taban kanalda. Üstü açık — yukarıdan bakılır.
+    const w = 560, h = 170, d = 500, t = 16, g = 8;
+    return {
+      legs: [], ghosts: [], center: [w / 2, h / 2, d / 2], goal: cabGoal('drawer', [w / 2 - 10, h / 2 - 34, d / 2], 2050, [0.4, 0.52, 0.76]),
+      parts: [
+        boxPart('drawerLeft', [0, 0, 0], [t, h, d]), boxPart('drawerRight', [w - t, 0, 0], [w, h, d]),
+        boxPart('drawerBack', [t, 0, 0], [w - t, h, t]), boxPart('drawerFront', [t, 0, d - t], [w - t, h, d]),
+        boxPart('drawerBottom', [t - g, 12, t - g], [w - t + g, 20, d - t + g], { pale: true }),
+      ],
+    };
+  }
   if (template === 'blind') {
     const { W: bW, bw } = BLIND, z0 = D + T + 6;
     return {
@@ -2586,7 +2611,7 @@ function PanelRulesPanel({ onEditLayout }: { /** seti Connector layout bölümü
           <span className="truncate text-[12.5px] font-semibold text-stone-800" data-rules-title>{page.label}</span>
           <span className="truncate text-[10.5px] text-stone-400">{page.sub}</span>
         </div>
-        <BarMenu tag="base" cap="Base" items={CAB_BASE_SEG} active={base} onPick={k => setBase(k as CabBase)} />
+        {template !== 'drawer' && <BarMenu tag="base" cap="Base" items={CAB_BASE_SEG} active={base} onPick={k => setBase(k as CabBase)} />}
         <button type="button" data-rules-more aria-pressed={more} onClick={() => setMore(m => !m)}
           title="More settings — which roles each face offers, edge band options, band totals of the selected body"
           className={`${BAR_BTN} !px-1.5 ${more ? '!bg-[#f1ede6] !text-stone-900' : ''}`}><SlidersHorizontal size={13} strokeWidth={2} /></button>
@@ -3590,6 +3615,434 @@ function ConnectorsPanel({ draft, setDraft, keepModels }: { draft: Connector | n
   );
 }
 
+/* ═════════════════════════════════ ÇEKMECE KASASI (Drawer box) ═════════════════════════════════
+   Liste (kütüphane) → tip seç (Wood box · Metal box) → ATÖLYE: 3B sahnede yalnız kasa durur; bu panel kasanın ayarlarıdır. İlke: önce resim,
+   sonra sayı — parçalar plan görünüşünde (ve sahnede) tıklanır, köşe birleşimi köşeye tıklanarak değişir, tabanın bağlanışı kesit resmiyle
+   seçilir. Parçalar gerçek paneldir: seçili parçada oklar (Resize / Size edit / Move), çizimle şekil (Shape), rol ve rolün kenar tablosu
+   (bant + bağlayıcı) aynı araçlardır. Çekirdek: DrawerService. */
+const DRW = {
+  wood: '#f1e7d3', woodTop: '#f8f1e2', woodSide: '#e2d3b8', line: '#8a8073', metal: '#cfd4d9', metalTop: '#e4e7eb', metalSide: '#b4bac1',
+  bottom: '#f8f3e8', sel: '#ea580c', selFill: '#fde6d3', hover: '#fbf0e3', ghost: '#bdb5a9', ink: '#44403c', mute: '#a39b91',
+} as const;
+const isMetalWall = (cfg: DrawerBoxConfig, slot: DrawerSlot) => cfg.type === 'metal' && (slot === 'left' || slot === 'right');
+const clampN = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
+
+/** Kasanın küçük eğik resmi (önden, sağdan, yukarıdan): hangi parçalar var, taban nerede, metal yanlar gri. Tip kartları + liste. */
+function DrawerBoxArt({ cfg, className = 'w-full h-full' }: { cfg: DrawerBoxConfig; className?: string }) {
+  const size = { w: 300, h: 100, d: 250 };
+  const P = (x: number, y: number, z: number): [number, number] => [(x - z) * 0.74, (x + z) * 0.36 - y * 0.86];
+  const poly = (key: string, pts: Vec3[], fill: string) => (
+    <polygon key={key} points={pts.map(p => P(p[0], p[1], p[2]).map(n => n.toFixed(1)).join(',')).join(' ')} fill={fill} stroke={DRW.line} strokeWidth={1.1} strokeLinejoin="round" />
+  );
+  const order: DrawerSlot[] = ['bottom', 'back', 'left', 'right', 'front'];
+  const corners: Array<[number, number]> = [P(0, 0, size.d), P(size.w, 0, 0), P(0, size.h, 0), P(size.w, 0, size.d)];
+  const xs = corners.map(c => c[0]), ys = corners.map(c => c[1]), pad = 8;
+  const vb = [Math.min(...xs) - pad, Math.min(...ys) - pad, Math.max(...xs) - Math.min(...xs) + 2 * pad, Math.max(...ys) - Math.min(...ys) + 2 * pad];
+  return (
+    <svg viewBox={vb.map(n => n.toFixed(1)).join(' ')} className={className} preserveAspectRatio="xMidYMid meet" aria-hidden>
+      {order.filter(s => drawerSlotOn(cfg, s)).flatMap(s => {
+        const { min: a, max: b } = drawerSlotBox(cfg, size, s), metal = isMetalWall(cfg, s);
+        const top = s === 'bottom' ? DRW.bottom : metal ? DRW.metalTop : DRW.woodTop, front = metal ? DRW.metal : DRW.wood, side = metal ? DRW.metalSide : DRW.woodSide;
+        return [
+          poly(`${s}-t`, [[a[0], b[1], a[2]], [b[0], b[1], a[2]], [b[0], b[1], b[2]], [a[0], b[1], b[2]]], top),
+          poly(`${s}-f`, [[a[0], a[1], b[2]], [b[0], a[1], b[2]], [b[0], b[1], b[2]], [a[0], b[1], b[2]]], front),
+          poly(`${s}-r`, [[b[0], a[1], a[2]], [b[0], a[1], b[2]], [b[0], b[1], b[2]], [b[0], b[1], a[2]]], side),
+        ];
+      })}
+    </svg>
+  );
+}
+
+/** PLAN (yukarıdan, ön aşağıda): dört duvar + taban. Duvara tık = seç (yerleşmemişse yerleştir); KÖŞEYE tık = o köşede kim geçer. Kalınlıklar
+ *  temsilidir (sayı etikette). Sahneyle ortak vurgu: `hover`. */
+const PLAN = { VW: 460, VH: 232, x0: 92, x1: 368, y0: 22, y1: 190, T: 24 } as const;
+function DrawerPlan({ cfg, sel, hover, onPick, onHover }: {
+  cfg: DrawerBoxConfig; sel: DrawerSlot | null; hover: DrawerSlot | null; onPick: (s: DrawerSlot) => void; onHover: (s: DrawerSlot | null) => void;
+}) {
+  const { VW, VH, x0, x1, y0, y1, T } = PLAN, j = drawerJoinsEffective(cfg), on = (k: DrawerPartKey) => cfg.parts[k].on;
+  const [corner, setCorner] = useState<DrawerCornerKey | null>(null);
+  /** köşenin sahibi: iki parça da varsa birleşim ayarı; biri yoksa var olan. */
+  const owner = (c: DrawerCornerKey): DrawerPartKey | null => { const [s, x] = DRAWER_CORNERS[c]; return on(s) && on(x) ? (j[c] === 'side' ? s : x) : on(s) ? s : on(x) ? x : null; };
+  const rectOf = (k: DrawerPartKey): { x: number; y: number; w: number; h: number } => {
+    if (k === 'left' || k === 'right') {
+      const cb: DrawerCornerKey = k === 'left' ? 'bl' : 'br', cf: DrawerCornerKey = k === 'left' ? 'fl' : 'fr';
+      const top = on(k) ? (owner(cb) === k ? y0 : y0 + T) : on('back') ? y0 + T : y0, bot = on(k) ? (owner(cf) === k ? y1 : y1 - T) : on('front') ? y1 - T : y1;
+      return { x: k === 'left' ? x0 : x1 - T, y: top, w: T, h: bot - top };
+    }
+    const cl: DrawerCornerKey = k === 'front' ? 'fl' : 'bl', cr: DrawerCornerKey = k === 'front' ? 'fr' : 'br';
+    const l = on(k) ? (owner(cl) === k ? x0 : x0 + T) : on('left') ? x0 + T : x0, r = on(k) ? (owner(cr) === k ? x1 : x1 - T) : on('right') ? x1 - T : x1;
+    return { x: l, y: k === 'front' ? y1 - T : y0, w: r - l, h: T };
+  };
+  const b = cfg.bottom, grooved = b.mount === 'grooved', g = b.on && grooved ? 7 : 0;
+  const inner = { x: (on('left') ? x0 + T - g : x0), y: (on('back') ? y0 + T - g : y0), x1: (on('right') ? x1 - T + g : x1), y1: (on('front') ? y1 - T + g : y1) };
+  const tone = (k: DrawerSlot, placed: boolean) => {
+    const s = sel === k, h = hover === k;
+    if (!placed) return { fill: h ? DRW.hover : 'transparent', stroke: h ? DRW.sel : DRW.ghost, dash: '5 4', text: h ? '#c2410c' : DRW.mute, sw: 1.2 };
+    return { fill: s ? DRW.selFill : h ? DRW.hover : k === 'bottom' ? DRW.bottom : isMetalWall(cfg, k) ? DRW.metal : DRW.wood, stroke: s || h ? DRW.sel : DRW.line, dash: undefined, text: s ? '#9a3412' : DRW.ink, sw: s ? 1.8 : 1.1 };
+  };
+  const hit = (k: DrawerSlot) => ({ onClick: (e: React.MouseEvent) => { stop(e); onPick(k); }, onMouseEnter: () => onHover(k), onMouseLeave: () => onHover(null), style: { cursor: 'pointer' } as const });
+  const cornerBox: Record<DrawerCornerKey, [number, number]> = { bl: [x0, y0], br: [x1 - T, y0], fl: [x0, y1 - T], fr: [x1 - T, y1 - T] };
+  const bt = tone('bottom', b.on);
+  return (
+    <svg viewBox={`0 0 ${VW} ${VH}`} className="w-full block select-none" style={{ fontFamily: UI_FONT }} data-drawer-plan onMouseLeave={() => { onHover(null); setCorner(null); }}>
+      {/* taban: duvarların altında, iç alan (kanallıda duvara biraz girer) */}
+      <g data-drawer-slot="bottom" data-on={b.on} {...hit('bottom')}>
+        <rect x={inner.x} y={inner.y} width={inner.x1 - inner.x} height={inner.y1 - inner.y} fill={bt.fill} stroke={bt.stroke} strokeWidth={bt.sw} strokeDasharray={bt.dash ?? (grooved ? '2 3' : undefined)} rx={1.5} />
+        <text x={(x0 + x1) / 2} y={(y0 + y1) / 2 - 3} textAnchor="middle" fontSize={12} fontWeight={600} fill={bt.text}>{b.on ? 'Bottom' : '+ Bottom'}</text>
+        <text x={(x0 + x1) / 2} y={(y0 + y1) / 2 + 12} textAnchor="middle" fontSize={10} fill={DRW.mute}>{b.on ? `${DRAWER_MOUNT_LABEL[b.mount].toLowerCase()} · ${fmt1(b.thickness)} mm` : 'not placed'}</text>
+      </g>
+      {DRAWER_PARTS.map(k => {
+        const r = rectOf(k), placed = on(k), t = tone(k, placed), vert = k === 'left' || k === 'right', cx = r.x + r.w / 2, cy = r.y + r.h / 2;
+        const label = placed ? `${DRAWER_SLOT_LABEL[k]} · ${fmt1(cfg.parts[k].thickness)}` : `+ ${DRAWER_SLOT_LABEL[k]}`;
+        return (
+          <g key={k} data-drawer-slot={k} data-on={placed} {...hit(k)}>
+            <title>{placed ? `${DRAWER_SLOT_LABEL[k]} — ${fmt1(cfg.parts[k].thickness)} mm${isMetalWall(cfg, k) ? ' · metal' : ''}. Click to select` : `${DRAWER_SLOT_LABEL[k]} is not placed — click to place it`}</title>
+            <rect x={r.x} y={r.y} width={r.w} height={r.h} fill={t.fill} stroke={t.stroke} strokeWidth={t.sw} strokeDasharray={t.dash} rx={1.5} />
+            <text x={cx} y={cy} textAnchor="middle" dominantBaseline="central" fontSize={10.5} fontWeight={600} fill={t.text} transform={vert ? `rotate(-90 ${cx} ${cy})` : undefined}
+              style={{ letterSpacing: '0.02em' }}>{label}</text>
+          </g>
+        );
+      })}
+      {/* köşeler: iki duvar da varsa tıkla → geçen parça değişir */}
+      {(Object.keys(DRAWER_CORNERS) as DrawerCornerKey[]).map(c => {
+        const [s, x] = DRAWER_CORNERS[c]; if (!on(s) || !on(x)) return null;
+        const [cx, cy] = cornerBox[c], side = j[c] === 'side', hot = corner === c;
+        return (
+          <g key={c} data-drawer-corner={c} data-join={j[c]} style={{ cursor: 'pointer' }} onMouseEnter={() => setCorner(c)} onMouseLeave={() => setCorner(null)}
+            onClick={e => { stop(e); setDrawerJoin(c, side ? 'cross' : 'side'); }}>
+            <title>{`${DRAWER_CORNER_LABEL[c]} corner: the ${side ? 'side' : DRAWER_SLOT_LABEL[x].toLowerCase()} runs through — click to let the ${side ? DRAWER_SLOT_LABEL[x].toLowerCase() : 'side'} run through`}</title>
+            <rect x={cx} y={cy} width={T} height={T} fill={hot ? '#ea580c' : 'transparent'} fillOpacity={hot ? 0.16 : 0} stroke={hot ? DRW.sel : 'none'} strokeWidth={1.6} rx={2} />
+            <circle cx={cx + T / 2} cy={cy + T / 2} r={hot ? 5 : 3.2} fill={hot ? DRW.sel : '#fffdf9'} stroke={hot ? DRW.sel : DRW.line} strokeWidth={1} />
+          </g>
+        );
+      })}
+      <text x={(x0 + x1) / 2} y={VH - 20} textAnchor="middle" fontSize={9.5} fontWeight={600} fill={DRW.mute} style={{ letterSpacing: '0.09em' }}>▼ FRONT OF THE DRAWER</text>
+      <text x={(x0 + x1) / 2} y={VH - 6} textAnchor="middle" fontSize={9.5} fill={DRW.mute}>{corner ? 'click the corner to change which part runs through' : 'seen from above · click a part · click a corner dot to swap the joint'}</text>
+    </svg>
+  );
+}
+
+/** TABAN KESİTİ (önden bakış, sol duvardan kesit): duvar + taban. Kanallı: kanal başlangıcı (Start), kanala giriş (In), taban kalınlığı ve
+ *  kanal payları ölçüleriyle; çakma: taban duvarın altında. `active` = üzerinde durulan değer (turuncu). `bare` = ölçüsüz küçük resim. */
+function DrawerBottomDiagram({ cfg, active = null, bare, mount, className = 'w-full h-full' }: {
+  cfg: DrawerBoxConfig; active?: string | null; bare?: boolean; /** kartta: ayardaki yerine bu bağlanış çizilir */ mount?: DrawerBottomMount; className?: string;
+}) {
+  const b = cfg.bottom, nailed = (mount ?? b.mount) === 'nailed', VW = 224, VH = 128, s = 2.5;
+  const wallT = 44, wx0 = 30, wx1 = wx0 + wallT, base = 104, top = 8, xr = VW - 14;
+  const tb = clampN(b.thickness * s, 12, 38), st = nailed ? 0 : clampN(b.start * s, 12, 40), inn = clampN(b.inset * s, 9, wallT - 9);
+  const gap = (v: number) => (v > 0 ? clampN(v * 5, 2.5, 6) : 0), ga = gap(b.clear.above), gb = gap(b.clear.below), gd = gap(b.clear.depth);
+  const py1 = base - st, py0 = py1 - tb, px0 = nailed ? wx0 : wx1 - inn;
+  const ink = (k: string) => (active === k ? DRW.sel : '#8f877c'), wgt = (k: string) => (active === k ? 700 : 600);
+  const dimV = (k: string, x: number, ya: number, yb: number, txt: string, right = true) => (
+    <g key={k} stroke={ink(k)} strokeWidth={active === k ? 1.4 : 0.9} fill="none">
+      <path d={`M${x} ${ya}V${yb}M${x - 3} ${ya}h6M${x - 3} ${yb}h6`} />
+      <text x={x + (right ? 6 : -6)} y={(ya + yb) / 2} textAnchor={right ? 'start' : 'end'} dominantBaseline="central" fontSize={10} fontWeight={wgt(k)} fill={ink(k)} stroke="none">{txt}</text>
+    </g>
+  );
+  const zig = `M${xr} ${py0}l-4 ${tb / 4}l8 ${tb / 4}l-8 ${tb / 4}l4 ${tb / 4}`;
+  return (
+    <svg viewBox={`0 0 ${VW} ${VH}`} className={className} preserveAspectRatio="xMidYMid meet" style={{ fontFamily: UI_FONT }} data-drawer-bottom-diagram={nailed ? 'nailed' : 'grooved'}>
+      <path d={`M10 ${base}H${VW - 8}`} stroke="#d3ccc2" strokeWidth={0.9} strokeDasharray="3 3" />
+      {/* duvar (kesit) */}
+      <rect x={wx0} y={top} width={wallT} height={(nailed ? py0 : base) - top} fill={cfg.type === 'metal' ? DRW.metal : DRW.wood} stroke={DRW.line} strokeWidth={1.1} />
+      {!nailed && <rect x={wx1 - inn - gd} y={py0 - ga} width={inn + gd + 0.6} height={tb + ga + gb} fill="#fffdf9" stroke={DRW.line} strokeWidth={0.9} />}
+      {/* taban */}
+      <path d={`M${xr} ${py0}H${px0}V${py1}H${xr}`} fill={DRW.bottom} stroke={active === 'bt' ? DRW.sel : DRW.line} strokeWidth={active === 'bt' ? 1.6 : 1.1} />
+      <path d={zig} fill="none" stroke={DRW.line} strokeWidth={0.9} />
+      {nailed && [wx0 + wallT * 0.35, wx0 + wallT * 0.68].map(x => <path key={x} d={`M${x} ${py1 - 1.5}V${py0 - 13}M${x - 3} ${py1 - 1.5}h6`} stroke="#57534e" strokeWidth={1.3} />)}
+      {!bare && <>
+        <text x={wx0 + wallT / 2} y={top + 13} textAnchor="middle" fontSize={9} fontWeight={600} fill="#8f877c" style={{ letterSpacing: '0.06em' }}>WALL</text>
+        <text x={wx1 + 46} y={py0 + tb / 2} textAnchor="middle" dominantBaseline="central" fontSize={9} fontWeight={600} fill="#8f877c" style={{ letterSpacing: '0.06em' }}>BOTTOM</text>
+        {dimV('bt', xr - 16, py0, py1, `${fmt1(b.thickness)} mm`, false)}
+        {!nailed && dimV('bs', wx1 + 20, py1, base, `Start ${fmt1(b.start)}`)}
+        {!nailed && (
+          <g stroke={ink('bi')} strokeWidth={active === 'bi' ? 1.4 : 0.9} fill="none">
+            <path d={`M${wx1 - inn} ${py0 - ga - 9}H${wx1}M${wx1 - inn} ${py0 - ga - 12}v6M${wx1} ${py0 - ga - 12}v6`} />
+            <text x={wx1 + 5} y={py0 - ga - 9} dominantBaseline="central" fontSize={10} fontWeight={wgt('bi')} fill={ink('bi')} stroke="none">In {fmt1(b.inset)}</text>
+          </g>
+        )}
+        {!nailed && active && ['ga', 'gb', 'gd'].includes(active) && (
+          <rect x={active === 'gd' ? wx1 - inn - gd : wx1 - inn} y={active === 'gb' ? py1 : py0 - ga} width={active === 'gd' ? Math.max(gd, 2.5) : inn}
+            height={active === 'gd' ? tb + ga + gb : Math.max(active === 'ga' ? ga : gb, 2.5)} fill={DRW.sel} fillOpacity={0.85} />
+        )}
+        {nailed && <text x={wx1 + 14} y={top + 30} fontSize={10} fill="#8f877c">the walls stand on the bottom</text>}
+        <text x={VW - 10} y={base + 13} textAnchor="end" fontSize={9} fill="#b8b0a4">bottom edge of the box</text>
+      </>}
+    </svg>
+  );
+}
+
+const DRAWER_TYPE_CARDS: DrawerBoxType[] = ['wood', 'metal'];
+const DRAWER_TYPE_SHORT: Record<DrawerBoxType, string> = { wood: 'all wood', metal: 'metal sides' };
+/** TİP KARTLARI: resim + ad + bir satır açıklama (seçili = turuncu çerçeve). */
+function DrawerTypeCards({ value, onPick, big }: { value: DrawerBoxType | null; onPick: (t: DrawerBoxType) => void; big?: boolean }) {
+  return (
+    <div className="grid grid-cols-2 gap-1.5" data-drawer-types>
+      {DRAWER_TYPE_CARDS.map(t => {
+        const on = value === t;
+        return (
+          <button key={t} type="button" data-drawer-type={t} aria-pressed={on} title={`${DRAWER_TYPE_LABEL[t]} — ${DRAWER_TYPE_SUB[t]}`} onClick={e => { stop(e); if (!on) onPick(t); }}
+            className={`relative flex ${big ? 'flex-col' : 'items-center gap-2'} text-left rounded-[9px] p-1.5 ${big ? 'pb-2' : ''} transition-[box-shadow,background-color] duration-150 ${on
+              ? 'bg-[#fff7f0] ring-[1.5px] ring-[#ea580c]' : 'bg-white ring-1 ring-[#e3ddd4] hover:ring-[#c4bcb0] hover:shadow-[0_3px_8px_-4px_rgba(40,30,20,0.18)]'}`} style={{ fontFamily: UI_FONT }}>
+            {on && <span className="absolute top-1.5 right-1.5 w-[16px] h-[16px] rounded-full bg-[#ea580c] text-white flex items-center justify-center"><Check size={10} strokeWidth={3} /></span>}
+            <div className="shrink-0 rounded-[6px] bg-[#fbfaf7] ring-1 ring-[#efebe4] p-1" style={big ? { height: 112 } : { width: 84, height: 50 }}><DrawerBoxArt cfg={DRAWER_BOX_DEFAULTS[t].config} /></div>
+            <div className="min-w-0">
+              <div className={`${big ? 'pt-1.5 px-0.5' : ''} text-[12px] font-semibold ${on ? 'text-[#9a3412]' : 'text-stone-800'}`}>{DRAWER_TYPE_LABEL[t]}</div>
+              <div className={`${big ? 'px-0.5' : ''} text-[10.5px] leading-[1.3] text-stone-500`}>{big ? DRAWER_TYPE_SUB[t] : DRAWER_TYPE_SHORT[t]}</div>
+            </div>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+const DRAWER_MOUNTS: Array<{ key: DrawerBottomMount; sub: string }> = [
+  { key: 'grooved', sub: 'sits in a groove' },
+  { key: 'nailed', sub: 'under the walls' },
+];
+function DrawerMountCards({ cfg }: { cfg: DrawerBoxConfig }) {
+  return (
+    <div className="grid grid-cols-2 gap-1.5" data-drawer-mounts>
+      {DRAWER_MOUNTS.map(m => {
+        const on = cfg.bottom.mount === m.key;
+        return (
+          <button key={m.key} type="button" data-drawer-mount={m.key} aria-pressed={on} onClick={e => { stop(e); if (!on) setDrawerBottom({ mount: m.key }, 0); }}
+            title={m.key === 'grooved' ? 'Grooved: the bottom sits in a groove cut into the walls, a little above their lower edge' : 'Nailed: the bottom lies under the walls and is nailed / screwed on from below — the walls get shorter by its thickness'}
+            className={`relative flex items-center gap-2 text-left rounded-[9px] p-1.5 transition-[box-shadow,background-color] duration-150 ${on
+              ? 'bg-[#fff7f0] ring-[1.5px] ring-[#ea580c]' : 'bg-white ring-1 ring-[#e3ddd4] hover:ring-[#c4bcb0] hover:shadow-[0_3px_8px_-4px_rgba(40,30,20,0.18)]'}`} style={{ fontFamily: UI_FONT }}>
+            <div className="shrink-0 rounded-[6px] bg-[#fbfaf7] ring-1 ring-[#efebe4]" style={{ width: 84, height: 50 }}><DrawerBottomDiagram cfg={cfg} bare mount={m.key} /></div>
+            <div className="min-w-0">
+              <div className={`text-[12px] font-semibold ${on ? 'text-[#9a3412]' : 'text-stone-800'}`}>{DRAWER_MOUNT_LABEL[m.key]}</div>
+              <div className="text-[10.5px] leading-[1.3] text-stone-500">{m.sub}</div>
+            </div>
+            {on && <span className="absolute top-1.5 right-1.5 w-[16px] h-[16px] rounded-full bg-[#ea580c] text-white flex items-center justify-center"><Check size={10} strokeWidth={3} /></span>}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+/** SEÇİLİ PARÇA: aç / kapa · kalınlık · rol (+ varyant) · sahne araçları (oklar, taşıma, çizim) · rolün kenar tablosu (bant + bağlayıcı) · adımlar. */
+function DrawerPartCard({ slot, cfg, bodyId }: { slot: DrawerSlot; cfg: DrawerBoxConfig; bodyId: string }) {
+  const { shapes } = useStoreFields(
+    'shapes', 'virtualFaces', 'backGroups', 'sceneExtrudePanelId', 'sceneExtrudePlane', 'panelMoveMode', 'panelMoveTargetPanelId', 'panelTypeConfig', 'edgeBandConfig');
+  const draftIso = useSketch(st => st.isolate);
+  const [stepEdit, setStepEdit] = useState<StepEdit>(null);
+  const [hint, setHint] = useState<string | null>(null);
+  const { num } = hintCells(hint, setHint);
+  const st = useAppStore.getState();
+  const on = drawerSlotOn(cfg, slot), vf = on ? drawerSlotVf(bodyId, slot, st) : undefined;
+  const panel = vf ? shapes.find(s => s.type === 'panel' && s.parameters?.virtualFaceId === vf.id) : undefined;
+  const choice = vf ? panelTypeChoice(vf, st) : null, role = choice?.current ?? null;
+  const o = panelOrientation(panel), plane = o?.plane ?? (role ? allPanelTypes().find(t => t.id === role)?.plane : undefined);
+  const rows = useMemo<EdgeRuleRow[]>(() => (plane && plane !== 'any' ? PLANE_EDGES[plane].map(r => ({ role: r, notch: false })) : []), [plane]);
+  const tool = activeDrawerTool(panel?.id, draftIso?.targetId, st);
+  const pickTool = (k: string) => { if (panel) void toggleDrawerTool(panel.id, k as DrawerPartTool); };
+  const variant = async () => { if (!vf || !role) return; const id = await duplicatePanelType(role); setVfPanelType(vf.id, id); };
+  const metal = isMetalWall(cfg, slot);
+  return (
+    <div className="mt-1.5 rounded-[9px] bg-white ring-1 ring-[#e3ddd4] overflow-hidden" data-drawer-part={slot} onClick={stop} onMouseLeave={() => setHint(null)}>
+      <div className="flex items-center gap-2 pl-2.5 pr-2 h-[32px] bg-[#fbf9f6] border-b border-[#ece7e0]">
+        <span className="w-[7px] h-[7px] rounded-full bg-[#ea580c]" />
+        <span className="text-[12px] font-semibold text-stone-800">{DRAWER_SLOT_LABEL[slot]}</span>
+        <span className="yago-hint min-w-0 truncate">{on ? (metal ? 'metal profile' : slot === 'bottom' ? DRAWER_MOUNT_LABEL[cfg.bottom.mount].toLowerCase() : 'wood panel') : 'not placed'}</span>
+        <div className="flex-1" />
+        <span className="yago-unit">{on ? 'placed' : 'off'}</span>
+        <QbSwitch on={on} title={on ? `Remove the ${DRAWER_SLOT_LABEL[slot].toLowerCase()} from the box` : `Place the ${DRAWER_SLOT_LABEL[slot].toLowerCase()}`} onToggle={() => setDrawerSlotOn(slot, !on)} />
+      </div>
+      {on && (
+        <div className="p-1.5 flex flex-col gap-1.5">
+          <div className="grid grid-cols-2 gap-x-1" style={QB_CELL_ROW}>
+            {num('Thickness', 'pt', drawerSlotThickness(cfg, slot), v => setDrawerSlotThickness(slot, v), false, 1)}
+            {choice && role ? (
+              <div className="flex items-center gap-1 min-w-0">
+                <SelectBox label="Role" value={role} options={choice.options.map(t => [t, panelTypeLabel(t)] as [PanelTypeId, string])}
+                  title="Role of this part — the role carries its edge bands and connectors. Pick a variant here, or make a new one with the button on the right"
+                  onChange={t => vf && setVfPanelType(vf.id, t === choice.auto ? null : t)} />
+                <button type="button" data-drawer-role-variant onClick={() => void variant()}
+                  title={`New variant of “${panelTypeLabel(role)}” with its own edge bands and connectors — this part takes it`}
+                  className="shrink-0 w-[28px] h-[28px] rounded-[7px] ring-1 ring-[#e3ddd4] bg-white text-stone-500 hover:text-stone-900 hover:bg-[#f6f3ee] flex items-center justify-center transition-colors"><CopyPlus size={13} strokeWidth={1.9} /></button>
+              </div>
+            ) : <ReadCell label="Role"><ReadValue color="#a39b91">building…</ReadValue></ReadCell>}
+          </div>
+          <Segmented fit active={tool} onPick={pickTool} items={[
+            { key: 'extrude', label: 'Resize', Icon: MoveVertical, title: 'Resize — arrows appear on the edges of this part in the 3D view: click an arrow and type a value', disabled: !panel },
+            { key: 'dims', label: 'Size edit', Icon: Ruler, title: 'Size edit — the same arrows, but the edge moves as a whole plane (neighbouring edges follow)', disabled: !panel },
+            { key: 'move', label: 'Move', Icon: Move, title: 'Move — arrows and corner points appear on this part in the 3D view', disabled: !panel },
+            { key: 'sketch', label: 'Shape', Icon: PenLine, title: 'Shape — draw on a face of this part, then cut it out or give the part that outline (handle cut-outs, scoops, notches)', disabled: !panel },
+          ]} />
+          {role && rows.length > 0 && plane && plane !== 'any' && (
+            <div data-drawer-role-rules={role}>
+              <SectionHead label="Edge bands & connectors" hint={`role: ${panelTypeLabel(role)}`} rule={false} className="px-0.5 pt-1 pb-0.5" />
+              <EdgeRuleTable type={role} plane={plane} rows={rows} />
+              <div className="yago-hint px-1 pt-0.5">Saved to the role — every drawer part with this role follows it. Edges that meet another part stay unbanded.</div>
+            </div>
+          )}
+          <PanelSteps panel={panel} edit={stepEdit} setEdit={setStepEdit} />
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** KASA DÜZENLEYİCİ (atölye açıkken). */
+function DrawerBoxEditor({ edit }: { edit: DrawerEdit }) {
+  const { shapes, drawerHover, engineBusy, selectedPanelRow, virtualFaces, backGroups } = useStoreFields('shapes', 'drawerHover', 'engineBusy', 'selectedPanelRow', 'virtualFaces', 'backGroups');
+  const [hint, setHint] = useState<string | null>(null);
+  const { num } = hintCells(hint, setHint);
+  const body = shapes.find(s => s.id === edit.shapeId), cfg = drawerConfigOf(body);
+  if (!body || !cfg) return null;
+  const st = { ...useAppStore.getState(), shapes, virtualFaces, backGroups, selectedPanelRow };
+  const sel = selectedDrawerSlot(st);
+  const p = body.parameters as Record<string, number>, size = { w: p.width || 500, h: p.height || 150, d: p.depth || 450 };
+  const b = cfg.bottom, grooved = b.on && b.mount === 'grooved', missing = DRAWER_SLOTS.filter(s => !drawerSlotOn(cfg, s));
+  const busy = !!engineBusy;
+  const status = engineBusy ? 'Building the box…'
+    : sel ? `${DRAWER_SLOT_LABEL[sel]} selected — its settings are below the plan`
+      : missing.length ? `${missing.length} part${missing.length === 1 ? ' is' : 's are'} not placed — click a dashed part to place it` : 'Click a part on the plan or in the 3D view to edit it';
+  const pick = (s: DrawerSlot) => { if (!drawerSlotOn(cfg, s)) setDrawerSlotOn(s, true); else selectDrawerSlot(sel === s ? null : s); };
+  const setClear = (c: Partial<DrawerBoxConfig['bottom']['clear']>) => setDrawerBottom({ clear: { ...b.clear, ...c } });
+  const sub = (s: React.ReactNode) => <span className="yago-unit">{s}</span>;
+  return (
+    <div style={{ fontFamily: UI_FONT }} data-drawer-editor>
+      <div className="sticky top-0 z-[3]" style={DOCK_STRIP}>
+        <div style={DOCK_ROW}>
+          <span style={dockAxisTag('#44403c')} title="You are in the drawer box workshop: the 3D view shows only this box">DRAWER BOX</span>
+          <input type="text" value={edit.name} spellCheck={false} placeholder="Name" data-drawer-name onChange={e => renameDrawerWorkshop(e.target.value)} onClick={stop}
+            title="Name of this drawer box in the library" className="yago-field yago-field-text flex-1 min-w-0 h-[26px] rounded-[6px] px-2 ring-1 ring-[#e3ddd4] bg-white"
+            style={{ ...FIELD_INPUT, width: 'auto', textAlign: 'left', fontFamily: UI_FONT }} />
+        </div>
+        <div style={{ ...DOCK_ROW, paddingTop: 0 }}><DockStatus ready={!busy && !missing.length} text={status} /></div>
+      </div>
+      <div className="px-1.5 pt-2 pb-2 flex flex-col gap-3" onMouseLeave={() => setHint(null)}>
+        <QbSection title="1 · Type" sub={DRAWER_TYPE_SUB[cfg.type].toLowerCase()}>
+          <DrawerTypeCards value={cfg.type} onPick={setDrawerType} />
+        </QbSection>
+
+        <QbSection title="2 · Parts" sub={`${DRAWER_SLOTS.length - missing.length} of ${DRAWER_SLOTS.length} placed`}>
+          <div className="rounded-[8px] bg-[#fbfaf7] ring-1 ring-[#efebe4] px-1 pt-1">
+            <DrawerPlan cfg={cfg} sel={sel} hover={drawerHover} onPick={pick} onHover={useAppStore.getState().setDrawerHover} />
+          </div>
+          {sel ? <DrawerPartCard key={sel} slot={sel} cfg={cfg} bodyId={body.id} />
+            : <div className="yago-hint px-1 pt-1.5">Click a part to set its thickness and role, resize it with arrows or draw a shape on it. Click a corner dot to choose which part runs through.</div>}
+        </QbSection>
+
+        <QbSection title="3 · Bottom" sub={!b.on ? 'no bottom' : grooved ? `in a groove, ${fmt1(b.start)} mm above the lower edge` : 'under the walls'}
+          trailing={<div className="flex items-center gap-1.5 pr-0.5"><span className="yago-unit">{b.on ? 'on' : 'off'}</span>
+            <QbSwitch on={b.on} title={b.on ? 'Remove the bottom' : 'Place the bottom'} onToggle={() => setDrawerSlotOn('bottom', !b.on)} /></div>}>
+          {b.on ? (
+            <div className="flex flex-col gap-1.5">
+              <DrawerMountCards cfg={cfg} />
+              <div className="w-full rounded-[8px] bg-[#fbfaf7] ring-1 ring-[#efebe4]" style={{ height: 156 }}>
+                <DrawerBottomDiagram cfg={cfg} active={hint} />
+              </div>
+              <div className="grid grid-cols-2 gap-x-1" style={QB_CELL_ROW}>
+                {num('Thickness', 'bt', b.thickness, v => setDrawerBottom({ thickness: v }), false, 1)}
+                {num('Groove start', 'bs', b.start, v => setDrawerBottom({ start: v }), !grooved)}
+                {num('Groove entry (In)', 'bi', b.inset, v => setDrawerBottom({ inset: v }), !grooved)}
+                {num('Gap at groove bottom', 'gd', b.clear.depth, v => setClear({ depth: v }), !grooved)}
+                {num('Gap above', 'ga', b.clear.above, v => setClear({ above: v }), !grooved)}
+                {num('Gap below', 'gb', b.clear.below, v => setClear({ below: v }), !grooved)}
+                <ReadCell label="Groove width × depth" className={`col-span-2 ${grooved ? '' : 'opacity-60'}`}>
+                  <ReadValue color="#57534e" className="whitespace-nowrap">{grooved ? <>
+                    {fmt1(b.thickness + b.clear.above + b.clear.below)}{sub(' × ')}{fmt1(b.inset + b.clear.depth)}{sub(<> (In {fmt1(b.inset)} + {fmt1(b.clear.depth)})</>)}
+                  </> : '—'}</ReadValue>
+                </ReadCell>
+              </div>
+            </div>
+          ) : null}
+        </QbSection>
+
+        <QbSection title="4 · Sample size" sub="in a cabinet the box takes its size from the drawer opening">
+          <div className="grid grid-cols-3 gap-x-1" style={QB_CELL_ROW}>
+            {num('Width', 'sw', size.w, v => void setDrawerSize({ w: v }), false, 60)}
+            {num('Height', 'sh', size.h, v => void setDrawerSize({ h: v }), false, 30)}
+            {num('Depth', 'sd', size.d, v => void setDrawerSize({ d: v }), false, 60)}
+          </div>
+          <div className="yago-hint px-1 pt-1">Try another size: every part follows the box.</div>
+        </QbSection>
+      </div>
+    </div>
+  );
+}
+
+/** KASA LİSTESİ + yeni kasa (tip seçimi). Atölye açıkken yerini düzenleyici alır. */
+function DrawerBoxesPanel() {
+  const { drawerBoxes, drawerEdit } = useStoreFields('drawerBoxes', 'drawerEdit');
+  const [picking, setPicking] = useState(false);
+  const [opening, setOpening] = useState<string | null>(null);
+  if (drawerEdit) return <DrawerBoxEditor edit={drawerEdit} />;
+  const open = async (target: { boxId: string } | { type: DrawerBoxType }) => {
+    if (opening) return;
+    setOpening('boxId' in target ? target.boxId : target.type);
+    try { await openDrawerWorkshop(target); } finally { setOpening(null); setPicking(false); }
+  };
+  const showTypes = picking || !drawerBoxes.length;
+  return (
+    <div className="px-1.5 pt-1.5 pb-2 flex flex-col gap-1.5" style={{ fontFamily: UI_FONT }} data-drawer-boxes>
+      <QbSection title="Drawer boxes" sub={drawerBoxes.length ? 'the boxes you can put behind a drawer front' : undefined}
+        trailing={drawerBoxes.length ? <CardAction compact icon={picking ? ArrowLeft : Plus} label={picking ? 'Back' : 'New'} title={picking ? 'Back to the list' : 'New drawer box'} onClick={() => setPicking(x => !x)} /> : null}>
+        {showTypes ? (
+          <div className="flex flex-col gap-1.5">
+            <div className="px-1 pt-0.5 text-[12px] font-semibold text-stone-800">{opening ? 'Opening the workshop…' : 'What kind of box is it?'}</div>
+            <div className={opening ? 'opacity-60 pointer-events-none' : ''}><DrawerTypeCards value={null} big onPick={t => void open({ type: t })} /></div>
+            <div className="yago-hint px-1">The box opens in its own simple scene: place the left side, right side, front, back and bottom, then resize or shape any part. Your scene comes back when you close it.</div>
+          </div>
+        ) : (
+          <div className="flex flex-col gap-1">
+            {drawerBoxes.map(bx => (
+              <div key={bx.id} data-drawer-row={bx.id} className={`yago-cell w-full min-w-0 h-[46px] pl-1.5 pr-1 flex items-center gap-2 ${opening === bx.id ? 'opacity-60' : ''}`}>
+                <div className="shrink-0 rounded-[6px] bg-[#fbfaf7] ring-1 ring-[#efebe4]" style={{ width: 58, height: 36 }}><DrawerBoxArt cfg={normalizeDrawerConfig(bx.config)} /></div>
+                <button type="button" onClick={() => void open({ boxId: bx.id })} title="Open this drawer box in the workshop" className="min-w-0 flex-1 flex flex-col items-start text-left">
+                  <span className="max-w-full truncate text-[12px] font-semibold text-stone-800">{bx.name}</span>
+                  <span className={`max-w-full truncate ${MUTED}`}>{DRAWER_TYPE_LABEL[bx.config.type]} · {drawerSummary(normalizeDrawerConfig(bx.config))} · {fmt1(bx.size.w)} × {fmt1(bx.size.h)} × {fmt1(bx.size.d)}</span>
+                </button>
+                <button type="button" title="Edit in the workshop" onClick={() => void open({ boxId: bx.id })} className={ICON_BTN}><Pencil size={12} strokeWidth={1.9} /></button>
+                <button type="button" title="Duplicate" onClick={() => void duplicateDrawerBox(bx.id)} className={ICON_BTN}><Copy size={12} strokeWidth={1.9} /></button>
+                <button type="button" title="Delete" onClick={() => void deleteDrawerBox(bx.id)} className={DEL_BTN}><Trash2 size={12} strokeWidth={1.9} /></button>
+              </div>
+            ))}
+          </div>
+        )}
+      </QbSection>
+    </div>
+  );
+}
+/** RAYLAR — sonraki aşama (ray düğmesi yerinde dursun diye kısa not). */
+function DrawerRailsPanel() {
+  return (
+    <div className="px-1.5 pt-1.5 pb-2" style={{ fontFamily: UI_FONT }} data-drawer-rails>
+      <QbSection title="Drawer rails" sub="next stage">
+        <div className="yago-hint px-1 py-0.5">The rail itself is defined here in the next stage. Drawer boxes are ready under <b className="font-semibold text-stone-600">Drawer box</b>.</div>
+      </QbSection>
+    </div>
+  );
+}
+/** ATÖLYE ŞERİDİ (3B görünümün üstünde): sahnenin değiştiğini ve nasıl dönüleceğini söyler. */
+export function DrawerWorkshopBar() {
+  const { drawerEdit, sidebarInset, engineBusy } = useStoreFields('drawerEdit', 'sidebarInset', 'engineBusy');
+  const drawOpen = useSketch(s => s.panelOpen);   // sağdaki Drawing paneli açıkken şerit onun altında kalmasın
+  const [closing, setClosing] = useState(false);
+  if (!drawerEdit) return null;
+  const close = async (save: boolean) => { if (closing) return; setClosing(true); try { await closeDrawerWorkshop(save); } finally { setClosing(false); } };
+  const busy = closing || !!engineBusy;
+  return (
+    <div className="absolute top-2 z-30 flex justify-center pointer-events-none" style={{ left: sidebarInset, right: drawOpen ? PANEL_W : 0, fontFamily: UI_FONT }} data-drawer-bar>
+      <div className="pointer-events-auto flex items-center gap-2 h-[34px] pl-3 pr-1.5 rounded-full bg-white/95 ring-1 ring-[#ddd6cc] shadow-[0_4px_14px_-6px_rgba(40,30,20,0.35)]">
+        <span className="w-[7px] h-[7px] rounded-full bg-[#ea580c]" />
+        <span className="text-[10.5px] font-bold tracking-[0.08em] text-stone-700">DRAWER BOX WORKSHOP</span>
+        <span className="max-w-[180px] truncate text-[12px] font-semibold text-stone-900">{drawerEdit.name || 'Drawer box'}</span>
+        {!drawOpen && <span className="hidden lg:inline text-[11px] text-stone-400">only the box is shown — your scene is kept</span>}
+        <button type="button" data-drawer-save disabled={busy} onClick={() => void close(true)} title="Save this drawer box to the library and return to your scene"
+          className="h-[24px] px-2.5 rounded-full bg-[#292524] hover:bg-[#44403c] disabled:opacity-50 disabled:pointer-events-none text-white text-[11px] font-semibold flex items-center gap-1 transition-colors"><Check size={11} strokeWidth={2.8} />Save &amp; close</button>
+        <button type="button" data-drawer-discard disabled={busy} onClick={() => void close(false)} title="Close without saving — return to your scene"
+          className="h-[24px] px-2 rounded-full text-[11px] font-medium text-stone-500 hover:text-stone-900 hover:bg-[#ece7e0] disabled:opacity-50 disabled:pointer-events-none transition-colors">Discard</button>
+      </div>
+    </div>
+  );
+}
+
 /* ═════════════════════════════════ Panel ═════════════════════════════════ */
 const Empty = () => <div className="yago-hint px-1 py-0.5">None yet</div>;
 export function AccessoriesPanel() {
@@ -3616,6 +4069,8 @@ export function AccessoriesPanel() {
     syncPlinthSetsUsingPreset(presetDraft.id);   // Auto setler düzeni canlı okur: engel / damga kutuları yenilenir
   };
   if (accessoryCategory === 'layers') return <LayersPanel />;
+  if (accessoryCategory === 'drawerBoxes') return <DrawerBoxesPanel />;
+  if (accessoryCategory === 'rails') return <DrawerRailsPanel />;
   if (accessoryCategory === 'connectors') return <ConnectorsPanel draft={connDraft} setDraft={setConnDraft} keepModels={legKeep} />;
   if (accessoryCategory === 'layouts') return <ConnectorLayoutsPanel draft={layoutDraft} setDraft={setLayoutDraft} />;
   if (accessoryCategory === 'panelTypes') return <PanelRulesPanel onEditLayout={l => { setLayoutDraft(editableLayoutSet(l)); setCategory('layouts'); }} />;

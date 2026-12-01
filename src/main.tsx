@@ -1,13 +1,13 @@
 import { useState, useEffect } from 'react';
 import { createRoot } from 'react-dom/client';
-import { type Shape, useStoreFields, useAppStore, requestRebuild } from './store';
+import { type Shape, useStoreFields, useAppStore, requestRebuild, sceneSwap } from './store';
 import {
   type CatalogItem, catalogService, Toolbar, Sidebar, ParametersPanel, Terminal, StatusBar, CatalogPanel, ErrorBoundary,
 } from './components/Ui';
 import { initReplicad, rebuildBodySolid } from './components/Geometry';
 import Scene from './components/Scene';
 import { AssemblyPanel } from './components/Assembly';
-import { AccessoriesPanel } from './components/Accessories';
+import { AccessoriesPanel, DrawerWorkshopBar } from './components/Accessories';
 import { DraftViewport, DrawingPanel } from './components/DraftView';
 import { loadAccessoryLibrary } from './components/AccessoryService';
 import { seedConnectorSample } from './components/ConnectorService';
@@ -35,6 +35,8 @@ function App() {
     return useAppStore.subscribe((state, prevState) => {
       if (state.shapes === prevState.shapes) return;
       const next = panelSetsByParent(state.shapes);
+      // Sahne değişimi (çekmece atölyesi): paneller olduğu gibi kaldırılır / geri konur — yeniden üretim yok.
+      if (sceneSwap.muted) { prev = next; return; }
       const dirty = new Set<string>();
       for (const [pid, set] of prev) { const cur = next.get(pid); if (![...set].every(id => cur?.has(id))) dirty.add(pid); }
       for (const [pid, set] of next) { const old = prev.get(pid); if (![...set].every(id => old?.has(id))) dirty.add(pid); }
@@ -73,6 +75,7 @@ function App() {
 
   // Katalogdan yükle: kayıtlı ölçülerde kutu.
   const handleLoadFromCatalog = async (item: CatalogItem) => {
+    if (useAppStore.getState().drawerEdit) return;   // atölyede sahneye başka gövde eklenmez
     try {
       const geometryData = item.geometry_data, shapeParams = item.shape_parameters || {};
       const size = {
@@ -114,6 +117,8 @@ function App() {
       <div className="flex-1 overflow-hidden relative" style={{ background: '#fdfcfa' }}>
         {/* Sağdaki Drawing paneli açıkken 3B görünüm sağdan daralır (DraftView). */}
         <DraftViewport><Scene /></DraftViewport>
+        {/* Çekmece kasası atölyesi açıkken: sahnenin üstünde "neredeyim / nasıl dönerim" şeridi. */}
+        <DrawerWorkshopBar />
         <Sidebar parametersContent={<ParametersPanel />} assemblyContent={<AssemblyPanel />} accessoriesContent={<AccessoriesPanel />} />
         <DrawingPanel />
       </div>

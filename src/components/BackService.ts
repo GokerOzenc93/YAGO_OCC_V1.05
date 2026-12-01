@@ -1123,7 +1123,7 @@ function makeMemberVf(group: BackGroup, i: number, sol: BackSolution): VirtualFa
 /** `init`: hızlı gövde gibi çağıranların varsayılanları (kalınlık / setback / giriş / bollaştırma / kenar ilişkisi) ezen değerleri. */
 export function createBackGroupFromPick(
   shapeId: string, pick: BackPick, placement: BackPlacement, name?: string,
-  init?: Partial<Pick<BackGroup, 'thickness' | 'setback' | 'inset' | 'grooveClear' | 'quickBody' | 'edgeRel' | 'depthRef' | 'depthRefLive'>>,
+  init?: Partial<Pick<BackGroup, 'thickness' | 'setback' | 'inset' | 'grooveClear' | 'quickBody' | 'drawerBottom' | 'edgeRel' | 'depthRef' | 'depthRefLive'>>,
 ): BackGroup | null {
   const st = useAppStore.getState();
   const parent = shapeById(shapeId, st.shapes);

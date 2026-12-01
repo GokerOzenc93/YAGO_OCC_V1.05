@@ -2,9 +2,9 @@ import * as THREE from 'three';
 import React, { useMemo, useRef, useEffect, useState, useCallback, useLayoutEffect } from 'react';
 import { Line, TransformControls, PerspectiveCamera, OrthographicCamera, Html, OrbitControls, GizmoHelper } from '@react-three/drei';
 import { useThree, useFrame, Canvas } from '@react-three/fiber';
-import { RefreshCw } from 'lucide-react';
+import { RefreshCw, MoveVertical, Move, PenLine, Trash2 } from 'lucide-react';
 import {
-  type DoorGroup, engineLoad, entryGate, useAppStore, shapeById, useStoreFields, ViewMode, type VirtualFace, childPanelsOf, vfOfPanel, type CavityPick,
+  type DoorGroup, engineLoad, entryGate, sceneSwap, useAppStore, shapeById, useStoreFields, ViewMode, type VirtualFace, childPanelsOf, vfOfPanel, type CavityPick,
   type XformDelta, applyXformDelta, Tool, type Shape, CameraType, type SceneToolStatus, type GuideKey, type PanelGroup,
 } from '../store';
 import {
@@ -37,6 +37,10 @@ import {
   BACK_GAP, backPickRect, rayBackEntry, backCandidatesAt, backStackAt,
 } from './BackService';
 import { panelStampsRegions, panelStepRotation } from './PanelEngine';
+import {
+  DRAWER_SLOTS, DRAWER_SLOT_LABEL, drawerConfigOf, drawerSlotBox, drawerSlotOn, drawerSlotVf, selectedDrawerSlot, setDrawerSlotOn, selectDrawerSlot,
+  toggleDrawerTool,
+} from './DrawerService';
 import { ErrorBoundary, MONO_FONT } from './Ui';
 import { DimLayer, DraftLayer } from './DraftView';
 import { useDraft } from './Draft';
@@ -528,6 +532,8 @@ function usePanelEntryAnimation(ref: React.RefObject<THREE.Group>, meshRef: Reac
   useFrame((_, delta) => {
     const a = anim.current, g = ref.current;
     if (a.done || !g || !shape.geometry) return;
+    // Atölyeden dönüşte geri konan panel: yeni doğmadı → efekt yok.
+    if (!a.started && sceneSwap.still.has(shape.id)) { a.done = true; g.visible = true; return; }
     if (!a.started) {
       // Motorun ürettiği panel SON geçiş geometrisini bekler (ara geçişte biçim değiştirip zıplamasın). Motor dışında doğan panel, motor boşsa
       // kısa bir beklemeden sonra başlar; en çok 20 sn beklenir (kapı hiç açılmazsa panel görünmez kalmasın).
@@ -4609,6 +4615,147 @@ export function PanelGizmos({ shapes }: { shapes: any[] }) {
     {facePick?.stage === 'picked' && <RefFaceMark rp={facePick} />}</>;
 }
 
+/* ───────── ÇEKMECE KASASI ATÖLYESİ (DrawerService) ─────────
+   Atölyede sahnede yalnız kasanın geçici gövdesi vardır. Bu katman: 1) kamerayı kasaya çevirir (kapanınca eski bakışa döner) · 2) YERLEŞMEMİŞ
+   parçaları kesikli hayalet olarak çizer — hayalete tık parçayı yerleştirir · 3) yerleşmiş parçanın adını, üzerine gelinince / arayüzde
+   işaretlenince gösterir (tık = seç). Parçaların kendisi sıradan paneldir: seçim, oklar ve çizim öteki panellerdekiyle aynıdır. */
+const DRAWER_INK = '#ea580c';
+function boxEdgePoints(min: Vec3, max: Vec3): Vec3[] {
+  const c = (i: number): Vec3 => [i & 1 ? max[0] : min[0], i & 2 ? max[1] : min[1], i & 4 ? max[2] : min[2]];
+  return [[0, 1], [2, 3], [4, 5], [6, 7], [0, 2], [1, 3], [4, 6], [5, 7], [0, 4], [1, 5], [2, 6], [3, 7]].flatMap(([a, b]) => [c(a), c(b)]);
+}
+const DRAWER_TAG: React.CSSProperties = {
+  fontFamily: FONT, fontSize: 10.5, fontWeight: 600, letterSpacing: '0.03em', lineHeight: '18px', padding: '0 8px', borderRadius: 9, whiteSpace: 'nowrap',
+  userSelect: 'none', transition: 'background 0.12s, color 0.12s, box-shadow 0.12s',
+};
+function DrawerSlotMark({ min, max, label, ghost, hot, onPick, onHover }: {
+  min: Vec3; max: Vec3; label: string; /** yerleşmemiş parça: tıklanır */ ghost: boolean; hot: boolean; onPick: () => void; onHover: (h: boolean) => void;
+}) {
+  const size: Vec3 = [max[0] - min[0], max[1] - min[1], max[2] - min[2]], mid: Vec3 = [(min[0] + max[0]) / 2, (min[1] + max[1]) / 2, (min[2] + max[2]) / 2];
+  const edges = useMemo(() => boxEdgePoints(min, max), [min[0], min[1], min[2], max[0], max[1], max[2]]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const events = { onPointerDown: stopEvent, onPointerUp: stopEvent, onDoubleClick: stopEvent, onContextMenu: stopEvent };
+  return (
+    <>
+      {ghost && (
+        <mesh position={mid} renderOrder={6}
+          onClick={e => { e.stopPropagation(); onPick(); }} onPointerOver={e => { e.stopPropagation(); onHover(true); }} onPointerOut={() => onHover(false)}>
+          <boxGeometry args={size} />
+          <meshBasicMaterial color={DRAWER_INK} transparent opacity={hot ? 0.22 : 0.07} depthWrite={false} side={THREE.DoubleSide} />
+        </mesh>
+      )}
+      <Line points={edges} segments color={DRAWER_INK} lineWidth={hot ? 2 : 1.2} dashed={ghost} dashSize={9} gapSize={6} transparent opacity={ghost && !hot ? 0.75 : 1}
+        depthTest={false} renderOrder={XRAY_EDGE.order} raycast={noRaycast} />
+      <Html position={mid} center zIndexRange={[870, 890]} style={{ pointerEvents: 'none' }}>
+        <div {...events} onClick={e => { e.stopPropagation(); onPick(); }} onMouseEnter={() => onHover(true)} onMouseLeave={() => onHover(false)}
+          title={ghost ? `Place the ${label.toLowerCase()}` : `${label} — click to select`}
+          style={{
+            ...DRAWER_TAG, pointerEvents: 'auto', cursor: 'pointer',
+            ...(ghost ? { background: hot ? DRAWER_INK : 'rgba(255,252,247,0.94)', color: hot ? '#fff' : '#c2410c', border: `1px dashed ${DRAWER_INK}` }
+              : { background: DRAWER_INK, color: '#fff', border: `1px solid ${DRAWER_INK}`, boxShadow: '0 1px 4px rgba(40,30,20,0.3)' }),
+          }}>{ghost ? `+ ${label}` : label}</div>
+      </Html>
+    </>
+  );
+}
+/** SEÇİLİ PARÇANIN SAHNE DÜĞMELERİ: parçanın üstünde küçük hap — Resize (oklar) · Move · Shape (çizim) · Remove. Araç açılınca hap gizlenir
+ *  (oklar / çizim sahneyi alır); Esc araçtan çıkar, hap geri gelir. Aynı araçlar kenar çubuğundaki parça kartında da durur. */
+const DRAWER_PILL_BTN: React.CSSProperties = {
+  display: 'flex', alignItems: 'center', gap: 4, height: 24, padding: '0 8px', border: 'none', borderRadius: 12, background: 'transparent', cursor: 'pointer',
+  fontFamily: FONT, fontSize: 11, fontWeight: 600, color: '#44403c', whiteSpace: 'nowrap',
+};
+function DrawerPartPill({ at, label, panelId, onRemove }: { at: Vec3; label: string; panelId: string; onRemove: () => void }) {
+  const [hot, setHot] = useState<string | null>(null);
+  const stopAll = { onPointerDown: stopEvent, onPointerUp: stopEvent, onClick: stopEvent, onDoubleClick: stopEvent, onContextMenu: stopEvent };
+  const btn = (k: string, text: string, icon: React.ReactNode, title: string, run: () => void, danger = false) => (
+    <button key={k} type="button" data-drawer-pill={k} title={title} onMouseEnter={() => setHot(k)} onMouseLeave={() => setHot(null)} onClick={e => { e.stopPropagation(); run(); }}
+      style={{ ...DRAWER_PILL_BTN, background: hot === k ? (danger ? '#fef2f2' : '#f3efe8') : 'transparent', color: hot === k ? (danger ? '#dc2626' : '#1c1917') : danger ? '#a8a29e' : '#44403c' }}>
+      {icon}{text}
+    </button>
+  );
+  return (
+    <Html position={at} center zIndexRange={[891, 899]} style={{ pointerEvents: 'none' }}>
+      <div {...stopAll} data-drawer-pill-for={label} style={{
+        pointerEvents: 'auto', display: 'flex', alignItems: 'center', gap: 1, padding: 3, borderRadius: 15, background: 'rgba(255,253,249,0.97)',
+        border: '1px solid #ddd6cc', boxShadow: '0 4px 14px -6px rgba(40,30,20,0.4)', transform: 'translateY(-26px)', userSelect: 'none',
+      }}>
+        <span style={{ ...DRAWER_TAG, background: DRAWER_INK, color: '#fff', marginRight: 2 }}>{label}</span>
+        {btn('extrude', 'Resize', <MoveVertical size={12} strokeWidth={2} />, 'Resize — arrows appear on the edges of this part: click an arrow and type a value', () => void toggleDrawerTool(panelId, 'extrude'))}
+        {btn('move', 'Move', <Move size={12} strokeWidth={2} />, 'Move — arrows and corner points appear on this part', () => void toggleDrawerTool(panelId, 'move'))}
+        {btn('sketch', 'Shape', <PenLine size={12} strokeWidth={2} />, 'Shape — draw on a face of this part, then cut it out or give the part that outline', () => void toggleDrawerTool(panelId, 'sketch'))}
+        {btn('remove', '', <Trash2 size={12} strokeWidth={2} />, `Remove the ${label.toLowerCase()} from the box`, onRemove, true)}
+      </div>
+    </Html>
+  );
+}
+/** Kamera kasaya döner; atölye kapanınca önceki bakış geri gelir. */
+function DrawerWorkshopCamera({ center, radius }: { center: Vec3; radius: number }) {
+  const camera = useThree(s => s.camera), size = useThree(s => s.size), invalidate = useThree(s => s.invalidate);
+  const controls = useThree(s => s.controls) as unknown as { target: THREE.Vector3; update: () => void } | null;
+  const saved = useRef<{ cam: THREE.Camera; pos: THREE.Vector3; target: THREE.Vector3; zoom: number } | null>(null);
+  const done = useRef(false);
+  // İlk açılışta önden-sağdan-yukarıdan bakış; örnek ölçü değişince bakış yönü korunur, kasa yeniden kadraja alınır.
+  useEffect(() => {
+    if (!controls?.target) return;
+    const first = !done.current;
+    if (first) {
+      done.current = true;
+      saved.current = { cam: camera, pos: camera.position.clone(), target: controls.target.clone(), zoom: (camera as THREE.OrthographicCamera).zoom ?? 1 };
+    }
+    const c = new THREE.Vector3(...center);
+    const dir = first ? new THREE.Vector3(0.62, 0.62, 1).normalize() : camera.position.clone().sub(controls.target).normalize();
+    if (camera instanceof THREE.PerspectiveCamera) camera.position.copy(c).addScaledVector(dir, (radius / Math.sin(THREE.MathUtils.degToRad(camera.fov) / 2)) * 1.25);
+    else if (camera instanceof THREE.OrthographicCamera) {
+      camera.position.copy(c).addScaledVector(dir, Math.max(2000, radius * 6));
+      camera.zoom = Math.min(size.width, size.height) / (radius * 2.6); camera.updateProjectionMatrix();
+    }
+    if (first) camera.up.set(0, 1, 0);
+    controls.target.copy(c); controls.update(); invalidate();
+  }, [controls, camera, center[0], center[1], center[2], radius]);   // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => () => {
+    const s = saved.current; if (!s || !controls?.target) return;
+    s.cam.position.copy(s.pos);
+    if (s.cam instanceof THREE.OrthographicCamera) { s.cam.zoom = s.zoom; s.cam.updateProjectionMatrix(); }
+    controls.target.copy(s.target); controls.update();
+  }, [controls]);
+  return null;
+}
+function DrawerWorkshopLayer() {
+  const { drawerEdit, shapes, virtualFaces, backGroups, drawerHover, selectedPanelRow, sceneExtrudePanelId, panelMoveMode, panelRotateMode, faceExtrudeMode } = useStoreFields(
+    'drawerEdit', 'shapes', 'virtualFaces', 'backGroups', 'drawerHover', 'selectedPanelRow', 'sceneExtrudePanelId', 'panelMoveMode', 'panelRotateMode', 'faceExtrudeMode');
+  const draftBusy = useDraft(st => !!st.isolate || st.planePick || !!st.session);
+  const body = drawerEdit ? shapeById(drawerEdit.shapeId, shapes) : undefined, cfg = drawerConfigOf(body);
+  if (!drawerEdit || !body || !cfg) return null;
+  const p = body.parameters as Record<string, number>, size = { w: p.width || 500, h: p.height || 150, d: p.depth || 450 };
+  const st = { ...useAppStore.getState(), shapes, virtualFaces, backGroups, selectedPanelRow };
+  const sel = selectedDrawerSlot(st);
+  // Araç açıkken (oklar, taşıma, döndürme, çizim) işaretler sahneyi kalabalıklaştırmasın.
+  const quiet = !!sceneExtrudePanelId || panelMoveMode || panelRotateMode || faceExtrudeMode || draftBusy;
+  const setHover = useAppStore.getState().setDrawerHover;
+  return (
+    <group position={body.position} rotation={body.rotation} scale={body.scale}>
+      <DrawerWorkshopCamera key={drawerEdit.shapeId} center={[size.w / 2, size.h / 2, size.d / 2]} radius={Math.hypot(size.w, size.h, size.d) / 2} />
+      {!quiet && DRAWER_SLOTS.map(slot => {
+        const on = drawerSlotOn(cfg, slot), hot = drawerHover === slot;
+        if (on && !hot) return null;
+        // Yerleşmiş parça: gerçek panelin kutusu (oklarla / çizimle değişmiş olabilir); yoksa ayarlardan temsili kutu.
+        const vf = on ? drawerSlotVf(body.id, slot, st) : undefined, panel = vf ? shapes.find(s => s.type === 'panel' && s.parameters?.virtualFaceId === vf.id) : undefined;
+        const bb = panel?.geometry ? localBboxOf(panel.geometry) : null, rep = drawerSlotBox(cfg, size, slot);
+        const min: Vec3 = bb ? [bb.min.x, bb.min.y, bb.min.z] : rep.min, max: Vec3 = bb ? [bb.max.x, bb.max.y, bb.max.z] : rep.max;
+        if (on && sel === slot) return null;
+        return <DrawerSlotMark key={slot} min={min} max={max} label={DRAWER_SLOT_LABEL[slot]} ghost={!on} hot={hot}
+          onPick={() => (on ? selectDrawerSlot(slot) : setDrawerSlotOn(slot, true))} onHover={h => setHover(h ? slot : null)} />;
+      })}
+      {!quiet && sel && (() => {
+        const vf = drawerSlotVf(body.id, sel, st), panel = vf ? shapes.find(s => s.type === 'panel' && s.parameters?.virtualFaceId === vf.id) : undefined;
+        const bb = panel?.geometry ? localBboxOf(panel.geometry) : null;
+        if (!panel || !bb) return null;
+        return <DrawerPartPill key={panel.id} at={[(bb.min.x + bb.max.x) / 2, bb.max.y, (bb.min.z + bb.max.z) / 2]} label={DRAWER_SLOT_LABEL[sel]} panelId={panel.id}
+          onRemove={() => setDrawerSlotOn(sel, false)} />;
+      })()}
+    </group>
+  );
+}
+
 const GL_OPTS = { antialias: true, alpha: false, preserveDrawingBuffer: true, powerPreference: 'high-performance' } as const;
 
 const Scene: React.FC = () => {
@@ -4624,7 +4771,8 @@ const Scene: React.FC = () => {
       if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return;
       // Tab: referans paneli yalnız bırakılmışken aynı tıklamanın arkasındaki panele geçer.
       if (e.key === 'Tab' && cycleRefPanel()) { e.preventDefault(); return; }
-      if (e.key === 'Delete' && selectedShapeId) deleteShape(selectedShapeId);
+      // Çekmece atölyesi: kasanın geçici gövdesi silinmez (atölye "Discard" ile kapanır).
+      if (e.key === 'Delete' && selectedShapeId) { if (!useAppStore.getState().drawerEdit) deleteShape(selectedShapeId); }
       else if (e.key === 'Escape') {
         // Aktif araç/mod varsa Escape yalnız onu kapatır (şeridin ✕'i gibi); seçim korunur.
         const st = useAppStore.getState();
@@ -4669,6 +4817,8 @@ const Scene: React.FC = () => {
           else st.setPanelRotateMode(false);
           return;
         }
+        // Çekmece atölyesi: gövde seçili kalır (sahnede başka bir şey yok); Esc yalnız seçili parçayı bırakır.
+        if (st.drawerEdit) { e.preventDefault(); st.setSelectedPanelRow(null); return; }
         selectShape(null); exitIsolation();
       } else if ((e.ctrlKey || e.metaKey) && e.key === 'g') {
         e.preventDefault();
@@ -4740,6 +4890,7 @@ const Scene: React.FC = () => {
         <RotateRefConfirmOnRightClick />
         <ExtrudeRefConfirmOnRightClick />
         <PanelGizmos shapes={shapes} />
+        <DrawerWorkshopLayer />
         {/* 2B çizim katmanı: çizim düzlemi, nesneler, önizleme, yakalama işareti (DraftView). */}
         <DraftLayer />
         {/* 3B ölçülendirme katmanı: ölçüler, önizleme, yakalama işareti (DraftView › DimLayer). */}

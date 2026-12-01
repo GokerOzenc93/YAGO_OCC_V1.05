@@ -7,7 +7,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import {
   type AccessoryLayer, type AccessoryModel, type AccessoryUnit, type CavityBox, type Connector, type HoleSpec, type LegModel, type LegModelPart,
-  type ConnectorLayoutSet, type LegPartRole, type LegPreset, type PanelHole, type PanelTypeConfig, type EdgeBandConfig, normalizeEdgeBandConfig, normalizePanelTypeConfig, useAppStore,
+  type ConnectorLayoutSet, type DrawerBox, type LegPartRole, type LegPreset, type PanelHole, type PanelTypeConfig, type EdgeBandConfig, normalizeEdgeBandConfig, normalizePanelTypeConfig, useAppStore,
 } from '../store';
 import { type AxisDir, type Vec3, convertReplicadToThreeGeometry, genId, initReplicad, round1, type LegRule, standardLegRules, standardOf } from './Geometry';
 
@@ -240,6 +240,8 @@ export const PANEL_TYPE_CONFIG_ID = 'panelTypes';
 export const CONNECTOR_LAYOUTS_ID = 'connectorLayouts';
 /** `settings` deposundaki kenar bandı kuralları kaydı. */
 export const EDGE_BAND_CONFIG_ID = 'edgeBands';
+/** `settings` deposundaki çekmece kasaları kaydı: `{ id, list }` (tek kayıt — ayrı depo / sürüm artışı gerekmez; DrawerService). */
+export const DRAWER_BOXES_ID = 'drawerBoxes';
 
 /** Çözülmüş (hazır) geometriler — eşzamanlı okuma için. */
 const readyGeo = new Map<string, { geo: THREE.BufferGeometry; size: Vec3 }>();
@@ -281,6 +283,8 @@ async function readAccessoryLibrary(): Promise<void> {
   useAppStore.getState().setConnectorLayouts(Array.isArray(lay?.sets) ? lay!.sets! : []);
   const bands = (settings as unknown as Array<Partial<EdgeBandConfig> & { id: string }>).find(x => x.id === EDGE_BAND_CONFIG_ID);
   if (bands) useAppStore.getState().setEdgeBandConfig(normalizeEdgeBandConfig(bands));
+  const boxes = (settings as unknown as Array<{ id: string; list?: DrawerBox[] }>).find(x => x.id === DRAWER_BOXES_ID);
+  useAppStore.getState().setDrawerBoxes(Array.isArray(boxes?.list) ? boxes!.list! : []);
 }
 const SEEDED_KEY = 'yago.accessories.layersSeeded';
 function seededFlag(set = false): boolean {

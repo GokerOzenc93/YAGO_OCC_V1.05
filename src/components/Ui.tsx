@@ -214,6 +214,9 @@ export const SidebarRail: React.FC<{ activeTab: SidebarTab; hasShape: boolean }>
   const accessories: RailSpec[] = [
     { key: 'acc-legs', group: 'Hardware', label: 'Legs', icon: 'legs', title: 'Leg models and leg sets', active: s.accessoryCategory === 'legs', onClick: () => s.setAccessoryCategory('legs') },
     { key: 'acc-connectors', label: 'Connector', icon: 'connector', title: 'the connector itself: holes, drawn operations and a 3D model on a two-panel joint', active: s.accessoryCategory === 'connectors', onClick: () => s.setAccessoryCategory('connectors') },
+    // Çekmece: kasa (kendi sade sahnesinde kurulur) + ray (sonraki aşama).
+    { key: 'acc-drawer-box', group: 'Drawers', label: 'Drawer\nbox', icon: 'drawer-box', title: 'build a drawer box in its own simple scene: left and right side, front, back and bottom (nailed or grooved) — wood or metal', active: s.accessoryCategory === 'drawerBoxes', onClick: () => s.setAccessoryCategory('drawerBoxes') },
+    { key: 'acc-drawer-rail', label: 'Drawer\nrails', icon: 'drawer-rail', title: 'the rail itself (next stage)', active: s.accessoryCategory === 'rails', onClick: () => s.setAccessoryCategory('rails') },
     { key: 'acc-layouts', group: 'Rules', label: 'Connector\nlayout', icon: 'connector-layout', title: 'where connectors sit along a joint — four rules, per joint-length range, several connectors in one layout', active: s.accessoryCategory === 'layouts', onClick: () => s.setAccessoryCategory('layouts') },
     { key: 'acc-types', label: 'Panel\nrules', icon: 'connector-rules', title: 'per panel role, on the panel itself: which edges get an edge band (and how thick) and which get connectors (fixed / movable, on which face) — duplicate a role for a variant; joints stay raw', active: s.accessoryCategory === 'panelTypes', onClick: () => s.setAccessoryCategory('panelTypes') },
     { key: 'acc-layers', group: 'Library', label: 'Layers', icon: 'layers', title: 'Accessory layers — shared by every accessory part (name + colour)', active: s.accessoryCategory === 'layers', onClick: () => s.setAccessoryCategory('layers') },
@@ -242,7 +245,7 @@ export const SidebarRail: React.FC<{ activeTab: SidebarTab; hasShape: boolean }>
 export type IconName =
   | 'accessories' | 'add-box' | 'area' | 'assembly' | 'back' | 'body' | 'cam-persp' | 'caret' | 'catalog' | 'check' | 'chevron-right'
   | 'close' | 'connector' | 'connector-layout' | 'connector-rules' | 'copy' | 'cut' | 'cutlist' | 'cylinder' | 'delete' | 'dim-angular'
-  | 'dim-distance' | 'dim-hole' | 'dim-linear' | 'divider' | 'door' | 'draw-arc-3p' | 'draw-arc-cont' | 'draw-arc-csa' | 'draw-arc-cse'
+  | 'dim-distance' | 'dim-hole' | 'dim-linear' | 'divider' | 'door' | 'drawer-box' | 'drawer-rail' | 'draw-arc-3p' | 'draw-arc-cont' | 'draw-arc-csa' | 'draw-arc-cse'
   | 'draw-arc-csl' | 'draw-arc-sca' | 'draw-arc-sce' | 'draw-arc-scl' | 'draw-arc-sea' | 'draw-arc-sed' | 'draw-arc-ser' | 'draw-arraypath'
   | 'draw-arraypolar' | 'draw-arrayrect' | 'draw-auto' | 'draw-chamfer' | 'draw-circle' | 'draw-circle-2p' | 'draw-circle-3p' | 'draw-circle-cd'
   | 'draw-circle-ttr' | 'draw-circle-ttt' | 'draw-copy' | 'draw-cut' | 'draw-drawing' | 'draw-dyn' | 'draw-ellipse' | 'draw-ellipse-arc'
@@ -951,6 +954,7 @@ export const Toolbar: React.FC<{ onOpenCatalog: () => void }> = ({ onOpenCatalog
 
   const handleAddBox = async (e?: React.MouseEvent) => {
     e?.preventDefault(); e?.stopPropagation();
+    if (useAppStore.getState().drawerEdit) return;   // çekmece atölyesinde sahneye başka gövde eklenmez
     try {
       const w = 600, h = 600, d = 600;
       const rs = await createReplicadBox({ width: w, height: h, depth: d });
@@ -1499,6 +1503,8 @@ export const Sidebar: React.FC<{ parametersContent: React.ReactNode; assemblyCon
       if (st.faceExtrudeMode || st.panelMoveMode || st.panelRotateMode || st.sceneExtrudePanelId || escapeOwners.size) return;
       // Yerleştirme / düzenleme kipinde Esc o kipi kapatır (Scene), şerit açık kalır.
       if (st.raycastMode || st.volumePickMode || st.doorPickMode || st.backPickMode || st.plinthPickMode || st.quickBodyMode) return;
+      // Çekmece atölyesi: kasanın ayarları bu şeritte — Esc yalnız seçili parçayı bırakır (Scene), şerit açık kalır.
+      if (st.drawerEdit) return;
       setIsOpen(false); setIsPinned(false);
     };
     window.addEventListener('keydown', onKey);

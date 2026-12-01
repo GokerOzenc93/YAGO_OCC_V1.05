@@ -38,7 +38,7 @@ type St = ReturnType<typeof useAppStore.getState>;
 export type PanelPlane = 'side' | 'horizontal' | 'frontal' | 'any';
 /** Yüzeydeki yeri: otomatik tip seçimi bununla ayırır (üst yüzde öndeki dar şerit = ön kayıt gibi). */
 type PanelZone = 'full' | 'front' | 'rear' | 'top' | 'bottom' | /** otomatik seçilmez: yalnız elle (ya da hızlı gövdenin kendi parçası) */ 'pick';
-type PanelTypeGroup = 'carcass' | 'interior' | 'traverse' | 'plinth' | 'boxing' | 'corner' | 'free';
+type PanelTypeGroup = 'carcass' | 'interior' | 'traverse' | 'plinth' | 'boxing' | 'corner' | 'drawer' | 'free';
 export interface PanelTypeDef { id: PanelTypeId; label: string; short: string; code: string; group: PanelTypeGroup; plane: PanelPlane; zone?: PanelZone; /** kopyada: çoğaltıldığı yerleşik tip */ base?: BasePanelTypeId }
 
 /** Yerleşik tipler (kopyalar hariç — hepsi için `allPanelTypes`). */
@@ -73,12 +73,18 @@ export const PANEL_TYPES: PanelTypeDef[] = [
   { id: 'filler', label: 'Extra piece', short: 'Extra piece', code: 'EX', group: 'corner', plane: 'frontal', zone: 'pick' },
   { id: 'fillerInner', label: 'Inner extra piece', short: 'Inner extra', code: 'EXI', group: 'corner', plane: 'frontal', zone: 'pick' },
   { id: 'cornerPost', label: 'Corner post', short: 'Corner post', code: 'CP', group: 'corner', plane: 'frontal', zone: 'pick' },
+  // Çekmece kasası (Accessories › Drawer box): kasanın parçaları. Dolap yüzeylerinde sunulmazlar; kasayı kuran servis verir (DrawerService).
+  { id: 'drawerLeft', label: 'Drawer left side', short: 'Drawer left', code: 'DL', group: 'drawer', plane: 'side', zone: 'pick' },
+  { id: 'drawerRight', label: 'Drawer right side', short: 'Drawer right', code: 'DR', group: 'drawer', plane: 'side', zone: 'pick' },
+  { id: 'drawerFront', label: 'Drawer front', short: 'Drawer front', code: 'DF', group: 'drawer', plane: 'frontal', zone: 'pick' },
+  { id: 'drawerBack', label: 'Drawer back', short: 'Drawer back', code: 'DB', group: 'drawer', plane: 'frontal', zone: 'pick' },
+  { id: 'drawerBottom', label: 'Drawer bottom', short: 'Drawer bottom', code: 'DBT', group: 'drawer', plane: 'horizontal', zone: 'pick' },
   { id: 'free', label: 'Free panel', short: 'Free', code: 'FR', group: 'free', plane: 'any' },
 ];
 const TYPE_BY_ID = new Map<string, PanelTypeDef>(PANEL_TYPES.map(t => [t.id, t]));
 export const PANEL_TYPE_GROUPS: Array<{ key: PanelTypeGroup; label: string }> = [
   { key: 'carcass', label: 'Carcass' }, { key: 'interior', label: 'Interior' }, { key: 'traverse', label: 'Traverses' }, { key: 'plinth', label: 'Plinth' },
-  { key: 'boxing', label: 'Column / beam' }, { key: 'corner', label: 'Corner cabinets' }, { key: 'free', label: 'Other' },
+  { key: 'boxing', label: 'Column / beam' }, { key: 'corner', label: 'Corner cabinets' }, { key: 'drawer', label: 'Drawer box' }, { key: 'free', label: 'Other' },
 ];
 /** Kopyanın (ya da yerleşik tipin kendisinin) yerleşik tipi. */
 export const baseTypeOf = (id: PanelTypeId): BasePanelTypeId => id.split('~')[0] as BasePanelTypeId;
@@ -154,7 +160,7 @@ const DEFAULT_SURFACES: Record<PanelSurface, PanelSurfaceRule> = {
 };
 /** Yüzeye KONABİLECEK tipler (arayüzde açılıp kapatılan çipler): düzlemi uyanlar + serbest. */
 export const candidateTypesFor = (surface: PanelSurface): PanelTypeId[] =>
-  PANEL_TYPES.filter(t => t.plane === SURFACE_PLANE[surface] || t.id === 'free').map(t => t.id);
+  PANEL_TYPES.filter(t => (t.plane === SURFACE_PLANE[surface] && t.group !== 'drawer') || t.id === 'free').map(t => t.id);
 /** Yüzey kuralı: kayıt yoksa / bozuksa varsayılan; varsayılan tip her zaman izinli listede. Kayıt YERLEŞİK tipleri tutar; KOPYALAR tabanlarını
  *  izler — tabanı sunulan her yüzeyde, tabanının hemen ardından sunulur (yerleştirme şeridi + panel satırı listeleri buradan). Varsayılan kopya olabilir. */
 export function surfaceRuleOf(surface: PanelSurface, cfg: PanelTypeConfig = useAppStore.getState().panelTypeConfig): PanelSurfaceRule {
@@ -245,8 +251,16 @@ function quickBodyType(vf: VirtualFace): PanelTypeId | null {
     default: return null;
   }
 }
+/** ÇEKMECE KASASI parçası → rol: yan / ön / arka VF'deki işaretten, taban kasanın arkalık grubundan (BackGroup.drawerBottom). */
+const DRAWER_PART_TYPE = { left: 'drawerLeft', right: 'drawerRight', front: 'drawerFront', back: 'drawerBack' } as const;
+export const DRAWER_TYPES: BasePanelTypeId[] = ['drawerLeft', 'drawerRight', 'drawerFront', 'drawerBack', 'drawerBottom'];
+function drawerTypeOf(vf: VirtualFace, st: St): PanelTypeId | null {
+  if (vf.drawerPart) return DRAWER_PART_TYPE[vf.drawerPart];
+  return vf.backGroupId && st.backGroups.some(g => g.id === vf.backGroupId && g.drawerBottom) ? 'drawerBottom' : null;
+}
 /** KONUMDAN otomatik tip (elle seçim yok sayılır). Yerleşmemiş (önizleme) VF'de de çalışır. */
 function autoPanelType(vf: VirtualFace, st: St = useAppStore.getState()): PanelTypeId | null {
+  const drawer = drawerTypeOf(vf, st); if (drawer) return drawer;
   const surface = surfaceOfVf(vf, st); if (!surface) return null;
   // Yüze elle kolon / kiriş görevi verilmişse o kazanır (hızlı gövde parçasında da).
   if (vf.quickBody && !isFaceKind(surface)) { const q = quickBodyType(vf); if (q) return q; }
@@ -265,7 +279,13 @@ export interface PanelTypeChoice { surface: PanelSurface; current: PanelTypeId; 
 export function panelTypeChoice(vf: VirtualFace, st: St = useAppStore.getState()): PanelTypeChoice | null {
   const surface = surfaceOfVf(vf, st); if (!surface) return null;
   const auto = liveType(groupOfVf(vf, st)?.panelType, st.panelTypeConfig) ?? autoPanelType(vf, st); if (!auto) return null;
-  const current = liveType(vf.panelType, st.panelTypeConfig) ?? auto, allowed = surfaceRuleOf(surface, st.panelTypeConfig).allowed;
+  const current = liveType(vf.panelType, st.panelTypeConfig) ?? auto;
+  // Çekmece kasası parçası: yalnız kendi rolü + kopyaları + serbest (dolap rolleri sunulmaz).
+  if (drawerTypeOf(vf, st)) {
+    const own = [auto, ...copiesOf(baseTypeOf(auto), st.panelTypeConfig).map(c => c.id)], free: PanelTypeId[] = ['free', ...copiesOf('free', st.panelTypeConfig).map(c => c.id)];
+    return { surface, current, auto, manual: current !== auto, options: [...new Set([current, ...own, ...free])] };
+  }
+  const allowed = surfaceRuleOf(surface, st.panelTypeConfig).allowed;
   // Hızlı gövde parçasında (yüzey varsayılanından farklı tip: kayıt, baza …) o tipin kopyaları da sunulur.
   const kin = [current, auto].flatMap(t => copiesOf(baseTypeOf(t), st.panelTypeConfig).map(c => c.id));
   const options = [...new Set([...(allowed.includes(current) ? [] : [current]), ...(allowed.includes(auto) ? [] : [auto]), ...allowed, ...kin])];

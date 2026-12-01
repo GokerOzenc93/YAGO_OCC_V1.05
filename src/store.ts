@@ -78,6 +78,9 @@ export interface VirtualFace {
   stackOnBack?: boolean;
   /** HIZLI GÖVDE parçası (üst / sol / sağ / alt / baza / arka baza): ayarlar gövdede saklanır, yeniden uygulamada aynı VF güncellenir. */
   quickBody?: QuickBodyPart;
+  /** ÇEKMECE KASASI parçası (DrawerService): sol / sağ yan · ön · arka. Ayarlar gövdede (`parameters.drawerBox`); yeniden kurulumda aynı VF
+   *  güncellenir, rolü (Drawer left side …) buradan gelir. Taban arkalık grubudur (BackGroup.drawerBottom). */
+  drawerPart?: DrawerPartKey;
   /** Baza ayağı seti yer tutucusu: paneli yok; sıradaki yeri basan / basılan ilişkisini belirler. */
   plinthId?: string;
   /** AYAĞIN ÜSTÜ: `stackDepth` her regen'de setin üst yüzünden yeniden okunur (set yükselince panel onunla gider). */
@@ -263,6 +266,9 @@ export interface BackGroup {
   createdAt: number;
   /** Hızlı gövdenin kurduğu arkalık: ayarlar yeniden uygulanınca bu grup yerinde güncellenir. */
   quickBody?: boolean;
+  /** ÇEKMECE TABANI: kasanın alt yüzündeki (−Y) "arkalık" — çakma / kanallı, kanal başlangıcı (setback), kanala giriş ve kanal payı arkalıkla
+   *  aynı alanlar. Rolü "Drawer bottom"; kasa ayarı değişince yerinde güncellenir (DrawerService). */
+  drawerBottom?: boolean;
   /** Seçildiği ARKA yüzün köşe kutusu (gövde-yerel; L gövdede çentikli yüz kutudan dar): gövde kenarı sınırları bu kutuyu okur. */
   faceBox?: CavityBox;
 }
@@ -423,7 +429,7 @@ export const panelEdgeOf = (cfg: QuickBodyConfig, key: QuickBodyPanelKey, dir: P
 /* ───────── AKSESUAR KÜTÜPHANESİ (AccessoryService) ───────── */
 export type AccessoryUnit = 'mm' | 'cm' | 'm' | 'in';
 /** 'panelTypes' = Panel rules: kenar bandı + bağlayıcı kuralları tek ekranda (eski ayrı 'edgeBands' ekranı bununla birleşti). */
-export type AccessoryCategory = 'legs' | 'rails' | 'hinges' | 'layers' | 'connectors' | 'layouts' | 'panelTypes';
+export type AccessoryCategory = 'legs' | 'rails' | 'hinges' | 'layers' | 'connectors' | 'layouts' | 'panelTypes' | 'drawerBoxes';
 /** Aksesuar katmanı: kütüphane geneli liste; parça `layerId` ile bağlanır, katman rengi parçayı boyar. */
 export interface AccessoryLayer { id: string; name: string; color: string; createdAt: number }
 /** Delik (genel): aksesuar çerçevesinde silindir. `dir` delme yönü, `pos` ağız merkezi, `diameter` / `depth` mm.
@@ -465,7 +471,9 @@ export type BasePanelTypeId =
   | 'bottomFrontRailH' | 'bottomFrontRailV' | 'bottomRearRailH' | 'bottomRearRailV'
   | 'frontPlinth' | 'rearPlinth' | 'columnSide' | 'columnFront' | 'beamFront' | 'beamHoriz'
   // köşe dolapları: kör kapak · ekstra parça (kör kapağın yanındaki dolgu) · iç ekstra parça · arka köşe dikmesi (iki arkalığın birleştiği kayıt)
-  | 'blindDoor' | 'filler' | 'fillerInner' | 'cornerPost' | 'free';
+  | 'blindDoor' | 'filler' | 'fillerInner' | 'cornerPost'
+  // çekmece kasası: sol / sağ yan · ön · arka · taban (Accessories › Drawer box; kuralları Panel rules › Drawer box sayfasında)
+  | 'drawerLeft' | 'drawerRight' | 'drawerFront' | 'drawerBack' | 'drawerBottom' | 'free';
 /** Panel tipi: yerleşik tip ya da onun KOPYASI (`<taban>~<kimlik>` — Accessories › Panel rules'ta "Duplicate"). Kopya tabanının yerine geçer
  *  (aynı düzlem, aynı yüzeylerde sunulur), kendi adı ve kendi kenar kuralları (bağlayıcı + bant) vardır: "Fixed shelf 2 — arkada bağlayıcı yok". */
 export type PanelTypeId = BasePanelTypeId | `${BasePanelTypeId}~${string}`;
@@ -579,6 +587,8 @@ export const DEFAULT_EDGE_BANDS: EdgeBandConfig = {
     leftSide: frontBand(), rightSide: frontBand(), top: frontBand(), bottom: frontBand(), divider: frontBand(), fixedShelf: frontBand(), adjustableShelf: frontBand(),
     topFrontRailH: frontBand(), bottomFrontRailH: frontBand(), topFrontRailV: { bottom: 1 }, bottomFrontRailV: { top: 1 },
     columnSide: frontBand(), beamHoriz: frontBand(), door: { top: 1, bottom: 1, left: 1, right: 1 },
+    // çekmece kasası: duvarların görünen üst kenarı
+    drawerLeft: { top: 1 }, drawerRight: { top: 1 }, drawerFront: { top: 1 }, drawerBack: { top: 1 },
   },
   presets: [0.4, 0.8, 1, 2], brush: 1, skipJoints: true, deduct: true,
 };
@@ -624,6 +634,56 @@ export interface Connector {
   /** ESKİ: dizilim artık ayrı kayıt (ConnectorLayoutSet); açılışta çevrilir. */
   layout?: LegacyLayout;
 }
+
+/* ───────── ÇEKMECE KASASI (DrawerService · Accessories › Drawer box) ─────────
+   Kasa = küçük bir referans küp + GERÇEK paneller: sol / sağ yan, ön, arka (gövde panelleri, sıra = köşe birleşimi) ve taban (alt yüzde
+   arkalık grubu: çakma ya da kanallı). Kasa kendi sade sahnesinde ("atölye") kurulur; orada panellere oklar, çizim ve roller aynen uygulanır.
+   Kütüphane kaydı ayarları + atölyedeki gövdenin tam dökümünü (snapshot) tutar; yeniden açılınca döküm geri yüklenir. */
+export type DrawerBoxType = 'wood' | 'metal';
+export type DrawerPartKey = 'left' | 'right' | 'front' | 'back';
+export type DrawerSlot = DrawerPartKey | 'bottom';
+/** Köşeler (yukarıdan bakış, ön aşağıda): ön-sol · ön-sağ · arka-sol · arka-sağ. */
+export type DrawerCornerKey = 'fl' | 'fr' | 'bl' | 'br';
+/** Köşede hangi parça geçer: 'side' = yan boydan boya, ön / arka yanların arasında · 'cross' = ön / arka boydan boya, yan onların arasında. */
+export type DrawerJoin = 'side' | 'cross';
+export type DrawerBottomMount = 'nailed' | 'grooved';
+export interface DrawerBoxConfig {
+  type: DrawerBoxType;
+  parts: Record<DrawerPartKey, { on: boolean; thickness: number }>;
+  joins: Record<DrawerCornerKey, DrawerJoin>;
+  /** Taban: `start` = kanal başlangıcı (yanların alt kenarından tabanın alt yüzüne), `inset` = kanala giriş, `clear` = kanal payı
+   *  (above = tabanın üstünde, below = altında, depth = kanal dibinde). Çakma tabanda yalnız kalınlık okunur. */
+  bottom: { on: boolean; mount: DrawerBottomMount; thickness: number; start: number; inset: number; clear: { above: number; below: number; depth: number } };
+}
+/** Kütüphanedeki kasa: `size` atölyedeki örnek küpün ölçüsü (kasa dolaba yerleşince ölçü dolaptan gelir, paneller küpü izler). */
+export interface DrawerBox {
+  id: string; name: string; config: DrawerBoxConfig; size: { w: number; h: number; d: number }; createdAt: number; updatedAt?: number;
+  /** Atölyedeki gövdenin dökümü (DrawerService.BodySnapshot): VF'ler, panel adımları, çizimler, roller, taban grubu. */
+  snapshot?: unknown;
+}
+/** Açık atölye: düzenlenen kasa + sahnedeki geçici gövde. `fresh` = henüz kütüphaneye yazılmamış yeni kasa. */
+export interface DrawerEdit { boxId: string; shapeId: string; fresh: boolean; name: string }
+export const DRAWER_BOX_DEFAULTS: Record<DrawerBoxType, { config: DrawerBoxConfig; size: DrawerBox['size'] }> = {
+  wood: {
+    size: { w: 500, h: 150, d: 450 },
+    config: {
+      type: 'wood',
+      parts: { left: { on: true, thickness: 16 }, right: { on: true, thickness: 16 }, front: { on: true, thickness: 16 }, back: { on: true, thickness: 16 } },
+      joins: { fl: 'side', fr: 'side', bl: 'side', br: 'side' },
+      bottom: { on: true, mount: 'grooved', thickness: 8, start: 10, inset: 8, clear: { above: 0.5, below: 0.5, depth: 1 } },
+    },
+  },
+  // Metal kutu: yanlar metal profil (ince), tahta ön parça yok — klapa doğrudan yanlara bağlanır; arka ve taban tahta, taban yanların altında.
+  metal: {
+    size: { w: 500, h: 120, d: 450 },
+    config: {
+      type: 'metal',
+      parts: { left: { on: true, thickness: 13 }, right: { on: true, thickness: 13 }, front: { on: false, thickness: 16 }, back: { on: true, thickness: 16 } },
+      joins: { fl: 'side', fr: 'side', bl: 'side', br: 'side' },
+      bottom: { on: true, mount: 'nailed', thickness: 16, start: 10, inset: 8, clear: { above: 0.5, below: 0.5, depth: 1 } },
+    },
+  },
+};
 
 export const DEFAULT_QUICK_BODY: QuickBodyConfig = {
   base: 'plinth', thickness: 18,
@@ -776,6 +836,12 @@ export interface AppState {
   upsertLegPreset: (p: LegPreset) => void; removeLegPreset: (id: string) => void;
   upsertAccessoryLayer: (l: AccessoryLayer) => void; removeAccessoryLayer: (id: string) => void;
   accessoryCategory: AccessoryCategory; setAccessoryCategory: (c: AccessoryCategory) => void;
+  /* ÇEKMECE KASALARI (DrawerService): kütüphane (IndexedDB `settings`) + açık atölye. Atölyede sahne yalnız kasanın geçici gövdesini taşır;
+     asıl sahne DrawerService'te bekler, atölye kapanınca geri gelir. */
+  drawerBoxes: DrawerBox[]; setDrawerBoxes: (list: DrawerBox[]) => void;
+  drawerEdit: DrawerEdit | null; setDrawerEdit: (e: DrawerEdit | null) => void;
+  /** Atölyede üzerine gelinen / sahnede vurgulanan yuva (arayüz ↔ sahne ortak). */
+  drawerHover: DrawerSlot | null; setDrawerHover: (k: DrawerSlot | null) => void;
   /* PANEL TİPLERİ + BAĞLAYICILAR (ConnectorService): kütüphane kaydı (IndexedDB), burada canlı kopya. */
   connectors: Connector[]; upsertConnector: (c: Connector) => void; removeConnector: (id: string) => void; setConnectors: (list: Connector[]) => void;
   connectorLayouts: ConnectorLayoutSet[]; setConnectorLayouts: (list: ConnectorLayoutSet[]) => void;
@@ -875,6 +941,9 @@ export const engineLoad = { active: false };
  *  `playing` / `waiting` — süren / başlamayı bekleyen animasyon sayısı: animasyon oynarken (ya da bekleyen panel hazır olduğunda,
  *  `readyTick`) motor adım aralarında kare çizdirir. */
 export const entryGate = { ready: new Set<string>(), decor: new Set<string>(), playing: 0, waiting: 0, readyTick: 0 };
+/** SAHNE DEĞİŞİMİ (çekmece atölyesi): `muted` iken panel kümesi değişimi yeniden üretim İSTEMEZ (asıl sahne olduğu gibi geri konur);
+ *  `still` = geri konan paneller — giriş animasyonu oynamaz (yeni doğmadılar). */
+export const sceneSwap = { muted: false, still: new Set<string>() };
 /** Motoru tembel yükleyip gövdenin panellerini yeniden üretir (tek rebuild giriş noktası). `connectorsOnly` = yalnız bağlayıcı kesicisi
  *  değişen paneller yeniden üretilir (kural / bağlayıcı / tip değişimi); hiçbiri değişmediyse iş yapılmaz. */
 export const requestRebuild = (parentId: string, opts?: { changedPanelId?: string; orderChanged?: boolean; connectorsOnly?: boolean }): Promise<void> =>
@@ -1095,6 +1164,9 @@ export const useAppStore = create<AppState>((set, get) => ({
   upsertLegPreset: (p) => set((s) => ({ legPresets: upsertById(s.legPresets, p) })),
   removeLegPreset: (id) => set((s) => ({ legPresets: s.legPresets.filter(x => x.id !== id) })),
   accessoryCategory: 'legs', setAccessoryCategory: (c) => set({ accessoryCategory: c }),
+  drawerBoxes: [], setDrawerBoxes: (list) => set({ drawerBoxes: list }),
+  drawerEdit: null, setDrawerEdit: (e) => set({ drawerEdit: e, drawerHover: null }),
+  drawerHover: null, setDrawerHover: (k) => set((s) => (s.drawerHover === k ? s : { drawerHover: k })),
   connectors: [], upsertConnector: (c) => set((s) => ({ connectors: upsertById(s.connectors, c) })),
   removeConnector: (id) => set((s) => ({ connectors: s.connectors.filter(x => x.id !== id) })), setConnectors: (list) => set({ connectors: list }),
   connectorLayouts: [], setConnectorLayouts: (list) => set({ connectorLayouts: list }),

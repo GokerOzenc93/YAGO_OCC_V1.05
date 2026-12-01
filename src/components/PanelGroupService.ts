@@ -2828,7 +2828,7 @@ export function legSpots(legs: Pick<BodyLegs, 'count' | 'side' | 'front' | 'rear
 }
 
 /* ───────── Yerel bölge → VF ───────── */
-interface FaceCtx { body: Shape; eff: THREE.BufferGeometry; faces: FaceData[]; groups: CoplanarFaceGroup[]; W2L: THREE.Matrix4; box: THREE.Box3 }
+export interface FaceCtx { body: Shape; eff: THREE.BufferGeometry; faces: FaceData[]; groups: CoplanarFaceGroup[]; W2L: THREE.Matrix4; box: THREE.Box3 }
 
 /** Normali `n` olan (dot > 0.999) yüz grupları. */
 const groupsFacing = (groups: CoplanarFaceGroup[], n: Vec3) => {
@@ -2844,7 +2844,7 @@ function faceGroupFor(ctx: FaceCtx, n: Vec3, seed: THREE.Vector3): CoplanarFaceG
 }
 
 /** `buildFacePreview` ile aynı VF kurulumu (önizlemesiz). `stack` = üst üste VF: kontur ve tohum `depth` içeri, gerideki paneller kardeş değil. */
-function vfOnFace(
+export function vfOnFace(
   ctx: FaceCtx, n: Vec3, seedLocal: THREE.Vector3, siblings: Shape[], name: string, stack?: { depth: number; baseVfId: string }, strip?: RailStripSpec,
   railExt?: VirtualFace['railExt'],
 ): VirtualFace | null {
@@ -2922,14 +2922,14 @@ function railEdgesOf(ctx: FaceCtx, n: Vec3, seed: THREE.Vector3): RailEdge[] {
   });
 }
 
-async function slabOf(verts: Vec3[], normal: Vec3, t: number): Promise<{ rp: unknown; geo: THREE.BufferGeometry } | null> {
+export async function slabOf(verts: Vec3[], normal: Vec3, t: number): Promise<{ rp: unknown; geo: THREE.BufferGeometry } | null> {
   const rp = await createPanelFromVirtualFace(verts, normal, t);
   if (!rp) return null;
   return { rp, geo: convertReplicadToThreeGeometry(rp) };
 }
 
 /** Panel şekli; `prev` verilirse aynı id ve ok yönü korunur (yeniden uygulama). */
-function panelShape(body: Shape, vf: VirtualFace, vfIndex: number, geo: THREE.BufferGeometry, rp: unknown, t: number, extra: Record<string, unknown>, prev?: Shape): Shape {
+export function panelShape(body: Shape, vf: VirtualFace, vfIndex: number, geo: THREE.BufferGeometry, rp: unknown, t: number, extra: Record<string, unknown>, prev?: Shape): Shape {
   const size = localBboxOf(geo)!.getSize(new THREE.Vector3());
   const s = [size.x, size.y, size.z]; const [def, alt] = [0, 1, 2].sort((a, b) => s[a] - s[b]).slice(1).sort((a, b) => a - b);
   return {
