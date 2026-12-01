@@ -9,12 +9,14 @@
    bağlayıcı, hangi ölçüyle.
    8) KENAR BANDI: bant tipi (panel tipi + kapak) × kenar rolü → bant kalınlığı; panelin her kalınlık yüzü baktığı role göre bant alır, iki
       panelin birleştiği kenara bant atılmaz, panel kendi kenarını elle değiştirebilir (dosyanın sonu).
+   ÇENTİK KENARI: panelin kutusundan içeride kalan kenar (kolonu / kirişi dönen çentik). Kenar rolü başına AYRI kural alabilir (bağlayıcı + bant);
+      kayıt yoksa o roldeki ana kenarı izler (`PanelTypeRule.notch`, `EdgeBandConfig.notch`).
    TİP KOPYASI: yerleşik tip çoğaltılır ("Fixed shelf 2"), kendi adı + kendi kenar kuralları (bağlayıcı + bant) olur; tabanının sunulduğu her
       yüzeyde seçenek olarak çıkar (yerleştirme şeridi, panel satırı). Kimlik `<taban>~<kimlik>`; tanım `PanelTypeConfig.copies`. */
 import * as THREE from 'three';
 import {
   type CavityBox, type ConnHole, type ConnOp, type ConnOpType, type ConnPart, type ConnShape, type ConnSurface, type Connector, type ConnectorGroup, type ConnectorLayoutSet,
-  type EdgeConnectorRule, type LayoutKind, type LayoutLine, type LegacyEdgeRule, type LegacyLayout, type PanelEdgeDir, type PanelGroup, type PanelSurface,
+  type EdgeConnectorRule, type NotchEdgeRule, type LayoutKind, type LayoutLine, type LegacyEdgeRule, type LegacyLayout, type PanelEdgeDir, type PanelGroup, type PanelSurface,
   type PanelSurfaceRule, type PanelTypeConfig, type PanelTypeId, type PanelTypeRule, type Shape, type VirtualFace, panelOfVf, requestRebuild, shapeById, useAppStore,
   type BasePanelTypeId, type PanelTypeCopy,
   vfOfPanel, type BandTypeId, type EdgeBandConfig, type EdgeBandRule,
@@ -102,6 +104,13 @@ export const panelTypeShort = (id: PanelTypeId | null | undefined): string => pa
 export const panelTypeCode = (id: PanelTypeId | null | undefined): string => panelTypeDef(id)?.code ?? '';
 
 export const EDGE_LABEL: Record<PanelEdgeDir, string> = { front: 'Front', rear: 'Rear', top: 'Top', bottom: 'Bottom', left: 'Left', right: 'Right' };
+/** KENAR ANAHTARI (arayüz: kenar tablosu, temsili dolap): ana kenar = rolün kendisi · çentik kenarı = `<rol>@n`. */
+export const edgeKeyOf = (r: { role: PanelEdgeDir; notch?: boolean }): string => (r.notch ? `${r.role}@n` : r.role);
+export const edgeKeyRole = (k: string): PanelEdgeDir => k.split('@')[0] as PanelEdgeDir;
+export const isNotchKey = (k: string): boolean => k.endsWith('@n');
+export const edgeKeyLabel = (k: string): string => `${EDGE_LABEL[edgeKeyRole(k)]}${isNotchKey(k) ? ' · notch' : ''}`;
+/** Bağlayıcı işaretlerinin rengi (kural ekranı + panel önizlemesi): sakin çelik mavisi. */
+export const CONN_INK = '#4a6679';
 /** Düzlem → kenar rolleri, şema sırasıyla: [üst kenar, alt kenar, sol kenar, sağ kenar] (tipin doğal bakışında). */
 export const PLANE_EDGES: Record<Exclude<PanelPlane, 'any'>, [PanelEdgeDir, PanelEdgeDir, PanelEdgeDir, PanelEdgeDir]> = {
   side: ['top', 'bottom', 'rear', 'front'],          // yandan bakış: ön sağda
@@ -340,11 +349,23 @@ const rulesIn = (edges: PanelTypeRule['edges'] | undefined, edge: PanelEdgeDir):
   return (Array.isArray(v) ? v : v ? [v] : []).filter(r => !!r?.group);
 };
 export const edgeRulesOf = (type: PanelTypeId, edge: PanelEdgeDir, cfg?: PanelTypeConfig): EdgeConnectorRule[] => rulesIn(typeRuleOf(type, cfg).edges, edge);
-const ruleHasGroup = (rule: PanelTypeRule | undefined): boolean => !!rule && (Object.keys(rule.edges ?? {}) as PanelEdgeDir[]).some(e => rulesIn(rule.edges, e).length > 0);
+/** ÇENTİK kenarının KENDİ kaydı (yoksa undefined = ana kenarı izler; grupsuz kayıt = çentikte bağlayıcı yok). */
+export const notchRuleOwn = (type: PanelTypeId, edge: PanelEdgeDir, cfg?: PanelTypeConfig): NotchEdgeRule | undefined => typeRuleOf(type, cfg).notch?.[edge];
+/** Çentik kaydı → kural listesi (grupsuz = boş). */
+const notchList = (n: NotchEdgeRule): EdgeConnectorRule[] => (n.group ? [{ group: n.group, ...(n.flipFace ? { flipFace: true } : {}) }] : []);
+/** ÇENTİK kenarının geçerli kuralları: kendi kaydı, yoksa o roldeki ana kenarın kuralı. */
+export const notchRulesOf = (type: PanelTypeId, edge: PanelEdgeDir, cfg?: PanelTypeConfig): EdgeConnectorRule[] => {
+  const own = notchRuleOwn(type, edge, cfg);
+  return own ? notchList(own) : edgeRulesOf(type, edge, cfg);
+};
+/** Tipin bağlayıcılı bütün kuralları (ana kenarlar + kendi kaydı olan çentikler). */
+const groupedRules = (rule: PanelTypeRule | undefined): EdgeConnectorRule[] => (!rule ? [] : [
+  ...(Object.keys(rule.edges ?? {}) as PanelEdgeDir[]).flatMap(e => rulesIn(rule.edges, e)), ...Object.values(rule.notch ?? {}).flatMap(n => (n ? notchList(n) : [])),
+]);
+const ruleHasGroup = (rule: PanelTypeRule | undefined): boolean => groupedRules(rule).length > 0;
 /** Tipin kenarlarında geçen gruplar (panel satırında hangi set seçimlerinin sunulacağı). */
 export const typeGroupsOf = (type: PanelTypeId | null | undefined, cfg?: PanelTypeConfig): ConnectorGroup[] => {
-  const edges = type ? typeRuleOf(type, cfg).edges : {};
-  const used = new Set((Object.keys(edges) as PanelEdgeDir[]).flatMap(e => rulesIn(edges, e).map(r => r.group!)));
+  const used = new Set(groupedRules(type ? typeRuleOf(type, cfg) : undefined).map(r => r.group!));
   return CONNECTOR_GROUPS.map(g => g.key).filter(g => used.has(g));
 };
 
@@ -431,8 +452,7 @@ export function holeFaceHint(type: PanelTypeId, plane: Exclude<PanelPlane, 'any'
 }
 /** Tipin bağlayıcılı kenarlarındaki yüz ayarı: hepsi aynıysa o değer · karışıksa null · bağlayıcılı kenar yoksa undefined. */
 export function typeFlipOf(type: PanelTypeId | null | undefined, cfg?: PanelTypeConfig): boolean | null | undefined {
-  const edges = type ? typeRuleOf(type, cfg).edges : {};
-  const flips = (Object.keys(edges) as PanelEdgeDir[]).flatMap(e => rulesIn(edges, e).map(r => !!r.flipFace));
+  const flips = groupedRules(type ? typeRuleOf(type, cfg) : undefined).map(r => !!r.flipFace);
   return !flips.length ? undefined : flips.every(f => f === flips[0]) ? flips[0] : null;
 }
 /** Panelin ELLE seçtiği delik yüzü: panelin kendi kaydı → raf / dikme grubunun kaydı; yoksa undefined (tipin kenar ayarı geçerli). */
@@ -599,7 +619,7 @@ function mapEdgeRules(cfg: PanelTypeConfig, fn: (list: EdgeConnectorRule[], type
       if (kept !== all && JSON.stringify(kept) !== JSON.stringify(all)) touched = true;
       if (kept.length) edges[e] = kept;
     }
-    rules[type] = { edges };
+    rules[type] = { ...rule, edges };
   }
   return touched ? { ...cfg, rules } : null;
 }
@@ -608,13 +628,24 @@ async function savePanelTypeConfig(cfg: PanelTypeConfig): Promise<void> {
   refreshConnectorBodies();
   await libraryPut('settings', { id: PANEL_TYPE_CONFIG_ID, ...cfg });
 }
-/** Kenarın bağlayıcı grubu (`group` null → kenardan bağlayıcılar kalkar) + delik yüzü. `flipFace` verilmezse kenarın kendi ayarı korunur;
+/** Kenarın (ya da birkaç kenarın birden) bağlayıcı grubu (`group` null → kenardan bağlayıcılar kalkar) + delik yüzü. `flipFace` verilmezse kenarın kendi ayarı korunur;
  *  ilk kez bağlayıcı alan kenar tipin öteki kenarlarının yüzünü alır (hepsi öteki yüzdeyse o da öyle başlar). */
-export function setEdgeGroup(type: PanelTypeId, edge: PanelEdgeDir, group: ConnectorGroup | null, flipFace?: boolean): Promise<void> {
-  const cfg = useAppStore.getState().panelTypeConfig, edges = { ...typeRuleOf(type, cfg).edges }, cur = rulesIn(edges, edge)[0];
-  const flip = flipFace ?? (cur ? !!cur.flipFace : typeFlipOf(type, cfg) === true);
-  if (group) edges[edge] = [{ group, ...(flip ? { flipFace: true } : {}) }]; else delete edges[edge];
-  return savePanelTypeConfig({ ...cfg, rules: { ...cfg.rules, [type]: { edges } } });
+export function setEdgeGroup(type: PanelTypeId, edge: PanelEdgeDir | PanelEdgeDir[], group: ConnectorGroup | null, flipFace?: boolean): Promise<void> {
+  const cfg = useAppStore.getState().panelTypeConfig, edges = { ...typeRuleOf(type, cfg).edges }, typeFlip = typeFlipOf(type, cfg) === true;
+  for (const e of Array.isArray(edge) ? edge : [edge]) {
+    const cur = rulesIn(edges, e)[0], flip = flipFace ?? (cur ? !!cur.flipFace : typeFlip);
+    if (group) edges[e] = [{ group, ...(flip ? { flipFace: true } : {}) }]; else delete edges[e];
+  }
+  return savePanelTypeConfig({ ...cfg, rules: { ...cfg.rules, [type]: { ...typeRuleOf(type, cfg), edges } } });
+}
+/** ÇENTİK kenarının bağlayıcısı: grup · null = çentikte bağlayıcı YOK · undefined = kayıt silinir (ana kenarı izler). `flipFace` verilmezse
+ *  çentiğin kendi ayarı, o da yoksa ana kenarınki / tipinki korunur. */
+export function setNotchGroup(type: PanelTypeId, edge: PanelEdgeDir, group: ConnectorGroup | null | undefined, flipFace?: boolean): Promise<void> {
+  const cfg = useAppStore.getState().panelTypeConfig, rule = typeRuleOf(type, cfg), notch = { ...rule.notch }, cur = notch[edge];
+  const flip = flipFace ?? (cur?.group ? !!cur.flipFace : rulesIn(rule.edges, edge)[0] ? !!rulesIn(rule.edges, edge)[0].flipFace : typeFlipOf(type, cfg) === true);
+  if (group === undefined) delete notch[edge]; else notch[edge] = group ? { group, ...(flip ? { flipFace: true } : {}) } : {};
+  const next: PanelTypeRule = { edges: rule.edges ?? {}, ...(Object.keys(notch).length ? { notch } : {}) };
+  return savePanelTypeConfig({ ...cfg, rules: { ...cfg.rules, [type]: next } });
 }
 /** Yüzey kuralı: izinli listede yalnız YERLEŞİK tipler saklanır (kopyalar tabanlarını izler); varsayılan kopya olabilir. */
 export function setSurfaceRule(surface: PanelSurface, rule: PanelSurfaceRule): Promise<void> {
@@ -626,6 +657,13 @@ export const typeEdgeCount = (type: PanelTypeId, cfg?: PanelTypeConfig): number 
   const edges = typeRuleOf(type, cfg).edges;
   return (Object.keys(edges) as PanelEdgeDir[]).filter(e => rulesIn(edges, e).length > 0).length;
 };
+/** SERBEST PANELE AD: o adla "Free panel"in bir kopyası (kendi kenar kuralları olan yeni rol). Aynı adlı serbest rol varsa o döner — yeniden
+ *  oluşturulmaz. Rol, serbest panelin sunulduğu her yüzeyde seçenek olur. */
+export async function namedFreeRole(name: string): Promise<PanelTypeId | null> {
+  const nm = name.trim(); if (!nm) return null;
+  const hit = copiesOf('free').find(c => c.name.toLowerCase() === nm.toLowerCase());
+  return hit ? hit.id : duplicatePanelType('free', nm);
+}
 /** Panelin o kenarındaki bağlayıcıların adları (kenarın grubu → panelin o gruptaki seti → satırları; tekrarsız). */
 export function edgeConnectorNames(vf: VirtualFace, type: PanelTypeId, edge: PanelEdgeDir, st: St = useAppStore.getState()): string[] {
   const ids = edgeRulesOf(type, edge, st.panelTypeConfig).flatMap(r => panelEdgeSetOf(vf, edge, r.group!, st)?.lines ?? []).map(l => l.connectorId);
@@ -646,8 +684,9 @@ export async function duplicatePanelType(src: PanelTypeId, name?: string): Promi
   const st = useAppStore.getState(), cfg = st.panelTypeConfig, base = baseTypeOf(src), id = `${base}~${genId('pt')}` as PanelTypeId;
   const taken = new Set([panelTypeLabel(base), ...copiesOf(base, cfg).map(c => c.name)].map(n => n.toLowerCase()));
   let n = 2; while (taken.has(`${panelTypeLabel(base)} ${n}`.toLowerCase())) n++;
-  const rule = cfg.rules?.[src], band = st.edgeBandConfig.rules[src];
-  if (band) await saveEdgeBandConfig({ ...st.edgeBandConfig, rules: { ...st.edgeBandConfig.rules, [id]: { ...band } } });
+  const rule = cfg.rules?.[src], band = st.edgeBandConfig.rules[src], bandN = st.edgeBandConfig.notch?.[src];
+  if (band || bandN) await saveEdgeBandConfig({ ...st.edgeBandConfig, ...(band ? { rules: { ...st.edgeBandConfig.rules, [id]: { ...band } } } : {}),
+    ...(bandN ? { notch: { ...st.edgeBandConfig.notch, [id]: { ...bandN } } } : {}) });
   await savePanelTypeConfig({ ...cfg, copies: [...panelTypeCopies(cfg), { id, base, name: name?.trim() || `${panelTypeLabel(base)} ${n}` }],
     rules: rule ? { ...cfg.rules, [id]: JSON.parse(JSON.stringify(rule)) as PanelTypeRule } : cfg.rules });
   return id;
@@ -671,8 +710,8 @@ export async function deletePanelType(id: PanelTypeId): Promise<void> {
       ? s.virtualFaces.map(f => (f.panelType === id ? { ...f, panelType: autoPanelType({ ...f, panelType: undefined }, st) === base ? undefined : base } : f)) : s.virtualFaces,
     panelGroups: groups.length ? s.panelGroups.map(g => (g.panelType === id ? { ...g, panelType: base } : g)) : s.panelGroups,
   }));
-  const bands = { ...st.edgeBandConfig.rules }; delete bands[id];
-  await saveEdgeBandConfig({ ...st.edgeBandConfig, rules: bands });
+  const bands = { ...st.edgeBandConfig.rules }, bandsN = { ...st.edgeBandConfig.notch }; delete bands[id]; delete bandsN[id];
+  await saveEdgeBandConfig({ ...st.edgeBandConfig, rules: bands, notch: bandsN });
   await savePanelTypeConfig({ ...cfg, copies: panelTypeCopies(cfg).filter(c => c.id !== id), rules, surfaces });
   syncGroupNames(g => groups.includes(g.id));
 }
@@ -681,17 +720,25 @@ export async function deletePanelType(id: PanelTypeId): Promise<void> {
 export async function copyPanelRules(src: BandTypeId, targets: BandTypeId[], roles: PanelEdgeDir[]): Promise<void> {
   const st = useAppStore.getState(), cfg = st.panelTypeConfig, bandCfg = st.edgeBandConfig;
   const list = targets.filter(t => t !== src); if (!list.length) return;
-  const rules = { ...cfg.rules }, bands = { ...bandCfg.rules };
+  const rules = { ...cfg.rules }, bands = { ...bandCfg.rules }, bandsN = { ...bandCfg.notch };
   for (const t of list) {
-    const b: EdgeBandRule = { ...(bands[t] ?? {}) };
-    for (const r of roles) { const mm = bandCfg.rules[src]?.[r] ?? 0; if (mm > 0) b[r] = mm; else delete b[r]; }
+    const b: EdgeBandRule = { ...(bands[t] ?? {}) }, bn: EdgeBandRule = { ...(bandsN[t] ?? {}) };
+    for (const r of roles) {
+      const mm = bandCfg.rules[src]?.[r] ?? 0, n = bandCfg.notch?.[src]?.[r];
+      if (mm > 0) b[r] = mm; else delete b[r];
+      if (n !== undefined) bn[r] = n; else delete bn[r];
+    }
     bands[t] = b;
+    if (Object.keys(bn).length) bandsN[t] = bn; else delete bandsN[t];
     if (t === 'door' || src === 'door') continue;
-    const edges = { ...typeRuleOf(t, cfg).edges };
-    for (const r of roles) { const from = rulesIn(typeRuleOf(src, cfg).edges, r); if (from.length) edges[r] = from.map(x => ({ ...x })); else delete edges[r]; }
-    rules[t] = { edges };
+    const from = typeRuleOf(src, cfg), edges = { ...typeRuleOf(t, cfg).edges }, notch = { ...typeRuleOf(t, cfg).notch };
+    for (const r of roles) {
+      const fr = rulesIn(from.edges, r); if (fr.length) edges[r] = fr.map(x => ({ ...x })); else delete edges[r];
+      if (from.notch?.[r]) notch[r] = { ...from.notch[r] }; else delete notch[r];
+    }
+    rules[t] = { edges, ...(Object.keys(notch).length ? { notch } : {}) };
   }
-  await saveEdgeBandConfig({ ...bandCfg, rules: bands });
+  await saveEdgeBandConfig({ ...bandCfg, rules: bands, notch: bandsN });
   await savePanelTypeConfig({ ...cfg, rules });
 }
 /** Tipin kenar ayarlarının tek satır özeti (yerleştirme şeridindeki rol çiplerinin ipucu, kural ekranındaki özet). */
@@ -699,19 +746,28 @@ export function panelRuleSummary(type: BandTypeId, st: St = useAppStore.getState
   const roles = Object.keys(EDGE_LABEL) as PanelEdgeDir[], low = (r: PanelEdgeDir) => EDGE_LABEL[r].toLowerCase();
   const bands = roles.filter(r => (st.edgeBandConfig.rules[type]?.[r] ?? 0) > 0).map(r => `${low(r)} ${fmtBand(st.edgeBandConfig.rules[type]![r]!)}`);
   const conns = type === 'door' ? [] : roles.flatMap(r => { const g = edgeRulesOf(type, r, st.panelTypeConfig)[0]?.group; return g ? [`${low(r)} ${groupLabel(g).toLowerCase()}`] : []; });
-  return `${bands.length ? `band: ${bands.join(', ')} mm` : 'no edge band'} · ${conns.length ? `connectors: ${conns.join(', ')}` : 'no connectors'}`;
+  const notch = type === 'door' ? 0 : new Set([...Object.keys(st.panelTypeConfig.rules?.[type]?.notch ?? {}), ...Object.keys(st.edgeBandConfig.notch?.[type] ?? {})]).size;
+  return `${bands.length ? `band: ${bands.join(', ')} mm` : 'no edge band'} · ${conns.length ? `connectors: ${conns.join(', ')}` : 'no connectors'}${notch ? ` · ${notch} notch edge${notch === 1 ? '' : 's'} set apart` : ''}`;
 }
 /** Tipin bütün kenar ayarlarını siler (bağlayıcı yok, bant yok). */
 export async function clearPanelRules(type: BandTypeId): Promise<void> {
-  const st = useAppStore.getState();
-  await saveEdgeBandConfig({ ...st.edgeBandConfig, rules: { ...st.edgeBandConfig.rules, [type]: {} } });
+  const st = useAppStore.getState(), bandsN = { ...st.edgeBandConfig.notch }; delete bandsN[type];
+  await saveEdgeBandConfig({ ...st.edgeBandConfig, rules: { ...st.edgeBandConfig.rules, [type]: {} }, notch: bandsN });
   if (type !== 'door') await savePanelTypeConfig({ ...st.panelTypeConfig, rules: { ...st.panelTypeConfig.rules, [type]: { edges: {} } } });
+}
+/** Tipin ÇENTİK kayıtlarını siler (bağlayıcı + bant): çentik kenarları yeniden o roldeki ana kenarı izler. */
+export async function clearNotchRules(type: BandTypeId): Promise<void> {
+  const st = useAppStore.getState(), bandsN = { ...st.edgeBandConfig.notch }; delete bandsN[type];
+  await saveEdgeBandConfig({ ...st.edgeBandConfig, notch: bandsN });
+  if (type !== 'door') await savePanelTypeConfig({ ...st.panelTypeConfig, rules: { ...st.panelTypeConfig.rules, [type]: { edges: typeRuleOf(type, st.panelTypeConfig).edges ?? {} } } });
 }
 /** Tipin bağlayıcılı BÜTÜN kenarlarının delik yüzü (tek tıkla hepsi; kenar kenar için `setEdgeGroup`). */
 export async function setTypeFlip(type: PanelTypeId, flipFace: boolean): Promise<void> {
-  const cfg = useAppStore.getState().panelTypeConfig, cur = typeRuleOf(type, cfg).edges, edges: PanelTypeRule['edges'] = {};
+  const cfg = useAppStore.getState().panelTypeConfig, rule = typeRuleOf(type, cfg), cur = rule.edges, edges: PanelTypeRule['edges'] = {};
   for (const e of Object.keys(cur) as PanelEdgeDir[]) edges[e] = rulesIn(cur, e).map(r => ({ group: r.group, ...(flipFace ? { flipFace: true } : {}) }));
-  await savePanelTypeConfig({ ...cfg, rules: { ...cfg.rules, [type]: { edges } } });
+  const notch: NonNullable<PanelTypeRule['notch']> = {};
+  for (const [e, n] of Object.entries(rule.notch ?? {}) as Array<[PanelEdgeDir, NotchEdgeRule]>) notch[e] = n.group ? { group: n.group, ...(flipFace ? { flipFace: true } : {}) } : {};
+  await savePanelTypeConfig({ ...cfg, rules: { ...cfg.rules, [type]: { edges, ...(Object.keys(notch).length ? { notch } : {}) } } });
 }
 
 // ═════════════════════════════════════════════════ 5. BAĞLAYICI ═════════════════════════════════════════════════
@@ -800,6 +856,8 @@ export interface PanelJoint {
   along: Vec3; nIn: Vec3; t: Vec3;
   /** Temas boyu · B ve A kalınlığı · bağlayıcı noktaları (başlangıçtan mm). */
   length: number; tB: number; tA: number; positions: number[];
+  /** B'nin ÇENTİK kenarı (kutusundan içerideki uç yüzü) — çentiğin kendi kuralıyla atıldı. */
+  notch?: boolean;
 }
 type Range3 = { min: Vec3; max: Vec3; n: number };
 interface SlabInfo { box: THREE.Box3; size: Vec3; planes: Array<[Range3, Range3]> }
@@ -984,8 +1042,8 @@ export function bodyJoints(bodyId: string, st: St = useAppStore.getState()): Pan
   }
   const joints: PanelJoint[] = [];
   for (const B of slabs) {
-    const edges = B.type ? cfg.rules?.[B.type]?.edges : undefined;
-    if (!B.type || !edges || !ruleHasGroup({ edges })) continue;
+    const typeRule = B.type ? cfg.rules?.[B.type] : undefined, edges = typeRule?.edges;
+    if (!B.type || !typeRule || !ruleHasGroup(typeRule)) continue;
     const bc = boxCenterV(B.info.box);
     const plane = PLANE_OF_ROLE[roleOfDir(body, unit(B.thin, 1), st, bc)];
     const faceRoles: [PanelEdgeDir, PanelEdgeDir] = [roleOfDir(body, unit(B.thin, 1), st, bc), roleOfDir(body, unit(B.thin, -1), st, bc)];
@@ -995,9 +1053,11 @@ export function bodyJoints(bodyId: string, st: St = useAppStore.getState()): Pan
       const role = roleOfDir(body, unit(i, s), st, ec);
       // Kenarın grubu → PANELİN o kenardaki seti (kenar-özel seçim → panelin seti → varsayılan) → satırları (bağlayıcısı olanlar); satır kimliği birleşim anahtarına girer. Boy aralığı temas
       // boyu belli olunca elenir.
-      const list = rulesIn(edges, role).flatMap(rule => (panelEdgeSetOf(B.vf, role, rule.group!, st)?.lines ?? [])
+      const listOf = (rs: EdgeConnectorRule[]) => rs.flatMap(rule => (panelEdgeSetOf(B.vf, role, rule.group!, st)?.lines ?? [])
         .map(line => ({ rule, line, conn: st.connectors.find(c => c.id === line.connectorId) }))).filter(x => !!x.conn);
-      if (!list.length) continue;
+      // ÇENTİK ucu (A'nın yüzü B'nin kutusunun içinde) kendi kuralını okur; kaydı yoksa ana kenarınkini.
+      const list = listOf(rulesIn(edges, role)), notchOwn = typeRule.notch?.[role], listN = notchOwn ? listOf(notchList(notchOwn)) : list;
+      if (!list.length && !listN.length) continue;
       const end0 = B.info.planes[i][s > 0 ? 1 : 0];
       const c0 = s > 0 ? B.info.box.max.getComponent(i) : B.info.box.min.getComponent(i), a = [0, 1, 2].find(k => k !== i && k !== B.thin)!;
       // Dizilim yönü: kenarın bitiş ucunun rolüne bakan eksen yönü (derinlikte önden arkaya …).
@@ -1010,12 +1070,13 @@ export function bodyJoints(bodyId: string, st: St = useAppStore.getState()): Pan
         if (A === B || A.thin !== i) continue;
         const faceAt = s > 0 ? A.info.box.min.getComponent(i) : A.info.box.max.getComponent(i);
         // B'nin ucu kutu düzlemindedir; A'nın yüzü B'nin kutusunun İÇİNDEYSE (basamaklı uç: dil komşunun boşluğuna uzamış) o düzlemdeki uç yüzü.
-        let end = end0, c = c0;
+        let end = end0, c = c0, inner = false;
         if (Math.abs(faceAt - c0) > 0.6) {
           if (!(faceAt > B.info.box.min.getComponent(i) + 0.6 && faceAt < B.info.box.max.getComponent(i) - 0.6)) continue;
-          end = endRangeAt(B.geo, i, faceAt, s); c = faceAt;
+          end = endRangeAt(B.geo, i, faceAt, s); c = faceAt; inner = true;
         }
-        if (end.n < 3) continue;
+        const use = inner ? listN : list;
+        if (end.n < 3 || !use.length) continue;
         const tB = end.max[B.thin] - end.min[B.thin];
         const face = A.info.planes[i][s > 0 ? 0 : 1]; if (face.n < 3) continue;
         const tOv = overlap(end.min[B.thin], end.max[B.thin], face.min[B.thin], face.max[B.thin]), aOv = overlap(end.min[a], end.max[a], face.min[a], face.max[a]);
@@ -1038,12 +1099,12 @@ export function bodyJoints(bodyId: string, st: St = useAppStore.getState()): Pan
           const o: Vec3 = [0, 0, 0];
           o[i] = c; o[B.thin] = (end.min[B.thin] + end.max[B.thin]) / 2; o[a] = aSign > 0 ? iv[0] : iv[1];
           const length = round1(iv[1] - iv[0]);
-          for (const { rule, line, conn } of list) {
+          for (const { rule, line, conn } of use) {
             if (!lineApplies(line, length)) continue;
             const positions = linePositions(line, length); if (!positions.length) continue;
             joints.push({
               key: `${B.p.id}|${role}|${A.p.id}|${line.id}${n ? `~${n}` : ''}`, bId: B.p.id, aId: A.p.id, connector: conn!, o, along: unit(a, aSign), nIn: unit(i, -s),
-              t: unit(B.thin, hidden * (panelEdgeFlip(B.vf, role, !!rule.flipFace, st) ? -1 : 1)), length, tB: round1(tB), tA: round1(A.info.size[i]), positions,
+              t: unit(B.thin, hidden * (panelEdgeFlip(B.vf, role, !!rule.flipFace, st) ? -1 : 1)), length, tB: round1(tB), tA: round1(A.info.size[i]), positions, ...(inner ? { notch: true } : {}),
             });
           }
         });
@@ -1398,7 +1459,9 @@ export function bandTypeOf(vf: VirtualFace | undefined | null, st: St = useAppSt
   return vf.doorGroupId ? 'door' : panelTypeOf(vf, st);
 }
 /** Kuralın o kenar rolündeki bant kalınlığı (0 = bantsız). Yan yüze konmuş kapakta ön / arka kenar, kapağın sağ / sol kuralını okur. */
-export function bandRuleOf(type: BandTypeId | null | undefined, role: PanelEdgeDir, cfg: EdgeBandConfig = useAppStore.getState().edgeBandConfig): number {
+export function bandRuleOf(type: BandTypeId | null | undefined, role: PanelEdgeDir, cfg: EdgeBandConfig = useAppStore.getState().edgeBandConfig, notch = false): number {
+  // ÇENTİK kenarı: kendi kaydı varsa o (0 = bantsız), yoksa ana kenarın kuralı.
+  if (notch && type) { const n = cfg.notch?.[type]?.[role]; if (n !== undefined) return n; }
   const r = type ? cfg.rules[type] : undefined; if (!r) return 0;
   if (r[role]) return r[role]!;
   return type === 'door' && (role === 'front' || role === 'rear') ? r[role === 'front' ? 'right' : 'left'] ?? 0 : 0;
@@ -1416,6 +1479,16 @@ export function setBandRule(type: BandTypeId, roles: PanelEdgeDir | PanelEdgeDir
   for (const role of Array.isArray(roles) ? roles : [roles]) { if (t > 0) edges[role] = t; else delete edges[role]; }
   return saveEdgeBandConfig({ ...cfg, rules: { ...cfg.rules, [type]: edges } });
 }
+/** ÇENTİK kenarının bandı: mm · 0 = çentikte bant YOK · undefined = kayıt silinir (ana kenarı izler). */
+export function setNotchBand(type: BandTypeId, roles: PanelEdgeDir | PanelEdgeDir[], mm: number | undefined): Promise<void> {
+  const cfg = useAppStore.getState().edgeBandConfig, edges: EdgeBandRule = { ...(cfg.notch?.[type] ?? {}) };
+  for (const role of Array.isArray(roles) ? roles : [roles]) { if (mm === undefined) delete edges[role]; else edges[role] = bandMm(mm); }
+  const notch = { ...cfg.notch }; if (Object.keys(edges).length) notch[type] = edges; else delete notch[type];
+  return saveEdgeBandConfig({ ...cfg, notch });
+}
+/** Çentik kenarının bant KAYDI (yoksa undefined = ana kenarı izler). */
+export const notchBandOwn = (type: BandTypeId | null | undefined, role: PanelEdgeDir, cfg: EdgeBandConfig = useAppStore.getState().edgeBandConfig): number | undefined =>
+  (type ? cfg.notch?.[type]?.[role] : undefined);
 export const patchEdgeBandConfig = (p: Partial<EdgeBandConfig>): Promise<void> => saveEdgeBandConfig({ ...useAppStore.getState().edgeBandConfig, ...p });
 /** Tipin bantlı kenar sayısı (liste rozeti). */
 export const bandEdgeCount = (type: BandTypeId, cfg: EdgeBandConfig = useAppStore.getState().edgeBandConfig): number => Object.values(cfg.rules[type] ?? {}).filter(v => (v ?? 0) > 0).length;
@@ -1432,6 +1505,8 @@ export const clearVfEdgeBands = (vfId: string): void => useAppStore.getState().u
 export interface BandEdge {
   /** `rol#sıra` (aynı role bakan yüzler dıştan içe sıralı). */
   key: string; role: PanelEdgeDir; curved: boolean;
+  /** ÇENTİK kenarı: yüz, panelin o yöndeki en dış hizasından içeride (kolon / kiriş çentiği, L panelin iç köşesi). */
+  notch: boolean;
   /** Yüzün dış normali (panel düzlemindeki bileşeni) · orta çizgisinin uçları · boyu · eni (panel kalınlığı). */
   out: Vec3; a: Vec3; b: Vec3; length: number; width: number;
   /** Kuralın değeri · panelin elle kaydı (varsa) · başka panele dayanan boy oranı · birleşim mi · dayandığı panellerin adları. */
@@ -1519,7 +1594,10 @@ function panelBandingOf(s: BandSource, body: Shape, slabs: BandSlab[], cfg: Edge
     nIn.normalize();
     // Rol, kenarın ÖNÜNDEKİ gövde yüzünden (konuma bağlı): L gövdede çentiğe bakan kenar çentik yüzünün rolünü alır.
     const role = roleOfDir(body, [nIn.x, nIn.y, nIn.z], st, [g.center.x, g.center.y, g.center.z]), tris = g.faceIndices.map(fi => faces[fi]);
-    const own = s.vf.edgeBands?.[role], rule = bandRuleOf(s.type, role, cfg);
+    // Çentik: düz kenar yüzü panelin o yöndeki en dış noktasından içerideyse (0,6 mm pay).
+    let notch = false;
+    if (T && !g.isCurved) { let ext = -Infinity; for (const f of faces) for (const p of f.vertices) { const d = p.dot(nIn); if (d > ext) ext = d; } notch = ext - g.center.dot(nIn) > 0.6; }
+    const own = s.vf.edgeBands?.[role], rule = bandRuleOf(s.type, role, cfg, notch);
     let cols: THREE.Vector3[][] = [], weights: number[] | null = null, length = 0, a = g.center.clone(), b = g.center.clone();
     const paint: BandPaintEdge = { n, d: 0, L: new THREE.Vector3(), l0: 0, l1: 0, on: false, cents: null };
     const byCentroid = () => { cols = tris.map(f => [f.center.clone().addScaledVector(f.normal, BAND_REACH)]); weights = tris.map(f => f.area); };
@@ -1559,7 +1637,7 @@ function panelBandingOf(s: BandSource, body: Shape, slabs: BandSlab[], cfg: Edge
     const band = own !== undefined ? own : joint ? 0 : rule;
     paint.on = band > 0;
     raws.push({ paint, e: {
-      role, curved: !!g.isCurved, out: [nIn.x, nIn.y, nIn.z], a: v3(a), b: v3(b), length: round1(length), width: round1(thick), rule, ...(own !== undefined ? { own } : {}),
+      role, curved: !!g.isCurved, notch, out: [nIn.x, nIn.y, nIn.z], a: v3(a), b: v3(b), length: round1(length), width: round1(thick), rule, ...(own !== undefined ? { own } : {}),
       cover: Math.round(cv.cover * 100) / 100, joint, jointWith: cv.by, band, source: own !== undefined ? 'manual' : joint ? 'joint' : rule > 0 ? 'rule' : 'none',
     } });
   }
@@ -1606,7 +1684,7 @@ export function bodyBanding(bodyId: string, st: St = useAppStore.getState()): Pa
     const vf = vfOfPanel(p, st.virtualFaces), geo = outlineGeometry(p); if (!vf || !geo?.getAttribute('position')) continue;
     srcs.push({ panel: p, vf, geo, type: bandTypeOf(vf, st), thin: bandThinDir(p, vf, geo), door: isDoorPanel(p) });
   }
-  const tail = `#${JSON.stringify(cfg.rules)}#${cfg.skipJoints}${cfg.deduct}#${bodyFrontAxis(body, st).facing}#${body.geometry.uuid}#${JSON.stringify(bodyFaceRolesOf(body))}`;
+  const tail = `#${JSON.stringify(cfg.rules)}#${JSON.stringify(cfg.notch ?? {})}#${cfg.skipJoints}${cfg.deduct}#${bodyFrontAxis(body, st).facing}#${body.geometry.uuid}#${JSON.stringify(bodyFaceRolesOf(body))}`;
   const sig = `${srcs.map(s => `${s.panel.id}:${s.geo.uuid}:${s.type}:${s.vf.edgeBands ? JSON.stringify(s.vf.edgeBands) : ''}`).join('|')}${tail}`;
   const hit = _bandBody.get(bodyId);
   if (hit && hit.sig === sig) return hit.list;

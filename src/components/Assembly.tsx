@@ -51,6 +51,8 @@ import {
   type PanelPlane, holeFaceHint, holeFaceOptions, panelTypeDef, setGroupConnectorFlip, setVfConnectorFlip, typeFlipOf,
   EDGE_LABEL as EDGE_NAME, edgeRulesOf, panelEdgeFlip, panelEdgeSetOf, panelFlipPick, panelSetOf, setVfEdgeConnector,
   BAND_COLORS, type BandRoleSummary, bandRoles, bandTypeDef, clearVfEdgeBands, fmtBand, panelBandKey, panelBanding, setVfEdgeBand,
+  baseTypeOf, isTypeCopy, bandRuleOf, notchBandOwn, notchRuleOwn, notchRulesOf, setBandRule, setNotchBand, setEdgeGroup, setNotchGroup, setTypeFlip,
+  patchEdgeBandConfig, CONNECTOR_GROUPS, namedFreeRole, renamePanelType, deletePanelType, panelTypeUseCount, CONN_INK, edgeKeyOf,
 } from './ConnectorService';
 import { useDraft as useSketch } from './Draft';
 import { beginFacePick, deleteSketch, editSketch, exitFace, sketchFeaturesOf } from './DraftView';
@@ -2116,13 +2118,16 @@ function PlacementDock({ tag, defaultName, showName = true, ready, status, onCon
   const { setPlacementName, setPlacementPanelType } = useAppStore.getState();
   const current = roles ? (picked && roles.options.includes(picked) ? picked : roles.auto) : null;
   const autoName = current ? panelTypeLabel(current) : defaultName;
+  /** Serbest panel: yazılan ad ROLÜN adı olur (yeni rol) — bandı ve bağlayıcısı yerleşince satırında tanımlanır. */
+  const free = current === 'free';
   return (
     <div style={DOCK_STRIP}>
       <div style={DOCK_ROW}>
         <span style={dockAxisTag('#44403c')}>{tag}</span>
         {lead}
         {showName ? (
-          <FieldBox label="Name" title={roles ? `Name of the new panel — filled with its role (${autoName}); type to give it your own name` : `Name of the new ${defaultName.toLowerCase()} (empty = ${defaultName})`}>
+          <FieldBox label="Name" accent={free && !name.trim()} title={free ? 'Name this free panel — the name becomes a role of its own; its edge bands and connectors are set on its row right after placing'
+            : roles ? `Name of the new panel — filled with its role (${autoName}); type to give it your own name` : `Name of the new ${defaultName.toLowerCase()} (empty = ${defaultName})`}>
             <RoleNameField noMenu name={name} auto={autoName} roles={roles && current ? { ...roles, current } : null} autoFocus title="Name"
               onName={setPlacementName} onRole={t => { setPlacementPanelType(t === roles?.auto ? null : t); setPlacementName(''); }}
               onKeyDown={e => { if (e.key === 'Enter' && ready) onConfirm(); if (e.key === 'Escape') onExit(); }}
@@ -2134,6 +2139,11 @@ function PlacementDock({ tag, defaultName, showName = true, ready, status, onCon
       </div>
       {showName && roles && current && roles.options.length > 1 && (
         <RoleChips options={roles.options} auto={roles.auto} current={current} onPick={t => { setPlacementPanelType(t === roles.auto ? null : t); setPlacementName(''); }} />
+      )}
+      {showName && free && (
+        <div data-free-hint style={{ ...DOCK_ROW, paddingTop: 0 }}>
+          <span className="yago-hint pl-1">Free panel — type its name above: it becomes a role, and you set its edge bands and connectors on its row right after placing.</span>
+        </div>
       )}
       {showName && <div style={{ ...DOCK_ROW, paddingTop: 0 }}><DockStatus ready={ready} text={status} /></div>}
       {extra}
@@ -2208,7 +2218,6 @@ export function HoleFaceSelect({ type, plane, pick, onChange, scope = 'this pane
 }
 const clampPx = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(Math.max(lo, hi), v));
 /* ───────── KENAR BANDI (ConnectorService › 8) ───────── */
-const CONN_DOT = '#0f766e';
 /** Bant işareti (küçük dikdörtgen): bantlı = bant rengi (mavi) · ham = kahverengi · birleşim = kesikli kahverengi çerçeve · karışık = yarı yarıya. */
 export function BandSwatch({ state, w = 12, h = 7 }: { state: 'band' | 'raw' | 'joint' | 'mixed'; w?: number; h?: number }) {
   const style: React.CSSProperties = state === 'band' ? { background: BAND_COLORS.band }
@@ -2249,9 +2258,230 @@ export function BandPicker({ value, presets, ruleText, noNone, onChange }: {
     </div>
   );
 }
+/* ───────── KENAR TABLOSU (rolün kuralları: bant · bağlayıcı · delik yüzü) ─────────
+   Tek tablo iki yerde: Accessories › Panel rules (temsili dolaptaki rol) ve Assembly'de ADLANDIRILMIŞ serbest panelin satırı. Satır = kenar
+   (rol; çentik kenarı ayrı satır: "Rear · notch"), sütun = ayar. Hücre yalın yazıdır (ayar yoksa "—"); tık → küçük liste. Her seçim anında
+   role yazılır (ConnectorService). Çentik satırı ayarlanmadıkça o roldeki ana kenarı izler ("as Rear"). */
+/** Bağlayıcı işareti (yazı içinde): sabit = dolu nokta · hareketli = halka. */
+export const ConnMark = ({ group, color = CONN_INK, size = 7 }: { group: ConnectorGroup; color?: string; size?: number }) => (
+  <span className="shrink-0 inline-block rounded-full" style={{ width: size, height: size, boxSizing: 'border-box', ...(group === 'fixed' ? { background: color } : { border: `1.5px solid ${color}` }) }} />
+);
+/** Bant işareti (yazı içinde): kısa kalın koyu çizgi. */
+export const BandMark = ({ color = '#2b2622', w = 10 }: { color?: string; w?: number }) => <span className="shrink-0 inline-block rounded-full" style={{ width: w, height: 2.5, background: color }} />;
+export interface EdgeRuleRow { role: PanelEdgeDir; notch: boolean }
+export type CellItem = { key: string; label: string; mark?: React.ReactNode; line?: boolean };
+/** TABLO HÜCRESİ: değer yalın yazı; tık → küçük liste (kenar çubuğuna / sayfaya eklenir — kartların taşma kırpmasından etkilenmez). Dışarı tık,
+ *  Esc ya da kaydırma kapatır. */
+export function CellMenu({ tag, value, items, title, onPick, onOpen, children }: {
+  tag: string; /** geçerli seçeneğin anahtarı (listede işaretlenir; karışıksa boş) */ value: string; items: CellItem[]; title: string; onPick: (k: string) => void;
+  /** liste açılırken (satırını seçmek için) */ onOpen?: () => void; children: React.ReactNode;
+}) {
+  const [at, setAt] = useState<{ host: HTMLElement; left: number; top: number; maxH: number } | null>(null);
+  const btn = useRef<HTMLButtonElement>(null), menu = useRef<HTMLDivElement>(null);
+  const W = 158, ROW = 24;
+  const open = () => {
+    const b = btn.current; if (!b) return;
+    const dock = b.closest('[data-yago-dock]') as HTMLElement | null, host = dock ?? document.body, base = dock?.getBoundingClientRect() ?? { left: 0, top: 0 };
+    const r = b.getBoundingClientRect(), need = items.length * ROW + 8, below = window.innerHeight - r.bottom - 8, up = below < need && r.top > below;
+    setAt({ host, left: Math.max(4, Math.min(r.left, window.innerWidth - W - 4)) - base.left, top: (up ? r.top - 3 - Math.min(need, r.top - 8) : r.bottom + 3) - base.top, maxH: Math.max(96, up ? r.top - 8 : below) });
+  };
+  useEffect(() => {
+    if (!at) return;
+    const close = (e: Event) => { if (!menu.current?.contains(e.target as Node) && !btn.current?.contains(e.target as Node)) setAt(null); };
+    const key = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); setAt(null); } };
+    window.addEventListener('pointerdown', close, true); window.addEventListener('wheel', close, true); window.addEventListener('keydown', key, true);
+    return () => { window.removeEventListener('pointerdown', close, true); window.removeEventListener('wheel', close, true); window.removeEventListener('keydown', key, true); };
+  }, [at]);
+  return (
+    <>
+      <button ref={btn} type="button" data-cell={tag} data-value={value} aria-expanded={!!at} title={title} onClick={e => { stop(e); if (at) setAt(null); else { onOpen?.(); open(); } }}
+        className={`group/cell w-full min-w-0 h-[24px] pl-1.5 pr-1 rounded-[6px] flex items-center gap-1.5 text-left text-[11.5px] font-medium text-stone-800 transition-colors duration-150
+          ${at ? 'bg-[#f1ede6]' : 'hover:bg-[#f3efe8]'}`}>
+        <span className="flex-1 min-w-0 flex items-center gap-1.5 truncate">{children}</span>
+        <ChevronDown size={11} strokeWidth={2.2} className={`shrink-0 text-stone-400 transition-all duration-150 ${at ? 'rotate-180 opacity-100' : 'opacity-0 group-hover/cell:opacity-100'}`} />
+      </button>
+      {at && createPortal(
+        <div ref={menu} data-cell-menu={tag} onClick={stop} onPointerDown={stop} className="fixed z-[80] py-1 rounded-[8px] bg-white ring-1 ring-[#ddd6cc] shadow-[0_6px_18px_rgba(40,30,20,0.14)] overflow-y-auto"
+          style={{ left: at.left, top: at.top, width: W, maxHeight: at.maxH, fontFamily: UI_FONT }}>
+          {items.map(i => {
+            const on = i.key === value;
+            return (
+              <React.Fragment key={i.key}>
+                {i.line && <div className="my-1 h-px bg-[#eee9e1]" />}
+                <button type="button" data-cell-opt={i.key} onClick={() => { setAt(null); if (!on) onPick(i.key); }}
+                  className={`w-full h-[24px] pl-2 pr-2.5 flex items-center gap-1.5 text-left text-[11px] transition-colors duration-100 hover:bg-[#f6f3ee] ${on ? 'font-semibold text-stone-900' : 'font-medium text-stone-600'}`}>
+                  <Check size={11} strokeWidth={2.4} className={`shrink-0 ${on ? 'text-orange-600' : 'opacity-0'}`} />
+                  {i.mark}<span className="flex-1 min-w-0 truncate">{i.label}</span>
+                </button>
+              </React.Fragment>
+            );
+          })}
+        </div>, at.host)}
+    </>
+  );
+}
+const RULE_GRID = 'grid grid-cols-[minmax(92px,1.05fr)_minmax(0,1fr)_minmax(0,1.05fr)_minmax(0,1.15fr)] items-center gap-x-1';
+const DASH = <span className="text-stone-300">—</span>;
+/** KENAR TABLOSU. `rows` = rolün kenarları (ana + çentik); `cur` / `onPick` = seçili satır (kenar parçada vurgulanır); `all` = en üstte bütün
+ *  ana kenarlara birden yazan satır. */
+export function EdgeRuleTable({ type, plane, rows, cur = null, onPick, onHover, all = true }: {
+  type: PanelTypeId; plane: Exclude<PanelPlane, 'any'>; rows: EdgeRuleRow[]; cur?: string | null;
+  onPick?: (key: string | null) => void; onHover?: (key: string | null) => void; all?: boolean;
+}) {
+  const { panelTypeConfig: cfg, edgeBandConfig: bandCfg } = useStoreFields('panelTypeConfig', 'edgeBandConfig');
+  const faces = holeFaceOptions(type, plane), faceName = (flip: boolean) => faces.find(f => f.flip === flip)?.label ?? '';
+  const main = rows.filter(r => !r.notch).map(r => r.role);
+  /** Satırın geçerli değerleri; çentikte `own*` = kendi kaydı var mı (yoksa ana kenarı izliyor). */
+  const view = (r: EdgeRuleRow) => {
+    const rule = (r.notch ? notchRulesOf(type, r.role, cfg) : edgeRulesOf(type, r.role, cfg))[0];
+    return {
+      band: bandRuleOf(type, r.role, bandCfg, r.notch), group: rule?.group, flip: !!rule?.flipFace,
+      ownBand: !r.notch || notchBandOwn(type, r.role, bandCfg) !== undefined, ownConn: !r.notch || !!notchRuleOwn(type, r.role, cfg),
+    };
+  };
+  const bandItems = (v: number | null, same?: string): CellItem[] => {
+    const list = v != null && v > 0 && !bandCfg.presets.includes(v) ? [...bandCfg.presets, v].sort((a, b) => a - b) : bandCfg.presets;
+    return [...(same ? [{ key: 'same', label: same }] : []), { key: '0', label: 'None', line: !!same }, ...list.map(t => ({ key: String(t), label: `${fmtBand(t)} mm`, mark: <BandMark w={9} /> }))];
+  };
+  const groupItems = (same?: string): CellItem[] => [...(same ? [{ key: 'same', label: same }] : []), { key: 'none', label: 'None', line: !!same },
+    ...CONNECTOR_GROUPS.map(g => ({ key: g.key as string, label: g.label, mark: <ConnMark group={g.key} size={6} /> }))];
+  const faceItems: CellItem[] = faces.map(f => ({ key: f.flip ? 'flip' : 'def', label: f.label }));
+  const setBand = (roles: PanelEdgeDir | PanelEdgeDir[], mm: number) => {
+    void setBandRule(type, roles, mm).then(() => { if (mm > 0 && mm !== useAppStore.getState().edgeBandConfig.brush) void patchEdgeBandConfig({ brush: mm }); });
+  };
+  const bandTxt = (mm: number) => (mm > 0 ? <><BandMark w={9} /><span className="tabular-nums">{fmtBand(mm)} mm</span></> : DASH);
+  const groupTxt = (g: ConnectorGroup | undefined) => (g ? <><ConnMark group={g} size={6} />{groupLabel(g)}</> : DASH);
+  const asTxt = (role: PanelEdgeDir) => <span className="text-stone-400">as {EDGE_NAME[role]}</span>;
+  // "All edges": ana kenarların ortak değeri (karışıksa boş).
+  const views = rows.filter(r => !r.notch).map(view);
+  const same = <T,>(f: (v: ReturnType<typeof view>) => T): T | null => (views.length && views.every(v => f(v) === f(views[0])) ? f(views[0]) : null);
+  const allBand = same(v => v.band), allGroup = same(v => v.group ?? 'none'), withConn = views.filter(v => !!v.group), allFlip = withConn.length && withConn.every(v => v.flip === withConn[0].flip) ? withConn[0].flip : null;
+  const mixed = <span className="text-stone-400">mixed</span>;
+  const rowClass = (on: boolean) => `${RULE_GRID} relative h-[28px] pl-2.5 pr-1.5 border-t border-[#f1ece4] transition-colors duration-150 ${on ? 'bg-[#fff8f2]' : 'hover:bg-[#faf8f5]'}`;
+  return (
+    <div data-edge-table={type} style={{ fontFamily: UI_FONT }} onClick={stop}>
+      <div className={`${RULE_GRID} h-[22px] pl-2.5 pr-1.5`}>
+        <span className="yago-label">Edge</span><span className="yago-label pl-1.5">Band</span><span className="yago-label pl-1.5">Connectors</span><span className="yago-label pl-1.5">Holes on</span>
+      </div>
+      {all && main.length > 1 && (
+        <div data-edge-row="all" className={rowClass(false)}>
+          <span className="text-[11.5px] font-semibold text-stone-500">All edges</span>
+          <CellMenu tag="band" value={allBand == null ? '' : String(allBand)} items={bandItems(allBand)} title="Edge band on every edge of this panel" onPick={k => setBand(main, Number(k))}>{allBand == null ? mixed : bandTxt(allBand)}</CellMenu>
+          <CellMenu tag="group" value={allGroup ?? ''} items={groupItems()} title="Connectors on every edge of this panel — placed only where the edge butts against another panel"
+            onPick={k => void setEdgeGroup(type, main, k === 'none' ? null : (k as ConnectorGroup))}>{allGroup == null ? mixed : groupTxt(allGroup === 'none' ? undefined : (allGroup as ConnectorGroup))}</CellMenu>
+          {withConn.length > 0
+            ? <CellMenu tag="face" value={allFlip == null ? '' : allFlip ? 'flip' : 'def'} items={faceItems} title={`Which wide face gets the face holes of every edge. ${holeFaceHint(type, plane)}`}
+              onPick={k => void setTypeFlip(type, k === 'flip')}>{allFlip == null ? mixed : faceName(allFlip)}</CellMenu>
+            : <span />}
+        </div>
+      )}
+      {rows.map(r => {
+        const key = edgeKeyOf(r), v = view(r), on = cur === key, lead = EDGE_NAME[r.role], pickRow = () => { if (!on) onPick?.(key); };
+        const pickGroup = (k: string) => {
+          if (r.notch) void setNotchGroup(type, r.role, k === 'same' ? undefined : k === 'none' ? null : (k as ConnectorGroup));
+          else void setEdgeGroup(type, r.role, k === 'none' ? null : (k as ConnectorGroup));
+        };
+        const pickFace = (k: string) => { if (!v.group) return; if (r.notch) void setNotchGroup(type, r.role, v.group, k === 'flip'); else void setEdgeGroup(type, r.role, v.group, k === 'flip'); };
+        return (
+          <div key={key} data-edge-row={key} data-band={v.band} data-group={v.group ?? ''} data-flip={v.flip ? '1' : '0'} className={`${rowClass(on)} cursor-pointer`}
+            onClick={() => onPick?.(on ? null : key)} onMouseEnter={() => onHover?.(key)} onMouseLeave={() => onHover?.(null)}>
+            {on && <span className="absolute left-0 top-[5px] bottom-[5px] w-[2px] rounded-full bg-[#ea580c]" />}
+            <span className="min-w-0 truncate text-[11.5px] font-semibold text-stone-800">{lead}{r.notch && <span className="ml-1.5 font-medium text-stone-400">notch</span>}</span>
+            <CellMenu tag="band" onOpen={pickRow} value={r.notch && !v.ownBand ? 'same' : String(v.band)} items={bandItems(v.band, r.notch ? `Same as ${lead}` : undefined)}
+              title={r.notch ? `Edge band of the notch edge facing ${lead.toLowerCase()} — follows the ${lead.toLowerCase()} edge until you set it` : `Edge band of the ${lead.toLowerCase()} edge — where two panels join the edge still stays raw`}
+              onPick={k => { if (r.notch) void setNotchBand(type, r.role, k === 'same' ? undefined : Number(k)); else setBand(r.role, Number(k)); }}>
+              {r.notch && !v.ownBand ? asTxt(r.role) : bandTxt(v.band)}</CellMenu>
+            <CellMenu tag="group" onOpen={pickRow} value={r.notch && !v.ownConn ? 'same' : v.group ?? 'none'} items={groupItems(r.notch ? `Same as ${lead}` : undefined)}
+              title={r.notch ? `Connectors where the notch edge facing ${lead.toLowerCase()} butts against another panel — follows the ${lead.toLowerCase()} edge until you set it` : `Connectors where the ${lead.toLowerCase()} edge butts against the face of another panel`}
+              onPick={pickGroup}>{r.notch && !v.ownConn ? asTxt(r.role) : groupTxt(v.group)}</CellMenu>
+            {v.group
+              ? <CellMenu tag="face" onOpen={pickRow} value={v.flip ? 'flip' : 'def'} items={faceItems} title={`Which wide face gets the face holes of this edge. ${holeFaceHint(type, plane)}`} onPick={pickFace}>
+                <span className={r.notch && !v.ownConn ? 'text-stone-400' : ''}>{faceName(v.flip)}</span></CellMenu>
+              : <span />}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+/** Serbest panelde AD sorulacak panel (Type listesinden / satırdaki rol listesinden az önce "Free panel" seçildi): ad alanı odağı alır. */
+let _freeAsk: string | null = null;
+const askFreeName = (vfId: string, type: PanelTypeId | null): void => { if (type === 'free') _freeAsk = vfId; };
+/** SERBEST PANELE AD: yazılan adla yeni bir rol oluşur ("Free panel"in kopyası), panele verilir; kenar tablosu hemen altında açılır. */
+function FreeRoleName({ vf }: { vf: VirtualFace }) {
+  const [name, setName] = useState(() => customPanelName(vf));
+  const focus = useRef(_freeAsk === vf.id);
+  useEffect(() => { if (_freeAsk === vf.id) _freeAsk = null; }, [vf.id]);
+  const create = () => {
+    if (!name.trim()) return;
+    void namedFreeRole(name).then(id => {
+      if (!id) return;
+      setVfPanelType(vf.id, id);
+      if (customPanelName(vf)) useAppStore.getState().updateVirtualFace(vf.id, { description: '' });
+    });
+  };
+  return (
+    <div className="mt-1 flex flex-col gap-1" data-free-name onClick={stop}>
+      <div className="flex items-center gap-1">
+        <FieldBox label="Name" accent title="Name this free panel — the name becomes a role with its own edge bands and connectors, offered again wherever a free panel can go">
+          <input type="text" value={name} autoFocus={focus.current} spellCheck={false} placeholder="Name this free panel" onChange={e => setName(e.target.value)}
+            onKeyDown={e => { if (e.key === 'Enter') create(); }} className="yago-field yago-field-text" style={{ ...FIELD_INPUT, flex: 1, width: 'auto', textAlign: 'left', fontFamily: UI_FONT }} />
+        </FieldBox>
+        <button type="button" data-free-create disabled={!name.trim()} onClick={create} title="Create the role and set its edge bands and connectors right here"
+          className="shrink-0 h-[28px] px-3 rounded-[7px] bg-[#292524] hover:bg-[#44403c] disabled:bg-[#e8e3dc] disabled:text-[#a39b91] text-white text-[11px] font-semibold transition-colors">Set edges</button>
+      </div>
+      <span className="yago-hint px-1">A free panel has no rules of its own. Give it a name to set its edge bands and connectors right here.</span>
+    </div>
+  );
+}
+/** ADLANDIRILMIŞ SERBEST ROL (panel satırında): ad + sil + kenar tablosu — kural ROLE yazılır, o rolü taşıyan bütün paneller izler. */
+function FreeRoleRules({ type, panel }: { type: PanelTypeId; panel: Shape | undefined }) {
+  useStoreFields('panelTypeConfig', 'virtualFaces', 'panelGroups');
+  const bandKey = useAppStore(s => panelBandKey(panel?.id, s));
+  const label = panelTypeLabel(type), uses = panelTypeUseCount(type);
+  const [draft, setDraft] = useDraft(label);
+  const [ask, setAsk] = useState(false);
+  const o = panelOrientation(panel);
+  // Kenarlar: panelin gerçek kenar yüzlerinden (çentikler dahil); bant hesabı yoksa kutunun dört kenarından.
+  const rows = useMemo<EdgeRuleRow[]>(() => {
+    const seen = new Set<string>(), out: EdgeRuleRow[] = [];
+    const add = (r: EdgeRuleRow) => { const k = edgeKeyOf(r); if (!seen.has(k)) { seen.add(k); out.push(r); } };
+    for (const e of panelBanding(panel?.id)?.edges ?? []) if (!e.curved) add({ role: e.role, notch: e.notch });
+    for (const e of o?.edges ?? []) add({ role: e.role, notch: false });
+    return out.sort((a, b) => Number(a.notch) - Number(b.notch) || EDGE_ORDER.indexOf(a.role) - EDGE_ORDER.indexOf(b.role));
+  }, [bandKey, o?.plane, panel?.id]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const commit = () => { if (draft != null && draft.trim() && draft.trim() !== label) void renamePanelType(type, draft); setDraft(null); };
+  return (
+    <div className="mt-1 rounded-[9px] bg-white ring-1 ring-[#e3ddd4] overflow-hidden" data-free-rules={type} onClick={stop}>
+      <div className="flex items-center gap-1 pl-1 pr-1 pt-1">
+        <FieldBox label="Role" title="Name of this role — every panel that carries it follows these edge bands and connectors">
+          <input type="text" value={draft ?? label} spellCheck={false} onChange={e => setDraft(e.target.value)} onBlur={commit}
+            onKeyDown={e => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); if (e.key === 'Escape') { e.stopPropagation(); setDraft(null); } }}
+            className="yago-field yago-field-text" style={{ ...FIELD_INPUT, flex: 1, width: 'auto', textAlign: 'left', fontFamily: UI_FONT }} />
+        </FieldBox>
+        <span className="shrink-0 px-1 text-[10.5px] text-stone-400 tabular-nums" title="Panels that carry this role">{uses} panel{uses === 1 ? '' : 's'}</span>
+        <button type="button" data-free-delete title={`Delete the role “${label}” — its panels go back to a plain free panel`} onClick={() => setAsk(a => !a)}
+          className={`shrink-0 w-[24px] h-[24px] flex items-center justify-center rounded-[6px] transition-colors ${ask ? 'text-red-600 bg-red-50' : 'text-stone-400 hover:text-red-600 hover:bg-red-50'}`}><Trash2 size={12} strokeWidth={1.9} /></button>
+      </div>
+      {ask && (
+        <div className="mx-1 mt-1 rounded-[7px] bg-[#faf8f5] ring-1 ring-[#e3ddd4] px-2 py-1 flex items-center gap-2">
+          <span className="flex-1 min-w-0 text-[11px] text-stone-600">Delete <b className="font-semibold text-stone-800">{label}</b>? {uses > 1 ? `${uses} panels carry it.` : ''}</span>
+          <button type="button" onClick={() => { setAsk(false); void deletePanelType(type); }} className="shrink-0 h-[22px] px-2 rounded-[6px] bg-red-600 hover:bg-red-700 text-white text-[10.5px] font-semibold">Delete</button>
+          <button type="button" onClick={() => setAsk(false)} className="shrink-0 h-[22px] px-2 rounded-[6px] text-[10.5px] font-medium text-stone-600 ring-1 ring-[#e3ddd4] bg-white hover:bg-[#f6f3ee]">Keep</button>
+        </div>
+      )}
+      {o && rows.length > 0
+        ? <div className="pt-1 pb-0.5"><EdgeRuleTable type={type} plane={o.plane} rows={rows} /></div>
+        : <div className="yago-hint px-2 py-1.5">Edges of a curved panel are set on the preview below.</div>}
+      <div className="yago-hint px-2.5 pb-1.5 pt-0.5">Saved to the role — a single edge of this panel alone can still be changed on the preview below.</div>
+    </div>
+  );
+}
 /** PANEL ÖNİZLEMESİ + KENAR BANDI + BAĞLAYICI (önizlemenin üstünde):
  *  · her kalınlık yüzünün TAM ÜSTÜNDE ince BANT ÇİZGİSİ (panelden boşluksuz; bakılan geniş yüzün kenarında): bantlı = bant rengi (mavi) ·
- *    ham = kahverengi · birleşim (başka panele dayanan) = kesikli kahverengi. Bağlayıcı noktaları petrol nokta (bu panelin ucunda) / halka (yüzünde).
+ *    ham = kahverengi · birleşim (başka panele dayanan) = kesikli kahverengi.
+ *  · BAĞLAYICI = kenardan içeri kısa ince çizgi (bu panelin kenarındaki; çelik mavisi) · yüzüne dayanan başka panelin bağlayıcısı küçük soluk
+ *    halka. Kenardaki işarete TIK → o kenarın bağlayıcı menüsü (set · yok · delik yüzü); üzerine gelince kenarın bütün işaretleri yanar.
  *  · her kenar ROLÜNÜN ortasında bir etiket (rol · bant · bağlayıcı adedi); etikete tık → o KENARIN kartı: bant (kural / yok / kalınlık) +
  *    bağlayıcı delik yüzü ve seti. Elle seçim turuncu görünür.
  *  · sol altta "All edges · holes on": panelin BÜTÜN bağlayıcılarının delik yüzü. Sağ üstte gösterge + kesim ölçüsü.
@@ -2260,12 +2490,16 @@ function PanelEdgePreview({ vf, panel, arrowRotated }: { vf: VirtualFace; panel:
   useStoreFields('panelTypeConfig', 'connectors', 'connectorLayouts', 'panelGroups', 'edgeBandConfig');
   const bandKey = useAppStore(s => panelBandKey(panel.id, s));
   const [openEdge, setOpenEdge] = useState<PanelEdgeDir | null>(null);
+  /** Açık kart yalnız bağlayıcıyı mı gösteriyor (bağlayıcı işaretine tıklandı) · üzerine gelinen bağlayıcının kenarı. */
+  const [connOnly, setConnOnly] = useState(false);
+  const [hotRole, setHotRole] = useState<PanelEdgeDir | null>(null);
   const st = useAppStore.getState(), type = panelTypeChoice(vf)?.current ?? null, o = panelOrientation(panel), fr = panelFrameOf(panel);
   const banding = panelBanding(panel.id, st), roles = bandRoles(banding), cfg = st.edgeBandConfig;
   const toFrame = (p: [number, number, number]): [number, number, number] => { const q = new Vector3(p[0], p[1], p[2]).applyQuaternion(fr!.inv); return [q.x, q.y, q.z]; };
   // Bağlayıcılı kenarlar (tipin kuralından).
   const conns = type && o && fr ? o.edges.flatMap(e => {
-    const rule = edgeRulesOf(type, e.role)[0]; if (!rule?.group) return [];
+    // Ana kenarın kuralı; yoksa o roldeki çentiğin kendi kuralı (yalnız çentikte bağlayıcı olan kenar da değiştirilebilsin).
+    const rule = edgeRulesOf(type, e.role)[0] ?? notchRulesOf(type, e.role)[0]; if (!rule?.group) return [];
     return [{
       role: e.role, group: rule.group, own: vf.connectorEdges?.[e.role] ?? {},
       flip: panelEdgeFlip(vf, e.role, !!rule.flipFace, st), panelFlip: panelFlipPick(vf, st) ?? !!rule.flipFace,
@@ -2305,12 +2539,19 @@ function PanelEdgePreview({ vf, panel, arrowRotated }: { vf: VirtualFace; panel:
     marks[`${e.key}|o`] = toFrame([(e.a[0] + e.b[0]) / 2 + e.out[0] * 40, (e.a[1] + e.b[1]) / 2 + e.out[1] * 40, (e.a[2] + e.b[2]) / 2 + e.out[2] * 40]);
     marks[`${e.key}|m`] = toFrame([(e.a[0] + e.b[0]) / 2, (e.a[1] + e.b[1]) / 2, (e.a[2] + e.b[2]) / 2]);
   }
-  const dots: Array<{ key: string; onEdge: boolean }> = [];
-  [...mine.map(j => [j, true] as const), ...onFace.map(j => [j, false] as const)].forEach(([j, onEdge], ji) => j.positions.forEach((s, k) => {
-    const key = `c${ji}|${k}`;
-    marks[key] = toFrame([j.o[0] + j.along[0] * s, j.o[1] + j.along[1] * s, j.o[2] + j.along[2] * s]);
-    dots.push({ key, onEdge });
+  // Bağlayıcı işaretleri: bu panelin kenarındakiler (kenar noktası + panelin içine doğru ikinci nokta → çizginin ekran yönü) ve yüzündekiler.
+  const ticks: Array<{ key: string; role: PanelEdgeDir }> = [], rings: string[] = [];
+  mine.forEach((j, ji) => j.positions.forEach((s, k) => {
+    const key = `c${ji}|${k}`, p: [number, number, number] = [j.o[0] + j.along[0] * s, j.o[1] + j.along[1] * s, j.o[2] + j.along[2] * s];
+    marks[key] = toFrame(p); marks[`${key}|i`] = toFrame([p[0] + j.nIn[0] * 24, p[1] + j.nIn[1] * 24, p[2] + j.nIn[2] * 24]);
+    ticks.push({ key, role: j.key.split('|')[1] as PanelEdgeDir });
   }));
+  onFace.forEach((j, ji) => j.positions.forEach((s, k) => {
+    const key = `f${ji}|${k}`;
+    marks[key] = toFrame([j.o[0] + j.along[0] * s, j.o[1] + j.along[1] * s, j.o[2] + j.along[2] * s]);
+    rings.push(key);
+  }));
+  const openConn = (role: PanelEdgeDir) => { setConnOnly(true); setOpenEdge(role); };
   // Bakılan yüzün adı: bir birleşimin işlenen yüzü (`t`) ile o kenarın yüz seçiminden okunur (bağlayıcı atılmamışsa yazılmaz).
   const joint = mine[0], jointEdge = joint ? conns.find(e => e.role === joint.key.split('|')[1]) : undefined;
   const seen = (view: [number, number, number]): string | null => {
@@ -2365,7 +2606,26 @@ function PanelEdgePreview({ vf, panel, arrowRotated }: { vf: VirtualFace; panel:
                 </g>
               );
             })}
-            {dots.map(d => { const p = pts[d.key]; return p ? <circle key={d.key} cx={p.x} cy={p.y} r={d.onEdge ? 3 : 3.2} fill={d.onEdge ? CONN_DOT : '#fff'} stroke={d.onEdge ? '#fff' : CONN_DOT} strokeWidth={d.onEdge ? 1 : 1.6} /> : null; })}
+            {rings.map(key => { const p = pts[key]; return p ? <circle key={key} cx={p.x} cy={p.y} r={2} fill="none" stroke={CONN_INK} strokeOpacity={0.5} strokeWidth={1.1} /> : null; })}
+            {ticks.map(t => {
+              const p = pts[t.key], q = pts[`${t.key}|i`]; if (!p || !q) return null;
+              const dx = q.x - p.x, dy = q.y - p.y, l = Math.hypot(dx, dy); if (l < 0.5) return null;
+              const hot = t.role === hotRole || (connOnly && t.role === cur), ux = dx / l, uy = dy / l, canPick = conns.some(c => c.role === t.role);
+              return (
+                <g key={t.key} data-conn-mark={t.role}>
+                  {/* Açık renkli alt çizgi: işaret koyu (ham) kenarın üstünde de okunur */}
+                  <line x1={p.x} y1={p.y} x2={p.x + ux * 10} y2={p.y + uy * 10} stroke="#fbfaf7" strokeOpacity={0.9} strokeWidth={4} strokeLinecap="round" />
+                  <line x1={p.x} y1={p.y} x2={p.x + ux * 10} y2={p.y + uy * 10} stroke={hot ? '#ea580c' : CONN_INK} strokeWidth={hot ? 2.3 : 1.7} strokeLinecap="round" />
+                  {canPick && (
+                    <circle cx={p.x + ux * 5} cy={p.y + uy * 5} r={9} fill="transparent" style={{ pointerEvents: 'auto', cursor: 'pointer' }} onPointerDown={stop}
+                      onMouseEnter={() => setHotRole(t.role)} onMouseLeave={() => setHotRole(h => (h === t.role ? null : h))}
+                      onClick={ev => { stop(ev); if (connOnly && cur === t.role) setOpenEdge(null); else openConn(t.role); }}>
+                      <title>{`Connector on the ${EDGE_NAME[t.role].toLowerCase()} edge — click to change the connectors of this edge`}</title>
+                    </circle>
+                  )}
+                </g>
+              );
+            })}
           </svg>
           {looking && <span data-view-face className="absolute left-2.5 top-2 text-[9px] font-semibold uppercase tracking-[0.08em] text-stone-400"
             title="The wide face of the panel this preview shows — face holes drilled into the other face are not visible here">Viewing · {looking}</span>}
@@ -2376,7 +2636,7 @@ function PanelEdgePreview({ vf, panel, arrowRotated }: { vf: VirtualFace; panel:
               <span className="flex items-center gap-1"><BandSwatch state="band" />Band</span>
               <span className="flex items-center gap-1"><BandSwatch state="raw" />Raw</span>
               <span className="flex items-center gap-1"><BandSwatch state="joint" />Joint</span>
-              {dots.length > 0 && <span className="flex items-center gap-1"><span className="inline-block w-[7px] h-[7px] rounded-full" style={{ background: CONN_DOT }} />Connector</span>}
+              {ticks.length + rings.length > 0 && <span className="flex items-center gap-1" title="A connector — click one to change the connectors of that edge"><span className="inline-block w-[1.6px] h-[8px] rounded-full" style={{ background: CONN_INK }} />Connector</span>}
             </div>
             {banding?.cut && (
               <span data-band-cut className={`text-[9.5px] font-semibold tabular-nums ${cutDiffers ? 'text-stone-700' : 'text-stone-400'}`}
@@ -2389,7 +2649,7 @@ function PanelEdgePreview({ vf, panel, arrowRotated }: { vf: VirtualFace; panel:
             const r = roles.find(x => x.role === role), c = conns.find(x => x.role === role);
             const on = role === cur, own = (r?.own !== undefined) || c?.own.flip !== undefined || c?.own.set !== undefined, n = c ? placed(role) : 0;
             return (
-              <button key={role} type="button" data-edge-chip={role} onPointerDown={stop} onClick={ev => { stop(ev); setOpenEdge(x => (x === role ? null : role)); }}
+              <button key={role} type="button" data-edge-chip={role} onPointerDown={stop} onClick={ev => { stop(ev); setConnOnly(false); setOpenEdge(x => (x === role && !connOnly ? null : role)); }}
                 title={`${EDGE_NAME[role]} edge — ${r ? (r.band === null ? 'partly banded' : r.band > 0 ? `${fmtBand(r.band)} mm band` : r.joint === 'all' ? `joined to ${r.jointWith.join(' + ') || 'another panel'}: no band` : 'no band (raw edge)') : 'no edge face'}${c ? ` · ${c.set ? `${n} connector${n === 1 ? '' : 's'}, holes on the ${faceName(c.flip).toLowerCase()}` : 'no connectors'}` : ''}${own ? ' · set by hand' : ''}. Click to change this edge.`}
                 className={`absolute h-[20px] pl-1.5 pr-2 rounded-full text-[9.5px] font-bold whitespace-nowrap flex items-center gap-1 transition-colors duration-150 shadow-[0_1px_3px_rgba(40,30,20,0.14)]
                   ${on ? 'bg-[#292524] text-white' : own ? 'bg-[#fff4ec] text-[#c2410c] ring-1 ring-[#f3c7a5] hover:bg-white' : 'bg-white text-stone-700 ring-1 ring-[#cfc7bc] hover:ring-[#a89f92]'}`}
@@ -2398,7 +2658,7 @@ function PanelEdgePreview({ vf, panel, arrowRotated }: { vf: VirtualFace; panel:
                 <span className="tracking-[0.07em]">{EDGE_NAME[role].toUpperCase()}</span>
                 {r && <span className={`font-semibold tabular-nums ${on ? 'text-stone-300' : own ? '' : 'text-stone-500'}`}>{roleBandText(r)}</span>}
                 {c && <span className={`flex items-center gap-[3px] font-semibold tabular-nums ${on ? 'text-stone-300' : own ? '' : 'text-stone-500'}`}>
-                  <span className="inline-block w-[6px] h-[6px] rounded-full" style={{ background: c.set ? CONN_DOT : '#c9c2b7' }} />{c.set ? n : '–'}</span>}
+                  <span className="inline-block w-[1.6px] h-[8px] rounded-full" style={{ background: on ? '#d6d3d1' : c.set ? CONN_INK : '#c9c2b7' }} />{c.set ? n : '–'}</span>}
               </button>
             );
           })}
@@ -2424,12 +2684,12 @@ function PanelEdgePreview({ vf, panel, arrowRotated }: { vf: VirtualFace; panel:
             <div data-edge-pop={cur} onPointerDown={stop} onClick={stop} className="absolute rounded-[10px] bg-white ring-1 ring-[#d6cfc3] p-1.5 flex flex-col gap-1 shadow-[0_10px_28px_-10px_rgba(40,30,20,0.4)]"
               style={{ left: clampPx(cp.x - POP_W / 2, 6, size.w - POP_W - 6), width: POP_W, pointerEvents: 'auto', fontFamily: UI_FONT, ...(cp.y < size.h * 0.5 ? { top: cp.y + 15 } : { bottom: size.h - cp.y + 15 }) }}>
               <div className="flex items-center gap-1.5 h-[20px] pl-1">
-                <span className="shrink-0 whitespace-nowrap text-[9.5px] font-bold tracking-[0.07em] text-stone-800">{EDGE_NAME[cur].toUpperCase()} EDGE</span>
-                <span className="yago-hint truncate">{curBand ? `${fmt1(curBand.length)} mm · ` : ''}this panel only</span>
+                <span className="shrink-0 whitespace-nowrap text-[9.5px] font-bold tracking-[0.07em] text-stone-800">{EDGE_NAME[cur].toUpperCase()} EDGE{connOnly && curConn ? ' · CONNECTORS' : ''}</span>
+                <span className="yago-hint truncate">{!connOnly && curBand ? `${fmt1(curBand.length)} mm · ` : ''}this panel only</span>
                 <span className="flex-1 min-w-0" />
                 <ClearBtn title="Close" label="Close edge settings" onClick={() => setOpenEdge(null)} />
               </div>
-              {curBand && (
+              {curBand && !(connOnly && curConn) && (
                 <>
                   <div className="pl-0.5" title="Edge band of this edge on this panel: follow the rule, no band, or a thickness">
                     <BandPicker value={curBand.own} presets={cfg.presets} ruleText={`Rule · ${curBand.rule > 0 ? `${fmtBand(curBand.rule)} mm` : 'none'}`}
@@ -2446,6 +2706,30 @@ function PanelEdgePreview({ vf, panel, arrowRotated }: { vf: VirtualFace; panel:
               )}
               {curConn && (
                 <>
+                  {/* Bu kenarın bağlayıcısı: panelinkiyle aynı · grubun başka bir seti · yok — tek tıkla */}
+                  <div className="flex flex-col" data-conn-sets>
+                    {(() => {
+                      const pick = curConn.own.set === null ? SET_NONE : curConn.own.set && curConn.set?.id === curConn.own.set ? curConn.own.set : SET_DEFAULT;
+                      const opts: Array<{ id: string; label: string; sub?: string }> = [
+                        { id: SET_DEFAULT, label: 'Same as the panel', sub: curConn.panelSet?.name ?? 'none' },
+                        ...setsOfGroup(curConn.group, st.connectorLayouts).map(x => ({ id: x.id, label: x.name })),
+                        { id: SET_NONE, label: 'No connectors on this edge' },
+                      ];
+                      return opts.map(o2 => {
+                        const sel = o2.id === pick;
+                        return (
+                          <button key={o2.id || 'default'} type="button" data-conn-set={o2.id || 'default'} aria-pressed={sel}
+                            onClick={() => { if (!sel) setVfEdgeConnector(vf.id, cur, { set: o2.id === SET_NONE ? null : o2.id === SET_DEFAULT ? undefined : o2.id }); }}
+                            title={o2.id === SET_DEFAULT ? `Follow the panel's ${groupLabel(curConn.group)} set` : o2.id === SET_NONE ? `No connectors on the ${EDGE_NAME[cur].toLowerCase()} edge of this panel` : `Use the connector set “${o2.label}” on the ${EDGE_NAME[cur].toLowerCase()} edge of this panel`}
+                            className={`h-[24px] pl-1.5 pr-2 rounded-[6px] flex items-center gap-1.5 text-left text-[11px] transition-colors duration-100 hover:bg-[#f6f3ee] ${sel ? 'font-semibold text-stone-900' : 'font-medium text-stone-600'}`}>
+                            <Check size={11} strokeWidth={2.4} className={`shrink-0 ${sel ? 'text-orange-600' : 'opacity-0'}`} />
+                            <span className="min-w-0 truncate">{o2.label}</span>
+                            {o2.sub && <span className="shrink-0 text-[10px] font-medium text-stone-400">· {o2.sub}</span>}
+                          </button>
+                        );
+                      });
+                    })()}
+                  </div>
                   <div className={`yago-cell h-[28px] pl-2 pr-1 flex items-center gap-1.5 ${curConn.own.flip !== undefined ? 'is-accent' : ''}`}
                     title={`Which wide face gets the face holes of the ${EDGE_NAME[cur].toLowerCase()} edge. The rest of the panel: ${faceName(curConn.panelFlip).toLowerCase()}.`}>
                     <span className={`shrink-0 ${CELL_LABEL}`}>Holes on</span>
@@ -2453,13 +2737,6 @@ function PanelEdgePreview({ vf, panel, arrowRotated }: { vf: VirtualFace; panel:
                       <Segmented items={faceItems} active={curConn.flip ? 'flip' : 'def'} height={20}
                         onPick={k => { const flip = k === 'flip'; setVfEdgeConnector(vf.id, cur, { flip: flip === curConn.panelFlip ? undefined : flip }); }} />
                     </div>
-                  </div>
-                  <div className="flex">
-                    <SelectBox label="Set" className={curConn.own.set !== undefined ? 'is-accent' : ''}
-                      value={curConn.own.set === null ? SET_NONE : curConn.own.set && curConn.set?.id === curConn.own.set ? curConn.own.set : SET_DEFAULT}
-                      options={[[SET_DEFAULT, `Same as panel · ${curConn.panelSet?.name ?? 'none'}`], ...setsOfGroup(curConn.group, st.connectorLayouts).map(x => [x.id, x.name] as [string, string]), [SET_NONE, 'None on this edge']]}
-                      onChange={v => setVfEdgeConnector(vf.id, cur, { set: v === SET_NONE ? null : v === SET_DEFAULT ? undefined : v })}
-                      title={`Connector set (layout) of the ${EDGE_NAME[cur].toLowerCase()} edge only — ${groupLabel(curConn.group).toLowerCase()} sets. “Same as panel” follows the panel’s ${groupLabel(curConn.group)} set.`} />
                   </div>
                   {(curConn.own.flip !== undefined || curConn.own.set !== undefined) && (
                     <button type="button" onClick={() => setVfEdgeConnector(vf.id, cur, { flip: undefined, set: undefined })}
@@ -2493,7 +2770,7 @@ function PanelTypeStrip({ vf, panel }: { vf: VirtualFace; panel: Shape | undefin
   return (
     <>
     <div className="flex items-center gap-1 mt-1.5" onClick={stop}>
-      <SelectBox label="Type" className={c.manual ? 'is-accent' : ''} value={c.current} options={opts} onChange={t => setVfPanelType(vf.id, t)}
+      <SelectBox label="Type" className={c.manual ? 'is-accent' : ''} value={c.current} options={opts} onChange={t => { askFreeName(vf.id, t); setVfPanelType(vf.id, t); }}
         title={`Panel type — only the types offered on this face (Accessories › Panel rules). ${c.manual ? `Set by hand; automatic would be ${panelTypeLabel(c.auto)}.` : 'Automatic: follows the panel\'s position.'}`} />
       {o && (
         <div className="yago-cell is-passive shrink-0 h-[28px] pl-2 pr-1 flex items-center gap-1.5"
@@ -2518,6 +2795,9 @@ function PanelTypeStrip({ vf, panel }: { vf: VirtualFace; panel: Shape | undefin
         </div>
       )}
     </div>
+    {/* SERBEST PANEL: adı yoksa ad sorulur; adlandırılınca (kendi rolü) bandı ve bağlayıcısı hemen burada, tabloda tanımlanır. */}
+    {c.current === 'free' && <FreeRoleName key={vf.id} vf={vf} />}
+    {isTypeCopy(c.current) && baseTypeOf(c.current) === 'free' && <FreeRoleRules key={c.current} type={c.current} panel={panel} />}
     {groups.length > 0 && (
       <div className="flex items-center flex-wrap gap-1 mt-1" onClick={stop}>
         {groups.map(g => <ConnectorSetSelect key={g} group={g} pick={vf.connectorSets?.[g]} onChange={id => setVfConnectorSet(vf.id, g, id)} />)}
@@ -3363,7 +3643,7 @@ export function AssemblyPanel() {
                 <RoleNameField name={c ? customPanelName(vf) : vf.description || ''} auto={c ? panelTypeLabel(c.current) : 'Panel'} roles={c}
                   title={c ? `Panel name — follows the panel's role (${panelTypeLabel(c.current)}) until you type your own` : 'Panel name'}
                   onName={v => updateVirtualFace(vf.id, { description: v })}
-                  onRole={t => { setVfPanelType(vf.id, t); if (customPanelName(vf)) updateVirtualFace(vf.id, { description: '' }); }}
+                  onRole={t => { askFreeName(vf.id, t); setVfPanelType(vf.id, t); if (customPanelName(vf)) updateVirtualFace(vf.id, { description: '' }); if (t === 'free' && !sel) soloRow(`vf-${vf.id}`); }}
                   manual={c?.manual} inputClass={`${ROW_INPUT_CLASS} font-medium`} />
               );
             })()}

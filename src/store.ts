@@ -526,7 +526,13 @@ export interface LegacyLayout {
 }
 export interface LegacyEdgeRule extends LegacyLayout { connectorId: string | null; custom?: boolean; flipFace?: boolean }
 /** Tip kuralı: kenar rolü (ön / arka / üst / alt / sol / sağ) → o kenar başka panele dayanıyorsa atılacak bağlayıcı grubu. */
-export interface PanelTypeRule { edges: Partial<Record<PanelEdgeDir, EdgeConnectorRule[]>> }
+export interface PanelTypeRule {
+  edges: Partial<Record<PanelEdgeDir, EdgeConnectorRule[]>>;
+  /** ÇENTİK kenarları (panelin kutusundan içeride kalan kenar: kolon / kiriş çentiği) — kenar rolü başına AYRI kural. Kayıt yoksa çentik
+   *  kenarı o roldeki ana kenarın kuralını izler; grupsuz kayıt = çentikte bağlayıcı YOK. */
+  notch?: Partial<Record<PanelEdgeDir, NotchEdgeRule>>;
+}
+export interface NotchEdgeRule { group?: ConnectorGroup; flipFace?: boolean }
 export interface PanelSurfaceRule { allowed: PanelTypeId[]; def: PanelTypeId }
 export interface PanelTypeConfig { rules: Partial<Record<PanelTypeId, PanelTypeRule>>; surfaces: Partial<Record<PanelSurface, PanelSurfaceRule>>; /** tip kopyaları (sıra = oluşturulma) */ copies?: PanelTypeCopy[] }
 /** Kayıttan gelen ayar → güncel biçim (liste). Dizilimsiz ESKİ kurallar (bağlayıcı + gömülü dizilim) açılışta çevrilmek üzere korunur. */
@@ -538,7 +544,12 @@ export function normalizePanelTypeConfig(raw: { rules?: unknown; surfaces?: unkn
       const list = (Array.isArray(v) ? v : v ? [v] : []).filter((r): r is EdgeConnectorRule => !!r && typeof r === 'object' && !!((r as EdgeConnectorRule).group || (r as EdgeConnectorRule).layoutId || (r as LegacyEdgeRule).connectorId));
       if (list.length) edges[edge as PanelEdgeDir] = list;
     }
-    rules[type as PanelTypeId] = { edges };
+    const notch: NonNullable<PanelTypeRule['notch']> = {};
+    for (const [edge, v] of Object.entries((rule as { notch?: Record<string, NotchEdgeRule | null> } | undefined)?.notch ?? {})) {
+      if (!v || typeof v !== 'object') continue;
+      notch[edge as PanelEdgeDir] = v.group === 'fixed' || v.group === 'movable' ? { group: v.group, ...(v.flipFace ? { flipFace: true } : {}) } : {};
+    }
+    rules[type as PanelTypeId] = { edges, ...(Object.keys(notch).length ? { notch } : {}) };
   }
   const seen = new Set<string>();
   const copies = (Array.isArray(raw?.copies) ? raw.copies as Array<Partial<PanelTypeCopy> | null> : []).filter((c): c is PanelTypeCopy =>
@@ -553,6 +564,8 @@ export type BandTypeId = PanelTypeId | 'door';
 export type EdgeBandRule = Partial<Record<PanelEdgeDir, number>>;
 export interface EdgeBandConfig {
   rules: Partial<Record<BandTypeId, EdgeBandRule>>;
+  /** ÇENTİK kenarlarının bandı (tip × kenar rolü): mm · 0 = çentikte bant YOK. Kayıt yoksa çentik kenarı o roldeki ana kenarın kuralını izler. */
+  notch?: Partial<Record<BandTypeId, EdgeBandRule>>;
   /** Hızlı seçim kalınlıkları (mm) · arayüzde seçili kalınlık ("fırça"). */
   presets: number[]; brush: number;
   /** İki panelin BİRLEŞTİĞİ kenara bant atılmaz — kural bant dese de (varsayılan açık). */
@@ -579,9 +592,15 @@ export function normalizeEdgeBandConfig(raw: Partial<EdgeBandConfig> | null | un
     for (const [edge, v] of Object.entries(rule ?? {})) { const mm = bandMm(v); if (mm > 0) edges[edge as PanelEdgeDir] = mm; }
     rules[type as BandTypeId] = edges;
   }
+  const notch: NonNullable<EdgeBandConfig['notch']> = {};
+  for (const [type, rule] of Object.entries((raw.notch ?? {}) as Record<string, Record<string, unknown> | undefined>)) {
+    const edges: EdgeBandRule = {};
+    for (const [edge, v] of Object.entries(rule ?? {})) if (v != null && Number.isFinite(Number(v))) edges[edge as PanelEdgeDir] = bandMm(v);
+    if (Object.keys(edges).length) notch[type as BandTypeId] = edges;
+  }
   const presets = [...new Set((Array.isArray(raw.presets) ? raw.presets : DEFAULT_EDGE_BANDS.presets).map(bandMm).filter(v => v > 0))].sort((x, y) => x - y).slice(0, 8);
   return {
-    rules, presets: presets.length ? presets : DEFAULT_EDGE_BANDS.presets, brush: bandMm(raw.brush) || presets[0] || DEFAULT_EDGE_BANDS.brush,
+    rules, ...(Object.keys(notch).length ? { notch } : {}), presets: presets.length ? presets : DEFAULT_EDGE_BANDS.presets, brush: bandMm(raw.brush) || presets[0] || DEFAULT_EDGE_BANDS.brush,
     skipJoints: raw.skipJoints !== false, deduct: raw.deduct !== false,
   };
 }

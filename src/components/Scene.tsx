@@ -21,7 +21,7 @@ import {
   executePanelMoveFixed, executePanelRotate, FACE_KINDS, FACE_KIND_LABEL, FACE_ROLES, FACE_ROLE_LABEL, type FaceKind, type FaceRole, faceRoleText,
   matchReferenceFace, groupTriangles, lineToTriangles,
 } from './Geometry';
-import { connectorPartInstances, paintPanelBands, panelBandKey, panelBanding, placementTypeFor } from './ConnectorService';
+import { connectorPartInstances, paintPanelBands, panelBandKey, panelBanding, placementTypeFor, namedFreeRole, panelTypeChoice } from './ConnectorService';
 import {
   type PlinthPick, type PlinthRegion, type PlinthSet, confirmPlinthPick, plinthBoxOf, plinthBoxesOf, plinthCandidates, plinthLegSpots, plinthPickBox,
   plinthRowKey, plinthSetsOf, isPlinthRow, finishPlinthEdit, plinthRegionOf, prismGeometry, bodyFrontAxis, bodyFaces, setBodyFaceRole, bodyFacesByRole,
@@ -857,6 +857,17 @@ export function confirmBodyPanelPlacement(vf: VirtualFace | null | undefined): v
   const bound = { ...vf, doorBound: vf.doorBound ?? !vf.curved, backBound: vf.backBound ?? !vf.curved };
   // Şeritte elle seçilen tip yalnız otomatikten farklıysa yazılır (yoksa panel konumunu izler).
   const type = placementTypeFor(vf, st.placementPanelType), typed = type ? { ...bound, panelType: type } : bound;
+  // SERBEST PANEL + yazılmış ad: ad panelin değil ROLÜN adıdır — o adla yeni rol ("Free panel"in kopyası) oluşur, panel onu taşır ve satırı
+  // açılır: bandı ve bağlayıcısı hemen orada tanımlanır (Assembly › FreeRoleRules).
+  if (name && (type ?? panelTypeChoice({ ...vf, panelType: undefined }, st)?.auto) === 'free') {
+    void namedFreeRole(name).then(id => {
+      const now = useAppStore.getState();
+      now.addVirtualFace({ ...bound, panelType: id ?? 'free' });
+      now.setRaycastMode(false);
+      now.setSelectedPanelRow(`vf-${vf.id}`, vf.shapeId);
+    });
+    return;
+  }
   st.addVirtualFace(name ? { ...typed, description: name } : typed);
   st.setRaycastMode(false);
 }
