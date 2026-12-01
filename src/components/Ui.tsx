@@ -1100,6 +1100,9 @@ const SB = {
   accentGradient:'linear-gradient(90deg,transparent,#f97316 50%,transparent)',
 };
 const SIDEBAR_WIDTH = 528 + RAIL_W;   // içerik + dikey araç rayı (480'de panel adı sütunu ~57 px'e düşüyordu)
+/** Accessories › Panel rules açıkken sabit şerit bu genişliğe açılır (büyük dolap görünümü + kenar tablosu); pencere darsa sahneye en az
+ *  `SIDEBAR_SCENE_MIN` px kalacak kadar. Başka sekmeye / kategoriye geçince eski genişliğe döner. */
+const SIDEBAR_WIDE = 760 + RAIL_W, SIDEBAR_SCENE_MIN = 380;
 const VSEP = vline(22);
 const ACCENT_UNDERLINE = (width: string): React.CSSProperties => ({
   position: 'absolute', bottom: '-1px', left: '50%', transform: 'translateX(-50%)', width, height: '2px', background: SB.accentGradient, borderRadius: '99px',
@@ -1546,6 +1549,11 @@ export const Sidebar: React.FC<{ parametersContent: React.ReactNode; assemblyCon
 
   const isVisible = mode !== 'docked' || isOpen || isPinned;
   const docked = mode === 'docked', floating = mode === 'floating';
+  // Sabit şeridin genişliği: Panel rules'ta geniş (pencereye göre sınırlı), ötekilerde standart.
+  const accCategory = useAppStore(st => st.accessoryCategory);
+  const [winW, setWinW] = useState(() => window.innerWidth);
+  useEffect(() => { const onResize = () => setWinW(window.innerWidth); window.addEventListener('resize', onResize); return () => window.removeEventListener('resize', onResize); }, []);
+  const dockW = activeTab === 'accessories' && accCategory === 'panelTypes' ? Math.max(SIDEBAR_WIDTH, Math.min(SIDEBAR_WIDE, winW - SIDEBAR_SCENE_MIN)) : SIDEBAR_WIDTH;
   // Sahneden açma isteği (gövdeye çift tık): sola yaslı şerit sabitlenerek açılır; gövde sekmesi değilse Assembly'ye geçilir.
   useEffect(() => {
     if (!sidebarOpenTick) return;
@@ -1555,9 +1563,9 @@ export const Sidebar: React.FC<{ parametersContent: React.ReactNode; assemblyCon
   }, [sidebarOpenTick]);
   // Açık sabit şerit sahneyi ÖRTMEZ: genişliği store'a yazılır, 3B görünüm soldan o kadar daralır (DraftViewport).
   useEffect(() => {
-    useAppStore.getState().setSidebarInset(docked && isVisible ? SIDEBAR_WIDTH : 0);
+    useAppStore.getState().setSidebarInset(docked && isVisible ? dockW : 0);
     return () => useAppStore.getState().setSidebarInset(0);
-  }, [docked, isVisible]);
+  }, [docked, isVisible, dockW]);
   const tabPane = (tab: SidebarTab, content: React.ReactNode, empty: React.ReactNode, needShape = true) => (
     <div style={{ display: activeTab === tab ? 'block' : 'none' }}>{selectedShapeId || !needShape ? content : empty}</div>
   );
@@ -1673,9 +1681,9 @@ export const Sidebar: React.FC<{ parametersContent: React.ReactNode; assemblyCon
       {/* Tek çerçeve, iki görünüm: aynı ağaç yuvası → docked ↔ floating geçişinde içerik yeniden kurulmaz. */}
       {mode !== 'window' && (
         <div ref={sidebarRef} data-yago-dock={docked ? '' : undefined}
-          className={docked ? 'fixed z-40 flex transition-transform duration-300 ease-[cubic-bezier(0.4,0,0.2,1)]' : 'fixed z-40 flex'}
+          className={docked ? 'fixed z-40 flex transition-[transform,width] duration-300 ease-[cubic-bezier(0.4,0,0.2,1)]' : 'fixed z-40 flex'}
           style={docked
-            ? { top: `${TOOLBAR_STACK_H}px`, bottom: '64px', left: 0, width: `${SIDEBAR_WIDTH}px`, transform: isVisible ? 'translateX(0)' : `translateX(-${SIDEBAR_WIDTH}px)` }
+            ? { top: `${TOOLBAR_STACK_H}px`, bottom: '64px', left: 0, width: `${dockW}px`, transform: isVisible ? 'translateX(0)' : `translateX(-${dockW}px)` }
             : {
               left: `${rect.x}px`, top: `${rect.y}px`, width: `${rect.w}px`, height: `${rect.h}px`, borderRadius: '10px', overflow: 'hidden',
               border: `1px solid ${SB.border}`, boxShadow: FLOAT_SHADOW, background: SB.bg,

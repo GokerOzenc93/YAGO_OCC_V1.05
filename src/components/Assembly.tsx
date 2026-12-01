@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Check, X, type LucideIcon, LayoutPanelTop, Rows3, Columns3, DoorClosed, SendToBack, Footprints, Shapes,
   ChevronRight, Minus, Plus, ChevronDown, Pencil, Trash2, Unlink, MoveVertical, Move, RotateCw, GripVertical, ArrowUp, Box, Move3d, Equal,
@@ -46,7 +47,7 @@ import {
 import { confirmBodyPanelPlacement } from './Scene';
 import {
   bodyJoints, customPanelName, edgeConnectorNames, panelNameOf, panelOrientation, panelTypeChoice, panelTypeCode, panelTypeLabel, panelTypeShort, setGroupPanelType, setVfPanelType,
-  surfaceRuleOf, defaultSetOf, groupLabel, setGroupConnectorSet, setVfConnectorSet, setsOfGroup, typeGroupsOf, panelRuleSummary, CONN_GROUP_COLOR,
+  surfaceRuleOf, defaultSetOf, groupLabel, setGroupConnectorSet, setVfConnectorSet, setsOfGroup, typeGroupsOf, panelRuleSummary,
   type PanelPlane, holeFaceHint, holeFaceOptions, panelTypeDef, setGroupConnectorFlip, setVfConnectorFlip, typeFlipOf,
   EDGE_LABEL as EDGE_NAME, edgeRulesOf, panelEdgeFlip, panelEdgeSetOf, panelFlipPick, panelSetOf, setVfEdgeConnector,
   BAND_COLORS, type BandRoleSummary, bandRoles, bandTypeDef, clearVfEdgeBands, fmtBand, panelBandKey, panelBanding, setVfEdgeBand,
@@ -1981,35 +1982,73 @@ const rectTxt = (r: { u0: number; u1: number; v0: number; v1: number }) => `${Ma
 
 /* ───────── AD = ROL ───────── */
 export type RoleChoice = { current: PanelTypeId; auto: PanelTypeId; options: PanelTypeId[] };
+/** ROL LİSTESİ (açılır): küçük, arayüzün kendi yazısıyla — tarayıcının iri yerel listesi yerine. Geçerli rol işaretli, otomatik olanın yanında
+ *  "auto". Liste kenar çubuğunun içine (sabit şeritte) ya da sayfaya eklenir: satır kartlarının taşma kırpmasından etkilenmez; dışarı tık,
+ *  Esc ya da kaydırma kapatır. */
+function RoleMenu({ roles, manual, onPick }: { roles: RoleChoice; manual: boolean; onPick: (t: PanelTypeId) => void }) {
+  const [at, setAt] = useState<{ host: HTMLElement; left: number; top: number; maxH: number } | null>(null);
+  const btn = useRef<HTMLButtonElement>(null), menu = useRef<HTMLDivElement>(null);
+  const W = 176, ROW = 24;
+  const open = () => {
+    const b = btn.current; if (!b) return;
+    // Sabit şerit `transform` taşır → içindeki `fixed` öğe şeride göre konumlanır; şeridin dışına eklenirse şerit "dışarı tık" sayıp kapanır.
+    const dock = b.closest('[data-yago-dock]') as HTMLElement | null, host = dock ?? document.body, base = dock?.getBoundingClientRect() ?? { left: 0, top: 0 };
+    const r = b.getBoundingClientRect(), need = Math.min(roles.options.length * ROW + 8, 248), below = window.innerHeight - r.bottom - 8, up = below < need && r.top > below;
+    setAt({ host, left: Math.max(4, Math.min(r.right - W, window.innerWidth - W - 4)) - base.left, top: (up ? r.top - 4 - Math.min(need, r.top - 8) : r.bottom + 4) - base.top, maxH: Math.max(96, Math.min(248, up ? r.top - 8 : below)) });
+  };
+  useEffect(() => {
+    if (!at) return;
+    const close = (e: Event) => { if (!menu.current?.contains(e.target as Node) && !btn.current?.contains(e.target as Node)) setAt(null); };
+    const key = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); setAt(null); } };
+    window.addEventListener('pointerdown', close, true); window.addEventListener('wheel', close, true); window.addEventListener('keydown', key, true);
+    return () => { window.removeEventListener('pointerdown', close, true); window.removeEventListener('wheel', close, true); window.removeEventListener('keydown', key, true); };
+  }, [at]);
+  return (
+    <>
+      <button ref={btn} type="button" aria-label="Panel role" data-role-menu-btn onClick={e => { stop(e); if (at) setAt(null); else open(); }}
+        title={`Role: ${panelTypeLabel(roles.current)}${manual ? ' (set by hand)' : ''} — ${roles.options.length} roles offered here. Picking one sets the role and the name.`}
+        className={`shrink-0 w-[16px] -ml-[6px] -mr-[2px] h-[22px] rounded-[5px] flex items-center justify-center hover:bg-[#f3efe8] hover:text-stone-800 transition-colors duration-150
+          ${at ? 'bg-[#f3efe8] text-stone-800' : manual ? 'text-orange-600' : 'text-stone-400'}`}>
+        <ChevronDown size={12} strokeWidth={2.2} className={`transition-transform duration-150 ${at ? 'rotate-180' : ''}`} />
+      </button>
+      {at && createPortal(
+        <div ref={menu} data-role-menu onClick={stop} onPointerDown={stop} className="fixed z-[80] py-1 rounded-[8px] bg-white ring-1 ring-[#ddd6cc] shadow-[0_6px_18px_rgba(40,30,20,0.14)] overflow-y-auto"
+          style={{ left: at.left, top: at.top, width: W, maxHeight: at.maxH, fontFamily: UI_FONT }}>
+          {roles.options.map(t => {
+            const on = t === roles.current;
+            return (
+              <button key={t} type="button" data-role={t} onClick={() => { setAt(null); if (!on) onPick(t); }} title={`${panelTypeLabel(t)} · ${panelRuleSummary(t)}`}
+                className={`w-full h-[24px] pl-2 pr-2.5 flex items-center gap-1.5 text-left text-[11px] transition-colors duration-100 hover:bg-[#f6f3ee] ${on ? 'font-semibold text-stone-900' : 'font-medium text-stone-600'}`}>
+                <Check size={11} strokeWidth={2.4} className={`shrink-0 ${on ? 'text-orange-600' : 'opacity-0'}`} />
+                <span className="flex-1 min-w-0 truncate">{panelTypeShort(t)}</span>
+                {t === roles.auto && <span className="shrink-0 text-[9.5px] font-medium text-stone-400">auto</span>}
+              </button>
+            );
+          })}
+        </div>, at.host)}
+    </>
+  );
+}
 /** AD ALANI: elle ad yoksa ROLÜN adı yazılı gelir (gerçek değer — soluk ipucu değil); yazılan ad elle ad olur, silinince rolün adına döner.
  *  Yüzeyde alternatif rol varsa sağdaki okla açılır liste gelir: seçilen rol panele verilir, ad da onu izler. */
-export function RoleNameField({ name, auto, roles, onName, onRole, title, inputClass = '', inputStyle, autoFocus, onKeyDown, manual }: {
+export function RoleNameField({ name, auto, roles, onName, onRole, title, inputClass = '', inputStyle, autoFocus, onKeyDown, manual, noMenu }: {
   /** elle yazılmış ad (yoksa boş) */ name: string; /** ad yokken yazılan: rolün adı */ auto: string; roles?: RoleChoice | null;
   onName: (v: string) => void; onRole?: (t: PanelTypeId) => void; title: string; inputClass?: string; inputStyle?: React.CSSProperties;
   autoFocus?: boolean; onKeyDown?: (e: React.KeyboardEvent) => void; /** rol elle seçilmiş (otomatikten farklı): ok turuncu */ manual?: boolean;
+  /** rol listesi başka yerde açık duruyor (yerleştirme şeridindeki çipler): ok çizilmez */ noMenu?: boolean;
 }) {
   const [draft, setDraft] = useState<string | null>(null);
   // Alan odaktayken rol değişirse (3B'de başka yüze tıklandı) ve henüz ad yazılmadıysa yazı yeni rolün adına döner.
   const prevAuto = useRef(auto);
   useEffect(() => { const was = prevAuto.current; prevAuto.current = auto; setDraft(d => (d != null && d === was ? auto : d)); }, [auto]);
-  const many = !!roles && roles.options.length > 1 && !!onRole;
+  const many = !!roles && roles.options.length > 1 && !!onRole && !noMenu;
   return (
     <div className="relative flex-1 min-w-0 flex items-center" onClick={stop}>
       <input type="text" value={draft ?? (name || auto)} placeholder={auto} spellCheck={false} autoFocus={autoFocus} title={title}
         onFocus={e => { setDraft(name || auto); e.target.select(); }} onBlur={() => setDraft(null)} onKeyDown={onKeyDown}
         onChange={e => { const v = e.target.value; setDraft(v); onName(v.trim() === auto ? '' : v); }}
         className={inputClass} style={{ textOverflow: 'ellipsis', ...inputStyle }} />
-      {many && (
-        <span className={`relative shrink-0 w-[14px] -ml-[6px] -mr-[2px] h-[22px] rounded-[5px] flex items-center justify-center hover:bg-[#f3efe8] hover:text-stone-800 transition-colors duration-150
-          ${manual ? 'text-orange-600' : 'text-stone-400'}`}
-          title={`Role: ${panelTypeLabel(roles!.current)}${manual ? ' (set by hand)' : ''} — ${roles!.options.length} roles offered here. Picking one sets the role and the name.`}>
-          <ChevronDown size={12} strokeWidth={2.2} className="pointer-events-none" />
-          <select aria-label="Panel role" value={roles!.current} onChange={e => { setDraft(null); onRole!(e.target.value as PanelTypeId); }}
-            className="absolute inset-0 w-full h-full opacity-0 cursor-pointer" style={{ fontFamily: UI_FONT }}>
-            {roles!.options.map(t => <option key={t} value={t}>{panelTypeLabel(t)}{t === roles!.auto ? '  · auto' : ''}</option>)}
-          </select>
-        </span>
-      )}
+      {many && <RoleMenu roles={roles!} manual={!!manual} onPick={t => { setDraft(null); onRole!(t); }} />}
     </div>
   );
 }
@@ -2033,7 +2072,7 @@ function PlacementDock({ tag, defaultName, showName = true, ready, status, onCon
         {lead}
         {showName ? (
           <FieldBox label="Name" title={roles ? `Name of the new panel — filled with its role (${autoName}); type to give it your own name` : `Name of the new ${defaultName.toLowerCase()} (empty = ${defaultName})`}>
-            <RoleNameField name={name} auto={autoName} roles={roles && current ? { ...roles, current } : null} autoFocus title="Name"
+            <RoleNameField noMenu name={name} auto={autoName} roles={roles && current ? { ...roles, current } : null} autoFocus title="Name"
               onName={setPlacementName} onRole={t => { setPlacementPanelType(t === roles?.auto ? null : t); setPlacementName(''); }}
               onKeyDown={e => { if (e.key === 'Enter' && ready) onConfirm(); if (e.key === 'Escape') onExit(); }}
               inputClass="yago-field yago-field-text" inputStyle={{ ...FIELD_INPUT, flex: 1, width: 'auto', textAlign: 'left', fontFamily: UI_FONT }} />
@@ -2050,23 +2089,20 @@ function PlacementDock({ tag, defaultName, showName = true, ready, status, onCon
     </div>
   );
 }
-/** YERLEŞTİRİRKEN ROL SEÇİMİ: o yüzeyde / araçta sunulan bütün roller (Accessories › Panel rules'taki kopyalar dahil — "Fixed shelf 2") açık çip
- *  olarak durur. Çipte rolün kuralı küçük işaretlerle: mavi = bantlı kenarı var · nokta = bağlayıcılı kenarı var (renk = grup). */
+/** YERLEŞTİRİRKEN ROL SEÇİMİ: o yüzeyde / araçta sunulan bütün roller (Accessories › Panel rules'taki kopyalar dahil — "Fixed shelf 2") küçük,
+ *  yalın çipler olarak durur; rolün kuralı ipucunda. */
 function RoleChips({ options, auto, current, onPick }: { options: PanelTypeId[]; auto: PanelTypeId; current: PanelTypeId; onPick: (t: PanelTypeId) => void }) {
-  const { panelTypeConfig, edgeBandConfig } = useStoreFields('panelTypeConfig', 'edgeBandConfig');
+  useStoreFields('panelTypeConfig', 'edgeBandConfig');
   return (
-    <div data-role-chips style={{ ...DOCK_ROW, paddingTop: 0, flexWrap: 'wrap' }} onClick={stop}>
-      <span className={`shrink-0 pl-1 pr-0.5 ${CELL_LABEL}`} title="The role (panel type) the new panel gets — its edge bands and connectors come from this role (Accessories › Panel rules)">Role</span>
+    <div data-role-chips style={{ ...DOCK_ROW, paddingTop: 0, flexWrap: 'wrap', gap: 3 }} onClick={stop}>
+      <span className={`shrink-0 pl-1 pr-1 ${CELL_LABEL}`} title="The role (panel type) the new panel gets — its edge bands and connectors come from this role (Accessories › Panel rules)">Role</span>
       {options.map(t => {
-        const on = t === current, groups = typeGroupsOf(t, panelTypeConfig), banded = Object.values(edgeBandConfig.rules[t] ?? {}).some(v => (v ?? 0) > 0);
+        const on = t === current;
         return (
           <button key={t} type="button" data-role={t} onClick={() => onPick(t)} title={`${panelTypeLabel(t)}${t === auto ? ' — automatic for this place' : ''} · ${panelRuleSummary(t)}`}
-            className={`shrink-0 h-[22px] pl-2 pr-2 rounded-full text-[10.5px] font-semibold whitespace-nowrap flex items-center gap-1 transition-colors duration-150
-              ${on ? 'bg-[#292524] text-white' : 'bg-white text-stone-600 ring-1 ring-[#e3ddd4] hover:ring-[#bfb7ab] hover:text-stone-900 hover:bg-[#faf8f5]'}`}>
+            className={`shrink-0 h-[20px] px-2 rounded-[6px] text-[10.5px] whitespace-nowrap flex items-center gap-1 transition-colors duration-150
+              ${on ? 'bg-[#292524] text-white font-semibold' : 'text-stone-600 font-medium hover:text-stone-900 hover:bg-[#f1ede6]'}`}>
             {panelTypeLabel(t)}
-            {t === auto && <span className={`font-medium ${on ? 'text-stone-300' : 'text-stone-400'}`}>auto</span>}
-            {banded && <BandSwatch state="band" w={8} h={5} />}
-            {groups.map(g => <span key={g} className="shrink-0 w-[6px] h-[6px] rounded-full" style={{ background: CONN_GROUP_COLOR[g], boxShadow: on ? '0 0 0 1px #fff' : undefined }} />)}
           </button>
         );
       })}
@@ -2697,6 +2733,8 @@ export function AssemblyPanel() {
     'doorGroups', 'selectedDoorGroupId', 'doorRefPickGroupId', 'backGroups', 'selectedBackGroupId', 'backRefPickGroupId', 'quickBodyMode', 'quickBodyConfig',
     'quickBodyBusy', 'plinthSets', 'faceExtrudePlinthId', 'raycastMode', 'doorPickMode', 'backPickMode', 'plinthPickMode', 'sceneExtrudePanelId', 'sceneExtrudePlane',
   );
+  // Roller (ad = rol, satırdaki rol listesi) kütüphaneden okunur: rol kopyası eklenince / adı değişince / yüzey varsayılanı değişince liste yenilensin.
+  useStoreFields('panelTypeConfig');
   // Eylemler sabittir (store kurulurken tanımlanır) → abonelik gerekmez.
   const {
     updateShape, deleteShape, setSelectedPanelRow, updateVirtualFace, deleteVirtualFace, reorderVirtualFaceGroup, updatePanelGroup,

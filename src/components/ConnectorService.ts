@@ -348,8 +348,6 @@ export const CONNECTOR_GROUPS: Array<{ key: ConnectorGroup; label: string; sub: 
   { key: 'movable', label: 'Movable', sub: 'movable parts — adjustable-shelf supports' },
 ];
 export const groupLabel = (g: ConnectorGroup): string => CONNECTOR_GROUPS.find(x => x.key === g)?.label ?? g;
-/** Grubun arayüz rengi (kural ekranındaki işaretler, rol çipleri): sabit = petrol · hareketli = mor. */
-export const CONN_GROUP_COLOR: Record<ConnectorGroup, string> = { fixed: '#0f766e', movable: '#6d5fa3' };
 export const setGroupOf = (s: Pick<ConnectorLayoutSet, 'group'>): ConnectorGroup => s.group ?? 'fixed';
 export const setsOfGroup = (group: ConnectorGroup, sets: ConnectorLayoutSet[] = useAppStore.getState().connectorLayouts): ConnectorLayoutSet[] =>
   sets.filter(s => setGroupOf(s) === group);
