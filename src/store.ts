@@ -1115,7 +1115,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   faceExtrudeCavityFaceNormal: null, setFaceExtrudeCavityFaceNormal: (n) => set({ faceExtrudeCavityFaceNormal: n }),
   faceExtrudeSelectedFace: null, setFaceExtrudeSelectedFace: (i) => set({ faceExtrudeSelectedFace: i, refIsolateId: null, refPickNote: null }),
   faceExtrudeClickPoint: null, setFaceExtrudeClickPoint: (p) => set({ faceExtrudeClickPoint: p }),
-  faceExtrudeValueMode: 'fixed', setFaceExtrudeValueMode: (m) => set({ faceExtrudeValueMode: m, refIsolateId: null, refPickNote: null }),
+  faceExtrudeValueMode: 'dyn', setFaceExtrudeValueMode: (m) => set({ faceExtrudeValueMode: m, refIsolateId: null, refPickNote: null }),
   // Referans yüzü seçildi (ya da seçim bırakıldı): yalnız bırakma biter.
   faceExtrudeRefCandidate: null, setFaceExtrudeRefCandidate: (v) => set({ faceExtrudeRefCandidate: v, refIsolateId: null, refPickNote: null }),
   refIsolateId: null, setRefIsolateId: (id) => set({ refIsolateId: id, refPickNote: null }),

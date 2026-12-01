@@ -3261,14 +3261,15 @@ function ExtrudeRefConfirmOnRightClick() {
 }
 
 /* ─────────────────────────── SAHNE EXTRUDE ───────────────────────────
-   Tek başına seçili panelin her düz yüzünde: Fixed / Dyn modunda OK, Ref modunda NOKTA. Tip (Fixed / Dyn / Ref) HER OKUN KENDİSİNE aittir: okun yanındaki
+   Tek başına seçili panelin her düz yüzünde: Dyn / Fixed modunda OK, Ref modunda NOKTA (ilk tip Dyn). Tip (Fixed / Dyn / Ref) HER OKUN KENDİSİNE aittir: okun yanındaki
    döngü düğmesi (SceneExTypeBtn) o okun tipini çevirir, okun dönmesi tipi anlatır; açıklama durum çubuğunda. Araç Assembly'deki
    Extrude düğmesiyle açılır (sceneExtrudePanelId). Değer girişi okun ucunda, çerçevesiz. Ok kenarın GİDECEĞİ yöne bakar: Fixed içeri (kenar karşı kenardan ölçülen sabit
    ölçüye çekilir), Dyn dışarı (değer kadar oynar); girilen değer yönü değiştirirse ok da döner. Üzerine gelinen / seçili kenarın nereye
    gideceğini akan hayalet çizgiler ve taranan hacim gösterir (kısalma kırmızı, uzama mavi). Adım motoru aynı: executeFaceExtrude / ref onayı. */
 
 type SceneExMode = 'fixed' | 'dyn' | 'ref';
-const SCENE_EX_ORDER: SceneExMode[] = ['fixed', 'dyn', 'ref'];
+/** Okların tip sırası — HER YERDE Dyn (turuncu) ilk gelir (taşıma / döndürme ile aynı), düğme Dyn → Fixed → Ref çevirir. */
+const SCENE_EX_ORDER: SceneExMode[] = ['dyn', 'fixed', 'ref'];
 const SCENE_EX_LABEL: Record<SceneExMode, string> = { fixed: 'Fixed', dyn: 'Dyn', ref: 'Ref' };
 /** Okların tipi panel başına, oturum boyunca hatırlanır (anahtar: yüzün kalıcı adı — `SceneFace.key`). Kayda yazılmaz. */
 const _exTypes = new Map<string, Record<string, SceneExMode>>();
@@ -4124,7 +4125,7 @@ function PlinthSceneExtrude({ set, parent, shapes }: { set: PlinthSet; parent: S
   });
   const matrix = useMemo(() => getShapeMatrix(parent), [parent.position, parent.rotation, parent.scale]);   // eslint-disable-line react-hooks/exhaustive-deps
   return <SceneExtrudeTool t={{
-    id: set.id, label: 'Plinth set', noun: 'face', faces, matrix, base, modes: ['fixed', 'dyn'],
+    id: set.id, label: 'Plinth set', noun: 'face', faces, matrix, base, modes: ['dyn', 'fixed'],
     activeGi: S.faceExtrudeCavityFaceNormal ? S.faceExtrudeSelectedFace : null, select: selectBoxFace, deselect: deselectBoxFace,
     apply: async (f, mode, v) => { applyPlinthFace(set.id, [f.n.x, f.n.y, f.n.z], v, mode); },
     fixedText: span => `Type the size of the set along this direction (now ${span} mm)`, dynText: 'Type how far the face moves: + out, − in',

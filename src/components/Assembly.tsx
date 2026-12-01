@@ -3085,7 +3085,7 @@ export function AssemblyPanel() {
       <div className={CARD_BODY} style={{ borderTop: CARD_BODY_STYLE.borderTop }} onClick={stop}>
         <Segmented fit active={tool} onPick={pickTool} items={[
           { key: 'extrude', label: 'Extrude', Icon: MoveVertical, title: 'Extrude — arrows appear on the panel edges in the 3D view', disabled: dis },
-          { key: 'dims', label: 'Dimensions edit', Icon: Ruler, title: 'Dimensions edit — the same arrows, but the edge moves as a plane: neighbouring edges stretch or shorten up to it, no new faces (Fixed / Dyn / Ref)', disabled: dis },
+          { key: 'dims', label: 'Dimensions edit', Icon: Ruler, title: 'Dimensions edit — the same arrows, but the edge moves as a plane: neighbouring edges stretch or shorten up to it, no new faces (Dyn / Fixed / Ref)', disabled: dis },
           { key: 'move', label: 'Move', Icon: Move, title: 'Move — arrows and corner points appear on the panel in the 3D view', disabled: dis },
           { key: 'rotate', label: 'Rotate', Icon: RotateCw, title: 'Rotate — pivot points and axis rings appear on the panel in the 3D view', disabled: dis },
           { key: 'sketch', label: 'Sketch', Icon: PenLine, title: 'Draw on a face of this panel, then cut it out or give the panel that shape', disabled: dis },
@@ -3451,7 +3451,7 @@ export function AssemblyPanel() {
             {/* Satır 1: hacim araçları · satır 2: etiketli değer hücreleri */}
             <div className="flex items-center gap-1 mb-1.5">
               <CardAction compact icon={Box} label="Volume" active={editingVol}
-                title="Volume — arrows appear on the faces of the volume in the 3D view (Fixed / Dyn / Ref)"
+                title="Volume — arrows appear on the faces of the volume in the 3D view (Dyn / Fixed / Ref)"
                 onClick={() => { if (editingVol) setFaceExtrudeMode(false); else startCavityEdit(g.id); }} />
               <CardAction compact icon={Move3d} label="Relocate" active={relocating}
                 title="Pick a new volume for this group in the 3D view (count, thicknesses and list order are kept)"
