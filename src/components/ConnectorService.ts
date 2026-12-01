@@ -659,14 +659,16 @@ export async function renamePanelType(id: PanelTypeId, name: string): Promise<vo
   await savePanelTypeConfig({ ...cfg, copies: panelTypeCopies(cfg).map(c => (c.id === id ? { ...c, name: nm } : c)) });
   syncGroupNames(g => g.panelType === id);
 }
-/** Kopyayı siler: kuralları (bağlayıcı + bant) kalkar; onu taşıyan paneller / gruplar TABAN tipe döner; yüzey varsayılanıysa taban varsayılan olur. */
+/** Kopyayı siler (kaç panele verilmiş olursa olsun): kuralları (bağlayıcı + bant) kalkar; onu taşıyan paneller / gruplar TABAN tipe döner; yüzey varsayılanıysa taban varsayılan olur. */
 export async function deletePanelType(id: PanelTypeId): Promise<void> {
   const st = useAppStore.getState(), cfg = st.panelTypeConfig; if (!panelTypeCopies(cfg).some(c => c.id === id)) return;
   const base = baseTypeOf(id), groups = st.panelGroups.filter(g => g.panelType === id).map(g => g.id);
   const rules = { ...cfg.rules }; delete rules[id];
   const surfaces = Object.fromEntries(Object.entries(cfg.surfaces ?? {}).map(([k, r]) => [k, r && r.def === id ? { ...r, def: base } : r])) as PanelTypeConfig['surfaces'];
   useAppStore.setState(s => ({
-    virtualFaces: s.virtualFaces.some(f => f.panelType === id) ? s.virtualFaces.map(f => (f.panelType === id ? { ...f, panelType: base } : f)) : s.virtualFaces,
+    // Panel tabana döner; taban o panelin kendiliğinden alacağı rolse elle kayıt silinir (panel yine konumunu izler).
+    virtualFaces: s.virtualFaces.some(f => f.panelType === id)
+      ? s.virtualFaces.map(f => (f.panelType === id ? { ...f, panelType: autoPanelType({ ...f, panelType: undefined }, st) === base ? undefined : base } : f)) : s.virtualFaces,
     panelGroups: groups.length ? s.panelGroups.map(g => (g.panelType === id ? { ...g, panelType: base } : g)) : s.panelGroups,
   }));
   const bands = { ...st.edgeBandConfig.rules }; delete bands[id];

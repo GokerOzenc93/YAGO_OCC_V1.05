@@ -732,7 +732,8 @@ function LayersPanel() {
       koyu çizgi · bağlayıcı çelik mavisi nokta (sabit dolu, hareketli halka) + deliklerin gireceği yüzde ince çizgi · turuncu yalnız seçimde.
    1) TEMSİLİ DOLAP (3B, döndürülebilir): her parça bir rol. Parçaya tık → seçilir; üzerindeki küçük kalem (ya da çift tık) → öteki parçalar
       animasyonla DAĞILIR, yalnız o parça kalır, kamera ona döner. ŞABLON (üstteki seçim): Standard · Blind corner (kör kapak + ekstra parça +
-      iç ekstra parça) · Corner (L gövde, iki arkalık + arka köşe dikmesi). Köşe dolabında kenar rolü çekirdekteki gibi KONUMA göre verilir
+      iç ekstra parça) · Corner (L gövde, iki arkalık + arka köşe dikmesi). Ortak roller YALNIZ Standard'da ayarlanır; öteki şablonlarda
+      soluk görünür, seçilmez (CAB_OWN). Taban: Plinth · Legs (ayakta baza rolleri yok). Köşe dolabında kenar rolü çekirdekteki gibi KONUMA göre verilir
       (kenarın baktığı gövde yüzünün rolü): dikmenin köşeye bakan kenarı "rear", serbest kenarı 1. arkalıkta "right", 2. arkalıkta "left".
    2) TEK PARÇA (düzenleme): kenara (ya da etiketine) tık → alttaki tabloda o kenarın satırı açılır: bant · bağlayıcı grubu · delik yüzü ·
       dizilim. Parçanın GENİŞ YÜZÜNE tık → delikler o yüze alınır (kenar seçiliyse o kenarın, değilse bütün kenarların). Bağlayıcı noktaları
@@ -750,6 +751,8 @@ const MESH_RAY = THREE.Mesh.prototype.raycast, NO_RAY = () => null;
 /** Temsili dolap (mm, gövde-yerel: x sol → sağ · y yukarı · z arka → ön). cw × cd = kolon (sol arka köşe) · bh × bd = kiriş (üst arka). */
 const CAB = { W: 900, H: 780, D: 540, T: 18, PL: 100, cw: 160, cd: 140, bh: 130, bd: 200 } as const;
 type CabBuild = 'panels' | 'railsH' | 'railsV';
+/** Örnek dolabın tabanı: baza ya da ayak (ayakta baza parçaları yok, yanlar alt panel hizasından başlar). */
+type CabBase = 'plinth' | 'legs';
 /** ÖRNEK DOLAP ŞABLONU: standart gövde · kör köşe (kör kapak + ekstra parça + iç ekstra parça) · köşe (L gövde + arka köşe dikmesi). Her şablon
  *  yalnız kendisinde bulunan rolleri taşır; ortak roller (yanlar, alt, üst …) hepsinde aynı kuralı gösterir. */
 type CabTemplate = 'cabinet' | 'blind' | 'corner';
@@ -763,11 +766,12 @@ type RoleAt = (d: Vec3, at: Vec3) => PanelEdgeDir | null;
 type CabPart = {
   id: string; key: CabKey; ax: 0 | 1 | 2; from: number; to: number; poly: Array<[number, number]>; pale?: boolean;
   plane?: Exclude<PanelPlane, 'any'>; hidden?: 1 | -1; roleAt?: RoleAt;
+  /** şablonda yalnız GÖSTERİLİR (seçilmez): kuralı Standard dolapta verilen ortak rol */ locked?: boolean;
 };
 /** Duvardaki / yandaki hacim (tıklanmaz): kolon · kiriş · komşu dolap. */
 type CabGhost = { label: string; min: Vec3; max: Vec3; labelAt: Vec3; order: number };
 /** Şablonun sahnesi: parçalar + hayalet hacimler + dağılmanın merkezi + dolaba bakış. */
-type CabScene = { parts: CabPart[]; ghosts: CabGhost[]; center: Vec3; goal: CamGoal };
+type CabScene = { parts: CabPart[]; ghosts: CabGhost[]; center: Vec3; goal: CamGoal; /** ayak noktaları (x, z) — ayaklı tabanda */ legs: Array<[number, number]> };
 const AXV = [new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, 0, 1)];
 const to3 = (ax: number, u: number, v: number, t: number): Vec3 => { const p: Vec3 = [0, 0, 0]; p[ax] = t; p[(ax + 1) % 3] = u; p[(ax + 2) % 3] = v; return p; };
 /** Kutu → parça: kalınlık = en küçük ölçü. */
@@ -778,12 +782,12 @@ function boxPart(key: CabKey, a: Vec3, b: Vec3, more?: Partial<CabPart>): CabPar
 /** Yatay parça: üstten çokgen (x, z köşeleri), `y` yüksekliğinde. */
 const flatPart = (key: CabKey, y: number, pts: Array<[number, number]>): CabPart => ({ id: key, key, ax: 1, from: y, to: y + CAB.T, poly: pts.map(([x, z]) => [z, x]) });
 /** STANDART DOLAP: sol arka köşede kolon, üst arkada kiriş (boks rolleri); üst / alt tam panel ya da yatay / dikey kayıtlar. */
-function cabinetParts(build: CabBuild): CabPart[] {
+function cabinetParts(build: CabBuild, legs: boolean): CabPart[] {
   const { W, H, D, T, PL, cw, cd, bh, bd } = CAB;
-  const yB = PL + T, yU = H - bh - T, zB = 18, xd = 500;
+  const yB = PL + T, yU = H - bh - T, zB = 18, xd = 500, y0 = legs ? PL : 0;
   const parts: CabPart[] = [
-    { id: 'leftSide', key: 'leftSide', ax: 0, from: 0, to: T, poly: [[0, cd], [H - bh, cd], [H - bh, bd], [H, bd], [H, D], [0, D]] },
-    { id: 'rightSide', key: 'rightSide', ax: 0, from: W - T, to: W, poly: [[0, 0], [H - bh, 0], [H - bh, bd], [H, bd], [H, D], [0, D]] },
+    { id: 'leftSide', key: 'leftSide', ax: 0, from: 0, to: T, poly: [[y0, cd], [H - bh, cd], [H - bh, bd], [H, bd], [H, D], [y0, D]] },
+    { id: 'rightSide', key: 'rightSide', ax: 0, from: W - T, to: W, poly: [[y0, 0], [H - bh, 0], [H - bh, bd], [H, bd], [H, D], [y0, D]] },
     boxPart('back', [cw + T, yB, 10], [W - T, yU, 18], { pale: true }),
     boxPart('columnSide', [cw, yB, 0], [cw + T, yU, cd + T]), boxPart('columnFront', [T, yB, cd], [cw, yU, cd + T]),
     { id: 'beamHoriz', key: 'beamHoriz', ax: 1, from: yU, to: yU + T, poly: [[zB, cw], [zB, W - T], [bd + T, W - T], [bd + T, T], [cd, T], [cd, cw]] },
@@ -791,7 +795,7 @@ function cabinetParts(build: CabBuild): CabPart[] {
     { id: 'divider', key: 'divider', ax: 0, from: xd, to: xd + T, poly: [[yB, zB], [yU, zB], [yU, bd + T], [H - T, bd + T], [H - T, D - 20], [yB, D - 20]] },
     { id: 'fixedShelf', key: 'fixedShelf', ax: 1, from: 430, to: 448, poly: [[zB, cw + T], [zB, xd], [D - 20, xd], [D - 20, T], [cd + T, T], [cd + T, cw + T]] },
     boxPart('adjustableShelf', [xd + T + 1, 330, zB + 2], [W - T - 1, 348, D - 45]),
-    boxPart('frontPlinth', [T, 0, D - 50 - T], [W - T, PL, D - 50]), boxPart('rearPlinth', [cw + T, 0, 60], [W - T, PL, 60 + T]),
+    ...(legs ? [] : [boxPart('frontPlinth', [T, 0, D - 50 - T], [W - T, PL, D - 50]), boxPart('rearPlinth', [cw + T, 0, 60], [W - T, PL, 60 + T])]),
   ];
   if (build === 'panels') {
     parts.push(boxPart('top', [T, H - T, bd], [W - T, H, D]),
@@ -808,14 +812,15 @@ function cabinetParts(build: CabBuild): CabPart[] {
 /** KÖR KÖŞE DOLABI (W = gövde eni · bw = kör kapağın eni · fw = ekstra parçanın eni): önün solu KÖR KAPAK ile kapalıdır (önüne komşu dolap
  *  gelir), sağında dar EKSTRA PARÇA, onun arkasında (gövdenin içinde) İÇ EKSTRA PARÇA durur; kalan açıklık asıl kapağındır. */
 const BLIND = { W: 1000, bw: 430, fw: 80 } as const;
-function blindParts(): CabPart[] {
-  const { H, D, T, PL } = CAB, { W, bw, fw } = BLIND, yB = PL + T, yU = H - T, zF = D + 2;
+function blindParts(legs: boolean): CabPart[] {
+  const { H, D, T, PL } = CAB, { W, bw, fw } = BLIND, yB = PL + T, yU = H - T, zF = D + 2, y0 = legs ? PL : 0;
   return [
-    boxPart('leftSide', [0, 0, 0], [T, H, D]), boxPart('rightSide', [W - T, 0, 0], [W, H, D]),
+    boxPart('leftSide', [0, y0, 0], [T, H, D]), boxPart('rightSide', [W - T, y0, 0], [W, H, D]),
     boxPart('bottom', [T, PL, 0], [W - T, PL + T, D]), boxPart('top', [T, H - T, 0], [W - T, H, D]),
     boxPart('back', [T, yB, 10], [W - T, yU, 18], { pale: true }),
-    boxPart('fixedShelf', [T, 430, 18], [W - T, 448, D - 40]),
-    boxPart('frontPlinth', [T, 0, D - 50 - T], [W - T, PL, D - 50]),
+    // İçeride iki sabit raf (kör bölüm dahil boydan boya)
+    boxPart('fixedShelf', [T, 330, 18], [W - T, 348, D - 40]), boxPart('fixedShelf', [T, 555, 18], [W - T, 573, D - 40], { id: 'fixedShelf#2' }),
+    ...(legs ? [] : [boxPart('frontPlinth', [T, 0, D - 50 - T], [W - T, PL, D - 50])]),
     boxPart('fillerInner', [bw - 22, yB, D - T], [bw + fw + 22, yU, D]),
     boxPart('blindDoor', [3, PL + 3, zF], [bw, H - 3, zF + T]),
     boxPart('filler', [bw + 3, PL + 3, zF], [bw + fw, H - 3, zF + T]),
@@ -841,8 +846,8 @@ const faceRoleAt = (faces: BodyFace[]): RoleAt => (d, at) => {
   }
   return best?.role ?? null;
 };
-function cornerParts(): CabPart[] {
-  const { H, T, PL } = CAB, { X, Z, L, pw } = CORNER, yB = PL + T, yU = H - T, b = 18, s = L - 20, p = L - 50;
+function cornerParts(legs: boolean): CabPart[] {
+  const { H, T, PL } = CAB, { X, Z, L, pw } = CORNER, yB = PL + T, yU = H - T, b = 18, s = L - 20, p = L - 50, y0 = legs ? PL : 0;
   const roleAt = faceRoleAt([
     { role: 'rear', n: [-1, 0, 0], min: [0, 0, 0], max: [0, H, Z] }, { role: 'rear', n: [0, 0, -1], min: [0, 0, 0], max: [X, H, 0] },
     { role: 'right', n: [1, 0, 0], min: [X, 0, 0], max: [X, H, L] }, { role: 'front', n: [1, 0, 0], min: [L, 0, L], max: [L, H, Z] },
@@ -850,8 +855,8 @@ function cornerParts(): CabPart[] {
   ]);
   const el: Array<[number, number]> = [[0, 0], [X - T, 0], [X - T, L], [L, L], [L, Z - T], [0, Z - T]];
   const parts: CabPart[] = [
-    boxPart('rightSide', [X - T, 0, 0], [X, H, L]),
-    boxPart('leftSide', [0, 0, Z - T], [L, H, Z], { plane: 'side', hidden: 1 }),
+    boxPart('rightSide', [X - T, y0, 0], [X, H, L]),
+    boxPart('leftSide', [0, y0, Z - T], [L, H, Z], { plane: 'side', hidden: 1 }),
     flatPart('bottom', PL, el), flatPart('top', H - T, el),
     boxPart('back', [10, yB, 10], [X - T, yU, b], { pale: true }),
     boxPart('back', [10, yB, b], [b, yU, Z - T], { id: 'back#2', pale: true, plane: 'frontal' }),
@@ -859,28 +864,37 @@ function cornerParts(): CabPart[] {
     boxPart('cornerPost', [b, yB, b], [b + pw, yU, b + T]),
     boxPart('cornerPost', [b, yB, b + T], [b + T, yU, b + T + pw], { id: 'cornerPost#2', plane: 'frontal' }),
     flatPart('fixedShelf', 430, [[b + pw, b], [X - T, b], [X - T, s], [s, s], [s, Z - T], [b, Z - T], [b, b + T + pw], [b + T, b + T + pw], [b + T, b + T], [b + pw, b + T]]),
-    boxPart('frontPlinth', [p, 0, p - T], [X - T, PL, p]),
-    boxPart('frontPlinth', [p - T, 0, p - T], [p, PL, Z - T], { id: 'frontPlinth#2', plane: 'frontal' }),
+    ...(legs ? [] : [boxPart('frontPlinth', [p, 0, p - T], [X - T, PL, p]), boxPart('frontPlinth', [p - T, 0, p - T], [p, PL, Z - T], { id: 'frontPlinth#2', plane: 'frontal' })]),
   ];
   return parts.map(q => ({ ...q, roleAt }));
 }
 /** Şablonda ilk seçili parça (şablonun asıl konusu). */
 const CAB_FIRST: Record<CabTemplate, string> = { cabinet: 'bottom', blind: 'blindDoor', corner: 'cornerPost' };
-function cabScene(template: CabTemplate, build: CabBuild): CabScene {
-  const { W, H, D, T, PL, cw, cd, bh, bd } = CAB;
+/** Şablonun KENDİ rolleri — yalnız bunlar o şablonda seçilip ayarlanır. Ortak roller (yanlar, alt / üst, raflar, arkalık, baza) Standard dolapta
+ *  tanımlanır; öteki şablonlarda yalnız görünür (kuralları oradan gelir, değiştirilemez). */
+const CAB_OWN: Record<CabTemplate, CabKey[] | null> = { cabinet: null, blind: ['blindDoor', 'filler', 'fillerInner'], corner: ['cornerPost'] };
+function cabScene(template: CabTemplate, build: CabBuild, base: CabBase): CabScene {
+  const sc = cabSceneOf(template, build, base === 'legs'), own = CAB_OWN[template];
+  return own ? { ...sc, parts: sc.parts.map(p => (own.includes(p.key) ? p : { ...p, locked: true })) } : sc;
+}
+function cabSceneOf(template: CabTemplate, build: CabBuild, legs: boolean): CabScene {
+  const { W, H, D, T, PL, cw, cd, bh, bd } = CAB, k = 70;   // k = ayağın alt panelin köşesinden içeri mesafesi
   if (template === 'blind') {
     const { W: bW, bw } = BLIND, z0 = D + T + 6;
     return {
-      parts: blindParts(), center: [bW / 2, H / 2, D / 2], goal: cabGoal('blind', [bW / 2 - 30, H / 2 - 28, D / 2 + 70], 2860),
+      legs: legs ? ([[k, k], [bW - k, k], [k, D - k], [bW - k, D - k]]) : [],
+      parts: blindParts(legs), center: [bW / 2, H / 2, D / 2], goal: cabGoal('blind', [bW / 2 - 30, H / 2 - 28, D / 2 + 70], 2860),
       ghosts: [{ label: 'NEXT CABINET', min: [-34, 0, z0], max: [bw - 14, PL, z0 + 400], labelAt: [bw / 2 - 30, PL + 2, z0 + 210], order: 1 }],
     };
   }
   if (template === 'corner') {
     const { X, Z } = CORNER;
-    return { parts: cornerParts(), center: [X / 2, H / 2, Z / 2], goal: cabGoal('corner', [X / 2 - 60, H / 2 - 34, Z / 2 - 50], 3420, [0.6, 0.3, 0.74]), ghosts: [] };
+    const { L } = CORNER;
+    return { legs: legs ? ([[k, k], [X - k, k], [X - k, L - k], [L - k, L - k], [L - k, Z - k], [k, Z - k]]) : [], parts: cornerParts(legs), center: [X / 2, H / 2, Z / 2], goal: cabGoal('corner', [X / 2 - 60, H / 2 - 34, Z / 2 - 50], 3420, [0.6, 0.3, 0.74]), ghosts: [] };
   }
   return {
-    parts: cabinetParts(build), center: [W / 2, H / 2, D / 2], goal: CAB_GOAL,
+    legs: legs ? ([[k, D - k], [W - k, D - k], [W - k, k], [cw + 50, k], [k, cd + 50]]) : [],
+    parts: cabinetParts(build, legs), center: [W / 2, H / 2, D / 2], goal: CAB_GOAL,
     ghosts: [
       { label: 'COLUMN', min: [-34, 0, -34], max: [cw, H - bh, cd], labelAt: [cw / 2 - 14, H * 0.3, cd + 2], order: 1 },
       { label: 'BEAM', min: [-34, H - bh, -34], max: [W + 34, H + 44, bd], labelAt: [W * 0.72, H + 18, bd + 2], order: 3 },
@@ -952,7 +966,7 @@ const RC = { face: '#f6f1e7', pale: '#fbf8f2', thick: '#e9dfce', hover: '#efe6d6
 /** Parçanın köşe renkleri: geniş yüzler fildişi · kalınlık yüzleri bir ton koyu (levhanın kenarı olduğu okunur). Kural renkle değil çizgiyle gösterilir. */
 function cabColors(geo: THREE.BufferGeometry, part: CabPart): THREE.BufferAttribute {
   const pos = geo.getAttribute('position'), nrm = geo.getAttribute('normal'), col = new Float32Array(pos.count * 3);
-  const tone = new THREE.Color(part.pale ? RC.pale : RC.face), thick = new THREE.Color(RC.thick);
+  const tone = new THREE.Color(part.pale || part.locked ? RC.pale : RC.face), thick = new THREE.Color(part.locked ? '#f1ebe0' : RC.thick);
   for (let i = 0; i < pos.count; i++) {
     const n = [nrm.getX(i), nrm.getY(i), nrm.getZ(i)], a = [0, 1, 2].reduce((m, k) => (Math.abs(n[k]) > Math.abs(n[m]) ? k : m), 0);
     const c = a === part.ax ? tone : thick;
@@ -1004,8 +1018,8 @@ function CabinetPartMesh({ part, info, state, mode, bandOf, paintSig, faceTint, 
         onPointerOut={() => { if (edit) onFaceHover?.(null); else onOut?.(); cursor(''); }}>
         <meshStandardMaterial vertexColors roughness={0.95} polygonOffset polygonOffsetFactor={1} polygonOffsetUnits={1} color={state === 'hover' ? '#f1e6d4' : '#ffffff'} />
       </mesh>
-      <Line points={lines} segments color={RC.line} lineWidth={edit ? 1.1 : 0.9} raycast={NO_RAY} />
-      {bands.length > 1 && <Line points={bands} segments color={RC.ink} lineWidth={edit ? 2.6 : 1.7} raycast={NO_RAY} renderOrder={5} />}
+      <Line points={lines} segments color={part.locked ? '#cdc5b9' : RC.line} lineWidth={edit ? 1.1 : 0.9} raycast={NO_RAY} />
+      {bands.length > 1 && <Line points={bands} segments color={part.locked ? '#9c948a' : RC.ink} lineWidth={edit ? 2.6 : part.locked ? 1.3 : 1.7} raycast={NO_RAY} renderOrder={5} />}
       {sel && !edit && (
         <>
           <mesh geometry={geo} raycast={NO_RAY} renderOrder={20}><meshBasicMaterial color={RC.sel} transparent opacity={0.06} depthTest={false} depthWrite={false} /></mesh>
@@ -1034,6 +1048,24 @@ function CabinetGhost({ min, max, label, labelAt }: { min: Vec3; max: Vec3; labe
           <span style={{ fontFamily: UI_FONT, fontSize: 8, fontWeight: 600, letterSpacing: '0.12em', color: '#a39b91', whiteSpace: 'nowrap' }}>{label}</span>
         </Html>
       )}
+    </group>
+  );
+}
+/** Ayaklar (tıklanmaz): alt panelin altında silindir + taban diski. */
+function CabinetLegs({ pts, h }: { pts: Array<[number, number]>; h: number }) {
+  const geo = useMemo(() => new THREE.CylinderGeometry(19, 19, h - 8, 20).translate(0, (h + 8) / 2, 0), [h]);
+  const foot = useMemo(() => new THREE.CylinderGeometry(27, 27, 8, 20).translate(0, 4, 0), []);
+  const lines = useMemo(() => pts.flatMap(([x, z]) => [geo, foot].flatMap(g => edgeSegments(g).map(q => [q[0] + x, q[1], q[2] + z] as Vec3))), [pts, geo, foot]);
+  useEffect(() => () => { geo.dispose(); foot.dispose(); }, [geo, foot]);
+  return (
+    <group>
+      {pts.map(([x, z], i) => (
+        <group key={i} position={[x, 0, z]}>
+          <mesh geometry={geo} raycast={NO_RAY}><meshStandardMaterial color={RC.thick} roughness={1} /></mesh>
+          <mesh geometry={foot} raycast={NO_RAY}><meshStandardMaterial color="#ddd3c3" roughness={1} /></mesh>
+        </group>
+      ))}
+      <Line points={lines} segments color={RC.line} lineWidth={0.8} raycast={NO_RAY} />
     </group>
   );
 }
@@ -1287,6 +1319,10 @@ const CAB_BUILD_SEG: SegItem[] = [
   { key: 'railsH', label: 'Traverses H', title: 'Sample cabinet with horizontal (lying) traverses at the top and bottom, front and rear' },
   { key: 'railsV', label: 'Traverses V', title: 'Sample cabinet with vertical (standing) traverses at the top and bottom, front and rear' },
 ];
+const CAB_BASE_SEG: SegItem[] = [
+  { key: 'plinth', label: 'Plinth', title: 'Sample cabinet on a plinth — the plinth roles can be set' },
+  { key: 'legs', label: 'Legs', title: 'Sample cabinet on legs — no plinth, the sides start at the bottom panel' },
+];
 const CAB_TEMPLATE_SEG: SegItem[] = [
   { key: 'cabinet', label: 'Standard', title: 'Standard cabinet — sides, top / bottom, shelves, divider, plinths and the panels boxing a column / beam' },
   { key: 'blind', label: 'Blind corner', title: 'Blind corner cabinet — the blind door, the extra piece next to it and the inner extra piece behind it' },
@@ -1307,16 +1343,16 @@ const RulesLegend = () => (
  *  görünüm. Dolap: parçaya tık → seçilir, üzerindeki küçük kalem / çift tık → düzenleme. Düzenleme (`edit`): öteki parçalar dağılır, kamera
  *  seçili parçaya döner; kenar / etiket tık → `onEdge`, geniş yüz tık → `onFace` (delik yüzü). Sol sürükle her iki kipte döndürür. */
 function RulesCabinet({ scene, selId, selLabel, typeOfKey, rulesOf, paintSig, sets, connectors, edit, edge, hover, view, faceInfo,
-  template, build, onSel, onEdit, onExit, onEdge, onHover, onFace, onTurn, onTemplate, onBuild }: {
+  template, build, base, onSel, onEdit, onExit, onEdge, onHover, onFace, onTurn, onTemplate, onBuild, onBase }: {
   scene: CabScene; /** seçili parça (şablonda tekil kimlik) */ selId: string; selLabel: string; typeOfKey: (k: CabKey) => PanelTypeId;
   rulesOf: (type: PanelTypeId, role: PanelEdgeDir) => RoleRule; paintSig: string;
   sets: ConnectorLayoutSet[]; connectors: Connector[]; edit: boolean; edge: PanelEdgeDir | null; hover: PanelEdgeDir | null;
   /** düzenlemede bakılan geniş yüz (`turn` artınca kamera o yüze yeniden döner) */ view: { side: 1 | -1; turn: number };
   /** geniş yüzün adı + o yüze tıklanınca ne olacağı (`scope` yok = bağlayıcılı kenar yok: tık bir şey yapmaz) */
   faceInfo: (sign: 1 | -1) => { label: string; current: boolean; scope: string | null } | null;
-  template: CabTemplate; build: CabBuild; onSel: (id: string) => void; onEdit: (id: string) => void; onExit: () => void; onEdge: (r: PanelEdgeDir) => void;
+  template: CabTemplate; build: CabBuild; base: CabBase; onSel: (id: string) => void; onEdit: (id: string) => void; onExit: () => void; onEdge: (r: PanelEdgeDir) => void;
   onHover: (r: PanelEdgeDir | null) => void; onFace: (sign: 1 | -1) => void; /** öteki geniş yüze dön (`seen` = şu an bakılan) */ onTurn: (seen: 1 | -1) => void;
-  onTemplate: (t: CabTemplate) => void; onBuild: (b: CabBuild) => void;
+  onTemplate: (t: CabTemplate) => void; onBuild: (b: CabBuild) => void; onBase: (b: CabBase) => void;
 }) {
   const [over, setOver] = useState<string | null>(null);
   const [face, setFace] = useState<1 | -1 | null>(null);
@@ -1330,7 +1366,7 @@ function RulesCabinet({ scene, selId, selLabel, typeOfKey, rulesOf, paintSig, se
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
-  const { parts, ghosts, center } = scene;
+  const { parts, ghosts, center, legs } = scene;
   const infos = useMemo(() => parts.map(partInfo), [parts]);
   const selAt = parts.findIndex(p => p.id === selId), selPart = selAt >= 0 ? parts[selAt] : null, selInfo = selPart ? infos[selAt] : null;
   const goal = edit && selPart && selInfo ? partGoal(selPart, selInfo, view.side, view.turn, aspect) : scene.goal;
@@ -1353,6 +1389,8 @@ function RulesCabinet({ scene, selId, selLabel, typeOfKey, rulesOf, paintSig, se
                 <div data-cab-build><Segmented fit items={CAB_BUILD_SEG} active={build} height={22} onPick={k => onBuild(k as CabBuild)} /></div>
               </>
             )}
+            <span className={BAR_CAP} title="What the sample cabinet stands on">Base</span>
+            <div data-cab-base><Segmented fit items={CAB_BASE_SEG} active={base} height={22} onPick={k => onBase(k as CabBase)} /></div>
           </>
         ) : (
           <>
@@ -1377,12 +1415,17 @@ function RulesCabinet({ scene, selId, selLabel, typeOfKey, rulesOf, paintSig, se
               <CabinetGhost label={edit ? null : g.label} min={g.min} max={g.max} labelAt={g.labelAt} />
             </Scatter>
           ))}
+          {legs.length > 0 && (
+            <Scatter key={`${template}:legs`} away={edit} order={2} origin={center} center={[center[0], CAB.PL / 2, center[2]]}>
+              <CabinetLegs pts={legs} h={CAB.PL} />
+            </Scatter>
+          )}
           {parts.map((p, i) => {
             const info = infos[i], t = typeOfKey(p.key), isSel = p.id === selId, m = marks[i];
             return (
               <Scatter key={`${template}:${p.id}`} away={edit && !isSel} order={i} center={info.center} origin={center}>
                 <CabinetPartMesh part={p} info={info} paintSig={`${t}|${paintSig}`} bandOf={r => rulesOf(t, r).band} state={isSel ? 'sel' : p.id === over ? 'hover' : 'idle'}
-                  mode={!edit ? 'pick' : isSel ? 'edit' : 'off'} faceTint={isSel && fi?.scope && !fi.current ? face : null}
+                  mode={!edit ? (p.locked ? 'off' : 'pick') : isSel ? 'edit' : 'off'} faceTint={isSel && fi?.scope && !fi.current ? face : null}
                   onOver={() => setOver(p.id)} onOut={() => setOver(h => (h === p.id ? null : h))} onPick={() => onSel(p.id)} onEdit={() => onEdit(p.id)}
                   onFaceHover={setFace} onFace={onFace} />
                 <PartMarksView key={isSel && !edit ? 'xray' : 'solid'} marks={m} look={isSel && !edit ? 'xray' : 'solid'} detail={isSel} />
@@ -1405,6 +1448,7 @@ function RulesCabinet({ scene, selId, selLabel, typeOfKey, rulesOf, paintSig, se
             <span className="flex-1 min-w-0 truncate">
               <b className="font-semibold text-stone-700">{selLabel}</b>
               {overPart ? <> · {bandTypeDef(typeOfKey(overPart.key))?.label}</> : ' · double-click to edit'}
+              {template !== 'cabinet' && <span data-rules-locked title="Sides, top / bottom, shelves, back and plinth take their rules from the Standard cabinet — set them there"> · other panels follow Standard</span>}
             </span>
           ) : (
             <span className="flex-1 min-w-0 truncate" data-rules-hint>
@@ -2371,6 +2415,7 @@ function PanelRulesPanel({ onEditLayout }: { /** seti Connector layout bölümü
   /** Parçada gösterilen rol: yerleşik rolün kendisi ya da kopyalarından biri (rol başına son seçilen). */
   const [shown, setShown] = useState<Partial<Record<CabKey, PanelTypeId>>>({});
   const [build, setBuild] = useState<CabBuild>('panels');
+  const [base, setBase] = useState<CabBase>('plinth');
   const [edit, setEdit] = useState(false);
   const [edge, setEdge] = useState<PanelEdgeDir | null>(null);
   const [hover, setHover] = useState<PanelEdgeDir | null>(null);
@@ -2384,7 +2429,7 @@ function PanelRulesPanel({ onEditLayout }: { /** seti Connector layout bölümü
   const [fold, setFold] = useState<'faces' | 'band' | 'body' | null>(null);
   const [openSurface, setOpenSurface] = useState<PanelSurface | null>(null);
 
-  const scene = useMemo(() => cabScene(template, build), [template, build]), parts = scene.parts;
+  const scene = useMemo(() => cabScene(template, build, base), [template, build, base]), parts = scene.parts;
   const part = parts.find(p => p.id === selId) ?? parts[0], selKey = part.key, info = useMemo(() => partInfo(part), [part]);
   const typeOfKey = (k: CabKey): PanelTypeId => liveType(shown[k], cfg) ?? k;
   const sel = typeOfKey(selKey), def = bandTypeDef(sel, cfg)!, copies = copiesOf(selKey, cfg);
@@ -2469,9 +2514,10 @@ function PanelRulesPanel({ onEditLayout }: { /** seti Connector layout bölümü
       <div className={edit ? 'sticky top-0 z-30 -mx-1.5 -mt-1.5 px-1.5 pt-1.5 pb-1.5' : ''} style={edit ? { background: '#f8f6f2', boxShadow: '0 6px 10px -8px rgba(40,30,20,0.18)' } : undefined} onClick={stop}>
         <div className={RULE_CARD}>
           <RulesCabinet scene={scene} selId={part.id} selLabel={def.label} typeOfKey={typeOfKey} rulesOf={rulesOf} paintSig={paintSig} sets={sets} connectors={connectors}
-            edit={edit} edge={cur} hover={hover} view={view} faceInfo={faceInfo} template={template} build={build}
+            edit={edit} edge={cur} hover={hover} view={view} faceInfo={faceInfo} template={template} build={build} base={base}
             onSel={pickPart} onEdit={id => enterEdit(id)} onExit={exitEdit} onEdge={openEdge} onHover={setHover} onFace={onFace} onTurn={seen => setView(v => ({ side: seen > 0 ? -1 : 1, turn: v.turn + 1 }))}
             onTemplate={t => { setTemplate(t); pickPart(CAB_FIRST[t]); }}
+            onBase={b => { setBase(b); if (b === 'legs' && /Plinth$/.test(selKey)) pickPart('bottom'); }}
             onBuild={b => { setBuild(b); if (/Rail[HV]$|^top$|^bottom$/.test(selKey)) pickPart(b === 'panels' ? 'bottom' : b === 'railsH' ? 'bottomFrontRailH' : 'bottomFrontRailV'); }} />
         </div>
       </div>
@@ -2498,14 +2544,14 @@ function PanelRulesPanel({ onEditLayout }: { /** seti Connector layout bölümü
             <button type="button" data-rules-edit-btn title={`Edit ${def.label}: the other panels move aside and you set its edges on the panel itself`} onClick={() => enterEdit()} className={`${BAR_BTN} ring-1 ring-[#e3ddd4]`}><Pencil size={12} strokeWidth={2} />Edit</button>
           )}
         </div>
-        {/* Kopyanın adı + silme (düzenlemede) */}
-        {edit && isTypeCopy(sel) && (
+        {/* Kopyanın adı + silme (dolapta da düzenlemede de: kopya kaç panele verilmiş olursa olsun silinir, paneller tabana döner) */}
+        {isTypeCopy(sel) && (
           <div className="px-2 pb-1.5 flex items-center gap-1" data-copy-tools>
             <CopyNameField key={sel} id={sel} name={def.label} focusKey={nameFocus} />
             <button type="button" data-copy-delete title={`Delete the role “${def.label}”`} onClick={() => setTool(t => (t === 'delete' ? null : 'delete'))} className={`${DEL_BTN} ${tool === 'delete' ? '!text-red-600 !bg-red-50' : ''}`}><Trash2 size={12} strokeWidth={1.9} /></button>
           </div>
         )}
-        {edit && tool === 'delete' && (
+        {isTypeCopy(sel) && tool === 'delete' && (
           <div className="mx-2 mb-1.5 rounded-[8px] bg-[#faf8f5] ring-1 ring-[#e3ddd4] px-2.5 py-1.5 flex items-center gap-2" data-copy-confirm>
             <span className="flex-1 min-w-0 text-[11px] text-stone-600">Delete <b className="font-semibold text-stone-800">{def.label}</b>? {uses ? `${uses} panel${uses === 1 ? '' : 's'} carry it — they go back to ${panelTypeLabel(selKey)}.` : 'No panel carries it.'}</span>
             <button type="button" onClick={remove} className="shrink-0 h-[24px] px-2.5 rounded-[6px] bg-red-600 hover:bg-red-700 text-white text-[11px] font-semibold">Delete</button>
