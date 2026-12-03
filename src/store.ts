@@ -473,7 +473,7 @@ export type BasePanelTypeId =
   // köşe dolapları: kör kapak · ekstra parça (kör kapağın yanındaki dolgu) · iç ekstra parça · arka köşe dikmesi (iki arkalığın birleştiği kayıt)
   | 'blindDoor' | 'filler' | 'fillerInner' | 'cornerPost'
   // çekmece kasası: sol / sağ yan · ön · arka · taban (Accessories › Drawer box; kuralları Panel rules › Drawer box sayfasında)
-  | 'drawerLeft' | 'drawerRight' | 'drawerFront' | 'drawerBack' | 'drawerBottom' | 'free';
+  | 'drawerLeft' | 'drawerRight' | 'drawerFront' | 'drawerBack' | 'drawerBottom' | 'drawerDoor' | 'free';
 /** Panel tipi: yerleşik tip ya da onun KOPYASI (`<taban>~<kimlik>` — Accessories › Panel rules'ta "Duplicate"). Kopya tabanının yerine geçer
  *  (aynı düzlem, aynı yüzeylerde sunulur), kendi adı ve kendi kenar kuralları (bağlayıcı + bant) vardır: "Fixed shelf 2 — arkada bağlayıcı yok". */
 export type PanelTypeId = BasePanelTypeId | `${BasePanelTypeId}~${string}`;
@@ -588,7 +588,7 @@ export const DEFAULT_EDGE_BANDS: EdgeBandConfig = {
     topFrontRailH: frontBand(), bottomFrontRailH: frontBand(), topFrontRailV: { bottom: 1 }, bottomFrontRailV: { top: 1 },
     columnSide: frontBand(), beamHoriz: frontBand(), door: { top: 1, bottom: 1, left: 1, right: 1 },
     // çekmece kasası: duvarların görünen üst kenarı
-    drawerLeft: { top: 1 }, drawerRight: { top: 1 }, drawerFront: { top: 1 }, drawerBack: { top: 1 },
+    drawerLeft: { top: 1 }, drawerRight: { top: 1 }, drawerFront: { top: 1 }, drawerBack: { top: 1 }, drawerDoor: { top: 1, bottom: 1, left: 1, right: 1 },
   },
   presets: [0.4, 0.8, 1, 2], brush: 1, skipJoints: true, deduct: true,
 };
@@ -640,20 +640,33 @@ export interface Connector {
    arkalık grubu: çakma ya da kanallı). Kasa kendi sade sahnesinde ("atölye") kurulur; orada panellere oklar, çizim ve roller aynen uygulanır.
    Kütüphane kaydı ayarları + atölyedeki gövdenin tam dökümünü (snapshot) tutar; yeniden açılınca döküm geri yüklenir. */
 export type DrawerBoxType = 'wood' | 'metal';
-export type DrawerPartKey = 'left' | 'right' | 'front' | 'back';
+/** Kasanın dört duvarı (köşe birleşimi bunlar arasında). */
+export type DrawerWallKey = 'left' | 'right' | 'front' | 'back';
+/** VF işareti: duvarlar + TEMSİLİ KAPAK (kasanın önünde, küpün içinde en önde; ön duvar varsa onun önüne, yoksa ön duvarın yerine). */
+export type DrawerPartKey = DrawerWallKey | 'door';
 export type DrawerSlot = DrawerPartKey | 'bottom';
 /** Köşeler (yukarıdan bakış, ön aşağıda): ön-sol · ön-sağ · arka-sol · arka-sağ. */
 export type DrawerCornerKey = 'fl' | 'fr' | 'bl' | 'br';
 /** Köşede hangi parça geçer: 'side' = yan boydan boya, ön / arka yanların arasında · 'cross' = ön / arka boydan boya, yan onların arasında. */
 export type DrawerJoin = 'side' | 'cross';
+/** Eski (1. aşama) kayıtlarda tabanın tek bağlanışı — okunurken `rel`e çevrilir. */
 export type DrawerBottomMount = 'nailed' | 'grooved';
+/** Tabanın BİR kenardaki birleşimi: 'groove' = taban o parçanın kanalına girer · 'nail' = parça tabanın ÜSTÜNE oturur (kısalır, taban altını
+ *  örter) · 'butt' = taban parçanın iç yüzünde biter (yalnız kapak; kapak kısaltılamaz). */
+export type DrawerBottomRel = 'groove' | 'nail' | 'butt';
 export interface DrawerBoxConfig {
   type: DrawerBoxType;
-  parts: Record<DrawerPartKey, { on: boolean; thickness: number }>;
+  parts: Record<DrawerWallKey, { on: boolean; thickness: number }>;
   joins: Record<DrawerCornerKey, DrawerJoin>;
-  /** Taban: `start` = kanal başlangıcı (yanların alt kenarından tabanın alt yüzüne), `inset` = kanala giriş, `clear` = kanal payı
-   *  (above = tabanın üstünde, below = altında, depth = kanal dibinde). Çakma tabanda yalnız kalınlık okunur. */
-  bottom: { on: boolean; mount: DrawerBottomMount; thickness: number; start: number; inset: number; clear: { above: number; below: number; depth: number } };
+  /** Temsili kapak: küpün önünde `thickness` kadar (küp derinliği = kasa + kapak), kasayı `overlay` kadar taşar (yanlar, üst, alt). */
+  door: { on: boolean; thickness: number; overlay: { side: number; top: number; bottom: number } };
+  /** Taban: `rel` = kenar başına birleşim (ön duvar yoksa ön kenar kapağa bakar: `door`), `start` = kanal başlangıcı (yanların alt kenarından
+   *  tabanın alt yüzüne; hiçbir kenar kanallı değilse 0), `inset` = kanala giriş, `clear` = kanal payı (above / below / depth). */
+  bottom: {
+    on: boolean; rel: Record<DrawerWallKey | 'door', DrawerBottomRel>; thickness: number; start: number; inset: number;
+    clear: { above: number; below: number; depth: number };
+    /** @deprecated 1. aşama kaydı — yalnız okunur. */ mount?: DrawerBottomMount;
+  };
 }
 /** Kütüphanedeki kasa: `size` atölyedeki örnek küpün ölçüsü (kasa dolaba yerleşince ölçü dolaptan gelir, paneller küpü izler). */
 export interface DrawerBox {
@@ -670,17 +683,26 @@ export const DRAWER_BOX_DEFAULTS: Record<DrawerBoxType, { config: DrawerBoxConfi
       type: 'wood',
       parts: { left: { on: true, thickness: 16 }, right: { on: true, thickness: 16 }, front: { on: true, thickness: 16 }, back: { on: true, thickness: 16 } },
       joins: { fl: 'side', fr: 'side', bl: 'side', br: 'side' },
-      bottom: { on: true, mount: 'grooved', thickness: 8, start: 10, inset: 8, clear: { above: 0.5, below: 0.5, depth: 1 } },
+      door: { on: true, thickness: 18, overlay: { side: 20, top: 30, bottom: 15 } },
+      // Sık kullanılan kuruluş: yanlar kanallı, ön ve arka tabanın üstüne oturur.
+      bottom: {
+        on: true, rel: { left: 'groove', right: 'groove', front: 'nail', back: 'nail', door: 'groove' }, thickness: 8, start: 10, inset: 8,
+        clear: { above: 0.5, below: 0.5, depth: 1 },
+      },
     },
   },
-  // Metal kutu: yanlar metal profil (ince), tahta ön parça yok — klapa doğrudan yanlara bağlanır; arka ve taban tahta, taban yanların altında.
+  // Metal kutu: yalnız tahta TABAN ve ARKA. Yanlar metal profildir (panel değil — rayla birlikte gelir), tahta ön yok: kapak profillere bağlanır.
   metal: {
     size: { w: 500, h: 120, d: 450 },
     config: {
       type: 'metal',
-      parts: { left: { on: true, thickness: 13 }, right: { on: true, thickness: 13 }, front: { on: false, thickness: 16 }, back: { on: true, thickness: 16 } },
+      parts: { left: { on: false, thickness: 13 }, right: { on: false, thickness: 13 }, front: { on: false, thickness: 16 }, back: { on: true, thickness: 16 } },
       joins: { fl: 'side', fr: 'side', bl: 'side', br: 'side' },
-      bottom: { on: true, mount: 'nailed', thickness: 16, start: 10, inset: 8, clear: { above: 0.5, below: 0.5, depth: 1 } },
+      door: { on: true, thickness: 18, overlay: { side: 20, top: 30, bottom: 15 } },
+      bottom: {
+        on: true, rel: { left: 'nail', right: 'nail', front: 'nail', back: 'nail', door: 'butt' }, thickness: 16, start: 10, inset: 8,
+        clear: { above: 0.5, below: 0.5, depth: 1 },
+      },
     },
   },
 };
@@ -694,6 +716,11 @@ export const DEFAULT_QUICK_BODY: QuickBodyConfig = {
   top: DEFAULT_RAILS, bottom: DEFAULT_RAILS,
 };
 
+/** ÇEKMECE KASASI PENCERESİ: atölye açıkken çalışma alanı tek pencereye dönüşür — başlık şeridi + solda ayar sütunu (kenar çubuğu) + sağda
+ *  kasanın sahnesi (3B görünüm) + en sağda Drawing paneli. `pad` = pencerenin çalışma alanı kenarına boşluğu · `bar` = başlık şeridi ·
+ *  `col` = ayar sütununun eni · `foot` = alttaki durum + komut satırlarının yüksekliği. Yerleşimi Sidebar (Ui), DraftViewport + DrawingPanel
+ *  (DraftView) ve pencere çerçevesi (Accessories.DrawerWorkshopBar) aynı sayılardan kurar. */
+export const DRAWER_WINDOW = { pad: 12, bar: 42, col: 500, foot: 64 } as const;
 export interface Shape {
   id: string; type: string;
   position: [number, number, number];
@@ -842,6 +869,10 @@ export interface AppState {
   drawerEdit: DrawerEdit | null; setDrawerEdit: (e: DrawerEdit | null) => void;
   /** Atölyede üzerine gelinen / sahnede vurgulanan yuva (arayüz ↔ sahne ortak). */
   drawerHover: DrawerSlot | null; setDrawerHover: (k: DrawerSlot | null) => void;
+  /** Temsili kapak görünsün mü (yalnız görünüm: kapak yerinde durur, tabanın kanalı vb. etkilenmez). */
+  drawerDoorShown: boolean; setDrawerDoorShown: (v: boolean) => void;
+  /** Seçili çekmece parçasında vurgulanan kenar (kenar tablosunda üzerine gelinen / seçili satır: kenar rolü) — atölye sahnesinde yanar. */
+  drawerEdgeMark: string | null; setDrawerEdgeMark: (k: string | null) => void;
   /* PANEL TİPLERİ + BAĞLAYICILAR (ConnectorService): kütüphane kaydı (IndexedDB), burada canlı kopya. */
   connectors: Connector[]; upsertConnector: (c: Connector) => void; removeConnector: (id: string) => void; setConnectors: (list: Connector[]) => void;
   connectorLayouts: ConnectorLayoutSet[]; setConnectorLayouts: (list: ConnectorLayoutSet[]) => void;
@@ -1167,6 +1198,8 @@ export const useAppStore = create<AppState>((set, get) => ({
   drawerBoxes: [], setDrawerBoxes: (list) => set({ drawerBoxes: list }),
   drawerEdit: null, setDrawerEdit: (e) => set({ drawerEdit: e, drawerHover: null }),
   drawerHover: null, setDrawerHover: (k) => set((s) => (s.drawerHover === k ? s : { drawerHover: k })),
+  drawerDoorShown: true, setDrawerDoorShown: (v) => set({ drawerDoorShown: v }),
+  drawerEdgeMark: null, setDrawerEdgeMark: (k) => set((s) => (s.drawerEdgeMark === k ? s : { drawerEdgeMark: k })),
   connectors: [], upsertConnector: (c) => set((s) => ({ connectors: upsertById(s.connectors, c) })),
   removeConnector: (id) => set((s) => ({ connectors: s.connectors.filter(x => x.id !== id) })), setConnectors: (list) => set({ connectors: list }),
   connectorLayouts: [], setConnectorLayouts: (list) => set({ connectorLayouts: list }),

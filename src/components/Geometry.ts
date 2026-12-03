@@ -2616,15 +2616,16 @@ export const postExtrudeStepsOf = (panel: Shape | undefined | null): ExtrudeStep
 /** Adımın durduğu liste (çizim öncesi / sonrası). */
 const extrudeListOf = (panel: Shape, stepId: string): ExtrudeListKey => (postExtrudeStepsOf(panel).some(s => s.id === stepId) ? 'postExtrudeSteps' : 'extrudeSteps');
 
+// Taşıma adımlarındaki gibi store'daki güncel panel okunur: liste bir görünüm kopyası verebilir (çekmece kapağı taşma adımlarını göstermez).
 export function updateExtrudeStep(panelShape: Shape, stepId: string, newValue: number, updateShape: UpdateShape): Promise<boolean> {
-  const key = extrudeListOf(panelShape, stepId);
-  const steps = extrudeStepsOf(panelShape, key).map(s => (s.id === stepId ? { ...s, value: newValue } : s));
-  return commitAndRebuild(panelShape, { [key]: steps }, updateShape);
+  const fresh = freshShape(panelShape), key = extrudeListOf(fresh, stepId);
+  const steps = extrudeStepsOf(fresh, key).map(s => (s.id === stepId ? { ...s, value: newValue } : s));
+  return commitAndRebuild(fresh, { [key]: steps }, updateShape);
 }
 
 export function deleteExtrudeStep(panelShape: Shape, stepId: string, updateShape: UpdateShape): Promise<boolean> {
-  const key = extrudeListOf(panelShape, stepId);
-  return commitAndRebuild(panelShape, { [key]: extrudeStepsOf(panelShape, key).filter(s => s.id !== stepId) }, updateShape);
+  const fresh = freshShape(panelShape), key = extrudeListOf(fresh, stepId);
+  return commitAndRebuild(fresh, { [key]: extrudeStepsOf(fresh, key).filter(s => s.id !== stepId) }, updateShape);
 }
 
 export async function confirmPanelMoveRef(): Promise<boolean> {

@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Line, Html } from '@react-three/drei';
 import { useThree, useFrame } from '@react-three/fiber';
-import { useAppStore, OrthoMode, SnapType, type Shape, type SketchFeature, childPanelsOf, requestRebuild, shapeById, vfOfPanel } from '../store';
+import { useAppStore, OrthoMode, SnapType, type Shape, type SketchFeature, childPanelsOf, requestRebuild, shapeById, vfOfPanel, DRAWER_WINDOW } from '../store';
 import {
   createFaceHighlightGeometry, sketchFrameGeometry, genId, getFacesAndGroups, getShapeMatrix, groupIndexOfFace, placeSketchShapes,
   rebuildBodySolid, setSketchSuppressed, sketchFrameOf, sketchVarsOf, SKETCH_HIDDEN_VARS, fitDrivenBody, shiftBodyLocal, type SketchFrame,
@@ -1669,6 +1669,7 @@ export const DrawingPanel: React.FC = () => {
   const activePlane = useDraft(s => s.activePlane), planePick = useDraft(s => s.planePick);
   const planeLabel = useDraft(s => (s.activePlane === GROUND_PLANE.id ? 'No face' : s.planes.find(p => p.id === s.activePlane)?.label ?? 'Face'));
   const candLabel = useDraft(s => s.planeCandidate?.label ?? null), iso = useDraft(s => s.isolate), session = useDraft(s => s.session);
+  const win = useAppStore(s => !!s.drawerEdit);   // çekmece kasası penceresi: panel pencerenin içinde durur
   const ortho = useAppStore(s => s.orthoMode) === OrthoMode.ON, toggleOrtho = useAppStore(s => s.toggleOrthoMode);
   const snapOn = useAppStore(s => s.snapEnabled), setSnapOn = useAppStore(s => s.setSnapEnabled);
   const snapSettings = useAppStore(s => s.snapSettings), toggleSnap = useAppStore(s => s.toggleSnapSetting);
@@ -1738,7 +1739,7 @@ export const DrawingPanel: React.FC = () => {
 
   return (
     <div className="dp-root" style={{
-      position: 'absolute', top: 0, right: 0, bottom: 64, width: PANEL_W, zIndex: 35,
+      position: 'absolute', top: win ? DRAWER_WINDOW.pad + DRAWER_WINDOW.bar : 0, right: win ? DRAWER_WINDOW.pad : 0, bottom: DRAWER_WINDOW.foot + (win ? DRAWER_WINDOW.pad : 0), width: PANEL_W, zIndex: 35,
       transform: open ? 'translateX(0)' : `translateX(${PANEL_W}px)`, transition: `transform ${PANEL_SLIDE_MS}ms cubic-bezier(0.4,0,0.2,1)`,
     }}>
       <style>{PANEL_CSS}</style>
@@ -1873,7 +1874,13 @@ export const DraftViewport: React.FC<{ children: React.ReactNode }> = ({ childre
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
   }, [sb]);
-  return <div ref={boxRef} data-yago-viewport="" style={{ position: 'absolute', top: 0, left, bottom: 0, right: inset }}>{children}</div>;
+  // Çekmece kasası penceresi: görünüm pencerenin SAHNESİ olur — başlık şeridinin altında, kenar boşluğu kadar içeride, alt satırların üstünde.
+  const win = useAppStore(st => !!st.drawerEdit), W = DRAWER_WINDOW;
+  return (
+    <div ref={boxRef} data-yago-viewport="" style={{ position: 'absolute', top: win ? W.pad + W.bar : 0, left, bottom: win ? W.foot + W.pad : 0, right: inset + (win ? W.pad : 0) }}>
+      {children}
+    </div>
+  );
 };
 
 /** Durum çubuğu parçası: etkin düzlem, çizim nesnesi sayısı ve imleç koordinatı. */

@@ -1401,15 +1401,25 @@ export async function setBackThickness(groupId: string, t: number): Promise<void
   await writeBackGroup(group, { thickness: v });
 }
 /** Grup varsayılanlarını tek seferde yazar (hızlı gövde); parça başına tip / setback / giriş silinir, bölme ve biniler korunur. */
-export async function setBackDefaults(groupId: string, d: { placement: BackPlacement; thickness: number; setback: number; inset: number; grooveClear: BackGrooveClear }): Promise<void> {
+/** Grubun varsayılanları; parça başına tip / setback / giriş üzerine yazmaları silinir. İsteğe bağlı (çekmece tabanı gibi çağıranlar):
+ *  `edgeRel` kenar ilişkileri (null = hepsi kanallı), `leafInset` tüm parçalara kenar başına giriş, `depthRef` derinlik referansı — tek yazım. */
+export async function setBackDefaults(groupId: string, d: {
+  placement: BackPlacement; thickness: number; setback: number; inset: number; grooveClear: BackGrooveClear;
+  edgeRel?: BackGroup['edgeRel'] | null; leafInset?: Partial<BackEdgeGaps>; depthRef?: BackBoundRef;
+}): Promise<void> {
   const group = groupById(groupId);
   if (!group) return;
   const t = Math.max(1, round1(d.thickness));
   if (Math.abs(t - group.thickness) >= 0.05) setMemberPanelThickness(group.memberVfIds, t);
-  const tree = patchLeaves(group.tree, [], l => { const { placement: _p, setback: _s, inset: _i, ...rest } = l; return rest; });
+  const tree = patchLeaves(group.tree, [], l => {
+    const { placement: _p, setback: _s, inset: _i, ...rest } = l;
+    return d.leafInset && Object.keys(d.leafInset).length ? { ...rest, inset: { ...d.leafInset } } : rest;
+  });
   await writeBackGroup(group, {
     placement: d.placement, thickness: t, setback: Math.max(0, round1(d.setback)), inset: Math.max(0, round1(d.inset)),
     grooveClear: { front: Math.max(0, d.grooveClear.front), back: Math.max(0, d.grooveClear.back), depth: Math.max(0, d.grooveClear.depth) }, tree,
+    ...(d.edgeRel !== undefined ? { edgeRel: d.edgeRel && Object.keys(d.edgeRel).length ? d.edgeRel : undefined } : {}),
+    ...(d.depthRef ? { depthRef: d.depthRef } : {}),
   });
 }
 export function renameBackGroup(groupId: string, name: string): void {

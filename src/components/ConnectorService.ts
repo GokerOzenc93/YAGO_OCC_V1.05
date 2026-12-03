@@ -79,6 +79,8 @@ export const PANEL_TYPES: PanelTypeDef[] = [
   { id: 'drawerFront', label: 'Drawer front', short: 'Drawer front', code: 'DF', group: 'drawer', plane: 'frontal', zone: 'pick' },
   { id: 'drawerBack', label: 'Drawer back', short: 'Drawer back', code: 'DB', group: 'drawer', plane: 'frontal', zone: 'pick' },
   { id: 'drawerBottom', label: 'Drawer bottom', short: 'Drawer bottom', code: 'DBT', group: 'drawer', plane: 'horizontal', zone: 'pick' },
+  // Temsili kapak (kasanın önünde; dolaba yerleşince yerini dolabın kapağı alacak).
+  { id: 'drawerDoor', label: 'Drawer door', short: 'Drawer door', code: 'DDR', group: 'drawer', plane: 'frontal', zone: 'pick' },
   { id: 'free', label: 'Free panel', short: 'Free', code: 'FR', group: 'free', plane: 'any' },
 ];
 const TYPE_BY_ID = new Map<string, PanelTypeDef>(PANEL_TYPES.map(t => [t.id, t]));
@@ -252,8 +254,8 @@ function quickBodyType(vf: VirtualFace): PanelTypeId | null {
   }
 }
 /** ÇEKMECE KASASI parçası → rol: yan / ön / arka VF'deki işaretten, taban kasanın arkalık grubundan (BackGroup.drawerBottom). */
-const DRAWER_PART_TYPE = { left: 'drawerLeft', right: 'drawerRight', front: 'drawerFront', back: 'drawerBack' } as const;
-export const DRAWER_TYPES: BasePanelTypeId[] = ['drawerLeft', 'drawerRight', 'drawerFront', 'drawerBack', 'drawerBottom'];
+const DRAWER_PART_TYPE = { left: 'drawerLeft', right: 'drawerRight', front: 'drawerFront', back: 'drawerBack', door: 'drawerDoor' } as const;
+export const DRAWER_TYPES: BasePanelTypeId[] = ['drawerLeft', 'drawerRight', 'drawerFront', 'drawerBack', 'drawerBottom', 'drawerDoor'];
 function drawerTypeOf(vf: VirtualFace, st: St): PanelTypeId | null {
   if (vf.drawerPart) return DRAWER_PART_TYPE[vf.drawerPart];
   return vf.backGroupId && st.backGroups.some(g => g.id === vf.backGroupId && g.drawerBottom) ? 'drawerBottom' : null;
