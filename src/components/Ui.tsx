@@ -1107,8 +1107,9 @@ const SIDEBAR_WIDTH = 528 + RAIL_W;   // içerik + dikey araç rayı (480'de pan
 /** Accessories › Panel rules açıkken sabit şerit bu genişliğe açılır (büyük dolap görünümü + kenar tablosu); pencere darsa sahneye en az
  *  `SIDEBAR_SCENE_MIN` px kalacak kadar. Başka sekmeye / kategoriye geçince eski genişliğe döner. */
 const SIDEBAR_WIDE = 760 + RAIL_W, SIDEBAR_SCENE_MIN = 380;
-/** Çekmece kasası arayüzü (içinde sahnesiyle): en fazla bu en · ana ekrandan en az bu kadarı açıkta kalır. */
-const DRAWER_DOCK_W = 1040, DRAWER_SCENE_MIN = 420;
+/** Çekmece kasası arayüzü (içinde kasanın sahnesiyle) bu enle açılır. Ekran darsa DARALAN ana sahnedir (yalnız donmuş resmi durur):
+ *  arayüz ve kasanın sahnesi küçülmez; ekran bu enden de darsa arayüz ekranın tamamını alır. */
+const DRAWER_DOCK_W = 1040;
 const VSEP = vline(22);
 const ACCENT_UNDERLINE = (width: string): React.CSSProperties => ({
   position: 'absolute', bottom: '-1px', left: '50%', transform: 'translateX(-50%)', width, height: '2px', background: SB.accentGradient, borderRadius: '99px',
@@ -1565,7 +1566,7 @@ export const Sidebar: React.FC<{ parametersContent: React.ReactNode; assemblyCon
   // 3B tuval ana ekrandan alınıp arayüzdeki sahne yuvasına oturur); sekme şeridi ve araç rayı gizli (her iş çekmece arayüzünden yapılır).
   const drawerWin = useAppStore(st => !!st.drawerEdit);
   useEffect(() => { if (drawerWin) { dockSidebar(); setActiveTab('accessories'); } }, [drawerWin, dockSidebar]);
-  const dockW = drawerWin ? Math.max(SIDEBAR_WIDTH, Math.min(DRAWER_DOCK_W, winW - DRAWER_SCENE_MIN))
+  const dockW = drawerWin ? Math.max(SIDEBAR_WIDTH, Math.min(DRAWER_DOCK_W, winW))
     : activeTab === 'accessories' && accCategory === 'panelTypes' ? Math.max(SIDEBAR_WIDTH, Math.min(SIDEBAR_WIDE, winW - SIDEBAR_SCENE_MIN)) : SIDEBAR_WIDTH;
   // Sahneden açma isteği (gövdeye çift tık): sola yaslı şerit sabitlenerek açılır; gövde sekmesi değilse Assembly'ye geçilir.
   useEffect(() => {

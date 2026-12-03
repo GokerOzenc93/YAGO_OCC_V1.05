@@ -4225,7 +4225,8 @@ export function DrawerWorkshopBar() {
     <div className="absolute inset-0 z-[2] overflow-hidden bg-[#fdfcfa]" data-drawer-backdrop onPointerDown={stop} onClick={stop}>
       {bd && <img src={bd.url} alt="" draggable={false} className="absolute max-w-none select-none" style={{ left: bd.x, top: bd.y, width: bd.w, height: bd.h, opacity: 0.55, filter: 'saturate(0.6)' }} />}
       {drawerEdit && (
-        <div className="absolute right-4 top-3 h-[28px] px-3 rounded-full bg-white/95 ring-1 ring-[#ddd6cc] shadow-[0_2px_8px_-3px_rgba(40,30,20,0.2)] flex items-center gap-2" style={{ fontFamily: UI_FONT }}>
+        // Arayüz 1040 px; yanında etikete yer kalmayan dar ekranda (ana sahne ince bir şerit) etiket gösterilmez.
+        <div className="absolute right-4 top-3 h-[28px] px-3 rounded-full bg-white/95 ring-1 ring-[#ddd6cc] shadow-[0_2px_8px_-3px_rgba(40,30,20,0.2)] hidden min-[1500px]:flex items-center gap-2" style={{ fontFamily: UI_FONT }}>
           <span className="w-[6px] h-[6px] rounded-full bg-stone-400" />
           <span className="text-[11px] font-medium text-stone-600">Your scene is waiting — it comes back when you close the drawer box</span>
         </div>
