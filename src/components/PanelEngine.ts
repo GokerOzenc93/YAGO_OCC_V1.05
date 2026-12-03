@@ -2502,7 +2502,9 @@ async function rebuildOnce(parentShapeId: string, opts?: RebuildOpts): Promise<v
       // Üst üste panel yalnız biçimlenmiş gövdede ve yalnız BÖLGE DAMGALAMAYAN önceki kardeşlerle (eğri panel, eğik yüz paneli) kesilir:
       // bölge çözümü onları görmez, tek kesişim yeri burası (yoksa yığındaki panel eğri panelin içinden geçiyordu). Tabanı ve öteki
       // düz kardeşler bölge çözümünde zaten hesaba katılır.
-      if (groove && !isRotated && !isSheetPanel(panel) && (!vf.stackBaseVfId || shaped)) {
+      // Sink çekmece kasasının parçaları (köşeleri hesaplanmış iç paneller) bu kesime girmez: U taban panellerin KANALINA bilerek girer —
+      // komşunun kanalı o an açılmamışsa taban panelin iç yüzünde kesiliyordu (kanal açılınca geri geliyordu: iki üretimde iki ayrı sonuç).
+      if (groove && !isRotated && !isSheetPanel(panel) && (!vf.stackBaseVfId || shaped) && !(vf.interior && vf.drawerPart)) {
         const myIdx = children.findIndex(c => c.id === panel.id);
         const now = useAppStore.getState().shapes;
         // Adımlı panel kendi kurallarıyla; yalnız önce gelen eğri panelle kesilir (eğri panel damgalamadığından tek kesişim yeri).

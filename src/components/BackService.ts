@@ -886,6 +886,9 @@ export function backGrooveCuttersFor(panel: Shape): CavityBox[] {
   const out: CavityBox[] = [];
   // Kanal komşuya taşar: kanallı kenar sınır panelinin yanındaki bir gövde paneline de giriyorsa (L / köşe) ona da kanal açılır.
   const parent = shapeById(parentId, st.shapes);
+  // Gövdeye yazılmış hazır kanal kutuları (sink çekmece kasasının U tabanı — DrawerService): VF'si bu panel olanlar aynen kesilir.
+  const fixed = (parent?.parameters as { drawerGrooves?: Array<{ vfId: string; box: CavityBox }> } | undefined)?.drawerGrooves;
+  if (fixed) for (const g of fixed) if (g.vfId === vfId) out.push({ min: [...g.box.min] as Vec3, max: [...g.box.max] as Vec3 });
   const myVf = st.virtualFaces.find(f => f.id === vfId);
   const plainBody = !!parent && !!myVf && !myVf.interior && !isInteriorPanel(panel);
   const myBox = plainBody ? (() => {

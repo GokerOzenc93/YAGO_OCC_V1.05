@@ -642,9 +642,23 @@ export interface Connector {
 export type DrawerBoxType = 'wood' | 'metal';
 /** Kasanın dört duvarı (köşe birleşimi bunlar arasında). */
 export type DrawerWallKey = 'left' | 'right' | 'front' | 'back';
-/** VF işareti: duvarlar + TEMSİLİ KAPAK (kasanın önünde, küpün içinde en önde; ön duvar varsa onun önüne, yoksa ön duvarın yerine). */
-export type DrawerPartKey = DrawerWallKey | 'door';
-export type DrawerSlot = DrawerPartKey | 'bottom';
+/** VF işareti: duvarlar + KAPAK (kasanın önünde; ön duvar varsa onun önüne, yoksa ön duvarın yerine). SİNK kasada parçalar köşeleri
+ *  DrawerService'in yazdığı iç panellerdir: arka iki parça (backL / backR), kertiği çeviren üç panel (notchL / notchR / notchF), U taban (bottom). */
+export type DrawerPartKey = DrawerWallKey | 'door' | 'backL' | 'backR' | 'notchL' | 'notchR' | 'notchF' | 'bottom';
+/** Arayüzdeki yuva (kullanıcının gördüğü parça): arka iki parçasıyla tek yuva, kertik panelleri üçü birlikte tek yuva. */
+export type DrawerSlot = DrawerWallKey | 'door' | 'bottom' | 'notch';
+/** KASA TÜRÜ (ahşap ve metal kutuda ortak): standart · kiler (önünde GİZLİ KAPAK: kasanın kendi parçası, dört yana ayrı büyür) ·
+ *  sink (arkadan ortalı KERTİK: U kasa — sifon boşluğu). */
+export type DrawerBoxKind = 'standard' | 'pantry' | 'sink';
+/** SİNK KERTİĞİ: arkadan, enine ORTALI dikdörtgen boşluk. En ve derinlik ayrı ayrı iki yoldan verilir (karışık da olur):
+ *  'size' = kertiğin kendi ölçüsü (`width` / `depth`) · 'rest' = kalan ölçü (`side` = iki yanda kalan, `front` = önde kalan).
+ *  `walls` = kertiği çeviren üç panel · `joins.back` = arka parça ↔ kertik yanı (hangisi geçer) · `joins.front` = kertik önü ↔ kertik yanları. */
+export interface DrawerNotch {
+  wMode: 'size' | 'rest'; width: number; side: number;
+  dMode: 'size' | 'rest'; depth: number; front: number;
+  walls: { on: boolean; thickness: number };
+  joins: { back: 'back' | 'notch'; front: 'side' | 'cross' };
+}
 /** Köşeler (yukarıdan bakış, ön aşağıda): ön-sol · ön-sağ · arka-sol · arka-sağ. */
 export type DrawerCornerKey = 'fl' | 'fr' | 'bl' | 'br';
 /** Köşede hangi parça geçer: 'side' = yan boydan boya, ön / arka yanların arasında · 'cross' = ön / arka boydan boya, yan onların arasında. */
@@ -656,14 +670,18 @@ export type DrawerBottomMount = 'nailed' | 'grooved';
 export type DrawerBottomRel = 'groove' | 'nail' | 'butt';
 export interface DrawerBoxConfig {
   type: DrawerBoxType;
+  kind: DrawerBoxKind;
   parts: Record<DrawerWallKey, { on: boolean; thickness: number }>;
   joins: Record<DrawerCornerKey, DrawerJoin>;
-  /** Temsili kapak: küpün önünde `thickness` kadar (küp derinliği = kasa + kapak), kasayı `overlay` kadar taşar (yanlar, üst, alt). */
-  door: { on: boolean; thickness: number; overlay: { side: number; top: number; bottom: number } };
+  /** KAPAK: kasanın önünde `thickness` kadar, kasayı `overlay` kadar taşar (sol, sağ, üst, alt — hacmin dışına). Standart / sink kasada dolabın
+   *  kapağının TEMSİLİDİR (yalnız "Show" denince, ayrı renkte görünür); kiler kasada kasanın kendi GİZLİ KAPAĞIDIR (gerçek parça). */
+  door: { on: boolean; thickness: number; overlay: { left: number; right: number; top: number; bottom: number } };
+  /** Sink kertiği (yalnız `kind: 'sink'` iken okunur). */
+  notch: DrawerNotch;
   /** Taban: `rel` = kenar başına birleşim (ön duvar yoksa ön kenar kapağa bakar: `door`), `start` = kanal başlangıcı (yanların alt kenarından
    *  tabanın alt yüzüne; hiçbir kenar kanallı değilse 0), `inset` = kanala giriş, `clear` = kanal payı (above / below / depth). */
   bottom: {
-    on: boolean; rel: Record<DrawerWallKey | 'door', DrawerBottomRel>; thickness: number; start: number; inset: number;
+    on: boolean; rel: Record<DrawerWallKey | 'door' | 'notch', DrawerBottomRel>; thickness: number; start: number; inset: number;
     clear: { above: number; below: number; depth: number };
     /** @deprecated 1. aşama kaydı — yalnız okunur. */ mount?: DrawerBottomMount;
   };
@@ -676,17 +694,20 @@ export interface DrawerBox {
 }
 /** Açık atölye: düzenlenen kasa + sahnedeki geçici gövde. `fresh` = henüz kütüphaneye yazılmamış yeni kasa. */
 export interface DrawerEdit { boxId: string; shapeId: string; fresh: boolean; name: string }
+export const DRAWER_NOTCH_DEFAULT: DrawerNotch = {
+  wMode: 'size', width: 320, side: 290, dMode: 'size', depth: 230, front: 270, walls: { on: true, thickness: 16 }, joins: { back: 'back', front: 'cross' },
+};
 export const DRAWER_BOX_DEFAULTS: Record<DrawerBoxType, { config: DrawerBoxConfig; size: DrawerBox['size'] }> = {
   wood: {
     size: { w: 500, h: 150, d: 450 },
     config: {
-      type: 'wood',
+      type: 'wood', kind: 'standard', notch: DRAWER_NOTCH_DEFAULT,
       parts: { left: { on: true, thickness: 16 }, right: { on: true, thickness: 16 }, front: { on: true, thickness: 16 }, back: { on: true, thickness: 16 } },
       joins: { fl: 'side', fr: 'side', bl: 'side', br: 'side' },
-      door: { on: true, thickness: 18, overlay: { side: 20, top: 30, bottom: 15 } },
+      door: { on: true, thickness: 18, overlay: { left: 20, right: 20, top: 30, bottom: 15 } },
       // Sık kullanılan kuruluş: yanlar kanallı, ön ve arka tabanın üstüne oturur.
       bottom: {
-        on: true, rel: { left: 'groove', right: 'groove', front: 'nail', back: 'nail', door: 'groove' }, thickness: 8, start: 10, inset: 8,
+        on: true, rel: { left: 'groove', right: 'groove', front: 'nail', back: 'nail', door: 'groove', notch: 'groove' }, thickness: 8, start: 10, inset: 8,
         clear: { above: 0.5, below: 0.5, depth: 1 },
       },
     },
@@ -695,12 +716,12 @@ export const DRAWER_BOX_DEFAULTS: Record<DrawerBoxType, { config: DrawerBoxConfi
   metal: {
     size: { w: 500, h: 120, d: 450 },
     config: {
-      type: 'metal',
+      type: 'metal', kind: 'standard', notch: DRAWER_NOTCH_DEFAULT,
       parts: { left: { on: false, thickness: 13 }, right: { on: false, thickness: 13 }, front: { on: false, thickness: 16 }, back: { on: true, thickness: 16 } },
       joins: { fl: 'side', fr: 'side', bl: 'side', br: 'side' },
-      door: { on: true, thickness: 18, overlay: { side: 20, top: 30, bottom: 15 } },
+      door: { on: true, thickness: 18, overlay: { left: 20, right: 20, top: 30, bottom: 15 } },
       bottom: {
-        on: true, rel: { left: 'nail', right: 'nail', front: 'nail', back: 'nail', door: 'butt' }, thickness: 16, start: 10, inset: 8,
+        on: true, rel: { left: 'nail', right: 'nail', front: 'nail', back: 'nail', door: 'butt', notch: 'nail' }, thickness: 16, start: 10, inset: 8,
         clear: { above: 0.5, below: 0.5, depth: 1 },
       },
     },
@@ -1201,7 +1222,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   drawerBoxes: [], setDrawerBoxes: (list) => set({ drawerBoxes: list }),
   drawerEdit: null, setDrawerEdit: (e) => set({ drawerEdit: e, drawerHover: null }),
   drawerHover: null, setDrawerHover: (k) => set((s) => (s.drawerHover === k ? s : { drawerHover: k })),
-  drawerDoorShown: true, setDrawerDoorShown: (v) => set({ drawerDoorShown: v }),
+  drawerDoorShown: false, setDrawerDoorShown: (v) => set({ drawerDoorShown: v }),
   drawerEdgeMark: null, setDrawerEdgeMark: (k) => set((s) => (s.drawerEdgeMark === k ? s : { drawerEdgeMark: k })),
   drawerStage: null, drawerBackdrop: null,
   setDrawerStage: (r) => set((s) => {

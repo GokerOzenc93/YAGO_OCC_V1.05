@@ -38,7 +38,7 @@ import {
 } from './BackService';
 import { panelStampsRegions, panelStepRotation } from './PanelEngine';
 import {
-  DRAWER_SLOTS, DRAWER_SLOT_LABEL, drawerConfigOf, drawerSlotAllowed, drawerSlotBox, drawerSlotOn, drawerSlotVf, selectedDrawerSlot, setDrawerSlotOn, selectDrawerSlot,
+  drawerActiveVf, drawerConfigOf, drawerDoorStandIn, drawerSlotBoxes, drawerSlotLabel, drawerSlotOn, drawerSlotVf, drawerSlotVfs, drawerSlotsOf, selectedDrawerSlot, setDrawerSlotOn, selectDrawerSlot,
   toggleDrawerTool,
 } from './DrawerService';
 import { ErrorBoundary, MONO_FONT } from './Ui';
@@ -1773,7 +1773,7 @@ export const ShapeWithTransform: React.FC<{ shape: any; isSelected: boolean; orb
     'faceExtrudeValueMode', 'faceExtrudeTargetPanelId', 'faceExtrudeSelectedFace', 'faceExtrudeRefCandidate', 'setFaceExtrudeRefCandidate',
     'panelMoveMode', 'panelMoveValueMode', 'panelMoveRefSourceVertex', 'panelMoveRefTargetPanelId', 'panelRotateMode', 'volumePickMode',
     'faceExtrudeCavityGroupId', 'doorPickMode', 'backPickMode', 'plinthPickMode', 'faceExtrudePlinthId', 'faceRoleHover', 'showFaceRoles',
-    'selectedPanelRow', 'selectedPanelGroupId', 'selectedDoorGroupId', 'selectedBackGroupId');
+    'selectedPanelRow', 'selectedPanelGroupId', 'selectedDoorGroupId', 'selectedBackGroupId', 'drawerEdit');
   const { scene } = useThree();
   const meshRef = useRef<THREE.Mesh>(null);
   const groupRef = useRef<THREE.Group>(null);
@@ -1887,7 +1887,8 @@ export const ShapeWithTransform: React.FC<{ shape: any; isSelected: boolean; orb
     onPointerOver: (e: any) => { e.stopPropagation(); setMoveRefHover(true); },
     onPointerOut: () => { if (moveRefHover) setMoveRefHover(false); },
   } : {};
-  const outlinesVisible = S.showOutlines || S.raycastMode || !!S.volumePickMode || S.doorPickMode || S.backPickMode || S.plinthPickMode || isoBody;
+  // Çekmece kasasının örnek küpü: hacmin çerçeve çizgileri çizilmez (kasa parçalarıyla görünür).
+  const outlinesVisible = S.drawerEdit?.shapeId !== shape.id && (S.showOutlines || S.raycastMode || !!S.volumePickMode || S.doorPickMode || S.backPickMode || S.plinthPickMode || isoBody);
   const outline = (color: string, width: number, depthWrite: boolean, onTop = false) => outlinesVisible && edgePoints && (
     <Line points={edgePoints} segments color={color} lineWidth={width} transparent={onTop} depthTest={!onTop} depthWrite={depthWrite && !onTop}
       renderOrder={onTop ? XRAY_EDGE.order : 1} raycast={noRaycast} />
@@ -4659,6 +4660,23 @@ function DrawerSlotMark({ min, max, label, ghost, hot, onPick, onHover }: {
 }
 /** Kenar rolü → gövde ekseni + yönü (kasanın küpünde: x sol → sağ · y aşağı → yukarı · z arka → ön). */
 const DRAWER_EDGE_SIDE: Record<string, [0 | 1 | 2, 1 | -1]> = { left: [0, -1], right: [0, 1], bottom: [1, -1], top: [1, 1], rear: [2, -1], front: [2, 1] };
+/** TEMSİLİ KAPAK: gerçek panelin katısı (taşmalarıyla, varsa tabanın kanalıyla) mavi-yeşil, yarı saydam, kenar çizgili — parça gibi görünmez,
+ *  tıklanmaz (arkasındaki parçalara tık geçer). Seçiliyken / üzerine gelinince koyulaşır. */
+const DOOR_STANDIN = '#0d9488';
+function DrawerDoorStandIn({ geometry, hot }: { geometry: THREE.BufferGeometry; hot: boolean }) {
+  const edges = useMemo(() => new THREE.EdgesGeometry(geometry, 30), [geometry]);
+  useEffect(() => () => edges.dispose(), [edges]);
+  return (
+    <>
+      <mesh geometry={geometry} raycast={noRaycast} renderOrder={6}>
+        <meshBasicMaterial color={DOOR_STANDIN} transparent opacity={hot ? 0.3 : 0.16} depthWrite={false} side={THREE.DoubleSide} />
+      </mesh>
+      <lineSegments geometry={edges} raycast={noRaycast} renderOrder={7}>
+        <lineBasicMaterial color={DOOR_STANDIN} transparent opacity={hot ? 1 : 0.75} />
+      </lineSegments>
+    </>
+  );
+}
 /** Metal kutunun yan profili (panel değil — rayla gelir): kasanın iki yanında soluk gri hacim, tıklanmaz. */
 function DrawerMetalSide({ min, max }: { min: Vec3; max: Vec3 }) {
   const size: Vec3 = [max[0] - min[0], max[1] - min[1], max[2] - min[2]], mid: Vec3 = [(min[0] + max[0]) / 2, (min[1] + max[1]) / 2, (min[2] + max[2]) / 2];
@@ -4752,41 +4770,50 @@ function DrawerWorkshopLayer() {
   const sel = selectedDrawerSlot(st);
   // Araç açıkken (oklar, taşıma, döndürme, çizim) işaretler sahneyi kalabalıklaştırmasın.
   const quiet = !!sceneExtrudePanelId || panelMoveMode || panelRotateMode || faceExtrudeMode || draftBusy;
-  const setHover = useAppStore.getState().setDrawerHover;
+  const setHover = useAppStore.getState().setDrawerHover, standIn = drawerDoorStandIn(cfg);
+  const bboxOfVf = (vfId: string): { min: Vec3; max: Vec3 } | null => {
+    const g = shapes.find(s => s.type === 'panel' && s.parameters?.virtualFaceId === vfId)?.geometry, bb = g ? localBboxOf(g) : null;
+    return bb ? { min: [bb.min.x, bb.min.y, bb.min.z], max: [bb.max.x, bb.max.y, bb.max.z] } : null;
+  };
+  // Üzerinde çalışılan parça (sink kasada bir yuvanın birkaç parçası olur: seçili olan). Temsili kapakta araç yok.
+  const selVf = sel && !(sel === 'door' && (standIn || !drawerDoorShown)) ? drawerActiveVf(body.id, sel, st) : undefined;
+  const selPanel = selVf ? shapes.find(s => s.type === 'panel' && s.parameters?.virtualFaceId === selVf.id) : undefined;
+  const selBox = selVf ? bboxOfVf(selVf.id) : null;
   return (
     <group position={body.position} rotation={body.rotation} scale={body.scale}>
       <DrawerWorkshopCamera key={drawerEdit.shapeId} center={[size.w / 2, size.h / 2, size.d / 2]} radius={Math.hypot(size.w, size.h, size.d) / 2} />
-      {!quiet && DRAWER_SLOTS.map(slot => {
-        if (!drawerSlotAllowed(cfg.type, slot) || (slot === 'door' && !drawerDoorShown)) return null;   // metal kutu: yan / ön yok · gizli kapak
+      {!quiet && drawerSlotsOf(cfg).map(slot => {
+        if (slot === 'door' && (standIn || !drawerDoorShown)) return null;   // temsili kapak ayrıca çizilir · gizli kapak
         const on = drawerSlotOn(cfg, slot), hot = drawerHover === slot;
-        if (on && !hot) return null;
-        // Yerleşmiş parça: gerçek panelin kutusu (oklarla / çizimle değişmiş olabilir); yoksa ayarlardan temsili kutu.
-        const vf = on ? drawerSlotVf(body.id, slot, st) : undefined, panel = vf ? shapes.find(s => s.type === 'panel' && s.parameters?.virtualFaceId === vf.id) : undefined;
-        const bb = panel?.geometry ? localBboxOf(panel.geometry) : null, rep = drawerSlotBox(cfg, size, slot);
-        const min: Vec3 = bb ? [bb.min.x, bb.min.y, bb.min.z] : rep.min, max: Vec3 = bb ? [bb.max.x, bb.max.y, bb.max.z] : rep.max;
-        if (on && sel === slot) return null;
-        return <DrawerSlotMark key={slot} min={min} max={max} label={DRAWER_SLOT_LABEL[slot]} ghost={!on} hot={hot}
-          onPick={() => (on ? selectDrawerSlot(slot) : setDrawerSlotOn(slot, true))} onHover={h => setHover(h ? slot : null)} />;
+        if ((on && !hot) || (on && sel === slot)) return null;
+        // Yerleşmiş parça: gerçek panellerin kutuları (oklarla / çizimle değişmiş olabilir); yoksa ayarlardan temsili kutular.
+        const real = on ? drawerSlotVfs(body.id, slot, st).map(vf => bboxOfVf(vf.id)).filter((bx): bx is { min: Vec3; max: Vec3 } => !!bx) : [];
+        const boxes = real.length ? real : drawerSlotBoxes(cfg, size, slot);
+        return boxes.map((bx, i) => (
+          <DrawerSlotMark key={`${slot}-${i}`} min={bx.min} max={bx.max} label={i ? '' : drawerSlotLabel(cfg, slot)} ghost={!on} hot={hot}
+            onPick={() => (on ? selectDrawerSlot(slot) : setDrawerSlotOn(slot, true))} onHover={h => setHover(h ? slot : null)} />
+        ));
       })}
+      {/* TEMSİLİ KAPAK (standart / sink): dolabın kapağının yerini gösterir — yalnız "Show the door" açıkken, ayrı renkte, tıklanmaz. */}
+      {standIn && cfg.door.on && drawerDoorShown && (() => {
+        const vf = drawerSlotVf(body.id, 'door', st), panel = vf ? shapes.find(s => s.type === 'panel' && s.parameters?.virtualFaceId === vf.id) : undefined;
+        return panel?.geometry ? <DrawerDoorStandIn key={panel.geometry.uuid} geometry={panel.geometry} hot={sel === 'door' || drawerHover === 'door'} /> : null;
+      })()}
       {cfg.type === 'metal' && ([[-13, 0], [size.w, size.w + 13]] as const).map(([x0, x1]) => (
         <DrawerMetalSide key={x0} min={[x0, 0, 0]} max={[x1, size.h, size.d - (cfg.door.on ? cfg.door.thickness : 0)]} />
       ))}
       {/* Kenar tablosunda üzerine gelinen / seçili kenar: seçili parçanın o kenar yüzü yanar (kutusunun o yöndeki yüzü). */}
-      {!quiet && sel && drawerEdgeMark && !(sel === 'door' && !drawerDoorShown) && (() => {
-        const vf = drawerSlotVf(body.id, sel, st), panel = vf ? shapes.find(s => s.type === 'panel' && s.parameters?.virtualFaceId === vf.id) : undefined;
-        const bb = panel?.geometry ? localBboxOf(panel.geometry) : null, at = DRAWER_EDGE_SIDE[edgeKeyRole(drawerEdgeMark)];
-        if (!bb || !at) return null;
-        const min: Vec3 = [bb.min.x, bb.min.y, bb.min.z], max: Vec3 = [bb.max.x, bb.max.y, bb.max.z];
+      {!quiet && selBox && drawerEdgeMark && (() => {
+        const at = DRAWER_EDGE_SIDE[edgeKeyRole(drawerEdgeMark)];
+        if (!at) return null;
+        const min: Vec3 = [...selBox.min], max: Vec3 = [...selBox.max];
         if (at[1] > 0) min[at[0]] = max[at[0]]; else max[at[0]] = min[at[0]];
         return <Line key={`${sel}:${drawerEdgeMark}`} points={boxEdgePoints(min, max)} segments color={DRAWER_INK} lineWidth={3.5} depthTest={false} renderOrder={XRAY_EDGE.order + 1} raycast={noRaycast} />;
       })()}
-      {!quiet && sel && !(sel === 'door' && !drawerDoorShown) && (() => {
-        const vf = drawerSlotVf(body.id, sel, st), panel = vf ? shapes.find(s => s.type === 'panel' && s.parameters?.virtualFaceId === vf.id) : undefined;
-        const bb = panel?.geometry ? localBboxOf(panel.geometry) : null;
-        if (!panel || !bb) return null;
-        return <DrawerPartPill key={panel.id} at={[(bb.min.x + bb.max.x) / 2, bb.max.y, (bb.min.z + bb.max.z) / 2]} label={DRAWER_SLOT_LABEL[sel]} panelId={panel.id}
-          onRemove={() => setDrawerSlotOn(sel, false)} />;
-      })()}
+      {!quiet && sel && selPanel && selBox && (
+        <DrawerPartPill key={selPanel.id} at={[(selBox.min[0] + selBox.max[0]) / 2, selBox.max[1], (selBox.min[2] + selBox.max[2]) / 2]} label={drawerSlotLabel(cfg, sel)} panelId={selPanel.id}
+          onRemove={() => setDrawerSlotOn(sel, false)} />
+      )}
     </group>
   );
 }
@@ -4799,8 +4826,12 @@ const Scene: React.FC = () => {
   const { shapes, cameraType, selectedShapeId, secondarySelectedShapeId, selectShape, deleteShape, exitIsolation } =
     useStoreFields('shapes', 'cameraType', 'selectedShapeId', 'secondarySelectedShapeId', 'selectShape', 'deleteShape', 'exitIsolation');
   // Çekmece atölyesinde "Door" gizliyse kapağın VF'si (panel çizilmez; kasa ayarı ve tabanın kanalı aynen kalır).
-  const hiddenDoorVf = useAppStore(s => (!s.drawerDoorShown && s.drawerEdit
-    ? s.virtualFaces.find(f => f.shapeId === s.drawerEdit!.shapeId && f.drawerPart === 'door')?.id ?? null : null));
+  const hiddenDoorVf = useAppStore(s => {
+    const e = s.drawerEdit; if (!e) return null;
+    // Standart / sink kasada kapak dolabın kapağının temsilidir: panel olarak hiç çizilmez (atölye katmanı ayrı renkte çizer); kilerde gizlenebilir.
+    const standIn = ((s.shapes.find(x => x.id === e.shapeId)?.parameters?.drawerBox as { kind?: string } | undefined)?.kind ?? 'standard') !== 'pantry';
+    return standIn || !s.drawerDoorShown ? s.virtualFaces.find(f => f.shapeId === e.shapeId && f.drawerPart === 'door')?.id ?? null : null;
+  });
 
   useEffect(() => {
     const handle = (e: KeyboardEvent) => {

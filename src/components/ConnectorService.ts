@@ -254,7 +254,11 @@ function quickBodyType(vf: VirtualFace): PanelTypeId | null {
   }
 }
 /** ÇEKMECE KASASI parçası → rol: yan / ön / arka VF'deki işaretten, taban kasanın arkalık grubundan (BackGroup.drawerBottom). */
-const DRAWER_PART_TYPE = { left: 'drawerLeft', right: 'drawerRight', front: 'drawerFront', back: 'drawerBack', door: 'drawerDoor' } as const;
+// Sink kasanın parçaları da aynı rolleri taşır: arka iki parça = arka · kertik yanları = yan · kertik önü = arka · U taban = taban.
+const DRAWER_PART_TYPE = {
+  left: 'drawerLeft', right: 'drawerRight', front: 'drawerFront', back: 'drawerBack', door: 'drawerDoor',
+  backL: 'drawerBack', backR: 'drawerBack', notchL: 'drawerLeft', notchR: 'drawerRight', notchF: 'drawerBack', bottom: 'drawerBottom',
+} as const;
 export const DRAWER_TYPES: BasePanelTypeId[] = ['drawerLeft', 'drawerRight', 'drawerFront', 'drawerBack', 'drawerBottom', 'drawerDoor'];
 function drawerTypeOf(vf: VirtualFace, st: St): PanelTypeId | null {
   if (vf.drawerPart) return DRAWER_PART_TYPE[vf.drawerPart];

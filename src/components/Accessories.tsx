@@ -12,7 +12,7 @@ import {
   type AccessoryLayer, type AccessoryUnit, type ConnHole, type ConnOp, type ConnOpType, type ConnPart, type ConnShape, type ConnSurface, type Connector, type ConnectorGroup, type ConnectorLayoutSet,
   type HoleSpec, type LayoutKind, type LayoutLine, type LegModel, type LegModelPart, type LegPartRole, type LegPreset, type PanelEdgeDir, type PanelSurface,
   type PanelTypeConfig, type PanelTypeId, type BasePanelTypeId, type StepEnds, type BandTypeId, useAppStore, useStoreFields,
-  type DrawerBoxConfig, type DrawerBoxType, type DrawerBottomRel, type DrawerCornerKey, type DrawerEdit, type DrawerSlot, DRAWER_BOX_DEFAULTS,
+  type DrawerBoxConfig, type DrawerBoxKind, type DrawerBoxType, type DrawerBottomRel, type DrawerCornerKey, type DrawerEdit, type DrawerSlot, DRAWER_BOX_DEFAULTS,
 } from '../store';
 import { UI_FONT, useEscapeOwner } from './Ui';
 import { type AxisDir, type Vec3, round1, standardLegRules } from './Geometry';
@@ -40,11 +40,12 @@ import {
   PLANE_EDGES, panelOrientation, panelTypeChoice, setVfPanelType,
 } from './ConnectorService';
 import {
-  DRAWER_SLOTS, DRAWER_SLOT_LABEL, DRAWER_TYPE_LABEL, DRAWER_TYPE_SUB, closeDrawerWorkshop,
-  deleteDrawerBox, drawerConfigOf, drawerJoinsEffective, drawerSlotBox, drawerSlotOn, drawerSlotThickness, drawerSlotVf, drawerSummary, duplicateDrawerBox,
+  DRAWER_TYPE_LABEL, DRAWER_TYPE_SUB, closeDrawerWorkshop,
+  deleteDrawerBox, drawerConfigOf, drawerJoinsEffective, drawerSlotBoxes, drawerSlotOn, drawerSlotThickness, drawerSummary, drawerActiveVf, drawerDoorStandIn,
+  drawerNotchRect, drawerSlotLabel, drawerSlotsOf, setDrawerKind, setDrawerNotch, DRAWER_KINDS, DRAWER_KIND_LABEL, DRAWER_KIND_SUB, duplicateDrawerBox,
   normalizeDrawerConfig, openDrawerWorkshop, renameDrawerWorkshop, selectDrawerSlot, selectedDrawerSlot, setDrawerBottom, setDrawerWallEnds, setDrawerSize, setDrawerSlotOn,
   setDrawerSlotThickness, setDrawerType, type DrawerPartTool, activeDrawerTool, toggleDrawerTool,
-  drawerBottomEdges, drawerBottomGrooved, drawerBoxDepthOf, drawerDoorDepth, setDrawerBottomRel, setDrawerDoor, isDrawerOverlayStep, drawerSlotAllowed,
+  drawerBottomEdges, drawerBottomGrooved, drawerBoxDepthOf, drawerDoorDepth, setDrawerBottomRel, setDrawerDoor, isDrawerOverlayStep,
 } from './DrawerService';
 import { useDraft as useSketch } from './Draft';
 import { syncPlinthSetsUsingPreset } from './PlinthService';
@@ -3631,10 +3632,11 @@ const METAL_SIDE_T = 13;
 
 /** Kasanın küçük eğik resmi (önden, sağdan, yukarıdan): hangi parçalar var, taban nerede, metal yanlar gri, kapak yarı saydam önde. */
 function DrawerBoxArt({ cfg, className = 'w-full h-full' }: { cfg: DrawerBoxConfig; className?: string }) {
-  const size = { w: 300, h: 100, d: 250 + drawerDoorDepth(cfg) };
+  const sink = cfg.kind === 'sink', size = { w: sink ? 460 : 300, h: 100, d: (sink ? 290 : 250) + drawerDoorDepth(cfg) };
   const P = (x: number, y: number, z: number): [number, number] => [(x - z) * 0.74, (x + z) * 0.36 - y * 0.86];
-  const order: DrawerSlot[] = ['bottom', 'back', 'left', 'right', 'front', 'door'];
-  const boxes: Array<{ s: DrawerSlot; min: Vec3; max: Vec3; metal?: boolean }> = order.filter(s => drawerSlotOn(cfg, s)).map(s => ({ s, ...drawerSlotBox(cfg, size, s) }));
+  // Arkadan öne boyanır (sink kasada kertik panelleri arka ile yanların arasında).
+  const order: DrawerSlot[] = ['bottom', 'back', 'left', 'notch', 'right', 'front', 'door'];
+  const boxes: Array<{ s: DrawerSlot; min: Vec3; max: Vec3; metal?: boolean }> = order.filter(s => drawerSlotOn(cfg, s)).flatMap(s => drawerSlotBoxes(cfg, size, s).map(bx => ({ s, ...bx })));
   if (cfg.type === 'metal') {
     // Metal yan profiller: sol olan arkada kalır (önce çizilir), sağ olan öne (taban + arkadan sonra).
     const dBox = size.d - drawerDoorDepth(cfg), mt = METAL_SIDE_T * 0.7;
@@ -3651,9 +3653,9 @@ function DrawerBoxArt({ cfg, className = 'w-full h-full' }: { cfg: DrawerBoxConf
   );
   return (
     <svg viewBox={vb.map(n => n.toFixed(1)).join(' ')} className={className} preserveAspectRatio="xMidYMid meet" aria-hidden>
-      {boxes.flatMap(({ s, min: a, max: b, metal }) => {
-        const door = s === 'door', op = door ? 0.35 : 1;
-        const top = s === 'bottom' ? DRW.bottom : door ? DRW.doorTop : metal ? DRW.metalTop : DRW.woodTop;
+      {boxes.flatMap(({ s: slot, min: a, max: b, metal }, bi) => {
+        const door = slot === 'door', op = door && drawerDoorStandIn(cfg) ? 0.35 : 1, s = `${slot}${bi}`;
+        const top = slot === 'bottom' ? DRW.bottom : door ? DRW.doorTop : metal ? DRW.metalTop : DRW.woodTop;
         const front = door ? DRW.door : metal ? DRW.metal : DRW.wood, side = door ? DRW.doorSide : metal ? DRW.metalSide : DRW.woodSide;
         return [
           poly(`${s}-t`, [[a[0], b[1], a[2]], [b[0], b[1], a[2]], [b[0], b[1], b[2]], [a[0], b[1], b[2]]], top, op),
@@ -3715,6 +3717,75 @@ function DrawerEndsGlyph({ over, back }: { over: boolean; back?: boolean }) {
     </svg>
   );
 }
+const DRAWER_BLOCK = 'yago-label px-0.5 pb-1';
+/** Kertik köşesi (yukarıdan, arka yukarıda): `which` = 'front' → kertik önü ↔ kertik yanları · 'back' → arka parça ↔ kertik yanı. Geçen parça turuncu. */
+function DrawerNotchGlyph({ which, pass }: { which: 'front' | 'back'; pass: boolean }) {
+  const hi = { fill: '#f6cfae', stroke: DRW.sel, strokeWidth: 1.2 }, lo = { fill: DRW.wood, stroke: DRW.line, strokeWidth: 1 };
+  if (which === 'front') {
+    // pass = kertik önü yan uçlarının üzerinden geçer
+    return (
+      <svg viewBox="0 0 66 44" className="w-full h-full" aria-hidden>
+        <rect x={18} y={4} width={6} height={pass ? 24 : 30} {...lo} /><rect x={42} y={4} width={6} height={pass ? 24 : 30} {...lo} />
+        <rect x={pass ? 18 : 24} y={28} width={pass ? 30 : 18} height={6} {...hi} />
+      </svg>
+    );
+  }
+  // pass = arka parça kertiğe kadar gelir (kertik yanı onun arkasından başlar)
+  return (
+    <svg viewBox="0 0 66 44" className="w-full h-full" aria-hidden>
+      <rect x={6} y={8} width={pass ? 30 : 24} height={6} {...(pass ? hi : lo)} />
+      <rect x={30} y={pass ? 14 : 8} width={6} height={pass ? 24 : 30} {...(pass ? lo : hi)} />
+      <path d="M36 8H60" stroke={DRW.ghost} strokeWidth={0.8} strokeDasharray="2 2.5" />
+    </svg>
+  );
+}
+/** SİNK KERTİĞİ — yukarıdan resim + iki satır: EN ve DERİNLİK ayrı ayrı ya kertiğin kendi ölçüsüyle ya da kalanla verilir (karışık olur).
+ *  Etkin ölçü resimde turuncu; öteki ölçü gri (ondan hesaplanır). Kertik enine hep ortalıdır. */
+function DrawerNotchBlock({ cfg, size, num }: { cfg: DrawerBoxConfig; size: { w: number; d: number }; num: ReturnType<typeof hintCells>['num'] }) {
+  const n = cfg.notch, r = drawerNotchRect(cfg, size.w, size.d), side = r.a, front = Math.round((size.d - r.nd) * 10) / 10;
+  const X0 = 30, X1 = 230, Y0 = 16, Y1 = 104, sx = (X1 - X0) / size.w, sy = (Y1 - Y0) / size.d;
+  const ax = X0 + r.a * sx, bx = X0 + r.b * sx, ny = Y0 + r.nd * sy;
+  const dim = (on: boolean) => ({ stroke: on ? DRW.sel : DRW.ghost, strokeWidth: on ? 1.4 : 1, fill: 'none' });
+  const txt = (on: boolean) => ({ fontSize: 9.5, fontWeight: on ? 700 : 500, fill: on ? '#c2410c' : DRW.mute, style: { fontVariantNumeric: 'tabular-nums' as const } });
+  const wSize = n.wMode === 'size', dSize = n.dMode === 'size';
+  const mode = (cur: string, items: SegItem[], pick: (k: string) => void) => <Segmented active={cur} items={items} onPick={pick} />;
+  return (
+    <div data-drawer-notch className="pt-2">
+      <div className={DRAWER_BLOCK}>Notch — centred, cut from the back</div>
+      <div className="rounded-[8px] bg-[#fbfaf7] ring-1 ring-[#efebe4]">
+        <svg viewBox="0 0 260 124" className="w-full" style={{ height: 124 }} aria-hidden>
+          <path d={`M${X0} ${Y0}H${ax}V${ny}H${bx}V${Y0}H${X1}V${Y1}H${X0}Z`} fill={DRW.bottom} stroke={DRW.line} strokeWidth={1.2} strokeLinejoin="round" />
+          <text x={(X0 + X1) / 2} y={Y0 - 5} textAnchor="middle" fontSize={8} fontWeight={700} fill={DRW.mute} style={{ letterSpacing: '0.1em' }}>BACK</text>
+          <text x={(X0 + X1) / 2} y={Y1 + 12} textAnchor="middle" fontSize={8} fontWeight={700} fill={DRW.mute} style={{ letterSpacing: '0.1em' }}>FRONT</text>
+          {/* en: kertiğin eni (kertiğin içinde) · yanda kalan (iki yanda) */}
+          <path d={`M${ax + 2} ${Y0 + 9}H${bx - 2}`} {...dim(wSize)} /><text x={(ax + bx) / 2} y={Y0 + 20} textAnchor="middle" {...txt(wSize)}>{fmt1(r.nw)}</text>
+          <path d={`M${X0 + 2} ${Y0 + 9}H${ax - 2}`} {...dim(!wSize)} /><text x={(X0 + ax) / 2} y={Y0 + 20} textAnchor="middle" {...txt(!wSize)}>{fmt1(side)}</text>
+          <path d={`M${bx + 2} ${Y0 + 9}H${X1 - 2}`} {...dim(!wSize)} /><text x={(bx + X1) / 2} y={Y0 + 20} textAnchor="middle" {...txt(!wSize)}>{fmt1(side)}</text>
+          {/* derinlik: kertiğin derinliği (kertiğin yanında) · önde kalan (kertiğin altında) */}
+          <path d={`M${bx + 8} ${Y0 + 26}V${ny - 2}`} {...dim(dSize)} /><text x={bx + 12} y={(Y0 + 26 + ny) / 2 + 3} {...txt(dSize)}>{fmt1(r.nd)}</text>
+          <path d={`M${(ax + bx) / 2} ${ny + 3}V${Y1 - 3}`} {...dim(!dSize)} /><text x={(ax + bx) / 2 + 5} y={(ny + Y1) / 2 + 3} {...txt(!dSize)}>{fmt1(front)}</text>
+        </svg>
+      </div>
+      <div className="flex flex-col gap-1 pt-1.5">
+        <div className="flex items-center gap-1.5" data-drawer-notch-row="w">
+          <div className="flex-1 min-w-0">{mode(n.wMode, [
+            { key: 'size', label: 'Notch width', title: 'Give the width of the notch — it stays this wide when the box gets wider' },
+            { key: 'rest', label: 'Left at each side', title: 'Give what is left at each side — the notch grows with the box' },
+          ], k => setDrawerNotch(k === 'rest' ? { wMode: 'rest', side } : { wMode: 'size', width: r.nw }, 0))}</div>
+          <div className="w-[104px] shrink-0" style={QB_CELL_ROW}>{wSize ? num('', 'nw', r.nw, v => setDrawerNotch({ width: v }), false, 40) : num('', 'ns', side, v => setDrawerNotch({ side: v }), false, 20)}</div>
+        </div>
+        <div className="flex items-center gap-1.5" data-drawer-notch-row="d">
+          <div className="flex-1 min-w-0">{mode(n.dMode, [
+            { key: 'size', label: 'Notch depth', title: 'Give the depth of the notch from the back — it stays this deep when the box gets deeper' },
+            { key: 'rest', label: 'Left at the front', title: 'Give what is left at the front — the notch grows with the box' },
+          ], k => setDrawerNotch(k === 'rest' ? { dMode: 'rest', front } : { dMode: 'size', depth: r.nd }, 0))}</div>
+          <div className="w-[104px] shrink-0" style={QB_CELL_ROW}>{dSize ? num('', 'ndp', r.nd, v => setDrawerNotch({ depth: v }), false, 40) : num('', 'nf', front, v => setDrawerNotch({ front: v }), false, 20)}</div>
+        </div>
+      </div>
+      <div className="yago-hint px-0.5 pt-1">Orange = the size you give; grey follows from it. The panels around the notch are “Notch walls” in step 2.</div>
+    </div>
+  );
+}
 /** Resimli seçenek (iki cevaptan biri): resim + tek satır ad. */
 function DrawerChoice({ tag, on, label, art, onPick }: { tag: string; on: boolean; label: string; art: React.ReactNode; onPick: () => void }) {
   return (
@@ -3727,7 +3798,6 @@ function DrawerChoice({ tag, on, label, art, onPick }: { tag: string; on: boolea
     </button>
   );
 }
-const DRAWER_BLOCK = 'yago-label px-0.5 pb-1';
 
 /** SEÇİLİ PARÇANIN KARTI — o parçayla ilgili her şey TEK yerde, yukarıdan aşağı: kalınlık · (ön / arka) köşeler · (taban) her panelle birleşimi +
  *  kanal ölçüsü · sahnede elle değiştirme (ok / taşı / çiz) · kenar bandı + bağlayıcı (kapalı gelir). Tabanın birleşimi YALNIZ taban kartında
@@ -3747,14 +3817,16 @@ function DrawerPartCard({ slot, cfg, bodyId }: { slot: DrawerSlot; cfg: DrawerBo
   const [hint, setHint] = useState<string | null>(null);
   const { num } = hintCells(hint, setHint);
   const st = useAppStore.getState();
-  const vf = drawerSlotVf(bodyId, slot, st), panel = vf ? shapes.find(s => s.type === 'panel' && s.parameters?.virtualFaceId === vf.id) : undefined;
+  // Sink kasada bir yuvanın birkaç parçası olur (arka 2, kertik 3): araçlar resimde seçili olan parçada çalışır.
+  const vf = drawerActiveVf(bodyId, slot, st), panel = vf ? shapes.find(s => s.type === 'panel' && s.parameters?.virtualFaceId === vf.id) : undefined;
   const choice = vf ? panelTypeChoice(vf, st) : null, role = choice?.current ?? null;
   const o = panelOrientation(panel), plane = o?.plane ?? (role ? allPanelTypes().find(t => t.id === role)?.plane : undefined);
   const rows = useMemo<EdgeRuleRow[]>(() => (plane && plane !== 'any' ? PLANE_EDGES[plane].map(r => ({ role: r, notch: false })) : []), [plane]);
   const tool = activeDrawerTool(panel?.id, draftIso?.targetId, st);
   const pickTool = (k: string) => { if (panel) void toggleDrawerTool(panel.id, k as DrawerPartTool); };
   const variant = async () => { if (!vf || !role) return; const id = await duplicatePanelType(role); setVfPanelType(vf.id, id); };
-  const isDoor = slot === 'door', isBottom = slot === 'bottom', name = DRAWER_SLOT_LABEL[slot], b = cfg.bottom;
+  const isDoor = slot === 'door', isBottom = slot === 'bottom', name = drawerSlotLabel(cfg, slot), b = cfg.bottom;
+  const standIn = isDoor && drawerDoorStandIn(cfg), many = cfg.kind === 'sink' && (slot === 'back' || slot === 'notch'), nj = cfg.notch.joins;
   // Kapağın taşma adımları yukarıdaki kutulardan yazılır — adım listesinde yalnız elle verilenler görünür.
   const stepPanel = useMemo(() => {
     if (!panel || !isDoor) return panel;
@@ -3777,15 +3849,43 @@ function DrawerPartCard({ slot, cfg, bodyId }: { slot: DrawerSlot; cfg: DrawerBo
       </div>
       <div className="p-2 flex flex-col gap-2.5">
         <div className="grid grid-cols-1" style={QB_CELL_ROW}>{num('Thickness', 'pt', drawerSlotThickness(cfg, slot), v => setDrawerSlotThickness(slot, v), false, 1)}</div>
-        {isDoor && (
-          <div data-drawer-door-overlay>
+        {standIn && (
+          <div data-drawer-door-overlay="standin">
             <div className={DRAWER_BLOCK}>Bigger than the box by</div>
             <div className="grid grid-cols-3 gap-x-1" style={QB_CELL_ROW}>
-              {num('Each side', 'os', cfg.door.overlay.side, v => setDrawerDoor({ overlay: { side: v } }), false, 0)}
-              {num('Top', 'ot', cfg.door.overlay.top, v => setDrawerDoor({ overlay: { top: v } }), false, 0)}
-              {num('Bottom', 'ob', cfg.door.overlay.bottom, v => setDrawerDoor({ overlay: { bottom: v } }), false, 0)}
+              {num('Sides', 'os', cfg.door.overlay.left, v => setDrawerDoor({ overlay: { left: v, right: v } }), false, 0)}
+              {num('Up', 'ot', cfg.door.overlay.top, v => setDrawerDoor({ overlay: { top: v } }), false, 0)}
+              {num('Down', 'ob', cfg.door.overlay.bottom, v => setDrawerDoor({ overlay: { bottom: v } }), false, 0)}
             </div>
-            <div className="yago-hint px-0.5 pt-1">A stand-in for the real door of the cabinet.</div>
+            <div className="yago-hint px-0.5 pt-1">Only a stand-in for the cabinet’s door: it is outside the box, shown in green when you press “Show the door”, and it is not a part of the box.</div>
+          </div>
+        )}
+        {isDoor && !standIn && (
+          <div data-drawer-door-overlay="hidden">
+            <div className={DRAWER_BLOCK}>Grows past the box by</div>
+            <div className="grid grid-cols-2 gap-x-1 gap-y-1" style={QB_CELL_ROW}>
+              {num('Left', 'ol', cfg.door.overlay.left, v => setDrawerDoor({ overlay: { left: v } }), false, 0)}
+              {num('Right', 'or', cfg.door.overlay.right, v => setDrawerDoor({ overlay: { right: v } }), false, 0)}
+              {num('Up', 'ot', cfg.door.overlay.top, v => setDrawerDoor({ overlay: { top: v } }), false, 0)}
+              {num('Down', 'ob', cfg.door.overlay.bottom, v => setDrawerDoor({ overlay: { bottom: v } }), false, 0)}
+            </div>
+            <div className="yago-hint px-0.5 pt-1">The hidden door is a real part of this box, fixed to its front. Each edge can grow past the box on its own.</div>
+          </div>
+        )}
+        {slot === 'notch' && (
+          <div data-drawer-notch-joins>
+            <div className={DRAWER_BLOCK}>Notch front and its two sides</div>
+            <div className="grid grid-cols-2 gap-1.5">
+              <DrawerChoice tag="notch-front-over" on={nj.front === 'cross'} label="Front over the side ends" art={<DrawerNotchGlyph which="front" pass />} onPick={() => setDrawerNotch({ joins: { front: 'cross' } }, 0)} />
+              <DrawerChoice tag="notch-front-between" on={nj.front === 'side'} label="Front between the sides" art={<DrawerNotchGlyph which="front" pass={false} />} onPick={() => setDrawerNotch({ joins: { front: 'side' } }, 0)} />
+            </div>
+            {cfg.parts.back.on && <>
+              <div className={`${DRAWER_BLOCK} pt-2`}>Where the notch meets the back</div>
+              <div className="grid grid-cols-2 gap-1.5">
+                <DrawerChoice tag="notch-back-back" on={nj.back === 'back'} label="Back runs to the notch" art={<DrawerNotchGlyph which="back" pass />} onPick={() => setDrawerNotch({ joins: { back: 'back' } }, 0)} />
+                <DrawerChoice tag="notch-back-notch" on={nj.back === 'notch'} label="Notch side runs to the back" art={<DrawerNotchGlyph which="back" pass={false} />} onPick={() => setDrawerNotch({ joins: { back: 'notch' } }, 0)} />
+              </div>
+            </>}
           </div>
         )}
         {ends && hasSides && cfg.type !== 'metal' && (
@@ -3812,12 +3912,12 @@ function DrawerPartCard({ slot, cfg, bodyId }: { slot: DrawerSlot; cfg: DrawerBo
               {edges.map(e => (
                 <div key={e.key} data-drawer-bottom-row={e.key} data-rel={e.rel} onMouseEnter={() => setDrawerHover(e.key)} onMouseLeave={() => setDrawerHover(null)}
                   className="flex items-center gap-2 h-[32px] pl-2 pr-1 rounded-[7px] hover:bg-[#fbf6ef] transition-colors">
-                  <span className="w-[84px] shrink-0 text-[11.5px] font-semibold text-stone-700">{DRAWER_SLOT_LABEL[e.key]}</span>
+                  <span className="w-[84px] shrink-0 text-[11.5px] font-semibold text-stone-700">{drawerSlotLabel(cfg, e.key)}</span>
                   <div className="flex-1 min-w-0">
                     <Segmented active={e.rel} onPick={k => setDrawerBottomRel(e.key, k as DrawerBottomRel)} items={e.key === 'door'
-                      ? [{ key: 'groove', label: 'Groove', title: 'The bottom goes into a groove cut in the door' }, { key: 'butt', label: 'No groove', title: 'The bottom stops behind the door' }]
-                      : [{ key: 'groove', label: 'Groove', title: `The bottom goes into a groove cut in the ${DRAWER_SLOT_LABEL[e.key].toLowerCase()}` },
-                        { key: 'nail', label: 'On the bottom', title: `The ${DRAWER_SLOT_LABEL[e.key].toLowerCase()} sits on the bottom` }]} />
+                      ? [{ key: 'groove', label: 'Groove', title: `The bottom goes into a groove cut in the ${drawerSlotLabel(cfg, 'door').toLowerCase()}` }, { key: 'butt', label: 'No groove', title: `The bottom stops behind the ${drawerSlotLabel(cfg, 'door').toLowerCase()}` }]
+                      : [{ key: 'groove', label: 'Groove', title: `The bottom goes into a groove cut in the ${drawerSlotLabel(cfg, e.key).toLowerCase()}` },
+                        { key: 'nail', label: 'On the bottom', title: `The ${drawerSlotLabel(cfg, e.key).toLowerCase()} sit${e.key === 'notch' ? '' : 's'} on the bottom` }]} />
                   </div>
                 </div>
               ))}
@@ -3852,15 +3952,16 @@ function DrawerPartCard({ slot, cfg, bodyId }: { slot: DrawerSlot; cfg: DrawerBo
             <span className="shrink-0 text-[11px] font-semibold text-[#c2410c]">Change on Bottom ›</span>
           </button>
         )}
-        <div>
+        {!standIn && <div>
           <div className={DRAWER_BLOCK}>Change it in the picture</div>
+          {many && vf && <div className="yago-hint px-0.5 pb-1" data-drawer-piece>Working on <b className="font-semibold text-stone-700">{vf.description}</b> — click another piece in the picture to switch.</div>}
           <Segmented fit active={tool} onPick={pickTool} height={30} items={[
             { key: 'extrude', label: 'Resize', Icon: MoveVertical, title: 'Resize — arrows appear on the edges of this part in the picture: click an arrow and type a value', disabled: !panel },
             { key: 'move', label: 'Move', Icon: Move, title: 'Move — arrows appear on this part in the picture', disabled: !panel },
             { key: 'sketch', label: 'Draw', Icon: PenLine, title: 'Draw on a face of this part, then cut it out or give the part that outline (handle cut-outs, notches)', disabled: !panel },
           ]} />
-        </div>
-        {role && rows.length > 0 && plane && plane !== 'any' && (
+        </div>}
+        {!standIn && role && rows.length > 0 && plane && plane !== 'any' && (
           <div data-drawer-role-rules={role} className="rounded-[8px] ring-1 ring-[#efebe4]">
             <button type="button" data-drawer-rules-toggle aria-expanded={rulesOpen} onClick={() => setRulesOpen(x => !x)}
               className="w-full h-[30px] px-2 flex items-center gap-1.5 text-[11.5px] font-semibold text-stone-700 hover:text-stone-900">
@@ -3883,7 +3984,7 @@ function DrawerPartCard({ slot, cfg, bodyId }: { slot: DrawerSlot; cfg: DrawerBo
             )}
           </div>
         )}
-        <PanelSteps panel={stepPanel} edit={stepEdit} setEdit={setStepEdit} />
+        {!standIn && <PanelSteps panel={stepPanel} edit={stepEdit} setEdit={setStepEdit} />}
       </div>
     </div>
   );
@@ -3924,16 +4025,28 @@ function DrawerBoxEditor({ edit }: { edit: DrawerEdit }) {
     return () => { cancelAnimationFrame(raf); useAppStore.getState().setDrawerStage(null); };
   }, [setDrawerStage]);
   const body = shapes.find(s => s.id === edit.shapeId), cfg = drawerConfigOf(body);
+  // Parça seçilince kartı (3. adım) kılavuz sütununda görünür yere gelir.
+  const selNow = body && cfg ? selectedDrawerSlot({ ...useAppStore.getState(), shapes, virtualFaces, backGroups, selectedPanelRow }) : null;
+  useEffect(() => {
+    const g = guideRef.current, el = g?.querySelector('[data-drawer-step3]') as HTMLElement | null;
+    if (!g || !el || !selNow) return;
+    const top = el.getBoundingClientRect().top - g.getBoundingClientRect().top + g.scrollTop - 8;
+    g.scrollTo({ top: Math.max(0, top), behavior: 'smooth' });
+  }, [selNow]);
   if (!body || !cfg) return <div ref={root} />;
   const st = { ...useAppStore.getState(), shapes, virtualFaces, backGroups, selectedPanelRow };
   const sel = selectedDrawerSlot(st);
   const p = body.parameters as Record<string, number>, size = { w: p.width || 500, h: p.height || 150, d: drawerBoxDepthOf(body) || 450 };
-  const allowed = DRAWER_SLOTS.filter(s => drawerSlotAllowed(cfg.type, s));
+  const allowed = drawerSlotsOf(cfg), standIn = drawerDoorStandIn(cfg);
   const busy = closing || !!engineBusy, metal = cfg.type === 'metal';
   const close = async (save: boolean) => { if (closing) return; setClosing(true); try { await closeDrawerWorkshop(save); } finally { setClosing(false); } };
-  const pick = (s: DrawerSlot) => { if (!drawerSlotOn(cfg, s)) setDrawerSlotOn(s, true); else selectDrawerSlot(sel === s ? null : s); };
+  const pick = (s: DrawerSlot) => {
+    if (s === 'door' && standIn && sel !== s) setDrawerDoorShown(true);   // temsili kapak seçilince görünür olur
+    if (!drawerSlotOn(cfg, s)) setDrawerSlotOn(s, true); else selectDrawerSlot(sel === s ? null : s);
+  };
   const guide: [string, string] = engineBusy ? ['Building the box…', 'one moment']
-    : sel ? [`${DRAWER_SLOT_LABEL[sel]} is selected`, 'Change it in step 3 — or use Resize, Move and Draw in the picture']
+    : sel === 'door' && standIn ? ['The door is only a stand-in', 'It shows where the cabinet’s door will be — set how far it goes past the box in step 3']
+    : sel ? [`${drawerSlotLabel(cfg, sel)} — selected`, 'Change it in step 3 — or use Resize, Move and Draw in the picture']
       : ['Click a part in the picture', 'or pick it in step 2 — then change it'];
   return (
     <div ref={root} data-drawer-editor className="flex flex-col" style={{ fontFamily: UI_FONT, height: height || 640 }} onMouseLeave={() => setHint(null)}>
@@ -3956,9 +4069,9 @@ function DrawerBoxEditor({ edit }: { edit: DrawerEdit }) {
             <span className="text-[11px] font-semibold text-stone-600">Picture of the box</span>
             <span className="yago-hint min-w-0 truncate">click a part · drag to turn · wheel to zoom</span>
             <span className="flex-1" />
-            {cfg.door.on && (
+            {cfg.door.on && standIn && (
               <button type="button" data-drawer-door-toggle aria-pressed={drawerDoorShown} onClick={() => setDrawerDoorShown(!drawerDoorShown)}
-                title={drawerDoorShown ? 'Hide the door to see into the box (it stays part of the box)' : 'Show the door again'}
+                title={drawerDoorShown ? 'Hide the stand-in door' : 'Show where the cabinet’s door will be — a green stand-in outside the box, not a part of it'}
                 className={`h-[24px] px-2 rounded-[6px] ring-1 ring-[#ddd6cc] text-[11px] font-semibold flex items-center gap-1.5 transition-colors ${drawerDoorShown ? 'bg-white text-stone-600 hover:text-stone-900' : 'bg-[#292524] text-white ring-[#292524]'}`}>
                 {drawerDoorShown ? <Eye size={12} strokeWidth={2} /> : <EyeOff size={12} strokeWidth={2} />}{drawerDoorShown ? 'Hide the door' : 'Show the door'}
               </button>
@@ -3975,6 +4088,11 @@ function DrawerBoxEditor({ edit }: { edit: DrawerEdit }) {
           </div>
           <QbSection title="1 · Box" sub={DRAWER_TYPE_SUB[cfg.type].toLowerCase()}>
             <DrawerTypeCards value={cfg.type} onPick={setDrawerType} />
+            <div className={`${DRAWER_BLOCK} pt-2`}>Kind of drawer</div>
+            <div data-drawer-kinds><Segmented active={cfg.kind} onPick={k => setDrawerKind(k as DrawerBoxKind)} height={30}
+              items={DRAWER_KINDS.map(k => ({ key: k, label: DRAWER_KIND_LABEL[k], title: `${DRAWER_KIND_LABEL[k]} — ${DRAWER_KIND_SUB[k]}` }))} /></div>
+            <div className="yago-hint px-0.5 pt-1">{DRAWER_KIND_LABEL[cfg.kind]}: {DRAWER_KIND_SUB[cfg.kind]}.</div>
+            {cfg.kind === 'sink' && <DrawerNotchBlock cfg={cfg} size={{ w: size.w, d: size.d }} num={num} />}
             <div className={`${DRAWER_BLOCK} pt-2`}>Sample size</div>
             <div className="grid grid-cols-3 gap-x-1" style={QB_CELL_ROW}>
               {num('Wide', 'sw', size.w, v => void setDrawerSize({ w: v }), false, 60)}
@@ -3989,10 +4107,10 @@ function DrawerBoxEditor({ edit }: { edit: DrawerEdit }) {
                 const on = drawerSlotOn(cfg, s), cur = sel === s;
                 return (
                   <button key={s} type="button" data-drawer-chip={s} data-on={on ? '' : undefined} aria-pressed={cur} onClick={e => { stop(e); pick(s); }}
-                    onMouseEnter={() => setDrawerHover(s)} onMouseLeave={() => setDrawerHover(null)} title={on ? `${DRAWER_SLOT_LABEL[s]} — click to change it` : `Add the ${DRAWER_SLOT_LABEL[s].toLowerCase()} to the box`}
+                    onMouseEnter={() => setDrawerHover(s)} onMouseLeave={() => setDrawerHover(null)} title={on ? `${drawerSlotLabel(cfg, s)} — click to change it` : `Add the ${drawerSlotLabel(cfg, s).toLowerCase()} to the box`}
                     className={`h-[42px] px-2 rounded-[8px] flex flex-col items-start justify-center text-left transition-[box-shadow,background-color] duration-150 ${cur ? 'bg-[#fff7f0] ring-[1.5px] ring-[#ea580c]'
                       : on ? 'bg-white ring-1 ring-[#e3ddd4] hover:ring-[#c4bcb0]' : 'bg-transparent ring-1 ring-dashed ring-[#cfc6b9] hover:ring-[#ea580c]'}`}>
-                    <span className={`text-[11.5px] font-semibold ${cur ? 'text-[#9a3412]' : on ? 'text-stone-800' : 'text-stone-500'}`}>{DRAWER_SLOT_LABEL[s]}</span>
+                    <span className={`text-[11.5px] font-semibold ${cur ? 'text-[#9a3412]' : on ? 'text-stone-800' : 'text-stone-500'}`}>{drawerSlotLabel(cfg, s)}</span>
                     <span className={`text-[10px] ${on ? 'text-stone-500' : 'text-[#c2410c] font-semibold'}`}>{on ? `${fmt1(drawerSlotThickness(cfg, s))} mm` : '+ add'}</span>
                   </button>
                 );
@@ -4002,7 +4120,7 @@ function DrawerBoxEditor({ edit }: { edit: DrawerEdit }) {
           </QbSection>
           {sel ? (
             <div data-drawer-step3>
-              <div className="px-1 pb-1 text-[10.5px] font-bold tracking-[0.06em] text-stone-500">3 · {DRAWER_SLOT_LABEL[sel].toUpperCase()}</div>
+              <div className="px-1 pb-1 text-[10.5px] font-bold tracking-[0.06em] text-stone-500">3 · {drawerSlotLabel(cfg, sel).toUpperCase()}</div>
               <DrawerPartCard key={sel} slot={sel} cfg={cfg} bodyId={body.id} />
             </div>
           ) : (
