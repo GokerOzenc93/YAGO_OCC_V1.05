@@ -652,12 +652,13 @@ export type DrawerSlot = DrawerWallKey | 'door' | 'bottom' | 'notch';
 export type DrawerBoxKind = 'standard' | 'pantry' | 'sink';
 /** SİNK KERTİĞİ: arkadan, enine ORTALI dikdörtgen boşluk. En ve derinlik ayrı ayrı iki yoldan verilir (karışık da olur):
  *  'size' = kertiğin kendi ölçüsü (`width` / `depth`) · 'rest' = kalan ölçü (`side` = iki yanda kalan, `front` = önde kalan).
- *  `walls` = kertiği çeviren üç panel · `joins.back` = arka parça ↔ kertik yanı (hangisi geçer) · `joins.front` = kertik önü ↔ kertik yanları. */
+ *  `walls` = kertiği çeviren üç panel (`pieces`: her biri ayrı kapanır) · köşeler AYRI AYRI: `backL/backR` = arka parça ↔ kertik yanı
+ *  ('back' = arka parça geçer) · `frontL/frontR` = kertik önü ↔ kertik yanı ('cross' = kertik önü yan ucunun üzerinden geçer). */
 export interface DrawerNotch {
   wMode: 'size' | 'rest'; width: number; side: number;
   dMode: 'size' | 'rest'; depth: number; front: number;
-  walls: { on: boolean; thickness: number };
-  joins: { back: 'back' | 'notch'; front: 'side' | 'cross' };
+  walls: { on: boolean; thickness: number; pieces: { left: boolean; right: boolean; front: boolean } };
+  joins: { backL: 'back' | 'notch'; backR: 'back' | 'notch'; frontL: 'side' | 'cross'; frontR: 'side' | 'cross' };
 }
 /** Köşeler (yukarıdan bakış, ön aşağıda): ön-sol · ön-sağ · arka-sol · arka-sağ. */
 export type DrawerCornerKey = 'fl' | 'fr' | 'bl' | 'br';
@@ -695,7 +696,8 @@ export interface DrawerBox {
 /** Açık atölye: düzenlenen kasa + sahnedeki geçici gövde. `fresh` = henüz kütüphaneye yazılmamış yeni kasa. */
 export interface DrawerEdit { boxId: string; shapeId: string; fresh: boolean; name: string }
 export const DRAWER_NOTCH_DEFAULT: DrawerNotch = {
-  wMode: 'size', width: 320, side: 290, dMode: 'size', depth: 230, front: 270, walls: { on: true, thickness: 16 }, joins: { back: 'back', front: 'cross' },
+  wMode: 'size', width: 320, side: 290, dMode: 'size', depth: 230, front: 270,
+  walls: { on: true, thickness: 16, pieces: { left: true, right: true, front: true } }, joins: { backL: 'back', backR: 'back', frontL: 'cross', frontR: 'cross' },
 };
 export const DRAWER_BOX_DEFAULTS: Record<DrawerBoxType, { config: DrawerBoxConfig; size: DrawerBox['size'] }> = {
   wood: {

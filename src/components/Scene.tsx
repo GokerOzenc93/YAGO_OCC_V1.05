@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import React, { useMemo, useRef, useEffect, useState, useCallback, useLayoutEffect } from 'react';
 import { Line, TransformControls, PerspectiveCamera, OrthographicCamera, Html, OrbitControls, GizmoHelper } from '@react-three/drei';
 import { useThree, useFrame, Canvas } from '@react-three/fiber';
-import { RefreshCw, MoveVertical, Move, PenLine, Trash2 } from 'lucide-react';
+import { RefreshCw, MoveVertical, Move, PenLine, Trash2, ArrowLeftRight } from 'lucide-react';
 import {
   type DoorGroup, engineLoad, entryGate, sceneSwap, useAppStore, shapeById, useStoreFields, ViewMode, type VirtualFace, childPanelsOf, vfOfPanel, type CavityPick,
   type XformDelta, applyXformDelta, Tool, type Shape, CameraType, type SceneToolStatus, type GuideKey, type PanelGroup,
@@ -38,7 +38,7 @@ import {
 } from './BackService';
 import { panelStampsRegions, panelStepRotation } from './PanelEngine';
 import {
-  drawerActiveVf, drawerConfigOf, drawerDoorStandIn, drawerSlotBoxes, drawerSlotLabel, drawerSlotOn, drawerSlotVf, drawerSlotVfs, drawerSlotsOf, selectedDrawerSlot, setDrawerSlotOn, selectDrawerSlot,
+  drawerActiveVf, drawerConfigOf, drawerCornersFor, drawerDoorStandIn, swapDrawerCorner, type DrawerCornerMark, drawerSlotBoxes, drawerSlotLabel, drawerSlotOn, drawerSlotVf, drawerSlotVfs, drawerSlotsOf, selectedDrawerSlot, setDrawerSlotOn, selectDrawerSlot,
   toggleDrawerTool,
 } from './DrawerService';
 import { ErrorBoundary, MONO_FONT } from './Ui';
@@ -4721,6 +4721,36 @@ function DrawerPartPill({ at, label, panelId, onRemove }: { at: Vec3; label: str
     </Html>
   );
 }
+/** Köşe düğmesi (sahnede, köşenin üstünde): üzerine gelince kimin geçtiğini söyler, tıklayınca yalnız bu köşede öteki parça geçer. */
+function DrawerCornerSwap({ mark }: { mark: DrawerCornerMark }) {
+  const [hot, setHot] = useState(false);
+  const stopAll = { onPointerDown: stopEvent, onPointerUp: stopEvent, onDoubleClick: stopEvent, onContextMenu: stopEvent };
+  const tip = mark.blocked ? `${mark.runs} runs through here — it cannot change: the four corners would run in a circle`
+    : `${mark.runs} runs through here — click: ${mark.other.toLowerCase()} runs through`;
+  return (
+    <Html position={mark.at} center zIndexRange={[901, 909]} style={{ pointerEvents: 'none' }}>
+      <div {...stopAll} style={{ pointerEvents: 'auto', position: 'relative' }}>
+        <button type="button" data-drawer-corner={mark.key} data-runs={mark.runs} aria-label={tip} disabled={mark.blocked}
+          onMouseEnter={() => setHot(true)} onMouseLeave={() => setHot(false)} onClick={e => { e.stopPropagation(); if (!mark.blocked) swapDrawerCorner(mark.key); }}
+          style={{
+            width: 24, height: 24, borderRadius: 12, display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: mark.blocked ? 'not-allowed' : 'pointer',
+            background: hot && !mark.blocked ? DRAWER_INK : '#fffdf9', color: hot && !mark.blocked ? '#fff' : mark.blocked ? '#c4bcb0' : '#44403c',
+            border: `1.5px solid ${hot && !mark.blocked ? DRAWER_INK : '#d6cec2'}`, boxShadow: '0 3px 10px -4px rgba(40,30,20,0.45)', transition: 'background 120ms, color 120ms',
+          }}>
+          <ArrowLeftRight size={12} strokeWidth={2.2} />
+        </button>
+        {hot && (
+          <div style={{
+            position: 'absolute', left: '50%', bottom: 30, transform: 'translateX(-50%)', whiteSpace: 'nowrap', padding: '4px 8px', borderRadius: 7,
+            background: 'rgba(28,25,23,0.92)', color: '#fff', fontSize: 11, fontWeight: 500, fontFamily: 'Inter, system-ui, sans-serif', pointerEvents: 'none',
+          }}>
+            <b style={{ fontWeight: 650 }}>{mark.runs}</b> runs through{mark.blocked ? ' · cannot change' : <> · click: <b style={{ fontWeight: 650 }}>{mark.other.toLowerCase()}</b></>}
+          </div>
+        )}
+      </div>
+    </Html>
+  );
+}
 /** Kamera kasaya döner; atölye kapanınca önceki bakış geri gelir. */
 function DrawerWorkshopCamera({ center, radius }: { center: Vec3; radius: number }) {
   const camera = useThree(s => s.camera), size = useThree(s => s.size), invalidate = useThree(s => s.invalidate);
@@ -4814,6 +4844,8 @@ function DrawerWorkshopLayer() {
         <DrawerPartPill key={selPanel.id} at={[(selBox.min[0] + selBox.max[0]) / 2, selBox.max[1], (selBox.min[2] + selBox.max[2]) / 2]} label={drawerSlotLabel(cfg, sel)} panelId={selPanel.id}
           onRemove={() => setDrawerSlotOn(sel, false)} />
       )}
+      {/* KÖŞELER: seçili parçanın her köşesinde ⇄ — o köşede hangi parçanın geçtiğini YALNIZ o köşe için değiştirir. */}
+      {!quiet && sel && drawerCornersFor(cfg, size, sel).map(c => <DrawerCornerSwap key={`${c.key}:${c.runs}`} mark={c} />)}
     </group>
   );
 }

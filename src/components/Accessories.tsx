@@ -42,7 +42,7 @@ import {
 import {
   DRAWER_TYPE_LABEL, DRAWER_TYPE_SUB, closeDrawerWorkshop,
   deleteDrawerBox, drawerConfigOf, drawerJoinsEffective, drawerSlotBoxes, drawerSlotOn, drawerSlotThickness, drawerSummary, drawerActiveVf, drawerDoorStandIn,
-  drawerNotchRect, drawerSlotLabel, drawerSlotsOf, setDrawerKind, setDrawerNotch, DRAWER_KINDS, DRAWER_KIND_LABEL, DRAWER_KIND_SUB, duplicateDrawerBox,
+  drawerNotchRect, drawerSlotLabel, drawerSlotsOf, setDrawerKind, setDrawerNotch, setDrawerNotchPiece, DRAWER_KINDS, DRAWER_KIND_LABEL, DRAWER_KIND_SUB, duplicateDrawerBox,
   normalizeDrawerConfig, openDrawerWorkshop, renameDrawerWorkshop, selectDrawerSlot, selectedDrawerSlot, setDrawerBottom, setDrawerWallEnds, setDrawerSize, setDrawerSlotOn,
   setDrawerSlotThickness, setDrawerType, type DrawerPartTool, activeDrawerTool, toggleDrawerTool,
   drawerBottomEdges, drawerBottomGrooved, drawerBoxDepthOf, drawerDoorDepth, setDrawerBottomRel, setDrawerDoor, isDrawerOverlayStep,
@@ -3837,7 +3837,8 @@ function DrawerPartCard({ slot, cfg, bodyId }: { slot: DrawerSlot; cfg: DrawerBo
   const ends = slot === 'front' || slot === 'back' ? slot : null, endKeys: DrawerCornerKey[] = ends === 'front' ? ['fl', 'fr'] : ['bl', 'br'];
   const hasSides = cfg.parts.left.on || cfg.parts.right.on, j = drawerJoinsEffective(cfg);
   const endNow = ends && j[endKeys[0]] === j[endKeys[1]] ? j[endKeys[0]] : null;
-  const relText = (rel: DrawerBottomRel) => (rel === 'groove' ? 'goes into a groove in this panel' : rel === 'nail' ? 'is under this panel (the panel sits on it)' : 'stops behind this panel — no groove');
+  const relText = (rel: DrawerBottomRel) => (rel === 'groove' ? 'goes into a groove in this panel' : rel === 'nail' ? 'is under this panel (the panel sits on it)'
+    : isDoor ? 'stops behind this panel — no groove' : 'stops against this panel (the panel goes down to the floor)');
   return (
     <div className="rounded-[10px] bg-white ring-1 ring-[#e3ddd4] overflow-hidden" data-drawer-part={slot} onClick={stop} onMouseLeave={() => setHint(null)}>
       <div className="flex items-center gap-2 pl-2.5 pr-1.5 h-[34px] bg-[#fff7f0] border-b border-[#f3dcc8]">
@@ -3872,22 +3873,45 @@ function DrawerPartCard({ slot, cfg, bodyId }: { slot: DrawerSlot; cfg: DrawerBo
             <div className="yago-hint px-0.5 pt-1">The hidden door is a real part of this box, fixed to its front. Each edge can grow past the box on its own.</div>
           </div>
         )}
-        {slot === 'notch' && (
-          <div data-drawer-notch-joins>
-            <div className={DRAWER_BLOCK}>Notch front and its two sides</div>
-            <div className="grid grid-cols-2 gap-1.5">
-              <DrawerChoice tag="notch-front-over" on={nj.front === 'cross'} label="Front over the side ends" art={<DrawerNotchGlyph which="front" pass />} onPick={() => setDrawerNotch({ joins: { front: 'cross' } }, 0)} />
-              <DrawerChoice tag="notch-front-between" on={nj.front === 'side'} label="Front between the sides" art={<DrawerNotchGlyph which="front" pass={false} />} onPick={() => setDrawerNotch({ joins: { front: 'side' } }, 0)} />
-            </div>
-            {cfg.parts.back.on && <>
-              <div className={`${DRAWER_BLOCK} pt-2`}>Where the notch meets the back</div>
-              <div className="grid grid-cols-2 gap-1.5">
-                <DrawerChoice tag="notch-back-back" on={nj.back === 'back'} label="Back runs to the notch" art={<DrawerNotchGlyph which="back" pass />} onPick={() => setDrawerNotch({ joins: { back: 'back' } }, 0)} />
-                <DrawerChoice tag="notch-back-notch" on={nj.back === 'notch'} label="Notch side runs to the back" art={<DrawerNotchGlyph which="back" pass={false} />} onPick={() => setDrawerNotch({ joins: { back: 'notch' } }, 0)} />
+        {slot === 'notch' && (() => {
+          // Parçalar tek tek kapanır · köşeler: iki köşe birlikte seçilir; farklıysa (sahnede ⇄ ile tek köşe değiştirilmiş) hiçbiri işaretli değil.
+          const pcs = cfg.notch.walls.pieces, both = <T,>(l: T, r: T, lOn: boolean, rOn: boolean): T | null => (lOn && rOn ? (l === r ? l : null) : lOn ? l : rOn ? r : null);
+          const fNow = both(nj.frontL, nj.frontR, pcs.left && pcs.front, pcs.right && pcs.front), bNow = both(nj.backL, nj.backR, pcs.left, pcs.right);
+          const fAny = pcs.front && (pcs.left || pcs.right), bAny = cfg.parts.back.on && (pcs.left || pcs.right);
+          const mixed = <div className="yago-hint px-0.5 pt-1">The two corners differ — click ⇄ on a corner in the picture to change just that one.</div>;
+          return (
+            <div data-drawer-notch-joins>
+              <div className={DRAWER_BLOCK}>Pieces</div>
+              <div className="grid grid-cols-3 gap-1.5" data-drawer-notch-pieces>
+                {(['left', 'front', 'right'] as const).map(k => (
+                  <button key={k} type="button" data-drawer-notch-piece={k} aria-pressed={pcs[k]} onClick={e => { stop(e); setDrawerNotchPiece(k, !pcs[k]); }}
+                    title={pcs[k] ? `Take the notch ${k} panel out — the bottom then ends at the notch` : `Put the notch ${k} panel back`}
+                    className={`h-[30px] rounded-[7px] text-[11.5px] font-semibold flex items-center justify-center gap-1.5 transition-colors ${pcs[k]
+                      ? 'bg-white ring-1 ring-[#e3ddd4] text-stone-800 hover:ring-[#c4bcb0]' : 'bg-transparent ring-1 ring-dashed ring-[#cfc6b9] text-stone-400 hover:text-stone-700'}`}>
+                    <span className={`w-[13px] h-[13px] rounded-[4px] flex items-center justify-center ${pcs[k] ? 'bg-[#ea580c] text-white' : 'ring-1 ring-[#cfc6b9]'}`}>{pcs[k] && <Check size={9} strokeWidth={3} />}</span>
+                    {k === 'left' ? 'Left' : k === 'right' ? 'Right' : 'Front'}
+                  </button>
+                ))}
               </div>
-            </>}
-          </div>
-        )}
+              {fAny && <>
+                <div className={`${DRAWER_BLOCK} pt-2`}>Notch front and its sides</div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  <DrawerChoice tag="notch-front-over" on={fNow === 'cross'} label="Front over the side ends" art={<DrawerNotchGlyph which="front" pass />} onPick={() => setDrawerNotch({ joins: { frontL: 'cross', frontR: 'cross' } }, 0)} />
+                  <DrawerChoice tag="notch-front-between" on={fNow === 'side'} label="Front between the sides" art={<DrawerNotchGlyph which="front" pass={false} />} onPick={() => setDrawerNotch({ joins: { frontL: 'side', frontR: 'side' } }, 0)} />
+                </div>
+                {!fNow && mixed}
+              </>}
+              {bAny && <>
+                <div className={`${DRAWER_BLOCK} pt-2`}>Where the notch meets the back</div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  <DrawerChoice tag="notch-back-back" on={bNow === 'back'} label="Back runs to the notch" art={<DrawerNotchGlyph which="back" pass />} onPick={() => setDrawerNotch({ joins: { backL: 'back', backR: 'back' } }, 0)} />
+                  <DrawerChoice tag="notch-back-notch" on={bNow === 'notch'} label="Notch side runs to the back" art={<DrawerNotchGlyph which="back" pass={false} />} onPick={() => setDrawerNotch({ joins: { backL: 'notch', backR: 'notch' } }, 0)} />
+                </div>
+                {!bNow && mixed}
+              </>}
+            </div>
+          );
+        })()}
         {ends && hasSides && cfg.type !== 'metal' && (
           <div data-drawer-ends={endNow ?? 'mixed'}>
             <div className={DRAWER_BLOCK}>Corners with the sides</div>
@@ -3895,16 +3919,19 @@ function DrawerPartCard({ slot, cfg, bodyId }: { slot: DrawerSlot; cfg: DrawerBo
               <DrawerChoice tag="ends-between" on={endNow === 'side'} label="Between the sides" art={<DrawerEndsGlyph over={false} back={ends === 'back'} />} onPick={() => setDrawerWallEnds(ends, 'side')} />
               <DrawerChoice tag="ends-over" on={endNow === 'cross'} label="Over the side ends" art={<DrawerEndsGlyph over back={ends === 'back'} />} onPick={() => setDrawerWallEnds(ends, 'cross')} />
             </div>
+            {!endNow && <div className="yago-hint px-0.5 pt-1">The two corners differ — click ⇄ on a corner in the picture to change just that one.</div>}
           </div>
         )}
         {isBottom && (
           <div data-drawer-bottom-joints>
             <div className={DRAWER_BLOCK}>How the bottom meets each panel</div>
-            <div className="grid grid-cols-2 gap-1.5 pb-1.5">
-              {([['groove', 'Groove', 'the bottom goes into the panel'], ['nail', 'On the bottom', 'the panel sits on the bottom']] as const).map(([rel, t, s]) => (
-                <div key={rel} className="flex items-center gap-1.5 rounded-[8px] bg-[#fbfaf7] ring-1 ring-[#efebe4] p-1">
-                  <span className="shrink-0" style={{ width: 48, height: 32 }}><DrawerJointGlyph rel={rel} /></span>
-                  <span className="min-w-0 flex flex-col"><span className="text-[11px] font-semibold text-stone-700">{t}</span><span className="text-[10px] leading-[1.25] text-stone-500">{s}</span></span>
+            <div className="grid grid-cols-3 gap-1.5 pb-1.5" data-drawer-bottom-legend>
+              {([['groove', 'Groove', 'the bottom goes into the panel'], ['nail', 'On top', 'the panel sits on the bottom'],
+                ['butt', 'Against', 'the panel goes down, the bottom stops at it']] as const).map(([rel, t, s]) => (
+                <div key={rel} className="flex flex-col items-center gap-0.5 rounded-[8px] bg-[#fbfaf7] ring-1 ring-[#efebe4] px-1 pt-1 pb-1.5 text-center">
+                  <span style={{ width: 54, height: 34 }}><DrawerJointGlyph rel={rel} /></span>
+                  <span className="text-[11px] font-semibold text-stone-700">{t}</span>
+                  <span className="text-[9.5px] leading-[1.25] text-stone-500">{s}</span>
                 </div>
               ))}
             </div>
@@ -3912,12 +3939,13 @@ function DrawerPartCard({ slot, cfg, bodyId }: { slot: DrawerSlot; cfg: DrawerBo
               {edges.map(e => (
                 <div key={e.key} data-drawer-bottom-row={e.key} data-rel={e.rel} onMouseEnter={() => setDrawerHover(e.key)} onMouseLeave={() => setDrawerHover(null)}
                   className="flex items-center gap-2 h-[32px] pl-2 pr-1 rounded-[7px] hover:bg-[#fbf6ef] transition-colors">
-                  <span className="w-[84px] shrink-0 text-[11.5px] font-semibold text-stone-700">{drawerSlotLabel(cfg, e.key)}</span>
+                  <span className="w-[72px] shrink-0 text-[11.5px] font-semibold text-stone-700 truncate">{drawerSlotLabel(cfg, e.key)}</span>
                   <div className="flex-1 min-w-0">
                     <Segmented active={e.rel} onPick={k => setDrawerBottomRel(e.key, k as DrawerBottomRel)} items={e.key === 'door'
                       ? [{ key: 'groove', label: 'Groove', title: `The bottom goes into a groove cut in the ${drawerSlotLabel(cfg, 'door').toLowerCase()}` }, { key: 'butt', label: 'No groove', title: `The bottom stops behind the ${drawerSlotLabel(cfg, 'door').toLowerCase()}` }]
                       : [{ key: 'groove', label: 'Groove', title: `The bottom goes into a groove cut in the ${drawerSlotLabel(cfg, e.key).toLowerCase()}` },
-                        { key: 'nail', label: 'On the bottom', title: `The ${drawerSlotLabel(cfg, e.key).toLowerCase()} sit${e.key === 'notch' ? '' : 's'} on the bottom` }]} />
+                        { key: 'nail', label: 'On top', title: `The ${drawerSlotLabel(cfg, e.key).toLowerCase()} sit${e.key === 'notch' ? '' : 's'} on the bottom` },
+                        { key: 'butt', label: 'Against', title: `The ${drawerSlotLabel(cfg, e.key).toLowerCase()} go${e.key === 'notch' ? '' : 'es'} down to the floor; the bottom stops against ${e.key === 'notch' ? 'them' : 'it'} — no groove` }]} />
                   </div>
                 </div>
               ))}
