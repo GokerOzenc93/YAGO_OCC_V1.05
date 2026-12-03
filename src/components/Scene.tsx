@@ -4697,7 +4697,7 @@ function DrawerPartPill({ at, label, panelId, onRemove }: { at: Vec3; label: str
         <span style={{ ...DRAWER_TAG, background: DRAWER_INK, color: '#fff', marginRight: 2 }}>{label}</span>
         {btn('extrude', 'Resize', <MoveVertical size={12} strokeWidth={2} />, 'Resize — arrows appear on the edges of this part: click an arrow and type a value', () => void toggleDrawerTool(panelId, 'extrude'))}
         {btn('move', 'Move', <Move size={12} strokeWidth={2} />, 'Move — arrows and corner points appear on this part', () => void toggleDrawerTool(panelId, 'move'))}
-        {btn('sketch', 'Shape', <PenLine size={12} strokeWidth={2} />, 'Shape — draw on a face of this part, then cut it out or give the part that outline', () => void toggleDrawerTool(panelId, 'sketch'))}
+        {btn('sketch', 'Draw', <PenLine size={12} strokeWidth={2} />, 'Draw on a face of this part, then cut it out or give the part that outline', () => void toggleDrawerTool(panelId, 'sketch'))}
         {btn('remove', '', <Trash2 size={12} strokeWidth={2} />, `Remove the ${label.toLowerCase()} from the box`, onRemove, true)}
       </div>
     </Html>
@@ -4707,32 +4707,38 @@ function DrawerPartPill({ at, label, panelId, onRemove }: { at: Vec3; label: str
 function DrawerWorkshopCamera({ center, radius }: { center: Vec3; radius: number }) {
   const camera = useThree(s => s.camera), size = useThree(s => s.size), invalidate = useThree(s => s.invalidate);
   const controls = useThree(s => s.controls) as unknown as { target: THREE.Vector3; update: () => void } | null;
-  const saved = useRef<{ cam: THREE.Camera; pos: THREE.Vector3; target: THREE.Vector3; zoom: number } | null>(null);
+  const saved = useRef<{ cam: THREE.Camera; pos: THREE.Vector3; target: THREE.Vector3; zoom: number; up: THREE.Vector3; quat: THREE.Quaternion } | null>(null);
   const done = useRef(false);
+  const tall = size.width > 0 && size.height > size.width ? Math.round((size.height / size.width) * 20) / 20 : 1;
   // İlk açılışta önden-sağdan-yukarıdan bakış; örnek ölçü değişince bakış yönü korunur, kasa yeniden kadraja alınır.
   useEffect(() => {
     if (!controls?.target) return;
     const first = !done.current;
     if (first) {
       done.current = true;
-      saved.current = { cam: camera, pos: camera.position.clone(), target: controls.target.clone(), zoom: (camera as THREE.OrthographicCamera).zoom ?? 1 };
+      saved.current = { cam: camera, pos: camera.position.clone(), target: controls.target.clone(), zoom: (camera as THREE.OrthographicCamera).zoom ?? 1, up: camera.up.clone(), quat: camera.quaternion.clone() };
     }
     const c = new THREE.Vector3(...center);
     const dir = first ? new THREE.Vector3(0.62, 0.62, 1).normalize() : camera.position.clone().sub(controls.target).normalize();
-    if (camera instanceof THREE.PerspectiveCamera) camera.position.copy(c).addScaledVector(dir, (radius / Math.sin(THREE.MathUtils.degToRad(camera.fov) / 2)) * 1.25);
+    // Sahne yuvası dikeyse (arayüzün içindeki sahne) kasa yatayda da sığsın diye kamera o oranda geri durur.
+    if (camera instanceof THREE.PerspectiveCamera) camera.position.copy(c).addScaledVector(dir, (radius / Math.sin(THREE.MathUtils.degToRad(camera.fov) / 2)) * 1.25 * tall);
     else if (camera instanceof THREE.OrthographicCamera) {
       camera.position.copy(c).addScaledVector(dir, Math.max(2000, radius * 6));
       camera.zoom = Math.min(size.width, size.height) / (radius * 2.6); camera.updateProjectionMatrix();
     }
     if (first) camera.up.set(0, 1, 0);
     controls.target.copy(c); controls.update(); invalidate();
-  }, [controls, camera, center[0], center[1], center[2], radius]);   // eslint-disable-line react-hooks/exhaustive-deps
+  }, [controls, camera, center[0], center[1], center[2], radius, tall]);   // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => {
     const s = saved.current; if (!s || !controls?.target) return;
-    s.cam.position.copy(s.pos);
+    // Atölyede çizim (eskiz) kameranın "yukarı" yönünü de değiştirir: konumla birlikte o da, bakış yönü de eski haline döner.
+    s.cam.position.copy(s.pos); s.cam.up.copy(s.up);
     if (s.cam instanceof THREE.OrthographicCamera) { s.cam.zoom = s.zoom; s.cam.updateProjectionMatrix(); }
     controls.target.copy(s.target); controls.update();
-  }, [controls]);
+    s.cam.quaternion.copy(s.quat); s.cam.updateMatrixWorld();
+    // Yön küpü de eski bakışa dönsün: istek üzerine çizimde küp kameranın matrisini bir kare geriden okur → birkaç kare daha çizilir.
+    invalidate(); let n = 0; const more = () => { invalidate(); if (++n < 6) requestAnimationFrame(more); }; requestAnimationFrame(more);
+  }, [controls]);   // eslint-disable-line react-hooks/exhaustive-deps
   return null;
 }
 function DrawerWorkshopLayer() {

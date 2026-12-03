@@ -5,7 +5,7 @@ import { createClient } from '@supabase/supabase-js';
 import * as THREE from 'three';
 import { Canvas } from '@react-three/fiber';
 import { PerspectiveCamera, OrbitControls } from '@react-three/drei';
-import { useStoreFields, shapeById, ViewMode, type Shape, Tool, useAppStore, requestRebuild, type SceneToolStatus, DRAWER_WINDOW } from '../store';
+import { useStoreFields, shapeById, ViewMode, type Shape, Tool, useAppStore, requestRebuild, type SceneToolStatus } from '../store';
 import {
   createReplicadBox, convertReplicadToThreeGeometry, evaluateExpression,
   applyShapeChanges, FACE_KINDS, FACE_KIND_LABEL, FACE_ROLES, FACE_ROLE_LABEL, type FaceKind, type FaceRole, faceRoleText,
@@ -1107,6 +1107,8 @@ const SIDEBAR_WIDTH = 528 + RAIL_W;   // içerik + dikey araç rayı (480'de pan
 /** Accessories › Panel rules açıkken sabit şerit bu genişliğe açılır (büyük dolap görünümü + kenar tablosu); pencere darsa sahneye en az
  *  `SIDEBAR_SCENE_MIN` px kalacak kadar. Başka sekmeye / kategoriye geçince eski genişliğe döner. */
 const SIDEBAR_WIDE = 760 + RAIL_W, SIDEBAR_SCENE_MIN = 380;
+/** Çekmece kasası arayüzü (içinde sahnesiyle): en fazla bu en · ana ekrandan en az bu kadarı açıkta kalır. */
+const DRAWER_DOCK_W = 1040, DRAWER_SCENE_MIN = 420;
 const VSEP = vline(22);
 const ACCENT_UNDERLINE = (width: string): React.CSSProperties => ({
   position: 'absolute', bottom: '-1px', left: '50%', transform: 'translateX(-50%)', width, height: '2px', background: SB.accentGradient, borderRadius: '99px',
@@ -1559,11 +1561,11 @@ export const Sidebar: React.FC<{ parametersContent: React.ReactNode; assemblyCon
   const accCategory = useAppStore(st => st.accessoryCategory);
   const [winW, setWinW] = useState(() => window.innerWidth);
   useEffect(() => { const onResize = () => setWinW(window.innerWidth); window.addEventListener('resize', onResize); return () => window.removeEventListener('resize', onResize); }, []);
-  // ÇEKMECE KASASI PENCERESİ (atölye): şerit pencerenin AYAR SÜTUNU olur — sola yaslı, sabit, Accessories açık; sekme şeridi ve araç rayı gizli
-  // (her iş çekmece arayüzünden yapılır), yeri pencerenin içinde (başlık şeridinin altı, kenar boşluğu kadar içeride).
+  // ÇEKMECE KASASI (atölye): şerit çekmece arayüzünün kendisi olur — sola yaslı, sabit, Accessories açık, GENİŞ (içinde kasanın sahnesi var:
+  // 3B tuval ana ekrandan alınıp arayüzdeki sahne yuvasına oturur); sekme şeridi ve araç rayı gizli (her iş çekmece arayüzünden yapılır).
   const drawerWin = useAppStore(st => !!st.drawerEdit);
   useEffect(() => { if (drawerWin) { dockSidebar(); setActiveTab('accessories'); } }, [drawerWin, dockSidebar]);
-  const dockW = drawerWin ? DRAWER_WINDOW.col
+  const dockW = drawerWin ? Math.max(SIDEBAR_WIDTH, Math.min(DRAWER_DOCK_W, winW - DRAWER_SCENE_MIN))
     : activeTab === 'accessories' && accCategory === 'panelTypes' ? Math.max(SIDEBAR_WIDTH, Math.min(SIDEBAR_WIDE, winW - SIDEBAR_SCENE_MIN)) : SIDEBAR_WIDTH;
   // Sahneden açma isteği (gövdeye çift tık): sola yaslı şerit sabitlenerek açılır; gövde sekmesi değilse Assembly'ye geçilir.
   useEffect(() => {
@@ -1574,7 +1576,8 @@ export const Sidebar: React.FC<{ parametersContent: React.ReactNode; assemblyCon
   }, [sidebarOpenTick]);
   // Açık sabit şerit sahneyi ÖRTMEZ: genişliği store'a yazılır, 3B görünüm soldan o kadar daralır (DraftViewport).
   useEffect(() => {
-    useAppStore.getState().setSidebarInset(docked && isVisible ? dockW + (drawerWin ? DRAWER_WINDOW.pad : 0) : 0);
+    // Atölyede şerit genişler ama tuval ana ekranda değildir: kamera kayması tetiklenmesin diye bildirilen pay olağan en olarak kalır.
+    useAppStore.getState().setSidebarInset(docked && isVisible ? (drawerWin ? SIDEBAR_WIDTH : dockW) : 0);
     return () => useAppStore.getState().setSidebarInset(0);
   }, [docked, isVisible, dockW, drawerWin]);
   const tabPane = (tab: SidebarTab, content: React.ReactNode, empty: React.ReactNode, needShape = true) => (
@@ -1694,10 +1697,7 @@ export const Sidebar: React.FC<{ parametersContent: React.ReactNode; assemblyCon
         <div ref={sidebarRef} data-yago-dock={docked ? '' : undefined}
           className={docked ? 'fixed z-40 flex transition-[transform,width] duration-300 ease-[cubic-bezier(0.4,0,0.2,1)]' : 'fixed z-40 flex'}
           style={docked
-            ? {
-              top: `${TOOLBAR_STACK_H + (drawerWin ? DRAWER_WINDOW.pad + DRAWER_WINDOW.bar : 0)}px`, bottom: `${DRAWER_WINDOW.foot + (drawerWin ? DRAWER_WINDOW.pad : 0)}px`,
-              left: drawerWin ? DRAWER_WINDOW.pad : 0, width: `${dockW}px`, transform: isVisible ? 'translateX(0)' : `translateX(-${dockW}px)`,
-            }
+            ? { top: `${TOOLBAR_STACK_H}px`, bottom: '64px', left: 0, width: `${dockW}px`, transform: isVisible ? 'translateX(0)' : `translateX(-${dockW}px)` }
             : {
               left: `${rect.x}px`, top: `${rect.y}px`, width: `${rect.w}px`, height: `${rect.h}px`, borderRadius: '10px', overflow: 'hidden',
               border: `1px solid ${SB.border}`, boxShadow: FLOAT_SHADOW, background: SB.bg,

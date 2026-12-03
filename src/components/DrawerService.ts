@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import {
-  type BackGroup, type BackPick, type DoorGroup, type DrawerBox, type DrawerBoxConfig, type DrawerBoxType, type DrawerBottomRel, type DrawerCornerKey,
+  type BackGroup, type BackPick, type DoorGroup, type DrawerBackdrop, type DrawerBox, type DrawerBoxConfig, type DrawerBoxType, type DrawerBottomRel, type DrawerCornerKey,
   type DrawerPartKey, type DrawerSlot, type DrawerWallKey, type PanelGroup, type Shape, type VirtualFace, DRAWER_BOX_DEFAULTS, childPanelsOf, panelOfVf,
   requestRebuild, sceneSwap, shapeById, useAppStore,
 } from '../store';
@@ -11,7 +11,7 @@ import { isDoorPanel } from './DoorService';
 import type { PlinthSet } from './PlinthService';
 import { DRAWER_BOXES_ID, libraryPut } from './AccessoryService';
 import { whenBodySettled, whenRebuildIdle, withEngineSession } from './PanelEngine';
-import { GROUND_PLANE, cancelCommand, useDraft } from './Draft';
+import { GROUND_PLANE, cancelCommand, setPanelOpen, useDraft } from './Draft';
 import { cancelDim, useDim } from './Dim';
 
 /* ÇEKMECE KASASI SERVİSİ (Accessories › Drawer box)
@@ -35,14 +35,8 @@ export const DRAWER_TYPE_SUB: Record<DrawerBoxType, string> = {
   wood: 'Four wooden walls and a bottom',
   metal: 'Wooden back and bottom only — the sides are metal rails',
 };
-/** Taban birleşiminin adı (duvar kartı, plan etiketi). */
-export const DRAWER_REL_LABEL: Record<DrawerBottomRel, string> = { groove: 'In a groove', nail: 'On the bottom', butt: 'Behind the door' };
-export const DRAWER_REL_SHORT: Record<DrawerBottomRel, string> = { groove: 'groove', nail: 'on top', butt: 'butt' };
 /** Köşe → [yan, ön / arka] parçası. */
 export const DRAWER_CORNERS: Record<DrawerCornerKey, [DrawerWallKey, DrawerWallKey]> = { fl: ['left', 'front'], fr: ['right', 'front'], bl: ['left', 'back'], br: ['right', 'back'] };
-export const DRAWER_CORNER_LABEL: Record<DrawerCornerKey, string> = { fl: 'Front left', fr: 'Front right', bl: 'Back left', br: 'Back right' };
-/** Metal kutuda yan profilin rengi (panel dolgusu). */
-export const DRAWER_METAL_COLOR = '#c3c8ce';
 const FACE_N: Record<DrawerPartKey, Vec3> = { left: [-1, 0, 0], right: [1, 0, 0], front: [0, 0, 1], back: [0, 0, -1], door: [0, 0, 1] };
 const MIN_T = 1, MAX_T = 60;
 /** Kapağın taşma adımları (`outer` ok adımı) bu önekle tanınır: her kurulumda ayardan yeniden yazılır, elle verilen adımlar korunur. */
@@ -495,6 +489,22 @@ async function leaveWorld(): Promise<void> {
 const editBody = (): Shape | undefined => { const st = useAppStore.getState(); return st.drawerEdit ? shapeById(st.drawerEdit.shapeId, st.shapes) : undefined; };
 
 /** Atölyeyi aç: kütüphanedeki kasa (`boxId`) ya da verilen tipte yeni kasa. Asıl sahne kenara alınır. */
+/** Ana tuvalin o anki görüntüsü + çalışma alanındaki yeri (atölye boyunca ana ekranda bu resim durur). */
+function captureBackdrop(): DrawerBackdrop | null {
+  try {
+    const cv = document.querySelector('[data-yago-viewport] canvas') as HTMLCanvasElement | null, par = cv?.closest('[data-yago-viewport]')?.parentElement;
+    if (!cv || !par) return null;
+    const r = cv.getBoundingClientRect(), p = par.getBoundingClientRect();
+    return { url: cv.toDataURL('image/jpeg', 0.92), x: r.left - p.left, y: r.top - p.top, w: r.width, h: r.height };
+  } catch { return null; }
+}
+/** Resim, tuval ana ekrana dönüp kullanıcının sahnesini yeniden çizdikten sonra kalkar (arada kasa ana ekranda görünmesin). */
+function dropBackdrop(): void {
+  const drop = () => useAppStore.setState({ drawerBackdrop: null, drawerStage: null });
+  if (typeof requestAnimationFrame !== 'function') { drop(); return; }
+  let n = 0; const tick = () => { if (++n >= 8) drop(); else requestAnimationFrame(tick); };
+  requestAnimationFrame(tick);
+}
 export async function openDrawerWorkshop(target: { boxId: string } | { type: DrawerBoxType }): Promise<boolean> {
   if (busy || useAppStore.getState().drawerEdit) return false;
   busy = true;
@@ -503,6 +513,8 @@ export async function openDrawerWorkshop(target: { boxId: string } | { type: Dra
     const lib = useAppStore.getState().drawerBoxes;
     const box = 'boxId' in target ? lib.find(b => b.id === target.boxId) : undefined;
     if ('boxId' in target && !box) return false;
+    // Ana ekranda kullanıcının sahnesinin donmuş resmi kalır: kasa ana ekrana ÇİZİLMEZ, yalnız çekmece arayüzünün içindeki sahnede durur.
+    useAppStore.setState({ drawerBackdrop: captureBackdrop(), drawerStage: null });
     await enterWorld();
     let shapeId: string | null = null;
     if (box && isBodySnapshot(box.snapshot)) {
@@ -537,7 +549,7 @@ export async function openDrawerWorkshop(target: { boxId: string } | { type: Dra
     console.error('[YAGO][ÇEKMECE] atölye açılamadı:', e);
     if (stash) await leaveWorld();
     return false;
-  } finally { busy = false; }
+  } finally { busy = false; if (!useAppStore.getState().drawerEdit) dropBackdrop(); }
 }
 /** Atölyedeki kasayı kütüphaneye yazar (atölye açık kalır). */
 export async function saveDrawerWorkshop(): Promise<DrawerBox | null> {
@@ -561,13 +573,15 @@ export async function closeDrawerWorkshop(save: boolean): Promise<void> {
   if (busy || !useAppStore.getState().drawerEdit) return;
   busy = true;
   try {
+    // Açık çizim (yüz seçimi / eskiz) kapanır: çizim paneli çekmece arayüzünde kalmasın, ana ekrana taşınmasın.
+    if (useDraft.getState().panelOpen) { setPanelOpen(false); await new Promise(r => setTimeout(r, 0)); }
     if (save) await saveDrawerWorkshop(); else await flushDrawerApply();
     await leaveWorld();
   } catch (e) {
     console.error('[YAGO][ÇEKMECE] atölye kapanırken hata:', e);
     if (stash) await leaveWorld().catch(() => undefined);
     useAppStore.getState().setDrawerEdit(null);
-  } finally { busy = false; }
+  } finally { busy = false; dropBackdrop(); }
 }
 export function renameDrawerWorkshop(name: string): void {
   const st = useAppStore.getState(); if (st.drawerEdit) st.setDrawerEdit({ ...st.drawerEdit, name });
@@ -608,15 +622,9 @@ export const setDrawerSlotThickness = (slot: DrawerSlot, thickness: number) =>
 /** Tabanın bir kenardaki (ya da birkaç kenardaki: iki yan birlikte) birleşimi — duvar: kanal / üstte · kapak: kanal / düz. */
 export const setDrawerBottomRel = (key: DrawerWallKey | 'door' | ReadonlyArray<DrawerWallKey | 'door'>, rel: DrawerBottomRel) =>
   setDrawerConfig(c => ({ ...c, bottom: { ...c.bottom, rel: { ...c.bottom.rel, ...Object.fromEntries((typeof key === 'string' ? [key] : key).map(k => [k, rel])) } } }), 0);
-export const setDrawerBottomPreset = (key: DrawerBottomPreset) => {
-  const p = DRAWER_BOTTOM_PRESETS.find(x => x.key === key); if (!p) return;
-  setDrawerConfig(c => ({ ...c, bottom: { ...c.bottom, rel: { ...p.rel } } }), 0);
-};
-/** Kenarın sıradaki birleşimi (plan etiketine tık): duvar kanal ↔ üstte, kapak kanal ↔ düz. */
-export const nextDrawerRel = (key: DrawerWallKey | 'door', cur: DrawerBottomRel): DrawerBottomRel =>
-  (key === 'door' ? (cur === 'groove' ? 'butt' : 'groove') : cur === 'groove' ? 'nail' : 'groove');
-export const setDrawerJoin = (corner: DrawerCornerKey, join: DrawerBoxConfig['joins'][DrawerCornerKey]) =>
-  setDrawerConfig(c => ({ ...c, joins: { ...c.joins, [corner]: join } }), 0);
+/** Ön / arka panelin iki ucu birlikte: 'side' = yanların ARASINDA durur (yanlar boydan boya) · 'cross' = yan uçlarının ÜZERİNDEN geçer. */
+export const setDrawerWallEnds = (wall: 'front' | 'back', join: DrawerBoxConfig['joins'][DrawerCornerKey]) =>
+  setDrawerConfig(c => ({ ...c, joins: { ...c.joins, ...(wall === 'front' ? { fl: join, fr: join } : { bl: join, br: join }) } }), 0);
 /** Kasa tipi: tipin varsayılan kuruluşuna geçer (kalınlıklar, hangi duvarlar var, tabanın bağlanışı). */
 export const setDrawerType = (type: DrawerBoxType) => {
   // Ad hâlâ tipin kendiliğinden verilen adıysa ("Wood box", "Wood box 2") yeni tipe göre değişir; elle verilen ad korunur.

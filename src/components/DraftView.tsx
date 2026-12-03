@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Line, Html } from '@react-three/drei';
 import { useThree, useFrame } from '@react-three/fiber';
-import { useAppStore, OrthoMode, SnapType, type Shape, type SketchFeature, childPanelsOf, requestRebuild, shapeById, vfOfPanel, DRAWER_WINDOW } from '../store';
+import { useAppStore, OrthoMode, SnapType, type Shape, type SketchFeature, childPanelsOf, requestRebuild, shapeById, vfOfPanel } from '../store';
 import {
   createFaceHighlightGeometry, sketchFrameGeometry, genId, getFacesAndGroups, getShapeMatrix, groupIndexOfFace, placeSketchShapes,
   rebuildBodySolid, setSketchSuppressed, sketchFrameOf, sketchVarsOf, SKETCH_HIDDEN_VARS, fitDrivenBody, shiftBodyLocal, type SketchFrame,
@@ -184,6 +184,7 @@ function viewInset(canvas: HTMLElement): { shiftPx: number; visW: number } {
   const vp = canvas.closest('[data-yago-viewport]'), par = vp?.parentElement;
   if (!vp || !par) return { shiftPx: 0, visW: canvas.getBoundingClientRect().width };
   const v = vp.getBoundingClientRect(), p = par.getBoundingClientRect();
+  if (useAppStore.getState().drawerEdit) return { shiftPx: 0, visW: Math.max(160, v.width) };   // çekmece sahnesi: tuvalin tamamı görünür
   return { shiftPx: 0, visW: Math.max(160, v.right - (p.left + useAppStore.getState().sidebarInset)) };
 }
 function flyTo(camera: THREE.Camera, controls: OrbitLike, focus: THREE.Vector3, dir: THREE.Vector3, up: THREE.Vector3, extent: number, viewH: number,
@@ -1669,7 +1670,18 @@ export const DrawingPanel: React.FC = () => {
   const activePlane = useDraft(s => s.activePlane), planePick = useDraft(s => s.planePick);
   const planeLabel = useDraft(s => (s.activePlane === GROUND_PLANE.id ? 'No face' : s.planes.find(p => p.id === s.activePlane)?.label ?? 'Face'));
   const candLabel = useDraft(s => s.planeCandidate?.label ?? null), iso = useDraft(s => s.isolate), session = useDraft(s => s.session);
-  const win = useAppStore(s => !!s.drawerEdit);   // çekmece kasası penceresi: panel pencerenin içinde durur
+  const stage = useAppStore(s => (s.drawerEdit ? s.drawerStage : null));   // çekmece kasası arayüzü: panel arayüzün içinde durur
+  // Çekmece arayüzünde panel kılavuz sütununun YERİNE açılır: çizim bitince / vazgeçilince (yüz seçimi yok, oturum yok) kendiliğinden kapanır.
+  const idle = useDraft(s => s.panelOpen && !s.planePick && !s.session && !s.isolate && s.activePlane === GROUND_PLANE.id);
+  const inDrawer = !!stage;
+  useEffect(() => {
+    if (!inDrawer || !idle) return;
+    const t = setTimeout(() => {
+      const d = useDraft.getState();
+      if (d.panelOpen && !d.planePick && !d.session && !d.isolate && d.activePlane === GROUND_PLANE.id) setPanelOpen(false);
+    }, 200);
+    return () => clearTimeout(t);
+  }, [inDrawer, idle]);
   const ortho = useAppStore(s => s.orthoMode) === OrthoMode.ON, toggleOrtho = useAppStore(s => s.toggleOrthoMode);
   const snapOn = useAppStore(s => s.snapEnabled), setSnapOn = useAppStore(s => s.setSnapEnabled);
   const snapSettings = useAppStore(s => s.snapSettings), toggleSnap = useAppStore(s => s.toggleSnapSetting);
@@ -1738,12 +1750,15 @@ export const DrawingPanel: React.FC = () => {
       : null;
 
   return (
-    <div className="dp-root" style={{
-      position: 'absolute', top: win ? DRAWER_WINDOW.pad + DRAWER_WINDOW.bar : 0, right: win ? DRAWER_WINDOW.pad : 0, bottom: DRAWER_WINDOW.foot + (win ? DRAWER_WINDOW.pad : 0), width: PANEL_W, zIndex: 35,
+    <div className="dp-root" style={stage ? {
+      // Çekmece kasası arayüzü: çizim paneli arayüzün İÇİNDE, sahnenin yanındaki ayar sütununun yerine açılır (kapalıyken görünmez).
+      position: 'absolute', left: stage.gx, top: stage.gy, height: stage.gh, width: stage.gw, zIndex: 42, display: open ? undefined : 'none',
+    } : {
+      position: 'absolute', top: 0, right: 0, bottom: 64, width: PANEL_W, zIndex: 35,
       transform: open ? 'translateX(0)' : `translateX(${PANEL_W}px)`, transition: `transform ${PANEL_SLIDE_MS}ms cubic-bezier(0.4,0,0.2,1)`,
     }}>
       <style>{PANEL_CSS}</style>
-      <button className={`dp-tab ${open ? 'open' : 'shut'}`} onClick={() => setPanelOpen(!open)} aria-expanded={open}
+      <button className={`dp-tab ${open ? 'open' : 'shut'}`} onClick={() => setPanelOpen(!open)} aria-expanded={open} style={stage ? { display: 'none' } : undefined}
         title={open ? 'Close the drawing tools' : 'Open the drawing tools'}>
         <span>Drawing</span>
         {cmd && <i />}
@@ -1874,13 +1889,13 @@ export const DraftViewport: React.FC<{ children: React.ReactNode }> = ({ childre
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
   }, [sb]);
-  // Çekmece kasası penceresi: görünüm pencerenin SAHNESİ olur — başlık şeridinin altında, kenar boşluğu kadar içeride, alt satırların üstünde.
-  const win = useAppStore(st => !!st.drawerEdit), W = DRAWER_WINDOW;
-  return (
-    <div ref={boxRef} data-yago-viewport="" style={{ position: 'absolute', top: win ? W.pad + W.bar : 0, left, bottom: win ? W.foot + W.pad : 0, right: inset + (win ? W.pad : 0) }}>
-      {children}
-    </div>
-  );
+  // ÇEKMECE KASASI: tuval ana ekrandan alınır, çekmece arayüzünün içindeki sahne yuvasına oturur (yuva ölçülene dek görünmez). Tuval
+  // yeniden kurulmaz — yalnız yeri ve boyu değişir; arayüz (kenar çubuğu) z-40'ta olduğundan tuval onun üstünde durur.
+  const win = useAppStore(st => !!st.drawerEdit), stage = useAppStore(st => st.drawerStage);
+  const style: React.CSSProperties = !win ? { position: 'absolute', top: 0, left, bottom: 0, right: inset }
+    : stage ? { position: 'absolute', left: stage.x, top: stage.y, width: stage.w, height: stage.h, zIndex: 41, borderRadius: 9, overflow: 'hidden' }
+      : { position: 'absolute', left: 0, top: 0, width: 480, height: 360, visibility: 'hidden' };
+  return <div ref={boxRef} data-yago-viewport="" style={style}>{children}</div>;
 };
 
 /** Durum çubuğu parçası: etkin düzlem, çizim nesnesi sayısı ve imleç koordinatı. */

@@ -716,11 +716,11 @@ export const DEFAULT_QUICK_BODY: QuickBodyConfig = {
   top: DEFAULT_RAILS, bottom: DEFAULT_RAILS,
 };
 
-/** ÇEKMECE KASASI PENCERESİ: atölye açıkken çalışma alanı tek pencereye dönüşür — başlık şeridi + solda ayar sütunu (kenar çubuğu) + sağda
- *  kasanın sahnesi (3B görünüm) + en sağda Drawing paneli. `pad` = pencerenin çalışma alanı kenarına boşluğu · `bar` = başlık şeridi ·
- *  `col` = ayar sütununun eni · `foot` = alttaki durum + komut satırlarının yüksekliği. Yerleşimi Sidebar (Ui), DraftViewport + DrawingPanel
- *  (DraftView) ve pencere çerçevesi (Accessories.DrawerWorkshopBar) aynı sayılardan kurar. */
-export const DRAWER_WINDOW = { pad: 12, bar: 42, col: 500, foot: 64 } as const;
+/** ÇEKMECE KASASI SAHNESİ: atölye açıkken 3B tuval ana ekrandan alınır, çekmece arayüzünün (kenar çubuğu) İÇİNDEKİ sahne yuvasına oturur —
+ *  kasa yalnız orada çizilir, oklar / taşıma / çizim orada yapılır. Ana ekranda kullanıcının sahnesinin DONMUŞ resmi kalır (`drawerBackdrop`).
+ *  Sayılar çalışma alanına (tuvalin üst öğesi) göre piksel: x,y,w,h = sahne yuvası · gx,gy,gw,gh = yanındaki kılavuz sütunu (çizim paneli onun yerine açılır). */
+export interface DrawerStage { x: number; y: number; w: number; h: number; gx: number; gy: number; gw: number; gh: number }
+export interface DrawerBackdrop { url: string; x: number; y: number; w: number; h: number }
 export interface Shape {
   id: string; type: string;
   position: [number, number, number];
@@ -873,6 +873,9 @@ export interface AppState {
   drawerDoorShown: boolean; setDrawerDoorShown: (v: boolean) => void;
   /** Seçili çekmece parçasında vurgulanan kenar (kenar tablosunda üzerine gelinen / seçili satır: kenar rolü) — atölye sahnesinde yanar. */
   drawerEdgeMark: string | null; setDrawerEdgeMark: (k: string | null) => void;
+  /** Çekmece arayüzündeki sahne yuvasının yeri (tuval oraya oturur) · ana ekranda kalan donmuş sahne resmi. */
+  drawerStage: DrawerStage | null; setDrawerStage: (r: DrawerStage | null) => void;
+  drawerBackdrop: DrawerBackdrop | null;
   /* PANEL TİPLERİ + BAĞLAYICILAR (ConnectorService): kütüphane kaydı (IndexedDB), burada canlı kopya. */
   connectors: Connector[]; upsertConnector: (c: Connector) => void; removeConnector: (id: string) => void; setConnectors: (list: Connector[]) => void;
   connectorLayouts: ConnectorLayoutSet[]; setConnectorLayouts: (list: ConnectorLayoutSet[]) => void;
@@ -1200,6 +1203,11 @@ export const useAppStore = create<AppState>((set, get) => ({
   drawerHover: null, setDrawerHover: (k) => set((s) => (s.drawerHover === k ? s : { drawerHover: k })),
   drawerDoorShown: true, setDrawerDoorShown: (v) => set({ drawerDoorShown: v }),
   drawerEdgeMark: null, setDrawerEdgeMark: (k) => set((s) => (s.drawerEdgeMark === k ? s : { drawerEdgeMark: k })),
+  drawerStage: null, drawerBackdrop: null,
+  setDrawerStage: (r) => set((s) => {
+    const o = s.drawerStage;
+    return (!r && !o) || (r && o && r.x === o.x && r.y === o.y && r.w === o.w && r.h === o.h && r.gx === o.gx && r.gy === o.gy && r.gw === o.gw && r.gh === o.gh) ? s : { drawerStage: r };
+  }),
   connectors: [], upsertConnector: (c) => set((s) => ({ connectors: upsertById(s.connectors, c) })),
   removeConnector: (id) => set((s) => ({ connectors: s.connectors.filter(x => x.id !== id) })), setConnectors: (list) => set({ connectors: list }),
   connectorLayouts: [], setConnectorLayouts: (list) => set({ connectorLayouts: list }),
