@@ -744,6 +744,48 @@ export const DEFAULT_QUICK_BODY: QuickBodyConfig = {
  *  Sayılar çalışma alanına (tuvalin üst öğesi) göre piksel: x,y,w,h = sahne yuvası · gx,gy,gw,gh = yanındaki kılavuz sütunu (çizim paneli onun yerine açılır). */
 export interface DrawerStage { x: number; y: number; w: number; h: number; gx: number; gy: number; gw: number; gh: number }
 export interface DrawerBackdrop { url: string; x: number; y: number; w: number; h: number }
+
+/* ───────── ÇEKMECE RAYI (DrawerService · Accessories › Drawer rails) ─────────
+   Ray = bir ray AİLESİ: tip (ahşap kasa / metal yanaklı), boylar (her boyun kendi modeli + sıfır noktası + gövde delikleri) ve kasanın raya
+   NASIL OTURDUĞU (rayın parametresidir). RAY ÇERÇEVESİ (sol ray, önden bakılan dolapta): orijin = sıfır noktası, yan panelin İÇ yüzünde;
+   +x boşluğa doğru · +y yukarı · +z öne (kapağa); ray −z yönünde arkaya uzanır. Sağ ray aynalanır. */
+export type DrawerRailType = DrawerBoxType;
+/** GÖVDE DELİĞİ (yan panele): `z` = sıfır noktasından ARKAYA, `y` = sıfır noktasından yukarı (mm); çap ve derinlik. */
+export interface RailHole { id: string; z: number; y: number; diameter: number; depth: number }
+/** RAY BOYU: anma boyu + (varsa) kendi modeli. `turn` = 90° adımlarla çevirme (x, y, z çeyrek tur), `zero` = çevrilmiş modelde sıfır noktası.
+ *  Modeli olmayan boy en yakın modelli boyun modelini derinlikte ölçekleyerek çizer. */
+export interface RailSize { id: string; length: number; modelId?: string | null; turn?: [number, number, number]; zero?: Vec3; holes: RailHole[] }
+export interface DrawerRail {
+  id: string; name: string; type: DrawerRailType; sizes: RailSize[]; layerId?: string | null; createdAt: number; updatedAt?: number;
+  /** sıfır noktası kapağın iç yüzünden bu kadar geride */ setback: number;
+  /** kasanın (metalde tabanın) altı sıfır noktasından bu kadar yukarıda */ lift: number;
+  /** kasa derinliği = ray boyu − bu */ boxShorter: number;
+  /** rayın arkasında kalması gereken en az boşluk; yetmezse bir alt boya inilir */ safety: number;
+  /** AHŞAP: kasa ↔ gövde yan boşluğu (her yanda) · kasadaki taban kanalının başlangıcı */ sideGap: number; grooveStart: number;
+  /** METAL: taban ↔ gövde · arka dik panel ↔ gövde yan boşluğu (her yanda) · taban arkadan bu kadar kısa */ bottomGap: number; backGap: number; bottomShorter: number;
+}
+/** DOLABA YERLEŞMİŞ ÇEKMECE: bir çekmece kapağının (kapak ağacı yaprağı) arkasındaki ray çifti + kasa. Yer ve ölçü her üretimde dolaptan
+ *  yeniden çözülür (DrawerService.solveDrawerUnit); kasa sahnede ayrı bir gövdedir (`bodyId`, parametresinde `drawerUnitId`). */
+export interface DrawerUnit {
+  id: string; shapeId: string; doorGroupId: string; leafId: string; railId: string; boxId: string;
+  /** rayın sıfır noktası kapağın alt kenarından bu kadar yukarıda */ frontBottom: number;
+  boxHeight: number;
+  /** en uzun denenecek ray boyu (yoksa en uzundan başlanır) */ maxLength: number | null;
+  bodyId: string | null; createdAt: number;
+}
+/** ÇEKMECE YERLEŞTİRME AKIŞI (Assembly › Drawer): 'pick' = sahnede çekmece kapağı seç (1. tık blok, 2. tık tek kapak) · 'setup' = yandan bakış,
+ *  ray + kasa + konum seçimi. `picks` = seçili kapak yaprakları. */
+export interface DrawerFit {
+  shapeId: string; stage: 'pick' | 'setup'; picks: Array<{ groupId: string; leafId: string }>; last: { groupId: string; leafId: string; single: boolean } | null;
+  railId: string | null; boxId: string | null; frontBottom: number; boxHeight: number | null; maxLength: number | null;
+}
+export const DRAWER_RAIL_DEFAULTS: Record<DrawerRailType, Omit<DrawerRail, 'id' | 'name' | 'sizes' | 'createdAt'>> = {
+  // Gizli (alttan) ray: kasa iç genişliği = iç ölçü − 42 → 16 mm yanla her yanda 5; kasa boyu = ray − 10; taban girintisi 13; arkada 3.
+  wood: { type: 'wood', setback: 3, lift: 0, boxShorter: 10, safety: 3, sideGap: 5, grooveStart: 13, bottomGap: 37.5, backGap: 43.5, bottomShorter: 0 },
+  // Metal yanaklı: taban = iç ölçü − 75, arka = iç ölçü − 87, taban boyu = ray − 24; arkada 3.
+  metal: { type: 'metal', setback: 3, lift: 13, boxShorter: 24, safety: 3, sideGap: 5, grooveStart: 13, bottomGap: 37.5, backGap: 43.5, bottomShorter: 0 },
+};
+export const RAIL_LENGTHS = [250, 270, 300, 350, 400, 450, 500, 550, 600, 650];
 export interface Shape {
   id: string; type: string;
   position: [number, number, number];
@@ -899,6 +941,12 @@ export interface AppState {
   /** Çekmece arayüzündeki sahne yuvasının yeri (tuval oraya oturur) · ana ekranda kalan donmuş sahne resmi. */
   drawerStage: DrawerStage | null; setDrawerStage: (r: DrawerStage | null) => void;
   drawerBackdrop: DrawerBackdrop | null;
+  /* ÇEKMECE RAYLARI (kütüphane, IndexedDB `settings`) · dolaba yerleşmiş çekmeceler · yerleştirme akışı (Assembly › Drawer). */
+  drawerRails: DrawerRail[]; setDrawerRails: (list: DrawerRail[]) => void;
+  drawerUnits: DrawerUnit[]; setDrawerUnits: (list: DrawerUnit[]) => void;
+  drawerFit: DrawerFit | null; setDrawerFit: (f: DrawerFit | null) => void; patchDrawerFit: (p: Partial<DrawerFit>) => void;
+  /** Yerleştirmede üzerine gelinen kapak yaprağı (sahne ↔ liste ortak vurgu). */
+  drawerFitHover: string | null; setDrawerFitHover: (k: string | null) => void;
   /* PANEL TİPLERİ + BAĞLAYICILAR (ConnectorService): kütüphane kaydı (IndexedDB), burada canlı kopya. */
   connectors: Connector[]; upsertConnector: (c: Connector) => void; removeConnector: (id: string) => void; setConnectors: (list: Connector[]) => void;
   connectorLayouts: ConnectorLayoutSet[]; setConnectorLayouts: (list: ConnectorLayoutSet[]) => void;
@@ -1022,6 +1070,7 @@ const pickModesOff = () => ({
   doorPickMode: false, doorPickCandidates: [], doorPickIndex: 0,
   backPickMode: false, backPickCandidates: [], backPickIndex: 0,
   plinthPickMode: false, plinthPickCandidates: [], plinthPickIndex: 0,
+  drawerFit: null, drawerFitHover: null,
 });
 /** Kimliğe göre ekle / değiştir (sıra korunur, yeni öğe sona). */
 const upsertById = <T extends { id: string }>(list: T[], item: T): T[] =>
@@ -1044,9 +1093,15 @@ export const useAppStore = create<AppState>((set, get) => ({
       ...(updates.rotation ? { rotation: [...updates.rotation] as Vec3 } : {}),
       ...(updates.scale ? { scale: [...updates.scale] as Vec3 } : {}),
     } : null;
+    // Dolabın arkasına yerleşmiş çekmece kasaları (ayrı gövdeler) dolapla birlikte TAŞINIR; dönüş / ölçü değişimini DrawerService yeniden çözer.
+    const hosted = bodyXf?.position ? new Set(state.drawerUnits.filter(u => u.shapeId === id && u.bodyId).map(u => u.bodyId as string)) : null;
+    const hd = hosted?.size ? [0, 1, 2].map(i => updates.position![i] - sh.position[i]) : null;
     const shapes = state.shapes.map((s): Shape => {
       if (s.id === id) return { ...s, ...updates };
       if (bodyXf && s.type === 'panel' && (s.parameters as any)?.parentShapeId === id) return { ...s, ...bodyXf };
+      if (hd && (hosted!.has(s.id) || (s.type === 'panel' && hosted!.has(String(s.parameters?.parentShapeId ?? ''))))) {
+        return { ...s, position: [s.position[0] + hd[0], s.position[1] + hd[1], s.position[2] + hd[2]] };
+      }
       if (!sh.groupId || s.groupId !== sh.groupId || !moved) return s;
       const pd = updates.position ? [0, 1, 2].map(i => updates.position![i] - sh.position[i]) : [0, 0, 0];
       const rd = updates.rotation ? [0, 1, 2].map(i => updates.rotation![i] - sh.rotation[i]) : [0, 0, 0];
@@ -1057,8 +1112,21 @@ export const useAppStore = create<AppState>((set, get) => ({
   }),
 
   deleteShape: (id) => set((state) => {
-    const all = new Set([id, ...childPanelsOf(id, state.shapes).map(s => s.id)]);
+    // Dolapla birlikte arkasına yerleşmiş çekmece kasaları (ayrı gövdeler) da gider; kasanın kendisi silinirse yalnız o çekmece kalkar.
+    const hosted = state.drawerUnits.filter(u => u.shapeId === id && u.bodyId).map(u => u.bodyId as string);
+    const bodies = new Set([id, ...hosted]);
+    const all = new Set([...bodies].flatMap(b => [b, ...childPanelsOf(b, state.shapes).map(s => s.id)]));
+    const gone = <T extends { shapeId: string }>(list: T[]) => (hosted.length ? list.filter(g => !hosted.includes(g.shapeId)) : list);
+    if (hosted.length || state.drawerUnits.some(u => u.bodyId === id)) {
+      state = {
+        ...state, virtualFaces: state.virtualFaces.filter(f => !hosted.includes(f.shapeId)), panelGroups: gone(state.panelGroups), doorGroups: gone(state.doorGroups),
+        backGroups: gone(state.backGroups), plinthSets: gone(state.plinthSets),
+      };
+    }
     return {
+      virtualFaces: state.virtualFaces,
+      drawerUnits: state.drawerUnits.filter(u => u.shapeId !== id && u.bodyId !== id),
+      drawerFit: state.drawerFit?.shapeId === id ? null : state.drawerFit,
       shapes: state.shapes.filter(s => !all.has(s.id)),
       // Gövdeyle birlikte raf/dikme, kapak ve arkalık grupları da gider (üye VF'leri gövdeye bağlıdır).
       panelGroups: state.panelGroups.filter(g => g.shapeId !== id),
@@ -1227,6 +1295,12 @@ export const useAppStore = create<AppState>((set, get) => ({
   drawerDoorShown: false, setDrawerDoorShown: (v) => set({ drawerDoorShown: v }),
   drawerEdgeMark: null, setDrawerEdgeMark: (k) => set((s) => (s.drawerEdgeMark === k ? s : { drawerEdgeMark: k })),
   drawerStage: null, drawerBackdrop: null,
+  drawerRails: [], setDrawerRails: (list) => set({ drawerRails: list }),
+  drawerUnits: [], setDrawerUnits: (list) => set({ drawerUnits: list }),
+  drawerFit: null,
+  setDrawerFit: (f) => set((s) => ({ ...(f && !s.drawerFit ? { ...pickModesOff(), ...NO_GROUP_SEL } : {}), drawerFit: f, drawerFitHover: null })),
+  patchDrawerFit: (p) => set((s) => (s.drawerFit ? { drawerFit: { ...s.drawerFit, ...p } } : s)),
+  drawerFitHover: null, setDrawerFitHover: (k) => set((s) => (s.drawerFitHover === k ? s : { drawerFitHover: k })),
   setDrawerStage: (r) => set((s) => {
     const o = s.drawerStage;
     return (!r && !o) || (r && o && r.x === o.x && r.y === o.y && r.w === o.w && r.h === o.h && r.gx === o.gx && r.gy === o.gy && r.gw === o.gw && r.gh === o.gh) ? s : { drawerStage: r };

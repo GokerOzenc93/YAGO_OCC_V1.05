@@ -11,6 +11,7 @@ import {
   applyShapeChanges, FACE_KINDS, FACE_KIND_LABEL, FACE_ROLES, FACE_ROLE_LABEL, type FaceKind, type FaceRole, faceRoleText,
 } from './Geometry';
 import { PLINTH_FACINGS, PLINTH_FACING_LABEL, type PlinthFacing, bodyFaces, bodyFrontAxis, setBodyFaceRole, setBodyFrontAxis } from './PlinthService';
+import { beginDrawerFit } from './DrawerService';
 import {
   useDraft, submitText, cancelCommand, commandActive, tabKey, setAids, setTyped, setPlanePick, selectEntity, eraseSelection, undo, redo, isCommandName,
   SNAP_KINDS, SNAP_LABEL,
@@ -183,7 +184,7 @@ export function useEscapeOwner(key: string, active: boolean): void {
 export const SidebarRail: React.FC<{ activeTab: SidebarTab; hasShape: boolean }> = ({ activeTab, hasShape }) => {
   const s = useStoreFields('showFaceRoles', 'setShowFaceRoles', 'accessoryCategory', 'setAccessoryCategory', 'raycastMode', 'setRaycastMode', 'volumePickMode', 'setVolumePickMode', 'volumePickGroupId', 'doorPickMode',
     'setDoorPickMode', 'backPickMode', 'setBackPickMode', 'plinthPickMode', 'setPlinthPickMode', 'quickBodyMode', 'setQuickBodyMode',
-    'selectedShapeId', 'shapes', 'virtualFaces');
+    'selectedShapeId', 'shapes', 'virtualFaces', 'drawerFit', 'setDrawerFit');
   const sel = shapeById(s.selectedShapeId, s.shapes);
   // Hızlı gövde yerleşmişse düğme pasif: paneller listedeki Body satırından düzenlenir; hepsi silinince yeniden etkin.
   const bodyPlaced = !!sel && s.virtualFaces.some(f => f.shapeId === sel.id && !!f.quickBody);
@@ -205,6 +206,8 @@ export const SidebarRail: React.FC<{ activeTab: SidebarTab; hasShape: boolean }>
     { key: 'divider', label: 'Divider', icon: 'divider', title: 'Click inside a cavity in the 3D view', ...volume('divider') },
     { key: 'door', group: 'Covers', label: 'Door', icon: 'door', ...toggle(s.doorPickMode, s.setDoorPickMode),
       title: 'Mark door references on panels, then click a body face' },
+    { key: 'drawers', label: 'Drawers', icon: 'drawer-rail', active: !!s.drawerFit, onClick: () => { if (s.drawerFit) s.setDrawerFit(null); else if (sel) beginDrawerFit(sel.id); },
+      title: 'Rails and a drawer box behind the drawer fronts: click a drawer front (first click = the whole stack, again = only that one), then choose the rail, the box and the position' },
     { key: 'back', label: 'Back', icon: 'back', ...toggle(s.backPickMode, s.setBackPickMode),
       title: 'Back panel: mark back references on panels, then click the body — each click cycles the candidates, largest first' },
     { key: 'plinth', group: 'Base', label: 'Plinth', icon: 'plinth', ...toggle(s.plinthPickMode, s.setPlinthPickMode),
@@ -216,7 +219,7 @@ export const SidebarRail: React.FC<{ activeTab: SidebarTab; hasShape: boolean }>
     { key: 'acc-connectors', label: 'Connector', icon: 'connector', title: 'the connector itself: holes, drawn operations and a 3D model on a two-panel joint', active: s.accessoryCategory === 'connectors', onClick: () => s.setAccessoryCategory('connectors') },
     // Çekmece: kasa (kendi sade sahnesinde kurulur) + ray (sonraki aşama).
     { key: 'acc-drawer-box', group: 'Drawers', label: 'Drawer\nbox', icon: 'drawer-box', title: 'build a drawer box in its own simple scene: left and right side, front, back and bottom (nailed or grooved) — wood or metal', active: s.accessoryCategory === 'drawerBoxes', onClick: () => s.setAccessoryCategory('drawerBoxes') },
-    { key: 'acc-drawer-rail', label: 'Drawer\nrails', icon: 'drawer-rail', title: 'the rail itself (next stage)', active: s.accessoryCategory === 'rails', onClick: () => s.setAccessoryCategory('rails') },
+    { key: 'acc-drawer-rail', label: 'Drawer\nrails', icon: 'drawer-rail', title: 'the rail itself: lengths, model (DWG / STL) and its zero point, how the drawer box sits on it, holes in the cabinet side — wood box or metal sides', active: s.accessoryCategory === 'rails', onClick: () => s.setAccessoryCategory('rails') },
     { key: 'acc-layouts', group: 'Rules', label: 'Connector\nlayout', icon: 'connector-layout', title: 'where connectors sit along a joint — four rules, per joint-length range, several connectors in one layout', active: s.accessoryCategory === 'layouts', onClick: () => s.setAccessoryCategory('layouts') },
     { key: 'acc-types', label: 'Panel\nrules', icon: 'connector-rules', title: 'per panel role, on the panel itself: which edges get an edge band (and how thick) and which get connectors (fixed / movable, on which face) — duplicate a role for a variant; joints stay raw', active: s.accessoryCategory === 'panelTypes', onClick: () => s.setAccessoryCategory('panelTypes') },
     { key: 'acc-layers', group: 'Library', label: 'Layers', icon: 'layers', title: 'Accessory layers — shared by every accessory part (name + colour)', active: s.accessoryCategory === 'layers', onClick: () => s.setAccessoryCategory('layers') },
@@ -484,7 +487,7 @@ const gk = (k: string, t: string) => ({ k, t });
 function useModeGuide(): SceneToolStatus | null {
   const s = useStoreFields('selectedShapeId', 'raycastMode', 'raycastPendingVf', 'volumePickMode', 'volumePickGroupId', 'volumePickCandidates', 'volumePickIndex',
     'doorPickMode', 'doorPickCandidates', 'doorPickIndex', 'backPickMode', 'backPickCandidates', 'backPickIndex', 'plinthPickMode', 'plinthPickCandidates',
-    'plinthPickIndex', 'quickBodyMode');
+    'plinthPickIndex', 'quickBodyMode', 'drawerFit');
   const exit = [gk('Esc', 'exit')];
   // Tıkla-seç-yerleştir kipleri: aynı yere tekrar tık sıradaki adaya geçer, sağ tık yerleştirir.
   const pick = (label: string, what: string, first: string, n: number, i: number, place = 'place'): SceneToolStatus => !s.selectedShapeId
@@ -507,6 +510,11 @@ function useModeGuide(): SceneToolStatus | null {
   if (s.backPickMode) return pick('Back', 'Rear face', 'Click a rear face of the body — the back panel fills it (type on the left)', s.backPickCandidates.length, s.backPickIndex);
   if (s.plinthPickMode) return pick('Plinth', 'Volume', 'Click the body — the volume for the leg set is highlighted (height and leg set on the left)',
     s.plinthPickCandidates.length, s.plinthPickIndex);
+  if (s.drawerFit) return s.drawerFit.stage === 'pick'
+    ? { label: 'Drawers', type: null, steps: ['Fronts', 'Rail · box', 'Place'], step: 0,
+        text: s.drawerFit.picks.length ? `${s.drawerFit.picks.length} drawer front${s.drawerFit.picks.length === 1 ? '' : 's'} chosen — click one again for only that drawer, then Next on the left`
+          : 'Click a drawer front — the whole stack is taken; click it again for only that drawer', keys: [gk('Shift + click', 'add / remove one'), ...exit] }
+    : { label: 'Drawers', type: null, steps: ['Fronts', 'Rail · box', 'Place'], step: 1, text: 'Seen from the side — choose the rail, the box and the position on the left, then Place', keys: [gk('Esc', 'back')] };
   if (s.quickBodyMode) return { label: 'Quick body', type: null, steps: ['Settings', 'Apply'], step: 0,
     text: 'Choose the corner joints, base and back on the left, then Apply', keys: exit };
   return null;
@@ -1505,7 +1513,7 @@ export const Sidebar: React.FC<{ parametersContent: React.ReactNode; assemblyCon
       const st = useAppStore.getState();
       if (st.faceExtrudeMode || st.panelMoveMode || st.panelRotateMode || st.sceneExtrudePanelId || escapeOwners.size) return;
       // Yerleştirme / düzenleme kipinde Esc o kipi kapatır (Scene), şerit açık kalır.
-      if (st.raycastMode || st.volumePickMode || st.doorPickMode || st.backPickMode || st.plinthPickMode || st.quickBodyMode) return;
+      if (st.raycastMode || st.volumePickMode || st.doorPickMode || st.backPickMode || st.plinthPickMode || st.quickBodyMode || st.drawerFit) return;
       // Çekmece atölyesi: kasanın ayarları bu şeritte — Esc yalnız seçili parçayı bırakır (Scene), şerit açık kalır.
       if (st.drawerEdit) return;
       setIsOpen(false); setIsPinned(false);

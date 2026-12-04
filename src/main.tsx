@@ -7,7 +7,7 @@ import {
 import { initReplicad, rebuildBodySolid } from './components/Geometry';
 import Scene from './components/Scene';
 import { AssemblyPanel } from './components/Assembly';
-import { AccessoriesPanel, DrawerWorkshopBar } from './components/Accessories';
+import { AccessoriesPanel, DrawerFitPanel, DrawerWorkshopBar } from './components/Accessories';
 import { DraftViewport, DrawingPanel } from './components/DraftView';
 import { loadAccessoryLibrary } from './components/AccessoryService';
 import { seedConnectorSample } from './components/ConnectorService';
@@ -119,7 +119,7 @@ function App() {
         <DraftViewport><Scene /></DraftViewport>
         {/* Çekmece kasası atölyesi açıkken: sahnenin üstünde "neredeyim / nasıl dönerim" şeridi. */}
         <DrawerWorkshopBar />
-        <Sidebar parametersContent={<ParametersPanel />} assemblyContent={<AssemblyPanel />} accessoriesContent={<AccessoriesPanel />} />
+        <Sidebar parametersContent={<ParametersPanel />} assemblyContent={<><DrawerFitPanel /><AssemblyPanel /></>} accessoriesContent={<AccessoriesPanel />} />
         <DrawingPanel />
       </div>
       <div className="relative">

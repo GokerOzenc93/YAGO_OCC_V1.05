@@ -24,6 +24,7 @@ import { isInteriorPanel, isInteriorVf, makeInsideMeshTest, mergeRegionBoxes, re
 import { edgeGapsOf, isDoorPanel, isDoorVf, recalculateDoorVfs, syncDoorGroups } from './DoorService';
 import { backGrooveCuttersFor, backNailStampFor, backStackAt, isBackPanel, isBackVf, recalculateBackVfs, syncBackGroups } from './BackService';
 import { isPlinthVf, plinthBoxOf, plinthHoleCuttersFor, plinthLegBoxes, plinthSetsOf } from './PlinthService';
+import { drawerRailCuttersFor, syncDrawerUnits } from './DrawerService';
 import { type HoleCutter, holeCutterBox, panelHoleRecord } from './AccessoryService';
 import { type ConnSolidCut, type ConnUnitCut, connectorCutSig, connectorCutsFor, holeSpec, panelNameOf, unitSpec } from './ConnectorService';
 import {
@@ -2578,7 +2579,8 @@ async function rebuildOnce(parentShapeId: string, opts?: RebuildOpts): Promise<v
         // Bağlayıcılar: bu panelin B (uç + yüz) ya da A (temas yüzü) olduğu birleşimlerin delikleri + pocket / line katıları.
         const conn = connectorCutsFor(panel);
         _connSig.set(panel.id, conn.holes.length || conn.solids.length ? `${conn.holes.map(h => h.key).join(';')}~${conn.solids.map(c => c.key).join(';')}` : '');
-        const plinthHoles = plinthHoleCuttersFor(panel), holes = [...plinthHoles, ...conn.holes];
+        // Aksesuar delikleri: ayak modelleri + çekmece raylarının gövde delikleri (aynı yol: tek boolean, kesilmemiş ağ korunur).
+        const plinthHoles = [...plinthHoleCuttersFor(panel), ...drawerRailCuttersFor(panel)], holes = [...plinthHoles, ...conn.holes];
         if (boxes.length || holes.length || conn.solids.length) {
           // Kesici seçimi ve delik kayıtları ÇİZİM ÖNCESİ levhanın kutusuna göre (çizim önce uygulansa da aynı kesiciler, aynı kayıtlar).
           const base = bareGeo ?? (meshed && meshed.shape === rp ? meshed.geometry : convertReplicadToThreeGeometry(rp));
@@ -2807,7 +2809,7 @@ async function rebuildOnce(parentShapeId: string, opts?: RebuildOpts): Promise<v
     patches.set(f.id, p);
   }
   useAppStore.setState(st => ({ virtualFaces: st.virtualFaces.map(f => (patches.has(f.id) ? { ...f, ...patches.get(f.id) } : f)) }));
-  for (const sync of [syncPanelGroups, syncDoorGroups, syncBackGroups]) {
+  for (const sync of [syncPanelGroups, syncDoorGroups, syncBackGroups, syncDrawerUnits]) {
     try { sync(parentShapeId); } catch { /* grup senkron hatası rebuild sonucunu bozmaz */ }
   }
 }

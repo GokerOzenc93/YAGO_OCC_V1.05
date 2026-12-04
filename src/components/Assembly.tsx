@@ -32,6 +32,7 @@ import {
   setDoorEdgeGap, editDoorLeafSize, setDoorLeafGap, doorLayoutSnapshot, restoreDoorLayout, type DoorLayoutSnap, setDoorHalfOverlay, setDoorEdgeOverlay,
   setDoorJointRef, setDoorJointOverlay,
 } from './DoorService';
+import { beginDrawerFit, drawerFrontKey } from './DrawerService';
 import {
   round1, localBboxOf, type ExtrudeStep, type TransformStep, updateExtrudeStep, updateTransformStep, deleteExtrudeStep, deleteTransformStep,
   createPanelFromVirtualFace, convertReplicadToThreeGeometry, genId, type Pt, autoLegPoints, edgeRoles, polyExtent, rectPoly, toFacing,
@@ -3064,6 +3065,7 @@ export function AssemblyPanel() {
     'doorGroups', 'selectedDoorGroupId', 'doorRefPickGroupId', 'backGroups', 'selectedBackGroupId', 'backRefPickGroupId', 'quickBodyMode', 'quickBodyConfig',
     'quickBodyBusy', 'plinthSets', 'faceExtrudePlinthId', 'raycastMode', 'doorPickMode', 'backPickMode', 'plinthPickMode', 'sceneExtrudePanelId', 'sceneExtrudePlane',
   );
+  const drawerFitOn = useAppStore(st => !!st.drawerFit);
   // Roller (ad = rol, satırdaki rol listesi) kütüphaneden okunur: rol kopyası eklenince / adı değişince / yüzey varsayılanı değişince liste yenilensin.
   useStoreFields('panelTypeConfig');
   // Eylemler sabittir (store kurulurken tanımlanır) → abonelik gerekmez.
@@ -3887,6 +3889,14 @@ export function AssemblyPanel() {
             added={addPick ? panelGroups.filter(pg => pg.doorBond?.doorGroupId === g.id && pg.axis === planeAx[addPick]).length : 0}
             freeParts={addPick ? doorJointParts(joints, addObstacles ?? nearPanels, addPick).reduce((a, p) => a + p.free.length, 0) : 0} />
           <DoorTypeBar value={commonType} hint={typeHint} onPick={t => { void setDoorLeafTypes(g.id, typeTargets, t); setDoorNodeSel(null); }} />
+          {/* ÇEKMECE: kapaklardan biri Drawer ise ray + kasa yerleştirme akışı buradan açılır (seçili bölgenin çekmece kapakları seçili gelir). */}
+          {leaves.some(l => l.type === 'drawer') && (
+            <button type="button" data-door-fit-drawers title="Put rails and a drawer box behind the drawer fronts of this door"
+              onClick={e => { stop(e); beginDrawerFit(g.shapeId, typeTargets.filter(id => typeOf(id) === 'drawer').length < leaves.filter(l => l.type === 'drawer').length ? typeTargets.filter(id => typeOf(id) === 'drawer').map(id => drawerFrontKey(g.id, id)) : []); }}
+              className="w-full h-[30px] mb-1.5 rounded-[8px] bg-[#fff4ec] ring-1 ring-orange-300 text-[#9a3412] text-[11.5px] font-semibold flex items-center justify-center gap-1.5 hover:bg-[#ffe9d9] transition-colors">
+              <ChevronRight size={13} strokeWidth={2.4} />Rails and boxes for the drawers
+            </button>
+          )}
           <DoorSchematic group={g} selectedIndex={selIdx(g.memberVfIds)} selectedNodes={rg.picked}
             memberLabels={memberLabels(label, members, g.memberVfIds)} cuts={parent ? collectDoorCuts(parent, shapes, virtualFaces) : []}
             nearPanels={nearPanels} addObstacles={addObstacles}
@@ -4126,7 +4136,8 @@ export function AssemblyPanel() {
   };
 
   return (
-    <div className="flex flex-col h-full min-h-0">
+    // Çekmece yerleştirme akışı (Accessories.DrawerFitPanel) açıkken liste gizlenir; panel bağlı kalır (otomatik panel üretimi sürer).
+    <div className="flex flex-col h-full min-h-0" style={drawerFitOn ? { display: 'none' } : undefined}>
       <style>{LIST_CSS}</style>
       <PlacementDocks shape={selectedShape} />
       {selectedShape ? (

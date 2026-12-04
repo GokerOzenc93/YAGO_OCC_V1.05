@@ -7,7 +7,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import {
   type AccessoryLayer, type AccessoryModel, type AccessoryUnit, type CavityBox, type Connector, type HoleSpec, type LegModel, type LegModelPart,
-  type ConnectorLayoutSet, type DrawerBox, type LegPartRole, type LegPreset, type PanelHole, type PanelTypeConfig, type EdgeBandConfig, normalizeEdgeBandConfig, normalizePanelTypeConfig, useAppStore,
+  type ConnectorLayoutSet, type DrawerBox, type DrawerRail, type LegPartRole, type LegPreset, type PanelHole, type PanelTypeConfig, type EdgeBandConfig, normalizeEdgeBandConfig, normalizePanelTypeConfig, useAppStore,
 } from '../store';
 import { type AxisDir, type Vec3, convertReplicadToThreeGeometry, genId, initReplicad, round1, type LegRule, standardLegRules, standardOf } from './Geometry';
 
@@ -242,6 +242,8 @@ export const CONNECTOR_LAYOUTS_ID = 'connectorLayouts';
 export const EDGE_BAND_CONFIG_ID = 'edgeBands';
 /** `settings` deposundaki çekmece kasaları kaydı: `{ id, list }` (tek kayıt — ayrı depo / sürüm artışı gerekmez; DrawerService). */
 export const DRAWER_BOXES_ID = 'drawerBoxes';
+/** `settings` deposundaki çekmece rayları kaydı: `{ id, list }` (DrawerService). */
+export const DRAWER_RAILS_ID = 'drawerRails';
 
 /** Çözülmüş (hazır) geometriler — eşzamanlı okuma için. */
 const readyGeo = new Map<string, { geo: THREE.BufferGeometry; size: Vec3 }>();
@@ -285,6 +287,8 @@ async function readAccessoryLibrary(): Promise<void> {
   if (bands) useAppStore.getState().setEdgeBandConfig(normalizeEdgeBandConfig(bands));
   const boxes = (settings as unknown as Array<{ id: string; list?: DrawerBox[] }>).find(x => x.id === DRAWER_BOXES_ID);
   useAppStore.getState().setDrawerBoxes(Array.isArray(boxes?.list) ? boxes!.list! : []);
+  const rails = (settings as unknown as Array<{ id: string; list?: DrawerRail[] }>).find(x => x.id === DRAWER_RAILS_ID);
+  useAppStore.getState().setDrawerRails(Array.isArray(rails?.list) ? rails!.list! : []);
 }
 const SEEDED_KEY = 'yago.accessories.layersSeeded';
 function seededFlag(set = false): boolean {
@@ -412,7 +416,8 @@ export function legPartDims(p: Pick<LegModelPart, 'dims' | 'scale' | 'role'>, si
 /** Hiçbir ayak modelinde (ve `keep` içinde) kullanılmayan içe aktarılmış dosyaları siler (vazgeçilen / değiştirilen yuvalar). */
 export async function pruneUnusedAccessoryModels(keep: string[] = []): Promise<void> {
   const st = useAppStore.getState();
-  const used = new Set([...keep, ...st.legModels.flatMap(l => l.parts.map(p => p.modelId)), ...st.connectors.flatMap(c => c.parts.map(p => p.modelId))]);
+  const used = new Set([...keep, ...st.legModels.flatMap(l => l.parts.map(p => p.modelId)), ...st.connectors.flatMap(c => c.parts.map(p => p.modelId)),
+    ...st.drawerRails.flatMap(r => r.sizes.map(z => z.modelId).filter((x): x is string => !!x))]);
   for (const m of st.accessoryModels) if (!used.has(m.id)) await deleteAccessoryModel(m.id);
 }
 export const newLegPreset = (name = 'Leg set'): LegPreset =>
