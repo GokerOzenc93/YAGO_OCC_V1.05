@@ -746,23 +746,23 @@ export interface DrawerStage { x: number; y: number; w: number; h: number; gx: n
 export interface DrawerBackdrop { url: string; x: number; y: number; w: number; h: number }
 
 /* ───────── ÇEKMECE RAYI (DrawerService · Accessories › Drawer rails) ─────────
-   Ray = bir ray AİLESİ: tip (ahşap kasa / metal yanaklı), boylar (her boyun kendi modeli + sıfır noktası + gövde delikleri) ve kasanın raya
-   NASIL OTURDUĞU (rayın parametresidir). RAY ÇERÇEVESİ (sol ray, önden bakılan dolapta): orijin = sıfır noktası, yan panelin İÇ yüzünde;
-   +x boşluğa doğru · +y yukarı · +z öne (kapağa); ray −z yönünde arkaya uzanır. Sağ ray aynalanır. */
+   Ray = bir ray AİLESİ: tip (ahşap kasa / metal yanaklı), boylar, rayın KENDİ ölçüleri (metalin yüksekliği, vida hattı), vida delikleri ve kasanın
+   raya NASIL OTURDUĞU (rayın parametresidir; kasa panellerinin kalınlığı dahil). Ray hep TEMSİLİ profille çizilir (model yüklenmez).
+   RAY ÇERÇEVESİ (sol ray, önden bakılan dolapta): orijin = rayın SIFIRI = demirin EN ALTI, yan panelin İÇ yüzünde, rayın ön ucunda;
+   +x boşluğa doğru · +y yukarı · +z öne (kapağa); ray −z yönünde arkaya uzanır. Sağ ray aynalanır. Ray sabittir — kasa ona göre oturur. */
 export type DrawerRailType = DrawerBoxType;
-/** GÖVDE DELİĞİ (yan panele): `z` = sıfır noktasından ARKAYA, `y` = sıfır noktasından yukarı (mm); çap ve derinlik.
- *  BOY KOŞULU: delik yalnız `from` boyundaki ve daha uzun raylarda delinir (0 / yok = en kısadan), `to` verilmişse o boya kadar (0 / yok = en uzuna).
- *  Rayın boyunu aşan delik o boyda kendiliğinden atlanır. */
-export interface RailHole { id: string; z: number; y: number; diameter: number; depth: number; from?: number; to?: number }
-/** RAY BOYU: anma boyu + (varsa) kendi modeli. `turn` = 90° adımlarla çevirme (x, y, z çeyrek tur), `zero` = çevrilmiş modelde sıfır noktası.
- *  Modeli olmayan boy en yakın modelli boyun modelini derinlikte ölçekleyerek çizer. */
-export interface RailSize { id: string; length: number; modelId?: string | null; turn?: [number, number, number]; zero?: Vec3 }
+/** VİDA DELİĞİ (rayın metalinde → dolabın yan paneline): `z` = rayın ön ucundan ARKAYA (mm). Yükseklik, çap, derinlik rayın ortak ölçüsüdür
+ *  (`screwY`, `holeD`, `holeDepth`). `from` = delik yalnız bu boydaki ve daha uzun raylarda delinir (0 / yok = her boyda); `to` = önceki sürümün
+ *  kaydından gelen üst sınır (0 / yok = sınırsız). Rayın boyunu aşan delik o boyda kendiliğinden atlanır. */
+export interface RailHole { id: string; z: number; from?: number; to?: number }
+export interface RailSize { id: string; length: number }
 export interface DrawerRail {
   id: string; name: string; type: DrawerRailType; sizes: RailSize[]; layerId?: string | null; createdAt: number; updatedAt?: number;
-  /** gövde delikleri AİLEYE aittir (boy koşullu: RailHole.from); bir boyun delikleri = DrawerService.railHolesFor */ holes: RailHole[];
-  /** düzenleyicide önizlemede kullanılan kasa (kütüphane kasası; yoksa tipin örnek ölçüleri) */ sampleBoxId?: string | null;
-  /** sıfır noktası kapağın iç yüzünden bu kadar geride */ setback: number;
-  /** kasanın (metalde tabanın) altı sıfır noktasından bu kadar yukarıda */ lift: number;
+  holes: RailHole[];
+  /** yan paneldeki metalin (dik kanadın) yüksekliği · vida hattının rayın altından yüksekliği · vida deliğinin çapı ve derinliği */ railH: number; screwY: number; holeD: number; holeDepth: number;
+  /** kasa panellerinin kalınlığı (ahşap: yan / ön / arka · metal: arka dik panel) · tabanın kalınlığı — yerleşen kasaya uygulanır */ panelT: number; bottomT: number;
+  /** rayın ön ucu kapağın iç yüzünden bu kadar geride */ setback: number;
+  /** kasanın (metalde tabanın) altı rayın altından bu kadar yukarıda */ lift: number;
   /** kasa derinliği = ray boyu − bu */ boxShorter: number;
   /** rayın arkasında kalması gereken en az boşluk; yetmezse bir alt boya inilir */ safety: number;
   /** AHŞAP: kasa ↔ gövde yan boşluğu (her yanda) · kasadaki taban kanalının başlangıcı */ sideGap: number; grooveStart: number;
@@ -772,7 +772,7 @@ export interface DrawerRail {
  *  yeniden çözülür (DrawerService.solveDrawerUnit); kasa sahnede ayrı bir gövdedir (`bodyId`, parametresinde `drawerUnitId`). */
 export interface DrawerUnit {
   id: string; shapeId: string; doorGroupId: string; leafId: string; railId: string; boxId: string;
-  /** rayın sıfır noktası kapağın alt kenarından bu kadar yukarıda */ frontBottom: number;
+  /** rayın altı kapağın alt kenarından bu kadar yukarıda */ frontBottom: number;
   boxHeight: number;
   /** en uzun denenecek ray boyu (yoksa en uzundan başlanır) */ maxLength: number | null;
   bodyId: string | null; createdAt: number;
@@ -785,9 +785,10 @@ export interface DrawerFit {
 }
 export const DRAWER_RAIL_DEFAULTS: Record<DrawerRailType, Omit<DrawerRail, 'id' | 'name' | 'sizes' | 'createdAt' | 'holes'>> = {
   // Gizli (alttan) ray: kasa iç genişliği = iç ölçü − 42 → 16 mm yanla her yanda 5; kasa boyu = ray − 10; taban girintisi 13; arkada 3.
-  wood: { type: 'wood', setback: 3, lift: 0, boxShorter: 10, safety: 3, sideGap: 5, grooveStart: 13, bottomGap: 37.5, backGap: 43.5, bottomShorter: 0 },
+  // Kasa yanı rayın yatay kolunun hemen üstünde durur (2 mm); vida hattı taşıyıcının üstünde kalan kanatta.
+  wood: { type: 'wood', railH: 30, screwY: 20, holeD: 5, holeDepth: 12, panelT: 16, bottomT: 8, setback: 3, lift: 2, boxShorter: 10, safety: 3, sideGap: 5, grooveStart: 13, bottomGap: 37.5, backGap: 43.5, bottomShorter: 0 },
   // Metal yanaklı: taban = iç ölçü − 75, arka = iç ölçü − 87, taban boyu = ray − 24; arkada 3.
-  metal: { type: 'metal', setback: 3, lift: 13, boxShorter: 24, safety: 3, sideGap: 5, grooveStart: 13, bottomGap: 37.5, backGap: 43.5, bottomShorter: 0 },
+  metal: { type: 'metal', railH: 40, screwY: 26, holeD: 5, holeDepth: 12, panelT: 16, bottomT: 16, setback: 3, lift: 13, boxShorter: 24, safety: 3, sideGap: 5, grooveStart: 13, bottomGap: 37.5, backGap: 43.5, bottomShorter: 0 },
 };
 /** Yeni ray bu boylarla gelir (250 … 550, 50'şer); `RAIL_LENGTHS_MORE` = tek tıkla eklenebilen öteki yaygın boylar. Her boy eklenip çıkarılabilir. */
 export const RAIL_LENGTHS = [250, 300, 350, 400, 450, 500, 550];

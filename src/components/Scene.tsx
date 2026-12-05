@@ -39,7 +39,7 @@ import {
 import { panelStampsRegions, panelStepRotation } from './PanelEngine';
 import {
   drawerActiveVf, drawerConfigOf, drawerCornersFor, drawerDoorStandIn, swapDrawerCorner, type DrawerCornerMark, drawerSlotBoxes, drawerSlotLabel, drawerSlotOn, drawerSlotVf, drawerSlotVfs, drawerSlotsOf, selectedDrawerSlot, setDrawerSlotOn, selectDrawerSlot,
-  toggleDrawerTool, type DrawerFrontInfo, type DrawerSolve, clickDrawerFront, drawerFrontKey, drawerFrontsOf, drawerUnitHost, railMeshNow, railProfileNow, solveDrawerFit, solveDrawerUnit,
+  toggleDrawerTool, type DrawerFrontInfo, type DrawerSolve, clickDrawerFront, drawerFrontKey, drawerFrontsOf, drawerUnitHost, railProfileNow, solveDrawerFit, solveDrawerUnit,
   unitStandInDoorVfs,
 } from './DrawerService';
 import { ErrorBoundary, MONO_FONT, UI_FONT } from './Ui';
@@ -4860,7 +4860,7 @@ function DrawerWorkshopLayer() {
 }
 
 /* ───────── ÇEKMECE: yerleşmiş raylar + yerleştirme akışı (DrawerService 7. bölüm) ─────────
-   Ray çifti gövde-yerel matrisle çizilir (sıfır noktası yan panelin iç yüzünde; sağ ray aynadır). Modeli olmayan ray tipin temsili çubuğudur.
+   Ray çifti gövde-yerel matrisle çizilir (rayın sıfırı = demirin en altı, yan panelin iç yüzünde; sağ ray aynadır). Ray hep tipin temsili profilidir.
    Akış: 'pick' — çekmece kapaklarının üstünde tıklanır kutular (1. tık blok, 2. tık tek kapak) · 'setup' — kamera çekmeceye YANDAN bakar
    (kapak solda, arka sağda: kenar çubuğundaki kesitle aynı bakış), görünüm X-ray olur, ray + kasa + delikler hayalet olarak önizlenir.
    Akış kapanınca kamera ve görünüm kipi eski haline döner. */
@@ -4921,8 +4921,8 @@ export function SceneDim({ a, b, off, letter, label, value, text, on, muted, onH
   );
 }
 function RailPair({ rail, size, rails, color, ghost }: { rail: DrawerRail; size: RailSize; rails: DrawerSolve['rails']; color: string; ghost?: boolean }) {
-  // Modeli olmayan ray: tipin temsili profili (dik kanat + taşıyıcı + kızak) — düz çubuk değil.
-  const mesh = railMeshNow(rail, size) ?? railProfileNow(rail, size.length);
+  // Ray hep tipin temsili profilidir (dik kanat + taşıyıcı + kızak); sıfırı = demirin en altı, yan panelin iç yüzünde.
+  const mesh = railProfileNow(rail, size.length);
   const mats = useMemo(() => rails.map(r => new THREE.Matrix4().fromArray(r.m)), [rails]);
   const mat = <meshStandardMaterial color={ghost ? FIT_INK : color} roughness={0.45} metalness={ghost ? 0 : 0.35} side={THREE.DoubleSide} transparent={!!ghost} opacity={ghost ? 0.9 : 1} depthTest={!ghost} depthWrite={!ghost} />;
   return (
@@ -5051,7 +5051,7 @@ function DrawerFrontPick({ front, picked, hot, live, done, onPick, onHover }: {
     </>
   );
 }
-/** Önizleme: bir çekmecenin ray çifti + kasanın kutusu + delikler + sıfır noktaları (hepsi panellerin üstünde, derinlik testi kapalı). */
+/** Önizleme: bir çekmecenin ray çifti + kasanın kutusu + vida delikleri (hepsi panellerin üstünde, derinlik testi kapalı). */
 function DrawerFitGhost({ solve, rail }: { solve: DrawerSolve; rail: DrawerRail }) {
   const bx = solve.box, edges = useMemo(() => (bx ? boxEdgePoints(bx.min, bx.max) : []), [bx]);
   const holes = useMemo(() => {
@@ -5073,12 +5073,10 @@ function DrawerFitGhost({ solve, rail }: { solve: DrawerSolve; rail: DrawerRail 
           <ringGeometry args={[h.r * 0.55, h.r + 1.2, 20]} /><meshBasicMaterial color="#1c1917" side={THREE.DoubleSide} depthTest={false} transparent />
         </mesh>
       ))}
-      {solve.rails.map((r, k) => <mesh key={k} position={r.zero} raycast={noRaycast} renderOrder={XRAY_EDGE.order + 5}><sphereGeometry args={[4.5, 14, 10]} /><meshBasicMaterial color="#ffffff" depthTest={false} transparent /></mesh>)}
-      {solve.rails.map((r, k) => <mesh key={`o${k}`} position={r.zero} raycast={noRaycast} renderOrder={XRAY_EDGE.order + 6}><sphereGeometry args={[2.6, 14, 10]} /><meshBasicMaterial color={FIT_INK} depthTest={false} transparent /></mesh>)}
     </>
   );
 }
-/** Yerleştirme ölçüleri SAHNEDE (yandan bakışta okunur): A = rayın sıfır noktası kapağın alt kenarından ne kadar yukarıda · B = kasa yüksekliği
+/** Yerleştirme ölçüleri SAHNEDE (yandan bakışta okunur): A = rayın altı kapağın alt kenarından ne kadar yukarıda · B = kasa yüksekliği
  *  (ikisi de rozetine tıklanıp yazılır) · seçilen ray boyu ve arkasında kalan boşluk (bilgi). Kenar çubuğundaki A / B hücreleriyle birlikte yanar. */
 function DrawerFitDims({ solve }: { solve: DrawerSolve }) {
   const { drawerFit: fit, drawerFitHint: hint, setDrawerFitHint: setHint, patchDrawerFit } = useStoreFields('drawerFit', 'drawerFitHint', 'setDrawerFitHint', 'patchDrawerFit');

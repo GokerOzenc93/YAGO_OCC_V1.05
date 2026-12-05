@@ -288,7 +288,7 @@ async function readAccessoryLibrary(): Promise<void> {
   const boxes = (settings as unknown as Array<{ id: string; list?: DrawerBox[] }>).find(x => x.id === DRAWER_BOXES_ID);
   useAppStore.getState().setDrawerBoxes(Array.isArray(boxes?.list) ? boxes!.list! : []);
   const rails = (settings as unknown as Array<{ id: string; list?: DrawerRail[] }>).find(x => x.id === DRAWER_RAILS_ID);
-  // Kayıt bugünkü biçime getirilir (önceki sürümde delikler boy başına duruyordu → aile delikleri). DrawerService bu dosyayı içe aktarır;
+  // Kayıt bugünkü biçime getirilir (önceki sürümlerden: boy başına delikler, deliğin kendi yüksekliği, ray modeli). DrawerService bu dosyayı içe aktarır;
   // döngü olmasın diye burada ancak gerektiğinde yüklenir.
   const railList = Array.isArray(rails?.list) ? rails!.list! : [];
   useAppStore.getState().setDrawerRails(railList.length ? railList.map((await import('./DrawerService')).normalizeRail) : []);
@@ -419,8 +419,7 @@ export function legPartDims(p: Pick<LegModelPart, 'dims' | 'scale' | 'role'>, si
 /** Hiçbir ayak modelinde (ve `keep` içinde) kullanılmayan içe aktarılmış dosyaları siler (vazgeçilen / değiştirilen yuvalar). */
 export async function pruneUnusedAccessoryModels(keep: string[] = []): Promise<void> {
   const st = useAppStore.getState();
-  const used = new Set([...keep, ...st.legModels.flatMap(l => l.parts.map(p => p.modelId)), ...st.connectors.flatMap(c => c.parts.map(p => p.modelId)),
-    ...st.drawerRails.flatMap(r => r.sizes.map(z => z.modelId).filter((x): x is string => !!x))]);
+  const used = new Set([...keep, ...st.legModels.flatMap(l => l.parts.map(p => p.modelId)), ...st.connectors.flatMap(c => c.parts.map(p => p.modelId))]);
   for (const m of st.accessoryModels) if (!used.has(m.id)) await deleteAccessoryModel(m.id);
 }
 export const newLegPreset = (name = 'Leg set'): LegPreset =>

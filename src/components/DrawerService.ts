@@ -12,7 +12,7 @@ import { backCandidatesAt, backPreviewStamp, createBackGroupFromPick, deleteBack
 import { doorLeafAxis, doorLeaves, isDoorPanel } from './DoorService';
 import type { PlinthSet } from './PlinthService';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { DRAWER_BOXES_ID, DRAWER_RAILS_ID, type HoleCutter, accessoryGeometryNow, holeCutterOf, libraryPut } from './AccessoryService';
+import { DRAWER_BOXES_ID, DRAWER_RAILS_ID, type HoleCutter, holeCutterOf, libraryPut } from './AccessoryService';
 import { whenBodySettled, whenRebuildIdle, withEngineSession } from './PanelEngine';
 import { GROUND_PLANE, cancelCommand, setPanelOpen, useDraft } from './Draft';
 import { cancelDim, useDim } from './Dim';
@@ -27,7 +27,7 @@ import { cancelDim, useDim } from './Dim';
       motor üretir. Kasa kütüphanede bu dökümle saklanır.
    3) ATÖLYE — kasanın kendi sade sahnesi: asıl sahne (gövdeler, paneller, gruplar, çizimler, ölçüler) kenara alınır, sahnede yalnız kasanın
       geçici gövdesi durur; kapanınca asıl sahne OLDUĞU GİBİ geri konur (yeniden üretim yok, giriş animasyonu yok).
-   4) RAYLAR — ray ailesi (tip, boylar, model + sıfır noktası, gövde delikleri, kasanın raya oturuşu) kütüphanede; 6. bölüm.
+   4) RAYLAR — ray ailesi (tip, boylar, rayın ölçüleri + vida delikleri, kasanın raya oturuşu, kasa panel kalınlıkları) kütüphanede; 6. bölüm.
    5) DOLABA YERLEŞTİRME — çekmece kapağının arkasına ray çifti + kasa: yer / ölçü dolaptan ÇÖZÜLÜR (solveDrawer), kasa dökümünden AYRI BİR
       GÖVDE olarak kurulur (dolabın motoruna dokunmaz), ray delikleri dolabın yan panellerine kesici olarak verilir; 7. bölüm. */
 
@@ -995,62 +995,51 @@ export async function toggleDrawerTool(panelId: string, k: DrawerPartTool): Prom
 }
 
 // ═════════════════════════════════════════════════ 6. RAYLAR (kütüphane · model · delikler) ═════════════════════════════════════════════════
-/* RAY ÇERÇEVESİ (sol ray, önden bakılan dolap): orijin = SIFIR NOKTASI (yan panelin iç yüzünde) · +x boşluğa · +y yukarı · +z öne (kapağa);
-   ray −z yönünde arkaya uzanır. Model içe aktarılınca çeyrek turlarla bu duruşa çevrilir, sonra üzerinde sıfır noktası seçilir. */
+/* RAY ÇERÇEVESİ (sol ray, önden bakılan dolap): orijin = rayın SIFIRI — demirin EN ALTI, yan panelin iç yüzünde, rayın ön ucunda ·
+   +x boşluğa · +y yukarı · +z öne (kapağa); ray −z yönünde arkaya uzanır. Ray hep temsili profille çizilir (model yüklenmez). */
 export const RAIL_TYPE_LABEL: Record<DrawerRailType, string> = { wood: 'Wood box', metal: 'Metal sides' };
 export const RAIL_TYPE_SUB: Record<DrawerRailType, string> = {
   wood: 'the rail carries a wooden drawer box',
   metal: 'the rail comes with metal sides — wooden bottom and back only',
 };
-const RAIL_HOLE = { diameter: 5, depth: 12 } as const;
-export const newRailHole = (init: Partial<RailHole> = {}): RailHole => ({ id: genId('rh'), z: 34, y: 10, from: 0, to: 0, ...RAIL_HOLE, ...init });
+export const newRailHole = (init: Partial<RailHole> = {}): RailHole => ({ id: genId('rh'), z: 34, from: 0, to: 0, ...init });
 /** Boy koşulu tutuyor mu: `from` ≤ boy ≤ `to` (0 = sınır yok). */
 export const railRuleOn = (r: Pick<RailHole, 'from' | 'to'>, length: number): boolean => (r.from ?? 0) <= length + 0.01 && (!(r.to ?? 0) || length <= r.to! + 0.01);
 /** DELİK BU BOYDA DELİNİR Mİ: boy koşulu tutuyor ve delik rayın boyu içinde (son 8 mm hariç). */
 export const railHoleOn = (h: RailHole, length: number): boolean => railRuleOn(h, length) && h.z <= length - 8 + 0.01;
-/** Bir boyun gövde delikleri (çözüm, kesiciler, önizleme hep bunu okur). */
-export const railHolesFor = (rail: Pick<DrawerRail, 'holes'>, length: number): RailHole[] => rail.holes.filter(h => railHoleOn(h, length));
-/** Yeni ailenin örnek delikleri: dolabın ön kenarından 37 mm çizgisi (sıfır noktasından 37 − geri çekilme) + 32'nin katları. İlk ikisi her boyda,
+/** Delinecek delik (ray çerçevesinde): yer + rayın ortak yükseklik / çap / derinliği. */
+export interface RailHoleAt { id: string; z: number; y: number; diameter: number; depth: number }
+/** Bir boyun vida delikleri (çözüm, kesiciler, önizleme hep bunu okur): hepsi rayın vida hattında (`screwY`). */
+export const railHolesFor = (rail: Pick<DrawerRail, 'holes' | 'screwY' | 'holeD' | 'holeDepth'>, length: number): RailHoleAt[] =>
+  rail.holes.filter(h => railHoleOn(h, length)).sort((a, b) => a.z - b.z).map(h => ({ id: h.id, z: h.z, y: rail.screwY, diameter: rail.holeD, depth: rail.holeDepth }));
+/** Yeni ailenin örnek delikleri: dolabın ön kenarından 37 mm çizgisi (rayın ön ucundan 37 − geri çekilme) + 32'nin katları. İlk ikisi her boyda,
  *  arkaya doğru her delik "şu boydan uzunsa" koşuluyla (350 / 450 / 550 ve üzeri). */
 export function defaultRailHoles(setback = 3): RailHole[] {
   const first = 37 - setback;
   return [[0, 0], [128, 0], [256, 350], [352, 450], [448, 550]].map(([dz, from]) => newRailHole({ z: first + dz, from }));
 }
-/** DELİK KURALLARI: delikler boy koşuluna göre öbeklenir (from 0 · to 0 = her boyda), kısa koşuldan uzuna. */
-export interface RailHoleRule { key: string; from: number; to: number; holes: RailHole[] }
-export const railRuleKey = (r: Pick<RailHole, 'from' | 'to'>): string => `${r.from ?? 0}-${r.to ?? 0}`;
-export function railHoleRules(rail: Pick<DrawerRail, 'holes'>): RailHoleRule[] {
-  const map = new Map<string, RailHoleRule>();
-  for (const h of rail.holes) {
-    const key = railRuleKey(h), r = map.get(key) ?? { key, from: h.from ?? 0, to: h.to ?? 0, holes: [] };
-    r.holes.push(h); map.set(key, r);
-  }
-  const base = (r: RailHoleRule) => (!r.from && !r.to ? 0 : 1);   // "her boyda" kuralı hep en üstte
-  return [...map.values()].sort((a, b) => base(a) - base(b) || a.from - b.from || (a.to || Infinity) - (b.to || Infinity));
-}
-/** "+" ile eklenen delik: kuralın son deliğinin 32 mm gerisinde, aynı yükseklik / çap / derinlikte. Yeni kuralın ilk deliği o boydaki rayın
- *  içinde kalan en arkadaki 32'lik adıma konur. Dolu yerler atlanır. */
-export function nextRailHole(rail: Pick<DrawerRail, 'holes' | 'sizes'>, from = 0, to = 0): RailHole {
-  const key = railRuleKey({ from, to }), group = rail.holes.filter(h => railRuleKey(h) === key), near = group.length ? group : rail.holes.filter(h => (h.from ?? 0) <= from);
-  const last = near.reduce<RailHole | null>((a, h) => (!a || h.z > a.z ? h : a), null);
-  if (!last) return newRailHole({ from, to });
-  const longest = to || Math.max(from, ...rail.sizes.map(z => z.length)), limit = (longest || 3000) - 8, taken = new Set(rail.holes.map(h => Math.round(h.z)));
+/** "+" ile eklenen delik: en arkadaki deliğin 32 mm gerisinde (en uzun rayı aşıyorsa öne doğru ilk boş 32'lik adım); her boyda. */
+export function nextRailHole(rail: Pick<DrawerRail, 'holes' | 'sizes'>): RailHole {
+  const last = rail.holes.reduce<RailHole | null>((a, h) => (!a || h.z > a.z ? h : a), null);
+  if (!last) return newRailHole();
+  const limit = (Math.max(0, ...rail.sizes.map(z => z.length)) || 3000) - 8, taken = new Set(rail.holes.map(h => Math.round(h.z)));
   let z = last.z + 32;
-  if (!group.length && from > 0) { while (z + 32 <= from - 8) z += 32; while (taken.has(Math.round(z)) && z - 32 > last.z) z -= 32; }
-  while (taken.has(Math.round(z)) && z + 32 <= limit) z += 32;
-  return newRailHole({ z, y: last.y, diameter: last.diameter, depth: last.depth, from, to });
+  if (z > limit) { z = 34; while (taken.has(Math.round(z)) && z + 32 <= limit) z += 32; }
+  // Yeni delik sığdığı en kısa boydan itibaren geçerli olur ("şu boydan uzun raylarda"); en kısa boya da sığıyorsa her boyda.
+  const lens = rail.sizes.map(x => x.length).sort((x, y) => x - y), fit = lens.find(l => z <= l - 8);
+  return newRailHole({ z, from: fit != null && fit !== lens[0] ? fit : 0 });
 }
-export const newRailSize = (length: number): RailSize => ({ id: genId('rs'), length, modelId: null });
-const holeOf = (h: Partial<RailHole>, range?: [number, number]): RailHole => ({
-  id: (!range && h.id) || genId('rh'), z: num(h.z, 34, -200, 3000), y: num(h.y, 10, -500, 1500), diameter: num(h.diameter, RAIL_HOLE.diameter, 0.5, 60), depth: num(h.depth, RAIL_HOLE.depth, 0.5, 60),
-  from: num(range ? range[0] : h.from, 0, 0, 3000), to: num(range ? range[1] : h.to, 0, 0, 3000),
+export const newRailSize = (length: number): RailSize => ({ id: genId('rs'), length });
+type OldHole = Partial<RailHole> & { y?: number; diameter?: number; depth?: number };
+const holeOf = (h: OldHole, range?: [number, number]): RailHole => ({
+  id: (!range && h.id) || genId('rh'), z: num(h.z, 34, 0, 3000), from: num(range ? range[0] : h.from, 0, 0, 3000), to: num(range ? range[1] : h.to, 0, 0, 3000),
 });
-/** Önceki sürümün kaydı (delikler BOY BAŞINA) → aile delikleri, HER BOYDA AYNI SONUCU verecek biçimde: aynı delik (yer + çap + derinlik) tek
- *  satıra iner; sığdığı her boyda varsa "her boyda", yoksa bulunduğu ardışık boy aralığının koşuluyla (aralık bölünmüşse aralık başına bir satır). */
-function holesFromSizes(sizes: Array<{ length: number; holes?: Array<Partial<RailHole>> }>): RailHole[] {
-  const lens = [...new Set(sizes.map(z => z.length))].sort((a, b) => a - b), map = new Map<string, { h: Partial<RailHole>; on: Set<number> }>();
+/** İlk sürümün kaydı (delikler BOY BAŞINA) → aile delikleri, her boyda aynı yerlere delinecek biçimde: aynı yerdeki delik tek satıra iner;
+ *  sığdığı her boyda varsa "her boyda", yoksa bulunduğu ardışık boy aralığının koşuluyla (aralık bölünmüşse aralık başına bir satır). */
+function holesFromSizes(sizes: Array<{ length: number; holes?: OldHole[] }>): RailHole[] {
+  const lens = [...new Set(sizes.map(z => z.length))].sort((a, b) => a - b), map = new Map<number, { h: OldHole; on: Set<number> }>();
   for (const z of sizes) for (const h of z.holes ?? []) {
-    const k = [h.z, h.y, h.diameter, h.depth].map(v => r1(Number(v) || 0)).join('|'), e = map.get(k) ?? { h, on: new Set<number>() };
+    const k = r1(Number(h.z) || 0), e = map.get(k) ?? { h, on: new Set<number>() };
     e.on.add(z.length); map.set(k, e);
   }
   const out: RailHole[] = [];
@@ -1064,19 +1053,21 @@ function holesFromSizes(sizes: Array<{ length: number; holes?: Array<Partial<Rai
       i = j;
     }
   }
-  return out.sort((a, b) => (a.from ?? 0) - (b.from ?? 0) || (a.to || Infinity) - (b.to || Infinity) || a.z - b.z);
+  return out;
 }
+/** Kaydı bugünkü biçime getirir. Önceki sürümlerden: boy başına delikler → aile delikleri; deliğin kendi yüksekliği / çapı / derinliği → rayın
+ *  ortak ölçüsü (ilk delikten); model, çevirme ve sıfır noktası bırakılır (ray hep temsili profille çizilir). */
 export function normalizeRail(raw: Partial<DrawerRail> & { id: string }): DrawerRail {
   const type: DrawerRailType = raw.type === 'metal' ? 'metal' : 'wood', d = DRAWER_RAIL_DEFAULTS[type];
-  const rawSizes = ((Array.isArray(raw.sizes) ? raw.sizes : []) as Array<RailSize & { holes?: Array<Partial<RailHole>> }>).filter(x => x && Number(x.length) > 0);
-  const sizes = rawSizes.map((x): RailSize => ({
-    id: x.id || genId('rs'), length: num(x.length, 500, 50, 3000), modelId: x.modelId ?? null,
-    ...(Array.isArray(x.turn) ? { turn: [0, 1, 2].map(i => ((Math.round(Number(x.turn![i]) || 0) % 4) + 4) % 4) as [number, number, number] } : {}),
-    ...(Array.isArray(x.zero) ? { zero: [Number(x.zero[0]) || 0, Number(x.zero[1]) || 0, Number(x.zero[2]) || 0] as Vec3 } : {}),
-  })).sort((a, b) => a.length - b.length);
+  const rawSizes = ((Array.isArray(raw.sizes) ? raw.sizes : []) as Array<RailSize & { holes?: OldHole[] }>).filter(x => x && Number(x.length) > 0);
+  const sizes = rawSizes.map((x): RailSize => ({ id: x.id || genId('rs'), length: num(x.length, 500, 50, 3000) })).sort((a, b) => a.length - b.length);
+  const oldHoles = (Array.isArray(raw.holes) ? raw.holes : rawSizes.flatMap(z => z.holes ?? [])) as OldHole[], h0 = oldHoles[0];
+  const holes = (Array.isArray(raw.holes) ? (raw.holes as OldHole[]).map(h => holeOf(h)) : holesFromSizes(rawSizes)).sort((a, b) => a.z - b.z);
+  const railH = num(raw.railH, d.railH, 4, 400);
   return {
-    id: raw.id, name: (raw.name ?? '').trim() || RAIL_TYPE_LABEL[type], type, sizes, layerId: raw.layerId ?? null, createdAt: raw.createdAt ?? Date.now(), updatedAt: raw.updatedAt,
-    holes: Array.isArray(raw.holes) ? raw.holes.map(h => holeOf(h)) : holesFromSizes(rawSizes), sampleBoxId: raw.sampleBoxId ?? null,
+    id: raw.id, name: (raw.name ?? '').trim() || RAIL_TYPE_LABEL[type], type, sizes, layerId: raw.layerId ?? null, createdAt: raw.createdAt ?? Date.now(), updatedAt: raw.updatedAt, holes,
+    railH, screwY: num(raw.screwY ?? h0?.y, d.screwY, 0, 400), holeD: num(raw.holeD ?? h0?.diameter, d.holeD, 0.5, 60), holeDepth: num(raw.holeDepth ?? h0?.depth, d.holeDepth, 0.5, 60),
+    panelT: num(raw.panelT, d.panelT, 3, 60), bottomT: num(raw.bottomT, d.bottomT, 2, 60),
     setback: num(raw.setback, d.setback, 0, 200), lift: num(raw.lift, d.lift, -200, 500), boxShorter: num(raw.boxShorter, d.boxShorter, -200, 500), safety: num(raw.safety, d.safety, 0, 500),
     sideGap: num(raw.sideGap, d.sideGap, 0, 200), grooveStart: num(raw.grooveStart, d.grooveStart, 0, 200),
     bottomGap: num(raw.bottomGap, d.bottomGap, 0, 200), backGap: num(raw.backGap, d.backGap, 0, 200), bottomShorter: num(raw.bottomShorter, d.bottomShorter, 0, 500),
@@ -1090,12 +1081,12 @@ export function nextRailName(type: DrawerRailType): string {
 }
 export const newDrawerRail = (type: DrawerRailType): DrawerRail =>
   normalizeRail({ id: genId('rail'), name: nextRailName(type), ...DRAWER_RAIL_DEFAULTS[type], sizes: RAIL_LENGTHS.map(newRailSize), holes: defaultRailHoles(DRAWER_RAIL_DEFAULTS[type].setback), createdAt: Date.now() });
-/** Tip değişince o tipin oturuş varsayılanları gelir; boylar, modeller ve delikler kalır (önizleme kasası tipe bağlıdır → bırakılır). */
+/** Tip değişince o tipin ölçü varsayılanları gelir; boylar ve delikler kalır. */
 export function railWithType(r: DrawerRail, type: DrawerRailType): DrawerRail {
   if (r.type === type) return r;
   // Ad hâlâ eski tipin otomatik adıysa ("Wood box rail", "Wood box rail 2") yeni tipin adına döner; elle verilmiş ad kalır.
   const auto = new RegExp(`^${RAIL_TYPE_LABEL[r.type]} rail( \\d+)?$`).test(r.name.trim());
-  return normalizeRail({ ...r, ...DRAWER_RAIL_DEFAULTS[type], sampleBoxId: null, name: auto ? nextRailName(type) : r.name });
+  return normalizeRail({ ...r, ...DRAWER_RAIL_DEFAULTS[type], name: auto ? nextRailName(type) : r.name });
 }
 export function saveDrawerRails(list: DrawerRail[]): Promise<void> {
   useAppStore.getState().setDrawerRails(list);
@@ -1119,90 +1110,22 @@ export function duplicateDrawerRail(id: string): Promise<void> {
   return saveDrawerRails([...list, { ...copy, id: genId('rail'), name: `${src.name} ${n}`, sizes: copy.sizes.map(z => ({ ...z, id: genId('rs') })), holes: copy.holes.map(h => ({ ...h, id: genId('rh') })), createdAt: Date.now() }]);
 }
 export const railSummary = (r: DrawerRail): string => {
-  const ls = r.sizes.map(s => s.length), models = r.sizes.filter(s => s.modelId).length;
-  return `${ls.length ? (ls.length > 1 ? `${Math.min(...ls)}–${Math.max(...ls)} mm · ${ls.length} lengths` : `${ls[0]} mm`) : 'no length yet'} · ${r.holes.length} hole${r.holes.length === 1 ? '' : 's'}${models ? '' : ' · no model'}`;
+  const ls = r.sizes.map(s => s.length);
+  return `${ls.length ? (ls.length > 1 ? `${Math.min(...ls)}–${Math.max(...ls)} mm · ${ls.length} lengths` : `${ls[0]} mm`) : 'no length yet'} · ${r.holes.length} hole${r.holes.length === 1 ? '' : 's'}`;
 };
 
-// ───────── Ray modeli: çevrilmiş geometri (çeyrek turlar), sıfır noktası orijine, modelsiz boy komşu modelden derinlikte ölçeklenir ─────────
-export interface RailModelRef { modelId: string; turn: [number, number, number]; zero: Vec3 | null; scaleZ: number; own: boolean }
-export function railModelRef(rail: Pick<DrawerRail, 'sizes'>, size: RailSize): RailModelRef | null {
-  if (size.modelId) return { modelId: size.modelId, turn: size.turn ?? [0, 0, 0], zero: size.zero ?? null, scaleZ: 1, own: true };
-  const src = rail.sizes.filter(s => s.modelId).sort((a, b) => Math.abs(a.length - size.length) - Math.abs(b.length - size.length))[0];
-  return src ? { modelId: src.modelId!, turn: src.turn ?? [0, 0, 0], zero: src.zero ?? null, scaleZ: size.length / Math.max(1, src.length), own: false } : null;
-}
-export type RailGeo = { geo: THREE.BufferGeometry; box: CavityBox };
-const _railGeo = new Map<string, RailGeo>();
-const boxOfGeo = (geo: THREE.BufferGeometry): CavityBox => {
-  geo.computeBoundingBox(); const b = geo.boundingBox!;
-  return { min: [b.min.x, b.min.y, b.min.z], max: [b.max.x, b.max.y, b.max.z] };
-};
-const cacheRailGeo = (key: string, make: () => THREE.BufferGeometry): RailGeo => {
-  let hit = _railGeo.get(key);
-  if (!hit) {
-    if (_railGeo.size > 48) { const k = _railGeo.keys().next().value as string; _railGeo.get(k)?.geo.dispose(); _railGeo.delete(k); }
-    const geo = make(); hit = { geo, box: boxOfGeo(geo) }; _railGeo.set(key, hit);
-  }
-  return hit;
-};
-/** Çevrilmiş model (sıfır noktası seçilmeden): düzenleyici bununla çalışır. Hazır değilse null (yüklenince onAccessoryGeometry haber verir). */
-export function railTurnedNow(modelId: string, turn: [number, number, number] = [0, 0, 0]): RailGeo | null {
-  const base = accessoryGeometryNow(modelId); if (!base) return null;
-  return cacheRailGeo(`t|${modelId}|${base.geo.uuid}|${turn.join(',')}`, () => {
-    const g = base.geo.clone(), q = Math.PI / 2;
-    if (turn[0]) g.rotateX(turn[0] * q); if (turn[1]) g.rotateY(turn[1] * q); if (turn[2]) g.rotateZ(turn[2] * q);
-    return g;
-  });
-}
-/** ÇEYREK TUR: `turn` (x, y, z sayaçları; model önce x, sonra y, sonra z ekseninde çevrilir) üzerine, modelin O ANKİ duruşunda `axis` ekseni
- *  etrafında `n` çeyrek tur ekler. Sayaçları tek tek artırmak yetmez (sıra sabit) — hedef duruşu veren üçlü 64 olasılık içinden bulunur. */
-const turnMatrix = (t: readonly number[]): THREE.Matrix4 => {
-  const q = Math.PI / 2;
-  return new THREE.Matrix4().makeRotationZ(t[2] * q).multiply(new THREE.Matrix4().makeRotationY(t[1] * q)).multiply(new THREE.Matrix4().makeRotationX(t[0] * q));
-};
-export function railTurnBy(turn: [number, number, number] | undefined, axis: 0 | 1 | 2, n = 1): [number, number, number] {
-  const cur = turn ?? [0, 0, 0], q = (Math.PI / 2) * n;
-  const step = axis === 0 ? new THREE.Matrix4().makeRotationX(q) : axis === 1 ? new THREE.Matrix4().makeRotationY(q) : new THREE.Matrix4().makeRotationZ(q);
-  const want = step.multiply(turnMatrix(cur)).elements;
-  let best: [number, number, number] = [...cur] as [number, number, number], cost = Infinity;
-  for (let x = 0; x < 4; x++) for (let y = 0; y < 4; y++) for (let z = 0; z < 4; z++) {
-    const e = turnMatrix([x, y, z]).elements;
-    if (e.some((v, i) => Math.abs(v - want[i]) > 1e-6)) continue;
-    if (x + y + z < cost) { cost = x + y + z; best = [x, y, z]; }
-  }
-  return best;
-}
-/** Yeni modelin ilk duruşu: en uzun kenarı derinliğe (z) yatırılır — kullanıcıya çoğu zaman yalnız "kendi ekseninde çevir" kalır. */
-export function railAutoTurn(size: Vec3): [number, number, number] {
-  const k = size.indexOf(Math.max(...size));
-  return k === 0 ? [0, 1, 0] : k === 1 ? [1, 0, 0] : [0, 0, 0];
-}
-/** Sıfır noktası seçilmediyse: yan panele bakan yüz, alt, ÖN uç. */
-export const railDefaultZero = (box: CavityBox): Vec3 => [box.min[0], box.min[1], box.max[2]];
-/** Yerleşecek ray ağı (ray çerçevesinde: sıfır noktası orijinde). */
-export function railMeshNow(rail: Pick<DrawerRail, 'sizes'>, size: RailSize): RailGeo | null {
-  const ref = railModelRef(rail, size); if (!ref) return null;
-  const t = railTurnedNow(ref.modelId, ref.turn); if (!t) return null;
-  const z = ref.zero ?? railDefaultZero(t.box), k = Math.round(ref.scaleZ * 1e4) / 1e4;
-  return cacheRailGeo(`m|${t.geo.uuid}|${z.map(r1).join(',')}|${k}`, () => { const g = t.geo.clone(); g.translate(-z[0], -z[1], -z[2]); if (k !== 1) g.scale(1, 1, k); return g; });
-}
-// ───────── TEMSİLİ RAY PROFİLİ: modeli olmayan ray düz çubuk değil, tipin GERÇEĞE YAKIN kesitiyle çizilir ─────────
-/* Kesit ray çerçevesinin x–y düzlemindedir (x = yan panelin iç yüzünden boşluğa, y = sıfır noktasından yukarı) ve rayın OTURUŞ ayarlarını izler:
-     AHŞAP KASA (gizli / alttan ray): yan panele vidalanan dik kanat → kasa yanının ALTINDAN geçen yatay kol → tabanın altındaki girintide duran
-       taşıyıcı (dış "G" profil + içindeki kızak). Taşıyıcının üstü taban kanalının başlangıcına, yeri kasa yanının iç yüzüne göre gelir.
-     METAL YANAKLI: yan paneldeki dik kanat + altta taşıyıcı, onun üstüne oturan çift cidarlı (içi boş) metal yanak — iç cidarı tabanın kenarına
-       iner, tabanı taşıyan dil tabanın altına girer.
-   Aynı kesit üç yerde kullanılır: düzenleyicinin 3B sahnesi (derinlikte uzatılır), tip kartlarındaki küçük resim, ana sahnede modelsiz ray. */
+// ───────── TEMSİLİ RAY PROFİLİ: ray hep tipin GERÇEĞE YAKIN kesitiyle çizilir (model yüklenmez) ─────────
+/* Kesit ray çerçevesinin x–y düzlemindedir: x = yan panelin iç yüzünden boşluğa, y = rayın SIFIRINDAN (demirin EN ALTI) yukarı.
+   RAY SABİTTİR — yüksekliği kendi ölçüsünden gelir (`railH` = yan paneldeki dik kanat; taşıyıcı sabit boyda); kasa oturuş değerleriyle (`lift`,
+   taban kanalı) raya göre aşağı yukarı oynar, ray uzayıp kısalmaz. Yalnız YATAYDA taşıyıcı kasa yanının iç yüzünü izler (yan boşluk + panel kalınlığı).
+     AHŞAP KASA (gizli / alttan ray): yan panele vidalanan dik kanat → kasa yanının ALTINDAN geçen yatay kol → tabanın altında duran taşıyıcı
+       (dış "G" profil + içindeki kızak).
+     METAL YANAKLI: yan paneldeki dik kanat + altta taşıyıcı; çift cidarlı (içi boş) metal yanak ve tabanı taşıyan dil KASAYLA birlikte oynar.
+   Aynı kesit üç yerde kullanılır: düzenleyicinin 3B sahnesi (derinlikte uzatılır), tip kartlarındaki küçük resim, ana sahnedeki ray. */
 export type RailPt = [number, number];
 export interface RailSectionPart { key: string; tone: 'member' | 'slide' | 'side'; outer: RailPt[]; hole?: RailPt[] }
-/** ÖNİZLEME KASASI: kütüphanedeki aynı tipte bir kasanın kalınlıkları; yoksa tipin örnek ölçüleri. */
-export interface RailSample { sideT: number; bottomT: number; inset: number; backT: number; frontT: number; hasFront: boolean; H: number; boxName: string | null }
-export function railSampleOf(type: DrawerRailType, box?: DrawerBox | null): RailSample {
-  const own = box && box.config.type === type ? box : null, c = own ? own.config : DRAWER_BOX_DEFAULTS[type].config;
-  return {
-    sideT: c.parts.left.thickness, bottomT: c.bottom.thickness, inset: c.bottom.inset, backT: c.parts.back.thickness, frontT: c.parts.front.thickness, hasFront: c.parts.front.on,
-    H: Math.min(220, Math.max(70, own ? own.size.h : type === 'metal' ? 96 : 120)), boxName: own ? own.name : null,
-  };
-}
+/** Rayın sacı · taşıyıcının yüksekliği (rayın altından) · metal yanağın tabanın altından yüksekliği (temsili). */
+export const RAIL_SHEET = 1.6, RAIL_CARRIER_H = 12.6, RAIL_METAL_SIDE_H = 84;
 /** Kalınlıklı çizgi → çokgen (gönyeli köşe). Açık çizgi tek çokgen; kapalı çizgi dış çevre + iç boşluk (içi boş profil). */
 function strokePoly(pts: RailPt[], t: number, closed = false): { outer: RailPt[]; hole?: RailPt[] } {
   const n = pts.length, h = t / 2;
@@ -1222,23 +1145,26 @@ function strokePoly(pts: RailPt[], t: number, closed = false): { outer: RailPt[]
   for (let i = 0; i < n; i++) { const p = pts[i], q = pts[(i + 1) % n]; area += p[0] * q[1] - q[0] * p[1]; }
   return area > 0 ? { outer: off(-1), hole: off(1) } : { outer: off(1), hole: off(-1) };   // saat yönünün tersi çizgide sol taraf içtir
 }
-export function railSection(rail: Pick<DrawerRail, 'type' | 'lift' | 'sideGap' | 'grooveStart' | 'bottomGap'>, sm: RailSample = railSampleOf(rail.type)): RailSectionPart[] {
-  const t = 1.6, c = t / 2;
-  if (rail.type === 'metal') {
-    const bG = Math.max(24, rail.bottomGap), hr = Math.max(8, rail.lift - 1.6), x0 = 6, x1 = Math.max(x0 + 12, Math.min(bG - 6, 30));
-    const yb = hr + 0.9, top = Math.max(yb + 40, rail.lift + sm.H), kink = Math.min(top - 10, rail.lift + sm.bottomT + 30);
-    return [
-      { key: 'member', tone: 'member', ...strokePoly([[c, Math.max(36, hr + 24)], [c, c], [x1 - c, c], [x1 - c, hr - c], [x0 + c, hr - c], [x0 + c, hr * 0.5]], t) },
-      { key: 'slide', tone: 'slide', ...strokePoly([[x0 + 4.2, hr - 4.1], [x1 - 4.4, hr - 4.1], [x1 - 4.4, 3.6], [x0 + 4.2, 3.6]], 1.4) },
-      { key: 'side', tone: 'side', ...strokePoly([[4, yb], [4, top], [15, top], [bG - 0.7, kink], [bG - 0.7, yb]], 1.3, true) },
-      { key: 'ledge', tone: 'side', ...strokePoly([[bG - 0.7, rail.lift - 0.75], [bG + 11, rail.lift - 0.75]], 1.5) },
-    ];
-  }
-  const yU = rail.lift - 0.5, x0 = rail.sideGap + sm.sideT + 1.2, x1 = x0 + 21, top = Math.max(yU + 7, rail.lift + rail.grooveStart - 0.7);
-  return [
-    { key: 'member', tone: 'member', ...strokePoly([[c, yU + 30], [c, yU - c], [x1 - c, yU - c], [x1 - c, top - c], [x0 + c, top - c], [x0 + c, yU + (top - yU) * 0.48]], t) },
-    { key: 'slide', tone: 'slide', ...strokePoly([[x0 + 4.4, top - 4.3], [x1 - 4.6, top - 4.3], [x1 - 4.6, yU + 3.1], [x0 + 4.4, yU + 3.1]], 1.4) },
-    { key: 'tab', tone: 'slide', outer: [[x1, yU + 3.6], [x1 + 2.2, yU + 3.6], [x1 + 2.2, yU + 8], [x1, yU + 8]] },
+type RailShape = Pick<DrawerRail, 'type' | 'railH' | 'lift' | 'sideGap' | 'panelT' | 'bottomT' | 'bottomGap'>;
+/** Taşıyıcının yatay yeri (x0 … x1): ahşapta kasa yanının iç yüzünün dibinde, metalde yan panelin yanında. */
+export function railCarrierX(rail: Pick<DrawerRail, 'type' | 'sideGap' | 'panelT' | 'bottomGap'>): [number, number] {
+  if (rail.type === 'metal') { const x0 = 6; return [x0, Math.max(x0 + 12, Math.min(Math.max(24, rail.bottomGap) - 6, 30))]; }
+  const x0 = rail.sideGap + rail.panelT + 1.2;
+  return [x0, x0 + 21];
+}
+export function railSection(rail: RailShape): RailSectionPart[] {
+  const t = RAIL_SHEET, c = t / 2, top = RAIL_CARRIER_H, [x0, x1] = railCarrierX(rail), H = Math.max(top + 4, rail.railH);
+  // RAY (sabit): dik kanat sıfırdan `railH`'ye, yatay kol sıfırın hemen üstünde, taşıyıcı sabit yükseklikte.
+  const parts: RailSectionPart[] = [
+    { key: 'member', tone: 'member', ...strokePoly([[c, H], [c, c], [x1 - c, c], [x1 - c, top - c], [x0 + c, top - c], [x0 + c, t + (top - t) * 0.46]], t) },
+    { key: 'slide', tone: 'slide', ...strokePoly([[x0 + 4.4, top - 4.2], [x1 - 4.6, top - 4.2], [x1 - 4.6, t + 2.2], [x0 + 4.4, t + 2.2]], 1.4) },
+  ];
+  if (rail.type !== 'metal') return [...parts, { key: 'tab', tone: 'slide', outer: [[x1, t + 2.6], [x1 + 2.2, t + 2.6], [x1 + 2.2, t + 7], [x1, t + 7]] }];
+  // METAL YANAK (kasayla oynar): alt kenarı tabanın altında, iç cidarı tabanın kenarına iner; tabanı taşıyan dil tabanın altına girer.
+  const bG = Math.max(24, rail.bottomGap), yb = rail.lift - 0.7, sTop = rail.lift + RAIL_METAL_SIDE_H, kink = Math.min(sTop - 10, rail.lift + rail.bottomT + 30);
+  return [...parts,
+    { key: 'side', tone: 'side', ...strokePoly([[4, yb], [4, sTop], [15, sTop], [bG - 0.7, kink], [bG - 0.7, yb]], 1.3, true) },
+    { key: 'ledge', tone: 'side', ...strokePoly([[bG - 0.7, rail.lift - 0.75], [bG + 11, rail.lift - 0.75]], 1.5) },
   ];
 }
 /** Kesit parçası → derinlikte uzatılmış katı: ray çerçevesinde z ∈ [−length, zFront] (zFront < 0 = önden kesilmiş: kesit görünüşü). */
@@ -1249,20 +1175,22 @@ export function railPartGeometry(part: Pick<RailSectionPart, 'outer' | 'hole'>, 
   g.translate(0, 0, -length);
   return g;
 }
-/** Modelsiz rayın ağı (ana sahne): dik kanat + taşıyıcı + kızak tek ağ. Metal yanak buraya girmez (kasanın kendi yan profilidir). */
-export function railProfileNow(rail: Pick<DrawerRail, 'type' | 'lift' | 'sideGap' | 'grooveStart' | 'bottomGap'>, length: number): RailGeo {
-  const key = `p|${rail.type}|${r1(rail.lift)}|${r1(rail.sideGap)}|${r1(rail.grooveStart)}|${r1(rail.bottomGap)}|${r1(length)}`;
-  return cacheRailGeo(key, () => {
+export type RailGeo = { geo: THREE.BufferGeometry; box: CavityBox };
+const _railGeo = new Map<string, RailGeo>();
+/** Rayın ağı (ana sahne): dik kanat + taşıyıcı + kızak tek ağ. Metal yanak buraya girmez (kasanın kendi yan profilidir). */
+export function railProfileNow(rail: RailShape, length: number): RailGeo {
+  const key = [rail.type, rail.railH, rail.sideGap, rail.panelT, rail.bottomGap, length].map(v => (typeof v === 'number' ? r1(v) : v)).join('|');
+  let hit = _railGeo.get(key);
+  if (!hit) {
+    if (_railGeo.size > 48) { const k = _railGeo.keys().next().value as string; _railGeo.get(k)?.geo.dispose(); _railGeo.delete(k); }
     const parts = railSection(rail).filter(p => p.tone !== 'side').map(p => railPartGeometry(p, length));
-    const merged = mergeGeometries(parts, false) ?? parts[0];
-    if (merged !== parts[0]) parts.forEach(g => g.dispose());
-    return merged;
-  });
-}
-/** Rayın ray çerçevesindeki kutusu: modelden; model yoksa tipin temsili profilinden. */
-export function railEnvelope(rail: Pick<DrawerRail, 'sizes' | 'type' | 'lift' | 'sideGap' | 'grooveStart' | 'bottomGap'>, size: RailSize): CavityBox & { model: boolean } {
-  const m = railMeshNow(rail, size);
-  return m ? { ...m.box, model: true } : { ...railProfileNow(rail, size.length).box, model: false };
+    const geo = mergeGeometries(parts, false) ?? parts[0];
+    if (geo !== parts[0]) parts.forEach(g => g.dispose());
+    geo.computeBoundingBox(); const b = geo.boundingBox!;
+    hit = { geo, box: { min: [b.min.x, b.min.y, b.min.z], max: [b.max.x, b.max.y, b.max.z] } };
+    _railGeo.set(key, hit);
+  }
+  return hit;
 }
 
 // ═════════════════════════════════════════════════ 7. DOLABA YERLEŞTİRME (çekmece kapağının arkasına ray + kasa) ═════════════════════════════════════════════════
@@ -1359,7 +1287,7 @@ export interface DrawerSolve {
   /** rayın sıfır noktası: yükseklik · derinlik koordinatı */
   y0: number; zr: number;
   size: RailSize | null; length: number; free: number;
-  /** seçilen boyda delinen gövde delikleri (boy koşulları uygulanmış) */ holes: RailHole[];
+  /** seçilen boyda delinen vida delikleri (boy koşulları uygulanmış) */ holes: RailHoleAt[];
   box: { w: number; h: number; d: number; gap: number; min: Vec3; max: Vec3 } | null;
   /** kasa gövdesinin yerel orijini (gövde-yerel) + Y dönüşü */
   bodyAt: { origin: Vec3; rotY: number } | null;
@@ -1506,11 +1434,18 @@ function bodyWorldAt(parent: Shape, s: DrawerSolve): { position: Vec3; rotation:
   const e = new THREE.Euler().setFromQuaternion(q, 'XYZ'), z = (n: number) => (Math.abs(n) < 1e-9 ? 0 : n);
   return { position: [z(p.x), z(p.y), z(p.z)], rotation: [z(e.x), z(e.y), z(e.z)] };
 }
-/** Kasanın bu raydaki ayarı: ahşap kasada taban kanalının başlangıcı RAYDAN gelir (rayın istediği taban girintisi). */
+/** Kasanın bu raydaki ayarı — RAYDAN gelenler: panel kalınlığı (ahşap: yan / ön / arka · metal: arka dik), taban kalınlığı ve ahşap kasada taban
+ *  kanalının başlangıcı (rayın istediği taban girintisi). Değişen yoksa aynı nesne döner (kurulum yinelenmez). */
 function instanceConfig(cfg: DrawerBoxConfig, rail: DrawerRail): DrawerBoxConfig {
-  if (rail.type !== 'wood' || !cfg.bottom.on || !drawerBottomGrooved(cfg) || Math.abs(cfg.bottom.start - rail.grooveStart) < 0.05) return cfg;
-  return { ...cfg, bottom: { ...cfg.bottom, start: rail.grooveStart } };
+  const walls: DrawerWallKey[] = rail.type === 'metal' ? ['back'] : DRAWER_PARTS, near = (a: number, b: number) => Math.abs(a - b) < 0.05;
+  const start = rail.type === 'wood' && cfg.bottom.on && drawerBottomGrooved(cfg) ? rail.grooveStart : cfg.bottom.start;
+  if (walls.every(k => near(cfg.parts[k].thickness, rail.panelT)) && near(cfg.bottom.thickness, rail.bottomT) && near(cfg.bottom.start, start)) return cfg;
+  const parts = { ...cfg.parts };
+  for (const k of walls) parts[k] = { ...parts[k], thickness: rail.panelT };
+  return { ...cfg, parts, bottom: { ...cfg.bottom, thickness: rail.bottomT, start } };
 }
+/** Rayın kasayı etkileyen ayarlarının imzası (kasa gövdesi bunlar değişince yeniden ayarlanır). */
+const railBoxSig = (rail: DrawerRail): unknown => [rail.type === 'wood' ? rail.grooveStart : railTrims(rail), rail.panelT, rail.bottomT];
 /** METAL YANAKLI rayın kırpmaları (`outer` ok adımı, eksi = kısalır): küp iki yan boşluğun KÜÇÜĞÜNE göre kurulur; öteki parça farkı kadar
  *  iki yandan, taban ayrıca arkadan kısalır. Her eşitlemede ayardan yeniden yazılır (elle verilen adımlar kalır). */
 const TRIM_STEP = 'drl-';
@@ -1546,7 +1481,7 @@ function applyRailTrims(bodyId: string, rail: DrawerRail): boolean {
 }
 /** Gövdenin o anki ayarının imzası: aynıysa eşitleme hiçbir şey yapmaz. */
 const fitSigOf = (unit: DrawerUnit, s: DrawerSolve, rail: DrawerRail, box: DrawerBox, at: { position: Vec3; rotation: Vec3 }): string => JSON.stringify([
-  unit.railId, unit.boxId, box.updatedAt ?? box.createdAt, s.box, rail.type === 'wood' ? rail.grooveStart : railTrims(rail),
+  unit.railId, unit.boxId, box.updatedAt ?? box.createdAt, s.box, railBoxSig(rail),
   at.position.map(n => Math.round(n * 100) / 100), at.rotation.map(n => Math.round(n * 1e5) / 1e5),
 ]);
 const unitBodyOf = (unit: DrawerUnit, st = useAppStore.getState()): Shape | undefined => (unit.bodyId ? shapeById(unit.bodyId, st.shapes) : undefined);
@@ -1576,7 +1511,7 @@ async function fitUnitBody(unit: DrawerUnit, s: DrawerSolve, rail: DrawerRail, b
  *  değişiminin yeniden üretimleri atlanır. */
 const _fitSnaps = new Map<string, BodySnapshot>();
 const fitSnapKey = (box: DrawerBox, rail: DrawerRail, s: DrawerSolve): string =>
-  JSON.stringify([box.id, box.updatedAt ?? box.createdAt, s.box?.w, s.box?.h, s.box?.d, rail.type === 'wood' ? rail.grooveStart : railTrims(rail)]);
+  JSON.stringify([box.id, box.updatedAt ?? box.createdAt, s.box?.w, s.box?.h, s.box?.d, railBoxSig(rail)]);
 /** Kasayı dökümünden yeni bir gövde olarak kurar (yerine konmuş halde) ve raya göre ayarlar. Döner: gövde kimliği. */
 async function buildUnitBody(unit: DrawerUnit, s: DrawerSolve, rail: DrawerRail, box: DrawerBox): Promise<string | null> {
   const parent = shapeById(unit.shapeId);
