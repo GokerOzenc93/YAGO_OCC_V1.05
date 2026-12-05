@@ -288,7 +288,10 @@ async function readAccessoryLibrary(): Promise<void> {
   const boxes = (settings as unknown as Array<{ id: string; list?: DrawerBox[] }>).find(x => x.id === DRAWER_BOXES_ID);
   useAppStore.getState().setDrawerBoxes(Array.isArray(boxes?.list) ? boxes!.list! : []);
   const rails = (settings as unknown as Array<{ id: string; list?: DrawerRail[] }>).find(x => x.id === DRAWER_RAILS_ID);
-  useAppStore.getState().setDrawerRails(Array.isArray(rails?.list) ? rails!.list! : []);
+  // Kayıt bugünkü biçime getirilir (önceki sürümde delikler boy başına duruyordu → aile delikleri). DrawerService bu dosyayı içe aktarır;
+  // döngü olmasın diye burada ancak gerektiğinde yüklenir.
+  const railList = Array.isArray(rails?.list) ? rails!.list! : [];
+  useAppStore.getState().setDrawerRails(railList.length ? railList.map((await import('./DrawerService')).normalizeRail) : []);
 }
 const SEEDED_KEY = 'yago.accessories.layersSeeded';
 function seededFlag(set = false): boolean {

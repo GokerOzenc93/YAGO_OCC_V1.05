@@ -39,10 +39,10 @@ import {
 import { panelStampsRegions, panelStepRotation } from './PanelEngine';
 import {
   drawerActiveVf, drawerConfigOf, drawerCornersFor, drawerDoorStandIn, swapDrawerCorner, type DrawerCornerMark, drawerSlotBoxes, drawerSlotLabel, drawerSlotOn, drawerSlotVf, drawerSlotVfs, drawerSlotsOf, selectedDrawerSlot, setDrawerSlotOn, selectDrawerSlot,
-  toggleDrawerTool, type DrawerFrontInfo, type DrawerSolve, clickDrawerFront, drawerFrontKey, drawerFrontsOf, drawerUnitHost, railEnvelope, railMeshNow, solveDrawerFit, solveDrawerUnit,
+  toggleDrawerTool, type DrawerFrontInfo, type DrawerSolve, clickDrawerFront, drawerFrontKey, drawerFrontsOf, drawerUnitHost, railMeshNow, railProfileNow, solveDrawerFit, solveDrawerUnit,
   unitStandInDoorVfs,
 } from './DrawerService';
-import { ErrorBoundary, MONO_FONT } from './Ui';
+import { ErrorBoundary, MONO_FONT, UI_FONT } from './Ui';
 import { DimLayer, DraftLayer } from './DraftView';
 import { useDraft } from './Draft';
 
@@ -2534,14 +2534,16 @@ const CompassRing: React.FC = () => {
 };
 
 // ViewCube: snap __snapView ile CameraController'a devredilir (drei tweenCamera up argümanını yok sayar).
-const ViewCube: React.FC = () => {
+// Kendi tuvali olan sahneler (ray düzenleyici) küpü `onSnap` ile kendi kamerasına bağlar — yüze tıklanınca aynı kural: eksene dik bakış → ortografik.
+export const ViewCube: React.FC<{ onSnap?: (dir: THREE.Vector3, up: THREE.Vector3) => void }> = ({ onSnap }) => {
   const { camera } = useThree();
   const cubeRef    = useRef<THREE.Group>(null);
   useFrame(() => { if (cubeRef.current) cubeRef.current.quaternion.copy(camera.quaternion).invert(); });
 
   const snap = useCallback((dir: [number,number,number], up: [number,number,number] = [0,1,0]) => {
-    (window as any).__snapView?.(new THREE.Vector3(...dir), new THREE.Vector3(...up));
-  }, []);
+    const d = new THREE.Vector3(...dir), u = new THREE.Vector3(...up);
+    if (onSnap) onSnap(d, u); else (window as any).__snapView?.(d, u);
+  }, [onSnap]);
 
   const S = 1, H = 0.5, FW = 0.68, EW = 0.155, D = 0.003;
 
@@ -4863,17 +4865,71 @@ function DrawerWorkshopLayer() {
    (kapak solda, arka sağda: kenar çubuğundaki kesitle aynı bakış), görünüm X-ray olur, ray + kasa + delikler hayalet olarak önizlenir.
    Akış kapanınca kamera ve görünüm kipi eski haline döner. */
 const RAIL_METAL = '#9aa1a8', FIT_INK = '#ea580c', FIT_BOX = '#0d9488';
+/** 3B ÖLÇÜ (sahnenin içinde): `a`–`b` arası ölçü — uzatma çizgileri `off` kadar dışarı taşınır, ölçü çizgisinin ortasında değer rozeti durur.
+ *  `onCommit` verilirse rozet TIKLANIR ve değer yerinde yazılır (Enter / dışarı tık = uygula, Esc = vazgeç). `muted` = yalnız bilgi (yazılmaz).
+ *  Çizgiler ve rozet her şeyin üstünde çizilir (derinlik testi kapalı). Ana sahne (çekmece yerleştirme) ve ray düzenleyicinin sahnesi ortak kullanır. */
+const DIM_INK = '#57534e', DIM_MUTE = '#a39b91';
+export function SceneDim({ a, b, off, letter, label, value, text, on, muted, onHover, onCommit, min = -9999, max = 9999, shift = [0, 0], tag, zIndex = [60, 90] }: {
+  a: Vec3; b: Vec3; off: Vec3; letter?: string; label?: string; value?: number; /** değer yerine yazı */ text?: string; on?: boolean; muted?: boolean;
+  onHover?: (h: boolean) => void; onCommit?: (v: number) => void; min?: number; max?: number; /** rozetin ekrandaki kayması (px) */ shift?: [number, number];
+  tag?: string; zIndex?: [number, number];
+}) {
+  // Yazma kutusu DENETİMSİZDİR (değer DOM'da durur, onayda okunur): rozet drei <Html>'in ayrı React kökünde çizilir — denetimli girişte her tuşta
+  // değer bu kökten geri gelene dek eski yazı geri yazılır, hızlı yazılan rakamlar kaybolur.
+  const [editing, setEditing] = useState(false);
+  const field = useRef<HTMLInputElement | null>(null), dropped = useRef(false);
+  const p: Vec3 = [a[0] + off[0], a[1] + off[1], a[2] + off[2]], q: Vec3 = [b[0] + off[0], b[1] + off[1], b[2] + off[2]];
+  const ol = Math.hypot(off[0], off[1], off[2]) || 1, ex = Math.min(6, ol * 0.25), k = (ol + ex) / ol;
+  const pe: Vec3 = [a[0] + off[0] * k, a[1] + off[1] * k, a[2] + off[2] * k], qe: Vec3 = [b[0] + off[0] * k, b[1] + off[1] * k, b[2] + off[2] * k];
+  const mid: Vec3 = [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2, (p[2] + q[2]) / 2];
+  const ends = useMemo(() => { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute([...p, ...q], 3)); return g; }, [p[0], p[1], p[2], q[0], q[1], q[2]]);   // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => () => ends.dispose(), [ends]);
+  const color = on ? FIT_INK : muted ? DIM_MUTE : DIM_INK, w = on ? 2 : 1.2, order = XRAY_EDGE.order + 8;
+  const shown = text ?? (value == null ? '' : String(Math.round(value * 10) / 10));
+  const commit = () => {
+    const raw = field.current?.value;
+    if (!editing || raw == null || dropped.current) return;
+    const n = Number(raw.replace(',', '.'));
+    setEditing(false);
+    if (onCommit && Number.isFinite(n) && raw.trim() !== '') onCommit(Math.min(max, Math.max(min, n)));
+  };
+  return (
+    <>
+      <Line points={[a, pe]} color={color} lineWidth={Math.max(0.8, w - 0.5)} transparent opacity={on ? 0.9 : 0.55} depthTest={false} renderOrder={order} raycast={noRaycast} />
+      <Line points={[b, qe]} color={color} lineWidth={Math.max(0.8, w - 0.5)} transparent opacity={on ? 0.9 : 0.55} depthTest={false} renderOrder={order} raycast={noRaycast} />
+      <Line points={[p, q]} color={color} lineWidth={w} transparent depthTest={false} renderOrder={order + 1} raycast={noRaycast} />
+      <points geometry={ends} renderOrder={order + 2} raycast={noRaycast}><pointsMaterial size={on ? 7 : 5.5} sizeAttenuation={false} color={color} depthTest={false} transparent /></points>
+      <Html position={mid} center zIndexRange={zIndex} style={{ pointerEvents: 'none' }}>
+        <div data-scene-dim={tag} data-on={on ? '' : undefined} onMouseEnter={() => onHover?.(true)} onMouseLeave={() => onHover?.(false)} onPointerDown={stopEvent}
+          onClick={e => { e.stopPropagation(); if (onCommit && !editing) { dropped.current = false; setEditing(true); } }} title={label ? `${label}${onCommit ? ' — click to type a value' : ''}` : undefined}
+          style={{
+            transform: `translate(${shift[0]}px, ${shift[1]}px)`, pointerEvents: 'auto', cursor: onCommit ? 'text' : 'default', display: 'inline-flex', alignItems: 'center', gap: 4, height: 20,
+            padding: letter ? '0 7px 0 3px' : '0 7px', borderRadius: 999, whiteSpace: 'nowrap', fontFamily: UI_FONT, fontSize: 10.5, fontWeight: 600, fontVariantNumeric: 'tabular-nums',
+            background: muted ? 'rgba(255,253,249,0.86)' : '#fffdf9', color: on ? '#9a3412' : muted ? '#8a8378' : '#44403c',
+            border: `1px solid ${on ? FIT_INK : muted ? '#e9e4dd' : '#d9d2c7'}`, boxShadow: on ? '0 2px 8px -2px rgba(234,88,12,0.45)' : '0 1px 3px rgba(40,30,20,0.12)',
+          }}>
+          {letter && <span style={{ width: 14, height: 14, borderRadius: 999, background: on ? FIT_INK : '#44403c', color: '#fff', fontSize: 8.5, fontWeight: 700, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>{letter}</span>}
+          {label && (on || muted) && <span style={{ fontWeight: 500, color: on ? '#9a3412' : '#a39b91' }}>{label}</span>}
+          {editing ? (
+            <input ref={field} autoFocus defaultValue={shown} inputMode="decimal" onFocus={e => e.currentTarget.select()} onBlur={commit}
+              onKeyDown={e => { e.stopPropagation(); if (e.key === 'Enter') commit(); else if (e.key === 'Escape') { dropped.current = true; setEditing(false); } }}
+              style={{ width: 44, height: 16, border: 'none', outline: 'none', background: '#fff1e6', borderRadius: 4, textAlign: 'right', font: 'inherit', color: '#9a3412', padding: '0 3px' }} />
+          ) : <span>{shown}</span>}
+        </div>
+      </Html>
+    </>
+  );
+}
 function RailPair({ rail, size, rails, color, ghost }: { rail: DrawerRail; size: RailSize; rails: DrawerSolve['rails']; color: string; ghost?: boolean }) {
-  const mesh = railMeshNow(rail, size), env = railEnvelope(rail, size);
-  const bar = { size: [env.max[0] - env.min[0], env.max[1] - env.min[1], env.max[2] - env.min[2]] as Vec3, mid: [(env.min[0] + env.max[0]) / 2, (env.min[1] + env.max[1]) / 2, (env.min[2] + env.max[2]) / 2] as Vec3 };
+  // Modeli olmayan ray: tipin temsili profili (dik kanat + taşıyıcı + kızak) — düz çubuk değil.
+  const mesh = railMeshNow(rail, size) ?? railProfileNow(rail, size.length);
   const mats = useMemo(() => rails.map(r => new THREE.Matrix4().fromArray(r.m)), [rails]);
   const mat = <meshStandardMaterial color={ghost ? FIT_INK : color} roughness={0.45} metalness={ghost ? 0 : 0.35} side={THREE.DoubleSide} transparent={!!ghost} opacity={ghost ? 0.9 : 1} depthTest={!ghost} depthWrite={!ghost} />;
   return (
     <>
       {mats.map((m, k) => (
         <group key={k} matrix={m} matrixAutoUpdate={false}>
-          {mesh ? <mesh geometry={mesh.geo} raycast={noRaycast} castShadow={!ghost} renderOrder={ghost ? XRAY_EDGE.order + 2 : 0}>{mat}</mesh>
-            : <mesh position={bar.mid} raycast={noRaycast} castShadow={!ghost} renderOrder={ghost ? XRAY_EDGE.order + 2 : 0}><boxGeometry args={bar.size} />{mat}</mesh>}
+          <mesh geometry={mesh.geo} raycast={noRaycast} castShadow={!ghost} renderOrder={ghost ? XRAY_EDGE.order + 2 : 0}>{mat}</mesh>
         </group>
       ))}
     </>
@@ -4928,6 +4984,7 @@ function DrawerFitCamera({ active, parent, region, ez }: { active: boolean; pare
   const controls = useThree(s => s.controls) as unknown as { target: THREE.Vector3; update: () => void } | null;
   const glide = useCameraGlide();
   const saved = useRef<{ pos: THREE.Vector3; target: THREE.Vector3; zoom: number; view: ViewMode } | null>(null);
+  const framed = useRef('');
   const key = active && region ? `${region.min.map(round1).join(',')}|${region.max.map(round1).join(',')}|${ez.join(',')}|${parent.position.join(',')}|${parent.rotation.join(',')}` : '';
   const restore = useCallback((animate: boolean) => {
     const s = saved.current; if (!s) return;
@@ -4942,7 +4999,11 @@ function DrawerFitCamera({ active, parent, region, ez }: { active: boolean; pare
   }, [camera, controls, glide]);
   useEffect(() => {
     if (!controls?.target) return;
-    if (!key || !region) { restore(true); return; }
+    if (!key || !region) { framed.current = ''; restore(true); return; }
+    // Aynı bölge için yalnız BİR KEZ kadrajlanır: yön küpüne tıklanınca (kamera ortografiğe geçer → denetim yenilenir) kullanıcının seçtiği
+    // bakış korunur, kamera eski yandan bakışa geri süzülmez.
+    if (framed.current === key) return;
+    framed.current = key;
     if (!saved.current) {
       const st = useAppStore.getState();
       saved.current = { pos: camera.position.clone(), target: controls.target.clone(), zoom: (camera as THREE.OrthographicCamera).zoom ?? 1, view: st.viewMode };
@@ -4995,7 +5056,7 @@ function DrawerFitGhost({ solve, rail }: { solve: DrawerSolve; rail: DrawerRail 
   const bx = solve.box, edges = useMemo(() => (bx ? boxEdgePoints(bx.min, bx.max) : []), [bx]);
   const holes = useMemo(() => {
     if (!solve.size) return [] as Array<{ p: Vec3; q: THREE.Quaternion; r: number }>;
-    return solve.rails.flatMap(r => solve.size!.holes.map(h => ({
+    return solve.rails.flatMap(r => solve.holes.map(h => ({
       p: [r.zero[0] - r.ez[0] * h.z, r.zero[1] + h.y, r.zero[2] - r.ez[2] * h.z] as Vec3,
       q: new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), new THREE.Vector3(...r.ex)), r: Math.max(2, h.diameter / 2),
     })));
@@ -5017,6 +5078,28 @@ function DrawerFitGhost({ solve, rail }: { solve: DrawerSolve; rail: DrawerRail 
     </>
   );
 }
+/** Yerleştirme ölçüleri SAHNEDE (yandan bakışta okunur): A = rayın sıfır noktası kapağın alt kenarından ne kadar yukarıda · B = kasa yüksekliği
+ *  (ikisi de rozetine tıklanıp yazılır) · seçilen ray boyu ve arkasında kalan boşluk (bilgi). Kenar çubuğundaki A / B hücreleriyle birlikte yanar. */
+function DrawerFitDims({ solve }: { solve: DrawerSolve }) {
+  const { drawerFit: fit, drawerFitHint: hint, setDrawerFitHint: setHint, patchDrawerFit } = useStoreFields('drawerFit', 'drawerFitHint', 'setDrawerFitHint', 'patchDrawerFit');
+  const bx = solve.box;
+  if (!fit || !bx) return null;
+  const ax = solve.axis, u = solve.u, s = solve.side, inward = -s, uc = (solve.left + solve.right) / 2, fb = solve.front;
+  const at = (y: number, d: number): Vec3 => { const v: Vec3 = [0, y, 0]; v[u] = uc; v[ax] = d; return v; };
+  const along = (d: number): Vec3 => { const v: Vec3 = [0, 0, 0]; v[ax] = d; return v; };
+  const doorOut = s > 0 ? fb.max[ax] : fb.min[ax], boxBack = s > 0 ? bx.min[ax] : bx.max[ax], railEnd = solve.zr + inward * solve.length, below: Vec3 = [0, -18, 0];
+  const hov = (k: string) => (h: boolean) => setHint(h ? k : null);
+  return (
+    <>
+      <SceneDim tag="frontBottom" letter="A" label="Rail above the front's bottom edge" value={fit.frontBottom} min={-500} max={2000} on={hint === 'frontBottom'} onHover={hov('frontBottom')}
+        a={at(fb.min[1], doorOut)} b={at(solve.y0, doorOut)} off={along(s * 30)} onCommit={v => patchDrawerFit({ frontBottom: v })} zIndex={[900, 940]} />
+      <SceneDim tag="boxHeight" letter="B" label="Box height" value={bx.h} min={30} max={2000} on={hint === 'boxHeight'} onHover={hov('boxHeight')}
+        a={at(bx.min[1], boxBack)} b={at(bx.max[1], boxBack)} off={along(inward * 20)} onCommit={v => patchDrawerFit({ boxHeight: v })} zIndex={[900, 940]} />
+      <SceneDim tag="railLength" muted label="rail" value={solve.length} a={at(solve.y0, solve.zr)} b={at(solve.y0, railEnd)} off={below} zIndex={[880, 899]} />
+      {solve.free > 0.5 && <SceneDim tag="railFree" muted label="free" value={solve.free} a={at(solve.y0, railEnd)} b={at(solve.y0, solve.back)} off={below} shift={[0, 22]} zIndex={[880, 899]} />}
+    </>
+  );
+}
 function DrawerFitLayer() {
   const { drawerFit: fit, shapes, drawerFitHover, drawerRails } = useStoreFields('drawerFit', 'shapes', 'drawerFitHover', 'drawerRails');
   useStoreFields('doorGroups', 'drawerUnits', 'drawerBoxes', 'virtualFaces');
@@ -5029,7 +5112,7 @@ function DrawerFitLayer() {
   const fronts = fit && parent ? drawerFrontsOf(fit.shapeId, st) : [];
   const picked = new Set((fit?.picks ?? []).map(p => drawerFrontKey(p.groupId, p.leafId)));
   const setup = !!fit && fit.stage === 'setup' && !!parent;
-  const solves = setup ? solveDrawerFit(fit!, st) : [];
+  const solves = setup ? solveDrawerFit(fit!, st) : [], firstOk = solves.find(x => x.solve.ok);
   const rail = fit ? drawerRails.find(r => r.id === fit.railId) : undefined;
   // Kadraj: seçili kapakların önünden boşluğun arkasına (çözüm yoksa gövdenin o yöndeki derinliği).
   let region: { min: Vec3; max: Vec3 } | null = null, ez: Vec3 = [0, 0, 1];
@@ -5058,6 +5141,7 @@ function DrawerFitLayer() {
               onPick={add => clickDrawerFront(f.key, add)} onHover={h => st.setDrawerFitHover(h ? f.key : null)} />
           ))}
           {setup && rail && solves.map(({ front, solve }) => (solve.ok ? <DrawerFitGhost key={front.key} solve={solve} rail={rail} /> : null))}
+          {setup && rail && firstOk && <DrawerFitDims solve={firstOk.solve} />}
         </group>
       )}
     </>

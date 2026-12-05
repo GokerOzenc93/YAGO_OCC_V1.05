@@ -750,13 +750,17 @@ export interface DrawerBackdrop { url: string; x: number; y: number; w: number; 
    NASIL OTURDUĞU (rayın parametresidir). RAY ÇERÇEVESİ (sol ray, önden bakılan dolapta): orijin = sıfır noktası, yan panelin İÇ yüzünde;
    +x boşluğa doğru · +y yukarı · +z öne (kapağa); ray −z yönünde arkaya uzanır. Sağ ray aynalanır. */
 export type DrawerRailType = DrawerBoxType;
-/** GÖVDE DELİĞİ (yan panele): `z` = sıfır noktasından ARKAYA, `y` = sıfır noktasından yukarı (mm); çap ve derinlik. */
-export interface RailHole { id: string; z: number; y: number; diameter: number; depth: number }
+/** GÖVDE DELİĞİ (yan panele): `z` = sıfır noktasından ARKAYA, `y` = sıfır noktasından yukarı (mm); çap ve derinlik.
+ *  BOY KOŞULU: delik yalnız `from` boyundaki ve daha uzun raylarda delinir (0 / yok = en kısadan), `to` verilmişse o boya kadar (0 / yok = en uzuna).
+ *  Rayın boyunu aşan delik o boyda kendiliğinden atlanır. */
+export interface RailHole { id: string; z: number; y: number; diameter: number; depth: number; from?: number; to?: number }
 /** RAY BOYU: anma boyu + (varsa) kendi modeli. `turn` = 90° adımlarla çevirme (x, y, z çeyrek tur), `zero` = çevrilmiş modelde sıfır noktası.
  *  Modeli olmayan boy en yakın modelli boyun modelini derinlikte ölçekleyerek çizer. */
-export interface RailSize { id: string; length: number; modelId?: string | null; turn?: [number, number, number]; zero?: Vec3; holes: RailHole[] }
+export interface RailSize { id: string; length: number; modelId?: string | null; turn?: [number, number, number]; zero?: Vec3 }
 export interface DrawerRail {
   id: string; name: string; type: DrawerRailType; sizes: RailSize[]; layerId?: string | null; createdAt: number; updatedAt?: number;
+  /** gövde delikleri AİLEYE aittir (boy koşullu: RailHole.from); bir boyun delikleri = DrawerService.railHolesFor */ holes: RailHole[];
+  /** düzenleyicide önizlemede kullanılan kasa (kütüphane kasası; yoksa tipin örnek ölçüleri) */ sampleBoxId?: string | null;
   /** sıfır noktası kapağın iç yüzünden bu kadar geride */ setback: number;
   /** kasanın (metalde tabanın) altı sıfır noktasından bu kadar yukarıda */ lift: number;
   /** kasa derinliği = ray boyu − bu */ boxShorter: number;
@@ -779,13 +783,15 @@ export interface DrawerFit {
   shapeId: string; stage: 'pick' | 'setup'; picks: Array<{ groupId: string; leafId: string }>; last: { groupId: string; leafId: string; single: boolean } | null;
   railId: string | null; boxId: string | null; frontBottom: number; boxHeight: number | null; maxLength: number | null;
 }
-export const DRAWER_RAIL_DEFAULTS: Record<DrawerRailType, Omit<DrawerRail, 'id' | 'name' | 'sizes' | 'createdAt'>> = {
+export const DRAWER_RAIL_DEFAULTS: Record<DrawerRailType, Omit<DrawerRail, 'id' | 'name' | 'sizes' | 'createdAt' | 'holes'>> = {
   // Gizli (alttan) ray: kasa iç genişliği = iç ölçü − 42 → 16 mm yanla her yanda 5; kasa boyu = ray − 10; taban girintisi 13; arkada 3.
   wood: { type: 'wood', setback: 3, lift: 0, boxShorter: 10, safety: 3, sideGap: 5, grooveStart: 13, bottomGap: 37.5, backGap: 43.5, bottomShorter: 0 },
   // Metal yanaklı: taban = iç ölçü − 75, arka = iç ölçü − 87, taban boyu = ray − 24; arkada 3.
   metal: { type: 'metal', setback: 3, lift: 13, boxShorter: 24, safety: 3, sideGap: 5, grooveStart: 13, bottomGap: 37.5, backGap: 43.5, bottomShorter: 0 },
 };
-export const RAIL_LENGTHS = [250, 270, 300, 350, 400, 450, 500, 550, 600, 650];
+/** Yeni ray bu boylarla gelir (250 … 550, 50'şer); `RAIL_LENGTHS_MORE` = tek tıkla eklenebilen öteki yaygın boylar. Her boy eklenip çıkarılabilir. */
+export const RAIL_LENGTHS = [250, 300, 350, 400, 450, 500, 550];
+export const RAIL_LENGTHS_MORE = [270, 600, 650, 700];
 export interface Shape {
   id: string; type: string;
   position: [number, number, number];
@@ -943,10 +949,14 @@ export interface AppState {
   drawerBackdrop: DrawerBackdrop | null;
   /* ÇEKMECE RAYLARI (kütüphane, IndexedDB `settings`) · dolaba yerleşmiş çekmeceler · yerleştirme akışı (Assembly › Drawer). */
   drawerRails: DrawerRail[]; setDrawerRails: (list: DrawerRail[]) => void;
+  /** Ray düzenleyici açık (içinde kendi 3B sahnesi var): sabit şerit genişler. */
+  railEditOpen: boolean; setRailEditOpen: (v: boolean) => void;
   drawerUnits: DrawerUnit[]; setDrawerUnits: (list: DrawerUnit[]) => void;
   drawerFit: DrawerFit | null; setDrawerFit: (f: DrawerFit | null) => void; patchDrawerFit: (p: Partial<DrawerFit>) => void;
   /** Yerleştirmede üzerine gelinen kapak yaprağı (sahne ↔ liste ortak vurgu). */
   drawerFitHover: string | null; setDrawerFitHover: (k: string | null) => void;
+  /** Yerleştirmede vurgulanan ölçü ('frontBottom' | 'boxHeight'): kenar çubuğundaki hücre ↔ sahnedeki ölçü ortak yanar. */
+  drawerFitHint: string | null; setDrawerFitHint: (k: string | null) => void;
   /* PANEL TİPLERİ + BAĞLAYICILAR (ConnectorService): kütüphane kaydı (IndexedDB), burada canlı kopya. */
   connectors: Connector[]; upsertConnector: (c: Connector) => void; removeConnector: (id: string) => void; setConnectors: (list: Connector[]) => void;
   connectorLayouts: ConnectorLayoutSet[]; setConnectorLayouts: (list: ConnectorLayoutSet[]) => void;
@@ -1296,11 +1306,13 @@ export const useAppStore = create<AppState>((set, get) => ({
   drawerEdgeMark: null, setDrawerEdgeMark: (k) => set((s) => (s.drawerEdgeMark === k ? s : { drawerEdgeMark: k })),
   drawerStage: null, drawerBackdrop: null,
   drawerRails: [], setDrawerRails: (list) => set({ drawerRails: list }),
+  railEditOpen: false, setRailEditOpen: (v) => set((s) => (s.railEditOpen === v ? s : { railEditOpen: v })),
   drawerUnits: [], setDrawerUnits: (list) => set({ drawerUnits: list }),
   drawerFit: null,
   setDrawerFit: (f) => set((s) => ({ ...(f && !s.drawerFit ? { ...pickModesOff(), ...NO_GROUP_SEL } : {}), drawerFit: f, drawerFitHover: null })),
   patchDrawerFit: (p) => set((s) => (s.drawerFit ? { drawerFit: { ...s.drawerFit, ...p } } : s)),
   drawerFitHover: null, setDrawerFitHover: (k) => set((s) => (s.drawerFitHover === k ? s : { drawerFitHover: k })),
+  drawerFitHint: null, setDrawerFitHint: (k) => set((s) => (s.drawerFitHint === k ? s : { drawerFitHint: k })),
   setDrawerStage: (r) => set((s) => {
     const o = s.drawerStage;
     return (!r && !o) || (r && o && r.x === o.x && r.y === o.y && r.w === o.w && r.h === o.h && r.gx === o.gx && r.gy === o.gy && r.gw === o.gw && r.gh === o.gh) ? s : { drawerStage: r };
