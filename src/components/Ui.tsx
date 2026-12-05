@@ -1120,7 +1120,7 @@ const SIDEBAR_WIDE = 760 + RAIL_W, SIDEBAR_SCENE_MIN = 380;
 const DRAWER_DOCK_W = 1040;
 /** Ray düzenleyici (Accessories › Drawer rails, içinde rayın kendi 3B sahnesi) açıkken sabit şerit bu genişliğe açılır; ana sahneye en az
  *  `SIDEBAR_SCENE_MIN` px kalır. Dar kalırsa düzenleyici sahneyi kılavuzun üstüne alır. */
-const RAIL_DOCK_W = 1000 + RAIL_W;
+const RAIL_DOCK_W = 1240 + RAIL_W;
 const VSEP = vline(22);
 const ACCENT_UNDERLINE = (width: string): React.CSSProperties => ({
   position: 'absolute', bottom: '-1px', left: '50%', transform: 'translateX(-50%)', width, height: '2px', background: SB.accentGradient, borderRadius: '99px',

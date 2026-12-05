@@ -999,8 +999,8 @@ export async function toggleDrawerTool(panelId: string, k: DrawerPartTool): Prom
    +x boşluğa · +y yukarı · +z öne (kapağa); ray −z yönünde arkaya uzanır. Ray hep temsili profille çizilir (model yüklenmez). */
 export const RAIL_TYPE_LABEL: Record<DrawerRailType, string> = { wood: 'Wood box', metal: 'Metal sides' };
 export const RAIL_TYPE_SUB: Record<DrawerRailType, string> = {
-  wood: 'the rail carries a wooden drawer box',
-  metal: 'the rail comes with metal sides — wooden bottom and back only',
+  wood: 'wooden box on the rail',
+  metal: 'metal sides · wood bottom + back',
 };
 export const newRailHole = (init: Partial<RailHole> = {}): RailHole => ({ id: genId('rh'), z: 34, from: 0, to: 0, ...init });
 /** Boy koşulu tutuyor mu: `from` ≤ boy ≤ `to` (0 = sınır yok). */
