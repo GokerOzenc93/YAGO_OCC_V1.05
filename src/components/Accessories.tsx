@@ -13,7 +13,7 @@ import {
   type HoleSpec, type LayoutKind, type LayoutLine, type LegModel, type LegModelPart, type LegPartRole, type LegPreset, type PanelEdgeDir, type PanelSurface,
   type PanelTypeConfig, type PanelTypeId, type BasePanelTypeId, type StepEnds, type BandTypeId, useAppStore, useStoreFields,
   type DrawerBoxConfig, type DrawerBoxKind, type DrawerBoxType, type DrawerBottomRel, type DrawerCornerKey, type DrawerEdit, type DrawerSlot, DRAWER_BOX_DEFAULTS,
-  type DrawerRail, type DrawerRailType, type RailHole, type RailSize, RAIL_LENGTHS, RAIL_LENGTHS_MORE, DRAWER_RAIL_DEFAULTS,
+  type DrawerRail, type DrawerRailType, type RailHole, type RailSize, RAIL_LENGTHS, RAIL_LENGTHS_MORE, DRAWER_RAIL_DEFAULTS, type DoorGroup,
 } from '../store';
 import { UI_FONT, useEscapeOwner } from './Ui';
 import { type AxisDir, type Vec3, round1, standardLegRules } from './Geometry';
@@ -27,7 +27,7 @@ import {
   ApplyBtn, CARD_BODY, CARD_BODY_STYLE, CardAction, ExitBtn, FIELD_INPUT, LegLayoutCells, LegLayoutDiagram, QB_CELL_ROW, QbNum, QbSection, QbSelect,
   FieldBox, QbSwitch, ROW_SEL_BAR, ROW_SEL_HEAD, ReadCell, ReadValue, RowCells, RowChevron, SECTION_LABEL, type SegItem, Segmented, SelectBox, rectLegPoints, rowCardClass,
   unitTxt, BandMark, ConnMark, EdgeRuleTable, type EdgeRuleRow,
-  PanelSteps, type StepEdit, hintCells,
+  PanelSteps, type StepEdit, hintCells, SectionHead,
 } from './Assembly';
 import {
   CONN_REP, CONN_SURFACES, EDGE_ENDS, PANEL_SURFACES, type PanelPlane, candidateTypesFor, cloneConnector,
@@ -47,15 +47,15 @@ import {
   normalizeDrawerConfig, openDrawerWorkshop, renameDrawerWorkshop, selectDrawerSlot, selectedDrawerSlot, setDrawerBottom, setDrawerWallEnds, setDrawerSize, setDrawerSlotOn,
   setDrawerSlotThickness, setDrawerType, type DrawerPartTool, activeDrawerTool, toggleDrawerTool,
   drawerBottomEdges, drawerBottomGrooved, drawerBoxDepthOf, drawerDoorDepth, setDrawerBottomRel, setDrawerDoor, isDrawerOverlayStep,
-  RAIL_TYPE_LABEL, RAIL_TYPE_SUB, type DrawerFrontInfo, clickDrawerFront, deleteDrawerRail, drawerFrontKey, drawerFrontsOf, duplicateDrawerRail, editDrawerUnit,
+  RAIL_TYPE_LABEL, RAIL_TYPE_SUB, deleteDrawerRail, drawerSideScene, duplicateDrawerRail, fitBoxRise, setFitBoxRise, removeFitDrawers,
   newDrawerRail, newRailHole, newRailSize, nextRailHole, normalizeRail, pickFitRail, placeDrawers, railSummary,
-  railWithType, removeDrawerUnit, saveDrawerRail, solveDrawerFit, solveDrawerUnit,
+  railWithType, saveDrawerRail, solveDrawerFit,
   type RailPt, type RailSectionPart, RAIL_METAL_SIDE_H, RAIL_SHEET, railCarrierX, railHoleOn, railHolesFor, railPartGeometry, railRuleOn, railSection,
 } from './DrawerService';
 import { SceneDim, ViewCube } from './Scene';
 import { useDraft as useSketch } from './Draft';
 import { syncPlinthSetsUsingPreset } from './PlinthService';
-import { fmt1, stop } from './PanelSchematics';
+import { DrawerSideSchematic, fmt1, stop } from './PanelSchematics';
 
 const UNIT_OPTS: Array<{ v: AccessoryUnit; label: string }> = [{ v: 'mm', label: 'mm' }, { v: 'cm', label: 'cm' }, { v: 'm', label: 'm' }, { v: 'in', label: 'in' }];
 const UP_OPTS: Array<{ v: 'y' | 'z'; label: string }> = [{ v: 'y', label: 'Y↑' }, { v: 'z', label: 'Z↑' }];
@@ -5028,222 +5028,221 @@ function DrawerRailsPanel({ draft, setDraft }: { draft: DrawerRail | null; setDr
   );
 }
 
-/* ═════════════════════════════════ ÇEKMECE YERLEŞTİRME (Assembly › Drawers) ═════════════════════════════════
-   Akış iki ekran (store.drawerFit.stage): 'pick' — sahnede çekmece kapağına tık (1. tık üst üste bloğun tamamı, 2. tık yalnız o kapak) ·
-   'setup' — kamera çekmeceye yandan bakar; burada sırayla 1 ray · 2 kasa (rayın tipinde) · 3 konum (kapağın alt kenarından yükseklik, kasa
-   yüksekliği, en uzun ray). Kesit resmi gerçek dolabın ölçüleriyle çizilir; "Place" ray çiftini + kasayı kurar (DrawerService 7. bölüm). */
-function FitPickArt() {
-  return (
-    <svg viewBox="0 0 200 104" className="w-full h-full" aria-hidden>
-      <rect x={52} y={8} width={96} height={88} fill={RL.panel} stroke={RL.panelLine} strokeWidth={1.2} rx={2} />
-      {[0, 1, 2].map(i => <rect key={i} x={57} y={13 + i * 27} width={86} height={24} rx={1.5} fill="#fde6d3" stroke={RL.sel} strokeWidth={1.3} />)}
-      {[0, 1, 2].map(i => <line key={i} x1={90} y1={25 + i * 27} x2={110} y2={25 + i * 27} stroke={RL.sel} strokeWidth={2} strokeLinecap="round" />)}
-      <path d="M150 58 l0 20 l5 -4.5 l3.5 8 l3.5 -1.6 l-3.5 -7.6 l7 -0.6 z" fill="#292524" stroke="#fff" strokeWidth={1} />
-    </svg>
-  );
-}
+/* ═════════════════════════════════ ÇEKMECE YERLEŞTİRME — KAPAK KARTININ İÇİNDE (Doors › Behind doors › Drawer) ═════════════════════════════════
+   Ayrı bir araç / panel YOK: akış kapak kartının önizlemesinde yaşar (store.drawerFit, `groupId` = kartın kapak grubu).
+     'pick'  — kartın ön görünüşünde çekmece kapağına tık: 1. tık üst üste bloğun tamamı, aynı kapağa 2. tık yalnız o kapak. Seçimden kısa bir
+               süre sonra (ikinci tıka yer bırakır) önizleme kendiliğinden yana DÖNER.
+     'setup' — önizleme yan görünüş (kesit): kapak solda, arka sağda. Altında ray · kasa · konum (A = kasa kapağın altından ne kadar yukarıda,
+               B = kasa yüksekliği; ikisi de resimdeki rozetten ya da hücreden) · en uzun ray; "Place" ray çiftini + kasayı kurar.
+   Bu bileşen kartın şemasını SARAR (`children` = ön görünüş): dönüş efekti iki yüzün sırayla Y ekseninde çevrilmesidir. */
+const TURN_MS = { out: 230, in: 300 } as const;
+const TURN_CSS = [
+  '.yago-turn{perspective:1100px}.yago-turn>.face{transform-origin:50% 50%;backface-visibility:hidden;will-change:transform}',
+  '@keyframes yagoTurnOutL{from{transform:rotateY(0) scale(1);opacity:1}to{transform:rotateY(-84deg) scale(.94);opacity:.3}}',
+  '@keyframes yagoTurnInL{from{transform:rotateY(84deg) scale(.94);opacity:.3}to{transform:rotateY(0) scale(1);opacity:1}}',
+  '@keyframes yagoTurnOutR{from{transform:rotateY(0) scale(1);opacity:1}to{transform:rotateY(84deg) scale(.94);opacity:.3}}',
+  '@keyframes yagoTurnInR{from{transform:rotateY(-84deg) scale(.94);opacity:.3}to{transform:rotateY(0) scale(1);opacity:1}}',
+].join('');
 const FIT_BTN = 'h-[34px] rounded-[8px] text-[12px] font-semibold flex items-center justify-center gap-1.5 transition-colors';
-export function DrawerFitPanel() {
-  const { drawerFit: fit, drawerRails, drawerBoxes, drawerUnits, shapes, doorGroups, virtualFaces, drawerFitHover, selectedShapeId, engineBusy } = useStoreFields(
-    'drawerFit', 'drawerRails', 'drawerBoxes', 'drawerUnits', 'shapes', 'doorGroups', 'virtualFaces', 'drawerFitHover', 'selectedShapeId', 'engineBusy');
+const FIT_NOTE = 'rounded-[8px] bg-[#fffaf0] ring-1 ring-[#f0d9b5] px-2 py-1.5 text-[11.5px] text-stone-700 leading-snug';
+/** Önizleme seçimden bu kadar sonra yana döner (aynı kapağa ikinci tık = yalnız o çekmece — ona yer bırakır). */
+const FIT_TURN_DELAY = 480;
+export function DrawerDoorStep({ group, children }: { group: DoorGroup; children: React.ReactNode }) {
+  const { drawerFit, drawerRails, drawerBoxes, drawerUnits, shapes, doorGroups, virtualFaces, engineBusy } = useStoreFields(
+    'drawerFit', 'drawerRails', 'drawerBoxes', 'drawerUnits', 'shapes', 'doorGroups', 'virtualFaces', 'engineBusy');
   const { drawerFitHint: hint, setDrawerFitHint: setHint } = useStoreFields('drawerFitHint', 'setDrawerFitHint');
+  const fit = drawerFit?.groupId === group.id ? drawerFit : null;
   const [msg, setMsg] = useState<{ ok: boolean; lines: string[] } | null>(null);
   const [busy, setBusy] = useState(false);
   const [, setTick] = useState(0);
   useEffect(() => onAccessoryGeometry(() => setTick(t => t + 1)), []);
-  // Başka gövde seçilirse (ya da gövde silinirse) akış kapanır.
-  useEffect(() => { if (fit && selectedShapeId !== fit.shapeId) useAppStore.getState().setDrawerFit(null); }, [fit, selectedShapeId]);
-  const stage = fit?.stage;
-  useEffect(() => { if (stage === 'setup') setMsg(null); }, [stage]);
   useEscapeOwner('drawer-fit', !!fit);
-  if (!fit) return null;
+  // ── DÖNÜŞ: gösterilen yüz istenene `out` → (yüz değişir) → `in` ile geçer. Süreler zamanlayıcıyla ilerler (gizli sekmede animasyon olayı gelmez).
+  const want: 'front' | 'side' = fit?.stage === 'setup' ? 'side' : 'front';
+  const [shown, setShown] = useState<'front' | 'side'>(want);
+  const [anim, setAnim] = useState<'out' | 'in' | null>(null);
+  const wantRef = useRef(want); wantRef.current = want;
+  useEffect(() => { if (want !== shown && !anim) setAnim('out'); }, [want, shown, anim]);
+  useEffect(() => {
+    if (!anim) return;
+    const t = window.setTimeout(() => { if (anim === 'out') { setShown(wantRef.current); setAnim('in'); } else setAnim(null); }, TURN_MS[anim]);
+    return () => window.clearTimeout(t);
+  }, [anim]);
+  // ── SEÇİNCE DÖN: düz tıkla yapılan seçim değişince kısa süre sonra yan görünüşe geçilir (Shift / Ctrl ile toplanan seçimde düğme beklenir).
+  const stage = fit?.stage ?? null, picksKey = fit ? fit.picks.map(p => p.leafId).join('|') : '', auto = !!fit?.last;
+  const seenKey = useRef(picksKey);
+  const [pending, setPending] = useState(false);
+  useEffect(() => {
+    if (stage !== 'pick') { seenKey.current = picksKey; setPending(false); return; }
+    if (seenKey.current === picksKey) return;
+    seenKey.current = picksKey;
+    if (!picksKey || !auto) { setPending(false); return; }
+    setPending(true);
+    const t = window.setTimeout(() => { setPending(false); useAppStore.getState().patchDrawerFit({ stage: 'setup' }); }, FIT_TURN_DELAY);
+    return () => window.clearTimeout(t);
+  }, [stage, picksKey, auto]);
+  // Dönüş bitince yerleştir düğmesi görünür alana gelir (kart uzunsa liste kayar; sığıyorsa hiçbir şey oynamaz).
+  const placeRef = useRef<HTMLDivElement>(null);
+  useEffect(() => { if (stage === 'setup' && shown === 'side' && !anim) placeRef.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); }, [stage, shown, anim]);
+  // Yan görünüşte seçim boşalırsa (kapak tipi değişti / bölme değişti) ön görünüşe dönülür.
+  useEffect(() => { if (stage === 'setup' && !picksKey) useAppStore.getState().patchDrawerFit({ stage: 'pick' }); }, [stage, picksKey]);
+  useEffect(() => { if (stage === 'setup' || !stage || picksKey) setMsg(null); }, [stage, picksKey]);
+
   const S = useAppStore.getState(), st = { ...S, shapes, doorGroups, virtualFaces, drawerUnits, drawerRails, drawerBoxes };
-  const fronts = drawerFrontsOf(fit.shapeId, st), picked = new Set(fit.picks.map(p => drawerFrontKey(p.groupId, p.leafId)));
-  const rail = drawerRails.find(r => r.id === fit.railId), box = drawerBoxes.find(b => b.id === fit.boxId);
-  const close = () => S.setDrawerFit(null);
-  const head = (
-    <div className="flex items-center gap-2 px-1 pt-0.5">
-      <div className="min-w-0 flex-1">
-        <div className="text-[13px] font-semibold text-stone-900">Drawers</div>
-        <div className="text-[11px] text-stone-500 truncate">{fit.stage === 'pick' ? 'rails and a box behind the drawer fronts' : `${fit.picks.length} drawer front${fit.picks.length === 1 ? '' : 's'} chosen`}</div>
-      </div>
-      {([['pick', '1', 'Fronts'], ['setup', '2', 'Rail · box · place']] as const).map(([k, n, label]) => (
-        <span key={k} className={`h-[24px] pl-1 pr-2.5 rounded-full flex items-center gap-1.5 text-[10.5px] font-semibold ${fit.stage === k ? 'bg-[#292524] text-white' : 'bg-[#ece8e1] text-stone-500'}`}>
-          <span className={`w-[16px] h-[16px] rounded-full flex items-center justify-center text-[9.5px] ${fit.stage === k ? 'bg-white text-stone-900' : 'bg-white/70 text-stone-500'}`}>{n}</span>{label}
-        </span>
-      ))}
-      <button type="button" title="Close (Esc)" onClick={e => { stop(e); close(); }} className={ICON_BTN} data-fit-close><X size={14} strokeWidth={2.1} /></button>
+  const side = fit && shown === 'side' ? drawerSideScene(fit, st) : null;
+  const rail = fit ? drawerRails.find(r => r.id === fit.railId) : undefined, box = fit ? drawerBoxes.find(b => b.id === fit.boxId) : undefined;
+  const faceAnim = (face: 'front' | 'side') => (shown === face && anim
+    ? { animation: `${anim === 'out' ? (face === 'front' ? 'yagoTurnOutL' : 'yagoTurnOutR') : (face === 'side' ? 'yagoTurnInL' : 'yagoTurnInR')} ${TURN_MS[anim]}ms ${anim === 'out' ? 'cubic-bezier(.55,0,.9,.6)' : 'cubic-bezier(.1,.5,.3,1)'} both` }
+    : undefined);
+  const turn = (
+    <div className="yago-turn" data-drawer-step={fit ? fit.stage : 'off'} data-view={shown} data-turning={anim ?? undefined}>
+      <style>{TURN_CSS}</style>
+      <div className="face" style={{ display: shown === 'front' ? 'block' : 'none', ...faceAnim('front') }}>{children}</div>
+      {shown === 'side' && (
+        <div className="face relative" style={faceAnim('side')}>
+          {side ? <DrawerSideSchematic scene={side} a={fit ? fitBoxRise(fit, rail) : 0} b={Math.max(30, fit?.boxHeight ?? box?.size.h ?? 150)} hint={hint} onHint={setHint}
+            onEditA={setFitBoxRise} onEditB={v => S.patchDrawerFit({ boxHeight: v })} />
+            : <div className="rounded-[9px] ring-1 ring-[#e3ddd4] bg-[#faf8f5]" style={{ height: 240 }} />}
+          {fit && (
+            <button type="button" data-fit-back title="Back to the front view — choose other drawer fronts (Esc)" onClick={e => { stop(e); S.patchDrawerFit({ stage: 'pick' }); }}
+              className="absolute left-1.5 top-1.5 h-[24px] pl-1 pr-2 rounded-full bg-white/95 ring-1 ring-[#ddd6cc] flex items-center gap-0.5 text-[11px] font-semibold text-stone-600 hover:text-stone-900 hover:ring-[#c4bcb0]">
+              <ChevronLeft size={13} strokeWidth={2.3} />Front
+            </button>
+          )}
+        </div>
+      )}
     </div>
   );
+  if (!fit) return <div>{turn}</div>;   // aynı ağaç düzeni: kipe girip çıkarken şema yeniden kurulmaz
+  const note = msg && <div className={`mt-1.5 rounded-[8px] px-2 py-1.5 text-[11px] leading-snug ${msg.ok ? 'bg-[#f0f7f1] text-[#2f6b3c]' : 'bg-red-50 text-red-700'}`} data-fit-msg>{msg.lines.map((l, i) => <div key={i}>{l}</div>)}</div>;
   if (fit.stage === 'pick') {
-    const u = (f: DrawerFrontInfo) => (f.axis === 2 ? 0 : 2);
+    const n = fit.picks.length;
     return (
-      <div className="px-1.5 pt-1.5 pb-2 flex flex-col gap-1.5" style={{ fontFamily: UI_FONT }} data-drawer-fit="pick" onClick={stop}>
-        {head}
-        <div className="rounded-[10px] ring-1 ring-[#ddd6cc] bg-white p-2 flex items-center gap-3">
-          <div className="shrink-0 rounded-[8px] bg-[#fbfaf7] ring-1 ring-[#efebe4]" style={{ width: 150, height: 78 }}><FitPickArt /></div>
-          <div className="min-w-0 flex flex-col gap-1">
-            <div className="text-[12.5px] font-semibold text-stone-900 leading-snug">Click a drawer front in the 3D picture</div>
-            <div className="text-[11px] text-stone-600 leading-snug flex items-center gap-1.5"><span className="shrink-0 w-[16px] h-[16px] rounded-full bg-[#ea580c] text-white text-[9.5px] font-bold flex items-center justify-center">1</span>first click — the whole stack of drawers</div>
-            <div className="text-[11px] text-stone-600 leading-snug flex items-center gap-1.5"><span className="shrink-0 w-[16px] h-[16px] rounded-full bg-[#ea580c] text-white text-[9.5px] font-bold flex items-center justify-center">2</span>click it again — only that drawer</div>
-          </div>
-        </div>
-        {!fronts.length ? (
-          <div className="rounded-[10px] ring-1 ring-[#f0d9b5] bg-[#fffaf0] p-2.5 text-[11.5px] text-stone-700 leading-snug" data-fit-empty>
-            <b className="font-semibold">This cabinet has no drawer front yet.</b> Place a door with the <b className="font-semibold">Door</b> tool, split it into rows and set the door type to <b className="font-semibold">Drawer</b> — then come back here.
-          </div>
-        ) : (
-          <div className="flex flex-col gap-1" data-fit-fronts>
-            {fronts.map((f, i) => {
-              const on = picked.has(f.key), hot = drawerFitHover === f.key, ur = f.unit ? drawerRails.find(r => r.id === f.unit!.railId) : undefined, ub = f.unit ? drawerBoxes.find(b => b.id === f.unit!.boxId) : undefined;
-              const sv = f.unit ? solveDrawerUnit(f.unit, st) : null;
-              return (
-                <div key={f.key} data-fit-front={f.key} onMouseEnter={() => S.setDrawerFitHover(f.key)} onMouseLeave={() => S.setDrawerFitHover(null)}
-                  onClick={e => { stop(e); clickDrawerFront(f.key, e.shiftKey || e.ctrlKey || e.metaKey); }}
-                  className={`relative h-[40px] pl-2 pr-1 flex items-center gap-2 rounded-[9px] ring-1 cursor-pointer transition-colors ${on ? 'bg-[#fff7f0] ring-[#ea580c]' : hot ? 'bg-[#fbf9f6] ring-[#cfc7bc]' : 'bg-white ring-[#e6e1d9]'}`}>
-                  <span className={`shrink-0 w-[20px] h-[20px] rounded-full flex items-center justify-center text-[10.5px] font-bold ${on ? 'bg-[#ea580c] text-white' : 'bg-[#ece8e1] text-stone-500'}`}>{on ? <Check size={11} strokeWidth={3} /> : i + 1}</span>
-                  <div className="min-w-0 flex-1">
-                    <div className="text-[12px] font-semibold text-stone-800 leading-tight">{f.label} <span className="font-medium text-stone-400 tabular-nums">· {fmt1(f.box.max[u(f)] - f.box.min[u(f)])} × {fmt1(f.box.max[1] - f.box.min[1])}</span></div>
-                    <div className={`text-[10.5px] leading-tight truncate ${f.unit ? (sv && !sv.ok ? 'text-red-600' : 'text-stone-500') : 'text-stone-400'}`}>
-                      {f.unit ? (sv && !sv.ok ? sv.error : `${ur?.name ?? 'rail'} ${sv?.length ? fmt1(sv.length) : ''} · ${ub?.name ?? 'box'}`) : 'no rail and box yet'}
-                    </div>
-                  </div>
-                  {f.unit && <>
-                    <button type="button" title="Change the rail, the box or the position of this drawer" onClick={e => { stop(e); editDrawerUnit(f.unit!.id); }} className={ICON_BTN}><Pencil size={12} strokeWidth={1.9} /></button>
-                    <button type="button" title="Remove the rails and the box of this drawer" onClick={e => { stop(e); void removeDrawerUnit(f.unit!.id); }} className={DEL_BTN}><Trash2 size={12} strokeWidth={1.9} /></button>
-                  </>}
-                </div>
-              );
-            })}
-          </div>
+      <div onClick={stop} style={{ fontFamily: UI_FONT }} className="relative">
+        {turn}
+        {/* Düğme yalnız kendiliğinden dönüş beklenmiyorken: Shift / Ctrl ile toplanan seçimde ya da yan görünüşten geri gelindiğinde.
+            Önizlemenin köşesinde durur (yan görünüşteki "Front" düğmesinin karşılığı) — kart uzun olsa da gözün önünde. */}
+        {n > 0 && !(auto && (pending || seenKey.current !== picksKey)) && shown === 'front' && !anim && (
+          <button type="button" data-fit-next title={`Turn to the side view — rail and box for ${n} drawer${n === 1 ? '' : 's'}`} onClick={e => { stop(e); S.patchDrawerFit({ stage: 'setup' }); }}
+            className="absolute right-1.5 top-1.5 h-[26px] pl-2.5 pr-1.5 rounded-full bg-[#292524] text-white flex items-center gap-0.5 text-[11.5px] font-semibold shadow-[0_3px_10px_-4px_rgba(40,30,20,0.5)] hover:bg-[#44403c]">
+            Side view<ChevronRight size={14} strokeWidth={2.4} />
+          </button>
         )}
-        {msg && <div className={`rounded-[8px] px-2 py-1.5 text-[11px] leading-snug ${msg.ok ? 'bg-[#f0f7f1] text-[#2f6b3c]' : 'bg-red-50 text-red-700'}`} data-fit-msg>{msg.lines.map((l, i) => <div key={i}>{l}</div>)}</div>}
-        <button type="button" disabled={!fit.picks.length} data-fit-next onClick={e => { stop(e); S.patchDrawerFit({ stage: 'setup' }); }}
-          className={`${FIT_BTN} ${fit.picks.length ? 'bg-[#292524] text-white hover:bg-[#44403c]' : 'bg-[#e8e3dc] text-stone-400 cursor-not-allowed'}`}>
-          {fit.picks.length ? <>Next — choose the rail for {fit.picks.length} drawer{fit.picks.length === 1 ? '' : 's'}<ChevronRight size={14} strokeWidth={2.4} /></> : 'Click a drawer front first'}
-        </button>
+        {/* Sonuç (yerleştirildi / kaldırıldı) önizlemenin köşesinde: kapaklardaki "✓" rozetleriyle birlikte okunur. */}
+        {msg && shown === 'front' && !anim && (
+          <div data-fit-msg className={`absolute left-1.5 top-1.5 max-w-[70%] rounded-[12px] px-2.5 py-1 text-[11px] font-semibold leading-snug ring-1 ${msg.ok
+            ? 'bg-[#f0f7f1] text-[#2f6b3c] ring-[#cfe5d3]' : 'bg-red-50 text-red-700 ring-red-200'}`}>{msg.lines.map((l, i) => <div key={i}>{l}</div>)}</div>
+        )}
       </div>
     );
   }
-  // ── 2. ekran: ray · kasa · konum ──
+  // ── yan görünüşün altı: ray · kasa · konum · yerleştir ──
   const solves = solveDrawerFit(fit, st), first = solves.find(x => x.solve.ok) ?? solves[0];
   const okCount = solves.filter(x => x.solve.ok).length, boxes = rail ? drawerBoxes.filter(b => b.config.type === rail.type) : [];
-  const H = Math.max(30, fit.boxHeight ?? box?.size.h ?? 150);
-  const sizes = rail ? [...rail.sizes].sort((a, b) => b.length - a.length) : [];
-  const place = async () => {
+  const fitted = solves.filter(x => !!x.front.unit).length, working = busy || !!engineBusy;
+  const run = async (job: () => Promise<{ ok: boolean; lines: string[]; done: boolean }>) => {
     if (busy) return;
     setBusy(true);
     try {
-      const r = await placeDrawers();
-      setMsg({ ok: r.placed > 0 && !r.errors.length, lines: [...(r.placed ? [`${r.placed} drawer${r.placed === 1 ? '' : 's'} placed — rails, box and the holes in the cabinet sides.`] : []), ...r.errors] });
-      if (r.placed) useAppStore.getState().patchDrawerFit({ stage: 'pick', picks: [], last: null });
+      const r = await job();
+      if (r.done) useAppStore.getState().patchDrawerFit({ stage: 'pick', picks: [], last: null });   // önizleme öne döner: rozetler sonucu gösterir
+      setMsg(r.lines.length ? { ok: r.ok, lines: r.lines } : null);
     } finally { setBusy(false); }
   };
+  const place = () => run(async () => {
+    const r = await placeDrawers();
+    return { ok: r.placed > 0 && !r.errors.length, done: r.placed > 0, lines: [...(r.placed ? [`✓ ${r.placed} drawer${r.placed === 1 ? '' : 's'} fitted`] : []), ...r.errors] };
+  });
+  const remove = () => run(async () => { const k = await removeFitDrawers(); return { ok: true, done: k > 0, lines: k ? [`${k} drawer${k === 1 ? '' : 's'} removed`] : [] }; });
   const card = (on: boolean) => `relative flex items-center gap-2 text-left rounded-[9px] p-1.5 transition-[box-shadow,background-color] duration-150 ${on
     ? 'bg-[#fff7f0] ring-[1.5px] ring-[#ea580c]' : 'bg-white ring-1 ring-[#e3ddd4] hover:ring-[#c4bcb0] hover:shadow-[0_3px_8px_-4px_rgba(40,30,20,0.18)]'}`;
   const tick = <span className="absolute top-1.5 right-1.5 w-[16px] h-[16px] rounded-full bg-[#ea580c] text-white flex items-center justify-center"><Check size={10} strokeWidth={3} /></span>;
-  const working = busy || !!engineBusy;
+  const sizes = rail ? [...rail.sizes].sort((a, b) => b.length - a.length) : [], s1 = first?.solve;
+  // Uyarılar / sığmama nedenleri: aynı yazı tek satır, başında hangi çekmeceler (ray ya da kasa seçilmemişse satır yok — eksik olan kartta yazar).
+  const notes: Array<{ text: string; error: boolean; who: string[] }> = [];
+  if (rail && box) for (const { front, solve } of solves) for (const text of solve.ok ? solve.warnings : [solve.error ?? 'It does not fit']) {
+    const hit = notes.find(n => n.text === text);
+    if (hit) hit.who.push(front.label); else notes.push({ text, error: !solve.ok, who: [front.label] });
+  }
   return (
-    <div className="px-1.5 pt-1.5 pb-2 flex flex-col gap-1.5" style={{ fontFamily: UI_FONT }} data-drawer-fit="setup" onClick={stop}>
-      {head}
-      <button type="button" onClick={e => { stop(e); S.patchDrawerFit({ stage: 'pick' }); }} data-fit-back
-        className="self-start h-[24px] pl-1 pr-2 rounded-[7px] flex items-center gap-1 text-[11px] font-semibold text-stone-500 hover:bg-[#f1ede6] hover:text-stone-800"><ChevronLeft size={14} strokeWidth={2.2} />Choose other fronts</button>
-
-      <StepBox n={1} tag="rail" title="Which rail?" sub={rail ? `${RAIL_TYPE_LABEL[rail.type]} · ${railSummary(rail)}` : 'pick one'}>
-        {!drawerRails.length ? (
-          <div className="rounded-[8px] bg-[#fffaf0] ring-1 ring-[#f0d9b5] p-2 text-[11.5px] text-stone-700 leading-snug" data-fit-norail>
-            <b className="font-semibold">No rail in the library yet.</b> Open <b className="font-semibold">Accessories › Drawer rails</b>, press New and describe your rail once — it is offered here afterwards.
-          </div>
-        ) : (
-          <div className="grid grid-cols-2 gap-1.5" data-fit-rails>
-            {drawerRails.map(r => {
-              const on = r.id === fit.railId;
-              return (
-                <button key={r.id} type="button" data-fit-rail={r.id} aria-pressed={on} onClick={e => { stop(e); pickFitRail(r.id); }} className={card(on)}>
-                  {on && tick}
-                  <div className="shrink-0 rounded-[6px] bg-[#fbfaf7] ring-1 ring-[#efebe4]" style={{ width: 62, height: 44 }}><RailTypeArt type={r.type} /></div>
-                  <div className="min-w-0">
-                    <div className={`text-[12px] font-semibold truncate ${on ? 'text-[#9a3412]' : 'text-stone-800'}`}>{r.name}</div>
-                    <div className="text-[10.5px] text-stone-500 truncate">{RAIL_TYPE_LABEL[r.type]}</div>
-                    <div className="text-[10.5px] text-stone-400 truncate tabular-nums">{railSummary(r)}</div>
-                  </div>
-                </button>
-              );
-            })}
-          </div>
-        )}
-      </StepBox>
-
-      <StepBox n={2} tag="box" title="Which drawer box?" sub={rail ? `only ${rail.type === 'metal' ? 'metal' : 'wood'} boxes fit this rail` : 'choose the rail first'}>
-        {!rail ? <div className="yago-hint px-1 py-0.5">Choose the rail first.</div> : !boxes.length ? (
-          <div className="rounded-[8px] bg-[#fffaf0] ring-1 ring-[#f0d9b5] p-2 text-[11.5px] text-stone-700 leading-snug" data-fit-nobox>
-            <b className="font-semibold">No {rail.type === 'metal' ? 'metal' : 'wood'} drawer box in the library yet.</b> Open <b className="font-semibold">Accessories › Drawer box</b>, press New and save a {rail.type === 'metal' ? 'metal' : 'wood'} box.
-          </div>
-        ) : (
-          <div className="grid grid-cols-2 gap-1.5" data-fit-boxes>
-            {boxes.map(b => {
-              const on = b.id === fit.boxId, cfg = normalizeDrawerConfig(b.config);
-              return (
-                <button key={b.id} type="button" data-fit-box={b.id} aria-pressed={on} onClick={e => { stop(e); S.patchDrawerFit({ boxId: b.id, boxHeight: null }); }} className={card(on)}>
-                  {on && tick}
-                  <div className="shrink-0 rounded-[6px] bg-[#fbfaf7] ring-1 ring-[#efebe4]" style={{ width: 62, height: 44 }}><DrawerBoxArt cfg={cfg} /></div>
-                  <div className="min-w-0">
-                    <div className={`text-[12px] font-semibold truncate ${on ? 'text-[#9a3412]' : 'text-stone-800'}`}>{b.name}</div>
-                    <div className="text-[10.5px] text-stone-500 truncate">{DRAWER_KIND_LABEL[cfg.kind]} · {drawerSummary(cfg)}</div>
-                    <div className="text-[10.5px] text-stone-400 truncate tabular-nums">height {fmt1(b.size.h)}</div>
-                  </div>
-                </button>
-              );
-            })}
-          </div>
-        )}
-      </StepBox>
-
-      <StepBox n={3} tag="position" title="Where does it sit behind the front?" sub="A and B are on the 3D picture — click them there, or type here">
-        <div className="flex flex-col gap-1.5">
-          <div className="rounded-[8px] bg-[#f6f3ee] px-2 py-1.5 flex items-center gap-2 text-[11px] leading-snug text-stone-600" data-fit-scene-note>
-            <MousePointerClick size={14} strokeWidth={2} className="shrink-0 text-[#ea580c]" />
-            <span>The 3D picture is seen from the side: door on the left, cabinet back on the right. A is measured to the very bottom of the rail{first?.solve.ok ? `; this length gets ${first.solve.holes.length} screw hole${first.solve.holes.length === 1 ? '' : 's'} per side` : ''}.</span>
-          </div>
-          <div className="grid grid-cols-2 gap-1">
-            <LetterCell letter="A" label="Rail above front bottom" k="frontBottom" value={fit.frontBottom} hint={hint} onHint={setHint} onCommit={v => S.patchDrawerFit({ frontBottom: v })}
-              title="From the bottom edge of the drawer front up to the very bottom of the rail" />
-            <LetterCell letter="B" label="Box height" k="boxHeight" value={H} min={30} hint={hint} onHint={setHint} onCommit={v => S.patchDrawerFit({ boxHeight: v })} title="Height of the drawer box behind this front" />
-          </div>
-          {rail && (
-            <div className="flex flex-col gap-1" data-fit-lengths>
-              <div className="px-0.5 text-[11px] font-semibold text-stone-700">Longest rail to try <span className="font-medium text-stone-400">— a shorter one is taken when it does not fit</span></div>
-              <div className="flex flex-wrap gap-1">
-                {[null, ...sizes.map(z => z.length)].map(len => {
-                  const on = fit.maxLength === len, used = first?.solve.ok && first.solve.length === len;
-                  return (
-                    <button key={len ?? 'auto'} type="button" data-fit-length={len ?? 'auto'} onClick={e => { stop(e); S.patchDrawerFit({ maxLength: len }); }}
-                      className={`h-[26px] px-2.5 rounded-full text-[11px] font-semibold tabular-nums flex items-center gap-1 transition-colors ${on ? 'bg-[#292524] text-white' : 'bg-white ring-1 ring-[#e3ddd4] text-stone-600 hover:ring-[#c4bcb0]'}`}>
-                      {len == null ? 'Longest that fits' : len}{used && <span className={`w-[5px] h-[5px] rounded-full ${on ? 'bg-[#fdba74]' : 'bg-[#ea580c]'}`} title="this length is used" />}
-                    </button>
-                  );
-                })}
-              </div>
+    <div onClick={stop} style={{ fontFamily: UI_FONT }} data-drawer-fit="setup">
+      {turn}
+      {/* Ray solda, kasa sağda (kasa listesi rayın tipine göre süzülür); altında konum. */}
+      <div className="grid grid-cols-2 gap-x-1.5 items-start">
+        <div className="min-w-0">
+          <SectionHead label="Rail" className="px-0.5 pt-2 pb-1" />
+          {!drawerRails.length ? (
+            <div className={FIT_NOTE} data-fit-norail><b className="font-semibold">No rail yet.</b> Add one under <b className="font-semibold">Accessories › Drawer rails</b>.</div>
+          ) : (
+            <div className="flex flex-col gap-1" data-fit-rails>
+              {drawerRails.map(r => {
+                const on = r.id === fit.railId;
+                return (
+                  <button key={r.id} type="button" data-fit-rail={r.id} aria-pressed={on} onClick={e => { stop(e); pickFitRail(r.id); }} className={card(on)}>
+                    {on && tick}
+                    <div className="shrink-0 rounded-[6px] bg-[#fbfaf7] ring-1 ring-[#efebe4]" style={{ width: 50, height: 34 }}><RailTypeArt type={r.type} /></div>
+                    <div className="min-w-0 pr-4">
+                      <div className={`text-[12px] font-semibold truncate ${on ? 'text-[#9a3412]' : 'text-stone-800'}`}>{r.name}</div>
+                      <div className="text-[10.5px] text-stone-400 truncate">{RAIL_TYPE_LABEL[r.type]}</div>
+                    </div>
+                  </button>
+                );
+              })}
             </div>
           )}
-          <div className="flex flex-col gap-1" data-fit-results>
-            {solves.map(({ front, solve }) => (
-              <div key={front.key} className={`rounded-[8px] px-2 py-1.5 text-[11px] leading-snug ring-1 ${solve.ok ? 'bg-[#f6f3ee] ring-[#e6e0d6] text-stone-700' : 'bg-red-50 ring-red-200 text-red-700'}`} data-fit-result={solve.ok ? 'ok' : 'error'}>
-                <b className="font-semibold">{front.label}</b>{' — '}
-                {solve.ok && solve.box ? <>rail <b className="font-semibold tabular-nums">{fmt1(solve.length)}</b> · box <span className="tabular-nums">{fmt1(solve.box.w)} × {fmt1(solve.box.h)} × {fmt1(solve.box.d)}</span> · <span className="tabular-nums">{fmt1(solve.free)}</span> mm free behind the rail</> : solve.error}
-                {solve.warnings.map((w, i) => <div key={i} className="text-[#b45309]">⚠ {w}</div>)}
-              </div>
-            ))}
-          </div>
         </div>
-      </StepBox>
-
-      {msg && <div className={`rounded-[8px] px-2 py-1.5 text-[11px] leading-snug ${msg.ok ? 'bg-[#f0f7f1] text-[#2f6b3c]' : 'bg-red-50 text-red-700'}`} data-fit-msg>{msg.lines.map((l, i) => <div key={i}>{l}</div>)}</div>}
-      {/* Yerleştir düğmesi hep görünür (kayan içeriğin altında yapışık); arkasındaki şerit içeriğin sürdüğünü belli eder. */}
-      <div className="sticky bottom-0 -mx-1.5 px-1.5 pt-3 pb-1.5 flex flex-col" style={{ background: 'linear-gradient(180deg, rgba(248,246,242,0) 0, #f8f6f2 12px)' }}>
+        <div className="min-w-0">
+          <SectionHead label="Drawer box" className="px-0.5 pt-2 pb-1" />
+          {!rail ? <div className="yago-hint px-1 py-0.5">Choose the rail first.</div> : !boxes.length ? (
+            <div className={FIT_NOTE} data-fit-nobox><b className="font-semibold">No {rail.type === 'metal' ? 'metal' : 'wood'} box yet.</b> Save one under <b className="font-semibold">Accessories › Drawer box</b>.</div>
+          ) : (
+            <div className="flex flex-col gap-1" data-fit-boxes>
+              {boxes.map(b => {
+                const on = b.id === fit.boxId, cfg = normalizeDrawerConfig(b.config);
+                return (
+                  <button key={b.id} type="button" data-fit-box={b.id} aria-pressed={on} onClick={e => { stop(e); S.patchDrawerFit({ boxId: b.id, boxHeight: null }); }} className={card(on)}>
+                    {on && tick}
+                    <div className="shrink-0 rounded-[6px] bg-[#fbfaf7] ring-1 ring-[#efebe4]" style={{ width: 50, height: 34 }}><DrawerBoxArt cfg={cfg} /></div>
+                    <div className="min-w-0 pr-4">
+                      <div className={`text-[12px] font-semibold truncate ${on ? 'text-[#9a3412]' : 'text-stone-800'}`}>{b.name}</div>
+                      <div className="text-[10.5px] text-stone-400 truncate">{DRAWER_KIND_LABEL[cfg.kind]} · {DRAWER_TYPE_LABEL[cfg.type]}</div>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      </div>
+      <SectionHead label="Position" hint="mm" className="px-0.5 pt-2 pb-1" />
+      <div className="grid grid-cols-2 gap-1" data-fit-position>
+        <LetterCell letter="A" label="Box above front bottom" k="frontBottom" value={fitBoxRise(fit, rail)} min={-500} hint={hint} onHint={setHint} onCommit={setFitBoxRise}
+          title="How far the bottom of the drawer box is above the bottom edge of the drawer front" />
+        <LetterCell letter="B" label="Box height" k="boxHeight" value={Math.max(30, fit.boxHeight ?? box?.size.h ?? 150)} min={30} hint={hint} onHint={setHint}
+          onCommit={v => S.patchDrawerFit({ boxHeight: v })} title="Height of the drawer box" />
+        {rail && <SelectBox label="Rail length" className="col-span-2 !h-[30px]" value={fit.maxLength == null ? 'auto' : String(fit.maxLength)}
+          title="The longest rail to try — a shorter one is taken when it does not fit behind the front"
+          options={[['auto', `Longest that fits${s1?.ok ? ` — ${fmt1(s1.length)}` : ''}`], ...sizes.map(z => [String(z.length), `${fmt1(z.length)} at most`] as [string, string])]}
+          onChange={v => S.patchDrawerFit({ maxLength: v === 'auto' ? null : Number(v) })} />}
+      </div>
+      {notes.length > 0 && (
+        <div className="mt-1 flex flex-col gap-1" data-fit-results>
+          {notes.map(n => (
+            <div key={n.text} className={`rounded-[8px] px-2 py-1 text-[11px] leading-snug ring-1 ${n.error ? 'bg-red-50 ring-red-200 text-red-700' : 'bg-[#fffaf0] ring-[#f0d9b5] text-[#92400e]'}`} data-fit-result={n.error ? 'error' : 'warn'}>
+              <b className="font-semibold">{n.who.length === solves.length && solves.length > 1 ? `All ${solves.length}` : n.who.join(', ')}</b>{' — '}{n.text}
+            </div>
+          ))}
+        </div>
+      )}
+      {note}
+      <div ref={placeRef} className="pt-2 flex gap-1.5">
+        {fitted > 0 && (
+          <button type="button" disabled={working} data-fit-remove title="Remove the rails and the box of the chosen drawers" onClick={e => { stop(e); void remove(); }}
+            className={`${FIT_BTN} px-3 ring-1 ${working ? 'ring-[#e6e1d9] text-stone-300 cursor-not-allowed' : 'ring-red-200 text-red-600 hover:bg-red-50'}`}><Trash2 size={13} strokeWidth={2} />Remove</button>
+        )}
         <button type="button" disabled={!okCount || working} data-fit-place onClick={e => { stop(e); void place(); }}
-          className={`${FIT_BTN} ${okCount && !working ? 'bg-[#ea580c] text-white hover:bg-[#c2410c] shadow-[0_6px_14px_-8px_rgba(234,88,12,0.8)]' : 'bg-[#e8e3dc] text-stone-400 cursor-not-allowed'}`}>
-          {working ? 'Placing…' : okCount ? <><Check size={14} strokeWidth={2.6} />Place {okCount} drawer{okCount === 1 ? '' : 's'}</> : !rail ? 'Choose a rail first' : !box ? 'Choose a drawer box' : 'It does not fit — see the red note above'}
+          className={`${FIT_BTN} flex-1 ${okCount && !working ? 'bg-[#ea580c] text-white hover:bg-[#c2410c] shadow-[0_6px_14px_-8px_rgba(234,88,12,0.8)]' : 'bg-[#e8e3dc] text-stone-400 cursor-not-allowed'}`}>
+          {working ? 'Working…' : okCount ? <><Check size={14} strokeWidth={2.6} />{fitted === solves.length && fitted > 0 ? 'Update' : 'Place'} {okCount} drawer{okCount === 1 ? '' : 's'}</> : !rail ? 'Choose a rail first' : !box ? 'Choose a drawer box' : 'It does not fit'}
         </button>
       </div>
     </div>

@@ -777,10 +777,11 @@ export interface DrawerUnit {
   /** en uzun denenecek ray boyu (yoksa en uzundan başlanır) */ maxLength: number | null;
   bodyId: string | null; createdAt: number;
 }
-/** ÇEKMECE YERLEŞTİRME AKIŞI (Assembly › Drawer): 'pick' = sahnede çekmece kapağı seç (1. tık blok, 2. tık tek kapak) · 'setup' = yandan bakış,
- *  ray + kasa + konum seçimi. `picks` = seçili kapak yaprakları. */
+/** ÇEKMECE YERLEŞTİRME AKIŞI — KAPAK KARTININ İÇİNDE (Doors › Behind doors › Drawer; `groupId` = kartı açık kapak grubu):
+ *  'pick' = kartın ön görünüşünde çekmece kapağı seç (1. tık blok, 2. tık tek kapak) · 'setup' = önizleme yan görünüşe döner; ray + kasa + konum.
+ *  `picks` = seçili kapak yaprakları. */
 export interface DrawerFit {
-  shapeId: string; stage: 'pick' | 'setup'; picks: Array<{ groupId: string; leafId: string }>; last: { groupId: string; leafId: string; single: boolean } | null;
+  shapeId: string; groupId: string; stage: 'pick' | 'setup'; picks: Array<{ groupId: string; leafId: string }>; last: { groupId: string; leafId: string; single: boolean } | null;
   railId: string | null; boxId: string | null; frontBottom: number; boxHeight: number | null; maxLength: number | null;
 }
 export const DRAWER_RAIL_DEFAULTS: Record<DrawerRailType, Omit<DrawerRail, 'id' | 'name' | 'sizes' | 'createdAt' | 'holes'>> = {
@@ -948,7 +949,7 @@ export interface AppState {
   /** Çekmece arayüzündeki sahne yuvasının yeri (tuval oraya oturur) · ana ekranda kalan donmuş sahne resmi. */
   drawerStage: DrawerStage | null; setDrawerStage: (r: DrawerStage | null) => void;
   drawerBackdrop: DrawerBackdrop | null;
-  /* ÇEKMECE RAYLARI (kütüphane, IndexedDB `settings`) · dolaba yerleşmiş çekmeceler · yerleştirme akışı (Assembly › Drawer). */
+  /* ÇEKMECE RAYLARI (kütüphane, IndexedDB `settings`) · dolaba yerleşmiş çekmeceler · yerleştirme akışı (kapak kartı › Behind doors › Drawer). */
   drawerRails: DrawerRail[]; setDrawerRails: (list: DrawerRail[]) => void;
   /** Ray düzenleyici açık (içinde kendi 3B sahnesi var): sabit şerit genişler. */
   railEditOpen: boolean; setRailEditOpen: (v: boolean) => void;
@@ -1310,7 +1311,8 @@ export const useAppStore = create<AppState>((set, get) => ({
   railEditOpen: false, setRailEditOpen: (v) => set((s) => (s.railEditOpen === v ? s : { railEditOpen: v })),
   drawerUnits: [], setDrawerUnits: (list) => set({ drawerUnits: list }),
   drawerFit: null,
-  setDrawerFit: (f) => set((s) => ({ ...(f && !s.drawerFit ? { ...pickModesOff(), ...NO_GROUP_SEL } : {}), drawerFit: f, drawerFitHover: null })),
+  // Akış kapak kartında yaşar: açılırken öteki kipler / seçimler kapanır, kartın kapak grubu seçili kalır.
+  setDrawerFit: (f) => set((s) => ({ ...(f && !s.drawerFit ? { ...pickModesOff(), ...NO_GROUP_SEL, selectedDoorGroupId: f.groupId } : {}), drawerFit: f, drawerFitHover: null, drawerFitHint: null })),
   patchDrawerFit: (p) => set((s) => (s.drawerFit ? { drawerFit: { ...s.drawerFit, ...p } } : s)),
   drawerFitHover: null, setDrawerFitHover: (k) => set((s) => (s.drawerFitHover === k ? s : { drawerFitHover: k })),
   drawerFitHint: null, setDrawerFitHint: (k) => set((s) => (s.drawerFitHint === k ? s : { drawerFitHint: k })),

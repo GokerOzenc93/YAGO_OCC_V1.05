@@ -11,7 +11,6 @@ import {
   applyShapeChanges, FACE_KINDS, FACE_KIND_LABEL, FACE_ROLES, FACE_ROLE_LABEL, type FaceKind, type FaceRole, faceRoleText,
 } from './Geometry';
 import { PLINTH_FACINGS, PLINTH_FACING_LABEL, type PlinthFacing, bodyFaces, bodyFrontAxis, setBodyFaceRole, setBodyFrontAxis } from './PlinthService';
-import { beginDrawerFit } from './DrawerService';
 import {
   useDraft, submitText, cancelCommand, commandActive, tabKey, setAids, setTyped, setPlanePick, selectEntity, eraseSelection, undo, redo, isCommandName,
   SNAP_KINDS, SNAP_LABEL,
@@ -184,7 +183,7 @@ export function useEscapeOwner(key: string, active: boolean): void {
 export const SidebarRail: React.FC<{ activeTab: SidebarTab; hasShape: boolean }> = ({ activeTab, hasShape }) => {
   const s = useStoreFields('showFaceRoles', 'setShowFaceRoles', 'accessoryCategory', 'setAccessoryCategory', 'raycastMode', 'setRaycastMode', 'volumePickMode', 'setVolumePickMode', 'volumePickGroupId', 'doorPickMode',
     'setDoorPickMode', 'backPickMode', 'setBackPickMode', 'plinthPickMode', 'setPlinthPickMode', 'quickBodyMode', 'setQuickBodyMode',
-    'selectedShapeId', 'shapes', 'virtualFaces', 'drawerFit', 'setDrawerFit');
+    'selectedShapeId', 'shapes', 'virtualFaces');
   const sel = shapeById(s.selectedShapeId, s.shapes);
   // Hızlı gövde yerleşmişse düğme pasif: paneller listedeki Body satırından düzenlenir; hepsi silinince yeniden etkin.
   const bodyPlaced = !!sel && s.virtualFaces.some(f => f.shapeId === sel.id && !!f.quickBody);
@@ -206,8 +205,6 @@ export const SidebarRail: React.FC<{ activeTab: SidebarTab; hasShape: boolean }>
     { key: 'divider', label: 'Divider', icon: 'divider', title: 'Click inside a cavity in the 3D view', ...volume('divider') },
     { key: 'door', group: 'Covers', label: 'Door', icon: 'door', ...toggle(s.doorPickMode, s.setDoorPickMode),
       title: 'Mark door references on panels, then click a body face' },
-    { key: 'drawers', label: 'Drawers', icon: 'drawer-rail', active: !!s.drawerFit, onClick: () => { if (s.drawerFit) s.setDrawerFit(null); else if (sel) beginDrawerFit(sel.id); },
-      title: 'Rails and a drawer box behind the drawer fronts: click a drawer front (first click = the whole stack, again = only that one), then choose the rail, the box and the position' },
     { key: 'back', label: 'Back', icon: 'back', ...toggle(s.backPickMode, s.setBackPickMode),
       title: 'Back panel: mark back references on panels, then click the body — each click cycles the candidates, largest first' },
     { key: 'plinth', group: 'Base', label: 'Plinth', icon: 'plinth', ...toggle(s.plinthPickMode, s.setPlinthPickMode),
@@ -510,11 +507,11 @@ function useModeGuide(): SceneToolStatus | null {
   if (s.backPickMode) return pick('Back', 'Rear face', 'Click a rear face of the body — the back panel fills it (type on the left)', s.backPickCandidates.length, s.backPickIndex);
   if (s.plinthPickMode) return pick('Plinth', 'Volume', 'Click the body — the volume for the leg set is highlighted (height and leg set on the left)',
     s.plinthPickCandidates.length, s.plinthPickIndex);
+  // Çekmece: akış kapak kartının içinde (Behind doors › Drawer) — önce ön görünüşte kapak seçilir, sonra önizleme yana döner.
   if (s.drawerFit) return s.drawerFit.stage === 'pick'
-    ? { label: 'Drawers', type: null, steps: ['Fronts', 'Rail · box', 'Place'], step: 0,
-        text: s.drawerFit.picks.length ? `${s.drawerFit.picks.length} drawer front${s.drawerFit.picks.length === 1 ? '' : 's'} chosen — click one again for only that drawer, then Next on the left`
-          : 'Click a drawer front — the whole stack is taken; click it again for only that drawer', keys: [gk('Shift + click', 'add / remove one'), ...exit] }
-    : { label: 'Drawers', type: null, steps: ['Fronts', 'Rail · box', 'Place'], step: 1, text: 'Seen from the side — choose the rail, the box and the position on the left, then Place', keys: [gk('Esc', 'back')] };
+    ? { label: 'Drawer', type: null, steps: ['Fronts', 'Rail · box', 'Place'], step: 0,
+        text: 'Click a drawer front in the door card — the whole stack is taken; click it again for only that drawer', keys: [gk('Shift + click', 'add / remove one'), ...exit] }
+    : { label: 'Drawer', type: null, steps: ['Fronts', 'Rail · box', 'Place'], step: 1, text: 'Side view — choose the rail and the box, set A and B, then Place', keys: [gk('Esc', 'back')] };
   if (s.quickBodyMode) return { label: 'Quick body', type: null, steps: ['Settings', 'Apply'], step: 0,
     text: 'Choose the corner joints, base and back on the left, then Apply', keys: exit };
   return null;
@@ -1594,6 +1591,8 @@ export const Sidebar: React.FC<{ parametersContent: React.ReactNode; assemblyCon
     useAppStore.getState().setSidebarInset(docked && isVisible ? (drawerWin ? SIDEBAR_WIDTH : dockW) : 0);
     return () => useAppStore.getState().setSidebarInset(0);
   }, [docked, isVisible, dockW, drawerWin]);
+  // Çekmece yerleştirme kapak kartında yaşar (Assembly): başka sekmeye geçilince akış kapanır (sahne yan bakışta / röntgende kalmasın).
+  useEffect(() => { if (activeTab !== 'assembly' && useAppStore.getState().drawerFit) useAppStore.getState().setDrawerFit(null); }, [activeTab]);
   const tabPane = (tab: SidebarTab, content: React.ReactNode, empty: React.ReactNode, needShape = true) => (
     <div style={{ display: activeTab === tab ? 'block' : 'none' }}>{selectedShapeId || !needShape ? content : empty}</div>
   );

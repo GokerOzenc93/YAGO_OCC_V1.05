@@ -39,7 +39,7 @@ import {
 import { panelStampsRegions, panelStepRotation } from './PanelEngine';
 import {
   drawerActiveVf, drawerConfigOf, drawerCornersFor, drawerDoorStandIn, swapDrawerCorner, type DrawerCornerMark, drawerSlotBoxes, drawerSlotLabel, drawerSlotOn, drawerSlotVf, drawerSlotVfs, drawerSlotsOf, selectedDrawerSlot, setDrawerSlotOn, selectDrawerSlot,
-  toggleDrawerTool, type DrawerFrontInfo, type DrawerSolve, clickDrawerFront, drawerFrontKey, drawerFrontsOf, drawerUnitHost, railProfileNow, solveDrawerFit, solveDrawerUnit,
+  toggleDrawerTool, type DrawerFrontInfo, type DrawerSolve, clickDrawerFront, drawerFrontKey, fitFrontsOf, drawerUnitHost, railProfileNow, solveDrawerFit, solveDrawerUnit,
   unitStandInDoorVfs,
 } from './DrawerService';
 import { ErrorBoundary, MONO_FONT, UI_FONT } from './Ui';
@@ -5076,28 +5076,8 @@ function DrawerFitGhost({ solve, rail }: { solve: DrawerSolve; rail: DrawerRail 
     </>
   );
 }
-/** Yerleştirme ölçüleri SAHNEDE (yandan bakışta okunur): A = rayın altı kapağın alt kenarından ne kadar yukarıda · B = kasa yüksekliği
- *  (ikisi de rozetine tıklanıp yazılır) · seçilen ray boyu ve arkasında kalan boşluk (bilgi). Kenar çubuğundaki A / B hücreleriyle birlikte yanar. */
-function DrawerFitDims({ solve }: { solve: DrawerSolve }) {
-  const { drawerFit: fit, drawerFitHint: hint, setDrawerFitHint: setHint, patchDrawerFit } = useStoreFields('drawerFit', 'drawerFitHint', 'setDrawerFitHint', 'patchDrawerFit');
-  const bx = solve.box;
-  if (!fit || !bx) return null;
-  const ax = solve.axis, u = solve.u, s = solve.side, inward = -s, uc = (solve.left + solve.right) / 2, fb = solve.front;
-  const at = (y: number, d: number): Vec3 => { const v: Vec3 = [0, y, 0]; v[u] = uc; v[ax] = d; return v; };
-  const along = (d: number): Vec3 => { const v: Vec3 = [0, 0, 0]; v[ax] = d; return v; };
-  const doorOut = s > 0 ? fb.max[ax] : fb.min[ax], boxBack = s > 0 ? bx.min[ax] : bx.max[ax], railEnd = solve.zr + inward * solve.length, below: Vec3 = [0, -18, 0];
-  const hov = (k: string) => (h: boolean) => setHint(h ? k : null);
-  return (
-    <>
-      <SceneDim tag="frontBottom" letter="A" label="Rail above the front's bottom edge" value={fit.frontBottom} min={-500} max={2000} on={hint === 'frontBottom'} onHover={hov('frontBottom')}
-        a={at(fb.min[1], doorOut)} b={at(solve.y0, doorOut)} off={along(s * 30)} onCommit={v => patchDrawerFit({ frontBottom: v })} zIndex={[900, 940]} />
-      <SceneDim tag="boxHeight" letter="B" label="Box height" value={bx.h} min={30} max={2000} on={hint === 'boxHeight'} onHover={hov('boxHeight')}
-        a={at(bx.min[1], boxBack)} b={at(bx.max[1], boxBack)} off={along(inward * 20)} onCommit={v => patchDrawerFit({ boxHeight: v })} zIndex={[900, 940]} />
-      <SceneDim tag="railLength" muted label="rail" value={solve.length} a={at(solve.y0, solve.zr)} b={at(solve.y0, railEnd)} off={below} zIndex={[880, 899]} />
-      {solve.free > 0.5 && <SceneDim tag="railFree" muted label="free" value={solve.free} a={at(solve.y0, railEnd)} b={at(solve.y0, solve.back)} off={below} shift={[0, 22]} zIndex={[880, 899]} />}
-    </>
-  );
-}
+/** ÇEKMECE AKIŞININ SAHNEDEKİ EŞLİKÇİSİ: akış kapak kartında yürür (ölçüler orada, yan görünüşte girilir — tek yer); sahne aynı anda seçili
+ *  kapakları vurgular, yan görünüşte kamerayı yana süzdürür ve ray + kasanın canlı hayaletini gösterir. */
 function DrawerFitLayer() {
   const { drawerFit: fit, shapes, drawerFitHover, drawerRails } = useStoreFields('drawerFit', 'shapes', 'drawerFitHover', 'drawerRails');
   useStoreFields('doorGroups', 'drawerUnits', 'drawerBoxes', 'virtualFaces');
@@ -5107,10 +5087,10 @@ function DrawerFitLayer() {
   const lastParent = useRef<Shape | null>(null);
   if (parent) lastParent.current = parent;
   const st = useAppStore.getState();
-  const fronts = fit && parent ? drawerFrontsOf(fit.shapeId, st) : [];
+  const fronts = fit && parent ? fitFrontsOf(fit, st) : [];
   const picked = new Set((fit?.picks ?? []).map(p => drawerFrontKey(p.groupId, p.leafId)));
   const setup = !!fit && fit.stage === 'setup' && !!parent;
-  const solves = setup ? solveDrawerFit(fit!, st) : [], firstOk = solves.find(x => x.solve.ok);
+  const solves = setup ? solveDrawerFit(fit!, st) : [];
   const rail = fit ? drawerRails.find(r => r.id === fit.railId) : undefined;
   // Kadraj: seçili kapakların önünden boşluğun arkasına (çözüm yoksa gövdenin o yöndeki derinliği).
   let region: { min: Vec3; max: Vec3 } | null = null, ez: Vec3 = [0, 0, 1];
@@ -5139,7 +5119,6 @@ function DrawerFitLayer() {
               onPick={add => clickDrawerFront(f.key, add)} onHover={h => st.setDrawerFitHover(h ? f.key : null)} />
           ))}
           {setup && rail && solves.map(({ front, solve }) => (solve.ok ? <DrawerFitGhost key={front.key} solve={solve} rail={rail} /> : null))}
-          {setup && rail && firstOk && <DrawerFitDims solve={firstOk.solve} />}
         </group>
       )}
     </>
