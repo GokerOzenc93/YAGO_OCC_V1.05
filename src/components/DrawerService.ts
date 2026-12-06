@@ -842,6 +842,64 @@ export async function closeDrawerWorkshop(save: boolean): Promise<void> {
     useAppStore.getState().setDrawerEdit(null);
   } finally { busy = false; dropBackdrop(); }
 }
+// ───────── ÖRNEK RAY + KASA: kütüphane boşken ilk çekmece atamasında kendiliğinden eklenir (denemelik; sonra düzenlenir / silinir) ─────────
+/** Örnek eklenecek mi: hiç ray yok, ya da akıştaki (yoksa ilk) rayın tipinde hiç kasa yok (o tipte örnek daha önce denenip kurulamadıysa hayır). */
+const _sampleTried = new Set<DrawerBoxType>();
+function sampleNeeds(st: ReturnType<typeof useAppStore.getState>): { rail: boolean; box: boolean; type: DrawerBoxType } {
+  const rail = !st.drawerRails.length, type: DrawerBoxType = rail ? 'wood' : (st.drawerRails.find(r => r.id === st.drawerFit?.railId) ?? st.drawerRails[0]).type;
+  return { rail, type, box: !st.drawerBoxes.some(b => b.config.type === type) && !_sampleTried.has(type) };
+}
+export function drawerSamplesNeeded(st = useAppStore.getState()): boolean { const n = sampleNeeds(st); return n.rail || n.box; }
+/** Örnek kasa: atölyedeki yeni kasanın aynısı (varsayılan ayar + ölçü), ama ARAYÜZ AÇILMADAN — kullanıcının sahnesi kenara alınır (ana ekranda
+ *  donmuş resmi durur), kasa kurulur, dökümü kütüphaneye yazılır, sahne geri gelir. */
+async function buildSampleBox(type: DrawerBoxType): Promise<DrawerBox | null> {
+  if (busy || useAppStore.getState().drawerEdit) return null;
+  busy = true;
+  let box: DrawerBox | null = null;
+  try {
+    useAppStore.setState({ drawerBackdrop: captureBackdrop(), drawerStage: null });
+    await enterWorld();
+    const cfg = defaultDrawerConfig(type), sz = DRAWER_BOX_DEFAULTS[type].size, size = { width: sz.w, height: sz.h, depth: sz.d };
+    const r = await rebuildBodySolid({ parameters: size }, size), shapeId = genId('drawer-body');
+    useAppStore.getState().addShape({
+      id: shapeId, type: 'box', geometry: r.geometry, replicadShape: r.replicadShape, position: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1],
+      color: '#2563eb', parameters: { ...size, drawerBox: clone(cfg) },
+    });
+    useAppStore.setState({ selectedShapeId: shapeId, panelSelectMode: true });   // paneller seçili gövde için üretilir
+    await applyDrawerBox(shapeId, cfg);
+    await whenBodySettled(shapeId);
+    const snap = snapshotBody(shapeId), names = new Set(useAppStore.getState().drawerBoxes.map(b => b.name));
+    let name = type === 'metal' ? 'Sample metal box' : 'Sample box';
+    for (let n = 2; names.has(name); n++) name = `${type === 'metal' ? 'Sample metal box' : 'Sample box'} ${n}`;
+    if (snap) box = { id: genId('dbox'), name, config: drawerConfigOf(shapeById(shapeId)) ?? cfg, size: { w: sz.w, h: sz.h, d: sz.d }, snapshot: snap, createdAt: Date.now(), updatedAt: Date.now() };
+  } catch (e) { console.warn('[YAGO][ÇEKMECE] örnek kasa kurulamadı:', e); }
+  finally {
+    if (stash) await leaveWorld().catch(e => console.warn('[YAGO][ÇEKMECE] sahne geri alınamadı:', e));
+    busy = false; dropBackdrop();
+  }
+  if (box) await saveDrawerBoxes([...useAppStore.getState().drawerBoxes, box]);
+  return box;
+}
+/** Eksikleri tamamlar: örnek ray (anında) + o rayın tipinde örnek kasa (birkaç saniye). Açık çekmece akışı ve kapak kartı aynen geri gelir;
+ *  seçim yapılmışsa önizleme doğrudan yan görünüşe geçer, örnekler seçili gelir. Kasa kurulamazsa aynı tipte ikinci kez denenmez. */
+export async function ensureDrawerSamples(): Promise<void> {
+  const get = useAppStore.getState, st0 = get();
+  if (st0.drawerSampleBusy || busy || st0.drawerEdit) return;
+  const fit = st0.drawerFit, need = sampleNeeds(st0);
+  if (!need.rail && !need.box) return;
+  useAppStore.setState({ drawerSampleBusy: true });
+  try {
+    if (need.rail) await saveDrawerRail({ ...newDrawerRail('wood'), name: 'Sample rail' });
+    const rails = get().drawerRails, rail = rails.find(r => r.id === fit?.railId) ?? rails[0];
+    let box = get().drawerBoxes.find(b => b.config.type === need.type) ?? null;
+    if (need.box) { _sampleTried.add(need.type); box = await withEngineSession('Adding a sample drawer box', () => buildSampleBox(need.type)); }
+    if (!fit || !shapeById(fit.shapeId) || !get().doorGroups.some(g => g.id === fit.groupId)) return;
+    // Kasa kurulurken sahne değişti (seçimler düştü): gövde, kapak kartı ve akış geri kurulur.
+    if (get().selectedShapeId !== fit.shapeId) useAppStore.setState({ selectedShapeId: fit.shapeId });
+    get().setDrawerFit(null);
+    get().setDrawerFit({ ...fit, railId: rail.id, boxId: box?.id ?? null, stage: fit.picks.length ? 'setup' : 'pick' });
+  } finally { useAppStore.setState({ drawerSampleBusy: false }); }
+}
 export function renameDrawerWorkshop(name: string): void {
   const st = useAppStore.getState(); if (st.drawerEdit) st.setDrawerEdit({ ...st.drawerEdit, name });
 }
@@ -1228,11 +1286,21 @@ export function drawerFrontsOf(shapeId: string, st = useAppStore.getState()): Dr
   out.forEach((f, k) => { f.label = `Drawer ${k + 1}`; });
   return out;
 }
-/** ÜST ÜSTE BLOK: aynı kapak grubunda, aynı kolonda (enine örtüşen) duran çekmece kapakları. */
+/** Aynı kolonda mı (enine örtüşen kapaklar): yan görünüş bir kolondan kesilir. */
+const sameColumn = (a: DrawerFrontInfo, b: DrawerFrontInfo): boolean => {
+  const u = planeAxes(a.axis).u, w = (x: CavityBox) => x.max[u] - x.min[u];
+  return Math.min(a.box.max[u], b.box.max[u]) - Math.max(a.box.min[u], b.box.min[u]) > 0.5 * Math.min(w(a.box), w(b.box));
+};
+/** BLOK: aynı kapak grubunda birbirine KOMŞU duran çekmece kapaklarının tamamı — üst üste de yan yana da (arada yalnız derz / dikme / raf
+ *  kalınlığı kadar boşluk). Komşuluk zincirlenir: 2 kolon × 3 sıra tek bloktur. Arada başka tipte kapak varsa blok orada biter. */
 export function drawerFrontBlock(fronts: DrawerFrontInfo[], key: string): string[] {
   const f = fronts.find(x => x.key === key); if (!f) return [];
-  const u = planeAxes(f.axis).u, w = (b: CavityBox) => b.max[u] - b.min[u];
-  return fronts.filter(o => o.groupId === f.groupId && Math.min(o.box.max[u], f.box.max[u]) - Math.max(o.box.min[u], f.box.min[u]) > 0.5 * Math.min(w(o.box), w(f.box))).map(o => o.key);
+  const u = planeAxes(f.axis).u, GAP = 45;
+  const lap = (a: CavityBox, b: CavityBox, i: number) => Math.min(a.max[i], b.max[i]) - Math.max(a.min[i], b.min[i]);
+  const near = (a: DrawerFrontInfo, b: DrawerFrontInfo) => { const lu = lap(a.box, b.box, u), ly = lap(a.box, b.box, 1); return (lu > 1 && ly > -GAP) || (ly > 1 && lu > -GAP); };
+  const pool = fronts.filter(o => o.groupId === f.groupId && o.axis === f.axis), seen = new Set([f.key]), queue = [f];
+  for (let q = queue.shift(); q; q = queue.shift()) for (const o of pool) if (!seen.has(o.key) && near(q, o)) { seen.add(o.key); queue.push(o); }
+  return pool.filter(o => seen.has(o.key)).map(o => o.key);
 }
 /** Son yerleştirmede kullanılan seçimler (tarayıcıda saklanır): akış bunlarla açılır — aynı ray / kasa tekrar tekrar seçilmesin. */
 const FIT_LAST_KEY = 'yago.drawerFit.last';
@@ -1244,9 +1312,9 @@ function rememberFit(f: DrawerFit): void {
 /** Akıştaki kapaklar: yalnız akışın açıldığı kapak grubunun çekmece kapakları (etiketler gövdedeki sırayla aynı). */
 export const fitFrontsOf = (fit: Pick<DrawerFit, 'shapeId' | 'groupId'>, st = useAppStore.getState()): DrawerFrontInfo[] =>
   drawerFrontsOf(fit.shapeId, st).filter(f => f.groupId === fit.groupId);
-/** Akışı başlat (kapak kartı › Behind doors › Drawer): o kapak grubunun çekmece kapakları kartın önizlemesinde seçilir.
+/** Akışı başlat (kapak kartında çekmece kapağının rozetine ilk tık — `pickDrawerFront` çağırır): o kapak grubunun çekmece kapakları seçilir.
  *  Son kullanılan (yoksa ilk) ray + aynı tipte kasa önceden seçili gelir. */
-export function beginDrawerFit(shapeId: string, groupId: string): void {
+function beginDrawerFit(shapeId: string, groupId: string): void {
   const st = useAppStore.getState(), last = fitLast();
   const rail = st.drawerRails.find(r => r.id === last.railId) ?? st.drawerRails[0] ?? null;
   const box = rail ? st.drawerBoxes.find(b => b.id === last.boxId && b.config.type === rail.type) ?? st.drawerBoxes.find(b => b.config.type === rail.type) ?? null : null;
@@ -1282,7 +1350,7 @@ function unitSettingsOf(fronts: DrawerFrontInfo[], keys: string[]): Partial<Draw
     && Math.abs(u.boxHeight - u0.boxHeight) < 0.05 && u.maxLength === u0.maxLength);
   return same ? { railId: u0.railId, boxId: u0.boxId, frontBottom: u0.frontBottom, boxHeight: u0.boxHeight, maxLength: u0.maxLength } : {};
 }
-/** ÖNİZLEMEDE (ya da sahnede) KAPAĞA TIK: 1. tık üst üste bloğun tamamını, aynı kapağa 2. tık yalnız o kapağı seçer, 3. tık seçimi kaldırır.
+/** ÖNİZLEMEDE (ya da sahnede) KAPAĞA TIK: 1. tık komşu bloğun tamamını (üst üste + yan yana), aynı kapağa 2. tık yalnız o kapağı seçer, 3. tık seçimi kaldırır.
  *  Shift / Ctrl tek tek ekler / çıkarır (`last` = null → önizleme kendiliğinden yana dönmez). */
 export function clickDrawerFront(key: string, additive = false): void {
   const st = useAppStore.getState(), fit = st.drawerFit; if (!fit || fit.stage !== 'pick') return;
@@ -1290,11 +1358,33 @@ export function clickDrawerFront(key: string, additive = false): void {
   const ref = (k: string) => { const x = fronts.find(o => o.key === k)!; return { groupId: x.groupId, leafId: x.leafId }; };
   const has = (k: string) => fit.picks.some(p => drawerFrontKey(p.groupId, p.leafId) === k);
   const take = (keys: string[], last: DrawerFit['last']) => st.patchDrawerFit({ picks: keys.map(ref), last, ...unitSettingsOf(fronts, keys) });
-  if (additive) { take(has(key) ? fit.picks.map(p => drawerFrontKey(p.groupId, p.leafId)).filter(k => k !== key) : [...fit.picks.map(p => drawerFrontKey(p.groupId, p.leafId)), key], null); return; }
+  if (additive) {
+    const keys = has(key) ? fit.picks.map(p => drawerFrontKey(p.groupId, p.leafId)).filter(k => k !== key) : [...fit.picks.map(p => drawerFrontKey(p.groupId, p.leafId)), key];
+    if (keys.length) take(keys, null); else st.setDrawerFit(null);
+    return;
+  }
   const block = drawerFrontBlock(fronts, key), same = !!fit.last && drawerFrontKey(fit.last.groupId, fit.last.leafId) === key;
-  if (same && fit.last!.single) { st.patchDrawerFit({ picks: [], last: null }); return; }
+  if (same && fit.last!.single) { st.setDrawerFit(null); return; }   // seçim kalktı: ayrı bir kip yok, akış kapanır
   if (same && block.length > 1) { take([key], { ...ref(key), single: true }); return; }
   take(block, { ...ref(key), single: block.length === 1 });
+}
+
+/** KAPAĞIN ÜSTÜNDEKİ ROZETE TIK (kapak kartının önizlemesi): akış kapalıysa (ya da başka kartta açıksa) bu kapak grubu için açılır, sonra tık
+ *  uygulanır — ayrı bir "Drawer" düğmesi yoktur. Yan görünüş açıkken gelen tık önce öne döndürür. */
+export function pickDrawerFront(shapeId: string, groupId: string, leafId: string, additive = false): void {
+  const st = useAppStore.getState(), cur = st.drawerFit;
+  if (cur && cur.groupId !== groupId) st.setDrawerFit(null);
+  if (!useAppStore.getState().drawerFit) beginDrawerFit(shapeId, groupId);
+  else if (cur?.stage === 'setup') st.patchDrawerFit({ stage: 'pick' });
+  clickDrawerFront(drawerFrontKey(groupId, leafId), additive);
+}
+/** YAN GÖRÜNÜŞTE SEÇİM (sekmeler / resimdeki çekmeceye tık): `key` = yalnız o çekmece (2. tık) · null = bloğun tamamı. Yan görünüş açık kalır. */
+export function setFitPicks(key: string | null): void {
+  const st = useAppStore.getState(), fit = st.drawerFit; if (!fit) return;
+  const fronts = fitFrontsOf(fit, st), ref = (f: DrawerFrontInfo) => ({ groupId: f.groupId, leafId: f.leafId });
+  const anchorRef = fit.last ?? fit.picks[0], anchor = fronts.find(f => f.key === (key ?? (anchorRef ? drawerFrontKey(anchorRef.groupId, anchorRef.leafId) : ''))); if (!anchor) return;
+  const keys = key ? [key] : drawerFrontBlock(fronts, anchor.key);
+  st.patchDrawerFit({ picks: keys.map(k => ref(fronts.find(f => f.key === k)!)), last: { ...ref(anchor), single: keys.length === 1 }, ...unitSettingsOf(fronts, keys) });
 }
 
 // ───────── ÇÖZÜM: kapak + ray + kasa → yerler ve ölçüler (saf hesap; önizleme, yerleştirme, delikler ve eşitleme aynı sonucu okur) ─────────
@@ -1432,15 +1522,20 @@ export interface DrawerSideDrawer {
 }
 export interface DrawerSideScene extends DrawerSideRect {
   fronts: Array<DrawerSideRect & { key: string; label: string; picked: boolean }>; cuts: DrawerSideRect[]; drawers: DrawerSideDrawer[];
+  /** tıklanan kapağın bloğu (üst üste + yan yana komşular): yan görünüşün "All · 1 · 2 …" sekmeleri. Kesit yalnız tıklanan kapağın kolonundandır. */
+  block: Array<{ key: string; label: string; picked: boolean }>;
 }
 export function drawerSideScene(fit: DrawerFit, st = useAppStore.getState()): DrawerSideScene | null {
   const parent = shapeById(fit.shapeId, st.shapes), body = parent ? bodyLocalBox(parent) : null;
-  const fronts = fitFrontsOf(fit, st), picked = new Set(fit.picks.map(p => drawerFrontKey(p.groupId, p.leafId))), first = fronts.find(f => picked.has(f.key));
+  const fronts = fitFrontsOf(fit, st), picked = new Set(fit.picks.map(p => drawerFrontKey(p.groupId, p.leafId)));
+  const lastKey = fit.last ? drawerFrontKey(fit.last.groupId, fit.last.leafId) : '', first = fronts.find(f => f.key === lastKey && picked.has(f.key)) ?? fronts.find(f => picked.has(f.key));
   if (!parent || !body || !first || first.axis === 1) return null;
   const ax = first.axis as 0 | 2, inward = -first.side, u = planeAxes(ax).u as 0 | 2, inner = first.side > 0 ? first.box.min[ax] : first.box.max[ax];
   const X = (c: number) => (c - inner) * inward;
   const rect = (b: { min: number[]; max: number[] }): DrawerSideRect => { const a = X(b.min[ax]), c = X(b.max[ax]); return { x0: Math.min(a, c), x1: Math.max(a, c), y0: b.min[1], y1: b.max[1] }; };
-  const block = new Set([...drawerFrontBlock(fronts, first.key), ...picked]), shown = fronts.filter(f => block.has(f.key)), sel = shown.filter(f => picked.has(f.key));
+  // Kesit tıklanan kapağın KOLONUNDAN: blokta yan yana kolonlar varsa öbürleri resimde üst üste binerdi (ayarlar yine seçili hepsine uygulanır).
+  const blockKeys = drawerFrontBlock(fronts, first.key), inBlock = new Set(blockKeys);
+  const shown = fronts.filter(f => sameColumn(f, first) && (inBlock.has(f.key) || picked.has(f.key))), sel = shown.filter(f => picked.has(f.key));
   // Kadraj: seçili kapaklar + üstte / altta biraz komşu (taban, tavan, öteki çekmece görünsün); derinlikte kapağın dış yüzünden gövdenin arkasına.
   const yLo = Math.min(...shown.map(f => f.box.min[1]), body.min[1]), yHi = Math.max(...shown.map(f => f.box.max[1]), body.max[1]);
   const y0 = Math.max(yLo, Math.min(...sel.map(f => f.box.min[1])) - 70), y1 = Math.min(yHi, Math.max(...sel.map(f => f.box.max[1])) + 70);
@@ -1466,7 +1561,10 @@ export function drawerSideScene(fit: DrawerFit, st = useAppStore.getState()): Dr
       free: s.free, backX: s.ok ? X(s.back) : x1,
     }];
   });
-  return { x0, x1, y0, y1, fronts: shown.map(f => ({ ...rect(f.box), key: f.key, label: f.label, picked: picked.has(f.key) })), cuts, drawers };
+  return {
+    x0, x1, y0, y1, fronts: shown.map(f => ({ ...rect(f.box), key: f.key, label: f.label, picked: picked.has(f.key) })), cuts, drawers,
+    block: fronts.filter(f => inBlock.has(f.key)).map(f => ({ key: f.key, label: f.label, picked: picked.has(f.key) })),
+  };
 }
 
 /** RAY DELİKLERİ → kesiciler (gövde-yerel): iki rayın delikleri kendi yan sınırına doğru delinir; PanelEngine son geçişte panelden çıkarır. */

@@ -507,11 +507,11 @@ function useModeGuide(): SceneToolStatus | null {
   if (s.backPickMode) return pick('Back', 'Rear face', 'Click a rear face of the body — the back panel fills it (type on the left)', s.backPickCandidates.length, s.backPickIndex);
   if (s.plinthPickMode) return pick('Plinth', 'Volume', 'Click the body — the volume for the leg set is highlighted (height and leg set on the left)',
     s.plinthPickCandidates.length, s.plinthPickIndex);
-  // Çekmece: akış kapak kartının içinde (Behind doors › Drawer) — önce ön görünüşte kapak seçilir, sonra önizleme yana döner.
+  // Çekmece: akış kapak kartının içinde — çekmece kapağının üstündeki rozetle açılır, önizleme yana döner.
   if (s.drawerFit) return s.drawerFit.stage === 'pick'
     ? { label: 'Drawer', type: null, steps: ['Fronts', 'Rail · box', 'Place'], step: 0,
-        text: 'Click a drawer front in the door card — the whole stack is taken; click it again for only that drawer', keys: [gk('Shift + click', 'add / remove one'), ...exit] }
-    : { label: 'Drawer', type: null, steps: ['Fronts', 'Rail · box', 'Place'], step: 1, text: 'Side view — choose the rail and the box, set A and B, then Place', keys: [gk('Esc', 'back')] };
+        text: 'Drawer fronts chosen — click the same one again for only that drawer', keys: [gk('Shift + click', 'add / remove one'), ...exit] }
+    : { label: 'Drawer', type: null, steps: ['Fronts', 'Rail · box', 'Place'], step: 1, text: 'Side view in the door card — 1 rail · 2 drawer box · 3 position, then Place', keys: [gk('Esc', 'back')] };
   if (s.quickBodyMode) return { label: 'Quick body', type: null, steps: ['Settings', 'Apply'], step: 0,
     text: 'Choose the corner joints, base and back on the left, then Apply', keys: exit };
   return null;

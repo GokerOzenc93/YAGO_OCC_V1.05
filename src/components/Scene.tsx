@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import React, { useMemo, useRef, useEffect, useState, useCallback, useLayoutEffect } from 'react';
 import { Line, TransformControls, PerspectiveCamera, OrthographicCamera, Html, OrbitControls, GizmoHelper } from '@react-three/drei';
-import { useThree, useFrame, Canvas, type ThreeEvent } from '@react-three/fiber';
+import { useThree, useFrame, Canvas } from '@react-three/fiber';
 import { RefreshCw, MoveVertical, Move, PenLine, Trash2, ArrowLeftRight } from 'lucide-react';
 import {
   type DoorGroup, engineLoad, entryGate, sceneSwap, useAppStore, shapeById, useStoreFields, ViewMode, type VirtualFace, childPanelsOf, vfOfPanel, type CavityPick,
@@ -39,7 +39,7 @@ import {
 import { panelStampsRegions, panelStepRotation } from './PanelEngine';
 import {
   drawerActiveVf, drawerConfigOf, drawerCornersFor, drawerDoorStandIn, swapDrawerCorner, type DrawerCornerMark, drawerSlotBoxes, drawerSlotLabel, drawerSlotOn, drawerSlotVf, drawerSlotVfs, drawerSlotsOf, selectedDrawerSlot, setDrawerSlotOn, selectDrawerSlot,
-  toggleDrawerTool, type DrawerFrontInfo, type DrawerSolve, clickDrawerFront, drawerFrontKey, fitFrontsOf, drawerUnitHost, railProfileNow, solveDrawerFit, solveDrawerUnit,
+  toggleDrawerTool, type DrawerFrontInfo, type DrawerSolve, drawerFrontKey, fitFrontsOf, drawerUnitHost, railProfileNow, solveDrawerFit, solveDrawerUnit,
   unitStandInDoorVfs,
 } from './DrawerService';
 import { ErrorBoundary, MONO_FONT, UI_FONT } from './Ui';
@@ -4956,98 +4956,18 @@ export const DrawerUnitRails: React.FC<{ shape: { id: string } }> = ({ shape }) 
     </>
   );
 };
-/** Kamerayı hedefe süzdürür: bakış yönü küre üzerinde döner (hedefe yaklaşıp uzaklaşmadan), uzaklık ve hedef doğrusal değişir. */
-function useCameraGlide() {
-  const camera = useThree(s => s.camera), invalidate = useThree(s => s.invalidate);
-  const controls = useThree(s => s.controls) as unknown as { target: THREE.Vector3; update: () => void } | null;
-  const anim = useRef<{ t0: number; dur: number; d0: THREE.Vector3; rot: THREE.Quaternion; r0: number; r1: number; q0: THREE.Vector3; q1: THREE.Vector3; z0: number; z1: number } | null>(null);
-  useFrame(() => {
-    const a = anim.current; if (!a || !controls?.target) return;
-    const t = Math.min(1, (performance.now() - a.t0) / a.dur), e = t * t * (3 - 2 * t);
-    const dir = a.d0.clone().applyQuaternion(new THREE.Quaternion().slerp(a.rot, e));
-    controls.target.lerpVectors(a.q0, a.q1, e);
-    camera.position.copy(controls.target).addScaledVector(dir, a.r0 + (a.r1 - a.r0) * e);
-    if (camera instanceof THREE.OrthographicCamera) { camera.zoom = a.z0 + (a.z1 - a.z0) * e; camera.updateProjectionMatrix(); }
-    camera.up.set(0, 1, 0); controls.update(); invalidate();
-    if (t >= 1) anim.current = null;
-  });
-  return useCallback((pos: THREE.Vector3, target: THREE.Vector3, zoom: number | null, dur = 650) => {
-    if (!controls?.target) return;
-    const d0 = camera.position.clone().sub(controls.target), d1 = pos.clone().sub(target), r0 = d0.length() || 1, r1 = d1.length() || 1;
-    const z = (camera as THREE.OrthographicCamera).zoom ?? 1;
-    anim.current = { t0: performance.now(), dur, d0: d0.normalize(), rot: new THREE.Quaternion().setFromUnitVectors(d0.clone().normalize(), d1.normalize()), r0, r1, q0: controls.target.clone(), q1: target.clone(), z0: z, z1: zoom ?? z };
-  }, [camera, controls]);
-}
-/** Yandan bakış: seçili çekmecelerin kapak → arka bölgesi kadraja alınır. Bölge / gövde dönüşümü değişmedikçe kamera yeniden oynamaz. */
-function DrawerFitCamera({ active, parent, region, ez }: { active: boolean; parent: Shape; region: { min: Vec3; max: Vec3 } | null; ez: Vec3 }) {
-  const camera = useThree(s => s.camera), size = useThree(s => s.size);
-  const controls = useThree(s => s.controls) as unknown as { target: THREE.Vector3; update: () => void } | null;
-  const glide = useCameraGlide();
-  const saved = useRef<{ pos: THREE.Vector3; target: THREE.Vector3; zoom: number; view: ViewMode } | null>(null);
-  const framed = useRef('');
-  const key = active && region ? `${region.min.map(round1).join(',')}|${region.max.map(round1).join(',')}|${ez.join(',')}|${parent.position.join(',')}|${parent.rotation.join(',')}` : '';
-  const restore = useCallback((animate: boolean) => {
-    const s = saved.current; if (!s) return;
-    saved.current = null;
-    useAppStore.getState().setViewMode(s.view);
-    if (animate) glide(s.pos, s.target, s.zoom, 520);
-    else if (controls?.target) {
-      camera.position.copy(s.pos); controls.target.copy(s.target);
-      if (camera instanceof THREE.OrthographicCamera) { camera.zoom = s.zoom; camera.updateProjectionMatrix(); }
-      controls.update();
-    }
-  }, [camera, controls, glide]);
-  useEffect(() => {
-    if (!controls?.target) return;
-    if (!key || !region) { framed.current = ''; restore(true); return; }
-    // Aynı bölge için yalnız BİR KEZ kadrajlanır: yön küpüne tıklanınca (kamera ortografiğe geçer → denetim yenilenir) kullanıcının seçtiği
-    // bakış korunur, kamera eski yandan bakışa geri süzülmez.
-    if (framed.current === key) return;
-    framed.current = key;
-    if (!saved.current) {
-      const st = useAppStore.getState();
-      saved.current = { pos: camera.position.clone(), target: controls.target.clone(), zoom: (camera as THREE.OrthographicCamera).zoom ?? 1, view: st.viewMode };
-      if (st.viewMode !== ViewMode.XRAY) st.setViewMode(ViewMode.XRAY);   // yan panelin arkasındaki ray + kasa görünsün
-    }
-    const m = getShapeMatrix(parent), rotOnly = new THREE.Matrix4().extractRotation(m);
-    const c = new THREE.Vector3((region.min[0] + region.max[0]) / 2, (region.min[1] + region.max[1]) / 2, (region.min[2] + region.max[2]) / 2).applyMatrix4(m);
-    const front = new THREE.Vector3(...ez).applyMatrix4(rotOnly).normalize(), up = new THREE.Vector3(0, 1, 0).applyMatrix4(rotOnly).normalize();
-    // Kamera: kapak solda, arka sağda kalacak yanda; hafifçe önden ve yukarıdan (derinlik hissi kalsın).
-    const dir = new THREE.Vector3().crossVectors(up, front).normalize().addScaledVector(front, 0.2).addScaledVector(up, 0.16).normalize();
-    const R = Math.hypot(region.max[0] - region.min[0], region.max[1] - region.min[1], region.max[2] - region.min[2]) / 2;
-    const tall = size.width > 0 && size.height > size.width ? size.height / size.width : 1;
-    const dist = camera instanceof THREE.PerspectiveCamera ? (R / Math.sin(THREE.MathUtils.degToRad(camera.fov) / 2)) * 1.12 * tall : Math.max(2000, R * 6);
-    glide(c.clone().addScaledVector(dir, dist), c, camera instanceof THREE.OrthographicCamera ? Math.min(size.width, size.height) / (R * 2.5) : null);
-  }, [key, controls]);   // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => () => restore(false), []);   // eslint-disable-line react-hooks/exhaustive-deps
-  return null;
-}
-function DrawerFrontPick({ front, picked, hot, live, done, onPick, onHover }: {
-  front: DrawerFrontInfo; picked: boolean; hot: boolean; /** tıklanır mı (pick aşaması) */ live: boolean; done: boolean; onPick: (add: boolean) => void; onHover: (h: boolean) => void;
-}) {
-  const gl = useThree(s => s.gl);
+/** Akışta seçili çekmece kapağının sahnedeki işareti: turuncu saydam kutu + kenar çizgileri (tıklanmaz; seçim kapak kartının önizlemesinde). */
+function DrawerFrontMark({ front }: { front: DrawerFrontInfo }) {
   const b = front.box, g = 1.2;
   const size: Vec3 = [b.max[0] - b.min[0] + g, b.max[1] - b.min[1] + g, b.max[2] - b.min[2] + g], mid: Vec3 = [(b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2, (b.min[2] + b.max[2]) / 2];
   const edges = useMemo(() => boxEdgePoints(b.min as Vec3, b.max as Vec3), [b.min[0], b.min[1], b.min[2], b.max[0], b.max[1], b.max[2]]);   // eslint-disable-line react-hooks/exhaustive-deps
-  const color = picked ? FIT_INK : done ? FIT_BOX : '#57534e';
   return (
     <>
-      <mesh position={mid} renderOrder={XRAY_EDGE.order - 1} {...(live ? {
-        onClick: (e: ThreeEvent<MouseEvent>) => { e.stopPropagation(); onPick(e.nativeEvent.shiftKey || e.nativeEvent.ctrlKey || e.nativeEvent.metaKey); },
-        onPointerDown: stopEvent, onDoubleClick: stopEvent,
-        onPointerOver: (e: ThreeEvent<PointerEvent>) => { e.stopPropagation(); onHover(true); gl.domElement.style.cursor = 'pointer'; }, onPointerOut: () => { onHover(false); gl.domElement.style.cursor = ''; },
-      } : { raycast: noRaycast })}>
+      <mesh position={mid} renderOrder={XRAY_EDGE.order - 1} raycast={noRaycast}>
         <boxGeometry args={size} />
-        <meshBasicMaterial color={color} transparent opacity={picked ? (hot ? 0.42 : 0.3) : hot ? 0.22 : live ? 0.06 : 0} depthWrite={false} />
+        <meshBasicMaterial color={FIT_INK} transparent opacity={0.3} depthWrite={false} />
       </mesh>
-      {(picked || hot || live) && <Line points={edges} segments color={color} lineWidth={picked ? 2.4 : hot ? 1.8 : 1} transparent opacity={picked || hot ? 1 : 0.55} depthTest={false} renderOrder={XRAY_EDGE.order} raycast={noRaycast} />}
-      {live && (
-        <Html position={mid} center zIndexRange={[870, 890]} style={{ pointerEvents: 'none' }}>
-          <div style={{ ...DRAWER_TAG, background: picked ? FIT_INK : 'rgba(255,253,249,0.94)', color: picked ? '#fff' : done ? '#0f766e' : '#57534e', border: `1px solid ${picked ? FIT_INK : done ? '#99d5cd' : '#ddd6cc'}`, boxShadow: '0 1px 4px rgba(40,30,20,0.18)' }}>
-            {front.label}{done && !picked ? ' ✓' : ''}
-          </div>
-        </Html>
-      )}
+      <Line points={edges} segments color={FIT_INK} lineWidth={2.4} depthTest={false} renderOrder={XRAY_EDGE.order} raycast={noRaycast} />
     </>
   );
 }
@@ -5076,52 +4996,23 @@ function DrawerFitGhost({ solve, rail }: { solve: DrawerSolve; rail: DrawerRail 
     </>
   );
 }
-/** ÇEKMECE AKIŞININ SAHNEDEKİ EŞLİKÇİSİ: akış kapak kartında yürür (ölçüler orada, yan görünüşte girilir — tek yer); sahne aynı anda seçili
- *  kapakları vurgular, yan görünüşte kamerayı yana süzdürür ve ray + kasanın canlı hayaletini gösterir. */
+/** ÇEKMECE AKIŞININ SAHNEDEKİ EŞLİKÇİSİ: akış kapak kartında yürür (seçim, yan görünüş ve ölçüler orada — tek yer). Sahne yerinden OYNAMAZ
+ *  (kamera dönmez, görünüm kipi değişmez); yalnız seçili kapakları vurgular ve ray + kasanın canlı hayaletini panellerin üstüne çizer. */
 function DrawerFitLayer() {
-  const { drawerFit: fit, shapes, drawerFitHover, drawerRails } = useStoreFields('drawerFit', 'shapes', 'drawerFitHover', 'drawerRails');
+  const { drawerFit: fit, shapes, drawerRails } = useStoreFields('drawerFit', 'shapes', 'drawerRails');
   useStoreFields('doorGroups', 'drawerUnits', 'drawerBoxes', 'virtualFaces');
   const [, setTick] = useState(0);
   useEffect(() => onAccessoryGeometry(() => setTick(t => t + 1)), []);
   const parent = fit ? shapeById(fit.shapeId, shapes) : undefined;
-  const lastParent = useRef<Shape | null>(null);
-  if (parent) lastParent.current = parent;
+  if (!fit || !parent) return null;
   const st = useAppStore.getState();
-  const fronts = fit && parent ? fitFrontsOf(fit, st) : [];
-  const picked = new Set((fit?.picks ?? []).map(p => drawerFrontKey(p.groupId, p.leafId)));
-  const setup = !!fit && fit.stage === 'setup' && !!parent;
-  const solves = setup ? solveDrawerFit(fit!, st) : [];
-  const rail = fit ? drawerRails.find(r => r.id === fit.railId) : undefined;
-  // Kadraj: seçili kapakların önünden boşluğun arkasına (çözüm yoksa gövdenin o yöndeki derinliği).
-  let region: { min: Vec3; max: Vec3 } | null = null, ez: Vec3 = [0, 0, 1];
-  if (setup) {
-    const sel = fronts.filter(f => picked.has(f.key));
-    if (sel.length) {
-      const ax = sel[0].axis, side = sel[0].side, pb = (parent!.geometry ? localBboxOf(parent!.geometry) : null);
-      ez = [ax === 0 ? side : 0, 0, ax === 2 ? side : 0];
-      const min: Vec3 = [Infinity, Infinity, Infinity], max: Vec3 = [-Infinity, -Infinity, -Infinity];
-      for (const f of sel) for (let i = 0; i < 3; i++) { min[i] = Math.min(min[i], f.box.min[i]); max[i] = Math.max(max[i], f.box.max[i]); }
-      const back = solves.find(x => x.solve.ok)?.solve.back ?? (pb ? (side > 0 ? pb.min.getComponent(ax) : pb.max.getComponent(ax)) : min[ax] - side * 500);
-      min[ax] = Math.min(min[ax], back); max[ax] = Math.max(max[ax], back);
-      min[1] -= 30; max[1] += 30;
-      region = { min, max };
-    }
-  }
-  const host = parent ?? lastParent.current;
-  if (!host) return null;
+  const picked = new Set(fit.picks.map(p => drawerFrontKey(p.groupId, p.leafId))), fronts = fitFrontsOf(fit, st).filter(f => picked.has(f.key));
+  const setup = fit.stage === 'setup', solves = setup ? solveDrawerFit(fit, st) : [], rail = drawerRails.find(r => r.id === fit.railId);
   return (
-    <>
-      <DrawerFitCamera active={setup} parent={host} region={region} ez={ez} />
-      {fit && parent && (
-        <group position={parent.position} rotation={parent.rotation} scale={parent.scale}>
-          {fronts.map(f => (
-            <DrawerFrontPick key={f.key} front={f} picked={picked.has(f.key)} hot={drawerFitHover === f.key} live={fit.stage === 'pick'} done={!!f.unit}
-              onPick={add => clickDrawerFront(f.key, add)} onHover={h => st.setDrawerFitHover(h ? f.key : null)} />
-          ))}
-          {setup && rail && solves.map(({ front, solve }) => (solve.ok ? <DrawerFitGhost key={front.key} solve={solve} rail={rail} /> : null))}
-        </group>
-      )}
-    </>
+    <group position={parent.position} rotation={parent.rotation} scale={parent.scale}>
+      {fronts.map(f => <DrawerFrontMark key={f.key} front={f} />)}
+      {setup && rail && solves.map(({ front, solve }) => (solve.ok ? <DrawerFitGhost key={front.key} solve={solve} rail={rail} /> : null))}
+    </group>
   );
 }
 

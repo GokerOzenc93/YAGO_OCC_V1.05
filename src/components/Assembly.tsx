@@ -32,7 +32,7 @@ import {
   setDoorEdgeGap, editDoorLeafSize, setDoorLeafGap, doorLayoutSnapshot, restoreDoorLayout, type DoorLayoutSnap, setDoorHalfOverlay, setDoorEdgeOverlay,
   setDoorJointRef, setDoorJointOverlay,
 } from './DoorService';
-import { beginDrawerFit, clickDrawerFront, drawerFrontKey, solveDrawerUnit } from './DrawerService';
+import { pickDrawerFront, solveDrawerUnit } from './DrawerService';
 import {
   round1, localBboxOf, type ExtrudeStep, type TransformStep, updateExtrudeStep, updateTransformStep, deleteExtrudeStep, deleteTransformStep,
   createPanelFromVirtualFace, convertReplicadToThreeGeometry, genId, type Pt, autoLegPoints, edgeRoles, polyExtent, rectPoly, toFacing,
@@ -2932,14 +2932,10 @@ export function DoorBondBadge({ g, onUnbind }: { g: PanelGroup; onUnbind: () => 
   );
 }
 
-/** Çekmece düğmesinin ikonu: kapak tipi şeridindeki Drawer ikonuyla aynı (kulplu kapak). */
-const DrawerActionIcon = ({ size = 12 }: { size?: number }) => <DoorTypeIcon type="drawer" size={size + 2} strokeWidth={1.5} />;
-/** Kapak kartı "Behind doors" satırı — kapakların ARKASINA konanlar, üçü de önizlemeden tıklanarak:
- *  dikme (V derzine) · raf (H derzine) — yalnız dış kapakta · çekmece (tipi Drawer olan kapağın arkasına ray + kasa; `drawer`). */
-export function JointPanelBar({ outer, pick, joints, added, freeParts, onToggle, drawer, onDrawer }: {
+/** Kapak kartı "Between doors" satırı: derze dikme (V derzi) / raf (H derzi) ekleme modu — yalnız dış kapakta.
+ *  (Çekmece buradan eklenmez: tipi Drawer olan kapağın üstündeki rozete tıklanır.) */
+export function JointPanelBar({ outer, pick, joints, added, freeParts, onToggle }: {
   outer: boolean; pick: Ax | null; joints: Record<Ax, number>; added: number; freeParts: number; onToggle: (ax: Ax) => void;
-  /** çekmece kipi: açık mı · karttaki çekmece kapağı sayısı · seçili sayısı · önizleme yan görünüşte mi */
-  drawer: { on: boolean; fronts: number; picked: number; side: boolean }; onDrawer: () => void;
 }) {
   const what = (ax: Ax) => (ax === 'u' ? 'divider' : 'shelf');
   const dir = (ax: Ax) => (ax === 'u' ? 'vertical' : 'horizontal');
@@ -2950,15 +2946,10 @@ export function JointPanelBar({ outer, pick, joints, added, freeParts, onToggle,
   const rm = added ? ' · ✕ Remove to delete' : '';
   return (
     <div className="flex items-center gap-1 mb-1.5">
-      <span className={`shrink-0 pl-0.5 pr-1.5 ${CELL_LABEL}`}>Behind doors</span>
+      <span className={`shrink-0 pl-0.5 pr-1.5 ${CELL_LABEL}`}>Between doors</span>
       <CardAction compact icon={Columns3} label="Divider" active={pick === 'u'} tone="amber" title={title('u')} onClick={() => onToggle('u')} />
       <CardAction compact icon={Rows3} label="Shelf" active={pick === 'v'} tone="amber" title={title('v')} onClick={() => onToggle('v')} />
-      <span data-door-drawer={drawer.on ? 'on' : 'off'} className="flex">
-        <CardAction compact icon={DrawerActionIcon} label="Drawer" active={drawer.on} tone="amber" onClick={onDrawer}
-          title={'Fit a drawer — rails and a drawer box — behind a drawer front: click the front in the picture below (first click = the whole stack, '
-            + 'again = only that one). The picture then turns to the side view, where you choose the rail and the box and set the box position and height.'} />
-      </span>
-      {pick && !drawer.on && (
+      {pick && (
         <DockStatus ready={outer && freeParts > 0}
           text={!outer ? 'Outer doors only'
             : !joints[pick] ? `No ${dir(pick)} joint — split the door first`
@@ -2966,14 +2957,6 @@ export function JointPanelBar({ outer, pick, joints, added, freeParts, onToggle,
             : `Every part of the ${dir(pick)} joint${joints[pick] > 1 ? 's' : ''} already has a ${what(pick)}${rm}`}
           title={'The highlighted gaps between doors are the joints you can place the panel at — a joint crossed by a divider / shelf is split into parts, '
             + 'each part takes its own panel (its own row in the list). A panel already added between doors shows ✕ Remove. Esc cancels.'} />
-      )}
-      {drawer.on && (
-        <DockStatus ready={drawer.fronts > 0}
-          text={!drawer.fronts ? 'Set a door type to Drawer'
-            : drawer.side ? `Side view · ${drawer.picked} drawer${drawer.picked === 1 ? '' : 's'}`
-            : drawer.picked ? `${drawer.picked} chosen` : 'Click a drawer front'}
-          title={'Drawer fronts are marked in the picture: "+ Drawer" = empty, "✓" = already fitted. First click takes the whole stack, clicking the same '
-            + 'front again takes only that drawer; Shift/Ctrl+click adds or removes one. Esc goes one step back.'} />
       )}
     </div>
   );
@@ -3087,8 +3070,8 @@ export function AssemblyPanel({ drawerStep: DrawerStep }: {
     'doorGroups', 'selectedDoorGroupId', 'doorRefPickGroupId', 'backGroups', 'selectedBackGroupId', 'backRefPickGroupId', 'quickBodyMode', 'quickBodyConfig',
     'quickBodyBusy', 'plinthSets', 'faceExtrudePlinthId', 'raycastMode', 'doorPickMode', 'backPickMode', 'plinthPickMode', 'sceneExtrudePanelId', 'sceneExtrudePlane',
   );
-  // Çekmece akışı kapak kartında yaşar (Behind doors › Drawer): kart / gövde seçimi değişirse akış kapanır.
-  const { drawerFit, drawerUnits } = useStoreFields('drawerFit', 'drawerUnits');
+  // Çekmece akışı kapak kartında yaşar (çekmece kapağının üstündeki rozetle açılır): kart / gövde seçimi değişirse akış kapanır.
+  const { drawerFit, drawerUnits, drawerSampleBusy } = useStoreFields('drawerFit', 'drawerUnits', 'drawerSampleBusy');
   useStoreFields('drawerRails', 'drawerBoxes');   // rozetlerdeki ray boyu bunlara bağlı
   useEffect(() => {
     if (drawerFit && (selectedDoorGroupId !== drawerFit.groupId || selectedShapeId !== drawerFit.shapeId)) useAppStore.getState().setDrawerFit(null);
@@ -3840,9 +3823,8 @@ export function AssemblyPanel({ drawerStep: DrawerStep }: {
         const typeHint = rg.picked.length ? `${typeTargets.length} / ${allLeafIds.length}` : allLeafIds.length === 1 ? '1 door' : `All · ${allLeafIds.length}`;
         const refMode = doorRefPickGroupId === g.id;
         const splitMode: SplitMode = refMode ? 'ref' : doorSplitMode?.id === g.id ? doorSplitMode.mode : 'count';
-        // ÇEKMECE KİPİ (Behind doors › Drawer): akış bu kartta; öteki kiplerle (Panel ref · araya dikme / raf) karşılıklı dışlar.
+        // ÇEKMECE ATAMA: akış bu kartta, çekmece kapağının üstündeki rozetle açılır; öteki kipler / bölge seçimi akışı kapatır.
         const fit = drawerFit?.groupId === g.id ? drawerFit : null, fitOff = () => { if (fit) useAppStore.getState().setDrawerFit(null); };
-        const drawerCount = leaves.filter(l => l.type === 'drawer').length;
         const pickSplitMode = (m: SplitMode) => {
           fitOff();
           if (m === 'ref') { setDoorAddPick(null); setDoorRefPickGroupId(g.id); return; }
@@ -3882,17 +3864,15 @@ export function AssemblyPanel({ drawerStep: DrawerStep }: {
           + 'the number of pieces is derived from the region length (nearest fit, equal pieces) and re-derived when the body resizes. '
           + 'Clear it (× or empty + Enter) to cancel the target — the current pieces stay.';
         const splitScope = rg.regionName;
-        const toggleDrawer = () => {
-          if (fit) { fitOff(); return; }
-          if (refMode) setDoorRefPickGroupId(null);
-          setDoorAddPick(null); setDoorNodeSel(null);
-          beginDrawerFit(g.shapeId, g.id);
-        };
-        const drawerPick = fit ? {
-          picked: fit.picks.map(p => p.leafId),
+        const drawerPick = {
+          picked: fit ? fit.picks.map(p => p.leafId) : [],
           placed: Object.fromEntries(drawerUnits.filter(u => u.doorGroupId === g.id).map(u => { const sv = solveDrawerUnit(u); return [u.leafId, sv.ok ? `Rail ${fmt1(sv.length)}` : 'Does not fit']; })),
-          onPick: (leafId: string, add: boolean) => clickDrawerFront(drawerFrontKey(g.id, leafId), add),
-        } : null;
+          onPick: (leafId: string, add: boolean) => {
+            if (refMode) setDoorRefPickGroupId(null);
+            setDoorAddPick(null); setDoorNodeSel(null);
+            pickDrawerFront(g.shapeId, g.id, leafId, add);
+          },
+        };
         const sideView = fit?.stage === 'setup';
         return <>
           {/* Yan görünüşte (çekmece: ray + kasa) kapağın kendi ayarları katlanır — önizleme ve çekmece seçimleri öne gelir. */}
@@ -3938,10 +3918,9 @@ export function AssemblyPanel({ drawerStep: DrawerStep }: {
           <JointPanelBar outer={g.placement === 'outer'} pick={addPick} onToggle={toggleAddPick}
             joints={{ u: joints.filter(j => j.axis === 'u').length, v: joints.filter(j => j.axis === 'v').length }}
             added={addPick ? panelGroups.filter(pg => pg.doorBond?.doorGroupId === g.id && pg.axis === planeAx[addPick]).length : 0}
-            freeParts={addPick ? doorJointParts(joints, addObstacles ?? nearPanels, addPick).reduce((a, p) => a + p.free.length, 0) : 0}
-            drawer={{ on: !!fit, fronts: drawerCount, picked: fit?.picks.length ?? 0, side: !!sideView }} onDrawer={toggleDrawer} />
+            freeParts={addPick ? doorJointParts(joints, addObstacles ?? nearPanels, addPick).reduce((a, p) => a + p.free.length, 0) : 0} />
           {(() => {
-            // Çekmece kipinde şema bölge seçmez: çekmece kapakları rozetle işaretlenir, tık çekmeceyi seçer (DrawerStep önizlemeyi yana döndürür).
+            // Çekmece kapaklarının üstünde rozet durur; rozete tık çekmeceyi seçer (DrawerStep önizlemeyi yana döndürür), başka yere tık bölge seçer.
             const schem = (
           <DoorSchematic group={g} selectedIndex={fit ? -1 : selIdx(g.memberVfIds)} selectedNodes={fit ? [] : rg.picked} drawerPick={drawerPick}
             memberLabels={memberLabels(label, members, g.memberVfIds)} cuts={parent ? collectDoorCuts(parent, shapes, virtualFaces) : []}
@@ -3959,7 +3938,7 @@ export function AssemblyPanel({ drawerStep: DrawerStep }: {
             onEdgeOverlay={(edge, mode) => { void setDoorEdgeOverlay(g.id, edge, mode); }}
             onAlignJoint={(sid, k, vfId, a) => { void setDoorJointRef(g.id, sid, k, vfId, a); }}
             onJointOverlay={(sid, k, vfId, a) => { void setDoorJointOverlay(g.id, sid, k, vfId, a); }}
-            onPathClick={fit ? () => {} : rg.onPathClick} />
+            onPathClick={(path, add) => { fitOff(); rg.onPathClick(path, add); }} />
             );
             return DrawerStep ? <DrawerStep group={g}>{schem}</DrawerStep> : schem;
           })()}
@@ -4185,8 +4164,18 @@ export function AssemblyPanel({ drawerStep: DrawerStep }: {
   };
 
   return (
-    <div className="flex flex-col h-full min-h-0">
+    <div className="relative flex flex-col h-full min-h-0">
       <style>{LIST_CSS}</style>
+      {/* Örnek kasa kurulurken (birkaç saniye) sahne kenara alınır: liste o sırada örnek kasanın panellerini gösterirdi — üstü örtülür. */}
+      {drawerSampleBusy && (
+        <div className="absolute inset-0 z-10 bg-[#f8f6f2] flex items-start justify-center pt-16" data-sample-busy>
+          <div className="text-center">
+            <div className="mx-auto mb-2 w-6 h-6 rounded-full border-2 border-[#e3ddd4] border-t-[#ea580c] animate-spin" />
+            <div className="text-[12.5px] font-semibold text-stone-800">Adding a sample rail and drawer box…</div>
+            <div className="text-[11px] text-stone-500 mt-0.5">once — they stay in Accessories</div>
+          </div>
+        </div>
+      )}
       <PlacementDocks shape={selectedShape} />
       {selectedShape ? (
         <div className="flex-1 min-h-0 overflow-y-auto">

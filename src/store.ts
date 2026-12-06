@@ -777,9 +777,9 @@ export interface DrawerUnit {
   /** en uzun denenecek ray boyu (yoksa en uzundan başlanır) */ maxLength: number | null;
   bodyId: string | null; createdAt: number;
 }
-/** ÇEKMECE YERLEŞTİRME AKIŞI — KAPAK KARTININ İÇİNDE (Doors › Behind doors › Drawer; `groupId` = kartı açık kapak grubu):
- *  'pick' = kartın ön görünüşünde çekmece kapağı seç (1. tık blok, 2. tık tek kapak) · 'setup' = önizleme yan görünüşe döner; ray + kasa + konum.
- *  `picks` = seçili kapak yaprakları. */
+/** ÇEKMECE YERLEŞTİRME AKIŞI — KAPAK KARTININ İÇİNDE, ayrı düğme yok (`groupId` = kartı açık kapak grubu): önizlemede çekmece kapağının
+ *  üstündeki rozete tıklanır. 'pick' = seçim yapıldı, önizleme henüz önde (1. tık komşu blok, 2. tık tek kapak) · 'setup' = önizleme yan görünüşte;
+ *  ray + kasa + konum. `picks` = seçili kapak yaprakları · `last` = tıklanan kapak (yan görünüş onun kolonundan kesilir). */
 export interface DrawerFit {
   shapeId: string; groupId: string; stage: 'pick' | 'setup'; picks: Array<{ groupId: string; leafId: string }>; last: { groupId: string; leafId: string; single: boolean } | null;
   railId: string | null; boxId: string | null; frontBottom: number; boxHeight: number | null; maxLength: number | null;
@@ -949,16 +949,16 @@ export interface AppState {
   /** Çekmece arayüzündeki sahne yuvasının yeri (tuval oraya oturur) · ana ekranda kalan donmuş sahne resmi. */
   drawerStage: DrawerStage | null; setDrawerStage: (r: DrawerStage | null) => void;
   drawerBackdrop: DrawerBackdrop | null;
-  /* ÇEKMECE RAYLARI (kütüphane, IndexedDB `settings`) · dolaba yerleşmiş çekmeceler · yerleştirme akışı (kapak kartı › Behind doors › Drawer). */
+  /* ÇEKMECE RAYLARI (kütüphane, IndexedDB `settings`) · dolaba yerleşmiş çekmeceler · yerleştirme akışı (kapak kartı: çekmece kapağının üstündeki rozet). */
   drawerRails: DrawerRail[]; setDrawerRails: (list: DrawerRail[]) => void;
   /** Ray düzenleyici açık (içinde kendi 3B sahnesi var): sabit şerit genişler. */
   railEditOpen: boolean; setRailEditOpen: (v: boolean) => void;
   drawerUnits: DrawerUnit[]; setDrawerUnits: (list: DrawerUnit[]) => void;
   drawerFit: DrawerFit | null; setDrawerFit: (f: DrawerFit | null) => void; patchDrawerFit: (p: Partial<DrawerFit>) => void;
-  /** Yerleştirmede üzerine gelinen kapak yaprağı (sahne ↔ liste ortak vurgu). */
-  drawerFitHover: string | null; setDrawerFitHover: (k: string | null) => void;
-  /** Yerleştirmede vurgulanan ölçü ('frontBottom' | 'boxHeight'): kenar çubuğundaki hücre ↔ sahnedeki ölçü ortak yanar. */
+  /** Yerleştirmede vurgulanan ölçü ('frontBottom' | 'boxHeight'): kapak kartındaki hücre ↔ yan görünüşteki ölçü ortak yanar. */
   drawerFitHint: string | null; setDrawerFitHint: (k: string | null) => void;
+  /** Örnek ray + kasa kütüphaneye ekleniyor (ilk çekmece atamasında, kütüphane boşsa): kasa kısa süre ayrı bir dünyada kurulur. */
+  drawerSampleBusy: boolean;
   /* PANEL TİPLERİ + BAĞLAYICILAR (ConnectorService): kütüphane kaydı (IndexedDB), burada canlı kopya. */
   connectors: Connector[]; upsertConnector: (c: Connector) => void; removeConnector: (id: string) => void; setConnectors: (list: Connector[]) => void;
   connectorLayouts: ConnectorLayoutSet[]; setConnectorLayouts: (list: ConnectorLayoutSet[]) => void;
@@ -1082,7 +1082,7 @@ const pickModesOff = () => ({
   doorPickMode: false, doorPickCandidates: [], doorPickIndex: 0,
   backPickMode: false, backPickCandidates: [], backPickIndex: 0,
   plinthPickMode: false, plinthPickCandidates: [], plinthPickIndex: 0,
-  drawerFit: null, drawerFitHover: null,
+  drawerFit: null,
 });
 /** Kimliğe göre ekle / değiştir (sıra korunur, yeni öğe sona). */
 const upsertById = <T extends { id: string }>(list: T[], item: T): T[] =>
@@ -1312,10 +1312,10 @@ export const useAppStore = create<AppState>((set, get) => ({
   drawerUnits: [], setDrawerUnits: (list) => set({ drawerUnits: list }),
   drawerFit: null,
   // Akış kapak kartında yaşar: açılırken öteki kipler / seçimler kapanır, kartın kapak grubu seçili kalır.
-  setDrawerFit: (f) => set((s) => ({ ...(f && !s.drawerFit ? { ...pickModesOff(), ...NO_GROUP_SEL, selectedDoorGroupId: f.groupId } : {}), drawerFit: f, drawerFitHover: null, drawerFitHint: null })),
+  setDrawerFit: (f) => set((s) => ({ ...(f && !s.drawerFit ? { ...pickModesOff(), ...NO_GROUP_SEL, selectedDoorGroupId: f.groupId } : {}), drawerFit: f, drawerFitHint: null })),
   patchDrawerFit: (p) => set((s) => (s.drawerFit ? { drawerFit: { ...s.drawerFit, ...p } } : s)),
-  drawerFitHover: null, setDrawerFitHover: (k) => set((s) => (s.drawerFitHover === k ? s : { drawerFitHover: k })),
   drawerFitHint: null, setDrawerFitHint: (k) => set((s) => (s.drawerFitHint === k ? s : { drawerFitHint: k })),
+  drawerSampleBusy: false,
   setDrawerStage: (r) => set((s) => {
     const o = s.drawerStage;
     return (!r && !o) || (r && o && r.x === o.x && r.y === o.y && r.w === o.w && r.h === o.h && r.gx === o.gx && r.gy === o.gy && r.gw === o.gw && r.gh === o.gh) ? s : { drawerStage: r };
