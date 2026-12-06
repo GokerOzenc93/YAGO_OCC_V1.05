@@ -40,7 +40,7 @@ import { panelStampsRegions, panelStepRotation } from './PanelEngine';
 import {
   drawerActiveVf, drawerConfigOf, drawerCornersFor, drawerDoorStandIn, swapDrawerCorner, type DrawerCornerMark, drawerSlotBoxes, drawerSlotLabel, drawerSlotOn, drawerSlotVf, drawerSlotVfs, drawerSlotsOf, selectedDrawerSlot, setDrawerSlotOn, selectDrawerSlot,
   toggleDrawerTool, type DrawerFrontInfo, type DrawerSolve, drawerFrontKey, fitFrontsOf, drawerUnitHost, railProfileNow, solveDrawerFit, solveDrawerUnit,
-  unitStandInDoorVfs,
+  unitStandInDoorVfs, drawerDisplay, useDrawerFreeze,
 } from './DrawerService';
 import { ErrorBoundary, MONO_FONT, UI_FONT } from './Ui';
 import { DimLayer, DraftLayer } from './DraftView';
@@ -5020,12 +5020,14 @@ function DrawerFitLayer() {
 }
 
 const GL_OPTS = { antialias: true, alpha: false, preserveDrawingBuffer: true, powerPreference: 'high-performance' } as const;
+/** Çekmece kasalarının çizim grubunda "düzeltme yok" (paylaşılan, değiştirilmez). */
+const IDENTITY_M4 = new THREE.Matrix4();
 
-const Scene: React.FC = () => {
-  const controlsRef = useRef<any>(null);
-  const upFixRef = useRef<THREE.Vector3 | null>(null);   // hareketin başındaki bakış yönü; yalnız yön değişirse (döndürme) up düzeltilir
-  const { shapes, cameraType, selectedShapeId, secondarySelectedShapeId, selectShape, deleteShape, exitIsolation } =
-    useStoreFields('shapes', 'cameraType', 'selectedShapeId', 'secondarySelectedShapeId', 'selectShape', 'deleteShape', 'exitIsolation');
+/** SAHNEDEKİ ŞEKİLLER — tuvalin İÇİNDE, depoyu kendisi dinler: dışarıdaki Scene bileşeni tuvale bir commit geç ulaşır; çekmece kasasının
+ *  çizim düzeltmesi (grup matrisi) panelin kendi konumuyla (PanelDrawing, depodan) AYNI commit'te değişmeli — yoksa motor çalışırken kasa
+ *  kapaktan taşıp geri gelir. */
+function SceneShapes({ controlsRef }: { controlsRef: React.ComponentProps<typeof ShapeWithTransform>['orbitControlsRef'] }) {
+  const { shapes, selectedShapeId } = useStoreFields('shapes', 'selectedShapeId');
   // Çekmece atölyesinde "Door" gizliyse kapağın VF'si (panel çizilmez; kasa ayarı ve tabanın kanalı aynen kalır).
   const hiddenDoorVf = useAppStore(s => {
     const e = s.drawerEdit; if (!e) return null;
@@ -5037,7 +5039,42 @@ const Scene: React.FC = () => {
   // Dolaba yerleşmiş kasaların temsili kapakları çizilmez (yerlerinde dolabın gerçek çekmece kapağı durur).
   const unitDoorKey = useAppStore(s => (s.drawerUnits.length ? [...unitStandInDoorVfs(s)].join('|') : ''));
   const unitDoors = useMemo(() => new Set(unitDoorKey ? unitDoorKey.split('|') : []), [unitDoorKey]);
+  // Çekmece kasaları çözümlerinin yerinde / ölçüsünde çizilir; kurulumu süren kasanın yerine bitmiş eski hali (DrawerService › GÖRÜNÜM).
+  useStoreFields('drawerUnits', 'drawerBoxes', 'drawerRails', 'doorGroups', 'virtualFaces');
+  useDrawerFreeze(x => x.v);
+  const drawerView = drawerDisplay();
 
+  // Çekmece kasasının gövdesi ve panelleri bir grubun içinde (anahtar = şeklin kimliği, düzeltme yokken birim matris): kurulum biterken
+  // donmuş kopyadan gerçeğe aynı anahtarla geçilir — bileşen yeniden kurulmaz, giriş animasyonu oynamaz.
+  const isDrawerBody = (id: string | undefined) => !!id && (drawerView.hidden.has(id) || drawerView.fix.has(id) || !!shapeById(id, shapes)?.parameters?.drawerUnitId);
+  const wrap = (id: string, m: THREE.Matrix4 | null | undefined, el: React.ReactNode) => (
+    <group key={id} matrix={m ?? IDENTITY_M4} matrixAutoUpdate={false}>{el}</group>
+  );
+  const items: React.ReactNode[] = shapes.map(shape => {
+    const isSel = selectedShapeId === shape.id;
+    if (shape.type === 'panel' && hiddenDoorVf && shape.parameters?.virtualFaceId === hiddenDoorVf) return null;   // çekmece atölyesi: kapak gizli
+    if (shape.type === 'panel' && unitDoors.size && unitDoors.has(shape.parameters?.virtualFaceId)) return null;
+    const host = shape.type === 'panel' ? String(shape.parameters?.parentShapeId ?? '') : shape.id;
+    const drawer = isDrawerBody(host) ? host : null;
+    if (drawer && drawerView.hidden.has(drawer)) return null;
+    const el = shape.type === 'panel' ? <PanelDrawing shape={shape} isSelected={isSel} />
+      : <ShapeWithTransform shape={shape} isSelected={isSel} orbitControlsRef={controlsRef} />;
+    if (drawer) return wrap(shape.id, drawerView.fix.get(drawer), el);
+    return shape.type === 'panel' ? <PanelDrawing key={shape.id} shape={shape} isSelected={isSel} /> : <React.Fragment key={shape.id}>{el}</React.Fragment>;
+  });
+  const live = new Set(shapes.map(x => x.id));
+  for (const f of drawerView.frozen) {
+    if (live.has(f.shape.id) && !drawerView.hidden.has(String(f.shape.parameters?.parentShapeId ?? ''))) continue;   // gerçek hali zaten çiziliyor
+    items.push(wrap(f.shape.id, f.fix, <PanelDrawing shape={f.shape} isSelected={false} />));
+  }
+  return <>{items}</>;
+}
+
+const Scene: React.FC = () => {
+  const controlsRef = useRef<any>(null);
+  const upFixRef = useRef<THREE.Vector3 | null>(null);   // hareketin başındaki bakış yönü; yalnız yön değişirse (döndürme) up düzeltilir
+  const { shapes, cameraType, selectedShapeId, secondarySelectedShapeId, selectShape, deleteShape, exitIsolation } =
+    useStoreFields('shapes', 'cameraType', 'selectedShapeId', 'secondarySelectedShapeId', 'selectShape', 'deleteShape', 'exitIsolation');
   useEffect(() => {
     const handle = (e: KeyboardEvent) => {
       // Kısayollar input/textarea içindeyken ÇALIŞMAZ (Delete gövdeyi silmesin, Escape panel satırını kapatmasın).
@@ -5151,17 +5188,7 @@ const Scene: React.FC = () => {
           onEnd={() => { upFixRef.current = null; }} />
         <RevealShaderWarmup />
 
-        {shapes.map(shape => {
-          const isSel = selectedShapeId === shape.id;
-          if (shape.type === 'panel' && hiddenDoorVf && shape.parameters?.virtualFaceId === hiddenDoorVf) return null;   // çekmece atölyesi: kapak gizli
-          if (shape.type === 'panel' && unitDoors.size && unitDoors.has(shape.parameters?.virtualFaceId)) return null;
-          if (shape.type === 'panel') return <PanelDrawing key={shape.id} shape={shape} isSelected={isSel} />;
-          return (
-            <React.Fragment key={shape.id}>
-              <ShapeWithTransform shape={shape} isSelected={isSel} orbitControlsRef={controlsRef} />
-            </React.Fragment>
-          );
-        })}
+        <SceneShapes controlsRef={controlsRef} />
 
         <MoveRefPanelPicker shapes={shapes} />
         <MoveRefConfirmOnRightClick />

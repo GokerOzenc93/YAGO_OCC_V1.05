@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { create } from 'zustand';
 import {
   type BackGroup, type BackPick, type CavityBox, type DoorGroup, type DrawerBackdrop, type DrawerBox, type DrawerBoxConfig, type DrawerBoxKind, type DrawerBoxType, type DrawerBottomRel,
   type DoorType, type DrawerCornerKey, type DrawerFit, type DrawerPlan, type DrawerNotch, type DrawerPartKey, type DrawerRail, type DrawerRailType, type DrawerSlot, type DrawerUnit, type DrawerWallKey,
@@ -1941,6 +1942,71 @@ async function buildUnitBody(unit: DrawerUnit, s: DrawerSolve, rail: DrawerRail,
   await fitUnitBody({ ...unit, bodyId }, s, rail, box, true);
   return bodyId;
 }
+/* ───────── GÖRÜNÜM: kasa her karede çekmecenin O ANKİ çözümünde durur ─────────
+   Kasa gövdesinin asıl yeri / ölçüsü eşitlemeyle (taşı · kopyala · ölçüle · kur) birkaç yüz ms – birkaç sn sonra gelir. Bu arada dolap
+   değişmişse (derinlik azaldı → kapak geri gitti) kasa eski yerinde kalıp kapaktan dışarı taşıyordu. Artık sahne kasayı ÇİZERKEN düzeltir:
+     • Oturmuş kasa: panelleri imzasındaki ölçü için üretilmiştir (`drawerFitSig` → s.box). Çizim matrisi = şimdiki çözümün yeri × (yeni ölçü /
+       üretildiği ölçü) × şimdiki yeri⁻¹ — kapak yürürken kasa aynı karede onunla gelir, ray boyu değişince boyu da.
+     • Yeniden ölçülen / kurulan kasa (`freezeUnit`): motor panelleri birer birer değiştirirken karışık hali görünmesin diye gövde gizlenir;
+       yerine BİTMİŞ eski halinin panelleri (donmuş kopya) aynı düzeltmeyle çizilir. Kurulum bitince (`thawUnit`) gerçek gövde aynı anahtarla
+       döner — fark görünmez. Yeni çekmece (eski hali yok) kurulurken hiç çizilmez (panelin hayaleti durur).
+   Ölçek kasanın arka-alt köşesinden: önü (kapağın iç yüzü) tam yerine gelir; kiler kasanın kendi kapağı kalınlığınca öne kaydırılır. */
+type Freeze = { panels: Shape[]; dims: { w: number; h: number; d: number } | null };
+const _frozen = new Map<string, Freeze>();
+/** Sahne bunu dinler: donmuş kasa eklenip kalkınca yeniden çizilir. */
+export const useDrawerFreeze = create<{ v: number }>(() => ({ v: 0 }));
+const bumpFreeze = () => useDrawerFreeze.setState(x => ({ v: x.v + 1 }));
+/** Gövdenin panellerinin üretildiği kasa ölçüsü (imzadan). */
+function builtDims(body: Shape | undefined): { w: number; h: number; d: number } | null {
+  try {
+    const b = (JSON.parse(String(body?.parameters?.drawerFitSig ?? 'null')) as unknown[] | null)?.[3] as { w?: number; h?: number; d?: number } | null | undefined;
+    return b && Number.isFinite(b.w) && Number.isFinite(b.h) && Number.isFinite(b.d) ? { w: b.w!, h: b.h!, d: b.d! } : null;
+  } catch { return null; }
+}
+function freezeUnit(unit: DrawerUnit): void {
+  const st = useAppStore.getState(), body = unitBodyOf(unit, st), dims = builtDims(body), doors = unitStandInDoorVfs(st);
+  const panels = body && dims ? childPanelsOf(body.id, st.shapes).filter(p => !doors.has(String(p.parameters?.virtualFaceId))).map(p => ({ ...p })) : [];
+  _frozen.set(unit.id, { panels, dims });
+  bumpFreeze();
+}
+function thawUnit(unitId: string): void { if (_frozen.delete(unitId)) bumpFreeze(); }
+/** Kasayı üretildiği ölçü / yerden (`W0`, `dims`) çekmecenin şimdiki çözümüne taşıyan çizim matrisi. Gerek yoksa (aynı) ya da çözüm yoksa null. */
+function displayFix(unit: DrawerUnit, W0: THREE.Matrix4, dims: { w: number; h: number; d: number }, st: ReturnType<typeof useAppStore.getState>): THREE.Matrix4 | null {
+  const s = solveDrawerUnit(unit, st), parent = shapeById(unit.shapeId, st.shapes), box = st.drawerBoxes.find(b => b.id === unit.boxId);
+  if (!s.ok || !s.box || !s.bodyAt || !parent || dims.w < 1 || dims.h < 1 || dims.d < 1) return null;
+  const at = bodyWorldAt(parent, s), W1 = getShapeMatrix({ position: at.position, rotation: at.rotation, scale: [1, 1, 1] });
+  const kx = s.box.w / dims.w, ky = s.box.h / dims.h, kz = s.box.d / dims.d;
+  const shift = box && box.config.kind === 'pantry' && box.config.door.on ? box.config.door.thickness : 0;
+  const S = new THREE.Matrix4().makeScale(kx, ky, kz).setPosition(0, 0, shift * (1 - kz));
+  const M = W1.multiply(S).multiply(W0.clone().invert());
+  return M.elements.every((v, i) => Math.abs(v - (i % 5 === 0 ? 1 : 0)) < 1e-6) ? null : M;
+}
+export interface DrawerDisplay {
+  /** çizilmeyecek kasa gövdeleri (ve panelleri): kurulumu süren çekmeceler */ hidden: Set<string>;
+  /** kasa gövdesi → çizim matrisi (dünyada, gövdenin kendi dönüşümünün önüne) */ fix: Map<string, THREE.Matrix4>;
+  /** kurulum sürerken gövdenin yerine çizilen bitmiş eski paneller */ frozen: Array<{ shape: Shape; fix: THREE.Matrix4 | null }>;
+}
+const NO_DISPLAY: DrawerDisplay = { hidden: new Set(), fix: new Map(), frozen: [] };
+export function drawerDisplay(st = useAppStore.getState()): DrawerDisplay {
+  if (!st.drawerUnits.length) return NO_DISPLAY;
+  const out: DrawerDisplay = { hidden: new Set(), fix: new Map(), frozen: [] };
+  for (const u of st.drawerUnits) {
+    const fr = _frozen.get(u.id);
+    if (!fr) {
+      const body = unitBodyOf(u, st), dims = builtDims(body);
+      const m = body && dims ? displayFix(u, getShapeMatrix(body), dims, st) : null;
+      if (body && m) out.fix.set(body.id, m);
+      continue;
+    }
+    for (const x of st.shapes) if (x.type !== 'panel' && x.parameters?.drawerUnitId === u.id) out.hidden.add(x.id);
+    for (const p of fr.panels) {
+      // Panel üst gövdenin dönüşümüyle çizilir: gövde duruyorsa onunki (kurulum sırasında yer değiştirebilir), kalktıysa panelin kendi kopyası.
+      const host = shapeById(String(p.parameters?.parentShapeId ?? ''), st.shapes) ?? p;
+      out.frozen.push({ shape: p, fix: fr.dims ? displayFix(u, getShapeMatrix(host), fr.dims, st) : null });
+    }
+  }
+  return out;
+}
 /** Çekmecenin kasasını çözüme getirir — EN UCUZ yoldan (taşı · kopyala · ölçüle · kur; bkz. HIZLI YERLEŞİM). Döner: gövde kimliği. */
 async function settleUnitBody(unit: DrawerUnit, s: DrawerSolve, rail: DrawerRail, box: DrawerBox): Promise<string | null> {
   const parent = shapeById(unit.shapeId); if (!parent || !s.bodyAt || !s.box) return null;
@@ -1954,8 +2020,12 @@ async function settleUnitBody(unit: DrawerUnit, s: DrawerSolve, rail: DrawerRail
     if (id) { setUnitBody(unit.id, id); dropUnitBody(unit.bodyId); return id; }   // önce kayıt yeni gövdeye bağlanır: gövdesi silinen çekmece kaydı da silinir
   }
   let bodyId: string | null;
-  if (body && have && have.boxId === box.id && have.stamp === (box.updatedAt ?? box.createdAt)) { await fitUnitBody(unit, s, rail, box); bodyId = body.id; }   // ÖLÇÜLE
-  else { setUnitBody(unit.id, null); dropUnitBody(unit.bodyId); bodyId = await buildUnitBody({ ...unit, bodyId: null }, s, rail, box); }   // KUR
+  // Uzun yollar: gövde kurulum boyunca gizli, yerine bitmiş eski hali (yeni yerinde, yeni ölçüsünde) çizilir — bkz. GÖRÜNÜM.
+  freezeUnit(unit);
+  try {
+    if (body && have && have.boxId === box.id && have.stamp === (box.updatedAt ?? box.createdAt)) { await fitUnitBody(unit, s, rail, box); bodyId = body.id; }   // ÖLÇÜLE
+    else { setUnitBody(unit.id, null); dropUnitBody(unit.bodyId); bodyId = await buildUnitBody({ ...unit, bodyId: null }, s, rail, box); }   // KUR
+  } finally { thawUnit(unit.id); }
   if (bodyId) await keepFitted(key, bodyId);
   return bodyId;
 }
