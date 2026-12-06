@@ -13,7 +13,7 @@ import { DOOR_TYPE_LABEL, doorLeafAxis, doorLeaves, doorMemberRects, isDoorPanel
 import type { PlinthSet } from './PlinthService';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { DRAWER_BOXES_ID, DRAWER_RAILS_ID, type HoleCutter, holeCutterOf, libraryPut } from './AccessoryService';
-import { whenBodySettled, whenRebuildIdle, withEngineSession } from './PanelEngine';
+import { whenBodySettled, whenDecorIdle, whenRebuildIdle, withEngineSession } from './PanelEngine';
 import { GROUND_PLANE, cancelCommand, setPanelOpen, useDraft } from './Draft';
 import { cancelDim, useDim } from './Dim';
 
@@ -630,8 +630,8 @@ export function snapshotBody(shapeId: string): BodySnapshot | null {
   try { return clone(raw); } catch (e) { console.warn('[YAGO][ÇEKMECE] döküm yazılamadı:', e); return null; }
 }
 export const isBodySnapshot = (x: unknown): x is BodySnapshot => !!x && typeof x === 'object' && (x as BodySnapshot).v === 1 && !!(x as BodySnapshot).body?.id;
-/** Dökümü sahneye kurar (aynı kimliklerle) ve panelleri ürettirir. Dönen: gövdenin kimliği. */
-export async function restoreBody(snapIn: BodySnapshot, at?: { position: Vec3; rotation: Vec3 }, title = 'Opening drawer box'): Promise<string | null> {
+/** Dökümü sahneye kurar (aynı kimliklerle) ve panelleri ürettirir (`build`). Dönen: gövdenin kimliği. */
+export async function restoreBody(snapIn: BodySnapshot, at?: { position: Vec3; rotation: Vec3 }, title = 'Opening drawer box', build = true): Promise<string | null> {
   const snap = clone(snapIn), bp = snap.body.parameters as Record<string, number>;
   const size = { width: bp.width || 500, height: bp.height || 150, depth: bp.depth || 450 };
   const r = await rebuildBodySolid({ parameters: snap.body.parameters }, size);
@@ -666,7 +666,8 @@ export async function restoreBody(snapIn: BodySnapshot, at?: { position: Vec3; r
       backGroups: [...s.backGroups, ...snap.backGroups], plinthSets: [...s.plinthSets, ...snap.plinthSets],
     }));
   } finally { if (mute) sceneSwap.muted = false; }
-  await withEngineSession(title, async () => {
+  // `build` kapalı: paneller ham levha kalır — çağıran hemen ardından ölçü / ayar değiştirecek, üretim orada BİR KEZ yapılır.
+  if (build) await withEngineSession(title, async () => {
     await requestRebuild(body.id);
     await whenBodySettled(body.id);
   });
@@ -853,14 +854,15 @@ function sampleNeeds(st: ReturnType<typeof useAppStore.getState>): { rail: boole
 export function drawerSamplesNeeded(st = useAppStore.getState()): boolean { const n = sampleNeeds(st); return n.rail || n.box; }
 /** Örnek kasa: atölyedeki yeni kasanın aynısı (varsayılan ayar + ölçü), ama ARAYÜZ AÇILMADAN — kullanıcının sahnesi kenara alınır (ana ekranda
  *  donmuş resmi durur), kasa kurulur, dökümü kütüphaneye yazılır, sahne geri gelir. */
-async function buildSampleBox(type: DrawerBoxType): Promise<DrawerBox | null> {
+async function buildSampleBox(type: DrawerBoxType, rail?: DrawerRail): Promise<DrawerBox | null> {
   if (busy || useAppStore.getState().drawerEdit) return null;
   busy = true;
   let box: DrawerBox | null = null;
   try {
     useAppStore.setState({ drawerBackdrop: captureBackdrop(), drawerStage: null });
     await enterWorld();
-    const cfg = defaultDrawerConfig(type), sz = DRAWER_BOX_DEFAULTS[type].size, size = { width: sz.w, height: sz.h, depth: sz.d };
+    // Kasa, birlikte kullanılacağı rayın ayarıyla (panel / taban kalınlığı, kanal başlangıcı) kurulur: yerleşirken yeniden ayarlanması gerekmez.
+    const cfg0 = defaultDrawerConfig(type), cfg = rail ? instanceConfig(cfg0, rail) : cfg0, sz = DRAWER_BOX_DEFAULTS[type].size, size = { width: sz.w, height: sz.h, depth: sz.d };
     const r = await rebuildBodySolid({ parameters: size }, size), shapeId = genId('drawer-body');
     useAppStore.getState().addShape({
       id: shapeId, type: 'box', geometry: r.geometry, replicadShape: r.replicadShape, position: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1],
@@ -891,7 +893,11 @@ export async function ensureDrawerSamples(): Promise<void> {
   useAppStore.setState({ drawerSampleBusy: true });
   try {
     if (need.rail) await saveDrawerRail({ ...newDrawerRail('wood'), name: 'Sample rail' });
-    if (need.box) { _sampleTried.add(need.type); await withEngineSession('Adding a sample drawer box', () => buildSampleBox(need.type)); }
+    if (need.box) {
+      _sampleTried.add(need.type);
+      const rail = get().drawerRails.find(r => r.type === need.type);
+      await withEngineSession('Adding a sample drawer box', () => buildSampleBox(need.type, rail));
+    }
     if (!fit || !shapeById(fit.shapeId) || !get().doorGroups.some(g => g.id === fit.groupId)) return;
     // Kasa kurulurken sahne değişti (seçimler düştü): gövde, kapak kartı ve panel geri kurulur; boş ray / kasa alanları doldurulur.
     const rails = get().drawerRails, boxes = get().drawerBoxes, fronts = fitFrontsOf(fit, get());
@@ -1315,7 +1321,7 @@ export const fitFrontsOf = (fit: Pick<DrawerFit, 'shapeId' | 'groupId' | 'label'
 const planOfUnit = (u: DrawerUnit): DrawerPlan => ({ railId: u.railId, boxId: u.boxId, frontBottom: u.frontBottom, boxHeight: u.boxHeight, maxLength: u.maxLength });
 /** Kapağın GEÇERLİ ayarı: bekleyen ayar, yoksa yerleşmiş çekmecenin ayarı, o da yoksa boş (çekmece yok). */
 export const fitPlanOf = (fit: Pick<DrawerFit, 'plans'>, f: DrawerFrontInfo): DrawerPlan | null => fit.plans[f.leafId] ?? (f.unit ? planOfUnit(f.unit) : null);
-/** Bekleyen ayar yerleşmiş çekmeceden farklı mı (ya da çekmece hiç yok mu) → "Place" bunu kurar. */
+/** Bekleyen ayar yerleşmiş çekmeceden farklı mı (ya da çekmece hiç yok mu) → kurulacak. */
 const planDirty = (f: DrawerFrontInfo, p: DrawerPlan, st = useAppStore.getState()): boolean => {
   const u = f.unit; if (!u) return true;
   const h = Math.max(30, p.boxHeight ?? st.drawerBoxes.find(b => b.id === p.boxId)?.size.h ?? u.boxHeight);
@@ -1384,8 +1390,8 @@ export function fitAnchor(fit: DrawerFit, fronts: DrawerFrontInfo[]): DrawerFron
   const keys = pickedKeys(fit), lastKey = fit.last ? drawerFrontKey(fit.last.groupId, fit.last.leafId) : '';
   return fronts.find(f => f.key === lastKey && keys.includes(f.key)) ?? fronts.find(f => keys.includes(f.key)) ?? null;
 }
-/** SEÇİLİ ÇEKMECELERİN AYARINI DEĞİŞTİR: her seçili çekmecenin geçerli ayarı `fn`'den geçer ve bekleyen ayar olur (yerleşmiş çekmece "Place"e
- *  kadar yerinde durur). Çapanın yeni ayarı sonraki yeni çekmecelerin başlangıcı olur. */
+/** SEÇİLİ ÇEKMECELERİN AYARINI DEĞİŞTİR: her seçili çekmecenin geçerli ayarı `fn`'den geçer ve bekleyen ayar olur (yerleşmiş çekmece kurulum
+ *  bitene kadar yerinde durur). Çapanın yeni ayarı sonraki yeni çekmecelerin başlangıcı olur. */
 function editFitPlans(fn: (p: DrawerPlan, st: ReturnType<typeof useAppStore.getState>) => DrawerPlan): void {
   const st = useAppStore.getState(), fit = st.drawerFit; if (!fit) return;
   const fronts = fitFrontsOf(fit, st), keys = pickedKeys(fit), plans = { ...fit.plans };
@@ -1531,7 +1537,7 @@ export function solveDrawerUnit(unit: DrawerUnit, st = useAppStore.getState()): 
 }
 /** Akıştaki seçili kapakların çözümü (önizleme: kapak kartındaki yan görünüş + sahnedeki hayaletler). */
 /** Paneldeki çekmeceler: kapak grubunun ayarı olan (yerleşmiş ya da bekleyen) her kapağı, geçerli ayarıyla çözülmüş. `picked` = seçili ·
- *  `dirty` = "Place" bunu kuracak (yeni ya da değişmiş). */
+ *  `dirty` = bekleyen ayar (yeni ya da değişmiş): panel onu kendiliğinden kurar. */
 export interface DrawerFitRow { front: DrawerFrontInfo; plan: DrawerPlan; solve: DrawerSolve; picked: boolean; dirty: boolean }
 export function solveDrawerFit(fit: DrawerFit, st = useAppStore.getState()): DrawerFitRow[] {
   const keys = pickedKeys(fit);
@@ -1553,9 +1559,10 @@ export function solveDrawerFit(fit: DrawerFit, st = useAppStore.getState()): Dra
 export interface DrawerSideRect { x0: number; x1: number; y0: number; y1: number }
 export interface DrawerSideDoor extends DrawerSideRect { leafId: string; /** çekmece kapağıysa anahtarı */ key: string | null; label: string; picked: boolean; height: number }
 export interface DrawerSideDrawer {
-  key: string; label: string; picked: boolean; /** "Place" bunu kuracak (yeni / değişmiş) */ dirty: boolean; /** dolapta yerleşmiş hali var */ fitted: boolean; ok: boolean;
+  key: string; label: string; picked: boolean; /** bekleyen ayar (yeni / değişmiş): kurulacak */ dirty: boolean; /** dolapta yerleşmiş hali var */ fitted: boolean; ok: boolean;
   /** sığmama nedeni (ray / kasa seçilmemişse boş: o eksik kartta zaten yazar) */ error: string | null; type: DrawerRailType;
   /** kapağın alt kenarı (A buradan ölçülür) */ frontY: number; /** A: kasa kapağın altından ne kadar yukarıda */ a: number; /** B: kasa yüksekliği */ b: number;
+  /** rayın boyları (büyükten küçüğe) + seçili başlangıç derinliği (boş = sığan en uzun): kasanın üstündeki derinlik seçicisi */ sizes: number[]; maxLength: number | null;
   rail: (DrawerSideRect & { length: number; carrierY: number }) | null; holes: Array<{ x: number; y: number; r: number }>;
   box: (DrawerSideRect & { wallT: number; bottom: [number, number] | null }) | null; free: number; backX: number;
 }
@@ -1612,6 +1619,7 @@ export function drawerSideScene(fit: DrawerFit, st = useAppStore.getState()): Dr
     return {
       key: f.key, label: f.label, picked, dirty, fitted: !!f.unit, ok: s.ok, error: rail && dbox ? s.error : null, type: rail?.type ?? 'wood', frontY: f.box.min[1],
       a: planBoxRise(plan, rail), b: Math.max(30, plan.boxHeight ?? dbox?.size.h ?? 150),
+      sizes: rail ? [...rail.sizes].map(z => z.length).sort((p, q) => q - p) : [], maxLength: plan.maxLength,
       rail: rail && s.length > 0 ? { x0: rx, x1: rx + s.length, y0: s.y0, y1: s.y0 + rail.railH, length: s.length, carrierY: s.y0 + RAIL_CARRIER_H } : null,
       holes: rail && s.length > 0 ? s.holes.map(h => ({ x: rx + h.z, y: s.y0 + h.y, r: Math.max(0.5, h.diameter / 2) })) : [],
       box: bx && rail ? { ...bx, wallT: rail.panelT, bottom: cfg?.bottom.on ? [bx.y0 + start, bx.y0 + start + rail.bottomT] : null } : null,
@@ -1645,14 +1653,17 @@ export function drawerRailCuttersFor(panel: Shape, st = useAppStore.getState()):
 }
 
 // ───────── KASA GÖVDESİ: dökümden kur (yeni kimliklerle) · raya göre ayarla · dolabı izle ─────────
-/** Dökümdeki kimlikleri (gövde, VF, panel, gruplar) tek geçişte yeniler: aynı kasa sahnede birden çok kez durabilsin. */
-function remapSnapshot(snap: BodySnapshot, tag: string): BodySnapshot {
+/** Dökümdeki kimlikleri (gövde, VF, panel, gruplar) tek geçişte yeniler: aynı kasa sahnede birden çok kez durabilsin. Döküm daha önce
+ *  yenilenmiş bir gövdeden alındıysa (`drawerIdTag`) eski ek ATILIP yenisi yazılır — kopyanın kopyasında kimlikler uzamaz. */
+function remapSnapshot<T extends BodySnapshot>(snap: T, tag: string): T {
   const ids = [snap.body.id, ...snap.vfs.map(v => v.id), ...snap.panels.map(p => p.id), ...snap.panelGroups.map(g => g.id), ...snap.doorGroups.map(g => g.id),
     ...snap.backGroups.map(g => g.id), ...snap.plinthSets.map(g => g.id)].filter(x => typeof x === 'string' && x.length >= 6);
   const list = [...new Set(ids)].sort((a, b) => b.length - a.length).map(x => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
   if (!list.length) return clone(snap);
-  return JSON.parse(JSON.stringify(snap).replace(new RegExp(list.join('|'), 'g'), m => `${m}_${tag}`)) as BodySnapshot;
+  const old = snap.body.parameters?.drawerIdTag ? `_${String(snap.body.parameters.drawerIdTag)}` : '';
+  return JSON.parse(JSON.stringify(snap).replace(new RegExp(list.join('|'), 'g'), m => `${old && m.endsWith(old) ? m.slice(0, -old.length) : m}_${tag}`)) as T;
 }
+const newIdTag = (): string => (Date.now().toString(36).slice(-4) + Math.random().toString(36).slice(2, 7)).padEnd(9, '0');
 /** Kasa gövdesinin dünya yeri / dönüşü: dolabın dönüşümü × (yerel orijin, Y dönüşü). */
 function bodyWorldAt(parent: Shape, s: DrawerSolve): { position: Vec3; rotation: Vec3 } {
   const at = s.bodyAt!;
@@ -1713,51 +1724,128 @@ const fitSigOf = (unit: DrawerUnit, s: DrawerSolve, rail: DrawerRail, box: Drawe
   at.position.map(n => Math.round(n * 100) / 100), at.rotation.map(n => Math.round(n * 1e5) / 1e5),
 ]);
 const unitBodyOf = (unit: DrawerUnit, st = useAppStore.getState()): Shape | undefined => (unit.bodyId ? shapeById(unit.bodyId, st.shapes) : undefined);
-/** Kasa gövdesini çözüme getirir: ayar (taban girintisi) → ölçü → yer / dönüş → metal kırpmaları. */
-async function fitUnitBody(unit: DrawerUnit, s: DrawerSolve, rail: DrawerRail, box: DrawerBox): Promise<void> {
+/** KASANIN BİÇİM ANAHTARI — yerinden bağımsız: aynı kasa (kütüphane sürümüyle) + aynı ölçü + aynı ray ayarı → panelleri birebir aynı. */
+const fitSnapKey = (box: DrawerBox, rail: DrawerRail, s: DrawerSolve): string =>
+  JSON.stringify([box.id, box.updatedAt ?? box.createdAt, s.box?.w, s.box?.h, s.box?.d, railBoxSig(rail)]);
+/** Ayarlanmış gövdenin biçim anahtarı (imzasından): [kasa, sürüm, en, boy, derinlik, ray ayarı]. Ayarı bitmemiş gövdede null. */
+function fitKeyOfBody(body: Shape | undefined): { key: string; boxId: string; stamp: unknown } | null {
+  try {
+    const a = JSON.parse(String(body?.parameters?.drawerFitSig ?? 'null')) as [string, string, unknown, { w?: number; h?: number; d?: number } | null, unknown] | null;
+    return a ? { key: JSON.stringify([a[1], a[2], a[3]?.w, a[3]?.h, a[3]?.d, a[4]]), boxId: a[1], stamp: a[2] } : null;
+  } catch { return null; }
+}
+/** Kasa gövdesini çözüme getirir: ayar (taban girintisi) → ölçü → yer / dönüş → metal kırpmaları. `fresh` = gövde dökümden az önce, panelleri
+ *  ÜRETİLMEDEN kuruldu (ham levha): üretim buradaki adımların içinde bir kez yapılır; hiçbir adım üretmediyse sonda istenir. */
+async function fitUnitBody(unit: DrawerUnit, s: DrawerSolve, rail: DrawerRail, box: DrawerBox, fresh = false): Promise<void> {
   const parent = shapeById(unit.shapeId), bodyId = unit.bodyId;
   if (!parent || !bodyId || !s.box || !s.bodyAt) return;
   const cfg0 = drawerConfigOf(shapeById(bodyId)); if (!cfg0) return;
+  const raw = fresh ? new Set(childPanelsOf(bodyId).map(p => p.geometry?.uuid)) : null;
   const cfg = instanceConfig(cfg0, rail);
   if (cfg !== cfg0) {
     const b = shapeById(bodyId)!;
     useAppStore.getState().updateShape(bodyId, { parameters: { ...b.parameters, drawerBox: cfg } });
     await applyDrawerBox(bodyId, cfg);
+    // RAYA AYARLANMIŞ HAM KASA: ölçü henüz kütüphanedeki. Aynı kasa + aynı ray ayarının başka ölçüsü gerektiğinde buradan başlanır.
+    const snap = fresh ? snapshotBody(bodyId) : null;
+    if (snap) { if (_cfgSnaps.size >= 24) _cfgSnaps.delete(_cfgSnaps.keys().next().value as string); _cfgSnaps.set(cfgSnapKey(box, rail), snap); }
   }
   await resizeDrawerBody(bodyId, { w: s.box.w, h: s.box.h, d: s.box.d });
   await whenRebuildIdle(bodyId);
   const at = bodyWorldAt(parent, s), now = shapeById(bodyId); if (!now) return;
   const near = (a: readonly number[], b: readonly number[], e: number) => a.every((x, i) => Math.abs(x - b[i]) < e);
   if (!near(now.position, at.position, 0.005) || !near(now.rotation, at.rotation, 1e-6)) useAppStore.getState().updateShape(bodyId, { position: at.position, rotation: at.rotation });
-  if (applyRailTrims(bodyId, rail)) await requestRebuild(bodyId);
+  // Ham levhası kalan panel varsa (ayar da ölçü de değişmedi) üretim burada bir kez.
+  if (applyRailTrims(bodyId, rail) || (raw && childPanelsOf(bodyId).some(p => raw.has(p.geometry?.uuid)))) await requestRebuild(bodyId);
   await whenBodySettled(bodyId);
   const done = shapeById(bodyId);
   if (done) useAppStore.getState().updateShape(bodyId, { parameters: { ...done.parameters, drawerFitSig: fitSigOf(unit, s, rail, box, at) } });
 }
-/** AYARLANMIŞ KASA DÖKÜMLERİ (oturum içi önbellek): aynı kasa + aynı ölçü + aynı ray ayarı bir kez kurulup ayarlandıktan sonra dökümü
- *  saklanır; aynı çekmeceden bir tane daha gerektiğinde (üst üste çekmeceler, yan dolap) doğrudan o dökümden kurulur — ayar ve ölçü
- *  değişiminin yeniden üretimleri atlanır. */
-const _fitSnaps = new Map<string, BodySnapshot>();
-const fitSnapKey = (box: DrawerBox, rail: DrawerRail, s: DrawerSolve): string =>
-  JSON.stringify([box.id, box.updatedAt ?? box.createdAt, s.box?.w, s.box?.h, s.box?.d, railBoxSig(rail)]);
-/** Kasayı dökümünden yeni bir gövde olarak kurar (yerine konmuş halde) ve raya göre ayarlar. Döner: gövde kimliği. */
+/* ───────── HIZLI YERLEŞİM (oturum içi önbellekler) ─────────
+   Kasa gövdesinin panelleri gövde-YEREL'dir: kasanın dolaptaki yeri panelleri değiştirmez. Bu yüzden aynı biçim anahtarlı kasa bir kez
+   üretilir, sonra:
+     TAŞI     — yalnız yeri değişti (A / kapak / dolap): gövde yeni yerine alınır, motor çalışmaz.
+     KOPYALA  — aynı kasadan bir tane daha (üst üste çekmeceler, yan dolap): üretilmiş panelleri (geometri + katı + delik kayıtları)
+                yeni kimliklerle sahneye konur, motor çalışmaz. Kaynak: `_fitLive` (ayarı bitmiş gövdenin dökümü + panel kayıtları).
+     ÖLÇÜLE   — aynı kasanın ölçüsü değişti (B / derinlik): duran gövde yerinde ölçülenir (tek üretim).
+     KUR      — hiçbiri yoksa dökümden: paneller üretilmeden kurulur, ayar + ölçü içinde tek üretim. Raya ayarlanmış ham döküm
+                (`_cfgSnaps`) varsa ondan başlanır (ayar adımı atlanır). */
+type LiveSnap = BodySnapshot & { holes?: Record<string, unknown> };
+const _fitLive = new Map<string, { snap: LiveSnap; shapes: Map<string, Shape> }>();
+const _cfgSnaps = new Map<string, BodySnapshot>();
+const cfgSnapKey = (box: DrawerBox, rail: DrawerRail): string =>
+  JSON.stringify([box.id, box.updatedAt ?? box.createdAt, rail.type, rail.panelT, rail.bottomT, rail.type === 'wood' ? rail.grooveStart : null]);
+/** Ayarı biten gövdeyi kopyalanabilir olarak saklar. Kanal / delikler işçide kesilir: yazılmaları beklenir (kopya son haliyle çoğalsın). */
+async function keepFitted(key: string, bodyId: string): Promise<void> {
+  await whenDecorIdle();
+  const st = useAppStore.getState(), body = shapeById(bodyId, st.shapes), snap = snapshotBody(bodyId) as LiveSnap | null;
+  if (!body?.geometry || !snap || fitKeyOfBody(body)?.key !== key) return;
+  const shapes = new Map<string, Shape>([[body.id, body]]), holes: Record<string, unknown> = {};
+  for (const p of childPanelsOf(bodyId, st.shapes)) { shapes.set(p.id, p); if (p.holes?.length) holes[p.id] = p.holes; }
+  // Paneli eksik (üretilememiş) parçası olan gövde kopyalanmaz: o kasa her seferinde motorla kurulur.
+  if (snap.panels.some(p => !shapes.get(p.id)?.geometry) || snap.vfs.some(v => !v.hasPanel && !v.plinthId)) return;
+  snap.holes = clone(holes);
+  if (_fitLive.size >= 24) _fitLive.delete(_fitLive.keys().next().value as string);
+  _fitLive.set(key, { snap, shapes });
+}
+/** KOPYALA: saklanan gövdenin üretilmiş panelleri yeni kimliklerle sahneye konur — motor çalışmaz. Geometri / katı nesneleri paylaşılır
+ *  (motor onları yerinde değiştirmez; yeniden üreten gövde kendi yeni nesnelerini yazar). */
+function cloneFitted(key: string, unit: DrawerUnit, at: { position: Vec3; rotation: Vec3 }, sig: string): string | null {
+  const live = _fitLive.get(key); if (!live) return null;
+  const tag = newIdTag(), snap = remapSnapshot(live.snap, tag), body0 = live.shapes.get(live.snap.body.id);
+  if (!body0 || snap.panels.length !== live.snap.panels.length) return null;
+  const xf = () => ({ position: [...at.position] as Vec3, rotation: [...at.rotation] as Vec3 });
+  const body: Shape = {
+    ...body0, ...xf(), id: snap.body.id,
+    parameters: { ...snap.body.parameters, drawerUnitId: unit.id, drawerHost: unit.shapeId, drawerFitSig: sig, drawerIdTag: tag },
+  };
+  const panels: Shape[] = [];
+  for (let i = 0; i < snap.panels.length; i++) {
+    const p0 = live.shapes.get(live.snap.panels[i].id), id = snap.panels[i].id; if (!p0) return null;
+    panels.push({ ...p0, ...xf(), id, parameters: snap.panels[i].parameters as Shape['parameters'], holes: snap.holes?.[id] as Shape['holes'] });
+  }
+  for (const p of panels) sceneSwap.still.add(p.id);
+  const mute = !sceneSwap.muted;
+  if (mute) sceneSwap.muted = true;   // panel kümesi izleyicisi üretim istemesin: paneller zaten üretilmiş
+  try {
+    useAppStore.setState(x => ({
+      shapes: [...x.shapes, body, ...panels], virtualFaces: [...x.virtualFaces, ...snap.vfs],
+      panelGroups: [...x.panelGroups, ...snap.panelGroups], doorGroups: [...x.doorGroups, ...snap.doorGroups],
+      backGroups: [...x.backGroups, ...snap.backGroups], plinthSets: [...x.plinthSets, ...snap.plinthSets],
+    }));
+  } finally { if (mute) sceneSwap.muted = false; }
+  return body.id;
+}
+const setUnitBody = (unitId: string, bodyId: string | null): void =>
+  useAppStore.setState(x => ({ drawerUnits: x.drawerUnits.map(u => (u.id === unitId ? { ...u, bodyId } : u)) }));
+/** KUR: kasayı dökümünden yeni bir gövde olarak (yerine konmuş halde) kurar ve raya göre ayarlar. Döner: gövde kimliği. */
 async function buildUnitBody(unit: DrawerUnit, s: DrawerSolve, rail: DrawerRail, box: DrawerBox): Promise<string | null> {
   const parent = shapeById(unit.shapeId);
   if (!parent || !s.bodyAt || !isBodySnapshot(box.snapshot)) return null;
-  const key = fitSnapKey(box, rail, s), ready = _fitSnaps.get(key), at = bodyWorldAt(parent, s);
-  const snap = remapSnapshot(ready ?? box.snapshot, unit.id.replace(/[^a-z0-9]/gi, '').slice(-9));
-  snap.body.parameters = { ...snap.body.parameters, drawerUnitId: unit.id, drawerHost: unit.shapeId, drawerFitSig: ready ? fitSigOf(unit, s, rail, box, at) : undefined };
-  const bodyId = await restoreBody(snap, at, 'Fitting drawers');
+  const tag = newIdTag(), snap = remapSnapshot(_cfgSnaps.get(cfgSnapKey(box, rail)) ?? box.snapshot, tag);
+  snap.body.parameters = { ...snap.body.parameters, drawerUnitId: unit.id, drawerHost: unit.shapeId, drawerFitSig: undefined, drawerIdTag: tag };
+  const bodyId = await restoreBody(snap, bodyWorldAt(parent, s), 'Fitting drawers', false);
   if (!bodyId) return null;
-  const withBody = { ...unit, bodyId };
-  useAppStore.setState(x => ({ drawerUnits: x.drawerUnits.map(u => (u.id === unit.id ? withBody : u)) }));
-  if (ready) return bodyId;
-  await fitUnitBody(withBody, s, rail, box);
-  const done = snapshotBody(bodyId);
-  if (done) {
-    if (_fitSnaps.size >= 24) _fitSnaps.delete(_fitSnaps.keys().next().value as string);
-    _fitSnaps.set(key, done);
+  setUnitBody(unit.id, bodyId);
+  await fitUnitBody({ ...unit, bodyId }, s, rail, box, true);
+  return bodyId;
+}
+/** Çekmecenin kasasını çözüme getirir — EN UCUZ yoldan (taşı · kopyala · ölçüle · kur; bkz. HIZLI YERLEŞİM). Döner: gövde kimliği. */
+async function settleUnitBody(unit: DrawerUnit, s: DrawerSolve, rail: DrawerRail, box: DrawerBox): Promise<string | null> {
+  const parent = shapeById(unit.shapeId); if (!parent || !s.bodyAt || !s.box) return null;
+  const at = bodyWorldAt(parent, s), sig = fitSigOf(unit, s, rail, box, at), key = fitSnapKey(box, rail, s), body = unitBodyOf(unit), have = fitKeyOfBody(body);
+  if (body && have?.key === key) {   // TAŞI
+    if (body.parameters?.drawerFitSig !== sig) useAppStore.getState().updateShape(body.id, { position: at.position, rotation: at.rotation, parameters: { ...body.parameters, drawerFitSig: sig } });
+    return body.id;
   }
+  if (_fitLive.has(key)) {   // KOPYALA
+    const id = cloneFitted(key, unit, at, sig);
+    if (id) { setUnitBody(unit.id, id); dropUnitBody(unit.bodyId); return id; }   // önce kayıt yeni gövdeye bağlanır: gövdesi silinen çekmece kaydı da silinir
+  }
+  let bodyId: string | null;
+  if (body && have && have.boxId === box.id && have.stamp === (box.updatedAt ?? box.createdAt)) { await fitUnitBody(unit, s, rail, box); bodyId = body.id; }   // ÖLÇÜLE
+  else { setUnitBody(unit.id, null); dropUnitBody(unit.bodyId); bodyId = await buildUnitBody({ ...unit, bodyId: null }, s, rail, box); }   // KUR
+  if (bodyId) await keepFitted(key, bodyId);
   return bodyId;
 }
 /** Çekmecenin kasa gövdesini (panelleri, VF'leri, gruplarıyla) sahneden kaldırır. */
@@ -1787,11 +1875,20 @@ export async function removeDrawerUnit(unitId: string, rebuildHost = true): Prom
   const st = useAppStore.getState(), unit = st.drawerUnits.find(u => u.id === unitId); if (!unit) return;
   dropUnitBody(unit.bodyId);
   useAppStore.setState(x => ({ drawerUnits: x.drawerUnits.filter(u => u.id !== unitId) }));
-  if (rebuildHost && shapeById(unit.shapeId)) await requestRebuild(unit.shapeId);   // ray delikleri kalkar
+  if (rebuildHost && shapeById(unit.shapeId)) await requestRebuild(unit.shapeId, { connectorsOnly: true });   // ray delikleri kalkar (yalnız o paneller)
 }
+/** Bir kare çizdirir (uzun işten önce: az önce yazılan sahne ekrana gelsin). Sekme gizliyse beklemez. */
+const paintBreath = (): Promise<void> => new Promise(res => {
+  let done = false;
+  const fin = () => { if (!done) { done = true; res(); } };
+  if (typeof document === 'undefined' || document.hidden || typeof requestAnimationFrame !== 'function') { setTimeout(fin, 0); return; }
+  requestAnimationFrame(() => setTimeout(fin, 0));
+  setTimeout(fin, 120);
+});
 let fitBusy = false;
 export const drawerFitBusy = (): boolean => fitBusy;
-/** AKIŞI UYGULA: seçili her çekmece kapağının arkasına ray çifti + kasa. Aynı kapakta eski çekmece varsa yenisiyle değişir. */
+/** AYARLARI UYGULA: bekleyen (yeni / değişmiş) her çekmecenin ray çifti + kasası kurulur. Panel her değişiklikte kendiliğinden çağırır. Kasa en
+ *  ucuz yoldan gelir (`settleUnitBody`); ray delikleri için dolabın YALNIZ deliği değişen panelleri (iki yan) yenilenir — bütün dolap değil. */
 export async function placeDrawers(): Promise<{ placed: number; errors: string[] }> {
   const st0 = useAppStore.getState(), fit = st0.drawerFit;
   if (!fit || fitBusy) return { placed: 0, errors: [] };
@@ -1807,21 +1904,20 @@ export async function placeDrawers(): Promise<{ placed: number; errors: string[]
         if (!rail || !box) { errors.push(`${front.label}: pick a rail and a drawer box`); continue; }
         if (!isBodySnapshot(box.snapshot)) { errors.push(`${front.label}: open "${box.name}" under Accessories › Drawer box and save it once`); continue; }
         if (!solve.ok) { errors.push(`${front.label}: ${solve.error}`); continue; }
-        if (front.unit) await removeDrawerUnit(front.unit.id, false);
+        // Kapağın çekmecesi varsa KAYDI yerinde güncellenir (kasa gövdesi elden geldiğince korunur: taşınır / ölçülenir).
+        const old = st.drawerUnits.find(u => u.id === front.unit?.id);
         const unit: DrawerUnit = {
-          id: genId('dru'), shapeId: fit.shapeId, doorGroupId: front.groupId, leafId: front.leafId, railId: rail.id, boxId: box.id, frontBottom: plan.frontBottom,
-          boxHeight: Math.max(30, plan.boxHeight ?? box.size.h), maxLength: plan.maxLength, bodyId: null, createdAt: Date.now(),
+          id: old?.id ?? genId('dru'), shapeId: fit.shapeId, doorGroupId: front.groupId, leafId: front.leafId, railId: rail.id, boxId: box.id, frontBottom: plan.frontBottom,
+          boxHeight: Math.max(30, plan.boxHeight ?? box.size.h), maxLength: plan.maxLength, bodyId: old?.bodyId ?? null, createdAt: old?.createdAt ?? Date.now(),
         };
-        useAppStore.setState(x => ({ drawerUnits: [...x.drawerUnits, unit] }));
-        try {
-          if (await buildUnitBody(unit, solve, rail, box)) { placed++; done.push(front.leafId); rememberFit(plan); }
-          else { errors.push(`${front.label}: the drawer box could not be built`); await removeDrawerUnit(unit.id, false); }
-        } catch (e) {
-          console.warn('[YAGO][ÇEKMECE] yerleştirme hatası:', e);
-          errors.push(`${front.label}: the drawer box could not be built`); await removeDrawerUnit(unit.id, false);
-        }
+        useAppStore.setState(x => ({ drawerUnits: old ? x.drawerUnits.map(u => (u.id === unit.id ? unit : u)) : [...x.drawerUnits, unit] }));
+        let ok = false;
+        try { ok = !!(await settleUnitBody(unit, solve, rail, box)); } catch (e) { console.warn('[YAGO][ÇEKMECE] yerleştirme hatası:', e); }
+        if (ok) { placed++; done.push(front.leafId); rememberFit(plan); }
+        else { errors.push(`${front.label}: the drawer box could not be built`); await removeDrawerUnit(unit.id, false); }
       }
-      await requestRebuild(fit.shapeId);   // ray delikleri yan panellere
+      await paintBreath();   // kasalar yerinde: delikler kesilmeden önce ekrana gelsin
+      await requestRebuild(fit.shapeId, { connectorsOnly: true });   // ray delikleri: yalnız deliği değişen paneller
       await whenRebuildIdle(fit.shapeId);
     });
   } finally { fitBusy = false; }
@@ -1831,22 +1927,6 @@ export async function placeDrawers(): Promise<{ placed: number; errors: string[]
   // Dolap seçili kalsın (kasa gövdeleri sahneye eklenirken seçim değişmemeli).
   if (useAppStore.getState().selectedShapeId !== fit.shapeId && shapeById(fit.shapeId)) useAppStore.setState({ selectedShapeId: fit.shapeId });
   return { placed, errors };
-}
-/** Seçili çekmeceleri kaldır: yerleşmiş olanların rayı + kasası + delikleri gider (dolap bir kez yeniden üretilir), bekleyen ayarları silinir. */
-export async function removeFitDrawers(): Promise<number> {
-  const st = useAppStore.getState(), fit = st.drawerFit; if (!fit || fitBusy) return 0;
-  const picked = fitFrontsOf(fit, st).filter(f => pickedKeys(fit).includes(f.key)), units = picked.map(f => f.unit).filter((u): u is DrawerUnit => !!u);
-  const drop = new Set(picked.map(f => f.leafId)), n = picked.filter(f => f.unit || fit.plans[f.leafId]).length;
-  st.patchDrawerFit({ plans: Object.fromEntries(Object.entries(fit.plans).filter(([k]) => !drop.has(k))) });
-  if (!units.length) return n;
-  fitBusy = true;
-  try {
-    await withEngineSession('Removing drawers', async () => {
-      for (const u of units) await removeDrawerUnit(u.id, false);
-      if (shapeById(fit.shapeId)) { await requestRebuild(fit.shapeId); await whenRebuildIdle(fit.shapeId); }
-    });
-  } finally { fitBusy = false; }
-  return n;
 }
 
 // ───────── EŞİTLEME: dolap her üretildiğinde çekmeceleri yeniden çözer; değişen kasa gövdesini ayarlar ─────────
@@ -1876,15 +1956,32 @@ async function runUnitSync(parentId: string): Promise<void> {
     if (!s.ok || !s.bodyAt || !parent) continue;   // sığmıyor: kasa olduğu gibi kalır, listede uyarı görünür
     const body = unitBodyOf(unit, st), sig = fitSigOf(unit, s, rail, box, bodyWorldAt(parent, s));
     if (body && body.parameters?.drawerFitSig === sig) continue;
-    await withEngineSession('Fitting drawers', async () => {
-      // Kütüphanedeki kasa değiştiyse (ya da gövde yoksa) kasa dökümden yeniden kurulur; yoksa yerinde ayarlanır.
-      const stale = !body || (body.parameters?.drawerFitSig && JSON.parse(String(body.parameters.drawerFitSig))[2] !== (box.updatedAt ?? box.createdAt));
-      if (stale) { dropUnitBody(unit.bodyId); await buildUnitBody({ ...unit, bodyId: null }, s, rail, box); }
-      else await fitUnitBody(unit, s, rail, box);
-    });
+    // En ucuz yoldan: yalnız yeri değiştiyse taşınır; ölçüsü değiştiyse yerinde ölçülenir; kütüphanedeki kasa değiştiyse (ya da gövde yoksa)
+    // dökümden yeniden kurulur — hazırı varsa kopyalanır.
+    await withEngineSession('Fitting drawers', () => settleUnitBody(unit, s, rail, box));
   }
-  if (removed && shapeById(parentId)) await requestRebuild(parentId);
+  if (removed && shapeById(parentId)) await requestRebuild(parentId, { connectorsOnly: true });   // kalkan rayın delikleri (yalnız o paneller)
 }
+/* ÇEKMECEYİ KALDIRMA YOLU = KAPAĞIN TİPİ: kapak çekmece olmaktan çıkınca (ya da kapak grubu silinince) arkasındaki ray + kasa hemen kalkar,
+   delikleri kapanır (yalnız o paneller). Tip değişimi dolabı her zaman yeniden üretmez; bu yüzden kapak ağaçları burada izlenir. Atölye /
+   örnek kasa kurulurken (sahne kenara alınmış) dokunulmaz. */
+let _sweepQueued = false;
+function sweepOrphanUnits(): void {
+  _sweepQueued = false;
+  const st = useAppStore.getState();
+  if (fitBusy || busy || stash || st.drawerEdit || st.drawerSampleBusy) return;
+  for (const u of st.drawerUnits) {
+    if (!shapeById(u.shapeId, st.shapes)) continue;
+    const g = st.doorGroups.find(x => x.id === u.doorGroupId);
+    if (g && doorLeaves(g.tree).some(l => l.id === u.leafId && l.type === 'drawer')) continue;
+    void removeDrawerUnit(u.id, true).catch(e => console.warn('[YAGO][ÇEKMECE] çekmece kaldırılamadı:', e));
+  }
+}
+useAppStore.subscribe((st, prev) => {
+  if (st.doorGroups === prev.doorGroups || !st.drawerUnits.length || _sweepQueued) return;
+  _sweepQueued = true;
+  setTimeout(sweepOrphanUnits, 0);
+});
 /** Kütüphane değişti (ray / kasa): onu kullanan çekmecelerin dolapları yeniden üretilir → delikler + kasa gövdeleri güncellenir. */
 export function refreshDrawerHosts(match: (u: DrawerUnit) => boolean): void {
   const hosts = new Set(useAppStore.getState().drawerUnits.filter(match).map(u => u.shapeId));

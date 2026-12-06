@@ -508,8 +508,8 @@ function useModeGuide(): SceneToolStatus | null {
   if (s.plinthPickMode) return pick('Plinth', 'Volume', 'Click the body — the volume for the leg set is highlighted (height and leg set on the left)',
     s.plinthPickCandidates.length, s.plinthPickIndex);
   // Çekmece: kapak kartının yanında açılan panel — çekmece kapağının üstündeki rozetle açılır.
-  if (s.drawerFit) return { label: 'Drawers', type: null, steps: ['Choose', 'Rail · box · position', 'Place'], step: s.drawerFit.picks.length ? 1 : 0,
-    text: s.drawerFit.picks.length ? 'Drawer panel — set the rail, the box and the position of the chosen drawers, then Place' : 'Drawer panel — click a drawer in the picture',
+  if (s.drawerFit) return { label: 'Drawers', type: null, steps: ['Choose', 'Rail · box · position'], step: s.drawerFit.picks.length ? 1 : 0,
+    text: s.drawerFit.picks.length ? 'Drawer panel — pick the rail and the box, set the position in the picture; the drawers are built as you go' : 'Drawer panel — click a drawer in the picture',
     keys: [gk('Shift + click', 'add / remove one'), ...exit] };
   if (s.quickBodyMode) return { label: 'Quick body', type: null, steps: ['Settings', 'Apply'], step: 0,
     text: 'Choose the corner joints, base and back on the left, then Apply', keys: exit };

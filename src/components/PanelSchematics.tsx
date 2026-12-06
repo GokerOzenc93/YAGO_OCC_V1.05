@@ -2359,8 +2359,9 @@ export function BackSchematic({
    değer kutusu var. Tıklanan kapağın kolonu, BÜTÜN çekmeceleriyle: kapak solda, dolabın arkası sağda; tek ölçek (oranlar gerçek).
    HİZA: `align` verilirse resim kapak kartındaki ön görünüşün ölçeğinde ve yüksekliğinde çizilir — her çekmecenin kesiti ön görünüşteki
    kapağıyla aynı satırda durur (genişlik yetmezse ölçek küçülür, resim ortalanır). Çekmeceye tık = onunla çalış (Shift / Ctrl: ekle / çıkar).
-   A = kasa kapağın alt kenarından ne kadar yukarıda · B = kasa yüksekliği — her çekmecenin kendi rozeti (yazılan değer seçili hepsine gider). */
-const SIDE_PAD = { l: 96, r: 14, t: 10, b: 22 };
+   A = kasa kapağın alt kenarından ne kadar yukarıda · B = kasa yüksekliği — her çekmecenin kendi rozeti (yazılan değer seçili hepsine gider).
+   Kasanın ortasında DERİNLİK seçicisi: rayın boylarından hangisinden başlanacağı ("Longest" = sığan en uzun) — dokunmatikte yerel liste açılır. */
+const SIDE_PAD = { l: 80, r: 12, t: 10, b: 22 };
 const SIDE_TONE = {
   wood: { fill: '#f6ecd4', line: '#8a8073', bottom: '#e9dab8' }, metal: { fill: '#e9edf0', line: '#8b939b', bottom: '#f3e8cf' },
   rail: '#c7cdd3', carrier: '#8f979f', railLine: '#5f676f', hole: '#2b2622',
@@ -2368,11 +2369,12 @@ const SIDE_TONE = {
 export type DrawerSideKey = 'frontBottom' | 'boxHeight';
 /** Hiza: kabın içinde `aY` px ↔ `aV` mm ve `bY` px ↔ `bV` mm (kapak düzleminin yüksekliği; aV > bV). */
 export interface DrawerSideAlign { aY: number; aV: number; bY: number; bV: number }
-export function DrawerSideSchematic({ scene, height, align, hint, onHint, onPickDrawer, onEditA, onEditB }: {
+export function DrawerSideSchematic({ scene, height, align, hint, onHint, onPickDrawer, onEditA, onEditB, onDepth }: {
   scene: DrawerSideScene; /** kabın yüksekliği (px) */ height: number; align: DrawerSideAlign | null;
   hint: string | null; onHint: (k: DrawerSideKey | null) => void;
   /** çekmeceye (kapağına / kasasına / boş yerine) tık */ onPickDrawer: (key: string, additive: boolean) => void;
   /** A / B: seçili çekmecelere yazılır (rozeti tıklanan çekmece seçili değilse önce yalnız o seçilir) */ onEditA: (v: number) => void; onEditB: (v: number) => void;
+  /** kasanın derinlik seçicisi: çekmecenin anahtarı + en uzun denenecek ray boyu (boş = sığan en uzun) */ onDepth: (key: string, v: number | null) => void;
 }) {
   const [wrapRef, width] = useElementWidth();
   const [editing, setEditing] = useState<{ id: string; v: string } | null>(null);
@@ -2462,14 +2464,10 @@ export function DrawerSideSchematic({ scene, height, align, hint, onHint, onPick
                   <rect x={sx(rl.x0)} y={sy(rl.carrierY)} width={Math.max(0.6, (rl.x1 - rl.x0) * kx)} height={Math.max(0.6, (rl.carrierY - rl.y0) * ky)} fill={SIDE_TONE.carrier} />
                   {d.holes.map((h, i) => <circle key={i} cx={sx(h.x)} cy={sy(h.y)} r={Math.max(1.8, h.r * kr)} fill={SIDE_TONE.hole} stroke="#ffffff" strokeWidth={0.7} />)}
                 </>}
-                {bx && B && B.height > fsT * 2.6 && B.width > 110 && (
-                  <text x={cx} y={B.y + Math.min(B.height * 0.4, B.height - fsT * 1.8)} textAnchor="middle" fontSize={fsT} fontWeight={600} fill={d.picked ? '#9a3412' : '#6b6257'} style={NUM_TXT}>
-                    {d.label}
-                    {rl && <tspan x={cx} dy={fsT * 1.25} fontSize={fsT * 0.86} fontWeight={500} fill="#a0968a">rail {fmt1(rl.length)} · box {fmt1(bx.x1 - bx.x0)}{d.dirty ? ' · not placed yet' : ''}</tspan>}
+                {bx && B && B.height > 46 && B.width > 110 && (
+                  <text x={cx} y={B.y + B.height / 2 - 8} textAnchor="middle" fontSize={fsT} fontWeight={600} fill={d.picked ? '#9a3412' : '#6b6257'} style={NUM_TXT}>
+                    {d.label}{d.dirty && d.ok ? <tspan fontSize={fsT * 0.82} fontWeight={500} fill="#c2410c"> · fitting…</tspan> : null}
                   </text>
-                )}
-                {bx && B && !(B.height > fsT * 2.6 && B.width > 110) && B.width > 90 && (
-                  <text x={cx} y={B.y + B.height / 2 + fsT * 0.34} textAnchor="middle" fontSize={fsT * 0.9} fontWeight={600} fill={d.picked ? '#9a3412' : '#8a8073'} style={NUM_TXT}>{d.label}</text>
                 )}
                 {!d.ok && door && d.error && (
                   <text x={sx(Math.max(door.x1, 0)) + 10} y={sy((door.y0 + door.y1) / 2) + fsT * 0.36} fontSize={fsT} fontWeight={600} fill="#dc2626" style={NUM_TXT} data-side-error>{d.label} — {d.error}</text>
@@ -2514,6 +2512,25 @@ export function DrawerSideSchematic({ scene, height, align, hint, onHint, onPick
           );
         })}
       </svg>
+      {/* DERİNLİK SEÇİCİLERİ — her kasanın ortasında (yerel liste: dokunmatikte de rahat). */}
+      {scene.drawers.map(d => {
+        if (!d.box || !d.rail || !d.sizes.length) return null;
+        const B = R(d.box), cy = B.y + B.height / 2 + (B.height > 46 && B.width > 110 ? 10 : 0), h = B.height < 24 ? 18 : 22;
+        if (B.width < 90 || cy < 0 || cy > H) return null;
+        return (
+          <div key={`dp-${d.key}`} className="absolute flex items-center gap-1 rounded-full bg-white/95 ring-1 pl-2 pr-1 shadow-[0_1px_2px_rgba(40,30,20,0.08)]" data-side-depth={d.key}
+            style={{ left: B.x + B.width / 2, top: cy - h / 2, height: h, transform: 'translateX(-50%)', borderColor: 'transparent', boxShadow: `0 0 0 1px ${d.picked ? '#f3b98e' : '#e3ddd4'}` }}
+            onClick={stop} title={`${d.label} — rail depth to start from: the longest that fits, or a length of your choice (a shorter one is taken when it does not fit)`}>
+            <span className="text-[9.5px] font-semibold tracking-[0.06em] text-stone-400">RAIL</span>
+            <select value={d.maxLength == null ? 'auto' : String(d.maxLength)} onChange={e => onDepth(d.key, e.target.value === 'auto' ? null : Number(e.target.value))}
+              className="appearance-none bg-transparent outline-none cursor-pointer text-[11.5px] font-semibold tabular-nums text-stone-800 pr-3.5"
+              style={{ backgroundImage: 'url("data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 width=%2710%27 height=%276%27%3E%3Cpath d=%27M1 1l4 4 4-4%27 fill=%27none%27 stroke=%27%2378716c%27 stroke-width=%271.5%27/%3E%3C/svg%3E")', backgroundRepeat: 'no-repeat', backgroundPosition: 'right 1px center' }}>
+              <option value="auto">{fmt1(d.rail.length)} · longest</option>
+              {d.sizes.map(z => <option key={z} value={String(z)}>{fmt1(z)}{d.maxLength === z && Math.abs(d.rail!.length - z) > 0.5 ? ` → ${fmt1(d.rail!.length)}` : ''}</option>)}
+            </select>
+          </div>
+        );
+      })}
       {editing && at && (
         <PillEditInput at={at} fs={fs} value={editing.v} onChange={v => setEditing({ ...editing, v })} onCommit={commit}
           onCancel={() => { cancelled.current = true; setEditing(null); }} />

@@ -1904,7 +1904,8 @@ export interface RebuildOpts {
   /** Yalnız bu panel işlem gördü ve sıralama DEĞİŞMEDİ → mümkünse tek-panel modu. */
   changedPanelId?: string;
   orderChanged?: boolean;
-  /** Yalnız bağlayıcı kesicisi değişen paneller yeniden üretilir (kural / bağlayıcı / tip değişimi); geri kalan hiçbir şeye dokunulmaz. */
+  /** Yalnız KESİCİSİ değişen paneller yeniden üretilir — bağlayıcı (kural / bağlayıcı / tip değişimi) ya da aksesuar deliği (ayak · çekmece
+   *  rayı: çekmece yerleşince yalnız iki yan panel); geri kalan hiçbir şeye dokunulmaz. */
   connectorsOnly?: boolean;
 }
 const inFlight = new Set<string>();
@@ -2581,10 +2582,12 @@ async function rebuildOnce(parentShapeId: string, opts?: RebuildOpts): Promise<v
         _connSig.set(panel.id, conn.holes.length || conn.solids.length ? `${conn.holes.map(h => h.key).join(';')}~${conn.solids.map(c => c.key).join(';')}` : '');
         // Aksesuar delikleri: ayak modelleri + çekmece raylarının gövde delikleri (aynı yol: tek boolean, kesilmemiş ağ korunur).
         const plinthHoles = [...plinthHoleCuttersFor(panel), ...drawerRailCuttersFor(panel)], holes = [...plinthHoles, ...conn.holes];
+        if (!plinthHoles.length) _accSig.set(panel.id, { sig: '', pb: null });
         if (boxes.length || holes.length || conn.solids.length) {
           // Kesici seçimi ve delik kayıtları ÇİZİM ÖNCESİ levhanın kutusuna göre (çizim önce uygulansa da aynı kesiciler, aynı kayıtlar).
           const base = bareGeo ?? (meshed && meshed.shape === rp ? meshed.geometry : convertReplicadToThreeGeometry(rp));
           const pb = localBboxOf(base);
+          _accSig.set(panel.id, { sig: accSigOf(plinthHoles, pb), pb });
           const liveBoxes = pb ? boxes.filter(c => boxTouches(c, pb)) : [];
           const liveHoles = pb ? holes.filter(c => boxTouches(holeCutterBox(c), pb)) : [];
           const liveSolids = pb ? conn.solids.filter(c => boxTouches(c.box, pb)) : [];
@@ -2765,13 +2768,21 @@ async function rebuildOnce(parentShapeId: string, opts?: RebuildOpts): Promise<v
   const connectorFixup = async (vfs: VirtualFace[], title?: string) => {
     for (let round = 0; round < 2; round++) {
       const st = useAppStore.getState();
-      const stale = children.filter(c => { const p = shapeById(c.id, st.shapes); return !!p && (!isSheetPanel(p) || isBackPanel(p)) && connectorCutSig(p, st) !== (_connSig.get(c.id) ?? ''); });
+      const stale = children.filter(c => {
+        const p = shapeById(c.id, st.shapes);
+        return !!p && (!isSheetPanel(p) || isBackPanel(p)) && (connectorCutSig(p, st) !== (_connSig.get(c.id) ?? '') || accHolesNow(p, st).stale);
+      });
       if (!stale.length) return;
       jobPlan(stale.map(panel => ({ panel, final: true })), title);
-      for (const c of stale) await buildStep(c, vfs, true);
+      for (const c of stale) {
+        await buildStep(c, vfs, true);
+        // Üretim bu panelin delik kaydını yazmadıysa (erken çıkış) şimdiki küme "denendi" sayılır — her üretimde yeniden denenmez.
+        const p = shapeById(c.id), now = p ? accHolesNow(p) : null;
+        if (now?.stale) _accSig.set(c.id, { sig: now.sig, pb: now.pb });
+      }
     }
   };
-  // Yalnız bağlayıcı: kesicisi değişen paneller son geçişle yeniden üretilir (ayak izi değişmez, VF'ye dokunulmaz).
+  // Yalnız kesiciler: bağlayıcısı ya da aksesuar deliği değişen paneller son geçişle yeniden üretilir (ayak izi değişmez, VF'ye dokunulmaz).
   if (opts?.connectorsOnly) {
     await connectorFixup(useAppStore.getState().virtualFaces.filter(f => f.shapeId === parentShapeId), 'Cutting connector holes');
     return;
@@ -2822,6 +2833,16 @@ const _grooveCache = new Map<string, { sig: string; rp: any; geometry: THREE.Buf
 /** Çizim adımı sonucu önbelleği: panel id → (adım öncesi katı + adımlar) imzası. rp null = hiçbir adım uygulanamadı. */
 /** Panelin son üretimde kullandığı bağlayıcı kesici imzası ('' = yok): üretim sonunda güncel imzayla karşılaştırılır (connectorFixup). */
 const _connSig = new Map<string, string>();
+/** AKSESUAR DELİKLERİ (ayak + çekmece rayı) — panelin son üretiminde ona DEĞEN deliklerin imzası ve o üretimdeki panel kutusu. `connectorsOnly`
+ *  üretimde yalnız bu kümesi değişen panel yenilenir: çekmece yerleşince / kayınca bütün dolap değil, deliği değişen iki yan panel. */
+const _accSig = new Map<string, { sig: string; pb: THREE.Box3 | null }>();
+const accSigOf = (holes: HoleCutter[], pb: THREE.Box3 | null): string => (pb ? holes.filter(c => boxTouches(holeCutterBox(c), pb)).map(c => c.key).sort().join(';') : '');
+function accHolesNow(p: Shape, st = useAppStore.getState()): { sig: string; pb: THREE.Box3 | null; stale: boolean } {
+  const e = _accSig.get(p.id), holes = [...plinthHoleCuttersFor(p, st), ...drawerRailCuttersFor(p, st)];
+  if (!e && !holes.length) return { sig: '', pb: null, stale: false };
+  const pb = e?.pb ?? (p.geometry ? localBboxOf(p.geometry) : null), sig = accSigOf(holes, pb);
+  return { sig, pb, stale: sig !== (e?.sig ?? '') };
+}
 const _sketchCache = new Map<string, { sig: string; rp: any | null; geometry: THREE.BufferGeometry | null; errors: Record<string, string> }>();
 /** Biçim ağı (çizim uygulanmış, kesicisiz) — panel başına son sonuç. */
 const _shapedCache = new Map<string, { sig: string; geometry: THREE.BufferGeometry }>();
