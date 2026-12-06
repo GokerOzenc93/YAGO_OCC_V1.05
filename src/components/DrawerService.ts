@@ -1350,7 +1350,7 @@ const pickedKeys = (fit: Pick<DrawerFit, 'picks'>) => fit.picks.map(p => drawerF
    yan görünüş nedenini yazar. Aynı arama yerleşmeyen çekmeceye DÜZELTME ÖNERİR (`drawerFixFor`). */
 export const DRAWER_START = 22, DRAWER_CLEAR = 4;
 const BOX_HEADROOM = 15;   // kasanın üstü ile kapağın üst kenarı arasında bırakılan pay (otomatik yükseklikte)
-export interface DrawerFix { /** düğmenin yazısı: "A 124 · B 57" */ label: string; frontBottom: number | null; boxHeight: number | null; /** boyu "en uzun"a al */ auto: boolean }
+export interface DrawerFix { /** düğmenin yazısı: "A 124 · B 57" */ label: string; frontBottom: number | null; boxHeight: number | null }
 const planInput = (f: DrawerFrontInfo, p: DrawerPlan, st: ReturnType<typeof useAppStore.getState>): DrawerSolveInput | null => {
   const shapeId = st.doorGroups.find(g => g.id === f.groupId)?.shapeId; if (!shapeId) return null;
   return { shapeId, groupId: f.groupId, leafId: f.leafId, rail: st.drawerRails.find(r => r.id === p.railId), box: st.drawerBoxes.find(b => b.id === p.boxId),
@@ -1386,13 +1386,11 @@ function startSearch(f: DrawerFrontInfo, p: DrawerPlan, st: ReturnType<typeof us
   return { s, rail, box, at, starts };
 }
 /** YENİ ÇEKMECENİN AYARI: standart başlangıçtan, panelden kurtararak (ilk kurtaran yer); kasa yüksekliği kapağa / üstteki panele sığacak kadar.
- *  Seçili ray boyu bu kapağın arkasına sığmıyorsa "en uzun"dan başlanır. */
+ *  (Seçili ray boyu bu kapağın arkasına sığmıyorsa çözücü kendiliğinden bir alt boya iner.) */
 function newPlanFor(f: DrawerFrontInfo, d: DrawerPlan, st = useAppStore.getState()): DrawerPlan {
-  let p: DrawerPlan = { ...d, frontBottom: DRAWER_START };
+  const p: DrawerPlan = { ...d, frontBottom: DRAWER_START };
   const rail = st.drawerRails.find(r => r.id === p.railId), box = st.drawerBoxes.find(b => b.id === p.boxId);
   if (!rail || !box) return p;
-  const fits = (q: DrawerPlan) => { const inp = planInput(f, q, st); return inp ? solveDrawer(inp, st).block !== 'length' : true; };
-  if (p.maxLength != null && !fits(p)) p = { ...p, maxLength: null };
   const search = startSearch(f, p, st), shrink = p.boxHeight == null;
   for (const fb of search?.starts ?? []) { const q = search!.at(fb, shrink); if (q) return q; }
   // Kurtaran yer yok: standart başlangıç, kasa kapağa sığacak kadar (çekmece yerleşmez; yan görünüş nedenini yazar).
@@ -1401,14 +1399,10 @@ function newPlanFor(f: DrawerFrontInfo, d: DrawerPlan, st = useAppStore.getState
   return { ...p, boxHeight: box.size.h > room ? Math.max(30, Math.floor(room)) : null };
 }
 /** YERLEŞMEYEN ÇEKMECEYE ÖNERİ — en az değişiklikle ilk kurtaran ayar: (1) yerinde kal, kasayı kısalt · (2) yukarı al · (3) yukarı al + kısalt ·
- *  (4) aşağı al. Seçilen ray boyu sığmıyorsa: sığan en uzun boy. Öneri yoksa null (ör. kapak çok alçak). */
+ *  (4) aşağı al. Öneri yoksa null (ör. kapak çok alçak). */
 export function drawerFixFor(f: DrawerFrontInfo, p: DrawerPlan, st = useAppStore.getState()): DrawerFix | null {
   const inp = planInput(f, p, st), s0 = inp ? solveDrawer(inp, st) : null;
   if (!inp || !s0 || s0.ok || !inp.rail) return null;
-  if (s0.block === 'length') {
-    const s = solveDrawer({ ...inp, maxLength: null }, st);
-    return s.size ? { label: `Rail ${fmtMm(s.length)}`, frontBottom: null, boxHeight: null, auto: true } : null;
-  }
   const search = startSearch(f, p, st); if (!search) return null;
   const cur = p.frontBottom, up = search.starts.filter(v => v > cur + 0.05), down = search.starts.filter(v => v < cur - 0.05).reverse();
   const tries: Array<[number, boolean]> = [[cur, true], ...up.map((v): [number, boolean] => [v, false]), ...up.map((v): [number, boolean] => [v, true]),
@@ -1419,7 +1413,7 @@ export function drawerFixFor(f: DrawerFrontInfo, p: DrawerPlan, st = useAppStore
     if (!aCh && !bCh) continue;
     return {
       label: [aCh ? `A ${fmtMm(planBoxRise(q, inp.rail))}` : '', bCh && q.boxHeight != null ? `B ${fmtMm(q.boxHeight)}` : ''].filter(Boolean).join(' · '),
-      frontBottom: aCh ? q.frontBottom : null, boxHeight: bCh ? q.boxHeight : null, auto: false,
+      frontBottom: aCh ? q.frontBottom : null, boxHeight: bCh ? q.boxHeight : null,
     };
   }
   return null;
@@ -1427,7 +1421,7 @@ export function drawerFixFor(f: DrawerFrontInfo, p: DrawerPlan, st = useAppStore
 /** Öneriyi uygula: yalnız o çekmece seçilir, önerilen değerler ayarına yazılır (kendiliğinden kurulur). */
 export function applyDrawerFix(key: string, fix: DrawerFix): void {
   setFitPicks(key, false);
-  editFitPlans(p => ({ ...p, frontBottom: fix.frontBottom ?? p.frontBottom, boxHeight: fix.boxHeight ?? p.boxHeight, maxLength: fix.auto ? null : p.maxLength }));
+  editFitPlans(p => ({ ...p, frontBottom: fix.frontBottom ?? p.frontBottom, boxHeight: fix.boxHeight ?? p.boxHeight }));
 }
 /** Seçimi yaz: boş kapak seçilince (çekmece eklenecek) başlangıç ayarıyla bekleyen bir ayar doğar; yerleşmiş / bekleyen ayarlara dokunulmaz. */
 function takePicks(fit: DrawerFit, fronts: DrawerFrontInfo[], keys: string[], last: DrawerFit['last']): void {
@@ -1505,7 +1499,7 @@ export function pickFitRail(railId: string): void {
 export interface DrawerSolve {
   /** `ok` kapalıyken çekmece yerleştirilmez. Kasa / ray kapağı aşıyor ya da bir panele çarpıyorsa yer ve ölçüler yine dolu döner (çizim için). */
   ok: boolean; error: string | null; warnings: string[];
-  /** yerleşmeme nedeninin türü: seçilen ray boyu sığmıyor · kapağı aşıyor · panele çarpıyor (öneri buna göre aranır) */ block: 'length' | 'front' | 'panel' | null;
+  /** yerleşmeme nedeninin türü: kapağı aşıyor · panele çarpıyor */ block: 'front' | 'panel' | null;
   /** kapak düzleminin ekseni / dışa bakan yön · enine eksen */
   axis: 0 | 2; side: 1 | -1; u: 0 | 2;
   front: CavityBox; inner: number;
@@ -1564,12 +1558,12 @@ export function solveDrawer(inp: DrawerSolveInput, st = useAppStore.getState()):
   }
   const lw = r1(right - left), zr = inner + inward * rail.setback, avail = r1(Math.abs(back - zr));
   Object.assign(base, { left, right, back, lw, avail, y0, zr });
-  // RAY BOYU: "en uzun" (boy seçilmemiş) = sığan en uzun boy. SEÇİLEN boy aynen denenir: sığmıyorsa sessizce kısaltılmaz — çekmece engellenir,
-  // yan görünüş rayın arkaya nerede çarptığını gösterir. (Seçilen boy rayda artık yoksa: en çok o kadar, sığan en uzun.)
-  const sizes = [...rail.sizes].sort((a, b) => b.length - a.length), fitsLen = (z: RailSize) => z.length + rail.safety <= avail + 0.01;
-  const exact = inp.maxLength == null ? null : sizes.find(z => Math.abs(z.length - inp.maxLength!) < 0.01) ?? null;
+  // RAY BOYU: seçilen boy "EN ÇOK bu boy" demektir — o boydan başlanır; ray + güvenlik payı (`safety`) arkaya sığmıyorsa kendiliğinden bir alt
+  // boya inilir (dolabın derinliği azalınca yerleşmiş çekmece de alt boya geçer; derinlik geri gelince seçilen boya döner). Boy seçilmemişse
+  // ("longest") rayın en uzun boyundan başlanır.
+  const sizes = [...rail.sizes].sort((a, b) => b.length - a.length);
   const pool = inp.maxLength == null ? sizes : sizes.filter(s => s.length <= inp.maxLength! + 0.01);
-  const size = exact ?? pool.find(fitsLen) ?? null;
+  const size = pool.find(z => z.length + rail.safety <= avail + 0.01) ?? null;
   if (!size) {
     const shortest = sizes[sizes.length - 1].length;
     return failSolve(pool.length ? `No rail fits: ${fmtMm(avail)} mm free behind the front, the shortest rail needs ${fmtMm(shortest + rail.safety)}` : 'No rail at or below the chosen longest length', base);
@@ -1581,16 +1575,15 @@ export function solveDrawer(inp: DrawerSolveInput, st = useAppStore.getState()):
   if (first && first.id !== size.id) warnings.push(`${fmtMm(first.length)} does not fit — using ${fmtMm(L)}`);
   /* ENGELLER — böyle bir çekmece YERLEŞTİRİLMEZ (ok = false), ama yeri ve ölçüsü yine döner: yan görünüş kasayı / rayı kırmızıyla, taşan ya da
      çarpan yeriyle çizer; kullanıcı A / B / derinliği düzeltince kendiliğinden kurulur.
-       • seçilen ray boyu sığmıyor (arkaya çarpıyor)        • kasa ya da ray kapağın üstünden / altından taşıyor
-       • kasa ya da ray dolabın bir paneline giriyor (taban / raf / kayıt / arkalık) */
+       • kasa ya da ray kapağın üstünden / altından taşıyor        • kasa ya da ray dolabın bir paneline giriyor (taban / raf / kayıt)
+     (Ray boyu burada engel OLMAZ: sığmayan boy yukarıda bir alt boya inmiştir; hiçbir boy sığmıyorsa çözüm zaten "No rail fits" ile döner.) */
   const blocks: string[] = [], railTop = y0 + rail.railH;
   let block: DrawerSolve['block'] = null;
-  if (!fitsLen(size)) blocks.push(`Rail ${fmtMm(L)} is too long (${fmtMm(Math.max(0, avail - rail.safety))} mm fits)`);
   if (yHi > fb.max[1] + 0.5) blocks.push(`The box is ${fmtMm(yHi - fb.max[1])} mm above the front`);
   else if (railTop > fb.max[1] + 0.5) blocks.push(`The rail is ${fmtMm(railTop - fb.max[1])} mm above the front`);
   if (yLo < fb.min[1] - 0.5) blocks.push(`The box is ${fmtMm(fb.min[1] - yLo)} mm below the front`);
   else if (y0 < fb.min[1] - 0.5) blocks.push(`The rail is ${fmtMm(fb.min[1] - y0)} mm below the front`);
-  if (blocks.length) block = fitsLen(size) ? 'front' : 'length';
+  if (blocks.length) block = 'front';
   // Kasanın gövdesi: yerel +z dışa (kapağa), yerel x enine; yerel z = d kapağın iç yüzünde. Kiler kasada kendi gizli kapağı kapağın arkasında kalır.
   const rotY = ax === 2 ? (side > 0 ? 0 : Math.PI) : (side > 0 ? Math.PI / 2 : -Math.PI / 2);
   const su = Math.round(ax === 2 ? Math.cos(rotY) : -Math.sin(rotY)) as 1 | -1;
@@ -1608,9 +1601,8 @@ export function solveDrawer(inp: DrawerSolveInput, st = useAppStore.getState()):
     lo[ax] = Math.min(zr, zr + inward * L); hi[ax] = Math.max(zr, zr + inward * L);
     return hitsPanel(lo, hi);
   });
-  // Boyu sığmayan rayın arkaya girmesi ayrıca yazılmaz (nedeni boy; ilk satır onu söyler).
-  if (fitsLen(size) && hitsPanel(min, max)) blocks.push('The box hits a cabinet panel');
-  else if (fitsLen(size) && railHits) blocks.push('The rail hits a cabinet panel');
+  if (hitsPanel(min, max)) blocks.push('The box hits a cabinet panel');
+  else if (railHits) blocks.push('The rail hits a cabinet panel');
   if (blocks.length && !block) block = 'panel';
   // Ray çifti: sıfır noktası yan sınırın iç yüzünde; çerçeve x = boşluğa, y = yukarı, z = öne (dışa).
   const ez = axisVec(ax, side);

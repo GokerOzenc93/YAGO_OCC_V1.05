@@ -2529,13 +2529,13 @@ export function DrawerSideSchematic({ scene, height, align, hint, onHint, onPick
         return (
           <div key={`dp-${d.key}`} className="absolute flex items-center gap-1 rounded-full bg-white/95 ring-1 pl-2 pr-1 shadow-[0_1px_2px_rgba(40,30,20,0.08)]" data-side-depth={d.key}
             style={{ left: B.x + B.width / 2, top: cy - h / 2, height: h, transform: 'translateX(-50%)', borderColor: 'transparent', boxShadow: `0 0 0 1px ${!d.ok ? '#f87171' : d.picked ? '#f3b98e' : '#e3ddd4'}` }}
-            onClick={stop} title={`${d.label} — rail depth: the longest that fits, or a length of your choice (you are warned and the drawer is not placed when it does not fit)`}>
+            onClick={stop} title={`${d.label} — rail depth to start from: the longest, or a length of your choice. When it does not fit behind the front (rail + safety gap) the next shorter length is taken by itself.`}>
             <span className="text-[9.5px] font-semibold tracking-[0.06em] text-stone-400">RAIL</span>
             <select value={d.maxLength == null ? 'auto' : String(d.maxLength)} onChange={e => onDepth(d.key, e.target.value === 'auto' ? null : Number(e.target.value))}
               className="appearance-none bg-transparent outline-none cursor-pointer text-[11.5px] font-semibold tabular-nums text-stone-800 pr-3.5"
               style={{ backgroundImage: 'url("data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 width=%2710%27 height=%276%27%3E%3Cpath d=%27M1 1l4 4 4-4%27 fill=%27none%27 stroke=%27%2378716c%27 stroke-width=%271.5%27/%3E%3C/svg%3E")', backgroundRepeat: 'no-repeat', backgroundPosition: 'right 1px center' }}>
               <option value="auto">{fmt1(d.rail.length)} · longest</option>
-              {d.sizes.map(z => <option key={z} value={String(z)}>{fmt1(z)}</option>)}
+              {d.sizes.map(z => <option key={z} value={String(z)}>{fmt1(z)}{d.maxLength === z && Math.abs(d.rail!.length - z) > 0.5 ? ` → ${fmt1(d.rail!.length)}` : ''}</option>)}
             </select>
           </div>
         );
