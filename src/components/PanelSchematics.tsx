@@ -25,7 +25,7 @@ import {
   findSolvedBackNode, edgeRelOf, backCutBands, canSplitBackAtPanel, backJointRelOf, backCutOutline, backSizeBoundByJoint, passiveBackSizeIndex,
   backSizeMode, backGrooveClearOverridden, backGrooveClearOf, BACK_REL_LABEL, BACK_TYPE_LABEL,
 } from './BackService';
-import type { DrawerSideScene, DrawerSideRect } from './DrawerService';
+import type { DrawerSideRect, DrawerSideScene } from './DrawerService';
 
 /* PANEL ŞEMALARI — 1) şema kiti · 2) panel önizlemesi + raf / dikme şeması · 3) kapak / arkalık ortak çekirdeği · 4) kapak · 5) arkalık ·
    6) çekmece yan görünüşü (kapak kartında çekmece yerleştirirken ön görünüşün döndüğü kesit). */
@@ -1444,11 +1444,13 @@ export const memberTip = (head: string, m: Box4 & { poly?: Pt[] }, depth: number
   + ` — click: select the area, click again to go one level deeper (${depth} level${depth === 1 ? '' : 's'})`
   + ` · Shift/Ctrl+click: add another region · ${tail}`;
 /** Parça: kutu ya da açılı çokgen + no · W×H · tür; zincir pill'i yazıya biniyorsa W×H gizlenir. `extra` = açılım çizgisi. */
-export function MemberCell({ m, view, gid, on, inSel, lbl, tip, caption, fsT, pills, onPick, extra, badge }: {
+export function MemberCell({ m, view, gid, on, inSel, lbl, tip, caption, fsT, pills, onPick, extra, badge, leafId }: {
   m: Box4 & { poly?: Pt[] }; view: SchemView; gid: string; on: boolean; inSel: boolean; lbl: string; tip: string; caption: string | null; fsT: number;
   pills: Pill[]; onPick: (additive: boolean) => void; extra?: (b: PxBox, pts: Pt[] | null) => React.ReactNode;
   /** Parçanın üstünde tıklanır rozet (tür yazısının yerinde, her zaman görünür) — çekmece kapağında "+ Drawer" / "✓ Rail 550". */
   badge?: { txt: string; tone: ChipTone; title: string; onClick: (additive: boolean) => void; data?: string };
+  /** Parçanın şekline `data-leaf-shape` olarak yazılır: çekmece paneli yan görünüşü bu parçanın ekrandaki yerine hizalar. */
+  leafId?: string;
 }) {
   const b = view.box(m, PART_INSET), { x0, y0, x1, y1 } = b, w = x1 - x0, h = y1 - y0;
   const pts = m.poly ? m.poly.map(view.toPx) : null;
@@ -1469,11 +1471,11 @@ export function MemberCell({ m, view, gid, on, inSel, lbl, tip, caption, fsT, pi
   return (
     <g style={{ cursor: 'pointer' }} onClick={e => { stop(e); onPick(isAdditive(e)); }}>
       {pts ? (
-        <polygon points={pts.map(q => `${q.x},${q.y}`).join(' ')} fill={fill} stroke={stroke} strokeWidth={on ? 1.2 : 0.9} strokeLinejoin="round">
+        <polygon data-leaf-shape={leafId} points={pts.map(q => `${q.x},${q.y}`).join(' ')} fill={fill} stroke={stroke} strokeWidth={on ? 1.2 : 0.9} strokeLinejoin="round">
           <title>{tip}</title>
         </polygon>
       ) : (
-        <rect x={x0} y={y0} width={Math.max(1, w)} height={Math.max(1, h)} rx={2.5} fill={fill} stroke={stroke} strokeWidth={on ? 1.2 : 0.8}
+        <rect data-leaf-shape={leafId} x={x0} y={y0} width={Math.max(1, w)} height={Math.max(1, h)} rx={2.5} fill={fill} stroke={stroke} strokeWidth={on ? 1.2 : 0.8}
           style={{ filter: SOFT.shadow }}>
           <title>{tip}</title>
         </rect>
@@ -1814,7 +1816,7 @@ export function DoorSchematic({
         };
         const dp = m.type === 'drawer' ? drawerPick : null, dOn = !!dp?.picked.includes(m.leafId), done = dp?.placed[m.leafId];
         return (
-          <MemberCell key={`door-${i}`} m={m} view={view} gid={gid} on={on || dOn} inSel={selLeafIds.has(m.leafId)} lbl={lbl} fsT={fsT} pills={pills} extra={swing}
+          <MemberCell key={`door-${i}`} m={m} view={view} gid={gid} on={on || dOn} inSel={selLeafIds.has(m.leafId)} lbl={lbl} fsT={fsT} pills={pills} extra={swing} leafId={m.leafId}
             tip={memberTip(`Door ${lbl} · ${typeTxt}`, m, path.length, 'open the door\'s row below to edit it')}
             caption={m.type === 'drawer' || m.type === 'fixed' ? DOOR_TYPE_LABEL[m.type] : null} onPick={add => onPathClick(path, add)}
             badge={dp ? {
@@ -2352,135 +2354,162 @@ export function BackSchematic({
   );
 }
 
-// ═════════════════════════════════════════════ 6. ÇEKMECE YAN GÖRÜNÜŞÜ ═════════════════════════════════════════════
-/* Kapak kartında çekmece yerleştirilirken ön görünüş bu KESİTE döner: kapak solda, dolabın arkası sağda; tek ölçek (oranlar gerçek).
-   A = kasanın altı kapağın alt kenarından ne kadar yukarıda · B = kasa yüksekliği — ikisi de rozetine tıklanıp yazılır (ilk seçili çekmecede;
-   değer seçili çekmecelerin hepsine uygulanır). Veri DrawerService.drawerSideScene'den gelir; burada yalnız çizim + değer kutusu var. */
-const SIDE_PAD = { l: 74, r: 12, t: 34, b: 22 }, SIDE_MAX_H = 360;
+// ═════════════════════════════════════════════ 6. ÇEKMECE PANELİ: YAN GÖRÜNÜŞ ═════════════════════════════════════════════
+/* Çekmece paneli (kenar çubuğunun sağına yapışık) bu çizimle çalışır; veri DrawerService.drawerSideScene'den gelir, burada yalnız çizim +
+   değer kutusu var. Tıklanan kapağın kolonu, BÜTÜN çekmeceleriyle: kapak solda, dolabın arkası sağda; tek ölçek (oranlar gerçek).
+   HİZA: `align` verilirse resim kapak kartındaki ön görünüşün ölçeğinde ve yüksekliğinde çizilir — her çekmecenin kesiti ön görünüşteki
+   kapağıyla aynı satırda durur (genişlik yetmezse ölçek küçülür, resim ortalanır). Çekmeceye tık = onunla çalış (Shift / Ctrl: ekle / çıkar).
+   A = kasa kapağın alt kenarından ne kadar yukarıda · B = kasa yüksekliği — her çekmecenin kendi rozeti (yazılan değer seçili hepsine gider). */
+const SIDE_PAD = { l: 96, r: 14, t: 10, b: 22 };
 const SIDE_TONE = {
   wood: { fill: '#f6ecd4', line: '#8a8073', bottom: '#e9dab8' }, metal: { fill: '#e9edf0', line: '#8b939b', bottom: '#f3e8cf' },
   rail: '#c7cdd3', carrier: '#8f979f', railLine: '#5f676f', hole: '#2b2622',
 } as const;
 export type DrawerSideKey = 'frontBottom' | 'boxHeight';
-export function DrawerSideSchematic({ scene, a, b, hint, onHint, onEditA, onEditB, onPickDrawer }: {
-  scene: DrawerSideScene; /** A: kasa kapağın alt kenarından ne kadar yukarıda */ a: number; /** B: kasa yüksekliği */ b: number;
-  hint: string | null; onHint: (k: DrawerSideKey | null) => void; onEditA: (v: number) => void; onEditB: (v: number) => void;
-  /** Resimde bir çekmeceye (kapağına ya da kasasına) tık: yalnız o çekmece seçilir ("2. tık"). Tek çekmece seçiliyken kendisi tıklanmaz. */
-  onPickDrawer?: (key: string) => void;
+/** Hiza: kabın içinde `aY` px ↔ `aV` mm ve `bY` px ↔ `bV` mm (kapak düzleminin yüksekliği; aV > bV). */
+export interface DrawerSideAlign { aY: number; aV: number; bY: number; bV: number }
+export function DrawerSideSchematic({ scene, height, align, hint, onHint, onPickDrawer, onEditA, onEditB }: {
+  scene: DrawerSideScene; /** kabın yüksekliği (px) */ height: number; align: DrawerSideAlign | null;
+  hint: string | null; onHint: (k: DrawerSideKey | null) => void;
+  /** çekmeceye (kapağına / kasasına / boş yerine) tık */ onPickDrawer: (key: string, additive: boolean) => void;
+  /** A / B: seçili çekmecelere yazılır (rozeti tıklanan çekmece seçili değilse önce yalnız o seçilir) */ onEditA: (v: number) => void; onEditB: (v: number) => void;
 }) {
   const [wrapRef, width] = useElementWidth();
-  const [editing, setEditing] = useState<{ k: DrawerSideKey; v: string } | null>(null);
+  const [editing, setEditing] = useState<{ id: string; v: string } | null>(null);
   const cancelled = useRef(false);
-  const dx = Math.max(1, scene.x1 - scene.x0), dy = Math.max(1, scene.y1 - scene.y0), availW = Math.max(60, width - SIDE_PAD.l - SIDE_PAD.r);
-  const k = Math.min(availW / dx, (SIDE_MAX_H - SIDE_PAD.t - SIDE_PAD.b) / dy);
-  const SW = dx * k, SH = dy * k, ox = SIDE_PAD.l + (availW - SW) / 2, oy = SIDE_PAD.t, height = Math.round(SH + SIDE_PAD.t + SIDE_PAD.b);
-  const sx = (x: number) => ox + (x - scene.x0) * k, sy = (y: number) => oy + (scene.y1 - y) * k;
-  const R = (r: DrawerSideRect) => ({ x: sx(r.x0), y: sy(r.y1), width: Math.max(0.6, (r.x1 - r.x0) * k), height: Math.max(0.6, (r.y1 - r.y0) * k) });
-  const fs = schemFs(width), fsT = schemFsT(fs), gid = useMemo(() => svgId('dsv', `${scene.fronts[0]?.key ?? 'x'}`), [scene.fronts]);
-  const main = scene.drawers.find(d => d.live && d.ok && d.box) ?? null;
-  const nPicked = scene.fronts.filter(f => f.picked).length;
-  const pickOf = (key: string, isPicked: boolean) => (onPickDrawer && !(isPicked && nPicked === 1)
-    ? { className: 'yago-side-pick', onClick: (e: React.MouseEvent) => { stop(e); onPickDrawer(key); } } : { style: NO_PTR });
-  // Ölçü rozetleri: A kapağın solunda (kapağın alt kenarı → kasanın altı), B kasanın içinde arka uca yakın.
-  type Dim = { key: DrawerSideKey; letter: string; txt: string; x: number; y0: number; y1: number; cx: number; cy: number; pw: number; ph: number; title: string };
-  const dims: Dim[] = [];
-  if (main?.box) {
-    const mk = (key: DrawerSideKey, letter: string, v: number, x: number, ya: number, yb: number, cx: (pw: number) => number, title: string) => {
+  const dx = Math.max(1, scene.x1 - scene.x0), dy = Math.max(1, scene.y1 - scene.y0), availW = Math.max(80, width - SIDE_PAD.l - SIDE_PAD.r);
+  const H = Math.max(120, height), availH = Math.max(60, H - SIDE_PAD.t - SIDE_PAD.b);
+  // Ölçek: dikeyde HEP ön görünüşün ölçeği (hiza: her çekmece kapağıyla aynı satırda). Derinlik genişliğe sığmıyorsa yalnız yatay ölçek küçülür
+  // (kesit dikdörtgenlerden oluşur, yatay sıkışma okumayı bozmaz). Hiza yoksa kabın içine sığan tek ölçek, dikeyde ortalı.
+  const kAlign = align && align.aV - align.bV > 1 ? (align.bY - align.aY) / (align.aV - align.bV) : 0, aligned = kAlign > 0;
+  const ky = aligned ? kAlign : Math.min(availW / dx, availH / dy), kx = Math.min(ky, availW / dx), kr = Math.min(kx, ky);
+  const SW = dx * kx, ox = SIDE_PAD.l;   // sola yaslı: kapak kesiti kartın ön görünüşüne yakın durur
+  const sy = aligned ? (y: number) => align!.aY + (align!.aV - y) * ky : (y: number) => SIDE_PAD.t + (availH - dy * ky) / 2 + (scene.y1 - y) * ky;
+  const sx = (x: number) => ox + (x - scene.x0) * kx;
+  const R = (r: DrawerSideRect) => ({ x: sx(r.x0), y: sy(r.y1), width: Math.max(0.6, (r.x1 - r.x0) * kx), height: Math.max(0.6, (r.y1 - r.y0) * ky) });
+  const areaTop = Math.max(2, sy(scene.y1)), areaBot = Math.min(H - SIDE_PAD.b + 4, sy(scene.y0));
+  const fs = schemFs(Math.min(width, 520)), fsT = schemFsT(fs), gid = useMemo(() => svgId('dsv', scene.doors[0]?.leafId ?? 'x'), [scene.doors]);
+  const doorL = scene.doors[0] ? sx(scene.doors[0].x0) : ox;
+  // Rozetler: çekmece başına A (kapağın solunda) ve B (kasanın içinde, arka uca yakın).
+  type Pin = { id: string; kind: 'A' | 'B'; txt: string; cx: number; cy: number; pw: number; ph: number; title: string; drawer: DrawerSideScene['drawers'][number]; x: number; y0: number; y1: number };
+  const pins: Pin[] = [];
+  for (const d of scene.drawers) {
+    if (!d.box) continue;
+    const mk = (kind: 'A' | 'B', v: number, x: number, ya: number, yb: number, title: string) => {
       const txt = fmt1(v), { pw, ph } = pillSize(txt, fs);
-      dims.push({ key, letter, txt, x, y0: sy(ya), y1: sy(yb), cx: cx(pw), cy: (sy(ya) + sy(yb)) / 2, pw, ph, title });
+      pins.push({ id: `${kind}:${d.key}`, kind, txt, cx: x - 9 - pw / 2, cy: (sy(ya) + sy(yb)) / 2, pw, ph, title, drawer: d, x, y0: sy(ya), y1: sy(yb) });
     };
-    const xa = sx(scene.x0) - 12;
-    mk('frontBottom', 'A', a, xa, main.frontY, main.box.y0, pw => xa - 9 - pw / 2, 'A — how far the box bottom is above the bottom edge of the front. Click to type.');
-    const xb = Math.max(sx(main.box.x0) + 30, sx(main.box.x1) - 18);
-    mk('boxHeight', 'B', b, xb, main.box.y0, main.box.y1, pw => xb - 9 - pw / 2, 'B — height of the drawer box. Click to type.');
+    mk('A', d.a, doorL - 12, d.frontY, d.box.y0, `A — ${d.label}: how far the box bottom is above the bottom edge of the front. Click to type.`);
+    mk('B', d.b, Math.max(sx(d.box.x0) + 34, sx(d.box.x1) - 16), d.box.y0, d.box.y1, `B — ${d.label}: height of the drawer box. Click to type.`);
   }
   const commit = () => {
     if (cancelled.current) { cancelled.current = false; return; }
     const e = editing; if (!e) return;
     setEditing(null);
-    const v = parseNum(e.v);
-    if (!Number.isFinite(v)) return;
-    if (e.k === 'frontBottom') onEditA(Math.max(-500, Math.min(2000, v))); else if (v >= 30) onEditB(Math.min(2000, v));
+    const v = parseNum(e.v), pin = pins.find(p => p.id === e.id);
+    if (!Number.isFinite(v) || !pin) return;
+    if (!pin.drawer.picked) onPickDrawer(pin.drawer.key, false);
+    if (pin.kind === 'A') onEditA(Math.max(-500, Math.min(2000, v))); else if (v >= 30) onEditB(Math.min(2000, v));
   };
-  const at = editing ? dims.find(d => d.key === editing.k) : undefined;
+  const at = editing ? pins.find(p => p.id === editing.id) : undefined;
+  const begin = (p: Pin) => (e: React.MouseEvent) => { stop(e); cancelled.current = false; setEditing({ id: p.id, v: p.txt }); };
+  const capY = Math.min(H - 7, areaBot + 14);
   const cap = (x: number, txt: string, anchor: 'start' | 'end') => (
-    <text x={x} y={oy + SH + 14} textAnchor={anchor} fontSize={fsT * 0.82} fontWeight={600} letterSpacing="0.08em" fill="#b5ada3" fontFamily={UI_FONT} style={NUM_TXT}>{txt}</text>
+    <text x={x} y={capY} textAnchor={anchor} fontSize={fsT * 0.82} fontWeight={600} letterSpacing="0.08em" fill="#b5ada3" fontFamily={UI_FONT} style={NUM_TXT}>{txt}</text>
   );
+  const pick = (key: string) => ({ className: 'yago-side-pick', onClick: (e: React.MouseEvent) => { stop(e); onPickDrawer(key, isAdditive(e)); } });
+  const drawerOf = (key: string | null) => (key ? scene.drawers.find(d => d.key === key) : undefined);
   return (
-    <div ref={wrapRef} className={PREVIEW_FRAME} style={{ background: PREVIEW_BG, height }} data-drawer-side>
+    <div ref={wrapRef} className="relative rounded-[10px] ring-1 ring-[#e3ddd4] overflow-hidden" style={{ background: PREVIEW_BG, height: H }} data-drawer-side data-aligned={aligned || undefined}>
       <style>{SCHEMATIC_CSS}</style>
-      <svg width={width} height={height} viewBox={`0 0 ${width} ${height}`} style={{ display: 'block', fontFamily: UI_FONT }}>
+      <svg width={width} height={H} viewBox={`0 0 ${width} ${H}`} style={{ display: 'block', fontFamily: UI_FONT }}>
         <defs>
           <HatchDef id={`${gid}-hatch`} stroke="#c9c1b6" w={0.7} />
-          <clipPath id={`${gid}-clip`}><rect x={ox} y={oy} width={SW} height={SH} rx={3} /></clipPath>
+          <clipPath id={`${gid}-clip`}><rect x={ox} y={areaTop} width={SW} height={Math.max(1, areaBot - areaTop)} rx={3} /></clipPath>
         </defs>
-        <rect x={ox} y={oy} width={SW} height={SH} rx={3} fill={SOFT.area} stroke={SOFT.areaStroke} strokeWidth={0.8} />
+        <rect x={ox} y={areaTop} width={SW} height={Math.max(1, areaBot - areaTop)} rx={3} fill={SOFT.area} stroke={SOFT.areaStroke} strokeWidth={0.8} />
         <g clipPath={`url(#${gid}-clip)`}>
-          {scene.fronts.map(f => (
-            <g key={`fr-${f.key}`} {...pickOf(f.key, f.picked)} data-side-front={f.key}>
-              {/* tık alanı kapaktan geniş (kapak kesiti yalnız birkaç piksel) */}
-              <rect x={R(f).x - 8} y={R(f).y} width={R(f).width + 10} height={R(f).height} fill="transparent" />
-              <rect {...R(f)} rx={1.5} fill={f.picked ? SOFT.on0 : SOFT.part0} stroke={f.picked ? SOFT.onStroke : SOFT.partStroke} strokeWidth={f.picked ? 1.2 : 0.8} />
-              <title>{`${f.label} — the drawer front, seen from the side${onPickDrawer && !(f.picked && nPicked === 1) ? '. Click: work on this drawer only' : ''}`}</title>
+          {/* Boş çekmece kapağının arkası: "+ Drawer" — tıkla, çekmece eklensin. */}
+          {scene.doors.map(d => (d.key && !drawerOf(d.key) ? (
+            <g key={`em-${d.leafId}`} {...pick(d.key)} data-side-empty={d.key}>
+              <rect x={sx(6)} y={sy(d.y1) + 3} width={Math.max(8, sx(scene.x1) - sx(6) - 26)} height={Math.max(6, (d.y1 - d.y0) * ky - 6)} rx={4} fill={d.picked ? '#fff7ed' : '#fbfaf8'}
+                stroke={d.picked ? '#f97316' : '#cfc7bc'} strokeWidth={1} strokeDasharray="5 3" />
+              <text x={(sx(6) + sx(scene.x1) - 26) / 2} y={(sy(d.y0) + sy(d.y1)) / 2 + fsT * 0.36} textAnchor="middle" fontSize={fsT} fontWeight={600} fill={d.picked ? '#c2410c' : '#a0968a'} style={NUM_TXT}>+ {d.label}</text>
+              <title>{`${d.label} has no drawer yet — click to add one`}</title>
             </g>
-          ))}
+          ) : null))}
           {scene.drawers.map(d => {
             const tone = SIDE_TONE[d.type], bx = d.box, B = bx ? R(bx) : null;
             return bx && B && (
-              <g key={`bx-${d.key}`} opacity={d.live ? 1 : 0.45} {...pickOf(d.key, d.live)}>
-                <rect {...B} fill={tone.fill} stroke={tone.line} strokeWidth={1} />
-                {onPickDrawer && !(d.live && nPicked === 1) && <title>{`${d.label} — click: work on this drawer only`}</title>}
-                {bx.bottom && <rect x={B.x} y={sy(bx.bottom[1])} width={B.width} height={Math.max(0.6, (bx.bottom[1] - bx.bottom[0]) * k)} fill={tone.bottom} stroke={tone.line}
+              <g key={`bx-${d.key}`} {...pick(d.key)} data-side-box={d.key}>
+                <rect {...B} fill={tone.fill} stroke={d.picked ? '#ea580c' : tone.line} strokeWidth={d.picked ? 1.5 : 1} strokeDasharray={d.dirty ? '6 3' : undefined} />
+                {bx.bottom && <rect x={B.x} y={sy(bx.bottom[1])} width={B.width} height={Math.max(0.6, (bx.bottom[1] - bx.bottom[0]) * ky)} fill={tone.bottom} stroke={tone.line}
                   strokeWidth={0.6} strokeDasharray="3 2" />}
                 {[bx.x0 + bx.wallT, bx.x1 - bx.wallT].map((x, i) => (bx.x1 - bx.x0 > 3 * bx.wallT
                   ? <line key={i} x1={sx(x)} y1={B.y} x2={sx(x)} y2={B.y + B.height} stroke={tone.line} strokeWidth={0.6} strokeDasharray="3 2" /> : null))}
+                <title>{`${d.label} — click to work on this drawer (Shift/Ctrl+click: add or remove it)`}</title>
               </g>
             );
           })}
           {/* Kesit düzlemindeki paneller (taban / tavan / raf / arkalık, taralı) kasaların ÜSTÜNE çizilir: kasa bir panele giriyorsa görünür. */}
           {scene.cuts.map((c, i) => <g key={`cut-${i}`} style={NO_PTR}><rect {...R(c)} fill="#e5dfd5" fillOpacity={0.9} /><rect {...R(c)} fill={`url(#${gid}-hatch)`} stroke="#a69d91" strokeWidth={0.9} /></g>)}
           {scene.drawers.map(d => {
-            const bx = d.box, rl = d.rail, B = bx ? R(bx) : null, cx = B ? B.x + B.width / 2 : 0, front = scene.fronts.find(f => f.key === d.key);
+            const bx = d.box, rl = d.rail, B = bx ? R(bx) : null, cx = B ? B.x + B.width / 2 : 0, door = scene.doors.find(f => f.key === d.key);
             return (
-              <g key={`dw-${d.key}`} opacity={d.live ? 1 : 0.45} style={NO_PTR} data-side-drawer={d.key} data-ok={d.ok || undefined}>
+              <g key={`dw-${d.key}`} style={NO_PTR} data-side-drawer={d.key} data-ok={d.ok || undefined} data-dirty={d.dirty || undefined}>
                 {rl && <>
                   <rect {...R(rl)} fill={SIDE_TONE.rail} stroke={SIDE_TONE.railLine} strokeWidth={0.8} />
-                  <rect x={sx(rl.x0)} y={sy(rl.carrierY)} width={Math.max(0.6, (rl.x1 - rl.x0) * k)} height={Math.max(0.6, (rl.carrierY - rl.y0) * k)} fill={SIDE_TONE.carrier} />
-                  {d.holes.map((h, i) => <circle key={i} cx={sx(h.x)} cy={sy(h.y)} r={Math.max(1.8, h.r * k)} fill={SIDE_TONE.hole} stroke="#ffffff" strokeWidth={0.7} />)}
+                  <rect x={sx(rl.x0)} y={sy(rl.carrierY)} width={Math.max(0.6, (rl.x1 - rl.x0) * kx)} height={Math.max(0.6, (rl.carrierY - rl.y0) * ky)} fill={SIDE_TONE.carrier} />
+                  {d.holes.map((h, i) => <circle key={i} cx={sx(h.x)} cy={sy(h.y)} r={Math.max(1.8, h.r * kr)} fill={SIDE_TONE.hole} stroke="#ffffff" strokeWidth={0.7} />)}
                 </>}
-                {bx && B && B.height > fsT * 2.6 && B.width > 90 && (
-                  <text x={cx} y={B.y + Math.min(B.height * 0.42, B.height - fsT * 1.7)} textAnchor="middle" fontSize={fsT} fontWeight={600} fill="#6b6257" style={NUM_TXT}>
+                {bx && B && B.height > fsT * 2.6 && B.width > 110 && (
+                  <text x={cx} y={B.y + Math.min(B.height * 0.4, B.height - fsT * 1.8)} textAnchor="middle" fontSize={fsT} fontWeight={600} fill={d.picked ? '#9a3412' : '#6b6257'} style={NUM_TXT}>
                     {d.label}
-                    {rl && <tspan x={cx} dy={fsT * 1.25} fontSize={fsT * 0.86} fontWeight={500} fill="#a0968a">rail {fmt1(rl.length)} · box {fmt1(bx.x1 - bx.x0)}</tspan>}
+                    {rl && <tspan x={cx} dy={fsT * 1.25} fontSize={fsT * 0.86} fontWeight={500} fill="#a0968a">rail {fmt1(rl.length)} · box {fmt1(bx.x1 - bx.x0)}{d.dirty ? ' · not placed yet' : ''}</tspan>}
                   </text>
                 )}
-                {!d.ok && d.live && front && (
-                  <text x={sx(Math.max(front.x1, 0)) + 8} y={sy((front.y0 + front.y1) / 2) + fsT * 0.36} fontSize={fsT} fontWeight={600} fill="#dc2626" style={NUM_TXT} data-side-error>{d.error}</text>
+                {bx && B && !(B.height > fsT * 2.6 && B.width > 110) && B.width > 90 && (
+                  <text x={cx} y={B.y + B.height / 2 + fsT * 0.34} textAnchor="middle" fontSize={fsT * 0.9} fontWeight={600} fill={d.picked ? '#9a3412' : '#8a8073'} style={NUM_TXT}>{d.label}</text>
                 )}
-                {rl && d.live && d.ok && (d.backX - rl.x1) * k > 34 && (
+                {!d.ok && door && d.error && (
+                  <text x={sx(Math.max(door.x1, 0)) + 10} y={sy((door.y0 + door.y1) / 2) + fsT * 0.36} fontSize={fsT} fontWeight={600} fill="#dc2626" style={NUM_TXT} data-side-error>{d.label} — {d.error}</text>
+                )}
+                {rl && d.ok && (d.backX - rl.x1) * kx > 34 && (
                   <text x={(sx(rl.x1) + sx(d.backX)) / 2} y={sy((rl.y0 + rl.y1) / 2) + fsT * 0.3} textAnchor="middle" fontSize={fsT * 0.82} fill="#b5ada3" style={NUM_TXT}>{fmt1(d.free)}</text>
                 )}
               </g>
             );
           })}
         </g>
-        {cap(ox, 'FRONT', 'start')}{cap(ox + SW, 'BACK', 'end')}
-        {/* A / B: uzatma çizgileri + ölçü çizgisi + harf + değer rozeti (rozet tıklanıp yazılır). */}
-        {main?.box && dims.map(d => {
-          const on = hint === d.key || editing?.k === d.key, col = on ? '#ea580c' : '#a39b91', len = Math.abs(d.y1 - d.y0);
-          const ext = d.key === 'frontBottom' ? [sx(scene.x0), sx(main.box!.x0)] : null;
+        {/* Kapak kesitleri (çekmece olsun olmasın) + kapak yüksekliği; çekmece kapağı tıklanır. */}
+        {scene.doors.map(d => {
+          const r = R(d), hpx = r.height;
           return (
-            <g key={d.key} data-side-dim={d.key} onMouseEnter={() => onHint(d.key)} onMouseLeave={() => onHint(null)}>
-              {ext && <>
-                <line x1={d.x - 4} y1={d.y0} x2={ext[0]} y2={d.y0} stroke={DIM_EXT} strokeWidth={0.8} />
-                <line x1={d.x - 4} y1={d.y1} x2={ext[1]} y2={d.y1} stroke={on ? '#f3b98e' : DIM_EXT} strokeWidth={0.8} strokeDasharray="3 2" />
+            <g key={`dr-${d.leafId}`} {...(d.key ? pick(d.key) : { style: NO_PTR })} data-side-front={d.key ?? undefined}>
+              {d.key && <rect x={r.x - 10} y={r.y} width={r.width + 14} height={r.height} fill="transparent" />}
+              <rect {...r} rx={1.5} fill={d.picked ? SOFT.on0 : SOFT.part0} stroke={d.picked ? SOFT.onStroke : SOFT.partStroke} strokeWidth={d.picked ? 1.3 : 0.8} />
+              {hpx > 64 && <text x={r.x - 8} y={r.y + hpx * 0.42} textAnchor="end" fontSize={fsT * 0.88} fill="#a0968a" style={NUM_TXT}>{fmt1(d.height)}</text>}
+              <title>{d.key ? `${d.label} — front ${fmt1(d.height)} high. Click to work on this drawer` : `${d.label} — ${fmt1(d.height)} high`}</title>
+            </g>
+          );
+        })}
+        {cap(ox, 'FRONT', 'start')}{cap(ox + SW, 'BACK', 'end')}
+        {/* A / B: uzatma çizgisi + ölçü çizgisi + harf + değer rozeti; rozet tıklanıp yazılır. */}
+        {pins.map(p => {
+          const d = p.drawer, hot = d.picked && (hint === (p.kind === 'A' ? 'frontBottom' : 'boxHeight') || editing?.id === p.id);
+          const col = hot ? '#ea580c' : d.picked ? '#8a8073' : '#c4bcb0', len = Math.abs(p.y1 - p.y0), key: DrawerSideKey = p.kind === 'A' ? 'frontBottom' : 'boxHeight';
+          return (
+            <g key={p.id} data-side-dim={p.id} opacity={d.picked ? 1 : 0.75} onMouseEnter={() => d.picked && onHint(key)} onMouseLeave={() => onHint(null)}>
+              {p.kind === 'A' && <>
+                <line x1={p.x - 4} y1={p.y0} x2={doorL} y2={p.y0} stroke={DIM_EXT} strokeWidth={0.8} />
+                <line x1={p.x - 4} y1={p.y1} x2={sx(d.box!.x0)} y2={p.y1} stroke={hot ? '#f3b98e' : DIM_EXT} strokeWidth={0.8} strokeDasharray="3 2" />
               </>}
-              {len > 12 ? <DimArrows a={{ x: d.x, y: d.y0 }} b={{ x: d.x, y: d.y1 }} asz={Math.min(4.5, len / 3)} color={col} />
-                : <line x1={d.x} y1={Math.min(d.y0, d.y1) - 5} x2={d.x} y2={Math.max(d.y0, d.y1) + 5} stroke={col} strokeWidth={0.9} />}
-              <circle cx={d.cx - d.pw / 2 - 9} cy={d.cy} r={7} fill={on ? '#ea580c' : '#292524'} />
-              <text x={d.cx - d.pw / 2 - 9} y={d.cy + 3.3} textAnchor="middle" fontSize={9.5} fontWeight={700} fill="#ffffff" style={NUM_TXT}>{d.letter}</text>
-              <DimPill cx={d.cx} cy={d.cy} txt={d.txt} fs={fs} fill="#fff7ed" stroke="#f97316" strokeWidth={on ? 1.6 : 1} color="#c2410c" hideText={editing?.k === d.key}
-                title={d.title} onClick={e => { stop(e); cancelled.current = false; setEditing({ k: d.key, v: d.txt }); }} />
+              {len > 12 ? <DimArrows a={{ x: p.x, y: p.y0 }} b={{ x: p.x, y: p.y1 }} asz={Math.min(4.5, len / 3)} color={col} />
+                : <line x1={p.x} y1={Math.min(p.y0, p.y1) - 5} x2={p.x} y2={Math.max(p.y0, p.y1) + 5} stroke={col} strokeWidth={0.9} />}
+              <circle cx={p.cx - p.pw / 2 - 9} cy={p.cy} r={7} fill={hot ? '#ea580c' : d.picked ? '#292524' : '#b5ada3'} />
+              <text x={p.cx - p.pw / 2 - 9} y={p.cy + 3.3} textAnchor="middle" fontSize={9.5} fontWeight={700} fill="#ffffff" style={NUM_TXT}>{p.kind}</text>
+              <DimPill cx={p.cx} cy={p.cy} txt={p.txt} fs={fs} fill="#ffffff" stroke={hot ? '#ea580c' : d.picked ? '#57534e' : '#cfc7bc'} strokeWidth={hot ? 1.6 : 1}
+                color={d.picked ? '#1c1917' : '#8a8073'} hideText={editing?.id === p.id} title={p.title} onClick={begin(p)} />
             </g>
           );
         })}

@@ -777,12 +777,17 @@ export interface DrawerUnit {
   /** en uzun denenecek ray boyu (yoksa en uzundan başlanır) */ maxLength: number | null;
   bodyId: string | null; createdAt: number;
 }
-/** ÇEKMECE YERLEŞTİRME AKIŞI — KAPAK KARTININ İÇİNDE, ayrı düğme yok (`groupId` = kartı açık kapak grubu): önizlemede çekmece kapağının
- *  üstündeki rozete tıklanır. 'pick' = seçim yapıldı, önizleme henüz önde (1. tık komşu blok, 2. tık tek kapak) · 'setup' = önizleme yan görünüşte;
- *  ray + kasa + konum. `picks` = seçili kapak yaprakları · `last` = tıklanan kapak (yan görünüş onun kolonundan kesilir). */
+/** Bir çekmecenin ayarı (yerleşmiş birimdeki alanların aynısı): ray · kasa · rayın altı kapağın altından ne kadar yukarıda · kasa yüksekliği
+ *  (boş = kasanın kendi yüksekliği) · en uzun denenecek ray boyu. */
+export interface DrawerPlan { railId: string | null; boxId: string | null; frontBottom: number; boxHeight: number | null; maxLength: number | null }
+/** ÇEKMECE PANELİ (kapak kartının sağından açılır; `groupId` = kartın kapak grubu): önizlemede çekmece kapağının rozetine tıklanınca açılır,
+ *  kolonun TÜM çekmecelerini yandan gösterir. `picks` = üzerinde çalışılan çekmeceler (1. tık komşu blok, 2. tık tek) · `last` = tıklanan kapak
+ *  (yan görünüş onun kolonundan kesilir) · `plans` = BEKLEYEN ayarlar, yaprak → ayar (boş kapakta eklenecek çekmece, yerleşmişte değişen ayar;
+ *  "Place" hepsini kurar, seçim değişse de kaybolmaz) · `defaults` = yeni çekmecenin başlangıç ayarı (son kullanılan). */
 export interface DrawerFit {
-  shapeId: string; groupId: string; stage: 'pick' | 'setup'; picks: Array<{ groupId: string; leafId: string }>; last: { groupId: string; leafId: string; single: boolean } | null;
-  railId: string | null; boxId: string | null; frontBottom: number; boxHeight: number | null; maxLength: number | null;
+  shapeId: string; groupId: string; picks: Array<{ groupId: string; leafId: string }>; last: { groupId: string; leafId: string; single: boolean } | null;
+  /** kapak kartının satır numarası: çekmeceler önizlemedeki gibi adlanır (8.1, 8.2 …) */ label?: string;
+  defaults: DrawerPlan; plans: Record<string, DrawerPlan>;
 }
 export const DRAWER_RAIL_DEFAULTS: Record<DrawerRailType, Omit<DrawerRail, 'id' | 'name' | 'sizes' | 'createdAt' | 'holes'>> = {
   // Gizli (alttan) ray: kasa iç genişliği = iç ölçü − 42 → 16 mm yanla her yanda 5; kasa boyu = ray − 10; taban girintisi 13; arkada 3.

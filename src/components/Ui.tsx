@@ -507,11 +507,10 @@ function useModeGuide(): SceneToolStatus | null {
   if (s.backPickMode) return pick('Back', 'Rear face', 'Click a rear face of the body — the back panel fills it (type on the left)', s.backPickCandidates.length, s.backPickIndex);
   if (s.plinthPickMode) return pick('Plinth', 'Volume', 'Click the body — the volume for the leg set is highlighted (height and leg set on the left)',
     s.plinthPickCandidates.length, s.plinthPickIndex);
-  // Çekmece: akış kapak kartının içinde — çekmece kapağının üstündeki rozetle açılır, önizleme yana döner.
-  if (s.drawerFit) return s.drawerFit.stage === 'pick'
-    ? { label: 'Drawer', type: null, steps: ['Fronts', 'Rail · box', 'Place'], step: 0,
-        text: 'Drawer fronts chosen — click the same one again for only that drawer', keys: [gk('Shift + click', 'add / remove one'), ...exit] }
-    : { label: 'Drawer', type: null, steps: ['Fronts', 'Rail · box', 'Place'], step: 1, text: 'Side view in the door card — 1 rail · 2 drawer box · 3 position, then Place', keys: [gk('Esc', 'back')] };
+  // Çekmece: kapak kartının yanında açılan panel — çekmece kapağının üstündeki rozetle açılır.
+  if (s.drawerFit) return { label: 'Drawers', type: null, steps: ['Choose', 'Rail · box · position', 'Place'], step: s.drawerFit.picks.length ? 1 : 0,
+    text: s.drawerFit.picks.length ? 'Drawer panel — set the rail, the box and the position of the chosen drawers, then Place' : 'Drawer panel — click a drawer in the picture',
+    keys: [gk('Shift + click', 'add / remove one'), ...exit] };
   if (s.quickBodyMode) return { label: 'Quick body', type: null, steps: ['Settings', 'Apply'], step: 0,
     text: 'Choose the corner joints, base and back on the left, then Apply', keys: exit };
   return null;
@@ -1604,7 +1603,7 @@ export const Sidebar: React.FC<{ parametersContent: React.ReactNode; assemblyCon
       display: 'flex', flexDirection: 'column', width: '100%', height: '100%', background: SB.bg, fontFamily: UI_FONT,
       borderRight: docked ? `1px solid ${SB.border}` : 'none', boxShadow: docked ? SB.panelShadow : 'none',
     }}>
-      <div onPointerDown={e => dragStart(e, 'move')} {...dragHandlers} title={floating ? 'Drag to move the panel' : undefined}
+      <div data-sidebar-head onPointerDown={e => dragStart(e, 'move')} {...dragHandlers} title={floating ? 'Drag to move the panel' : undefined}
         style={{ ...SIDEBAR_HEADER, cursor: floating ? 'move' : 'default', ...(drawerWin ? { display: 'none' } : null) }}>
         <div style={HEADER_SIDE}>
           <TabBtn active={activeTab === 'parameters'} onClick={() => setActiveTab('parameters')}
@@ -1708,6 +1707,7 @@ export const Sidebar: React.FC<{ parametersContent: React.ReactNode; assemblyCon
       {/* Tek çerçeve, iki görünüm: aynı ağaç yuvası → docked ↔ floating geçişinde içerik yeniden kurulmaz. */}
       {mode !== 'window' && (
         <div ref={sidebarRef} data-yago-dock={docked ? '' : undefined}
+          data-sidebar-root
           className={docked ? 'fixed z-40 flex transition-[transform,width] duration-300 ease-[cubic-bezier(0.4,0,0.2,1)]' : 'fixed z-40 flex'}
           style={docked
             ? { top: `${TOOLBAR_STACK_H}px`, bottom: '64px', left: 0, width: `${dockW}px`, transform: isVisible ? 'translateX(0)' : `translateX(-${dockW}px)` }

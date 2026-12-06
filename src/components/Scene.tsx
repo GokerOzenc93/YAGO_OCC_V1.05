@@ -4935,7 +4935,7 @@ function RailPair({ rail, size, rails, color, ghost }: { rail: DrawerRail; size:
     </>
   );
 }
-/** Gövdeye yerleşmiş çekmecelerin rayları (gövdenin grubunda, gövde-yerel). Akışta yeniden ayarlanan çekmecenin rayı gizlenir (hayaleti çizilir). */
+/** Gövdeye yerleşmiş çekmecelerin rayları (gövdenin grubunda, gövde-yerel). Panelde ayarı değişmiş (bekleyen) çekmecenin rayı gizlenir (hayaleti çizilir). */
 export const DrawerUnitRails: React.FC<{ shape: { id: string } }> = ({ shape }) => {
   const { drawerUnits, drawerRails, accessoryLayers, drawerFit } = useStoreFields('drawerUnits', 'drawerRails', 'accessoryLayers', 'drawerFit');
   useStoreFields('shapes', 'doorGroups', 'drawerBoxes');   // çözüm bunlara bağlı
@@ -4944,7 +4944,7 @@ export const DrawerUnitRails: React.FC<{ shape: { id: string } }> = ({ shape }) 
   const units = drawerUnits.filter(u => u.shapeId === shape.id);
   if (!units.length) return null;
   const st = useAppStore.getState();
-  const editing = drawerFit?.stage === 'setup' && drawerFit.shapeId === shape.id ? new Set(drawerFit.picks.map(p => drawerFrontKey(p.groupId, p.leafId))) : null;
+  const editing = drawerFit && drawerFit.shapeId === shape.id ? new Set(solveDrawerFit(drawerFit, st).filter(r => r.dirty).map(r => r.front.key)) : null;
   return (
     <>
       {units.map(u => {
@@ -4996,8 +4996,9 @@ function DrawerFitGhost({ solve, rail }: { solve: DrawerSolve; rail: DrawerRail 
     </>
   );
 }
-/** ÇEKMECE AKIŞININ SAHNEDEKİ EŞLİKÇİSİ: akış kapak kartında yürür (seçim, yan görünüş ve ölçüler orada — tek yer). Sahne yerinden OYNAMAZ
- *  (kamera dönmez, görünüm kipi değişmez); yalnız seçili kapakları vurgular ve ray + kasanın canlı hayaletini panellerin üstüne çizer. */
+/** ÇEKMECE PANELİNİN SAHNEDEKİ EŞLİKÇİSİ: iş kapak kartının yanındaki panelde yürür (seçim, yan görünüş ve ölçüler orada — tek yer). Sahne
+ *  yerinden OYNAMAZ (kamera dönmez, görünüm kipi değişmez); yalnız seçili kapakları vurgular ve BEKLEYEN (yeni / değişmiş) çekmecelerin ray +
+ *  kasa hayaletini panellerin üstüne çizer. */
 function DrawerFitLayer() {
   const { drawerFit: fit, shapes, drawerRails } = useStoreFields('drawerFit', 'shapes', 'drawerRails');
   useStoreFields('doorGroups', 'drawerUnits', 'drawerBoxes', 'virtualFaces');
@@ -5007,11 +5008,13 @@ function DrawerFitLayer() {
   if (!fit || !parent) return null;
   const st = useAppStore.getState();
   const picked = new Set(fit.picks.map(p => drawerFrontKey(p.groupId, p.leafId))), fronts = fitFrontsOf(fit, st).filter(f => picked.has(f.key));
-  const setup = fit.stage === 'setup', solves = setup ? solveDrawerFit(fit, st) : [], rail = drawerRails.find(r => r.id === fit.railId);
   return (
     <group position={parent.position} rotation={parent.rotation} scale={parent.scale}>
       {fronts.map(f => <DrawerFrontMark key={f.key} front={f} />)}
-      {setup && rail && solves.map(({ front, solve }) => (solve.ok ? <DrawerFitGhost key={front.key} solve={solve} rail={rail} /> : null))}
+      {solveDrawerFit(fit, st).map(({ front, plan, solve, dirty }) => {
+        const rail = drawerRails.find(r => r.id === plan.railId);
+        return dirty && solve.ok && rail ? <DrawerFitGhost key={front.key} solve={solve} rail={rail} /> : null;
+      })}
     </group>
   );
 }
@@ -5048,8 +5051,8 @@ const Scene: React.FC = () => {
         // Aktif araç/mod varsa Escape yalnız onu kapatır (şeridin ✕'i gibi); seçim korunur.
         const st = useAppStore.getState();
         // preventDefault: kenar çubuğunun Esc'i aynı basışta şeridi kapatmasın (durum çubuğu "Esc exit" der, yalnız araç kapanır).
-        // Çekmece yerleştirme: Esc bir adım geri — ray / kasa seçimi → kapak seçimi → kapat.
-        if (st.drawerFit) { e.preventDefault(); if (st.drawerFit.stage === 'setup') st.patchDrawerFit({ stage: 'pick' }); else st.setDrawerFit(null); return; }
+        // Çekmece paneli: Esc kapatır.
+        if (st.drawerFit) { e.preventDefault(); st.setDrawerFit(null); return; }
         if (st.volumePickMode) { e.preventDefault(); st.setVolumePickMode(null); return; }
         if (st.doorPickMode) { e.preventDefault(); st.setDoorPickMode(false); return; }
         if (st.backPickMode) { e.preventDefault(); st.setBackPickMode(false); return; }
