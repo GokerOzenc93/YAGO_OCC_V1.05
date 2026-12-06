@@ -32,7 +32,7 @@ import {
   setDoorEdgeGap, editDoorLeafSize, setDoorLeafGap, doorLayoutSnapshot, restoreDoorLayout, type DoorLayoutSnap, setDoorHalfOverlay, setDoorEdgeOverlay,
   setDoorJointRef, setDoorJointOverlay,
 } from './DoorService';
-import { pickDrawerFront, solveDrawerUnit } from './DrawerService';
+import { pickDrawerFront, solveDrawerFit, solveDrawerUnit } from './DrawerService';
 import {
   round1, localBboxOf, type ExtrudeStep, type TransformStep, updateExtrudeStep, updateTransformStep, deleteExtrudeStep, deleteTransformStep,
   createPanelFromVirtualFace, convertReplicadToThreeGeometry, genId, type Pt, autoLegPoints, edgeRoles, polyExtent, rectPoly, toFacing,
@@ -3868,6 +3868,9 @@ export function AssemblyPanel({ drawerStep: DrawerStep }: {
           picked: fit ? fit.picks.map(p => p.leafId) : [],
           placed: Object.fromEntries(drawerUnits.filter(u => u.doorGroupId === g.id).map(u => { const sv = solveDrawerUnit(u); return [u.leafId, sv.ok ? `Rail ${fmt1(sv.length)}` : 'Does not fit']; })),
           onPick: (leafId: string, add: boolean) => pickDrawerFront(g.shapeId, g.id, leafId, add, label),
+          // Panel açıkken kapağın kendisine tık da çekmecesini seçer (kapak + kasa birlikte); kapalıyken kapak her zamanki gibi yalnız kapaktır.
+          onLeaf: fit ? (leafId: string, add: boolean) => pickDrawerFront(g.shapeId, g.id, leafId, add, label) : undefined,
+          blocked: fit ? Object.fromEntries(solveDrawerFit(fit).filter(r => !r.solve.ok && !!r.solve.error && !!r.plan.railId && !!r.plan.boxId).map(r => [r.front.leafId, r.solve.error as string])) : {},
         };
         return <>
           {/* Etiketli hücreler: satır 1 montaj · kalınlık · eşitle; satır 2 bölme yöntemi · sütun / satır (ya da hedef ölçü). */}
