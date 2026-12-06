@@ -1179,6 +1179,86 @@ export function duplicateDrawerRail(id: string): Promise<void> {
   const copy = clone(src);
   return saveDrawerRails([...list, { ...copy, id: genId('rail'), name: `${src.name} ${n}`, sizes: copy.sizes.map(z => ({ ...z, id: genId('rs') })), holes: copy.holes.map(h => ({ ...h, id: genId('rh') })), createdAt: Date.now() }]);
 }
+/* ───────── HAZIR RAYLAR (üretici kataloglarından) ─────────
+   Kütüphane yüklenince eklenir (`seedCatalogRails`); kullanıcı silerse geri gelmez, düzenlerse düzenlemesi kalır (katalog sürümü artınca yalnız
+   DOKUNULMAMIŞ hazır raylar yenilenir). Hepsi gizli (alttan) ahşap kasa rayı, kasa panelleri 18 mm. Delikler İZ DELİĞİ: Ø3 × 2 mm. Delik yerleri
+   kataloglardaki gibi DOLABIN ÖN KENARINDAN verilir; raya çevrilirken rayın geri çekilmesi (setback) düşülür. Boy başına delik listesi
+   `normalizeRail` içinde "şu boydan şu boya" aralıklarına iner.
+   KASA ARALIKLARI: katalog bir ARALIK veriyorsa en küçüğü alınır — yan boşluk (iç genişlik toleransının kasayı en geniş yaptığı uç) ve taban
+   girintisi (kanal başlangıcı = yan panelin alt kenarından tabanın altına).
+   KAYNAKLAR VE KESİNLİK
+     Blum TANDEM 19 mm (17–19 mm yan; 16 mm'lik 550H/560H 18 mm yanı taşımaz): iç genişlik SKW = LW − 49 (+0 / −1.5) → 18 mm yanda yan boşluk
+       6.5; kasa boyu NL − 10; taban girintisi 560F "12–15" → 12, 550F "max 13" (kancalı 551F "11–13") → 11. Delikler: ön 37, 32'lik ızgara
+       (37 69 133 165 197 229 … 549) — TANDEM föyü; boy → delik eşleşmesi föyde yalnız resimde, Blum'un inç tablosundaki kurala göre (229: 133/229 ·
+       305: 165/261 · 381: 165/357 · 457: 261/453 · 533: 261/517): orta delik 133 (<300) / 165 (<450) / 261, arka delik grubun en kısa boyunun
+       5 mm önüne sığan en arka ızgara deliği. En az iç derinlik NL + 3 (ray 3 mm geride), alt boşluk 14, vida hattı rayın altından 9.
+     Samet Smart Slide (Smart Full / Smart Single): ÇİG = KİG − 45 ± 0.5 (≤18 mm yan) → en küçük yan boşluk (KİG − 44.5) 4.25; ÇD = NB − 10;
+       KD = NB + min.3; taban girintisi kataloğun mandal çizimindeki "10–12" → 10. Kılavuzdaki vida ölçüleri 9 · 32 · 37 · 96 (Blum ile aynı
+       sistem); boy → delik eşleşmesi kılavuzda yalnız resimde: Blum kuralı uygulandı.
+     Hettich Quadro V6 (EB 23, ≤19 mm yan): iç genişlik LW − 46 → 18 mm yanda yan boşluk 5; kasa boyu = NL; en az dolap derinliği NL + 13
+       (ray 2 mm geride); delik aralığı b1 (37 + b1), 500–550'de ayrıca b2 = 224; taban girintisi "12–15" → 12. Kısmi açılım: Hettich Quadro kısmi
+       açılım tablosundaki b1. Vida hattı (9.5) ve alt boşluk (14) föyün metninden kesin okunamadı: Blum ile aynı platform ölçüsü alındı. */
+/** Sistem 32 delik yerleri (dolabın ön kenarından), Blum TANDEM föyünde geçenler. */
+const SYS32_HOLES = [37, 69, 133, 165, 197, 229, 261, 325, 357, 389, 421, 453, 485, 517, 549];
+/** TANDEM tipi (Blum, Samet): ön 37 · orta · arka. Kataloğun sütunları: 250–270 ve 300–320 birlikte, ötekiler tek tek. */
+function tandemHoles(nl: number): number[] {
+  const col = nl < 300 ? 250 : nl < 350 ? 300 : nl, mid = col < 300 ? 133 : col < 450 ? 165 : 261;
+  const back = Math.max(...SYS32_HOLES.filter(p => p <= col - 5));
+  return [...new Set([37, mid, back])].sort((a, b) => a - b);
+}
+/** Quadro: 37 · 37 + b1 · (37 + b2). */
+const quadroHoles = (b: Record<number, number[]>) => (nl: number): number[] => [37, ...(b[nl] ?? []).map(x => 37 + x)];
+const QUADRO_V6_B: Record<number, number[]> = {
+  250: [142], 280: [160], 300: [192], 320: [192], 350: [192], 380: [224], 400: [224], 420: [224], 450: [256], 500: [288, 224], 520: [288, 224], 550: [288, 224], 600: [352],
+};
+const QUADRO_PART_B: Record<number, number[]> = { 250: [160], 300: [160], 320: [192], 350: [192], 380: [224], 400: [224], 450: [256], 500: [288], 520: [288], 550: [320] };
+type CatalogPart = Pick<DrawerRail, 'railH' | 'screwY' | 'setback' | 'lift' | 'boxShorter' | 'safety' | 'sideGap' | 'grooveStart'>;
+/** Hazır rayların kasa panel kalınlığı (yan / ön / arka). */
+const CATALOG_PANEL_T = 18;
+const BLUM: Omit<CatalogPart, 'grooveStart'> = { railH: 21, screwY: 9, setback: 3, lift: 14, boxShorter: 10, safety: 0, sideGap: (49 / 2) - CATALOG_PANEL_T };
+const SAMET: CatalogPart = { railH: 21, screwY: 9, setback: 3, lift: 14, boxShorter: 10, safety: 0, sideGap: (44.5 / 2) - CATALOG_PANEL_T, grooveStart: 10 };
+const HETTICH: CatalogPart = { railH: 26, screwY: 9.5, setback: 2, lift: 14, boxShorter: 0, safety: 11, sideGap: 23 - CATALOG_PANEL_T, grooveStart: 12 };
+const STEP50 = [250, 300, 350, 400, 450, 500, 550, 600];
+export const CATALOG_RAILS: Array<{ id: string; name: string; lengths: number[]; holes: (nl: number) => number[]; p: CatalogPart }> = [
+  { id: 'rail-cat-samet-full', name: 'Samet Smart Slide — full extension', lengths: STEP50, holes: tandemHoles, p: SAMET },
+  { id: 'rail-cat-samet-single', name: 'Samet Smart Slide — partial extension', lengths: STEP50, holes: tandemHoles, p: SAMET },
+  { id: 'rail-cat-blum-560h', name: 'Blum TANDEM 560F (19 mm) — full extension', lengths: [250, 270, 300, 350, 400, 450, 500, 550, 600], holes: tandemHoles, p: { ...BLUM, grooveStart: 12 } },
+  { id: 'rail-cat-blum-550h', name: 'Blum TANDEM 550F (19 mm) — partial extension', lengths: [270, 300, 350, 400, 450, 500, 550, 600, 650], holes: tandemHoles, p: { ...BLUM, grooveStart: 11 } },
+  { id: 'rail-cat-hettich-v6', name: 'Hettich Quadro V6 (EB 23) — full extension', lengths: Object.keys(QUADRO_V6_B).map(Number), holes: quadroHoles(QUADRO_V6_B), p: HETTICH },
+  { id: 'rail-cat-hettich-part', name: 'Hettich Quadro (EB 23) — partial extension', lengths: Object.keys(QUADRO_PART_B).map(Number), holes: quadroHoles(QUADRO_PART_B), p: HETTICH },
+];
+/** Hazır rayın kaydı: ahşap kasa varsayılanları + katalog ölçüleri; delikler boy başına verilip aile deliklerine çevrilir. İz deliği Ø3 × 2. */
+export function catalogRail(c: (typeof CATALOG_RAILS)[number], createdAt = Date.now()): DrawerRail {
+  const sizes = [...c.lengths].sort((a, b) => a - b).map(length => ({ id: genId('rs'), length, holes: c.holes(length).map(p => ({ z: r1(p - c.p.setback) })) }));
+  return normalizeRail({
+    ...DRAWER_RAIL_DEFAULTS.wood, ...c.p, id: c.id, name: c.name, type: 'wood', holeD: 3, holeDepth: 2, panelT: CATALOG_PANEL_T, createdAt,
+    sizes: sizes as unknown as RailSize[], holes: undefined as unknown as RailHole[],
+  });
+}
+/** Katalog verisinin sürümü: artınca kütüphanedeki DOKUNULMAMIŞ (hiç kaydedilmemiş: `updatedAt` yok) hazır raylar yenisiyle değişir. */
+const CATALOG_KEY = 'yago.drawerRails.catalog', CATALOG_V = 2;
+/** Hazır rayları kütüphaneye ekler (daha önce eklenmemiş olanlar — kullanıcının sildiği geri gelmez) ve sürüm artmışsa dokunulmamışları yeniler.
+ *  Kütüphane yüklenince çağrılır. */
+export async function seedCatalogRails(): Promise<void> {
+  let seen: { v: number; ids: string[] } = { v: 0, ids: [] };
+  try {
+    const raw = JSON.parse(localStorage.getItem(CATALOG_KEY) ?? 'null') as unknown;
+    seen = Array.isArray(raw) ? { v: 1, ids: raw as string[] } : raw && typeof raw === 'object' ? (raw as typeof seen) : seen;
+  } catch { /* ilk kez */ }
+  const list = useAppStore.getState().drawerRails, renewed: string[] = [];
+  let next = list.map(r => {
+    const c = seen.v < CATALOG_V && !r.updatedAt ? CATALOG_RAILS.find(x => x.id === r.id) : undefined;
+    if (!c) return r;
+    renewed.push(r.id);
+    return catalogRail(c, r.createdAt);
+  });
+  const add = CATALOG_RAILS.filter(c => !seen.ids.includes(c.id) && !next.some(r => r.id === c.id));
+  next = [...next, ...add.map(c => catalogRail(c))];
+  try { localStorage.setItem(CATALOG_KEY, JSON.stringify({ v: CATALOG_V, ids: [...new Set([...seen.ids, ...CATALOG_RAILS.map(c => c.id)])] })); } catch { /* yok */ }
+  if (!add.length && !renewed.length) return;
+  await saveDrawerRails(next);
+  if (renewed.length) refreshDrawerHosts(u => renewed.includes(u.railId));   // yerleşmiş çekmeceler yeni ölçülerle çözülür
+}
 export const railSummary = (r: DrawerRail): string => {
   const ls = r.sizes.map(s => s.length);
   return `${ls.length ? (ls.length > 1 ? `${Math.min(...ls)}–${Math.max(...ls)} mm · ${ls.length} lengths` : `${ls[0]} mm`) : 'no length yet'} · ${r.holes.length} hole${r.holes.length === 1 ? '' : 's'}`;

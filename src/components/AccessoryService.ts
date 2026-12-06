@@ -291,7 +291,9 @@ async function readAccessoryLibrary(): Promise<void> {
   // Kayıt bugünkü biçime getirilir (önceki sürümlerden: boy başına delikler, deliğin kendi yüksekliği, ray modeli). DrawerService bu dosyayı içe aktarır;
   // döngü olmasın diye burada ancak gerektiğinde yüklenir.
   const railList = Array.isArray(rails?.list) ? rails!.list! : [];
-  useAppStore.getState().setDrawerRails(railList.length ? railList.map((await import('./DrawerService')).normalizeRail) : []);
+  const DS = await import('./DrawerService');
+  useAppStore.getState().setDrawerRails(railList.length ? railList.map(DS.normalizeRail) : []);
+  await DS.seedCatalogRails();   // hazır raylar (Samet · Blum · Hettich) bir kez eklenir
 }
 const SEEDED_KEY = 'yago.accessories.layersSeeded';
 function seededFlag(set = false): boolean {
