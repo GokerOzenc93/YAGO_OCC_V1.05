@@ -803,11 +803,7 @@ const TBTN_BASE: React.CSSProperties = {
   position: 'relative', display: 'flex', alignItems: 'center', justifyContent: 'center', width: '30px', height: '30px', borderRadius: '6px',
   border: 'none', flexShrink: 0, outline: 'none', transition: 'background 0.1s,color 0.1s,box-shadow 0.1s,transform 0.1s',
 };
-const TBTN_TIP: React.CSSProperties = {
-  pointerEvents: 'none', position: 'absolute', top: 'calc(100% + 6px)', left: '50%', transform: 'translateX(-50%)', background: '#1c1917',
-  color: '#fafaf9', fontSize: '10px', fontWeight: 500, letterSpacing: '0.02em', padding: '3px 7px', borderRadius: '5px', whiteSpace: 'nowrap',
-  zIndex: 60, transition: 'opacity 0.12s',
-};
+/** Araç çubuğu düğmesi. Açıklama yalnız tarayıcının ipucunda (title): alttaki siyah etiket şeridin altında kırpılıyordu — kaldırıldı. */
 type TBtnProps = { icon: IconName; label: string; active?: boolean; disabled?: boolean; onClick?: () => void };
 const TBtn: React.FC<TBtnProps> = ({ icon, label, active = false, disabled = false, onClick }) => {
   const [hov, hoverProps] = useHover();
@@ -820,7 +816,6 @@ const TBtn: React.FC<TBtnProps> = ({ icon, label, active = false, disabled = fal
         cursor: disabled ? 'not-allowed' : 'pointer', transform: hov && !disabled && !active ? 'scale(1.06)' : 'scale(1)',
       }}>
       <Icon name={icon} size={26} muted={disabled} />
-      <span style={{ ...TBTN_TIP, opacity: hov && !disabled ? 1 : 0 }}>{label}</span>
     </button>
   );
 };
@@ -1077,7 +1072,7 @@ export const Toolbar: React.FC<{ onOpenCatalog: () => void }> = ({ onOpenCatalog
           <CapSep />
           {/* Ölçülendirme: en gerekli dört araç (ötekiler komut satırından ve Measure menüsünden). Etkin araca yeniden basmak kapatır. */}
           <CapGroup label="Measure">
-            {dimBtn('dim-linear', 'Dimension — click an edge, or two points (DIM)', 'DIM')}
+            {dimBtn('dim-linear', 'Dimension — click an edge or two points; drag above / beside / across for horizontal, vertical, aligned (DIM)', 'DIM')}
             {dimBtn('dim-angular', 'Angle between two edges (DAN)', 'DIMANGULAR')}
             <GroupSep />
             {dimBtn('dim-distance', 'Measure distance — leaves nothing on the model (DI)', 'DIST')}

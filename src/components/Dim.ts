@@ -761,10 +761,11 @@ function offsetFrame(d: V, axes: V[], view: V): { e: V; n: V } {
 }
 export type LinLock = 0 | 1 | 2 | 'ali' | null;
 /** Doğrusal / hizalı ölçünün yönü ve yeri. Kilit yoksa kameraya dönük eksen düzleminde: imleç noktaların üstünde / altındaysa yatay,
- *  yanındaysa dikey ölçü (2B'deki kural); iki nokta yalnız derinlikte ayrılıyorsa derinlik ekseni. */
-export function placeLinear(A: V, B: V, axes: V[], cur: Cursor, lock: LinLock, prevAxis: number | null): { d: V; e: V; off: number; axis: number | null } {
+ *  yanındaysa dikey ölçü (2B'deki kural); iki nokta yalnız derinlikte ayrılıyorsa derinlik ekseni. `allowAli` (DIM — CAD'deki gibi):
+ *  imleç iki noktanın kutusunun KÖŞE bölgesinde ve iki noktayı birleştiren çizgiye dik doğrultudaysa (izdüşümü çizginin içinde) hizalı ölçü. */
+export function placeLinear(A: V, B: V, axes: V[], cur: Cursor, lock: LinLock, prevAxis: number | null, allowAli = false): { d: V; e: V; off: number; axis: number | null; ali: boolean } {
   const view = viewDirOf(cur.view), AB = B.clone().sub(A);
-  let d: V, axis: number | null = null;
+  let d: V, axis: number | null = null, ali = lock === 'ali';
   if (lock === 'ali') d = AB.lengthSq() < 1e-10 ? axes[0].clone() : AB.clone().normalize();
   else if (lock !== null) { axis = lock; d = axes[lock].clone(); }
   else {
@@ -776,13 +777,14 @@ export function placeLinear(A: V, B: V, axes: V[], cur: Cursor, lock: LinLock, p
     else {
       const qu = Q ? Q.clone().sub(A).dot(axes[ui]) : 0, qv = Q ? Q.clone().sub(A).dot(axes[vi]) : 0;
       const out = (q: number, dd: number) => Math.max(0, Math.min(0, dd) - q, q - Math.max(0, dd));
-      const ex = out(qu, du), ey = out(qv, dv);
-      axis = ey > ex ? ui : ex > ey ? vi : prevAxis === ui || prevAxis === vi ? prevAxis : Math.abs(du) >= Math.abs(dv) ? ui : vi;
+      const ex = out(qu, du), ey = out(qv, dv), t = (qu * du + qv * dv) / (du * du + dv * dv);
+      if (allowAli && ex > 0 && ey > 0 && t > 0 && t < 1) ali = true;
+      else axis = ey > ex ? ui : ex > ey ? vi : prevAxis === ui || prevAxis === vi ? prevAxis : Math.abs(du) >= Math.abs(dv) ? ui : vi;
     }
-    d = axes[axis].clone();
+    d = ali ? AB.clone().normalize() : axes[axis!].clone();
   }
   const { e, n } = offsetFrame(d, axes, view), Q = rayPlane(cur.ray, A, n);
-  return { d, e, off: Q ? Q.sub(A).dot(e) : 0, axis };
+  return { d, e, off: Q ? Q.sub(A).dot(e) : 0, axis, ali };
 }
 
 // ═════════════════════════════════════════════════ 5. DEPO · SÜRÜCÜ ═══════════════════════════════════════════════════
@@ -866,8 +868,9 @@ export function resolveHit(cur: Cursor, r: Req | null): Hit {
   return { p, anchor: makeAnchor(p, src, sc.snap?.kind ?? 'free'), snap: sc.snap?.kind ?? null, snapNear, src, curve: sc.curve, dimId, face, cur, wpp: wppAt(cur.view, p) };
 }
 const curvePts = (c: Curve): V[] => (c.t === 'l' ? [c.a, c.b] : c.pts);
-/** DIM'de kenarın üstündeki tık o NESNENİN ölçüsüdür; yalnız uç / kesişim noktasına yakalanmışsa nokta sayılır (ortası, merkezi, çeyreği nesnedir). */
-const objectFirst = (h: Hit) => !!h.curve && !(h.snapNear && (h.snap === 'endpoint' || h.snap === 'intersection'));
+/** DIM'de kenarın üstündeki tık o NESNENİN ölçüsüdür; uç / kesişim / MERKEZ noktasına (imlecin dibinde) yakalanmışsa nokta sayılır —
+ *  deliğin merkezinden başka bir yere ölçü alınır (küçük delikte imleç hem daireye hem merkeze yakındır). Ortası, çeyreği nesnedir. */
+const objectFirst = (h: Hit) => !!h.curve && !(h.snapNear && (h.snap === 'endpoint' || h.snap === 'intersection' || h.snap === 'center'));
 function refresh() {
   const view: CmdView | null = gen && req && curDef
     ? { id: curDef.id, label: curDef.label, prompt: req.prompt, opts: req.opts ?? [], def: req.def, kind: req.kind === 'text' ? 'value' : req.kind, hasBase: !!req.from, num: !!req.num } : null;
@@ -1076,24 +1079,34 @@ function* twoPoints(name: string): G<Pts | null> {
   };
   return e2.k === 'pt' ? { a: e1.h.anchor, b: e2.h.anchor } : null;
 }
-function buildLin(p: Pts, cur: Cursor, lock: LinLock, prev: number | null, txt?: string): { dim: NewDim; axis: number | null } {
+function buildLin(p: Pts, cur: Cursor, lock: LinLock, prev: number | null, txt?: string, allowAli = false): { dim: NewDim; axis: number | null; ali: boolean } {
   const R = rctx(), A = anchorPoint(p.a, R), B = anchorPoint(p.b, R), qi = frameOf(p.a.sid, R).clone().invert();
-  const pl = placeLinear(A, B, axesOfQ(quatOf(p.a.sid, R)), cur, lock, prev);
-  return { dim: { t: 'lin', a: p.a, b: p.b, ax: lock === 'ali' ? null : t3(pl.d.clone().applyQuaternion(qi)), e: t3(pl.e.clone().applyQuaternion(qi)), off: pl.off, txt }, axis: pl.axis };
+  const pl = placeLinear(A, B, axesOfQ(quatOf(p.a.sid, R)), cur, lock, prev, allowAli);
+  return { dim: { t: 'lin', a: p.a, b: p.b, ax: pl.ali ? null : t3(pl.d.clone().applyQuaternion(qi)), e: t3(pl.e.clone().applyQuaternion(qi)), off: pl.off, txt }, axis: pl.axis, ali: pl.ali };
 }
-function* placeLin(c: Ctx, name: string, p: Pts, mode: 'lin' | 'ali', s = 2): G<Dim | null> {
+/** Ölçü çizgisinin yeri. 'lin' = yatay / dikey (X · Y · Z kilidi, Aligned); 'ali' = hizalı; 'auto' (DIM) = imlecin yeri seçer: üstte / altta
+ *  yatay, yanda dikey, iki noktayı birleştiren çizgiye dik çekilince hizalı (gerçek uzaklık). Kilit seçilince o yön kalır, Auto geri açar. */
+function* placeLin(c: Ctx, name: string, p: Pts, mode: 'lin' | 'ali' | 'auto', s = 2): G<Dim | null> {
   let lock: LinLock = mode === 'ali' ? 'ali' : null, txt: string | undefined, prev: number | null = null;
+  const free = mode === 'auto';
+  const R = rctx(), gap = anchorPoint(p.b, R).sub(anchorPoint(p.a, R)).applyQuaternion(quatOf(p.a.sid, R).clone().invert());
+  const slanted = [gap.x, gap.y, gap.z].filter(x => Math.abs(x) > 0.01).length > 1;   // iki nokta birden çok eksende ayrılıyor
   for (;;) {
+    const auto = free && lock === null;
     const ev = yield {
       prompt: `${name}  Specify dimension line location or`, kind: 'point', noSnap: true, s,
-      tip: `Move the pointer away from the edge and click to place the dimension${lock === null ? ' — above / below or beside decides the direction; X, Y, Z lock it' : ''}`,
-      opts: mode === 'lin' ? [o('Text', 'T'), o('X', 'X'), o('Y', 'Y'), o('Z', 'Z'), o('Aligned', 'A')] : [o('Text', 'T')],
-      preview: h => { const b = buildLin(p, h.cur, lock, prev, txt); prev = b.axis; return { dims: tmp(b.dim) }; },
+      tip: lock === 'ali' ? 'Click to place the aligned dimension — the true distance between the two points'
+        : lock !== null ? `Click to place the ${'XYZ'[lock]} dimension — Auto frees the direction`
+        : auto && slanted ? (h: Hit | null) => `${h && buildLin(p, h.cur, lock, prev, txt, true).ali ? 'Aligned — true distance' : 'Square to the body'}: above / below = horizontal, beside = vertical, out across the line = aligned — click to place`
+        : 'Move the pointer away from the edge and click to place the dimension — above / below or beside decides the direction; X, Y, Z lock it',
+      opts: mode === 'ali' ? [o('Text', 'T')] : [o('Text', 'T'), o('X', 'X'), o('Y', 'Y'), o('Z', 'Z'), o('Aligned', 'A'), ...(free ? [o('Auto', 'U')] : [])],
+      preview: h => { const b = buildLin(p, h.cur, lock, prev, txt, auto); prev = b.axis; return { dims: tmp(b.dim) }; },
     };
-    if (ev.k === 'pt') { const d = c.add(buildLin(p, ev.h.cur, lock, prev, txt).dim); lastSeries = d.id; return d; }
+    if (ev.k === 'pt') { const d = c.add(buildLin(p, ev.h.cur, lock, prev, txt, auto).dim); lastSeries = d.id; return d; }
     if (isOpt(ev, 'T')) txt = yield* askText(name);
     else if (ev.k === 'opt' && 'XYZ'.includes(ev.key)) lock = 'XYZ'.indexOf(ev.key) as 0 | 1 | 2;
     else if (isOpt(ev, 'A')) lock = 'ali';
+    else if (isOpt(ev, 'U')) lock = null;
     else if (ev.k === 'enter') return null;
   }
 }
@@ -1351,7 +1364,7 @@ function* dimCmd(c: Ctx): G {
       tip: h => (!h ? 'Point at an edge and click to dimension it — or click a corner to measure between two points'
         : h.curve && objectFirst(h) ? (h.curve.c.t === 'l' ? `Click to dimension this edge (${L(h.curve.c.a.distanceTo(h.curve.c.b))})`
           : `Click to dimension this ${h.curve.c.closed ? `circle (Ø ${L(h.curve.c.r * 2)})` : `arc (R ${L(h.curve.c.r)})`}`)
-        : h.snap && h.snapNear ? 'Click this corner, then a second point — the distance between them is dimensioned'
+        : h.snap && h.snapNear ? `Click this ${SNAP_LABEL[h.snap].toLowerCase()} point, then a second point — the distance between them is dimensioned`
         : 'Point at an edge and click to dimension it — or click a corner to measure between two points'),
       opts: [o('Angular', 'A'), o('Baseline', 'B'), o('Continue', 'C'), o('Ordinate', 'O'), o('Undo', 'U')],
     };
@@ -1362,15 +1375,11 @@ function* dimCmd(c: Ctx): G {
     if (isOpt(ev, 'O')) { yield* ordinateCmd(c); continue; }
     if (isOpt(ev, 'U')) { if (!dimUndoKeep()) say('Nothing to undo.'); continue; }
     if (ev.k !== 'pt') continue;
-    const h = ev.h, R = rctx();
-    // Eksenlerden yalnız birinde ayrılan iki nokta → doğrusal; değilse hizalı.
-    const modeOf = (p: Pts): 'lin' | 'ali' => {
-      const q = quatOf(p.a.sid, R).clone().invert(), v = anchorPoint(p.b, R).sub(anchorPoint(p.a, R)).applyQuaternion(q);
-      return [v.x, v.y, v.z].filter(x => Math.abs(x) > 0.01).length > 1 ? 'ali' : 'lin';
-    };
+    const h = ev.h;
+    // Yön imlecin yerinden (yatay · dikey · hizalı) — CAD'deki DIM.
     if (h.curve && objectFirst(h)) {
       if (h.curve.c.t === 'a') yield* placeArc(c, name, h.curve, h.curve.c.closed ? 'dia' : 'rad', true, 1);
-      else { const p = endsOf(h.curve); yield* placeLin(c, name, p, modeOf(p), 1); }
+      else yield* placeLin(c, name, endsOf(h.curve), 'auto', 1);
       continue;
     }
     const A = h.p;
@@ -1379,8 +1388,7 @@ function* dimCmd(c: Ctx): G {
       preview: x => ({ lines: [[A, x.p]], note: [L(A.distanceTo(x.p))], at: x.p }),
     };
     if (e2.k !== 'pt') continue;
-    const p = { a: h.anchor, b: e2.h.anchor };
-    yield* placeLin(c, name, p, modeOf(p), 1);
+    yield* placeLin(c, name, { a: h.anchor, b: e2.h.anchor }, 'auto', 1);
   }
 }
 /** Komut içi geri al: komutu düşürmeden son ölçüyü kaldırır. */
