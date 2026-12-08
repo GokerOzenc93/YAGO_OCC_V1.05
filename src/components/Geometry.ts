@@ -30,6 +30,23 @@ export const vec3 = (v: XYZ): Vec3 => [v.x, v.y, v.z];
 export const toVector3 = (a: ArrayLike<number>) => new THREE.Vector3(a[0], a[1], a[2]);
 /** Dizi-nokta · vektör (a[0]·n.x + a[1]·n.y + a[2]·n.z). */
 export const dot3 = (a: ArrayLike<number>, n: XYZ) => a[0] * n.x + a[1] * n.y + a[2] * n.z;
+/** Dizi vektörler: a + b·k · a·b · orta nokta. */
+export const vadd = (a: ArrayLike<number>, b: ArrayLike<number>, k = 1): Vec3 => [a[0] + b[0] * k, a[1] + b[1] * k, a[2] + b[2] * k];
+export const vdot = (a: ArrayLike<number>, b: ArrayLike<number>) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+export const vmid = (a: ArrayLike<number>, b: ArrayLike<number>): Vec3 => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2];
+/** Mutlak değeri en büyük bileşenin ekseni (eşitlikte küçük eksen). */
+export const maxAxis = (v: ArrayLike<number> | XYZ): 0 | 1 | 2 => {
+  const a = 'x' in v ? [v.x, v.y, v.z] : v;
+  return [0, 1, 2].reduce((m, k) => (Math.abs(a[k]) > Math.abs(a[m]) ? k : m), 0) as 0 | 1 | 2;
+};
+/** Olay dinleyicilerini ekler; dönen işlev hepsini kaldırır (useEffect temizliği). */
+export function listen(target: EventTarget, handlers: Record<string, (e: any) => void>, opts?: boolean | AddEventListenerOptions): () => void {
+  const list = Object.entries(handlers);
+  for (const [t, h] of list) target.addEventListener(t, h, opts);
+  return () => { for (const [t, h] of list) target.removeEventListener(t, h, opts); };
+}
+/** Yumuşak giriş-çıkış (kübik). */
+export const easeInOutCubic = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
 /** Düzlem çerçevesinden 3B nokta: u·x + v·y + n·d. */
 export const fromPlaneUV = (u: THREE.Vector3, v: THREE.Vector3, n: THREE.Vector3, x: number, y: number, d: number) =>
   new THREE.Vector3().addScaledVector(u, x).addScaledVector(v, y).addScaledVector(n, d);
@@ -82,11 +99,6 @@ export function localBboxOf(geometry: THREE.BufferGeometry | undefined | null): 
 export function worldBboxOf(shape: any, geometry: THREE.BufferGeometry | undefined): THREE.Box3 | null {
   const bb = localBboxOf(geometry);
   return bb ? bb.applyMatrix4(getShapeMatrix(shape)) : null;
-}
-
-export function translatedBboxOf(shape: any): THREE.Box3 | null {
-  const bb = localBboxOf(shape?.geometry);
-  return bb ? bb.translate(new THREE.Vector3(...(shape.position as Vec3))) : null;
 }
 
 /** Bölge/ayak izi hesaplarının tek u/v kuralı. */
@@ -596,11 +608,6 @@ export async function cutWithTools(base: any, tools: any[], simplify = false, /*
   return cutShape(await initReplicad(), base, tools, simplify, fuzzy);
 }
 
-/** Boolean aracı: OCC katısını taşıyan herhangi bir sarmalayıcı (replicad katısı ya da çıplak `{ wrapped }`). */
-export type OccTool = { wrapped: unknown };
-
-/** Güvenli kesişim ölçüsü: vol(a) − vol(a − b). OCC Common çok eş-düzlem yüzlü çiftlerde boş dönebiliyor (aynı çiftte Cut doğru);
- *  yalnız Common'a güvenilirse kardeş kesimi atlanıp paneller iç içe kalıyordu. Ölçülemezse 0. */
 /* KATI PARMAK İZİ — pahalı boolean sonuçlarının SAKLAMA ANAHTARI. Hacim + ağırlık merkezi + atalet matrisi (hacim integrali) + kenarların
    toplam boyu ve merkezi + köşe konumlarının toplamı + köşe / yüz sayıları; hepsi gövde çerçevesinde, konuma duyarlı. Aynı izli iki katı
    aynı katıdır kabul edilir: üretim her rebuild'de (ve her geçişte) aynı panelleri aynı gövdeyle / aynı kardeşlerle yeniden kesiyordu —

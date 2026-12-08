@@ -4,7 +4,7 @@ import { type Shape, useStoreFields, useAppStore, requestRebuild, sceneSwap } fr
 import {
   type CatalogItem, catalogService, Toolbar, Sidebar, ParametersPanel, Terminal, StatusBar, CatalogPanel, ErrorBoundary,
 } from './components/Ui';
-import { initReplicad, rebuildBodySolid } from './components/Geometry';
+import { initReplicad, rebuildBodySolid, listen } from './components/Geometry';
 import Scene from './components/Scene';
 import { AssemblyPanel } from './components/Assembly';
 import { AccessoriesPanel, DrawerDoorStep, DrawerWorkshopBar } from './components/Accessories';
@@ -53,9 +53,7 @@ function App() {
       console.error('Caught global error (prevented reload):', e.message);
     };
     const onUnhandledRejection = (e: PromiseRejectionEvent) => e.preventDefault();
-    window.addEventListener('error', onError);
-    window.addEventListener('unhandledrejection', onUnhandledRejection);
-    return () => { window.removeEventListener('error', onError); window.removeEventListener('unhandledrejection', onUnhandledRejection); };
+    return listen(window, { error: onError, unhandledrejection: onUnhandledRejection });
   }, []);
 
   const loadCatalogItems = async () => {

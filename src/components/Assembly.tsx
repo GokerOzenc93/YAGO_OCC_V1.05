@@ -35,7 +35,7 @@ import {
 import { pickDrawerFront, solveDrawerFit, solveDrawerUnit } from './DrawerService';
 import {
   round1, localBboxOf, type ExtrudeStep, type TransformStep, updateExtrudeStep, updateTransformStep, deleteExtrudeStep, deleteTransformStep,
-  createPanelFromVirtualFace, convertReplicadToThreeGeometry, genId, type Pt, autoLegPoints, edgeRoles, polyExtent, rectPoly, toFacing,
+  createPanelFromVirtualFace, convertReplicadToThreeGeometry, genId, type Pt, autoLegPoints, edgeRoles, polyExtent, rectPoly, toFacing, vmid, listen,
 } from './Geometry';
 import {
   effectiveJoins, panelOrderFor, baseLiftOf, updateCavityStep, deleteCavityStep, groupName,
@@ -2037,27 +2037,36 @@ const rectTxt = (r: { u0: number; u1: number; v0: number; v1: number }) => `${Ma
 
 /* ───────── AD = ROL ───────── */
 export type RoleChoice = { current: PanelTypeId; auto: PanelTypeId; options: PanelTypeId[] };
-/** ROL LİSTESİ (açılır): küçük, arayüzün kendi yazısıyla — tarayıcının iri yerel listesi yerine. Geçerli rol işaretli, otomatik olanın yanında
- *  "auto". Liste kenar çubuğunun içine (sabit şeritte) ya da sayfaya eklenir: satır kartlarının taşma kırpmasından etkilenmez; dışarı tık,
- *  Esc ya da kaydırma kapatır. */
-function RoleMenu({ roles, manual, onPick }: { roles: RoleChoice; manual: boolean; onPick: (t: PanelTypeId) => void }) {
+/** AÇILIR LİSTE (rol listesi · tablo hücresi): kenar çubuğunun içine (sabit şeritte) ya da sayfaya eklenir — satır kartlarının taşma kırpmasından
+ *  etkilenmez; düğmenin altında (yer yoksa üstünde) açılır. Dışarı tık, Esc ya da kaydırma kapatır. `cap` = liste en çok bu kadar uzar. */
+function usePopMenu(W: number, rows: number, alignRight: boolean, gap: number, cap = Infinity) {
   const [at, setAt] = useState<{ host: HTMLElement; left: number; top: number; maxH: number } | null>(null);
   const btn = useRef<HTMLButtonElement>(null), menu = useRef<HTMLDivElement>(null);
-  const W = 176, ROW = 24;
   const open = () => {
     const b = btn.current; if (!b) return;
     // Sabit şerit `transform` taşır → içindeki `fixed` öğe şeride göre konumlanır; şeridin dışına eklenirse şerit "dışarı tık" sayıp kapanır.
     const dock = b.closest('[data-yago-dock]') as HTMLElement | null, host = dock ?? document.body, base = dock?.getBoundingClientRect() ?? { left: 0, top: 0 };
-    const r = b.getBoundingClientRect(), need = Math.min(roles.options.length * ROW + 8, 248), below = window.innerHeight - r.bottom - 8, up = below < need && r.top > below;
-    setAt({ host, left: Math.max(4, Math.min(r.right - W, window.innerWidth - W - 4)) - base.left, top: (up ? r.top - 4 - Math.min(need, r.top - 8) : r.bottom + 4) - base.top, maxH: Math.max(96, Math.min(248, up ? r.top - 8 : below)) });
+    const r = b.getBoundingClientRect(), need = Math.min(rows * 24 + 8, cap), below = window.innerHeight - r.bottom - 8, up = below < need && r.top > below;
+    setAt({ host, left: Math.max(4, Math.min(alignRight ? r.right - W : r.left, window.innerWidth - W - 4)) - base.left,
+      top: (up ? r.top - gap - Math.min(need, r.top - 8) : r.bottom + gap) - base.top, maxH: Math.max(96, Math.min(cap, up ? r.top - 8 : below)) });
   };
   useEffect(() => {
     if (!at) return;
     const close = (e: Event) => { if (!menu.current?.contains(e.target as Node) && !btn.current?.contains(e.target as Node)) setAt(null); };
     const key = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); setAt(null); } };
-    window.addEventListener('pointerdown', close, true); window.addEventListener('wheel', close, true); window.addEventListener('keydown', key, true);
-    return () => { window.removeEventListener('pointerdown', close, true); window.removeEventListener('wheel', close, true); window.removeEventListener('keydown', key, true); };
+    return listen(window, { pointerdown: close, wheel: close, keydown: key }, true);
   }, [at]);
+  const panel = (attrs: Record<string, unknown>, children: React.ReactNode) => at && createPortal(
+    <div ref={menu} {...attrs} onClick={stop} onPointerDown={stop} className="fixed z-[80] py-1 rounded-[8px] bg-white ring-1 ring-[#ddd6cc] shadow-[0_6px_18px_rgba(40,30,20,0.14)] overflow-y-auto"
+      style={{ left: at.left, top: at.top, width: W, maxHeight: at.maxH, fontFamily: UI_FONT }}>{children}</div>, at.host);
+  return { at, setAt, btn, open, panel };
+}
+const menuItemClass = (on: boolean) => `w-full h-[24px] pl-2 pr-2.5 flex items-center gap-1.5 text-left text-[11px] transition-colors duration-100 hover:bg-[#f6f3ee] ${on ? 'font-semibold text-stone-900' : 'font-medium text-stone-600'}`;
+const MenuCheck = ({ on }: { on: boolean }) => <Check size={11} strokeWidth={2.4} className={`shrink-0 ${on ? 'text-orange-600' : 'opacity-0'}`} />;
+/** ROL LİSTESİ (açılır, usePopMenu): küçük, arayüzün kendi yazısıyla — tarayıcının iri yerel listesi yerine. Geçerli rol işaretli, otomatik
+ *  olanın yanında "auto". */
+function RoleMenu({ roles, manual, onPick }: { roles: RoleChoice; manual: boolean; onPick: (t: PanelTypeId) => void }) {
+  const { at, setAt, btn, open, panel } = usePopMenu(176, roles.options.length, true, 4, 248);
   return (
     <>
       <button ref={btn} type="button" aria-label="Panel role" data-role-menu-btn onClick={e => { stop(e); if (at) setAt(null); else open(); }}
@@ -2066,21 +2075,16 @@ function RoleMenu({ roles, manual, onPick }: { roles: RoleChoice; manual: boolea
           ${at ? 'bg-[#f3efe8] text-stone-800' : manual ? 'text-orange-600' : 'text-stone-400'}`}>
         <ChevronDown size={12} strokeWidth={2.2} className={`transition-transform duration-150 ${at ? 'rotate-180' : ''}`} />
       </button>
-      {at && createPortal(
-        <div ref={menu} data-role-menu onClick={stop} onPointerDown={stop} className="fixed z-[80] py-1 rounded-[8px] bg-white ring-1 ring-[#ddd6cc] shadow-[0_6px_18px_rgba(40,30,20,0.14)] overflow-y-auto"
-          style={{ left: at.left, top: at.top, width: W, maxHeight: at.maxH, fontFamily: UI_FONT }}>
-          {roles.options.map(t => {
-            const on = t === roles.current;
-            return (
-              <button key={t} type="button" data-role={t} onClick={() => { setAt(null); if (!on) onPick(t); }} title={`${panelTypeLabel(t)} · ${panelRuleSummary(t)}`}
-                className={`w-full h-[24px] pl-2 pr-2.5 flex items-center gap-1.5 text-left text-[11px] transition-colors duration-100 hover:bg-[#f6f3ee] ${on ? 'font-semibold text-stone-900' : 'font-medium text-stone-600'}`}>
-                <Check size={11} strokeWidth={2.4} className={`shrink-0 ${on ? 'text-orange-600' : 'opacity-0'}`} />
-                <span className="flex-1 min-w-0 truncate">{panelTypeShort(t)}</span>
-                {t === roles.auto && <span className="shrink-0 text-[9.5px] font-medium text-stone-400">auto</span>}
-              </button>
-            );
-          })}
-        </div>, at.host)}
+      {panel({ 'data-role-menu': true }, roles.options.map(t => {
+        const on = t === roles.current;
+        return (
+          <button key={t} type="button" data-role={t} onClick={() => { setAt(null); if (!on) onPick(t); }} title={`${panelTypeLabel(t)} · ${panelRuleSummary(t)}`} className={menuItemClass(on)}>
+            <MenuCheck on={on} />
+            <span className="flex-1 min-w-0 truncate">{panelTypeShort(t)}</span>
+            {t === roles.auto && <span className="shrink-0 text-[9.5px] font-medium text-stone-400">auto</span>}
+          </button>
+        );
+      }))}
     </>
   );
 }
@@ -2272,28 +2276,12 @@ export const ConnMark = ({ group, color = CONN_INK, size = 7 }: { group: Connect
 export const BandMark = ({ color = '#2b2622', w = 10 }: { color?: string; w?: number }) => <span className="shrink-0 inline-block rounded-full" style={{ width: w, height: 2.5, background: color }} />;
 export interface EdgeRuleRow { role: PanelEdgeDir; notch: boolean }
 export type CellItem = { key: string; label: string; mark?: React.ReactNode; line?: boolean };
-/** TABLO HÜCRESİ: değer yalın yazı; tık → küçük liste (kenar çubuğuna / sayfaya eklenir — kartların taşma kırpmasından etkilenmez). Dışarı tık,
- *  Esc ya da kaydırma kapatır. */
+/** TABLO HÜCRESİ: değer yalın yazı; tık → küçük liste (usePopMenu). */
 export function CellMenu({ tag, value, items, title, onPick, onOpen, children }: {
   tag: string; /** geçerli seçeneğin anahtarı (listede işaretlenir; karışıksa boş) */ value: string; items: CellItem[]; title: string; onPick: (k: string) => void;
   /** liste açılırken (satırını seçmek için) */ onOpen?: () => void; children: React.ReactNode;
 }) {
-  const [at, setAt] = useState<{ host: HTMLElement; left: number; top: number; maxH: number } | null>(null);
-  const btn = useRef<HTMLButtonElement>(null), menu = useRef<HTMLDivElement>(null);
-  const W = 158, ROW = 24;
-  const open = () => {
-    const b = btn.current; if (!b) return;
-    const dock = b.closest('[data-yago-dock]') as HTMLElement | null, host = dock ?? document.body, base = dock?.getBoundingClientRect() ?? { left: 0, top: 0 };
-    const r = b.getBoundingClientRect(), need = items.length * ROW + 8, below = window.innerHeight - r.bottom - 8, up = below < need && r.top > below;
-    setAt({ host, left: Math.max(4, Math.min(r.left, window.innerWidth - W - 4)) - base.left, top: (up ? r.top - 3 - Math.min(need, r.top - 8) : r.bottom + 3) - base.top, maxH: Math.max(96, up ? r.top - 8 : below) });
-  };
-  useEffect(() => {
-    if (!at) return;
-    const close = (e: Event) => { if (!menu.current?.contains(e.target as Node) && !btn.current?.contains(e.target as Node)) setAt(null); };
-    const key = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); setAt(null); } };
-    window.addEventListener('pointerdown', close, true); window.addEventListener('wheel', close, true); window.addEventListener('keydown', key, true);
-    return () => { window.removeEventListener('pointerdown', close, true); window.removeEventListener('wheel', close, true); window.removeEventListener('keydown', key, true); };
-  }, [at]);
+  const { at, setAt, btn, open, panel } = usePopMenu(158, items.length, false, 3);
   return (
     <>
       <button ref={btn} type="button" data-cell={tag} data-value={value} aria-expanded={!!at} title={title} onClick={e => { stop(e); if (at) setAt(null); else { onOpen?.(); open(); } }}
@@ -2302,23 +2290,17 @@ export function CellMenu({ tag, value, items, title, onPick, onOpen, children }:
         <span className="flex-1 min-w-0 flex items-center gap-1.5 truncate">{children}</span>
         <ChevronDown size={11} strokeWidth={2.2} className={`shrink-0 text-stone-400 transition-all duration-150 ${at ? 'rotate-180 opacity-100' : 'opacity-0 group-hover/cell:opacity-100'}`} />
       </button>
-      {at && createPortal(
-        <div ref={menu} data-cell-menu={tag} onClick={stop} onPointerDown={stop} className="fixed z-[80] py-1 rounded-[8px] bg-white ring-1 ring-[#ddd6cc] shadow-[0_6px_18px_rgba(40,30,20,0.14)] overflow-y-auto"
-          style={{ left: at.left, top: at.top, width: W, maxHeight: at.maxH, fontFamily: UI_FONT }}>
-          {items.map(i => {
-            const on = i.key === value;
-            return (
-              <React.Fragment key={i.key}>
-                {i.line && <div className="my-1 h-px bg-[#eee9e1]" />}
-                <button type="button" data-cell-opt={i.key} onClick={() => { setAt(null); if (!on) onPick(i.key); }}
-                  className={`w-full h-[24px] pl-2 pr-2.5 flex items-center gap-1.5 text-left text-[11px] transition-colors duration-100 hover:bg-[#f6f3ee] ${on ? 'font-semibold text-stone-900' : 'font-medium text-stone-600'}`}>
-                  <Check size={11} strokeWidth={2.4} className={`shrink-0 ${on ? 'text-orange-600' : 'opacity-0'}`} />
-                  {i.mark}<span className="flex-1 min-w-0 truncate">{i.label}</span>
-                </button>
-              </React.Fragment>
-            );
-          })}
-        </div>, at.host)}
+      {panel({ 'data-cell-menu': tag }, items.map(i => {
+        const on = i.key === value;
+        return (
+          <React.Fragment key={i.key}>
+            {i.line && <div className="my-1 h-px bg-[#eee9e1]" />}
+            <button type="button" data-cell-opt={i.key} onClick={() => { setAt(null); if (!on) onPick(i.key); }} className={menuItemClass(on)}>
+              <MenuCheck on={on} />{i.mark}<span className="flex-1 min-w-0 truncate">{i.label}</span>
+            </button>
+          </React.Fragment>
+        );
+      }))}
     </>
   );
 }
@@ -2539,7 +2521,7 @@ function PanelEdgePreview({ vf, panel, arrowRotated }: { vf: VirtualFace; panel:
       marks[`${e.key}|b${tag}`] = toFrame([e.b[0] + T.x * k, e.b[1] + T.y * k, e.b[2] + T.z * k]);
     }
     marks[`${e.key}|o`] = toFrame([(e.a[0] + e.b[0]) / 2 + e.out[0] * 40, (e.a[1] + e.b[1]) / 2 + e.out[1] * 40, (e.a[2] + e.b[2]) / 2 + e.out[2] * 40]);
-    marks[`${e.key}|m`] = toFrame([(e.a[0] + e.b[0]) / 2, (e.a[1] + e.b[1]) / 2, (e.a[2] + e.b[2]) / 2]);
+    marks[`${e.key}|m`] = toFrame(vmid(e.a, e.b));
   }
   // Bağlayıcı işaretleri: bu panelin kenarındakiler (kenar noktası + panelin içine doğru ikinci nokta → çizginin ekran yönü) ve yüzündekiler.
   const ticks: Array<{ key: string; role: PanelEdgeDir }> = [], rings: string[] = [];
@@ -3222,19 +3204,17 @@ export function AssemblyPanel({ drawerStep: DrawerStep }: {
     if (saved) setQuickBodyConfig(JSON.parse(JSON.stringify(saved)) as QuickBodyConfig);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [quickBodyMode, selectedShapeId]);
+  // Silinen kapak / arkalık grubunun seçimi ve Panel ref kipi düşer.
   useEffect(() => {
     if (missing(selectedDoorGroupId, doorGroups)) setSelectedDoorGroupId(null);
     if (missing(doorRefPickGroupId, doorGroups)) setDoorRefPickGroupId(null);
-  }, [doorGroups, selectedDoorGroupId, doorRefPickGroupId]);
-  useEffect(() => {
     if (missing(selectedBackGroupId, backGroups)) setSelectedBackGroupId(null);
     if (missing(backRefPickGroupId, backGroups)) setBackRefPickGroupId(null);
-  }, [backGroups, selectedBackGroupId, backRefPickGroupId]);
+  }, [doorGroups, selectedDoorGroupId, doorRefPickGroupId, backGroups, selectedBackGroupId, backRefPickGroupId]);
   useEffect(() => {
     if (!doorRefPickGroupId && !doorAddPick && !backRefPickGroupId) return;
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') { setDoorRefPickGroupId(null); setDoorAddPick(null); setBackRefPickGroupId(null); } };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    return listen(window, { keydown: onKey });
   }, [doorRefPickGroupId, doorAddPick, backRefPickGroupId]);
 
   useEffect(() => {

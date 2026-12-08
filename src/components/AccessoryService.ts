@@ -9,7 +9,7 @@ import {
   type AccessoryLayer, type AccessoryModel, type AccessoryUnit, type CavityBox, type Connector, type HoleSpec, type LegModel, type LegModelPart,
   type ConnectorLayoutSet, type DrawerBox, type DrawerRail, type LegPartRole, type LegPreset, type PanelHole, type PanelTypeConfig, type EdgeBandConfig, normalizeEdgeBandConfig, normalizePanelTypeConfig, useAppStore,
 } from '../store';
-import { type AxisDir, type Vec3, convertReplicadToThreeGeometry, genId, initReplicad, round1, type LegRule, standardLegRules, standardOf } from './Geometry';
+import { type AxisDir, type Vec3, convertReplicadToThreeGeometry, genId, initReplicad, round1, type LegRule, standardLegRules, standardOf, vdot, vmid } from './Geometry';
 
 /* ───────────────────────────── Biçimler ───────────────────────────── */
 /** Desteklenen uzantılar (küçük harf, noktasız) → yükleyici anahtarı. */
@@ -679,7 +679,6 @@ function computeSnapPoints(geo: THREE.BufferGeometry): SnapPoint[] {
     const f = fn.length; fn.push([n[0] / l, n[1] / l, n[2] / l]); tri.push(a, b, c);
     for (const v of [a, b, c]) { const arr = vertFaces.get(v); if (arr) arr.push(f); else vertFaces.set(v, [f]); }
   }
-  const dot = (p: Vec3, q: Vec3) => p[0] * q[0] + p[1] * q[1] + p[2] * q[2];
   // Kenarlar → yüzler
   const edges = new Map<string, { a: number; b: number; faces: number[] }>();
   for (let f = 0; f < fn.length; f++) {
@@ -692,7 +691,7 @@ function computeSnapPoints(geo: THREE.BufferGeometry): SnapPoint[] {
   // Keskin kenarlar + köşe derecesi
   const sharp: Array<{ a: number; b: number; faces: number[] }> = [];
   for (const e of edges.values()) {
-    if (e.faces.length === 1 || (e.faces.length === 2 && dot(fn[e.faces[0]], fn[e.faces[1]]) < SNAP_SHARP)) sharp.push(e);
+    if (e.faces.length === 1 || (e.faces.length === 2 && vdot(fn[e.faces[0]], fn[e.faces[1]]) < SNAP_SHARP)) sharp.push(e);
   }
   if (!sharp.length) return [];
   const adj = new Map<number, number[]>();
@@ -739,7 +738,7 @@ function computeSnapPoints(geo: THREE.BufferGeometry): SnapPoint[] {
   };
   const uniqueNormals = (faces: Iterable<number>, max = 4): Vec3[] => {
     const ns: Vec3[] = [];
-    for (const f of faces) { const n = fn[f]; if (!ns.some(m => dot(m, n) > 0.98)) ns.push(n); if (ns.length >= max) break; }
+    for (const f of faces) { const n = fn[f]; if (!ns.some(m => vdot(m, n) > 0.98)) ns.push(n); if (ns.length >= max) break; }
     return ns;
   };
   const sub = (p: Vec3, q: Vec3): Vec3 => [p[0] - q[0], p[1] - q[1], p[2] - q[2]];
@@ -757,11 +756,11 @@ function computeSnapPoints(geo: THREE.BufferGeometry): SnapPoint[] {
       for (let i = 0; i < vs.length; i++) { const p = verts[vs[i]], q = verts[vs[(i + 1) % vs.length]]; nn[0] += (p[1] - q[1]) * (p[2] + q[2]); nn[1] += (p[2] - q[2]) * (p[0] + q[0]); nn[2] += (p[0] - q[0]) * (p[1] + q[1]); }
       const n = unitv(nn);
       const radii = vs.map(v => len(sub(verts[v], c))); const rm = radii.reduce((a, b) => a + b, 0) / radii.length;
-      const planar = vs.every(v => Math.abs(dot(sub(verts[v], c), n)) <= Math.max(0.05, rm * 0.02));
+      const planar = vs.every(v => Math.abs(vdot(sub(verts[v], c), n)) <= Math.max(0.05, rm * 0.02));
       const round = radii.every(r => Math.abs(r - rm) <= rm * 0.03 + 0.02);
       if (planar && round && rm > 0.3) {
         // Yön: çevrimin düzlemine paralel komşu yüzün dış normali (tabla yüzü / disk kapağı); yoksa iki yön
-        const par = new Set<number>(); for (const ei of ch.edges) for (const f of sharp[ei].faces) if (Math.abs(dot(fn[f], n)) > 0.9) par.add(f);
+        const par = new Set<number>(); for (const ei of ch.edges) for (const f of sharp[ei].faces) if (Math.abs(vdot(fn[f], n)) > 0.9) par.add(f);
         push('center', c, par.size ? uniqueNormals(par, 2) : [n, [-n[0], -n[1], -n[2]]]);
         continue;
       }
@@ -770,25 +769,25 @@ function computeSnapPoints(geo: THREE.BufferGeometry): SnapPoint[] {
     const n = vs.length, m = ch.closed ? n : n - 1;
     const dirs: Vec3[] = []; for (let i = 0; i < m; i++) dirs.push(unitv(sub(verts[vs[(i + 1) % n]], verts[vs[i]])));
     let start = 0;
-    if (ch.closed) { for (let i = 0; i < m; i++) if (dot(dirs[(i + m - 1) % m], dirs[i]) < SNAP_STRAIGHT) { start = i; break; } }
+    if (ch.closed) { for (let i = 0; i < m; i++) if (vdot(dirs[(i + m - 1) % m], dirs[i]) < SNAP_STRAIGHT) { start = i; break; } }
     const runs: Array<{ s: number; e: number; d: Vec3; edges: number[] }> = [];
     let cur: { s: number; e: number; d: Vec3; edges: number[] } | null = null;
     for (let k = 0; k < m; k++) {
       const i = (start + k) % m, d = dirs[i], e = ch.edges[i];
-      if (cur && dot(cur.d, d) >= SNAP_STRAIGHT) { cur.e = (i + 1) % n; cur.edges.push(e); }
+      if (cur && vdot(cur.d, d) >= SNAP_STRAIGHT) { cur.e = (i + 1) % n; cur.edges.push(e); }
       else { if (cur) runs.push(cur); cur = { s: i, e: (i + 1) % n, d, edges: [e] }; }
     }
     if (cur) runs.push(cur);
     for (const r of runs) {
       const P = verts[vs[r.s]], Q = verts[vs[r.e]], L = len(sub(Q, P));
-      if (L >= 1.5) push('mid', [(P[0] + Q[0]) / 2, (P[1] + Q[1]) / 2, (P[2] + Q[2]) / 2], uniqueNormals(r.edges.flatMap(ei => sharp[ei].faces), 3));
+      if (L >= 1.5) push('mid', vmid(P, Q), uniqueNormals(r.edges.flatMap(ei => sharp[ei].faces), 3));
     }
     // KÖŞELER: ardışık düz parçalar arasında kırılma; açık zincirin uçları (derecesi ≠ 2 köşeler)
     const bends = ch.closed ? runs.length : runs.length - 1;
     for (let i = 0; i < bends; i++) {
       const a = runs[i], b = runs[(i + 1) % runs.length];
       const la = len(sub(verts[vs[a.e]], verts[vs[a.s]])), lb = len(sub(verts[vs[b.e]], verts[vs[b.s]]));
-      if (dot(a.d, b.d) < SNAP_BEND && la >= 1.5 && lb >= 1.5) corners.add(vs[a.e]);
+      if (vdot(a.d, b.d) < SNAP_BEND && la >= 1.5 && lb >= 1.5) corners.add(vs[a.e]);
     }
     if (!ch.closed) { for (const v of [vs[0], vs[n - 1]]) if ((adj.get(v)?.length ?? 0) !== 2) corners.add(v); }
   }

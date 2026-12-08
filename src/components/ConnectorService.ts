@@ -21,7 +21,7 @@ import {
   type BasePanelTypeId, type PanelTypeCopy,
   vfOfPanel, type BandTypeId, type EdgeBandConfig, type EdgeBandRule,
 } from '../store';
-import { type Vec3, genId, getFacesAndGroups, largestFaceNormal, localBboxOf, outlineGeometry, panelHasRotation, round1, isFaceKind, roleOfNormal } from './Geometry';
+import { type Vec3, genId, getFacesAndGroups, largestFaceNormal, localBboxOf, outlineGeometry, panelHasRotation, round1, isFaceKind, roleOfNormal, vdot } from './Geometry';
 import { type ToolSpec } from './CutWorker';
 import { type HoleCutter, CONNECTOR_LAYOUTS_ID, EDGE_BAND_CONFIG_ID, PANEL_TYPE_CONFIG_ID, holeCutterBox, holeCutterOf, importAccessoryFile, libraryDelete, libraryPut } from './AccessoryService';
 import { isDoorPanel } from './DoorService';
@@ -84,10 +84,6 @@ export const PANEL_TYPES: PanelTypeDef[] = [
   { id: 'free', label: 'Free panel', short: 'Free', code: 'FR', group: 'free', plane: 'any' },
 ];
 const TYPE_BY_ID = new Map<string, PanelTypeDef>(PANEL_TYPES.map(t => [t.id, t]));
-export const PANEL_TYPE_GROUPS: Array<{ key: PanelTypeGroup; label: string }> = [
-  { key: 'carcass', label: 'Carcass' }, { key: 'interior', label: 'Interior' }, { key: 'traverse', label: 'Traverses' }, { key: 'plinth', label: 'Plinth' },
-  { key: 'boxing', label: 'Column / beam' }, { key: 'corner', label: 'Corner cabinets' }, { key: 'drawer', label: 'Drawer box' }, { key: 'free', label: 'Other' },
-];
 /** Kopyanın (ya da yerleşik tipin kendisinin) yerleşik tipi. */
 export const baseTypeOf = (id: PanelTypeId): BasePanelTypeId => id.split('~')[0] as BasePanelTypeId;
 export const isTypeCopy = (id: PanelTypeId | 'door' | null | undefined): boolean => !!id && id.includes('~');
@@ -131,7 +127,6 @@ export const EDGE_ENDS: Record<Exclude<PanelPlane, 'any'>, Partial<Record<PanelE
   horizontal: { front: ['left', 'right'], rear: ['left', 'right'], left: ['front', 'rear'], right: ['front', 'rear'] },
   frontal: { top: ['left', 'right'], bottom: ['left', 'right'], left: ['bottom', 'top'], right: ['bottom', 'top'] },
 };
-export const PLANE_LABEL: Record<Exclude<PanelPlane, 'any'>, string> = { side: 'Side view', horizontal: 'Top view', frontal: 'Front view' };
 
 // ───────── Yüzeyler: izinli tipler + varsayılan ─────────
 export const PANEL_SURFACES: Array<{ key: PanelSurface; label: string; plane: Exclude<PanelPlane, 'any'>; tool?: boolean }> = [
@@ -174,7 +169,6 @@ export function surfaceRuleOf(surface: PanelSurface, cfg: PanelTypeConfig = useA
 }
 
 // ═════════════════════════════════════════════════ 2. OTOMATİK TİP ═════════════════════════════════════════════════
-const dot3 = (a: Vec3, b: Vec3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const bodyBoxOf = (body: Shape): THREE.Box3 | null => localBboxOf(body.geometry);
 /** Gövde-yerel yön → rol: o yöne bakan gövde yüzünün rolü (elle verilmiş roller dahil); yüz yoksa ön yöne göre normalden.
  *  `at` (gövde-yerel nokta: kenarın ortası, panelin merkezi) verilirse o yöne bakan yüzlerden noktanın ÖNÜNDEKİ yüz seçilir — düzlemi
@@ -184,10 +178,10 @@ const bodyBoxOf = (body: Shape): THREE.Box3 | null => localBboxOf(body.geometry)
 function roleOfDir(body: Shape, d: Vec3, st: St = useAppStore.getState(), at?: Vec3 | null): PanelEdgeDir {
   let best: { role: PanelEdgeDir; score: number } | null = null;
   for (const f of bodyFaces(body, st)) {
-    if (dot3(f.normal, d) <= 0.9) continue;
+    if (vdot(f.normal, d) <= 0.9) continue;
     let score = -f.area;
     if (at) {
-      const along = dot3([f.center[0] - at[0], f.center[1] - at[1], f.center[2] - at[2]], d);
+      const along = vdot([f.center[0] - at[0], f.center[1] - at[1], f.center[2] - at[2]], d);
       let outside = 0;
       for (let a = 0; a < 3; a++) if (Math.abs(d[a]) < 0.5) outside += Math.max(0, f.bounds.min[a] - at[a] - 1, at[a] - f.bounds.max[a] - 1);
       // Noktanın gerisinde kalan yüz (düzlemi 2 mm'den fazla arkada) en sona; sonra izdüşümün yüze uzaklığı, sonra düzleme uzaklık.
@@ -208,8 +202,8 @@ function surfaceOfVf(vf: VirtualFace, st: St = useAppStore.getState()): PanelSur
   // VF'nin düzlemindeki gövde yüzü (üst üste panelde `stackDepth` kadar içeride); yoksa normalden.
   let best: { role: PanelSurface; d: number } | null = null;
   for (const f of bodyFaces(body, st)) {
-    if (dot3(f.normal, vf.normal) < 0.95) continue;
-    const d = Math.abs(dot3([vf.center[0] - f.center[0], vf.center[1] - f.center[1], vf.center[2] - f.center[2]], f.normal) + (vf.stackDepth ?? 0));
+    if (vdot(f.normal, vf.normal) < 0.95) continue;
+    const d = Math.abs(vdot([vf.center[0] - f.center[0], vf.center[1] - f.center[1], vf.center[2] - f.center[2]], f.normal) + (vf.stackDepth ?? 0));
     // Aynı düzlemde birden çok yüz (kolonun önü + asıl arka yüz hizalıysa): panelin merkezini kapsayan kazanır.
     const inside = [0, 1, 2].every(a => Math.abs(f.normal[a]) > 0.5 || (vf.center[a] >= f.bounds.min[a] - 2 && vf.center[a] <= f.bounds.max[a] + 2));
     const score = d + (inside ? 0 : 1);
@@ -259,7 +253,6 @@ const DRAWER_PART_TYPE = {
   left: 'drawerLeft', right: 'drawerRight', front: 'drawerFront', back: 'drawerBack', door: 'drawerDoor',
   backL: 'drawerBack', backR: 'drawerBack', notchL: 'drawerLeft', notchR: 'drawerRight', notchF: 'drawerBack', bottom: 'drawerBottom',
 } as const;
-export const DRAWER_TYPES: BasePanelTypeId[] = ['drawerLeft', 'drawerRight', 'drawerFront', 'drawerBack', 'drawerBottom', 'drawerDoor'];
 function drawerTypeOf(vf: VirtualFace, st: St): PanelTypeId | null {
   if (vf.drawerPart) return DRAWER_PART_TYPE[vf.drawerPart];
   return vf.backGroupId && st.backGroups.some(g => g.id === vf.backGroupId && g.drawerBottom) ? 'drawerBottom' : null;
@@ -609,8 +602,6 @@ export function lineSummary(l: LayoutLine): string {
   if (l.listMode === 'gap') return `${f(l.start)} / ${f(l.end)} · equal ≈ ${f(l.gap ?? LIST_EQUAL_GAP)}`;
   return l.points.map(p => (p.from === 'mid' ? (p.d ? `mid${p.d > 0 ? '+' : '−'}${f(Math.abs(p.d))}` : 'mid') : `${p.from === 'end' ? '←' : ''}${f(p.d)}${p.from === 'end' ? '' : '→'}`)).join(' · ') || 'empty';
 }
-export const lineRangeText = (l: Pick<LayoutLine, 'min' | 'max'>): string =>
-  (l.max > 0 ? `${round1(l.min || 0)} – ${round1(l.max)} mm` : l.min > 0 ? `from ${round1(l.min)} mm` : 'any length');
 async function saveLayoutSets(sets: ConnectorLayoutSet[]): Promise<void> {
   useAppStore.getState().setConnectorLayouts(sets);
   refreshConnectorBodies();
@@ -678,11 +669,6 @@ export function setSurfaceRule(surface: PanelSurface, rule: PanelSurfaceRule): P
   const cfg = useAppStore.getState().panelTypeConfig;
   return savePanelTypeConfig({ ...cfg, surfaces: { ...cfg.surfaces, [surface]: { allowed: rule.allowed.filter(t => !isTypeCopy(t)), def: rule.def } } });
 }
-/** Tipi kullanan kenar kuralı sayısı (liste rozeti). */
-export const typeEdgeCount = (type: PanelTypeId, cfg?: PanelTypeConfig): number => {
-  const edges = typeRuleOf(type, cfg).edges;
-  return (Object.keys(edges) as PanelEdgeDir[]).filter(e => rulesIn(edges, e).length > 0).length;
-};
 /** SERBEST PANELE AD: o adla "Free panel"in bir kopyası (kendi kenar kuralları olan yeni rol). Aynı adlı serbest rol varsa o döner — yeniden
  *  oluşturulmaz. Rol, serbest panelin sunulduğu her yüzeyde seçenek olur. */
 export async function namedFreeRole(name: string): Promise<PanelTypeId | null> {
@@ -1473,7 +1459,6 @@ const BAND_REACH = 0.75;
 export interface BandTypeDef { id: BandTypeId; label: string; short: string; group: PanelTypeGroup | 'door'; plane: PanelPlane }
 export const BAND_TYPES: BandTypeDef[] = [...PANEL_TYPES.map(({ id, label, short, group, plane }) => ({ id, label, short, group, plane })),
   { id: 'door', label: 'Door', short: 'Door', group: 'door', plane: 'frontal' }];
-export const BAND_TYPE_GROUPS: Array<{ key: BandTypeDef['group']; label: string }> = [...PANEL_TYPE_GROUPS.filter(g => g.key !== 'free'), { key: 'door', label: 'Doors' }, { key: 'free', label: 'Other' }];
 export const bandTypeDef = (id: BandTypeId | null | undefined, cfg?: PanelTypeConfig): BandTypeDef | undefined => {
   const own = BAND_TYPES.find(t => t.id === id); if (own || !id || id === 'door') return own;
   const d = panelTypeDef(id, cfg);
@@ -1516,8 +1501,6 @@ export function setNotchBand(type: BandTypeId, roles: PanelEdgeDir | PanelEdgeDi
 export const notchBandOwn = (type: BandTypeId | null | undefined, role: PanelEdgeDir, cfg: EdgeBandConfig = useAppStore.getState().edgeBandConfig): number | undefined =>
   (type ? cfg.notch?.[type]?.[role] : undefined);
 export const patchEdgeBandConfig = (p: Partial<EdgeBandConfig>): Promise<void> => saveEdgeBandConfig({ ...useAppStore.getState().edgeBandConfig, ...p });
-/** Tipin bantlı kenar sayısı (liste rozeti). */
-export const bandEdgeCount = (type: BandTypeId, cfg: EdgeBandConfig = useAppStore.getState().edgeBandConfig): number => Object.values(cfg.rules[type] ?? {}).filter(v => (v ?? 0) > 0).length;
 /** PANELİN kenarı (elle): mm · 0 = bu kenarda bant yok · undefined = kayıt silinir (kural + birleşim izlenir). */
 export function setVfEdgeBand(vfId: string, role: PanelEdgeDir, mm: number | undefined): void {
   const st = useAppStore.getState(), vf = st.virtualFaces.find(f => f.id === vfId); if (!vf) return;

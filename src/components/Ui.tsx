@@ -8,7 +8,7 @@ import { PerspectiveCamera, OrbitControls } from '@react-three/drei';
 import { useStoreFields, shapeById, ViewMode, type Shape, Tool, useAppStore, requestRebuild, type SceneToolStatus } from '../store';
 import {
   createReplicadBox, convertReplicadToThreeGeometry, evaluateExpression,
-  applyShapeChanges, FACE_KINDS, FACE_KIND_LABEL, FACE_ROLES, FACE_ROLE_LABEL, type FaceKind, type FaceRole, faceRoleText,
+  applyShapeChanges, FACE_KINDS, FACE_KIND_LABEL, FACE_ROLES, FACE_ROLE_LABEL, type FaceKind, type FaceRole, faceRoleText, listen,
 } from './Geometry';
 import { PLINTH_FACINGS, PLINTH_FACING_LABEL, type PlinthFacing, bodyFaces, bodyFrontAxis, setBodyFaceRole, setBodyFrontAxis } from './PlinthService';
 import {
@@ -721,8 +721,7 @@ export const Terminal: React.FC = () => {
         setCommandInput(prev => (e.key === 'Backspace' ? prev.slice(0, -1) : prev + e.key));
       }
     };
-    window.addEventListener('keydown', handleGlobalKeyDown, true);
-    return () => window.removeEventListener('keydown', handleGlobalKeyDown, true);
+    return listen(window, { keydown: handleGlobalKeyDown }, true);
   }, [executeCommand]);
 
   const onInputKey = (e: React.KeyboardEvent<HTMLInputElement>) => {
@@ -1498,8 +1497,7 @@ export const Sidebar: React.FC<{ parametersContent: React.ReactNode; assemblyCon
   useEffect(() => {
     if (mode !== 'floating') return;
     const onResize = () => setRect(r => { const c = clampFloatRect(r); writeSidebarLayout('floating', c); return c; });
-    window.addEventListener('resize', onResize);
-    return () => window.removeEventListener('resize', onResize);
+    return listen(window, { resize: onResize });
   }, [mode]);
 
   useEffect(() => {
@@ -1517,8 +1515,7 @@ export const Sidebar: React.FC<{ parametersContent: React.ReactNode; assemblyCon
       if (st.drawerEdit) return;
       setIsOpen(false); setIsPinned(false);
     };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    return listen(window, { keydown: onKey });
   }, [mode, isOpen, isPinned]);
 
   useEffect(() => {
@@ -1528,8 +1525,7 @@ export const Sidebar: React.FC<{ parametersContent: React.ReactNode; assemblyCon
       if (!target || sidebarRef.current?.contains(target) || handleRef.current?.contains(target)) return;
       setIsOpen(false);
     };
-    window.addEventListener('pointerdown', onPointerDown, true);
-    return () => window.removeEventListener('pointerdown', onPointerDown, true);
+    return listen(window, { pointerdown: onPointerDown }, true);
   }, [mode, isOpen, isPinned]);
 
   /* ---- yüzen panel: sürükleme / boyutlandırma (işaretçi yakalama, canlı DOM güncellemesi, bırakınca state) ---- */
@@ -1568,7 +1564,7 @@ export const Sidebar: React.FC<{ parametersContent: React.ReactNode; assemblyCon
   // Sabit şeridin genişliği: Panel rules'ta geniş (pencereye göre sınırlı), ötekilerde standart.
   const accCategory = useAppStore(st => st.accessoryCategory);
   const [winW, setWinW] = useState(() => window.innerWidth);
-  useEffect(() => { const onResize = () => setWinW(window.innerWidth); window.addEventListener('resize', onResize); return () => window.removeEventListener('resize', onResize); }, []);
+  useEffect(() => { return listen(window, { resize: () => setWinW(window.innerWidth) }); }, []);
   // ÇEKMECE KASASI (atölye): şerit çekmece arayüzünün kendisi olur — sola yaslı, sabit, Accessories açık, GENİŞ (içinde kasanın sahnesi var:
   // 3B tuval ana ekrandan alınıp arayüzdeki sahne yuvasına oturur); sekme şeridi ve araç rayı gizli (her iş çekmece arayüzünden yapılır).
   const drawerWin = useAppStore(st => !!st.drawerEdit);
@@ -1805,8 +1801,7 @@ export const CatalogPanel: React.FC<CatalogPanelProps> = ({ isOpen, onClose, onL
     if (!drag) return;
     const onMove = (e: MouseEvent) => setPosition({ x: e.clientX - drag.x, y: e.clientY - drag.y });
     const onUp = () => setDrag(null);
-    document.addEventListener('mousemove', onMove); document.addEventListener('mouseup', onUp);
-    return () => { document.removeEventListener('mousemove', onMove); document.removeEventListener('mouseup', onUp); };
+    return listen(document, { mousemove: onMove, mouseup: onUp });
   }, [drag]);
   if (!isOpen) return null;
 

@@ -19,7 +19,7 @@ import {
   axisDirToVec, uniqueMeshPoints, confirmPanelMoveRef, confirmPanelRotateRef, axisIndexOf, round1,
   swingPoints, footprintGeometry, outlineGeometry, isPostSketchFace, dominantAxisLabel, executeFaceExtrude, mapAxisToVfLocal, angleToTouchPlane, executePanelMove,
   executePanelMoveFixed, executePanelRotate, FACE_KINDS, FACE_KIND_LABEL, FACE_ROLES, FACE_ROLE_LABEL, type FaceKind, type FaceRole, faceRoleText,
-  matchReferenceFace, groupTriangles, lineToTriangles,
+  matchReferenceFace, groupTriangles, lineToTriangles, vmid, easeInOutCubic, listen,
 } from './Geometry';
 import { connectorPartInstances, paintPanelBands, panelBandKey, panelBanding, placementTypeFor, namedFreeRole, panelTypeChoice, edgeKeyRole } from './ConnectorService';
 import {
@@ -482,7 +482,6 @@ function uninstallRevealShader(mat: THREE.Material) {
   mat.customProgramCacheKey = _defaultCacheKey;
   mat.needsUpdate = true;
 }
-const revealCurve = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
 
 function entryCtxOf(shape: any): EntryCtx | null {
   const bb = localBboxOf(shape.geometry);
@@ -567,7 +566,7 @@ function usePanelEntryAnimation(ref: React.RefObject<THREE.Group>, meshRef: Reac
     const t = Math.min(1, Math.max(0, a.t / fx.dur));
     if (fx.kind === 'motion') applyEntryFx(fx, t, a.ctx!, g);
     else {
-      const p = revealCurve(t) * 1.04;
+      const p = easeInOutCubic(t) * 1.04;
       if (a.u) a.u.uRvProg.value = p;
       const e = 1 - Math.pow(1 - t, 3);
       g.position.copy(fx.drift).multiplyScalar(1 - e);
@@ -3035,8 +3034,7 @@ function MoveRefPanelPicker({ shapes }: { shapes: any[] }) {
       _refPanelRing = { ids: ordered, idx: 0 };
       isolateRefShape('move', ordered[0]);
     };
-    canvas.addEventListener('click', handler, true);
-    return () => canvas.removeEventListener('click', handler, true);
+    return listen(canvas, { click: handler }, true);
   }, [active, shapes, camera, gl, panelMoveTargetPanelId]);
 
   return null;
@@ -3056,8 +3054,7 @@ function RefConfirmOnRightClick({ active, ready, confirm }: { active: boolean; r
       busy = true;
       try { await confirm(); } finally { busy = false; }
     };
-    canvas.addEventListener('contextmenu', handler, true);
-    return () => canvas.removeEventListener('contextmenu', handler, true);
+    return listen(canvas, { contextmenu: handler }, true);
   }, [active, gl]);
   return null;
 }
@@ -4168,6 +4165,15 @@ function PlinthSceneExtrude({ set, parent, shapes }: { set: PlinthSet; parent: S
    DÖNDÜRME — Dyn: eksen noktası → halka (X / Y / Z) → açı. Ref: eksen noktası → nişan noktası → halka → referans yüz → sağ tık. */
 
 const numOf = (t: string): number | null => { const p = parseFloat(t.replace(',', '.')); return Number.isFinite(p) ? p : null; };
+/** Sahne değer girişi: sıfırdan farklı sayı geçerli. */
+const parseNonZero = (t: string) => { const v = numOf(t); return { value: v, valid: v !== null && Math.abs(v) > 0.001 }; };
+/** Taşıma / döndürme gizmosunun ortak çerçevesi: dünya matrisi · birikmiş dönüş · kenar çizgileri. */
+function usePanelFrame(panel: Shape, vfs: VirtualFace[]) {
+  const matrix = useMemo(() => getShapeMatrix(panel), [panel.position, panel.rotation, panel.scale]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const frame = useMemo(() => panelStepRotation(panel, vfs), [panel.parameters?.transformSteps, vfs]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const edges = useMemo(() => safeEdgePoints(panel.geometry, EDGE_ANGLE_THRESHOLD) ?? [], [panel.geometry]);
+  return { matrix, frame, edges };
+}
 const nextOf = <T,>(order: T[], cur: T): T => order[(order.indexOf(cur) + 1) % order.length];
 
 /** Panelin TAMAMININ gideceği yer: hedefte net çizgi + şimdiki yerden hedefe akan hayalet çizgiler. `pose(e, o)`: 0..1 ilerlemede panelin duruşunu
@@ -4222,9 +4228,7 @@ export function PanelMoveGizmo({ panelShape }: { panelShape: Shape }) {
   const { panelMoveRefSourceVertex: srcVertex, panelMoveRefTargetPanelId: targetId, panelMoveRefTargetVertex: tgtVertex, shapes } = s;
   const type = s.panelMoveValueMode as SceneExMode, isRef = type === 'ref', C = SCENE_EX[type];
   const panel = useMemo(() => shapeById(panelShape.id, shapes) || panelShape, [shapes, panelShape.id, panelShape]);
-  const matrix = useMemo(() => getShapeMatrix(panel), [panel.position, panel.rotation, panel.scale]);   // eslint-disable-line react-hooks/exhaustive-deps
-  const frame = useMemo(() => panelStepRotation(panel, s.virtualFaces), [panel.parameters?.transformSteps, s.virtualFaces]);   // eslint-disable-line react-hooks/exhaustive-deps
-  const edges = useMemo(() => safeEdgePoints(panel.geometry, EDGE_ANGLE_THRESHOLD) ?? [], [panel.geometry]);
+  const { matrix, frame, edges } = usePanelFrame(panel, s.virtualFaces);
   // Oklar: panelin dönüş çerçevesindeki ±X / ±Y / ±Z; her ok panelin o yöndeki en dış noktasından çıkar.
   const layout = useMemo(() => {
     const pos = panel.geometry?.getAttribute('position') as THREE.BufferAttribute | undefined;
@@ -4319,7 +4323,7 @@ export function PanelMoveGizmo({ panelShape }: { panelShape: Shape }) {
             {isActive ? (
               <SceneNumInput key={entryKey} initial="" placeholder="0" unit="mm" color={C.main}
                 title={`Distance along ${AXIS_DISPLAY[a.axis]} (mm) — Enter applies, Esc cancels`}
-                parse={t => { const v = numOf(t); return { value: v, valid: v !== null && Math.abs(v) > 0.001 }; }}
+                parse={parseNonZero}
                 onText={t => setEntry({ key: entryKey, text: t })} onApply={v => { void apply(v); }} onCancel={() => useAppStore.getState().setPanelMoveAxis(null)} />
             ) : null}
           </SceneExArrow>
@@ -4456,9 +4460,7 @@ export function PanelRotateGizmo({ panelShape }: { panelShape: Shape }) {
   const hasPivot = pivot !== null, axis = s.panelRotateAxis;
   const showRings = hasPivot && (!isRef || arm !== null);
   const vf = vfOfPanel(panelShape, s.virtualFaces);
-  const matrix = useMemo(() => getShapeMatrix(panelShape), [panelShape.position, panelShape.rotation, panelShape.scale]);   // eslint-disable-line react-hooks/exhaustive-deps
-  const frame = useMemo(() => panelStepRotation(panelShape, s.virtualFaces), [panelShape.parameters?.transformSteps, s.virtualFaces]);   // eslint-disable-line react-hooks/exhaustive-deps
-  const edges = useMemo(() => safeEdgePoints(panelShape.geometry, EDGE_ANGLE_THRESHOLD) ?? [], [panelShape.geometry]);
+  const { matrix, frame, edges } = usePanelFrame(panelShape, s.virtualFaces);
   const pivots = useMemo<Array<{ pos: Vec3; kind: PivotKind }>>(() => [
     ...computeRealCorners(panelShape).map(p => ({ pos: p, kind: 'vertex' as const })),
     ...computeFaceCenters(panelShape).map(p => ({ pos: p, kind: 'center' as const })),
@@ -4580,7 +4582,7 @@ export function PanelRotateGizmo({ panelShape }: { panelShape: Shape }) {
           {!isRef && axis === l ? (
             <SceneNumInput key={entryKey} initial="" placeholder="0" unit="°" color={AXIS_RGB[l].main}
               title={`Angle around ${l.toUpperCase()} (degrees) — Enter applies, Esc cancels`}
-              parse={t => { const v = numOf(t); return { value: v, valid: v !== null && Math.abs(v) > 0.001 }; }}
+              parse={parseNonZero}
               onText={t => setEntry({ key: entryKey, text: t })} onApply={v => { void apply(v); }} onCancel={() => useAppStore.getState().setPanelRotateAxis(null)} />
           ) : null}
         </SceneRotateRing>
@@ -4641,7 +4643,7 @@ const DRAWER_TAG: React.CSSProperties = {
 function DrawerSlotMark({ min, max, label, ghost, hot, onPick, onHover }: {
   min: Vec3; max: Vec3; label: string; /** yerleşmemiş parça: tıklanır */ ghost: boolean; hot: boolean; onPick: () => void; onHover: (h: boolean) => void;
 }) {
-  const size: Vec3 = [max[0] - min[0], max[1] - min[1], max[2] - min[2]], mid: Vec3 = [(min[0] + max[0]) / 2, (min[1] + max[1]) / 2, (min[2] + max[2]) / 2];
+  const size: Vec3 = [max[0] - min[0], max[1] - min[1], max[2] - min[2]], mid: Vec3 = vmid(min, max);
   const edges = useMemo(() => boxEdgePoints(min, max), [min[0], min[1], min[2], max[0], max[1], max[2]]);   // eslint-disable-line react-hooks/exhaustive-deps
   const events = { onPointerDown: stopEvent, onPointerUp: stopEvent, onDoubleClick: stopEvent, onContextMenu: stopEvent };
   return (
@@ -4688,7 +4690,7 @@ function DrawerDoorStandIn({ geometry, hot }: { geometry: THREE.BufferGeometry; 
 }
 /** Metal kutunun yan profili (panel değil — rayla gelir): kasanın iki yanında soluk gri hacim, tıklanmaz. */
 function DrawerMetalSide({ min, max }: { min: Vec3; max: Vec3 }) {
-  const size: Vec3 = [max[0] - min[0], max[1] - min[1], max[2] - min[2]], mid: Vec3 = [(min[0] + max[0]) / 2, (min[1] + max[1]) / 2, (min[2] + max[2]) / 2];
+  const size: Vec3 = [max[0] - min[0], max[1] - min[1], max[2] - min[2]], mid: Vec3 = vmid(min, max);
   const edges = useMemo(() => boxEdgePoints(min, max), [min[0], min[1], min[2], max[0], max[1], max[2]]);   // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <>
@@ -4881,7 +4883,7 @@ export function SceneDim({ a, b, off, letter, label, value, text, on, muted, onH
   const p: Vec3 = [a[0] + off[0], a[1] + off[1], a[2] + off[2]], q: Vec3 = [b[0] + off[0], b[1] + off[1], b[2] + off[2]];
   const ol = Math.hypot(off[0], off[1], off[2]) || 1, ex = Math.min(6, ol * 0.25), k = (ol + ex) / ol;
   const pe: Vec3 = [a[0] + off[0] * k, a[1] + off[1] * k, a[2] + off[2] * k], qe: Vec3 = [b[0] + off[0] * k, b[1] + off[1] * k, b[2] + off[2] * k];
-  const mid: Vec3 = [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2, (p[2] + q[2]) / 2];
+  const mid: Vec3 = vmid(p, q);
   const ends = useMemo(() => { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute([...p, ...q], 3)); return g; }, [p[0], p[1], p[2], q[0], q[1], q[2]]);   // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => ends.dispose(), [ends]);
   const color = on ? FIT_INK : muted ? DIM_MUTE : DIM_INK, w = on ? 2 : 1.2, order = XRAY_EDGE.order + 8;
@@ -4959,7 +4961,7 @@ export const DrawerUnitRails: React.FC<{ shape: { id: string } }> = ({ shape }) 
 /** Akışta seçili çekmece kapağının sahnedeki işareti: turuncu saydam kutu + kenar çizgileri (tıklanmaz; seçim kapak kartının önizlemesinde). */
 function DrawerFrontMark({ front }: { front: DrawerFrontInfo }) {
   const b = front.box, g = 1.2;
-  const size: Vec3 = [b.max[0] - b.min[0] + g, b.max[1] - b.min[1] + g, b.max[2] - b.min[2] + g], mid: Vec3 = [(b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2, (b.min[2] + b.max[2]) / 2];
+  const size: Vec3 = [b.max[0] - b.min[0] + g, b.max[1] - b.min[1] + g, b.max[2] - b.min[2] + g], mid: Vec3 = vmid(b.min, b.max);
   const edges = useMemo(() => boxEdgePoints(b.min as Vec3, b.max as Vec3), [b.min[0], b.min[1], b.min[2], b.max[0], b.max[1], b.max[2]]);   // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <>
@@ -4982,7 +4984,7 @@ function DrawerFitGhost({ solve, rail }: { solve: DrawerSolve; rail: DrawerRail 
     })));
   }, [solve]);
   if (!bx || !solve.size) return null;
-  const size: Vec3 = [bx.max[0] - bx.min[0], bx.max[1] - bx.min[1], bx.max[2] - bx.min[2]], mid: Vec3 = [(bx.min[0] + bx.max[0]) / 2, (bx.min[1] + bx.max[1]) / 2, (bx.min[2] + bx.max[2]) / 2];
+  const size: Vec3 = [bx.max[0] - bx.min[0], bx.max[1] - bx.min[1], bx.max[2] - bx.min[2]], mid: Vec3 = vmid(bx.min, bx.max);
   return (
     <>
       <mesh position={mid} raycast={noRaycast} renderOrder={XRAY_EDGE.order + 1}><boxGeometry args={size} /><meshBasicMaterial color={FIT_BOX} transparent opacity={0.16} depthWrite={false} depthTest={false} /></mesh>
@@ -5138,14 +5140,12 @@ const Scene: React.FC = () => {
         if (selectedShapeId && secondarySelectedShapeId) useAppStore.getState().createGroup(selectedShapeId, secondarySelectedShapeId);
       }
     };
-    window.addEventListener('keydown', handle);
-    return () => window.removeEventListener('keydown', handle);
+    return listen(window, { keydown: handle });
   }, [selectedShapeId, secondarySelectedShapeId, deleteShape, selectShape, exitIsolation]);
 
   useEffect(() => {
     const blockContextMenu = (e: MouseEvent) => e.preventDefault();
-    window.addEventListener('contextmenu', blockContextMenu, true);
-    return () => window.removeEventListener('contextmenu', blockContextMenu, true);
+    return listen(window, { contextmenu: blockContextMenu }, true);
   }, []);
 
   const handleCreated = useCallback(({ gl }: { gl: THREE.WebGLRenderer }) => {

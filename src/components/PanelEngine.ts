@@ -6,7 +6,7 @@ import {
 } from '../store';
 import {
   type AxisLetter, type ExtrudeStep, type RotateTransformStep, type TransformStep, applyExtrudeSteps, mapAxisToVfLocal, applyTransformSteps, getUnifiedSteps, matchReferenceFace, resolveReferenceFacePlane, stepRefTargets,
-  applySketchFeatures, liveSketchFeatures, postExtrudeStepsOf, sketchFeaturesKey, sketchVarsOf,
+  applySketchFeatures, liveSketchFeatures, postExtrudeStepsOf, sketchFeaturesKey, sketchVarsOf, maxAxis,
 } from './Geometry';
 import {
   type RotOp, applyRailExt, clipRegionToRailStrip, railLandingOnBody, computeFaceComponentContour, computeFreeRegionLocal, convexHull2D,
@@ -512,7 +512,7 @@ async function fillSketchPockets(rp: Shape3D, panel: Shape, parent: Shape, earli
     const shadow = pocketShadow(pk, axis, center, reach);
     // Kardeşin kalan malzemesi gölgeye girebilir mi? Girmez: süpürülmemiş cep · kardeşi BOYDAN BOYA geçen dik cebin prizması (kardeşin
     // kalınlığı boyunca yalnız cep var, ötesi kardeşin dışı). Girer: kör cep (tavanı kardeş) · eğik cep ve ondan çıkan sütunlar.
-    const k = [0, 1, 2].reduce((m, a) => (Math.abs(pk.n[a]) > Math.abs(pk.n[m]) ? a : m), 0);
+    const k = maxAxis(pk.n);
     const [plo, phi] = pk.rp.boundingBox.bounds as number[][], [tlo, thi] = pk.shaped.boundingBox.bounds as number[][];
     const through = shadow.right && Math.abs(pk.n[k]) > 0.9999 && Math.abs((phi[k] - plo[k]) - (thi[k] - tlo[k])) < 0.05;
     const cutSibling = shadow.swept && !through;
@@ -1636,7 +1636,7 @@ export async function refinedVolumeSurface(
     // Cepler ve gölgeleri (boşluktan geçip gidilebilen yere kadar): kutu, süpürme ekseninde gövdeye kadar uzatılır; öteki paneller keser.
     const bodyBox = localBboxOf(parent.geometry), others = childPanelsOf(parent.id, st.shapes).filter(p => !!p.replicadShape && !!p.geometry && !isSheetPanel(p));
     for (const pk of bodyBox ? pockets : []) {
-      const n = new THREE.Vector3(...pk.n), k = [0, 1, 2].reduce((m, a) => (Math.abs(n.getComponent(a)) > Math.abs(n.getComponent(m)) ? a : m), 0);
+      const n = new THREE.Vector3(...pk.n), k = maxAxis(n);
       const [plo, phi] = pk.rp.boundingBox.bounds as number[][], [tlo, thi] = pk.shaped.boundingBox.bounds as number[][];
       const s = (plo[k] + phi[k]) / 2 >= seed[k] ? 1 : -1;
       const d = n.normalize().multiplyScalar(n.getComponent(k) * s >= 0 ? 1 : -1);
@@ -2521,7 +2521,7 @@ async function rebuildOnce(parentShapeId: string, opts?: RebuildOpts): Promise<v
       if (groove && vf.fitFaceShape && !isRotated && !isSheetPanel(panel) && isFlatNormal(vfNormal(vf))) {
         const myIdx = children.findIndex(c => c.id === panel.id), now = useAppStore.getState().shapes;
         const earlier = children.slice(0, Math.max(0, myIdx)).map(c => shapeById(c.id, now)).filter((c): c is Shape => !!c && !isSheetPanel(c));
-        const n = vfNormal(vf), k = [0, 1, 2].reduce((m, a) => (Math.abs(n.getComponent(a)) > Math.abs(n.getComponent(m)) ? a : m), 0);
+        const n = vfNormal(vf), k = maxAxis(n);
         const b0 = rp.boundingBox.bounds as number[][];
         const grown = await fillSketchPockets(rp, panel, parentFresh, earlier, k, toVector3(vf.center).add(movedBy).addScaledVector(n, -thickness / 2));
         // Uzantı öncesi kutu panele yazılır: hacim / kapak / arkalık çözümü paneli LEVHASIYLA görür (dil ve sütun engel kutusunu büyütmesin).

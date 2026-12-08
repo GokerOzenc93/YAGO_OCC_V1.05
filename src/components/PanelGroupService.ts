@@ -4,7 +4,7 @@ import {
   getFacesAndGroups, isFlatNormal, matchReferenceFace, getShapeMatrix, dominantAxisLabel, type FaceData, type CoplanarFaceGroup,
   computeFaceComponentContour, computeFreeRegionLocal, fromPlaneUV, vec3, createFaceDescriptor, createPanelFromVirtualFace, convertReplicadToThreeGeometry,
   type MoveTransformStep, type ExtrudeStep, axisDirToVec, panelBehindStackPlane, clipRegionToRailStrip, toUV, applyRailExt, initReplicad, rebuildBodySolid, createReplicadBoxAt,
-  panelFrontHull, isShapedBody, uniqueMeshPoints, projRange, type EdgeRole, type Pt, cleanPoly, edgeRoles, pointInPoly, sketchPocketsOf,
+  panelFrontHull, isShapedBody, uniqueMeshPoints, projRange, type EdgeRole, type Pt, cleanPoly, edgeRoles, pointInPoly, sketchPocketsOf, vmid, vdot,
 } from './Geometry';
 import {
   type CavityBox, type Shape, type VirtualFace, panelOfVf, type GapSpec, useAppStore, type PanelGroup, type CavityPick, type CavityStep, shapeById,
@@ -638,7 +638,7 @@ const r1 = round1;
 const cloneBox = (b: CavityBox): CavityBox => ({ min: [...b.min] as Vec3, max: [...b.max] as Vec3 });
 export const boxSpan = (b: CavityBox, a: number) => b.max[a] - b.min[a];
 export const fmtBox = (b: CavityBox) => `${b.min.map(n => n.toFixed(0)).join(',')}..${b.max.map(n => n.toFixed(0)).join(',')}`;
-export const boxCenter = (b: { min: Vec3; max: Vec3 }): Vec3 => [(b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2, (b.min[2] + b.max[2]) / 2];
+export const boxCenter = (b: { min: Vec3; max: Vec3 }): Vec3 => vmid(b.min, b.max);
 const fracInCavity = (body: CavityBox, p: Vec3, clamp = false): Vec3 => [0, 1, 2].map(a => {
   const s = body.max[a] - body.min[a];
   if (s <= 1e-6) return clamp ? 0.5 : 0;
@@ -747,14 +747,13 @@ interface TiltFace {
   span?: { u: Vec3; v: Vec3; u0: number; u1: number; v0: number; v1: number };
 }
 interface TiltPlane extends TiltFace { bevel?: boolean }
-const dot3 = (a: Vec3, b: Vec3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const planeSpanAxes = (pl: TiltFace): [number, number] => {
   const a = [0, 1, 2].sort((x, y) => Math.abs(pl.n[x]) - Math.abs(pl.n[y]));
   return [a[0], a[1]];
 };
 const inPlaneRange = (pl: TiltFace, p: Vec3, tol = 2): boolean => {
   if (pl.span) {
-    const pu = dot3(pl.span.u, p), pv = dot3(pl.span.v, p);
+    const pu = vdot(pl.span.u, p), pv = vdot(pl.span.v, p);
     return pu >= pl.span.u0 - tol && pu <= pl.span.u1 + tol && pv >= pl.span.v0 - tol && pv <= pl.span.v1 + tol;
   }
   const [a, b] = planeSpanAxes(pl);
@@ -762,13 +761,13 @@ const inPlaneRange = (pl: TiltFace, p: Vec3, tol = 2): boolean => {
 };
 /** Kapsama dışındaki düzlem uygulanmaz. */
 const insideTiltPlanes = (planes: TiltPlane[], p: Vec3): boolean =>
-  planes.every(pl => !inPlaneRange(pl, p) || dot3(pl.n, p) >= pl.d - TOL);
+  planes.every(pl => !inPlaneRange(pl, p) || vdot(pl.n, p) >= pl.d - TOL);
 /** Herhangi bir köşesi içerideyse hücre bölgeye alınır (merkez testi kamayı kaybeder); fazlası kesit/önizlemede kırpılır. */
 const cellInsideTiltPlanes = (planes: TiltPlane[], b: CavityBox): boolean => planes.every(pl => {
   if (!inPlaneRange(pl, boxCenter(b))) return true;
   let best = -Infinity;
   for (const x of [b.min[0], b.max[0]]) for (const y of [b.min[1], b.max[1]]) for (const z of [b.min[2], b.max[2]]) {
-    best = Math.max(best, dot3(pl.n, [x, y, z]) - pl.d);
+    best = Math.max(best, vdot(pl.n, [x, y, z]) - pl.d);
   }
   return best >= TOL;
 });
@@ -789,7 +788,7 @@ function tiltedPanelFaces(parent: Shape, panels: Shape[]): TiltFace[] {
       const n = gr.normal.clone().normalize();
       const c: Vec3 = [gr.center.x + dpos[0], gr.center.y + dpos[1], gr.center.z + dpos[2]];
       const nn: Vec3 = [n.x, n.y, n.z];
-      const face: TiltFace = { id: p.id, vfId: (p.parameters as any)?.virtualFaceId, n: nn, d: dot3(nn, c), bbox };
+      const face: TiltFace = { id: p.id, vfId: (p.parameters as any)?.virtualFaceId, n: nn, d: vdot(nn, c), bbox };
       if (pts) {
         const { u, v } = planeBasis(n);
         const off = new THREE.Vector3(dpos[0], dpos[1], dpos[2]);
@@ -814,10 +813,10 @@ function orientTiltPlanes(faces: TiltFace[] | undefined, seed: Vec3): TiltPlane[
   if (!faces?.length) return [];
   const best = new Map<string, TiltPlane>();
   for (const f of faces) {
-    const side = dot3(f.n, seed) - f.d;
+    const side = vdot(f.n, seed) - f.d;
     if (side <= 0) continue;
     const cur = best.get(f.id);
-    if (!cur || side < dot3(cur.n, seed) - cur.d) best.set(f.id, { ...f });
+    if (!cur || side < vdot(cur.n, seed) - cur.d) best.set(f.id, { ...f });
   }
   return Array.from(best.values());
 }
@@ -942,7 +941,7 @@ function clipPoly3D(poly: Pt3[], n: Vec3, d: number): Pt3[] {
   const out: Pt3[] = [];
   for (let i = 0; i < poly.length; i++) {
     const a = poly[i], b = poly[(i + 1) % poly.length];
-    const da = dot3(n, a) - d, db = dot3(n, b) - d;
+    const da = vdot(n, a) - d, db = vdot(n, b) - d;
     if (da >= 0) out.push(a);
     if ((da >= 0) !== (db >= 0)) { const t = da / (da - db); out.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]); }
   }
@@ -961,7 +960,7 @@ function clipPoly2D(poly: Pt2[], a: number, b: number, c: number): Pt2[] {
 function planeBoxSection(n: Vec3, d: number, b: CavityBox): Pt3[] | null {
   const M = Math.max(boxSpan(b, 0), boxSpan(b, 1), boxSpan(b, 2)) * 4 + 10;
   const c = boxCenter(b);
-  const k = dot3(n, c) - d;
+  const k = vdot(n, c) - d;
   const o: Vec3 = [c[0] - n[0] * k, c[1] - n[1] * k, c[2] - n[2] * k];
   const ax = Math.abs(n[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0];
   const u: Vec3 = [n[1] * ax[2] - n[2] * ax[1], n[2] * ax[0] - n[0] * ax[2], n[0] * ax[1] - n[1] * ax[0]];

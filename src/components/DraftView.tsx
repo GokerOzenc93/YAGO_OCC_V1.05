@@ -5,7 +5,7 @@ import { useThree, useFrame } from '@react-three/fiber';
 import { useAppStore, OrthoMode, SnapType, type Shape, type SketchFeature, childPanelsOf, requestRebuild, shapeById, vfOfPanel } from '../store';
 import {
   createFaceHighlightGeometry, sketchFrameGeometry, genId, getFacesAndGroups, getShapeMatrix, groupIndexOfFace, placeSketchShapes,
-  rebuildBodySolid, setSketchSuppressed, sketchFrameOf, sketchVarsOf, SKETCH_HIDDEN_VARS, fitDrivenBody, shiftBodyLocal, type SketchFrame,
+  rebuildBodySolid, setSketchSuppressed, sketchFrameOf, sketchVarsOf, SKETCH_HIDDEN_VARS, fitDrivenBody, shiftBodyLocal, type SketchFrame, toVector3, listen,
 } from './Geometry';
 import { panelStepRotation, whenRebuildIdle } from './PanelEngine';
 import { panelNameOf } from './ConnectorService';
@@ -346,7 +346,6 @@ function leaveFace() {
 let pickOnly: string | null = null;        // yüz seçimi yalnız bu şekilde (panel satırındaki Sketch aracı)
 let prePick = false;                       // Sketch aracı paneli seçim için tek başına karşıya aldı (onaylanmazsa geri alınır)
 let candidate: FacePick | null = null;     // onay bekleyen aday (depoda yalnız etiketi durur)
-const v3 = (a: ArrayLike<number>) => new THREE.Vector3(a[0], a[1], a[2]);
 const arr3 = (v: THREE.Vector3): V3 => [v.x, v.y, v.z];
 export const sketchFeaturesOf = (s: Shape | undefined | null): SketchFeature[] => (s?.parameters?.sketchFeatures as SketchFeature[] | undefined) ?? [];
 /** Etkin yüz düzleminin hedefi (panel / gövde). */
@@ -388,7 +387,7 @@ export async function faceSteps(): Promise<SketchFeature[]> {
   const cur = st.session ? feats.find(f => f.id === st.session!.featureId) : undefined;
   const ref = cur ? { n: cur.n, inset: cur.inset } : await frameOfPlane(ft.shape, ft.plane).catch(() => null);
   if (!ref) return [];
-  return feats.filter(f => v3(f.n).dot(v3(ref.n)) > 0.999 && Math.abs((f.inset || 0) - (ref.inset || 0)) < 0.5);
+  return feats.filter(f => toVector3(f.n).dot(toVector3(ref.n)) > 0.999 && Math.abs((f.inset || 0) - (ref.inset || 0)) < 0.5);
 }
 /** Vurgulanan adayı çizim düzlemi yapar (kamera karşıdan, hedef dışı paneller gizli). Yüzde adım varsa sonuncusu düzenlemeye açılır;
  *  bekleyen serbest çizim varsa dokunulmaz. */
@@ -454,12 +453,12 @@ async function frameOfPlane(target: Shape, plane: Pick<DraftPlane, 'origin' | 'u
   Promise<{ fr: SketchFrame; n: V3; u: V3; inset: number; dx: number; dy: number } | null> {
   const q = stepRotationOf(target), qi = q.clone().invert();
   // Yüz yönleri dönüş ÖNCESİ saklanır → panele sonradan eklenen / yeniden çözülen dönüş çizimi birlikte taşır.
-  const n = arr3(v3(plane.n).applyQuaternion(qi)), u = arr3(v3(plane.u).applyQuaternion(qi));
+  const n = arr3(toVector3(plane.n).applyQuaternion(qi)), u = arr3(toVector3(plane.u).applyQuaternion(qi));
   const mesh = await uncutMeshOf(target), f0 = sketchFrameOf(mesh, n, u, 0, q);
   if (!f0) return null;
-  const depthIn = f0.o.clone().sub(v3(plane.origin)).dot(f0.n), inset = depthIn > 0.05 ? depthIn : 0;
+  const depthIn = f0.o.clone().sub(toVector3(plane.origin)).dot(f0.n), inset = depthIn > 0.05 ? depthIn : 0;
   const fr = sketchFrameOf(mesh, n, u, inset, q)!;
-  const d = v3(plane.origin).sub(fr.o);
+  const d = toVector3(plane.origin).sub(fr.o);
   return { fr, n, u, inset, dx: d.dot(fr.u), dy: d.dot(fr.v) };
 }
 /** Hedefin formül değişkenleri: gövde ölçüleri + gövdenin özel parametreleri (panelde üst gövdeninkiler). */
@@ -537,7 +536,7 @@ function fitBodyToProfile(target: Shape, fr: SketchFrame, ents: Entity[], dx: nu
   }));
   // Gövdenin çizim düzlemleri gövde-yereldir: gövde ötelenince dünyada yerlerinde kalsınlar (yüzde bekleyen öbür çizimler kaymasın).
   useDraft.setState(st => ({
-    planes: st.planes.map(pl => (pl.kind === 'face' && pl.shapeId === target.id ? { ...pl, origin: arr3(v3(pl.origin).sub(shift)) } : pl)),
+    planes: st.planes.map(pl => (pl.kind === 'face' && pl.shapeId === target.id ? { ...pl, origin: arr3(toVector3(pl.origin).sub(shift)) } : pl)),
   }));
   return { w, h, dx: dx - ox, dy: dy - oy };
 }
@@ -701,7 +700,7 @@ export async function finishSketchEdit(save: boolean, stay = false): Promise<str
     // profil) çerçeve kaymış olabilir → öteleme düzlemden okunur. Kip değişmişse eski kipin alanları adımdan düşer.
     const { mode: _m, pts: _p, radii: _r, dims: _d, pin: _pn, fit: _f, angs: _a, ...kept } = f;
     void _m; void _p; void _r; void _d; void _pn; void _f; void _a;
-    const pl = st.planes.find(q => q.id === ses.planeId), off = pl ? v3(pl.origin).sub(fr.o) : new THREE.Vector3();
+    const pl = st.planes.find(q => q.id === ses.planeId), off = pl ? toVector3(pl.origin).sub(fr.o) : new THREE.Vector3();
     const dx0 = Math.round(off.dot(fr.u) * 1e6) / 1e6 || 0, dy0 = Math.round(off.dot(fr.v) * 1e6) / 1e6 || 0;
     const fit = op === 'shape' && !isPanel(target) && (f.inset || 0) < 0.05 ? fitBodyToProfile(target, fr, ents, dx0, dy0, a.mode === 'points') : null;
     const g = fit ?? { w: fr.w, h: fr.h, dx: dx0, dy: dy0 };
@@ -1252,16 +1251,7 @@ export const DraftLayer: React.FC = () => {
       if (swallow && e.button === 0) stop(e);
     };
     const onClick = (e: MouseEvent) => { if (swallow) { stop(e); swallow = false; } };
-    window.addEventListener('pointermove', onMove, true);
-    window.addEventListener('pointerdown', onDown, true);
-    window.addEventListener('pointerup', onUp, true);
-    window.addEventListener('click', onClick, true);
-    return () => {
-      window.removeEventListener('pointermove', onMove, true);
-      window.removeEventListener('pointerdown', onDown, true);
-      window.removeEventListener('pointerup', onUp, true);
-      window.removeEventListener('click', onClick, true);
-    };
+    return listen(window, { pointermove: onMove, pointerdown: onDown, pointerup: onUp, click: onClick }, true);
   }, [gl]);
 
   // Ortografik görünümde ölçek imleçten bağımsızdır: yakınlaştırma / kamera uçuşu bitince etiket aralıkları fare oynamadan da güncellenir.
@@ -2118,16 +2108,7 @@ export const DimLayer: React.FC = () => {
       if (swallow && e.button === 0) e.stopPropagation();
     };
     const onClick = (e: MouseEvent) => { if (swallow) { e.stopPropagation(); swallow = false; } };
-    window.addEventListener('pointermove', onMove, true);
-    window.addEventListener('pointerdown', onDown, true);
-    window.addEventListener('pointerup', onUp, true);
-    window.addEventListener('click', onClick, true);
-    return () => {
-      window.removeEventListener('pointermove', onMove, true);
-      window.removeEventListener('pointerdown', onDown, true);
-      window.removeEventListener('pointerup', onUp, true);
-      window.removeEventListener('click', onClick, true);
-    };
+    return listen(window, { pointermove: onMove, pointerdown: onDown, pointerup: onUp, click: onClick }, true);
   }, [gl]);
 
   const selSet = useMemo(() => new Set(selection), [selection]);

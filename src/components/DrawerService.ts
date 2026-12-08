@@ -2166,8 +2166,6 @@ export function unitStandInDoorVfs(st = useAppStore.getState()): Set<string> {
 /** Kasa gövdesinin (ya da panelinin) bağlı olduğu dolap: sahnede kasaya tık dolabı seçer. */
 export const drawerUnitHost = (s: { parameters?: Record<string, unknown> } | null | undefined): string | null => (s?.parameters?.drawerHost as string | undefined) ?? null;
 export const drawerUnitsOf = (shapeId: string, st = useAppStore.getState()): DrawerUnit[] => st.drawerUnits.filter(u => u.shapeId === shapeId);
-/** Gövde, bir dolaba yerleşmiş çekmecenin kasası mı. */
-export const isDrawerUnitBody = (s: { parameters?: Record<string, unknown> } | null | undefined): boolean => !!s?.parameters?.drawerUnitId;
 export async function removeDrawerUnit(unitId: string, rebuildHost = true): Promise<void> {
   const st = useAppStore.getState(), unit = st.drawerUnits.find(u => u.id === unitId); if (!unit) return;
   dropUnitBody(unit.bodyId);
