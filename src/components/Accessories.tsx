@@ -7,7 +7,7 @@ import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 're
 import * as THREE from 'three';
 import { Canvas, type ThreeEvent, useFrame, useThree } from '@react-three/fiber';
 import { ContactShadows, GizmoHelper, Grid, Html, Line, OrbitControls, useGizmoContext } from '@react-three/drei';
-import { Plus, Trash2, Upload, Pencil, RotateCcw, Drill, Check, ChevronDown, ChevronLeft, ChevronRight, Copy, CopyPlus, ArrowLeft, RefreshCw, SlidersHorizontal, FlaskConical, Crosshair, Magnet, Maximize2, Minus, MousePointer2, PenLine, Scissors, Spline, Square, BoxSelect, Star, Circle as CircleIcon, Move, MoveVertical, Eye, EyeOff, MousePointerClick, X } from 'lucide-react';
+import { Plus, Trash2, Upload, Pencil, RotateCcw, Drill, Check, Search, ChevronDown, ChevronLeft, ChevronRight, Copy, CopyPlus, ArrowLeft, RefreshCw, SlidersHorizontal, FlaskConical, Crosshair, Magnet, Maximize2, Minus, MousePointer2, PenLine, Scissors, Spline, Square, BoxSelect, Star, Circle as CircleIcon, Move, MoveVertical, Eye, EyeOff, MousePointerClick, X } from 'lucide-react';
 import {
   type AccessoryLayer, type AccessoryUnit, type ConnHole, type ConnOp, type ConnOpType, type ConnPart, type ConnShape, type ConnSurface, type Connector, type ConnectorGroup, type ConnectorLayoutSet,
   type HoleSpec, type LayoutKind, type LayoutLine, type LegModel, type LegModelPart, type LegPartRole, type LegPreset, type PanelEdgeDir, type PanelSurface,
@@ -47,7 +47,7 @@ import {
   normalizeDrawerConfig, openDrawerWorkshop, renameDrawerWorkshop, selectDrawerSlot, selectedDrawerSlot, setDrawerBottom, setDrawerWallEnds, setDrawerSize, setDrawerSlotOn,
   setDrawerSlotThickness, setDrawerType, type DrawerPartTool, activeDrawerTool, toggleDrawerTool,
   drawerBottomEdges, drawerBottomGrooved, drawerBoxDepthOf, drawerDoorDepth, setDrawerBottomRel, setDrawerDoor, isDrawerOverlayStep,
-  RAIL_TYPE_LABEL, RAIL_TYPE_SUB, applyDrawerFix, deleteDrawerRail, drawerSideScene, duplicateDrawerRail, setFitBoxRise, setFitBoxHeight, setFitMaxLength, pickFitBox,
+  RAIL_TYPE_LABEL, RAIL_TYPE_SUB, applyDrawerFix, railBrandOf, searchFold, deleteDrawerRail, drawerSideScene, duplicateDrawerRail, setFitBoxRise, setFitBoxHeight, setFitMaxLength, pickFitBox,
   drawerSamplesNeeded, ensureDrawerSamples, setFitPicks, fitAnchor, fitFrontsOf, fitPlanOf,
   newDrawerRail, newRailHole, newRailSize, nextRailHole, normalizeRail, pickFitRail, placeDrawers, railSummary,
   railWithType, saveDrawerRail, solveDrawerFit,
@@ -5076,18 +5076,45 @@ function usePanelLayout(anchor: React.RefObject<HTMLDivElement>, leaves: React.M
   return lay;
 }
 /** RAY / KASA SEÇİCİSİ: alanını boydan boya dolduran tek düğme — resim · küçük başlık (1 RAIL · tip) · ad. Birden çok seçenek varsa tıklanınca
- *  altında resimli liste açılır (uzun ad üç satıra kadar sarar, seçili olan işaretli); tek seçenek varsa yalnız gösterir. `empty` = seçenek yokken yazı. */
-interface FitOption { id: string; name: string; sub: string; art: React.ReactNode }
-function FitSelect({ step, label, options, value, open, onOpen, onPick, empty, maxH, data }: {
+ *  altında LİSTE açılır: en üstte ARAMA kutusu (açılınca imleç orada — yazınca öneriler süzülür; ↑ ↓ ile gezilir, Enter seçer), altında seçenekler
+ *  MARKAYA göre gruplanmış (grup başlığında marka adı rozeti; markasızlar "My rails"). Tek seçenek varsa yalnız gösterir.
+ *  Not: üreticilerin logoları çizilmez — marka adı uygulamanın kendi yazısıyla, nötr bir rozette durur. */
+interface FitOption { id: string; name: string; sub: string; art: React.ReactNode; group?: string | null; /** aramada ayrıca eşleşen kelimeler (Türkçe karşılıklar) */ keys?: string }
+const BRAND_MINE = 'My rails';
+function BrandBadge({ brand }: { brand: string }) {
+  const mine = brand === BRAND_MINE;
+  return (
+    <span className={`shrink-0 h-[20px] min-w-[44px] px-1.5 rounded-[5px] flex items-center justify-center text-[9.5px] font-bold tracking-[0.12em] uppercase ${mine
+      ? 'bg-[#f6f3ee] text-stone-500 ring-1 ring-[#e6e0d8]' : 'bg-[#292524] text-[#faf8f4]'}`} data-brand={brand}>{brand}</span>
+  );
+}
+function FitSelect({ step, label, options, value, open, onOpen, onPick, empty, maxH, data, searchHint }: {
   step: number; label: string; options: FitOption[]; value: string | null | undefined; open: boolean; onOpen: (open: boolean) => void; onPick: (id: string) => void;
-  empty: React.ReactNode; maxH: number; data: string;
+  empty: React.ReactNode; maxH: number; data: string; searchHint: string;
 }) {
-  const cur = options.find(o => o.id === value) ?? null, many = options.length > 1;
+  const cur = options.find(o => o.id === value) ?? null, many = options.length > 1, grouped = options.some(o => o.group);
+  const [q, setQ] = useState(''), [act, setAct] = useState(0);
+  const inputRef = useRef<HTMLInputElement>(null), listRef = useRef<HTMLDivElement>(null);
+  useEffect(() => { if (open) { setQ(''); setAct(0); requestAnimationFrame(() => inputRef.current?.focus()); } }, [open]);
+  // Süzme: yazılan her kelime marka + ad + tipte geçmeli (Türkçe harf / büyük-küçük farkı yok).
+  const words = searchFold(q).split(/\s+/).filter(Boolean);
+  const shown = !words.length ? options : options.filter(o => { const t = searchFold(`${o.group ?? ''} ${o.name} ${o.sub} ${o.keys ?? ''}`); return words.every(w => t.includes(w)); });
+  // Grup sırası: seçeneklerin geliş sırası (katalog sırası), markasızlar en sonda.
+  const groups: Array<{ key: string; items: FitOption[] }> = [];
+  for (const o of shown) {
+    const k = grouped ? o.group ?? BRAND_MINE : '';
+    const g = groups.find(x => x.key === k) ?? (groups.push({ key: k, items: [] }), groups[groups.length - 1]);
+    g.items.push(o);
+  }
+  groups.sort((a, b) => Number(a.key === BRAND_MINE) - Number(b.key === BRAND_MINE));
+  const flat = groups.flatMap(g => g.items), active = flat[Math.min(act, flat.length - 1)];
+  useEffect(() => { listRef.current?.querySelector('[data-fit-active="1"]')?.scrollIntoView({ block: 'nearest' }); }, [act, q]);
+  const choose = (id: string) => { onOpen(false); if (id !== value) onPick(id); };
   const head = (
     <span className="flex items-center gap-1 leading-none">
       <span className="w-[13px] h-[13px] rounded-full bg-[#292524] text-white text-[8.5px] font-bold flex items-center justify-center">{step}</span>
       <span className="text-[9.5px] font-semibold tracking-[0.08em] uppercase text-stone-500">{label}</span>
-      {cur && <span className="min-w-0 truncate text-[10px] text-stone-400">· {cur.sub}</span>}
+      {cur && <span className="min-w-0 truncate text-[10px] text-stone-400">· {cur.group ? cur.group : cur.sub}</span>}
     </span>
   );
   return (
@@ -5096,37 +5123,73 @@ function FitSelect({ step, label, options, value, open, onOpen, onPick, empty, m
         <div className="h-[42px] rounded-[9px] bg-[#fbfaf7] ring-1 ring-[#e9e4dc] px-2 flex flex-col justify-center gap-[3px]">{head}<div className="text-[11px] leading-tight text-stone-600 truncate">{empty}</div></div>
       ) : (
         <button type="button" data-fit-select={data} aria-haspopup={many ? 'listbox' : undefined} aria-expanded={many ? open : undefined}
-          title={cur ? `${cur.name} — ${cur.sub}${many ? ' · click to choose another one' : ''}` : `Choose the ${label.toLowerCase()}`}
+          title={cur ? `${cur.group ? `${cur.group} ` : ''}${cur.name} — ${cur.sub}${many ? ' · click to choose another one or search' : ''}` : `Choose the ${label.toLowerCase()}`}
           onClick={e => { stop(e); if (many) onOpen(!open); }}
           className={`w-full h-[42px] flex items-center gap-2 text-left rounded-[9px] pl-1 pr-2 bg-white transition-shadow duration-150 ${open ? 'ring-[1.5px] ring-[#ea580c]'
             : many ? 'ring-1 ring-[#ddd6cc] hover:ring-[#c4bcb0] cursor-pointer' : 'ring-1 ring-[#e9e4dc] cursor-default'}`}>
           <div className="shrink-0 rounded-[6px] bg-[#fbfaf7] ring-1 ring-[#efebe4]" style={{ width: 44, height: 34 }}>{cur?.art}</div>
           <div className="min-w-0 flex-1 flex flex-col gap-[3px]">
             {head}
-            <div className={`text-[12px] font-semibold leading-tight truncate ${cur ? 'text-stone-900' : 'text-[#c2410c]'}`}>{cur ? cur.name : 'Choose…'}</div>
+            <div className={`text-[12px] font-semibold leading-tight truncate ${cur ? 'text-stone-900' : 'text-[#c2410c]'}`}>{cur?.name ?? 'Choose…'}</div>
           </div>
-          {many && <ChevronDown size={14} strokeWidth={2.2} className={`shrink-0 text-stone-500 transition-transform duration-150 ${open ? 'rotate-180' : ''}`} />}
+          {many && (
+            <span className="shrink-0 flex items-center gap-1 text-stone-500">
+              <Search size={13} strokeWidth={2.2} />
+              <ChevronDown size={14} strokeWidth={2.2} className={`transition-transform duration-150 ${open ? 'rotate-180' : ''}`} />
+            </span>
+          )}
         </button>
       )}
       {open && many && (
         <div role="listbox" data-fit-menu={data} onClick={stop}
-          className="absolute left-0 right-0 top-full mt-1 z-[5] rounded-[10px] bg-white ring-1 ring-[#d9d2c8] shadow-[0_14px_30px_-12px_rgba(40,30,20,0.45)] p-1 overflow-y-auto custom-scrollbar"
+          className="absolute left-0 right-0 top-full mt-1 z-[5] rounded-[10px] bg-white ring-1 ring-[#d9d2c8] shadow-[0_14px_30px_-12px_rgba(40,30,20,0.45)] flex flex-col overflow-hidden"
           style={{ maxHeight: maxH }}>
-          {options.map(o => {
-            const on = o.id === value;
-            return (
-              <button key={o.id} type="button" role="option" aria-selected={on} data-fit-option={o.id} onClick={e => { stop(e); onOpen(false); if (!on) onPick(o.id); }}
-                className={`w-full min-h-[44px] flex items-center gap-2 text-left rounded-[7px] pl-1 pr-2 py-1 ${on ? 'bg-[#fff4ec]' : 'hover:bg-[#f6f3ee]'}`}>
-                <div className="shrink-0 rounded-[6px] bg-[#fbfaf7] ring-1 ring-[#efebe4]" style={{ width: 44, height: 34 }}>{o.art}</div>
-                <div className="min-w-0 flex-1">
-                  <div className={`text-[12px] font-semibold leading-[15px] break-words ${on ? 'text-[#9a3412]' : 'text-stone-900'}`}
-                    style={{ display: '-webkit-box', WebkitLineClamp: 3, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>{o.name}</div>
-                  <div className="text-[10px] text-stone-400 leading-tight truncate">{o.sub}</div>
-                </div>
-                {on && <span className="shrink-0 w-[16px] h-[16px] rounded-full bg-[#ea580c] text-white flex items-center justify-center"><Check size={10} strokeWidth={3} /></span>}
-              </button>
-            );
-          })}
+          {/* ARAMA — yazınca öneriler süzülür; ↑ ↓ gezinir, Enter seçer (Esc listeyi kapatır). */}
+          <div className="shrink-0 p-1 border-b border-[#efebe4]">
+            <div className="h-[32px] flex items-center gap-1.5 rounded-[7px] bg-[#f8f6f2] ring-1 ring-[#e9e4dc] focus-within:ring-[#ea580c] px-2">
+              <Search size={13} strokeWidth={2.2} className="shrink-0 text-stone-400" />
+              <input ref={inputRef} value={q} data-fit-search={data} placeholder={searchHint} spellCheck={false} autoComplete="off"
+                onChange={e => { setQ(e.target.value); setAct(0); }}
+                onKeyDown={e => {
+                  if (e.key === 'ArrowDown') { e.preventDefault(); setAct(i => Math.min(i + 1, Math.max(0, flat.length - 1))); }
+                  else if (e.key === 'ArrowUp') { e.preventDefault(); setAct(i => Math.max(0, i - 1)); }
+                  else if (e.key === 'Enter') { e.preventDefault(); if (active) choose(active.id); }
+                  e.stopPropagation();
+                }}
+                className="min-w-0 flex-1 bg-transparent outline-none text-[12px] text-stone-900 placeholder:text-stone-400" />
+              {q && <button type="button" onClick={e => { stop(e); setQ(''); setAct(0); inputRef.current?.focus(); }} className="shrink-0 text-[11px] text-stone-400 hover:text-stone-700" title="Clear">×</button>}
+            </div>
+          </div>
+          <div ref={listRef} className="min-h-0 overflow-y-auto custom-scrollbar p-1" data-fit-results={flat.length}>
+            {!flat.length && <div className="px-2 py-3 text-[11.5px] text-stone-500" data-fit-none>Nothing matches “{q}”.</div>}
+            {groups.map(g => (
+              <div key={g.key || 'all'} data-fit-group={g.key || undefined}>
+                {g.key && (
+                  <div className="sticky top-0 z-[1] flex items-center gap-1.5 px-1 pt-1.5 pb-1 bg-white">
+                    <BrandBadge brand={g.key} />
+                    <span className="h-px flex-1 bg-[#efebe4]" />
+                    <span className="text-[10px] text-stone-400 tabular-nums">{g.items.length}</span>
+                  </div>
+                )}
+                {g.items.map(o => {
+                  const on = o.id === value, hot = o === active;
+                  return (
+                    <button key={o.id} type="button" role="option" aria-selected={on} data-fit-option={o.id} data-fit-active={hot ? '1' : undefined}
+                      onClick={e => { stop(e); choose(o.id); }} onMouseMove={() => { const i = flat.indexOf(o); if (i !== act) setAct(i); }}
+                      className={`w-full min-h-[44px] flex items-center gap-2 text-left rounded-[7px] pl-1 pr-2 py-1 ${on ? 'bg-[#fff4ec]' : hot ? 'bg-[#f6f3ee]' : ''}`}>
+                      <div className="shrink-0 rounded-[6px] bg-[#fbfaf7] ring-1 ring-[#efebe4]" style={{ width: 44, height: 34 }}>{o.art}</div>
+                      <div className="min-w-0 flex-1">
+                        <div className={`text-[12px] font-semibold leading-[15px] break-words ${on ? 'text-[#9a3412]' : 'text-stone-900'}`}
+                          style={{ display: '-webkit-box', WebkitLineClamp: 3, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>{o.name}</div>
+                        <div className="text-[10px] text-stone-400 leading-tight truncate">{o.sub}</div>
+                      </div>
+                      {on && <span className="shrink-0 w-[16px] h-[16px] rounded-full bg-[#ea580c] text-white flex items-center justify-center"><Check size={10} strokeWidth={3} /></span>}
+                    </button>
+                  );
+                })}
+              </div>
+            ))}
+          </div>
         </div>
       )}
     </div>
@@ -5263,7 +5326,10 @@ function DrawerPanel({ fit, open, anchor }: { fit: DrawerFit; open: boolean; anc
     aY: L.a[0] - L.top - sideTop, aV: L.a[1] ? d0.y1 : (d0.y0 + d0.y1) / 2,
     bY: L.b[0] - L.top - sideTop, bV: L.b[1] ? d1.y0 : (d1.y0 + d1.y1) / 2,
   } : null;
-  const railOpts: FitOption[] = drawerRails.map(r => ({ id: r.id, name: r.name, sub: RAIL_TYPE_LABEL[r.type], art: <RailTypeArt type={r.type} /> }));
+  // Raylar markaya göre gruplanır (adın başından): listede marka başlığı, satırda marka adı çıkarılmış model adı.
+  const railOpts: FitOption[] = drawerRails.map(r => { const b = railBrandOf(r.name); const full = /full|tam|çift/i.test(r.name), part = /partial|single|kısmi|tek/i.test(r.name);
+    return { id: r.id, name: b.model, group: b.brand, sub: `${RAIL_TYPE_LABEL[r.type]} · ${railSummary(r).split(' · ')[0]}`, art: <RailTypeArt type={r.type} />,
+      keys: `${full ? 'tam açılım çift açılım' : ''} ${part ? 'kısmi açılım tek açılım' : ''} gizli ray frenli mandallı ${r.type === 'metal' ? 'metal yanak' : 'ahşap'}` }; });
   const boxOpts: FitOption[] = boxes.map(b => { const cfg = normalizeDrawerConfig(b.config); return { id: b.id, name: b.name, sub: DRAWER_KIND_LABEL[cfg.kind], art: <DrawerBoxArt cfg={cfg} /> }; });
   // Liste şeridin altına açılır; panelin gövdesinden taşmasın.
   const menuH = Math.max(120, Math.min(320, L.height - optTop - optH - 14));
@@ -5323,8 +5389,10 @@ function DrawerPanel({ fit, open, anchor }: { fit: DrawerFit; open: boolean; anc
                 )}
                 <div className="flex items-stretch gap-2">
                   <FitSelect step={1} label="Rail" data="rails" options={railOpts} value={plan?.railId} open={menu === 'rail'} onOpen={o => setMenu(o ? 'rail' : null)} onPick={pickFitRail} maxH={menuH}
+                    searchHint="Search brand, model, full / partial…"
                     empty={<span data-fit-norail>Adding a sample rail…</span>} />
                   <FitSelect step={2} label="Box" data="boxes" options={rail ? boxOpts : []} value={plan?.boxId} open={menu === 'box'} onOpen={o => setMenu(o ? 'box' : null)} onPick={pickFitBox} maxH={menuH}
+                    searchHint="Search boxes…"
                     empty={!rail ? 'Choose the rail first' : <span data-fit-nobox>{drawerSampleBusy || drawerSamplesNeeded(st)
                       ? `Adding a sample ${rail.type === 'metal' ? 'metal ' : ''}box…` : `No ${rail.type === 'metal' ? 'metal' : 'wood'} box — save one under Accessories › Drawer box`}</span>} />
                 </div>

@@ -1218,6 +1218,21 @@ const CATALOG_PANEL_T = 18;
 const BLUM: Omit<CatalogPart, 'grooveStart'> = { railH: 21, screwY: 9, setback: 3, lift: 14, boxShorter: 10, safety: 0, sideGap: (49 / 2) - CATALOG_PANEL_T };
 const SAMET: CatalogPart = { railH: 21, screwY: 9, setback: 3, lift: 14, boxShorter: 10, safety: 0, sideGap: (44.5 / 2) - CATALOG_PANEL_T, grooveStart: 10 };
 const HETTICH: CatalogPart = { railH: 26, screwY: 9.5, setback: 2, lift: 14, boxShorter: 0, safety: 11, sideGap: 23 - CATALOG_PANEL_T, grooveStart: 12 };
+/* SONRAKİ MARKALAR (mandallı, frenli gizli raylar) — kaynak ve kesinlik:
+     Grass Dynapro 19 (16–19 mm yan): iç genişlik LWK − 50 (+0 / −1.5) → yan boşluk 7; SKL = NL − 10; MET = NL + 3; taban girintisi 10–12.7 → 10;
+       delikler 37 + (0 32 128 160 192 224 256 288 352) — boy → delik eşleşmesi yalnız resimde: TANDEM kuralı (aynı ızgara).
+     Häfele Matrix Runner UM A: boylar 270–550, kasa boyu = ray boyu, en az dolap derinliği ray + 18; ≤19 mm yanda iç genişlik LW − 49 → yan
+       boşluk 6.5. Delik düzeni ve taban girintisi föy metninden okunamadı: TANDEM kuralı, girinti 12.
+     Array MaxPlus (tam) / Plus-BM (kısmi): boylar 300–600, 18 mm'ye kadar yan, kasa–gövde boşluğu 4.5, 32'lik delik sistemi (satıcı sayfaları).
+       Kasa boyu, derinlik ve girinti yazılı değil: Samet / Blum platformu (NL − 10, NL + 3, 12).
+     DTC (kilit tertibatlı, frenli, tam açılım): boylar 300–600, iç derinlik NL + 3, en çok 16 mm yan (18 mm yan katalog dışı: iç genişlik
+       LW − 42 korunur → yan boşluk 3). Kasa boyu ve girinti yazılı değil: NL − 10, 12.
+     Yeniler gizli ray (çift açılım 350–600, tek açılım 350–550): teknik dokümanında yalnız boylar var; ölçüler Samet ile aynı alındı. */
+const ASSUMED = { railH: 21, screwY: 9, setback: 3, lift: 14, boxShorter: 10, safety: 0, grooveStart: 12 };
+const GRASS: CatalogPart = { ...ASSUMED, sideGap: 25 - CATALOG_PANEL_T, grooveStart: 10 };
+const HAFELE: CatalogPart = { ...ASSUMED, boxShorter: 0, safety: 15, sideGap: (49 / 2) - CATALOG_PANEL_T };
+const ARRAY: CatalogPart = { ...ASSUMED, sideGap: 4.5 };
+const DTC: CatalogPart = { ...ASSUMED, sideGap: 21 - CATALOG_PANEL_T };
 const STEP50 = [250, 300, 350, 400, 450, 500, 550, 600];
 export const CATALOG_RAILS: Array<{ id: string; name: string; lengths: number[]; holes: (nl: number) => number[]; p: CatalogPart }> = [
   { id: 'rail-cat-samet-full', name: 'Samet Smart Slide — full extension', lengths: STEP50, holes: tandemHoles, p: SAMET },
@@ -1226,7 +1241,28 @@ export const CATALOG_RAILS: Array<{ id: string; name: string; lengths: number[];
   { id: 'rail-cat-blum-550h', name: 'Blum TANDEM 550F (19 mm) — partial extension', lengths: [270, 300, 350, 400, 450, 500, 550, 600, 650], holes: tandemHoles, p: { ...BLUM, grooveStart: 11 } },
   { id: 'rail-cat-hettich-v6', name: 'Hettich Quadro V6 (EB 23) — full extension', lengths: Object.keys(QUADRO_V6_B).map(Number), holes: quadroHoles(QUADRO_V6_B), p: HETTICH },
   { id: 'rail-cat-hettich-part', name: 'Hettich Quadro (EB 23) — partial extension', lengths: Object.keys(QUADRO_PART_B).map(Number), holes: quadroHoles(QUADRO_PART_B), p: HETTICH },
+  { id: 'rail-cat-hafele-uma', name: 'Häfele Matrix Runner UM A — full extension', lengths: [270, 300, 350, 400, 450, 500, 550], holes: tandemHoles, p: HAFELE },
+  { id: 'rail-cat-grass-dynapro', name: 'Grass Dynapro 19 — full extension', lengths: [250, 270, 300, 350, 400, 450, 500, 550, 600], holes: tandemHoles, p: GRASS },
+  { id: 'rail-cat-yeniler-full', name: 'Yeniler concealed rail — full extension', lengths: [350, 400, 450, 500, 550, 600], holes: tandemHoles, p: SAMET },
+  { id: 'rail-cat-yeniler-single', name: 'Yeniler concealed rail — partial extension', lengths: [350, 400, 450, 500, 550], holes: tandemHoles, p: SAMET },
+  { id: 'rail-cat-dtc-full', name: 'DTC concealed runner — full extension', lengths: [300, 350, 400, 450, 500, 550, 600], holes: tandemHoles, p: DTC },
+  { id: 'rail-cat-array-maxplus', name: 'Array MaxPlus — full extension', lengths: [300, 350, 400, 450, 500, 550, 600], holes: tandemHoles, p: ARRAY },
+  { id: 'rail-cat-array-plus', name: 'Array Plus-BM — partial extension', lengths: [300, 350, 400, 450, 500, 550, 600], holes: tandemHoles, p: ARRAY },
 ];
+/** Bilinen ray markaları (adın başından tanınır): seçim listesi bunlarla gruplanır. Kullanıcının kendi rayları "My rails" altında. */
+export const RAIL_BRANDS = ['Samet', 'Blum', 'Hettich', 'Häfele', 'Grass', 'Yeniler', 'DTC', 'Array'];
+const foldTr = (t: string) => t.toLocaleLowerCase('tr').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/ı/g, 'i');
+/** Rayın markası ve marka adı çıkarılmış adı ("Blum TANDEM 560F — full" → Blum · "TANDEM 560F — full"). Marka yoksa null. */
+export function railBrandOf(name: string): { brand: string | null; model: string } {
+  const n = name.trim(), f = foldTr(n);
+  for (const b of RAIL_BRANDS) {
+    const k = foldTr(b);
+    if (f === k || f.startsWith(`${k} `)) return { brand: b, model: n.slice(b.length).trim() || n };
+  }
+  return { brand: null, model: n };
+}
+/** Arama için katlanmış metin (Türkçe harfler, aksanlar, büyük-küçük harf farkı yok). */
+export const searchFold = foldTr;
 /** Hazır rayın kaydı: ahşap kasa varsayılanları + katalog ölçüleri; delikler boy başına verilip aile deliklerine çevrilir. İz deliği Ø3 × 2. */
 export function catalogRail(c: (typeof CATALOG_RAILS)[number], createdAt = Date.now()): DrawerRail {
   const sizes = [...c.lengths].sort((a, b) => a - b).map(length => ({ id: genId('rs'), length, holes: c.holes(length).map(p => ({ z: r1(p - c.p.setback) })) }));
@@ -1236,7 +1272,7 @@ export function catalogRail(c: (typeof CATALOG_RAILS)[number], createdAt = Date.
   });
 }
 /** Katalog verisinin sürümü: artınca kütüphanedeki DOKUNULMAMIŞ (hiç kaydedilmemiş: `updatedAt` yok) hazır raylar yenisiyle değişir. */
-const CATALOG_KEY = 'yago.drawerRails.catalog', CATALOG_V = 2;
+const CATALOG_KEY = 'yago.drawerRails.catalog', CATALOG_V = 3;
 /** Hazır rayları kütüphaneye ekler (daha önce eklenmemiş olanlar — kullanıcının sildiği geri gelmez) ve sürüm artmışsa dokunulmamışları yeniler.
  *  Kütüphane yüklenince çağrılır. */
 export async function seedCatalogRails(): Promise<void> {
