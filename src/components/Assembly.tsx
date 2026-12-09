@@ -42,7 +42,7 @@ import {
   confirmVolumePick, type TreeNode, findNode, treeLeaves, memberThicknessesOf, boxSpan, customGroupName, groupPanelType,
   renamePanelGroup, deletePanelGroupWithMembers, setGroupCount, startCavityEdit, startGroupRepick, setGroupTargetGap, equalizeGroupGaps,
   previewGroupGap, editGroupGap, toggleGroupGapLock, groupLayoutSnapshot, restoreGroupLayout, type GroupLayoutSnap, previewGroupMemberThickness,
-  setGroupMemberThickness, applyQuickBody, rearCornerOf, quickBodyOf, quickBodyVfsOf, removeQuickBody, quickLegsOf, lockedCorners, railCountOf, railBackRelOf, facePartCountOf, railPassesPanel,
+  setGroupMemberThickness, applyQuickBody, syncQuickBodyJoins, rearCornerOf, quickBodyOf, quickBodyVfsOf, removeQuickBody, quickLegsOf, lockedCorners, railCountOf, railBackRelOf, facePartCountOf, railPassesPanel,
   panelEdgeValue, panelEdgeLimits, backRefOf, setGroupFitShape,
 } from './PanelGroupService';
 import { confirmBodyPanelPlacement } from './Scene';
@@ -1199,7 +1199,7 @@ function RailBackDetail({ kind, rel, bottom, inset }: { kind: RailKind; rel: Rai
           </text>
         </>;
       })() : (
-        <text x={bx + BT / 2} y={Y(TY) + (bottom ? -4 : 0) + (bottom ? 0 : -4)} fontSize={8.6} fontWeight={700} fill="#c2410c" textAnchor="middle" fontFamily={UI_FONT}>
+        <text x={bx + BT / 2} y={Y(TY) + (bottom ? 11 : -4)} fontSize={8.6} fontWeight={700} fill="#c2410c" textAnchor="middle" fontFamily={UI_FONT}>
           {`↕ to the ${bottom ? 'bottom' : 'top'}`}
         </text>
       )}
@@ -1231,11 +1231,11 @@ function PictureCards<T extends string>({ head, value, opts, onPick }: {
     </div>
   );
 }
-function RailBackCards({ kind, rel, bottom, back, onPick }: {
-  kind: RailKind; rel: RailBackRel; bottom: boolean; back: QuickBodyConfig['back']; onPick: (r: RailBackRel) => void;
+function RailBackCards({ kind, rel, bottom, back, onPick, head = 'Back panel at this traverse' }: {
+  kind: RailKind; rel: RailBackRel; bottom: boolean; back: QuickBodyConfig['back']; onPick: (r: RailBackRel) => void; head?: string;
 }) {
   return (
-    <PictureCards<RailBackRel> head="Back panel at this traverse" value={rel} onPick={onPick} opts={[
+    <PictureCards<RailBackRel> head={head} value={rel} onPick={onPick} opts={[
       { key: 'groove', title: 'Back in a groove', art: <RailBackDetail kind={kind} rel="groove" bottom={bottom} inset={back.inset} />,
         tip: `The traverse reaches the rear face; a groove is cut into it and the back panel enters it by ${fmt1(back.inset)} mm (In)` },
       { key: 'infront', title: 'Traverse in front of back', art: <RailBackDetail kind={kind} rel="infront" bottom={bottom} inset={back.inset} />,
@@ -1453,7 +1453,10 @@ function TopBottomBlock({ cfg, setCfg, W, H, D, legsOn, choice, choiceDisabled, 
       <div key={slotKey(sel)} className="flex flex-col gap-1 pt-1.5">
         {chip && <div className="flex justify-end"><BackRefChip cfg={cfg} part={sel.face === 'top' ? 'topRear' : 'bottomRear'} setCfg={setCfg} /></div>}
         {join && <RailJoinCards face={sel.face} pos={pos} passes={spec.join === 'rail'} onPick={p => setRail(sel.face, pos, { join: p ? 'rail' : 'panel' })} />}
-        {backCards && <RailBackCards kind={spec.kind} rel={rel} bottom={sel.face === 'bottom'} back={b} onPick={v => setFace(sel.face, { backRel: v })} />}
+        {/* Arkalık ↔ arka traverse seçimi tek yerde: "Back panel" bölümü (arkalık + arka traverse varsa orada resimli iki kart). */}
+        {backCards && <div data-back-rel-hint className="text-[10.5px] text-stone-400 px-0.5 leading-snug" style={{ fontFamily: UI_FONT }}>
+          Back panel: {rel === 'infront' ? 'this traverse stands in front of it' : 'enters a groove in this traverse'} — choose under <span className="font-semibold text-stone-500">Back panel</span> below.
+        </div>}
       </div>
     );
   })();
@@ -1828,6 +1831,17 @@ export function QuickBodyPanel({ shape, cfg, setCfg, busy, existingCount, onAppl
                   </> : '—'}</ReadValue>
                 </ReadCell>
               </div>
+              {/* ARKALIK ↔ ARKA TRAVERSE: arkalık kanallıysa ve üstte / altta arka traverse (dik ya da yatay) varsa, arkalığın ona nasıl
+                  bağlanacağı burada seçilir — traverse'e kanal ya da traverse arkalığın önünde. Yüz başına bir çift resimli kart. */}
+              {grooved && (['top', 'bottom'] as const).filter(f => railsOf(cfg, f).rear.kind !== 'none').map(f => {
+                const r = railsOf(cfg, f);
+                return (
+                  <div key={f} data-back-rel={f}>
+                    <RailBackCards head={`Back panel at the ${f} rear traverse · ${r.rear.kind}`} kind={r.rear.kind} rel={r.backRel} bottom={f === 'bottom'} back={b}
+                      onPick={v => setCfg({ [f]: { ...r, backRel: v, mode: undefined } } as Partial<QuickBodyConfig>)} />
+                  </div>
+                );
+              })}
             </div>
           ) : null}
         </QbSection>
@@ -3441,6 +3455,11 @@ export function AssemblyPanel({ drawerStep: DrawerStep }: {
     const doReorder = async (draggedIds: string[], targetId: string | null) => {
       clearDrag();
       reorderVirtualFaceGroup(sid, draggedIds, targetId);
+      // HIZLI GÖVDE: sıra = birleşim → köşe ayarı yeni sıradan okunur (köşe kareleri ve sonraki revizyon gerçek sırayı görür).
+      if (syncQuickBodyJoins(sid)) {
+        const j = quickBodyOf(shapeById(sid))?.joins;
+        if (j) setQuickDraft(d => (d && d.sid === sid ? { ...d, cfg: { ...d.cfg, joins: j } } : d));
+      }
       await requestRebuild(sid);
     };
     // Bırakma HER ZAMAN üzerine gelinen satırın ALTINA; store insert-BEFORE çalıştığı için hedef = sonraki satırın ilk VF'si.

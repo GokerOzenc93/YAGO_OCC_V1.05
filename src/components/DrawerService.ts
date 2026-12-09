@@ -878,8 +878,10 @@ export async function closeDrawerWorkshop(save: boolean): Promise<void> {
     useAppStore.getState().setDrawerEdit(null);
   } finally { busy = false; dropBackdrop(); }
 }
-// ───────── ÖRNEK RAY + KASA: kütüphane boşken ilk çekmece atamasında kendiliğinden eklenir (denemelik; sonra düzenlenir / silinir) ─────────
-/** Örnek eklenecek mi: hiç ray yok, ya da akıştaki (yoksa ilk) rayın tipinde hiç kasa yok (o tipte örnek daha önce denenip kurulamadıysa hayır). */
+// ───────── ÖRNEK KASA (+ ray kütüphanesi boşsa MARKA RAYLARI): ilk çekmece atamasında kendiliğinden eklenir ─────────
+// "Sample rail" YOK: ray kütüphanesinde yalnız marka (katalog) rayları ve kullanıcının kendi eklediği raylar durur. Kütüphane boşaldıysa
+// (hepsi silindi) çekmece atanırken marka rayları geri yüklenir.
+/** Eklenecek var mı: hiç ray yok, ya da akıştaki (yoksa ilk) rayın tipinde hiç kasa yok (o tipte örnek daha önce denenip kurulamadıysa hayır). */
 const _sampleTried = new Set<DrawerBoxType>();
 function sampleNeeds(st: ReturnType<typeof useAppStore.getState>): { rail: boolean; box: boolean; type: DrawerBoxType } {
   const fit = st.drawerFit, a = fit ? fitAnchor(fit, fitFrontsOf(fit, st)) : null, railId = (a && fit ? fitPlanOf(fit, a)?.railId : null) ?? fit?.defaults.railId ?? null;
@@ -918,8 +920,8 @@ async function buildSampleBox(type: DrawerBoxType, rail?: DrawerRail): Promise<D
   if (box) await saveDrawerBoxes([...useAppStore.getState().drawerBoxes, box]);
   return box;
 }
-/** Eksikleri tamamlar: örnek ray (anında) + o rayın tipinde örnek kasa (birkaç saniye). Açık çekmece paneli ve kapak kartı aynen geri gelir;
- *  rayı / kasası boş kalan ayarlara örnekler yazılır. Kasa kurulamazsa aynı tipte ikinci kez denenmez. */
+/** Eksikleri tamamlar: ray yoksa marka rayları (anında) + rayın tipinde örnek kasa (birkaç saniye). Açık çekmece paneli ve kapak kartı aynen
+ *  geri gelir; rayı / kasası boş kalan ayarlara bunlar yazılır. Kasa kurulamazsa aynı tipte ikinci kez denenmez. */
 export async function ensureDrawerSamples(): Promise<void> {
   const get = useAppStore.getState, st0 = get();
   if (st0.drawerSampleBusy || busy || st0.drawerEdit) return;
@@ -927,7 +929,7 @@ export async function ensureDrawerSamples(): Promise<void> {
   if (!need.rail && !need.box) return;
   useAppStore.setState({ drawerSampleBusy: true });
   try {
-    if (need.rail) await saveDrawerRail({ ...newDrawerRail('wood'), name: 'Sample rail' });
+    if (need.rail) await saveDrawerRails(CATALOG_RAILS.map(c => catalogRail(c)));
     if (need.box) {
       _sampleTried.add(need.type);
       const rail = get().drawerRails.find(r => railBoxType(r.type) === need.type);
@@ -1396,7 +1398,15 @@ export async function seedCatalogRails(): Promise<void> {
     const raw = JSON.parse(localStorage.getItem(CATALOG_KEY) ?? 'null') as unknown;
     seen = Array.isArray(raw) ? { v: 1, ids: raw as string[] } : raw && typeof raw === 'object' ? (raw as typeof seen) : seen;
   } catch { /* ilk kez */ }
-  const list = useAppStore.getState().drawerRails, renewed: string[] = [];
+  // ÖRNEK RAYLAR KALKAR ("Sample rail", "Sample rail 2" …): kütüphanede yalnız marka rayları + kullanıcının kendi rayları kalır. Kimlikleri
+  // saklanır; o rayla yerleşmiş çekmeceler silinmez, yerine geçen marka rayına geçer (adoptMovedRails).
+  const all = useAppStore.getState().drawerRails, samples = all.filter(isSampleRail), renewed: string[] = [];
+  const list = samples.length ? all.filter(r => !isSampleRail(r)) : all;
+  if (samples.length) {
+    const moved = movedRails(); for (const r of samples) moved[r.id] = SAMPLE_RAIL_HEIR;
+    try { localStorage.setItem(RAIL_MOVED_KEY, JSON.stringify(moved)); } catch { /* yok */ }
+    _movedRails = moved;
+  }
   let next = list.map(r => {
     const c = seen.v < CATALOG_V && !r.updatedAt ? CATALOG_RAILS.find(x => x.id === r.id) : undefined;
     if (!c) return r;
@@ -1406,9 +1416,40 @@ export async function seedCatalogRails(): Promise<void> {
   const add = CATALOG_RAILS.filter(c => !seen.ids.includes(c.id) && !next.some(r => r.id === c.id));
   next = [...next, ...add.map(c => catalogRail(c))];
   try { localStorage.setItem(CATALOG_KEY, JSON.stringify({ v: CATALOG_V, ids: [...new Set([...seen.ids, ...CATALOG_RAILS.map(c => c.id)])] })); } catch { /* yok */ }
-  if (!add.length && !renewed.length) return;
+  if (!add.length && !renewed.length && !samples.length) { adoptMovedRails(); return; }
   await saveDrawerRails(next);
+  adoptMovedRails();
   if (renewed.length) refreshDrawerHosts(u => renewed.includes(u.railId));   // yerleşmiş çekmeceler yeni ölçülerle çözülür
+}
+/** Kendiliğinden eklenmiş eski örnek ray (adıyla tanınır; katalog rayı değil). Kullanıcı adını değiştirdiyse kendi rayıdır, kalır. */
+const isSampleRail = (r: DrawerRail): boolean => /^Sample rail( \d+)?$/.test(r.name.trim()) && !r.id.startsWith('rail-cat-');
+/** Kaldırılan örnek rayın yerine geçen marka rayı (aynı tür: ahşap kasa, gizli ray, tam açılım). */
+const SAMPLE_RAIL_HEIR = 'rail-cat-samet-full', RAIL_MOVED_KEY = 'yago.drawerRails.moved';
+let _movedRails: Record<string, string> | null = null;
+function movedRails(): Record<string, string> {
+  if (_movedRails) return _movedRails;
+  let m: Record<string, string> = {};
+  try { const raw = JSON.parse(localStorage.getItem(RAIL_MOVED_KEY) ?? '{}') as unknown; if (raw && typeof raw === 'object') m = raw as Record<string, string>; } catch { /* yok */ }
+  return (_movedRails = m);
+}
+/** Kaldırılmış örnek rayla yerleşmiş çekmeceler yerine geçen marka rayına alınır (o da silinmişse ilk ahşap-kasa rayı) ve yeni ölçüyle
+ *  yeniden çözülür. Proje sonradan açılsa da çalışsın diye çekmece eşitlemesi de çağırır. true = çekmece değişti. */
+export function adoptMovedRails(): boolean {
+  const st = useAppStore.getState(), moved = movedRails();
+  if (!st.drawerUnits.length || !st.drawerRails.length || !Object.keys(moved).length) return false;
+  const ids = new Set(st.drawerRails.map(r => r.id)), changed = new Set<string>();
+  const heirOf = (id: string) => (ids.has(moved[id]) ? moved[id] : st.drawerRails.find(r => railBoxType(r.type) === 'wood')?.id);
+  const units = st.drawerUnits.map(u => {
+    if (ids.has(u.railId) || !(u.railId in moved)) return u;
+    const to = heirOf(u.railId); if (!to) return u;
+    changed.add(u.id);
+    return { ...u, railId: to };
+  });
+  if (!changed.size) return false;
+  st.setDrawerUnits(units);
+  console.log(`[YAGO][ÇEKMECE] örnek ray kaldırıldı: ${changed.size} çekmece marka rayına alındı`);
+  refreshDrawerHosts(u => changed.has(u.id));
+  return true;
 }
 export const railSummary = (r: DrawerRail): string => {
   const ls = r.sizes.map(s => s.length);
@@ -2492,6 +2533,7 @@ export function syncDrawerUnits(parentId: string): void {
   }, 0);
 }
 async function runUnitSync(parentId: string): Promise<void> {
+  adoptMovedRails();   // kaldırılmış örnek rayla kayıtlı çekmece (eski proje) silinmesin: önce marka rayına alınır
   await whenRebuildIdle(parentId);
   let removed = false;
   for (const u0 of drawerUnitsOf(parentId)) {

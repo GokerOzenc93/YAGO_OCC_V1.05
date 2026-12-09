@@ -90,6 +90,13 @@ export interface VirtualFace {
   railStrip?: RailStripSpec;
   /** Dikey kayıt iç köşe uzatması: bölge `dir` ucundan uzatılır; `band` = levhanın plan bandı (VF düzleminden [lo, hi]). */
   railExt?: Array<RailExt & { band: [number, number] }>;
+  /** HIZLI GÖVDE DOĞAL KURALI — BANT: şablonun "ayak kadar yukarıda biter / baza yüksekliği / dikey kayıt yüksekliği" kuralı panele taşıma ya da
+   *  extrude ADIMI olarak yazılmaz; çözülen bölge her regen'de bu banda kırpılır (Geometry.applyQuickBand). Sıra değişince kural yeni bölgeye
+   *  uygulanır, eski varsayım üstüne eklenmez. */
+  quickBand?: QuickBand;
+  /** HIZLI GÖVDE DOĞAL KURALI — UÇLAR: panel uç değerleri (cfg.ext) ve paneli geçen kaydın köşe payı; çözülen bölgenin o ucu `amount`
+   *  kadar uzar (+) / kısalır (−) (Geometry.applyQuickEdges). */
+  quickEdges?: QuickEdge[];
   /** PANEL TİPİ (elle seçilmiş); yoksa konumdan otomatik bulunur (ConnectorService.panelTypeOf). */
   panelType?: PanelTypeId;
   /** BAĞLAYICI SETİ (elle seçilmiş, grup başına): set kimliği · null = bu panelde o grubun bağlayıcısı yok. Yoksa raf / dikme grubunun seçimi,
@@ -105,6 +112,11 @@ export interface VirtualFace {
    *  ("iki panelin birleştiği kenara bant atılmaz") ezer; yoksa kenar kuralı izler (ConnectorService.panelBanding). */
   edgeBands?: Partial<Record<PanelEdgeDir, number>>;
 }
+/** Bölge bandı: `n` = bandın bağlı olduğu uç (gövde-yerel birim yön). Uç, `from` 'contour' ise yüz konturunun, 'region' ise çözülen bölgenin
+ *  `n` ucudur; bant oradan `skip` mm içeride başlar, `size` mm sürer (yoksa bölgenin öbür ucuna kadar). Bant yalnız kırpar, uzatmaz. */
+export interface QuickBand { n: Vec3; from: 'contour' | 'region'; skip: number; size?: number }
+/** Bölge ucu ayarı: `dir` = uç yönü (gövde-yerel birim yön), `amount` mm (+ uzatır, − kısaltır). */
+export interface QuickEdge { dir: Vec3; amount: number }
 /** İç köşe uzatmasının hedefi: dış normali `n` olan gövde yüzü; uzatma o düzlemden `depth` önce biter. Her regen'de yeniden ölçülür. */
 export interface RailExtTarget { n: Vec3; depth: number }
 /** Kayıt ucu uzatması: `dir` kenar boyunca o uca doğru birim yön, `amount` mm (kuruluşta ölçülen; `to` yoksa sabit). */
@@ -407,7 +419,7 @@ export interface QuickBodyConfig {
   /** Üst / alt yüz: tam panel ya da kayıtlar (yoksa tam panel — eski kayıtlar). */
   top?: QuickBodyRails;
   bottom?: QuickBodyRails;
-  /** Panel uç uzatma / kısaltma (mm; + uzatır): kurulumda o yöndeki dış yüze dyn extrude adımı olarak yazılır (applyQuickBody). */
+  /** Panel uç uzatma / kısaltma (mm; + uzatır): parçanın VF'sine uç kuralı olarak yazılır (VirtualFace.quickEdges) — adım değil. */
   ext?: Partial<Record<QuickBodyPanelKey, PanelEdgeExt>>;
   /** Arkalık referansı: setback bu parçanın arka yüzünden ölçülür (parça kısalınca arkalık izler). null → kanallı arka kayıt, o da yoksa
    *  gövdenin arka yüzü; 'body' → her zaman gövdenin arka yüzü. */

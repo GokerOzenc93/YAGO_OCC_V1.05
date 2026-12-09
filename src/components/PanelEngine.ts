@@ -9,7 +9,7 @@ import {
   applySketchFeatures, liveSketchFeatures, postExtrudeStepsOf, sketchFeaturesKey, sketchVarsOf, maxAxis,
 } from './Geometry';
 import {
-  type RotOp, applyRailExt, clipRegionToRailStrip, railLandingOnBody, computeFaceComponentContour, computeFreeRegionLocal, convexHull2D,
+  type RotOp, applyRailExt, applyQuickBand, applyQuickEdges, seedIntoBand, clipRegionToRailStrip, railLandingOnBody, computeFaceComponentContour, computeFreeRegionLocal, convexHull2D,
   footprintGeometry, panelBehindStackPlane, largestFaceNormal, panelHasRotation, panelInnerBigFace, panelIsTiltedSlab, toUV,
 } from './Geometry';
 import {
@@ -3526,7 +3526,18 @@ function recalculateVirtualFacesForShape(shape: Shape, virtualFaces: VirtualFace
     const fresh = sd && !myVf!.stackOnPanel ? matchOf.get(vfId)?.contour?.corners[0] : undefined;
     const planeIn = sd && myFaceNormal ? (fresh ?? new THREE.Vector3(...myVf!.center)).dot(myFaceNormal.clone().multiplyScalar(-1)) : 0;
     const behind = (p: any) => !!sd && !!myFaceNormal && panelBehindStackPlane(p, myFaceNormal, planeIn);
-    let list = childPanels.filter(p => !behind(p) && stamps(p, vfId, myPanel, myFaceNormal)).map(p => stampOf(p, myFaceNormal, vfId));
+    // Uç kuralıyla (quickEdges +) bu yüzün düzlemini AŞAN parça (üstten taşan yan, önden taşan üst panel) yüzü yalnız deler, yüzde köşesi
+    // kalmaz → gerçek engel olarak işaretlenir (yoksa ince kesit sayılıp bölgeden düşmez, sonraki parça onun içine çözülür).
+    const outPastMyFace = (p: Shape): boolean => !!myFaceNormal && !!vfById.get(p.parameters?.virtualFaceId)?.quickEdges
+      ?.some(e => e.amount > 0.01 && new THREE.Vector3(...e.dir).normalize().dot(myFaceNormal) > 0.7);
+    // HIZLI GÖVDE YANI ↔ bantlı parça (baza, dikey kayıt): kenarın yalnız bir kısmını tutar → yan boydan boya kesilmez, izi kadar çentiklenir.
+    const sideTarget = quickSideKey(myVf?.quickBody);
+    const notchesMe = (p: Shape): boolean => { const pv = vfById.get(p.parameters?.virtualFaceId); return sideTarget && !!pv?.quickBand && !quickSideKey(pv.quickBody); };
+    let list = childPanels.filter(p => !behind(p) && stamps(p, vfId, myPanel, myFaceNormal)).map(p => {
+      const s = stampOf(p, myFaceNormal, vfId);
+      if (!s || typeof s !== 'object') return s;
+      return notchesMe(p) ? { ...s, __notch: true } : outPastMyFace(p) ? { ...s, __pierceObstacle: true } : s;
+    });
     // Baza setleri: sırada önce gelen set kutusuyla damgalar; sonra gelen set panelin arasında kalır. Gerideki set `behind` ile elenir.
     const myIdx = vfIndexOf.get(vfId) ?? Number.MAX_SAFE_INTEGER;
     for (const ps of plinthSetsOf(shape.id)) {
@@ -3551,6 +3562,9 @@ function recalculateVirtualFacesForShape(shape: Shape, virtualFaces: VirtualFace
   }
   return virtualFaces.map(vf => updatedMap.get(vf.id) || interiorMap.get(vf.id) || vf);
 }
+
+/** Hızlı gövde YAN paneli mi (sol / sağ; L gövdede "left#1" …). */
+const quickSideKey = (k: string | undefined | null): boolean => !!k && /^(left|right)(#\d+)?$/.test(k);
 
 // VF = yüz konturu ∩ serbest bölge; seed MUTLAK (güncel düzleme izdüşer); sideRelations STORED-WINS → panel ilk tarafında kalır.
 function regenerateParentFaceShapeVF(
@@ -3586,6 +3600,9 @@ function regenerateParentFaceShapeVF(
   }
   // DİKEY KAYIT UÇ AYARI: iç köşede hedefe kadar uzar (yüzün dışına, gövdenin içinde), dış köşede komşunun gerisinde kalır.
   if (vf.railExt?.length) cornersOut = applyRailExt(cornersOut, contour.corners, localNormal, vf.railExt, land);
+  // HIZLI GÖVDE DOĞAL KURALLARI (adım yerine): bant (ayak payı / baza ve dikey kayıt yüksekliği) ve uç ayarları çözülen bölgeye uygulanır.
+  if (vf.quickBand) { cornersOut = applyQuickBand(cornersOut, contour.corners, vf.quickBand); centerOut = seedIntoBand(centerOut, cornersOut, vf.quickBand); }
+  if (vf.quickEdges?.length) cornersOut = applyQuickEdges(cornersOut, vf.quickEdges);
 
   const out: any = { ...vf, normal: vec3(localNormal), vertices: cornersOut.map(vec3), center: vec3(centerOut) };
   out.rawFaceBBox = { ...newB };

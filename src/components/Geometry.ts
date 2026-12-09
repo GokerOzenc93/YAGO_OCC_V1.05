@@ -4,7 +4,7 @@ import { Plane, type Shape3D, cast, draw, iterTopo, makePolygon, makeSolid, meas
 import { type BrepTriInfo, cutShape, geometryFromMeshData, meshDataOf, startCutWorker } from './CutWorker';
 import {
   type VirtualFace, type FaceDescriptor, type Shape, shapeById, requestRebuild, vfOfPanel, type RefFacePick,
-  type RailStripSpec, type RailExt, type RailExtTarget, type SketchFeature, useAppStore,
+  type RailStripSpec, type RailExt, type RailExtTarget, type QuickBand, type QuickEdge, type SketchFeature, useAppStore,
 } from '../store';
 import {
   type Shape2, profileLoops, scaleShapeXY, moveShape, resolveParam, solveDimsX, hasDims, bindsOf, prefsOf, tessellate, useDraft, pointInPoly, signedArea,
@@ -1203,6 +1203,42 @@ export function applyRailExt(
   }
   return out;
 }
+/* ───────── HIZLI GÖVDE DOĞAL KURALLARI (VirtualFace.quickBand / quickEdges) ─────────
+   Parçaya taşıma / extrude adımı yazılmaz: bölge sıradan çözülür, şablonun kuralı çözülen bölgenin kendisine uygulanır. */
+/** Bölgeyi banda kırpar: `n` ucundan (kontur ya da bölge) `skip` içeride başlar, `size` sürer. Yalnız kırpar; bant bölgenin dışındaysa dokunmaz. */
+export function applyQuickBand(verts: THREE.Vector3[], contour: THREE.Vector3[], band: QuickBand | undefined): THREE.Vector3[] {
+  if (!band || verts.length < 3) return verts;
+  const n = new THREE.Vector3(...band.n).normalize(), back = n.clone().multiplyScalar(-1);
+  const ref = Math.max(...(band.from === 'contour' && contour.length ? contour : verts).map(p => p.dot(n)));
+  const hi = ref - Math.max(0, band.skip);
+  let out = verts;
+  if (Math.max(...out.map(p => p.dot(n))) > hi + 0.01 && Math.min(...out.map(p => p.dot(n))) < hi - 0.5) out = setPolygonEndAlong(out, n, hi);
+  if (band.size != null && Number.isFinite(band.size)) {
+    const lo = hi - Math.max(0.5, band.size);
+    if (Math.min(...out.map(p => p.dot(n))) < lo - 0.01 && Math.max(...out.map(p => p.dot(n))) > lo + 0.5) out = setPolygonEndAlong(out, back, -lo);
+  }
+  return out;
+}
+/** Bölge uçlarını ayarlar: her kayıt o yöndeki ucu `amount` kadar öteler (+ uzatır, − kısaltır; bölgeyi yok edecek kısaltma uygulanmaz). */
+export function applyQuickEdges(verts: THREE.Vector3[], edges: QuickEdge[] | undefined): THREE.Vector3[] {
+  let out = verts;
+  for (const e of edges ?? []) {
+    if (!(Math.abs(e.amount) > 0.01) || out.length < 3) continue;
+    const d = new THREE.Vector3(...e.dir).normalize(), pr = out.map(p => p.dot(d));
+    const mx = Math.max(...pr), mn = Math.min(...pr);
+    if (e.amount < 0 && mx + e.amount < mn + 0.5) continue;
+    out = setPolygonEndAlong(out, d, mx + e.amount);
+  }
+  return out;
+}
+/** Tohumu bandın içine alır: `n` boyunca çokgenin aralığı dışındaysa aralığın ortasına taşınır (yanal konumu korunur) — sonraki regen'de
+ *  tohum parçanın kendi bandında kalsın (gövde yükselince üst kayıt tohumu eski yükseklikte kalmasın). */
+export function seedIntoBand(seed: THREE.Vector3, verts: THREE.Vector3[], band: QuickBand | undefined): THREE.Vector3 {
+  if (!band || verts.length < 3) return seed;
+  const n = new THREE.Vector3(...band.n).normalize(), pr = verts.map(p => p.dot(n));
+  const mn = Math.min(...pr), mx = Math.max(...pr), sv = seed.dot(n);
+  return sv > mn + 0.5 && sv < mx - 0.5 ? seed : seed.clone().addScaledVector(n, (mn + mx) / 2 - sv);
+}
 /** Çokgeni DIŞBÜKEY çokgenle kırpar (yönelim CW / CCW fark etmez). */
 export function clipPolyToConvex(poly: Point2D[], convex: Point2D[]): Point2D[] {
   if (convex.length < 3) return poly;
@@ -1677,7 +1713,16 @@ function panelFootprintsInParentLocal(
     const good = walkBoundaryLoops(bEdges, true).filter(l => l.length >= 3 && Math.abs(signedArea2(l)) / 2 > 1.0);
     // Halka yönü mesh sarımından gelir; clipByFootprint CCW varsayar — ters halkada uzak kenar seçilip bölge dikmeden geçerdi.
     for (const l of good) if (signedArea2(l) < 0) l.reverse();
-    if (good.length > 0) return good;
+    if (good.length > 0) {
+      // DELEN ENGEL düzlemi boydan boya keserken düzlemde yalnız küçük bir yüzü varsa (çentiğin tabanı tam bu düzlemde): engel o küçük yüz
+      // değil kesitin tamamıdır — yoksa levha engel sayılmaz, sonraki parça içine çözülür.
+      if (pierces && panel.__pierceObstacle === true) {
+        const hullAll = convexHull2D(out);
+        const loopsA = good.reduce((sum, l) => sum + Math.abs(signedArea2(l)) / 2, 0);
+        if (hullAll.length >= 3 && loopsA < 0.5 * Math.abs(signedArea2(hullAll)) / 2) return [hullAll];
+      }
+      return good;
+    }
   }
   const hull = convexHull2D(out);
   if (hull.length < 3) return null;
@@ -2020,10 +2065,14 @@ export function computeFreeRegionLocal(
   // Kalınlık şeridi: yüzü dik kesen düz kardeşin izi; basma düzlemi şeridin UZUN kenarıdır, kısa kenar panelin ucu.
   const fpStrip: boolean[] = [];
   const touchingSiblingIds: string[] = [];
+  const notches: Point2D[][] = [];
   for (const panel of siblingPanels) {
     if (parentShapeId && panel?.parameters?.parentShapeId && panel.parameters.parentShapeId !== parentShapeId) continue;
     const pieces = panelFootprintsInParentLocal(panel, parentWorldToLocal, nrm, planeN, u, v);
     if (!pieces || pieces.length === 0) continue;
+    // ÇENTİK İZİ (`__notch`): kenarın yalnız bir kısmını tutan parça (baza, dikey kayıt) basma düzlemine girmez — yoksa yanı BOYDAN BOYA
+    // keserdi. İzi, çözülen bölgeden aşağıda düşülür: yan panel yalnız o iz kadar çentiklenir.
+    if (panel.__notch === true) { notches.push(...pieces); if (panel.id) touchingSiblingIds.push(panel.id); continue; }
     const rotated = panelHasRotation(panel);
     // Geometrinin en ince ekseni: yoksa extrude'la kalınlaşmış rafın izi şerit sayılmaz, basma-düzlemi kesimi düşer.
     const th = effectiveSlabThickness(panel);
@@ -2040,12 +2089,17 @@ export function computeFreeRegionLocal(
     if (panel.id) touchingSiblingIds.push(panel.id);
   }
 
-  return solveFreeRegionMemo({
+  const res = solveFreeRegionMemo({
     ring2D, nrm, u, v, planeN, footprints, fpRotated, fpIds, fpStrip, touchingSiblingIds,
     seedU: seedLocal.dot(u), seedV: seedLocal.dot(v),
     prev2D: prevRegionCorners && prevRegionCorners.length >= 3 ? prevRegionCorners.map(c => toUV(c, u, v)) : undefined,
     storedSideRelations, fitFaceShape: !!fitFaceShape,
   });
+  if (!notches.length || !res || res.polygon.length < 3) return res;
+  // Çentik: eksen-hizalı bölgeden dikdörtgen izler düşülür (tohumun kaldığı parça). Çözülemezse (eğik bölge / tohum izin içinde) bölge
+  // olduğu gibi kalır — motorun son geçişteki iç içe geçme kesimi katıyı yine keser.
+  const cut = rectilinearFreeRegion(res.polygon, notches, { x: seedLocal.dot(u), y: seedLocal.dot(v) }, 0);
+  return cut && cut.length >= 3 ? { ...res, polygon: cut } : res;
 }
 
 interface FreeRegionInput {

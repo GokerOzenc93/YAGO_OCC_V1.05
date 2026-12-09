@@ -3,14 +3,14 @@ import {
   type Point2D, type Vec3, panelHasRotation, largestFaceNormal, clipHalfPlane, frontHullOf, clipPolyToConvex, polyArea, genId, round1, localBboxOf,
   getFacesAndGroups, isFlatNormal, matchReferenceFace, getShapeMatrix, dominantAxisLabel, type FaceData, type CoplanarFaceGroup,
   computeFaceComponentContour, computeFreeRegionLocal, fromPlaneUV, vec3, createFaceDescriptor, createPanelFromVirtualFace, convertReplicadToThreeGeometry,
-  type MoveTransformStep, type ExtrudeStep, axisDirToVec, panelBehindStackPlane, clipRegionToRailStrip, toUV, applyRailExt, initReplicad, rebuildBodySolid, createReplicadBoxAt,
+  axisDirToVec, panelBehindStackPlane, clipRegionToRailStrip, toUV, applyRailExt, applyQuickBand, applyQuickEdges, seedIntoBand, initReplicad, rebuildBodySolid, createReplicadBoxAt,
   panelFrontHull, isShapedBody, uniqueMeshPoints, projRange, type EdgeRole, type Pt, cleanPoly, edgeRoles, pointInPoly, sketchPocketsOf, vmid, vdot,
 } from './Geometry';
 import {
   type CavityBox, type Shape, type VirtualFace, panelOfVf, type GapSpec, useAppStore, type PanelGroup, type CavityPick, type CavityStep, shapeById,
   requestRebuild, type RefFacePick, type CornerKey, type QuickBodyConfig, type JoinPass, type BodyLegs, childPanelsOf, type QuickBodyPart, type QuickBodyPartBase,
   type QuickBodyRails, type RailSpec, type RailBackRel, railsOf, type PanelEdgeDir, PANEL_EDGE_DIRS, panelEdgeOf, type QuickBackRefKey, type BackGroup,
-  type RailStripSpec, type RailExt, type RailExtTarget, type PanelTypeId, DEFAULT_QUICK_BODY, DEFAULT_RAILS, cornerOf,
+  type RailStripSpec, type RailExt, type RailExtTarget, type QuickBand, type QuickEdge, type PanelTypeId, DEFAULT_QUICK_BODY, DEFAULT_RAILS, cornerOf,
 } from '../store';
 import {
   backObstacleFor, backMemberCutFor, isBackPanel, backPreviewStamp, backCandidatesAt, BACK_AXIS, BACK_SIDE, createBackGroupFromPick, setBackDefaults,
@@ -2692,7 +2692,10 @@ export function syncPanelGroups(parentShapeId: string): void {
    Kayıtlar (QuickBodyRails): panel var / yok ile ön / arka kayıt bağımsız. Panelliyken dikey kayıt panele dayanır, yatay kayıt panelin
    iç yüzüne istiflenir; `join` 'rail' ise kayıt panelden önce kurulur, panel kayıtta kısalır. Panelsiz yatay kayıt = yüzde şerit, dikey =
    ön / arka yüzde dik şerit. İki kayıt da yatayken köşe birleşimi seçilebilir. Arka kayıt ↔ kanallı arkalık (`backRel`): 'groove' kayıt
-   arkalık sınırı, 'infront' kayıt arkalığın önünde. Çakma arkalıkta panel sınırdır. */
+   arkalık sınırı, 'infront' kayıt arkalığın önünde. Çakma arkalıkta panel sınırdır.
+   ADIM YOK: parçalara taşıma / extrude adımı yazılmaz. Konum = VF düzlemi (`stackDepth`: alt panel ayak / baza payı kadar yukarıda, çektirmeli
+   kayıt / baza çektirme kadar içeride); boy = bölge kuralı (`quickBand`: ayak payı, baza ve dikey kayıt yüksekliği · `quickEdges`: panel uçları).
+   Kurallar bölgeyle birlikte her regen'de çözülür → listede sıra değişince parça yeni bölgesine göre kurulur (sıra = birleşim). */
 export type QuickPanelKey = 'top' | 'left' | 'right' | 'bottom';
 export const QUICK_PANEL_NAME: Record<QuickPanelKey, string> = { top: 'Top', left: 'Left', right: 'Right', bottom: 'Bottom' };
 /** Kayıt parçası adları (liste). */
@@ -2844,8 +2847,8 @@ function faceGroupFor(ctx: FaceCtx, n: Vec3, seed: THREE.Vector3): CoplanarFaceG
 
 /** `buildFacePreview` ile aynı VF kurulumu (önizlemesiz). `stack` = üst üste VF: kontur ve tohum `depth` içeri, gerideki paneller kardeş değil. */
 export function vfOnFace(
-  ctx: FaceCtx, n: Vec3, seedLocal: THREE.Vector3, siblings: Shape[], name: string, stack?: { depth: number; baseVfId: string }, strip?: RailStripSpec,
-  railExt?: VirtualFace['railExt'],
+  ctx: FaceCtx, n: Vec3, seedLocal: THREE.Vector3, siblings: Shape[], name: string, stack?: { depth: number; baseVfId?: string }, strip?: RailStripSpec,
+  railExt?: VirtualFace['railExt'], rules?: { band?: QuickBand; edges?: QuickEdge[] },
 ): VirtualFace | null {
   const group = faceGroupFor(ctx, n, seedLocal); if (!group) return null;
   const contour = computeFaceComponentContour(ctx.faces, group.faceIndices, seedLocal, group.normal); if (!contour) return null;
@@ -2856,6 +2859,9 @@ export function vfOnFace(
     const plane = seedAt.dot(nOut.clone().multiplyScalar(-1));
     sibs = siblings.filter(p => !panelBehindStackPlane(p, nOut, plane)).map(p => ({ ...p, __pierceObstacle: true } as Shape));
   }
+  // Uç kuralıyla bu yüzün düzlemini aşan kardeş (hızlı gövde: `__quickOut` yönleri) yüzü yalnız deler → gerçek engel.
+  const nFace = group.normal.clone().normalize();
+  sibs = sibs.map(p => { const o = (p as { __quickOut?: Vec3[] }).__quickOut; return o?.some(d => new THREE.Vector3(...d).normalize().dot(nFace) > 0.7) ? { ...p, __pierceObstacle: true } as Shape : p; });
   // Kayıt şeridi bölgenin TAM şeklinden kırpılır (motor regen'i de railStrip'i fit sayar).
   const region = computeFreeRegionLocal(corners, group.normal, seedAt, sibs, ctx.W2L, ctx.body.id, undefined, undefined, !!strip);
   // Yüzde serbest yer yok (orada zaten bir panel var — ör. elle konmuş yan): parça KURULMAZ (üstüne ikinci panel gelmez).
@@ -2871,7 +2877,10 @@ export function vfOnFace(
     polygon = clip.polygon; center = to3D(clip.center.x, clip.center.y);
   }
   // DİKEY KAYIT UÇ AYARI (VirtualFace.railExt): yüz konturunun ucuna göre uzar / kısalır — motor regen'i hedefe yeniden ölçer.
-  const verts3 = applyRailExt(polygon.map(p => to3D(p.x, p.y)), corners, nrm, railExt);
+  let verts3 = applyRailExt(polygon.map(p => to3D(p.x, p.y)), corners, nrm, railExt);
+  // DOĞAL KURALLAR (hızlı gövde): bant + uç ayarı — motor regen'i de aynı sırayla uygular (regenerateParentFaceShapeVF).
+  if (rules?.band) { verts3 = applyQuickBand(verts3, corners, rules.band); center = seedIntoBand(center, verts3, rules.band); }
+  if (rules?.edges?.length) verts3 = applyQuickEdges(verts3, rules.edges);
   return {
     id: genId('vf'), shapeId: ctx.body.id,
     normal: vec3(nrm), center: vec3(center),
@@ -2879,9 +2888,11 @@ export function vfOnFace(
     description: name, hasPanel: true, parentFaceShape: true, touchingSiblingIds: region.touchingSiblingIds, sideRelations: region.sideRelations,
     faceGroupDescriptor: createFaceDescriptor(ctx.faces[contour.seedFi], ctx.eff),
     doorBound: true, backBound: true,
-    ...(stack ? { stackDepth: stack.depth, stackBaseVfId: stack.baseVfId } : {}),
+    ...(stack ? { stackDepth: stack.depth, ...(stack.baseVfId ? { stackBaseVfId: stack.baseVfId } : {}) } : {}),
     ...(strip ? { railStrip: strip } : {}),
     ...(railExt?.length ? { railExt } : {}),
+    ...(rules?.band ? { quickBand: rules.band } : {}),
+    ...(rules?.edges?.length ? { quickEdges: rules.edges } : {}),
     // Dikdörtgen olmayan yüz (L gövdenin üstü / altı): panel yüzün şeklini alır — yoksa kutu çentiğin üstünde boşlukta kalır.
     ...(contour.corners.length > 4 && !strip ? { fitFaceShape: true } : {}),
     ...({ regionAnchor: vec3(anchor) } as Record<string, unknown>),
@@ -2966,43 +2977,67 @@ export function removeQuickBody(shapeId: string): void {
   }));
 }
 
-const moveStep = (axis: MoveTransformStep['axis'], value: number, ts: number): MoveTransformStep =>
-  ({ id: `step-${ts}`, type: 'move', axis, value, timestamp: ts });
-/** Panelin kendi geometrisinde `label` yönündeki dış yüzünden `value` (dyn; − = kısalt); `fixed` → o eksendeki TOPLAM ölçü = value. */
-function extrudeStepFor(geo: THREE.BufferGeometry, n: Vec3, label: string, value: number, ts: number, fixed = false): ExtrudeStep | null {
-  const g = groupsFacing(getFacesAndGroups(geo).groups, n).sort((a, b) => b.totalArea - a.totalArea)[0];
-  if (!g) return null;
-  return { id: genId('ext'), faceNormal: n, faceCenter: vec3(g.center), axisLabel: label, value, isFixed: fixed, timestamp: ts };
-}
-/** Kesim tanımı: [yüz normali, eksen etiketi, değer, fixed?]. */
-type QuickCut = [Vec3, string, number, boolean?];
 const neg = (n: Vec3): Vec3 => [-n[0], -n[1], -n[2]];
-/** Vekil çokgen: kesimlerin VF çokgenine izdüşümü (damga budaması gibi). Kısaltma köşeleri içeri, uzatma dışarı çeker. */
-function clampVerts(vs: Vec3[], cuts: QuickCut[]): Vec3[] {
-  const out = vs.map(v => [...v] as Vec3);
-  for (const [n, , value, fixed] of cuts) {
-    const projs = out.map(p => p[0] * n[0] + p[1] * n[1] + p[2] * n[2]);
-    const mx = Math.max(...projs), span = mx - Math.min(...projs);
-    const amount = fixed ? value - span : value;
-    if (Math.abs(amount) < 0.01) continue;
-    if (amount > 0) { out.forEach((p, i) => { if (projs[i] >= mx - 0.01) { p[0] += amount * n[0]; p[1] += amount * n[1]; p[2] += amount * n[2]; } }); continue; }
-    const threshold = mx + amount;
-    out.forEach((p, i) => { if (projs[i] > threshold) { const d = threshold - projs[i]; p[0] += d * n[0]; p[1] += d * n[1]; p[2] += d * n[2]; } });
+
+/* ───────── SIRA = BİRLEŞİM ─────────
+   Köşede hangi parça geçer sorusunun tek kaynağı VF sırasıdır (önce yerleşen geçer). Listede sıra elle değişince kayıtlı köşe ayarı sıradan
+   okunup güncellenir (syncQuickBodyJoins); revizyonda (yeniden uygulama) kullanıcının sırası korunur, yalnız ayarın gerektirdiği
+   ilişkiler zorlanır (orderQuickParts). */
+const partBase = (k: QuickBodyPart): QuickBodyPartBase => String(k).split('#')[0] as QuickBodyPartBase;
+/** Köşenin yatay tarafını temsil eden parçalar: tam panelli yüzde panel + paneli geçen kayıtlar; panelsiz yüzde bütün kayıtlar. */
+function faceGroupBases(cfg: QuickBodyConfig, face: 'top' | 'bottom'): QuickBodyPartBase[] {
+  const r = railsOf(cfg, face), rails = (['Front', 'Rear'] as const).map(p => `${face}${p}` as QuickBodyPartBase);
+  if (!r.panel) return rails;
+  return [face, ...(['front', 'rear'] as const).filter(p => railPassesPanel(r, p)).map(p => `${face}${p === 'front' ? 'Front' : 'Rear'}` as QuickBodyPartBase)];
+}
+/** Köşe birleşimleri LİSTEDEKİ sıradan: köşenin iki tarafı da kuruluysa önce gelen geçer. Kilitli köşe ve tarafı eksik köşe kayıtlı kalır. */
+export function joinsFromOrder(bodyId: string, cfg: QuickBodyConfig, vfs = useAppStore.getState().virtualFaces): Record<CornerKey, JoinPass> {
+  const out = { ...cfg.joins }, locked = lockedCorners(cfg);
+  const list = quickBodyVfsOf(bodyId, vfs);
+  const firstOf = (bases: QuickBodyPartBase[]) => { const i = list.findIndex(v => bases.includes(partBase(v.quickBody!))); return i < 0 ? null : i; };
+  for (const c of Object.keys(CORNER_PANELS) as CornerKey[]) {
+    if (locked[c]) continue;
+    const [h, sd] = CORNER_PANELS[c];
+    // Yüzün temsilcisi: panel varsa panelin kendisi (paneli geçen kayıt panelden önce durur ama köşeyi panel belirler).
+    const hi = firstOf(railsOf(cfg, h as 'top' | 'bottom').panel ? [h] : faceGroupBases(cfg, h as 'top' | 'bottom')), si = firstOf([sd]);
+    if (hi == null || si == null) continue;
+    out[c] = hi < si ? 'horiz' : 'side';
+  }
+  return out;
+}
+/** Listede sıra elle değişti: köşe ayarı sıradan okunur, değiştiyse gövdeye yazılır (köşe kareleri ve sonraki revizyon gerçek sırayı görsün). */
+export function syncQuickBodyJoins(bodyId: string): boolean {
+  const st = useAppStore.getState(), body = shapeById(bodyId, st.shapes), cfg = quickBodyOf(body);
+  if (!body || !cfg) return false;
+  const j = joinsFromOrder(bodyId, cfg, st.virtualFaces);
+  if ((Object.keys(j) as CornerKey[]).every(c => j[c] === cfg.joins[c])) return false;
+  st.updateShape(bodyId, { parameters: { ...body.parameters, quickBody: { ...cfg, joins: j } } } as Partial<Shape>);
+  return true;
+}
+/** Kurulum sırası: öncelik = kullanıcının önceki sırası (yeni parça şablondaki öncülünün ardına); `mustPrecede` (ayarın gerektirdiği: köşe
+ *  kareleri, paneli geçen kayıt panelden önce, panele dayanan kayıt panelden ve yanlardan sonra, baza en sonda) Kahn ile zorlanır. */
+function orderQuickParts(tmpl: QuickBodyPart[], prevOrder: QuickBodyPart[], mustPrecede: Array<[QuickBodyPart, QuickBodyPart]>): QuickBodyPart[] {
+  const rank = new Map<QuickBodyPart, number>(); let last = -1, k = 0;
+  for (const key of tmpl) {
+    const i = prevOrder.indexOf(key);
+    if (i >= 0) { rank.set(key, i); last = i; k = 0; } else rank.set(key, last + (++k) * 1e-3);
+  }
+  const before = new Map<QuickBodyPart, Set<QuickBodyPart>>(tmpl.map(x => [x, new Set<QuickBodyPart>()]));
+  for (const [a, b] of mustPrecede) if (a !== b && before.has(a) && before.has(b)) before.get(b)!.add(a);
+  const out: QuickBodyPart[] = [], done = new Set<QuickBodyPart>();
+  const byRank = (list: QuickBodyPart[]) => [...list].sort((a, b) => rank.get(a)! - rank.get(b)! || tmpl.indexOf(a) - tmpl.indexOf(b))[0];
+  while (out.length < tmpl.length) {
+    const left = tmpl.filter(x => !done.has(x));
+    const free = left.filter(x => [...before.get(x)!].every(b => done.has(b)));
+    const next = byRank(free.length ? free : left);     // çevrim: kalanlardan öncelik sırasıyla
+    out.push(next); done.add(next);
   }
   return out;
 }
 
-/** Kesim listelerini birleştir: aynı yöndeki dyn kesimler TEK adımda toplanır (iki adım aynı yüzü ayrı ayrı okumasın). */
-function mergeCuts(...lists: QuickCut[][]): QuickCut[] {
-  const out: QuickCut[] = [];
-  for (const c of lists.flat()) {
-    const same = out.find(o => !o[3] && !c[3] && o[0][0] * c[0][0] + o[0][1] * c[0][1] + o[0][2] * c[0][2] > 0.999);
-    if (same) same[2] += c[2]; else out.push([c[0], c[1], c[2], c[3]]);
-  }
-  return out.filter(c => c[3] || Math.abs(c[2]) > 0.001);
-}
-
 /* ───────── Ana akış ───────── */
+/** Gövdedeki kurulum işareti (`parameters.quickBodyRules`): 2 = adımsız şablon (kurallar VF'de). Yoksa eski, adımlı kurulum. */
+export const QUICK_BODY_RULES = 2;
 export interface QuickBodyResult { panelCount: number; backCreated: boolean; cyclic: boolean; warnings: string[] }
 
 export async function applyQuickBody(shapeId: string, cfg: QuickBodyConfig): Promise<QuickBodyResult | null> {
@@ -3086,18 +3121,29 @@ async function applyQuickBodyInner(shapeId: string, cfg: QuickBodyConfig): Promi
   const partKey = (key: QuickBodyPartBase, i: number): QuickBodyPart => (i ? `${key}#${i}` : key);
   const partName = (base: string, i: number) => (i ? `${base} ${i + 1}` : base);
   const newVfs: VirtualFace[] = []; const newShapes: Shape[] = [];
-  let ts = Date.now();
   let bottomVfId: string | undefined;
 
-  const push = async (key: QuickBodyPart, n: Vec3, seed: THREE.Vector3, name: string, opts: {
-    move?: [MoveTransformStep['axis'], number]; cuts?: QuickCut[]; proxyVerts?: (v: Vec3[]) => Vec3[]; bound?: boolean;
+  // Önceki kurulum da adımsızsa parçadaki adımlar KULLANICININDIR (revizyonda korunur); eski (adımlı şablon) kayıtta bir kez temizlenir.
+  const natural = body.parameters?.quickBodyRules === QUICK_BODY_RULES;
+  type PartOpts = {
+    bound?: boolean;
     /** Kapak / arkalık sınırı ayrı ayrı (kayıtlar: ön kayıt kapak sınırı, arka kayıt arkalık sınırı). */ doorBound?: boolean; backBound?: boolean;
-    /** panelin iç yüzüne istif (yatay kayıt + panel) */ stack?: { depth: number; baseVfId: string };
+    /** VF düzlemi yüzden `depth` içeride: alt panel / panelsiz alt kayıt ayak-baza payı kadar yukarıda, çektirmeli kayıt / baza çektirme kadar
+     *  içeride; `baseVfId` verilirse o panelin iç yüzüne istif (yatay kayıt + panel). Taşıma adımı yerine. */
+    stack?: { depth: number; baseVfId?: string };
     /** yatay kayıt: kontur kenarına bağlı şerit (VirtualFace.railStrip) */ strip?: RailStripSpec;
     /** dikey kayıt: iç köşe uzatmaları (VirtualFace.railExt) */ railExt?: VirtualFace['railExt'];
-  }): Promise<boolean> => {
+    /** bölge bandı (ayak payı · baza / dikey kayıt yüksekliği) ve uç ayarları — extrude adımı yerine (VirtualFace.quickBand / quickEdges) */
+    band?: QuickBand; edges?: QuickEdge[];
+  };
+  const push = async (key: QuickBodyPart, n: Vec3, seed: THREE.Vector3, name: string, opts: PartOpts): Promise<boolean> => {
     const old = prev.get(key);
-    const fresh = vfOnFace(ctx, n, seed, siblings, old?.vf.description || name, opts.stack, opts.strip, opts.railExt);
+    const stack = opts.stack && opts.stack.depth > 0.001 ? opts.stack : undefined;
+    const edges = (opts.edges ?? []).filter(e => Math.abs(e.amount) > 0.001);
+    // YAN ↔ bantlı parça (baza, dikey kayıt) sırada yandan önceyse: yan boydan boya kesilmez, parçanın izi kadar çentiklenir (motorla aynı kural).
+    const isSide = /^(left|right)(#\d+)?$/.test(key);
+    const sibs = isSide ? siblings.map(p => ((p as { __quickBanded?: boolean }).__quickBanded ? { ...p, __notch: true } as Shape : p)) : siblings;
+    const fresh = vfOnFace(ctx, n, seed, sibs, old?.vf.description || name, stack, opts.strip, opts.railExt, { band: opts.band, edges });
     if (!fresh) { warnings.push(`${name}: no free region on that face`); return false; }
     // Aynı parça: VF ve panel id'si korunur (raf / kapak / arkalık referansları bozulmaz); yüz şekli tercihi de korunur.
     const vf: VirtualFace = { ...fresh, id: old?.vf.id ?? fresh.id, quickBody: key, ...(old?.vf.fitFaceShape ? { fitFaceShape: true } : {}),
@@ -3109,34 +3155,40 @@ async function applyQuickBodyInner(shapeId: string, cfg: QuickBodyConfig): Promi
     if (opts.backBound !== undefined) vf.backBound = opts.backBound;
     const slab = await slabOf(vf.vertices, vf.normal, t);
     if (!slab) { warnings.push(`${name}: panel solid failed`); return false; }
+    // Şablon parçaya ADIM YAZMAZ. Parçada adım varsa kullanıcı eklemiştir → revizyonda yerinde kalır (motor yeni ölçüde yeniden çözer).
     const extra: Record<string, unknown> = {};
-    const steps: MoveTransformStep[] = [];
-    // 0 mm taşıma adımı yazılmaz (ön baza varsayılan 0 → listede boş adım olmasın)
-    if (opts.move && Math.abs(opts.move[1]) < 0.001) opts.move = undefined;
-    if (opts.move) steps.push(moveStep(opts.move[0], opts.move[1], ++ts));
-    if (steps.length) extra.transformSteps = steps;
-    // Kesim yüz merkezleri TAŞINMIŞ katıdan okunur (motor: önce taşıma, sonra extrude).
-    const moved = opts.move ? axisDirToVec(opts.move[0]).multiplyScalar(opts.move[1]) : null;
-    const cutGeo = moved ? slab.geo.clone().translate(moved.x, moved.y, moved.z) : slab.geo;
-    const exts = (opts.cuts ?? []).map(([cn, label, v, fixed]) => extrudeStepFor(cutGeo, cn, label, v, ++ts, fixed)).filter((e): e is ExtrudeStep => !!e);
-    if (exts.length) extra.extrudeSteps = exts;
+    if (natural && old?.panel) {
+      const op = old.panel.parameters as { transformSteps?: unknown[]; extrudeSteps?: unknown[] };
+      if (op.transformSteps?.length) extra.transformSteps = op.transformSteps;
+      if (op.extrudeSteps?.length) extra.extrudeSteps = op.extrudeSteps;
+    }
     const shape = panelShape(body, vf, newVfs.length, slab.geo, slab.rp, t, extra, old?.panel);
     newVfs.push(vf); newShapes.push(shape);
     // Ayak setinin bağlandığı alt panel (alt kayıtlarda ilk kayıt: alt yüzü yine zemin + lift).
     if (key === 'bottom' || (!bottomVfId && String(key).startsWith('bottom'))) bottomVfId = vf.id;
-    // Sonraki bölgeler için VEKİL: taşınmış / kısaltılmış hâli (motorun üreteceği sonuç)
-    let proxyGeo = slab.geo;
-    if (opts.proxyVerts) { const p = await slabOf(opts.proxyVerts(vf.vertices), vf.normal, t); if (p) proxyGeo = p.geo; }
-    if (moved) proxyGeo = proxyGeo.clone().translate(moved.x, moved.y, moved.z);
-    siblings.push({ ...shape, geometry: proxyGeo });
+    // Sonraki bölgeler için kardeş: parçanın KENDİ levhası (kurallar VF köşelerine işlenmiş → vekil gerekmez).
+    // Uçtan TAŞAN parça (uç kuralı +): taştığı yöndeki komşu yüzü yalnız deler → o yüzde gerçek engel sayılsın diye yönleri işaretlenir.
+    const out = edges.filter(e => e.amount > 0.01).map(e => e.dir);
+    siblings.push({ ...shape, ...(out.length ? { __quickOut: out } : {}), ...(opts.band && !isSide ? { __quickBanded: true } : {}) } as Shape);
     return true;
+  };
+  /* KURULUM PLANI: parçalar önce şablon sırasıyla PLANLANIR, sonra kullanıcının sırası korunarak kurulur (orderQuickParts). `opts` fonksiyonsa
+     kurulum anında çözülür (yatay kayıt üstüne oturacağı paneli o an arar). */
+  const jobs: Array<{ key: QuickBodyPart; run: () => Promise<boolean> }> = [];
+  const mustPrecede: Array<[QuickBodyPart, QuickBodyPart]> = [];
+  const plan = (key: QuickBodyPart, n: Vec3, seed: THREE.Vector3, name: string, opts: PartOpts | (() => PartOpts | string)) => {
+    jobs.push({ key, run: async () => {
+      const o = typeof opts === 'function' ? opts() : opts;
+      if (typeof o === 'string') { warnings.push(o); return false; }
+      return push(key, n, seed, name, o);
+    } });
   };
 
   // Kayıtlar: ön / arka yön gövdenin ön ekseni (yalnız uç kesimleri için); kayıtlar kontur kenar rolleriyle yerleşir.
   const fwd: Vec3 = vec3(axisDirToVec(bodyFrontAxis(body).facing));
   const inward = (n: Vec3) => axisDirOfNormal(neg(n));
-  /** Panel uç değerleri (cfg.ext) → dyn kesimler: ön / arka = ön eksen, üst / alt = ±Y, sol / sağ = yan yüz normali. */
-  const edgeCutsFor = (key: QuickPanelKey): QuickCut[] => {
+  /** Panel uç değerleri (cfg.ext) → uç kuralları: ön / arka = ön eksen, üst / alt = ±Y, sol / sağ = yan yüz normali. */
+  const edgeRulesFor = (key: QuickPanelKey): QuickEdge[] => {
     const ext = cfg.ext?.[key]; if (!ext) return [];
     const nOf: Record<PanelEdgeDir, Vec3> = {
       front: fwd, rear: neg(fwd), top: [0, 1, 0], bottom: [0, -1, 0],
@@ -3145,7 +3197,7 @@ async function applyQuickBodyInner(shapeId: string, cfg: QuickBodyConfig): Promi
     // Paneli GEÇEN dikey traverse'in ucunda panel ucu traverse'e devredilir (traverse o kadar içeri gelir, panel onda biter) → atlanır.
     const passEnd = (d: PanelEdgeDir) => (key === 'top' || key === 'bottom') && (d === 'front' || d === 'rear') && railPassesPanel(railsOf(cfg, key), d);
     return PANEL_EDGE_DIRS[key].filter(d => !passEnd(d)).map(d => [d, panelEdgeValue(cfg, key, d)] as const).filter(([, v]) => Math.abs(v) > 0.001)
-      .map(([d, v]) => [nOf[d], axisLabelOf(nOf[d]), v] as QuickCut);
+      .map(([d, v]) => ({ dir: nOf[d], amount: v }));
   };
   /** Yüzün kayıtları, kenar kenar: `which` üst / alt, `withPanel` yüzde tam panel var; `phase` 'before' = paneli geçen dikey kayıtlar.
    *  İç köşe: hedefe daha kısa yoldan değen kayıt geçer (kendi bandı boyunca ilk dolu banda kadar uzar), öteki ona dayanır.
@@ -3260,44 +3312,44 @@ async function applyQuickBodyInner(shapeId: string, cfg: QuickBodyConfig): Promi
       if (spec.kind === 'horizontal') {
         // Yatay şerit kenara bağlı (railStrip); panelsiz yüzde (altta lift kadar yukarı), panelliyken panelin iç yüzüne istif.
         const f = faceList[faceIdx];
-        const base = withPanel ? newVfs.find(v => v.quickBody === partKey(which, faceIdx)) : undefined;
-        if (withPanel && !base) { warnings.push(`${partName(nm, idx)}: no ${which} panel to sit on`); continue; }
         const strip: RailStripSpec = { n: [e.n.x, 0, e.n.y], setback, size, ...(exts.length ? { ext: exts } : {}) };
         const inset = setback + size / 2;
         const seed = new THREE.Vector3(e.mid.x - e.n.x * inset, f.seed.y, e.mid.y - e.n.y * inset);
-        await push(partKey(key, idx), f.n, seed, partName(nm, idx), {
-          ...(base ? { stack: { depth: stackD, baseVfId: base.id } } : !top && lift > 0 ? { move: ['y+', lift] as [MoveTransformStep['axis'], number] } : {}),
-          strip, ...bound,
+        const pk = partKey(key, idx), baseKey = partKey(which, faceIdx), nmi = partName(nm, idx);
+        if (withPanel) mustPrecede.push([baseKey, pk]);
+        // Panelliyken panelin iç yüzüne istif (panel kurulum anında aranır); panelsiz altta ayak / baza payı kadar yukarıdaki düzlemde.
+        plan(pk, f.n, seed, nmi, () => {
+          const base = withPanel ? newVfs.find(v => v.quickBody === baseKey) : undefined;
+          if (withPanel && !base) return `${nmi}: no ${which} panel to sit on`;
+          return { stack: base ? { depth: stackD, baseVfId: base.id } : { depth: top ? 0 : lift }, strip, ...bound };
         });
       } else {
-        // Dikey şerit: panelliyken panelden itibaren fixed yükseklik; panelsiz üstte alt yüzünden fixed, altta (lift + h) fixed + dyn −lift.
         const fn: Vec3 = e.face ? e.face.normal : [e.n.x, 0, e.n.y];
-        const ax = inward(fn); if (!ax || ax[0] === 'y') { warnings.push(`${partName(nm, idx)}: edge is not axis-aligned`); continue; }
+        if (Math.abs(fn[1]) > 0.5 || !inward(fn)) { warnings.push(`${partName(nm, idx)}: edge is not axis-aligned`); continue; }
         const fromEdge = !withPanel || passes;
-        const cuts: QuickCut[] = top ? [[[0, -1, 0], 'Y-', size, true]]
-          : !fromEdge ? [[[0, 1, 0], 'Y+', size, true]]
-          : [[[0, 1, 0], 'Y+', lift + size, true], ...(lift > 0 ? [[[0, -1, 0], 'Y-', -lift] as QuickCut] : [])];
-        // Paneli geçen kayıt, panel yanların üstünden geçen köşede yanlardan önce kurulur → o uçtan kalınlık kadar kesilir.
+        // YÜKSEKLİK = bölge bandı: panele dayanan kayıt çözülen bölgenin panel ucundan; panelsiz / paneli geçen kayıt yüz kenarından
+        // (altta ayak / baza payı atlanır) `size` boyunda.
+        const band: QuickBand = { n: top ? [0, 1, 0] : [0, -1, 0], from: fromEdge ? 'contour' : 'region', skip: fromEdge && !top ? lift : 0, size };
+        // Paneli geçen kayıt, panel yanların üstünden geçen köşede yanlardan önce kurulur → o uçtan kalınlık kadar kısalır.
+        const edges: QuickEdge[] = [];
         if (passes) {
           for (const [nb, dir] of [[e.prev, dirStart], [e.next, dirEnd]] as Array<[EdgeRole, Vec3]>) {
             if (nb.role !== 'left' && nb.role !== 'right') continue;
             const c = `${top ? 't' : 'b'}${nb.role === 'left' ? 'l' : 'r'}` as CornerKey;
-            if (joins[c] === 'horiz') cuts.push([dir, axisLabelOf(dir), -t]);
+            if (joins[c] === 'horiz') edges.push({ dir, amount: -t });
           }
         }
         // İç köşe uzatması: VF bölgesi kenar yönünde uzar (railExt); hedef her regen'de ölçülür, bant ortasından.
         const railExt = exts.length ? exts.map(x => ({ ...x, band: bandOf(side) })) : undefined;
-        const merged = mergeCuts(cuts);
         const off = fromEdge ? 0 : t;
         const seed = new THREE.Vector3(e.mid.x, top ? y1 - off - size / 2 : y0 + lift + off + size / 2, e.mid.y);
-        await push(partKey(key, idx), fn, seed, partName(nm, idx), {
-          ...(setback > 0 ? { move: [ax, setback] as [MoveTransformStep['axis'], number] } : {}), cuts: merged, proxyVerts: vs => clampVerts(vs, merged), railExt, ...bound,
-        });
+        // Çektirme = VF düzlemi yüzden `setback` içeride (taşıma adımı yok).
+        plan(partKey(key, idx), fn, seed, partName(nm, idx), { stack: { depth: setback }, band, edges, railExt, ...bound });
       }
     }
   };
 
-  // Panelsiz yüzün kayıtları köşe sırasında panelin yerini alır; panelli yüzün kayıtları YANLARDAN SONRA (hep yanların arasında).
+  // ŞABLON SIRASI: panelsiz yüzün kayıtları köşe sırasında panelin yerini alır; panelli yüzün kayıtları YANLARDAN SONRA (hep yanların arasında).
   const railsAfter: Array<'top' | 'bottom'> = [];
   for (const key of order) {
     if (key === 'top' || key === 'bottom') {
@@ -3311,13 +3363,12 @@ async function applyQuickBodyInner(shapeId: string, cfg: QuickBodyConfig): Promi
     const pb = (key === 'top' || key === 'bottom') && panelYieldsBackTo(cfg, key) ? { backBound: false } : {};
     for (let i = 0; i < FACE[key].length; i++) {
       const f = FACE[key][i], pk = partKey(key, i), nm = partName(QUICK_PANEL_NAME[key], i);
-      // Ayaklıda yan ayak kadar yukarıda biter (alt kenar extrude ile kısalır); kullanıcı uç değerleri aynı yöndeki kesime eklenir.
-      const legCut: QuickCut[] = (key === 'left' || key === 'right') && cfg.base === 'legs' && lift > 0 && joins[key === 'left' ? 'bl' : 'br'] === 'side'
-        ? [[[0, -1, 0], 'Y-', -lift]] : [];
-      const cuts = mergeCuts(legCut, edgeCutsFor(key));
-      const withCuts = cuts.length ? { cuts, proxyVerts: (vs: Vec3[]) => clampVerts(vs, cuts) } : {};
-      // Yükseltilen alt panelin bölgesi gerçek konumunda çözülür; kısaltılmış yanlar onu keser → ek extrude gerekmez.
-      await push(pk, f.n, f.seed, nm, { ...(key === 'bottom' && lift > 0 ? { move: ['y+', lift] as [MoveTransformStep['axis'], number] } : {}), ...withCuts, ...pb });
+      // AYAKLIDA YAN zeminden ayak payı kadar yukarıda biter: bant yüz kenarından ölçülür → alt panel sırada önce gelip yanı zaten kısalttıysa
+      // bant etkisizdir (kısaltma üst üste binmez). Kullanıcı uç değerleri çözülen uca eklenir.
+      const band: QuickBand | undefined = (key === 'left' || key === 'right') && cfg.base === 'legs' && lift > 0
+        ? { n: [0, -1, 0], from: 'contour', skip: lift } : undefined;
+      // Alt panel ayak / baza payı kadar yukarıdaki düzlemde çözülür (taşıma adımı yok); yanlar o düzlemi keser → panel aralarında kalır.
+      plan(pk, f.n, f.seed, nm, { ...(key === 'bottom' ? { stack: { depth: lift } } : {}), band, edges: edgeRulesFor(key), ...pb });
     }
   }
   for (const key of railsAfter) await pushRails(key, FACE[key], true, 'after');
@@ -3332,14 +3383,13 @@ async function applyQuickBodyInner(shapeId: string, cfg: QuickBodyConfig): Promi
     const list = (corner.post === 'ab' ? ['a', 'b'] : corner.post === 'ba' ? ['b', 'a'] : [corner.post]) as Array<'a' | 'b'>;
     for (const [i, w] of list.entries()) {
       const wall = cornerWalls[w], other = cornerWalls[w === 'a' ? 'b' : 'a'];
-      const away = neg(other.normal), ax = inward(wall.normal); if (!ax) continue;
-      // GEÇEN (ilk) dikme köşeden öteki arkalığın önü kadar içeride başlar (dyn kısaltma). İkincisi kısaltılmaz: sırada sonra geldiği için
-      // motor onu ilk dikmenin ön yüzüne dayar (VF sırası = basma kuralı).
+      const away = neg(other.normal); if (!inward(wall.normal)) continue;
+      // GEÇEN (ilk) dikme köşeden öteki arkalığın önü kadar içeride başlar (bant payı). İkincisinde pay yok: sırada sonra geldiği için
+      // motor onu ilk dikmenin ön yüzüne dayar (VF sırası = basma kuralı). Genişlik = bant boyu; arkalığın önü = VF düzlemi `off` içeride.
       const seed = new THREE.Vector3(...cornerWalls.at);
       seed.y = cy; seed.addScaledVector(new THREE.Vector3(...away), off + (i ? t : 0) + width / 2);
-      const cuts: QuickCut[] = [...(i === 0 && off > 0.01 ? [[other.normal, axisLabelOf(other.normal), -off] as QuickCut] : []), [away, axisLabelOf(away), width, true]];
-      await push(partKey('cornerPost', i), wall.normal, seed, partName('Corner post', i), {
-        ...(off > 0.01 ? { move: [ax, off] as [MoveTransformStep['axis'], number] } : {}), cuts, proxyVerts: vs => clampVerts(vs, cuts), bound: false,
+      plan(partKey('cornerPost', i), wall.normal, seed, partName('Corner post', i), {
+        stack: { depth: off }, band: { n: other.normal, from: 'region', skip: i === 0 ? off : 0, size: width }, bound: false,
       });
     }
   }
@@ -3348,25 +3398,47 @@ async function applyQuickBodyInner(shapeId: string, cfg: QuickBodyConfig): Promi
     // Bazalar: her front yüzün alt şeridine ön baza (setback), her rear yüze arka baza (inset); sınır değil. Kayıtlı altta fixed yükseklik.
     const ym = y0 + lift / 2;
     const fronts = roleFaces('front'), rears = roleFaces('rear');
-    // Baza yüksekliği her zaman sabitlenir (alt panel yoksa / kısaltıldıysa yüz bölgesi yukarı açılır).
-    const plinthCuts: QuickCut[] = [[[0, 1, 0], 'Y+', lift, true]];
-    const plinthProxy = plinthCuts.length ? (vs: Vec3[]) => clampVerts(vs, plinthCuts) : undefined;
+    // Baza yüksekliği = yüzün alt kenarından `lift` boyunda bant (alt panel yoksa / kısaldıysa bölge yukarı açılır, bant yine keser);
+    // ön çektirme / arka bazanın içeri alınması = VF düzlemi o kadar içeride. Adım yok.
+    const plinthBand: QuickBand = { n: [0, -1, 0], from: 'contour', skip: 0, size: lift };
     const frontList = fronts.length ? fronts.map(f => ({ n: f.normal, c: f.center })) : noRoles ? [{ n: [0, 0, 1] as Vec3, c: [(x0 + x1) / 2, ym, z1] as Vec3 }] : [];
     for (let i = 0; i < frontList.length; i++) {
-      const f = frontList[i], ax = inward(f.n); if (!ax || ax[0] === 'y') continue;
-      await push(partKey('plinth', i), f.n, new THREE.Vector3(f.c[0], ym, f.c[2]), partName('Plinth', i), {
-        move: [ax, Math.max(0, cfg.plinth.front)], bound: false, cuts: plinthCuts, proxyVerts: plinthProxy,
-      });
+      const f = frontList[i]; if (Math.abs(f.n[1]) > 0.5 || !inward(f.n)) continue;
+      plan(partKey('plinth', i), f.n, new THREE.Vector3(f.c[0], ym, f.c[2]), partName('Plinth', i), { stack: { depth: Math.max(0, cfg.plinth.front) }, band: plinthBand, bound: false });
     }
     if (cfg.plinth.rearPlinth) {
       const rearList = rears.length ? rears.map(f => ({ n: f.normal, c: f.center })) : noRoles ? [{ n: [0, 0, -1] as Vec3, c: [(x0 + x1) / 2, ym, z0] as Vec3 }] : [];
       for (let i = 0; i < rearList.length; i++) {
-        const f = rearList[i], ax = inward(f.n); if (!ax || ax[0] === 'y') continue;
-        await push(partKey('rearPlinth', i), f.n, new THREE.Vector3(f.c[0], ym, f.c[2]), partName('Rear plinth', i), {
-          move: [ax, Math.max(0, cfg.plinth.rear)], bound: false, cuts: plinthCuts, proxyVerts: plinthProxy,
-        });
+        const f = rearList[i]; if (Math.abs(f.n[1]) > 0.5 || !inward(f.n)) continue;
+        plan(partKey('rearPlinth', i), f.n, new THREE.Vector3(f.c[0], ym, f.c[2]), partName('Rear plinth', i), { stack: { depth: Math.max(0, cfg.plinth.rear) }, band: plinthBand, bound: false });
       }
     }
+  }
+
+  /* KURULUM: kullanıcının sırası korunur; yalnız ayarın gerektirdiği ilişkiler zorlanır.
+     · köşe karesi: geçen taraf önce (yatay taraf = panel + paneli geçen kayıtlar; panelsiz yüzde kayıtlar)
+     · paneli geçen kayıt panelinden önce; panele dayanan kayıt panelinden ve yanlardan sonra
+     · köşe dikmeleri gövde parçalarından sonra (ilk dikme ikinciden önce)
+     Baza ↔ yan / alt panel SERBEST: baza yüksekliği bandıyla her sırada yerindedir; yandan önceyse yan onun izi kadar çentiklenir. */
+  {
+    const keys = jobs.map(j => j.key), ofBase = (...bases: QuickBodyPartBase[]) => keys.filter(k => bases.includes(partBase(k)));
+    const all = (a: QuickBodyPart[], b: QuickBodyPart[]) => { for (const x of a) for (const y of b) mustPrecede.push([x, y]); };
+    for (const c of Object.keys(CORNER_PANELS) as CornerKey[]) {
+      const [h, sd] = CORNER_PANELS[c], hs = ofBase(...faceGroupBases(cfg, h as 'top' | 'bottom')), ss = ofBase(sd);
+      if (joins[c] === 'side') all(ss, hs); else all(hs, ss);
+    }
+    for (const face of ['top', 'bottom'] as const) {
+      const r = railsOf(cfg, face); if (!r.panel) continue;
+      for (const pos of ['front', 'rear'] as const) {
+        const rk = ofBase(`${face}${pos === 'front' ? 'Front' : 'Rear'}` as QuickBodyPartBase);
+        if (railPassesPanel(r, pos)) all(rk, ofBase(face)); else { all(ofBase(face), rk); all(ofBase('left', 'right'), rk); }
+      }
+    }
+    const bodyParts = keys.filter(k => !['cornerPost', 'plinth', 'rearPlinth'].includes(partBase(k)));
+    all(bodyParts, ofBase('cornerPost'));
+    mustPrecede.push(['cornerPost', 'cornerPost#1' as QuickBodyPart]);
+    const byKey = new Map(jobs.map(j => [j.key, j]));
+    for (const key of orderQuickParts(keys, prevVfs.map(v => v.quickBody!), mustPrecede)) await byKey.get(key)!.run();
   }
 
   if (!newVfs.length) return { panelCount: 0, backCreated: false, cyclic, warnings };
@@ -3379,7 +3451,7 @@ async function applyQuickBodyInner(shapeId: string, cfg: QuickBodyConfig): Promi
     const at = rest.findIndex(f => f.shapeId === body.id);
     const virtualFaces = at < 0 ? [...rest, ...newVfs] : [...rest.slice(0, at), ...newVfs, ...rest.slice(at)];
     const shapes = s.shapes.filter(x => !dropPanel.has(x.id)).map(x => keepPanel.get(x.id) ?? (x.id === body.id
-      ? { ...x, parameters: { ...x.parameters, quickBody: JSON.parse(JSON.stringify(cfg)) as QuickBodyConfig } } : x));
+      ? { ...x, parameters: { ...x.parameters, quickBody: JSON.parse(JSON.stringify(cfg)) as QuickBodyConfig, quickBodyRules: QUICK_BODY_RULES } } : x));
     const added = newShapes.filter(p => !s.shapes.some(x => x.id === p.id));
     return { virtualFaces, shapes: [...shapes, ...added] };
   });
