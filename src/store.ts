@@ -686,7 +686,19 @@ export interface DrawerBoxConfig {
     clear: { above: number; below: number; depth: number };
     /** @deprecated 1. aşama kaydı — yalnız okunur. */ mount?: DrawerBottomMount;
   };
+  /** KAPAK VİDALARI (ön panel ↔ kapak). */
+  frontFix: DrawerFrontFix;
 }
+/** KAPAK VİDA DELİKLERİ: kasanın ÖN PANELİ ile önündeki kapak (standart / sink: dolabın çekmece kapağı · kiler: kasanın gizli kapağı) arasında.
+ *  Delik çifti iki parçanın DEĞDİĞİ düzlemdedir: ön panele o yüzden içeri `frontD` × `frontDepth` (derinlik ≥ kalınlık = boydan boya), kapağa iç
+ *  yüzünden `doorD` × `doorDepth`. Dizilim kasanın ölçüsünü izler (kasa dolaba yerleşince ölçü dolaptan gelir): sütunlar iki yandan `side` içeride
+ *  (+ kasa `midFrom`'dan genişse ortada bir sütun; 0 = hiç), satırlar alttan `bottom` ve üstten `top` (`rows` 1 = tek satır, yüksekliğin ortasında).
+ *  Ön paneli olmayan kasada delik açılmaz. */
+export interface DrawerFrontFix {
+  on: boolean; frontD: number; frontDepth: number; doorD: number; doorDepth: number;
+  side: number; midFrom: number; rows: 1 | 2; bottom: number; top: number;
+}
+export const DRAWER_FRONT_FIX_DEFAULT: DrawerFrontFix = { on: false, frontD: 5, frontDepth: 18, doorD: 3, doorDepth: 12, side: 50, midFrom: 700, rows: 2, bottom: 35, top: 30 };
 /** Kütüphanedeki kasa: `size` atölyedeki örnek küpün ölçüsü (kasa dolaba yerleşince ölçü dolaptan gelir, paneller küpü izler). */
 export interface DrawerBox {
   id: string; name: string; config: DrawerBoxConfig; size: { w: number; h: number; d: number }; createdAt: number; updatedAt?: number;
@@ -706,7 +718,7 @@ export const DRAWER_BOX_DEFAULTS: Record<DrawerBoxType, { config: DrawerBoxConfi
       type: 'wood', kind: 'standard', notch: DRAWER_NOTCH_DEFAULT,
       parts: { left: { on: true, thickness: 16 }, right: { on: true, thickness: 16 }, front: { on: true, thickness: 16 }, back: { on: true, thickness: 16 } },
       joins: { fl: 'side', fr: 'side', bl: 'side', br: 'side' },
-      door: { on: true, thickness: 18, overlay: { left: 20, right: 20, top: 30, bottom: 15 } },
+      door: { on: true, thickness: 18, overlay: { left: 20, right: 20, top: 30, bottom: 15 } }, frontFix: DRAWER_FRONT_FIX_DEFAULT,
       // Sık kullanılan kuruluş: yanlar kanallı, ön ve arka tabanın üstüne oturur.
       bottom: {
         on: true, rel: { left: 'groove', right: 'groove', front: 'nail', back: 'nail', door: 'groove', notch: 'groove' }, thickness: 8, start: 10, inset: 8,
@@ -721,7 +733,7 @@ export const DRAWER_BOX_DEFAULTS: Record<DrawerBoxType, { config: DrawerBoxConfi
       type: 'metal', kind: 'standard', notch: DRAWER_NOTCH_DEFAULT,
       parts: { left: { on: false, thickness: 13 }, right: { on: false, thickness: 13 }, front: { on: false, thickness: 16 }, back: { on: true, thickness: 16 } },
       joins: { fl: 'side', fr: 'side', bl: 'side', br: 'side' },
-      door: { on: true, thickness: 18, overlay: { left: 20, right: 20, top: 30, bottom: 15 } },
+      door: { on: true, thickness: 18, overlay: { left: 20, right: 20, top: 30, bottom: 15 } }, frontFix: DRAWER_FRONT_FIX_DEFAULT,
       bottom: {
         on: true, rel: { left: 'nail', right: 'nail', front: 'nail', back: 'nail', door: 'butt', notch: 'nail' }, thickness: 16, start: 10, inset: 8,
         clear: { above: 0.5, below: 0.5, depth: 1 },
@@ -749,8 +761,16 @@ export interface DrawerBackdrop { url: string; x: number; y: number; w: number; 
    Ray = bir ray AİLESİ: tip (ahşap kasa / metal yanaklı), boylar, rayın KENDİ ölçüleri (metalin yüksekliği, vida hattı), vida delikleri ve kasanın
    raya NASIL OTURDUĞU (rayın parametresidir; kasa panellerinin kalınlığı dahil). Ray hep TEMSİLİ profille çizilir (model yüklenmez).
    RAY ÇERÇEVESİ (sol ray, önden bakılan dolapta): orijin = rayın SIFIRI = demirin EN ALTI, yan panelin İÇ yüzünde, rayın ön ucunda;
-   +x boşluğa doğru · +y yukarı · +z öne (kapağa); ray −z yönünde arkaya uzanır. Sağ ray aynalanır. Ray sabittir — kasa ona göre oturur. */
-export type DrawerRailType = DrawerBoxType;
+   +x boşluğa doğru · +y yukarı · +z öne (kapağa); ray −z yönünde arkaya uzanır. Sağ ray aynalanır. Ray sabittir — kasa ona göre oturur.
+   ÜÇ TİP: 'wood' = gizli (alttan) ray, ahşap kasa üstüne oturur · 'metal' = metal yanaklı · 'telescopic' = bilyalı TELESKOPİK ray: kasanın
+   YANINA vidalanır (yan boşluğun içinde durur), yine ahşap kasaya gider. Teleskopik rayda başvuru rayın YÜKSEKLİK MERKEZİdir (ray yükseklikleri
+   17 / 27 / 35 / 43 / 45 / 46 … çok değişir): vida hattı merkezdedir, kasaya ya yanının tam ortasından ya da altından verilen ölçüyle bağlanır. */
+export type DrawerRailType = DrawerBoxType | 'telescopic';
+/** Rayın gittiği kasa tipi: teleskopik ray da ahşap kasaya gider. */
+export const railBoxType = (t: DrawerRailType): DrawerBoxType => (t === 'metal' ? 'metal' : 'wood');
+/** ARKA KANCA DELİĞİ (gizli ray): rayın arka ucundaki kanca kasanın ARKA panelinin arka yüzüne (arkalığa bakan yüz) delinen deliğe girer.
+ *  `side` = kasa yanının İÇ yüzünden deliğin merkezine · `up` = kasa TABANININ ALTINDAN deliğin merkezine · çap / derinlik. Her iki yanda bir delik. */
+export interface RailHook { on: boolean; d: number; depth: number; side: number; up: number }
 /** VİDA DELİĞİ (rayın metalinde → dolabın yan paneline): `z` = rayın ön ucundan ARKAYA (mm). Yükseklik, çap, derinlik rayın ortak ölçüsüdür
  *  (`screwY`, `holeD`, `holeDepth`). `from` = delik yalnız bu boydaki ve daha uzun raylarda delinir (0 / yok = her boyda); `to` = önceki sürümün
  *  kaydından gelen üst sınır (0 / yok = sınırsız). Rayın boyunu aşan delik o boyda kendiliğinden atlanır. */
@@ -767,6 +787,10 @@ export interface DrawerRail {
   /** rayın arkasında kalması gereken en az boşluk; yetmezse bir alt boya inilir */ safety: number;
   /** AHŞAP: kasa ↔ gövde yan boşluğu (her yanda) · kasadaki taban kanalının başlangıcı */ sideGap: number; grooveStart: number;
   /** METAL: taban ↔ gövde · arka dik panel ↔ gövde yan boşluğu (her yanda) · taban arkadan bu kadar kısa */ bottomGap: number; backGap: number; bottomShorter: number;
+  /** GİZLİ RAY: arka kanca deliği (kasanın arka paneline) */ hook: RailHook;
+  /** TELESKOPİK: rayın kasa yanındaki yeri — 'center' = rayın merkezi kasa yanının TAM ORTASINDA · 'bottom' = rayın MERKEZİ kasanın altından
+   *  `teleUp` yukarıda. (Ahşap / metalde okunmaz: orada `lift` geçerlidir.) */ teleAt: 'center' | 'bottom'; teleUp: number;
+  /** TELESKOPİK: iç rayın KASA YANINA vida delikleri (`z` = rayın ön ucundan; hepsi rayın merkez hattında) · çap · derinlik */ boxHoles: RailHole[]; boxHoleD: number; boxHoleDepth: number;
 }
 /** DOLABA YERLEŞMİŞ ÇEKMECE: bir çekmece kapağının (kapak ağacı yaprağı) arkasındaki ray çifti + kasa. Yer ve ölçü her üretimde dolaptan
  *  yeniden çözülür (DrawerService.solveDrawerUnit); kasa sahnede ayrı bir gövdedir (`bodyId`, parametresinde `drawerUnitId`). */
@@ -789,12 +813,20 @@ export interface DrawerFit {
   /** kapak kartının satır numarası: çekmeceler önizlemedeki gibi adlanır (8.1, 8.2 …) */ label?: string;
   defaults: DrawerPlan; plans: Record<string, DrawerPlan>;
 }
-export const DRAWER_RAIL_DEFAULTS: Record<DrawerRailType, Omit<DrawerRail, 'id' | 'name' | 'sizes' | 'createdAt' | 'holes'>> = {
+const RAIL_HOOK_OFF: RailHook = { on: false, d: 6, depth: 10, side: 7, up: 11 };
+const RAIL_TELE_NONE = { teleAt: 'center' as const, teleUp: 40, boxHoleD: 3, boxHoleDepth: 10 };
+export const DRAWER_RAIL_DEFAULTS: Record<DrawerRailType, Omit<DrawerRail, 'id' | 'name' | 'sizes' | 'createdAt' | 'holes' | 'boxHoles'>> = {
   // Gizli (alttan) ray: kasa iç genişliği = iç ölçü − 42 → 16 mm yanla her yanda 5; kasa boyu = ray − 10; taban girintisi 13; arkada 3.
   // Kasa yanı rayın yatay kolunun hemen üstünde durur (2 mm); vida hattı taşıyıcının üstünde kalan kanatta.
-  wood: { type: 'wood', railH: 30, screwY: 20, holeD: 5, holeDepth: 12, panelT: 16, bottomT: 8, setback: 3, lift: 2, boxShorter: 10, safety: 3, sideGap: 5, grooveStart: 13, bottomGap: 37.5, backGap: 43.5, bottomShorter: 0 },
+  wood: { type: 'wood', railH: 30, screwY: 20, holeD: 5, holeDepth: 12, panelT: 16, bottomT: 8, setback: 3, lift: 2, boxShorter: 10, safety: 3, sideGap: 5, grooveStart: 13, bottomGap: 37.5, backGap: 43.5, bottomShorter: 0,
+    // Kanca deliği (Blum TANDEM / Hettich Quadro ortak ölçüsü): Ø6 × 10, yanın iç yüzünden 7, tabanın altından 11.
+    hook: { ...RAIL_HOOK_OFF, on: true }, ...RAIL_TELE_NONE },
   // Metal yanaklı: taban = iç ölçü − 75, arka = iç ölçü − 87, taban boyu = ray − 24; arkada 3.
-  metal: { type: 'metal', railH: 40, screwY: 26, holeD: 5, holeDepth: 12, panelT: 16, bottomT: 16, setback: 3, lift: 13, boxShorter: 24, safety: 3, sideGap: 5, grooveStart: 13, bottomGap: 37.5, backGap: 43.5, bottomShorter: 0 },
+  metal: { type: 'metal', railH: 40, screwY: 26, holeD: 5, holeDepth: 12, panelT: 16, bottomT: 16, setback: 3, lift: 13, boxShorter: 24, safety: 3, sideGap: 5, grooveStart: 13, bottomGap: 37.5, backGap: 43.5, bottomShorter: 0, hook: RAIL_HOOK_OFF, ...RAIL_TELE_NONE },
+  // Teleskopik (bilyalı, yandan): 45 × 12.7 mm profil; kasa = iç ölçü − 26 (her yanda 13), kasa boyu = ray boyu, ray dolabın önünden 2 mm geride,
+  // arkada en az 3 (Samet SO Class kılavuzu; Hettich KA 5632: 46 × 12.7, KT = NL + 4). Vidalar rayın merkez hattında; iz deliği Ø3.
+  telescopic: { type: 'telescopic', railH: 45, screwY: 22.5, holeD: 3, holeDepth: 10, panelT: 16, bottomT: 8, setback: 2, lift: 0, boxShorter: 0, safety: 3, sideGap: 13, grooveStart: 13,
+    bottomGap: 37.5, backGap: 43.5, bottomShorter: 0, hook: RAIL_HOOK_OFF, ...RAIL_TELE_NONE },
 };
 /** Yeni ray bu boylarla gelir (250 … 550, 50'şer); `RAIL_LENGTHS_MORE` = tek tıkla eklenebilen öteki yaygın boylar. Her boy eklenip çıkarılabilir. */
 export const RAIL_LENGTHS = [250, 300, 350, 400, 450, 500, 550];

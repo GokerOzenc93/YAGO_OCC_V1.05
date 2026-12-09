@@ -2450,7 +2450,7 @@ export function DrawerSideSchematic({ scene, height, align, hint, onHint, onPick
             </g>
           ) : null))}
           {scene.drawers.map(d => {
-            const tone = SIDE_TONE[d.type], bx = d.box, B = bx ? R(bx) : null;
+            const tone = SIDE_TONE[d.type === 'metal' ? 'metal' : 'wood'], bx = d.box, B = bx ? R(bx) : null;
             return bx && B && (
               <g key={`bx-${d.key}`} {...pick(d.key)} data-side-box={d.key}>
                 <rect {...B} fill={d.ok ? tone.fill : '#fdeceb'} stroke={!d.ok ? '#dc2626' : d.picked ? '#ea580c' : tone.line} strokeWidth={!d.ok || d.picked ? 1.5 : 1}
