@@ -16,7 +16,7 @@ import {
   type DrawerRail, type DrawerRailType, type RailHole, type RailSize, RAIL_LENGTHS, RAIL_LENGTHS_MORE, DRAWER_RAIL_DEFAULTS, type DoorGroup, type DrawerFit,
 } from '../store';
 import { UI_FONT, useEscapeOwner } from './Ui';
-import { type AxisDir, type Vec3, round1, standardLegRules, vadd, vdot, vmid, maxAxis, easeInOutCubic, listen } from './Geometry';
+import { type AxisDir, type Vec3, round1, standardLegRules } from './Geometry';
 import {
   ACCESSORY_ACCEPT, HOLE_AXES, HOLE_DEFAULTS, LAYER_DEFAULT_COLOR, type LegAssemblyPart, type LegHoleAt, type SnapPoint, accessoryGeometryNow, assemblyFootprint, axisVecOf,
   deleteAccessoryLayer, deleteLegModel, deleteLegPreset, detectPartEmbed, holeAxisOf, holeLegPos, holePosFromLeg, importAccessoryFile, layerUseCount, legAssembly, legContactHeight, legHolesAt,
@@ -67,10 +67,6 @@ const SLOT_ROLE_LABEL: Record<LegPartRole, string> = { top: 'Top', stem: 'Middle
 const ROW = 'yago-cell w-full min-w-0 h-[30px] pl-2 pr-1 flex items-center gap-2';
 const ICON_BTN = 'shrink-0 w-[24px] h-[24px] flex items-center justify-center rounded-[6px] text-stone-400 hover:text-stone-900 hover:bg-[#ece7e0] transition-colors';
 const DEL_BTN = `${ICON_BTN} hover:!text-red-600 hover:!bg-red-50`;
-/** Kütüphane satırının simge düğmesi (Edit · Duplicate · Delete). */
-const IconBtn = ({ icon: I, title, onClick, danger }: { icon: typeof Pencil; title: string; onClick: () => void; danger?: boolean }) => (
-  <button type="button" title={title} onClick={onClick} className={danger ? DEL_BTN : ICON_BTN}><I size={12} strokeWidth={1.9} /></button>
-);
 const TEXT_INPUT: React.CSSProperties = { ...FIELD_INPUT, width: 'auto', flex: 1, textAlign: 'left', fontSize: 12 };
 const MUTED = 'text-[10.5px] text-stone-400 tabular-nums';
 /** Set düzenleyici önizlemesinin örnek gövde izi (mm): set gövdeden bağımsızdır (kenardan mm), yerleşince gerçek ize göre çözülür. */
@@ -126,7 +122,7 @@ function MiniTriad() {
             <mesh position={[0.4, 0, 0]}><boxGeometry args={[0.8, 0.028, 0.028]} /><meshBasicMaterial color={colors[i]} toneMapped={false} /></mesh>
           </group>
           <sprite position={d} scale={0.52} onPointerDown={e => { e.stopPropagation(); tweenCamera(e.object.position); }}
-            {...cursorProps(gl)}>
+            onPointerOver={e => { e.stopPropagation(); gl.domElement.style.cursor = 'pointer'; }} onPointerOut={() => { gl.domElement.style.cursor = ''; }}>
             <spriteMaterial map={heads[i]} alphaTest={0.3} toneMapped={false} />
           </sprite>
         </group>
@@ -183,10 +179,6 @@ function GhostPanel({ y, size }: { y: number; size: number }) {
     </group>
   );
 }
-/** Üzerine gelince imleç (ışın olayı buraya biter), çıkınca geri. */
-const cursorProps = (gl: THREE.WebGLRenderer, c = 'pointer') => ({
-  onPointerOver: (e: ThreeEvent<PointerEvent>) => { e.stopPropagation(); gl.domElement.style.cursor = c; }, onPointerOut: () => { gl.domElement.style.cursor = ''; },
-});
 const UP = new THREE.Vector3(0, 1, 0);
 const quatToDir = (dir: Vec3) => new THREE.Quaternion().setFromUnitVectors(UP, new THREE.Vector3(...dir).normalize());
 const circlePts = (r: number, n = 48): [number, number, number][] => Array.from({ length: n + 1 }, (_, i) => { const a = (i / n) * Math.PI * 2; return [Math.cos(a) * r, 0, Math.sin(a) * r]; });
@@ -200,7 +192,7 @@ function HoleGlyph({ at, selected, onClick }: { at: Pick<LegHoleAt, 'center' | '
   return (
     <group position={at.center} quaternion={q}>
       <mesh position={[0, d / 2, 0]} onClick={e => { e.stopPropagation(); onClick(); }}
-        {...cursorProps(gl)}>
+        onPointerOver={e => { e.stopPropagation(); gl.domElement.style.cursor = 'pointer'; }} onPointerOut={() => { gl.domElement.style.cursor = ''; }}>
         <cylinderGeometry args={[at.radius, at.radius, d, 24]} />
         <meshStandardMaterial color={selected ? SEL : '#6b655e'} transparent opacity={selected ? 0.5 : 0.3} depthWrite={false} roughness={0.8} />
       </mesh>
@@ -340,9 +332,6 @@ function LegScene({ parts, holes, layers, openSlot, onSelectSlot, holeMode, hole
     </>
   );
 }
-/** Tekerlek sahnede kalır (yakınlaştırma), kenar çubuğu kaymaz: React'in wheel'i passive → yerel dinleyici. */
-const useWheelLock = (ref: React.RefObject<HTMLElement>) =>
-  useEffect(() => { const el = ref.current; return el ? listen(el, { wheel: (e: WheelEvent) => e.preventDefault() }, { passive: false }) : undefined; }, [ref]);
 const HUD: React.CSSProperties = { fontFamily: UI_FONT, fontSize: 10.5, color: '#8a8378', pointerEvents: 'none', fontVariantNumeric: 'tabular-nums' };
 const PREVIEW_TOOL = (on: boolean) => `h-[24px] px-2 flex items-center gap-1.5 rounded-[6px] text-[10.5px] font-semibold transition-colors duration-150
   ${on ? 'bg-[#292524] text-white' : 'bg-white/90 text-stone-600 ring-1 ring-[#e3ddd4] hover:bg-white hover:ring-[#cfc7bc] hover:text-stone-900'}`;
@@ -353,7 +342,13 @@ function LegPreview({ leg, parts, height, layers, openSlot, onSelectSlot, holeMo
   onAddHole: (at: PickAt) => void;
 }) {
   const box = useRef<HTMLDivElement>(null);
-  useWheelLock(box);
+  // Tekerlek sahnede kalır (yakınlaştırma); kenar çubuğu kaymaz. React'in wheel'i passive → yerel dinleyici.
+  useEffect(() => {
+    const el = box.current; if (!el) return;
+    const onWheel = (e: WheelEvent) => e.preventDefault();
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, []);
   const footprint = useMemo(() => (parts ? Math.max(20, assemblyFootprint(parts)) : 60), [parts]);
   // total = model tepesi (kadraj); contact = temas yüksekliği (panelin altı; ölçü ve HUD) — pimler panele giriyorsa farklıdır
   const total = useMemo(() => (parts ? legTopHeight(parts) : height), [parts, height]);
@@ -603,7 +598,7 @@ function LegModelEditor({ draft, setDraft, onSave, onCancel, layers }: {
       if (e.key === 'Escape') setHoleMode(false);
       else if ((e.key === 'Delete' || e.key === 'Backspace') && selRef.current && tag !== 'input' && tag !== 'select' && tag !== 'textarea') { e.preventDefault(); removeHole(selRef.current); }
     };
-    return listen(window, { keydown: onKey });
+    window.addEventListener('keydown', onKey); return () => window.removeEventListener('keydown', onKey);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   useEscapeOwner('leg-hole', holeMode);
@@ -730,7 +725,7 @@ function LayerRow({ layer, uses }: { layer: AccessoryLayer; uses: number }) {
         onKeyDown={e => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); if (e.key === 'Escape') { setName(layer.name); (e.target as HTMLInputElement).blur(); } }}
         className="yago-field yago-field-text" style={TEXT_INPUT} title="Layer name — click to rename" />
       <span className={`shrink-0 ${MUTED}`} title="Parts on this layer">{uses ? `${uses} part${uses === 1 ? '' : 's'}` : 'unused'}</span>
-      <IconBtn icon={Trash2} title={uses ? 'Delete the layer — its parts become unlayered' : 'Delete'} onClick={() => void deleteAccessoryLayer(layer.id)} danger />
+      <button type="button" title={uses ? 'Delete the layer — its parts become unlayered' : 'Delete'} onClick={() => void deleteAccessoryLayer(layer.id)} className={DEL_BTN}><Trash2 size={12} strokeWidth={1.9} /></button>
     </div>
   );
 }
@@ -1025,6 +1020,8 @@ const ROLE_VEC: Record<PanelEdgeDir, Vec3> = { left: [-1, 0, 0], right: [1, 0, 0
 const CAB_PLANE = ['side', 'horizontal', 'frontal'] as const;
 /** Kenar satırlarının sırası (önce ön: en çok ayarlanan kenar). */
 const EDGE_ROW_ORDER: PanelEdgeDir[] = ['front', 'rear', 'left', 'right', 'top', 'bottom'];
+const add3 = (a: Vec3, b: Vec3, k = 1): Vec3 => [a[0] + b[0] * k, a[1] + b[1] * k, a[2] + b[2] * k];
+const dotV = (a: Vec3, b: Vec3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 /** Parçanın kenarı = çokgenin bir kenarı (kalınlığın ortasında a → b); rol = dış normalin baktığı yön. Çentikli parçada aynı role birden çok kenar
  *  bakar; `notch` = kenar, parçanın o yöndeki en dış hizasından İÇERİDE (kolon / kiriş çentiği, L panelin iç köşesi) — çekirdekle aynı ölçüt. */
 type PartEdge = { role: PanelEdgeDir; a: Vec3; b: Vec3; n: Vec3; len: number; notch: boolean };
@@ -1037,10 +1034,10 @@ function partInfo(p: CabPart): PartInfo {
   const k = area > 0 ? 1 : -1, pts = poly.map(([u, v]) => to3(ax, u, v, mid));
   const edges: PartEdge[] = poly.map(([u, v], i) => {
     const [u2, v2] = poly[(i + 1) % n], du = u2 - u, dv = v2 - v, len = Math.hypot(du, dv) || 1;
-    const nrm = to3(ax, (k * dv) / len, (-k * du) / len, 0), a = maxAxis(nrm);
+    const nrm = to3(ax, (k * dv) / len, (-k * du) / len, 0), a = [0, 1, 2].reduce((m, j) => (Math.abs(nrm[j]) > Math.abs(nrm[m]) ? j : m), 0);
     const pa = pts[i], pb = pts[(i + 1) % n];
-    const role = p.roleAt?.(nrm, vmid(pa, pb)) ?? CAB_ROLE[a][nrm[a] > 0 ? 1 : 0];
-    return { role, a: pa, b: pb, n: nrm, len: round1(len), notch: Math.max(...pts.map(q => vdot(q, nrm))) - vdot(pa, nrm) > 0.6 };
+    const role = p.roleAt?.(nrm, [(pa[0] + pb[0]) / 2, (pa[1] + pb[1]) / 2, (pa[2] + pb[2]) / 2]) ?? CAB_ROLE[a][nrm[a] > 0 ? 1 : 0];
+    return { role, a: pa, b: pb, n: nrm, len: round1(len), notch: Math.max(...pts.map(q => dotV(q, nrm))) - dotV(pa, nrm) > 0.6 };
   });
   const us = poly.map(q => q[0]), vs = poly.map(q => q[1]);
   const lo = to3(ax, Math.min(...us), Math.min(...vs), p.from), hi = to3(ax, Math.max(...us), Math.max(...vs), p.to);
@@ -1048,7 +1045,7 @@ function partInfo(p: CabPart): PartInfo {
   return {
     plane, roles: EDGE_ROW_ORDER.filter(r => edges.some(e => e.role === r)), edges, mid, thick: p.to - p.from,
     keys: [...EDGE_ROW_ORDER.filter(r => edges.some(e => e.role === r && !e.notch)), ...EDGE_ROW_ORDER.filter(r => edges.some(e => e.role === r && e.notch)).map(r => `${r}@n`)],
-    center: vmid(lo, hi), half: [(hi[0] - lo[0]) / 2, (hi[1] - lo[1]) / 2, (hi[2] - lo[2]) / 2],
+    center: [(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, (lo[2] + hi[2]) / 2], half: [(hi[0] - lo[0]) / 2, (hi[1] - lo[1]) / 2, (hi[2] - lo[2]) / 2],
   };
 }
 /** Anahtarın en uzun kenarı (etiketin durduğu, dizilim önizlemesinin boyunu veren kenar). */
@@ -1070,7 +1067,7 @@ function cabColors(geo: THREE.BufferGeometry, part: CabPart): THREE.BufferAttrib
   const pos = geo.getAttribute('position'), nrm = geo.getAttribute('normal'), col = new Float32Array(pos.count * 3);
   const tone = new THREE.Color(part.pale || part.locked ? RC.pale : RC.face), thick = new THREE.Color(part.locked ? '#f1ebe0' : RC.thick);
   for (let i = 0; i < pos.count; i++) {
-    const n = [nrm.getX(i), nrm.getY(i), nrm.getZ(i)], a = maxAxis(n);
+    const n = [nrm.getX(i), nrm.getY(i), nrm.getZ(i)], a = [0, 1, 2].reduce((m, k) => (Math.abs(n[k]) > Math.abs(n[m]) ? k : m), 0);
     const c = a === part.ax ? tone : thick;
     col[i * 3] = c.r; col[i * 3 + 1] = c.g; col[i * 3 + 2] = c.b;
   }
@@ -1082,14 +1079,14 @@ function bandSegments(part: CabPart, info: PartInfo, bandOf: (key: string) => nu
   const out: Vec3[] = [];
   for (const e of info.edges) {
     if (!(bandOf(edgeKeyOf(e)) > 0)) continue;
-    for (const t of [part.from - 0.8, part.to + 0.8]) { const a = vadd(e.a, e.n, 0.8), b = vadd(e.b, e.n, 0.8); a[part.ax] = t; b[part.ax] = t; out.push(a, b); }
+    for (const t of [part.from - 0.8, part.to + 0.8]) { const a = add3(e.a, e.n, 0.8), b = add3(e.b, e.n, 0.8); a[part.ax] = t; b[part.ax] = t; out.push(a, b); }
   }
   return out;
 }
 /** Yüz normali → geniş yüz (işaret) ya da kenar rolü. */
 function hitOf(part: CabPart, n: THREE.Vector3 | undefined): { face: 1 | -1 } | { role: PanelEdgeDir } | null {
   if (!n) return null;
-  const v = [n.x, n.y, n.z], a = maxAxis(v);
+  const v = [n.x, n.y, n.z], a = [0, 1, 2].reduce((m, k) => (Math.abs(v[k]) > Math.abs(v[m]) ? k : m), 0);
   return a === part.ax ? { face: v[a] > 0 ? 1 : -1 } : { role: CAB_ROLE[a][v[a] > 0 ? 1 : 0] };
 }
 /** Dolap parçası: fildişi katı + ince çizgi; bantlı kenarlarında kalın koyu çizgi. Seçili parça turuncu çerçeveli ve öteki panellerin ARKASINDAN
@@ -1179,7 +1176,7 @@ type PartMarks = { edge: Vec3[]; dots: Array<{ c: Vec3; n: Vec3 }>; rings: Vec3[
 const circleSegments = (out: Vec3[], c: Vec3, u: Vec3, v: Vec3, r: number, N = 18): void => {
   for (let i = 0; i < N; i++) {
     const a0 = (i / N) * Math.PI * 2, a1 = ((i + 1) / N) * Math.PI * 2;
-    out.push(vadd(vadd(c, u, Math.cos(a0) * r), v, Math.sin(a0) * r), vadd(vadd(c, u, Math.cos(a1) * r), v, Math.sin(a1) * r));
+    out.push(add3(add3(c, u, Math.cos(a0) * r), v, Math.sin(a0) * r), add3(add3(c, u, Math.cos(a1) * r), v, Math.sin(a1) * r));
   }
 };
 /** Parçanın bağlayıcı işaretleri — "ipe dizili boncuk": her bağlayıcılı kenarda DELİK YÜZÜNÜN kenarı boyunca ince çizgi (yüzü ve kenarı birlikte
@@ -1191,10 +1188,10 @@ function partMarksOf(part: CabPart, info: PartInfo, ruleOf: (key: string) => Rol
   for (const e of info.edges) {
     const r = ruleOf(edgeKeyOf(e)); if (!r.group) continue;
     const s = holeFaceSign(part, info, r.flip), tFace = (s > 0 ? part.to : part.from) + s * 1.1, inw: Vec3 = [-e.n[0], -e.n[1], -e.n[2]];
-    const endRole = EDGE_ENDS[info.plane][e.role]?.[1], fwd = endRole ? vdot(vadd(e.b, e.a, -1), ROLE_VEC[endRole]) >= 0 : true;
-    const start = fwd ? e.a : e.b, dir = vadd(fwd ? e.b : e.a, start, -1).map(x => x / e.len) as Vec3, across = detail ? m.r + 6 : 5;
+    const endRole = EDGE_ENDS[info.plane][e.role]?.[1], fwd = endRole ? dotV(add3(e.b, e.a, -1), ROLE_VEC[endRole]) >= 0 : true;
+    const start = fwd ? e.a : e.b, dir = add3(fwd ? e.b : e.a, start, -1).map(x => x / e.len) as Vec3, across = detail ? m.r + 6 : 5;
     /** Kenar boyunca `d`, kenardan içeri `across` — delik yüzünün üstünde. */
-    const onFace = (d: number): Vec3 => { const q = vadd(vadd(start, dir, d), inw, across); q[part.ax] = tFace; return q; };
+    const onFace = (d: number): Vec3 => { const q = add3(add3(start, dir, d), inw, across); q[part.ax] = tFace; return q; };
     m.edge.push(onFace(0), onFace(e.len));
     if (!detail) continue;
     const seen = new Set<number>();
@@ -1247,6 +1244,7 @@ function PartMarksView({ marks, look, detail }: { marks: PartMarks; look: 'solid
 }
 
 // ───────── Dağılma animasyonu + kamera ─────────
+const easeIO = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
 /** Önceki kareden bu yana geçen süre (sn). Çerçeve döngüsü istek üzerine çalıştığı için saat animasyon başlarken sıfırlanır (`clock.current = 0`);
  *  ilk kare 0 döner, tek karede en çok 0,12 sn ilerlenir. */
 const frameStep = (clock: React.MutableRefObject<number>): number => {
@@ -1272,7 +1270,7 @@ function Scatter({ away, order, center, origin, children }: { away: boolean; ord
   const dirty = useRef(false);
   const apply = (v: number) => {
     const g = outer.current, s = spin.current; if (!g || !s) return;
-    const e = easeInOutCubic(v);
+    const e = easeIO(v);
     if (e === 0 && !dirty.current) return;
     g.position.copy(fly.dir).multiplyScalar(e); g.visible = e < 0.985;
     s.quaternion.setFromAxisAngle(fly.axis, e * fly.turn); s.scale.setScalar(1 - 0.4 * e);
@@ -1339,7 +1337,7 @@ function CabRig({ goal, axis, onSide }: { goal: CamGoal; /** tek parçanın kal�
   useFrame(() => {
     const a = anim.current, c = ctl.current; if (!a || !c) return;
     a.t = Math.min(1, a.t + frameStep(clock) / 0.7);
-    const e = easeInOutCubic(a.t);
+    const e = easeIO(a.t);
     camera.position.lerpVectors(a.p0, new THREE.Vector3(...goal.pos), e); c.target.lerpVectors(a.t0, new THREE.Vector3(...goal.target), e); c.update();
     if (a.t >= 1) anim.current = null; else invalidate();
   });
@@ -1350,11 +1348,12 @@ function CabRig({ goal, axis, onSide }: { goal: CamGoal; /** tek parçanın kal�
 }
 
 // ───────── Tek parça: kenar hedefleri · vurgular · etiketler ─────────
+const axisOf = (v: Vec3): number => [0, 1, 2].reduce((m, k) => (Math.abs(v[k]) > Math.abs(v[m]) ? k : m), 0);
 /** Kenarın çevresindeki kutu: kenar boyu × dışa / içe `across` × kalınlık + `over`. */
 function edgeBox(part: CabPart, info: PartInfo, e: PartEdge, across: number, over: number, out = 0): { pos: Vec3; size: Vec3 } {
   const size: Vec3 = [0, 0, 0];
-  size[maxAxis(vadd(e.b, e.a, -1))] = e.len + over; size[maxAxis(e.n)] = across; size[part.ax] = info.thick + over;
-  return { pos: vadd(vmid(e.a, e.b), e.n, out), size };
+  size[axisOf(add3(e.b, e.a, -1))] = e.len + over; size[axisOf(e.n)] = across; size[part.ax] = info.thick + over;
+  return { pos: add3([(e.a[0] + e.b[0]) / 2, (e.a[1] + e.b[1]) / 2, (e.a[2] + e.b[2]) / 2], e.n, out), size };
 }
 const LABEL_FONT: React.CSSProperties = { fontFamily: UI_FONT, fontSize: 9, fontWeight: 600, letterSpacing: '0.09em', whiteSpace: 'nowrap', lineHeight: 1 };
 const HALO = '0 0 3px #fbfaf7, 0 0 3px #fbfaf7, 0 0 2px #fbfaf7';
@@ -1388,7 +1387,7 @@ function PartEditLayer({ part, info, ruleOf, cur, hover, active, onHover, onPick
       {active && info.keys.filter(asked).map(key => {
         const e = mainEdgeOf(info, key)!, r = ruleOf(key), on = cur === key, hv = hover === key, name = edgeKeyLabel(key);
         return (
-          <Html key={key} position={vadd(vmid(e.a, e.b), e.n, isNotchKey(key) ? -64 : 74)} center zIndexRange={[30, 40]}>
+          <Html key={key} position={add3([(e.a[0] + e.b[0]) / 2, (e.a[1] + e.b[1]) / 2, (e.a[2] + e.b[2]) / 2], e.n, isNotchKey(key) ? -64 : 74)} center zIndexRange={[30, 40]}>
             <button type="button" data-edge-chip={key} data-band={r.band} data-group={r.group ?? ''} onClick={ev => { stop(ev); onPick(key); }} onPointerDown={stop}
               onMouseEnter={() => onHover(key)} onMouseLeave={() => onHover(null)}
               title={`${name} edge — ${r.band > 0 ? `${fmtBand(r.band)} mm band` : 'no band'} · ${r.group ? `${groupLabel(r.group).toLowerCase()} connectors` : 'no connectors'} · click to pick its row`}
@@ -1422,7 +1421,8 @@ function BarMenu({ tag, cap, items, active, onPick }: { tag: string; cap: string
     if (!open) return;
     const off = (e: PointerEvent) => { if (!box.current?.contains(e.target as Node)) setOpen(false); };
     const key = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); setOpen(false); } };
-    return listen(window, { pointerdown: off, keydown: key }, true);
+    window.addEventListener('pointerdown', off, true); window.addEventListener('keydown', key, true);
+    return () => { window.removeEventListener('pointerdown', off, true); window.removeEventListener('keydown', key, true); };
   }, [open]);
   const cur = items.find(i => i.key === active);
   return (
@@ -1512,7 +1512,7 @@ function RulesCabinet({ scene, selId, selLabel, typeOfKey, rulesOf, paintSig, se
           <directionalLight position={[-1900, 700, 500]} intensity={0.2} />
           <CabRig goal={goal} axis={edit && selPart ? selPart.ax : null} onSide={setSeen} />
           {ghosts.map(g => (
-            <Scatter key={`${template}:${g.label}`} away={edit} order={g.order} origin={center} center={vmid(g.min, g.max)}>
+            <Scatter key={`${template}:${g.label}`} away={edit} order={g.order} origin={center} center={[(g.min[0] + g.max[0]) / 2, (g.min[1] + g.max[1]) / 2, (g.min[2] + g.max[2]) / 2]}>
               <CabinetGhost label={edit ? null : g.label} min={g.min} max={g.max} labelAt={g.labelAt} />
             </Scatter>
           ))}
@@ -1604,23 +1604,6 @@ function BlankNum({ value, onCommit, title, placeholder, limit = 9999, w = 30, f
   );
 }
 type BandRow = LineView;
-/** Dizilim şeridinin işaretleri: orta bağlayıcı · uçlardaki EN AZ bölgeleri · '32 grid' çentikleri. `show` = noktalar çizilebiliyor. */
-function lineMarks(L: LayoutLine | undefined, pos: number[], length: number, kx: number, show = true) {
-  const on = !!L && pos.length > 0 && show;
-  const mid = L && (L.kind === 'ends' || L.kind === 'grid') ? { on: pos.length === 3, from: L.midFrom } : null;
-  const minZone = on && rearIsMin(L!) ? Math.min(Math.max(0, frontIsMin(L!) ? L!.start : L!.end), length) : 0;
-  const frontZone = on && frontIsMin(L!) ? Math.min(Math.max(0, L!.start), length) : 0;
-  const pitch = L?.kind === 'grid' ? (L.pitch > 0 ? L.pitch : 32) : 0;
-  const ticks = on && pitch && pitch * kx >= 3 ? Array.from({ length: Math.floor((length - L!.start) / pitch + 1e-6) + 1 }, (_, i) => L!.start + i * pitch) : [];
-  return { mid, minZone, frontZone, ticks };
-}
-/** Delik giremeyen bölge: taralı dikdörtgen + sınırında kesikli çizgi. */
-const KeepOut = ({ x, w, edge, y, h, fill, opacity }: { x: number; w: number; edge: number; y: number; h: number; fill: string; opacity: number }) => (
-  <g>
-    <rect x={x} y={y} width={w} height={h} fill={fill} opacity={opacity} />
-    <line x1={edge} y1={y} x2={edge} y2={y + h} stroke="#8a8073" strokeWidth={0.9} strokeDasharray="2.5 2" />
-  </g>
-);
 const BAND = { VW: 480, VH: 140, X0: 24, X1: 456, yA: 22, hA: 13, hB: 54, ky: 0.82 } as const;
 /** KENAR ŞERİDİ — birleşime üstten bakış: üstte dayandığı panel (taralı), altında bu panelin kenar bandı; o boyda geçerli her satır kendi
  *  bağlayıcısının renginde, gerçek delik iziyle. Etkin satırın ölçü zinciri altta (baştaki ve sondaki ölçünün altında "fixed" / "min …").
@@ -1633,7 +1616,11 @@ function LayoutBand({ length, ends, rows, active, onPick }: { length: number; en
   // Farklı satırların üst üste gelen noktaları (≤ 9 mm): kırmızı halka.
   const clash = pos.flatMap((list, i) => list.filter(d => pos.some((o, j) => j !== i && o.some(x => Math.abs(x - d) < 9))));
   const chain = act ? [0, ...actPos, length] : [];
-  const { mid, minZone, frontZone, ticks } = lineMarks(L, actPos, length, kx);
+  const mid = L && (L.kind === 'ends' || L.kind === 'grid') ? { on: actPos.length === 3, from: L.midFrom } : null;
+  const minZone = L && rearIsMin(L) && actPos.length ? Math.min(Math.max(0, frontIsMin(L) ? L.start : L.end), length) : 0;
+  const frontZone = L && frontIsMin(L) && actPos.length ? Math.min(Math.max(0, L.start), length) : 0;
+  const pitch = L?.kind === 'grid' ? (L.pitch > 0 ? L.pitch : 32) : 0;
+  const ticks = L && pitch && actPos.length && pitch * kx >= 3 ? Array.from({ length: Math.floor((length - L.start) / pitch + 1e-6) + 1 }, (_, i) => L.start + i * pitch) : [];
   const total = pos.reduce((n, list) => n + list.length, 0), rear = actPos.length ? length - actPos[actPos.length - 1] : 0;
   const note = !rows.length ? 'no rule applies to this joint length'
     : clash.length ? 'two connectors overlap'
@@ -1655,8 +1642,18 @@ function LayoutBand({ length, ends, rows, active, onPick }: { length: number; en
       {/* dayandığı panel (taralı) + bu panelin kenar bandı */}
       <rect x={X0 - 10} y={yA} width={X1 - X0 + 20} height={hA} fill="#f4efe6" /><rect x={X0 - 10} y={yA} width={X1 - X0 + 20} height={hA} fill="url(#yago-band-hatch)" />
       <rect x={X0} y={yJ} width={X1 - X0} height={hB} fill="url(#yago-band-fade)" />
-      {frontZone > 0 && <KeepOut x={X0} w={frontZone * kx} edge={xOf(frontZone)} y={yJ} h={hB - 22} fill="url(#yago-band-keepout)" opacity={0.7} />}
-      {minZone > 0 && <KeepOut x={xOf(length - minZone)} w={minZone * kx} edge={xOf(length - minZone)} y={yJ} h={hB - 22} fill="url(#yago-band-keepout)" opacity={0.7} />}
+      {frontZone > 0 && (
+        <g>
+          <rect x={X0} y={yJ} width={frontZone * kx} height={hB - 22} fill="url(#yago-band-keepout)" opacity={0.7} />
+          <line x1={xOf(frontZone)} y1={yJ} x2={xOf(frontZone)} y2={yJ + hB - 22} stroke="#8a8073" strokeWidth={0.9} strokeDasharray="2.5 2" />
+        </g>
+      )}
+      {minZone > 0 && (
+        <g>
+          <rect x={xOf(length - minZone)} y={yJ} width={minZone * kx} height={hB - 22} fill="url(#yago-band-keepout)" opacity={0.7} />
+          <line x1={xOf(length - minZone)} y1={yJ} x2={xOf(length - minZone)} y2={yJ + hB - 22} stroke="#8a8073" strokeWidth={0.9} strokeDasharray="2.5 2" />
+        </g>
+      )}
       {ticks.map((d, i) => <line key={`t${i}`} x1={xOf(d)} y1={yJ} x2={xOf(d)} y2={yJ + 3.5} stroke="#a89f92" strokeWidth={0.7} />)}
       <path d={`M${X0} ${yJ + hB - 6}V${yJ}H${X1}V${yJ + hB - 6}`} fill="none" stroke={PT.stroke} strokeWidth={1.2} />
       {rows.map((r, ri) => {
@@ -1934,14 +1931,20 @@ function LaneTrack({ view, length, selected, clash, onPatch }: { view: LineView;
     onPatch({ points: [...L.points, { from, d: clampPointD(from, pointD(from, mm, length), length) }] });
   };
   const chain = pos.length ? [0, ...pos, length] : [];
-  const { mid, minZone, frontZone, ticks } = lineMarks(L, pos, length, kx, !centred);
+  const mid = L.kind === 'ends' || L.kind === 'grid' ? { on: pos.length === 3, from: L.midFrom } : null;
+  const minZone = rearIsMin(L) && pos.length && !centred ? Math.min(Math.max(0, frontIsMin(L) ? L.start : L.end), length) : 0;
+  const frontZone = frontIsMin(L) && pos.length && !centred ? Math.min(Math.max(0, L.start), length) : 0;
+  const pitch = L.kind === 'grid' ? (L.pitch > 0 ? L.pitch : 32) : 0;
+  const ticks = pitch && pos.length && !centred && pitch * kx >= 3 ? Array.from({ length: Math.floor((length - L.start) / pitch + 1e-6) + 1 }, (_, i) => L.start + i * pitch) : [];
   const note = !view.conn ? 'pick a connector' : !pos.length ? 'nothing fits on this length' : centred ? 'centred — the end distances do not fit' : '';
   return (
     <svg ref={svg} viewBox={`0 0 ${VW} ${VH}`} className="block w-full select-none" style={{ fontFamily: UI_FONT, touchAction: 'none', cursor: grab ? 'grabbing' : undefined }}
       onPointerMove={move} onPointerUp={drop} onPointerCancel={drop}>
       <rect x={X0} y={yT} width={X1 - X0} height={hS} fill={selected ? '#f6ecd9' : PT.fill} />
-      {frontZone > 0 && <KeepOut x={X0} w={frontZone * kx} edge={xOf(frontZone)} y={yT} h={hS} fill="url(#yago-lane-keepout)" opacity={0.75} />}
-      {minZone > 0 && <KeepOut x={xOf(length - minZone)} w={minZone * kx} edge={xOf(length - minZone)} y={yT} h={hS} fill="url(#yago-lane-keepout)" opacity={0.75} />}
+      {frontZone > 0 && <rect x={X0} y={yT} width={frontZone * kx} height={hS} fill="url(#yago-lane-keepout)" opacity={0.75} />}
+      {frontZone > 0 && <line x1={xOf(frontZone)} y1={yT} x2={xOf(frontZone)} y2={yT + hS} stroke="#8a8073" strokeWidth={0.9} strokeDasharray="2.5 2" />}
+      {minZone > 0 && <rect x={xOf(length - minZone)} y={yT} width={minZone * kx} height={hS} fill="url(#yago-lane-keepout)" opacity={0.75} />}
+      {minZone > 0 && <line x1={xOf(length - minZone)} y1={yT} x2={xOf(length - minZone)} y2={yT + hS} stroke="#8a8073" strokeWidth={0.9} strokeDasharray="2.5 2" />}
       {ticks.map((d, i) => <line key={`t${i}`} x1={xOf(d)} y1={yT} x2={xOf(d)} y2={yT + 3.5} stroke="#a89f92" strokeWidth={0.7} />)}
       <rect x={X0} y={yT} width={X1 - X0} height={hS} fill="none" stroke={PT.stroke} strokeWidth={1} rx={1} />
       {canAdd && <rect x={X0} y={yT - 2} width={X1 - X0} height={hS + 4} fill="transparent" style={{ cursor: 'copy' }} onClick={e => { stop(e); addAt(e); }}><title>Click to add a connector here</title></rect>}
@@ -2370,9 +2373,9 @@ function ConnectorLayoutsPanel({ draft, setDraft }: { draft: ConnectorLayoutSet 
                       <span className="min-w-0 flex-1 truncate text-[11.5px] font-medium text-stone-700">{l.name}</span>
                       <span className={`shrink min-w-0 truncate ${MUTED}`}>{layoutSetSummary(l, connectors)}</span>
                       <span className={`shrink-0 ${MUTED}`} title="Default set of its group, or the number of panels that chose this set by hand (Assembly)">· {isDef ? 'default' : uses ? `${uses} panel${uses === 1 ? '' : 's'}` : 'not chosen'}</span>
-                      <IconBtn icon={Pencil} title="Edit" onClick={() => setDraft(editableLayoutSet(l))} />
-                      <IconBtn icon={Copy} title="Duplicate" onClick={() => void saveLayoutSet({ ...cloneLayoutSet(l), id: newLayoutSet().id, name: `${l.name} copy`, isDefault: undefined, createdAt: Date.now() })} />
-                      <IconBtn icon={Trash2} title={isDef ? 'Delete — panels fall back to the next set of this group' : 'Delete — panels that chose it go back to the default set'} onClick={() => void deleteLayoutSet(l.id)} danger />
+                      <button type="button" title="Edit" onClick={() => setDraft(editableLayoutSet(l))} className={ICON_BTN}><Pencil size={12} strokeWidth={1.9} /></button>
+                      <button type="button" title="Duplicate" onClick={() => void saveLayoutSet({ ...cloneLayoutSet(l), id: newLayoutSet().id, name: `${l.name} copy`, isDefault: undefined, createdAt: Date.now() })} className={ICON_BTN}><Copy size={12} strokeWidth={1.9} /></button>
+                      <button type="button" title={isDef ? 'Delete — panels fall back to the next set of this group' : 'Delete — panels that chose it go back to the default set'} onClick={() => void deleteLayoutSet(l.id)} className={DEL_BTN}><Trash2 size={12} strokeWidth={1.9} /></button>
                     </div>
                   );
                 })}
@@ -2537,7 +2540,8 @@ function PanelRulesPanel({ onEditLayout }: { /** seti Connector layout bölümü
   useEffect(() => {
     if (!edit) return;
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && !(e.target instanceof HTMLInputElement)) exitEdit(); };
-    return listen(window, { keydown: onKey });
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
   }, [edit]);
   /** Kenar seçimi (tablo satırı ya da parçadaki kenar): kenar öteki ikiz parçadaysa görünüm ona geçer; aynı kenara tekrar tık seçimi kaldırır. */
   const pickEdge = (k: string | null) => {
@@ -2831,7 +2835,7 @@ function JointCamera({ surface }: { surface: ConnSurface }) {
 }
 /** Temsili panel: ahşap tonunda kutu + kenar çizgileri + harf (A / B). Saydam (hayalet) panel ışına yanıt vermez. */
 function JointPanel({ min, max, color, ghost, letter, sub, labelAt }: { min: Vec3; max: Vec3; color: string; ghost: boolean; letter: string; sub: string; labelAt: Vec3 }) {
-  const size: Vec3 = [max[0] - min[0], max[1] - min[1], max[2] - min[2]], center: Vec3 = vmid(min, max);
+  const size: Vec3 = [max[0] - min[0], max[1] - min[1], max[2] - min[2]], center: Vec3 = [(min[0] + max[0]) / 2, (min[1] + max[1]) / 2, (min[2] + max[2]) / 2];
   const edges = useMemo(() => new THREE.EdgesGeometry(new THREE.BoxGeometry(size[0], size[1], size[2])), [size[0], size[1], size[2]]);   // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => edges.dispose(), [edges]);
   return (
@@ -2938,7 +2942,7 @@ function ConnPartMesh({ part, tB, color, selected, pickable, onClick }: { part: 
   return (
     <mesh geometry={g.geo} position={p} quaternion={q} castShadow raycast={pickable ? MESH_RAY : NO_RAY}
       onClick={e => { e.stopPropagation(); onClick(); }}
-      {...cursorProps(gl)}>
+      onPointerOver={e => { e.stopPropagation(); gl.domElement.style.cursor = 'pointer'; }} onPointerOut={() => { gl.domElement.style.cursor = ''; }}>
       <meshStandardMaterial color={color} roughness={0.5} metalness={0.15} emissive={selected ? SEL : '#000000'} emissiveIntensity={selected ? 0.3 : 0} />
     </mesh>
   );
@@ -3008,7 +3012,12 @@ function JointPreview({ conn, tA, tB, active, onActive, mode, onMode, holeRadius
   sel: string | null; onSel: (id: string | null) => void; onAddHole: (along: number, across: number) => void; onPlace: (along: number, across: number) => void; layers: AccessoryLayer[];
 }) {
   const box = useRef<HTMLDivElement>(null);
-  useWheelLock(box);
+  useEffect(() => {
+    const el = box.current; if (!el) return;
+    const onWheel = (e: WheelEvent) => e.preventDefault();
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, []);
   const R = JOINT_R;
   return (
     <div ref={box} onContextMenu={e => e.preventDefault()} className="relative w-full rounded-[9px] overflow-hidden ring-1 ring-[#e3ddd4]"
@@ -3216,7 +3225,8 @@ function SketchPad({ op, conn, tB, onShapes, onDone }: { op: ConnOp; conn: Conne
       const k = Math.max(0.3, Math.min(60, v.k * (e.deltaY < 0 ? 1.15 : 1 / 1.15))), m = toModel(sx, sy, v, s);
       setView({ k, cx: m.x - (sx - s.w / 2) / k, cy: m.y - ySignRef.current * (sy - s.h / 2) / k });
     };
-    return listen(el, { wheel: onWheel }, { passive: false });
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const removeSel = () => { const i = st.current.selIdx; if (i == null) return; onShapes(st.current.shapes.filter((_, k) => k !== i)); setSelIdx(null); };
@@ -3231,7 +3241,7 @@ function SketchPad({ op, conn, tB, onShapes, onDone }: { op: ConnOp; conn: Conne
       else if (!inOwn && !e.ctrlKey && !e.metaKey && /^[0-9@.,\-c]$/i.test(e.key)) input.current?.focus({ preventScroll: true });
       else if (!inOwn && e.key === 'Enter') { e.preventDefault(); typedRef.current(); }
     };
-    return listen(window, { keydown: onKey });
+    window.addEventListener('keydown', onKey); return () => window.removeEventListener('keydown', onKey);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   // ── çizim ──
@@ -3467,7 +3477,7 @@ function ConnectorEditor({ draft, setDraft, onSave, onCancel, layers }: {
       if (e.key === 'Escape') { setMode('none'); setPlaceId(null); }
       else if ((e.key === 'Delete' || e.key === 'Backspace') && ref.current.sel && tag !== 'input' && tag !== 'select' && tag !== 'textarea') { e.preventDefault(); removeSelected(); }
     };
-    return listen(window, { keydown: onKey });
+    window.addEventListener('keydown', onKey); return () => window.removeEventListener('keydown', onKey);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   useEscapeOwner('connector-tool', mode !== 'none' || !!drawId);
@@ -3602,8 +3612,8 @@ function ConnectorsPanel({ draft, setDraft, keepModels }: { draft: Connector | n
                     <span className="min-w-0 flex-1 truncate text-[11.5px] font-medium text-stone-700">{c.name}</span>
                     <span className={`shrink-0 ${MUTED}`}>{connSummary(c)}</span>
                     <span className={`shrink-0 ${MUTED}`} title="Connector layouts that place this connector (Accessories › Connector layout)">· {uses ? `${uses} layout${uses === 1 ? '' : 's'}` : 'unused'}</span>
-                    <IconBtn icon={Pencil} title="Edit" onClick={() => setDraft(cloneConnector(c))} />
-                    <IconBtn icon={Trash2} title={uses ? 'Delete — the layout rules that use it are left without a connector' : 'Delete'} onClick={() => void deleteConnector(c.id).then(() => pruneUnusedAccessoryModels(keepModels))} danger />
+                    <button type="button" title="Edit" onClick={() => setDraft(cloneConnector(c))} className={ICON_BTN}><Pencil size={12} strokeWidth={1.9} /></button>
+                    <button type="button" title={uses ? 'Delete — the layout rules that use it are left without a connector' : 'Delete'} onClick={() => void deleteConnector(c.id).then(() => pruneUnusedAccessoryModels(keepModels))} className={DEL_BTN}><Trash2 size={12} strokeWidth={1.9} /></button>
                   </div>
                 );
               })}
@@ -4193,9 +4203,9 @@ function DrawerBoxesPanel() {
                   <span className="max-w-full truncate text-[12px] font-semibold text-stone-800">{bx.name}</span>
                   <span className={`max-w-full truncate ${MUTED}`}>{DRAWER_TYPE_LABEL[bx.config.type]} · {drawerSummary(normalizeDrawerConfig(bx.config))} · {fmt1(bx.size.w)} × {fmt1(bx.size.h)} × {fmt1(bx.size.d)}</span>
                 </button>
-                <IconBtn icon={Pencil} title="Edit in the workshop" onClick={() => void open({ boxId: bx.id })} />
-                <IconBtn icon={Copy} title="Duplicate" onClick={() => void duplicateDrawerBox(bx.id)} />
-                <IconBtn icon={Trash2} title="Delete" onClick={() => void deleteDrawerBox(bx.id)} danger />
+                <button type="button" title="Edit in the workshop" onClick={() => void open({ boxId: bx.id })} className={ICON_BTN}><Pencil size={12} strokeWidth={1.9} /></button>
+                <button type="button" title="Duplicate" onClick={() => void duplicateDrawerBox(bx.id)} className={ICON_BTN}><Copy size={12} strokeWidth={1.9} /></button>
+                <button type="button" title="Delete" onClick={() => void deleteDrawerBox(bx.id)} className={DEL_BTN}><Trash2 size={12} strokeWidth={1.9} /></button>
               </div>
             ))}
           </div>
@@ -4390,7 +4400,7 @@ function StageSlab({ min, max, color, line = RS.boxLine, opacity = 1 }: { min: V
   if (sx <= 0.05 || sy <= 0.05 || sz <= 0.05) return null;
   const ghost = opacity < 1;
   return (
-    <group position={vmid(min, max)}>
+    <group position={[(min[0] + max[0]) / 2, (min[1] + max[1]) / 2, (min[2] + max[2]) / 2]}>
       <mesh geometry={geo} raycast={noRay} renderOrder={ghost ? 4 : 0}>
         <meshStandardMaterial key={ghost ? 'ghost' : 'solid'} color={color} roughness={0.9} metalness={0} transparent={ghost} opacity={opacity} depthWrite={!ghost} polygonOffset polygonOffsetFactor={1} polygonOffsetUnits={1} />
       </mesh>
@@ -4569,7 +4579,7 @@ function RailStageScene({ rail, size, step, look, hint, onHint, onPatch, showDoo
           <group key={h.id} position={[hx, rail.screwY, -h.z]}>
             <mesh rotation={[0, Math.PI / 2, 0]} renderOrder={12} {...(holes ? {
               onClick: (e: ThreeEvent<MouseEvent>) => { e.stopPropagation(); onSelectHole(cur ? null : h.id); },
-              ...cursorProps(gl),
+              onPointerOver: (e: ThreeEvent<PointerEvent>) => { e.stopPropagation(); gl.domElement.style.cursor = 'pointer'; }, onPointerOut: () => { gl.domElement.style.cursor = ''; },
             } : { raycast: noRay })}>
               <circleGeometry args={[hr + (holes ? 1.6 : 0.4), 28]} /><meshBasicMaterial color={cur ? SEL : on ? '#f4f1ec' : '#8e959c'} depthTest={!holes} transparent opacity={on || cur ? 1 : 0.9} />
             </mesh>
@@ -4627,7 +4637,12 @@ function RailStage({ rail, size, step, hint, onHint, onPatch, onSelectSize, selH
   const box = useRef<HTMLDivElement>(null), rig = useRef<StageRigApi | null>(null);
   const [pick, setPick] = useState<{ step: RailStep; look: StageLook; n: number } | null>(null);
   const [ortho, setOrtho] = useState(false), [showDoor, setShowDoor] = useState(true), [showBox, setShowBox] = useState(true);
-  useWheelLock(box);
+  useEffect(() => {
+    const el = box.current; if (!el) return;
+    const onWheel = (e: WheelEvent) => e.preventDefault();
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, []);
   // Elle seçilen bakış yalnız o adımda geçerlidir; adım değişince adımın kendi bakışına dönülür.
   const look = pick && pick.step === step ? pick.look : STEP_LOOK[step];
   const L = size?.length ?? 450, n = stageNums(rail, L, step), view = stageView(look, step, n, rail);
@@ -4816,7 +4831,7 @@ function DrawerRailEditor({ draft, setDraft, onSave, onCancel, layers }: {
       const tag = (document.activeElement?.tagName ?? '').toLowerCase();
       if ((e.key === 'Delete' || e.key === 'Backspace') && selRef.current.hole && tag !== 'input' && tag !== 'select' && tag !== 'textarea') { e.preventDefault(); removeHole(selRef.current.hole); }
     };
-    return listen(window, { keydown: onKey });
+    window.addEventListener('keydown', onKey); return () => window.removeEventListener('keydown', onKey);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   useEffect(() => { if (step !== 'holes') setSelHole(null); }, [step]);
@@ -5002,9 +5017,9 @@ function DrawerRailsPanel({ draft, setDraft }: { draft: DrawerRail | null; setDr
                     <span className="max-w-full truncate text-[12px] font-semibold text-stone-800">{r.name}</span>
                     <span className={`max-w-full truncate ${MUTED}`}>{RAIL_TYPE_LABEL[r.type]} · {railSummary(r)}{used ? ` · in ${used} drawer${used === 1 ? '' : 's'}` : ''}</span>
                   </button>
-                  <IconBtn icon={Pencil} title="Edit" onClick={() => setDraft(normalizeRail(JSON.parse(JSON.stringify(r)) as DrawerRail))} />
-                  <IconBtn icon={Copy} title="Duplicate" onClick={() => void duplicateDrawerRail(r.id)} />
-                  <IconBtn icon={Trash2} title={used ? `Delete — also removes the ${used} drawer${used === 1 ? '' : 's'} that use it` : 'Delete'} onClick={() => void deleteDrawerRail(r.id)} danger />
+                  <button type="button" title="Edit" onClick={() => setDraft(normalizeRail(JSON.parse(JSON.stringify(r)) as DrawerRail))} className={ICON_BTN}><Pencil size={12} strokeWidth={1.9} /></button>
+                  <button type="button" title="Duplicate" onClick={() => void duplicateDrawerRail(r.id)} className={ICON_BTN}><Copy size={12} strokeWidth={1.9} /></button>
+                  <button type="button" title={used ? `Delete — also removes the ${used} drawer${used === 1 ? '' : 's'} that use it` : 'Delete'} onClick={() => void deleteDrawerRail(r.id)} className={DEL_BTN}><Trash2 size={12} strokeWidth={1.9} /></button>
                 </div>
               );
             })}
@@ -5225,8 +5240,8 @@ function DrawerPanel({ fit, open, anchor }: { fit: DrawerFit; open: boolean; anc
     if (!menu) return;
     const down = (e: PointerEvent) => { if (!(e.target as HTMLElement | null)?.closest?.('[data-fit-col]')) setMenu(null); };
     const key = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); e.preventDefault(); setMenu(null); } };
-    const off = listen(document, { pointerdown: down }, true), offKey = listen(window, { keydown: key }, true);
-    return () => { off(); offKey(); };
+    document.addEventListener('pointerdown', down, true); window.addEventListener('keydown', key, true);
+    return () => { document.removeEventListener('pointerdown', down, true); window.removeEventListener('keydown', key, true); };
   }, [menu]);
   useEffect(() => { if (!open) setMenu(null); }, [open]);
   const [, setTick] = useState(0);
@@ -5474,8 +5489,8 @@ export function AccessoriesPanel() {
                   <div key={lm.id} className={ROW}>
                     <span className="min-w-0 flex-1 truncate text-[11.5px] font-medium text-stone-700">{lm.name}</span>
                     {d && <span className={`shrink-0 ${MUTED}`}>H {fmt1(d.height)} · Ø {fmt1(d.diameter)}{nh ? ` · ${nh} hole${nh === 1 ? '' : 's'}` : ''}</span>}
-                    <IconBtn icon={Pencil} title="Edit" onClick={() => setLegDraft({ ...lm, parts: [...lm.parts], holes: [...(lm.holes ?? [])] })} />
-                    <IconBtn icon={Trash2} title="Delete" onClick={() => void deleteLegModel(lm.id).then(() => pruneUnusedAccessoryModels(connKeep))} danger />
+                    <button type="button" title="Edit" onClick={() => setLegDraft({ ...lm, parts: [...lm.parts], holes: [...(lm.holes ?? [])] })} className={ICON_BTN}><Pencil size={12} strokeWidth={1.9} /></button>
+                    <button type="button" title="Delete" onClick={() => void deleteLegModel(lm.id).then(() => pruneUnusedAccessoryModels(connKeep))} className={DEL_BTN}><Trash2 size={12} strokeWidth={1.9} /></button>
                   </div>
                 );
               })}
@@ -5493,8 +5508,8 @@ export function AccessoriesPanel() {
                   <div key={p.id} className={ROW}>
                     <span className="min-w-0 flex-1 truncate text-[11.5px] font-medium text-stone-700">{p.name}</span>
                     <span className={`shrink-0 ${MUTED}`}>{lm ? lm.name : 'no model'} · {L.count} legs · {fmt1(L.side)} / {fmt1(L.front)} / {fmt1(L.rear)} · H {fmt1(p.height)}</span>
-                    <IconBtn icon={Pencil} title="Edit" onClick={() => setPresetDraft({ ...p })} />
-                    <IconBtn icon={Trash2} title="Delete" onClick={() => void deleteLegPreset(p.id).then(() => syncPlinthSetsUsingPreset(null))} danger />
+                    <button type="button" title="Edit" onClick={() => setPresetDraft({ ...p })} className={ICON_BTN}><Pencil size={12} strokeWidth={1.9} /></button>
+                    <button type="button" title="Delete" onClick={() => void deleteLegPreset(p.id).then(() => syncPlinthSetsUsingPreset(null))} className={DEL_BTN}><Trash2 size={12} strokeWidth={1.9} /></button>
                   </div>
                 );
               })}
