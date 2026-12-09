@@ -4866,7 +4866,7 @@ function DrawerWorkshopLayer() {
    Akış: 'pick' — çekmece kapaklarının üstünde tıklanır kutular (1. tık blok, 2. tık tek kapak) · 'setup' — kamera çekmeceye YANDAN bakar
    (kapak solda, arka sağda: kenar çubuğundaki kesitle aynı bakış), görünüm X-ray olur, ray + kasa + delikler hayalet olarak önizlenir.
    Akış kapanınca kamera ve görünüm kipi eski haline döner. */
-const RAIL_METAL = '#9aa1a8', FIT_INK = '#ea580c', FIT_BOX = '#0d9488';
+const RAIL_METAL = '#5b6b7e', FIT_INK = '#ea580c', FIT_BOX = '#0d9488';
 /** 3B ÖLÇÜ (sahnenin içinde): `a`–`b` arası ölçü — uzatma çizgileri `off` kadar dışarı taşınır, ölçü çizgisinin ortasında değer rozeti durur.
  *  `onCommit` verilirse rozet TIKLANIR ve değer yerinde yazılır (Enter / dışarı tık = uygula, Esc = vazgeç). `muted` = yalnız bilgi (yazılmaz).
  *  Çizgiler ve rozet her şeyin üstünde çizilir (derinlik testi kapalı). Ana sahne (çekmece yerleştirme) ve ray düzenleyicinin sahnesi ortak kullanır. */
@@ -4924,7 +4924,9 @@ export function SceneDim({ a, b, off, letter, label, value, text, on, muted, onH
 }
 function RailPair({ rail, size, rails, color, ghost }: { rail: DrawerRail; size: RailSize; rails: DrawerSolve['rails']; color: string; ghost?: boolean }) {
   // Ray hep tipin temsili profilidir (dik kanat + taşıyıcı + kızak); sıfırı = demirin en altı, yan panelin iç yüzünde.
-  const mesh = railProfileNow(rail, size.length);
+  // iki rayın sıfırları arası = dolabın iç genişliği: gizli çekmecenin ön parçası iki yandan ortaya uzanır
+  const lw = rails.length > 1 ? Math.hypot(rails[1].zero[0] - rails[0].zero[0], rails[1].zero[2] - rails[0].zero[2]) : undefined;
+  const mesh = railProfileNow(rail, size.length, rail, lw);
   const mats = useMemo(() => rails.map(r => new THREE.Matrix4().fromArray(r.m)), [rails]);
   const mat = <meshStandardMaterial color={ghost ? FIT_INK : color} roughness={0.45} metalness={ghost ? 0 : 0.35} side={THREE.DoubleSide} transparent={!!ghost} opacity={ghost ? 0.9 : 1} depthTest={!ghost} depthWrite={!ghost} />;
   return (

@@ -24,7 +24,7 @@ import { isInteriorPanel, isInteriorVf, makeInsideMeshTest, mergeRegionBoxes, re
 import { edgeGapsOf, isDoorPanel, isDoorVf, recalculateDoorVfs, syncDoorGroups } from './DoorService';
 import { backGrooveCuttersFor, backNailStampFor, backStackAt, isBackPanel, isBackVf, recalculateBackVfs, syncBackGroups } from './BackService';
 import { isPlinthVf, plinthBoxOf, plinthHoleCuttersFor, plinthLegBoxes, plinthSetsOf } from './PlinthService';
-import { drawerHoleCuttersFor, syncDrawerUnits } from './DrawerService';
+import { drawerHoleCuttersFor, drawerThinCuttersFor, syncDrawerUnits } from './DrawerService';
 import { type HoleCutter, holeCutterBox, panelHoleRecord } from './AccessoryService';
 import { type ConnSolidCut, type ConnUnitCut, connectorCutSig, connectorCutsFor, holeSpec, panelNameOf, unitSpec } from './ConnectorService';
 import {
@@ -2579,7 +2579,8 @@ async function rebuildOnce(parentShapeId: string, opts?: RebuildOpts): Promise<v
       const doorOnly = isDoorPanel(panel), doorHoles = groove && doorOnly ? drawerHoleCuttersFor(panel) : [];
       if (groove && doorOnly && !doorHoles.length) _accSig.set(panel.id, { sig: '', pb: null });
       if (groove && (doorOnly ? doorHoles.length > 0 : !isSheetPanel(panel) || isBackPanel(panel))) {
-        const boxes = isRotated || doorOnly ? [] : mergeGrooveCutters(backGrooveCuttersFor(panel));
+        // + çekmece tabanının inceltme kademesi (metal yanaklı ray, taban yanağın kabul ettiğinden kalın)
+        const boxes = isRotated || doorOnly ? [] : mergeGrooveCutters([...backGrooveCuttersFor(panel), ...drawerThinCuttersFor(panel)]);
         // Bağlayıcılar: bu panelin B (uç + yüz) ya da A (temas yüzü) olduğu birleşimlerin delikleri + pocket / line katıları.
         const conn: ReturnType<typeof connectorCutsFor> = doorOnly ? { holes: [], solids: [], units: [], loose: { holes: [], solids: [] } } : connectorCutsFor(panel);
         _connSig.set(panel.id, conn.holes.length || conn.solids.length ? `${conn.holes.map(h => h.key).join(';')}~${conn.solids.map(c => c.key).join(';')}` : '');

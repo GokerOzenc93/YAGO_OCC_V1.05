@@ -811,7 +811,12 @@ export interface DrawerRail {
    *  ortak. Her iki yanda aynalı delinir. */ frontHoles: RailFrontHole[]; frontD: number; frontDepth: number;
   /** METAL: BORDÜR (reling) — adet = liste boyu (0 / 1 / 2). Her bordürün kapaktaki deliği: `y` = yanağın alt kenarından; yandan mesafe, çap ve
    *  derinlik ortak. Bordür temsili çubuk olarak çizilir (kapaktan arka panele). */ galleries: RailGallery[]; galleryX: number; galleryD: number; galleryDepth: number;
+  /** METAL: yanağın KABUL ETTİĞİ taban kalınlığı (çoğu sistemde 16). Taban (`bottomT`, varsayılan 18) bundan kalınsa iki yan kenarı ALT yüzden
+   *  fark kadar İNCELTİLİR (kademe frezesi, her kenardan `thinW` genişliğinde): tabanın üstü ve yanaktaki yeri değişmez, ortası aşağı sarkar. */ fitT: number; thinW: number;
+  /** METAL: GİZLİ (iç) ÇEKMECE — kapağa bağlanmaz, kapağın `innerBack` gerisinde durur; önünde metal ÖN PARÇA vardır: 'front' = kapalı ön parça ·
+   *  'gallery' = alçak ön parça + üstünde enine bordür. Ön parçanın yüksekliği (yanağın alt kenarından) ve kalınlığı. */ inner: RailInner; innerBack: number; innerH: number; innerT: number;
 }
+export type RailInner = 'none' | 'front' | 'gallery';
 export type RailBackJoin = 'on' | 'behind';
 export interface RailFrontHole { id: string; x: number; y: number }
 export interface RailGallery { id: string; y: number }
@@ -819,6 +824,7 @@ export interface RailGallery { id: string; y: number }
 export const RAIL_METAL_NONE = {
   sideH: 84, sideDrop: 0, backH: 84, backJoin: 'on' as RailBackJoin, frontHoles: [] as RailFrontHole[], frontD: 10, frontDepth: 12,
   galleries: [] as RailGallery[], galleryX: 15.5, galleryD: 10, galleryDepth: 12,
+  fitT: 16, thinW: 12, inner: 'none' as RailInner, innerBack: 20, innerH: 84, innerT: 12,
 };
 /** DOLABA YERLEŞMİŞ ÇEKMECE: bir çekmece kapağının (kapak ağacı yaprağı) arkasındaki ray çifti + kasa. Yer ve ölçü her üretimde dolaptan
  *  yeniden çözülür (DrawerService.solveDrawerUnit); kasa sahnede ayrı bir gövdedir (`bodyId`, parametresinde `drawerUnitId`). */
@@ -851,7 +857,8 @@ export const DRAWER_RAIL_DEFAULTS: Record<DrawerRailType, Omit<DrawerRail, 'id' 
     hook: { ...RAIL_HOOK_OFF, on: true }, ...RAIL_TELE_NONE, ...RAIL_METAL_NONE },
   // Metal yanaklı (Blum TANDEMBOX M ölçüleri): taban = iç ölçü − 75, arka = iç ölçü − 87, taban boyu = ray − 24 ve arka tabanın ARKASINDA
   // (kasa boyu = ray − 8); yanak 83.6, arka 84 (çekmece yüksekliği sabit); kapağa Ø10 × 12 iki delik, yandan 15.5; arkada 3.
-  metal: { type: 'metal', railH: 40, screwY: 26, holeD: 5, holeDepth: 12, panelT: 16, bottomT: 16, setback: 3, lift: 13, boxShorter: 8, safety: 3, sideGap: 5, grooveStart: 13, bottomGap: 37.5, backGap: 43.5, bottomShorter: 0, hook: RAIL_HOOK_OFF, ...RAIL_TELE_NONE,
+  // Taban ve arka 18 mm (atölyenin levhası); yanak 16 mm kabul eder → taban kenarları 2 mm inceltilir. Kasa boyu = ray − 24 + arka (18) = ray − 6.
+  metal: { type: 'metal', railH: 40, screwY: 26, holeD: 5, holeDepth: 12, panelT: 18, bottomT: 18, setback: 3, lift: 13, boxShorter: 6, safety: 3, sideGap: 5, grooveStart: 13, bottomGap: 37.5, backGap: 43.5, bottomShorter: 0, hook: RAIL_HOOK_OFF, ...RAIL_TELE_NONE,
     ...RAIL_METAL_NONE, sideH: 83.6, backH: 84, backJoin: 'behind', frontHoles: [{ id: 'fh1', x: 15.5, y: 47.5 }, { id: 'fh2', x: 15.5, y: 79.5 }] },
   // Teleskopik (bilyalı, yandan): 45 × 12.7 mm profil; kasa = iç ölçü − 26 (her yanda 13), kasa boyu = ray boyu, ray dolabın önünden 2 mm geride,
   // arkada en az 3 (Samet SO Class kılavuzu; Hettich KA 5632: 46 × 12.7, KT = NL + 4). Vidalar rayın merkez hattında; iz deliği Ø3.

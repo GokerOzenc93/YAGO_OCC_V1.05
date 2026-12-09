@@ -51,7 +51,7 @@ import {
   drawerSamplesNeeded, ensureDrawerSamples, setFitPicks, fitAnchor, fitFrontsOf, fitPlanOf,
   newDrawerRail, newRailHole, newRailSize, nextRailHole, normalizeRail, pickFitRail, placeDrawers, railSummary,
   railWithType, saveDrawerRail, solveDrawerFit,
-  type RailPt, type RailSectionPart, RAIL_METAL_SIDE_H, RAIL_SHEET, railFixedBoxH, railSideY0, railDoorHoles, railCarrierX, railHoleOn, railHolesFor, railPartGeometry, railRuleOn, railSection,
+  type RailPt, type RailSectionPart, RAIL_METAL_SIDE_H, RAIL_SHEET, railFixedBoxH, railSideY0, railDoorHoles, railThin, railExtras, railCarrierX, railHoleOn, railHolesFor, railPartGeometry, railRuleOn, railSection,
   RAIL_TYPES, railDrop, railScrewY, drawerFrontFixNote, drawerFrontFixPoints, setDrawerFrontFix,
 } from './DrawerService';
 import { SceneDim, ViewCube } from './Scene';
@@ -4287,12 +4287,14 @@ function DrawerBoxesPanel() {
      5 ray ve vida delikleri (yandan: rayın metalinin yüksekliği, vida hattı, delikler METALİN ÜSTÜNDE; her delik "şu boydan uzun raylarda").
    Yön küpünde bir yüze tıklanınca kamera kendiliğinden ortografiğe geçer, elle döndürülüp bırakılınca perspektife döner (ana sahnedeki kural). */
 const RL = {
-  panel: '#f7f2e8', panelLine: '#d9cfbe', back: '#e6dac6', door: '#0d9488', rail: '#b7bec6', railLine: '#727a83', ink: '#57534e', mute: '#a39b91',
-  dim: '#8f877c', sel: '#ea580c', hole: '#2b2622', box: '#f1e7d3', boxLine: '#8a8073', metal: '#dfe3e7', metalLine: '#8b939b',
+  panel: '#f7f2e8', panelLine: '#d9cfbe', back: '#e6dac6', door: '#0d9488', rail: '#8ea4ba', railLine: '#34495e', ink: '#57534e', mute: '#a39b91',
+  dim: '#8f877c', sel: '#ea580c', hole: '#2b2622', box: '#f1e7d3', boxLine: '#8a8073', metal: '#cfdbe7', metalLine: '#587088',
 } as const;
-/** Sahnedeki parça renkleri. Taşıyıcı çelik koyu, kızak açık, metal yanak en açık — kesitte üçü ayrışır. */
+/** Sahnedeki parça renkleri. Ray ÇELİK MAVİSİ (sıcak tonlu dolabın içinde ayrışsın): taşıyıcı koyu, kızak orta, metal yanak açık; tutucu ve ön
+ *  parça ara ton — kesitte hepsi ayrışır. */
 const RS = {
-  cab: '#dfcdab', cabLine: '#7f725f', cabBack: '#efe7d8', box: '#f6ecd4', boxLine: '#6f6557', bottom: '#fbf4e3', far: '#f5efe2', member: '#4d555d', slide: '#aab1b8', side: '#dde2e6', steelLine: '#23282d',
+  cab: '#dfcdab', cabLine: '#7f725f', cabBack: '#efe7d8', box: '#f6ecd4', boxLine: '#6f6557', bottom: '#fbf4e3', far: '#f5efe2', member: '#2f4a66', slide: '#7f9bb8', side: '#c5d5e4', steelLine: '#1c2f44',
+  holder: '#a9bed3', innerFront: '#b3c6d9',
   bg: '#f9f6f1',
 } as const;
 const LetterBadge = ({ letter, on }: { letter: string; on?: boolean }) => (
@@ -4358,7 +4360,9 @@ function RailTypeCards({ value, onPick }: { value: DrawerRailType | null; onPick
    Tek perspektif kamera. "Ortografik" = çok dar açı (1.4°) + uzak duruş: odak düzlemindeki kadraj korunarak açı daraltılır → görüntü ortografikle
    aynıdır, kamera / denetim değişmez (geçişte hedef ve sürükleme kopmaz). Kural ana sahnedekiyle aynı: eksene dik bakış (küp yüzü, Front / Side)
    → ortografik; köşe / kenar bakışı ya da elle döndürme → perspektif. */
-const STAGE_FOV = 30, STAGE_ORTHO_FOV = 1.4;
+// "Ortografik" bakış çok dar açılı perspektiftir (kamera uzakta). 1.4°'de 500 mm derinlikteki parçalar %4 küçülüyordu — önden bakışta arka
+// panel ve ray kayık görünüyordu ("perspektif gibi"). 0.1°'de fark binde 3'ün altında: düz, gerçek önden / yandan görünüş.
+const STAGE_FOV = 30, STAGE_ORTHO_FOV = 0.1;
 interface StageView { dir: Vec3; min: Vec3; max: Vec3; ortho: boolean }
 interface StageRigApi { snap: (dir: THREE.Vector3) => void }
 type RigState = { dir: THREE.Vector3; target: THREE.Vector3; half: number; tan: number };
@@ -4516,7 +4520,7 @@ interface StageNums {
 const DEPTH_SHOWN = 170;
 function stageNums(rail: DrawerRail, realL: number, step: RailStep): StageNums {
   // Metal yanaklı rayda kasa yüksekliği rayın ölçüsüdür (arka panel yüksekliği): resim de onu gösterir.
-  const metal = rail.type === 'metal', tele = rail.type === 'telescopic', sb = rail.setback, H = railFixedBoxH(rail) ?? RAIL_BOX_H[rail.type], lift = artLift(rail, H), broken = step === 'depth' && realL > DEPTH_SHOWN, L = broken ? DEPTH_SHOWN : realL;
+  const metal = rail.type === 'metal', tele = rail.type === 'telescopic', sb = rail.setback, H = metal ? (railFixedBoxH(rail) ?? 84) - railThin(rail) : RAIL_BOX_H[rail.type], lift = artLift(rail, H), broken = step === 'depth' && realL > DEPTH_SHOWN, L = broken ? DEPTH_SHOWN : realL;
   const d = Math.max(40, L - rail.boxShorter), g = metal ? rail.bottomGap : rail.sideGap, top = Math.max(rail.railH, lift + H);
   return {
     metal, tele, gs: metal ? 0 : tele ? TELE_ART_GROOVE : rail.grooveStart, L, realL, broken, sb, lift, H, d, zF: sb, zB: sb - d, zBack: -(L + rail.safety), g, cutX: (metal ? Math.max(rail.bottomGap, rail.backGap) : rail.sideGap + rail.panelT) + 118,
@@ -4577,7 +4581,7 @@ function stageDims(step: RailStep, rail: DrawerRail, n: StageNums, selId: string
         { key: 'bottomGap', letter: 'E', label: 'Bottom gap', value: rail.bottomGap, a: [0, lift, z], b: [g, lift, z], off: [0, -(lift + 16), 0], shift: [0, 15], patch: v => ({ bottomGap: v }) },
         { key: 'backGap', letter: 'F', label: 'Back gap', value: rail.backGap, a: [0, top - 10, z], b: [rail.backGap, top - 10, z], off: [0, 26, 0], shift: [0, -15], patch: v => ({ backGap: v }) },
         { key: 'lift', letter: 'B', label: 'Bottom up', value: lift, a: [g + 24, 0, z], b: [g + 24, lift, z], off: [12, 0, 0], shift: [30, 8], min: -200, patch: v => ({ lift: v }) },
-        { key: 'bottomT', letter: 'U', label: 'Bottom', value: rail.bottomT, a: [g + 24, lift, z], b: [g + 24, lift + rail.bottomT, z], off: [12, 0, 0], shift: [30, -8], min: 2, patch: v => ({ bottomT: v }) },
+        { key: 'bottomT', letter: 'U', label: 'Bottom', value: rail.bottomT, a: [g + 24, lift - railThin(rail), z], b: [g + 24, lift - railThin(rail) + rail.bottomT, z], off: [12, 0, 0], shift: [30, -8], min: 2, patch: v => ({ bottomT: v }) },
         // YANAK yüksekliği (alt kenarından) ve ARKA panel yüksekliği — çekmecenin yüksekliğini bu ikisi belirler (ray takımının ölçüsü).
         { key: 'sideH', letter: 'S', label: 'Side', value: rail.sideH, a: [2, railSideY0(rail), z], b: [2, railSideY0(rail) + rail.sideH, z], off: [-12, 0, 0], shift: [-26, 0], min: 10, patch: v => ({ sideH: v }) },
         { key: 'backH', letter: 'R', label: 'Back', value: rail.backH, a: [rail.backGap + 34, top - rail.backH, z], b: [rail.backGap + 34, top, z], off: [16, 0, 0], shift: [30, 0], min: 10, patch: v => ({ backH: v }) },
@@ -4647,6 +4651,8 @@ function RailStageScene({ rail, size, step, look, hint, onHint, onPatch, showDoo
   const realL = size?.length ?? 450, n = stageNums(rail, realL, step), { L, metal, sb, lift, H, g, zF, zB, zBack, cutX, lo, hi, cz } = n;
   const cut = (z: number) => (cz == null ? z : Math.min(z, cz)), holes = step === 'holes', hookStep = step === 'hook', doorFace = metal && isDoorFaceStep(step);
   const holesShown = step !== 'across' && step !== 'depth' && !hookStep && !doorFace, behind = metal && rail.backJoin === 'behind';
+  const thin = railThin(rail), bTop = lift - thin + rail.bottomT, bz0 = doorFace ? zF - DOOR_FACE_STUB : zB + rail.bottomShorter + (behind ? rail.panelT : 0);
+  const extras = useMemo(() => railExtras(rail, L), [rail, L]), innerGap = metal && rail.inner !== 'none' ? rail.innerBack : 0;
   const screwY = railScrewY(rail);
   const color = layers.find(l => l.id === rail.layerId)?.color ?? RS.member;
   const section = useMemo(() => railSection(rail), [rail.type, rail.railH, rail.lift, rail.grooveStart, rail.sideGap, rail.panelT, rail.bottomT, rail.bottomGap, rail.sideH, rail.sideDrop, rail.galleries, rail.galleryX, rail.galleryD]);   // eslint-disable-line react-hooks/exhaustive-deps
@@ -4675,7 +4681,8 @@ function RailStageScene({ rail, size, step, look, hint, onHint, onPatch, showDoo
       {!hookStep && !doorFace && <StageSlab min={[0, lo, zBack - 8]} max={[cutX + 26, hi, zBack]} color={cz == null ? RS.cab : RS.cabBack} line={cz == null ? RS.cabLine : '#cfc6b8'} />}
       {/* kapak: delik adımlarında dolu (delikler üstünde okunur), öbür adımlarda saydam */}
       {doorOn && (doorFace ? <StageSlab min={[-18, lo - 30, sb]} max={[cutX + 60, hi + 60, sb + 18]} color="#efe7da" line="#cdbfa8" />
-        : <StageSlab min={[-18, lo + 8, sb]} max={[cutX + 26, hi - 8, sb + 18]} color={RL.door} line={RL.door} opacity={0.2} />)}
+        // gizli çekmecede kapak, kasanın (ve ön parçanın) `innerBack` kadar önünde durur
+        : <StageSlab min={[-18, lo + 8, sb + innerGap]} max={[cutX + 26, hi - 8, sb + innerGap + 18]} color={RL.door} line={RL.door} opacity={0.2} />)}
       {/* ray: tipin temsili profili — sabit (kasa oynar, ray uzamaz) */}
       {/* kapağın iç yüzüne bakılan adımlarda profiller KISA çizilir (kapağın dibindeki kesit): uzun çubuklar deliklerin üstünü örtmesin */}
       {section.filter(p => p.tone !== 'side').map(p => <StageExtrude key={p.key} part={p} length={doorFace ? DOOR_FACE_STUB : L} zFront={cz ?? 0} color={p.tone === 'member' ? color : RS.slide} />)}
@@ -4684,8 +4691,22 @@ function RailStageScene({ rail, size, step, look, hint, onHint, onPatch, showDoo
         <>
           {section.filter(p => p.tone === 'side').map(p => <StageExtrude key={p.key} part={p} length={doorFace ? DOOR_FACE_STUB - zF : -zB} zFront={cz ?? zF} color={RS.side} />)}
           {/* taban yanağın içinde; arka ya tabanın ÜSTÜNDE durur ya da tabanın altına kadar iner (taban ona dayanır) — yüksekliği rayın ölçüsü */}
-          <StageSlab min={[g, lift, doorFace ? zF - DOOR_FACE_STUB : zB + rail.bottomShorter + (behind ? rail.panelT : 0)]} max={[cutX, lift + rail.bottomT, cut(zF)]} color={RS.bottom} />
-          {!doorFace && <StageSlab min={[rail.backGap, behind ? lift : lift + rail.bottomT, zB]} max={[cutX, top, cut(zB + rail.panelT)]} color={cz == null ? RS.box : RS.far} line={cz == null ? RS.boxLine : '#b3a999'} />}
+          {/* TABAN: yanağın kabul ettiğinden kalınsa iki yan kenarı ALT yüzden inceltilir (kademe) — kenar şeridi oturma düzleminde, ortası aşağıda */}
+          {thin > 0 && <StageSlab min={[g, lift, bz0]} max={[g + rail.thinW, bTop, cut(zF)]} color={RS.bottom} />}
+          <StageSlab min={[thin > 0 ? g + rail.thinW : g, lift - thin, bz0]} max={[cutX, bTop, cut(zF)]} color={RS.bottom} />
+          {!doorFace && <StageSlab min={[rail.backGap, behind ? lift : bTop, zB]} max={[cutX, top, cut(zB + rail.panelT)]} color={cz == null ? RS.box : RS.far} line={cz == null ? RS.boxLine : '#b3a999'} />}
+          {/* ARKA PANEL TUTUCUSU (yanağın arka ucundan arka panele) · GİZLİ ÇEKMECENİN metal ön parçası + enine bordürü */}
+          {extras.filter(e => (e.kind === 'holder' ? !doorFace : cz == null)).map(e => (
+            <StageSlab key={e.key} min={[e.min[0], e.min[1], e.min[2]]} max={[Math.min(e.max[0], cutX), e.max[1], e.kind === 'holder' ? cut(e.max[2]) : e.max[2]]}
+              color={e.kind === 'holder' ? RS.holder : e.kind === 'inner' ? RS.innerFront : RS.side} line={RS.steelLine} />
+          ))}
+          {/* tutucunun vida delikleri (temsili): arka panele binen kanatta, 32'lik aralıkla */}
+          {!doorFace && extras.filter(e => e.key === 'holder-plate').flatMap(e => {
+            const n = Math.max(2, Math.min(6, Math.round((e.max[1] - e.min[1]) / 32))), x = rail.backGap + 7;
+            return Array.from({ length: n }, (_, i) => (
+              <mesh key={`hd${i}`} position={[x, e.min[1] + ((i + 0.5) * (e.max[1] - e.min[1])) / n, e.max[2] + 0.15]} renderOrder={12} raycast={noRay}><circleGeometry args={[2, 20]} /><meshBasicMaterial color="#1c2f44" /></mesh>
+            ));
+          })}
         </>
       ) : (
         <>
@@ -4764,7 +4785,8 @@ function RailStageScene({ rail, size, step, look, hint, onHint, onPatch, showDoo
         <>
           <StageTag at={[-9, metal ? Math.max(rail.railH, top) + 26 : Math.max(rail.railH + 36, lift + 70), cz ?? 0]} text="cabinet" color="#8a6d3e" />
           {metal ? <>
-            {boxOn && <StageTag at={[rail.backGap + 30, lift + rail.bottomT + (H - rail.bottomT) * 0.5, cz ?? 0]} text="back · behind" color="#a1978a" />}
+            {boxOn && <StageTag at={[rail.backGap + 62, lift + rail.bottomT + (H - rail.bottomT) * 0.5, cz ?? 0]} text="back · behind" color="#a1978a" />}
+            {boxOn && <StageTag at={[rail.backGap + 6, lift + H + 8, cz ?? 0]} text="back holder" color={RS.holder} />}
             {boxOn && <StageTag at={[Math.max(10, g * 0.5), railSideY0(rail) + rail.sideH + 9, cz ?? 0]} text="metal side" color="#5d666e" />}
           </> : <>
             {boxOn && <StageTag at={[g + rail.panelT / 2, lift + 30, cz ?? 0]} text="box side" color={RS.boxLine} />}
@@ -5106,6 +5128,8 @@ function DrawerRailEditor({ draft, setDraft, onSave, onCancel, layers }: {
               <LetterCell letter="R" label="Back height" k="backH" value={draft.backH} min={10} {...cell} onCommit={v => patch({ backH: v })} title="Height of the wooden back panel this rail set needs. It fixes the drawer height — it cannot be chosen when the drawer is placed" />
               <div className="yago-cell h-[30px] pl-2 pr-1 flex items-center gap-1.5" data-rail-cell="sideDrop" title="The bottom panel sits inside the metal side: from the bottom edge of the side up to the underside of the bottom panel"><span className="flex-1 min-w-0 truncate text-[11px] font-medium text-stone-600">Bottom in side</span><QbNum value={draft.sideDrop} min={-50} max={200} w={36} onCommit={v => patch({ sideDrop: v })} /></div>
               <div className="yago-cell h-[30px] pl-2 pr-1 flex items-center gap-1.5" data-rail-cell="panelT" title="Thickness of the wooden back panel — the drawer box gets it when it is placed"><span className="flex-1 min-w-0 truncate text-[11px] font-medium text-stone-600">Back thickness</span><QbNum value={draft.panelT} min={3} max={60} w={36} onCommit={v => patch({ panelT: v })} /></div>
+              <div className="yago-cell h-[30px] pl-2 pr-1 flex items-center gap-1.5" data-rail-cell="fitT" title="Bottom thickness the metal side accepts (16 mm on most systems). A thicker bottom is thinned along both side edges, from underneath, down to this"><span className="flex-1 min-w-0 truncate text-[11px] font-medium text-stone-600">Side accepts</span><QbNum value={draft.fitT} min={2} max={60} w={36} onCommit={v => patch({ fitT: v })} /></div>
+              <div className={`yago-cell h-[30px] pl-2 pr-1 flex items-center gap-1.5 ${railThin(draft) > 0 ? '' : 'opacity-50'}`} data-rail-cell="thinW" title="Width of the thinned strip along each side edge of the bottom"><span className="flex-1 min-w-0 truncate text-[11px] font-medium text-stone-600">Thinned width</span><QbNum value={draft.thinW} min={1} max={100} w={36} onCommit={v => patch({ thinW: v })} /></div>
             </> : <>
               <LetterCell letter="E" label="Side gap" k="sideGap" value={draft.sideGap} {...cell} onCommit={v => patch({ sideGap: v })} title="Gap between the drawer box and the cabinet side — on each side" />
               <LetterCell letter="T" label="Panels" k="panelT" value={draft.panelT} min={3} {...cell} onCommit={v => patch({ panelT: v })} title="Thickness of the box sides, front and back this rail is made for — the drawer box gets it when it is placed" />
@@ -5123,6 +5147,9 @@ function DrawerRailEditor({ draft, setDraft, onSave, onCancel, layers }: {
                 { key: 'on', label: 'Back on the bottom', title: 'The bottom runs to the rear end; the back panel stands on top of it (LEGRABOX …)' },
               ]} />
               <div className="mt-1 px-1 text-[10.5px] text-stone-500 tabular-nums" data-rail-fixed-h>Drawer height is fixed by this rail: <b className="font-semibold text-stone-700">{fmt1(railFixedBoxH(draft) ?? 0)}</b> mm</div>
+              <div className={`px-1 text-[10.5px] tabular-nums ${railThin(draft) > 0 ? 'text-[#c2410c]' : 'text-stone-500'}`} data-rail-thin>{railThin(draft) > 0
+                ? <>Bottom {fmt1(draft.bottomT)} mm → both side edges thinned to <b className="font-semibold">{fmt1(draft.fitT)}</b> ({fmt1(railThin(draft))} mm off the underside, {fmt1(draft.thinW)} wide)</>
+                : <>No thinning: the side accepts a {fmt1(draft.bottomT)} mm bottom</>}</div>
             </div>
           )}
           <div className="px-1 text-[10.5px] text-stone-500 tabular-nums" data-rail-example>{RAIL_SAMPLE_LW} opening → {metal ? <>bottom <b className="font-semibold text-stone-700">{fmt1(exW)}</b> · back <b className="font-semibold text-stone-700">{fmt1(RAIL_SAMPLE_LW - 2 * draft.backGap)}</b></> : <>box <b className="font-semibold text-stone-700">{fmt1(exW)}</b></>}</div>
@@ -5197,8 +5224,25 @@ function DrawerRailEditor({ draft, setDraft, onSave, onCancel, layers }: {
         </StepBox>
       )}
       {metal && (
-        <StepBox n={6} title="Front holes · metal side → front" unit sub={step === 'front' ? undefined : draft.frontHoles.length ? `${draft.frontHoles.length} × Ø${fmt1(draft.frontD)} · ${draft.frontHoles.map(h => fmt1(h.y)).join(' / ')}` : 'no hole'} {...stepProps('front')}>
+        <StepBox n={6} title="Front · drawer front or inner drawer" unit sub={step === 'front' ? undefined : draft.inner !== 'none' ? `inner drawer · metal front${draft.inner === 'gallery' ? ' + gallery' : ''} · ${fmt1(draft.innerBack)} behind`
+          : draft.frontHoles.length ? `${draft.frontHoles.length} × Ø${fmt1(draft.frontD)} · ${draft.frontHoles.map(h => fmt1(h.y)).join(' / ')}` : 'no hole'} {...stepProps('front')}>
           <div className="flex flex-col gap-1.5" data-rail-front>
+            {/* DIŞ / GİZLİ ÇEKMECE: gizli (iç) çekmece kapağa bağlanmaz — önünde metal ön parça (istenirse üstünde enine bordür) durur */}
+            <Segmented active={draft.inner} height={30} onPick={k => patch({ inner: k as DrawerRail['inner'] })} items={[
+              { key: 'none', label: 'On the front', title: 'Normal drawer: the metal sides are fixed to the drawer front through the holes below' },
+              { key: 'front', label: 'Inner · metal front', title: 'Inner (hidden) drawer behind a door or a tall front: a closed metal front piece instead of a wooden front' },
+              { key: 'gallery', label: 'Inner · + gallery', title: 'Inner drawer / pantry pull-out: a low metal front piece with a cross gallery above it' },
+            ]} />
+            {draft.inner !== 'none' && (
+              <div className="grid grid-cols-2 gap-1" data-rail-inner>
+                <div className="yago-cell h-[30px] pl-2 pr-1 flex items-center gap-1.5" title="How far the inner drawer stays behind the inner face of the door / front"><span className="flex-1 min-w-0 truncate text-[11px] font-medium text-stone-600">Behind the door</span><QbNum value={draft.innerBack} min={0} max={300} w={36} onCommit={v => patch({ innerBack: v })} /></div>
+                <div className="yago-cell h-[30px] pl-2 pr-1 flex items-center gap-1.5" title="Height of the metal front piece, from the bottom edge of the metal side"><span className="flex-1 min-w-0 truncate text-[11px] font-medium text-stone-600">Front piece height</span><QbNum value={draft.innerH} min={10} max={800} w={40} onCommit={v => patch({ innerH: v })} /></div>
+                <div className="yago-cell h-[30px] pl-2 pr-1 flex items-center gap-1.5" title="Thickness of the metal front piece"><span className="flex-1 min-w-0 truncate text-[11px] font-medium text-stone-600">Front piece thick.</span><QbNum value={draft.innerT} min={1} max={60} w={36} onCommit={v => patch({ innerT: v })} /></div>
+              </div>
+            )}
+            {draft.inner !== 'none' && <div className="yago-hint px-1">An inner drawer is not fixed to the door: nothing is drilled into the front. {draft.inner === 'gallery' ? 'The cross gallery sits at the gallery heights of step 7 (one bar if none is set).' : 'The metal front piece closes the drawer at the front.'} Look at it in 3D or Side.</div>}
+          </div>
+          <div className={`flex flex-col gap-1.5 ${draft.inner !== 'none' ? 'hidden' : 'mt-1.5'}`}>
             <div className="grid grid-cols-2 gap-1">
               <div className="yago-cell h-[30px] pl-1.5 pr-1 flex items-center gap-1.5" title="Diameter of the holes the metal side needs in the drawer front"><span className="shrink-0 w-[16px] text-center text-[11px] font-bold text-stone-500">Ø</span><span className="flex-1 min-w-0 truncate text-[11px] font-medium text-stone-600">Hole</span><QbNum value={draft.frontD} min={0.5} max={40} w={36} onCommit={v => patch({ frontD: v })} /></div>
               <div className="yago-cell h-[30px] pl-2 pr-1 flex items-center gap-1.5" title="How deep the holes go into the drawer front, from its inner face"><span className="flex-1 min-w-0 truncate text-[11px] font-medium text-stone-600">Hole depth</span><QbNum value={draft.frontDepth} min={0.5} max={60} w={36} onCommit={v => patch({ frontDepth: v })} /></div>
