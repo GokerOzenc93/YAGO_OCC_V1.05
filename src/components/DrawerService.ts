@@ -1188,6 +1188,10 @@ export function duplicateDrawerRail(id: string): Promise<void> {
    `normalizeRail` içinde "şu boydan şu boya" aralıklarına iner.
    KASA ARALIKLARI: katalog bir ARALIK veriyorsa en küçüğü alınır — yan boşluk (iç genişlik toleransının kasayı en geniş yaptığı uç) ve taban
    girintisi (kanal başlangıcı = yan panelin alt kenarından tabanın altına).
+   DÜŞEY ÖLÇÜLER (9 Ara 2026 yeniden okundu): alt boşluk (kasa yanının altı ↔ rayın altı) 14 ve vida hattı 9 Blum föylerinde açık yazılı;
+   taban girintisi + 14 = kasa tabanının altı (Blum 560F 26, Samet 24, Hettich 26) — taşıyıcı çizimde tam buraya dayanır. Hettich Quadro'nun
+   oluklu taban resminde 26.5 / 12–13 / 9.5 aynı düzeni verir. Dik kanadın (railH) boyu ise hiçbir föyde ETİKETLİ ölçü değil (Blum kesitindeki
+   21 / 24.5 yan kalınlığıyla değişir — 16 mm yanda 21, 19 mm yanda 24.5 — yani yükseklik değil) → temsili kaldı; vida hattının üstünde olması yeter.
    KAYNAKLAR VE KESİNLİK
      Blum TANDEM 19 mm (17–19 mm yan; 16 mm'lik 550H/560H 18 mm yanı taşımaz): iç genişlik SKW = LW − 49 (+0 / −1.5) → 18 mm yanda yan boşluk
        6.5; kasa boyu NL − 10; taban girintisi 560F "12–15" → 12, 550F "max 13" (kancalı 551F "11–13") → 11. Delikler: ön 37, 32'lik ızgara
@@ -1304,15 +1308,16 @@ export const railSummary = (r: DrawerRail): string => {
 
 // ───────── TEMSİLİ RAY PROFİLİ: ray hep tipin GERÇEĞE YAKIN kesitiyle çizilir (model yüklenmez) ─────────
 /* Kesit ray çerçevesinin x–y düzlemindedir: x = yan panelin iç yüzünden boşluğa, y = rayın SIFIRINDAN (demirin EN ALTI) yukarı.
-   RAY SABİTTİR — yüksekliği kendi ölçüsünden gelir (`railH` = yan paneldeki dik kanat; taşıyıcı sabit boyda); kasa oturuş değerleriyle (`lift`,
-   taban kanalı) raya göre aşağı yukarı oynar, ray uzayıp kısalmaz. Yalnız YATAYDA taşıyıcı kasa yanının iç yüzünü izler (yan boşluk + panel kalınlığı).
+   Dik kanat rayın kendi ölçüsüdür (`railH` = yan paneldeki metal, vida hattı `screwY` onun üstünde). TAŞIYICI (G profil + kızak) ise kasayı
+   TABANINDAN taşır: ahşapta üstü kasa tabanının altına DAYANIR (`lift` + taban kanalı) — arada boşluk görünmez, kasa havada durmaz.
+   YATAYDA taşıyıcı kasa yanının iç yüzünü izler (yan boşluk + panel kalınlığı).
      AHŞAP KASA (gizli / alttan ray): yan panele vidalanan dik kanat → kasa yanının ALTINDAN geçen yatay kol → tabanın altında duran taşıyıcı
        (dış "G" profil + içindeki kızak).
      METAL YANAKLI: yan paneldeki dik kanat + altta taşıyıcı; çift cidarlı (içi boş) metal yanak ve tabanı taşıyan dil KASAYLA birlikte oynar.
    Aynı kesit üç yerde kullanılır: düzenleyicinin 3B sahnesi (derinlikte uzatılır), tip kartlarındaki küçük resim, ana sahnedeki ray. */
 export type RailPt = [number, number];
 export interface RailSectionPart { key: string; tone: 'member' | 'slide' | 'side'; outer: RailPt[]; hole?: RailPt[] }
-/** Rayın sacı · taşıyıcının yüksekliği (rayın altından) · metal yanağın tabanın altından yüksekliği (temsili). */
+/** Rayın sacı · metal tipte taşıyıcının yüksekliği (rayın altından) · metal yanağın tabanın altından yüksekliği (temsili). */
 export const RAIL_SHEET = 1.6, RAIL_CARRIER_H = 12.6, RAIL_METAL_SIDE_H = 84;
 /** Kalınlıklı çizgi → çokgen (gönyeli köşe). Açık çizgi tek çokgen; kapalı çizgi dış çevre + iç boşluk (içi boş profil). */
 function strokePoly(pts: RailPt[], t: number, closed = false): { outer: RailPt[]; hole?: RailPt[] } {
@@ -1333,7 +1338,10 @@ function strokePoly(pts: RailPt[], t: number, closed = false): { outer: RailPt[]
   for (let i = 0; i < n; i++) { const p = pts[i], q = pts[(i + 1) % n]; area += p[0] * q[1] - q[0] * p[1]; }
   return area > 0 ? { outer: off(-1), hole: off(1) } : { outer: off(1), hole: off(-1) };   // saat yönünün tersi çizgide sol taraf içtir
 }
-type RailShape = Pick<DrawerRail, 'type' | 'railH' | 'lift' | 'sideGap' | 'panelT' | 'bottomT' | 'bottomGap'>;
+type RailShape = Pick<DrawerRail, 'type' | 'railH' | 'lift' | 'grooveStart' | 'sideGap' | 'panelT' | 'bottomT' | 'bottomGap'>;
+/** Taşıyıcının üstü (rayın altından). Ahşap: kasa tabanının altı (`lift` + taban kanalı) — kızak tabana dayanır. Metal: sabit (dil yanağın altında). */
+export const railCarrierTop = (rail: Pick<DrawerRail, 'type' | 'lift' | 'grooveStart'>): number =>
+  rail.type === 'metal' ? RAIL_CARRIER_H : Math.max(10, rail.lift + rail.grooveStart);
 /** Taşıyıcının yatay yeri (x0 … x1): ahşapta kasa yanının iç yüzünün dibinde, metalde yan panelin yanında. */
 export function railCarrierX(rail: Pick<DrawerRail, 'type' | 'sideGap' | 'panelT' | 'bottomGap'>): [number, number] {
   if (rail.type === 'metal') { const x0 = 6; return [x0, Math.max(x0 + 12, Math.min(Math.max(24, rail.bottomGap) - 6, 30))]; }
@@ -1341,8 +1349,8 @@ export function railCarrierX(rail: Pick<DrawerRail, 'type' | 'sideGap' | 'panelT
   return [x0, x0 + 21];
 }
 export function railSection(rail: RailShape): RailSectionPart[] {
-  const t = RAIL_SHEET, c = t / 2, top = RAIL_CARRIER_H, [x0, x1] = railCarrierX(rail), H = Math.max(top + 4, rail.railH);
-  // RAY (sabit): dik kanat sıfırdan `railH`'ye, yatay kol sıfırın hemen üstünde, taşıyıcı sabit yükseklikte.
+  const t = RAIL_SHEET, c = t / 2, top = railCarrierTop(rail), [x0, x1] = railCarrierX(rail), H = Math.max(RAIL_CARRIER_H + 4, rail.railH);
+  // RAY: dik kanat sıfırdan `railH`'ye, yatay kol sıfırın hemen üstünde (kasa yanının altından geçer), taşıyıcı tabanın altına kadar.
   const parts: RailSectionPart[] = [
     { key: 'member', tone: 'member', ...strokePoly([[c, H], [c, c], [x1 - c, c], [x1 - c, top - c], [x0 + c, top - c], [x0 + c, t + (top - t) * 0.46]], t) },
     { key: 'slide', tone: 'slide', ...strokePoly([[x0 + 4.4, top - 4.2], [x1 - 4.6, top - 4.2], [x1 - 4.6, t + 2.2], [x0 + 4.4, t + 2.2]], 1.4) },
@@ -1367,7 +1375,7 @@ export type RailGeo = { geo: THREE.BufferGeometry; box: CavityBox };
 const _railGeo = new Map<string, RailGeo>();
 /** Rayın ağı (ana sahne): dik kanat + taşıyıcı + kızak tek ağ. Metal yanak buraya girmez (kasanın kendi yan profilidir). */
 export function railProfileNow(rail: RailShape, length: number): RailGeo {
-  const key = [rail.type, rail.railH, rail.sideGap, rail.panelT, rail.bottomGap, length].map(v => (typeof v === 'number' ? r1(v) : v)).join('|');
+  const key = [rail.type, rail.railH, railCarrierTop(rail), rail.sideGap, rail.panelT, rail.bottomGap, length].map(v => (typeof v === 'number' ? r1(v) : v)).join('|');
   let hit = _railGeo.get(key);
   if (!hit) {
     if (_railGeo.size > 48) { const k = _railGeo.keys().next().value as string; _railGeo.get(k)?.geo.dispose(); _railGeo.delete(k); }
@@ -1900,7 +1908,7 @@ export function drawerSideScene(fit: DrawerFit, st = useAppStore.getState()): Dr
       key: f.key, label: f.label, picked, dirty, fitted: !!f.unit, ok: s.ok, error: rail && dbox ? s.error : null, type: rail?.type ?? 'wood', frontY: f.box.min[1],
       a: planBoxRise(plan, rail), b: Math.max(30, plan.boxHeight ?? dbox?.size.h ?? 150),
       sizes: rail ? [...rail.sizes].map(z => z.length).sort((p, q) => q - p) : [], maxLength: plan.maxLength,
-      rail: rl ? { ...rl, length: s.length, carrierY: s.y0 + RAIL_CARRIER_H } : null,
+      rail: rl ? { ...rl, length: s.length, carrierY: s.y0 + railCarrierTop(rail!) } : null,
       holes: rail && s.length > 0 ? s.holes.map(h => ({ x: rx + h.z, y: s.y0 + h.y, r: Math.max(0.5, h.diameter / 2) })) : [],
       box: bx && rail ? { ...bx, wallT: rail.panelT, bottom: cfg?.bottom.on ? [bx.y0 + start, bx.y0 + start + rail.bottomT] : null } : null,
       free: s.free, backX: s.ok ? X(s.back) : x1, hits, fix: !s.ok && rail && dbox ? drawerFixFor(f, plan, st) : null,

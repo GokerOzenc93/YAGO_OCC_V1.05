@@ -4524,7 +4524,7 @@ function RailStageScene({ rail, size, step, look, hint, onHint, onPatch, showDoo
   const realL = size?.length ?? 450, n = stageNums(rail, realL, step), { L, metal, sb, lift, H, g, zF, zB, zBack, cutX, lo, hi, cz } = n;
   const cut = (z: number) => (cz == null ? z : Math.min(z, cz)), holes = step === 'holes', holesShown = step !== 'across' && step !== 'depth';
   const color = layers.find(l => l.id === rail.layerId)?.color ?? RS.member;
-  const section = useMemo(() => railSection(rail), [rail.type, rail.railH, rail.lift, rail.sideGap, rail.panelT, rail.bottomT, rail.bottomGap]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const section = useMemo(() => railSection(rail), [rail.type, rail.railH, rail.lift, rail.grooveStart, rail.sideGap, rail.panelT, rail.bottomT, rail.bottomGap]);   // eslint-disable-line react-hooks/exhaustive-deps
   const boxOn = showBox && !holes, doorOn = showDoor && step !== 'across' && look !== 'front';
   const top = lift + H, zm = -L / 2, yb = metal ? lift : lift + rail.grooveStart;   // tabanın altı
   const zig = useMemo(() => {
