@@ -2411,7 +2411,8 @@ export function DrawerSideSchematic({ scene, height, align, hint, onHint, onPick
     };
     mk('A', d.a, doorL - 12, d.frontY, d.box.y0, `A — ${d.label}: how far the box bottom is above the bottom edge of the front${d.rail ? ` (the rail starts at ${fmt1(d.rail.y0 - d.frontY)})` : ''}. Click to type.`);
     // B rozeti kasanın arka ucuna yakın; kasa resmin dışına taşıyorsa (boyu sığmayan ray) resmin içinde kalır.
-    mk('B', d.b, Math.min(ox + SW - 8, Math.max(sx(d.box.x0) + 34, sx(d.box.x1) - 16)), d.box.y0, d.box.y1, `B — ${d.label}: height of the drawer box. Click to type.`);
+    mk('B', d.b, Math.min(ox + SW - 8, Math.max(sx(d.box.x0) + 34, sx(d.box.x1) - 16)), d.box.y0, d.box.y1,
+      d.bFixed ? `B — ${d.label}: drawer height, fixed by the metal-side rail set (change it by picking another rail)` : `B — ${d.label}: height of the drawer box. Click to type.`);
   }
   const commit = () => {
     if (cancelled.current) { cancelled.current = false; return; }
@@ -2515,8 +2516,11 @@ export function DrawerSideSchematic({ scene, height, align, hint, onHint, onPick
                 : <line x1={p.x} y1={Math.min(p.y0, p.y1) - 5} x2={p.x} y2={Math.max(p.y0, p.y1) + 5} stroke={col} strokeWidth={0.9} />}
               <circle cx={p.cx - p.pw / 2 - 9} cy={p.cy} r={7} fill={hot ? '#ea580c' : d.picked ? '#292524' : '#b5ada3'} />
               <text x={p.cx - p.pw / 2 - 9} y={p.cy + 3.3} textAnchor="middle" fontSize={9.5} fontWeight={700} fill="#ffffff" style={NUM_TXT}>{p.kind}</text>
-              <DimPill cx={p.cx} cy={p.cy} txt={p.txt} fs={fs} fill="#ffffff" stroke={hot ? '#ea580c' : d.picked ? '#57534e' : '#cfc7bc'} strokeWidth={hot ? 1.6 : 1}
-                color={d.picked ? '#1c1917' : '#8a8073'} hideText={editing?.id === p.id} title={p.title} onClick={begin(p)} />
+              {/* B SABİT (metal yanaklı ray): rozet gri ve tıklanmaz — yükseklik ray takımından gelir */}
+              {p.kind === 'B' && d.bFixed
+                ? <g data-side-fixed={p.id}><DimPill cx={p.cx} cy={p.cy} txt={p.txt} fs={fs} fill="#f3efe9" stroke="#d6cec2" strokeWidth={1} color="#8a8073" title={p.title} /></g>
+                : <DimPill cx={p.cx} cy={p.cy} txt={p.txt} fs={fs} fill="#ffffff" stroke={hot ? '#ea580c' : d.picked ? '#57534e' : '#cfc7bc'} strokeWidth={hot ? 1.6 : 1}
+                  color={d.picked ? '#1c1917' : '#8a8073'} hideText={editing?.id === p.id} title={p.title} onClick={begin(p)} />}
             </g>
           );
         })}
