@@ -852,7 +852,7 @@ const RAIL_TELE_NONE = { teleAt: 'center' as const, teleUp: 40, boxHoleD: 3, box
 export const DRAWER_RAIL_DEFAULTS: Record<DrawerRailType, Omit<DrawerRail, 'id' | 'name' | 'sizes' | 'createdAt' | 'holes' | 'boxHoles'>> = {
   // Gizli (alttan) ray: kasa iç genişliği = iç ölçü − 42 → 16 mm yanla her yanda 5; kasa boyu = ray − 10; taban girintisi 13; arkada 3.
   // Kasa yanı rayın yatay kolunun hemen üstünde durur (2 mm); vida hattı taşıyıcının üstünde kalan kanatta.
-  wood: { type: 'wood', railH: 30, screwY: 20, holeD: 5, holeDepth: 12, panelT: 16, bottomT: 8, setback: 3, lift: 2, boxShorter: 10, safety: 3, sideGap: 5, grooveStart: 13, bottomGap: 37.5, backGap: 43.5, bottomShorter: 0,
+  wood: { type: 'wood', railH: 38, screwY: 20, holeD: 5, holeDepth: 12, panelT: 16, bottomT: 8, setback: 3, lift: 2, boxShorter: 10, safety: 3, sideGap: 5, grooveStart: 13, bottomGap: 37.5, backGap: 43.5, bottomShorter: 0,
     // Kanca deliği (Blum TANDEM / Hettich Quadro ortak ölçüsü): Ø6 × 10, yanın iç yüzünden 7, tabanın altından 11.
     hook: { ...RAIL_HOOK_OFF, on: true }, ...RAIL_TELE_NONE, ...RAIL_METAL_NONE },
   // Metal yanaklı (Blum TANDEMBOX M ölçüleri): taban = iç ölçü − 75, arka = iç ölçü − 87, taban boyu = ray − 24 ve arka tabanın ARKASINDA

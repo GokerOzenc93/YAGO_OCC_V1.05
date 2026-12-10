@@ -1353,7 +1353,10 @@ export function duplicateDrawerRail(id: string): Promise<void> {
    DÜŞEY ÖLÇÜLER (9 Ara 2026 yeniden okundu): alt boşluk (kasa yanının altı ↔ rayın altı) 14 ve vida hattı 9 Blum föylerinde açık yazılı;
    taban girintisi + 14 = kasa tabanının altı (Blum 560F 26, Samet 24, Hettich 26) — taşıyıcı çizimde tam buraya dayanır. Hettich Quadro'nun
    oluklu taban resminde 26.5 / 12–13 / 9.5 aynı düzeni verir. Dik kanadın (railH) boyu ise hiçbir föyde ETİKETLİ ölçü değil (Blum kesitindeki
-   21 / 24.5 yan kalınlığıyla değişir — 16 mm yanda 21, 19 mm yanda 24.5 — yani yükseklik değil) → temsili kaldı; vida hattının üstünde olması yeter.
+   21 / 24.5 yan kalınlığıyla değişir — 16 mm yanda 21, 19 mm yanda 24.5 — yani YÜKSEKLİK DEĞİL, yan panelden kasa yanının içine olan mesafe).
+   10 Ara 2026 (Goker: "rayın demirleri çok kısa, normalde bu demir büyük oluyor"): önceki 21 / 26 bu yanlış okumadan geliyordu. Gizli rayların
+   dolap profili yan panele vidalanan YÜKSEK bir sac kanattır: vidalar alt kısımda (9 / 9.5), kanat kasa yanının alt kenarını (14) bolca geçer.
+   Grass Dynapro kesitindeki "min. 38" ve profillerin görünüşü → `RAIL_CONCEALED_H` 38 (T — tahmin; ray düzenleyiciden değişir).
    KAYNAKLAR VE KESİNLİK
      Blum TANDEM 19 mm (17–19 mm yan; 16 mm'lik 550H/560H 18 mm yanı taşımaz): iç genişlik SKW = LW − 49 (+0 / −1.5) → 18 mm yanda yan boşluk
        6.5; kasa boyu NL − 10; taban girintisi 560F "12–15" → 12, 550F "max 13" (kancalı 551F "11–13") → 11. Delikler: ön 37, 32'lik ızgara
@@ -1383,9 +1386,12 @@ const QUADRO_PART_B: Record<number, number[]> = { 250: [160], 300: [160], 320: [
 type CatalogPart = Pick<DrawerRail, 'railH' | 'screwY' | 'setback' | 'lift' | 'boxShorter' | 'safety' | 'sideGap' | 'grooveStart'>;
 /** Hazır rayların kasa panel kalınlığı (yan / ön / arka). */
 const CATALOG_PANEL_T = 18;
-const BLUM: Omit<CatalogPart, 'grooveStart'> = { railH: 21, screwY: 9, setback: 3, lift: 14, boxShorter: 10, safety: 0, sideGap: (49 / 2) - CATALOG_PANEL_T };
-const SAMET: CatalogPart = { railH: 21, screwY: 9, setback: 3, lift: 14, boxShorter: 10, safety: 0, sideGap: (44.5 / 2) - CATALOG_PANEL_T, grooveStart: 10 };
-const HETTICH: CatalogPart = { railH: 26, screwY: 9.5, setback: 2, lift: 14, boxShorter: 0, safety: 11, sideGap: 23 - CATALOG_PANEL_T, grooveStart: 12 };
+/** Gizli (alttan) rayın dolap profilinin yan paneldeki sac kanadının boyu (rayın altından). Eski katalog değerleri: 21 · Hettich 26. */
+export const RAIL_CONCEALED_H = 38;
+const RAIL_CONCEALED_H_OLD = [21, 26];
+const BLUM: Omit<CatalogPart, 'grooveStart'> = { railH: RAIL_CONCEALED_H, screwY: 9, setback: 3, lift: 14, boxShorter: 10, safety: 0, sideGap: (49 / 2) - CATALOG_PANEL_T };
+const SAMET: CatalogPart = { railH: RAIL_CONCEALED_H, screwY: 9, setback: 3, lift: 14, boxShorter: 10, safety: 0, sideGap: (44.5 / 2) - CATALOG_PANEL_T, grooveStart: 10 };
+const HETTICH: CatalogPart = { railH: RAIL_CONCEALED_H, screwY: 9.5, setback: 2, lift: 14, boxShorter: 0, safety: 11, sideGap: 23 - CATALOG_PANEL_T, grooveStart: 12 };
 /* SONRAKİ MARKALAR (mandallı, frenli gizli raylar) — kaynak ve kesinlik:
      Grass Dynapro 19 (16–19 mm yan): iç genişlik LWK − 50 (+0 / −1.5) → yan boşluk 7; SKL = NL − 10; MET = NL + 3; taban girintisi 10–12.7 → 10;
        delikler 37 + (0 32 128 160 192 224 256 288 352) — boy → delik eşleşmesi yalnız resimde: TANDEM kuralı (aynı ızgara).
@@ -1396,7 +1402,7 @@ const HETTICH: CatalogPart = { railH: 26, screwY: 9.5, setback: 2, lift: 14, box
      DTC (kilit tertibatlı, frenli, tam açılım): boylar 300–600, iç derinlik NL + 3, en çok 16 mm yan (18 mm yan katalog dışı: iç genişlik
        LW − 42 korunur → yan boşluk 3). Kasa boyu ve girinti yazılı değil: NL − 10, 12.
      Yeniler gizli ray (çift açılım 350–600, tek açılım 350–550): teknik dokümanında yalnız boylar var; ölçüler Samet ile aynı alındı. */
-const ASSUMED = { railH: 21, screwY: 9, setback: 3, lift: 14, boxShorter: 10, safety: 0, grooveStart: 12 };
+const ASSUMED = { railH: RAIL_CONCEALED_H, screwY: 9, setback: 3, lift: 14, boxShorter: 10, safety: 0, grooveStart: 12 };
 const GRASS: CatalogPart = { ...ASSUMED, sideGap: 25 - CATALOG_PANEL_T, grooveStart: 10 };
 const HAFELE: CatalogPart = { ...ASSUMED, boxShorter: 0, safety: 15, sideGap: (49 / 2) - CATALOG_PANEL_T };
 const ARRAY: CatalogPart = { ...ASSUMED, sideGap: 4.5 };
@@ -1595,7 +1601,7 @@ function catalogMetalRail(c: { id: string; name: string; lengths: number[]; hole
   });
 }
 /** Katalog verisinin sürümü: artınca kütüphanedeki DOKUNULMAMIŞ (hiç kaydedilmemiş: `updatedAt` yok) hazır raylar yenisiyle değişir. */
-const CATALOG_KEY = 'yago.drawerRails.catalog', CATALOG_V = 6;
+const CATALOG_KEY = 'yago.drawerRails.catalog', CATALOG_V = 7;
 /** Hazır rayları kütüphaneye ekler (daha önce eklenmemiş olanlar — kullanıcının sildiği geri gelmez) ve sürüm artmışsa dokunulmamışları yeniler.
  *  Kütüphane yüklenince çağrılır. */
 export async function seedCatalogRails(): Promise<void> {
@@ -1615,7 +1621,11 @@ export async function seedCatalogRails(): Promise<void> {
   }
   let next = list.map(r => {
     const c = seen.v < CATALOG_V && !r.updatedAt ? CATALOG_RAILS.find(x => x.id === r.id) : undefined;
-    if (!c) return r;
+    if (!c) {
+      // DÜZENLENMİŞ hazır gizli ray düzenlemesini korur; yalnız eski (yanlış okunmuş) kısa kanat boyu gerçek boyuna çıkar (v7).
+      if (seen.v < 7 && r.type === 'wood' && r.id.startsWith('rail-cat-') && RAIL_CONCEALED_H_OLD.includes(r.railH)) { renewed.push(r.id); return { ...r, railH: RAIL_CONCEALED_H }; }
+      return r;
+    }
     renewed.push(r.id);
     return catalogRail(c, r.createdAt);
   });
@@ -1726,8 +1736,11 @@ export function railSection(rail: RailShape): RailSectionPart[] {
   }
   const t = RAIL_SHEET, c = t / 2, top = railCarrierTop(rail), [x0, x1] = railCarrierX(rail), H = Math.max(RAIL_CARRIER_H + 4, rail.railH);
   // RAY: dik kanat sıfırdan `railH`'ye, yatay kol sıfırın hemen üstünde (kasa yanının altından geçer), taşıyıcı tabanın altına kadar.
+  // Kanadın üst kenarı içe KIVRIKTIR (sac profilin sertlik kıvrımı): kasa yanına / metal yanağa değmeyecek kadar (yer yoksa düz biter).
+  const room = (rail.type === 'metal' ? metalSideX(rail).xo : rail.sideGap) - t - 0.5, lip = Math.min(3, room);
+  const web: RailPt[] = lip >= 1 ? [[c + lip, H - c], [c, H - c]] : [[c, H]];
   const parts: RailSectionPart[] = [
-    { key: 'member', tone: 'member', ...strokePoly([[c, H], [c, c], [x1 - c, c], [x1 - c, top - c], [x0 + c, top - c], [x0 + c, t + (top - t) * 0.46]], t) },
+    { key: 'member', tone: 'member', ...strokePoly([...web, [c, c], [x1 - c, c], [x1 - c, top - c], [x0 + c, top - c], [x0 + c, t + (top - t) * 0.46]], t) },
     { key: 'slide', tone: 'slide', ...strokePoly([[x0 + 4.4, top - 4.2], [x1 - 4.6, top - 4.2], [x1 - 4.6, t + 2.2], [x0 + 4.4, t + 2.2]], 1.4) },
   ];
   if (rail.type !== 'metal') return [...parts, { key: 'tab', tone: 'slide', outer: [[x1, t + 2.6], [x1 + 2.2, t + 2.6], [x1 + 2.2, t + 7], [x1, t + 7]] }];
