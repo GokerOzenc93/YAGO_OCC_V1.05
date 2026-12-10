@@ -1236,27 +1236,59 @@ export const railFixedBoxH = (rail: Pick<DrawerRail, 'type' | 'backH' | 'backJoi
   (rail?.type === 'metal' ? r1(rail.backH + (rail.backJoin === 'on' ? rail.bottomT : railThin(rail))) : null);
 /** Gizli (iç) çekmece mi: kapağa bağlanmaz, önünde metal ön parça durur. */
 export const railIsInner = (rail: Pick<DrawerRail, 'type' | 'inner'> | null | undefined): boolean => rail?.type === 'metal' && rail.inner !== 'none';
-/** TEMSİLİ METAL PARÇALAR (ray çerçevesinde kutular; `lw` = iki yan panelin iç yüzleri arası, verilirse enine parçalar ortaya kadar uzar):
- *    holder  = ARKA PANEL TUTUCUSU — yanağın arka ucundan arka panelin ön yüzüne uzanan plaka + arka panelin yan kenarını saran kanat;
- *    inner   = gizli çekmecenin ÖN PARÇASI (kasanın önünde) ve — 'gallery' ise — üstündeki enine bordür(ler). */
-export interface RailExtra { key: string; kind: 'holder' | 'inner' | 'cross'; min: Vec3; max: Vec3 }
+/** Metal yanağın kesitteki yatay yeri: dış cidar `xo`, iç cidar `xi` (tabanın kenarının hemen dışı); dar profil mi (ince cidarlı sistemler). */
+const metalSideX = (rail: { bottomGap: number }): { bG: number; xi: number; xo: number; slim: boolean } => {
+  const bG = Math.max(10, rail.bottomGap), xi = bG - 0.7, slim = bG < 24;
+  return { bG, xi, slim, xo: slim ? Math.max(1.2, xi - 12.5) : 4 };
+};
+/** BORDÜR borusunun yarı ölçüleri [en, yükseklik]: DİKDÖRTGEN kesit, dar × yüksek (örnek çizimlerde 14 × 23 mm) — ortası kapaktaki deliğin ekseni. */
+export const railGalleryHalf = (rail: { galleryD?: number }): [number, number] => { const hw = Math.max(4.5, (rail.galleryD ?? 10) / 2 + 1.5); return [hw, r1(hw * 1.6)]; };
+/** TEMSİLİ PARÇALAR (ray çerçevesinde kutular; `lw` = iki yan panelin iç yüzleri arası, verilirse enine parçalar ortaya kadar uzar). Örnek
+ *  çizimlerden (tek bordürlü · kiler bordürlü / bordürsüz · frenli mandallı ray) sadeleştirildi — delik, vida başı çizilmez:
+ *    holder  = ARKA DİK PARÇA — yanağın arka ucunu saran, tabandan EN ÜSTTEKİ BORDÜRE kadar çıkan tek dikme (bordürler içine girer; bordür
+ *              sayısı / yüksekliği artınca dikme de uzar) + arka panelin ön yüzüne binen kanat;
+ *    sleeve  = bordürün ÖN BAŞLIĞI (borudan az kalın kovan, kapağa dayanır) · peg = kapaktaki deliğe giren PİM (ön bağlantı ve bordür);
+ *    inner   = gizli (kiler) çekmecenin ÖN PARÇASI: boydan boya sac + köşe bloğu; 'gallery' ise köşe DİKMESİ bordüre kadar çıkar;
+ *    cross   = gizli çekmecenin iki köşe dikmesi arasındaki ENİNE bordür;
+ *    clip    = gizli (ahşap kasa) rayın MANDALI: kasayı raya kilitleyen klips — tabanın altında, ön uçta. */
+export interface RailExtra { key: string; kind: 'holder' | 'inner' | 'cross' | 'sleeve' | 'peg' | 'clip'; min: Vec3; max: Vec3 }
 export function railExtras(rail: DrawerRail, length: number, lw?: number): RailExtra[] {
+  const sb = rail.setback, d = Math.max(20, length - rail.boxShorter), zB = sb - d, T = rail.panelT;
+  if (rail.type === 'wood') {
+    const top = railCarrierTop(rail), x1 = railCarrierX(rail)[1], h = Math.min(14, top - 4), z1 = sb - T - 2;
+    return h > 4 ? [{ key: 'clip', kind: 'clip', min: [x1 + 3, top - h, z1 - Math.min(84, d * 0.3)], max: [x1 + 46, top - 0.6, z1] }] : [];
+  }
   if (rail.type !== 'metal') return [];
-  const sb = rail.setback, d = Math.max(20, length - rail.boxShorter), zB = sb - d, T = rail.panelT, side0 = railSideY0(rail);
-  const yb = rail.backJoin === 'on' ? rail.lift + rail.fitT : rail.lift, yt = yb + rail.backH, xi = Math.max(10, rail.bottomGap) - 0.7;
+  const side0 = railSideY0(rail), sTop = side0 + rail.sideH, { bG, xi, xo } = metalSideX(rail), [hw, hh] = railGalleryHalf(rail), gx = rail.galleryX;
+  const yb = rail.backJoin === 'on' ? rail.lift + rail.fitT : rail.lift, yt = yb + rail.backH, gys = rail.galleries.map(g => side0 + g.y);
+  // ARKA DİKME: yanağın arka ucunu ve bordürleri içine alır (x), tabanın altından arkanın / en üstteki bordürün üstüne kadar (y), arka panel + 4 mm (z).
+  const px0 = Math.max(0.4, Math.min(xo - 1.3, ...(gys.length ? [gx - hw - 1.5] : []))), px1 = Math.max(bG + 0.3, gys.length ? gx + hw + 1.5 : 0);
+  const postTop = Math.max(yt, sTop + 1.3, ...gys.map(y => y + hh + 1.5));
   const out: RailExtra[] = [
-    // dar köşebent: yanağın iç cidarından arka panelin ön yüzüne 14 mm biner (vida delikli kanat)
-    { key: 'holder-plate', kind: 'holder', min: [Math.max(2, Math.min(xi - 1, rail.backGap - 6)), yb + 3, zB + T], max: [rail.backGap + 14, yt - 3, zB + T + 2] },
-    { key: 'holder-wing', kind: 'holder', min: [rail.backGap - 2, yb + 3, zB + 1], max: [rail.backGap, yt - 3, zB + T + 2] },
+    { key: 'holder-post', kind: 'holder', min: [px0, side0 - 1.3, zB], max: [px1, postTop, zB + T + 4] },
+    // kanat: dikmenin içinden çıkar, arka panelin ön yüzüne 14 mm biner
+    { key: 'holder-plate', kind: 'holder', min: [Math.min(px1, rail.backGap) - 2, yb + 3, zB + T], max: [rail.backGap + 14, yt - 3, zB + T + 2] },
   ];
-  if (rail.inner !== 'none') {
-    const x1 = lw != null ? lw / 2 + 0.5 : Math.max(rail.bottomGap, rail.backGap) + 120, x0 = Math.max(2, xi - 12);
-    out.push({ key: 'inner-front', kind: 'inner', min: [x0, side0, sb], max: [x1, side0 + rail.innerH, sb + rail.innerT] });
+  const inner = rail.inner !== 'none';
+  if (!inner) {
+    // BORDÜRÜN ÖN BAŞLIĞI + kapağa giren pimi · yanağın ön bağlantı pimleri (kapaktaki deliklerin içinde)
+    const sl = Math.max(36, Math.min(72, d * 0.14)), pr = rail.galleryD / 2, fr = rail.frontD / 2;
+    gys.forEach((cy, i) => {
+      out.push({ key: `gal-sleeve-${i}`, kind: 'sleeve', min: [gx - hw - 1.3, cy - hh - 1.3, sb - sl], max: [gx + hw + 1.3, cy + hh + 1.3, sb] });
+      out.push({ key: `gal-peg-${i}`, kind: 'peg', min: [gx - pr, cy - pr, sb], max: [gx + pr, cy + pr, sb + rail.galleryDepth] });
+    });
+    rail.frontHoles.forEach((h, i) => out.push({ key: `front-peg-${i}`, kind: 'peg', min: [h.x - fr, side0 + h.y - fr, sb], max: [h.x + fr, side0 + h.y + fr, sb + rail.frontDepth] }));
+  } else {
+    const x1 = lw != null ? lw / 2 + 0.5 : Math.max(rail.bottomGap, rail.backGap) + 120, cx1 = xi + 24, y0 = side0 - 1.3, yF = side0 + rail.innerH, zf = sb + rail.innerT;
     if (rail.inner === 'gallery') {
-      const ys = rail.galleries.length ? rail.galleries.map(g => g.y) : [rail.innerH + 60], r = Math.max(3, rail.galleryD / 2);
-      ys.forEach((y, i) => out.push({ key: `inner-cross-${i}`, kind: 'cross', min: [x0, side0 + y - r, sb + rail.innerT / 2 - r], max: [x1, side0 + y + r, sb + rail.innerT / 2 + r] }));
-      // ön parçadan enine bordüre çıkan dikme (yanağın önünde)
-      out.push({ key: 'inner-post', kind: 'cross', min: [x0, side0 + rail.innerH, sb + rail.innerT / 2 - r], max: [x0 + 2 * r, side0 + Math.max(...ys) + r, sb + rail.innerT / 2 + r] });
+      // köşe DİKMESİ en üstteki bordüre kadar: yan bordürler arkadan, enine bordür yandan içine girer; sac iki dikme arasında
+      const ys = gys.length ? gys : [yF + 60];
+      out.push({ key: 'inner-post', kind: 'inner', min: [px0, y0, sb - 18], max: [cx1, Math.max(...ys) + hh + 1.5, zf] });
+      out.push({ key: 'inner-front', kind: 'inner', min: [cx1 - 1, y0, sb], max: [x1, yF, zf] });
+      ys.forEach((y, i) => out.push({ key: `inner-cross-${i}`, kind: 'cross', min: [cx1 - 1, y - hh, zf - 2 * hw - 1], max: [x1, y + hh, zf - 1] }));
+    } else {
+      out.push({ key: 'inner-front', kind: 'inner', min: [px0, y0, sb], max: [x1, yF, zf] });
+      out.push({ key: 'inner-corner', kind: 'inner', min: [px0, y0, sb - 18], max: [cx1, Math.max(yF, sTop + 1.3), sb] });
     }
   }
   return out;
@@ -1640,7 +1672,14 @@ export const railSummary = (r: DrawerRail): string => {
      METAL YANAKLI: yan paneldeki dik kanat + altta taşıyıcı; çift cidarlı (içi boş) metal yanak ve tabanı taşıyan dil KASAYLA birlikte oynar.
    Aynı kesit üç yerde kullanılır: düzenleyicinin 3B sahnesi (derinlikte uzatılır), tip kartlarındaki küçük resim, ana sahnedeki ray. */
 export type RailPt = [number, number];
-export interface RailSectionPart { key: string; tone: 'member' | 'slide' | 'side'; outer: RailPt[]; hole?: RailPt[] }
+export interface RailSectionPart {
+  key: string; tone: 'member' | 'slide' | 'side'; outer: RailPt[]; hole?: RailPt[]; /** koyu çizilen ayrıntı (yanağın üst kapağı, alt eteği) */ dark?: boolean;
+  /** kasa boyunca uzatılırken önden / arkadan kısaltma (mm): ucu başka bir parçanın (başlık, dikme, uç kapağı) İÇİNDE biter */ inset?: [number, number];
+  /** yalnız ÖN UÇTA bu kadar mm uzatılır (yanağın ön uç kapağı) */ only?: number;
+}
+/** Yanak tonundaki kesit parçasının derinlikteki aralığı [arka, ön] — kasanın arkası `zB`, önü `zF` (ray çerçevesi). */
+export const railPartSpan = (p: Pick<RailSectionPart, 'inset' | 'only'>, zB: number, zF: number): [number, number] =>
+  (p.only != null ? [zF - p.only, zF] : [zB + (p.inset?.[1] ?? 0), zF - (p.inset?.[0] ?? 0)]);
 /** Rayın sacı · metal tipte taşıyıcının yüksekliği (rayın altından) · metal yanağın tabanın altından yüksekliği (temsili). */
 export const RAIL_SHEET = 1.6, RAIL_CARRIER_H = 12.6, RAIL_METAL_SIDE_H = 84;
 /** Kalınlıklı çizgi → çokgen (gönyeli köşe). Açık çizgi tek çokgen; kapalı çizgi dış çevre + iç boşluk (içi boş profil). */
@@ -1663,7 +1702,7 @@ function strokePoly(pts: RailPt[], t: number, closed = false): { outer: RailPt[]
   return area > 0 ? { outer: off(-1), hole: off(1) } : { outer: off(1), hole: off(-1) };   // saat yönünün tersi çizgide sol taraf içtir
 }
 type RailShape = Pick<DrawerRail, 'type' | 'railH' | 'lift' | 'grooveStart' | 'sideGap' | 'panelT' | 'bottomT' | 'bottomGap'>
-  & Partial<Pick<DrawerRail, 'sideH' | 'sideDrop' | 'galleries' | 'galleryX' | 'galleryD' | 'setback' | 'boxShorter'>>;
+  & Partial<Pick<DrawerRail, 'sideH' | 'sideDrop' | 'galleries' | 'galleryX' | 'galleryD' | 'setback' | 'boxShorter' | 'inner'>>;
 /** Taşıyıcının üstü (rayın altından). Ahşap: kasa tabanının altı (`lift` + taban kanalı) — kızak tabana dayanır. Metal: sabit (dil yanağın altında). */
 export const railCarrierTop = (rail: Pick<DrawerRail, 'type' | 'lift' | 'grooveStart' | 'railH'>): number =>
   rail.type === 'metal' ? RAIL_CARRIER_H : rail.type === 'telescopic' ? rail.railH : Math.max(10, rail.lift + rail.grooveStart);
@@ -1694,17 +1733,26 @@ export function railSection(rail: RailShape): RailSectionPart[] {
   if (rail.type !== 'metal') return [...parts, { key: 'tab', tone: 'slide', outer: [[x1, t + 2.6], [x1 + 2.2, t + 2.6], [x1 + 2.2, t + 7], [x1, t + 7]] }];
   // METAL YANAK (kasayla oynar): alt kenarı tabanın altında, iç cidarı tabanın kenarına iner; tabanı taşıyan dil tabanın altına girer.
   // Yanağın alt kenarı tabanın altından `sideDrop` aşağıda (taban yanağın İÇİNE oturur), yüksekliği `sideH` — rayın kendi ölçüsü.
-  const bG = Math.max(10, rail.bottomGap), drop = rail.sideDrop ?? 0, side0 = rail.lift - drop, yb = side0 - (drop > 0.5 ? 0 : 0.7), sTop = side0 + (rail.sideH ?? RAIL_METAL_SIDE_H);
-  const xi = bG - 0.7, slim = bG < 24, xo = slim ? Math.max(1.2, xi - 12.5) : 4, kink = Math.max(yb + 6, Math.min(sTop - 10, rail.lift + rail.bottomT + 30));
+  const { bG, xi, xo, slim } = metalSideX(rail), drop = rail.sideDrop ?? 0, side0 = rail.lift - drop, yb = side0 - (drop > 0.5 ? 0 : 0.7), sTop = side0 + (rail.sideH ?? RAIL_METAL_SIDE_H);
+  const kink = Math.max(yb + 6, Math.min(sTop - 10, rail.lift + rail.bottomT + 30));
+  // dar yanak (ince cidarlı sistemler) düz kutu; geniş yanak üstte daralır (iç cidar tabana doğru açılır)
+  const sidePts: RailPt[] = slim ? [[xo, yb], [xo, sTop], [xi, sTop], [xi, yb]] : [[xo, yb], [xo, sTop], [xo + 11, sTop], [xi, kink], [xi, yb]];
+  // kapağa bağlanan çekmecede yanağın ön ucu UÇ KAPAĞIYLA kapanır: boyunca uzanan parçalar kapağın 0.6 mm içinde biter (yüzler çakışmasın)
+  const capOn = (rail.inner ?? 'none') === 'none', inset: [number, number] = [capOn ? 0.6 : 0, 0], capW = slim ? xi - xo : 11;
   const out: RailSectionPart[] = [...parts,
-    // dar yanak (ince cidarlı sistemler) düz kutu; geniş yanak üstte daralır (iç cidar tabana doğru açılır)
-    { key: 'side', tone: 'side', ...strokePoly(slim ? [[xo, yb], [xo, sTop], [xi, sTop], [xi, yb]] : [[xo, yb], [xo, sTop], [xo + 11, sTop], [xi, kink], [xi, yb]], 1.3, true) },
-    { key: 'ledge', tone: 'side', ...strokePoly([[xi, rail.lift - 0.75], [bG + 11, rail.lift - 0.75]], 1.5) },
+    { key: 'side', tone: 'side', inset, ...strokePoly(sidePts, 1.3, true) },
+    { key: 'ledge', tone: 'side', inset, ...strokePoly([[xi, rail.lift - 0.75], [bG + 11, rail.lift - 0.75]], 1.5) },
+    // Yanağın ÜST KAPAĞI (dış cidarın üstünü saran dolu şerit) ve ALT ETEĞİ: çift cidarlı profil dolu görünsün (örnek ray çizimindeki gibi).
+    { key: 'side-cap', tone: 'side', dark: true, inset, outer: [[xo - 0.9, sTop - 3.4], [xo + capW + 0.9, sTop - 3.4], [xo + capW + 0.9, sTop + 0.9], [xo - 0.9, sTop + 0.9]] },
+    { key: 'side-skirt', tone: 'side', dark: true, inset, outer: [[xo - 0.9, yb - 0.9], [xi + 0.9, yb - 0.9], [xi + 0.9, yb + 2.2], [xo - 0.9, yb + 2.2]] },
   ];
-  // BORDÜR (reling): yanağın üstünde, kapaktan arkaya uzanan çubuk — temsili sekizgen kesit.
+  // ÖN UÇ KAPAĞI: yanağın kesitini dolu kapatan 4 mm'lik parça (kapağa dayanır; üstünden taşan ayrı bir blok yok).
+  if (capOn) out.push({ key: 'side-end', tone: 'side', dark: true, only: 4, outer: strokePoly(sidePts, 3.1, true).outer });
+  // BORDÜR (reling): yanağın üstünde, ön başlıktan arka dikmeye uzanan DİKDÖRTGEN kesit boru (içi boş) — iki ucu başlığın / dikmenin içinde biter.
+  const [hw, hh] = railGalleryHalf(rail);
   for (const g of rail.galleries ?? []) {
-    const cx = rail.galleryX ?? 15.5, cy = side0 + g.y, rr = Math.max(3, (rail.galleryD ?? 10) / 2);
-    out.push({ key: `gallery-${g.id}`, tone: 'side', outer: Array.from({ length: 8 }, (_, i): RailPt => [cx + rr * Math.cos((i + 0.5) * Math.PI / 4), cy + rr * Math.sin((i + 0.5) * Math.PI / 4)]) });
+    const cx = rail.galleryX ?? 15.5, cy = side0 + g.y;
+    out.push({ key: `gallery-${g.id}`, tone: 'side', inset: [capOn ? 1 : 0, 1], ...strokePoly([[cx - hw, cy - hh], [cx + hw, cy - hh], [cx + hw, cy + hh], [cx - hw, cy + hh]], 1.4, true) });
   }
   return out;
 }
@@ -1722,10 +1770,10 @@ const _railGeo = new Map<string, RailGeo>();
  *  yüzünden kasanın arkasına kadar (ray çerçevesinde z ∈ [setback − kasa boyu, setback]). `box` yalnız rayın kendisinin kutusudur. */
 export function railProfileNow(rail: RailShape, length: number, full?: DrawerRail, lw?: number): RailGeo {
   const metal = rail.type === 'metal', sb = rail.setback ?? 0, d = Math.max(20, length - (rail.boxShorter ?? 0));
-  const extras = metal && full ? railExtras(full, length, lw) : [];
+  const extras = full ? railExtras(full, length, lw).filter(e => e.kind !== 'peg') : [];   // pimler kapağın içindedir: ağa girmez
   const key = [rail.type, rail.railH, railCarrierTop(rail), rail.sideGap, rail.panelT, rail.bottomGap, length,
-    ...(metal ? [rail.lift, rail.bottomT, rail.sideH ?? 0, rail.sideDrop ?? 0, rail.galleryX ?? 0, rail.galleryD ?? 0, (rail.galleries ?? []).map(g => g.y).join('/'), sb, d,
-      extras.map(e => [...e.min, ...e.max].map(r1).join(',')).join(';')] : [])]
+    ...(metal ? [rail.lift, rail.bottomT, rail.sideH ?? 0, rail.sideDrop ?? 0, rail.galleryX ?? 0, rail.galleryD ?? 0, (rail.galleries ?? []).map(g => g.y).join('/'), sb, d, rail.inner ?? ''] : []),
+    extras.map(e => [...e.min, ...e.max].map(r1).join(',')).join(';')]
     .map(v => (typeof v === 'number' ? r1(v) : v)).join('|');
   let hit = _railGeo.get(key);
   if (!hit) {
@@ -1733,11 +1781,11 @@ export function railProfileNow(rail: RailShape, length: number, full?: DrawerRai
     const section = railSection(rail), parts = section.filter(p => p.tone !== 'side').map(p => railPartGeometry(p, length));
     const own = mergeGeometries(parts, false) ?? parts[0];
     own.computeBoundingBox(); const b = own.boundingBox!, box: CavityBox = { min: [b.min.x, b.min.y, b.min.z], max: [b.max.x, b.max.y, b.max.z] };
-    const side = metal ? section.filter(p => p.tone === 'side').map(p => railPartGeometry(p, d - sb, sb)) : [];
+    const side = metal ? section.filter(p => p.tone === 'side').map(p => { const [z0, z1] = railPartSpan(p, sb - d, sb); return railPartGeometry(p, -z0, z1); }) : [];
     // tutucu / ön parça kutuları: öbür ağlarla birleşsin diye aynı indeks düzeninde (ExtrudeGeometry indekssizdir)
     for (const e of extras) {
-      const g = new THREE.BoxGeometry(Math.max(0.5, e.max[0] - e.min[0]), Math.max(0.5, e.max[1] - e.min[1]), Math.max(0.5, e.max[2] - e.min[2]))
-        .translate((e.min[0] + e.max[0]) / 2, (e.min[1] + e.max[1]) / 2, (e.min[2] + e.max[2]) / 2);
+      const sx = Math.max(0.5, e.max[0] - e.min[0]), sy = Math.max(0.5, e.max[1] - e.min[1]), sz = Math.max(0.5, e.max[2] - e.min[2]);
+      const g = new THREE.BoxGeometry(sx, sy, sz).translate((e.min[0] + e.max[0]) / 2, (e.min[1] + e.max[1]) / 2, (e.min[2] + e.max[2]) / 2);
       side.push(own.index ? g : g.toNonIndexed());
     }
     const geo = side.length ? mergeGeometries([own, ...side], false) ?? own : own;

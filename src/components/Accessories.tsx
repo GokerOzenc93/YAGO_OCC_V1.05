@@ -51,7 +51,7 @@ import {
   drawerSamplesNeeded, ensureDrawerSamples, setFitPicks, fitAnchor, fitFrontsOf, fitPlanOf,
   newDrawerRail, newRailHole, newRailSize, nextRailHole, normalizeRail, pickFitRail, placeDrawers, railSummary,
   railWithType, saveDrawerRail, solveDrawerFit,
-  type RailPt, type RailSectionPart, RAIL_METAL_SIDE_H, RAIL_SHEET, railFixedBoxH, railSideY0, railDoorHoles, railThin, railExtras, railCarrierX, railHoleOn, railHolesFor, railPartGeometry, railRuleOn, railSection,
+  type RailPt, type RailSectionPart, RAIL_METAL_SIDE_H, RAIL_SHEET, railFixedBoxH, railSideY0, railDoorHoles, railThin, railExtras, railPartSpan, railCarrierX, railHoleOn, railHolesFor, railPartGeometry, railRuleOn, railSection,
   RAIL_TYPES, railDrop, railScrewY, drawerFrontFixNote, drawerFrontFixPoints, setDrawerFrontFix,
 } from './DrawerService';
 import { SceneDim, ViewCube } from './Scene';
@@ -4294,7 +4294,7 @@ const RL = {
  *  parça ara ton — kesitte hepsi ayrışır. */
 const RS = {
   cab: '#dfcdab', cabLine: '#7f725f', cabBack: '#efe7d8', box: '#f6ecd4', boxLine: '#6f6557', bottom: '#fbf4e3', far: '#f5efe2', member: '#2f4a66', slide: '#7f9bb8', side: '#c5d5e4', steelLine: '#1c2f44',
-  holder: '#a9bed3', innerFront: '#b3c6d9',
+  holder: '#a9bed3', innerFront: '#b3c6d9', sideDark: '#6f8aa6',
   bg: '#f9f6f1',
 } as const;
 const LetterBadge = ({ letter, on }: { letter: string; on?: boolean }) => (
@@ -4331,7 +4331,7 @@ function RailTypeArt({ type }: { type: DrawerRailType }) {
           {rect(d.sideGap + d.panelT - RAIL_ART_INSET, X1, lift + gs, lift + gs + d.bottomT, '#fdf9ef', RL.boxLine)}
         </>
       )}
-      {parts.map(p => <path key={p.key} d={p2path(p.outer) + (p.hole ? p2path(p.hole) : '')} fillRule="evenodd" fill={TONE_FILL[p.tone]} stroke="#2f3439" strokeWidth={0.7} vectorEffect="non-scaling-stroke" />)}
+      {parts.filter(p => p.only == null).map(p => <path key={p.key} d={p2path(p.outer) + (p.hole ? p2path(p.hole) : '')} fillRule="evenodd" fill={TONE_FILL[p.tone]} stroke="#2f3439" strokeWidth={0.7} vectorEffect="non-scaling-stroke" />)}
       <path d={`M${X1} ${-(top - 4)} l-4 6 l8 6 l-4 6 M${X1} ${-(lift + 26)} l-4 6 l8 6 l-4 6`} fill="none" stroke="#c9c1b5" strokeWidth={1} vectorEffect="non-scaling-stroke" />
     </svg>
   );
@@ -4655,7 +4655,7 @@ function RailStageScene({ rail, size, step, look, hint, onHint, onPatch, showDoo
   const extras = useMemo(() => railExtras(rail, L), [rail, L]), innerGap = metal && rail.inner !== 'none' ? rail.innerBack : 0;
   const screwY = railScrewY(rail);
   const color = layers.find(l => l.id === rail.layerId)?.color ?? RS.member;
-  const section = useMemo(() => railSection(rail), [rail.type, rail.railH, rail.lift, rail.grooveStart, rail.sideGap, rail.panelT, rail.bottomT, rail.bottomGap, rail.sideH, rail.sideDrop, rail.galleries, rail.galleryX, rail.galleryD]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const section = useMemo(() => railSection(rail), [rail.type, rail.railH, rail.lift, rail.grooveStart, rail.sideGap, rail.panelT, rail.bottomT, rail.bottomGap, rail.sideH, rail.sideDrop, rail.galleries, rail.galleryX, rail.galleryD, rail.inner]);   // eslint-disable-line react-hooks/exhaustive-deps
   const boxOn = (showBox && !holes) || hookStep || doorFace, doorOn = doorFace || (showDoor && step !== 'across' && look !== 'front' && !hookStep);
   const dims = stageDims(step, rail, n, selHole);
   const doorHoles = useMemo(() => (doorFace ? railDoorHoles(rail) : []), [doorFace, rail]);
@@ -4689,24 +4689,28 @@ function RailStageScene({ rail, size, step, look, hint, onHint, onPatch, showDoo
       {/* kasanın köşesi: ahşap = yan + taban (kanalda) + arka + ön · metal = metal yanak + ahşap taban + arka dik */}
       {boxOn && (metal ? (
         <>
-          {section.filter(p => p.tone === 'side').map(p => <StageExtrude key={p.key} part={p} length={doorFace ? DOOR_FACE_STUB - zF : -zB} zFront={cz ?? zF} color={RS.side} />)}
+          {/* yanak tonundaki parçalar kendi aralığında uzatılır (bordür başlığın / dikmenin içinde biter; uç kapağı yalnız ön uçta — kesitte ve
+              kapağın iç yüzüne bakılan adımlarda çizilmez) */}
+          {section.filter(p => p.tone === 'side' && (p.only == null || (cz == null && !doorFace))).map(p => {
+            const [z0, z1] = railPartSpan(p, zB, zF);
+            return <StageExtrude key={p.key} part={p} length={doorFace ? DOOR_FACE_STUB - zF : -z0} zFront={Math.min(cz ?? z1, z1)} color={p.only != null ? RS.holder : p.dark ? RS.sideDark : RS.side} />;
+          })}
           {/* taban yanağın içinde; arka ya tabanın ÜSTÜNDE durur ya da tabanın altına kadar iner (taban ona dayanır) — yüksekliği rayın ölçüsü */}
           {/* TABAN: yanağın kabul ettiğinden kalınsa iki yan kenarı ALT yüzden inceltilir (kademe) — kenar şeridi oturma düzleminde, ortası aşağıda */}
           {thin > 0 && <StageSlab min={[g, lift, bz0]} max={[g + rail.thinW, bTop, cut(zF)]} color={RS.bottom} />}
           <StageSlab min={[thin > 0 ? g + rail.thinW : g, lift - thin, bz0]} max={[cutX, bTop, cut(zF)]} color={RS.bottom} />
           {!doorFace && <StageSlab min={[rail.backGap, behind ? lift : bTop, zB]} max={[cutX, top, cut(zB + rail.panelT)]} color={cz == null ? RS.box : RS.far} line={cz == null ? RS.boxLine : '#b3a999'} />}
-          {/* ARKA PANEL TUTUCUSU (yanağın arka ucundan arka panele) · GİZLİ ÇEKMECENİN metal ön parçası + enine bordürü */}
-          {extras.filter(e => (e.kind === 'holder' ? !doorFace : cz == null)).map(e => (
+          {/* ARKA DİKME + kanadı · bordürün ön başlığı ve kapağa giren pimler · GİZLİ ÇEKMECENİN ön parçası, köşe dikmesi, enine bordürü */}
+          {/* arkadaki parçalar (dikme, kanat) kesit görünüşünde de çizilir; öndekiler yalnız kesitsiz görünüşlerde — kapağın iç yüzüne bakılan
+              adımlarda delikleri örtmesinler diye hiçbiri çizilmez */}
+          {extras.filter(e => (e.max[2] < (cz ?? -1e9) || e.kind === 'holder' ? !doorFace : cz == null && !doorFace)).map(e => e.kind === 'peg' ? (
+            <mesh key={e.key} position={[(e.min[0] + e.max[0]) / 2, (e.min[1] + e.max[1]) / 2, (e.min[2] + e.max[2]) / 2]} rotation={[Math.PI / 2, 0, 0]} raycast={noRay}>
+              <cylinderGeometry args={[(e.max[0] - e.min[0]) / 2, (e.max[0] - e.min[0]) / 2, e.max[2] - e.min[2], 18]} /><meshStandardMaterial color={RS.holder} roughness={0.55} metalness={0.15} />
+            </mesh>
+          ) : (
             <StageSlab key={e.key} min={[e.min[0], e.min[1], e.min[2]]} max={[Math.min(e.max[0], cutX), e.max[1], e.kind === 'holder' ? cut(e.max[2]) : e.max[2]]}
-              color={e.kind === 'holder' ? RS.holder : e.kind === 'inner' ? RS.innerFront : RS.side} line={RS.steelLine} />
+              color={e.kind === 'inner' ? RS.innerFront : e.kind === 'cross' ? RS.side : RS.holder} line={RS.steelLine} />
           ))}
-          {/* tutucunun vida delikleri (temsili): arka panele binen kanatta, 32'lik aralıkla */}
-          {!doorFace && extras.filter(e => e.key === 'holder-plate').flatMap(e => {
-            const n = Math.max(2, Math.min(6, Math.round((e.max[1] - e.min[1]) / 32))), x = rail.backGap + 7;
-            return Array.from({ length: n }, (_, i) => (
-              <mesh key={`hd${i}`} position={[x, e.min[1] + ((i + 0.5) * (e.max[1] - e.min[1])) / n, e.max[2] + 0.15]} renderOrder={12} raycast={noRay}><circleGeometry args={[2, 20]} /><meshBasicMaterial color="#1c2f44" /></mesh>
-            ));
-          })}
         </>
       ) : (
         <>
@@ -4715,6 +4719,8 @@ function RailStageScene({ rail, size, step, look, hint, onHint, onPatch, showDoo
           <StageSlab min={[g + rail.panelT - Math.min(RAIL_ART_INSET, rail.panelT * 0.5), yb, zB]} max={[cutX, yb + rail.bottomT, cut(zF)]} color={RS.bottom} />
           <StageSlab min={[g + rail.panelT, yb + rail.bottomT, zB]} max={[cutX, top - 12, cut(zB + rail.panelT)]} color={cz == null ? RS.box : RS.far} line={cz == null ? RS.boxLine : '#b3a999'} />
           {cz == null && <StageSlab min={[g + rail.panelT, yb + rail.bottomT, zF - rail.panelT]} max={[cutX, top, zF]} color={RS.box} />}
+          {/* MANDAL (gizli rayın ön kilit klipsi): tabanın altında, ön uçta — kesitte ve arkadan bakışta çizilmez */}
+          {cz == null && !hookStep && extras.map(e => <StageSlab key={e.key} min={e.min} max={e.max} color={RS.slide} line={RS.steelLine} />)}
         </>
       ))}
       {/* kırık görünüş: rayın ortası koparılmış (iki zikzak çizgi arası boş) */}
