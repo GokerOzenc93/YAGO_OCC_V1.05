@@ -2595,25 +2595,34 @@ async function fitUnitBody(unit: DrawerUnit, s: DrawerSolve, rail: DrawerRail, b
   const cfg0 = drawerConfigOf(shapeById(bodyId)); if (!cfg0) return;
   const raw = fresh ? new Set(childPanelsOf(bodyId).map(p => p.geometry?.uuid)) : null;
   const cfg = instanceConfig(cfg0, rail);
+  let regen = false;   // bu çağrıda gövde baştan üretildi mi (ayar ya da ölçü): delikler o üretimde zaten kesildi
   if (cfg !== cfg0) {
     const b = shapeById(bodyId)!;
     useAppStore.getState().updateShape(bodyId, { parameters: { ...b.parameters, drawerBox: cfg } });
     await applyDrawerBox(bodyId, cfg);
+    regen = true;
     // RAYA AYARLANMIŞ HAM KASA: ölçü henüz kütüphanedeki. Aynı kasa + aynı ray ayarının başka ölçüsü gerektiğinde buradan başlanır.
     const snap = fresh ? snapshotBody(bodyId) : null;
     if (snap) { if (_cfgSnaps.size >= 24) _cfgSnaps.delete(_cfgSnaps.keys().next().value as string); _cfgSnaps.set(cfgSnapKey(box, rail), snap); }
   }
-  await resizeDrawerBody(bodyId, { w: s.box.w, h: s.box.h, d: s.box.d });
+  if (await resizeDrawerBody(bodyId, { w: s.box.w, h: s.box.h, d: s.box.d })) regen = true;
   await whenRebuildIdle(bodyId);
   const at = bodyWorldAt(parent, s), now = shapeById(bodyId); if (!now) return;
   const near = (a: readonly number[], b: readonly number[], e: number) => a.every((x, i) => Math.abs(x - b[i]) < e);
   if (!near(now.position, at.position, 0.005) || !near(now.rotation, at.rotation, 1e-6)) useAppStore.getState().updateShape(bodyId, { position: at.position, rotation: at.rotation });
-  // Ham levhası kalan panel varsa (ayar da ölçü de değişmedi) üretim burada bir kez.
+  // Ham levhası kalan panel varsa (ayar da ölçü de değişmedi) üretim burada bir kez. Gövde bu çağrıda zaten üretildiyse kanca / kasa yanı
+  // delikleri o üretimde kesildi (çekmece kaydı üretimden önce yazılır): ikinci bir "yalnız delikler" geçişi yapılmaz.
   if (applyRailTrims(bodyId, rail) || (raw && childPanelsOf(bodyId).some(p => raw.has(p.geometry?.uuid)))) await requestRebuild(bodyId);
-  else await requestRebuild(bodyId, { connectorsOnly: true });   // yalnız delikleri değişen paneller (rayın kanca / kasa yanı delikleri değiştiyse)
-  await whenBodySettled(bodyId);
+  else if (!regen) await requestRebuild(bodyId, { connectorsOnly: true });   // yalnız delikleri değişen paneller (rayın kanca / kasa yanı delikleri değiştiyse)
+  await bodyReady(bodyId);
   const done = shapeById(bodyId);
   if (done) useAppStore.getState().updateShape(bodyId, { parameters: { ...done.parameters, drawerFitSig: fitSigOf(unit, s, rail, box, at) } });
+}
+/** Kasa gövdesi hazır mı: üretim kuyruğu boş ve paneli eksik parça yok. `whenBodySettled`'in sessizlik penceresi (≥ 450 ms boş bekleme) burada
+ *  gereksiz: kasanın bütün üretimleri bu kodun kendi istekleri ve hepsi beklendi; eksik panel varsa (başka bir iş üretecekse) uzun yola düşülür. */
+async function bodyReady(bodyId: string): Promise<void> {
+  await whenRebuildIdle(bodyId);
+  if (useAppStore.getState().virtualFaces.some(f => f.shapeId === bodyId && !f.hasPanel && !f.plinthId)) await whenBodySettled(bodyId);
 }
 /* ───────── HIZLI YERLEŞİM (oturum içi önbellekler) ─────────
    Kasa gövdesinin panelleri gövde-YEREL'dir: kasanın dolaptaki yeri panelleri değiştirmez. Bu yüzden aynı biçim anahtarlı kasa bir kez
@@ -2798,14 +2807,6 @@ export async function removeDrawerUnit(unitId: string, rebuildHost = true): Prom
   useAppStore.setState(x => ({ drawerUnits: x.drawerUnits.filter(u => u.id !== unitId) }));
   if (rebuildHost && shapeById(unit.shapeId)) await requestRebuild(unit.shapeId, { connectorsOnly: true });   // ray delikleri kalkar (yalnız o paneller)
 }
-/** Bir kare çizdirir (uzun işten önce: az önce yazılan sahne ekrana gelsin). Sekme gizliyse beklemez. */
-const paintBreath = (): Promise<void> => new Promise(res => {
-  let done = false;
-  const fin = () => { if (!done) { done = true; res(); } };
-  if (typeof document === 'undefined' || document.hidden || typeof requestAnimationFrame !== 'function') { setTimeout(fin, 0); return; }
-  requestAnimationFrame(() => setTimeout(fin, 0));
-  setTimeout(fin, 120);
-});
 let fitBusy = false;
 export const drawerFitBusy = (): boolean => fitBusy;
 /** AYARLARI UYGULA: bekleyen (yeni / değişmiş) her çekmecenin ray çifti + kasası kurulur. Yalnız kullanıcı onaylayınca çağrılır (paneldeki
@@ -2821,6 +2822,9 @@ export async function placeDrawers(): Promise<{ placed: number; errors: string[]
   let placed = 0;
   try {
     await withEngineSession('Fitting drawers', async () => {
+      // 1) KAYITLAR: yerleşecek her çekmece önce yazılır (dolabın ray delikleri ve kasanın kanca delikleri bu kayıtlardan okunur).
+      type Job = { unit: DrawerUnit; front: DrawerFrontInfo; plan: DrawerPlan; solve: DrawerSolve; rail: DrawerRail; box: DrawerBox };
+      const jobs: Job[] = [];
       for (const { front, plan, solve } of rows) {
         const st = useAppStore.getState(), rail = st.drawerRails.find(r => r.id === plan.railId), box = st.drawerBoxes.find(b => b.id === plan.boxId);
         // Rayı / kasası eksik ya da yerleşemeyen (kapağı aşan, panele çarpan, sığmayan) çekmece atlanır: nedeni panelde ve yan görünüşte yazar.
@@ -2833,13 +2837,21 @@ export async function placeDrawers(): Promise<{ placed: number; errors: string[]
           boxHeight: Math.max(30, plan.boxHeight ?? box.size.h), maxLength: plan.maxLength, bodyId: old?.bodyId ?? null, createdAt: old?.createdAt ?? Date.now(),
         };
         useAppStore.setState(x => ({ drawerUnits: old ? x.drawerUnits.map(u => (u.id === unit.id ? unit : u)) : [...x.drawerUnits, unit] }));
-        let ok = false;
-        try { ok = !!(await settleUnitBody(unit, solve, rail, box)); } catch (e) { console.warn('[YAGO][ÇEKMECE] yerleştirme hatası:', e); }
-        if (ok) { placed++; done.push(front.leafId); rememberFit(plan); }
-        else { errors.push(`${front.label}: the drawer box could not be built`); await removeDrawerUnit(unit.id, false); }
+        jobs.push({ unit, front, plan, solve, rail, box });
       }
-      await paintBreath();   // kasalar yerinde: delikler kesilmeden önce ekrana gelsin
-      await requestRebuild(fit.shapeId, { connectorsOnly: true });   // ray delikleri: yalnız deliği değişen paneller
+      // 2) DOLABIN RAY DELİKLERİ (yalnız deliği değişen yan paneller) kasalar kurulurken AYNI ANDA kesilir — eskiden kasalardan sonra sırayla.
+      const holes = jobs.length ? requestRebuild(fit.shapeId, { connectorsOnly: true }) : null;
+      // 3) KASALAR: en ucuz yoldan (taşı · kopyala · ölçüle · kur). Aynı ölçüdeki ikinci, üçüncü kasa ilkinden kopyalanır.
+      let dropped = false;
+      for (const { unit, front, plan, solve, rail, box } of jobs) {
+        let ok = false;
+        try { ok = !!(await settleUnitBody(useAppStore.getState().drawerUnits.find(u => u.id === unit.id) ?? unit, solve, rail, box)); }
+        catch (e) { console.warn('[YAGO][ÇEKMECE] yerleştirme hatası:', e); }
+        if (ok) { placed++; done.push(front.leafId); rememberFit(plan); }
+        else { errors.push(`${front.label}: the drawer box could not be built`); await removeDrawerUnit(unit.id, false); dropped = true; }
+      }
+      if (holes) await holes;
+      if (dropped) await requestRebuild(fit.shapeId, { connectorsOnly: true });   // kurulamayan çekmecenin delikleri geri kapanır
       await whenRebuildIdle(fit.shapeId);
     });
   } finally { fitBusy = false; }
@@ -2890,8 +2902,10 @@ async function runUnitSync(parentId: string): Promise<void> {
     if (!rail || !box || !front) { await removeDrawerUnit(unit.id, false); removed = true; continue; }
     const s = solveDrawerUnit(unit, st), parent = shapeById(parentId, st.shapes);
     if (!s.ok || !s.bodyAt || !parent) continue;   // sığmıyor: kasa olduğu gibi kalır, listede uyarı görünür
-    const body = unitBodyOf(unit, st), sig = fitSigOf(unit, s, rail, box, bodyWorldAt(parent, s));
+    const at = bodyWorldAt(parent, s), body = unitBodyOf(unit, st), sig = fitSigOf(unit, s, rail, box, at);
     if (body && body.parameters?.drawerFitSig === sig) continue;
+    // Yalnız yeri değişti (dolap taşındı / döndü, kapak kaydı): motor oturumu açılmadan yerinde güncellenir — bekleme yok.
+    if (body && fitKeyOfBody(body)?.key === fitSnapKey(box, rail, s)) { await settleUnitBody(unit, s, rail, box); continue; }
     // En ucuz yoldan: yalnız yeri değiştiyse taşınır; ölçüsü değiştiyse yerinde ölçülenir; kütüphanedeki kasa değiştiyse (ya da gövde yoksa)
     // dökümden yeniden kurulur — hazırı varsa kopyalanır.
     await withEngineSession('Fitting drawers', () => settleUnitBody(unit, s, rail, box));

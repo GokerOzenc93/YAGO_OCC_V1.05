@@ -5,7 +5,7 @@ import { useThree, useFrame, Canvas } from '@react-three/fiber';
 import { RefreshCw, MoveVertical, Move, PenLine, Trash2, ArrowLeftRight } from 'lucide-react';
 import {
   type DoorGroup, engineLoad, entryGate, sceneSwap, useAppStore, shapeById, useStoreFields, ViewMode, type VirtualFace, childPanelsOf, vfOfPanel, type CavityPick,
-  type XformDelta, applyXformDelta, Tool, type Shape, CameraType, type SceneToolStatus, type GuideKey, type PanelGroup, type DrawerRail, type RailSize,
+  type XformDelta, applyXformDelta, hostedDrawerShapeIds, rigidXformMap, Tool, type Shape, CameraType, type SceneToolStatus, type GuideKey, type PanelGroup, type DrawerRail, type RailSize,
 } from '../store';
 import {
   type DoorMemberRect, doorMembersOf, doorPlaneAxes, isDoorPanel, splitDoorAtPanel, collectDoorCuts, DOOR_THICKNESS, confirmDoorPick, doorSlabPolygon,
@@ -1782,7 +1782,7 @@ export const ShapeWithTransform: React.FC<{ shape: any; isSelected: boolean; orb
   const groupRef = useRef<THREE.Group>(null);
   const isUpdatingRef = useRef(false);
   const cleanupListenersRef = useRef<(() => void) | null>(null);
-  const initialRef = useRef<{ self: Xform; childPanels: Map<string, Xform> } | null>(null);
+  const initialRef = useRef<{ self: Xform; childPanels: Map<string, Xform>; hosted: Map<string, Xform> } | null>(null);
   const [localGeometry, setLocalGeometry] = useState(shape.geometry);
   const [geometryKey, setGeometryKey] = useState(0);
   const [moveRefHover, setMoveRefHover] = useState(false);
@@ -1822,12 +1822,18 @@ export const ShapeWithTransform: React.FC<{ shape: any; isSelected: boolean; orb
       if (orbitControlsRef.current) orbitControlsRef.current.enabled = !event.value;
       if (event.value && groupRef.current) {
         const snapshot = (p: Xform): Xform => ({ position: [...p.position] as Vec3, rotation: [...p.rotation] as Vec3, scale: [...p.scale] as Vec3 });
-        initialRef.current = { self: readXform(groupRef.current), childPanels: new Map(childPanelsOf(shape.id).map(p => [p.id, snapshot(p)])) };
+        // Dolabın panelleri + arkasına yerleşmiş çekmece kasaları (ayrı gövdeler, panelleriyle): hepsi sürüklerken canlı, bırakınca aynı yazımda.
+        const st = useAppStore.getState(), hosted = hostedDrawerShapeIds(st, shape.id);
+        initialRef.current = {
+          self: readXform(groupRef.current), childPanels: new Map(childPanelsOf(shape.id).map(p => [p.id, snapshot(p)])),
+          hosted: new Map(st.shapes.filter(x => hosted.has(x.id)).map(x => [x.id, snapshot(x)])),
+        };
       }
       if (!event.value && groupRef.current && initialRef.current) {
         const final = readXform(groupRef.current);
         const d = deltaOf(initialRef.current.self, final);
-        const captured = initialRef.current.childPanels;
+        const captured = initialRef.current.childPanels, hostedInit = initialRef.current.hosted;
+        const carry = hostedInit.size ? rigidXformMap(initialRef.current.self, final) : null;
         initialRef.current = null;
         isUpdatingRef.current = true;
         useAppStore.setState((state) => {
@@ -1837,7 +1843,9 @@ export const ShapeWithTransform: React.FC<{ shape: any; isSelected: boolean; orb
             if (s.id === shape.id) return { ...s, ...final };
             if (sh.groupId && s.groupId === sh.groupId) return { ...s, ...applyXformDelta(s, d) };
             const init = captured.get(s.id);
-            return init ? { ...s, ...applyXformDelta(init, d) } : s;
+            if (init) return { ...s, ...applyXformDelta(init, d) };
+            const h = carry ? hostedInit.get(s.id) : undefined;
+            return h ? { ...s, ...carry!(h) } : s;
           }) };
         });
         requestAnimationFrame(() => { isUpdatingRef.current = false; });
@@ -1853,6 +1861,15 @@ export const ShapeWithTransform: React.FC<{ shape: any; isSelected: boolean; orb
         const x = applyXformDelta(init, d);
         g.position.set(...x.position); g.rotation.set(...x.rotation); g.scale.set(...x.scale);
       });
+      if (initialRef.current.hosted.size) {
+        const carry = rigidXformMap(initialRef.current.self, readXform(groupRef.current));
+        initialRef.current.hosted.forEach((init, id) => {
+          const g = scene.getObjectByName(`shape-${id}`);
+          if (!g) return;
+          const x = carry(init);
+          g.position.set(...x.position); g.rotation.set(...x.rotation);
+        });
+      }
     };
     controls.addEventListener('dragging-changed', onDraggingChanged);
     controls.addEventListener('change', onChange);

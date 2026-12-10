@@ -1149,6 +1149,27 @@ export const applyXformDelta = (b: Xform, d: XformDelta): Xform => ({
   rotation: [b.rotation[0] + d.rd[0], b.rotation[1] + d.rd[1], b.rotation[2] + d.rd[2]],
   scale: [b.scale[0] * d.sd[0], b.scale[1] * d.sd[1], b.scale[2] * d.sd[2]],
 });
+/** Dolabın arkasına yerleşmiş ÇEKMECE KASALARI (ayrı gövdeler) ve panelleri: dolap taşınınca / döndürülünce aynı anda onunla gider. */
+export function hostedDrawerShapeIds(state: { drawerUnits: DrawerUnit[]; shapes: Shape[] }, hostId: string): Set<string> {
+  const bodies = new Set(state.drawerUnits.filter(u => u.shapeId === hostId && u.bodyId).map(u => u.bodyId as string));
+  const out = new Set<string>();
+  if (!bodies.size) return out;
+  for (const s of state.shapes) if (bodies.has(s.id) || (s.type === 'panel' && bodies.has(String(s.parameters?.parentShapeId ?? '')))) out.add(s.id);
+  return out;
+}
+const _xfM = (x: Pick<Xform, 'position' | 'rotation'>) => new THREE.Matrix4().compose(new THREE.Vector3(...x.position),
+  new THREE.Quaternion().setFromEuler(new THREE.Euler(x.rotation[0], x.rotation[1], x.rotation[2], 'XYZ')), new THREE.Vector3(1, 1, 1));
+/** KATI CİSİM GİBİ TAŞI: dolabın `from` → `to` hareketi (yer + dönüş) bir şeklin yerine / dönüşüne uygulanır — dolapla birlikte dönen kasa
+ *  dolabın ekseni etrafında döner (yalnız açısı eklenmez). Ölçek dokunulmaz. */
+export function rigidXformMap(from: Pick<Xform, 'position' | 'rotation'>, to: Pick<Xform, 'position' | 'rotation'>): (x: Xform) => Pick<Xform, 'position' | 'rotation'> {
+  const D = _xfM(to).multiply(_xfM(from).invert()), p = new THREE.Vector3(), q = new THREE.Quaternion(), sc = new THREE.Vector3(), e = new THREE.Euler();
+  const z = (n: number) => (Math.abs(n) < 1e-9 ? 0 : n);
+  return x => {
+    D.clone().multiply(_xfM(x)).decompose(p, q, sc);
+    e.setFromQuaternion(q, 'XYZ');
+    return { position: [z(p.x), z(p.y), z(p.z)], rotation: [z(e.x), z(e.y), z(e.z)] };
+  };
+}
 const patchById = <T extends { id: string }>(list: T[], id: string, u: Partial<T>): T[] => list.map(x => (x.id === id ? { ...x, ...u } : x));
 /** Seçme/yerleştirme modları karşılıklı dışlayıcı: biri açılınca diğerleri adaylarıyla birlikte kapanır. */
 const pickModesOff = () => ({
@@ -1180,15 +1201,13 @@ export const useAppStore = create<AppState>((set, get) => ({
       ...(updates.rotation ? { rotation: [...updates.rotation] as Vec3 } : {}),
       ...(updates.scale ? { scale: [...updates.scale] as Vec3 } : {}),
     } : null;
-    // Dolabın arkasına yerleşmiş çekmece kasaları (ayrı gövdeler) dolapla birlikte TAŞINIR; dönüş / ölçü değişimini DrawerService yeniden çözer.
-    const hosted = bodyXf?.position ? new Set(state.drawerUnits.filter(u => u.shapeId === id && u.bodyId).map(u => u.bodyId as string)) : null;
-    const hd = hosted?.size ? [0, 1, 2].map(i => updates.position![i] - sh.position[i]) : null;
+    // Dolabın arkasına yerleşmiş çekmece kasaları (ayrı gövdeler) dolapla AYNI ANDA, katı cisim gibi taşınır / döner (eşitlemeyi beklemez).
+    const hosted = bodyXf && (bodyXf.position || bodyXf.rotation) ? hostedDrawerShapeIds(state, id) : null;
+    const carry = hosted?.size ? rigidXformMap(sh, { position: bodyXf!.position ?? sh.position, rotation: bodyXf!.rotation ?? sh.rotation }) : null;
     const shapes = state.shapes.map((s): Shape => {
       if (s.id === id) return { ...s, ...updates };
       if (bodyXf && s.type === 'panel' && (s.parameters as any)?.parentShapeId === id) return { ...s, ...bodyXf };
-      if (hd && (hosted!.has(s.id) || (s.type === 'panel' && hosted!.has(String(s.parameters?.parentShapeId ?? ''))))) {
-        return { ...s, position: [s.position[0] + hd[0], s.position[1] + hd[1], s.position[2] + hd[2]] };
-      }
+      if (carry && hosted!.has(s.id)) return { ...s, ...carry(s) };
       if (!sh.groupId || s.groupId !== sh.groupId || !moved) return s;
       const pd = updates.position ? [0, 1, 2].map(i => updates.position![i] - sh.position[i]) : [0, 0, 0];
       const rd = updates.rotation ? [0, 1, 2].map(i => updates.rotation![i] - sh.rotation[i]) : [0, 0, 0];
