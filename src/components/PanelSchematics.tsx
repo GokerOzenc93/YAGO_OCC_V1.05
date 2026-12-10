@@ -2479,7 +2479,7 @@ export function DrawerSideSchematic({ scene, height, align, hint, onHint, onPick
                 {d.hits.map((h, i) => <rect key={`hit-${i}`} {...R(h)} fill="#ef4444" fillOpacity={0.45} stroke="#b91c1c" strokeWidth={1} data-side-hit />)}
                 {d.ok && bx && B && B.height > 46 && B.width > 110 && (
                   <text x={cx} y={B.y + B.height / 2 - 8} textAnchor="middle" fontSize={fsT} fontWeight={600} fill={d.picked ? '#9a3412' : '#6b6257'} style={NUM_TXT}>
-                    {d.label}{d.dirty ? <tspan fontSize={fsT * 0.82} fontWeight={500} fill="#c2410c"> · fitting…</tspan> : null}
+                    {d.label}{d.dirty ? <tspan fontSize={fsT * 0.82} fontWeight={500} fill="#c2410c"> · {d.fitted ? 'changed' : 'new'}</tspan> : null}
                   </text>
                 )}
                 {rl && d.ok && (d.backX - rl.x1) * kx > 34 && (

@@ -2247,7 +2247,7 @@ export function solveDrawerUnit(unit: DrawerUnit, st = useAppStore.getState()): 
 }
 /** Akıştaki seçili kapakların çözümü (önizleme: kapak kartındaki yan görünüş + sahnedeki hayaletler). */
 /** Paneldeki çekmeceler: kapak grubunun ayarı olan (yerleşmiş ya da bekleyen) her kapağı, geçerli ayarıyla çözülmüş. `picked` = seçili ·
- *  `dirty` = bekleyen ayar (yeni ya da değişmiş): panel onu kendiliğinden kurar. */
+ *  `dirty` = bekleyen ayar (yeni ya da değişmiş): yan görünüşte ve sahnede (hayalet) gösterilir, "Apply" ile kurulur. */
 export interface DrawerFitRow { front: DrawerFrontInfo; plan: DrawerPlan; solve: DrawerSolve; picked: boolean; dirty: boolean }
 export function solveDrawerFit(fit: DrawerFit, st = useAppStore.getState()): DrawerFitRow[] {
   const keys = pickedKeys(fit);
@@ -2772,7 +2772,8 @@ const paintBreath = (): Promise<void> => new Promise(res => {
 });
 let fitBusy = false;
 export const drawerFitBusy = (): boolean => fitBusy;
-/** AYARLARI UYGULA: bekleyen (yeni / değişmiş) her çekmecenin ray çifti + kasası kurulur. Panel her değişiklikte kendiliğinden çağırır. Kasa en
+/** AYARLARI UYGULA: bekleyen (yeni / değişmiş) her çekmecenin ray çifti + kasası kurulur. Yalnız kullanıcı onaylayınca çağrılır (paneldeki
+ *  "Apply" / Enter — Goker: ölçü yazarken her değişiklikte kurmak yavaşlatıyordu; önizleme anlık, sahneye uygulama onayla). Kasa en
  *  ucuz yoldan gelir (`settleUnitBody`); ray delikleri için dolabın YALNIZ deliği değişen panelleri (iki yan) yenilenir — bütün dolap değil. */
 export async function placeDrawers(): Promise<{ placed: number; errors: string[] }> {
   const st0 = useAppStore.getState(), fit = st0.drawerFit;
@@ -2812,6 +2813,19 @@ export async function placeDrawers(): Promise<{ placed: number; errors: string[]
   // Dolap seçili kalsın (kasa gövdeleri sahneye eklenirken seçim değişmemeli).
   if (useAppStore.getState().selectedShapeId !== fit.shapeId && shapeById(fit.shapeId)) useAppStore.setState({ selectedShapeId: fit.shapeId });
   return { placed, errors };
+}
+
+/** BEKLEYEN AYARLARDAN VAZGEÇ: değişmiş çekmeceler yerleşmiş hallerine döner, henüz kurulmamış yeni çekmeceler kalkar (seçimden de çıkar). */
+export function discardDrawerFit(): void {
+  const st = useAppStore.getState(), fit = st.drawerFit; if (!fit) return;
+  const fronts = fitFrontsOf(fit, st), pend = new Set(solveDrawerFit(fit, st).filter(r => r.dirty).map(r => r.front.leafId));
+  if (!pend.size) return;
+  const keep = (leafId: string) => !!fronts.find(f => f.leafId === leafId)?.unit;
+  st.patchDrawerFit({
+    plans: Object.fromEntries(Object.entries(fit.plans).filter(([k]) => !pend.has(k))),
+    picks: fit.picks.filter(p => !pend.has(p.leafId) || keep(p.leafId)),
+    last: fit.last && pend.has(fit.last.leafId) && !keep(fit.last.leafId) ? null : fit.last,
+  });
 }
 
 // ───────── EŞİTLEME: dolap her üretildiğinde çekmeceleri yeniden çözer; değişen kasa gövdesini ayarlar ─────────

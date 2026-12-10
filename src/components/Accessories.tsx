@@ -3,7 +3,7 @@
    Ayak modeli: 3 yuva (Top · Middle · Bottom), her parça nihai ölçü + taşıma + Stretch + katman; delikler önizlemede parça yüzüne
    tıklanarak eklenir (yön = yüz normali, parçaya bağlı). Ayak seti ("kaset") = model + köşe düzeni + mesafeler + yükseklik; yerleşim
    otomatik (gövde yüz rolleri). Katmanlar kütüphane geneli (ad + renk). Kütüphane IndexedDB'de. */
-import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { Canvas, type ThreeEvent, useFrame, useThree } from '@react-three/fiber';
 import { ContactShadows, GizmoHelper, Grid, Html, Line, OrbitControls, useGizmoContext } from '@react-three/drei';
@@ -47,7 +47,7 @@ import {
   normalizeDrawerConfig, openDrawerWorkshop, renameDrawerWorkshop, selectDrawerSlot, selectedDrawerSlot, setDrawerBottom, setDrawerWallEnds, setDrawerSize, setDrawerSlotOn,
   setDrawerSlotThickness, setDrawerType, type DrawerPartTool, activeDrawerTool, toggleDrawerTool,
   drawerBottomEdges, drawerBottomGrooved, drawerBoxDepthOf, drawerDoorDepth, setDrawerBottomRel, setDrawerDoor, isDrawerOverlayStep,
-  RAIL_TYPE_LABEL, RAIL_TYPE_SUB, applyDrawerFix, railBrandOf, searchFold, deleteDrawerRail, drawerSideScene, duplicateDrawerRail, setFitBoxRise, setFitBoxHeight, setFitMaxLength, pickFitBox,
+  RAIL_TYPE_LABEL, RAIL_TYPE_SUB, applyDrawerFix, railBrandOf, searchFold, deleteDrawerRail, drawerSideScene, duplicateDrawerRail, setFitBoxRise, setFitBoxHeight, setFitMaxLength, pickFitBox, discardDrawerFit,
   drawerSamplesNeeded, ensureDrawerSamples, setFitPicks, fitAnchor, fitFrontsOf, fitPlanOf,
   newDrawerRail, newRailHole, newRailSize, nextRailHole, normalizeRail, pickFitRail, placeDrawers, railSummary,
   railWithType, saveDrawerRail, solveDrawerFit,
@@ -5576,8 +5576,8 @@ function scrollParentOf(el: HTMLElement | null): HTMLElement | null {
   return null;
 }
 function DrawerPanel({ fit, open, anchor }: { fit: DrawerFit; open: boolean; anchor: React.RefObject<HTMLDivElement> }) {
-  const { drawerRails, drawerBoxes, drawerUnits, shapes, doorGroups, virtualFaces, engineBusy, drawerSampleBusy } = useStoreFields(
-    'drawerRails', 'drawerBoxes', 'drawerUnits', 'shapes', 'doorGroups', 'virtualFaces', 'engineBusy', 'drawerSampleBusy');
+  const { drawerRails, drawerBoxes, drawerUnits, shapes, doorGroups, virtualFaces, drawerSampleBusy } = useStoreFields(
+    'drawerRails', 'drawerBoxes', 'drawerUnits', 'shapes', 'doorGroups', 'virtualFaces', 'drawerSampleBusy');
   const { drawerFitHint: hint, setDrawerFitHint: setHint } = useStoreFields('drawerFitHint', 'setDrawerFitHint');
   const [errs, setErrs] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
@@ -5631,22 +5631,28 @@ function DrawerPanel({ fit, open, anchor }: { fit: DrawerFit; open: boolean; anc
   const rail = plan ? drawerRails.find(r => r.id === plan.railId) : undefined;
   const boxes = rail ? drawerBoxes.filter(b => b.config.type === railBoxType(rail.type)) : [];
   const n = fit.picks.filter(p => fronts.some(f => f.leafId === p.leafId)).length;
-  // KENDİLİĞİNDEN UYGULA ("Place" düğmesi yok): bekleyen (yeni / değişmiş) ve sığan her ayar kısa bir beklemeyle kurulur. Aynı bekleyen küme
-  // iki kez denenmez (kurulamayan kasa döngüye girmesin); uygulama sürerken yapılan değişiklik bitince ayrıca uygulanır.
-  const pendKey = open && !drawerSampleBusy ? rows.filter(r => r.dirty && r.solve.ok && drawerRails.some(x => x.id === r.plan.railId) && drawerBoxes.some(x => x.id === r.plan.boxId))
-    .map(r => `${r.front.leafId}:${JSON.stringify(r.plan)}`).join('|') : '';
-  const tried = useRef('');
+  // ONAYLA UYGULA (Goker: ölçü yazarken her değişiklikte kurmak yavaşlatıyordu): değişiklik anında yan görünüşte ve sahnede HAYALET olarak
+  // görünür; dolaba kurulum yalnız "Apply" (ya da Enter) ile. "Discard" bekleyenleri bırakır. Paneli kapatmak da bekleyenleri bırakır.
+  const pendRows = rows.filter(r => r.dirty), pend = pendRows.filter(r => r.solve.ok && drawerRails.some(x => x.id === r.plan.railId) && drawerBoxes.some(x => x.id === r.plan.boxId));
+  const pendKey = pend.map(r => `${r.front.leafId}:${JSON.stringify(r.plan)}`).join('|');
+  const canApply = open && !busy && !drawerSampleBusy && pend.length > 0;
+  const apply = useCallback(() => {
+    setBusy(true);
+    void placeDrawers().then(r => setErrs(r.errors), e => { console.warn('[YAGO][ÇEKMECE] yerleştirme hatası:', e); }).finally(() => setBusy(false));
+  }, []);
+  // Enter = Apply (yazı alanında değilken: rozetteki ölçü yazımı Enter'ı kendi kapatır)
   useEffect(() => {
-    if (!pendKey || busy || pendKey === tried.current) return;
-    const t = window.setTimeout(() => {
-      tried.current = pendKey;
-      setBusy(true);
-      void placeDrawers().then(r => setErrs(r.errors), e => { console.warn('[YAGO][ÇEKMECE] yerleştirme hatası:', e); }).finally(() => setBusy(false));
-    }, 120);
-    return () => window.clearTimeout(t);
-  }, [pendKey, busy]);
+    if (!canApply) return;
+    const key = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement | null;
+      if (e.key !== 'Enter' || e.repeat || (t && (t.closest('input, textarea, select, [contenteditable="true"]')))) return;
+      e.preventDefault(); apply();
+    };
+    window.addEventListener('keydown', key);
+    return () => window.removeEventListener('keydown', key);
+  }, [canApply, apply]);
   useEffect(() => { if (!pendKey) return; setErrs(e => (e.length ? [] : e)); }, [pendKey]);   // yeni ayar: eski kurulum hatası kalkar
-  const working = busy || (!!engineBusy && !!pendKey) || drawerSampleBusy;
+  const working = busy || drawerSampleBusy;
   // Uyarılar / sığmama nedenleri: seçili ya da bekleyen çekmeceler; aynı durumdakiler tek satır. Yan görünüşte çizilen kolonun yerleşmeyen
   // çekmecelerinin nedeni resimde, çekmecenin üstünde yazar — burada yinelenmez (yan yana bloklarda öteki kolonlarınki burada).
   const notes: Array<{ text: string; error: boolean; who: string[] }> = [];
@@ -5693,18 +5699,37 @@ function DrawerPanel({ fit, open, anchor }: { fit: DrawerFit; open: boolean; anc
         {/* BAŞLIK — kenar çubuğunun sekme şeridiyle aynı hizada ve yükseklikte */}
         <div className="absolute left-0 right-0 top-0 flex items-center gap-2 pl-3 pr-1.5 border-b border-[#e4dfd7] bg-[#fcfbf9]" style={{ height: L.headH }}>
           <span className="shrink-0 text-[13px] font-semibold text-stone-900">Drawers</span>
-          {working && n > 0 && (
+          {drawerSampleBusy && n > 0 && (
             <span className="shrink-0 flex items-center gap-1.5 text-[11px] text-[#c2410c]" data-fit-working>
-              <span className="w-[12px] h-[12px] rounded-full border-2 border-[#f3d9c7] border-t-[#ea580c] animate-spin" />{W >= 420 ? 'Fitting…' : null}
+              <span className="w-[12px] h-[12px] rounded-full border-2 border-[#f3d9c7] border-t-[#ea580c] animate-spin" />{W >= 420 ? 'Preparing…' : null}
             </span>
           )}
+          {!working && n > 0 && pendRows.length > 0 && W >= 480 && (
+            <span className="shrink-0 text-[11px] text-[#92400e]" data-fit-pending>{pendRows.length === 1 ? '1 change' : `${pendRows.length} changes`} · not applied</span>
+          )}
           <div className="flex-1 min-w-0" />
-          <button type="button" data-fit-close title="Close (Esc)" onClick={e => { stop(e); S.setDrawerFit(null); }}
+          {/* ONAY — bekleyen değişiklik varken: Discard (yerleşmiş hale dön) · Apply N (dolaba kur; Enter) */}
+          {n > 0 && pendRows.length > 0 && !busy && (
+            <button type="button" data-fit-discard onClick={e => { stop(e); discardDrawerFit(); }}
+              title="Discard the changes that are not applied — the drawers go back to how they are in the cabinet"
+              className="shrink-0 h-[28px] px-2.5 rounded-[7px] text-[12px] font-medium text-stone-600 hover:text-stone-900 hover:bg-[#efebe4]">{W >= 360 ? 'Discard' : <RotateCcw size={14} strokeWidth={2.2} />}</button>
+          )}
+          {n > 0 && (pendRows.length > 0 || busy) && (
+            <button type="button" data-fit-apply={pend.length} disabled={!canApply} onClick={e => { stop(e); if (canApply) apply(); }}
+              title={pend.length ? `Build ${pend.length === 1 ? 'this drawer' : `these ${pend.length} drawers`} in the cabinet (Enter). Until then they are only shown.`
+                : 'Nothing to build — the changed drawers do not fit (see the picture)'}
+              className={`shrink-0 h-[28px] px-3 rounded-[7px] flex items-center gap-1.5 text-[12px] font-semibold tabular-nums transition-colors ${canApply
+                ? 'bg-[#ea580c] hover:bg-[#c2410c] text-white shadow-[0_1px_2px_rgba(194,65,12,0.3)]' : 'bg-[#efebe4] text-stone-400 cursor-default'}`}>
+              {busy ? <span className="w-[12px] h-[12px] rounded-full border-2 border-white/40 border-t-white animate-spin" /> : <Check size={13} strokeWidth={2.6} />}
+              {busy ? 'Applying…' : `Apply${pend.length > 1 ? ` ${pend.length}` : ''}`}
+            </button>
+          )}
+          <button type="button" data-fit-close title={pendRows.length ? 'Close (Esc) — changes that are not applied are dropped' : 'Close (Esc)'} onClick={e => { stop(e); S.setDrawerFit(null); }}
             className="shrink-0 w-[32px] h-[32px] rounded-[8px] flex items-center justify-center text-stone-500 hover:text-stone-900 hover:bg-[#efebe4]"><X size={16} strokeWidth={2.2} /></button>
         </div>
         {/* GÖVDE — başlığın altında kırpılır; içindekiler kapak kartını izler */}
         <div className="absolute left-0 right-0 bottom-0 overflow-hidden" style={{ top: L.headH }}>
-          {/* SEÇİM ŞERİDİ — yan görünüşün hemen üstünde: kime uygulanacak · 1 ray | 2 kasa (açılır liste); seçilen hemen kurulur (derinlik, A, B resimde) */}
+          {/* SEÇİM ŞERİDİ — yan görünüşün hemen üstünde: kime uygulanacak · 1 ray | 2 kasa (açılır liste); seçilen önizlenir, "Apply" ile kurulur (derinlik, A, B resimde) */}
           <div ref={optRef} className="absolute z-[3] rounded-[10px] bg-white ring-1 ring-[#e3ddd4] shadow-[0_1px_2px_rgba(40,30,20,0.05)] px-2 py-1.5"
             style={{ left: PADX, right: PADX, top: optTop - L.headH }} data-fit-options>
             {!n ? (
