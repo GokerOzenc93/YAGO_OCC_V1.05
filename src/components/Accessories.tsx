@@ -51,7 +51,7 @@ import {
   drawerSamplesNeeded, ensureDrawerSamples, setFitPicks, fitAnchor, fitFrontsOf, fitPlanOf,
   newDrawerRail, newRailHole, newRailSize, nextRailHole, normalizeRail, pickFitRail, placeDrawers, railSummary,
   railWithType, saveDrawerRail, solveDrawerFit,
-  type RailPt, type RailSectionPart, RAIL_METAL_SIDE_H, RAIL_SHEET, railFixedBoxH, railSideY0, railDoorHoles, railThin, railExtras, railPartSpan, railCarrierX, railHoleOn, railHolesFor, railPartGeometry, railRuleOn, railSection,
+  type RailPt, type RailSectionPart, RAIL_METAL_SEAT, RAIL_METAL_SIDE_H, railSeated, RAIL_SHEET, railFixedBoxH, railSideY0, railDoorHoles, railThin, railExtras, railPartSpan, railCarrierX, railHoleOn, railHolesFor, railPartGeometry, railRuleOn, railSection,
   RAIL_TYPES, railDrop, railScrewY, drawerFrontFixNote, drawerFrontFixPoints, setDrawerFrontFix,
 } from './DrawerService';
 import { SceneDim, ViewCube } from './Scene';
@@ -4580,7 +4580,7 @@ function stageDims(step: RailStep, rail: DrawerRail, n: StageNums, selId: string
       return [
         { key: 'bottomGap', letter: 'E', label: 'Bottom gap', value: rail.bottomGap, a: [0, lift, z], b: [g, lift, z], off: [0, -(lift + 16), 0], shift: [0, 15], patch: v => ({ bottomGap: v }) },
         { key: 'backGap', letter: 'F', label: 'Back gap', value: rail.backGap, a: [0, top - 10, z], b: [rail.backGap, top - 10, z], off: [0, 26, 0], shift: [0, -15], patch: v => ({ backGap: v }) },
-        { key: 'lift', letter: 'B', label: 'Bottom up', value: lift, a: [g + 24, 0, z], b: [g + 24, lift, z], off: [12, 0, 0], shift: [30, 8], min: -200, patch: v => ({ lift: v }) },
+        { key: 'lift', letter: 'B', label: 'Bottom up', value: lift, a: [g + 24, 0, z], b: [g + 24, lift, z], off: [12, 0, 0], shift: [30, 8], min: RAIL_METAL_SEAT, patch: v => ({ lift: v }) },
         { key: 'bottomT', letter: 'U', label: 'Bottom', value: rail.bottomT, a: [g + 24, lift - railThin(rail), z], b: [g + 24, lift - railThin(rail) + rail.bottomT, z], off: [12, 0, 0], shift: [30, -8], min: 2, patch: v => ({ bottomT: v }) },
         // YANAK yüksekliği (alt kenarından) ve ARKA panel yüksekliği — çekmecenin yüksekliğini bu ikisi belirler (ray takımının ölçüsü).
         { key: 'sideH', letter: 'S', label: 'Side', value: rail.sideH, a: [2, railSideY0(rail), z], b: [2, railSideY0(rail) + rail.sideH, z], off: [-12, 0, 0], shift: [-26, 0], min: 10, patch: v => ({ sideH: v }) },
@@ -5004,7 +5004,8 @@ function DrawerRailEditor({ draft, setDraft, onSave, onCancel, layers }: {
   const draftRef = useRef(draft); draftRef.current = draft;
   const selRef = useRef({ size: selSize, hole: selHole }); selRef.current = { size: selSize, hole: selHole };
   const size = draft.sizes.find(z => z.id === selSize) ?? draft.sizes[0] ?? null;
-  const patch = (p: Partial<DrawerRail>) => setDraft({ ...draftRef.current, ...p });
+  // metal yanak hep kızağa oturur: B (tabanın yüksekliği) girilince taban yanağın içinde kayar, yanak yerinde kalır
+  const patch = (p: Partial<DrawerRail>) => setDraft(railSeated({ ...draftRef.current, ...p }, 'lift' in p && !('sideDrop' in p)));
   const tele = draft.type === 'telescopic', boxSide = tele && holeSide === 'box', hk: 'holes' | 'boxHoles' = boxSide ? 'boxHoles' : 'holes';
   const hkRef = useRef(hk); hkRef.current = hk;
   const patchHole = (id: string, p: Partial<RailHole>) => patch({ [hkRef.current]: draftRef.current[hkRef.current].map(h => (h.id === id ? { ...h, ...p } : h)) });
@@ -5128,11 +5129,11 @@ function DrawerRailEditor({ draft, setDraft, onSave, onCancel, layers }: {
             </> : metal ? <>
               <LetterCell letter="E" label="Bottom gap" k="bottomGap" value={draft.bottomGap} {...cell} onCommit={v => patch({ bottomGap: v })} title="Gap between the wooden bottom and the cabinet side — on each side" />
               <LetterCell letter="F" label="Back gap" k="backGap" value={draft.backGap} {...cell} onCommit={v => patch({ backGap: v })} title="Gap between the upright back panel and the cabinet side — on each side" />
-              <LetterCell letter="B" label="Bottom up" k="lift" value={draft.lift} min={-200} {...cell} onCommit={v => patch({ lift: v })} title="The rail stays where it is; the bottom moves up and down by this" />
+              <LetterCell letter="B" label="Bottom up" k="lift" value={draft.lift} min={RAIL_METAL_SEAT} {...cell} onCommit={v => patch({ lift: v })} title="The metal side sits on the rail’s slide; the bottom moves up and down inside the side by this" />
               <LetterCell letter="U" label="Bottom" k="bottomT" value={draft.bottomT} min={2} {...cell} onCommit={v => patch({ bottomT: v })} title="Thickness of the wooden bottom this rail is made for — the drawer box gets it when it is placed" />
               <LetterCell letter="S" label="Side height" k="sideH" value={draft.sideH} min={10} {...cell} onCommit={v => patch({ sideH: v })} title="Height of the metal side of this rail set (N · M · K …), from its bottom edge" />
               <LetterCell letter="R" label="Back height" k="backH" value={draft.backH} min={10} {...cell} onCommit={v => patch({ backH: v })} title="Height of the wooden back panel this rail set needs. It fixes the drawer height — it cannot be chosen when the drawer is placed" />
-              <div className="yago-cell h-[30px] pl-2 pr-1 flex items-center gap-1.5" data-rail-cell="sideDrop" title="The bottom panel sits inside the metal side: from the bottom edge of the side up to the underside of the bottom panel"><span className="flex-1 min-w-0 truncate text-[11px] font-medium text-stone-600">Bottom in side</span><QbNum value={draft.sideDrop} min={-50} max={200} w={36} onCommit={v => patch({ sideDrop: v })} /></div>
+              <div className="yago-cell h-[30px] pl-2 pr-1 flex items-center gap-1.5" data-rail-cell="sideDrop" title="The bottom panel sits inside the metal side: from the bottom edge of the side up to the underside of the bottom panel"><span className="flex-1 min-w-0 truncate text-[11px] font-medium text-stone-600">Bottom in side</span><QbNum value={draft.sideDrop} min={0} max={200} w={36} onCommit={v => patch({ sideDrop: v })} /></div>
               <div className="yago-cell h-[30px] pl-2 pr-1 flex items-center gap-1.5" data-rail-cell="panelT" title="Thickness of the wooden back panel — the drawer box gets it when it is placed"><span className="flex-1 min-w-0 truncate text-[11px] font-medium text-stone-600">Back thickness</span><QbNum value={draft.panelT} min={3} max={60} w={36} onCommit={v => patch({ panelT: v })} /></div>
               <div className="yago-cell h-[30px] pl-2 pr-1 flex items-center gap-1.5" data-rail-cell="fitT" title="Bottom thickness the metal side accepts (16 mm on most systems). A thicker bottom is thinned along both side edges, from underneath, down to this"><span className="flex-1 min-w-0 truncate text-[11px] font-medium text-stone-600">Side accepts</span><QbNum value={draft.fitT} min={2} max={60} w={36} onCommit={v => patch({ fitT: v })} /></div>
               <div className={`yago-cell h-[30px] pl-2 pr-1 flex items-center gap-1.5 ${railThin(draft) > 0 ? '' : 'opacity-50'}`} data-rail-cell="thinW" title="Width of the thinned strip along each side edge of the bottom"><span className="flex-1 min-w-0 truncate text-[11px] font-medium text-stone-600">Thinned width</span><QbNum value={draft.thinW} min={1} max={100} w={36} onCommit={v => patch({ thinW: v })} /></div>

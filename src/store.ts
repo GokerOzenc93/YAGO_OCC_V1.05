@@ -858,7 +858,7 @@ export const DRAWER_RAIL_DEFAULTS: Record<DrawerRailType, Omit<DrawerRail, 'id' 
   // Metal yanaklı (Blum TANDEMBOX M ölçüleri): taban = iç ölçü − 75, arka = iç ölçü − 87, taban boyu = ray − 24 ve arka tabanın ARKASINDA
   // (kasa boyu = ray − 8); yanak 83.6, arka 84 (çekmece yüksekliği sabit); kapağa Ø10 × 12 iki delik, yandan 15.5; arkada 3.
   // Taban ve arka 18 mm (atölyenin levhası); yanak 16 mm kabul eder → taban kenarları 2 mm inceltilir. Kasa boyu = ray − 24 + arka (18) = ray − 6.
-  metal: { type: 'metal', railH: 40, screwY: 26, holeD: 5, holeDepth: 12, panelT: 18, bottomT: 18, setback: 3, lift: 13, boxShorter: 6, safety: 3, sideGap: 5, grooveStart: 13, bottomGap: 37.5, backGap: 43.5, bottomShorter: 0, hook: RAIL_HOOK_OFF, ...RAIL_TELE_NONE,
+  metal: { type: 'metal', railH: 40, screwY: 26, holeD: 5, holeDepth: 12, panelT: 18, bottomT: 18, setback: 3, lift: 14.2, boxShorter: 6, safety: 3, sideGap: 5, grooveStart: 13, bottomGap: 37.5, backGap: 43.5, bottomShorter: 0, hook: RAIL_HOOK_OFF, ...RAIL_TELE_NONE,
     ...RAIL_METAL_NONE, sideH: 83.6, backH: 84, backJoin: 'behind', frontHoles: [{ id: 'fh1', x: 15.5, y: 47.5 }, { id: 'fh2', x: 15.5, y: 79.5 }] },
   // Teleskopik (bilyalı, yandan): 45 × 12.7 mm profil; kasa = iç ölçü − 26 (her yanda 13), kasa boyu = ray boyu, ray dolabın önünden 2 mm geride,
   // arkada en az 3 (Samet SO Class kılavuzu; Hettich KA 5632: 46 × 12.7, KT = NL + 4). Vidalar rayın merkez hattında; iz deliği Ø3.

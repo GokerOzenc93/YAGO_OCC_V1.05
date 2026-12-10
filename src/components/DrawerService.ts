@@ -37,6 +37,8 @@ import { cancelDim, useDim } from './Dim';
 
 // ═════════════════════════════════════════════════ 1. SABİTLER · KÜÇÜK YARDIMCILAR ═════════════════════════════════════════════════
 /** Dört duvar (köşe birleşimi bunların arasında). */
+/** Metal rayın taşıyıcısının (kızağın) üstü, rayın sıfırından — modül başında: yanağın oturma yüksekliği bundan türer. */
+const RAIL_CARRIER_H_ = 12.6;
 export const DRAWER_PARTS: DrawerWallKey[] = ['left', 'right', 'front', 'back'];
 export const DRAWER_SLOTS: DrawerSlot[] = ['left', 'right', 'front', 'back', 'notch', 'bottom', 'door'];
 export const DRAWER_SLOT_LABEL: Record<DrawerSlot, string> = { left: 'Left side', right: 'Right side', front: 'Front', back: 'Back', notch: 'Notch walls', bottom: 'Bottom', door: 'Door' };
@@ -1199,6 +1201,9 @@ const hookOf = (h: Partial<RailHook> | undefined, d: RailHook, type: DrawerRailT
   on: type === 'wood' && !!h?.on, d: num(h?.d, d.d, 0.5, 40), depth: num(h?.depth, d.depth, 0.5, 80), side: num(h?.side, d.side, 0, 500), up: num(h?.up, d.up, 0, 500),
 });
 export function normalizeRail(raw: Partial<DrawerRail> & { id: string }): DrawerRail {
+  return railSeated(normalizeRailRaw(raw));
+}
+function normalizeRailRaw(raw: Partial<DrawerRail> & { id: string }): DrawerRail {
   const type: DrawerRailType = raw.type === 'metal' ? 'metal' : raw.type === 'telescopic' ? 'telescopic' : 'wood', d = DRAWER_RAIL_DEFAULTS[type];
   const rawSizes = ((Array.isArray(raw.sizes) ? raw.sizes : []) as Array<RailSize & { holes?: OldHole[] }>).filter(x => x && Number(x.length) > 0);
   const sizes = rawSizes.map((x): RailSize => ({ id: x.id || genId('rs'), length: num(x.length, 500, 50, 3000) })).sort((a, b) => a.length - b.length);
@@ -1239,7 +1244,7 @@ export const railIsInner = (rail: Pick<DrawerRail, 'type' | 'inner'> | null | un
 /** Metal yanağın kesitteki yatay yeri: dış cidar `xo`, iç cidar `xi` (tabanın kenarının hemen dışı); dar profil mi (ince cidarlı sistemler). */
 const metalSideX = (rail: { bottomGap: number }): { bG: number; xi: number; xo: number; slim: boolean } => {
   const bG = Math.max(10, rail.bottomGap), xi = bG - 0.7, slim = bG < 24;
-  return { bG, xi, slim, xo: slim ? Math.max(1.2, xi - 12.5) : 4 };
+  return { bG, xi, slim, xo: slim ? Math.max(2.2, xi - 12.5) : 4 };   // dar yanak rayın dik kanadına (0 … 1.6) girmez
 };
 /** BORDÜR borusunun yarı ölçüleri [en, yükseklik]: DİKDÖRTGEN kesit, dar × yüksek (örnek çizimlerde 14 × 23 mm) — ortası kapaktaki deliğin ekseni. */
 export const railGalleryHalf = (rail: { galleryD?: number }): [number, number] => { const hw = Math.max(4.5, (rail.galleryD ?? 10) / 2 + 1.5); return [hw, r1(hw * 1.6)]; };
@@ -1292,6 +1297,21 @@ export function railExtras(rail: DrawerRail, length: number, lw?: number): RailE
     }
   }
   return out;
+}
+/* METAL YANAK RAYIN KIZAĞINA TAKILIR (10 Ara 2026, Goker: "metal yanak rayın sıfır noktasının, kızağın altında kalıyor; yanak kızağın
+   üzerine takılıyor, bunun mümkünatı yok"): yanağın alt kenarı HER ZAMAN kızağın (taşıyıcının) üstündedir — `RAIL_METAL_SEAT`, rayın
+   sıfırından. Serbest ölçü tabanın yanak içindeki yeridir (`sideDrop` ≥ 0); tabanın altı (`lift`) ondan türer: lift = oturma + sideDrop.
+   Eski kayıtlarda `lift` ile `sideDrop` bağımsızdı: sideDrop > lift olan ailelerde (MERIVOBOX, LEGRABOX, SmartBox, AlphaBox, FlowBox,
+   Vionaro, Nova Pro, Matrix Box) yanak kızağın altına, FlowBox'ta rayın sıfırının da altına iniyordu. */
+/** Yanağın alt kenarının rayın sıfırından yüksekliği: kızağın üstü + kesitin alt kenardan aşağı taşan payı (uç kapağının çizgisi 1.55,
+ *  alt etek 0.9) — en alt nokta kızağın tam üstüne gelir. */
+export const RAIL_METAL_SEAT = RAIL_CARRIER_H_ + 1.6;
+/** Metal rayda yanağı kızağa oturtur: `byLift` = kullanıcı tabanın yüksekliğini (B) girdi → taban yanağın içinde kayar; yoksa `sideDrop`
+ *  esas alınır. Taban yanağın alt kenarından aşağı inemez (sideDrop ≥ 0). Öbür tiplere dokunmaz. */
+export function railSeated<T extends Pick<DrawerRail, 'type' | 'lift' | 'sideDrop'>>(r: T, byLift = false): T {
+  if (r.type !== 'metal') return r;
+  const drop = Math.max(0, r1(byLift ? r.lift - RAIL_METAL_SEAT : r.sideDrop));
+  return drop === r.sideDrop && r1(RAIL_METAL_SEAT + drop) === r.lift ? r : { ...r, sideDrop: drop, lift: r1(RAIL_METAL_SEAT + drop) };
 }
 /** Metal yanağın alt kenarı, ray çerçevesinde (rayın sıfırından yukarı): taban altı `lift`, yanak ondan `sideDrop` aşağıda başlar. */
 export const railSideY0 = (rail: Pick<DrawerRail, 'lift' | 'sideDrop'>): number => rail.lift - rail.sideDrop;
@@ -1465,13 +1485,14 @@ const STEP50_300 = [300, 350, 400, 450, 500, 550, 600], STEP50_700 = [250, 300, 
        boy − 11, arka iç − 42 (K, Häfele föyü).
      Häfele Matrix Box P: yanak 92 / 115 (K), relingli arka 157 / 180 (K); 16 mm taban + arka (K); taban / arka ölçüleri ve delikler (T).
    Dolap yanı vida delikleri bütün metal ailelerde sade 32'lik düzen (İZ DELİĞİ Ø3 × 2): 37 · 133 · 261 · 389 · 517. */
-type MetalFamily = Pick<DrawerRail, 'bottomGap' | 'backGap' | 'backJoin' | 'sideDrop' | 'lift' | 'railH' | 'screwY' | 'safety'> & { /** taban boyu = NL − len */ len: number; /** kapak deliği: yandan */ fx: number; /** yanağın kabul ettiği taban kalınlığı */ fit?: number };
+type MetalFamily = Pick<DrawerRail, 'bottomGap' | 'backGap' | 'backJoin' | 'sideDrop' | 'railH' | 'screwY' | 'safety'> & { /** taban boyu = NL − len */ len: number; /** kapak deliği: yandan */ fx: number; /** yanağın kabul ettiği taban kalınlığı */ fit?: number };
 type MetalPart = { metal: true; fam: MetalFamily; sideH: number; backH: number; front: number[]; gal: number[]; inner?: 'front' | 'gallery' };
-const MF = (bottomGap: number, backGap: number, len: number, backJoin: 'on' | 'behind', sideDrop: number, fx: number, lift = 13, safety = 3): MetalFamily =>
-  ({ bottomGap, backGap, len, backJoin, sideDrop, fx, lift, railH: 40, screwY: 26, safety });
+// tabanın altı (`lift`) verilmez: yanak kızağa oturur, taban yanağın içinde `sideDrop` yukarıda (railSeated)
+const MF = (bottomGap: number, backGap: number, len: number, backJoin: 'on' | 'behind', sideDrop: number, fx: number, safety = 3): MetalFamily =>
+  ({ bottomGap, backGap, len, backJoin, sideDrop, fx, railH: 40, screwY: 26, safety });
 const TBX = MF(37.5, 43.5, 24, 'behind', 0, 15.5), MRV = MF(25.5, 25.5, 26, 'behind', 8, 20.5), LGR = MF(17.5, 19, 10, 'on', 11.5, 14);
 const SMB = { ...MF(40.5, 45, 5, 'on', 15, 15.5), fit: 18 }, ALP = { ...MF(11, 12, 12, 'on', 12, 9), fit: 18 }, FLW = { ...MF(11, 12, 12, 'on', 32, 9), fit: 18 };
-const AVT = MF(12, 12, 21, 'behind', 0, 12), ATR = MF(38.25, 43.5, 3, 'behind', 0, 15.5, 13, 26), ARC = MF(37.5, 43.5, 24, 'behind', 0, 15.5);
+const AVT = MF(12, 12, 21, 'behind', 0, 12), ATR = MF(38.25, 43.5, 3, 'behind', 0, 15.5, 26), ARC = MF(37.5, 43.5, 24, 'behind', 0, 15.5);
 const NPS = MF(37.5, 37.5, 10, 'behind', 6, 15.5), VNR = MF(10.5, 21, 11, 'on', 14, 15.5), MXP = MF(37.5, 43.5, 24, 'behind', 8, 15.5);
 /** Bir yükseklik seçeneği: yanak · arka · kapak deliklerinin yükseklikleri · bordür deliklerinin yükseklikleri (hepsi yanağın altından). */
 const MT = (fam: MetalFamily, sideH: number, backH: number, front: number[], gal: number[] = []): MetalPart => ({ metal: true, fam, sideH, backH, front, gal });
@@ -1601,7 +1622,7 @@ function catalogMetalRail(c: { id: string; name: string; lengths: number[]; hole
   });
 }
 /** Katalog verisinin sürümü: artınca kütüphanedeki DOKUNULMAMIŞ (hiç kaydedilmemiş: `updatedAt` yok) hazır raylar yenisiyle değişir. */
-const CATALOG_KEY = 'yago.drawerRails.catalog', CATALOG_V = 7;
+const CATALOG_KEY = 'yago.drawerRails.catalog', CATALOG_V = 8;
 /** Hazır rayları kütüphaneye ekler (daha önce eklenmemiş olanlar — kullanıcının sildiği geri gelmez) ve sürüm artmışsa dokunulmamışları yeniler.
  *  Kütüphane yüklenince çağrılır. */
 export async function seedCatalogRails(): Promise<void> {
@@ -1629,6 +1650,8 @@ export async function seedCatalogRails(): Promise<void> {
     renewed.push(r.id);
     return catalogRail(c, r.createdAt);
   });
+  // v8: metal yanak kızağa oturtuldu (yükleme zaten normalize eder) — o raylarla yerleşmiş çekmeceler yeni yükseklikle çözülsün, kayıt yazılsın
+  if (seen.v < 8) for (const r of next) if (r.type === 'metal' && !renewed.includes(r.id)) renewed.push(r.id);
   const add = CATALOG_RAILS.filter(c => !seen.ids.includes(c.id) && !next.some(r => r.id === c.id));
   next = [...next, ...add.map(c => catalogRail(c))];
   try { localStorage.setItem(CATALOG_KEY, JSON.stringify({ v: CATALOG_V, ids: [...new Set([...seen.ids, ...CATALOG_RAILS.map(c => c.id)])] })); } catch { /* yok */ }
@@ -1691,7 +1714,7 @@ export interface RailSectionPart {
 export const railPartSpan = (p: Pick<RailSectionPart, 'inset' | 'only'>, zB: number, zF: number): [number, number] =>
   (p.only != null ? [zF - p.only, zF] : [zB + (p.inset?.[1] ?? 0), zF - (p.inset?.[0] ?? 0)]);
 /** Rayın sacı · metal tipte taşıyıcının yüksekliği (rayın altından) · metal yanağın tabanın altından yüksekliği (temsili). */
-export const RAIL_SHEET = 1.6, RAIL_CARRIER_H = 12.6, RAIL_METAL_SIDE_H = 84;
+export const RAIL_SHEET = 1.6, RAIL_CARRIER_H = RAIL_CARRIER_H_, RAIL_METAL_SIDE_H = 84;
 /** Kalınlıklı çizgi → çokgen (gönyeli köşe). Açık çizgi tek çokgen; kapalı çizgi dış çevre + iç boşluk (içi boş profil). */
 function strokePoly(pts: RailPt[], t: number, closed = false): { outer: RailPt[]; hole?: RailPt[] } {
   const n = pts.length, h = t / 2;
@@ -1746,7 +1769,7 @@ export function railSection(rail: RailShape): RailSectionPart[] {
   if (rail.type !== 'metal') return [...parts, { key: 'tab', tone: 'slide', outer: [[x1, t + 2.6], [x1 + 2.2, t + 2.6], [x1 + 2.2, t + 7], [x1, t + 7]] }];
   // METAL YANAK (kasayla oynar): alt kenarı tabanın altında, iç cidarı tabanın kenarına iner; tabanı taşıyan dil tabanın altına girer.
   // Yanağın alt kenarı tabanın altından `sideDrop` aşağıda (taban yanağın İÇİNE oturur), yüksekliği `sideH` — rayın kendi ölçüsü.
-  const { bG, xi, xo, slim } = metalSideX(rail), drop = rail.sideDrop ?? 0, side0 = rail.lift - drop, yb = side0 - (drop > 0.5 ? 0 : 0.7), sTop = side0 + (rail.sideH ?? RAIL_METAL_SIDE_H);
+  const { bG, xi, xo, slim } = metalSideX(rail), drop = rail.sideDrop ?? 0, side0 = rail.lift - drop, yb = side0, sTop = side0 + (rail.sideH ?? RAIL_METAL_SIDE_H);
   const kink = Math.max(yb + 6, Math.min(sTop - 10, rail.lift + rail.bottomT + 30));
   // dar yanak (ince cidarlı sistemler) düz kutu; geniş yanak üstte daralır (iç cidar tabana doğru açılır)
   const sidePts: RailPt[] = slim ? [[xo, yb], [xo, sTop], [xi, sTop], [xi, yb]] : [[xo, yb], [xo, sTop], [xo + 11, sTop], [xi, kink], [xi, yb]];
