@@ -192,7 +192,8 @@ export interface DoorGroup {
 }
 
 /** Kapak tipi: left / right yan menteşe, up kalkar, down düşer, double iki kanat, fold katlanır, drawer çekmece önü, fixed menteşesiz. */
-export type DoorType = 'left' | 'right' | 'up' | 'down' | 'double' | 'fold' | 'drawer' | 'fixed';
+/** 'plain' = yönsüz kapak (açılış yönü işaretsiz) · 'empty' = boş bölme (kapak gibi bölünür, yerine hiçbir şey konmaz: üye VF / panel yok). */
+export type DoorType = 'left' | 'right' | 'up' | 'down' | 'double' | 'fold' | 'drawer' | 'fixed' | 'plain' | 'empty';
 /** Derz hizası: 'min'/'max' = levha o taraftaki kapağın arkasında; 'center' = derz levhanın ortasında. */
 export type DoorAlign = 'min' | 'center' | 'max';
 /** İki kanatlı hücre: kanat ölçüleri (toplam = hücre ölçüsü − kanat arası boşluk) + kanat arası boşluk (mm). */

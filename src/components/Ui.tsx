@@ -203,8 +203,9 @@ export const SidebarRail: React.FC<{ activeTab: SidebarTab; hasShape: boolean }>
     { key: 'panel', label: 'Panel', icon: 'panel', title: 'Body panel: click a body face in the 3D view', ...toggle(s.raycastMode, s.setRaycastMode) },
     { key: 'shelf', group: 'Interior', label: 'Shelf', icon: 'shelf', title: 'Click inside a cavity in the 3D view', ...volume('shelf') },
     { key: 'divider', label: 'Divider', icon: 'divider', title: 'Click inside a cavity in the 3D view', ...volume('divider') },
-    { key: 'door', group: 'Covers', label: 'Door', icon: 'door', ...toggle(s.doorPickMode, s.setDoorPickMode),
-      title: 'Mark door references on panels, then click a body face' },
+    // "Door" değil: aynı araç çekmece kapaklarını ve boş bölmeleri de yerleştirir (Goker, 10 Ara 2026)
+    { key: 'door', group: 'Covers', label: 'Doors &\ndrawers', icon: 'door', ...toggle(s.doorPickMode, s.setDoorPickMode),
+      title: 'click a body face, then divide it and choose a door, a drawer or nothing for each piece (mark door references on panels first to bound it)' },
     { key: 'back', label: 'Back', icon: 'back', ...toggle(s.backPickMode, s.setBackPickMode),
       title: 'Back panel: mark back references on panels, then click the body — each click cycles the candidates, largest first' },
     { key: 'plinth', group: 'Base', label: 'Plinth', icon: 'plinth', ...toggle(s.plinthPickMode, s.setPlinthPickMode),
@@ -503,7 +504,7 @@ function useModeGuide(): SceneToolStatus | null {
     return pick(reloc ? 'Relocate' : kind, 'Volume', reloc ? 'Click the new volume for the group' : `Click inside a volume of the body — the ${kind.toLowerCase()} goes there`,
       s.volumePickCandidates.length, s.volumePickIndex, reloc ? 'relocate' : 'place');
   }
-  if (s.doorPickMode) return pick('Door', 'Face', 'Click a body face — the door covers that opening (outer / inner on the left)', s.doorPickCandidates.length, s.doorPickIndex);
+  if (s.doorPickMode) return pick('Doors & drawers', 'Face', 'Click a body face — doors and drawers cover that opening (outer / inner on the left)', s.doorPickCandidates.length, s.doorPickIndex);
   if (s.backPickMode) return pick('Back', 'Rear face', 'Click a rear face of the body — the back panel fills it (type on the left)', s.backPickCandidates.length, s.backPickIndex);
   if (s.plinthPickMode) return pick('Plinth', 'Volume', 'Click the body — the volume for the leg set is highlighted (height and leg set on the left)',
     s.plinthPickCandidates.length, s.plinthPickIndex);

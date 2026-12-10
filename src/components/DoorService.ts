@@ -50,9 +50,10 @@ export const isDoorVf = (vf: any): boolean => !!vf?.doorGroupId;
 export const doorGroupName = (g: Pick<DoorGroup, 'name'>) => g.name ?? 'Door';
 export const doorPlacementLabel = (p: DoorGroup['placement']) => (p === 'inner' ? 'Inner' : 'Outer');
 
-export const DOOR_TYPES: DoorType[] = ['left', 'right', 'up', 'down', 'double', 'fold', 'drawer', 'fixed'];
+/** Kartta iki sıra: açılan kapaklar (sol · sağ · çift · yukarı · aşağı) / öbürleri (katlanır · çekmece · yönsüz · sabit · boş). */
+export const DOOR_TYPES: DoorType[] = ['left', 'right', 'double', 'up', 'down', 'fold', 'drawer', 'plain', 'fixed', 'empty'];
 export const DOOR_TYPE_LABEL: Record<DoorType, string> = {
-  left: 'Left', right: 'Right', up: 'Up', down: 'Down', double: 'Double', fold: 'Fold', drawer: 'Drawer', fixed: 'Fixed',
+  left: 'Left', right: 'Right', up: 'Lift-up', down: 'Drop-down', double: 'Double', fold: 'Bi-fold', drawer: 'Drawer', fixed: 'Fixed', plain: 'Plain', empty: 'Empty',
 };
 export const DOOR_TYPE_TITLE: Record<DoorType, string> = {
   left: 'Left — hinged on the left, opens to the right (as seen from the front)',
@@ -63,8 +64,15 @@ export const DOOR_TYPE_TITLE: Record<DoorType, string> = {
   fold: 'Fold — bi-fold lift-up, two leaves stacked; the door is split in two vertically, each leaf sized within the door',
   drawer: 'Drawer — drawer front (no hinges, pulls out)',
   fixed: 'Fixed — no hinges; fixed / false front panel',
+  plain: 'Plain — a door with no opening direction: just the door panel, no hinge side marked',
+  empty: 'Empty — this area is split and sized like a door, but nothing is placed here (open shelf, niche, appliance opening)',
 };
 export const doorLeafAxis = (t: DoorType | undefined): 'u' | 'v' | null => (t === 'double' ? 'u' : t === 'fold' ? 'v' : null);
+/** Yaprağın ürettiği üye (VF / panel) sayısı: boş bölme 0, çift / katlanır 2, ötekiler 1. Üye sırası = bu sayılarla DFS yaprak sırası. */
+export const doorLeafMembers = (t: DoorType | undefined): 0 | 1 | 2 => (t === 'empty' ? 0 : doorLeafAxis(t) ? 2 : 1);
+/** Bölünen yaprağın tipi yeni parçalara geçer mi: menteşe yönü olmayan tipler (çekmece dışında) olduğu gibi çoğalır — boş bölme boş, yönsüz
+ *  kapak yönsüz kalır. Menteşeli kapak yan yana bölününce parçalar sırasına göre sol / sağ menteşe alır (eski davranış). */
+const keepsTypeOnSplit = (t: DoorType | undefined): t is 'plain' | 'empty' => t === 'plain' || t === 'empty';
 /** Varsayılan tip: sol yarı left, sağ yarı right (çift kapağın doğal menteşeleri). */
 export const defaultDoorType = (c: number, count: number): DoorType => (count >= 2 && c >= count / 2 ? 'right' : 'left');
 
@@ -284,7 +292,7 @@ export function edgeGapsOf(g: Pick<DoorGroup, 'gap'> & { edgeGaps?: DoorEdgeGaps
   const of = (x: number | undefined) => (Number.isFinite(x) ? x as number : g.gap);
   return { uMin: of(e?.uMin), uMax: of(e?.uMax), vMin: of(e?.vMin), vMax: of(e?.vMax) };
 }
-export const doorMemberCount = (g: Pick<DoorGroup, 'tree'>) => doorLeaves(g.tree).reduce((a, l) => a + (doorLeafAxis(l.type) ? 2 : 1), 0);
+export const doorMemberCount = (g: Pick<DoorGroup, 'tree'>) => doorLeaves(g.tree).reduce((a, l) => a + doorLeafMembers(l.type), 0);
 /** Alt ağacın yeni kimlikli kopyası; derz bağları da kopyalanır (levha parçayı kesmiyorsa doorJointTargets bağı yok sayar). */
 export function cloneDoorNode(n: DoorNode): DoorNode {
   return cloneTree(n, 'ds', l => {
@@ -334,11 +342,13 @@ export function doorJointTargets(group: DoorLayout & Pick<DoorGroup, 'axis'>, pa
   }
   return out;
 }
-/** Üye dikdörtgenleri (DFS yaprak sırası = VF.doorIndex); double/fold yaprak iki ardışık kanat. */
+/** Üye dikdörtgenleri (DFS yaprak sırası = VF.doorIndex); double/fold yaprak iki ardışık kanat. BOŞ bölme üye vermez (yerinde panel yok) —
+ *  yeri ağaçta durur: ölçü zinciri, derzler ve komşu kapaklar onu bir kapak gibi görür (`doorEmptyRects` şemada çizer). */
 export function doorMemberRects(solved: DoorNodeSolved): DoorMemberRect[] {
   const out: DoorMemberRect[] = [];
   const walk = (n: DoorNodeSolved) => {
     if (n.kind === 'split') { n.children.forEach(walk); return; }
+    if (n.type === 'empty') return;
     const ax = doorLeafAxis(n.type), split = n.leafSplit;
     const base = { leafId: n.id, type: n.type };
     if (ax && split && split.leaves.length === 2) {
@@ -356,6 +366,16 @@ export function doorMemberRects(solved: DoorNodeSolved): DoorMemberRect[] {
   return out;
 }
 export const doorMembersOf = (g: DoorLayout) => doorMemberRects(solveDoorTree(g));
+/** Boş bölmelerin dikdörtgenleri (şema: kesik çizgili, tıklanır — tipi oradan geri değiştirilir). */
+export function doorEmptyRects(solved: DoorNodeSolved): Array<{ leafId: string; u0: number; u1: number; v0: number; v1: number }> {
+  const out: Array<{ leafId: string; u0: number; u1: number; v0: number; v1: number }> = [];
+  const walk = (n: DoorNodeSolved) => {
+    if (n.kind === 'split') n.children.forEach(walk);
+    else if (n.type === 'empty') out.push({ leafId: n.id, u0: n.u0, u1: n.u1, v0: n.v0, v1: n.v1 });
+  };
+  walk(solved);
+  return out;
+}
 
 // Sonradan konan sınır levhası: gövde kenarına bağlı kapağın o kenarı levhaya geçer (yalnız gövde kenarları devralınır).
 export function resolveDoorBounds(
@@ -690,7 +710,7 @@ export function setDoorNodeSplit(groupId: string, nodeId: string, axis: 'u' | 'v
   // Yan yana yeni kapaklar sırasına göre menteşe alır; üst üste olanlar bölünen kapağın tipini (yoksa 'left').
   const leaves = (k: number, from: number, total: number, base: LeafOf<DoorNode> | null): DoorNode[] => {
     const baseType: DoorType = base && !doorLeafAxis(base.type) ? base.type : 'left';
-    return Array.from({ length: k }, (_, i) => makeDoorLeaf(axis === 'u' ? defaultDoorType(from + i, total) : baseType));
+    return Array.from({ length: k }, (_, i) => makeDoorLeaf(axis === 'u' && !keepsTypeOnSplit(base?.type) ? defaultDoorType(from + i, total) : baseType));
   };
   const r = resplitNode(node, axis, n, group.gap, !!opts.keepTargetSize, { prefix: 'ds', clone: cloneDoorNode, leaves });
   if (r.repl) rebuildMembers(group, { ...group, tree: replaceDoorNode(group.tree, node.id, () => r.repl!) }, r.restructured!);
@@ -716,7 +736,7 @@ export function splitDoorAtPanel(groupId: string, vfId: string): string[] {
     const baseType: DoorType = doorLeafAxis(lt) ? 'left' : lt;
     const split: DoorNode = {
       id: genId('ds'), kind: 'split', axis, sizes: [], gaps: [g], refs: { 0: { vfId, align: 'center' } },
-      children: axis === 'u' ? [makeDoorLeaf('left'), makeDoorLeaf('right')] : [makeDoorLeaf(baseType), makeDoorLeaf(baseType)],
+      children: axis === 'u' && !keepsTypeOnSplit(lt) ? [makeDoorLeaf('left'), makeDoorLeaf('right')] : [makeDoorLeaf(baseType), makeDoorLeaf(baseType)],
     };
     tree = replaceDoorNode(tree, leaf.id, () => split);
     ids.push(split.id); restructured.add(leaf.id);
@@ -766,10 +786,15 @@ export function clearDoorSpacing(groupId: string, scopeIds: string[], axis: 'u' 
   return ids.size;
 }
 
-/** Seçilen yapraklara tek tip. Yalnız menteşe yönü değişiyorsa rebuild yok; kanat yapısı değişen yapraklar yeniden kurulur. */
+/** Bu yapraklar BOŞ yapılırsa grupta kapak / çekmece kalır mı: kalmıyorsa boş tipi verilmez — üyesiz grubun listede satırı olmaz (satırlar
+ *  VF'lerden kurulur), bir daha seçilip geri alınamaz. Hepsini kaldırmak isteyen grubu siler. */
+export const doorCanEmpty = (g: Pick<DoorGroup, 'tree'>, leafIds: string[]): boolean =>
+  doorLeaves(g.tree).some(l => l.type !== 'empty' && !leafIds.includes(l.id));
+/** Seçilen yapraklara tek tip. Yalnız menteşe yönü değişiyorsa rebuild yok; kanat yapısı (üye sayısı) değişen yapraklar yeniden kurulur. */
 export async function setDoorLeafTypes(groupId: string, leafIds: string[], type: DoorType): Promise<void> {
   const group = groupById(groupId);
   if (!group || !DOOR_TYPES.includes(type)) return;
+  if (type === 'empty' && !doorCanEmpty(group, leafIds)) return;
   let tree = group.tree;
   const restructured = new Set<string>();
   let changed = false;
@@ -777,7 +802,7 @@ export async function setDoorLeafTypes(groupId: string, leafIds: string[], type:
     const node = findDoorNode(tree, id);
     if (!node || node.kind !== 'leaf' || node.type === type) continue;
     changed = true;
-    const structural = (doorLeafAxis(node.type) ?? 'single') !== (doorLeafAxis(type) ?? 'single');
+    const structural = doorLeafMembers(node.type) !== doorLeafMembers(type) || doorLeafAxis(node.type) !== doorLeafAxis(type);
     if (structural) restructured.add(id);
     const leafSplit = (old: DoorNode) => (doorLeafAxis(type)
       ? (structural ? { leafSplit: { leaves: [], gap: (old as any).leafSplit?.gap ?? group.gap } } : {})

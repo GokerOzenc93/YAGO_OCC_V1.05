@@ -8,7 +8,7 @@ import {
 import { type Box3, Vector3 } from 'three';
 import { UI_FONT, INK, TYPE } from './Ui';
 import {
-  stop, parseNum, DoorTypeIcon, type Kids, fmt1, panelDims, geoAxes, PREVIEW_FRAME, PREVIEW_HEIGHT, PREVIEW_BG, PanelPreview2D, BackTypeIcon,
+  stop, parseNum, DoorTypeIcon, DoorTypeArt, SplitArt, BetweenArt, type Kids, fmt1, panelDims, geoAxes, PREVIEW_FRAME, PREVIEW_HEIGHT, PREVIEW_BG, PanelPreview2D, BackTypeIcon,
   GroupSchematic, DoorSchematic, BackSchematic, panelFrameOf,
 } from './PanelSchematics';
 import {
@@ -25,7 +25,7 @@ import {
   backJointRelOf,
 } from './BackService';
 import {
-  DOOR_TYPES, DOOR_TYPE_TITLE, DOOR_TYPE_LABEL, isDoorVf, confirmDoorPick, doorMembersOf, doorGroupName, setVfDoorBound, doorMemberCount,
+  DOOR_TYPES, DOOR_TYPE_TITLE, DOOR_TYPE_LABEL, doorCanEmpty, isDoorVf, confirmDoorPick, doorMembersOf, doorGroupName, setVfDoorBound, doorMemberCount,
   renameDoorGroup, deleteDoorGroupWithMembers, doorPlacementLabel, solveDoorTree, findSolvedNode, setDoorNodeSplit, splitDoorAtPanel, doorLeaves,
   addPanelAtDoorJoint, doorJoints, doorPlaneAxes, doorNearPanels, doorSpacingTargetsInScope, clearDoorSpacing, setDoorNodeSpacing, setDoorPlacement,
   setDoorThickness, equalizeDoorGroup, doorJointParts, setDoorLeafTypes, collectDoorCuts, editDoorSize, toggleDoorSizeLock, setDoorSplitGap,
@@ -173,7 +173,7 @@ const ROW_KIND_ICON: Record<RowKind, LucideIcon> = {
   body: LayoutPanelTop, shelf: Rows3, divider: Columns3, door: DoorClosed, back: SendToBack, legs: Footprints, quick: Container, plinth: Footprints,
 };
 const ROW_KIND_TITLE: Record<RowKind, string> = {
-  body: 'Body panel', shelf: 'Shelf', divider: 'Divider', door: 'Door', back: 'Back panel', legs: 'Legs', quick: 'Quick body', plinth: 'Plinth leg set',
+  body: 'Body panel', shelf: 'Shelf', divider: 'Divider', door: 'Doors & drawers', back: 'Back panel', legs: 'Legs', quick: 'Quick body', plinth: 'Plinth leg set',
 };
 /* Satır kartı: düz beyaz, ince kenar; hover'da kenar koyulaşır, açıkken belirgin kenar + gölge; sürüklemede soluk. */
 export const rowCardClass = (open: boolean, dragging: boolean, armed: boolean) =>
@@ -290,13 +290,14 @@ export function CardAction({ icon: Icon, label, active = false, tone, title, onC
   );
 }
 /** Etiketli hücre: [etiket] …… [kontrol]. `fixed` = içeriği kadar, yoksa satırı paylaşır. */
-export function FieldBox({ label, title, accent, fixed, passive, className = '', children }: {
-  label: string; title?: string; accent?: boolean; fixed?: boolean; passive?: boolean; className?: string; children: React.ReactNode;
+export function FieldBox({ label, title, accent, fixed, passive, className = '', lead, children }: {
+  label: string; title?: string; accent?: boolean; fixed?: boolean; passive?: boolean; className?: string; /** etiketin önünde küçük resim */ lead?: React.ReactNode; children: React.ReactNode;
 }) {
   return (
     <div title={title} onClick={stop}
       className={`yago-cell ${fixed ? 'shrink-0' : 'flex-1 min-w-0'} h-[28px] pl-2 pr-1 flex items-center gap-1 ${accent ? 'is-accent' : ''} ${passive ? 'is-passive' : ''} ${className}`}>
-      {label && <span className={`shrink-0 ${CELL_LABEL} ${passive ? 'opacity-60' : ''}`}>{label}</span>}
+      {lead && <span className="shrink-0 flex items-center pr-0.5 text-stone-500">{lead}</span>}
+      {label && <span className={`${lead ? 'min-w-0 truncate' : 'shrink-0'} ${CELL_LABEL} ${passive ? 'opacity-60' : ''}`}>{label}</span>}
       <div className="flex-1 min-w-0 flex items-center justify-end gap-0.5">{children}</div>
     </div>
   );
@@ -348,12 +349,12 @@ function useCountInput(value: number, max: number, onChange: (n: number) => void
   };
 }
 /** ADET KUTUSU: [Etiket] [−][n][+] — etiket yazılı (Columns / Rows / Quantity), ikon yok. */
-export function CountBox({ label, value, title, onChange, max = 12, className }: {
-  icon?: LucideIcon; label: string; value: number; title: string; onChange: (n: number) => void; max?: number; className?: string;
+export function CountBox({ label, value, title, onChange, max = 12, className, lead }: {
+  icon?: LucideIcon; label: string; value: number; title: string; onChange: (n: number) => void; max?: number; className?: string; lead?: React.ReactNode;
 }) {
   const input = useCountInput(value, max, onChange);
   return (
-    <FieldBox label={label} title={title} className={className}>
+    <FieldBox label={label} title={title} className={className} lead={lead}>
       <StepBtn title="Fewer" disabled={value <= 1} onClick={() => onChange(value - 1)}><Minus size={10} strokeWidth={2.2} /></StepBtn>
       <input {...input} style={{ ...FIELD_INPUT, width: 24, flexShrink: 0 }} aria-label={label} />
       <StepBtn title="More" disabled={value >= max} onClick={() => onChange(value + 1)}><Plus size={10} strokeWidth={2.2} /></StepBtn>
@@ -361,8 +362,8 @@ export function CountBox({ label, value, title, onChange, max = 12, className }:
   );
 }
 /** Spacing kutusu: hedef parça ölçüsü (mm); boş girilirse hedef kalkar (parçalar olduğu gibi kalır). */
-export function SizeBox({ label, value, title, onChange, className }: {
-  icon?: LucideIcon; label: string; value: number | null; title: string; onChange: (mm: number | null) => void; className?: string;
+export function SizeBox({ label, value, title, onChange, className, lead }: {
+  icon?: LucideIcon; label: string; value: number | null; title: string; onChange: (mm: number | null) => void; className?: string; lead?: React.ReactNode;
 }) {
   const [draft, setDraft] = useDraft(value);
   const commit = () => {
@@ -374,7 +375,7 @@ export function SizeBox({ label, value, title, onChange, className }: {
     if (Number.isFinite(v) && v > 0 && v !== value) onChange(v);
   };
   return (
-    <FieldBox label={label} title={title} accent={value != null} className={className}>
+    <FieldBox label={label} title={title} accent={value != null} className={className} lead={lead}>
       <input type="text" inputMode="decimal" value={draft ?? (value != null ? String(value) : '')} placeholder="auto" onChange={e => setDraft(e.target.value)}
         onBlur={commit} onKeyDown={e => { if (e.key === 'Enter') commit(); if (e.key === 'Escape') setDraft(null); }} onClick={stop}
         className="yago-field" style={{ ...FIELD_INPUT, width: 44, textAlign: 'right', ...(value != null ? { color: INK.accentInk } : {}) }}
@@ -440,14 +441,14 @@ export function LegPresetSelect({ value, onChange, label, title = 'Leg set — a
   return <SelectBox label={label} className={label ? 'flex-1' : undefined} value={cur.id} options={opts} title={title} onChange={v => onChange(v)} />;
 }
 export type SplitMode = 'count' | 'ref' | 'spacing';
-const SPLIT_MODE_TITLE: Record<SplitMode, string> = {
-  count: 'Count — split the selected region by number of pieces (V side by side · H stacked)',
-  ref: 'Panel ref — click a door-reference divider / shelf (3D view or schematic): the door splits through its middle; door sizes stay, afterwards Left / Center / Right moves the panel',
-  spacing: 'Spacing — split by target piece size (mm); the number of pieces follows the region length and body resizes',
-};
-export const SplitModeSelect = ({ value, onChange, className }: { value: SplitMode; onChange: (v: SplitMode) => void; className?: string }) => (
-  <SelectBox label="Split by" className={className} value={value} onChange={onChange} title={SPLIT_MODE_TITLE[value]}
-    options={[['count', 'Count'], ['ref', 'Panel ref'], ['spacing', 'Spacing']]} />
+/* YERLEŞİM (Layout) yöntemi: açılır liste yerine üç düğme — hepsi görünür, seçili olan koyu. */
+const SPLIT_SEG: SegItem[] = [
+  { key: 'count', label: 'By count', title: 'By count — divide the area into equal pieces: how many side by side, how many stacked' },
+  { key: 'spacing', label: 'By size', title: 'By size — give the size one piece should have (mm); the number of pieces follows the opening and updates when the body is resized' },
+  { key: 'ref', label: 'At a panel', title: 'At a panel — click a divider or shelf (3D view or the drawing below): the area is split through its middle and the gap follows that panel' },
+];
+export const SplitModeBar = ({ value, onChange }: { value: SplitMode; onChange: (v: SplitMode) => void }) => (
+  <Segmented items={SPLIT_SEG} active={value} height={24} onPick={k => onChange(k as SplitMode)} />
 );
 /** Arkalık seçme şeridinde tip. */
 export const BackTypeSelect = ({ value, onChange }: { value: BackPlacement; onChange: (v: BackPlacement) => void }) => (
@@ -473,28 +474,33 @@ export const SectionHead = ({ label, count, hint, rule = true, right, className 
 
 /** Liste CSS'i — kart açılış animasyonu Ui.SIDEBAR_CSS'te (.yago-expand); burada yalnız sürükleme imleci kalır. */
 export const LIST_CSS = '';
-/** KAPAK TİPİ: başlık satırı (etiket + kapsam) üstte, sekiz tip tam genişlikte altta. */
-export function DoorTypeBar({ value, hint, onPick }: { value: DoorType | null; hint: string; onPick: (t: DoorType) => void }) {
+/** KAPAK / ÇEKMECE TİPİ: on tip iki sıra kartta — resim üstte (DoorTypeArt), ad altta; seçili kart koyu. Üst sıra açılan kapaklar, alt sıra
+ *  katlanır · çekmece · yönsüz · sabit · boş. `disabled[tip]` = o tip şu an verilemez (değer = nedeni, ipucunda yazar). */
+export function DoorTypeBar({ value, hint, disabled, onPick }: {
+  value: DoorType | null; hint: string; disabled?: Partial<Record<DoorType, string>>; onPick: (t: DoorType) => void;
+}) {
+  // Verilemeyen tip soluk ama OKUNUR durur (yeni kullanıcı düğmeyi görsün); tıklanınca nedeni başlık satırında turuncu yazar.
+  const [note, setNote] = useState<string | null>(null);
+  useEffect(() => { setNote(null); }, [hint, value]);
   return (
-    <div className="mb-1.5"
-      title="Door type — applies to the doors selected in the schematic (click a door; Shift/Ctrl+click adds more; none selected = all doors). The selection clears once a type is applied.">
-      <SectionHead label="Door type" hint={hint} className="px-0.5 pb-1" />
-      <div style={{
-        display: 'grid', gridTemplateColumns: `repeat(${DOOR_TYPES.length}, minmax(0,1fr))`, gap: 2, padding: 2, borderRadius: 7, background: '#ece8e1',
-        fontFamily: UI_FONT,
-      }}>
+    <div className="mb-1.5" title="Applies to the pieces selected in the drawing below (click a piece; Shift/Ctrl+click adds more; none selected = all of them)">
+      <div className="px-0.5 pb-1 flex items-center gap-2 min-w-0">
+        <span className="yago-section shrink-0">Door / drawer type</span>
+        <span data-type-hint data-type-note={note ? "on" : undefined} className={`yago-hint min-w-0 truncate ${note ? '!text-orange-700 font-medium' : ''}`}>{note ?? hint}</span>
+        <div className="flex-1 h-px bg-[#e9e4dd]" />
+      </div>
+      <div className="grid grid-cols-5 gap-1" style={{ fontFamily: UI_FONT }}>
         {DOOR_TYPES.map(t => {
-          const on = value === t;
+          const on = value === t, off = disabled?.[t];
           return (
-            <button key={t} type="button" title={DOOR_TYPE_TITLE[t]} onClick={e => { stop(e); onPick(t); }}
-              className={on ? '' : 'hover:!bg-white hover:!text-stone-900 hover:!shadow-[0_1px_2px_rgba(40,30,20,0.10)]'} style={{
-                height: 36, minWidth: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 3, padding: '0 2px',
-                borderRadius: 5, border: 'none', outline: 'none', cursor: 'pointer', background: on ? '#292524' : 'transparent',
-                color: on ? '#ffffff' : '#57534e', fontSize: 10, fontWeight: 600,
-                letterSpacing: '0.01em', lineHeight: 1, transition: 'background 0.12s,color 0.12s,box-shadow 0.12s',
-              }}>
-              <DoorTypeIcon type={t} size={13} />
-              <span style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: '100%' }}>{DOOR_TYPE_LABEL[t]}</span>
+            <button key={t} type="button" data-door-type={t} aria-pressed={on} aria-disabled={!!off} title={off ? `${DOOR_TYPE_TITLE[t]} · ${off}` : DOOR_TYPE_TITLE[t]}
+              onClick={e => { stop(e); if (off) setNote(off); else onPick(t); }}
+              className={`h-[46px] min-w-0 flex flex-col items-center justify-center gap-[4px] rounded-[7px] ring-1 outline-none transition-[background-color,color,box-shadow] duration-150 ${
+                on ? 'bg-[#292524] ring-[#292524] text-white'
+                  : off ? 'bg-[#faf8f5] ring-[#e9e4dd] text-stone-400 hover:text-stone-500'
+                    : 'bg-white ring-[#e3ddd4] text-stone-600 hover:bg-[#f6f3ee] hover:ring-[#cfc7bc] hover:text-stone-900'}`}>
+              <DoorTypeArt type={t} height={20} />
+              <span className="max-w-full truncate px-1 text-[10.5px] font-semibold leading-none tracking-[0.01em]">{DOOR_TYPE_LABEL[t]}</span>
             </button>
           );
         })}
@@ -2849,11 +2855,11 @@ export function PlacementDocks({ shape }: { shape: Shape | undefined }) {
     const n = doorPickCandidates.length, ready = !!shape && n > 0, cur = doorPickCandidates[doorPickIndex];
     const boundN = boundCount(f => !!f.doorBound && !isDoorVf(f));
     return (
-      <PlacementDock tag="DOOR" defaultName="Door" ready={ready} confirmTitle="Place door"
+      <PlacementDock tag="DOORS & DRAWERS" defaultName="Door" ready={ready} confirmTitle="Place doors / drawers"
         lead={<PlacementSelect value={doorPickPlacement} onChange={setDoorPickPlacement} />}
         status={!shape ? noShape
           : n === 0 ? (boundN ? `Click a body face · ${boundN} door ref${boundN === 1 ? '' : 's'}` : 'No door refs — body edges bound the door · click a body face')
-          : `Door ${doorPickIndex + 1}/${n} · ${rectTxt(doorPickPlacement === 'inner' ? cur.inner : cur.outer)}${cur.rot ? ' · angled (follows reference)' : ''}`
+          : `Area ${doorPickIndex + 1}/${n} · ${rectTxt(doorPickPlacement === 'inner' ? cur.inner : cur.outer)}${cur.rot ? ' · angled (follows reference)' : ''}`
             + ' — click: next · right-click: place'}
         onConfirm={() => { if (ready && shape) confirmDoorPick(shape.id, doorPickCandidates[doorPickIndex]); }} onExit={() => setDoorPickMode(false)} />
     );
@@ -2928,31 +2934,54 @@ export function DoorBondBadge({ g, onUnbind }: { g: PanelGroup; onUnbind: () => 
   );
 }
 
-/** Kapak kartı "Between doors" satırı: derze dikme (V derzi) / raf (H derzi) ekleme modu — yalnız dış kapakta.
+/** Kapak kartı "Add between" bölümü: iki kapağın / çekmecenin arasındaki derzin arkasına DİKME (yan yana ikisinin arasına) ya da RAF (üst üste
+ *  ikisinin arasına) ekleme kipi — yalnız dış kapakta. İki kart: resim (BetweenArt: iki kapak + aradaki panel) · ad · tek satır açıklama.
  *  (Çekmece buradan eklenmez: tipi Drawer olan kapağın üstündeki rozete tıklanır.) */
 export function JointPanelBar({ outer, pick, joints, added, freeParts, onToggle }: {
   outer: boolean; pick: Ax | null; joints: Record<Ax, number>; added: number; freeParts: number; onToggle: (ax: Ax) => void;
 }) {
   const what = (ax: Ax) => (ax === 'u' ? 'divider' : 'shelf');
-  const dir = (ax: Ax) => (ax === 'u' ? 'vertical' : 'horizontal');
-  const title = (ax: Ax) => (!outer ? `Add a ${what(ax)} between two doors — outer doors only (inner doors sit between the panels).`
-    : joints[ax] ? `Add a ${what(ax)} between two ${ax === 'u' ? 'side-by-side' : 'stacked'} doors: pick a ${dir(ax)} joint in the schematic (${joints[ax]}). `
-      + `The ${what(ax)} is created behind that joint, listed after this door row, and follows the joint when the doors change.`
-    : `No ${dir(ax)} door joint yet — split the door with Split ${ax === 'u' ? 'V' : 'H'} first.`);
+  const dir = (ax: Ax) => (ax === 'u' ? 'upright' : 'level');
+  const pair = (ax: Ax) => (ax === 'u' ? 'side by side' : 'stacked');
+  const usable = (ax: Ax) => outer && joints[ax] > 0;
+  const sub = (ax: Ax) => (!outer ? 'outer mount only' : joints[ax] ? (ax === 'u' ? 'between left and right' : 'between upper and lower') : `needs two ${pair(ax)}`);
+  const title = (ax: Ax) => (!outer ? `Add a ${what(ax)} between two doors — outer mount only (inner doors sit between the panels).`
+    : joints[ax] ? `Add a ${what(ax)} between two ${pair(ax)} doors or drawers: click a gap in the drawing below (${joints[ax]} available). `
+      + `The ${what(ax)} is created behind that gap, listed after this row, and follows the gap when the doors change.`
+    : `No two pieces ${pair(ax)} yet — set "${ax === 'u' ? 'Side by side' : 'Stacked'}" to 2 or more in Layout first.`);
   const rm = added ? ' · ✕ Remove to delete' : '';
   return (
-    <div className="flex items-center gap-1 mb-1.5">
-      <span className={`shrink-0 pl-0.5 pr-1.5 ${CELL_LABEL}`}>Between doors</span>
-      <CardAction compact icon={Columns3} label="Divider" active={pick === 'u'} tone="amber" title={title('u')} onClick={() => onToggle('u')} />
-      <CardAction compact icon={Rows3} label="Shelf" active={pick === 'v'} tone="amber" title={title('v')} onClick={() => onToggle('v')} />
+    <div className="mb-1.5">
+      <SectionHead label="Add between" hint="a panel behind the gap of two doors or drawers" className="px-0.5 pb-1" />
+      <div className="grid grid-cols-2 gap-1" style={{ fontFamily: UI_FONT }}>
+        {(['u', 'v'] as Ax[]).map(ax => {
+          const on = pick === ax, ok = usable(ax);
+          return (
+            <button key={ax} type="button" data-between={what(ax)} aria-pressed={on} title={title(ax)} onClick={e => { stop(e); onToggle(ax); }}
+              className={`h-[42px] min-w-0 flex items-center gap-2.5 pl-2.5 pr-2 rounded-[7px] ring-1 text-left outline-none transition-[background-color,color,box-shadow] duration-150 ${
+                on ? 'bg-[#fff4ec] ring-orange-300 text-[#9a3412]'
+                  : ok ? 'bg-white ring-[#e3ddd4] text-stone-600 hover:bg-[#f6f3ee] hover:ring-[#cfc7bc] hover:text-stone-900'
+                    : 'bg-[#faf8f5] ring-[#ece7e0] text-stone-400 hover:ring-[#d9d2c8]'}`}>
+              <BetweenArt axis={ax} accent={ok || on ? undefined : null} />
+              <span className="min-w-0 flex-1 flex flex-col gap-[3px]">
+                <span className="truncate text-[11.5px] font-semibold leading-none tracking-[0.01em]">{ax === 'u' ? 'Divider' : 'Shelf'}</span>
+                <span className={`truncate text-[10.5px] font-normal leading-none ${on ? 'text-orange-700/80' : 'text-[#a39b91]'}`}>{sub(ax)}</span>
+              </span>
+              {on ? <X size={12} strokeWidth={2.2} className="shrink-0 opacity-70" /> : ok && <Plus size={12} strokeWidth={2.2} className="shrink-0 text-stone-400" />}
+            </button>
+          );
+        })}
+      </div>
       {pick && (
-        <DockStatus ready={outer && freeParts > 0}
-          text={!outer ? 'Outer doors only'
-            : !joints[pick] ? `No ${dir(pick)} joint — split the door first`
-            : freeParts ? `Click a ${dir(pick)} joint to add (Shift: all parts)${rm}`
-            : `Every part of the ${dir(pick)} joint${joints[pick] > 1 ? 's' : ''} already has a ${what(pick)}${rm}`}
-          title={'The highlighted gaps between doors are the joints you can place the panel at — a joint crossed by a divider / shelf is split into parts, '
-            + 'each part takes its own panel (its own row in the list). A panel already added between doors shows ✕ Remove. Esc cancels.'} />
+        <div className="mt-1 flex">
+          <DockStatus ready={outer && freeParts > 0}
+            text={!outer ? 'Outer mount only'
+              : !joints[pick] ? `No two pieces ${pair(pick)} — split in Layout first`
+              : freeParts ? `Click a highlighted gap below to add the ${what(pick)} (Shift: all)${rm}`
+              : `Every ${dir(pick)} gap already has a ${what(pick)}${rm}`}
+            title={'The highlighted gaps between doors are the places you can put the panel — a gap crossed by a divider / shelf is split into parts, '
+              + 'each part takes its own panel (its own row in the list). A panel already added between doors shows ✕ Remove. Esc cancels.'} />
+        </div>
       )}
     </div>
   );
@@ -3806,7 +3835,7 @@ export function AssemblyPanel({ drawerStep: DrawerStep }: {
 
     const doorCard = (g: DoorGroup, members: VirtualFace[], rowIdx: number, label: string) => cardShell(g.id, members, rowIdx, label, {
       selected: selectedDoorGroupId, select: setSelectedDoorGroupId, kind: 'door', count: doorMemberCount(g), name: doorGroupName(g), placeholder: 'Door',
-      plural: 'doors', section: 'Doors', member: { door: g }, rename: v => renameDoorGroup(g.id, v), remove: () => deleteDoorGroupWithMembers(g.id),
+      plural: 'doors / drawers', section: 'Doors & drawers', member: { door: g }, rename: v => renameDoorGroup(g.id, v), remove: () => deleteDoorGroupWithMembers(g.id),
       dims: <RowDims w={round1(g.rect.u1 - g.rect.u0)} h={round1(g.rect.v1 - g.rect.v0)} t={g.thickness} tLetter="T"
         title={`Door area width · height · thickness (${doorPlacementLabel(g.placement).toLowerCase()} door)`} />,
       body: () => {
@@ -3815,13 +3844,17 @@ export function AssemblyPanel({ drawerStep: DrawerStep }: {
         const rg = regionTools({
           gid: g.id, tree: g.tree, sel: doorNodeSel, setSel: setDoorNodeSel, depthOf: id => findSolvedNode(solvedTree, id)?.depth,
           split: setDoorNodeSplit, splitAt: splitDoorAtPanel, live: () => useAppStore.getState().doorGroups.find(x => x.id === g.id)?.tree,
-          endRefPick: () => setDoorRefPickGroupId(null), whole: 'whole door area', one: 'the selected door',
+          endRefPick: () => setDoorRefPickGroupId(null), whole: 'the whole area', one: 'the selected piece',
         });
         const leaves = doorLeaves(g.tree), allLeafIds = leaves.map(l => l.id);
         const typeTargets = rg.picked.length ? [...new Set(leafIdsUnder(g.tree, rg.picked))] : allLeafIds;
         const typeOf = (id: string) => leaves.find(l => l.id === id)?.type ?? 'left';
         const commonType = typeTargets.length && typeTargets.every(id => typeOf(id) === typeOf(typeTargets[0])) ? typeOf(typeTargets[0]) : null;
-        const typeHint = rg.picked.length ? `${typeTargets.length} / ${allLeafIds.length}` : allLeafIds.length === 1 ? '1 door' : `All · ${allLeafIds.length}`;
+        // Şemada ilk tık en dış bölgeyi (çoğu zaman tüm alanı) seçer, ikinci tık parçayı: ipucu o an ne seçili olduğunu ve sonraki adımı söyler.
+        const typeHint = allLeafIds.length === 1 ? 'pick what goes here'
+          : !rg.picked.length ? `all ${allLeafIds.length} — click a piece in the drawing to change only that one`
+          : typeTargets.length === allLeafIds.length ? `all ${allLeafIds.length} selected — click the piece again to pick only that one`
+          : `${typeTargets.length} of ${allLeafIds.length} selected`;
         const refMode = doorRefPickGroupId === g.id;
         const splitMode: SplitMode = refMode ? 'ref' : doorSplitMode?.id === g.id ? doorSplitMode.mode : 'count';
         // ÇEKMECE: çekmece kapağının rozeti kartın SAĞINDA çekmece panelini açar; kart o sırada her zamanki gibi çalışır (boşluk, bölme, tip).
@@ -3859,7 +3892,7 @@ export function AssemblyPanel({ drawerStep: DrawerStep }: {
           if (mm == null) { clearDoorSpacing(g.id, rg.scope, ax); return; }
           rg.select(rg.scope.map(id => setDoorNodeSpacing(g.id, id, ax, mm)).filter((x): x is string => !!x));
         };
-        const sizeTitle = (ax: 'u' | 'v') => `Spacing ${ax === 'u' ? 'V — target door width' : 'H — target door height'} (mm) for ${rg.regionName}: `
+        const sizeTitle = (ax: 'u' | 'v') => `${ax === 'u' ? 'Width' : 'Height'} one piece should have (mm) in ${rg.regionName}: `
           + 'the number of pieces is derived from the region length (nearest fit, equal pieces) and re-derived when the body resizes. '
           + 'Clear it (× or empty + Enter) to cancel the target — the current pieces stay.';
         const splitScope = rg.regionName;
@@ -3872,8 +3905,8 @@ export function AssemblyPanel({ drawerStep: DrawerStep }: {
           blocked: fit ? Object.fromEntries(solveDrawerFit(fit).filter(r => !r.solve.ok && !!r.solve.error && !!r.plan.railId && !!r.plan.boxId).map(r => [r.front.leafId, r.solve.error as string])) : {},
         };
         return <>
-          {/* Etiketli hücreler: satır 1 montaj · kalınlık · eşitle; satır 2 bölme yöntemi · sütun / satır (ya da hedef ölçü). */}
-          <div className="grid grid-cols-3 gap-x-1 mb-1" style={QB_CELL_ROW}>
+          {/* Satır 1: montaj · kalınlık. YERLEŞİM (Layout): yöntem üç düğme, altında resimli iki hücre (yan yana · üst üste) + eşitle. */}
+          <div className="grid grid-cols-2 gap-x-1 mb-1.5" style={QB_CELL_ROW}>
             <PlacementSelect value={g.placement} onChange={v => { void setDoorPlacement(g.id, v); }} />
             <FieldBox label="Thickness" title="Door thickness (mm)">
               <input {...draftInput(`${g.id}:t`, String(g.thickness), raw => {
@@ -3883,29 +3916,32 @@ export function AssemblyPanel({ drawerStep: DrawerStep }: {
                 inputMode="decimal" style={{ ...FIELD_INPUT, width: 34, textAlign: 'right' }} />
               {unitTxt('mm')}
             </FieldBox>
-            <CardAction icon={Equal} label="Equalize" className="!h-full" title="Equalize door sizes (unlock all)" onClick={() => { void equalizeDoorGroup(g.id); }} />
-            <SplitModeSelect value={splitMode} onChange={pickSplitMode} />
+          </div>
+          <SectionHead label="Layout" className="px-0.5 pb-1"
+            hint={splitMode === 'count' ? `divide ${splitScope} into equal pieces` : splitMode === 'spacing' ? `size of one piece in ${splitScope} — the count follows`
+              : 'split at a divider or shelf — the gap follows that panel'} />
+          <div className="mb-1"><SplitModeBar value={splitMode} onChange={pickSplitMode} /></div>
+          <div className="grid gap-1 mb-2" data-door-layout style={{ gridTemplateColumns: 'minmax(0,1fr) minmax(0,1fr) auto', gridAutoRows: '32px' }}>
             {splitMode === 'count' && <>
-              <CountBox label="Columns" value={rg.countOf('u')} title={rg.countTitle('u')} onChange={n => rg.setCount('u', n)} />
-              <CountBox label="Rows" value={rg.countOf('v')} title={rg.countTitle('v')} onChange={n => rg.setCount('v', n)} />
+              <CountBox label="Side by side" className="!h-full" lead={<SplitArt axis="u" count={rg.countOf('u')} />} value={rg.countOf('u')} title={rg.countTitle('u')} onChange={n => rg.setCount('u', n)} />
+              <CountBox label="Stacked" className="!h-full" lead={<SplitArt axis="v" count={rg.countOf('v')} />} value={rg.countOf('v')} title={rg.countTitle('v')} onChange={n => rg.setCount('v', n)} />
             </>}
             {splitMode === 'spacing' && <>
-              <SizeBox label="Door W" value={sizeOf('u')} title={sizeTitle('u')} onChange={mm => setSize('u', mm)} />
-              <SizeBox label="Door H" value={sizeOf('v')} title={sizeTitle('v')} onChange={mm => setSize('v', mm)} />
+              <SizeBox label="Width each" className="!h-full" lead={<SplitArt axis="u" count={2} mark />} value={sizeOf('u')} title={sizeTitle('u')} onChange={mm => setSize('u', mm)} />
+              <SizeBox label="Height each" className="!h-full" lead={<SplitArt axis="v" count={2} mark />} value={sizeOf('v')} title={sizeTitle('v')} onChange={mm => setSize('v', mm)} />
             </>}
             {splitMode === 'ref' && (
-              <div className="col-span-2 min-w-0 flex">
-                <DockStatus ready text="Pick a divider / shelf in the 3D view or the schematic"
+              <div className="col-span-2 min-w-0 flex items-center">
+                <DockStatus ready text="Click a divider or shelf in the 3D view or the drawing below"
                   title={'Door-reference dividers and shelves glow amber in the 3D view (doors go transparent); click one in the 3D view or its band in the '
                     + "schematic. The door splits through the panel's middle and the joint is bound to the panel: when the panel moves, the doors follow. "
                     + 'Esc / another mode cancels.'} />
               </div>
             )}
+            <CardAction icon={Equal} label="Equalize" className="!h-full px-3" title="Make all pieces the same size again (unlocks every size)" onClick={() => { void equalizeDoorGroup(g.id); }} />
           </div>
-          <div className="px-0.5 pb-1.5 yago-hint truncate">{splitMode === 'count' ? `Split ${splitScope} into columns (side by side) and rows (stacked)`
-            : splitMode === 'spacing' ? `Target door size for ${splitScope} — the count follows the opening and the body size`
-            : 'Split at a door-reference divider or shelf — the joint follows that panel'}</div>
-          <DoorTypeBar value={commonType} hint={typeHint} onPick={t => { void setDoorLeafTypes(g.id, typeTargets, t); setDoorNodeSel(null); }} />
+          <DoorTypeBar value={commonType} hint={typeHint} onPick={t => { void setDoorLeafTypes(g.id, typeTargets, t); setDoorNodeSel(null); }}
+            disabled={doorCanEmpty(g, typeTargets) ? undefined : { empty: allLeafIds.length > 1 ? 'pick one piece first — one door or drawer must stay' : 'one door or drawer must stay — split the area first' }} />
           <JointPanelBar outer={g.placement === 'outer'} pick={addPick} onToggle={toggleAddPick}
             joints={{ u: joints.filter(j => j.axis === 'u').length, v: joints.filter(j => j.axis === 'v').length }}
             added={addPick ? panelGroups.filter(pg => pg.doorBond?.doorGroupId === g.id && pg.axis === planeAx[addPick]).length : 0}

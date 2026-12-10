@@ -17,7 +17,7 @@ import {
 } from './PanelGroupService';
 import {
   type DoorNodeSolved, type DoorCut, type DoorNearPanel, type DoorEdgeKey, type EdgeOverlayMode, edgeGapsOf, solveDoorTree, applyDoorCuts,
-  doorMemberRects, doorCutBands, findSolvedNode, doorJoints, type DoorJoint, JOINT_NEAR, jointOverlayState, canSplitDoorAtPanel, doorCutOutline,
+  doorMemberRects, doorEmptyRects, doorCutBands, findSolvedNode, doorJoints, type DoorJoint, JOINT_NEAR, jointOverlayState, canSplitDoorAtPanel, doorCutOutline,
   passiveSizeIndex, doorSizeMode, doorLeafAxis, DOOR_TYPE_LABEL, doorJointParts,
 } from './DoorService';
 import {
@@ -248,7 +248,8 @@ export function DoorTypeIcon({ type, size = 14, strokeWidth = 1.25 }: TypeIconPr
     <TypeSvg size={size} strokeWidth={strokeWidth}>
       {leaves.map(([x0, y0, x1, y1], i) => (
         <g key={i}>
-          <rect x={x0} y={y0} width={x1 - x0} height={y1 - y0} rx={0.6} />
+          {/* boş bölme: kesik çizgili çerçeve (yerinde panel yok) · yönsüz kapak: yalnız dolu levha */}
+          <rect x={x0} y={y0} width={x1 - x0} height={y1 - y0} rx={0.6} {...(type === 'empty' ? { strokeDasharray: '2 1.6' } : type === 'plain' ? { fill: 'currentColor', fillOpacity: 0.16 } : {})} />
           {hinges[i] && <path d={swingPath(x0 + 1.6, y0 + 1.6, x1 - 1.6, y1 - 1.6, hinges[i])} strokeDasharray="1.8 1.3" strokeWidth={strokeWidth * 0.85} />}
         </g>
       ))}
@@ -256,6 +257,78 @@ export function DoorTypeIcon({ type, size = 14, strokeWidth = 1.25 }: TypeIconPr
       {type === 'fixed' && [[4, 4], [W - 4, 4], [4, H - 4], [W - 4, H - 4]]
         .map(([x, y], i) => <circle key={i} cx={x} cy={y} r={0.9} fill="currentColor" stroke="none" />)}
     </TypeSvg>
+  );
+}
+
+/* ───────── KART RESİMLERİ (kapak kartı): tipi / bölmeyi / araya konan paneli İLK BAKIŞTA anlatan küçük çizimler ─────────
+   Hepsi `currentColor` ile çizilir (seçili kartta beyaz); yalnız "araya eklenen panel" vurgu rengindedir. */
+const ART = { fill: 0.12, sw: 1.25 };
+/** Kapak / çekmece tipi (32 × 24): levha(lar) hafif dolu · kesikli açılış işareti (sivri uç menteşede) · menteşe çentikleri · kulp.
+ *  Çekmece: yatay kulp · sabit: dört vida · yönsüz: yalnız levha · boş: kesik çizgili çerçeve, içi boş. */
+export function DoorTypeArt({ type, height = 24 }: { type: DoorType; height?: number }) {
+  const W = 32, H = 24, p = 1.5, g = 1.6, hinges = leafHinges(type), sw = ART.sw;
+  const leaves: Array<[number, number, number, number]> =
+    type === 'double' ? [[p, p, W / 2 - g / 2, H - p], [W / 2 + g / 2, p, W - p, H - p]]
+      : type === 'fold' ? [[p, p, W - p, H / 2 - g / 2], [p, H / 2 + g / 2, W - p, H - p]]
+        : [[p, p, W - p, H - p]];
+  // kulp: menteşenin karşı kenarında kısa kalın çizgi · menteşe: menteşe kenarında iki dolu çentik
+  const handle = (x0: number, y0: number, x1: number, y1: number, h: Hinge) => {
+    const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, k = 2.6, d = 3.1;
+    return h === 'L' ? [x1 - d, cy - k, x1 - d, cy + k] : h === 'R' ? [x0 + d, cy - k, x0 + d, cy + k] : h === 'T' ? [cx - k, y1 - d, cx + k, y1 - d] : [cx - k, y0 + d, cx + k, y0 + d];
+  };
+  const ticks = (x0: number, y0: number, x1: number, y1: number, h: Hinge): Array<[number, number, number, number]> => {
+    const a = 3.4, t = 1.5, l = 2.8;
+    return h === 'L' ? [[x0 - t / 2, y0 + a, t, l], [x0 - t / 2, y1 - a - l, t, l]] : h === 'R' ? [[x1 - t / 2, y0 + a, t, l], [x1 - t / 2, y1 - a - l, t, l]]
+      : h === 'T' ? [[x0 + a + 1, y0 - t / 2, l, t], [x1 - a - 1 - l, y0 - t / 2, l, t]] : [[x0 + a + 1, y1 - t / 2, l, t], [x1 - a - 1 - l, y1 - t / 2, l, t]];
+  };
+  return (
+    <svg width={height * W / H} height={height} viewBox={`0 0 ${W} ${H}`} fill="none" stroke="currentColor" strokeWidth={sw} strokeLinejoin="round" strokeLinecap="round"
+      style={{ flexShrink: 0, display: 'block' }} aria-hidden>
+      {leaves.map(([x0, y0, x1, y1], i) => {
+        const h = hinges[i], hd = h && !(type === 'fold' && i === 0) ? handle(x0, y0, x1, y1, h) : null;   // katlanırda kulp yalnız alt kanatta
+        return (
+          <g key={i}>
+            <rect x={x0} y={y0} width={x1 - x0} height={y1 - y0} rx={1} {...(type === 'empty' ? { strokeDasharray: '2.6 2.2' } : { fill: 'currentColor', fillOpacity: ART.fill })} />
+            {h && <path d={swingPath(x0 + 2.2, y0 + 2.2, x1 - 2.2, y1 - 2.2, h)} strokeDasharray="2 1.7" strokeWidth={sw * 0.75} opacity={0.75} />}
+            {h && ticks(x0, y0, x1, y1, h).map(([x, y, w, hh], k) => <rect key={k} x={x} y={y} width={w} height={hh} rx={0.4} fill="currentColor" stroke="none" />)}
+            {hd && <line x1={hd[0]} y1={hd[1]} x2={hd[2]} y2={hd[3]} strokeWidth={sw * 1.7} />}
+          </g>
+        );
+      })}
+      {type === 'drawer' && <line x1={W / 2 - 5} y1={H / 2 - 2.5} x2={W / 2 + 5} y2={H / 2 - 2.5} strokeWidth={sw * 1.7} />}
+      {type === 'fixed' && [[5.2, 5.2], [W - 5.2, 5.2], [5.2, H - 5.2], [W - 5.2, H - 5.2]].map(([x, y], i) => <circle key={i} cx={x} cy={y} r={1.15} fill="currentColor" stroke="none" />)}
+    </svg>
+  );
+}
+/** Bölme resmi (26 × 20): alan `count` parçaya bölünmüş — 'u' yan yana (dikey çizgiler), 'v' üst üste (yatay çizgiler). Sayı arttıkça çizgi artar
+ *  (en çok 6 parça çizilir). `mark` = hedef ölçü kipi: tek parçanın genişliği / yüksekliği ok ile gösterilir. */
+export function SplitArt({ axis, count, mark = false, height = 20 }: { axis: 'u' | 'v'; count: number; mark?: boolean; height?: number }) {
+  const W = 26, H = 20, p = 1.5, n = Math.max(1, Math.min(6, Math.round(count))), u = axis === 'u', L = (u ? W : H) - 2 * p;
+  const at = (i: number) => (mark && i === 1 ? p + L * 0.64 : p + (L * i) / n);   // ölçü kipinde ilk parça geniş çizilir: ok sığsın
+  return (
+    <svg width={height * W / H} height={height} viewBox={`0 0 ${W} ${H}`} fill="none" stroke="currentColor" strokeWidth={ART.sw} strokeLinejoin="round" strokeLinecap="round"
+      style={{ flexShrink: 0, display: 'block' }} aria-hidden>
+      <rect x={p} y={p} width={W - 2 * p} height={H - 2 * p} rx={1} fill="currentColor" fillOpacity={ART.fill} />
+      {Array.from({ length: n - 1 }, (_, i) => (u ? <line key={i} x1={at(i + 1)} y1={p} x2={at(i + 1)} y2={H - p} /> : <line key={i} x1={p} y1={at(i + 1)} x2={W - p} y2={at(i + 1)} />))}
+      {mark && (u
+        ? <path d={`M${at(0) + 2} ${H / 2}H${at(1) - 2}M${at(0) + 3.6} ${H / 2 - 1.6}l-1.6 1.6 1.6 1.6M${at(1) - 3.6} ${H / 2 - 1.6}l1.6 1.6-1.6 1.6`} strokeWidth={ART.sw * 0.8} />
+        : <path d={`M${W / 2} ${at(0) + 2}V${at(1) - 2}M${W / 2 - 1.6} ${at(0) + 3.6}l1.6-1.6 1.6 1.6M${W / 2 - 1.6} ${at(1) - 3.6}l1.6 1.6 1.6-1.6`} strokeWidth={ART.sw * 0.8} />)}
+    </svg>
+  );
+}
+/** Araya panel resmi (34 × 26): iki kapak ve aralarındaki derzde duran panel (vurgu rengi) — 'u' = yan yana iki kapağın arasına DİKME,
+ *  'v' = üst üste iki kapağın arasına RAF. `accent` verilmezse panel de `currentColor` (pasif kart). */
+export function BetweenArt({ axis, accent = '#ea580c', height = 26 }: { axis: 'u' | 'v'; accent?: string | null; height?: number }) {
+  const W = 34, H = 26, p = 1.5, t = 3.4, u = axis === 'u', c = accent ?? 'currentColor';
+  const doors: Array<[number, number, number, number]> = u
+    ? [[p, p, W / 2 - t / 2 - 1.1, H - p], [W / 2 + t / 2 + 1.1, p, W - p, H - p]] : [[p, p, W - p, H / 2 - t / 2 - 1.1], [p, H / 2 + t / 2 + 1.1, W - p, H - p]];
+  return (
+    <svg width={height * W / H} height={height} viewBox={`0 0 ${W} ${H}`} fill="none" stroke="currentColor" strokeWidth={ART.sw} strokeLinejoin="round" strokeLinecap="round"
+      style={{ flexShrink: 0, display: 'block' }} aria-hidden>
+      {doors.map(([x0, y0, x1, y1], i) => <rect key={i} x={x0} y={y0} width={x1 - x0} height={y1 - y0} rx={1} fill="currentColor" fillOpacity={ART.fill} opacity={0.8} />)}
+      {u ? <rect x={W / 2 - t / 2} y={p - 0.6} width={t} height={H - 2 * p + 1.2} rx={0.6} fill={c} stroke="none" />
+        : <rect x={p - 0.6} y={H / 2 - t / 2} width={W - 2 * p + 1.2} height={t} rx={0.6} fill={c} stroke="none" />}
+    </svg>
   );
 }
 
@@ -1606,6 +1679,7 @@ export function DoorSchematic({
   const members = useMemo(() => applyDoorCuts(group, rect, doorMemberRects(solved), cuts),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [solved, cutsKey, group.placement, group.thickness, group.gap]);
+  const empties = useMemo(() => doorEmptyRects(solved), [solved]);   // boş bölmeler: panel yok, şemada kesik çizgili ve tıklanır
   const fs = schemFs(width), fsT = schemFsT(fs), cfs = chipFs(fsT);
   const gid = svgId('ds', group.id);
   const isOuter = group.placement === 'outer';
@@ -1831,6 +1905,27 @@ export function DoorSchematic({
                   + (dp.onLeaf ? 'Click = only this drawer · Shift/Ctrl+click adds or removes one · "All" in the drawer panel takes them all.'
                     : 'Opens the drawer panel with every drawer front next to it (stacked and side by side).'),
             } : undefined} />
+        );
+      })}
+      {/* BOŞ BÖLME: yerinde kapak yok — kesik çizgili çerçeve; tıklanınca bölge seçilir (tipi karttan geri değiştirilir, bölünür, ölçülenir) */}
+      {empties.map(e => {
+        const b = view.box(e, PART_INSET), w = b.x1 - b.x0, h = b.y1 - b.y0, cx = (b.x0 + b.x1) / 2, cy = (b.y0 + b.y1) / 2;
+        const inSel = selLeafIds.has(e.leafId), path = nodePath(solved, e.leafId), fsz = fsT * 0.86, two = w > 58 && h > 40;
+        return (
+          <g key={`empty-${e.leafId}`} data-empty-leaf={e.leafId} style={{ cursor: 'pointer' }} onClick={ev => { stop(ev); onPathClick(path, isAdditive(ev)); }}>
+            <rect x={b.x0} y={b.y0} width={Math.max(1, w)} height={Math.max(1, h)} rx={2.5} fill={inSel ? 'rgba(234,88,12,0.06)' : 'rgba(255,255,255,0.01)'}
+              stroke={inSel ? SOFT.onStroke : '#b9b1a6'} strokeWidth={inSel ? 1.1 : 0.9} strokeDasharray="5 4">
+              <title>{memberTip('Empty — nothing is placed here', e, path.length, 'pick a type in the card to put a door or drawer back')}</title>
+            </rect>
+            {w > 44 && h > 18 && (
+              <text x={cx} y={cy - (two ? fsz * 0.6 : 0) + fsz * 0.34} textAnchor="middle" fontSize={fsz * 0.92} fontWeight={600} fill={inSel ? '#c2410c' : '#a39b90'} letterSpacing="0.06em"
+                fontFamily={UI_FONT} style={{ pointerEvents: 'none', userSelect: 'none' }}>EMPTY</text>
+            )}
+            {two && (
+              <text x={cx} y={cy + fsz * 0.6 + fsz * 0.36} textAnchor="middle" fontSize={fsz} fontWeight={500} fill={inSel ? '#c2410c' : '#b5ada3'} fontFamily={UI_FONT}
+                style={{ ...NUM_TXT, pointerEvents: 'none' }}>{Math.round(e.u1 - e.u0)} × {Math.round(e.v1 - e.v0)}</text>
+            )}
+          </g>
         );
       })}
       {cutBands.map(cb => <HiddenParts key={`cuthid-${cb.cut.vfId}`} gid={gid} pts={cb.pts} warm={cb.half} members={members} view={view} />)}

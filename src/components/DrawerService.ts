@@ -10,7 +10,7 @@ import {
 import { type ExtrudeStep, type Vec3, applyShapeChanges, dominantAxisLabel, genId, getFacesAndGroups, getShapeMatrix, localBboxOf, rebuildBodySolid } from './Geometry';
 import { type FaceCtx, bodyLocalBox, panelLocalBox, panelShape, planeAxes, slabOf, vfOnFace } from './PanelGroupService';
 import { backCandidatesAt, backPreviewStamp, createBackGroupFromPick, deleteBackGroupWithMembers, isBackPanel, setBackDefaults } from './BackService';
-import { DOOR_TYPE_LABEL, doorLeafAxis, doorLeaves, doorMemberRects, isDoorPanel, solveDoorTree } from './DoorService';
+import { DOOR_TYPE_LABEL, doorLeafMembers, doorLeaves, doorMemberRects, isDoorPanel, solveDoorTree } from './DoorService';
 import type { PlinthSet } from './PlinthService';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { DRAWER_BOXES_ID, DRAWER_RAILS_ID, type HoleCutter, holeCutterOf, libraryPut } from './AccessoryService';
@@ -1853,7 +1853,7 @@ export function drawerFrontsOf(shapeId: string, st = useAppStore.getState()): Dr
     if (g.shapeId !== shapeId) continue;
     let i = 0;
     for (const leaf of doorLeaves(g.tree)) {
-      const n = doorLeafAxis(leaf.type) ? 2 : 1, vfId = g.memberVfIds[i], num = i + 1;
+      const n = doorLeafMembers(leaf.type), vfId = n ? g.memberVfIds[i] : undefined, num = i + 1;
       i += n;
       if (leaf.type !== 'drawer' || !vfId) continue;
       const panel = panelOfVf(vfId, st.shapes), box = panel ? panelLocalBox(panel, parent) : null;
