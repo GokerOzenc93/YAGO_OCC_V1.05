@@ -2409,7 +2409,7 @@ export function DrawerSideSchematic({ scene, height, align, hint, onHint, onPick
       const txt = fmt1(v), { pw, ph } = pillSize(txt, fs);
       pins.push({ id: `${kind}:${d.key}`, kind, txt, cx: x - 9 - pw / 2, cy: (sy(ya) + sy(yb)) / 2, pw, ph, title, drawer: d, x, y0: sy(ya), y1: sy(yb) });
     };
-    mk('A', d.a, doorL - 12, d.frontY, d.box.y0, `A — ${d.label}: how far the box bottom is above the bottom edge of the front${d.rail ? ` (the rail starts at ${fmt1(d.rail.y0 - d.frontY)})` : ''}. Click to type.`);
+    mk('A', d.a, doorL - 12, d.zeroY, d.refY, `A — ${d.label}: gap under the ${d.type === 'telescopic' ? 'box' : 'rail'}. Zero is the lowest place it can sit — on the panel below it, or at the bottom edge of the front. Click to type.`);
     // B rozeti kasanın arka ucuna yakın; kasa resmin dışına taşıyorsa (boyu sığmayan ray) resmin içinde kalır.
     mk('B', d.b, Math.min(ox + SW - 8, Math.max(sx(d.box.x0) + 34, sx(d.box.x1) - 16)), d.box.y0, d.box.y1,
       d.bFixed ? `B — ${d.label}: drawer height, fixed by the metal-side rail set (change it by picking another rail)` : `B — ${d.label}: height of the drawer box. Click to type.`);
@@ -2421,7 +2421,7 @@ export function DrawerSideSchematic({ scene, height, align, hint, onHint, onPick
     const v = parseNum(e.v), pin = pins.find(p => p.id === e.id);
     if (!Number.isFinite(v) || !pin) return;
     if (!pin.drawer.picked) onPickDrawer(pin.drawer.key, false);
-    if (pin.kind === 'A') onEditA(Math.max(-500, Math.min(2000, v))); else if (v >= 30) onEditB(Math.min(2000, v));
+    if (pin.kind === 'A') onEditA(Math.max(0, Math.min(2000, v))); else if (v >= 30) onEditB(Math.min(2000, v));   // A: 0'ın altı yok (taban en alt yerdir)
   };
   const at = editing ? pins.find(p => p.id === editing.id) : undefined;
   const begin = (p: Pin) => (e: React.MouseEvent) => { stop(e); cancelled.current = false; setEditing({ id: p.id, v: p.txt }); };
@@ -2509,8 +2509,9 @@ export function DrawerSideSchematic({ scene, height, align, hint, onHint, onPick
           return (
             <g key={p.id} data-side-dim={p.id} opacity={d.picked ? 1 : 0.75} onMouseEnter={() => d.picked && onHint(key)} onMouseLeave={() => onHint(null)}>
               {p.kind === 'A' && <>
-                <line x1={p.x - 4} y1={p.y0} x2={doorL} y2={p.y0} stroke={DIM_EXT} strokeWidth={0.8} />
-                <line x1={p.x - 4} y1={p.y1} x2={sx(d.box!.x0)} y2={p.y1} stroke={hot ? '#f3b98e' : DIM_EXT} strokeWidth={0.8} strokeDasharray="3 2" />
+                {/* sıfır çizgisi (alttaki panelin üstü / kapağın alt kenarı) ve ölçülen yer (rayın altı; teleskopikte kasanın altı) */}
+                <line x1={p.x - 4} y1={p.y0} x2={d.zeroY > d.frontY + 0.5 ? sx((d.type !== 'telescopic' && d.rail ? d.rail : d.box!).x0) : doorL} y2={p.y0} stroke={DIM_EXT} strokeWidth={0.8} />
+                <line x1={p.x - 4} y1={p.y1} x2={sx((d.type !== 'telescopic' && d.rail ? d.rail : d.box!).x0)} y2={p.y1} stroke={hot ? '#f3b98e' : DIM_EXT} strokeWidth={0.8} strokeDasharray="3 2" />
               </>}
               {len > 12 ? <DimArrows a={{ x: p.x, y: p.y0 }} b={{ x: p.x, y: p.y1 }} asz={Math.min(4.5, len / 3)} color={col} />
                 : <line x1={p.x} y1={Math.min(p.y0, p.y1) - 5} x2={p.x} y2={Math.max(p.y0, p.y1) + 5} stroke={col} strokeWidth={0.9} />}
