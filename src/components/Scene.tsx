@@ -5159,12 +5159,13 @@ function useMetalEnv(): THREE.Texture {
 /** Donanım yüzeyleri: nikel kaplama (menteşe kolu / tas) · saten döküm (taban) · çinko (vida, pim) · galvaniz (ray profili) · kızak ·
  *  toz boya (metal çekmece yanağı) · plastik (tutucu). */
 const METAL = {
-  nickel: { color: '#dde1e5', roughness: 0.2, metalness: 1, env: 1 },
-  satin: { color: '#b9bfc6', roughness: 0.36, metalness: 1, env: 0.95 },
-  zinc: { color: '#ebe8df', roughness: 0.16, metalness: 1, env: 1.05 },
-  galv: { color: '#c8ced4', roughness: 0.3, metalness: 1, env: 1 },
-  runner: { color: '#a7afb7', roughness: 0.38, metalness: 1, env: 0.95 },
-  coat: { color: '#e3e4e5', roughness: 0.48, metalness: 0.35, env: 0.85 },
+  // Gri tonlar (Goker: "ray ve menteşe renkleri daha grimsi olsun"): parlak beyazımsı nikel yerine orta gri çelik; yansıma biraz kısık, sert parlama az.
+  nickel: { color: '#9ea3a8', roughness: 0.28, metalness: 1, env: 0.85 },
+  satin: { color: '#878c92', roughness: 0.42, metalness: 1, env: 0.8 },
+  zinc: { color: '#a8a7a2', roughness: 0.24, metalness: 1, env: 0.9 },
+  galv: { color: '#959ba1', roughness: 0.36, metalness: 1, env: 0.85 },
+  runner: { color: '#7b8188', roughness: 0.42, metalness: 1, env: 0.8 },
+  coat: { color: '#a9acaf', roughness: 0.52, metalness: 0.4, env: 0.8 },
   plastic: { color: '#4e5156', roughness: 0.6, metalness: 0, env: 0.6 },
   damper: { color: '#ea580c', roughness: 0.45, metalness: 0.1, env: 0.7 },
 } as const;
