@@ -73,8 +73,10 @@ export function normalizeHinge(raw: Partial<Hinge> & { id: string }): Hinge {
     screwOff: num(raw.screwOff, d.screwOff, -60, 60), screwGap: num(raw.screwGap, d.screwGap, 0, 200), screwD: num(raw.screwD, d.screwD, 0, 20), screwDepth: num(raw.screwDepth, d.screwDepth, 0, 40),
     plate: raw.plate === 'inline' ? 'inline' : 'cross', bodyFront: num(raw.bodyFront, d.bodyFront, 0, 400), bodyGap: num(raw.bodyGap, d.bodyGap, 0, 200),
     bodyD: num(raw.bodyD, d.bodyD, 0.5, 20), bodyDepth: num(raw.bodyDepth, d.bodyDepth, 0.5, 40),
+    ...txt('brand', raw.brand), ...txt('code', raw.code), ...txt('note', raw.note),
   };
 }
+const txt = <K extends string>(k: K, v: unknown): Partial<Record<K, string>> => (typeof v === 'string' && v.trim() ? { [k]: v.trim() } as Record<K, string> : {});
 export function nextHingeName(kind: HingeKind, list = useAppStore.getState().hinges): string {
   const base = HINGE_KIND_LABEL[kind], used = new Set(list.map(h => h.name));
   if (!used.has(base)) return base;
@@ -102,7 +104,7 @@ export function duplicateHinge(id: string): Promise<void> {
   const used = new Set(list.map(h => h.name));
   let name = `${src.name} copy`;
   for (let i = 2; used.has(name); i++) name = `${src.name} copy ${i}`;
-  return saveHinges([...list, { ...clone(src), id: genId('hinge'), name, createdAt: Date.now(), updatedAt: undefined }]);
+  return saveHinges([...list, { ...clone(src), id: genId('hinge'), name, createdAt: Date.now(), updatedAt: Date.now() }]);
 }
 /** Menteşeyi kullanan set sayısı (silmeden önce gösterilir). */
 export const hingeUseCount = (id: string, sets = useAppStore.getState().hingeSets): number => sets.filter(s => HINGE_KINDS.some(k => s.byKind[k] === id)).length;
@@ -284,6 +286,148 @@ export async function loadHingeLibrary(hingeRec: { list?: Hinge[] } | undefined,
     await libraryPut('settings', { id: HINGE_SETS_ID, list: sets });
   }
   useAppStore.getState().setHingeSets(sets);
+  await seedCatalogHinges();
+}
+
+/* ═════════════════════════════════════════ HAZIR MENTEŞELER (üretici kataloglarından) ═════════════════════════════════════════
+   Her marka için yedi türün karşılığı + o markanın seti ("Blum set" …; varsayılan değil). Kütüphane yüklenince eklenir; kullanıcı silerse geri
+   gelmez, düzenlerse düzenlemesi kalır (katalog sürümü artınca yalnız DOKUNULMAMIŞ hazır menteşeler / setler yenilenir). Rayların deseni
+   (DrawerService.seedCatalogRails).
+   ORTAK OKUMA (11 Ara 2026):
+     · Tas Ø35 hepsinde. "Kenardan" (cupEdge) = katalogdaki C / K / E / TB (kapak kenarı ↔ tas KENARI) + 17.5. C bir ARALIK verilir (3–7 vb.);
+       Blum / Grass / Häfele / DTC / Samet'te ortadaki 5 → 22.5; Hettich'in planlama örneklerinde C 4.5 → 22.
+     · Vida deseni "aralık / kaçıklık": Blum ve Grass 45 / 9.5, Hettich TH 52 / 5.5, Häfele Metalla 310 ve Samet "48 eksen" 48 / 6, DTC C80
+       "45 mm standard pattern" (45 / 9.5).
+     · Vidalı tas: kılavuz delik Ø2.5 × 5 (Samet föyü Ø2.5 × 5; Hettich "ön delik en çok Ø2.5"). Dübelli (Ø8 / Ø10) sürümler katalogda var, hazır
+       kayıtlar vidalı sürümdür.
+     · Taban: haç (kanatlı) taban, sıralı delik 37 × 32 (Hettich "LR 37 / LA 32", Grass "mounting distance 37", Samet "L: 37", Häfele "37 / 32"),
+       Euro vida deliği Ø5 × 12 (Hettich, Samet). İçerlek / kör / kırmada "önden" bizim çözümdeki anlamıyla (bkz. Hinge.bodyFront).
+     · Kör köşe: tabanın kör panelin KENARINDAN mesafesi yalnız Grass'ta yazılı (Tiomos 110/90E, haç taban: X 26–28 → C 5'te 28); ötekilerde
+       örnek DWG'deki 22 kaldı.
+     · Kırma (kapaktan kapağa): taban mesafesi hiçbir föyde etiketli değil → 37.
+   KAYNAKLAR
+     Blum CLIP top BLUMOTION föyleri (71B3550 / 71T3550 spec: 45 · 9.5 · boss 13 · C 3–7; 71B7550 155°: boss 11.7, C 3–8; 79B9550 kör köşe 95°;
+       79B3558/3598 +45°; 79T8500 köşe kırma — 155° / 170° menteşeyle birlikte).
+     Hettich Sensys föyleri (8645i: TH 52 × 5.5, tas 12.8, sipariş 9071205 / 206 / 207; 8657i 165°; 8639i W45 / W90; Intermat 9930 köşe kırma: TH 52,
+       tas 12.8).
+     Grass Tiomos kataloğu (45 / 9.5, tas 12.6; 110/90E kör köşe; 110/45E 45° köşe; PCC pie-cut: 45 / 9.5, 12.6; Tiomos 160).
+     Häfele UK kataloğu (Metalla 310 110°: 48 / 6, "min. 12.5", E 3–7, taban 37 / 32; Metalla SM 165°: 48 / 6, 12.5; Metalla 510 45° köşe: 48 / 6,
+       13.5; "Post and Pie-Cut": 45 / 9.5, min. 11.5).
+     Samet (Master: tas 12.5, 48 eksen; Star 165° / 45°: tas 11.2; Star köşe katlanır 48 eksen; föyde delik listesi Ø2.5 × 5, Ø5 × 12; L 37).
+     DTC (C80: 45 mm desen, tas 11.5, C 3–6; kör köşe 90°: tas 11.3, C 3–7; C81 çapraz köşe 45°: 11.5; 55° köşe / kırma: 11.5, B 3–7).
+     Canex, Yeniler: üretici teknik föy yayımlamıyor (yalnız perakende ürün sayfaları) → piyasanın yaygın 48 / 6 deseni, tas 11.5 — VARSAYIM. */
+type CatNums = Partial<HingeNums>;
+interface CatBrand { key: string; brand: string; base: HingeNums; cRange: string; source: string }
+interface CatHinge { kind: HingeKind; model: string; code?: string; n?: CatNums; /** katalogda yazan (yoksa markanın genel okuması) */ seen?: string; guess?: string; /** kenar mesafesi aralığı markanınkinden farklıysa */ cr?: string }
+const plate = { plate: 'cross' as HingePlate, bodyFront: 37, bodyGap: 32, bodyD: 5, bodyDepth: 12 };
+const pilot = { screwD: 2.5, screwDepth: 5, cupD: 35 };
+const BRANDS: Array<CatBrand & { hinges: CatHinge[] }> = [
+  { key: 'blum', brand: 'Blum', cRange: 'C 3–7', source: 'Blum CLIP top BLUMOTION spec sheets', base: { ...pilot, ...plate, cupEdge: 22.5, cupDepth: 13, screwOff: 9.5, screwGap: 45 },
+    hinges: [
+      { kind: 'full', model: 'CLIP top BLUMOTION 110° overlay', code: '71B3550', seen: 'Ø35 × 13, screws 45 / 9.5, C 3–7' },
+      { kind: 'half', model: 'CLIP top BLUMOTION 110° half overlay', code: '71B3650', seen: 'Ø35 × 13, screws 45 / 9.5 (9.5 mm cranked)' },
+      { kind: 'inset', model: 'CLIP top BLUMOTION 110° inset', code: '71B3750', seen: 'Ø35 × 13, screws 45 / 9.5' },
+      { kind: 'blind', model: 'CLIP top BLUMOTION blind corner 95°', code: '79B9550', n: { bodyFront: 22 }, seen: 'screws 45 / 9.5', guess: 'cup depth of the CLIP top family; plate distance from the blind panel edge not on the sheet (22 from the sample drawing)' },
+      { kind: 'fold', model: 'CLIP top corner cabinet bi-fold hinge', code: '79T8500', seen: 'used with the 155° / 170° hinge on the side', guess: 'cup and screw pattern of the CLIP top family; plate distance from the door end 37' },
+      { kind: 'wide', model: 'CLIP top BLUMOTION 155° zero protrusion', code: '71B7550', n: { cupDepth: 11.7 }, cr: 'C 3–8', seen: 'Ø35 × 11.7, screws 45 / 9.5, C 3–8' },
+      { kind: 'angled', model: 'CLIP top BLUMOTION +45° angled, overlay', code: '79B3558', seen: 'screws 45 / 9.5', guess: 'cup depth of the CLIP top family' },
+    ] },
+  { key: 'hettich', brand: 'Hettich', cRange: 'C 3–7', source: 'Hettich Sensys catalogue and shop data', base: { ...pilot, ...plate, cupEdge: 22, cupDepth: 12.8, screwOff: 5.5, screwGap: 52 },
+    hinges: [
+      { kind: 'full', model: 'Sensys 8645i 110° overlay (B 12.5)', code: '9071205', seen: 'Ø35 × 12.8, TH 52 × 5.5, pilot max Ø2.5, plate LR 37 / LA 32, euro screws Ø5 × 12' },
+      { kind: 'half', model: 'Sensys 8645i 110° half overlay (B 3)', code: '9071206', seen: 'Ø35 × 12.8, TH 52 × 5.5' },
+      { kind: 'inset', model: 'Sensys 8645i 110° inset (B −4)', code: '9071207', seen: 'Ø35 × 12.8, TH 52 × 5.5' },
+      { kind: 'blind', model: 'Sensys 8639i W90 angle hinge 95°', n: { bodyFront: 22 }, seen: 'TH 52 × 5.5, for blind panels at 90°', guess: 'cup depth of the Sensys family; plate distance from the blind panel edge not on the sheet (22 from the sample drawing)' },
+      { kind: 'fold', model: 'Intermat 9930 corner cabinet folding door hinge', seen: 'TH 52 × 5.5, cup 12.8, opening 50° / 65°', guess: 'plate distance from the door end 37' },
+      { kind: 'wide', model: 'Sensys 8657i 165° zero protrusion', seen: 'Ø35 × 12.8, TH 52 × 5.5' },
+      { kind: 'angled', model: 'Sensys 8639i W45 angle hinge 95°', seen: 'TH 52 × 5.5, for 45° face angles', guess: 'cup depth of the Sensys family' },
+    ] },
+  { key: 'grass', brand: 'Grass', cRange: 'C 3–7', source: 'Grass Tiomos catalogue', base: { ...pilot, ...plate, cupEdge: 22.5, cupDepth: 12.6, screwOff: 9.5, screwGap: 45 },
+    hinges: [
+      { kind: 'full', model: 'Tiomos 110 overlay', seen: 'Ø35 × 12.6, screws 45 / 9.5, cross plate mounting distance 37' },
+      { kind: 'half', model: 'Tiomos 110 half overlay', seen: 'Ø35 × 12.6, screws 45 / 9.5 (9.5 cranked)' },
+      { kind: 'inset', model: 'Tiomos 110 inset', seen: 'Ø35 × 12.6, screws 45 / 9.5 (19 cranked)' },
+      { kind: 'blind', model: 'Tiomos 110/90E blind corner', n: { bodyFront: 28 }, seen: 'screws 45 / 9.5, cross plate: drilling distance X 26–28 (28 at C 5, plate 0)' },
+      { kind: 'fold', model: 'Tiomos PCC pie-cut corner', seen: 'Ø35 × 12.6, screws 45 / 9.5, connects two folding doors', guess: 'plate distance from the door end 37' },
+      { kind: 'wide', model: 'Tiomos 160 wide angle', seen: 'screws 45 / 9.5', guess: 'cup depth of the Tiomos family' },
+      { kind: 'angled', model: 'Tiomos 110/45E 45° angled cabinet', seen: 'screws 45 / 9.5 (Grass lists the 45° hinge as inset)', guess: 'cup depth of the Tiomos family' },
+    ] },
+  { key: 'hafele', brand: 'Häfele', cRange: 'E 3–7', source: 'Häfele catalogue', base: { ...pilot, ...plate, cupEdge: 22.5, cupDepth: 12.5, screwOff: 6, screwGap: 48 },
+    hinges: [
+      { kind: 'full', model: 'Metalla 310 110° full overlay 48/6', seen: 'Ø35, min. 12.5 deep, screws 48 / 6, E 3–7, plate 37 / 32' },
+      { kind: 'half', model: 'Metalla 310 110° half overlay 48/6', seen: 'Ø35, min. 12.5 deep, screws 48 / 6' },
+      { kind: 'inset', model: 'Metalla 310 110° inset 48/6', seen: 'Ø35, min. 12.5 deep, screws 48 / 6' },
+      { kind: 'blind', model: 'Metalla SM blind corner 48/6', n: { bodyFront: 22 }, seen: 'screws 48 / 6', guess: 'cup depth of the 48/6 range; plate distance from the blind panel edge 22 (sample drawing)' },
+      { kind: 'fold', model: 'Post and pie-cut hinge', n: { cupDepth: 11.5, screwOff: 9.5, screwGap: 45 }, seen: 'Ø35, min. 11.5 deep, screws 45 / 9.5', guess: 'plate distance from the door end 37' },
+      { kind: 'wide', model: 'Metalla SM 165° 48/6', seen: 'Ø35 × 12.5, screws 48 / 6' },
+      { kind: 'angled', model: 'Metalla 510 45° corner hinge 48/6', n: { cupDepth: 13.5 }, seen: 'Ø35 × 13.5, screws 48 / 6' },
+    ] },
+  { key: 'samet', brand: 'Samet', cRange: 'K 3–6', source: 'Samet catalogue and product data', base: { ...pilot, ...plate, cupEdge: 22.5, cupDepth: 12.5, screwOff: 6, screwGap: 48 },
+    hinges: [
+      { kind: 'full', model: 'Master soft-close straight, 48 axis', seen: 'Ø35 × 12.5, 48 axis, cup screw holes Ø2.5 × 5, plate L 37, euro holes Ø5 × 12', guess: 'door edge distance not on the sheet (K 5)' },
+      { kind: 'half', model: 'Master soft-close half crank (9), 48 axis', seen: 'Ø35 × 12.5, 48 axis', guess: 'K 5' },
+      { kind: 'inset', model: 'Master soft-close full crank (18), 48 axis', seen: 'Ø35 × 12.5, 48 axis', guess: 'K 5' },
+      { kind: 'blind', model: 'Star 90° blind corner, 48 axis', n: { cupDepth: 11.2, bodyFront: 22 }, seen: '48 axis', guess: 'Star cup depth 11.2; plate distance from the blind panel edge 22 (sample drawing)' },
+      { kind: 'fold', model: 'Star corner folding hinge, 48 axis', n: { cupDepth: 11.2 }, seen: '48 axis', guess: 'Star cup depth 11.2; plate distance from the door end 37' },
+      { kind: 'wide', model: 'Star 165°, 48 axis', n: { cupDepth: 11.2 }, seen: 'Ø35 × 11.2' },
+      { kind: 'angled', model: 'Star 45°, 48 axis', n: { cupDepth: 11.2 }, seen: 'Ø35 × 11.2' },
+    ] },
+  { key: 'dtc', brand: 'DTC', cRange: 'B 3–6', source: 'DTC catalogue and distributor data', base: { ...pilot, ...plate, cupEdge: 22.5, cupDepth: 11.5, screwOff: 9.5, screwGap: 45 },
+    hinges: [
+      { kind: 'full', model: 'C80 soft-close 110° full overlay', seen: 'Ø35 × 11.5, 45 mm standard pattern, B 3–6, plate on the 32 mm system' },
+      { kind: 'half', model: 'C80 soft-close 110° half overlay', seen: 'Ø35 × 11.5, 45 mm pattern' },
+      { kind: 'inset', model: 'C80 soft-close 110° inset (18 crank)', seen: 'Ø35 × 11.5, 45 mm pattern' },
+      { kind: 'blind', model: 'Blind corner hinge 90°', n: { cupDepth: 11.3, bodyFront: 22 }, cr: 'B 3–7', seen: 'Ø35 × 11.3, 45 mm pattern, B 3–7', guess: 'plate distance from the blind panel edge 22 (sample drawing)' },
+      { kind: 'fold', model: '55° corner / bi-fold hinge', cr: 'B 3–7', seen: 'Ø35 × 11.5, B 3–7', guess: '45 mm pattern of the range; plate distance from the door end 37' },
+      { kind: 'wide', model: 'C80 155° full overlay', seen: 'Ø35 × 11.5' , guess: '45 mm pattern of the range' },
+      { kind: 'angled', model: 'C81 cross corner 45°', seen: 'Ø35 × 11.5, 45 mm pattern, B 3–6' },
+    ] },
+  { key: 'canex', brand: 'Canex', cRange: '—', source: 'no technical sheet published by the maker', base: { ...pilot, ...plate, cupEdge: 22.5, cupDepth: 11.5, screwOff: 6, screwGap: 48 },
+    hinges: [
+      { kind: 'full', model: 'Hydraulic hinge, straight' }, { kind: 'half', model: 'Hydraulic hinge, half crank' }, { kind: 'inset', model: 'Hydraulic hinge, full crank' },
+      { kind: 'blind', model: '90° hinge', n: { bodyFront: 22 } }, { kind: 'fold', model: 'Corner folding hinge' }, { kind: 'wide', model: '165° hinge' }, { kind: 'angled', model: '45° hinge' },
+    ] },
+  { key: 'yeniler', brand: 'Yeniler', cRange: '—', source: 'no technical sheet published by the maker', base: { ...pilot, ...plate, cupEdge: 22.5, cupDepth: 11.5, screwOff: 6, screwGap: 48 },
+    hinges: [
+      { kind: 'full', model: 'Cup hinge, straight' }, { kind: 'half', model: 'Cup hinge, half crank' }, { kind: 'inset', model: 'Cup hinge, full crank' },
+      { kind: 'blind', model: '90° hinge', n: { bodyFront: 22 } }, { kind: 'fold', model: 'Corner folding hinge' }, { kind: 'wide', model: '165° hinge' }, { kind: 'angled', model: '45° hinge' },
+    ] },
+];
+/** Hazır menteşe markaları (liste süzgeci bu sırayı kullanır). */
+export const HINGE_BRANDS = BRANDS.map(b => b.brand);
+const catId = (b: string, k: HingeKind) => `hinge-cat-${b}-${k}`;
+function catalogHinge(b: CatBrand, c: CatHinge, createdAt = Date.now()): Hinge {
+  const n = { ...b.base, ...c.n }, edge = `Cup centre ${n.cupEdge} from the door edge = edge distance ${round1(n.cupEdge - n.cupD / 2)} (catalogue range ${c.cr ?? b.cRange}) + half the cup.`;
+  const note = c.seen
+    ? `From the ${b.source}: ${c.seen}.${c.guess ? ` Assumed: ${c.guess}.` : ''} ${edge}`
+    : `The maker publishes no technical sheet: these are the common 48 / 6 market values (cup 11.5 deep, edge distance 5). Check them against the hinge in hand.`;
+  return normalizeHinge({ id: catId(b.key, c.kind), kind: c.kind, name: `${b.brand} ${c.model}`, brand: b.brand, code: c.code, note, ...n, createdAt });
+}
+const CATALOG_HINGES = BRANDS.flatMap(b => b.hinges.map(c => ({ b, c, id: catId(b.key, c.kind) })));
+const CATALOG_SETS = BRANDS.map(b => ({ b, id: `hset-cat-${b.key}` }));
+const catalogSet = (b: CatBrand, createdAt = Date.now()): HingeSet => normalizeHingeSet({
+  id: `hset-cat-${b.key}`, name: `${b.brand} set`, isDefault: false, createdAt, top: 100, bottom: 100,
+  byKind: Object.fromEntries(HINGE_KINDS.map(k => [k, catId(b.key, k)])), ranges: RANGE_SEED.map(([u, c]) => newHingeRange(u, c)),
+});
+const HINGE_CATALOG_KEY = 'yago.hinges.catalog', HINGE_CATALOG_V = 1;
+/** Hazır menteşeleri + marka setlerini ekler (daha önce eklenmemiş olanlar — kullanıcının sildiği geri gelmez); sürüm artmışsa dokunulmamışları
+ *  yeniler. Kütüphane yüklenince çağrılır. */
+export async function seedCatalogHinges(): Promise<void> {
+  let seen: { v: number; ids: string[] } = { v: 0, ids: [] };
+  try { const raw = JSON.parse(localStorage.getItem(HINGE_CATALOG_KEY) ?? 'null') as typeof seen | null; if (raw && typeof raw === 'object') seen = { v: Number(raw.v) || 0, ids: Array.isArray(raw.ids) ? raw.ids : [] }; } catch { /* ilk kez */ }
+  const st = useAppStore.getState(), stale = seen.v < HINGE_CATALOG_V;
+  let hinges = st.hinges.map(h => {
+    const c = stale && !h.updatedAt ? CATALOG_HINGES.find(x => x.id === h.id) : undefined;
+    return c ? catalogHinge(c.b, c.c, h.createdAt) : h;
+  });
+  const addH = CATALOG_HINGES.filter(c => !seen.ids.includes(c.id) && !hinges.some(h => h.id === c.id));
+  hinges = [...hinges, ...addH.map((c, i) => catalogHinge(c.b, c.c, Date.now() + i))];
+  let sets = st.hingeSets;
+  const addS = CATALOG_SETS.filter(c => !seen.ids.includes(c.id) && !sets.some(x => x.id === c.id));
+  sets = [...sets, ...addS.map((c, i) => catalogSet(c.b, Date.now() + i))];
+  try { localStorage.setItem(HINGE_CATALOG_KEY, JSON.stringify({ v: HINGE_CATALOG_V, ids: [...new Set([...seen.ids, ...CATALOG_HINGES.map(c => c.id), ...CATALOG_SETS.map(c => c.id)])] })); } catch { /* yok */ }
+  if (addH.length || stale) await saveHinges(hinges);
+  if (addS.length) await saveHingeSets(sets);
 }
 
 // ═════════════════════════════════════════ 3. ÇÖZÜM: kapak → bağlanacağı parça → tür → menteşe + yerler ═════════════════════════════════════════

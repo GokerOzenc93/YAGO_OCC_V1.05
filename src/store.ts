@@ -864,6 +864,8 @@ export type HingeKind = 'full' | 'half' | 'inset' | 'blind' | 'fold' | 'wide' | 
 export type HingePlate = 'cross' | 'inline';
 export interface Hinge {
   id: string; name: string; kind: HingeKind; layerId?: string | null; createdAt: number; updatedAt?: number;
+  /** Hazır (katalog) menteşede: marka · ürün kodu · kaynak notu (hangi ölçü katalogdan, hangisi varsayım). Kullanıcının menteşesinde boş. */
+  brand?: string; code?: string; note?: string;
   /** KAPAK: tas merkezinin kapak kenarından mesafesi · tas çapı / derinliği */ cupEdge: number; cupD: number; cupDepth: number;
   /** tas merkezi ↔ vida deliklerinin hattı (kapağın içine doğru) · iki vida arası · vida deliği çapı / derinliği */
   screwOff: number; screwGap: number; screwD: number; screwDepth: number;

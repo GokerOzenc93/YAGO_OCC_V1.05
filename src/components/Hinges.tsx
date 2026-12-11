@@ -15,7 +15,7 @@ import { createPortal } from 'react-dom';
 import * as THREE from 'three';
 import { Canvas } from '@react-three/fiber';
 import { OrbitControls } from '@react-three/drei';
-import { ArrowLeft, Check, ChevronRight, Copy, Lock, Minus, MoveHorizontal, MoveVertical, Pencil, Pin, Plus, RotateCcw, Star, Trash2, Unlock, X } from 'lucide-react';
+import { ArrowLeft, BookOpen, Check, ChevronRight, Copy, Lock, Minus, MoveHorizontal, MoveVertical, Pencil, Pin, Plus, RotateCcw, Star, Trash2, Unlock, X } from 'lucide-react';
 import { type DoorGroup, type GapSpec, type Hinge, type HingeFit, type HingeKind, type HingeLayoutMode, type HingePlate, type HingeRange, type HingeSet, useAppStore, useStoreFields } from '../store';
 import { Icon, UI_FONT, useEscapeOwner } from './Ui';
 import { CardAction, QbNum, QbSection, QbSwitch, unitTxt } from './Assembly';
@@ -25,7 +25,7 @@ import { gapMode, passiveGapIndex } from './PanelGroupService';
 import { panelNameOf } from './ConnectorService';
 import { DOOR_TYPE_LABEL } from './DoorService';
 import {
-  HINGE_GAP_MIN, HINGE_KINDS, HINGE_KIND_LABEL, HINGE_KIND_SUB, HINGE_MAX, HINGE_PLATE_LABEL, HINGE_PLATE_SUB, type HingeDoor, cycleDoorHingeGap, defaultHingeSet, deleteHinge,
+  HINGE_BRANDS, HINGE_GAP_MIN, HINGE_KINDS, HINGE_KIND_LABEL, HINGE_KIND_SUB, HINGE_MAX, HINGE_PLATE_LABEL, HINGE_PLATE_SUB, type HingeDoor, cycleDoorHingeGap, defaultHingeSet, deleteHinge,
   deleteHingeSet, duplicateHinge, duplicateHingeSet, gapsFromSpots, groupHinges, hingeMesh, hingeParts, hingePrism, hingeRangeLabel, hingeRangePlan, hingeRangeRef, hingeRep, hingeScreen,
   hingeSetSummary, hingeSetUseCount, hingeSummary, hingeTotals, hingeUseCount, hingeWithKind, newHinge, newHingeRange, newHingeSet, normalizeHinge, normalizeHingeSet, normalizeRanges,
   openHingePanel, rangeWithCount, rangeWithDev, rangeWithGap, rangeWithGapMode, rangeWithMode, rangeWithRef, resetDoorHinge, saveHinge, saveHingeSet, setDefaultHingeSet, setDoorHingeCount,
@@ -515,6 +515,15 @@ function HingeEditor({ draft, setDraft, onSave, onCancel }: { draft: Hinge; setD
           <div className="flex items-center gap-1.5">
             <input value={draft.name} onChange={e => set({ name: e.target.value })} onClick={stop} placeholder="Name" spellCheck={false} className={NAME_INPUT} data-hinge-name />
           </div>
+          <div className="flex items-center gap-1.5">
+            <input value={draft.brand ?? ''} onChange={e => set({ brand: e.target.value || undefined })} onClick={stop} placeholder="Brand" spellCheck={false} list="yago-hinge-brands"
+              className={`${NAME_INPUT} !flex-none w-[132px]`} data-hinge-brand title="Maker of the hinge — the hinge list can be filtered by it" />
+            <datalist id="yago-hinge-brands">{HINGE_BRANDS.map(b => <option key={b} value={b} />)}</datalist>
+            <input value={draft.code ?? ''} onChange={e => set({ code: e.target.value || undefined })} onClick={stop} placeholder="Product code" spellCheck={false}
+              className={NAME_INPUT} data-hinge-code title="The maker's order number / part number" />
+          </div>
+          {draft.note && <div className="flex items-start gap-1.5 rounded-[8px] bg-[#f6f3ee] ring-1 ring-[#ece6dc] px-2 py-1.5 text-[10.5px] leading-[1.35] text-stone-600" data-hinge-note>
+            <BookOpen size={12} strokeWidth={2} className="shrink-0 mt-[1px] text-stone-400" /><span>{draft.note}</span></div>}
           {/* Tür: seçili olan tek satırda; "Change" yedi türü açar (tür değişince o türün tipik ölçüleri gelir). */}
           {kinds ? <KindCards value={draft.kind} onPick={k => { setDraft(hingeWithKind(draft, k)); setKinds(false); }} /> : (
             <div className="flex items-center gap-2 rounded-[9px] bg-white ring-1 ring-[#e3ddd4] p-1.5">
@@ -569,8 +578,17 @@ function HingeEditor({ draft, setDraft, onSave, onCancel }: { draft: Hinge; setD
 }
 export function HingesPanel() {
   const { hinges, hingeSets } = useStoreFields('hinges', 'hingeSets');
-  const [draft, setDraft] = useState<Hinge | null>(null), [picking, setPicking] = useState(false);
+  const [draft, setDraft] = useState<Hinge | null>(null), [picking, setPicking] = useState(false), [brand, setBrand] = useState<string>('all');
   const save = async () => { if (!draft) return; await saveHinge({ ...draft, name: draft.name.trim() || HINGE_KIND_LABEL[draft.kind] }); setDraft(null); setPicking(false); };
+  // Marka süzgeci: hazır markalar katalog sırasıyla, sonra listede olan başka markalar; "Own" = markasız (kullanıcının kendi) menteşeler.
+  const brands = useMemo(() => {
+    const has = new Set(hinges.map(h => h.brand ?? ''));
+    return [...HINGE_BRANDS.filter(b => has.has(b)), ...[...has].filter(b => b && !HINGE_BRANDS.includes(b)).sort()];
+  }, [hinges]);
+  const ownN = hinges.filter(h => !h.brand).length;
+  const shown = (brand === 'all' ? hinges : brand === 'own' ? hinges.filter(h => !h.brand) : hinges.filter(h => h.brand === brand))
+    .slice().sort((a, b) => HINGE_KINDS.indexOf(a.kind) - HINGE_KINDS.indexOf(b.kind) || 0);
+  const listed = brand === 'all' ? hinges : shown;
   if (draft) return <HingeEditor draft={draft} setDraft={setDraft} onSave={() => void save()} onCancel={() => { setDraft(null); setPicking(false); }} />;
   const showKinds = picking || !hinges.length;
   return (
@@ -585,14 +603,21 @@ export function HingesPanel() {
           </div>
         ) : (
           <div className="flex flex-col gap-1">
-            {hinges.map(h => {
+            <div className="flex flex-wrap items-center gap-1 pb-0.5" data-hinge-brands>
+              {([['all', `All ${hinges.length}`], ...(ownN ? [['own', `Own ${ownN}`]] : []), ...brands.map(b => [b, b])] as Array<[string, string]>).map(([k, label]) => (
+                <button key={k} type="button" aria-pressed={brand === k} data-hinge-brand-chip={k} onClick={e => { stop(e); setBrand(k); }}
+                  title={k === 'all' ? 'Every hinge in the library' : k === 'own' ? 'Hinges you made yourself (no brand)' : `${k} hinges from the catalogue`}
+                  className={`h-[24px] px-2 rounded-full text-[11px] font-semibold transition-colors ${brand === k ? 'bg-[#2b2622] text-white' : 'bg-white text-stone-600 ring-1 ring-[#e0d9cf] hover:ring-[#c4bcb0]'}`}>{label}</button>
+              ))}
+            </div>
+            {listed.map(h => {
               const used = hingeUseCount(h.id, hingeSets), edit = () => setDraft(clone(h));
               return (
                 <div key={h.id} data-hinge-row={h.id} className="yago-cell w-full min-w-0 h-[54px] pl-1.5 pr-1 flex items-center gap-2">
                   <div className="shrink-0 rounded-[6px] bg-[#fbfaf7] ring-1 ring-[#efebe4]" style={{ width: 58, height: 44 }}><HingeArt hinge={h} /></div>
                   <button type="button" onClick={edit} title="Edit this hinge" className="min-w-0 flex-1 flex flex-col items-start text-left">
                     <span className="max-w-full truncate text-[12px] font-semibold text-stone-800">{h.name}</span>
-                    <span className={`max-w-full truncate ${MUTED}`}>{HINGE_KIND_LABEL[h.kind]} · {hingeSummary(h)}</span>
+                    <span className={`max-w-full truncate ${MUTED}`}>{HINGE_KIND_LABEL[h.kind]}{h.code ? ` · ${h.code}` : ''} · {hingeSummary(h)}</span>
                   </button>
                   {used > 0 && <span className={`shrink-0 ${MUTED}`}>{used} set{used === 1 ? '' : 's'}</span>}
                   <button type="button" title="Edit" onClick={edit} className={ICON_BTN}><Pencil size={12} strokeWidth={1.9} /></button>

@@ -3202,6 +3202,14 @@ export function AssemblyPanel({ drawerStep: DrawerStep, hingeStep: HingeStep }: 
     if (gid) setOpenCardId(gid);
     else if (selectedPanelRow !== null) setOpenCardId(null);
   }, [selectedPanelRow, selectedPanelGroupId, selectedDoorGroupId, selectedBackGroupId, virtualFaces]);
+  // Kapak / arkalık kartından TÜMDEN çıkılınca (kart kapandı, başka satır / araç açıldı) şemadaki parça seçimi düşer; kart açıkken kalır.
+  // Yoksa seçim gizlice saklanır, kart yeniden açılınca eski parça seçili gelirdi.
+  const selVfGroup = groupOf(vfById(selVf)) || null;
+  useEffect(() => {
+    const live = new Set([openCardId, selVfGroup, selectedDoorGroupId, selectedBackGroupId].filter(Boolean));
+    const drop = (p: NodeSel) => (p && !live.has(p.id) ? null : p);
+    setDoorNodeSel(drop); setBackNodeSel(drop);
+  }, [openCardId, selVfGroup, selectedDoorGroupId, selectedBackGroupId]);
   // YERLEŞTİRME ARACI AÇILINCA (panel · raf · dikme · kapak · arkalık · baza · hızlı gövde) açık kart / seçim kapanır: yalnız şerit görünür.
   const pickActive = raycastMode || (!!volumePickMode && !volumePickGroupId) || doorPickMode || backPickMode || plinthPickMode || quickBodyMode;
   useEffect(() => {
@@ -3949,7 +3957,8 @@ export function AssemblyPanel({ drawerStep: DrawerStep, hingeStep: HingeStep }: 
             )}
             <CardAction icon={Equal} label="Equalize" className="!h-full px-3" title="Make all pieces the same size again (unlocks every size)" onClick={() => { void equalizeDoorGroup(g.id); }} />
           </div>
-          <DoorTypeBar value={commonType} hint={typeHint} onPick={t => { void setDoorLeafTypes(g.id, typeTargets, t); setDoorNodeSel(null); }}
+          {/* Tip değişince seçim KALIR (yaprak kimliği aynı): kullanıcı ardından başka tip seçerse yine yalnız o parça değişir, tüm kapaklar değil. */}
+          <DoorTypeBar value={commonType} hint={typeHint} onPick={t => { void setDoorLeafTypes(g.id, typeTargets, t); }}
             disabled={doorCanEmpty(g, typeTargets) ? undefined : { empty: allLeafIds.length > 1 ? 'pick one piece first — one door or drawer must stay' : 'one door or drawer must stay — split the area first' }} />
           <JointPanelBar outer={g.placement === 'outer'} pick={addPick} onToggle={toggleAddPick}
             joints={{ u: joints.filter(j => j.axis === 'u').length, v: joints.filter(j => j.axis === 'v').length }}
