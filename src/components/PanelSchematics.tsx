@@ -1620,9 +1620,12 @@ const optOf = (side: DoorAlign, st: DoorAlign | null): OverlayOpt | null => (st 
 export function DoorSchematic({
   group, selectedIndex, selectedNodes, memberLabels, cuts, nearPanels, refPick, onEditSize, onToggleLock, onEditSplitGap, onEditEdgeGap, onEditLeaf,
   onEditLeafGap, onPathClick, onToggleHalfOverlay, onAlignJoint, onJointOverlay, onRefPick, onSplitAtPanel, onEdgeOverlay, addPick, onAddPick, onRemovePick,
-  addObstacles, onEditBegin, onEditCancel, drawerPick,
+  addObstacles, onEditBegin, onEditCancel, drawerPick, hingeMarks,
 }: {
   group: DoorGroup; selectedIndex: number; memberLabels: string[];
+  /** MENTEŞELER (HingeService.doorHingeMarks): kapak (`yaprak:kanat`) → menteşeler; `f` = menteşe kenarı boyunca EKRANDAKİ yeri (düşey kenarda
+   *  alttan, yatay kenarda soldan 0…1). Kapağın menteşe kenarında küçük nokta: turuncu dolu = frenli, içi boş = frensiz, kırmızı = yerleşmiyor. */
+  hingeMarks?: Record<string, Array<{ f: number; soft: boolean; ok: boolean }>>;
   /** ÇEKMECE ATAMA: tipi Drawer olan her kapağın üstünde rozet durur ("+ Drawer" boş · "✓ Rail 550" yerleşmiş); rozete tık `onPick` — ayrı kip yok,
    *  kapağın geri kalanı her zamanki gibi bölge seçer. `picked` = akışta seçili yapraklar (turuncu) · `placed` = yaprak → yerleşmiş çekmecenin kısa adı. */
   drawerPick?: {
@@ -1885,12 +1888,20 @@ export function DoorSchematic({
             const sib = members[m.leaf === 0 ? i + 1 : i - 1];
             hinge = sib && Math.min(sx(sib.u0), sx(sib.u1)) < b.x0 ? 'R' : 'L';
           } else if (m.leafCount === 2) hinge = 'T';
-          const ins = 5;
-          return hinge && b.x1 - b.x0 > 2 * ins + 6 && b.y1 - b.y0 > 2 * ins + 6 && (
-            <path d={(pts && swingPathPoly(pts, hinge, ins)) || swingPath(b.x0 + ins, b.y0 + ins, b.x1 - ins, b.y1 - ins, hinge)} fill="none"
-              stroke={on ? '#f3b98e' : '#d6cfc4'} strokeWidth={0.7} strokeDasharray="3 3" strokeLinejoin="round" strokeLinecap="round"
-              style={{ pointerEvents: 'none' }} />
-          );
+          const ins = 5, marks = hinge ? hingeMarks?.[`${m.leafId}:${m.leaf}`] : undefined, upright = hinge === 'L' || hinge === 'R';
+          return hinge && <>
+            {b.x1 - b.x0 > 2 * ins + 6 && b.y1 - b.y0 > 2 * ins + 6 && (
+              <path d={(pts && swingPathPoly(pts, hinge, ins)) || swingPath(b.x0 + ins, b.y0 + ins, b.x1 - ins, b.y1 - ins, hinge)} fill="none"
+                stroke={on ? '#f3b98e' : '#d6cfc4'} strokeWidth={0.7} strokeDasharray="3 3" strokeLinejoin="round" strokeLinecap="round"
+                style={{ pointerEvents: 'none' }} />
+            )}
+            {/* menteşeler: menteşe kenarının hemen içinde küçük noktalar (ayrıntı kartın "Hinges" şeridinde) */}
+            {marks?.map((h, k) => {
+              const cx = upright ? (hinge === 'L' ? b.x0 + 4.5 : b.x1 - 4.5) : b.x0 + h.f * (b.x1 - b.x0), cy = upright ? b.y1 - h.f * (b.y1 - b.y0) : hinge === 'T' ? b.y0 + 4.5 : b.y1 - 4.5;
+              return <circle key={`hg${k}`} cx={cx} cy={cy} r={2.7} fill={!h.ok ? '#fecaca' : h.soft ? '#ea580c' : '#fff'} stroke={!h.ok ? '#dc2626' : h.soft ? '#c2410c' : '#8a8378'} strokeWidth={0.9}
+                style={{ pointerEvents: 'none' }} data-hinge-mark={h.soft ? 'soft' : 'plain'} />;
+            })}
+          </>;
         };
         const dp = m.type === 'drawer' ? drawerPick : null, dOn = !!dp?.picked.includes(m.leafId), done = dp?.placed[m.leafId], bad = dp?.blocked?.[m.leafId];
         return (

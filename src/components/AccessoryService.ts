@@ -7,7 +7,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import {
   type AccessoryLayer, type AccessoryModel, type AccessoryUnit, type CavityBox, type Connector, type HoleSpec, type LegModel, type LegModelPart,
-  type ConnectorLayoutSet, type DrawerBox, type DrawerRail, type LegPartRole, type LegPreset, type PanelHole, type PanelTypeConfig, type EdgeBandConfig, normalizeEdgeBandConfig, normalizePanelTypeConfig, useAppStore,
+  type ConnectorLayoutSet, type DrawerBox, type DrawerRail, type Hinge, type HingeSet, type LegPartRole, type LegPreset, type PanelHole, type PanelTypeConfig, type EdgeBandConfig, normalizeEdgeBandConfig, normalizePanelTypeConfig, useAppStore,
 } from '../store';
 import { type AxisDir, type Vec3, convertReplicadToThreeGeometry, genId, initReplicad, round1, type LegRule, standardLegRules, standardOf, vdot, vmid } from './Geometry';
 
@@ -244,6 +244,9 @@ export const EDGE_BAND_CONFIG_ID = 'edgeBands';
 export const DRAWER_BOXES_ID = 'drawerBoxes';
 /** `settings` deposundaki çekmece rayları kaydı: `{ id, list }` (DrawerService). */
 export const DRAWER_RAILS_ID = 'drawerRails';
+/** `settings` deposundaki menteşeler ve menteşe setleri: `{ id, list }` (HingeService). */
+export const HINGES_ID = 'hinges';
+export const HINGE_SETS_ID = 'hingeSets';
 
 /** Çözülmüş (hazır) geometriler — eşzamanlı okuma için. */
 const readyGeo = new Map<string, { geo: THREE.BufferGeometry; size: Vec3 }>();
@@ -294,6 +297,10 @@ async function readAccessoryLibrary(): Promise<void> {
   const DS = await import('./DrawerService');
   useAppStore.getState().setDrawerRails(railList.length ? railList.map(DS.normalizeRail) : []);
   await DS.seedCatalogRails();   // hazır raylar (Samet · Blum · Hettich) bir kez eklenir
+  // Menteşeler + setler (HingeService bu dosyayı içe aktarır → burada gerektiğinde yüklenir). İlk açılışta her türden bir menteşe + varsayılan set gelir.
+  const recs = settings as unknown as Array<{ id: string; list?: unknown[] }>;
+  const HS = await import('./HingeService');
+  await HS.loadHingeLibrary(recs.find(x => x.id === HINGES_ID) as { list?: Hinge[] } | undefined, recs.find(x => x.id === HINGE_SETS_ID) as { list?: HingeSet[] } | undefined);
 }
 const SEEDED_KEY = 'yago.accessories.layersSeeded';
 function seededFlag(set = false): boolean {

@@ -187,6 +187,10 @@ export interface DoorGroup {
   thickness: number;
   /** Üye VF id'leri: ağacın DFS yaprak sırası, double/fold yaprakta kanatlar ardışık. Üye i ↔ VF.doorIndex = i. */
   memberVfIds: string[];
+  /** MENTEŞE SETİ (HingeService): alan yok = kütüphanenin VARSAYILAN seti (kapakla birlikte kendiliğinden gelir) · kimlik = o set · null = menteşe yok. */
+  hingeSetId?: string | null;
+  /** Kapak başına ELLE menteşe ayarı: anahtar `${yaprak}:${kanat}`; kaydı olmayan kapak setten gelir (tür, menteşe, adet, yerler, frenli). */
+  hinges?: Record<string, DoorHingeSpec>;
   name?: string;
   createdAt: number;
 }
@@ -442,7 +446,7 @@ export const panelEdgeOf = (cfg: QuickBodyConfig, key: QuickBodyPanelKey, dir: P
 /* ───────── AKSESUAR KÜTÜPHANESİ (AccessoryService) ───────── */
 export type AccessoryUnit = 'mm' | 'cm' | 'm' | 'in';
 /** 'panelTypes' = Panel rules: kenar bandı + bağlayıcı kuralları tek ekranda (eski ayrı 'edgeBands' ekranı bununla birleşti). */
-export type AccessoryCategory = 'legs' | 'rails' | 'hinges' | 'layers' | 'connectors' | 'layouts' | 'panelTypes' | 'drawerBoxes';
+export type AccessoryCategory = 'legs' | 'rails' | 'hinges' | 'hingeSets' | 'layers' | 'connectors' | 'layouts' | 'panelTypes' | 'drawerBoxes';
 /** Aksesuar katmanı: kütüphane geneli liste; parça `layerId` ile bağlanır, katman rengi parçayı boyar. */
 export interface AccessoryLayer { id: string; name: string; color: string; createdAt: number }
 /** Delik (genel): aksesuar çerçevesinde silindir. `dir` delme yönü, `pos` ağız merkezi, `diameter` / `depth` mm.
@@ -848,6 +852,39 @@ export interface DrawerFit {
   /** kapak kartının satır numarası: çekmeceler önizlemedeki gibi adlanır (8.1, 8.2 …) */ label?: string;
   defaults: DrawerPlan; plans: Record<string, DrawerPlan>;
 }
+/* ───────── MENTEŞE (HingeService · Accessories › Hinges / Hinge sets) ─────────
+   MENTEŞE = tür (kapağın gövdeye göre durumu) + KAPAKTAKİ delikler (tas + iki vida) + GÖVDEDEKİ delikler (taban). Ray gibi hep TEMSİLİ
+   modelle çizilir. FRENLİ / FRENSİZ menteşenin değil YERLEŞİMİN özelliğidir (aynı delikler; set dizilimde hangi menteşenin frenli olacağını söyler).
+   SET = kurallar bütünü: hangi türe hangi menteşe + kapak boyuna göre kaç menteşe, nerelere, hangileri frenli. Kapak, kütüphanenin varsayılan
+   setiyle kendiliğinden menteşelenir; kapak kartının yanından açılan panelde kapak özelinde değiştirilir (DoorGroup.hingeSetId / hinges). */
+/** full = tam bini · half = yarım bini · inset = içerlek · blind = kör köşe (kapakla AYNI düzlemdeki kör panele bağlanır) ·
+ *  fold = kırma kapak (kapaktan kapağa) · wide = robot (geniş açı) · angled = açılı (önü 135° kapaklar). */
+export type HingeKind = 'full' | 'half' | 'inset' | 'blind' | 'fold' | 'wide' | 'angled';
+/** Taban: cross = kanatlı (iki delik DİK, üst üste) · inline = "I" taban (iki delik YATAY, önden arkaya art arda). */
+export type HingePlate = 'cross' | 'inline';
+export interface Hinge {
+  id: string; name: string; kind: HingeKind; layerId?: string | null; createdAt: number; updatedAt?: number;
+  /** KAPAK: tas merkezinin kapak kenarından mesafesi · tas çapı / derinliği */ cupEdge: number; cupD: number; cupDepth: number;
+  /** tas merkezi ↔ vida deliklerinin hattı (kapağın içine doğru) · iki vida arası · vida deliği çapı / derinliği */
+  screwOff: number; screwGap: number; screwD: number; screwDepth: number;
+  /** GÖVDE: taban tipi · ilk deliğin ÖNDEN mesafesi (içerlekte kapağın arka yüzünden, kör / kırmada bağlandığı parçanın kenarından) ·
+   *  iki delik arası · çap / derinlik */
+  plate: HingePlate; bodyFront: number; bodyGap: number; bodyD: number; bodyDepth: number;
+}
+/** Kapak boyu aralığı: `upTo` mm'ye KADAR (0 = sınırsız, son aralık) `count` menteşe; `soft[i]` = alttan i. menteşe frenli mi. */
+export interface HingeRange { id: string; upTo: number; count: number; soft: boolean[] }
+export interface HingeSet {
+  id: string; name: string; isDefault?: boolean; createdAt: number; updatedAt?: number;
+  /** tür → menteşe kimliği (null / yok = o durumda menteşe atılmaz) */ byKind: Partial<Record<HingeKind, string | null>>;
+  /** en üst / en alt menteşenin (tas merkezi) kapağın ucundan mesafesi; aradakiler eşit dağılır */ top: number; bottom: number;
+  ranges: HingeRange[];
+}
+/** Menteşenin kenar boyunca yeri: `e` = 0 alt (sol) uçtan · 1 üst (sağ) uçtan `d` mm. */
+export interface HingeSpot { e: 0 | 1; d: number }
+/** Kapak özelinde elle ayar (hepsi isteğe bağlı; olmayan setten gelir): menteşesiz · tür · menteşe · adet · yerler (null = kendiliğinden) · frenli. */
+export interface DoorHingeSpec { off?: boolean; kind?: HingeKind; hingeId?: string; count?: number; pos?: Array<HingeSpot | null>; soft?: boolean[] }
+/** MENTEŞE PANELİ (kapak kartının sağından açılır): `pick` = üzerinde çalışılan kapak (`${yaprak}:${kanat}`). */
+export interface HingeFit { shapeId: string; groupId: string; label?: string; pick: string | null }
 const RAIL_HOOK_OFF: RailHook = { on: false, d: 6, depth: 10, side: 7, up: 11 };
 const RAIL_TELE_NONE = { teleAt: 'center' as const, teleUp: 40, boxHoleD: 3, boxHoleDepth: 10 };
 export const DRAWER_RAIL_DEFAULTS: Record<DrawerRailType, Omit<DrawerRail, 'id' | 'name' | 'sizes' | 'createdAt' | 'holes' | 'boxHoles'>> = {
@@ -1034,6 +1071,10 @@ export interface AppState {
   drawerFitHint: string | null; setDrawerFitHint: (k: string | null) => void;
   /** Örnek ray + kasa kütüphaneye ekleniyor (ilk çekmece atamasında, kütüphane boşsa): kasa kısa süre ayrı bir dünyada kurulur. */
   drawerSampleBusy: boolean;
+  /* MENTEŞELER (HingeService): kütüphane (IndexedDB `settings`: menteşeler + setler) · kapak kartının yanındaki menteşe paneli. */
+  hinges: Hinge[]; setHinges: (list: Hinge[]) => void;
+  hingeSets: HingeSet[]; setHingeSets: (list: HingeSet[]) => void;
+  hingeFit: HingeFit | null; setHingeFit: (f: HingeFit | null) => void;
   /* PANEL TİPLERİ + BAĞLAYICILAR (ConnectorService): kütüphane kaydı (IndexedDB), burada canlı kopya. */
   connectors: Connector[]; upsertConnector: (c: Connector) => void; removeConnector: (id: string) => void; setConnectors: (list: Connector[]) => void;
   connectorLayouts: ConnectorLayoutSet[]; setConnectorLayouts: (list: ConnectorLayoutSet[]) => void;
@@ -1178,7 +1219,7 @@ const pickModesOff = () => ({
   doorPickMode: false, doorPickCandidates: [], doorPickIndex: 0,
   backPickMode: false, backPickCandidates: [], backPickIndex: 0,
   plinthPickMode: false, plinthPickCandidates: [], plinthPickIndex: 0,
-  drawerFit: null,
+  drawerFit: null, hingeFit: null,
 });
 /** Kimliğe göre ekle / değiştir (sıra korunur, yeni öğe sona). */
 const upsertById = <T extends { id: string }>(list: T[], item: T): T[] =>
@@ -1233,6 +1274,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       virtualFaces: state.virtualFaces,
       drawerUnits: state.drawerUnits.filter(u => u.shapeId !== id && u.bodyId !== id),
       drawerFit: state.drawerFit?.shapeId === id ? null : state.drawerFit,
+      hingeFit: state.hingeFit?.shapeId === id ? null : state.hingeFit,
       shapes: state.shapes.filter(s => !all.has(s.id)),
       // Gövdeyle birlikte raf/dikme, kapak ve arkalık grupları da gider (üye VF'leri gövdeye bağlıdır).
       panelGroups: state.panelGroups.filter(g => g.shapeId !== id),
@@ -1410,6 +1452,11 @@ export const useAppStore = create<AppState>((set, get) => ({
   patchDrawerFit: (p) => set((s) => (s.drawerFit ? { drawerFit: { ...s.drawerFit, ...p } } : s)),
   drawerFitHint: null, setDrawerFitHint: (k) => set((s) => (s.drawerFitHint === k ? s : { drawerFitHint: k })),
   drawerSampleBusy: false,
+  hinges: [], setHinges: (list) => set({ hinges: list }),
+  hingeSets: [], setHingeSets: (list) => set({ hingeSets: list }),
+  hingeFit: null,
+  // Menteşe paneli açılınca öteki akışlar (yerleştirme kipleri, çekmece paneli) kapanır; kartın kapak grubu seçili olur.
+  setHingeFit: (f) => set((s) => ({ ...(f && !s.hingeFit ? { ...pickModesOff(), ...NO_GROUP_SEL, selectedDoorGroupId: f.groupId } : {}), hingeFit: f })),
   setDrawerStage: (r) => set((s) => {
     const o = s.drawerStage;
     return (!r && !o) || (r && o && r.x === o.x && r.y === o.y && r.w === o.w && r.h === o.h && r.gx === o.gx && r.gy === o.gy && r.gw === o.gw && r.gh === o.gh) ? s : { drawerStage: r };

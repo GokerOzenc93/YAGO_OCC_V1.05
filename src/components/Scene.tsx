@@ -42,6 +42,7 @@ import {
   toggleDrawerTool, type DrawerFrontInfo, type DrawerSolve, drawerFrontKey, fitFrontsOf, drawerUnitHost, railProfileNow, solveDrawerFit, solveDrawerUnit,
   unitStandInDoorVfs, drawerDisplay, useDrawerFreeze,
 } from './DrawerService';
+import { bodyHinges, hingeCtxOf, hingeMatrix, hingeMesh } from './HingeService';
 import { ErrorBoundary, MONO_FONT, UI_FONT } from './Ui';
 import { DimLayer, DraftLayer } from './DraftView';
 import { useDraft } from './Draft';
@@ -1975,6 +1976,7 @@ export const ShapeWithTransform: React.FC<{ shape: any; isSelected: boolean; orb
         {!draftIso && !draftPreview && !isRefIsoBody && <PlinthSets shape={shape} />}
         {!draftIso && !draftPreview && !isRefIsoBody && <ConnectorParts shape={shape} xray={isXray} />}
         {!draftIso && !draftPreview && !isRefIsoBody && <DrawerUnitRails shape={shape} />}
+        {!draftIso && !draftPreview && !isRefIsoBody && <DoorHinges shape={shape} />}
         {S.faceExtrudeMode && S.faceExtrudeCavityGroupId && !isRefIsoBody && <CavityEditOverlay shape={shape} />}
         {S.faceExtrudeMode && S.faceExtrudePlinthId && <PlinthEditOverlay shape={shape} />}
         {!draftIso && !draftPreview && !isRefIsoBody && <VirtualFaceOverlay shape={shape} />}
@@ -4977,6 +4979,39 @@ export const DrawerUnitRails: React.FC<{ shape: { id: string } }> = ({ shape }) 
     </>
   );
 };
+/** MENTEŞELER (gövdenin grubunda, gövde-yerel): menteşeli her kapağın TEMSİLİ menteşeleri — tas kapağın içinde, kol + taban bağlandığı parçada
+ *  (HingeService çözümü; delikleri motor keser). Frenli menteşenin pistonu turuncu. Menteşe paneli açıkken üzerinde çalışılan kapağınkiler
+ *  panellerin üstünde (derinlik testi kapalı) turuncu çizilir; arkasında parça olmayan menteşe kırmızı. */
+const HINGE_TONE = { metal: '#aab1b9', dark: '#7c838b', soft: '#ea580c' } as const;
+export const DoorHinges: React.FC<{ shape: { id: string } }> = ({ shape }) => {
+  const { doorGroups, hinges, hingeFit, accessoryLayers } = useStoreFields('doorGroups', 'hinges', 'hingeFit', 'accessoryLayers');
+  useStoreFields('shapes', 'hingeSets');   // çözüm bunlara bağlı
+  if (!hinges.length || !doorGroups.some(g => g.shapeId === shape.id)) return null;
+  const picked = hingeFit && hingeFit.shapeId === shape.id ? `${hingeFit.groupId}:${hingeFit.pick}` : null;
+  return (
+    <>
+      {bodyHinges(shape.id).flatMap(d => {
+        if (d.off || d.error || !d.hinge) return [];
+        const on = picked === `${d.groupId}:${d.key}`, layer = accessoryLayers.find(l => l.id === d.hinge!.layerId)?.color;
+        return d.items.map(it => {
+          const ctx = hingeCtxOf(d, it.soft); if (!ctx) return null;
+          const mesh = hingeMesh(d.hinge!, ctx), bad = !it.ok;
+          const mat = (tone: keyof typeof HINGE_TONE) => (
+            <meshStandardMaterial color={bad ? '#dc2626' : on && tone !== 'soft' ? '#f59e0b' : tone === 'metal' ? layer ?? HINGE_TONE.metal : HINGE_TONE[tone]} roughness={0.42} metalness={bad || on ? 0 : tone === 'soft' ? 0.1 : 0.45}
+              side={THREE.DoubleSide} transparent={on || bad} opacity={bad ? 0.75 : on ? 0.92 : 1} depthTest={!on} depthWrite={!on} />
+          );
+          return (
+            <group key={`${d.groupId}:${d.key}:${it.i}`} matrix={new THREE.Matrix4().fromArray(hingeMatrix(d, it))} matrixAutoUpdate={false}>
+              {(['metal', 'dark', 'soft'] as const).map(tone => mesh[tone] && (
+                <mesh key={tone} geometry={mesh[tone]!} raycast={noRaycast} castShadow={!on} renderOrder={on ? XRAY_EDGE.order + 2 : 0}>{mat(tone)}</mesh>
+              ))}
+            </group>
+          );
+        });
+      })}
+    </>
+  );
+};
 /** Akışta seçili çekmece kapağının sahnedeki işareti: turuncu saydam kutu + kenar çizgileri (tıklanmaz; seçim kapak kartının önizlemesinde). */
 function DrawerFrontMark({ front }: { front: DrawerFrontInfo }) {
   const b = front.box, g = 1.2;
@@ -5111,6 +5146,7 @@ const Scene: React.FC = () => {
         // preventDefault: kenar çubuğunun Esc'i aynı basışta şeridi kapatmasın (durum çubuğu "Esc exit" der, yalnız araç kapanır).
         // Çekmece paneli: Esc kapatır.
         if (st.drawerFit) { e.preventDefault(); st.setDrawerFit(null); return; }
+        if (st.hingeFit) { e.preventDefault(); st.setHingeFit(null); return; }
         if (st.volumePickMode) { e.preventDefault(); st.setVolumePickMode(null); return; }
         if (st.doorPickMode) { e.preventDefault(); st.setDoorPickMode(false); return; }
         if (st.backPickMode) { e.preventDefault(); st.setBackPickMode(false); return; }

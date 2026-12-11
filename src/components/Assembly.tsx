@@ -33,6 +33,7 @@ import {
   setDoorJointRef, setDoorJointOverlay,
 } from './DoorService';
 import { pickDrawerFront, solveDrawerFit, solveDrawerUnit } from './DrawerService';
+import { doorHingeMarks } from './HingeService';
 import {
   round1, localBboxOf, type ExtrudeStep, type TransformStep, updateExtrudeStep, updateTransformStep, deleteExtrudeStep, deleteTransformStep,
   createPanelFromVirtualFace, convertReplicadToThreeGeometry, genId, type Pt, autoLegPoints, edgeRoles, polyExtent, rectPoly, toFacing, vmid, listen,
@@ -3078,9 +3079,11 @@ function useScrollIntoView(rows: React.MutableRefObject<Map<number | string, HTM
   }, [key]);
 }
 
-export function AssemblyPanel({ drawerStep: DrawerStep }: {
+export function AssemblyPanel({ drawerStep: DrawerStep, hingeStep: HingeStep }: {
   /** Kapak kartının çekmece adımı (Accessories.DrawerDoorStep): şemayı sarar, kartın sağında çekmece panelini açar. Döngüsel içe aktarma olmasın diye dışarıdan verilir. */
   drawerStep?: React.ComponentType<{ group: DoorGroup; children: React.ReactNode }>;
+  /** Kapak kartının menteşe adımı (Hinges.HingeDoorStep): şemanın üstüne menteşe şeridini koyar, kartın sağında menteşe panelini açar. */
+  hingeStep?: React.ComponentType<{ group: DoorGroup; label?: string; children: React.ReactNode }>;
 } = {}) {
   const {
     selectedShapeId, shapes, selectedPanelRow, virtualFaces, panelGroups, selectedPanelGroupId, volumePickMode, volumePickGroupId,
@@ -3103,6 +3106,12 @@ export function AssemblyPanel({ drawerStep: DrawerStep }: {
     if (drawerFit && (selectedShapeId !== drawerFit.shapeId || !doorGroups.some(g => g.id === drawerFit.groupId) || (selectedDoorGroupId && selectedDoorGroupId !== drawerFit.groupId)))
       useAppStore.getState().setDrawerFit(null);
   }, [drawerFit, selectedDoorGroupId, selectedShapeId, doorGroups]);
+  // Menteşe paneli de kapak kartının yanında açılır ("Hinges" şeridi): aynı koşullarda kapanır. Şemadaki menteşe noktaları kütüphaneye bağlı.
+  const { hingeFit } = useStoreFields('hingeFit', 'hinges', 'hingeSets');
+  useEffect(() => {
+    if (hingeFit && (selectedShapeId !== hingeFit.shapeId || !doorGroups.some(g => g.id === hingeFit.groupId) || (selectedDoorGroupId && selectedDoorGroupId !== hingeFit.groupId)))
+      useAppStore.getState().setHingeFit(null);
+  }, [hingeFit, selectedDoorGroupId, selectedShapeId, doorGroups]);
   // Roller (ad = rol, satırdaki rol listesi) kütüphaneden okunur: rol kopyası eklenince / adı değişince / yüzey varsayılanı değişince liste yenilensin.
   useStoreFields('panelTypeConfig');
   // Eylemler sabittir (store kurulurken tanımlanır) → abonelik gerekmez.
@@ -3949,7 +3958,7 @@ export function AssemblyPanel({ drawerStep: DrawerStep }: {
           {(() => {
             // Çekmece kapaklarının üstünde rozet durur; rozete tık çekmece panelini açar / çekmeceyi seçer (DrawerStep), başka yere tık bölge seçer.
             const schem = (
-          <DoorSchematic group={g} selectedIndex={selIdx(g.memberVfIds)} selectedNodes={rg.picked} drawerPick={drawerPick}
+          <DoorSchematic group={g} selectedIndex={selIdx(g.memberVfIds)} selectedNodes={rg.picked} drawerPick={drawerPick} hingeMarks={doorHingeMarks(g)}
             memberLabels={memberLabels(label, members, g.memberVfIds)} cuts={parent ? collectDoorCuts(parent, shapes, virtualFaces) : []}
             nearPanels={nearPanels} addObstacles={addObstacles}
             refPick={refMode} onRefPick={rg.onRefPick} onSplitAtPanel={rg.onSplitAtPanel}
@@ -3967,7 +3976,9 @@ export function AssemblyPanel({ drawerStep: DrawerStep }: {
             onJointOverlay={(sid, k, vfId, a) => { void setDoorJointOverlay(g.id, sid, k, vfId, a); }}
             onPathClick={rg.onPathClick} />
             );
-            return DrawerStep ? <DrawerStep group={g}>{schem}</DrawerStep> : schem;
+            const withDrawers = DrawerStep ? <DrawerStep group={g}>{schem}</DrawerStep> : schem;
+            // MENTEŞE: şemanın üstünde tek satırlık şerit (set · adet); "Details" kartın sağında menteşe panelini açar.
+            return HingeStep ? <HingeStep group={g} label={label}>{withDrawers}</HingeStep> : withDrawers;
           })()}
         </>;
       },

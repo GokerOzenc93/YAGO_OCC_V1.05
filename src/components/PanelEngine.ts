@@ -25,6 +25,7 @@ import { edgeGapsOf, isDoorPanel, isDoorVf, recalculateDoorVfs, syncDoorGroups }
 import { backGrooveCuttersFor, backNailStampFor, backStackAt, isBackPanel, isBackVf, recalculateBackVfs, syncBackGroups } from './BackService';
 import { isPlinthVf, plinthBoxOf, plinthHoleCuttersFor, plinthLegBoxes, plinthSetsOf } from './PlinthService';
 import { drawerHoleCuttersFor, drawerThinCuttersFor, syncDrawerUnits } from './DrawerService';
+import { hingeHoleCuttersFor } from './HingeService';
 import { type HoleCutter, holeCutterBox, panelHoleRecord } from './AccessoryService';
 import { type ConnSolidCut, type ConnUnitCut, connectorCutSig, connectorCutsFor, holeSpec, panelNameOf, unitSpec } from './ConnectorService';
 import {
@@ -2575,8 +2576,8 @@ async function rebuildOnce(parentShapeId: string, opts?: RebuildOpts): Promise<v
         if (sketched) rp = sketched.rp;   // delikler çizimli katıdan kesilir
       }
       // Arkalık da: kalın arkalığın düz birleşiminde bağlayıcı delikleri (kanalı yok — `backGrooveCuttersFor` arkalığa boş döner). Kapak hariç.
-      // KAPAK: kanal / bağlayıcı almaz; yalnız çekmece kapağının VİDA DELİKLERİ (kasanın ön paneliyle karşılıklı — DrawerService) kesilir.
-      const doorOnly = isDoorPanel(panel), doorHoles = groove && doorOnly ? drawerHoleCuttersFor(panel) : [];
+      // KAPAK: kanal / bağlayıcı almaz; yalnız çekmece kapağının VİDA DELİKLERİ (DrawerService) ve MENTEŞE delikleri (tas + vida — HingeService) kesilir.
+      const doorOnly = isDoorPanel(panel), doorHoles = groove && doorOnly ? [...drawerHoleCuttersFor(panel), ...hingeHoleCuttersFor(panel)] : [];
       if (groove && doorOnly && !doorHoles.length) _accSig.set(panel.id, { sig: '', pb: null });
       if (groove && (doorOnly ? doorHoles.length > 0 : !isSheetPanel(panel) || isBackPanel(panel))) {
         // + çekmece tabanının inceltme kademesi (metal yanaklı ray, taban yanağın kabul ettiğinden kalın)
@@ -2584,8 +2585,8 @@ async function rebuildOnce(parentShapeId: string, opts?: RebuildOpts): Promise<v
         // Bağlayıcılar: bu panelin B (uç + yüz) ya da A (temas yüzü) olduğu birleşimlerin delikleri + pocket / line katıları.
         const conn: ReturnType<typeof connectorCutsFor> = doorOnly ? { holes: [], solids: [], units: [], loose: { holes: [], solids: [] } } : connectorCutsFor(panel);
         _connSig.set(panel.id, conn.holes.length || conn.solids.length ? `${conn.holes.map(h => h.key).join(';')}~${conn.solids.map(c => c.key).join(';')}` : '');
-        // Aksesuar delikleri: ayak modelleri + çekmece raylarının gövde delikleri (aynı yol: tek boolean, kesilmemiş ağ korunur).
-        const plinthHoles = doorOnly ? doorHoles : [...plinthHoleCuttersFor(panel), ...drawerHoleCuttersFor(panel)], holes = [...plinthHoles, ...conn.holes];
+        // Aksesuar delikleri: ayak modelleri + çekmece raylarının gövde delikleri + menteşe tabanı delikleri (aynı yol: tek boolean, kesilmemiş ağ korunur).
+        const plinthHoles = doorOnly ? doorHoles : [...plinthHoleCuttersFor(panel), ...drawerHoleCuttersFor(panel), ...hingeHoleCuttersFor(panel)], holes = [...plinthHoles, ...conn.holes];
         if (!plinthHoles.length) _accSig.set(panel.id, { sig: '', pb: null });
         if (boxes.length || holes.length || conn.solids.length) {
           // Kesici seçimi ve delik kayıtları ÇİZİM ÖNCESİ levhanın kutusuna göre (çizim önce uygulansa da aynı kesiciler, aynı kayıtlar).
@@ -2844,7 +2845,7 @@ const _connSig = new Map<string, string>();
 const _accSig = new Map<string, { sig: string; pb: THREE.Box3 | null }>();
 const accSigOf = (holes: HoleCutter[], pb: THREE.Box3 | null): string => (pb ? holes.filter(c => boxTouches(holeCutterBox(c), pb)).map(c => c.key).sort().join(';') : '');
 function accHolesNow(p: Shape, st = useAppStore.getState()): { sig: string; pb: THREE.Box3 | null; stale: boolean } {
-  const e = _accSig.get(p.id), holes = isDoorPanel(p) ? drawerHoleCuttersFor(p, st) : [...plinthHoleCuttersFor(p, st), ...drawerHoleCuttersFor(p, st)];
+  const e = _accSig.get(p.id), holes = isDoorPanel(p) ? [...drawerHoleCuttersFor(p, st), ...hingeHoleCuttersFor(p, st)] : [...plinthHoleCuttersFor(p, st), ...drawerHoleCuttersFor(p, st), ...hingeHoleCuttersFor(p, st)];
   if (!e && !holes.length) return { sig: '', pb: null, stale: false };
   const pb = e?.pb ?? (p.geometry ? localBboxOf(p.geometry) : null), sig = accSigOf(holes, pb);
   return { sig, pb, stale: sig !== (e?.sig ?? '') };

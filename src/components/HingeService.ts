@@ -1,0 +1,661 @@
+/* MENTEŞELER — çekirdek (arayüz: Hinges.tsx · sahne: Scene.DoorHinges · delikler: PanelEngine son geçiş).
+   1) MENTEŞE (kütüphane): tür + KAPAK delikleri (tas merkezi kenardan · tas ↔ vida hattı · iki vida arası) + GÖVDE delikleri (önden mesafe ·
+      iki delik arası; "I" tabanda delikler yataya döner). Ray gibi hep TEMSİLİ modelle çizilir (örnek DWG'lerdeki tas · kol · taban; deliksiz).
+   2) SET (kütüphane): kurallar bütünü — hangi TÜRE hangi menteşe + kapak boyuna göre KAÇ menteşe, uçlardan ne kadar içeride, HANGİLERİ FRENLİ.
+      Setler çoğaltılır; biri VARSAYILAN'dır: kapak yerleşir yerleşmez onunla menteşelenir (ayrı bir "menteşe at" adımı yok).
+   3) ÇÖZÜM (`bodyHinges`): kapağın menteşe kenarı → bağlanacağı parça (yan / dikme / üst / alt panel · kör panel · başka bir kapak) → bini
+      durumundan TÜR (tam · yarım · içerlek · kör) → setten menteşe + yerler. Saf hesap; önizleme, sahne ve delikler aynı sonucu okur.
+   4) DELİKLER (`hingeHoleCuttersFor`): kapağa tas + iki vida (iç yüzünden), bağlandığı parçaya taban delikleri — her panele yalnız kendi delikleri.
+   5) KAPAK ÖZELİNDE ayar (DoorGroup.hingeSetId / hinges): set · tür · menteşe · adet · yerler · frenli — kapak kartının yanındaki panelden.
+   Kısıt: kutuları eksen-hizalı okur; açılı (dönmüş) kapakta menteşe yerleştirilmez (uyarı verir). */
+import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import {
+  type CavityBox, type DoorGroup, type DoorHingeSpec, type DoorType, type Hinge, type HingeKind, type HingePlate, type HingeRange, type HingeSet, type HingeSpot,
+  childPanelsOf, panelOfVf, requestRebuild, shapeById, useAppStore,
+} from '../store';
+import { type Vec3, genId, round1 } from './Geometry';
+import { panelLocalBox, planeAxes } from './PanelGroupService';
+import { doorLeafMembers, doorLeaves, isDoorPanel } from './DoorService';
+import { HINGES_ID, HINGE_SETS_ID, type HoleCutter, holeCutterOf, libraryPut } from './AccessoryService';
+
+type St = ReturnType<typeof useAppStore.getState>;
+type Ax = 0 | 1 | 2;
+type Sg = 1 | -1;
+type P2 = [number, number];
+const clone = <T,>(x: T): T => JSON.parse(JSON.stringify(x)) as T;
+const num = (v: unknown, d: number, min = 0, max = 1e5): number => { const n = Number(v); return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : d; };
+
+// ═════════════════════════════════════════ 1. MENTEŞE (kütüphane) ═════════════════════════════════════════
+export const HINGE_KINDS: HingeKind[] = ['full', 'half', 'inset', 'blind', 'fold', 'wide', 'angled'];
+export const HINGE_KIND_LABEL: Record<HingeKind, string> = {
+  full: 'Full overlay', half: 'Half overlay', inset: 'Inset', blind: 'Blind corner', fold: 'Bi-fold', wide: 'Wide angle', angled: 'Angled 135°',
+};
+export const HINGE_KIND_SUB: Record<HingeKind, string> = {
+  full: 'the door covers the whole edge of the side panel',
+  half: 'two doors share one panel — each covers half of its edge',
+  inset: 'the door sits between the panels, flush with the front',
+  blind: 'the door hangs on a blind panel standing in the same plane',
+  fold: 'a door hinged on another door — corner and folding doors',
+  wide: 'opens about 165° ("robot" hinge) — pull-outs and corner units',
+  angled: 'for a slanted front: 135° between the door and the side',
+};
+/** Aramada ayrıca eşleşen Türkçe karşılıklar. */
+export const HINGE_KIND_KEYS: Record<HingeKind, string> = {
+  full: 'tam bini düz menteşe', half: 'yarım bini deveboynu', inset: 'içerlek iç kapak gömme', blind: 'kör köşe kor kose', fold: 'kırma kapak katlanır',
+  wide: 'robot geniş açı 165', angled: 'açılı 135 45',
+};
+export const HINGE_PLATE_LABEL: Record<HingePlate, string> = { cross: 'Cross plate', inline: 'I plate' };
+export const HINGE_PLATE_SUB: Record<HingePlate, string> = { cross: 'two holes one above the other', inline: 'two holes in a row, front to back' };
+
+type HingeNums = Omit<Hinge, 'id' | 'name' | 'kind' | 'createdAt' | 'updatedAt' | 'layerId'>;
+/* Varsayılanlar örnek modellerden ve yaygın katalog ölçülerinden: tas Ø35 × 12.5, merkezi kenardan 22.5 (örneklerde içerlek 24, robot 26, kör
+   köşe 23); vida deseni düz menteşelerde 48 / 6, robot / kör / kırmada 45 / 9.5; taban kanatlı, önden 37, delikler arası 32 (kör köşede kör
+   panelin kenarından 22). Vida delikleri işaret deliği (Ø3 × 2), taban delikleri Ø5 × 12. */
+const BASE: HingeNums = { cupEdge: 22.5, cupD: 35, cupDepth: 12.5, screwOff: 6, screwGap: 48, screwD: 3, screwDepth: 2, plate: 'cross', bodyFront: 37, bodyGap: 32, bodyD: 5, bodyDepth: 12 };
+export const HINGE_DEFAULTS: Record<HingeKind, HingeNums> = {
+  full: BASE, half: BASE, inset: { ...BASE, cupEdge: 24 },
+  blind: { ...BASE, cupEdge: 23, screwOff: 9.5, screwGap: 45, bodyFront: 22 },
+  fold: { ...BASE, screwOff: 9.5, screwGap: 45 },
+  wide: { ...BASE, cupEdge: 26, screwOff: 9.5, screwGap: 45 },
+  angled: BASE,
+};
+const SEED_NAME: Record<HingeKind, string> = {
+  full: 'Full overlay 110°', half: 'Half overlay 110°', inset: 'Inset 110°', blind: 'Blind corner', fold: 'Bi-fold (door to door)', wide: 'Wide angle 165°', angled: 'Angled +45°',
+};
+export function normalizeHinge(raw: Partial<Hinge> & { id: string }): Hinge {
+  const kind: HingeKind = HINGE_KINDS.includes(raw.kind as HingeKind) ? (raw.kind as HingeKind) : 'full', d = HINGE_DEFAULTS[kind];
+  return {
+    id: raw.id, name: String(raw.name ?? '').trim() || HINGE_KIND_LABEL[kind], kind, layerId: raw.layerId ?? null, createdAt: raw.createdAt ?? Date.now(), updatedAt: raw.updatedAt,
+    cupEdge: num(raw.cupEdge, d.cupEdge, 5, 200), cupD: num(raw.cupD, d.cupD, 5, 80), cupDepth: num(raw.cupDepth, d.cupDepth, 0.5, 40),
+    screwOff: num(raw.screwOff, d.screwOff, -60, 60), screwGap: num(raw.screwGap, d.screwGap, 0, 200), screwD: num(raw.screwD, d.screwD, 0, 20), screwDepth: num(raw.screwDepth, d.screwDepth, 0, 40),
+    plate: raw.plate === 'inline' ? 'inline' : 'cross', bodyFront: num(raw.bodyFront, d.bodyFront, 0, 400), bodyGap: num(raw.bodyGap, d.bodyGap, 0, 200),
+    bodyD: num(raw.bodyD, d.bodyD, 0.5, 20), bodyDepth: num(raw.bodyDepth, d.bodyDepth, 0.5, 40),
+  };
+}
+export function nextHingeName(kind: HingeKind, list = useAppStore.getState().hinges): string {
+  const base = HINGE_KIND_LABEL[kind], used = new Set(list.map(h => h.name));
+  if (!used.has(base)) return base;
+  for (let i = 2; ; i++) if (!used.has(`${base} ${i}`)) return `${base} ${i}`;
+}
+export const newHinge = (kind: HingeKind): Hinge => normalizeHinge({ id: genId('hinge'), kind, name: nextHingeName(kind), ...HINGE_DEFAULTS[kind], createdAt: Date.now() });
+/** Türü değiştirilen taslak: tür varsayılanları gelir (ad kullanıcı yazmadıysa yenilenir). */
+export function hingeWithKind(h: Hinge, kind: HingeKind): Hinge {
+  const auto = h.name === HINGE_KIND_LABEL[h.kind] || /^.+ \d+$/.test(h.name) && h.name.startsWith(HINGE_KIND_LABEL[h.kind]);
+  return normalizeHinge({ ...h, ...HINGE_DEFAULTS[kind], kind, name: auto ? nextHingeName(kind) : h.name });
+}
+export const hingeSummary = (h: Hinge): string =>
+  `cup ${round1(h.cupEdge)} · screws ${round1(h.screwGap)} / ${round1(h.screwOff)} · ${h.plate === 'cross' ? 'cross' : 'I'} plate ${round1(h.bodyFront)} / ${round1(h.bodyGap)}`;
+export function saveHinges(list: Hinge[]): Promise<void> {
+  useAppStore.getState().setHinges(list);
+  return libraryPut('settings', { id: HINGES_ID, list });
+}
+export function saveHinge(h: Hinge): Promise<void> {
+  const list = useAppStore.getState().hinges, next = { ...normalizeHinge(h), updatedAt: Date.now() };
+  return saveHinges(list.some(x => x.id === h.id) ? list.map(x => (x.id === h.id ? next : x)) : [...list, next]);
+}
+export const deleteHinge = (id: string): Promise<void> => saveHinges(useAppStore.getState().hinges.filter(h => h.id !== id));
+export function duplicateHinge(id: string): Promise<void> {
+  const list = useAppStore.getState().hinges, src = list.find(h => h.id === id); if (!src) return Promise.resolve();
+  const used = new Set(list.map(h => h.name));
+  let name = `${src.name} copy`;
+  for (let i = 2; used.has(name); i++) name = `${src.name} copy ${i}`;
+  return saveHinges([...list, { ...clone(src), id: genId('hinge'), name, createdAt: Date.now(), updatedAt: undefined }]);
+}
+/** Menteşeyi kullanan set sayısı (silmeden önce gösterilir). */
+export const hingeUseCount = (id: string, sets = useAppStore.getState().hingeSets): number => sets.filter(s => HINGE_KINDS.some(k => s.byKind[k] === id)).length;
+
+// ═════════════════════════════════════════ 2. SET (kütüphane) ═════════════════════════════════════════
+/** Uçlar frenli, aradakiler frensiz: en yaygın düzen (iki menteşede ikisi de frenli). */
+export const softDefault = (n: number): boolean[] => Array.from({ length: n }, (_, i) => i === 0 || i === n - 1);
+/** Kapak boyu → adet (katalogların ortak önerisi): 900'e kadar 2 · 1600'e kadar 3 · 2000'e kadar 4 · 2400'e kadar 5 · üstü 6. */
+const RANGE_SEED: Array<[number, number]> = [[900, 2], [1600, 3], [2000, 4], [2400, 5], [0, 6]];
+export const HINGE_MAX = 8;
+export const newHingeRange = (upTo: number, count: number): HingeRange => ({ id: genId('hr'), upTo, count, soft: softDefault(count) });
+/** Aralıklar küçükten büyüğe; sonuncusu sınırsız (`upTo` 0). Frenli dizisi adede eşitlenir. */
+export function normalizeRanges(raw: HingeRange[] | undefined): HingeRange[] {
+  const list = (Array.isArray(raw) ? raw : []).map(r => {
+    const count = Math.round(num(r.count, 2, 1, HINGE_MAX)), soft = Array.isArray(r.soft) ? r.soft.map(Boolean) : softDefault(count);
+    return { id: r.id || genId('hr'), upTo: Math.round(num(r.upTo, 0, 0, 20000)), count, soft: Array.from({ length: count }, (_, i) => soft[i] ?? (i === count - 1 ? soft[soft.length - 1] ?? true : false)) };
+  });
+  const lim = list.filter(r => r.upTo > 0).sort((a, b) => a.upTo - b.upTo), open = list.filter(r => r.upTo <= 0);
+  const last = open[0] ?? (lim.length ? { ...newHingeRange(0, Math.min(HINGE_MAX, lim[lim.length - 1].count + 1)) } : newHingeRange(0, 2));
+  return [...lim.filter((r, i) => i === 0 || r.upTo > lim[i - 1].upTo), { ...last, upTo: 0 }];
+}
+export function normalizeHingeSet(raw: Partial<HingeSet> & { id: string }): HingeSet {
+  const byKind: HingeSet['byKind'] = {};
+  for (const k of HINGE_KINDS) { const v = raw.byKind?.[k]; if (typeof v === 'string' && v) byKind[k] = v; }
+  return {
+    id: raw.id, name: String(raw.name ?? '').trim() || 'Hinge set', isDefault: !!raw.isDefault, createdAt: raw.createdAt ?? Date.now(), updatedAt: raw.updatedAt, byKind,
+    top: num(raw.top, 100, 20, 1000), bottom: num(raw.bottom, 100, 20, 1000), ranges: normalizeRanges(raw.ranges),
+  };
+}
+/** Yeni set: her türe o türün kütüphanedeki ilk menteşesi. */
+export function newHingeSet(st: Pick<St, 'hinges' | 'hingeSets'> = useAppStore.getState()): HingeSet {
+  const used = new Set(st.hingeSets.map(s => s.name));
+  let name = 'Hinge set';
+  for (let i = 2; used.has(name); i++) name = `Hinge set ${i}`;
+  const byKind: HingeSet['byKind'] = {};
+  for (const k of HINGE_KINDS) { const h = st.hinges.find(x => x.kind === k); if (h) byKind[k] = h.id; }
+  return normalizeHingeSet({ id: genId('hset'), name, byKind, top: 100, bottom: 100, ranges: RANGE_SEED.map(([u, c]) => newHingeRange(u, c)), createdAt: Date.now() });
+}
+/** Varsayılan set: işaretli olan, yoksa ilki. */
+export const defaultHingeSet = (st: Pick<St, 'hingeSets'> = useAppStore.getState()): HingeSet | null => st.hingeSets.find(s => s.isDefault) ?? st.hingeSets[0] ?? null;
+export function saveHingeSets(list: HingeSet[]): Promise<void> {
+  useAppStore.getState().setHingeSets(list);
+  return libraryPut('settings', { id: HINGE_SETS_ID, list });
+}
+export function saveHingeSet(s: HingeSet): Promise<void> {
+  const list = useAppStore.getState().hingeSets, next = { ...normalizeHingeSet(s), updatedAt: Date.now() };
+  const merged = list.some(x => x.id === s.id) ? list.map(x => (x.id === s.id ? next : x)) : [...list, next];
+  // Varsayılan tektir: bu set işaretliyse ötekilerin işareti kalkar; hiçbiri işaretli değilse ilki varsayılandır (defaultHingeSet).
+  return saveHingeSets(next.isDefault ? merged.map(x => (x.id === next.id ? x : { ...x, isDefault: false })) : merged);
+}
+export const setDefaultHingeSet = (id: string): Promise<void> => saveHingeSets(useAppStore.getState().hingeSets.map(s => ({ ...s, isDefault: s.id === id })));
+export const deleteHingeSet = (id: string): Promise<void> => saveHingeSets(useAppStore.getState().hingeSets.filter(s => s.id !== id));
+export function duplicateHingeSet(id: string): Promise<void> {
+  const list = useAppStore.getState().hingeSets, src = list.find(s => s.id === id); if (!src) return Promise.resolve();
+  const used = new Set(list.map(s => s.name));
+  let name = `${src.name} copy`;
+  for (let i = 2; used.has(name); i++) name = `${src.name} copy ${i}`;
+  return saveHingeSets([...list, { ...clone(src), id: genId('hset'), name, isDefault: false, createdAt: Date.now(), updatedAt: undefined, ranges: src.ranges.map(r => ({ ...clone(r), id: genId('hr') })) }]);
+}
+/** Seti ELLE seçmiş kapak grubu sayısı (varsayılanla gelenler sayılmaz). */
+export const hingeSetUseCount = (id: string, groups = useAppStore.getState().doorGroups): number => groups.filter(g => g.hingeSetId === id).length;
+/** Boya düşen aralık: `upTo` ≥ boy olan ilk aralık, yoksa sonuncusu (sınırsız). */
+export const hingeRangeFor = (set: Pick<HingeSet, 'ranges'>, length: number): HingeRange | null =>
+  set.ranges.find(r => r.upTo > 0 && length <= r.upTo + 0.05) ?? set.ranges[set.ranges.length - 1] ?? null;
+export const hingeRangeLabel = (ranges: HingeRange[], i: number): string => {
+  const r = ranges[i], from = i > 0 ? ranges[i - 1].upTo : 0;
+  return r.upTo > 0 ? (from ? `${from} – ${r.upTo} mm` : `up to ${r.upTo} mm`) : (from ? `over ${from} mm` : 'any height');
+};
+export const hingeSetSummary = (s: HingeSet, hinges = useAppStore.getState().hinges): string => {
+  const kinds = HINGE_KINDS.filter(k => s.byKind[k] && hinges.some(h => h.id === s.byKind[k])).length;
+  const soft = s.ranges.every(r => r.soft.every(Boolean)) ? 'all soft-close' : s.ranges.every(r => !r.soft.some(Boolean)) ? 'no soft-close' : 'mixed soft-close';
+  return `${kinds} of ${HINGE_KINDS.length} door types · ${s.ranges.map(r => r.count).join(' / ')} hinges · ${soft}`;
+};
+/** YERLER: uçlardaki iki menteşe kapağın ucundan `bottom` / `top` içeride, aradakiler eşit dağılır. Elle verilen yer (`pos[i]`) o menteşeyi
+ *  sabitler; aradaki kendiliğinden menteşeler GERÇEK ilk ve son menteşenin arasına dağılır. Kısa kapakta uç mesafesi boya göre kısılır. */
+export function hingeSpots(length: number, count: number, bottom: number, top: number, pos?: Array<HingeSpot | null>): number[] {
+  const n = Math.max(1, Math.round(count)), fix = (i: number): number | null => { const s = pos?.[i]; return s ? (s.e ? length - s.d : s.d) : null; };
+  if (n === 1) return [fix(0) ?? length / 2];
+  const cap = Math.max(10, length / 2 - 15), a = fix(0) ?? Math.min(bottom, cap), b = fix(n - 1) ?? length - Math.min(top, cap);
+  return Array.from({ length: n }, (_, i) => fix(i) ?? (i === 0 ? a : i === n - 1 ? b : a + ((b - a) * i) / (n - 1)));
+}
+
+/** KÜTÜPHANE AÇILIŞI (AccessoryService çağırır): kayıtlar bugünkü biçime getirilir; kayıt HİÇ yoksa (ilk açılış) her türden bir menteşe ve
+ *  varsayılan "Standard set" eklenir — kapaklar ilk andan menteşelenir. Kullanıcı hepsini silerse kayıt boş kalır, yeniden eklenmez. */
+export async function loadHingeLibrary(hingeRec: { list?: Hinge[] } | undefined, setRec: { list?: HingeSet[] } | undefined): Promise<void> {
+  let hinges = Array.isArray(hingeRec?.list) ? hingeRec!.list!.filter(h => h && h.id).map(normalizeHinge) : null;
+  if (!hinges) {
+    hinges = HINGE_KINDS.map((k, i) => normalizeHinge({ id: `hinge-std-${k}`, kind: k, name: SEED_NAME[k], ...HINGE_DEFAULTS[k], createdAt: Date.now() + i }));
+    await libraryPut('settings', { id: HINGES_ID, list: hinges });
+  }
+  useAppStore.getState().setHinges(hinges);
+  let sets = Array.isArray(setRec?.list) ? setRec!.list!.filter(s => s && s.id).map(normalizeHingeSet) : null;
+  if (!sets) {
+    sets = [{ ...newHingeSet({ hinges, hingeSets: [] }), id: 'hset-standard', name: 'Standard set', isDefault: true }];
+    await libraryPut('settings', { id: HINGE_SETS_ID, list: sets });
+  }
+  useAppStore.getState().setHingeSets(sets);
+}
+
+// ═════════════════════════════════════════ 3. ÇÖZÜM: kapak → bağlanacağı parça → tür → menteşe + yerler ═════════════════════════════════════════
+/** Kanadın menteşe kenarı kapak düzleminde: hangi eksende (u yatay · v düşey) ve o eksenin hangi ucunda. Menteşesiz tiplerde null.
+ *  Scene.doorHingeUV ile aynı sözleşme (önden bakışa göre sol / sağ; aynalı yüzlerde ters). */
+export function hingeSideOf(g: Pick<DoorGroup, 'axis' | 'side'>, type: DoorType, leaf: number): { along: 'u' | 'v'; sign: Sg } | null {
+  const L: Sg = (g.axis === 2 && g.side < 0) || (g.axis === 0 && g.side > 0) ? 1 : -1, T: Sg = g.axis === 1 && g.side > 0 ? -1 : 1;
+  switch (type) {
+    case 'left': return { along: 'u', sign: L };
+    case 'right': return { along: 'u', sign: -L as Sg };
+    case 'up': case 'fold': return { along: 'v', sign: T };
+    case 'down': return { along: 'v', sign: -T as Sg };
+    case 'double': return { along: 'u', sign: leaf === 0 ? -1 : 1 };
+    default: return null;
+  }
+}
+export const hingeKey = (leafId: string, leaf: number): string => `${leafId}:${leaf}`;
+/** ÖNDEN BAKIŞTA menteşe kenarı ekranın hangi yanında (L / R / T / B) ve kenar boyunca ölçü (`at`: alt / sol uçtan) ekranda ters mi akıyor
+ *  (aynalı yüzde yatay kenar sağdan sola). Kapak çizimleri ve "from left / right" etiketleri bunu okur. */
+export function hingeScreen(g: Pick<DoorGroup, 'axis' | 'side'>, d: Pick<HingeDoor, 'type' | 'leaf' | 'upright'>): { side: 'L' | 'R' | 'T' | 'B'; flip: boolean } {
+  const mirrorU = (g.axis === 2 && g.side < 0) || (g.axis === 0 && g.side > 0), mirrorV = g.axis === 1 && g.side > 0;
+  const hs = hingeSideOf(g, d.type, d.leaf);
+  if (!hs) return { side: 'L', flip: false };
+  if (hs.along === 'u') return { side: (hs.sign < 0) !== mirrorU ? 'L' : 'R', flip: !d.upright && mirrorV };
+  return { side: (hs.sign > 0) !== mirrorV ? 'T' : 'B', flip: mirrorU };
+}
+/** BAĞLANTI: menteşe tabanının oturduğu yüz ve "önden mesafe"nin ölçüldüğü çizgi.
+ *   side   — kapağa DİK parça, kapağın arkasında (yan / dikme / üst / alt panel): taban parçanın kapak tarafındaki yüzünde, mesafe ÖN kenarından
+ *            (içerlekte kapağın arka yüzünden) içeri.
+ *   back   — kapakla AYNI düzlemde, menteşe kenarının yanında duran parça (kör panel · katlanır kapağın üst kanadı): taban ARKA yüzünde, mesafe
+ *            kapağa bakan kenarından uzağa.
+ *   corner — kapağa dik duran BAŞKA KAPAK (köşe dolabının kırma kapağı): taban o kapağın iç yüzünde, mesafe ucundan geriye. */
+export interface HingeMount {
+  vfId: string; door: boolean; mode: 'side' | 'back' | 'corner'; box: CavityBox;
+  /** parçanın kalınlığı · bini: kapağın parçanın kalınlığını ne kadar örttüğü (side; içerlekte ≤ 0) */ t: number; ov: number;
+  face: { axis: Ax; coord: number; n: Sg };
+  dep: { axis: Ax; ref: number; dir: Sg };
+}
+export interface HingeItem {
+  i: number; /** kenar boyunca, kapağın alt (sol) ucundan */ at: number; soft: boolean; /** elle sabitlenmiş yeri (yoksa kendiliğinden) */ spot: HingeSpot | null;
+  /** delinebilir mi (arkasında bağlanacak parça var) */ ok: boolean; note: string | null;
+}
+export interface HingeDoor {
+  key: string; groupId: string; leafId: string; leaf: number; vfId: string; panelId: string; num: number; type: DoorType; box: CavityBox;
+  /** kapak ekseni + dışa yön · kenara dik eksen + kapağın içine yön · kenar boyunca eksen */ na: Ax; ns: Sg; wa: Ax; ws: Sg; ea: Ax;
+  /** menteşe kenarının ve kapağın iç yüzünün koordinatı · kenar boyu · genişlik · kalınlık */ edge: number; inner: number; length: number; width: number; thickness: number;
+  /** kenar düşey mi (üst / alt değil sol / sağ menteşe) */ upright: boolean;
+  set: HingeSet | null; /** kapak grubunda menteşe kapalı ya da bu kapakta kapalı */ off: boolean; spec: DoorHingeSpec | undefined; custom: boolean;
+  autoKind: HingeKind | null; kind: HingeKind; hinge: Hinge | null; mount: HingeMount | null;
+  /** `notes` = sorunlar (yerleşmeyen / çakışan menteşe) · `infos` = bilgi (kendiliğinden kaydırılan menteşe) */
+  items: HingeItem[]; notes: string[]; infos: string[]; error: string | null;
+}
+const thinAxis = (b: CavityBox): Ax => { const d = [0, 1, 2].map(i => b.max[i] - b.min[i]); return d.indexOf(Math.min(...d)) as Ax; };
+const lap = (a: CavityBox, b: CavityBox, i: number): number => Math.min(a.max[i], b.max[i]) - Math.max(a.min[i], b.min[i]);
+interface Host { vfId: string; box: CavityBox; thin: Ax; door: boolean }
+
+let _memo: { key: unknown[]; map: Map<string, HingeDoor[]> } | null = null;
+/** Gövdenin menteşeli kapaklarının çözümü (üye sırasıyla). Depo dizileri değişmedikçe aynı sonuç döner (delik kesicileri panel başına sorar). */
+export function bodyHinges(shapeId: string, st: St = useAppStore.getState()): HingeDoor[] {
+  const key = [st.shapes, st.doorGroups, st.hinges, st.hingeSets];
+  if (!_memo || _memo.key.some((x, i) => x !== key[i])) _memo = { key, map: new Map() };
+  let out = _memo.map.get(shapeId);
+  if (!out) { out = solveBody(shapeId, st); _memo.map.set(shapeId, out); }
+  return out;
+}
+export const groupHinges = (g: Pick<DoorGroup, 'id' | 'shapeId'>, st: St = useAppStore.getState()): HingeDoor[] => bodyHinges(g.shapeId, st).filter(d => d.groupId === g.id);
+
+function solveBody(shapeId: string, st: St): HingeDoor[] {
+  const groups = st.doorGroups.filter(g => g.shapeId === shapeId), parent = groups.length ? shapeById(shapeId, st.shapes) : undefined;
+  if (!parent) return [];
+  const hosts: Host[] = [];
+  for (const p of childPanelsOf(shapeId, st.shapes)) {
+    const vfId = (p.parameters as { virtualFaceId?: string } | undefined)?.virtualFaceId, box = vfId ? panelLocalBox(p, parent) : null;
+    if (vfId && box) hosts.push({ vfId, box, thin: thinAxis(box), door: isDoorPanel(p) });
+  }
+  const defSet = defaultHingeSet(st), out: HingeDoor[] = [];
+  for (const g of groups) {
+    const set = g.hingeSetId === null ? null : (g.hingeSetId ? st.hingeSets.find(s => s.id === g.hingeSetId) : undefined) ?? defSet;
+    const { u, v } = planeAxes(g.axis);
+    let i = 0;
+    for (const leaf of doorLeaves(g.tree)) {
+      const n = doorLeafMembers(leaf.type), first = i;
+      i += n;
+      for (let k = 0; k < n; k++) {
+        const hs = hingeSideOf(g, leaf.type, k), vfId = g.memberVfIds[first + k], panel = hs && vfId ? panelOfVf(vfId, st.shapes) : undefined, box = panel ? panelLocalBox(panel, parent) : null;
+        if (!hs || !vfId || !panel || !box) continue;
+        const wa = (hs.along === 'u' ? u : v) as Ax, ea = (hs.along === 'u' ? v : u) as Ax, na = g.axis, ns = g.side, ws = -hs.sign as Sg;
+        // Katlanır (fold) kapağın alt kanadı üst kanada bağlanır (kırma menteşe); üst kanat gövdeye.
+        const sibling = leaf.type === 'fold' && k === 1 ? g.memberVfIds[first] : undefined;
+        out.push(solveDoor({
+          key: hingeKey(leaf.id, k), groupId: g.id, leafId: leaf.id, leaf: k, vfId, panelId: panel.id, num: first + k + 1, type: leaf.type, box, na, ns, wa, ws, ea,
+          edge: hs.sign > 0 ? box.max[wa] : box.min[wa], inner: ns > 0 ? box.min[na] : box.max[na],
+          length: round1(box.max[ea] - box.min[ea]), width: round1(box.max[wa] - box.min[wa]), thickness: round1(box.max[na] - box.min[na]), upright: ea === 1,
+        }, g, set, hosts, sibling, st));
+      }
+    }
+  }
+  return out;
+}
+type DoorGeo = Pick<HingeDoor, 'key' | 'groupId' | 'leafId' | 'leaf' | 'vfId' | 'panelId' | 'num' | 'type' | 'box' | 'na' | 'ns' | 'wa' | 'ws' | 'ea' | 'edge' | 'inner' | 'length' | 'width' | 'thickness' | 'upright'>;
+/** Bağlanacak parça: `want` türüne göre aranır (tür yoksa bini durumundan türü de verir). */
+function findMount(d: DoorGeo, hosts: Host[], want: HingeKind | null, sibling: string | undefined): { mount: HingeMount; kind: HingeKind } | null {
+  const X = (c: number) => d.ws * (c - d.edge), Z = (c: number) => -d.ns * (c - d.inner);
+  const span = (b: CavityBox, ax: Ax, f: (c: number) => number): P2 => { const a = f(b.min[ax]), c = f(b.max[ax]); return [Math.min(a, c), Math.max(a, c)]; };
+  const need = Math.min(60, d.length * 0.3), others = hosts.filter(h => h.vfId !== d.vfId);
+  const pick = (list: Host[], ok: (h: Host, x: P2, z: P2) => boolean): { h: Host; x: P2; z: P2 } | null => {
+    let best: { h: Host; x: P2; z: P2; s: number } | null = null;
+    for (const h of list) {
+      const s = lap(h.box, d.box, d.ea); if (s < need) continue;
+      const x = span(h.box, d.wa, X), z = span(h.box, d.na, Z);
+      if (ok(h, x, z) && (!best || s > best.s + 0.5 || (Math.abs(s - best.s) <= 0.5 && Math.abs(x[1]) < Math.abs(best.x[1])))) best = { h, x, z, s };
+    }
+    return best;
+  };
+  const atMax = (b: CavityBox, ax: Ax, sign: number) => (sign > 0 ? b.max[ax] : b.min[ax]);
+  const side = () => {
+    const r = pick(others.filter(h => !h.door && h.thin === d.wa), (_h, x, z) => x[0] < 25 && x[1] > -25 && z[1] > 30 && z[0] < 25); if (!r) return null;
+    const ov = r.x[1];
+    return {
+      vfId: r.h.vfId, door: false, mode: 'side' as const, box: r.h.box, t: round1(r.x[1] - r.x[0]), ov: round1(ov),
+      face: { axis: d.wa, coord: atMax(r.h.box, d.wa, d.ws), n: d.ws },
+      dep: { axis: d.na, ref: ov < 0.5 ? d.inner : atMax(r.h.box, d.na, d.ns), dir: -d.ns as Sg },
+    };
+  };
+  const back = (doors: boolean) => {
+    const r = pick(others.filter(h => h.door === doors && h.thin === d.na && (!sibling || !doors || h.vfId === sibling)),
+      (_h, x, z) => x[1] <= 3 && x[1] > -25 && x[0] < x[1] - 30 && z[1] > -d.thickness - 12 && z[0] < 12 && z[1] - z[0] < 60); if (!r) return null;
+    return {
+      vfId: r.h.vfId, door: doors, mode: 'back' as const, box: r.h.box, t: round1(r.z[1] - r.z[0]), ov: 0,
+      face: { axis: d.na, coord: atMax(r.h.box, d.na, -d.ns), n: -d.ns as Sg },
+      dep: { axis: d.wa, ref: atMax(r.h.box, d.wa, d.ws), dir: -d.ws as Sg },
+    };
+  };
+  const corner = () => {
+    const r = pick(others.filter(h => h.door && h.thin === d.wa), (_h, x, z) => x[1] <= 4 && x[1] > -25 && z[1] < 25 && z[0] < -60); if (!r) return null;
+    return {
+      vfId: r.h.vfId, door: true, mode: 'corner' as const, box: r.h.box, t: round1(r.x[1] - r.x[0]), ov: 0,
+      face: { axis: d.wa, coord: atMax(r.h.box, d.wa, -d.ws), n: -d.ws as Sg },
+      dep: { axis: d.na, ref: atMax(r.h.box, d.na, -d.ns), dir: d.ns },
+    };
+  };
+  const byOverlay = (m: HingeMount): HingeKind => (m.ov < 0.5 ? 'inset' : m.ov > m.t * 0.6 ? 'full' : 'half');
+  if (sibling) { const m = back(true); return m ? { mount: m, kind: want ?? 'fold' } : null; }
+  if (want === 'fold') { const m = corner() ?? back(true) ?? back(false) ?? side(); return m ? { mount: m, kind: 'fold' } : null; }
+  if (want === 'blind') { const m = back(false) ?? side(); return m ? { mount: m, kind: 'blind' } : null; }
+  const s = side();
+  if (s) return { mount: s, kind: want ?? byOverlay(s) };
+  const b = back(false);
+  return b ? { mount: b, kind: want ?? 'blind' } : null;
+}
+function solveDoor(d: DoorGeo, g: DoorGroup, set: HingeSet | null, hosts: Host[], sibling: string | undefined, st: St): HingeDoor {
+  const spec = g.hinges?.[d.key], off = g.hingeSetId === null || !!spec?.off;
+  const custom = !!spec && (spec.kind != null || spec.hingeId != null || spec.count != null || !!spec.pos?.some(Boolean) || spec.soft != null || !!spec.off);
+  const auto = findMount(d, hosts, null, sibling), found = spec?.kind ? findMount(d, hosts, spec.kind, sibling) : auto;
+  const kind: HingeKind = spec?.kind ?? auto?.kind ?? 'full', mount = found?.mount ?? null;
+  const base = { ...d, set, off, spec, custom, autoKind: auto?.kind ?? null, kind, mount };
+  if (off) return { ...base, hinge: null, items: [], notes: [], infos: [], error: null };
+  const hinge = (spec?.hingeId ? st.hinges.find(h => h.id === spec.hingeId) : undefined) ?? (set?.byKind[kind] ? st.hinges.find(h => h.id === set.byKind[kind]) : undefined) ?? null;
+  const range = set ? hingeRangeFor(set, d.length) : null, count = Math.max(1, Math.min(HINGE_MAX, Math.round(spec?.count ?? range?.count ?? 2)));
+  const ats = hingeSpots(d.length, count, set?.bottom ?? 100, set?.top ?? 100, spec?.pos), softOf = (i: number) => spec?.soft?.[i] ?? range?.soft[i] ?? softDefault(count)[i];
+  let error: string | null = null;
+  if (d.thickness > g.thickness + 3) error = 'This door is turned (angled) — hinges on turned doors are not placed yet';
+  else if (!set) error = 'No hinge set yet — add one under Accessories › Hinge sets';
+  else if (!hinge) error = `The set "${set.name}" has no hinge for ${HINGE_KIND_LABEL[kind].toLowerCase()} doors`;
+  else if (!mount) error = spec?.kind ? `Nothing to mount a ${HINGE_KIND_LABEL[kind].toLowerCase()} hinge on at the hinge side` : 'No panel at the hinge side to carry the hinges';
+  /* YER DENETİMİ — 0 uygun · 1 arkasında bağlanacak parça yok (parça o yüksekliğe uzanmıyor) · 2 taban delikleri parçanın dışına düşüyor (parça
+     yeterince derin değil) · 3 taban bir rafa / panele denk geliyor.
+     KURTAR: yeri KENDİLİĞİNDEN gelen menteşe 1 / 3 durumunda en yakın uygun yere kaydırılır (4 mm adımla; uçtaki menteşe önce kapağın ortasına
+     doğru, bulunamazsa uca doğru; uca 40 mm'den, komşu menteşeye 60 mm'den fazla yaklaşmaz). Elle verilen yer kaydırılmaz — sorunu yazılır. */
+  const probe = (at: number): 0 | 1 | 2 | 3 => {
+    if (!hinge || !mount) return 0;
+    const e = d.box.min[d.ea] + at, m = hinge.plate === 'cross' ? hinge.bodyGap / 2 + 3 : 5, da = mount.dep.axis;
+    const far = mount.dep.ref + mount.dep.dir * (hinge.bodyFront + (hinge.plate === 'inline' ? hinge.bodyGap : 0));
+    if (e < mount.box.min[d.ea] + m || e > mount.box.max[d.ea] - m) return 1;
+    if (far < mount.box.min[da] + 2 || far > mount.box.max[da] - 2) return 2;
+    return plateClash(d, mount, hinge, e, hosts) ? 3 : 0;
+  };
+  const infos: string[] = [];
+  if (!error && hinge && mount) ats.forEach((at, i) => {
+    const st0 = probe(at);
+    if (spec?.pos?.[i] || st0 === 0 || st0 === 2) return;
+    const free = (to: number) => to >= 40 && to <= d.length - 40 && ats.every((o, j) => j === i || Math.abs(o - to) >= 60) && probe(to) === 0;
+    const end = count > 1 && (i === 0 || i === count - 1), inward = i === 0 ? 1 : -1;
+    const tries: number[] = [];
+    for (let step = 4; step <= 240; step += 4) { if (end) tries.push(inward * step); else tries.push(step, -step); }
+    if (end) for (let step = 4; step <= 60; step += 4) tries.push(-inward * step);
+    const hit = tries.find(t => free(at + t));
+    if (hit == null) return;
+    ats[i] = at + hit;
+    infos.push(`Hinge ${i + 1} moved ${Math.abs(hit)} mm ${st0 === 3 ? 'to clear a panel' : 'to sit on the panel behind it'}`);
+  });
+  const PROBLEM = ['', 'no panel behind it', 'the mounting holes fall off the panel', 'meets a shelf or panel — move it'];
+  const notes: string[] = [], items: HingeItem[] = ats.map((at, i) => {
+    const state = error ? 0 : probe(at), note = state ? `Hinge ${i + 1}: ${PROBLEM[state]}` : null;
+    if (note) notes.push(note);
+    return { i, at: round1(at), soft: !!softOf(i), spot: spec?.pos?.[i] ?? null, ok: !error && state !== 1 && state !== 2, note };
+  });
+  if (!error && hinge && hinge.cupEdge - hinge.cupD / 2 < 0.5) notes.push('The cup breaks through the edge of the door');
+  if (!error && hinge && hinge.cupDepth > d.thickness - 1) notes.push('The cup is deeper than the door is thick');
+  return { ...base, hinge, items, notes, infos, error };
+}
+/** Tabanın kapladığı yer başka bir panele (raf / dikme) giriyor mu. */
+function plateClash(d: DoorGeo, m: HingeMount, h: Hinge, e: number, hosts: Host[]): boolean {
+  const lo: Vec3 = [0, 0, 0], hi: Vec3 = [0, 0, 0], set = (ax: Ax, a: number, b: number) => { lo[ax] = Math.min(a, b); hi[ax] = Math.max(a, b); };
+  set(m.face.axis, m.face.coord + m.face.n * 0.5, m.face.coord + m.face.n * 14);
+  set(m.dep.axis, m.dep.ref + m.dep.dir * (h.bodyFront - 20), m.dep.ref + m.dep.dir * (h.bodyFront + (h.plate === 'inline' ? h.bodyGap : 0) + 22));
+  const half = h.plate === 'cross' ? h.bodyGap / 2 + 11 : 9;
+  set(d.ea, e - half, e + half);
+  return hosts.some(o => !o.door && o.vfId !== m.vfId && [0, 1, 2].every(i => Math.min(o.box.max[i], hi[i]) - Math.max(o.box.min[i], lo[i]) > 1));
+}
+/** Kapak şemasındaki menteşe işaretleri: kapak (`yaprak:kanat`) → menteşelerin menteşe kenarı boyunca EKRANDAKİ yeri (düşey kenarda alttan,
+ *  yatay kenarda soldan 0…1) + frenli mi + yerleşiyor mu. */
+export function doorHingeMarks(g: DoorGroup, st: St = useAppStore.getState()): Record<string, Array<{ f: number; soft: boolean; ok: boolean }>> {
+  const out: Record<string, Array<{ f: number; soft: boolean; ok: boolean }>> = {};
+  for (const d of groupHinges(g, st)) {
+    if (d.off || !d.items.length) continue;
+    const flip = hingeScreen(g, d).flip, L = Math.max(1, d.length);
+    out[d.key] = d.items.map(it => ({ f: flip ? 1 - it.at / L : it.at / L, soft: it.soft, ok: it.ok && !d.error }));
+  }
+  return out;
+}
+/** Gövdedeki menteşe adedi: toplam · frenli (liste / özet için). */
+export function hingeTotals(doors: HingeDoor[]): { n: number; soft: number; doors: number } {
+  const live = doors.filter(d => !d.off && !d.error);
+  return { n: live.reduce((a, d) => a + d.items.length, 0), soft: live.reduce((a, d) => a + d.items.filter(i => i.soft).length, 0), doors: live.length };
+}
+
+// ═════════════════════════════════════════ 4. DELİKLER → kesiciler (gövde-yerel) ═════════════════════════════════════════
+export interface HingeHole { center: Vec3; dir: Vec3; d: number; depth: number; id: string; kind: 'hinge-cup' | 'hinge-screw' | 'hinge-plate' }
+/** Bir menteşenin delikleri: `door` kapağa (tas + iki vida, iç yüzden dışa), `body` bağlandığı parçaya (taban; kanatlıda üst üste, "I" tabanda art arda). */
+export function hingeHolesAt(d: HingeDoor, it: HingeItem): { door: HingeHole[]; body: HingeHole[] } {
+  const h = d.hinge, m = d.mount; if (!h || !m || !it.ok) return { door: [], body: [] };
+  const e = d.box.min[d.ea] + it.at, out: Vec3 = [0, 0, 0]; out[d.na] = d.ns;
+  const P = (w: number, along: number): Vec3 => { const p: Vec3 = [0, 0, 0]; p[d.na] = d.inner; p[d.wa] = d.edge + d.ws * w; p[d.ea] = along; return p; };
+  const tag = `${d.groupId}:${d.key}:${it.i}`;
+  const door: HingeHole[] = [{ center: P(h.cupEdge, e), dir: out, d: h.cupD, depth: h.cupDepth, id: `${tag}:cup`, kind: 'hinge-cup' }];
+  if (h.screwD > 0 && h.screwDepth > 0) for (const s of [-1, 1]) door.push({ center: P(h.cupEdge + h.screwOff, e + (s * h.screwGap) / 2), dir: out, d: h.screwD, depth: h.screwDepth, id: `${tag}:s${s}`, kind: 'hinge-screw' });
+  const into: Vec3 = [0, 0, 0]; into[m.face.axis] = -m.face.n;
+  const Q = (dist: number, along: number): Vec3 => { const p: Vec3 = [0, 0, 0]; p[m.face.axis] = m.face.coord; p[m.dep.axis] = m.dep.ref + m.dep.dir * dist; p[d.ea] = along; return p; };
+  const pts: Array<[number, number]> = h.plate === 'cross' ? [[h.bodyFront, e - h.bodyGap / 2], [h.bodyFront, e + h.bodyGap / 2]] : [[h.bodyFront, e], [h.bodyFront + h.bodyGap, e]];
+  const body: HingeHole[] = pts.map(([dist, along], k) => ({ center: Q(dist, along), dir: into, d: h.bodyD, depth: h.bodyDepth, id: `${tag}:p${k}`, kind: 'hinge-plate' }));
+  return { door, body };
+}
+/** PanelEngine son geçişte sorar: bu panelin (kapak ya da menteşe taşıyan parça) menteşe delikleri. */
+export function hingeHoleCuttersFor(panel: { parameters?: Record<string, unknown> }, st: St = useAppStore.getState()): HoleCutter[] {
+  const pp = panel.parameters as { parentShapeId?: string; virtualFaceId?: string } | undefined;
+  if (!pp?.parentShapeId || !pp.virtualFaceId || !st.doorGroups.length || !st.hinges.length) return [];
+  const out: HoleCutter[] = [];
+  for (const d of bodyHinges(pp.parentShapeId, st)) {
+    if (d.off || d.error || !d.hinge || !d.mount) continue;
+    const isDoor = d.vfId === pp.virtualFaceId, isHost = d.mount.vfId === pp.virtualFaceId;
+    if (!isDoor && !isHost) continue;
+    for (const it of d.items) {
+      const hs = hingeHolesAt(d, it);
+      for (const x of isDoor ? hs.door : hs.body) out.push(holeCutterOf({ center: x.center, dir: x.dir, radius: Math.max(0.25, x.d / 2), depth: Math.max(0.5, x.depth) }, [0, 0, 0], `hg:${x.id}`,
+        { kind: x.kind, doorGroupId: d.groupId, leafId: d.leafId, hingeId: d.hinge.id, soft: it.soft }));
+    }
+  }
+  return out;
+}
+/** Gövdenin bütün menteşe deliklerinin imzası: değişince yalnız deliği değişen paneller yeniden üretilir. */
+function holeSig(shapeId: string, st: St): string {
+  const parts: string[] = [];
+  for (const d of bodyHinges(shapeId, st)) {
+    if (d.off || d.error || !d.hinge || !d.mount) continue;
+    for (const it of d.items) { const hs = hingeHolesAt(d, it); for (const x of [...hs.door, ...hs.body]) parts.push(`${x.center.map(round1).join(',')}/${x.d}/${x.depth}`); }
+  }
+  return parts.join(';');
+}
+/* YENİLEME: menteşeyi etkileyen bir şey değişince (kapak ağacı / tipi, kapak özelinde ayar, kütüphanedeki menteşe ya da set) delikleri değişen
+   gövdelerin YALNIZ o panelleri yeniden üretilir. Kapak geometrisini değiştiren işlemler zaten gövdeyi üretir (delikler orada gelir); burası
+   üretim tetiklemeyen değişiklikleri (tip, set seçimi, kütüphane) yakalar. Atölye / örnek kasa kurulurken (sahne kenarda) dokunulmaz. */
+const _sigs = new Map<string, string>();
+let _queued = false;
+function refreshHingeHoles(): void {
+  _queued = false;
+  const st = useAppStore.getState();
+  if (st.drawerEdit || st.drawerSampleBusy) return;
+  const bodies = new Set(st.doorGroups.map(g => g.shapeId));
+  for (const id of [..._sigs.keys()]) if (!bodies.has(id)) _sigs.delete(id);
+  for (const id of bodies) {
+    if (!shapeById(id, st.shapes)) continue;
+    const sig = holeSig(id, st);
+    if (sig === (_sigs.get(id) ?? '')) continue;
+    _sigs.set(id, sig);
+    void requestRebuild(id, { connectorsOnly: true }).catch(e => console.warn('[YAGO][MENTEŞE] delikler yenilenemedi:', e));
+  }
+}
+useAppStore.subscribe((st, prev) => {
+  if (_queued || (st.doorGroups === prev.doorGroups && st.hinges === prev.hinges && st.hingeSets === prev.hingeSets)) return;
+  _queued = true;
+  setTimeout(refreshHingeHoles, 260);
+});
+
+// ═════════════════════════════════════════ 5. KAPAK ÖZELİNDE AYAR ═════════════════════════════════════════
+/** Kapak grubunun seti: kimlik · `null` = menteşe yok · `undefined` = kütüphanenin varsayılanı. */
+export function setDoorHingeSet(groupId: string, id: string | null | undefined): void {
+  const st = useAppStore.getState(), g = st.doorGroups.find(x => x.id === groupId); if (!g || g.hingeSetId === id) return;
+  const next = { ...g }; if (id === undefined) delete next.hingeSetId; else next.hingeSetId = id;
+  useAppStore.setState({ doorGroups: st.doorGroups.map(x => (x.id === groupId ? next : x)) });
+}
+function writeSpec(groupId: string, key: string, fn: (s: DoorHingeSpec) => DoorHingeSpec | null): void {
+  const st = useAppStore.getState(), g = st.doorGroups.find(x => x.id === groupId); if (!g) return;
+  const map = { ...(g.hinges ?? {}) }, next = fn({ ...(map[key] ?? {}) });
+  const empty = !next || (next.kind == null && next.hingeId == null && next.count == null && !next.pos?.some(Boolean) && next.soft == null && !next.off);
+  if (empty) delete map[key]; else map[key] = next!;
+  st.updateDoorGroup(groupId, { hinges: Object.keys(map).length ? map : undefined });
+}
+/** Kapağın elle ayarını siler: tür, menteşe, adet, yerler ve frenli yeniden setten gelir. */
+export const resetDoorHinge = (d: Pick<HingeDoor, 'groupId' | 'key'>): void => writeSpec(d.groupId, d.key, () => null);
+export const setDoorHingeOff = (d: Pick<HingeDoor, 'groupId' | 'key'>, off: boolean): void => writeSpec(d.groupId, d.key, s => ({ ...s, off: off || undefined }));
+/** Tür (null = kendiliğinden, bini durumundan). Elle seçilmiş menteşe türle uyuşmuyorsa bırakılır. */
+export function setDoorHingeKind(d: Pick<HingeDoor, 'groupId' | 'key'>, kind: HingeKind | null): void {
+  writeSpec(d.groupId, d.key, s => {
+    const h = s.hingeId ? useAppStore.getState().hinges.find(x => x.id === s.hingeId) : undefined;
+    return { ...s, kind: kind ?? undefined, hingeId: h && kind && h.kind !== kind ? undefined : s.hingeId };
+  });
+}
+/** Menteşe (null = setin o türe verdiği). */
+export const setDoorHingeModel = (d: Pick<HingeDoor, 'groupId' | 'key'>, hingeId: string | null): void => writeSpec(d.groupId, d.key, s => ({ ...s, hingeId: hingeId ?? undefined }));
+/** Kapak özelinde bir menteşe ayarı yazılırken o anki düzen (adet · elle yerler · frenli) kayda alınır: sonradan boy aralığı değişse de elle
+ *  verilen ayar hangi menteşeye aitse onda kalır. */
+const frozen = (d: HingeDoor): Required<Pick<DoorHingeSpec, 'count' | 'pos' | 'soft'>> => ({ count: d.items.length, pos: d.items.map(i => i.spot), soft: d.items.map(i => i.soft) });
+export function setDoorHingeCount(d: HingeDoor, n: number): void {
+  const count = Math.max(1, Math.min(HINGE_MAX, Math.round(n))), f = frozen(d);
+  if (count === f.count && d.spec?.count != null) return;
+  // Uçlardaki elle yerler uçlarda kalır; aradakiler yeniden eşit dağılır. Frenli: uçlar korunur, yeni gelenler frensiz.
+  const pos: Array<HingeSpot | null> = Array.from({ length: count }, (_, i) => (i === 0 ? f.pos[0] : i === count - 1 && f.count > 1 ? f.pos[f.count - 1] : null));
+  const soft = Array.from({ length: count }, (_, i) => (i === 0 ? f.soft[0] : i === count - 1 ? f.soft[f.count - 1] : f.soft[i] ?? false) ?? true);
+  writeSpec(d.groupId, d.key, s => ({ ...s, count, pos: pos.some(Boolean) ? pos : undefined, soft }));
+}
+/** Menteşenin yeri: `spot` null = yeniden kendiliğinden. Değer kapağın içinde tutulur (kenardan en az 20 mm). */
+export function setDoorHingeSpot(d: HingeDoor, i: number, spot: HingeSpot | null): void {
+  const f = frozen(d), pos = [...f.pos];
+  pos[i] = spot ? { e: spot.e, d: round1(Math.max(20, Math.min(d.length - 20, spot.d))) } : null;
+  writeSpec(d.groupId, d.key, s => ({ ...s, count: f.count, soft: s.soft ?? f.soft, pos: pos.some(Boolean) ? pos : undefined }));
+}
+export function setDoorHingeSoft(d: HingeDoor, i: number | 'all', on: boolean): void {
+  const f = frozen(d), soft = i === 'all' ? f.soft.map(() => on) : f.soft.map((v, k) => (k === i ? on : v));
+  writeSpec(d.groupId, d.key, s => ({ ...s, count: f.count, pos: s.pos, soft }));
+}
+/** Menteşe panelini aç (kapak kartının yanında). `pick` verilmezse ilk menteşeli kapak. */
+export function openHingePanel(g: Pick<DoorGroup, 'id' | 'shapeId'>, label?: string, pick?: string | null): void {
+  const st = useAppStore.getState(), doors = groupHinges(g, st);
+  st.setHingeFit({ shapeId: g.shapeId, groupId: g.id, label, pick: pick ?? doors.find(d => !d.off)?.key ?? doors[0]?.key ?? null });
+}
+
+// ═════════════════════════════════════════ 6. TEMSİLİ MODEL ═════════════════════════════════════════
+/* Menteşe çerçevesi (plan = X–Z): orijin tas merkezi, kapağın İÇ yüzünde · +X menteşe kenarına (kapağın dışına) · +Z dolabın içine · Y kenar
+   boyunca. Kapak Z ∈ [−T, 0], X ≤ cupEdge. Parçalar plan çokgenleridir, Y'de uzatılır (tas hariç: Z ekseninde silindir).
+   Taban ve kol, bağlantı yüzünün (F: başvuru noktası · d: "önden mesafe" yönü · n: yüzün dışı) üzerinde kurulur; aynı tarif gerçek kapakta
+   (`hingeCtxOf`) ve temsili kurulumda (`hingeRep`) kullanılır. Örnek DWG'lerdeki gibi: tas + kulaklı flanş · kol · kanatlı / "I" taban; delik ve
+   vida çizilmez. Frenli menteşede kolun üstünde piston durur. */
+export interface HingeCtx { mode: 'side' | 'back' | 'corner'; F: P2; d: P2; n: P2; soft: boolean }
+export interface HingePart { key: string; tone: 'metal' | 'dark' | 'soft'; poly: P2[]; y: P2; /** tas: Z ekseninde silindir */ cup?: { r: number; z0: number; z1: number } }
+export function hingeParts(h: Hinge, c: HingeCtx): HingePart[] {
+  const wide = h.kind === 'wide', pt = wide ? 11.5 : 6.6, aT = wide ? 24 : 15, hw = wide ? 12.5 : 8, dd = Math.max(3, h.cupDepth - 3), bf = h.bodyFront;
+  const P = (s: number, o: number): P2 => [c.F[0] + c.d[0] * s + c.n[0] * o, c.F[1] + c.d[1] * s + c.n[1] * o];
+  const quad = (s0: number, s1: number, o0: number, o1: number): P2[] => [P(s0, o0), P(s1, o0), P(s1, o1), P(s0, o1)];
+  const out: HingePart[] = [];
+  // TAS + flanş (vida kulakları flanşın iki ucunda)
+  out.push({ key: 'cup', tone: 'metal', poly: [[-h.cupD / 2, -h.cupDepth], [h.cupD / 2, -h.cupDepth], [h.cupD / 2, 0], [-h.cupD / 2, 0]], y: [0, 0], cup: { r: h.cupD / 2 - 0.4, z0: -h.cupDepth + 0.4, z1: 0.3 } });
+  const fx0 = Math.min(-9, -h.screwOff - 7.5), fx1 = Math.max(9, 7.5 - h.screwOff, Math.min(13, h.cupD / 2 - 4));
+  out.push({ key: 'flange', tone: 'metal', poly: [[fx0, 0], [fx1, 0], [fx1, 1.8], [fx0, 1.8]], y: [-(h.screwGap / 2 + 6.5), h.screwGap / 2 + 6.5] });
+  // TABAN: kanatlı = gövde + iki yana kanat (delikler üst üste) · "I" = tek şerit (delikler art arda)
+  if (h.plate === 'cross') {
+    out.push({ key: 'plate', tone: 'dark', poly: quad(bf - 21, bf + 22, 0, pt), y: [-8.5, 8.5] });
+    out.push({ key: 'wing', tone: 'dark', poly: quad(bf - 13, bf + 13, 0, 2.6), y: [-(h.bodyGap / 2 + 10.5), h.bodyGap / 2 + 10.5] });
+  } else out.push({ key: 'plate', tone: 'dark', poly: quad(bf - 11, bf + h.bodyGap + 11, 0, pt), y: [-9, 9] });
+  // KOL: tasın içinden çıkar, tabanın üstünde biter
+  const s1 = bf + (h.plate === 'inline' ? h.bodyGap + 8 : 34);
+  let arm: P2[];
+  if (c.mode === 'back') {
+    const z0 = c.F[1] + pt, z1 = z0 + aT;
+    arm = [P(s1, pt), P(s1, pt + aT), [-2, z1], [-8, z1 - 6], [-8, -dd], [8, -dd], [8, z0]];
+  } else if (c.mode === 'corner') {
+    const zt = Math.max(4, c.F[1] + 6), xa = c.F[0] + pt;
+    arm = [[-8, -dd], [8, -dd], [8, zt], [xa, zt], P(s1, pt), P(s1, pt + aT), [xa + aT, zt + 13], [-8, zt + 13]];
+  } else {
+    const s0 = Math.max(Math.min(bf - 30, 7), c.d[1] > 0.05 ? (7 - c.F[1]) / c.d[1] : 7);
+    arm = [P(s1, pt), P(s1, pt + aT), P(s0, pt + aT), [-8, 3], [-8, -dd], [8, -dd], [8, 3], P(s0, pt)];
+    if (wide) out.push({ key: 'knuckle', tone: 'metal', poly: quad(s0 - 1, s0 + 30, pt + aT, pt + aT + 13), y: [-9.5, 9.5] });
+  }
+  out.push({ key: 'arm', tone: 'metal', poly: arm, y: [-hw, hw] });
+  // FRENLİ: kolun üstünde piston · frensiz: ince kapak
+  const o0 = pt + aT + (wide && c.mode === 'side' ? 13 : 0);
+  if (c.soft) out.push({ key: 'damper', tone: 'soft', poly: quad(bf - 14, bf + 16, o0, o0 + 6), y: [-4.8, 4.8] });
+  else out.push({ key: 'cap', tone: 'dark', poly: quad(bf - 6, bf + 20, o0, o0 + 1.2), y: [-5.5, 5.5] });
+  return out;
+}
+/** Gerçek kapaktaki menteşenin çerçevesi (bağlantı yüzü menteşe çerçevesine taşınır). */
+export function hingeCtxOf(d: HingeDoor, soft: boolean): HingeCtx | null {
+  const h = d.hinge, m = d.mount; if (!h || !m) return null;
+  const X = (c: number) => -d.ws * (c - d.edge) + h.cupEdge, Z = (c: number) => -d.ns * (c - d.inner);
+  if (m.mode === 'side') return { mode: 'side', F: [X(m.face.coord), Z(m.dep.ref)], d: [0, 1], n: [-1, 0], soft };
+  if (m.mode === 'back') return { mode: 'back', F: [X(m.dep.ref), Z(m.face.coord)], d: [1, 0], n: [0, 1], soft };
+  return { mode: 'corner', F: [X(m.face.coord), Z(m.dep.ref)], d: [0, -1], n: [1, 0], soft };
+}
+/** Menteşe çerçevesi → gövde-yerel matris (16 sayı): X = menteşe kenarına, Y = kenar boyunca, Z = dolabın içine; orijin tas merkezi. */
+export function hingeMatrix(d: HingeDoor, it: Pick<HingeItem, 'at'>): number[] {
+  const h = d.hinge, o: Vec3 = [0, 0, 0], ex: Vec3 = [0, 0, 0], ey: Vec3 = [0, 0, 0], ez: Vec3 = [0, 0, 0];
+  o[d.na] = d.inner; o[d.wa] = d.edge + d.ws * (h?.cupEdge ?? 22.5); o[d.ea] = d.box.min[d.ea] + it.at;
+  ex[d.wa] = -d.ws; ey[d.ea] = 1; ez[d.na] = -d.ns;
+  return new THREE.Matrix4().makeBasis(new THREE.Vector3(...ex), new THREE.Vector3(...ey), new THREE.Vector3(...ez)).setPosition(o[0], o[1], o[2]).toArray();
+}
+/** Plan çokgeni Y'de uzatılmış katı (düz yüzlü; sahnede iki yüzlü malzemeyle çizilir — aynalı yerleşimde de doğru görünür). */
+export function hingePrism(poly: P2[], y0: number, y1: number): THREE.BufferGeometry {
+  const tris = THREE.ShapeUtils.triangulateShape(poly.map(p => new THREE.Vector2(p[0], p[1])), []), v: number[] = [];
+  const put = (p: P2, y: number) => v.push(p[0], y, p[1]);
+  for (const t of tris) { put(poly[t[0]], y1); put(poly[t[1]], y1); put(poly[t[2]], y1); put(poly[t[2]], y0); put(poly[t[1]], y0); put(poly[t[0]], y0); }
+  for (let i = 0; i < poly.length; i++) {
+    const a = poly[i], b = poly[(i + 1) % poly.length];
+    put(a, y0); put(b, y0); put(b, y1); put(a, y0); put(b, y1); put(a, y1);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(v, 3));
+  g.computeVertexNormals();
+  return g;
+}
+export interface HingeMesh { metal: THREE.BufferGeometry | null; dark: THREE.BufferGeometry | null; soft: THREE.BufferGeometry | null }
+const _meshes = new Map<string, HingeMesh>();
+/** Menteşenin ağı (ton başına birleşik; menteşe çerçevesinde). Aynı menteşe + aynı bağlantı tek kez kurulur. */
+export function hingeMesh(h: Hinge, c: HingeCtx): HingeMesh {
+  const key = JSON.stringify([h.kind, h.cupEdge, h.cupD, h.cupDepth, h.screwOff, h.screwGap, h.plate, h.bodyFront, h.bodyGap, c.mode, c.F.map(round1), c.d.map(x => x.toFixed(3)), c.n.map(x => x.toFixed(3)), c.soft]);
+  const hit = _meshes.get(key); if (hit) return hit;
+  const by: Record<HingePart['tone'], THREE.BufferGeometry[]> = { metal: [], dark: [], soft: [] };
+  for (const p of hingeParts(h, c)) {
+    if (p.cup) {
+      const g = new THREE.CylinderGeometry(p.cup.r, p.cup.r, p.cup.z1 - p.cup.z0, 28).toNonIndexed();
+      g.rotateX(Math.PI / 2); g.translate(0, 0, (p.cup.z0 + p.cup.z1) / 2); g.deleteAttribute('uv');
+      by[p.tone].push(g);
+    } else by[p.tone].push(hingePrism(p.poly, p.y[0], p.y[1]));
+  }
+  const join = (l: THREE.BufferGeometry[]) => (l.length ? mergeGeometries(l, false) : null);
+  const mesh: HingeMesh = { metal: join(by.metal), dark: join(by.dark), soft: join(by.soft) };
+  if (_meshes.size > 160) _meshes.clear();
+  _meshes.set(key, mesh);
+  return mesh;
+}
+/** TEMSİLİ KURULUM (menteşe ayarı, tür resimleri): türün tipik durumu — 18 mm kapak + bağlandığı 18 mm parça, plan çokgenleri menteşe çerçevesinde. */
+export interface HingeRep { ctx: HingeCtx; door: P2[]; host: P2[]; hostIsDoor: boolean; /** bağlandığı parçanın "önden mesafe"nin ölçüldüğü çizgisi */ ref: P2; T: number; t: number }
+export function hingeRep(h: Pick<Hinge, 'kind' | 'cupEdge'>, soft = false, T = 18, t = 18): HingeRep {
+  const ce = h.cupEdge, door: P2[] = [[ce - 170, -T], [ce, -T], [ce, 0], [ce - 170, 0]], D = 150;
+  const rect = (x0: number, x1: number, z0: number, z1: number): P2[] => [[x0, z0], [x1, z0], [x1, z1], [x0, z1]];
+  if (h.kind === 'blind') {
+    const xe = ce + 1.5;
+    return { ctx: { mode: 'back', F: [xe, 0], d: [1, 0], n: [0, 1], soft }, door, host: rect(xe, xe + D, -T, 0), hostIsDoor: false, ref: [xe, 0], T, t };
+  }
+  if (h.kind === 'fold') {
+    const x0 = ce + 1.5, ze = -T - 1.5;
+    return { ctx: { mode: 'corner', F: [x0 + t, ze], d: [0, -1], n: [1, 0], soft }, door, host: rect(x0, x0 + t, ze - D, ze), hostIsDoor: true, ref: [x0 + t, ze], T, t };
+  }
+  if (h.kind === 'angled') {
+    const a = Math.PI / 4, d: P2 = [Math.sin(a), Math.cos(a)], n: P2 = [-Math.cos(a), Math.sin(a)], F: P2 = [ce - 3, 2];
+    const Q = (s: number, o: number): P2 => [F[0] + d[0] * s + n[0] * o, F[1] + d[1] * s + n[1] * o];
+    return { ctx: { mode: 'side', F, d, n, soft }, door, host: [Q(0, 0), Q(D, 0), Q(D, -t), Q(0, -t)], hostIsDoor: false, ref: F, T, t };
+  }
+  const ov = h.kind === 'half' ? 7.5 : h.kind === 'inset' ? -1.5 : 16.5, xf = ce - ov, inset = h.kind === 'inset', z0 = inset ? -T : 1.5;
+  // Yarım binide dikmenin öbür yarısını komşu kapak örter (resimde soluk çizilir — HingeArt).
+  return { ctx: { mode: 'side', F: [xf, inset ? 0 : z0], d: [0, 1], n: [-1, 0], soft }, door, host: rect(xf, xf + t, z0, z0 + D), hostIsDoor: false, ref: [xf, inset ? 0 : z0], T, t };
+}
