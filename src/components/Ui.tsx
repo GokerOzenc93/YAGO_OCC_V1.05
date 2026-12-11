@@ -123,15 +123,109 @@ const RAIL_BADGE: React.CSSProperties = {
   position: 'absolute', top: '-6px', right: '-11px', minWidth: '13px', height: '13px', padding: '0 3px', borderRadius: '99px', fontSize: '8px',
   fontWeight: 700, lineHeight: '13px', textAlign: 'center', fontVariantNumeric: 'tabular-nums', color: '#fff',
 };
-// Etkin işaret çubuğu — rayın sol kenarına oturur.
+// Etkin işaret çubuğu — rayın sol kenarına oturur (ray kendi içinde kaydığı için kenarın İÇİNDE kalır; dışarı taşan kısım kırpılırdı).
 const RAIL_MARK: React.CSSProperties = {
-  position: 'absolute', left: '-5px', top: '9px', bottom: '9px', width: '2px', borderRadius: '0 2px 2px 0', background: '#ea580c',
+  position: 'absolute', left: '-2px', top: '9px', bottom: '9px', width: '2px', borderRadius: '0 2px 2px 0', background: '#ea580c',
   transition: 'opacity 0.15s', pointerEvents: 'none',
 };
 const RAIL_STYLE: React.CSSProperties = {
-  position: 'relative', zIndex: 2, width: `${RAIL_W}px`, flexShrink: 0, alignSelf: 'stretch', display: 'flex', flexDirection: 'column',
-  alignItems: 'center', gap: '2px', padding: '8px 0', background: '#f3f0ea', borderRight: '1px solid rgba(60,50,40,0.10)',
-  boxShadow: 'inset -1px 0 0 rgba(255,255,255,0.7)', fontFamily: UI_FONT,
+  position: 'relative', zIndex: 2, width: `${RAIL_W}px`, flexShrink: 0, alignSelf: 'stretch', display: 'flex', flexDirection: 'column', minHeight: 0, overflow: 'hidden',
+  background: '#f3f0ea', borderRight: '1px solid rgba(60,50,40,0.10)', boxShadow: 'inset -1px 0 0 rgba(255,255,255,0.7)', fontFamily: UI_FONT,
+};
+/* RAY KAYDIRICI — düğmeler ekrana sığmayınca ray kendi içinde kayar (kaydırma çubuğu yok):
+   · üstte / altta OK belirir: tık = bir "sayfa" yumuşak kayar, basılı tutunca akar; tekerlek ve dokunma da çalışır
+   · kayan uçta düğmeler solarak kaybolur (maske); sağ kenardaki ince turuncu çizgi nerede olunduğunu gösterir
+   · etkin düğme (sekme / kategori değişince) görünür alana getirilir. Her şey sığıyorsa hiçbiri görünmez. */
+const RAIL_FADE = 38, RAIL_ARROW_H = 30;
+const RAIL_SCROLL: React.CSSProperties = {
+  flex: 1, minHeight: 0, width: '100%', overflowY: 'auto', overflowX: 'hidden', overscrollBehavior: 'contain',
+};
+const RAIL_INNER: React.CSSProperties = { display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '2px', padding: '8px 0' };
+const RailArrow: React.FC<{ dir: -1 | 1; show: boolean; onPage: () => void; onFlow: (on: boolean) => void; onWheel: (dy: number) => void }> = ({ dir, show, onPage, onFlow, onWheel }) => {
+  const [hov, hoverProps] = useHover();
+  const timer = useRef(0), flowing = useRef(false);
+  const end = (page: boolean) => {
+    window.clearTimeout(timer.current);
+    if (flowing.current) { flowing.current = false; onFlow(false); } else if (page) onPage();
+  };
+  useEffect(() => () => window.clearTimeout(timer.current), []);
+  return (
+    <div onWheel={e => onWheel(e.deltaY)} style={{
+      position: 'absolute', left: 0, right: 0, [dir < 0 ? 'top' : 'bottom']: 0, height: `${RAIL_ARROW_H}px`, display: 'flex', alignItems: 'center', justifyContent: 'center',
+      zIndex: 3, pointerEvents: show ? 'auto' : 'none', opacity: show ? 1 : 0, transform: show ? 'none' : `translateY(${dir * 8}px)`,
+      transition: 'opacity 0.2s, transform 0.24s cubic-bezier(.2,.8,.2,1)',
+    }}>
+      <button type="button" tabIndex={show ? 0 : -1} aria-label={dir < 0 ? 'Scroll the tools up' : 'Scroll the tools down'} title={dir < 0 ? 'More tools above — click, or hold to keep scrolling' : 'More tools below — click, or hold to keep scrolling'}
+        data-rail-arrow={dir < 0 ? 'up' : 'down'} {...hoverProps}
+        onPointerDown={e => { e.preventDefault(); window.clearTimeout(timer.current); timer.current = window.setTimeout(() => { flowing.current = true; onFlow(true); }, 280); }}
+        onPointerUp={() => end(true)} onPointerLeave={() => end(false)} onPointerCancel={() => end(false)}
+        onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onPage(); } }}
+        style={{
+          width: '34px', height: '20px', padding: 0, borderRadius: '99px', border: 'none', outline: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center',
+          background: hov ? '#ffffff' : 'rgba(255,255,255,0.92)', color: hov ? '#ea580c' : '#57534e',
+          boxShadow: hov ? '0 0 0 1px rgba(234,88,12,0.45), 0 4px 10px -3px rgba(234,88,12,0.35)' : '0 0 0 1px rgba(60,50,40,0.14), 0 3px 8px -3px rgba(40,30,20,0.28)',
+          transition: 'background 0.14s, color 0.14s, box-shadow 0.16s',
+        }}>
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.6} strokeLinecap="round" strokeLinejoin="round"
+          className={show ? 'yago-rail-nudge' : undefined} style={{ ['--nudge' as string]: `${dir * 2}px` }}>
+          <path d={dir < 0 ? 'M6 15l6-6 6 6' : 'M6 9l6 6 6-6'} />
+        </svg>
+      </button>
+    </div>
+  );
+};
+const RailScroller: React.FC<{ children: React.ReactNode; /** değişince etkin düğme görünür alana getirilir */ watch: string }> = ({ children, watch }) => {
+  const ref = useRef<HTMLDivElement>(null), inner = useRef<HTMLDivElement>(null), flow = useRef(0);
+  const [s, setS] = useState({ up: false, down: false, top: 0, size: 1 });
+  const measure = useCallback(() => {
+    const el = ref.current; if (!el) return;
+    const max = el.scrollHeight - el.clientHeight, over = max > 2;
+    const n = { up: over && el.scrollTop > 2, down: over && el.scrollTop < max - 2, top: over ? el.scrollTop / el.scrollHeight : 0, size: over ? el.clientHeight / el.scrollHeight : 1 };
+    setS(p => (p.up === n.up && p.down === n.down && Math.abs(p.top - n.top) < 0.002 && Math.abs(p.size - n.size) < 0.002 ? p : n));
+  }, []);
+  useEffect(() => {
+    const el = ref.current; if (!el) return;
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el); if (inner.current) ro.observe(inner.current);
+    return () => { ro.disconnect(); cancelAnimationFrame(flow.current); };
+  }, [measure]);
+  // Etkin düğme ok bölgesinin altında / görünür alanın dışında kaldıysa ortaya yakın bir yere getirilir.
+  const lastTab = useRef('');
+  useEffect(() => {
+    const el = ref.current, on = el?.querySelector<HTMLElement>('button[aria-pressed="true"]'), tabName = watch.split(':')[0];
+    // Sekme değişti: yeni sekmenin araçları baştan gösterilir (önceki sekmenin kaydırması taşınmaz).
+    if (el && lastTab.current !== tabName) { lastTab.current = tabName; el.scrollTop = 0; }
+    measure();
+    if (!el || !on || el.scrollHeight - el.clientHeight <= 2) return;
+    const a = on.offsetTop - el.scrollTop, b = a + on.offsetHeight;
+    if (a < RAIL_ARROW_H || b > el.clientHeight - RAIL_ARROW_H) el.scrollTo({ top: on.offsetTop - (el.clientHeight - on.offsetHeight) / 2, behavior: 'smooth' });
+  }, [watch, measure]);
+  const page = (dir: -1 | 1) => { const el = ref.current; if (el) el.scrollBy({ top: dir * Math.max(110, el.clientHeight - 2 * RAIL_ARROW_H - 56), behavior: 'smooth' }); };
+  const setFlow = (dir: -1 | 1, on: boolean) => {
+    cancelAnimationFrame(flow.current);
+    if (!on) return;
+    let last = performance.now();
+    const tick = (t: number) => {
+      const el = ref.current; if (!el) return;
+      el.scrollTop += dir * Math.min(40, (t - last) * 0.55); last = t;
+      flow.current = requestAnimationFrame(tick);
+    };
+    flow.current = requestAnimationFrame(tick);
+  };
+  // Okun üstünde çevrilen tekerlek de rayı kaydırır (ok kaydırılan alanın çocuğu değil).
+  const wheel = (dy: number) => { if (ref.current) ref.current.scrollTop += dy; };
+  const mask = `linear-gradient(to bottom, ${s.up ? `transparent 0, #000 ${RAIL_FADE}px` : '#000 0'}, ${s.down ? `#000 calc(100% - ${RAIL_FADE}px), transparent 100%` : '#000 100%'})`;
+  return (
+    <div className="yago-rail" style={RAIL_STYLE} data-rail-overflow={s.size < 1 ? '1' : '0'}>
+      <div ref={ref} className="yago-rail-scroll" onScroll={measure} style={{ ...RAIL_SCROLL, maskImage: mask, WebkitMaskImage: mask }}>
+        <div ref={inner} style={RAIL_INNER}>{children}</div>
+      </div>
+      <RailArrow dir={-1} show={s.up} onPage={() => page(-1)} onFlow={on => setFlow(-1, on)} onWheel={wheel} />
+      <RailArrow dir={1} show={s.down} onPage={() => page(1)} onFlow={on => setFlow(1, on)} onWheel={wheel} />
+      {s.size < 1 && <div className="yago-rail-pos" style={{ top: `calc(${RAIL_ARROW_H}px + (100% - ${2 * RAIL_ARROW_H}px) * ${s.top})`, height: `calc((100% - ${2 * RAIL_ARROW_H}px) * ${s.size})` }} />}
+    </div>
+  );
 };
 
 const RAIL_CAP: React.CSSProperties = {
@@ -233,12 +327,13 @@ export const SidebarRail: React.FC<{ activeTab: SidebarTab; hasShape: boolean }>
         <RailTool {...t} passive={(needShape && !hasShape) || !!disabled} />
       </React.Fragment>
     )) : null;
+  const active = (activeTab === 'parameters' ? params : activeTab === 'assembly' ? panels : accessories).find(t => t.active)?.key ?? '';
   return (
-    <div className="yago-rail" style={RAIL_STYLE}>
+    <RailScroller watch={`${activeTab}:${active}`}>
       {group(params, 'parameters')}
       {group(panels, 'assembly')}
       {group(accessories, 'accessories', false)}
-    </div>
+    </RailScroller>
   );
 };
 
@@ -517,7 +612,7 @@ function useModeGuide(): SceneToolStatus | null {
     keys: [gk('Shift + click', 'add / remove one'), ...exit] };
   // Menteşe: kapak kartının yanında açılan panel — karttaki "Hinges" şeridinden açılır.
   if (s.hingeFit) return { label: 'Hinges', type: null, steps: ['Set', 'Door by door'], step: s.hingeFit.pick ? 1 : 0,
-    text: 'Hinge panel — choose the set for these doors; pick a door to change its hinge, count or places · click a hinge in the picture: soft-close / plain', keys: exit };
+    text: 'Hinges — pick a door · Even: type a ± offset beside a hinge · By gaps: type the gaps, the badge pins / locks · click a hinge: soft-close / plain', keys: exit };
   if (s.quickBodyMode) return { label: 'Quick body', type: null, steps: ['Settings', 'Apply'], step: 0,
     text: 'Choose the corner joints, base and back on the left, then Apply', keys: exit };
   return null;
@@ -1176,6 +1271,18 @@ const EmptyState: React.FC<{ icon: React.ReactNode; title: string; description: 
 const SIDEBAR_CSS = `
 @keyframes ls-glow-in { from { opacity: 0; } to { opacity: 1; } }
 @keyframes ls-empty-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); } }
+/* Sol araç rayı kendi içinde kayar: yerli kaydırma çubuğu gizli (oklar + konum çizgisi var). */
+.yago-rail-scroll { scrollbar-width: none; -ms-overflow-style: none; }
+.yago-rail-scroll::-webkit-scrollbar { display: none; }
+.yago-rail-pos { position: absolute; right: 1px; width: 2px; border-radius: 2px; background: #ea580c; opacity: 0.28; pointer-events: none; z-index: 2;
+  transition: opacity 0.2s, top 0.08s linear; }
+.yago-rail:hover .yago-rail-pos { opacity: 0.8; }
+@keyframes yagoRailNudge { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(var(--nudge, 2px)); } }
+.yago-rail-nudge { animation: yagoRailNudge 1.5s ease-in-out infinite; }
+/* Menteşe dizilim tahtasındaki çip içi sayı girişi: çıplak, ortalı; rengi çipten gelir. */
+.bone-skin input[type="text"].yago-field.yago-chip-num { height: 20px !important; padding: 0 !important; font-size: 11.5px !important; color: inherit !important; text-align: center !important; }
+.bone-skin input[type="text"].yago-field.yago-chip-num:hover { background: transparent !important; }
+.bone-skin input[type="text"].yago-field.yago-chip-num:focus { background: transparent !important; }
 .custom-scrollbar::-webkit-scrollbar { width: 10px; }
 .custom-scrollbar::-webkit-scrollbar-track { background: transparent; }
 .custom-scrollbar::-webkit-scrollbar-thumb { background: rgba(60,50,40,0.18); border-radius: 99px; border: 2.5px solid transparent; background-clip: padding-box; }

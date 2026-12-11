@@ -6,24 +6,30 @@
                                    hangileri FRENLİ (kapı resminde menteşeye tık). Setler çoğaltılır; yıldızlı set kapakla kendiliğinden gelir.
    3) Kapak kartı               — "Hinges" şeridi (set · adet) + kartın SAĞINDAN açılan panel: set seçimi, kapak kapak tür / menteşe / adet /
                                    yerler / frenli. Değişiklik hemen sahnede görünür; delikler arkasından kesilir (yalnız değişen paneller).
-   Hepsi aynı resim dilini kullanır: turuncu dolu = frenli, içi boş = frensiz. */
+   Hepsi aynı resim dilini kullanır: turuncu dolu = frenli, içi boş = frensiz.
+   DİZİLİM TAHTASI (`HingeBoard`) set düzenleyicisinde ve kapak panelinde AYNIDIR: büyük kapak resmi, menteşe kenarının dışında aralık zinciri
+   (değerler çipin içinde yazılır), iki kip — Even (eşit; her menteşenin yanında ± sapma kutusu) · By gaps (aralıklar raf boşlukları gibi:
+   açık / pinli / kilitli). Sette boy aralığı başına ve TEMSİLİ bir kapak boyunda; kapak panelinde o kapağın gerçek boyunda. */
 import React, { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import * as THREE from 'three';
 import { Canvas } from '@react-three/fiber';
 import { OrbitControls } from '@react-three/drei';
-import { ArrowLeft, Check, ChevronRight, Copy, Minus, Pencil, Plus, RotateCcw, Star, Trash2, X } from 'lucide-react';
-import { type DoorGroup, type Hinge, type HingeFit, type HingeKind, type HingePlate, type HingeRange, type HingeSet, useAppStore, useStoreFields } from '../store';
+import { ArrowLeft, Check, ChevronRight, Copy, Lock, Minus, MoveHorizontal, MoveVertical, Pencil, Pin, Plus, RotateCcw, Star, Trash2, Unlock, X } from 'lucide-react';
+import { type DoorGroup, type GapSpec, type Hinge, type HingeFit, type HingeKind, type HingeLayoutMode, type HingePlate, type HingeRange, type HingeSet, useAppStore, useStoreFields } from '../store';
 import { Icon, UI_FONT, useEscapeOwner } from './Ui';
 import { CardAction, QbNum, QbSection, QbSwitch, unitTxt } from './Assembly';
-import { fmt1, stop } from './PanelSchematics';
+import { fmt1, parseNum, stop } from './PanelSchematics';
+import { round1 } from './Geometry';
+import { gapMode, passiveGapIndex } from './PanelGroupService';
 import { panelNameOf } from './ConnectorService';
 import { DOOR_TYPE_LABEL } from './DoorService';
 import {
-  HINGE_KINDS, HINGE_KIND_LABEL, HINGE_KIND_SUB, HINGE_MAX, HINGE_PLATE_LABEL, HINGE_PLATE_SUB, type HingeDoor, defaultHingeSet, deleteHinge, deleteHingeSet, duplicateHinge,
-  duplicateHingeSet, groupHinges, hingeMesh, hingeParts, hingePrism, hingeRangeLabel, hingeRep, hingeScreen, hingeSetSummary, hingeSetUseCount, hingeSpots, hingeSummary, hingeTotals,
-  hingeUseCount, hingeWithKind, newHinge, newHingeRange, newHingeSet, normalizeHinge, normalizeHingeSet, normalizeRanges, openHingePanel, resetDoorHinge, saveHinge, saveHingeSet,
-  setDefaultHingeSet, setDoorHingeCount, setDoorHingeKind, setDoorHingeModel, setDoorHingeOff, setDoorHingeSet, setDoorHingeSoft, setDoorHingeSpot, softDefault,
+  HINGE_GAP_MIN, HINGE_KINDS, HINGE_KIND_LABEL, HINGE_KIND_SUB, HINGE_MAX, HINGE_PLATE_LABEL, HINGE_PLATE_SUB, type HingeDoor, cycleDoorHingeGap, defaultHingeSet, deleteHinge,
+  deleteHingeSet, duplicateHinge, duplicateHingeSet, gapsFromSpots, groupHinges, hingeMesh, hingeParts, hingePrism, hingeRangeLabel, hingeRangePlan, hingeRangeRef, hingeRep, hingeScreen,
+  hingeSetSummary, hingeSetUseCount, hingeSummary, hingeTotals, hingeUseCount, hingeWithKind, newHinge, newHingeRange, newHingeSet, normalizeHinge, normalizeHingeSet, normalizeRanges,
+  openHingePanel, rangeWithCount, rangeWithDev, rangeWithGap, rangeWithGapMode, rangeWithMode, rangeWithRef, resetDoorHinge, saveHinge, saveHingeSet, setDefaultHingeSet, setDoorHingeCount,
+  setDoorHingeDev, setDoorHingeEnd, setDoorHingeGap, setDoorHingeKind, setDoorHingeMode, setDoorHingeModel, setDoorHingeOff, setDoorHingeSet, setDoorHingeSoft, softDefault,
 } from './HingeService';
 
 type P2 = [number, number];
@@ -84,6 +90,217 @@ const SoftLegend = () => (
     <span className="flex items-center gap-1"><SoftDot on={false} />plain</span>
   </div>
 );
+
+/* ───────── DİZİLİM TAHTASI (set düzenleyicisi + kapak paneli) ─────────
+   Büyük kapak resmi (önden): menteşeler kenarında numaralı (tık = frenli ↔ frensiz), kenarın DIŞINDA aralık zinciri. Değerler çiplerin içinde yazılır:
+     Even    — uç çipleri yazılır (uç mesafesi), aradakiler "eşit" (gri); her menteşenin yanında ± SAPMA kutusu (eşit yerinden kaç mm kaydı;
+               sapmalı menteşenin eşit yeri kesikli halkayla görünür).
+     By gaps — her aralık yazılır + kip düğmesi: açık → pinli → kilitli (raf boşluklarıyla aynı kural ve aynı simgeler); kalanı toplayan tek
+               açık aralık gri ve yazılamaz.
+   Çipler HTML'dir (resmin üstünde, piksel konumlu): dar aralıklarda birbirine binmemesi için kenar boyunca aralanır, ince çizgiyle yerine bağlanır. */
+interface BoardItem { i: number; at: number; soft: boolean; ok?: boolean; note?: string | null; dev: number; base: number }
+const CHIP_H = 22, GAP_W = 72, GAP_W_EVEN = 52, DEV_W = 50;
+/** Sıralı merkezleri en az `min` aralıkla [lo, hi] içine yerleştirir (ileri ve geri geçişin ortalaması: itme iki yana dağılır). */
+function spread(c: number[], min: number, lo: number, hi: number): number[] {
+  const n = c.length; if (!n) return [];
+  const m = n > 1 ? Math.min(min, (hi - lo) / (n - 1)) : 0, cl = (v: number) => Math.max(lo, Math.min(hi, v));
+  const f = c.map(cl), b = c.map(cl);
+  for (let i = 1; i < n; i++) f[i] = Math.max(f[i], f[i - 1] + m);
+  if (f[n - 1] > hi) { f[n - 1] = hi; for (let i = n - 2; i >= 0; i--) f[i] = Math.min(f[i], f[i + 1] - m); }
+  for (let i = n - 2; i >= 0; i--) b[i] = Math.min(b[i], b[i + 1] - m);
+  if (b[0] < lo) { b[0] = lo; for (let i = 1; i < n; i++) b[i] = Math.max(b[i], b[i - 1] + m); }
+  return f.map((v, i) => (v + b[i]) / 2);
+}
+/** Çip içi sayı girişi: Enter / odaktan çıkınca onaylar, Esc geri alır. `signed` = artıyı da yazar (+10). */
+function ChipNum({ value, onCommit, w, min, max, signed, title }: { value: number; onCommit: (v: number) => void; w: number; min: number; max: number; signed?: boolean; title?: string }) {
+  const [draft, setDraft] = useState<string | null>(null);
+  useEffect(() => { setDraft(null); }, [value]);
+  const commit = () => {
+    if (draft == null) return;
+    const v = parseNum(draft); setDraft(null);
+    if (!Number.isFinite(v)) return;
+    const c = round1(Math.min(max, Math.max(min, v)));
+    if (Math.abs(c - value) > 1e-6) onCommit(c);
+  };
+  return (
+    <input type="text" inputMode="decimal" title={title} value={draft ?? `${signed && value > 0 ? '+' : ''}${fmt1(value)}`} onChange={e => setDraft(e.target.value)} onBlur={commit}
+      onFocus={e => e.target.select()} onKeyDown={e => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); if (e.key === 'Escape') setDraft(null); }} onClick={stop}
+      className="yago-field yago-chip-num" style={{ width: w, minWidth: 0, flexShrink: 0, border: 'none', outline: 'none' }} />
+  );
+}
+const GAP_TONE = {
+  open: 'bg-white text-stone-800 ring-[#d6cfc3] hover:ring-[#b9b0a3] focus-within:ring-[#ea580c]',
+  hold: 'bg-[#fff7ed] text-[#9a3412] ring-[#fbbf24] focus-within:ring-[#ea580c]',
+  locked: 'bg-[#fff7ed] text-[#c2410c] ring-[#f97316] focus-within:ring-[#ea580c]',
+  passive: 'bg-[#f5f3ef] text-[#a8a29e] ring-[#e2dcd2]',
+} as const;
+const GAP_MODE_TITLE = {
+  open: 'Open — takes up what the other gaps leave and grows with the door. Click: pin',
+  hold: 'Pinned — keeps its value when other gaps are typed, still grows with the door (by ratio). Click: lock',
+  locked: 'Locked — stays this value on every door height. Click: open',
+} as const;
+/** Aralık kipi düğmesi — raf boşluklarındaki kilit rozetiyle aynı dil: açık (kilit açık) · pinli (raptiye) · kilitli (turuncu kilit). */
+function GapModeBtn({ mode, onClick, k }: { mode: 'open' | 'hold' | 'locked'; onClick: () => void; k: number }) {
+  const I = mode === 'locked' ? Lock : mode === 'hold' ? Pin : Unlock;
+  return (
+    <button type="button" data-gap-lock={k} title={GAP_MODE_TITLE[mode]} onClick={e => { stop(e); onClick(); }}
+      className={`shrink-0 w-[18px] h-[18px] rounded-full flex items-center justify-center transition-transform hover:scale-110 ${mode === 'locked' ? 'bg-[#ea580c] text-white'
+        : mode === 'hold' ? 'bg-white text-[#9a3412] ring-1 ring-[#f59e0b]' : 'bg-white text-[#8c8378] ring-1 ring-[#d6cfc3] hover:text-stone-700'}`}>
+      <I size={10} strokeWidth={2.4} />
+    </button>
+  );
+}
+function HingeBoard({ length, width, side, flip = false, items, mode, gaps, ends, maxLen, minWide = 104, maxWide = 170, caption, onSoft, onDev, onGap, onGapMode, onEnd, name }: {
+  /** kenar boyu · kapak genişliği (mm) */ length: number; width: number; /** menteşe kenarı ekranda nerede · yatay kenarda ölçü ters mi akıyor */ side: 'L' | 'R' | 'T' | 'B'; flip?: boolean;
+  items: BoardItem[]; mode: HingeLayoutMode; /** zincir: alt (sol) uçtan üst (sağ) uca */ gaps: GapSpec[]; /** uç adları: [alt / sol, üst / sağ] */ ends: [string, string];
+  /** kenarın ekrandaki boyu (px) · kapak genişliğinin sınırları (px) */ maxLen: number; minWide?: number; maxWide?: number; caption?: string; name: string;
+  onSoft: (i: number) => void; onDev: (i: number, v: number) => void; onGap: (k: number, v: number) => void; onGapMode: (k: number) => void; onEnd: (e: 0 | 1, v: number) => void;
+}) {
+  const vert = side === 'L' || side === 'R', out = side === 'L' || side === 'T' ? -1 : 1, byGaps = mode === 'gaps';
+  const k = maxLen / Math.max(1, length), wide = Math.max(minWide, Math.min(maxWide, width * k)), gw = byGaps ? GAP_W : GAP_W_EVEN;
+  const sorted = [...items].sort((a, b) => a.at - b.at), pts = [0, ...sorted.map(i => i.at), length], n = pts.length - 1;
+  // Yatay kenarda çipler yan yana sığmıyorsa iki sıraya şaşırtılır.
+  const SIDE = 36, rows = !vert && n * (gw + 4) > maxLen + SIDE ? 2 : 1;
+  const padOut = vert ? 20 + gw + 4 : 20 + rows * (CHIP_H + 4), W = vert ? padOut + wide + 10 : maxLen + 2 * SIDE, H = vert ? 14 + maxLen + 24 : padOut + wide + 12;
+  const edge = out < 0 ? padOut : (vert ? 10 : 12) + wide;
+  const A = (at: number) => (vert ? 14 + maxLen - at * k : flip ? SIDE + maxLen - at * k : SIDE + at * k);
+  const P = (a: number, c: number): P2 => (vert ? [c, a] : [a, c]);
+  const cc = edge + out * 12, val = (i: number) => gaps[i]?.value ?? pts[i + 1] - pts[i];
+  // Aralık çipleri: parçanın ortasında; dar aralıklarda aralanır (yatayda sıra başına ayrı).
+  const mid = pts.slice(1).map((v, i) => (A(pts[i]) + A(v)) / 2), order = mid.map((_, i) => i).sort((a, b) => mid[a] - mid[b]);
+  const chipAt: number[] = [], chipRow: number[] = [];
+  for (let r = 0; r < rows; r++) {
+    const idx = order.filter((_, j) => j % rows === r), pos = vert ? spread(idx.map(i => mid[i]), CHIP_H + 3, CHIP_H / 2 + 1, H - CHIP_H / 2 - 1) : spread(idx.map(i => mid[i]), gw + 4, gw / 2 + 1, W - gw / 2 - 1);
+    idx.forEach((i, j) => { chipAt[i] = pos[j]; chipRow[i] = r; });
+  }
+  const chipCross = (i: number) => (vert ? edge + out * (20 + gw / 2) : edge + out * (20 + CHIP_H / 2 + chipRow[i] * (CHIP_H + 4)));
+  // Sapma kutuları: menteşenin hizasında, kapağın İÇİNDE.
+  const hOrd = sorted.map((_, i) => i).sort((a, b) => A(sorted[a].at) - A(sorted[b].at));
+  const devPos = vert ? spread(hOrd.map(i => A(sorted[i].at)), CHIP_H + 1, 14 + 11, 14 + maxLen - 11) : spread(hOrd.map(i => A(sorted[i].at)), DEV_W + 4, SIDE + DEV_W / 2 + 2, SIDE + maxLen - DEV_W / 2 - 2);
+  const devAt: number[] = []; hOrd.forEach((i, j) => { devAt[i] = devPos[j]; });
+  const devCross = edge - out * (vert ? 20 + DEV_W / 2 : 30);
+  const passive = byGaps ? passiveGapIndex(gaps, gaps.length) : -1;
+  const door = vert ? { x: Math.min(edge, edge - out * wide), y: 14, w: wide, h: maxLen } : { x: SIDE, y: Math.min(edge, edge - out * wide), w: maxLen, h: wide };
+  const far = edge - out * wide, L = (a: P2, b: P2, key: string, stroke: string, sw = 0.9, dash?: string) => <line key={key} x1={a[0]} y1={a[1]} x2={b[0]} y2={b[1]} stroke={stroke} strokeWidth={sw} strokeDasharray={dash} />;
+  const Dev = vert ? MoveVertical : MoveHorizontal;
+  return (
+    <div className="relative shrink-0 select-none" style={{ width: W, height: H, fontFamily: UI_FONT }} data-hinge-board={name} data-board-mode={mode}>
+      <svg width={W} height={H} viewBox={`0 0 ${W} ${H}`} className="absolute inset-0">
+        <rect x={door.x} y={door.y} width={door.w} height={door.h} rx={2.5} fill={HC.door} stroke={HC.line} strokeWidth={1.2} />
+        {/* kulp: menteşenin karşı kenarında */}
+        {L(P((A(0) + A(length)) / 2 - 16, far + out * 9), P((A(0) + A(length)) / 2 + 16, far + out * 9), 'pull', HC.line, 2.6)}
+        {caption && (vert ? <text x={door.x + door.w / 2} y={14 + maxLen + 16} textAnchor="middle" fontSize={10.5} fill={HC.mute} style={{ fontVariantNumeric: 'tabular-nums' }}>{caption}</text>
+          : <text x={SIDE + maxLen / 2} y={far + out * 24 + 3.5} textAnchor="middle" fontSize={10.5} fill={HC.mute} style={{ fontVariantNumeric: 'tabular-nums' }}>{caption}</text>)}
+        {/* zincir: parça çizgileri (kilitli turuncu) · çentikler · menteşeden zincire kılavuz · çipe bağ */}
+        {pts.map((v, i) => <React.Fragment key={`t${i}`}>
+          {L(P(A(v), cc - 4), P(A(v), cc + 4), 'tk', HC.mute, 1)}
+          {i > 0 && i < n && L(P(A(v), edge + out * 9), P(A(v), cc), 'ex', '#d3ccc2', 0.8)}
+        </React.Fragment>)}
+        {mid.map((m, i) => {
+          const lk = byGaps && gaps[i]?.locked, near = chipCross(i) - out * (vert ? gw / 2 : CHIP_H / 2);
+          return <React.Fragment key={`g${i}`}>
+            {L(P(A(pts[i]), cc), P(A(pts[i + 1]), cc), 'sg', lk ? '#f59e0b' : HC.mute, lk ? 1.5 : 0.9)}
+            {L(P(m, cc), P(chipAt[i], near), 'ld', lk ? '#f59e0b' : '#cfc7bc', 0.8)}
+          </React.Fragment>;
+        })}
+        {/* sapmalı menteşenin EŞİT yeri: kesikli halka + oraya ince bağ */}
+        {!byGaps && sorted.filter(it => Math.abs(it.at - it.base) > 0.5).map(it => <g key={`b${it.i}`} data-hinge-ghost={it.i}>
+          {L(P(A(it.base), edge), P(A(it.at), edge), 'gl', HC.soft, 1.2, '2.5 2.5')}
+          <circle cx={P(A(it.base), edge)[0]} cy={P(A(it.base), edge)[1]} r={6.5} fill="#fffdf9" stroke={HC.mute} strokeWidth={1} strokeDasharray="2.4 2" />
+        </g>)}
+        {sorted.map(it => {
+          const [cx, cy] = P(A(it.at), edge), [ix, iy] = P(A(it.at), edge - out * 8), bad = it.ok === false;
+          return (
+            <g key={it.i} data-door-hinge={it.i} data-soft={it.soft ? '1' : '0'} onClick={e => { stop(e); onSoft(it.i); }} style={{ cursor: 'pointer' }}>
+              <title>{`Hinge ${it.i + 1}: ${it.soft ? 'soft-close' : 'plain'}${it.note ? ` — ${it.note}` : ''} — click to switch`}</title>
+              <rect x={ix - 7} y={iy - 7} width={14} height={14} rx={2} fill={bad ? '#fecaca' : HC.metal} stroke={bad ? '#dc2626' : '#4b5158'} strokeWidth={0.8} />
+              <circle cx={cx} cy={cy} r={8.5} fill={it.soft ? HC.soft : '#fff'} stroke={bad ? '#dc2626' : it.soft ? '#c2410c' : '#8a8378'} strokeWidth={1.5} />
+              <text x={cx} y={cy + 3.6} textAnchor="middle" fontSize={10} fontWeight={700} fill={it.soft ? '#fff' : HC.ink}>{it.i + 1}</text>
+            </g>
+          );
+        })}
+      </svg>
+      {mid.map((_, i) => {
+        const [x, y] = P(chipAt[i], chipCross(i)), v = val(i), end = i === 0 ? 0 : i === n - 1 ? 1 : -1;
+        const gm = byGaps ? (passive === i ? 'passive' : gapMode(gaps[i])) : end >= 0 ? 'open' : 'passive';
+        const what = end === 0 ? `from the ${ends[0]} of the door to hinge ${sorted[0] ? sorted[0].i + 1 : 1}` : end === 1 ? `from hinge ${sorted[n - 2] ? sorted[n - 2].i + 1 : n - 1} to the ${ends[1]} of the door`
+          : `between hinge ${sorted[i - 1].i + 1} and hinge ${sorted[i].i + 1}`;
+        return (
+          <div key={`c${i}`} className="absolute" style={{ left: x, top: y, transform: 'translate(-50%, -50%)' }} data-hinge-gap={i} data-gap-mode={gm} data-gap-value={fmt1(v)}>
+            <div className={`rounded-full ring-1 flex items-center justify-center gap-[2px] pl-[3px] pr-[2px] tabular-nums transition-shadow ${GAP_TONE[gm]}`} style={{ height: CHIP_H, width: gw }}>
+              {gm === 'passive' ? <span className="flex-1 text-center text-[11.5px] font-semibold cursor-default"
+                title={byGaps ? `Gap ${what} — takes the rest (every other gap is pinned or locked); open one to type here` : `Gap ${what} — the hinges in between are spread evenly; move one with its ± box, or switch to By gaps to type the gaps`}>{fmt1(v)}</span>
+                : <ChipNum value={v} w={byGaps ? 46 : 44} min={HINGE_GAP_MIN} max={Math.max(HINGE_GAP_MIN, length - HINGE_GAP_MIN)} onCommit={nv => (byGaps ? onGap(i, nv) : onEnd(end as 0 | 1, nv))}
+                  title={`Gap ${what} (mm) — type a value`} />}
+              {byGaps && gm !== 'passive' && <GapModeBtn mode={gm} k={i} onClick={() => onGapMode(i)} />}
+            </div>
+          </div>
+        );
+      })}
+      {!byGaps && sorted.map((it, i) => {
+        const [x, y] = P(devAt[i], devCross), on = Math.abs(it.dev) > 0.05, lim = Math.max(0, length - 20);
+        return (
+          <div key={`d${it.i}`} className="absolute" style={{ left: x, top: y, transform: 'translate(-50%, -50%)' }} data-hinge-dev={it.i} data-dev-value={fmt1(it.dev)}>
+            <div className={`rounded-[6px] ring-1 flex items-center pl-[3px] tabular-nums transition-shadow focus-within:ring-[#ea580c] ${on ? 'bg-[#fff7ed] text-[#c2410c] ring-[#f97316]' : 'bg-white/90 text-stone-400 ring-[#e2dcd2] hover:text-stone-700 hover:ring-[#b9b0a3]'}`}
+              style={{ height: 20, width: DEV_W }}>
+              <Dev size={10} strokeWidth={2.2} className="shrink-0 opacity-70" />
+              <ChipNum value={it.dev} signed w={DEV_W - 15} min={20 - it.base} max={lim - it.base} onCommit={v => onDev(it.i, v)}
+                title={`Hinge ${it.i + 1}: offset from its even place (mm) — + towards the ${ends[1]}, − towards the ${ends[0]}; 0 = back to even`} />
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+/** Kip seçimi: Even (eşit + sapma) · By gaps (aralıklar + kilit). */
+function LayoutSeg({ mode, onPick }: { mode: HingeLayoutMode; onPick: (m: HingeLayoutMode) => void }) {
+  const art = (m: HingeLayoutMode, on: boolean) => {
+    const c = on ? '#ea580c' : '#78716c', ys = m === 'even' ? [4, 12, 20] : [4, 9, 20];
+    return (
+      <svg width={18} height={24} viewBox="0 0 18 24" aria-hidden>
+        <path d="M5 1v22" stroke={c} strokeWidth={1.2} />
+        {ys.map(y => <circle key={y} cx={5} cy={y} r={2.6} fill={on ? '#ea580c' : '#fff'} stroke={c} strokeWidth={1.2} />)}
+        {m === 'even' ? <path d="M11 8h5M11 16h5M11 6.5v3M16 6.5v3M11 14.5v3M16 14.5v3" stroke={c} strokeWidth={1} /> : <><rect x={10.5} y={12.5} width={6} height={5} rx={1} fill={c} /><path d="M11.8 12.5v-1.6a1.7 1.7 0 013.4 0v1.6" stroke={c} strokeWidth={1.1} fill="none" /></>}
+      </svg>
+    );
+  };
+  const opt = (m: HingeLayoutMode, label: string, sub: string, title: string) => {
+    const on = mode === m;
+    return (
+      <button type="button" data-hinge-mode={m} aria-pressed={on} title={title} onClick={e => { stop(e); if (!on) onPick(m); }}
+        className={`min-w-0 flex-1 h-[40px] rounded-[8px] pl-1.5 pr-1 flex items-center gap-1.5 text-left transition-[box-shadow,background-color] duration-150 ${on ? 'bg-[#fff7f0] ring-[1.5px] ring-[#ea580c]' : 'bg-white ring-1 ring-[#e3ddd4] hover:ring-[#c4bcb0]'}`}>
+        {art(m, on)}
+        <span className="min-w-0"><span className={`block truncate text-[11.5px] font-semibold leading-tight ${on ? 'text-[#9a3412]' : 'text-stone-800'}`}>{label}</span>
+          <span className="block truncate text-[9.5px] leading-tight text-stone-500">{sub}</span></span>
+      </button>
+    );
+  };
+  return (
+    <div className="flex items-stretch gap-1" data-hinge-modes>
+      {opt('even', 'Even', '± offset each', 'Even: the end hinges sit at their distance from the ends, the ones in between are spread evenly — then any hinge can be moved up or down with its ± box')}
+      {opt('gaps', 'By gaps', 'lock · pin', 'By gaps: type the gaps between the hinges. Locked gaps keep their value on every door height, pinned and open ones grow with the door — the same rule as shelf gaps')}
+    </div>
+  );
+}
+/** Kipin tek bakışta açıklaması: Even'da sapma kutusu, By gaps'te üç aralık kipi (simgeleriyle). */
+function LayoutHelp({ mode, vert = true }: { mode: HingeLayoutMode; vert?: boolean }) {
+  const Dev = vert ? MoveVertical : MoveHorizontal, row = 'flex items-center gap-1.5 text-[10.5px] leading-[1.25] text-stone-500';
+  if (mode === 'even') return (
+    <div className="flex flex-col gap-1" data-hinge-help="even">
+      <div className={row}><span className="shrink-0 h-[16px] px-[3px] rounded-[5px] ring-1 ring-[#e2dcd2] bg-white flex items-center gap-[2px] text-stone-500 text-[9.5px] font-semibold"><Dev size={9} strokeWidth={2.2} />0</span>moves that hinge off its even place: + {vert ? 'up' : 'right'}, − {vert ? 'down' : 'left'}</div>
+      <div className={row}><span className="shrink-0 w-[13px] h-[13px] rounded-full border border-dashed border-[#a39b91]" />its even place</div>
+    </div>
+  );
+  const ico = (I: typeof Lock, cls: string) => <span className={`shrink-0 w-[16px] h-[16px] rounded-full flex items-center justify-center ${cls}`}><I size={9} strokeWidth={2.4} /></span>;
+  return (
+    <div className="flex flex-col gap-1" data-hinge-help="gaps">
+      <div className={row}>{ico(Lock, 'bg-[#ea580c] text-white')}<span><b className="font-semibold text-stone-700">locked</b> — fixed at any door size</span></div>
+      <div className={row}>{ico(Pin, 'bg-white text-[#9a3412] ring-1 ring-[#f59e0b]')}<span><b className="font-semibold text-stone-700">pinned</b> — grows with the door</span></div>
+      <div className={row}>{ico(Unlock, 'bg-white text-[#8c8378] ring-1 ring-[#d6cfc3]')}<span><b className="font-semibold text-stone-700">open</b> — takes the rest</span></div>
+    </div>
+  );
+}
 
 /* ───────── TÜR RESMİ: üstten kesit (plan) — kapak altta, bağlandığı parça solda, dolabın içi yukarıda; menteşe gerçek parça tarifinden. ───────── */
 const pts = (poly: P2[]) => poly.map(([x, z]) => `${fmt1(-x)},${fmt1(-z)}`).join(' ');
@@ -318,33 +535,32 @@ function HingeEditor({ draft, setDraft, onSave, onCancel }: { draft: Hinge; setD
       </div>}>
         <div className="rounded-[8px] bg-[#fbfaf7] ring-1 ring-[#efebe4] overflow-hidden" style={{ height: 236 }}><HingeStage hinge={draft} soft={soft} holes={holes} /></div>
       </QbSection>
+      {/* İki delik resmi: resim ÜSTTE tam genişlikte (büyük), değer hücreleri altında — harfler aynı. */}
       <QbSection title="1 · Door" sub="the cup and its two screws">
-        <div className="grid gap-2" style={{ gridTemplateColumns: 'minmax(0, 212px) minmax(0, 1fr)' }}>
-          <div className="rounded-[8px] bg-[#fbfaf7] ring-1 ring-[#efebe4] p-1"><DoorHoleDiagram h={draft} hint={hint} /></div>
-          <div className="flex flex-col gap-1">
-            <Cell letter="A" label="Cup from the edge" k="A" {...cell} title="Centre of the cup hole, measured from the hinge edge of the door"><Mm value={draft.cupEdge} min={5} onCommit={v => set({ cupEdge: v })} /></Cell>
-            <Cell letter="B" label="Cup to screws" k="B" {...cell} title="From the cup centre to the line of the two screw holes, towards the inside of the door (0 = in line with the cup centre)"><Mm value={draft.screwOff} min={-60} onCommit={v => set({ screwOff: v })} /></Cell>
-            <Cell letter="C" label="Between screws" k="C" {...cell} title="Distance between the two screw holes"><Mm value={draft.screwGap} onCommit={v => set({ screwGap: v })} /></Cell>
-            <div className="grid grid-cols-2 gap-1">
-              <Cell label="Cup Ø" title="Diameter of the cup hole"><Mm value={draft.cupD} min={5} w={40} onCommit={v => set({ cupD: v })} /></Cell>
-              <Cell label="Depth" title="Depth of the cup hole"><Mm value={draft.cupDepth} min={0.5} w={40} onCommit={v => set({ cupDepth: v })} /></Cell>
-              <Cell label="Screw Ø" title="Diameter of the screw holes (0 = no screw holes)"><Mm value={draft.screwD} w={40} onCommit={v => set({ screwD: v })} /></Cell>
-              <Cell label="Depth" title="Depth of the screw holes"><Mm value={draft.screwDepth} w={40} onCommit={v => set({ screwDepth: v })} /></Cell>
-            </div>
+        <div className="flex flex-col gap-1.5">
+          <div className="rounded-[8px] bg-[#fbfaf7] ring-1 ring-[#efebe4] p-1.5 flex justify-center"><div className="w-full" style={{ maxWidth: 372 }}><DoorHoleDiagram h={draft} hint={hint} /></div></div>
+          <div className="grid grid-cols-3 gap-1">
+            <Cell letter="A" label="From edge" k="A" {...cell} title="Centre of the cup hole, measured from the hinge edge of the door"><Mm value={draft.cupEdge} min={5} w={38} onCommit={v => set({ cupEdge: v })} /></Cell>
+            <Cell letter="B" label="To screws" k="B" {...cell} title="From the cup centre to the line of the two screw holes, towards the inside of the door (0 = in line with the cup centre)"><Mm value={draft.screwOff} min={-60} w={38} onCommit={v => set({ screwOff: v })} /></Cell>
+            <Cell letter="C" label="Screws" k="C" {...cell} title="Distance between the two screw holes"><Mm value={draft.screwGap} w={38} onCommit={v => set({ screwGap: v })} /></Cell>
+          </div>
+          <div className="grid grid-cols-4 gap-1">
+            <Cell label="Cup Ø" title="Diameter of the cup hole"><QbNum value={draft.cupD} min={5} w={34} onCommit={v => set({ cupD: v })} /></Cell>
+            <Cell label="Depth" title="Depth of the cup hole"><QbNum value={draft.cupDepth} min={0.5} w={34} onCommit={v => set({ cupDepth: v })} /></Cell>
+            <Cell label="Screw Ø" title="Diameter of the screw holes (0 = no screw holes)"><QbNum value={draft.screwD} w={30} onCommit={v => set({ screwD: v })} /></Cell>
+            <Cell label="Depth" title="Depth of the screw holes"><QbNum value={draft.screwDepth} w={34} onCommit={v => set({ screwDepth: v })} /></Cell>
           </div>
         </div>
       </QbSection>
       <QbSection title="2 · Cabinet" sub="the mounting plate">
-        <div className="grid gap-2" style={{ gridTemplateColumns: 'minmax(0, 212px) minmax(0, 1fr)' }}>
-          <div className="rounded-[8px] bg-[#fbfaf7] ring-1 ring-[#efebe4] p-1"><BodyHoleDiagram h={draft} hint={hint} /></div>
-          <div className="flex flex-col gap-1">
-            <PlateCards value={draft.plate} onPick={p => set({ plate: p })} />
+        <div className="flex flex-col gap-1.5">
+          <div className="rounded-[8px] bg-[#fbfaf7] ring-1 ring-[#efebe4] p-1.5 flex justify-center"><div className="w-full" style={{ maxWidth: 372 }}><BodyHoleDiagram h={draft} hint={hint} /></div></div>
+          <PlateCards value={draft.plate} onPick={p => set({ plate: p })} />
+          <div className="grid grid-cols-2 gap-1">
             <Cell letter="D" label={REF_CELL[draft.kind]} k="D" {...cell} title={`First hole, measured from the ${REF_LABEL[draft.kind].toLowerCase()} into the cabinet`}><Mm value={draft.bodyFront} onCommit={v => set({ bodyFront: v })} /></Cell>
             <Cell letter="E" label="Between holes" k="E" {...cell} title={draft.plate === 'cross' ? 'Distance between the two holes (one above the other)' : 'Distance between the two holes (in a row, front to back)'}><Mm value={draft.bodyGap} onCommit={v => set({ bodyGap: v })} /></Cell>
-            <div className="grid grid-cols-2 gap-1">
-              <Cell label="Hole Ø" title="Diameter of the mounting-plate holes"><Mm value={draft.bodyD} min={0.5} w={40} onCommit={v => set({ bodyD: v })} /></Cell>
-              <Cell label="Depth" title="Depth of the mounting-plate holes"><Mm value={draft.bodyDepth} min={0.5} w={40} onCommit={v => set({ bodyDepth: v })} /></Cell>
-            </div>
+            <Cell label="Hole Ø" title="Diameter of the mounting-plate holes"><Mm value={draft.bodyD} min={0.5} w={40} onCommit={v => set({ bodyD: v })} /></Cell>
+            <Cell label="Depth" title="Depth of the mounting-plate holes"><Mm value={draft.bodyDepth} min={0.5} w={40} onCommit={v => set({ bodyDepth: v })} /></Cell>
           </div>
         </div>
       </QbSection>
@@ -396,52 +612,65 @@ export function HingesPanel() {
 /** Adet değişince frenli dizisi: uçlardaki menteşeler ayarını korur, araya yeni gelen frensiz başlar. */
 const resizeSoft = (soft: boolean[], n: number): boolean[] =>
   Array.from({ length: n }, (_, j) => (j === 0 ? soft[0] ?? true : j === n - 1 ? soft[soft.length - 1] ?? true : j < soft.length - 1 ? soft[j] : false));
-/** Boy aralığının kartı: o boydaki temsili kapak, menteşeleri yerlerinde. Menteşeye tık = frenli ↔ frensiz. Altında adet. */
-function RangeDoor({ range, label, repLen, maxLen, top, bottom, onSoft, onCount, onLimit, onRemove }: {
-  range: HingeRange; label: string; /** çizilen temsili boy */ repLen: number; maxLen: number; top: number; bottom: number;
+/** Boy aralığının kartı: o boydaki temsili kapak, menteşeleri diziliminin verdiği yerlerde. Karta tık = aşağıdaki büyük tahtada o boy açılır.
+ *  Menteşeye tık = frenli ↔ frensiz. Altında adet. */
+function RangeDoor({ range, label, repLen, maxLen, spots, on, onPick, onSoft, onCount, onLimit, onRemove }: {
+  range: HingeRange; label: string; /** çizilen temsili boy */ repLen: number; maxLen: number; /** menteşe yerleri (temsili boyda) */ spots: number[]; on: boolean; onPick: () => void;
   onSoft: (i: number) => void; onCount: (n: number) => void; /** sınırı değiştir (sınırsız aralıkta yok) */ onLimit?: (v: number) => void; onRemove?: () => void;
 }) {
-  const VH = 168, w = 42, h = 40 + (VH - 52) * Math.min(1, repLen / maxLen), x0 = 21, y1 = VH - 6, y0 = y1 - h, spots = hingeSpots(repLen, range.count, bottom, top);
+  const VH = 132, w = 38, h = 34 + (VH - 44) * Math.min(1, repLen / maxLen), x0 = 23, y1 = VH - 5, y0 = y1 - h;
+  const custom = range.mode === 'gaps' ? 'by gaps' : range.dev?.some(Boolean) ? 'offset' : null;
   return (
-    <div className="shrink-0 w-[88px] flex flex-col items-center gap-1 rounded-[9px] bg-white ring-1 ring-[#e3ddd4] px-1 pt-1 pb-1.5" data-hinge-range={range.upTo || 'rest'}>
+    <div className={`shrink-0 w-[88px] flex flex-col items-center gap-1 rounded-[9px] px-1 pt-1 pb-1.5 cursor-pointer transition-[box-shadow,background-color] duration-150 ${on ? 'bg-[#fff7f0] ring-[1.5px] ring-[#ea580c]'
+      : 'bg-white ring-1 ring-[#e3ddd4] hover:ring-[#c4bcb0]'}`} data-hinge-range={range.upTo || 'rest'} data-range-on={on ? '1' : '0'} onClick={e => { stop(e); onPick(); }}
+      title={`${label} — click to set where its hinges sit, below`}>
       <div className="w-full h-[16px] flex items-center justify-between pl-0.5">
-        <span className="text-[10px] font-medium text-stone-500" title={label}>{onLimit ? 'door up to' : 'taller doors'}</span>
+        <span className={`text-[10px] font-medium ${on ? 'text-[#9a3412]' : 'text-stone-500'}`}>{onLimit ? 'door up to' : 'taller doors'}</span>
         {onRemove && <button type="button" title="Remove this height — its doors fall into the next one" onClick={e => { stop(e); onRemove(); }} className="w-[16px] h-[16px] rounded flex items-center justify-center text-stone-400 hover:text-red-600 hover:bg-red-50"><X size={11} strokeWidth={2.4} /></button>}
       </div>
-      {onLimit ? <div className="w-full h-[24px] flex items-center justify-end rounded-[6px] ring-1 ring-[#e3ddd4] focus-within:ring-[#ea580c] pr-0.5"><QbNum value={range.upTo} min={100} max={9999} w={46} onCommit={onLimit} />{unitTxt('mm')}</div>
+      {onLimit ? <div className="w-full h-[24px] flex items-center justify-end rounded-[6px] bg-white ring-1 ring-[#e3ddd4] focus-within:ring-[#ea580c] pr-0.5" onClick={stop}><QbNum value={range.upTo} min={100} max={9999} w={46} onCommit={onLimit} />{unitTxt('mm')}</div>
         : <div className="w-full h-[24px] flex items-center justify-center rounded-[6px] bg-[#f6f3ee] text-[10.5px] text-stone-500">no limit</div>}
-      <svg viewBox={`0 0 ${w + 34} ${VH}`} width={w + 34} height={VH} style={{ fontFamily: UI_FONT }}>
-        <line x1={4} y1={y1} x2={w + 30} y2={y1} stroke="#d9d2c7" strokeWidth={1} />
+      <svg viewBox={`0 0 ${w + 36} ${VH}`} width={w + 36} height={VH} style={{ fontFamily: UI_FONT }}>
+        <line x1={4} y1={y1} x2={w + 32} y2={y1} stroke="#d9d2c7" strokeWidth={1} />
         <rect x={x0} y={y0} width={w} height={h} rx={1.5} fill={HC.door} stroke={HC.line} strokeWidth={1.1} />
-        <path d={`M${x0 + w - 5} ${y0 + h / 2 - 9}v18`} stroke={HC.line} strokeWidth={2} strokeLinecap="round" />
+        <path d={`M${x0 + w - 5} ${y0 + h / 2 - 8}v16`} stroke={HC.line} strokeWidth={2} strokeLinecap="round" />
         {spots.map((at, i) => {
-          const y = y1 - (at / repLen) * h, on = !!range.soft[i];
+          const y = y1 - (at / repLen) * h, soft = !!range.soft[i];
           return (
-            <g key={i} data-range-hinge={i} data-soft={on ? '1' : '0'} onClick={e => { stop(e); onSoft(i); }} style={{ cursor: 'pointer' }}>
-              <title>{`Hinge ${i + 1}: ${on ? 'soft-close' : 'plain'} — click to switch`}</title>
-              <rect x={x0 - 12} y={y - 9} width={24} height={18} fill="transparent" />
-              <rect x={x0 - 1.5} y={y - 5} width={9} height={10} rx={1.5} fill={HC.metal} stroke="#4b5158" strokeWidth={0.7} />
-              <circle cx={x0 - 6} cy={y} r={5.4} fill={on ? HC.soft : '#fff'} stroke={on ? '#c2410c' : '#8a8378'} strokeWidth={1.4} />
+            <g key={i} data-range-hinge={i} data-soft={soft ? '1' : '0'} onClick={e => { stop(e); onSoft(i); }} style={{ cursor: 'pointer' }}>
+              <title>{`Hinge ${i + 1}: ${soft ? 'soft-close' : 'plain'} — click to switch`}</title>
+              <rect x={x0 - 12} y={y - 8} width={24} height={16} fill="transparent" />
+              <rect x={x0 - 1.5} y={y - 4.5} width={8} height={9} rx={1.5} fill={HC.metal} stroke="#4b5158" strokeWidth={0.7} />
+              <circle cx={x0 - 6} cy={y} r={5} fill={soft ? HC.soft : '#fff'} stroke={soft ? '#c2410c' : '#8a8378'} strokeWidth={1.4} />
             </g>
           );
         })}
       </svg>
-      <Stepper value={range.count} min={1} max={HINGE_MAX} onChange={onCount} title={`Hinges on a door of this height (${label})`} />
+      <div onClick={stop}><Stepper value={range.count} min={1} max={HINGE_MAX} onChange={onCount} title={`Hinges on a door of this height (${label})`} /></div>
+      <span className={`h-[12px] text-[9.5px] font-semibold leading-none ${custom ? 'text-[#c2410c]' : 'text-stone-400'}`}>{custom ?? 'even'}</span>
     </div>
   );
 }
 function HingeSetEditor({ draft, setDraft, onSave, onCancel }: { draft: HingeSet; setDraft: (s: HingeSet) => void; onSave: () => void; onCancel: () => void }) {
   const { hinges } = useStoreFields('hinges');
   const set = (p: Partial<HingeSet>) => setDraft({ ...draft, ...p }), R = draft.ranges;
-  const setRange = (id: string, p: Partial<HingeRange>) => set({ ranges: normalizeRanges(R.map(r => (r.id === id ? { ...r, ...p } : r))) });
+  const [selId, setSelId] = useState<string | null>(null);
+  const setRange = (id: string, fn: (r: HingeRange, ref: number) => HingeRange) => set({ ranges: normalizeRanges(R.map((r, i) => (r.id === id ? fn(r, hingeRangeRef(R, i)) : r))) });
   const maxLen = Math.max(2400, ...R.map(r => r.upTo)) + 300;
-  // Yeni boy: KÜÇÜKTEN BÜYÜĞE — son sınırın üstüne eklenir (son sınır + 400), adedi "taller" aralığınınki; "taller" bir menteşe artar.
+  // Yeni boy: KÜÇÜKTEN BÜYÜĞE — son sınırın üstüne eklenir (son sınır + 400), adedi "taller" aralığınınki; "taller" bir menteşe artar (dizilimi düz eşit başlar).
   const addRange = () => {
-    const lim = R.filter(r => r.upTo > 0), rest = R[R.length - 1], from = lim.length ? lim[lim.length - 1].upTo : 500;
-    set({ ranges: normalizeRanges([...lim, newHingeRange(from + 400, rest.count), { ...rest, count: Math.min(HINGE_MAX, rest.count + 1), soft: softDefault(Math.min(HINGE_MAX, rest.count + 1)) }]) });
+    const lim = R.filter(r => r.upTo > 0), rest = R[R.length - 1], from = lim.length ? lim[lim.length - 1].upTo : 500, n = Math.min(HINGE_MAX, rest.count + 1);
+    const added = newHingeRange(from + 400, rest.count);
+    set({ ranges: normalizeRanges([...lim, added, { id: rest.id, upTo: 0, count: n, soft: softDefault(n) }]) });
+    setSelId(added.id);
   };
   const allSoft = (on: boolean) => set({ ranges: R.map(r => ({ ...r, soft: r.soft.map(() => on) })) });
   const softState = R.every(r => r.soft.every(Boolean)) ? 'all' : R.every(r => !r.soft.some(Boolean)) ? 'none' : 'mixed';
+  // BÜYÜK TAHTA: seçili boyun dizilimi, temsili (önizleme) boyunda.
+  const si = Math.max(0, R.findIndex(r => r.id === selId)), sel = R[si], ref = hingeRangeRef(R, si), plan = hingeRangePlan(draft, sel, ref);
+  const from = si > 0 ? R[si - 1].upTo : 0, byGaps = plan.mode === 'gaps', changed = byGaps || !!sel.dev?.some(Boolean);
+  // Tahtadaki kapak, önizleme boyu aralığın üst sınırındayken tam boy çizilir; boy küçüldükçe kısalır (en çok %55'e kadar — çipler sığsın).
+  const BOARD_SET = 348, boardTop = sel.upTo > 0 ? sel.upTo : Math.max(ref, from + 800);
   return (
     <div className="px-1.5 pt-1.5 pb-2 flex flex-col gap-1.5" style={{ fontFamily: UI_FONT }} data-hinge-set-editor>
       <QbSection title="Hinge set" sub="one set of rules for hanging doors" trailing={<div className="flex items-center gap-1">
@@ -475,19 +704,15 @@ function HingeSetEditor({ draft, setDraft, onSave, onCancel }: { draft: HingeSet
           })}
         </div>
       </QbSection>
-      <QbSection title="2 · How many" sub="by door height — click a hinge: soft-close or plain" trailing={<SoftLegend />}>
+      <QbSection title="2 · How many" sub="by door height — click a height to lay it out" trailing={<SoftLegend />}>
         <div className="flex flex-col gap-1.5">
-          <div className="grid grid-cols-2 gap-1">
-            <Cell label="Hinge from the top" title="Centre of the top hinge, measured from the top end of the door. The hinges in between are spread evenly."><Mm value={draft.top} min={20} onCommit={v => set({ top: v })} /></Cell>
-            <Cell label="Hinge from the bottom" title="Centre of the bottom hinge, measured from the bottom end of the door"><Mm value={draft.bottom} min={20} onCommit={v => set({ bottom: v })} /></Cell>
-          </div>
-          <div className="flex items-stretch gap-1.5 overflow-x-auto custom-scrollbar pb-1" data-hinge-ranges>
+          <div className="flex items-stretch gap-1.5 overflow-x-auto custom-scrollbar pt-[2px] px-[2px] pb-1" data-hinge-ranges>
             {R.map((r, i) => {
-              const from = i > 0 ? R[i - 1].upTo : 0, rep = r.upTo > 0 ? r.upTo : from + 400;
-              return <RangeDoor key={r.id} range={r} label={hingeRangeLabel(R, i)} repLen={rep} maxLen={maxLen} top={draft.top} bottom={draft.bottom}
-                onSoft={k => setRange(r.id, { soft: r.soft.map((v, j) => (j === k ? !v : v)) })}
-                onCount={n => setRange(r.id, { count: n, soft: resizeSoft(r.soft, n) })}
-                onLimit={r.upTo > 0 ? v => setRange(r.id, { upTo: Math.round(v) }) : undefined}
+              const rep = hingeRangeRef(R, i);
+              return <RangeDoor key={r.id} range={r} label={hingeRangeLabel(R, i)} repLen={rep} maxLen={maxLen} spots={hingeRangePlan(draft, r, rep).ats} on={i === si} onPick={() => setSelId(r.id)}
+                onSoft={k => setRange(r.id, x => ({ ...x, soft: x.soft.map((v, j) => (j === k ? !v : v)) }))}
+                onCount={n => setRange(r.id, (x, rf) => rangeWithCount(draft, x, rf, n, resizeSoft(x.soft, n)))}
+                onLimit={r.upTo > 0 ? v => setRange(r.id, x => ({ ...x, upTo: Math.round(v), ref: undefined })) : undefined}
                 onRemove={r.upTo > 0 && R.length > 1 ? () => set({ ranges: normalizeRanges(R.filter(x => x.id !== r.id)) }) : undefined} />;
             })}
           </div>
@@ -500,8 +725,36 @@ function HingeSetEditor({ draft, setDraft, onSave, onCancel }: { draft: HingeSet
               <span className={`${SEG(softState === 'mixed')} cursor-default`} title="Chosen hinge by hinge on the doors above">hinge by hinge</span>
             </div>
           </div>
-          <div className="yago-hint px-0.5">A flap (lift-up / drop-down door) uses the same rule along its hinged edge: its width counts as the height.</div>
         </div>
+      </QbSection>
+      <QbSection title="3 · Where they sit" sub={`${hingeRangeLabel(R, si)} · ${sel.count} hinge${sel.count === 1 ? '' : 's'}`}
+        trailing={changed ? <CardAction compact icon={RotateCcw} label="Even again" title="Drop the offsets / gaps of this height — its hinges are spread evenly again"
+          onClick={() => setRange(sel.id, x => ({ ...x, mode: undefined, gaps: undefined, dev: undefined }))} /> : null}>
+        <div className="flex items-start gap-2" data-hinge-layout={sel.upTo || 'rest'}>
+          <div className="shrink-0 rounded-[8px] bg-[#fbfaf7] ring-1 ring-[#efebe4] p-1 flex items-end" style={{ height: BOARD_SET + 46 }}>
+            <HingeBoard name="set" length={ref} width={ref * 0.3} side="L" maxLen={Math.round(BOARD_SET * Math.max(0.55, Math.min(1, ref / boardTop)))} minWide={112} maxWide={112} mode={plan.mode} ends={['bottom', 'top']} caption={`preview · ${fmt1(ref)} mm high`}
+              gaps={plan.gaps ?? gapsFromSpots(ref, plan.ats).map(g => ({ value: g.value, locked: false }))}
+              items={plan.ats.map((at, i) => ({ i, at, soft: !!sel.soft[i], dev: plan.dev[i], base: plan.base[i] }))}
+              onSoft={k => setRange(sel.id, x => ({ ...x, soft: x.soft.map((v, j) => (j === k ? !v : v)) }))}
+              onDev={(i, v) => setRange(sel.id, x => rangeWithDev(x, i, v))}
+              onGap={(k, v) => setRange(sel.id, (x, rf) => rangeWithGap(x, rf, k, v))}
+              onGapMode={k => setRange(sel.id, (x, rf) => rangeWithGapMode(x, rf, k))}
+              onEnd={(e, v) => set(e ? { top: Math.min(1000, v) } : { bottom: Math.min(1000, v) })} />
+          </div>
+          <div className="min-w-0 flex-1 flex flex-col gap-1.5">
+            <LayoutSeg mode={plan.mode} onPick={m => setRange(sel.id, (x, rf) => rangeWithMode(draft, x, rf, m))} />
+            <Cell label="Preview height" title="A representative door height for this picture: the gaps are shown as they come out on a door this high. Real doors of this height range are laid out by the same rule at their own height.">
+              <span data-hinge-ref className="flex items-center"><Mm value={ref} min={Math.max(100, from + 1)} max={sel.upTo > 0 ? sel.upTo : 9999} w={44} onCommit={v => setRange(sel.id, x => rangeWithRef(x, Math.round(v)))} /></span>
+            </Cell>
+            {!byGaps && <>
+              <Cell label="From the top" title="Centre of the top hinge, measured from the top end of the door — the same on every height of this set that is laid out Even. The hinges in between are spread evenly."><Mm value={draft.top} min={20} max={1000} onCommit={v => set({ top: v })} /></Cell>
+              <Cell label="From the bottom" title="Centre of the bottom hinge, measured from the bottom end of the door — the same on every height of this set that is laid out Even"><Mm value={draft.bottom} min={20} max={1000} onCommit={v => set({ bottom: v })} /></Cell>
+            </>}
+            <LayoutHelp mode={plan.mode} />
+            <div className="yago-hint">{byGaps ? 'Doors of other heights keep the locked gaps and stretch the rest.' : 'Doors of other heights keep the end distances and the offsets.'}</div>
+          </div>
+        </div>
+        <div className="yago-hint px-0.5 pt-1.5">A flap (lift-up / drop-down door) uses the same rule along its hinged edge: its width counts as the height.</div>
       </QbSection>
     </div>
   );
@@ -546,7 +799,7 @@ export function HingeSetsPanel() {
 }
 
 // ═════════════════════════════════════════ 3. KAPAK KARTI: şerit + kartın sağından açılan menteşe paneli ═════════════════════════════════════════
-const PANEL_MS = 320, PANEL_W = 476;
+const PANEL_MS = 320, PANEL_W = 556;
 const doorTag = (fit: Pick<HingeFit, 'label'> | null, d: Pick<HingeDoor, 'num'>) => (fit?.label ? `${fit.label}.${d.num}` : `Door ${d.num}`);
 /** Kenar çubuğunun ekrandaki yeri (her karede ölçülür: çubuk sürüklenir, genişler, kapanır). */
 function useSidebarBox(): { left: number; top: number; height: number; headH: number; vw: number } | null {
@@ -564,48 +817,6 @@ function useSidebarBox(): { left: number; top: number; height: number; headH: nu
     return () => cancelAnimationFrame(raf);
   }, []);
   return box;
-}
-/** Seçili kapak, ÖNDEN bakış: menteşeler kenarında, numaralı; yanında zincir ölçü (uçtan uca). Menteşeye tık = frenli ↔ frensiz. */
-function DoorHingeDrawing({ d, g, onSoft }: { d: HingeDoor; g: DoorGroup; onSoft: (i: number) => void }) {
-  const scr = hingeScreen(g, d), vert = scr.side === 'L' || scr.side === 'R';
-  const VW = 168, VH = 300, pad = 34, W = vert ? d.width : d.length, H = vert ? d.length : d.width, k = Math.min((VW - 2 * pad) / Math.max(1, W), (VH - 2 * pad) / Math.max(1, H));
-  const w = W * k, h = H * k, x0 = (VW - w) / 2, y0 = (VH - h) / 2;
-  // kenar boyunca `at` (alt / sol uçtan) → ekran: düşey kenarda aşağıdan yukarı, yatay kenarda soldan sağa (aynalı yüzde ters)
-  const along = (at: number) => (vert ? y0 + h - at * k : scr.flip ? x0 + w - at * k : x0 + at * k);
-  const edge = scr.side === 'L' ? x0 : scr.side === 'R' ? x0 + w : scr.side === 'T' ? y0 : y0 + h, out = scr.side === 'L' || scr.side === 'T' ? -1 : 1;
-  const sorted = [...d.items].sort((a, b) => a.at - b.at), chain = [0, ...sorted.map(i => i.at), d.length];
-  return (
-    <svg viewBox={`0 0 ${VW} ${VH}`} className="w-full" style={{ fontFamily: UI_FONT }} data-hinge-door={d.key}>
-      <rect x={x0} y={y0} width={w} height={h} rx={2} fill={HC.door} stroke={HC.line} strokeWidth={1.2} />
-      {/* kulp: menteşenin karşı kenarında */}
-      {vert ? <path d={`M${scr.side === 'L' ? x0 + w - 8 : x0 + 8} ${y0 + h / 2 - 14}v28`} stroke={HC.line} strokeWidth={2.4} strokeLinecap="round" />
-        : <path d={`M${x0 + w / 2 - 14} ${scr.side === 'T' ? y0 + h - 8 : y0 + 8}h28`} stroke={HC.line} strokeWidth={2.4} strokeLinecap="round" />}
-      <text x={VW / 2} y={y0 + h + 16 + (scr.side === 'B' ? 12 : 0)} textAnchor="middle" fontSize={10} fill={HC.mute} style={{ fontVariantNumeric: 'tabular-nums' }}>{fmt1(d.width)} × {fmt1(d.length)}</text>
-      {/* zincir ölçü: menteşe kenarının DIŞINDA */}
-      {chain.slice(1).map((v, i) => {
-        const a = along(chain[i]), b = along(v), m = (a + b) / 2, o = edge + out * 20, gap = v - chain[i];
-        if (Math.abs(b - a) < 9) return null;
-        return vert ? (
-          <g key={i}><line x1={o} y1={a} x2={o} y2={b} stroke={HC.mute} strokeWidth={0.8} /><line x1={o - 3} y1={a} x2={o + 3} y2={a} stroke={HC.mute} strokeWidth={0.8} /><line x1={o - 3} y1={b} x2={o + 3} y2={b} stroke={HC.mute} strokeWidth={0.8} />
-            <text x={o + out * 4} y={m + 3.4} textAnchor={out < 0 ? 'end' : 'start'} fontSize={9.5} fill={HC.ink} style={{ fontVariantNumeric: 'tabular-nums' }}>{fmt1(gap)}</text></g>
-        ) : (
-          <g key={i}><line x1={a} y1={o} x2={b} y2={o} stroke={HC.mute} strokeWidth={0.8} /><line x1={a} y1={o - 3} x2={a} y2={o + 3} stroke={HC.mute} strokeWidth={0.8} /><line x1={b} y1={o - 3} x2={b} y2={o + 3} stroke={HC.mute} strokeWidth={0.8} />
-            <text x={m} y={o + out * 11 + 3} textAnchor="middle" fontSize={9.5} fill={HC.ink} style={{ fontVariantNumeric: 'tabular-nums' }}>{fmt1(gap)}</text></g>
-        );
-      })}
-      {d.items.map(it => {
-        const p = along(it.at), cx = vert ? edge : p, cy = vert ? p : edge, bad = !it.ok, ix = vert ? edge - out * 7 : p, iy = vert ? p : edge - out * 7;
-        return (
-          <g key={it.i} data-door-hinge={it.i} data-soft={it.soft ? '1' : '0'} onClick={e => { stop(e); onSoft(it.i); }} style={{ cursor: 'pointer' }}>
-            <title>{`Hinge ${it.i + 1}: ${it.soft ? 'soft-close' : 'plain'}${it.note ? ` — ${it.note}` : ''} — click to switch`}</title>
-            <rect x={ix - 6} y={iy - 6} width={12} height={12} rx={2} fill={bad ? '#fecaca' : HC.metal} stroke={bad ? '#dc2626' : '#4b5158'} strokeWidth={0.8} />
-            <circle cx={cx} cy={cy} r={7} fill={it.soft ? HC.soft : '#fff'} stroke={bad ? '#dc2626' : it.soft ? '#c2410c' : '#8a8378'} strokeWidth={1.5} />
-            <text x={cx} y={cy + 3.2} textAnchor="middle" fontSize={8.5} fontWeight={700} fill={it.soft ? '#fff' : HC.ink}>{it.i + 1}</text>
-          </g>
-        );
-      })}
-    </svg>
-  );
 }
 const PANEL_LABEL = 'text-[9.5px] font-semibold tracking-[0.08em] uppercase text-stone-500';
 function HingePanel({ fit, open }: { fit: HingeFit; open: boolean }) {
@@ -626,7 +837,8 @@ function HingePanel({ fit, open }: { fit: HingeFit; open: boolean }) {
   const host = cur?.mount ? virtualFaces.find(f => f.id === cur.mount!.vfId) : undefined;
   const hostTxt = cur?.mount ? `${panelNameOf(host, st) || (cur.mount.door ? 'another door' : 'panel')}${cur.mount.mode === 'side' ? (cur.mount.ov < 0.5 ? ' · door inside' : ` · covers ${fmt1(cur.mount.ov)} of ${fmt1(cur.mount.t)} mm`) : cur.mount.mode === 'back' ? ' · on its back' : ' · door to door'}` : null;
   const setHinge = cur?.set?.byKind[cur.kind] ? hinges.find(h => h.id === cur.set!.byKind[cur.kind]) : undefined;
-  const rows = cur ? [...cur.items].sort((a, b) => b.at - a.at) : [];
+  // Tahta: düşey kenarda panelin boyuna göre büyür (kontroller yanında); yatay kenarda (kalkar / düşer kapak) panelin enine yayılır, kontroller altında.
+  const side = W >= 430 && vert, boardLen = vert ? Math.max(260, Math.min(470, L.height - L.headH - 250)) : Math.max(200, W - 20 - 16 - 12 - 76);
   return (
     <div className="fixed z-[41] overflow-hidden pointer-events-none" style={{ left: L.left, top: L.top, width: W, height: L.height }} data-hinge-panel={open ? 'open' : 'closing'}>
       <div className="bone-skin absolute inset-0 flex flex-col" onClick={stop}
@@ -666,12 +878,17 @@ function HingePanel({ fit, open }: { fit: HingeFit; open: boolean }) {
                   })}
                 </div>
               </div>
-              <div className="grid gap-2" style={{ gridTemplateColumns: W >= 400 ? '168px minmax(0, 1fr)' : 'minmax(0, 1fr)' }}>
-                <div className="rounded-[8px] bg-[#fbfaf7] ring-1 ring-[#efebe4] p-1 flex flex-col items-center gap-1">
-                  {cur.off ? <div className="h-[120px] flex items-center text-[11.5px] text-stone-400">no hinges</div> : <DoorHingeDrawing d={cur} g={g} onSoft={i => setDoorHingeSoft(cur, i, !cur.items[i].soft)} />}
+              <div className={side ? 'flex items-start gap-2.5' : 'flex flex-col gap-2'}>
+                <div className={`rounded-[8px] bg-[#fbfaf7] ring-1 ring-[#efebe4] p-1.5 flex flex-col items-center gap-1 ${side ? 'shrink-0' : 'overflow-x-auto custom-scrollbar'}`}>
+                  {cur.off ? <div className="h-[120px] w-[200px] flex items-center justify-center text-[11.5px] text-stone-400">no hinges</div>
+                    : <HingeBoard name={cur.key} length={cur.length} width={cur.width} side={scr?.side ?? 'L'} flip={!!scr?.flip} maxLen={boardLen} maxWide={vert ? 168 : 150} minWide={vert ? 104 : 92}
+                      mode={cur.layout.mode} gaps={cur.layout.gaps} ends={[endName(0), endName(1)]} caption={vert ? `${fmt1(cur.width)} × ${fmt1(cur.length)}` : `${fmt1(cur.length)} × ${fmt1(cur.width)}`}
+                      items={cur.items.map(it => ({ i: it.i, at: it.at, soft: it.soft, ok: it.ok, note: it.note, dev: it.dev, base: it.base }))}
+                      onSoft={i => setDoorHingeSoft(cur, i, !cur.items[i].soft)} onDev={(i, v) => setDoorHingeDev(cur, i, v)} onGap={(k, v) => setDoorHingeGap(cur, k, v)}
+                      onGapMode={k => cycleDoorHingeGap(cur, k)} onEnd={(e, v) => setDoorHingeEnd(cur, e, v)} />}
                   <SoftLegend />
                 </div>
-                <div className="min-w-0 flex flex-col gap-1.5">
+                <div className="min-w-0 flex-1 flex flex-col gap-1.5">
                   <div className="flex items-center gap-2">
                     <span className="min-w-0 flex-1 truncate text-[12.5px] font-semibold text-stone-900">{doorTag(fit, cur)} · {DOOR_TYPE_LABEL[cur.type]}</span>
                     <span className="shrink-0 text-[10.5px] text-stone-500">hinges</span>
@@ -695,32 +912,22 @@ function HingePanel({ fit, open }: { fit: HingeFit; open: boolean }) {
                       <span className={`${PANEL_LABEL} flex-1`}>How many</span>
                       <Stepper value={cur.items.length} min={1} max={HINGE_MAX} onChange={n => setDoorHingeCount(cur, n)} title={`Hinges on this door (${fmt1(cur.length)} mm ${vert ? 'high' : 'wide'})`} />
                     </div>
-                    <div className="flex flex-col gap-1" data-hinge-rows>
-                      {rows.map(it => {
-                        const e: 0 | 1 = it.spot?.e ?? (it.at > cur.length / 2 ? 1 : 0), val = e ? cur.length - it.at : it.at;
-                        return (
-                          <div key={it.i} data-door-hinge-row={it.i} className={`yago-cell h-[30px] pl-1 pr-1 flex items-center gap-1 ${it.ok ? '' : '!shadow-[0_0_0_1px_#fca5a5]'}`} title={it.note ?? undefined}>
-                            <span className={`shrink-0 w-[18px] h-[18px] rounded-full flex items-center justify-center text-[9.5px] font-bold ${it.soft ? 'bg-[#ea580c] text-white' : 'bg-white text-stone-700 ring-1 ring-[#8a8378]'}`}>{it.i + 1}</span>
-                            <select value={e} onClick={stop} onChange={ev => { const ne = Number(ev.target.value) as 0 | 1; setDoorHingeSpot(cur, it.i, { e: ne, d: ne ? cur.length - it.at : it.at }); }}
-                              title="Measure this hinge from which end of the door" className="min-w-0 flex-1 h-[22px] bg-transparent outline-none text-[11px] text-stone-600 cursor-pointer">
-                              <option value={1}>from {endName(1)}</option><option value={0}>from {endName(0)}</option>
-                            </select>
-                            <span className={`flex items-center ${it.spot ? '' : 'opacity-70'}`} title={it.spot ? 'Set by hand' : 'Placed by the set — type a value to fix it'}><QbNum value={val} min={20} max={cur.length - 20} w={48} onCommit={v => setDoorHingeSpot(cur, it.i, { e, d: v })} /></span>
-                            <span className="yago-unit shrink-0">mm</span>
-                            {it.spot ? <button type="button" title="Back to the place the set gives" onClick={ev => { stop(ev); setDoorHingeSpot(cur, it.i, null); }} className="shrink-0 w-[18px] h-[18px] rounded flex items-center justify-center text-[#c2410c] hover:bg-[#fff1e6]"><RotateCcw size={11} strokeWidth={2.2} /></button> : <span className="shrink-0 w-[4px]" />}
-                            <QbSwitch on={it.soft} onToggle={() => setDoorHingeSoft(cur, it.i, !it.soft)} title={it.soft ? 'Soft-close — click for a plain hinge' : 'Plain — click for a soft-close hinge'} />
-                          </div>
-                        );
-                      })}
-                      <div className="flex items-center gap-1 text-[10.5px] text-stone-500">
-                        <span className="flex-1">the switch = soft-close</span>
-                        <button type="button" data-door-soft-all onClick={e => { stop(e); setDoorHingeSoft(cur, 'all', true); }} className="h-[20px] px-1.5 rounded hover:bg-[#ece7e0] font-medium text-stone-600">all</button>
-                        <button type="button" data-door-soft-none onClick={e => { stop(e); setDoorHingeSoft(cur, 'all', false); }} className="h-[20px] px-1.5 rounded hover:bg-[#ece7e0] font-medium text-stone-600">none</button>
+                    <div className="flex flex-col gap-1" data-hinge-where>
+                      <div className="flex items-center gap-1.5">
+                        <span className={`${PANEL_LABEL} flex-1`}>Where they sit</span>
+                        <span className="text-[10px] text-stone-400" title={cur.layout.own ? 'This door has its own layout' : 'The layout the set gives for a door of this height'}>{cur.layout.own ? 'this door only' : 'from the set'}</span>
                       </div>
+                      <LayoutSeg mode={cur.layout.mode} onPick={m => setDoorHingeMode(cur, m)} />
+                      <LayoutHelp mode={cur.layout.mode} vert={vert} />
+                    </div>
+                    <div className="flex items-center gap-1 text-[10.5px] text-stone-500">
+                      <span className="flex-1">soft-close: click a hinge</span>
+                      <button type="button" data-door-soft-all onClick={e => { stop(e); setDoorHingeSoft(cur, 'all', true); }} className="h-[20px] px-1.5 rounded hover:bg-[#ece7e0] font-medium text-stone-600">all</button>
+                      <button type="button" data-door-soft-none onClick={e => { stop(e); setDoorHingeSoft(cur, 'all', false); }} className="h-[20px] px-1.5 rounded hover:bg-[#ece7e0] font-medium text-stone-600">none</button>
                     </div>
                   </>}
                   {cur.custom && (
-                    <button type="button" data-hinge-reset onClick={e => { stop(e); resetDoorHinge(cur); }} title="Drop what was changed by hand on this door — type, hinge, count, places and soft-close come from the set again"
+                    <button type="button" data-hinge-reset onClick={e => { stop(e); resetDoorHinge(cur); }} title="Drop what was changed by hand on this door — type, hinge, count, layout and soft-close come from the set again"
                       className="self-start h-[26px] px-2 rounded-[7px] flex items-center gap-1.5 text-[11.5px] font-semibold text-[#9a3412] bg-[#fff4ec] ring-1 ring-orange-200 hover:ring-orange-300"><RotateCcw size={12} strokeWidth={2.2} />Back to the set</button>
                   )}
                 </div>
@@ -734,7 +941,7 @@ function HingePanel({ fit, open }: { fit: HingeFit; open: boolean }) {
               )}
             </div>
           )}
-          <div className="yago-hint px-0.5">What you change shows at once; the holes in the door and the cabinet are cut right after. New doors start with the default set.</div>
+          <div className="yago-hint px-0.5">What you change here is for this door only and shows at once; the holes are cut right after. The lasting rule — for every door — is the hinge set (Accessories › Hinge sets).</div>
         </div>
       </div>
     </div>

@@ -871,8 +871,13 @@ export interface Hinge {
    *  iki delik arası · çap / derinlik */
   plate: HingePlate; bodyFront: number; bodyGap: number; bodyD: number; bodyDepth: number;
 }
-/** Kapak boyu aralığı: `upTo` mm'ye KADAR (0 = sınırsız, son aralık) `count` menteşe; `soft[i]` = alttan i. menteşe frenli mi. */
-export interface HingeRange { id: string; upTo: number; count: number; soft: boolean[] }
+/** DİZİLİM KİPİ: even = uçlardaki menteşeler uçtan `bottom` / `top` içeride, aradakiler EŞİT; sonra menteşe başına SAPMA (`dev[i]` mm, + üst uca doğru).
+ *  gaps = ARALIKLAR raf boşlukları gibi (`gaps[0]` alt uç ↔ 1. menteşe … `gaps[count]` son menteşe ↔ üst uç): açık / pinli (`edited`, katsayıyla
+ *  büyür) / kilitli (`locked`, sabit kalır) — PanelGroupService'in boşluk kuralları (rescaleGaps · applyGapEditProportional · cycleGapMode). */
+export type HingeLayoutMode = 'even' | 'gaps';
+/** Kapak boyu aralığı: `upTo` mm'ye KADAR (0 = sınırsız, son aralık) `count` menteşe; `soft[i]` = alttan i. menteşe frenli mi.
+ *  `ref` = TEMSİLİ önizleme boyu (aralıklar o boyda yazılır; gerçek kapakta boya göre yeniden dağılır). */
+export interface HingeRange { id: string; upTo: number; count: number; soft: boolean[]; mode?: HingeLayoutMode; dev?: number[]; gaps?: GapSpec[]; ref?: number }
 export interface HingeSet {
   id: string; name: string; isDefault?: boolean; createdAt: number; updatedAt?: number;
   /** tür → menteşe kimliği (null / yok = o durumda menteşe atılmaz) */ byKind: Partial<Record<HingeKind, string | null>>;
@@ -881,8 +886,12 @@ export interface HingeSet {
 }
 /** Menteşenin kenar boyunca yeri: `e` = 0 alt (sol) uçtan · 1 üst (sağ) uçtan `d` mm. */
 export interface HingeSpot { e: 0 | 1; d: number }
-/** Kapak özelinde elle ayar (hepsi isteğe bağlı; olmayan setten gelir): menteşesiz · tür · menteşe · adet · yerler (null = kendiliğinden) · frenli. */
-export interface DoorHingeSpec { off?: boolean; kind?: HingeKind; hingeId?: string; count?: number; pos?: Array<HingeSpot | null>; soft?: boolean[] }
+/** Kapak özelinde elle ayar (hepsi isteğe bağlı; olmayan setten gelir): menteşesiz · tür · menteşe · adet · yerler (null = kendiliğinden) · frenli ·
+ *  DİZİLİM (`mode` yazılıysa kapağın kendi dizilimi: eşit + sapma `dev` ya da aralıklar `gaps`; aralıklar `gapsAt` boyunda yazılmıştır). */
+export interface DoorHingeSpec {
+  off?: boolean; kind?: HingeKind; hingeId?: string; count?: number; pos?: Array<HingeSpot | null>; soft?: boolean[];
+  mode?: HingeLayoutMode; dev?: number[]; gaps?: GapSpec[]; gapsAt?: number;
+}
 /** MENTEŞE PANELİ (kapak kartının sağından açılır): `pick` = üzerinde çalışılan kapak (`${yaprak}:${kanat}`). */
 export interface HingeFit { shapeId: string; groupId: string; label?: string; pick: string | null }
 const RAIL_HOOK_OFF: RailHook = { on: false, d: 6, depth: 10, side: 7, up: 11 };

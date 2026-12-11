@@ -6,16 +6,18 @@
    3) ÇÖZÜM (`bodyHinges`): kapağın menteşe kenarı → bağlanacağı parça (yan / dikme / üst / alt panel · kör panel · başka bir kapak) → bini
       durumundan TÜR (tam · yarım · içerlek · kör) → setten menteşe + yerler. Saf hesap; önizleme, sahne ve delikler aynı sonucu okur.
    4) DELİKLER (`hingeHoleCuttersFor`): kapağa tas + iki vida (iç yüzünden), bağlandığı parçaya taban delikleri — her panele yalnız kendi delikleri.
-   5) KAPAK ÖZELİNDE ayar (DoorGroup.hingeSetId / hinges): set · tür · menteşe · adet · yerler · frenli — kapak kartının yanındaki panelden.
+   5) KAPAK ÖZELİNDE ayar (DoorGroup.hingeSetId / hinges): set · tür · menteşe · adet · dizilim · frenli — kapak kartının yanındaki panelden.
+   DİZİLİM iki kiptir (sette boy aralığı başına, kapakta kapak başına): EŞİT + menteşe başına sapma · ARALIKLAR (raf boşlukları gibi açık / pinli /
+   kilitli; boy değişince kilitli sabit kalır, öbürleri katsayıyla büyür).
    Kısıt: kutuları eksen-hizalı okur; açılı (dönmüş) kapakta menteşe yerleştirilmez (uyarı verir). */
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import {
-  type CavityBox, type DoorGroup, type DoorHingeSpec, type DoorType, type Hinge, type HingeKind, type HingePlate, type HingeRange, type HingeSet, type HingeSpot,
-  childPanelsOf, panelOfVf, requestRebuild, shapeById, useAppStore,
+  type CavityBox, type DoorGroup, type DoorHingeSpec, type DoorType, type GapSpec, type Hinge, type HingeKind, type HingeLayoutMode, type HingePlate, type HingeRange, type HingeSet,
+  type HingeSpot, childPanelsOf, panelOfVf, requestRebuild, shapeById, useAppStore,
 } from '../store';
 import { type Vec3, genId, round1 } from './Geometry';
-import { panelLocalBox, planeAxes } from './PanelGroupService';
+import { applyGapEditProportional, cycleGapMode, panelLocalBox, planeAxes, rescaleGaps } from './PanelGroupService';
 import { doorLeafMembers, doorLeaves, isDoorPanel } from './DoorService';
 import { HINGES_ID, HINGE_SETS_ID, type HoleCutter, holeCutterOf, libraryPut } from './AccessoryService';
 
@@ -112,11 +114,21 @@ export const softDefault = (n: number): boolean[] => Array.from({ length: n }, (
 const RANGE_SEED: Array<[number, number]> = [[900, 2], [1600, 3], [2000, 4], [2400, 5], [0, 6]];
 export const HINGE_MAX = 8;
 export const newHingeRange = (upTo: number, count: number): HingeRange => ({ id: genId('hr'), upTo, count, soft: softDefault(count) });
+/** Dizilim alanlarını temizler: sapma dizisi adede eşitlenir (hepsi 0 ise yazılmaz); aralıklar adet + 1 değilse dizilim EŞİT'e döner. */
+function normLayout(count: number, r: { mode?: HingeLayoutMode; dev?: number[]; gaps?: GapSpec[] }): { mode?: HingeLayoutMode; dev?: number[]; gaps?: GapSpec[] } {
+  if (r.mode === 'gaps' && Array.isArray(r.gaps) && r.gaps.length === count + 1)
+    return { mode: 'gaps', gaps: r.gaps.map(g => ({ value: round1(num(g?.value, 0, 0, 20000)), locked: !!g?.locked, ...(g?.edited && !g.locked ? { edited: true } : {}) })) };
+  const dev = Array.from({ length: count }, (_, i) => round1(num(r.dev?.[i], 0, -5000, 5000)));
+  return dev.some(Boolean) ? { dev } : {};
+}
 /** Aralıklar küçükten büyüğe; sonuncusu sınırsız (`upTo` 0). Frenli dizisi adede eşitlenir. */
 export function normalizeRanges(raw: HingeRange[] | undefined): HingeRange[] {
-  const list = (Array.isArray(raw) ? raw : []).map(r => {
+  const list = (Array.isArray(raw) ? raw : []).map((r): HingeRange => {
     const count = Math.round(num(r.count, 2, 1, HINGE_MAX)), soft = Array.isArray(r.soft) ? r.soft.map(Boolean) : softDefault(count);
-    return { id: r.id || genId('hr'), upTo: Math.round(num(r.upTo, 0, 0, 20000)), count, soft: Array.from({ length: count }, (_, i) => soft[i] ?? (i === count - 1 ? soft[soft.length - 1] ?? true : false)) };
+    return {
+      id: r.id || genId('hr'), upTo: Math.round(num(r.upTo, 0, 0, 20000)), count, soft: Array.from({ length: count }, (_, i) => soft[i] ?? (i === count - 1 ? soft[soft.length - 1] ?? true : false)),
+      ...normLayout(count, r), ...(Number(r.ref) > 0 ? { ref: Math.round(num(r.ref, 0, 100, 20000)) } : {}),
+    };
   });
   const lim = list.filter(r => r.upTo > 0).sort((a, b) => a.upTo - b.upTo), open = list.filter(r => r.upTo <= 0);
   const last = open[0] ?? (lim.length ? { ...newHingeRange(0, Math.min(HINGE_MAX, lim[lim.length - 1].count + 1)) } : newHingeRange(0, 2));
@@ -183,6 +195,80 @@ export function hingeSpots(length: number, count: number, bottom: number, top: n
   return Array.from({ length: n }, (_, i) => fix(i) ?? (i === 0 ? a : i === n - 1 ? b : a + ((b - a) * i) / (n - 1)));
 }
 
+/* ───────── DİZİLİM: eşit + sapma · aralıklar ─────────
+   Aralıklar menteşe MERKEZİNDEN merkeze ölçülür (menteşenin "kalınlığı" yok): raf boşluklarının kuralları kalınlık 0 ile aynen çalışır. */
+const noT = (n: number): number[] => Array.from({ length: n }, () => 0);
+/** Aralık kipinde iki menteşe / uç arası en az bu kadar (değer girişinde kırpılır). */
+export const HINGE_GAP_MIN = 20;
+/** Yerler → aralıklar (alt uç … üst uç). Uçlar KİLİTLİ, aradakiler açık: eşit dizilimin aralık kipindeki karşılığı (boy değişince uç mesafesi
+ *  sabit, aradakiler oranla; tek menteşede ikisi de açık = ortada kalır). `ends` verilirse uçların eski kipi korunur (adet değişirken). */
+export function gapsFromSpots(length: number, ats: number[], ends?: [GapSpec | undefined, GapSpec | undefined]): GapSpec[] {
+  const pts = [0, ...[...ats].sort((a, b) => a - b), length], n = pts.length - 1;
+  return Array.from({ length: n }, (_, k): GapSpec => {
+    const value = round1(Math.max(0, pts[k + 1] - pts[k])), old = k === 0 ? ends?.[0] : k === n - 1 ? ends?.[1] : undefined;
+    if (old) return { value, locked: !!old.locked, ...(old.edited && !old.locked ? { edited: true } : {}) };
+    return { value, locked: n > 2 && (k === 0 || k === n - 1) };
+  });
+}
+/** Aralıklar → menteşe yerleri (alt uçtan). */
+export const spotsFromGaps = (gaps: GapSpec[]): number[] => { let a = 0; return gaps.slice(0, -1).map(g => (a += g.value)); };
+/** Aralıkların `length` boyundaki hali: kilitli sabit (sığmazsa oranla kısılır), öbürleri oranla (katsayı). Adetle uyuşmuyorsa null. */
+export const hingeGapsAt = (gaps: GapSpec[] | undefined, length: number, count: number): GapSpec[] | null =>
+  Array.isArray(gaps) && gaps.length === count + 1 ? rescaleGaps(gaps, length, count, noT(count)) : null;
+export interface HingeSpotPlan {
+  mode: HingeLayoutMode; /** menteşe yerleri (alt uçtan) */ ats: number[]; /** eşit kipte sapmadan ÖNCEKİ yer (aralık kipinde = yer) */ base: number[];
+  /** uygulanan sapma (eşit kip) */ dev: number[]; /** aralık kipinde o boydaki aralıklar */ gaps: GapSpec[] | null;
+}
+/** DİZİLİMİN YERLERİ — eşit: `hingeSpots` + sapma (elle yer `pos[i]` verilmişse o menteşede sapma yok); aralıklar: boya göre dağıtılmış zincir. */
+export function hingeLayoutSpots(length: number, count: number, bottom: number, top: number,
+  lay?: { mode?: HingeLayoutMode; dev?: number[]; gaps?: GapSpec[] } | null, pos?: Array<HingeSpot | null>): HingeSpotPlan {
+  const n = Math.max(1, Math.round(count)), g = lay?.mode === 'gaps' ? hingeGapsAt(lay.gaps, length, n) : null;
+  if (g) { const ats = spotsFromGaps(g); return { mode: 'gaps', ats, base: ats.slice(), dev: noT(n), gaps: g }; }
+  const base = hingeSpots(length, n, bottom, top), fixed = hingeSpots(length, n, bottom, top, pos), lim = Math.min(15, length / 4);
+  const dev = base.map((_, i) => (pos?.[i] ? 0 : Number(lay?.dev?.[i]) || 0));
+  return { mode: 'even', ats: fixed.map((a, i) => (dev[i] ? Math.max(lim, Math.min(length - lim, a + dev[i])) : a)), base, dev, gaps: null };
+}
+/** Aralığın temsili (önizleme) boyu: yazılmışsa o, yoksa aralığın üst sınırı (sınırsız aralıkta bir önceki sınır + 400). */
+export const hingeRangeRef = (ranges: HingeRange[], i: number): number => {
+  const r = ranges[i], from = i > 0 ? ranges[i - 1].upTo : 0;
+  // Yazılmış boy aralığın içinde tutulur (sınır sonradan değişmiş olabilir).
+  return r?.ref && r.ref > 0 ? Math.min(r.upTo > 0 ? r.upTo : 20000, Math.max(from + 1, r.ref)) : r?.upTo > 0 ? r.upTo : from + 400;
+};
+/** Aralığın `ref` boyundaki dizilimi (set düzenleyicisinin önizlemesi). */
+export const hingeRangePlan = (set: Pick<HingeSet, 'top' | 'bottom'>, r: HingeRange, ref: number): HingeSpotPlan => hingeLayoutSpots(ref, r.count, set.bottom, set.top, r);
+/* SET DÜZENLEYİCİSİNİN dizilim işlemleri (taslak aralık → yeni aralık; kaydı düzenleyici yapar). */
+/** Kip: aralıklara geçerken o anki yerler zincire çevrilir (uçlar kilitli); eşite dönerken sapmalar sıfırdan başlar. */
+export function rangeWithMode(set: Pick<HingeSet, 'top' | 'bottom'>, r: HingeRange, ref: number, mode: HingeLayoutMode): HingeRange {
+  if (mode === 'gaps') return r.mode === 'gaps' ? r : { ...r, mode: 'gaps', gaps: gapsFromSpots(ref, hingeRangePlan(set, r, ref).ats), dev: undefined, ref };
+  return { ...r, mode: undefined, gaps: undefined, dev: undefined };
+}
+/** Adet: frenli dizisi çağıran verir; aralık kipinde zincir yeni adede göre yeniden kurulur (uç aralıkları ve kipleri korunur). */
+export function rangeWithCount(set: Pick<HingeSet, 'top' | 'bottom'>, r: HingeRange, ref: number, count: number, soft: boolean[]): HingeRange {
+  if (r.mode !== 'gaps') return { ...r, count, soft, dev: r.dev ? Array.from({ length: count }, (_, i) => (i === 0 ? r.dev![0] : i === count - 1 && r.count > 1 ? r.dev![r.count - 1] : 0) || 0) : undefined };
+  const cur = hingeGapsAt(r.gaps, ref, r.count), b = cur?.[0], t = cur?.[cur.length - 1];
+  return { ...r, count, soft, gaps: gapsFromSpots(ref, hingeSpots(ref, count, b?.value ?? set.bottom, t?.value ?? set.top), [b, t]), ref };
+}
+/** Önizleme boyu: aralık kipinde zincir o boya taşınır (kapak boyu değişmiş gibi: kilitli sabit, öbürleri oranla). */
+export const rangeWithRef = (r: HingeRange, ref: number): HingeRange =>
+  (r.mode === 'gaps' ? { ...r, ref, gaps: hingeGapsAt(r.gaps, ref, r.count) ?? r.gaps } : { ...r, ref });
+export const rangeWithDev = (r: HingeRange, i: number, v: number): HingeRange => {
+  const dev = Array.from({ length: r.count }, (_, k) => (k === i ? round1(v) : r.dev?.[k] || 0));
+  return { ...r, mode: undefined, gaps: undefined, dev: dev.some(Boolean) ? dev : undefined };
+};
+/** Aralık değeri: fark açık aralıklara oranla dağılır (raf boşluğu girişiyle aynı kural); girilen aralık pinlenir. */
+export function editHingeGap(gaps: GapSpec[], k: number, value: number, length: number): GapSpec[] {
+  return applyGapEditProportional(gaps, k, value, length, gaps.length - 1, noT(gaps.length - 1), { min: HINGE_GAP_MIN });
+}
+export const rangeWithGap = (r: HingeRange, ref: number, k: number, v: number): HingeRange => {
+  const cur = hingeGapsAt(r.gaps, ref, r.count);
+  return cur ? { ...r, ref, gaps: editHingeGap(cur, k, v, ref) } : r;
+};
+/** Aralığın kipi: açık → pinli → kilitli → açık (kalanı toplayan tek açık aralık pinlenemez / kilitlenemez). */
+export const rangeWithGapMode = (r: HingeRange, ref: number, k: number): HingeRange => {
+  const cur = hingeGapsAt(r.gaps, ref, r.count), next = cur ? cycleGapMode(cur, k) : null;
+  return next ? { ...r, ref, gaps: next } : r;
+};
+
 /** KÜTÜPHANE AÇILIŞI (AccessoryService çağırır): kayıtlar bugünkü biçime getirilir; kayıt HİÇ yoksa (ilk açılış) her türden bir menteşe ve
  *  varsayılan "Standard set" eklenir — kapaklar ilk andan menteşelenir. Kullanıcı hepsini silerse kayıt boş kalır, yeniden eklenmez. */
 export async function loadHingeLibrary(hingeRec: { list?: Hinge[] } | undefined, setRec: { list?: HingeSet[] } | undefined): Promise<void> {
@@ -239,14 +325,17 @@ export interface HingeMount {
 export interface HingeItem {
   i: number; /** kenar boyunca, kapağın alt (sol) ucundan */ at: number; soft: boolean; /** elle sabitlenmiş yeri (yoksa kendiliğinden) */ spot: HingeSpot | null;
   /** delinebilir mi (arkasında bağlanacak parça var) */ ok: boolean; note: string | null;
+  /** eşit dizilimde sapmasız yeri · elle verilen sapma (elle yer de sapma sayılır) · yeri elle belirlenmiş (kendiliğinden kaydırılmaz) */ base: number; dev: number; fixed: boolean;
 }
+/** Kapağın o anki dizilimi: kip · o boydaki aralık zinciri (eşit kipte yerlerden okunur, hepsi "açık") · setin uç mesafeleri · kapağın kendi dizilimi mi. */
+export interface HingeDoorLayout { mode: HingeLayoutMode; gaps: GapSpec[]; bottom: number; top: number; own: boolean }
 export interface HingeDoor {
   key: string; groupId: string; leafId: string; leaf: number; vfId: string; panelId: string; num: number; type: DoorType; box: CavityBox;
   /** kapak ekseni + dışa yön · kenara dik eksen + kapağın içine yön · kenar boyunca eksen */ na: Ax; ns: Sg; wa: Ax; ws: Sg; ea: Ax;
   /** menteşe kenarının ve kapağın iç yüzünün koordinatı · kenar boyu · genişlik · kalınlık */ edge: number; inner: number; length: number; width: number; thickness: number;
   /** kenar düşey mi (üst / alt değil sol / sağ menteşe) */ upright: boolean;
   set: HingeSet | null; /** kapak grubunda menteşe kapalı ya da bu kapakta kapalı */ off: boolean; spec: DoorHingeSpec | undefined; custom: boolean;
-  autoKind: HingeKind | null; kind: HingeKind; hinge: Hinge | null; mount: HingeMount | null;
+  autoKind: HingeKind | null; kind: HingeKind; hinge: Hinge | null; mount: HingeMount | null; layout: HingeDoorLayout;
   /** `notes` = sorunlar (yerleşmeyen / çakışan menteşe) · `infos` = bilgi (kendiliğinden kaydırılan menteşe) */
   items: HingeItem[]; notes: string[]; infos: string[]; error: string | null;
 }
@@ -350,14 +439,18 @@ function findMount(d: DoorGeo, hosts: Host[], want: HingeKind | null, sibling: s
 }
 function solveDoor(d: DoorGeo, g: DoorGroup, set: HingeSet | null, hosts: Host[], sibling: string | undefined, st: St): HingeDoor {
   const spec = g.hinges?.[d.key], off = g.hingeSetId === null || !!spec?.off;
-  const custom = !!spec && (spec.kind != null || spec.hingeId != null || spec.count != null || !!spec.pos?.some(Boolean) || spec.soft != null || !!spec.off);
+  const custom = !!spec && (spec.kind != null || spec.hingeId != null || spec.count != null || !!spec.pos?.some(Boolean) || spec.soft != null || !!spec.off || spec.mode != null);
   const auto = findMount(d, hosts, null, sibling), found = spec?.kind ? findMount(d, hosts, spec.kind, sibling) : auto;
   const kind: HingeKind = spec?.kind ?? auto?.kind ?? 'full', mount = found?.mount ?? null;
+  const bottom = set?.bottom ?? 100, top = set?.top ?? 100;
   const base = { ...d, set, off, spec, custom, autoKind: auto?.kind ?? null, kind, mount };
-  if (off) return { ...base, hinge: null, items: [], notes: [], infos: [], error: null };
+  if (off) return { ...base, hinge: null, items: [], notes: [], infos: [], error: null, layout: { mode: 'even', gaps: [], bottom, top, own: false } };
   const hinge = (spec?.hingeId ? st.hinges.find(h => h.id === spec.hingeId) : undefined) ?? (set?.byKind[kind] ? st.hinges.find(h => h.id === set.byKind[kind]) : undefined) ?? null;
   const range = set ? hingeRangeFor(set, d.length) : null, count = Math.max(1, Math.min(HINGE_MAX, Math.round(spec?.count ?? range?.count ?? 2)));
-  const ats = hingeSpots(d.length, count, set?.bottom ?? 100, set?.top ?? 100, spec?.pos), softOf = (i: number) => spec?.soft?.[i] ?? range?.soft[i] ?? softDefault(count)[i];
+  // Dizilim: kapağın kendi dizilimi (`spec.mode`) · yoksa boy aralığınınki (adet aynıysa) · yoksa düz eşit.
+  const own = spec?.mode != null, plan = hingeLayoutSpots(d.length, count, bottom, top, own ? spec : range && range.count === count ? range : null, spec?.pos);
+  const ats = plan.ats, isFixed = (i: number) => !!spec?.pos?.[i] || plan.mode === 'gaps' || plan.dev[i] !== 0;
+  const softOf = (i: number) => spec?.soft?.[i] ?? range?.soft[i] ?? softDefault(count)[i];
   let error: string | null = null;
   if (d.thickness > g.thickness + 3) error = 'This door is turned (angled) — hinges on turned doors are not placed yet';
   else if (!set) error = 'No hinge set yet — add one under Accessories › Hinge sets';
@@ -378,7 +471,7 @@ function solveDoor(d: DoorGeo, g: DoorGroup, set: HingeSet | null, hosts: Host[]
   const infos: string[] = [];
   if (!error && hinge && mount) ats.forEach((at, i) => {
     const st0 = probe(at);
-    if (spec?.pos?.[i] || st0 === 0 || st0 === 2) return;
+    if (isFixed(i) || st0 === 0 || st0 === 2) return;
     const free = (to: number) => to >= 40 && to <= d.length - 40 && ats.every((o, j) => j === i || Math.abs(o - to) >= 60) && probe(to) === 0;
     const end = count > 1 && (i === 0 || i === count - 1), inward = i === 0 ? 1 : -1;
     const tries: number[] = [];
@@ -393,11 +486,13 @@ function solveDoor(d: DoorGeo, g: DoorGroup, set: HingeSet | null, hosts: Host[]
   const notes: string[] = [], items: HingeItem[] = ats.map((at, i) => {
     const state = error ? 0 : probe(at), note = state ? `Hinge ${i + 1}: ${PROBLEM[state]}` : null;
     if (note) notes.push(note);
-    return { i, at: round1(at), soft: !!softOf(i), spot: spec?.pos?.[i] ?? null, ok: !error && state !== 1 && state !== 2, note };
+    const fixed = isFixed(i);
+    return { i, at: round1(at), soft: !!softOf(i), spot: spec?.pos?.[i] ?? null, ok: !error && state !== 1 && state !== 2, note, base: round1(plan.base[i]), dev: fixed && plan.mode === 'even' ? round1(at - plan.base[i]) : 0, fixed };
   });
+  const layout: HingeDoorLayout = { mode: plan.mode, gaps: plan.gaps ?? gapsFromSpots(d.length, ats).map(g => ({ value: g.value, locked: false })), bottom, top, own };
   if (!error && hinge && hinge.cupEdge - hinge.cupD / 2 < 0.5) notes.push('The cup breaks through the edge of the door');
   if (!error && hinge && hinge.cupDepth > d.thickness - 1) notes.push('The cup is deeper than the door is thick');
-  return { ...base, hinge, items, notes, infos, error };
+  return { ...base, hinge, items, notes, infos, error, layout };
 }
 /** Tabanın kapladığı yer başka bir panele (raf / dikme) giriyor mu. */
 function plateClash(d: DoorGeo, m: HingeMount, h: Hinge, e: number, hosts: Host[]): boolean {
@@ -502,7 +597,7 @@ export function setDoorHingeSet(groupId: string, id: string | null | undefined):
 function writeSpec(groupId: string, key: string, fn: (s: DoorHingeSpec) => DoorHingeSpec | null): void {
   const st = useAppStore.getState(), g = st.doorGroups.find(x => x.id === groupId); if (!g) return;
   const map = { ...(g.hinges ?? {}) }, next = fn({ ...(map[key] ?? {}) });
-  const empty = !next || (next.kind == null && next.hingeId == null && next.count == null && !next.pos?.some(Boolean) && next.soft == null && !next.off);
+  const empty = !next || (next.kind == null && next.hingeId == null && next.count == null && !next.pos?.some(Boolean) && next.soft == null && !next.off && next.mode == null);
   if (empty) delete map[key]; else map[key] = next!;
   st.updateDoorGroup(groupId, { hinges: Object.keys(map).length ? map : undefined });
 }
@@ -518,26 +613,63 @@ export function setDoorHingeKind(d: Pick<HingeDoor, 'groupId' | 'key'>, kind: Hi
 }
 /** Menteşe (null = setin o türe verdiği). */
 export const setDoorHingeModel = (d: Pick<HingeDoor, 'groupId' | 'key'>, hingeId: string | null): void => writeSpec(d.groupId, d.key, s => ({ ...s, hingeId: hingeId ?? undefined }));
-/** Kapak özelinde bir menteşe ayarı yazılırken o anki düzen (adet · elle yerler · frenli) kayda alınır: sonradan boy aralığı değişse de elle
- *  verilen ayar hangi menteşeye aitse onda kalır. */
-const frozen = (d: HingeDoor): Required<Pick<DoorHingeSpec, 'count' | 'pos' | 'soft'>> => ({ count: d.items.length, pos: d.items.map(i => i.spot), soft: d.items.map(i => i.soft) });
+/** Kapak özelinde bir menteşe ayarı yazılırken o anki düzen (adet · frenli) kayda alınır: sonradan boy aralığı değişse de elle verilen ayar
+ *  hangi menteşeye aitse onda kalır. */
+const frozen = (d: HingeDoor): Required<Pick<DoorHingeSpec, 'count' | 'soft'>> => ({ count: d.items.length, soft: d.items.map(i => i.soft) });
+/** Kapağın o anki dizilimi kayda yazılacak biçimde (eski "elle yer" kayıtları sapmaya çevrilir). Düz eşitse ve boy aralığı da düz eşitse yazılmaz. */
+function layoutOf(d: HingeDoor, mode: HingeLayoutMode, dev: number[], gaps: GapSpec[] | null): Pick<DoorHingeSpec, 'mode' | 'dev' | 'gaps' | 'pos'> {
+  if (mode === 'gaps' && gaps) return { mode: 'gaps', gaps, dev: undefined, pos: undefined };
+  const r = d.set ? hingeRangeFor(d.set, d.length) : null, plain = !r || r.count !== dev.length || (r.mode !== 'gaps' && !r.dev?.some(Boolean));
+  return { mode: dev.some(Boolean) || !plain ? 'even' : undefined, dev: dev.some(Boolean) ? dev.map(round1) : undefined, gaps: undefined, pos: undefined };
+}
+const writeLayout = (d: HingeDoor, count: number, soft: boolean[], lay: Pick<DoorHingeSpec, 'mode' | 'dev' | 'gaps' | 'pos'>): void =>
+  writeSpec(d.groupId, d.key, s => ({ ...s, count, soft, ...lay }));
 export function setDoorHingeCount(d: HingeDoor, n: number): void {
   const count = Math.max(1, Math.min(HINGE_MAX, Math.round(n))), f = frozen(d);
   if (count === f.count && d.spec?.count != null) return;
-  // Uçlardaki elle yerler uçlarda kalır; aradakiler yeniden eşit dağılır. Frenli: uçlar korunur, yeni gelenler frensiz.
-  const pos: Array<HingeSpot | null> = Array.from({ length: count }, (_, i) => (i === 0 ? f.pos[0] : i === count - 1 && f.count > 1 ? f.pos[f.count - 1] : null));
+  // Frenli: uçlar korunur, yeni gelenler frensiz. Dizilim: uçlar (uç sapması / uç aralığı ve kipi) korunur, aradakiler yeniden eşit dağılır.
   const soft = Array.from({ length: count }, (_, i) => (i === 0 ? f.soft[0] : i === count - 1 ? f.soft[f.count - 1] : f.soft[i] ?? false) ?? true);
-  writeSpec(d.groupId, d.key, s => ({ ...s, count, pos: pos.some(Boolean) ? pos : undefined, soft }));
+  if (d.layout.mode === 'gaps') {
+    const g = d.layout.gaps, b = g[0], t = g[g.length - 1];
+    return writeLayout(d, count, soft, layoutOf(d, 'gaps', [], gapsFromSpots(d.length, hingeSpots(d.length, count, b?.value ?? d.layout.bottom, t?.value ?? d.layout.top), [b, t])));
+  }
+  const dev = Array.from({ length: count }, (_, i) => (i === 0 ? d.items[0]?.dev : i === count - 1 && f.count > 1 ? d.items[f.count - 1]?.dev : 0) || 0);
+  writeLayout(d, count, soft, layoutOf(d, 'even', dev, null));
 }
-/** Menteşenin yeri: `spot` null = yeniden kendiliğinden. Değer kapağın içinde tutulur (kenardan en az 20 mm). */
-export function setDoorHingeSpot(d: HingeDoor, i: number, spot: HingeSpot | null): void {
-  const f = frozen(d), pos = [...f.pos];
-  pos[i] = spot ? { e: spot.e, d: round1(Math.max(20, Math.min(d.length - 20, spot.d))) } : null;
-  writeSpec(d.groupId, d.key, s => ({ ...s, count: f.count, soft: s.soft ?? f.soft, pos: pos.some(Boolean) ? pos : undefined }));
+/** Dizilim kipi: aralıklara geçerken o anki yerler zincire çevrilir (uçlar kilitli); eşite dönerken sapmalar sıfırlanır. */
+export function setDoorHingeMode(d: HingeDoor, mode: HingeLayoutMode): void {
+  if (mode === d.layout.mode) return;
+  const f = frozen(d);
+  if (mode === 'gaps') return writeLayout(d, f.count, f.soft, layoutOf(d, 'gaps', [], gapsFromSpots(d.length, d.items.map(i => i.at))));
+  // Eşit: boy aralığı aralık kipindeyse kapağın "eşit" seçimi yazılır (yoksa sete dönmüş olur).
+  writeLayout(d, f.count, f.soft, layoutOf(d, 'even', d.items.map(() => 0), null));
+}
+/** SAPMA (eşit dizilim): menteşe eşit yerinden `v` mm kayar (+ üst / sağ uca doğru); kapağın içinde tutulur. 0 = yeniden eşit yerinde. */
+export function setDoorHingeDev(d: HingeDoor, i: number, v: number): void {
+  const f = frozen(d), it = d.items[i]; if (!it || d.layout.mode !== 'even') return;
+  const dev = d.items.map(x => x.dev);
+  dev[i] = round1(Math.max(20 - it.base, Math.min(d.length - 20 - it.base, v)));
+  writeLayout(d, f.count, f.soft, layoutOf(d, 'even', dev, null));
+}
+/** Uç mesafesi (eşit dizilim): en alttaki / en üstteki menteşenin uçtan mesafesi — o menteşenin sapması olarak yazılır. */
+export function setDoorHingeEnd(d: HingeDoor, e: 0 | 1, v: number): void {
+  const n = d.items.length, i = e ? n - 1 : 0, it = d.items[i]; if (!it) return;
+  setDoorHingeDev(d, i, (e ? d.length - v : v) - it.base);
+}
+/** ARALIK değeri (aralık kipi): fark açık aralıklara oranla dağılır; girilen aralık pinlenir. Eşit kipteyken çağrılırsa önce zincire çevrilir. */
+export function setDoorHingeGap(d: HingeDoor, k: number, v: number): void {
+  const f = frozen(d), cur = d.layout.mode === 'gaps' ? d.layout.gaps : gapsFromSpots(d.length, d.items.map(i => i.at));
+  writeLayout(d, f.count, f.soft, layoutOf(d, 'gaps', [], editHingeGap(cur, k, v, d.length)));
+}
+/** Aralığın kipi: açık → pinli → kilitli → açık. */
+export function cycleDoorHingeGap(d: HingeDoor, k: number): void {
+  if (d.layout.mode !== 'gaps') return;
+  const f = frozen(d), next = cycleGapMode(d.layout.gaps, k);
+  if (next) writeLayout(d, f.count, f.soft, layoutOf(d, 'gaps', [], next));
 }
 export function setDoorHingeSoft(d: HingeDoor, i: number | 'all', on: boolean): void {
   const f = frozen(d), soft = i === 'all' ? f.soft.map(() => on) : f.soft.map((v, k) => (k === i ? on : v));
-  writeSpec(d.groupId, d.key, s => ({ ...s, count: f.count, pos: s.pos, soft }));
+  writeSpec(d.groupId, d.key, s => ({ ...s, count: f.count, soft }));
 }
 /** Menteşe panelini aç (kapak kartının yanında). `pick` verilmezse ilk menteşeli kapak. */
 export function openHingePanel(g: Pick<DoorGroup, 'id' | 'shapeId'>, label?: string, pick?: string | null): void {
