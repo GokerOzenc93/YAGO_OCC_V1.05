@@ -844,17 +844,17 @@ export function hingeParts(h: Hinge, c: HingeCtx): HingePart[] {
     out.push({ key: 'wing', tone: 'dark', poly: quad(bf - 13, bf + 13, 0, 2.6), y: [-(h.bodyGap / 2 + 10.5), h.bodyGap / 2 + 10.5] });
   } else out.push({ key: 'plate', tone: 'dark', poly: quad(bf - 11, bf + h.bodyGap + 11, 0, pt), y: [-9, 9] });
   // KOL: tasın içinden çıkar, tabanın üstünde biter
-  const s1 = bf + (h.plate === 'inline' ? h.bodyGap + 8 : 34);
+  const s1 = bf + (h.plate === 'inline' ? h.bodyGap + 8 : 34), nose = [P(s1, pt), P(s1, pt + aT * 0.5), P(s1 - 9, pt + aT)];
   let arm: P2[];
   if (c.mode === 'back') {
     const z0 = c.F[1] + pt, z1 = z0 + aT;
-    arm = [P(s1, pt), P(s1, pt + aT), [-2, z1], [-8, z1 - 6], [-8, -dd], [8, -dd], [8, z0]];
+    arm = [...nose, [-2, z1], [-8, z1 - 6], [-8, -dd], [8, -dd], [8, z0]];
   } else if (c.mode === 'corner') {
     const zt = Math.max(4, c.F[1] + 6), xa = c.F[0] + pt;
-    arm = [[-8, -dd], [8, -dd], [8, zt], [xa, zt], P(s1, pt), P(s1, pt + aT), [xa + aT, zt + 13], [-8, zt + 13]];
+    arm = [[-8, -dd], [8, -dd], [8, zt], [xa, zt], ...nose, [xa + aT, zt + 13], [-8, zt + 13]];
   } else {
     const s0 = Math.max(Math.min(bf - 30, 7), c.d[1] > 0.05 ? (7 - c.F[1]) / c.d[1] : 7);
-    arm = [P(s1, pt), P(s1, pt + aT), P(s0, pt + aT), [-8, 3], [-8, -dd], [8, -dd], [8, 3], P(s0, pt)];
+    arm = [...nose, P(s0, pt + aT), [-8, 3], [-8, -dd], [8, -dd], [8, 3], P(s0, pt)];
     if (wide) out.push({ key: 'knuckle', tone: 'metal', poly: quad(s0 - 1, s0 + 30, pt + aT, pt + aT + 13), y: [-9.5, 9.5] });
   }
   out.push({ key: 'arm', tone: 'metal', poly: arm, y: [-hw, hw] });
@@ -893,22 +893,109 @@ export function hingePrism(poly: P2[], y0: number, y1: number): THREE.BufferGeom
   g.computeVertexNormals();
   return g;
 }
-export interface HingeMesh { metal: THREE.BufferGeometry | null; dark: THREE.BufferGeometry | null; soft: THREE.BufferGeometry | null }
+/* ───────── 3B MODEL (sahne + menteşe düzenleyicisi) ─────────
+   Plan kesiti (`hingeParts`, 2B tür resimleri) aynı kalır; sahnedeki katı ondan AYRI ve ayrıntılı kurulur (örnek DWG'lerdeki parçalar):
+     tas (kapağın içinde) · kapak yüzünde kulaklı flanş + iki vida başı · tastan çıkan boyun + iki perçin pimi · yuvarlatılmış kol ·
+     kolun üstünde kapak (nikel) + iki ayar vidası · kanatlı (haç) ya da "I" taban + Euro vida başları · frenlide kapağın üstünde piston.
+   Tonlar: metal (parlak nikel) · dark (taban, saten döküm) · screw (vida / pim, çinko) · soft (frenli işareti, turuncu). Malzemeyi sahne verir. */
+export type HingeTone = 'metal' | 'dark' | 'screw' | 'soft';
+export type HingeMesh = Record<HingeTone, THREE.BufferGeometry | null>;
+/** Köşeleri `r` yarıçapla yuvarlatılmış çokgen (her köşeye `seg` noktalı yay; kısa kenarlarda yarıçap küçülür). */
+export function roundPoly(poly: P2[], r: number, seg = 4): P2[] {
+  const n = poly.length, out: P2[] = [];
+  for (let i = 0; i < n; i++) {
+    const p = poly[i], a = poly[(i - 1 + n) % n], b = poly[(i + 1) % n];
+    const la = Math.hypot(a[0] - p[0], a[1] - p[1]), lb = Math.hypot(b[0] - p[0], b[1] - p[1]), k = Math.min(r, la * 0.45, lb * 0.45);
+    if (k < 0.2) { out.push(p); continue; }
+    const pa: P2 = [p[0] + (a[0] - p[0]) / la * k, p[1] + (a[1] - p[1]) / la * k], pb: P2 = [p[0] + (b[0] - p[0]) / lb * k, p[1] + (b[1] - p[1]) / lb * k];
+    for (let j = 0; j <= seg; j++) {   // ikinci derece Bézier: köşe noktası denetim noktası
+      const t = j / seg, u = 1 - t;
+      out.push([u * u * pa[0] + 2 * u * t * p[0] + t * t * pb[0], u * u * pa[1] + 2 * u * t * p[1] + t * t * pb[1]]);
+    }
+  }
+  return out;
+}
+/** Yuvarlatılmış dikdörtgen (u0…u1 × v0…v1). */
+const rrect = (u0: number, u1: number, v0: number, v1: number, r: number, seg = 5): P2[] => roundPoly([[u0, v0], [u1, v0], [u1, v1], [u0, v1]], r, seg);
+/** Düzlem çokgeni `w0…w1` kalınlıkta: yerel (u, v, w) → menteşe çerçevesi `basis` ile. Ayna dönüşümde (det < 0) üçgenler çevrilir — iki yüzlü
+ *  malzemede ışık doğru düşsün. */
+function slab(outline: P2[], w0: number, w1: number, basis: THREE.Matrix4): THREE.BufferGeometry {
+  const sh = new THREE.Shape(outline.map(p => new THREE.Vector2(p[0], p[1])));
+  const g = new THREE.ExtrudeGeometry(sh, { depth: Math.max(0.2, w1 - w0), bevelEnabled: false, curveSegments: 6 }).toNonIndexed();
+  g.translate(0, 0, w0); g.applyMatrix4(basis);
+  return tidy(g, basis.determinant() < 0);
+}
+/** `a`–`b` ekseninde silindir (menteşe çerçevesinde). */
+function cyl(a: Vec3, b: Vec3, r: number, seg = 22): THREE.BufferGeometry {
+  const va = new THREE.Vector3(...a), vb = new THREE.Vector3(...b), len = va.distanceTo(vb);
+  const g = new THREE.CylinderGeometry(r, r, Math.max(0.2, len), seg).toNonIndexed();
+  g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), vb.clone().sub(va).normalize()));
+  g.translate((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2);
+  return tidy(g, false);
+}
+/** Birleştirilecek ağlar aynı özniteliklerde olsun (konum + normal); ayna dönüşümde üçgen yönü çevrilir. */
+function tidy(g: THREE.BufferGeometry, flip: boolean): THREE.BufferGeometry {
+  g.deleteAttribute('uv');
+  if (flip) {
+    for (const name of ['position', 'normal']) {
+      const at = g.getAttribute(name) as THREE.BufferAttribute;
+      for (let i = 0; i < at.count; i += 3) for (let c = 0; c < 3; c++) { const t = at.getComponent(i + 1, c); at.setComponent(i + 1, c, at.getComponent(i + 2, c)); at.setComponent(i + 2, c, t); }
+    }
+  }
+  return g;
+}
+function hingeSolid(h: Hinge, c: HingeCtx): Record<HingeTone, THREE.BufferGeometry[]> {
+  const out: Record<HingeTone, THREE.BufferGeometry[]> = { metal: [], dark: [], screw: [], soft: [] };
+  const wide = h.kind === 'wide', pt = wide ? 11.5 : 6.6, aT = wide ? 24 : 15, hw = wide ? 12.5 : 8, bf = h.bodyFront, cr = h.cupD / 2;
+  // KAPAK YÜZÜ (X–Y, kalınlık +Z) · BAĞLANTI YÜZÜ (s boyunca d, Y, kalınlık n yönünde)
+  const doorB = new THREE.Matrix4();
+  const faceB = new THREE.Matrix4().makeBasis(new THREE.Vector3(c.d[0], 0, c.d[1]), new THREE.Vector3(0, 1, 0), new THREE.Vector3(c.n[0], 0, c.n[1])).setPosition(c.F[0], 0, c.F[1]);
+  const FP = (s: number, y: number, o: number): Vec3 => [c.F[0] + c.d[0] * s + c.n[0] * o, y, c.F[1] + c.d[1] * s + c.n[1] * o];
+  // 1) TAS + kapak yüzünde flanş (kulaklar vida deliklerinin çevresinde) + flanşın tas çevresindeki kabarık halkası + vida başları
+  out.metal.push(cyl([0, 0, -(h.cupDepth - 0.4)], [0, 0, 0.2], cr - 0.4, 36));
+  const ex = h.screwGap / 2 + 6.2, fx0 = -h.screwOff - 6.2, fx1 = Math.max(cr * 0.62, 9);
+  out.metal.push(slab(rrect(fx0, fx1, -ex, ex, 6), 0, 1.5, doorB));
+  out.metal.push(cyl([0, 0, 0], [0, 0, 2.4], cr - 1.2, 36));
+  for (const sy of [-1, 1]) {
+    out.screw.push(cyl([-h.screwOff, sy * h.screwGap / 2, 1.5], [-h.screwOff, sy * h.screwGap / 2, 2.7], 3.7, 20));
+    out.dark.push(slab(rrect(-h.screwOff - 2.2, -h.screwOff + 2.2, sy * h.screwGap / 2 - 0.35, sy * h.screwGap / 2 + 0.35, 0.2, 1), 2.7, 2.85, doorB));   // vida başındaki yarık
+  }
+  // 2) TABAN: kanatlı (haç) = gövde + iki yanda yuvarlak uçlu kanat; "I" = tek şerit. Euro vida başları kanat deliklerinde.
+  if (h.plate === 'cross') {
+    out.dark.push(slab(rrect(bf - 21, bf + 22, -8.5, 8.5, 3), 0, pt, faceB));
+    out.dark.push(slab(rrect(bf - 6.6, bf + 6.6, -(h.bodyGap / 2 + 6.6), h.bodyGap / 2 + 6.6, 6.4, 7), 0, 2.4, faceB));
+    for (const sy of [-1, 1]) out.screw.push(cyl(FP(bf, sy * h.bodyGap / 2, 2.4), FP(bf, sy * h.bodyGap / 2, 3.9), 4.4, 22));
+  } else {
+    out.dark.push(slab(rrect(bf - 11, bf + h.bodyGap + 11, -9, 9, 4), 0, pt, faceB));
+    for (const s0 of [bf, bf + h.bodyGap]) out.screw.push(cyl(FP(s0, 0, pt), FP(s0, 0, pt + 1.2), 4.2, 22));
+  }
+  // 3) KOL: plan kesitindeki kol yuvarlatılmış; tasın içindeki boyun daha dar (iki perçin pimi boyunu kola bağlar)
+  const parts = hingeParts(h, { ...c, soft: false }), arm = parts.find(p => p.key === 'arm')!, knuckle = parts.find(p => p.key === 'knuckle');
+  out.metal.push(hingePrism(roundPoly(arm.poly, 2.6, 4), -hw, hw));
+  if (knuckle) out.metal.push(hingePrism(roundPoly(knuckle.poly, 3, 4), knuckle.y[0], knuckle.y[1]));
+  for (const [x, z] of [[-3.6, 1.4], [3.8, -h.cupDepth * 0.35]] as P2[]) out.screw.push(cyl([x, -(hw + 0.7), z], [x, hw + 0.7, z], 1.8, 16));
+  // 4) KOL KAPAĞI + ayar vidaları (bağlantı yüzüne paralel duran düz kolda: yanda ve arkada; köşe kırmada kol eğik — yalnız vida)
+  const sEnd = bf + (h.plate === 'inline' ? h.bodyGap + 8 : 34), top = pt + aT + (wide && c.mode === 'side' ? 13 : 0);
+  const sStart = c.mode === 'side' ? Math.max(Math.min(bf - 30, 7), c.d[1] > 0.05 ? (7 - c.F[1]) / c.d[1] : 7) + 3
+    : c.mode === 'back' ? Math.max(bf - 16, -2 - c.F[0] + 4) : null;
+  const capTop = sStart != null ? top + 1.3 : top;
+  if (sStart != null && sEnd - 10 - sStart > 12) {
+    out.metal.push(slab(rrect(sStart, sEnd - 10, -(hw - 0.6), hw - 0.6, hw * 0.55, 6), top, capTop, faceB));
+    out.screw.push(cyl(FP(sStart + 7, 0, capTop), FP(sStart + 7, 0, capTop + 0.9), 3.1, 18));   // yan ayar
+  }
+  out.screw.push(cyl(FP(bf, 0, capTop), FP(bf, 0, capTop + 0.9), 3.3, 18));                      // derinlik / taban vidası
+  // 5) FRENLİ: kapağın üstünde piston (yarısı gömülü)
+  if (c.soft) out.soft.push(cyl(FP(bf - 15, 0, capTop + 0.6), FP(bf + 13, 0, capTop + 0.6), 2.6, 18));
+  return out;
+}
 const _meshes = new Map<string, HingeMesh>();
 /** Menteşenin ağı (ton başına birleşik; menteşe çerçevesinde). Aynı menteşe + aynı bağlantı tek kez kurulur. */
 export function hingeMesh(h: Hinge, c: HingeCtx): HingeMesh {
   const key = JSON.stringify([h.kind, h.cupEdge, h.cupD, h.cupDepth, h.screwOff, h.screwGap, h.plate, h.bodyFront, h.bodyGap, c.mode, c.F.map(round1), c.d.map(x => x.toFixed(3)), c.n.map(x => x.toFixed(3)), c.soft]);
   const hit = _meshes.get(key); if (hit) return hit;
-  const by: Record<HingePart['tone'], THREE.BufferGeometry[]> = { metal: [], dark: [], soft: [] };
-  for (const p of hingeParts(h, c)) {
-    if (p.cup) {
-      const g = new THREE.CylinderGeometry(p.cup.r, p.cup.r, p.cup.z1 - p.cup.z0, 28).toNonIndexed();
-      g.rotateX(Math.PI / 2); g.translate(0, 0, (p.cup.z0 + p.cup.z1) / 2); g.deleteAttribute('uv');
-      by[p.tone].push(g);
-    } else by[p.tone].push(hingePrism(p.poly, p.y[0], p.y[1]));
-  }
-  const join = (l: THREE.BufferGeometry[]) => (l.length ? mergeGeometries(l, false) : null);
-  const mesh: HingeMesh = { metal: join(by.metal), dark: join(by.dark), soft: join(by.soft) };
+  const by = hingeSolid(h, c);
+  const join = (l: THREE.BufferGeometry[]) => (l.length ? mergeGeometries(l.map(g => (g.index ? g.toNonIndexed() : g)), false) : null);
+  const mesh: HingeMesh = { metal: join(by.metal), dark: join(by.dark), screw: join(by.screw), soft: join(by.soft) };
   if (_meshes.size > 160) _meshes.clear();
   _meshes.set(key, mesh);
   return mesh;

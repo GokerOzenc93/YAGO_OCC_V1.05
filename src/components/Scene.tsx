@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import React, { useMemo, useRef, useEffect, useState, useCallback, useLayoutEffect } from 'react';
 import { Line, TransformControls, PerspectiveCamera, OrthographicCamera, Html, OrbitControls, GizmoHelper } from '@react-three/drei';
-import { useThree, useFrame, Canvas } from '@react-three/fiber';
+import { useThree, useFrame, Canvas, type ThreeElements } from '@react-three/fiber';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { RefreshCw, MoveVertical, Move, PenLine, Trash2, ArrowLeftRight } from 'lucide-react';
 import {
   type DoorGroup, engineLoad, entryGate, sceneSwap, useAppStore, shapeById, useStoreFields, ViewMode, type VirtualFace, childPanelsOf, vfOfPanel, type CavityPick,
@@ -39,10 +40,10 @@ import {
 import { panelStampsRegions, panelStepRotation } from './PanelEngine';
 import {
   drawerActiveVf, drawerConfigOf, drawerCornersFor, drawerDoorStandIn, swapDrawerCorner, type DrawerCornerMark, drawerSlotBoxes, drawerSlotLabel, drawerSlotOn, drawerSlotVf, drawerSlotVfs, drawerSlotsOf, selectedDrawerSlot, setDrawerSlotOn, selectDrawerSlot,
-  toggleDrawerTool, type DrawerFrontInfo, type DrawerSolve, drawerFrontKey, fitFrontsOf, drawerUnitHost, railProfileNow, solveDrawerFit, solveDrawerUnit,
+  toggleDrawerTool, type DrawerFrontInfo, type DrawerSolve, drawerFrontKey, fitFrontsOf, drawerUnitHost, railProfileNow, solveDrawerFit, solveDrawerUnit, RAIL_SHEET,
   unitStandInDoorVfs, drawerDisplay, useDrawerFreeze,
 } from './DrawerService';
-import { bodyHinges, hingeCtxOf, hingeMatrix, hingeMesh } from './HingeService';
+import { type HingeTone, bodyHinges, hingeCtxOf, hingeMatrix, hingeMesh } from './HingeService';
 import { ErrorBoundary, MONO_FONT, UI_FONT } from './Ui';
 import { DimLayer, DraftLayer } from './DraftView';
 import { useDraft } from './Draft';
@@ -84,8 +85,9 @@ const DOOR_COLORS = { boundEdge: '#d97706', boundEmissive: '#6b4a10' } as const;
 
 /** Yüz-extrude'da hedef dışı paneller: X-ray opaklığı; kenarlar derinlik testli — arkadakiler öndekini delmez. */
 const XRAY_PANEL_OPACITY = 0.35;
-/** X-ray kipinde panel dolgusu (kenarlar net okunsun diye hayalet panellerden daha saydam). */
-const XRAY_MODE_PANEL_OPACITY = 0.22;
+/** X-ray kipinde panel dolgusu: profesyonel CAD'lerin "see-through" görünüşü gibi çok ince bir perde — dolapta üst üste binen yüzler
+ *  (bir bakışta 6–8 yüz) birikip duvar gibi koyulaşmasın; biçimi kenarlar anlatır, donanım (menteşe, ray) katı ve metal görünür. */
+const XRAY_MODE_PANEL_OPACITY = 0.075;
 const EXTRUDE_XRAY_EDGE = '#6b7280';
 
 /* Kapak açılış işareti (3B) — şemadaki DIN/AWI sözleşmesinin aynısı (aynalama ve double / fold kanatları dahil). */
@@ -153,7 +155,7 @@ const DoorSwingMark: React.FC<{ geometry: THREE.BufferGeometry; vfId: string; ac
 const MESH_OFFSET = 1.0, EDGE_OFFSET_FACTOR = 0, EDGE_OFFSET_UNITS = -1.0, EDGE_RENDER_ORDER = 1;
 /** Görünüm kipi çizgileri: wireframe'de tek renk (seçim kalınlıkla); X-ray'de kenarlar saydam dolguların ardından, koyu ve kalın. */
 const WIRE_COLOR = '#3f4650';
-const XRAY_EDGE = { color: '#2f3640', extra: 0.45, order: 30 };
+const XRAY_EDGE = { color: '#39414c', extra: 0.2, order: 30 };
 export const EDGE_LINE_WIDTH = 1.0;
 export const EDGE_ANGLE_THRESHOLD = 15;
 
@@ -771,7 +773,7 @@ export const PanelDrawing: React.FC<{ shape: any; isSelected: boolean }> = React
     onContextMenu: (e: any) => { if (isMoveRefPickMode || isMoveRefTargetPanel) e.stopPropagation(); },
   };
   const moveRefEmissive = isMoveRefTargetPanel ? '#22c55e' : REF_COLORS.hoverCss;
-  const emissive = isPanelRowSelected ? PANEL_SELECT.emissive : moveRefHighlight ? moveRefEmissive : isDoorBoundPanel ? DOOR_COLORS.boundEmissive : '#2a2a2a';
+  const emissive = isPanelRowSelected ? PANEL_SELECT.emissive : moveRefHighlight ? moveRefEmissive : isDoorBoundPanel ? DOOR_COLORS.boundEmissive : isXray ? '#000000' : '#2a2a2a';
   const emissiveIntensity = isPanelRowSelected ? 1 : moveRefHighlight ? (isMoveRefTargetPanel ? 1.0 : 0.8) : isDoorBoundPanel ? 0.55 : 1;
   const xrayOpacity = moveRefHighlight ? (isMoveRefTargetPanel ? 0.5 : 0.6) : XRAY_MODE_PANEL_OPACITY;
   const opacity = isXray ? xrayOpacity : isMoveRefHovered ? 0.9 : isGhost ? XRAY_PANEL_OPACITY : isMoveRefTargetPanel ? 0.55 : 1;
@@ -786,7 +788,7 @@ export const PanelDrawing: React.FC<{ shape: any; isSelected: boolean }> = React
     <group name={`shape-${shape.id}`} position={parentPos ?? shape.position} rotation={parentRot ?? shape.rotation} scale={parentScale ?? shape.scale}>
       <group ref={animRef}>
         {!isWireframe && (
-          <mesh ref={meshRef} geometry={shape.geometry} castShadow receiveShadow {...meshEvents}>
+          <mesh ref={meshRef} geometry={shape.geometry} castShadow={!isXray} receiveShadow={!isXray} {...meshEvents}>
             <meshLambertMaterial color={panelColor} vertexColors emissive={emissive} emissiveIntensity={emissiveIntensity} side={THREE.DoubleSide}
               transparent={isXray || isGhost || moveRefHighlight} opacity={opacity} depthWrite={!isXray && !isGhost && !isMoveRefTargetPanel}
               polygonOffset polygonOffsetFactor={MESH_OFFSET} polygonOffsetUnits={MESH_OFFSET} />
@@ -1960,7 +1962,7 @@ export const ShapeWithTransform: React.FC<{ shape: any; isSelected: boolean; orb
         )}
         {(isXray || shouldShowAsReference) && (
           <>
-            <mesh ref={meshRef} geometry={drawGeometry} castShadow receiveShadow {...raycastProps}>
+            <mesh ref={meshRef} geometry={drawGeometry} {...raycastProps}>
               <meshStandardMaterial color={shouldShowAsReference ? '#ef4444' : '#c8c8c8'} emissive="#000000" emissiveIntensity={0} metalness={0} roughness={1.0}
                 transparent opacity={hasPanels ? 0 : shouldShowAsReference ? 0.2 : 0.06} side={THREE.DoubleSide} depthWrite={false} flatShading={false} />
             </mesh>
@@ -4885,7 +4887,7 @@ function DrawerWorkshopLayer() {
    Akış: 'pick' — çekmece kapaklarının üstünde tıklanır kutular (1. tık blok, 2. tık tek kapak) · 'setup' — kamera çekmeceye YANDAN bakar
    (kapak solda, arka sağda: kenar çubuğundaki kesitle aynı bakış), görünüm X-ray olur, ray + kasa + delikler hayalet olarak önizlenir.
    Akış kapanınca kamera ve görünüm kipi eski haline döner. */
-const RAIL_METAL = '#5b6b7e', FIT_INK = '#ea580c', FIT_BOX = '#0d9488';
+const FIT_INK = '#ea580c', FIT_BOX = '#0d9488';
 /** 3B ÖLÇÜ (sahnenin içinde): `a`–`b` arası ölçü — uzatma çizgileri `off` kadar dışarı taşınır, ölçü çizgisinin ortasında değer rozeti durur.
  *  `onCommit` verilirse rozet TIKLANIR ve değer yerinde yazılır (Enter / dışarı tık = uygula, Esc = vazgeç). `muted` = yalnız bilgi (yazılmaz).
  *  Çizgiler ve rozet her şeyin üstünde çizilir (derinlik testi kapalı). Ana sahne (çekmece yerleştirme) ve ray düzenleyicinin sahnesi ortak kullanır. */
@@ -4941,18 +4943,43 @@ export function SceneDim({ a, b, off, letter, label, value, text, on, muted, onH
     </>
   );
 }
-function RailPair({ rail, size, rails, color, ghost }: { rail: DrawerRail; size: RailSize; rails: DrawerSolve['rails']; color: string; ghost?: boolean }) {
+function RailPair({ rail, size, rails, color, ghost, holes }: {
+  rail: DrawerRail; size: RailSize; rails: DrawerSolve['rails']; /** aksesuar katmanının rengi (yoksa galvaniz) */ color?: string; ghost?: boolean;
+  /** dik kanattaki vida delikleri (ray çerçevesinde z = −h.z) — vida başları çizilir */ holes?: DrawerSolve['holes'];
+}) {
   // Ray hep tipin temsili profilidir (dik kanat + taşıyıcı + kızak); sıfırı = demirin en altı, yan panelin iç yüzünde.
   // iki rayın sıfırları arası = dolabın iç genişliği: gizli çekmecenin ön parçası iki yandan ortaya uzanır
   const lw = rails.length > 1 ? Math.hypot(rails[1].zero[0] - rails[0].zero[0], rails[1].zero[2] - rails[0].zero[2]) : undefined;
   const mesh = railProfileNow(rail, size.length, rail, lw);
   const mats = useMemo(() => rails.map(r => new THREE.Matrix4().fromArray(r.m)), [rails]);
-  const mat = <meshStandardMaterial color={ghost ? FIT_INK : color} roughness={0.45} metalness={ghost ? 0 : 0.35} side={THREE.DoubleSide} transparent={!!ghost} opacity={ghost ? 0.9 : 1} depthTest={!ghost} depthWrite={!ghost} />;
+  const { screws, punched } = useMemo(() => {
+    if (ghost || !holes?.length) return { screws: null, punched: null };
+    // Vida başı (yassı, Ø8 · 1.6): dik kanadın iç yüzünde, delik ekseninde (ray çerçevesinde X dolabın içine).
+    // Zımbalı delik sırası: gerçek dolap profilindeki gibi vida hattında 32'lik ızgara (ilk vidadan) — vidasız olanlar koyu delik olarak görünür.
+    const t = RAIL_SHEET, y = holes[0].y, z0 = Math.min(...holes.map(h => h.z));
+    const head = holes.map(h => new THREE.CylinderGeometry(4, 4, 1.6, 20).toNonIndexed().rotateZ(Math.PI / 2).translate(t + 0.8, h.y, -h.z));
+    const dots: THREE.BufferGeometry[] = [];
+    for (let z = z0 % 32 || 32; z <= size.length - 12; z += 32) if (!holes.some(h => Math.abs(h.z - z) < 4)) dots.push(new THREE.CylinderGeometry(2.5, 2.5, 0.12, 16).toNonIndexed().rotateZ(Math.PI / 2).translate(t + 0.06, y, -z));
+    const join = (l: THREE.BufferGeometry[]) => { const g = l.length ? mergeGeometries(l, false) : null; l.forEach(p => p.dispose()); return g; };
+    return { screws: join(head), punched: join(dots) };
+  }, [ghost, holes, size.length]);
+  useEffect(() => () => { screws?.dispose(); punched?.dispose(); }, [screws, punched]);
+  if (ghost) {
+    const mat = <meshStandardMaterial color={FIT_INK} roughness={0.45} metalness={0} side={THREE.DoubleSide} transparent opacity={0.9} depthTest={false} depthWrite={false} />;
+    return <>{mats.map((m, k) => <group key={k} matrix={m} matrixAutoUpdate={false}><mesh geometry={mesh.geo} raycast={noRaycast} renderOrder={XRAY_EDGE.order + 2}>{mat}</mesh></group>)}</>;
+  }
+  const tones: Array<[keyof typeof mesh.tones, MetalKind]> = [['member', 'galv'], ['slide', 'runner'], ['side', 'coat'], ['extra', 'plastic']];
   return (
     <>
       {mats.map((m, k) => (
         <group key={k} matrix={m} matrixAutoUpdate={false}>
-          <mesh geometry={mesh.geo} raycast={noRaycast} castShadow={!ghost} renderOrder={ghost ? XRAY_EDGE.order + 2 : 0}>{mat}</mesh>
+          {tones.map(([tone, kind]) => mesh.tones[tone] && (
+            <mesh key={tone} geometry={mesh.tones[tone]!} raycast={noRaycast} castShadow receiveShadow>
+              <MetalMat kind={kind} color={tone === 'member' ? color : undefined} side={THREE.DoubleSide} />
+            </mesh>
+          ))}
+          {screws && <mesh geometry={screws} raycast={noRaycast} castShadow><MetalMat kind="zinc" /></mesh>}
+          {punched && <mesh geometry={punched} raycast={noRaycast}><meshStandardMaterial color="#2f3337" roughness={0.7} metalness={0.2} side={THREE.DoubleSide} /></mesh>}
         </group>
       ))}
     </>
@@ -4974,7 +5001,7 @@ export const DrawerUnitRails: React.FC<{ shape: { id: string } }> = ({ shape }) 
         if (editing?.has(drawerFrontKey(u.doorGroupId, u.leafId))) return null;
         const s = solveDrawerUnit(u, st), rail = drawerRails.find(r => r.id === u.railId);
         if (!s.ok || !s.size || !rail) return null;
-        return <RailPair key={u.id} rail={rail} size={s.size} rails={s.rails} color={accessoryLayers.find(l => l.id === rail.layerId)?.color ?? RAIL_METAL} />;
+        return <RailPair key={u.id} rail={rail} size={s.size} rails={s.rails} holes={s.holes} color={accessoryLayers.find(l => l.id === rail.layerId)?.color} />;
       })}
     </>
   );
@@ -4982,7 +5009,9 @@ export const DrawerUnitRails: React.FC<{ shape: { id: string } }> = ({ shape }) 
 /** MENTEŞELER (gövdenin grubunda, gövde-yerel): menteşeli her kapağın TEMSİLİ menteşeleri — tas kapağın içinde, kol + taban bağlandığı parçada
  *  (HingeService çözümü; delikleri motor keser). Frenli menteşenin pistonu turuncu. Menteşe paneli açıkken üzerinde çalışılan kapağınkiler
  *  panellerin üstünde (derinlik testi kapalı) turuncu çizilir; arkasında parça olmayan menteşe kırmızı. */
-const HINGE_TONE = { metal: '#aab1b9', dark: '#7c838b', soft: '#ea580c' } as const;
+/** Menteşe tonu → donanım malzemesi. */
+const HINGE_MAT: Record<HingeTone, MetalKind> = { metal: 'nickel', dark: 'satin', screw: 'zinc', soft: 'damper' };
+const HINGE_TONES: HingeTone[] = ['metal', 'dark', 'screw', 'soft'];
 export const DoorHinges: React.FC<{ shape: { id: string } }> = ({ shape }) => {
   const { doorGroups, hinges, hingeFit, accessoryLayers } = useStoreFields('doorGroups', 'hinges', 'hingeFit', 'accessoryLayers');
   useStoreFields('shapes', 'hingeSets');   // çözüm bunlara bağlı
@@ -4996,13 +5025,14 @@ export const DoorHinges: React.FC<{ shape: { id: string } }> = ({ shape }) => {
         return d.items.map(it => {
           const ctx = hingeCtxOf(d, it.soft); if (!ctx) return null;
           const mesh = hingeMesh(d.hinge!, ctx), bad = !it.ok;
-          const mat = (tone: keyof typeof HINGE_TONE) => (
-            <meshStandardMaterial color={bad ? '#dc2626' : on && tone !== 'soft' ? '#f59e0b' : tone === 'metal' ? layer ?? HINGE_TONE.metal : HINGE_TONE[tone]} roughness={0.42} metalness={bad || on ? 0 : tone === 'soft' ? 0.1 : 0.45}
-              side={THREE.DoubleSide} transparent={on || bad} opacity={bad ? 0.75 : on ? 0.92 : 1} depthTest={!on} depthWrite={!on} />
-          );
+          // üzerinde çalışılan kapağınkiler turuncu ve panellerin üstünde; yerleşmeyen kırmızı; ötekiler gerçek malzemesiyle (nikel, döküm, çinko)
+          const mat = (tone: HingeTone) => (bad || on
+            ? <meshStandardMaterial color={bad ? '#dc2626' : tone === 'soft' ? '#ea580c' : '#f59e0b'} roughness={0.45} metalness={0} side={THREE.DoubleSide}
+              transparent opacity={bad ? 0.75 : 0.92} depthTest={!on} depthWrite={!on} />
+            : <MetalMat kind={HINGE_MAT[tone]} color={tone === 'metal' ? layer : undefined} side={THREE.DoubleSide} />);
           return (
             <group key={`${d.groupId}:${d.key}:${it.i}`} matrix={new THREE.Matrix4().fromArray(hingeMatrix(d, it))} matrixAutoUpdate={false}>
-              {(['metal', 'dark', 'soft'] as const).map(tone => mesh[tone] && (
+              {HINGE_TONES.map(tone => mesh[tone] && (
                 <mesh key={tone} geometry={mesh[tone]!} raycast={noRaycast} castShadow={!on} renderOrder={on ? XRAY_EDGE.order + 2 : 0}>{mat(tone)}</mesh>
               ))}
             </group>
@@ -5043,7 +5073,7 @@ function DrawerFitGhost({ solve, rail }: { solve: DrawerSolve; rail: DrawerRail 
     <>
       <mesh position={mid} raycast={noRaycast} renderOrder={XRAY_EDGE.order + 1}><boxGeometry args={size} /><meshBasicMaterial color={FIT_BOX} transparent opacity={0.16} depthWrite={false} depthTest={false} /></mesh>
       <Line points={edges} segments color={FIT_BOX} lineWidth={1.8} depthTest={false} renderOrder={XRAY_EDGE.order + 2} raycast={noRaycast} />
-      <RailPair rail={rail} size={solve.size} rails={solve.rails} color={RAIL_METAL} ghost />
+      <RailPair rail={rail} size={solve.size} rails={solve.rails} ghost />
       {holes.map((h, i) => (
         <mesh key={i} position={h.p} quaternion={h.q} raycast={noRaycast} renderOrder={XRAY_EDGE.order + 4}>
           <ringGeometry args={[h.r * 0.55, h.r + 1.2, 20]} /><meshBasicMaterial color="#1c1917" side={THREE.DoubleSide} depthTest={false} transparent />
@@ -5076,6 +5106,74 @@ function DrawerFitLayer() {
 }
 
 const GL_OPTS = { antialias: true, alpha: false, preserveDrawingBuffer: true, powerPreference: 'high-performance' } as const;
+/** Ana ışık. GÖLGE yalnız dolu (solid) görünümde: X-ray / tel kafeste saydam paneller ve donanım zemine gereksiz gölge düşürmesin. */
+function ShadowLight() {
+  const solid = useAppStore(s => s.viewMode) === ViewMode.SOLID;
+  return (
+    <directionalLight position={[1500, 2500, 1500]} intensity={4.8} castShadow={solid}
+      shadow-mapSize-width={2048} shadow-mapSize-height={2048} shadow-bias={-0.0005}
+      shadow-camera-far={15000} shadow-camera-left={-3000} shadow-camera-right={3000}
+      shadow-camera-top={3000} shadow-camera-bottom={-3000} />
+  );
+}
+/* ───────── METAL MALZEME (menteşe, ray, vida) ─────────
+   Metal (metalness 1) yüzey rengini YANSIMADAN alır: sahnede ortam haritası yoksa gri plastik gibi düz görünür. Bu yüzden donanım malzemeleri
+   ortak bir STÜDYO ortamı yansıtır (çizici başına bir kez PMREM; panellerin malzemesi değişmez). three'nin RoomEnvironment'i koyu duvarlı bir
+   oda: bu açık tonlu sahnede metal neredeyse siyah yansıyordu. Stüdyo: üstü beyaz, ufku sıcak açık, altı koyulaşan kubbe + yumuşak ışık
+   panoları (üst, ana, dolgu, arka şerit) — ürün fotoğrafındaki gibi parlak-koyu geçişler metali "metal" gösterir. */
+function studioEnvScene(): THREE.Scene {
+  const sc = new THREE.Scene(), dome = new THREE.SphereGeometry(10, 48, 24), pos = dome.getAttribute('position'), col: number[] = [];
+  const top = new THREE.Color('#ffffff'), hor = new THREE.Color('#e7e3dc'), low = new THREE.Color('#77726b'), c = new THREE.Color();
+  for (let i = 0; i < pos.count; i++) {
+    const y = pos.getY(i) / 10;
+    if (y >= 0) c.copy(hor).lerp(top, Math.pow(y, 0.7)); else c.copy(hor).lerp(low, Math.min(1, -y * 1.6));
+    col.push(c.r, c.g, c.b);
+  }
+  dome.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  sc.add(new THREE.Mesh(dome, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide })));
+  const box = (w: number, h: number, at: Vec3, k: number) => {
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ color: new THREE.Color(k, k, k), side: THREE.DoubleSide }));
+    m.position.set(...at); m.lookAt(0, 0, 0); sc.add(m);
+  };
+  box(9, 5, [0, 8.5, 0.5], 3.2);       // üst
+  box(4, 6, [6.5, 3.5, 5.5], 4.2);     // ana (sağ ön)
+  box(3, 5, [-7.5, 2.5, 3], 1.8);      // dolgu (sol)
+  box(10, 0.9, [0, 3, -8.5], 3.6);     // arka şerit (kenar parlaması)
+  return sc;
+}
+const _metalEnv = new WeakMap<THREE.WebGLRenderer, THREE.Texture>();
+function useMetalEnv(): THREE.Texture {
+  const gl = useThree(s => s.gl);
+  return useMemo(() => {
+    let t = _metalEnv.get(gl);
+    if (!t) {
+      const pm = new THREE.PMREMGenerator(gl), studio = studioEnvScene();
+      t = pm.fromScene(studio, 0.02).texture;
+      pm.dispose();
+      studio.traverse(o => { const m = o as THREE.Mesh; if (m.isMesh) { m.geometry.dispose(); (m.material as THREE.Material).dispose(); } });
+      _metalEnv.set(gl, t);
+    }
+    return t;
+  }, [gl]);
+}
+/** Donanım yüzeyleri: nikel kaplama (menteşe kolu / tas) · saten döküm (taban) · çinko (vida, pim) · galvaniz (ray profili) · kızak ·
+ *  toz boya (metal çekmece yanağı) · plastik (tutucu). */
+const METAL = {
+  nickel: { color: '#dde1e5', roughness: 0.2, metalness: 1, env: 1 },
+  satin: { color: '#b9bfc6', roughness: 0.36, metalness: 1, env: 0.95 },
+  zinc: { color: '#ebe8df', roughness: 0.16, metalness: 1, env: 1.05 },
+  galv: { color: '#c8ced4', roughness: 0.3, metalness: 1, env: 1 },
+  runner: { color: '#a7afb7', roughness: 0.38, metalness: 1, env: 0.95 },
+  coat: { color: '#e3e4e5', roughness: 0.48, metalness: 0.35, env: 0.85 },
+  plastic: { color: '#4e5156', roughness: 0.6, metalness: 0, env: 0.6 },
+  damper: { color: '#ea580c', roughness: 0.45, metalness: 0.1, env: 0.7 },
+} as const;
+export type MetalKind = keyof typeof METAL;
+/** Ortam yansımalı donanım malzemesi. `color` verilirse (aksesuar katmanının rengi) tonun rengi yerine geçer, metal özellikleri kalır. */
+export function MetalMat({ kind, color, ...rest }: { kind: MetalKind; color?: string } & Omit<ThreeElements['meshStandardMaterial'], 'color'>) {
+  const env = useMetalEnv(), m = METAL[kind];
+  return <meshStandardMaterial color={color ?? m.color} roughness={m.roughness} metalness={m.metalness} envMap={env} envMapIntensity={m.env} {...rest} />;
+}
 /** Çekmece kasalarının çizim grubunda "düzeltme yok" (paylaşılan, değiştirilmez). */
 const IDENTITY_M4 = new THREE.Matrix4();
 
@@ -5218,10 +5316,7 @@ const Scene: React.FC = () => {
         <CameraController controlsRef={controlsRef} cameraType={cameraType} />
 
         <ambientLight intensity={4.0} />
-        <directionalLight position={[1500, 2500, 1500]} intensity={4.8} castShadow
-          shadow-mapSize-width={2048} shadow-mapSize-height={2048} shadow-bias={-0.0005}
-          shadow-camera-far={15000} shadow-camera-left={-3000} shadow-camera-right={3000}
-          shadow-camera-top={3000} shadow-camera-bottom={-3000} />
+        <ShadowLight />
         <directionalLight position={[-1000, 1500, -1000]} intensity={0.4} />
         <directionalLight position={[0, 2000, -2000]} intensity={0.3} />
         <directionalLight position={[500, 500, 3000]} intensity={0.5} />

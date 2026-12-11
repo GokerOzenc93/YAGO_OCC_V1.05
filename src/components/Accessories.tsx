@@ -54,7 +54,7 @@ import {
   type RailPt, type RailSectionPart, RAIL_METAL_SEAT, RAIL_METAL_SIDE_H, railSeated, RAIL_SHEET, railFixedBoxH, railSideY0, railDoorHoles, railThin, railExtras, railPartSpan, railCarrierX, railHoleOn, railHolesFor, railPartGeometry, railRuleOn, railSection,
   RAIL_TYPES, railDrop, railScrewY, drawerFrontFixNote, drawerFrontFixPoints, setDrawerFrontFix,
 } from './DrawerService';
-import { SceneDim, ViewCube } from './Scene';
+import { MetalMat, SceneDim, ViewCube } from './Scene';
 import { useDraft as useSketch } from './Draft';
 import { syncPlinthSetsUsingPreset } from './PlinthService';
 import { DrawerSideSchematic, type DrawerSideAlign, fmt1, stop } from './PanelSchematics';
@@ -4493,7 +4493,8 @@ function StageExtrude({ part, length, zFront, color, opacity = 1 }: { part: Rail
     <group>
       <mesh geometry={geo} raycast={noRay} renderOrder={ghost ? 5 : 0}>
         {/* saydam ↔ dolu geçişinde malzeme YENİDEN kurulur (three "opak" bilgisini gölgelendiriciye derler; canlı malzemede değişmez) */}
-        <meshStandardMaterial key={ghost ? 'ghost' : 'solid'} color={color} roughness={0.55} metalness={0.15} transparent={ghost} opacity={opacity} depthWrite={!ghost} polygonOffset polygonOffsetFactor={1} polygonOffsetUnits={1} />
+        {ghost ? <meshStandardMaterial key="ghost" color={color} roughness={0.55} metalness={0.15} transparent opacity={opacity} depthWrite={false} polygonOffset polygonOffsetFactor={1} polygonOffsetUnits={1} />
+          : <MetalMat key="solid" kind={part.tone === 'slide' ? 'runner' : part.tone === 'side' ? 'coat' : 'galv'} polygonOffset polygonOffsetFactor={1} polygonOffsetUnits={1} />}
       </mesh>
       <EdgeLines geo={geo} angle={30} color={RS.steelLine} width={1.1} opacity={ghost ? 0.16 : 1} />
     </group>

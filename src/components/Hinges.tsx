@@ -20,12 +20,13 @@ import { type DoorGroup, type GapSpec, type Hinge, type HingeFit, type HingeKind
 import { Icon, UI_FONT, useEscapeOwner } from './Ui';
 import { CardAction, QbNum, QbSection, QbSwitch, unitTxt } from './Assembly';
 import { fmt1, parseNum, stop } from './PanelSchematics';
+import { MetalMat, type MetalKind } from './Scene';
 import { round1 } from './Geometry';
 import { gapMode, passiveGapIndex } from './PanelGroupService';
 import { panelNameOf } from './ConnectorService';
 import { DOOR_TYPE_LABEL } from './DoorService';
 import {
-  HINGE_BRANDS, HINGE_GAP_MIN, HINGE_KINDS, HINGE_KIND_LABEL, HINGE_KIND_SUB, HINGE_MAX, HINGE_PLATE_LABEL, HINGE_PLATE_SUB, type HingeDoor, cycleDoorHingeGap, defaultHingeSet, deleteHinge,
+  type HingeTone, HINGE_BRANDS, HINGE_GAP_MIN, HINGE_KINDS, HINGE_KIND_LABEL, HINGE_KIND_SUB, HINGE_MAX, HINGE_PLATE_LABEL, HINGE_PLATE_SUB, type HingeDoor, cycleDoorHingeGap, defaultHingeSet, deleteHinge,
   deleteHingeSet, duplicateHinge, duplicateHingeSet, gapsFromSpots, groupHinges, hingeMesh, hingeParts, hingePrism, hingeRangeLabel, hingeRangePlan, hingeRangeRef, hingeRep, hingeScreen,
   hingeSetSummary, hingeSetUseCount, hingeSummary, hingeTotals, hingeUseCount, hingeWithKind, newHinge, newHingeRange, newHingeSet, normalizeHinge, normalizeHingeSet, normalizeRanges,
   openHingePanel, rangeWithCount, rangeWithDev, rangeWithGap, rangeWithGapMode, rangeWithMode, rangeWithRef, resetDoorHinge, saveHinge, saveHingeSet, setDefaultHingeSet, setDoorHingeCount,
@@ -348,6 +349,7 @@ function KindCards({ value, onPick }: { value: HingeKind | null; onPick: (k: Hin
 const STAGE_CAM: Record<'side' | 'back' | 'corner', { at: [number, number, number]; from: [number, number, number]; zoom: number }> = {
   side: { at: [2, 0, 34], from: [-0.85, 0.42, 1], zoom: 1.55 }, back: { at: [44, 0, 8], from: [-0.3, 0.45, 1], zoom: 1.5 }, corner: { at: [30, 0, -30], from: [1, 0.45, 0.8], zoom: 1.45 },
 };
+const STAGE_MAT: Record<HingeTone, MetalKind> = { metal: 'nickel', dark: 'satin', screw: 'zinc', soft: 'damper' };
 const STAGE_ANGLED = { at: [34, 0, 34] as [number, number, number], from: [-0.3, 1, 0.7] as [number, number, number], zoom: 1.4 };
 function HingeStage({ hinge, soft, holes }: { hinge: Hinge; soft: boolean; holes: boolean }) {
   const rep = useMemo(() => hingeRep(hinge, soft), [hinge, soft]), mesh = hingeMesh(hinge, rep.ctx), H = 92;
@@ -362,7 +364,10 @@ function HingeStage({ hinge, soft, holes }: { hinge: Hinge; soft: boolean; holes
   const disc = (key: string, pos: [number, number, number], r: number, q?: THREE.Quaternion) => (
     <mesh key={key} position={pos} quaternion={q}><circleGeometry args={[Math.max(1.2, r), 28]} /><meshBasicMaterial color={HC.hole} side={THREE.DoubleSide} transparent opacity={holes ? 1 : 0.55} /></mesh>
   );
-  const tone = (color: string, m = 0.4) => <meshStandardMaterial color={color} roughness={0.45} metalness={holes ? 0 : m} side={THREE.DoubleSide} transparent={holes} opacity={holes ? 0.14 : 1} depthWrite={!holes} />;
+  // Menteşe sahnedeki gibi gerçek malzemesiyle (nikel · döküm · çinko); "Holes" görünüşünde soluk, delikler okunsun.
+  const tone = (t: HingeTone, color: string) => (holes
+    ? <meshStandardMaterial color={color} roughness={0.45} metalness={0} side={THREE.DoubleSide} transparent opacity={0.14} depthWrite={false} />
+    : <MetalMat kind={STAGE_MAT[t]} side={THREE.DoubleSide} />);
   return (
     <Canvas flat orthographic frameloop="demand" dpr={[1, 2]} gl={{ antialias: true, alpha: true }} key={`${rep.ctx.mode}${hinge.kind === 'angled' ? 'a' : ''}`} style={{ touchAction: 'none' }} data-hinge-stage={rep.ctx.mode}
       camera={{ position: [cam.at[0] + cam.from[0] * 400, cam.at[1] + cam.from[1] * 400, cam.at[2] + cam.from[2] * 400], zoom: cam.zoom, near: -3000, far: 3000 }}>
@@ -374,9 +379,10 @@ function HingeStage({ hinge, soft, holes }: { hinge: Hinge; soft: boolean; holes
       <mesh geometry={geo.door}><meshStandardMaterial color={HC.door} roughness={0.9} side={THREE.DoubleSide} /></mesh>
       <lineSegments><edgesGeometry args={[geo.host, 30]} /><lineBasicMaterial color={HC.line} /></lineSegments>
       <lineSegments><edgesGeometry args={[geo.door, 30]} /><lineBasicMaterial color={HC.line} /></lineSegments>
-      {mesh.metal && <mesh geometry={mesh.metal}>{tone(HC.metal, 0.5)}</mesh>}
-      {mesh.dark && <mesh geometry={mesh.dark}>{tone(HC.dark, 0.45)}</mesh>}
-      {mesh.soft && <mesh geometry={mesh.soft}>{tone(HC.soft, 0.1)}</mesh>}
+      {mesh.metal && <mesh geometry={mesh.metal}>{tone('metal', HC.metal)}</mesh>}
+      {mesh.dark && <mesh geometry={mesh.dark}>{tone('dark', HC.dark)}</mesh>}
+      {mesh.screw && <mesh geometry={mesh.screw}>{tone('screw', HC.metal)}</mesh>}
+      {mesh.soft && <mesh geometry={mesh.soft}>{tone('soft', HC.soft)}</mesh>}
       {holes && <>
         {disc('cup', [0, 0, 0.3], hinge.cupD / 2)}
         {hinge.screwD > 0 && [-1, 1].map(s => disc(`s${s}`, [-hinge.screwOff, (s * hinge.screwGap) / 2, 0.3], hinge.screwD / 2))}

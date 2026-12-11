@@ -1800,7 +1800,9 @@ export function railPartGeometry(part: Pick<RailSectionPart, 'outer' | 'hole'>, 
   g.translate(0, 0, -length);
   return g;
 }
-export type RailGeo = { geo: THREE.BufferGeometry; box: CavityBox };
+/** `geo` = hepsi tek ağ (hayalet / önizleme); `tones` = malzemesine göre ayrı ağlar: profil (galvaniz) · kızak · metal yanak · tutucu / ön parça. */
+export type RailTone = 'member' | 'slide' | 'side' | 'extra';
+export type RailGeo = { geo: THREE.BufferGeometry; box: CavityBox; tones: Record<RailTone, THREE.BufferGeometry | null> };
 const _railGeo = new Map<string, RailGeo>();
 /** Rayın ağı (ana sahne): dik kanat + taşıyıcı + kızak tek ağ. METAL YANAKLI rayda temsili YANAK ve BORDÜR çubukları da eklenir: kapağın iç
  *  yüzünden kasanın arkasına kadar (ray çerçevesinde z ∈ [setback − kasa boyu, setback]). `box` yalnız rayın kendisinin kutusudur. */
@@ -1813,20 +1815,23 @@ export function railProfileNow(rail: RailShape, length: number, full?: DrawerRai
     .map(v => (typeof v === 'number' ? r1(v) : v)).join('|');
   let hit = _railGeo.get(key);
   if (!hit) {
-    if (_railGeo.size > 48) { const k = _railGeo.keys().next().value as string; _railGeo.get(k)?.geo.dispose(); _railGeo.delete(k); }
-    const section = railSection(rail), parts = section.filter(p => p.tone !== 'side').map(p => railPartGeometry(p, length));
-    const own = mergeGeometries(parts, false) ?? parts[0];
+    if (_railGeo.size > 48) { const k = _railGeo.keys().next().value as string; const old = _railGeo.get(k); old?.geo.dispose(); Object.values(old?.tones ?? {}).forEach(g => g?.dispose()); _railGeo.delete(k); }
+    const section = railSection(rail), flat = (g: THREE.BufferGeometry) => (g.index ? g.toNonIndexed() : g);
+    const of = (tone: RailSectionPart['tone']) => section.filter(p => p.tone === tone && tone !== 'side').map(p => flat(railPartGeometry(p, length)));
+    const member = of('member'), slide = of('slide');
+    const join = (l: THREE.BufferGeometry[]) => (l.length ? mergeGeometries(l, false) ?? l[0] : null);
+    const own = join([...member, ...slide])!;
     own.computeBoundingBox(); const b = own.boundingBox!, box: CavityBox = { min: [b.min.x, b.min.y, b.min.z], max: [b.max.x, b.max.y, b.max.z] };
-    const side = metal ? section.filter(p => p.tone === 'side').map(p => { const [z0, z1] = railPartSpan(p, sb - d, sb); return railPartGeometry(p, -z0, z1); }) : [];
-    // tutucu / ön parça kutuları: öbür ağlarla birleşsin diye aynı indeks düzeninde (ExtrudeGeometry indekssizdir)
-    for (const e of extras) {
+    const side = metal ? section.filter(p => p.tone === 'side').map(p => { const [z0, z1] = railPartSpan(p, sb - d, sb); return flat(railPartGeometry(p, -z0, z1)); }) : [];
+    // tutucu / ön parça kutuları (indekssiz: öbür ağlarla birleşsin)
+    const extra = extras.map(e => {
       const sx = Math.max(0.5, e.max[0] - e.min[0]), sy = Math.max(0.5, e.max[1] - e.min[1]), sz = Math.max(0.5, e.max[2] - e.min[2]);
-      const g = new THREE.BoxGeometry(sx, sy, sz).translate((e.min[0] + e.max[0]) / 2, (e.min[1] + e.max[1]) / 2, (e.min[2] + e.max[2]) / 2);
-      side.push(own.index ? g : g.toNonIndexed());
-    }
-    const geo = side.length ? mergeGeometries([own, ...side], false) ?? own : own;
-    for (const g of [...parts, ...side, own]) if (g !== geo) g.dispose();
-    hit = { geo, box };
+      return new THREE.BoxGeometry(sx, sy, sz).translate((e.min[0] + e.max[0]) / 2, (e.min[1] + e.max[1]) / 2, (e.min[2] + e.max[2]) / 2).toNonIndexed();
+    });
+    const tones: RailGeo['tones'] = { member: join(member), slide: join(slide), side: join(side), extra: join(extra) };
+    const geo = join([own, ...side, ...extra])!;
+    for (const g of [...member, ...slide, ...side, ...extra, own]) if (g !== geo && !Object.values(tones).includes(g)) g.dispose();
+    hit = { geo, box, tones };
     _railGeo.set(key, hit);
   }
   return hit;
