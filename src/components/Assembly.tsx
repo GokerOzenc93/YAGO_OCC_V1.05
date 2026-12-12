@@ -283,13 +283,14 @@ const cardActionCls = (on: boolean, tone: 'stone' | 'amber' = 'stone') =>
   `h-[26px] min-w-0 flex items-center justify-center gap-1.5 rounded-[7px] text-[11px] font-semibold tracking-[0.01em] transition-[background-color,color,box-shadow] duration-150
    ${on ? (tone === 'amber' ? 'bg-[#fff4ec] text-[#9a3412] ring-1 ring-orange-300' : 'bg-[#ffeddf] text-[#c2410c] ring-[1.5px] ring-[#ef8f50] font-semibold')
      : 'bg-white ring-1 ring-[#e3ddd4] text-stone-600 hover:bg-[#f6f3ee] hover:ring-[#cfc7bc] hover:text-stone-900'}`;
-export function CardAction({ icon: Icon, label, active = false, tone, title, onClick, compact, className = '' }: {
+export function CardAction({ icon: Icon, label, active = false, tone, title, onClick, compact, iconOnly, className = '' }: {
   icon: LucideIcon | React.ComponentType<{ size?: number; strokeWidth?: number; className?: string }>; label: string; active?: boolean; tone?: 'stone' | 'amber'; title: string;
-  onClick: () => void; compact?: boolean; className?: string;
+  onClick: () => void; compact?: boolean; /** başlık bandı için: yalnız ikon, 22 px kare (ad title'da) */ iconOnly?: boolean; className?: string;
 }) {
   return (
-    <button type="button" title={title} onClick={e => { stop(e); onClick(); }} className={`${cardActionCls(active, tone)}${compact ? ' shrink-0 !h-[28px] px-2.5' : ''} ${className}`}>
-      <Icon size={12} strokeWidth={2} className="shrink-0" /><span className="truncate">{label}</span>
+    <button type="button" title={title} aria-label={label} onClick={e => { stop(e); onClick(); }}
+      className={`${cardActionCls(active, tone)}${iconOnly ? ' shrink-0 !h-[22px] !w-[24px] !px-0 justify-center' : compact ? ' shrink-0 !h-[28px] px-2.5' : ''} ${className}`}>
+      <Icon size={12} strokeWidth={2} className="shrink-0" />{!iconOnly && <span className="truncate">{label}</span>}
     </button>
   );
 }
@@ -4174,18 +4175,20 @@ export function AssemblyPanel({ drawerStep: DrawerStep, hingeStep: HingeStep }: 
           const mvf = g.memberVfIds.map(vfById);
           const groupTypes = surfaceRuleOf(g.kind === 'divider' ? 'divider' : 'shelf');
           return <>
-            {/* KART GRUPLARI (KENAR ÇUBUĞU STANDARDI): yer · dizilim · bağlayıcı · (hareketli rafta) boşluk + pim delikleri · çizim. */}
-            <CmdGroup title="Layout" desc={`${autoGap ? 'the count follows the spacing as the volume changes' : 'how many panels, and their role'} · Volume / Relocate: where the group sits`}
-              right={<DoorBondBadge g={g} onUnbind={() => updatePanelGroup(g.id, { doorBond: undefined })} />}>
-              <div className="flex items-center gap-1 mb-1.5">
-                <CardAction compact icon={Box} label="Volume" active={editingVol}
+            {/* Sabit raf / raf / dikme kartı (KENAR ÇUBUĞU STANDARDI): TEK başlık. Bantta Volume · Relocate · Equalize (yalnız ikon);
+                altında tip · adet · aralık, bağlayıcı + delik yüzü aynı satırda, (hareketli rafta) boşluk + pim delikleri, sonra çizim. */}
+            <CmdGroup title="Layout"
+              desc={`${autoGap ? 'the count follows the spacing as the volume changes' : 'how many panels, their role and how they are fixed'} · drawing: type a gap to move a panel · the lock keeps a gap when the volume changes`}
+              right={<div className="flex items-center gap-1">
+                <DoorBondBadge g={g} onUnbind={() => updatePanelGroup(g.id, { doorBond: undefined })} />
+                <CardAction iconOnly icon={Box} label="Volume" active={editingVol}
                   title="Volume — arrows appear on the faces of the volume in the 3D view (Dyn / Fixed / Ref)"
                   onClick={() => { if (editingVol) setFaceExtrudeMode(false); else startCavityEdit(g.id); }} />
-                <CardAction compact icon={Move3d} label="Relocate" active={relocating}
-                  title="Pick a new volume for this group in the 3D view (count, thicknesses and list order are kept)"
+                <CardAction iconOnly icon={Move3d} label="Relocate" active={relocating}
+                  title="Relocate — pick a new volume for this group in the 3D view (count, thicknesses and list order are kept)"
                   onClick={() => { if (relocating) setVolumePickMode(null); else startGroupRepick(g.id); }} />
-                <CardAction compact icon={Equal} label="Equalize" title="Equalize gaps (unlock all)" onClick={() => { void equalizeGroupGaps(g.id); }} />
-              </div>
+                <CardAction iconOnly icon={Equal} label="Equalize" title="Equalize gaps (unlock all)" onClick={() => { void equalizeGroupGaps(g.id); }} />
+              </div>}>
               <div className={`grid ${groupTypes.allowed.length > 1 || g.panelType ? 'grid-cols-3' : 'grid-cols-2'} gap-x-1`} style={QB_CELL_ROW}>
                 {(groupTypes.allowed.length > 1 || g.panelType) && (
                   <SelectBox label="Type" className={g.panelType ? 'is-accent' : ''} value={g.panelType ?? groupTypes.def}
@@ -4213,25 +4216,21 @@ export function AssemblyPanel({ drawerStep: DrawerStep, hingeStep: HingeStep }: 
                   ) : unitTxt('mm')}
                 </FieldBox>
               </div>
-            </CmdGroup>
-            {(typeGroupsOf(groupPanelType(g)).length > 0 || pinRowOf(g)) && (
-              <CmdGroup title={typeGroupsOf(groupPanelType(g)).length > 0 ? (pinRowOf(g) ? 'Connector, gaps & pins' : 'Connector') : 'Gaps & pin holes'}
-                desc={`how every ${g.kind === 'divider' ? 'divider' : 'shelf'} of this group is fixed${pinRowOf(g) ? (pinRowOf(g)!.mode === 'span' ? ' · the shelves sit only on these holes' : ' · extra holes above and below every shelf') : ''}`}>
-                {typeGroupsOf(groupPanelType(g)).length > 0 && <div className="flex items-center flex-wrap gap-1">
+              {typeGroupsOf(groupPanelType(g)).length > 0 && (
+                <div className="flex items-center flex-wrap gap-1 mt-1">
                   {typeGroupsOf(groupPanelType(g)).map(cg => <ConnectorSetSelect key={cg} group={cg} pick={g.connectorSets?.[cg]} inherit={bodyInherit(g.shapeId, cg)} scope={`every ${g.kind === 'divider' ? 'divider' : 'shelf'} of this group`}
                     onChange={id => setGroupConnectorSet(g.id, cg, id)} />)}
-                  <div className="flex basis-full">
+                  <div className="flex flex-1 min-w-[210px]">
                     <HoleFaceSelect type={groupPanelType(g)} plane={panelTypeDef(groupPanelType(g))?.plane === 'side' ? 'side' : 'horizontal'} pick={g.connectorFlip}
                       scope={`every ${g.kind === 'divider' ? 'divider' : 'shelf'} of this group`} onChange={flip => setGroupConnectorFlip(g.id, flip)} /></div>
-                </div>}
-                {pinRowOf(g) && <div className={`flex flex-col gap-1.5 ${typeGroupsOf(groupPanelType(g)).length > 0 ? 'mt-1.5' : ''}`}>
-                  <div data-pin-row-card title={g.clearance ? 'Gaps of this group' : `Gaps from the ${panelTypeLabel(groupPanelType(g) ?? 'adjustableShelf')} default`}>
-                    <ClearanceRow value={groupClearanceOf(g)!} onChange={patch => { void setGroupClearance(g.id, patch); }} /></div>
-                  <PinRowEditor row={pinRowOf(g)!} onChange={patch => { void setGroupPinRow(g.id, patch); }} />
-                </div>}
-              </CmdGroup>
-            )}
-            <CmdGroup title="Drawing" desc="type a gap to move a panel · the lock keeps a gap when the volume changes">
+                </div>
+              )}
+              {pinRowOf(g) && <div className="flex flex-col gap-1.5 mt-1.5">
+                <div data-pin-row-card title={g.clearance ? 'Gaps of this group' : `Gaps from the ${panelTypeLabel(groupPanelType(g) ?? 'adjustableShelf')} default`}>
+                  <ClearanceRow value={groupClearanceOf(g)!} onChange={patch => { void setGroupClearance(g.id, patch); }} /></div>
+                <PinRowEditor row={pinRowOf(g)!} onChange={patch => { void setGroupPinRow(g.id, patch); }} />
+              </div>}
+              <div className="mt-1.5" data-group-drawing title="Type a gap to move a panel · the lock keeps a gap when the volume changes">
             <GroupSchematic group={g} selectedIndex={selIdx(g.memberVfIds)} memberLabels={memberLabels(label, members, g.memberVfIds)}
               onEditGap={(k, v, pv) => { if (pv) previewGroupGap(g.id, k, v); else void editGroupGap(g.id, k, v); }}
               onToggleLock={k => toggleGroupGapLock(g.id, k)}
@@ -4241,6 +4240,7 @@ export function AssemblyPanel({ drawerStep: DrawerStep, hingeStep: HingeStep }: 
               onEditThickness={(i, v, pv) => { if (pv) previewGroupMemberThickness(g.id, i, v); else void setGroupMemberThickness(g.id, i, v); }}
               onSelectMember={i => { const id = g.memberVfIds[i]; if (id) setSelectedPanelRow(`vf-${id}`, sid); }}
               onToggleDoorRef={i => { const f = mvf[i]; if (f) setVfDoorBound(f.id, !f.doorBound); }} />
+              </div>
             </CmdGroup>
             <VolumeSteps group={g} edit={stepEdit} setEdit={setStepEdit} />
           </>;
