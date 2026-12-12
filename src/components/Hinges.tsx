@@ -599,7 +599,7 @@ export function HingesPanel() {
   return (
     <div className="px-1.5 pt-1.5 pb-2 flex flex-col gap-1.5" style={{ fontFamily: UI_FONT }} data-hinges>
       {picking && <NavLevel tab="accessories" depth={1} label="New hinge — choose its type" onBack={() => setPicking(false)} />}
-      <QbSection title="Hinges" sub={hinges.length ? 'the hinge itself: its holes in the door and in the cabinet' : undefined}
+      <QbSection title="Hinges" sub={hinges.length ? String(hinges.length) : undefined}
         trailing={hinges.length ? <CardAction compact icon={picking ? ArrowLeft : Plus} label={picking ? 'Back' : 'New'} title={picking ? 'Back to the list' : 'New hinge'} onClick={() => setPicking(x => !x)} /> : null}>
         {showKinds ? (
           <div className="flex flex-col gap-1.5">
@@ -712,7 +712,6 @@ function HingeSetEditor({ draft, setDraft, onSave, onCancel }: { draft: HingeSet
             className={`shrink-0 h-[28px] px-2.5 rounded-[7px] flex items-center gap-1.5 text-[11.5px] font-semibold ${draft.isDefault ? 'bg-[#fff4ec] text-[#9a3412] ring-1 ring-orange-300' : 'bg-white text-stone-600 ring-1 ring-[#ddd6cc] hover:ring-[#c4bcb0]'}`}>
             <Star size={13} strokeWidth={2} fill={draft.isDefault ? '#ea580c' : 'none'} className={draft.isDefault ? 'text-[#ea580c]' : ''} />{draft.isDefault ? 'Comes with new doors' : 'Make default'}
           </button>
-          <span className="yago-hint truncate">one set of rules for hanging doors</span>
         </div>} />
       <QbSection title="1 · Which hinge" sub="for each way a door can sit">
         <div className="flex flex-col gap-1">
@@ -795,7 +794,7 @@ export function HingeSetsPanel() {
   const def = defaultHingeSet({ hingeSets });
   return (
     <div className="px-1.5 pt-1.5 pb-2 flex flex-col gap-1.5" style={{ fontFamily: UI_FONT }} data-hinge-sets>
-      <QbSection title="Hinge sets" sub="which hinge on which door, how many, which are soft-close"
+      <QbSection title="Hinge sets" sub={hingeSets.length ? String(hingeSets.length) : undefined}
         trailing={<CardAction compact icon={Plus} label="New" title="New hinge set" onClick={() => setDraft(normalizeHingeSet({ ...newHingeSet(), isDefault: !hingeSets.length }))} />}>
         {!hingeSets.length ? <div className="yago-hint px-1 py-0.5">No set yet — doors get no hinges until there is one.</div> : (
           <div className="flex flex-col gap-1">
@@ -821,7 +820,6 @@ export function HingeSetsPanel() {
           </div>
         )}
       </QbSection>
-      <div className="yago-hint px-1.5">The starred set comes with every new door by itself. Another set — or other hinges for one door — is chosen on the door card under Assembly (Hinges).</div>
     </div>
   );
 }

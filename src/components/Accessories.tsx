@@ -2305,7 +2305,6 @@ function ConnectorLayoutEditor({ draft, setDraft, onSave, onCancel }: { draft: C
           extra={<div className="flex items-center gap-2 min-w-0" title="Group of this set — a panel-type edge only says Fixed or Movable; a panel then chooses among the sets of that group">
             <span className="yago-label shrink-0 pl-0.5">Group</span>
             <div className="shrink-0 w-[170px]"><Segmented items={GROUP_SEG} active={setGroupOf(draft)} height={24} onPick={k => { if (k !== setGroupOf(ref.current)) setDraft({ ...ref.current, group: k as ConnectorGroup, isDefault: undefined }); }} /></div>
-            <span className="yago-hint truncate">panel edges ask for Fixed or Movable — this set answers one of them</span>
           </div>} />
       </div>
       <QbSection title="By joint length" sub={`${rules.length} range${rules.length === 1 ? '' : 's'} · ${nConn} connector${nConn === 1 ? '' : 's'}`}
@@ -3730,7 +3729,7 @@ function ConnectorsPanel({ draft, setDraft, keepModels }: { draft: Connector | n
               {q && <button type="button" title="Clear" onClick={() => setQ('')} className="shrink-0 text-stone-400 hover:text-stone-700"><X size={12} strokeWidth={2.2} /></button>}
             </div>
           )}
-          <QbSection title="Connectors" sub={connectors.length ? `${connectors.length} · what is machined on two joined panels, and its model` : undefined}
+          <QbSection title="Connectors" sub={connectors.length ? String(connectors.length) : undefined}
             trailing={<div className="flex items-center gap-1">
               <CardAction compact icon={FlaskConical} label="Sample" title="Add a ready-made cam connector to test with: Ø15 cam pocket on the panel face, Ø8 bolt bore in its edge, Ø5 hole in the other panel, with a cam + bolt model"
                 onClick={() => void addSampleConnector(connectors.some(c => c.name === 'Connector 1') ? `Connector ${connectors.length + 1}` : 'Connector 1')} />
@@ -5484,7 +5483,7 @@ function DrawerRailsPanel({ draft, setDraft }: { draft: DrawerRail | null; setDr
   return (
     <div className="px-1.5 pt-1.5 pb-2 flex flex-col gap-1.5" style={{ fontFamily: UI_FONT }} data-drawer-rails>
       {picking && <NavLevel tab="accessories" depth={1} label="New rail — choose its type" onBack={() => setPicking(false)} />}
-      <QbSection title="Drawer rails" sub={drawerRails.length ? 'the rails you can put behind a drawer front' : undefined}
+      <QbSection title="Drawer rails" sub={drawerRails.length ? String(drawerRails.length) : undefined}
         trailing={drawerRails.length ? <CardAction compact icon={picking ? ArrowLeft : Plus} label={picking ? 'Back' : 'New'} title={picking ? 'Back to the list' : 'New rail'} onClick={() => setPicking(x => !x)} /> : null}>
         {showTypes ? (
           <div className="flex flex-col gap-1.5">
@@ -6033,7 +6032,7 @@ export function AccessoriesPanel() {
             </div>
           )}
       </QbSection>}
-      <QbSection title="Leg sets" sub={legPresets.length ? 'the sets offered when placing legs' : undefined}
+      <QbSection title="Leg sets" sub={legPresets.length ? String(legPresets.length) : undefined}
         trailing={!presetDraft && <CardAction compact icon={Plus} label="New" title="New leg set" onClick={() => setPresetDraft(newLegPreset(`Leg set ${legPresets.length + 1}`))} />}>
         {presetDraft ? <LegPresetEditor draft={presetDraft} setDraft={setPresetDraft} legModels={legModels} onSave={() => void savePreset()} onCancel={() => setPresetDraft(null)} />
           : !legPresets.length ? <Empty /> : (

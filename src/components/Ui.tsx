@@ -342,7 +342,7 @@ function ContextBar() {
           );
         })}
       </nav>
-      {back && <span className="yago-ctx-hint"><kbd>Esc</kbd>back</span>}
+      {back && <span className="yago-ctx-hint" title="Esc goes back one level"><kbd>Esc</kbd></span>}
     </div>
   );
 }
@@ -464,42 +464,19 @@ export function CmdBtn({ tone, label, onClick, enabled = true, title, onBlocked 
     <button type="button" data-cmd-btn={tone} aria-disabled={!enabled} title={title}
       onClick={e => { e.stopPropagation(); if (enabled) onClick(); else onBlocked?.(); }}
       className={`yago-btn ${tone === 'primary' ? 'yago-btn-primary' : 'yago-btn-secondary'}${enabled ? '' : ' is-off'}`}>
-      {tone === 'primary' && <Check size={12.5} strokeWidth={2.6} />}<span>{label}</span>
+      {tone === 'primary' ? <Check size={14} strokeWidth={2.6} /> : <X size={13} strokeWidth={2.4} />}<span>{label}</span>
     </button>
   );
 }
-function CmdSteps({ g, nudge }: { g: SceneToolStatus; nudge: number }) {
-  const steps = g.steps ?? [], cur = g.step ?? 0, line = g.note ?? g.text;
-  return (
-    <div className="yago-cmd-steps">
-      {steps.length > 0 && (
-        <ol className="yago-cmd-track" aria-label={`Step ${Math.min(cur + 1, steps.length)} of ${steps.length}`}>
-          {steps.map((name, i) => {
-            const st = i < cur ? 'done' : i === cur ? 'now' : 'next';
-            return (
-              <li key={i} data-step={st} aria-current={st === 'now' ? 'step' : undefined}>
-                {i > 0 && <ChevronRight size={11} strokeWidth={2} className="yago-cmd-sep" />}
-                <span className="yago-cmd-num">{st === 'done' ? <Check size={9} strokeWidth={3.2} /> : i + 1}</span>{name}
-              </li>
-            );
-          })}
-        </ol>
-      )}
-      <div key={`${line}·${nudge}`} className={`yago-cmd-now${nudge ? ' is-nudge' : ''}`}>{line}</div>
-      {!!g.keys?.length && (
-        <div className="yago-cmd-keys">{g.keys.map(({ k, t }) => <span key={k + t}><kbd>{k}</kbd>{t}</span>)}</div>
-      )}
-    </div>
-  );
-}
 /** KOMUT PANELİ (SolidWorks PropertyManager gibi): 3B'de bir şey bekleyen her aracın tek başlığı. Başlık · alt satır (ne üzerinde) · sağda
- *  [ikincil] [✓ birincil] · numaralı adımlar + şimdi ne yapılacak + tuşlar · altında seçenek grupları (CmdGroup). `guide` verilmezse
- *  yerleştirme kiplerinin yönergesi (durum çubuğuyla aynı kaynak). Enter = birincil (bir giriş / düğme odaktayken değil). */
-export function CommandPanel({ icon, kind, sub, guide, primary, secondary, status, children, data }: {
+ *  [ikincil] [✓ birincil] · seçili olan · altında seçenek grupları (CmdGroup). Adımlar ve "şimdi ne yapılacak" DURUM ÇUBUĞUNDA.
+ *  Enter = birincil (bir giriş / düğme odaktayken değil); pasif birincile tık seçili-olan satırını titretir. */
+export function CommandPanel({ icon, kind, sub, guide, primary, secondary, status, children, data, sticky }: {
   icon?: React.ReactNode; kind: string; sub?: React.ReactNode; guide?: SceneToolStatus | null; primary?: CmdAction; secondary?: CmdAction;
   /** seçili olan (ör. "Volume 2/3 · Box"); `ready` = birincil uygulanabilir */ status?: { text: string; ready?: boolean; title?: string } | null;
-  children?: React.ReactNode; data?: string;
+  children?: React.ReactNode; data?: string; /** yalnız başlıktan oluşan kısa panel (3B araçları): kaydırırken hep üstte */ sticky?: boolean;
 }) {
+  // Yönerge (adımlar · şimdi ne yapılacak · tuşlar) DURUM ÇUBUĞUNDA (Goker, 12 Ara 2026); burada yalnız tip rozeti için okunur.
   const modeGuide = useModeGuide();
   const g = guide === undefined ? modeGuide : guide;
   const [nudge, setNudge] = useState(0);
@@ -517,34 +494,33 @@ export function CommandPanel({ icon, kind, sub, guide, primary, secondary, statu
     return listen(window, { keydown: onKey });
   }, []);
   return (
-    <div className="yago-cmd" data-command-panel={data ?? kind} onClick={e => e.stopPropagation()}>
+    <div className="yago-cmd" data-command-panel={data ?? kind} onClick={e => e.stopPropagation()} style={sticky ? { position: 'sticky', top: 0, zIndex: 30 } : undefined}>
       <div className="yago-cmd-head">
         {icon && <span className="yago-cmd-icon">{icon}</span>}
-        <div style={{ flex: 1, minWidth: 0 }}>
-          <div className="yago-cmd-kind">{kind}{g?.type && <span style={{ color: GUIDE_CLR[g.type], marginLeft: 6, letterSpacing: '0.02em' }}>{GUIDE_TYPE[g.type]}</span>}</div>
-          {sub && <div className="yago-cmd-sub">{sub}</div>}
+        {/* Açıklama yazısı yok (Goker): ne olduğu ipucunda; seçili olan / ne yapılacak durum çubuğunda. */}
+        <div className="yago-cmd-kind" style={{ flex: 1, minWidth: 0 }} title={typeof sub === 'string' ? sub : undefined}>
+          {kind}{g?.type && <span style={{ color: GUIDE_CLR[g.type], marginLeft: 6, letterSpacing: '0.02em' }}>{GUIDE_TYPE[g.type]}</span>}
         </div>
         {secondary && <CmdBtn tone="secondary" {...secondary} />}
-        {primary && <CmdBtn tone="primary" {...primary} onBlocked={() => setNudge(n => n + 1)} />}
+        {primary && <span key={`p-${nudge}`} className={nudge ? 'yago-nudge' : undefined} style={{ display: 'inline-flex' }}>
+          <CmdBtn tone="primary" {...primary} title={primary.enabled !== false && status?.text ? `${primary.title ?? primary.label} · ${status.text}` : primary.title}
+            onBlocked={() => setNudge(n => n + 1)} />
+        </span>}
       </div>
-      {g && <CmdSteps g={g} nudge={nudge} />}
-      {status && (
-        <div className="yago-cmd-status" data-ready={status.ready ? '' : undefined} title={status.title ?? status.text}>
-          <span className="yago-cmd-dot" /><span className="yago-cmd-status-txt">{status.text}</span>
-        </div>
-      )}
       {children && <div className="yago-cmd-body">{children}</div>}
     </div>
   );
 }
 /** Komut panelinin / kartın seçenek grubu: BAŞLIK · ne işe yaradığı (tek satır) · sağda eklenti; altında içerik. */
 export function CmdGroup({ title, desc, right, children }: { title: string; desc?: string; right?: React.ReactNode; children?: React.ReactNode }) {
+  // "1 · Carcass" → numara rozeti + başlık (başlık şeridi: başlık olduğu bir bakışta belli).
+  const m = /^(\d+)\s*·\s*(.+)$/.exec(title);
   return (
     <section className="yago-cmd-group" data-cmd-group={title}>
-      <div className="yago-cmd-group-head">
-        <span className="yago-section">{title}</span>
-        {desc && <span className="yago-hint" title={desc}>{desc}</span>}
-        <span className="yago-cmd-rule" />{right}
+      <div className="yago-cmd-group-head" title={desc}>
+        {m && <span className="yago-cmd-group-num">{m[1]}</span>}
+        <span className="yago-cmd-group-title">{m ? m[2] : title}</span>
+        <span style={{ flex: 1 }} />{right}
       </div>
       {children && <div className="yago-cmd-group-body">{children}</div>}
     </section>
@@ -554,8 +530,8 @@ export function CmdGroup({ title, desc, right, children }: { title: string; desc
 export function OptionNest({ label, desc, right, children }: { label: string; desc?: string; right?: React.ReactNode; children?: React.ReactNode }) {
   return (
     <div className="yago-nest" data-nest={label}>
-      <div className="yago-nest-head">
-        <span className="yago-nest-cap">{label}</span>{desc && <span className="yago-hint" title={desc}>{desc}</span>}<span style={{ flex: 1 }} />{right}
+      <div className="yago-nest-head" title={desc}>
+        <span className="yago-nest-cap">{label}</span><span style={{ flex: 1 }} />{right}
       </div>
       {children ? <div className="yago-nest-body">{children}</div> : null}
     </div>
@@ -578,7 +554,7 @@ export function EditorBar({ kind, name, placeholder, onName, draft, onSave, onDi
       <NavLevel tab={tab} depth={1} label={name.trim() || placeholder} onBack={back} />
       <div className="yago-editor-row">
         <span className="yago-cmd-kind">{kind}</span>
-        <span className={dirty ? 'yago-dirty' : 'yago-clean'}>{dirty ? 'Unsaved changes' : 'No changes yet'}</span>
+        {dirty && <span className="yago-dirty">Unsaved</span>}
         <span style={{ flex: 1 }} />
         <CmdBtn tone="secondary" label="Discard" onClick={back} title={dirty ? 'Close without saving — asks first (Esc)' : 'Close (Esc)'} />
         <CmdBtn tone="primary" label="Save" enabled={canSave} onClick={onSave} title={saveTitle ?? 'Save to the library and close (Enter in the name)'} />
@@ -864,10 +840,13 @@ function GuideStatus({ g }: { g: SceneToolStatus }) {
   return (
     <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0, flex: 1 }} role="status" aria-live="polite">
       <style>{GUIDE_CSS}</style>
-      <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0 }}>
-        <span style={{ width: 6, height: 6, borderRadius: 3, background: accent, boxShadow: `0 0 0 2.5px ${accent}26` }} />
-        <span style={{ color: '#1c1917', fontSize: '11px', fontWeight: 640, letterSpacing: '0.05em', textTransform: 'uppercase', whiteSpace: 'nowrap' }}>{g.label}</span>
-        {g.type && <span style={{ color: accent, fontSize: '11.5px', fontWeight: 620, whiteSpace: 'nowrap' }}>{GUIDE_TYPE[g.type]}</span>}
+      {/* BAŞLIK ŞERİDİ: aracın adı koyu şeritte (solda vurgu çizgisi) — adımlardan ve yönergeden ayrı okunur. */}
+      <div data-guide-head style={{
+        display: 'flex', alignItems: 'center', gap: '7px', flexShrink: 0, height: 20, padding: '0 9px 0 10px', borderRadius: 5,
+        background: 'linear-gradient(180deg,#34302c,#231f1c)', boxShadow: `inset 3px 0 0 ${g.type ? accent : '#ea580c'}, 0 1px 2px rgba(40,30,20,0.25)`,
+      }}>
+        <span style={{ color: '#fffdf9', fontSize: '10.5px', fontWeight: 700, letterSpacing: '0.08em', textTransform: 'uppercase', whiteSpace: 'nowrap' }}>{g.label}</span>
+        {g.type && <span style={{ color: g.type === 'fixed' ? '#93c5fd' : g.type === 'ref' ? '#fcd34d' : '#fdba74', fontSize: '10.5px', fontWeight: 650, whiteSpace: 'nowrap' }}>{GUIDE_TYPE[g.type]}</span>}
       </div>
       {steps.length > 0 && <>
         <VSep />
@@ -914,7 +893,7 @@ const gk = (k: string, t: string) => ({ k, t });
 function useModeGuide(): SceneToolStatus | null {
   const s = useStoreFields('selectedShapeId', 'raycastMode', 'raycastPendingVf', 'volumePickMode', 'volumePickGroupId', 'volumePickAdjustable', 'volumePickCandidates', 'volumePickIndex',
     'doorPickMode', 'doorPickCandidates', 'doorPickIndex', 'backPickMode', 'backPickCandidates', 'backPickIndex', 'plinthPickMode', 'plinthPickCandidates',
-    'plinthPickIndex', 'quickBodyMode', 'drawerFit', 'hingeFit');
+    'plinthPickIndex', 'quickBodyMode', 'drawerFit', 'hingeFit', 'selectedPanelRow');
   const exit = [gk('Esc', 'close')];
   // Tıkla-seç-yerleştir kipleri: aynı yere tekrar tık sıradaki adaya geçer, sağ tık yerleştirir.
   const pick = (label: string, what: string, first: string, n: number, i: number, place = 'place'): SceneToolStatus => !s.selectedShapeId
@@ -945,7 +924,10 @@ function useModeGuide(): SceneToolStatus | null {
   if (s.hingeFit) return { label: 'Hinges', type: null, steps: ['Set', 'Door by door'], step: s.hingeFit.pick ? 1 : 0,
     text: 'Hinges — pick a door · Even: type a ± offset beside a hinge · By gaps: type the gaps, the badge pins / locks · click a hinge: soft-close / plain', keys: exit };
   if (s.quickBodyMode) return { label: 'Quick body', type: null, steps: ['Choose the options', 'Place body'], step: 0,
-    text: 'Go through the groups in the tool panel, then Place body', keys: exit };
+    text: 'Go through the numbered groups in the tool panel — the pictures follow every choice — then Place body', keys: [gk('Enter', 'place body'), ...exit] };
+  // Body satırı (yerleşmiş hızlı gövdenin ayarları): değiştir → Rebuild.
+  if (typeof s.selectedPanelRow === 'string' && s.selectedPanelRow.startsWith('quick-')) return { label: 'Body settings', type: null, steps: ['Change the options', 'Rebuild'],
+    step: 0, text: 'Change any option in the tool panel, then Rebuild — the rows keep their place in the list', keys: [gk('Enter', 'rebuild'), gk('Esc', 'back')] };
   return null;
 }
 
@@ -1717,7 +1699,7 @@ const SIDEBAR_CSS = `
 .bone-skin .py-2 { padding-top: 10px !important; padding-bottom: 10px !important; }
 .bone-skin input:disabled { opacity: 0.55 !important; background: #f0ece4 !important; }
 /* ═══ STANDART: düğmeler · komut paneli · düzenleyici çubuğu · bağlı seçenekler · değer onayı (bkz. KENAR ÇUBUĞU STANDARDI) ═══ */
-.bone-skin .yago-btn { height: 28px; padding: 0 11px; border-radius: 7px; border: none; outline: none; display: inline-flex; align-items: center; justify-content: center;
+.bone-skin .yago-btn { height: 30px; padding: 0 13px; border-radius: 7px; border: none; outline: none; display: inline-flex; align-items: center; justify-content: center;
   gap: 5px; font-size: 11.5px; font-weight: 600; letter-spacing: .01em; white-space: nowrap; flex-shrink: 0; cursor: pointer; }
 .bone-skin .yago-btn-primary { background: #292524; color: #fff; box-shadow: 0 1px 2px rgba(40,30,20,.20); }
 .bone-skin .yago-btn-primary:hover { background: #44403c; }
@@ -1730,42 +1712,35 @@ const SIDEBAR_CSS = `
   box-shadow: 0 0 0 1px rgba(234,88,12,.30), 0 10px 24px -18px rgba(120,60,20,.5); }
 .bone-skin .yago-cmd { margin: 0 0 8px; }
 .bone-skin .yago-cmd::before, .bone-skin .yago-editor-bar::before { content: ''; position: absolute; z-index: 3; left: 0; top: 0; bottom: 0; width: 3px; background: #ea580c; }
-.bone-skin .yago-cmd-head { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 8px; min-height: 48px; padding: 7px 8px 7px 12px;
+.bone-skin .yago-cmd-head { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 8px; min-height: 46px; padding: 7px 8px 7px 12px;
   background: #fffdfb; border-bottom: 1px solid #f2ece4; }
 .bone-skin .yago-cmd-icon { width: 30px; height: 30px; flex-shrink: 0; border-radius: 8px; display: flex; align-items: center; justify-content: center;
   background: #fff4ec; color: #c2410c; box-shadow: inset 0 0 0 1px rgba(234,88,12,.18); }
-.bone-skin .yago-cmd-kind { font-size: 10.5px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: #1c1917; white-space: nowrap;
+.bone-skin .yago-cmd-kind { font-size: 11.5px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: #1c1917; white-space: nowrap;
   overflow: hidden; text-overflow: ellipsis; }
 .bone-skin .yago-cmd-sub { margin-top: 2px; font-size: 11px; color: #78716c; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.bone-skin .yago-cmd-steps { padding: 7px 10px 8px 12px; background: #fffaf5; border-bottom: 1px solid #f2ece4; }
-.bone-skin .yago-cmd-track { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; margin: 0 0 5px; padding: 0; list-style: none; }
-.bone-skin .yago-cmd-track li { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; font-weight: 500; color: #b5aea5; white-space: nowrap; }
-.bone-skin .yago-cmd-track li[data-step="now"] { color: #1c1917; font-weight: 650; }
-.bone-skin .yago-cmd-track li[data-step="done"] { color: #8a8378; }
-.bone-skin .yago-cmd-sep { color: #d6cfc5; margin-right: 1px; flex-shrink: 0; }
-.bone-skin .yago-cmd-num { width: 16px; height: 16px; border-radius: 8px; box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center;
-  font-size: 9.5px; font-weight: 700; border: 1px solid #dbd5cb; color: #b5aea5; }
-.bone-skin li[data-step="now"] .yago-cmd-num { background: #ea580c; border-color: #ea580c; color: #fff; }
-.bone-skin li[data-step="done"] .yago-cmd-num { background: rgba(234,88,12,.12); border-color: transparent; color: #c2410c; }
 @keyframes yagoNowIn { from { opacity: 0; transform: translateY(2px); } to { opacity: 1; transform: none; } }
 @keyframes yagoNudge { 0%, 100% { transform: none; } 20% { transform: translateX(-3px); } 40% { transform: translateX(3px); } 60% { transform: translateX(-2px); } 80% { transform: translateX(2px); } }
-.bone-skin .yago-cmd-now { font-size: 12px; font-weight: 550; line-height: 1.42; color: #292524; animation: yagoNowIn .22s ease-out; }
-.bone-skin .yago-cmd-now.is-nudge { color: #c2410c; animation: yagoNudge .42s ease-in-out; }
-.bone-skin .yago-cmd-keys { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-top: 6px; font-size: 10.5px; color: #8a8378; }
-.bone-skin .yago-cmd-keys span { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
-.bone-skin .yago-cmd-keys kbd { font: 600 9.5px 'Inter',system-ui,sans-serif; color: #44403c; padding: 0 5px; line-height: 14px; border-radius: 4px;
-  background: linear-gradient(180deg,#fff,#f5f2ec); border: 1px solid rgba(60,50,40,.16); border-bottom-width: 2px; }
 .bone-skin .yago-cmd-status { display: flex; align-items: center; gap: 7px; padding: 6px 10px 6px 12px; border-bottom: 1px solid #f2ece4; font-size: 11px; color: #78716c; }
 .bone-skin .yago-cmd-status[data-ready] { color: #15803d; background: rgba(22,163,74,.05); }
 .bone-skin .yago-cmd-dot { width: 6px; height: 6px; border-radius: 50%; background: #cfc7bc; flex-shrink: 0; }
 .bone-skin .yago-cmd-status[data-ready] .yago-cmd-dot { background: #16a34a; box-shadow: 0 0 0 3px rgba(22,163,74,.15); }
 .bone-skin .yago-cmd-status-txt { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bone-skin .yago-cmd-status.is-nudge { color: #c2410c; animation: yagoNudge .42s ease-in-out; }
 .bone-skin .yago-cmd-body { padding: 0 10px 10px 12px; }
-.bone-skin .yago-cmd-group { padding-top: 10px; }
-.bone-skin .yago-cmd-group-head { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 20px; }
-.bone-skin .yago-cmd-rule { flex: 1 1 12px; min-width: 12px; height: 1px; background: #e9e4dd; }
+/* BAŞLIK ŞERİDİ: açık kemik bant, solda turuncu çizgi, numaralı grupta koyu rozet — altındaki içerikten ayrı okunur. */
+.bone-skin .yago-cmd-group { padding-top: 12px; }
+/* BAŞLIK ŞERİDİ — ayrı ton: koyu taş bant, açık yazı. Seçenekler beyaz hücre; turuncu yalnız etkin / odak için. */
+.bone-skin .yago-cmd-group-head { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 26px; padding: 2px 4px 2px 10px; border-radius: 6px;
+  background: #57514b; cursor: default; }
+.bone-skin .yago-cmd-group-title { font-size: 10.5px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: #fbf8f3; white-space: nowrap; }
+.bone-skin .yago-cmd-group-head > [class*="text-[10"] { color: #d6cec3 !important; }
+.bone-skin .yago-cmd-group-num { width: 18px; height: 18px; flex-shrink: 0; border-radius: 9px; display: inline-flex; align-items: center; justify-content: center;
+  font-size: 10px; font-weight: 700; color: #3f3a35; background: #f3eee6; }
 .bone-skin .yago-cmd-group-head .yago-hint, .bone-skin .yago-nest-head .yago-hint { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.bone-skin .yago-cmd-group-body { margin-top: 6px; display: flex; flex-direction: column; gap: 6px; }
+.bone-skin .yago-cmd-group-body { margin-top: 7px; display: flex; flex-direction: column; gap: 6px; }
+@keyframes yagoNudge2 { 0%, 100% { transform: none; } 25% { transform: translateX(-3px); } 50% { transform: translateX(3px); } 75% { transform: translateX(-2px); } }
+.bone-skin .yago-nudge { animation: yagoNudge2 .38s ease-in-out; }
 .bone-skin .yago-nest { margin: 2px 0 0 1px; padding: 4px 0 2px 9px; border-left: 2px solid rgba(234,88,12,.22); }
 .bone-skin .yago-nest-head { display: flex; align-items: center; gap: 7px; min-width: 0; }
 .bone-skin .yago-nest-cap { display: inline-flex; align-items: center; gap: 5px; font-size: 9.5px; font-weight: 700; letter-spacing: .09em; text-transform: uppercase;
@@ -2410,8 +2385,7 @@ const ParamSection: React.FC<ParamSectionProps> = ({ title, count, accent, hint,
     <div className="px-1 pb-1.5 flex items-center gap-2">
       <span className="yago-section" style={accent ? { color: accent } : undefined}>{title}</span>
       {count !== undefined && <span className="text-[10px] font-medium tabular-nums text-[#a39b91]">{count}</span>}
-      {hint && <span className="yago-hint min-w-0 truncate">{hint}</span>}
-      <div className="flex-1 h-px bg-[#e9e4dd]" />
+      <div className="flex-1 h-px bg-[#e9e4dd]" title={hint} />
       {right}
     </div>
     <div className="flex flex-col gap-[3px] p-px">{children}</div>
