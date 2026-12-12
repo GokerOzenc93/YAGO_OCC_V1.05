@@ -3694,6 +3694,16 @@ function ConnectorEditor({ draft, setDraft, onSave, onCancel, layers }: {
     </>
   );
 }
+/** Deliklerin kısa tarifi: hangi parçaya ne açılır — "face Ø15 · edge Ø8 · other Ø5" (B yüzü = bağlayıcının oturduğu yüz, B kenarı = dayanan
+ *  panelin ucu, A = karşı panel). Aynı yüzde aynı çap bir kez yazılır; delik yoksa model / operasyon sayısı. */
+const connHoleText = (c: Connector): string => {
+  const place: Record<ConnSurface, string> = { bFace: 'face', bEdge: 'edge', aFace: 'other' }, seen = new Set<string>(), out: string[] = [];
+  for (const h of [...c.holes].sort((a, b) => ['bFace', 'bEdge', 'aFace'].indexOf(a.surface) - ['bFace', 'bEdge', 'aFace'].indexOf(b.surface))) {
+    const t = `${place[h.surface]} Ø${fmt1(h.diameter)}`; if (seen.has(t)) continue; seen.add(t); out.push(t);
+  }
+  if (c.ops.length) out.push(`${c.ops.length} operation${c.ops.length === 1 ? '' : 's'}`);
+  return out.join(' · ') || connSummary(c);
+};
 const connSummary = (c: Connector): string => {
   const part = (n: number, w: string) => (n ? `${n} ${w}${n === 1 ? '' : 's'}` : '');
   return [part(c.holes.length, 'hole'), part(c.ops.length, 'operation'), part(c.parts.length, 'model')].filter(Boolean).join(' · ') || 'empty';
@@ -3708,48 +3718,61 @@ function ConnectorsPanel({ draft, setDraft, keepModels }: { draft: Connector | n
     await pruneUnusedAccessoryModels(keepModels);
   };
   const cancel = async () => { setDraft(null); await pruneUnusedAccessoryModels(keepModels); };
-  // Marka süzgeci: hazır markalar (listede olanlar) + "Mine" (markasız = kullanıcının kendi bağlayıcıları).
-  const [brand, setBrand] = useState<string | null>(null);
-  const brands = [...CONNECTOR_BRANDS.filter(b => connectors.some(c => c.brand === b)), ...(connectors.some(c => !c.brand) ? ['Mine'] : [])];
-  const listed = connectors.filter(c => !brand || (brand === 'Mine' ? !c.brand : c.brand === brand));
+  // Liste: arama (ad, marka, kod) + marka başlıkları; kendi yaptıkların (markasız) "My connectors" başlığında en sonda.
+  const [q, setQ] = useState('');
+  const words = searchFold(q).split(/\s+/).filter(Boolean);
+  const brandOf = (c: Connector) => c.brand ?? 'My connectors';
+  const listed = connectors.filter(c => words.every(w => searchFold(`${c.name} ${c.brand ?? ''} ${c.code ?? ''}`).includes(w)));
+  const brands = [...CONNECTOR_BRANDS.filter(b => listed.some(c => c.brand === b)), ...[...new Set(listed.map(brandOf))].filter(b => !CONNECTOR_BRANDS.includes(b) && b !== 'My connectors'),
+    ...(listed.some(c => !c.brand) ? ['My connectors'] : [])];
   return (
-    <div className="px-1.5 pt-1.5 pb-2 flex flex-col gap-1.5" style={{ fontFamily: UI_FONT }}>
+    <div className="px-1.5 pt-1.5 pb-2 flex flex-col gap-1.5" style={{ fontFamily: UI_FONT }} data-connector-list>
       {draft ? <ConnectorEditor draft={draft} setDraft={setDraft} layers={accessoryLayers} onSave={() => void save()} onCancel={() => void cancel()} /> : (
-        <QbSection title="Connectors" sub={connectors.length ? 'holes, drawn operations and a model on a two-panel joint' : undefined}
-          trailing={<div className="flex items-center gap-1">
-            <CardAction compact icon={FlaskConical} label="Sample" title="Add a ready-made cam connector to test with: Ø15 cam pocket on the panel face, Ø8 bolt bore in its edge, Ø5 hole in the other panel, with a cam + bolt model"
-              onClick={() => void addSampleConnector(connectors.some(c => c.name === 'Connector 1') ? `Connector ${connectors.length + 1}` : 'Connector 1')} />
-            <CardAction compact icon={Plus} label="New" title="New connector" onClick={() => setDraft(newConnector(`Connector ${connectors.length + 1}`))} />
-          </div>}>
-          {!connectors.length ? <div className="yago-hint px-1 py-0.5">None yet — a connector describes what is machined on two joined panels (holes, pockets, grooves) and its 3D model. Layouts decide where it sits along a joint; panel types decide which edges get a layout.</div> : (
-            <div className="flex flex-col gap-1">
-              {brands.length > 1 && (
-                <div className="flex flex-wrap items-center gap-1 pb-0.5">
-                  {[null, ...brands].map(b => (
-                    <button key={b ?? 'all'} type="button" onClick={() => setBrand(b)} title={b === 'Mine' ? 'Connectors you made yourself' : b ? `${b} connectors` : 'All connectors'}
-                      className={`h-[20px] px-2 rounded-full text-[10.5px] font-semibold transition-colors ${brand === b ? 'bg-[#292524] text-white' : 'bg-white ring-1 ring-[#e3ddd4] text-stone-500 hover:text-stone-800'}`}>
-                      {b ?? 'All'} <span className={brand === b ? 'text-stone-300' : 'text-stone-400'}>{b ? connectors.filter(c => (b === 'Mine' ? !c.brand : c.brand === b)).length : connectors.length}</span></button>
-                  ))}
-                </div>
-              )}
-              {listed.map(c => {
-                const uses = connectorUseCount(c.id, connectorLayouts), fl = flangeOf(c);
-                return (
-                  <div key={c.id} className={ROW} title={c.note}>
-                    <span className="min-w-0 flex-1 truncate text-[11.5px] font-medium text-stone-700">{c.name}{c.brand && c.brand !== 'Generic' && <span className="ml-1.5 text-[10px] font-semibold text-stone-400">{c.brand}</span>}</span>
-                    {fl && <span className="shrink-0 inline-flex items-center gap-1" title={fl.on ? `Flange recess ON — the connector sits flush (recess ${fmt1(fl.depth)} mm). Click to leave the flange on the surface.` : `Flange recess OFF — the flange stays on the surface, the connector sits ${fmt1(fl.depth)} mm higher. Click to machine the recess.`}>
-                      <span className={`text-[9.5px] font-bold tracking-[0.04em] ${fl.on ? 'text-orange-700' : 'text-stone-400'}`}>FLANGE</span>
-                      <QbSwitch on={fl.on} onToggle={() => void saveConnector({ ...c, flange: { ...fl, on: !fl.on } })} /></span>}
-                    <span className={`shrink-0 ${MUTED}`}>{connSummary(c)}</span>
-                    <span className={`shrink-0 ${MUTED}`} title="Connector layouts that place this connector (Accessories › Connector layout)">· {uses ? `${uses} layout${uses === 1 ? '' : 's'}` : 'unused'}</span>
-                    <button type="button" title="Edit" onClick={() => setDraft(cloneConnector(c))} className={ICON_BTN}><Pencil size={12} strokeWidth={1.9} /></button>
-                    <button type="button" title={uses ? 'Delete — the layout rules that use it are left without a connector' : 'Delete'} onClick={() => void deleteConnector(c.id).then(() => pruneUnusedAccessoryModels(keepModels))} className={DEL_BTN}><Trash2 size={12} strokeWidth={1.9} /></button>
-                  </div>
-                );
-              })}
+        <>
+          {connectors.length > 6 && (
+            <div className="yago-cell h-[30px] px-2 flex items-center gap-1.5">
+              <Search size={13} strokeWidth={2.2} className="shrink-0 text-stone-400" />
+              <input type="text" value={q} onChange={e => setQ(e.target.value)} placeholder="Search connectors — name, brand, code" spellCheck={false}
+                className="flex-1 min-w-0 bg-transparent outline-none text-[12px] text-stone-800 placeholder:text-stone-400" data-connector-search />
+              {q && <button type="button" title="Clear" onClick={() => setQ('')} className="shrink-0 text-stone-400 hover:text-stone-700"><X size={12} strokeWidth={2.2} /></button>}
             </div>
           )}
-        </QbSection>
+          <QbSection title="Connectors" sub={connectors.length ? `${connectors.length} · what is machined on two joined panels, and its model` : undefined}
+            trailing={<div className="flex items-center gap-1">
+              <CardAction compact icon={FlaskConical} label="Sample" title="Add a ready-made cam connector to test with: Ø15 cam pocket on the panel face, Ø8 bolt bore in its edge, Ø5 hole in the other panel, with a cam + bolt model"
+                onClick={() => void addSampleConnector(connectors.some(c => c.name === 'Connector 1') ? `Connector ${connectors.length + 1}` : 'Connector 1')} />
+              <CardAction compact icon={Plus} label="New" title="New connector" onClick={() => setDraft(newConnector(`Connector ${connectors.length + 1}`))} />
+            </div>}>
+            {!connectors.length ? <div className="yago-hint px-1 py-0.5">None yet — a connector describes what is machined on two joined panels (holes, pockets, grooves) and its 3D model. Layouts decide where it sits along a joint; panel types decide which edges get a layout.</div>
+              : !listed.length ? <div className="yago-hint px-1 py-0.5">No connector matches “{q}”.</div> : (
+              <div className="flex flex-col gap-1">
+                {brands.map(b => (
+                  <React.Fragment key={b}>
+                    {brands.length > 1 && <div className="px-1.5 pt-1 text-[9.5px] font-bold tracking-[0.12em] uppercase text-stone-400">{b}</div>}
+                    {listed.filter(c => brandOf(c) === b).map(c => {
+                      const uses = connectorUseCount(c.id, connectorLayouts), fl = flangeOf(c), edit = () => setDraft(cloneConnector(c));
+                      const sub = [...(c.code ? [c.code] : []), connHoleText(c), uses ? `in ${uses} layout${uses === 1 ? '' : 's'}` : 'in no layout'].join(' · ');
+                      return (
+                        <div key={c.id} data-connector={c.name} className="yago-cell w-full min-w-0 h-[48px] pl-1 pr-1 flex items-center gap-1.5">
+                          <span className="shrink-0 rounded-[6px] overflow-hidden ring-1 ring-[#ece7df] bg-[#fbfaf7]" style={{ width: 46, height: 34 }}><ConnGlyph conn={c} w={46} h={34} /></span>
+                          <button type="button" onClick={edit} title={[c.name, sub, c.note].filter(Boolean).join('\n')} className="min-w-0 flex-1 flex flex-col items-start gap-[3px] text-left">
+                            <span className="max-w-full truncate text-[12px] font-semibold leading-tight text-stone-800">{c.name}</span>
+                            <span className={`max-w-full truncate leading-tight ${uses ? MUTED : `${MUTED} !text-stone-400`}`}>{sub}</span>
+                          </button>
+                          {fl && <span className="shrink-0 flex flex-col items-center gap-[2px]" title={fl.on ? `Flange recess ON — the connector sits flush (recess ${fmt1(fl.depth)} mm). Click to leave the flange on the surface.` : `Flange recess OFF — the flange stays on the surface, the connector sits ${fmt1(fl.depth)} mm higher. Click to machine the recess.`}>
+                            <span className={`text-[8.5px] font-bold tracking-[0.06em] ${fl.on ? 'text-orange-700' : 'text-stone-400'}`}>FLANGE</span>
+                            <QbSwitch on={fl.on} onToggle={() => void saveConnector({ ...c, flange: { ...fl, on: !fl.on } })} /></span>}
+                          <button type="button" title="Edit" onClick={edit} className={ICON_BTN}><Pencil size={12} strokeWidth={1.9} /></button>
+                          <button type="button" title={uses ? 'Delete — the layout rules that use it are left without a connector' : 'Delete'} onClick={() => void deleteConnector(c.id).then(() => pruneUnusedAccessoryModels(keepModels))} className={DEL_BTN}><Trash2 size={12} strokeWidth={1.9} /></button>
+                        </div>
+                      );
+                    })}
+                  </React.Fragment>
+                ))}
+              </div>
+            )}
+          </QbSection>
+        </>
       )}
     </div>
   );
