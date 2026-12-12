@@ -3750,7 +3750,7 @@ function ConnectorsPanel({ draft, setDraft, keepModels }: { draft: Connector | n
                   <React.Fragment key={b}>
                     {brands.length > 1 && <div className="px-1.5 pt-1 text-[9.5px] font-bold tracking-[0.12em] uppercase text-stone-400">{b}</div>}
                     {listed.filter(c => brandOf(c) === b).map(c => {
-                      const uses = connectorUseCount(c.id, connectorLayouts), fl = flangeOf(c), edit = () => setDraft(cloneConnector(c));
+                      const uses = connectorUseCount(c.id, connectorLayouts), edit = () => setDraft(cloneConnector(c));
                       const sub = [...(c.code ? [c.code] : []), connHoleText(c), uses ? `in ${uses} layout${uses === 1 ? '' : 's'}` : 'in no layout'].join(' · ');
                       return (
                         <div key={c.id} data-connector={c.name} className="yago-cell w-full min-w-0 h-[48px] pl-1 pr-1 flex items-center gap-1.5">
@@ -3759,9 +3759,6 @@ function ConnectorsPanel({ draft, setDraft, keepModels }: { draft: Connector | n
                             <span className="max-w-full truncate text-[12px] font-semibold leading-tight text-stone-800">{c.name}</span>
                             <span className={`max-w-full truncate leading-tight ${uses ? MUTED : `${MUTED} !text-stone-400`}`}>{sub}</span>
                           </button>
-                          {fl && <span className="shrink-0 flex flex-col items-center gap-[2px]" title={fl.on ? `Flange recess ON — the connector sits flush (recess ${fmt1(fl.depth)} mm). Click to leave the flange on the surface.` : `Flange recess OFF — the flange stays on the surface, the connector sits ${fmt1(fl.depth)} mm higher. Click to machine the recess.`}>
-                            <span className={`text-[8.5px] font-bold tracking-[0.06em] ${fl.on ? 'text-orange-700' : 'text-stone-400'}`}>FLANGE</span>
-                            <QbSwitch on={fl.on} onToggle={() => void saveConnector({ ...c, flange: { ...fl, on: !fl.on } })} /></span>}
                           <button type="button" title="Edit" onClick={edit} className={ICON_BTN}><Pencil size={12} strokeWidth={1.9} /></button>
                           <button type="button" title={uses ? 'Delete — the layout rules that use it are left without a connector' : 'Delete'} onClick={() => void deleteConnector(c.id).then(() => pruneUnusedAccessoryModels(keepModels))} className={DEL_BTN}><Trash2 size={12} strokeWidth={1.9} /></button>
                         </div>
