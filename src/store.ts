@@ -1236,6 +1236,26 @@ export const entryGate = { ready: new Set<string>(), decor: new Set<string>(), p
 /** SAHNE DEĞİŞİMİ (çekmece atölyesi): `muted` iken panel kümesi değişimi yeniden üretim İSTEMEZ (asıl sahne olduğu gibi geri konur);
  *  `still` = geri konan paneller — giriş animasyonu oynamaz (yeni doğmadılar). */
 export const sceneSwap = { muted: false, still: new Set<string>() };
+
+/* ───── KENAR ÇUBUĞU GEZİNTİSİ ─────
+   İçeriğin üstündeki tek şerit (Ui.ContextBar): Sekme › seviye › seviye. Bileşenler seviyelerini `Ui.NavLevel` ile bildirir; ‹, Esc ve
+   kırıntı tıkı en derin seviyenin `back`ini çağırır. Üç sekme aynı anda bağlı olduğundan seviyeler sekmeye göre süzülür. */
+export type SidebarTabKey = 'parameters' | 'assembly' | 'accessories';
+export type NavEntry = { id: string; tab: SidebarTabKey; depth: number; label: string; back?: () => void };
+export const useSidebarNav = create<{ levels: NavEntry[]; tab: SidebarTabKey; visible: boolean }>(() => ({ levels: [], tab: 'assembly', visible: false }));
+export const navLevelsOf = (s: { levels: NavEntry[]; tab: SidebarTabKey }): NavEntry[] =>
+  s.levels.filter(l => l.tab === s.tab).sort((a, b) => a.depth - b.depth);
+/** Esc'i o an kendi "iptal"i olarak kullanan düzenleyiciler (delik kipi, çizim alanı …): küme doluyken Esc gezinmez, çubuğu kapatmaz. */
+export const escapeOwners = new Set<string>();
+/** Bir üst seviyeye dön (Esc / ‹). Çubuk kapalıysa, Esc bir düzenleyicideyse ya da geri dönülecek seviye yoksa false. */
+export function sidebarNavBack(): boolean {
+  const s = useSidebarNav.getState();
+  if (!s.visible || escapeOwners.size) return false;
+  const last = navLevelsOf(s).filter(l => l.back).pop();
+  if (!last?.back) return false;
+  last.back();
+  return true;
+}
 /** Motoru tembel yükleyip gövdenin panellerini yeniden üretir (tek rebuild giriş noktası). `connectorsOnly` = yalnız bağlayıcı kesicisi
  *  değişen paneller yeniden üretilir (kural / bağlayıcı / tip değişimi); hiçbiri değişmediyse iş yapılmaz. */
 export const requestRebuild = (parentId: string, opts?: { changedPanelId?: string; orderChanged?: boolean; connectorsOnly?: boolean }): Promise<void> =>

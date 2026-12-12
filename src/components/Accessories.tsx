@@ -15,7 +15,7 @@ import {
   type DrawerBoxConfig, type DrawerBoxKind, type DrawerBoxType, type DrawerBottomRel, type DrawerCornerKey, type DrawerEdit, type DrawerSlot, DRAWER_BOX_DEFAULTS,
   type DrawerRail, type DrawerRailType, type RailHole, type RailFrontHole, type RailSize, RAIL_LENGTHS, RAIL_LENGTHS_MORE, DRAWER_RAIL_DEFAULTS, type DoorGroup, type DrawerFit, railBoxType,
 } from '../store';
-import { UI_FONT, useEscapeOwner } from './Ui';
+import { UI_FONT, useEscapeOwner, EditorBar, NavLevel } from './Ui';
 import { type AxisDir, type Vec3, round1, standardLegRules } from './Geometry';
 import {
   ACCESSORY_ACCEPT, HOLE_AXES, HOLE_DEFAULTS, LAYER_DEFAULT_COLOR, type LegAssemblyPart, type LegHoleAt, type SnapPoint, accessoryGeometryNow, assemblyFootprint, axisVecOf,
@@ -24,7 +24,7 @@ import {
   presetLayout, pruneUnusedAccessoryModels, saveAccessoryLayer, saveLegModel, saveLegPreset, snapDirToAxis, updateAccessoryModel,
 } from './AccessoryService';
 import {
-  ApplyBtn, CARD_BODY, CARD_BODY_STYLE, CardAction, ExitBtn, FIELD_INPUT, LegLayoutCells, LegLayoutDiagram, QB_CELL_ROW, QbNum, QbSection, QbSelect,
+  CARD_BODY, CARD_BODY_STYLE, CardAction, FIELD_INPUT, LegLayoutCells, LegLayoutDiagram, QB_CELL_ROW, QbNum, QbSection, QbSelect,
   FieldBox, QbSwitch, ROW_SEL_BAR, ROW_SEL_HEAD, ReadCell, ReadValue, RowCells, RowChevron, SECTION_LABEL, type SegItem, Segmented, SelectBox, rectLegPoints, rowCardClass,
   unitTxt, BandMark, ConnMark, ConnGlyph, ClearanceRow, EdgeRuleTable, type EdgeRuleRow,
   PanelSteps, type StepEdit, hintCells,
@@ -621,14 +621,9 @@ function LegModelEditor({ draft, setDraft, onSave, onCancel, layers }: {
       {/* YAPIŞIK üst blok: ad + önizleme (kenar çubuğu kayarken yerinde kalır) */}
       <div className="sticky top-0 z-30 -mx-1.5 -mt-1.5 px-1.5 pt-1.5 pb-1.5 flex flex-col gap-1.5" onClick={stop}
         style={{ background: '#f8f6f2', boxShadow: '0 6px 10px -8px rgba(40,30,20,0.18)' }}>
-        <div className="flex items-center gap-1.5">
-          <div className="yago-cell flex-1 min-w-0 h-[28px] px-2 flex items-center">
-            <input type="text" value={draft.name} placeholder="Leg model" spellCheck={false} onChange={e => setDraft({ ...draft, name: e.target.value })}
-              onKeyDown={e => { if (e.key === 'Enter') onSave(); if (e.key === 'Escape') onCancel(); }} className="yago-field yago-field-text" style={TEXT_INPUT} />
-          </div>
-          <ApplyBtn enabled={!busy && draft.parts.length > 0} onClick={onSave} title="Save" />
-          <ExitBtn onClick={onCancel} />
-        </div>
+        <EditorBar kind="Leg model" name={draft.name} placeholder="Leg model" onName={v => setDraft({ ...draft, name: v })} draft={draft}
+          onSave={onSave} onDiscard={onCancel} canSave={!busy && draft.parts.length > 0}
+          saveTitle={draft.parts.length ? 'Save the leg model to the library and close' : 'Add at least one part (top, middle or bottom) first'} />
         <LegPreview leg={draft} parts={parts} height={testH} layers={layers} openSlot={openSlot} onSelectSlot={r => setOpenSlot(o => (o === r ? null : r))}
           holeMode={holeMode} onHoleMode={setHoleMode} holeRadius={holeDefaults.diameter / 2} selectedHoleId={selectedHole} onSelectHole={setSelectedHole} onAddHole={addHole} />
       </div>
@@ -689,14 +684,9 @@ function LegPresetEditor({ draft, setDraft, legModels, onSave, onCancel }: {
   const points = useMemo(() => rectLegPoints({ ...L, diameter }, SAMPLE_W, SAMPLE_D), [L.count, L.side, L.front, L.rear, diameter]);   // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <div className="flex flex-col gap-1.5" onClick={stop} onMouseLeave={() => setHint(null)}>
-      <div className="flex items-center gap-1.5">
-        <div className="yago-cell flex-1 min-w-0 h-[28px] px-2 flex items-center">
-          <input type="text" value={draft.name} placeholder="Leg set" spellCheck={false} onChange={e => setDraft({ ...draft, name: e.target.value })}
-            onKeyDown={e => { if (e.key === 'Enter') onSave(); if (e.key === 'Escape') onCancel(); }} className="yago-field yago-field-text" style={TEXT_INPUT} />
-        </div>
-        <ApplyBtn enabled={!!lm || !legModels.length} onClick={onSave} title={lm || !legModels.length ? 'Save' : 'Choose a leg model first'} />
-        <ExitBtn onClick={onCancel} />
-      </div>
+      <EditorBar kind="Leg set" name={draft.name} placeholder="Leg set" onName={v => setDraft({ ...draft, name: v })} draft={draft}
+        onSave={onSave} onDiscard={onCancel} canSave={!!lm || !legModels.length}
+        saveTitle={lm || !legModels.length ? 'Save the leg set to the library and close' : 'Choose a leg model first'} />
       <div className="flex items-center gap-1.5">
         <div className="flex-1 min-w-0 flex">
           <SelectBox label="Model" className="flex-1" value={lm ? lm.id : ''} options={modelOpts} title="Foot model (Leg models above) — Ø comes from it" onChange={v => setDraft({ ...draft, legModelId: v || null })} />
@@ -725,7 +715,7 @@ function LayerRow({ layer, uses }: { layer: AccessoryLayer; uses: number }) {
         <input type="color" value={layer.color} onChange={e => void saveAccessoryLayer({ ...layer, color: e.target.value })}
           className="absolute inset-0 w-full h-full opacity-0 cursor-pointer" />
       </label>
-      <input type="text" value={name} spellCheck={false} onChange={e => setName(e.target.value)} onBlur={commit}
+      <input type="text" data-commit value={name} spellCheck={false} onChange={e => setName(e.target.value)} onBlur={commit}
         onKeyDown={e => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); if (e.key === 'Escape') { setName(layer.name); (e.target as HTMLInputElement).blur(); } }}
         className="yago-field yago-field-text" style={TEXT_INPUT} title="Layer name — click to rename" />
       <span className={`shrink-0 ${MUTED}`} title="Parts on this layer">{uses ? `${uses} part${uses === 1 ? '' : 's'}` : 'unused'}</span>
@@ -1601,7 +1591,7 @@ function BlankNum({ value, onCommit, title, placeholder, limit = 9999, w = 30, f
   useEffect(() => { if (focusKey) el.current?.focus({ preventScroll: false }); }, [focusKey]);
   const commit = () => { if (draft == null) return; const n = parseFloat(draft.replace(',', '.')); setDraft(null); onCommit(Number.isFinite(n) && n > 0 ? Math.min(limit, round1(n)) : 0); };
   return (
-    <input ref={el} type="text" inputMode="numeric" value={draft ?? (value > 0 ? String(value) : '')} placeholder={placeholder} title={title} onClick={stop}
+    <input ref={el} type="text" inputMode="numeric" data-commit value={draft ?? (value > 0 ? String(value) : '')} placeholder={placeholder} title={title} onClick={stop}
       onChange={e => setDraft(e.target.value)} onBlur={commit} onFocus={e => e.target.select()}
       onKeyDown={e => { if (e.key === 'Enter') commit(); if (e.key === 'Escape') setDraft(null); }}
       className="yago-field placeholder:text-stone-400 placeholder:font-medium" style={{ ...FIELD_INPUT, width: w, flexShrink: 0, textAlign: 'right' }} />
@@ -2309,16 +2299,14 @@ function ConnectorLayoutEditor({ draft, setDraft, onSave, onCancel }: { draft: C
   const nConn = new Set(draft.lines.map(l => l.connectorId).filter(Boolean)).size;
   return (
     <>
-      <div className="sticky top-0 z-30 -mx-1.5 -mt-1.5 px-1.5 pt-1.5 pb-1.5 flex items-center gap-1.5" onClick={stop} style={{ background: '#f8f6f2', boxShadow: '0 6px 10px -8px rgba(40,30,20,0.18)' }}>
-        <div className="yago-cell flex-1 min-w-0 h-[28px] px-2 flex items-center">
-          <input type="text" value={draft.name} placeholder="Set name" spellCheck={false} onChange={e => setDraft({ ...ref.current, name: e.target.value })}
-            onKeyDown={e => { if (e.key === 'Enter') onSave(); }} className="yago-field yago-field-text" style={TEXT_INPUT} />
-        </div>
-        <div className="shrink-0 w-[150px]" title="Group of this set — a panel-type edge only says Fixed or Movable; a panel then chooses among the sets of that group">
-          <Segmented items={GROUP_SEG} active={setGroupOf(draft)} height={24} onPick={k => { if (k !== setGroupOf(ref.current)) setDraft({ ...ref.current, group: k as ConnectorGroup, isDefault: undefined }); }} />
-        </div>
-        <ApplyBtn enabled onClick={onSave} title="Save" />
-        <ExitBtn onClick={onCancel} />
+      <div className="sticky top-0 z-30 -mx-1.5 -mt-1.5 px-1.5 pt-1.5 pb-1.5" onClick={stop} style={{ background: '#f8f6f2', boxShadow: '0 6px 10px -8px rgba(40,30,20,0.18)' }}>
+        <EditorBar kind="Connector layout" name={draft.name} placeholder="Set name" onName={v => setDraft({ ...ref.current, name: v })} draft={draft}
+          onSave={onSave} onDiscard={onCancel} saveTitle="Save the layout to the library and close"
+          extra={<div className="flex items-center gap-2 min-w-0" title="Group of this set — a panel-type edge only says Fixed or Movable; a panel then chooses among the sets of that group">
+            <span className="yago-label shrink-0 pl-0.5">Group</span>
+            <div className="shrink-0 w-[170px]"><Segmented items={GROUP_SEG} active={setGroupOf(draft)} height={24} onPick={k => { if (k !== setGroupOf(ref.current)) setDraft({ ...ref.current, group: k as ConnectorGroup, isDefault: undefined }); }} /></div>
+            <span className="yago-hint truncate">panel edges ask for Fixed or Movable — this set answers one of them</span>
+          </div>} />
       </div>
       <QbSection title="By joint length" sub={`${rules.length} range${rules.length === 1 ? '' : 's'} · ${nConn} connector${nConn === 1 ? '' : 's'}`}
         trailing={<CardAction compact icon={Plus} label="Add range" title="Add the next range: it starts 1 mm after the last one ends — you type where it ends" onClick={addRange} />}>
@@ -2391,7 +2379,7 @@ function ConnectorLayoutsPanel({ draft, setDraft }: { draft: ConnectorLayoutSet 
     setDraft(editableLayoutSet({ ...newLayoutSet(`${sections.map(x => title(x.name)).join(' + ')} (${file.name})`, null, importGroup.current), lines }));
   };
   if (draft) return (
-    <div className="px-1.5 pt-1.5 pb-2 flex flex-col gap-1.5" style={{ fontFamily: UI_FONT }}>
+    <div className="px-1.5 pt-1.5 pb-2 flex flex-col gap-1.5" style={{ fontFamily: UI_FONT }} data-editor-scope>
       <ConnectorLayoutEditor key={draft.id} draft={draft} setDraft={setDraft} onSave={() => void save()} onCancel={() => setDraft(null)} />
     </div>
   );
@@ -2492,7 +2480,7 @@ function CopyNameField({ id, name, focusKey }: { id: PanelTypeId; name: string; 
   const commit = () => { if (draft != null && draft.trim() && draft.trim() !== name) void renamePanelType(id, draft); setDraft(null); };
   return (
     <FieldBox label="Name" title="Name of this role — panels that carry it take this name (until you type a name on the panel itself)">
-      <input ref={el} type="text" data-copy-name value={draft ?? name} spellCheck={false} onChange={e => setDraft(e.target.value)} onBlur={commit}
+      <input ref={el} type="text" data-copy-name data-commit value={draft ?? name} spellCheck={false} onChange={e => setDraft(e.target.value)} onBlur={commit}
         onKeyDown={e => { if (e.key === 'Enter') { commit(); el.current?.blur(); } if (e.key === 'Escape') { e.stopPropagation(); setDraft(null); el.current?.blur(); } }}
         className="yago-field yago-field-text" style={{ ...FIELD_INPUT, flex: 1, width: 'auto', textAlign: 'left', fontFamily: UI_FONT }} />
     </FieldBox>
@@ -3634,14 +3622,8 @@ function ConnectorEditor({ draft, setDraft, onSave, onCancel, layers }: {
     <>
       <div className="sticky top-0 z-30 -mx-1.5 -mt-1.5 px-1.5 pt-1.5 pb-1.5 flex flex-col gap-1.5" onClick={stop}
         style={{ background: '#f8f6f2', boxShadow: '0 6px 10px -8px rgba(40,30,20,0.18)' }}>
-        <div className="flex items-center gap-1.5">
-          <div className="yago-cell flex-1 min-w-0 h-[28px] px-2 flex items-center">
-            <input type="text" value={draft.name} placeholder="Connector" spellCheck={false} onChange={e => patch({ name: e.target.value })}
-              onKeyDown={e => { if (e.key === 'Enter') onSave(); }} className="yago-field yago-field-text" style={TEXT_INPUT} />
-          </div>
-          <ApplyBtn enabled={!busy} onClick={onSave} title="Save" />
-          <ExitBtn onClick={onCancel} />
-        </div>
+        <EditorBar kind="Connector" name={draft.name} placeholder="Connector" onName={v => patch({ name: v })} draft={draft}
+          onSave={onSave} onDiscard={onCancel} canSave={!busy} saveTitle={busy ? 'Wait — the model is still importing' : 'Save the connector to the library and close'} />
         {drawOp
           ? <SketchPad op={drawOp} conn={draft} tB={tB} onShapes={shapes => changeOp(drawOp.id, { shapes })} onDone={() => setDrawId(null)} />
           : <JointPreview conn={shown} tA={tA} tB={tB} active={active} onActive={s => { setActive(s); }} mode={mode} onMode={m => { setMode(m); setPlaceId(null); }}
@@ -3737,7 +3719,7 @@ function ConnectorsPanel({ draft, setDraft, keepModels }: { draft: Connector | n
   const brands = [...CONNECTOR_BRANDS.filter(b => listed.some(c => c.brand === b)), ...[...new Set(listed.map(brandOf))].filter(b => !CONNECTOR_BRANDS.includes(b) && b !== 'My connectors'),
     ...(listed.some(c => !c.brand) ? ['My connectors'] : [])];
   return (
-    <div className="px-1.5 pt-1.5 pb-2 flex flex-col gap-1.5" style={{ fontFamily: UI_FONT }} data-connector-list>
+    <div className="px-1.5 pt-1.5 pb-2 flex flex-col gap-1.5" style={{ fontFamily: UI_FONT }} data-connector-list data-editor-scope={draft ? '' : undefined}>
       {draft ? <ConnectorEditor draft={draft} setDraft={setDraft} layers={accessoryLayers} onSave={() => void save()} onCancel={() => void cancel()} /> : (
         <>
           {connectors.length > 6 && (
@@ -5464,15 +5446,9 @@ function DrawerRailEditor({ draft, setDraft, onSave, onCancel, layers }: {
     </div>
   );
   const bar = (
-    <div className={`shrink-0 h-[42px] pl-3 pr-2 flex items-center gap-2 bg-[#f7f4ef] border-b border-[#e6dfd5] ${wide ? '' : 'sticky top-0 z-30'}`} onClick={stop} data-rail-bar>
-      <span className="w-[7px] h-[7px] rounded-full bg-[#ea580c]" />
-      <span className="text-[10.5px] font-bold tracking-[0.08em] text-stone-700 whitespace-nowrap">DRAWER RAIL</span>
-      <input type="text" value={draft.name} placeholder="Rail name" spellCheck={false} onChange={e => patch({ name: e.target.value })} data-rail-name title="Name of this rail in the library"
-        className="yago-field yago-field-text h-[26px] rounded-[6px] px-2 ring-1 ring-[#e3ddd4] bg-white min-w-0" style={{ ...FIELD_INPUT, width: 200, flexShrink: 1, textAlign: 'left', fontFamily: UI_FONT }} />
-      <span className="flex-1" />
-      <button type="button" disabled={!draft.sizes.length} onClick={e => { stop(e); onSave(); }} data-rail-save title={draft.sizes.length ? 'Save this rail to the library and close' : 'Add at least one length first'}
-        className="h-[28px] px-3 rounded-[7px] bg-[#292524] hover:bg-[#44403c] disabled:opacity-40 disabled:pointer-events-none text-white text-[11.5px] font-semibold flex items-center gap-1 transition-colors whitespace-nowrap"><Check size={12} strokeWidth={2.8} />Save &amp; close</button>
-      <button type="button" onClick={e => { stop(e); onCancel(); }} title="Close without saving" className="h-[28px] px-2.5 rounded-[7px] text-[11.5px] font-medium text-stone-500 hover:text-stone-900 hover:bg-[#ece7e0] transition-colors">Discard</button>
+    <div className={`shrink-0 p-1.5 bg-[#f7f4ef] border-b border-[#e6dfd5] ${wide ? '' : 'sticky top-0 z-30'}`} onClick={stop} data-rail-bar>
+      <EditorBar kind="Drawer rail" name={draft.name} placeholder="Rail name" onName={v => patch({ name: v })} draft={draft} nameData="rail-name"
+        onSave={onSave} onDiscard={onCancel} canSave={draft.sizes.length > 0} saveTitle={draft.sizes.length ? 'Save this rail to the library and close' : 'Add at least one length first'} />
     </div>
   );
   return (
@@ -5503,10 +5479,11 @@ function DrawerRailsPanel({ draft, setDraft }: { draft: DrawerRail | null; setDr
     setDraft(null); setPicking(false);
   };
   const cancel = () => { setDraft(null); setPicking(false); };
-  if (draft) return <div data-drawer-rails><DrawerRailEditor draft={draft} setDraft={setDraft} layers={accessoryLayers} onSave={() => void save()} onCancel={cancel} /></div>;
+  if (draft) return <div data-drawer-rails data-editor-scope><DrawerRailEditor draft={draft} setDraft={setDraft} layers={accessoryLayers} onSave={() => void save()} onCancel={cancel} /></div>;
   const showTypes = picking || !drawerRails.length;
   return (
     <div className="px-1.5 pt-1.5 pb-2 flex flex-col gap-1.5" style={{ fontFamily: UI_FONT }} data-drawer-rails>
+      {picking && <NavLevel tab="accessories" depth={1} label="New rail — choose its type" onBack={() => setPicking(false)} />}
       <QbSection title="Drawer rails" sub={drawerRails.length ? 'the rails you can put behind a drawer front' : undefined}
         trailing={drawerRails.length ? <CardAction compact icon={picking ? ArrowLeft : Plus} label={picking ? 'Back' : 'New'} title={picking ? 'Back to the list' : 'New rail'} onClick={() => setPicking(x => !x)} /> : null}>
         {showTypes ? (
@@ -5984,6 +5961,11 @@ export function DrawerWorkshopBar() {
 
 /* ═════════════════════════════════ Panel ═════════════════════════════════ */
 const Empty = () => <div className="yago-hint px-1 py-0.5">None yet</div>;
+/** Gezinti şeridindeki kategori adları (raydaki düğmelerin tam adı). */
+const ACC_LABEL: Record<string, string> = {
+  legs: 'Legs', connectors: 'Connectors', drawerBoxes: 'Drawer boxes', rails: 'Drawer rails', hinges: 'Hinges', hingeSets: 'Hinge sets',
+  layouts: 'Connector layouts', panelTypes: 'Panel rules', layers: 'Layers',
+};
 export function AccessoriesPanel() {
   const { accessoryCategory, accessoryModels, legModels, legPresets, accessoryLayers, drawerEdit } = useStoreFields('accessoryCategory', 'accessoryModels', 'legModels', 'legPresets', 'accessoryLayers', 'drawerEdit');
   const [legDraft, setLegDraft] = useState<LegModel | null>(null);
@@ -5992,6 +5974,13 @@ export function AccessoriesPanel() {
   const [layoutDraft, setLayoutDraft] = useState<ConnectorLayoutSet | null>(null);
   const [railDraft, setRailDraft] = useState<DrawerRail | null>(null);
   const setCategory = useAppStore.getState().setAccessoryCategory;
+  // Panel rules'tan açılan dizilim düzenleyicisi kapanınca (Save / Discard) geldiği yere döner — "bir üst menü" hep aynı yer.
+  const [layoutFrom, setLayoutFrom] = useState<'panelTypes' | null>(null);
+  useEffect(() => { if (accessoryCategory !== 'layouts') setLayoutFrom(null); }, [accessoryCategory]);
+  const setLayout = (l: ConnectorLayoutSet | null) => {
+    setLayoutDraft(l);
+    if (!l && layoutFrom) { setCategory(layoutFrom); setLayoutFrom(null); }
+  };
   // Kaydedilmemiş taslakların modelleri budamada korunur (iki düzenleyici aynı anda açık olabilir).
   const connKeep = connDraft?.parts.map(p => p.modelId) ?? [], legKeep = legDraft?.parts.map(p => p.modelId) ?? [];
   const saveLeg = async () => {
@@ -6008,17 +5997,23 @@ export function AccessoriesPanel() {
     setPresetDraft(null);
     syncPlinthSetsUsingPreset(presetDraft.id);   // Auto setler düzeni canlı okur: engel / damga kutuları yenilenir
   };
-  if (accessoryCategory === 'layers') return <LayersPanel />;
-  if (accessoryCategory === 'drawerBoxes' || drawerEdit) return <DrawerBoxesPanel />;   // atölye açıkken şerit kasanın ayar sütunudur
-  if (accessoryCategory === 'rails') return <DrawerRailsPanel draft={railDraft} setDraft={setRailDraft} />;
-  if (accessoryCategory === 'hinges') return <HingesPanel />;
-  if (accessoryCategory === 'hingeSets') return <HingeSetsPanel />;
-  if (accessoryCategory === 'connectors') return <ConnectorsPanel draft={connDraft} setDraft={setConnDraft} keepModels={legKeep} />;
-  if (accessoryCategory === 'layouts') return <ConnectorLayoutsPanel draft={layoutDraft} setDraft={setLayoutDraft} />;
-  if (accessoryCategory === 'panelTypes') return <PanelRulesPanel onEditLayout={l => { setLayoutDraft(editableLayoutSet(l)); setCategory('layouts'); }} />;
-  if (accessoryCategory !== 'legs') return null;
+  // Gezinti kökü: kategori (üst şeritte "Accessories › Connectors"); açık düzenleyici kendi seviyesini ekler (EditorBar).
+  const nav = <NavLevel tab="accessories" depth={0} label={drawerEdit ? 'Drawer box' : ACC_LABEL[accessoryCategory] ?? 'Library'} />;
+  const page = (() => {
+    if (accessoryCategory === 'layers') return <LayersPanel />;
+    if (accessoryCategory === 'drawerBoxes' || drawerEdit) return <DrawerBoxesPanel />;   // atölye açıkken şerit kasanın ayar sütunudur
+    if (accessoryCategory === 'rails') return <DrawerRailsPanel draft={railDraft} setDraft={setRailDraft} />;
+    if (accessoryCategory === 'hinges') return <HingesPanel />;
+    if (accessoryCategory === 'hingeSets') return <HingeSetsPanel />;
+    if (accessoryCategory === 'connectors') return <ConnectorsPanel draft={connDraft} setDraft={setConnDraft} keepModels={legKeep} />;
+    if (accessoryCategory === 'layouts') return <ConnectorLayoutsPanel draft={layoutDraft} setDraft={setLayout} />;
+    if (accessoryCategory === 'panelTypes') return <PanelRulesPanel onEditLayout={l => { setLayoutDraft(editableLayoutSet(l)); setCategory('layouts'); setLayoutFrom('panelTypes'); }} />;
+    return null;
+  })();
+  if (page || accessoryCategory !== 'legs') return <>{nav}{page}</>;
   return (
-    <div className="px-1.5 pt-1.5 pb-2 flex flex-col gap-1.5" style={{ fontFamily: UI_FONT }}>
+    <div className="px-1.5 pt-1.5 pb-2 flex flex-col gap-1.5" style={{ fontFamily: UI_FONT }} data-editor-scope={legDraft || presetDraft ? '' : undefined}>
+      {nav}
       {legDraft && <LegModelEditor draft={legDraft} setDraft={setLegDraft} layers={accessoryLayers} onSave={() => void saveLeg()} onCancel={() => void cancelLeg()} />}
       {!legDraft && <QbSection title="Leg models"
         trailing={<CardAction compact icon={Plus} label="New" title="New leg model" onClick={() => setLegDraft(newLegModel(`Leg ${legModels.length + 1}`))} />}>

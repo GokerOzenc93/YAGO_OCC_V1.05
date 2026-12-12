@@ -1,18 +1,18 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import {
-  Check, X, type LucideIcon, LayoutPanelTop, Rows3, Columns3, DoorClosed, SendToBack, Footprints, Shapes, CornerUpLeft,
+  Check, X, type LucideIcon, LayoutPanelTop, Rows3, Columns3, DoorClosed, SendToBack, Footprints, Shapes,
   ChevronRight, Minus, Plus, ChevronDown, Pencil, Trash2, Unlink, MoveVertical, Move, RotateCw, GripVertical, ArrowUp, Box, Move3d, Equal,
-  RotateCcw, Container, ChevronLeft, PenLine, Ruler, Search, Star,
+  RotateCcw, Container, PenLine, Ruler, Search, Star,
 } from 'lucide-react';
 import { type Box3, Vector3 } from 'three';
-import { UI_FONT, INK, TYPE } from './Ui';
+import { UI_FONT, INK, TYPE, CommandPanel, CmdGroup, OptionNest, NavLevel, Icon, type IconName } from './Ui';
 import {
   stop, parseNum, DoorTypeIcon, DoorTypeArt, SplitArt, BetweenArt, type Kids, fmt1, panelDims, geoAxes, PREVIEW_FRAME, PREVIEW_HEIGHT, PREVIEW_BG, PanelPreview2D, BackTypeIcon,
   GroupSchematic, DoorSchematic, BackSchematic, panelFrameOf,
 } from './PanelSchematics';
 import {
-  type BackPlacement, type DoorType, type CornerKey, type Shape, type QuickBodyConfig, type QuickBodyBase, type PanelGroup,   useStoreFields, useAppStore, type VirtualFace, type DoorGroup, type BackGroup, shapeById, childPanelsOf, panelOfVf, requestRebuild,
+  type BackPlacement, type DoorType, type CornerKey, type Shape, type QuickBodyConfig, type QuickBodyBase, type PanelGroup,   useStoreFields, useAppStore, type VirtualFace, type DoorGroup, type BackGroup, shapeById, childPanelsOf, panelOfVf, vfOfPanel, requestRebuild,
   type QuickBodyRails, type RailKind, type RailSpec, type RailBackRel, railsOf, type CornerPostKind, cornerOf, type QuickBodyPanelKey, type PanelEdgeDir, type PanelTypeId, PANEL_EDGE_DIRS,
   type QuickBackRefKey, type ConnectorGroup, type Connector, type ConnectorLayoutSet,
   type PinRow, type ShelfClearance,
@@ -347,7 +347,7 @@ function useCountInput(value: number, max: number, onChange: (n: number) => void
     if (e.key === 'ArrowDown') { e.preventDefault(); if (value > 1) onChange(value - 1); }
   };
   return {
-    type: 'text', inputMode: 'numeric' as const, value: draft ?? String(value), className: 'yago-field', onBlur: commit, onKeyDown, onClick: stop,
+    type: 'text', inputMode: 'numeric' as const, value: draft ?? String(value), className: 'yago-field', onBlur: commit, onKeyDown, onClick: stop, 'data-commit': '',
     onChange: (e: React.ChangeEvent<HTMLInputElement>) => setDraft(e.target.value.replace(/[^0-9]/g, '')),
   };
 }
@@ -379,7 +379,7 @@ export function SizeBox({ label, value, title, onChange, className, lead }: {
   };
   return (
     <FieldBox label={label} title={title} accent={value != null} className={className} lead={lead}>
-      <input type="text" inputMode="decimal" value={draft ?? (value != null ? String(value) : '')} placeholder="auto" onChange={e => setDraft(e.target.value)}
+      <input type="text" inputMode="decimal" data-commit value={draft ?? (value != null ? String(value) : '')} placeholder="auto" onChange={e => setDraft(e.target.value)}
         onBlur={commit} onKeyDown={e => { if (e.key === 'Enter') commit(); if (e.key === 'Escape') setDraft(null); }} onClick={stop}
         className="yago-field" style={{ ...FIELD_INPUT, width: 44, textAlign: 'right', ...(value != null ? { color: INK.accentInk } : {}) }}
         aria-label={`${label} target size`} />
@@ -633,7 +633,7 @@ export function QbNum({ value, onCommit, passive, w = 34, min = 0, max, autoFocu
     if (Math.abs(c - value) > 1e-6) onCommit(rnd(c));
   };
   return (
-    <input type="text" inputMode="decimal" value={passive ? '—' : draft ?? (fine ? String(rnd(value)) : fmt1(value))} disabled={passive} autoFocus={autoFocus && !passive}
+    <input type="text" inputMode="decimal" data-commit value={passive ? '—' : draft ?? (fine ? String(rnd(value)) : fmt1(value))} disabled={passive} autoFocus={autoFocus && !passive}
       onChange={e => setDraft(e.target.value)} onBlur={commit} onFocus={e => e.target.select()}
       onKeyDown={e => { if (e.key === 'Enter') commit(); if (e.key === 'Escape') setDraft(null); }} onClick={stop}
       className="yago-field" style={qbField(w, passive)} />
@@ -1585,7 +1585,7 @@ export function LegLayoutCells({ legs, heightCell, diameter, onChange, hint, onH
   const { cell, num } = hintCells(hint, onHint);
   return (
     <div className="grid grid-cols-3 gap-x-1" style={QB_CELL_ROW} onMouseLeave={() => onHint(null)}>
-      {cell('Layout', 'lc', <QbSelect value={String(legs.count || 4)} options={AUTO_COUNT_OPTS} w={96} onChange={v => onChange({ count: parseInt(v, 10) })} />)}
+      {cell('Layout', 'lc', <QbSelect value={String(legs.count || 4)} options={AUTO_COUNT_OPTS} w={88} onChange={v => onChange({ count: parseInt(v, 10) })} />)}
       {heightCell}
       <ReadCell label="Leg Ø" title="Leg diameter — from the leg model"><ReadValue color={INK.soft}>{fmt1(diameter)}</ReadValue>{unitTxt('mm')}</ReadCell>
       {num('From side', 'ls', legs.side, v => onChange({ side: v }))}
@@ -1704,12 +1704,11 @@ function BodyConnectors({ shape, cfg, setCfg, revise }: { shape: Shape; cfg: Qui
   };
   return (
     <>
-      <SectionRule label="Connectors" />
       <div data-body-connectors className="flex items-center gap-1" onClick={stop}>
         {groups.map(g => <ConnectorPicker key={g} wide group={g} pick={cfg.connectorSets?.[g]} label={g === 'fixed' ? 'Body connector' : 'Shelf supports'}
           scope="every panel of this body (shelves and dividers added later too) that has no choice of its own" onChange={id => set(g, id)} />)}
       </div>
-      <div className="yago-hint px-1 pt-1">Every panel of this body gets it — shelves and dividers placed later too. A panel can still pick its own on its row.</div>
+      <div className="yago-hint px-0.5">Every panel of this body gets it — shelves and dividers placed later too. A panel can still pick its own on its row.</div>
     </>
   );
 }
@@ -1774,74 +1773,76 @@ export function QuickBodyPanel({ shape, cfg, setCfg, busy, existingCount, onAppl
     : undefined;
   const sub = (s: React.ReactNode) => <span className="yago-unit">{s}</span>;
   const backKey = b.enabled ? b.placement : 'none';
+  const legsSwitch = (
+    <div style={{ width: 128 }}><Segmented height={22} active={legCount ? 'on' : 'off'}
+      items={[{ key: 'off', label: 'None', title: 'No legs — the plinth carries the body' }, { key: 'on', label: 'Legs', title: 'Legs under the bottom panel (saved leg set)' }]}
+      onPick={k => (k === 'on' ? setCfg(withBottom({ legs: { ...cfg.legs, count: (cfg.legs.count || 4) as 4 | 5 | 6 } })) : setLegs({ count: 0 }))} /></div>
+  );
+  const legsBlock = legsLive ? (
+    <LegsBlock legs={{ ...legsLive, count: legsLive.count, diameter: legsLive.diameter, height: isPlinth ? cfg.plinth.height : cfg.legs.height }}
+      W={W} D={D} facing={bodyFrontAxis(shape).facing} own={legsOwn} presetId={legsLive.presetId} heightEditable={isLegs}
+      heightReadout={isPlinth ? cfg.plinth.height : undefined} hint={hint} onHint={setHint}
+      onChange={p => {
+        // Mesafe / düzen elle girilince hızlı gövdenin kendi değeri olur (o anki etkin düzenin üstüne)
+        const lay = ['count', 'side', 'front', 'rear'].some(k => k in p);
+        setLegs({ ...(lay && !legsOwn ? { count: legsLive.count as 4 | 5 | 6, side: legsLive.side, front: legsLive.front, rear: legsLive.rear } : {}),
+          ...(p as Partial<QuickBodyConfig['legs']>), ...(lay ? { ownLayout: true, custom: false } : {}) });
+      }}
+      onPreset={id => {
+        // Set değişince düzen + model setten; Legs tabanında yükseklik de setten.
+        const p = resolveLegPreset(id);
+        setLegs({ presetId: p ? p.id : null, legModelId: p?.legModelId ?? null, ownLayout: false, custom: false, rules: null, ...(isLegs && p && p.height > 0 ? { height: p.height } : {}) });
+      }}
+      onReset={() => setLegs({ ownLayout: false, custom: false })} />
+  ) : null;
+  /* KOMUT PANELİ (KENAR ÇUBUĞU STANDARDI): başlıkta [Close] [✓ Place body / Rebuild]; numaralı gruplar ne kontrol ettiklerini söyler,
+     bir seçime bağlı ayarlar (Plinth → baza ölçüleri, Legs → ayaklar) o seçimin altında girintili. */
   return (
-    <div style={{ fontFamily: UI_FONT }}>
-      <div className={revise ? '' : 'sticky top-0 z-[3]'} style={DOCK_STRIP}>
-        <div style={DOCK_ROW}>
-          <span style={dockAxisTag('#44403c')} title="Base: how the body meets the floor">BASE</span>
-          <div className="flex-1 min-w-0"><Segmented items={QB_BASE_ITEMS} active={cfg.base} onPick={k => setBase(k as QuickBodyBase)} /></div>
-          <ApplyBtn enabled={!busy} onClick={onApply} title={revise ? 'Rebuild the body panels with these settings' : 'Place body panels'} />
-          {!revise && <ExitBtn onClick={onExit} />}
-        </div>
-        <div style={{ ...DOCK_ROW, paddingTop: 0 }}><DockStatus ready={!busy && !cyclic} text={status} title={statusTitle} /></div>
-      </div>
-      <div className="px-1.5 pt-2 pb-2 flex flex-col gap-3" onMouseLeave={() => setHint(null)}>
-        {/* 1 · Gövde: temsili dolap → kalınlık + ölçü → bazalıda baza ölçüleri. */}
-        <QbSection icon={Container} title="Body" sub={`${panelCount} panels · ${isPlinth ? 'sides reach the floor' : isLegs ? 'raised on legs' : 'on the floor'}`}>
+    <div style={{ fontFamily: UI_FONT }} data-quick-body onMouseLeave={() => setHint(null)}>
+      <CommandPanel data="quick-body" icon={<Icon name="body" size={20} />} kind={revise ? 'Body settings' : 'Quick body'}
+        sub={revise ? 'the body panels Quick body placed — change, then Rebuild' : 'the whole carcass in one step: panels, base and back'}
+        guide={{ label: 'Quick body', type: null, steps: ['Choose the options', revise ? 'Rebuild' : 'Place body'], step: 0,
+          text: revise ? 'Change any option below (the pictures follow), then Rebuild — rows keep their place in the list'
+            : 'Go through the groups below — the pictures follow every choice — then Place body',
+          keys: [{ k: 'Enter', t: revise ? 'rebuild' : 'place' }, { k: 'Esc', t: 'close' }] }}
+        primary={{ label: revise ? 'Rebuild' : 'Place body', onClick: onApply, enabled: !busy, title: revise ? 'Rebuild the body panels with these settings (Enter)' : 'Place the body panels (Enter)' }}
+        secondary={{ label: 'Close', onClick: onExit, title: revise ? 'Close without rebuilding (Esc)' : 'Close Quick body without placing (Esc)' }}
+        status={{ text: status, ready: !busy && !cyclic, title: statusTitle }}>
+        <CmdGroup title="1 · Carcass" desc="corner joints, top and bottom — click the picture">
           {/* yüz seçimi değişince kayıt seçimi sıfırlanır (key) — açık şerit eski seçime ait kalmasın */}
           <TopBottomBlock key={`${choice.top}-${choice.bottom}`} cfg={cfg} setCfg={setCfg} W={W} H={H} D={D} legsOn={legCount > 0} choice={choice}
             choiceDisabled={noneWhy} onChoice={pickChoice} hint={hint} onHint={setHint} initialSel={openSlot} />
-          <div className="mt-2 grid grid-cols-2 gap-x-1" style={QB_CELL_ROW}>
+          <div className="grid grid-cols-2 gap-x-1" style={QB_CELL_ROW}>
             {num('Panel thickness', 't', cfg.thickness, v => setCfg({ thickness: v }), false, 1)}
-            <ReadCell label="Body size" title="Body width × height × depth (mm)">
+            <ReadCell label="Body size" title="Body width × height × depth (mm) — change it in Parameters">
               <span className="whitespace-nowrap text-[11.5px] font-semibold text-stone-600 tabular-nums">{fmt1(W)} × {fmt1(H)} × {fmt1(D)}</span>{unitTxt('mm')}
             </ReadCell>
           </div>
-          <BodyConnectors shape={shape} cfg={cfg} setCfg={setCfg} revise={revise} />
+        </CmdGroup>
+        <CmdGroup title="2 · Base" desc={isPlinth ? 'sides reach the floor, bottom raised on a plinth' : isLegs ? 'raised on legs — the height includes them' : 'sits on the floor'}
+          right={<div style={{ width: 204 }}><Segmented height={22} items={QB_BASE_ITEMS} active={cfg.base} onPick={k => setBase(k as QuickBodyBase)} /></div>}>
+          {isPlain && <span className="yago-hint px-0.5">The bottom panel sits at the floor — no plinth, no legs.</span>}
           {isPlinth && <>
-            <SectionRule label="Plinth" />
-            <div className="grid grid-cols-2 gap-x-1" style={QB_CELL_ROW}>
-              {num('Plinth height', 'ph', cfg.plinth.height, v => setPlinth({ height: v }), false, 1)}
-              {num('Front plinth setback', 'pf', cfg.plinth.front, v => setPlinth({ front: v }))}
-              {cell('Rear plinth', 'pr', <>
-                <span className="yago-unit pr-1">{cfg.plinth.rearPlinth ? 'on' : 'off'}</span>
-                <QbSwitch on={cfg.plinth.rearPlinth} title="Rear plinth on / off" onToggle={() => setPlinth({ rearPlinth: !cfg.plinth.rearPlinth })} />
-              </>)}
-              {num('Rear plinth inset', 'pri', cfg.plinth.rear, v => setPlinth({ rear: v }), !cfg.plinth.rearPlinth)}
-            </div>
+            <OptionNest label="Plinth" desc="kick panels under the raised bottom">
+              <div className="grid grid-cols-2 gap-x-1" style={QB_CELL_ROW}>
+                {num('Plinth height', 'ph', cfg.plinth.height, v => setPlinth({ height: v }), false, 1)}
+                {num('Front plinth setback', 'pf', cfg.plinth.front, v => setPlinth({ front: v }))}
+                {cell('Rear plinth', 'pr', <>
+                  <span className="yago-unit pr-1">{cfg.plinth.rearPlinth ? 'on' : 'off'}</span>
+                  <QbSwitch on={cfg.plinth.rearPlinth} title="Rear plinth on / off" onToggle={() => setPlinth({ rearPlinth: !cfg.plinth.rearPlinth })} />
+                </>)}
+                {num('Rear plinth inset', 'pri', cfg.plinth.rear, v => setPlinth({ rear: v }), !cfg.plinth.rearPlinth)}
+              </div>
+            </OptionNest>
+            <OptionNest label="Legs under the plinth" desc="optional — the plinth can carry the body alone" right={legsSwitch}>
+              {legCount > 0 ? legsBlock : null}
+            </OptionNest>
           </>}
-        </QbSection>
-
-        {/* 2 · Ayaklar: kayıtlı set + plan diyagramı + ölçü hücreleri (↺ sete döner). */}
-        <QbSection icon={Footprints} title="Legs" sub={isLegs ? 'body height includes the legs' : isPlinth ? 'optional, under the bottom panel' : undefined}
-          trailing={isPlain ? <span className="pr-1 text-[11px] font-semibold text-[#a39b91]">None</span>
-            : isPlinth ? <div style={{ width: 118 }}><Segmented height={22} active={legCount ? 'on' : 'off'}
-              items={[{ key: 'off', label: 'None', title: 'No legs — the plinth carries the body' }, { key: 'on', label: 'Legs', title: 'Legs under the bottom panel (saved leg set)' }]}
-              onPick={k => (k === 'on' ? setCfg(withBottom({ legs: { ...cfg.legs, count: (cfg.legs.count || 4) as 4 | 5 | 6 } })) : setLegs({ count: 0 }))} /></div>
-            : null}>
-          {legsLive ? (
-            <LegsBlock legs={{ ...legsLive, count: legsLive.count, diameter: legsLive.diameter, height: isPlinth ? cfg.plinth.height : cfg.legs.height }}
-              W={W} D={D} facing={bodyFrontAxis(shape).facing} own={legsOwn} presetId={legsLive.presetId} heightEditable={isLegs}
-              heightReadout={isPlinth ? cfg.plinth.height : undefined} hint={hint} onHint={setHint}
-              onChange={p => {
-                // Mesafe / düzen elle girilince hızlı gövdenin kendi değeri olur (o anki etkin düzenin üstüne)
-                const lay = ['count', 'side', 'front', 'rear'].some(k => k in p);
-                setLegs({ ...(lay && !legsOwn ? { count: legsLive.count as 4 | 5 | 6, side: legsLive.side, front: legsLive.front, rear: legsLive.rear } : {}),
-                  ...(p as Partial<QuickBodyConfig['legs']>), ...(lay ? { ownLayout: true, custom: false } : {}) });
-              }}
-              onPreset={id => {
-                // Set değişince düzen + model setten; Legs tabanında yükseklik de setten.
-                const p = resolveLegPreset(id);
-                setLegs({ presetId: p ? p.id : null, legModelId: p?.legModelId ?? null, ownLayout: false, custom: false, rules: null, ...(isLegs && p && p.height > 0 ? { height: p.height } : {}) });
-              }}
-              onReset={() => setLegs({ ownLayout: false, custom: false })} />
-          ) : null}
-        </QbSection>
-
-        {/* 3 · ARKALIK: tip başlıkta; arkalık kartıyla aynı kesit diyagramı, büyük */}
-        <QbSection icon={SendToBack} title="Back panel" sub={b.enabled ? (grooved ? `in a groove, set back from the ${backRefOf(cfg) ? BACK_REF_LABEL[backRefOf(cfg)!] : 'rear'}`
-          : 'nailed on the rear edges') : undefined}
-          trailing={<div style={{ width: 206 }}><Segmented height={22} items={QB_BACK_ITEMS} active={backKey}
+          {isLegs && <OptionNest label="Legs" desc="a saved leg set — its layout and offsets can be changed here">{legsBlock}</OptionNest>}
+        </CmdGroup>
+        {/* ARKALIK: tip başlıkta; arkalık kartıyla aynı kesit diyagramı, büyük */}
+        <CmdGroup title="3 · Back panel" desc={b.enabled ? (grooved ? `in a groove, set back from the ${backRefOf(cfg) ? BACK_REF_LABEL[backRefOf(cfg)!] : 'rear'}` : 'nailed on the rear edges') : 'no back panel'}
+          right={<div style={{ width: 206 }}><Segmented height={22} items={QB_BACK_ITEMS} active={backKey}
             onPick={k => setBack(k === 'none' ? { enabled: false } : { enabled: true, placement: k as BackPlacement })} /></div>}>
           {b.enabled ? (
             <div className="flex flex-col gap-1.5">
@@ -1868,19 +1869,23 @@ export function QuickBodyPanel({ shape, cfg, setCfg, busy, existingCount, onAppl
               {grooved && (['top', 'bottom'] as const).filter(f => railsOf(cfg, f).rear.kind !== 'none').map(f => {
                 const r = railsOf(cfg, f);
                 return (
-                  <div key={f} data-back-rel={f}>
-                    <RailBackCards head={`Back panel at the ${f} rear traverse · ${r.rear.kind}`} kind={r.rear.kind} rel={r.backRel} bottom={f === 'bottom'} back={b}
-                      onPick={v => setCfg({ [f]: { ...r, backRel: v, mode: undefined } } as Partial<QuickBodyConfig>)} />
-                  </div>
+                  <OptionNest key={f} label={`At the ${f} rear traverse`} desc={`${r.rear.kind} traverse — how the back meets it`}>
+                    <div data-back-rel={f}>
+                      <RailBackCards head={`Back panel at the ${f} rear traverse · ${r.rear.kind}`} kind={r.rear.kind} rel={r.backRel} bottom={f === 'bottom'} back={b}
+                        onPick={v => setCfg({ [f]: { ...r, backRel: v, mode: undefined } } as Partial<QuickBodyConfig>)} />
+                    </div>
+                  </OptionNest>
                 );
               })}
             </div>
           ) : null}
-        </QbSection>
-
-        {/* 4 · KÖŞE DOLABI (iki arka duvarlı gövde): arka köşe dikmeleri — plan görünüşünde seçilir */}
+        </CmdGroup>
+        <CmdGroup title="4 · Connectors" desc="how the panels of this body are joined">
+          <BodyConnectors shape={shape} cfg={cfg} setCfg={setCfg} revise={revise} />
+        </CmdGroup>
+        {/* KÖŞE DOLABI (iki arka duvarlı gövde): arka köşe dikmeleri — plan görünüşünde seçilir */}
         {isCorner && (
-          <QbSection icon={CornerUpLeft} title="Back corner" sub={corner.post === 'none' ? 'no corner post' : `${corner.post.length > 1 ? 'two posts' : 'one post'} · in front of the back panels`}>
+          <CmdGroup title="5 · Back corner" desc={corner.post === 'none' ? 'no corner post' : `${corner.post.length > 1 ? 'two posts' : 'one post'} · in front of the back panels`}>
             <div className="flex flex-col gap-1.5" data-corner-posts>
               <div className="grid grid-cols-5 gap-1">
                 {CORNER_POSTS.map(it => {
@@ -1901,9 +1906,9 @@ export function QuickBodyPanel({ shape, cfg, setCfg, busy, existingCount, onAppl
                 </ReadCell>
               </div>
             </div>
-          </QbSection>
+          </CmdGroup>
         )}
-      </div>
+      </CommandPanel>
     </div>
   );
 }
@@ -2158,13 +2163,15 @@ export function RoleNameField({ name, auto, roles, onName, onRole, title, inputC
   );
 }
 
-/* Ortak yerleştirme şeridi: ad ve (kapakta) outer/inner yerleştirme ÖNCESİ seçilir; Enter = sahnede sağ tık.
-   `roles` verilirse (panel / raf / dikme) ad alanı ROLÜN adıyla dolu gelir ve alternatif roller aynı alanın açılır listesindedir. */
-function PlacementDock({ tag, defaultName, showName = true, ready, status, onConfirm, onExit, confirmTitle, lead, extra, roles, shapeId }: {
-  tag: string; defaultName: string; showName?: boolean; ready: boolean; status: string;
+/* ORTAK YERLEŞTİRME KOMUTU (KENAR ÇUBUĞU STANDARDI → CommandPanel): başlıkta aracın adı ve [Close] [✓ Place]; altında numaralı adımlar
+   (durum çubuğuyla aynı yönerge) ve seçili olan; altında seçenek grupları — ad + rol, bağlayıcı, aracın kendi ayarları (`lead` / `extra`).
+   Enter / sahnede sağ tık = Place, Esc = Close. `roles` verilirse (panel / raf / dikme) ad alanı ROLÜN adıyla dolu gelir. */
+function PlacementDock({ icon, kind, sub, defaultName, showName = true, ready, status, onConfirm, onExit, confirmLabel = 'Place', confirmTitle, lead, extra, roles, shapeId }: {
+  icon: IconName; kind: string; sub: string; defaultName: string; showName?: boolean; ready: boolean; status: string;
   /** gövde: yerleştirilecek panelin bağlayıcısı seçilmezse gövdeninkini alır (şeritte "Body · …") */ shapeId?: string;
-  onConfirm: () => void; onExit: () => void; confirmTitle: string; lead?: React.ReactNode;
-  /** Durum satırının altında ek satır (ör. baza seti: ayak seti + ön yön). */ extra?: React.ReactNode;
+  onConfirm: () => void; onExit: () => void; confirmLabel?: string; confirmTitle: string;
+  /** adın ÜSTÜNDEKİ seçenek grubu (kapak / arkalık montajı, baza yüksekliği) */ lead?: React.ReactNode;
+  /** adın / bağlayıcının ALTINDAKİ seçenek grupları (hareketli raf boşlukları + pim delikleri) */ extra?: React.ReactNode;
   /** O yüzeyde sunulan roller + otomatik olanı (Accessories › Panel rules). */ roles?: { options: PanelTypeId[]; auto: PanelTypeId } | null;
 }) {
   const { placementName: name, placementPanelType: picked } = useStoreFields('placementName', 'placementPanelType');
@@ -2174,11 +2181,12 @@ function PlacementDock({ tag, defaultName, showName = true, ready, status, onCon
   /** Serbest panel: yazılan ad ROLÜN adı olur (yeni rol) — bandı ve bağlayıcısı yerleşince satırında tanımlanır. */
   const free = current === 'free';
   return (
-    <div style={DOCK_STRIP}>
-      <div style={DOCK_ROW}>
-        <span style={dockAxisTag('#44403c')}>{tag}</span>
-        {lead}
-        {showName ? (
+    <CommandPanel data={kind} icon={<Icon name={icon} size={20} />} kind={kind} sub={sub} status={{ text: status, ready }}
+      primary={{ label: confirmLabel, onClick: onConfirm, enabled: ready, title: ready ? `${confirmTitle} — Enter, or right-click in the 3D view` : 'Pick a place in the 3D view first' }}
+      secondary={{ label: 'Close', onClick: onExit, title: 'Close this tool without placing anything (Esc)' }}>
+      {lead}
+      {showName && (
+        <CmdGroup title={roles ? 'Name & role' : 'Name'} desc={roles ? 'the role decides its edge bands and connectors' : `how the new ${defaultName.toLowerCase()} is listed`}>
           <FieldBox label="Name" accent={free && !name.trim()} title={free ? 'Name this free panel — the name becomes a role of its own; its edge bands and connectors are set on its row right after placing'
             : roles ? `Name of the new panel — filled with its role (${autoName}); type to give it your own name` : `Name of the new ${defaultName.toLowerCase()} (empty = ${defaultName})`}>
             <RoleNameField noMenu name={name} auto={autoName} roles={roles && current ? { ...roles, current } : null} autoFocus title="Name"
@@ -2186,35 +2194,30 @@ function PlacementDock({ tag, defaultName, showName = true, ready, status, onCon
               onKeyDown={e => { if (e.key === 'Enter' && ready) onConfirm(); if (e.key === 'Escape') onExit(); }}
               inputClass="yago-field yago-field-text" inputStyle={{ ...FIELD_INPUT, flex: 1, width: 'auto', textAlign: 'left', fontFamily: UI_FONT }} />
           </FieldBox>
-        ) : <DockStatus ready={ready} text={status} />}
-        <ApplyBtn enabled={ready} onClick={onConfirm} title={confirmTitle} />
-        <ExitBtn onClick={onExit} />
-      </div>
-      {showName && roles && current && roles.options.length > 1 && (
-        <RoleChips options={roles.options} auto={roles.auto} current={current} onPick={t => { setPlacementPanelType(t === roles.auto ? null : t); setPlacementName(''); }} />
+          {roles && current && roles.options.length > 1 && (
+            <RoleChips options={roles.options} auto={roles.auto} current={current} onPick={t => { setPlacementPanelType(t === roles.auto ? null : t); setPlacementName(''); }} />
+          )}
+          {free && <span data-free-hint className="yago-hint pl-0.5">Free panel — type its name above: it becomes a role, and you set its edge bands and connectors on its row right after placing.</span>}
+        </CmdGroup>
       )}
       {showName && roles && current && <PlacementConnectors type={current} shapeId={shapeId} />}
-      {showName && free && (
-        <div data-free-hint style={{ ...DOCK_ROW, paddingTop: 0 }}>
-          <span className="yago-hint pl-1">Free panel — type its name above: it becomes a role, and you set its edge bands and connectors on its row right after placing.</span>
-        </div>
-      )}
-      {showName && <div style={{ ...DOCK_ROW, paddingTop: 0 }}><DockStatus ready={ready} text={status} /></div>}
       {extra}
-    </div>
+    </CommandPanel>
   );
 }
 /** YERLEŞTİRİRKEN BAĞLAYICI: seçilen rolün bağlayıcılı kenar grupları için seçici (resimli liste). Seçim yerleşen panele / gruba yazılır ve
- *  sonraki yerleştirmelerde de kalır (× ile gövdenin / varsayılanın seçimine dönülür). Rolün bağlayıcılı kenarı yoksa satır yok. */
+ *  sonraki yerleştirmelerde de kalır (× ile gövdenin / varsayılanın seçimine dönülür). Rolün bağlayıcılı kenarı yoksa grup yok. */
 function PlacementConnectors({ type, shapeId }: { type: PanelTypeId; shapeId?: string }) {
   const { placementConnectorSets: picks } = useStoreFields('placementConnectorSets', 'panelTypeConfig', 'connectorLayouts', 'shapes');
   const groups = typeGroupsOf(type);
   if (!groups.length) return null;
   return (
-    <div data-place-connectors style={{ ...DOCK_ROW, paddingTop: 0, gap: 4 }} onClick={stop}>
-      {groups.map(g => <ConnectorPicker key={g} wide group={g} pick={picks[g]} inherit={bodyInherit(shapeId, g)} scope="the panel you place"
-        onChange={id => useAppStore.getState().setPlacementConnectorSet(g, id)} />)}
-    </div>
+    <CmdGroup title="Connector" desc="how it is fixed — Default follows the body">
+      <div data-place-connectors className="flex items-center gap-1" onClick={stop}>
+        {groups.map(g => <ConnectorPicker key={g} wide group={g} pick={picks[g]} inherit={bodyInherit(shapeId, g)} scope="the panel you place"
+          onChange={id => useAppStore.getState().setPlacementConnectorSet(g, id)} />)}
+      </div>
+    </CmdGroup>
   );
 }
 /** YERLEŞTİRİRKEN ROL SEÇİMİ: o yüzeyde / araçta sunulan bütün roller (Accessories › Panel rules'taki kopyalar dahil — "Fixed shelf 2") küçük,
@@ -2222,15 +2225,15 @@ function PlacementConnectors({ type, shapeId }: { type: PanelTypeId; shapeId?: s
 function RoleChips({ options, auto, current, onPick }: { options: PanelTypeId[]; auto: PanelTypeId; current: PanelTypeId; onPick: (t: PanelTypeId) => void }) {
   useStoreFields('panelTypeConfig', 'edgeBandConfig');
   return (
-    <div data-role-chips style={{ ...DOCK_ROW, paddingTop: 0, flexWrap: 'wrap', gap: 3 }} onClick={stop}>
-      <span className={`shrink-0 pl-1 pr-1 ${CELL_LABEL}`} title="The role (panel type) the new panel gets — its edge bands and connectors come from this role (Accessories › Panel rules)">Role</span>
+    <div data-role-chips className="flex items-center flex-wrap gap-[3px]" onClick={stop}>
+      <span className={`shrink-0 pl-0.5 pr-1 ${CELL_LABEL}`} title="The role (panel type) the new panel gets — its edge bands and connectors come from this role (Accessories › Panel rules)">Role</span>
       {options.map(t => {
         const on = t === current;
         return (
-          <button key={t} type="button" data-role={t} onClick={() => onPick(t)} title={`${panelTypeLabel(t)}${t === auto ? ' — automatic for this place' : ''} · ${panelRuleSummary(t)}`}
-            className={`shrink-0 h-[20px] px-2 rounded-[6px] text-[10.5px] whitespace-nowrap flex items-center gap-1 transition-colors duration-150
-              ${on ? 'bg-[#292524] text-white font-semibold' : 'text-stone-600 font-medium hover:text-stone-900 hover:bg-[#f1ede6]'}`}>
-            {panelTypeLabel(t)}
+          <button key={t} type="button" data-role={t} aria-pressed={on} onClick={() => onPick(t)} title={`${panelTypeLabel(t)}${t === auto ? ' — automatic for this place' : ''} · ${panelRuleSummary(t)}`}
+            className={`shrink-0 h-[22px] px-2 rounded-[6px] text-[10.5px] whitespace-nowrap flex items-center gap-1 transition-colors duration-150
+              ${on ? 'bg-[#292524] text-white font-semibold' : 'text-stone-600 font-medium ring-1 ring-[#e3ddd4] bg-white hover:text-stone-900 hover:ring-[#c9c1b5]'}`}>
+            {panelTypeLabel(t)}{t === auto && <span className={on ? 'text-white/60' : 'text-stone-400'}>· auto</span>}
           </button>
         );
       })}
@@ -2678,7 +2681,7 @@ function FreeRoleRules({ type, panel }: { type: PanelTypeId; panel: Shape | unde
     <div className="mt-1 rounded-[9px] bg-white ring-1 ring-[#e3ddd4] overflow-hidden" data-free-rules={type} onClick={stop}>
       <div className="flex items-center gap-1 pl-1 pr-1 pt-1">
         <FieldBox label="Role" title="Name of this role — every panel that carries it follows these edge bands and connectors">
-          <input type="text" value={draft ?? label} spellCheck={false} onChange={e => setDraft(e.target.value)} onBlur={commit}
+          <input type="text" data-commit value={draft ?? label} spellCheck={false} onChange={e => setDraft(e.target.value)} onBlur={commit}
             onKeyDown={e => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); if (e.key === 'Escape') { e.stopPropagation(); setDraft(null); } }}
             className="yago-field yago-field-text" style={{ ...FIELD_INPUT, flex: 1, width: 'auto', textAlign: 'left', fontFamily: UI_FONT }} />
         </FieldBox>
@@ -2992,7 +2995,7 @@ function PanelTypeStrip({ vf, panel }: { vf: VirtualFace; panel: Shape | undefin
   const groups = typeGroupsOf(c.current);
   return (
     <>
-    <div className="flex items-center gap-1 mt-1.5" onClick={stop}>
+    <div className="flex items-center gap-1" onClick={stop}>
       <SelectBox label="Type" className={c.manual ? 'is-accent' : ''} value={c.current} options={opts} onChange={t => { askFreeName(vf.id, t); setVfPanelType(vf.id, t); }}
         title={`Panel type — only the types offered on this face (Accessories › Panel rules). ${c.manual ? `Set by hand; automatic would be ${panelTypeLabel(c.auto)}.` : 'Automatic: follows the panel\'s position.'}`} />
       {o && (
@@ -3133,11 +3136,8 @@ export function PlacementDocks({ shape }: { shape: Shape | undefined }) {
     const ready = !!shape && !!raycastPendingVf;
     const stackBase = virtualFaces.find(f => f.id === raycastPendingVf?.stackBaseVfId);
     return (
-      <PlacementDock tag="PANEL" defaultName="Panel" ready={ready} confirmTitle="Place panel" shapeId={shape?.id}
-        status={!shape ? noShape
-          : ready ? `${stackBase ? `In front of ${panelNameOf(stackBase)} (on its inner face)` : 'Face selected'}`
-            + ' — click again for the next region · right-click: place'
-          : 'Click a body face in the 3D view'}
+      <PlacementDock icon="panel" kind="Panel" sub="a body panel that fills the face you click" defaultName="Panel" ready={ready} confirmTitle="Place the panel" shapeId={shape?.id}
+        status={!shape ? noShape : ready ? (stackBase ? `In front of ${panelNameOf(stackBase)} (on its inner face)` : 'Face selected') : 'Nothing picked yet'}
         roles={raycastPendingVf ? panelTypeChoice({ ...raycastPendingVf, panelType: undefined }) : null}
         onConfirm={() => confirmBodyPanelPlacement(useAppStore.getState().raycastPendingVf)} onExit={() => setRaycastMode(false)} />
     );
@@ -3155,70 +3155,84 @@ export function PlacementDocks({ shape }: { shape: Shape | undefined }) {
       const auto = isAdjustableShelfType(r.def) === adj ? r.def : adj ? 'adjustableShelf' : 'fixedShelf';
       return { options: options.length ? options : [auto], auto };
     })();
+    const role = placementPanelType && isAdjustableShelfType(placementPanelType) ? placementPanelType : 'adjustableShelf';
     return (
-      <PlacementDock tag={reloc ? `RELOCATE · ${groupName(reloc).toUpperCase()}` : kind.toUpperCase()} defaultName={kind} showName={!reloc} ready={ready} shapeId={shape?.id}
-        extra={adj ? (() => {
-          const role = placementPanelType && isAdjustableShelfType(placementPanelType) ? placementPanelType : 'adjustableShelf';
-          const cl = { ...typeClearanceOf(role, panelTypeConfig), ...placementClearance };
-          return (
-            <div style={{ ...DOCK_ROW, paddingTop: 0, flexDirection: 'column', alignItems: 'stretch', gap: 6 }} onClick={stop}>
-              <ClearanceRow value={cl} onChange={useAppStore.getState().setPlacementClearance}
-                title={`Starts from the default of ${panelTypeLabel(role)} (Accessories › Panel rules); changing it here affects only this placement`} />
-              <PinRowEditor row={placementPinRow} onChange={useAppStore.getState().setPlacementPinRow} />
-            </div>
-          );
-        })() : undefined}
+      <PlacementDock icon={mode === 'divider' ? 'divider' : adj ? 'shelf-adj' : 'shelf'} kind={reloc ? `Relocate · ${groupName(reloc)}` : kind}
+        sub={reloc ? 'moves the whole group to another volume — count, thicknesses and order stay'
+          : mode === 'divider' ? 'an upright panel inside a volume of the body' : adj ? 'rests on shelf pins — holes from the pin row below' : 'a fixed shelf inside a volume of the body'}
+        defaultName={kind} showName={!reloc} ready={ready} shapeId={shape?.id} confirmLabel={reloc ? 'Relocate' : 'Place'}
+        extra={adj ? <>
+          <CmdGroup title="Gaps" desc={`from the ${panelTypeLabel(role)} default — this placement only`}>
+            <div onClick={stop}><ClearanceRow value={{ ...typeClearanceOf(role, panelTypeConfig), ...placementClearance }} onChange={useAppStore.getState().setPlacementClearance}
+              title={`Starts from the default of ${panelTypeLabel(role)} (Accessories › Panel rules); changing it here affects only this placement`} /></div>
+          </CmdGroup>
+          <CmdGroup title="Pin holes" desc="extra holes for moving the shelf later">
+            <div onClick={stop}><PinRowEditor row={placementPinRow} onChange={useAppStore.getState().setPlacementPinRow} /></div>
+          </CmdGroup>
+        </> : undefined}
         status={!shape ? noShape
-          : n === 0 ? (reloc ? 'Click the new volume (only panels before this group bound it)' : 'Click inside a volume in the 3D view')
-          : `Volume ${volumePickIndex + 1}/${n} · ${cur?.shape === 'box' ? 'Box' : 'Shaped'}${cur?.fit ? ' · follows drawn cut-outs' : ''} — click: next · right-click: ${reloc ? 'relocate' : 'place'}`}
+          : n === 0 ? (reloc ? 'Nothing picked yet — only panels before this group bound the new volume' : 'Nothing picked yet')
+          : `Volume ${volumePickIndex + 1} of ${n} · ${cur?.shape === 'box' ? 'box' : 'shaped'}${cur?.fit ? ' · follows drawn cut-outs' : ''}`}
         roles={reloc ? null : roleOpts}
         onConfirm={() => { if (ready && shape) confirmVolumePick(shape.id, mode, volumePickCandidates[volumePickIndex]); }}
-        onExit={() => setVolumePickMode(null)} confirmTitle={reloc ? 'Relocate group to this volume' : `Place ${kind.toLowerCase()}`} />
+        onExit={() => setVolumePickMode(null)} confirmTitle={reloc ? 'Move the group to this volume' : `Place the ${kind.toLowerCase()}`} />
     );
   };
   const door = () => {
     const n = doorPickCandidates.length, ready = !!shape && n > 0, cur = doorPickCandidates[doorPickIndex];
     const boundN = boundCount(f => !!f.doorBound && !isDoorVf(f));
     return (
-      <PlacementDock tag="DOORS & DRAWERS" defaultName="Door" ready={ready} confirmTitle="Place doors / drawers"
-        lead={<PlacementSelect value={doorPickPlacement} onChange={setDoorPickPlacement} />}
+      <PlacementDock icon="door" kind="Doors & drawers" sub="covers the opening you click — split it on its card"
+        defaultName="Door" ready={ready} confirmTitle="Place the doors / drawers"
+        lead={<CmdGroup title="Mount" desc={doorPickPlacement === 'outer' ? 'over the reference panels, in front of them' : 'between the reference panels, flush with their front'}>
+          <Segmented active={doorPickPlacement} onPick={k => setDoorPickPlacement(k as 'outer' | 'inner')} items={[
+            { key: 'outer', label: 'Outer (overlay)', title: 'Outer door — over the reference panels, in front of them' },
+            { key: 'inner', label: 'Inner (inset)', title: 'Inner (inset) door — between the reference panels, flush with their front' },
+          ]} />
+        </CmdGroup>}
         status={!shape ? noShape
-          : n === 0 ? (boundN ? `Click a body face · ${boundN} door ref${boundN === 1 ? '' : 's'}` : 'No door refs — body edges bound the door · click a body face')
-          : `Area ${doorPickIndex + 1}/${n} · ${rectTxt(doorPickPlacement === 'inner' ? cur.inner : cur.outer)}${cur.rot ? ' · angled (follows reference)' : ''}`
-            + ' — click: next · right-click: place'}
+          : n === 0 ? (boundN ? `Nothing picked yet · ${boundN} panel${boundN === 1 ? '' : 's'} marked as door reference` : 'Nothing picked yet · no door references — the body edges bound the door')
+          : `Area ${doorPickIndex + 1} of ${n} · ${rectTxt(doorPickPlacement === 'inner' ? cur.inner : cur.outer)}${cur.rot ? ' · angled (follows the reference)' : ''}`}
         onConfirm={() => { if (ready && shape) confirmDoorPick(shape.id, doorPickCandidates[doorPickIndex]); }} onExit={() => setDoorPickMode(false)} />
     );
   };
-  // ARKALIK şeridi (BackService): tıklama hangi yüzden gelse arka yüze taşınır; tip = Nailed / Grooved.
+  // ARKALIK (BackService): tıklama hangi yüzden gelse arka yüze taşınır; tip = Nailed / Grooved.
   const back = () => {
     const n = backPickCandidates.length, ready = !!shape && n > 0, cur = backPickCandidates[backPickIndex];
     const boundN = boundCount(f => vfBackBound(f) && !isBackVf(f));
     return (
-      <PlacementDock tag="BACK" defaultName="Back" ready={ready} confirmTitle="Place back panel"
-        lead={<BackTypeSelect value={backPickPlacement} onChange={setBackPickPlacement} />}
+      <PlacementDock icon="back" kind="Back panel" sub="fills the rear opening of the body you click" defaultName="Back" ready={ready} confirmTitle="Place the back panel"
+        lead={<CmdGroup title="Mount" desc={BACK_TYPE_TITLE[backPickPlacement]}>
+          <Segmented active={backPickPlacement} onPick={k => setBackPickPlacement(k as BackPlacement)} items={[
+            { key: 'outer', label: BACK_TYPE_LABEL.outer, title: BACK_TYPE_TITLE.outer }, { key: 'inner', label: BACK_TYPE_LABEL.inner, title: BACK_TYPE_TITLE.inner },
+          ]} />
+        </CmdGroup>}
         status={!shape ? noShape
-          : n === 0 ? (boundN ? `Click a REAR face of the body · ${boundN} back ref${boundN === 1 ? '' : 's'}`
-            : 'No back refs — body edges bound the back · click a REAR face of the body (Parameters › Faces)')
-          : `Back ${backPickIndex + 1}/${n} · rear face ${PLINTH_FACING_LABEL[`${['x', 'y', 'z'][cur.axis]}${cur.side > 0 ? '+' : '-'}`]} · ${rectTxt(backPickPlacement === 'inner' ? cur.inner : cur.outer)} — click: next · right-click: place`}
+          : n === 0 ? (boundN ? `Nothing picked yet · ${boundN} panel${boundN === 1 ? '' : 's'} marked as back reference`
+            : 'Nothing picked yet · no back references — the body edges bound the back (rear face: Parameters › Faces)')
+          : `Back ${backPickIndex + 1} of ${n} · rear face ${PLINTH_FACING_LABEL[`${['x', 'y', 'z'][cur.axis]}${cur.side > 0 ? '+' : '-'}`]} · ${rectTxt(backPickPlacement === 'inner' ? cur.inner : cur.outer)}`}
         onConfirm={() => { if (ready && shape) confirmBackPick(shape.id, backPickCandidates[backPickIndex]); }} onExit={() => setBackPickMode(false)} />
     );
   };
-  // BAZA AYAĞI SETİ şeridi (PlinthService): aday hacim yüksekliği şeritte (varsayılan 100); tık döner, sağ tık / ✓ yerleştirir.
+  // BAZA AYAĞI SETİ (PlinthService): aday hacim yüksekliği komutta (varsayılan 100); tık döner, sağ tık / Place yerleştirir.
   const plinth = () => {
     const n = plinthPickCandidates.length, ready = !!shape && n > 0, cur = plinthPickCandidates[plinthPickIndex];
     const { setPlinthPickPresetId } = useAppStore.getState();
     return (
-      <PlacementDock tag="PLINTH" defaultName="Plinth" ready={ready} confirmTitle="Place plinth leg set"
-        lead={<FieldBox fixed label="Height" title="Height of the set inside the body (mm), from the floor up — a raised bottom panel also offers the gap under it">
-          <QbNum value={plinthPickHeight} min={1} w={40} onCommit={setPlinthPickHeight} />{unitTxt('mm')}</FieldBox>}
+      <PlacementDock icon="plinth" kind="Plinth leg set" sub="legs under the body — they follow its faces" defaultName="Plinth" ready={ready}
+        confirmTitle="Place the plinth leg set"
+        lead={<CmdGroup title="Height & legs" desc="height of the volume from the floor, and which saved leg set stands in it">
+          <div className="grid grid-cols-[minmax(0,0.8fr)_minmax(0,1.6fr)] gap-x-1" style={QB_CELL_ROW}>
+            <FieldBox label="Height" title="Height of the set inside the body (mm), from the floor up — a raised bottom panel also offers the gap under it">
+              <QbNum value={plinthPickHeight} min={1} w={40} onCommit={setPlinthPickHeight} />{unitTxt('mm')}</FieldBox>
+            <div className="min-w-0 flex"><LegPresetSelect label="Leg set" value={plinthPickPresetId} onChange={id => { setPlinthPickPresetId(id); const p = legPresetById(id); if (p && p.height > 0) setPlinthPickHeight(p.height); }} /></div>
+          </div>
+        </CmdGroup>}
         status={!shape ? noShape
-          : n === 0 ? 'Click the body in the 3D view — the set volume is highlighted; legs follow the body faces (Parameters › Faces)'
-          : `${plinthPickIndex + 1}/${n} · ${cur.label} · ${fmt1(cur.box.max[0] - cur.box.min[0])} × ${fmt1(cur.box.max[1] - cur.box.min[1])} × ${fmt1(cur.box.max[2] - cur.box.min[2])} — click: next · right-click: place`}
+          : n === 0 ? 'Nothing picked yet'
+          : `${plinthPickIndex + 1} of ${n} · ${cur.label} · ${fmt1(cur.box.max[0] - cur.box.min[0])} × ${fmt1(cur.box.max[1] - cur.box.min[1])} × ${fmt1(cur.box.max[2] - cur.box.min[2])}`}
         onConfirm={() => { if (ready && shape) confirmPlinthPick(shape.id, plinthPickCandidates[plinthPickIndex], useAppStore.getState().placementName); }}
-        onExit={() => setPlinthPickMode(false)}
-        extra={<div style={{ ...DOCK_ROW, paddingTop: 0 }}>
-          <div className="flex-1 min-w-0 flex"><LegPresetSelect label="Leg set" value={plinthPickPresetId} onChange={id => { setPlinthPickPresetId(id); const p = legPresetById(id); if (p && p.height > 0) setPlinthPickHeight(p.height); }} /></div>
-        </div>} />
+        onExit={() => setPlinthPickMode(false)} />
     );
   };
   return <>{raycastMode && raycast()}{volumePickMode && volume(volumePickMode)}{doorPickMode && door()}{backPickMode && back()}{plinthPickMode && plinth()}</>;
@@ -3372,6 +3386,81 @@ export function regionTools<N extends TreeNode>(o: {
 // ════════════════════════════════════════════ 4. PANEL LİSTESİ VE KARTLAR ════════════════════════════════════════════
 /* PANEL EDİTÖRÜ — sol çubuktaki parça listesi, satır önizlemesi ve liste durumu; mantık servislere delege, burada yalnız arayüz durumu. */
 
+/* 3B KOMUTU (KENAR ÇUBUĞU STANDARDI → CommandPanel): Extrude · Dimensions edit · Move · Rotate · Sketch · Volume açıkken kenar çubuğunun
+   başında aynı başlık — ne · hangi parça · adımlar + şimdi ne yapılacak (sahnenin yayınladığı yönerge, durum çubuğuyla aynı) · [✓ Done].
+   Değişiklikler sahnede anında uygulanır: Done yalnız aracı kapatır; Esc bir adım geri alır (sahne). */
+function SceneCommandDock() {
+  const s = useStoreFields('sceneExtrudePanelId', 'sceneExtrudePlane', 'faceExtrudeMode', 'faceExtrudeCavityGroupId', 'faceExtrudePlinthId', 'panelMoveMode',
+    'panelMoveTargetPanelId', 'panelRotateMode', 'panelRotateTargetPanelId', 'sceneExStatus', 'shapes', 'panelGroups', 'virtualFaces');
+  const sketchId = useSketch(st => st.isolate?.targetId ?? null);
+  const st = useAppStore.getState();
+  const nameOf = (id: string | null | undefined) => {
+    const p = shapeById(id, s.shapes), vf = p ? vfOfPanel(p, s.virtualFaces) : undefined;
+    return vf ? panelNameOf(vf) : 'the panel';
+  };
+  const sketchPanel = sketchId ? shapeById(sketchId, s.shapes) : undefined;
+  const cmd: { kind: string; icon: LucideIcon; sub: string; exit: () => void; hint: string } | null =
+    sketchPanel?.type === 'panel' ? { kind: 'Sketch', icon: PenLine, sub: `drawing on ${nameOf(sketchPanel.id)}`, exit: () => { void exitFace(); },
+      hint: 'Draw on the face — the drawing tools are in the Drawing panel on the right; cut it out or give the panel that shape there' }
+    : s.sceneExtrudePanelId ? { kind: s.sceneExtrudePlane ? 'Dimensions edit' : 'Extrude', icon: s.sceneExtrudePlane ? Ruler : MoveVertical,
+      sub: `${nameOf(s.sceneExtrudePanelId)} — arrows on its edges in the 3D view`, exit: () => { st.setFaceExtrudeMode(false); st.setSceneExtrudePanelId(null); },
+      hint: 'Click an arrow on an edge of the panel in the 3D view, then type the value' }
+    : s.faceExtrudeMode && s.faceExtrudeCavityGroupId ? { kind: 'Volume', icon: Box,
+      sub: `of ${(() => { const g = s.panelGroups.find(x => x.id === s.faceExtrudeCavityGroupId); return g ? groupName(g) : 'the group'; })()} — arrows on its faces`,
+      exit: () => st.setFaceExtrudeMode(false), hint: 'Click an arrow on a face of the volume in the 3D view, then type the value' }
+    : s.faceExtrudeMode && s.faceExtrudePlinthId ? { kind: 'Volume', icon: Box, sub: 'of the plinth leg set — arrows on its faces', exit: () => st.setFaceExtrudeMode(false),
+      hint: 'Click an arrow on a face of the set in the 3D view, then type the value' }
+    : s.panelMoveMode ? { kind: 'Move', icon: Move, sub: `${nameOf(s.panelMoveTargetPanelId)} — arrows and corner points in the 3D view`,
+      exit: () => { st.setPanelMoveAxis(null); st.setPanelMoveMode(false); }, hint: 'Click an arrow to move along it, or a corner point to move by reference' }
+    : s.panelRotateMode ? { kind: 'Rotate', icon: RotateCw, sub: `${nameOf(s.panelRotateTargetPanelId)} — pivot points and rings in the 3D view`,
+      exit: () => { st.setPanelRotateAxis(null); st.setPanelRotateMode(false); }, hint: 'Click the point the panel turns around' }
+    : null;
+  if (!cmd) return null;
+  const guide = s.sceneExStatus ?? { label: cmd.kind, type: null, text: cmd.hint, keys: [{ k: 'Esc', t: 'step back' }] };
+  return (
+    <CommandPanel data={`scene-${cmd.kind}`} icon={<cmd.icon size={17} strokeWidth={2} />} kind={cmd.kind} sub={cmd.sub} guide={guide}
+      primary={{ label: 'Done', onClick: cmd.exit, title: 'Finish — changes are already applied in the 3D view (Esc steps back one step)' }} />
+  );
+}
+/** Gezinti kökü: gövdenin ölçüsüyle ("Body 600 × 720 × 560"). */
+const bodyLabel = (s: Shape) => {
+  const p = s.parameters ?? {};
+  return p.width && p.height && p.depth ? `Body ${fmt1(p.width)} × ${fmt1(p.height)} × ${fmt1(p.depth)}` : 'Body';
+};
+/** PARÇA LİSTESİ BAŞLIĞI: ne listelendiği + satırın sağındaki simgelerin ne olduğu (ilk kez kullanan biri için) — simgeler satırdakilerin aynısı. */
+const LEGEND: Array<{ Icon: LucideIcon; label: string; title: string }> = [
+  { Icon: Shapes, label: 'Fit shape', title: 'Fit to face shape — the panel follows the free region\'s shape and drawn cut-outs (orange = on)' },
+  { Icon: DoorClosed, label: 'Door ref', title: 'Door reference — doors are built from this panel\'s edges (orange = on)' },
+  { Icon: SendToBack, label: 'Back ref', title: 'Back panel reference — the back panel is built from this panel\'s edges (orange = on)' },
+  { Icon: ArrowUp, label: 'W side', title: 'Which side of the panel is its width (W) — the grain / length direction for the cutting list' },
+];
+function PartsHead({ count }: { count: number }) {
+  return (
+    <div data-parts-head className="px-1 pt-0.5 pb-1.5" style={{ fontFamily: UI_FONT }}>
+      <div className="flex items-center gap-2 min-w-0">
+        <span className="yago-section">Parts</span><span className="text-[10.5px] font-medium tabular-nums text-[#a39b91]">{count}</span>
+        <span className="yago-hint truncate" title="Earlier parts press later ones — drag the ⋮⋮ grip to change the order">click a row to open it · drag ⋮⋮ to reorder</span>
+      </div>
+      <div className="mt-1 flex items-center flex-wrap gap-x-2.5 gap-y-0.5" data-parts-legend>
+        <span className="text-[10px] text-[#a39b91]">Row tools:</span>
+        {LEGEND.map(({ Icon: I, label, title }) => (
+          <span key={label} title={title} className="inline-flex items-center gap-1 text-[10.5px] text-stone-500 whitespace-nowrap cursor-help">
+            <I size={11} strokeWidth={2} className={`text-stone-400${I === ArrowUp ? ' rotate-90' : ''}`} />{label}
+          </span>
+        ))}
+      </div>
+    </div>
+  );
+}
+/** Parça listesindeki satır sayısı: grup / kapak / arkalık / baza seti tek satır, hızlı gövdenin Body satırı dahil. */
+const partRowCount = (shape: Shape, vfs: VirtualFace[]) => {
+  const own = vfs.filter(vf => vf.shapeId === shape.id);
+  const keys = new Set(own.map(vf => (vf.plinthId ? `p-${vf.plinthId}` : vf.groupId || vf.doorGroupId || vf.backGroupId || vf.id)));
+  return keys.size + (quickBodyVfsOf(shape.id, own).length && quickBodyOf(shape) ? 1 : 0);
+};
+/** Odaklanan satırın kırıntı adı ("3 · Left side"). */
+const rowNavLabel = (num: string, name: string) => `${num} · ${name}`;
+
 const PANEL_THICKNESS = 18;
 /** Paneli üretilmekte olan VF id'leri (yarış koruması, bkz. otomatik panel efekti). */
 const _creatingPanelForVf = new Set<string>();
@@ -3468,6 +3557,8 @@ export function AssemblyPanel({ drawerStep: DrawerStep, hingeStep: HingeStep }: 
   const [fieldDraft, setFieldDraft] = useState<{ key: string; v: string } | null>(null);
   // Tek açık kart: seçilen satırın kartı açılır, diğerleri kapanır; üye editörü kapanınca grup kartı açık kalır.
   const [openCardId, setOpenCardId] = useState<string | null>(null);
+  /** Yerleştirme komutu açıkken parça listesi görünsün mü (varsayılan katlı; oturum boyunca hatırlanır). */
+  const [partsInCmd, setPartsInCmd] = useState(false);
   const [stepEdit, setStepEdit] = useState<StepEdit>(null);
   const draftIso = useSketch(st => st.isolate);   // çizim yüzü bu gövdenin bir paneliyse o panelin Sketch düğmesi etkin görünür
   const rowRefs = useRef<Map<number | string, HTMLDivElement>>(new Map());
@@ -3695,7 +3786,7 @@ export function AssemblyPanel({ drawerStep: DrawerStep, hingeStep: HingeStep }: 
     const value = fieldDraft?.key === key ? fieldDraft.v : shown;
     const done = () => { setFieldDraft(null); commit(value); };
     return {
-      type: 'text', value, className: 'yago-field', onClick: stop, onBlur: done,
+      type: 'text', value, className: 'yago-field', onClick: stop, onBlur: done, 'data-commit': '',
       onChange: (e: React.ChangeEvent<HTMLInputElement>) => setFieldDraft({ key, v: e.target.value }),
       onKeyDown: (e: React.KeyboardEvent) => { if (e.key === 'Enter') done(); if (e.key === 'Escape') setFieldDraft(null); },
     };
@@ -3741,6 +3832,9 @@ export function AssemblyPanel({ drawerStep: DrawerStep, hingeStep: HingeStep }: 
     const dis = !vf.hasPanel;
     return (
       <div className={CARD_BODY} style={{ borderTop: CARD_BODY_STYLE.borderTop }} onClick={stop}>
+        {/* KART GRUPLARI (KENAR ÇUBUĞU STANDARDI): 3B araçları · kurallar · önizleme — her grup ne yaptığını söyler. Açılan 3B aracı kenar
+            çubuğunun başında komut başlığıyla görünür (SceneCommandDock: adımlar + Done). */}
+        <CmdGroup title="Edit in 3D" desc={tool ? 'tool open — follow the steps at the top' : 'pick a tool, then work on the panel in the 3D view'}>
         <Segmented fit active={tool} onPick={pickTool} items={[
           { key: 'extrude', label: 'Extrude', Icon: MoveVertical, title: 'Extrude — arrows appear on the panel edges in the 3D view', disabled: dis },
           { key: 'dims', label: 'Dimensions edit', Icon: Ruler, title: 'Dimensions edit — the same arrows, but the edge moves as a plane: neighbouring edges stretch or shorten up to it, no new faces (Dyn / Fixed / Ref)', disabled: dis },
@@ -3748,12 +3842,19 @@ export function AssemblyPanel({ drawerStep: DrawerStep, hingeStep: HingeStep }: 
           { key: 'rotate', label: 'Rotate', Icon: RotateCw, title: 'Rotate — pivot points and axis rings appear on the panel in the 3D view', disabled: dis },
           { key: 'sketch', label: 'Sketch', Icon: PenLine, title: 'Draw on a face of this panel, then cut it out or give the panel that shape', disabled: dis },
         ]} />
-        <PanelTypeStrip vf={vf} panel={vp} />
-        <div className={`${PREVIEW_FRAME} mt-1.5`} style={{ height: PREVIEW_HEIGHT, background: PREVIEW_BG }}>
-          {activeDims && activePanel
-            ? <PanelEdgePreview key={activePanel.id} vf={vf} panel={activePanel} arrowRotated={!!activePanel.parameters?.arrowRotated} />
-            : <div className="absolute inset-0 flex items-center justify-center"><span className="text-xs text-stone-400">No panel</span></div>}
-        </div>
+        </CmdGroup>
+        {panelTypeChoice(vf) && (
+          <CmdGroup title="Rules" desc="its role decides edge bands and connectors — numbers: connectors on that edge">
+            <PanelTypeStrip vf={vf} panel={vp} />
+          </CmdGroup>
+        )}
+        <CmdGroup title="Preview" desc="the panel as it will be cut — click an edge label to change that edge">
+          <div className={PREVIEW_FRAME} style={{ height: PREVIEW_HEIGHT, background: PREVIEW_BG }}>
+            {activeDims && activePanel
+              ? <PanelEdgePreview key={activePanel.id} vf={vf} panel={activePanel} arrowRotated={!!activePanel.parameters?.arrowRotated} />
+              : <div className="absolute inset-0 flex items-center justify-center"><span className="text-xs text-stone-400">No panel</span></div>}
+          </div>
+        </CmdGroup>
         <PanelSteps panel={activePanel} edit={stepEdit} setEdit={setStepEdit} />
       </div>
     );
@@ -3771,10 +3872,21 @@ export function AssemblyPanel({ drawerStep: DrawerStep, hingeStep: HingeStep }: 
       ? <BodySketchSteps key="body-steps" shape={selectedShape} edit={stepEdit} setEdit={setStepEdit} /> : null;
     if (!svf.length && !bodySets.length) return quickBodyMode ? bodySteps : [
       bodySteps,
-      <div key="no-faces" className="flex flex-col items-center justify-center py-6 text-center">
-        <div className="w-8 h-8 rounded-lg bg-stone-100 flex items-center justify-center mb-2"><MoveVertical size={14} className="text-stone-400" /></div>
-        <span className="text-xs text-stone-400">No faces added yet</span>
-        <span className="text-[10.5px] text-stone-300 mt-0.5">Use Body for a quick carcass, or Panel, Shelf and Divider one by one</span>
+      <div key="no-faces" data-start-card className="mx-0.5 mt-1 rounded-[10px] bg-white ring-1 ring-[#e3ddd4] p-3 flex flex-col gap-2.5" style={{ fontFamily: UI_FONT }}>
+        <div className="flex items-center gap-2.5">
+          <span className="shrink-0 w-9 h-9 rounded-[9px] bg-[#fff4ec] text-[#c2410c] flex items-center justify-center ring-1 ring-orange-200"><Icon name="body" size={22} /></span>
+          <div className="min-w-0">
+            <div className="text-[13px] font-semibold text-stone-800">This body has no parts yet</div>
+            <div className="text-[11px] text-stone-500 leading-snug">Start with the whole carcass in one step, or add parts one by one with the tools on the left.</div>
+          </div>
+        </div>
+        <button type="button" data-start-quick onClick={() => setQuickBodyMode(true)}
+          className="yago-btn yago-btn-primary self-start" title="Quick body — side, top and bottom panels, base and back in one step">Start with Quick body</button>
+        <div className="grid grid-cols-3 gap-1.5 text-[10.5px] text-stone-500 leading-snug">
+          <span><b className="font-semibold text-stone-700">Panel</b> — fills a face you click</span>
+          <span><b className="font-semibold text-stone-700">Shelf · Divider</b> — inside a volume</span>
+          <span><b className="font-semibold text-stone-700">Doors · Back · Plinth</b> — on an opening</span>
+        </div>
       </div>,
     ];
 
@@ -3908,49 +4020,40 @@ export function AssemblyPanel({ drawerStep: DrawerStep, hingeStep: HingeStep }: 
           className="flex-1 min-w-0 h-[22px] px-[5px] flex items-center text-[11.5px] font-medium text-stone-700 truncate select-none">{plinthName(set)}</span>,
         dims: <RowCells title={`${legCount} legs · height ${fmt1(H)}${bound ? ' (from the bottom panel)' : ''} · set ${fmt1(W)} × ${fmt1(D)}`}
           cells={[['N', String(legCount)], ['H', fmt1(H)], ['W', fmt1(W)]]} />,
-        trail: <>
-          {sel && <button type="button" title="Done — finish editing this set (arrows close, selection clears)" onClick={e => { stop(e); finishPlinthEdit(); }}
-            className={`${ROW_BTN} text-[#16a34a] hover:bg-green-50`}><Check size={ROW_ICON} strokeWidth={2.4} /></button>}
-          <RowDelBtn title="Remove plinth leg set" onClick={() => { finishPlinthEdit(); deletePlinthSetAndSync(set.id); }} />
-        </>,
+        trail: <RowDelBtn title="Remove plinth leg set" onClick={() => { finishPlinthEdit(); deletePlinthSetAndSync(set.id); }} />,
         body: () => {
           const editingVol = faceExtrudeMode && faceExtrudePlinthId === set.id;
           return (
             <div className={CARD_BODY} style={CARD_BODY_STYLE} onClick={stop}>
-              {/* Hacim düzenleme (raf/dikme Volume gibi, yalnız Fixed / Dyn) + bitir */}
-              <div className="flex items-center gap-1 mb-1.5">
-                <CardAction compact icon={Box} label="Volume" active={editingVol} title="Volume — arrows appear on the faces of the set in the 3D view (Fixed size / Dyn offset)"
-                  onClick={() => { if (editingVol) setFaceExtrudeMode(false); else startPlinthVolumeEdit(set.id); }} />
-                <div className="flex-1" />
-                <CardAction compact icon={Check} label="Done" title="Finish editing this set" onClick={finishPlinthEdit} />
-              </div>
+              {/* Gruplar (KENAR ÇUBUĞU STANDARDI): yer (hacim) · ayak seti (düzen + ölçüler) · ayaklar (Auto / Custom). Kapatmak: ‹ / Esc. */}
+              <CmdGroup title="Place" desc={editingVol ? 'Volume open — follow the steps at the top' : 'the volume the legs stand in'}>
+                <div className="flex items-center gap-1">
+                  <CardAction compact icon={Box} label="Volume" active={editingVol} title="Volume — arrows appear on the faces of the set in the 3D view (Fixed size / Dyn offset)"
+                    onClick={() => { if (editingVol) setFaceExtrudeMode(false); else startPlinthVolumeEdit(set.id); }} />
+                </div>
+              </CmdGroup>
               {/* Ayak seti: yalnız kayıtlı setler; mesafe hücreleri her zaman düzenlenir (↺); Auto | Custom yalnız ayak listesi. */}
               {(() => {
                 const L = plinthLegsOf(set.legs), auto = plinthLegsAuto(set.legs), own = plinthOwnLayout(set.legs);
                 const fp = plinthFootprint(set), facing = plinthFacingOf(set), all = plinthLegPoints(set);
                 const activeLeg = legsHint && legsHint.startsWith('leg-') ? parseInt(legsHint.slice(4), 10) : null;
-                return (
-                  <div className={`flex flex-col gap-1.5 ${editingVol ? 'mt-1.5' : ''}`}>
-                    <div className="flex items-center gap-1.5">
-                      <span style={SECTION_LABEL}>Leg set</span>
-                      <div className="flex-1 min-w-0 flex"><LegPresetSelect value={L.presetId} onChange={id => applyLegPresetToSet(set.id, id)} /></div>
-                      {own && <CardAction compact icon={RotateCcw} label="Set values" title="Back to the leg set's layout and offsets" onClick={() => resetPlinthLayout(set.id)} />}
-                    </div>
+                return <>
+                  <CmdGroup title="Leg set" desc={own ? 'layout changed here — Set values goes back to the set' : 'a saved set — its layout and offsets'}
+                    right={own ? <CardAction compact icon={RotateCcw} label="Set values" title="Back to the leg set's layout and offsets" onClick={() => resetPlinthLayout(set.id)} /> : undefined}>
+                    <div className="flex min-w-0"><LegPresetSelect value={L.presetId} onChange={id => applyLegPresetToSet(set.id, id)} /></div>
                     <LegLayoutDiagram points={all.map(p => (p.off ? null : { x: p.x, y: p.z }))} footprint={fp} facing={facing} diameter={L.diameter}
                       active={legsHint} className="w-full" />
                     <LegLayoutCells legs={L} diameter={L.diameter} onChange={p => setPlinthLegs(set.id, p as Partial<PlinthLegs>)} hint={legsHint} onHint={setLegsHint}
                       heightCell={bound
                         ? <ReadCell label="Leg height" title="Read from the bottom panel's underside"><ReadValue color={INK.soft}>{fmt1(H)}</ReadValue>{unitTxt('mm')}</ReadCell>
                         : <HintCell label="Leg height" hintKey="lh" active={legsHint === 'lh'} onHint={setLegsHint}><QbNum value={H} min={1} onCommit={v => setPlinthHeight(set.id, v)} />{unitTxt('mm')}</HintCell>} />
-                    <div className="flex items-center gap-1.5 pt-0.5">
-                      <span style={SECTION_LABEL}>Legs</span>
-                      <div className="flex-1" />
-                      <LegModeSegmented custom={!auto} onPick={c => setPlinthLegsMode(set.id, c ? 'custom' : 'auto')} />
-                    </div>
+                  </CmdGroup>
+                  <CmdGroup title="Legs" desc={auto ? 'Auto — every leg from the layout' : 'Custom — turn single legs off or move them'}
+                    right={<LegModeSegmented custom={!auto} onPick={c => setPlinthLegsMode(set.id, c ? 'custom' : 'auto')} />}>
                     <LegAdjustEditor count={all.length} adjust={set.legs.adjust ?? []} passive={auto} onChange={a => setPlinthLegs(set.id, { adjust: a })}
                       active={activeLeg} onActive={i => setLegsHint(i == null ? null : `leg-${i}`)} />
-                  </div>
-                );
+                  </CmdGroup>
+                </>;
               })()}
             </div>
           );
@@ -4084,8 +4187,12 @@ export function AssemblyPanel({ drawerStep: DrawerStep, hingeStep: HingeStep }: 
         trail: <RowDelBtn title={`Delete group (all ${o.plural})`} onClick={o.remove} />,
         body: () => (
           <div className={CARD_BODY} style={CARD_BODY_STYLE} onClick={stop}>
+            {(() => {
+              const mi = members.findIndex(m => m.id === selVf);
+              return mi >= 0 ? <NavLevel tab="assembly" depth={2} label={rowNavLabel(`${label}.${mi + 1}`, o.name || o.placeholder)} onBack={() => setSelectedPanelRow(null)} /> : null;
+            })()}
             {o.body()}
-            <SectionHead label={o.section} count={members.length} />
+            <SectionHead label={o.section} count={members.length} hint="click one to change only that piece" />
             <div className="flex flex-col gap-[2px]">
               {members.map((m, mi) => vfRow(m, rowIdx, `${label}.${mi + 1}`, { member: true, ...o.member }))}
             </div>
@@ -4111,62 +4218,68 @@ export function AssemblyPanel({ drawerStep: DrawerStep, hingeStep: HingeStep }: 
           const mvf = g.memberVfIds.map(vfById);
           const groupTypes = surfaceRuleOf(g.kind === 'divider' ? 'divider' : 'shelf');
           return <>
-            {/* Satır 1: hacim araçları · satır 2: etiketli değer hücreleri */}
-            <div className="flex items-center gap-1 mb-1.5">
-              <CardAction compact icon={Box} label="Volume" active={editingVol}
-                title="Volume — arrows appear on the faces of the volume in the 3D view (Dyn / Fixed / Ref)"
-                onClick={() => { if (editingVol) setFaceExtrudeMode(false); else startCavityEdit(g.id); }} />
-              <CardAction compact icon={Move3d} label="Relocate" active={relocating}
-                title="Pick a new volume for this group in the 3D view (count, thicknesses and list order are kept)"
-                onClick={() => { if (relocating) setVolumePickMode(null); else startGroupRepick(g.id); }} />
-              <DoorBondBadge g={g} onUnbind={() => updatePanelGroup(g.id, { doorBond: undefined })} />
-              <span className="flex-1 min-w-0" />
-              <CardAction compact icon={Equal} label="Equalize" title="Equalize gaps (unlock all)" onClick={() => { void equalizeGroupGaps(g.id); }} />
-            </div>
-            <div className={`grid ${groupTypes.allowed.length > 1 || g.panelType ? 'grid-cols-3' : 'grid-cols-2'} gap-x-1 mb-1.5`} style={QB_CELL_ROW}>
-              {(groupTypes.allowed.length > 1 || g.panelType) && (
-                <SelectBox label="Type" className={g.panelType ? 'is-accent' : ''} value={g.panelType ?? groupTypes.def}
-                  options={[...new Set([...(g.panelType ? [g.panelType] : []), ...groupTypes.allowed])].map(t => [t, panelTypeShort(t)] as [PanelTypeId, string])}
-                  title="Panel type of every member of this group — the types offered by this tool (Accessories › Panel rules)"
-                  onChange={t => setGroupPanelType(g.id, t === groupTypes.def ? null : t)} />
-              )}
-              <FieldBox label="Quantity" title="Number of panels in this group">
-                <StepBtn title="Fewer" disabled={g.count <= 1} onClick={() => applyCount(g.count - 1)}><Minus size={11} strokeWidth={2.2} /></StepBtn>
-                <input {...draftInput(`${g.id}:count`, String(g.count), raw => applyCount(parseInt(raw, 10)))} inputMode="numeric"
-                  style={{ ...FIELD_INPUT, width: 26 }} />
-                <StepBtn title="More" onClick={() => applyCount(g.count + 1)}><Plus size={11} strokeWidth={2.2} /></StepBtn>
-              </FieldBox>
-              <FieldBox label="Spacing" accent={autoGap}
-                title={autoGap ? `Target spacing ${g.targetGap} mm — the count follows the volume size. Clear to stop.`
-                  : 'Target spacing (mm): the count is set to match it and follows the volume size'}>
-                <input {...draftInput(`${g.id}:gap`, autoGap ? String(g.targetGap) : '', raw => {
-                  const v = parseNum(raw), next = Number.isFinite(v) && v > 0 ? round1(v) : null;
-                  if (next !== (autoGap ? g.targetGap : null)) void setGroupTargetGap(g.id, next);
-                })} inputMode="decimal" placeholder="auto"
-                  style={{ ...FIELD_INPUT, width: 44, textAlign: 'right', ...(autoGap ? { color: INK.accentInk } : {}) }} />
-                {autoGap ? (
-                  <ClearBtn title="Clear the target spacing (the current count stays)" label="Clear target spacing"
-                    onClick={() => { setFieldDraft(null); void setGroupTargetGap(g.id, null); }} />
-                ) : unitTxt('mm')}
-              </FieldBox>
-            </div>
+            {/* KART GRUPLARI (KENAR ÇUBUĞU STANDARDI): yer · dizilim · bağlayıcı · (hareketli rafta) boşluk + pim delikleri · çizim. */}
+            <CmdGroup title="Place" desc={editingVol ? 'Volume open — follow the steps at the top' : relocating ? 'Relocate open — pick a volume in the 3D view' : 'where the group sits in the body'}
+              right={<DoorBondBadge g={g} onUnbind={() => updatePanelGroup(g.id, { doorBond: undefined })} />}>
+              <div className="flex items-center gap-1">
+                <CardAction compact icon={Box} label="Volume" active={editingVol}
+                  title="Volume — arrows appear on the faces of the volume in the 3D view (Dyn / Fixed / Ref)"
+                  onClick={() => { if (editingVol) setFaceExtrudeMode(false); else startCavityEdit(g.id); }} />
+                <CardAction compact icon={Move3d} label="Relocate" active={relocating}
+                  title="Pick a new volume for this group in the 3D view (count, thicknesses and list order are kept)"
+                  onClick={() => { if (relocating) setVolumePickMode(null); else startGroupRepick(g.id); }} />
+              </div>
+            </CmdGroup>
+            <CmdGroup title="Layout" desc={autoGap ? 'the count follows the spacing as the volume changes' : 'how many panels, and their role'}
+              right={<CardAction compact icon={Equal} label="Equalize" title="Equalize gaps (unlock all)" onClick={() => { void equalizeGroupGaps(g.id); }} />}>
+              <div className={`grid ${groupTypes.allowed.length > 1 || g.panelType ? 'grid-cols-3' : 'grid-cols-2'} gap-x-1`} style={QB_CELL_ROW}>
+                {(groupTypes.allowed.length > 1 || g.panelType) && (
+                  <SelectBox label="Type" className={g.panelType ? 'is-accent' : ''} value={g.panelType ?? groupTypes.def}
+                    options={[...new Set([...(g.panelType ? [g.panelType] : []), ...groupTypes.allowed])].map(t => [t, panelTypeShort(t)] as [PanelTypeId, string])}
+                    title="Panel type of every member of this group — the types offered by this tool (Accessories › Panel rules)"
+                    onChange={t => setGroupPanelType(g.id, t === groupTypes.def ? null : t)} />
+                )}
+                <FieldBox label="Quantity" title="Number of panels in this group">
+                  <StepBtn title="Fewer" disabled={g.count <= 1} onClick={() => applyCount(g.count - 1)}><Minus size={11} strokeWidth={2.2} /></StepBtn>
+                  <input {...draftInput(`${g.id}:count`, String(g.count), raw => applyCount(parseInt(raw, 10)))} inputMode="numeric"
+                    style={{ ...FIELD_INPUT, width: 26 }} />
+                  <StepBtn title="More" onClick={() => applyCount(g.count + 1)}><Plus size={11} strokeWidth={2.2} /></StepBtn>
+                </FieldBox>
+                <FieldBox label="Spacing" accent={autoGap}
+                  title={autoGap ? `Target spacing ${g.targetGap} mm — the count follows the volume size. Clear to stop.`
+                    : 'Target spacing (mm): the count is set to match it and follows the volume size'}>
+                  <input {...draftInput(`${g.id}:gap`, autoGap ? String(g.targetGap) : '', raw => {
+                    const v = parseNum(raw), next = Number.isFinite(v) && v > 0 ? round1(v) : null;
+                    if (next !== (autoGap ? g.targetGap : null)) void setGroupTargetGap(g.id, next);
+                  })} inputMode="decimal" placeholder="auto"
+                    style={{ ...FIELD_INPUT, width: 44, textAlign: 'right', ...(autoGap ? { color: INK.accentInk } : {}) }} />
+                  {autoGap ? (
+                    <ClearBtn title="Clear the target spacing (the current count stays)" label="Clear target spacing"
+                      onClick={() => { setFieldDraft(null); void setGroupTargetGap(g.id, null); }} />
+                  ) : unitTxt('mm')}
+                </FieldBox>
+              </div>
+            </CmdGroup>
             {typeGroupsOf(groupPanelType(g)).length > 0 && (
-              <div className="flex items-center flex-wrap gap-1 mb-1.5">
-                {typeGroupsOf(groupPanelType(g)).map(cg => <ConnectorSetSelect key={cg} group={cg} pick={g.connectorSets?.[cg]} inherit={bodyInherit(g.shapeId, cg)} scope={`every ${g.kind === 'divider' ? 'divider' : 'shelf'} of this group`}
-                  onChange={id => setGroupConnectorSet(g.id, cg, id)} />)}
-                <div className="flex basis-full">
-                  <HoleFaceSelect type={groupPanelType(g)} plane={panelTypeDef(groupPanelType(g))?.plane === 'side' ? 'side' : 'horizontal'} pick={g.connectorFlip}
-                    scope={`every ${g.kind === 'divider' ? 'divider' : 'shelf'} of this group`} onChange={flip => setGroupConnectorFlip(g.id, flip)} /></div>
-              </div>
+              <CmdGroup title="Connector" desc={`how every ${g.kind === 'divider' ? 'divider' : 'shelf'} of this group is fixed`}>
+                <div className="flex items-center flex-wrap gap-1">
+                  {typeGroupsOf(groupPanelType(g)).map(cg => <ConnectorSetSelect key={cg} group={cg} pick={g.connectorSets?.[cg]} inherit={bodyInherit(g.shapeId, cg)} scope={`every ${g.kind === 'divider' ? 'divider' : 'shelf'} of this group`}
+                    onChange={id => setGroupConnectorSet(g.id, cg, id)} />)}
+                  <div className="flex basis-full">
+                    <HoleFaceSelect type={groupPanelType(g)} plane={panelTypeDef(groupPanelType(g))?.plane === 'side' ? 'side' : 'horizontal'} pick={g.connectorFlip}
+                      scope={`every ${g.kind === 'divider' ? 'divider' : 'shelf'} of this group`} onChange={flip => setGroupConnectorFlip(g.id, flip)} /></div>
+                </div>
+              </CmdGroup>
             )}
-            {pinRowOf(g) && (
-              <div className="mb-1.5 flex flex-col gap-1" data-pin-row-card>
-                <SectionHead label="Adjustable shelf" hint={g.clearance ? 'gaps of this group' : `gaps from the ${panelTypeLabel(groupPanelType(g) ?? 'adjustableShelf')} default`} className="px-0.5 pb-0" />
-                <ClearanceRow value={groupClearanceOf(g)!} onChange={patch => { void setGroupClearance(g.id, patch); }} />
-                <SectionHead label="Pin holes" hint={pinRowOf(g)!.mode === 'span' ? 'the shelves sit only on these holes' : 'extra holes above and below every shelf'} className="px-0.5 pt-1 pb-0" />
+            {pinRowOf(g) && <>
+              <CmdGroup title="Gaps" desc={g.clearance ? 'gaps of this group' : `from the ${panelTypeLabel(groupPanelType(g) ?? 'adjustableShelf')} default`}>
+                <div data-pin-row-card><ClearanceRow value={groupClearanceOf(g)!} onChange={patch => { void setGroupClearance(g.id, patch); }} /></div>
+              </CmdGroup>
+              <CmdGroup title="Pin holes" desc={pinRowOf(g)!.mode === 'span' ? 'the shelves sit only on these holes' : 'extra holes above and below every shelf'}>
                 <PinRowEditor row={pinRowOf(g)!} onChange={patch => { void setGroupPinRow(g.id, patch); }} />
-              </div>
-            )}
+              </CmdGroup>
+            </>}
+            <CmdGroup title="Drawing" desc="type a gap to move a panel · the lock keeps a gap when the volume changes">
             <GroupSchematic group={g} selectedIndex={selIdx(g.memberVfIds)} memberLabels={memberLabels(label, members, g.memberVfIds)}
               onEditGap={(k, v, pv) => { if (pv) previewGroupGap(g.id, k, v); else void editGroupGap(g.id, k, v); }}
               onToggleLock={k => toggleGroupGapLock(g.id, k)}
@@ -4176,6 +4289,7 @@ export function AssemblyPanel({ drawerStep: DrawerStep, hingeStep: HingeStep }: 
               onEditThickness={(i, v, pv) => { if (pv) previewGroupMemberThickness(g.id, i, v); else void setGroupMemberThickness(g.id, i, v); }}
               onSelectMember={i => { const id = g.memberVfIds[i]; if (id) setSelectedPanelRow(`vf-${id}`, sid); }}
               onToggleDoorRef={i => { const f = mvf[i]; if (f) setVfDoorBound(f.id, !f.doorBound); }} />
+            </CmdGroup>
             <VolumeSteps group={g} edit={stepEdit} setEdit={setStepEdit} />
           </>;
         },
@@ -4254,9 +4368,18 @@ export function AssemblyPanel({ drawerStep: DrawerStep, hingeStep: HingeStep }: 
           blocked: fit ? Object.fromEntries(solveDrawerFit(fit).filter(r => !r.solve.ok && !!r.solve.error && !!r.plan.railId && !!r.plan.boxId).map(r => [r.front.leafId, r.solve.error as string])) : {},
         };
         return <>
-          {/* Satır 1: montaj · kalınlık. YERLEŞİM (Layout): yöntem üç düğme, altında resimli iki hücre (yan yana · üst üste) + eşitle. */}
-          <div className="grid grid-cols-2 gap-x-1 mb-1.5" style={QB_CELL_ROW}>
-            <PlacementSelect value={g.placement} onChange={v => { void setDoorPlacement(g.id, v); }} />
+          {/* Gruplar (KENAR ÇUBUĞU STANDARDI): kapaklar (montaj · kalınlık) · Layout (yöntem + resimli hücreler + eşitle) · tip · araya panel · çizim. */}
+          <CmdGroup title="Doors" desc={g.placement === 'outer' ? 'over the reference panels' : 'between the reference panels'}>
+          <div className="grid grid-cols-2 gap-x-1 mb-0.5" style={QB_CELL_ROW}>
+            {/* Montaj: arkalık kartı ve yerleştirme komutuyla aynı dil — iki seçenek görünür düğme (açılır liste değil). */}
+            <FieldBox label="Mount" title="Outer = over the reference panels, in front of them · Inner (inset) = between them, flush with their front">
+              <div className="flex-1 min-w-0">
+                <Segmented height={22} active={g.placement} onPick={k => { void setDoorPlacement(g.id, k as 'outer' | 'inner'); }} items={[
+                  { key: 'outer', label: 'Outer', title: 'Outer door — over the reference panels, in front of them' },
+                  { key: 'inner', label: 'Inner', title: 'Inner (inset) door — between the reference panels, flush with their front' },
+                ]} />
+              </div>
+            </FieldBox>
             <FieldBox label="Thickness" title="Door thickness (mm)">
               <input {...draftInput(`${g.id}:t`, String(g.thickness), raw => {
                 const v = parseNum(raw);
@@ -4266,7 +4389,8 @@ export function AssemblyPanel({ drawerStep: DrawerStep, hingeStep: HingeStep }: 
               {unitTxt('mm')}
             </FieldBox>
           </div>
-          <SectionHead label="Layout" className="px-0.5 pb-1"
+          </CmdGroup>
+          <SectionHead label="Layout" className="px-0.5 pt-2.5 pb-1"
             hint={splitMode === 'count' ? `divide ${splitScope} into equal pieces` : splitMode === 'spacing' ? `size of one piece in ${splitScope} — the count follows`
               : 'split at a divider or shelf — the gap follows that panel'} />
           <div className="mb-1"><SplitModeBar value={splitMode} onChange={pickSplitMode} /></div>
@@ -4398,7 +4522,8 @@ export function AssemblyPanel({ drawerStep: DrawerStep, hingeStep: HingeStep }: 
           const pas = { accent: !!clearVf, passive: !isGrooved };
           return <>
             {/* Montaj satırı (kapak kartıyla aynı dil): Mount = Nailed | Grooved + hangi parçalara uygulandığı. */}
-            <div className="grid grid-cols-3 gap-x-1 mb-1" style={QB_CELL_ROW}>
+            <CmdGroup title="Mount" desc="applies to the pieces selected in the drawing — none selected = all">
+            <div className="grid grid-cols-3 gap-x-1 mb-0.5" style={QB_CELL_ROW}>
               <FieldBox label="Mount" className="col-span-2"
                 title="Nailed = on the rear edges of the body panels · Grooved = in a groove cut into them, set back from the rear. Applies to the pieces selected in the schematic (none = all).">
                 <div className="flex-1 min-w-0">
@@ -4410,8 +4535,10 @@ export function AssemblyPanel({ drawerStep: DrawerStep, hingeStep: HingeStep }: 
                 <span className="truncate text-[11.5px] font-semibold text-stone-600 pr-1">{typeHint}</span>
               </ReadCell>
             </div>
+            </CmdGroup>
             {/* Kanal bloğu: solda kesit diyagramı, sağda 4 × 2 değer; çakmada setback ve paylar pasif. */}
-            <div className="mb-1.5 flex gap-1.5" style={{ height: BACK_BLOCK_H }} onMouseLeave={() => setBackHint(null)}>
+            <CmdGroup title="Groove, gaps & split" desc={isGrooved ? 'hover a value to see it on the section · columns / rows split the back' : 'nailed back — no groove · columns / rows split the back'}>
+            <div className="mb-0.5 flex gap-1.5" style={{ height: BACK_BLOCK_H }} onMouseLeave={() => setBackHint(null)}>
               <div className="relative shrink-0 h-full" style={{ width: `min(${BACK_DIAGRAM_W}px, 37%)` }}>
                 <BackGrooveDiagram active={hintKey} grooved={isGrooved} t={g.thickness} setback={isGrooved ? setbackVal : 0} front={gc.front} rear={gc.back}
                   depth={gc.depth} className="w-full h-full" />
@@ -4449,6 +4576,8 @@ export function AssemblyPanel({ drawerStep: DrawerStep, hingeStep: HingeStep }: 
                 <CountBox label="Rows" value={rg.countOf('v')} title={rg.countTitle('v')} onChange={n => rg.setCount('v', n)} />
               </div>
             </div>
+            </CmdGroup>
+            <SectionHead label="Drawing" hint="click a piece to change only it · type a size to move a joint" className="px-0.5 pt-2.5 pb-1" />
             <BackSchematic group={g} solution={sol} selectedIndex={selMemberIdx} selectedNodes={rg.picked}
               memberLabels={memberLabels(label, members, g.memberVfIds)}
               cuts={parent ? collectBackCuts(parent, shapes, virtualFaces) : []}
@@ -4481,18 +4610,17 @@ export function AssemblyPanel({ drawerStep: DrawerStep, hingeStep: HingeStep }: 
     };
     const quickParts = quickBodyVfsOf(sid, svf).length, quickSaved = quickBodyOf(selectedShape);
 
-    // Odak görünümü: açık olan tek şey listenin yerine "‹ All panels" şeridiyle; kapanınca satırlar sırayla belirir (yago-row-in).
+    // ODAK GÖRÜNÜMÜ: açık olan tek şey listenin yerine; nerede olunduğu ve geri dönüş üstteki gezinti şeridinde (‹ / Esc → listeye).
+    // Kapanınca satırlar sırayla belirir (yago-row-in).
     if (focusKey) {
       const idx = rows.findIndex(r => rowKeyOf(r) === focusKey);
       const focused = focusKey.startsWith('quick-') ? (quickParts && quickSaved ? quickRow(quickSaved, quickParts) : null) : idx >= 0 ? renderRow(rows[idx], idx) : null;
       if (focused) {
-        const total = rows.length + (quickParts && quickSaved ? 1 : 0);
+        const r = idx >= 0 ? rows[idx] : null;
+        const name = !r ? 'Body settings' : r.kind === 'vf' ? panelNameOf(r.vf) : r.kind === 'plinth' ? plinthName(r.set)
+          : r.kind === 'group' ? groupName(r.group) : r.kind === 'door' ? doorGroupName(r.group) : backGroupName(r.group);
         return [
-          <button key="focus-bar" type="button" onClick={e => { stop(e); closeFocus(); }} title="Back to the list — closes this editor"
-            className="yago-row-in w-full h-[26px] mb-0.5 pl-1 pr-2 rounded-[7px] flex items-center gap-1 text-[11px] font-semibold text-stone-500 hover:bg-[#f1ede6] hover:text-stone-800 transition-colors"
-            style={{ fontFamily: UI_FONT }}>
-            <ChevronLeft size={14} strokeWidth={2.2} />All panels<span className="font-medium text-stone-400">· {total}</span>
-          </button>,
+          <NavLevel key="nav-focus" tab="assembly" depth={1} label={r ? rowNavLabel(String(idx + 1), name) : name} onBack={closeFocus} />,
           <div key={`focus-${focusKey}`} className="yago-expand">{focused}</div>,
         ];
       }
@@ -4526,6 +4654,7 @@ export function AssemblyPanel({ drawerStep: DrawerStep, hingeStep: HingeStep }: 
       );
     }
     if (quickParts && quickSaved) elements.unshift(<div key="wrap-quick" className="yago-row-in">{quickRow(quickSaved, quickParts)}</div>);
+    elements.unshift(<PartsHead key="parts-head" count={rows.length + (quickParts && quickSaved ? 1 : 0)} />);
     if (bodySteps) elements.unshift(bodySteps);
     return elements;
   };
@@ -4555,15 +4684,28 @@ export function AssemblyPanel({ drawerStep: DrawerStep, hingeStep: HingeStep }: 
           </div>
         </div>
       )}
+      {selectedShape && <NavLevel tab="assembly" depth={0} label={bodyLabel(selectedShape)} />}
+      <SceneCommandDock />
       <PlacementDocks shape={selectedShape} />
       {selectedShape ? (
-        <div className="flex-1 min-h-0 overflow-y-auto">
+        // Kaydırma kenar çubuğunun kendisinde: burada kaydırma kabı OLMAMALI — yoksa komut başlığı (sticky) yapışmaz.
+        <div className="flex-1 min-h-0">
           {quickBodyMode && (
             <QuickBodyPanel shape={selectedShape} cfg={quickBodyConfig} setCfg={setQuickBodyConfig} busy={quickBodyBusy}
               existingCount={virtualFaces.filter(vf => vf.shapeId === selectedShape.id && !vf.interior).length}
               onApply={() => { void onQuickBodyApply(useAppStore.getState().quickBodyConfig); }} onExit={() => setQuickBodyMode(false)} />
           )}
-          <div className="px-0.5 pb-2 space-y-[2px]">{renderFaceList()}</div>
+          {/* Bir yerleştirme komutu açıkken kenar çubuğu O KOMUTTUR: parça listesi katlanır (tek tıkla açılır); yerleşince / kapanınca geri gelir. */}
+          {pickActive && (
+            <button type="button" data-parts-fold aria-expanded={partsInCmd} onClick={() => setPartsInCmd(v => !v)} title={partsInCmd ? 'Hide the parts list' : 'Show the parts list while the tool is open'}
+              className="w-full h-[30px] mt-1 px-2 rounded-[8px] flex items-center gap-2 text-left hover:bg-[#f1ede6] transition-colors" style={{ fontFamily: UI_FONT }}>
+              <ChevronRight size={13} strokeWidth={2.2} className={`shrink-0 text-stone-500 transition-transform duration-200 ${partsInCmd ? 'rotate-90' : ''}`} />
+              <span className="yago-section">Parts of this body</span>
+              <span className="text-[10.5px] font-medium tabular-nums text-[#a39b91]">{partRowCount(selectedShape, virtualFaces)}</span>
+              <span className="yago-hint truncate">{partsInCmd ? 'shown while the tool is open' : 'hidden while the tool is open — click to show'}</span>
+            </button>
+          )}
+          {(!pickActive || partsInCmd) && <div className="px-0.5 pb-2 space-y-[2px]">{renderFaceList()}</div>}
         </div>
       ) : (
         <div className="flex-1 flex items-center justify-center"><div className="text-center text-stone-400 text-xs py-4">No shape selected</div></div>

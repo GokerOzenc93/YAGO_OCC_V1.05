@@ -1,11 +1,14 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
-import { Plus, Hash, ChevronRight, Send, Trash2, X, Check } from 'lucide-react';
+import { Plus, Hash, ChevronRight, ChevronLeft, Send, Trash2, X, Check } from 'lucide-react';
 import { createPortal } from 'react-dom';
 import { createClient } from '@supabase/supabase-js';
 import * as THREE from 'three';
 import { Canvas } from '@react-three/fiber';
 import { PerspectiveCamera, OrbitControls } from '@react-three/drei';
-import { useStoreFields, shapeById, ViewMode, type Shape, Tool, useAppStore, requestRebuild, type SceneToolStatus } from '../store';
+import {
+  useStoreFields, shapeById, ViewMode, type Shape, Tool, useAppStore, requestRebuild, type SceneToolStatus, type NavEntry, useSidebarNav, navLevelsOf,
+  sidebarNavBack, escapeOwners,
+} from '../store';
 import {
   createReplicadBox, convertReplicadToThreeGeometry, evaluateExpression,
   applyShapeChanges, FACE_KINDS, FACE_KIND_LABEL, FACE_ROLES, FACE_ROLE_LABEL, type FaceKind, type FaceRole, faceRoleText, listen,
@@ -263,15 +266,340 @@ const RailTool: React.FC<Omit<RailSpec, 'key'> & { passive: boolean }> = ({ labe
   );
 };
 
-/** Escape'i o an kendi "iptal"i olarak kullanan düzenleyiciler (delik kipi, çizim alanı …): küme doluyken Escape kenar çubuğunu kapatmaz. */
-const escapeOwners = new Set<string>();
-/** Koşul sürdükçe Escape bu bileşenindir. */
+/** Koşul sürdükçe Escape bu bileşenindir (store.escapeOwners: küme doluyken Escape kenar çubuğunda gezinmez, çubuğu kapatmaz). */
 export function useEscapeOwner(key: string, active: boolean): void {
   useEffect(() => {
     if (!active) return;
     escapeOwners.add(key);
     return () => { escapeOwners.delete(key); };
   }, [key, active]);
+}
+
+/* ═════════════════════════════════════ KENAR ÇUBUĞU STANDARDI ═════════════════════════════════════
+   Tek dil, her sekmede aynı (Goker, 12 Ara 2026 — "programı ilk kez kullanan biri anlasın"):
+   · GEZİNTİ     — içeriğin üstünde tek şerit (ContextBar): Sekme › seviye › seviye. ‹, Esc ve kırıntı tıkı bir üst seviyeye döner (NavLevel).
+   · KOMUT       — 3B'de bir şey bekleyen her araç (yerleştirme, Extrude, Move …) aynı başlıkla açılır (CommandPanel): ne · nerede ·
+                   numaralı adımlar · şimdi ne yapılacak · sağda [Close] [✓ Place / Done]. Enter = birincil, Esc = kapat, sahnede sağ tık = birincil.
+   · DÜZENLEYİCİ — kütüphanede düzenlenen şey (bağlayıcı, ray, menteşe …) aynı çubukla (EditorBar): ad · Discard · ✓ Save; kaydedilmemiş
+                   değişiklik varsa geri dönmeden önce sorar.
+   · DEĞER       — `data-commit` taşıyan her giriş (CommitFeedback): yazarken turuncu "Enter to apply", Enter / dışarı tık uygular → yeşil
+                   "✓ Applied", kabul edilmezse kırmızı "Not applied". Seçimler (düğme, anahtar, liste) tıkta uygulanır, onay istemez.
+   · GRUP        — her seçenek grubu başlık + ne yaptığını söyleyen tek satır (CmdGroup / QbSection); bir seçime bağlı seçenekler onun altında
+                   girintili (OptionNest). */
+const TAB_LABEL: Record<SidebarTab, string> = { parameters: 'Parameters', assembly: 'Assembly', accessories: 'Accessories' };
+let navSeq = 0;
+/** Gezinti seviyesi: bağlı kaldıkça üst şeritte kırıntıdır; `onBack` verilirse ‹ / Esc / kırıntı tıkı onu çağırır (bir üst seviyeye dönüş). */
+export function NavLevel({ tab, depth, label, onBack }: { tab: SidebarTab; depth: number; label: string; onBack?: () => void }) {
+  const [id] = useState(() => `nav-${++navSeq}`);
+  const backRef = useRef(onBack); backRef.current = onBack;
+  const canBack = !!onBack;
+  useEffect(() => {
+    const entry: NavEntry = { id, tab, depth, label, back: canBack ? () => backRef.current?.() : undefined };
+    useSidebarNav.setState(s => ({ levels: [...s.levels.filter(l => l.id !== id), entry] }));
+  }, [id, tab, depth, label, canBack]);
+  useEffect(() => () => useSidebarNav.setState(s => ({ levels: s.levels.filter(l => l.id !== id) })), [id]);
+  return null;
+}
+const CTX_CSS = `
+.yago-ctx-back{width:26px;height:26px;flex-shrink:0;display:flex;align-items:center;justify-content:center;border-radius:7px;border:none;outline:none;padding:0;
+  background:transparent;color:#44403c;cursor:pointer;transition:background .12s,color .12s,box-shadow .12s}
+.yago-ctx-back:hover:not(:disabled){background:#fff;box-shadow:0 0 0 1px #e3ddd4,0 1px 2px rgba(40,30,20,.08);color:#ea580c}
+.yago-ctx-back:disabled{color:#d9d2c8;cursor:default}
+.yago-ctx-crumb{min-width:0;max-width:170px;border:none;outline:none;background:transparent;padding:2px 4px;border-radius:5px;font:inherit;font-size:11.5px;
+  font-weight:500;color:#8a8378;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer;transition:background .12s,color .12s}
+.yago-ctx-crumb:hover:not(:disabled){color:#1c1917;background:rgba(60,50,40,.06)}
+.yago-ctx-crumb:disabled{cursor:default}
+.yago-ctx-crumb.is-here{color:#1c1917;font-weight:650;max-width:none;flex-shrink:1}
+.yago-ctx-hint{flex-shrink:0;display:flex;align-items:center;gap:5px;font-size:10.5px;color:#a39b91;white-space:nowrap}
+.yago-ctx-hint kbd{font:600 9.5px ${UI_FONT};color:#57534e;padding:0 4px;line-height:14px;border-radius:4px;background:#fff;border:1px solid rgba(60,50,40,.16);border-bottom-width:2px}
+`;
+/** NEREDEYİM şeridi: sekme › seviyeler (NavLevel); solda ‹ (bir üst seviye), sağda Esc ipucu. */
+function ContextBar() {
+  const nav = useSidebarNav();
+  const levels = navLevelsOf(nav);
+  const backs = levels.filter(l => l.back), back = backs[backs.length - 1];
+  const parent = back ? (levels[levels.indexOf(back) - 1]?.label ?? TAB_LABEL[nav.tab]) : '';
+  // Kırıntı tıkı: o kırıntıdan DERİNDEKİ ilk geri dönüşlü seviye kapanır (altındakiler onunla kapanır).
+  const goTo = (i: number) => levels.slice(i + 1).find(l => l.back)?.back?.();
+  const crumbs = [{ id: 'tab', label: TAB_LABEL[nav.tab] }, ...levels];
+  return (
+    <div data-context-bar style={{
+      height: 36, flexShrink: 0, display: 'flex', alignItems: 'center', gap: 4, padding: '0 10px 0 6px', background: '#fbfaf7',
+      borderBottom: '1px solid rgba(60,50,40,0.10)', fontFamily: UI_FONT, position: 'relative', zIndex: 3,
+    }}>
+      <style>{CTX_CSS}</style>
+      <button type="button" data-nav-back className="yago-ctx-back" disabled={!back} onClick={() => back?.back?.()}
+        title={back ? `Back to ${parent} (Esc)` : 'You are at the top of this tab'} aria-label="Back"><ChevronLeft size={16} strokeWidth={2.3} /></button>
+      <nav aria-label="Where you are" style={{ flex: 1, minWidth: 0, display: 'flex', alignItems: 'center', gap: 1, overflow: 'hidden' }}>
+        {crumbs.map((c, i) => {
+          const here = i === crumbs.length - 1, can = !here && levels.slice(i).some(l => l.back);
+          return (
+            <React.Fragment key={c.id}>
+              {i > 0 && <ChevronRight size={11} strokeWidth={2.2} color="#cfc8be" style={{ flexShrink: 0 }} />}
+              <button type="button" data-crumb={i} className={`yago-ctx-crumb${here ? ' is-here' : ''}`} disabled={!can} title={can ? `Back to ${c.label}` : c.label}
+                onClick={() => goTo(i - 1)}>{c.label}</button>
+            </React.Fragment>
+          );
+        })}
+      </nav>
+      {back && <span className="yago-ctx-hint"><kbd>Esc</kbd>back</span>}
+    </div>
+  );
+}
+
+/* ───── DEĞER ONAYI ─────
+   `data-commit` taşıyan girişler (taslak tutar, Enter / blur'da uygular). Belge düzeyinde yakalama: odaklanınca ilk değer saklanır; yazınca
+   hücre turuncu + altında "Enter to apply"; Enter / blur sonrası alan kabul edilen değeri gösterir → değiştiyse yeşil "✓ Applied", değişmediyse
+   (geçersiz / sınır dışı) kırmızı "Not applied". Asenkron uygulamalar için kısa aralıklarla yeniden bakılır. Davranışı DEĞİŞTİRMEZ, yalnız gösterir. */
+type CommitTip = { mode: 'pending' | 'applied' | 'rejected'; text: string; el: HTMLElement } | null;
+const numOf = (s: string) => { const t = s.trim().replace(',', '.'); return t !== '' && /^[-+]?\d*\.?\d+$/.test(t) ? parseFloat(t) : NaN; };
+const sameVal = (a: string, b: string) => {
+  const x = numOf(a), y = numOf(b);
+  return Number.isFinite(x) && Number.isFinite(y) ? Math.abs(x - y) < 1e-9 : a.trim() === b.trim();
+};
+const TIP_CLR = { pending: '#292524', applied: '#15803d', rejected: '#b91c1c' } as const;
+function CommitFeedback() {
+  const anchor = useRef<HTMLSpanElement>(null);
+  const [doc, setDoc] = useState<Document | null>(null);
+  const [tip, setTip] = useState<CommitTip>(null);
+  const [, reflow] = useState(0);
+  const shown = useRef(false); shown.current = !!tip;
+  useEffect(() => { setDoc(anchor.current?.ownerDocument ?? document); }, []);
+  useEffect(() => {
+    if (!doc) return;
+    const win = doc.defaultView ?? window;
+    let el: HTMLInputElement | null = null, orig = '';
+    let timers: number[] = [];
+    const clear = () => { timers.forEach(t => win.clearTimeout(t)); timers = []; };
+    const mark = (t: HTMLInputElement, v: 'pending' | 'applied' | 'rejected' | null) => { if (v) t.setAttribute('data-commit-state', v); else t.removeAttribute('data-commit-state'); };
+    const isCommit = (t: EventTarget | null): t is HTMLInputElement => !!t && (t as Element).tagName === 'INPUT' && (t as Element).hasAttribute('data-commit');
+    /** Değer bir FORMUN parçasıysa (komut panelinde birincil düğmesi olan — Place / Place body / Rebuild — ya da kütüphane düzenleyicisinde)
+     *  Enter yalnız AYARLAR; asıl uygulama o düğmededir → ipucu bunu söyler. */
+    const verbOf = (t: HTMLElement): string | null => {
+      const cmd = t.closest('[data-command-panel]'), verb = cmd?.querySelector('[data-cmd-btn="primary"]')?.textContent?.trim();
+      if (cmd && verb && verb !== 'Done') return verb;
+      return t.closest('[data-editor-scope]') ? 'Save' : null;
+    };
+    const settle = (t: HTMLInputElement, typed: string, before: string) => {
+      mark(t, null); setTip(p => (p?.el === t ? null : p));
+      if (sameVal(typed, before)) return;
+      const verb = verbOf(t);
+      let n = 0;
+      const check = () => {
+        if (!t.isConnected) return;
+        const now = t.value;
+        if (!sameVal(now, before)) {
+          mark(t, 'applied');
+          const adj = !sameVal(now, typed) && !!now;
+          setTip({ mode: 'applied', el: t, text: verb ? `✓ Set${adj ? ` to ${now}` : ''} — ${verb} applies it` : adj ? `✓ Applied as ${now}` : '✓ Applied' });
+          if (t === el) orig = now;
+          timers.push(win.setTimeout(() => { mark(t, null); setTip(p => (p?.el === t && p.mode === 'applied' ? null : p)); }, verb ? 1900 : 1300));
+          return;
+        }
+        // Uygulama asenkron olabilir (yeniden üretim): değer birkaç kez daha okunur; yazılan sayı değilse hemen "uygulanmadı".
+        if (Number.isFinite(numOf(typed)) && ++n < 5) { timers.push(win.setTimeout(check, [0, 150, 450, 1000, 1800][n])); return; }
+        mark(t, 'rejected');
+        setTip({ mode: 'rejected', el: t, text: `Not applied — kept ${before.trim() || 'the old value'}` });
+        timers.push(win.setTimeout(() => { mark(t, null); setTip(p => (p?.el === t && p.mode === 'rejected' ? null : p)); }, 1800));
+      };
+      win.requestAnimationFrame(() => win.requestAnimationFrame(check));
+    };
+    const onFocusIn = (e: Event) => { if (!isCommit(e.target)) return; clear(); el = e.target; orig = el.value; mark(el, null); setTip(null); };
+    const onInput = (e: Event) => {
+      if (!el || e.target !== el) return;
+      if (sameVal(el.value, orig)) { mark(el, null); setTip(null); return; }
+      mark(el, 'pending'); setTip({ mode: 'pending', el, text: verbOf(el) ? 'Enter to set · Esc to cancel' : 'Enter to apply · Esc to cancel' });
+    };
+    const onKey = (e: Event) => {
+      if (!el || e.target !== el) return;
+      const k = (e as KeyboardEvent).key;
+      if (k === 'Enter') { clear(); settle(el, el.value, orig); }
+      else if (k === 'Escape') { clear(); mark(el, null); setTip(null); }
+    };
+    const onFocusOut = (e: Event) => {
+      if (!el || e.target !== el) return;
+      const t = el, typed = el.value, before = orig;
+      el = null; clear(); settle(t, typed, before);
+    };
+    const onScroll = () => { if (shown.current) reflow(n => n + 1); };   // ipucu yalnız görünürken alanı izler
+    doc.addEventListener('focusin', onFocusIn, true); doc.addEventListener('input', onInput, true);
+    doc.addEventListener('keydown', onKey, true); doc.addEventListener('focusout', onFocusOut, true);
+    doc.addEventListener('scroll', onScroll, true); win.addEventListener('resize', onScroll);
+    return () => {
+      clear();
+      doc.removeEventListener('focusin', onFocusIn, true); doc.removeEventListener('input', onInput, true);
+      doc.removeEventListener('keydown', onKey, true); doc.removeEventListener('focusout', onFocusOut, true);
+      doc.removeEventListener('scroll', onScroll, true); win.removeEventListener('resize', onScroll);
+    };
+  }, [doc]);
+  const box = tip && tip.el.isConnected ? ((tip.el.closest('.yago-cell') as HTMLElement | null) ?? tip.el).getBoundingClientRect() : null;
+  const vh = doc?.defaultView?.innerHeight ?? 800;
+  const up = !!box && box.bottom + 32 > vh;
+  // Değerin altına, sağa yaslı (sayılar sağda; satırın etiketi okunur kalır). Genişlik yazıdan kestirilir, sola taşmaz.
+  const tipW = tip ? tip.text.length * 5.9 + (tip.mode === 'pending' ? 34 : 20) : 0;
+  return (
+    <>
+      <span ref={anchor} hidden />
+      {doc && tip && box && createPortal(
+        <div data-commit-tip={tip.mode} role="status" aria-live="polite" style={{
+          position: 'fixed', zIndex: 9999, pointerEvents: 'none', left: Math.max(4, Math.max(box.left, box.right - tipW) - 2), top: up ? box.top - 26 : box.bottom + 5,
+          height: 21, display: 'flex', alignItems: 'center', gap: 6, padding: '0 8px', borderRadius: 6, background: TIP_CLR[tip.mode], color: '#fff',
+          fontFamily: UI_FONT, fontSize: 10.5, fontWeight: 600, letterSpacing: '0.01em', whiteSpace: 'nowrap',
+          boxShadow: '0 4px 12px -4px rgba(40,30,20,0.35)', animation: 'yagoTipIn .14s ease-out',
+        }}>
+          <style>{'@keyframes yagoTipIn{from{opacity:0;transform:translateY(-2px)}to{opacity:1;transform:none}}'}</style>
+          {tip.mode === 'pending' && <span style={{ fontSize: 11, lineHeight: 1 }}>↵</span>}
+          {tip.text}
+        </div>, doc.body)}
+    </>
+  );
+}
+
+/* ───── KOMUT PANELİ ───── */
+export type CmdAction = { label: string; onClick: () => void; enabled?: boolean; title?: string };
+/** Standart düğme: birincil (koyu, ✓) uygular / yerleştirir / kaydeder; ikincil (çerçeveli) kapatır / vazgeçer. Pasif birincile tık, panelin
+ *  "şimdi ne yapılacak" satırını kısa bir titreşimle gösterir (neden pasif olduğu orada yazar). */
+export function CmdBtn({ tone, label, onClick, enabled = true, title, onBlocked }: CmdAction & { tone: 'primary' | 'secondary'; onBlocked?: () => void }) {
+  return (
+    <button type="button" data-cmd-btn={tone} aria-disabled={!enabled} title={title}
+      onClick={e => { e.stopPropagation(); if (enabled) onClick(); else onBlocked?.(); }}
+      className={`yago-btn ${tone === 'primary' ? 'yago-btn-primary' : 'yago-btn-secondary'}${enabled ? '' : ' is-off'}`}>
+      {tone === 'primary' && <Check size={12.5} strokeWidth={2.6} />}<span>{label}</span>
+    </button>
+  );
+}
+function CmdSteps({ g, nudge }: { g: SceneToolStatus; nudge: number }) {
+  const steps = g.steps ?? [], cur = g.step ?? 0, line = g.note ?? g.text;
+  return (
+    <div className="yago-cmd-steps">
+      {steps.length > 0 && (
+        <ol className="yago-cmd-track" aria-label={`Step ${Math.min(cur + 1, steps.length)} of ${steps.length}`}>
+          {steps.map((name, i) => {
+            const st = i < cur ? 'done' : i === cur ? 'now' : 'next';
+            return (
+              <li key={i} data-step={st} aria-current={st === 'now' ? 'step' : undefined}>
+                {i > 0 && <ChevronRight size={11} strokeWidth={2} className="yago-cmd-sep" />}
+                <span className="yago-cmd-num">{st === 'done' ? <Check size={9} strokeWidth={3.2} /> : i + 1}</span>{name}
+              </li>
+            );
+          })}
+        </ol>
+      )}
+      <div key={`${line}·${nudge}`} className={`yago-cmd-now${nudge ? ' is-nudge' : ''}`}>{line}</div>
+      {!!g.keys?.length && (
+        <div className="yago-cmd-keys">{g.keys.map(({ k, t }) => <span key={k + t}><kbd>{k}</kbd>{t}</span>)}</div>
+      )}
+    </div>
+  );
+}
+/** KOMUT PANELİ (SolidWorks PropertyManager gibi): 3B'de bir şey bekleyen her aracın tek başlığı. Başlık · alt satır (ne üzerinde) · sağda
+ *  [ikincil] [✓ birincil] · numaralı adımlar + şimdi ne yapılacak + tuşlar · altında seçenek grupları (CmdGroup). `guide` verilmezse
+ *  yerleştirme kiplerinin yönergesi (durum çubuğuyla aynı kaynak). Enter = birincil (bir giriş / düğme odaktayken değil). */
+export function CommandPanel({ icon, kind, sub, guide, primary, secondary, status, children, data }: {
+  icon?: React.ReactNode; kind: string; sub?: React.ReactNode; guide?: SceneToolStatus | null; primary?: CmdAction; secondary?: CmdAction;
+  /** seçili olan (ör. "Volume 2/3 · Box"); `ready` = birincil uygulanabilir */ status?: { text: string; ready?: boolean; title?: string } | null;
+  children?: React.ReactNode; data?: string;
+}) {
+  const modeGuide = useModeGuide();
+  const g = guide === undefined ? modeGuide : guide;
+  const [nudge, setNudge] = useState(0);
+  const pRef = useRef(primary); pRef.current = primary;
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Enter' || e.defaultPrevented || e.repeat || e.isComposing) return;
+      const t = e.target as HTMLElement | null;
+      if (t?.closest?.('input,textarea,select,button,[contenteditable="true"]')) return;
+      const p = pRef.current;
+      if (!p) return;
+      e.preventDefault();
+      if (p.enabled === false) setNudge(n => n + 1); else p.onClick();
+    };
+    return listen(window, { keydown: onKey });
+  }, []);
+  return (
+    <div className="yago-cmd" data-command-panel={data ?? kind} onClick={e => e.stopPropagation()}>
+      <div className="yago-cmd-head">
+        {icon && <span className="yago-cmd-icon">{icon}</span>}
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <div className="yago-cmd-kind">{kind}{g?.type && <span style={{ color: GUIDE_CLR[g.type], marginLeft: 6, letterSpacing: '0.02em' }}>{GUIDE_TYPE[g.type]}</span>}</div>
+          {sub && <div className="yago-cmd-sub">{sub}</div>}
+        </div>
+        {secondary && <CmdBtn tone="secondary" {...secondary} />}
+        {primary && <CmdBtn tone="primary" {...primary} onBlocked={() => setNudge(n => n + 1)} />}
+      </div>
+      {g && <CmdSteps g={g} nudge={nudge} />}
+      {status && (
+        <div className="yago-cmd-status" data-ready={status.ready ? '' : undefined} title={status.title ?? status.text}>
+          <span className="yago-cmd-dot" /><span className="yago-cmd-status-txt">{status.text}</span>
+        </div>
+      )}
+      {children && <div className="yago-cmd-body">{children}</div>}
+    </div>
+  );
+}
+/** Komut panelinin / kartın seçenek grubu: BAŞLIK · ne işe yaradığı (tek satır) · sağda eklenti; altında içerik. */
+export function CmdGroup({ title, desc, right, children }: { title: string; desc?: string; right?: React.ReactNode; children?: React.ReactNode }) {
+  return (
+    <section className="yago-cmd-group" data-cmd-group={title}>
+      <div className="yago-cmd-group-head">
+        <span className="yago-section">{title}</span>
+        {desc && <span className="yago-hint" title={desc}>{desc}</span>}
+        <span className="yago-cmd-rule" />{right}
+      </div>
+      {children && <div className="yago-cmd-group-body">{children}</div>}
+    </section>
+  );
+}
+/** BAĞLI SEÇENEKLER: bir seçime ait ayarlar (ör. Base = Plinth → baza ölçüleri) o seçimin altında girintili, solda ince çizgiyle. */
+export function OptionNest({ label, desc, right, children }: { label: string; desc?: string; right?: React.ReactNode; children?: React.ReactNode }) {
+  return (
+    <div className="yago-nest" data-nest={label}>
+      <div className="yago-nest-head">
+        <span className="yago-nest-cap">{label}</span>{desc && <span className="yago-hint" title={desc}>{desc}</span>}<span style={{ flex: 1 }} />{right}
+      </div>
+      {children ? <div className="yago-nest-body">{children}</div> : null}
+    </div>
+  );
+}
+/** DÜZENLEYİCİ ÇUBUĞU (kütüphane: bağlayıcı, dizilim, ayak, ray, menteşe …): tür · değişiklik durumu · [Discard] [✓ Save] · ad. Kaydedilmemiş
+ *  değişiklik varsa Discard / ‹ / Esc önce sorar ("Keep editing" / "Discard changes"). Enter (adda) = Save. Gezinti seviyesi kendisidir. */
+export function EditorBar({ kind, name, placeholder, onName, draft, onSave, onDiscard, canSave = true, saveTitle, tab = 'accessories', extra, nameData }: {
+  kind: string; name: string; placeholder: string; onName: (v: string) => void; /** değişiklik takibi için taslağın kendisi */ draft: unknown;
+  onSave: () => void; onDiscard: () => void; canSave?: boolean; saveTitle?: string; tab?: SidebarTab; extra?: React.ReactNode; nameData?: string;
+}) {
+  const snap = JSON.stringify(draft) ?? '';
+  const [orig] = useState(snap);
+  const dirty = snap !== orig;
+  const [ask, setAsk] = useState(false);
+  useEffect(() => { if (!dirty) setAsk(false); }, [dirty]);
+  const back = () => { if (ask) setAsk(false); else if (dirty) setAsk(true); else onDiscard(); };
+  return (
+    <div className="yago-editor-bar" data-editor-bar={kind} onClick={e => e.stopPropagation()}>
+      <NavLevel tab={tab} depth={1} label={name.trim() || placeholder} onBack={back} />
+      <div className="yago-editor-row">
+        <span className="yago-cmd-kind">{kind}</span>
+        <span className={dirty ? 'yago-dirty' : 'yago-clean'}>{dirty ? 'Unsaved changes' : 'No changes yet'}</span>
+        <span style={{ flex: 1 }} />
+        <CmdBtn tone="secondary" label="Discard" onClick={back} title={dirty ? 'Close without saving — asks first (Esc)' : 'Close (Esc)'} />
+        <CmdBtn tone="primary" label="Save" enabled={canSave} onClick={onSave} title={saveTitle ?? 'Save to the library and close (Enter in the name)'} />
+      </div>
+      <label className="yago-cell yago-editor-name">
+        <span className="yago-label">Name</span>
+        <input type="text" value={name} placeholder={placeholder} spellCheck={false} onChange={e => onName(e.target.value)} data-editor-name={nameData}
+          onKeyDown={e => { if (e.key === 'Enter' && canSave) onSave(); if (e.key === 'Escape') { e.stopPropagation(); back(); } }}
+          className="yago-field yago-field-text" style={{ flex: 1, minWidth: 0, width: 'auto', textAlign: 'left' }} />
+      </label>
+      {extra}
+      {ask && (
+        <div className="yago-editor-ask" role="alertdialog" data-discard-ask>
+          <span>Discard the changes to this {kind.toLowerCase()}?</span>
+          <span style={{ flex: 1 }} />
+          <button type="button" className="yago-btn yago-btn-secondary" onClick={() => setAsk(false)} data-keep-editing>Keep editing</button>
+          <button type="button" className="yago-btn yago-btn-danger" onClick={() => { setAsk(false); onDiscard(); }} data-discard-confirm>Discard changes</button>
+        </div>
+      )}
+    </div>
+  );
 }
 
 export const SidebarRail: React.FC<{ activeTab: SidebarTab; hasShape: boolean }> = ({ activeTab, hasShape }) => {
@@ -587,7 +915,7 @@ function useModeGuide(): SceneToolStatus | null {
   const s = useStoreFields('selectedShapeId', 'raycastMode', 'raycastPendingVf', 'volumePickMode', 'volumePickGroupId', 'volumePickAdjustable', 'volumePickCandidates', 'volumePickIndex',
     'doorPickMode', 'doorPickCandidates', 'doorPickIndex', 'backPickMode', 'backPickCandidates', 'backPickIndex', 'plinthPickMode', 'plinthPickCandidates',
     'plinthPickIndex', 'quickBodyMode', 'drawerFit', 'hingeFit');
-  const exit = [gk('Esc', 'exit')];
+  const exit = [gk('Esc', 'close')];
   // Tıkla-seç-yerleştir kipleri: aynı yere tekrar tık sıradaki adaya geçer, sağ tık yerleştirir.
   const pick = (label: string, what: string, first: string, n: number, i: number, place = 'place'): SceneToolStatus => !s.selectedShapeId
     ? { label, type: null, steps: ['Body', what, 'Place'], step: 0, text: 'Select a body first', keys: exit }
@@ -597,7 +925,7 @@ function useModeGuide(): SceneToolStatus | null {
         keys: [...(n > 1 ? [gk('Click again', 'next')] : []), gk('Right-click', place), ...exit] };
   if (s.raycastMode) return !s.selectedShapeId ? pick('Panel', 'Face', '', 0, 0)
     : s.raycastPendingVf ? { label: 'Panel', type: null, steps: ['Face', 'Place'], step: 1,
-        text: 'Right-click to place the panel · click again for the next region of the face · name and role are on the left',
+        text: 'Right-click to place the panel · click again for the next region of the face · name and role are in the tool panel',
         keys: [gk('Click again', 'next region'), gk('Right-click', 'place'), ...exit] }
     : { label: 'Panel', type: null, steps: ['Face', 'Place'], step: 0, text: 'Click a body face — the panel fills it', keys: exit };
   if (s.volumePickMode) {
@@ -605,9 +933,9 @@ function useModeGuide(): SceneToolStatus | null {
     return pick(reloc ? 'Relocate' : kind, 'Volume', reloc ? 'Click the new volume for the group' : `Click inside a volume of the body — the ${kind.toLowerCase()} goes there`,
       s.volumePickCandidates.length, s.volumePickIndex, reloc ? 'relocate' : 'place');
   }
-  if (s.doorPickMode) return pick('Doors & drawers', 'Face', 'Click a body face — doors and drawers cover that opening (outer / inner on the left)', s.doorPickCandidates.length, s.doorPickIndex);
-  if (s.backPickMode) return pick('Back', 'Rear face', 'Click a rear face of the body — the back panel fills it (type on the left)', s.backPickCandidates.length, s.backPickIndex);
-  if (s.plinthPickMode) return pick('Plinth', 'Volume', 'Click the body — the volume for the leg set is highlighted (height and leg set on the left)',
+  if (s.doorPickMode) return pick('Doors & drawers', 'Face', 'Click a body face — doors and drawers cover that opening (Mount: outer / inner)', s.doorPickCandidates.length, s.doorPickIndex);
+  if (s.backPickMode) return pick('Back', 'Rear face', 'Click a rear face of the body — the back panel fills it (Mount: nailed / grooved)', s.backPickCandidates.length, s.backPickIndex);
+  if (s.plinthPickMode) return pick('Plinth', 'Volume', 'Click the body — the volume for the leg set is highlighted (height and leg set in the tool panel)',
     s.plinthPickCandidates.length, s.plinthPickIndex);
   // Çekmece: kapak kartının yanında açılan panel — çekmece kapağının üstündeki rozetle açılır.
   if (s.drawerFit) return { label: 'Drawers', type: null, steps: ['Choose', 'Rail · box · position'], step: s.drawerFit.picks.length ? 1 : 0,
@@ -616,8 +944,8 @@ function useModeGuide(): SceneToolStatus | null {
   // Menteşe: kapak kartının yanında açılan panel — karttaki "Hinges" şeridinden açılır.
   if (s.hingeFit) return { label: 'Hinges', type: null, steps: ['Set', 'Door by door'], step: s.hingeFit.pick ? 1 : 0,
     text: 'Hinges — pick a door · Even: type a ± offset beside a hinge · By gaps: type the gaps, the badge pins / locks · click a hinge: soft-close / plain', keys: exit };
-  if (s.quickBodyMode) return { label: 'Quick body', type: null, steps: ['Settings', 'Apply'], step: 0,
-    text: 'Choose the corner joints, base and back on the left, then Apply', keys: exit };
+  if (s.quickBodyMode) return { label: 'Quick body', type: null, steps: ['Choose the options', 'Place body'], step: 0,
+    text: 'Go through the groups in the tool panel, then Place body', keys: exit };
   return null;
 }
 
@@ -1388,6 +1716,79 @@ const SIDEBAR_CSS = `
 .bone-skin .px-3 { padding-left: 14px !important; padding-right: 14px !important; }
 .bone-skin .py-2 { padding-top: 10px !important; padding-bottom: 10px !important; }
 .bone-skin input:disabled { opacity: 0.55 !important; background: #f0ece4 !important; }
+/* ═══ STANDART: düğmeler · komut paneli · düzenleyici çubuğu · bağlı seçenekler · değer onayı (bkz. KENAR ÇUBUĞU STANDARDI) ═══ */
+.bone-skin .yago-btn { height: 28px; padding: 0 11px; border-radius: 7px; border: none; outline: none; display: inline-flex; align-items: center; justify-content: center;
+  gap: 5px; font-size: 11.5px; font-weight: 600; letter-spacing: .01em; white-space: nowrap; flex-shrink: 0; cursor: pointer; }
+.bone-skin .yago-btn-primary { background: #292524; color: #fff; box-shadow: 0 1px 2px rgba(40,30,20,.20); }
+.bone-skin .yago-btn-primary:hover { background: #44403c; }
+.bone-skin .yago-btn-primary.is-off { background: #ebe6df; color: #aaa298; box-shadow: none; cursor: not-allowed; }
+.bone-skin .yago-btn-secondary { padding: 0 10px; background: #fff; color: #57534e; box-shadow: 0 0 0 1px #e3ddd4; }
+.bone-skin .yago-btn-secondary:hover { background: #faf8f5; color: #1c1917; box-shadow: 0 0 0 1px #c9c1b5; }
+.bone-skin .yago-btn-danger { background: #b91c1c; color: #fff; }
+.bone-skin .yago-btn-danger:hover { background: #991b1b; }
+.bone-skin .yago-cmd, .bone-skin .yago-editor-bar { position: relative; border-radius: 10px; background: #fff; overflow: clip;
+  box-shadow: 0 0 0 1px rgba(234,88,12,.30), 0 10px 24px -18px rgba(120,60,20,.5); }
+.bone-skin .yago-cmd { margin: 0 0 8px; }
+.bone-skin .yago-cmd::before, .bone-skin .yago-editor-bar::before { content: ''; position: absolute; z-index: 3; left: 0; top: 0; bottom: 0; width: 3px; background: #ea580c; }
+.bone-skin .yago-cmd-head { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 8px; min-height: 48px; padding: 7px 8px 7px 12px;
+  background: #fffdfb; border-bottom: 1px solid #f2ece4; }
+.bone-skin .yago-cmd-icon { width: 30px; height: 30px; flex-shrink: 0; border-radius: 8px; display: flex; align-items: center; justify-content: center;
+  background: #fff4ec; color: #c2410c; box-shadow: inset 0 0 0 1px rgba(234,88,12,.18); }
+.bone-skin .yago-cmd-kind { font-size: 10.5px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: #1c1917; white-space: nowrap;
+  overflow: hidden; text-overflow: ellipsis; }
+.bone-skin .yago-cmd-sub { margin-top: 2px; font-size: 11px; color: #78716c; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bone-skin .yago-cmd-steps { padding: 7px 10px 8px 12px; background: #fffaf5; border-bottom: 1px solid #f2ece4; }
+.bone-skin .yago-cmd-track { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; margin: 0 0 5px; padding: 0; list-style: none; }
+.bone-skin .yago-cmd-track li { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; font-weight: 500; color: #b5aea5; white-space: nowrap; }
+.bone-skin .yago-cmd-track li[data-step="now"] { color: #1c1917; font-weight: 650; }
+.bone-skin .yago-cmd-track li[data-step="done"] { color: #8a8378; }
+.bone-skin .yago-cmd-sep { color: #d6cfc5; margin-right: 1px; flex-shrink: 0; }
+.bone-skin .yago-cmd-num { width: 16px; height: 16px; border-radius: 8px; box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center;
+  font-size: 9.5px; font-weight: 700; border: 1px solid #dbd5cb; color: #b5aea5; }
+.bone-skin li[data-step="now"] .yago-cmd-num { background: #ea580c; border-color: #ea580c; color: #fff; }
+.bone-skin li[data-step="done"] .yago-cmd-num { background: rgba(234,88,12,.12); border-color: transparent; color: #c2410c; }
+@keyframes yagoNowIn { from { opacity: 0; transform: translateY(2px); } to { opacity: 1; transform: none; } }
+@keyframes yagoNudge { 0%, 100% { transform: none; } 20% { transform: translateX(-3px); } 40% { transform: translateX(3px); } 60% { transform: translateX(-2px); } 80% { transform: translateX(2px); } }
+.bone-skin .yago-cmd-now { font-size: 12px; font-weight: 550; line-height: 1.42; color: #292524; animation: yagoNowIn .22s ease-out; }
+.bone-skin .yago-cmd-now.is-nudge { color: #c2410c; animation: yagoNudge .42s ease-in-out; }
+.bone-skin .yago-cmd-keys { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-top: 6px; font-size: 10.5px; color: #8a8378; }
+.bone-skin .yago-cmd-keys span { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+.bone-skin .yago-cmd-keys kbd { font: 600 9.5px 'Inter',system-ui,sans-serif; color: #44403c; padding: 0 5px; line-height: 14px; border-radius: 4px;
+  background: linear-gradient(180deg,#fff,#f5f2ec); border: 1px solid rgba(60,50,40,.16); border-bottom-width: 2px; }
+.bone-skin .yago-cmd-status { display: flex; align-items: center; gap: 7px; padding: 6px 10px 6px 12px; border-bottom: 1px solid #f2ece4; font-size: 11px; color: #78716c; }
+.bone-skin .yago-cmd-status[data-ready] { color: #15803d; background: rgba(22,163,74,.05); }
+.bone-skin .yago-cmd-dot { width: 6px; height: 6px; border-radius: 50%; background: #cfc7bc; flex-shrink: 0; }
+.bone-skin .yago-cmd-status[data-ready] .yago-cmd-dot { background: #16a34a; box-shadow: 0 0 0 3px rgba(22,163,74,.15); }
+.bone-skin .yago-cmd-status-txt { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bone-skin .yago-cmd-body { padding: 0 10px 10px 12px; }
+.bone-skin .yago-cmd-group { padding-top: 10px; }
+.bone-skin .yago-cmd-group-head { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 20px; }
+.bone-skin .yago-cmd-rule { flex: 1 1 12px; min-width: 12px; height: 1px; background: #e9e4dd; }
+.bone-skin .yago-cmd-group-head .yago-hint, .bone-skin .yago-nest-head .yago-hint { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bone-skin .yago-cmd-group-body { margin-top: 6px; display: flex; flex-direction: column; gap: 6px; }
+.bone-skin .yago-nest { margin: 2px 0 0 1px; padding: 4px 0 2px 9px; border-left: 2px solid rgba(234,88,12,.22); }
+.bone-skin .yago-nest-head { display: flex; align-items: center; gap: 7px; min-width: 0; }
+.bone-skin .yago-nest-cap { display: inline-flex; align-items: center; gap: 5px; font-size: 9.5px; font-weight: 700; letter-spacing: .09em; text-transform: uppercase;
+  color: #8a6a4f; white-space: nowrap; }
+.bone-skin .yago-nest-cap::before { content: ''; width: 5px; height: 5px; border-radius: 50%; background: #ea580c; opacity: .75; }
+.bone-skin .yago-nest-body { margin-top: 5px; display: flex; flex-direction: column; gap: 6px; }
+.bone-skin .yago-editor-bar { position: sticky; top: 0; z-index: 20; display: flex; flex-direction: column; gap: 7px; padding: 8px 8px 8px 12px; }
+.bone-skin .yago-editor-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.bone-skin .yago-dirty { display: inline-flex; align-items: center; gap: 5px; font-size: 10.5px; font-weight: 600; color: #c2410c; white-space: nowrap; }
+.bone-skin .yago-dirty::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: #ea580c; }
+.bone-skin .yago-clean { font-size: 10.5px; color: #a39b91; white-space: nowrap; }
+.bone-skin .yago-editor-name { height: 30px; padding: 0 4px 0 9px; display: flex; align-items: center; gap: 8px; cursor: text; }
+.bone-skin .yago-editor-ask { display: flex; align-items: center; gap: 6px; padding: 6px 6px 6px 10px; border-radius: 8px; background: #fef4f2;
+  box-shadow: inset 0 0 0 1px #f6cfc8; font-size: 11.5px; font-weight: 550; color: #7f1d1d; animation: yagoNowIn .18s ease-out; }
+/* Değer onayı (CommitFeedback): bekleyen = turuncu halka, uygulandı = yeşil, uygulanmadı = kırmızı (hücre :has ile). */
+.bone-skin .yago-cell:has(input[data-commit-state="pending"]) { box-shadow: 0 0 0 1.5px #ea580c, 0 0 0 4px rgba(234,88,12,.12); background: #fffaf5; }
+@keyframes yagoApplied { 0%, 40% { box-shadow: 0 0 0 1.5px #16a34a, 0 0 0 4px rgba(22,163,74,.16); background-color: #f2fbf5; } }
+@keyframes yagoRejected { 0%, 50% { box-shadow: 0 0 0 1.5px #dc2626, 0 0 0 4px rgba(220,38,38,.14); background-color: #fef6f6; } }
+.bone-skin .yago-cell:has(input[data-commit-state="applied"]) { animation: yagoApplied 1.3s ease-out; }
+.bone-skin .yago-cell:has(input[data-commit-state="rejected"]) { animation: yagoRejected 1.8s ease-out; }
+.bone-skin input[type="text"][data-commit-state="pending"] { color: #c2410c !important; }
+.bone-skin input[type="text"][data-commit-state="applied"] { color: #15803d !important; }
+.bone-skin input[type="text"][data-commit-state="rejected"] { color: #b91c1c !important; }
 `;
 
 /* Sekmelerden BAĞIMSIZ, tüm menüleri kapsayan görünüm/seçim ayarları. */
@@ -1625,6 +2026,9 @@ export const Sidebar: React.FC<{ parametersContent: React.ReactNode; assemblyCon
       if (st.raycastMode || st.volumePickMode || st.doorPickMode || st.backPickMode || st.plinthPickMode || st.quickBodyMode || st.drawerFit || st.hingeFit) return;
       // Çekmece atölyesi: kasanın ayarları bu şeritte — Esc yalnız seçili parçayı bırakır (Scene), şerit açık kalır.
       if (st.drawerEdit) return;
+      // Açık bir alt seviye (satır kartı, düzenleyici …) varsa Esc bir üst seviyeye döner; şerit ancak en üstteyken kapanır.
+      // preventDefault: aynı basışta sahnenin Esc'i (gövde seçimini bırakma) çalışmasın.
+      if (sidebarNavBack()) { e.preventDefault(); return; }
       setIsOpen(false); setIsPinned(false);
     };
     return listen(window, { keydown: onKey });
@@ -1673,6 +2077,8 @@ export const Sidebar: React.FC<{ parametersContent: React.ReactNode; assemblyCon
 
   const isVisible = mode !== 'docked' || isOpen || isPinned;
   const docked = mode === 'docked', floating = mode === 'floating';
+  // Gezinti şeridi yalnız etkin sekmenin seviyelerini gösterir; kapalı şeritte Esc gezinmez (sahneye kalır).
+  useEffect(() => { useSidebarNav.setState({ tab: activeTab, visible: isVisible }); }, [activeTab, isVisible]);
   // Sabit şeridin genişliği: Panel rules'ta geniş (pencereye göre sınırlı), ötekilerde standart.
   const accCategory = useAppStore(st => st.accessoryCategory);
   const [winW, setWinW] = useState(() => window.innerWidth);
@@ -1766,16 +2172,21 @@ export const Sidebar: React.FC<{ parametersContent: React.ReactNode; assemblyCon
       </div>
       <div style={{ flex: 1, minHeight: 0, display: 'flex' }}>
         {!drawerWin && <SidebarRail activeTab={activeTab} hasShape={!!selectedShapeId} />}
-        <div className="custom-scrollbar bone-skin" style={SIDEBAR_SCROLL}>
-          {tabPane('parameters', parametersContent,
-            <EmptyState icon={<Icon name="params" size={30} />} title="No shape selected"
-              description="Select an object from the 3D view to edit its parameters" hint="Tip: Click an object or drag a selection box" />)}
-          {tabPane('assembly', assemblyContent,
-            <EmptyState icon={<Icon name="assembly" size={30} />} title="No body selected"
-              description="Select a body in the 3D view to see and build its parts — panels, legs, doors, backs" hint="Tip: Click a body, then pick a tool on the left" />)}
-          {accessoriesContent && tabPane('accessories', accessoriesContent, null, false)}
+        <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column' }}>
+          {/* NEREDEYİM: sekme › seviyeler; ‹ ve Esc bir üst seviyeye (KENAR ÇUBUĞU STANDARDI) */}
+          {!drawerWin && <ContextBar />}
+          <div className="custom-scrollbar bone-skin" style={SIDEBAR_SCROLL}>
+            {tabPane('parameters', parametersContent,
+              <EmptyState icon={<Icon name="params" size={30} />} title="No shape selected"
+                description="Select an object from the 3D view to edit its parameters" hint="Tip: Click an object or drag a selection box" />)}
+            {tabPane('assembly', assemblyContent,
+              <EmptyState icon={<Icon name="assembly" size={30} />} title="No body selected"
+                description="Select a body in the 3D view to see and build its parts — panels, legs, doors, backs" hint="Tip: Click a body, then pick a tool on the left" />)}
+            {accessoriesContent && tabPane('accessories', accessoriesContent, null, false)}
+          </div>
         </div>
       </div>
+      <CommitFeedback />
       <style>{SIDEBAR_CSS}</style>
     </div>
   );
@@ -1993,9 +2404,6 @@ const P_DESC = 'flex-1 min-w-0 truncate text-[12px] font-medium text-[#44403c] s
 const P_NOTE = `yago-row-note flex-1 min-w-0 h-[22px] px-[5px] text-[11.5px] text-stone-600 ${P_BARE} rounded-[5px] ${P_FX}`;
 const P_ICON_BTN = 'shrink-0 w-5 h-5 rounded-md flex items-center justify-center text-stone-400 hover:bg-[#f3efe8] hover:text-stone-700 transition-colors duration-150';
 const P_DEL_BTN = `${P_ICON_BTN} opacity-0 group-hover/prow:opacity-100 focus-visible:opacity-100 hover:!bg-red-50 hover:!text-red-500`;
-const APPLY_BTN = 'w-full mt-3 h-[30px] rounded-[7px] bg-[#292524] text-white text-[11.5px] font-semibold tracking-[0.01em]'
-  + ' hover:bg-[#44403c] active:bg-[#1c1917] transition-colors duration-150 flex items-center justify-center gap-1.5';
-
 type ParamSectionProps = { title: string; count?: number; accent?: string; hint?: string; right?: React.ReactNode; children: React.ReactNode };
 const ParamSection: React.FC<ParamSectionProps> = ({ title, count, accent, hint, right, children }) => (
   <div className="mt-3 first:mt-0">
@@ -2013,31 +2421,39 @@ const DelBtn = ({ title, onClick, className = P_DEL_BTN }: { title: string; onCl
   <button onClick={onClick} title={title} className={className}><Trash2 size={11.5} strokeWidth={1.9} /></button>
 );
 
-const ParameterRow: React.FC<{ label: string; value: number; onChange: (v: number) => void; unit: string; description: string; trailing?: React.ReactNode }> =
-  ({ label, value, onChange, unit, description, trailing }) => {
-    const [inputValue, setInputValue] = useState(value.toString());
-    const [isFocused, setIsFocused] = useState(false);
-    useEffect(() => { if (!isFocused) setInputValue(value.toString()); }, [value, isFocused]);
-    const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-      const v = e.target.value;
-      setInputValue(v);
-      if (v !== '' && v !== '-' && v !== '+' && v !== '.') { const p = parseFloat(v); if (!isNaN(p)) onChange(p); }
-    };
-    const handleBlur = () => {
-      setIsFocused(false);
-      const p = parseFloat(inputValue);
-      if (isNaN(p)) setInputValue(value.toString()); else { onChange(p); setInputValue(p.toString()); }
+/** Taslaklı değer: yazılan Enter / dışarı tıkta uygulanır (değer onayı: CommitFeedback), Esc geri alır. Tüm satır tıklanınca giriş odaklanır. */
+const fmtParam = (v: number) => String(Math.round(v * 100) / 100);
+const ParameterRow: React.FC<{ label: string; value: number; onCommit: (v: number) => void; unit: string; description: string; title?: string; trailing?: React.ReactNode }> =
+  ({ label, value, onCommit, unit, description, title, trailing }) => {
+    const [draft, setDraft] = useState<string | null>(null);
+    useEffect(() => { setDraft(null); }, [value]);
+    const commit = () => {
+      if (draft == null) return;
+      const p = parseFloat(draft.trim().replace(',', '.'));
+      setDraft(null);
+      if (Number.isFinite(p) && Math.abs(p - value) > 1e-9) onCommit(p);
     };
     return (
-      <div className={P_ROW}>
+      <label className={P_ROW} title={title}>
         <span className={P_CODE}>{label}</span>
         <span className={P_DESC}>{description}</span>
-        <input type="text" value={inputValue} onChange={handleChange} onFocus={() => setIsFocused(true)} onBlur={handleBlur} className={P_INPUT} />
+        <input type="text" inputMode="decimal" data-commit value={draft ?? fmtParam(value)} onChange={e => setDraft(e.target.value)} onFocus={e => e.target.select()}
+          onBlur={commit} onKeyDown={e => { if (e.key === 'Enter') commit(); if (e.key === 'Escape') setDraft(null); }} className={P_INPUT} />
         <span className="yago-unit shrink-0 w-[26px] pr-1 text-left select-none">{unit}</span>
         {trailing}
-      </div>
+      </label>
     );
   };
+/** Taslaklı metin (özel parametre adı / ifadesi / notu): Enter / dışarı tıkta uygulanır, Esc geri alır. */
+function ParamText({ value, onCommit, className, placeholder, commit = true }: { value: string; onCommit: (v: string) => void; className: string; placeholder?: string; commit?: boolean }) {
+  const [draft, setDraft] = useState<string | null>(null);
+  useEffect(() => { setDraft(null); }, [value]);
+  const done = () => { if (draft == null) return; const v = draft; setDraft(null); if (v !== value) onCommit(v); };
+  return (
+    <input type="text" value={draft ?? value} placeholder={placeholder} data-commit={commit ? '' : undefined} spellCheck={false} onChange={e => setDraft(e.target.value)}
+      onBlur={done} onKeyDown={e => { if (e.key === 'Enter') done(); if (e.key === 'Escape') setDraft(null); }} className={className} />
+  );
+}
 /* Yüz rolleri: gövdenin ön yönü (Auto = kapak yüzü, yoksa +Z) + her düz yüzün rolü (otomatik, satırdan üstüne yazılır → `faceRoles`).
    Satıra gelince yüz vurgulanır; baza ayak mesafeleri bu rollerden okunur. Kolon / kiriş seçenekleri yüzün yön rolünü değiştirmez, yalnız o
    yüze konan panelin tipini belirler (Column side / Column front / Beam front / Beam horizontal). */
@@ -2101,90 +2517,72 @@ function FacesSection({ shape }: { shape: Shape }) {
 
 export function ParametersPanel() {
   const { selectedShapeId, shapes, updateShape } = useStoreFields('selectedShapeId', 'shapes', 'updateShape');
-
-  const [width, setWidth] = useState(0);
-  const [height, setHeight] = useState(0);
-  const [depth, setDepth] = useState(0);
-  const [rot, setRot] = useState<[number, number, number]>([0, 0, 0]);
-  const [customParameters, setCustomParameters] = useState<CustomParameter[]>([]);
-
   const selectedShape = shapeById(selectedShapeId, shapes);
-  const getEvalContext = () => ({ W: width, H: height, D: depth, ...customParameters.reduce((acc, p) => ({ ...acc, [p.name]: p.result }), {}) });
-
-  useEffect(() => {
-    if (selectedShape?.parameters) {
-      setWidth(selectedShape.parameters.width || 0);
-      setHeight(selectedShape.parameters.height || 0);
-      setDepth(selectedShape.parameters.depth || 0);
-      setRot([0, 1, 2].map(i => (selectedShape.rotation?.[i] || 0) * RAD2DEG) as [number, number, number]);
-      setCustomParameters(selectedShape.parameters.customParameters || []);
-    } else {
-      setWidth(0); setHeight(0); setDepth(0); setRot([0, 0, 0]);
-      setCustomParameters([]);
-    }
-  }, [selectedShape, selectedShapeId, shapes]);
-
-  const persistCustom = (updated: CustomParameter[]) => {
-    setCustomParameters(updated);
-    if (selectedShape) updateShape(selectedShape.id, { parameters: { ...selectedShape.parameters, customParameters: updated } });
-  };
-  const addCustomParameter = () => persistCustom([...customParameters, {
-    id: `param-${Date.now()}`, name: `P${customParameters.length + 1}`, expression: '0', result: 0, description: 'Custom Parameter',
-  }]);
-  const updateCustomParameter = (id: string, field: keyof CustomParameter, value: string) =>
-    setCustomParameters(customParameters.map(param => {
-      if (param.id !== id) return param;
-      const p = { ...param, [field]: value };
-      if (field === 'expression') p.result = evaluateExpression(value, getEvalContext());
-      return p;
-    }));
-
-  const handleApplyChanges = async () => {
-    const currentShape = shapeById(selectedShapeId);
-    if (!currentShape) return;
+  const P = selectedShape?.parameters ?? {};
+  const rot = [0, 1, 2].map(i => (selectedShape?.rotation?.[i] || 0) * RAD2DEG) as [number, number, number];
+  const custom: CustomParameter[] = P.customParameters || [];
+  /* HER DEĞER KENDİ BAŞINA UYGULANIR (Enter / dışarı tık) — ayrı "Apply" yok; Assembly'deki alanlarla aynı kural. */
+  const apply = async (p: { width?: number; height?: number; depth?: number; rot?: [number, number, number]; custom?: CustomParameter[] }) => {
+    const cur = shapeById(useAppStore.getState().selectedShapeId);
+    if (!cur) return;
+    const cp = cur.parameters ?? {}, r = p.rot ?? ([0, 1, 2].map(i => (cur.rotation?.[i] || 0) * RAD2DEG) as [number, number, number]);
     await applyShapeChanges({
-      selectedShape: { ...currentShape, position: [...currentShape.position] as [number, number, number] },
-      width, height, depth, rotX: rot[0], rotY: rot[1], rotZ: rot[2], customParameters, updateShape,
+      selectedShape: { ...cur, position: [...cur.position] as [number, number, number] },
+      width: p.width ?? cp.width ?? 0, height: p.height ?? cp.height ?? 0, depth: p.depth ?? cp.depth ?? 0, rotX: r[0], rotY: r[1], rotZ: r[2],
+      customParameters: p.custom ?? cp.customParameters ?? [], updateShape,
     });
-    if (selectedShapeId) await requestRebuild(selectedShapeId);
+    await requestRebuild(cur.id);
   };
+  /** Özel parametre değişince sonuçlar yeniden hesaplanır (bir parametre öncekileri kullanabilir). */
+  const solveCustom = (list: CustomParameter[]) => {
+    const ctx: Record<string, number> = { W: P.width || 0, H: P.height || 0, D: P.depth || 0 };
+    return list.map(q => { const result = evaluateExpression(q.expression, ctx); if (q.name) ctx[q.name] = result; return { ...q, result }; });
+  };
+  /** Yalnız kayıt (yeniden üretim yok): not, ekleme / silme — eskisi gibi. Ad ve formül değişince gövde uygulanır (çizim adımları onları okur). */
+  const persist = (list: CustomParameter[]) => {
+    const cur = shapeById(useAppStore.getState().selectedShapeId);
+    if (cur) updateShape(cur.id, { parameters: { ...cur.parameters, customParameters: list } });
+  };
+  const setCustom = (id: string, patch: Partial<CustomParameter>) => {
+    const next = solveCustom(custom.map(q => (q.id === id ? { ...q, ...patch } : q)));
+    if ('name' in patch || 'expression' in patch) void apply({ custom: next }); else persist(next);
+  };
+  const addCustomParameter = () => persist([...custom, {
+    id: `param-${Date.now()}`, name: `P${custom.length + 1}`, expression: '0', result: 0, description: 'Custom Parameter',
+  }]);
 
   // Araç düğmeleri kenar çubuğu kabuğundaki dikey rayda (Ui.tsx SidebarRail); özel parametre ekleme oraya kaydolur.
   useEffect(() => { railActions.addCustomParameter = addCustomParameter; return () => { railActions.addCustomParameter = null; }; });
 
+  const size = selectedShape ? `${fmtParam(P.width || 0)} × ${fmtParam(P.height || 0)} × ${fmtParam(P.depth || 0)}` : '';
   const paramContent = selectedShape ? (
     <div>
-      <ParamSection title="Dimensions">
-        <ParameterRow label="W" value={width} onChange={setWidth} unit="mm" description="Width" />
-        <ParameterRow label="H" value={height} onChange={setHeight} unit="mm" description="Height" />
-        <ParameterRow label="D" value={depth} onChange={setDepth} unit="mm" description="Depth" />
+      <NavLevel tab="parameters" depth={0} label={`Body ${size}`} />
+      <ParamSection title="Dimensions" hint="outer size of the body — type, then Enter">
+        <ParameterRow label="W" value={P.width || 0} onCommit={v => void apply({ width: v })} unit="mm" description="Width" title="Width of the body (mm) — Enter or clicking away applies it" />
+        <ParameterRow label="H" value={P.height || 0} onCommit={v => void apply({ height: v })} unit="mm" description="Height" title="Height of the body (mm) — Enter or clicking away applies it" />
+        <ParameterRow label="D" value={P.depth || 0} onCommit={v => void apply({ depth: v })} unit="mm" description="Depth" title="Depth of the body (mm) — Enter or clicking away applies it" />
       </ParamSection>
-      <ParamSection title="Rotation">
+      <ParamSection title="Rotation" hint="turn the body around each axis, in degrees">
         {(['X', 'Y', 'Z'] as const).map((ax, i) => (
-          <ParameterRow key={ax} label={`R${ax}`} value={rot[i]} unit="°" description={`${ax} axis`}
-            onChange={v => setRot(prev => { const n = [...prev] as [number, number, number]; n[i] = v; return n; })} />
+          <ParameterRow key={ax} label={`R${ax}`} value={rot[i]} unit="°" description={`${ax} axis`} title={`Rotation around the ${ax} axis (degrees)`}
+            onCommit={v => { const n = [...rot] as [number, number, number]; n[i] = v; void apply({ rot: n }); }} />
         ))}
       </ParamSection>
       {selectedShape.type !== 'panel' && <FacesSection shape={selectedShape} />}
-      {customParameters.length > 0 && (
-        <ParamSection title="Parameters" count={customParameters.length}>
-          {customParameters.map(param => (
+      {custom.length > 0 && (
+        <ParamSection title="Parameters" count={custom.length} hint="named values for formulas (W, H, D and earlier ones)">
+          {custom.map(param => (
             <div key={param.id} className={P_ROW}>
-              <input type="text" value={param.name} onChange={e => updateCustomParameter(param.id, 'name', e.target.value)}
-                className={`${P_INPUT} !w-[40px] text-center !font-semibold`} />
-              <input type="text" value={param.expression} onChange={e => updateCustomParameter(param.id, 'expression', e.target.value)}
-                className={`${P_INPUT} !w-[74px]`} placeholder="expr" />
-              <span className={P_RESULT}>{param.result.toFixed(2)}</span>
-              <input type="text" value={param.description} onChange={e => updateCustomParameter(param.id, 'description', e.target.value)}
-                className={P_NOTE} placeholder="note…" />
-              <DelBtn title="Delete" onClick={() => persistCustom(customParameters.filter(p => p.id !== param.id))} />
+              <ParamText value={param.name} onCommit={v => setCustom(param.id, { name: v.trim() || param.name })} className={`${P_INPUT} !w-[40px] text-center !font-semibold`} />
+              <ParamText value={param.expression} onCommit={v => setCustom(param.id, { expression: v })} className={`${P_INPUT} !w-[74px]`} placeholder="formula" />
+              <span className={P_RESULT} title="Result of the formula">= {param.result.toFixed(2)}</span>
+              <ParamText value={param.description} onCommit={v => setCustom(param.id, { description: v })} className={P_NOTE} placeholder="note…" commit={false} />
+              <DelBtn title="Delete this parameter" onClick={() => persist(solveCustom(custom.filter(p => p.id !== param.id)))} />
             </div>
           ))}
         </ParamSection>
       )}
-      <button onClick={handleApplyChanges} className={APPLY_BTN}>
-        <Check size={13} strokeWidth={2.4} /> Apply
-      </button>
     </div>
   ) : <div className="text-center text-stone-400 text-[11.5px] py-6">No shape selected</div>;
 

@@ -7,6 +7,7 @@ import { RefreshCw, MoveVertical, Move, PenLine, Trash2, ArrowLeftRight } from '
 import {
   type DoorGroup, engineLoad, entryGate, sceneSwap, useAppStore, shapeById, useStoreFields, ViewMode, type VirtualFace, childPanelsOf, vfOfPanel, type CavityPick,
   type XformDelta, applyXformDelta, hostedDrawerShapeIds, rigidXformMap, Tool, type Shape, CameraType, type SceneToolStatus, type GuideKey, type PanelGroup, type DrawerRail, type RailSize,
+  sidebarNavBack,
 } from '../store';
 import {
   type DoorMemberRect, doorMembersOf, doorPlaneAxes, isDoorPanel, splitDoorAtPanel, collectDoorCuts, DOOR_THICKNESS, confirmDoorPick, doorSlabPolygon,
@@ -5244,6 +5245,8 @@ const Scene: React.FC = () => {
       // Çekmece atölyesi: kasanın geçici gövdesi silinmez (atölye "Discard" ile kapanır).
       if (e.key === 'Delete' && selectedShapeId) { if (!useAppStore.getState().drawerEdit) deleteShape(selectedShapeId); }
       else if (e.key === 'Escape') {
+        // Başka bir dinleyici bu basışı zaten kullandıysa (kenar çubuğunda bir üst seviyeye dönüş, çizim komutu …) sahne dokunmaz.
+        if (e.defaultPrevented) return;
         // Aktif araç/mod varsa Escape yalnız onu kapatır (şeridin ✕'i gibi); seçim korunur.
         const st = useAppStore.getState();
         // preventDefault: kenar çubuğunun Esc'i aynı basışta şeridi kapatmasın (durum çubuğu "Esc exit" der, yalnız araç kapanır).
@@ -5270,7 +5273,7 @@ const Scene: React.FC = () => {
           else st.setFaceExtrudeMode(false);
           return;
         }
-        if (isPlinthRow(st.selectedPanelRow)) { finishPlinthEdit(); return; }   // seçili baza seti: önce seti bırak
+        if (isPlinthRow(st.selectedPanelRow)) { e.preventDefault(); finishPlinthEdit(); return; }   // seçili baza seti: önce seti bırak (kenar çubuğu açık kalır)
         // Sahne taşıma / döndürme: Esc bir adım geri alır (eksen → seçimler → araç). preventDefault: kenar çubuğu açık kalsın.
         if (st.panelMoveMode) {
           e.preventDefault();
@@ -5292,6 +5295,8 @@ const Scene: React.FC = () => {
         }
         // Çekmece atölyesi: gövde seçili kalır (sahnede başka bir şey yok); Esc yalnız seçili parçayı bırakır.
         if (st.drawerEdit) { e.preventDefault(); st.setSelectedPanelRow(null); return; }
+        // Kenar çubuğunda açık bir alt seviye (satır kartı, kütüphane düzenleyicisi …): Esc önce bir üst seviyeye döner — gövde seçili kalır.
+        if (sidebarNavBack()) { e.preventDefault(); return; }
         selectShape(null); exitIsolation();
       } else if ((e.ctrlKey || e.metaKey) && e.key === 'g') {
         e.preventDefault();

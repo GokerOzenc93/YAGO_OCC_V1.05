@@ -17,7 +17,7 @@ import { Canvas } from '@react-three/fiber';
 import { OrbitControls } from '@react-three/drei';
 import { ArrowLeft, BookOpen, Check, ChevronRight, Copy, Lock, Minus, MoveHorizontal, MoveVertical, Pencil, Pin, Plus, RotateCcw, Star, Trash2, Unlock, X } from 'lucide-react';
 import { type DoorGroup, type GapSpec, type Hinge, type HingeFit, type HingeKind, type HingeLayoutMode, type HingePlate, type HingeRange, type HingeSet, useAppStore, useStoreFields } from '../store';
-import { Icon, UI_FONT, useEscapeOwner } from './Ui';
+import { Icon, UI_FONT, useEscapeOwner, EditorBar, NavLevel } from './Ui';
 import { CardAction, QbNum, QbSection, QbSwitch, unitTxt } from './Assembly';
 import { fmt1, parseNum, stop } from './PanelSchematics';
 import { MetalMat, type MetalKind } from './Scene';
@@ -124,7 +124,7 @@ function ChipNum({ value, onCommit, w, min, max, signed, title }: { value: numbe
     if (Math.abs(c - value) > 1e-6) onCommit(c);
   };
   return (
-    <input type="text" inputMode="decimal" title={title} value={draft ?? `${signed && value > 0 ? '+' : ''}${fmt1(value)}`} onChange={e => setDraft(e.target.value)} onBlur={commit}
+    <input type="text" inputMode="decimal" data-commit title={title} value={draft ?? `${signed && value > 0 ? '+' : ''}${fmt1(value)}`} onChange={e => setDraft(e.target.value)} onBlur={commit}
       onFocus={e => e.target.select()} onKeyDown={e => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); if (e.key === 'Escape') setDraft(null); }} onClick={stop}
       className="yago-field yago-chip-num" style={{ width: w, minWidth: 0, flexShrink: 0, border: 'none', outline: 'none' }} />
   );
@@ -503,31 +503,30 @@ function PlateCards({ value, onPick }: { value: HingePlate; onPick: (p: HingePla
     </div>
   );
 }
-const HEAD_BTN = 'shrink-0 h-[28px] px-2.5 rounded-[7px] text-[12px] font-medium text-stone-600 hover:text-stone-900 hover:bg-[#e9e4dc]';
-const SAVE_BTN = 'shrink-0 h-[28px] px-3 rounded-[7px] flex items-center gap-1.5 text-[12px] font-semibold bg-[#ea580c] hover:bg-[#c2410c] text-white shadow-[0_1px_2px_rgba(194,65,12,0.3)]';
-const NAME_INPUT = 'min-w-0 flex-1 h-[30px] rounded-[7px] bg-white ring-1 ring-[#ddd6cc] focus:ring-[#ea580c] outline-none px-2 text-[12.5px] font-semibold text-stone-900';
 const SEG = (on: boolean) => `h-[24px] px-2.5 rounded-[6px] text-[11px] font-semibold transition-colors ${on ? 'bg-[#292524] text-white' : 'text-stone-600 hover:text-stone-900 hover:bg-[#ece7e0]'}`;
 
 function HingeEditor({ draft, setDraft, onSave, onCancel }: { draft: Hinge; setDraft: (h: Hinge) => void; onSave: () => void; onCancel: () => void }) {
   const [hint, setHint] = useState<string | null>(null), [kinds, setKinds] = useState(false), [holes, setHoles] = useState(false), [soft, setSoft] = useState(true);
   const set = (p: Partial<Hinge>) => setDraft({ ...draft, ...p }), cell = { hint, onHint: setHint };
   return (
-    <div className="px-1.5 pt-1.5 pb-2 flex flex-col gap-1.5" style={{ fontFamily: UI_FONT }} data-hinge-editor>
-      <QbSection title="Hinge" sub={HINGE_KIND_LABEL[draft.kind]} trailing={<div className="flex items-center gap-1">
-        <button type="button" className={HEAD_BTN} onClick={e => { stop(e); onCancel(); }}>Cancel</button>
-        <button type="button" className={SAVE_BTN} data-hinge-save onClick={e => { stop(e); onSave(); }}><Check size={13} strokeWidth={2.6} />Save</button>
-      </div>}>
+    <div className="px-1.5 pt-1.5 pb-2 flex flex-col gap-1.5" style={{ fontFamily: UI_FONT }} data-hinge-editor data-editor-scope>
+      <EditorBar kind="Hinge" name={draft.name} placeholder={HINGE_KIND_LABEL[draft.kind]} onName={v => set({ name: v })} draft={draft} nameData="hinge-name"
+        onSave={onSave} onDiscard={onCancel} saveTitle="Save the hinge to the library and close"
+        extra={<div className="grid grid-cols-[132px_minmax(0,1fr)] gap-1">
+          <label className="yago-cell h-[28px] pl-2 pr-1 flex items-center gap-1.5" title="Maker of the hinge — the hinge list can be filtered by it">
+            <span className="yago-label shrink-0">Brand</span>
+            <input value={draft.brand ?? ''} onChange={e => set({ brand: e.target.value || undefined })} onClick={stop} placeholder="—" spellCheck={false} list="yago-hinge-brands"
+              className="yago-field yago-field-text" style={{ flex: 1, minWidth: 0, width: 'auto' }} data-hinge-brand />
+          </label>
+          <datalist id="yago-hinge-brands">{HINGE_BRANDS.map(b => <option key={b} value={b} />)}</datalist>
+          <label className="yago-cell h-[28px] pl-2 pr-1 flex items-center gap-1.5" title="The maker's order number / part number">
+            <span className="yago-label shrink-0">Code</span>
+            <input value={draft.code ?? ''} onChange={e => set({ code: e.target.value || undefined })} onClick={stop} placeholder="—" spellCheck={false}
+              className="yago-field yago-field-text" style={{ flex: 1, minWidth: 0, width: 'auto' }} data-hinge-code />
+          </label>
+        </div>} />
+      <QbSection title="Type" sub={HINGE_KIND_LABEL[draft.kind]}>
         <div className="flex flex-col gap-1.5">
-          <div className="flex items-center gap-1.5">
-            <input value={draft.name} onChange={e => set({ name: e.target.value })} onClick={stop} placeholder="Name" spellCheck={false} className={NAME_INPUT} data-hinge-name />
-          </div>
-          <div className="flex items-center gap-1.5">
-            <input value={draft.brand ?? ''} onChange={e => set({ brand: e.target.value || undefined })} onClick={stop} placeholder="Brand" spellCheck={false} list="yago-hinge-brands"
-              className={`${NAME_INPUT} !flex-none w-[132px]`} data-hinge-brand title="Maker of the hinge — the hinge list can be filtered by it" />
-            <datalist id="yago-hinge-brands">{HINGE_BRANDS.map(b => <option key={b} value={b} />)}</datalist>
-            <input value={draft.code ?? ''} onChange={e => set({ code: e.target.value || undefined })} onClick={stop} placeholder="Product code" spellCheck={false}
-              className={NAME_INPUT} data-hinge-code title="The maker's order number / part number" />
-          </div>
           {draft.note && <div className="flex items-start gap-1.5 rounded-[8px] bg-[#f6f3ee] ring-1 ring-[#ece6dc] px-2 py-1.5 text-[10.5px] leading-[1.35] text-stone-600" data-hinge-note>
             <BookOpen size={12} strokeWidth={2} className="shrink-0 mt-[1px] text-stone-400" /><span>{draft.note}</span></div>}
           {/* Tür: seçili olan tek satırda; "Change" yedi türü açar (tür değişince o türün tipik ölçüleri gelir). */}
@@ -599,6 +598,7 @@ export function HingesPanel() {
   const showKinds = picking || !hinges.length;
   return (
     <div className="px-1.5 pt-1.5 pb-2 flex flex-col gap-1.5" style={{ fontFamily: UI_FONT }} data-hinges>
+      {picking && <NavLevel tab="accessories" depth={1} label="New hinge — choose its type" onBack={() => setPicking(false)} />}
       <QbSection title="Hinges" sub={hinges.length ? 'the hinge itself: its holes in the door and in the cabinet' : undefined}
         trailing={hinges.length ? <CardAction compact icon={picking ? ArrowLeft : Plus} label={picking ? 'Back' : 'New'} title={picking ? 'Back to the list' : 'New hinge'} onClick={() => setPicking(x => !x)} /> : null}>
         {showKinds ? (
@@ -703,20 +703,17 @@ function HingeSetEditor({ draft, setDraft, onSave, onCancel }: { draft: HingeSet
   // Tahtadaki kapak, önizleme boyu aralığın üst sınırındayken tam boy çizilir; boy küçüldükçe kısalır (en çok %55'e kadar — çipler sığsın).
   const BOARD_SET = 348, boardTop = sel.upTo > 0 ? sel.upTo : Math.max(ref, from + 800);
   return (
-    <div className="px-1.5 pt-1.5 pb-2 flex flex-col gap-1.5" style={{ fontFamily: UI_FONT }} data-hinge-set-editor>
-      <QbSection title="Hinge set" sub="one set of rules for hanging doors" trailing={<div className="flex items-center gap-1">
-        <button type="button" className={HEAD_BTN} onClick={e => { stop(e); onCancel(); }}>Cancel</button>
-        <button type="button" className={SAVE_BTN} data-hinge-set-save onClick={e => { stop(e); onSave(); }}><Check size={13} strokeWidth={2.6} />Save</button>
-      </div>}>
-        <div className="flex items-center gap-1.5">
-          <input value={draft.name} onChange={e => set({ name: e.target.value })} onClick={stop} placeholder="Name" spellCheck={false} className={NAME_INPUT} data-hinge-set-name />
+    <div className="px-1.5 pt-1.5 pb-2 flex flex-col gap-1.5" style={{ fontFamily: UI_FONT }} data-hinge-set-editor data-editor-scope>
+      <EditorBar kind="Hinge set" name={draft.name} placeholder="Hinge set" onName={v => set({ name: v })} draft={draft} nameData="hinge-set-name"
+        onSave={onSave} onDiscard={onCancel} saveTitle="Save the hinge set and close"
+        extra={<div className="flex items-center gap-2 min-w-0">
           <button type="button" aria-pressed={!!draft.isDefault} data-hinge-set-default onClick={e => { stop(e); set({ isDefault: !draft.isDefault }); }}
             title="The default set: every new door gets its hinges from it by itself. Only one set is the default."
-            className={`shrink-0 h-[30px] px-2.5 rounded-[7px] flex items-center gap-1.5 text-[11.5px] font-semibold ${draft.isDefault ? 'bg-[#fff4ec] text-[#9a3412] ring-1 ring-orange-300' : 'bg-white text-stone-600 ring-1 ring-[#ddd6cc] hover:ring-[#c4bcb0]'}`}>
+            className={`shrink-0 h-[28px] px-2.5 rounded-[7px] flex items-center gap-1.5 text-[11.5px] font-semibold ${draft.isDefault ? 'bg-[#fff4ec] text-[#9a3412] ring-1 ring-orange-300' : 'bg-white text-stone-600 ring-1 ring-[#ddd6cc] hover:ring-[#c4bcb0]'}`}>
             <Star size={13} strokeWidth={2} fill={draft.isDefault ? '#ea580c' : 'none'} className={draft.isDefault ? 'text-[#ea580c]' : ''} />{draft.isDefault ? 'Comes with new doors' : 'Make default'}
           </button>
-        </div>
-      </QbSection>
+          <span className="yago-hint truncate">one set of rules for hanging doors</span>
+        </div>} />
       <QbSection title="1 · Which hinge" sub="for each way a door can sit">
         <div className="flex flex-col gap-1">
           {HINGE_KINDS.map(k => {
