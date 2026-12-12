@@ -3462,7 +3462,7 @@ function useScrollIntoView(rows: React.MutableRefObject<Map<number | string, HTM
 
 export function AssemblyPanel({ drawerStep: DrawerStep, hingeStep: HingeStep }: {
   /** Kapak kartının çekmece adımı (Accessories.DrawerDoorStep): şemayı sarar, kartın sağında çekmece panelini açar. Döngüsel içe aktarma olmasın diye dışarıdan verilir. */
-  drawerStep?: React.ComponentType<{ group: DoorGroup; children: React.ReactNode }>;
+  drawerStep?: React.ComponentType<{ group: DoorGroup; label?: string; children: React.ReactNode }>;
   /** Kapak kartının menteşe adımı (Hinges.HingeDoorStep): şemanın üstüne menteşe şeridini koyar, kartın sağında menteşe panelini açar. */
   hingeStep?: React.ComponentType<{ group: DoorGroup; label?: string; children: React.ReactNode }>;
 } = {}) {
@@ -4390,7 +4390,7 @@ export function AssemblyPanel({ drawerStep: DrawerStep, hingeStep: HingeStep }: 
             onJointOverlay={(sid, k, vfId, a) => { void setDoorJointOverlay(g.id, sid, k, vfId, a); }}
             onPathClick={rg.onPathClick} />
             );
-            const withDrawers = DrawerStep ? <DrawerStep group={g}>{schem}</DrawerStep> : schem;
+            const withDrawers = DrawerStep ? <DrawerStep group={g} label={label}>{schem}</DrawerStep> : schem;
             // MENTEŞE: şemanın üstünde tek satırlık şerit (set · adet); "Details" kartın sağında menteşe panelini açar.
             return HingeStep ? <HingeStep group={g} label={label}>{withDrawers}</HingeStep> : withDrawers;
           })()}

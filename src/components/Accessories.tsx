@@ -15,7 +15,7 @@ import {
   type DrawerBoxConfig, type DrawerBoxKind, type DrawerBoxType, type DrawerBottomRel, type DrawerCornerKey, type DrawerEdit, type DrawerSlot, DRAWER_BOX_DEFAULTS,
   type DrawerRail, type DrawerRailType, type RailHole, type RailFrontHole, type RailSize, RAIL_LENGTHS, RAIL_LENGTHS_MORE, DRAWER_RAIL_DEFAULTS, type DoorGroup, type DrawerFit, railBoxType,
 } from '../store';
-import { UI_FONT, useEscapeOwner, EditorBar, NavLevel } from './Ui';
+import { Icon, UI_FONT, useEscapeOwner, EditorBar, NavLevel } from './Ui';
 import { type AxisDir, type Vec3, round1, standardLegRules } from './Geometry';
 import {
   ACCESSORY_ACCEPT, HOLE_AXES, HOLE_DEFAULTS, LAYER_DEFAULT_COLOR, type LegAssemblyPart, type LegHoleAt, type SnapPoint, accessoryGeometryNow, assemblyFootprint, axisVecOf,
@@ -50,7 +50,7 @@ import {
   setDrawerSlotThickness, setDrawerType, type DrawerPartTool, activeDrawerTool, toggleDrawerTool,
   drawerBottomEdges, drawerBottomGrooved, drawerBoxDepthOf, drawerDoorDepth, setDrawerBottomRel, setDrawerDoor, isDrawerOverlayStep,
   RAIL_TYPE_LABEL, RAIL_TYPE_SUB, applyDrawerFix, railBrandOf, searchFold, deleteDrawerRail, setDefaultDrawerRail, drawerSideScene, duplicateDrawerRail, setFitBoxRise, setFitBoxHeight, setFitMaxLength, pickFitBox, discardDrawerFit,
-  drawerSamplesNeeded, ensureDrawerSamples, setFitPicks, fitAnchor, fitFrontsOf, fitPlanOf,
+  drawerSamplesNeeded, ensureDrawerSamples, setFitPicks, fitAnchor, fitFrontsOf, fitPlanOf, pickDrawerFront, solveDrawerUnit,
   newDrawerRail, newRailHole, newRailSize, nextRailHole, normalizeRail, pickFitRail, placeDrawers, railSummary,
   railWithType, saveDrawerRail, solveDrawerFit,
   type RailPt, type RailSectionPart, RAIL_METAL_SEAT, RAIL_METAL_SIDE_H, railSeated, RAIL_SHEET, railFixedBoxH, railSideY0, railDoorHoles, railThin, railExtras, railPartSpan, railCarrierX, railHoleOn, railHolesFor, railPartGeometry, railRuleOn, railSection,
@@ -59,7 +59,7 @@ import {
 import { MetalMat, SceneDim, ViewCube } from './Scene';
 import { useDraft as useSketch } from './Draft';
 import { syncPlinthSetsUsingPreset } from './PlinthService';
-import { DrawerSideSchematic, type DrawerSideAlign, fmt1, stop } from './PanelSchematics';
+import { DrawerSideSchematic, fmt1, stop } from './PanelSchematics';
 import { createPortal } from 'react-dom';
 import { HingeSetsPanel, HingesPanel } from './Hinges';
 
@@ -5685,8 +5685,9 @@ function FitSelect({ step, label, options, value, open, onOpen, onPick, empty, m
     </div>
   );
 }
-export function DrawerDoorStep({ group, children }: { group: DoorGroup; children: React.ReactNode }) {
+export function DrawerDoorStep({ group, label, children }: { group: DoorGroup; label?: string; children: React.ReactNode }) {
   const { drawerFit, drawerRails, drawerBoxes } = useStoreFields('drawerFit', 'drawerRails', 'drawerBoxes');
+  useStoreFields('drawerUnits', 'shapes', 'doorGroups');
   const fit = drawerFit?.groupId === group.id ? drawerFit : null;
   const anchor = useRef<HTMLDivElement>(null);
   useEscapeOwner('drawer-fit', !!fit);
@@ -5708,7 +5709,34 @@ export function DrawerDoorStep({ group, children }: { group: DoorGroup; children
   const [held, setHeld] = useState<DrawerFit | null>(fit);
   useEffect(() => { if (fit) { setHeld(fit); return; } const t = window.setTimeout(() => setHeld(null), PANEL_MS); return () => window.clearTimeout(t); }, [fit]);
   const shown = fit ?? held;
-  return <><div ref={anchor}>{children}</div>{shown && createPortal(<DrawerPanel fit={shown} open={!!fit} anchor={anchor} />, document.body)}</>;
+  // ÇEKMECE ŞERİDİ (menteşe şeridinin eşi): çekmece kapağı varsa şemanın üstünde tek satır — kaçı yerleşmiş · ray · sığmayan; "Details"
+  // çekmece panelini DOĞRUDAN açar (kapağın bloğu seçili). Önizlemedeki kapakların üstünde rozet yok: kapağın arkasında kasa çizilir.
+  const fronts = fitFrontsOf({ shapeId: group.shapeId, groupId: group.id, label });
+  const fitted = fronts.filter(f => f.unit), bad = fitted.filter(f => !solveDrawerUnit(f.unit!).ok).length;
+  const railIds = [...new Set(fitted.map(f => f.unit!.railId))], rail = railIds.length === 1 ? drawerRails.find(r => r.id === railIds[0]) : undefined;
+  const railTxt = rail ? railBrandOf(rail.name).model : railIds.length > 1 ? `${railIds.length} rails` : '';
+  const open = () => { if (fit) useAppStore.getState().setDrawerFit(null); else if (fronts[0]) pickDrawerFront(group.shapeId, group.id, fronts[0].leafId, false, label); };
+  return <>
+    {fronts.length > 0 && (
+      <div className={`mb-1.5 h-[34px] rounded-[9px] pl-2 pr-1 flex items-center gap-2 transition-shadow ${fit ? 'bg-[#fff7f0] ring-[1.5px] ring-[#ea580c]' : 'bg-white ring-1 ring-[#e3ddd4]'}`} data-drawer-bar={group.id}>
+        <Icon name="drawer-box" size={16} className="shrink-0 text-stone-600" />
+        <span className="yago-section shrink-0">Drawers</span>
+        <span className="min-w-0 flex-1 truncate text-[11.5px] text-stone-700 tabular-nums" data-drawer-bar-text
+          title={fitted.length ? `${fitted.length} of ${fronts.length} drawer fronts have rails and a box${rail ? ` — ${rail.name}` : ''}` : 'No drawer is fitted behind these fronts yet'}>
+          {fitted.length === 0 ? <span className="text-stone-400">not fitted yet</span> : <>
+            {fitted.length} of {fronts.length} fitted{railTxt ? ` · ${railTxt}` : ''}
+          </>}
+        </span>
+        {bad > 0 && <span className="shrink-0 h-[20px] px-1.5 rounded-full bg-red-50 text-red-700 text-[10.5px] font-semibold flex items-center" title="Some drawers do not fit — open Details to see why" data-drawer-bar-bad>! {bad}</span>}
+        <button type="button" data-drawer-open aria-pressed={!!fit} onClick={e => { e.stopPropagation(); open(); }}
+          title={fit ? 'Close the drawer panel' : 'Open the drawer panel beside this card: rails, boxes and their heights, with the side view'}
+          className={`shrink-0 h-[26px] pl-2.5 pr-1.5 rounded-[7px] flex items-center gap-0.5 text-[11.5px] font-semibold transition-colors ${fit ? 'bg-[#ea580c] text-white' : 'bg-[#6b6258] text-white hover:bg-[#5c544b]'}`}>
+          {fit ? 'Close' : 'Details'}<ChevronRight size={13} strokeWidth={2.4} className={fit ? 'rotate-180' : ''} />
+        </button>
+      </div>
+    )}
+    <div ref={anchor}>{children}</div>{shown && createPortal(<DrawerPanel fit={shown} open={!!fit} anchor={anchor} />, document.body)}
+  </>;
 }
 /** Ön görünüşü kaydıran ilk ata (kenar çubuğunun listesi). */
 function scrollParentOf(el: HTMLElement | null): HTMLElement | null {
@@ -5817,11 +5845,6 @@ function DrawerPanel({ fit, open, anchor }: { fit: DrawerFit; open: boolean; anc
   const W = Math.max(200, Math.min(900, L.vw - L.left - 4, Math.max(460, sideNeed + 2 * PADX)));
   // Seçim şeridi yan görünüşün hemen üstünde (ön görünüşün başladığı yerin hemen üstü); yer yoksa başlığın altına yapışır, yan görünüş aşağı kayar.
   const optTop = Math.max(L.headH + 8, prevTop - 8 - optH), sideTop = Math.max(prevTop, optTop + optH + 8), sideH = Math.max(200, L.prevH);
-  const d0 = side?.doors[0], d1 = side?.doors[side.doors.length - 1];
-  const align: DrawerSideAlign | null = side && d0 && d1 && L.a && L.b ? {
-    aY: L.a[0] - L.top - sideTop, aV: L.a[1] ? d0.y1 : (d0.y0 + d0.y1) / 2,
-    bY: L.b[0] - L.top - sideTop, bV: L.b[1] ? d1.y0 : (d1.y0 + d1.y1) / 2,
-  } : null;
   // Raylar markaya göre gruplanır (adın başından): listede marka başlığı, satırda marka adı çıkarılmış model adı.
   const railOpts: FitOption[] = drawerRails.map(r => { const b = railBrandOf(r.name); const full = /full|tam|çift/i.test(r.name), part = /partial|single|kısmi|tek/i.test(r.name);
     return { id: r.id, name: b.model, group: b.brand, sub: `${r.isDefault ? '★ default · ' : ''}${RAIL_TYPE_LABEL[r.type]} · ${railSummary(r).split(' · ')[0]}`, art: <RailTypeArt type={r.type} />,
@@ -5921,7 +5944,7 @@ function DrawerPanel({ fit, open, anchor }: { fit: DrawerFit; open: boolean; anc
           </div>
           {/* YAN GÖRÜNÜŞ — kapak kartının ön görünüşüyle tam hizada */}
           <div className="absolute" style={{ left: PADX, right: PADX, top: sideTop - L.headH, height: sideH }}>
-            {side ? <DrawerSideSchematic scene={side} height={sideH} align={align} hint={hint} onHint={setHint} onPickDrawer={(k, add) => setFitPicks(k, add)}
+            {side ? <DrawerSideSchematic scene={side} height={sideH} hint={hint} onHint={setHint} onPickDrawer={(k, add) => setFitPicks(k, add)}
               onEditA={setFitBoxRise} onEditB={setFitBoxHeight}
               onDepth={(k, v) => { if (!side.drawers.find(d => d.key === k)?.picked) setFitPicks(k, false); setFitMaxLength(v); }} onFix={applyDrawerFix} />
               : <div className="h-full rounded-[10px] ring-1 ring-[#e3ddd4] bg-[#faf8f5] flex items-center justify-center text-[12px] text-stone-500">No drawer front in this door.</div>}
