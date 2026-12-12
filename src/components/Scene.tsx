@@ -2330,7 +2330,7 @@ function ConnectorParts({ shape, xray }: { shape: { id: string }; xray: boolean 
         const g = accessoryGeometryNow(it.modelId), layer = accessoryLayers.find(l => l.id === it.layerId);
         // "Metal" katmanındaki parça (kam, mil, vida) öteki donanımla aynı çelik görünümde; plastik gövde katmanının renginde, mat.
         return g ? (
-          <mesh key={it.key} geometry={g.geo} position={it.pos} quaternion={it.quat} raycast={noRaycast} castShadow={!xray}>
+          <mesh key={it.key} geometry={g.geo} position={it.pos} quaternion={it.quat} scale={it.scale ?? [1, 1, 1]} raycast={noRaycast} castShadow={!xray}>
             {layer && /metal|steel|zinc|nickel/i.test(layer.name)
               ? <MetalMat kind="satin" transparent={xray} opacity={xray ? 0.5 : 1} />
               : <meshStandardMaterial color={layer?.color ?? LAYER_DEFAULT_COLOR} metalness={0.05} roughness={0.62} transparent={xray} opacity={xray ? 0.5 : 1} />}

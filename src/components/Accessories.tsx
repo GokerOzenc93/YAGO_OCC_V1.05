@@ -26,7 +26,7 @@ import {
 import {
   ApplyBtn, CARD_BODY, CARD_BODY_STYLE, CardAction, ExitBtn, FIELD_INPUT, LegLayoutCells, LegLayoutDiagram, QB_CELL_ROW, QbNum, QbSection, QbSelect,
   FieldBox, QbSwitch, ROW_SEL_BAR, ROW_SEL_HEAD, ReadCell, ReadValue, RowCells, RowChevron, SECTION_LABEL, type SegItem, Segmented, SelectBox, rectLegPoints, rowCardClass,
-  unitTxt, BandMark, ConnMark, ConnGlyph, EdgeRuleTable, type EdgeRuleRow,
+  unitTxt, BandMark, ConnMark, ConnGlyph, ClearanceRow, EdgeRuleTable, type EdgeRuleRow,
   PanelSteps, type StepEdit, hintCells,
 } from './Assembly';
 import {
@@ -40,6 +40,7 @@ import {
   allPanelTypes, baseTypeOf, clearPanelRules, copiesOf, copyPanelRules, deletePanelType, duplicatePanelType, isTypeCopy, liveType, panelRuleSummary, panelTypeUseCount,
   renamePanelType, setTypeFlip, typeFlipOf, clearNotchRules, notchRulesOf, setNotchGroup, edgeKeyLabel, edgeKeyOf, edgeKeyRole, isNotchKey,
   PLANE_EDGES, panelOrientation, panelTypeChoice, setVfPanelType,
+  isAdjustableShelfType, typeClearanceOf, setTypeClearance,
 } from './ConnectorService';
 import {
   DRAWER_TYPE_LABEL, DRAWER_TYPE_SUB, closeDrawerWorkshop,
@@ -2786,6 +2787,16 @@ function PanelRulesPanel({ onEditLayout }: { /** seti Connector layout bölümü
           )}
           <EdgeRuleTable type={sel} plane={plane} rows={rows} cur={cur} onPick={pickEdge} onHover={setHover} all={!part.notchOnly} />
         </div>
+        {/* HAREKETLİ RAF: rolün varsayılan boşlukları — yeni hareketli raflar bununla gelir (yerleştirirken / grup kartında değişir). */}
+        {isAdjustableShelfType(sel) && !part.notchOnly && (
+          <div className="border-t border-[#eee9e1] pl-3 pr-2 py-2 flex flex-col gap-1" data-role-clearance>
+            <div className="flex items-center gap-2 min-w-0">
+              <span className={RULE_LABEL}>Shelf gaps</span>
+              <span className="yago-hint truncate">every new {def.label} starts with these</span>
+            </div>
+            <ClearanceRow value={typeClearanceOf(sel, cfg)} onChange={patch => { void setTypeClearance(sel, patch); }} />
+          </div>
+        )}
         {/* Seçili kenarın bağlayıcı yerleri (grubun varsayılan setinden; tek panel Assembly'de başka set seçebilir) */}
         {cur && curRule?.group && (
           <div className="border-t border-[#eee9e1] pl-3 pr-2 py-2 flex flex-col gap-1.5" data-edge-card={cur}>

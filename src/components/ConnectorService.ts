@@ -19,7 +19,7 @@ import {
   type EdgeConnectorRule, type NotchEdgeRule, type LayoutKind, type LayoutLine, type LayoutPoint, type LegacyEdgeRule, type LegacyLayout, type PanelEdgeDir, type PanelGroup, type PanelSurface,
   type PanelSurfaceRule, type PanelTypeConfig, type PanelTypeId, type PanelTypeRule, type Shape, type VirtualFace, panelOfVf, requestRebuild, shapeById, useAppStore,
   type BasePanelTypeId, type PanelTypeCopy, type PinRow,
-  vfOfPanel, type BandTypeId, type EdgeBandConfig, type EdgeBandRule, DEFAULT_EDGE_BANDS, DEFAULT_PIN_ROW,
+  vfOfPanel, type BandTypeId, type EdgeBandConfig, type EdgeBandRule, DEFAULT_EDGE_BANDS, DEFAULT_PIN_ROW, type ShelfClearance, DEFAULT_SHELF_CLEARANCE,
 } from '../store';
 import { type Vec3, genId, getFacesAndGroups, largestFaceNormal, localBboxOf, outlineGeometry, panelHasRotation, round1, isFaceKind, roleOfNormal, vdot } from './Geometry';
 import { type ToolSpec } from './CutWorker';
@@ -709,8 +709,25 @@ export function setNotchGroup(type: PanelTypeId, edge: PanelEdgeDir, group: Conn
   const cfg = useAppStore.getState().panelTypeConfig, rule = typeRuleOf(type, cfg), notch = { ...rule.notch }, cur = notch[edge];
   const flip = flipFace ?? (cur?.group ? !!cur.flipFace : rulesIn(rule.edges, edge)[0] ? !!rulesIn(rule.edges, edge)[0].flipFace : typeFlipOf(type, cfg) === true);
   if (group === undefined) delete notch[edge]; else notch[edge] = group ? { group, ...(flip ? { flipFace: true } : {}) } : {};
-  const next: PanelTypeRule = { edges: rule.edges ?? {}, ...(Object.keys(notch).length ? { notch } : {}) };
+  const { notch: _drop, ...rest } = rule; void _drop;
+  const next: PanelTypeRule = { ...rest, edges: rule.edges ?? {}, ...(Object.keys(notch).length ? { notch } : {}) };
   return savePanelTypeConfig({ ...cfg, rules: { ...cfg.rules, [type]: next } });
+}
+/** HAREKETLİ RAF rolünün varsayılan boşlukları: rolün kaydı, kopyada tabanınki, o da yoksa yerleşik varsayılan. */
+export function typeClearanceOf(type: PanelTypeId, cfg: PanelTypeConfig = useAppStore.getState().panelTypeConfig): ShelfClearance {
+  return cfg.rules?.[type]?.clearance ?? cfg.rules?.[baseTypeOf(type)]?.clearance ?? DEFAULT_SHELF_CLEARANCE;
+}
+export function setTypeClearance(type: PanelTypeId, patch: Partial<ShelfClearance>): Promise<void> {
+  const cfg = useAppStore.getState().panelTypeConfig, rule = typeRuleOf(type, cfg);
+  const clearance = { ...typeClearanceOf(type, cfg), ...patch };
+  return savePanelTypeConfig({ ...cfg, rules: { ...cfg.rules, [type]: { ...rule, edges: rule.edges ?? {}, clearance } } });
+}
+/** Raf grubunun boşlukları: yalnız hareketli raf grubunda — grubun kaydı, yoksa rolünün varsayılanı. */
+export function groupClearanceOf(g: PanelGroup | undefined, st: St = useAppStore.getState()): ShelfClearance | null {
+  if (!g || g.kind !== 'shelf') return null;
+  const type = groupPanelType(g);
+  if (!isAdjustableShelfType(type)) return null;
+  return g.clearance ?? typeClearanceOf(type!, st.panelTypeConfig);
 }
 /** Yüzey kuralı: izinli listede yalnız YERLEŞİK tipler saklanır (kopyalar tabanlarını izler); varsayılan kopya olabilir. */
 export function setSurfaceRule(surface: PanelSurface, rule: PanelSurfaceRule): Promise<void> {
@@ -1117,14 +1134,16 @@ export function bodyJoints(bodyId: string, st: St = useAppStore.getState()): Pan
       // Kalınlık ekseni: VF normali (dar şeritte en küçük ölçü kalınlık olmayabilir); belirsizse en küçük ölçü.
       const na = vf.normal.map(Math.abs), byN = na.indexOf(Math.max(...na));
       const thin = na[byN] > 0.9 ? byN : info.size.indexOf(Math.min(...info.size));
-      return { p, vf, info, thin, geo: geo!, uuid: geo!.uuid, type: panelTypeOf(vf, st), back: !!vf.backGroupId };
+      // Hareketli rafın yan boşluğu: rafın ucu yan panele bu kadar uzaktan da birleşir (bkz. A döngüsü).
+      const gap = groupClearanceOf(groupOfVf(vf, st), st)?.side ?? 0;
+      return { p, vf, info, thin, geo: geo!, uuid: geo!.uuid, type: panelTypeOf(vf, st), back: !!vf.backGroupId, gap };
     }).filter((x): x is NonNullable<typeof x> => !!x);
   // Arkalık kanalları (panel başına bir kez): kanal açılan birleşime bağlayıcı atılmaz.
   const grooves = new Map<string, CavityBox[]>();
   const groovesOf = (p: Shape): CavityBox[] => grooves.get(p.id) ?? grooves.set(p.id, backGrooveCuttersFor(p)).get(p.id)!;
   // İmzada panelin elle set seçimi de var (setlerin içeriği ve varsayılanı `connectorLayouts` ile zaten imzada).
   const picks = (vf: VirtualFace) => `${CONNECTOR_GROUPS.map(g => panelSetPick(vf, g.key, st) ?? (panelSetPick(vf, g.key, st) === null ? '-' : '')).join('/')}/${panelFlipPick(vf, st) ?? ''}/${vf.connectorEdges ? JSON.stringify(vf.connectorEdges) : ''}`;
-  const sig = `${slabs.map(s => `${s.p.id}:${s.uuid}:${s.type}:${picks(s.vf)}`).join('|')}#${JSON.stringify(cfg.rules ?? {})}#${st.connectors.map(c => c.id).join(',')}#${JSON.stringify(st.connectorLayouts)}#${bodyFrontAxis(body, st).facing}#${JSON.stringify(bodyFaceRolesOf(body))}#${JSON.stringify(st.backGroups.filter(g => g.shapeId === bodyId))}`;
+  const sig = `${slabs.map(s => `${s.p.id}:${s.uuid}:${s.type}:${picks(s.vf)}:${s.gap}`).join('|')}#${JSON.stringify(cfg.rules ?? {})}#${st.connectors.map(c => c.id).join(',')}#${JSON.stringify(st.connectorLayouts)}#${bodyFrontAxis(body, st).facing}#${JSON.stringify(bodyFaceRolesOf(body))}#${JSON.stringify(st.backGroups.filter(g => g.shapeId === bodyId))}`;
   const hit = _jointCache.get(bodyId);
   if (hit && hit.sig === sig) {
     // Bağlayıcının içeriği (delik / model) değişmiş olabilir: nesne güncel listeden yeniden bağlanır.
@@ -1160,10 +1179,13 @@ export function bodyJoints(bodyId: string, st: St = useAppStore.getState()): Pan
         if (A === B || A.thin !== i) continue;
         const faceAt = s > 0 ? A.info.box.min.getComponent(i) : A.info.box.max.getComponent(i);
         // B'nin ucu kutu düzlemindedir; A'nın yüzü B'nin kutusunun İÇİNDEYSE (basamaklı uç: dil komşunun boşluğuna uzamış) o düzlemdeki uç yüzü.
-        let end = end0, c = c0, inner = false;
-        if (Math.abs(faceAt - c0) > 0.6) {
+        let end = end0, c = c0, inner = false, at = c0;
+        // YAN BOŞLUKLU hareketli raf: ucu A'nın yüzünden `gap` kadar geride — birleşir, çerçeve A'nın yüzüne alınır (delik / pim yüzde).
+        const gapped = B.gap > 0 && (faceAt - c0) * s > 0.6 && (faceAt - c0) * s <= B.gap + 0.6;
+        if (gapped) at = faceAt;
+        else if (Math.abs(faceAt - c0) > 0.6) {
           if (!(faceAt > B.info.box.min.getComponent(i) + 0.6 && faceAt < B.info.box.max.getComponent(i) - 0.6)) continue;
-          end = endRangeAt(B.geo, i, faceAt, s); c = faceAt; inner = true;
+          end = endRangeAt(B.geo, i, faceAt, s); c = faceAt; at = faceAt; inner = true;
         }
         const use = inner ? listN : list;
         if (end.n < 3 || !use.length) continue;
@@ -1187,7 +1209,7 @@ export function bodyJoints(bodyId: string, st: St = useAppStore.getState()): Pan
         if (aSign < 0) ivs.reverse();
         ivs.forEach((iv, n) => {
           const o: Vec3 = [0, 0, 0];
-          o[i] = c; o[B.thin] = (end.min[B.thin] + end.max[B.thin]) / 2; o[a] = aSign > 0 ? iv[0] : iv[1];
+          o[i] = at; o[B.thin] = (end.min[B.thin] + end.max[B.thin]) / 2; o[a] = aSign > 0 ? iv[0] : iv[1];
           const length = round1(iv[1] - iv[0]);
           for (const { rule, line, conn } of use) {
             if (!lineApplies(line, length)) continue;
@@ -1409,7 +1431,7 @@ export function connectorCutSig(panel: Shape, st: St = useAppStore.getState()): 
   const c = connectorCutsFor(panel, st);
   return c.holes.length || c.solids.length ? `${c.holes.map(h => h.key).join(';')}~${c.solids.map(s => s.key).join(';')}` : '';
 }
-export interface ConnPartInstance { key: string; modelId: string; layerId?: string | null; pos: Vec3; quat: [number, number, number, number] }
+export interface ConnPartInstance { key: string; modelId: string; layerId?: string | null; pos: Vec3; quat: [number, number, number, number]; /** aynalı (ConnPart.toStart) */ scale?: Vec3 }
 /** Gövdedeki bağlayıcı modelleri (sahne çizimi): her birleşim noktasında bağlayıcının modelleri, editördeki duruşuyla. */
 export function connectorPartInstances(bodyId: string, st: St = useAppStore.getState()): ConnPartInstance[] {
   const out: ConnPartInstance[] = [], up = new THREE.Vector3(0, 1, 0);
@@ -1424,7 +1446,9 @@ export function connectorPartInstances(bodyId: string, st: St = useAppStore.getS
       const q = new THREE.Quaternion().setFromUnitVectors(up, new THREE.Vector3(...rep).multiplyScalar(part.flip ? -1 : 1))
         .multiply(new THREE.Quaternion().setFromAxisAngle(up, (part.spin * Math.PI) / 180)).premultiply(frame);
       const p = new THREE.Vector3(...sp.pos).addScaledVector(n, -part.inset);
-      out.push({ key: `${j.key}#${k}:${part.id}`, modelId: part.modelId, layerId: part.layerId, pos: [p.x, p.y, p.z], quat: [q.x, q.y, q.z, q.w] });
+      // Önden kavrayan parça: yerel +Z birleşimin SONUNA bakmalı (−Z ucu öne); ters dönen çerçevede Z aynalanır.
+      const mirror = !!part.toStart && new THREE.Vector3(0, 0, 1).applyQuaternion(q).dot(new THREE.Vector3(...j.along)) < 0;
+      out.push({ key: `${j.key}#${k}:${part.id}`, modelId: part.modelId, layerId: part.layerId, pos: [p.x, p.y, p.z], quat: [q.x, q.y, q.z, q.w], ...(mirror ? { scale: [1, 1, -1] as Vec3 } : {}) });
     }));
   }
   return out;
@@ -1589,7 +1613,7 @@ export async function seedConnectorSample(): Promise<void> {
    bütün parçaları B YÜZÜ çerçevesinde durur (flanş kapanınca hep birlikte yükselirler); Minifix mili ve vida A yüzünden, kalınlığın ortasından.
    Her bağlayıcının bir DİZİLİM SETİ de gelir. Kimlikler sabit (`conn-cat-…`, `lay-cat-…`, `acc-cat-…`): silinen geri gelmez, elle değiştirilen
    (`updatedAt`) ezilmez, dokunulmamış kayıt katalog sürümüyle tazelenir (menteşe / ray kataloglarıyla aynı düzen). */
-type CatModel = { kind: 'metal' | 'plastic'; surface: ConnSurface; along: number; across: number; inset: number; fromFace?: boolean };
+type CatModel = { kind: 'metal' | 'plastic'; surface: ConnSurface; along: number; across: number; inset: number; fromFace?: boolean; toStart?: boolean };
 const CAT_MODELS: Record<string, CatModel> = {
   'minifix-cam': { kind: 'metal', surface: 'bFace', along: 0, across: 34, inset: 12 },
   'minifix-bolt': { kind: 'metal', surface: 'aFace', along: 0, across: 0, inset: 10 },
@@ -1621,7 +1645,9 @@ const CAT_MODELS: Record<string, CatModel> = {
   // kutu ortasından eksene uzaklığı) · inset = A yüzünden içerideki sap boyu (içe aktarma modeli kutusunun ortasına taşır).
   pin: { kind: 'metal', surface: 'aFace', along: 0, across: -3, inset: 9, fromFace: true },
   'pin-glass': { kind: 'plastic', surface: 'aFace', along: 0, across: -4, inset: 9, fromFace: true },
-  'pin-cuff': { kind: 'metal', surface: 'aFace', along: 0, across: -15.39, inset: 9, fromFace: true },
+  // Önden kavrayan kanca: model ters çevrilerek paketlendi (ayak YUKARI, rafın önünü sarar, üst dili rafın üstüne biner — 18 mm raf); mil ekseni
+  // modelin kutu ortasından 1.49 geride (along), kutu ortası milin 5.49 altında. Sol / sağ yanda aynalanır (toStart).
+  'pin-cuff-front': { kind: 'metal', surface: 'aFace', along: -1.49, across: 5.49, inset: 9, fromFace: true, toStart: true },
   'pin-nail': { kind: 'plastic', surface: 'aFace', along: 0, across: -4, inset: 12, fromFace: true },
   'pin-peg': { kind: 'plastic', surface: 'aFace', along: 0, across: -2.75, inset: 9, fromFace: true },
   'pin-seat': { kind: 'plastic', surface: 'aFace', along: 0, across: -4.25, inset: 9, fromFace: true },
@@ -1636,6 +1662,8 @@ interface CatConnector {
   arr: 'minifix' | 'cabineo';
   /** Set grubu (varsayılan sabit) · `def` = grubunun varsayılan seti olarak gelir (grupta başka yıldızlı set yoksa). */
   group?: ConnectorGroup; def?: boolean;
+  /** Kendi seti dizilim dosyasından değil buradan (ör. önden kavrayan kanca: önde kanca, arkada düz pim). */
+  lines?: (connectorId: string) => LayoutLine[];
 }
 const THRU = 99;
 /** Kenardan içeri yürüyen kanal (line: takım çapı = kanal eni, ucu yuvarlak): `to` = yuvarlak ucun merkezi. Kenarı 1 mm aşar (ağzı açık kalır). */
@@ -1728,9 +1756,16 @@ const CONN_CATALOG: CatConnector[] = [
   { key: 'pin-glass', arr: 'cabineo', group: 'movable', brand: 'Generic', name: 'Glass shelf clip',
     note: 'Clip for glass shelves: Ø5 × 9 shank, an 8 mm jaw holds the glass; the hole centre is 4 mm below the shelf (measured on the DWG model). Made for glass up to 8 mm — use it with a thin shelf.',
     holes: [['aFace', -4, 5, 10, true]], parts: ['pin-glass'] },
-  { key: 'pin-cuff', arr: 'cabineo', group: 'movable', brand: 'Generic', name: 'Shelf pin with cuff',
-    note: 'Shelf pin with a wide support plate (28 mm along the joint) and a cuff down the side panel: Ø5 × 9 shank; the hole centre is 4.9 mm below the shelf (measured on the DWG model).',
-    holes: [['aFace', -4.9, 5, 10, true]], parts: ['pin-cuff'] },
+  { key: 'pin-cuff', arr: 'cabineo', group: 'movable', brand: 'Generic', name: 'Shelf pin with front hook',
+    note: 'Hook that grips the shelf FROM THE FRONT: the plate carries the shelf, the leg runs up the shelf front and the lip lies on the shelf top (made for 18 mm). Its hole is 12.5 mm behind the shelf front, so it follows the shelf front gap; the rear of the shelf rests on a plain Ø5 pin. Ø5 × 9 shank, hole centre 5 mm below the shelf. Measured on the DWG model (drawn with the leg down — read as gripping the front).',
+    holes: [['aFace', -5, 5, 10, true]], parts: ['pin-cuff-front'],
+    // Önde kanca (rafın ön yüzünden 12.5 — ön boşlukla birlikte kayar), arkada düz Ø5 pim (kısa rafta 35, sonra 60 arkadan).
+    lines: conn => {
+      const pin = catConnId('pin-5'), r1 = genId('lr'), r2 = genId('lr');
+      const list = (connectorId: string, rule: string, min: number, max: number, points: LayoutPoint[]) => newLayoutLine(connectorId, { kind: 'list', listMode: 'hand', rule, min, max, points });
+      return [list(conn, r1, 50, 199, [{ from: 'start', d: 12.5 }]), list(pin, r1, 50, 199, [{ from: 'end', d: 35 }]),
+        list(conn, r2, 200, 0, [{ from: 'start', d: 12.5 }]), list(pin, r2, 200, 0, [{ from: 'end', d: 60 }])];
+    } },
   { key: 'pin-nail', arr: 'cabineo', group: 'movable', brand: 'Generic', name: 'Shelf pin with nail',
     note: 'Plastic shelf support nailed into the side panel (Ø1 nail, 12 mm in): a Ø1.5 × 12 pilot hole is drilled; the nail is 4 mm below the shelf (measured on the DWG model).',
     holes: [['aFace', -4, 1.5, 12, true]], parts: ['pin-nail'] },
@@ -1846,7 +1881,7 @@ const arrSection = (file: keyof typeof ARR, name: string) => ARR[file].find(s =>
 /** Katalog setleri: bağlayıcı başına bir set + kavelalı iki set (Minifix + kavela · vida + kavela). */
 function catalogSets(): ConnectorLayoutSet[] {
   const own = CONN_CATALOG.map((c, i): ConnectorLayoutSet => ({ id: catSetId(c.key), name: c.name, group: c.group ?? 'fixed', createdAt: Date.now() + i, ...(c.def ? { isDefault: true } : {}),
-    lines: arrLines([{ connectorId: catConnId(c.key), section: c.arr === 'minifix' ? arrSection('minifix', 'MINIFIX') : arrSection('cabineo', 'CABINEO') }]) }));
+    lines: c.lines ? c.lines(catConnId(c.key)) : arrLines([{ connectorId: catConnId(c.key), section: c.arr === 'minifix' ? arrSection('minifix', 'MINIFIX') : arrSection('cabineo', 'CABINEO') }]) }));
   const dowel = { connectorId: catConnId('dowel-8x30'), section: arrSection('minifix', 'DOWEL') };
   const combo = (key: string, name: string, conn: string, k: number): ConnectorLayoutSet => ({ id: catSetId(key), name, group: 'fixed', createdAt: Date.now() + own.length + k,
     lines: arrLines([{ connectorId: catConnId(conn), section: arrSection('minifix', 'MINIFIX') }, dowel]) });
@@ -1879,7 +1914,7 @@ async function ensureCatModel(m: string): Promise<string | null> {
     return (await importAccessoryFile(file, 'mm', 'z', m.startsWith('cyl:') ? m.slice(4).replace('x', ' × ') : m, id)).id;
   } catch (err) { console.warn('[YAGO][BAĞLAYICI] katalog modeli eklenemedi:', m, err); return null; }
 }
-const CONN_CATALOG_KEY = 'yago.connectors.catalog', CONN_CATALOG_V = 4;
+const CONN_CATALOG_KEY = 'yago.connectors.catalog', CONN_CATALOG_V = 5;
 /** Hazır bağlayıcılar + setleri. Sürüm değişmedikçe bir şey yapmaz. Bütün modeller eklenebildiyse sürüm yazılır (paket okunamadıysa yeniden denenir). */
 export async function seedCatalogConnectors(): Promise<void> {
   let mark: { v?: number; ids?: string[] } = {};
@@ -1894,7 +1929,7 @@ export async function seedCatalogConnectors(): Promise<void> {
     for (const ref of def.parts) {
       const [m, patch] = typeof ref === 'string' ? [ref, {}] : ref, base = { ...(CAT_MODELS[m] ?? { kind: 'plastic', surface: 'bFace', along: 0, across: 0, inset: 0 }), ...patch } as CatModel;
       const modelId = await ensureCatModel(m); if (!modelId) { complete = false; continue; }
-      parts.push({ id: `${id}-p${parts.length}`, modelId, surface: base.surface, along: base.along, across: base.across, inset: base.inset, spin: 0, layerId: layerOf(base.kind), ...(base.fromFace ? { fromFace: true } : {}) });
+      parts.push({ id: `${id}-p${parts.length}`, modelId, surface: base.surface, along: base.along, across: base.across, inset: base.inset, spin: 0, layerId: layerOf(base.kind), ...(base.fromFace ? { fromFace: true } : {}), ...(base.toStart ? { toStart: true } : {}) });
     }
     const c: Connector = {
       id, name: def.name, brand: def.brand, ...(def.code ? { code: def.code } : {}), note: def.note, tA: CONN_DEFAULT_T, tB: CONN_DEFAULT_T, createdAt: cur?.createdAt ?? Date.now() + i,

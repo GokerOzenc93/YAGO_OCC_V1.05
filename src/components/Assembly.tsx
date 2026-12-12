@@ -15,7 +15,7 @@ import {
   type BackPlacement, type DoorType, type CornerKey, type Shape, type QuickBodyConfig, type QuickBodyBase, type PanelGroup,   useStoreFields, useAppStore, type VirtualFace, type DoorGroup, type BackGroup, shapeById, childPanelsOf, panelOfVf, requestRebuild,
   type QuickBodyRails, type RailKind, type RailSpec, type RailBackRel, railsOf, type CornerPostKind, cornerOf, type QuickBodyPanelKey, type PanelEdgeDir, type PanelTypeId, PANEL_EDGE_DIRS,
   type QuickBackRefKey, type ConnectorGroup, type Connector, type ConnectorLayoutSet,
-  type PinRow,
+  type PinRow, type ShelfClearance,
 } from '../store';
 import {
   BACK_TYPE_TITLE, BACK_TYPE_LABEL, vfBackBound, isBackVf, confirmBackPick, backLeaves, backPieceOf, backLeafOfMember, backGroupName, setVfBackBound, backPlaneAxes,
@@ -45,7 +45,7 @@ import {
   renamePanelGroup, deletePanelGroupWithMembers, setGroupCount, startCavityEdit, startGroupRepick, setGroupTargetGap, equalizeGroupGaps,
   previewGroupGap, editGroupGap, toggleGroupGapLock, groupLayoutSnapshot, restoreGroupLayout, type GroupLayoutSnap, previewGroupMemberThickness,
   setGroupMemberThickness, applyQuickBody, syncQuickBodyJoins, rearCornerOf, quickBodyOf, quickBodyVfsOf, removeQuickBody, quickLegsOf, lockedCorners, railCountOf, railBackRelOf, facePartCountOf, railPassesPanel,
-  panelEdgeValue, panelEdgeLimits, backRefOf, setGroupFitShape, setGroupPinRow,
+  panelEdgeValue, panelEdgeLimits, backRefOf, setGroupFitShape, setGroupPinRow, setGroupClearance,
 } from './PanelGroupService';
 import { confirmBodyPanelPlacement } from './Scene';
 import {
@@ -56,7 +56,7 @@ import {
   BAND_COLORS, type BandRoleSummary, bandRoles, bandTypeDef, clearVfEdgeBands, fmtBand, panelBandKey, panelBanding, setVfEdgeBand,
   baseTypeOf, isTypeCopy, bandRuleOf, notchBandOwn, notchRuleOwn, notchRulesOf, setBandRule, setNotchBand, setEdgeGroup, setNotchGroup, setTypeFlip,
   patchEdgeBandConfig, CONNECTOR_GROUPS, namedFreeRole, renamePanelType, deletePanelType, panelTypeUseCount, CONN_INK, edgeKeyOf,
-  bodySetPick, connEff, inheritedSetOf, lineSummary, setBodyConnectorSet, setBrandOf, setConnectors, setDefaultLayout, isAdjustableShelfType, pinRowOf,
+  bodySetPick, connEff, inheritedSetOf, lineSummary, setBodyConnectorSet, setBrandOf, setConnectors, setDefaultLayout, isAdjustableShelfType, pinRowOf, groupClearanceOf, typeClearanceOf,
 } from './ConnectorService';
 import { useDraft as useSketch } from './Draft';
 import { beginFacePick, deleteSketch, editSketch, exitFace, sketchFeaturesOf } from './DraftView';
@@ -3060,6 +3060,30 @@ function PinRowArt({ row }: { row: PinRow }) {
     </svg>
   );
 }
+/** HAREKETLİ RAF BOŞLUKLARI: önden kısalma ve iki yandan kısalma (şeritte, grup kartında ve Panel rules'ta rolün varsayılanı). Solda rafın
+ *  üstten resmi: gövde, raf (turuncu), önde ve yanlarda boşluk. */
+export function ClearanceRow({ value, onChange, title }: { value: ShelfClearance; onChange: (patch: Partial<ShelfClearance>) => void; title?: string }) {
+  const W = 50, H = 34;
+  return (
+    <div data-shelf-clearance className="flex-1 min-w-0 flex items-stretch gap-1.5" style={{ fontFamily: UI_FONT }} title={title}>
+      <div className="yago-cell shrink-0 px-1 flex items-center justify-center" title="Seen from above: the shelf (orange) set back from the front and the sides">
+        <svg width={W} height={H} viewBox={`0 0 ${W} ${H}`} aria-hidden style={{ display: 'block' }}>
+          <rect x={3} y={3} width={4} height={28} fill="#ebe5db" /><rect x={W - 7} y={3} width={4} height={28} fill="#ebe5db" />
+          <rect x={3} y={3} width={W - 6} height={3} fill="#ebe5db" />
+          <line x1={2} y1={31} x2={W - 2} y2={31} stroke="#a8a29e" strokeWidth={0.8} strokeDasharray="2 2" />
+          <rect x={9} y={7} width={W - 18} height={18} rx={0.8} fill="#f3b98a" stroke="#c2410c" strokeWidth={0.7} />
+          <line x1={W / 2} y1={25.5} x2={W / 2} y2={30.5} stroke="#c2410c" strokeWidth={0.9} />
+        </svg>
+      </div>
+      <div className="flex-1 min-w-0 grid grid-cols-2 gap-x-1 items-center" style={QB_CELL_ROW}>
+        <FieldBox label="Front gap" accent title="How far the shelf front sits back from the front of the body (mm) — a front-hook pin follows it">
+          <QbNum value={value.front} min={0} w={34} onCommit={v => onChange({ front: Math.max(0, v) })} />{unitTxt('mm')}</FieldBox>
+        <FieldBox label="Side gap" title="Gap between the shelf and each side panel (mm) — the pins still reach the side panel">
+          <QbNum value={value.side} min={0} w={30} fine onCommit={v => onChange({ side: Math.max(0, v) })} />{unitTxt('mm')}</FieldBox>
+      </div>
+    </div>
+  );
+}
 /** Pim sırası ayarı (yerleştirme şeridinde ve hareketli raf grubunun kartında). */
 export function PinRowEditor({ row, onChange }: { row: PinRow; onChange: (patch: Partial<PinRow>) => void }) {
   const span = row.mode === 'span';
@@ -3095,8 +3119,9 @@ export function PlacementDocks({ shape }: { shape: Shape | undefined }) {
   const {
     virtualFaces, panelGroups, raycastMode, raycastPendingVf, volumePickMode, volumePickGroupId, volumePickCandidates, volumePickIndex,
     doorPickMode, doorPickCandidates, doorPickIndex, doorPickPlacement, backPickMode, backPickCandidates, backPickIndex, backPickPlacement,
-    plinthPickMode, plinthPickCandidates, plinthPickIndex, plinthPickHeight, plinthPickPresetId, volumePickAdjustable, placementPinRow,
-  } = useStoreFields('virtualFaces', 'panelGroups', 'raycastMode', 'raycastPendingVf', 'volumePickMode', 'volumePickGroupId', 'volumePickAdjustable', 'placementPinRow', 'volumePickCandidates',
+    plinthPickMode, plinthPickCandidates, plinthPickIndex, plinthPickHeight, plinthPickPresetId, volumePickAdjustable, placementPinRow, placementClearance, placementPanelType, panelTypeConfig,
+  } = useStoreFields('virtualFaces', 'panelGroups', 'raycastMode', 'raycastPendingVf', 'volumePickMode', 'volumePickGroupId', 'volumePickAdjustable', 'placementPinRow',
+    'placementClearance', 'placementPanelType', 'panelTypeConfig', 'volumePickCandidates',
     'volumePickIndex', 'doorPickMode', 'doorPickCandidates', 'doorPickIndex', 'doorPickPlacement', 'backPickMode', 'backPickCandidates', 'backPickIndex',
     'backPickPlacement', 'plinthPickMode', 'plinthPickCandidates', 'plinthPickIndex', 'plinthPickHeight', 'plinthPickPresetId');
   const { setRaycastMode, setVolumePickMode, setDoorPickMode, setDoorPickPlacement, setBackPickMode, setBackPickPlacement, setPlinthPickMode, setPlinthPickHeight } =
@@ -3132,7 +3157,17 @@ export function PlacementDocks({ shape }: { shape: Shape | undefined }) {
     })();
     return (
       <PlacementDock tag={reloc ? `RELOCATE · ${groupName(reloc).toUpperCase()}` : kind.toUpperCase()} defaultName={kind} showName={!reloc} ready={ready} shapeId={shape?.id}
-        extra={adj ? <div style={{ ...DOCK_ROW, paddingTop: 0 }} onClick={stop}><PinRowEditor row={placementPinRow} onChange={useAppStore.getState().setPlacementPinRow} /></div> : undefined}
+        extra={adj ? (() => {
+          const role = placementPanelType && isAdjustableShelfType(placementPanelType) ? placementPanelType : 'adjustableShelf';
+          const cl = { ...typeClearanceOf(role, panelTypeConfig), ...placementClearance };
+          return (
+            <div style={{ ...DOCK_ROW, paddingTop: 0, flexDirection: 'column', alignItems: 'stretch', gap: 6 }} onClick={stop}>
+              <ClearanceRow value={cl} onChange={useAppStore.getState().setPlacementClearance}
+                title={`Starts from the default of ${panelTypeLabel(role)} (Accessories › Panel rules); changing it here affects only this placement`} />
+              <PinRowEditor row={placementPinRow} onChange={useAppStore.getState().setPlacementPinRow} />
+            </div>
+          );
+        })() : undefined}
         status={!shape ? noShape
           : n === 0 ? (reloc ? 'Click the new volume (only panels before this group bound it)' : 'Click inside a volume in the 3D view')
           : `Volume ${volumePickIndex + 1}/${n} · ${cur?.shape === 'box' ? 'Box' : 'Shaped'}${cur?.fit ? ' · follows drawn cut-outs' : ''} — click: next · right-click: ${reloc ? 'relocate' : 'place'}`}
@@ -4125,8 +4160,10 @@ export function AssemblyPanel({ drawerStep: DrawerStep, hingeStep: HingeStep }: 
               </div>
             )}
             {pinRowOf(g) && (
-              <div className="mb-1.5" data-pin-row-card>
-                <SectionHead label="Pin holes" hint={pinRowOf(g)!.mode === 'span' ? 'the shelves sit only on these holes' : 'extra holes above and below every shelf'} className="px-0.5 pb-1" />
+              <div className="mb-1.5 flex flex-col gap-1" data-pin-row-card>
+                <SectionHead label="Adjustable shelf" hint={g.clearance ? 'gaps of this group' : `gaps from the ${panelTypeLabel(groupPanelType(g) ?? 'adjustableShelf')} default`} className="px-0.5 pb-0" />
+                <ClearanceRow value={groupClearanceOf(g)!} onChange={patch => { void setGroupClearance(g.id, patch); }} />
+                <SectionHead label="Pin holes" hint={pinRowOf(g)!.mode === 'span' ? 'the shelves sit only on these holes' : 'extra holes above and below every shelf'} className="px-0.5 pt-1 pb-0" />
                 <PinRowEditor row={pinRowOf(g)!} onChange={patch => { void setGroupPinRow(g.id, patch); }} />
               </div>
             )}

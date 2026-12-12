@@ -352,6 +352,8 @@ export interface PanelGroup {
   connectorFlip?: boolean;
   /** HAREKETLİ RAF: yan paneldeki pim deliği sırası (yalnız tipi hareketli raf olan grupta; yoksa sıra yok — yalnız rafın kendi pim deliği). */
   pinRow?: PinRow;
+  /** HAREKETLİ RAF: önden / yanlardan kısalma (yerleştirirken girilir; yoksa rolün varsayılanı — bkz. PanelTypeRule.clearance). */
+  clearance?: ShelfClearance;
   createdAt: number;
 }
 /** HAREKETLİ RAF PİM SIRASI (Goker, 12 Ara 2026): rafın pim deliğinin üstüne / altına ek delikler.
@@ -572,7 +574,12 @@ export interface PanelTypeRule {
   /** ÇENTİK kenarları (panelin kutusundan içeride kalan kenar: kolon / kiriş çentiği) — kenar rolü başına AYRI kural. Kayıt yoksa çentik
    *  kenarı o roldeki ana kenarın kuralını izler; grupsuz kayıt = çentikte bağlayıcı YOK. */
   notch?: Partial<Record<PanelEdgeDir, NotchEdgeRule>>;
+  /** HAREKETLİ RAF rolünün varsayılan boşlukları (Panel rules): yeni hareketli raflar önden / yanlardan bu kadar kısa gelir. */
+  clearance?: ShelfClearance;
 }
+/** Raf boşluğu (mm): `front` = önden kısalma (raf ön yüzü gövde önünden bu kadar geride) · `side` = HER İKİ yandan kısalma (yan panelle arası). */
+export interface ShelfClearance { front: number; side: number }
+export const DEFAULT_SHELF_CLEARANCE: ShelfClearance = { front: 20, side: 1 };
 export interface NotchEdgeRule { group?: ConnectorGroup; flipFace?: boolean }
 export interface PanelSurfaceRule { allowed: PanelTypeId[]; def: PanelTypeId }
 export interface PanelTypeConfig { rules: Partial<Record<PanelTypeId, PanelTypeRule>>; surfaces: Partial<Record<PanelSurface, PanelSurfaceRule>>; /** tip kopyaları (sıra = oluşturulma) */ copies?: PanelTypeCopy[] }
@@ -590,7 +597,9 @@ export function normalizePanelTypeConfig(raw: { rules?: unknown; surfaces?: unkn
       if (!v || typeof v !== 'object') continue;
       notch[edge as PanelEdgeDir] = v.group === 'fixed' || v.group === 'movable' ? { group: v.group, ...(v.flipFace ? { flipFace: true } : {}) } : {};
     }
-    rules[type as PanelTypeId] = { edges, ...(Object.keys(notch).length ? { notch } : {}) };
+    const cl = (rule as { clearance?: Partial<ShelfClearance> } | undefined)?.clearance;
+    const clearance = cl && typeof cl === 'object' ? { front: Math.max(0, Number(cl.front) || 0), side: Math.max(0, Number(cl.side) || 0) } : undefined;
+    rules[type as PanelTypeId] = { edges, ...(Object.keys(notch).length ? { notch } : {}), ...(clearance ? { clearance } : {}) };
   }
   const seen = new Set<string>();
   const copies = (Array.isArray(raw?.copies) ? raw.copies as Array<Partial<PanelTypeCopy> | null> : []).filter((c): c is PanelTypeCopy =>
@@ -664,7 +673,10 @@ export type ConnOpType = 'pocket' | 'line';
 export interface ConnOp { id: string; surface: ConnSurface; type: ConnOpType; depth: number; width: number; shapes: ConnShape[]; flange?: boolean }
 /** Bağlayıcı modeli (aksesuar dosyası): delik gibi yüzeye yerleşir; modelin +Y'si yüzeyden DIŞARI bakar (`flip` → içeri), `inset` malzemeye gömme,
  *  `spin` yüzey normali etrafında dönüş (°). Deliklerden bağımsızdır. */
-export interface ConnPart { id: string; modelId: string; surface: ConnSurface; along: number; across: number; inset: number; spin: number; flip?: boolean; layerId?: string | null; /** bkz. ConnHole.fromFace */ fromFace?: boolean }
+export interface ConnPart { id: string; modelId: string; surface: ConnSurface; along: number; across: number; inset: number; spin: number; flip?: boolean; layerId?: string | null; /** bkz. ConnHole.fromFace */ fromFace?: boolean;
+  /** Model birleşim boyunca simetrik DEĞİL (önden kavrayan raf pimi): modelin yerel −Z ucu her zaman birleşimin BAŞINA (öne) bakar — çerçevenin ters
+   *  döndüğü birleşimde (sol / sağ yan) aynalanır. */
+  toStart?: boolean }
 /** FLANŞ: gövdeli bağlayıcının üstündeki ince tabla. `on` = flanş yuvası açılır (flanş yüzeyle SIFIR) — kayıttaki ölçüler bu durumdur ·
  *  kapalı = yuva açılmaz, flanş yüzeyin ÜSTÜNDE kalır: bağlayıcı `depth` kadar yukarı kayar (modeller, gövde yuvasının derinliği, vida / mil
  *  delikleri — ConnectorService.connEff). */
@@ -1037,6 +1049,8 @@ export interface AppState {
   volumePickAdjustable: boolean;
   /** Yerleştirilecek hareketli rafın pim sırası (son kullanılan kalır). */
   placementPinRow: PinRow; setPlacementPinRow: (r: Partial<PinRow>) => void;
+  /** Yerleştirilecek hareketli rafın boşlukları (girilmeyen değer rolün varsayılanından gelir; araç her açılışta sıfırlanır). */
+  placementClearance: Partial<ShelfClearance>; setPlacementClearance: (c: Partial<ShelfClearance>) => void;
   volumePickCandidates: CavityPick[]; volumePickIndex: number;
   setVolumePick: (c: CavityPick[], i: number) => void;
   /** VF'leri verilen VF'nin hemen ARKASINA ekler (grup üyeleri bitişik kalsın). */
@@ -1401,9 +1415,11 @@ export const useAppStore = create<AppState>((set, get) => ({
   setVolumePickMode: (m, groupId = null, adjustable = false) => set({
     ...(m ? pickModesOff() : {}),
     volumePickMode: m, volumePickGroupId: m ? groupId : null, volumePickCandidates: [], volumePickIndex: 0, volumePickAdjustable: !!m && m === 'shelf' && adjustable,
+    placementClearance: {},
   }),
   volumePickGroupId: null, volumePickAdjustable: false,
   placementPinRow: DEFAULT_PIN_ROW, setPlacementPinRow: (r) => set(s => ({ placementPinRow: { ...s.placementPinRow, ...r } })),
+  placementClearance: {}, setPlacementClearance: (c) => set(s => ({ placementClearance: { ...s.placementClearance, ...c } })),
   volumePickCandidates: [], volumePickIndex: 0,
   setVolumePick: (c, i) => set({ volumePickCandidates: c, volumePickIndex: i }),
   insertVirtualFacesAfter: (afterId, vfs) => set((s) => {

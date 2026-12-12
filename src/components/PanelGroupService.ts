@@ -8,7 +8,7 @@ import {
 } from './Geometry';
 import {
   type CavityBox, type Shape, type VirtualFace, panelOfVf, type GapSpec, useAppStore, type PanelGroup, type CavityPick, type CavityStep, shapeById,
-  requestRebuild, type PinRow, DEFAULT_PIN_ROW, type RefFacePick, type CornerKey, type QuickBodyConfig, type JoinPass, type BodyLegs, childPanelsOf, type QuickBodyPart, type QuickBodyPartBase,
+  requestRebuild, type PinRow, DEFAULT_PIN_ROW, type ShelfClearance, DEFAULT_SHELF_CLEARANCE, type RefFacePick, type CornerKey, type QuickBodyConfig, type JoinPass, type BodyLegs, childPanelsOf, type QuickBodyPart, type QuickBodyPartBase,
   type QuickBodyRails, type RailSpec, type RailBackRel, railsOf, type PanelEdgeDir, PANEL_EDGE_DIRS, panelEdgeOf, type QuickBackRefKey, type BackGroup,
   type RailStripSpec, type RailExt, type RailExtTarget, type QuickBand, type QuickEdge, type PanelTypeId, DEFAULT_QUICK_BODY, DEFAULT_RAILS, cornerOf,
 } from '../store';
@@ -17,7 +17,7 @@ import {
   deleteBackGroupWithMembers,
 } from './BackService';
 import { doorJointForBond, moveDoorJointTo, isDoorPanel } from './DoorService';
-import { groupPinDrop, isAdjustableShelfType, liveType, panelNameOf, panelTypeLabel, pinRowLevels, pinRowOf, refreshConnectorBodies, surfaceRuleOf } from './ConnectorService';
+import { groupClearanceOf, groupPinDrop, isAdjustableShelfType, liveType, panelNameOf, panelTypeLabel, pinRowLevels, pinRowOf, refreshConnectorBodies, surfaceRuleOf, typeClearanceOf } from './ConnectorService';
 import {
   type BodyFace, type PlinthLegs, axisDirOfNormal, bodyFaceAt, bodyFaces, bodyFacesByRole, bodyFacesByRoleAll, bodyFrontAxis, plinthLegBoxes, plinthLegsOf,
   plinthSetsOf, removeQuickBodyPlinth, syncQuickBodyPlinth, setBodyFaceRole, setBodyFrontAxis,
@@ -2199,7 +2199,42 @@ function solveGroup(group: PanelGroup, parent: Shape, panels: Shape[], groups: P
     const clipped = clipSectionByPlanes(poly, group.axis, s, s + t, planes);
     return clipped.length >= 3 ? clipped : poly;
   });
-  return { cavity, region, gaps, starts, sections, seed, cavityResolved };
+  // HAREKETLİ RAF BOŞLUĞU: kesit önden `front`, iki yandan `side` kısalır (hacim / boşluklar değişmez; birleşim yan boşlukla bulunur).
+  const cl = group.axis === 1 ? groupClearanceOf(group) : null;
+  const clearedSections = cl && (cl.front > 0 || cl.side > 0) ? sections.map(poly => (poly ? clearSection(poly, group.axis, bodyFrontAxis(parent).facing, cl) : poly)) : sections;
+  return { cavity, region, gaps, starts, sections: clearedSections, seed, cavityResolved };
+}
+
+/** Raf kesitini ön yönden `front`, yan eksende iki uçtan `side` kırpar (kesit düzlemi: dizilim ekseni dışındaki iki eksen, x = küçük eksen).
+ *  Ön yön dizilim eksenindeyse (dik raf değil) yalnız yanlar. Kırpma kesiti yok edecekse o kırpma yapılmaz. */
+function clearSection(poly: Pt2[], axis: number, facing: string, cl: { front: number; side: number }): Pt2[] {
+  const [ua, va] = [0, 1, 2].filter(a => a !== axis);
+  const fAx = 'xyz'.indexOf(facing[0]), fSign = facing[1] === '-' ? -1 : 1;
+  const key = (a: number): 'x' | 'y' | null => (a === ua ? 'x' : a === va ? 'y' : null);
+  const fk = key(fAx), sk = fk === 'x' ? 'y' : fk === 'y' ? 'x' : null;
+  // Eksene dik doğruyla yarım düzlem kırpması: k·sign ≤ lim tarafı kalır.
+  const clip = (pts: Pt2[], k: 'x' | 'y', sign: number, lim: number): Pt2[] => {
+    const out: Pt2[] = [], inside = (q: Pt2) => q[k] * sign <= lim + 1e-6;
+    for (let n = 0; n < pts.length; n++) {
+      const a = pts[n], b = pts[(n + 1) % pts.length], ia = inside(a), ib = inside(b);
+      if (ia) out.push(a);
+      if (ia !== ib) {
+        const t = (lim - a[k] * sign) / ((b[k] - a[k]) * sign);
+        out.push({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t });
+      }
+    }
+    return out.length >= 3 ? out : pts;
+  };
+  let out = poly;
+  if (fk && cl.front > 0) {
+    const mx = Math.max(...out.map(q => q[fk] * fSign)), mn = Math.min(...out.map(q => q[fk] * fSign));
+    if (mx - cl.front > mn + 1) out = clip(out, fk, fSign, mx - cl.front);
+  }
+  if (sk && cl.side > 0) {
+    const mx = Math.max(...out.map(q => q[sk])), mn = Math.min(...out.map(q => q[sk]));
+    if (mx - mn > 2 * cl.side + 1) { out = clip(out, sk, 1, mx - cl.side); out = clip(out, sk, -1, -(mn + cl.side)); }
+  }
+  return out;
 }
 
 /** Raf başlangıçlarını (alt yüz) pim sırasına oturtur: alttan yukarı sırayla, her raf bir öncekinin üstünden aşağı inmeden en yakın deliğe.
@@ -2385,11 +2420,13 @@ export async function setGroupFitShape(groupId: string, on: boolean): Promise<vo
 export function confirmVolumePick(shapeId: string, kind: PanelGroup['kind'], pick: CavityPick): void {
   const st = useAppStore.getState();
   const gid = st.volumePickGroupId;
+  const adjType: PanelTypeId = st.placementPanelType && isAdjustableShelfType(st.placementPanelType) ? st.placementPanelType : 'adjustableShelf';
   if (gid) void relocatePanelGroup(gid, pick);
   // Şeritte seçilen tip (yalnız varsayılandan farklıysa dolu; araç değişince sıfırlanır) gruba yazılır.
-  // Hareketli raf aracı: rol hareketli raf (şeritte seçilen kopya ya da kendisi) + şeritteki pim sırası; düz raf aracı hareketli rol vermez.
+  // Hareketli raf aracı: rol hareketli raf (şeritte seçilen kopya ya da kendisi) + şeritteki pim sırası ve boşluklar (girilmeyen rolün varsayılanı);
+  // düz raf aracı hareketli rol vermez.
   else if (kind === 'shelf' && st.volumePickAdjustable) createPanelGroupFromCavity(shapeId, kind, pick, st.placementName, {
-    panelType: st.placementPanelType && isAdjustableShelfType(st.placementPanelType) ? st.placementPanelType : 'adjustableShelf', pinRow: { ...st.placementPinRow },
+    panelType: adjType, pinRow: { ...st.placementPinRow }, clearance: { ...typeClearanceOf(adjType), ...st.placementClearance },
     ...(Object.keys(st.placementConnectorSets).length ? { connectorSets: { ...st.placementConnectorSets } } : {}),
   });
   else createPanelGroupFromCavity(shapeId, kind, pick, st.placementName, {
@@ -2463,6 +2500,17 @@ function writeGroupGaps(group: PanelGroup, gaps: GapSpec[], extra: Partial<Panel
   const sol = solveFromStore(next) || fallbackSolution(next, gaps, group.count, anchorPoint(group, group.cavity));
   patchMemberVfs(st, group, next, sol);
   st.updatePanelGroup(group.id, { ...extra, gaps: sol.gaps });
+}
+
+/** HAREKETLİ RAF boşlukları (grup kartı): kayıt yazılır, raflar yeniden çözülür, birleşimler / delikler tazelenir. */
+export async function setGroupClearance(groupId: string, patch: Partial<ShelfClearance>): Promise<void> {
+  const group = groupById(groupId);
+  if (!group) return;
+  const base = groupClearanceOf(group) ?? DEFAULT_SHELF_CLEARANCE;
+  const clearance: ShelfClearance = { front: Math.max(0, patch.front ?? base.front), side: Math.max(0, patch.side ?? base.side) };
+  writeGroupGaps(group, group.gaps, { clearance });
+  refreshConnectorBodies(group.shapeId);
+  await requestRebuild(group.shapeId);
 }
 
 /** HAREKETLİ RAF pim sırası (grup kartı): kayıt yazılır, raflar yeniden çözülür (tam sırada deliklere oturur), delikler yeniden kesilir. */
