@@ -338,7 +338,7 @@ function LegScene({ parts, holes, layers, openSlot, onSelectSlot, holeMode, hole
 }
 const HUD: React.CSSProperties = { fontFamily: UI_FONT, fontSize: 10.5, color: '#8a8378', pointerEvents: 'none', fontVariantNumeric: 'tabular-nums' };
 const PREVIEW_TOOL = (on: boolean) => `h-[24px] px-2 flex items-center gap-1.5 rounded-[6px] text-[10.5px] font-semibold transition-colors duration-150
-  ${on ? 'bg-[#292524] text-white' : 'bg-white/90 text-stone-600 ring-1 ring-[#e3ddd4] hover:bg-white hover:ring-[#cfc7bc] hover:text-stone-900'}`;
+  ${on ? 'bg-[#fff3ea] text-[#c2410c] ring-1 ring-[#f3c4a0]' : 'bg-white/90 text-stone-600 ring-1 ring-[#e3ddd4] hover:bg-white hover:ring-[#cfc7bc] hover:text-stone-900'}`;
 /** Ayak önizleme sahnesi. Sol sürükle döndür, sağ sürükle kaydır, tekerlek yaklaş (kenar çubuğunu kaydırmaz); "Hole" kipi delik ekler. */
 function LegPreview({ leg, parts, height, layers, openSlot, onSelectSlot, holeMode, onHoleMode, holeRadius, selectedHoleId, onSelectHole, onAddHole }: {
   leg: LegModel | null; parts: LegAssemblyPart[] | null; height: number; layers: AccessoryLayer[]; openSlot: LegPartRole | null; onSelectSlot: (r: LegPartRole) => void;
@@ -1406,7 +1406,7 @@ const CAB_BASE_SEG: SegItem[] = [
   { key: 'legs', label: 'Legs', title: 'Sample cabinet on legs — no plinth, the sides start at the bottom panel' },
 ];
 const BAR_BASE = 'shrink-0 h-[24px] px-2 rounded-[6px] flex items-center gap-1.5 text-[11px] transition-colors duration-150';
-const BAR_BTN = `${BAR_BASE} font-medium text-stone-600 hover:text-stone-900 hover:bg-[#f1ede6]`, BAR_DARK = `${BAR_BASE} font-semibold bg-[#292524] text-white hover:bg-[#44403c]`;
+const BAR_BTN = `${BAR_BASE} font-medium text-stone-600 hover:text-stone-900 hover:bg-[#f1ede6]`, BAR_DARK = `${BAR_BASE} font-semibold bg-[#6b6258] text-white hover:bg-[#5c544b]`;
 /** Araç satırında açılır seçim: yalnız geçerli değer yazar (soluk başlık + değer + ok), tık → küçük liste. Dışarı tık / Esc kapatır. */
 function BarMenu({ tag, cap, items, active, onPick }: { tag: string; cap: string; items: SegItem[]; active: string; onPick: (k: string) => void }) {
   const [open, setOpen] = useState(false);
@@ -2454,7 +2454,7 @@ function ConnectorLayoutsPanel({ draft, setDraft }: { draft: ConnectorLayoutSet 
   );
 }
 const CHIP = 'h-[22px] px-2 rounded-full text-[10.5px] font-semibold whitespace-nowrap transition-colors duration-150 flex items-center gap-1';
-const CHIP_ON = 'bg-[#292524] text-white ring-1 ring-[#292524]', CHIP_IDLE = 'bg-white text-stone-600 ring-1 ring-[#e3ddd4] hover:ring-[#bfb7ab] hover:text-stone-900 hover:bg-[#faf8f5]';
+const CHIP_ON = 'bg-[#fff3ea] text-[#c2410c] ring-1 ring-[#f3c4a0]', CHIP_IDLE = 'bg-white text-stone-600 ring-1 ring-[#e3ddd4] hover:ring-[#bfb7ab] hover:text-stone-900 hover:bg-[#faf8f5]';
 const CHIP_OFF = 'bg-transparent text-stone-400 border border-dashed border-[#d6cfc3] hover:text-stone-700 hover:border-[#bfb7ab]';
 const RULE_LABEL = 'yago-label shrink-0 w-[86px]';
 const RULE_CARD = 'rounded-[10px] bg-white ring-1 ring-[#e3ddd4] overflow-hidden shadow-[0_1px_2px_rgba(40,30,20,0.04)]';
@@ -2672,7 +2672,7 @@ function PanelRulesPanel({ onEditLayout }: { /** seti Connector layout bölümü
   const uses = panelTypeUseCount(sel);
   const typeChip = (on: boolean) => `shrink-0 h-[22px] px-2.5 rounded-full text-[10.5px] font-semibold whitespace-nowrap transition-colors duration-150 flex items-center gap-1 ${on ? CHIP_ON : CHIP_IDLE}`;
   const stepDot = (i: number) => `shrink-0 h-[20px] min-w-[20px] rounded-full text-[10px] font-semibold tabular-nums flex items-center justify-center transition-colors duration-150
-    ${i === pageAt ? 'bg-[#292524] text-white' : i < pageAt ? 'bg-[#e9e4dc] text-stone-600 hover:bg-[#ddd6cc]' : 'text-stone-400 ring-1 ring-inset ring-[#e3ddd4] hover:text-stone-700 hover:ring-[#bfb7ab]'}`;
+    ${i === pageAt ? 'bg-[#fff3ea] text-[#c2410c] ring-1 ring-[#f3c4a0]' : i < pageAt ? 'bg-[#e9e4dc] text-stone-600 hover:bg-[#ddd6cc]' : 'text-stone-400 ring-1 ring-inset ring-[#e3ddd4] hover:text-stone-700 hover:ring-[#bfb7ab]'}`;
   return (
     <div className="px-1.5 pt-1.5 pb-2 flex flex-col gap-1.5" style={{ fontFamily: UI_FONT }} data-panel-rules={edit ? 'edit' : 'cabinet'} data-rules-page={template}>
       {/* SİHİRBAZ ŞERİDİ: adımlar (tık = o dolaba git) · sayfanın adı + ne sorduğu · taban · ayarlar · Back / Next */}
@@ -2760,7 +2760,7 @@ function PanelRulesPanel({ onEditLayout }: { /** seti Connector layout bölümü
             <div className="flex items-center justify-end gap-1">
               <button type="button" onClick={() => setTool(null)} className={`${BAR_BTN} ring-1 ring-[#e3ddd4] bg-white`}>Cancel</button>
               <button type="button" data-copy-apply disabled={!targets.length} onClick={() => { void copyPanelRules(sel, targets, roles); setTool(null); }}
-                className="h-[24px] px-2.5 rounded-[6px] bg-[#292524] hover:bg-[#44403c] disabled:bg-[#e8e3dc] disabled:text-[#a39b91] text-white text-[11px] font-semibold">Copy to {targets.length || '…'}</button>
+                className="h-[24px] px-2.5 rounded-[6px] bg-[#6b6258] hover:bg-[#5c544b] disabled:bg-[#e8e3dc] disabled:text-[#a39b91] text-white text-[11px] font-semibold">Copy to {targets.length || '…'}</button>
             </div>
           </div>
         )}
@@ -2927,7 +2927,7 @@ function JointPanel({ min, max, color, ghost, letter, sub, labelAt }: { min: Vec
       </group>
       <Html position={labelAt} center zIndexRange={[20, 30]} style={{ pointerEvents: 'none' }}>
         <div style={{ fontFamily: UI_FONT, display: 'flex', alignItems: 'center', gap: 5, whiteSpace: 'nowrap', opacity: ghost ? 0.45 : 1 }}>
-          <span style={{ width: 16, height: 16, borderRadius: 8, background: '#292524', color: '#fff', fontSize: 9.5, fontWeight: 700, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>{letter}</span>
+          <span style={{ width: 16, height: 16, borderRadius: 8, background: '#6b6258', color: '#fff', fontSize: 9.5, fontWeight: 700, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>{letter}</span>
           <span style={{ fontSize: 9.5, fontWeight: 600, color: '#6b645b', textShadow: '0 0 2px #fff, 0 0 2px #fff' }}>{sub}</span>
         </div>
       </Html>
@@ -3038,7 +3038,7 @@ function SurfaceHover({ surface, at, tB, radius, acrossLabel }: { surface: ConnS
       <Line points={[[-arm(at.snapAlong), 0, 0], [arm(at.snapAlong), 0, 0]]} color={SEL} lineWidth={0.8} depthTest={false} renderOrder={13} transparent opacity={at.snapAlong ? 0.9 : 0.7} />
       <Line points={[[0, 0, -arm(at.snapAcross)], [0, 0, arm(at.snapAcross)]]} color={SEL} lineWidth={0.8} depthTest={false} renderOrder={13} transparent opacity={at.snapAcross ? 0.9 : 0.7} />
       <Html center zIndexRange={[30, 40]} style={{ pointerEvents: 'none', transform: 'translate(0, -26px)' }}>
-        <span style={{ fontFamily: UI_FONT, fontSize: 10, fontWeight: 600, color: '#fff', background: '#292524', borderRadius: 5, padding: '2px 6px', whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}>
+        <span style={{ fontFamily: UI_FONT, fontSize: 10, fontWeight: 600, color: '#fff', background: '#6b6258', borderRadius: 5, padding: '2px 6px', whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}>
           along {fmt1(at.along)} · {acrossLabel.toLowerCase()} {fmt1(at.across)}
         </span>
       </Html>
@@ -3125,7 +3125,7 @@ function JointPreview({ conn, tA, tB, active, onActive, mode, onMode, holeRadius
         </button>
       </div>
       {mode === 'place' && (
-        <div className="absolute left-1/2 -translate-x-1/2 top-10 h-[22px] px-2.5 rounded-full bg-[#292524] text-white text-[10.5px] font-semibold flex items-center" style={{ fontFamily: UI_FONT }}>
+        <div className="absolute left-1/2 -translate-x-1/2 top-10 h-[22px] px-2.5 rounded-full bg-[#6b6258] text-white text-[10.5px] font-semibold flex items-center" style={{ fontFamily: UI_FONT }}>
           Click the highlighted surface to place the model · Esc
         </div>
       )}
@@ -4300,7 +4300,7 @@ function DrawerBoxEditor({ edit }: { edit: DrawerEdit }) {
           style={{ ...FIELD_INPUT, width: 200, textAlign: 'left', fontFamily: UI_FONT }} />
         <span className="flex-1" />
         <button type="button" data-drawer-save disabled={busy} onClick={() => void close(true)} title="Save this drawer box to the library and close"
-          className="h-[28px] px-3 rounded-[7px] bg-[#292524] hover:bg-[#44403c] disabled:opacity-50 disabled:pointer-events-none text-white text-[11.5px] font-semibold flex items-center gap-1 transition-colors"><Check size={12} strokeWidth={2.8} />Save &amp; close</button>
+          className="h-[28px] px-3 rounded-[7px] bg-[#6b6258] hover:bg-[#5c544b] disabled:opacity-50 disabled:pointer-events-none text-white text-[11.5px] font-semibold flex items-center gap-1 transition-colors"><Check size={12} strokeWidth={2.8} />Save &amp; close</button>
         <button type="button" data-drawer-discard disabled={busy} onClick={() => void close(false)} title="Close without saving"
           className="h-[28px] px-2.5 rounded-[7px] text-[11.5px] font-medium text-stone-500 hover:text-stone-900 hover:bg-[#ece7e0] disabled:opacity-50 disabled:pointer-events-none transition-colors">Discard</button>
       </div>
@@ -4314,7 +4314,7 @@ function DrawerBoxEditor({ edit }: { edit: DrawerEdit }) {
             {cfg.door.on && standIn && (
               <button type="button" data-drawer-door-toggle aria-pressed={drawerDoorShown} onClick={() => setDrawerDoorShown(!drawerDoorShown)}
                 title={drawerDoorShown ? 'Hide the stand-in door' : 'Show where the cabinet’s door will be — a green stand-in outside the box, not a part of it'}
-                className={`h-[24px] px-2 rounded-[6px] ring-1 ring-[#ddd6cc] text-[11px] font-semibold flex items-center gap-1.5 transition-colors ${drawerDoorShown ? 'bg-white text-stone-600 hover:text-stone-900' : 'bg-[#292524] text-white ring-[#292524]'}`}>
+                className={`h-[24px] px-2 rounded-[6px] ring-1 ring-[#ddd6cc] text-[11px] font-semibold flex items-center gap-1.5 transition-colors ${drawerDoorShown ? 'bg-white text-stone-600 hover:text-stone-900' : 'bg-[#fff3ea] text-[#c2410c] ring-[#f3c4a0]'}`}>
                 {drawerDoorShown ? <Eye size={12} strokeWidth={2} /> : <EyeOff size={12} strokeWidth={2} />}{drawerDoorShown ? 'Hide the door' : 'Show the door'}
               </button>
             )}
@@ -5012,7 +5012,7 @@ function RailStage({ rail, size, step, hint, onHint, onPatch, onSelectSize, selH
           {([['front', 'Front'], ['side', 'Side'], ['3d', '3D']] as const).map(([k, label]) => (
             <button key={k} type="button" data-stage-look={k} aria-pressed={look === k} onClick={e => { stop(e); setPick(p => ({ step, look: k, n: (p?.n ?? 0) + 1 })); }}
               title={k === 'front' ? 'Seen from the front — orthographic' : k === 'side' ? 'Seen from the side, door on the left — orthographic' : 'Turn it freely in 3D'}
-              className={`${BTN} ${look === k ? 'bg-[#292524] text-white' : 'text-stone-600 hover:bg-[#f1ede6] hover:text-stone-900'}`}>{label}</button>
+              className={`${BTN} ${look === k ? 'bg-[#fff3ea] text-[#c2410c] ring-1 ring-[#f3c4a0]' : 'text-stone-600 hover:bg-[#f1ede6] hover:text-stone-900'}`}>{label}</button>
           ))}
         </div>
         {rail.sizes.length > 0 && (
@@ -5042,7 +5042,7 @@ function RailStage({ rail, size, step, hint, onHint, onPatch, onSelectSize, selH
 }
 
 /* ───────── Ray düzenleyici: kılavuz parçaları ───────── */
-const STEP_NO = ({ n }: { n: number }) => <span className="shrink-0 inline-flex items-center justify-center w-[18px] h-[18px] rounded-full bg-[#292524] text-white text-[10.5px] font-bold">{n}</span>;
+const STEP_NO = ({ n }: { n: number }) => <span className="shrink-0 inline-flex items-center justify-center w-[18px] h-[18px] rounded-full bg-[#6b6258] text-white text-[10.5px] font-bold">{n}</span>;
 /** Numaralı adım kutusu: başlıkta adım numarası + ne yapılacağı tek satır. `onToggle` verilirse başlık tıklanır (aynı anda bir adım açık);
  *  kapalıyken alt satırda adımın o anki değerlerinin özeti durur. */
 function StepBox({ n, title, sub, trailing, children, tag, open = true, onToggle, unit }: {
@@ -5094,7 +5094,7 @@ function RailHoleRow({ hole, index, lens, shown, selected, onSelect, onChange, o
   return (
     <div ref={ref} onClick={e => { stop(e); onSelect(); }} data-rail-hole={hole.id}
       className={`relative h-[32px] pl-2 pr-1 flex items-center gap-1.5 rounded-[8px] ring-1 cursor-pointer transition-colors duration-150 ${selected ? 'bg-[#fff7f0] ring-[#ea580c]' : 'bg-white ring-[#e6e1d9] hover:ring-[#cfc7bc]'}`}>
-      <span className={`shrink-0 w-[18px] h-[18px] rounded-full flex items-center justify-center text-[10px] font-bold tabular-nums ${selected ? 'bg-[#ea580c] text-white' : off ? 'bg-[#efebe4] text-stone-400' : 'bg-[#292524] text-white'}`}>{index + 1}</span>
+      <span className={`shrink-0 w-[18px] h-[18px] rounded-full flex items-center justify-center text-[10px] font-bold tabular-nums ${selected ? 'bg-[#ea580c] text-white' : off ? 'bg-[#efebe4] text-stone-400' : 'bg-[#6b6258] text-white'}`}>{index + 1}</span>
       <span className="shrink-0 flex items-center" title="Distance from the front end of the rail to this hole (mm)" onClick={stop}><QbNum value={hole.z} min={0} max={3000} w={40} onCommit={v => onChange({ z: v })} />{unitTxt('mm')}</span>
       <select value={String(from)} data-rail-hole-from onClick={stop} title="Which rails get this hole: every length, or only rails this long and longer"
         onChange={e => onChange({ from: Number(e.target.value), to: 0 })}
@@ -5226,7 +5226,7 @@ function DrawerRailEditor({ draft, setDraft, onSave, onCancel, layers }: {
             {draft.sizes.map(z => {
               const on = z.id === size?.id;
               return (
-                <span key={z.id} data-rail-length={z.length} data-on="" className={`h-[28px] rounded-full flex items-center text-[11.5px] font-semibold tabular-nums transition-colors ${on ? 'bg-[#292524] text-white' : 'bg-white text-stone-700 ring-1 ring-[#d9d2c7] hover:ring-[#b9b0a3]'}`}>
+                <span key={z.id} data-rail-length={z.length} data-on="" className={`h-[28px] rounded-full flex items-center text-[11.5px] font-semibold tabular-nums transition-colors ${on ? 'bg-[#fff3ea] text-[#c2410c] ring-1 ring-[#f3c4a0]' : 'bg-white text-stone-700 ring-1 ring-[#d9d2c7] hover:ring-[#b9b0a3]'}`}>
                   <button type="button" onClick={e => { stop(e); setSelSize(z.id); }} className="h-full pl-3 pr-1 flex items-center gap-1" title={`Show the ${fmt1(z.length)} mm rail in the picture`}>{fmt1(z.length)}</button>
                   <button type="button" data-rail-length-remove={z.length} title={`Take the ${fmt1(z.length)} mm rail out`} onClick={e => { stop(e); removeLength(z.id); }}
                     className={`h-full pr-2 pl-0.5 flex items-center ${on ? 'text-white/60 hover:text-white' : 'text-stone-400 hover:text-red-600'}`}><X size={11} strokeWidth={2.6} /></button>
@@ -5575,7 +5575,7 @@ function BrandBadge({ brand }: { brand: string }) {
   const mine = brand === BRAND_MINE;
   return (
     <span className={`shrink-0 h-[20px] min-w-[44px] px-1.5 rounded-[5px] flex items-center justify-center text-[9.5px] font-bold tracking-[0.12em] uppercase ${mine
-      ? 'bg-[#f6f3ee] text-stone-500 ring-1 ring-[#e6e0d8]' : 'bg-[#292524] text-[#faf8f4]'}`} data-brand={brand}>{brand}</span>
+      ? 'bg-[#f6f3ee] text-stone-500 ring-1 ring-[#e6e0d8]' : 'bg-[#6b6258] text-[#faf8f4]'}`} data-brand={brand}>{brand}</span>
   );
 }
 function FitSelect({ step, label, options, value, open, onOpen, onPick, empty, maxH, data, searchHint }: {
@@ -5602,7 +5602,7 @@ function FitSelect({ step, label, options, value, open, onOpen, onPick, empty, m
   const choose = (id: string) => { onOpen(false); if (id !== value) onPick(id); };
   const head = (
     <span className="flex items-center gap-1 leading-none">
-      <span className="w-[13px] h-[13px] rounded-full bg-[#292524] text-white text-[8.5px] font-bold flex items-center justify-center">{step}</span>
+      <span className="w-[13px] h-[13px] rounded-full bg-[#6b6258] text-white text-[8.5px] font-bold flex items-center justify-center">{step}</span>
       <span className="text-[9.5px] font-semibold tracking-[0.08em] uppercase text-stone-500">{label}</span>
       {cur && <span className="min-w-0 truncate text-[10px] text-stone-400">· {cur.group ? cur.group : cur.sub}</span>}
     </span>

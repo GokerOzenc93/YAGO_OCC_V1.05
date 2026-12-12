@@ -108,9 +108,9 @@ export function DockStatus({ ready = false, text, title }: { ready?: boolean; te
 }
 export function ApplyBtn({ enabled, onClick, title = 'Apply' }: { enabled: boolean; onClick: () => void; title?: string }) {
   return (
-    <button onClick={e => { stop(e); onClick(); }} title={title} disabled={!enabled} className={enabled ? 'hover:!bg-[#44403c]' : ''} style={{
+    <button onClick={e => { stop(e); onClick(); }} title={title} disabled={!enabled} className={enabled ? 'hover:!bg-[#5c544b]' : ''} style={{
       flexShrink: 0, width: 30, height: 26, borderRadius: 6, border: 'none', outline: 'none', cursor: enabled ? 'pointer' : 'not-allowed',
-      display: 'flex', alignItems: 'center', justifyContent: 'center', background: enabled ? '#292524' : '#e8e3dc', color: enabled ? '#ffffff' : '#a39b91',
+      display: 'flex', alignItems: 'center', justifyContent: 'center', background: enabled ? '#6b6258' : '#e8e3dc', color: enabled ? '#ffffff' : '#a39b91',
       transition: 'background 0.12s',
     }}><Check size={13} strokeWidth={2.4} /></button>
   );
@@ -143,8 +143,9 @@ export function Segmented({ items, active, onPick, height = 26, fit = false }: {
             className={on || disabled ? '' : 'hover:!bg-white hover:!text-stone-900 hover:!shadow-[0_1px_2px_rgba(40,30,20,0.10)]'}
             style={{
               height, minWidth: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 5, padding: '0 6px', borderRadius: 5,
-              border: 'none', outline: 'none', cursor: disabled ? 'not-allowed' : 'pointer', background: on ? '#292524' : 'transparent',
-              color: disabled ? '#c9c2b7' : on ? '#ffffff' : '#57534e',
+              border: 'none', outline: 'none', cursor: disabled ? 'not-allowed' : 'pointer', background: on ? '#ffffff' : 'transparent',
+              boxShadow: on ? '0 0 0 1px rgba(234,88,12,0.30), 0 1px 2px rgba(40,30,20,0.08)' : 'none',
+              color: disabled ? '#c9c2b7' : on ? '#c2410c' : '#57534e',
               fontSize: 11, fontWeight: 600, letterSpacing: '0.01em', transition: 'background 0.12s,color 0.12s,box-shadow 0.12s',
             }}>
             {Icon && <Icon size={11} strokeWidth={2.1} style={{ flexShrink: 0 }} />}
@@ -233,7 +234,7 @@ export function RowTypeBadge({ kind, active, count }: { kind: RowKind; active: b
   return (
     <span title={count != null ? `${ROW_KIND_TITLE[kind]} · ${count} panel${count === 1 ? '' : 's'}` : ROW_KIND_TITLE[kind]}
       className={`relative shrink-0 w-5 h-5 rounded-[5px] flex items-center justify-center transition-colors duration-150
-        ${active ? 'bg-[#292524] text-white' : 'bg-[#f1ede6] text-stone-500 group-hover/row:bg-[#e9e4dc] group-hover/row:text-stone-700'}`}>
+        ${active ? 'bg-[#fde8d8] text-[#c2410c]' : 'bg-[#f1ede6] text-stone-500 group-hover/row:bg-[#e9e4dc] group-hover/row:text-stone-700'}`}>
       <Icon size={13} strokeWidth={2} />
       {count != null && (
         <span className={`absolute -top-[5px] -right-[6px] min-w-[13px] h-[13px] px-[3px] rounded-full text-[8.5px] font-bold tabular-nums leading-[13px] text-center ring-2 ring-white
@@ -280,7 +281,7 @@ export const RowChevron = ({ open, onClick, title }: { open: boolean; onClick?: 
 );
 const cardActionCls = (on: boolean, tone: 'stone' | 'amber' = 'stone') =>
   `h-[26px] min-w-0 flex items-center justify-center gap-1.5 rounded-[7px] text-[11px] font-semibold tracking-[0.01em] transition-[background-color,color,box-shadow] duration-150
-   ${on ? (tone === 'amber' ? 'bg-[#fff4ec] text-[#9a3412] ring-1 ring-orange-300' : 'bg-[#292524] text-white ring-1 ring-[#292524]')
+   ${on ? (tone === 'amber' ? 'bg-[#fff4ec] text-[#9a3412] ring-1 ring-orange-300' : 'bg-[#fff3ea] text-[#c2410c] ring-1 ring-[#f3c4a0]')
      : 'bg-white ring-1 ring-[#e3ddd4] text-stone-600 hover:bg-[#f6f3ee] hover:ring-[#cfc7bc] hover:text-stone-900'}`;
 export function CardAction({ icon: Icon, label, active = false, tone, title, onClick, compact, className = '' }: {
   icon: LucideIcon | React.ComponentType<{ size?: number; strokeWidth?: number; className?: string }>; label: string; active?: boolean; tone?: 'stone' | 'amber'; title: string;
@@ -502,7 +503,7 @@ export function DoorTypeBar({ value, hint, disabled, onPick }: {
             <button key={t} type="button" data-door-type={t} aria-pressed={on} aria-disabled={!!off} title={off ? `${DOOR_TYPE_TITLE[t]} · ${off}` : DOOR_TYPE_TITLE[t]}
               onClick={e => { stop(e); if (off) setNote(off); else onPick(t); }}
               className={`h-[46px] min-w-0 flex flex-col items-center justify-center gap-[4px] rounded-[7px] ring-1 outline-none transition-[background-color,color,box-shadow] duration-150 ${
-                on ? 'bg-[#292524] ring-[#292524] text-white'
+                on ? 'bg-[#fff3ea] ring-[#f3c4a0] text-[#c2410c]'
                   : off ? 'bg-[#faf8f5] ring-[#e9e4dd] text-stone-400 hover:text-stone-500'
                     : 'bg-white ring-[#e3ddd4] text-stone-600 hover:bg-[#f6f3ee] hover:ring-[#cfc7bc] hover:text-stone-900'}`}>
               <DoorTypeArt type={t} height={20} />
@@ -646,7 +647,7 @@ export function QbSwitch({ on, onToggle, title, disabled }: { on: boolean; onTog
   return (
     <button type="button" role="switch" aria-checked={on} title={title} disabled={disabled} onClick={e => { stop(e); if (!disabled) onToggle(); }}
       className={`relative shrink-0 w-[28px] h-[16px] rounded-full transition-colors duration-150
-        ${disabled ? 'bg-[#ebe5dc] cursor-not-allowed' : on ? 'bg-[#292524] hover:bg-[#44403c]' : 'bg-[#d6cfc3] hover:bg-[#c3bbae]'}`}>
+        ${disabled ? 'bg-[#ebe5dc] cursor-not-allowed' : on ? 'bg-[#ef9257] hover:bg-[#e9813e]' : 'bg-[#d6cfc3] hover:bg-[#c3bbae]'}`}>
       <span className={`absolute top-[2px] w-[12px] h-[12px] rounded-full bg-white shadow-[0_1px_2px_rgba(40,30,20,0.3)] transition-[left] duration-150
         ${on ? 'left-[14px]' : 'left-[2px]'}`} />
     </button>
@@ -1097,12 +1098,12 @@ function RailCabinet({ cfg, W, H, D, legsOn, shown, choice, choiceDisabled, onCh
         {FACE_CHOICES.map(o => {
           const on = choice[face] === o.key, why = on ? undefined : choiceDisabled?.[face]?.[o.key];
           const x = bx, w = BTN_W[o.key]; bx += w;
-          const color = why ? '#c9c2b7' : on ? '#ffffff' : '#44403c';
+          const color = why ? '#c9c2b7' : on ? '#c2410c' : '#44403c';
           return (
             <g key={o.key} data-face={face} data-choice={o.key} aria-pressed={on} aria-disabled={!!why}
               onClick={e => { stop(e); if (!on && !why) onChoice(face, o.key); }} style={{ cursor: on || why ? 'default' : 'pointer' }}>
               <title>{why ?? o.tip(face)}</title>
-              <rect x={x + 1} y={by} width={w - 2} height={BTN_H} rx={6} fill={on ? '#292524' : '#f6f3ee'} stroke={on ? '#292524' : why ? '#ebe6df' : '#e3ddd4'}
+              <rect x={x + 1} y={by} width={w - 2} height={BTN_H} rx={6} fill={on ? '#fff3ea' : '#f6f3ee'} stroke={on ? '#f3c4a0' : why ? '#ebe6df' : '#e3ddd4'}
                 strokeWidth={1} className={on || why ? '' : 'yago-seg-hover'} />
               {faceGlyph(face, o.key, x + 7, by + (BTN_H - 10) / 2, color)}
               <text x={x + 26} y={by + BTN_H / 2 + 3.4} fontSize={9.8} fontWeight={650} fill={color} fontFamily={UI_FONT}>{o.label}</text>
@@ -2225,7 +2226,7 @@ function RoleChips({ options, auto, current, onPick }: { options: PanelTypeId[];
         return (
           <button key={t} type="button" data-role={t} aria-pressed={on} onClick={() => onPick(t)} title={`${panelTypeLabel(t)}${t === auto ? ' — automatic for this place' : ''} · ${panelRuleSummary(t)}`}
             className={`shrink-0 h-[22px] px-2 rounded-[6px] text-[10.5px] whitespace-nowrap flex items-center gap-1 transition-colors duration-150
-              ${on ? 'bg-[#292524] text-white font-semibold' : 'text-stone-600 font-medium ring-1 ring-[#e3ddd4] bg-white hover:text-stone-900 hover:ring-[#c9c1b5]'}`}>
+              ${on ? 'bg-[#fff3ea] text-[#c2410c] ring-1 ring-[#f3c4a0] font-semibold' : 'text-stone-600 font-medium ring-1 ring-[#e3ddd4] bg-white hover:text-stone-900 hover:ring-[#c9c1b5]'}`}>
             {panelTypeLabel(t)}{t === auto && <span className={on ? 'text-white/60' : 'text-stone-400'}>· auto</span>}
           </button>
         );
@@ -2478,7 +2479,7 @@ export function BandPicker({ value, presets, ruleText, noNone, onChange }: {
 }) {
   const custom = value !== undefined && value > 0 && !presets.includes(value);
   const chip = (on: boolean) => `shrink-0 h-[22px] px-1.5 rounded-[6px] text-[10.5px] font-semibold tabular-nums whitespace-nowrap flex items-center gap-1 transition-colors duration-150
-    ${on ? 'bg-[#292524] text-white' : 'bg-white text-stone-600 ring-1 ring-[#e3ddd4] hover:ring-[#bfb7ab] hover:text-stone-900'}`;
+    ${on ? 'bg-[#fff3ea] text-[#c2410c] ring-1 ring-[#f3c4a0]' : 'bg-white text-stone-600 ring-1 ring-[#e3ddd4] hover:ring-[#bfb7ab] hover:text-stone-900'}`;
   return (
     <div className="flex flex-wrap items-center gap-1" onClick={stop}>
       {ruleText !== undefined && (
@@ -2647,7 +2648,7 @@ function FreeRoleName({ vf }: { vf: VirtualFace }) {
             onKeyDown={e => { if (e.key === 'Enter') create(); }} className="yago-field yago-field-text" style={{ ...FIELD_INPUT, flex: 1, width: 'auto', textAlign: 'left', fontFamily: UI_FONT }} />
         </FieldBox>
         <button type="button" data-free-create disabled={!name.trim()} onClick={create} title="Create the role and set its edge bands and connectors right here"
-          className="shrink-0 h-[28px] px-3 rounded-[7px] bg-[#292524] hover:bg-[#44403c] disabled:bg-[#e8e3dc] disabled:text-[#a39b91] text-white text-[11px] font-semibold transition-colors">Set edges</button>
+          className="shrink-0 h-[28px] px-3 rounded-[7px] bg-[#6b6258] hover:bg-[#5c544b] disabled:bg-[#e8e3dc] disabled:text-[#a39b91] text-white text-[11px] font-semibold transition-colors">Set edges</button>
       </div>
       <span className="yago-hint px-1">A free panel has no rules of its own. Give it a name to set its edge bands and connectors right here.</span>
     </div>
@@ -2871,7 +2872,7 @@ function PanelEdgePreview({ vf, panel, arrowRotated }: { vf: VirtualFace; panel:
               <button key={role} type="button" data-edge-chip={role} onPointerDown={stop} onClick={ev => { stop(ev); setConnOnly(false); setOpenEdge(x => (x === role && !connOnly ? null : role)); }}
                 title={`${EDGE_NAME[role]} edge — ${r ? (r.band === null ? 'partly banded' : r.band > 0 ? `${fmtBand(r.band)} mm band` : r.joint === 'all' ? `joined to ${r.jointWith.join(' + ') || 'another panel'}: no band` : 'no band (raw edge)') : 'no edge face'}${c ? ` · ${c.set ? `${n} connector${n === 1 ? '' : 's'}, holes on the ${faceName(c.flip).toLowerCase()}` : 'no connectors'}` : ''}${own ? ' · set by hand' : ''}. Click to change this edge.`}
                 className={`absolute h-[20px] pl-1.5 pr-2 rounded-full text-[9.5px] font-bold whitespace-nowrap flex items-center gap-1 transition-colors duration-150 shadow-[0_1px_3px_rgba(40,30,20,0.14)]
-                  ${on ? 'bg-[#292524] text-white' : own ? 'bg-[#fff4ec] text-[#c2410c] ring-1 ring-[#f3c7a5] hover:bg-white' : 'bg-white text-stone-700 ring-1 ring-[#cfc7bc] hover:ring-[#a89f92]'}`}
+                  ${on ? 'bg-[#fff3ea] text-[#c2410c] ring-1 ring-[#f3c4a0]' : own ? 'bg-[#fff4ec] text-[#c2410c] ring-1 ring-[#f3c7a5] hover:bg-white' : 'bg-white text-stone-700 ring-1 ring-[#cfc7bc] hover:ring-[#a89f92]'}`}
                 style={{ left: p.x, top: p.y, transform: 'translate(-50%, -50%)', pointerEvents: 'auto', fontFamily: UI_FONT }}>
                 {r && <BandSwatch state={roleBandState(r)} />}
                 <span className="tracking-[0.07em]">{EDGE_NAME[role].toUpperCase()}</span>

@@ -1607,13 +1607,13 @@ const SIDEBAR_CSS = `
 }
 /* YAZI ROLLERİ — kenar çubuğundaki tek tipografi ölçeği (Ui.TYPE ile aynı değerler). */
 .bone-skin .yago-section { font-size: 10px; font-weight: 600; letter-spacing: 0.09em; text-transform: uppercase; color: var(--bone-text-muted); white-space: nowrap; }
-.bone-skin .yago-label { font-size: 10.5px; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; color: var(--bone-text-muted); white-space: nowrap; }
+.bone-skin .yago-label { font-size: 10.5px; font-weight: 500; letter-spacing: 0.045em; text-transform: uppercase; color: #8a8279; white-space: nowrap; }
 .bone-skin .yago-hint { font-size: 11px; font-weight: 400; line-height: 1.45; color: var(--bone-text-faint); }
 .bone-skin .yago-value { font-size: 12.5px; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--bone-text); }
 .bone-skin .yago-unit { font-size: 10.5px; font-weight: 500; color: var(--bone-text-faint); }
 /* HÜCRE (etiket + değer kutusu): üzerine gelince kenar koyulaşır, odakta ince turuncu halka — tüm kartlarda aynı. */
-.bone-skin .yago-cell { background: #ffffff; box-shadow: 0 0 0 1px #e3ddd4; border-radius: 7px; transition: box-shadow 0.14s, background 0.14s; }
-.bone-skin .yago-cell:hover { box-shadow: 0 0 0 1px #cfc7bc; }
+.bone-skin .yago-cell { background: #fdfcfa; box-shadow: 0 0 0 1px #ebe5dc; border-radius: 7px; transition: box-shadow 0.14s, background 0.14s; }
+.bone-skin .yago-cell:hover { background: #ffffff; box-shadow: 0 0 0 1px #d9d1c5; }
 .bone-skin .yago-cell:focus-within { box-shadow: 0 0 0 1px rgba(234,88,12,0.55), 0 0 0 3px rgba(234,88,12,0.10); }
 .bone-skin .yago-cell.is-accent { box-shadow: 0 0 0 1px rgba(234,88,12,0.55); }
 .bone-skin .yago-cell.is-passive { background: #f6f3ee; box-shadow: 0 0 0 1px #ebe6df; }
@@ -1651,7 +1651,7 @@ const SIDEBAR_CSS = `
 /* Grup kartı değer kutusu içi giriş — çerçeve kutunun kendisinde; giriş çıplak, odakta yalnız hafif zemin. */
 .bone-skin input[type="text"].yago-field { background: transparent !important; border: 1px solid transparent !important; border-radius: 5px !important;
   box-shadow: none !important; height: 22px !important; padding: 0 4px !important; font-family: 'Inter',system-ui,sans-serif !important;
-  font-size: 12.5px !important; font-weight: 600 !important; letter-spacing: 0 !important; color: #1c1917 !important; font-variant-numeric: tabular-nums; }
+  font-size: 12.5px !important; font-weight: 500 !important; letter-spacing: 0 !important; color: #3a352f !important; font-variant-numeric: tabular-nums; }
 .bone-skin input[type="text"].yago-field::placeholder { color: #c9c2b8 !important; font-weight: 500 !important; }
 .bone-skin input[type="text"].yago-field:hover { background: #f8f6f2 !important; }
 .bone-skin input[type="text"].yago-field:focus { background: #ffffff !important; border-color: transparent !important; box-shadow: none !important; }
@@ -1701,8 +1701,8 @@ const SIDEBAR_CSS = `
 /* ═══ STANDART: düğmeler · komut paneli · düzenleyici çubuğu · bağlı seçenekler · değer onayı (bkz. KENAR ÇUBUĞU STANDARDI) ═══ */
 .bone-skin .yago-btn { height: 30px; padding: 0 13px; border-radius: 7px; border: none; outline: none; display: inline-flex; align-items: center; justify-content: center;
   gap: 5px; font-size: 11.5px; font-weight: 600; letter-spacing: .01em; white-space: nowrap; flex-shrink: 0; cursor: pointer; }
-.bone-skin .yago-btn-primary { background: #292524; color: #fff; box-shadow: 0 1px 2px rgba(40,30,20,.20); }
-.bone-skin .yago-btn-primary:hover { background: #44403c; }
+.bone-skin .yago-btn-primary { background: #6b6258; color: #fff; box-shadow: 0 1px 2px rgba(40,30,20,.14); }
+.bone-skin .yago-btn-primary:hover { background: #5c544b; }
 .bone-skin .yago-btn-primary.is-off { background: #ebe6df; color: #aaa298; box-shadow: none; cursor: not-allowed; }
 .bone-skin .yago-btn-secondary { padding: 0 10px; background: #fff; color: #57534e; box-shadow: 0 0 0 1px #e3ddd4; }
 .bone-skin .yago-btn-secondary:hover { background: #faf8f5; color: #1c1917; box-shadow: 0 0 0 1px #c9c1b5; }
@@ -1732,11 +1732,11 @@ const SIDEBAR_CSS = `
 .bone-skin .yago-cmd-group { padding-top: 12px; }
 /* BAŞLIK ŞERİDİ — ayrı ton: koyu taş bant, açık yazı. Seçenekler beyaz hücre; turuncu yalnız etkin / odak için. */
 .bone-skin .yago-cmd-group-head { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 26px; padding: 2px 4px 2px 10px; border-radius: 6px;
-  background: #57514b; cursor: default; }
-.bone-skin .yago-cmd-group-title { font-size: 10.5px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: #fbf8f3; white-space: nowrap; }
-.bone-skin .yago-cmd-group-head > [class*="text-[10"] { color: #d6cec3 !important; }
+  background: #e3dacd; box-shadow: inset 3px 0 0 #8f8578; cursor: default; }
+.bone-skin .yago-cmd-group-title { font-size: 10.5px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: #3a342e; white-space: nowrap; }
+.bone-skin .yago-cmd-group-head > [class*="text-[10"] { color: #7a7065 !important; }
 .bone-skin .yago-cmd-group-num { width: 18px; height: 18px; flex-shrink: 0; border-radius: 9px; display: inline-flex; align-items: center; justify-content: center;
-  font-size: 10px; font-weight: 700; color: #3f3a35; background: #f3eee6; }
+  font-size: 10px; font-weight: 700; color: #fbf8f3; background: #6b6258; }
 .bone-skin .yago-cmd-group-head .yago-hint, .bone-skin .yago-nest-head .yago-hint { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bone-skin .yago-cmd-group-body { margin-top: 7px; display: flex; flex-direction: column; gap: 6px; }
 @keyframes yagoNudge2 { 0%, 100% { transform: none; } 25% { transform: translateX(-3px); } 50% { transform: translateX(3px); } 75% { transform: translateX(-2px); } }
@@ -2455,7 +2455,7 @@ function FacesSection({ shape }: { shape: Shape }) {
         <button type="button" onClick={() => setListOpen(o => !o)} aria-pressed={listOpen}
           title="List every face of the body with its role here — change a role from the list"
           className={`h-[22px] px-2.5 rounded-[6px] text-[10.5px] font-semibold tracking-[0.02em] ring-1 transition-colors
-            ${listOpen ? 'bg-[#292524] text-white ring-[#292524]' : 'bg-white text-stone-600 ring-[#e3ddd4] hover:bg-[#f6f3ee] hover:ring-[#cfc7bc] hover:text-stone-800'}`}>
+            ${listOpen ? 'bg-[#fff3ea] text-[#c2410c] ring-[#f3c4a0]' : 'bg-white text-stone-600 ring-[#e3ddd4] hover:bg-[#f6f3ee] hover:ring-[#cfc7bc] hover:text-stone-800'}`}>
           {listOpen ? 'Hide list' : 'Show list'}
         </button>
       </div>}>
