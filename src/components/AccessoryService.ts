@@ -312,7 +312,7 @@ function seededFlag(set = false): boolean {
 }
 
 /** Dosya içe aktar: çöz, normalize et, kaydet (hata fırlatır). DWG / DXF STL olarak kaydedilir ($INSUNITS birimi, yukarı Z). */
-export async function importAccessoryFile(file: File, unit?: AccessoryUnit, upAxis?: 'y' | 'z', name?: string): Promise<AccessoryModel> {
+export async function importAccessoryFile(file: File, unit?: AccessoryUnit, upAxis?: 'y' | 'z', name?: string, /** sabit kimlik (hazır katalog modelleri: yeniden eklenince aynı kayıt) */ id?: string): Promise<AccessoryModel> {
   const ext = extOf(file.name);
   if (!isSupportedAccessoryFile(file.name)) throw new Error(`Unsupported file type: .${ext}`);
   const base = file.name.replace(/\.[^.]+$/, '');
@@ -330,7 +330,7 @@ export async function importAccessoryFile(file: File, unit?: AccessoryUnit, upAx
   const { geo, size } = normalizeAccessoryGeometry(raw, u, up);
   raw.dispose();
   const model: AccessoryModel = {
-    id: genId('acc'), name: (name || base).trim() || 'Model', fileName, ext: extOf(fileName), unit: u, upAxis: up, size, createdAt: Date.now(), ...converted,
+    id: id ?? genId('acc'), name: (name || base).trim() || 'Model', fileName, ext: extOf(fileName), unit: u, upAxis: up, size, createdAt: Date.now(), ...converted,
   };
   bytesCache.set(model.id, bytes);
   geoCache.set(model.id, Promise.resolve({ geo, size })); readyGeo.set(model.id, { geo, size });
@@ -545,8 +545,19 @@ export function legsFromPreset(preset: LegPreset, st = useAppStore.getState()): 
 }
 export const legPresetById = (id: string | null | undefined, st = useAppStore.getState()) => (id ? st.legPresets.find(p => p.id === id) : undefined);
 /** Kullanılacak set: verilen id, yoksa kütüphanedeki ilk set; kütüphane boşsa undefined (yalnız o zaman yerleşik ayak). */
+/** Ayaklarla GELEN set: yıldızlı olan, yoksa ilk set. */
+export const defaultLegPreset = (st: Pick<ReturnType<typeof useAppStore.getState>, 'legPresets'> = useAppStore.getState()): LegPreset | undefined =>
+  st.legPresets.find(p => p.isDefault) ?? st.legPresets[0];
+/** Seçilen set; seçilmemiş / silinmiş → ayaklarla gelen (yıldızlı) set. */
 export const resolveLegPreset = (id: string | null | undefined, st = useAppStore.getState()): LegPreset | undefined =>
-  legPresetById(id, st) ?? st.legPresets[0];
+  legPresetById(id, st) ?? defaultLegPreset(st);
+/** Yıldız: bu set ayaklarla gelsin (öteki setlerin işareti kalkar). */
+export async function setDefaultLegPreset(id: string): Promise<void> {
+  for (const p of useAppStore.getState().legPresets) {
+    const on = p.id === id;
+    if (!!p.isDefault !== on) await saveLegPreset({ ...p, isDefault: on || undefined });
+  }
+}
 export const legModelById = (id: string | null | undefined, st = useAppStore.getState()) => (id ? st.legModels.find(p => p.id === id) : undefined);
 
 /* ───────────────────────────── Katmanlar ─────────────────────────────

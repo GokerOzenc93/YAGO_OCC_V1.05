@@ -15,11 +15,11 @@
       yüzeyde seçenek olarak çıkar (yerleştirme şeridi, panel satırı). Kimlik `<taban>~<kimlik>`; tanım `PanelTypeConfig.copies`. */
 import * as THREE from 'three';
 import {
-  type CavityBox, type ConnHole, type ConnOp, type ConnOpType, type ConnPart, type ConnShape, type ConnSurface, type Connector, type ConnectorGroup, type ConnectorLayoutSet,
-  type EdgeConnectorRule, type NotchEdgeRule, type LayoutKind, type LayoutLine, type LegacyEdgeRule, type LegacyLayout, type PanelEdgeDir, type PanelGroup, type PanelSurface,
+  type CavityBox, type ConnFlange, type ConnHole, type ConnOp, type ConnOpType, type ConnPart, type ConnShape, type ConnSurface, type Connector, type ConnectorGroup, type ConnectorLayoutSet,
+  type EdgeConnectorRule, type NotchEdgeRule, type LayoutKind, type LayoutLine, type LayoutPoint, type LegacyEdgeRule, type LegacyLayout, type PanelEdgeDir, type PanelGroup, type PanelSurface,
   type PanelSurfaceRule, type PanelTypeConfig, type PanelTypeId, type PanelTypeRule, type Shape, type VirtualFace, panelOfVf, requestRebuild, shapeById, useAppStore,
   type BasePanelTypeId, type PanelTypeCopy,
-  vfOfPanel, type BandTypeId, type EdgeBandConfig, type EdgeBandRule,
+  vfOfPanel, type BandTypeId, type EdgeBandConfig, type EdgeBandRule, DEFAULT_EDGE_BANDS,
 } from '../store';
 import { type Vec3, genId, getFacesAndGroups, largestFaceNormal, localBboxOf, outlineGeometry, panelHasRotation, round1, isFaceKind, roleOfNormal, vdot } from './Geometry';
 import { type ToolSpec } from './CutWorker';
@@ -402,9 +402,39 @@ export const defaultSetOf = (group: ConnectorGroup, sets: ConnectorLayoutSet[] =
   const list = setsOfGroup(group, sets);
   return list.find(s => s.isDefault) ?? list[0];
 };
-/** Panelin ELLE seçimi: panelin kendi kaydı → raf / dikme grubunun kaydı. undefined = seçim yok (varsayılan) · null = bu panelde yok. */
-export const panelSetPick = (vf: VirtualFace, group: ConnectorGroup, st: St = useAppStore.getState()): string | null | undefined =>
-  (vf.connectorSets?.[group] !== undefined ? vf.connectorSets[group] : groupOfVf(vf, st)?.connectorSets?.[group]);
+/** GÖVDENİN bağlayıcısı (hızlı gövdede seçilen; gövdedeki bütün paneller için — sonradan atılan raf / dikme dahil): set kimliği · null = yok ·
+ *  undefined = seçim yok (grubun varsayılanı). */
+export const bodySetPick = (shapeId: string | null | undefined, group: ConnectorGroup, st: St = useAppStore.getState()): string | null | undefined =>
+  (shapeById(shapeId, st.shapes)?.parameters?.quickBody as { connectorSets?: Partial<Record<ConnectorGroup, string | null>> } | undefined)?.connectorSets?.[group];
+/** Panelin ELLE seçimi: panelin kendi kaydı → raf / dikme grubunun kaydı → gövdenin seçimi. undefined = seçim yok (varsayılan) · null = yok. */
+export const panelSetPick = (vf: VirtualFace, group: ConnectorGroup, st: St = useAppStore.getState()): string | null | undefined => {
+  if (vf.connectorSets?.[group] !== undefined) return vf.connectorSets[group];
+  const g = groupOfVf(vf, st)?.connectorSets?.[group];
+  return g !== undefined ? g : bodySetPick(vf.shapeId, group, st);
+};
+/** Panelin kendi seçimi OLMASAYDI alacağı set + nereden geldiği (seçicide "Body · …" / "Default · …"). */
+export function inheritedSetOf(vf: VirtualFace, group: ConnectorGroup, st: St = useAppStore.getState()): { set: ConnectorLayoutSet | undefined; from: 'group' | 'body' | 'default'; none: boolean } {
+  const g = groupOfVf(vf, st)?.connectorSets?.[group], b = bodySetPick(vf.shapeId, group, st);
+  const pick = g !== undefined ? g : b, from = g !== undefined ? 'group' : b !== undefined ? 'body' : 'default';
+  if (pick === null) return { set: undefined, from, none: true };
+  return { set: (pick ? setsOfGroup(group, st.connectorLayouts).find(s => s.id === pick) : undefined) ?? defaultSetOf(group, st.connectorLayouts), from, none: false };
+}
+/** Gövdenin bağlayıcısı (yerleşmiş hızlı gövdenin kaydına yazılır, panel yeniden kurulmaz — yalnız bağlayıcılar yeniden kesilir). */
+export function setBodyConnectorSet(shapeId: string, group: ConnectorGroup, id: string | null | undefined): void {
+  const st = useAppStore.getState(), body = shapeById(shapeId, st.shapes), qb = body?.parameters?.quickBody as { connectorSets?: Partial<Record<ConnectorGroup, string | null>> } | undefined;
+  if (!body || !qb) return;
+  st.updateShape(shapeId, { parameters: { ...body.parameters, quickBody: { ...qb, connectorSets: withSet(qb.connectorSets, group, id) } } } as Partial<Shape>);
+  refreshConnectorBodies(shapeId);
+}
+/* ───────── BAĞLAYICI SEÇİCİSİ (resimli liste) ───────── */
+/** Setin bağlayıcıları (satır sırasıyla, tekrarsız). */
+export function setConnectors(set: ConnectorLayoutSet, st: St = useAppStore.getState()): Connector[] {
+  const out: Connector[] = [];
+  for (const l of set.lines) { const c = l.connectorId ? st.connectors.find(x => x.id === l.connectorId) : undefined; if (c && !out.includes(c)) out.push(c); }
+  return out;
+}
+/** Setin markası (listede başlık): bağlayıcılarının markası; karışıksa ilkinin · markasız = kullanıcının kendi seti. */
+export const setBrandOf = (set: ConnectorLayoutSet, st: St = useAppStore.getState()): string | null => setConnectors(set, st).find(c => c.brand)?.brand ?? null;
 /** Panelin o gruptaki seti: elle seçim → grubun varsayılanı. Elle "yok" seçilmişse undefined; seçilen set silinmişse / grubu değişmişse varsayılan. */
 export function panelSetOf(vf: VirtualFace, group: ConnectorGroup, st: St = useAppStore.getState()): ConnectorLayoutSet | undefined {
   const pick = panelSetPick(vf, group, st);
@@ -518,7 +548,7 @@ export const ruleIdOf = (l: Pick<LayoutLine, 'id' | 'rule'>): string => l.rule ?
 export function newRuleLine(last: LayoutLine, connectorId: string | null): LayoutLine {
   return newLayoutLine(connectorId, {
     rule: ruleIdOf(last), min: last.min, max: last.max, kind: last.kind, pitch: last.pitch, midFrom: 0, start: last.start + LAYOUT_PITCH, end: last.end + LAYOUT_PITCH,
-    steps: last.steps.map(st => ({ d: st.d, n: st.n })), points: last.points.map(p => ({ from: p.from, d: p.d + LAYOUT_PITCH })),
+    steps: last.steps.map(st => ({ d: st.d, n: st.n })), points: last.points.map(p => ({ from: p.from, d: p.d + LAYOUT_PITCH, ...(p.frac ? { frac: p.frac } : {}) })),
   });
 }
 export const cloneLayoutSet = (l: ConnectorLayoutSet): ConnectorLayoutSet => JSON.parse(JSON.stringify(l)) as ConnectorLayoutSet;
@@ -529,8 +559,23 @@ export const lineApplies = (l: Pick<LayoutLine, 'min' | 'max'>, length: number):
 };
 /** Liste noktasının birleşimin başından mm'si · tersi: o yere düşen noktanın `d`'si (ortadan ölçülen eksi olabilir). */
 type ListPoint = LayoutLine['points'][number];
-export const pointPos = (p: Pick<ListPoint, 'from' | 'd'>, length: number): number => (p.from === 'end' ? length - p.d : p.from === 'mid' ? length / 2 + p.d : p.d);
-export const pointD = (from: ListPoint['from'], pos: number, length: number): number => (from === 'end' ? length - pos : from === 'mid' ? pos - length / 2 : pos);
+/** Noktanın ucu: ön / arka uç ya da (frac) boyun kesri — orta noktada kesir yok. */
+const fracOf = (p: Pick<ListPoint, 'from' | 'frac'>): number => (p.from === 'mid' ? 0 : Math.max(0, Math.min(1, p.frac ?? 0)));
+export const pointPos = (p: Pick<ListPoint, 'from' | 'd' | 'frac'>, length: number): number => {
+  const base = fracOf(p) * length;
+  return p.from === 'end' ? length - (base + p.d) : p.from === 'mid' ? length / 2 + p.d : base + p.d;
+};
+export const pointD = (from: ListPoint['from'], pos: number, length: number, frac = 0): number => {
+  const base = (from === 'mid' ? 0 : frac) * length;
+  return from === 'end' ? length - pos - base : from === 'mid' ? pos - length / 2 : pos - base;
+};
+/** Kesrin adı: 1/2 · 1/3 · 1/4 … (yazılımlardaki "L/4"); kesir yoksa boş. */
+export const fracLabel = (frac: number | undefined): string => {
+  if (!frac) return '';
+  for (let n = 2; n <= 8; n++) if (Math.abs(frac - 1 / n) < 1e-6) return `L/${n}`;
+  for (let n = 3; n <= 8; n++) for (let k = 2; k < n; k++) if (Math.abs(frac - k / n) < 1e-6) return `${k}L/${n}`;
+  return `${round1(frac * 100)}% L`;
+};
 /** Satırın bağlayıcı noktaları (birleşimin başından mm) — boy aralığına BAKMADAN. Baş + son mesafesine sığmayan birleşimde tek bağlayıcı ortada.
  *  'grid' / 'steps': son delik sondan EN AZ `end` uzakta kalır; 'steps'te sığmayan adım atlanır, sıra sonrakine geçer. */
 /** 'steps' uç kipi (eski `endFixed` → 'both'). */
@@ -600,7 +645,9 @@ export function lineSummary(l: LayoutLine): string {
   }
   if (l.listMode === 'equal') return `${f(l.start)} / ${f(l.end)} · ${Math.max(1, Math.round(l.count ?? LIST_EQUAL_COUNT))} equal`;
   if (l.listMode === 'gap') return `${f(l.start)} / ${f(l.end)} · equal ≈ ${f(l.gap ?? LIST_EQUAL_GAP)}`;
-  return l.points.map(p => (p.from === 'mid' ? (p.d ? `mid${p.d > 0 ? '+' : '−'}${f(Math.abs(p.d))}` : 'mid') : `${p.from === 'end' ? '←' : ''}${f(p.d)}${p.from === 'end' ? '' : '→'}`)).join(' · ') || 'empty';
+  const sd = (base: string, d: number) => (!d ? base : `${base}${d > 0 ? '+' : '−'}${f(Math.abs(d))}`);
+  return l.points.map(p => (p.from === 'mid' ? sd('mid', p.d) : p.frac ? `${p.from === 'end' ? 'L−(' : ''}${sd(fracLabel(p.frac), p.d)}${p.from === 'end' ? ')' : ''}`
+    : `${p.from === 'end' ? '←' : ''}${f(p.d)}${p.from === 'end' ? '' : '→'}`)).join(' · ') || 'empty';
 }
 async function saveLayoutSets(sets: ConnectorLayoutSet[]): Promise<void> {
   useAppStore.getState().setConnectorLayouts(sets);
@@ -623,7 +670,8 @@ export const deleteLayoutSet = (id: string): Promise<void> => saveLayoutSets(use
 /** Seti ELLE seçmiş panel + raf / dikme grubu sayısı (liste rozeti). */
 export const layoutUseCount = (id: string, st: St = useAppStore.getState()): number => {
   const has = (c: VirtualFace['connectorSets']) => !!c && Object.values(c).includes(id);
-  return st.virtualFaces.filter(f => has(f.connectorSets)).length + st.panelGroups.filter(g => has(g.connectorSets)).length;
+  return st.virtualFaces.filter(f => has(f.connectorSets)).length + st.panelGroups.filter(g => has(g.connectorSets)).length
+    + st.shapes.filter(b => has((b.parameters?.quickBody as { connectorSets?: VirtualFace['connectorSets'] } | undefined)?.connectorSets)).length;
 };
 /** Bütün kenar listelerini dönüştürür; hiçbiri değişmediyse null. */
 function mapEdgeRules(cfg: PanelTypeConfig, fn: (list: EdgeConnectorRule[], type: PanelTypeId, edge: PanelEdgeDir) => EdgeConnectorRule[]): PanelTypeConfig | null {
@@ -796,10 +844,40 @@ export const CONN_SURFACES: Array<{ v: ConnSurface; label: string; short: string
 export const connThickness = (c: Pick<Connector, 'tA' | 'tB'>): { tA: number; tB: number } =>
   ({ tA: c.tA && c.tA > 0 ? c.tA : CONN_DEFAULT_T, tB: c.tB && c.tB > 0 ? c.tB : CONN_DEFAULT_T });
 /** Yüzey noktası → temsili sahne: konum + DIŞ normal. `gap` = patlatılmış görünüşte B'nin A'dan uzaklığı. */
-export function connSurfacePoint(surface: ConnSurface, along: number, across: number, tB: number, gap = 0): { pos: Vec3; normal: Vec3 } {
+export function connSurfacePoint(surface: ConnSurface, along: number, across: number, tB: number, gap = 0, fromFace = false): { pos: Vec3; normal: Vec3 } {
   if (surface === 'bFace') return { pos: [gap + across, tB / 2, -along], normal: [0, 1, 0] };
-  if (surface === 'bEdge') return { pos: [gap, across, -along], normal: [-1, 0, 0] };
-  return { pos: [0, across, -along], normal: [1, 0, 0] };
+  const y = fromFace ? tB / 2 - across : across;   // yüzden ölçülen: işlenen yüzden kalınlığın içine
+  if (surface === 'bEdge') return { pos: [gap, y, -along], normal: [-1, 0, 0] };
+  return { pos: [0, y, -along], normal: [1, 0, 0] };
+}
+/* ───────── FLANŞ ─────────
+   Gövdeli bağlayıcının (Linco 24, Cabineo, Ofix, Fixt, Unifixt …) üstünde ince bir FLANŞ vardır. Yuva iki türlü açılır (üretici katalogları):
+   flanşlı = flanş için sığ bir basamak daha frezelenir, bağlayıcı yüzeyle sıfır oturur · flanşsız = basamak yok, flanş yüzeyin üstünde kalır
+   (freze kırıklarını örter). Kayıttaki ölçüler FLANŞLI (sıfır) durumdur; flanş operasyonu kapatılınca bağlayıcı flanş kalınlığı kadar
+   YUKARI kayar: modeller, gövde yuvasının derinliği ve karşı paneldeki vida / mil delikleri birlikte — kimse elle düzeltmez. */
+export const flangeOf = (c: Pick<Connector, 'flange'>): ConnFlange | null => (c.flange && c.flange.depth > 0 ? c.flange : null);
+const _eff = new WeakMap<Connector, Connector>();
+/** Bağlayıcının GEÇERLİ hali: flanş operasyonu açıksa (ya da flanşı yoksa) kaydın kendisi; kapalıysa flanş yuvası düşer, her şey `depth` kadar
+ *  yüzeye doğru kayar. Kesim, sahne modelleri ve editör önizlemesi bunu okur. */
+export function connEff(c: Connector): Connector {
+  const f = flangeOf(c);
+  if (!f || f.on) return c;
+  let e = _eff.get(c);
+  if (!e) {
+    const d = f.depth, tB = connThickness(c).tB;
+    const up = (x: { surface: ConnSurface; across: number; fromFace?: boolean }): number => x.across + (x.fromFace ? -d : d);
+    const upShape = (sh: ConnShape): ConnShape => (sh.t === 'line' ? { ...sh, a: { x: sh.a.x, y: sh.a.y + d }, b: { x: sh.b.x, y: sh.b.y + d } }
+      : sh.t === 'circle' ? { ...sh, c: { x: sh.c.x, y: sh.c.y + d } } : { ...sh, v: sh.v.map(q => ({ x: q.x, y: q.y + d })) });
+    e = {
+      ...c,
+      // B yüzü: boydan boya olmayan delik / yuva flanş kadar sığlaşır (dibi bağlayıcıyla birlikte yükselir); öteki yüzeylerde eksen kayar.
+      holes: c.holes.map(h => (h.surface === 'bFace' ? (h.depth < tB - 1e-6 ? { ...h, depth: Math.max(0.1, h.depth - d) } : h) : { ...h, across: up(h) })),
+      ops: c.ops.filter(o => !o.flange).map(o => (o.surface === 'bFace' ? (o.depth < tB - 1e-6 ? { ...o, depth: Math.max(0.1, o.depth - d) } : o) : { ...o, shapes: o.shapes.map(upShape) })),
+      parts: c.parts.map(q => (q.surface === 'bFace' ? { ...q, inset: q.inset - d } : { ...q, across: up(q) })),
+    };
+    _eff.set(c, e);
+  }
+  return e;
 }
 /** Sahne noktası → yüzey koordinatı (0,5 mm'ye yuvarlanır). */
 export function connSurfaceCoords(surface: ConnSurface, p: Vec3, gap = 0): { along: number; across: number } {
@@ -1128,8 +1206,8 @@ export function bodyJoints(bodyId: string, st: St = useAppStore.getState()): Pan
   return joints;
 }
 /** Bağlayıcı yüzey noktası → gövde-yerel konum + yüzeyin DIŞ normali (`s` = birleşim başlangıcından bağlayıcı noktasına mm). */
-export function jointSurfacePoint(j: PanelJoint, s: number, surface: ConnSurface, along: number, across: number): { pos: Vec3; normal: Vec3 } {
-  const k = s + along, off = surface === 'bFace' ? j.tB / 2 : across, into = surface === 'bFace' ? across : 0;
+export function jointSurfacePoint(j: PanelJoint, s: number, surface: ConnSurface, along: number, across: number, fromFace = false): { pos: Vec3; normal: Vec3 } {
+  const k = s + along, off = surface === 'bFace' ? j.tB / 2 : fromFace ? j.tB / 2 - across : across, into = surface === 'bFace' ? across : 0;
   const pos = [0, 1, 2].map(x => j.o[x] + j.along[x] * k + j.t[x] * off + j.nIn[x] * into) as Vec3;
   return { pos, normal: surface === 'bFace' ? j.t : surface === 'bEdge' ? (j.nIn.map(v => -v) as Vec3) : j.nIn };
 }
@@ -1148,13 +1226,14 @@ function pointCuts(j: PanelJoint, s: number, k: number, isB: boolean, isA: boole
   const mine = (sf: ConnSurface) => (sf === 'aFace' ? isA : isB);
   const limitOf = (sf: ConnSurface) => (sf === 'bFace' ? j.tB : sf === 'aFace' ? j.tA : Infinity);
   const depthOf = (sf: ConnSurface, d: number) => (d >= limitOf(sf) - 1e-6 ? limitOf(sf) + CONN_MOUTH : d);
-  for (const h of j.connector.holes) {
+  const conn = connEff(j.connector);
+  for (const h of conn.holes) {
     if (!mine(h.surface) || !(h.diameter > 0) || !(h.depth > 0)) continue;
-    const sp = jointSurfacePoint(j, s, h.surface, h.along, h.across), dir = sp.normal.map(v => -v) as Vec3;
+    const sp = jointSurfacePoint(j, s, h.surface, h.along, h.across, h.fromFace), dir = sp.normal.map(v => -v) as Vec3;
     out.holes.push(holeCutterOf({ center: sp.pos, dir, radius: h.diameter / 2, depth: depthOf(h.surface, h.depth) }, [0, 0, 0], `${j.key}#${k}:${h.id}`,
       { kind: 'connector', connectorId: j.connector.id, holeId: h.id, joint: j.key, index: k }));
   }
-  for (const op of j.connector.ops) {
+  for (const op of conn.ops) {
     if (!mine(op.surface) || !(op.depth > 0)) continue;
     const depth = depthOf(op.surface, op.depth), at = (x: number, y: number) => jointSurfacePoint(j, s, op.surface, x, y);
     const nOut = at(0, 0).normal, dir = nOut.map(v => -v) as Vec3;
@@ -1280,8 +1359,9 @@ export function connectorPartInstances(bodyId: string, st: St = useAppStore.getS
     if (!j.connector.parts.length) continue;
     // Temsili çerçeve (x = nIn, y = t, z = −along) → gövde-yerel dönüş; sol-elli üçlüde z = x × y alınır (ayna yerine dönüş).
     const X = new THREE.Vector3(...j.nIn), Y = new THREE.Vector3(...j.t), frame = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(X, Y, new THREE.Vector3().crossVectors(X, Y)));
-    j.positions.forEach((s, k) => j.connector.parts.forEach(part => {
-      const sp = jointSurfacePoint(j, s, part.surface, part.along, part.across), n = new THREE.Vector3(...sp.normal);
+    const parts = connEff(j.connector).parts;
+    j.positions.forEach((s, k) => parts.forEach(part => {
+      const sp = jointSurfacePoint(j, s, part.surface, part.along, part.across, part.fromFace), n = new THREE.Vector3(...sp.normal);
       const rep = connSurfacePoint(part.surface, 0, 0, j.tB).normal;
       const q = new THREE.Quaternion().setFromUnitVectors(up, new THREE.Vector3(...rep).multiplyScalar(part.flip ? -1 : 1))
         .multiply(new THREE.Quaternion().setFromAxisAngle(up, (part.spin * Math.PI) / 180)).premultiply(frame);
@@ -1437,6 +1517,367 @@ export async function seedConnectorSample(): Promise<void> {
       if (useAppStore.getState().connectorLayouts.length) localStorage.setItem(LAYOUT_SEEDED_KEY, '1');
     }
   } catch (err) { console.warn('[YAGO][BAĞLAYICI] örnek bağlayıcı / dizilim eklenemedi:', err); }
+  // Hazır bağlayıcılar (Minifix, kavela, Linco, Cabineo, Fixt, Unifixt …) + setleri, sonra önerilen panel kuralları — her biri bir kez.
+  try { await seedCatalogConnectors(); } catch (err) { console.warn('[YAGO][BAĞLAYICI] hazır bağlayıcılar eklenemedi:', err); }
+  await seedRecommendedRules();
+}
+
+// ═════════════════════════════════════════════════ 7b. HAZIR BAĞLAYICILAR (katalog) ═════════════════════════════════════════════════
+/* Piyasadaki bağlayıcılar hazır gelir: kam + mil (Minifix), kavela, kuyruklu rafix, toplama vidası; yüzden frezelenen gövdeli bağlayıcılar
+   (Mesan Linco 34 / 24 · Lamello Cabineo 8 / 12 / 8 M6 / X · Ofix · Infix) ve Moparsa'nın Fixt · Fixt vidalı · Unifixt · Unifixt Plus'ı.
+   ÖLÇÜLERİN KAYNAĞI: üretici föyleri (Häfele Minifix 15 + Rafix 20, Lamello Cabineo teknik bilgi, Moparsa Fixt uygulama) + Goker'in verdiği
+   DWG modelleri (gövde eni / boyu / derinliği, flanş kalınlığı, mil ekseni modelden ölçüldü); föyü bulunamayan ölçü `note`'ta yazılı.
+   MODELLER: public/connector-models.pack (DWG → STL, tek dosya: [u32 başlık boyu][JSON {ad: [başlangıç, boy]}][STL'ler]). Gövdeli bağlayıcıların
+   bütün parçaları B YÜZÜ çerçevesinde durur (flanş kapanınca hep birlikte yükselirler); Minifix mili ve vida A yüzünden, kalınlığın ortasından.
+   Her bağlayıcının bir DİZİLİM SETİ de gelir. Kimlikler sabit (`conn-cat-…`, `lay-cat-…`, `acc-cat-…`): silinen geri gelmez, elle değiştirilen
+   (`updatedAt`) ezilmez, dokunulmamış kayıt katalog sürümüyle tazelenir (menteşe / ray kataloglarıyla aynı düzen). */
+type CatModel = { kind: 'metal' | 'plastic'; surface: ConnSurface; along: number; across: number; inset: number; fromFace?: boolean };
+const CAT_MODELS: Record<string, CatModel> = {
+  'minifix-cam': { kind: 'metal', surface: 'bFace', along: 0, across: 34, inset: 12 },
+  'minifix-bolt': { kind: 'metal', surface: 'aFace', along: 0, across: 0, inset: 10 },
+  'linco34-body': { kind: 'plastic', surface: 'bFace', along: 0, across: 21.5, inset: 14 },
+  'linco34-cam': { kind: 'metal', surface: 'bFace', along: 0, across: 34, inset: 13 },
+  'linco34-bolt': { kind: 'metal', surface: 'bFace', along: 0, across: 12, inset: 13 },
+  'linco24-body': { kind: 'plastic', surface: 'bFace', along: 0, across: 16.62, inset: 14.5 },
+  'cabineo-body': { kind: 'plastic', surface: 'bFace', along: 0, across: 17.35, inset: 10.8 },
+  'cabineo-screw': { kind: 'metal', surface: 'bFace', along: 0, across: -4.5, inset: 8.3 },
+  'cabineox-body': { kind: 'plastic', surface: 'bFace', along: 0, across: 17.35, inset: 10.8 },
+  'cabineox-screw': { kind: 'metal', surface: 'bFace', along: 0, across: -4.5, inset: 8.3 },
+  'ofix-body': { kind: 'plastic', surface: 'bFace', along: 0, across: 18, inset: 13.3 },
+  'ofix-bolt': { kind: 'metal', surface: 'bFace', along: 0, across: -5, inset: 8.8 },
+  'infix-body': { kind: 'plastic', surface: 'bFace', along: 0, across: 17.05, inset: 15.5 },
+  'fixt-body': { kind: 'plastic', surface: 'bFace', along: 0, across: 3.45, inset: 13.8 },
+  'fixt-screw-body': { kind: 'plastic', surface: 'bFace', along: 0, across: 3.45, inset: 13.8 },
+  'unifixt-body': { kind: 'plastic', surface: 'bFace', along: 0, across: 22.91, inset: 14.5 },
+  'unifixt-cam': { kind: 'metal', surface: 'bFace', along: 0, across: 33.99, inset: 13 },
+  'unifixt-bolt': { kind: 'metal', surface: 'bFace', along: 0, across: 12, inset: 13 },
+  'unifixtplus-body': { kind: 'plastic', surface: 'bFace', along: 0, across: 19.15, inset: 12.19 },
+  'unifixtplus-cam': { kind: 'metal', surface: 'bFace', along: 0, across: 23.89, inset: 12.19 },
+  'unifixtplus-bolt': { kind: 'metal', surface: 'bFace', along: 0, across: 1.57, inset: 9.69 },
+  confirmat: { kind: 'metal', surface: 'aFace', along: 0, across: 0, inset: 18 },
+};
+type CatHole = [surface: ConnSurface, across: number, diameter: number, depth: number, fromFace?: boolean];
+type CatPartRef = string | [model: string, patch: Partial<CatModel>];
+interface CatConnector {
+  key: string; brand: string; name: string; code?: string; note: string; flange?: number;
+  holes: CatHole[]; ops?: Array<Omit<ConnOp, 'id'>>; parts: CatPartRef[];
+  /** dizilim: bağlayıcının kendi seti (ad = bağlayıcının adı) — Goker'in verdiği dizilim dosyalarından: 'minifix' = MINIFIX bölümü (kam, vida,
+   *  kavela — yan delikli tek bağlayıcılar) · 'cabineo' = CABINEO bölümü (yüzden yuvalı, yan deliği olmayanlar: Linco, Cabineo, Ofix, Fixt, Rafix …) */
+  arr: 'minifix' | 'cabineo';
+}
+const THRU = 99;
+/** Kenardan içeri yürüyen kanal (line: takım çapı = kanal eni, ucu yuvarlak): `to` = yuvarlak ucun merkezi. Kenarı 1 mm aşar (ağzı açık kalır). */
+const catSlot = (w: number, to: number, depth: number, flange = false): Omit<ConnOp, 'id'> =>
+  ({ surface: 'bFace', type: 'line', depth, width: w, shapes: [{ t: 'line', a: { x: 0, y: -1 }, b: { x: 0, y: to } }], ...(flange ? { flange: true } : {}) });
+/** Simetrik çevreli yuva (pocket): yarım çevre [birleşimden, yarı en] noktaları; öbür yarı aynalanır. */
+const catPoly = (half: Array<[number, number]>, depth: number, flange = false): Omit<ConnOp, 'id'> => ({
+  surface: 'bFace', type: 'pocket', depth, width: 6, ...(flange ? { flange: true } : {}),
+  shapes: [{ t: 'pline', closed: true, v: [...half.map(([y, x]) => ({ x: -x, y })), ...[...half].reverse().filter(([, x]) => x > 1e-6).map(([y, x]) => ({ x, y }))] }],
+});
+/** Daire yuva (dalma freze / matkap): merkezi birleşimden `at` içeride. */
+const catCircle = (r: number, at: number, depth: number, flange = false): Omit<ConnOp, 'id'> =>
+  ({ surface: 'bFace', type: 'pocket', depth, width: 6, shapes: [{ t: 'circle', c: { x: 0, y: at }, r }], ...(flange ? { flange: true } : {}) });
+const FIXT_BODY = catPoly([[-1, 5.3], [0, 5.3], [8, 8.2], [11.5, 9.1], [14.2, 7.7], [15.1, 4.4]], 14);
+const FIXT_FLANGE = catPoly([[-1, 6.2], [0, 6.2], [8, 9.25], [11.5, 10.2], [14.85, 8.55], [16.2, 5.1]], 0.8, true);
+const CABINEO_HOLES: CatHole[] = [['bFace', 3.6, 15, 11.8], ['bFace', 14.8, 15, 11.8], ['bFace', 26, 15, 11.8]];
+const CABINEO_FLANGE = catPoly([[-1, 8.45], [26, 8.45], [31.95, 6.05], [34.45, 0]], 0.8, true);
+const CABINEO_NOTE = 'Lamello technical sheet: 3 × Ø15 at 3.6 / 14.8 / 26 mm from the edge (open to the edge, no edge drilling); collar on the surface = 11 mm deep, screw axis 5 mm below the face (D − 5) · collar flush = 0.8 mm recess, axis 5.8 mm (D − 5.8). Connector spacing 20 – 300 mm.';
+const CONN_CATALOG: CatConnector[] = [
+  { key: 'minifix-34', arr: 'minifix', brand: 'Generic', name: 'Minifix 15 · B34 · Ø8 dowel bolt',
+    note: 'Häfele Minifix 15 pattern: housing Ø15, centre 34 mm from the edge, 13.5 mm deep for 18 mm panels (A = 9; 12.5 mm for 16 mm panels), bolt bore Ø8 in the edge; Ø8 × 11 in the other panel for a bolt with a dowel sleeve.',
+    holes: [['bFace', 34, 15, 13.5], ['bEdge', 0, 8, 34], ['aFace', 0, 8, 11]], parts: ['minifix-cam', 'minifix-bolt'] },
+  { key: 'minifix-34-s', arr: 'minifix', brand: 'Generic', name: 'Minifix 15 · B34 · Ø5 screw-in bolt',
+    note: 'As Minifix 15 · B34, with a bolt that screws straight into a Ø5 × 11.5 hole (Häfele S200-type).',
+    holes: [['bFace', 34, 15, 13.5], ['bEdge', 0, 8, 34], ['aFace', 0, 5, 11.5]], parts: ['minifix-cam', 'minifix-bolt'] },
+  { key: 'dowel-8x30', arr: 'minifix', brand: 'Generic', name: 'Dowel 8 × 30', note: 'Wooden dowel: Ø8 × 11 in the face, Ø8 × 21 in the edge (2 mm glue room).',
+    holes: [['aFace', 0, 8, 11], ['bEdge', 0, 8, 21]], parts: [['cyl:8x30', { kind: 'plastic', surface: 'aFace', along: 0, across: 0, inset: 10 }]] },
+  { key: 'rafix-20', arr: 'cabineo', brand: 'Generic', name: 'Rafix 20 with tail', code: 'Mesan 103-04-11 · Häfele Rafix 20',
+    note: 'Häfele Rafix 20: housing Ø20, centre 9.5 mm from the edge (open to the edge), 12.7 mm deep, bolt Ø5 × 11.5 with its centre 8 mm above the face the housing is drilled into (dim. A = 8, panels from 16 mm; 19 mm panels: A = 9.5, depth 14.2). The hole for the tail is not entered — no published dimension was found; add it in the editor if your housing needs one.',
+    holes: [['bFace', 9.5, 20, 12.7], ['aFace', 8, 5, 11.5, true]],
+    parts: [['cyl:20x12.7', { kind: 'plastic', surface: 'bFace', along: 0, across: 9.5, inset: 12.7 }], ['cyl:7x19', { kind: 'metal', surface: 'aFace', along: 0, across: 8, inset: 11, fromFace: true }]] },
+  { key: 'confirmat-7x50', arr: 'minifix', brand: 'Generic', name: 'Confirmat screw 7 × 50', note: 'One-piece screw: Ø7 through the passing panel, Ø5 × 35 pilot in the edge of the butting panel.',
+    holes: [['aFace', 0, 7, THRU], ['bEdge', 0, 5, 35]], parts: ['confirmat'] },
+  { key: 'screw-4x50', arr: 'minifix', brand: 'Generic', name: 'Screw 4 × 50', note: 'Chipboard screw 4 × 50: Ø4.5 clearance through the passing panel, Ø3 × 33 pilot in the edge of the butting panel (the model is the confirmat drawing — about Ø5 × 50).',
+    holes: [['aFace', 0, 4.5, THRU], ['bEdge', 0, 3, 33]], parts: ['confirmat'] },
+  { key: 'confirmat-5x50', arr: 'minifix', brand: 'Generic', name: 'Confirmat screw 5 × 50', note: 'One-piece screw: Ø5 through the passing panel, Ø3.5 × 35 pilot in the edge of the butting panel.',
+    holes: [['aFace', 0, 5, THRU], ['bEdge', 0, 3.5, 35]], parts: ['confirmat'] },
+  { key: 'linco-34', arr: 'cabineo', brand: 'Mesan', name: 'Linco 34 · 18 mm', code: '102-01-71',
+    note: 'Body + cam + cap; bolt and dowel are separate. Pocket measured on the model: 18 mm wide channel from the edge, round end centred 34 mm in (43 mm long), 14 mm deep — no edge drilling. Bolt axis 9 mm below the face; Ø8 × 11 in the other panel for a bolt with a dowel sleeve (use Ø5 × 11.5 for a screw-in bolt). No flange on this body.',
+    ops: [catSlot(18, 34, 14)], holes: [['aFace', 9, 8, 11, true]], parts: ['linco34-body', 'linco34-cam', 'linco34-bolt'] },
+  { key: 'linco-24', arr: 'cabineo', brand: 'Mesan', name: 'Linco 24 · 18 mm', code: '102-01-83 / 102-01-84', flange: 1,
+    note: 'Pocket measured on the model: 17 mm wide channel, round end centred 24 mm in, 14.5 mm deep; flange 18.5 mm wide, 1 mm thick. Bolt axis assumed 9 mm below the face with the flange flush (the model has no bolt). The 16 mm version (102-01-85 / -86) is not entered: its body depth is not published.',
+    ops: [catSlot(17, 23.9, 14.5), catSlot(18.5, 24, 1, true)], holes: [['aFace', 9, 8, 11, true]], parts: ['linco24-body', ['linco34-cam', { across: 24 }]] },
+  { key: 'cabineo-8', arr: 'cabineo', brand: 'Lamello', name: 'Cabineo 8', code: '186310', flange: 0.8, note: `${CABINEO_NOTE} Screw X = 8 mm: Ø5 × 9.`,
+    holes: [...CABINEO_HOLES, ['aFace', 5.8, 5, 9, true]], ops: [CABINEO_FLANGE], parts: ['cabineo-body', 'cabineo-screw'] },
+  { key: 'cabineo-12', arr: 'cabineo', brand: 'Lamello', name: 'Cabineo 12', code: '186320', flange: 0.8, note: `${CABINEO_NOTE} Screw X = 12 mm: Ø5 × 13.`,
+    holes: [...CABINEO_HOLES, ['aFace', 5.8, 5, 13, true]], ops: [CABINEO_FLANGE], parts: ['cabineo-body', 'cabineo-screw'] },
+  { key: 'cabineo-8-m6', arr: 'cabineo', brand: 'Lamello', name: 'Cabineo 8 M6', code: '186330', flange: 0.8, note: `${CABINEO_NOTE} Metric screw into an M6 × 12.3 insert: Ø8 × 14.5 (X = 13.5).`,
+    holes: [...CABINEO_HOLES, ['aFace', 5.8, 8, 14.5, true]], ops: [CABINEO_FLANGE], parts: ['cabineo-body', 'cabineo-screw'] },
+  { key: 'cabineo-x', arr: 'cabineo', brand: 'Lamello', name: 'Cabineo X', code: '186360', flange: 0.8, note: `${CABINEO_NOTE} Cabineo X takes the Cabineo 12 screw (Ø5 × 13) or a shelf support.`,
+    holes: [...CABINEO_HOLES, ['aFace', 5.8, 5, 13, true]], ops: [CABINEO_FLANGE], parts: ['cabineox-body', 'cabineox-screw'] },
+  { key: 'ofix', arr: 'cabineo', brand: 'Generic', name: 'Ofix', flange: 1.3,
+    note: 'Measured on the model (no data sheet found): 20 mm wide channel, round end centred 24 mm in, body 12 mm deep; flange 24.2 × 36 mm, 1.3 mm thick; bolt Ø5 with its axis 5 mm below the flange face.',
+    ops: [catSlot(20, 24, 13.6), catPoly([[-1, 12.3], [23.9, 12.3], [32.6, 8.75], [36.2, 0]], 1.3, true)], holes: [['aFace', 6.3, 5, 11, true]], parts: ['ofix-body', 'ofix-bolt'] },
+  { key: 'infix', arr: 'cabineo', brand: 'Generic', name: 'Infix', flange: 1,
+    note: 'Measured on the model (no data sheet found): keyhole pocket — neck 14.8 mm wide from the edge, round part Ø18.4 centred 24.6 mm in, body 14.5 mm deep; flange Ø20 around the round part, 1 mm thick. Bolt hole assumed Ø8 × 11 on the centre of the panel (the model has no bolt).',
+    ops: [catSlot(14.8, 24.6, 15.8), catCircle(9.2, 24.6, 15.8), catCircle(10, 24.7, 1, true)], holes: [['aFace', 0, 8, 11]], parts: ['infix-body'] },
+  { key: 'fixt', arr: 'cabineo', brand: 'Moparsa', name: 'Fixt', flange: 0.8,
+    note: 'One-piece dowel connector for CNC routers (cutter Ø6 or Ø8). Measured on the model: shield-shaped pocket about 18 × 15 mm at the edge, 13 mm deep; flange 20 × 16 mm, 0.8 mm thick. Moparsa: flanged pocket = flush with the surface · flangeless = the flange stays on the surface; the dowel tip Ø8 sits 9 mm below the face (flangeless), Ø8 × 10 in the other panel.',
+    ops: [FIXT_BODY, FIXT_FLANGE], holes: [['aFace', 9.8, 8, 10, true]], parts: ['fixt-body'] },
+  { key: 'fixt-screw', arr: 'cabineo', brand: 'Moparsa', name: 'Fixt with screw tab', flange: 0.8,
+    note: 'Fixt with the screw tab: same pocket as Fixt; the tab lies on the other panel above the face — Ø3 pilot for the cabinet screw, about 9 mm above the face.',
+    ops: [FIXT_BODY, FIXT_FLANGE],
+    holes: [['aFace', 9.8, 8, 10, true], ['aFace', -9.2, 3, 10, true]], parts: ['fixt-screw-body'] },
+  { key: 'unifixt', arr: 'cabineo', brand: 'Moparsa', name: 'Unifixt 12-34/18', code: '12-34/18', flange: 1,
+    note: 'Cam connector for CNC routers (Moparsa Ø20 flanged plunge cutter). Measured on the model: keyhole pocket — neck 14 mm wide from the edge, Ø20 plunge centred 34 mm in, 14.5 mm deep; flange Ø23 around the plunge, 1 mm; bolt axis 9 mm below the face, Ø8 × 11 in the other panel.',
+    ops: [catSlot(14, 34, 14.5), catCircle(10, 34, 14.5), catCircle(11.5, 34, 1, true)], holes: [['aFace', 9, 8, 11, true]], parts: ['unifixt-body', 'unifixt-cam', 'unifixt-bolt'] },
+  { key: 'unifixt-plus', arr: 'cabineo', brand: 'Moparsa', name: 'Unifixt Plus',
+    note: 'Measured on the model (no data sheet found): keyhole pocket — neck 15.4 mm wide from the edge, Ø20 plunge centred 27.7 mm in, 12.5 mm deep; bolt Ø7.5 × 7 with its axis 6 mm below the face. On the model the body is wider at the bottom than at the top; if it needs an undercut (T) cutter, enter that in your CAM — the pocket here is the top outline.',
+    ops: [catSlot(15.4, 27.7, 12.5), catCircle(10, 27.7, 12.5)], holes: [['aFace', 6, 7.5, 7, true]], parts: ['unifixtplus-body', 'unifixtplus-cam', 'unifixtplus-bolt'] },
+];
+/** Hazır markalar (liste süzgeci); markasız kayıt = kullanıcının kendi bağlayıcısı. */
+export const CONNECTOR_BRANDS: string[] = [...new Set(CONN_CATALOG.map(c => c.brand))];
+const catConnId = (key: string) => `conn-cat-${key}`, catSetId = (key: string) => `lay-cat-${key}`, catModelId = (m: string) => `acc-cat-${m.replace(/[^a-z0-9]+/gi, '-')}`;
+/** Katalog setleri: bağlayıcı başına bir set + kam ile kavelanın birlikte atıldığı set. */
+/* ───────── DİZİLİM DOSYASI (başka yazılımların .arr biçimi) ─────────
+   [BÖLÜM] başlığı = bir bağlayıcı; altında "eşik=konum;konum;…" satırları: birleşim boyu (L) eşikten itibaren (bir sonraki eşiğe kadar) o konumlar.
+   Konum L'li basit ifade: 100 · L/2 · L/4+64 · L-(L/3) · L-((L/4)+64) · L-100-64 … ("L-" = arkadan). Bizde her eşik aralığı bir BOY ARALIĞI,
+   her bölüm o aralıkta bir LİSTE satırı olur (ön / arka / orta + kesir: L/4 → ön, kesir 1/4). Bölümlerin eşikleri farklıysa aralıklar
+   birleşik kesimlerine bölünür (aynı aralıkta iki bağlayıcı = iki satır). */
+export interface ArrSection { name: string; rows: Array<{ min: number; exprs: string[] }> }
+export function parseArr(text: string): ArrSection[] {
+  const out: ArrSection[] = [];
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.replace(/#.*$/, '').trim(); if (!line) continue;
+    const head = /^\[(.+)\]$/.exec(line);
+    if (head) { out.push({ name: head[1].trim(), rows: [] }); continue; }
+    const eq = line.indexOf('='); if (eq < 1 || !out.length) continue;
+    const min = Number(line.slice(0, eq).trim()); if (!Number.isFinite(min)) continue;
+    const exprs = line.slice(eq + 1).split(';').map(x => x.trim()).filter(Boolean);
+    if (exprs.length) out[out.length - 1].rows.push({ min, exprs });
+  }
+  for (const s of out) s.rows.sort((a, b) => a.min - b.min);
+  return out.filter(s => s.rows.length);
+}
+/** L'li ifade → a·L + b (yalnız + − × / ve parantez; L ile çarpılan / bölünen sayı). Okunamazsa null. */
+export function arrLinear(expr: string): { a: number; b: number } | null {
+  const s = expr.replace(/\s+/g, '').toUpperCase(); let i = 0;
+  type Lin = { a: number; b: number };
+  const num = (): Lin | null => {
+    if (s[i] === '(') { i++; const v = sum(); if (s[i] !== ')') return null; i++; return v; }
+    if (s[i] === 'L') { i++; return { a: 1, b: 0 }; }
+    if (s[i] === '-') { i++; const v = num(); return v && { a: -v.a, b: -v.b }; }
+    const m = /^\d+(?:[.,]\d+)?/.exec(s.slice(i)); if (!m) return null;
+    i += m[0].length; return { a: 0, b: Number(m[0].replace(',', '.')) };
+  };
+  const prod = (): Lin | null => {
+    let v = num();
+    while (v && (s[i] === '*' || s[i] === '/')) {
+      const op = s[i++], w = num(); if (!w) return null;
+      if (op === '*') { if (v.a && w.a) return null; v = v.a ? { a: v.a * w.b, b: v.b * w.b } : { a: w.a * v.b, b: w.b * v.b }; }
+      else { if (w.a || !w.b) return null; v = { a: v.a / w.b, b: v.b / w.b }; }
+    }
+    return v;
+  };
+  const sum = (): Lin | null => {
+    let v = prod();
+    while (v && (s[i] === '+' || s[i] === '-')) { const op = s[i++], w = prod(); if (!w) return null; v = op === '+' ? { a: v.a + w.a, b: v.b + w.b } : { a: v.a - w.a, b: v.b - w.b }; }
+    return v;
+  };
+  const v = sum();
+  return v && i === s.length ? v : null;
+}
+/** a·L + b → liste noktası: a = 0 önden · 1 arkadan · ½ ortadan · arası önden / arkadan kesir (L/4 → ön ¼ · L−(L/4) → arka ¼). */
+export function arrPoint(expr: string): LayoutPoint | null {
+  const v = arrLinear(expr); if (!v || v.a < -1e-9 || v.a > 1 + 1e-9) return null;
+  const r = (x: number) => Math.round(x * 10) / 10, a = v.a;
+  if (Math.abs(a) < 1e-9) return { from: 'start', d: r(v.b) };
+  if (Math.abs(a - 1) < 1e-9) return { from: 'end', d: r(-v.b) };
+  if (Math.abs(a - 0.5) < 1e-9) return { from: 'mid', d: r(v.b) };
+  return a < 0.5 ? { from: 'start', frac: a, d: r(v.b) } : { from: 'end', frac: 1 - a, d: r(-v.b) };
+}
+/** Bölümler → set satırları (bölüm başına bir bağlayıcı). Eşikler birleşik kesimlere bölünür; kesim başına bir kural (boy aralığı). */
+export function arrLines(sections: Array<{ connectorId: string | null; section: ArrSection }>): LayoutLine[] {
+  const cuts = [...new Set(sections.flatMap(x => x.section.rows.map(r => r.min)))].sort((a, b) => a - b), out: LayoutLine[] = [];
+  cuts.forEach((a, k) => {
+    const b = k + 1 < cuts.length ? cuts[k + 1] - 1 : 0, rule = genId('lr');
+    for (const { connectorId, section } of sections) {
+      const row = [...section.rows].reverse().find(r => r.min <= a); if (!row) continue;
+      const points = row.exprs.map(arrPoint).filter((p): p is LayoutPoint => !!p); if (!points.length) continue;
+      out.push(newLayoutLine(connectorId, { kind: 'list', listMode: 'hand', rule, min: Math.max(0, Math.round(a)), max: b > 0 ? Math.round(b) : 0, points }));
+    }
+  });
+  return out;
+}
+/* Goker'in dizilim dosyaları (12 Ara 2026): minifix.arr (MINIFIX + DOWEL — kavela kamın / vidanın hemen yanında) · cabineo.arr. */
+const ARR_MINIFIX = `[MINIFIX]
+1950=100;L/4;L/2;L-(L/4);L-100
+1200=60;L/3;L-(L/3);L-60
+670=60;L/2;L-60
+240=60;L-60
+130=35;L-35
+50=L/2
+[DOWEL]
+1900=100+64;L/4+64;L/2+64;L/2-64;L-((L/4)+64);L-100-64
+1200=60+64;L/3+64;L-((L/3)+64);L-60-64
+670=60+32;L/2-32;L/2+32;L-60-32
+240=60+32;L/2;L-60-32
+170=35+32;L-35-32
+130=L/2
+85=25;L-25
+70=20;L-20`;
+const ARR_CABINEO = `[CABINEO]
+1950=100;L/4;L/2;L-(L/4);L-100
+1200=60;L/3;L-(L/3);L-60
+610=60;L/2;L-60
+200=60;L-60
+130=35;L-35
+85=25;L-25
+70=20;L-20
+50=L/2`;
+const ARR = { minifix: parseArr(ARR_MINIFIX), cabineo: parseArr(ARR_CABINEO) };
+const arrSection = (file: keyof typeof ARR, name: string) => ARR[file].find(s => s.name === name)!;
+/** Katalog setleri: bağlayıcı başına bir set + kavelalı iki set (Minifix + kavela · vida + kavela). */
+function catalogSets(): ConnectorLayoutSet[] {
+  const own = CONN_CATALOG.map((c, i): ConnectorLayoutSet => ({ id: catSetId(c.key), name: c.name, group: 'fixed', createdAt: Date.now() + i,
+    lines: arrLines([{ connectorId: catConnId(c.key), section: c.arr === 'minifix' ? arrSection('minifix', 'MINIFIX') : arrSection('cabineo', 'CABINEO') }]) }));
+  const dowel = { connectorId: catConnId('dowel-8x30'), section: arrSection('minifix', 'DOWEL') };
+  const combo = (key: string, name: string, conn: string, k: number): ConnectorLayoutSet => ({ id: catSetId(key), name, group: 'fixed', createdAt: Date.now() + own.length + k,
+    lines: arrLines([{ connectorId: catConnId(conn), section: arrSection('minifix', 'MINIFIX') }, dowel]) });
+  return [...own, combo('minifix-dowel', 'Minifix 15 + dowel 8 × 30', 'minifix-34', 0), combo('screw-dowel', 'Screw 4 × 50 + dowel 8 × 30', 'screw-4x50', 1)];
+}
+/** v2'de katalogdan çıkan kayıtlar (kavelalardan yalnız 8 × 30 kaldı — Goker): elle değiştirilmemiş ve başka sette kullanılmıyorsa silinir. */
+const CAT_RETIRED = ['dowel-8x35', 'dowel-6x30', 'dowel-10x40'];
+let _pack: Promise<{ index: Record<string, [number, number]>; bytes: ArrayBuffer; base: number } | null> | null = null;
+/** Model paketi (bir kez indirilir); okunamazsa null — bağlayıcılar modelsiz eklenir, sonraki açılışta yeniden denenir. */
+function modelPack(): NonNullable<typeof _pack> {
+  return (_pack ??= (async () => {
+    try {
+      const res = await fetch(`${import.meta.env.BASE_URL}connector-models.pack`); if (!res.ok) return null;
+      const bytes = await res.arrayBuffer(), n = new DataView(bytes).getUint32(0, true);
+      return { index: JSON.parse(new TextDecoder().decode(new Uint8Array(bytes, 4, n))) as Record<string, [number, number]>, bytes, base: 4 + n };
+    } catch (err) { console.warn('[YAGO][BAĞLAYICI] model paketi okunamadı:', err); return null; }
+  })());
+}
+/** Katalog modelini kütüphaneye alır (varsa dokunmaz): paketteki STL ya da `cyl:<çap>x<boy>` silindiri. Dönen: model kimliği ya da null. */
+async function ensureCatModel(m: string): Promise<string | null> {
+  const id = catModelId(m);
+  if (useAppStore.getState().accessoryModels.some(x => x.id === id)) return id;
+  try {
+    let file: File;
+    if (m.startsWith('cyl:')) { const [d, h] = m.slice(4).split('x').map(Number); file = new File([cylinderStl(id, d / 2, h)], `${id}.stl`, { type: 'model/stl' }); }
+    else {
+      const pack = await modelPack(), at = pack?.index[m]; if (!pack || !at) return null;
+      file = new File([pack.bytes.slice(pack.base + at[0], pack.base + at[0] + at[1])], `${m}.stl`, { type: 'model/stl' });
+    }
+    return (await importAccessoryFile(file, 'mm', 'z', m.startsWith('cyl:') ? m.slice(4).replace('x', ' × ') : m, id)).id;
+  } catch (err) { console.warn('[YAGO][BAĞLAYICI] katalog modeli eklenemedi:', m, err); return null; }
+}
+const CONN_CATALOG_KEY = 'yago.connectors.catalog', CONN_CATALOG_V = 2;
+/** Hazır bağlayıcılar + setleri. Sürüm değişmedikçe bir şey yapmaz. Bütün modeller eklenebildiyse sürüm yazılır (paket okunamadıysa yeniden denenir). */
+export async function seedCatalogConnectors(): Promise<void> {
+  let mark: { v?: number; ids?: string[] } = {};
+  try { mark = JSON.parse(localStorage.getItem(CONN_CATALOG_KEY) ?? '{}') as typeof mark; } catch { /* bozuk kayıt: baştan */ }
+  if ((mark.v ?? 0) >= CONN_CATALOG_V) return;
+  const seen = new Set(mark.ids ?? []), layerOf = (kind: CatModel['kind']) => useAppStore.getState().accessoryLayers.find(l => l.name.trim().toLowerCase() === kind)?.id ?? null;
+  let complete = true;
+  for (const [i, def] of CONN_CATALOG.entries()) {
+    const id = catConnId(def.key), cur = useAppStore.getState().connectors.find(c => c.id === id);
+    if ((seen.has(id) && !cur) || cur?.updatedAt) continue;   // silinmiş · elle değiştirilmiş
+    const parts: ConnPart[] = [];
+    for (const ref of def.parts) {
+      const [m, patch] = typeof ref === 'string' ? [ref, {}] : ref, base = { ...(CAT_MODELS[m] ?? { kind: 'plastic', surface: 'bFace', along: 0, across: 0, inset: 0 }), ...patch } as CatModel;
+      const modelId = await ensureCatModel(m); if (!modelId) { complete = false; continue; }
+      parts.push({ id: `${id}-p${parts.length}`, modelId, surface: base.surface, along: base.along, across: base.across, inset: base.inset, spin: 0, layerId: layerOf(base.kind), ...(base.fromFace ? { fromFace: true } : {}) });
+    }
+    const c: Connector = {
+      id, name: def.name, brand: def.brand, ...(def.code ? { code: def.code } : {}), note: def.note, tA: CONN_DEFAULT_T, tB: CONN_DEFAULT_T, createdAt: cur?.createdAt ?? Date.now() + i,
+      holes: def.holes.map(([surface, across, diameter, depth, fromFace], k) => ({ id: `${id}-h${k}`, surface, along: 0, across, diameter, depth, ...(fromFace ? { fromFace: true } : {}) })),
+      ops: (def.ops ?? []).map((o, k) => ({ ...o, id: `${id}-o${k}` })), parts,
+      ...(def.flange ? { flange: { on: cur?.flange?.on ?? true, depth: def.flange } } : {}),
+    };
+    useAppStore.getState().upsertConnector(c);
+    await libraryPut('connectors', c);
+    seen.add(id);
+  }
+  // Setler: yeni olan eklenir; elle kaydedilmemiş (updatedAt yok) katalog seti katalogdakiyle tazelenir (varsayılan işareti kalır).
+  let sets = [...useAppStore.getState().connectorLayouts], changed = false;
+  for (const set of catalogSets()) {
+    const at = sets.findIndex(x => x.id === set.id);
+    if (at >= 0) { if (!sets[at].updatedAt) { sets[at] = { ...set, createdAt: sets[at].createdAt, ...(sets[at].isDefault ? { isDefault: true } : {}) }; changed = true; } continue; }
+    if (seen.has(set.id)) continue;
+    sets.push(set); seen.add(set.id); changed = true;
+  }
+  // Katalogdan çıkan kavelalar: dokunulmamış + başka sette kullanılmayan bağlayıcı ve kendi seti (panelde elle seçilmemişse) silinir.
+  for (const key of CAT_RETIRED) {
+    const cid = catConnId(key), sid = catSetId(key), conn = useAppStore.getState().connectors.find(c => c.id === cid);
+    seen.add(cid); seen.add(sid);
+    if (!conn || conn.updatedAt || sets.some(s => s.id !== sid && s.lines.some(l => l.connectorId === cid))) continue;
+    const own = sets.find(s => s.id === sid);
+    if (own && (own.updatedAt || layoutUseCount(sid) > 0)) continue;
+    if (own) { sets = sets.filter(s => s.id !== sid); changed = true; }
+    useAppStore.getState().removeConnector(cid); await libraryDelete('connectors', cid);
+  }
+  if (changed) await saveLayoutSets(sets); else refreshConnectorBodies();
+  try { localStorage.setItem(CONN_CATALOG_KEY, JSON.stringify({ v: complete ? CONN_CATALOG_V : 0, ids: [...seen] })); } catch { /* depo kapalı: her açılışta yeniden bakılır */ }
+}
+
+/* ───────── ÖNERİLEN PANEL KURALLARI ─────────
+   BAĞLAYICI HEP DOLABIN İÇİNE BAKAR (Goker): gövdeli bağlayıcının yuvası / kam deliği panelin dolabın içine bakan yüzüne açılır — üst panelde
+   alt yüz, alt panelde üst yüz, yanlarda iç yüz, arka panelde ön yüz, ön parçalarda arka yüz; raf ve dikmede iki yüz de içeridedir (raf: alt yüz).
+   Hangi kenara bağlayıcı: panelin başka panele UCUYLA dayanabileceği kenarlar (gerçekten dayanmıyorsa birleşim oluşmaz, bağlayıcı da atılmaz).
+   KENAR BANDI buna göre: görünen ön kenar 1 mm; öbür panele dayanabilen kenarlara ince bant (0,4) yazılır ama birleşim olan kenarda bant
+   zaten atılmaz ("skip joints") — yan panel üstten geçiyorsa üst kenarı bantlı, üst panelin altında kalıyorsa bantsız çıkar.
+   UYGULAMA: bir kez, açılışta. Kenarında bağlayıcı kuralı OLAN tipte yalnız delik yüzü içe çevrilir (grup seçimine dokunulmaz); hiç kuralı
+   olmayan tipe tablodaki kenarlar eklenir. Bantta yalnız BOŞ kenarlar doldurulur (girilmiş değer değişmez). */
+type RecRule = { edges: PanelEdgeDir[]; group?: ConnectorGroup; /** içe bakan yüz için flipFace */ flip: boolean; /** iki yüzü de dolabın içinde (raf, dikme): kullanıcının yüz seçimine dokunulmaz */ both?: boolean; band?: EdgeBandRule };
+const lr: PanelEdgeDir[] = ['left', 'right'], tb: PanelEdgeDir[] = ['top', 'bottom'];
+const RECOMMENDED: Partial<Record<BasePanelTypeId, RecRule>> = {
+  leftSide: { edges: tb, flip: true, band: { front: 1, top: 0.4, bottom: 0.4 } }, rightSide: { edges: tb, flip: true, band: { front: 1, top: 0.4, bottom: 0.4 } },
+  top: { edges: lr, flip: true, band: { front: 1, left: 0.4, right: 0.4 } }, bottom: { edges: lr, flip: true, band: { front: 1, left: 0.4, right: 0.4 } },
+  rearPanel: { edges: [...lr, ...tb], flip: true }, back: { edges: [...lr, ...tb], flip: true },
+  divider: { edges: tb, flip: false, both: true, band: { front: 1 } }, fixedShelf: { edges: lr, flip: false, both: true, band: { front: 1 } },
+  adjustableShelf: { edges: lr, group: 'movable', flip: false, both: true, band: { front: 1, left: 0.4, right: 0.4, rear: 0.4 } },
+  topFrontRailH: { edges: lr, flip: true, band: { front: 1 } }, topRearRailH: { edges: lr, flip: true }, bottomFrontRailH: { edges: lr, flip: true, band: { front: 1 } }, bottomRearRailH: { edges: lr, flip: true },
+  topFrontRailV: { edges: lr, flip: false, band: { bottom: 1 } }, bottomFrontRailV: { edges: lr, flip: false, band: { top: 1 } }, topRearRailV: { edges: lr, flip: true }, bottomRearRailV: { edges: lr, flip: true },
+  frontPlinth: { edges: lr, flip: false }, rearPlinth: { edges: lr, flip: true },
+  columnSide: { edges: tb, flip: true, band: { front: 1 } }, columnFront: { edges: tb, flip: true }, beamFront: { edges: lr, flip: true }, beamHoriz: { edges: lr, flip: true, band: { front: 1 } },
+};
+const REC_RULES_KEY = 'yago.panelRules.recommended', REC_RULES_V = 1;
+/** Önerilen kuralları uygular. `force` = arayüzdeki düğme: kuralı olan tiplerde de tablo yazılır (bant yine yalnız boş kenarlara). */
+export async function applyRecommendedPanelRules(force = false): Promise<void> {
+  const st = useAppStore.getState(), cfg = st.panelTypeConfig, rules = { ...cfg.rules };
+  for (const t of allPanelTypes(cfg)) {
+    const rec = RECOMMENDED[baseTypeOf(t.id)]; if (!rec) continue;
+    const cur = typeRuleOf(t.id, cfg), edges: PanelTypeRule['edges'] = {};
+    if (ruleHasGroup(cur) && !force) {
+      if (rec.both) continue;
+      // Kullanıcının kenar / grup seçimi kalır; yalnız delik yüzü içe döner (çentik kayıtlarında da).
+      for (const e of Object.keys(cur.edges ?? {}) as PanelEdgeDir[]) edges[e] = rulesIn(cur.edges, e).map(r => ({ group: r.group, ...(rec.flip ? { flipFace: true } : {}) }));
+      const notch: NonNullable<PanelTypeRule['notch']> = {};
+      for (const [e, n] of Object.entries(cur.notch ?? {}) as Array<[PanelEdgeDir, NotchEdgeRule]>) notch[e] = n.group ? { group: n.group, ...(rec.flip ? { flipFace: true } : {}) } : {};
+      rules[t.id] = { edges, ...(Object.keys(notch).length ? { notch } : {}) };
+    } else {
+      for (const e of rec.edges) edges[e] = [{ group: rec.group ?? 'fixed', ...(rec.flip ? { flipFace: true } : {}) }];
+      rules[t.id] = { edges, ...(cur.notch ? { notch: cur.notch } : {}) };
+    }
+  }
+  const bandCfg = st.edgeBandConfig, bands = { ...bandCfg.rules };
+  for (const t of allPanelTypes(cfg)) {
+    const rec = RECOMMENDED[baseTypeOf(t.id)]?.band; if (!rec) continue;
+    const cur: EdgeBandRule = { ...(bands[t.id] ?? (isTypeCopy(t.id) ? {} : DEFAULT_EDGE_BANDS.rules[t.id as BasePanelTypeId] ?? {})) };
+    for (const [e, mm] of Object.entries(rec) as Array<[PanelEdgeDir, number]>) if (!(cur[e]! > 0)) cur[e] = mm;
+    bands[t.id] = cur;
+  }
+  await saveEdgeBandConfig({ ...bandCfg, rules: bands });
+  await savePanelTypeConfig({ ...cfg, rules });
+}
+async function seedRecommendedRules(): Promise<void> {
+  try {
+    if (Number(localStorage.getItem(REC_RULES_KEY) ?? 0) >= REC_RULES_V) return;
+    await applyRecommendedPanelRules();
+    localStorage.setItem(REC_RULES_KEY, String(REC_RULES_V));
+  } catch (err) { console.warn('[YAGO][BAĞLAYICI] önerilen panel kuralları uygulanamadı:', err); }
 }
 
 // ═════════════════════════════════════════════════ 8. KENAR BANDI ═════════════════════════════════════════════════

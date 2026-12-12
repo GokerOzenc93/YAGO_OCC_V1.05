@@ -941,7 +941,7 @@ export async function ensureDrawerSamples(): Promise<void> {
     // Kasa kurulurken sahne değişti (seçimler düştü): gövde, kapak kartı ve panel geri kurulur; boş ray / kasa alanları doldurulur.
     const rails = get().drawerRails, boxes = get().drawerBoxes, fronts = fitFrontsOf(fit, get());
     const fill = (p: DrawerPlan, leafId?: string): DrawerPlan => {
-      const rail = rails.find(r => r.id === p.railId) ?? rails[0], box = rail ? boxes.find(b => b.id === p.boxId && b.config.type === railBoxType(rail.type)) ?? boxes.find(b => b.config.type === railBoxType(rail.type)) : undefined;
+      const rail = rails.find(r => r.id === p.railId) ?? defaultDrawerRail(get()) ?? rails[0], box = rail ? boxes.find(b => b.id === p.boxId && b.config.type === railBoxType(rail.type)) ?? boxes.find(b => b.config.type === railBoxType(rail.type)) : undefined;
       const q = { ...p, railId: rail?.id ?? null, boxId: box?.id ?? null }, f = leafId ? fronts.find(x => x.leafId === leafId) : undefined;
       return f && !f.unit && !p.boxId ? newPlanFor(f, q, get()) : q;   // kasası yeni gelen yeni çekmece: yükseklik kapağa göre
     };
@@ -1212,6 +1212,7 @@ function normalizeRailRaw(raw: Partial<DrawerRail> & { id: string }): DrawerRail
   const railH = num(raw.railH, d.railH, 4, 400);
   return {
     id: raw.id, name: (raw.name ?? '').trim() || RAIL_TYPE_LABEL[type], type, sizes, layerId: raw.layerId ?? null, createdAt: raw.createdAt ?? Date.now(), updatedAt: raw.updatedAt, holes,
+    ...(raw.isDefault ? { isDefault: true } : {}),
     railH, screwY: num(raw.screwY ?? h0?.y, d.screwY, 0, 400), holeD: num(raw.holeD ?? h0?.diameter, d.holeD, 0.5, 60), holeDepth: num(raw.holeDepth ?? h0?.depth, d.holeDepth, 0.5, 60),
     panelT: num(raw.panelT, d.panelT, 3, 60), bottomT: num(raw.bottomT, d.bottomT, 2, 60),
     setback: num(raw.setback, d.setback, 0, 200), lift: num(raw.lift, d.lift, -200, 500), boxShorter: num(raw.boxShorter, d.boxShorter, -200, 500), safety: num(raw.safety, d.safety, 0, 500),
@@ -1351,6 +1352,16 @@ export async function saveDrawerRail(rail: DrawerRail): Promise<void> {
   const r = normalizeRail({ ...rail, updatedAt: Date.now() }), list = useAppStore.getState().drawerRails;
   await saveDrawerRails(list.some(x => x.id === r.id) ? list.map(x => (x.id === r.id ? r : x)) : [...list, r]);
   refreshDrawerHosts(u => u.railId === r.id);
+}
+/** Çekmeceyle GELEN ray: yıldızlı olan (yoksa null — yeni çekmece son kullanılan / ilk rayla başlar). */
+export const defaultDrawerRail = (st: Pick<ReturnType<typeof useAppStore.getState>, 'drawerRails'> = useAppStore.getState()): DrawerRail | null => st.drawerRails.find(r => r.isDefault) ?? null;
+/** Yıldız: bu ray çekmeceyle gelsin (ötekilerin işareti kalkar; tekrar tık = işaret kalkar). Rayın kendisi "düzenlenmiş" sayılmaz (katalog tazelemesi sürer). */
+export async function setDefaultDrawerRail(id: string | null): Promise<void> {
+  await saveDrawerRails(useAppStore.getState().drawerRails.map(r => {
+    const next = { ...r };
+    if (r.id === id) next.isDefault = true; else delete next.isDefault;
+    return next;
+  }));
 }
 export async function deleteDrawerRail(id: string): Promise<void> {
   await saveDrawerRails(useAppStore.getState().drawerRails.filter(r => r.id !== id));
@@ -1648,7 +1659,7 @@ export async function seedCatalogRails(): Promise<void> {
       return r;
     }
     renewed.push(r.id);
-    return catalogRail(c, r.createdAt);
+    return r.isDefault ? { ...catalogRail(c, r.createdAt), isDefault: true } : catalogRail(c, r.createdAt);
   });
   // v8: metal yanak kızağa oturtuldu (yükleme zaten normalize eder) — o raylarla yerleşmiş çekmeceler yeni yükseklikle çözülsün, kayıt yazılsın
   if (seen.v < 8) for (const r of next) if (r.type === 'metal' && !renewed.includes(r.id)) renewed.push(r.id);
@@ -1904,8 +1915,9 @@ const planDirty = (f: DrawerFrontInfo, p: DrawerPlan, st = useAppStore.getState(
 };
 /** Paneli aç (çekmece kapağının rozetine ilk tık — `pickDrawerFront` çağırır). Yeni çekmece son kullanılan (yoksa ilk) ray + aynı tipte kasayla başlar. */
 function beginDrawerFit(shapeId: string, groupId: string, label?: string): void {
+  // Ray: yıldızlı (çekmeceyle gelen) → son kullanılan → ilk. Kasa: son kullanılan (aynı tipte) → o tipin ilki.
   const st = useAppStore.getState(), last = fitLast();
-  const rail = st.drawerRails.find(r => r.id === last.railId) ?? st.drawerRails[0] ?? null;
+  const rail = defaultDrawerRail(st) ?? st.drawerRails.find(r => r.id === last.railId) ?? st.drawerRails[0] ?? null;
   const bt = rail ? railBoxType(rail.type) : 'wood';
   const box = rail ? st.drawerBoxes.find(b => b.id === last.boxId && b.config.type === bt) ?? st.drawerBoxes.find(b => b.config.type === bt) ?? null : null;
   st.setDrawerFit({

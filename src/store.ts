@@ -431,6 +431,9 @@ export interface QuickBodyConfig {
   backRef?: QuickBackRefKey | 'body' | null;
   /** Köşe dolabı: arka köşe dikmeleri + köşeden geçen arkalık (yalnız iki arka duvarlı gövdede okunur; yoksa dikme yok). */
   corner?: QuickCorner;
+  /** GÖVDENİN BAĞLAYICISI (grup başına set kimliği · null = yok): gövdedeki bütün paneller — sonradan atılan raf / dikme / panel dahil — kendi
+   *  seçimi yoksa bunu kullanır; yoksa grubun varsayılan seti (ConnectorService.panelSetPick). Yerleşmiş gövdede `parameters.quickBody` içinde. */
+  connectorSets?: Partial<Record<ConnectorGroup, string | null>>;
 }
 export type QuickBackRefKey = QuickBodyPanelKey | 'topRear' | 'bottomRear';
 export type QuickBodyPanelKey = 'left' | 'right' | 'top' | 'bottom';
@@ -477,6 +480,8 @@ export interface LegModel { id: string; name: string; parts: LegModelPart[]; hol
 export interface LegPreset {
   id: string; name: string; legModelId: string | null; count: 4 | 5 | 6; side: number; front: number; rear: number; height: number; createdAt: number;
   rules?: LegRule[];
+  /** Ayaklarla GELEN set (yıldız): set seçilmemiş ayak (hızlı gövde, baza seti) bunu alır; işaretli yoksa ilk set. */
+  isDefault?: boolean;
 }
 
 /* ───────── PANEL TİPLERİ + BAĞLAYICILAR (ConnectorService) ─────────
@@ -514,7 +519,9 @@ export type LayoutKind = 'ends' | 'grid' | 'steps' | 'list';
 /** 'steps' adımı: `d` mm ilerleyip delik koyar, `n` kez (0 = sığdığı kadar). (`c`: ESKİ, bkz. LayoutLine.connector2Id.) */
 export interface LayoutStep { d: number; n: number; c?: number }
 /** 'list' noktası: baştan ya da sondan `d` mm · 'mid' = birleşimin TAM ORTASINDAN `d` mm (0 = tam orta, eksi = öne, artı = arkaya). */
-export interface LayoutPoint { from: 'start' | 'end' | 'mid'; d: number; c?: number }
+/** Liste noktası: `from` ucundan (ya da ortadan) `d` mm. `frac` (yalnız ön / arka): ölçü o uçtan boyun KESRİNDEN başlar — ön: L·frac + d ·
+ *  arka: L − (L·frac + d). Başka yazılımların dizilim dosyalarındaki "L/4 + 64", "L − (L/3)" böyle yazılır (orta = L/2 + d). */
+export interface LayoutPoint { from: 'start' | 'end' | 'mid'; d: number; frac?: number; c?: number }
 export type StepEnds = 'front' | 'both' | 'centre';
 export interface LayoutLine {
   id: string; connectorId: string | null; kind: LayoutKind;
@@ -537,6 +544,8 @@ export interface LayoutLine {
 }
 export interface ConnectorLayoutSet {
   id: string; name: string; lines: LayoutLine[]; createdAt: number;
+  /** Kullanıcı düzenleyicide kaydetti (hazır katalog seti artık katalogla tazelenmez). */
+  updatedAt?: number;
   /** Grubu (yoksa 'fixed') · grubunun VARSAYILAN seti mi (grupta işaretli yoksa ilk set varsayılandır). */
   group?: ConnectorGroup; isDefault?: boolean;
 }
@@ -634,7 +643,9 @@ export function normalizeEdgeBandConfig(raw: Partial<EdgeBandConfig> | null | un
 /** Temsili birleşim: B paneli UCUYLA A panelinin yüzüne dayanır. bFace = B'nin geniş yüzü · bEdge = B'nin ucu (kalınlığı) · aFace = A'nın temas yüzü. */
 export type ConnSurface = 'bFace' | 'bEdge' | 'aFace';
 /** Delik: `along` = birleşim çizgisi boyunca bağlayıcı noktasından · `across` = bFace'te birleşimden B'nin içine, bEdge / aFace'te B kalınlığının ortasından. */
-export interface ConnHole { id: string; surface: ConnSurface; along: number; across: number; diameter: number; depth: number }
+/** `fromFace` (yalnız bEdge / aFace): `across` kalınlığın ortasından DEĞİL, B'nin işlenen yüzünden kalınlığın içine ölçülür (yuvası yüzden
+ *  açılan gövdeli bağlayıcılar — Linco, Cabineo, Fixt … — vida / mil ekseni yüze bağlıdır; panel kalınlığı değişse de yerinde kalır). */
+export interface ConnHole { id: string; surface: ConnSurface; along: number; across: number; diameter: number; depth: number; fromFace?: boolean }
 /** Çizim nesnesi — yüzey 2B koordinatında (x = along, y = across); Draft.Shape2 ile yapısal uyumlu. */
 export type ConnShape =
   | { t: 'line'; a: { x: number; y: number }; b: { x: number; y: number } }
@@ -642,12 +653,20 @@ export type ConnShape =
   | { t: 'pline'; v: Array<{ x: number; y: number }>; closed?: boolean };
 /** Çizilmiş operasyon: 'pocket' = kapalı çevrenin içi `depth` kadar boşaltılır · 'line' = çizgi boyunca `width` çaplı takım `depth` derinlikte yürür. */
 export type ConnOpType = 'pocket' | 'line';
-export interface ConnOp { id: string; surface: ConnSurface; type: ConnOpType; depth: number; width: number; shapes: ConnShape[] }
+/** `flange`: bu operasyon bağlayıcının FLANŞ yuvasıdır — yalnız flanş operasyonu açıkken kesilir (bkz. Connector.flange). */
+export interface ConnOp { id: string; surface: ConnSurface; type: ConnOpType; depth: number; width: number; shapes: ConnShape[]; flange?: boolean }
 /** Bağlayıcı modeli (aksesuar dosyası): delik gibi yüzeye yerleşir; modelin +Y'si yüzeyden DIŞARI bakar (`flip` → içeri), `inset` malzemeye gömme,
  *  `spin` yüzey normali etrafında dönüş (°). Deliklerden bağımsızdır. */
-export interface ConnPart { id: string; modelId: string; surface: ConnSurface; along: number; across: number; inset: number; spin: number; flip?: boolean; layerId?: string | null }
+export interface ConnPart { id: string; modelId: string; surface: ConnSurface; along: number; across: number; inset: number; spin: number; flip?: boolean; layerId?: string | null; /** bkz. ConnHole.fromFace */ fromFace?: boolean }
+/** FLANŞ: gövdeli bağlayıcının üstündeki ince tabla. `on` = flanş yuvası açılır (flanş yüzeyle SIFIR) — kayıttaki ölçüler bu durumdur ·
+ *  kapalı = yuva açılmaz, flanş yüzeyin ÜSTÜNDE kalır: bağlayıcı `depth` kadar yukarı kayar (modeller, gövde yuvasının derinliği, vida / mil
+ *  delikleri — ConnectorService.connEff). */
+export interface ConnFlange { on: boolean; depth: number }
 export interface Connector {
   id: string; name: string; holes: ConnHole[]; ops: ConnOp[]; parts: ConnPart[]; tA?: number; tB?: number; createdAt: number;
+  flange?: ConnFlange;
+  /** Hazır katalog kaydı: marka · ürün kodu · not (kaynak / varsayım). `updatedAt` yoksa kullanıcı dokunmamıştır (katalog sürümüyle tazelenir). */
+  brand?: string; code?: string; note?: string; updatedAt?: number;
   /** ESKİ: dizilim artık ayrı kayıt (ConnectorLayoutSet); açılışta çevrilir. */
   layout?: LegacyLayout;
 }
@@ -795,6 +814,8 @@ export interface RailHole { id: string; z: number; from?: number; to?: number }
 export interface RailSize { id: string; length: number }
 export interface DrawerRail {
   id: string; name: string; type: DrawerRailType; sizes: RailSize[]; layerId?: string | null; createdAt: number; updatedAt?: number;
+  /** Çekmeceyle GELEN ray (yıldız): yeni çekmece bununla başlar; işaretli yoksa son kullanılan, o da yoksa ilk ray. */
+  isDefault?: boolean;
   holes: RailHole[];
   /** yan paneldeki metalin (dik kanadın) yüksekliği · vida hattının rayın altından yüksekliği · vida deliğinin çapı ve derinliği */ railH: number; screwY: number; holeD: number; holeDepth: number;
   /** kasa panellerinin kalınlığı (ahşap: yan / ön / arka · metal: arka dik panel) · tabanın kalınlığı — yerleşen kasaya uygulanır */ panelT: number; bottomT: number;
@@ -1094,6 +1115,8 @@ export interface AppState {
   edgeBandConfig: EdgeBandConfig; setEdgeBandConfig: (c: EdgeBandConfig) => void;
   /** Yerleştirme şeridinde seçilen panel tipi (null = otomatik / yüzey varsayılanı); her mod açılışında sıfırlanır. */
   placementPanelType: PanelTypeId | null; setPlacementPanelType: (t: PanelTypeId | null) => void;
+  /** Yerleştirilecek panelin / raf-dikme grubunun BAĞLAYICISI (grup başına; şeritte seçilir, yoksa gövdenin / varsayılan). */
+  placementConnectorSets: Partial<Record<ConnectorGroup, string | null>>; setPlacementConnectorSet: (g: ConnectorGroup, id: string | null | undefined) => void;
   /** Arkalık seçmede tip: 'outer' = arkadan çakma, 'inner' = kanallı. */
   backPickPlacement: BackPlacement; setBackPickPlacement: (p: BackPlacement) => void;
 
@@ -1225,7 +1248,7 @@ export function rigidXformMap(from: Pick<Xform, 'position' | 'rotation'>, to: Pi
 const patchById = <T extends { id: string }>(list: T[], id: string, u: Partial<T>): T[] => list.map(x => (x.id === id ? { ...x, ...u } : x));
 /** Seçme/yerleştirme modları karşılıklı dışlayıcı: biri açılınca diğerleri adaylarıyla birlikte kapanır. */
 const pickModesOff = () => ({
-  raycastMode: false, raycastPendingVf: null, placementName: '', placementPanelType: null, quickBodyMode: false,
+  raycastMode: false, raycastPendingVf: null, placementName: '', placementPanelType: null, placementConnectorSets: {}, quickBodyMode: false,
   volumePickMode: null, volumePickGroupId: null, volumePickCandidates: [], volumePickIndex: 0,
   doorPickMode: false, doorPickCandidates: [], doorPickIndex: 0,
   backPickMode: false, backPickCandidates: [], backPickIndex: 0,
@@ -1478,6 +1501,10 @@ export const useAppStore = create<AppState>((set, get) => ({
   panelTypeConfig: { rules: {}, surfaces: {} }, setPanelTypeConfig: (c) => set({ panelTypeConfig: c }),
   edgeBandConfig: DEFAULT_EDGE_BANDS, setEdgeBandConfig: (c) => set({ edgeBandConfig: c }),
   placementPanelType: null, setPlacementPanelType: (t) => set({ placementPanelType: t }),
+  placementConnectorSets: {}, setPlacementConnectorSet: (g, id) => set(s => {
+    const next = { ...s.placementConnectorSets }; if (id === undefined) delete next[g]; else next[g] = id;
+    return { placementConnectorSets: next };
+  }),
 
   quickBodyMode: false,
   setQuickBodyMode: (b) => set({ ...(b ? pickModesOff() : {}), quickBodyMode: b }),

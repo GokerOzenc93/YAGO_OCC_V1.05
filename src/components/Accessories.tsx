@@ -7,7 +7,7 @@ import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSta
 import * as THREE from 'three';
 import { Canvas, type ThreeEvent, useFrame, useThree } from '@react-three/fiber';
 import { ContactShadows, GizmoHelper, Grid, Html, Line, OrbitControls, useGizmoContext } from '@react-three/drei';
-import { Plus, Trash2, Upload, Pencil, RotateCcw, Drill, Check, Search, ChevronDown, ChevronLeft, ChevronRight, Copy, CopyPlus, ArrowLeft, RefreshCw, SlidersHorizontal, FlaskConical, Crosshair, Magnet, Maximize2, Minus, MousePointer2, PenLine, Scissors, Spline, Square, BoxSelect, Star, Circle as CircleIcon, Move, MoveVertical, Eye, EyeOff, MousePointerClick, X } from 'lucide-react';
+import { Plus, Trash2, Upload, Pencil, RotateCcw, Drill, Check, Search, ChevronDown, ChevronLeft, ChevronRight, Copy, CopyPlus, ArrowLeft, RefreshCw, SlidersHorizontal, FlaskConical, Crosshair, Magnet, Maximize2, Minus, MousePointer2, PenLine, Scissors, Spline, Square, BoxSelect, Star, Circle as CircleIcon, Move, MoveVertical, Eye, EyeOff, MousePointerClick, X, Wand2 } from 'lucide-react';
 import {
   type AccessoryLayer, type AccessoryUnit, type ConnHole, type ConnOp, type ConnOpType, type ConnPart, type ConnShape, type ConnSurface, type Connector, type ConnectorGroup, type ConnectorLayoutSet,
   type HoleSpec, type LayoutKind, type LayoutLine, type LegModel, type LegModelPart, type LegPartRole, type LegPreset, type PanelEdgeDir, type PanelSurface,
@@ -19,22 +19,23 @@ import { UI_FONT, useEscapeOwner } from './Ui';
 import { type AxisDir, type Vec3, round1, standardLegRules } from './Geometry';
 import {
   ACCESSORY_ACCEPT, HOLE_AXES, HOLE_DEFAULTS, LAYER_DEFAULT_COLOR, type LegAssemblyPart, type LegHoleAt, type SnapPoint, accessoryGeometryNow, assemblyFootprint, axisVecOf,
-  deleteAccessoryLayer, deleteLegModel, deleteLegPreset, detectPartEmbed, holeAxisOf, holeLegPos, holePosFromLeg, importAccessoryFile, layerUseCount, legAssembly, legContactHeight, legHolesAt,
+  deleteAccessoryLayer, deleteLegModel, deleteLegPreset, defaultLegPreset, setDefaultLegPreset, detectPartEmbed, holeAxisOf, holeLegPos, holePosFromLeg, importAccessoryFile, layerUseCount, legAssembly, legContactHeight, legHolesAt,
   legModelDims, legModelHasStem, legPartDims, legPartEmbed, legPartOffset, legPartStretches, legTopHeight, meshSnapPoints, newAccessoryLayer, newHole, newLegModel, newLegPreset, onAccessoryGeometry,
   presetLayout, pruneUnusedAccessoryModels, saveAccessoryLayer, saveLegModel, saveLegPreset, snapDirToAxis, updateAccessoryModel,
 } from './AccessoryService';
 import {
   ApplyBtn, CARD_BODY, CARD_BODY_STYLE, CardAction, ExitBtn, FIELD_INPUT, LegLayoutCells, LegLayoutDiagram, QB_CELL_ROW, QbNum, QbSection, QbSelect,
   FieldBox, QbSwitch, ROW_SEL_BAR, ROW_SEL_HEAD, ReadCell, ReadValue, RowCells, RowChevron, SECTION_LABEL, type SegItem, Segmented, SelectBox, rectLegPoints, rowCardClass,
-  unitTxt, BandMark, ConnMark, EdgeRuleTable, type EdgeRuleRow,
+  unitTxt, BandMark, ConnMark, ConnGlyph, EdgeRuleTable, type EdgeRuleRow,
   PanelSteps, type StepEdit, hintCells,
 } from './Assembly';
 import {
   CONN_REP, CONN_SURFACES, EDGE_ENDS, PANEL_SURFACES, type PanelPlane, candidateTypesFor, cloneConnector,
   connOpSummary, connShapeClosed, connShapePoints, connSurfaceCoords, connSurfaceDepth, connSurfaceExtent, connSurfacePoint, connThickness, connectorUseCount, deleteConnector, addSampleConnector,
+  CONNECTOR_BRANDS, applyRecommendedPanelRules, connEff, flangeOf,
   edgeRulesOf, newConnHole, newConnOp, newConnPart, newConnector, panelTypeLabel, panelTypeShort, saveConnector, setEdgeGroup, setSurfaceRule,
   surfaceLabel, surfaceRuleOf, LAYOUT_KINDS, MAX_LAYOUT_POINTS, MAX_LAYOUT_STEPS, cloneLayoutSet, deleteLayoutSet, layoutKindLabel, layoutUseCount, lineApplies,
-  linePositions, lineSummary, newLayoutLine, pointD, pointPos, rearIsMin, frontIsMin, stepEndsOf, isHandList, LIST_EQUAL_COUNT, LIST_EQUAL_GAP, newLayoutSet, saveLayoutSet, holeFaceOptions, CONNECTOR_GROUPS, defaultSetOf, groupLabel, newRuleLine, ruleIdOf, setDefaultLayout, setGroupOf, setsOfGroup,
+  linePositions, lineSummary, newLayoutLine, pointD, pointPos, fracLabel, parseArr, arrLines, rearIsMin, frontIsMin, stepEndsOf, isHandList, LIST_EQUAL_COUNT, LIST_EQUAL_GAP, newLayoutSet, saveLayoutSet, holeFaceOptions, CONNECTOR_GROUPS, defaultSetOf, groupLabel, newRuleLine, ruleIdOf, setDefaultLayout, setGroupOf, setsOfGroup,
   bandMm, bandRuleOf, bandTypeDef, bodyBandTotals, fmtBand, patchEdgeBandConfig,
   allPanelTypes, baseTypeOf, clearPanelRules, copiesOf, copyPanelRules, deletePanelType, duplicatePanelType, isTypeCopy, liveType, panelRuleSummary, panelTypeUseCount,
   renamePanelType, setTypeFlip, typeFlipOf, clearNotchRules, notchRulesOf, setNotchGroup, edgeKeyLabel, edgeKeyOf, edgeKeyRole, isNotchKey,
@@ -47,7 +48,7 @@ import {
   normalizeDrawerConfig, openDrawerWorkshop, renameDrawerWorkshop, selectDrawerSlot, selectedDrawerSlot, setDrawerBottom, setDrawerWallEnds, setDrawerSize, setDrawerSlotOn,
   setDrawerSlotThickness, setDrawerType, type DrawerPartTool, activeDrawerTool, toggleDrawerTool,
   drawerBottomEdges, drawerBottomGrooved, drawerBoxDepthOf, drawerDoorDepth, setDrawerBottomRel, setDrawerDoor, isDrawerOverlayStep,
-  RAIL_TYPE_LABEL, RAIL_TYPE_SUB, applyDrawerFix, railBrandOf, searchFold, deleteDrawerRail, drawerSideScene, duplicateDrawerRail, setFitBoxRise, setFitBoxHeight, setFitMaxLength, pickFitBox, discardDrawerFit,
+  RAIL_TYPE_LABEL, RAIL_TYPE_SUB, applyDrawerFix, railBrandOf, searchFold, deleteDrawerRail, setDefaultDrawerRail, drawerSideScene, duplicateDrawerRail, setFitBoxRise, setFitBoxHeight, setFitMaxLength, pickFitBox, discardDrawerFit,
   drawerSamplesNeeded, ensureDrawerSamples, setFitPicks, fitAnchor, fitFrontsOf, fitPlanOf,
   newDrawerRail, newRailHole, newRailSize, nextRailHole, normalizeRail, pickFitRail, placeDrawers, railSummary,
   railWithType, saveDrawerRail, solveDrawerFit,
@@ -1797,7 +1798,13 @@ const STEP_ENDS_SEG: SegItem[] = [
 ];
 const POINT_FROM_NAME: Record<PointFrom, string> = { start: 'front', mid: 'middle', end: 'rear' };
 /** Ortadan ölçülen nokta eksi / artı olabilir: yarım boydan öteye gidemez; ötekiler 0 … boy. */
-const clampPointD = (from: PointFrom, d: number, length: number): number => Math.round(from === 'mid' ? Math.max(-length / 2, Math.min(length / 2, d)) : Math.max(0, Math.min(length, d)));
+const clampPointD = (from: PointFrom, d: number, length: number, frac = 0): number => {
+  if (from === 'mid') return Math.round(Math.max(-length / 2, Math.min(length / 2, d)));
+  const base = frac * length;   // kesirli uç (L/4 …): değer kesrin öncesine (eksi) de gidebilir
+  return Math.round(Math.max(-base, Math.min(length - base, d)));
+};
+/** Ön / arka noktanın başlangıcı: uç ya da boyun kesri (başka yazılımların dizilim dosyalarındaki L/3, L/4). */
+const POINT_BASES: Array<[string, string]> = [['0', 'edge'], [String(1 / 3), 'L/3'], [String(1 / 4), 'L/4'], [String(1 / 5), 'L/5'], [String(1 / 6), 'L/6']];
 const MAX_RULE_CONNECTORS = RULE_COLORS.length;
 const KIND_HINT: Record<LayoutKind, string> = {
   ends: 'Fixed distance from both ends; one more exactly in the middle once the joint reaches “Middle ≥”.',
@@ -1910,7 +1917,7 @@ function LaneTrack({ view, length, selected, clash, onPatch }: { view: LineView;
     : isHandList(L)
       ? L.points.map((p, i) => ({
         key: `p${i}`, point: i, d: pointPos(p, length), title: `Drag to move · double-click to remove (measured from the ${POINT_FROM_NAME[p.from]})`,
-        apply: (mm: number) => ({ points: L.points.map((q, k) => (k === i ? { ...q, d: clampPointD(q.from, pointD(q.from, mm, length), length) } : q)) }),
+        apply: (mm: number) => ({ points: L.points.map((q, k) => (k === i ? { ...q, d: clampPointD(q.from, pointD(q.from, mm, length, q.frac), length, q.frac) } : q)) }),
       })).filter(hd => hd.d >= 0 && hd.d <= length)
       : pos.length ? [
         // Ortalanmış steps: iki uç tek değer (en az) — hangi tutamak sürüklenirse ikisi birlikte.
@@ -2114,10 +2121,23 @@ function ConnectorLane({ view, selected, length, clash, connectors, removable, o
                   <span className="yago-label shrink-0 w-[14px]">{i + 1}</span>
                   <div className="w-[186px] shrink-0"><Segmented items={POINT_SEG} active={p.from} height={20} onPick={k => onPatch({ points: l.points.map((x, j) => (j !== i ? x
                     // Ortaya geçince tam ortaya (0); öne / arkaya geçince nokta yerinde kalır, değer yeni ucundan yazılır.
-                    : { ...x, from: k as PointFrom, d: k === 'mid' ? 0 : clampPointD(k as PointFrom, pointD(k as PointFrom, pointPos(x, length), length), length) })) })} /></div>
-                  <span className="flex-1 min-w-0 truncate text-right yago-hint" title="Measured from the exact middle: 0 = centred, minus = toward the front, plus = toward the rear">
-                    {p.from === 'mid' ? (p.d === 0 ? 'centred' : p.d < 0 ? 'toward front' : 'toward rear') : ''}</span>
-                  <QbNum value={p.d} min={p.from === 'mid' ? -9999 : 0} w={44} onCommit={v => onPatch({ points: l.points.map((x, j) => (j === i ? { ...x, d: v } : x)) })} /><Unit />
+                    : { ...x, from: k as PointFrom, frac: k === 'mid' ? undefined : x.frac, d: k === 'mid' ? 0 : clampPointD(k as PointFrom, pointD(k as PointFrom, pointPos(x, length), length, x.frac), length, x.frac) })) })} /></div>
+                  {p.from !== 'mid' ? (
+                    <div className="relative shrink-0" title={`Where the measure starts: the ${p.from === 'end' ? 'rear' : 'front'} edge, or a fraction of the joint length (L/3, L/4 … as in other programs' layout files) — the value is added to it`}>
+                      <select data-point-base value={POINT_BASES.some(([v]) => Math.abs(Number(v) - (p.frac ?? 0)) < 1e-9) ? POINT_BASES.find(([v]) => Math.abs(Number(v) - (p.frac ?? 0)) < 1e-9)![0] : String(p.frac)}
+                        onChange={e => { const f = Number(e.target.value) || undefined; onPatch({ points: l.points.map((x, j) => (j !== i ? x
+                          // Başlangıç değişince nokta yerinde kalır; değer yeni başlangıçtan yazılır.
+                          : { ...x, frac: f, d: clampPointD(x.from, pointD(x.from, pointPos(x, length), length, f), length, f) })) }); }}
+                        className={`${SMALL_SELECT} !text-[11px] w-[58px] ${p.frac ? '!text-[#9a3412]' : '!text-stone-500'}`} style={{ fontFamily: UI_FONT }}>
+                        {POINT_BASES.map(([v, lb]) => <option key={v} value={v}>{v === '0' ? (p.from === 'end' ? 'rear' : 'front') : `${p.from === 'end' ? 'L−' : ''}${lb}`}</option>)}
+                        {p.frac && !POINT_BASES.some(([v]) => Math.abs(Number(v) - p.frac!) < 1e-9) && <option value={String(p.frac)}>{fracLabel(p.frac)}</option>}
+                      </select>
+                      <ChevronDown size={10} strokeWidth={2.2} className="pointer-events-none absolute right-1 top-1/2 -translate-y-1/2 text-stone-400" />
+                    </div>
+                  ) : null}
+                  <span className="flex-1 min-w-0 truncate text-right yago-hint" title={p.from === 'mid' ? 'Measured from the exact middle: 0 = centred, minus = toward the front, plus = toward the rear' : 'Position on the preview joint'}>
+                    {p.from === 'mid' ? (p.d === 0 ? 'centred' : p.d < 0 ? 'toward front' : 'toward rear') : p.frac ? `= ${fmt1(pointPos(p, length))}` : ''}</span>
+                  <QbNum value={p.d} min={p.from === 'mid' || p.frac ? -9999 : 0} w={44} onCommit={v => onPatch({ points: l.points.map((x, j) => (j === i ? { ...x, d: v } : x)) })} /><Unit />
                   <RowTrash title="Remove this connector from the list" onClick={() => onPatch({ points: l.points.filter((_, j) => j !== i) })} />
                 </div>
               ))}
@@ -2336,57 +2356,112 @@ function ConnectorLayoutEditor({ draft, setDraft, onSave, onCancel }: { draft: C
     </>
   );
 }
-const layoutSetSummary = (l: ConnectorLayoutSet, connectors: Connector[]): string => {
-  const names = [...new Set(l.lines.map(x => connectors.find(c => c.id === x.connectorId)?.name).filter((x): x is string => !!x))], n = new Set(l.lines.map(ruleIdOf)).size;
-  return `${names.join(' + ') || 'no connector'} · ${n} rule${n === 1 ? '' : 's'}`;
-};
-/** SETLER (Accessories › Layout): İKİ AYRI LİSTE — Fixed setler · Movable setler — + düzenleyici. Yıldız = grubun varsayılan seti (panelde elle
- *  seçim yapılmamış her yerde o kullanılır). Taslak üstte (AccessoriesPanel) tutulur. */
+/** Setin bağlayıcıları (satır sırası, tekrarsız). */
+const setConns = (l: ConnectorLayoutSet, connectors: Connector[]): Connector[] =>
+  [...new Set(l.lines.map(x => x.connectorId))].map(id => connectors.find(c => c.id === id)).filter((c): c is Connector => !!c);
+/** Kısa özet: kaç boy aralığı, en kısa birleşim, aralıklardaki bağlayıcı sayısı (en az – en çok). */
+function layoutSetFacts(l: ConnectorLayoutSet): string {
+  const rules = [...new Set(l.lines.map(ruleIdOf))].map(id => l.lines.filter(x => ruleIdOf(x) === id));
+  const counts = rules.map(ls => { const r = ls[0], len = r.max > 0 ? Math.round((Math.max(1, r.min) + r.max) / 2) : Math.max(r.min, 1) + 600; return ls.reduce((n, x) => n + linePositions(x, len).length, 0); });
+  const lo = Math.min(...counts), hi = Math.max(...counts), from = Math.min(...l.lines.map(x => x.min));
+  return [`${rules.length} length range${rules.length === 1 ? '' : 's'}`, ...(from > 0 ? [`from ${from} mm`] : []), ...(counts.length ? [`${lo === hi ? lo : `${lo}–${hi}`} per joint`] : [])].join(' · ');
+}
+/** .arr bölümünün bağlayıcısı: adı bölüm adıyla (ya da Türkçe karşılığıyla: KAVELA → dowel, VIDA → screw) BAŞLAYAN bağlayıcı; yoksa adında geçen;
+ *  o da yoksa ilk bağlayıcı ("Minifix … Ø8 dowel bolt" kavela sayılmasın diye önce baştan eşleşme). */
+function arrConnectorFor(section: string, connectors: Connector[]): string | null {
+  const key = searchFold(section), alias: Record<string, string[]> = { kavela: ['dowel'], dowel: ['dowel'], vida: ['screw', 'confirmat'], screw: ['screw', 'confirmat'], minifix: ['minifix'], kam: ['minifix'] };
+  const words = [key, ...(alias[key] ?? [])], name = (c: Connector) => searchFold(c.name);
+  return (connectors.find(c => words.some(w => name(c).startsWith(w))) ?? connectors.find(c => words.some(w => name(c).includes(w))) ?? connectors[0])?.id ?? null;
+}
+/** SETLER (Accessories › Layout): İKİ AYRI LİSTE — Fixed setler · Movable setler — + düzenleyici. Satır iki katlı: üstte setin TAM adı, altında
+ *  bağlayıcıları + aralık sayısı; solda yıldız (grubun varsayılanı) ve ilk bağlayıcının plan resmi. Çok setli listede arama + marka başlıkları.
+ *  "Import" başka yazılımın dizilim dosyasını (.arr) okur ve düzenleyicide açar (kaydedilmeden önce gözden geçirilir). */
 function ConnectorLayoutsPanel({ draft, setDraft }: { draft: ConnectorLayoutSet | null; setDraft: (l: ConnectorLayoutSet | null) => void }) {
-  const { connectorLayouts: sets, connectors, setAccessoryCategory } = useStoreFields('connectorLayouts', 'connectors', 'setAccessoryCategory', 'virtualFaces', 'panelGroups');
-  const save = async () => { if (!draft) return; await saveLayoutSet({ ...draft, name: draft.name.trim() || 'Layout' }); setDraft(null); };
+  const { connectorLayouts: sets, connectors, setAccessoryCategory } = useStoreFields('connectorLayouts', 'connectors', 'setAccessoryCategory', 'virtualFaces', 'panelGroups', 'shapes');
+  const save = async () => { if (!draft) return; await saveLayoutSet({ ...draft, name: draft.name.trim() || 'Layout', updatedAt: Date.now() }); setDraft(null); };
   const nextName = () => { let n = sets.length + 1; while (sets.some(x => x.name === `Layout ${n}`)) n++; return `Layout ${n}`; };
+  const [q, setQ] = useState('');
+  const fileRef = useRef<HTMLInputElement>(null), importGroup = useRef<ConnectorGroup>('fixed');
+  const importArr = async (file: File) => {
+    const sections = parseArr(await file.text());
+    if (!sections.length) { window.alert(`${file.name}: no layout found — expected [SECTION] headers and lines like 240=60;L-60`); return; }
+    const lines = arrLines(sections.map(section => ({ connectorId: arrConnectorFor(section.name, connectors), section })));
+    const title = (x: string) => x.charAt(0).toUpperCase() + x.slice(1).toLowerCase();
+    setDraft(editableLayoutSet({ ...newLayoutSet(`${sections.map(x => title(x.name)).join(' + ')} (${file.name})`, null, importGroup.current), lines }));
+  };
   if (draft) return (
     <div className="px-1.5 pt-1.5 pb-2 flex flex-col gap-1.5" style={{ fontFamily: UI_FONT }}>
       <ConnectorLayoutEditor key={draft.id} draft={draft} setDraft={setDraft} onSave={() => void save()} onCancel={() => setDraft(null)} />
     </div>
   );
+  const words = searchFold(q).split(/\s+/).filter(Boolean);
   return (
-    <div className="px-1.5 pt-1.5 pb-2 flex flex-col gap-1.5" style={{ fontFamily: UI_FONT }}>
+    <div className="px-1.5 pt-1.5 pb-2 flex flex-col gap-1.5" style={{ fontFamily: UI_FONT }} data-layout-sets>
+      <input ref={fileRef} type="file" accept=".arr,.txt,.ini" className="hidden" onChange={e => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void importArr(f); }} />
       {!connectors.length && (
         <div className="yago-hint px-1 py-0.5 flex items-center gap-1"><span>A set places connectors — the library has none yet.</span>
           <button type="button" onClick={e => { stop(e); setAccessoryCategory('connectors'); }} className="font-semibold text-orange-700 hover:underline">Create a connector</button></div>
       )}
+      {sets.length > 6 && (
+        <div className="yago-cell h-[30px] px-2 flex items-center gap-1.5">
+          <Search size={13} strokeWidth={2.2} className="shrink-0 text-stone-400" />
+          <input type="text" value={q} onChange={e => setQ(e.target.value)} placeholder="Search sets — name, connector, brand" spellCheck={false}
+            className="flex-1 min-w-0 bg-transparent outline-none text-[12px] text-stone-800 placeholder:text-stone-400" data-layout-search />
+          {q && <button type="button" title="Clear" onClick={() => setQ('')} className="shrink-0 text-stone-400 hover:text-stone-700"><X size={12} strokeWidth={2.2} /></button>}
+        </div>
+      )}
       {CONNECTOR_GROUPS.map(g => {
-        const list = setsOfGroup(g.key, sets), def = defaultSetOf(g.key, sets);
+        const all = setsOfGroup(g.key, sets), def = defaultSetOf(g.key, sets);
+        const rows = all.map(l => { const cs = setConns(l, connectors), brand = cs.find(c => c.brand)?.brand ?? 'My sets';
+          return { l, cs, brand, text: searchFold(`${l.name} ${brand} ${cs.map(c => `${c.name} ${c.code ?? ''}`).join(' ')}`) }; })
+          .filter(r => words.every(w => r.text.includes(w)));
+        const brands = [...new Set(rows.map(r => r.brand))].sort((a, b) => Number(a === 'My sets') - Number(b === 'My sets'));
+        const headed = brands.length > 1;
         return (
-          <QbSection key={g.key} title={`${g.label} sets`} sub={g.sub}
-            trailing={<CardAction compact icon={Plus} label="New" title={`New ${g.label.toLowerCase()} connector set`} onClick={() => setDraft(newLayoutSet(nextName(), connectors[0]?.id ?? null, g.key))} />}>
-            {!list.length ? <div className="yago-hint px-1 py-0.5">None yet — edges marked “{g.label}” under Connector rules stay without connectors until a {g.label.toLowerCase()} set exists.</div> : (
+          <QbSection key={g.key} title={`${g.label} sets`} sub={all.length ? `${all.length} · ${g.sub}` : g.sub}
+            trailing={<div className="flex items-center gap-1">
+              <CardAction compact icon={Upload} label="Import" title="Import a layout file from another program (.arr: [MINIFIX] sections with lines like 240=60;L-60 — L = joint length, L- from the rear). Opens in the editor before saving."
+                onClick={() => { importGroup.current = g.key; fileRef.current?.click(); }} />
+              <CardAction compact icon={Plus} label="New" title={`New ${g.label.toLowerCase()} connector set`} onClick={() => setDraft(newLayoutSet(nextName(), connectors[0]?.id ?? null, g.key))} />
+            </div>}>
+            {!all.length ? <div className="yago-hint px-1 py-0.5">None yet — edges marked “{g.label}” under Connector rules stay without connectors until a {g.label.toLowerCase()} set exists.</div>
+              : !rows.length ? <div className="yago-hint px-1 py-0.5">No {g.label.toLowerCase()} set matches “{q}”.</div> : (
               <div className="flex flex-col gap-1">
-                {list.map(l => {
-                  const uses = layoutUseCount(l.id), isDef = l.id === def?.id;
-                  return (
-                    <div key={l.id} className={ROW} data-set={l.name}>
-                      <button type="button" aria-pressed={isDef} onClick={() => { if (!isDef) void setDefaultLayout(l.id); }} className={`${ICON_BTN} ${isDef ? 'cursor-default hover:!bg-transparent' : ''}`}
-                        style={isDef ? { color: '#292524' } : undefined}
-                        title={isDef ? `Default ${g.label.toLowerCase()} set — used on every panel that has not chosen another one` : `Make this the default ${g.label.toLowerCase()} set`}>
-                        <Star size={12} strokeWidth={1.9} fill={isDef ? 'currentColor' : 'none'} /></button>
-                      <span className="min-w-0 flex-1 truncate text-[11.5px] font-medium text-stone-700">{l.name}</span>
-                      <span className={`shrink min-w-0 truncate ${MUTED}`}>{layoutSetSummary(l, connectors)}</span>
-                      <span className={`shrink-0 ${MUTED}`} title="Default set of its group, or the number of panels that chose this set by hand (Assembly)">· {isDef ? 'default' : uses ? `${uses} panel${uses === 1 ? '' : 's'}` : 'not chosen'}</span>
-                      <button type="button" title="Edit" onClick={() => setDraft(editableLayoutSet(l))} className={ICON_BTN}><Pencil size={12} strokeWidth={1.9} /></button>
-                      <button type="button" title="Duplicate" onClick={() => void saveLayoutSet({ ...cloneLayoutSet(l), id: newLayoutSet().id, name: `${l.name} copy`, isDefault: undefined, createdAt: Date.now() })} className={ICON_BTN}><Copy size={12} strokeWidth={1.9} /></button>
-                      <button type="button" title={isDef ? 'Delete — panels fall back to the next set of this group' : 'Delete — panels that chose it go back to the default set'} onClick={() => void deleteLayoutSet(l.id)} className={DEL_BTN}><Trash2 size={12} strokeWidth={1.9} /></button>
-                    </div>
-                  );
-                })}
+                {brands.map(b => (
+                  <React.Fragment key={b}>
+                    {headed && <div className="px-1.5 pt-1 text-[9.5px] font-bold tracking-[0.12em] uppercase text-stone-400">{b}</div>}
+                    {rows.filter(r => r.brand === b).sort((x, y) => Number(y.cs.length > 1) - Number(x.cs.length > 1)).map(({ l, cs }) => {
+                      const uses = layoutUseCount(l.id), isDef = l.id === def?.id, edit = () => setDraft(editableLayoutSet(l));
+                      // Tek bağlayıcılı set bağlayıcının adını taşıyorsa alt satırda tekrar edilmez.
+                      const named = cs.length === 1 && searchFold(cs[0].name) === searchFold(l.name);
+                      const sub = [...(named ? [] : [cs.map(c => c.name).join(' + ') || 'no connector']), layoutSetFacts(l)].join(' · ');
+                      return (
+                        <div key={l.id} data-set={l.name} className="yago-cell w-full min-w-0 h-[48px] pl-0.5 pr-1 flex items-center gap-1.5">
+                          <button type="button" aria-pressed={isDef} data-layout-star={isDef ? '1' : '0'} onClick={() => { if (!isDef) void setDefaultLayout(l.id); }}
+                            className={`shrink-0 w-[26px] h-[28px] rounded-[7px] flex items-center justify-center ${isDef ? 'text-[#ea580c] cursor-default' : 'text-stone-300 hover:text-stone-600 hover:bg-[#ece7e0]'}`}
+                            title={isDef ? `Default ${g.label.toLowerCase()} set — comes with every panel that has not chosen another one` : `Make this the default ${g.label.toLowerCase()} set (comes with every new panel)`}>
+                            <Star size={14} strokeWidth={2} fill={isDef ? '#ea580c' : 'none'} /></button>
+                          <span className="shrink-0 rounded-[6px] overflow-hidden ring-1 ring-[#ece7df] bg-[#fbfaf7]" style={{ width: 46, height: 34 }}><ConnGlyph conn={cs[0]} w={46} h={34} /></span>
+                          <button type="button" onClick={edit} title={`${l.name}\n${sub}`} className="min-w-0 flex-1 flex flex-col items-start gap-[3px] text-left">
+                            <span className="max-w-full truncate text-[12px] font-semibold leading-tight text-stone-800">{l.name}
+                              {isDef && <span className="ml-1.5 text-[10px] font-semibold text-[#c2410c]">default</span>}
+                              {!isDef && uses > 0 && <span className="ml-1.5 text-[10px] font-semibold text-stone-400">{uses} panel{uses === 1 ? '' : 's'}</span>}</span>
+                            <span className={`max-w-full truncate leading-tight ${MUTED}`}>{sub}</span>
+                          </button>
+                          <button type="button" title="Edit" onClick={edit} className={ICON_BTN}><Pencil size={12} strokeWidth={1.9} /></button>
+                          <button type="button" title="Duplicate" onClick={() => void saveLayoutSet({ ...cloneLayoutSet(l), id: newLayoutSet().id, name: `${l.name} copy`, isDefault: undefined, createdAt: Date.now(), updatedAt: Date.now() })} className={ICON_BTN}><Copy size={12} strokeWidth={1.9} /></button>
+                          <button type="button" title={isDef ? 'Delete — panels fall back to the next set of this group' : 'Delete — panels that chose it go back to the default set'} onClick={() => void deleteLayoutSet(l.id)} className={DEL_BTN}><Trash2 size={12} strokeWidth={1.9} /></button>
+                        </div>
+                      );
+                    })}
+                  </React.Fragment>
+                ))}
               </div>
             )}
           </QbSection>
         );
       })}
-      <div className="yago-hint px-1">A set says which connectors go where along a joint. A connector rule (Connector rules) only marks an edge of a panel type as Fixed or Movable; every panel then uses the default set of that group — or the set chosen for that panel under Assembly.</div>
+      <div className="yago-hint px-1">A set says which connectors go where along a joint. A connector rule (Connector rules) only marks an edge of a panel type as Fixed or Movable; every panel then uses the starred set of that group — or the set chosen for that panel under Assembly.</div>
     </div>
   );
 }
@@ -2627,6 +2702,9 @@ function PanelRulesPanel({ onEditLayout }: { /** seti Connector layout bölümü
         <button type="button" data-rules-more aria-pressed={more} onClick={() => setMore(m => !m)}
           title="More settings — which roles each face offers, edge band options, band totals of the selected body"
           className={`${BAR_BTN} !px-1.5 ${more ? '!bg-[#f1ede6] !text-stone-900' : ''}`}><SlidersHorizontal size={13} strokeWidth={2} /></button>
+        <button type="button" data-rules-recommended onClick={() => { if (window.confirm('Apply the recommended rules to every panel role?\n\nConnectors: the edges that can butt another panel get the Fixed group, and the holes always go on the face that looks into the cabinet.\nEdge bands: only edges that have no band yet are filled in.\n\nYour connector edge choices are replaced.')) void applyRecommendedPanelRules(true); }}
+          title="Recommended rules for every role: connectors on the edges that butt another panel, always on the face that looks into the cabinet; edge bands filled in where none is set"
+          className={`${BAR_BTN} !px-1.5`}><Wand2 size={13} strokeWidth={2} /></button>
         <button type="button" data-rules-prev disabled={pageAt === 0} onClick={() => goPage(CAB_PAGES[pageAt - 1].key)} title={pageAt ? `Back to ${CAB_PAGES[pageAt - 1].label}` : 'This is the first cabinet'}
           className={`${BAR_BTN} ring-1 ring-[#e3ddd4] bg-white disabled:opacity-40 disabled:pointer-events-none`}><ChevronLeft size={12} strokeWidth={2.2} />Back</button>
         <button type="button" data-rules-next disabled={pageAt === CAB_PAGES.length - 1} onClick={() => goPage(CAB_PAGES[pageAt + 1].key)}
@@ -2935,11 +3013,11 @@ function ConnPartMesh({ part, tB, color, selected, pickable, onClick }: { part: 
   useEffect(() => onAccessoryGeometry(() => setTick(t => t + 1)), []);
   const g = accessoryGeometryNow(part.modelId);
   const { p, q } = useMemo(() => {
-    const at = connSurfacePoint(part.surface, part.along, part.across, tB), n = new THREE.Vector3(...at.normal);
+    const at = connSurfacePoint(part.surface, part.along, part.across, tB, 0, part.fromFace), n = new THREE.Vector3(...at.normal);
     const quat = new THREE.Quaternion().setFromUnitVectors(UP, n.clone().multiplyScalar(part.flip ? -1 : 1));
     quat.multiply(new THREE.Quaternion().setFromAxisAngle(UP, (part.spin * Math.PI) / 180));
     return { p: new THREE.Vector3(...at.pos).addScaledVector(n, -part.inset), q: quat };
-  }, [part.surface, part.along, part.across, part.inset, part.spin, part.flip, tB]);
+  }, [part.surface, part.along, part.across, part.inset, part.spin, part.flip, part.fromFace, tB]);
   if (!g) return null;
   return (
     <mesh geometry={g.geo} position={p} quaternion={q} castShadow raycast={pickable ? MESH_RAY : NO_RAY}
@@ -2997,7 +3075,7 @@ function JointScene({ conn, tA, tB, active, mode, holeRadius, sel, onSel, onAddH
         <SurfacePlane key={s} surface={s} tB={tB} active={s === active} interactive={tool} onMove={move} onLeave={() => setHover(null)} onClick={click} />
       ))}
       {conn.holes.map(h => {
-        const sp = connSurfacePoint(h.surface, h.along, h.across, tB);
+        const sp = connSurfacePoint(h.surface, h.along, h.across, tB, 0, h.fromFace);
         const at = { center: sp.pos, dir: [-sp.normal[0], -sp.normal[1], -sp.normal[2]] as Vec3, radius: h.diameter / 2, depth: Math.min(h.depth, connSurfaceDepth(h.surface, tA, tB)) };
         return <HoleGlyph key={h.id} at={at} selected={sel === h.id} onClick={() => { if (!tool) onSel(h.id); }} />;
       })}
@@ -3373,7 +3451,13 @@ function ConnHoleRow({ hole, index, selected, limit, onSelect, onChange, onRemov
       <RowIndex n={index + 1} selected={selected} />
       <span onClick={stop} title="Surface the hole is drilled from"><QbSelect value={hole.surface} options={SURF_OPTS} w={54} onChange={v => onChange({ surface: v })} /></span>
       <Mini label="Along" title={ALONG_TIP}>{num(hole.along, v => onChange({ along: v }))}</Mini>
-      <Mini label={hole.surface === 'bFace' ? 'Joint' : 'Centre'} title={acrossTip(hole.surface)}>{num(hole.across, v => onChange({ across: v }))}</Mini>
+      {hole.surface === 'bFace' ? <Mini label="Joint" title={acrossTip(hole.surface)}>{num(hole.across, v => onChange({ across: v }))}</Mini> : (
+        <span className="shrink-0 inline-flex items-center gap-[2px]" onClick={stop}>
+          <button type="button" onClick={() => onChange({ fromFace: !hole.fromFace })} className="text-[10px] font-semibold text-stone-400 hover:text-orange-600 underline decoration-dotted underline-offset-2"
+            title={hole.fromFace ? 'Measured from the machined face of panel B, into its thickness — the hole keeps its distance to the face on any panel thickness. Click to measure from the centre.' : "Measured from the centre of panel B's thickness. Click to measure from the machined face instead (connectors whose body sits in a face pocket)."}>
+            {hole.fromFace ? 'Face' : 'Centre'}</button>{num(hole.across, v => onChange({ across: v }))}
+        </span>
+      )}
       <span className="w-px h-3.5 bg-[#e6e0d6] shrink-0" />
       <Mini label="Ø" title="Diameter (mm)">{num(hole.diameter, v => onChange({ diameter: Math.max(0.2, v) }), 0.2, 36)}</Mini>
       <Mini label="D" title={`Depth from the surface (mm) — the material is ${fmt1(limit)} mm here`}>{num(hole.depth, v => onChange({ depth: Math.max(0.1, v) }), 0.1, 42)}</Mini>
@@ -3384,8 +3468,9 @@ function ConnHoleRow({ hole, index, selected, limit, onSelect, onChange, onRemov
   );
 }
 /** Operasyon: # · tip · yüzey · derinlik · (line) takım Ø · özet · çiz · sil. */
-function ConnOpRow({ op, index, selected, drawing, onSelect, onChange, onDraw, onRemove }: {
-  op: ConnOp; index: number; selected: boolean; drawing: boolean; onSelect: () => void; onChange: (patch: Partial<ConnOp>) => void; onDraw: () => void; onRemove: () => void;
+function ConnOpRow({ op, index, selected, drawing, flangeOff, onSelect, onChange, onDraw, onRemove }: {
+  op: ConnOp; index: number; selected: boolean; drawing: boolean; /** flanş operasyonu kapalı: flanş yuvası kesilmiyor */ flangeOff: boolean;
+  onSelect: () => void; onChange: (patch: Partial<ConnOp>) => void; onDraw: () => void; onRemove: () => void;
 }) {
   return (
     <div onClick={e => { stop(e); onSelect(); }} className={ROW_SHELL(selected || drawing)}>
@@ -3397,6 +3482,11 @@ function ConnOpRow({ op, index, selected, drawing, onSelect, onChange, onDraw, o
       <Mini label="Depth" title="Machining depth from the surface (mm)"><QbNum value={op.depth} min={0.1} w={36} onCommit={v => onChange({ depth: v })} /></Mini>
       {op.type === 'line' && <Mini label="Tool Ø" title="Cutter diameter — the width of the groove along the line (mm)"><QbNum value={op.width} min={0} w={32} onCommit={v => onChange({ width: v })} /></Mini>}
       <span className="flex-1 min-w-0 truncate text-[10.5px] text-stone-400 text-right">{connOpSummary(op)}</span>
+      {op.surface === 'bFace' && (
+        <button type="button" onClick={e => { stop(e); onChange({ flange: !op.flange }); }}
+          title={op.flange ? (flangeOff ? 'Flange recess — NOT machined: the flange operation is switched off (the flange stays on the surface)' : 'Flange recess — machined only while the flange operation is on. Click to make it an ordinary operation.') : 'Mark this operation as the flange recess: it is machined only while the flange operation is on'}
+          className={`shrink-0 h-[18px] px-1.5 rounded-[5px] text-[9.5px] font-bold tracking-[0.04em] transition-colors ${op.flange ? (flangeOff ? 'bg-stone-200 text-stone-400 line-through' : 'bg-orange-50 text-orange-700 ring-1 ring-orange-200') : 'text-stone-300 hover:text-stone-500'}`}>FLANGE</button>
+      )}
       <button type="button" title={drawing ? 'Drawing — click to go back to the 3D view' : 'Draw / edit the shapes of this operation'} onClick={e => { stop(e); onDraw(); }}
         className={`shrink-0 h-[22px] px-1.5 rounded-md flex items-center gap-1 text-[10.5px] font-semibold transition-colors ${drawing ? 'bg-orange-600 text-white' : 'text-stone-500 hover:bg-[#ece7e0] hover:text-stone-900'}`}>
         <PenLine size={11} strokeWidth={2} />{drawing ? 'Drawing' : 'Draw'}</button>
@@ -3428,7 +3518,10 @@ function ConnPartRow({ part, selected, placing, layers, onSelect, onChange, onPl
         <div className={CARD_BODY} style={CARD_BODY_STYLE} onClick={stop}>
           <div className="grid grid-cols-12 gap-x-1" style={QB_CELL_ROW}>
             <EditCell className="col-span-4" label="Along" title={ALONG_TIP}>{num(part.along, v => onChange({ along: v }))}</EditCell>
-            <EditCell className="col-span-4" label={part.surface === 'bFace' ? 'From joint' : 'From centre'} title={acrossTip(part.surface)}>{num(part.across, v => onChange({ across: v }))}</EditCell>
+            <EditCell className="col-span-4" label={part.surface === 'bFace' ? 'From joint' : part.fromFace ? 'From face' : 'From centre'} title={part.surface === 'bFace' ? acrossTip(part.surface) : `${acrossTip(part.surface)} — double-click the value's label to switch between centre and face`}>
+              {part.surface !== 'bFace' && <button type="button" title={part.fromFace ? 'Measured from the machined face — click for centre' : 'Measured from the centre — click for the machined face'} onClick={() => onChange({ fromFace: !part.fromFace })}
+                className="shrink-0 w-[14px] h-[14px] rounded-[4px] text-[8.5px] font-bold text-stone-400 hover:text-orange-600 ring-1 ring-[#e3ddd4]">{part.fromFace ? 'F' : 'C'}</button>}
+              {num(part.across, v => onChange({ across: v }))}</EditCell>
             <EditCell className="col-span-4" label="Sink" title="How far the model's base sits below the surface (mm) — e.g. the hole depth for a cam that sits in its hole">{num(part.inset, v => onChange({ inset: v }))}</EditCell>
             <EditCell className="col-span-3" label="Spin °" title="Rotation about the surface normal (degrees)">{num(part.spin, v => onChange({ spin: v }))}</EditCell>
             <EditCell className="col-span-3" label="Flip" title="Off: the model's up axis points out of the surface · On: into the material"><QbSwitch on={!!part.flip} onToggle={() => onChange({ flip: !part.flip })} /></EditCell>
@@ -3520,6 +3613,12 @@ function ConnectorEditor({ draft, setDraft, onSave, onCancel, layers }: {
   /** Satır seçimi: etkin yüzey o öğenin yüzeyine döner (sahne ona bakar). */
   const select = (id: string, surface: ConnSurface) => { setSel(s => (s === id ? null : id)); setActive(surface); };
   const empty = !draft.holes.length && !draft.ops.length && !draft.parts.length;
+  // Önizleme GEÇERLİ hali gösterir: flanş operasyonu kapalıyken flanş yuvası yok, bağlayıcı flanş kadar yukarıda (listeler kayıttaki — flanşlı — ölçüleri gösterir).
+  const flange = flangeOf(draft), shown = useMemo(() => connEff(draft), [draft]);
+  const setFlange = (p: Partial<NonNullable<Connector['flange']>>) => {
+    const next = { on: draft.flange?.on ?? true, depth: draft.flange?.depth ?? 0, ...p };
+    patch({ flange: next.depth > 0 ? next : undefined });
+  };
   return (
     <>
       <div className="sticky top-0 z-30 -mx-1.5 -mt-1.5 px-1.5 pt-1.5 pb-1.5 flex flex-col gap-1.5" onClick={stop}
@@ -3534,7 +3633,7 @@ function ConnectorEditor({ draft, setDraft, onSave, onCancel, layers }: {
         </div>
         {drawOp
           ? <SketchPad op={drawOp} conn={draft} tB={tB} onShapes={shapes => changeOp(drawOp.id, { shapes })} onDone={() => setDrawId(null)} />
-          : <JointPreview conn={draft} tA={tA} tB={tB} active={active} onActive={s => { setActive(s); }} mode={mode} onMode={m => { setMode(m); setPlaceId(null); }}
+          : <JointPreview conn={shown} tA={tA} tB={tB} active={active} onActive={s => { setActive(s); }} mode={mode} onMode={m => { setMode(m); setPlaceId(null); }}
             holeRadius={holeDefaults.diameter / 2} sel={sel} onSel={setSel} onAddHole={addHole} onPlace={placePart} layers={layers} />}
       </div>
       <QbSection title="Connector" sub={draft.name || undefined}>
@@ -3543,6 +3642,19 @@ function ConnectorEditor({ draft, setDraft, onSave, onCancel, layers }: {
             <EditCell label="Panel A thickness" title="Sample thickness of the passing panel — preview only; real panels use their own thickness"><QbNum value={tA} min={3} w={44} onCommit={v => patch({ tA: v })} /><Unit /></EditCell>
             <EditCell label="Panel B thickness" title="Sample thickness of the butting panel — preview only; real panels use their own thickness"><QbNum value={tB} min={3} w={44} onCommit={v => patch({ tB: v })} /><Unit /></EditCell>
           </div>
+          <div className="grid grid-cols-2 gap-x-1" style={QB_CELL_ROW}>
+            <EditCell label="Flange" title="Thickness of the thin flange on top of the connector body (mm) — 0 = the connector has no flange"><QbNum value={draft.flange?.depth ?? 0} min={0} w={44} onCommit={v => setFlange({ depth: Math.min(5, Math.max(0, v)) })} /><Unit /></EditCell>
+            <EditCell label="Flange recess" title="On: a shallow recess is machined for the flange (operations marked FLANGE) and the connector sits flush with the panel face. Off: no recess — the flange stays on the surface and the whole connector moves up by the flange thickness (models, the body pocket's depth, the screw / bolt holes in the other panel).">
+              <QbSwitch on={!!flange?.on} disabled={!flange} onToggle={() => setFlange({ on: !flange?.on })} /></EditCell>
+          </div>
+          {flange && <div className="yago-hint px-1">{flange.on
+            ? `Flush: the flange sits in a ${fmt1(flange.depth)} mm recess — the values below are for this position.`
+            : `On the surface: no recess is machined; the connector sits ${fmt1(flange.depth)} mm higher and its pocket depth and the holes in the other panel follow (preview above). The values below stay as entered for the flush position.`}</div>}
+          {(draft.brand || draft.code || draft.note) && (
+            <div className="px-1 text-[10.5px] leading-[1.45] text-stone-500">
+              {(draft.brand || draft.code) && <span className="font-semibold text-stone-600">{[draft.brand, draft.code].filter(Boolean).join(' · ')}{draft.note ? ' — ' : ''}</span>}{draft.note}
+            </div>
+          )}
           {empty && <div className="yago-hint px-1">Panel B butts with its end against the face of panel A. Pick a surface on the preview (B face · B edge · A face), then add holes, drawn operations or a model to it.</div>}
           <div className="flex flex-col gap-1">
             <ListHead label="Holes" count={draft.holes.length} hint={mode === 'hole' ? 'click the highlighted surface · Esc' : draft.holes.length ? 'Delete removes the selected' : ''}>
@@ -3560,7 +3672,7 @@ function ConnectorEditor({ draft, setDraft, onSave, onCancel, layers }: {
               <CardAction compact icon={Spline} label="Line" title="New line operation on the active surface — the tool follows the drawn lines at the depth" onClick={() => addOp('line')} />
             </ListHead>
             {draft.ops.map((o, i) => (
-              <ConnOpRow key={o.id} op={o} index={i} selected={sel === o.id} drawing={drawId === o.id} onSelect={() => select(o.id, o.surface)}
+              <ConnOpRow key={o.id} op={o} index={i} selected={sel === o.id} drawing={drawId === o.id} flangeOff={!!flange && !flange.on} onSelect={() => select(o.id, o.surface)}
                 onChange={p => { changeOp(o.id, p); if (p.surface) setActive(p.surface); }} onDraw={() => { setMode('none'); setPlaceId(null); setSel(o.id); setActive(o.surface); setDrawId(d => (d === o.id ? null : o.id)); }}
                 onRemove={() => { patch({ ops: draft.ops.filter(x => x.id !== o.id) }); if (sel === o.id) setSel(null); if (drawId === o.id) setDrawId(null); }} />
             ))}
@@ -3591,11 +3703,15 @@ function ConnectorsPanel({ draft, setDraft, keepModels }: { draft: Connector | n
   const { connectors, accessoryLayers, connectorLayouts } = useStoreFields('connectors', 'accessoryLayers', 'connectorLayouts');
   const save = async () => {
     if (!draft) return;
-    await saveConnector({ ...draft, name: draft.name.trim() || 'Connector' });
+    await saveConnector({ ...draft, name: draft.name.trim() || 'Connector', updatedAt: Date.now() });
     setDraft(null);
     await pruneUnusedAccessoryModels(keepModels);
   };
   const cancel = async () => { setDraft(null); await pruneUnusedAccessoryModels(keepModels); };
+  // Marka süzgeci: hazır markalar (listede olanlar) + "Mine" (markasız = kullanıcının kendi bağlayıcıları).
+  const [brand, setBrand] = useState<string | null>(null);
+  const brands = [...CONNECTOR_BRANDS.filter(b => connectors.some(c => c.brand === b)), ...(connectors.some(c => !c.brand) ? ['Mine'] : [])];
+  const listed = connectors.filter(c => !brand || (brand === 'Mine' ? !c.brand : c.brand === brand));
   return (
     <div className="px-1.5 pt-1.5 pb-2 flex flex-col gap-1.5" style={{ fontFamily: UI_FONT }}>
       {draft ? <ConnectorEditor draft={draft} setDraft={setDraft} layers={accessoryLayers} onSave={() => void save()} onCancel={() => void cancel()} /> : (
@@ -3607,11 +3723,23 @@ function ConnectorsPanel({ draft, setDraft, keepModels }: { draft: Connector | n
           </div>}>
           {!connectors.length ? <div className="yago-hint px-1 py-0.5">None yet — a connector describes what is machined on two joined panels (holes, pockets, grooves) and its 3D model. Layouts decide where it sits along a joint; panel types decide which edges get a layout.</div> : (
             <div className="flex flex-col gap-1">
-              {connectors.map(c => {
-                const uses = connectorUseCount(c.id, connectorLayouts);
+              {brands.length > 1 && (
+                <div className="flex flex-wrap items-center gap-1 pb-0.5">
+                  {[null, ...brands].map(b => (
+                    <button key={b ?? 'all'} type="button" onClick={() => setBrand(b)} title={b === 'Mine' ? 'Connectors you made yourself' : b ? `${b} connectors` : 'All connectors'}
+                      className={`h-[20px] px-2 rounded-full text-[10.5px] font-semibold transition-colors ${brand === b ? 'bg-[#292524] text-white' : 'bg-white ring-1 ring-[#e3ddd4] text-stone-500 hover:text-stone-800'}`}>
+                      {b ?? 'All'} <span className={brand === b ? 'text-stone-300' : 'text-stone-400'}>{b ? connectors.filter(c => (b === 'Mine' ? !c.brand : c.brand === b)).length : connectors.length}</span></button>
+                  ))}
+                </div>
+              )}
+              {listed.map(c => {
+                const uses = connectorUseCount(c.id, connectorLayouts), fl = flangeOf(c);
                 return (
-                  <div key={c.id} className={ROW}>
-                    <span className="min-w-0 flex-1 truncate text-[11.5px] font-medium text-stone-700">{c.name}</span>
+                  <div key={c.id} className={ROW} title={c.note}>
+                    <span className="min-w-0 flex-1 truncate text-[11.5px] font-medium text-stone-700">{c.name}{c.brand && c.brand !== 'Generic' && <span className="ml-1.5 text-[10px] font-semibold text-stone-400">{c.brand}</span>}</span>
+                    {fl && <span className="shrink-0 inline-flex items-center gap-1" title={fl.on ? `Flange recess ON — the connector sits flush (recess ${fmt1(fl.depth)} mm). Click to leave the flange on the surface.` : `Flange recess OFF — the flange stays on the surface, the connector sits ${fmt1(fl.depth)} mm higher. Click to machine the recess.`}>
+                      <span className={`text-[9.5px] font-bold tracking-[0.04em] ${fl.on ? 'text-orange-700' : 'text-stone-400'}`}>FLANGE</span>
+                      <QbSwitch on={fl.on} onToggle={() => void saveConnector({ ...c, flange: { ...fl, on: !fl.on } })} /></span>}
                     <span className={`shrink-0 ${MUTED}`}>{connSummary(c)}</span>
                     <span className={`shrink-0 ${MUTED}`} title="Connector layouts that place this connector (Accessories › Connector layout)">· {uses ? `${uses} layout${uses === 1 ? '' : 's'}` : 'unused'}</span>
                     <button type="button" title="Edit" onClick={() => setDraft(cloneConnector(c))} className={ICON_BTN}><Pencil size={12} strokeWidth={1.9} /></button>
@@ -5361,10 +5489,15 @@ function DrawerRailsPanel({ draft, setDraft }: { draft: DrawerRail | null; setDr
             {drawerRails.map(r => {
               const used = drawerUnits.filter(u => u.railId === r.id).length;
               return (
-                <div key={r.id} data-rail-row={r.id} className="yago-cell w-full min-w-0 h-[50px] pl-1.5 pr-1 flex items-center gap-2">
+                <div key={r.id} data-rail-row={r.id} className="yago-cell w-full min-w-0 h-[50px] pl-1 pr-1 flex items-center gap-1.5">
+                  <button type="button" data-rail-star={r.isDefault ? '1' : '0'} onClick={() => void setDefaultDrawerRail(r.isDefault ? null : r.id)}
+                    title={r.isDefault ? 'Comes with every new drawer — click to unmark (new drawers then start with the rail you used last)' : 'Make this the rail that comes with every new drawer'}
+                    className={`shrink-0 w-[26px] h-[28px] rounded-[7px] flex items-center justify-center ${r.isDefault ? 'text-[#ea580c]' : 'text-stone-300 hover:text-stone-600 hover:bg-[#ece7e0]'}`}>
+                    <Star size={14} strokeWidth={2} fill={r.isDefault ? '#ea580c' : 'none'} />
+                  </button>
                   <div className="shrink-0 rounded-[6px] bg-[#fbfaf7] ring-1 ring-[#efebe4]" style={{ width: 58, height: 40 }}><RailTypeArt type={r.type} /></div>
                   <button type="button" onClick={() => setDraft(normalizeRail(JSON.parse(JSON.stringify(r)) as DrawerRail))} title="Edit this rail" className="min-w-0 flex-1 flex flex-col items-start text-left">
-                    <span className="max-w-full truncate text-[12px] font-semibold text-stone-800">{r.name}</span>
+                    <span className="max-w-full truncate text-[12px] font-semibold text-stone-800">{r.name}{r.isDefault && <span className="ml-1.5 text-[10px] font-semibold text-[#c2410c]">default</span>}</span>
                     <span className={`max-w-full truncate ${MUTED}`}>{RAIL_TYPE_LABEL[r.type]} · {railSummary(r)}{used ? ` · in ${used} drawer${used === 1 ? '' : 's'}` : ''}</span>
                   </button>
                   <button type="button" title="Edit" onClick={() => setDraft(normalizeRail(JSON.parse(JSON.stringify(r)) as DrawerRail))} className={ICON_BTN}><Pencil size={12} strokeWidth={1.9} /></button>
@@ -5684,7 +5817,7 @@ function DrawerPanel({ fit, open, anchor }: { fit: DrawerFit; open: boolean; anc
   } : null;
   // Raylar markaya göre gruplanır (adın başından): listede marka başlığı, satırda marka adı çıkarılmış model adı.
   const railOpts: FitOption[] = drawerRails.map(r => { const b = railBrandOf(r.name); const full = /full|tam|çift/i.test(r.name), part = /partial|single|kısmi|tek/i.test(r.name);
-    return { id: r.id, name: b.model, group: b.brand, sub: `${RAIL_TYPE_LABEL[r.type]} · ${railSummary(r).split(' · ')[0]}`, art: <RailTypeArt type={r.type} />,
+    return { id: r.id, name: b.model, group: b.brand, sub: `${r.isDefault ? '★ default · ' : ''}${RAIL_TYPE_LABEL[r.type]} · ${railSummary(r).split(' · ')[0]}`, art: <RailTypeArt type={r.type} />,
       keys: `${full ? 'tam açılım çift açılım' : ''} ${part ? 'kısmi açılım tek açılım' : ''} ${r.type === 'telescopic' ? 'teleskopik bilyalı bilyeli yandan ray telescopic ball bearing frenli ahşap' : `gizli ray frenli mandallı ${r.type === 'metal' ? 'metal yanak' : 'ahşap'}`}` }; });
   const boxOpts: FitOption[] = boxes.map(b => { const cfg = normalizeDrawerConfig(b.config); return { id: b.id, name: b.name, sub: DRAWER_KIND_LABEL[cfg.kind], art: <DrawerBoxArt cfg={cfg} /> }; });
   // Liste şeridin altına açılır; panelin gövdesinden taşmasın.
@@ -5880,10 +6013,15 @@ export function AccessoriesPanel() {
           : !legPresets.length ? <Empty /> : (
             <div className="flex flex-col gap-1">
               {legPresets.map(p => {
-                const lm = legModels.find(m => m.id === p.legModelId), L = presetLayout(p);
+                const lm = legModels.find(m => m.id === p.legModelId), L = presetLayout(p), isDef = defaultLegPreset({ legPresets })?.id === p.id;
                 return (
-                  <div key={p.id} className={ROW}>
-                    <span className="min-w-0 flex-1 truncate text-[11.5px] font-medium text-stone-700">{p.name}</span>
+                  <div key={p.id} className={`${ROW} !pl-0.5`} data-leg-set-row={p.id}>
+                    <button type="button" data-leg-star={isDef ? '1' : '0'} onClick={() => { if (!isDef) void setDefaultLegPreset(p.id); }}
+                      title={isDef ? 'Comes with legs — a body on legs or a plinth leg set gets this set unless another one is chosen' : 'Make this the leg set that comes with legs'}
+                      className={`shrink-0 w-[24px] h-[24px] rounded-[6px] flex items-center justify-center ${isDef ? 'text-[#ea580c]' : 'text-stone-300 hover:text-stone-600 hover:bg-[#ece7e0]'}`}>
+                      <Star size={13} strokeWidth={2} fill={isDef ? '#ea580c' : 'none'} />
+                    </button>
+                    <span className="min-w-0 flex-1 truncate text-[11.5px] font-medium text-stone-700">{p.name}{isDef && <span className="ml-1.5 text-[10px] font-semibold text-[#c2410c]">default</span>}</span>
                     <span className={`shrink-0 ${MUTED}`}>{lm ? lm.name : 'no model'} · {L.count} legs · {fmt1(L.side)} / {fmt1(L.front)} / {fmt1(L.rear)} · H {fmt1(p.height)}</span>
                     <button type="button" title="Edit" onClick={() => setPresetDraft({ ...p })} className={ICON_BTN}><Pencil size={12} strokeWidth={1.9} /></button>
                     <button type="button" title="Delete" onClick={() => void deleteLegPreset(p.id).then(() => syncPlinthSetsUsingPreset(null))} className={DEL_BTN}><Trash2 size={12} strokeWidth={1.9} /></button>

@@ -2348,7 +2348,10 @@ export function confirmVolumePick(shapeId: string, kind: PanelGroup['kind'], pic
   const gid = st.volumePickGroupId;
   if (gid) void relocatePanelGroup(gid, pick);
   // Şeritte seçilen tip (yalnız varsayılandan farklıysa dolu; araç değişince sıfırlanır) gruba yazılır.
-  else createPanelGroupFromCavity(shapeId, kind, pick, st.placementName, st.placementPanelType ? { panelType: st.placementPanelType } : {});
+  else createPanelGroupFromCavity(shapeId, kind, pick, st.placementName, {
+    ...(st.placementPanelType ? { panelType: st.placementPanelType } : {}),
+    ...(Object.keys(st.placementConnectorSets).length ? { connectorSets: { ...st.placementConnectorSets } } : {}),
+  });
   st.setVolumePickMode(null);
 }
 

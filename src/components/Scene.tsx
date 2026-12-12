@@ -866,7 +866,9 @@ export function confirmBodyPanelPlacement(vf: VirtualFace | null | undefined): v
   const name = st.placementName.trim();
   // Gövde paneli varsayılan kapak + arkalık sınırıdır (satırdan kapatılır); var olan gruplar sonraki rebuild'de devralır.
   // Eğri yüz paneli sınır başlamaz (sınır kutusu köşe bloğu gibi davranırdı).
-  const bound = { ...vf, doorBound: vf.doorBound ?? !vf.curved, backBound: vf.backBound ?? !vf.curved };
+  // Şeritte seçilen bağlayıcı (grup başına) panelin kendi seçimi olur; seçilmemişse panel gövdenin / grubun varsayılan setini izler.
+  const conn = Object.keys(st.placementConnectorSets).length ? { connectorSets: { ...st.placementConnectorSets } } : {};
+  const bound = { ...vf, doorBound: vf.doorBound ?? !vf.curved, backBound: vf.backBound ?? !vf.curved, ...conn };
   // Şeritte elle seçilen tip yalnız otomatikten farklıysa yazılır (yoksa panel konumunu izler).
   const type = placementTypeFor(vf, st.placementPanelType), typed = type ? { ...bound, panelType: type } : bound;
   // SERBEST PANEL + yazılmış ad: ad panelin değil ROLÜN adıdır — o adla yeni rol ("Free panel"in kopyası) oluşur, panel onu taşır ve satırı
@@ -2325,11 +2327,13 @@ function ConnectorParts({ shape, xray }: { shape: { id: string }; xray: boolean 
   return (
     <>
       {items.map(it => {
-        const g = accessoryGeometryNow(it.modelId);
+        const g = accessoryGeometryNow(it.modelId), layer = accessoryLayers.find(l => l.id === it.layerId);
+        // "Metal" katmanındaki parça (kam, mil, vida) öteki donanımla aynı çelik görünümde; plastik gövde katmanının renginde, mat.
         return g ? (
-          <mesh key={it.key} geometry={g.geo} position={it.pos} quaternion={it.quat} raycast={noRaycast} castShadow>
-            <meshStandardMaterial color={accessoryLayers.find(l => l.id === it.layerId)?.color ?? LAYER_DEFAULT_COLOR} metalness={0.25} roughness={0.5}
-              transparent={xray} opacity={xray ? 0.5 : 1} />
+          <mesh key={it.key} geometry={g.geo} position={it.pos} quaternion={it.quat} raycast={noRaycast} castShadow={!xray}>
+            {layer && /metal|steel|zinc|nickel/i.test(layer.name)
+              ? <MetalMat kind="satin" transparent={xray} opacity={xray ? 0.5 : 1} />
+              : <meshStandardMaterial color={layer?.color ?? LAYER_DEFAULT_COLOR} metalness={0.05} roughness={0.62} transparent={xray} opacity={xray ? 0.5 : 1} />}
           </mesh>
         ) : null;
       })}

@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import {
   Check, X, type LucideIcon, LayoutPanelTop, Rows3, Columns3, DoorClosed, SendToBack, Footprints, Shapes, CornerUpLeft,
   ChevronRight, Minus, Plus, ChevronDown, Pencil, Trash2, Unlink, MoveVertical, Move, RotateCw, GripVertical, ArrowUp, Box, Move3d, Equal,
-  RotateCcw, Container, ChevronLeft, PenLine, Ruler,
+  RotateCcw, Container, ChevronLeft, PenLine, Ruler, Search, Star,
 } from 'lucide-react';
 import { type Box3, Vector3 } from 'three';
 import { UI_FONT, INK, TYPE } from './Ui';
@@ -14,7 +14,7 @@ import {
 import {
   type BackPlacement, type DoorType, type CornerKey, type Shape, type QuickBodyConfig, type QuickBodyBase, type PanelGroup,   useStoreFields, useAppStore, type VirtualFace, type DoorGroup, type BackGroup, shapeById, childPanelsOf, panelOfVf, requestRebuild,
   type QuickBodyRails, type RailKind, type RailSpec, type RailBackRel, railsOf, type CornerPostKind, cornerOf, type QuickBodyPanelKey, type PanelEdgeDir, type PanelTypeId, PANEL_EDGE_DIRS,
-  type QuickBackRefKey, type ConnectorGroup,
+  type QuickBackRefKey, type ConnectorGroup, type Connector, type ConnectorLayoutSet,
 } from '../store';
 import {
   BACK_TYPE_TITLE, BACK_TYPE_LABEL, vfBackBound, isBackVf, confirmBackPick, backLeaves, backPieceOf, backLeafOfMember, backGroupName, setVfBackBound, backPlaneAxes,
@@ -32,7 +32,7 @@ import {
   setDoorEdgeGap, editDoorLeafSize, setDoorLeafGap, doorLayoutSnapshot, restoreDoorLayout, type DoorLayoutSnap, setDoorHalfOverlay, setDoorEdgeOverlay,
   setDoorJointRef, setDoorJointOverlay,
 } from './DoorService';
-import { pickDrawerFront, solveDrawerFit, solveDrawerUnit } from './DrawerService';
+import { pickDrawerFront, searchFold, solveDrawerFit, solveDrawerUnit } from './DrawerService';
 import { doorHingeMarks } from './HingeService';
 import {
   round1, localBboxOf, type ExtrudeStep, type TransformStep, updateExtrudeStep, updateTransformStep, deleteExtrudeStep, deleteTransformStep,
@@ -55,6 +55,7 @@ import {
   BAND_COLORS, type BandRoleSummary, bandRoles, bandTypeDef, clearVfEdgeBands, fmtBand, panelBandKey, panelBanding, setVfEdgeBand,
   baseTypeOf, isTypeCopy, bandRuleOf, notchBandOwn, notchRuleOwn, notchRulesOf, setBandRule, setNotchBand, setEdgeGroup, setNotchGroup, setTypeFlip,
   patchEdgeBandConfig, CONNECTOR_GROUPS, namedFreeRole, renamePanelType, deletePanelType, panelTypeUseCount, CONN_INK, edgeKeyOf,
+  bodySetPick, connEff, inheritedSetOf, lineSummary, setBodyConnectorSet, setBrandOf, setConnectors, setDefaultLayout,
 } from './ConnectorService';
 import { useDraft as useSketch } from './Draft';
 import { beginFacePick, deleteSketch, editSketch, exitFace, sketchFeaturesOf } from './DraftView';
@@ -64,7 +65,7 @@ import {
   PLINTH_FACING_LABEL, plinthFootprint, plinthLegsAuto, plinthLegSpots, plinthLegPoints, plinthLegsOf, setPlinthLegsMode, bodyFrontAxis, plinthOwnLayout, resetPlinthLayout,
   type PlinthLegs, type LegAdjust,
 } from './PlinthService';
-import { legPresetById, presetLayout, resolveLegPreset } from './AccessoryService';
+import { defaultLegPreset, legPresetById, presetLayout, resolveLegPreset } from './AccessoryService';
 
 /* ASSEMBLY — gövdenin parça listesi / ürün ağacı sekmesi. 1) şerit + satır parçaları · 2) kart blokları (ipucu hücresi, diyagramlar,
    hızlı gövde) · 3) şeritler, adım listeleri, yerleştirme · 4) parça listesi ve kartlar. Şemalar PanelSchematics.tsx'te. */
@@ -434,10 +435,11 @@ export function LegPresetSelect({ value, onChange, label, title = 'Leg set — a
     );
     return label ? <FieldBox label={label} title={title}>{empty}</FieldBox> : empty;
   }
-  const cur = legPresets.find(p => p.id === value) ?? legPresets[0];
+  // Seçilmemiş / silinmiş → ayaklarla gelen (yıldızlı) set.
+  const def = defaultLegPreset({ legPresets }), cur = legPresets.find(p => p.id === value) ?? def ?? legPresets[0];
   const opts: Array<[string, string]> = legPresets.map(p => {
     const L = presetLayout(p), lm = legModels.find(m => m.id === p.legModelId);
-    return [p.id, `${p.name} · ${L.count} legs${lm ? ` · ${lm.name}` : ''}`] as [string, string];
+    return [p.id, `${p.id === def?.id ? '★ ' : ''}${p.name} · ${L.count} legs${lm ? ` · ${lm.name}` : ''}`] as [string, string];
   });
   return <SelectBox label={label} className={label ? 'flex-1' : undefined} value={cur.id} options={opts} title={title} onChange={v => onChange(v)} />;
 }
@@ -1689,6 +1691,27 @@ const QB_BACK_ITEMS: SegItem[] = [
   { key: 'inner', label: BACK_TYPE_LABEL.inner, title: 'Sits in a groove cut into the body panels, set back from the rear' },
 ];
 
+/** GÖVDENİN BAĞLAYICISI (hızlı gövde › Body): gövdedeki bütün paneller — sonradan atılan raf / dikme / panel dahil — kendi seçimi yoksa bunu
+ *  kullanır. Yerleşmiş gövdede (Body satırı) seçim hemen uygulanır (yalnız bağlayıcılar yeniden kesilir, paneller yeniden kurulmaz). */
+function BodyConnectors({ shape, cfg, setCfg, revise }: { shape: Shape; cfg: QuickBodyConfig; setCfg: (p: Partial<QuickBodyConfig>) => void; revise?: boolean }) {
+  const { connectorLayouts } = useStoreFields('connectorLayouts');
+  const groups = CONNECTOR_GROUPS.map(g => g.key).filter(g => g === 'fixed' || setsOfGroup(g, connectorLayouts).length > 0);
+  const set = (g: ConnectorGroup, id: string | null | undefined) => {
+    const next = { ...cfg.connectorSets }; if (id === undefined) delete next[g]; else next[g] = id;
+    setCfg({ connectorSets: Object.keys(next).length ? next : undefined });
+    if (revise) setBodyConnectorSet(shape.id, g, id);
+  };
+  return (
+    <>
+      <SectionRule label="Connectors" />
+      <div data-body-connectors className="flex items-center gap-1" onClick={stop}>
+        {groups.map(g => <ConnectorPicker key={g} wide group={g} pick={cfg.connectorSets?.[g]} label={g === 'fixed' ? 'Body connector' : 'Shelf supports'}
+          scope="every panel of this body (shelves and dividers added later too) that has no choice of its own" onChange={id => set(g, id)} />)}
+      </div>
+      <div className="yago-hint px-1 pt-1">Every panel of this body gets it — shelves and dividers placed later too. A panel can still pick its own on its row.</div>
+    </>
+  );
+}
 /* Hızlı gövde paneli: liste üstünde ya da Body satırında (`revise`: ✓ yerinde yeniden kurar). Üç bölüm: gövde · ayaklar · arkalık. */
 export function QuickBodyPanel({ shape, cfg, setCfg, busy, existingCount, onApply, onExit, revise }: {
   shape: Shape; cfg: QuickBodyConfig; setCfg: (p: Partial<QuickBodyConfig>) => void; busy: boolean; existingCount: number; onApply: () => void;
@@ -1773,6 +1796,7 @@ export function QuickBodyPanel({ shape, cfg, setCfg, busy, existingCount, onAppl
               <span className="whitespace-nowrap text-[11.5px] font-semibold text-stone-600 tabular-nums">{fmt1(W)} × {fmt1(H)} × {fmt1(D)}</span>{unitTxt('mm')}
             </ReadCell>
           </div>
+          <BodyConnectors shape={shape} cfg={cfg} setCfg={setCfg} revise={revise} />
           {isPlinth && <>
             <SectionRule label="Plinth" />
             <div className="grid grid-cols-2 gap-x-1" style={QB_CELL_ROW}>
@@ -2135,8 +2159,9 @@ export function RoleNameField({ name, auto, roles, onName, onRole, title, inputC
 
 /* Ortak yerleştirme şeridi: ad ve (kapakta) outer/inner yerleştirme ÖNCESİ seçilir; Enter = sahnede sağ tık.
    `roles` verilirse (panel / raf / dikme) ad alanı ROLÜN adıyla dolu gelir ve alternatif roller aynı alanın açılır listesindedir. */
-function PlacementDock({ tag, defaultName, showName = true, ready, status, onConfirm, onExit, confirmTitle, lead, extra, roles }: {
+function PlacementDock({ tag, defaultName, showName = true, ready, status, onConfirm, onExit, confirmTitle, lead, extra, roles, shapeId }: {
   tag: string; defaultName: string; showName?: boolean; ready: boolean; status: string;
+  /** gövde: yerleştirilecek panelin bağlayıcısı seçilmezse gövdeninkini alır (şeritte "Body · …") */ shapeId?: string;
   onConfirm: () => void; onExit: () => void; confirmTitle: string; lead?: React.ReactNode;
   /** Durum satırının altında ek satır (ör. baza seti: ayak seti + ön yön). */ extra?: React.ReactNode;
   /** O yüzeyde sunulan roller + otomatik olanı (Accessories › Panel rules). */ roles?: { options: PanelTypeId[]; auto: PanelTypeId } | null;
@@ -2167,6 +2192,7 @@ function PlacementDock({ tag, defaultName, showName = true, ready, status, onCon
       {showName && roles && current && roles.options.length > 1 && (
         <RoleChips options={roles.options} auto={roles.auto} current={current} onPick={t => { setPlacementPanelType(t === roles.auto ? null : t); setPlacementName(''); }} />
       )}
+      {showName && roles && current && <PlacementConnectors type={current} shapeId={shapeId} />}
       {showName && free && (
         <div data-free-hint style={{ ...DOCK_ROW, paddingTop: 0 }}>
           <span className="yago-hint pl-1">Free panel — type its name above: it becomes a role, and you set its edge bands and connectors on its row right after placing.</span>
@@ -2174,6 +2200,19 @@ function PlacementDock({ tag, defaultName, showName = true, ready, status, onCon
       )}
       {showName && <div style={{ ...DOCK_ROW, paddingTop: 0 }}><DockStatus ready={ready} text={status} /></div>}
       {extra}
+    </div>
+  );
+}
+/** YERLEŞTİRİRKEN BAĞLAYICI: seçilen rolün bağlayıcılı kenar grupları için seçici (resimli liste). Seçim yerleşen panele / gruba yazılır ve
+ *  sonraki yerleştirmelerde de kalır (× ile gövdenin / varsayılanın seçimine dönülür). Rolün bağlayıcılı kenarı yoksa satır yok. */
+function PlacementConnectors({ type, shapeId }: { type: PanelTypeId; shapeId?: string }) {
+  const { placementConnectorSets: picks } = useStoreFields('placementConnectorSets', 'panelTypeConfig', 'connectorLayouts', 'shapes');
+  const groups = typeGroupsOf(type);
+  if (!groups.length) return null;
+  return (
+    <div data-place-connectors style={{ ...DOCK_ROW, paddingTop: 0, gap: 4 }} onClick={stop}>
+      {groups.map(g => <ConnectorPicker key={g} wide group={g} pick={picks[g]} inherit={bodyInherit(shapeId, g)} scope="the panel you place"
+        onChange={id => useAppStore.getState().setPlacementConnectorSet(g, id)} />)}
     </div>
   );
 }
@@ -2211,17 +2250,195 @@ const EDGE_ORDER: PanelEdgeDir[] = ['top', 'bottom', 'front', 'rear', 'left', 'r
 const SET_DEFAULT = '', SET_NONE = '__none';
 /** PANELİN BAĞLAYICI SETİ (grup başına): yalnız o grubun setleri listelenir — Fixed kenarlar için Fixed setler, Movable kenarlar için Movable
  *  setler. "Default" = grubun varsayılan seti (Accessories › Layout'ta yıldızlı); "None" = bu panelde o grubun bağlayıcısı atılmaz. */
-export function ConnectorSetSelect({ group, pick, onChange, scope = 'this panel' }: {
-  group: ConnectorGroup; pick: string | null | undefined; onChange: (id: string | null | undefined) => void; scope?: string;
+/** Panel / grup satırındaki bağlayıcı seçimi (bkz. ConnectorPicker). */
+export function ConnectorSetSelect({ group, pick, onChange, scope = 'this panel', inherit }: {
+  group: ConnectorGroup; pick: string | null | undefined; onChange: (id: string | null | undefined) => void; scope?: string; inherit?: ConnInherit;
 }) {
-  const { connectorLayouts } = useStoreFields('connectorLayouts');
-  const list = setsOfGroup(group, connectorLayouts), def = defaultSetOf(group, connectorLayouts), name = groupLabel(group);
-  const value = pick === null ? SET_NONE : pick && list.some(x => x.id === pick) ? pick : SET_DEFAULT;
+  return <ConnectorPicker group={group} pick={pick} onChange={onChange} scope={scope} inherit={inherit} />;
+}
+/* ───────── BAĞLAYICI SEÇİCİ ─────────
+   Panelin / raf-dikme grubunun / gövdenin / yerleştirilecek panelin bağlayıcısı tek tip seçiciden seçilir: kutuda bağlayıcının küçük PLAN
+   RESMİ (B yüzündeki yuva / delikler, ucundaki mil, karşı paneldeki delik) + adı; tık → aranabilir, markaya göre gruplu RESİMLİ liste.
+   Listenin başı "seçim yok" (Body / Default · …: gövdenin seçimi ya da yıldızlı set gelir), sonu "None" (bu kenarlarda bağlayıcı yok).
+   Satırdaki YILDIZ = o grubun varsayılan seti: her yeni panelle gelir (menteşe setindeki gibi; Accessories › Connector layout'taki yıldızın aynısı). */
+/** Bağlayıcının plan resmi (yukarıdan): solda karşı panel A (koyu çizgi = birleşim), sağa doğru B. B yüzündeki yuva / delikler turuncu dolu,
+ *  B ucundaki ve A yüzündeki delikler (görünmez) kesikli. Ölçek sabit (mm): resimler birbiriyle kıyaslanabilir. */
+export function ConnGlyph({ conn, w = 44, h = 32 }: { conn: Connector | undefined; w?: number; h?: number }) {
+  const c = conn ? connEff(conn) : undefined;
+  const sw = (n: number) => Math.max(0.8, n);
   return (
-    <SelectBox label={`${name} set`} className={value !== SET_DEFAULT ? 'is-accent' : ''} value={value}
-      options={[[SET_DEFAULT, def ? `Default · ${def.name}` : `No ${name.toLowerCase()} set yet`], ...list.map(x => [x.id, x.name] as [string, string]), [SET_NONE, 'None']]}
-      onChange={v => onChange(v === SET_NONE ? null : v === SET_DEFAULT ? undefined : v)}
-      title={`Connector set used on the ${name.toLowerCase()} edges of ${scope} — only ${name.toLowerCase()} sets are listed (made under Accessories › Connector layout). Which edges are ${name.toLowerCase()} comes from the panel type (Accessories › Panel rules).`} />
+    <svg width={w} height={h} viewBox="-9 -15 56 30" style={{ display: 'block' }} aria-hidden>
+      <rect x={-14} y={-17} width={14} height={34} fill="#ebe5db" />
+      <rect x={0} y={-17} width={50} height={34} fill="#f7f3ec" />
+      <line x1={0} y1={-17} x2={0} y2={17} stroke="#78716c" strokeWidth={0.9} />
+      {c?.ops.filter(o => o.surface === 'bFace').map(o => o.shapes.map((sh, i) => {
+        const k = `${o.id}-${i}`, flange = !!o.flange, fill = flange ? 'none' : '#f3b98a', stroke = flange ? '#c2410c' : '#c2410c';
+        if (sh.t === 'line') return <line key={k} x1={sh.a.y} y1={sh.a.x} x2={sh.b.y} y2={sh.b.x} stroke={flange ? '#fde4d0' : '#f3b98a'} strokeWidth={sw(o.width)} strokeLinecap="round" />;
+        if (sh.t === 'circle') return <circle key={k} cx={sh.c.y} cy={sh.c.x} r={sh.r} fill={fill} stroke={stroke} strokeWidth={0.5} strokeDasharray={flange ? '1.2 1' : undefined} />;
+        return <polygon key={k} points={sh.v.map(q => `${q.y},${q.x}`).join(' ')} fill={fill} stroke={stroke} strokeWidth={0.5} strokeDasharray={flange ? '1.2 1' : undefined} />;
+      }))}
+      {c?.holes.map(hh => (hh.surface === 'bFace'
+        ? <circle key={hh.id} cx={hh.across} cy={hh.along} r={hh.diameter / 2} fill="#f3b98a" stroke="#c2410c" strokeWidth={0.5} />
+        : hh.surface === 'bEdge'
+          ? <rect key={hh.id} x={0} y={hh.along - hh.diameter / 2} width={Math.min(hh.depth, 50)} height={hh.diameter} fill="none" stroke="#a8a29e" strokeWidth={0.5} strokeDasharray="1.4 1" />
+          : <rect key={hh.id} x={-Math.min(hh.depth, 14)} y={hh.along - hh.diameter / 2} width={Math.min(hh.depth, 14)} height={hh.diameter} fill="none" stroke="#a8a29e" strokeWidth={0.5} strokeDasharray="1.4 1" />))}
+    </svg>
+  );
+}
+const PICK_INHERIT = '__inherit', PICK_NONE = '__none';
+/** Gövdedeki yeni panelin / grubun seçimi yokken alacağı: gövdenin seçimi, o da yoksa yıldızlı set. */
+function bodyInherit(shapeId: string | null | undefined, group: ConnectorGroup): ConnInherit {
+  const st = useAppStore.getState(), b = bodySetPick(shapeId, group, st), def = defaultSetOf(group, st.connectorLayouts);
+  if (b === undefined) return { set: def, from: 'default' };
+  if (b === null) return { set: undefined, from: 'body', none: true };
+  return { set: setsOfGroup(group, st.connectorLayouts).find(x => x.id === b) ?? def, from: 'body' };
+}
+const FROM_LABEL = { group: 'Group', body: 'Body', default: 'Default' } as const;
+/** Seçim yokken ne gelir: verilmezse grubun varsayılan seti. */
+interface ConnInherit { set: ConnectorLayoutSet | undefined; from: 'group' | 'body' | 'default'; none?: boolean }
+export function ConnectorPicker({ group, pick, onChange, scope = 'this panel', inherit, label, wide }: {
+  group: ConnectorGroup; pick: string | null | undefined; onChange: (id: string | null | undefined) => void; scope?: string;
+  inherit?: ConnInherit; /** kutunun etiketi (yoksa "Connector" / "Movable") */ label?: string; /** satırı boydan boya doldurur */ wide?: boolean;
+}) {
+  const { connectorLayouts, connectors } = useStoreFields('connectorLayouts', 'connectors');
+  const list = setsOfGroup(group, connectorLayouts), def = defaultSetOf(group, connectorLayouts);
+  const inh: ConnInherit = inherit ?? { set: def, from: 'default' };
+  const chosen = pick === null ? null : pick ? list.find(x => x.id === pick) : undefined;
+  const shown = pick === null ? undefined : chosen ?? (inh.none ? undefined : inh.set), manual = pick !== undefined && (pick === null || !!chosen);
+  const firstConn = (s: ConnectorLayoutSet | undefined) => (s ? setConnectors(s)[0] : undefined);
+  const [open, setOpen] = useState(false), [q, setQ] = useState(''), [act, setAct] = useState(0);
+  const btn = useRef<HTMLButtonElement>(null), pop = useRef<HTMLDivElement>(null), input = useRef<HTMLInputElement>(null), listRef = useRef<HTMLDivElement>(null);
+  const [at, setAt] = useState<{ left: number; top: number; width: number; maxH: number; up: boolean } | null>(null);
+  const place = () => {
+    const r = btn.current?.getBoundingClientRect(); if (!r) return;
+    const width = Math.max(r.width, 330), left = Math.min(Math.max(6, r.left), window.innerWidth - width - 6);
+    const below = window.innerHeight - r.bottom - 8, above = r.top - 8, up = below < 300 && above > below;
+    setAt({ left, top: up ? r.top - 4 : r.bottom + 4, width, maxH: Math.min(520, Math.max(180, up ? above : below)), up });
+  };
+  useEffect(() => {
+    if (!open) return;
+    setQ(''); setAct(0); place();
+    const down = (e: PointerEvent) => { const t = e.target as Node; if (!pop.current?.contains(t) && !btn.current?.contains(t)) setOpen(false); };
+    const move = () => place();
+    window.addEventListener('pointerdown', down, true); window.addEventListener('resize', move); window.addEventListener('scroll', move, true);
+    return () => { window.removeEventListener('pointerdown', down, true); window.removeEventListener('resize', move); window.removeEventListener('scroll', move, true); };
+  }, [open]);
+  // Liste çizilince arama kutusuna odak (yazılan harfler komut satırına gitmesin).
+  const shownPop = open && !!at;
+  useEffect(() => { if (shownPop) input.current?.focus(); }, [shownPop]);
+  const name = groupLabel(group);
+  // Satırlar: marka başlıklarıyla (katalog sırası; markasız = kullanıcının setleri, en sonda) — aramada ad + marka + bağlayıcı adları.
+  const words = searchFold(q).split(/\s+/).filter(Boolean);
+  const rows = list.map(s => {
+    const cs = setConnectors(s), brand = setBrandOf(s) ?? 'My sets', names = cs.map(c => c.name);
+    const sub = [...(names.length === 1 && names[0] === s.name ? [] : [names.join(' + ') || 'no connector']), ...(s.lines[0] ? [lineSummary(s.lines[0])] : [])].join(' · ');
+    return { s, conn: cs[0], brand, sub, text: searchFold(`${brand} ${s.name} ${names.join(' ')} ${cs.map(c => c.code ?? '').join(' ')}`) };
+  }).filter(r => words.every(w => r.text.includes(w)));
+  const brands: string[] = [];
+  for (const r of rows) if (!brands.includes(r.brand)) brands.push(r.brand);
+  brands.sort((a, b) => Number(a === 'My sets') - Number(b === 'My sets'));
+  const flat: Array<{ key: string; value: string | null | undefined }> = [
+    ...(words.length ? [] : [{ key: PICK_INHERIT, value: undefined }]),
+    ...brands.flatMap(b => rows.filter(r => r.brand === b).map(r => ({ key: r.s.id, value: r.s.id as string | null | undefined }))),
+    ...(words.length ? [] : [{ key: PICK_NONE, value: null }]),
+  ];
+  const cur = pick === null ? PICK_NONE : chosen ? chosen.id : PICK_INHERIT, active = flat[Math.min(act, flat.length - 1)]?.key;
+  useEffect(() => { listRef.current?.querySelector('[data-conn-active="1"]')?.scrollIntoView({ block: 'nearest' }); }, [act, q]);
+  const choose = (v: string | null | undefined) => { setOpen(false); onChange(v); };
+  const inhTxt = inh.none ? 'none' : inh.set?.name ?? `no ${name.toLowerCase()} set yet`;
+  const rowCls = (key: string) => `w-full min-w-0 flex items-center gap-2 pl-1 pr-1.5 py-[3px] rounded-[7px] text-left transition-colors duration-100 ${key === active ? 'bg-[#f3efe8]' : 'hover:bg-[#f7f4ef]'}`;
+  const tick = (key: string) => <span className="shrink-0 w-[14px] flex justify-center">{key === cur && <Check size={13} strokeWidth={2.6} className="text-[#ea580c]" />}</span>;
+  const art = (conn: Connector | undefined, none = false) => (
+    <span className="shrink-0 rounded-[5px] overflow-hidden ring-1 ring-[#e9e4dc] bg-[#fbfaf7] flex items-center justify-center" style={{ width: 44, height: 32 }}>
+      {none ? <X size={14} strokeWidth={2} className="text-stone-400" /> : <ConnGlyph conn={conn} />}
+    </span>
+  );
+  const popup = open && at && createPortal(
+    <div ref={pop} data-conn-picker-pop={group} onClick={stop} onPointerDown={e => e.stopPropagation()}
+      className="fixed z-[1000] rounded-[11px] bg-white shadow-[0_10px_34px_rgba(41,37,36,0.20)] ring-1 ring-[#e3ddd4] flex flex-col overflow-hidden"
+      style={{ left: at.left, width: at.width, maxHeight: at.maxH, fontFamily: UI_FONT, ...(at.up ? { bottom: window.innerHeight - at.top } : { top: at.top }) }}>
+      <div className="shrink-0 p-1.5 border-b border-[#efebe5] flex items-center gap-1.5">
+        <Search size={13} strokeWidth={2.2} className="shrink-0 ml-1 text-stone-400" />
+        <input ref={input} value={q} onChange={e => { setQ(e.target.value); setAct(0); }} placeholder={`Search ${name.toLowerCase()} connectors — name, brand, code`}
+          onKeyDown={e => {
+            if (e.key === 'ArrowDown') { e.preventDefault(); setAct(a => Math.min(flat.length - 1, a + 1)); }
+            else if (e.key === 'ArrowUp') { e.preventDefault(); setAct(a => Math.max(0, a - 1)); }
+            else if (e.key === 'Enter') { const f = flat[Math.min(act, flat.length - 1)]; if (f) choose(f.value); }
+            else if (e.key === 'Escape') setOpen(false);
+          }}
+          className="flex-1 min-w-0 h-[26px] bg-transparent outline-none text-[12px] text-stone-800 placeholder:text-stone-400" />
+      </div>
+      <div ref={listRef} className="flex-1 min-h-0 overflow-y-auto p-1 flex flex-col gap-[1px]">
+        {!words.length && (
+          <button type="button" data-conn-pick={PICK_INHERIT} data-conn-active={active === PICK_INHERIT ? '1' : '0'} className={rowCls(PICK_INHERIT)} onClick={() => choose(undefined)}
+            title={inh.from === 'default' ? 'No choice of its own — the starred (default) set comes' : `No choice of its own — follows the ${FROM_LABEL[inh.from].toLowerCase()}`}>
+            {tick(PICK_INHERIT)}{art(firstConn(inh.set), inh.none)}
+            <span className="min-w-0 flex-1 flex flex-col">
+              <span className="truncate text-[12px] font-semibold text-stone-800">{FROM_LABEL[inh.from]} <span className="font-medium text-stone-500">· {inhTxt}</span></span>
+              <span className="truncate text-[10.5px] text-stone-400">{inh.from === 'default' ? 'comes by itself — change it with the star' : `what the ${FROM_LABEL[inh.from].toLowerCase()} uses`}</span>
+            </span>
+          </button>
+        )}
+        {brands.map(b => (
+          <React.Fragment key={b}>
+            <div className="sticky top-0 z-[1] bg-white/95 px-2 pt-1.5 pb-0.5 text-[9.5px] font-bold tracking-[0.12em] uppercase text-stone-400">{b}</div>
+            {rows.filter(r => r.brand === b).map(r => {
+              const isDef = def?.id === r.s.id;
+              return (
+                <div key={r.s.id} className="relative">
+                  <button type="button" data-conn-pick={r.s.id} data-conn-active={active === r.s.id ? '1' : '0'} className={`${rowCls(r.s.id)} pr-9`} onClick={() => choose(r.s.id)}
+                    title={`${r.s.name}${r.conn?.note ? ` — ${r.conn.note}` : ''}`}>
+                    {tick(r.s.id)}{art(r.conn)}
+                    <span className="min-w-0 flex-1 flex flex-col">
+                      <span className="truncate text-[12px] font-semibold text-stone-800">{r.s.name}</span>
+                      <span className="truncate text-[10.5px] text-stone-400">{r.sub}</span>
+                    </span>
+                  </button>
+                  <button type="button" data-conn-star={isDef ? '1' : '0'} onClick={e => { stop(e); if (!isDef) void setDefaultLayout(r.s.id); }}
+                    title={isDef ? `The default ${name.toLowerCase()} set — comes with every new panel that has no choice of its own` : `Make this the default ${name.toLowerCase()} set (comes with every new panel)`}
+                    className={`absolute right-1 top-1/2 -translate-y-1/2 w-[26px] h-[26px] rounded-[7px] flex items-center justify-center ${isDef ? 'text-[#ea580c]' : 'text-stone-300 hover:text-stone-600 hover:bg-[#ece7e0]'}`}>
+                    <Star size={14} strokeWidth={2} fill={isDef ? '#ea580c' : 'none'} />
+                  </button>
+                </div>
+              );
+            })}
+          </React.Fragment>
+        ))}
+        {!rows.length && <div className="yago-hint px-2 py-2">{list.length ? 'Nothing matches — try another word.' : `No ${name.toLowerCase()} set yet — make one under Accessories › Connector layout.`}</div>}
+        {!words.length && (
+          <button type="button" data-conn-pick={PICK_NONE} data-conn-active={active === PICK_NONE ? '1' : '0'} className={`${rowCls(PICK_NONE)} mt-1 border-t border-[#f1ede7] rounded-t-none`} onClick={() => choose(null)}
+            title={`No ${name.toLowerCase()} connectors on ${scope}`}>
+            {tick(PICK_NONE)}{art(undefined, true)}
+            <span className="min-w-0 flex-1 flex flex-col">
+              <span className="truncate text-[12px] font-semibold text-stone-800">None</span>
+              <span className="truncate text-[10.5px] text-stone-400">no {name.toLowerCase()} connectors here</span>
+            </span>
+          </button>
+        )}
+      </div>
+    </div>, document.body);
+  void connectors;
+  return (
+    <>
+      <button ref={btn} type="button" data-conn-picker={group} aria-haspopup="listbox" aria-expanded={open} onClick={e => { stop(e); setOpen(o => !o); }}
+        title={`${label ?? (group === 'fixed' ? 'Connector' : `${name} connector`)} on ${scope} — ${manual ? (pick === null ? 'none (set by hand)' : `${chosen?.name} (set by hand)`) : `${FROM_LABEL[inh.from].toLowerCase()}: ${inhTxt}`}. Click to choose from the list (search, brands, pictures); the star makes a set the default.`}
+        className={`${wide ? 'flex-1' : ''} min-w-0 h-[34px] pl-[3px] pr-1.5 rounded-[8px] flex items-center gap-1.5 bg-white text-left transition-shadow duration-150
+          ${open ? 'ring-[1.5px] ring-[#ea580c]' : manual ? 'ring-1 ring-[#f3c7a5] hover:ring-[#ea9a62]' : 'ring-1 ring-[#e3ddd4] hover:ring-[#c4bcb0]'}`}>
+        <span className="shrink-0 rounded-[5px] overflow-hidden bg-[#fbfaf7]" style={{ width: 38, height: 28 }}>
+          {pick === null || (!manual && inh.none) ? <span className="w-full h-full flex items-center justify-center"><X size={13} strokeWidth={2} className="text-stone-400" /></span> : <ConnGlyph conn={firstConn(shown)} w={38} h={28} />}
+        </span>
+        <span className="min-w-0 flex-1 flex flex-col leading-none gap-[3px]">
+          <span className="text-[9px] font-semibold tracking-[0.08em] uppercase text-stone-400 whitespace-nowrap">
+            {label ?? (group === 'fixed' ? 'Connector' : name)}{!manual && <span className="normal-case tracking-normal font-medium"> · {FROM_LABEL[inh.from].toLowerCase()}</span>}
+          </span>
+          <span className={`truncate text-[11.5px] font-semibold ${manual ? 'text-[#9a3412]' : 'text-stone-700'}`}>{pick === null ? 'None' : shown?.name ?? (inh.none ? 'None' : '—')}</span>
+        </span>
+        {manual && <span role="button" tabIndex={-1} title={`Back to the ${FROM_LABEL[inh.from].toLowerCase()} (${inhTxt})`} onClick={e => { stop(e); onChange(undefined); }}
+          className="shrink-0 w-[18px] h-[18px] rounded-[5px] flex items-center justify-center text-stone-400 hover:text-stone-700 hover:bg-[#f1ede6]"><X size={11} strokeWidth={2.2} /></span>}
+        <ChevronDown size={13} strokeWidth={2.2} className={`shrink-0 text-stone-400 transition-transform duration-150 ${open ? 'rotate-180' : ''}`} />
+      </button>
+      {popup}
+    </>
   );
 }
 /** PANELİN DELİK YÜZÜ: bağlayıcıların yüz delikleri (ör. kam yuvası) panelin hangi geniş yüzüne delinecek. Tipin ayarını (Accessories › Panel rules)
@@ -2805,7 +3022,7 @@ function PanelTypeStrip({ vf, panel }: { vf: VirtualFace; panel: Shape | undefin
     {isTypeCopy(c.current) && baseTypeOf(c.current) === 'free' && <FreeRoleRules key={c.current} type={c.current} panel={panel} />}
     {groups.length > 0 && (
       <div className="flex items-center flex-wrap gap-1 mt-1" onClick={stop}>
-        {groups.map(g => <ConnectorSetSelect key={g} group={g} pick={vf.connectorSets?.[g]} onChange={id => setVfConnectorSet(vf.id, g, id)} />)}
+        {groups.map(g => <ConnectorSetSelect key={g} group={g} pick={vf.connectorSets?.[g]} inherit={inheritedSetOf(vf, g)} onChange={id => setVfConnectorSet(vf.id, g, id)} />)}
       </div>
     )}
     </>
@@ -2829,7 +3046,7 @@ export function PlacementDocks({ shape }: { shape: Shape | undefined }) {
     const ready = !!shape && !!raycastPendingVf;
     const stackBase = virtualFaces.find(f => f.id === raycastPendingVf?.stackBaseVfId);
     return (
-      <PlacementDock tag="PANEL" defaultName="Panel" ready={ready} confirmTitle="Place panel"
+      <PlacementDock tag="PANEL" defaultName="Panel" ready={ready} confirmTitle="Place panel" shapeId={shape?.id}
         status={!shape ? noShape
           : ready ? `${stackBase ? `In front of ${panelNameOf(stackBase)} (on its inner face)` : 'Face selected'}`
             + ' — click again for the next region · right-click: place'
@@ -2843,7 +3060,7 @@ export function PlacementDocks({ shape }: { shape: Shape | undefined }) {
     const reloc = volumePickGroupId ? panelGroups.find(g => g.id === volumePickGroupId) : undefined;
     const kind = mode === 'shelf' ? 'Shelf' : 'Divider';
     return (
-      <PlacementDock tag={reloc ? `RELOCATE · ${groupName(reloc).toUpperCase()}` : kind.toUpperCase()} defaultName={kind} showName={!reloc} ready={ready}
+      <PlacementDock tag={reloc ? `RELOCATE · ${groupName(reloc).toUpperCase()}` : kind.toUpperCase()} defaultName={kind} showName={!reloc} ready={ready} shapeId={shape?.id}
         status={!shape ? noShape
           : n === 0 ? (reloc ? 'Click the new volume (only panels before this group bound it)' : 'Click inside a volume in the 3D view')
           : `Volume ${volumePickIndex + 1}/${n} · ${cur?.shape === 'box' ? 'Box' : 'Shaped'}${cur?.fit ? ' · follows drawn cut-outs' : ''} — click: next · right-click: ${reloc ? 'relocate' : 'place'}`}
@@ -3828,7 +4045,7 @@ export function AssemblyPanel({ drawerStep: DrawerStep, hingeStep: HingeStep }: 
             </div>
             {typeGroupsOf(groupPanelType(g)).length > 0 && (
               <div className="flex items-center flex-wrap gap-1 mb-1.5">
-                {typeGroupsOf(groupPanelType(g)).map(cg => <ConnectorSetSelect key={cg} group={cg} pick={g.connectorSets?.[cg]} scope={`every ${g.kind === 'divider' ? 'divider' : 'shelf'} of this group`}
+                {typeGroupsOf(groupPanelType(g)).map(cg => <ConnectorSetSelect key={cg} group={cg} pick={g.connectorSets?.[cg]} inherit={bodyInherit(g.shapeId, cg)} scope={`every ${g.kind === 'divider' ? 'divider' : 'shelf'} of this group`}
                   onChange={id => setGroupConnectorSet(g.id, cg, id)} />)}
                 <div className="flex basis-full">
                   <HoleFaceSelect type={groupPanelType(g)} plane={panelTypeDef(groupPanelType(g))?.plane === 'side' ? 'side' : 'horizontal'} pick={g.connectorFlip}
