@@ -2421,19 +2421,22 @@ export function confirmVolumePick(shapeId: string, kind: PanelGroup['kind'], pic
   const st = useAppStore.getState();
   const gid = st.volumePickGroupId;
   const adjType: PanelTypeId = st.placementPanelType && isAdjustableShelfType(st.placementPanelType) ? st.placementPanelType : 'adjustableShelf';
+  let made: PanelGroup | null = null;
   if (gid) void relocatePanelGroup(gid, pick);
   // Şeritte seçilen tip (yalnız varsayılandan farklıysa dolu; araç değişince sıfırlanır) gruba yazılır.
   // Hareketli raf aracı: rol hareketli raf (şeritte seçilen kopya ya da kendisi) + şeritteki pim sırası ve boşluklar (girilmeyen rolün varsayılanı);
   // düz raf aracı hareketli rol vermez.
-  else if (kind === 'shelf' && st.volumePickAdjustable) createPanelGroupFromCavity(shapeId, kind, pick, st.placementName, {
+  else if (kind === 'shelf' && st.volumePickAdjustable) made = createPanelGroupFromCavity(shapeId, kind, pick, st.placementName, {
     panelType: adjType, pinRow: { ...st.placementPinRow }, clearance: { ...typeClearanceOf(adjType), ...st.placementClearance },
     ...(Object.keys(st.placementConnectorSets).length ? { connectorSets: { ...st.placementConnectorSets } } : {}),
   });
-  else createPanelGroupFromCavity(shapeId, kind, pick, st.placementName, {
+  else made = createPanelGroupFromCavity(shapeId, kind, pick, st.placementName, {
     ...(st.placementPanelType ? { panelType: st.placementPanelType } : kind === 'shelf' && isAdjustableShelfType(surfaceRuleOf('shelf').def) ? { panelType: 'fixedShelf' } : {}),
     ...(Object.keys(st.placementConnectorSets).length ? { connectorSets: { ...st.placementConnectorSets } } : {}),
   });
   st.setVolumePickMode(null);
+  // Raf / dikme atılınca kartı (raf araları çizimiyle) kendiliğinden açılır (Goker, 12 Ara 2026).
+  if (made) useAppStore.getState().setSelectedPanelGroupId(made.id);
 }
 
 // HEDEF ARALIK → ADET: her rebuild sonrası (syncPanelGroups) yeniden türetilir; gövde büyüyünce üye eklenir, küçülünce silinir.

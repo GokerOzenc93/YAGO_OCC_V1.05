@@ -312,37 +312,35 @@ const CTX_CSS = `
 .yago-ctx-crumb.is-here{color:#1c1917;font-weight:650;max-width:none;flex-shrink:1}
 .yago-ctx-hint{flex-shrink:0;display:flex;align-items:center;gap:5px;font-size:10.5px;color:#a39b91;white-space:nowrap}
 .yago-ctx-hint kbd{font:600 9.5px ${UI_FONT};color:#57534e;padding:0 4px;line-height:14px;border-radius:4px;background:#fff;border:1px solid rgba(60,50,40,.16);border-bottom-width:2px}
+.yago-actbar:not(:has(.yago-ctx-back)):not(:has([data-cmd-slot] > *)){display:none}
+.yago-actbar:not(:has([data-cmd-slot] > *)){min-height:30px !important;padding:2px 6px !important}
+.bone-skin.yago-actslot{padding:0 !important;display:flex;align-items:center;justify-content:flex-end;gap:8px;min-width:0;flex:1}
+.bone-skin.yago-actslot > *{display:flex;align-items:center;gap:6px;min-width:0}
 `;
-/** NEREDEYİM şeridi: sekme › seviyeler (NavLevel); solda ‹ (bir üst seviye), sağda Esc ipucu. */
+/* EYLEM YUVASI: komut panelinin / düzenleyicinin onay düğmeleri kenar çubuğunun EN ÜSTÜNDEKİ çubuğa taşınır (Goker, 12 Ara 2026 — başlık
+   yerine "bütün arayüzü onaylayan" düğmeler). Çubuk yoksa (ayrı pencere) düğmeler panelin kendi başlığında kalır. */
+let actionSlotEl: HTMLElement | null = null;
+const actionSlotSubs = new Set<() => void>();
+const setActionSlot = (el: HTMLElement | null) => { if (actionSlotEl === el) return; actionSlotEl = el; actionSlotSubs.forEach(f => f()); };
+function useActionSlot(): HTMLElement | null {
+  return React.useSyncExternalStore(cb => { actionSlotSubs.add(cb); return () => { actionSlotSubs.delete(cb); }; }, () => actionSlotEl);
+}
+/** ÜST ÇUBUK (Goker, 12 Ara 2026): kırıntı başlığı yok — soldaki düğmeler nerede olunduğunu zaten gösterir. Solda ‹ (bir üst seviye, Esc),
+ *  sağda o an açık komutun / düzenleyicinin onay düğmeleri (Close · ✓ Place body …). İkisi de yoksa çubuk hiç yer kaplamaz. */
 function ContextBar() {
   const nav = useSidebarNav();
   const levels = navLevelsOf(nav);
   const backs = levels.filter(l => l.back), back = backs[backs.length - 1];
   const parent = back ? (levels[levels.indexOf(back) - 1]?.label ?? TAB_LABEL[nav.tab]) : '';
-  // Kırıntı tıkı: o kırıntıdan DERİNDEKİ ilk geri dönüşlü seviye kapanır (altındakiler onunla kapanır).
-  const goTo = (i: number) => levels.slice(i + 1).find(l => l.back)?.back?.();
-  const crumbs = [{ id: 'tab', label: TAB_LABEL[nav.tab] }, ...levels];
   return (
-    <div data-context-bar style={{
-      height: 36, flexShrink: 0, display: 'flex', alignItems: 'center', gap: 4, padding: '0 10px 0 6px', background: '#fbfaf7',
+    <div data-context-bar className="yago-actbar" style={{
+      minHeight: 44, flexShrink: 0, display: 'flex', alignItems: 'center', gap: 6, padding: '6px 8px 6px 6px', background: '#fbfaf7',
       borderBottom: '1px solid rgba(60,50,40,0.10)', fontFamily: UI_FONT, position: 'relative', zIndex: 3,
     }}>
       <style>{CTX_CSS}</style>
-      <button type="button" data-nav-back className="yago-ctx-back" disabled={!back} onClick={() => back?.back?.()}
-        title={back ? `Back to ${parent} (Esc)` : 'You are at the top of this tab'} aria-label="Back"><ChevronLeft size={16} strokeWidth={2.3} /></button>
-      <nav aria-label="Where you are" style={{ flex: 1, minWidth: 0, display: 'flex', alignItems: 'center', gap: 1, overflow: 'hidden' }}>
-        {crumbs.map((c, i) => {
-          const here = i === crumbs.length - 1, can = !here && levels.slice(i).some(l => l.back);
-          return (
-            <React.Fragment key={c.id}>
-              {i > 0 && <ChevronRight size={11} strokeWidth={2.2} color="#cfc8be" style={{ flexShrink: 0 }} />}
-              <button type="button" data-crumb={i} className={`yago-ctx-crumb${here ? ' is-here' : ''}`} disabled={!can} title={can ? `Back to ${c.label}` : c.label}
-                onClick={() => goTo(i - 1)}>{c.label}</button>
-            </React.Fragment>
-          );
-        })}
-      </nav>
-      {back && <span className="yago-ctx-hint" title="Esc goes back one level"><kbd>Esc</kbd></span>}
+      {back && <button type="button" data-nav-back className="yago-ctx-back" onClick={() => back.back?.()} title={`Back to ${parent} (Esc)`} aria-label="Back">
+        <ChevronLeft size={17} strokeWidth={2.3} /></button>}
+      <div ref={setActionSlot} data-cmd-slot className="bone-skin yago-actslot" />
     </div>
   );
 }
@@ -376,7 +374,11 @@ function CommitFeedback() {
     /** Değer bir FORMUN parçasıysa (komut panelinde birincil düğmesi olan — Place / Place body / Rebuild — ya da kütüphane düzenleyicisinde)
      *  Enter yalnız AYARLAR; asıl uygulama o düğmededir → ipucu bunu söyler. */
     const verbOf = (t: HTMLElement): string | null => {
-      const cmd = t.closest('[data-command-panel]'), verb = cmd?.querySelector('[data-cmd-btn="primary"]')?.textContent?.trim();
+      // Birincil düğme üst çubukta olabilir: aynı adlı komutun eylem kutusunda aranır.
+      const cmd = t.closest('[data-command-panel]'), name = cmd?.getAttribute('data-command-panel');
+      const host = cmd?.querySelector('[data-cmd-btn="primary"]') ? cmd
+        : name ? [...t.ownerDocument.querySelectorAll('[data-cmd-slot] [data-command-panel]')].find(e => e.getAttribute('data-command-panel') === name) : null;
+      const verb = host?.querySelector('[data-cmd-btn="primary"]')?.textContent?.trim();
       if (cmd && verb && verb !== 'Done') return verb;
       return t.closest('[data-editor-scope]') ? 'Save' : null;
     };
@@ -493,6 +495,25 @@ export function CommandPanel({ icon, kind, sub, guide, primary, secondary, statu
     };
     return listen(window, { keydown: onKey });
   }, []);
+  const slot = useActionSlot();
+  const buttons = <>
+    {secondary && <CmdBtn tone="secondary" {...secondary} />}
+    {primary && <span key={`p-${nudge}`} className={nudge ? 'yago-nudge' : undefined} style={{ display: 'inline-flex' }}>
+      <CmdBtn tone="primary" {...primary} title={primary.enabled !== false && status?.text ? `${primary.title ?? primary.label} · ${status.text}` : primary.title}
+        onBlocked={() => setNudge(n => n + 1)} />
+    </span>}
+  </>;
+  // ÜST ÇUBUK VARSA: başlık satırı yok (aracın adı soldaki düğmede belli); onay düğmeleri en üstte, seçenekler burada başlıksız.
+  if (slot) {
+    return <>
+      {createPortal(<div data-command-panel={data ?? kind} title={typeof sub === 'string' ? sub : kind} onClick={e => e.stopPropagation()}>{buttons}</div>, slot)}
+      {children && (
+        <div className="yago-cmd yago-cmd-bare" data-command-panel={data ?? kind} onClick={e => e.stopPropagation()}>
+          <div className="yago-cmd-body">{children}</div>
+        </div>
+      )}
+    </>;
+  }
   return (
     <div className="yago-cmd" data-command-panel={data ?? kind} onClick={e => e.stopPropagation()} style={sticky ? { position: 'sticky', top: 0, zIndex: 30 } : undefined}>
       <div className="yago-cmd-head">
@@ -501,11 +522,7 @@ export function CommandPanel({ icon, kind, sub, guide, primary, secondary, statu
         <div className="yago-cmd-kind" style={{ flex: 1, minWidth: 0 }} title={typeof sub === 'string' ? sub : undefined}>
           {kind}{g?.type && <span style={{ color: GUIDE_CLR[g.type], marginLeft: 6, letterSpacing: '0.02em' }}>{GUIDE_TYPE[g.type]}</span>}
         </div>
-        {secondary && <CmdBtn tone="secondary" {...secondary} />}
-        {primary && <span key={`p-${nudge}`} className={nudge ? 'yago-nudge' : undefined} style={{ display: 'inline-flex' }}>
-          <CmdBtn tone="primary" {...primary} title={primary.enabled !== false && status?.text ? `${primary.title ?? primary.label} · ${status.text}` : primary.title}
-            onBlocked={() => setNudge(n => n + 1)} />
-        </span>}
+        {buttons}
       </div>
       {children && <div className="yago-cmd-body">{children}</div>}
     </div>
@@ -549,16 +566,23 @@ export function EditorBar({ kind, name, placeholder, onName, draft, onSave, onDi
   const [ask, setAsk] = useState(false);
   useEffect(() => { if (!dirty) setAsk(false); }, [dirty]);
   const back = () => { if (ask) setAsk(false); else if (dirty) setAsk(true); else onDiscard(); };
+  const slot = useActionSlot();
+  const actions = <>
+    {dirty && <span className="yago-dirty">Unsaved</span>}
+    <CmdBtn tone="secondary" label="Discard" onClick={back} title={dirty ? 'Close without saving — asks first (Esc)' : 'Close (Esc)'} />
+    <CmdBtn tone="primary" label="Save" enabled={canSave} onClick={onSave} title={saveTitle ?? 'Save to the library and close (Enter in the name)'} />
+  </>;
   return (
-    <div className="yago-editor-bar" data-editor-bar={kind} onClick={e => e.stopPropagation()}>
+    <div className={`yago-editor-bar${slot ? ' yago-editor-bare' : ''}`} data-editor-bar={kind} onClick={e => e.stopPropagation()}>
       <NavLevel tab={tab} depth={1} label={name.trim() || placeholder} onBack={back} />
-      <div className="yago-editor-row">
-        <span className="yago-cmd-kind">{kind}</span>
-        {dirty && <span className="yago-dirty">Unsaved</span>}
-        <span style={{ flex: 1 }} />
-        <CmdBtn tone="secondary" label="Discard" onClick={back} title={dirty ? 'Close without saving — asks first (Esc)' : 'Close (Esc)'} />
-        <CmdBtn tone="primary" label="Save" enabled={canSave} onClick={onSave} title={saveTitle ?? 'Save to the library and close (Enter in the name)'} />
-      </div>
+      {/* Onay düğmeleri üst çubukta (başlık yerine); çubuk yoksa burada, türün adıyla. */}
+      {slot ? createPortal(<div data-editor-actions={kind} title={kind} onClick={e => e.stopPropagation()}>{actions}</div>, slot) : (
+        <div className="yago-editor-row">
+          <span className="yago-cmd-kind">{kind}</span>
+          <span style={{ flex: 1 }} />
+          {actions}
+        </div>
+      )}
       <label className="yago-cell yago-editor-name">
         <span className="yago-label">Name</span>
         <input type="text" value={name} placeholder={placeholder} spellCheck={false} onChange={e => onName(e.target.value)} data-editor-name={nameData}
@@ -900,34 +924,34 @@ function useModeGuide(): SceneToolStatus | null {
     ? { label, type: null, steps: ['Body', what, 'Place'], step: 0, text: 'Select a body first', keys: exit }
     : n === 0 ? { label, type: null, steps: [what, 'Place'], step: 0, text: first, keys: exit }
     : { label, type: null, steps: [what, 'Place'], step: 1,
-        text: `${n > 1 ? `Option ${i + 1} of ${n} — ` : ''}right-click to ${place} it${n > 1 ? ' · click again for the next one' : ''}`,
+        text: `${n > 1 ? `${i + 1} / ${n} · ` : ''}Right-click to ${place}`,
         keys: [...(n > 1 ? [gk('Click again', 'next')] : []), gk('Right-click', place), ...exit] };
   if (s.raycastMode) return !s.selectedShapeId ? pick('Panel', 'Face', '', 0, 0)
     : s.raycastPendingVf ? { label: 'Panel', type: null, steps: ['Face', 'Place'], step: 1,
-        text: 'Right-click to place the panel · click again for the next region of the face · name and role are in the tool panel',
+        text: 'Right-click to place',
         keys: [gk('Click again', 'next region'), gk('Right-click', 'place'), ...exit] }
-    : { label: 'Panel', type: null, steps: ['Face', 'Place'], step: 0, text: 'Click a body face — the panel fills it', keys: exit };
+    : { label: 'Panel', type: null, steps: ['Face', 'Place'], step: 0, text: 'Click a body face', keys: exit };
   if (s.volumePickMode) {
     const reloc = !!s.volumePickGroupId, kind = s.volumePickMode === 'shelf' ? (s.volumePickAdjustable ? 'Adjustable shelf' : 'Shelf') : 'Divider';
-    return pick(reloc ? 'Relocate' : kind, 'Volume', reloc ? 'Click the new volume for the group' : `Click inside a volume of the body — the ${kind.toLowerCase()} goes there`,
+    return pick(reloc ? 'Relocate' : kind, 'Volume', reloc ? 'Click the new volume' : 'Click inside a volume',
       s.volumePickCandidates.length, s.volumePickIndex, reloc ? 'relocate' : 'place');
   }
-  if (s.doorPickMode) return pick('Doors & drawers', 'Face', 'Click a body face — doors and drawers cover that opening (Mount: outer / inner)', s.doorPickCandidates.length, s.doorPickIndex);
-  if (s.backPickMode) return pick('Back', 'Rear face', 'Click a rear face of the body — the back panel fills it (Mount: nailed / grooved)', s.backPickCandidates.length, s.backPickIndex);
-  if (s.plinthPickMode) return pick('Plinth', 'Volume', 'Click the body — the volume for the leg set is highlighted (height and leg set in the tool panel)',
+  if (s.doorPickMode) return pick('Doors & drawers', 'Face', 'Click a body face', s.doorPickCandidates.length, s.doorPickIndex);
+  if (s.backPickMode) return pick('Back', 'Rear face', 'Click a rear face', s.backPickCandidates.length, s.backPickIndex);
+  if (s.plinthPickMode) return pick('Plinth', 'Volume', 'Click the body',
     s.plinthPickCandidates.length, s.plinthPickIndex);
   // Çekmece: kapak kartının yanında açılan panel — çekmece kapağının üstündeki rozetle açılır.
   if (s.drawerFit) return { label: 'Drawers', type: null, steps: ['Choose', 'Rail · box · position'], step: s.drawerFit.picks.length ? 1 : 0,
-    text: s.drawerFit.picks.length ? 'Drawer panel — pick the rail and the box, set the position in the picture; you see it at once, Apply (Enter) builds it' : 'Drawer panel — click a drawer in the picture',
+    text: s.drawerFit.picks.length ? 'Choose rail and box · Apply builds it' : 'Click a drawer',
     keys: [gk('Shift + click', 'add / remove one'), ...exit] };
   // Menteşe: kapak kartının yanında açılan panel — karttaki "Hinges" şeridinden açılır.
   if (s.hingeFit) return { label: 'Hinges', type: null, steps: ['Set', 'Door by door'], step: s.hingeFit.pick ? 1 : 0,
-    text: 'Hinges — pick a door · Even: type a ± offset beside a hinge · By gaps: type the gaps, the badge pins / locks · click a hinge: soft-close / plain', keys: exit };
+    text: 'Pick a door · click a hinge for soft-close', keys: exit };
   if (s.quickBodyMode) return { label: 'Quick body', type: null, steps: ['Choose the options', 'Place body'], step: 0,
-    text: 'Go through the numbered groups in the tool panel — the pictures follow every choice — then Place body', keys: [gk('Enter', 'place body'), ...exit] };
+    text: 'Choose the options, then Place body', keys: [gk('Enter', 'place body'), ...exit] };
   // Body satırı (yerleşmiş hızlı gövdenin ayarları): değiştir → Rebuild.
   if (typeof s.selectedPanelRow === 'string' && s.selectedPanelRow.startsWith('quick-')) return { label: 'Body settings', type: null, steps: ['Change the options', 'Rebuild'],
-    step: 0, text: 'Change any option in the tool panel, then Rebuild — the rows keep their place in the list', keys: [gk('Enter', 'rebuild'), gk('Esc', 'back')] };
+    step: 0, text: 'Change the options, then Rebuild', keys: [gk('Enter', 'rebuild'), gk('Esc', 'back')] };
   return null;
 }
 
@@ -937,10 +961,10 @@ function useIdleHint(): string | null {
   const sketching = useDraft(d => d.activePlane !== 'ground' || !!d.session);
   if (sketching) return null;
   if (!s.shapes.length) return 'Add a body from the toolbar to start';
-  if (!s.selectedShapeId) return 'Click a body to select it · double-click to edit its panels';
-  if (!s.panelSelectMode) return 'Double-click the body to edit its panels';
+  if (!s.selectedShapeId) return 'Click a body';
+  if (!s.panelSelectMode) return 'Double-click to edit panels';
   if (!s.selectedPanelRow) return 'Click a panel to work on it';
-  if (typeof s.selectedPanelRow === 'string' && s.selectedPanelRow.startsWith('vf-')) return 'Extrude · Move · Rotate are on the left — the work is done in the 3D view';
+  if (typeof s.selectedPanelRow === 'string' && s.selectedPanelRow.startsWith('vf-')) return null;
   return null;
 }
 
@@ -1564,7 +1588,7 @@ const EMPTY_GLOW: React.CSSProperties = {
 const EMPTY_HINT: React.CSSProperties = {
   display: 'inline-flex', alignItems: 'center', gap: '6px', padding: '5px 11px', background: '#ffffff', border: `1px solid ${SB.borderSoft}`, borderRadius: '99px',
 };
-const EmptyState: React.FC<{ icon: React.ReactNode; title: string; description: string; hint: string }> = ({ icon, title, description, hint }) => (
+const EmptyState: React.FC<{ icon: React.ReactNode; title: string; description: string; hint?: string }> = ({ icon, title, description, hint }) => (
   <div style={EMPTY_WRAP}>
     <div style={EMPTY_ICON}>
       {icon}
@@ -1574,10 +1598,10 @@ const EmptyState: React.FC<{ icon: React.ReactNode; title: string; description: 
     <span style={{
       color: SB.textTertiary, fontSize: '11.5px', fontWeight: 400, letterSpacing: '0.015em', lineHeight: 1.55, maxWidth: '260px', marginBottom: '16px',
     }}>{description}</span>
-    <div style={EMPTY_HINT}>
+    {hint && <div style={EMPTY_HINT}>
       <div style={{ width: '4px', height: '4px', borderRadius: '50%', background: SB.accent }} />
       <span style={{ fontSize: '10.5px', fontWeight: 500, letterSpacing: '0.015em', color: SB.textSecondary }}>{hint}</span>
-    </div>
+    </div>}
   </div>
 );
 
@@ -1728,6 +1752,8 @@ const SIDEBAR_CSS = `
 .bone-skin .yago-cmd-status-txt { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bone-skin .yago-cmd-status.is-nudge { color: #c2410c; animation: yagoNudge .42s ease-in-out; }
 .bone-skin .yago-cmd-body { padding: 0 10px 10px 12px; }
+.bone-skin .yago-cmd-bare > .yago-cmd-body { padding-top: 2px; }
+.bone-skin .yago-editor-bare { position: relative; top: auto; }
 /* BAŞLIK ŞERİDİ: açık kemik bant, solda turuncu çizgi, numaralı grupta koyu rozet — altındaki içerikten ayrı okunur. */
 .bone-skin .yago-cmd-group { padding-top: 12px; }
 /* BAŞLIK ŞERİDİ — ayrı ton: koyu taş bant, açık yazı. Seçenekler beyaz hücre; turuncu yalnız etkin / odak için. */
@@ -2152,11 +2178,9 @@ export const Sidebar: React.FC<{ parametersContent: React.ReactNode; assemblyCon
           {!drawerWin && <ContextBar />}
           <div className="custom-scrollbar bone-skin" style={SIDEBAR_SCROLL}>
             {tabPane('parameters', parametersContent,
-              <EmptyState icon={<Icon name="params" size={30} />} title="No shape selected"
-                description="Select an object from the 3D view to edit its parameters" hint="Tip: Click an object or drag a selection box" />)}
+              <EmptyState icon={<Icon name="params" size={30} />} title="No shape selected" description="Click a body in the 3D view" />)}
             {tabPane('assembly', assemblyContent,
-              <EmptyState icon={<Icon name="assembly" size={30} />} title="No body selected"
-                description="Select a body in the 3D view to see and build its parts — panels, legs, doors, backs" hint="Tip: Click a body, then pick a tool on the left" />)}
+              <EmptyState icon={<Icon name="assembly" size={30} />} title="No body selected" description="Click a body in the 3D view" />)}
             {accessoriesContent && tabPane('accessories', accessoriesContent, null, false)}
           </div>
         </div>
