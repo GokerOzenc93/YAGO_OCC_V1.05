@@ -2455,7 +2455,7 @@ function FacesSection({ shape }: { shape: Shape }) {
         <button type="button" onClick={() => setListOpen(o => !o)} aria-pressed={listOpen}
           title="List every face of the body with its role here — change a role from the list"
           className={`h-[22px] px-2.5 rounded-[6px] text-[10.5px] font-semibold tracking-[0.02em] ring-1 transition-colors
-            ${listOpen ? 'bg-[#fff3ea] text-[#c2410c] ring-[#f3c4a0]' : 'bg-white text-stone-600 ring-[#e3ddd4] hover:bg-[#f6f3ee] hover:ring-[#cfc7bc] hover:text-stone-800'}`}>
+            ${listOpen ? 'bg-[#ffeddf] text-[#c2410c] ring-[1.5px] ring-[#ef8f50]' : 'bg-white text-stone-600 ring-[#e3ddd4] hover:bg-[#f6f3ee] hover:ring-[#cfc7bc] hover:text-stone-800'}`}>
           {listOpen ? 'Hide list' : 'Show list'}
         </button>
       </div>}>

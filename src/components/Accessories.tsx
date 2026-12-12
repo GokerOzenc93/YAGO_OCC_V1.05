@@ -338,7 +338,7 @@ function LegScene({ parts, holes, layers, openSlot, onSelectSlot, holeMode, hole
 }
 const HUD: React.CSSProperties = { fontFamily: UI_FONT, fontSize: 10.5, color: '#8a8378', pointerEvents: 'none', fontVariantNumeric: 'tabular-nums' };
 const PREVIEW_TOOL = (on: boolean) => `h-[24px] px-2 flex items-center gap-1.5 rounded-[6px] text-[10.5px] font-semibold transition-colors duration-150
-  ${on ? 'bg-[#fff3ea] text-[#c2410c] ring-1 ring-[#f3c4a0]' : 'bg-white/90 text-stone-600 ring-1 ring-[#e3ddd4] hover:bg-white hover:ring-[#cfc7bc] hover:text-stone-900'}`;
+  ${on ? 'bg-[#ffeddf] text-[#c2410c] ring-[1.5px] ring-[#ef8f50] font-semibold' : 'bg-white/90 text-stone-600 ring-1 ring-[#e3ddd4] hover:bg-white hover:ring-[#cfc7bc] hover:text-stone-900'}`;
 /** Ayak önizleme sahnesi. Sol sürükle döndür, sağ sürükle kaydır, tekerlek yaklaş (kenar çubuğunu kaydırmaz); "Hole" kipi delik ekler. */
 function LegPreview({ leg, parts, height, layers, openSlot, onSelectSlot, holeMode, onHoleMode, holeRadius, selectedHoleId, onSelectHole, onAddHole }: {
   leg: LegModel | null; parts: LegAssemblyPart[] | null; height: number; layers: AccessoryLayer[]; openSlot: LegPartRole | null; onSelectSlot: (r: LegPartRole) => void;
@@ -2454,7 +2454,7 @@ function ConnectorLayoutsPanel({ draft, setDraft }: { draft: ConnectorLayoutSet 
   );
 }
 const CHIP = 'h-[22px] px-2 rounded-full text-[10.5px] font-semibold whitespace-nowrap transition-colors duration-150 flex items-center gap-1';
-const CHIP_ON = 'bg-[#fff3ea] text-[#c2410c] ring-1 ring-[#f3c4a0]', CHIP_IDLE = 'bg-white text-stone-600 ring-1 ring-[#e3ddd4] hover:ring-[#bfb7ab] hover:text-stone-900 hover:bg-[#faf8f5]';
+const CHIP_ON = 'bg-[#ffeddf] text-[#c2410c] ring-[1.5px] ring-[#ef8f50] font-semibold', CHIP_IDLE = 'bg-white text-stone-600 ring-1 ring-[#e3ddd4] hover:ring-[#bfb7ab] hover:text-stone-900 hover:bg-[#faf8f5]';
 const CHIP_OFF = 'bg-transparent text-stone-400 border border-dashed border-[#d6cfc3] hover:text-stone-700 hover:border-[#bfb7ab]';
 const RULE_LABEL = 'yago-label shrink-0 w-[86px]';
 const RULE_CARD = 'rounded-[10px] bg-white ring-1 ring-[#e3ddd4] overflow-hidden shadow-[0_1px_2px_rgba(40,30,20,0.04)]';
@@ -2672,7 +2672,7 @@ function PanelRulesPanel({ onEditLayout }: { /** seti Connector layout bölümü
   const uses = panelTypeUseCount(sel);
   const typeChip = (on: boolean) => `shrink-0 h-[22px] px-2.5 rounded-full text-[10.5px] font-semibold whitespace-nowrap transition-colors duration-150 flex items-center gap-1 ${on ? CHIP_ON : CHIP_IDLE}`;
   const stepDot = (i: number) => `shrink-0 h-[20px] min-w-[20px] rounded-full text-[10px] font-semibold tabular-nums flex items-center justify-center transition-colors duration-150
-    ${i === pageAt ? 'bg-[#fff3ea] text-[#c2410c] ring-1 ring-[#f3c4a0]' : i < pageAt ? 'bg-[#e9e4dc] text-stone-600 hover:bg-[#ddd6cc]' : 'text-stone-400 ring-1 ring-inset ring-[#e3ddd4] hover:text-stone-700 hover:ring-[#bfb7ab]'}`;
+    ${i === pageAt ? 'bg-[#ffeddf] text-[#c2410c] ring-[1.5px] ring-[#ef8f50] font-semibold' : i < pageAt ? 'bg-[#e9e4dc] text-stone-600 hover:bg-[#ddd6cc]' : 'text-stone-400 ring-1 ring-inset ring-[#e3ddd4] hover:text-stone-700 hover:ring-[#bfb7ab]'}`;
   return (
     <div className="px-1.5 pt-1.5 pb-2 flex flex-col gap-1.5" style={{ fontFamily: UI_FONT }} data-panel-rules={edit ? 'edit' : 'cabinet'} data-rules-page={template}>
       {/* SİHİRBAZ ŞERİDİ: adımlar (tık = o dolaba git) · sayfanın adı + ne sorduğu · taban · ayarlar · Back / Next */}
@@ -4314,7 +4314,7 @@ function DrawerBoxEditor({ edit }: { edit: DrawerEdit }) {
             {cfg.door.on && standIn && (
               <button type="button" data-drawer-door-toggle aria-pressed={drawerDoorShown} onClick={() => setDrawerDoorShown(!drawerDoorShown)}
                 title={drawerDoorShown ? 'Hide the stand-in door' : 'Show where the cabinet’s door will be — a green stand-in outside the box, not a part of it'}
-                className={`h-[24px] px-2 rounded-[6px] ring-1 ring-[#ddd6cc] text-[11px] font-semibold flex items-center gap-1.5 transition-colors ${drawerDoorShown ? 'bg-white text-stone-600 hover:text-stone-900' : 'bg-[#fff3ea] text-[#c2410c] ring-[#f3c4a0]'}`}>
+                className={`h-[24px] px-2 rounded-[6px] ring-1 ring-[#ddd6cc] text-[11px] font-semibold flex items-center gap-1.5 transition-colors ${drawerDoorShown ? 'bg-white text-stone-600 hover:text-stone-900' : 'bg-[#ffeddf] text-[#c2410c] ring-[1.5px] ring-[#ef8f50]'}`}>
                 {drawerDoorShown ? <Eye size={12} strokeWidth={2} /> : <EyeOff size={12} strokeWidth={2} />}{drawerDoorShown ? 'Hide the door' : 'Show the door'}
               </button>
             )}
@@ -5012,7 +5012,7 @@ function RailStage({ rail, size, step, hint, onHint, onPatch, onSelectSize, selH
           {([['front', 'Front'], ['side', 'Side'], ['3d', '3D']] as const).map(([k, label]) => (
             <button key={k} type="button" data-stage-look={k} aria-pressed={look === k} onClick={e => { stop(e); setPick(p => ({ step, look: k, n: (p?.n ?? 0) + 1 })); }}
               title={k === 'front' ? 'Seen from the front — orthographic' : k === 'side' ? 'Seen from the side, door on the left — orthographic' : 'Turn it freely in 3D'}
-              className={`${BTN} ${look === k ? 'bg-[#fff3ea] text-[#c2410c] ring-1 ring-[#f3c4a0]' : 'text-stone-600 hover:bg-[#f1ede6] hover:text-stone-900'}`}>{label}</button>
+              className={`${BTN} ${look === k ? 'bg-[#ffeddf] text-[#c2410c] ring-[1.5px] ring-[#ef8f50] font-semibold' : 'text-stone-600 hover:bg-[#f1ede6] hover:text-stone-900'}`}>{label}</button>
           ))}
         </div>
         {rail.sizes.length > 0 && (
@@ -5226,7 +5226,7 @@ function DrawerRailEditor({ draft, setDraft, onSave, onCancel, layers }: {
             {draft.sizes.map(z => {
               const on = z.id === size?.id;
               return (
-                <span key={z.id} data-rail-length={z.length} data-on="" className={`h-[28px] rounded-full flex items-center text-[11.5px] font-semibold tabular-nums transition-colors ${on ? 'bg-[#fff3ea] text-[#c2410c] ring-1 ring-[#f3c4a0]' : 'bg-white text-stone-700 ring-1 ring-[#d9d2c7] hover:ring-[#b9b0a3]'}`}>
+                <span key={z.id} data-rail-length={z.length} data-on="" className={`h-[28px] rounded-full flex items-center text-[11.5px] font-semibold tabular-nums transition-colors ${on ? 'bg-[#ffeddf] text-[#c2410c] ring-[1.5px] ring-[#ef8f50] font-semibold' : 'bg-white text-stone-700 ring-1 ring-[#d9d2c7] hover:ring-[#b9b0a3]'}`}>
                   <button type="button" onClick={e => { stop(e); setSelSize(z.id); }} className="h-full pl-3 pr-1 flex items-center gap-1" title={`Show the ${fmt1(z.length)} mm rail in the picture`}>{fmt1(z.length)}</button>
                   <button type="button" data-rail-length-remove={z.length} title={`Take the ${fmt1(z.length)} mm rail out`} onClick={e => { stop(e); removeLength(z.id); }}
                     className={`h-full pr-2 pl-0.5 flex items-center ${on ? 'text-white/60 hover:text-white' : 'text-stone-400 hover:text-red-600'}`}><X size={11} strokeWidth={2.6} /></button>

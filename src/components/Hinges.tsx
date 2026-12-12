@@ -503,7 +503,7 @@ function PlateCards({ value, onPick }: { value: HingePlate; onPick: (p: HingePla
     </div>
   );
 }
-const SEG = (on: boolean) => `h-[24px] px-2.5 rounded-[6px] text-[11px] font-semibold transition-colors ${on ? 'bg-white text-[#c2410c] shadow-[0_0_0_1px_rgba(234,88,12,0.30),0_1px_2px_rgba(40,30,20,0.08)]' : 'text-stone-600 hover:text-stone-900 hover:bg-[#ece7e0]'}`;
+const SEG = (on: boolean) => `h-[24px] px-2.5 rounded-[6px] text-[11px] font-semibold transition-colors ${on ? 'bg-[#fff4ec] text-[#c2410c] font-bold shadow-[0_0_0_1.5px_#ef8f50,0_1px_3px_rgba(194,65,12,0.18)]' : 'text-stone-600 hover:text-stone-900 hover:bg-[#ece7e0]'}`;
 
 function HingeEditor({ draft, setDraft, onSave, onCancel }: { draft: Hinge; setDraft: (h: Hinge) => void; onSave: () => void; onCancel: () => void }) {
   const [hint, setHint] = useState<string | null>(null), [kinds, setKinds] = useState(false), [holes, setHoles] = useState(false), [soft, setSoft] = useState(true);
