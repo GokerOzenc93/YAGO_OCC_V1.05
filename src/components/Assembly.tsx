@@ -15,6 +15,7 @@ import {
   type BackPlacement, type DoorType, type CornerKey, type Shape, type QuickBodyConfig, type QuickBodyBase, type PanelGroup,   useStoreFields, useAppStore, type VirtualFace, type DoorGroup, type BackGroup, shapeById, childPanelsOf, panelOfVf, requestRebuild,
   type QuickBodyRails, type RailKind, type RailSpec, type RailBackRel, railsOf, type CornerPostKind, cornerOf, type QuickBodyPanelKey, type PanelEdgeDir, type PanelTypeId, PANEL_EDGE_DIRS,
   type QuickBackRefKey, type ConnectorGroup, type Connector, type ConnectorLayoutSet,
+  type PinRow,
 } from '../store';
 import {
   BACK_TYPE_TITLE, BACK_TYPE_LABEL, vfBackBound, isBackVf, confirmBackPick, backLeaves, backPieceOf, backLeafOfMember, backGroupName, setVfBackBound, backPlaneAxes,
@@ -44,7 +45,7 @@ import {
   renamePanelGroup, deletePanelGroupWithMembers, setGroupCount, startCavityEdit, startGroupRepick, setGroupTargetGap, equalizeGroupGaps,
   previewGroupGap, editGroupGap, toggleGroupGapLock, groupLayoutSnapshot, restoreGroupLayout, type GroupLayoutSnap, previewGroupMemberThickness,
   setGroupMemberThickness, applyQuickBody, syncQuickBodyJoins, rearCornerOf, quickBodyOf, quickBodyVfsOf, removeQuickBody, quickLegsOf, lockedCorners, railCountOf, railBackRelOf, facePartCountOf, railPassesPanel,
-  panelEdgeValue, panelEdgeLimits, backRefOf, setGroupFitShape,
+  panelEdgeValue, panelEdgeLimits, backRefOf, setGroupFitShape, setGroupPinRow,
 } from './PanelGroupService';
 import { confirmBodyPanelPlacement } from './Scene';
 import {
@@ -55,7 +56,7 @@ import {
   BAND_COLORS, type BandRoleSummary, bandRoles, bandTypeDef, clearVfEdgeBands, fmtBand, panelBandKey, panelBanding, setVfEdgeBand,
   baseTypeOf, isTypeCopy, bandRuleOf, notchBandOwn, notchRuleOwn, notchRulesOf, setBandRule, setNotchBand, setEdgeGroup, setNotchGroup, setTypeFlip,
   patchEdgeBandConfig, CONNECTOR_GROUPS, namedFreeRole, renamePanelType, deletePanelType, panelTypeUseCount, CONN_INK, edgeKeyOf,
-  bodySetPick, connEff, inheritedSetOf, lineSummary, setBodyConnectorSet, setBrandOf, setConnectors, setDefaultLayout,
+  bodySetPick, connEff, inheritedSetOf, lineSummary, setBodyConnectorSet, setBrandOf, setConnectors, setDefaultLayout, isAdjustableShelfType, pinRowOf,
 } from './ConnectorService';
 import { useDraft as useSketch } from './Draft';
 import { beginFacePick, deleteSketch, editSketch, exitFace, sketchFeaturesOf } from './DraftView';
@@ -3028,13 +3029,74 @@ function PanelTypeStrip({ vf, panel }: { vf: VirtualFace; panel: Shape | undefin
     </>
   );
 }
+/* ───────── HAREKETLİ RAF · PİM DELİĞİ SIRASI ─────────
+   İki tip (Goker, 12 Ara 2026): "Around each shelf" = her rafın kendi pim deliğinden yukarı / aşağı kaç delik, aralık · "Full row" = hacmin
+   üstünden ve altından pay, arası aralıkla tam sıra — raflar yalnız bu deliklere oturur. Solda yan panelin resmi: delikler, raf, paylar. */
+const PIN_MODES: SegItem[] = [
+  { key: 'count', label: 'Around each shelf', title: 'Every shelf gets its own pin hole plus the holes you set above and below it' },
+  { key: 'span', label: 'Full row', title: 'One row of holes over the whole volume, with a margin at the top and bottom — the shelves sit only on these holes' },
+];
+function PinRowArt({ row }: { row: PinRow }) {
+  const W = 50, H = 84, top = 6, bot = H - 6, x0 = 14, x1 = 22;
+  const span = row.mode === 'span', pitch = Math.max(5, row.pitch);
+  // Resim ölçeği: tam sırada hacim 700 mm sayılır; çevresinde: raf ortada, aralık resimde sabit (okunur).
+  const k = span ? (bot - top) / 700 : 0, shelfY = span ? null : (top + bot) / 2;
+  const holes: number[] = span
+    ? Array.from({ length: 200 }, (_, n) => bot - row.bottom * k - n * pitch * k).filter(y => y >= top + row.top * k - 0.01).slice(0, 60)
+    : [...Array.from({ length: Math.min(6, Math.max(0, Math.round(row.up))) }, (_, n) => shelfY! + 4 - (n + 1) * 8.5),
+       shelfY! + 4, ...Array.from({ length: Math.min(6, Math.max(0, Math.round(row.down))) }, (_, n) => shelfY! + 4 + (n + 1) * 8.5)];
+  const shelfAt = span ? holes[Math.floor(holes.length / 2)] - 4 : shelfY!;
+  return (
+    <svg width={W} height={H} viewBox={`0 0 ${W} ${H}`} aria-hidden style={{ display: 'block', flexShrink: 0 }}>
+      <rect x={4} y={top - 4} width={10} height={bot - top + 8} rx={1.5} fill="#ebe5db" />
+      <line x1={x0} y1={top - 4} x2={x0} y2={bot + 4} stroke="#a8a29e" strokeWidth={0.8} />
+      {span && <>
+        <line x1={x0} y1={top} x2={W - 2} y2={top} stroke="#78716c" strokeWidth={0.9} />
+        <line x1={x0} y1={bot} x2={W - 2} y2={bot} stroke="#78716c" strokeWidth={0.9} />
+      </>}
+      {holes.map((y, n) => <circle key={n} cx={9} cy={y} r={span ? 1.2 : 1.5} fill={Math.abs(y - (shelfAt + 4)) < 0.5 ? '#ea580c' : '#fff'} stroke="#78716c" strokeWidth={0.7} />)}
+      <rect x={x0} y={shelfAt - 3} width={W - x0 - 2} height={3.2} rx={0.6} fill="#f3b98a" stroke="#c2410c" strokeWidth={0.6} />
+      <rect x={x0} y={shelfAt + 0.4} width={x1 - x0 - 2} height={2.4} rx={1.1} fill="#a8a29e" />
+    </svg>
+  );
+}
+/** Pim sırası ayarı (yerleştirme şeridinde ve hareketli raf grubunun kartında). */
+export function PinRowEditor({ row, onChange }: { row: PinRow; onChange: (patch: Partial<PinRow>) => void }) {
+  const span = row.mode === 'span';
+  const n = (v: number) => Math.max(0, Math.min(40, Math.round(v)));
+  return (
+    <div data-pin-row className="flex-1 min-w-0 flex items-stretch gap-1.5" style={{ fontFamily: UI_FONT }}>
+      <div className="yago-cell shrink-0 px-1 flex items-center justify-center" title="Side panel seen from the front: the shelf (orange) on its pin, the extra holes above and below">
+        <PinRowArt row={row} />
+      </div>
+      <div className="flex-1 min-w-0 flex flex-col gap-1">
+        <Segmented items={PIN_MODES} active={row.mode} onPick={k => onChange({ mode: k as PinRow['mode'] })} />
+        <div className="grid grid-cols-3 gap-x-1" style={QB_CELL_ROW}>
+          {span ? <>
+            <FieldBox label="Top" title="Margin from the top of the volume to the first hole (mm)"><QbNum value={row.top} min={0} w={34} onCommit={v => onChange({ top: v })} />{unitTxt('mm')}</FieldBox>
+            <FieldBox label="Bottom" title="Margin from the bottom of the volume to the first hole (mm)"><QbNum value={row.bottom} min={0} w={34} onCommit={v => onChange({ bottom: v })} />{unitTxt('mm')}</FieldBox>
+          </> : <>
+            <FieldBox label="Up" title="Extra holes above every shelf's own pin hole"><QbNum value={row.up} min={0} max={40} w={26} onCommit={v => onChange({ up: n(v) })} /></FieldBox>
+            <FieldBox label="Down" title="Extra holes below every shelf's own pin hole"><QbNum value={row.down} min={0} max={40} w={26} onCommit={v => onChange({ down: n(v) })} /></FieldBox>
+          </>}
+          <FieldBox label="Pitch" accent title="Distance between two holes of the row (mm) — 32 is the system-32 line"><QbNum value={row.pitch} min={5} w={30} onCommit={v => onChange({ pitch: Math.max(5, v) })} />{unitTxt('mm')}</FieldBox>
+        </div>
+        <span className="yago-hint px-0.5 truncate" title="The front / rear distance of the pins comes from the Movable connector layout, like every other connector">
+          {span ? `One row, ${fmt1(row.top)} from the top and ${fmt1(row.bottom)} from the bottom, every ${fmt1(row.pitch)} — shelves snap to it`
+            : `Own hole + ${n(row.up)} above, ${n(row.down)} below, every ${fmt1(row.pitch)}`}
+        </span>
+      </div>
+    </div>
+  );
+}
+
 /** Liste üstüne yapışık yerleştirme şeritleri: panel yüzü · raf/dikme hacmi (ya da grubu yeniden konumlama) · kapak · arkalık. */
 export function PlacementDocks({ shape }: { shape: Shape | undefined }) {
   const {
     virtualFaces, panelGroups, raycastMode, raycastPendingVf, volumePickMode, volumePickGroupId, volumePickCandidates, volumePickIndex,
     doorPickMode, doorPickCandidates, doorPickIndex, doorPickPlacement, backPickMode, backPickCandidates, backPickIndex, backPickPlacement,
-    plinthPickMode, plinthPickCandidates, plinthPickIndex, plinthPickHeight, plinthPickPresetId,
-  } = useStoreFields('virtualFaces', 'panelGroups', 'raycastMode', 'raycastPendingVf', 'volumePickMode', 'volumePickGroupId', 'volumePickCandidates',
+    plinthPickMode, plinthPickCandidates, plinthPickIndex, plinthPickHeight, plinthPickPresetId, volumePickAdjustable, placementPinRow,
+  } = useStoreFields('virtualFaces', 'panelGroups', 'raycastMode', 'raycastPendingVf', 'volumePickMode', 'volumePickGroupId', 'volumePickAdjustable', 'placementPinRow', 'volumePickCandidates',
     'volumePickIndex', 'doorPickMode', 'doorPickCandidates', 'doorPickIndex', 'doorPickPlacement', 'backPickMode', 'backPickCandidates', 'backPickIndex',
     'backPickPlacement', 'plinthPickMode', 'plinthPickCandidates', 'plinthPickIndex', 'plinthPickHeight', 'plinthPickPresetId');
   const { setRaycastMode, setVolumePickMode, setDoorPickMode, setDoorPickPlacement, setBackPickMode, setBackPickPlacement, setPlinthPickMode, setPlinthPickHeight } =
@@ -3058,13 +3120,23 @@ export function PlacementDocks({ shape }: { shape: Shape | undefined }) {
   const volume = (mode: 'shelf' | 'divider') => {
     const n = volumePickCandidates.length, ready = !!shape && n > 0, cur = volumePickCandidates[volumePickIndex];
     const reloc = volumePickGroupId ? panelGroups.find(g => g.id === volumePickGroupId) : undefined;
-    const kind = mode === 'shelf' ? 'Shelf' : 'Divider';
+    const adj = mode === 'shelf' && volumePickAdjustable && !reloc;
+    const kind = mode === 'shelf' ? (adj ? 'Adjustable shelf' : 'Shelf') : 'Divider';
+    // Raf rolleri araca göre ayrılır: Shelf = sabit raflar (ve kopyaları) · Adjustable shelf = hareketli raflar (ve kopyaları).
+    const roleOpts = (() => {
+      const r = surfaceRuleOf(mode);
+      if (mode !== 'shelf') return { options: r.allowed, auto: r.def };
+      const options = r.allowed.filter(t => isAdjustableShelfType(t) === adj);
+      const auto = isAdjustableShelfType(r.def) === adj ? r.def : adj ? 'adjustableShelf' : 'fixedShelf';
+      return { options: options.length ? options : [auto], auto };
+    })();
     return (
       <PlacementDock tag={reloc ? `RELOCATE · ${groupName(reloc).toUpperCase()}` : kind.toUpperCase()} defaultName={kind} showName={!reloc} ready={ready} shapeId={shape?.id}
+        extra={adj ? <div style={{ ...DOCK_ROW, paddingTop: 0 }} onClick={stop}><PinRowEditor row={placementPinRow} onChange={useAppStore.getState().setPlacementPinRow} /></div> : undefined}
         status={!shape ? noShape
           : n === 0 ? (reloc ? 'Click the new volume (only panels before this group bound it)' : 'Click inside a volume in the 3D view')
           : `Volume ${volumePickIndex + 1}/${n} · ${cur?.shape === 'box' ? 'Box' : 'Shaped'}${cur?.fit ? ' · follows drawn cut-outs' : ''} — click: next · right-click: ${reloc ? 'relocate' : 'place'}`}
-        roles={reloc ? null : (() => { const r = surfaceRuleOf(mode); return { options: r.allowed, auto: r.def }; })()}
+        roles={reloc ? null : roleOpts}
         onConfirm={() => { if (ready && shape) confirmVolumePick(shape.id, mode, volumePickCandidates[volumePickIndex]); }}
         onExit={() => setVolumePickMode(null)} confirmTitle={reloc ? 'Relocate group to this volume' : `Place ${kind.toLowerCase()}`} />
     );
@@ -4050,6 +4122,12 @@ export function AssemblyPanel({ drawerStep: DrawerStep, hingeStep: HingeStep }: 
                 <div className="flex basis-full">
                   <HoleFaceSelect type={groupPanelType(g)} plane={panelTypeDef(groupPanelType(g))?.plane === 'side' ? 'side' : 'horizontal'} pick={g.connectorFlip}
                     scope={`every ${g.kind === 'divider' ? 'divider' : 'shelf'} of this group`} onChange={flip => setGroupConnectorFlip(g.id, flip)} /></div>
+              </div>
+            )}
+            {pinRowOf(g) && (
+              <div className="mb-1.5" data-pin-row-card>
+                <SectionHead label="Pin holes" hint={pinRowOf(g)!.mode === 'span' ? 'the shelves sit only on these holes' : 'extra holes above and below every shelf'} className="px-0.5 pb-1" />
+                <PinRowEditor row={pinRowOf(g)!} onChange={patch => { void setGroupPinRow(g.id, patch); }} />
               </div>
             )}
             <GroupSchematic group={g} selectedIndex={selIdx(g.memberVfIds)} memberLabels={memberLabels(label, members, g.memberVfIds)}

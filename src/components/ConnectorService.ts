@@ -18,8 +18,8 @@ import {
   type CavityBox, type ConnFlange, type ConnHole, type ConnOp, type ConnOpType, type ConnPart, type ConnShape, type ConnSurface, type Connector, type ConnectorGroup, type ConnectorLayoutSet,
   type EdgeConnectorRule, type NotchEdgeRule, type LayoutKind, type LayoutLine, type LayoutPoint, type LegacyEdgeRule, type LegacyLayout, type PanelEdgeDir, type PanelGroup, type PanelSurface,
   type PanelSurfaceRule, type PanelTypeConfig, type PanelTypeId, type PanelTypeRule, type Shape, type VirtualFace, panelOfVf, requestRebuild, shapeById, useAppStore,
-  type BasePanelTypeId, type PanelTypeCopy,
-  vfOfPanel, type BandTypeId, type EdgeBandConfig, type EdgeBandRule, DEFAULT_EDGE_BANDS,
+  type BasePanelTypeId, type PanelTypeCopy, type PinRow,
+  vfOfPanel, type BandTypeId, type EdgeBandConfig, type EdgeBandRule, DEFAULT_EDGE_BANDS, DEFAULT_PIN_ROW,
 } from '../store';
 import { type Vec3, genId, getFacesAndGroups, largestFaceNormal, localBboxOf, outlineGeometry, panelHasRotation, round1, isFaceKind, roleOfNormal, vdot } from './Geometry';
 import { type ToolSpec } from './CutWorker';
@@ -29,7 +29,7 @@ import { isDoorPanel } from './DoorService';
 import { backGrooveCuttersFor } from './BackService';
 import { bodyFaceRolesOf, bodyFaces, bodyFrontAxis } from './PlinthService';
 import { geoAxes, panelFrameOf } from './PanelSchematics';
-import { QUICK_PANEL_NAME, QUICK_RAIL_NAME, groupName, renameMemberVfs } from './PanelGroupService';
+import { QUICK_PANEL_NAME, QUICK_RAIL_NAME, groupName, groupPanelType, renameMemberVfs } from './PanelGroupService';
 
 type St = ReturnType<typeof useAppStore.getState>;
 
@@ -1325,8 +1325,10 @@ const boxUnion = (boxes: CavityBox[]): CavityBox => ({
 export function connectorCutsFor(panel: Shape, st: St = useAppStore.getState()): PanelConnectorCuts {
   const out: PanelConnectorCuts = { holes: [], solids: [], units: [], loose: { holes: [], solids: [] } };
   const bodyId = panel.parameters?.parentShapeId as string | undefined; if (!bodyId) return out;
+  const rowJoints: PanelJoint[] = [];
   for (const j of bodyJoints(bodyId, st)) {
     const isB = j.bId === panel.id, isA = j.aId === panel.id; if (!isB && !isA) continue;
+    if (isA) rowJoints.push(j);
     // El yönü: (birleşim yönü, işlenen yüz, içe yön) üçlüsü sol-elliyse kanonik birim ayna kurulur (dönüşüm katı kalır).
     const [A, T, N] = [j.along, j.t, j.nIn];
     const det = A[0] * (T[1] * N[2] - T[2] * N[1]) - A[1] * (T[0] * N[2] - T[2] * N[0]) + A[2] * (T[0] * N[1] - T[1] * N[0]);
@@ -1344,7 +1346,63 @@ export function connectorCutsFor(panel: Shape, st: St = useAppStore.getState()):
       });
     });
   }
+  if (rowJoints.length) addPinRowHoles(rowJoints, out, st);
   return out;
+}
+
+/* ───────── HAREKETLİ RAF: PİM DELİĞİ SIRASI ─────────
+   Hareketli rafın (tipi hareketli raf olan raf grubu) yan paneldeki pim delikleri yukarı / aşağı çoğaltılır: bağlayıcının A yüzü delikleri,
+   aynı birleşim noktasında dikey kaydırılarak. 'count' = her rafın deliğinden `up` / `down` delik · 'span' = grubun hacminde alttan / üstten pay
+   bırakılıp `pitch` aralıklı tam sıra (raflar bu deliklere oturur — PanelGroupService.solveGroup). Aynı yere düşen delik bir kez kesilir
+   (iki raf aynı sırayı paylaşır, rafın kendi deliği sıradadır). Kanonik birim önbelleğine girmez (rafa göre değişir): tek tek kesilir. */
+export const isAdjustableShelfType = (t: PanelTypeId | null | undefined): boolean => !!t && (panelTypeDef(t)?.base ?? t) === 'adjustableShelf';
+/** Grubun pim sırası: yalnız tipi hareketli raf olan RAF grubunda (kaydı yoksa varsayılan sıra). */
+export function pinRowOf(g: PanelGroup | undefined): PinRow | null {
+  if (!g || g.kind !== 'shelf' || !isAdjustableShelfType(groupPanelType(g))) return null;
+  return g.pinRow ?? DEFAULT_PIN_ROW;
+}
+/** 'span' kipinde sıranın delik merkezleri (gövde-yerel dikey, alttan yukarı). */
+export function pinRowLevels(row: PinRow, cav: CavityBox): number[] {
+  const pitch = Math.max(5, row.pitch), lo = cav.min[1] + Math.max(0, row.bottom), hi = cav.max[1] - Math.max(0, row.top), out: number[] = [];
+  for (let y = lo; y <= hi + 1e-6 && out.length < 500; y += pitch) out.push(round1(y));
+  return out;
+}
+/** Hareketli raf grubunun pim deliği merkezinin rafın ALT yüzünden aşağı düşüşü (mm): grubun Movable setinin ilk bağlayıcısının ilk A yüzü
+ *  deliğinden (işlenen yüz = alt). Raflar sıraya oturtulurken kullanılır; bağlayıcı yoksa 0. */
+export function groupPinDrop(g: PanelGroup, st: St = useAppStore.getState()): number {
+  const own = g.connectorSets?.movable, pick = own !== undefined ? own : bodySetPick(g.shapeId, 'movable', st);
+  if (pick === null) return 0;
+  const set = (pick ? setsOfGroup('movable', st.connectorLayouts).find(x => x.id === pick) : undefined) ?? defaultSetOf('movable', st.connectorLayouts);
+  const conn = set ? setConnectors(set, st)[0] : undefined, h = conn ? connEff(conn).holes.find(x => x.surface === 'aFace') : undefined;
+  if (!h) return 0;
+  return h.fromFace ? -h.across : h.across - g.thickness / 2;
+}
+function addPinRowHoles(joints: PanelJoint[], out: PanelConnectorCuts, st: St): void {
+  const have = new Set(out.holes.map(h => h.key));
+  for (const j of joints) {
+    const tY = Math.round(j.t[1]); if (!tY) continue;   // yalnız yatay raf (t dikey)
+    const vf = vfOfPanel(shapeById(j.bId, st.shapes)!, st.virtualFaces), g = vf ? groupOfVf(vf, st) : undefined, row = pinRowOf(g);
+    if (!row || !g) continue;
+    const pitch = Math.max(5, row.pitch), levels = row.mode === 'span' ? pinRowLevels(row, g.cavity) : [];
+    const conn = connEff(j.connector);
+    j.positions.forEach((s, k) => {
+      for (const h of conn.holes) {
+        if (h.surface !== 'aFace' || !(h.diameter > 0) || !(h.depth > 0)) continue;
+        const base = jointSurfacePoint(j, s, 'aFace', h.along, h.across, h.fromFace), dir = base.normal.map(v => -v) as Vec3;
+        // Yukarı = +Y: across t yönünde (işlenen yüzden ölçülüyse ters) — u mm yukarı için kayma.
+        const shift = (u: number) => h.across + (h.fromFace ? -1 : 1) * u * tY;
+        const ups = row.mode === 'span' ? levels.map(y => round1(y - base.pos[1])).filter(u => Math.abs(u) > 0.5)
+          : [...Array.from({ length: Math.max(0, Math.round(row.up)) }, (_, n) => (n + 1) * pitch), ...Array.from({ length: Math.max(0, Math.round(row.down)) }, (_, n) => -(n + 1) * pitch)];
+        ups.forEach(u => {
+          const sp = jointSurfacePoint(j, s, 'aFace', h.along, shift(u), h.fromFace);
+          const c = holeCutterOf({ center: sp.pos, dir, radius: h.diameter / 2, depth: h.depth >= j.tA - 1e-6 ? j.tA + CONN_MOUTH : h.depth }, [0, 0, 0],
+            `${j.key}#${k}:${h.id}@${round1(u)}`, { kind: 'connector', connectorId: j.connector.id, holeId: h.id, joint: j.key, index: k, pinRow: round1(u) });
+          if (have.has(c.key)) return;
+          have.add(c.key); out.holes.push(c); out.loose.holes.push(c);
+        });
+      }
+    });
+  }
 }
 /** Panelin bağlayıcı kesicilerinin imzası: motor, son üretimde kullandığıyla karşılaştırıp bayat paneli yeniden üretir. */
 export function connectorCutSig(panel: Shape, st: St = useAppStore.getState()): string {
@@ -1555,6 +1613,18 @@ const CAT_MODELS: Record<string, CatModel> = {
   'unifixtplus-cam': { kind: 'metal', surface: 'bFace', along: 0, across: 23.89, inset: 12.19 },
   'unifixtplus-bolt': { kind: 'metal', surface: 'bFace', along: 0, across: 1.57, inset: 9.69 },
   confirmat: { kind: 'metal', surface: 'aFace', along: 0, across: 0, inset: 18 },
+  // Butterfly: B yüzü çerçevesi (model x = 4 → A'nın yüzü, z = 4 → B'nin yüzü; kutu ortası x 12.98 → across 8.98) · Montefix: gövde A'da
+  // 12 mm gömülü, mil B'nin ucunda; kutu ortası milin 7.4 mm üstünde (içe aktarma modeli kutusunun ortasına taşır).
+  'butterfly-body': { kind: 'plastic', surface: 'bFace', along: 0, across: 8.98, inset: 4 },
+  montefix: { kind: 'metal', surface: 'aFace', along: 0, across: 7.4, inset: 12 },
+  // RAF PİMLERİ (A yüzü, işlenen yüzden ölçülü): rafın ALT yüzü pimin oturma yüzünde; across = −(pim ekseninin raf altından düşüşü + modelin
+  // kutu ortasından eksene uzaklığı) · inset = A yüzünden içerideki sap boyu (içe aktarma modeli kutusunun ortasına taşır).
+  pin: { kind: 'metal', surface: 'aFace', along: 0, across: -3, inset: 9, fromFace: true },
+  'pin-glass': { kind: 'plastic', surface: 'aFace', along: 0, across: -4, inset: 9, fromFace: true },
+  'pin-cuff': { kind: 'metal', surface: 'aFace', along: 0, across: -15.39, inset: 9, fromFace: true },
+  'pin-nail': { kind: 'plastic', surface: 'aFace', along: 0, across: -4, inset: 12, fromFace: true },
+  'pin-peg': { kind: 'plastic', surface: 'aFace', along: 0, across: -2.75, inset: 9, fromFace: true },
+  'pin-seat': { kind: 'plastic', surface: 'aFace', along: 0, across: -4.25, inset: 9, fromFace: true },
 };
 type CatHole = [surface: ConnSurface, across: number, diameter: number, depth: number, fromFace?: boolean];
 type CatPartRef = string | [model: string, patch: Partial<CatModel>];
@@ -1564,14 +1634,17 @@ interface CatConnector {
   /** dizilim: bağlayıcının kendi seti (ad = bağlayıcının adı) — Goker'in verdiği dizilim dosyalarından: 'minifix' = MINIFIX bölümü (kam, vida,
    *  kavela — yan delikli tek bağlayıcılar) · 'cabineo' = CABINEO bölümü (yüzden yuvalı, yan deliği olmayanlar: Linco, Cabineo, Ofix, Fixt, Rafix …) */
   arr: 'minifix' | 'cabineo';
+  /** Set grubu (varsayılan sabit) · `def` = grubunun varsayılan seti olarak gelir (grupta başka yıldızlı set yoksa). */
+  group?: ConnectorGroup; def?: boolean;
 }
 const THRU = 99;
 /** Kenardan içeri yürüyen kanal (line: takım çapı = kanal eni, ucu yuvarlak): `to` = yuvarlak ucun merkezi. Kenarı 1 mm aşar (ağzı açık kalır). */
 const catSlot = (w: number, to: number, depth: number, flange = false): Omit<ConnOp, 'id'> =>
   ({ surface: 'bFace', type: 'line', depth, width: w, shapes: [{ t: 'line', a: { x: 0, y: -1 }, b: { x: 0, y: to } }], ...(flange ? { flange: true } : {}) });
-/** Simetrik çevreli yuva (pocket): yarım çevre [birleşimden, yarı en] noktaları; öbür yarı aynalanır. */
-const catPoly = (half: Array<[number, number]>, depth: number, flange = false): Omit<ConnOp, 'id'> => ({
-  surface: 'bFace', type: 'pocket', depth, width: 6, ...(flange ? { flange: true } : {}),
+/** Simetrik çevreli yuva (pocket): yarım çevre [birleşimden, yarı en] noktaları; öbür yarı aynalanır. A yüzünde ilk sayı = B'nin ortasından
+ *  kalınlık yönünde (B'nin işlenen yüzüne doğru +). */
+const catPoly = (half: Array<[number, number]>, depth: number, flange = false, surface: ConnSurface = 'bFace'): Omit<ConnOp, 'id'> => ({
+  surface, type: 'pocket', depth, width: 6, ...(flange ? { flange: true } : {}),
   shapes: [{ t: 'pline', closed: true, v: [...half.map(([y, x]) => ({ x: -x, y })), ...[...half].reverse().filter(([, x]) => x > 1e-6).map(([y, x]) => ({ x, y }))] }],
 });
 /** Daire yuva (dalma freze / matkap): merkezi birleşimden `at` içeride. */
@@ -1579,6 +1652,9 @@ const catCircle = (r: number, at: number, depth: number, flange = false): Omit<C
   ({ surface: 'bFace', type: 'pocket', depth, width: 6, shapes: [{ t: 'circle', c: { x: 0, y: at }, r }], ...(flange ? { flange: true } : {}) });
 const FIXT_BODY = catPoly([[-1, 5.3], [0, 5.3], [8, 8.2], [11.5, 9.1], [14.2, 7.7], [15.1, 4.4]], 14);
 const FIXT_FLANGE = catPoly([[-1, 6.2], [0, 6.2], [8, 9.25], [11.5, 10.2], [14.85, 8.55], [16.2, 5.1]], 0.8, true);
+/** Butterfly kanadının yarım çevresi [köşeden uzaklık, yarı en] — DWG modelinin kesitinden (köşe ekseni u = 0, kanat ucu u ≈ 26). */
+const BUTTERFLY_WING: Array<[number, number]> = [[-1, 9.2], [4, 9.2], [8.85, 13.36], [13.7, 17.51], [15.43, 18.03], [17.16, 18.54], [20.15, 17.79], [23.13, 17.04],
+  [24.11, 15.95], [25.08, 14.86], [25.52, 13.22], [25.96, 11.59], [25.55, 9.87], [25.13, 8.14], [23.78, 4.48], [22.43, 0.81], [22.36, 0]];
 const CABINEO_HOLES: CatHole[] = [['bFace', 3.6, 15, 11.8], ['bFace', 14.8, 15, 11.8], ['bFace', 26, 15, 11.8]];
 const CABINEO_FLANGE = catPoly([[-1, 8.45], [26, 8.45], [31.95, 6.05], [34.45, 0]], 0.8, true);
 const CABINEO_NOTE = 'Lamello technical sheet: 3 × Ø15 at 3.6 / 14.8 / 26 mm from the edge (open to the edge, no edge drilling); collar on the surface = 11 mm deep, screw axis 5 mm below the face (D − 5) · collar flush = 0.8 mm recess, axis 5.8 mm (D − 5.8). Connector spacing 20 – 300 mm.';
@@ -1634,6 +1710,36 @@ const CONN_CATALOG: CatConnector[] = [
   { key: 'unifixt-plus', arr: 'cabineo', brand: 'Moparsa', name: 'Unifixt Plus',
     note: 'Measured on the model (no data sheet found): keyhole pocket — neck 15.4 mm wide from the edge, Ø20 plunge centred 27.7 mm in, 12.5 mm deep; bolt Ø7.5 × 7 with its axis 6 mm below the face. On the model the body is wider at the bottom than at the top; if it needs an undercut (T) cutter, enter that in your CAM — the pocket here is the top outline.',
     ops: [catSlot(15.4, 27.7, 12.5), catCircle(10, 27.7, 12.5)], holes: [['aFace', 6, 7.5, 7, true]], parts: ['unifixtplus-body', 'unifixtplus-cam', 'unifixtplus-bolt'] },
+  // Butterfly: 4 mm kalınlığında iki kelebek kanadı (dik açılı, köşede 45° payandalı) — biri B'nin yüzüne, biri A'nın yüzüne gömülür. Kanat çevresi
+  // DWG modelinden (12 Ara 2026); yuvalar 4 mm (kanatla sıfır). A yüzündeki yuva B'nin yüzünden 4 mm aşağı iner (köşe bloğu A'da kalır).
+  { key: 'butterfly', arr: 'cabineo', brand: 'Generic', name: 'Butterfly',
+    note: 'Corner connector with two butterfly-shaped wings, 4 mm thick, at a right angle with a 45° web in the corner: one wing is recessed into the face of this panel, the other into the face of the panel it meets (both pockets 4 mm, flush with the wing). Outline and thickness measured on the DWG model; no catalogue sheet was found. The A-face pocket assumes 18 mm panels (it starts 4 mm below this panel’s face). The small hole in the corner web is not machined.',
+    holes: [], ops: [catPoly(BUTTERFLY_WING.map(([u, w]) => [u - 4, w] as [number, number]), 4), catPoly(BUTTERFLY_WING.map(([u, w]) => [u + 5, w] as [number, number]), 4, false, 'aFace')],
+    parts: ['butterfly-body'] },
+  // Montefix: Ø25 × 12 gövde A'nın yüzünde (merkezi milin 7.4 mm yukarısında — tornavida yarığı B'nin yüzünün üstünde kalır), Ø8 mil B'nin ucunda.
+  { key: 'montefix', arr: 'minifix', brand: 'Generic', name: 'Montefix',
+    note: 'Housing Ø25 × 12 recessed into the face of the panel this one meets, its centre 7.4 mm above this panel’s mid-thickness (toward the connector face) so the slot stays reachable above the panel; Ø8 bolt bore 26 mm deep in this panel’s edge. All sizes measured on the DWG model; no catalogue sheet was found.',
+    holes: [['aFace', 7.4, 25, 12], ['bEdge', 0, 8, 26]], parts: ['montefix'] },
+  // RAF PİMLERİ (hareketli raf · Movable): pim deliği yan panelde (A yüzü), rafın ALTINDA — ölçüler rafın alt yüzünden (işlenen yüz), kalınlıktan
+  // bağımsız. Goker'in DWG modellerinden (12 Ara 2026); föy bulunamadı. Delik sırası (yukarı / aşağı ek delikler) raf grubunun ayarıdır.
+  { key: 'pin-5', arr: 'cabineo', group: 'movable', def: true, brand: 'Generic', name: 'Shelf pin Ø5',
+    note: 'Plain shelf pin: Ø5 × 9 shank in a Ø5 × 10 hole in the side panel, Ø6 head 10 mm long under the shelf; the hole centre is 3 mm below the shelf (measured on the DWG model).',
+    holes: [['aFace', -3, 5, 10, true]], parts: ['pin'] },
+  { key: 'pin-glass', arr: 'cabineo', group: 'movable', brand: 'Generic', name: 'Glass shelf clip',
+    note: 'Clip for glass shelves: Ø5 × 9 shank, an 8 mm jaw holds the glass; the hole centre is 4 mm below the shelf (measured on the DWG model). Made for glass up to 8 mm — use it with a thin shelf.',
+    holes: [['aFace', -4, 5, 10, true]], parts: ['pin-glass'] },
+  { key: 'pin-cuff', arr: 'cabineo', group: 'movable', brand: 'Generic', name: 'Shelf pin with cuff',
+    note: 'Shelf pin with a wide support plate (28 mm along the joint) and a cuff down the side panel: Ø5 × 9 shank; the hole centre is 4.9 mm below the shelf (measured on the DWG model).',
+    holes: [['aFace', -4.9, 5, 10, true]], parts: ['pin-cuff'] },
+  { key: 'pin-nail', arr: 'cabineo', group: 'movable', brand: 'Generic', name: 'Shelf pin with nail',
+    note: 'Plastic shelf support nailed into the side panel (Ø1 nail, 12 mm in): a Ø1.5 × 12 pilot hole is drilled; the nail is 4 mm below the shelf (measured on the DWG model).',
+    holes: [['aFace', -4, 1.5, 12, true]], parts: ['pin-nail'] },
+  { key: 'pin-peg', arr: 'cabineo', group: 'movable', brand: 'Generic', name: 'Shelf pin with locating peg',
+    note: 'Locking shelf support: Ø5 × 9 shank (hole centre 2.5 mm below the shelf), a Ø5 peg 6.5 mm up into a Ø5 × 7 hole in the shelf underside, 11 mm from the side panel, and a tab down the side panel. Measured on the DWG model, which was drawn upside down — read as peg up into the shelf.',
+    holes: [['aFace', -2.5, 5, 10, true], ['bFace', 11, 5, 7]], parts: ['pin-peg'] },
+  { key: 'pin-seat', arr: 'cabineo', group: 'movable', brand: 'Generic', name: 'Shelf pin with seat',
+    note: 'Shelf support with a flat 13 × 11 × 1.5 plate on top: the plate sits in a 1.5 mm pocket milled into the shelf underside (the shelf lies flush on it); Ø5 × 9 shank, hole centre 4 mm below the shelf. Measured on the DWG model.',
+    holes: [['aFace', -4, 5, 10, true]], ops: [catPoly([[-1, 6.75], [11.5, 6.75], [11.5, 0]], 1.5)], parts: ['pin-seat'] },
 ];
 /** Hazır markalar (liste süzgeci); markasız kayıt = kullanıcının kendi bağlayıcısı. */
 export const CONNECTOR_BRANDS: string[] = [...new Set(CONN_CATALOG.map(c => c.brand))];
@@ -1739,7 +1845,7 @@ const ARR = { minifix: parseArr(ARR_MINIFIX), cabineo: parseArr(ARR_CABINEO) };
 const arrSection = (file: keyof typeof ARR, name: string) => ARR[file].find(s => s.name === name)!;
 /** Katalog setleri: bağlayıcı başına bir set + kavelalı iki set (Minifix + kavela · vida + kavela). */
 function catalogSets(): ConnectorLayoutSet[] {
-  const own = CONN_CATALOG.map((c, i): ConnectorLayoutSet => ({ id: catSetId(c.key), name: c.name, group: 'fixed', createdAt: Date.now() + i,
+  const own = CONN_CATALOG.map((c, i): ConnectorLayoutSet => ({ id: catSetId(c.key), name: c.name, group: c.group ?? 'fixed', createdAt: Date.now() + i, ...(c.def ? { isDefault: true } : {}),
     lines: arrLines([{ connectorId: catConnId(c.key), section: c.arr === 'minifix' ? arrSection('minifix', 'MINIFIX') : arrSection('cabineo', 'CABINEO') }]) }));
   const dowel = { connectorId: catConnId('dowel-8x30'), section: arrSection('minifix', 'DOWEL') };
   const combo = (key: string, name: string, conn: string, k: number): ConnectorLayoutSet => ({ id: catSetId(key), name, group: 'fixed', createdAt: Date.now() + own.length + k,
@@ -1773,7 +1879,7 @@ async function ensureCatModel(m: string): Promise<string | null> {
     return (await importAccessoryFile(file, 'mm', 'z', m.startsWith('cyl:') ? m.slice(4).replace('x', ' × ') : m, id)).id;
   } catch (err) { console.warn('[YAGO][BAĞLAYICI] katalog modeli eklenemedi:', m, err); return null; }
 }
-const CONN_CATALOG_KEY = 'yago.connectors.catalog', CONN_CATALOG_V = 2;
+const CONN_CATALOG_KEY = 'yago.connectors.catalog', CONN_CATALOG_V = 4;
 /** Hazır bağlayıcılar + setleri. Sürüm değişmedikçe bir şey yapmaz. Bütün modeller eklenebildiyse sürüm yazılır (paket okunamadıysa yeniden denenir). */
 export async function seedCatalogConnectors(): Promise<void> {
   let mark: { v?: number; ids?: string[] } = {};
@@ -1804,9 +1910,11 @@ export async function seedCatalogConnectors(): Promise<void> {
   let sets = [...useAppStore.getState().connectorLayouts], changed = false;
   for (const set of catalogSets()) {
     const at = sets.findIndex(x => x.id === set.id);
-    if (at >= 0) { if (!sets[at].updatedAt) { sets[at] = { ...set, createdAt: sets[at].createdAt, ...(sets[at].isDefault ? { isDefault: true } : {}) }; changed = true; } continue; }
+    if (at >= 0) { if (!sets[at].updatedAt) { sets[at] = { ...set, createdAt: sets[at].createdAt, isDefault: sets[at].isDefault ? true : undefined }; changed = true; } continue; }
     if (seen.has(set.id)) continue;
-    sets.push(set); seen.add(set.id); changed = true;
+    // Varsayılan işaretli katalog seti: grupta başka yıldızlı set varsa işaretsiz gelir (kullanıcının seçimi ezilmez).
+    const taken = set.isDefault && sets.some(x => x.isDefault && setGroupOf(x) === setGroupOf(set));
+    sets.push(taken ? { ...set, isDefault: undefined } : set); seen.add(set.id); changed = true;
   }
   // Katalogdan çıkan kavelalar: dokunulmamış + başka sette kullanılmayan bağlayıcı ve kendi seti (panelde elle seçilmemişse) silinir.
   for (const key of CAT_RETIRED) {

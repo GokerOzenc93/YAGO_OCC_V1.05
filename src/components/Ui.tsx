@@ -275,7 +275,7 @@ export function useEscapeOwner(key: string, active: boolean): void {
 }
 
 export const SidebarRail: React.FC<{ activeTab: SidebarTab; hasShape: boolean }> = ({ activeTab, hasShape }) => {
-  const s = useStoreFields('showFaceRoles', 'setShowFaceRoles', 'accessoryCategory', 'setAccessoryCategory', 'raycastMode', 'setRaycastMode', 'volumePickMode', 'setVolumePickMode', 'volumePickGroupId', 'doorPickMode',
+  const s = useStoreFields('showFaceRoles', 'setShowFaceRoles', 'accessoryCategory', 'setAccessoryCategory', 'raycastMode', 'setRaycastMode', 'volumePickMode', 'setVolumePickMode', 'volumePickGroupId', 'volumePickAdjustable', 'doorPickMode',
     'setDoorPickMode', 'backPickMode', 'setBackPickMode', 'plinthPickMode', 'setPlinthPickMode', 'quickBodyMode', 'setQuickBodyMode',
     'selectedShapeId', 'shapes', 'virtualFaces');
   const sel = shapeById(s.selectedShapeId, s.shapes);
@@ -288,14 +288,17 @@ export const SidebarRail: React.FC<{ activeTab: SidebarTab; hasShape: boolean }>
       title: 'Show the role of every face on the body (front, rear, left, right, top, bottom, column / beam) — click a label in the 3D view to change it. Panel edges, edge banding and connectors follow these roles' },
     { key: 'param', group: 'Data', label: 'Param', icon: 'param-add', title: 'Add a custom parameter', onClick: () => railActions.addCustomParameter?.() },
   ];
-  const vp = (m: 'shelf' | 'divider') => s.volumePickMode === m && !s.volumePickGroupId;
-  const volume = (m: 'shelf' | 'divider') => ({ active: vp(m), onClick: () => s.setVolumePickMode(vp(m) ? null : m) });
+  // Raf aracı ikiye ayrıldı (Goker, 12 Ara 2026): Shelf = sabit raflar · Adjustable shelf = hareketli raf (pim deliği sırası şeritte).
+  const vp = (m: 'shelf' | 'divider', adj = false) => s.volumePickMode === m && !s.volumePickGroupId && s.volumePickAdjustable === adj;
+  const volume = (m: 'shelf' | 'divider', adj = false) => ({ active: vp(m, adj), onClick: () => s.setVolumePickMode(vp(m, adj) ? null : m, null, adj) });
   const panels: RailSpec[] = [
     { key: 'body', group: 'Carcass', label: 'Body', icon: 'body', ...toggle(s.quickBodyMode, s.setQuickBodyMode), disabled: bodyPlaced,
       title: bodyPlaced ? 'Body panels are already placed — open the Body row at the top of the list to revise them, or delete them to place again'
         : 'Quick body: corner joints, base (plain / legs / plinth) and back panel placed in one step' },
     { key: 'panel', label: 'Panel', icon: 'panel', title: 'Body panel: click a body face in the 3D view', ...toggle(s.raycastMode, s.setRaycastMode) },
-    { key: 'shelf', group: 'Interior', label: 'Shelf', icon: 'shelf', title: 'Click inside a cavity in the 3D view', ...volume('shelf') },
+    { key: 'shelf', group: 'Interior', label: 'Shelf', icon: 'shelf', title: 'Fixed shelf: click inside a cavity in the 3D view', ...volume('shelf') },
+    { key: 'shelf-adj', label: 'Adjustable\nshelf', icon: 'shelf-adj', ...volume('shelf', true),
+      title: 'Adjustable shelf: click inside a cavity — it rests on shelf pins (Movable connectors); choose the extra pin holes above / below on the left' },
     { key: 'divider', label: 'Divider', icon: 'divider', title: 'Click inside a cavity in the 3D view', ...volume('divider') },
     // "Door" değil: aynı araç çekmece kapaklarını ve boş bölmeleri de yerleştirir (Goker, 10 Ara 2026)
     { key: 'door', group: 'Covers', label: 'Doors &\ndrawers', icon: 'door', ...toggle(s.doorPickMode, s.setDoorPickMode),
@@ -354,7 +357,7 @@ export type IconName =
   | 'draw-stretchy' | 'draw-trim' | 'edge-band' | 'exit' | 'export' | 'eye' | 'face-roles' | 'file-new' | 'float' | 'fullscreen' | 'grid' | 'grip' | 'help' | 'import'
   | 'hinge' | 'hinge-set' | 'layers' | 'layout' | 'legs' | 'light' | 'material' | 'monitor' | 'move' | 'move-p2p' | 'open' | 'ortho' | 'outlines' | 'panel'
   | 'param-add' | 'params' | 'paste' | 'pin' | 'plinth' | 'polar' | 'redo' | 'report' | 'rotate' | 'ruler' | 'save' | 'save-as' | 'scale' | 'search'
-  | 'select' | 'select-body' | 'select-panel' | 'settings' | 'shelf' | 'snap' | 'snap-center' | 'snap-endpoint' | 'snap-intersection'
+  | 'select' | 'select-body' | 'select-panel' | 'settings' | 'shelf' | 'shelf-adj' | 'snap' | 'snap-center' | 'snap-endpoint' | 'snap-intersection'
   | 'snap-midpoint' | 'snap-nearest' | 'snap-perpendicular' | 'snap-quadrant' | 'snap-tangent' | 'undo' | 'unpin'
   | 'view-solid' | 'view-wireframe' | 'view-xray' | 'window';
 const ICON_FILES = import.meta.glob('../icons/*.svg', { query: '?raw', import: 'default', eager: true }) as Record<string, string>;
@@ -581,7 +584,7 @@ function GuideStatus({ g }: { g: SceneToolStatus }) {
 const gk = (k: string, t: string) => ({ k, t });
 /** Yerleştirme / düzenleme kiplerinin yönergesi (depodan türetilir). Sahne araçları kendi yönergesini yayınlar; o varsa bu çalışmaz. */
 function useModeGuide(): SceneToolStatus | null {
-  const s = useStoreFields('selectedShapeId', 'raycastMode', 'raycastPendingVf', 'volumePickMode', 'volumePickGroupId', 'volumePickCandidates', 'volumePickIndex',
+  const s = useStoreFields('selectedShapeId', 'raycastMode', 'raycastPendingVf', 'volumePickMode', 'volumePickGroupId', 'volumePickAdjustable', 'volumePickCandidates', 'volumePickIndex',
     'doorPickMode', 'doorPickCandidates', 'doorPickIndex', 'backPickMode', 'backPickCandidates', 'backPickIndex', 'plinthPickMode', 'plinthPickCandidates',
     'plinthPickIndex', 'quickBodyMode', 'drawerFit', 'hingeFit');
   const exit = [gk('Esc', 'exit')];
@@ -598,7 +601,7 @@ function useModeGuide(): SceneToolStatus | null {
         keys: [gk('Click again', 'next region'), gk('Right-click', 'place'), ...exit] }
     : { label: 'Panel', type: null, steps: ['Face', 'Place'], step: 0, text: 'Click a body face — the panel fills it', keys: exit };
   if (s.volumePickMode) {
-    const reloc = !!s.volumePickGroupId, kind = s.volumePickMode === 'shelf' ? 'Shelf' : 'Divider';
+    const reloc = !!s.volumePickGroupId, kind = s.volumePickMode === 'shelf' ? (s.volumePickAdjustable ? 'Adjustable shelf' : 'Shelf') : 'Divider';
     return pick(reloc ? 'Relocate' : kind, 'Volume', reloc ? 'Click the new volume for the group' : `Click inside a volume of the body — the ${kind.toLowerCase()} goes there`,
       s.volumePickCandidates.length, s.volumePickIndex, reloc ? 'relocate' : 'place');
   }

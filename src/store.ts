@@ -350,8 +350,15 @@ export interface PanelGroup {
   connectorSets?: Partial<Record<ConnectorGroup, string | null>>;
   /** Üyelerin delik yüzü (bkz. VirtualFace.connectorFlip). */
   connectorFlip?: boolean;
+  /** HAREKETLİ RAF: yan paneldeki pim deliği sırası (yalnız tipi hareketli raf olan grupta; yoksa sıra yok — yalnız rafın kendi pim deliği). */
+  pinRow?: PinRow;
   createdAt: number;
 }
+/** HAREKETLİ RAF PİM SIRASI (Goker, 12 Ara 2026): rafın pim deliğinin üstüne / altına ek delikler.
+ *  'count' = her rafın kendi deliğinden yukarı `up`, aşağı `down` delik, `pitch` aralıkla ·
+ *  'span' = hacmin altından `bottom`, üstünden `top` pay bırakılıp arası `pitch` aralıkla delinir; raflar YALNIZ bu deliklere oturur. */
+export interface PinRow { mode: 'count' | 'span'; up: number; down: number; pitch: number; top: number; bottom: number }
+export const DEFAULT_PIN_ROW: PinRow = { mode: 'count', up: 2, down: 2, pitch: 32, top: 64, bottom: 64 };
 
 /* ───────── HIZLI GÖVDE (PanelGroupService › hızlı gövde) ───────── */
 /** Taban tipi: düz (yere oturur) / ayaklı (paneller ayak kadar yukarıda) / bazalı (yanlar yere iner, alt panel baza kadar yukarıda). */
@@ -1024,8 +1031,12 @@ export interface AppState {
   /** Grup seçimi = "tüm panelleri seç" (satır seçimiyle karşılıklı dışlayıcı). */
   selectedPanelGroupId: string | null; setSelectedPanelGroupId: (id: string | null) => void;
   /** Hacim seçme modu. groupId verilirse yeniden seçim: hacmi yalnız sırada gruptan önce gelen paneller sınırlar. */
-  volumePickMode: 'shelf' | 'divider' | null; setVolumePickMode: (m: 'shelf' | 'divider' | null, groupId?: string | null) => void;
+  volumePickMode: 'shelf' | 'divider' | null; setVolumePickMode: (m: 'shelf' | 'divider' | null, groupId?: string | null, adjustable?: boolean) => void;
   volumePickGroupId: string | null;
+  /** Raf aracı HAREKETLİ RAF olarak açık (raydaki "Adjustable shelf"): roller hareketli raflar, şeritte pim sırası. */
+  volumePickAdjustable: boolean;
+  /** Yerleştirilecek hareketli rafın pim sırası (son kullanılan kalır). */
+  placementPinRow: PinRow; setPlacementPinRow: (r: Partial<PinRow>) => void;
   volumePickCandidates: CavityPick[]; volumePickIndex: number;
   setVolumePick: (c: CavityPick[], i: number) => void;
   /** VF'leri verilen VF'nin hemen ARKASINA ekler (grup üyeleri bitişik kalsın). */
@@ -1249,7 +1260,7 @@ const patchById = <T extends { id: string }>(list: T[], id: string, u: Partial<T
 /** Seçme/yerleştirme modları karşılıklı dışlayıcı: biri açılınca diğerleri adaylarıyla birlikte kapanır. */
 const pickModesOff = () => ({
   raycastMode: false, raycastPendingVf: null, placementName: '', placementPanelType: null, placementConnectorSets: {}, quickBodyMode: false,
-  volumePickMode: null, volumePickGroupId: null, volumePickCandidates: [], volumePickIndex: 0,
+  volumePickMode: null, volumePickGroupId: null, volumePickCandidates: [], volumePickIndex: 0, volumePickAdjustable: false,
   doorPickMode: false, doorPickCandidates: [], doorPickIndex: 0,
   backPickMode: false, backPickCandidates: [], backPickIndex: 0,
   plinthPickMode: false, plinthPickCandidates: [], plinthPickIndex: 0,
@@ -1387,11 +1398,12 @@ export const useAppStore = create<AppState>((set, get) => ({
   selectedPanelGroupId: null,
   setSelectedPanelGroupId: (id) => set({ ...(id ? NO_GROUP_SEL : {}), selectedPanelGroupId: id }),
   volumePickMode: null,
-  setVolumePickMode: (m, groupId = null) => set({
+  setVolumePickMode: (m, groupId = null, adjustable = false) => set({
     ...(m ? pickModesOff() : {}),
-    volumePickMode: m, volumePickGroupId: m ? groupId : null, volumePickCandidates: [], volumePickIndex: 0,
+    volumePickMode: m, volumePickGroupId: m ? groupId : null, volumePickCandidates: [], volumePickIndex: 0, volumePickAdjustable: !!m && m === 'shelf' && adjustable,
   }),
-  volumePickGroupId: null,
+  volumePickGroupId: null, volumePickAdjustable: false,
+  placementPinRow: DEFAULT_PIN_ROW, setPlacementPinRow: (r) => set(s => ({ placementPinRow: { ...s.placementPinRow, ...r } })),
   volumePickCandidates: [], volumePickIndex: 0,
   setVolumePick: (c, i) => set({ volumePickCandidates: c, volumePickIndex: i }),
   insertVirtualFacesAfter: (afterId, vfs) => set((s) => {

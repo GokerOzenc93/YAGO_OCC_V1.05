@@ -8,7 +8,7 @@ import {
 } from './Geometry';
 import {
   type CavityBox, type Shape, type VirtualFace, panelOfVf, type GapSpec, useAppStore, type PanelGroup, type CavityPick, type CavityStep, shapeById,
-  requestRebuild, type RefFacePick, type CornerKey, type QuickBodyConfig, type JoinPass, type BodyLegs, childPanelsOf, type QuickBodyPart, type QuickBodyPartBase,
+  requestRebuild, type PinRow, DEFAULT_PIN_ROW, type RefFacePick, type CornerKey, type QuickBodyConfig, type JoinPass, type BodyLegs, childPanelsOf, type QuickBodyPart, type QuickBodyPartBase,
   type QuickBodyRails, type RailSpec, type RailBackRel, railsOf, type PanelEdgeDir, PANEL_EDGE_DIRS, panelEdgeOf, type QuickBackRefKey, type BackGroup,
   type RailStripSpec, type RailExt, type RailExtTarget, type QuickBand, type QuickEdge, type PanelTypeId, DEFAULT_QUICK_BODY, DEFAULT_RAILS, cornerOf,
 } from '../store';
@@ -17,7 +17,7 @@ import {
   deleteBackGroupWithMembers,
 } from './BackService';
 import { doorJointForBond, moveDoorJointTo, isDoorPanel } from './DoorService';
-import { liveType, panelNameOf, panelTypeLabel, surfaceRuleOf } from './ConnectorService';
+import { groupPinDrop, isAdjustableShelfType, liveType, panelNameOf, panelTypeLabel, pinRowLevels, pinRowOf, refreshConnectorBodies, surfaceRuleOf } from './ConnectorService';
 import {
   type BodyFace, type PlinthLegs, axisDirOfNormal, bodyFaceAt, bodyFaces, bodyFacesByRole, bodyFacesByRoleAll, bodyFrontAxis, plinthLegBoxes, plinthLegsOf,
   plinthSetsOf, removeQuickBodyPlinth, syncQuickBodyPlinth, setBodyFaceRole, setBodyFrontAxis,
@@ -2179,7 +2179,13 @@ function solveGroup(group: PanelGroup, parent: Shape, panels: Shape[], groups: P
       if (gm >= -0.05) gaps = applyGapEditProportional(gaps, m, Math.max(0, gm), L, group.count, ts, { force: true });
     }
   }
-  const starts = panelStarts(cavity, group.axis, groupFacing(group), gaps, ts);
+  let starts = panelStarts(cavity, group.axis, groupFacing(group), gaps, ts);
+  // HAREKETLİ RAF · tam sıra: raflar yalnız sıradaki deliklere oturur (rafın altı = delik merkezi + pimin düşüşü); boşluklar oturan yerden yazılır.
+  const row = pinRowOf(group);
+  if (row?.mode === 'span' && group.axis === 1 && minOk) {
+    const snap = snapStartsToPinRow(starts, ts, cavity, pinRowLevels(row, cavity), groupPinDrop(group));
+    if (snap) { starts = snap; gaps = gapsFromStarts(starts, ts, cavity, group.axis, groupFacing(group), gaps); }
+  }
   const vfsNow = memberCuts.length ? useAppStore.getState().virtualFaces : [];
   const sections = starts.map((s, i) => {
     if (!minOk) return null;
@@ -2194,6 +2200,39 @@ function solveGroup(group: PanelGroup, parent: Shape, panels: Shape[], groups: P
     return clipped.length >= 3 ? clipped : poly;
   });
   return { cavity, region, gaps, starts, sections, seed, cavityResolved };
+}
+
+/** Raf başlangıçlarını (alt yüz) pim sırasına oturtur: alttan yukarı sırayla, her raf bir öncekinin üstünden aşağı inmeden en yakın deliğe.
+ *  Hiçbir delik sığmıyorsa o raf olduğu yerde kalır. Değişen yoksa null. */
+function snapStartsToPinRow(starts: number[], ts: number[], cav: CavityBox, levels: number[], drop: number): number[] | null {
+  if (!levels.length) return null;
+  const order = starts.map((_, i) => i).sort((a, b) => starts[a] - starts[b]), out = starts.slice();
+  let floor = cav.min[1], moved = false;
+  for (const i of order) {
+    const t = ts[i] ?? ts[ts.length - 1] ?? 0;
+    const ok = levels.map(y => y + drop).filter(b => b >= floor - 0.05 && b + t <= cav.max[1] + 0.05);
+    if (ok.length) {
+      const b = ok.reduce((x, y) => (Math.abs(y - starts[i]) < Math.abs(x - starts[i]) ? y : x));
+      if (Math.abs(b - starts[i]) > 0.05) moved = true;
+      out[i] = r1(b);
+    }
+    floor = out[i] + t;
+  }
+  return moved ? out : null;
+}
+/** Başlangıçlardan boşluklar (sayım tıklanan taraftan, bkz. panelStarts); kilit / girilmiş işaretleri korunur. */
+function gapsFromStarts(starts: number[], ts: number[], cav: CavityBox, axis: number, facing: 1 | -1, prev: GapSpec[]): GapSpec[] {
+  const n = starts.length, t = (i: number) => ts[i] ?? ts[ts.length - 1] ?? 0, vals: number[] = [];
+  if (facing > 0) {
+    vals.push(starts[0] - cav.min[axis]);
+    for (let i = 1; i < n; i++) vals.push(starts[i] - (starts[i - 1] + t(i - 1)));
+    vals.push(cav.max[axis] - (starts[n - 1] + t(n - 1)));
+  } else {
+    vals.push(cav.max[axis] - (starts[0] + t(0)));
+    for (let i = 1; i < n; i++) vals.push(starts[i - 1] - (starts[i] + t(i)));
+    vals.push(starts[n - 1] - cav.min[axis]);
+  }
+  return vals.map((v, i) => ({ ...(prev[i] ?? { locked: false }), value: r1(v) }));
 }
 
 /** Yalnız geometri alanları yazılır; kullanıcı alanlarına dokunulmaz. */
@@ -2348,8 +2387,13 @@ export function confirmVolumePick(shapeId: string, kind: PanelGroup['kind'], pic
   const gid = st.volumePickGroupId;
   if (gid) void relocatePanelGroup(gid, pick);
   // Şeritte seçilen tip (yalnız varsayılandan farklıysa dolu; araç değişince sıfırlanır) gruba yazılır.
+  // Hareketli raf aracı: rol hareketli raf (şeritte seçilen kopya ya da kendisi) + şeritteki pim sırası; düz raf aracı hareketli rol vermez.
+  else if (kind === 'shelf' && st.volumePickAdjustable) createPanelGroupFromCavity(shapeId, kind, pick, st.placementName, {
+    panelType: st.placementPanelType && isAdjustableShelfType(st.placementPanelType) ? st.placementPanelType : 'adjustableShelf', pinRow: { ...st.placementPinRow },
+    ...(Object.keys(st.placementConnectorSets).length ? { connectorSets: { ...st.placementConnectorSets } } : {}),
+  });
   else createPanelGroupFromCavity(shapeId, kind, pick, st.placementName, {
-    ...(st.placementPanelType ? { panelType: st.placementPanelType } : {}),
+    ...(st.placementPanelType ? { panelType: st.placementPanelType } : kind === 'shelf' && isAdjustableShelfType(surfaceRuleOf('shelf').def) ? { panelType: 'fixedShelf' } : {}),
     ...(Object.keys(st.placementConnectorSets).length ? { connectorSets: { ...st.placementConnectorSets } } : {}),
   });
   st.setVolumePickMode(null);
@@ -2419,6 +2463,16 @@ function writeGroupGaps(group: PanelGroup, gaps: GapSpec[], extra: Partial<Panel
   const sol = solveFromStore(next) || fallbackSolution(next, gaps, group.count, anchorPoint(group, group.cavity));
   patchMemberVfs(st, group, next, sol);
   st.updatePanelGroup(group.id, { ...extra, gaps: sol.gaps });
+}
+
+/** HAREKETLİ RAF pim sırası (grup kartı): kayıt yazılır, raflar yeniden çözülür (tam sırada deliklere oturur), delikler yeniden kesilir. */
+export async function setGroupPinRow(groupId: string, patch: Partial<PinRow>): Promise<void> {
+  const group = groupById(groupId);
+  if (!group) return;
+  const pinRow: PinRow = { ...(group.pinRow ?? DEFAULT_PIN_ROW), ...patch };
+  writeGroupGaps(group, group.gaps, { pinRow });
+  refreshConnectorBodies(group.shapeId);
+  await requestRebuild(group.shapeId);
 }
 
 /** Üye kalınlığı sınırı: en az 1 mm, diğer üyeler ve her boşluğa 1 mm kalacak kadar. */
