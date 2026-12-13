@@ -2409,6 +2409,22 @@ export async function relocatePanelGroup(groupId: string, pick: CavityPick): Pro
   await requestRebuild(group.shapeId);
   return true;
 }
+/** Grubu YERİNDE yeni hacme ve ayara taşır — ad, sıra, üye VF / panel kimlikleri korunur; üretimi çağıran ister (toplu revizyon: birkaç grup
+ *  değişir, TEK üretim). `patch` boşlukları / hacim adımlarını / kalınlığı verir; boşluklar verildiği gibi yazılır (çözüm o an eski komşularla
+ *  yapılmış olabilir — üretim sırasında yeniden çözülür). */
+export function retargetPanelGroup(groupId: string, pick: CavityPick, patch: Partial<PanelGroup>): boolean {
+  const st = useAppStore.getState(), group = groupById(groupId), parent = group ? shapeById(group.shapeId, st.shapes) : null, body = parent ? bodyLocalBox(parent) : null;
+  if (!group || !parent || !body) return false;
+  const full: Partial<PanelGroup> = {
+    axis: pick.axis, facing: pick.facing, arrow: pick.arrow ? { ...pick.arrow } : { axis: pick.axis, facing: pick.facing }, anchorFrac: fracInCavity(body, pick.seed, true),
+    cavity: cloneBox(pick.bbox), region: pick.boxes.map(cloneBox), boxMode: true, boxFrac: boxFracOf(body, pick.bbox), doorBond: undefined, ...patch,
+  };
+  const next: PanelGroup = { ...group, ...full };
+  const sol = solveFromStore(next) || fallbackSolution(next, next.gaps, group.count, pick.seed);
+  patchMemberVfs(st, group, next, sol);
+  st.updatePanelGroup(groupId, full);
+  return true;
+}
 /** Grubun "yüzeyin şeklini al" anahtarı: bütün üyeler komşu panellerin çizimle açılan boşluklarına uzar / uzamaz (yeni üyeler de). */
 export async function setGroupFitShape(groupId: string, on: boolean): Promise<void> {
   const st = useAppStore.getState(), group = groupById(groupId);

@@ -956,7 +956,8 @@ function useModeGuide(): SceneToolStatus | null {
         text: 'Right-click to place',
         keys: [gk('Click again', 'next region'), gk('Right-click', 'place'), ...exit] }
     : { label: 'Panel', type: null, steps: ['Face', 'Place'], step: 0, text: 'Click a body face', keys: exit };
-  if (s.bayDraft) return { label: 'Inner drawers', type: null, steps: ['Volume', 'Options', 'Place'], step: 1, text: 'Choose the options, then Place', keys: [gk('Enter', 'place'), ...exit] };
+  if (s.bayDraft) return { label: 'Inner drawers', type: null, steps: ['Volume', 'Options', 'Place'], step: 1, text: s.bayDraft.editOf ? 'Change the options · sizes on the drawing · Update revises only the changed panels' : 'Rail and box first · sizes on the drawing · then Place',
+    keys: [gk('Enter', s.bayDraft.editOf ? 'update' : 'place'), ...exit] };
   if (s.volumePickMode && s.volumePickBay) return pick('Inner drawers', 'Volume', 'Click the volume behind the door', s.volumePickCandidates.length, s.volumePickIndex, 'continue');
   if (s.volumePickMode) {
     const reloc = !!s.volumePickGroupId, kind = s.volumePickMode === 'shelf' ? (s.volumePickAdjustable ? 'Adjustable shelf' : 'Shelf') : 'Divider';

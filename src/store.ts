@@ -193,7 +193,10 @@ export interface DoorGroup {
   hinges?: Record<string, DoorHingeSpec>;
   /** İÇ ÇEKMECE BÖLMESİ (DrawerService.placeDrawerBay): bu grup bölmenin çekmece önleridir (klapa); ayar + bölmeyi kuran parça grupları
    *  (dikme / kapama / ilave kabin panelleri) + hacmin çıpası (yeniden kurulumda aynı hacim bulunur). */
-  bay?: { config: DrawerBayConfig; partGroupIds: string[]; seed: [number, number, number]; arrow: { axis: 0 | 1 | 2; facing: 1 | -1 }; axis: 0 | 1 | 2; /** seçilen hacmin kutusu (gövde-yerel) */ box: CavityBox };
+  bay?: { config: DrawerBayConfig; partGroupIds: string[]; seed: [number, number, number]; arrow: { axis: 0 | 1 | 2; facing: 1 | -1 }; axis: 0 | 1 | 2; /** seçilen hacmin kutusu (gövde-yerel) */ box: CavityBox;
+    /** PARÇA ANAHTARI → grup (yerinde revizyon: aynı anahtarın satırı / paneli korunur, yalnız ölçüsü değişir) · anahtar → son kurulan kutu
+     *  [x0, x1, y0, y1, z0, z1] (hacmin ölçüsünde; sihirbazın "ne değişti" listesi bununla karşılaştırır). Eski kayıtlarda yok → tam yeniden kurulum. */
+    partIds?: Record<string, string>; partBoxes?: Record<string, number[]> };
   name?: string;
   createdAt: number;
 }
