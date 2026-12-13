@@ -1044,8 +1044,11 @@ export function clipHalfPlane(poly: Point2D[], A: number, B: number, C: number):
   return out;
 }
 export const polyArea = (p: Point2D[]) => signedArea2(p) / 2;
-/** Kapak açılış işareti (DIN/AWI) noktaları [kulp köşesi, tepe, kulp köşesi]: menteşe kenarı = dış normali `hinge` yönüne en çok bakan
- *  (eşitlikte en uzun) kenar, kulp kenarı karşısı; tepe menteşe kenarının ortasından `ins` içeride. Şema ve 3B işaret aynı kuralı okur. */
+/** AÇILIŞ İŞARETİNİN SİVRİ UCU nerede (Goker, 13 Ara 2026: eski "uç menteşede" sektör alışkanlığına TERS bulundu): 'handle' = uç KULP
+ *  kenarında, açık ağız menteşe kenarında (menteşe noktaları da orada durur) · 'hinge' = eski kural. Şema, tip kartları ve 3B işaret bunu okur. */
+export const SWING_APEX: 'handle' | 'hinge' = 'handle';
+/** Kapak açılış işareti noktaları [köşe, tepe, köşe]: menteşe kenarı = dış normali `hinge` yönüne en çok bakan (eşitlikte en uzun) kenar, kulp
+ *  kenarı karşısı; tepe SWING_APEX kenarının ortasından `ins` içeride, köşeler karşı kenarın uçları. Şema ve 3B işaret aynı kuralı okur. */
 export function swingPoints(pts: Point2D[], hinge: Point2D, ins: number, minLen = 0): [Point2D, Point2D, Point2D] | null {
   if (pts.length < 3) return null;
   const c = { x: pts.reduce((a, q) => a + q.x, 0) / pts.length, y: pts.reduce((a, q) => a + q.y, 0) / pts.length };
@@ -1062,7 +1065,8 @@ export function swingPoints(pts: Point2D[], hinge: Point2D, ins: number, minLen 
     const top = Math.max(...sc.map(x => x.dot));
     return sc.filter(x => x.dot > top - 0.15).sort((p, q) => q.e.len - p.e.len)[0].e;
   };
-  const he = pick(hinge), pe = pick({ x: -hinge.x, y: -hinge.y });
+  const apexDir = SWING_APEX === 'handle' ? { x: -hinge.x, y: -hinge.y } : hinge;
+  const he = pick(apexDir), pe = pick({ x: -apexDir.x, y: -apexDir.y });   // he = tepenin durduğu kenar · pe = açık ağzın kenarı
   if (!he || !pe) return null;
   const inward = (q: Point2D) => {
     const dx = c.x - q.x, dy = c.y - q.y, l = Math.hypot(dx, dy) || 1;

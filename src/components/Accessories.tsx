@@ -50,7 +50,7 @@ import {
   setDrawerSlotThickness, setDrawerType, type DrawerPartTool, activeDrawerTool, toggleDrawerTool,
   drawerBottomEdges, drawerBottomGrooved, drawerBoxDepthOf, drawerDoorDepth, setDrawerBottomRel, setDrawerDoor, isDrawerOverlayStep,
   RAIL_TYPE_LABEL, RAIL_TYPE_SUB, applyDrawerFix, railBrandOf, searchFold, deleteDrawerRail, setDefaultDrawerRail, drawerSideScene, duplicateDrawerRail, setFitBoxRise, setFitBoxHeight, setFitMaxLength, pickFitBox, discardDrawerFit,
-  drawerSamplesNeeded, ensureDrawerSamples, setFitPicks, fitAnchor, fitFrontsOf, fitPlanOf, pickDrawerFront, solveDrawerUnit,
+  drawerSamplesNeeded, ensureDrawerSamples, setFitPicks, fitAnchor, fitFrontsOf, fitPlanOf, pickDrawerFront, solveDrawerUnit, toggleFitInner, fitInnerState, innerRailFor,
   newDrawerRail, newRailHole, newRailSize, nextRailHole, normalizeRail, pickFitRail, placeDrawers, railSummary,
   railWithType, saveDrawerRail, solveDrawerFit,
   type RailPt, type RailSectionPart, RAIL_METAL_SEAT, RAIL_METAL_SIDE_H, railSeated, RAIL_SHEET, railFixedBoxH, railSideY0, railDoorHoles, railThin, railExtras, railPartSpan, railCarrierX, railHoleOn, railHolesFor, railPartGeometry, railRuleOn, railSection,
@@ -770,7 +770,7 @@ type CabBase = 'plinth' | 'legs';
 /** SİHİRBAZ SAYFASI = bir örnek dolap. Sırayla: düz gövde · yatay kayıtlı · dikey kayıtlı · kolonlu · kirişli · kör köşe · köşe. Her sayfa yalnız
  *  KENDİ rollerini sorar (CAB_OWN); önceki sayfada tanımlanan roller sonrakilerde soluk durur, yeniden sorulmaz. Kolon / kiriş sayfasında
  *  çentik alan paneller (CAB_NOTCH) yalnız ÇENTİK kenarları için sorulur. */
-type CabTemplate = 'cabinet' | 'railsH' | 'railsV' | 'column' | 'beam' | 'blind' | 'corner' | 'drawer';
+type CabTemplate = 'cabinet' | 'railsH' | 'railsV' | 'column' | 'beam' | 'blind' | 'corner' | 'drawer' | 'bay';
 const CAB_PAGES: Array<{ key: CabTemplate; label: string; sub: string }> = [
   { key: 'cabinet', label: 'Standard cabinet', sub: 'Sides, top, bottom, shelves, divider and plinth' },
   { key: 'railsH', label: 'Traverses · horizontal', sub: 'Lying traverses instead of a full top / bottom panel' },
@@ -780,6 +780,7 @@ const CAB_PAGES: Array<{ key: CabTemplate; label: string; sub: string }> = [
   { key: 'blind', label: 'Blind corner', sub: 'Blind door, extra piece and inner extra piece' },
   { key: 'corner', label: 'Corner cabinet', sub: 'The corner post where the two backs meet' },
   { key: 'drawer', label: 'Drawer box', sub: 'Left and right side, front, back, bottom and the door of a drawer box' },
+  { key: 'bay', label: 'Inner drawers', sub: 'Upright, filler and the extra cabinet for drawers behind a hinged door' },
 ];
 /** Dolaptaki parçanın rolü (yerleşik rol; kopyalar tabanlarının parçasında gösterilir). */
 type CabKey = BasePanelTypeId;
@@ -936,6 +937,7 @@ const CAB_OWN: Record<CabTemplate, CabKey[]> = {
   column: ['columnSide', 'columnFront'], beam: ['beamFront', 'beamHoriz'],
   blind: ['blindDoor', 'filler', 'fillerInner'], corner: ['cornerPost'],
   drawer: ['drawerLeft', 'drawerRight', 'drawerFront', 'drawerBack', 'drawerBottom', 'drawerDoor'],
+  bay: ['bayUpright', 'bayFiller', 'bayFillerReturn', 'bayCabSide', 'bayCabTop', 'bayCabBottom'],
 };
 /** Sayfada ÇENTİK kenarları sorulan paneller (öteki kenarları daha önce tanımlı). */
 const CAB_NOTCH: Partial<Record<CabTemplate, CabKey[]>> = { column: ['fixedShelf', 'bottom', 'top'], beam: ['leftSide', 'rightSide', 'divider'] };
@@ -960,6 +962,25 @@ function cabSceneOf(template: CabTemplate, legs: boolean): CabScene {
         boxPart('drawerBack', [t, 0, 0], [w - t, h, t]), boxPart('drawerFront', [t, 0, d - t], [w - t, h, d]),
         boxPart('drawerBottom', [t - g, 12, t - g], [w - t + g, 20, d - t + g], { pale: true }),
         boxPart('drawerDoor', [-ov, -15, d], [w + ov, h + 30, d + dt]),
+      ],
+    };
+  }
+  if (template === 'bay') {
+    // İÇ ÇEKMECE BÖLMESİ (Assembly › Inner drawers): ortadan dikmeyle bölünmüş dolap — SOL gözde dikme + L kapama (düz parça + yan panele
+    // yaslı dönüş), SAĞ gözde ilave kabin (iki yan + üst + alt). Önler / çekmeceler çizilmez: kuralları kapak ve çekmece kasası sayfalarında.
+    const yB = PL + T, yU = H - T, xd = 441, g = 40, rc = 50, zf = D - rc, y0 = legs ? PL : 0, xa = xd + T + 30, xb = W - T - 30, yc = yU - 40;
+    return {
+      legs: legs ? four(W) : [], ghosts: [], center: mid, goal: cabGoal('bay', [W / 2 - 20, H / 2 - 10, D / 2 + 20], 2860),
+      parts: [
+        boxPart('leftSide', [0, y0, 0], [T, H, D]), boxPart('rightSide', [W - T, y0, 0], [W, H, D]),
+        boxPart('top', [T, H - T, 0], [W - T, H, D]), boxPart('bottom', [T, PL, 0], [W - T, PL + T, D]),
+        boxPart('back', [T, yB, 10], [W - T, yU, 18], { pale: true }), boxPart('divider', [xd, yB, 18], [xd + T, yU, D - 20]),
+        boxPart('bayUpright', [T + g, yB, 18], [T + g + T, yU, zf]),
+        boxPart('bayFiller', [T, yB, zf - T], [T + g, yU, zf]),
+        boxPart('bayFillerReturn', [T, yB, zf - T - 70], [T + T, yU, zf - T]),
+        boxPart('bayCabSide', [xa, yB, 18], [xa + T, yc, zf]), boxPart('bayCabSide', [xb - T, yB, 18], [xb, yc, zf], { id: 'bayCabSide#2' }),
+        boxPart('bayCabBottom', [xa + T, yB, 18], [xb - T, yB + T, zf]), boxPart('bayCabTop', [xa + T, yc - T, 18], [xb - T, yc, zf]),
+        ...plinthParts(legs),
       ],
     };
   }
@@ -5447,7 +5468,22 @@ function DrawerRailEditor({ draft, setDraft, onSave, onCancel, layers }: {
   const bar = (
     <div className={`shrink-0 p-1.5 bg-[#f7f4ef] border-b border-[#e6dfd5] ${wide ? '' : 'sticky top-0 z-30'}`} onClick={stop} data-rail-bar>
       <EditorBar kind="Drawer rail" name={draft.name} placeholder="Rail name" onName={v => patch({ name: v })} draft={draft} nameData="rail-name"
-        onSave={onSave} onDiscard={onCancel} canSave={draft.sizes.length > 0} saveTitle={draft.sizes.length ? 'Save this rail to the library and close' : 'Add at least one length first'} />
+        onSave={onSave} onDiscard={onCancel} canSave={draft.sizes.length > 0} saveTitle={draft.sizes.length ? 'Save this rail to the library and close' : 'Add at least one length first'}
+        extra={(() => {
+          // GİZLİ ÇEKMECE EŞİ: bu rayla yerleşmiş çekmecenin kapağının arkasına gizli (kiler) çekmece eklenince İLK gelen ray (çekmece panelindeki "Inner").
+          const all = useAppStore.getState().drawerRails.filter(r => r.id !== draft.id), auto = innerRailFor({ ...draft, innerRailId: null });
+          return (
+            <label className="flex items-center gap-2 min-w-0" data-rail-inner-mate
+              title={'Inner drawer rail — when a hidden (pantry) drawer is added behind a drawer on this rail, this rail comes first. "Auto" takes the inner-drawer rail of the same family.'}>
+              <span className="yago-label shrink-0 pl-0.5">Inner drawer rail</span>
+              <select value={draft.innerRailId ?? ''} onChange={e => patch({ innerRailId: e.target.value || null })}
+                className="min-w-0 flex-1 h-[26px] rounded-[7px] bg-white ring-1 ring-[#e3ddd4] px-1.5 text-[11.5px] text-stone-800 outline-none focus:ring-[#ea580c]">
+                <option value="">Auto{auto && auto.id !== draft.id ? ` — ${auto.name}` : ' — this rail'}</option>
+                {all.map(r => <option key={r.id} value={r.id}>{r.name}</option>)}
+              </select>
+            </label>
+          );
+        })()} />
     </div>
   );
   return (
@@ -5933,6 +5969,23 @@ function DrawerPanel({ fit, open, anchor }: { fit: DrawerFit; open: boolean; anc
                     searchHint="Search boxes…"
                     empty={!rail ? 'Choose the rail first' : <span data-fit-nobox>{drawerSampleBusy || drawerSamplesNeeded(st)
                       ? `Adding a sample ${rail.type === 'metal' ? 'metal ' : ''}box…` : `No ${railBoxType(rail.type)} box — save one under Accessories › Drawer box`}</span>} />
+                  {/* GİZLİ ÇEKMECE: seçili çekmece kapaklarının arkasına, ana çekmecenin üstüne kapağa bağlı olmayan ikinci çekmece ekler / kaldırır. */}
+                  {(() => {
+                    const inn = fitInnerState(fit), act = inn !== 'none';
+                    return (
+                      <button type="button" data-fit-inner={inn} aria-pressed={act} onClick={e => { stop(e); toggleFitInner(); }}
+                        title={act ? 'Inner (hidden) drawer behind this front — click to remove it' : 'Add an inner (hidden) drawer behind the same front: it sits above the drawer and is not fixed to the front. It comes with the inner-drawer rail of the chosen rail.'}
+                        className={`shrink-0 w-[62px] rounded-[9px] flex flex-col items-center justify-center gap-[3px] text-[10px] font-semibold leading-none transition-colors ${act ? 'bg-[#ffeddf] text-[#c2410c] ring-[1.5px] ring-[#ef8f50]' : 'bg-white text-stone-600 ring-1 ring-[#e3ddd4] hover:ring-[#ea580c] hover:text-[#c2410c]'}`}>
+                        <svg width="30" height="22" viewBox="0 0 30 22" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round" strokeLinecap="round" aria-hidden>
+                          <rect x="1.5" y="1.5" width="3" height="19" rx="0.8" fill="currentColor" fillOpacity="0.15" />
+                          <path d="M4.5 12.5h22v7h-22" />
+                          <path d="M9 4h17.5v6H9z" strokeDasharray={act ? undefined : '2.4 1.8'} fill={act ? 'currentColor' : 'none'} fillOpacity="0.18" />
+                          {!act && <path d="M17.7 5.2v3.6M15.9 7h3.6" strokeWidth="1.4" />}
+                        </svg>
+                        Inner
+                      </button>
+                    );
+                  })()}
                 </div>
               </>
             )}

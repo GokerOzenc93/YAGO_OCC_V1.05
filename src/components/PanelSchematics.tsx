@@ -5,7 +5,7 @@ import { LineSegmentsGeometry } from 'three/examples/jsm/lines/LineSegmentsGeome
 import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js';
 import { LineSegments2 } from 'three/examples/jsm/lines/LineSegments2.js';
 import {
-  round1, localBboxOf, axisDirToVec, largestFaceNormal, isFlatNormal, clipPolyToConvex, polyArea, getFacesAndGroups, swingPoints,
+  round1, localBboxOf, axisDirToVec, largestFaceNormal, isFlatNormal, clipPolyToConvex, polyArea, getFacesAndGroups, swingPoints, SWING_APEX,
 } from './Geometry';
 import { UI_FONT } from './Ui';
 import {
@@ -213,11 +213,12 @@ export function PillEditInput({ at, fs, value, onChange, onCommit, onCancel }: {
   );
 }
 
-/* Açılış işareti (DIN/AWI): kulp kenarının köşelerinden menteşe kenarının ortasına kesikli çizgi; sivri uç menteşe tarafı. */
+/* Açılış işareti: menteşe kenarının köşelerinden KULP kenarının ortasına kesikli çizgi; sivri uç kulp tarafı (Geometry.SWING_APEX). */
 export type Hinge = 'L' | 'R' | 'T' | 'B';
+const APEX_SIDE: Record<Hinge, Hinge> = SWING_APEX === 'handle' ? { L: 'R', R: 'L', T: 'B', B: 'T' } : { L: 'L', R: 'R', T: 'T', B: 'B' };
 const vPath = (...v: number[]) => { const s = v.map(n => n.toFixed(1)); return `M${s[0]},${s[1]} L${s[2]},${s[3]} L${s[4]},${s[5]}`; };
-export const swingPath = (x0: number, y0: number, x1: number, y1: number, h: Hinge) => {
-  const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+export const swingPath = (x0: number, y0: number, x1: number, y1: number, hinge: Hinge) => {
+  const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, h = APEX_SIDE[hinge];   // h = tepenin durduğu kenar
   return h === 'L' ? vPath(x1, y0, x0, cy, x1, y1) : h === 'R' ? vPath(x0, y0, x1, cy, x0, y1)
     : h === 'T' ? vPath(x0, y1, cx, y0, x1, y1) : vPath(x0, y0, cx, y1, x1, y0);
 };
@@ -302,17 +303,127 @@ export function DoorTypeArt({ type, height = 24 }: { type: DoorType; height?: nu
 }
 /** Bölme resmi (26 × 20): alan `count` parçaya bölünmüş — 'u' yan yana (dikey çizgiler), 'v' üst üste (yatay çizgiler). Sayı arttıkça çizgi artar
  *  (en çok 6 parça çizilir). `mark` = hedef ölçü kipi: tek parçanın genişliği / yüksekliği ok ile gösterilir. */
-export function SplitArt({ axis, count, mark = false, height = 20 }: { axis: 'u' | 'v'; count: number; mark?: boolean; height?: number }) {
+export function SplitArt({ axis, count, mark = false, height = 20, accent = false }: { axis: 'u' | 'v'; count: number; mark?: boolean; height?: number; /** kesim çizgileri turuncu + kalın (büyük bölme kartı) */ accent?: boolean }) {
   const W = 26, H = 20, p = 1.5, n = Math.max(1, Math.min(6, Math.round(count))), u = axis === 'u', L = (u ? W : H) - 2 * p;
   const at = (i: number) => (mark && i === 1 ? p + L * 0.64 : p + (L * i) / n);   // ölçü kipinde ilk parça geniş çizilir: ok sığsın
   return (
     <svg width={height * W / H} height={height} viewBox={`0 0 ${W} ${H}`} fill="none" stroke="currentColor" strokeWidth={ART.sw} strokeLinejoin="round" strokeLinecap="round"
       style={{ flexShrink: 0, display: 'block' }} aria-hidden>
       <rect x={p} y={p} width={W - 2 * p} height={H - 2 * p} rx={1} fill="currentColor" fillOpacity={ART.fill} />
-      {Array.from({ length: n - 1 }, (_, i) => (u ? <line key={i} x1={at(i + 1)} y1={p} x2={at(i + 1)} y2={H - p} /> : <line key={i} x1={p} y1={at(i + 1)} x2={W - p} y2={at(i + 1)} />))}
+      <g {...(accent ? { stroke: '#ea580c', strokeWidth: ART.sw * 1.35 } : {})}>
+        {Array.from({ length: n - 1 }, (_, i) => (u ? <line key={i} x1={at(i + 1)} y1={p - (accent ? 1 : 0)} x2={at(i + 1)} y2={H - p + (accent ? 1 : 0)} />
+          : <line key={i} x1={p - (accent ? 1 : 0)} y1={at(i + 1)} x2={W - p + (accent ? 1 : 0)} y2={at(i + 1)} />))}
+      </g>
       {mark && (u
         ? <path d={`M${at(0) + 2} ${H / 2}H${at(1) - 2}M${at(0) + 3.6} ${H / 2 - 1.6}l-1.6 1.6 1.6 1.6M${at(1) - 3.6} ${H / 2 - 1.6}l1.6 1.6-1.6 1.6`} strokeWidth={ART.sw * 0.8} />
         : <path d={`M${W / 2} ${at(0) + 2}V${at(1) - 2}M${W / 2 - 1.6} ${at(0) + 3.6}l1.6-1.6 1.6 1.6M${W / 2 - 1.6} ${at(1) - 3.6}l1.6 1.6 1.6-1.6`} strokeWidth={ART.sw * 0.8} />)}
+    </svg>
+  );
+}
+/* ───────── İÇ ÇEKMECE BÖLMESİ resimleri (Assembly › Inner drawers sihirbazı) ─────────
+   BayArt = ayarı CANLI gösteren önizleme: solda ÜSTTEN KESİT (dolabın yanları, açık kapak + menteşe, dikme, kapama, çekmece önü ve kasası —
+   derinliğin yalnız ön kısmı, arkası kırık çizgiyle kesilir), sağda ÖNDEN görünüş (dikmeler, ilave kabinin üstü / altı, çekmece önleri).
+   Ölçüler mm; `left` / `right` = ÖNDEN bakışa göre dikme olan yanlar. Menteşe payı (dikmenin iç yüzü ↔ yan panel) 25 mm'den azsa kırmızı. */
+export interface BayArtCfg {
+  mode: 'left' | 'right' | 'both' | 'cabinet'; recess: number; gap: number; backShort: number; thickness: number; filler: 'none' | 'between' | 'front'; fillerShape: 'flat' | 'L';
+  fillerRecess: number; fillerReturn: number; cabTop: boolean; cabBottom: boolean; gapTop: number; gapBottom: number; count: number;
+}
+const BAY = { panel: '#e9e2d6', panelLine: '#958a7c', part: '#ffd3b3', partLine: '#ea580c', filler: '#fff1e6', front: '#d6cdbf', frontLine: '#7d7366', box: '#a39889', hinge: '#6b7280', bad: '#dc2626', dim: '#c2410c' };
+export const BAY_HINGE_NEED = 25;
+export function BayArt({ w, h, depth, cfg, left, right, hinge, width }: {
+  /** hacmin genişliği · yüksekliği · derinliği */ w: number; h: number; depth: number; cfg: BayArtCfg; left: boolean; right: boolean;
+  /** öndeki kapağın menteşe yanı (bilinmiyorsa dikme olan yanlar) */ hinge: 'left' | 'right' | 'both' | null; width: number;
+}) {
+  const T = 18, t = cfg.thickness, G = cfg.gap, cab = cfg.mode === 'cabinet', ff = cfg.filler === 'front', zu = cfg.recess + (ff ? t : 0);
+  const planW = Math.round(width * 0.66), frontW = width - planW - 10, DSHOW = Math.min(depth, 250), DOOR = 105;
+  const k = (planW - 8) / (w + 2 * T), H = Math.round((DSHOW + DOOR + 26) * k) + 6;
+  const X = (x: number) => 4 + (x + T) * k, Y = (z: number) => 3 + (DSHOW - z) * k + 12 * k;   // z = önden içeri (0 = hacmin önü); ön aşağıda
+  const R = (x0: number, x1: number, z0: number, z1: number, more: React.SVGProps<SVGRectElement>) =>
+    <rect x={X(Math.min(x0, x1))} y={Y(Math.max(z0, z1))} width={Math.max(0.6, Math.abs(x1 - x0) * k)} height={Math.max(0.6, Math.abs(z1 - z0) * k)} {...more} />;
+  const openL = left ? G + t : 0, openR = w - (right ? G + t : 0), clearL = openL, clearR = w - openR;
+  const hl = hinge === 'left' || hinge === 'both' || (hinge == null && left), hr = hinge === 'right' || hinge === 'both' || (hinge == null && right);
+  const badL = hl && clearL < BAY_HINGE_NEED, badR = hr && clearR < BAY_HINGE_NEED;
+  const side = (L: boolean) => {
+    const wall = L ? 0 : w, s = L ? 1 : -1, on = L ? left : right, hg = L ? hl : hr, bad = L ? badL : badR, x = (v: number) => wall + s * v;
+    const fb = ff ? cfg.recess : cfg.recess + cfg.fillerRecess;   // kapamanın ön yüzü
+    return (
+      <g key={L ? 'L' : 'R'}>
+        {/* dolabın yanı */}
+        {R(x(-T), x(0), 0, DSHOW, { fill: BAY.panel, stroke: BAY.panelLine, strokeWidth: 0.8 })}
+        {/* açık kapak (menteşeli yanda): 90° açık, iç yüzü açıklığa biraz girer; menteşe gövdesi yan panelin iç yüzünde */}
+        {hg && <>
+          {R(x(-T + 3), x(3), -DOOR, -3, { fill: '#f4efe7', stroke: BAY.panelLine, strokeWidth: 0.8, rx: 1 })}
+          {R(x(0), x(14), 4, 62, { fill: bad ? '#fecaca' : '#d9dde3', stroke: bad ? BAY.bad : BAY.hinge, strokeWidth: 0.8, rx: 1.2 })}
+          <path d={`M${X(x(3))} ${Y(-3)} Q${X(x(BAY_HINGE_NEED))} ${Y(-3)} ${X(x(BAY_HINGE_NEED))} ${Y(18)}`} fill="none" stroke={bad ? BAY.bad : BAY.hinge} strokeWidth={0.7} strokeDasharray="2 1.6" />
+        </>}
+        {on && <>
+          {/* dikme */}
+          {R(x(G), x(G + t), zu, DSHOW + 4, { fill: BAY.part, stroke: BAY.partLine, strokeWidth: 0.9, 'data-bay-upright': L ? 'left' : 'right' } as React.SVGProps<SVGRectElement>)}
+          {/* kapama + L dönüşü */}
+          {cfg.filler !== 'none' && (ff || G >= 6) && R(x(0), x(ff ? G + t : G), fb, fb + t, { fill: BAY.filler, stroke: BAY.partLine, strokeWidth: 0.9 })}
+          {cfg.filler !== 'none' && cfg.fillerShape === 'L' && G >= t + 2 && R(x(0), x(t), (ff ? zu : fb + t), (ff ? zu : fb + t) + cfg.fillerReturn, { fill: BAY.filler, stroke: BAY.partLine, strokeWidth: 0.9 })}
+          {/* boşluk ölçüsü */}
+          {G * k > 13 && <text x={X(x(G / 2))} y={Y(DSHOW * 0.62)} textAnchor="middle" fontSize={9.5} fontWeight={700} fill={BAY.dim} style={NUM_TXT}>{fmt1(G)}</text>}
+        </>}
+      </g>
+    );
+  };
+  // önden görünüş
+  const fk = Math.min((frontW - 6) / (w + 2 * T), (H - 22) / (h + 2 * T)), fx0 = planW + 10 + (frontW - (w + 2 * T) * fk) / 2, fy0 = 6 + ((H - 22) - (h + 2 * T) * fk) / 2;
+  const FX = (x: number) => fx0 + (x + T) * fk, FY = (y: number) => fy0 + (h + T - y) * fk;
+  const FR = (x0: number, x1: number, y0: number, y1: number, more: React.SVGProps<SVGRectElement>) =>
+    <rect x={FX(x0)} y={FY(y1)} width={Math.max(0.6, (x1 - x0) * fk)} height={Math.max(0.6, (y1 - y0) * fk)} {...more} />;
+  const fy0v = cab ? cfg.gapBottom + (cfg.cabBottom ? t : 0) : 0, fy1v = h - (cab ? cfg.gapTop + (cfg.cabTop ? t : 0) : 0), n = Math.max(1, cfg.count), fh = (fy1v - fy0v) / n;
+  const sy0 = cab ? cfg.gapBottom : 0, sy1 = h - (cab ? cfg.gapTop : 0);
+  return (
+    <svg viewBox={`0 0 ${width} ${H}`} style={{ display: 'block', width: '100%', height: 'auto', fontFamily: UI_FONT }} data-bay-art={cfg.mode} data-bay-bad={badL || badR || undefined}>
+      {/* ÜSTTEN KESİT */}
+      <g>
+        {side(true)}{side(false)}
+        {/* çekmece önü + kasası + raylar */}
+        {R(openL + 3, openR - 3, cfg.recess, cfg.recess + T, { fill: BAY.front, stroke: BAY.frontLine, strokeWidth: 0.9, rx: 0.8 })}
+        {R(openL + 13, openR - 13, cfg.recess + T, DSHOW + 4, { fill: 'rgba(163,152,137,0.10)', stroke: BAY.box, strokeWidth: 0.8, strokeDasharray: '3.5 2.5' })}
+        {R(openL, openL + 12.5, cfg.recess + T + 4, DSHOW + 4, { fill: '#c9ced6', stroke: 'none' })}{R(openR - 12.5, openR, cfg.recess + T + 4, DSHOW + 4, { fill: '#c9ced6', stroke: 'none' })}
+        {/* kırık çizgi: derinliğin arkası gösterilmez */}
+        <path d={`M${X(-T)} ${Y(DSHOW + 4)} ${Array.from({ length: 13 }, (_, i) => `L${X(-T + ((w + 2 * T) * (i + 1)) / 13)} ${Y(DSHOW + 4) + (i % 2 ? 0 : -3.2)}`).join(' ')}`} fill="none" stroke="#fbfaf7" strokeWidth={3.2} />
+        {/* ön hiza + geride kalma ölçüsü */}
+        <line x1={X(-T)} y1={Y(0)} x2={X(w + T)} y2={Y(0)} stroke={BAY.panelLine} strokeWidth={0.6} strokeDasharray="5 3" />
+        {cfg.recess * k > 9 && <g>
+          <line x1={X(w / 2)} y1={Y(0)} x2={X(w / 2)} y2={Y(cfg.recess)} stroke={BAY.dim} strokeWidth={0.8} />
+          <text x={X(w / 2) + 5} y={(Y(0) + Y(cfg.recess)) / 2 + 3.4} fontSize={9.5} fontWeight={700} fill={BAY.dim} style={NUM_TXT}>{fmt1(cfg.recess)}</text>
+        </g>}
+        <text x={X(w / 2)} y={H - 4} textAnchor="middle" fontSize={8.5} fontWeight={600} letterSpacing="0.08em" fill="#a39b91">TOP VIEW</text>
+        {(badL || badR) && <text x={X(badL ? 14 : w - 14)} y={Y(70)} textAnchor={badL ? 'start' : 'end'} fontSize={9.5} fontWeight={700} fill={BAY.bad}>hinge needs {BAY_HINGE_NEED}</text>}
+      </g>
+      {/* ÖNDEN */}
+      <g>
+        {FR(-T, 0, -T, h + T, { fill: BAY.panel, stroke: BAY.panelLine, strokeWidth: 0.7 })}{FR(w, w + T, -T, h + T, { fill: BAY.panel, stroke: BAY.panelLine, strokeWidth: 0.7 })}
+        {FR(0, w, h, h + T, { fill: BAY.panel, stroke: BAY.panelLine, strokeWidth: 0.7 })}{FR(0, w, -T, 0, { fill: BAY.panel, stroke: BAY.panelLine, strokeWidth: 0.7 })}
+        {left && <>{FR(G, G + t, sy0, sy1, { fill: BAY.part, stroke: BAY.partLine, strokeWidth: 0.8 })}{cfg.filler !== 'none' && FR(0, G, 0, h, { fill: BAY.filler, stroke: BAY.partLine, strokeWidth: 0.6 })}</>}
+        {right && <>{FR(w - G - t, w - G, sy0, sy1, { fill: BAY.part, stroke: BAY.partLine, strokeWidth: 0.8 })}{cfg.filler !== 'none' && FR(w - G, w, 0, h, { fill: BAY.filler, stroke: BAY.partLine, strokeWidth: 0.6 })}</>}
+        {cab && cfg.cabBottom && FR(openL, openR, cfg.gapBottom, cfg.gapBottom + t, { fill: BAY.part, stroke: BAY.partLine, strokeWidth: 0.8 })}
+        {cab && cfg.cabTop && FR(openL, openR, h - cfg.gapTop - t, h - cfg.gapTop, { fill: BAY.part, stroke: BAY.partLine, strokeWidth: 0.8 })}
+        {Array.from({ length: n }, (_, i) => <g key={i}>
+          {FR(openL + 3, openR - 3, fy0v + i * fh + 2, fy0v + (i + 1) * fh - 2, { fill: BAY.front, stroke: BAY.frontLine, strokeWidth: 0.8, rx: 0.8 })}
+          {fh * fk > 9 && <line x1={FX((openL + openR) / 2) - 5} y1={FY(fy0v + (i + 0.62) * fh)} x2={FX((openL + openR) / 2) + 5} y2={FY(fy0v + (i + 0.62) * fh)} stroke={BAY.frontLine} strokeWidth={1.4} strokeLinecap="round" />}
+        </g>)}
+        <text x={fx0 + ((w + 2 * T) * fk) / 2} y={H - 4} textAnchor="middle" fontSize={8.5} fontWeight={600} letterSpacing="0.08em" fill="#a39b91">FRONT</text>
+      </g>
+    </svg>
+  );
+}
+/** Bölme tipi kartının resmi (40 × 28, üstten): iki yan panel + dikme(ler) / ilave kabin (vurgu rengi) + çekmece. */
+export function BayModeArt({ mode, height = 28 }: { mode: BayArtCfg['mode']; height?: number }) {
+  const W = 40, H = 28, l = mode !== 'right', r = mode !== 'left', cab = mode === 'cabinet', xl = l ? 10.5 : 4.2, xr = r ? W - 10.5 : W - 4.2;
+  return (
+    <svg width={height * W / H} height={height} viewBox={`0 0 ${W} ${H}`} fill="none" stroke="currentColor" strokeWidth={1.2} strokeLinejoin="round" strokeLinecap="round" style={{ flexShrink: 0, display: 'block' }} aria-hidden>
+      <path d={`M2.5 3V${H - 3}M${W - 2.5} 3V${H - 3}`} strokeWidth={2.4} opacity={0.55} />
+      <path d={`M2.5 3H${W - 2.5}`} opacity={0.4} />
+      {l && <path d={`M8 6.5V${H - 4.5}`} stroke="#ea580c" strokeWidth={2.6} />}
+      {r && <path d={`M${W - 8} 6.5V${H - 4.5}`} stroke="#ea580c" strokeWidth={2.6} />}
+      {cab && <path d={`M8 6.5H${W - 8}`} stroke="#ea580c" strokeWidth={2.2} />}
+      <rect x={xl} y={10} width={xr - xl} height={H - 15} rx={1} fill="currentColor" fillOpacity={0.12} strokeDasharray="2.6 1.8" />
+      <path d={`M${xl} ${H - 5}H${xr}`} strokeWidth={2} />
     </svg>
   );
 }
@@ -1634,6 +1745,7 @@ export function DoorSchematic({
     picked: string[]; placed: Record<string, string>; onPick: (leafId: string, additive: boolean) => void;
     /** çekmece paneli AÇIKKEN kapağın kendisine tık: kapakla birlikte çekmecesi de seçilir (panel kapalıyken verilmez) */ onLeaf?: (leafId: string, additive: boolean) => void;
     /** yerleşemeyen (kapağı aşan / panele çarpan) çekmeceler: yaprak → neden */ blocked?: Record<string, string>;
+    /** arkasında GİZLİ çekmece de olan kapaklar (yaprak kimliği; gizli çekmecenin kendi durumu `yaprak~in` anahtarıyla öteki alanlarda) */ inner?: string[];
   } | null;
   selectedNodes: string[];
   /** Açılı referans: üyeler bu kesicilerle kırpılmış çokgen olarak çizilir (3B ile aynı şekil). */
@@ -1889,15 +2001,27 @@ export function DoorSchematic({
         const drawerTray = (b: { x0: number; y0: number; x1: number; y1: number }) => {
           const w = b.x1 - b.x0, h = b.y1 - b.y0;
           if (w < 24 || h < 18) return null;
-          const x0 = b.x0 + w * 0.09, x1 = b.x1 - w * 0.09, yT = b.y0 + h * 0.3, yB = b.y1 - Math.max(4, h * 0.1), t = Math.max(2.2, Math.min(5, w * 0.025));
-          const col = bad ? '#ef4444' : dOn || on ? '#ea580c' : done ? '#8a7f72' : '#cfc7bc';
-          const fillC = bad ? 'rgba(239,68,68,0.07)' : dOn || on ? 'rgba(234,88,12,0.07)' : done ? 'rgba(138,127,114,0.07)' : 'none';
+          const t = Math.max(2.2, Math.min(5, w * 0.025));
+          // GİZLİ ÇEKMECE varsa ana kasa aşağıda kısalır, üstünde daha dar ikinci (gizli) kasa çizilir.
+          const inId = `${m.leafId}~in`, hasIn = !!dp?.inner?.includes(m.leafId) && h > 44;
+          const tray = (k: string, x0: number, x1: number, yT: number, yB: number, s: { bad: boolean; on: boolean; done: boolean }) => {
+            const col = s.bad ? '#ef4444' : s.on ? '#ea580c' : s.done ? '#8a7f72' : '#cfc7bc';
+            const fillC = s.bad ? 'rgba(239,68,68,0.07)' : s.on ? 'rgba(234,88,12,0.07)' : s.done ? 'rgba(138,127,114,0.07)' : 'none';
+            return (
+              <g key={k} data-drawer-tray={`${k}:${s.done ? 'fitted' : s.bad ? 'blocked' : 'empty'}`}>
+                <path d={`M${x0},${yT} L${x0},${yB} L${x1},${yB} L${x1},${yT}`} fill={fillC} stroke={col} strokeWidth={s.done || s.on || s.bad ? 1.1 : 0.9}
+                  strokeDasharray={s.done ? undefined : '4 3'} strokeLinejoin="round" />
+                <path d={`M${x0 + t},${yT} L${x0 + t},${yB - t} L${x1 - t},${yB - t} L${x1 - t},${yT}`} fill="none" stroke={col} strokeWidth={0.6}
+                  strokeDasharray={s.done ? '2.5 2' : '2 3'} opacity={0.8} />
+              </g>
+            );
+          };
+          const yB = b.y1 - Math.max(4, h * 0.1);
           return (
-            <g style={{ pointerEvents: 'none' }} data-drawer-tray={done ? 'fitted' : bad ? 'blocked' : 'empty'}>
-              <path d={`M${x0},${yT} L${x0},${yB} L${x1},${yB} L${x1},${yT}`} fill={fillC} stroke={col} strokeWidth={done || dOn || bad ? 1.1 : 0.9}
-                strokeDasharray={done ? undefined : '4 3'} strokeLinejoin="round" />
-              <path d={`M${x0 + t},${yT} L${x0 + t},${yB - t} L${x1 - t},${yB - t} L${x1 - t},${yT}`} fill="none" stroke={col} strokeWidth={0.6}
-                strokeDasharray={done ? '2.5 2' : '2 3'} opacity={0.8} />
+            <g style={{ pointerEvents: 'none' }}>
+              {tray('main', b.x0 + w * 0.09, b.x1 - w * 0.09, b.y0 + h * (hasIn ? 0.56 : 0.3), yB, { bad: !!bad, on: dOn || on, done: !!done })}
+              {hasIn && tray('inner', b.x0 + w * 0.15, b.x1 - w * 0.15, b.y0 + h * 0.2, b.y0 + h * 0.48,
+                { bad: !!dp?.blocked?.[inId], on: !!dp?.picked.includes(inId), done: !!dp?.placed[inId] })}
             </g>
           );
         };

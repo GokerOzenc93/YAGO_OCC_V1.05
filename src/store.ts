@@ -191,9 +191,40 @@ export interface DoorGroup {
   hingeSetId?: string | null;
   /** Kapak başına ELLE menteşe ayarı: anahtar `${yaprak}:${kanat}`; kaydı olmayan kapak setten gelir (tür, menteşe, adet, yerler, frenli). */
   hinges?: Record<string, DoorHingeSpec>;
+  /** İÇ ÇEKMECE BÖLMESİ (DrawerService.placeDrawerBay): bu grup bölmenin çekmece önleridir (klapa); ayar + bölmeyi kuran parça grupları
+   *  (dikme / kapama / ilave kabin panelleri) + hacmin çıpası (yeniden kurulumda aynı hacim bulunur). */
+  bay?: { config: DrawerBayConfig; partGroupIds: string[]; seed: [number, number, number]; arrow: { axis: 0 | 1 | 2; facing: 1 | -1 }; axis: 0 | 1 | 2; /** seçilen hacmin kutusu (gövde-yerel) */ box: CavityBox };
   name?: string;
   createdAt: number;
 }
+/* ───────── İÇ ÇEKMECE BÖLMESİ — hacimden çekmece (Goker, 13 Ara 2026) ─────────
+   Menteşeli kapağın arkasındaki hacme çekmece: ray dolabın yanına değil, menteşe payı kadar içeride duran DİKMEYE (ya da İLAVE KABİNE) bağlanır;
+   dikme ile yan panel arasında kalan boşluğu KAPAMA kapatır. Parçalar sıradan dikme / raf gruplarıdır (rolleri Panel rules › Inner drawers);
+   çekmece önleri iç kapak grubudur (DoorGroup.bay). */
+/** left / right = menteşe tarafına tek dikme · both = iki yana dikme · cabinet = ilave kabin (iki yan + üst / alt panel). Sol / sağ ÖNDEN bakışa göre. */
+export type BayMode = 'left' | 'right' | 'both' | 'cabinet';
+/** none = kapama yok · between = dikme ile yan panelin ARASINA girer · front = önden, çekmece önleriyle AYNI HİZADA (dikmenin kenarını da örter). */
+export type BayFillerPlace = 'none' | 'between' | 'front';
+export interface DrawerBayConfig {
+  mode: BayMode;
+  /** çekmece önleri gövdenin ön kenarından bu kadar GERİDE (menteşeli kapağın arkasında kalan pay) */ recess: number;
+  /** dikme ↔ yan panel boşluğu (menteşe payı) · dikme arkadan bu kadar kısa · panel kalınlığı */ gap: number; backShort: number; thickness: number;
+  filler: BayFillerPlace; /** flat = düz · L = düz parça + yan panele yaslı dönüş */ fillerShape: 'flat' | 'L';
+  /** kapama, çekmece önlerinin hizasından bu kadar geride (yalnız 'between') · L dönüşünün derinliği */ fillerRecess: number; fillerReturn: number;
+  /** İLAVE KABİN: üst / alt paneli var mı · hacmin üstünden / altından boşluk */ cabTop: boolean; cabBottom: boolean; gapTop: number; gapBottom: number;
+  /** çekmece adedi (üst üste) */ count: number;
+}
+/** Başlangıç ayarı: 110° menteşede sektörde bırakılan pay ≈ 25 mm (ara parça); dikme 18 + 32 boşluk = 50 mm, önler 40 mm geride. */
+export const BAY_DEFAULTS: DrawerBayConfig = {
+  mode: 'left', recess: 40, gap: 32, backShort: 0, thickness: 18, filler: 'between', fillerShape: 'flat', fillerRecess: 0, fillerReturn: 60,
+  cabTop: true, cabBottom: true, gapTop: 0, gapBottom: 0, count: 3,
+};
+const BAY_LAST_KEY = 'yago.drawerBay.last';
+/** Son kurulan bölmenin ayarı (tarayıcıda saklanır): yeni bölme bununla başlar. */
+export function bayLast(): Partial<DrawerBayConfig> { try { return JSON.parse(localStorage.getItem(BAY_LAST_KEY) || '{}') as Partial<DrawerBayConfig>; } catch { return {}; } }
+export function rememberBay(c: DrawerBayConfig): void { try { localStorage.setItem(BAY_LAST_KEY, JSON.stringify(c)); } catch { /* saklanamadı: önemsiz */ } }
+/** Sihirbazın taslağı: seçilen hacim + ayar. `editOf` = yeniden düzenlenen bölmenin kapak grubu. */
+export interface BayDraft { shapeId: string; pick: CavityPick; config: DrawerBayConfig; editOf?: string | null }
 
 /** Kapak tipi: left / right yan menteşe, up kalkar, down düşer, double iki kanat, fold katlanır, drawer çekmece önü, fixed menteşesiz. */
 /** 'plain' = yönsüz kapak (açılış yönü işaretsiz) · 'empty' = boş bölme (kapak gibi bölünür, yerine hiçbir şey konmaz: üye VF / panel yok). */
@@ -504,7 +535,9 @@ export type BasePanelTypeId =
   // köşe dolapları: kör kapak · ekstra parça (kör kapağın yanındaki dolgu) · iç ekstra parça · arka köşe dikmesi (iki arkalığın birleştiği kayıt)
   | 'blindDoor' | 'filler' | 'fillerInner' | 'cornerPost'
   // çekmece kasası: sol / sağ yan · ön · arka · taban (Accessories › Drawer box; kuralları Panel rules › Drawer box sayfasında)
-  | 'drawerLeft' | 'drawerRight' | 'drawerFront' | 'drawerBack' | 'drawerBottom' | 'drawerDoor' | 'free';
+  | 'drawerLeft' | 'drawerRight' | 'drawerFront' | 'drawerBack' | 'drawerBottom' | 'drawerDoor'
+  // iç çekmece bölmesi (hacimden çekmece): dikme · kapama · kapama dönüşü · ilave kabinin yanı / üstü / altı (Panel rules › Inner drawers)
+  | 'bayUpright' | 'bayFiller' | 'bayFillerReturn' | 'bayCabSide' | 'bayCabTop' | 'bayCabBottom' | 'free';
 /** Panel tipi: yerleşik tip ya da onun KOPYASI (`<taban>~<kimlik>` — Accessories › Panel rules'ta "Duplicate"). Kopya tabanının yerine geçer
  *  (aynı düzlem, aynı yüzeylerde sunulur), kendi adı ve kendi kenar kuralları (bağlayıcı + bant) vardır: "Fixed shelf 2 — arkada bağlayıcı yok". */
 export type PanelTypeId = BasePanelTypeId | `${BasePanelTypeId}~${string}`;
@@ -631,6 +664,8 @@ export const DEFAULT_EDGE_BANDS: EdgeBandConfig = {
     columnSide: frontBand(), beamHoriz: frontBand(), door: { top: 1, bottom: 1, left: 1, right: 1 },
     // çekmece kasası: duvarların görünen üst kenarı
     drawerLeft: { top: 1 }, drawerRight: { top: 1 }, drawerFront: { top: 1 }, drawerBack: { top: 1 }, drawerDoor: { top: 1, bottom: 1, left: 1, right: 1 },
+    // iç çekmece bölmesi: dikme ve ilave kabin panellerinin görünen ön kenarı
+    bayUpright: frontBand(), bayCabSide: frontBand(), bayCabTop: frontBand(), bayCabBottom: frontBand(),
   },
   presets: [0.4, 0.8, 1, 2], brush: 1, skipJoints: true, deduct: true,
 };
@@ -860,6 +895,9 @@ export interface DrawerRail {
    *  fark kadar İNCELTİLİR (kademe frezesi, her kenardan `thinW` genişliğinde): tabanın üstü ve yanaktaki yeri değişmez, ortası aşağı sarkar. */ fitT: number; thinW: number;
   /** METAL: GİZLİ (iç) ÇEKMECE — kapağa bağlanmaz, kapağın `innerBack` gerisinde durur; önünde metal ÖN PARÇA vardır: 'front' = kapalı ön parça ·
    *  'gallery' = alçak ön parça + üstünde enine bordür. Ön parçanın yüksekliği (yanağın alt kenarından) ve kalınlığı. */ inner: RailInner; innerBack: number; innerH: number; innerT: number;
+  /** GİZLİ ÇEKMECE EŞİ: bu rayla yerleşmiş çekmecenin kapağının arkasına gizli (kiler) çekmece eklenince İLK gelen ray. Yoksa kendiliğinden
+   *  seçilir (DrawerService.innerRailFor: aynı ailenin "inner drawer" rayı → kütüphanedeki ilk gizli ray → rayın kendisi). */
+  innerRailId?: string | null;
 }
 export type RailInner = 'none' | 'front' | 'gallery';
 export type RailBackJoin = 'on' | 'behind';
@@ -1043,7 +1081,10 @@ export interface AppState {
   /** Grup seçimi = "tüm panelleri seç" (satır seçimiyle karşılıklı dışlayıcı). */
   selectedPanelGroupId: string | null; setSelectedPanelGroupId: (id: string | null) => void;
   /** Hacim seçme modu. groupId verilirse yeniden seçim: hacmi yalnız sırada gruptan önce gelen paneller sınırlar. */
-  volumePickMode: 'shelf' | 'divider' | null; setVolumePickMode: (m: 'shelf' | 'divider' | null, groupId?: string | null, adjustable?: boolean) => void;
+  volumePickMode: 'shelf' | 'divider' | null; setVolumePickMode: (m: 'shelf' | 'divider' | null, groupId?: string | null, adjustable?: boolean, bay?: boolean) => void;
+  /** Hacim seçimi İÇ ÇEKMECE BÖLMESİ için açık (raydaki "Inner drawers"): onaylanınca dikme atılmaz, sihirbaz açılır (bayDraft). */
+  volumePickBay: boolean;
+  bayDraft: BayDraft | null; setBayDraft: (d: BayDraft | null) => void;
   volumePickGroupId: string | null;
   /** Raf aracı HAREKETLİ RAF olarak açık (raydaki "Adjustable shelf"): roller hareketli raflar, şeritte pim sırası. */
   volumePickAdjustable: boolean;
@@ -1294,7 +1335,7 @@ const patchById = <T extends { id: string }>(list: T[], id: string, u: Partial<T
 /** Seçme/yerleştirme modları karşılıklı dışlayıcı: biri açılınca diğerleri adaylarıyla birlikte kapanır. */
 const pickModesOff = () => ({
   raycastMode: false, raycastPendingVf: null, placementName: '', placementPanelType: null, placementConnectorSets: {}, quickBodyMode: false,
-  volumePickMode: null, volumePickGroupId: null, volumePickCandidates: [], volumePickIndex: 0, volumePickAdjustable: false,
+  volumePickMode: null, volumePickGroupId: null, volumePickCandidates: [], volumePickIndex: 0, volumePickAdjustable: false, volumePickBay: false, bayDraft: null,
   doorPickMode: false, doorPickCandidates: [], doorPickIndex: 0,
   backPickMode: false, backPickCandidates: [], backPickIndex: 0,
   plinthPickMode: false, plinthPickCandidates: [], plinthPickIndex: 0,
@@ -1432,11 +1473,12 @@ export const useAppStore = create<AppState>((set, get) => ({
   selectedPanelGroupId: null,
   setSelectedPanelGroupId: (id) => set({ ...(id ? NO_GROUP_SEL : {}), selectedPanelGroupId: id }),
   volumePickMode: null,
-  setVolumePickMode: (m, groupId = null, adjustable = false) => set({
+  setVolumePickMode: (m, groupId = null, adjustable = false, bay = false) => set({
     ...(m ? pickModesOff() : {}),
     volumePickMode: m, volumePickGroupId: m ? groupId : null, volumePickCandidates: [], volumePickIndex: 0, volumePickAdjustable: !!m && m === 'shelf' && adjustable,
-    placementClearance: {},
+    volumePickBay: !!m && bay, placementClearance: {},
   }),
+  volumePickBay: false, bayDraft: null, setBayDraft: (d) => set({ ...(d ? pickModesOff() : {}), bayDraft: d }),
   volumePickGroupId: null, volumePickAdjustable: false,
   placementPinRow: DEFAULT_PIN_ROW, setPlacementPinRow: (r) => set(s => ({ placementPinRow: { ...s.placementPinRow, ...r } })),
   placementClearance: {}, setPlacementClearance: (c) => set(s => ({ placementClearance: { ...s.placementClearance, ...c } })),

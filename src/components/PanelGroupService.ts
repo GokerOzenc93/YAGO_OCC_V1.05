@@ -11,6 +11,7 @@ import {
   requestRebuild, type PinRow, DEFAULT_PIN_ROW, type ShelfClearance, DEFAULT_SHELF_CLEARANCE, type RefFacePick, type CornerKey, type QuickBodyConfig, type JoinPass, type BodyLegs, childPanelsOf, type QuickBodyPart, type QuickBodyPartBase,
   type QuickBodyRails, type RailSpec, type RailBackRel, railsOf, type PanelEdgeDir, PANEL_EDGE_DIRS, panelEdgeOf, type QuickBackRefKey, type BackGroup,
   type RailStripSpec, type RailExt, type RailExtTarget, type QuickBand, type QuickEdge, type PanelTypeId, DEFAULT_QUICK_BODY, DEFAULT_RAILS, cornerOf,
+  BAY_DEFAULTS, bayLast,
 } from '../store';
 import {
   backObstacleFor, backMemberCutFor, isBackPanel, backPreviewStamp, backCandidatesAt, BACK_AXIS, BACK_SIDE, createBackGroupFromPick, setBackDefaults,
@@ -2419,6 +2420,8 @@ export async function setGroupFitShape(groupId: string, on: boolean): Promise<vo
 
 export function confirmVolumePick(shapeId: string, kind: PanelGroup['kind'], pick: CavityPick): void {
   const st = useAppStore.getState();
+  // İç çekmece bölmesi: hacim seçilince dikme atılmaz — sihirbaz açılır (ayarlar + önizleme; "Place" DrawerService.placeDrawerBay ile kurar).
+  if (st.volumePickBay) { st.setBayDraft({ shapeId, pick, config: { ...BAY_DEFAULTS, ...bayLast() } }); return; }
   const gid = st.volumePickGroupId;
   const adjType: PanelTypeId = st.placementPanelType && isAdjustableShelfType(st.placementPanelType) ? st.placementPanelType : 'adjustableShelf';
   let made: PanelGroup | null = null;

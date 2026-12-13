@@ -6,11 +6,18 @@ import {
   type DrawerWallKey, type PanelGroup, type RailHole, type RailHook, type RailSize, type Shape, type VirtualFace, DRAWER_BOX_DEFAULTS, DRAWER_FRONT_FIX_DEFAULT, DRAWER_RAIL_DEFAULTS, RAIL_LENGTHS,
   DRAWER_NOTCH_DEFAULT, childPanelsOf, panelOfVf, railBoxType,
   requestRebuild, sceneSwap, shapeById, useAppStore,
+  type BayDraft, type CavityPick, type DoorPick, type DrawerBayConfig, type GapSpec, type PanelTypeId, BAY_DEFAULTS, rememberBay,
 } from '../store';
 import { type ExtrudeStep, type Vec3, applyShapeChanges, dominantAxisLabel, genId, getFacesAndGroups, getShapeMatrix, localBboxOf, rebuildBodySolid } from './Geometry';
-import { type FaceCtx, bodyLocalBox, panelLocalBox, panelShape, planeAxes, slabOf, vfOnFace } from './PanelGroupService';
-import { backCandidatesAt, backPreviewStamp, createBackGroupFromPick, deleteBackGroupWithMembers, isBackPanel, setBackDefaults } from './BackService';
-import { DOOR_TYPE_LABEL, doorLeafMembers, doorLeaves, doorMemberRects, isDoorPanel, solveDoorTree } from './DoorService';
+import {
+  type FaceCtx, bodyLocalBox, panelLocalBox, panelShape, planeAxes, slabOf, vfOnFace,
+  collectObstacles, createPanelGroupFromCavity, deletePanelGroupWithMembers, gridForObstacles, rayCavityCandidates,
+} from './PanelGroupService';
+import { backCandidatesAt, backPickObstacle, backPreviewStamp, createBackGroupFromPick, deleteBackGroupWithMembers, isBackPanel, setBackDefaults } from './BackService';
+import {
+  DOOR_TYPE_LABEL, doorLeafMembers, doorLeaves, doorMemberRects, isDoorPanel, solveDoorTree,
+  createDoorGroupFromPick, deleteDoorGroupWithMembers, doorCandidatesAt, setDoorLeafTypes, setDoorNodeSplit, setVfDoorBound,
+} from './DoorService';
 import type { PlinthSet } from './PlinthService';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { DRAWER_BOXES_ID, DRAWER_RAILS_ID, type HoleCutter, holeCutterOf, libraryPut } from './AccessoryService';
@@ -1234,6 +1241,7 @@ function normalizeRailRaw(raw: Partial<DrawerRail> & { id: string }): DrawerRail
     thinW: num(raw.thinW, d.thinW, 1, 100),
     inner: type === 'metal' && (raw.inner === 'front' || raw.inner === 'gallery') ? raw.inner : 'none',
     innerBack: num(raw.innerBack, d.innerBack, 0, 300), innerH: num(raw.innerH, raw.sideH ?? d.innerH, 10, 800), innerT: num(raw.innerT, d.innerT, 1, 60),
+    ...(typeof raw.innerRailId === 'string' && raw.innerRailId ? { innerRailId: raw.innerRailId } : {}),
   };
 }
 /** METAL YANAKLI rayda çekmece yüksekliği SABİTTİR (ray takımı belirler): arka panelin yüksekliği + (arka tabanın üstündeyse) taban kalınlığı.
@@ -1859,6 +1867,26 @@ export function railProfileNow(rail: RailShape, length: number, full?: DrawerRai
 export interface DrawerFrontInfo {
   key: string; groupId: string; leafId: string; vfId: string; panelId: string; box: CavityBox; axis: 0 | 1 | 2; side: 1 | -1; unit: DrawerUnit | null; label: string;
   /** kapak grubundaki üye sırası (1'den; önizlemedeki 8.1, 8.2 …'nin ikinci sayısı) */ num: number;
+  /** GİZLİ ÇEKMECE YUVASI: aynı kapağın arkasındaki ikinci (kapağa bağlı olmayan) çekmece — `leafId` = kapağın yaprağı + INNER_TAG. */ inner?: boolean;
+}
+/* ───────── GİZLİ (KİLER) ÇEKMECE — çekmecenin İÇİNDE (Goker, 13 Ara 2026) ─────────
+   Bir çekmece kapağına normal ray bağlanır; aynı kapağın arkasına, kapakla ana çekmecenin üstünde kalan boşluğa KAPAĞA BAĞLI OLMAYAN ikinci bir
+   çekmece (gizli / kiler çekmecesi) yerleşebilir. Model: "sözde yaprak" — kimliği `yaprak~in`; ayarı (DrawerPlan) ve yerleşmiş birimi (DrawerUnit)
+   sıradan çekmece gibidir, `drawerFrontsOf` onu ayarı / birimi OLDUĞU SÜRECE aynı kapağın ikinci önü olarak döndürür. Çözümde kapağın iç
+   yüzünden geride başlar (gizli rayda `innerBack`, öteki raylarda INNER_SLOT_BACK), kapağa delik açmaz, ana çekmeceyle üst üste binemez. */
+export const INNER_TAG = '~in';
+export const isInnerLeaf = (leafId: string): boolean => leafId.endsWith(INNER_TAG);
+export const hostLeafOf = (leafId: string): string => (isInnerLeaf(leafId) ? leafId.slice(0, -INNER_TAG.length) : leafId);
+export const innerLeafOf = (leafId: string): string => hostLeafOf(leafId) + INNER_TAG;
+const INNER_SLOT_BACK = 22, INNER_SLOT_CLEAR = 8;
+/** Gizli çekmecede İLK gelen ray: rayın kendi eşi (`innerRailId`) → aynı ailenin "inner drawer" rayı (katalog `…-in`) → metal yanakta
+ *  kütüphanedeki ilk gizli ray → rayın kendisi (ahşap / teleskopik: kasa kiler tipi seçilir). */
+export function innerRailFor(rail: DrawerRail | null | undefined, st = useAppStore.getState()): DrawerRail | null {
+  if (!rail) return st.drawerRails.find(r => railIsInner(r)) ?? st.drawerRails[0] ?? null;
+  const own = rail.innerRailId ? st.drawerRails.find(r => r.id === rail.innerRailId) : undefined;
+  if (own) return own;
+  if (railIsInner(rail)) return rail;
+  return st.drawerRails.find(r => r.id === `${rail.id}-in`) ?? (rail.type === 'metal' ? st.drawerRails.find(r => railIsInner(r)) : undefined) ?? rail;
 }
 export const drawerFrontKey = (groupId: string, leafId: string): string => `${groupId}:${leafId}`;
 /** Gövdenin çekmece kapakları (tipi Drawer olan kapak yaprakları), yukarıdan aşağı. Kutular gövde-yerel. */
@@ -1874,14 +1902,19 @@ export function drawerFrontsOf(shapeId: string, st = useAppStore.getState()): Dr
       if (leaf.type !== 'drawer' || !vfId) continue;
       const panel = panelOfVf(vfId, st.shapes), box = panel ? panelLocalBox(panel, parent) : null;
       if (!panel || !box) continue;
-      out.push({
+      const real: DrawerFrontInfo = {
         key: drawerFrontKey(g.id, leaf.id), groupId: g.id, leafId: leaf.id, vfId, panelId: panel.id, box, axis: g.axis, side: g.side,
         unit: st.drawerUnits.find(u => u.doorGroupId === g.id && u.leafId === leaf.id) ?? null, label: '', num,
-      });
+      };
+      out.push(real);
+      // Gizli çekmece yuvası: yerleşmiş birimi ya da paneldeki bekleyen ayarı varsa aynı kapağın ikinci önü olarak listelenir.
+      const inId = leaf.id + INNER_TAG, inUnit = st.drawerUnits.find(u => u.doorGroupId === g.id && u.leafId === inId) ?? null;
+      if (inUnit || (st.drawerFit?.groupId === g.id && st.drawerFit.plans[inId])) out.push({ ...real, key: drawerFrontKey(g.id, inId), leafId: inId, unit: inUnit, inner: true });
     }
   }
-  out.sort((a, b) => b.box.max[1] - a.box.max[1] || a.box.min[0] - b.box.min[0] || a.box.min[2] - b.box.min[2]);
-  out.forEach((f, k) => { f.label = `Drawer ${k + 1}`; });
+  out.sort((a, b) => b.box.max[1] - a.box.max[1] || a.box.min[0] - b.box.min[0] || a.box.min[2] - b.box.min[2] || Number(!!a.inner) - Number(!!b.inner));
+  let k = 0;
+  out.forEach(f => { if (!f.inner) k++; f.label = f.inner ? `Drawer ${k} · inner` : `Drawer ${k}`; });
   return out;
 }
 /** BLOK: aynı kapak grubunda birbirine KOMŞU duran çekmece kapaklarının tamamı — üst üste de yan yana da (arada yalnız derz / dikme / raf
@@ -1903,7 +1936,7 @@ function rememberFit(p: DrawerPlan): void {
 }
 /** Paneldeki kapaklar: yalnız panelin açıldığı kapak grubunun çekmece kapakları; kartın numarası biliniyorsa önizlemedeki adlarla (8.1 …). */
 export const fitFrontsOf = (fit: Pick<DrawerFit, 'shapeId' | 'groupId' | 'label'>, st = useAppStore.getState()): DrawerFrontInfo[] =>
-  drawerFrontsOf(fit.shapeId, st).filter(f => f.groupId === fit.groupId).map(f => (fit.label ? { ...f, label: `${fit.label}.${f.num}` } : f));
+  drawerFrontsOf(fit.shapeId, st).filter(f => f.groupId === fit.groupId).map(f => (fit.label ? { ...f, label: `${fit.label}.${f.num}${f.inner ? ' inner' : ''}` } : f));
 const planOfUnit = (u: DrawerUnit): DrawerPlan => ({ railId: u.railId, boxId: u.boxId, frontBottom: u.frontBottom, boxHeight: u.boxHeight, maxLength: u.maxLength });
 /** Kapağın GEÇERLİ ayarı: bekleyen ayar, yoksa yerleşmiş çekmecenin ayarı, o da yoksa boş (çekmece yok). */
 export const fitPlanOf = (fit: Pick<DrawerFit, 'plans'>, f: DrawerFrontInfo): DrawerPlan | null => fit.plans[f.leafId] ?? (f.unit ? planOfUnit(f.unit) : null);
@@ -2130,6 +2163,49 @@ export function setFitBoxHeight(v: number): void {
   if (Number.isFinite(v) && v >= 30) editFitPlans((p, st) => (railFixedBoxH(st.drawerRails.find(r => r.id === p.railId)) != null ? p : { ...p, boxHeight: r1(v) }));
 }
 export function setFitMaxLength(v: number | null): void { editFitPlans(p => ({ ...p, maxLength: v })); }
+/** GİZLİ ÇEKMECENİN başlangıç ayarı: ray = ana çekmecenin rayının eşi (innerRailFor) · kasa = o rayın türünden (ana çekmecenin kasası uyuyorsa o;
+ *  ahşapta varsa kiler kasası) · yeri = ana kasanın üstünden INNER_SLOT_CLEAR yukarıda · yüksekliği kapağın üstüne sığacak kadar. */
+function innerPlanFor(host: DrawerFrontInfo, hp: DrawerPlan | null, st = useAppStore.getState()): DrawerPlan | null {
+  const hostRail = hp ? st.drawerRails.find(r => r.id === hp.railId) : undefined, rail = innerRailFor(hostRail ?? defaultDrawerRail(st), st);
+  if (!rail) return null;
+  const type = railBoxType(rail.type), hostBox = hp ? st.drawerBoxes.find(b => b.id === hp.boxId) : undefined, pool = st.drawerBoxes.filter(b => b.config.type === type);
+  const box = (type === 'wood' ? pool.find(b => b.config.kind === 'pantry') : undefined) ?? (hostBox?.config.type === type ? hostBox : undefined) ?? pool[0];
+  if (!box) return null;
+  const hs = hp && hostRail && hostBox ? solveDrawer({ shapeId: st.drawerFit?.shapeId ?? '', groupId: host.groupId, leafId: host.leafId, rail: hostRail, box: hostBox,
+    frontBottom: hp.frontBottom, boxHeight: hp.boxHeight, maxLength: hp.maxLength }, st, true) : null;
+  // `floorY` = gizli çekmecenin EN ALT noktasının (ray ya da kasa, hangisi aşağıdaysa) duracağı yükseklik: ana kasanın üstü + pay.
+  const fixed = railFixedBoxH(rail), own = fixed ?? box.size.h, lift = railLift(rail), low = Math.min(lift, railDrop(rail, own));
+  const floorY = hs?.box ? hs.box.max[1] + INNER_SLOT_CLEAR : host.box.min[1] + DRAWER_CLEAR + low;
+  const room = host.box.max[1] - 10 - (floorY - low + lift);
+  return { railId: rail.id, boxId: box.id, frontBottom: r1(floorY - host.box.min[1] - low), boxHeight: fixed != null || own <= room ? null : Math.max(40, Math.floor(room)), maxLength: hp?.maxLength ?? null };
+}
+/** Paneldeki "Inner drawer": seçili çekmece kapaklarına gizli çekmece EKLER (bekleyen ayar; Apply kurar) — hepsinde zaten varsa KALDIRIR
+ *  (yerleşmiş olan sahneden de kalkar). Eklenenler seçilir: ray / kasa / A / B hemen onlara gider. */
+export function toggleFitInner(): void {
+  const st = useAppStore.getState(), fit = st.drawerFit; if (!fit) return;
+  const fronts = fitFrontsOf(fit, st), keys = pickedKeys(fit);
+  const hostIds = [...new Set(fronts.filter(f => keys.includes(f.key)).map(f => hostLeafOf(f.leafId)))], hosts = fronts.filter(f => !f.inner && hostIds.includes(f.leafId));
+  if (!hosts.length) return;
+  const innerOf = (h: DrawerFrontInfo) => fronts.find(f => f.inner && hostLeafOf(f.leafId) === h.leafId), plans = { ...fit.plans };
+  if (hosts.every(h => innerOf(h))) {
+    for (const h of hosts) { const f = innerOf(h)!; delete plans[f.leafId]; if (f.unit) void removeDrawerUnit(f.unit.id, true); }
+    st.patchDrawerFit({ plans, picks: hosts.map(h => ({ groupId: h.groupId, leafId: h.leafId })), last: { groupId: hosts[0].groupId, leafId: hosts[0].leafId, single: hosts.length === 1 } });
+    return;
+  }
+  const added: Array<{ groupId: string; leafId: string }> = [];
+  for (const h of hosts) {
+    if (innerOf(h)) continue;
+    const p = innerPlanFor(h, fitPlanOf(fit, h), st); if (!p) continue;
+    plans[innerLeafOf(h.leafId)] = p; added.push({ groupId: h.groupId, leafId: innerLeafOf(h.leafId) });
+  }
+  if (added.length) st.patchDrawerFit({ plans, picks: added, last: { ...added[0], single: added.length === 1 } });
+}
+/** Seçili çekmecelerin gizli çekmece durumu: 'all' = hepsinde var · 'some' · 'none' (düğmenin görünüşü). */
+export function fitInnerState(fit: DrawerFit, st = useAppStore.getState()): 'all' | 'some' | 'none' {
+  const fronts = fitFrontsOf(fit, st), keys = pickedKeys(fit), hostIds = [...new Set(fronts.filter(f => keys.includes(f.key)).map(f => hostLeafOf(f.leafId)))];
+  const n = hostIds.filter(id => fronts.some(f => f.inner && hostLeafOf(f.leafId) === id)).length;
+  return !hostIds.length || !n ? 'none' : n === hostIds.length ? 'all' : 'some';
+}
 export function pickFitBox(boxId: string): void {
   editFitPlans(p => (p.boxId === boxId ? p : { ...p, boxId, boxHeight: null }));
   const st = useAppStore.getState(), fit = st.drawerFit; if (!fit) return;
@@ -2182,7 +2258,7 @@ const axisVec = (a: number, sign = 1): Vec3 => [a === 0 ? sign : 0, a === 1 ? si
 /** Dolabın kapak dışındaki panellerinin kutuları (gövde-yerel): boşluğun sınırları ve çarpma denetimi bunlardan okunur. */
 const cabinetBoxes = (parent: Shape, st: ReturnType<typeof useAppStore.getState>): CavityBox[] =>
   childPanelsOf(parent.id, st.shapes).filter(p => !isDoorPanel(p)).map(p => panelLocalBox(p, parent)).filter((b): b is CavityBox => !!b);
-export function solveDrawer(inp: DrawerSolveInput, st = useAppStore.getState()): DrawerSolve {
+export function solveDrawer(inp: DrawerSolveInput, st = useAppStore.getState(), /** eş çekmeceyle (ana ↔ gizli) çakışma denetimi yapılmaz */ skipMate = false): DrawerSolve {
   const parent = shapeById(inp.shapeId, st.shapes), body = parent ? bodyLocalBox(parent) : null;
   const front = drawerFrontsOf(inp.shapeId, st).find(f => f.groupId === inp.groupId && f.leafId === inp.leafId);
   if (!parent || !body || !front) return failSolve('The drawer front is gone');
@@ -2215,7 +2291,7 @@ export function solveDrawer(inp: DrawerSolveInput, st = useAppStore.getState()):
     else if (b.min[ax] >= inner + 1 && b.min[ax] < back) back = b.min[ax];
   }
   // GİZLİ (iç) ÇEKMECE kapağa bağlı değildir: ray da kasa da kapağın iç yüzünden `innerBack` geride başlar (önünde metal ön parça durur).
-  const innerShift = railIsInner(rail) ? Math.max(0, rail.innerBack) : 0;
+  const innerShift = railIsInner(rail) ? Math.max(0, rail.innerBack) : front.inner ? INNER_SLOT_BACK : 0;
   const lw = r1(right - left), zr = inner + inward * (rail.setback + innerShift), avail = r1(Math.abs(back - zr));
   Object.assign(base, { left, right, back, lw, avail, y0, zr });
   // RAY BOYU: seçilen boy "EN ÇOK bu boy" demektir — o boydan başlanır; ray + güvenlik payı (`safety`) arkaya sığmıyorsa kendiliğinden bir alt
@@ -2268,6 +2344,16 @@ export function solveDrawer(inp: DrawerSolveInput, st = useAppStore.getState()):
   });
   if (hitsPanel(min, max)) blocks.push('The box hits a cabinet panel');
   else if (railHits) blocks.push('The rail hits a cabinet panel');
+  // GİZLİ ÇEKMECE: aynı kapağın arkasındaki ana çekmeceyle üst üste binemez (arada INNER_SLOT_CLEAR kalmalı). Ana çekmecenin bekleyen ayarı
+  // varsa o, yoksa yerleşmiş birimi okunur.
+  if (front.inner && !skipMate) {
+    const hostId = hostLeafOf(inp.leafId), hp = st.drawerFit?.groupId === inp.groupId ? st.drawerFit.plans[hostId] : undefined;
+    const hu = st.drawerUnits.find(x => x.doorGroupId === inp.groupId && x.leafId === hostId), hq = hp ?? hu;
+    const hs = hq ? solveDrawer({ shapeId: inp.shapeId, groupId: inp.groupId, leafId: hostId, rail: st.drawerRails.find(r => r.id === hq.railId),
+      box: st.drawerBoxes.find(b => b.id === hq.boxId), frontBottom: hq.frontBottom, boxHeight: hq.boxHeight, maxLength: hq.maxLength }, st, true) : null;
+    if (hs?.box && Math.min(hs.box.max[1], yHi) - Math.max(hs.box.min[1], Math.min(yLo, y0)) > -INNER_SLOT_CLEAR + 0.5)
+      blocks.push(`The inner drawer is too close to the drawer below — leave ${INNER_SLOT_CLEAR} mm above it`);
+  }
   if (blocks.length && !block) block = 'panel';
   // Ray çifti: sıfır noktası yan sınırın iç yüzünde; çerçeve x = boşluğa, y = yukarı, z = öne (dışa).
   const ez = axisVec(ax, side);
@@ -2355,7 +2441,7 @@ function fitColumn(fit: DrawerFit, st: ReturnType<typeof useAppStore.getState>) 
   const lastKey = fit.last ? drawerFrontKey(fit.last.groupId, fit.last.leafId) : '';
   const anchor = fronts.find(f => f.key === lastKey) ?? fronts.find(f => keys.includes(f.key)) ?? fronts[0];
   if (!g || !anchor) return null;
-  const leaves = doorLeafRects(g), a = leaves.find(l => l.leafId === anchor.leafId); if (!a) return null;
+  const leaves = doorLeafRects(g), a = leaves.find(l => l.leafId === hostLeafOf(anchor.leafId)); if (!a) return null;
   const col = leaves.filter(l => Math.min(l.u1, a.u1) - Math.max(l.u0, a.u0) > 0.5 * Math.min(l.u1 - l.u0, a.u1 - a.u0)).sort((p, q) => q.v1 - p.v1);
   return { g, fronts, keys, anchor, leaves, col };
 }
@@ -2366,7 +2452,7 @@ export function drawerSideScene(fit: DrawerFit, st = useAppStore.getState()): Dr
   const ax = anchor.axis as 0 | 2, inward = -anchor.side, u = planeAxes(ax).u as 0 | 2, inner = anchor.side > 0 ? anchor.box.min[ax] : anchor.box.max[ax];
   const X = (v: number) => (v - inner) * inward;
   const rect = (b: { min: number[]; max: number[] }): DrawerSideRect => { const p = X(b.min[ax]), q = X(b.max[ax]); return { x0: Math.min(p, q), x1: Math.max(p, q), y0: b.min[1], y1: b.max[1] }; };
-  const dx = rect(anchor.box), frontOf = (leafId: string) => fronts.find(f => f.leafId === leafId) ?? null;
+  const dx = rect(anchor.box), frontOf = (leafId: string) => fronts.find(f => f.leafId === leafId && !f.inner) ?? null;
   const doors: DrawerSideDoor[] = col.map(l => {
     const f = frontOf(l.leafId);
     return { x0: dx.x0, x1: dx.x1, y0: l.v0, y1: l.v1, leafId: l.leafId, key: f?.key ?? null, label: f?.label ?? DOOR_TYPE_LABEL[l.type], picked: !!f && keys.includes(f.key), height: r1(l.v1 - l.v0) };
@@ -2378,7 +2464,7 @@ export function drawerSideScene(fit: DrawerFit, st = useAppStore.getState()): Dr
   const cuts = childPanelsOf(parent.id, st.shapes).filter(p => !isDoorPanel(p)).map(p => panelLocalBox(p, parent)).filter((b): b is CavityBox => !!b)
     .filter(b => b.min[u] < uc - 1 && b.max[u] > uc + 1).map(rect).filter(r => r.y1 > y0 && r.y0 < y1 && r.x1 > 0 && r.x0 < x1);
   const inCol = new Set(col.map(l => l.leafId)), panelBoxes = cabinetBoxes(parent, st);
-  const drawers = solveDrawerFit(fit, st).filter(r => inCol.has(r.front.leafId)).map(({ front: f, plan, solve: s, picked, dirty }): DrawerSideDrawer => {
+  const drawers = solveDrawerFit(fit, st).filter(r => inCol.has(hostLeafOf(r.front.leafId))).map(({ front: f, plan, solve: s, picked, dirty }): DrawerSideDrawer => {
     const rail = st.drawerRails.find(r => r.id === plan.railId), dbox = st.drawerBoxes.find(b => b.id === plan.boxId);
     const rx = rail ? rail.setback : 0, cfg = dbox ? normalizeDrawerConfig(dbox.config) : null;
     const grooved = !!cfg && cfg.bottom.on && drawerBottomGrooved(cfg), start = !rail || !cfg || !grooved ? 0 : rail.type === 'wood' ? rail.grooveStart : cfg.bottom.start;
@@ -2476,6 +2562,7 @@ export function drawerHoleCuttersFor(panel: Shape, st = useAppStore.getState()):
     if (u.shapeId !== parentId) continue;
     const s = solveDrawerUnit(u, st);
     if (!s.ok || !s.size || !s.box || !s.bodyAt) continue;
+    if (door && isInnerLeaf(u.leafId)) continue;   // gizli çekmece kapağa bağlanmaz: kapağa delik açmaz
     if (door) {
       // METAL YANAK — kapağa açılan delikler (ön bağlantı + bordür başlığı): her iki rayın yanında, kapağın İÇ yüzünden dışa doğru.
       const rail = st.drawerRails.find(r => r.id === u.railId);
@@ -2940,7 +3027,7 @@ function sweepOrphanUnits(): void {
   for (const u of st.drawerUnits) {
     if (!shapeById(u.shapeId, st.shapes)) continue;
     const g = st.doorGroups.find(x => x.id === u.doorGroupId);
-    if (g && doorLeaves(g.tree).some(l => l.id === u.leafId && l.type === 'drawer')) continue;
+    if (g && doorLeaves(g.tree).some(l => l.id === hostLeafOf(u.leafId) && l.type === 'drawer')) continue;
     void removeDrawerUnit(u.id, true).catch(e => console.warn('[YAGO][ÇEKMECE] çekmece kaldırılamadı:', e));
   }
 }
@@ -2953,4 +3040,222 @@ useAppStore.subscribe((st, prev) => {
 export function refreshDrawerHosts(match: (u: DrawerUnit) => boolean): void {
   const hosts = new Set(useAppStore.getState().drawerUnits.filter(match).map(u => u.shapeId));
   for (const id of hosts) if (shapeById(id)) void requestRebuild(id);
+}
+
+// ═════════════════════════════════════ İÇ ÇEKMECE BÖLMESİ — hacimden çekmece (Assembly › Inner drawers) ═════════════════════════════════════
+/* Menteşeli kapağın arkasındaki hacme çekmece (Goker, 13 Ara 2026). Ray dolabın yan paneline bağlanırsa kasa menteşeye / açık kapağın kenarına
+   takılır; sektörde çözüm rayı menteşe payı kadar içeri almaktır: ara parça (25 mm), DİKME ya da hacme oturan İLAVE KABİN; kalan boşluğu önden
+   KAPAMA kapatır. Bölme sıradan parçalardan KURULUR (her biri listede kendi satırı, kendi kartı; rolleri Panel rules › Inner drawers):
+     dikme / ilave kabin yanı  — dikme grubu (1 üye): yan panelden `gap` içeride (kilitli boşluk), önü `recess` geride, arkası `backShort` kısa
+     ilave kabin üstü / altı   — iki yanın arasında raf grubu (hacmin üstünden / altından `gapTop` / `gapBottom`)
+     kapama                    — 'between': dikme ile yan panelin arasında, önlerin hizasından `fillerRecess` geride duran şerit ·
+                                 'front': önlerle AYNI hizada, dikmenin kenarını da örten şerit (dikme kapama kalınlığı kadar geride durur)
+                                 'L' biçimde yan panele yaslı `fillerReturn` derinliğinde dönüş parçası eklenir
+     çekmece önleri            — dikmelerin (ilave kabinde üst / alt panelin de) arasında İÇ kapak grubu, `count` çekmece yaprağı (DoorGroup.bay)
+   Çekmecelerin kendisi her zamanki çekmece panelinden yerleşir (ray dikmeye bağlanır: çözüm yan sınırı kapağın arkasındaki panelden okur). */
+const BAY_NUM = (v: unknown, d: number, lo: number, hi: number): number => (Number.isFinite(Number(v)) ? Math.min(hi, Math.max(lo, Number(v))) : d);
+export function normalizeBay(c: Partial<DrawerBayConfig> | null | undefined): DrawerBayConfig {
+  const r = c ?? {}, d = BAY_DEFAULTS;
+  return {
+    mode: r.mode === 'right' || r.mode === 'both' || r.mode === 'cabinet' ? r.mode : 'left',
+    recess: BAY_NUM(r.recess, d.recess, 0, 300), gap: BAY_NUM(r.gap, d.gap, 0, 400), backShort: BAY_NUM(r.backShort, d.backShort, 0, 600), thickness: BAY_NUM(r.thickness, d.thickness, 8, 40),
+    // ilave kabinde önden kapama yok: önler kabinin içine gömülüdür, kapama arada durur
+    filler: r.filler === 'none' ? 'none' : r.filler === 'front' && r.mode !== 'cabinet' ? 'front' : 'between', fillerShape: r.fillerShape === 'L' ? 'L' : 'flat',
+    fillerRecess: BAY_NUM(r.fillerRecess, d.fillerRecess, 0, 300), fillerReturn: BAY_NUM(r.fillerReturn, d.fillerReturn, 20, 500),
+    cabTop: r.cabTop !== false, cabBottom: r.cabBottom !== false, gapTop: BAY_NUM(r.gapTop, d.gapTop, 0, 600), gapBottom: BAY_NUM(r.gapBottom, d.gapBottom, 0, 600),
+    count: Math.round(BAY_NUM(r.count, d.count, 1, 12)),
+  };
+}
+/** Hacmin eksenleri: `u` enine · `d` derinlik · `front` = ön yüzün dış yönü (d ekseninde) · `leftMin` = ÖNDEN bakışta sol, u'nun küçük ucu mu. */
+export interface BayFrame { u: 0 | 2; d: 0 | 2; front: 1 | -1; leftMin: boolean }
+export function bayFrameOf(pick: Pick<CavityPick, 'arrow'>): BayFrame | null {
+  const d = pick.arrow.axis; if (d === 1) return null;
+  const front = (pick.arrow.facing > 0 ? -1 : 1) as 1 | -1, mirrorU = (d === 2 && front < 0) || (d === 0 && front > 0);
+  return { u: d === 2 ? 0 : 2, d, front, leftMin: !mirrorU };
+}
+/** Bölmenin ölçüleri (önizleme ve kurulum aynı hesabı okur): dikmelerin yanları, açıklık, önlerin hizası, sığıyor mu. */
+export interface BayLayout {
+  frame: BayFrame; sides: Array<'min' | 'max'>; /** çekmece açıklığı (u) */ openMin: number; openMax: number; /** hacmin ön düzlemi · önlerin hizası · dikmenin önü */ F: number; zf: number; zu: number;
+  /** çekmece önlerinin altı / üstü */ y0: number; y1: number; error: string | null;
+}
+export function bayLayout(pick: Pick<CavityPick, 'arrow' | 'bbox'>, config: DrawerBayConfig): BayLayout | null {
+  const frame = bayFrameOf(pick); if (!frame) return null;
+  const c = normalizeBay(config), { u, d, front, leftMin } = frame, V = pick.bbox, t = c.thickness;
+  const sides: Array<'min' | 'max'> = c.mode === 'left' ? [leftMin ? 'min' : 'max'] : c.mode === 'right' ? [leftMin ? 'max' : 'min'] : ['min', 'max'];
+  const openMin = V.min[u] + (sides.includes('min') ? c.gap + t : 0), openMax = V.max[u] - (sides.includes('max') ? c.gap + t : 0);
+  const F = front > 0 ? V.max[d] : V.min[d], zf = F - front * c.recess, zu = zf - front * (c.filler === 'front' ? t : 0), cab = c.mode === 'cabinet';
+  const y0 = V.min[1] + (cab ? c.gapBottom + (c.cabBottom ? t : 0) : 0), y1 = V.max[1] - (cab ? c.gapTop + (c.cabTop ? t : 0) : 0);
+  const depth = Math.abs(V.max[d] - V.min[d]) - c.recess - c.backShort;
+  const error = openMax - openMin < 150 ? 'Too narrow — reduce the gap' : y1 - y0 < 80 * c.count ? 'Too low for this many drawers' : depth < 200 ? 'Too shallow' : null;
+  return { frame, sides, openMin, openMax, F, zf, zu, y0, y1, error };
+}
+const boxDist = (a: CavityBox, b: CavityBox): number => [0, 1, 2].reduce((n, i) => n + Math.abs(a.min[i] - b.min[i]) + Math.abs(a.max[i] - b.max[i]), 0);
+/** Gövdenin ŞU ANKİ serbest hacim adayları: `axis` ekseninde `sign` yönünden (dışarıdan) `p` noktasına bakan ışınla; hedef kutuya en yakını. */
+function bayCavity(shapeId: string, p: Vec3, axis: 0 | 1 | 2, sign: 1 | -1, kind: PanelGroup['kind'], target: CavityBox): CavityPick | null {
+  const st = useAppStore.getState(), parent = shapeById(shapeId, st.shapes), body = parent ? bodyLocalBox(parent) : null;
+  if (!parent || !body) return null;
+  const grid = gridForObstacles(parent, collectObstacles(parent, st.shapes, () => true, backPickObstacle));
+  if (!grid) return null;
+  const o: Vec3 = [p[0], p[1], p[2]], dir: Vec3 = [0, 0, 0];
+  o[axis] = (sign > 0 ? body.max[axis] : body.min[axis]) + sign * 600; dir[axis] = -sign;
+  const cands = rayCavityCandidates(o, dir, grid, 2, kind);
+  return cands.slice().sort((a, b) => boxDist(a.bbox, target) - boxDist(b.bbox, target))[0] ?? null;
+}
+/** Adımlar arası bekleme: motor bu kadar süre sessiz kalınca sıradaki parçaya geçilir (varsayılan 450 ms yerine — bölme 8–12 adımdır). */
+const BAY_QUIET = 200;
+const settleBay = async (shapeId: string): Promise<void> => { await requestRebuild(shapeId); await whenBodySettled(shapeId, BAY_QUIET); };
+/** Bölme parçası: tek üyeli dikme / raf grubu, boşlukları verilmiş, rolü atanmış. `facing` < 0 → boşluklar eksenin BÜYÜK ucundan sayılır. */
+type BayStep = { n: Vec3; value: number; fixed?: boolean };
+/** `steps` = hacim adımları (yüz normali · değer · sabit ölçü mü): grupla birlikte yazılır → parça başına TEK yeniden üretim. */
+async function bayPart(shapeId: string, kind: PanelGroup['kind'], pick: CavityPick, name: string, panelType: PanelTypeId, gaps: GapSpec[], facing: 1 | -1, t: number,
+  steps: BayStep[] = []): Promise<PanelGroup | null> {
+  const cavitySteps = steps.filter(x => x.fixed || Math.abs(x.value) > 0.05).map((x, i) => ({
+    id: genId('cav'), faceNormal: x.n, axisLabel: dominantAxisLabel({ x: x.n[0], y: x.n[1], z: x.n[2] }), value: x.value, isFixed: !!x.fixed, timestamp: Date.now() + i,
+  }));
+  const g = createPanelGroupFromCavity(shapeId, kind, { ...pick, facing }, name, { panelType, gaps, thickness: t, memberThicknesses: [t], ...(cavitySteps.length ? { cavitySteps } : {}) });
+  if (!g) return null;
+  await settleBay(shapeId);
+  return useAppStore.getState().panelGroups.find(x => x.id === g.id) ?? g;
+}
+const lockGap = (value: number): GapSpec => ({ value: Math.max(0, r1(value)), locked: true, edited: true });
+const openGap = (value: number): GapSpec => ({ value: Math.max(0, r1(value)), locked: false });
+let bayBusy = false;
+export const drawerBayBusy = (): boolean => bayBusy;
+export interface BayResult { ok: boolean; error?: string; doorGroupId?: string }
+/** Bölmeyi KURAR (sihirbazın "Place"i). `editOf` doluysa önce eski bölme kaldırılır, aynı hacim yeniden bulunur; yerleşmiş çekmecelerin ayarı
+ *  (ray · kasa · A · B · derinlik) sırayla yeni önlere BEKLEYEN ayar olarak taşınır (çekmece panelinde Apply ile kurulur). */
+export async function placeDrawerBay(draft: BayDraft): Promise<BayResult> {
+  if (bayBusy) return { ok: false, error: 'Still building the last one' };
+  bayBusy = true;
+  try { return await buildBay(draft); }
+  catch (e) { console.warn('[YAGO][BÖLME] kurulamadı:', e); return { ok: false, error: 'Could not build the inner drawers' }; }
+  finally { bayBusy = false; }
+}
+async function buildBay(draft: BayDraft): Promise<BayResult> {
+  const { shapeId } = draft, cfg = normalizeBay(draft.config), S = () => useAppStore.getState();
+  let pick = draft.pick, carry: DrawerPlan[] = [];
+  if (draft.editOf) {
+    const old = drawerFrontsOf(shapeId).filter(f => f.groupId === draft.editOf && !f.inner);
+    carry = old.map(f => f.unit).filter((x): x is DrawerUnit => !!x).map(planOfUnit);
+    await removeDrawerBay(draft.editOf);
+    const fr0 = bayFrameOf(pick);
+    if (fr0) pick = bayCavity(shapeId, pick.seed, fr0.d, fr0.front, 'divider', pick.bbox) ?? pick;
+  }
+  const lay = bayLayout(pick, cfg);
+  if (!lay) return { ok: false, error: 'Pick the volume from the front of the body' };
+  if (lay.error) return { ok: false, error: lay.error };
+  const { u, d, front } = lay.frame, V = pick.bbox, t = cfg.thickness, G = cfg.gap, cab = cfg.mode === 'cabinet', parts: string[] = [];
+  const yc = (V.min[1] + V.max[1]) / 2, zBack = front > 0 ? V.min[d] : V.max[d], upRecess = Math.abs(lay.F - lay.zu);
+  const fN = axisVec(d, front), bN = axisVec(d, -front), dIn = lay.zu - front * 90;
+  const P = (uu: number, y: number, dd: number): Vec3 => { const q: Vec3 = [0, y, 0]; q[u] = uu; q[d] = dd; return q; };
+  const box = (u0: number, u1: number, y0: number, y1: number, d0: number, d1: number): CavityBox => {
+    const b: CavityBox = { min: [0, y0, 0], max: [0, y1, 0] }; b.min[u] = Math.min(u0, u1); b.max[u] = Math.max(u0, u1); b.min[d] = Math.min(d0, d1); b.max[d] = Math.max(d0, d1); return b;
+  };
+  const bound = (g: PanelGroup) => { for (const id of g.memberVfIds) setVfDoorBound(id, true); };
+  // 1 · DİKMELER (ilave kabinde: kabinin yanları)
+  let free = box(V.min[u], V.max[u], V.min[1], V.max[1], V.min[d], V.max[d]);
+  for (const side of lay.sides) {
+    const cav = parts.length ? bayCavity(shapeId, P((free.min[u] + free.max[u]) / 2, yc, dIn), d, front, 'divider', free) : pick;
+    if (!cav) return { ok: false, error: 'The volume is gone' };
+    const span = cav.bbox.max[u] - cav.bbox.min[u], rest = span - G - t;
+    const g = await bayPart(shapeId, 'divider', cav, cab ? 'Inner cabinet side' : 'Inner upright', cab ? 'bayCabSide' : 'bayUpright',
+      side === 'min' ? [lockGap(G), openGap(rest)] : [openGap(rest), lockGap(G)], 1, t,
+      [{ n: fN, value: -upRecess }, { n: bN, value: -cfg.backShort }, ...(cab ? [{ n: [0, 1, 0] as Vec3, value: -cfg.gapTop }, { n: [0, -1, 0] as Vec3, value: -cfg.gapBottom }] : [])]);
+    if (!g) return { ok: false, error: 'The upright could not be placed' };
+    parts.push(g.id);
+    // Önlerin sınırı: dikme. Önden kapamada önlerin hizasını KAPAMA verir (dikme kapama kalınlığı kadar geridedir) → sınır o olur.
+    if (cfg.filler !== 'front') bound(g);
+    free = side === 'min' ? box(V.min[u] + G + t, free.max[u], V.min[1], V.max[1], V.min[d], V.max[d]) : box(free.min[u], V.max[u] - G - t, V.min[1], V.max[1], V.min[d], V.max[d]);
+  }
+  // 2 · İLAVE KABİNİN ALTI / ÜSTÜ: iki yanın arasında, yanlarla aynı derinlikte
+  if (cab) {
+    const between = (y0: number, y1: number) => box(lay.openMin, lay.openMax, y0, y1, zBack + front * cfg.backShort, lay.zu);
+    const um = (lay.openMin + lay.openMax) / 2;
+    if (cfg.cabBottom) {
+      const cav = bayCavity(shapeId, P(um, V.min[1] + cfg.gapBottom + 40, dIn), d, front, 'shelf', between(V.min[1], V.max[1]));
+      const g = cav && await bayPart(shapeId, 'shelf', cav, 'Inner cabinet bottom', 'bayCabBottom', [lockGap(cfg.gapBottom + (cav.bbox.min[1] > V.min[1] + 0.5 ? V.min[1] - cav.bbox.min[1] : 0)),
+        openGap(cav.bbox.max[1] - cav.bbox.min[1] - cfg.gapBottom - t)], 1, t);
+      if (g) { parts.push(g.id); bound(g); }
+    }
+    if (cfg.cabTop) {
+      const cav = bayCavity(shapeId, P(um, V.max[1] - cfg.gapTop - 40, dIn), d, front, 'shelf', between(V.min[1] + (cfg.cabBottom ? cfg.gapBottom + t : 0), V.max[1]));
+      const g = cav && await bayPart(shapeId, 'shelf', cav, 'Inner cabinet top', 'bayCabTop', [openGap(cav.bbox.max[1] - cav.bbox.min[1] - cfg.gapTop - t), lockGap(cfg.gapTop)], 1, t);
+      if (g) { parts.push(g.id); bound(g); }
+    }
+  }
+  // 3 · KAPAMA: her dikmenin yan panelle arasındaki boşluğa
+  let slab0 = V.min[u], slab1 = V.max[u];   // önden kapamada: dikmelerin önündeki boşluğun henüz kapama konmamış enine aralığı
+  if (cfg.filler !== 'none') for (const side of lay.sides) {
+    const s = side === 'min' ? -1 : 1, wall = side === 'min' ? V.min[u] : V.max[u], gapBox = box(wall, wall - s * G, V.min[1], V.max[1], zBack, lay.zu), ug = wall - s * G / 2;
+    let stripBack = lay.zu;
+    if (cfg.filler === 'between' && G >= 6) {
+      const cav = bayCavity(shapeId, P(ug, yc, lay.zu - front * 12), u, s as 1 | -1, 'divider', gapBox);
+      const depth = cav ? cav.bbox.max[d] - cav.bbox.min[d] : 0;
+      const g = cav && await bayPart(shapeId, 'divider', cav, 'Filler', 'bayFiller', [lockGap(cfg.fillerRecess), openGap(depth - cfg.fillerRecess - t)], (front > 0 ? -1 : 1), t);
+      if (g) { parts.push(g.id); stripBack = lay.zu - front * (cfg.fillerRecess + t); }
+    } else if (cfg.filler === 'front') {
+      // önlerle aynı hizada: dikmenin önündeki boşlukta, yan panelden dikmenin iç yüzüne kadar (G + t) genişlikte
+      // hedef: dikmelerin önündeki boşluğun TAMAMI (enine boydan boya) — genişlik aşağıda sabit ölçüyle G + t'ye iner
+      const slab = box(slab0, slab1, V.min[1], V.max[1], lay.zu, lay.F);
+      const cav = bayCavity(shapeId, P(wall - s * (G + t) / 2, yc, (lay.zu + lay.F) / 2), u, s as 1 | -1, 'divider', slab);
+      const depth = cav ? cav.bbox.max[d] - cav.bbox.min[d] : 0;
+      // genişlik: yan panelden G + t (öteki yüz sabit ölçüyle çekilir)
+      const g = cav && await bayPart(shapeId, 'divider', cav, 'Filler', 'bayFiller', [lockGap(cfg.recess), openGap(depth - cfg.recess - t)], (front > 0 ? -1 : 1), t,
+        [{ n: axisVec(u, -s), value: G + t, fixed: true }]);
+      if (g) {
+        parts.push(g.id);
+        bound(g);
+        if (side === 'min') slab0 = V.min[u] + G + t; else slab1 = V.max[u] - G - t;
+      }
+    }
+    if (cfg.fillerShape === 'L' && G >= t + 2) {
+      const retBox = box(wall, wall - s * G, V.min[1], V.max[1], zBack, stripBack);
+      const cav = bayCavity(shapeId, P(ug, yc, stripBack - front * 15), d, front, 'divider', retBox);
+      const span = cav ? cav.bbox.max[u] - cav.bbox.min[u] : 0;
+      const g = cav && span >= t && await bayPart(shapeId, 'divider', cav, 'Filler return', 'bayFillerReturn', side === 'min' ? [lockGap(0), openGap(span - t)] : [openGap(span - t), lockGap(0)], 1, t,
+        [{ n: bN, value: cfg.fillerReturn, fixed: true }]);
+      if (g) parts.push(g.id);
+    }
+  }
+  // 4 · ÇEKMECE ÖNLERİ: dikmelerin arasında İÇ kapak grubu — düzlemi önlerin hizası
+  const parent = shapeById(shapeId, S().shapes);
+  if (!parent) return { ok: false, error: 'The body is gone' };
+  const cands = doorCandidatesAt(parent, d, front, P((lay.openMin + lay.openMax) / 2, (lay.y0 + lay.y1) / 2, lay.F), S().shapes, S().virtualFaces);
+  const score = (k: DoorPick) => Math.abs(k.inner.u0 - lay.openMin) + Math.abs(k.inner.u1 - lay.openMax) + Math.abs(k.inner.v0 - lay.y0) + Math.abs(k.inner.v1 - lay.y1) + 3 * Math.abs(k.inner.front - lay.zf);
+  const best = cands.slice().sort((a, b) => score(a) - score(b))[0];
+  if (!best || score(best) > 60) return { ok: false, error: 'The drawer fronts could not be placed between the uprights' };
+  const door = createDoorGroupFromPick(shapeId, best, 'inner', 'Inner drawers');
+  if (!door) return { ok: false, error: 'The drawer fronts could not be placed' };
+  await settleBay(shapeId);
+  const root = S().doorGroups.find(g => g.id === door.id)?.tree;
+  if (root && cfg.count > 1) { setDoorNodeSplit(door.id, root.id, 'v', cfg.count); await whenBodySettled(shapeId, BAY_QUIET); }
+  const tree = S().doorGroups.find(g => g.id === door.id)?.tree;
+  if (tree) { await setDoorLeafTypes(door.id, doorLeaves(tree).map(l => l.id), 'drawer'); await whenBodySettled(shapeId, BAY_QUIET); }
+  S().updateDoorGroup(door.id, { name: 'Inner drawers', bay: { config: cfg, partGroupIds: parts, seed: [...pick.seed], arrow: { ...pick.arrow }, axis: pick.axis, box: { min: [...V.min], max: [...V.max] } } });
+  rememberBay(cfg);
+  // 5 · Kartı ve çekmece panelini aç: ray + kasa seçilip Apply ile kurulur (yeniden düzenlemede eski ayarlar sırayla gelir).
+  S().setSelectedDoorGroupId(door.id);
+  const fronts = drawerFrontsOf(shapeId).filter(f => f.groupId === door.id);
+  if (fronts[0]) {
+    pickDrawerFront(shapeId, door.id, fronts[0].leafId);
+    const fit = S().drawerFit;
+    if (fit && carry.length) S().patchDrawerFit({ plans: { ...fit.plans, ...Object.fromEntries(fronts.slice(0, carry.length).map((f, i) => [f.leafId, carry[i]])) } });
+  }
+  return { ok: true, doorGroupId: door.id };
+}
+/** Bölmeyi kaldırır: çekmece önleri (çekmeceleriyle) + dikme / kapama / ilave kabin parçaları. */
+export async function removeDrawerBay(doorGroupId: string): Promise<void> {
+  const st = useAppStore.getState(), g = st.doorGroups.find(x => x.id === doorGroupId); if (!g) return;
+  for (const u of st.drawerUnits.filter(x => x.doorGroupId === doorGroupId)) await removeDrawerUnit(u.id, false);
+  if (st.drawerFit?.groupId === doorGroupId) st.setDrawerFit(null);
+  deleteDoorGroupWithMembers(doorGroupId);
+  for (const id of [...(g.bay?.partGroupIds ?? [])].reverse()) deletePanelGroupWithMembers(id);
+  await settleBay(g.shapeId);
+}
+/** Yerleşmiş bölmeyi yeniden düzenlemek için sihirbaz taslağı (kapak kartındaki "Edit"). */
+export function bayDraftOf(doorGroupId: string): BayDraft | null {
+  const g = useAppStore.getState().doorGroups.find(x => x.id === doorGroupId), b = g?.bay; if (!g || !b) return null;
+  const bbox: CavityBox = { min: [...b.box.min], max: [...b.box.max] };
+  const pick = { key: `bay:${g.id}`, bbox, boxes: [bbox], surface: [], seed: [...b.seed], shape: 'box', arrow: { ...b.arrow }, axis: b.axis, facing: 1 } as unknown as CavityPick;
+  return { shapeId: g.shapeId, pick, config: normalizeBay(b.config), editOf: g.id };
 }

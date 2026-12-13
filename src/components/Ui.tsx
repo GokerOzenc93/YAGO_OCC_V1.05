@@ -625,7 +625,7 @@ export function EditorBar({ kind, name, placeholder, onName, draft, onSave, onDi
 export const SidebarRail: React.FC<{ activeTab: SidebarTab; hasShape: boolean }> = ({ activeTab, hasShape }) => {
   const s = useStoreFields('showFaceRoles', 'setShowFaceRoles', 'accessoryCategory', 'setAccessoryCategory', 'raycastMode', 'setRaycastMode', 'volumePickMode', 'setVolumePickMode', 'volumePickGroupId', 'volumePickAdjustable', 'doorPickMode',
     'setDoorPickMode', 'backPickMode', 'setBackPickMode', 'plinthPickMode', 'setPlinthPickMode', 'quickBodyMode', 'setQuickBodyMode',
-    'selectedShapeId', 'shapes', 'virtualFaces');
+    'selectedShapeId', 'shapes', 'virtualFaces', 'volumePickBay', 'bayDraft', 'setBayDraft');
   const sel = shapeById(s.selectedShapeId, s.shapes);
   // Hızlı gövde yerleşmişse düğme pasif: paneller listedeki Body satırından düzenlenir; hepsi silinince yeniden etkin.
   const bodyPlaced = !!sel && s.virtualFaces.some(f => f.shapeId === sel.id && !!f.quickBody);
@@ -637,7 +637,9 @@ export const SidebarRail: React.FC<{ activeTab: SidebarTab; hasShape: boolean }>
     { key: 'param', group: 'Data', label: 'Param', icon: 'param-add', title: 'Add a custom parameter', onClick: () => railActions.addCustomParameter?.() },
   ];
   // Raf aracı ikiye ayrıldı (Goker, 12 Ara 2026): Shelf = sabit raflar · Adjustable shelf = hareketli raf (pim deliği sırası şeritte).
-  const vp = (m: 'shelf' | 'divider', adj = false) => s.volumePickMode === m && !s.volumePickGroupId && s.volumePickAdjustable === adj;
+  const vp = (m: 'shelf' | 'divider', adj = false) => s.volumePickMode === m && !s.volumePickGroupId && s.volumePickAdjustable === adj && !s.volumePickBay;
+  // İç çekmece bölmesi (hacimden çekmece): hacim seçimi (dikme kipinde, `volumePickBay`) → sihirbaz (`bayDraft`).
+  const bayOn = (s.volumePickMode === 'divider' && s.volumePickBay) || !!s.bayDraft;
   const volume = (m: 'shelf' | 'divider', adj = false) => ({ active: vp(m, adj), onClick: () => s.setVolumePickMode(vp(m, adj) ? null : m, null, adj) });
   const panels: RailSpec[] = [
     { key: 'body', group: 'Carcass', label: 'Body', icon: 'body', ...toggle(s.quickBodyMode, s.setQuickBodyMode), disabled: bodyPlaced,
@@ -648,6 +650,9 @@ export const SidebarRail: React.FC<{ activeTab: SidebarTab; hasShape: boolean }>
     { key: 'shelf-adj', label: 'Adjustable\nshelf', icon: 'shelf-adj', ...volume('shelf', true),
       title: 'Adjustable shelf: click inside a cavity — it rests on shelf pins (Movable connectors); choose the extra pin holes above / below on the left' },
     { key: 'divider', label: 'Divider', icon: 'divider', title: 'Click inside a cavity in the 3D view', ...volume('divider') },
+    { key: 'bay', label: 'Inner\ndrawers', icon: 'drawer-box', active: bayOn,
+      onClick: () => { if (bayOn) { s.setBayDraft(null); s.setVolumePickMode(null); } else s.setVolumePickMode('divider', null, false, true); },
+      title: 'Drawers inside a volume behind a hinged door: click the volume, then choose how the hinge is cleared (upright, both sides or an extra cabinet), the filler and the number of drawers' },
     // "Door" değil: aynı araç çekmece kapaklarını ve boş bölmeleri de yerleştirir (Goker, 10 Ara 2026)
     { key: 'door', group: 'Covers', label: 'Doors &\ndrawers', icon: 'door', ...toggle(s.doorPickMode, s.setDoorPickMode),
       title: 'click a body face, then divide it and choose a door, a drawer or nothing for each piece (mark door references on panels first to bound it)' },
@@ -937,7 +942,7 @@ const gk = (k: string, t: string) => ({ k, t });
 function useModeGuide(): SceneToolStatus | null {
   const s = useStoreFields('selectedShapeId', 'raycastMode', 'raycastPendingVf', 'volumePickMode', 'volumePickGroupId', 'volumePickAdjustable', 'volumePickCandidates', 'volumePickIndex',
     'doorPickMode', 'doorPickCandidates', 'doorPickIndex', 'backPickMode', 'backPickCandidates', 'backPickIndex', 'plinthPickMode', 'plinthPickCandidates',
-    'plinthPickIndex', 'quickBodyMode', 'drawerFit', 'hingeFit', 'selectedPanelRow');
+    'plinthPickIndex', 'quickBodyMode', 'drawerFit', 'hingeFit', 'selectedPanelRow', 'volumePickBay', 'bayDraft');
   const exit = [gk('Esc', 'close')];
   // Tıkla-seç-yerleştir kipleri: aynı yere tekrar tık sıradaki adaya geçer, sağ tık yerleştirir.
   const pick = (label: string, what: string, first: string, n: number, i: number, place = 'place'): SceneToolStatus => !s.selectedShapeId
@@ -951,6 +956,8 @@ function useModeGuide(): SceneToolStatus | null {
         text: 'Right-click to place',
         keys: [gk('Click again', 'next region'), gk('Right-click', 'place'), ...exit] }
     : { label: 'Panel', type: null, steps: ['Face', 'Place'], step: 0, text: 'Click a body face', keys: exit };
+  if (s.bayDraft) return { label: 'Inner drawers', type: null, steps: ['Volume', 'Options', 'Place'], step: 1, text: 'Choose the options, then Place', keys: [gk('Enter', 'place'), ...exit] };
+  if (s.volumePickMode && s.volumePickBay) return pick('Inner drawers', 'Volume', 'Click the volume behind the door', s.volumePickCandidates.length, s.volumePickIndex, 'continue');
   if (s.volumePickMode) {
     const reloc = !!s.volumePickGroupId, kind = s.volumePickMode === 'shelf' ? (s.volumePickAdjustable ? 'Adjustable shelf' : 'Shelf') : 'Divider';
     return pick(reloc ? 'Relocate' : kind, 'Volume', reloc ? 'Click the new volume' : 'Click inside a volume',
