@@ -937,7 +937,7 @@ const CAB_OWN: Record<CabTemplate, CabKey[]> = {
   column: ['columnSide', 'columnFront'], beam: ['beamFront', 'beamHoriz'],
   blind: ['blindDoor', 'filler', 'fillerInner'], corner: ['cornerPost'],
   drawer: ['drawerLeft', 'drawerRight', 'drawerFront', 'drawerBack', 'drawerBottom', 'drawerDoor'],
-  bay: ['bayUpright', 'bayFiller', 'bayFillerReturn', 'bayCabSide', 'bayCabTop', 'bayCabBottom'],
+  bay: ['bayUpright', 'bayFiller', 'bayFillerReturn', 'bayCabSide', 'bayCabTop', 'bayCabBottom', 'bayCabRailH', 'bayCabRailV'],
 };
 /** Sayfada ÇENTİK kenarları sorulan paneller (öteki kenarları daha önce tanımlı). */
 const CAB_NOTCH: Partial<Record<CabTemplate, CabKey[]>> = { column: ['fixedShelf', 'bottom', 'top'], beam: ['leftSide', 'rightSide', 'divider'] };
@@ -980,6 +980,7 @@ function cabSceneOf(template: CabTemplate, legs: boolean): CabScene {
         boxPart('bayFillerReturn', [T, yB, zf - T - 70], [T + T, yU, zf - T]),
         boxPart('bayCabSide', [xa, yB, 18], [xa + T, yc, zf]), boxPart('bayCabSide', [xb - T, yB, 18], [xb, yc, zf], { id: 'bayCabSide#2' }),
         boxPart('bayCabBottom', [xa + T, yB, 18], [xb - T, yB + T, zf]), boxPart('bayCabTop', [xa + T, yc - T, 18], [xb - T, yc, zf]),
+        boxPart('bayCabRailH', [xa + T, yc - 2 * T, zf - 90], [xb - T, yc - T, zf]), boxPart('bayCabRailV', [xa + T, yc - T - 90, 18], [xb - T, yc - T, 18 + T]),
         ...plinthParts(legs),
       ],
     };

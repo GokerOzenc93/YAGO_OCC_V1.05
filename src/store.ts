@@ -205,26 +205,38 @@ export interface DoorGroup {
 export type BayMode = 'left' | 'right' | 'both' | 'cabinet';
 /** none = kapama yok · between = dikme ile yan panelin ARASINA girer · front = önden, çekmece önleriyle AYNI HİZADA (dikmenin kenarını da örter). */
 export type BayFillerPlace = 'none' | 'between' | 'front';
+/** Sihirbazda girilen ÇEKMECE AYARI (kurulumda bütün çekmecelere uygulanır; sonradan çekmece panelinden tek tek değişir):
+ *  ray · kasa · rayın altındaki boşluk (A) · kasa yüksekliği (boş = kasanın kendi / rayın sabit yüksekliği) · en uzun ray boyu (boş = en uzun). */
+export interface BayDrawerPlan { railId: string | null; boxId: string | null; gap: number; boxHeight: number | null; maxLength: number | null }
 export interface DrawerBayConfig {
   mode: BayMode;
-  /** çekmece önleri gövdenin ön kenarından bu kadar GERİDE (menteşeli kapağın arkasında kalan pay) */ recess: number;
-  /** dikme ↔ yan panel boşluğu (menteşe payı) · dikme arkadan bu kadar kısa · panel kalınlığı */ gap: number; backShort: number; thickness: number;
-  filler: BayFillerPlace; /** flat = düz · L = düz parça + yan panele yaslı dönüş */ fillerShape: 'flat' | 'L';
+  /** çekmece önleri gövdenin ön kenarından bu kadar GERİDE (menteşeli kapağın arkasında kalan pay) — İLAVE KABİNDE kabinin ÖNDEN boşluğu */ recess: number;
+  /** dikme ↔ yan panel boşluğu (menteşe payı) · dikme / ilave kabin arkadan bu kadar kısa (ARKADAN boşluk) · panel kalınlığı */ gap: number; backShort: number; thickness: number;
+  filler: BayFillerPlace; /** flat = düz · L = düz parça + dönüş */ fillerShape: 'flat' | 'L';
   /** kapama, çekmece önlerinin hizasından bu kadar geride (yalnız 'between') · L dönüşünün derinliği */ fillerRecess: number; fillerReturn: number;
-  /** İLAVE KABİN: üst / alt paneli var mı · hacmin üstünden / altından boşluk */ cabTop: boolean; cabBottom: boolean; gapTop: number; gapBottom: number;
+  /** L'NİN YÖNÜ: dönüş parçası 'side' = dolabın yan paneline yaslı (dikmeden uzak yan) · 'upright' = DİKMEYE yaslı (çekmece dikmesine doğru). */
+  fillerReturnAt: 'side' | 'upright';
+  /** İLAVE KABİNİN KARKASI — hızlı gövdeyle aynı model: üst / alt yüz tam panel ya da kayıtlar (ön / arka · yatay / dikey · ölçü · çektirme),
+   *  köşe birleşimleri (yan geçer / üst-alt geçer). */
+  top: QuickBodyRails; bottom: QuickBodyRails; joins: Record<CornerKey, JoinPass>;
+  /** İLAVE KABİN: hacmin üstünden / altından boşluk */ gapTop: number; gapBottom: number;
   /** çekmece adedi (üst üste) */ count: number;
+  /** çekmecelerin ayarı: dolu ise "Place" çekmeceleri de kurar (ray + kasa seçilmişse) */ drawer: BayDrawerPlan | null;
 }
 /** Başlangıç ayarı: 110° menteşede sektörde bırakılan pay ≈ 25 mm (ara parça); dikme 18 + 32 boşluk = 50 mm, önler 40 mm geride. */
 export const BAY_DEFAULTS: DrawerBayConfig = {
-  mode: 'left', recess: 40, gap: 32, backShort: 0, thickness: 18, filler: 'between', fillerShape: 'flat', fillerRecess: 0, fillerReturn: 60,
-  cabTop: true, cabBottom: true, gapTop: 0, gapBottom: 0, count: 3,
+  mode: 'left', recess: 40, gap: 32, backShort: 0, thickness: 18, filler: 'between', fillerShape: 'flat', fillerRecess: 0, fillerReturn: 60, fillerReturnAt: 'side',
+  top: { panel: true, front: { kind: 'none', size: 100, setback: 0 }, rear: { kind: 'none', size: 100, setback: 0 }, backRel: 'groove' },
+  bottom: { panel: true, front: { kind: 'none', size: 100, setback: 0 }, rear: { kind: 'none', size: 100, setback: 0 }, backRel: 'groove' },
+  joins: { tl: 'side', tr: 'side', bl: 'side', br: 'side' },
+  gapTop: 0, gapBottom: 0, count: 3, drawer: null,
 };
 const BAY_LAST_KEY = 'yago.drawerBay.last';
 /** Son kurulan bölmenin ayarı (tarayıcıda saklanır): yeni bölme bununla başlar. */
 export function bayLast(): Partial<DrawerBayConfig> { try { return JSON.parse(localStorage.getItem(BAY_LAST_KEY) || '{}') as Partial<DrawerBayConfig>; } catch { return {}; } }
 export function rememberBay(c: DrawerBayConfig): void { try { localStorage.setItem(BAY_LAST_KEY, JSON.stringify(c)); } catch { /* saklanamadı: önemsiz */ } }
 /** Sihirbazın taslağı: seçilen hacim + ayar. `editOf` = yeniden düzenlenen bölmenin kapak grubu. */
-export interface BayDraft { shapeId: string; pick: CavityPick; config: DrawerBayConfig; editOf?: string | null }
+export interface BayDraft { shapeId: string; pick: CavityPick; config: DrawerBayConfig; editOf?: string | null; /** sihirbazda çekmece ayarına (ray · kasa · A · B · boy) dokunuldu */ drawerTouched?: boolean }
 
 /** Kapak tipi: left / right yan menteşe, up kalkar, down düşer, double iki kanat, fold katlanır, drawer çekmece önü, fixed menteşesiz. */
 /** 'plain' = yönsüz kapak (açılış yönü işaretsiz) · 'empty' = boş bölme (kapak gibi bölünür, yerine hiçbir şey konmaz: üye VF / panel yok). */
@@ -537,7 +549,7 @@ export type BasePanelTypeId =
   // çekmece kasası: sol / sağ yan · ön · arka · taban (Accessories › Drawer box; kuralları Panel rules › Drawer box sayfasında)
   | 'drawerLeft' | 'drawerRight' | 'drawerFront' | 'drawerBack' | 'drawerBottom' | 'drawerDoor'
   // iç çekmece bölmesi (hacimden çekmece): dikme · kapama · kapama dönüşü · ilave kabinin yanı / üstü / altı (Panel rules › Inner drawers)
-  | 'bayUpright' | 'bayFiller' | 'bayFillerReturn' | 'bayCabSide' | 'bayCabTop' | 'bayCabBottom' | 'free';
+  | 'bayUpright' | 'bayFiller' | 'bayFillerReturn' | 'bayCabSide' | 'bayCabTop' | 'bayCabBottom' | 'bayCabRailH' | 'bayCabRailV' | 'free';
 /** Panel tipi: yerleşik tip ya da onun KOPYASI (`<taban>~<kimlik>` — Accessories › Panel rules'ta "Duplicate"). Kopya tabanının yerine geçer
  *  (aynı düzlem, aynı yüzeylerde sunulur), kendi adı ve kendi kenar kuralları (bağlayıcı + bant) vardır: "Fixed shelf 2 — arkada bağlayıcı yok". */
 export type PanelTypeId = BasePanelTypeId | `${BasePanelTypeId}~${string}`;
@@ -665,7 +677,7 @@ export const DEFAULT_EDGE_BANDS: EdgeBandConfig = {
     // çekmece kasası: duvarların görünen üst kenarı
     drawerLeft: { top: 1 }, drawerRight: { top: 1 }, drawerFront: { top: 1 }, drawerBack: { top: 1 }, drawerDoor: { top: 1, bottom: 1, left: 1, right: 1 },
     // iç çekmece bölmesi: dikme ve ilave kabin panellerinin görünen ön kenarı
-    bayUpright: frontBand(), bayCabSide: frontBand(), bayCabTop: frontBand(), bayCabBottom: frontBand(),
+    bayUpright: frontBand(), bayCabSide: frontBand(), bayCabTop: frontBand(), bayCabBottom: frontBand(), bayCabRailH: frontBand(),
   },
   presets: [0.4, 0.8, 1, 2], brush: 1, skipJoints: true, deduct: true,
 };

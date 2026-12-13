@@ -89,6 +89,8 @@ export const PANEL_TYPES: PanelTypeDef[] = [
   { id: 'bayCabSide', label: 'Inner cabinet side', short: 'Inner cab. side', code: 'ICS', group: 'bay', plane: 'side', zone: 'pick' },
   { id: 'bayCabTop', label: 'Inner cabinet top', short: 'Inner cab. top', code: 'ICT', group: 'bay', plane: 'horizontal', zone: 'pick' },
   { id: 'bayCabBottom', label: 'Inner cabinet bottom', short: 'Inner cab. bottom', code: 'ICB', group: 'bay', plane: 'horizontal', zone: 'pick' },
+  { id: 'bayCabRailH', label: 'Inner cabinet traverse · horizontal', short: 'Inner cab. traverse H', code: 'ICH', group: 'bay', plane: 'horizontal', zone: 'pick' },
+  { id: 'bayCabRailV', label: 'Inner cabinet traverse · vertical', short: 'Inner cab. traverse V', code: 'ICV', group: 'bay', plane: 'frontal', zone: 'pick' },
   { id: 'free', label: 'Free panel', short: 'Free', code: 'FR', group: 'free', plane: 'any' },
 ];
 const TYPE_BY_ID = new Map<string, PanelTypeDef>(PANEL_TYPES.map(t => [t.id, t]));
@@ -1996,8 +1998,10 @@ const RECOMMENDED: Partial<Record<BasePanelTypeId, RecRule>> = {
   // iç çekmece bölmesi: dikme / ilave kabin yanı dikme gibi (üst + alt), ilave kabinin üstü / altı raf gibi (sol + sağ); kapama bağlayıcısız
   bayUpright: { edges: tb, flip: false, both: true, band: { front: 1 } }, bayCabSide: { edges: tb, flip: false, both: true, band: { front: 1 } },
   bayCabTop: { edges: lr, flip: false, both: true, band: { front: 1 } }, bayCabBottom: { edges: lr, flip: false, both: true, band: { front: 1 } },
+  // ilave kabinin kayıtları: hızlı gövdenin kayıtları gibi (sol + sağ)
+  bayCabRailH: { edges: lr, flip: true, band: { front: 1 } }, bayCabRailV: { edges: lr, flip: false },
 };
-const REC_RULES_KEY = 'yago.panelRules.recommended', REC_RULES_V = 1, REC_BAY_KEY = 'yago.panelRules.recommended.bay';
+const REC_RULES_KEY = 'yago.panelRules.recommended', REC_RULES_V = 1, REC_BAY_KEY = 'yago.panelRules.recommended.bay', REC_BAY_RAIL_KEY = 'yago.panelRules.recommended.bayRails';
 /** Önerilen kuralları uygular. `force` = arayüzdeki düğme: kuralı olan tiplerde de tablo yazılır (bant yine yalnız boş kenarlara). */
 export async function applyRecommendedPanelRules(force = false, only?: (id: PanelTypeId) => boolean): Promise<void> {
   const st = useAppStore.getState(), cfg = st.panelTypeConfig, rules = { ...cfg.rules };
@@ -2031,9 +2035,12 @@ export async function applyRecommendedPanelRules(force = false, only?: (id: Pane
 async function seedRecommendedRules(): Promise<void> {
   try {
     // Sonradan eklenen roller (iç çekmece bölmesi): yalnız onlara, bir kez — öteki rollerin kullanıcı ayarına dokunulmaz.
-    const done = Number(localStorage.getItem(REC_RULES_KEY) ?? 0) >= REC_RULES_V;
+    const done = Number(localStorage.getItem(REC_RULES_KEY) ?? 0) >= REC_RULES_V, hadBay = !!localStorage.getItem(REC_BAY_KEY);
     if (done && !localStorage.getItem(REC_BAY_KEY)) await applyRecommendedPanelRules(false, id => TYPE_BY_ID.get(baseTypeOf(id))?.group === 'bay');
     localStorage.setItem(REC_BAY_KEY, '1');
+    // ilave kabinin kayıt rolleri sonradan eklendi: bölme rolleri daha önce işlendiyse yalnız onlara, bir kez
+    if (done && hadBay && !localStorage.getItem(REC_BAY_RAIL_KEY)) await applyRecommendedPanelRules(false, id => baseTypeOf(id) === 'bayCabRailH' || baseTypeOf(id) === 'bayCabRailV');
+    localStorage.setItem(REC_BAY_RAIL_KEY, '1');
     if (done) return;
     await applyRecommendedPanelRules();
     localStorage.setItem(REC_RULES_KEY, String(REC_RULES_V));

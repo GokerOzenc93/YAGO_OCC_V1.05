@@ -326,12 +326,16 @@ export function SplitArt({ axis, count, mark = false, height = 20, accent = fals
    Ölçüler mm; `left` / `right` = ÖNDEN bakışa göre dikme olan yanlar. Menteşe payı (dikmenin iç yüzü ↔ yan panel) 25 mm'den azsa kırmızı. */
 export interface BayArtCfg {
   mode: 'left' | 'right' | 'both' | 'cabinet'; recess: number; gap: number; backShort: number; thickness: number; filler: 'none' | 'between' | 'front'; fillerShape: 'flat' | 'L';
-  fillerRecess: number; fillerReturn: number; cabTop: boolean; cabBottom: boolean; gapTop: number; gapBottom: number; count: number;
+  fillerRecess: number; fillerReturn: number; fillerReturnAt: 'side' | 'upright'; gapTop: number; gapBottom: number; count: number;
 }
+/** İlave kabinin parçaları (DrawerService.bayCabinetParts) — önden ve yandan görünüş bunları çizer. */
+export interface BayArtCab { parts: Array<{ key: string; orient: 'shelf' | 'cross' | 'side'; x0: number; x1: number; y0: number; y1: number; z0: number; z1: number }>; yLo: number; yHi: number }
+/** Seçilen ray + kasayla gelecek çekmece (DrawerService.bayDrawerEstimate + A): yan görünüşte ray ve kasa ölçüsüyle çizilir. */
+export interface BayArtDrawer { length: number | null; boxDepth: number | null; boxH: number; lift: number; setback: number; railH: number; gap: number }
 const BAY = { panel: '#e9e2d6', panelLine: '#958a7c', part: '#ffd3b3', partLine: '#ea580c', filler: '#fff1e6', front: '#d6cdbf', frontLine: '#7d7366', box: '#a39889', hinge: '#6b7280', bad: '#dc2626', dim: '#c2410c' };
 export const BAY_HINGE_NEED = 25;
-export function BayArt({ w, h, depth, cfg, left, right, hinge, width }: {
-  /** hacmin genişliği · yüksekliği · derinliği */ w: number; h: number; depth: number; cfg: BayArtCfg; left: boolean; right: boolean;
+export function BayArt({ w, h, depth, cfg, cabinet, drawer, left, right, hinge, width }: {
+  /** hacmin genişliği · yüksekliği · derinliği */ w: number; h: number; depth: number; cfg: BayArtCfg; cabinet: BayArtCab | null; drawer: BayArtDrawer | null; left: boolean; right: boolean;
   /** öndeki kapağın menteşe yanı (bilinmiyorsa dikme olan yanlar) */ hinge: 'left' | 'right' | 'both' | null; width: number;
 }) {
   const T = 18, t = cfg.thickness, G = cfg.gap, cab = cfg.mode === 'cabinet', ff = cfg.filler === 'front', zu = cfg.recess + (ff ? t : 0);
@@ -346,6 +350,7 @@ export function BayArt({ w, h, depth, cfg, left, right, hinge, width }: {
   const side = (L: boolean) => {
     const wall = L ? 0 : w, s = L ? 1 : -1, on = L ? left : right, hg = L ? hl : hr, bad = L ? badL : badR, x = (v: number) => wall + s * v;
     const fb = ff ? cfg.recess : cfg.recess + cfg.fillerRecess;   // kapamanın ön yüzü
+    const rz = ff ? zu : fb + t, rx = cfg.fillerReturnAt === 'upright' ? Math.max(0, G - t) : 0;   // L dönüşü: düz parçanın arkasında, yan panele ya da dikmeye yaslı
     return (
       <g key={L ? 'L' : 'R'}>
         {/* dolabın yanı */}
@@ -361,7 +366,7 @@ export function BayArt({ w, h, depth, cfg, left, right, hinge, width }: {
           {R(x(G), x(G + t), zu, DSHOW + 4, { fill: BAY.part, stroke: BAY.partLine, strokeWidth: 0.9, 'data-bay-upright': L ? 'left' : 'right' } as React.SVGProps<SVGRectElement>)}
           {/* kapama + L dönüşü */}
           {cfg.filler !== 'none' && (ff || G >= 6) && R(x(0), x(ff ? G + t : G), fb, fb + t, { fill: BAY.filler, stroke: BAY.partLine, strokeWidth: 0.9 })}
-          {cfg.filler !== 'none' && cfg.fillerShape === 'L' && G >= t + 2 && R(x(0), x(t), (ff ? zu : fb + t), (ff ? zu : fb + t) + cfg.fillerReturn, { fill: BAY.filler, stroke: BAY.partLine, strokeWidth: 0.9 })}
+          {cfg.filler !== 'none' && cfg.fillerShape === 'L' && G >= t + 2 && R(x(rx), x(rx + t), rz, rz + cfg.fillerReturn, { fill: BAY.filler, stroke: BAY.partLine, strokeWidth: 0.9, 'data-bay-return': cfg.fillerReturnAt } as React.SVGProps<SVGRectElement>)}
           {/* boşluk ölçüsü */}
           {G * k > 13 && <text x={X(x(G / 2))} y={Y(DSHOW * 0.62)} textAnchor="middle" fontSize={9.5} fontWeight={700} fill={BAY.dim} style={NUM_TXT}>{fmt1(G)}</text>}
         </>}
@@ -373,10 +378,29 @@ export function BayArt({ w, h, depth, cfg, left, right, hinge, width }: {
   const FX = (x: number) => fx0 + (x + T) * fk, FY = (y: number) => fy0 + (h + T - y) * fk;
   const FR = (x0: number, x1: number, y0: number, y1: number, more: React.SVGProps<SVGRectElement>) =>
     <rect x={FX(x0)} y={FY(y1)} width={Math.max(0.6, (x1 - x0) * fk)} height={Math.max(0.6, (y1 - y0) * fk)} {...more} />;
-  const fy0v = cab ? cfg.gapBottom + (cfg.cabBottom ? t : 0) : 0, fy1v = h - (cab ? cfg.gapTop + (cfg.cabTop ? t : 0) : 0), n = Math.max(1, cfg.count), fh = (fy1v - fy0v) / n;
-  const sy0 = cab ? cfg.gapBottom : 0, sy1 = h - (cab ? cfg.gapTop : 0);
+  const fy0v = cabinet ? cabinet.yLo : 0, fy1v = cabinet ? cabinet.yHi : h, n = Math.max(1, cfg.count), fh = (fy1v - fy0v) / n;
+  /* YANDAN KESİT (alt satır; ön solda): menteşeli kapak · dikme / ilave kabin (ölçü okuyla DERİNLİĞİ, önden / arkadan boşluğu) · çekmece önü ·
+     seçilen rayla gelecek ray ve kasa. Yükseklikte yalnız en alttaki çekmecenin alt kısmı gösterilir. */
+  const SP = 14, sk = (width - 2 * SP - 26) / (depth + 2 * T + 6), SH = Math.min(fh, 104), sTop = H + 6, sBase = sTop + SH * sk + 6, HS = Math.round(sBase + 30);
+  const SX = (z: number) => SP + (z + T + 6) * sk, SY = (y: number) => sBase - y * sk;
+  const SR = (z0: number, z1: number, y0: number, y1: number, more: React.SVGProps<SVGRectElement>) =>
+    <rect x={SX(z0)} y={SY(Math.min(SH, y1))} width={Math.max(0.6, (z1 - z0) * sk)} height={Math.max(0.6, (Math.min(SH, y1) - y0) * sk)} {...more} />;
+  const pz0 = zu, pz1 = depth - cfg.backShort, fz1 = cfg.recess + T;
+  const floor = cab && cabinet ? cabinet.parts.filter(q => q.orient !== 'side' && q.y1 <= cabinet.yLo + 0.5) : [];
+  const dimLine = (z0: number, z1: number, label: string, key: string, strong = false) => {
+    const y = sBase + 13, a = 3.4, x0 = SX(z0), x1 = SX(z1), wide = x1 - x0 > 2 * a + 4;
+    return (
+      <g key={key} data-bay-dim={key}>
+        <line x1={x0} y1={sBase + 3} x2={x0} y2={y + 4} stroke={BAY.dim} strokeWidth={0.6} /><line x1={x1} y1={sBase + 3} x2={x1} y2={y + 4} stroke={BAY.dim} strokeWidth={0.6} />
+        <line x1={x0} y1={y} x2={x1} y2={y} stroke={BAY.dim} strokeWidth={strong ? 1.1 : 0.8} />
+        {wide && <path d={`M${x0} ${y}l${a} ${-a * 0.62}v${a * 1.24}zM${x1} ${y}l${-a} ${-a * 0.62}v${a * 1.24}z`} fill={BAY.dim} />}
+        <text x={(x0 + x1) / 2} y={y + 12} textAnchor="middle" fontSize={strong ? 10.5 : 9.5} fontWeight={700} fill={BAY.dim} style={NUM_TXT}>{label}</text>
+      </g>
+    );
+  };
+  const bz0 = fz1, by0 = drawer ? drawer.gap + drawer.lift : 0;
   return (
-    <svg viewBox={`0 0 ${width} ${H}`} style={{ display: 'block', width: '100%', height: 'auto', fontFamily: UI_FONT }} data-bay-art={cfg.mode} data-bay-bad={badL || badR || undefined}>
+    <svg viewBox={`0 0 ${width} ${HS}`} style={{ display: 'block', width: '100%', height: 'auto', fontFamily: UI_FONT }} data-bay-art={cfg.mode} data-bay-bad={badL || badR || undefined}>
       {/* ÜSTTEN KESİT */}
       <g>
         {side(true)}{side(false)}
@@ -399,15 +423,41 @@ export function BayArt({ w, h, depth, cfg, left, right, hinge, width }: {
       <g>
         {FR(-T, 0, -T, h + T, { fill: BAY.panel, stroke: BAY.panelLine, strokeWidth: 0.7 })}{FR(w, w + T, -T, h + T, { fill: BAY.panel, stroke: BAY.panelLine, strokeWidth: 0.7 })}
         {FR(0, w, h, h + T, { fill: BAY.panel, stroke: BAY.panelLine, strokeWidth: 0.7 })}{FR(0, w, -T, 0, { fill: BAY.panel, stroke: BAY.panelLine, strokeWidth: 0.7 })}
-        {left && <>{FR(G, G + t, sy0, sy1, { fill: BAY.part, stroke: BAY.partLine, strokeWidth: 0.8 })}{cfg.filler !== 'none' && FR(0, G, 0, h, { fill: BAY.filler, stroke: BAY.partLine, strokeWidth: 0.6 })}</>}
-        {right && <>{FR(w - G - t, w - G, sy0, sy1, { fill: BAY.part, stroke: BAY.partLine, strokeWidth: 0.8 })}{cfg.filler !== 'none' && FR(w - G, w, 0, h, { fill: BAY.filler, stroke: BAY.partLine, strokeWidth: 0.6 })}</>}
-        {cab && cfg.cabBottom && FR(openL, openR, cfg.gapBottom, cfg.gapBottom + t, { fill: BAY.part, stroke: BAY.partLine, strokeWidth: 0.8 })}
-        {cab && cfg.cabTop && FR(openL, openR, h - cfg.gapTop - t, h - cfg.gapTop, { fill: BAY.part, stroke: BAY.partLine, strokeWidth: 0.8 })}
+        {!cab && left && <>{FR(G, G + t, 0, h, { fill: BAY.part, stroke: BAY.partLine, strokeWidth: 0.8 })}{cfg.filler !== 'none' && FR(0, G, 0, h, { fill: BAY.filler, stroke: BAY.partLine, strokeWidth: 0.6 })}</>}
+        {!cab && right && <>{FR(w - G - t, w - G, 0, h, { fill: BAY.part, stroke: BAY.partLine, strokeWidth: 0.8 })}{cfg.filler !== 'none' && FR(w - G, w, 0, h, { fill: BAY.filler, stroke: BAY.partLine, strokeWidth: 0.6 })}</>}
+        {cab && cfg.filler !== 'none' && <>{FR(0, G, 0, h, { fill: BAY.filler, stroke: BAY.partLine, strokeWidth: 0.6 })}{FR(w - G, w, 0, h, { fill: BAY.filler, stroke: BAY.partLine, strokeWidth: 0.6 })}</>}
+        {cabinet?.parts.map(q => <React.Fragment key={q.key}>{FR(q.x0, q.x1, q.y0, q.y1, { fill: BAY.part, stroke: BAY.partLine, strokeWidth: 0.8, 'data-bay-cab': q.key } as React.SVGProps<SVGRectElement>)}</React.Fragment>)}
         {Array.from({ length: n }, (_, i) => <g key={i}>
           {FR(openL + 3, openR - 3, fy0v + i * fh + 2, fy0v + (i + 1) * fh - 2, { fill: BAY.front, stroke: BAY.frontLine, strokeWidth: 0.8, rx: 0.8 })}
           {fh * fk > 9 && <line x1={FX((openL + openR) / 2) - 5} y1={FY(fy0v + (i + 0.62) * fh)} x2={FX((openL + openR) / 2) + 5} y2={FY(fy0v + (i + 0.62) * fh)} stroke={BAY.frontLine} strokeWidth={1.4} strokeLinecap="round" />}
         </g>)}
         <text x={fx0 + ((w + 2 * T) * fk) / 2} y={H - 4} textAnchor="middle" fontSize={8.5} fontWeight={600} letterSpacing="0.08em" fill="#a39b91">FRONT</text>
+      </g>
+      {/* YANDAN */}
+      <g data-bay-side>
+        <line x1={4} y1={sTop - 3} x2={width - 4} y2={sTop - 3} stroke="#ebe5dc" strokeWidth={1} />
+        {/* gövdenin arkası · zemin çizgisi · menteşeli kapak */}
+        <rect x={SX(depth)} y={sTop} width={Math.max(2, T * 0.45 * sk)} height={sBase - sTop} fill={BAY.panel} stroke={BAY.panelLine} strokeWidth={0.7} />
+        <line x1={SX(-T - 4)} y1={sBase} x2={SX(depth) + T * 0.45 * sk} y2={sBase} stroke={BAY.panelLine} strokeWidth={0.9} />
+        <rect x={SX(-T - 3)} y={sTop} width={T * sk} height={sBase - sTop} rx={1} fill="#f4efe7" stroke={BAY.panelLine} strokeWidth={0.7} />
+        {/* dikme / ilave kabinin yanı (arkada, soluk) */}
+        {SR(pz0, pz1, 0, SH, { fill: BAY.part, fillOpacity: 0.3, stroke: BAY.partLine, strokeWidth: 0.9, 'data-bay-side-part': cab ? 'cabinet' : 'upright' } as React.SVGProps<SVGRectElement>)}
+        {/* ilave kabinin altı / alt kayıtları */}
+        {floor.map(q => <React.Fragment key={q.key}>{SR(q.z0, q.z1, q.y0, q.y1, { fill: BAY.part, stroke: BAY.partLine, strokeWidth: 0.8 })}</React.Fragment>)}
+        {/* çekmece önü */}
+        {SR(cfg.recess, fz1, fy0v + 2, fy0v + SH, { fill: BAY.front, stroke: BAY.frontLine, strokeWidth: 0.9, rx: 0.8 })}
+        {/* ray + kasa (ray ve kasa seçildiyse ölçüsüyle; yoksa kesik çizgili boş yer) */}
+        {drawer?.length && drawer.boxDepth ? <g data-bay-side-drawer>
+          {SR(bz0, bz0 + drawer.boxDepth, fy0v + by0, fy0v + by0 + drawer.boxH, { fill: '#fbfaf7', fillOpacity: 0.72, stroke: BAY.box, strokeWidth: 0.9 })}
+          {SR(fz1 + drawer.setback, fz1 + drawer.setback + drawer.length, fy0v + drawer.gap, fy0v + drawer.gap + Math.min(drawer.railH, 14), { fill: '#b9c0ca', stroke: '#8c95a1', strokeWidth: 0.6, rx: 0.8 })}
+          <text x={SX(bz0 + drawer.boxDepth / 2)} y={SY(fy0v + by0 + Math.min(drawer.boxH, SH - by0) / 2) + 3.5} textAnchor="middle" fontSize={9.5} fontWeight={600} fill="#6b6258" style={NUM_TXT}>rail {fmt1(drawer.length)} · box {fmt1(drawer.boxDepth)}</text>
+        </g> : SR(fz1 + 4, depth - 6, fy0v + 8, fy0v + SH - 8, { fill: 'rgba(163,152,137,0.10)', stroke: BAY.box, strokeWidth: 0.8, strokeDasharray: '3.5 2.5' })}
+        {drawer && drawer.length == null && <text x={SX((fz1 + depth) / 2)} y={sTop + (sBase - sTop) / 2 + 3.5} textAnchor="middle" fontSize={9.5} fontWeight={700} fill={BAY.bad}>no rail length fits</text>}
+        {/* ölçüler: önden boşluk · DERİNLİK (oklu) · arkadan boşluk */}
+        {pz0 > 0.5 && pz0 * sk > 12 && dimLine(0, pz0, fmt1(pz0), 'front')}
+        {dimLine(pz0, pz1, fmt1(pz1 - pz0), 'depth', true)}
+        {cfg.backShort > 0.5 && cfg.backShort * sk > 12 && dimLine(pz1, depth, fmt1(cfg.backShort), 'back')}
+        <text x={width - 6} y={sTop + 9} textAnchor="end" fontSize={8.5} fontWeight={600} letterSpacing="0.08em" fill="#a39b91">SIDE</text>
       </g>
     </svg>
   );
