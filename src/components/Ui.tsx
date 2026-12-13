@@ -316,6 +316,15 @@ const CTX_CSS = `
 .yago-actbar:not(:has([data-cmd-slot] > *)){min-height:30px !important;padding:2px 6px !important}
 .bone-skin.yago-actslot{padding:0 !important;display:flex;align-items:center;justify-content:flex-end;gap:8px;min-width:0;flex:1}
 .bone-skin.yago-actslot > *{display:flex;align-items:center;gap:6px;min-width:0}
+.bone-skin.yago-actslot > .yago-act{flex:1}
+.yago-act-title{flex:1;min-width:0;display:flex;align-items:center;gap:8px;padding-left:4px;animation:yagoActTitleIn .32s cubic-bezier(.2,.75,.25,1) backwards}
+.yago-act-icon{width:28px;height:28px;flex-shrink:0;border-radius:8px;display:flex;align-items:center;justify-content:center;background:#fff4ec;color:#c2410c;
+  box-shadow:inset 0 0 0 1px rgba(234,88,12,.2)}
+.yago-act-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11.5px;font-weight:700;letter-spacing:.09em;text-transform:uppercase;color:#1c1917}
+.yago-act-btns{display:flex;align-items:center;gap:6px;flex-shrink:0;animation:yagoActBtnsIn .32s .06s cubic-bezier(.2,.75,.25,1) backwards}
+@keyframes yagoActTitleIn{from{opacity:0;transform:translateX(-10px)}to{opacity:1;transform:none}}
+@keyframes yagoActBtnsIn{from{opacity:0;transform:translateX(8px)}to{opacity:1;transform:none}}
+@media (prefers-reduced-motion: reduce){.yago-act-title,.yago-act-btns{animation:none}}
 `;
 /* EYLEM YUVASI: komut panelinin / düzenleyicinin onay düğmeleri kenar çubuğunun EN ÜSTÜNDEKİ çubuğa taşınır (Goker, 12 Ara 2026 — başlık
    yerine "bütün arayüzü onaylayan" düğmeler). Çubuk yoksa (ayrı pencere) düğmeler panelin kendi başlığında kalır. */
@@ -506,7 +515,14 @@ export function CommandPanel({ icon, kind, sub, guide, primary, secondary, statu
   // ÜST ÇUBUK VARSA: başlık satırı yok (aracın adı soldaki düğmede belli); onay düğmeleri en üstte, seçenekler burada başlıksız.
   if (slot) {
     return <>
-      {createPortal(<div data-command-panel={data ?? kind} title={typeof sub === 'string' ? sub : kind} onClick={e => e.stopPropagation()}>{buttons}</div>, slot)}
+      {createPortal(
+        <div data-command-panel={data ?? kind} className="yago-act" onClick={e => e.stopPropagation()}>
+          {/* Aktif aracın adı (soldaki seçili düğmenin başlığı) — her araç değişiminde kayarak gelir */}
+          <span key={kind} className="yago-act-title" title={typeof sub === 'string' ? sub : kind}>
+            {icon && <span className="yago-act-icon">{icon}</span>}<span className="yago-act-name">{kind}</span>
+          </span>
+          <span key={`b-${kind}`} className="yago-act-btns">{buttons}</span>
+        </div>, slot)}
       {children && (
         <div className="yago-cmd yago-cmd-bare" data-command-panel={data ?? kind} onClick={e => e.stopPropagation()}>
           <div className="yago-cmd-body">{children}</div>
@@ -576,7 +592,11 @@ export function EditorBar({ kind, name, placeholder, onName, draft, onSave, onDi
     <div className={`yago-editor-bar${slot ? ' yago-editor-bare' : ''}`} data-editor-bar={kind} onClick={e => e.stopPropagation()}>
       <NavLevel tab={tab} depth={1} label={name.trim() || placeholder} onBack={back} />
       {/* Onay düğmeleri üst çubukta (başlık yerine); çubuk yoksa burada, türün adıyla. */}
-      {slot ? createPortal(<div data-editor-actions={kind} title={kind} onClick={e => e.stopPropagation()}>{actions}</div>, slot) : (
+      {slot ? createPortal(
+        <div data-editor-actions={kind} className="yago-act" onClick={e => e.stopPropagation()}>
+          <span key={kind} className="yago-act-title"><span className="yago-act-name">{kind}</span></span>
+          <span key={`b-${kind}`} className="yago-act-btns">{actions}</span>
+        </div>, slot) : (
         <div className="yago-editor-row">
           <span className="yago-cmd-kind">{kind}</span>
           <span style={{ flex: 1 }} />
@@ -1753,6 +1773,26 @@ const SIDEBAR_CSS = `
 .bone-skin .yago-cmd-status.is-nudge { color: #c2410c; animation: yagoNudge .42s ease-in-out; }
 .bone-skin .yago-cmd-body { padding: 0 10px 10px 12px; }
 .bone-skin .yago-cmd-bare > .yago-cmd-body { padding-top: 2px; }
+/* GİRİŞ EFEKTLERİ (Goker, 12 Ara 2026): panel aşağıdan gelir; her başlık bandı soldan açılır, altındaki seçenekler sırayla yukarı kayarak dolar.
+   Yalnız ilk görünüşte (CSS animasyonu bağlanınca bir kez) — değer değiştikçe tekrarlanmaz. */
+@keyframes yagoPanelIn { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+@keyframes yagoBandIn { from { clip-path: inset(0 100% 0 0 round 6px); opacity: .4; } to { clip-path: inset(0 0 0 0 round 6px); opacity: 1; } }
+@keyframes yagoFillIn { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+.bone-skin .yago-cmd, .bone-skin .yago-editor-bar { animation: yagoPanelIn .3s cubic-bezier(.2,.75,.25,1) backwards; }
+.bone-skin .yago-cmd-group { --yd: 0s; }
+.bone-skin .yago-cmd-group:nth-child(2) { --yd: .06s; } .bone-skin .yago-cmd-group:nth-child(3) { --yd: .12s; } .bone-skin .yago-cmd-group:nth-child(4) { --yd: .18s; }
+.bone-skin .yago-cmd-group:nth-child(5) { --yd: .24s; } .bone-skin .yago-cmd-group:nth-child(n+6) { --yd: .3s; }
+.bone-skin .yago-cmd-group-head { animation: yagoBandIn .38s var(--yd) cubic-bezier(.3,.7,.2,1) backwards; }
+.bone-skin .yago-cmd-group-body > * { animation: yagoFillIn .32s calc(var(--yd) + .1s) cubic-bezier(.2,.75,.25,1) backwards; }
+.bone-skin .yago-cmd-group-body > :nth-child(2) { animation-delay: calc(var(--yd) + .15s); }
+.bone-skin .yago-cmd-group-body > :nth-child(3) { animation-delay: calc(var(--yd) + .2s); }
+.bone-skin .yago-cmd-group-body > :nth-child(n+4) { animation-delay: calc(var(--yd) + .25s); }
+.bone-skin .yago-cmd-bare > .yago-cmd-body > :not(.yago-cmd-group) { animation: yagoFillIn .3s .04s cubic-bezier(.2,.75,.25,1) backwards; }
+.bone-skin .yago-nest { animation: yagoFillIn .26s cubic-bezier(.2,.75,.25,1) backwards; }
+@media (prefers-reduced-motion: reduce) {
+  .bone-skin .yago-cmd, .bone-skin .yago-editor-bar, .bone-skin .yago-cmd-group-head, .bone-skin .yago-cmd-group-body > *,
+  .bone-skin .yago-cmd-bare > .yago-cmd-body > *, .bone-skin .yago-nest { animation: none !important; }
+}
 .bone-skin .yago-editor-bare { position: relative; top: auto; }
 /* BAŞLIK ŞERİDİ: açık kemik bant, solda turuncu çizgi, numaralı grupta koyu rozet — altındaki içerikten ayrı okunur. */
 .bone-skin .yago-cmd-group { padding-top: 12px; }
