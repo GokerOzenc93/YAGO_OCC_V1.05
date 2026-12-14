@@ -944,21 +944,23 @@ function tidy(g: THREE.BufferGeometry, flip: boolean): THREE.BufferGeometry {
   }
   return g;
 }
-function hingeSolid(h: Hinge, c: HingeCtx): Record<HingeTone, THREE.BufferGeometry[]> {
-  const out: Record<HingeTone, THREE.BufferGeometry[]> = { metal: [], dark: [], screw: [], soft: [] };
+/** `door` verilirse KAPAK TARAFI (tas, flanş, flanş vidaları) oraya, gövde tarafı (taban, kol, kapak, ayar vidaları, piston) `out`'a yazılır —
+ *  açık kapakla dönen yarı ayrı çizilebilsin (iç çekmece sahnesi). Verilmezse hepsi `out`'ta. */
+function hingeSolid(h: Hinge, c: HingeCtx, door?: Record<HingeTone, THREE.BufferGeometry[]>): Record<HingeTone, THREE.BufferGeometry[]> {
+  const out: Record<HingeTone, THREE.BufferGeometry[]> = { metal: [], dark: [], screw: [], soft: [] }, dp = door ?? out;
   const wide = h.kind === 'wide', pt = wide ? 11.5 : 6.6, aT = wide ? 24 : 15, hw = wide ? 12.5 : 8, bf = h.bodyFront, cr = h.cupD / 2;
   // KAPAK YÜZÜ (X–Y, kalınlık +Z) · BAĞLANTI YÜZÜ (s boyunca d, Y, kalınlık n yönünde)
   const doorB = new THREE.Matrix4();
   const faceB = new THREE.Matrix4().makeBasis(new THREE.Vector3(c.d[0], 0, c.d[1]), new THREE.Vector3(0, 1, 0), new THREE.Vector3(c.n[0], 0, c.n[1])).setPosition(c.F[0], 0, c.F[1]);
   const FP = (s: number, y: number, o: number): Vec3 => [c.F[0] + c.d[0] * s + c.n[0] * o, y, c.F[1] + c.d[1] * s + c.n[1] * o];
   // 1) TAS + kapak yüzünde flanş (kulaklar vida deliklerinin çevresinde) + flanşın tas çevresindeki kabarık halkası + vida başları
-  out.metal.push(cyl([0, 0, -(h.cupDepth - 0.4)], [0, 0, 0.2], cr - 0.4, 36));
+  dp.metal.push(cyl([0, 0, -(h.cupDepth - 0.4)], [0, 0, 0.2], cr - 0.4, 36));
   const ex = h.screwGap / 2 + 6.2, fx0 = -h.screwOff - 6.2, fx1 = Math.max(cr * 0.62, 9);
-  out.metal.push(slab(rrect(fx0, fx1, -ex, ex, 6), 0, 1.5, doorB));
-  out.metal.push(cyl([0, 0, 0], [0, 0, 2.4], cr - 1.2, 36));
+  dp.metal.push(slab(rrect(fx0, fx1, -ex, ex, 6), 0, 1.5, doorB));
+  dp.metal.push(cyl([0, 0, 0], [0, 0, 2.4], cr - 1.2, 36));
   for (const sy of [-1, 1]) {
-    out.screw.push(cyl([-h.screwOff, sy * h.screwGap / 2, 1.5], [-h.screwOff, sy * h.screwGap / 2, 2.7], 3.7, 20));
-    out.dark.push(slab(rrect(-h.screwOff - 2.2, -h.screwOff + 2.2, sy * h.screwGap / 2 - 0.35, sy * h.screwGap / 2 + 0.35, 0.2, 1), 2.7, 2.85, doorB));   // vida başındaki yarık
+    dp.screw.push(cyl([-h.screwOff, sy * h.screwGap / 2, 1.5], [-h.screwOff, sy * h.screwGap / 2, 2.7], 3.7, 20));
+    dp.dark.push(slab(rrect(-h.screwOff - 2.2, -h.screwOff + 2.2, sy * h.screwGap / 2 - 0.35, sy * h.screwGap / 2 + 0.35, 0.2, 1), 2.7, 2.85, doorB));   // vida başındaki yarık
   }
   // 2) TABAN: kanatlı (haç) = gövde + iki yanda yuvarlak uçlu kanat; "I" = tek şerit. Euro vida başları kanat deliklerinde.
   if (h.plate === 'cross') {
@@ -999,6 +1001,20 @@ export function hingeMesh(h: Hinge, c: HingeCtx): HingeMesh {
   if (_meshes.size > 160) _meshes.clear();
   _meshes.set(key, mesh);
   return mesh;
+}
+const _split = new Map<string, { door: HingeMesh; body: HingeMesh }>();
+/** Menteşenin İKİ YARISI ayrı ağ: `door` = tas + flanş + flanş vidaları (kapakla döner) · `body` = taban + kol + kapak + vidalar (gövdede sabit).
+ *  İç çekmece sahnesi kapağı 90° açık çizer; kapak yarısı kapakla birlikte döndürülür. */
+export function hingeMeshSplit(h: Hinge, c: HingeCtx): { door: HingeMesh; body: HingeMesh } {
+  const key = JSON.stringify([h.kind, h.cupEdge, h.cupD, h.cupDepth, h.screwOff, h.screwGap, h.plate, h.bodyFront, h.bodyGap, c.mode, c.F.map(round1), c.d.map(x => x.toFixed(3)), c.n.map(x => x.toFixed(3)), c.soft]);
+  const hit = _split.get(key); if (hit) return hit;
+  const door: Record<HingeTone, THREE.BufferGeometry[]> = { metal: [], dark: [], screw: [], soft: [] }, body = hingeSolid(h, c, door);
+  const join = (l: THREE.BufferGeometry[]) => (l.length ? mergeGeometries(l.map(g => (g.index ? g.toNonIndexed() : g)), false) : null);
+  const mk = (by: Record<HingeTone, THREE.BufferGeometry[]>): HingeMesh => ({ metal: join(by.metal), dark: join(by.dark), screw: join(by.screw), soft: join(by.soft) });
+  const out = { door: mk(door), body: mk(body) };
+  if (_split.size > 40) _split.clear();
+  _split.set(key, out);
+  return out;
 }
 /** TEMSİLİ KURULUM (menteşe ayarı, tür resimleri): türün tipik durumu — 18 mm kapak + bağlandığı 18 mm parça, plan çokgenleri menteşe çerçevesinde. */
 export interface HingeRep { ctx: HingeCtx; door: P2[]; host: P2[]; hostIsDoor: boolean; /** bağlandığı parçanın "önden mesafe"nin ölçüldüğü çizgisi */ ref: P2; T: number; t: number }

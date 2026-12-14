@@ -64,6 +64,7 @@ import { syncPlinthSetsUsingPreset } from './PlinthService';
 import { DrawerSideSchematic, fmt1, stop } from './PanelSchematics';
 import { createPortal } from 'react-dom';
 import { HingeSetsPanel, HingesPanel } from './Hinges';
+import { defaultHingeSet, hingeMeshSplit, hingeRep, type HingeMesh, type HingeTone } from './HingeService';
 
 const UNIT_OPTS: Array<{ v: AccessoryUnit; label: string }> = [{ v: 'mm', label: 'mm' }, { v: 'cm', label: 'cm' }, { v: 'm', label: 'm' }, { v: 'in', label: 'in' }];
 const UP_OPTS: Array<{ v: 'y' | 'z'; label: string }> = [{ v: 'y', label: 'Y↑' }, { v: 'z', label: 'Z↑' }];
@@ -6245,9 +6246,49 @@ function BayStageScene({ w, h, depth, cfg, plan, hinge, drawer, look, hint, dims
     return out;
   }, [drawer, n, fh, plan.yLo, plan.openL, plan.openR, cfg.recess, side, keepL]);
   const partFill = (key: string) => (key.startsWith('fil') || key.startsWith('ret') ? BAY_C.filler : BAY_C.part);
+  /* MENTEŞE: kütüphanedeki varsayılan setin tam bindi menteşesi, sahnedeki menteşe modeli (HingeService.hingeMeshSplit). Kapak 90° AÇIK:
+     taban + kol yan panelde kapalı konumunda durur, tas + flanş açık kapakla döner; aradaki bağlantı iki ince bağ kolu. Pay yetmiyorsa
+     menteşenin önü kırmızı bölge. Kütüphanede menteşe yoksa eski kutu. */
+  const { hinges, hingeSets } = useStoreFields('hinges', 'hingeSets');
+  const hg = useMemo(() => {
+    const id = defaultHingeSet({ hingeSets })?.byKind.full;
+    return hinges.find(x => x.id === id) ?? hinges.find(x => x.kind === 'full') ?? null;
+  }, [hinges, hingeSets]);
+  const hingeKit = useMemo(() => {
+    if (!hg) return null;
+    const rep = hingeRep(hg), xf = rep.ctx.F[0], z0 = rep.ctx.F[1], ce = hg.cupEdge, split = hingeMeshSplit(hg, rep.ctx);
+    return { xf, z0, ce, split, dd: Math.max(3, hg.cupDepth - 3) };
+  }, [hg]);
+  const HM: Record<HingeTone, 'nickel' | 'satin' | 'zinc' | 'damper'> = { metal: 'nickel', dark: 'satin', screw: 'zinc', soft: 'damper' };
+  const meshOf = (m: HingeMesh, mat: THREE.Matrix4, k: string) => (
+    <group key={k} matrix={mat} matrixAutoUpdate={false}>
+      {(['metal', 'dark', 'screw', 'soft'] as const).map(tone => m[tone] && <mesh key={tone} geometry={m[tone]!} raycast={noRay}><MetalMat kind={HM[tone]} side={THREE.DoubleSide} /></mesh>)}
+    </group>
+  );
+  const link = (a: Vec3, b: Vec3, k: string) => {
+    const va = new THREE.Vector3(...a), vb = new THREE.Vector3(...b), len = va.distanceTo(vb);
+    const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(1, 0, 0), vb.clone().sub(va).normalize());
+    return <mesh key={k} position={[(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2]} quaternion={q} raycast={noRay}><boxGeometry args={[len, 2, 6]} /><MetalMat kind="nickel" /></mesh>;
+  };
   const hingeBox = (left: boolean, y: number, bad: boolean, k: string) => {
-    const x0 = left ? 0 : w - 13, x1 = left ? 13 : w;
-    return slab(k, [x0, y - 22, Z(62)], [x1, y + 22, Z(6)], bad ? '#fecaca' : BAY_C.hinge, bad ? BAY_C.bad : '#5f6872');
+    const zone = bad ? slab(`${k}-bad`, [left ? 0 : w - BAY_HINGE, y - 34, Z(70)], [left ? BAY_HINGE : w, y + 34, 0], '#fca5a5', BAY_C.bad, 0.3) : null;
+    if (!hingeKit) {
+      const x0 = left ? 0 : w - 13, x1 = left ? 13 : w;
+      return <React.Fragment key={k}>{slab(k, [x0, y - 22, Z(62)], [x1, y + 22, Z(6)], bad ? '#fecaca' : BAY_C.hinge, bad ? BAY_C.bad : '#5f6872')}{zone}</React.Fragment>;
+    }
+    const { xf, z0, ce, split, dd } = hingeKit, sx = left ? 1 : -1, X0 = left ? 0 : w;
+    // gövde yarısı: menteşe çerçevesi X (menteşe kenarına) → dışa (−x solda), Z (dolabın içine) → −z; tas merkezi (X=0, Z=0) kapağın kapalı iç yüzünde
+    const body = new THREE.Matrix4().makeBasis(new THREE.Vector3(-sx, 0, 0), new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, 0, -1)).setPosition(X0 + sx * xf, y, z0);
+    // kapak yarısı (90° açık): X → −z (menteşe kenarı dolaba doğru), Z → açıklığa doğru (+x solda); kapağın iç yüzü x = 2
+    const door = new THREE.Matrix4().makeBasis(new THREE.Vector3(0, 0, -1), new THREE.Vector3(0, 1, 0), new THREE.Vector3(sx, 0, 0)).setPosition(X0 + sx * 2, y, 4 + ce);
+    const tip: Vec3 = [X0 + sx * (xf - 2), y, z0 + dd * 0.5], cup: Vec3 = [X0 + sx * -2, y, 4 + ce];
+    return (
+      <React.Fragment key={k}>
+        {meshOf(split.body, body, `${k}-b`)}{meshOf(split.door, door, `${k}-d`)}
+        {link([tip[0], y - 5, tip[2]], [cup[0], y - 5, cup[2]], `${k}-l1`)}{link([tip[0], y + 5, tip[2]], [cup[0], y + 5, cup[2]], `${k}-l2`)}
+        {zone}
+      </React.Fragment>
+    );
   };
   const doorAt = (left: boolean) => {
     // 90° açık kapak (menteşe yanında): kalınlığı enine, boyu öne doğru (yalnız ön kısmı çizilir)
@@ -6268,8 +6309,8 @@ function BayStageScene({ w, h, depth, cfg, plan, hinge, drawer, look, hint, dims
       {slab('cabBack', [-T, -T, Z(depth + 8)], [w + T, h + T, Z(depth)], RS.cabBack, '#cfc6b8')}
       {/* menteşe yanı: açık kapak + menteşeler (pay yetmiyorsa kırmızı) */}
       {hl && doorAt(true)}{hr && doorAt(false)}
-      {hl && [110, h - 110].map((y, i) => hingeBox(true, y, badL, `hL${i}`))}
-      {hr && [110, h - 110].map((y, i) => hingeBox(false, y, badR, `hR${i}`))}
+      {hl && (!side || keepL) && [110, h - 110].map((y, i) => hingeBox(true, y, badL, `hL${i}`))}
+      {hr && (!side || !keepL) && [110, h - 110].map((y, i) => hingeBox(false, y, badR, `hR${i}`))}
       {/* bölmenin parçaları */}
       {plan.parts.map(q => slab(q.key, [q.x0, q.y0, Z(q.z1)], [q.x1, q.y1, Z(q.z0)], partFill(q.key), BAY_C.partLine))}
       {/* çekmece önleri + kasalar */}
