@@ -16,7 +16,7 @@ import {
   type QuickBodyRails, type RailKind, type RailSpec, type RailBackRel, railsOf, type CornerPostKind, cornerOf, type QuickBodyPanelKey, type PanelEdgeDir, type PanelTypeId, PANEL_EDGE_DIRS,
   type QuickBackRefKey, type ConnectorGroup, type Connector, type ConnectorLayoutSet,
   type PinRow, type ShelfClearance,
-  type BayDraft, type BayFillerShape, type BayFront, type BayMode, type BaySides, type DrawerBayConfig, type BayDrawerPlan, railBoxType,
+  type BayDraft, type BayFillerShape, type BayFront, type BayMode, type BaySides, type DrawerBayConfig, type BayDrawerPlan, railBoxType, useSidebarNav,
 } from '../store';
 import {
   BACK_TYPE_TITLE, BACK_TYPE_LABEL, vfBackBound, isBackVf, confirmBackPick, backLeaves, backPieceOf, backLeafOfMember, backGroupName, setVfBackBound, backPlaneAxes,
@@ -67,7 +67,7 @@ import {
 import { useDraft as useSketch } from './Draft';
 import { beginFacePick, deleteSketch, editSketch, exitFace, sketchFeaturesOf } from './DraftView';
 import {
-  type PlinthSet, type PlinthFacing, confirmPlinthPick, plinthRowKey, plinthSetsOf, plinthSize, plinthName, setPlinthLegs, setPlinthHeight, plinthIsBound,
+  type PlinthSet, type PlinthFacing, confirmPlinthPick, plinthRowKey, plinthSetsOf, quickPlinthSetOf, plinthSize, plinthName, setPlinthLegs, setPlinthHeight, plinthIsBound,
   deletePlinthSetAndSync, finishPlinthEdit, startPlinthVolumeEdit, applyLegPresetToSet, plinthFacingOf,
   PLINTH_FACING_LABEL, plinthFootprint, plinthLegsAuto, plinthLegSpots, plinthLegPoints, plinthLegsOf, setPlinthLegsMode, bodyFrontAxis, plinthOwnLayout, resetPlinthLayout,
   type PlinthLegs, type LegAdjust,
@@ -174,6 +174,9 @@ export const ROW_ICON = 13;
 export const ROW_TRAIL_W = 137;
 /* Seçili satır: sıcak kemik zemin + tek ince yumuşak turuncu çizgi; numara/rozet/ok nötr koyu taş. */
 export const ROW_SEL_HEAD = 'bg-[#fbf9f6]';
+/** Grup başlığı satırının tonu (Goker, 14 Ara 2026: "başlığını ayrı bir tonda hafifçe vurgula") + grubun çerçevesi ("nerede bittiği belli olsun"). */
+export const ROW_HEAD_TONE = 'bg-[#eae3d7]';
+export const ROW_FRAME = 'rounded-[11px] p-[3px] space-y-[2px] bg-[#f3eee6] ring-1 ring-[#dad1c4] !mt-[6px] !mb-[6px]';
 export const ROW_SEL_BAR = 'pointer-events-none absolute left-0 top-[6px] bottom-[6px] w-[2px] rounded-r-full bg-orange-500/80';
 export const MEMBER_INSET = 8;           // grup kartı gövdesinin yatay dolgusu (px-2)
 /** Pasif/kapalı buton rengi (satır araçları). */
@@ -258,7 +261,7 @@ const fmtDim = (v: number | null | undefined): string => {
 /** Satır ölçü şeridi: [harf, değer, soluk?] üçlüsü; değer sayıysa fmtDim ile yazılır. */
 export function RowCells({ cells, title }: { cells: Array<[string, number | string | null | undefined, boolean?]>; title?: string }) {
   return (
-    <span onClick={stop} title={title} className="shrink-0 inline-flex items-baseline leading-none tabular-nums cursor-default">
+    <span onClick={stop} title={title} className="yago-row-dims shrink-0 inline-flex items-baseline leading-none tabular-nums cursor-default">
       {cells.map(([letter, v, muted], i) => (
         <React.Fragment key={letter}>
           {i > 0 && <span className="w-px h-3 bg-[#e6e0d6] mx-[4px] self-center" />}
@@ -507,7 +510,13 @@ export const SectionHead = ({ label, count, hint, rule = true, right, className 
 );
 
 /** Liste CSS'i — kart açılış animasyonu Ui.SIDEBAR_CSS'te (.yago-expand); burada yalnız sürükleme imleci kalır. */
-export const LIST_CSS = '';
+/* DAR KENAR ÇUBUĞU (küçük ekran, yalnız liste — Ui.Sidebar `data-sb-slim`): satır İKİ SATIR olur — üstte no · rozet · ad · araçlar, altta ölçüler
+   (W · H · T). Böylece çubuk ~390 px'e iner, sahne listenin yanında görünür kalır; satır yükselir (dokunmak kolaylaşır). */
+export const LIST_CSS = `
+[data-sb-slim] .yago-row-main { flex-wrap: wrap; row-gap: 0; padding-top: 5px; padding-bottom: 5px; }
+[data-sb-slim] .yago-row-main > .yago-row-dims { order: 10; flex: 0 0 100%; padding: 1px 0 1px 58px; }
+[data-sb-slim] .yago-row-main > .yago-row-dims > span > span:last-child { font-size: 11.5px; }
+`;
 /** KAPAK / ÇEKMECE TİPİ: on tip iki sıra kartta — resim üstte (DoorTypeArt), ad altta; seçili kart koyu. Üst sıra açılan kapaklar, alt sıra
  *  katlanır · çekmece · yönsüz · sabit · boş. `disabled[tip]` = o tip şu an verilemez (değer = nedeni, ipucunda yazar). */
 export function DoorTypeBar({ value, hint, disabled, onPick }: {
@@ -3422,8 +3431,10 @@ function useBayStage(): { left: number; top: number; height: number; width: numb
       if (!root) { setL(null); return; }
       const r = root.getBoundingClientRect(), headH = root.querySelector('[data-sidebar-head]')?.getBoundingClientRect().height ?? 40;
       // EN DAR SAHNE (Goker, 14 Ara 2026 akşam: "çok geniş kalmış, düğmeleri sıkıntıya sokmayacak şekilde en dar"): iki değer sütunu
-      // (2 × 118) + çizim ~300 (üstte Front · Side · 3D, altta Perspective + yön küpü sığar) + iç pay 24 = 560 px; yer daha azsa o kadar.
-      const width = Math.round(Math.min(560, window.innerWidth - r.right - 120));
+      // (2 × 118) + çizim ~300 (üstte Front · Side · 3D, altta Perspective + yön küpü sığar) + iç pay 24 = 560 px.
+      // KÜÇÜK EKRAN ("kaplayacaksa tam kaplasın"): yanında 560 + 120 yoksa sahne kalan ekranı TAM kaplar (ince şerit bırakmaz); 460'tan azsa
+      // sahne sihirbazın içinde çizilir.
+      const avail = window.innerWidth - r.right, width = Math.round(avail >= 680 ? 560 : avail);
       const next = width >= 460 ? { left: Math.round(r.right), top: Math.round(r.top), height: Math.round(r.height), width, headH: Math.round(headH) } : null;
       setL(cur => (JSON.stringify(cur) === JSON.stringify(next) ? cur : next));
     };
@@ -4168,6 +4179,8 @@ export function AssemblyPanel({ drawerStep: DrawerStep, hingeStep: HingeStep, ba
 
   /* ───────────── PANEL LİSTESİ ───────────── */
 
+  /** Liste yerine AÇIK bir satır / kart gösteriliyor (odak görünümü) — o zaman kenar çubuğu dar (yalnız liste) kipinde değildir. */
+  let focusShown = false;
   const renderFaceList = () => {
     if (!selectedShape?.geometry) return null;
     const sid = selectedShape.id;
@@ -4288,12 +4301,14 @@ export function AssemblyPanel({ drawerStep: DrawerStep, hingeStep: HingeStep, ba
       key: string; refKey?: string; open: boolean; sel: boolean; dragging?: boolean; armed?: boolean; lead: React.ReactNode;
       onToggle: (e: React.MouseEvent) => void; title?: string; num: string; small?: boolean; kind: RowKind; count?: number;
       name: React.ReactNode; dims: React.ReactNode; trail: React.ReactNode; trailW?: number; body: () => React.ReactNode;
+      /** GRUP BAŞLIĞI (Body · Inner drawer box): başlık şeridi ayrı, hafif koyu kemik tonda — altındaki parçalar aynı çerçevenin içinde */ head?: boolean;
     }) => (
-      <div key={o.key} ref={o.refKey ? rowRef(o.refKey) : undefined} data-row-card={o.key} className={rowCardClass(o.open, !!o.dragging, !!o.armed)}>
-        <div className={`relative flex items-stretch ${o.sel ? ROW_SEL_HEAD : ''}`}>
+      <div key={o.key} ref={o.refKey ? rowRef(o.refKey) : undefined} data-row-card={o.key} data-row-head={o.head ? '' : undefined}
+        className={`${rowCardClass(o.open, !!o.dragging, !!o.armed)} ${o.head ? '!ring-[#d3c9ba]' : ''}`}>
+        <div className={`relative flex items-stretch ${o.head ? ROW_HEAD_TONE : o.sel ? ROW_SEL_HEAD : ''}`}>
           {o.sel && <span className={ROW_SEL_BAR} />}
           {o.lead}
-          <div onClick={o.onToggle} className="flex-1 min-w-0 relative flex items-center gap-1 pl-0 pr-0.5 py-[4px] cursor-pointer transition-colors duration-150 hover:bg-[#f7f5f1]" title={o.title}>
+          <div onClick={o.onToggle} className={`yago-row-main flex-1 min-w-0 relative flex items-center gap-1 pl-0 pr-0.5 py-[4px] cursor-pointer transition-colors duration-150 ${o.head ? 'hover:bg-[#e2d9cb]' : 'hover:bg-[#f7f5f1]'}`} title={o.title}>
             <RowNum label={o.num} active={o.sel} small={o.small} />
             <RowTypeBadge kind={o.kind} active={o.open} count={o.count} />
             {o.name}
@@ -4373,11 +4388,11 @@ export function AssemblyPanel({ drawerStep: DrawerStep, hingeStep: HingeStep, ba
       const legs = quickLegsOf(saved)?.count ?? 0;
       const toggle = (e: React.MouseEvent) => { stop(e); if (sel) { setQuickDraft(null); setSelectedPanelRow(null); } else soloRow(key); };
       return rowShell({
-        key, open: sel, sel, lead: <span className="shrink-0 w-[14px] ml-[2px] self-stretch" />, onToggle: toggle,
+        key, open: sel, sel, head: true, lead: <span className="shrink-0 w-[14px] ml-[2px] self-stretch" />, onToggle: toggle,
         num: 'B', kind: 'quick', count: parts,
-        name: <span title="Quick body settings — always first. Open to revise the base, corner joints, thickness, plinth, legs and back, then ✓ to rebuild."
-          className="flex-1 min-w-0 h-[22px] px-[5px] flex items-center gap-1.5 text-[11.5px] font-medium text-stone-700 truncate select-none">
-          Body<span className="min-w-0 truncate text-[10.5px] font-medium text-stone-400">· {baseLabel} · {backTxt}</span>
+        name: <span title="Quick body settings — the panels it placed are inside this frame. Open to revise the base, corner joints, thickness, plinth, legs and back, then ✓ to rebuild."
+          className="flex-1 min-w-0 h-[22px] px-[5px] flex items-center gap-1.5 text-[11.5px] font-semibold text-stone-800 truncate select-none">
+          Body<span className="min-w-0 truncate text-[10.5px] font-medium text-stone-500">· {baseLabel} · {backTxt}</span>
         </span>,
         dims: <RowCells title={`${parts} body panels · panel thickness ${fmt1(saved.thickness)} · ${legs ? `${legs} legs` : 'no legs'}`}
           cells={[['T', saved.thickness], ['Legs', legs ? String(legs) : '—']]} />,
@@ -4902,13 +4917,14 @@ export function AssemblyPanel({ drawerStep: DrawerStep, hingeStep: HingeStep, ba
       const toggle = (e: React.MouseEvent) => { stop(e); useAppStore.getState().setBayDraft(sel ? null : bayDraftOf(door.id)); };
       const gapCell = (left: boolean): string => (bayGap(cfg, left) ? String(bayGap(cfg, left)) : '—');
       return rowShell({
-        key, open: false, sel, lead: <span className="shrink-0 w-[14px] ml-[2px] self-stretch" />, onToggle: toggle,
-        title: `Inner drawer box · ${sub} — open its settings and the 3D scene; Update revises only the panels that change`,
+        key, open: false, sel, head: true, lead: <span className="shrink-0 w-[14px] ml-[2px] self-stretch" />, onToggle: toggle,
+        title: `Inner drawer box · ${sub} — its parts are inside this frame; open its settings and the 3D scene; Update revises only the panels that change`,
         num: 'I', kind: 'bay', count: parts,
-        name: <span className="flex-1 min-w-0 h-[22px] px-[5px] flex items-center gap-1.5 text-[11.5px] font-medium text-stone-700 truncate select-none" data-bay-row={door.id}>
-          Inner drawer box
+        name: <span className="flex-1 min-w-0 h-[22px] px-[5px] flex items-center gap-1.5 text-[11.5px] font-semibold text-stone-800 truncate select-none" data-bay-row={door.id}>
+          Inner drawer box<span className="min-w-0 truncate text-[10.5px] font-medium text-stone-500">· {sub}</span>
         </span>,
-        dims: <RowCells title={`Left gap · right gap · ${drawers} drawer${drawers === 1 ? '' : 's'}`} cells={[['L', gapCell(true)], ['R', gapCell(false)], ['Dr', String(drawers || cfg.count)]]} />,
+        // tek hücre (çekmece adedi): boşluklar başlığın yanındaki özet yazıda — ad kesilmesin
+        dims: <RowCells title={`${drawers || cfg.count} drawer${(drawers || cfg.count) === 1 ? '' : 's'} · left gap ${gapCell(true)} · right gap ${gapCell(false)}`} cells={[['Dr', String(drawers || cfg.count)]]} />,
         trail: <RowDelBtn title="Remove the whole inner drawer box: its uprights / cabinet, fillers, drawer fronts and drawers"
           onClick={() => { if (sel) useAppStore.getState().setBayDraft(null); void removeDrawerBay(door.id); }} />,
         body: () => null,
@@ -4935,6 +4951,7 @@ export function AssemblyPanel({ drawerStep: DrawerStep, hingeStep: HingeStep, ba
       const idx = rows.findIndex(r => rowKeyOf(r) === focusKey);
       const focused = focusKey.startsWith('quick-') ? (quickParts && quickSaved ? quickRow(quickSaved, quickParts) : null) : idx >= 0 ? renderRow(rows[idx], idx) : null;
       if (focused) {
+        focusShown = true;
         const r = idx >= 0 ? rows[idx] : null;
         const name = !r ? 'Body settings' : r.kind === 'vf' ? panelNameOf(r.vf) : r.kind === 'plinth' ? plinthName(r.set)
           : r.kind === 'group' ? groupName(r.group) : r.kind === 'door' ? doorGroupName(r.group) : backGroupName(r.group);
@@ -4945,13 +4962,26 @@ export function AssemblyPanel({ drawerStep: DrawerStep, hingeStep: HingeStep, ba
       }
     }
 
-    const elements: React.ReactNode[] = [], bayDone = new Set<string>();
+    /* GRUP ÇERÇEVELERİ (Goker, 14 Ara 2026): hızlı gövdenin yerleştirdiği parçalar "Body" başlığıyla, iç çekmece kutusunun parçaları kendi
+       başlığıyla TEK ÇERÇEVEDE — grubun nerede bittiği çerçevenin altından belli. Sıra elle değişip grup bölünürse her parça kendi çerçevesinde
+       (başlık yalnız ilkinde). Sürükle-bırak aynen çalışır: çerçeve yalnız görünüştür, satırların sırası / bırakma alanları değişmez. */
+    const quickSet = quickPlinthSetOf(sid, plinthSets)?.id ?? null, hasQuick = !!(quickParts && quickSaved);
+    const segOf = (row: Row): string | null => {
+      const bay = bayOfRow(row); if (bay) return `bay-${bay.id}`;
+      if (!hasQuick) return null;
+      return (row.kind === 'vf' && row.vf.quickBody) || (row.kind === 'back' && row.group.quickBody) || (row.kind === 'plinth' && row.set.id === quickSet) ? 'quick' : null;
+    };
+    const runs: Array<{ seg: string | null; nodes: React.ReactNode[] }> = [], headDone = new Set<string>();
+    const elements = { push: (seg: string | null, node: React.ReactNode) => { const last = runs[runs.length - 1]; if (last && last.seg === seg) last.nodes.push(node); else runs.push({ seg, nodes: [node] }); } };
     rows.forEach((row, rowIdx) => {
-      const draggingThis = dragIndex === rowIdx, dropHere = dropIndex === rowIdx;
-      // iç çekmece kutusunun satırı: parçalarından ilkinin hemen önünde (bir kez)
-      const bay = bayOfRow(row);
-      if (bay && !bayDone.has(bay.id)) { bayDone.add(bay.id); elements.push(<div key={`wrap-bay-${bay.id}`} className="yago-row-in">{bayRow(bay)}</div>); }
-      elements.push(
+      const draggingThis = dragIndex === rowIdx, dropHere = dropIndex === rowIdx, seg = segOf(row);
+      // grubun başlık satırı: parçalarından ilkinin hemen önünde (bir kez), aynı çerçevede
+      if (seg && !headDone.has(seg)) {
+        headDone.add(seg);
+        const bay = bayOfRow(row);
+        elements.push(seg, bay ? <div key={`wrap-bay-${bay.id}`} className="yago-row-in">{bayRow(bay)}</div> : <div key="wrap-quick" className="yago-row-in">{quickRow(quickSaved!, quickParts)}</div>);
+      }
+      elements.push(seg, 
         <div key={`wrap-${rowKeyOf(row)}`} className={`yago-row-in ${dropHere ? 'rounded-[10px] ring-1 ring-amber-300 bg-[#fffbf0]' : ''}`}
           style={{ animationDelay: `${Math.min(rowIdx + 1, 14) * 22}ms` }}
           onDragOver={e => {
@@ -4963,11 +4993,13 @@ export function AssemblyPanel({ drawerStep: DrawerStep, hingeStep: HingeStep, ba
           {renderRow(row, rowIdx)}
         </div>
       );
-      if (dropHere && !draggingThis) elements.push(<div key={`${rowKeyOf(row)}-drop-ind`} className={`${DROP_BAND} -my-0.5`} />);
+      if (dropHere && !draggingThis) elements.push(seg, <div key={`${rowKeyOf(row)}-drop-ind`} className={`${DROP_BAND} -my-0.5`} />);
     });
+    const out: React.ReactNode[] = runs.flatMap((r, i) => (r.seg
+      ? [<div key={`frame-${r.seg}-${i}`} data-row-frame={r.seg.startsWith('bay-') ? 'bay' : 'quick'} className={ROW_FRAME}>{r.nodes}</div>] : r.nodes));
     // Bırakma hep satırın ALTINA olduğundan en üste taşıma için ayrı bırakma alanı gerekir.
     if (dragIndex !== null && dragIndex !== 0 && rows.length > 0) {
-      elements.unshift(
+      out.unshift(
         <div key="drop-top" className="h-4 -mb-1 flex items-center"
           onDragOver={e => { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; if (dropIndex !== -2) setDropIndex(-2); }}
           onDrop={e => { e.preventDefault(); if (dragIndex !== null) void doReorder(idsOf(rows[dragIndex]), idsOf(rows[0])[0]); }}>
@@ -4975,10 +5007,11 @@ export function AssemblyPanel({ drawerStep: DrawerStep, hingeStep: HingeStep, ba
         </div>
       );
     }
-    if (quickParts && quickSaved) elements.unshift(<div key="wrap-quick" className="yago-row-in">{quickRow(quickSaved, quickParts)}</div>);
-    elements.unshift(<PartsHead key="parts-head" count={rows.length + (quickParts && quickSaved ? 1 : 0)} />);
-    if (bodySteps) elements.unshift(bodySteps);
-    return elements;
+    // (hızlı gövdenin hiçbir parçası listede yoksa başlığı yine en başta durur)
+    if (hasQuick && !headDone.has('quick')) out.unshift(<div key="wrap-quick" className="yago-row-in">{quickRow(quickSaved!, quickParts)}</div>);
+    out.unshift(<PartsHead key="parts-head" count={rows.length + (hasQuick ? 1 : 0)} />);
+    if (bodySteps) out.unshift(bodySteps);
+    return out;
   };
 
   /* Hızlı gövde: liste üstünde ya da Body satırında; onay → servis, bitince mod kapanır. */
@@ -4993,6 +5026,11 @@ export function AssemblyPanel({ drawerStep: DrawerStep, hingeStep: HingeStep, ba
     finally { setQuickBodyBusy(false); }
   };
 
+  const faceList = selectedShape && (!pickActive || partsInCmd) ? renderFaceList() : null;
+  // DAR KİP: yalnız parça listesi görünürken (açık kart · araç · sihirbaz yokken) — küçük ekranda kenar çubuğu daralır, sahne görünür kalır.
+  const slimList = !!selectedShape && !pickActive && !focusShown && !drawerSampleBusy;
+  useEffect(() => { useSidebarNav.setState({ slim: slimList }); }, [slimList]);
+  useEffect(() => () => useSidebarNav.setState({ slim: false }), []);
   return (
     <div className="relative flex flex-col h-full min-h-0">
       <style>{LIST_CSS}</style>
@@ -5026,7 +5064,7 @@ export function AssemblyPanel({ drawerStep: DrawerStep, hingeStep: HingeStep, ba
               <span className="text-[10.5px] font-medium tabular-nums text-[#a39b91]">{partRowCount(selectedShape, virtualFaces)}</span>
             </button>
           )}
-          {(!pickActive || partsInCmd) && <div className="px-0.5 pb-2 space-y-[2px]">{renderFaceList()}</div>}
+          {(!pickActive || partsInCmd) && <div className="px-0.5 pb-2 space-y-[2px]">{faceList}</div>}
         </div>
       ) : (
         <div className="flex-1 flex items-center justify-center"><div className="text-center text-stone-400 text-xs py-4">No shape selected</div></div>

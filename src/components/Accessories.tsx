@@ -5860,7 +5860,9 @@ function DrawerPanel({ fit, open, anchor }: { fit: DrawerFit; open: boolean; anc
   // KAYARAK ÇIKIŞ: içerik kenar çubuğunun sağ kenarından, kırpan çerçevenin içinde soldan sağa gelir.
   const [inn, setInn] = useState(false);
   useEffect(() => { const r = requestAnimationFrame(() => setInn(true)); return () => cancelAnimationFrame(r); }, []);
-  const visible = !!lay && lay.left > 40 && lay.vw - lay.left > 200, out = !(open && inn && visible);
+  // YANINDA YER YOKSA (dik tutulan tablet: kenar çubuğu ekranı kaplıyor) panel çubuğun ÜSTÜNE, ekranın tamamına açılır — başlığındaki × kapatır.
+  const coverAll = !!lay && lay.vw - lay.left < 300;
+  const visible = !!lay && lay.left > 40, out = !(open && inn && visible);
   // EKRANI VERİMLİ KULLAN: panel açılınca ön görünüş ekrana sığmıyorsa liste kaydırılır — kapağın üst ayarları (Mount, Split …) yukarı çıkar,
   // ön görünüş + yan görünüş seçim şeridinin hemen altına gelir (küçük ekranda / tablette resim baştan görünür). Açılış başına bir kez.
   const optHRef = useRef(optH); optHRef.current = optH;
@@ -5921,7 +5923,10 @@ function DrawerPanel({ fit, open, anchor }: { fit: DrawerFit; open: boolean; anc
   const kY = L.a && L.b && side && side.doors.length ? Math.abs(L.b[0] - L.a[0]) / Math.max(1, (L.a[1] ? side.doors[0].y1 : (side.doors[0].y0 + side.doors[0].y1) / 2)
     - (L.b[1] ? side.doors[side.doors.length - 1].y0 : (side.doors[side.doors.length - 1].y0 + side.doors[side.doors.length - 1].y1) / 2)) : 0.8;
   const sideNeed = side ? 80 + 12 + (side.x1 - side.x0) * kY + 8 : 560;
-  const W = Math.max(200, Math.min(900, L.vw - L.left - 4, Math.max(460, sideNeed + 2 * PADX)));
+  // KÜÇÜK EKRAN (Goker, 14 Ara 2026: "kaplayacaksa tam kaplasın"): istenen en sığmıyorsa ya da yanında 120 px'ten ince şerit kalacaksa panel
+  // kalan ekranı TAM kaplar (sağ kenara kadar).
+  const availW = L.vw - L.left, wantW = Math.min(900, Math.max(460, sideNeed + 2 * PADX));
+  const W = coverAll ? L.vw : Math.max(200, wantW > availW - 120 ? availW : wantW);
   // Seçim şeridi yan görünüşün hemen üstünde (ön görünüşün başladığı yerin hemen üstü); yer yoksa başlığın altına yapışır, yan görünüş aşağı kayar.
   const optTop = Math.max(L.headH + 8, prevTop - 8 - optH), sideTop = Math.max(prevTop, optTop + optH + 8), sideH = Math.max(200, L.prevH);
   // Raylar markaya göre gruplanır (adın başından): listede marka başlığı, satırda marka adı çıkarılmış model adı.
@@ -5937,7 +5942,7 @@ function DrawerPanel({ fit, open, anchor }: { fit: DrawerFit; open: boolean; anc
   const lines = [...errs.map(t => ({ t, cls: 'text-red-700', data: 'msg' })),
     ...notes.map(x => ({ t: `${x.who.join(', ')} — ${x.text}`, cls: x.error ? 'text-red-700' : 'text-[#92400e]', data: x.error ? 'error' : 'warn' }))];
   return (
-    <div className="fixed z-[41] overflow-hidden pointer-events-none" style={{ left: L.left, top: L.top, width: W, height: L.height }} data-drawer-panel={open ? 'open' : 'closing'}>
+    <div className="fixed z-[41] overflow-hidden pointer-events-none" style={{ left: coverAll ? 0 : L.left, top: L.top, width: W, height: L.height }} data-drawer-panel={open ? 'open' : 'closing'} data-cover={coverAll ? '' : undefined}>
       <div className="bone-skin absolute inset-0" onClick={stop}
         style={{ fontFamily: UI_FONT, background: '#f8f6f2', boxShadow: '14px 0 32px -20px rgba(40,30,20,0.4)', borderRight: '1px solid #e4dfd7',
           pointerEvents: out ? 'none' : 'auto', transform: out ? 'translateX(-102%)' : 'translateX(0)', transition: `transform ${PANEL_MS}ms cubic-bezier(.2,.8,.2,1)` }}>

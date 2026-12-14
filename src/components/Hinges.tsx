@@ -853,8 +853,10 @@ function HingePanel({ fit, open }: { fit: HingeFit; open: boolean }) {
   useEffect(() => { const r = requestAnimationFrame(() => setInn(true)); return () => cancelAnimationFrame(r); }, []);
   const st = useAppStore.getState(), g = doorGroups.find(x => x.id === fit.groupId);
   const doors = g ? groupHinges(g, st) : [], cur = doors.find(d => d.key === fit.pick) ?? doors[0] ?? null, def = defaultHingeSet({ hingeSets });
-  const L = box ?? { left: 0, top: 0, height: 600, headH: 40, vw: 1200 }, W = Math.max(220, Math.min(PANEL_W, L.vw - L.left - 4));
-  const visible = !!box && L.left > 40 && L.vw - L.left > 200, out = !(open && inn && visible);
+  const L = box ?? { left: 0, top: 0, height: 600, headH: 40, vw: 1200 }, coverAll = !!box && L.vw - L.left < 300;
+  // küçük ekranda kalan ekranı TAM kaplar (ince şerit bırakmaz); yanında yer yoksa (dik tablet) çubuğun üstüne, ekranın tamamına açılır
+  const W = coverAll ? L.vw : Math.max(220, PANEL_W > L.vw - L.left - 120 ? L.vw - L.left : PANEL_W);
+  const visible = !!box && L.left > 40, out = !(open && inn && visible);
   const pick = (key: string) => st.setHingeFit({ ...fit, pick: key });
   const totals = hingeTotals(doors), setVal = g ? (g.hingeSetId === null ? 'none' : g.hingeSetId && hingeSets.some(s => s.id === g.hingeSetId) ? g.hingeSetId : '') : '';
   const scr = cur && g ? hingeScreen(g, cur) : null, vert = !scr || scr.side === 'L' || scr.side === 'R';
@@ -866,7 +868,7 @@ function HingePanel({ fit, open }: { fit: HingeFit; open: boolean }) {
   // Tahta: düşey kenarda panelin boyuna göre büyür (kontroller yanında); yatay kenarda (kalkar / düşer kapak) panelin enine yayılır, kontroller altında.
   const side = W >= 430 && vert, boardLen = vert ? Math.max(260, Math.min(470, L.height - L.headH - 250)) : Math.max(200, W - 20 - 16 - 12 - 76);
   return (
-    <div className="fixed z-[41] overflow-hidden pointer-events-none" style={{ left: L.left, top: L.top, width: W, height: L.height }} data-hinge-panel={open ? 'open' : 'closing'}>
+    <div className="fixed z-[41] overflow-hidden pointer-events-none" style={{ left: coverAll ? 0 : L.left, top: L.top, width: W, height: L.height }} data-hinge-panel={open ? 'open' : 'closing'} data-cover={coverAll ? '' : undefined}>
       <div className="bone-skin absolute inset-0 flex flex-col" onClick={stop}
         style={{ fontFamily: UI_FONT, background: '#f8f6f2', boxShadow: '14px 0 32px -20px rgba(40,30,20,0.4)', borderRight: '1px solid #e4dfd7',
           pointerEvents: out ? 'none' : 'auto', transform: out ? 'translateX(-102%)' : 'translateX(0)', transition: `transform ${PANEL_MS}ms cubic-bezier(.2,.8,.2,1)` }}>

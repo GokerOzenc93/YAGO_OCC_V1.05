@@ -1314,7 +1314,8 @@ export const sceneSwap = { muted: false, still: new Set<string>() };
    kırıntı tıkı en derin seviyenin `back`ini çağırır. Üç sekme aynı anda bağlı olduğundan seviyeler sekmeye göre süzülür. */
 export type SidebarTabKey = 'parameters' | 'assembly' | 'accessories';
 export type NavEntry = { id: string; tab: SidebarTabKey; depth: number; label: string; back?: () => void };
-export const useSidebarNav = create<{ levels: NavEntry[]; tab: SidebarTabKey; visible: boolean }>(() => ({ levels: [], tab: 'assembly', visible: false }));
+/** `slim` = Assembly yalnız PARÇA LİSTESİNİ gösteriyor (açık kart / araç / sihirbaz yok): küçük ekranda kenar çubuğu daralır (Ui.Sidebar). */
+export const useSidebarNav = create<{ levels: NavEntry[]; tab: SidebarTabKey; visible: boolean; slim: boolean }>(() => ({ levels: [], tab: 'assembly', visible: false, slim: false }));
 export const navLevelsOf = (s: { levels: NavEntry[]; tab: SidebarTabKey }): NavEntry[] =>
   s.levels.filter(l => l.tab === s.tab).sort((a, b) => a.depth - b.depth);
 /** Esc'i o an kendi "iptal"i olarak kullanan düzenleyiciler (delik kipi, çizim alanı …): küme doluyken Esc gezinmez, çubuğu kapatmaz. */

@@ -177,11 +177,13 @@ const RailArrow: React.FC<{ dir: -1 | 1; show: boolean; onPage: () => void; onFl
     </div>
   );
 };
-const RailScroller: React.FC<{ children: React.ReactNode; /** değişince etkin düğme görünür alana getirilir */ watch: string }> = ({ children, watch }) => {
+const RailScroller: React.FC<{ children: React.ReactNode; /** değişince etkin düğme görünür alana getirilir */ watch: string; /** rayın görünen yüksekliği (içerikten bağımsız) */ onHeight?: (h: number) => void }> = ({ children, watch, onHeight }) => {
   const ref = useRef<HTMLDivElement>(null), inner = useRef<HTMLDivElement>(null), flow = useRef(0);
   const [s, setS] = useState({ up: false, down: false, top: 0, size: 1 });
+  const hRef = useRef(onHeight); hRef.current = onHeight;
   const measure = useCallback(() => {
     const el = ref.current; if (!el) return;
+    hRef.current?.(el.clientHeight);
     const max = el.scrollHeight - el.clientHeight, over = max > 2;
     const n = { up: over && el.scrollTop > 2, down: over && el.scrollTop < max - 2, top: over ? el.scrollTop / el.scrollHeight : 0, size: over ? el.clientHeight / el.scrollHeight : 1 };
     setS(p => (p.up === n.up && p.down === n.down && Math.abs(p.top - n.top) < 0.002 && Math.abs(p.size - n.size) < 0.002 ? p : n));
@@ -683,15 +685,74 @@ export const SidebarRail: React.FC<{ activeTab: SidebarTab; hasShape: boolean }>
         <RailTool {...t} passive={(needShape && !hasShape) || !!disabled} />
       </React.Fragment>
     )) : null;
-  const active = (activeTab === 'parameters' ? params : activeTab === 'assembly' ? panels : accessories).find(t => t.active)?.key ?? '';
+  const list = activeTab === 'parameters' ? params : activeTab === 'assembly' ? panels : accessories, needShape = activeTab !== 'accessories';
+  const active = list.find(t => t.active)?.key ?? '';
+  /* KISA EKRAN (Goker, 14 Ara 2026: "ekran kısaysa seçeneklerini altına al, küçük bir ok ile altındaki seçimleri göreyim"): bütün düğmeler raya
+     sığmıyorsa her GRUP tek düğme olur (etkin olan → son kullanılan → ilk); altındaki "GRUP ⌄" şeridi grubun öteki araçlarını küçük bir
+     açılır şeritte gösterir (seçilen araç grubun düğmesi olur). Sığıyorsa ray eskisi gibi. Çizim panelindeki "aile düğmesi" ile aynı mantık. */
+  const [railH, setRailH] = useState(0);
+  const need = 16 + list.reduce((n, t, i) => n + (t.label.includes('\n') ? 65 : 54) + (t.group ? (i === 0 ? 14 : 25) : 0), 0);
+  const grouped = railH > 0 && need > railH + 2;
+  const [last, setLast] = useState<Record<string, string>>(readRailLast);
+  const [fly, setFly] = useState<{ cap: string; left: number; top: number; up: boolean } | null>(null);
+  useEffect(() => { setFly(null); }, [activeTab, grouped]);
+  useEscapeOwner('rail-flyout', !!fly);
+  useEffect(() => {
+    if (!fly) return;
+    const down = (e: PointerEvent) => { const t = e.target as HTMLElement | null; if (!t?.closest?.('[data-rail-fly], [data-rail-more]')) setFly(null); };
+    const key = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); setFly(null); } };
+    const offA = listen(window, { pointerdown: down, keydown: key }, true), offB = listen(window, { resize: () => setFly(null) });
+    return () => { offA(); offB(); };
+  }, [fly]);
+  const groups: Array<{ cap: string; tools: RailSpec[] }> = [];
+  for (const t of list) { if (t.group || !groups.length) groups.push({ cap: t.group ?? '', tools: [t] }); else groups[groups.length - 1].tools.push(t); }
+  const passiveOf = (t: RailSpec) => (needShape && !hasShape) || !!t.disabled;
+  const toolLook = (t: RailSpec) => ({ label: t.label, icon: t.icon, title: t.title, active: t.active, badge: t.badge });
+  const pick = (cap: string, t: RailSpec) => {
+    setLast(l => { const n = { ...l, [`${activeTab}:${cap}`]: t.key }; attempt(() => localStorage.setItem(RAIL_LAST_KEY, JSON.stringify(n))); return n; });
+    setFly(null); t.onClick();
+  };
+  const flyGroup = fly ? groups.find(g => g.cap === fly.cap) : undefined;
   return (
-    <RailScroller watch={`${activeTab}:${active}`}>
-      {group(params, 'parameters')}
-      {group(panels, 'assembly')}
-      {group(accessories, 'accessories', false)}
+    <RailScroller watch={`${activeTab}:${active}:${grouped ? 'g' : 'f'}`} onHeight={setRailH}>
+      {!grouped ? <>
+        {group(params, 'parameters')}
+        {group(panels, 'assembly')}
+        {group(accessories, 'accessories', false)}
+      </> : groups.map((g, gi) => {
+        const head = g.tools.find(t => t.active) ?? g.tools.find(t => t.key === last[`${activeTab}:${g.cap}`] && !t.disabled) ?? g.tools.find(t => !t.disabled) ?? g.tools[0];
+        const many = g.tools.length > 1, open = fly?.cap === g.cap;
+        return (
+          <div key={`${activeTab}:${g.cap || gi}`} data-rail-group={g.cap} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '1px', paddingTop: gi ? '5px' : 0, marginTop: gi ? '3px' : 0, borderTop: gi ? '1px solid rgba(60,50,40,0.10)' : 'none', width: '54px' }}>
+            <RailTool key={head.key} {...toolLook(head)} onClick={() => pick(g.cap, head)} passive={passiveOf(head)} />
+            {many ? (
+              <button type="button" className="yago-rail-more" data-rail-more={g.cap} aria-expanded={open} aria-label={`More ${g.cap.toLowerCase()} tools`}
+                title={`${g.cap} — ${g.tools.map(t => t.label.replace(/\n/g, ' ')).join(' · ')}`}
+                onClick={e => {
+                  if (open) { setFly(null); return; }
+                  const b = e.currentTarget.getBoundingClientRect(), rail = e.currentTarget.closest('.yago-rail')?.getBoundingClientRect(), H = 78;
+                  const up = b.bottom + 6 + H > window.innerHeight - 8;
+                  setFly({ cap: g.cap, left: Math.round((rail?.left ?? b.left) + 4), top: Math.round(up ? b.top - 60 - H : b.bottom + 5), up });
+                }}>
+                <span>{g.cap}</span>
+                <svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={3} strokeLinecap="round" strokeLinejoin="round" style={{ transform: open ? 'rotate(180deg)' : 'none', transition: 'transform .18s' }}><path d="M6 9l6 6 6-6" /></svg>
+              </button>
+            ) : <div className="yago-rail-more is-cap">{g.cap}</div>}
+          </div>
+        );
+      })}
+      {fly && flyGroup && createPortal(
+        <div data-rail-fly={fly.cap} className="yago-rail-fly" style={{ left: fly.left, top: fly.top, fontFamily: UI_FONT }} onClick={e => e.stopPropagation()}>
+          <div className="yago-rail-fly-cap">{fly.cap}</div>
+          <div style={{ display: 'flex', gap: '2px' }}>
+            {flyGroup.tools.map(t => <RailTool key={t.key} {...toolLook(t)} onClick={() => pick(flyGroup.cap, t)} passive={passiveOf(t)} />)}
+          </div>
+        </div>, document.body)}
     </RailScroller>
   );
 };
+const RAIL_LAST_KEY = 'yago.rail.last';
+function readRailLast(): Record<string, string> { try { return JSON.parse(localStorage.getItem(RAIL_LAST_KEY) || '{}') as Record<string, string>; } catch { return {}; } }
 
 /* ───────── İKONLAR ─────────
    Tüm düğme ikonları src/icons/<ad>.svg dosyalarıdır (24 birimlik ızgara, stroke="currentColor"); derlemede metin olarak gömülür —
@@ -1572,6 +1633,14 @@ const SIDEBAR_WIDTH = 528 + RAIL_W;   // içerik + dikey araç rayı (480'de pan
 /** Accessories › Panel rules açıkken sabit şerit bu genişliğe açılır (büyük dolap görünümü + kenar tablosu); pencere darsa sahneye en az
  *  `SIDEBAR_SCENE_MIN` px kalacak kadar. Başka sekmeye / kategoriye geçince eski genişliğe döner. */
 const SIDEBAR_WIDE = 760 + RAIL_W, SIDEBAR_SCENE_MIN = 380;
+/* KÜÇÜK EKRAN (8" tablet — Goker, 14 Ara 2026: "soldaki bar ekranı tam kaplamasın, panel listesi varken ekranı görebileyim; kaplayacaksa da tam
+   kaplasın"). Pencere `COMPACT_W`den darsa:
+   · yalnız PARÇA LİSTESİ görünürken çubuk `SIDEBAR_SLIM` olur (satırlar iki satırlı — Assembly.LIST_CSS) → sahne listenin yanında görünür;
+   · bir kart / araç / düzenleyici açılınca olağan enine döner; yanında `COVER_MIN`den az sahne kalacaksa ekranı TAM kaplar;
+   · sahnede tıklama bekleyen araçta (Panel, Shelf …) sahneye en az `COVER_MIN` bırakır;
+   · sağa açılan panel (çekmece · menteşe · iç çekmece sahnesi) varken araç rayı gizlenir, panel kalan ekranı tam kaplar. */
+export const COMPACT_W = 1100;
+const SIDEBAR_SLIM = 332 + RAIL_W, COVER_MIN = 260, SIDE_PANEL_MIN = 460, SIDE_DOCK_MIN = 480;
 /** Çekmece kasası arayüzü (içinde kasanın sahnesiyle) bu enle açılır. Ekran darsa DARALAN ana sahnedir (yalnız donmuş resmi durur):
  *  arayüz ve kasanın sahnesi küçülmez; ekran bu enden de darsa arayüz ekranın tamamını alır. */
 const DRAWER_DOCK_W = 1040;
@@ -1583,19 +1652,19 @@ const ACCENT_UNDERLINE = (width: string): React.CSSProperties => ({
   position: 'absolute', bottom: '-1px', left: '50%', transform: 'translateX(-50%)', width, height: '2px', background: SB.accentGradient, borderRadius: '99px',
 });
 
-const TabBtn: React.FC<{ active: boolean; onClick: () => void; icon: React.ReactNode; label: string }> = ({ active, onClick, icon, label }) => {
+const TabBtn: React.FC<{ active: boolean; onClick: () => void; icon: React.ReactNode; label: string; /** dar çubuk: etkin olmayan sekmede yalnız ikon */ tight?: boolean }> = ({ active, onClick, icon, label, tight }) => {
   const [hov, hoverProps] = useHover();
   return (
-    <button onClick={onClick} {...hoverProps}
+    <button onClick={onClick} {...hoverProps} title={tight && !active ? label : undefined} aria-label={label}
       style={{
-        height: '100%', padding: '0 16px', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '7px',
+        height: '100%', padding: tight ? (active ? '0 12px' : '0 11px') : '0 16px', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '7px',
         background: active ? '#ffffff' : hov ? 'rgba(60,50,40,0.045)' : 'transparent',
         border: 'none', cursor: 'pointer', outline: 'none', position: 'relative',
         color: active ? SB.accent : hov ? SB.textPrimary : SB.textTertiary,
         fontSize: '12px', fontWeight: active ? 600 : 500, letterSpacing: '0.01em', fontFamily: UI_FONT,
         transition: 'color 0.12s,background 0.12s', flexShrink: 0,
       }}>
-      {icon}<span>{label}</span>
+      {icon}{(!tight || active) && <span>{label}</span>}
       {active && <div style={ACCENT_UNDERLINE('calc(100% - 24px)')} />}
     </button>
   );
@@ -1644,6 +1713,16 @@ const SIDEBAR_CSS = `
 .yago-rail:hover .yago-rail-pos { opacity: 0.8; }
 @keyframes yagoRailNudge { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(var(--nudge, 2px)); } }
 .yago-rail-nudge { animation: yagoRailNudge 1.5s ease-in-out infinite; }
+/* Gruplu ray (kısa ekran): grubun düğmesinin altındaki "GRUP ⌄" şeridi + açılan araç şeridi */
+.yago-rail-more { width: 54px; min-height: 17px; padding: 2px 0; border: none; outline: none; border-radius: 6px; background: transparent; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 2px;
+  font-family: inherit; font-size: 7.5px; line-height: 10px; font-weight: 700; letter-spacing: 0.07em; text-transform: uppercase; color: #8f867b; white-space: nowrap; user-select: none; transition: background .12s, color .12s; }
+.yago-rail-more:hover, .yago-rail-more[aria-expanded="true"] { background: #ffffff; color: #c2410c; box-shadow: 0 0 0 1px rgba(234,88,12,0.30); }
+.yago-rail-more.is-cap { cursor: default; color: #a39b91; }
+.yago-rail-more.is-cap:hover { background: transparent; color: #a39b91; box-shadow: none; }
+@keyframes yagoRailFly { from { opacity: 0; transform: translateY(-4px) scale(.98); } to { opacity: 1; transform: none; } }
+.yago-rail-fly { position: fixed; z-index: 70; padding: 5px 5px 4px; border-radius: 11px; background: #fbfaf8; box-shadow: 0 0 0 1px rgba(60,50,40,0.14), 0 14px 32px -12px rgba(40,30,20,0.45);
+  animation: yagoRailFly .16s cubic-bezier(.2,.8,.2,1); transform-origin: 20px 0; }
+.yago-rail-fly-cap { padding: 1px 4px 4px; font-size: 8.5px; line-height: 10px; font-weight: 700; letter-spacing: 0.09em; text-transform: uppercase; color: #a39b91; }
 /* Menteşe dizilim tahtasındaki çip içi sayı girişi: çıplak, ortalı; rengi çipten gelir. */
 .bone-skin input[type="text"].yago-field.yago-chip-num { height: 20px !important; padding: 0 !important; font-size: 11.5px !important; color: inherit !important; text-align: center !important; }
 .bone-skin input[type="text"].yago-field.yago-chip-num:hover { background: transparent !important; }
@@ -2137,9 +2216,23 @@ export const Sidebar: React.FC<{ parametersContent: React.ReactNode; assemblyCon
   const drawerWin = useAppStore(st => !!st.drawerEdit);
   useEffect(() => { if (drawerWin) { dockSidebar(); setActiveTab('accessories'); } }, [drawerWin, dockSidebar]);
   const railWin = useAppStore(st => st.railEditOpen);
-  const dockW = drawerWin ? Math.max(SIDEBAR_WIDTH, Math.min(DRAWER_DOCK_W, winW))
+  const baseW = drawerWin ? Math.max(SIDEBAR_WIDTH, Math.min(DRAWER_DOCK_W, winW))
     : activeTab === 'accessories' && accCategory === 'rails' && railWin ? Math.max(SIDEBAR_WIDTH, Math.min(RAIL_DOCK_W, winW - SIDEBAR_SCENE_MIN))
     : activeTab === 'accessories' && accCategory === 'panelTypes' ? Math.max(SIDEBAR_WIDTH, Math.min(SIDEBAR_WIDE, winW - SIDEBAR_SCENE_MIN)) : SIDEBAR_WIDTH;
+  // KÜÇÜK EKRAN (bkz. COMPACT_W)
+  const navSlim = useSidebarNav(st => st.slim);
+  const picking = useAppStore(st => st.raycastMode || !!st.volumePickMode || st.doorPickMode || st.backPickMode || st.plinthPickMode);
+  const sidePanel = useAppStore(st => !!st.drawerFit || !!st.hingeFit || !!st.bayDraft);
+  const compact = docked && winW < COMPACT_W && !drawerWin;
+  const slim = compact && activeTab === 'assembly' && (!selectedShapeId || navSlim) && !sidePanel;
+  const railOff = drawerWin || (compact && activeTab === 'assembly' && sidePanel);
+  const dockW = !compact ? baseW
+    : slim ? Math.min(SIDEBAR_SLIM, winW)
+    : picking && activeTab === 'assembly' && !sidePanel ? Math.min(baseW, Math.max(SIDEBAR_SLIM, winW - COVER_MIN))
+    // sağa açılan panel varken: panele en az SIDE_PANEL_MIN kalsın (çubuk biraz daralır) — ikisi birlikte ekranı tam kaplar
+    : sidePanel && activeTab === 'assembly' ? (() => { const w = Math.max(SIDE_DOCK_MIN, Math.min(baseW - RAIL_W, winW - SIDE_PANEL_MIN)); return winW - w < COVER_MIN ? winW : w; })()
+    : winW - baseW < COVER_MIN ? winW : baseW;
+  const tightTabs = docked && dockW < 500;
   // Sahneden açma isteği (gövdeye çift tık): sola yaslı şerit sabitlenerek açılır; gövde sekmesi değilse Assembly'ye geçilir.
   useEffect(() => {
     if (!sidebarOpenTick) return;
@@ -2150,9 +2243,9 @@ export const Sidebar: React.FC<{ parametersContent: React.ReactNode; assemblyCon
   // Açık sabit şerit sahneyi ÖRTMEZ: genişliği store'a yazılır, 3B görünüm soldan o kadar daralır (DraftViewport).
   useEffect(() => {
     // Atölyede şerit genişler ama tuval ana ekranda değildir: kamera kayması tetiklenmesin diye bildirilen pay olağan en olarak kalır.
-    useAppStore.getState().setSidebarInset(docked && isVisible ? (drawerWin ? SIDEBAR_WIDTH : dockW) : 0);
+    useAppStore.getState().setSidebarInset(docked && isVisible ? Math.min(drawerWin ? SIDEBAR_WIDTH : dockW, Math.max(0, winW - 12)) : 0);
     return () => useAppStore.getState().setSidebarInset(0);
-  }, [docked, isVisible, dockW, drawerWin]);
+  }, [docked, isVisible, dockW, drawerWin, winW]);
   // Çekmece yerleştirme kapak kartında yaşar (Assembly): başka sekmeye geçilince akış kapanır (sahne yan bakışta / röntgende kalmasın).
   useEffect(() => { if (activeTab !== 'assembly' && useAppStore.getState().drawerFit) useAppStore.getState().setDrawerFit(null); }, [activeTab]);
   useEffect(() => { if (activeTab !== 'assembly' && useAppStore.getState().hingeFit) useAppStore.getState().setHingeFit(null); }, [activeTab]);
@@ -2170,15 +2263,15 @@ export const Sidebar: React.FC<{ parametersContent: React.ReactNode; assemblyCon
       <div data-sidebar-head onPointerDown={e => dragStart(e, 'move')} {...dragHandlers} title={floating ? 'Drag to move the panel' : undefined}
         style={{ ...SIDEBAR_HEADER, cursor: floating ? 'move' : 'default', ...(drawerWin ? { display: 'none' } : null) }}>
         <div style={HEADER_SIDE}>
-          <TabBtn active={activeTab === 'parameters'} onClick={() => setActiveTab('parameters')}
+          <TabBtn active={activeTab === 'parameters'} onClick={() => setActiveTab('parameters')} tight={tightTabs}
             icon={<Icon name="params" size={18} />} label="Parameters" />
           <div style={VSEP} />
           {/* ASSEMBLY — hiyerarşik ürün ağacı (eski "Panel Editor"). */}
-          <TabBtn active={activeTab === 'assembly'} onClick={() => setActiveTab('assembly')}
+          <TabBtn active={activeTab === 'assembly'} onClick={() => setActiveTab('assembly')} tight={tightTabs}
             icon={<Icon name="assembly" size={18} />} label="Assembly" />
           {accessoriesContent && <>
             <div style={VSEP} />
-            <TabBtn active={activeTab === 'accessories'} onClick={() => setActiveTab('accessories')}
+            <TabBtn active={activeTab === 'accessories'} onClick={() => setActiveTab('accessories')} tight={tightTabs}
               icon={<Icon name="accessories" size={18} />} label="Accessories" />
           </>}
         </div>
@@ -2220,7 +2313,7 @@ export const Sidebar: React.FC<{ parametersContent: React.ReactNode; assemblyCon
         </div>
       </div>
       <div style={{ flex: 1, minHeight: 0, display: 'flex' }}>
-        {!drawerWin && <SidebarRail activeTab={activeTab} hasShape={!!selectedShapeId} />}
+        {!railOff && <SidebarRail activeTab={activeTab} hasShape={!!selectedShapeId} />}
         <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column' }}>
           {/* NEREDEYİM: sekme › seviyeler; ‹ ve Esc bir üst seviyeye (KENAR ÇUBUĞU STANDARDI) */}
           {!drawerWin && <ContextBar />}
@@ -2274,7 +2367,7 @@ export const Sidebar: React.FC<{ parametersContent: React.ReactNode; assemblyCon
       {/* Tek çerçeve, iki görünüm: aynı ağaç yuvası → docked ↔ floating geçişinde içerik yeniden kurulmaz. */}
       {mode !== 'window' && (
         <div ref={sidebarRef} data-yago-dock={docked ? '' : undefined}
-          data-sidebar-root
+          data-sidebar-root data-sb-slim={slim ? '' : undefined} data-sb-compact={compact ? '' : undefined} data-sb-cover={compact && dockW >= winW ? '' : undefined}
           className={docked ? 'fixed z-40 flex transition-[transform,width] duration-300 ease-[cubic-bezier(0.4,0,0.2,1)]' : 'fixed z-40 flex'}
           style={docked
             ? { top: `${TOOLBAR_STACK_H}px`, bottom: '64px', left: 0, width: `${dockW}px`, transform: isVisible ? 'translateX(0)' : `translateX(-${dockW}px)` }
