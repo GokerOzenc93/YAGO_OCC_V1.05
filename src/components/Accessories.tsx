@@ -4532,15 +4532,19 @@ function RailTypeCards({ value, onPick }: { value: DrawerRailType | null; onPick
 // "Ortografik" bakış çok dar açılı perspektiftir (kamera uzakta). 1.4°'de 500 mm derinlikteki parçalar %4 küçülüyordu — önden bakışta arka
 // panel ve ray kayık görünüyordu ("perspektif gibi"). 0.1°'de fark binde 3'ün altında: düz, gerçek önden / yandan görünüş.
 const STAGE_FOV = 30, STAGE_ORTHO_FOV = 0.1;
-interface StageView { dir: Vec3; min: Vec3; max: Vec3; ortho: boolean }
+/** `pts` verilirse kadraj kutuyla değil bu noktaların GERÇEK izdüşümüyle kurulur (perspektifte öndeki köşeler de taşmaz). */
+interface StageView { dir: Vec3; min: Vec3; max: Vec3; ortho: boolean; pts?: Vec3[] }
 interface StageRigApi { snap: (dir: THREE.Vector3) => void }
+/** Sığdırma kipi (iç çekmece sahnesi): ekranın üst / alt / yan payları (px, düğmeler örtmesin) ve yakınlaştırma sınırı (sığan kadrajın katı:
+ *  [en yakın, en uzak]). Yön küpü de kadrajı yeniden kurar. */
+interface StageFit { inset: { t: number; b: number; l: number; r: number }; zoom: [number, number] }
 type RigState = { dir: THREE.Vector3; target: THREE.Vector3; half: number; tan: number };
 const tanHalf = (fov: number) => Math.tan(THREE.MathUtils.degToRad(fov) / 2);
-function StageRig({ api, view, viewKey, R, onOrtho }: { api: React.MutableRefObject<StageRigApi | null>; view: StageView; viewKey: string; /** sahnenin yarıçapı (kırpma düzlemleri) */ R: number; onOrtho: (o: boolean) => void }) {
+function StageRig({ api, view, viewKey, R, onOrtho, fit }: { api: React.MutableRefObject<StageRigApi | null>; view: StageView; viewKey: string; /** sahnenin yarıçapı (kırpma düzlemleri) */ R: number; onOrtho: (o: boolean) => void; fit?: StageFit }) {
   const camera = useThree(s => s.camera) as THREE.PerspectiveCamera, size = useThree(s => s.size);
-  const controls = useThree(s => s.controls) as unknown as (THREE.EventDispatcher<{ start: object; end: object }> & { target: THREE.Vector3; update: () => void }) | null;
+  const controls = useThree(s => s.controls) as unknown as (THREE.EventDispatcher<{ start: object; end: object }> & { target: THREE.Vector3; update: () => void; minDistance: number; maxDistance: number }) | null;
   const anim = useRef<{ t0: number; dur: number; from: RigState; to: RigState; q: THREE.Quaternion } | null>(null);
-  const live = useRef({ ortho: false, placed: false, touched: false, view, R }); live.current.view = view; live.current.R = R;
+  const live = useRef({ ortho: false, placed: false, touched: false, view, R, fitHalf: 0 }); live.current.view = view; live.current.R = R;
   const stateNow = (): RigState => {
     const target = controls!.target.clone(), off = camera.position.clone().sub(target), dist = off.length() || 1, tan = tanHalf(camera.fov);
     return { dir: off.normalize(), target, half: dist * tan, tan };
@@ -4551,6 +4555,11 @@ function StageRig({ api, view, viewKey, R, onOrtho }: { api: React.MutableRefObj
     camera.position.copy(s.target).addScaledVector(s.dir, dist);
     camera.near = dist > span * 1.2 ? dist - span : Math.max(0.5, dist / 200); camera.far = dist + span;
     camera.updateProjectionMatrix();
+    // Yakınlaştırma sınırı: sığan kadrajın katları (uzaklık = yarı yükseklik / tan; geçişte o anki kadraj sınırın dışında kalmasın).
+    if (fit && live.current.fitHalf > 0) {
+      controls!.minDistance = Math.min(live.current.fitHalf * fit.zoom[0], s.half) / s.tan;
+      controls!.maxDistance = Math.max(live.current.fitHalf * fit.zoom[1], s.half) / s.tan;
+    }
     controls!.target.copy(s.target); controls!.update();
   };
   const go = (to: { dir: THREE.Vector3; target: THREE.Vector3; half: number; ortho: boolean }, dur: number) => {
@@ -4574,7 +4583,32 @@ function StageRig({ api, view, viewKey, R, onOrtho }: { api: React.MutableRefObj
       hx = Math.max(hx, Math.abs(p.dot(right))); hy = Math.max(hy, Math.abs(p.dot(up)));
     }
     const aspect = size.width / Math.max(1, size.height);
+    if (fit && v.pts?.length) return fitPts(v.pts, dd, right, up, v.ortho);
     return { dir: d, target: c, half: Math.max(hy, hx / Math.max(0.2, aspect)) * (v.ortho ? 1.05 : 1.28), ortho: v.ortho };
+  };
+  /** TAM SIĞDIRMA: kamera C = a·sağ + b·yukarı + c·yön. Her nokta güvenli dikdörtgenin (payların içi) içinde kalsın diye x ve y ayrı ayrı
+   *  doğrusal koşul verir; en yakın c ikiye bölmeyle bulunur, a / b o c'de izin verilen aralığın ortası (kadraj ortalanır). */
+  const fitPts = (pts: Vec3[], dd: THREE.Vector3, right: THREE.Vector3, up: THREE.Vector3, ortho: boolean) => {
+    const tan = tanHalf(ortho ? STAGE_ORTHO_FOV : STAGE_FOV), W = Math.max(1, size.width), H = Math.max(1, size.height), ins = fit!.inset;
+    const kx = tan * W / H, ky = tan;
+    const xl = -1 + (2 * ins.l) / W, xr = 1 - (2 * ins.r) / W, yb = -1 + (2 * ins.b) / H, yt = 1 - (2 * ins.t) / H;
+    const P = pts.map(q => { const v = new THREE.Vector3(...q); return [v.dot(right), v.dot(up), v.dot(dd)] as const; });
+    const dMin = Math.min(...P.map(q => q[2])), dMax = Math.max(...P.map(q => q[2]));
+    /** c'de x (k = 0) ya da y (k = 1) için a / b aralığı (lo ≤ hi ise sığar). */
+    const span = (c: number, k: 0 | 1) => {
+      const kk = k ? ky : kx, lo1 = k ? yt : xr, hi1 = k ? yb : xl;
+      let lo = -Infinity, hi = Infinity;
+      for (const q of P) { const z = c - q[2]; lo = Math.max(lo, q[k] - lo1 * kk * z); hi = Math.min(hi, q[k] - hi1 * kk * z); }
+      return [lo, hi] as const;
+    };
+    const ok = (c: number) => { const x = span(c, 0), y = span(c, 1); return x[0] <= x[1] && y[0] <= y[1]; };
+    let lo = dMax + 1, hi = dMax + 1 + (dMax - dMin + 100);
+    for (let i = 0; i < 60 && !ok(hi); i++) hi = dMax + (hi - dMax) * 2;
+    for (let i = 0; i < 60; i++) { const m = (lo + hi) / 2; if (ok(m)) hi = m; else lo = m; }
+    const sx = span(hi, 0), sy = span(hi, 1), a = (sx[0] + sx[1]) / 2, b = (sy[0] + sy[1]) / 2, dc = (dMin + dMax) / 2;
+    const target = right.clone().multiplyScalar(a).addScaledVector(up, b).addScaledVector(dd, dc), half = (hi - dc) * tan;
+    live.current.fitHalf = half;
+    return { dir: dd.clone(), target, half, ortho };
   };
   // Adım / bakış / boy değişti → o bakışa süzül. Sahne yuvasının boyu değişince (şerit genişlerken) kullanıcı kamerayı oynatmadıysa yeniden kadrajla.
   useEffect(() => { live.current.touched = false; go(frame(view), 520); }, [viewKey, !!controls]);   // eslint-disable-line react-hooks/exhaustive-deps
@@ -4593,9 +4627,11 @@ function StageRig({ api, view, viewKey, R, onOrtho }: { api: React.MutableRefObj
     api.current = {
       snap: dir => {
         if (!controls?.target) return;
-        const s = stateNow(), d = dir.clone().normalize();
+        const s = stateNow(), d = dir.clone().normalize(), ortho = Math.max(Math.abs(d.x), Math.abs(d.y), Math.abs(d.z)) > 0.999;
         live.current.touched = true;
-        go({ dir: d, target: s.target, half: s.half, ortho: Math.max(Math.abs(d.x), Math.abs(d.y), Math.abs(d.z)) > 0.999 }, 380);
+        // Sığdırma kipinde küp yeni yönden yine TAM kadrajlar; ötekinde yakınlık / hedef korunur.
+        if (fit && live.current.view.pts?.length) go(frame({ ...live.current.view, dir: [d.x, d.y, d.z], ortho }), 380);
+        else go({ dir: d, target: s.target, half: s.half, ortho }, 380);
       },
     };
     return () => { api.current = null; };
@@ -6167,18 +6203,18 @@ function bayStageDims({ w, h, depth, cfg, plan }: BayStageProps, look: BayLook, 
   const has = (left: boolean) => baySideOn(cfg, left);
   const dims: BayDim[] = [];
   const yTop = h;
-  if (has(true)) dims.push({ key: 'gapL', label: 'Left gap', value: cfg.gapL, a: [0, yTop, Z(zu)], b: [cfg.gapL, yTop, Z(zu)], off: [0, 110, 0], axis: 'x', patch: v => ({ gapL: v }) });
-  if (has(false)) dims.push({ key: 'gapR', label: 'Right gap', value: cfg.gapR, a: [w - cfg.gapR, yTop, Z(zu)], b: [w, yTop, Z(zu)], off: [0, 110, 0], axis: 'x', patch: v => ({ gapR: v }) });
+  if (has(true)) dims.push({ key: 'gapL', label: 'Left gap', value: cfg.gapL, a: [0, yTop, Z(zu)], b: [cfg.gapL, yTop, Z(zu)], off: [0, 60, 0], axis: 'x', patch: v => ({ gapL: v }) });
+  if (has(false)) dims.push({ key: 'gapR', label: 'Right gap', value: cfg.gapR, a: [w - cfg.gapR, yTop, Z(zu)], b: [w, yTop, Z(zu)], off: [0, 60, 0], axis: 'x', patch: v => ({ gapR: v }) });
   const xd = side ? (keepL ? Math.min(cutX - 4, plan.openL + 40) : Math.max(cutX + 4, plan.openR - 40)) : plan.openL + (plan.openR - plan.openL) * 0.5;
-  dims.push({ key: 'recess', label: cab ? 'Front gap' : 'Set back', value: cfg.recess, a: [xd, 0, 0], b: [xd, 0, Z(cfg.recess)], off: [0, -46, 0], axis: 'z', patch: v => ({ recess: v }) });
+  dims.push({ key: 'recess', label: cab ? 'Front gap' : 'Set back', value: cfg.recess, a: [xd, 0, 0], b: [xd, 0, Z(cfg.recess)], off: [0, -36, 0], axis: 'z', patch: v => ({ recess: v }) });
   const pz0 = zu, pz1 = depth - (cab ? cfg.backShort : 0);
-  dims.push({ key: 'depth', label: 'Depth', value: Math.round((pz1 - pz0) * 10) / 10, a: [xd, 0, Z(pz0)], b: [xd, 0, Z(pz1)], off: [0, -46, 0], axis: 'z', muted: true });
-  if (cab) dims.push({ key: 'backShort', label: 'Back gap', value: cfg.backShort, a: [xd, 0, Z(pz1)], b: [xd, 0, Z(depth)], off: [0, -46, 0], axis: 'z', patch: v => ({ backShort: v }) });
+  dims.push({ key: 'depth', label: 'Depth', value: Math.round((pz1 - pz0) * 10) / 10, a: [xd, 0, Z(pz0)], b: [xd, 0, Z(pz1)], off: [0, -36, 0], axis: 'z', muted: true });
+  if (cab) dims.push({ key: 'backShort', label: 'Back gap', value: cfg.backShort, a: [xd, 0, Z(pz1)], b: [xd, 0, Z(depth)], off: [0, -36, 0], axis: 'z', patch: v => ({ backShort: v }) });
   // kapamanın geriliği / L dönüşü: kapamalı yanlardan biri (önce kesitte kalan yan) — değer iki yanda ortak
   const fSide = bayFill(cfg, keepL) !== 'none' ? keepL : !keepL, fG = bayFill(cfg, fSide) !== 'none' ? bayGap(cfg, fSide) : 0, fx = (v: number) => (fSide ? v : w - v);
   if (cfg.filler === 'between' && fG >= 6) dims.push({ key: 'fillerRecess', label: 'Filler back', value: cfg.fillerRecess, a: [fx(fG / 2), yTop, Z(cfg.recess)], b: [fx(fG / 2), yTop, Z(cfg.recess + cfg.fillerRecess)], off: [0, 26, 0], axis: 'z', patch: v => ({ fillerRecess: v }) });
   const ret = plan.parts.find(q => q.key === (keepL ? 'ret-L' : 'ret-R')) ?? plan.parts.find(q => q.key.startsWith('ret-'));
-  if (ret) dims.push({ key: 'fillerReturn', label: 'Return', value: cfg.fillerReturn, a: [(ret.x0 + ret.x1) / 2, yTop, Z(ret.z0)], b: [(ret.x0 + ret.x1) / 2, yTop, Z(ret.z0 + cfg.fillerReturn)], off: [0, 68, 0], axis: 'z', patch: v => ({ fillerReturn: v }) });
+  if (ret) dims.push({ key: 'fillerReturn', label: 'Return', value: cfg.fillerReturn, a: [(ret.x0 + ret.x1) / 2, yTop, Z(ret.z0)], b: [(ret.x0 + ret.x1) / 2, yTop, Z(ret.z0 + cfg.fillerReturn)], off: [0, 44, 0], axis: 'z', patch: v => ({ fillerReturn: v }) });
   if (cab) {
     const xc = side ? (keepL ? Math.min(cutX - 4, plan.openL + 60) : Math.max(cutX + 4, plan.openR - 60)) : (plan.openL + plan.openR) / 2, zc = side ? Z(depth * 0.5) : Z(cfg.recess);
     dims.push({ key: 'gapTop', label: 'Gap above', value: cfg.gapTop, a: [xc, h - cfg.gapTop, zc], b: [xc, h, zc], off: [side ? 0 : 0, 0, side ? 0 : 30], axis: 'y', patch: v => ({ gapTop: v }) });
@@ -6313,6 +6349,10 @@ function BayValueBox({ d, on, onHover, onCommit }: { d: BayDim; on: boolean; onH
 /** İÇ ÇEKMECE SAHNESİ: [ölçü sütunu] [tuval: Front · Side · 3D + yön küpü] [ölçü sütunu]. Kutular ölçünün ekrandaki yüksekliğine göre sıralanır,
  *  üst üste binmez; her kutudan ölçüsüne ince bir çizgi gider (üzerine gelince ikisi birlikte turuncu). */
 const BAY_COL = 118, BAY_BOX_H = 26, BAY_BOX_GAP = 6;
+/** Kamera kilitli (Goker, 14 Ara 2026: "pan yapamayayım, bir yere kadar uzaklaştırabileyim, sol tıkla çeviremeyeyim, temsili küp tam
+ *  fokuslansın, maksimum oranda sığsın"): kaydırma / döndürme yok — bakış Front · Side · 3D ve yön küpüyle; dolap + görünen ölçü çizgileri
+ *  ekrana TAM sığar (üstte bakış düğmeleri, altta kip yazısı payı); tekerlek en çok 1.5 kat uzaklaştırır. */
+const BAY_FIT: StageFit = { inset: { t: 42, b: 30, l: 10, r: 10 }, zoom: [0.3, 1.5] };
 export function BayStage(props: BayStageProps) {
   const { w, h, depth, plan } = props;
   const box = useRef<HTMLDivElement>(null), rig = useRef<StageRigApi | null>(null);
@@ -6326,9 +6366,13 @@ export function BayStage(props: BayStageProps) {
   }, []);
   const dims = bayStageDims(props, look, hint);
   const cutX = (plan.openL + plan.openR) / 2;
-  const view: StageView = look === 'front' ? { dir: [0, 0, 1], min: [-70, -70, 0], max: [w + 70, h + 80, 0], ortho: true }
-    : look === 'side' ? { dir: [props.cfg.sides === 'right' ? -1 : 1, 0, 0], min: [cutX, -80, -depth - 30], max: [cutX, h + 80, 130], ortho: true }
-      : { dir: [props.cfg.sides === 'right' ? -0.62 : 0.62, 0.55, 1], min: [-30, -40, -depth], max: [w + 30, h + 60, 60], ortho: false };
+  // Sığacak noktalar: dolabın dış köşeleri (yanlar · alt · arka, BayStageScene ile aynı) + görünen ölçü çizgilerinin uçları.
+  const T = 18, pts: Vec3[] = [];
+  for (let i = 0; i < 8; i++) pts.push([i & 1 ? w + T : -T, i & 2 ? h + T : -T, i & 4 ? -(depth + 8) : 0]);
+  for (const d of dims) for (const q of [d.a, d.b]) pts.push(q, [q[0] + d.off[0], q[1] + d.off[1], q[2] + d.off[2]]);
+  const view: StageView = look === 'front' ? { dir: [0, 0, 1], min: [-70, -70, 0], max: [w + 70, h + 80, 0], ortho: true, pts }
+    : look === 'side' ? { dir: [props.cfg.sides === 'right' ? -1 : 1, 0, 0], min: [cutX, -80, -depth - 30], max: [cutX, h + 80, 130], ortho: true, pts }
+      : { dir: [props.cfg.sides === 'right' ? -0.62 : 0.62, 0.55, 1], min: [-30, -40, -depth], max: [w + 30, h + 60, 60], ortho: false, pts };
   const viewKey = `${look}|${n}|${Math.round(w)}|${Math.round(h)}|${Math.round(depth)}|${props.cfg.sides === 'right'}`;
   const BTN = 'h-[24px] px-2 rounded-[6px] text-[11px] font-semibold flex items-center gap-1 transition-colors';
   /* KUTU YERLEŞİMİ: ölçünün ekrandaki x'i tuvalin sol yarısındaysa sol sütun, değilse sağ; sütunda ölçünün y'sine göre sıralı, çakışmayacak kadar aralı. */
@@ -6350,9 +6394,9 @@ export function BayStage(props: BayStageProps) {
       <div className="shrink-0" style={{ width: BAY_COL }} />
       <div className="relative min-w-0 flex-1">
         <Canvas flat dpr={[1, 2]} camera={{ position: [w, h, depth * 1.6], fov: STAGE_FOV, near: 1, far: 60000 }} gl={{ antialias: true, alpha: true }} style={{ touchAction: 'none' }}>
-          <StageRig api={rig} view={view} viewKey={viewKey} R={Math.max(400, w, h, depth)} onOrtho={setOrtho} />
+          <StageRig api={rig} view={view} viewKey={viewKey} R={Math.max(400, w, h, depth)} onOrtho={setOrtho} fit={BAY_FIT} />
           <BayStageScene {...props} look={look} hint={hint} dims={dims} onAnchors={setAnchors} />
-          <OrbitControls makeDefault enablePan screenSpacePanning panSpeed={0.9} enableDamping={false} mouseButtons={{ LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.PAN }} />
+          <OrbitControls makeDefault enableRotate={false} enablePan={false} enableDamping={false} />
           <GizmoHelper alignment="bottom-right" margin={[52, 56]}>
             <group scale={26}><ViewCube onSnap={dir => rig.current?.snap(dir)} /></group>
           </GizmoHelper>
@@ -6361,12 +6405,12 @@ export function BayStage(props: BayStageProps) {
           <div className="flex items-center p-[2px] rounded-[8px] bg-white/95 ring-1 ring-[#ddd6cc] shadow-[0_1px_3px_rgba(40,30,20,0.08)]" data-stage-looks>
             {([['front', 'Front'], ['side', 'Side'], ['3d', '3D']] as const).map(([k, label]) => (
               <button key={k} type="button" data-bay-look={k} aria-pressed={look === k} onClick={e => { stop(e); setLook(k); setN(x => x + 1); }}
-                title={k === 'front' ? 'Seen from the front — orthographic' : k === 'side' ? 'Cut through the middle of the drawers, seen from the side' : 'Turn it freely in 3D'}
+                title={k === 'front' ? 'Seen from the front — orthographic' : k === 'side' ? 'Cut through the middle of the drawers, seen from the side' : 'Seen at an angle in 3D'}
                 className={`${BTN} ${look === k ? 'bg-[#ffeddf] text-[#c2410c] ring-[1.5px] ring-[#ef8f50] font-semibold' : 'text-stone-600 hover:bg-[#f1ede6] hover:text-stone-900'}`}>{label}</button>
             ))}
           </div>
         </div>
-        <div className="absolute left-2 bottom-2 flex items-center" style={HUD} title="Drag to turn · wheel to zoom · right-drag to move · click a size box to type it">
+        <div className="absolute left-2 bottom-2 flex items-center" style={HUD} title="Wheel to zoom · Front / Side / 3D or the cube to turn the view · click a size box to type it">
           <span className="h-[18px] px-1.5 rounded-full bg-white/90 ring-1 ring-[#e3ddd4] font-semibold text-stone-500 flex items-center">{ortho ? 'Orthographic' : 'Perspective'}</span>
         </div>
       </div>
