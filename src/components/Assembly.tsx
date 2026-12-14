@@ -16,7 +16,7 @@ import {
   type QuickBodyRails, type RailKind, type RailSpec, type RailBackRel, railsOf, type CornerPostKind, cornerOf, type QuickBodyPanelKey, type PanelEdgeDir, type PanelTypeId, PANEL_EDGE_DIRS,
   type QuickBackRefKey, type ConnectorGroup, type Connector, type ConnectorLayoutSet,
   type PinRow, type ShelfClearance,
-  type BayDraft, type BayFillerShape, type BayMode, type BaySides, type DrawerBayConfig, type BayDrawerPlan, railBoxType,
+  type BayDraft, type BayFillerShape, type BayFront, type BayMode, type BaySides, type DrawerBayConfig, type BayDrawerPlan, railBoxType,
 } from '../store';
 import {
   BACK_TYPE_TITLE, BACK_TYPE_LABEL, vfBackBound, isBackVf, confirmBackPick, backLeaves, backPieceOf, backLeafOfMember, backGroupName, setVfBackBound, backPlaneAxes,
@@ -3286,6 +3286,15 @@ export function BayWizard({ draft, Stage }: { draft: BayDraft; Stage?: BayStageC
         {problem && <div className="mt-2 h-[24px] px-2 rounded-[7px] bg-red-50 text-red-700 text-[11.5px] font-semibold flex items-center" data-bay-error>{problem}</div>}
         {/* 1 · ÇEKMECE: ray + kasa EN BAŞTA; kasa seçilince A · B · en uzun ray boyu açılır */}
         <CmdGroup title="1 · Drawers" desc="the rail and the drawer box first — Place builds the drawers too; each one can still be changed on the card afterwards">
+          {/* ÖNLER: Overlay (dikmelerin / ilave kabinin önüne basar — varsayılan) · Inset (aralarına girer) */}
+          <div className="flex mb-1" style={QB_CELL_ROW} data-bay-front>
+            <FieldBox label="Fronts" className="flex-1" title="Overlay: the drawer fronts cover the front edges of the uprights (or of the extra cabinet) · Inset: they sit between them">
+              <div className="flex-1 min-w-0"><Segmented height={20} active={cfg.front} onPick={k => patch({ front: k as BayFront })} items={[
+                { key: 'overlay', label: 'Overlay', title: 'The fronts cover the front edges of the uprights / the extra cabinet — the uprights stand back by the front thickness' },
+                { key: 'inset', label: 'Inset', title: 'The fronts sit between the uprights / inside the extra cabinet, flush with their front edges' },
+              ]} /></div>
+            </FieldBox>
+          </div>
           {/* Ray tek başına TAM SATIR (adı sığsın), altında kısa açıklaması; kasa + adet bir satırda */}
           <div className="flex" style={QB_CELL_ROW} data-bay-drawers>
             <div className="min-w-0 flex flex-1" data-bay-rail>
@@ -3364,7 +3373,7 @@ export function BayWizard({ draft, Stage }: { draft: BayDraft; Stage?: BayStageC
                     <FieldBox label="Place" title="Between: the filler goes into the gap · Flush: in line with the drawer fronts, also covering the edge of the upright">
                       <div className="flex-1 min-w-0" data-bay-filler-at><Segmented height={20} active={cfg.filler} onPick={k => patch({ filler: k as DrawerBayConfig['filler'] })} items={[
                         { key: 'between', label: 'Between', title: 'The filler goes into the gap, between the upright and the cabinet side' },
-                        { key: 'front', label: 'Flush', title: 'The filler lies in line with the drawer fronts and also covers the edge of the upright', disabled: cab },
+                        { key: 'front', label: 'Flush', title: cfg.front === 'overlay' ? 'Overlay fronts already cover the edge of the upright — Flush is for inset fronts' : 'The filler lies in line with the drawer fronts and also covers the edge of the upright', disabled: cab || cfg.front === 'overlay' },
                       ]} /></div>
                     </FieldBox>
                   )}

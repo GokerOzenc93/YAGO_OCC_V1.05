@@ -2034,9 +2034,16 @@ function drawerObstacles(s: DrawerSolve, all: CavityBox[]): { boxObs: YSpan[]; r
 /** RAYIN TABANI = A'nın SIFIRI (başvuru cinsinden, kapağın alt kenarından): rayın yerleşebileceği en alt yer. Kapağın alt yarısındaki en yüksek
  *  engelin üstü — raydan (şeritteki panelin üstü) ya da kasadan (izindeki panelin üstü − lift); engel yoksa 0 (kapağın alt kenarı). Üst yarıdaki
  *  paneller (tavan, üst kayıt) taban değil tavandır. `h` = kasa yüksekliği (teleskopikte rayın yeri ona bağlı). */
+/** Önün altından en çok bu kadar AŞAĞIDA kalan panel yine tabandır: içe gömülü önün altındaki kapak boşluğu (raf / taban önün alt kenarının
+ *  birkaç mm altında). Daha aşağıdaki panel (ör. üst çekmecede dolabın tabanı) taban sayılmaz. */
+const FLOOR_REACH = 10;
 function drawerFloor(f: DrawerFrontInfo, rail: DrawerRail, h: number, obs: { boxObs: YSpan[]; railObs: YSpan[] }): number {
   const fmin = f.box.min[1], half = (f.box.max[1] - fmin) / 2, lift = railLift(rail), drop = railDrop(rail, h);
-  return r1(Math.max(0, ...obs.railObs.map(o => o[1] - drop - fmin).filter(v => v + drop < half), ...obs.boxObs.map(o => o[1] - lift - fmin).filter(v => v + lift < half)));
+  // TABAN = alttaki panelin üstü — önün alt kenarının ALTINDA da olabilir (Goker, 14 Ara 2026: "kasa kapak boşluğuna göre panelden ilk kurtaran
+  // ölçüde gelsin"): eskiden 0'a (önün altına) kırpılıyordu → ray panelden 4 yerine 4 + kapak boşluğu yukarıda duruyordu.
+  const near = [...obs.railObs.map(o => o[1] - drop - fmin).filter(v => v + drop < half), ...obs.boxObs.map(o => o[1] - lift - fmin).filter(v => v + lift < half)]
+    .filter(v => v >= -FLOOR_REACH);
+  return r1(near.length ? Math.max(...near) : 0);
 }
 /** Çekmecenin tabanı + denenecek başlangıçlar + "şuradan başlanırsa geçerli mi" sınaması. */
 function startSearch(f: DrawerFrontInfo, p: DrawerPlan, st: ReturnType<typeof useAppStore.getState>) {
@@ -2067,7 +2074,9 @@ function startSearch(f: DrawerFrontInfo, p: DrawerPlan, st: ReturnType<typeof us
   };
   // Denenecek başlangıçlar: standart başlangıç + her engelin hemen üstü (pay ile). Kasa için: kasanın altı engelin üstünde (ray `lift` kadar aşağıda).
   const tops = [...railObs.map(o => o[1] + DRAWER_CLEAR - drop(want)), ...boxObs.map(o => o[1] + DRAWER_CLEAR - lift)].map(y => r1(y - fmin)).filter(v => v < fmax - fmin);
-  const starts = [...new Set([DRAWER_CLEAR, ...tops.filter(v => v > DRAWER_CLEAR)])].sort((a, b) => a - b);
+  // İLK BAŞLANGIÇ = tabandan DRAWER_CLEAR yukarıda (taban önün altındaysa da; ray önün altına inmez → en az 0)
+  const base = floor < 0 ? Math.max(0, r1(floor + DRAWER_CLEAR)) : DRAWER_CLEAR;
+  const starts = [...new Set([base, ...tops.filter(v => v > base)])].sort((a, b) => a - b);
   return { s, rail, box, at, starts, floor };
 }
 /** Ayarın TABANI (A'nın sıfırı; ray / kasa seçilmemişse 0) ve A'sı (rayın altındaki boşluk). */
@@ -3126,11 +3135,13 @@ export function normalizeBay(c: Partial<DrawerBayConfig> | null | undefined): Dr
     recess: BAY_NUM(r.recess, d.recess, 0, 300), gapL: BAY_NUM(r.gapL ?? old.gap, d.gapL, 0, 400), gapR: BAY_NUM(r.gapR ?? old.gap, d.gapR, 0, 400), backShort: BAY_NUM(r.backShort, d.backShort, 0, 600), thickness: BAY_NUM(r.thickness, d.thickness, 8, 40),
     // ilave kabinde önden kapama yok: önler kabinin içine gömülüdür, kapama arada durur
     // eski kayıt: filler 'none' = iki yan kapamasız · fillerShape iki yana birden
-    filler: r.filler === 'front' && r.mode !== 'cabinet' ? 'front' : 'between', fillerL: BAY_FILL(r.fillerL, r), fillerR: BAY_FILL(r.fillerR, r),
+    // önden (Flush) kapama yalnız INSET önlerde: overlay önde ön zaten dikmenin kenarını örter
+    filler: r.filler === 'front' && r.mode !== 'cabinet' && r.front !== 'overlay' ? 'front' : 'between', fillerL: BAY_FILL(r.fillerL, r), fillerR: BAY_FILL(r.fillerR, r),
     fillerRecess: BAY_NUM(r.fillerRecess, d.fillerRecess, 0, 300), fillerReturn: BAY_NUM(r.fillerReturn, d.fillerReturn, 20, 500), fillerReturnAt: r.fillerReturnAt === 'upright' ? 'upright' : 'side',
     top: BAY_FACE(r.top, old.cabTop, d.top), bottom: BAY_FACE(r.bottom, old.cabBottom, d.bottom), joins: { tl: J('tl'), tr: J('tr'), bl: J('bl'), br: J('br') },
     gapTop: BAY_NUM(r.gapTop, d.gapTop, 0, 600), gapBottom: BAY_NUM(r.gapBottom, d.gapBottom, 0, 600),
     count: Math.round(BAY_NUM(r.count, d.count, 1, 12)), drawer: BAY_DRAWER(r.drawer),
+    front: r.front === 'overlay' ? 'overlay' : 'inset',   // alan yoksa (eski kayıt) inset; yeni taslak BAY_DEFAULTS'tan overlay alır
   };
 }
 /** İLAVE KABİNİN KARKASI hızlı gövde ayarı olarak: temsili dolap çizimi (Assembly › TopBottomBlock) ve köşe kuralları (effectiveJoins) aynı kodu okur.
@@ -3153,7 +3164,9 @@ export interface BayCabPart {
 export interface BayCabinet { parts: BayCabPart[]; /** çekmece önlerinin alt / üst sınırı (y) · sınırı veren parçaların anahtarları */ yLo: number; yHi: number; bounds: string[] }
 export function bayCabinetParts(c: DrawerBayConfig, w: number, h: number, depth: number): BayCabinet {
   const t = c.thickness, j = effectiveJoins(bayCarcass(c));
-  const X0 = bayGap(c, true), X1 = w - bayGap(c, false), Y0 = c.gapBottom, Y1 = h - c.gapTop, Z0 = c.recess, Z1 = depth - c.backShort, parts: BayCabPart[] = [], bounds = ['left', 'right'];
+  // overlay önde kabinin önü önün kalınlığı kadar GERİDE: önler kabinin yanlarına / altına / üstüne basar
+  const X0 = bayGap(c, true), X1 = w - bayGap(c, false), Y0 = c.gapBottom, Y1 = h - c.gapTop, Z0 = c.recess + (c.front === 'overlay' ? BAY_FRONT_T : 0), Z1 = depth - c.backShort;
+  const parts: BayCabPart[] = [], bounds = ['left', 'right'];
   parts.push({ key: 'left', name: 'Inner cabinet side', type: 'bayCabSide', orient: 'side', x0: X0, x1: X0 + t, y0: Y0 + (j.bl === 'horiz' ? t : 0), y1: Y1 - (j.tl === 'horiz' ? t : 0), z0: Z0, z1: Z1 });
   parts.push({ key: 'right', name: 'Inner cabinet side', type: 'bayCabSide', orient: 'side', x0: X1 - t, x1: X1, y0: Y0 + (j.br === 'horiz' ? t : 0), y1: Y1 - (j.tr === 'horiz' ? t : 0), z0: Z0, z1: Z1 });
   const lim = { top: h, bottom: 0 };
@@ -3234,7 +3247,9 @@ export interface BayPlan {
 export function bayPlan(config: DrawerBayConfig, w: number, h: number, depth: number): BayPlan {
   const c = normalizeBay(config), t = c.thickness, cab = c.mode === 'cabinet';
   /** o yanda önden (önlerle aynı hizada) kapama var mı · o yandaki dikmenin önü */
-  const ffOf = (left: boolean) => c.filler === 'front' && bayFill(c, left) !== 'none', zuOf = (left: boolean) => c.recess + (ffOf(left) ? t : 0);
+  // dikmenin önü: önden kapama varsa onun arkasında · OVERLAY önde önün kalınlığı kadar geride (ön dikmenin kenarına basar)
+  const ffOf = (left: boolean) => c.filler === 'front' && bayFill(c, left) !== 'none';
+  const zuOf = (left: boolean) => c.recess + (ffOf(left) ? t : c.front === 'overlay' ? BAY_FRONT_T : 0);
   const Gs = (left: boolean) => bayGap(c, left), back = cab ? c.backShort : 0;
   const has = (left: boolean) => baySideOn(c, left), cabinet = cab ? bayCabinetParts(c, w, h, depth) : null;
   const parts: BayCabPart[] = cabinet ? [...cabinet.parts] : [], bounds: string[] = cabinet ? [...cabinet.bounds] : [];
@@ -3302,13 +3317,15 @@ export function bayLayout(pick: Pick<CavityPick, 'arrow' | 'bbox'>, config: Draw
   const sides: Array<'min' | 'max'> = (['min', 'max'] as const).filter(x => on(x === 'min'));
   const gMin = bayGap(c, leftMin), gMax = bayGap(c, !leftMin);
   const openMin = V.min[u] + (sides.includes('min') ? gMin + t : 0), openMax = V.max[u] - (sides.includes('max') ? gMax + t : 0);
-  const F = front > 0 ? V.max[d] : V.min[d], zf = F - front * c.recess, zu = zf - front * (c.filler === 'front' && (bayFill(c, true) !== 'none' || bayFill(c, false) !== 'none') ? t : 0), cab = c.mode === 'cabinet';
+  const F = front > 0 ? V.max[d] : V.min[d], zf = F - front * c.recess, cab = c.mode === 'cabinet';
+  const zu = zf - front * (c.filler === 'front' && (bayFill(c, true) !== 'none' || bayFill(c, false) !== 'none') ? t : c.front === 'overlay' ? BAY_FRONT_T : 0);
   const depthAll = Math.abs(V.max[d] - V.min[d]), W = V.max[u] - V.min[u], H = V.max[1] - V.min[1];
   const cabinet = cab ? bayCabinetParts(c, W, H, depthAll) : null, plan = bayPlan(c, W, H, depthAll);
   const y0 = V.min[1] + plan.yLo, y1 = V.min[1] + plan.yHi;
   const depth = depthAll - c.recess - (cab ? c.backShort : 0);
   // İlave kabinin ÖN kaydı ya ön hizadadır (önler altında / üstünde biter) ya da en az ön kalınlığı kadar geridedir (önler önünden geçer).
-  const tight = cab ? (['top', 'bottom'] as const).find(f => c[f].front.kind !== 'none' && c[f].front.setback >= 1 && c[f].front.setback < BAY_FRONT_T) : undefined;
+  // (overlay önde önler kabinin önünde durur: kural yok)
+  const tight = cab && c.front === 'inset' ? (['top', 'bottom'] as const).find(f => c[f].front.kind !== 'none' && c[f].front.setback >= 1 && c[f].front.setback < BAY_FRONT_T) : undefined;
   const error = openMax - openMin < 150 ? 'Too narrow — reduce the gaps' : y1 - y0 < 80 * c.count ? 'Too low for this many drawers' : depth < 200 ? 'Too shallow'
     : tight ? `${tight === 'top' ? 'Top' : 'Bottom'} front traverse: setback 0, or ${BAY_FRONT_T} and more (room for the drawer fronts)` : null;
   return { frame, sides, openMin, openMax, F, zf, zu, y0, y1, cabinet, plan, error };
@@ -3447,7 +3464,7 @@ async function buildBay(draft: BayDraft): Promise<BayResult> {
   for (const [key, gid] of Object.entries(ids)) for (const id of S().panelGroups.find(g => g.id === gid)?.memberVfIds ?? []) setVfDoorBound(id, plan.bounds.includes(key));
   // 2 · ÇEKMECE ÖNLERİ: sınırları ve adedi aynıysa yerinde kalır (parçaları izler); değilse yeniden kurulur — sınır panelleri henüz üretilmediği
   //     için aday aranmaz, kapak kaydı doğrudan yazılır (sınır = bölmenin parçası; o yanda parça yoksa dolabın kendi paneli).
-  const edgeSig = (c: DrawerBayConfig, p: BayPlan) => JSON.stringify([c.count, p.edge, p.bounds]);
+  const edgeSig = (c: DrawerBayConfig, p: BayPlan) => JSON.stringify([c.count, p.edge, p.bounds, c.front]);
   const oldPlan = old ? bayPlan(old.config, V.max[u] - V.min[u], V.max[1] - V.min[1], Math.abs(V.max[d] - V.min[d])) : null;
   const keepDoor = !!door && !!old && !!oldPlan && edgeSig(normalizeBay(old.config), oldPlan) === edgeSig(cfg, plan);
   const bayRec = { config: cfg, partGroupIds: Object.values(ids), partIds: ids, partBoxes: Object.fromEntries(plan.parts.filter(q => ids[q.key]).map(q => [q.key, BAY_PART_BOX(q)])),
@@ -3489,7 +3506,10 @@ async function buildBay(draft: BayDraft): Promise<BayResult> {
       bounds: { uMin: ref(minKey, own?.bounds.uMin), uMax: ref(maxKey, own?.bounds.uMax), vMin: ref(plan.edge.b, faceRef(false) ?? own?.bounds.vMin), vMax: ref(plan.edge.t, faceRef(true) ?? own?.bounds.vMax) },
       depth: ref(depthKey, own?.depth), depthIndex: 0, depthCount: 1, boundPanelCount: 4,
     };
-    const made = createDoorGroupFromPick(shapeId, dp, 'inner', 'Inner drawers');
+    // OVERLAY: önler dikmelerin / ilave kabinin kenarına basar ('outer'; kapak çözücüsü kenar kenar karar verir — derinlik başvurusunun önünde
+    // duran dikme örtülür, öne taşan raf / taban örtülmez). Basacak dikme / kabin yoksa (boşluk yok) içte kalır.
+    const placement: DoorGroup['placement'] = cfg.front === 'overlay' && (cfg.mode === 'cabinet' || lay.sides.length > 0) ? 'outer' : 'inner';
+    const made = createDoorGroupFromPick(shapeId, dp, placement, 'Inner drawers');
     if (!made) return { ok: false, error: 'The drawer fronts could not be placed' };
     const root = S().doorGroups.find(g => g.id === made.id)?.tree;
     if (root && cfg.count > 1) setDoorNodeSplit(made.id, root.id, 'v', cfg.count);

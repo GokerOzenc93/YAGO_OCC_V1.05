@@ -6296,11 +6296,14 @@ function BayStageScene({ w, h, depth, cfg, plan, drawer, look, hint, dims, onAnc
       {plan.parts.map(q => slab(q.key, [q.x0, q.y0, Z(q.z1)], [q.x1, q.y1, Z(q.z0)], partFill(q.key), BAY_C.partLine))}
       {/* çekmece önleri + kasalar */}
       {Array.from({ length: n }, (_, i) => {
-        const y0 = plan.yLo + i * fh, fx0 = plan.openL + 2, fx1 = plan.openR - 2;
+        // OVERLAY: ön dikmenin (ilave kabinin yanının / altının / üstünün) kenarına basar — kapak boşluğu (3) kadar içeride biter
+        const y0 = plan.yLo + i * fh, ov = cfg.front === 'overlay', cov = cfg.thickness - 3;
+        const fx0 = ov && plan.openL > 0.5 ? plan.openL - cov : plan.openL + 2, fx1 = ov && plan.openR < w - 0.5 ? plan.openR + cov : plan.openR - 2;
+        const fy0 = ov && cab && i === 0 ? y0 - cov : y0 + 2, fy1 = ov && cab && i === n - 1 ? y0 + fh + cov : y0 + fh - 2;
         const est = drawer?.est, by0 = y0 + (drawer ? drawer.gap + est!.lift : 0);
         return (
           <React.Fragment key={`dr${i}`}>
-            {slab(`front${i}`, [fx0, y0 + 2, fz0], [fx1, y0 + fh - 2, fz1], BAY_C.front, BAY_C.frontLine, see ? 0.42 : 1)}
+            {slab(`front${i}`, [fx0, fy0, fz0], [fx1, fy1, fz1], BAY_C.front, BAY_C.frontLine, see ? 0.42 : 1)}
             {est?.boxDepth ? slab(`box${i}`, [plan.openL + 13, by0, fz0 - est.boxDepth], [plan.openR - 13, by0 + Math.min(est.boxH, fh - 8), fz0], RS.box, RS.boxLine, side ? 0.35 : 0.85) : null}
           </React.Fragment>
         );

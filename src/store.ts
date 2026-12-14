@@ -221,6 +221,7 @@ export type BayFillerShape = 'none' | 'flat' | 'L';
 /** Sihirbazda girilen ÇEKMECE AYARI (kurulumda bütün çekmecelere uygulanır; sonradan çekmece panelinden tek tek değişir):
  *  ray · kasa · rayın altındaki boşluk (A) · kasa yüksekliği (boş = kasanın kendi / rayın sabit yüksekliği) · en uzun ray boyu (boş = en uzun). */
 export interface BayDrawerPlan { railId: string | null; boxId: string | null; gap: number; boxHeight: number | null; maxLength: number | null }
+export type BayFront = 'overlay' | 'inset';
 export interface DrawerBayConfig {
   mode: BayMode; sides: BaySides;
   /** çekmece önleri gövdenin ön kenarından bu kadar GERİDE (menteşeli kapağın arkasında kalan pay) — İLAVE KABİNDE kabinin ÖNDEN boşluğu */ recess: number;
@@ -236,6 +237,9 @@ export interface DrawerBayConfig {
   top: QuickBodyRails; bottom: QuickBodyRails; joins: Record<CornerKey, JoinPass>;
   /** İLAVE KABİN: hacmin üstünden / altından boşluk */ gapTop: number; gapBottom: number;
   /** çekmece adedi (üst üste) */ count: number;
+  /** ÇEKMECE ÖNLERİ (Goker, 14 Ara 2026): 'overlay' = dikmelerin / ilave kabinin önüne basar (dikmeler önün kalınlığı kadar geride) ·
+   *  'inset' = aralarına girer. Yeni bölme 'overlay'; alanı olmayan eski kayıt 'inset' kalır (Update yerleşmiş önleri değiştirmesin). */
+  front: BayFront;
   /** çekmecelerin ayarı: dolu ise "Place" çekmeceleri de kurar (ray + kasa seçilmişse) */ drawer: BayDrawerPlan | null;
 }
 /** Başlangıç ayarı: 110° menteşede sektörde bırakılan pay ≈ 25 mm (ara parça); dikme 18 + 32 boşluk = 50 mm, önler 40 mm geride. */
@@ -244,7 +248,7 @@ export const BAY_DEFAULTS: DrawerBayConfig = {
   top: { panel: true, front: { kind: 'none', size: 100, setback: 0 }, rear: { kind: 'none', size: 100, setback: 0 }, backRel: 'groove' },
   bottom: { panel: true, front: { kind: 'none', size: 100, setback: 0 }, rear: { kind: 'none', size: 100, setback: 0 }, backRel: 'groove' },
   joins: { tl: 'side', tr: 'side', bl: 'side', br: 'side' },
-  gapTop: 0, gapBottom: 0, count: 3, drawer: null,
+  gapTop: 0, gapBottom: 0, count: 3, drawer: null, front: 'overlay',
 };
 const BAY_LAST_KEY = 'yago.drawerBay.last';
 /** Son kurulan bölmenin ayarı (tarayıcıda saklanır): yeni bölme bununla başlar. */
