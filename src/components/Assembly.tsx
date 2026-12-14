@@ -3244,9 +3244,10 @@ export function BayWizard({ draft, Stage }: { draft: BayDraft; Stage?: BayStageC
     <Stage w={w} h={h} depth={depth} cfg={cfg} plan={lay.plan} drawer={dp && est && plan ? { rail: dp.rail, est, gap: plan.gap } : null} onPatch={patch} />
   ) : null;
   const CHIP: Record<string, string> = { new: 'bg-[#ffeddf] text-[#c2410c] ring-1 ring-[#f3b48a]', changed: 'bg-[#ea580c] text-white', moved: 'bg-[#fff4ec] text-[#c2410c] ring-1 ring-[#f3b48a]', removed: 'bg-stone-200 text-stone-600' };
-  const parts = (
+  /** `pinHead`: yandaki sahnede liste kendi içinde kayar — başlık (adet / değişiklik sayısı) üstte kalır. */
+  const partsOf = (pinHead: boolean) => (
     <div data-bay-parts>
-      <div className="flex items-center gap-2 px-1 pb-1">
+      <div className={`flex items-center gap-2 px-1 pb-1 ${pinHead ? 'sticky top-0 z-[1] bg-[#f8f6f2]' : ''}`} data-bay-parts-head>
         <span className="yago-section">Parts</span><span className="text-[11px] text-stone-400 tabular-nums">{rows.filter(x => x.status !== 'removed').length}</span>
         {edit && <span className={`ml-auto text-[11px] font-semibold ${nChanged ? 'text-[#c2410c]' : 'text-stone-400'}`} data-bay-changes>{nChanged ? `${nChanged} change${nChanged === 1 ? '' : 's'}` : 'no change'}</span>}
       </div>
@@ -3269,8 +3270,14 @@ export function BayWizard({ draft, Stage }: { draft: BayDraft; Stage?: BayStageC
           title: edit ? 'Update the panels that changed — the others stay as they are (Enter)' : `Place the ${cab ? 'extra cabinet' : 'uprights'}, filler and drawer fronts${dp ? ' — the drawers come with them' : ''} (Enter)` }}
         secondary={{ label: 'Close', onClick: close, title: 'Close without placing (Esc)' }}
         status={{ text: problem ?? (edit ? (nChanged ? `${nChanged} panel${nChanged === 1 ? '' : 's'} will change` : 'No change') : 'Ready'), ready: !problem }}>
-        {/* dar ekranda çizim burada (yanda sahneye yer yok) */}
-        {!stage && scene && <div className="pt-2.5" data-bay-preview><div className="h-[360px]">{scene}</div></div>}
+        {/* dar ekranda çizim burada (yanda sahneye yer yok). SAHNE SABİT (Goker, 14 Ara 2026: "sahne sabit kalsın, altındaki yazılar kaysın"):
+            kenar çubuğu kaydırılırken çizim üstte yapışık kalır, seçenekler altından geçer; kısa ekranda yüksekliğin en çok %46'sı. */}
+        {!stage && scene && (
+          // top −8: kenar çubuğunun kaydırma kutusunun üst dolgusu (8 px) — yoksa kayan yazılar çizimin üstündeki şeritten görünür
+          <div className="sticky z-[5] pt-2.5 pb-2 bg-white" style={{ top: -8, boxShadow: '0 8px 10px -10px rgba(40,30,20,0.35)' }} data-bay-preview data-bay-preview-pinned>
+            <div style={{ height: 'min(360px, 46vh)' }}>{scene}</div>
+          </div>
+        )}
         {problem && <div className="mt-2 h-[24px] px-2 rounded-[7px] bg-red-50 text-red-700 text-[11.5px] font-semibold flex items-center" data-bay-error>{problem}</div>}
         {/* 1 · ÇEKMECE: ray + kasa EN BAŞTA; kasa seçilince A · B · en uzun ray boyu açılır */}
         <CmdGroup title="1 · Drawers" desc="the rail and the drawer box first — Place builds the drawers too; each one can still be changed on the card afterwards">
@@ -3369,7 +3376,7 @@ export function BayWizard({ draft, Stage }: { draft: BayDraft; Stage?: BayStageC
             </CmdGroup>
           );
         })()}
-        {!stage && <div className="pt-3">{parts}</div>}
+        {!stage && <div className="pt-3">{partsOf(false)}</div>}
       </CommandPanel>
       {/* SAHNE (kenar çubuğunun sağında): çizim + değer kutuları + parça listesi */}
       {stage && createPortal(
@@ -3380,9 +3387,11 @@ export function BayWizard({ draft, Stage }: { draft: BayDraft; Stage?: BayStageC
               <span className="shrink-0 text-[13px] font-semibold text-stone-900">Inner drawers</span>
               {problem && <span className="ml-auto shrink-0 text-[11.5px] font-semibold text-red-700" data-bay-stage-error>{problem}</span>}
             </div>
+            {/* SAHNE SABİT: liste payı içerikten bağımsız (yüksekliğin %24'ü) — parça eklenip çıktıkça çizim boyu değişmez; sığmayan satırlar
+                listenin kendi kaydırma çubuğuyla kayar. */}
             <div className="min-h-0 flex-1 px-3 pt-3 pb-3 flex flex-col gap-3">
               <div className="min-h-0 flex-1" data-bay-preview>{scene}</div>
-              <div className="shrink-0 max-h-[34%] overflow-y-auto custom-scrollbar">{parts}</div>
+              <div className="min-h-0 overflow-y-auto custom-scrollbar pr-1" style={{ flex: '0 0 24%' }} data-bay-parts-scroll>{partsOf(true)}</div>
             </div>
           </div>
         </div>, document.body)}
