@@ -214,7 +214,9 @@ export interface BayDrawerPlan { railId: string | null; boxId: string | null; ga
 export interface DrawerBayConfig {
   mode: BayMode;
   /** çekmece önleri gövdenin ön kenarından bu kadar GERİDE (menteşeli kapağın arkasında kalan pay) — İLAVE KABİNDE kabinin ÖNDEN boşluğu */ recess: number;
-  /** dikme ↔ yan panel boşluğu (menteşe payı) · dikme / ilave kabin arkadan bu kadar kısa (ARKADAN boşluk) · panel kalınlığı */ gap: number; backShort: number; thickness: number;
+  /** SOL / SAĞ boşluk (önden bakışa göre): yan panel ↔ dikme / ilave kabin (menteşe payı) — iki yan ayrı girilir · ilave kabin arkadan bu
+   *  kadar kısa (ARKADAN boşluk; dikmede okunmaz — dikme arkaya kadar gider) · panel kalınlığı (dikme / kapama / kabin; arayüzde değişmez) */
+  gapL: number; gapR: number; backShort: number; thickness: number;
   filler: BayFillerPlace; /** flat = düz · L = düz parça + dönüş */ fillerShape: 'flat' | 'L';
   /** kapama, çekmece önlerinin hizasından bu kadar geride (yalnız 'between') · L dönüşünün derinliği */ fillerRecess: number; fillerReturn: number;
   /** L'NİN YÖNÜ: dönüş parçası 'side' = dolabın yan paneline yaslı (dikmeden uzak yan) · 'upright' = DİKMEYE yaslı (çekmece dikmesine doğru). */
@@ -228,7 +230,7 @@ export interface DrawerBayConfig {
 }
 /** Başlangıç ayarı: 110° menteşede sektörde bırakılan pay ≈ 25 mm (ara parça); dikme 18 + 32 boşluk = 50 mm, önler 40 mm geride. */
 export const BAY_DEFAULTS: DrawerBayConfig = {
-  mode: 'left', recess: 40, gap: 32, backShort: 0, thickness: 18, filler: 'between', fillerShape: 'flat', fillerRecess: 0, fillerReturn: 60, fillerReturnAt: 'side',
+  mode: 'left', recess: 40, gapL: 32, gapR: 32, backShort: 0, thickness: 18, filler: 'between', fillerShape: 'flat', fillerRecess: 0, fillerReturn: 60, fillerReturnAt: 'side',
   top: { panel: true, front: { kind: 'none', size: 100, setback: 0 }, rear: { kind: 'none', size: 100, setback: 0 }, backRel: 'groove' },
   bottom: { panel: true, front: { kind: 'none', size: 100, setback: 0 }, rear: { kind: 'none', size: 100, setback: 0 }, backRel: 'groove' },
   joins: { tl: 'side', tr: 'side', bl: 'side', br: 'side' },

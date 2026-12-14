@@ -4897,10 +4897,11 @@ const FIT_INK = '#ea580c', FIT_BOX = '#0d9488';
  *  `onCommit` verilirse rozet TIKLANIR ve değer yerinde yazılır (Enter / dışarı tık = uygula, Esc = vazgeç). `muted` = yalnız bilgi (yazılmaz).
  *  Çizgiler ve rozet her şeyin üstünde çizilir (derinlik testi kapalı). Ana sahne (çekmece yerleştirme) ve ray düzenleyicinin sahnesi ortak kullanır. */
 const DIM_INK = '#57534e', DIM_MUTE = '#a39b91';
-export function SceneDim({ a, b, off, letter, label, value, text, on, muted, onHover, onCommit, min = -9999, max = 9999, shift = [0, 0], tag, zIndex = [60, 90] }: {
+export function SceneDim({ a, b, off, letter, label, value, text, on, muted, onHover, onCommit, min = -9999, max = 9999, shift = [0, 0], tag, zIndex = [60, 90], labelAlways }: {
   a: Vec3; b: Vec3; off: Vec3; letter?: string; label?: string; value?: number; /** değer yerine yazı */ text?: string; on?: boolean; muted?: boolean;
   onHover?: (h: boolean) => void; onCommit?: (v: number) => void; min?: number; max?: number; /** rozetin ekrandaki kayması (px) */ shift?: [number, number];
   tag?: string; zIndex?: [number, number];
+  /** adı her zaman yaz (yalnız üzerine gelince değil) — harfsiz ölçülerde ne ölçüldüğü okunsun */ labelAlways?: boolean;
 }) {
   // Yazma kutusu DENETİMSİZDİR (değer DOM'da durur, onayda okunur): rozet drei <Html>'in ayrı React kökünde çizilir — denetimli girişte her tuşta
   // değer bu kökten geri gelene dek eski yazı geri yazılır, hızlı yazılan rakamlar kaybolur.
@@ -4937,7 +4938,7 @@ export function SceneDim({ a, b, off, letter, label, value, text, on, muted, onH
             border: `1px solid ${on ? FIT_INK : muted ? '#e9e4dd' : '#d9d2c7'}`, boxShadow: on ? '0 2px 8px -2px rgba(234,88,12,0.45)' : '0 1px 3px rgba(40,30,20,0.12)',
           }}>
           {letter && <span style={{ width: 14, height: 14, borderRadius: 999, background: on ? FIT_INK : '#44403c', color: '#fff', fontSize: 8.5, fontWeight: 700, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>{letter}</span>}
-          {label && (on || muted) && <span style={{ fontWeight: 500, color: on ? '#9a3412' : '#a39b91' }}>{label}</span>}
+          {label && (on || muted || labelAlways) && <span style={{ fontWeight: 500, color: on ? '#9a3412' : '#a39b91' }}>{label}</span>}
           {editing ? (
             <input ref={field} autoFocus defaultValue={shown} inputMode="decimal" onFocus={e => e.currentTarget.select()} onBlur={commit}
               onKeyDown={e => { e.stopPropagation(); if (e.key === 'Enter') commit(); else if (e.key === 'Escape') { dropped.current = true; setEditing(false); } }}

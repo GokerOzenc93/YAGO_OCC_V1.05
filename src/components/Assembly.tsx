@@ -8,7 +8,7 @@ import {
 import { type Box3, Vector3 } from 'three';
 import { UI_FONT, INK, TYPE, CommandPanel, CmdGroup, OptionNest, NavLevel, Icon, type IconName } from './Ui';
 import {
-  stop, parseNum, DoorTypeIcon, DoorTypeArt, SplitArt, BetweenArt, BayArt, BayModeArt, type BayPillKey, type Kids, fmt1, panelDims, geoAxes, PREVIEW_FRAME, PREVIEW_HEIGHT, PREVIEW_BG, PanelPreview2D, BackTypeIcon,
+  stop, parseNum, DoorTypeIcon, DoorTypeArt, SplitArt, BetweenArt, BayModeArt, type Kids, fmt1, panelDims, geoAxes, PREVIEW_FRAME, PREVIEW_HEIGHT, PREVIEW_BG, PanelPreview2D, BackTypeIcon,
   GroupSchematic, DoorSchematic, BackSchematic, panelFrameOf,
 } from './PanelSchematics';
 import {
@@ -53,6 +53,7 @@ import {
   panelEdgeValue, panelEdgeLimits, backRefOf, setGroupFitShape, setGroupPinRow, setGroupClearance,
 } from './PanelGroupService';
 import { confirmBodyPanelPlacement } from './Scene';
+import type { BayStageProps } from './Accessories';
 import {
   bodyJoints, customPanelName, edgeConnectorNames, panelNameOf, panelOrientation, panelTypeChoice, panelTypeCode, panelTypeLabel, panelTypeShort, setGroupPanelType, setVfPanelType,
   surfaceRuleOf, defaultSetOf, groupLabel, setGroupConnectorSet, setVfConnectorSet, setsOfGroup, typeGroupsOf, panelRuleSummary,
@@ -3158,7 +3159,9 @@ function bayHingeSide(draft: BayDraft): 'left' | 'right' | 'both' | null {
   }
   return null;
 }
-export function BayWizard({ draft }: { draft: BayDraft }) {
+/** Sihirbazın 3B sahnesi (Accessories.BayStage) — döngüsel içe aktarma olmasın diye dışarıdan verilir (AssemblyPanel `bayStage`). */
+export type BayStageComponent = React.ComponentType<BayStageProps>;
+export function BayWizard({ draft, Stage }: { draft: BayDraft; Stage?: BayStageComponent }) {
   const [busy, setBusy] = useState(false), [err, setErr] = useState<string | null>(null), [hint, setHint] = useState<string | null>(null);
   const { drawerRails, drawerBoxes } = useStoreFields('drawerRails', 'drawerBoxes');
   const cfg = normalizeBay(draft.config), lay = bayLayout(draft.pick, cfg), fr = lay?.frame ?? null;
@@ -3199,8 +3202,7 @@ export function BayWizard({ draft }: { draft: BayDraft }) {
     if (res.ok) close(); else setErr(res.error ?? 'Could not place the inner drawers');
   };
   const V = draft.pick.bbox, w = fr ? V.max[fr.u] - V.min[fr.u] : 0, h = V.max[1] - V.min[1], depth = fr ? V.max[fr.d] - V.min[fr.d] : 0;
-  const left = !!lay && !!fr && lay.sides.includes(fr.leftMin ? 'min' : 'max'), right = !!lay && !!fr && lay.sides.includes(fr.leftMin ? 'max' : 'min');
-  const cab = cfg.mode === 'cabinet', problem = err ?? lay?.error ?? null, clear = cfg.gap + cfg.thickness;
+  const cab = cfg.mode === 'cabinet', problem = err ?? lay?.error ?? null;
   const card = (on: boolean) => `min-w-0 rounded-[9px] flex flex-col items-center justify-center gap-1 py-1.5 px-1 transition-colors ${on
     ? 'bg-[#ffeddf] text-[#c2410c] ring-[1.5px] ring-[#ef8f50] font-semibold' : 'bg-white text-stone-600 ring-1 ring-[#e3ddd4] hover:ring-[#bfb7ab] hover:text-stone-900'}`;
   // İLAVE KABİNİN KARKASI: hızlı gövdenin temsili dolabı (üst / alt: None · Traverse · Full, kayıt yuvaları, köşe birleşimleri) aynı bileşenle.
@@ -3221,39 +3223,22 @@ export function BayWizard({ draft }: { draft: BayDraft }) {
   const railPick = plan?.railId ? drawerRails.find(r => r.id === plan.railId) ?? null : null;
   const boxes = railPick ? drawerBoxes.filter(x => x.config.type === railBoxType(railPick.type)) : [];
   const fixedH = rail ? railFixedBoxH(rail) : null;
-  // SAHNE: çizim kenar çubuğunun SAĞINDA geniş panelde durur (çekmece paneli gibi); ölçüler çizimin üzerindeki kutulardan girilir. Dar ekranda
-  // (yanında yer yoksa) aynı çizim sihirbazın içinde, en üstte çizilir.
+  // SAHNE: 3B sahne kenar çubuğunun SAĞINDA geniş panelde (çekmece paneli gibi); ölçüler sahnenin içinde, rozete tıklanıp yazılır. Dar ekranda
+  // (yanında yer yoksa) sahne sihirbazın içinde, en üstte durur.
   const stage = useBayStage();
-  const PILL: Record<BayPillKey, { label: string; max: number; title: string }> = {
-    gap: { label: 'Gap', max: 400, title: `Gap between the cabinet side and the ${cab ? 'extra cabinet' : 'upright'} — with the panel thickness it gives ${fmt1(clear)} mm of hinge clearance (a 110° hinge needs about 25)` },
-    thickness: { label: 'Thk', max: 40, title: 'Thickness of the uprights, the filler and the extra cabinet panels' },
-    recess: { label: cab ? 'Front gap' : 'Set back', max: 300, title: cab ? 'Free space in front of the extra cabinet — the drawer fronts sit in line with its front' : 'How far the drawer fronts stay behind the front edge of the cabinet' },
-    fillerRecess: { label: 'Filler back', max: 300, title: 'How far the filler stays behind the line of the drawer fronts' },
-    fillerReturn: { label: 'Return', max: 500, title: 'Depth of the return piece of the L filler' },
-    backShort: { label: cab ? 'Back gap' : 'Back shorter', max: 600, title: cab ? 'Free space behind the extra cabinet' : 'How much shorter the upright is at the back' },
-    gapTop: { label: 'Above', max: 600, title: 'Free space between the top of the volume and the extra cabinet' },
-    gapBottom: { label: 'Below', max: 600, title: 'Free space between the bottom of the volume and the extra cabinet' },
-  };
-  const pill = (key: BayPillKey) => (
-    <span className="h-[24px] pl-1.5 pr-1 rounded-[7px] bg-white ring-1 ring-[#f0a878] shadow-[0_3px_8px_-4px_rgba(120,60,20,0.5)] flex items-center gap-1 whitespace-nowrap" title={PILL[key].title} onClick={stop}>
-      <span className="text-[9.5px] font-semibold tracking-[0.04em] uppercase text-[#b45309] leading-none">{PILL[key].label}</span>
-      <QbNum value={cfg[key]} min={0} max={PILL[key].max} w={30} onCommit={v => patch({ [key]: v } as Partial<DrawerBayConfig>)} />
-    </span>
-  );
-  // Çizimde dikmeye / boş yana tık: o yana dikme ekle ya da kaldır.
+  // Sahnede dikmeye / boş yana tık: o yana dikme ekle ya da kaldır.
   const toggleSide = (L: boolean) => {
     if (cab) return;
     const l = L ? cfg.mode === 'right' : cfg.mode !== 'right', r = L ? cfg.mode !== 'left' : cfg.mode === 'left';
     if (l || r) patch({ mode: l && r ? 'both' : l ? 'left' : 'right' });
   };
-  // PARÇA LİSTESİ: yeniden düzenlemede son kurulanla karşılaştırılır (yeni · değişti · kalktı); yalnız değişen paneller revize olur.
+  // PARÇA LİSTESİ (yalnız adlar): yeniden düzenlemede son kurulanla karşılaştırılır (yeni · değişti · yeri değişti · kalktı); yalnız değişen paneller revize olur.
   const oldBoxes = draft.editOf ? useAppStore.getState().doorGroups.find(x => x.id === draft.editOf)?.bay?.partBoxes ?? null : null;
   const rows = lay ? bayPartRows(lay.plan, oldBoxes) : [], edit = !!draft.editOf && !!oldBoxes;
   const nChanged = rows.filter(x => x.status !== 'same').length;
-  const art = (width: number) => fr && (
-    <BayArt w={w} h={h} depth={depth} cfg={cfg} cabinet={lay?.cabinet ?? null} drawer={est && plan ? { ...est, gap: plan.gap } : null} left={left} right={right} hinge={hinge} width={width}
-      pill={pill} onSide={toggleSide} />
-  );
+  const scene = lay && fr && Stage ? (
+    <Stage w={w} h={h} depth={depth} cfg={cfg} plan={lay.plan} hinge={hinge} drawer={dp && est && plan ? { rail: dp.rail, est, gap: plan.gap } : null} onPatch={patch} onSide={toggleSide} />
+  ) : null;
   const CHIP: Record<string, string> = { new: 'bg-[#ffeddf] text-[#c2410c] ring-1 ring-[#f3b48a]', changed: 'bg-[#ea580c] text-white', moved: 'bg-[#fff4ec] text-[#c2410c] ring-1 ring-[#f3b48a]', removed: 'bg-stone-200 text-stone-600' };
   const parts = (
     <div data-bay-parts>
@@ -3266,8 +3251,6 @@ export function BayWizard({ draft }: { draft: BayDraft }) {
           <div key={x.key} data-bay-part={x.key} data-status={x.status} className={`h-[24px] px-2 flex items-center gap-2 text-[11.5px] ${k ? 'border-t border-[#f0ebe4]' : ''} ${x.status === 'removed' ? 'text-stone-400' : 'text-stone-700'}`}>
             <span className={`min-w-0 flex-1 truncate ${x.status === 'removed' ? 'line-through' : ''}`}>{x.name}</span>
             {edit && x.status !== 'same' && <span className={`shrink-0 h-[15px] px-1.5 rounded-full text-[9.5px] font-semibold uppercase tracking-[0.04em] flex items-center ${CHIP[x.status]}`}>{x.status}</span>}
-            {x.was && <span className="shrink-0 tabular-nums text-stone-400 line-through">{x.was.map(fmt1).join(' × ')}</span>}
-            <span className="shrink-0 tabular-nums font-semibold text-stone-600">{x.size.map(fmt1).join(' × ')}</span>
           </div>
         ))}
       </div>
@@ -3283,9 +3266,7 @@ export function BayWizard({ draft }: { draft: BayDraft }) {
         secondary={{ label: 'Close', onClick: close, title: 'Close without placing (Esc)' }}
         status={{ text: problem ?? (edit ? (nChanged ? `${nChanged} panel${nChanged === 1 ? '' : 's'} will change` : 'No change') : 'Ready'), ready: !problem }}>
         {/* dar ekranda çizim burada (yanda sahneye yer yok) */}
-        {!stage && <div className="pt-2.5" data-bay-preview>
-          <div className="rounded-[10px] bg-[#fbfaf7] ring-1 ring-[#e3ddd4] px-1.5 pt-1.5 pb-0.5">{art(470)}</div>
-        </div>}
+        {!stage && scene && <div className="pt-2.5" data-bay-preview><div className="h-[360px]">{scene}</div></div>}
         {problem && <div className="mt-2 h-[24px] px-2 rounded-[7px] bg-red-50 text-red-700 text-[11.5px] font-semibold flex items-center" data-bay-error>{problem}</div>}
         {/* 1 · ÇEKMECE: ray + kasa EN BAŞTA; kasa seçilince A · B · en uzun ray boyu açılır */}
         <CmdGroup title="1 · Drawers" desc="the rail and the drawer box first — Place builds the drawers too; each one can still be changed on the card afterwards">
@@ -3317,7 +3298,7 @@ export function BayWizard({ draft }: { draft: BayDraft }) {
             </>}
           </div>
         </CmdGroup>
-        <CmdGroup title="2 · Hinge clearance" desc="what keeps the drawers clear of the hinge: an upright on the hinge side, on both sides, or a complete inner cabinet — sizes are entered on the drawing">
+        <CmdGroup title="2 · Hinge clearance" desc="what keeps the drawers clear of the hinge: an upright on the hinge side, on both sides, or a complete inner cabinet — the gaps are typed on the scene">
           <div className="grid grid-cols-4 gap-1" data-bay-modes>
             {BAY_MODES.map(m => (
               <button key={m.key} type="button" data-bay-mode={m.key} aria-pressed={cfg.mode === m.key} title={m.title} className={card(cfg.mode === m.key)} onClick={e => { stop(e); patch({ mode: m.key }); }}>
@@ -3330,7 +3311,7 @@ export function BayWizard({ draft }: { draft: BayDraft }) {
         {cab && (
           <CmdGroup title="3 · Carcass" desc="the extra cabinet's top and bottom, like Quick body: full panel or traverses (front / rear, size, setback) and the corner joints — click the picture">
             <div data-bay-carcass>
-              <TopBottomBlock key={`${choice.top}-${choice.bottom}`} cfg={carcass} setCfg={setCarcass} W={Math.max(100, w - 2 * cfg.gap)} H={Math.max(100, h - cfg.gapTop - cfg.gapBottom)}
+              <TopBottomBlock key={`${choice.top}-${choice.bottom}`} cfg={carcass} setCfg={setCarcass} W={Math.max(100, w - cfg.gapL - cfg.gapR)} H={Math.max(100, h - cfg.gapTop - cfg.gapBottom)}
                 D={Math.max(100, depth - cfg.recess - cfg.backShort)} legsOn={false} choice={choice} onChoice={pickChoice} hint={hint} onHint={setHint} initialSel={openSlot} panelEdit={false} />
             </div>
           </CmdGroup>
@@ -3368,9 +3349,9 @@ export function BayWizard({ draft }: { draft: BayDraft }) {
               <span className="shrink-0 text-[13px] font-semibold text-stone-900">Inner drawers</span>
               {problem && <span className="ml-auto shrink-0 text-[11.5px] font-semibold text-red-700" data-bay-stage-error>{problem}</span>}
             </div>
-            <div className="min-h-0 flex-1 overflow-y-auto custom-scrollbar px-3 pt-3 pb-4 flex flex-col gap-3">
-              <div className="rounded-[10px] bg-[#fbfaf7] ring-1 ring-[#e3ddd4] px-2 pt-2 pb-1" data-bay-preview>{art(Math.round(stage.width - 42))}</div>
-              {parts}
+            <div className="min-h-0 flex-1 px-3 pt-3 pb-3 flex flex-col gap-3">
+              <div className="min-h-0 flex-1" data-bay-preview>{scene}</div>
+              <div className="shrink-0 max-h-[34%] overflow-y-auto custom-scrollbar">{parts}</div>
             </div>
           </div>
         </div>, document.body)}
@@ -3400,7 +3381,7 @@ function useBayStage(): { left: number; top: number; height: number; width: numb
 }
 
 /** Liste üstüne yapışık yerleştirme şeritleri: panel yüzü · raf/dikme hacmi (ya da grubu yeniden konumlama) · kapak · arkalık. */
-export function PlacementDocks({ shape }: { shape: Shape | undefined }) {
+export function PlacementDocks({ shape, bayStage }: { shape: Shape | undefined; bayStage?: BayStageComponent }) {
   const {
     virtualFaces, panelGroups, raycastMode, raycastPendingVf, volumePickMode, volumePickGroupId, volumePickCandidates, volumePickIndex,
     doorPickMode, doorPickCandidates, doorPickIndex, doorPickPlacement, backPickMode, backPickCandidates, backPickIndex, backPickPlacement,
@@ -3521,7 +3502,7 @@ export function PlacementDocks({ shape }: { shape: Shape | undefined }) {
         onExit={() => setPlinthPickMode(false)} />
     );
   };
-  return <>{bayDraft && <BayWizard draft={bayDraft} />}{raycastMode && raycast()}{volumePickMode && volume(volumePickMode)}{doorPickMode && door()}{backPickMode && back()}{plinthPickMode && plinth()}</>;
+  return <>{bayDraft && <BayWizard draft={bayDraft} Stage={bayStage} />}{raycastMode && raycast()}{volumePickMode && volume(volumePickMode)}{doorPickMode && door()}{backPickMode && back()}{plinthPickMode && plinth()}</>;
 }
 
 /* ───────────── SATIR PARÇALARI ───────────── */
@@ -3761,11 +3742,13 @@ function useScrollIntoView(rows: React.MutableRefObject<Map<number | string, HTM
   }, [key]);
 }
 
-export function AssemblyPanel({ drawerStep: DrawerStep, hingeStep: HingeStep }: {
+export function AssemblyPanel({ drawerStep: DrawerStep, hingeStep: HingeStep, bayStage }: {
   /** Kapak kartının çekmece adımı (Accessories.DrawerDoorStep): şemayı sarar, kartın sağında çekmece panelini açar. Döngüsel içe aktarma olmasın diye dışarıdan verilir. */
   drawerStep?: React.ComponentType<{ group: DoorGroup; label?: string; children: React.ReactNode }>;
   /** Kapak kartının menteşe adımı (Hinges.HingeDoorStep): şemanın üstüne menteşe şeridini koyar, kartın sağında menteşe panelini açar. */
   hingeStep?: React.ComponentType<{ group: DoorGroup; label?: string; children: React.ReactNode }>;
+  /** İç çekmece sihirbazının 3B sahnesi (Accessories.BayStage). */
+  bayStage?: BayStageComponent;
 } = {}) {
   const {
     selectedShapeId, shapes, selectedPanelRow, virtualFaces, panelGroups, selectedPanelGroupId, volumePickMode, volumePickGroupId,
@@ -4938,7 +4921,7 @@ export function AssemblyPanel({ drawerStep: DrawerStep, hingeStep: HingeStep }: 
       )}
       {selectedShape && <NavLevel tab="assembly" depth={0} label={bodyLabel(selectedShape)} />}
       <SceneCommandDock />
-      <PlacementDocks shape={selectedShape} />
+      <PlacementDocks shape={selectedShape} bayStage={bayStage} />
       {selectedShape ? (
         // Kaydırma kenar çubuğunun kendisinde: burada kaydırma kabı OLMAMALI — yoksa komut başlığı (sticky) yapışmaz.
         <div className="flex-1 min-h-0">

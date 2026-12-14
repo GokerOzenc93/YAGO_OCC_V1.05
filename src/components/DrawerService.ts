@@ -3069,11 +3069,11 @@ const BAY_DRAWER = (p: Partial<BayDrawerPlan> | null | undefined): BayDrawerPlan
   maxLength: p.maxLength != null && Number.isFinite(Number(p.maxLength)) ? Number(p.maxLength) : null,
 });
 export function normalizeBay(c: Partial<DrawerBayConfig> | null | undefined): DrawerBayConfig {
-  const r = c ?? {}, d = BAY_DEFAULTS, old = r as { cabTop?: unknown; cabBottom?: unknown };
+  const r = c ?? {}, d = BAY_DEFAULTS, old = r as { cabTop?: unknown; cabBottom?: unknown; gap?: number };
   const J = (k: CornerKey): JoinPass => (r.joins?.[k] === 'horiz' ? 'horiz' : 'side');
   return {
     mode: r.mode === 'right' || r.mode === 'both' || r.mode === 'cabinet' ? r.mode : 'left',
-    recess: BAY_NUM(r.recess, d.recess, 0, 300), gap: BAY_NUM(r.gap, d.gap, 0, 400), backShort: BAY_NUM(r.backShort, d.backShort, 0, 600), thickness: BAY_NUM(r.thickness, d.thickness, 8, 40),
+    recess: BAY_NUM(r.recess, d.recess, 0, 300), gapL: BAY_NUM(r.gapL ?? old.gap, d.gapL, 0, 400), gapR: BAY_NUM(r.gapR ?? old.gap, d.gapR, 0, 400), backShort: BAY_NUM(r.backShort, d.backShort, 0, 600), thickness: BAY_NUM(r.thickness, d.thickness, 8, 40),
     // ilave kabinde önden kapama yok: önler kabinin içine gömülüdür, kapama arada durur
     filler: r.filler === 'none' ? 'none' : r.filler === 'front' && r.mode !== 'cabinet' ? 'front' : 'between', fillerShape: r.fillerShape === 'L' ? 'L' : 'flat',
     fillerRecess: BAY_NUM(r.fillerRecess, d.fillerRecess, 0, 300), fillerReturn: BAY_NUM(r.fillerReturn, d.fillerReturn, 20, 500), fillerReturnAt: r.fillerReturnAt === 'upright' ? 'upright' : 'side',
@@ -3101,8 +3101,8 @@ export interface BayCabPart {
 }
 export interface BayCabinet { parts: BayCabPart[]; /** çekmece önlerinin alt / üst sınırı (y) · sınırı veren parçaların anahtarları */ yLo: number; yHi: number; bounds: string[] }
 export function bayCabinetParts(c: DrawerBayConfig, w: number, h: number, depth: number): BayCabinet {
-  const t = c.thickness, G = c.gap, j = effectiveJoins(bayCarcass(c));
-  const X0 = G, X1 = w - G, Y0 = c.gapBottom, Y1 = h - c.gapTop, Z0 = c.recess, Z1 = depth - c.backShort, parts: BayCabPart[] = [], bounds = ['left', 'right'];
+  const t = c.thickness, j = effectiveJoins(bayCarcass(c));
+  const X0 = c.gapL, X1 = w - c.gapR, Y0 = c.gapBottom, Y1 = h - c.gapTop, Z0 = c.recess, Z1 = depth - c.backShort, parts: BayCabPart[] = [], bounds = ['left', 'right'];
   parts.push({ key: 'left', name: 'Inner cabinet side', type: 'bayCabSide', orient: 'side', x0: X0, x1: X0 + t, y0: Y0 + (j.bl === 'horiz' ? t : 0), y1: Y1 - (j.tl === 'horiz' ? t : 0), z0: Z0, z1: Z1 });
   parts.push({ key: 'right', name: 'Inner cabinet side', type: 'bayCabSide', orient: 'side', x0: X1 - t, x1: X1, y0: Y0 + (j.br === 'horiz' ? t : 0), y1: Y1 - (j.tr === 'horiz' ? t : 0), z0: Z0, z1: Z1 });
   const lim = { top: h, bottom: 0 };
@@ -3182,7 +3182,8 @@ export interface BayPlan {
   edge: { l: string | null; r: string | null; b: string | null; t: string | null };
 }
 export function bayPlan(config: DrawerBayConfig, w: number, h: number, depth: number): BayPlan {
-  const c = normalizeBay(config), t = c.thickness, G = c.gap, cab = c.mode === 'cabinet', ff = c.filler === 'front', zu = c.recess + (ff ? t : 0);
+  const c = normalizeBay(config), t = c.thickness, cab = c.mode === 'cabinet', ff = c.filler === 'front', zu = c.recess + (ff ? t : 0);
+  const Gs = (left: boolean) => (left ? c.gapL : c.gapR), back = cab ? c.backShort : 0;
   const has = (left: boolean) => (left ? c.mode !== 'right' : c.mode !== 'left'), cabinet = cab ? bayCabinetParts(c, w, h, depth) : null;
   const parts: BayCabPart[] = cabinet ? [...cabinet.parts] : [], bounds: string[] = cabinet ? [...cabinet.bounds] : [];
   const edge: BayPlan['edge'] = { l: null, r: null, b: null, t: null };
@@ -3191,7 +3192,8 @@ export function bayPlan(config: DrawerBayConfig, w: number, h: number, depth: nu
   for (const left of [true, false]) {
     if (!has(left)) continue;
     const S = left ? 'L' : 'R';
-    if (!cab) parts.push({ key: `up-${S}`, name: 'Inner upright', type: 'bayUpright', orient: 'side', ...X(left, G, G + t), y0: 0, y1: h, z0: zu, z1: depth - c.backShort });
+    const G = Gs(left);
+    if (!cab) parts.push({ key: `up-${S}`, name: 'Inner upright', type: 'bayUpright', orient: 'side', ...X(left, G, G + t), y0: 0, y1: h, z0: zu, z1: depth });
     const lim = cab ? (left ? 'left' : 'right') : ff ? `fil-${S}` : `up-${S}`;
     if (left) edge.l = lim; else edge.r = lim;
     if (!cab) bounds.push(lim);
@@ -3200,7 +3202,7 @@ export function bayPlan(config: DrawerBayConfig, w: number, h: number, depth: nu
   // kapama + L dönüşü (yan panel ↔ dikme / ilave kabin arasındaki boşlukta)
   if (c.filler !== 'none') for (const left of [true, false]) {
     if (!has(left)) continue;
-    const S = left ? 'L' : 'R';
+    const S = left ? 'L' : 'R', G = Gs(left);
     let behind = zu;
     if (ff) parts.push({ key: `fil-${S}`, name: 'Filler', type: 'bayFiller', orient: 'cross', ...X(left, 0, G + t), y0: 0, y1: h, z0: c.recess, z1: c.recess + t, fix: { axis: 'x', hold: left ? 'min' : 'max', value: G + t } });
     else if (G >= 6) {
@@ -3209,11 +3211,11 @@ export function bayPlan(config: DrawerBayConfig, w: number, h: number, depth: nu
       behind = z0 + t;
     }
     if (c.fillerShape === 'L' && G >= t + 2) {
-      const a = c.fillerReturnAt === 'upright' ? G - t : 0, len = Math.max(20, Math.min(c.fillerReturn, depth - c.backShort - behind));
+      const a = c.fillerReturnAt === 'upright' ? G - t : 0, len = Math.max(20, Math.min(c.fillerReturn, depth - back - behind));
       parts.push({ key: `ret-${S}`, name: 'Filler return', type: 'bayFillerReturn', orient: 'side', ...X(left, a, a + t), y0: 0, y1: h, z0: behind, z1: behind + len, fix: { axis: 'z', hold: 'min', value: len } });
     }
   }
-  return { parts, bounds, yLo: cabinet ? cabinet.yLo : 0, yHi: cabinet ? cabinet.yHi : h, openL: has(true) ? G + t : 0, openR: w - (has(false) ? G + t : 0), edge };
+  return { parts, bounds, yLo: cabinet ? cabinet.yLo : 0, yHi: cabinet ? cabinet.yHi : h, openL: has(true) ? c.gapL + t : 0, openR: w - (has(false) ? c.gapR + t : 0), edge };
 }
 /** Parçanın listedeki adı ve ölçüsü (boy × en × kalınlık) — sihirbazın parça listesi. */
 export function bayPartSize(q: BayCabPart): [number, number, number] {
@@ -3245,15 +3247,16 @@ export function bayLayout(pick: Pick<CavityPick, 'arrow' | 'bbox'>, config: Draw
   const frame = bayFrameOf(pick); if (!frame) return null;
   const c = normalizeBay(config), { u, d, front, leftMin } = frame, V = pick.bbox, t = c.thickness;
   const sides: Array<'min' | 'max'> = c.mode === 'left' ? [leftMin ? 'min' : 'max'] : c.mode === 'right' ? [leftMin ? 'max' : 'min'] : ['min', 'max'];
-  const openMin = V.min[u] + (sides.includes('min') ? c.gap + t : 0), openMax = V.max[u] - (sides.includes('max') ? c.gap + t : 0);
+  const gMin = leftMin ? c.gapL : c.gapR, gMax = leftMin ? c.gapR : c.gapL;
+  const openMin = V.min[u] + (sides.includes('min') ? gMin + t : 0), openMax = V.max[u] - (sides.includes('max') ? gMax + t : 0);
   const F = front > 0 ? V.max[d] : V.min[d], zf = F - front * c.recess, zu = zf - front * (c.filler === 'front' ? t : 0), cab = c.mode === 'cabinet';
   const depthAll = Math.abs(V.max[d] - V.min[d]), W = V.max[u] - V.min[u], H = V.max[1] - V.min[1];
   const cabinet = cab ? bayCabinetParts(c, W, H, depthAll) : null, plan = bayPlan(c, W, H, depthAll);
   const y0 = V.min[1] + plan.yLo, y1 = V.min[1] + plan.yHi;
-  const depth = depthAll - c.recess - c.backShort;
+  const depth = depthAll - c.recess - (cab ? c.backShort : 0);
   // İlave kabinin ÖN kaydı ya ön hizadadır (önler altında / üstünde biter) ya da en az ön kalınlığı kadar geridedir (önler önünden geçer).
   const tight = cab ? (['top', 'bottom'] as const).find(f => c[f].front.kind !== 'none' && c[f].front.setback >= 1 && c[f].front.setback < BAY_FRONT_T) : undefined;
-  const error = openMax - openMin < 150 ? 'Too narrow — reduce the gap' : y1 - y0 < 80 * c.count ? 'Too low for this many drawers' : depth < 200 ? 'Too shallow'
+  const error = openMax - openMin < 150 ? 'Too narrow — reduce the gaps' : y1 - y0 < 80 * c.count ? 'Too low for this many drawers' : depth < 200 ? 'Too shallow'
     : tight ? `${tight === 'top' ? 'Top' : 'Bottom'} front traverse: setback 0, or ${BAY_FRONT_T} and more (room for the drawer fronts)` : null;
   return { frame, sides, openMin, openMax, F, zf, zu, y0, y1, cabinet, plan, error };
 }
