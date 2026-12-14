@@ -16,7 +16,7 @@ import {
   type QuickBodyRails, type RailKind, type RailSpec, type RailBackRel, railsOf, type CornerPostKind, cornerOf, type QuickBodyPanelKey, type PanelEdgeDir, type PanelTypeId, PANEL_EDGE_DIRS,
   type QuickBackRefKey, type ConnectorGroup, type Connector, type ConnectorLayoutSet,
   type PinRow, type ShelfClearance,
-  type BayDraft, type BayMode, type BaySides, type DrawerBayConfig, type BayDrawerPlan, railBoxType,
+  type BayDraft, type BayFillerShape, type BayMode, type BaySides, type DrawerBayConfig, type BayDrawerPlan, railBoxType,
 } from '../store';
 import {
   BACK_TYPE_TITLE, BACK_TYPE_LABEL, vfBackBound, isBackVf, confirmBackPick, backLeaves, backPieceOf, backLeafOfMember, backGroupName, setVfBackBound, backPlaneAxes,
@@ -36,7 +36,7 @@ import {
   doorMemberRects,
 } from './DoorService';
 import {
-  bayDraftOf, bayFrameOf, bayLayout, drawerFrontsOf, hostLeafOf, normalizeBay, pickDrawerFront, placeDrawerBay, searchFold, solveDrawerFit, solveDrawerUnit,
+  bayDraftOf, bayFill, baySideOn, bayFrameOf, bayLayout, drawerFrontsOf, hostLeafOf, normalizeBay, pickDrawerFront, placeDrawerBay, searchFold, solveDrawerFit, solveDrawerUnit,
   bayCarcass, bayDrawerDefault, bayDrawerEstimate, bayDrawerOf, bayPartRows, drawerSamplesNeeded, ensureDrawerSamples, railFixedBoxH, bayGap, RAIL_TYPE_LABEL as DRAWER_RAIL_LABEL, removeDrawerBay,
 } from './DrawerService';
 import { doorHingeMarks } from './HingeService';
@@ -3241,7 +3241,7 @@ export function BayWizard({ draft, Stage }: { draft: BayDraft; Stage?: BayStageC
   const rows = lay ? bayPartRows(lay.plan, oldBoxes) : [], edit = !!draft.editOf && !!oldBoxes;
   const nChanged = rows.filter(x => x.status !== 'same').length;
   const scene = lay && fr && Stage ? (
-    <Stage w={w} h={h} depth={depth} cfg={cfg} plan={lay.plan} hinge={hinge} drawer={dp && est && plan ? { rail: dp.rail, est, gap: plan.gap } : null} onPatch={patch} />
+    <Stage w={w} h={h} depth={depth} cfg={cfg} plan={lay.plan} drawer={dp && est && plan ? { rail: dp.rail, est, gap: plan.gap } : null} onPatch={patch} />
   ) : null;
   const CHIP: Record<string, string> = { new: 'bg-[#ffeddf] text-[#c2410c] ring-1 ring-[#f3b48a]', changed: 'bg-[#ea580c] text-white', moved: 'bg-[#fff4ec] text-[#c2410c] ring-1 ring-[#f3b48a]', removed: 'bg-stone-200 text-stone-600' };
   const parts = (
@@ -3308,7 +3308,7 @@ export function BayWizard({ draft, Stage }: { draft: BayDraft; Stage?: BayStageC
           </div>
           )}
         </CmdGroup>
-        <CmdGroup title="2 · Hinge clearance" desc="what keeps the drawers clear of the hinge: an upright on the gap side, or a complete inner cabinet">
+        <CmdGroup title="2 · Type" desc="an upright on each gap side, or a complete inner cabinet">
           <div className="grid grid-cols-2 gap-1" data-bay-modes>
             {BAY_MODES.map(m => (
               <button key={m.key} type="button" data-bay-mode={m.key} aria-pressed={cfg.mode === m.key} title={m.title} className={card(cfg.mode === m.key)} onClick={e => { stop(e); patch({ mode: m.key }); }}>
@@ -3331,32 +3331,44 @@ export function BayWizard({ draft, Stage }: { draft: BayDraft; Stage?: BayStageC
             </div>
           </CmdGroup>
         )}
-        {/* KAPAMA: koyup koymamak ayrı bir anahtar; açıkken yeri, biçimi, L'nin yönü */}
-        <CmdGroup title={`${cab ? 5 : 4} · Filler`} desc={cfg.sides === 'none' ? 'no gap — nothing to close' : 'closes the gap at the front'}
-          right={<div data-bay-filler-on><QbSwitch on={cfg.filler !== 'none'} disabled={cfg.sides === 'none'} title={cfg.sides === 'none' ? 'No gap to close' : 'Close the gap with a filler'}
-            onToggle={() => patch({ filler: cfg.filler === 'none' ? 'between' : 'none' })} /></div>}>
-          {cfg.filler !== 'none' && cfg.sides !== 'none' && (
-            <div className="grid grid-cols-2 gap-x-1" style={QB_CELL_ROW}>
-              <FieldBox label="Place" title="Between: the filler goes into the gap · Flush: in line with the drawer fronts, also covering the edge of the upright">
-                <div className="flex-1 min-w-0" data-bay-filler-at><Segmented height={20} active={cfg.filler} onPick={k => patch({ filler: k as DrawerBayConfig['filler'] })} items={[
-                  { key: 'between', label: 'Between', title: 'The filler goes into the gap, between the upright and the cabinet side' },
-                  { key: 'front', label: 'Flush', title: 'The filler lies in line with the drawer fronts and also covers the edge of the upright', disabled: cab },
-                ]} /></div>
-              </FieldBox>
-              <FieldBox label="Shape" title="Flat: one strip · L: the strip plus a return piece behind it">
-                <div className="flex-1 min-w-0"><Segmented height={20} active={cfg.fillerShape} onPick={k => patch({ fillerShape: k as 'flat' | 'L' })} items={[{ key: 'flat', label: 'Flat' }, { key: 'L', label: 'L' }]} /></div>
-              </FieldBox>
-              {cfg.fillerShape === 'L' && (
-                <FieldBox label="L towards" title="Which way the L turns: its return piece stands against the upright of the drawers, or on the other side against the cabinet side">
-                  <div className="flex-1 min-w-0" data-bay-return-at><Segmented height={20} active={cfg.fillerReturnAt} onPick={k => patch({ fillerReturnAt: k as 'side' | 'upright' })} items={[
-                    { key: 'upright', label: cab ? 'Cabinet' : 'Upright', title: `The return piece stands against the ${cab ? 'extra cabinet' : 'upright'} — the L opens towards the cabinet side` },
-                    { key: 'side', label: 'Side panel', title: 'The return piece stands against the side panel of the cabinet — the L opens towards the drawers' },
-                  ]} /></div>
-                </FieldBox>
+        {/* KAPAMA HER YANDA AYRI (Goker, 14 Ara 2026: "bir yer kapamasız, sadece boşluk olabilir · sağ L sol düz olabilir"): boşluklu her yan için
+            None (yalnız boşluk) · Flat · L; kapamalı yan varsa yeri, L'li yan varsa L'nin yönü (ikisi bütün kapamalarda ortak). */}
+        {(() => {
+          const gapSides = ([true, false] as const).filter(l => baySideOn(cfg, l));
+          const anyFill = gapSides.some(l => bayFill(cfg, l) !== 'none'), anyL = gapSides.some(l => bayFill(cfg, l) === 'L');
+          return (
+            <CmdGroup title={`${cab ? 5 : 4} · Filler`} desc={gapSides.length ? 'for each gap side: just the gap, a flat filler or an L' : 'no gap — nothing to close'}>
+              {gapSides.length > 0 && (
+                <div className="grid grid-cols-2 gap-x-1" style={QB_CELL_ROW}>
+                  {gapSides.map(l => (
+                    <FieldBox key={l ? 'L' : 'R'} label={l ? 'Left' : 'Right'} title={`${l ? 'Left' : 'Right'} gap — None: the gap stays open · Flat: one strip · L: the strip plus a return piece behind it`}>
+                      <div className="flex-1 min-w-0" data-bay-filler-side={l ? 'left' : 'right'}><Segmented height={20} active={l ? cfg.fillerL : cfg.fillerR}
+                        onPick={k => patch(l ? { fillerL: k as BayFillerShape } : { fillerR: k as BayFillerShape })}
+                        items={[{ key: 'none', label: 'None', title: 'No filler — just the gap' }, { key: 'flat', label: 'Flat', title: 'One flat strip closes the gap' }, { key: 'L', label: 'L', title: 'A flat strip plus a return piece behind it' }]} /></div>
+                    </FieldBox>
+                  ))}
+                  {gapSides.length === 1 && <div />}
+                  {anyFill && (
+                    <FieldBox label="Place" title="Between: the filler goes into the gap · Flush: in line with the drawer fronts, also covering the edge of the upright">
+                      <div className="flex-1 min-w-0" data-bay-filler-at><Segmented height={20} active={cfg.filler} onPick={k => patch({ filler: k as DrawerBayConfig['filler'] })} items={[
+                        { key: 'between', label: 'Between', title: 'The filler goes into the gap, between the upright and the cabinet side' },
+                        { key: 'front', label: 'Flush', title: 'The filler lies in line with the drawer fronts and also covers the edge of the upright', disabled: cab },
+                      ]} /></div>
+                    </FieldBox>
+                  )}
+                  {anyL && (
+                    <FieldBox label="L towards" title="Which way the L turns: its return piece stands against the upright of the drawers, or on the other side against the cabinet side">
+                      <div className="flex-1 min-w-0" data-bay-return-at><Segmented height={20} active={cfg.fillerReturnAt} onPick={k => patch({ fillerReturnAt: k as 'side' | 'upright' })} items={[
+                        { key: 'upright', label: cab ? 'Cabinet' : 'Upright', title: `The return piece stands against the ${cab ? 'extra cabinet' : 'upright'} — the L opens towards the cabinet side` },
+                        { key: 'side', label: 'Side panel', title: 'The return piece stands against the side panel of the cabinet — the L opens towards the drawers' },
+                      ]} /></div>
+                    </FieldBox>
+                  )}
+                </div>
               )}
-            </div>
-          )}
-        </CmdGroup>
+            </CmdGroup>
+          );
+        })()}
         {!stage && <div className="pt-3">{parts}</div>}
       </CommandPanel>
       {/* SAHNE (kenar çubuğunun sağında): çizim + değer kutuları + parça listesi */}
@@ -3386,7 +3398,8 @@ function useBayStage(): { left: number; top: number; height: number; width: numb
       const root = document.querySelector('[data-sidebar-root]');
       if (!root) { setL(null); return; }
       const r = root.getBoundingClientRect(), headH = root.querySelector('[data-sidebar-head]')?.getBoundingClientRect().height ?? 40;
-      const width = Math.round(Math.min(640, window.innerWidth - r.right - 16));
+      // geniş sahne (Goker, 14 Ara 2026: "sahneyi biraz daha genişlet"): en çok 880 px (önce 640), ana görünüşten bir şerit görünür kalsın
+      const width = Math.round(Math.min(880, window.innerWidth - r.right - 120));
       const next = width >= 460 ? { left: Math.round(r.right), top: Math.round(r.top), height: Math.round(r.height), width, headH: Math.round(headH) } : null;
       setL(cur => (JSON.stringify(cur) === JSON.stringify(next) ? cur : next));
     };
@@ -4860,7 +4873,8 @@ export function AssemblyPanel({ drawerStep: DrawerStep, hingeStep: HingeStep, ba
       const b = door.bay!, cfg = normalizeBay(b.config), key = `bay-${door.id}`, sel = bayEditing?.editOf === door.id;
       const parts = (b.partGroupIds ?? []).filter(id => panelGroups.some(g => g.id === id)).length, drawers = drawerUnits.filter(u => u.doorGroupId === door.id).length;
       const sideTxt = { left: 'left gap', right: 'right gap', both: 'gaps both sides', none: 'no gap' }[cfg.sides];
-      const sub = `${cfg.mode === 'cabinet' ? 'extra cabinet' : 'upright'} · ${sideTxt}${cfg.filler !== 'none' && cfg.sides !== 'none' ? ` · ${cfg.fillerShape === 'L' ? 'L ' : ''}filler` : ''}`;
+      const fills = [bayFill(cfg, true), bayFill(cfg, false)].filter(x => x !== 'none').map(x => (x === 'L' ? 'L' : 'flat'));
+      const sub = `${cfg.mode === 'cabinet' ? 'extra cabinet' : 'upright'} · ${sideTxt}${fills.length ? ` · ${fills.join(' + ')} filler` : ''}`;
       const toggle = (e: React.MouseEvent) => { stop(e); useAppStore.getState().setBayDraft(sel ? null : bayDraftOf(door.id)); };
       const gapCell = (left: boolean): string => (bayGap(cfg, left) ? String(bayGap(cfg, left)) : '—');
       return rowShell({

@@ -56,7 +56,7 @@ import {
   railWithType, saveDrawerRail, solveDrawerFit,
   type RailPt, type RailSectionPart, RAIL_METAL_SEAT, RAIL_METAL_SIDE_H, railSeated, RAIL_SHEET, railFixedBoxH, railSideY0, railDoorHoles, railThin, railExtras, railPartSpan, railCarrierX, railHoleOn, railHolesFor, railPartGeometry, railRuleOn, railSection,
   RAIL_TYPES, railDrop, railScrewY, drawerFrontFixNote, drawerFrontFixPoints, setDrawerFrontFix,
-  type BayPlan, type BayDrawerEstimate, BAY_FRONT_T, railProfileNow, baySideOn, bayGap,
+  type BayPlan, type BayDrawerEstimate, BAY_FRONT_T, railProfileNow, baySideOn, bayGap, bayFill,
 } from './DrawerService';
 import { MetalMat, SceneDim, ViewCube } from './Scene';
 import { useDraft as useSketch } from './Draft';
@@ -64,7 +64,6 @@ import { syncPlinthSetsUsingPreset } from './PlinthService';
 import { DrawerSideSchematic, fmt1, stop } from './PanelSchematics';
 import { createPortal } from 'react-dom';
 import { HingeSetsPanel, HingesPanel } from './Hinges';
-import { defaultHingeSet, hingeMeshSplit, hingeRep, type HingeMesh, type HingeTone } from './HingeService';
 
 const UNIT_OPTS: Array<{ v: AccessoryUnit; label: string }> = [{ v: 'mm', label: 'mm' }, { v: 'cm', label: 'cm' }, { v: 'm', label: 'm' }, { v: 'in', label: 'in' }];
 const UP_OPTS: Array<{ v: 'y' | 'z'; label: string }> = [{ v: 'y', label: 'Y↑' }, { v: 'z', label: 'Z↑' }];
@@ -969,8 +968,10 @@ function cabSceneOf(template: CabTemplate, legs: boolean): CabScene {
     };
   }
   if (template === 'bay') {
-    // İÇ ÇEKMECE BÖLMESİ (Assembly › Inner drawers): ortadan dikmeyle bölünmüş dolap — SOL gözde dikme + L kapama (düz parça + yan panele
-    // yaslı dönüş), SAĞ gözde ilave kabin (iki yan + üst + alt). Önler / çekmeceler çizilmez: kuralları kapak ve çekmece kasası sayfalarında.
+    // İÇ ÇEKMECE BÖLMESİ (Assembly › Inner drawers) — sihirbazın sahnesindeki gibi (Goker, 14 Ara 2026: "panel tanımlarında da benzer kabin
+    // üzerinden gidelim"): ortadan dikmeyle bölünmüş dolap — SOL gözde iki yanda boşluk + dikme; solda DÜZ kapama, sağda L kapama (düz parça +
+    // gözün yanına yaslı dönüş). SAĞ gözde ilave kabin (iki yan + üst + alt + kayıtlar). Önler / çekmeceler çizilmez: kuralları kapak ve çekmece
+    // kasası sayfalarında.
     const yB = PL + T, yU = H - T, xd = 441, g = 40, rc = 50, zf = D - rc, y0 = legs ? PL : 0, xa = xd + T + 30, xb = W - T - 30, yc = yU - 40;
     return {
       legs: legs ? four(W) : [], ghosts: [], center: mid, goal: cabGoal('bay', [W / 2 - 20, H / 2 - 10, D / 2 + 20], 2860),
@@ -980,7 +981,9 @@ function cabSceneOf(template: CabTemplate, legs: boolean): CabScene {
         boxPart('back', [T, yB, 10], [W - T, yU, 18], { pale: true }), boxPart('divider', [xd, yB, 18], [xd + T, yU, D - 20]),
         boxPart('bayUpright', [T + g, yB, 18], [T + g + T, yU, zf]),
         boxPart('bayFiller', [T, yB, zf - T], [T + g, yU, zf]),
-        boxPart('bayFillerReturn', [T, yB, zf - T - 70], [T + T, yU, zf - T]),
+        boxPart('bayUpright', [xd - g - T, yB, 18], [xd - g, yU, zf], { id: 'bayUpright#2' }),
+        boxPart('bayFiller', [xd - g, yB, zf - T], [xd, yU, zf], { id: 'bayFiller#2' }),
+        boxPart('bayFillerReturn', [xd - T, yB, zf - T - 70], [xd, yU, zf - T]),
         boxPart('bayCabSide', [xa, yB, 18], [xa + T, yc, zf]), boxPart('bayCabSide', [xb - T, yB, 18], [xb, yc, zf], { id: 'bayCabSide#2' }),
         boxPart('bayCabBottom', [xa + T, yB, 18], [xb - T, yB + T, zf]), boxPart('bayCabTop', [xa + T, yc - T, 18], [xb - T, yc, zf]),
         boxPart('bayCabRailH', [xa + T, yc - 2 * T, zf - 90], [xb - T, yc - T, zf]), boxPart('bayCabRailV', [xa + T, yc - T - 90, 18], [xb - T, yc - T, 18 + T]),
@@ -6142,26 +6145,24 @@ export function AccessoriesPanel() {
 
 /* ═════════════════════════════════ İÇ ÇEKMECE BÖLMESİ SAHNESİ (Assembly › Inner drawers) ═════════════════════════════════
    Ray düzenleyicisinin sahnesiyle aynı dil (Goker, 13 Ara 2026: "ray gibi bir sahne koy, çekmeceyi önden yandan göstererek dinamik"): seçilen
-   hacim 3B olarak — dolabın yanları, altı, arkası; menteşe yanında 90° açık kapak ve menteşeler; dikme / ilave kabin / kapama / L dönüşü (bölmenin
-   PLANI: DrawerService.bayPlan); çekmece önleri; seçilen rayın temsili profili ve kasa. Front · Side · 3D bakışları (Side = açıklığın ortasından
-   kesit, kapak solda). Ölçüler sahnenin İÇİNDE durur, rozetine tıklanıp yazılır: sol / sağ boşluk, geri çekme, kapamanın geriliği, L dönüşü,
+   hacim 3B olarak — dolabın yanları, altı, arkası; dikme / ilave kabin / kapamalar / L dönüşleri (bölmenin PLANI: DrawerService.bayPlan);
+   çekmece önleri; seçilen rayın temsili profili ve kasa. KAPAK ve MENTEŞE ÇİZİLMEZ (Goker, 14 Ara 2026: "kapak görünümüne gerek yok, menteşe
+   koymaya gerek yok"). Front · Side · 3D bakışları (Side = açıklığın ortasından kesit). Ölçüler sahnenin İÇİNDE durur, rozetine tıklanıp yazılır: sol / sağ boşluk, geri çekme, kapamanın geriliği, L dönüşü,
    ilave kabinde arka / üst / alt boşluk. Yalnız ATANMIŞ parçalar çizilir (boşluksuz yana hayalet dikme konmaz — kafa karıştırıyordu).
    Sahne koordinatı: x = önden bakışta soldan (0..w) · y = alttan · z = ÖN 0, içeri doğru eksi (ray sahnesiyle aynı: ön +z'ye bakar). */
 export interface BayStageProps {
   /** hacmin eni · yüksekliği · derinliği */ w: number; h: number; depth: number; cfg: DrawerBayConfig; plan: BayPlan;
-  /** öndeki kapağın menteşe yanı */ hinge: 'left' | 'right' | 'both' | null;
   /** seçilen ray + gelecek ölçüler (yoksa çekmece çizilmez) */ drawer: { rail: DrawerRail; est: BayDrawerEstimate; gap: number } | null;
   onPatch: (p: Partial<DrawerBayConfig>) => void;
 }
-const BAY_C = { part: '#fbd9bd', partLine: '#c2410c', filler: '#fde3cc', front: '#efe5d3', frontLine: '#a8987f', hinge: '#9aa3ad', bad: '#dc2626', door: RL.door } as const;
-const BAY_HINGE = 25;
+const BAY_C = { part: '#fbd9bd', partLine: '#c2410c', filler: '#fde3cc', front: '#efe5d3', frontLine: '#a8987f' } as const;
 type BayLook = 'front' | 'side' | '3d';
 /* ÖLÇÜLER — eksenine göre bakışta gösterilir (önden: enine / düşey · yandan: derinlik / düşey · 3B: hepsi). Değer kutuları sahnenin İÇİNDE
    değil iki yandaki sütunlarda durur, ince bir çizgiyle ölçüye bağlanır (Goker, 14 Ara 2026: "yazılar iç içe, kutucukları başka yere koy, çizgiyle
    ayrıştır") — sahnede yalnız ölçü çizgisi kalır. */
 type BayDim = { key: string; label: string; value: number; a: Vec3; b: Vec3; off: Vec3; axis: 'x' | 'y' | 'z'; patch?: (v: number) => Partial<DrawerBayConfig>; muted?: boolean };
 function bayStageDims({ w, h, depth, cfg, plan }: BayStageProps, look: BayLook, hint: string | null): BayDim[] {
-  const cab = cfg.mode === 'cabinet', t = cfg.thickness, ff = cfg.filler === 'front', zu = cfg.recess + (ff ? t : 0);
+  const cab = cfg.mode === 'cabinet', t = cfg.thickness, ff = cfg.filler === 'front' && (bayFill(cfg, true) !== 'none' || bayFill(cfg, false) !== 'none'), zu = cfg.recess + (ff ? t : 0);
   const cutX = (plan.openL + plan.openR) / 2, side = look === 'side', keepL = cfg.sides !== 'right', Z = (z: number) => -z;
   const has = (left: boolean) => baySideOn(cfg, left);
   const dims: BayDim[] = [];
@@ -6173,9 +6174,10 @@ function bayStageDims({ w, h, depth, cfg, plan }: BayStageProps, look: BayLook, 
   const pz0 = zu, pz1 = depth - (cab ? cfg.backShort : 0);
   dims.push({ key: 'depth', label: 'Depth', value: Math.round((pz1 - pz0) * 10) / 10, a: [xd, 0, Z(pz0)], b: [xd, 0, Z(pz1)], off: [0, -46, 0], axis: 'z', muted: true });
   if (cab) dims.push({ key: 'backShort', label: 'Back gap', value: cfg.backShort, a: [xd, 0, Z(pz1)], b: [xd, 0, Z(depth)], off: [0, -46, 0], axis: 'z', patch: v => ({ backShort: v }) });
-  const fSide = keepL, fG = bayGap(cfg, fSide), fx = (v: number) => (fSide ? v : w - v);
+  // kapamanın geriliği / L dönüşü: kapamalı yanlardan biri (önce kesitte kalan yan) — değer iki yanda ortak
+  const fSide = bayFill(cfg, keepL) !== 'none' ? keepL : !keepL, fG = bayFill(cfg, fSide) !== 'none' ? bayGap(cfg, fSide) : 0, fx = (v: number) => (fSide ? v : w - v);
   if (cfg.filler === 'between' && fG >= 6) dims.push({ key: 'fillerRecess', label: 'Filler back', value: cfg.fillerRecess, a: [fx(fG / 2), yTop, Z(cfg.recess)], b: [fx(fG / 2), yTop, Z(cfg.recess + cfg.fillerRecess)], off: [0, 26, 0], axis: 'z', patch: v => ({ fillerRecess: v }) });
-  const ret = plan.parts.find(q => q.key === (fSide ? 'ret-L' : 'ret-R'));
+  const ret = plan.parts.find(q => q.key === (keepL ? 'ret-L' : 'ret-R')) ?? plan.parts.find(q => q.key.startsWith('ret-'));
   if (ret) dims.push({ key: 'fillerReturn', label: 'Return', value: cfg.fillerReturn, a: [(ret.x0 + ret.x1) / 2, yTop, Z(ret.z0)], b: [(ret.x0 + ret.x1) / 2, yTop, Z(ret.z0 + cfg.fillerReturn)], off: [0, 68, 0], axis: 'z', patch: v => ({ fillerReturn: v }) });
   if (cab) {
     const xc = side ? (keepL ? Math.min(cutX - 4, plan.openL + 60) : Math.max(cutX + 4, plan.openR - 60)) : (plan.openL + plan.openR) / 2, zc = side ? Z(depth * 0.5) : Z(cfg.recess);
@@ -6212,8 +6214,8 @@ function BayDimProbe({ dims, onMove }: { dims: BayDim[]; onMove: (a: BayAnchors)
   });
   return null;
 }
-function BayStageScene({ w, h, depth, cfg, plan, hinge, drawer, look, hint, dims, onAnchors }: BayStageProps & { look: BayLook; hint: string | null; dims: BayDim[]; onAnchors: (a: BayAnchors) => void }) {
-  const cab = cfg.mode === 'cabinet', t = cfg.thickness, T = 18;
+function BayStageScene({ w, h, depth, cfg, plan, drawer, look, hint, dims, onAnchors }: BayStageProps & { look: BayLook; hint: string | null; dims: BayDim[]; onAnchors: (a: BayAnchors) => void }) {
+  const cab = cfg.mode === 'cabinet', T = 18;
   const cutX = (plan.openL + plan.openR) / 2, side = look === 'side', keepL = cfg.sides !== 'right', see = look === '3d';
   /** Side bakışında açıklığın ortasından kesit: kesitin ötesi çizilmez. */
   const clip = (min: Vec3, max: Vec3): [Vec3, Vec3] | null => {
@@ -6226,11 +6228,6 @@ function BayStageScene({ w, h, depth, cfg, plan, hinge, drawer, look, hint, dims
     return <StageSlab key={key} min={c[0]} max={c[1]} color={color} line={line} opacity={opacity} />;
   };
   const Z = (z: number) => -z;   // hacmin önünden içeri → sahne z
-  /** o yanda boşluk var mı · o yanda parça (dikme / kabin yanı) var mı */
-  const has = (left: boolean) => baySideOn(cfg, left), part = (left: boolean) => cab || has(left);
-  const hl = hinge === 'left' || hinge === 'both' || (hinge == null && cfg.sides !== 'right' && cfg.sides !== 'none'), hr = hinge === 'right' || hinge === 'both' || (hinge == null && (cfg.sides === 'right' || cfg.sides === 'both'));
-  const clearOf = (left: boolean) => (part(left) ? bayGap(cfg, left) + t : 0);
-  const badL = hl && clearOf(true) < BAY_HINGE, badR = hr && clearOf(false) < BAY_HINGE;
   // çekmece önleri (plan sınırları arasında, üst üste)
   const n = Math.max(1, cfg.count), fh = (plan.yHi - plan.yLo) / n, fz0 = Z(cfg.recess + BAY_FRONT_T), fz1 = Z(cfg.recess);
   const rp = useMemo(() => (drawer?.est.length ? railProfileNow(drawer.rail, drawer.est.length, drawer.rail) : null), [drawer?.rail, drawer?.est.length]);
@@ -6246,55 +6243,7 @@ function BayStageScene({ w, h, depth, cfg, plan, hinge, drawer, look, hint, dims
     return out;
   }, [drawer, n, fh, plan.yLo, plan.openL, plan.openR, cfg.recess, side, keepL]);
   const partFill = (key: string) => (key.startsWith('fil') || key.startsWith('ret') ? BAY_C.filler : BAY_C.part);
-  /* MENTEŞE: kütüphanedeki varsayılan setin tam bindi menteşesi, sahnedeki menteşe modeli (HingeService.hingeMeshSplit). Kapak 90° AÇIK:
-     taban + kol yan panelde kapalı konumunda durur, tas + flanş açık kapakla döner; aradaki bağlantı iki ince bağ kolu. Pay yetmiyorsa
-     menteşenin önü kırmızı bölge. Kütüphanede menteşe yoksa eski kutu. */
-  const { hinges, hingeSets } = useStoreFields('hinges', 'hingeSets');
-  const hg = useMemo(() => {
-    const id = defaultHingeSet({ hingeSets })?.byKind.full;
-    return hinges.find(x => x.id === id) ?? hinges.find(x => x.kind === 'full') ?? null;
-  }, [hinges, hingeSets]);
-  const hingeKit = useMemo(() => {
-    if (!hg) return null;
-    const rep = hingeRep(hg), xf = rep.ctx.F[0], z0 = rep.ctx.F[1], ce = hg.cupEdge, split = hingeMeshSplit(hg, rep.ctx);
-    return { xf, z0, ce, split, dd: Math.max(3, hg.cupDepth - 3) };
-  }, [hg]);
-  const HM: Record<HingeTone, 'nickel' | 'satin' | 'zinc' | 'damper'> = { metal: 'nickel', dark: 'satin', screw: 'zinc', soft: 'damper' };
-  const meshOf = (m: HingeMesh, mat: THREE.Matrix4, k: string) => (
-    <group key={k} matrix={mat} matrixAutoUpdate={false}>
-      {(['metal', 'dark', 'screw', 'soft'] as const).map(tone => m[tone] && <mesh key={tone} geometry={m[tone]!} raycast={noRay}><MetalMat kind={HM[tone]} side={THREE.DoubleSide} /></mesh>)}
-    </group>
-  );
-  const link = (a: Vec3, b: Vec3, k: string) => {
-    const va = new THREE.Vector3(...a), vb = new THREE.Vector3(...b), len = va.distanceTo(vb);
-    const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(1, 0, 0), vb.clone().sub(va).normalize());
-    return <mesh key={k} position={[(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2]} quaternion={q} raycast={noRay}><boxGeometry args={[len, 2, 6]} /><MetalMat kind="nickel" /></mesh>;
-  };
-  const hingeBox = (left: boolean, y: number, bad: boolean, k: string) => {
-    const zone = bad ? slab(`${k}-bad`, [left ? 0 : w - BAY_HINGE, y - 34, Z(70)], [left ? BAY_HINGE : w, y + 34, 0], '#fca5a5', BAY_C.bad, 0.3) : null;
-    if (!hingeKit) {
-      const x0 = left ? 0 : w - 13, x1 = left ? 13 : w;
-      return <React.Fragment key={k}>{slab(k, [x0, y - 22, Z(62)], [x1, y + 22, Z(6)], bad ? '#fecaca' : BAY_C.hinge, bad ? BAY_C.bad : '#5f6872')}{zone}</React.Fragment>;
-    }
-    const { xf, z0, ce, split, dd } = hingeKit, sx = left ? 1 : -1, X0 = left ? 0 : w;
-    // gövde yarısı: menteşe çerçevesi X (menteşe kenarına) → dışa (−x solda), Z (dolabın içine) → −z; tas merkezi (X=0, Z=0) kapağın kapalı iç yüzünde
-    const body = new THREE.Matrix4().makeBasis(new THREE.Vector3(-sx, 0, 0), new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, 0, -1)).setPosition(X0 + sx * xf, y, z0);
-    // kapak yarısı (90° açık): X → −z (menteşe kenarı dolaba doğru), Z → açıklığa doğru (+x solda); kapağın iç yüzü x = 2
-    const door = new THREE.Matrix4().makeBasis(new THREE.Vector3(0, 0, -1), new THREE.Vector3(0, 1, 0), new THREE.Vector3(sx, 0, 0)).setPosition(X0 + sx * 2, y, 4 + ce);
-    const tip: Vec3 = [X0 + sx * (xf - 2), y, z0 + dd * 0.5], cup: Vec3 = [X0 + sx * -2, y, 4 + ce];
-    return (
-      <React.Fragment key={k}>
-        {meshOf(split.body, body, `${k}-b`)}{meshOf(split.door, door, `${k}-d`)}
-        {link([tip[0], y - 5, tip[2]], [cup[0], y - 5, cup[2]], `${k}-l1`)}{link([tip[0], y + 5, tip[2]], [cup[0], y + 5, cup[2]], `${k}-l2`)}
-        {zone}
-      </React.Fragment>
-    );
-  };
-  const doorAt = (left: boolean) => {
-    // 90° açık kapak (menteşe yanında): kalınlığı enine, boyu öne doğru (yalnız ön kısmı çizilir)
-    const len = Math.min(260, w * 0.55), x0 = left ? -T + 2 : w - 2, x1 = left ? 2 : w + T - 2;
-    return slab(`door-${left ? 'L' : 'R'}`, [x0, 4, 4], [x1, h - 4, 4 + len], BAY_C.door, BAY_C.door, 0.2);
-  };
+
   return (
     <>
       <ambientLight intensity={1.55} />
@@ -6307,10 +6256,6 @@ function BayStageScene({ w, h, depth, cfg, plan, hinge, drawer, look, hint, dims
       {slab('cabR', [w, -T, Z(depth)], [w + T, h + T, 0], RS.cab, RS.cabLine, see && keepL ? 0.16 : 1)}
       {slab('cabB', [0, -T, Z(depth)], [w, 0, 0], RS.cab, RS.cabLine)}
       {slab('cabBack', [-T, -T, Z(depth + 8)], [w + T, h + T, Z(depth)], RS.cabBack, '#cfc6b8')}
-      {/* menteşe yanı: açık kapak + menteşeler (pay yetmiyorsa kırmızı) */}
-      {hl && doorAt(true)}{hr && doorAt(false)}
-      {hl && (!side || keepL) && [110, h - 110].map((y, i) => hingeBox(true, y, badL, `hL${i}`))}
-      {hr && (!side || !keepL) && [110, h - 110].map((y, i) => hingeBox(false, y, badR, `hR${i}`))}
       {/* bölmenin parçaları */}
       {plan.parts.map(q => slab(q.key, [q.x0, q.y0, Z(q.z1)], [q.x1, q.y1, Z(q.z0)], partFill(q.key), BAY_C.partLine))}
       {/* çekmece önleri + kasalar */}
@@ -6335,9 +6280,6 @@ function BayStageScene({ w, h, depth, cfg, plan, hinge, drawer, look, hint, dims
       {dims.map(d => <BayDimLine key={d.key} d={d} on={hint === d.key} />)}
       <BayDimProbe dims={dims} onMove={onAnchors} />
       {/* parça adları (ölçülerin üstüne binmesin diye parçanın ön kenarında, orta yükseklikte) */}
-      {(hl || hr) && see && <StageTag at={[hl ? -T / 2 : w + T / 2, h * 0.5, 70]} text="door · open" color={BAY_C.door} />}
-      {(hl || hr) && side && <StageTag at={[cutX, h * 0.5, 40]} text="door · open" color={BAY_C.door} />}
-      {(badL || badR) && <StageTag at={[badL ? 30 : w - 30, h - 60, Z(40)]} text={`hinge needs ${BAY_HINGE}`} color={BAY_C.bad} />}
       {look !== 'side' && (cab ? <StageTag at={[(plan.openL + plan.openR) / 2, plan.yHi + 16, Z(cfg.recess)]} text="extra cabinet" color={BAY_C.partLine} />
         : plan.parts.filter(q => q.key.startsWith('up-')).map(q => <StageTag key={`t-${q.key}`} at={[(q.x0 + q.x1) / 2, h * 0.35, Z(q.z0) + 4]} text="upright" color={BAY_C.partLine} />))}
     </>

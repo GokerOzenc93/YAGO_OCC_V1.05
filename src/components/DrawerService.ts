@@ -7,7 +7,7 @@ import {
   DRAWER_NOTCH_DEFAULT, childPanelsOf, panelOfVf, railBoxType,
   requestRebuild, sceneSwap, shapeById, useAppStore,
   type BayDraft, type BayDrawerPlan, type CavityPick, type CornerKey, type DoorPick, type DrawerBayConfig, type GapSpec, type JoinPass, type PanelTypeId, type QuickBodyConfig, type QuickBodyRails,
-  type RailSpec, BAY_DEFAULTS, DEFAULT_QUICK_BODY, rememberBay,
+  type RailSpec, type BayFillerShape, BAY_DEFAULTS, DEFAULT_QUICK_BODY, rememberBay,
 } from '../store';
 import { type ExtrudeStep, type Vec3, applyShapeChanges, dominantAxisLabel, genId, getFacesAndGroups, getShapeMatrix, localBboxOf, rebuildBodySolid } from './Geometry';
 import {
@@ -3101,6 +3101,13 @@ const BAY_DRAWER = (p: Partial<BayDrawerPlan> | null | undefined): BayDrawerPlan
 /** Boşluk o yanda mı (önden bakışa göre) · o yanın etkin boşluğu (yoksa 0). */
 export const baySideOn = (c: Pick<DrawerBayConfig, 'sides'>, left: boolean): boolean => c.sides === 'both' || c.sides === (left ? 'left' : 'right');
 export const bayGap = (c: Pick<DrawerBayConfig, 'sides' | 'gapL' | 'gapR'>, left: boolean): number => (baySideOn(c, left) ? (left ? c.gapL : c.gapR) : 0);
+const BAY_FILL = (v: unknown, r: Partial<DrawerBayConfig>): BayFillerShape => {
+  if (v === 'none' || v === 'flat' || v === 'L') return v;
+  const old = r as { filler?: string; fillerShape?: string };
+  return old.filler === 'none' ? 'none' : old.fillerShape === 'L' ? 'L' : 'flat';
+};
+/** O yanın kapaması (yalnız boşluklu yanda; yoksa 'none'). */
+export const bayFill = (c: Pick<DrawerBayConfig, 'sides' | 'fillerL' | 'fillerR'>, left: boolean): BayFillerShape => (baySideOn(c, left) ? (left ? c.fillerL : c.fillerR) : 'none');
 export function normalizeBay(c: Partial<DrawerBayConfig> | null | undefined): DrawerBayConfig {
   const r = c ?? {}, d = BAY_DEFAULTS, old = r as { cabTop?: unknown; cabBottom?: unknown; gap?: number };
   const J = (k: CornerKey): JoinPass => (r.joins?.[k] === 'horiz' ? 'horiz' : 'side');
@@ -3111,7 +3118,8 @@ export function normalizeBay(c: Partial<DrawerBayConfig> | null | undefined): Dr
       : (r.mode as string) === 'right' ? 'right' : (r.mode as string) === 'both' || r.mode === 'cabinet' ? 'both' : 'left',
     recess: BAY_NUM(r.recess, d.recess, 0, 300), gapL: BAY_NUM(r.gapL ?? old.gap, d.gapL, 0, 400), gapR: BAY_NUM(r.gapR ?? old.gap, d.gapR, 0, 400), backShort: BAY_NUM(r.backShort, d.backShort, 0, 600), thickness: BAY_NUM(r.thickness, d.thickness, 8, 40),
     // ilave kabinde önden kapama yok: önler kabinin içine gömülüdür, kapama arada durur
-    filler: r.filler === 'none' ? 'none' : r.filler === 'front' && r.mode !== 'cabinet' ? 'front' : 'between', fillerShape: r.fillerShape === 'L' ? 'L' : 'flat',
+    // eski kayıt: filler 'none' = iki yan kapamasız · fillerShape iki yana birden
+    filler: r.filler === 'front' && r.mode !== 'cabinet' ? 'front' : 'between', fillerL: BAY_FILL(r.fillerL, r), fillerR: BAY_FILL(r.fillerR, r),
     fillerRecess: BAY_NUM(r.fillerRecess, d.fillerRecess, 0, 300), fillerReturn: BAY_NUM(r.fillerReturn, d.fillerReturn, 20, 500), fillerReturnAt: r.fillerReturnAt === 'upright' ? 'upright' : 'side',
     top: BAY_FACE(r.top, old.cabTop, d.top), bottom: BAY_FACE(r.bottom, old.cabBottom, d.bottom), joins: { tl: J('tl'), tr: J('tr'), bl: J('bl'), br: J('br') },
     gapTop: BAY_NUM(r.gapTop, d.gapTop, 0, 600), gapBottom: BAY_NUM(r.gapBottom, d.gapBottom, 0, 600),
@@ -3218,7 +3226,9 @@ export interface BayPlan {
   edge: { l: string | null; r: string | null; b: string | null; t: string | null };
 }
 export function bayPlan(config: DrawerBayConfig, w: number, h: number, depth: number): BayPlan {
-  const c = normalizeBay(config), t = c.thickness, cab = c.mode === 'cabinet', ff = c.filler === 'front', zu = c.recess + (ff ? t : 0);
+  const c = normalizeBay(config), t = c.thickness, cab = c.mode === 'cabinet';
+  /** o yanda önden (önlerle aynı hizada) kapama var mı · o yandaki dikmenin önü */
+  const ffOf = (left: boolean) => c.filler === 'front' && bayFill(c, left) !== 'none', zuOf = (left: boolean) => c.recess + (ffOf(left) ? t : 0);
   const Gs = (left: boolean) => bayGap(c, left), back = cab ? c.backShort : 0;
   const has = (left: boolean) => baySideOn(c, left), cabinet = cab ? bayCabinetParts(c, w, h, depth) : null;
   const parts: BayCabPart[] = cabinet ? [...cabinet.parts] : [], bounds: string[] = cabinet ? [...cabinet.bounds] : [];
@@ -3229,24 +3239,24 @@ export function bayPlan(config: DrawerBayConfig, w: number, h: number, depth: nu
     if (!has(left) && !cab) continue;
     const S = left ? 'L' : 'R';
     const G = Gs(left);
-    if (!cab) parts.push({ key: `up-${S}`, name: 'Inner upright', type: 'bayUpright', orient: 'side', ...X(left, G, G + t), y0: 0, y1: h, z0: zu, z1: depth });
-    const lim = cab ? (left ? 'left' : 'right') : ff ? `fil-${S}` : `up-${S}`;
+    if (!cab) parts.push({ key: `up-${S}`, name: 'Inner upright', type: 'bayUpright', orient: 'side', ...X(left, G, G + t), y0: 0, y1: h, z0: zuOf(left), z1: depth });
+    const lim = cab ? (left ? 'left' : 'right') : ffOf(left) ? `fil-${S}` : `up-${S}`;
     if (left) edge.l = lim; else edge.r = lim;
     if (!cab) bounds.push(lim);
   }
   if (cabinet) { edge.b = cabinet.bounds.find(k => k.startsWith('bottom')) ?? null; edge.t = cabinet.bounds.find(k => k.startsWith('top')) ?? null; }
   // kapama + L dönüşü (yan panel ↔ dikme / ilave kabin arasındaki boşlukta)
-  if (c.filler !== 'none') for (const left of [true, false]) {
-    if (!has(left)) continue;
+  for (const left of [true, false]) {
+    const shape = bayFill(c, left); if (shape === 'none') continue;
     const S = left ? 'L' : 'R', G = Gs(left);
-    let behind = zu;
-    if (ff) parts.push({ key: `fil-${S}`, name: 'Filler', type: 'bayFiller', orient: 'cross', ...X(left, 0, G + t), y0: 0, y1: h, z0: c.recess, z1: c.recess + t, fix: { axis: 'x', hold: left ? 'min' : 'max', value: G + t } });
+    let behind = zuOf(left);
+    if (ffOf(left)) parts.push({ key: `fil-${S}`, name: 'Filler', type: 'bayFiller', orient: 'cross', ...X(left, 0, G + t), y0: 0, y1: h, z0: c.recess, z1: c.recess + t, fix: { axis: 'x', hold: left ? 'min' : 'max', value: G + t } });
     else if (G >= 6) {
       const z0 = c.recess + c.fillerRecess;
       parts.push({ key: `fil-${S}`, name: 'Filler', type: 'bayFiller', orient: 'cross', ...X(left, 0, G), y0: 0, y1: h, z0, z1: z0 + t });
       behind = z0 + t;
     }
-    if (c.fillerShape === 'L' && G >= t + 2) {
+    if (shape === 'L' && G >= t + 2) {
       const a = c.fillerReturnAt === 'upright' ? G - t : 0, len = Math.max(20, Math.min(c.fillerReturn, depth - back - behind));
       parts.push({ key: `ret-${S}`, name: 'Filler return', type: 'bayFillerReturn', orient: 'side', ...X(left, a, a + t), y0: 0, y1: h, z0: behind, z1: behind + len, fix: { axis: 'z', hold: 'min', value: len } });
     }
@@ -3286,7 +3296,7 @@ export function bayLayout(pick: Pick<CavityPick, 'arrow' | 'bbox'>, config: Draw
   const sides: Array<'min' | 'max'> = (['min', 'max'] as const).filter(x => on(x === 'min'));
   const gMin = bayGap(c, leftMin), gMax = bayGap(c, !leftMin);
   const openMin = V.min[u] + (sides.includes('min') ? gMin + t : 0), openMax = V.max[u] - (sides.includes('max') ? gMax + t : 0);
-  const F = front > 0 ? V.max[d] : V.min[d], zf = F - front * c.recess, zu = zf - front * (c.filler === 'front' ? t : 0), cab = c.mode === 'cabinet';
+  const F = front > 0 ? V.max[d] : V.min[d], zf = F - front * c.recess, zu = zf - front * (c.filler === 'front' && (bayFill(c, true) !== 'none' || bayFill(c, false) !== 'none') ? t : 0), cab = c.mode === 'cabinet';
   const depthAll = Math.abs(V.max[d] - V.min[d]), W = V.max[u] - V.min[u], H = V.max[1] - V.min[1];
   const cabinet = cab ? bayCabinetParts(c, W, H, depthAll) : null, plan = bayPlan(c, W, H, depthAll);
   const y0 = V.min[1] + plan.yLo, y1 = V.min[1] + plan.yHi;

@@ -212,8 +212,12 @@ export type BayMode = 'upright' | 'cabinet';
 /** BOŞLUK HANGİ YANDA (önden bakışa göre; Goker, 14 Ara 2026 — menteşe payından ayrı, esnek): sol · sağ · iki yan · yok. Dikmede dikme yalnız
  *  boşluklu yanda durur; ilave kabinde kabinin yanı boşluksuz yanda dolabın yanına yaslanır. */
 export type BaySides = 'left' | 'right' | 'both' | 'none';
-/** none = kapama yok · between = dikme ile yan panelin ARASINA girer · front = önden, çekmece önleriyle AYNI HİZADA (dikmenin kenarını da örter). */
-export type BayFillerPlace = 'none' | 'between' | 'front';
+/** KAPAMANIN YERİ (kapamalı yanların hepsinde): between = dikme ile yan panelin ARASINA girer · front = önden, çekmece önleriyle AYNI HİZADA
+ *  (dikmenin kenarını da örter). */
+export type BayFillerPlace = 'between' | 'front';
+/** O YANIN KAPAMASI (Goker, 14 Ara 2026: "bir yer kapamasız, sadece boşluk olabilir · sağ L sol düz olabilir"): none = yalnız boşluk ·
+ *  flat = düz kapama · L = düz kapama + dönüş. Her yan ayrı seçilir (yalnız boşluklu yanlarda). */
+export type BayFillerShape = 'none' | 'flat' | 'L';
 /** Sihirbazda girilen ÇEKMECE AYARI (kurulumda bütün çekmecelere uygulanır; sonradan çekmece panelinden tek tek değişir):
  *  ray · kasa · rayın altındaki boşluk (A) · kasa yüksekliği (boş = kasanın kendi / rayın sabit yüksekliği) · en uzun ray boyu (boş = en uzun). */
 export interface BayDrawerPlan { railId: string | null; boxId: string | null; gap: number; boxHeight: number | null; maxLength: number | null }
@@ -223,7 +227,7 @@ export interface DrawerBayConfig {
   /** SOL / SAĞ boşluk (önden bakışa göre): yan panel ↔ dikme / ilave kabin (menteşe payı) — iki yan ayrı girilir · ilave kabin arkadan bu
    *  kadar kısa (ARKADAN boşluk; dikmede okunmaz — dikme arkaya kadar gider) · panel kalınlığı (dikme / kapama / kabin; arayüzde değişmez) */
   gapL: number; gapR: number; backShort: number; thickness: number;
-  filler: BayFillerPlace; /** flat = düz · L = düz parça + dönüş */ fillerShape: 'flat' | 'L';
+  filler: BayFillerPlace; /** SOL / SAĞ yanın kapaması (önden bakışa göre) */ fillerL: BayFillerShape; fillerR: BayFillerShape;
   /** kapama, çekmece önlerinin hizasından bu kadar geride (yalnız 'between') · L dönüşünün derinliği */ fillerRecess: number; fillerReturn: number;
   /** L'NİN YÖNÜ: dönüş parçası 'side' = dolabın yan paneline yaslı (dikmeden uzak yan) · 'upright' = DİKMEYE yaslı (çekmece dikmesine doğru). */
   fillerReturnAt: 'side' | 'upright';
@@ -236,7 +240,7 @@ export interface DrawerBayConfig {
 }
 /** Başlangıç ayarı: 110° menteşede sektörde bırakılan pay ≈ 25 mm (ara parça); dikme 18 + 32 boşluk = 50 mm, önler 40 mm geride. */
 export const BAY_DEFAULTS: DrawerBayConfig = {
-  mode: 'upright', sides: 'left', recess: 40, gapL: 32, gapR: 32, backShort: 0, thickness: 18, filler: 'between', fillerShape: 'flat', fillerRecess: 0, fillerReturn: 60, fillerReturnAt: 'side',
+  mode: 'upright', sides: 'left', recess: 40, gapL: 32, gapR: 32, backShort: 0, thickness: 18, filler: 'between', fillerL: 'flat', fillerR: 'flat', fillerRecess: 0, fillerReturn: 60, fillerReturnAt: 'side',
   top: { panel: true, front: { kind: 'none', size: 100, setback: 0 }, rear: { kind: 'none', size: 100, setback: 0 }, backRel: 'groove' },
   bottom: { panel: true, front: { kind: 'none', size: 100, setback: 0 }, rear: { kind: 'none', size: 100, setback: 0 }, backRel: 'groove' },
   joins: { tl: 'side', tr: 'side', bl: 'side', br: 'side' },
