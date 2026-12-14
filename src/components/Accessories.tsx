@@ -6349,9 +6349,9 @@ function BayValueBox({ d, on, onHover, onCommit }: { d: BayDim; on: boolean; onH
 /** İÇ ÇEKMECE SAHNESİ: [ölçü sütunu] [tuval: Front · Side · 3D + yön küpü] [ölçü sütunu]. Kutular ölçünün ekrandaki yüksekliğine göre sıralanır,
  *  üst üste binmez; her kutudan ölçüsüne ince bir çizgi gider (üzerine gelince ikisi birlikte turuncu). */
 const BAY_COL = 118, BAY_BOX_H = 26, BAY_BOX_GAP = 6;
-/** Kamera kilitli (Goker, 14 Ara 2026: "pan yapamayayım, bir yere kadar uzaklaştırabileyim, sol tıkla çeviremeyeyim, temsili küp tam
- *  fokuslansın, maksimum oranda sığsın"): kaydırma / döndürme yok — bakış Front · Side · 3D ve yön küpüyle; dolap + görünen ölçü çizgileri
- *  ekrana TAM sığar (üstte bakış düğmeleri, altta kip yazısı payı); tekerlek en çok 1.5 kat uzaklaştırır. */
+/** Kamera (Goker, 14 Ara 2026: "pan yapamayayım, bir yere kadar uzaklaştırabileyim, temsili küp tam fokuslansın, maksimum oranda sığsın" ·
+ *  akşam: "kamerayı döndüremiyorum"): kaydırma YOK, sol sürükle döndürür; dolap + görünen ölçü çizgileri ekrana TAM sığar (üstte bakış
+ *  düğmeleri, altta kip yazısı payı); tekerlek en çok 1.5 kat uzaklaştırır. */
 const BAY_FIT: StageFit = { inset: { t: 42, b: 30, l: 10, r: 10 }, zoom: [0.3, 1.5] };
 export function BayStage(props: BayStageProps) {
   const { w, h, depth, plan } = props;
@@ -6396,7 +6396,8 @@ export function BayStage(props: BayStageProps) {
         <Canvas flat dpr={[1, 2]} camera={{ position: [w, h, depth * 1.6], fov: STAGE_FOV, near: 1, far: 60000 }} gl={{ antialias: true, alpha: true }} style={{ touchAction: 'none' }}>
           <StageRig api={rig} view={view} viewKey={viewKey} R={Math.max(400, w, h, depth)} onOrtho={setOrtho} fit={BAY_FIT} />
           <BayStageScene {...props} look={look} hint={hint} dims={dims} onAnchors={setAnchors} />
-          <OrbitControls makeDefault enableRotate={false} enablePan={false} enableDamping={false} />
+          <OrbitControls makeDefault enablePan={false} enableDamping={false} rotateSpeed={0.6}
+            mouseButtons={{ LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.ROTATE }} />
           <GizmoHelper alignment="bottom-right" margin={[52, 56]}>
             <group scale={26}><ViewCube onSnap={dir => rig.current?.snap(dir)} /></group>
           </GizmoHelper>
@@ -6405,12 +6406,12 @@ export function BayStage(props: BayStageProps) {
           <div className="flex items-center p-[2px] rounded-[8px] bg-white/95 ring-1 ring-[#ddd6cc] shadow-[0_1px_3px_rgba(40,30,20,0.08)]" data-stage-looks>
             {([['front', 'Front'], ['side', 'Side'], ['3d', '3D']] as const).map(([k, label]) => (
               <button key={k} type="button" data-bay-look={k} aria-pressed={look === k} onClick={e => { stop(e); setLook(k); setN(x => x + 1); }}
-                title={k === 'front' ? 'Seen from the front — orthographic' : k === 'side' ? 'Cut through the middle of the drawers, seen from the side' : 'Seen at an angle in 3D'}
+                title={k === 'front' ? 'Seen from the front — orthographic' : k === 'side' ? 'Cut through the middle of the drawers, seen from the side' : 'Turn it in 3D — drag with the left button'}
                 className={`${BTN} ${look === k ? 'bg-[#ffeddf] text-[#c2410c] ring-[1.5px] ring-[#ef8f50] font-semibold' : 'text-stone-600 hover:bg-[#f1ede6] hover:text-stone-900'}`}>{label}</button>
             ))}
           </div>
         </div>
-        <div className="absolute left-2 bottom-2 flex items-center" style={HUD} title="Wheel to zoom · Front / Side / 3D or the cube to turn the view · click a size box to type it">
+        <div className="absolute left-2 bottom-2 flex items-center" style={HUD} title="Drag to turn · wheel to zoom · click a size box to type it">
           <span className="h-[18px] px-1.5 rounded-full bg-white/90 ring-1 ring-[#e3ddd4] font-semibold text-stone-500 flex items-center">{ortho ? 'Orthographic' : 'Perspective'}</span>
         </div>
       </div>

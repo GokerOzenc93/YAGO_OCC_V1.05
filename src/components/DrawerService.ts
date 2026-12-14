@@ -1962,6 +1962,15 @@ export function drawerFrontBlock(fronts: DrawerFrontInfo[], key: string): string
 /** Son yerleştirmede kullanılan ayar (tarayıcıda saklanır): yeni çekmece bununla başlar — aynı ray / kasa tekrar tekrar seçilmesin. */
 const FIT_LAST_KEY = 'yago.drawerFit.last';
 function fitLast(): Partial<DrawerPlan> { try { return JSON.parse(localStorage.getItem(FIT_LAST_KEY) || '{}') as Partial<DrawerPlan>; } catch { return {}; } }
+/** NORMAL ÇEKMECENİN başlangıç rayı / kasası: ray yıldızlı → son kullanılan → ilk; GİZLİ (kiler) ray ve KİLER kasası hiçbir zaman ilk gelmez
+ *  (Goker, 14 Ara 2026: "inner drawers default kiler gizli çekmecesi yerleştiriyor — default çekmece at"). Gizli çekmece rayını innerRailFor'dan alır. */
+export function drawerStartPick(st = useAppStore.getState()): { rail: DrawerRail | null; box: DrawerBox | null; last: Partial<DrawerPlan> } {
+  const last = fitLast(), normal = (r?: DrawerRail | null) => (r && !railIsInner(r) ? r : null);
+  const rail = normal(defaultDrawerRail(st)) ?? normal(st.drawerRails.find(r => r.id === last.railId)) ?? st.drawerRails.find(r => !railIsInner(r)) ?? st.drawerRails[0] ?? null;
+  const pool = rail ? st.drawerBoxes.filter(b => b.config.type === railBoxType(rail.type)) : [];
+  const box = pool.find(b => b.id === last.boxId && b.config.kind !== 'pantry') ?? pool.find(b => b.config.kind === 'standard') ?? pool.find(b => b.config.kind !== 'pantry') ?? pool[0] ?? null;
+  return { rail, box, last };
+}
 function rememberFit(p: DrawerPlan): void {
   try { localStorage.setItem(FIT_LAST_KEY, JSON.stringify({ railId: p.railId, boxId: p.boxId, maxLength: p.maxLength })); } catch { /* saklanamadı: önemsiz */ }
 }
@@ -1979,11 +1988,8 @@ const planDirty = (f: DrawerFrontInfo, p: DrawerPlan, st = useAppStore.getState(
 };
 /** Paneli aç (çekmece kapağının rozetine ilk tık — `pickDrawerFront` çağırır). Yeni çekmece son kullanılan (yoksa ilk) ray + aynı tipte kasayla başlar. */
 function beginDrawerFit(shapeId: string, groupId: string, label?: string): void {
-  // Ray: yıldızlı (çekmeceyle gelen) → son kullanılan → ilk. Kasa: son kullanılan (aynı tipte) → o tipin ilki.
-  const st = useAppStore.getState(), last = fitLast();
-  const rail = defaultDrawerRail(st) ?? st.drawerRails.find(r => r.id === last.railId) ?? st.drawerRails[0] ?? null;
-  const bt = rail ? railBoxType(rail.type) : 'wood';
-  const box = rail ? st.drawerBoxes.find(b => b.id === last.boxId && b.config.type === bt) ?? st.drawerBoxes.find(b => b.config.type === bt) ?? null : null;
+  // Ray: yıldızlı (çekmeceyle gelen) → son kullanılan → ilk; kasa: son kullanılan (aynı tipte) → o tipin standardı — gizli ray / kiler kasası değil.
+  const st = useAppStore.getState(), { rail, box, last } = drawerStartPick(st);
   st.setDrawerFit({
     shapeId, groupId, label, picks: [], last: null, plans: {},
     defaults: {
@@ -2982,7 +2988,8 @@ export async function placeDrawers(): Promise<{ placed: number; errors: string[]
         let ok = false;
         try { ok = !!(await settleUnitBody(useAppStore.getState().drawerUnits.find(u => u.id === unit.id) ?? unit, solve, rail, box)); }
         catch (e) { console.warn('[YAGO][ÇEKMECE] yerleştirme hatası:', e); }
-        if (ok) { placed++; done.push(front.leafId); rememberFit(plan); }
+        // gizli (kiler) çekmece "son kullanılan" olarak saklanmaz — yoksa sonraki normal çekmece de kiler rayı / kasasıyla başlıyordu
+        if (ok) { placed++; done.push(front.leafId); if (!front.inner && !railIsInner(rail) && box.config.kind !== 'pantry') rememberFit(plan); }
         else { errors.push(`${front.label}: the drawer box could not be built`); await removeDrawerUnit(unit.id, false); dropped = true; }
       }
       if (holes) await holes;
@@ -3192,8 +3199,7 @@ export function bayDrawerOf(c: Pick<DrawerBayConfig, 'drawer'>, st = useAppStore
 }
 /** Sihirbazın BAŞLANGIÇ çekmece ayarı: çekmece panelindeki kuralla aynı (yıldızlı ray → son kullanılan → ilk; kasa aynı tipte son kullanılan → ilk). */
 export function bayDrawerDefault(st = useAppStore.getState()): BayDrawerPlan {
-  const last = fitLast(), rail = defaultDrawerRail(st) ?? st.drawerRails.find(r => r.id === last.railId) ?? st.drawerRails[0] ?? null, bt = rail ? railBoxType(rail.type) : 'wood';
-  const box = rail ? st.drawerBoxes.find(b => b.id === last.boxId && b.config.type === bt) ?? st.drawerBoxes.find(b => b.config.type === bt) ?? null : null;
+  const { rail, box } = drawerStartPick(st);
   return { railId: rail?.id ?? null, boxId: box?.id ?? null, gap: DRAWER_CLEAR, boxHeight: null, maxLength: null };
 }
 /** ÖNİZLEME TAHMİNİ (sihirbazın yan görünüşü): seçilen rayla gelecek ray boyu ve kasa ölçüsü — çözücünün kuralıyla (en uzun sığan boy; ray +

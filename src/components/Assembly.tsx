@@ -37,7 +37,7 @@ import {
 } from './DoorService';
 import {
   bayDraftOf, bayFill, baySideOn, bayFrameOf, bayLayout, drawerFrontsOf, hostLeafOf, normalizeBay, pickDrawerFront, placeDrawerBay, searchFold, solveDrawerFit, solveDrawerUnit,
-  bayCarcass, bayDrawerDefault, bayDrawerEstimate, bayDrawerOf, bayPartRows, drawerSamplesNeeded, ensureDrawerSamples, railFixedBoxH, bayGap, RAIL_TYPE_LABEL as DRAWER_RAIL_LABEL, removeDrawerBay,
+  bayCarcass, bayDrawerDefault, bayDrawerEstimate, railIsInner, bayDrawerOf, bayPartRows, drawerSamplesNeeded, ensureDrawerSamples, railFixedBoxH, bayGap, RAIL_TYPE_LABEL as DRAWER_RAIL_LABEL, removeDrawerBay,
 } from './DrawerService';
 import { doorHingeMarks } from './HingeService';
 import {
@@ -3197,9 +3197,13 @@ export function BayWizard({ draft, Stage }: { draft: BayDraft; Stage?: BayStageC
   }, [draft, hinge]);
   // Çekmece: kütüphane boşsa örnek ray / kasa eklenir (çekmece panelindeki gibi); ayar henüz seçilmemişse ya da rayı silinmişse başlangıç ayarı gelir.
   useEffect(() => { if (drawerSamplesNeeded()) void ensureDrawerSamples(); }, [drawerRails.length, drawerBoxes.length]);
+  // İÇ ÇEKMECE = hacmin içine, kapağın arkasına yerleşen NORMAL çekmece (Goker, 14 Ara 2026) — gizli (kiler) ray / kiler kasası değil: yeni
+  // taslak öyle bir ayarla başladıysa (eski kayıt, son kullanılan) normal başlangıca döner; yerleşmiş bölmenin düzenlemesine dokunulmaz.
   useEffect(() => {
-    const cur = useAppStore.getState().bayDraft?.config.drawer, def = bayDrawerDefault();
-    if (def.railId && (cur == null || (cur.railId != null && !drawerRails.some(r => r.id === cur.railId)))) patchDrawer(def, false);
+    const d = useAppStore.getState().bayDraft, cur = d?.config.drawer, def = bayDrawerDefault();
+    const curRail = cur?.railId ? drawerRails.find(r => r.id === cur.railId) : undefined, curBox = cur?.boxId ? drawerBoxes.find(b => b.id === cur.boxId) : undefined;
+    const hidden = !d?.editOf && (railIsInner(curRail) || curBox?.config.kind === 'pantry');
+    if (def.railId && (cur == null || hidden || (cur.railId != null && !curRail))) patchDrawer(def, false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [draft.pick.key, drawerRails.length, drawerBoxes.length]);
   const close = () => useAppStore.getState().setBayDraft(null);
@@ -3231,7 +3235,8 @@ export function BayWizard({ draft, Stage }: { draft: BayDraft; Stage?: BayStageC
   const dp = bayDrawerOf(cfg), rail = dp?.rail ?? null, plan = cfg.drawer, n = Math.max(1, cfg.count);
   const frontH = lay ? (lay.y1 - lay.y0) / n - 4 : 0, est = bayDrawerEstimate(cfg, depth, frontH);
   const railPick = plan?.railId ? drawerRails.find(r => r.id === plan.railId) ?? null : null;
-  const boxes = railPick ? drawerBoxes.filter(x => x.config.type === railBoxType(railPick.type)) : [];
+  const boxes = railPick ? drawerBoxes.filter(x => x.config.type === railBoxType(railPick.type) && (x.config.kind !== 'pantry' || x.id === plan?.boxId)) : [];
+  const railList = drawerRails.filter(r => !railIsInner(r) || r.id === plan?.railId);   // gizli raylar listede yok (seçili eski kayıt hariç)
   const fixedH = rail ? railFixedBoxH(rail) : null;
   // SAHNE: 3B sahne kenar çubuğunun SAĞINDA geniş panelde (çekmece paneli gibi); ölçüler sahnenin içinde, rozete tıklanıp yazılır. Dar ekranda
   // (yanında yer yoksa) sahne sihirbazın içinde, en üstte durur.
@@ -3285,8 +3290,8 @@ export function BayWizard({ draft, Stage }: { draft: BayDraft; Stage?: BayStageC
           <div className="flex" style={QB_CELL_ROW} data-bay-drawers>
             <div className="min-w-0 flex flex-1" data-bay-rail>
               <SelectBox label="Rail" className="flex-1" value={railPick?.id ?? ''} title="Drawer rail for every drawer — None: only the fronts are placed, the drawers are added from the card"
-                options={[['', 'None'], ...drawerRails.map(r => [r.id, `${r.isDefault ? '★ ' : ''}${r.name}`] as [string, string])]}
-                onChange={v => { const r = drawerRails.find(x => x.id === v); patchDrawer(r ? { railId: r.id, boxId: drawerBoxes.find(x => x.config.type === railBoxType(r.type))?.id ?? null, maxLength: null, boxHeight: null } : { railId: null, boxId: null }); }} />
+                options={[['', 'None'], ...railList.map(r => [r.id, `${r.isDefault ? '★ ' : ''}${r.name}`] as [string, string])]}
+                onChange={v => { const r = drawerRails.find(x => x.id === v); patchDrawer(r ? { railId: r.id, boxId: (drawerBoxes.find(x => x.config.type === railBoxType(r.type) && x.config.kind === 'standard') ?? drawerBoxes.find(x => x.config.type === railBoxType(r.type) && x.config.kind !== 'pantry'))?.id ?? null, maxLength: null, boxHeight: null } : { railId: null, boxId: null }); }} />
             </div>
           </div>
           {railPick && <div className="px-1 pt-0.5 text-[10.5px] text-stone-400 truncate" data-bay-rail-note title={railNote(railPick)}>{railNote(railPick)}</div>}
@@ -3407,8 +3412,9 @@ function useBayStage(): { left: number; top: number; height: number; width: numb
       const root = document.querySelector('[data-sidebar-root]');
       if (!root) { setL(null); return; }
       const r = root.getBoundingClientRect(), headH = root.querySelector('[data-sidebar-head]')?.getBoundingClientRect().height ?? 40;
-      // geniş sahne (Goker, 14 Ara 2026: "sahneyi biraz daha genişlet"): en çok 880 px (önce 640), ana görünüşten bir şerit görünür kalsın
-      const width = Math.round(Math.min(880, window.innerWidth - r.right - 120));
+      // EN DAR SAHNE (Goker, 14 Ara 2026 akşam: "çok geniş kalmış, düğmeleri sıkıntıya sokmayacak şekilde en dar"): iki değer sütunu
+      // (2 × 118) + çizim ~300 (üstte Front · Side · 3D, altta Perspective + yön küpü sığar) + iç pay 24 = 560 px; yer daha azsa o kadar.
+      const width = Math.round(Math.min(560, window.innerWidth - r.right - 120));
       const next = width >= 460 ? { left: Math.round(r.right), top: Math.round(r.top), height: Math.round(r.height), width, headH: Math.round(headH) } : null;
       setL(cur => (JSON.stringify(cur) === JSON.stringify(next) ? cur : next));
     };
