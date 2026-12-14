@@ -3467,12 +3467,26 @@ async function buildBay(draft: BayDraft): Promise<BayResult> {
     const own = doorCandidatesAt(parent, d, front, mid, S().shapes.filter(p => !skip.has(String(p.parameters?.panelGroupId ?? '')) && !Object.values(ids).includes(String(p.parameters?.panelGroupId ?? ''))), S().virtualFaces)
       .filter(k => k.inner.u0 <= lay.openMin + 1 && k.inner.u1 >= lay.openMax - 1 && k.inner.v0 <= lay.y0 + 1 && k.inner.v1 >= lay.y1 - 1).sort((a, b) => a.area - b.area)[0];
     const ref = (key: string | null, fallback: DoorPick['depth'] | undefined): DoorPick['depth'] => { const id = vfOf(key); return id ? { vfId: id } : fallback ?? { body: true }; };
+    // ÖNLERİN ALTI / ÜSTÜ = SEÇİLEN HACMİN alt / üst paneli (raf, taban): yüzü hacmin alt / üst düzleminde duran ve açıklığın altını / üstünü
+    // kaplayan panel. Önden geri çekilmiş (hareketli) raf ön düzlemde açıklık kurmaz → `own` tabandan tavana uzanıyor, önler rafın üstüne
+    // de taşıyordu (Goker, 14 Ara 2026). Böyle panel yoksa eski davranış (ön düzlemin açıklığı).
+    const faceRef = (top: boolean): DoorPick['depth'] | undefined => {
+      const y = top ? V.max[1] : V.min[1], dIn = Math.min(V.min[d], V.max[d]), dOut = Math.max(V.min[d], V.max[d]);
+      const hit = childPanelsOf(parent.id, S().shapes).find(p => {
+        const pp = p.parameters as Record<string, unknown> | undefined;
+        if (pp?.doorGroupId || pp?.backGroupId || Object.values(ids).includes(String(pp?.panelGroupId ?? ''))) return false;
+        const b = panelLocalBox(p, parent);
+        return !!b && Math.abs((top ? b.min[1] : b.max[1]) - y) < 1.5 && b.min[u] <= lay.openMin + 1 && b.max[u] >= lay.openMax - 1 && b.max[d] > dIn && b.min[d] < dOut;
+      });
+      const vf = (hit?.parameters as Record<string, unknown> | undefined)?.virtualFaceId;
+      return typeof vf === 'string' ? { vfId: vf } : undefined;
+    };
     const minKey = leftMin ? plan.edge.l : plan.edge.r, maxKey = leftMin ? plan.edge.r : plan.edge.l;
     const rect = { u0: lay.openMin, u1: lay.openMax, v0: lay.y0, v1: lay.y1, front: lay.zf };
     const depthKey = [minKey, maxKey, plan.edge.b, plan.edge.t].find(k => !!vfOf(k)) ?? null;
     const dp: DoorPick = {
       key: `bay:${Date.now()}`, axis: d, side: front, inner: rect, outer: rect, area: (rect.u1 - rect.u0) * (rect.v1 - rect.v0), at: [mid[u], mid[1]],
-      bounds: { uMin: ref(minKey, own?.bounds.uMin), uMax: ref(maxKey, own?.bounds.uMax), vMin: ref(plan.edge.b, own?.bounds.vMin), vMax: ref(plan.edge.t, own?.bounds.vMax) },
+      bounds: { uMin: ref(minKey, own?.bounds.uMin), uMax: ref(maxKey, own?.bounds.uMax), vMin: ref(plan.edge.b, faceRef(false) ?? own?.bounds.vMin), vMax: ref(plan.edge.t, faceRef(true) ?? own?.bounds.vMax) },
       depth: ref(depthKey, own?.depth), depthIndex: 0, depthCount: 1, boundPanelCount: 4,
     };
     const made = createDoorGroupFromPick(shapeId, dp, 'inner', 'Inner drawers');

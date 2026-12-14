@@ -1546,8 +1546,18 @@ export const VolumePickOverlay: React.FC<{ shape: any; allShapes: any[] }> = ({ 
   const pickGeo = useMemo(() => (grid ? pickBoxGeometry(grid.body) : null), [grid]);
   useDisposable(pickGeo);
   const selected = volumePickCandidates[volumePickIndex] || null;
+  // İÇ ÇEKMECE: yalnız DÜZ KUTU hacimler (tıklanan yerin kutusu). Hareketli raf ön / yan payı kadar kısa olduğundan altı ile üstü birleşik bir
+  // "sarmal" bölge olur — dikme için doğru (dikme hareketli raftan geçer), bölme için yanlış: dolabın bütün iç boşluğu seçiliyordu
+  // (Goker, 14 Ara 2026: "rafın alt hacmi seçilmesine rağmen dolabın iç tüm boşluğuna yerleşiyor").
+  const bayPick = useAppStore(s => s.volumePickBay);
   const cycle = usePickCycle<CavityPick>(!!volumePickMode,
-    e => (grid && volumePickMode && e?.ray ? rayCavityCandidates(...localRay(e, worldToLocal), grid, GROUP_PANEL_THICKNESS * 2, volumePickMode) : []),
+    e => {
+      if (!grid || !volumePickMode || !e?.ray) return [];
+      const all = rayCavityCandidates(...localRay(e, worldToLocal), grid, GROUP_PANEL_THICKNESS * 2, volumePickMode);
+      if (!bayPick) return all;
+      const boxes = all.filter(c => c.shape === 'box' && !c.fit);
+      return boxes.length ? boxes : all;
+    },
     setVolumePick, () => { if (selected) confirmVolumePick(shape.id, volumePickMode!, selected); });
   const { hoverPick } = cycle;
   const hoverIsSelected = !!hoverPick && !!selected && hoverPick.key === selected.key;
