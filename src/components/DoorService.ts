@@ -412,6 +412,7 @@ function solveDoorEdges(group: DoorGroup, parent: Shape, shapes: Shape[]): { edg
     P = bodyFront;
     for (const k of ['l', 'r', 'b', 't'] as const) if (edges[k].front != null) edges[k] = { ...edges[k], front: P };
   }
+  if (group.setback) P -= group.side * group.setback;
   return { edges, P, bounds };
 }
 /** Seçme önizlemesi: adayın yerleşime göre dikdörtgeni. */

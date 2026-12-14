@@ -170,6 +170,9 @@ export interface DoorGroup {
   bounds: DoorBounds;
   /** Kapak düzlemi bu sınır panelinin ön yüzündedir. Yoksa outer = en öndeki, inner = en içerdeki sınır panelinin önü. */
   depthRef?: DoorBoundRef;
+  /** GERİ ÇEKME (mm): kapak düzlemi referansın önünden bu kadar İÇERİDE — iç çekmece bölmesinde önleri belirleyen parça yokken (boşluksuz
+   *  bölme) önler menteşeli kapağın arkasında kalsın diye. */
+  setback?: number;
   rect: DoorRect;
   /** Bölme ağacı (kök = tüm kapak alanı − kenar boşlukları). */
   tree: DoorNode;
@@ -204,15 +207,18 @@ export interface DoorGroup {
    Menteşeli kapağın arkasındaki hacme çekmece: ray dolabın yanına değil, menteşe payı kadar içeride duran DİKMEYE (ya da İLAVE KABİNE) bağlanır;
    dikme ile yan panel arasında kalan boşluğu KAPAMA kapatır. Parçalar sıradan dikme / raf gruplarıdır (rolleri Panel rules › Inner drawers);
    çekmece önleri iç kapak grubudur (DoorGroup.bay). */
-/** left / right = menteşe tarafına tek dikme · both = iki yana dikme · cabinet = ilave kabin (iki yan + üst / alt panel). Sol / sağ ÖNDEN bakışa göre. */
-export type BayMode = 'left' | 'right' | 'both' | 'cabinet';
+/** MENTEŞE PAYINI NE VERİR: upright = boşluk olan yana dikme · cabinet = ilave kabin (iki yan + üst / alt). Boşluğun yanı ayrı seçilir (BaySides). */
+export type BayMode = 'upright' | 'cabinet';
+/** BOŞLUK HANGİ YANDA (önden bakışa göre; Goker, 14 Ara 2026 — menteşe payından ayrı, esnek): sol · sağ · iki yan · yok. Dikmede dikme yalnız
+ *  boşluklu yanda durur; ilave kabinde kabinin yanı boşluksuz yanda dolabın yanına yaslanır. */
+export type BaySides = 'left' | 'right' | 'both' | 'none';
 /** none = kapama yok · between = dikme ile yan panelin ARASINA girer · front = önden, çekmece önleriyle AYNI HİZADA (dikmenin kenarını da örter). */
 export type BayFillerPlace = 'none' | 'between' | 'front';
 /** Sihirbazda girilen ÇEKMECE AYARI (kurulumda bütün çekmecelere uygulanır; sonradan çekmece panelinden tek tek değişir):
  *  ray · kasa · rayın altındaki boşluk (A) · kasa yüksekliği (boş = kasanın kendi / rayın sabit yüksekliği) · en uzun ray boyu (boş = en uzun). */
 export interface BayDrawerPlan { railId: string | null; boxId: string | null; gap: number; boxHeight: number | null; maxLength: number | null }
 export interface DrawerBayConfig {
-  mode: BayMode;
+  mode: BayMode; sides: BaySides;
   /** çekmece önleri gövdenin ön kenarından bu kadar GERİDE (menteşeli kapağın arkasında kalan pay) — İLAVE KABİNDE kabinin ÖNDEN boşluğu */ recess: number;
   /** SOL / SAĞ boşluk (önden bakışa göre): yan panel ↔ dikme / ilave kabin (menteşe payı) — iki yan ayrı girilir · ilave kabin arkadan bu
    *  kadar kısa (ARKADAN boşluk; dikmede okunmaz — dikme arkaya kadar gider) · panel kalınlığı (dikme / kapama / kabin; arayüzde değişmez) */
@@ -230,7 +236,7 @@ export interface DrawerBayConfig {
 }
 /** Başlangıç ayarı: 110° menteşede sektörde bırakılan pay ≈ 25 mm (ara parça); dikme 18 + 32 boşluk = 50 mm, önler 40 mm geride. */
 export const BAY_DEFAULTS: DrawerBayConfig = {
-  mode: 'left', recess: 40, gapL: 32, gapR: 32, backShort: 0, thickness: 18, filler: 'between', fillerShape: 'flat', fillerRecess: 0, fillerReturn: 60, fillerReturnAt: 'side',
+  mode: 'upright', sides: 'left', recess: 40, gapL: 32, gapR: 32, backShort: 0, thickness: 18, filler: 'between', fillerShape: 'flat', fillerRecess: 0, fillerReturn: 60, fillerReturnAt: 'side',
   top: { panel: true, front: { kind: 'none', size: 100, setback: 0 }, rear: { kind: 'none', size: 100, setback: 0 }, backRel: 'groove' },
   bottom: { panel: true, front: { kind: 'none', size: 100, setback: 0 }, rear: { kind: 'none', size: 100, setback: 0 }, backRel: 'groove' },
   joins: { tl: 'side', tr: 'side', bl: 'side', br: 'side' },

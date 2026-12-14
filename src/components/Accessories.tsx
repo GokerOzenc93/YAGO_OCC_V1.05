@@ -56,7 +56,7 @@ import {
   railWithType, saveDrawerRail, solveDrawerFit,
   type RailPt, type RailSectionPart, RAIL_METAL_SEAT, RAIL_METAL_SIDE_H, railSeated, RAIL_SHEET, railFixedBoxH, railSideY0, railDoorHoles, railThin, railExtras, railPartSpan, railCarrierX, railHoleOn, railHolesFor, railPartGeometry, railRuleOn, railSection,
   RAIL_TYPES, railDrop, railScrewY, drawerFrontFixNote, drawerFrontFixPoints, setDrawerFrontFix,
-  type BayPlan, type BayDrawerEstimate, BAY_FRONT_T, railProfileNow,
+  type BayPlan, type BayDrawerEstimate, BAY_FRONT_T, railProfileNow, baySideOn, bayGap,
 } from './DrawerService';
 import { MetalMat, SceneDim, ViewCube } from './Scene';
 import { useDraft as useSketch } from './Draft';
@@ -6144,21 +6144,20 @@ export function AccessoriesPanel() {
    hacim 3B olarak — dolabın yanları, altı, arkası; menteşe yanında 90° açık kapak ve menteşeler; dikme / ilave kabin / kapama / L dönüşü (bölmenin
    PLANI: DrawerService.bayPlan); çekmece önleri; seçilen rayın temsili profili ve kasa. Front · Side · 3D bakışları (Side = açıklığın ortasından
    kesit, kapak solda). Ölçüler sahnenin İÇİNDE durur, rozetine tıklanıp yazılır: sol / sağ boşluk, geri çekme, kapamanın geriliği, L dönüşü,
-   ilave kabinde arka / üst / alt boşluk. Boş yandaki kesik dikmeye tık = dikme ekle, dikmeye tık = kaldır.
+   ilave kabinde arka / üst / alt boşluk. Yalnız ATANMIŞ parçalar çizilir (boşluksuz yana hayalet dikme konmaz — kafa karıştırıyordu).
    Sahne koordinatı: x = önden bakışta soldan (0..w) · y = alttan · z = ÖN 0, içeri doğru eksi (ray sahnesiyle aynı: ön +z'ye bakar). */
 export interface BayStageProps {
   /** hacmin eni · yüksekliği · derinliği */ w: number; h: number; depth: number; cfg: DrawerBayConfig; plan: BayPlan;
   /** öndeki kapağın menteşe yanı */ hinge: 'left' | 'right' | 'both' | null;
   /** seçilen ray + gelecek ölçüler (yoksa çekmece çizilmez) */ drawer: { rail: DrawerRail; est: BayDrawerEstimate; gap: number } | null;
-  onPatch: (p: Partial<DrawerBayConfig>) => void; onSide: (left: boolean) => void;
+  onPatch: (p: Partial<DrawerBayConfig>) => void;
 }
 const BAY_C = { part: '#fbd9bd', partLine: '#c2410c', filler: '#fde3cc', front: '#efe5d3', frontLine: '#a8987f', hinge: '#9aa3ad', bad: '#dc2626', door: RL.door } as const;
 const BAY_HINGE = 25;
 type BayLook = 'front' | 'side' | '3d';
-function BayStageScene({ w, h, depth, cfg, plan, hinge, drawer, onPatch, onSide, look, hint, onHint }: BayStageProps & { look: BayLook; hint: string | null; onHint: (k: string | null) => void }) {
-  const gl = useThree(s => s.gl);
+function BayStageScene({ w, h, depth, cfg, plan, hinge, drawer, onPatch, look, hint, onHint }: BayStageProps & { look: BayLook; hint: string | null; onHint: (k: string | null) => void }) {
   const cab = cfg.mode === 'cabinet', t = cfg.thickness, T = 18, ff = cfg.filler === 'front', zu = cfg.recess + (ff ? t : 0);
-  const cutX = (plan.openL + plan.openR) / 2, side = look === 'side', keepL = cfg.mode !== 'right', see = look === '3d';
+  const cutX = (plan.openL + plan.openR) / 2, side = look === 'side', keepL = cfg.sides !== 'right', see = look === '3d';
   /** Side bakışında açıklığın ortasından kesit: kesitin ötesi çizilmez. */
   const clip = (min: Vec3, max: Vec3): [Vec3, Vec3] | null => {
     if (!side) return [min, max];
@@ -6170,9 +6169,10 @@ function BayStageScene({ w, h, depth, cfg, plan, hinge, drawer, onPatch, onSide,
     return <StageSlab key={key} min={c[0]} max={c[1]} color={color} line={line} opacity={opacity} />;
   };
   const Z = (z: number) => -z;   // hacmin önünden içeri → sahne z
-  const has = (left: boolean) => cfg.mode === 'cabinet' || (left ? cfg.mode !== 'right' : cfg.mode !== 'left');
-  const hl = hinge === 'left' || hinge === 'both' || (hinge == null && cfg.mode !== 'right'), hr = hinge === 'right' || hinge === 'both' || (hinge == null && cfg.mode !== 'left');
-  const clearOf = (left: boolean) => (has(left) ? (left ? cfg.gapL : cfg.gapR) + t : 0);
+  /** o yanda boşluk var mı · o yanda parça (dikme / kabin yanı) var mı */
+  const has = (left: boolean) => baySideOn(cfg, left), part = (left: boolean) => cab || has(left);
+  const hl = hinge === 'left' || hinge === 'both' || (hinge == null && cfg.sides !== 'right' && cfg.sides !== 'none'), hr = hinge === 'right' || hinge === 'both' || (hinge == null && (cfg.sides === 'right' || cfg.sides === 'both'));
+  const clearOf = (left: boolean) => (part(left) ? bayGap(cfg, left) + t : 0);
   const badL = hl && clearOf(true) < BAY_HINGE, badR = hr && clearOf(false) < BAY_HINGE;
   // çekmece önleri (plan sınırları arasında, üst üste)
   const n = Math.max(1, cfg.count), fh = (plan.yHi - plan.yLo) / n, fz0 = Z(cfg.recess + BAY_FRONT_T), fz1 = Z(cfg.recess);
@@ -6198,48 +6198,21 @@ function BayStageScene({ w, h, depth, cfg, plan, hinge, drawer, onPatch, onSide,
     const len = Math.min(260, w * 0.55), x0 = left ? -T + 2 : w - 2, x1 = left ? 2 : w + T - 2;
     return slab(`door-${left ? 'L' : 'R'}`, [x0, 4, 4], [x1, h - 4, 4 + len], BAY_C.door, BAY_C.door, 0.2);
   };
-  const ghostSide = (left: boolean) => {
-    if (cab || has(left) || (side && left !== keepL)) return null;
-    const G = left ? cfg.gapL : cfg.gapR, x0 = left ? G : w - G - t, x1 = x0 + t;
-    return (
-      <group key={`add-${left ? 'L' : 'R'}`}>
-        {slab(`addg-${left}`, [x0, 0, Z(depth)], [x1, h, Z(zu)], BAY_C.part, BAY_C.partLine, 0.16)}
-        <mesh position={[(x0 + x1) / 2, h / 2, Z((zu + depth) / 2)]} onClick={e => { e.stopPropagation(); onSide(left); }}
-          onPointerOver={e => { e.stopPropagation(); gl.domElement.style.cursor = 'copy'; }} onPointerOut={() => { gl.domElement.style.cursor = ''; }}>
-          <boxGeometry args={[Math.max(t, 30), h, depth - zu]} /><meshBasicMaterial transparent opacity={0} depthWrite={false} />
-        </mesh>
-        <Html position={[(x0 + x1) / 2, h * 0.5, Z(zu)]} center zIndexRange={[20, 30]} style={{ pointerEvents: 'none' }}>
-          <span style={{ ...RAIL_TAG, color: BAY_C.partLine, background: '#fff', padding: '2px 6px', borderRadius: 999, border: `1px dashed ${BAY_C.partLine}` }}>+ upright</span>
-        </Html>
-      </group>
-    );
-  };
-  // Dikmeye tık: kaldır (öbür yanda da dikme varken)
-  const dropHit = (left: boolean) => {
-    if (cab || cfg.mode !== 'both') return null;
-    const q = plan.parts.find(p => p.key === `up-${left ? 'L' : 'R'}`); if (!q) return null;
-    return (
-      <mesh key={`drop-${left}`} position={[(q.x0 + q.x1) / 2, (q.y0 + q.y1) / 2, Z((q.z0 + q.z1) / 2)]} onClick={e => { e.stopPropagation(); onSide(left); }}
-        onPointerOver={e => { e.stopPropagation(); gl.domElement.style.cursor = 'pointer'; }} onPointerOut={() => { gl.domElement.style.cursor = ''; }}>
-        <boxGeometry args={[q.x1 - q.x0 + 4, q.y1 - q.y0, q.z1 - q.z0]} /><meshBasicMaterial transparent opacity={0} depthWrite={false} />
-      </mesh>
-    );
-  };
   /* ÖLÇÜLER — eksenine göre bakışta gösterilir (önden: enine / düşey · yandan: derinlik / düşey · 3B: hepsi). */
   type BD = { key: string; label: string; value: number; a: Vec3; b: Vec3; off: Vec3; axis: 'x' | 'y' | 'z'; patch?: (v: number) => Partial<DrawerBayConfig>; muted?: boolean };
   const dims: BD[] = [];
   const yTop = h;
-  if (has(true)) dims.push({ key: 'gapL', label: 'Left gap', value: cfg.gapL, a: [0, yTop, Z(zu)], b: [cfg.gapL, yTop, Z(zu)], off: [0, 64, 0], axis: 'x', patch: v => ({ gapL: v }) });
-  if (has(false)) dims.push({ key: 'gapR', label: 'Right gap', value: cfg.gapR, a: [w - cfg.gapR, yTop, Z(zu)], b: [w, yTop, Z(zu)], off: [0, 64, 0], axis: 'x', patch: v => ({ gapR: v }) });
+  if (has(true)) dims.push({ key: 'gapL', label: 'Left gap', value: cfg.gapL, a: [0, yTop, Z(zu)], b: [cfg.gapL, yTop, Z(zu)], off: [0, 110, 0], axis: 'x', patch: v => ({ gapL: v }) });
+  if (has(false)) dims.push({ key: 'gapR', label: 'Right gap', value: cfg.gapR, a: [w - cfg.gapR, yTop, Z(zu)], b: [w, yTop, Z(zu)], off: [0, 110, 0], axis: 'x', patch: v => ({ gapR: v }) });
   const xd = side ? (keepL ? Math.min(cutX - 4, plan.openL + 40) : Math.max(cutX + 4, plan.openR - 40)) : plan.openL + (plan.openR - plan.openL) * 0.5;
   dims.push({ key: 'recess', label: cab ? 'Front gap' : 'Set back', value: cfg.recess, a: [xd, 0, 0], b: [xd, 0, Z(cfg.recess)], off: [0, -46, 0], axis: 'z', patch: v => ({ recess: v }) });
   const pz0 = zu, pz1 = depth - (cab ? cfg.backShort : 0);
   dims.push({ key: 'depth', label: cab ? 'Cabinet depth' : 'Upright depth', value: Math.round((pz1 - pz0) * 10) / 10, a: [xd, 0, Z(pz0)], b: [xd, 0, Z(pz1)], off: [0, -46, 0], axis: 'z', muted: true });
   if (cab) dims.push({ key: 'backShort', label: 'Back gap', value: cfg.backShort, a: [xd, 0, Z(pz1)], b: [xd, 0, Z(depth)], off: [0, -46, 0], axis: 'z', patch: v => ({ backShort: v }) });
-  const fSide = keepL, fG = fSide ? cfg.gapL : cfg.gapR, fx = (v: number) => (fSide ? v : w - v);
+  const fSide = keepL, fG = bayGap(cfg, fSide), fx = (v: number) => (fSide ? v : w - v);
   if (cfg.filler === 'between' && fG >= 6) dims.push({ key: 'fillerRecess', label: 'Filler back', value: cfg.fillerRecess, a: [fx(fG / 2), yTop, Z(cfg.recess)], b: [fx(fG / 2), yTop, Z(cfg.recess + cfg.fillerRecess)], off: [0, 26, 0], axis: 'z', patch: v => ({ fillerRecess: v }) });
   const ret = plan.parts.find(q => q.key === (fSide ? 'ret-L' : 'ret-R'));
-  if (ret) dims.push({ key: 'fillerReturn', label: 'Return', value: cfg.fillerReturn, a: [(ret.x0 + ret.x1) / 2, yTop, Z(ret.z0)], b: [(ret.x0 + ret.x1) / 2, yTop, Z(ret.z0 + cfg.fillerReturn)], off: [0, 26, 0], axis: 'z', patch: v => ({ fillerReturn: v }) });
+  if (ret) dims.push({ key: 'fillerReturn', label: 'Return', value: cfg.fillerReturn, a: [(ret.x0 + ret.x1) / 2, yTop, Z(ret.z0)], b: [(ret.x0 + ret.x1) / 2, yTop, Z(ret.z0 + cfg.fillerReturn)], off: [0, 68, 0], axis: 'z', patch: v => ({ fillerReturn: v }) });
   if (cab) {
     const xc = side ? (keepL ? Math.min(cutX - 4, plan.openL + 60) : Math.max(cutX + 4, plan.openR - 60)) : (plan.openL + plan.openR) / 2, zc = side ? Z(depth * 0.5) : Z(cfg.recess);
     dims.push({ key: 'gapTop', label: 'Gap above', value: cfg.gapTop, a: [xc, h - cfg.gapTop, zc], b: [xc, h, zc], off: [side ? 0 : 0, 0, side ? 0 : 30], axis: 'y', patch: v => ({ gapTop: v }) });
@@ -6265,7 +6238,6 @@ function BayStageScene({ w, h, depth, cfg, plan, hinge, drawer, onPatch, onSide,
       {hr && [110, h - 110].map((y, i) => hingeBox(false, y, badR, `hR${i}`))}
       {/* bölmenin parçaları */}
       {plan.parts.map(q => slab(q.key, [q.x0, q.y0, Z(q.z1)], [q.x1, q.y1, Z(q.z0)], partFill(q.key), BAY_C.partLine))}
-      {ghostSide(true)}{ghostSide(false)}{dropHit(true)}{dropHit(false)}
       {/* çekmece önleri + kasalar */}
       {Array.from({ length: n }, (_, i) => {
         const y0 = plan.yLo + i * fh, fx0 = plan.openL + 2, fx1 = plan.openR - 2;
@@ -6311,9 +6283,9 @@ export function BayStage(props: BayStageProps) {
   }, []);
   const cutX = (plan.openL + plan.openR) / 2;
   const view: StageView = look === 'front' ? { dir: [0, 0, 1], min: [-70, -70, 0], max: [w + 70, h + 80, 0], ortho: true }
-    : look === 'side' ? { dir: [props.cfg.mode === 'right' ? -1 : 1, 0, 0], min: [cutX, -80, -depth - 30], max: [cutX, h + 80, 130], ortho: true }
-      : { dir: [props.cfg.mode === 'right' ? -0.62 : 0.62, 0.55, 1], min: [-30, -40, -depth], max: [w + 30, h + 60, 60], ortho: false };
-  const viewKey = `${look}|${n}|${Math.round(w)}|${Math.round(h)}|${Math.round(depth)}|${props.cfg.mode === 'right'}`;
+    : look === 'side' ? { dir: [props.cfg.sides === 'right' ? -1 : 1, 0, 0], min: [cutX, -80, -depth - 30], max: [cutX, h + 80, 130], ortho: true }
+      : { dir: [props.cfg.sides === 'right' ? -0.62 : 0.62, 0.55, 1], min: [-30, -40, -depth], max: [w + 30, h + 60, 60], ortho: false };
+  const viewKey = `${look}|${n}|${Math.round(w)}|${Math.round(h)}|${Math.round(depth)}|${props.cfg.sides === 'right'}`;
   const BTN = 'h-[24px] px-2 rounded-[6px] text-[11px] font-semibold flex items-center gap-1 transition-colors';
   return (
     <div ref={box} onContextMenu={e => e.preventDefault()} className="relative w-full h-full rounded-[9px] overflow-hidden ring-1 ring-[#ddd6cc]"

@@ -1579,29 +1579,55 @@ const CATALOG_METAL = withInner([
     ['92', 'H 92', 92, 84, [40, 72]], ['115', 'H 115', 115, 107, [40, 72]], ['92g', 'H 92 · railing', 92, 157, [40, 72], [141]], ['115g', 'H 115 · railing', 115, 180, [40, 72], [164]],
   ]),
 ]);
+/** Hazır rayların ESKİ uzun adları ("— telescopic, soft-close, full extension"): kayıtlı raylar bu addaysa kısa ada geçer (Goker, 14 Ara 2026:
+ *  "so class dediğimizde belli, isimleri kısa tut"). Kullanıcının değiştirdiği ad korunur. */
+const RAIL_OLD_NAMES: Record<string, string> = {
+  'rail-cat-samet-full': 'Samet Smart Slide — full extension',
+  'rail-cat-samet-single': 'Samet Smart Slide — partial extension',
+  'rail-cat-blum-560h': 'Blum TANDEM 560F (19 mm) — full extension',
+  'rail-cat-blum-550h': 'Blum TANDEM 550F (19 mm) — partial extension',
+  'rail-cat-hettich-v6': 'Hettich Quadro V6 (EB 23) — full extension',
+  'rail-cat-hettich-part': 'Hettich Quadro (EB 23) — partial extension',
+  'rail-cat-hafele-uma': 'Häfele Matrix Runner UM A — full extension',
+  'rail-cat-grass-dynapro': 'Grass Dynapro 19 — full extension',
+  'rail-cat-yeniler-full': 'Yeniler concealed rail — full extension',
+  'rail-cat-yeniler-single': 'Yeniler concealed rail — partial extension',
+  'rail-cat-dtc-full': 'DTC concealed runner — full extension',
+  'rail-cat-array-maxplus': 'Array MaxPlus — full extension',
+  'rail-cat-array-plus': 'Array Plus-BM — partial extension',
+  'rail-cat-tele-samet-46': 'Samet SO Class 46 — telescopic, soft-close, full extension',
+  'rail-cat-tele-samet-45': 'Samet SO Class 45 — telescopic, full extension',
+  'rail-cat-tele-samet-35': 'Samet SO Class 35 — telescopic, full extension',
+  'rail-cat-tele-array-46': 'Array 46 — telescopic, soft-close, full extension',
+  'rail-cat-tele-yeniler-45': 'Yeniler 45 — telescopic, soft-close, full extension',
+  'rail-cat-tele-canex-43': 'Canex 43 — telescopic, full extension',
+  'rail-cat-tele-minnes-46': 'Minnes H46 — telescopic, soft-close, full extension',
+  'rail-cat-tele-minnes-43': 'Minnes H43 — telescopic, full extension',
+  'rail-cat-tele-hettich-ka5632': 'Hettich KA 5632 (46) — telescopic, full extension',
+};
 export const CATALOG_RAILS: Array<{ id: string; name: string; lengths: number[]; holes: (nl: number) => number[]; p: CatalogPart | TelePart | MetalPart }> = [
-  { id: 'rail-cat-samet-full', name: 'Samet Smart Slide — full extension', lengths: STEP50, holes: tandemHoles, p: SAMET },
-  { id: 'rail-cat-samet-single', name: 'Samet Smart Slide — partial extension', lengths: STEP50, holes: tandemHoles, p: SAMET },
-  { id: 'rail-cat-blum-560h', name: 'Blum TANDEM 560F (19 mm) — full extension', lengths: [250, 270, 300, 350, 400, 450, 500, 550, 600], holes: tandemHoles, p: { ...BLUM, grooveStart: 12 } },
-  { id: 'rail-cat-blum-550h', name: 'Blum TANDEM 550F (19 mm) — partial extension', lengths: [270, 300, 350, 400, 450, 500, 550, 600, 650], holes: tandemHoles, p: { ...BLUM, grooveStart: 11 } },
-  { id: 'rail-cat-hettich-v6', name: 'Hettich Quadro V6 (EB 23) — full extension', lengths: Object.keys(QUADRO_V6_B).map(Number), holes: quadroHoles(QUADRO_V6_B), p: HETTICH },
-  { id: 'rail-cat-hettich-part', name: 'Hettich Quadro (EB 23) — partial extension', lengths: Object.keys(QUADRO_PART_B).map(Number), holes: quadroHoles(QUADRO_PART_B), p: HETTICH },
-  { id: 'rail-cat-hafele-uma', name: 'Häfele Matrix Runner UM A — full extension', lengths: [270, 300, 350, 400, 450, 500, 550], holes: tandemHoles, p: HAFELE },
-  { id: 'rail-cat-grass-dynapro', name: 'Grass Dynapro 19 — full extension', lengths: [250, 270, 300, 350, 400, 450, 500, 550, 600], holes: tandemHoles, p: GRASS },
-  { id: 'rail-cat-yeniler-full', name: 'Yeniler concealed rail — full extension', lengths: [350, 400, 450, 500, 550, 600], holes: tandemHoles, p: SAMET },
-  { id: 'rail-cat-yeniler-single', name: 'Yeniler concealed rail — partial extension', lengths: [350, 400, 450, 500, 550], holes: tandemHoles, p: SAMET },
-  { id: 'rail-cat-dtc-full', name: 'DTC concealed runner — full extension', lengths: [300, 350, 400, 450, 500, 550, 600], holes: tandemHoles, p: DTC },
-  { id: 'rail-cat-array-maxplus', name: 'Array MaxPlus — full extension', lengths: [300, 350, 400, 450, 500, 550, 600], holes: tandemHoles, p: ARRAY },
-  { id: 'rail-cat-array-plus', name: 'Array Plus-BM — partial extension', lengths: [300, 350, 400, 450, 500, 550, 600], holes: tandemHoles, p: ARRAY },
-  { id: 'rail-cat-tele-samet-46', name: 'Samet SO Class 46 — telescopic, soft-close, full extension', lengths: [300, 350, 400, 450, 500, 550], holes: teleHoles, p: TELE(46) },
-  { id: 'rail-cat-tele-samet-45', name: 'Samet SO Class 45 — telescopic, full extension', lengths: STEP50_700, holes: teleHoles, p: TELE(45) },
-  { id: 'rail-cat-tele-samet-35', name: 'Samet SO Class 35 — telescopic, full extension', lengths: [300, 350, 400, 450, 500], holes: teleHoles, p: TELE(35) },
-  { id: 'rail-cat-tele-array-46', name: 'Array 46 — telescopic, soft-close, full extension', lengths: STEP50_300, holes: teleHoles, p: TELE(46) },
-  { id: 'rail-cat-tele-yeniler-45', name: 'Yeniler 45 — telescopic, soft-close, full extension', lengths: STEP50_300, holes: teleHoles, p: TELE(45) },
-  { id: 'rail-cat-tele-canex-43', name: 'Canex 43 — telescopic, full extension', lengths: STEP50_300, holes: teleHoles, p: TELE(43) },
-  { id: 'rail-cat-tele-minnes-46', name: 'Minnes H46 — telescopic, soft-close, full extension', lengths: STEP50_300, holes: teleHoles, p: TELE(46) },
-  { id: 'rail-cat-tele-minnes-43', name: 'Minnes H43 — telescopic, full extension', lengths: [300, 350, 400, 450, 500, 550, 600, 700], holes: teleHoles, p: TELE(43) },
-  { id: 'rail-cat-tele-hettich-ka5632', name: 'Hettich KA 5632 (46) — telescopic, full extension', lengths: STEP50_700, holes: kaHoles, p: TELE(46, 12.7, 2, kaBoxHoles) },
+  { id: 'rail-cat-samet-full', name: 'Samet Smart Slide', lengths: STEP50, holes: tandemHoles, p: SAMET },
+  { id: 'rail-cat-samet-single', name: 'Samet Smart Slide · partial', lengths: STEP50, holes: tandemHoles, p: SAMET },
+  { id: 'rail-cat-blum-560h', name: 'Blum TANDEM 560F', lengths: [250, 270, 300, 350, 400, 450, 500, 550, 600], holes: tandemHoles, p: { ...BLUM, grooveStart: 12 } },
+  { id: 'rail-cat-blum-550h', name: 'Blum TANDEM 550F', lengths: [270, 300, 350, 400, 450, 500, 550, 600, 650], holes: tandemHoles, p: { ...BLUM, grooveStart: 11 } },
+  { id: 'rail-cat-hettich-v6', name: 'Hettich Quadro V6', lengths: Object.keys(QUADRO_V6_B).map(Number), holes: quadroHoles(QUADRO_V6_B), p: HETTICH },
+  { id: 'rail-cat-hettich-part', name: 'Hettich Quadro · partial', lengths: Object.keys(QUADRO_PART_B).map(Number), holes: quadroHoles(QUADRO_PART_B), p: HETTICH },
+  { id: 'rail-cat-hafele-uma', name: 'Häfele Matrix Runner UM A', lengths: [270, 300, 350, 400, 450, 500, 550], holes: tandemHoles, p: HAFELE },
+  { id: 'rail-cat-grass-dynapro', name: 'Grass Dynapro 19', lengths: [250, 270, 300, 350, 400, 450, 500, 550, 600], holes: tandemHoles, p: GRASS },
+  { id: 'rail-cat-yeniler-full', name: 'Yeniler Concealed', lengths: [350, 400, 450, 500, 550, 600], holes: tandemHoles, p: SAMET },
+  { id: 'rail-cat-yeniler-single', name: 'Yeniler Concealed · partial', lengths: [350, 400, 450, 500, 550], holes: tandemHoles, p: SAMET },
+  { id: 'rail-cat-dtc-full', name: 'DTC Concealed', lengths: [300, 350, 400, 450, 500, 550, 600], holes: tandemHoles, p: DTC },
+  { id: 'rail-cat-array-maxplus', name: 'Array MaxPlus', lengths: [300, 350, 400, 450, 500, 550, 600], holes: tandemHoles, p: ARRAY },
+  { id: 'rail-cat-array-plus', name: 'Array Plus-BM', lengths: [300, 350, 400, 450, 500, 550, 600], holes: tandemHoles, p: ARRAY },
+  { id: 'rail-cat-tele-samet-46', name: 'Samet SO Class 46', lengths: [300, 350, 400, 450, 500, 550], holes: teleHoles, p: TELE(46) },
+  { id: 'rail-cat-tele-samet-45', name: 'Samet SO Class 45', lengths: STEP50_700, holes: teleHoles, p: TELE(45) },
+  { id: 'rail-cat-tele-samet-35', name: 'Samet SO Class 35', lengths: [300, 350, 400, 450, 500], holes: teleHoles, p: TELE(35) },
+  { id: 'rail-cat-tele-array-46', name: 'Array 46', lengths: STEP50_300, holes: teleHoles, p: TELE(46) },
+  { id: 'rail-cat-tele-yeniler-45', name: 'Yeniler 45', lengths: STEP50_300, holes: teleHoles, p: TELE(45) },
+  { id: 'rail-cat-tele-canex-43', name: 'Canex 43', lengths: STEP50_300, holes: teleHoles, p: TELE(43) },
+  { id: 'rail-cat-tele-minnes-46', name: 'Minnes H46', lengths: STEP50_300, holes: teleHoles, p: TELE(46) },
+  { id: 'rail-cat-tele-minnes-43', name: 'Minnes H43', lengths: [300, 350, 400, 450, 500, 550, 600, 700], holes: teleHoles, p: TELE(43) },
+  { id: 'rail-cat-tele-hettich-ka5632', name: 'Hettich KA 5632', lengths: STEP50_700, holes: kaHoles, p: TELE(46, 12.7, 2, kaBoxHoles) },
   ...CATALOG_METAL,
 ];
 /** Bilinen ray markaları (adın başından tanınır): seçim listesi bunlarla gruplanır. Kullanıcının kendi rayları "My rails" altında. */
@@ -1654,6 +1680,7 @@ export async function seedCatalogRails(): Promise<void> {
   // ÖRNEK RAYLAR KALKAR ("Sample rail", "Sample rail 2" …): kütüphanede yalnız marka rayları + kullanıcının kendi rayları kalır. Kimlikleri
   // saklanır; o rayla yerleşmiş çekmeceler silinmez, yerine geçen marka rayına geçer (adoptMovedRails).
   const all = useAppStore.getState().drawerRails, samples = all.filter(isSampleRail), renewed: string[] = [];
+  let renamed = false;   // yalnız ad değişti: kayıt yazılır, çekmeceler yeniden çözülmez
   const list = samples.length ? all.filter(r => !isSampleRail(r)) : all;
   if (samples.length) {
     const moved = movedRails(); for (const r of samples) moved[r.id] = SAMPLE_RAIL_HEIR;
@@ -1661,6 +1688,9 @@ export async function seedCatalogRails(): Promise<void> {
     _movedRails = moved;
   }
   let next = list.map(r => {
+    // eski uzun ad → kısa ad (iç çekmece kopyası "… · inner drawer" de)
+    const base = r.id.replace(/-in$/, ''), oldName = RAIL_OLD_NAMES[base], short = CATALOG_RAILS.find(x => x.id === base)?.name;
+    if (oldName && short && (r.name === oldName || r.name === `${oldName} · inner drawer`)) { renamed = true; r = { ...r, name: r.name.replace(oldName, short) }; }
     const c = seen.v < CATALOG_V && !r.updatedAt ? CATALOG_RAILS.find(x => x.id === r.id) : undefined;
     if (!c) {
       // DÜZENLENMİŞ hazır gizli ray düzenlemesini korur; yalnız eski (yanlış okunmuş) kısa kanat boyu gerçek boyuna çıkar (v7).
@@ -1675,7 +1705,7 @@ export async function seedCatalogRails(): Promise<void> {
   const add = CATALOG_RAILS.filter(c => !seen.ids.includes(c.id) && !next.some(r => r.id === c.id));
   next = [...next, ...add.map(c => catalogRail(c))];
   try { localStorage.setItem(CATALOG_KEY, JSON.stringify({ v: CATALOG_V, ids: [...new Set([...seen.ids, ...CATALOG_RAILS.map(c => c.id)])] })); } catch { /* yok */ }
-  if (!add.length && !renewed.length && !samples.length) { adoptMovedRails(); return; }
+  if (!add.length && !renewed.length && !samples.length && !renamed) { adoptMovedRails(); return; }
   await saveDrawerRails(next);
   adoptMovedRails();
   if (renewed.length) refreshDrawerHosts(u => renewed.includes(u.railId));   // yerleşmiş çekmeceler yeni ölçülerle çözülür
@@ -3068,11 +3098,17 @@ const BAY_DRAWER = (p: Partial<BayDrawerPlan> | null | undefined): BayDrawerPlan
   boxHeight: p.boxHeight != null && Number.isFinite(Number(p.boxHeight)) ? Math.max(30, Number(p.boxHeight)) : null,
   maxLength: p.maxLength != null && Number.isFinite(Number(p.maxLength)) ? Number(p.maxLength) : null,
 });
+/** Boşluk o yanda mı (önden bakışa göre) · o yanın etkin boşluğu (yoksa 0). */
+export const baySideOn = (c: Pick<DrawerBayConfig, 'sides'>, left: boolean): boolean => c.sides === 'both' || c.sides === (left ? 'left' : 'right');
+export const bayGap = (c: Pick<DrawerBayConfig, 'sides' | 'gapL' | 'gapR'>, left: boolean): number => (baySideOn(c, left) ? (left ? c.gapL : c.gapR) : 0);
 export function normalizeBay(c: Partial<DrawerBayConfig> | null | undefined): DrawerBayConfig {
   const r = c ?? {}, d = BAY_DEFAULTS, old = r as { cabTop?: unknown; cabBottom?: unknown; gap?: number };
   const J = (k: CornerKey): JoinPass => (r.joins?.[k] === 'horiz' ? 'horiz' : 'side');
   return {
-    mode: r.mode === 'right' || r.mode === 'both' || r.mode === 'cabinet' ? r.mode : 'left',
+    // eski kayıt: mode left / right / both = dikme + o yanlar · cabinet = iki yan
+    mode: r.mode === 'cabinet' ? 'cabinet' : 'upright',
+    sides: r.sides === 'left' || r.sides === 'right' || r.sides === 'both' || r.sides === 'none' ? r.sides
+      : (r.mode as string) === 'right' ? 'right' : (r.mode as string) === 'both' || r.mode === 'cabinet' ? 'both' : 'left',
     recess: BAY_NUM(r.recess, d.recess, 0, 300), gapL: BAY_NUM(r.gapL ?? old.gap, d.gapL, 0, 400), gapR: BAY_NUM(r.gapR ?? old.gap, d.gapR, 0, 400), backShort: BAY_NUM(r.backShort, d.backShort, 0, 600), thickness: BAY_NUM(r.thickness, d.thickness, 8, 40),
     // ilave kabinde önden kapama yok: önler kabinin içine gömülüdür, kapama arada durur
     filler: r.filler === 'none' ? 'none' : r.filler === 'front' && r.mode !== 'cabinet' ? 'front' : 'between', fillerShape: r.fillerShape === 'L' ? 'L' : 'flat',
@@ -3102,7 +3138,7 @@ export interface BayCabPart {
 export interface BayCabinet { parts: BayCabPart[]; /** çekmece önlerinin alt / üst sınırı (y) · sınırı veren parçaların anahtarları */ yLo: number; yHi: number; bounds: string[] }
 export function bayCabinetParts(c: DrawerBayConfig, w: number, h: number, depth: number): BayCabinet {
   const t = c.thickness, j = effectiveJoins(bayCarcass(c));
-  const X0 = c.gapL, X1 = w - c.gapR, Y0 = c.gapBottom, Y1 = h - c.gapTop, Z0 = c.recess, Z1 = depth - c.backShort, parts: BayCabPart[] = [], bounds = ['left', 'right'];
+  const X0 = bayGap(c, true), X1 = w - bayGap(c, false), Y0 = c.gapBottom, Y1 = h - c.gapTop, Z0 = c.recess, Z1 = depth - c.backShort, parts: BayCabPart[] = [], bounds = ['left', 'right'];
   parts.push({ key: 'left', name: 'Inner cabinet side', type: 'bayCabSide', orient: 'side', x0: X0, x1: X0 + t, y0: Y0 + (j.bl === 'horiz' ? t : 0), y1: Y1 - (j.tl === 'horiz' ? t : 0), z0: Z0, z1: Z1 });
   parts.push({ key: 'right', name: 'Inner cabinet side', type: 'bayCabSide', orient: 'side', x0: X1 - t, x1: X1, y0: Y0 + (j.br === 'horiz' ? t : 0), y1: Y1 - (j.tr === 'horiz' ? t : 0), z0: Z0, z1: Z1 });
   const lim = { top: h, bottom: 0 };
@@ -3183,14 +3219,14 @@ export interface BayPlan {
 }
 export function bayPlan(config: DrawerBayConfig, w: number, h: number, depth: number): BayPlan {
   const c = normalizeBay(config), t = c.thickness, cab = c.mode === 'cabinet', ff = c.filler === 'front', zu = c.recess + (ff ? t : 0);
-  const Gs = (left: boolean) => (left ? c.gapL : c.gapR), back = cab ? c.backShort : 0;
-  const has = (left: boolean) => (left ? c.mode !== 'right' : c.mode !== 'left'), cabinet = cab ? bayCabinetParts(c, w, h, depth) : null;
+  const Gs = (left: boolean) => bayGap(c, left), back = cab ? c.backShort : 0;
+  const has = (left: boolean) => baySideOn(c, left), cabinet = cab ? bayCabinetParts(c, w, h, depth) : null;
   const parts: BayCabPart[] = cabinet ? [...cabinet.parts] : [], bounds: string[] = cabinet ? [...cabinet.bounds] : [];
   const edge: BayPlan['edge'] = { l: null, r: null, b: null, t: null };
   const X = (left: boolean, a: number, b: number) => (left ? { x0: a, x1: b } : { x0: w - b, x1: w - a });
   // dikmeler (ilave kabinde yanlar zaten listede)
   for (const left of [true, false]) {
-    if (!has(left)) continue;
+    if (!has(left) && !cab) continue;
     const S = left ? 'L' : 'R';
     const G = Gs(left);
     if (!cab) parts.push({ key: `up-${S}`, name: 'Inner upright', type: 'bayUpright', orient: 'side', ...X(left, G, G + t), y0: 0, y1: h, z0: zu, z1: depth });
@@ -3215,7 +3251,7 @@ export function bayPlan(config: DrawerBayConfig, w: number, h: number, depth: nu
       parts.push({ key: `ret-${S}`, name: 'Filler return', type: 'bayFillerReturn', orient: 'side', ...X(left, a, a + t), y0: 0, y1: h, z0: behind, z1: behind + len, fix: { axis: 'z', hold: 'min', value: len } });
     }
   }
-  return { parts, bounds, yLo: cabinet ? cabinet.yLo : 0, yHi: cabinet ? cabinet.yHi : h, openL: has(true) ? c.gapL + t : 0, openR: w - (has(false) ? c.gapR + t : 0), edge };
+  return { parts, bounds, yLo: cabinet ? cabinet.yLo : 0, yHi: cabinet ? cabinet.yHi : h, openL: has(true) || cab ? Gs(true) + t : 0, openR: w - (has(false) || cab ? Gs(false) + t : 0), edge };
 }
 /** Parçanın listedeki adı ve ölçüsü (boy × en × kalınlık) — sihirbazın parça listesi. */
 export function bayPartSize(q: BayCabPart): [number, number, number] {
@@ -3246,8 +3282,9 @@ export interface BayLayout {
 export function bayLayout(pick: Pick<CavityPick, 'arrow' | 'bbox'>, config: DrawerBayConfig): BayLayout | null {
   const frame = bayFrameOf(pick); if (!frame) return null;
   const c = normalizeBay(config), { u, d, front, leftMin } = frame, V = pick.bbox, t = c.thickness;
-  const sides: Array<'min' | 'max'> = c.mode === 'left' ? [leftMin ? 'min' : 'max'] : c.mode === 'right' ? [leftMin ? 'max' : 'min'] : ['min', 'max'];
-  const gMin = leftMin ? c.gapL : c.gapR, gMax = leftMin ? c.gapR : c.gapL;
+  const on = (min: boolean) => c.mode === 'cabinet' || baySideOn(c, min === leftMin);
+  const sides: Array<'min' | 'max'> = (['min', 'max'] as const).filter(x => on(x === 'min'));
+  const gMin = bayGap(c, leftMin), gMax = bayGap(c, !leftMin);
   const openMin = V.min[u] + (sides.includes('min') ? gMin + t : 0), openMax = V.max[u] - (sides.includes('max') ? gMax + t : 0);
   const F = front > 0 ? V.max[d] : V.min[d], zf = F - front * c.recess, zu = zf - front * (c.filler === 'front' ? t : 0), cab = c.mode === 'cabinet';
   const depthAll = Math.abs(V.max[d] - V.min[d]), W = V.max[u] - V.min[u], H = V.max[1] - V.min[1];
@@ -3389,6 +3426,8 @@ async function buildBay(draft: BayDraft): Promise<BayResult> {
     }
   }
   const vfOf = (key: string | null): string | null => (key && ids[key] ? S().panelGroups.find(g => g.id === ids[key])?.memberVfIds[0] ?? null : null);
+  // Önlerin derinliğini verecek bölme parçası yoksa (boşluksuz dikme bölmesi) önler kapak grubunun GERİ ÇEKMESİYLE içeri alınır.
+  const noDepth = ![plan.edge.l, plan.edge.r, plan.edge.b, plan.edge.t].some(k => !!vfOf(k));
   for (const [key, gid] of Object.entries(ids)) for (const id of S().panelGroups.find(g => g.id === gid)?.memberVfIds ?? []) setVfDoorBound(id, plan.bounds.includes(key));
   // 2 · ÇEKMECE ÖNLERİ: sınırları ve adedi aynıysa yerinde kalır (parçaları izler); değilse yeniden kurulur — sınır panelleri henüz üretilmediği
   //     için aday aranmaz, kapak kaydı doğrudan yazılır (sınır = bölmenin parçası; o yanda parça yoksa dolabın kendi paneli).
@@ -3428,7 +3467,7 @@ async function buildBay(draft: BayDraft): Promise<BayResult> {
     if (tree) void setDoorLeafTypes(made.id, doorLeaves(tree).map(l => l.id), 'drawer');
     door = S().doorGroups.find(g => g.id === made.id) ?? made;
   }
-  S().updateDoorGroup(door.id, { name: 'Inner drawers', bay: bayRec });
+  S().updateDoorGroup(door.id, { name: 'Inner drawers', bay: bayRec, setback: noDepth ? cfg.recess : undefined });
   rememberBay(cfg);
   // 3 · TEK ÜRETİM
   await settleBay(shapeId);

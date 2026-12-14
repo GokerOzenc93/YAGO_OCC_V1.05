@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import {
   Check, X, type LucideIcon, LayoutPanelTop, Rows3, Columns3, DoorClosed, SendToBack, Footprints, Shapes,
   ChevronRight, Minus, Plus, ChevronDown, Pencil, Trash2, Unlink, MoveVertical, Move, RotateCw, GripVertical, ArrowUp, Box, Move3d, Equal,
-  RotateCcw, Container, PenLine, Ruler, Search, Star,
+  RotateCcw, Container, PenLine, Ruler, Search, Star, Archive,
 } from 'lucide-react';
 import { type Box3, Vector3 } from 'three';
 import { UI_FONT, INK, TYPE, CommandPanel, CmdGroup, OptionNest, NavLevel, Icon, type IconName } from './Ui';
@@ -16,7 +16,7 @@ import {
   type QuickBodyRails, type RailKind, type RailSpec, type RailBackRel, railsOf, type CornerPostKind, cornerOf, type QuickBodyPanelKey, type PanelEdgeDir, type PanelTypeId, PANEL_EDGE_DIRS,
   type QuickBackRefKey, type ConnectorGroup, type Connector, type ConnectorLayoutSet,
   type PinRow, type ShelfClearance,
-  type BayDraft, type BayMode, type DrawerBayConfig, type BayDrawerPlan, railBoxType,
+  type BayDraft, type BayMode, type BaySides, type DrawerBayConfig, type BayDrawerPlan, railBoxType,
 } from '../store';
 import {
   BACK_TYPE_TITLE, BACK_TYPE_LABEL, vfBackBound, isBackVf, confirmBackPick, backLeaves, backPieceOf, backLeafOfMember, backGroupName, setVfBackBound, backPlaneAxes,
@@ -37,7 +37,7 @@ import {
 } from './DoorService';
 import {
   bayDraftOf, bayFrameOf, bayLayout, drawerFrontsOf, hostLeafOf, normalizeBay, pickDrawerFront, placeDrawerBay, searchFold, solveDrawerFit, solveDrawerUnit,
-  bayCarcass, bayDrawerDefault, bayDrawerEstimate, bayDrawerOf, bayPartRows, drawerSamplesNeeded, ensureDrawerSamples, railFixedBoxH,
+  bayCarcass, bayDrawerDefault, bayDrawerEstimate, bayDrawerOf, bayPartRows, drawerSamplesNeeded, ensureDrawerSamples, railFixedBoxH, bayGap, RAIL_TYPE_LABEL as DRAWER_RAIL_LABEL, removeDrawerBay,
 } from './DrawerService';
 import { doorHingeMarks } from './HingeService';
 import {
@@ -178,12 +178,12 @@ export const ROW_SEL_BAR = 'pointer-events-none absolute left-0 top-[6px] bottom
 export const MEMBER_INSET = 8;           // grup kartı gövdesinin yatay dolgusu (px-2)
 /** Pasif/kapalı buton rengi (satır araçları). */
 export const ROW_IDLE = 'text-stone-400 hover:bg-[#ece7e0] hover:text-stone-900';
-type RowKind = 'body' | 'shelf' | 'divider' | 'door' | 'back' | 'legs' | 'quick' | 'plinth';
+type RowKind = 'body' | 'shelf' | 'divider' | 'door' | 'back' | 'legs' | 'quick' | 'plinth' | 'bay';
 const ROW_KIND_ICON: Record<RowKind, LucideIcon> = {
-  body: LayoutPanelTop, shelf: Rows3, divider: Columns3, door: DoorClosed, back: SendToBack, legs: Footprints, quick: Container, plinth: Footprints,
+  body: LayoutPanelTop, shelf: Rows3, divider: Columns3, door: DoorClosed, back: SendToBack, legs: Footprints, quick: Container, plinth: Footprints, bay: Archive,
 };
 const ROW_KIND_TITLE: Record<RowKind, string> = {
-  body: 'Body panel', shelf: 'Shelf', divider: 'Divider', door: 'Doors & drawers', back: 'Back panel', legs: 'Legs', quick: 'Quick body', plinth: 'Plinth leg set',
+  body: 'Body panel', shelf: 'Shelf', divider: 'Divider', door: 'Doors & drawers', back: 'Back panel', legs: 'Legs', quick: 'Quick body', plinth: 'Plinth leg set', bay: 'Inner drawer box',
 };
 /* Satır kartı: düz beyaz, ince kenar; hover'da kenar koyulaşır, açıkken belirgin kenar + gölge; sürüklemede soluk. */
 export const rowCardClass = (open: boolean, dragging: boolean, armed: boolean) =>
@@ -3139,10 +3139,15 @@ export function PinRowEditor({ row, onChange }: { row: PinRow; onChange: (patch:
    (sol / sağ / iki dikme · ilave kabin) ve ölçüleri · kapama · çekmece adedi ve ne kadar geride duracağı. "Place" hepsini kurar
    (DrawerService.placeDrawerBay), kartı ve çekmece panelini açar. Yazı yok: her seçenek resimli, ayrıntı ipucunda. */
 const BAY_MODES: Array<{ key: BayMode; label: string; title: string }> = [
-  { key: 'left', label: 'Left upright', title: 'One upright on the left (hinge side on the left): the left rail is fixed to it instead of the cabinet side' },
-  { key: 'right', label: 'Right upright', title: 'One upright on the right (hinge side on the right)' },
-  { key: 'both', label: 'Both sides', title: 'An upright on each side — for double doors, or to keep the drawers centred' },
-  { key: 'cabinet', label: 'Extra cabinet', title: 'A complete inner cabinet (two sides + top / bottom panel) set into the volume; the drawers run inside it' },
+  { key: 'upright', label: 'Upright', title: 'An upright on each side that has a gap: the rail on that side is fixed to it instead of the cabinet side' },
+  { key: 'cabinet', label: 'Extra cabinet', title: 'A complete inner cabinet (two sides + top / bottom) set into the volume; the drawers run inside it' },
+];
+/** BOŞLUĞUN YANI — menteşe payından ayrı seçilir (Goker, 14 Ara 2026). */
+const BAY_SIDES: Array<{ key: BaySides; label: string; title: string }> = [
+  { key: 'left', label: 'Left', title: 'A gap on the left only (hinge on the left)' },
+  { key: 'right', label: 'Right', title: 'A gap on the right only (hinge on the right)' },
+  { key: 'both', label: 'Both', title: 'A gap on both sides — double doors, or drawers kept centred' },
+  { key: 'none', label: 'None', title: 'No gap: the drawers run against the cabinet sides (an extra cabinet then stands right against them)' },
 ];
 /** Hacmin önündeki menteşeli kapağın menteşe yanı (önden bakışa göre): tip seçimi bununla başlar, önizleme kapağı o yanda açık çizer. */
 function bayHingeSide(draft: BayDraft): 'left' | 'right' | 'both' | null {
@@ -3159,6 +3164,11 @@ function bayHingeSide(draft: BayDraft): 'left' | 'right' | 'both' | null {
   }
   return null;
 }
+/** Rayın kısa açıklaması (seçim kutusunun altında): tip · boylar. */
+const railNote = (r: { type: keyof typeof DRAWER_RAIL_LABEL; sizes: Array<{ length: number }> }): string => {
+  const L = r.sizes.map(z => z.length).sort((a, b) => a - b);
+  return `${DRAWER_RAIL_LABEL[r.type]}${L.length ? ` · ${L[0]}–${L[L.length - 1]} mm` : ''}`;
+};
 /** Sihirbazın 3B sahnesi (Accessories.BayStage) — döngüsel içe aktarma olmasın diye dışarıdan verilir (AssemblyPanel `bayStage`). */
 export type BayStageComponent = React.ComponentType<BayStageProps>;
 export function BayWizard({ draft, Stage }: { draft: BayDraft; Stage?: BayStageComponent }) {
@@ -3176,13 +3186,13 @@ export function BayWizard({ draft, Stage }: { draft: BayDraft; Stage?: BayStageC
     useAppStore.setState(s => (s.bayDraft ? { bayDraft: { ...s.bayDraft, drawerTouched: s.bayDraft.drawerTouched || touched,
       config: normalizeBay({ ...s.bayDraft.config, drawer: { ...(s.bayDraft.config.drawer ?? bayDrawerDefault()), ...p } }) } } : s));
   };
-  // İlk açılışta tip menteşe yanından gelir (ilave kabin seçiliyse ve yeniden düzenlemede dokunulmaz).
+  // İlk açılışta boşluğun yanı menteşe yanından gelir (yeniden düzenlemede dokunulmaz).
   const autoKey = useRef<string | null>(null);
   useEffect(() => {
     if (draft.editOf || autoKey.current === draft.pick.key) return;
     autoKey.current = draft.pick.key;
-    if (hinge && draft.config.mode !== 'cabinet' && draft.config.mode !== hinge) {
-      useAppStore.setState(s => (s.bayDraft ? { bayDraft: { ...s.bayDraft, config: { ...s.bayDraft.config, mode: hinge } } } : s));
+    if (hinge && normalizeBay(draft.config).sides !== hinge) {
+      useAppStore.setState(s => (s.bayDraft ? { bayDraft: { ...s.bayDraft, config: normalizeBay({ ...s.bayDraft.config, sides: hinge }) } } : s));
     }
   }, [draft, hinge]);
   // Çekmece: kütüphane boşsa örnek ray / kasa eklenir (çekmece panelindeki gibi); ayar henüz seçilmemişse ya da rayı silinmişse başlangıç ayarı gelir.
@@ -3226,18 +3236,12 @@ export function BayWizard({ draft, Stage }: { draft: BayDraft; Stage?: BayStageC
   // SAHNE: 3B sahne kenar çubuğunun SAĞINDA geniş panelde (çekmece paneli gibi); ölçüler sahnenin içinde, rozete tıklanıp yazılır. Dar ekranda
   // (yanında yer yoksa) sahne sihirbazın içinde, en üstte durur.
   const stage = useBayStage();
-  // Sahnede dikmeye / boş yana tık: o yana dikme ekle ya da kaldır.
-  const toggleSide = (L: boolean) => {
-    if (cab) return;
-    const l = L ? cfg.mode === 'right' : cfg.mode !== 'right', r = L ? cfg.mode !== 'left' : cfg.mode === 'left';
-    if (l || r) patch({ mode: l && r ? 'both' : l ? 'left' : 'right' });
-  };
   // PARÇA LİSTESİ (yalnız adlar): yeniden düzenlemede son kurulanla karşılaştırılır (yeni · değişti · yeri değişti · kalktı); yalnız değişen paneller revize olur.
   const oldBoxes = draft.editOf ? useAppStore.getState().doorGroups.find(x => x.id === draft.editOf)?.bay?.partBoxes ?? null : null;
   const rows = lay ? bayPartRows(lay.plan, oldBoxes) : [], edit = !!draft.editOf && !!oldBoxes;
   const nChanged = rows.filter(x => x.status !== 'same').length;
   const scene = lay && fr && Stage ? (
-    <Stage w={w} h={h} depth={depth} cfg={cfg} plan={lay.plan} hinge={hinge} drawer={dp && est && plan ? { rail: dp.rail, est, gap: plan.gap } : null} onPatch={patch} onSide={toggleSide} />
+    <Stage w={w} h={h} depth={depth} cfg={cfg} plan={lay.plan} hinge={hinge} drawer={dp && est && plan ? { rail: dp.rail, est, gap: plan.gap } : null} onPatch={patch} />
   ) : null;
   const CHIP: Record<string, string> = { new: 'bg-[#ffeddf] text-[#c2410c] ring-1 ring-[#f3b48a]', changed: 'bg-[#ea580c] text-white', moved: 'bg-[#fff4ec] text-[#c2410c] ring-1 ring-[#f3b48a]', removed: 'bg-stone-200 text-stone-600' };
   const parts = (
@@ -3270,21 +3274,26 @@ export function BayWizard({ draft, Stage }: { draft: BayDraft; Stage?: BayStageC
         {problem && <div className="mt-2 h-[24px] px-2 rounded-[7px] bg-red-50 text-red-700 text-[11.5px] font-semibold flex items-center" data-bay-error>{problem}</div>}
         {/* 1 · ÇEKMECE: ray + kasa EN BAŞTA; kasa seçilince A · B · en uzun ray boyu açılır */}
         <CmdGroup title="1 · Drawers" desc="the rail and the drawer box first — Place builds the drawers too; each one can still be changed on the card afterwards">
-          <div className="grid grid-cols-2 gap-x-1" style={QB_CELL_ROW} data-bay-drawers>
-            <div className="min-w-0 flex" data-bay-rail>
+          {/* Ray tek başına TAM SATIR (adı sığsın), altında kısa açıklaması; kasa + adet bir satırda */}
+          <div className="flex" style={QB_CELL_ROW} data-bay-drawers>
+            <div className="min-w-0 flex flex-1" data-bay-rail>
               <SelectBox label="Rail" className="flex-1" value={railPick?.id ?? ''} title="Drawer rail for every drawer — None: only the fronts are placed, the drawers are added from the card"
                 options={[['', 'None'], ...drawerRails.map(r => [r.id, `${r.isDefault ? '★ ' : ''}${r.name}`] as [string, string])]}
                 onChange={v => { const r = drawerRails.find(x => x.id === v); patchDrawer(r ? { railId: r.id, boxId: drawerBoxes.find(x => x.config.type === railBoxType(r.type))?.id ?? null, maxLength: null, boxHeight: null } : { railId: null, boxId: null }); }} />
             </div>
+          </div>
+          {railPick && <div className="px-1 pt-0.5 text-[10.5px] text-stone-400 truncate" data-bay-rail-note title={railNote(railPick)}>{railNote(railPick)}</div>}
+          <div className="grid grid-cols-2 gap-x-1 mt-1" style={QB_CELL_ROW}>
             <div className="min-w-0 flex" data-bay-box>
               {railPick && boxes.length
                 ? <SelectBox label="Box" className="flex-1" value={dp?.box.id ?? boxes[0].id} title="Drawer box (same type as the rail)" options={boxes.map(x => [x.id, x.name] as [string, string])} onChange={v => patchDrawer({ boxId: v, boxHeight: null })} />
                 : <ReadCell label="Box" className="flex-1" title={railPick ? 'A sample box of this type is being added' : 'Choose the rail first'}><span className="text-[11.5px] text-stone-400">{railPick ? 'adding a sample box…' : '—'}</span></ReadCell>}
             </div>
-          </div>
-          <div className="grid gap-x-1 mt-1" style={{ ...QB_CELL_ROW, gridTemplateColumns: dp && plan ? '1.25fr 0.9fr 0.9fr 1.25fr' : '1fr 1fr' }} data-bay-drawer-row>
             <CountBox label="Count" value={cfg.count} title="Number of drawers, one above the other — sizes and types can be changed on the card afterwards" onChange={v => patch({ count: v })} />
-            {dp && plan && <>
+          </div>
+          {dp && plan && (
+          <div className="grid grid-cols-3 gap-x-1 mt-1" style={QB_CELL_ROW} data-bay-drawer-row>
+            <>
               <FieldBox label="A" title="Gap under the rail: from the panel under the drawer, or from the bottom edge of the front where there is no panel">
                 <span data-bay-drawer-set className="contents"><QbNum value={plan.gap} min={0} max={400} w={34} onCommit={v => patchDrawer({ gap: v })} /></span></FieldBox>
               {fixedH != null
@@ -3295,46 +3304,56 @@ export function BayWizard({ draft, Stage }: { draft: BayDraft; Stage?: BayStageC
                 title={`Longest rail length to start from — a shorter one is taken by itself where it does not fit${est?.length ? ` (now ${fmt1(est.length)}, box depth ${fmt1(est.boxDepth ?? 0)})` : ''}`}
                 options={[['', 'Longest'], ...[...dp.rail.sizes].sort((x, y) => y.length - x.length).map(z => [String(z.length), String(z.length)] as [string, string])]}
                 onChange={v => patchDrawer({ maxLength: v ? Number(v) : null })} />
-            </>}
+            </>
           </div>
+          )}
         </CmdGroup>
-        <CmdGroup title="2 · Hinge clearance" desc="what keeps the drawers clear of the hinge: an upright on the hinge side, on both sides, or a complete inner cabinet — the gaps are typed on the scene">
-          <div className="grid grid-cols-4 gap-1" data-bay-modes>
+        <CmdGroup title="2 · Hinge clearance" desc="what keeps the drawers clear of the hinge: an upright on the gap side, or a complete inner cabinet">
+          <div className="grid grid-cols-2 gap-1" data-bay-modes>
             {BAY_MODES.map(m => (
               <button key={m.key} type="button" data-bay-mode={m.key} aria-pressed={cfg.mode === m.key} title={m.title} className={card(cfg.mode === m.key)} onClick={e => { stop(e); patch({ mode: m.key }); }}>
-                <BayModeArt mode={m.key} />
+                <BayModeArt mode={m.key} sides={cfg.sides} />
                 <span className="text-[10.5px] leading-none truncate max-w-full">{m.label}</span>
               </button>
             ))}
           </div>
         </CmdGroup>
+        {/* 3 · BOŞLUK: hangi yanda (menteşe payından ayrı) — ölçüleri sahnede */}
+        <CmdGroup title="3 · Gap" desc="which side of the drawers gets the gap — its size is typed on the scene"
+          right={<div className="w-[236px]" data-bay-sides><Segmented height={22} active={cfg.sides} onPick={k => patch({ sides: k as BaySides })} items={BAY_SIDES.map(x => ({ key: x.key, label: x.label, title: x.title }))} /></div>}>
+          {null}
+        </CmdGroup>
         {cab && (
-          <CmdGroup title="3 · Carcass" desc="the extra cabinet's top and bottom, like Quick body: full panel or traverses (front / rear, size, setback) and the corner joints — click the picture">
+          <CmdGroup title="4 · Carcass" desc="the extra cabinet's top and bottom, like Quick body: full panel or traverses (front / rear, size, setback) and the corner joints — click the picture">
             <div data-bay-carcass>
-              <TopBottomBlock key={`${choice.top}-${choice.bottom}`} cfg={carcass} setCfg={setCarcass} W={Math.max(100, w - cfg.gapL - cfg.gapR)} H={Math.max(100, h - cfg.gapTop - cfg.gapBottom)}
+              <TopBottomBlock key={`${choice.top}-${choice.bottom}`} cfg={carcass} setCfg={setCarcass} W={Math.max(100, w - bayGap(cfg, true) - bayGap(cfg, false))} H={Math.max(100, h - cfg.gapTop - cfg.gapBottom)}
                 D={Math.max(100, depth - cfg.recess - cfg.backShort)} legsOn={false} choice={choice} onChoice={pickChoice} hint={hint} onHint={setHint} initialSel={openSlot} panelEdit={false} />
             </div>
           </CmdGroup>
         )}
-        <CmdGroup title={`${cab ? 4 : 3} · Filler`} desc="closes the gap between the upright and the cabinet side at the front"
-          right={<div className="w-[236px]"><Segmented height={22} active={cfg.filler} onPick={k => patch({ filler: k as DrawerBayConfig['filler'] })} items={[
-            { key: 'none', label: 'None', title: 'No filler — the gap stays open' },
-            { key: 'between', label: 'Between', title: 'The filler goes into the gap, between the upright and the cabinet side' },
-            { key: 'front', label: 'Flush front', title: 'The filler lies in line with the drawer fronts and also covers the edge of the upright', disabled: cab },
-          ]} /></div>}>
-          {cfg.filler !== 'none' && (
+        {/* KAPAMA: koyup koymamak ayrı bir anahtar; açıkken yeri, biçimi, L'nin yönü */}
+        <CmdGroup title={`${cab ? 5 : 4} · Filler`} desc={cfg.sides === 'none' ? 'no gap — nothing to close' : 'closes the gap at the front'}
+          right={<div data-bay-filler-on><QbSwitch on={cfg.filler !== 'none'} disabled={cfg.sides === 'none'} title={cfg.sides === 'none' ? 'No gap to close' : 'Close the gap with a filler'}
+            onToggle={() => patch({ filler: cfg.filler === 'none' ? 'between' : 'none' })} /></div>}>
+          {cfg.filler !== 'none' && cfg.sides !== 'none' && (
             <div className="grid grid-cols-2 gap-x-1" style={QB_CELL_ROW}>
+              <FieldBox label="Place" title="Between: the filler goes into the gap · Flush: in line with the drawer fronts, also covering the edge of the upright">
+                <div className="flex-1 min-w-0" data-bay-filler-at><Segmented height={20} active={cfg.filler} onPick={k => patch({ filler: k as DrawerBayConfig['filler'] })} items={[
+                  { key: 'between', label: 'Between', title: 'The filler goes into the gap, between the upright and the cabinet side' },
+                  { key: 'front', label: 'Flush', title: 'The filler lies in line with the drawer fronts and also covers the edge of the upright', disabled: cab },
+                ]} /></div>
+              </FieldBox>
               <FieldBox label="Shape" title="Flat: one strip · L: the strip plus a return piece behind it">
                 <div className="flex-1 min-w-0"><Segmented height={20} active={cfg.fillerShape} onPick={k => patch({ fillerShape: k as 'flat' | 'L' })} items={[{ key: 'flat', label: 'Flat' }, { key: 'L', label: 'L' }]} /></div>
               </FieldBox>
-              {cfg.fillerShape === 'L' ? (
+              {cfg.fillerShape === 'L' && (
                 <FieldBox label="L towards" title="Which way the L turns: its return piece stands against the upright of the drawers, or on the other side against the cabinet side">
                   <div className="flex-1 min-w-0" data-bay-return-at><Segmented height={20} active={cfg.fillerReturnAt} onPick={k => patch({ fillerReturnAt: k as 'side' | 'upright' })} items={[
                     { key: 'upright', label: cab ? 'Cabinet' : 'Upright', title: `The return piece stands against the ${cab ? 'extra cabinet' : 'upright'} — the L opens towards the cabinet side` },
                     { key: 'side', label: 'Side panel', title: 'The return piece stands against the side panel of the cabinet — the L opens towards the drawers' },
                   ]} /></div>
                 </FieldBox>
-              ) : <span />}
+              )}
             </div>
           )}
         </CmdGroup>
@@ -3765,7 +3784,7 @@ export function AssemblyPanel({ drawerStep: DrawerStep, hingeStep: HingeStep, ba
   );
   // Çekmece paneli kapak kartının yanında açılır (çekmece kapağının rozetiyle): gövde değişir, kapak grubu silinir ya da başka kapak kartına
   // geçilirse kapanır. Kartın içinde çalışmak (bölge seçmek, boşluk yazmak, üye satırı açmak) paneli kapatmaz.
-  const { drawerFit, drawerUnits, drawerSampleBusy } = useStoreFields('drawerFit', 'drawerUnits', 'drawerSampleBusy');
+  const { drawerFit, drawerUnits, drawerSampleBusy, bayDraft: bayEditing } = useStoreFields('drawerFit', 'drawerUnits', 'drawerSampleBusy', 'bayDraft');
   useStoreFields('drawerRails', 'drawerBoxes');   // rozetlerdeki ray boyu bunlara bağlı
   useEffect(() => {
     if (drawerFit && (selectedShapeId !== drawerFit.shapeId || !doorGroups.some(g => g.id === drawerFit.groupId) || (selectedDoorGroupId && selectedDoorGroupId !== drawerFit.groupId)))
@@ -4835,6 +4854,33 @@ export function AssemblyPanel({ drawerStep: DrawerStep, hingeStep: HingeStep, ba
       });
     };
 
+    /* İÇ ÇEKMECE KUTUSU satırı (Goker, 14 Ara 2026: "quick body gibi ayrı bir adım"): bölmenin parçalarının hemen önünde; tıklayınca bölmenin
+       sihirbazı (ayar + 3B sahne) açılır, Update yalnız değişen panelleri revize eder. × = bölmenin hepsi (parçalar, önler, çekmeceler). */
+    const bayRow = (door: DoorGroup) => {
+      const b = door.bay!, cfg = normalizeBay(b.config), key = `bay-${door.id}`, sel = bayEditing?.editOf === door.id;
+      const parts = (b.partGroupIds ?? []).filter(id => panelGroups.some(g => g.id === id)).length, drawers = drawerUnits.filter(u => u.doorGroupId === door.id).length;
+      const sideTxt = { left: 'left gap', right: 'right gap', both: 'gaps both sides', none: 'no gap' }[cfg.sides];
+      const sub = `${cfg.mode === 'cabinet' ? 'extra cabinet' : 'upright'} · ${sideTxt}${cfg.filler !== 'none' && cfg.sides !== 'none' ? ` · ${cfg.fillerShape === 'L' ? 'L ' : ''}filler` : ''}`;
+      const toggle = (e: React.MouseEvent) => { stop(e); useAppStore.getState().setBayDraft(sel ? null : bayDraftOf(door.id)); };
+      const gapCell = (left: boolean): string => (bayGap(cfg, left) ? String(bayGap(cfg, left)) : '—');
+      return rowShell({
+        key, open: false, sel, lead: <span className="shrink-0 w-[14px] ml-[2px] self-stretch" />, onToggle: toggle,
+        title: `Inner drawer box · ${sub} — open its settings and the 3D scene; Update revises only the panels that change`,
+        num: 'I', kind: 'bay', count: parts,
+        name: <span className="flex-1 min-w-0 h-[22px] px-[5px] flex items-center gap-1.5 text-[11.5px] font-medium text-stone-700 truncate select-none" data-bay-row={door.id}>
+          Inner drawer box
+        </span>,
+        dims: <RowCells title={`Left gap · right gap · ${drawers} drawer${drawers === 1 ? '' : 's'}`} cells={[['L', gapCell(true)], ['R', gapCell(false)], ['Dr', String(drawers || cfg.count)]]} />,
+        trail: <RowDelBtn title="Remove the whole inner drawer box: its uprights / cabinet, fillers, drawer fronts and drawers"
+          onClick={() => { if (sel) useAppStore.getState().setBayDraft(null); void removeDrawerBay(door.id); }} />,
+        body: () => null,
+      });
+    };
+    const bayOfRow = (row: Row): DoorGroup | null => {
+      if (row.kind !== 'group' && row.kind !== 'door') return null;
+      const id = row.group.id;
+      return doorGroups.find(d => d.bay && d.shapeId === sid && (d.id === id || (d.bay.partGroupIds ?? []).includes(id))) ?? null;
+    };
     const renderRow = (row: Row, rowIdx: number) => {
       const label = String(rowIdx + 1);
       return row.kind === 'vf' ? vfRow(row.vf, rowIdx, label, {})
@@ -4861,9 +4907,12 @@ export function AssemblyPanel({ drawerStep: DrawerStep, hingeStep: HingeStep, ba
       }
     }
 
-    const elements: React.ReactNode[] = [];
+    const elements: React.ReactNode[] = [], bayDone = new Set<string>();
     rows.forEach((row, rowIdx) => {
       const draggingThis = dragIndex === rowIdx, dropHere = dropIndex === rowIdx;
+      // iç çekmece kutusunun satırı: parçalarından ilkinin hemen önünde (bir kez)
+      const bay = bayOfRow(row);
+      if (bay && !bayDone.has(bay.id)) { bayDone.add(bay.id); elements.push(<div key={`wrap-bay-${bay.id}`} className="yago-row-in">{bayRow(bay)}</div>); }
       elements.push(
         <div key={`wrap-${rowKeyOf(row)}`} className={`yago-row-in ${dropHere ? 'rounded-[10px] ring-1 ring-amber-300 bg-[#fffbf0]' : ''}`}
           style={{ animationDelay: `${Math.min(rowIdx + 1, 14) * 22}ms` }}

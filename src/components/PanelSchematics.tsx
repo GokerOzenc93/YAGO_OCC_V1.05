@@ -321,10 +321,11 @@ export function SplitArt({ axis, count, mark = false, height = 20, accent = fals
   );
 }
 /* ───────── İÇ ÇEKMECE BÖLMESİ: tip kartının resmi (sihirbazın sahnesi 3B — Accessories.BayStage) ───────── */
-export type BayArtMode = 'left' | 'right' | 'both' | 'cabinet';
-/** Bölme tipi kartının resmi (40 × 28, üstten): iki yan panel + dikme(ler) / ilave kabin (vurgu rengi) + çekmece. */
-export function BayModeArt({ mode, height = 28 }: { mode: BayArtMode; height?: number }) {
-  const W = 40, H = 28, l = mode !== 'right', r = mode !== 'left', cab = mode === 'cabinet', xl = l ? 10.5 : 4.2, xr = r ? W - 10.5 : W - 4.2;
+export type BayArtMode = 'upright' | 'cabinet';
+/** Bölme tipi kartının resmi (40 × 28, üstten): iki yan panel + dikme(ler) / ilave kabin (vurgu rengi) + çekmece. Dikme yalnız boşluklu yanda
+ *  (`sides`); ilave kabinin yanları her zaman, boşluksuz yanda dolabın yanına yaslı. */
+export function BayModeArt({ mode, sides = 'left', height = 28 }: { mode: BayArtMode; sides?: 'left' | 'right' | 'both' | 'none'; height?: number }) {
+  const cab = mode === 'cabinet', W = 40, H = 28, l = cab || sides === 'left' || sides === 'both', r = cab || sides === 'right' || sides === 'both', xl = l ? 10.5 : 4.2, xr = r ? W - 10.5 : W - 4.2;
   return (
     <svg width={height * W / H} height={height} viewBox={`0 0 ${W} ${H}`} fill="none" stroke="currentColor" strokeWidth={1.2} strokeLinejoin="round" strokeLinecap="round" style={{ flexShrink: 0, display: 'block' }} aria-hidden>
       <path d={`M2.5 3V${H - 3}M${W - 2.5} 3V${H - 3}`} strokeWidth={2.4} opacity={0.55} />
