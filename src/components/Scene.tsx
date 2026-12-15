@@ -2438,14 +2438,14 @@ function PlinthVolume({ region }: { region: PlinthRegion }) {
   );
 }
 
-const C_FACE_BG  = 'rgba(240,238,234,0.96)';
-const C_FACE_HOV = 'rgba(232,98,42,0.93)';
-const C_EDGE_BG  = 'rgba(210,207,202,0.90)';
-const C_EDGE_HOV = 'rgba(232,98,42,0.88)';
-const C_BODY     = '#dbd8d2';
-const C_OUTLINE  = 'rgb(140,135,128)';
-const C_ACCENT   = '#e8622a';
-
+/* ───────── GÖRÜNÜŞ GİZMOSU (dışa adı `ViewCube` kalır; küp yok) ─────────
+   Goker, 15 Ara 2026: "profesyonel CAD gizmosu gibi olsun — ortada sandalyeyle gösteren türden ama kimsede olmayan, turuncu–beyaz temamda,
+   animasyonlu". Ortada küçük bir SANDALYE (yön tek bakışta okunur: sırtlık ARKADA, turuncu minder ÜSTTE) + zemin halkası (turuncu ok = ÖN);
+   çevresinde bir kürenin üstünde 26 BAKIŞ NOKTASI: 6 yüz (harfli pul), 12 kenar, 8 köşe. Hepsi sahneyle birlikte döner; pullar ekrana dönüktür,
+   sandalyenin arkasında kalan pul sandalyeyle örtülür, arka yarıküredekiler soluk ve küçük. O anki görünüşün pulu turuncudur.
+   ANİMASYON: açılışta sandalye ve pullar sırayla "açılır" · üstüne gelinen pul büyür, sandalyeye turuncu bakış çizgisi iner · tıkta halka yayılır.
+   Sürekli dönen bir şey YOK: yalnız bir canlandırma sürerken `invalidate` edilir (demand döngülü sahnelerde boşta kare harcamaz).
+   Snap `__snapView` ile CameraController'a gider; kendi tuvali olan sahneler `onSnap` ile kendi kamerasına bağlar. */
 /** Kare canvas dokusu: `draw` çizer, CanvasTexture döner. */
 function canvasTexture(S: number, draw: (ctx: CanvasRenderingContext2D) => void): THREE.CanvasTexture {
   const cv = document.createElement('canvas');
@@ -2455,206 +2455,135 @@ function canvasTexture(S: number, draw: (ctx: CanvasRenderingContext2D) => void)
   t.needsUpdate = true;
   return t;
 }
-const faceFont = (px: number) => `900 ${px}px Arial,Helvetica,sans-serif`;
-const makeFaceTex = (letter: string, hovered: boolean) => canvasTexture(256, ctx => {
-  const S = 256, PAD = 20;
-  ctx.fillStyle = hovered ? C_FACE_HOV : C_FACE_BG;
-  ctx.fillRect(0, 0, S, S);
-  ctx.strokeStyle = hovered ? 'rgba(255,255,255,0.5)' : 'rgba(80,75,70,0.45)';
-  ctx.lineWidth = 5;
-  ctx.strokeRect(4, 4, S - 8, S - 8);
-  let fs = 172;
-  ctx.font = faceFont(fs);
-  while (ctx.measureText(letter).width > S - PAD * 2 && fs > 40) { fs -= 4; ctx.font = faceFont(fs); }
-  ctx.fillStyle = hovered ? '#ffffff' : '#111111';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(letter, S / 2, S / 2);
-});
-const makeEdgeTex = (hovered: boolean) => canvasTexture(64, ctx => { ctx.fillStyle = hovered ? C_EDGE_HOV : C_EDGE_BG; ctx.fillRect(0, 0, 64, 64); });
-const makeCardTex = (letter: string, isNorth: boolean) => canvasTexture(128, ctx => {
-  ctx.clearRect(0, 0, 128, 128);
-  ctx.fillStyle = isNorth ? C_ACCENT : '#4a4845';
-  ctx.font = `900 88px "Syne","DM Sans",system-ui,sans-serif`;
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(letter, 64, 64);
-});
-
-function norm(x: number, y: number, z: number): [number, number, number] {
-  const l = Math.sqrt(x * x + y * y + z * z);
-  return [x / l, y / l, z / l];
-}
-
-const hoverHandlers = (setHov: (h: boolean) => void, onSnap: () => void) => ({
-  onPointerEnter: (e: any) => { e.stopPropagation(); setHov(true); hoverCursor(true); },
-  onPointerLeave: (e: any) => { e.stopPropagation(); setHov(false); hoverCursor(false); },
-  onClick: (e: any) => { e.stopPropagation(); onSnap(); },
-});
-
-type FacePlaneProps = {
-  geo: THREE.BufferGeometry; pos: [number, number, number]; rot: [number, number, number]; letter?: string; isEdge?: boolean; onSnap: () => void;
+type GzV3 = [number, number, number];
+interface GzSpot { dir: GzV3; up: GzV3; kind: 'face' | 'edge' | 'corner'; letter?: string }
+const GZ = { ivory: '#fdfbf7', dot: '#ddd5c8', line: '#a59c90', ink: '#3f3b36', accent: '#ea580c', deep: '#c2410c', seat: '#f07a3a', wood: '#f3ebdc', leg: '#cdbfa8', floor: '#f3eee5' } as const;
+const GZ_R = 1.3, GZ_SIZE: Record<GzSpot['kind'], number> = { face: 0.235, edge: 0.07, corner: 0.098 };
+const GZ_SPOTS: GzSpot[] = (() => {
+  const out: GzSpot[] = [
+    { dir: [0, 0, 1], up: [0, 1, 0], kind: 'face', letter: 'F' }, { dir: [0, 0, -1], up: [0, 1, 0], kind: 'face', letter: 'B' },
+    { dir: [1, 0, 0], up: [0, 1, 0], kind: 'face', letter: 'R' }, { dir: [-1, 0, 0], up: [0, 1, 0], kind: 'face', letter: 'L' },
+    { dir: [0, 1, 0], up: [0, 0, -1], kind: 'face', letter: 'T' }, { dir: [0, -1, 0], up: [0, 0, 1], kind: 'face', letter: 'U' },
+  ];
+  // kenar (iki eksen) ve köşe (üç eksen) görünüşleri: up = dünya-Y, zemin yatay kalır
+  for (const x of [-1, 0, 1]) for (const y of [-1, 0, 1]) for (const z of [-1, 0, 1]) {
+    const n = Math.abs(x) + Math.abs(y) + Math.abs(z);
+    if (n < 2) continue;
+    const l = Math.sqrt(n);
+    out.push({ dir: [x / l, y / l, z / l], up: [0, 1, 0], kind: n === 2 ? 'edge' : 'corner' });
+  }
+  return out;
+})();
+const _gzLetters = new Map<string, THREE.CanvasTexture>();
+/** Beyaz harf (malzemenin rengiyle boyanır: mürekkep ↔ beyaz). */
+const gzLetter = (letter: string): THREE.CanvasTexture => {
+  let t = _gzLetters.get(letter);
+  if (!t) {
+    t = canvasTexture(128, ctx => {
+      ctx.clearRect(0, 0, 128, 128);
+      ctx.fillStyle = '#ffffff'; ctx.font = '700 84px Inter, "DM Sans", Arial, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText(letter, 64, 69);
+    });
+    t.anisotropy = 4;
+    _gzLetters.set(letter, t);
+  }
+  return t;
 };
-const FacePlane: React.FC<FacePlaneProps> = ({ geo, pos, rot, letter = '', isEdge = false, onSnap }) => {
-  const [hov, setHov] = useState(false);
-  const tex = useMemo(() => (isEdge ? makeEdgeTex(hov) : makeFaceTex(letter, hov)), [hov, letter, isEdge]);
-  useEffect(() => () => tex.dispose(), [tex]);
-  return (
-    <mesh geometry={geo} position={pos} rotation={new THREE.Euler(...rot)} renderOrder={3} {...hoverHandlers(setHov, onSnap)}>
-      <meshBasicMaterial map={tex} transparent depthTest={false} depthWrite={false} side={THREE.FrontSide} />
-    </mesh>
-  );
-};
-
-const CornerZone: React.FC<{ pos: [number, number, number]; onSnap: () => void }> = ({ pos, onSnap }) => {
-  const [hov, setHov] = useState(false);
-  const geo = useMemo(() => new THREE.BoxGeometry(0.20, 0.20, 0.20), []);
-  return (
-    <mesh geometry={geo} position={pos} renderOrder={6} {...hoverHandlers(setHov, onSnap)}>
-      <meshBasicMaterial color={C_ACCENT} transparent opacity={hov ? 0.85 : 0} depthTest={false} depthWrite={false} />
-    </mesh>
-  );
-};
-
-const flatMat = (color: string, opacity: number) =>
-  new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide, transparent: true, opacity, depthTest: false });
-const CompassRing: React.FC = () => {
-  const ringRef = useRef<THREE.Group>(null);
-  const { camera } = useThree();
-  useFrame(() => {
-    if (!ringRef.current) return;
-    const dir = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion);
-    ringRef.current.rotation.set(-Math.PI / 2, 0, Math.atan2(dir.x, dir.z));
-  });
-  const ringGeo = useMemo(() => new THREE.RingGeometry(0.90, 1.02, 72), []);
-  const ringMat = useMemo(() => flatMat('#a09890', 0.75), []);
-  const tickGeos = useMemo(() => [0, Math.PI / 2, Math.PI, -Math.PI / 2].map(angle => {
-    const inner = 1.02, outer = 1.22, hw = 0.038;
-    const sa = Math.sin(angle), ca = Math.cos(angle);
-    const perp = [-ca, sa];
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.BufferAttribute(new Float32Array([
-      sa * inner + perp[0] * hw, ca * inner + perp[1] * hw, 0,
-      sa * inner - perp[0] * hw, ca * inner - perp[1] * hw, 0,
-      sa * outer,                ca * outer,                0,
-    ]), 3));
-    g.setIndex([0, 1, 2]);
-    return g;
-  }), []);
-  const tickMat = useMemo(() => flatMat(C_ACCENT, 0.95), []);
-  const cardinals = useMemo(() => [
-    { letter: 'N', angle: 0 },
-    { letter: 'E', angle:  Math.PI / 2 },
-    { letter: 'S', angle:  Math.PI },
-    { letter: 'W', angle: -Math.PI / 2 },
-  ].map(({ letter, angle }) => ({
-    letter,
-    tex: makeCardTex(letter, letter === 'N'),
-    pos: new THREE.Vector3(Math.sin(angle) * 1.52, Math.cos(angle) * 1.52, 0),
-  })), []);
-  const labelGeo = useMemo(() => new THREE.PlaneGeometry(0.38, 0.38), []);
-  return (
-    <group position={[0, -0.62, 0]}>
-      <group ref={ringRef}>
-        <mesh geometry={ringGeo} material={ringMat} renderOrder={2} />
-        {tickGeos.map((g, i) => <mesh key={`tk${i}`} geometry={g} material={tickMat} renderOrder={3} />)}
-        {cardinals.map(({ letter, pos, tex }) => (
-          <mesh key={letter} position={pos} renderOrder={4}>
-            <primitive object={labelGeo} attach="geometry" />
-            <meshBasicMaterial map={tex} transparent depthTest={false} depthWrite={false} side={THREE.DoubleSide} />
-          </mesh>
-        ))}
-      </group>
-    </group>
-  );
-};
-
-// ViewCube: snap __snapView ile CameraController'a devredilir (drei tweenCamera up argümanını yok sayar).
-// Kendi tuvali olan sahneler (ray düzenleyici) küpü `onSnap` ile kendi kamerasına bağlar — yüze tıklanınca aynı kural: eksene dik bakış → ortografik.
+const gzBack = (t: number) => { const c = 1.70158, u = Math.min(1, Math.max(0, t)) - 1; return 1 + (c + 1) * u * u * u + c * u * u; };   // hafif taşan yumuşama
+const GZ_CHAIR: Array<{ at: GzV3; size: GzV3; color: string }> = [
+  { at: [0, 0, 0.01], size: [0.66, 0.07, 0.62], color: GZ.wood },                                                                 // oturak
+  { at: [0, 0.066, 0.02], size: [0.58, 0.07, 0.54], color: GZ.seat },                                                              // minder
+  ...([[-1, 1], [1, 1], [-1, -1], [1, -1]] as Array<[number, number]>).map(([x, z]) => ({ at: [x * 0.29, -0.265, z * 0.27] as GzV3, size: [0.075, 0.46, 0.075] as GzV3, color: GZ.leg })),
+  ...[-1, 1].map(x => ({ at: [x * 0.29, 0.345, -0.27] as GzV3, size: [0.075, 0.62, 0.075] as GzV3, color: GZ.leg })),                // sırtlık dikmeleri
+  { at: [0, 0.555, -0.27], size: [0.66, 0.2, 0.06], color: GZ.wood },                                                              // üst kayıt
+  { at: [0, 0.3, -0.27], size: [0.52, 0.07, 0.04], color: GZ.wood },                                                               // ara kayıt
+];
 export const ViewCube: React.FC<{ onSnap?: (dir: THREE.Vector3, up: THREE.Vector3) => void }> = ({ onSnap }) => {
-  const { camera } = useThree();
-  const cubeRef    = useRef<THREE.Group>(null);
-  useFrame(() => { if (cubeRef.current) cubeRef.current.quaternion.copy(camera.quaternion).invert(); });
-
-  const snap = useCallback((dir: [number,number,number], up: [number,number,number] = [0,1,0]) => {
-    const d = new THREE.Vector3(...dir), u = new THREE.Vector3(...up);
+  const invalidate = useThree(s => s.invalidate);
+  const root = useRef<THREE.Group>(null), fixed = useRef<THREE.Group>(null), chair = useRef<THREE.Group>(null), sight = useRef<THREE.Group>(null);
+  const beads = useRef<Array<THREE.Group | null>>([]);
+  const live = useRef({ hov: -1, born: 0, hit: -1, hitAt: -1e9, k: GZ_SPOTS.map(() => 1), sight: 0 });
+  const geo = useMemo(() => ({
+    disc: new THREE.CircleGeometry(1, 40), ring: new THREE.RingGeometry(0.84, 1, 48), glyph: new THREE.PlaneGeometry(1.5, 1.5),
+    box: new THREE.BoxGeometry(1, 1, 1), floor: new THREE.CircleGeometry(0.8, 56), rim: new THREE.RingGeometry(0.78, 0.82, 64), shade: new THREE.CircleGeometry(0.46, 40),
+    front: (() => { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-0.12, 0, 0.87, 0.12, 0, 0.87, 0, 0, 1.06]), 3)); return g; })(),
+  }), []);
+  useEffect(() => () => { Object.values(geo).forEach(g => g.dispose()); }, [geo]);
+  const snap = useCallback((i: number) => {
+    const s = GZ_SPOTS[i], d = new THREE.Vector3(...s.dir), u = new THREE.Vector3(...s.up);
+    live.current.hit = i; live.current.hitAt = performance.now();
+    invalidate();
     if (onSnap) onSnap(d, u); else (window as any).__snapView?.(d, u);
-  }, [onSnap]);
-
-  const S = 1, H = 0.5, FW = 0.68, EW = 0.155, D = 0.003;
-
-  const geoFace  = useMemo(() => new THREE.PlaneGeometry(FW, FW), []);
-  const geoEdgeH = useMemo(() => new THREE.PlaneGeometry(FW, EW), []);
-  const geoEdgeV = useMemo(() => new THREE.PlaneGeometry(EW, FW), []);
-  const geoBody  = useMemo(() => new THREE.BoxGeometry(S, S, S),  []);
-  const geoEdges = useMemo(() => new THREE.EdgesGeometry(new THREE.BoxGeometry(S, S, S)), []);
-  const matBody  = useMemo(() => new THREE.MeshBasicMaterial({ color: C_BODY, depthTest: false, depthWrite: false }), []);
-  const matEdges = useMemo(() => new THREE.LineBasicMaterial({ color: C_OUTLINE, transparent: true, opacity: 1, depthTest: false }), []);
-
-  const P = H + D, EC = (FW + EW) / 2;
-  type V3 = [number,number,number];
-
-  const FACES: { letter: string; pos: V3; rot: V3; dir: V3; up: V3 }[] = [
-    { letter: 'F', pos: [0,0,P],   rot: [0,0,0],            dir: [0,0,1],  up: [0,1,0]  },
-    { letter: 'B', pos: [0,0,-P],  rot: [0,Math.PI,0],      dir: [0,0,-1], up: [0,1,0]  },
-    { letter: 'R', pos: [P,0,0],   rot: [0,Math.PI/2,0],    dir: [1,0,0],  up: [0,1,0]  },
-    { letter: 'L', pos: [-P,0,0],  rot: [0,-Math.PI/2,0],   dir: [-1,0,0], up: [0,1,0]  },
-    { letter: 'T', pos: [0,P,0],   rot: [-Math.PI/2,0,0],   dir: [0,1,0],  up: [0,0,-1] },
-    { letter: 'U', pos: [0,-P,0],  rot: [Math.PI/2,0,0],    dir: [0,-1,0], up: [0,0,1]  },
-  ];
-
-  const EDGES: { pos: V3; rot: V3; geo: 'h'|'v'; dir: V3; up: V3 }[] = [
-    { pos:[0,EC,P],   rot:[0,0,0],           geo:'h', dir:norm(0,1,1),   up:[0,1,0]  },
-    { pos:[0,-EC,P],  rot:[0,0,0],           geo:'h', dir:norm(0,-1,1),  up:[0,1,0]  },
-    { pos:[-EC,0,P],  rot:[0,0,0],           geo:'v', dir:norm(-1,0,1),  up:[0,1,0]  },
-    { pos:[EC,0,P],   rot:[0,0,0],           geo:'v', dir:norm(1,0,1),   up:[0,1,0]  },
-    { pos:[0,EC,-P],  rot:[0,Math.PI,0],     geo:'h', dir:norm(0,1,-1),  up:[0,1,0]  },
-    { pos:[0,-EC,-P], rot:[0,Math.PI,0],     geo:'h', dir:norm(0,-1,-1), up:[0,1,0]  },
-    { pos:[EC,0,-P],  rot:[0,Math.PI,0],     geo:'v', dir:norm(1,0,-1),  up:[0,1,0]  },
-    { pos:[-EC,0,-P], rot:[0,Math.PI,0],     geo:'v', dir:norm(-1,0,-1), up:[0,1,0]  },
-    { pos:[P,EC,0],   rot:[0,-Math.PI/2,0],  geo:'h', dir:norm(1,1,0),   up:[0,1,0]  },
-    { pos:[P,-EC,0],  rot:[0,-Math.PI/2,0],  geo:'h', dir:norm(1,-1,0),  up:[0,1,0]  },
-    { pos:[P,0,EC],   rot:[0,-Math.PI/2,0],  geo:'v', dir:norm(1,0,1),   up:[0,1,0]  },
-    { pos:[P,0,-EC],  rot:[0,-Math.PI/2,0],  geo:'v', dir:norm(1,0,-1),  up:[0,1,0]  },
-    { pos:[-P,EC,0],  rot:[0,Math.PI/2,0],   geo:'h', dir:norm(-1,1,0),  up:[0,1,0]  },
-    { pos:[-P,-EC,0], rot:[0,Math.PI/2,0],   geo:'h', dir:norm(-1,-1,0), up:[0,1,0]  },
-    { pos:[-P,0,-EC], rot:[0,Math.PI/2,0],   geo:'v', dir:norm(-1,0,-1), up:[0,1,0]  },
-    { pos:[-P,0,EC],  rot:[0,Math.PI/2,0],   geo:'v', dir:norm(-1,0,1),  up:[0,1,0]  },
-    { pos:[0,P,EC],   rot:[-Math.PI/2,0,0],  geo:'h', dir:norm(0,1,1),   up:[0,1,0]  },
-    { pos:[0,P,-EC],  rot:[-Math.PI/2,0,0],  geo:'h', dir:norm(0,1,-1),  up:[0,1,0]  },
-    { pos:[-EC,P,0],  rot:[-Math.PI/2,0,0],  geo:'v', dir:norm(-1,1,0),  up:[0,1,0]  },
-    { pos:[EC,P,0],   rot:[-Math.PI/2,0,0],  geo:'v', dir:norm(1,1,0),   up:[0,1,0]  },
-    { pos:[0,-P,EC],  rot:[Math.PI/2,0,0],   geo:'h', dir:norm(0,-1,1),  up:[0,1,0]  },
-    { pos:[0,-P,-EC], rot:[Math.PI/2,0,0],   geo:'h', dir:norm(0,-1,-1), up:[0,1,0]  },
-    { pos:[-EC,-P,0], rot:[Math.PI/2,0,0],   geo:'v', dir:norm(-1,-1,0), up:[0,1,0]  },
-    { pos:[EC,-P,0],  rot:[Math.PI/2,0,0],   geo:'v', dir:norm(1,-1,0),  up:[0,1,0]  },
-  ];
-
-  // Köşeler ve üst/alt kenarlar: up = dünya-Y, zemin yatay kalır.
-  const CORNERS: { pos: V3; dir: V3; up: V3 }[] = [
-    { pos:[ H, H, H], dir:norm(1,1,1),    up:[0,1,0] },
-    { pos:[-H, H, H], dir:norm(-1,1,1),   up:[0,1,0] },
-    { pos:[ H,-H, H], dir:norm(1,-1,1),   up:[0,1,0] },
-    { pos:[-H,-H, H], dir:norm(-1,-1,1),  up:[0,1,0] },
-    { pos:[ H, H,-H], dir:norm(1,1,-1),   up:[0,1,0] },
-    { pos:[-H, H,-H], dir:norm(-1,1,-1),  up:[0,1,0] },
-    { pos:[ H,-H,-H], dir:norm(1,-1,-1),  up:[0,1,0] },
-    { pos:[-H,-H,-H], dir:norm(-1,-1,-1), up:[0,1,0] },
-  ];
-
+  }, [onSnap, invalidate]);
+  const tmp = useMemo(() => ({ q: new THREE.Quaternion(), inv: new THREE.Quaternion(), v: new THREE.Vector3(), z: new THREE.Vector3(0, 0, 1), c: new THREE.Color() }), []);
+  useFrame((_, dt) => {
+    const g = root.current;
+    if (!g) return;
+    const L = live.current, now = performance.now();
+    if (!L.born) L.born = now;
+    const age = now - L.born;
+    let moving = age < 900 || now - L.hitAt < 460;
+    g.getWorldQuaternion(tmp.q); tmp.inv.copy(tmp.q).invert();
+    fixed.current?.quaternion.copy(tmp.inv);                                   // ışık görüşe sabit: sandalye dönerken gölgelenmesi değişir
+    chair.current?.scale.setScalar(Math.max(0.001, gzBack(age / 420)));
+    for (let i = 0; i < GZ_SPOTS.length; i++) {
+      const b = beads.current[i], s = GZ_SPOTS[i];
+      if (!b) continue;
+      b.quaternion.copy(tmp.inv);                                              // pul ekrana dönük
+      const facing = tmp.v.set(s.dir[0], s.dir[1], s.dir[2]).applyQuaternion(tmp.q).z;   // 1 = şu anki görünüş · −1 = tam arkada
+      // Bakılan yöndeki pul sandalyenin tam önüne düşer → görünüş oraya vardıkça küçülüp kaybolur (zaten oradasın).
+      const hov = L.hov === i, back = facing < -0.2, lit = hov, near = THREE.MathUtils.smoothstep(facing, 0.93, 0.992);
+      const want = (hov ? 1.32 : 1) * (back ? 0.72 : 1) * (1 - near);
+      if (Math.abs(want - L.k[i]) > 0.002) { L.k[i] += (want - L.k[i]) * Math.min(1, dt * 16); moving = true; } else L.k[i] = want;
+      b.scale.setScalar(Math.max(0.0001, GZ_SIZE[s.kind] * L.k[i] * gzBack((age - 140 - i * 14) / 260)));
+      const [fill, rim, wave, glyph] = b.children as THREE.Mesh[], fade = (back ? 0.34 : 1) * (1 - near);
+      const fm = fill.material as THREE.MeshBasicMaterial, rm = rim.material as THREE.MeshBasicMaterial;
+      fm.color.set(lit ? GZ.accent : s.kind === 'face' ? GZ.ivory : GZ.dot); fm.opacity = fade;
+      rm.color.set(lit ? GZ.deep : GZ.line); rm.opacity = fade;
+      const t = i === L.hit ? (now - L.hitAt) / 440 : 2;
+      wave.visible = t < 1;
+      if (t < 1) { wave.scale.setScalar(1 + 1.7 * t); (wave.material as THREE.MeshBasicMaterial).opacity = 0.55 * (1 - t); }
+      if (glyph && s.letter) { const gm = glyph.material as THREE.MeshBasicMaterial; gm.color.set(lit ? '#ffffff' : GZ.ink); gm.opacity = fade; }
+    }
+    // bakış çizgisi: üstüne gelinen puldan sandalyeye
+    const sg = sight.current, wantS = L.hov >= 0 ? 1 : 0;
+    if (Math.abs(wantS - L.sight) > 0.01) { L.sight += (wantS - L.sight) * Math.min(1, dt * 14); moving = true; } else L.sight = wantS;
+    if (sg) {
+      sg.visible = L.sight > 0.02;
+      if (L.hov >= 0) { const s = GZ_SPOTS[L.hov]; sg.quaternion.setFromUnitVectors(tmp.z, tmp.v.set(s.dir[0], s.dir[1], s.dir[2])); }
+      const m = sg.children[0] as THREE.Mesh, len = (GZ_R - 0.72) * L.sight;
+      m.scale.set(0.022, 0.022, Math.max(0.001, len)); m.position.set(0, 0, GZ_R - 0.26 - len / 2);
+      (m.material as THREE.MeshBasicMaterial).opacity = 0.7 * L.sight;
+    }
+    if (moving) invalidate();
+  });
+  const over = (i: number) => (e: { stopPropagation: () => void }) => { e.stopPropagation(); live.current.hov = i; hoverCursor(true); invalidate(); };
+  const out = (i: number) => (e: { stopPropagation: () => void }) => { e.stopPropagation(); if (live.current.hov === i) live.current.hov = -1; hoverCursor(false); invalidate(); };
   return (
-    <>
-      <group ref={cubeRef}>
-        <mesh geometry={geoBody} material={matBody} renderOrder={1} />
-        <lineSegments geometry={geoEdges} material={matEdges} renderOrder={4} />
-        {FACES.map((f, i) => <FacePlane key={`f${i}`} geo={geoFace} pos={f.pos} rot={f.rot} letter={f.letter} onSnap={() => snap(f.dir, f.up)} />)}
-        {EDGES.map((e, i) => (
-          <FacePlane key={`e${i}`} geo={e.geo === 'h' ? geoEdgeH : geoEdgeV} pos={e.pos} rot={e.rot} isEdge onSnap={() => snap(e.dir, e.up)} />
-        ))}
-        {CORNERS.map((c, i) => <CornerZone key={`c${i}`} pos={c.pos} onSnap={() => snap(c.dir, c.up)} />)}
+    <group ref={root}>
+      <group ref={fixed}><ambientLight intensity={2.1} /><directionalLight position={[2.5, 4.5, 5]} intensity={1.5} /></group>
+      <group ref={chair} position={[0, -0.06, 0]}>
+        {GZ_CHAIR.map((c, i) => <mesh key={i} geometry={geo.box} position={c.at} scale={c.size}><meshLambertMaterial color={c.color} toneMapped={false} /></mesh>)}
+        <group position={[0, -0.5, 0]}>
+          <mesh geometry={geo.floor} rotation={[-Math.PI / 2, 0, 0]}><meshBasicMaterial color={GZ.floor} transparent opacity={0.9} side={THREE.DoubleSide} depthWrite={false} toneMapped={false} /></mesh>
+          <mesh geometry={geo.rim} rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.002, 0]}><meshBasicMaterial color={GZ.line} side={THREE.DoubleSide} toneMapped={false} /></mesh>
+          <mesh geometry={geo.shade} rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.004, 0]}><meshBasicMaterial color="#5b4a36" transparent opacity={0.13} side={THREE.DoubleSide} depthWrite={false} toneMapped={false} /></mesh>
+          <mesh geometry={geo.front}><meshBasicMaterial color={GZ.accent} side={THREE.DoubleSide} toneMapped={false} /></mesh>
+        </group>
       </group>
-      <CompassRing />
-    </>
+      <group ref={sight} visible={false}><mesh geometry={geo.box}><meshBasicMaterial color={GZ.accent} transparent opacity={0} depthWrite={false} toneMapped={false} /></mesh></group>
+      {GZ_SPOTS.map((s, i) => (
+        <group key={i} ref={el => { beads.current[i] = el; }} position={[s.dir[0] * GZ_R, s.dir[1] * GZ_R, s.dir[2] * GZ_R]}
+          onPointerEnter={over(i)} onPointerLeave={out(i)} onClick={e => { e.stopPropagation(); snap(i); }}>
+          <mesh geometry={geo.disc}><meshBasicMaterial transparent toneMapped={false} /></mesh>
+          <mesh geometry={geo.ring} position={[0, 0, 0.02]}><meshBasicMaterial transparent toneMapped={false} /></mesh>
+          <mesh geometry={geo.ring} position={[0, 0, 0.03]} visible={false}><meshBasicMaterial color={GZ.accent} transparent opacity={0} depthWrite={false} toneMapped={false} /></mesh>
+          {s.letter && <mesh geometry={geo.glyph} position={[0, 0, 0.05]}><meshBasicMaterial map={gzLetter(s.letter)} transparent depthWrite={false} toneMapped={false} /></mesh>}
+          {/* küçük pullarda tıklama alanı görünenden geniş */}
+          {s.kind !== 'face' && <mesh geometry={geo.disc} scale={s.kind === 'edge' ? 2.3 : 1.8} position={[0, 0, 0.01]}><meshBasicMaterial transparent opacity={0} depthWrite={false} /></mesh>}
+        </group>
+      ))}
+    </group>
   );
 };
 
@@ -2723,13 +2652,34 @@ const CameraController: React.FC<{ controlsRef: React.RefObject<any>; cameraType
   const blendUp = useRef(new THREE.Vector3(0, 1, 0));
   const blendM = useRef(new THREE.Matrix4());
   const epochRef = useRef(0);          // her geçiş bir kuşak: üst üste gelen geçişte eski animasyon döngüsü kendini bırakır
+  /* GEÇİŞ BELLİ OLMASIN (Goker, 15 Ara 2026: "ortografikten perspektife geçerken kamera sonradan genişlediği çok belli"): projeksiyon artık
+     dönüşten SONRA değil dönüşle BİRLİKTE değişir. `poseRef` = o an istenen bakış yönü / up; açılma-daralma döngüleri yönü buradan okur:
+       • gizmo tıkı: dönüş pose'u yürütür, projeksiyon aynı anda açılır / daralır;
+       • ortografik görünüşü fareyle döndürmek: dönme başlar başlamaz perspektif kameraya geçilir (kamera değişince OrbitControls yeniden
+         kurulur ve sürüklemeyi unutur) → sürüklemenin kalanını `manualRef` ile biz yürütürüz; açılma kullanıcının kendi dönüşünün içinde erir. */
+  const poseRef = useRef<{ dir: THREE.Vector3; up: THREE.Vector3 } | null>(null);
+  const snapSeq = useRef(0), snapOn = useRef(false);
+  const manualRef = useRef<{ x: number; y: number; h: number } | null>(null);
+  const ptrRef = useRef({ x: 0, y: 0, down: false });
   // Geçiş boyunca drei'nin kontrol güncellemesinden (−1) önce: yeni OrbitControls kurulurken hedef (0,0,0) ile kamerayı çevirir →
   // hedef ve yönelim her karede yeniden yazılır.
   useFrame(() => {
-    const c = controlsRef.current, t = blendTarget.current, cam = cameraRef.current;
-    if (!busyRef.current || !t) return;
+    const c = controlsRef.current, t = blendTarget.current, cam = cameraRef.current, pose = poseRef.current;
+    if (!busyRef.current || !t) {
+      if (!pose || !cam || !c?.target || busyRef.current) return;
+      if (manualRef.current) {
+        // elle döndürme (geçiş bitti, fare hâlâ basılı): yeni kontrol bu sürüklemeyi görmedi → kamerayı pose yürütür
+        const d = cam.position.distanceTo(c.target) || 1;
+        c.enabled = false;
+        cam.position.copy(c.target).addScaledVector(pose.dir, d); cam.up.set(0, 1, 0); cam.lookAt(c.target); cam.updateMatrixWorld();
+      } else if (!snapOn.current) { poseRef.current = null; c.enabled = true; c.update(); }   // sürükleme bırakıldı → kontrol devralır
+      return;
+    }
     if (c) { c.target.copy(t); c.enabled = false; }
-    if (cam) { cam.quaternion.setFromRotationMatrix(blendM.current.lookAt(cam.position, t, blendUp.current)); cam.updateMatrixWorld(); }
+    if (cam) {
+      if (pose) { const d = cam.position.distanceTo(t) || 1; cam.position.copy(t).addScaledVector(pose.dir, d); blendUp.current.copy(pose.up); }
+      cam.quaternion.setFromRotationMatrix(blendM.current.lookAt(cam.position, t, blendUp.current)); cam.updateMatrixWorld();
+    }
   }, -2);
   const finishBlend = useCallback((target?: THREE.Vector3, viewUp?: THREE.Vector3, oldControls?: any) => {
     // OrbitControls yörünge çerçevesini kurulurken camera.up'tan alır; üst / alt görünüşte up (0,0,∓1) döndürmeyi kilitler →
@@ -2740,7 +2690,7 @@ const CameraController: React.FC<{ controlsRef: React.RefObject<any>; cameraType
       const fresh = !!c && (c !== oldControls || n >= 3);
       if (c && target) {
         c.target.copy(target);
-        if (fresh) { if (cam && viewUp) cam.up.copy(viewUp); c.enabled = true; c.update(); }
+        if (fresh) { const vu = poseRef.current?.up ?? viewUp; if (cam && vu) cam.up.copy(vu); c.enabled = !manualRef.current; c.update(); }
         else c.enabled = false;
       }
       invalidate();
@@ -2754,44 +2704,55 @@ const CameraController: React.FC<{ controlsRef: React.RefObject<any>; cameraType
     settle();
   }, [controlsRef, invalidate]);
 
-  // Snap: hedef etrafında sabit yarıçapla yörünge (yön slerp, konum lerp değil); tween boyunca damping kapalı ki ilk tıkta tam otursun.
+  // Snap: hedef etrafında sabit yarıçapla yörünge (yön slerp, konum lerp değil). Projeksiyon dönüşle AYNI ANDA değişir: eksene dik görünüşe
+  // giderken daralma, köşe / kenar görünüşüne giderken açılma tıkta başlar; kamerayı geçiş sürerken geçişin kendisi, yoksa bu döngü yerleştirir.
   const snapToView = useCallback((dir: THREE.Vector3, up: THREE.Vector3) => {
-    const cam = cameraRef.current;
-    const controls = controlsRef.current;
-    if (!cam || !controls) return;
-    const target  = controls.target.clone();
-    const dist    = cam.position.distanceTo(target);
-    if (dist < 1e-6) return;
-    const startDir = cam.position.clone().sub(target).normalize();
-    const endDir   = dir.clone().normalize();
-    const startUp  = cam.up.clone();
-    const endUp    = up.clone().normalize();
-    const fullRot = new THREE.Quaternion().setFromUnitVectors(startDir, endDir);
-    const identity = new THREE.Quaternion();
-    const frameRot = new THREE.Quaternion();
-    const curDir   = new THREE.Vector3();
-    const wasDamping = controls.enableDamping;
-    controls.enableDamping = false;
-    const t0 = performance.now(), dur = 350;
-    const tick = () => {
-      const raw = Math.min((performance.now() - t0) / dur, 1);
-      const e = raw < 0.5 ? 2 * raw * raw : 1 - Math.pow(-2 * raw + 2, 2) / 2; // easeInOutQuad
-      frameRot.copy(identity).slerp(fullRot, e);
-      curDir.copy(startDir).applyQuaternion(frameRot);
-      cam.position.copy(target).addScaledVector(curDir, dist);
-      cam.up.copy(startUp).lerp(endUp, e).normalize();
-      cam.lookAt(target);
+    const cam0 = cameraRef.current, c0 = controlsRef.current;
+    if (!cam0 || !c0) return;
+    const target = c0.target.clone();
+    if (cam0.position.distanceTo(target) < 1e-6) return;
+    const startDir = (poseRef.current?.dir ?? cam0.position.clone().sub(target)).clone().normalize(), endDir = dir.clone().normalize();
+    const startUp = (poseRef.current?.up ?? cam0.up).clone(), endUp = up.clone().normalize();
+    const fullRot = new THREE.Quaternion().setFromUnitVectors(startDir, endDir), frameRot = new THREE.Quaternion();
+    const pose = { dir: startDir.clone(), up: startUp.clone() };
+    poseRef.current = pose; manualRef.current = null; snapOn.current = true;
+    const id = ++snapSeq.current, dur = 380;
+    let t0 = performance.now();
+    const apply = () => {
+      const cam = cameraRef.current, c = controlsRef.current;
+      if (!cam || !c?.target || busyRef.current) return;
+      c.enableDamping = false;
+      const d = cam.position.distanceTo(target) || 1;   // önce ölç: copy() konumu değiştirir
+      cam.position.copy(target).addScaledVector(pose.dir, d);
+      cam.up.copy(pose.up); cam.lookAt(target);
       if (cam instanceof THREE.OrthographicCamera) cam.updateProjectionMatrix();
-      controls.update();
-      if (raw < 1) { requestAnimationFrame(tick); return; }
-      cam.position.copy(target).addScaledVector(endDir, dist);
-      cam.up.copy(endUp);
-      cam.lookAt(target);
-      controls.update();
-      controls.enableDamping = wasDamping;
-      // Standart (eksene dik) görünüş → ortografik; köşe / kenar görünüşü → otomatik girildiyse perspektife.
-      const axial = Math.max(Math.abs(endDir.x), Math.abs(endDir.y), Math.abs(endDir.z)) > 0.999;
-      void (window as any).__cameraAuto?.(axial ? 'ortho' : 'persp');
+      c.target.copy(target); c.update();
+    };
+    // Standart (eksene dik) görünüş → ortografik; köşe / kenar görünüşü → otomatik girildiyse perspektife.
+    const axial = Math.max(Math.abs(endDir.x), Math.abs(endDir.y), Math.abs(endDir.z)) > 0.999;
+    const isOrtho = useAppStore.getState().cameraType === CameraType.ORTHOGRAPHIC;
+    // Projeksiyon değişecekse dönüş, geçiş GERÇEKTEN başlayana dek (React bir-iki kare sonra işler) bekler → ikisi aynı anda yürür.
+    let hold = !busyRef.current && (axial ? !isOrtho : isOrtho && autoRef.current);
+    void (window as any).__cameraAuto?.(axial ? 'ortho' : 'persp');
+    const tick = () => {
+      if (id !== snapSeq.current) return;
+      if (hold) {
+        if (!busyRef.current && performance.now() - t0 < 400) { requestAnimationFrame(tick); return; }
+        hold = false; t0 = performance.now();
+      }
+      const now = performance.now(), raw = Math.min((now - t0) / dur, 1);
+      const e = raw < 0.5 ? 2 * raw * raw : 1 - Math.pow(-2 * raw + 2, 2) / 2; // easeInOutQuad
+      pose.dir.copy(startDir).applyQuaternion(frameRot.identity().slerp(fullRot, e));
+      pose.up.copy(startUp).lerp(endUp, e).normalize();
+      apply();
+      // dönüş bitti ama projeksiyon geçişi sürüyorsa (kamera değişimi) onu bekle: son yerleşim yeni kamerada yapılır
+      if (raw < 1 || (busyRef.current && now - t0 < dur + 1500)) { requestAnimationFrame(tick); return; }
+      pose.dir.copy(endDir); pose.up.copy(endUp);
+      apply();
+      const c = controlsRef.current;
+      if (c) c.enableDamping = true;
+      snapOn.current = false;
+      if (poseRef.current === pose) poseRef.current = null;
     };
     tick();
   }, [controlsRef]);
@@ -2828,22 +2789,23 @@ const CameraController: React.FC<{ controlsRef: React.RefObject<any>; cameraType
     if (cameraType === CameraType.ORTHOGRAPHIC && cam instanceof THREE.PerspectiveCamera) {
       // Başlangıç kameranın O ANKİ açısıdır (yarıda kalmış bir açılmanın üstüne gelindiyse 45° değildir) → çerçeve yine korunur.
       const fov0 = cam.fov, dNow = off.length() || 1, tanNow = tanHalfDeg(fov0), d0 = dNow * tanNow / tanHalfDeg(PERSP_FOV), t0 = performance.now();
+      const liveDir = () => poseRef.current?.dir ?? dir, liveUp = () => (poseRef.current?.up ?? up).clone();
       controls.enabled = false;
       const tick = () => {
         if (ep !== epochRef.current) return;
         const raw = Math.min((performance.now() - t0) / CAMERA_BLEND_MS, 1), e = raw * raw * (3 - 2 * raw);
         const fov = fov0 + (NARROW_FOV - fov0) * e, d = dNow * tanNow / tanHalfDeg(fov);
         cam.fov = fov; cam.near = Math.max(1, d / 100); cam.far = d + 50000;
-        cam.position.copy(target).addScaledVector(dir, d);
-        cam.lookAt(target); cam.updateProjectionMatrix(); cam.updateMatrixWorld();
+        cam.position.copy(target).addScaledVector(liveDir(), d);
+        cam.up.copy(liveUp()); cam.lookAt(target); cam.updateProjectionMatrix(); cam.updateMatrixWorld();
         invalidate();
         if (raw < 1) { requestAnimationFrame(tick); return; }
-        savedRef.current = { position: target.clone().addScaledVector(dir, d0), target: target.clone(), up };
+        savedRef.current = { position: target.clone().addScaledVector(liveDir(), d0), target: target.clone(), up: liveUp() };
         if (useAppStore.getState().cameraType !== CameraType.ORTHOGRAPHIC) {
           // Daralma sürerken tip geri alındı: perspektif kamera eski açısına / yerine döner, kamera değişmez.
           cam.fov = PERSP_FOV; cam.near = Math.max(1, d0 / 100); cam.far = 50000;
-          cam.position.copy(target).addScaledVector(dir, d0); cam.lookAt(target); cam.updateProjectionMatrix();
-          finishBlend(target, up);
+          cam.position.copy(target).addScaledVector(liveDir(), d0); cam.lookAt(target); cam.updateProjectionMatrix();
+          finishBlend(target, liveUp());
           return;
         }
         setShown(CameraType.ORTHOGRAPHIC);
@@ -2873,7 +2835,8 @@ const CameraController: React.FC<{ controlsRef: React.RefObject<any>; cameraType
     const target = saved.target.clone(), viewUp = saved.up.clone();
     const dist   = saved.position.distanceTo(target) || 1;
     const lookM = new THREE.Matrix4();
-    const orient = (at: THREE.Vector3) => { cam.quaternion.setFromRotationMatrix(lookM.lookAt(cam.position, at, viewUp)); cam.updateMatrixWorld(); };
+    const vUp = () => poseRef.current?.up ?? viewUp;
+    const orient = (at: THREE.Vector3) => { cam.quaternion.setFromRotationMatrix(lookM.lookAt(cam.position, at, vUp())); cam.updateMatrixWorld(); };
     cam.position.copy(saved.position);  // yerinde kal — dolly yok
     cam.up.set(0, 1, 0);                // yeni OrbitControls bu up'la kurulur (bkz. finishBlend)
     prevType.current = shown;
@@ -2881,7 +2844,7 @@ const CameraController: React.FC<{ controlsRef: React.RefObject<any>; cameraType
       cam.zoom = orthoZoomFor(dist, size.height || window.innerHeight);
       cam.updateProjectionMatrix();
       orient(target);
-      finishBlend(target, viewUp, controls);
+      finishBlend(target, vUp().clone(), controls);
       return;
     }
     const enter = enterRef.current;
@@ -2892,7 +2855,7 @@ const CameraController: React.FC<{ controlsRef: React.RefObject<any>; cameraType
       const place = (e: number) => {
         const fov = NARROW_FOV + (PERSP_FOV - NARROW_FOV) * e, d = d0 * tan0 / tanHalfDeg(fov);
         cam.fov = fov; cam.near = Math.max(1, d / 100); cam.far = Math.max(50000, d + 50000);
-        cam.position.copy(enter.target).addScaledVector(enter.dir, d);
+        cam.position.copy(enter.target).addScaledVector(poseRef.current?.dir ?? enter.dir, d);
         orient(enter.target); cam.updateProjectionMatrix();
         invalidate();
       };
@@ -2905,7 +2868,7 @@ const CameraController: React.FC<{ controlsRef: React.RefObject<any>; cameraType
         place(e);
         if (raw < 1) { requestAnimationFrame(tick); return; }
         cam.far = 50000; cam.updateProjectionMatrix();
-        finishBlend(enter.target, viewUp, controls);
+        finishBlend(enter.target, vUp().clone(), controls);
       };
       requestAnimationFrame(tick);
       return;
@@ -2920,16 +2883,45 @@ const CameraController: React.FC<{ controlsRef: React.RefObject<any>; cameraType
     let dir0: THREE.Vector3 | null = null;
     const dirOf = (c: any) => c.object.position.clone().sub(c.target).normalize();
     const onStart = () => { const c = boundControls.current; dir0 = c && !busyRef.current ? dirOf(c) : null; };
+    // Ortografik görünüş fareyle DÖNMEYE BAŞLADI → hemen perspektif kameraya; sürüklemenin kalanını biz yürütürüz (bkz. poseRef). Açılma
+    // kullanıcının dönüşüyle aynı anda olur — bırakınca "sonradan genişleme" kalmaz.
+    const onChange = () => {
+      const c = boundControls.current;
+      if (!c || !dir0 || busyRef.current || !autoRef.current || manualRef.current || snapOn.current || !ptrRef.current.down) return;
+      if (!(c.object instanceof THREE.OrthographicCamera) || dirOf(c).angleTo(dir0) < 0.012) return;
+      poseRef.current = { dir: dirOf(c), up: new THREE.Vector3(0, 1, 0) };
+      manualRef.current = { x: ptrRef.current.x, y: ptrRef.current.y, h: (c.domElement as HTMLElement | undefined)?.clientHeight || window.innerHeight };
+      dir0 = null;
+      void (window as any).__cameraAuto?.('persp');
+    };
     const onEnd = () => {
       const c = boundControls.current;
       if (!c || !dir0 || busyRef.current || !autoRef.current) return;
       if (dirOf(c).angleTo(dir0) > 0.02) void (window as any).__cameraAuto?.('persp');
     };
+    // Fare: yer her zaman izlenir; elle döndürmede OrbitControls ile aynı oran (2π · piksel / tuval yüksekliği · rotateSpeed).
+    const sph = new THREE.Spherical();
+    const onMove = (e: PointerEvent) => {
+      const m = manualRef.current, pose = poseRef.current;
+      ptrRef.current.x = e.clientX; ptrRef.current.y = e.clientY;
+      if (!m || !pose) return;
+      const k = (2 * Math.PI / Math.max(1, m.h)) * 0.8;
+      sph.setFromVector3(pose.dir);
+      sph.theta -= (e.clientX - m.x) * k;
+      sph.phi = Math.min(Math.PI - 1e-4, Math.max(1e-4, sph.phi - (e.clientY - m.y) * k));
+      pose.dir.setFromSpherical(sph).normalize();
+      m.x = e.clientX; m.y = e.clientY;
+      invalidate();
+    };
+    const onDown = (e: PointerEvent) => { ptrRef.current = { x: e.clientX, y: e.clientY, down: true }; };
+    const onUp = () => { ptrRef.current.down = false; manualRef.current = null; invalidate(); };
+    window.addEventListener('pointerdown', onDown, true); window.addEventListener('pointermove', onMove, true);
+    window.addEventListener('pointerup', onUp, true); window.addEventListener('pointercancel', onUp, true);
     const bind = (c: any) => {
       const old = boundControls.current;
       if (old === c) return;
-      old?.removeEventListener?.('start', onStart); old?.removeEventListener?.('end', onEnd);
-      c?.addEventListener?.('start', onStart); c?.addEventListener?.('end', onEnd);
+      old?.removeEventListener?.('start', onStart); old?.removeEventListener?.('end', onEnd); old?.removeEventListener?.('change', onChange);
+      c?.addEventListener?.('start', onStart); c?.addEventListener?.('end', onEnd); c?.addEventListener?.('change', onChange);
       boundControls.current = c ?? null;
     };
     const id = setInterval(() => {
@@ -2939,8 +2931,12 @@ const CameraController: React.FC<{ controlsRef: React.RefObject<any>; cameraType
       if (busyRef.current) return;
       savedRef.current = { position: cam.position.clone(), target: controls.target.clone(), up: cam.up.clone() };
     }, 100);
-    return () => { clearInterval(id); bind(null); };
-  }, [controlsRef]);
+    return () => {
+      clearInterval(id); bind(null);
+      window.removeEventListener('pointerdown', onDown, true); window.removeEventListener('pointermove', onMove, true);
+      window.removeEventListener('pointerup', onUp, true); window.removeEventListener('pointercancel', onUp, true);
+    };
+  }, [controlsRef, invalidate]);
 
   // Dinamik near: sabit near'da uzakta polygonOffset panel kalınlığını aşar; near = uzaklık / 100 (≥ 1). Ortografik etkilenmez.
   useFrame(() => {

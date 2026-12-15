@@ -107,36 +107,10 @@ function FitView({ R, total, fitKey }: { R: number; total: number; fitKey: strin
   }, [fitKey, !!controls]);
   return null;
 }
-/** MİNİMAL EKSEN ÜÇLÜSÜ (GizmoViewport yerine): üç ince çubuk + küçük harf başlığı; başlığa tık kamerayı o eksene çevirir. */
+/** Bağlayıcı sahnesinin gizmosu: ana sahnedekiyle aynı (Scene.ViewCube); kamera drei'nin kendi süzülmesiyle döner. */
 function MiniTriad() {
   const { tweenCamera } = useGizmoContext();
-  const gl = useThree(s => s.gl);
-  const heads = useMemo(() => (['X', 'Y', 'Z'] as const).map((label, i) => {
-    const canvas = document.createElement('canvas'); canvas.width = 64; canvas.height = 64;
-    const ctx = canvas.getContext('2d')!;
-    ctx.beginPath(); ctx.arc(32, 32, 15, 0, Math.PI * 2); ctx.fillStyle = [AXIS.x, AXIS.y, AXIS.z][i]; ctx.fill();
-    ctx.font = '600 20px Inter, Arial, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillStyle = '#ffffff'; ctx.fillText(label, 32, 33);
-    const tex = new THREE.CanvasTexture(canvas); tex.anisotropy = gl.capabilities.getMaxAnisotropy() || 1;
-    return tex;
-  }), [gl]);
-  const dirs: Array<[number, number, number]> = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
-  const rots: Array<[number, number, number]> = [[0, 0, 0], [0, 0, Math.PI / 2], [0, -Math.PI / 2, 0]];
-  const colors = [AXIS.x, AXIS.y, AXIS.z];
-  return (
-    <group scale={38}>
-      {dirs.map((d, i) => (
-        <group key={i}>
-          <group rotation={rots[i]}>
-            <mesh position={[0.4, 0, 0]}><boxGeometry args={[0.8, 0.028, 0.028]} /><meshBasicMaterial color={colors[i]} toneMapped={false} /></mesh>
-          </group>
-          <sprite position={d} scale={0.52} onPointerDown={e => { e.stopPropagation(); tweenCamera(e.object.position); }}
-            onPointerOver={e => { e.stopPropagation(); gl.domElement.style.cursor = 'pointer'; }} onPointerOut={() => { gl.domElement.style.cursor = ''; }}>
-            <spriteMaterial map={heads[i]} alphaTest={0.3} toneMapped={false} />
-          </sprite>
-        </group>
-      ))}
-    </group>
-  );
+  return <group scale={30}><ViewCube onSnap={dir => tweenCamera(dir)} /></group>;
 }
 /** ORİJİN (0,0,0): ayağın zemine bastığı nokta, iz merkezi — küçük nokta + üç kısa ince eksen çizgisi (yazı rozeti yok). */
 function OriginMark({ len }: { len: number }) {
@@ -389,7 +363,7 @@ function LegPreview({ leg, parts, height, layers, openSlot, onSelectSlot, holeMo
         {/* Sol = döndür · orta = yaklaş · SAĞ = kaydır */}
         <OrbitControls makeDefault enablePan screenSpacePanning panSpeed={0.9} enableDamping dampingFactor={0.12} minDistance={R * 1.2} maxDistance={R * 12} maxPolarAngle={Math.PI * 0.85}
           mouseButtons={{ LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.PAN }} />
-        <GizmoHelper alignment="bottom-right" margin={[38, 38]}>
+        <GizmoHelper alignment="bottom-right" margin={[52, 56]}>
           <MiniTriad />
         </GizmoHelper>
       </Canvas>
@@ -4546,6 +4520,10 @@ function StageRig({ api, view, viewKey, R, onOrtho, fit }: { api: React.MutableR
   const camera = useThree(s => s.camera) as THREE.PerspectiveCamera, size = useThree(s => s.size);
   const controls = useThree(s => s.controls) as unknown as (THREE.EventDispatcher<{ start: object; end: object }> & { target: THREE.Vector3; update: () => void; minDistance: number; maxDistance: number }) | null;
   const anim = useRef<{ t0: number; dur: number; from: RigState; to: RigState; q: THREE.Quaternion } | null>(null);
+  // Ortografik görünüş fareyle dönerken perspektif DÖNÜŞLE BİRLİKTE açılır (bırakınca "sonradan genişleme" olmasın): yalnız açı / uzaklık
+  // canlandırılır, yönü OrbitControls yürütmeye devam eder (tek kamera — sürükleme kopmaz).
+  const open = useRef<{ t0: number; dur: number; from: number; to: number; half: number } | null>(null);
+  const drag = useRef<THREE.Vector3 | null>(null);
   const live = useRef({ ortho: false, placed: false, touched: false, view, R, fitHalf: 0 }); live.current.view = view; live.current.R = R;
   const stateNow = (): RigState => {
     const target = controls!.target.clone(), off = camera.position.clone().sub(target), dist = off.length() || 1, tan = tanHalf(camera.fov);
@@ -4570,6 +4548,7 @@ function StageRig({ api, view, viewKey, R, onOrtho, fit }: { api: React.MutableR
     if (Math.abs(dir.y) > 0.999) dir.set(0, Math.sign(dir.y), 0.0012).normalize();   // tam üstten / alttan: yön açısı tanımlı kalsın (ön taraf ekranın altında)
     const end: RigState = { dir, target: to.target.clone(), half: to.half, tan: tanHalf(to.ortho ? STAGE_ORTHO_FOV : STAGE_FOV) };
     if (live.current.ortho !== to.ortho) { live.current.ortho = to.ortho; onOrtho(to.ortho); }
+    open.current = null;
     if (!live.current.placed || dur <= 0) { anim.current = null; live.current.placed = true; place(end); return; }
     const from = stateNow();
     anim.current = { t0: performance.now(), dur, from, to: end, q: new THREE.Quaternion().setFromUnitVectors(from.dir, end.dir) };
@@ -4619,9 +4598,9 @@ function StageRig({ api, view, viewKey, R, onOrtho, fit }: { api: React.MutableR
     if (!controls?.addEventListener) return;
     let d0: THREE.Vector3 | null = null;
     const dirOf = () => camera.position.clone().sub(controls.target).normalize();
-    const onStart = () => { live.current.touched = true; anim.current = null; d0 = dirOf(); };
+    const onStart = () => { live.current.touched = true; anim.current = null; d0 = dirOf(); drag.current = d0.clone(); };
     // Ortografikte görünüm döndürülüp bırakıldı → perspektife (sürüklerken geçilmez: sürükleme kopmasın).
-    const onEnd = () => { if (live.current.ortho && d0 && dirOf().angleTo(d0) > 0.02) { const s = stateNow(); go({ dir: s.dir, target: s.target, half: s.half, ortho: false }, 420); } };
+    const onEnd = () => { drag.current = null; if (live.current.ortho && d0 && dirOf().angleTo(d0) > 0.02) { const s = stateNow(); go({ dir: s.dir, target: s.target, half: s.half, ortho: false }, 420); } };
     controls.addEventListener('start', onStart); controls.addEventListener('end', onEnd);
     return () => { controls.removeEventListener('start', onStart); controls.removeEventListener('end', onEnd); };
   }, [controls, camera]);   // eslint-disable-line react-hooks/exhaustive-deps
@@ -4648,6 +4627,18 @@ function StageRig({ api, view, viewKey, R, onOrtho, fit }: { api: React.MutableR
         half: a.from.half + (a.to.half - a.from.half) * e, tan: Math.exp(Math.log(a.from.tan) + (Math.log(a.to.tan) - Math.log(a.from.tan)) * e),
       });
       if (t >= 1) anim.current = null;
+      return;
+    }
+    if (drag.current && live.current.ortho && !open.current && camera.position.clone().sub(controls.target).normalize().angleTo(drag.current) > 0.012) {
+      const s = stateNow();
+      live.current.ortho = false; onOrtho(false);
+      open.current = { t0: performance.now(), dur: 320, from: s.tan, to: tanHalf(STAGE_FOV), half: s.half };
+    }
+    const o = open.current;
+    if (o) {
+      const t = Math.min(1, (performance.now() - o.t0) / o.dur), e = t * t * (3 - 2 * t), s = stateNow();
+      place({ dir: s.dir, target: s.target, half: o.half, tan: Math.exp(Math.log(o.from) + (Math.log(o.to) - Math.log(o.from)) * e) });
+      if (t >= 1) open.current = null;
       return;
     }
     // Tekerlekle yaklaşıp uzaklaşınca kırpma düzlemleri uzaklığı izler.
@@ -5070,7 +5061,7 @@ function RailStage({ rail, size, step, hint, onHint, onPatch, onSelectSize, selH
           selHole={selHole} onSelectHole={onSelectHole} onAddHole={onAddHole} onPatchHole={onPatchHole} layers={layers} />
         <OrbitControls makeDefault enablePan screenSpacePanning panSpeed={0.9} enableDamping={false} mouseButtons={{ LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.PAN }} />
         <GizmoHelper alignment="bottom-right" margin={[62, 66]}>
-          <group scale={30}><ViewCube onSnap={dir => rig.current?.snap(dir)} /></group>
+          <group scale={34}><ViewCube onSnap={dir => rig.current?.snap(dir)} /></group>
         </GizmoHelper>
       </Canvas>
       <div className="absolute left-2 top-2 right-2 flex flex-wrap items-center gap-1.5" style={{ fontFamily: UI_FONT }} onClick={stop}>
@@ -5684,7 +5675,7 @@ function LiftStage({ lift, step, hint, onHint, onPatch }: { lift: Lift; step: Li
         <StageRig api={rig} view={view} viewKey={`${step}|${lift.kind}|${lift.door2From}|${n}`} R={900} onOrtho={setOrtho} />
         <LiftStageScene lift={lift} step={step} hint={hint} onHint={onHint} onPatch={onPatch} />
         <OrbitControls makeDefault enablePan screenSpacePanning panSpeed={0.9} enableDamping={false} mouseButtons={{ LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.PAN }} />
-        <GizmoHelper alignment="bottom-right" margin={[62, 66]}><group scale={30}><ViewCube onSnap={dir => rig.current?.snap(dir)} /></group></GizmoHelper>
+        <GizmoHelper alignment="bottom-right" margin={[62, 66]}><group scale={34}><ViewCube onSnap={dir => rig.current?.snap(dir)} /></group></GizmoHelper>
       </Canvas>
       <div className="absolute left-2 top-2 right-2 flex items-center gap-1.5 pointer-events-none" style={{ fontFamily: UI_FONT }}>
         <span className="h-[24px] px-2.5 rounded-full bg-white/95 ring-1 ring-[#ddd6cc] text-stone-700 text-[11px] font-semibold flex items-center shadow-[0_1px_3px_rgba(40,30,20,0.08)] truncate" data-lift-stage-hint>{LIFT_STEP_HINT[step]}</span>
@@ -6627,7 +6618,7 @@ export function BayStage(props: BayStageProps) {
           <OrbitControls makeDefault enablePan={false} enableDamping={false} rotateSpeed={0.6}
             mouseButtons={{ LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.ROTATE }} />
           <GizmoHelper alignment="bottom-right" margin={[52, 56]}>
-            <group scale={26}><ViewCube onSnap={dir => rig.current?.snap(dir)} /></group>
+            <group scale={30}><ViewCube onSnap={dir => rig.current?.snap(dir)} /></group>
           </GizmoHelper>
         </Canvas>
         <div className="absolute left-1/2 -translate-x-1/2 top-2 flex items-center gap-1.5" style={{ fontFamily: UI_FONT }} onClick={stop}>
