@@ -1635,12 +1635,12 @@ const SIDEBAR_WIDTH = 528 + RAIL_W;   // içerik + dikey araç rayı (480'de pan
 const SIDEBAR_WIDE = 760 + RAIL_W, SIDEBAR_SCENE_MIN = 380;
 /* KÜÇÜK EKRAN (8" tablet — Goker, 14 Ara 2026: "soldaki bar ekranı tam kaplamasın, panel listesi varken ekranı görebileyim; kaplayacaksa da tam
    kaplasın"). Pencere `COMPACT_W`den darsa:
-   · yalnız PARÇA LİSTESİ görünürken çubuk `SIDEBAR_SLIM` olur (satırlar iki satırlı — Assembly.LIST_CSS) → sahne listenin yanında görünür;
+   · yalnız PARÇA LİSTESİ görünürken çubuk `SIDEBAR_SLIM` olur (satırda ölçü yazısı gizlenir — Assembly.LIST_CSS) → sahne listenin yanında görünür;
    · bir kart / araç / düzenleyici açılınca olağan enine döner; yanında `COVER_MIN`den az sahne kalacaksa ekranı TAM kaplar;
    · sahnede tıklama bekleyen araçta (Panel, Shelf …) sahneye en az `COVER_MIN` bırakır;
    · sağa açılan panel (çekmece · menteşe · iç çekmece sahnesi) varken araç rayı gizlenir, panel kalan ekranı tam kaplar. */
 export const COMPACT_W = 1100;
-const SIDEBAR_SLIM = 332 + RAIL_W, COVER_MIN = 260, SIDE_PANEL_MIN = 460, SIDE_DOCK_MIN = 480;
+const SIDEBAR_SLIM = 356 + RAIL_W, COVER_MIN = 260, SIDE_PANEL_MIN = 460, SIDE_DOCK_MIN = 480;
 /** Çekmece kasası arayüzü (içinde kasanın sahnesiyle) bu enle açılır. Ekran darsa DARALAN ana sahnedir (yalnız donmuş resmi durur):
  *  arayüz ve kasanın sahnesi küçülmez; ekran bu enden de darsa arayüz ekranın tamamını alır. */
 const DRAWER_DOCK_W = 1040;

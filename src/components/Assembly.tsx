@@ -1,8 +1,8 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import {
-  Check, X, type LucideIcon, LayoutPanelTop, Rows3, Columns3, DoorClosed, SendToBack, Footprints, Shapes,
-  ChevronRight, Minus, Plus, ChevronDown, Pencil, Trash2, Unlink, MoveVertical, Move, RotateCw, GripVertical, ArrowUp, Box, Move3d, Equal,
+  Check, X, type LucideIcon, LayoutPanelTop, Rows3, Columns3, DoorClosed, SendToBack, Footprints,
+  ChevronRight, Minus, Plus, ChevronDown, Pencil, Trash2, Unlink, MoveVertical, Move, RotateCw, GripVertical, Box, Move3d, Equal,
   RotateCcw, Container, PenLine, Ruler, Search, Star, Archive,
 } from 'lucide-react';
 import { type Box3, Vector3 } from 'three';
@@ -170,8 +170,21 @@ const ROW_NUM_W = 28;              // "12" ve üye "3.12" rahat sığar
 export const ROW_BTN = 'w-[22px] h-[22px] shrink-0 rounded-md flex items-center justify-center transition-colors duration-150';
 export const ROW_SPACER = 'w-[22px] h-[22px] shrink-0';
 export const ROW_ICON = 13;
-// 6 × 22px düğme (5 araç: şekil · kapak sınırı · arkalık sınırı · ok · sil + aç/kapa oku) + 5 × 1px aralık
-export const ROW_TRAIL_W = 137;
+/* SATIR ARAÇLARI (Goker, 15 Ara 2026: "düğmeleri yeniden, animasyonlu tasarla · ne olduklarını başlıktan göreyim"): dört anahtar — Fit · Door ·
+   Back · Turn — her biri ROW_TOOL_W enli kendi SÜTUNUNDA; sütunların adı listenin başlık satırında (PartsHead) yazar. Ardından sil + aç/kapa
+   (22'şer px). Araç sütunu boş kalan satırda (kapak / arkalık üyesi) aynı ende boşluk durur — sütunlar hep hizalı. */
+export const ROW_TOOL_W = 28;
+export const ROW_TOOL_SPACER = 'w-[28px] h-[22px] shrink-0';
+const ROW_TOOLS: Array<{ key: RowToolKind; label: string; title: string }> = [
+  { key: 'fit', label: 'Fit', title: 'Fit — the panel takes the shape of its free region and extends into the cut-outs drawn on its neighbours' },
+  { key: 'door', label: 'Door', title: 'Door reference — doors are built from the edges of the marked panels' },
+  { key: 'back', label: 'Back', title: 'Back reference — the back panel is built from the edges of the marked panels and can be split at them' },
+  { key: 'turn', label: 'Turn', title: 'Turn — the direction the panel is laid out in (its length runs the other way)' },
+];
+// 4 araç sütunu + sil + aç/kapa oku + 5 × 1px aralık
+export const ROW_TRAIL_W = 4 * ROW_TOOL_W + 2 * 22 + 5;
+/** Ölçü yazısının sütunu ("600 × 600 × 18" — sağa yaslı); dar kenar çubuğunda gizlenir. */
+export const ROW_INFO_W = 104;
 /* Seçili satır: sıcak kemik zemin + tek ince yumuşak turuncu çizgi; numara/rozet/ok nötr koyu taş. */
 export const ROW_SEL_HEAD = 'bg-[#fbf9f6]';
 /** Grup başlığı satırının tonu (Goker, 14 Ara 2026: "başlığını ayrı bir tonda hafifçe vurgula") + grubun çerçevesi ("nerede bittiği belli olsun"). */
@@ -207,21 +220,41 @@ export const CELL_LABEL = 'yago-label';
 /** Salt-okunur hücre zemini. */
 export const READ_CELL = 'yago-cell is-passive min-w-0 h-full pl-2 pr-1.5 flex items-center gap-1';
 
-/* Satırdaki açık anahtarlar (şekil · kapak sınırı · arkalık sınırı) tek yumuşak renk: dolgu yok, yalnız ince dış hat. */
-const ROW_TOGGLE_ON = 'text-[#c2410c] ring-1 ring-inset ring-[#efcdb4] hover:bg-[#fff4ec] hover:ring-[#e9a97f]';
+/* Satır anahtarı: kendi çizimi (20 × 16 birim), durumu ÇİZİMİN KENDİSİ gösterir ve durum değişirken canlanır (LIST_CSS › .yago-tool):
+   · fit  — panelin yanındaki kesikli çentik: AÇIK → panel çentiğe doğru uzar (dolar)
+   · door — kapak yaprağı: AÇIK → yaprak menteşesinden aralanır, kasa kenarı (başvuru) kalınlaşır
+   · back — panelin arkasındaki levha: AÇIK → levha arkadan yerine kayar
+   · turn — ok: yön değişince yaylanarak 90° döner (kapalı = yatay, açık = dik)
+   Kapalı = soluk çizgi · açık = turuncu çizgi + yumuşak zemin · üzerine gelince çizim bir kez kıpırdar. */
+export type RowToolKind = 'fit' | 'door' | 'back' | 'turn';
 type ToggleProps = { checked: boolean; disabled?: boolean; onToggle: () => void };
-function RowToggle({ checked, disabled, onToggle, icon: Icon, title }: ToggleProps & { icon: LucideIcon; title: string }) {
+const ROW_TOOL_ART: Record<RowToolKind, React.ReactNode> = {
+  fit: <>
+    <rect className="p" x="2.5" y="3" width="9.5" height="10" rx="1.2" />
+    <path className="g" d="M12.6 8.2h4.9v4.8h-4.9" strokeDasharray="1.5 1.7" />
+    <rect className="t" x="11.4" y="8.2" width="6.1" height="4.8" rx="1" />
+  </>,
+  door: <>
+    <rect className="f" x="3" y="2.5" width="14" height="11" rx="1.2" />
+    <g className="l"><rect className="lf" x="3" y="2.5" width="14" height="11" rx="1.2" /><circle className="k" cx="14" cy="8" r="0.95" /></g>
+  </>,
+  back: <>
+    <rect className="b" x="7" y="2.2" width="10.5" height="9" rx="1.2" />
+    <rect className="p" x="2.5" y="5" width="10.5" height="9" rx="1.2" />
+  </>,
+  turn: <g className="ar"><path d="M10 13.2V3.4" /><path d="M6.4 7 10 3.2l3.6 3.8" /></g>,
+};
+function RowTool({ kind, checked, disabled, onToggle, title }: ToggleProps & { kind: RowToolKind; title: string }) {
   return (
-    <button type="button" role="checkbox" aria-checked={checked} disabled={disabled} onClick={e => { stop(e); if (!disabled) onToggle(); }} title={title}
-      className={`${ROW_BTN} ${disabled ? 'text-stone-200 cursor-not-allowed' : checked ? ROW_TOGGLE_ON : ROW_IDLE}`}>
-      <Icon size={ROW_ICON} strokeWidth={1.9} />
+    <button type="button" role="checkbox" aria-checked={checked} disabled={disabled} data-row-tool={kind} onClick={e => { stop(e); if (!disabled) onToggle(); }} title={title} className="yago-tool">
+      <svg viewBox="0 0 20 16" width="20" height="16" fill="none" stroke="currentColor" strokeWidth="1.45" strokeLinecap="round" strokeLinejoin="round" aria-hidden>{ROW_TOOL_ART[kind]}</svg>
     </button>
   );
 }
 /* "Yüzeyin şeklini al": AÇIK → panel serbest bölgenin tam şeklini alır (L/U/çentik) ve önce gelen komşuların çizimle (Drawing › Cut / Shape)
    açılan boşluklarına uzar; KAPALI → kardeş kenarında düz kesilir. İç panelde (raf / dikme, `interior`) yalnız çizim boşlukları. */
 export const FitShapeToggle = ({ interior, ...p }: ToggleProps & { interior?: boolean }) => (
-  <RowToggle {...p} icon={Shapes} title={interior
+  <RowTool {...p} kind="fit" title={interior
     ? (p.checked
       ? 'Fit to face shape: ON — the panels of this group extend into the cut-outs drawn on the neighbouring panels. Click to end them at the neighbour\'s straight edge.'
       : 'Fit to face shape: OFF — the panels end at the neighbour\'s straight edge. Click to extend them into the cut-outs drawn on the neighbouring panels.')
@@ -230,12 +263,16 @@ export const FitShapeToggle = ({ interior, ...p }: ToggleProps & { interior?: bo
       : 'Fit to face shape: OFF — the panel is cut straight at the sibling edge. Click to follow the free region\'s full shape, including cut-outs drawn on the neighbouring panels.')} />
 );
 export const DoorRefToggle = (p: ToggleProps) => (
-  <RowToggle {...p} icon={DoorClosed} title={p.checked ? 'Door reference: ON — doors are built from this panel\'s edges' : 'Mark as door reference'} />
+  <RowTool {...p} kind="door" title={p.checked ? 'Door reference: ON — doors are built from this panel\'s edges. Click to turn it off.' : 'Door reference: OFF — click to build doors from this panel\'s edges'} />
 );
 /* Arkalık sınırı: arkalık adayları bu panelin kenarlarından kurulur, arkalık bu panelde (Panel ref) bölünür. */
 export const BackRefToggle = (p: ToggleProps) => (
-  <RowToggle {...p} icon={SendToBack} title={p.checked
-    ? 'Back panel reference: ON — the back panel is built from this panel\'s edges and can be split at it' : 'Mark as back panel reference'} />
+  <RowTool {...p} kind="back" title={p.checked
+    ? 'Back panel reference: ON — the back panel is built from this panel\'s edges and can be split at it. Click to turn it off.' : 'Back panel reference: OFF — click to build the back panel from this panel\'s edges'} />
+);
+/** Panelin yönü (ok): açık = çevrilmiş. */
+export const TurnToggle = (p: ToggleProps) => (
+  <RowTool {...p} kind="turn" title={p.checked ? 'Turned — the panel is laid out the other way. Click to turn it back.' : 'Turn the panel — its length runs the other way'} />
 );
 
 export function RowTypeBadge({ kind, active, count }: { kind: RowKind; active: boolean; count?: number }) {
@@ -274,8 +311,18 @@ export function RowCells({ cells, title }: { cells: Array<[string, number | stri
     </span>
   );
 }
-export const RowDims = ({ w, h, t, tLetter = 'T', title }: { w?: number | null; h?: number | null; t?: number | null; tLetter?: string; title?: string }) => (
-  <RowCells title={title} cells={[['W', w], ['H', h], [tLetter, t, true]]} />
+/** Satırın BİLGİ yazısı (Goker, 15 Ara 2026: "W H T yazmaya gerek yok · ölçü bilgi amaçlı, boşluklu boşluklu yazma"): sağa yaslı tek soluk yazı —
+ *  parçalar arasında ince "×" (ölçü) ya da "·" (öteki bilgi). Dar kenar çubuğunda gizlenir (LIST_CSS). */
+export function RowInfo({ parts, sep = '×', title }: { parts: Array<string | number | null | undefined>; sep?: '×' | '·'; title?: string }) {
+  const list = parts.filter(v => v != null && v !== '').map(v => (typeof v === 'number' ? fmtDim(v) : String(v)));
+  return (
+    <span onClick={stop} title={title} style={{ width: ROW_INFO_W }} className="yago-row-dims shrink-0 text-right whitespace-nowrap overflow-hidden text-[11px] font-medium leading-none tabular-nums text-stone-500 cursor-default">
+      {list.map((v, i) => <React.Fragment key={i}>{i > 0 && <span className="mx-[3px] text-stone-300">{sep}</span>}{v}</React.Fragment>)}
+    </span>
+  );
+}
+export const RowDims = ({ w, h, t, title }: { w?: number | null; h?: number | null; t?: number | null; tLetter?: string; title?: string }) => (
+  <RowInfo title={title ?? `${fmtDim(w)} × ${fmtDim(h)} × ${fmtDim(t)} mm`} parts={[fmtDim(w), fmtDim(h), fmtDim(t)]} />
 );
 export const RowNum = ({ label, active, small }: { label: string; active: boolean; small?: boolean }) => (
   <span style={{ width: ROW_NUM_W }} className={`shrink-0 ${small ? 'text-[11px] tracking-[-0.02em]' : 'text-[13px]'} text-center whitespace-nowrap font-semibold tabular-nums leading-none transition-colors duration-150
@@ -510,12 +557,64 @@ export const SectionHead = ({ label, count, hint, rule = true, right, className 
 );
 
 /** Liste CSS'i — kart açılış animasyonu Ui.SIDEBAR_CSS'te (.yago-expand); burada yalnız sürükleme imleci kalır. */
-/* DAR KENAR ÇUBUĞU (küçük ekran, yalnız liste — Ui.Sidebar `data-sb-slim`): satır İKİ SATIR olur — üstte no · rozet · ad · araçlar, altta ölçüler
-   (W · H · T). Böylece çubuk ~390 px'e iner, sahne listenin yanında görünür kalır; satır yükselir (dokunmak kolaylaşır). */
+/* LİSTE STİLLERİ
+   · DAR KENAR ÇUBUĞU (küçük ekran, yalnız liste — Ui.Sidebar `data-sb-slim`): ölçü yazısı GİZLENİR (Goker, 15 Ara 2026: "ekran daralınca ölçülere
+     gerek kalmıyor · ölçüler ve düğmeler iç içe geçmişti") — satır tek satır: no · rozet · ad · araçlar. Küçük ekranda satır biraz yüksek (dokunma).
+   · SATIR ANAHTARLARI (.yago-tool): bkz. RowTool. */
 export const LIST_CSS = `
-[data-sb-slim] .yago-row-main { flex-wrap: wrap; row-gap: 0; padding-top: 5px; padding-bottom: 5px; }
-[data-sb-slim] .yago-row-main > .yago-row-dims { order: 10; flex: 0 0 100%; padding: 1px 0 1px 58px; }
-[data-sb-slim] .yago-row-main > .yago-row-dims > span > span:last-child { font-size: 11.5px; }
+[data-sb-slim] .yago-row-dims { display: none; }
+[data-sb-compact] .yago-row-main { padding-top: 7px; padding-bottom: 7px; }
+.yago-tool { width: 28px; height: 22px; flex-shrink: 0; padding: 0; border: none; outline: none; border-radius: 7px; background: transparent; color: #b5aea5; cursor: pointer;
+  display: flex; align-items: center; justify-content: center; transition: background-color .16s, color .16s, box-shadow .16s; }
+.yago-tool:hover { background: #ece7e0; color: #44403c; }
+.yago-tool[aria-checked="true"] { color: #c2410c; background: #fff3ea; box-shadow: inset 0 0 0 1px #f3cdb0; }
+.yago-tool[aria-checked="true"]:hover { background: #ffe9d9; box-shadow: inset 0 0 0 1px #eaa877; }
+.yago-tool:disabled { color: #e7e3dd; cursor: not-allowed; background: transparent; box-shadow: none; }
+.yago-tool svg { overflow: visible; }
+.yago-tool svg * { transition: transform .34s cubic-bezier(.3,1.5,.5,1), opacity .22s, fill .22s, stroke-width .22s; }
+/* fit: çentik (kesikli) → açıkken panel çentiğe uzar */
+.yago-tool .t { fill: currentColor; stroke: none; opacity: 0; transform: scaleX(0); transform-origin: 11.4px 10.6px; }
+.yago-tool[aria-checked="true"] .t { opacity: .9; transform: scaleX(1); }
+.yago-tool[aria-checked="true"] .g { opacity: 0; }
+.yago-tool[data-row-tool="fit"][aria-checked="true"] .p { fill: #ffd9bf; }
+/* door: yaprak menteşesinden (sol kenar) aralanır; kasa = başvuru kenarı */
+.yago-tool .f { opacity: 0; }
+.yago-tool .l { transform-origin: 3px 8px; }
+.yago-tool .k { fill: currentColor; stroke: none; }
+.yago-tool[aria-checked="true"] .f { opacity: 1; stroke-width: 1.9; }
+.yago-tool[aria-checked="true"] .l { transform: scaleX(.58) skewY(-11deg); }
+.yago-tool[aria-checked="true"] .lf { fill: #ffd9bf; }
+/* back: arkadaki levha yerine kayar */
+.yago-tool .b { stroke-dasharray: 1.5 1.7; transform: translate(1.6px, -1.4px); opacity: .75; }
+.yago-tool[data-row-tool="back"] .p { fill: #f8f6f2; }
+.yago-tool[data-row-tool="back"]:hover .p { fill: #ece7e0; }
+.yago-tool[aria-checked="true"] .b { stroke-dasharray: none; transform: none; opacity: 1; fill: #ffd9bf; stroke-width: 1.7; }
+.yago-tool[data-row-tool="back"][aria-checked="true"] .p { fill: #fff3ea; }
+/* turn: ok 90° döner (kapalı = yatay) */
+.yago-tool .ar { transform-origin: 10px 8.2px; transform: rotate(90deg); stroke-width: 1.6; }
+.yago-tool[aria-checked="true"] .ar { transform: rotate(0deg); }
+/* üzerine gelince bir kez kıpırdar */
+@keyframes yagoToolFit { 50% { transform: scaleX(.55); opacity: .55; } }
+@keyframes yagoToolFitOff { 50% { transform: translateX(-1.4px); } }
+@keyframes yagoToolDoor { 45% { transform: scaleX(.72) skewY(-7deg); } }
+@keyframes yagoToolDoorOn { 45% { transform: scaleX(.9) skewY(-3deg); } }
+@keyframes yagoToolBack { 50% { transform: translate(0, 0); } }
+@keyframes yagoToolBackOn { 50% { transform: translate(1.6px, -1.4px); } }
+@keyframes yagoToolTurn { 35% { transform: rotate(64deg); } 70% { transform: rotate(100deg); } }
+@keyframes yagoToolTurnOn { 35% { transform: rotate(26deg); } 70% { transform: rotate(-10deg); } }
+.yago-tool:not(:disabled):hover .g { animation: yagoToolFitOff .5s ease-in-out; }
+.yago-tool[aria-checked="true"]:not(:disabled):hover .t { animation: yagoToolFit .55s ease-in-out; }
+.yago-tool:not(:disabled):hover .l { animation: yagoToolDoor .6s ease-in-out; }
+.yago-tool[aria-checked="true"]:not(:disabled):hover .l { animation: yagoToolDoorOn .6s ease-in-out; }
+.yago-tool:not(:disabled):hover .b { animation: yagoToolBack .55s ease-in-out; }
+.yago-tool[aria-checked="true"]:not(:disabled):hover .b { animation: yagoToolBackOn .55s ease-in-out; }
+.yago-tool:not(:disabled):hover .ar { animation: yagoToolTurn .6s ease-in-out; }
+.yago-tool[aria-checked="true"]:not(:disabled):hover .ar { animation: yagoToolTurnOn .6s ease-in-out; }
+@media (prefers-reduced-motion: reduce) { .yago-tool svg * { transition: none !important; animation: none !important; } }
+/* başlık satırı: sütun adları araç sütunlarının tam üstünde */
+.yago-list-head { position: sticky; top: -8px; z-index: 6; background: #f8f6f2; }
+[data-sb-slim] .yago-row-trail:not([data-tools]) { width: auto !important; }
+.yago-list-cap { font-size: 8px; line-height: 10px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: #a39b91; white-space: nowrap; user-select: none; cursor: default; }
 `;
 /** KAPAK / ÇEKMECE TİPİ: on tip iki sıra kartta — resim üstte (DoorTypeArt), ad altta; seçili kart koyu. Üst sıra açılan kapaklar, alt sıra
  *  katlanır · çekmece · yönsüz · sabit · boş. `disabled[tip]` = o tip şu an verilemez (değer = nedeni, ipucunda yazar). */
@@ -3762,10 +3861,20 @@ const bodyLabel = (s: Shape) => {
   return p.width && p.height && p.depth ? `Body ${fmt1(p.width)} × ${fmt1(p.height)} × ${fmt1(p.depth)}` : 'Body';
 };
 /** PARÇA LİSTESİ BAŞLIĞI: yalnız ad + adet (satır araçlarının anlamı kendi ipuçlarında). */
+/** Listenin BAŞLIK SATIRI: solda "Parts N", sağda SÜTUN ADLARI — Size (ölçü yazısı; dar çubukta yok) · Fit · Door · Back · Turn; her ad kendi
+ *  araç sütununun tam üstünde, ipucunda ne işe yaradığı. Liste kayarken üstte yapışık kalır. */
 function PartsHead({ count }: { count: number }) {
   return (
-    <div data-parts-head className="px-1 pt-0.5 pb-1.5 flex items-center gap-2" style={{ fontFamily: UI_FONT }} title="Earlier parts press later ones — drag the ⋮⋮ grip to change the order">
-      <span className="yago-section">Parts</span><span className="text-[10.5px] font-medium tabular-nums text-[#a39b91]">{count}</span>
+    <div data-parts-head className="yago-list-head pl-1 pr-[5px] pt-1.5 pb-1.5 flex items-center" style={{ fontFamily: UI_FONT }}>
+      <span className="flex items-center gap-2" title="Earlier parts press later ones — drag the ⋮⋮ grip to change the order">
+        <span className="yago-section">Parts</span><span className="text-[10.5px] font-medium tabular-nums text-[#a39b91]">{count}</span>
+      </span>
+      <span className="flex-1" />
+      <span className="yago-list-cap yago-row-dims text-right" style={{ width: ROW_INFO_W, marginRight: 4 }} title="Size of the part: length × width × thickness (mm)">Size</span>
+      <span className="flex items-center gap-[1px]" data-list-caps>
+        {ROW_TOOLS.map(t => <span key={t.key} data-list-cap={t.key} className="yago-list-cap text-center" style={{ width: ROW_TOOL_W }} title={t.title}>{t.label}</span>)}
+        <span style={{ width: 2 * 22 + 1 }} />
+      </span>
     </div>
   );
 }
@@ -4302,6 +4411,7 @@ export function AssemblyPanel({ drawerStep: DrawerStep, hingeStep: HingeStep, ba
       onToggle: (e: React.MouseEvent) => void; title?: string; num: string; small?: boolean; kind: RowKind; count?: number;
       name: React.ReactNode; dims: React.ReactNode; trail: React.ReactNode; trailW?: number; body: () => React.ReactNode;
       /** GRUP BAŞLIĞI (Body · Inner drawer box): başlık şeridi ayrı, hafif koyu kemik tonda — altındaki parçalar aynı çerçevenin içinde */ head?: boolean;
+      /** satırda araç anahtarları (Fit · Door · Back · Turn) var: sağ alan sütun eninde kalır; yoksa dar çubukta yalnız sil + ok kadar yer tutar */ tools?: boolean;
     }) => (
       <div key={o.key} ref={o.refKey ? rowRef(o.refKey) : undefined} data-row-card={o.key} data-row-head={o.head ? '' : undefined}
         className={`${rowCardClass(o.open, !!o.dragging, !!o.armed)} ${o.head ? '!ring-[#d3c9ba]' : ''}`}>
@@ -4313,7 +4423,7 @@ export function AssemblyPanel({ drawerStep: DrawerStep, hingeStep: HingeStep, ba
             <RowTypeBadge kind={o.kind} active={o.open} count={o.count} />
             {o.name}
             {o.dims}
-            <div className="flex items-center justify-end gap-[1px] shrink-0" style={{ width: o.trailW ?? ROW_TRAIL_W }} onClick={stop}>
+            <div className="yago-row-trail flex items-center justify-end gap-[1px] shrink-0" data-tools={o.tools ? '' : undefined} style={{ width: o.trailW ?? ROW_TRAIL_W }} onClick={stop}>
               {o.trail}
               <RowChevron open={o.open} onClick={o.onToggle} />
             </div>
@@ -4333,8 +4443,8 @@ export function AssemblyPanel({ drawerStep: DrawerStep, hingeStep: HingeStep, ba
         num: label, kind: 'plinth', count: legCount,
         name: <span title={`Plinth leg set — ${fmt1(W)} × ${fmt1(H)} × ${fmt1(D)} · feet stand on the body floor · ${bound ? 'height follows the bottom panel' : 'Volume: pick a face in the 3D view and set its size'}`}
           className="flex-1 min-w-0 h-[22px] px-[5px] flex items-center text-[11.5px] font-medium text-stone-700 truncate select-none">{plinthName(set)}</span>,
-        dims: <RowCells title={`${legCount} legs · height ${fmt1(H)}${bound ? ' (from the bottom panel)' : ''} · set ${fmt1(W)} × ${fmt1(D)}`}
-          cells={[['N', String(legCount)], ['H', fmt1(H)], ['W', fmt1(W)]]} />,
+        dims: <RowInfo sep="·" title={`${legCount} legs · height ${fmt1(H)}${bound ? ' (from the bottom panel)' : ''} · set ${fmt1(W)} × ${fmt1(D)}`}
+          parts={[`${legCount} leg${legCount === 1 ? '' : 's'}`, `${fmt1(H)} high`]} />,
         trail: <RowDelBtn title="Remove plinth leg set" onClick={() => { finishPlinthEdit(); deletePlinthSetAndSync(set.id); }} />,
         body: () => {
           const editingVol = faceExtrudeMode && faceExtrudePlinthId === set.id;
@@ -4394,8 +4504,8 @@ export function AssemblyPanel({ drawerStep: DrawerStep, hingeStep: HingeStep, ba
           className="flex-1 min-w-0 h-[22px] px-[5px] flex items-center gap-1.5 text-[11.5px] font-semibold text-stone-800 truncate select-none">
           Body<span className="min-w-0 truncate text-[10.5px] font-medium text-stone-500">· {baseLabel} · {backTxt}</span>
         </span>,
-        dims: <RowCells title={`${parts} body panels · panel thickness ${fmt1(saved.thickness)} · ${legs ? `${legs} legs` : 'no legs'}`}
-          cells={[['T', saved.thickness], ['Legs', legs ? String(legs) : '—']]} />,
+        dims: <RowInfo sep="·" title={`${parts} body panels · panel thickness ${fmt1(saved.thickness)} · ${legs ? `${legs} legs` : 'no legs'}`}
+          parts={[`${fmt1(saved.thickness)} mm`, legs ? `${legs} legs` : null]} />,
         trail: <RowDelBtn title="Remove everything Quick body placed: body panels, plinth, legs and its back panel (the settings are kept)"
           onClick={() => { if (sel) setSelectedPanelRow(null); setQuickDraft(null); removeQuickBody(sid); }} />,
         body: () => (
@@ -4451,19 +4561,16 @@ export function AssemblyPanel({ drawerStep: DrawerStep, hingeStep: HingeStep, ba
           </>
         ),
         dims: <RowDims w={dims?.primary} h={dims?.secondary} t={dims?.thickness} tLetter="T" />,
-        trailW: member ? ROW_TRAIL_W - MEMBER_INSET : ROW_TRAIL_W,
+        trailW: member ? ROW_TRAIL_W - MEMBER_INSET : ROW_TRAIL_W, tools: true,
         trail: <>
           {/* Raf / dikme üyesinde anahtar GRUBUNDUR (bütün üyeler birlikte): komşu panellerin çizim boşluklarına uzanır. Kapak / arkalıkta yok. */}
           {!member ? <FitShapeToggle checked={!!vf.fitFaceShape} disabled={noPanel} onToggle={() => { void toggleFitShape(vf); }} />
             : group ? <FitShapeToggle interior checked={!!vf.fitFaceShape} disabled={noPanel} onToggle={() => { void setGroupFitShape(group.id, !vf.fitFaceShape); }} /> : null}
-          {slab ? <span className={ROW_SPACER} />
+          {slab ? <span className={ROW_TOOL_SPACER} />
             : <DoorRefToggle checked={!!vf.doorBound} disabled={noPanel} onToggle={() => setVfDoorBound(vf.id, !vf.doorBound)} />}
-          {slab ? <span className={ROW_SPACER} />
+          {slab ? <span className={ROW_TOOL_SPACER} />
             : <BackRefToggle checked={vfBackBound(vf)} disabled={noPanel} onToggle={() => setVfBackBound(vf.id, !vfBackBound(vf))} />}
-          <button disabled={noPanel} onClick={e => { stop(e); toggleArrow(vp); }} title="Toggle arrow direction"
-            className={`${ROW_BTN} ${noPanel ? 'text-stone-200 cursor-not-allowed' : ar ? 'text-stone-700 bg-[#f1ece4]' : ROW_IDLE}`}>
-            <ArrowUp size={ROW_ICON} strokeWidth={1.9} className={`transition-transform duration-200 ${ar ? '' : 'rotate-90'}`} />
-          </button>
+          <TurnToggle checked={!!ar} disabled={noPanel} onToggle={() => toggleArrow(vp)} />
           {member ? <span className={ROW_SPACER} /> : <RowDelBtn title="Delete panel" onClick={() => { void deletePanelAndFace(vf.id); }} />}
         </>,
         body: () => renderExpandedBody(vf, vp),
@@ -4924,7 +5031,7 @@ export function AssemblyPanel({ drawerStep: DrawerStep, hingeStep: HingeStep, ba
           Inner drawer box<span className="min-w-0 truncate text-[10.5px] font-medium text-stone-500">· {sub}</span>
         </span>,
         // tek hücre (çekmece adedi): boşluklar başlığın yanındaki özet yazıda — ad kesilmesin
-        dims: <RowCells title={`${drawers || cfg.count} drawer${(drawers || cfg.count) === 1 ? '' : 's'} · left gap ${gapCell(true)} · right gap ${gapCell(false)}`} cells={[['Dr', String(drawers || cfg.count)]]} />,
+        dims: <RowInfo sep="·" title={`${drawers || cfg.count} drawer${(drawers || cfg.count) === 1 ? '' : 's'} · left gap ${gapCell(true)} · right gap ${gapCell(false)}`} parts={[`${drawers || cfg.count} drawer${(drawers || cfg.count) === 1 ? '' : 's'}`]} />,
         trail: <RowDelBtn title="Remove the whole inner drawer box: its uprights / cabinet, fillers, drawer fronts and drawers"
           onClick={() => { if (sel) useAppStore.getState().setBayDraft(null); void removeDrawerBay(door.id); }} />,
         body: () => null,
@@ -4982,7 +5089,8 @@ export function AssemblyPanel({ drawerStep: DrawerStep, hingeStep: HingeStep, ba
         elements.push(seg, bay ? <div key={`wrap-bay-${bay.id}`} className="yago-row-in">{bayRow(bay)}</div> : <div key="wrap-quick" className="yago-row-in">{quickRow(quickSaved!, quickParts)}</div>);
       }
       elements.push(seg, 
-        <div key={`wrap-${rowKeyOf(row)}`} className={`yago-row-in ${dropHere ? 'rounded-[10px] ring-1 ring-amber-300 bg-[#fffbf0]' : ''}`}
+        // çerçevesiz satır çerçevedekilerle aynı hizada (çerçevenin 3 px iç payı kadar içeride) → araç sütunları başlık satırıyla hep hizalı
+        <div key={`wrap-${rowKeyOf(row)}`} className={`yago-row-in ${seg ? '' : 'mx-[3px]'} ${dropHere ? 'rounded-[10px] ring-1 ring-amber-300 bg-[#fffbf0]' : ''}`}
           style={{ animationDelay: `${Math.min(rowIdx + 1, 14) * 22}ms` }}
           onDragOver={e => {
             if (dragIndex === null || draggingThis) return;
