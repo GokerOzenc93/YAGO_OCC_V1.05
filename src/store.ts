@@ -194,6 +194,9 @@ export interface DoorGroup {
   hingeSetId?: string | null;
   /** Kapak başına ELLE menteşe ayarı: anahtar `${yaprak}:${kanat}`; kaydı olmayan kapak setten gelir (tür, menteşe, adet, yerler, frenli). */
   hinges?: Record<string, DoorHingeSpec>;
+  /** KALKAR KAPAK MEKANİZMASI — yaprak başına ELLE ayar (anahtar = yaprak kimliği); kaydı olmayan kalkar / katlanır kapak kütüphanenin o tipe
+   *  varsayılan mekanizmasıyla gelir (HingeService › bodyLifts). */
+  lifts?: Record<string, DoorLiftSpec>;
   /** İÇ ÇEKMECE BÖLMESİ (DrawerService.placeDrawerBay): bu grup bölmenin çekmece önleridir (klapa); ayar + bölmeyi kuran parça grupları
    *  (dikme / kapama / ilave kabin panelleri) + hacmin çıpası (yeniden kurulumda aynı hacim bulunur). */
   bay?: { config: DrawerBayConfig; partGroupIds: string[]; seed: [number, number, number]; arrow: { axis: 0 | 1 | 2; facing: 1 | -1 }; axis: 0 | 1 | 2; /** seçilen hacmin kutusu (gövde-yerel) */ box: CavityBox;
@@ -520,7 +523,7 @@ export const panelEdgeOf = (cfg: QuickBodyConfig, key: QuickBodyPanelKey, dir: P
 /* ───────── AKSESUAR KÜTÜPHANESİ (AccessoryService) ───────── */
 export type AccessoryUnit = 'mm' | 'cm' | 'm' | 'in';
 /** 'panelTypes' = Panel rules: kenar bandı + bağlayıcı kuralları tek ekranda (eski ayrı 'edgeBands' ekranı bununla birleşti). */
-export type AccessoryCategory = 'legs' | 'rails' | 'hinges' | 'hingeSets' | 'layers' | 'connectors' | 'layouts' | 'panelTypes' | 'drawerBoxes';
+export type AccessoryCategory = 'legs' | 'rails' | 'hinges' | 'hingeSets' | 'lifts' | 'layers' | 'connectors' | 'layouts' | 'panelTypes' | 'drawerBoxes';
 /** Aksesuar katmanı: kütüphane geneli liste; parça `layerId` ile bağlanır, katman rengi parçayı boyar. */
 export interface AccessoryLayer { id: string; name: string; color: string; createdAt: number }
 /** Delik (genel): aksesuar çerçevesinde silindir. `dir` delme yönü, `pos` ağız merkezi, `diameter` / `depth` mm.
@@ -1005,6 +1008,35 @@ export interface DoorHingeSpec {
 }
 /** MENTEŞE PANELİ (kapak kartının sağından açılır): `pick` = üzerinde çalışılan kapak (`${yaprak}:${kanat}`). */
 export interface HingeFit { shapeId: string; groupId: string; label?: string; pick: string | null }
+/* ───────── KALKAR KAPAK MEKANİZMASI (HingeService › 7 · Accessories › Lift systems) ─────────
+   ÜÇ TİP — fold = KATLANARAK kalkar (iki parçalı ön: kol alt kapağa bağlanır; üst kapak menteşeli, iki kapak arası ara menteşe — bazı modellerde
+   menteşe yok) · stay = PİSTON / MAKAS (tek kapak; kapağı MENTEŞE taşır, menteşe bini durumuna göre setten gelir) · lift = TEK KALKAR (mekanizma
+   menteşe görevi görür: menteşe yok, sorulmaz).
+   DELİKLER: gövdede YAN PANELİN iç yüzünde (`x` ön kenardan içeri · `y` üst panelin altından aşağı; `yK` > 0 ise y'ye yK × kabin yüksekliği
+   eklenir — Blum HF "H = KH × 0.3 − 57" gibi), kapakta İÇ yüzde (`x` yandan · `y` üstten). Kapak deliklerinin başvurusu eksen başına seçilir:
+   'cabinet' = kabinin iç köşesinden (yan panelin iç yüzü / üst panelin altı — bini değişse de mekanizmayla hizalı kalır; kataloglar böyle verir:
+   "18 + bini") · 'door' = kapağın kendi kenarından. Katlanırda `door` ÜST kapak, `door2` ALT kapak (y: alt kapağın üst ya da alt kenarından). */
+export type LiftKind = 'fold' | 'stay' | 'lift';
+export interface LiftHole { id: string; x: number; y: number; d: number; depth: number }
+export type LiftHingeMode = 'none' | 'set' | 'own';
+export type LiftRef = 'cabinet' | 'door';
+/** Menteşenin delik ölçüleri (Hinge'in sayısal alanları) — katlanırın "kendi menteşesi" için mekanizmanın içinde tutulur. */
+export type HingeHoles = Pick<Hinge, 'cupEdge' | 'cupD' | 'cupDepth' | 'screwOff' | 'screwGap' | 'screwD' | 'screwDepth' | 'plate' | 'bodyFront' | 'bodyGap' | 'bodyD' | 'bodyDepth'>;
+export interface Lift {
+  id: string; name: string; kind: LiftKind; brand?: string; code?: string; note?: string; layerId?: string | null; createdAt: number; updatedAt?: number;
+  /** o kapak tipinin VARSAYILANI: fold → katlanır kapak · stay / lift → kalkar kapak (ikisi tek havuz) */ isDefault?: boolean;
+  body: LiftHole[]; /** kabin yüksekliği katsayısı (0 = sabit ölçü) */ yK: number;
+  door: LiftHole[]; door2: LiftHole[]; xRef: LiftRef; yRef: LiftRef; /** alt kapakta y hangi kenardan */ door2From: 'top' | 'bottom';
+  /** MENTEŞE: none = yok · set = menteşe setinden (bini durumuna göre) · own = aşağıdaki delik ölçüleriyle (üst menteşe · ara menteşe) */
+  hinge: LiftHingeMode; topHinge: HingeHoles; midHinge: HingeHoles;
+  /** KAÇ MEKANİZMA: kapak genişliği bu ölçüden itibaren İKİ (0 = hep iki) · tekken hangi yanda */ twoFrom: number; single: 'left' | 'right';
+  /** Katalog sınırları (0 = sınır yok): dışına çıkılırsa uyarı. */ minH: number; maxH: number; maxW: number;
+  /** temsili modelin gövdesi: derinlik boyunca · yükseklik · kalınlık */ size: [number, number, number];
+}
+/** Kapak özelinde elle ayar (olmayan mekanizmadan gelir): mekanizmasız · mekanizma · adet · tek ise yan · menteşe. */
+export interface DoorLiftSpec { off?: boolean; liftId?: string; count?: 1 | 2; side?: 'left' | 'right'; hinge?: LiftHingeMode }
+/** KALKAR PANELİ (kapak kartının sağından açılır): `pick` = üzerinde çalışılan yaprak. */
+export interface LiftFit { shapeId: string; groupId: string; label?: string; pick: string | null }
 const RAIL_HOOK_OFF: RailHook = { on: false, d: 6, depth: 10, side: 7, up: 11 };
 const RAIL_TELE_NONE = { teleAt: 'center' as const, teleUp: 40, boxHoleD: 3, boxHoleDepth: 10 };
 export const DRAWER_RAIL_DEFAULTS: Record<DrawerRailType, Omit<DrawerRail, 'id' | 'name' | 'sizes' | 'createdAt' | 'holes' | 'boxHoles'>> = {
@@ -1204,6 +1236,9 @@ export interface AppState {
   hinges: Hinge[]; setHinges: (list: Hinge[]) => void;
   hingeSets: HingeSet[]; setHingeSets: (list: HingeSet[]) => void;
   hingeFit: HingeFit | null; setHingeFit: (f: HingeFit | null) => void;
+  /* KALKAR KAPAK MEKANİZMALARI: kütüphane (IndexedDB `settings`) · kapak kartının yanındaki panel. */
+  lifts: Lift[]; setLifts: (list: Lift[]) => void;
+  liftFit: LiftFit | null; setLiftFit: (f: LiftFit | null) => void;
   /* PANEL TİPLERİ + BAĞLAYICILAR (ConnectorService): kütüphane kaydı (IndexedDB), burada canlı kopya. */
   connectors: Connector[]; upsertConnector: (c: Connector) => void; removeConnector: (id: string) => void; setConnectors: (list: Connector[]) => void;
   connectorLayouts: ConnectorLayoutSet[]; setConnectorLayouts: (list: ConnectorLayoutSet[]) => void;
@@ -1383,7 +1418,7 @@ const pickModesOff = () => ({
   doorPickMode: false, doorPickCandidates: [], doorPickIndex: 0,
   backPickMode: false, backPickCandidates: [], backPickIndex: 0,
   plinthPickMode: false, plinthPickCandidates: [], plinthPickIndex: 0,
-  drawerFit: null, hingeFit: null,
+  drawerFit: null, hingeFit: null, liftFit: null,
 });
 /** Kimliğe göre ekle / değiştir (sıra korunur, yeni öğe sona). */
 const upsertById = <T extends { id: string }>(list: T[], item: T): T[] =>
@@ -1439,6 +1474,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       drawerUnits: state.drawerUnits.filter(u => u.shapeId !== id && u.bodyId !== id),
       drawerFit: state.drawerFit?.shapeId === id ? null : state.drawerFit,
       hingeFit: state.hingeFit?.shapeId === id ? null : state.hingeFit,
+      liftFit: state.liftFit?.shapeId === id ? null : state.liftFit,
       shapes: state.shapes.filter(s => !all.has(s.id)),
       // Gövdeyle birlikte raf/dikme, kapak ve arkalık grupları da gider (üye VF'leri gövdeye bağlıdır).
       panelGroups: state.panelGroups.filter(g => g.shapeId !== id),
@@ -1625,6 +1661,9 @@ export const useAppStore = create<AppState>((set, get) => ({
   hingeFit: null,
   // Menteşe paneli açılınca öteki akışlar (yerleştirme kipleri, çekmece paneli) kapanır; kartın kapak grubu seçili olur.
   setHingeFit: (f) => set((s) => ({ ...(f && !s.hingeFit ? { ...pickModesOff(), ...NO_GROUP_SEL, selectedDoorGroupId: f.groupId } : {}), hingeFit: f })),
+  lifts: [], setLifts: (list) => set({ lifts: list }),
+  liftFit: null,
+  setLiftFit: (f) => set((s) => ({ ...(f && !s.liftFit ? { ...pickModesOff(), ...NO_GROUP_SEL, selectedDoorGroupId: f.groupId } : {}), liftFit: f })),
   setDrawerStage: (r) => set((s) => {
     const o = s.drawerStage;
     return (!r && !o) || (r && o && r.x === o.x && r.y === o.y && r.w === o.w && r.h === o.h && r.gx === o.gx && r.gy === o.gy && r.gw === o.gw && r.gh === o.gh) ? s : { drawerStage: r };

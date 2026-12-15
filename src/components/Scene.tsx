@@ -44,7 +44,7 @@ import {
   toggleDrawerTool, type DrawerFrontInfo, type DrawerSolve, drawerFrontKey, fitFrontsOf, drawerUnitHost, railProfileNow, solveDrawerFit, solveDrawerUnit, RAIL_SHEET,
   unitStandInDoorVfs, drawerDisplay, useDrawerFreeze,
 } from './DrawerService';
-import { type HingeTone, bodyHinges, hingeCtxOf, hingeMatrix, hingeMesh } from './HingeService';
+import { type HingeTone, bodyHinges, bodyLifts, hingeCtxOf, hingeMatrix, hingeMesh } from './HingeService';
 import { ErrorBoundary, MONO_FONT, UI_FONT } from './Ui';
 import { DimLayer, DraftLayer } from './DraftView';
 import { useDraft } from './Draft';
@@ -1992,6 +1992,7 @@ export const ShapeWithTransform: React.FC<{ shape: any; isSelected: boolean; orb
         {!draftIso && !draftPreview && !isRefIsoBody && <ConnectorParts shape={shape} xray={isXray} />}
         {!draftIso && !draftPreview && !isRefIsoBody && <DrawerUnitRails shape={shape} />}
         {!draftIso && !draftPreview && !isRefIsoBody && <DoorHinges shape={shape} />}
+        {!draftIso && !draftPreview && !isRefIsoBody && <DoorLifts shape={shape} />}
         {S.faceExtrudeMode && S.faceExtrudeCavityGroupId && !isRefIsoBody && <CavityEditOverlay shape={shape} />}
         {S.faceExtrudeMode && S.faceExtrudePlinthId && <PlinthEditOverlay shape={shape} />}
         {!draftIso && !draftPreview && !isRefIsoBody && <VirtualFaceOverlay shape={shape} />}
@@ -5058,6 +5059,52 @@ export const DoorHinges: React.FC<{ shape: { id: string } }> = ({ shape }) => {
     </>
   );
 };
+/** KALKAR KAPAK MEKANİZMALARI (gövdenin grubunda, gövde-yerel): kalkar / katlanır her kapağın TEMSİLİ mekanizması — yan panelin iç yüzünde gövde,
+ *  kapağın iç yüzünde bağlantı plakası, aralarında kol (pistonda kalın gövde + ince mil; katlanırda iki kademeli teleskopik kol). Yerleri
+ *  HingeService › bodyLifts çözer, delikleri motor keser. Kalkar paneli açıkken üzerinde çalışılan kapağınki panellerin üstünde turuncu çizilir. */
+export const DoorLifts: React.FC<{ shape: { id: string } }> = ({ shape }) => {
+  const { doorGroups, lifts, liftFit, accessoryLayers } = useStoreFields('doorGroups', 'lifts', 'liftFit', 'accessoryLayers');
+  useStoreFields('shapes');   // çözüm buna bağlı
+  if (!lifts.length || !doorGroups.some(g => g.shapeId === shape.id)) return null;
+  const picked = liftFit && liftFit.shapeId === shape.id ? `${liftFit.groupId}:${liftFit.pick}` : null;
+  return (
+    <>
+      {bodyLifts(shape.id).flatMap(d => {
+        if (d.off || d.error || !d.lift) return [];
+        const on = picked === `${d.groupId}:${d.key}`, layer = accessoryLayers.find(l => l.id === d.lift!.layerId)?.color, kind = d.lift.kind;
+        const mat = (m: MetalKind) => (on
+          ? <meshStandardMaterial color={m === 'damper' ? '#ea580c' : '#f59e0b'} roughness={0.45} metalness={0} transparent opacity={0.92} depthTest={false} depthWrite={false} />
+          : <MetalMat kind={m} color={m === 'nickel' ? layer : undefined} />);
+        const order = on ? XRAY_EDGE.order + 2 : 0;
+        const box = (key: string, b: { min: number[]; max: number[] }, m: MetalKind) => (
+          <mesh key={key} position={[(b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2, (b.min[2] + b.max[2]) / 2]} raycast={noRaycast} castShadow={!on} renderOrder={order}>
+            <boxGeometry args={[Math.max(1, b.max[0] - b.min[0]), Math.max(1, b.max[1] - b.min[1]), Math.max(1, b.max[2] - b.min[2])]} />{mat(m)}
+          </mesh>
+        );
+        const rod = (key: string, a: THREE.Vector3, b: THREE.Vector3, r: number, m: MetalKind) => {
+          const len = a.distanceTo(b); if (len < 1) return null;
+          return (
+            <mesh key={key} position={a.clone().add(b).multiplyScalar(0.5)} quaternion={new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), b.clone().sub(a).normalize())}
+              raycast={noRaycast} castShadow={!on} renderOrder={order}><cylinderGeometry args={[r, r, len, 18]} />{mat(m)}</mesh>
+          );
+        };
+        return d.spots.filter(sp => sp.ok).map(sp => {
+          const a = sp.arm ? new THREE.Vector3(...sp.arm[0]) : null, b = sp.arm ? new THREE.Vector3(...sp.arm[1]) : null, mid = a && b ? a.clone().lerp(b, kind === 'lift' ? 1 : 0.58) : null;
+          return (
+            <group key={`${d.groupId}:${d.key}:${sp.end}`}>
+              {sp.housing && box('h', sp.housing, kind === 'stay' ? 'satin' : 'nickel')}
+              {sp.plates.map((pl, i) => box(`p${i}`, pl, 'satin'))}
+              {/* kol: gövdeden kapağa — kalın kısım (piston gövdesi / kolun dış kademesi) + ince kısım (mil / iç kademe) */}
+              {a && b && mid && rod('a1', a, mid, kind === 'stay' ? 7.5 : 6, kind === 'stay' ? 'coat' : 'nickel')}
+              {a && b && mid && kind !== 'lift' && rod('a2', mid, b, kind === 'stay' ? 3.2 : 4.2, 'zinc')}
+              {a && rod('pv', a.clone().setComponent(d.ea, a.getComponent(d.ea) - 5), a.clone().setComponent(d.ea, a.getComponent(d.ea) + 5), 5, 'zinc')}
+            </group>
+          );
+        });
+      })}
+    </>
+  );
+};
 /** Akışta seçili çekmece kapağının sahnedeki işareti: turuncu saydam kutu + kenar çizgileri (tıklanmaz; seçim kapak kartının önizlemesinde). */
 function DrawerFrontMark({ front }: { front: DrawerFrontInfo }) {
   const b = front.box, g = 1.2;
@@ -5264,6 +5311,7 @@ const Scene: React.FC = () => {
         // Çekmece paneli: Esc kapatır.
         if (st.drawerFit) { e.preventDefault(); st.setDrawerFit(null); return; }
         if (st.hingeFit) { e.preventDefault(); st.setHingeFit(null); return; }
+        if (st.liftFit) { e.preventDefault(); st.setLiftFit(null); return; }
         if (st.volumePickMode) { e.preventDefault(); st.setVolumePickMode(null); return; }
         if (st.doorPickMode) { e.preventDefault(); st.setDoorPickMode(false); return; }
         if (st.backPickMode) { e.preventDefault(); st.setBackPickMode(false); return; }

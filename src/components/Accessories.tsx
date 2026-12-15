@@ -64,7 +64,7 @@ import { useDraft as useSketch } from './Draft';
 import { syncPlinthSetsUsingPreset } from './PlinthService';
 import { DrawerSideSchematic, fmt1, stop } from './PanelSchematics';
 import { createPortal } from 'react-dom';
-import { HingeSetsPanel, HingesPanel } from './Hinges';
+import { HingeSetsPanel, HingesPanel, LiftsPanel } from './Hinges';
 
 const UNIT_OPTS: Array<{ v: AccessoryUnit; label: string }> = [{ v: 'mm', label: 'mm' }, { v: 'cm', label: 'cm' }, { v: 'm', label: 'm' }, { v: 'in', label: 'in' }];
 const UP_OPTS: Array<{ v: 'y' | 'z'; label: string }> = [{ v: 'y', label: 'Y↑' }, { v: 'z', label: 'Z↑' }];
@@ -6090,7 +6090,7 @@ export function DrawerWorkshopBar() {
 const Empty = () => <div className="yago-hint px-1 py-0.5">None yet</div>;
 /** Gezinti şeridindeki kategori adları (raydaki düğmelerin tam adı). */
 const ACC_LABEL: Record<string, string> = {
-  legs: 'Legs', connectors: 'Connectors', drawerBoxes: 'Drawer boxes', rails: 'Drawer rails', hinges: 'Hinges', hingeSets: 'Hinge sets',
+  legs: 'Legs', connectors: 'Connectors', drawerBoxes: 'Drawer boxes', rails: 'Drawer rails', hinges: 'Hinges', hingeSets: 'Hinge sets', lifts: 'Lift systems',
   layouts: 'Connector layouts', panelTypes: 'Panel rules', layers: 'Layers',
 };
 export function AccessoriesPanel() {
@@ -6132,6 +6132,7 @@ export function AccessoriesPanel() {
     if (accessoryCategory === 'rails') return <DrawerRailsPanel draft={railDraft} setDraft={setRailDraft} />;
     if (accessoryCategory === 'hinges') return <HingesPanel />;
     if (accessoryCategory === 'hingeSets') return <HingeSetsPanel />;
+    if (accessoryCategory === 'lifts') return <LiftsPanel />;
     if (accessoryCategory === 'connectors') return <ConnectorsPanel draft={connDraft} setDraft={setConnDraft} keepModels={legKeep} />;
     if (accessoryCategory === 'layouts') return <ConnectorLayoutsPanel draft={layoutDraft} setDraft={setLayout} />;
     if (accessoryCategory === 'panelTypes') return <PanelRulesPanel onEditLayout={l => { setLayoutDraft(editableLayoutSet(l)); setCategory('layouts'); setLayoutFrom('panelTypes'); }} />;

@@ -671,6 +671,8 @@ export const SidebarRail: React.FC<{ activeTab: SidebarTab; hasShape: boolean }>
     // Menteşe: menteşenin kendisi (kapak + gövde delikleri) · setler (hangi kapağa hangi menteşe, kaç tane, hangileri frenli; varsayılan set kapakla gelir).
     { key: 'acc-hinges', group: 'Hinges', label: 'Hinges', icon: 'hinge', title: 'the hinge itself: full / half overlay, inset, blind corner, bi-fold, wide angle, angled — its cup and screw holes in the door and the mounting-plate holes in the cabinet', active: s.accessoryCategory === 'hinges', onClick: () => s.setAccessoryCategory('hinges') },
     { key: 'acc-hinge-sets', label: 'Hinge\nsets', icon: 'hinge-set', title: 'hinge sets: which hinge on which door, how many by door height, which ones are soft-close — the starred set comes with every new door', active: s.accessoryCategory === 'hingeSets', onClick: () => s.setAccessoryCategory('hingeSets') },
+    // Kalkar kapak mekanizmaları: katlanarak kalkar · piston / makas · tek kalkar (yıldızlı olan o tip kapakla kendiliğinden gelir).
+    { key: 'acc-lifts', label: 'Lift\nsystems', icon: 'lift', title: 'lift systems for lift-up and bi-fold doors: bi-fold lift, piston / scissor stay, lift mechanism — the holes in the side panel and in the doors, hinges, how many by door width', active: s.accessoryCategory === 'lifts', onClick: () => s.setAccessoryCategory('lifts') },
     { key: 'acc-layouts', group: 'Rules', label: 'Connector\nlayout', icon: 'connector-layout', title: 'where connectors sit along a joint — four rules, per joint-length range, several connectors in one layout', active: s.accessoryCategory === 'layouts', onClick: () => s.setAccessoryCategory('layouts') },
     { key: 'acc-types', label: 'Panel\nrules', icon: 'connector-rules', title: 'per panel role, on the panel itself: which edges get an edge band (and how thick) and which get connectors (fixed / movable, on which face) — duplicate a role for a variant; joints stay raw', active: s.accessoryCategory === 'panelTypes', onClick: () => s.setAccessoryCategory('panelTypes') },
     { key: 'acc-layers', group: 'Library', label: 'Layers', icon: 'layers', title: 'Accessory layers — shared by every accessory part (name + colour)', active: s.accessoryCategory === 'layers', onClick: () => s.setAccessoryCategory('layers') },
@@ -708,7 +710,7 @@ export type IconName =
   | 'draw-modea' | 'draw-modep' | 'draw-move' | 'draw-offset' | 'draw-pline' | 'draw-poly' | 'draw-poly-c' | 'draw-poly-e' | 'draw-rect'
   | 'draw-rect-cen' | 'draw-rect-rot' | 'draw-rotate' | 'draw-scale' | 'draw-shape' | 'draw-solo' | 'draw-stretch' | 'draw-stretchx'
   | 'draw-stretchy' | 'draw-trim' | 'edge-band' | 'exit' | 'export' | 'eye' | 'face-roles' | 'file-new' | 'float' | 'fullscreen' | 'grid' | 'grip' | 'help' | 'import'
-  | 'hinge' | 'hinge-set' | 'layers' | 'layout' | 'legs' | 'light' | 'material' | 'monitor' | 'move' | 'move-p2p' | 'open' | 'ortho' | 'outlines' | 'panel'
+  | 'hinge' | 'hinge-set' | 'layers' | 'layout' | 'legs' | 'lift' | 'light' | 'material' | 'monitor' | 'move' | 'move-p2p' | 'open' | 'ortho' | 'outlines' | 'panel'
   | 'param-add' | 'params' | 'paste' | 'pin' | 'plinth' | 'polar' | 'redo' | 'report' | 'rotate' | 'ruler' | 'save' | 'save-as' | 'scale' | 'search'
   | 'select' | 'select-body' | 'select-panel' | 'settings' | 'shelf' | 'shelf-adj' | 'snap' | 'snap-center' | 'snap-endpoint' | 'snap-intersection'
   | 'snap-midpoint' | 'snap-nearest' | 'snap-perpendicular' | 'snap-quadrant' | 'snap-tangent' | 'undo' | 'unpin'
@@ -942,7 +944,7 @@ const gk = (k: string, t: string) => ({ k, t });
 function useModeGuide(): SceneToolStatus | null {
   const s = useStoreFields('selectedShapeId', 'raycastMode', 'raycastPendingVf', 'volumePickMode', 'volumePickGroupId', 'volumePickAdjustable', 'volumePickCandidates', 'volumePickIndex',
     'doorPickMode', 'doorPickCandidates', 'doorPickIndex', 'backPickMode', 'backPickCandidates', 'backPickIndex', 'plinthPickMode', 'plinthPickCandidates',
-    'plinthPickIndex', 'quickBodyMode', 'drawerFit', 'hingeFit', 'selectedPanelRow', 'volumePickBay', 'bayDraft');
+    'plinthPickIndex', 'quickBodyMode', 'drawerFit', 'hingeFit', 'liftFit', 'selectedPanelRow', 'volumePickBay', 'bayDraft');
   const exit = [gk('Esc', 'close')];
   // Tıkla-seç-yerleştir kipleri: aynı yere tekrar tık sıradaki adaya geçer, sağ tık yerleştirir.
   const pick = (label: string, what: string, first: string, n: number, i: number, place = 'place'): SceneToolStatus => !s.selectedShapeId
@@ -975,6 +977,8 @@ function useModeGuide(): SceneToolStatus | null {
   // Menteşe: kapak kartının yanında açılan panel — karttaki "Hinges" şeridinden açılır.
   if (s.hingeFit) return { label: 'Hinges', type: null, steps: ['Set', 'Door by door'], step: s.hingeFit.pick ? 1 : 0,
     text: 'Pick a door · click a hinge for soft-close', keys: exit };
+  // Kalkar mekanizması: kapak kartının yanında açılan panel — karttaki "Lift" şeridinden açılır.
+  if (s.liftFit) return { label: 'Lift systems', type: null, steps: ['System', 'How many · side · hinges'], step: 1, text: 'Choose the system · how many · which side', keys: exit };
   if (s.quickBodyMode) return { label: 'Quick body', type: null, steps: ['Choose the options', 'Place body'], step: 0,
     text: 'Choose the options, then Place body', keys: [gk('Enter', 'place body'), ...exit] };
   // Body satırı (yerleşmiş hızlı gövdenin ayarları): değiştir → Rebuild.
@@ -2152,7 +2156,7 @@ export const Sidebar: React.FC<{ parametersContent: React.ReactNode; assemblyCon
       const st = useAppStore.getState();
       if (st.faceExtrudeMode || st.panelMoveMode || st.panelRotateMode || st.sceneExtrudePanelId || escapeOwners.size) return;
       // Yerleştirme / düzenleme kipinde Esc o kipi kapatır (Scene), şerit açık kalır.
-      if (st.raycastMode || st.volumePickMode || st.doorPickMode || st.backPickMode || st.plinthPickMode || st.quickBodyMode || st.drawerFit || st.hingeFit) return;
+      if (st.raycastMode || st.volumePickMode || st.doorPickMode || st.backPickMode || st.plinthPickMode || st.quickBodyMode || st.drawerFit || st.hingeFit || st.liftFit) return;
       // Çekmece atölyesi: kasanın ayarları bu şeritte — Esc yalnız seçili parçayı bırakır (Scene), şerit açık kalır.
       if (st.drawerEdit) return;
       // Açık bir alt seviye (satır kartı, düzenleyici …) varsa Esc bir üst seviyeye döner; şerit ancak en üstteyken kapanır.
@@ -2222,7 +2226,7 @@ export const Sidebar: React.FC<{ parametersContent: React.ReactNode; assemblyCon
   // KÜÇÜK EKRAN (bkz. COMPACT_W)
   const navSlim = useSidebarNav(st => st.slim);
   const picking = useAppStore(st => st.raycastMode || !!st.volumePickMode || st.doorPickMode || st.backPickMode || st.plinthPickMode);
-  const sidePanel = useAppStore(st => !!st.drawerFit || !!st.hingeFit || !!st.bayDraft);
+  const sidePanel = useAppStore(st => !!st.drawerFit || !!st.hingeFit || !!st.liftFit || !!st.bayDraft);
   const compact = docked && winW < COMPACT_W && !drawerWin;
   const slim = compact && activeTab === 'assembly' && (!selectedShapeId || navSlim) && !sidePanel;
   const railOff = drawerWin || (compact && activeTab === 'assembly' && sidePanel);
@@ -2251,6 +2255,7 @@ export const Sidebar: React.FC<{ parametersContent: React.ReactNode; assemblyCon
   // Çekmece yerleştirme kapak kartında yaşar (Assembly): başka sekmeye geçilince akış kapanır (sahne yan bakışta / röntgende kalmasın).
   useEffect(() => { if (activeTab !== 'assembly' && useAppStore.getState().drawerFit) useAppStore.getState().setDrawerFit(null); }, [activeTab]);
   useEffect(() => { if (activeTab !== 'assembly' && useAppStore.getState().hingeFit) useAppStore.getState().setHingeFit(null); }, [activeTab]);
+  useEffect(() => { if (activeTab !== 'assembly' && useAppStore.getState().liftFit) useAppStore.getState().setLiftFit(null); }, [activeTab]);
   const tabPane = (tab: SidebarTab, content: React.ReactNode, empty: React.ReactNode, needShape = true) => (
     <div style={{ display: activeTab === tab ? 'block' : 'none' }}>{selectedShapeId || !needShape ? content : empty}</div>
   );

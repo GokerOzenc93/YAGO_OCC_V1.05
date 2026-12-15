@@ -7,7 +7,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import {
   type AccessoryLayer, type AccessoryModel, type AccessoryUnit, type CavityBox, type Connector, type HoleSpec, type LegModel, type LegModelPart,
-  type ConnectorLayoutSet, type DrawerBox, type DrawerRail, type Hinge, type HingeSet, type LegPartRole, type LegPreset, type PanelHole, type PanelTypeConfig, type EdgeBandConfig, normalizeEdgeBandConfig, normalizePanelTypeConfig, useAppStore,
+  type ConnectorLayoutSet, type DrawerBox, type DrawerRail, type Hinge, type HingeSet, type Lift, type LegPartRole, type LegPreset, type PanelHole, type PanelTypeConfig, type EdgeBandConfig, normalizeEdgeBandConfig, normalizePanelTypeConfig, useAppStore,
 } from '../store';
 import { type AxisDir, type Vec3, convertReplicadToThreeGeometry, genId, initReplicad, round1, type LegRule, standardLegRules, standardOf, vdot, vmid } from './Geometry';
 
@@ -247,6 +247,8 @@ export const DRAWER_RAILS_ID = 'drawerRails';
 /** `settings` deposundaki menteşeler ve menteşe setleri: `{ id, list }` (HingeService). */
 export const HINGES_ID = 'hinges';
 export const HINGE_SETS_ID = 'hingeSets';
+/** `settings` deposundaki kalkar kapak mekanizmaları: `{ id, list }` (HingeService › 7). */
+export const LIFTS_ID = 'lifts';
 
 /** Çözülmüş (hazır) geometriler — eşzamanlı okuma için. */
 const readyGeo = new Map<string, { geo: THREE.BufferGeometry; size: Vec3 }>();
@@ -301,6 +303,8 @@ async function readAccessoryLibrary(): Promise<void> {
   const recs = settings as unknown as Array<{ id: string; list?: unknown[] }>;
   const HS = await import('./HingeService');
   await HS.loadHingeLibrary(recs.find(x => x.id === HINGES_ID) as { list?: Hinge[] } | undefined, recs.find(x => x.id === HINGE_SETS_ID) as { list?: HingeSet[] } | undefined);
+  // Kalkar kapak mekanizmaları: ilk açılışta her tipten bir örnek + hazır (katalog) kayıtlar.
+  await HS.loadLiftLibrary(recs.find(x => x.id === LIFTS_ID) as { list?: Lift[] } | undefined);
 }
 const SEEDED_KEY = 'yago.accessories.layersSeeded';
 function seededFlag(set = false): boolean {

@@ -16,7 +16,10 @@ import * as THREE from 'three';
 import { Canvas } from '@react-three/fiber';
 import { OrbitControls } from '@react-three/drei';
 import { ArrowLeft, BookOpen, Check, ChevronRight, Copy, Lock, Minus, MoveHorizontal, MoveVertical, Pencil, Pin, Plus, RotateCcw, Star, Trash2, Unlock, X } from 'lucide-react';
-import { type DoorGroup, type GapSpec, type Hinge, type HingeFit, type HingeKind, type HingeLayoutMode, type HingePlate, type HingeRange, type HingeSet, useAppStore, useStoreFields } from '../store';
+import {
+  type DoorGroup, type GapSpec, type Hinge, type HingeFit, type HingeHoles, type HingeKind, type HingeLayoutMode, type HingePlate, type HingeRange, type HingeSet, type Lift, type LiftFit,
+  type LiftHingeMode, type LiftHole, type LiftKind, type LiftRef, useAppStore, useStoreFields,
+} from '../store';
 import { Icon, UI_FONT, useEscapeOwner, EditorBar, NavLevel } from './Ui';
 import { useChrome } from '../store';
 import { CardAction, QbNum, QbSection, QbSwitch, unitTxt } from './Assembly';
@@ -32,6 +35,8 @@ import {
   hingeSetSummary, hingeSetUseCount, hingeSummary, hingeTotals, hingeUseCount, hingeWithKind, newHinge, newHingeRange, newHingeSet, normalizeHinge, normalizeHingeSet, normalizeRanges,
   openHingePanel, rangeWithCount, rangeWithDev, rangeWithGap, rangeWithGapMode, rangeWithMode, rangeWithRef, resetDoorHinge, saveHinge, saveHingeSet, setDefaultHingeSet, setDoorHingeCount,
   setDoorHingeDev, setDoorHingeEnd, setDoorHingeGap, setDoorHingeKind, setDoorHingeMode, setDoorHingeModel, setDoorHingeOff, setDoorHingeSet, setDoorHingeSoft, softDefault,
+  LIFT_BRANDS, LIFT_HINGE_LABEL, LIFT_HOLE_MAX, LIFT_KINDS, LIFT_KIND_LABEL, LIFT_KIND_SUB, type LiftDoor, defaultLiftFor, deleteLift, duplicateLift, groupLifts, liftDoorType, liftSummary, liftTotals,
+  liftUseCount, liftWithKind, newLift, openLiftPanel, resetDoorLift, saveLift, setDefaultLift, setDoorLiftCount, setDoorLiftHinge, setDoorLiftModel, setDoorLiftOff, setDoorLiftSide,
 } from './HingeService';
 
 type P2 = [number, number];
@@ -923,8 +928,9 @@ function HingePanel({ fit, open }: { fit: HingeFit; open: boolean }) {
                   <div className="flex items-center gap-2">
                     <span className="min-w-0 flex-1 truncate text-[12.5px] font-semibold text-stone-900">{doorTag(fit, cur)} · {DOOR_TYPE_LABEL[cur.type]}</span>
                     <span className="shrink-0 text-[10.5px] text-stone-500">hinges</span>
-                    <QbSwitch on={!cur.off} onToggle={() => setDoorHingeOff(cur, !cur.off)} title={cur.off ? 'Put hinges on this door' : 'No hinges on this door'} disabled={g.hingeSetId === null} />
+                    <QbSwitch on={!cur.off} onToggle={() => setDoorHingeOff(cur, !cur.off)} title={cur.byLift === 'none' ? 'The lift system of this door carries it — no hinges' : cur.off ? 'Put hinges on this door' : 'No hinges on this door'} disabled={g.hingeSetId === null || cur.byLift === 'none'} />
                   </div>
+                  {cur.byLift && <div className="text-[10.5px] text-[#9a3412]" data-hinge-by-lift={cur.byLift}>{cur.byLift === 'none' ? 'no hinges — the lift system carries this door' : 'hinge holes come from the lift system of this door'}</div>}
                   {!cur.off && <>
                     <div>
                       <div className={`${PANEL_LABEL} pb-0.5`}>How the door sits</div>
@@ -1014,8 +1020,482 @@ export function HingeDoorStep({ group, label, children }: { group: DoorGroup; la
           </button>
         </div>
       )}
+      <LiftDoorBar group={group} label={label} />
       {children}
       {shown && createPortal(<HingePanel fit={shown} open={!!fit} />, document.body)}
+    </>
+  );
+}
+
+// ═════════════════════════════════════════ 4. KALKAR KAPAK MEKANİZMALARI ═════════════════════════════════════════
+/* Çekirdek: HingeService › 7. İKİ YER:
+   a) Accessories › Lift systems — MEKANİZMANIN KENDİSİ: tip (katlanarak kalkar · piston / makas · tek kalkar) + delikler: YAN PANEL (önden · üstten ·
+      Ø · derinlik), KAPAK (katlanırda ÜST ve ALT kapak ayrı ayrı) + menteşe (yalnız katlanırda sorulur: yok · setten · kendi delikleri) + kaç
+      mekanizma (hangi genişlikten sonra iki; tekken sol / sağ). Yıldızlı mekanizma o tip kapakla kendiliğinden gelir.
+   b) Kapak kartı — "Lift" şeridi + kartın SAĞINDAN açılan panel: mekanizma, adet / yan, (katlanırda) menteşe — kapak kapak. */
+function Seg<T extends string>({ value, options, onPick, data }: { value: T; options: Array<[T, string, string?]>; onPick: (v: T) => void; data?: string }) {
+  return (
+    <div className="flex items-center gap-0.5 p-0.5 rounded-[8px] bg-[#e6e0d7] self-start max-w-full overflow-x-auto" data-seg={data}>
+      {options.map(([v, l, t]) => <button key={v} type="button" title={t} aria-pressed={value === v} data-seg-opt={v} className={`shrink-0 ${SEG(value === v)}`} onClick={e => { stop(e); if (value !== v) onPick(v); }}>{l}</button>)}
+    </div>
+  );
+}
+/** TİP RESMİ: üst dolabın yandan kesiti — ön solda; kapak açık halde, mekanizma turuncu; kapalı kapak kesik çizgiyle. */
+function LiftArt({ kind, className = 'w-full h-full' }: { kind: LiftKind; className?: string }) {
+  const sw = 1.1, wood = { fill: HC.host, stroke: HC.line, strokeWidth: sw, strokeLinejoin: 'round' as const }, leaf = { stroke: '#7c6f5d', strokeWidth: 3.2, strokeLinecap: 'round' as const };
+  return (
+    <svg viewBox="0 0 96 72" className={className} preserveAspectRatio="xMidYMid meet" aria-hidden>
+      <rect x={42} y={16} width={48} height={48} fill="#fbf7ef" stroke={HC.line} strokeWidth={sw} />
+      <rect x={42} y={16} width={48} height={4} {...wood} /><rect x={42} y={60} width={48} height={4} {...wood} /><rect x={86} y={16} width={4} height={48} {...wood} />
+      <line x1={40} y1={16} x2={40} y2={64} stroke={HC.mute} strokeWidth={1} strokeDasharray="2.5 2.5" />
+      {kind === 'fold' && <>
+        <line x1={40} y1={16} x2={17} y2={9} {...leaf} /><line x1={17} y1={9} x2={33} y2={27} {...leaf} />
+        <rect x={50} y={30} width={22} height={13} rx={2} fill={HC.metal} stroke="#4b5158" strokeWidth={0.7} />
+        <line x1={52} y1={34} x2={27} y2={20} stroke={HC.soft} strokeWidth={2.4} strokeLinecap="round" />
+        <circle cx={40} cy={16} r={2.2} fill="#fff" stroke={HC.ink} strokeWidth={1} /><circle cx={17} cy={9} r={2.2} fill="#fff" stroke={HC.ink} strokeWidth={1} />
+      </>}
+      {kind === 'stay' && <>
+        <line x1={40} y1={16} x2={7} y2={8} {...leaf} />
+        <line x1={58} y1={34} x2={41} y2={24} stroke={HC.dark} strokeWidth={4} strokeLinecap="round" /><line x1={41} y1={24} x2={24} y2={13.5} stroke={HC.soft} strokeWidth={1.8} strokeLinecap="round" />
+        <circle cx={58} cy={34} r={2} fill={HC.ink} /><circle cx={40} cy={16} r={2.4} fill="#fff" stroke={HC.ink} strokeWidth={1} />
+      </>}
+      {kind === 'lift' && <>
+        <line x1={37} y1={11} x2={5} y2={3} {...leaf} />
+        <rect x={47} y={25} width={24} height={18} rx={2.5} fill={HC.metal} stroke="#4b5158" strokeWidth={0.7} />
+        <path d="M52 34 38 20 22 8" fill="none" stroke={HC.soft} strokeWidth={2.6} strokeLinecap="round" strokeLinejoin="round" />
+        <circle cx={52} cy={34} r={2} fill={HC.ink} />
+      </>}
+    </svg>
+  );
+}
+function LiftKindCards({ value, onPick }: { value: LiftKind | null; onPick: (k: LiftKind) => void }) {
+  return (
+    <div className="flex flex-col gap-1.5" data-lift-kinds>
+      {LIFT_KINDS.map(k => {
+        const on = value === k;
+        return (
+          <button key={k} type="button" data-lift-kind={k} aria-pressed={on} onClick={e => { stop(e); if (!on) onPick(k); }}
+            className={`relative flex items-center gap-2.5 text-left rounded-[9px] p-1.5 transition-[box-shadow,background-color] duration-150 ${on
+              ? 'bg-[#fff7f0] ring-[1.5px] ring-[#ea580c]' : 'bg-white ring-1 ring-[#e3ddd4] hover:ring-[#c4bcb0] hover:shadow-[0_3px_8px_-4px_rgba(40,30,20,0.18)]'}`} style={{ fontFamily: UI_FONT }}>
+            {on && <span className="absolute top-1.5 right-1.5 w-[16px] h-[16px] rounded-full bg-[#ea580c] text-white flex items-center justify-center"><Check size={10} strokeWidth={3} /></span>}
+            <div className="shrink-0 rounded-[6px] bg-[#fbfaf7] ring-1 ring-[#efebe4]" style={{ width: 92, height: 68 }}><LiftArt kind={k} /></div>
+            <div className="min-w-0">
+              <div className={`text-[12.5px] font-semibold ${on ? 'text-[#9a3412]' : 'text-stone-800'}`}>{LIFT_KIND_LABEL[k]}</div>
+              <div className="text-[10.5px] leading-[1.3] text-stone-500">{LIFT_KIND_SUB[k]}</div>
+              <div className="pt-0.5 text-[10px] font-semibold tracking-[0.04em] uppercase text-stone-400">{k === 'fold' ? 'bi-fold doors · hinges: you choose' : k === 'stay' ? 'lift-up doors · hinges from the set' : 'lift-up doors · no hinges'}</div>
+            </div>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+/** DELİK RESMİ: başvuru köşesi sol üstte (alt kapakta istenirse sol altta); kalın çizgiler başvuru kenarları, delikler numaralı. Üzerine gelinen
+ *  (yoksa ilk) deliğin iki ölçüsü çizilir. */
+function HolePlot({ holes, yAdd = 0, xLabel, yLabel, bottom = false, wood = HC.host, hint, data }: {
+  holes: LiftHole[]; yAdd?: number; xLabel: string; yLabel: string; bottom?: boolean; wood?: string; hint: string | null; data: string;
+}) {
+  const W = 300, H = 176, x0 = 30, y0 = 24, pts = holes.map(h => ({ ...h, yy: Math.max(0, h.y + yAdd) }));
+  const k = Math.min(2.3, (W - x0 - 46) / Math.max(110, ...pts.map(p => p.x + 34)), (H - y0 - 16) / Math.max(96, ...pts.map(p => p.yy + 30)));
+  const X = (mm: number) => x0 + mm * k, yRef = bottom ? H - y0 : y0, Y = (mm: number) => (bottom ? yRef - mm * k : yRef + mm * k), cur = pts.find(p => p.id === hint) ?? pts[0];
+  const txt = { fontSize: 9.5, fontWeight: 600, fill: HC.mute, letterSpacing: '0.07em' };
+  return (
+    <svg viewBox={`0 0 ${W} ${H}`} className="w-full" style={{ fontFamily: UI_FONT }} data-lift-plot={data}>
+      <rect x={x0} y={bottom ? 6 : y0} width={W - x0 - 6} height={H - y0 - 6} fill={wood} stroke={HC.line} strokeWidth={1} />
+      <line x1={x0} y1={bottom ? 6 : y0} x2={x0} y2={bottom ? yRef : H - 6} stroke={HC.ink} strokeWidth={2.4} />
+      <line x1={x0} y1={yRef} x2={W - 6} y2={yRef} stroke={HC.ink} strokeWidth={2.4} />
+      <text x={x0 - 8} y={H / 2} textAnchor="middle" transform={`rotate(-90 ${x0 - 8} ${H / 2})`} {...txt}>{xLabel}</text>
+      <text x={W - 10} y={bottom ? yRef + 13 : yRef - 7} textAnchor="end" {...txt}>{yLabel}</text>
+      {!pts.length && <text x={(W + x0) / 2} y={H / 2 + 4} textAnchor="middle" fontSize={11} fill={HC.mute}>no holes</text>}
+      {cur && (
+        <g stroke={HC.soft} strokeWidth={1.1} fill="none">
+          <line x1={x0} y1={Y(cur.yy)} x2={X(cur.x)} y2={Y(cur.yy)} strokeDasharray="3 2.4" /><line x1={X(cur.x)} y1={yRef} x2={X(cur.x)} y2={Y(cur.yy)} strokeDasharray="3 2.4" />
+          <g stroke="none" fill={HC.soft} fontSize={10.5} fontWeight={700} style={{ fontVariantNumeric: 'tabular-nums' }}>
+            <text x={(x0 + X(cur.x)) / 2} y={Y(cur.yy) + (bottom ? 12 : -4)} textAnchor="middle">{fmt1(cur.x)}</text>
+            <text x={X(cur.x) + 5} y={(yRef + Y(cur.yy)) / 2 + 3.5}>{fmt1(cur.yy)}</text>
+          </g>
+        </g>
+      )}
+      {pts.map((p, i) => {
+        const r = Math.max(3.2, (p.d / 2) * k), on = p.id === (cur?.id ?? null);
+        return (
+          <g key={p.id} data-lift-dot={i + 1}>
+            <circle cx={X(p.x)} cy={Y(p.yy)} r={r} fill={on ? HC.soft : HC.hole} />
+            <text x={X(p.x) + r + 3} y={Y(p.yy) + (bottom ? -r + 2 : r + 8)} fontSize={9.5} fontWeight={700} fill={on ? '#c2410c' : HC.ink}>{i + 1}</text>
+          </g>
+        );
+      })}
+    </svg>
+  );
+}
+/** DELİK LİSTESİ: her satır bir delik — X · Y · Ø · derinlik; "+" yeni delik ekler (sonuncunun 32 mm ötesine). */
+function HoleRows({ holes, onChange, xLabel, yLabel, hint, onHint, data, seed }: {
+  holes: LiftHole[]; onChange: (list: LiftHole[]) => void; xLabel: string; yLabel: string; hint: string | null; onHint: (id: string | null) => void; data: string; seed: Omit<LiftHole, 'id'>;
+}) {
+  const set = (i: number, p: Partial<LiftHole>) => onChange(holes.map((h, k) => (k === i ? { ...h, ...p } : h)));
+  const add = () => { const l = holes[holes.length - 1]; onChange([...holes, { ...(l ? { ...l, y: round1(l.y + 32) } : seed), id: `lh-${Date.now().toString(36)}${holes.length}` }]); };
+  const cols = 'grid grid-cols-[18px_repeat(4,minmax(0,1fr))_24px] gap-1 items-center';
+  const num = (v: number, on: (x: number) => void, min: number, title: string) => <div className="yago-cell h-[28px] px-1 flex items-center justify-end" title={title}><QbNum value={v} min={min} w={44} onCommit={on} /></div>;
+  return (
+    <div className="flex flex-col gap-1" data-lift-holes={data}>
+      {holes.length > 0 && <div className={`${cols} px-0.5 text-[9.5px] font-semibold tracking-[0.06em] uppercase text-stone-500`}><span /><span className="truncate text-right pr-1">{xLabel}</span><span className="truncate text-right pr-1">{yLabel}</span><span className="text-right pr-1">Ø</span><span className="text-right pr-1">Depth</span><span /></div>}
+      {holes.map((h, i) => (
+        <div key={h.id} className={cols} data-lift-hole={i + 1} onMouseEnter={() => onHint(h.id)} onMouseLeave={() => onHint(null)} onFocus={() => onHint(h.id)}>
+          <LetterBadge letter={String(i + 1)} on={hint === h.id} />
+          {num(h.x, v => set(i, { x: v }), -200, `Hole ${i + 1}: ${xLabel.toLowerCase()} (mm)`)}
+          {num(h.y, v => set(i, { y: v }), -2000, `Hole ${i + 1}: ${yLabel.toLowerCase()} (mm)`)}
+          {num(h.d, v => set(i, { d: v }), 0.5, 'Diameter (mm)')}
+          {num(h.depth, v => set(i, { depth: v }), 0.5, 'Depth (mm)')}
+          <button type="button" title="Remove this hole" onClick={e => { stop(e); onChange(holes.filter((_, k) => k !== i)); }} className={DEL_BTN}><Trash2 size={12} strokeWidth={1.9} /></button>
+        </div>
+      ))}
+      {holes.length < LIFT_HOLE_MAX && <button type="button" data-lift-add onClick={e => { stop(e); add(); }} title="Add a hole"
+        className="self-start h-[26px] pl-1.5 pr-2.5 rounded-[7px] flex items-center gap-1 text-[11.5px] font-semibold text-stone-700 bg-white ring-1 ring-[#ddd6cc] hover:ring-[#c4bcb0]"><Plus size={13} strokeWidth={2.2} />Add a hole</button>}
+    </div>
+  );
+}
+/** Mekanizmanın KENDİ menteşesi (katlanır): iki delik resmi + değerler — menteşe düzenleyicisindekiyle aynı harfler. */
+function OwnHingeBlock({ kind, value, onChange }: { kind: 'full' | 'fold'; value: HingeHoles; onChange: (v: HingeHoles) => void }) {
+  const [hint, setHint] = useState<string | null>(null), h = useMemo(() => normalizeHinge({ id: 'own', kind, ...value }), [kind, value]);
+  const set = (p: Partial<HingeHoles>) => onChange({ ...value, ...p }), cell = { hint, onHint: setHint };
+  return (
+    <div className="flex flex-col gap-1.5" data-lift-own-hinge={kind}>
+      <div className="grid grid-cols-2 gap-1.5">
+        <div className="rounded-[8px] bg-[#fbfaf7] ring-1 ring-[#efebe4] p-1"><DoorHoleDiagram h={h} hint={hint} /></div>
+        <div className="rounded-[8px] bg-[#fbfaf7] ring-1 ring-[#efebe4] p-1"><BodyHoleDiagram h={h} hint={hint} /></div>
+      </div>
+      <div className="grid grid-cols-2 gap-1">
+        <Cell letter="A" label="From edge" k="A" {...cell} title="Centre of the cup hole from the hinge edge of the door"><Mm value={value.cupEdge} min={5} w={36} onCommit={v => set({ cupEdge: v })} /></Cell>
+        <Cell letter="B" label="To screws" k="B" {...cell} title="From the cup centre to the line of the two screw holes"><Mm value={value.screwOff} min={-60} w={36} onCommit={v => set({ screwOff: v })} /></Cell>
+        <Cell letter="C" label="Screws" k="C" {...cell} title="Distance between the two screw holes"><Mm value={value.screwGap} w={36} onCommit={v => set({ screwGap: v })} /></Cell>
+        <Cell label="Cup Ø" title="Diameter of the cup hole"><QbNum value={value.cupD} min={5} w={34} onCommit={v => set({ cupD: v })} /></Cell>
+        <Cell label="Cup depth" title="Depth of the cup hole"><QbNum value={value.cupDepth} min={0.5} w={34} onCommit={v => set({ cupDepth: v })} /></Cell>
+        <Cell label="Screw Ø" title="Diameter of the screw holes (0 = none)"><QbNum value={value.screwD} w={30} onCommit={v => set({ screwD: v })} /></Cell>
+      </div>
+      <PlateCards value={value.plate} onPick={p => set({ plate: p })} />
+      <div className="grid grid-cols-2 gap-1">
+        <Cell letter="D" label={kind === 'fold' ? 'From the door end' : 'From the front'} k="D" {...cell} title="First mounting-plate hole, measured into the panel it sits on"><Mm value={value.bodyFront} onCommit={v => set({ bodyFront: v })} /></Cell>
+        <Cell letter="E" label="Between holes" k="E" {...cell} title="Distance between the two mounting-plate holes"><Mm value={value.bodyGap} onCommit={v => set({ bodyGap: v })} /></Cell>
+        <Cell label="Hole Ø" title="Diameter of the mounting-plate holes"><Mm value={value.bodyD} min={0.5} w={40} onCommit={v => set({ bodyD: v })} /></Cell>
+        <Cell label="Depth" title="Depth of the mounting-plate holes"><Mm value={value.bodyDepth} min={0.5} w={40} onCommit={v => set({ bodyDepth: v })} /></Cell>
+      </div>
+    </div>
+  );
+}
+const REF_X: Record<LiftRef, string> = { cabinet: 'FROM THE CABINET SIDE (INSIDE)', door: 'FROM THE DOOR EDGE' };
+const REF_Y: Record<LiftRef, string> = { cabinet: 'UNDER THE TOP PANEL', door: 'TOP OF THE DOOR' };
+const DOOR_SEED: Omit<LiftHole, 'id'> = { x: 20, y: 60, d: 3, depth: 10 }, BODY_SEED: Omit<LiftHole, 'id'> = { x: 37, y: 60, d: 5, depth: 12 };
+function LiftEditor({ draft, setDraft, onSave, onCancel }: { draft: Lift; setDraft: (l: Lift) => void; onSave: () => void; onCancel: () => void }) {
+  const [hint, setHint] = useState<string | null>(null), [kinds, setKinds] = useState(false), [refH, setRefH] = useState(720), [which, setWhich] = useState<'top' | 'mid'>('top');
+  const set = (p: Partial<Lift>) => setDraft({ ...draft, ...p }), fold = draft.kind === 'fold', single = draft.twoFrom > 0;
+  const refSeg = (axis: 'x' | 'y') => (
+    <Seg value={axis === 'x' ? draft.xRef : draft.yRef} data={`lift-ref-${axis}`} onPick={v => set(axis === 'x' ? { xRef: v } : { yRef: v })}
+      options={axis === 'x'
+        ? [['cabinet', 'Side: from the cabinet', 'Measured from the inside face of the side panel — the bracket stays in line with the mechanism whatever the overlay (catalogues write it as "value + overlay")'], ['door', 'from the door edge', 'Measured from the edge of the door itself']]
+        : [['cabinet', 'Top: from the cabinet', 'Measured from the underside of the top panel'], ['door', 'from the door top', 'Measured from the top edge of the door itself']]} />
+  );
+  return (
+    <div className="px-1.5 pt-1.5 pb-2 flex flex-col gap-1.5" style={{ fontFamily: UI_FONT }} data-lift-editor data-editor-scope>
+      <EditorBar kind="Lift system" name={draft.name} placeholder={LIFT_KIND_LABEL[draft.kind]} onName={v => set({ name: v })} draft={draft} nameData="lift-name"
+        onSave={onSave} onDiscard={onCancel} saveTitle="Save the lift system to the library and close"
+        extra={<div className="grid grid-cols-[132px_minmax(0,1fr)] gap-1">
+          <label className="yago-cell h-[28px] pl-2 pr-1 flex items-center gap-1.5" title="Maker of the lift system">
+            <span className="yago-label shrink-0">Brand</span>
+            <input value={draft.brand ?? ''} onChange={e => set({ brand: e.target.value || undefined })} onClick={stop} placeholder="—" spellCheck={false} list="yago-lift-brands" className="yago-field yago-field-text" style={{ flex: 1, minWidth: 0, width: 'auto' }} />
+          </label>
+          <datalist id="yago-lift-brands">{LIFT_BRANDS.map(b => <option key={b} value={b} />)}</datalist>
+          <label className="yago-cell h-[28px] pl-2 pr-1 flex items-center gap-1.5" title="The maker's order number / part number">
+            <span className="yago-label shrink-0">Code</span>
+            <input value={draft.code ?? ''} onChange={e => set({ code: e.target.value || undefined })} onClick={stop} placeholder="—" spellCheck={false} className="yago-field yago-field-text" style={{ flex: 1, minWidth: 0, width: 'auto' }} />
+          </label>
+        </div>} />
+      <QbSection title="Type" sub={LIFT_KIND_LABEL[draft.kind]} trailing={<div className="flex items-center gap-1.5 pr-1" title={`Comes by itself with every new ${fold ? 'bi-fold' : 'lift-up'} door (one default per door type)`}>
+        <Star size={12} strokeWidth={2} fill={draft.isDefault ? '#ea580c' : 'none'} className={draft.isDefault ? 'text-[#ea580c]' : 'text-stone-400'} />
+        <span className="text-[11px] font-medium text-stone-600">Default</span><QbSwitch on={!!draft.isDefault} onToggle={() => set({ isDefault: !draft.isDefault })} /></div>}>
+        <div className="flex flex-col gap-1.5">
+          {draft.note && <div className="flex items-start gap-1.5 rounded-[8px] bg-[#f6f3ee] ring-1 ring-[#ece6dc] px-2 py-1.5 text-[10.5px] leading-[1.35] text-stone-600" data-lift-note>
+            <BookOpen size={12} strokeWidth={2} className="shrink-0 mt-[1px] text-stone-400" /><span>{draft.note}</span></div>}
+          {kinds ? <LiftKindCards value={draft.kind} onPick={k => { setDraft(liftWithKind(draft, k)); setKinds(false); }} /> : (
+            <div className="flex items-center gap-2 rounded-[9px] bg-white ring-1 ring-[#e3ddd4] p-1.5">
+              <div className="shrink-0 rounded-[6px] bg-[#fbfaf7] ring-1 ring-[#efebe4]" style={{ width: 92, height: 68 }}><LiftArt kind={draft.kind} /></div>
+              <div className="min-w-0 flex-1"><div className="text-[12px] font-semibold text-stone-800">{LIFT_KIND_LABEL[draft.kind]}</div><div className="text-[10.5px] leading-[1.3] text-stone-500">{LIFT_KIND_SUB[draft.kind]}</div></div>
+              <CardAction compact icon={Pencil} label="Change type" title="Choose another type — the typical holes of that type are filled in" onClick={() => setKinds(true)} />
+            </div>
+          )}
+        </div>
+      </QbSection>
+      <QbSection title="1 · Cabinet side" sub="holes in the side panel">
+        <div className="flex flex-col gap-1.5">
+          <div className="rounded-[8px] bg-[#fbfaf7] ring-1 ring-[#efebe4] p-1.5 flex justify-center"><div className="w-full" style={{ maxWidth: 400 }}>
+            <HolePlot data="body" holes={draft.body} yAdd={draft.yK * refH} xLabel="FRONT EDGE" yLabel="UNDER THE TOP PANEL" hint={hint} /></div></div>
+          <HoleRows data="body" holes={draft.body} onChange={l => set({ body: l })} xLabel="From front" yLabel="From top" hint={hint} onHint={setHint} seed={BODY_SEED} />
+          <div className="grid grid-cols-2 gap-1">
+            <Cell label="+ height ×" title="Some systems sit lower in a taller cabinet (Blum AVENTOS HF: cabinet height × 0.3 − 57). The rows are placed at this factor × cabinet height + their own 'from top' value. 0 = a fixed distance."><QbNum value={draft.yK} max={1} w={40} fine onCommit={v => set({ yK: v })} /></Cell>
+            {draft.yK > 0 && <Cell label="Preview height" title="Cabinet height used for the picture above (the real door uses its own cabinet)"><Mm value={refH} min={100} max={3000} w={44} onCommit={setRefH} /></Cell>}
+          </div>
+        </div>
+      </QbSection>
+      <QbSection title={fold ? '2 · Upper door' : '2 · Door'} sub={fold ? 'holes in the upper door — leave empty if it has none' : 'holes of the bracket, on the inside of the door'}>
+        <div className="flex flex-col gap-1.5">
+          <div className="rounded-[8px] bg-[#fbfaf7] ring-1 ring-[#efebe4] p-1.5 flex justify-center"><div className="w-full" style={{ maxWidth: 400 }}>
+            <HolePlot data="door" holes={draft.door} wood={HC.door} xLabel={REF_X[draft.xRef]} yLabel={REF_Y[draft.yRef]} hint={hint} /></div></div>
+          <div className="flex flex-wrap gap-1">{refSeg('x')}{refSeg('y')}</div>
+          <HoleRows data="door" holes={draft.door} onChange={l => set({ door: l })} xLabel="From side" yLabel="From top" hint={hint} onHint={setHint} seed={DOOR_SEED} />
+        </div>
+      </QbSection>
+      {fold && (
+        <QbSection title="3 · Lower door" sub="the arm holds this door">
+          <div className="flex flex-col gap-1.5">
+            <div className="rounded-[8px] bg-[#fbfaf7] ring-1 ring-[#efebe4] p-1.5 flex justify-center"><div className="w-full" style={{ maxWidth: 400 }}>
+              <HolePlot data="door2" holes={draft.door2} wood={HC.door} bottom={draft.door2From === 'bottom'} xLabel={REF_X[draft.xRef]} yLabel={draft.door2From === 'bottom' ? 'BOTTOM OF THE LOWER DOOR' : 'TOP OF THE LOWER DOOR'} hint={hint} /></div></div>
+            <Seg value={draft.door2From} data="lift-door2-from" onPick={v => set({ door2From: v })} options={[['top', 'From its top edge', 'Measured down from the top edge of the lower door (the fold line)'], ['bottom', 'From its bottom edge', 'Measured up from the bottom edge of the lower door']]} />
+            <HoleRows data="door2" holes={draft.door2} onChange={l => set({ door2: l })} xLabel="From side" yLabel={draft.door2From === 'bottom' ? 'From bottom' : 'From top'} hint={hint} onHint={setHint} seed={{ ...DOOR_SEED, x: 30, y: 45 }} />
+          </div>
+        </QbSection>
+      )}
+      {fold && (
+        <QbSection title="4 · Hinges" sub={LIFT_HINGE_LABEL[draft.hinge].toLowerCase()}>
+          <div className="flex flex-col gap-1.5" data-lift-hinge={draft.hinge}>
+            <Seg value={draft.hinge} data="lift-hinge" onPick={v => set({ hinge: v })} options={[
+              ['none', 'No hinges', 'This model needs no hinges: neither door gets hinge holes'],
+              ['set', 'From the hinge set', 'Hinges come from the hinge set, by how the door sits (the top door on the top panel, the lower door on the upper door)'],
+              ['own', 'Own holes', 'This model has its own hinges: enter their holes here — top hinge and centre hinge']]} />
+            {draft.hinge === 'own' && <>
+              <Seg value={which} data="lift-hinge-which" onPick={setWhich} options={[['top', 'Top hinge', 'Upper door ↔ top panel'], ['mid', 'Centre hinge', 'Lower door ↔ upper door']]} />
+              {which === 'top' ? <OwnHingeBlock kind="full" value={draft.topHinge} onChange={v => set({ topHinge: v })} /> : <OwnHingeBlock kind="fold" value={draft.midHinge} onChange={v => set({ midHinge: v })} />}
+            </>}
+          </div>
+        </QbSection>
+      )}
+      <QbSection title={`${fold ? 5 : 3} · How many`} sub={single ? `one up to ${draft.twoFrom} mm, then two` : 'one on each side'}>
+        <div className="flex flex-col gap-1.5" data-lift-count>
+          <Seg value={single ? 'one' : 'two'} data="lift-two" onPick={v => set({ twoFrom: v === 'one' ? 900 : 0 })} options={[['two', 'Always both sides', 'One mechanism on the left and one on the right, whatever the width'], ['one', 'One on narrow doors', 'A single mechanism up to a door width, two from there on']]} />
+          {single && (
+            <div className="grid grid-cols-2 gap-1">
+              <Cell label="Two from width" title="Doors at least this wide get a mechanism on both sides; narrower doors get one"><Mm value={draft.twoFrom} min={1} max={5000} w={44} onCommit={v => set({ twoFrom: Math.round(v) })} /></Cell>
+              <div className="yago-cell h-[28px] pl-2 pr-0.5 flex items-center gap-1.5" title="Which side the single mechanism sits on, seen from the front"><span className="yago-label flex-1 truncate">Single on</span>
+                <Seg value={draft.single} data="lift-single" onPick={v => set({ single: v })} options={[['left', 'Left'], ['right', 'Right']]} /></div>
+            </div>
+          )}
+          <div className="grid grid-cols-3 gap-1" title="The maker's limits — the door card warns outside them (0 = no limit)">
+            <Cell label="Cabinet from"><QbNum value={draft.minH} max={5000} w={40} onCommit={v => set({ minH: Math.round(v) })} /></Cell>
+            <Cell label="to height"><QbNum value={draft.maxH} max={5000} w={40} onCommit={v => set({ maxH: Math.round(v) })} /></Cell>
+            <Cell label="Max width"><QbNum value={draft.maxW} max={6000} w={40} onCommit={v => set({ maxW: Math.round(v) })} /></Cell>
+          </div>
+        </div>
+      </QbSection>
+    </div>
+  );
+}
+export function LiftsPanel() {
+  const { lifts, doorGroups } = useStoreFields('lifts', 'doorGroups');
+  const [draft, setDraft] = useState<Lift | null>(null), [picking, setPicking] = useState(false), [brand, setBrand] = useState<string>('all');
+  const save = async () => { if (!draft) return; await saveLift({ ...draft, name: draft.name.trim() || LIFT_KIND_LABEL[draft.kind] }); setDraft(null); setPicking(false); };
+  const brands = useMemo(() => { const has = new Set(lifts.map(l => l.brand ?? '')); return [...LIFT_BRANDS.filter(b => has.has(b)), ...[...has].filter(b => b && !LIFT_BRANDS.includes(b)).sort()]; }, [lifts]);
+  if (draft) return <LiftEditor draft={draft} setDraft={setDraft} onSave={() => void save()} onCancel={() => { setDraft(null); setPicking(false); }} />;
+  const ownN = lifts.filter(l => !l.brand).length, shown = brand === 'all' ? lifts : brand === 'own' ? lifts.filter(l => !l.brand) : lifts.filter(l => l.brand === brand);
+  const showKinds = picking || !lifts.length;
+  return (
+    <div className="px-1.5 pt-1.5 pb-2 flex flex-col gap-1.5" style={{ fontFamily: UI_FONT }} data-lifts>
+      {picking && <NavLevel tab="accessories" depth={1} label="New lift system — choose its type" onBack={() => setPicking(false)} />}
+      <QbSection title="Lift systems" sub={lifts.length ? String(lifts.length) : undefined}
+        trailing={lifts.length ? <CardAction compact icon={picking ? ArrowLeft : Plus} label={picking ? 'Back' : 'New'} title={picking ? 'Back to the list' : 'New lift system'} onClick={() => setPicking(x => !x)} /> : null}>
+        {showKinds ? <LiftKindCards value={null} onPick={k => setDraft(newLift(k))} /> : (
+          <div className="flex flex-col gap-1">
+            <div className="flex flex-wrap items-center gap-1 pb-0.5" data-lift-brands>
+              {([['all', `All ${lifts.length}`], ...(ownN ? [['own', `Own ${ownN}`]] : []), ...brands.map(b => [b, b])] as Array<[string, string]>).map(([k, label]) => (
+                <button key={k} type="button" aria-pressed={brand === k} data-lift-brand-chip={k} onClick={e => { stop(e); setBrand(k); }}
+                  className={`h-[24px] px-2 rounded-full text-[11px] font-semibold transition-colors ${brand === k ? 'bg-[#ffeddf] text-[#c2410c] ring-[1.5px] ring-[#ef8f50]' : 'bg-white text-stone-600 ring-1 ring-[#e0d9cf] hover:ring-[#c4bcb0]'}`}>{label}</button>
+              ))}
+            </div>
+            {LIFT_KINDS.map(kind => {
+              const rows = shown.filter(l => l.kind === kind); if (!rows.length) return null;
+              return (
+                <React.Fragment key={kind}>
+                  <div className="pt-1 px-0.5 flex items-baseline gap-1.5"><span className="text-[10px] font-semibold tracking-[0.08em] uppercase text-stone-500">{LIFT_KIND_LABEL[kind]}</span>
+                    <span className="text-[10px] text-stone-400">{kind === 'fold' ? 'bi-fold doors' : kind === 'stay' ? 'lift-up doors · with hinges' : 'lift-up doors · no hinges'}</span></div>
+                  {rows.map(l => {
+                    const used = liftUseCount(l.id, doorGroups), edit = () => setDraft(clone(l)), def = defaultLiftFor(liftDoorType(l.kind), { lifts })?.id === l.id;
+                    return (
+                      <div key={l.id} data-lift-row={l.id} className="yago-cell w-full min-w-0 h-[54px] pl-1.5 pr-1 flex items-center gap-2">
+                        <div className="shrink-0 rounded-[6px] bg-[#fbfaf7] ring-1 ring-[#efebe4]" style={{ width: 58, height: 44 }}><LiftArt kind={l.kind} /></div>
+                        <button type="button" onClick={edit} title="Edit this lift system" className="min-w-0 flex-1 flex flex-col items-start text-left">
+                          <span className="max-w-full truncate text-[12px] font-semibold text-stone-800">{l.name}</span>
+                          <span className={`max-w-full truncate ${MUTED}`}>{l.code ? `${l.code} · ` : ''}{liftSummary(l)}</span>
+                        </button>
+                        {used > 0 && <span className={`shrink-0 ${MUTED}`}>{used} door{used === 1 ? '' : 's'}</span>}
+                        <button type="button" data-lift-star={def ? 'on' : 'off'} title={def ? `Comes with every new ${kind === 'fold' ? 'bi-fold' : 'lift-up'} door` : `Make it the default for ${kind === 'fold' ? 'bi-fold' : 'lift-up'} doors`}
+                          onClick={e => { stop(e); if (!def) void setDefaultLift(l.id); }} className={ICON_BTN}><Star size={13} strokeWidth={1.9} fill={def ? '#ea580c' : 'none'} className={def ? 'text-[#ea580c]' : ''} /></button>
+                        <button type="button" title="Edit" onClick={edit} className={ICON_BTN}><Pencil size={12} strokeWidth={1.9} /></button>
+                        <button type="button" title="Duplicate" onClick={() => void duplicateLift(l.id)} className={ICON_BTN}><Copy size={12} strokeWidth={1.9} /></button>
+                        <button type="button" title="Delete" onClick={() => void deleteLift(l.id)} className={DEL_BTN}><Trash2 size={12} strokeWidth={1.9} /></button>
+                      </div>
+                    );
+                  })}
+                </React.Fragment>
+              );
+            })}
+          </div>
+        )}
+      </QbSection>
+    </div>
+  );
+}
+
+/* ───────── KAPAK KARTI: kalkar şeridi + sağdan açılan panel ───────── */
+const liftTag = (fit: Pick<LiftFit, 'label'> | null, d: Pick<LiftDoor, 'num'>) => (fit?.label ? `${fit.label}.${d.num}` : `Door ${d.num}`);
+/** ÖNDEN BAKIŞ: kapak(lar) + iki yanda yan panel; mekanizmanın durduğu yan turuncu, boş yan kesikli (tık = tek mekanizmayı o yana al). Kapaktaki
+ *  delikler nokta olarak görünür. */
+function LiftBoard({ d, onSide }: { d: LiftDoor; onSide: (s: 'left' | 'right') => void }) {
+  const W = 300, pad = 34, k = Math.min((W - pad * 2) / Math.max(1, d.width), 210 / Math.max(1, d.height)), dw = d.width * k, dh = d.height * k, H = dh + 30, x0 = (W - dw) / 2, y0 = 14;
+  const lo = Math.min(...d.boxes.map(b => b.min[d.ea])), hi = Math.max(...d.boxes.map(b => b.max[d.ea])), top = Math.max(...d.boxes.map(b => b.max[d.wa]));
+  const SX = (c: number) => x0 + (d.leftSign < 0 ? c - lo : hi - c) * k, SY = (c: number) => y0 + (top - c) * k;
+  const active = new Set(d.spots.filter(s => s.ok).map(s => s.end)), single = d.count === 1;
+  return (
+    <svg viewBox={`0 0 ${W} ${H}`} className="w-full" style={{ fontFamily: UI_FONT, maxWidth: 360 }} data-lift-board={d.key}>
+      {d.boxes.map((b, i) => {
+        const xa = SX(b.min[d.ea]), xb = SX(b.max[d.ea]);
+        return <rect key={i} x={Math.min(xa, xb)} y={SY(b.max[d.wa])} width={Math.abs(xb - xa)} height={(b.max[d.wa] - b.min[d.wa]) * k} fill={HC.door} stroke={HC.line} strokeWidth={1.1} />;
+      })}
+      {d.type === 'fold' && d.boxes.length > 1 && <text x={W / 2} y={SY(d.boxes[0].min[d.wa]) - 5} textAnchor="middle" fontSize={9} fontWeight={600} fill={HC.mute} letterSpacing="0.08em">UPPER</text>}
+      {d.type === 'fold' && d.boxes.length > 1 && <text x={W / 2} y={SY(d.boxes[1].min[d.wa]) - 5} textAnchor="middle" fontSize={9} fontWeight={600} fill={HC.mute} letterSpacing="0.08em">LOWER</text>}
+      {(['left', 'right'] as const).map(end => {
+        const on = active.has(end), x = end === 'left' ? x0 - 20 : x0 + dw + 4, can = single && !on && !d.off;
+        return (
+          <g key={end} data-lift-end={end} data-on={on ? '' : undefined} onClick={e => { stop(e); if (can) onSide(end); }} style={{ cursor: can ? 'pointer' : 'default' }}>
+            <rect x={x} y={y0} width={16} height={dh} fill={HC.host} stroke={HC.line} strokeWidth={1} />
+            <rect x={x - 3} y={y0 + 6} width={22} height={Math.min(46, dh * 0.4)} rx={4} fill={on ? HC.soft : '#fff'} fillOpacity={on ? 1 : 0.9} stroke={on ? '#c2410c' : HC.mute} strokeWidth={1.2} strokeDasharray={on ? undefined : '3 2.5'} />
+            <text x={x + 8} y={y0 + dh + 12} textAnchor="middle" fontSize={9.5} fontWeight={700} fill={on ? '#c2410c' : HC.mute}>{end === 'left' ? 'L' : 'R'}</text>
+          </g>
+        );
+      })}
+      {d.spots.flatMap(s => s.door.map(h => <circle key={h.id} cx={SX(h.center[d.ea])} cy={SY(h.center[d.wa])} r={Math.max(2.2, (h.d / 2) * k)} fill={h.ok ? HC.hole : '#dc2626'} />))}
+    </svg>
+  );
+}
+function LiftPanel({ fit, open }: { fit: LiftFit; open: boolean }) {
+  const { doorGroups, lifts } = useStoreFields('doorGroups', 'lifts');
+  useStoreFields('shapes');
+  const box = useSidebarBox(), [inn, setInn] = useState(false);
+  useEffect(() => { const r = requestAnimationFrame(() => setInn(true)); return () => cancelAnimationFrame(r); }, []);
+  const st = useAppStore.getState(), g = doorGroups.find(x => x.id === fit.groupId), doors = g ? groupLifts(g, st) : [], cur = doors.find(d => d.key === fit.pick) ?? doors[0] ?? null;
+  const L0 = box ?? { left: 0, top: 0, height: 600, headH: 40, vw: 1200 }, coverAll = !!box && L0.vw - L0.left < 300, phone = useChrome().phone;
+  const L = coverAll && phone ? { ...L0, top: 0, height: L0.top + L0.height } : L0, PW = 470;
+  const W = coverAll ? L.vw : Math.max(220, PW > L.vw - L.left - 120 ? L.vw - L.left : PW), out = !(open && inn && !!box && L.left > 40);
+  const totals = liftTotals(doors), pool = cur ? lifts.filter(l => liftDoorType(l.kind) === cur.type) : [], def = cur ? defaultLiftFor(cur.type, { lifts }) : null, lift = cur?.lift ?? null;
+  const kindTxt = (l: Lift) => (l.kind === 'fold' ? '' : l.kind === 'stay' ? ' · with hinges' : ' · no hinges');
+  return (
+    <div className="fixed z-[41] overflow-hidden pointer-events-none" style={{ left: coverAll ? 0 : L.left, top: L.top, width: W, height: L.height }} data-lift-panel={open ? 'open' : 'closing'}>
+      <div className="bone-skin absolute inset-0 flex flex-col" onClick={stop}
+        style={{ fontFamily: UI_FONT, background: '#f8f6f2', boxShadow: '14px 0 32px -20px rgba(40,30,20,0.4)', borderRight: '1px solid #e4dfd7',
+          pointerEvents: out ? 'none' : 'auto', transform: out ? 'translateX(-102%)' : 'translateX(0)', transition: `transform ${PANEL_MS}ms cubic-bezier(.2,.8,.2,1)` }}>
+        <div className="shrink-0 flex items-center gap-2 pl-3 pr-1.5 border-b border-[#e4dfd7] bg-[#fcfbf9]" style={{ height: L.headH }}>
+          <span className="shrink-0 text-[13px] font-semibold text-stone-900">Lift systems</span>
+          {totals.n > 0 && <span className="min-w-0 truncate text-[11px] text-stone-500 tabular-nums" data-lift-total>{totals.n} mechanism{totals.n === 1 ? '' : 's'} on {totals.doors} door{totals.doors === 1 ? '' : 's'}</span>}
+          <div className="flex-1 min-w-0" />
+          <button type="button" data-lift-close title="Close (Esc)" onClick={e => { stop(e); st.setLiftFit(null); }}
+            className="shrink-0 w-[32px] h-[32px] rounded-[8px] flex items-center justify-center text-stone-500 hover:text-stone-900 hover:bg-[#efebe4]"><X size={16} strokeWidth={2.2} /></button>
+        </div>
+        <div className="min-h-0 flex-1 overflow-y-auto custom-scrollbar p-2.5 flex flex-col gap-2.5">
+          {!cur ? <div className="rounded-[10px] ring-1 ring-[#e3ddd4] bg-[#faf8f5] p-4 text-center text-[12px] text-stone-500">No lift-up or bi-fold door on this card</div> : (
+            <div className="rounded-[10px] bg-white ring-1 ring-[#e3ddd4] p-2 flex flex-col gap-2" data-lift-door-block>
+              {doors.length > 1 && (
+                <div className="flex items-center gap-1 overflow-x-auto custom-scrollbar py-[2px] px-[1px]">
+                  {doors.map(d => {
+                    const on = d.key === cur.key, bad = !d.off && (!!d.error || d.notes.length > 0);
+                    return (
+                      <button key={d.key} type="button" data-lift-tab={d.key} aria-pressed={on} onClick={e => { stop(e); st.setLiftFit({ ...fit, pick: d.key }); }}
+                        className={`shrink-0 h-[26px] px-2 rounded-full flex items-center gap-1 text-[11.5px] font-semibold tabular-nums transition-colors ${on ? 'bg-[#ea580c] text-white' : 'bg-white text-stone-600 ring-1 ring-[#ddd6cc] hover:text-stone-900 hover:ring-[#c4bcb0]'}`}>
+                        {liftTag(fit, d)}{d.custom && <span className={`w-[5px] h-[5px] rounded-full ${on ? 'bg-white' : 'bg-[#ea580c]'}`} />}{bad && <span className={on ? 'text-white' : 'text-red-600'}>!</span>}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+              <div className="flex items-center gap-2">
+                <div className="shrink-0 rounded-[6px] bg-[#fbfaf7] ring-1 ring-[#efebe4]" style={{ width: 62, height: 46 }}><LiftArt kind={lift?.kind ?? (cur.type === 'fold' ? 'fold' : 'stay')} /></div>
+                <div className="min-w-0 flex-1">
+                  <div className="truncate text-[12.5px] font-semibold text-stone-900">{liftTag(fit, cur)} · {DOOR_TYPE_LABEL[cur.type]}</div>
+                  <div className="truncate text-[10.5px] text-stone-500 tabular-nums">{fmt1(cur.width)} × {fmt1(cur.height)} mm · cabinet {fmt1(cur.cabinetH)} high</div>
+                </div>
+                <span className="shrink-0 text-[10.5px] text-stone-500">lift</span>
+                <QbSwitch on={!cur.off} onToggle={() => setDoorLiftOff(cur, !cur.off)} title={cur.off ? 'Put a lift system on this door' : 'No lift system on this door'} />
+              </div>
+              {!cur.off && <>
+                <div>
+                  <div className={`${PANEL_LABEL} pb-0.5`}>System</div>
+                  <Choice value={cur.spec?.liftId && pool.some(l => l.id === cur.spec!.liftId) ? cur.spec.liftId : ''} data="lift" onChange={v => setDoorLiftModel(cur, v || null)}
+                    options={[['', def ? `★ Default — ${def.name}${kindTxt(def)}` : 'Default — none yet'], ...pool.filter(l => l.id !== def?.id).map(l => [l.id, `${l.name}${kindTxt(l)}`] as [string, string])]}
+                    title="The lift system on this door. The starred one comes by itself; systems are made under Accessories › Lift systems." />
+                </div>
+                {lift && <>
+                  <div className="rounded-[8px] bg-[#fbfaf7] ring-1 ring-[#efebe4] p-1.5 flex justify-center"><LiftBoard d={cur} onSide={s => setDoorLiftSide(cur, s)} /></div>
+                  <div className="flex flex-wrap items-center gap-1.5" data-lift-howmany>
+                    <span className={`${PANEL_LABEL} flex-1`}>How many</span>
+                    <Seg value={cur.spec?.count == null ? 'auto' : String(cur.spec.count) as 'auto' | '1' | '2'} data="door-lift-count" onPick={v => setDoorLiftCount(cur, v === 'auto' ? null : Number(v) as 1 | 2)}
+                      options={[['auto', `Auto · ${cur.autoCount}`, lift.twoFrom > 0 ? `From the system: one up to ${lift.twoFrom} mm wide, then two` : 'From the system: one on each side'], ['1', 'One'], ['2', 'Two']]} />
+                    {cur.count === 1 && <Seg value={cur.side} data="door-lift-side" onPick={v => setDoorLiftSide(cur, v)} options={[['left', 'Left', 'Seen from the front'], ['right', 'Right', 'Seen from the front']]} />}
+                  </div>
+                  <div className="flex flex-col gap-0.5" data-lift-hinges={cur.hingeMode}>
+                    <span className={PANEL_LABEL}>Hinges</span>
+                    {lift.kind === 'fold' ? (
+                      <Choice value={(cur.spec?.hinge ?? '') as '' | LiftHingeMode} data="lift-hinge" onChange={v => setDoorLiftHinge(cur, (v || null) as LiftHingeMode | null)}
+                        options={[['', `From the system — ${LIFT_HINGE_LABEL[lift.hinge].toLowerCase()}`], ['none', 'No hinges on this door'], ['set', 'From the hinge set'], ['own', "The system's own holes"]]}
+                        title="Some bi-fold lifts need no hinges; others use the hinge set or bring their own hinges" />
+                    ) : <div className="text-[11.5px] text-stone-600">{lift.kind === 'stay' ? 'from the hinge set, by how the door sits' : 'none — the mechanism carries the door'}</div>}
+                  </div>
+                  <div className="rounded-[8px] bg-[#fbfaf7] ring-1 ring-[#efebe4] p-1.5 flex flex-col gap-1">
+                    <span className={PANEL_LABEL}>Side panel holes · {lift.body.length}</span>
+                    <HolePlot data="panel-body" holes={lift.body} yAdd={lift.yK * cur.cabinetH} xLabel="FRONT EDGE" yLabel="UNDER THE TOP PANEL" hint={null} />
+                  </div>
+                </>}
+                {cur.custom && (
+                  <button type="button" data-lift-reset onClick={e => { stop(e); resetDoorLift(cur); }} title="Drop what was changed by hand on this door — system, count, side and hinges come from the default again"
+                    className="self-start h-[26px] px-2 rounded-[7px] flex items-center gap-1.5 text-[11.5px] font-semibold text-[#9a3412] bg-[#fff4ec] ring-1 ring-orange-200 hover:ring-orange-300"><RotateCcw size={12} strokeWidth={2.2} />Back to the default</button>
+                )}
+              </>}
+              {!cur.off && (cur.error || cur.notes.length > 0) && (
+                <div className="flex flex-col gap-0.5" data-lift-notes>
+                  {cur.error && <div className="text-[11px] leading-[15px] text-red-700" data-lift-error>{cur.error}</div>}
+                  {!cur.error && cur.notes.map(n => <div key={n} className="text-[11px] leading-[15px] text-[#92400e]" data-lift-note-line>{n}</div>)}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+/** Kapak kartının KALKAR şeridi (kalkar / katlanır kapak varsa): mekanizma · adet · uyarı + "Details" — kartın sağından kalkar panelini açar. */
+function LiftDoorBar({ group, label }: { group: DoorGroup; label?: string }) {
+  const { liftFit } = useStoreFields('liftFit');
+  useStoreFields('shapes', 'lifts', 'doorGroups');
+  const fit = liftFit?.groupId === group.id ? liftFit : null;
+  useEscapeOwner('lift-fit', !!fit);
+  useEffect(() => () => { const st = useAppStore.getState(); if (st.liftFit?.groupId === group.id) st.setLiftFit(null); }, [group.id]);
+  const [held, setHeld] = useState<LiftFit | null>(fit);
+  useEffect(() => { if (fit) { setHeld(fit); return; } const t = window.setTimeout(() => setHeld(null), PANEL_MS); return () => window.clearTimeout(t); }, [fit]);
+  const shown = fit ?? held, doors = groupLifts(group), totals = liftTotals(doors);
+  if (!doors.length) return null;
+  const names = [...new Set(doors.filter(d => !d.off && d.lift).map(d => d.lift!.name))], custom = doors.filter(d => d.custom).length;
+  return (
+    <>
+      <div className={`mb-1.5 h-[34px] rounded-[9px] pl-2 pr-1 flex items-center gap-2 transition-shadow ${fit ? 'bg-[#fff7f0] ring-[1.5px] ring-[#ea580c]' : 'bg-white ring-1 ring-[#e3ddd4]'}`} data-lift-bar={group.id}>
+        <Icon name="lift" size={16} className="shrink-0 text-stone-600" />
+        <span className="yago-section shrink-0">Lift</span>
+        <span className="min-w-0 flex-1 truncate text-[11.5px] text-stone-700 tabular-nums" data-lift-bar-text title={names.join(' · ')}>
+          {!names.length ? <span className="text-stone-400">{doors.every(d => d.off) ? 'none on these doors' : 'no lift system yet'}</span>
+            : <>{names[0]}{names.length > 1 ? ` + ${names.length - 1}` : ''} · {totals.n} mechanism{totals.n === 1 ? '' : 's'}{custom > 0 && <span className="text-[#c2410c]"> · {custom} by hand</span>}</>}
+        </span>
+        {totals.bad > 0 && <span className="shrink-0 h-[20px] px-1.5 rounded-full bg-red-50 text-red-700 text-[10.5px] font-semibold flex items-center" title="Open Details to see what does not fit" data-lift-bar-bad>! {totals.bad}</span>}
+        <button type="button" data-lift-open aria-pressed={!!fit} onClick={e => { stop(e); if (fit) useAppStore.getState().setLiftFit(null); else openLiftPanel(group, label); }}
+          title={fit ? 'Close the lift panel' : 'Open the lift panel beside this card: system, how many, which side, hinges'}
+          className={`shrink-0 h-[26px] pl-2.5 pr-1.5 rounded-[7px] flex items-center gap-0.5 text-[11.5px] font-semibold transition-colors ${fit ? 'bg-[#ea580c] text-white' : 'bg-[#6b6258] text-white hover:bg-[#5c544b]'}`}>
+          {fit ? 'Close' : 'Details'}<ChevronRight size={13} strokeWidth={2.4} className={fit ? 'rotate-180' : ''} />
+        </button>
+      </div>
+      {shown && createPortal(<LiftPanel fit={shown} open={!!fit} />, document.body)}
     </>
   );
 }

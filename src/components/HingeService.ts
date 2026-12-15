@@ -9,17 +9,19 @@
    5) KAPAK ÖZELİNDE ayar (DoorGroup.hingeSetId / hinges): set · tür · menteşe · adet · dizilim · frenli — kapak kartının yanındaki panelden.
    DİZİLİM iki kiptir (sette boy aralığı başına, kapakta kapak başına): EŞİT + menteşe başına sapma · ARALIKLAR (raf boşlukları gibi açık / pinli /
    kilitli; boy değişince kilitli sabit kalır, öbürleri katsayıyla büyür).
-   Kısıt: kutuları eksen-hizalı okur; açılı (dönmüş) kapakta menteşe yerleştirilmez (uyarı verir). */
+   Kısıt: kutuları eksen-hizalı okur; açılı (dönmüş) kapakta menteşe yerleştirilmez (uyarı verir).
+   7) KALKAR KAPAK MEKANİZMALARI (dosyanın sonunda): katlanarak kalkar · piston / makas · tek kalkar — kütüphane, çözüm, delikler; kalkar /
+      katlanır kapağın MENTEŞESİNİ mekanizma yönetir (`liftHingeRule`: yok · setten · mekanizmanın kendi delik ölçüleri). */
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import {
-  type CavityBox, type DoorGroup, type DoorHingeSpec, type DoorType, type GapSpec, type Hinge, type HingeKind, type HingeLayoutMode, type HingePlate, type HingeRange, type HingeSet,
-  type HingeSpot, childPanelsOf, panelOfVf, requestRebuild, shapeById, useAppStore,
+  type CavityBox, type DoorGroup, type DoorHingeSpec, type DoorLiftSpec, type DoorType, type GapSpec, type Hinge, type HingeHoles, type HingeKind, type HingeLayoutMode, type HingePlate,
+  type HingeRange, type HingeSet, type HingeSpot, type Lift, type LiftHingeMode, type LiftHole, type LiftKind, type LiftRef, childPanelsOf, panelOfVf, requestRebuild, shapeById, useAppStore,
 } from '../store';
 import { type Vec3, genId, round1 } from './Geometry';
 import { applyGapEditProportional, cycleGapMode, panelLocalBox, planeAxes, rescaleGaps } from './PanelGroupService';
 import { doorLeafMembers, doorLeaves, isDoorPanel } from './DoorService';
-import { HINGES_ID, HINGE_SETS_ID, type HoleCutter, holeCutterOf, libraryPut } from './AccessoryService';
+import { HINGES_ID, HINGE_SETS_ID, LIFTS_ID, type HoleCutter, holeCutterOf, libraryPut } from './AccessoryService';
 
 type St = ReturnType<typeof useAppStore.getState>;
 type Ax = 0 | 1 | 2;
@@ -480,6 +482,7 @@ export interface HingeDoor {
   /** kenar düşey mi (üst / alt değil sol / sağ menteşe) */ upright: boolean;
   set: HingeSet | null; /** kapak grubunda menteşe kapalı ya da bu kapakta kapalı */ off: boolean; spec: DoorHingeSpec | undefined; custom: boolean;
   autoKind: HingeKind | null; kind: HingeKind; hinge: Hinge | null; mount: HingeMount | null; layout: HingeDoorLayout;
+  /** kalkar / katlanır kapakta menteşeyi MEKANİZMA yönetiyorsa: none = menteşe yok · own = mekanizmanın kendi delik ölçüleri (yoksa null) */ byLift: LiftHingeMode | null;
   /** `notes` = sorunlar (yerleşmeyen / çakışan menteşe) · `infos` = bilgi (kendiliğinden kaydırılan menteşe) */
   items: HingeItem[]; notes: string[]; infos: string[]; error: string | null;
 }
@@ -490,7 +493,7 @@ interface Host { vfId: string; box: CavityBox; thin: Ax; door: boolean }
 let _memo: { key: unknown[]; map: Map<string, HingeDoor[]> } | null = null;
 /** Gövdenin menteşeli kapaklarının çözümü (üye sırasıyla). Depo dizileri değişmedikçe aynı sonuç döner (delik kesicileri panel başına sorar). */
 export function bodyHinges(shapeId: string, st: St = useAppStore.getState()): HingeDoor[] {
-  const key = [st.shapes, st.doorGroups, st.hinges, st.hingeSets];
+  const key = [st.shapes, st.doorGroups, st.hinges, st.hingeSets, st.lifts];
   if (!_memo || _memo.key.some((x, i) => x !== key[i])) _memo = { key, map: new Map() };
   let out = _memo.map.get(shapeId);
   if (!out) { out = solveBody(shapeId, st); _memo.map.set(shapeId, out); }
@@ -582,14 +585,14 @@ function findMount(d: DoorGeo, hosts: Host[], want: HingeKind | null, sibling: s
   return b ? { mount: b, kind: want ?? 'blind' } : null;
 }
 function solveDoor(d: DoorGeo, g: DoorGroup, set: HingeSet | null, hosts: Host[], sibling: string | undefined, st: St): HingeDoor {
-  const spec = g.hinges?.[d.key], off = g.hingeSetId === null || !!spec?.off;
+  const spec = g.hinges?.[d.key], rule = liftHingeRule(g, d, st), off = g.hingeSetId === null || !!spec?.off || rule?.mode === 'none';
   const custom = !!spec && (spec.kind != null || spec.hingeId != null || spec.count != null || !!spec.pos?.some(Boolean) || spec.soft != null || !!spec.off || spec.mode != null);
   const auto = findMount(d, hosts, null, sibling), found = spec?.kind ? findMount(d, hosts, spec.kind, sibling) : auto;
   const kind: HingeKind = spec?.kind ?? auto?.kind ?? 'full', mount = found?.mount ?? null;
   const bottom = set?.bottom ?? 100, top = set?.top ?? 100;
-  const base = { ...d, set, off, spec, custom, autoKind: auto?.kind ?? null, kind, mount };
+  const base = { ...d, set, off, spec, custom, autoKind: auto?.kind ?? null, kind, mount, byLift: rule && rule.mode !== 'set' ? rule.mode : null };
   if (off) return { ...base, hinge: null, items: [], notes: [], infos: [], error: null, layout: { mode: 'even', gaps: [], bottom, top, own: false } };
-  const hinge = (spec?.hingeId ? st.hinges.find(h => h.id === spec.hingeId) : undefined) ?? (set?.byKind[kind] ? st.hinges.find(h => h.id === set.byKind[kind]) : undefined) ?? null;
+  const hinge = rule?.hinge ?? (spec?.hingeId ? st.hinges.find(h => h.id === spec.hingeId) : undefined) ?? (set?.byKind[kind] ? st.hinges.find(h => h.id === set.byKind[kind]) : undefined) ?? null;
   const range = set ? hingeRangeFor(set, d.length) : null, count = Math.max(1, Math.min(HINGE_MAX, Math.round(spec?.count ?? range?.count ?? 2)));
   // Dizilim: kapağın kendi dizilimi (`spec.mode`) · yoksa boy aralığınınki (adet aynıysa) · yoksa düz eşit.
   const own = spec?.mode != null, plan = hingeLayoutSpots(d.length, count, bottom, top, own ? spec : range && range.count === count ? range : null, spec?.pos);
@@ -597,8 +600,8 @@ function solveDoor(d: DoorGeo, g: DoorGroup, set: HingeSet | null, hosts: Host[]
   const softOf = (i: number) => spec?.soft?.[i] ?? range?.soft[i] ?? softDefault(count)[i];
   let error: string | null = null;
   if (d.thickness > g.thickness + 3) error = 'This door is turned (angled) — hinges on turned doors are not placed yet';
-  else if (!set) error = 'No hinge set yet — add one under Accessories › Hinge sets';
-  else if (!hinge) error = `The set "${set.name}" has no hinge for ${HINGE_KIND_LABEL[kind].toLowerCase()} doors`;
+  else if (!set && !rule?.hinge) error = 'No hinge set yet — add one under Accessories › Hinge sets';
+  else if (!hinge) error = `The set "${set?.name ?? ''}" has no hinge for ${HINGE_KIND_LABEL[kind].toLowerCase()} doors`;
   else if (!mount) error = spec?.kind ? `Nothing to mount a ${HINGE_KIND_LABEL[kind].toLowerCase()} hinge on at the hinge side` : 'No panel at the hinge side to carry the hinges';
   /* YER DENETİMİ — 0 uygun · 1 arkasında bağlanacak parça yok (parça o yüksekliğe uzanmıyor) · 2 taban delikleri parçanın dışına düşüyor (parça
      yeterince derin değil) · 3 taban bir rafa / panele denk geliyor.
@@ -704,6 +707,11 @@ function holeSig(shapeId: string, st: St): string {
     if (d.off || d.error || !d.hinge || !d.mount) continue;
     for (const it of d.items) { const hs = hingeHolesAt(d, it); for (const x of [...hs.door, ...hs.body]) parts.push(`${x.center.map(round1).join(',')}/${x.d}/${x.depth}`); }
   }
+  // + kalkar mekanizmalarının delikleri (aynı yenileme yolu)
+  for (const d of bodyLifts(shapeId, st)) {
+    if (d.off || d.error) continue;
+    for (const sp of d.spots) for (const x of [...sp.body, ...sp.door]) if (x.ok) parts.push(`L${x.center.map(round1).join(',')}/${x.d}/${x.depth}`);
+  }
   return parts.join(';');
 }
 /* YENİLEME: menteşeyi etkileyen bir şey değişince (kapak ağacı / tipi, kapak özelinde ayar, kütüphanedeki menteşe ya da set) delikleri değişen
@@ -726,7 +734,7 @@ function refreshHingeHoles(): void {
   }
 }
 useAppStore.subscribe((st, prev) => {
-  if (_queued || (st.doorGroups === prev.doorGroups && st.hinges === prev.hinges && st.hingeSets === prev.hingeSets)) return;
+  if (_queued || (st.doorGroups === prev.doorGroups && st.hinges === prev.hinges && st.hingeSets === prev.hingeSets && st.lifts === prev.lifts)) return;
   _queued = true;
   setTimeout(refreshHingeHoles, 260);
 });
@@ -1021,4 +1029,387 @@ export function hingeRep(h: Pick<Hinge, 'kind' | 'cupEdge'>, soft = false, T = 1
   const ov = h.kind === 'half' ? 7.5 : h.kind === 'inset' ? -1.5 : 16.5, xf = ce - ov, inset = h.kind === 'inset', z0 = inset ? -T : 1.5;
   // Yarım binide dikmenin öbür yarısını komşu kapak örter (resimde soluk çizilir — HingeArt).
   return { ctx: { mode: 'side', F: [xf, inset ? 0 : z0], d: [0, 1], n: [-1, 0], soft }, door, host: rect(xf, xf + t, z0, z0 + D), hostIsDoor: false, ref: [xf, inset ? 0 : z0], T, t };
+}
+
+// ═════════════════════════════════════════ 7. KALKAR KAPAK MEKANİZMALARI ═════════════════════════════════════════
+/* Menteşeyle aynı düzen: KÜTÜPHANE (Accessories › Lift systems) → ÇÖZÜM (`bodyLifts`) → DELİKLER (`liftHoleCuttersFor`) → kapak kartının
+   yanındaki panel (Hinges.tsx). Kalkar (`up`) ve katlanır (`fold`) kapak yerleşir yerleşmez o tipin VARSAYILAN mekanizmasıyla gelir.
+     fold — katlanarak kalkar: gövde delikleri iki yan panelde, kol ALT kapağa bağlanır (üst kapağa da delik girilebilir). Menteşe SORULUR:
+            yok · setten · mekanizmanın kendi delik ölçüleriyle (üst menteşe + iki kapak arası ara menteşe).
+     stay — piston / makas: kapağı menteşe taşır; menteşe bini durumuna göre SETTEN kendiliğinden gelir (sorulmaz).
+     lift — tek kalkar: mekanizma menteşe görevi görür; menteşe atılmaz, hiçbir yerde sorulmaz.
+   KAÇ MEKANİZMA: kapak genişliği `twoFrom`dan itibaren iki yanda; altında tek — `single` yanında (önden bakışa göre sol / sağ).
+   Yan panel: kapağın ucunda, arkasında duran DİK parça (yan / dikme). Üst başvuru: üst panelin ALTI (yoksa kapağın üst kenarı). */
+export const LIFT_KINDS: LiftKind[] = ['fold', 'stay', 'lift'];
+export const LIFT_KIND_LABEL: Record<LiftKind, string> = { fold: 'Bi-fold lift', stay: 'Piston / scissor stay', lift: 'Lift mechanism' };
+export const LIFT_KIND_SUB: Record<LiftKind, string> = {
+  fold: 'a two-part front folds up — the arm holds the lower door',
+  stay: 'one door on hinges, held open by a gas piston or a scissor stay',
+  lift: 'one door carried by the mechanism itself — no hinges',
+};
+export const LIFT_HINGE_LABEL: Record<LiftHingeMode, string> = { none: 'No hinges', set: 'From the hinge set', own: 'Own holes' };
+/** Mekanizma tipi hangi KAPAK tipine gider: katlanır → `fold`, piston / makas ve tek kalkar → `up`. */
+export const liftDoorType = (k: LiftKind): 'fold' | 'up' => (k === 'fold' ? 'fold' : 'up');
+export const LIFT_HOLE_MAX = 12;
+const lh = (x: number, y: number, d = 5, depth = 12): LiftHole => ({ id: genId('lh'), x, y, d, depth });
+type LiftNums = Omit<Lift, 'id' | 'name' | 'kind' | 'createdAt' | 'updatedAt' | 'layerId' | 'brand' | 'code' | 'note' | 'isDefault' | 'topHinge' | 'midHinge'>;
+const holesOf = ({ cupEdge, cupD, cupDepth, screwOff, screwGap, screwD, screwDepth, plate, bodyFront, bodyGap, bodyD, bodyDepth }: HingeHoles): HingeHoles =>
+  ({ cupEdge, cupD, cupDepth, screwOff, screwGap, screwD, screwDepth, plate, bodyFront, bodyGap, bodyD, bodyDepth });
+/* Varsayılanlar (temsili; her biri düzenleyicide değişir): gövde delikleri Euro vida Ø5 × 12, ön kenardan 37 (32 sistemi); kapak delikleri
+   sunta vidası kılavuzu Ø3 × 10, kabinin iç köşesinden ölçülür. Katlanırda yükseklik Blum HF kuralıyla: kabin yüksekliği × 0.3 − 57. */
+export const LIFT_DEFAULTS: Record<LiftKind, () => LiftNums> = {
+  fold: () => ({ body: [lh(37, -57), lh(37, -25), lh(69, -57), lh(69, -25)], yK: 0.3, door: [], door2: [lh(30, 45, 3, 10), lh(30, 77, 3, 10)], xRef: 'cabinet', yRef: 'cabinet', door2From: 'top',
+    hinge: 'set', twoFrom: 0, single: 'left', minH: 480, maxH: 1040, maxW: 1800, size: [190, 150, 26] }),
+  stay: () => ({ body: [lh(37, 137), lh(69, 137)], yK: 0, door: [lh(15.5, 126, 3, 10), lh(15.5, 158, 3, 10)], door2: [], xRef: 'cabinet', yRef: 'cabinet', door2From: 'top',
+    hinge: 'set', twoFrom: 900, single: 'left', minH: 240, maxH: 600, maxW: 1200, size: [64, 30, 14] }),
+  lift: () => ({ body: [lh(37, 44, 5, 11.5), lh(37, 76, 5, 11.5), lh(101, 44, 5, 11.5), lh(101, 76, 5, 11.5)], yK: 0, door: [lh(20, 60, 3, 10), lh(20, 92, 3, 10), lh(52, 60, 3, 10), lh(52, 92, 3, 10)], door2: [],
+    xRef: 'cabinet', yRef: 'cabinet', door2From: 'top', hinge: 'none', twoFrom: 0, single: 'left', minH: 210, maxH: 600, maxW: 1800, size: [165, 130, 28] }),
+};
+const normHoles = (raw: unknown, d: LiftHole[]): LiftHole[] => (Array.isArray(raw) ? (raw as Array<Partial<LiftHole>>) : d).slice(0, LIFT_HOLE_MAX).map(h => ({
+  id: h?.id || genId('lh'), x: round1(num(h?.x, 37, -200, 2000)), y: round1(num(h?.y, 50, -2000, 3000)), d: round1(num(h?.d, 5, 0.5, 60)), depth: round1(num(h?.depth, 12, 0.5, 60)),
+}));
+const normHingeHoles = (raw: Partial<HingeHoles> | undefined, kind: HingeKind): HingeHoles => holesOf(normalizeHinge({ id: 'x', kind, ...HINGE_DEFAULTS[kind], ...(raw ?? {}) }));
+export function normalizeLift(raw: Partial<Lift> & { id: string }): Lift {
+  const kind: LiftKind = LIFT_KINDS.includes(raw.kind as LiftKind) ? (raw.kind as LiftKind) : 'stay', d = LIFT_DEFAULTS[kind]();
+  const ref = (v: unknown, dv: LiftRef): LiftRef => (v === 'door' || v === 'cabinet' ? v : dv), sz = Array.isArray(raw.size) ? raw.size : d.size;
+  return {
+    id: raw.id, name: String(raw.name ?? '').trim() || LIFT_KIND_LABEL[kind], kind, layerId: raw.layerId ?? null, createdAt: raw.createdAt ?? Date.now(), updatedAt: raw.updatedAt, isDefault: !!raw.isDefault,
+    ...txt('brand', raw.brand), ...txt('code', raw.code), ...txt('note', raw.note),
+    body: normHoles(raw.body, d.body), yK: num(raw.yK, d.yK, 0, 1), door: normHoles(raw.door, d.door), door2: kind === 'fold' ? normHoles(raw.door2, d.door2) : [],
+    xRef: ref(raw.xRef, d.xRef), yRef: ref(raw.yRef, d.yRef), door2From: raw.door2From === 'bottom' ? 'bottom' : 'top',
+    // Menteşe: tek kalkarda yok, piston / makasta hep setten (bini durumuna göre); yalnız katlanırda seçilir.
+    hinge: kind === 'lift' ? 'none' : kind === 'stay' ? 'set' : raw.hinge === 'none' || raw.hinge === 'own' ? raw.hinge : 'set',
+    topHinge: normHingeHoles(raw.topHinge, 'full'), midHinge: normHingeHoles(raw.midHinge, 'fold'),
+    twoFrom: Math.round(num(raw.twoFrom, d.twoFrom, 0, 5000)), single: raw.single === 'right' ? 'right' : 'left',
+    minH: Math.round(num(raw.minH, d.minH, 0, 5000)), maxH: Math.round(num(raw.maxH, d.maxH, 0, 5000)), maxW: Math.round(num(raw.maxW, d.maxW, 0, 6000)),
+    size: [num(sz[0], d.size[0], 10, 600), num(sz[1], d.size[1], 10, 600), num(sz[2], d.size[2], 4, 120)],
+  };
+}
+export function nextLiftName(kind: LiftKind, list = useAppStore.getState().lifts): string {
+  const base = LIFT_KIND_LABEL[kind], used = new Set(list.map(l => l.name));
+  if (!used.has(base)) return base;
+  for (let i = 2; ; i++) if (!used.has(`${base} ${i}`)) return `${base} ${i}`;
+}
+export const newLift = (kind: LiftKind): Lift => normalizeLift({ id: genId('lift'), kind, name: nextLiftName(kind), ...LIFT_DEFAULTS[kind](), createdAt: Date.now() });
+/** Tipi değiştirilen taslak: o tipin tipik delikleri gelir. */
+export const liftWithKind = (l: Lift, kind: LiftKind): Lift => normalizeLift({ ...l, ...LIFT_DEFAULTS[kind](), kind, isDefault: false, name: l.name === LIFT_KIND_LABEL[l.kind] ? nextLiftName(kind) : l.name });
+export const liftSummary = (l: Lift): string => {
+  const doorN = l.door.length + l.door2.length, hinge = l.kind === 'lift' ? 'no hinges' : l.kind === 'stay' ? 'hinges from the set' : l.hinge === 'none' ? 'no hinges' : l.hinge === 'own' ? 'own hinge holes' : 'hinges from the set';
+  return `${l.body.length} cabinet · ${doorN} door hole${doorN === 1 ? '' : 's'} · ${hinge} · ${l.twoFrom > 0 ? `two from ${l.twoFrom} mm` : 'both sides'}`;
+};
+/** O kapak tipinin VARSAYILAN mekanizması: işaretli olan, yoksa o tipe giden ilki. */
+export function defaultLiftFor(type: 'fold' | 'up', st: Pick<St, 'lifts'> = useAppStore.getState()): Lift | null {
+  const pool = st.lifts.filter(l => liftDoorType(l.kind) === type);
+  return pool.find(l => l.isDefault) ?? pool[0] ?? null;
+}
+export function saveLifts(list: Lift[]): Promise<void> {
+  useAppStore.getState().setLifts(list);
+  return libraryPut('settings', { id: LIFTS_ID, list });
+}
+export function saveLift(l: Lift): Promise<void> {
+  const list = useAppStore.getState().lifts, next = { ...normalizeLift(l), updatedAt: Date.now() }, type = liftDoorType(next.kind);
+  const merged = list.some(x => x.id === l.id) ? list.map(x => (x.id === l.id ? next : x)) : [...list, next];
+  // Varsayılan, kapak tipi başına tektir.
+  return saveLifts(next.isDefault ? merged.map(x => (x.id === next.id || liftDoorType(x.kind) !== type ? x : { ...x, isDefault: false })) : merged);
+}
+export function setDefaultLift(id: string): Promise<void> {
+  const list = useAppStore.getState().lifts, cur = list.find(l => l.id === id); if (!cur) return Promise.resolve();
+  const type = liftDoorType(cur.kind);
+  return saveLifts(list.map(l => (liftDoorType(l.kind) === type ? { ...l, isDefault: l.id === id } : l)));
+}
+export const deleteLift = (id: string): Promise<void> => saveLifts(useAppStore.getState().lifts.filter(l => l.id !== id));
+export function duplicateLift(id: string): Promise<void> {
+  const list = useAppStore.getState().lifts, src = list.find(l => l.id === id); if (!src) return Promise.resolve();
+  const used = new Set(list.map(l => l.name));
+  let name = `${src.name} copy`;
+  for (let i = 2; used.has(name); i++) name = `${src.name} copy ${i}`;
+  const fresh = (hs: LiftHole[]) => hs.map(h => ({ ...h, id: genId('lh') }));
+  return saveLifts([...list, { ...clone(src), id: genId('lift'), name, isDefault: false, createdAt: Date.now(), updatedAt: Date.now(), body: fresh(src.body), door: fresh(src.door), door2: fresh(src.door2) }]);
+}
+/** Mekanizmayı ELLE seçmiş kapak sayısı (varsayılanla gelenler sayılmaz). */
+export const liftUseCount = (id: string, groups = useAppStore.getState().doorGroups): number =>
+  groups.reduce((a, g) => a + Object.values(g.lifts ?? {}).filter(s => s.liftId === id).length, 0);
+
+/* HAZIR MEKANİZMALAR (üretici kataloglarından, 15 Ara 2026). Katalogların çoğunda delik yerleri yalnız çizimde yazıyor; aşağıda `seen` = föyden
+   okunan, `guess` = TEMSİLİ bırakılan ölçü (her kaydın notunda ikisi de yazar). Menteşe gereksinimi üreticinin kendi sınıflamasıdır:
+     Blum — AVENTOS HF (katlanır; CLIP top 120° yaysız + ara menteşe; 1200'den 3, 1800'den 4 menteşe; H = KH × 0.3 − 57, 480–549'da − 28) ·
+            HK top / HK-S / HL / HS (menteşe YOK) · HK-XS (menteşeli; Y = 137 + taban + kol; kapakta 15.5 + bini / 126 + bini, 32 arayla).
+     Samet — Multi-Mech (katlanır; üst + orta menteşe; 480–1040) · Slim-Mech (tekli, Master menteşeyle; gövde 37 / 164, kapak 18 + bini / 132).
+     Häfele — Free fold (katlanır, menteşeli) · Free flap / Free up / Free swing (menteşesiz) · Maxi / Duo (menteşeli makas). */
+interface CatLift { key: string; brand: string; model: string; code?: string; kind: LiftKind; n: Partial<LiftNums>; seen: string; guess: string }
+const b4 = (x: number, y: number, dx: number, dy: number, d = 5, depth = 12): LiftHole[] => [lh(x, y, d, depth), lh(x, y + dy, d, depth), lh(x + dx, y, d, depth), lh(x + dx, y + dy, d, depth)];
+const pair = (x: number, y: number, dy = 32): LiftHole[] => [lh(x, y, 3, 10), lh(x, y + dy, 3, 10)];
+const LIFT_CATALOG: CatLift[] = [
+  { key: 'blum-hf', brand: 'Blum', model: 'AVENTOS HF top', code: '22F2x00', kind: 'fold', n: { body: b4(37, -57, 32, 32, 3, 5), yK: 0.3, door2: pair(30, 45), minH: 480, maxH: 1040, maxW: 1800 },
+    seen: 'height H = cabinet height × 0.3 − 57 (− 28 for 480–549 mm), 37 mm from the front, 4 chipboard screws Ø4 × 35, pegs 5 mm deep; hinges CLIP top 120° unsprung + centre hinge — 3 from 1200 mm, 4 from 1800 mm cabinet width',
+    guess: 'the screw pattern around H and the bracket position on the lower door' },
+  { key: 'samet-multi', brand: 'Samet', model: 'Multi-Mech', kind: 'fold', n: { body: b4(37, -57, 32, 32, 5, 5), yK: 0.3, door2: pair(30, 45), minH: 480, maxH: 1040, maxW: 1200 },
+    seen: 'cabinet height 480–1040 mm, width up to 1200 mm, pin holes Ø5 × 5 (Ø5 for Euro screws), an upper and a middle hinge with cup distance 3–6',
+    guess: 'the position of the pin holes and of the bracket on the lower door' },
+  { key: 'hafele-fold', brand: 'Häfele', model: 'Free fold', code: '372.37.xxx', kind: 'fold', n: { body: [lh(37, 57), lh(69, 57), lh(101, 57)], yK: 0, door2: pair(30, 45), minH: 450, maxH: 1040, maxW: 1800 },
+    seen: 'side panel holes Ø5 × 12 in the 32 / 64 mm pattern, cabinet height 450–1040 mm, concealed hinge on the top flap + connecting hinge between the flaps',
+    guess: 'the height of the hole row and the bracket position on the lower flap' },
+  { key: 'blum-hkxs', brand: 'Blum', model: 'AVENTOS HK-XS', code: '20K1x01', kind: 'stay', n: { body: [lh(37, 137), lh(69, 137)], door: pair(15.5, 126), minH: 240, maxH: 600, maxW: 1200, twoFrom: 900 },
+    seen: 'cabinet fixing 137 mm below the top panel (+ plate spacing + hinge crank), door bracket 15.5 + overlay from the side and 126 + overlay from the top, holes 32 apart; needs CLIP top hinges — 3 from 900 mm cabinet width; one or both sides',
+    guess: 'the distance of the cabinet holes from the front (37 / 69) and the width from which two are used' },
+  { key: 'samet-slim', brand: 'Samet', model: 'Slim-Mech', kind: 'stay', n: { body: [lh(37, 164), lh(37, 196)], door: pair(18, 132), yRef: 'door', minH: 250, maxH: 600, maxW: 1200, twoFrom: 900 },
+    seen: 'cabinet holes 37 mm from the front and 164 mm below the top (173 half overlay, 182 inset), door bracket 18 + overlay from the side and 132 from the top of the door, screws Ø3.5 × 16; works with Master hinges; cabinet 250–600 mm high, up to 1200 mm wide',
+    guess: 'the second hole of each pair (32 mm further) and the width from which two are used (900)' },
+  { key: 'hafele-maxi', brand: 'Häfele', model: 'Maxi', code: '373.85.xxx', kind: 'stay', n: { body: [lh(37, 160), lh(69, 160)], door: pair(19, 189), minH: 200, maxH: 600, maxW: 1200, twoFrom: 600 },
+    seen: 'a flap stay used with flap hinges; mounting dimensions 160 and 189 with 32 mm hole spacing (90° opening), flap height up to 600 mm, always two fittings as a flap stay',
+    guess: 'which of the two dimensions is on the cabinet and which on the flap, and the distances from the front / side' },
+  { key: 'hafele-duo', brand: 'Häfele', model: 'Duo standard', code: '373.66.xxx', kind: 'stay', n: { body: [lh(37, 92), lh(69, 92)], door: pair(19, 90), minH: 200, maxH: 500, maxW: 1200, twoFrom: 600 },
+    seen: 'a flap stay used with hinges; mounting dimensions 19 / 90 / 92, minimum installation depth 130 mm, two fittings as a flap stay',
+    guess: 'the reference of each dimension and the hole spacing' },
+  { key: 'blum-hktop', brand: 'Blum', model: 'AVENTOS HK top', code: '22K2x00', kind: 'lift', n: { body: b4(37, 44, 64, 32, 5, 11.5), door: [...pair(20, 60), ...pair(52, 60)], minH: 210, maxH: 600, maxW: 1800 },
+    seen: 'no hinges; four holes Ø5 × 11.5 in the 32 mm system (37 and 64 on the drawing), minimum inner height 173 mm, cabinet height up to 600 mm, 4 screws per front bracket, width up to 1800 mm',
+    guess: 'the height of the hole rows below the top panel and the bracket position on the door' },
+  { key: 'blum-hks', brand: 'Blum', model: 'AVENTOS HK-S', code: '20K2x01', kind: 'lift', n: { body: [lh(37, 40, 3, 5), lh(37, 72, 3, 5), lh(69, 56, 3, 5)], door: pair(20, 50), minH: 180, maxH: 400, maxW: 1200, size: [120, 90, 24] },
+    seen: 'no hinges; 3 chipboard screws Ø4 × 35, small stay lift for cabinets up to about 400 mm high',
+    guess: 'the screw pattern and the bracket position on the door' },
+  { key: 'blum-hl', brand: 'Blum', model: 'AVENTOS HL top', code: '22L2x00', kind: 'lift', n: { body: [...b4(37, 60, 64, 32, 3, 5), lh(69, 140, 3, 5)], door: [...pair(20, 80), ...pair(52, 80)], minH: 300, maxH: 580, maxW: 1800, size: [190, 170, 28] },
+    seen: 'lifts the front straight up, no hinges; 5 chipboard screws Ø4 × 35, cabinet height 300–580 mm, width up to 1800 mm',
+    guess: 'the screw pattern and the bracket position on the door' },
+  { key: 'blum-hs', brand: 'Blum', model: 'AVENTOS HS top', code: '22S2x00', kind: 'lift', n: { body: [...b4(37, 60, 64, 32, 3, 5), lh(69, 140, 3, 5)], door: [...pair(20, 120), ...pair(52, 120)], minH: 350, maxH: 800, maxW: 1800, size: [190, 170, 28] },
+    seen: 'swings the front up and over the cabinet, no hinges; 5 chipboard screws Ø4 × 35, cabinet height 350–800 mm, width up to 1800 mm',
+    guess: 'the screw pattern and the bracket position on the door' },
+  { key: 'hafele-flap', brand: 'Häfele', model: 'Free flap 3.15', code: '372.91.xxx', kind: 'lift', n: { body: [lh(37, 60), lh(37, 92)], door: pair(20, 60), minH: 240, maxH: 650, maxW: 1200, size: [131, 100, 36] },
+    seen: 'hinge and lid stay in one (no hinges); side panel drilled 32 / 37 mm, fitting 131 mm long and 36 mm slim, needs 63 mm depth and 173 mm height inside, flaps up to 650 mm high',
+    guess: 'the height of the holes below the top panel and the bracket position on the flap' },
+  { key: 'hafele-up', brand: 'Häfele', model: 'Free up', code: '372.33.xxx', kind: 'lift', n: { body: b4(37, 60, 64, 32), door: [...pair(20, 80), ...pair(52, 80)], minH: 300, maxH: 600, maxW: 1800, size: [277, 150, 26] },
+    seen: 'parallel lift-up front without hinges; fitting 277 mm long and 25.5 mm slim, cabinet height up to 600 mm, screw fixing on a pre-drilled side panel',
+    guess: 'the hole pattern and the bracket position on the front' },
+];
+const liftCatId = (key: string) => `lift-cat-${key}`;
+function catalogLift(c: CatLift, createdAt = Date.now()): Lift {
+  return normalizeLift({ id: liftCatId(c.key), kind: c.kind, name: `${c.brand} ${c.model}`, brand: c.brand, code: c.code, createdAt, ...LIFT_DEFAULTS[c.kind](), ...c.n,
+    note: `From the ${c.brand} sheet: ${c.seen}. Representative — check against the maker's template: ${c.guess}.` });
+}
+export const LIFT_BRANDS = [...new Set(LIFT_CATALOG.map(c => c.brand))];
+const LIFT_CATALOG_KEY = 'yago.lifts.catalog', LIFT_CATALOG_V = 1;
+const LIFT_SEED: Array<[LiftKind, string, boolean]> = [['fold', 'Bi-fold lift (sample)', true], ['stay', 'Gas piston + hinges (sample)', true], ['lift', 'Lift mechanism (sample)', false]];
+/** KÜTÜPHANE AÇILIŞI: kayıt hiç yoksa her tipten bir örnek gelir (katlanır ve pistonlu örnek o kapak tipinin varsayılanı — menteşeler setten
+ *  gelmeye devam eder); ardından hazır mekanizmalar bir kez eklenir (silinen geri gelmez, sürüm artınca dokunulmamışlar yenilenir). */
+export async function loadLiftLibrary(rec: { list?: Lift[] } | undefined): Promise<void> {
+  let lifts = Array.isArray(rec?.list) ? rec!.list!.filter(l => l && l.id).map(normalizeLift) : null;
+  const first = !lifts;
+  if (!lifts) lifts = LIFT_SEED.map(([k, name, def], i) => normalizeLift({ id: `lift-std-${k}`, kind: k, name, isDefault: def, ...LIFT_DEFAULTS[k](), createdAt: Date.now() + i }));
+  let seen: { v: number; ids: string[] } = { v: 0, ids: [] };
+  try { const raw = JSON.parse(localStorage.getItem(LIFT_CATALOG_KEY) ?? 'null') as typeof seen | null; if (raw && typeof raw === 'object') seen = { v: Number(raw.v) || 0, ids: Array.isArray(raw.ids) ? raw.ids : [] }; } catch { /* ilk kez */ }
+  const stale = seen.v < LIFT_CATALOG_V;
+  lifts = lifts.map(l => { const c = stale && !l.updatedAt ? LIFT_CATALOG.find(x => liftCatId(x.key) === l.id) : undefined; return c ? { ...catalogLift(c, l.createdAt), isDefault: l.isDefault } : l; });
+  const add = LIFT_CATALOG.filter(c => !seen.ids.includes(liftCatId(c.key)) && !lifts!.some(l => l.id === liftCatId(c.key)));
+  lifts = [...lifts, ...add.map((c, i) => catalogLift(c, Date.now() + 10 + i))];
+  try { localStorage.setItem(LIFT_CATALOG_KEY, JSON.stringify({ v: LIFT_CATALOG_V, ids: [...new Set([...seen.ids, ...LIFT_CATALOG.map(c => liftCatId(c.key))])] })); } catch { /* yok */ }
+  if (first || add.length || stale) await saveLifts(lifts); else useAppStore.getState().setLifts(lifts);
+}
+
+/* ───────── ÇÖZÜM ───────── */
+export interface LiftHoleAt { center: Vec3; dir: Vec3; d: number; depth: number; id: string; vfId: string; kind: 'lift-body' | 'lift-door'; ok: boolean }
+export interface LiftSpot {
+  end: 'left' | 'right'; hostVf: string | null; ok: boolean; note: string | null; body: LiftHoleAt[]; door: LiftHoleAt[];
+  /** temsili model (gövde-yerel): yan paneldeki gövde · kapaklardaki bağlantı plakaları · kolun iki ucu */ housing: CavityBox | null; plates: CavityBox[]; arm: [Vec3, Vec3] | null;
+}
+export interface LiftDoor {
+  key: string; groupId: string; leafId: string; num: number; type: 'up' | 'fold'; /** üst kapak önce */ vfIds: string[]; boxes: CavityBox[];
+  na: Ax; ns: Sg; ea: Ax; wa: Ax; /** önden bakışta SOL ucun `ea` eksenindeki yönü */ leftSign: Sg; width: number; height: number; thickness: number; /** yan panelin boyu (kabin yüksekliği) */ cabinetH: number;
+  lift: Lift | null; spec: DoorLiftSpec | undefined; custom: boolean; off: boolean; hingeMode: LiftHingeMode; count: 1 | 2; autoCount: 1 | 2; side: 'left' | 'right';
+  spots: LiftSpot[]; notes: string[]; error: string | null;
+}
+const liftOfLeaf = (g: Pick<DoorGroup, 'lifts'>, leafId: string, type: 'up' | 'fold', st: Pick<St, 'lifts'>): Lift | null => {
+  const id = g.lifts?.[leafId]?.liftId, own = id ? st.lifts.find(l => l.id === id && liftDoorType(l.kind) === type) : undefined;
+  return own ?? defaultLiftFor(type, st);
+};
+/** Menteşe kipi: tek kalkarda yok · piston / makasta setten · katlanırda kapağın seçimi, yoksa mekanizmanınki. */
+export const liftHingeMode = (l: Lift, spec?: DoorLiftSpec): LiftHingeMode => (l.kind === 'lift' ? 'none' : l.kind === 'stay' ? 'set' : spec?.hinge ?? l.hinge);
+/** MENTEŞE KURALI (solveDoor sorar): kalkar / katlanır kapağın mekanizması menteşeyi kapatır (`off`) ya da kendi delik ölçüleriyle verir. */
+function liftHingeRule(g: DoorGroup, d: Pick<HingeDoor, 'type' | 'leafId' | 'leaf'>, st: St): { mode: LiftHingeMode; hinge?: Hinge } | null {
+  if (d.type !== 'up' && d.type !== 'fold') return null;
+  const spec = g.lifts?.[d.leafId]; if (spec?.off) return null;
+  const lift = liftOfLeaf(g, d.leafId, d.type, st); if (!lift) return null;
+  const mode = liftHingeMode(lift, spec);
+  if (mode !== 'own') return { mode };
+  const mid = d.leaf === 1;
+  return { mode, hinge: normalizeHinge({ id: `lift:${lift.id}:${d.leaf}`, kind: mid ? 'fold' : 'full', name: `${lift.name} · ${mid ? 'centre' : 'top'} hinge`, ...(mid ? lift.midHinge : lift.topHinge), createdAt: 0 }) };
+}
+let _liftMemo: { key: unknown[]; map: Map<string, LiftDoor[]> } | null = null;
+/** Gövdenin kalkar / katlanır kapaklarının mekanizma çözümü (depo dizileri değişmedikçe aynı sonuç). */
+export function bodyLifts(shapeId: string, st: St = useAppStore.getState()): LiftDoor[] {
+  const key = [st.shapes, st.doorGroups, st.lifts];
+  if (!_liftMemo || _liftMemo.key.some((x, i) => x !== key[i])) _liftMemo = { key, map: new Map() };
+  let out = _liftMemo.map.get(shapeId);
+  if (!out) { out = solveLifts(shapeId, st); _liftMemo.map.set(shapeId, out); }
+  return out;
+}
+export const groupLifts = (g: Pick<DoorGroup, 'id' | 'shapeId'>, st: St = useAppStore.getState()): LiftDoor[] => bodyLifts(g.shapeId, st).filter(d => d.groupId === g.id);
+function solveLifts(shapeId: string, st: St): LiftDoor[] {
+  const groups = st.doorGroups.filter(g => g.shapeId === shapeId), parent = groups.length ? shapeById(shapeId, st.shapes) : undefined;
+  if (!parent) return [];
+  const hosts: Host[] = [];
+  for (const p of childPanelsOf(shapeId, st.shapes)) {
+    const vfId = (p.parameters as { virtualFaceId?: string } | undefined)?.virtualFaceId, box = vfId ? panelLocalBox(p, parent) : null;
+    if (vfId && box && !isDoorPanel(p)) hosts.push({ vfId, box, thin: thinAxis(box), door: false });
+  }
+  const out: LiftDoor[] = [];
+  for (const g of groups) {
+    const { u, v } = planeAxes(g.axis);
+    let i = 0;
+    for (const leaf of doorLeaves(g.tree)) {
+      const n = doorLeafMembers(leaf.type), first = i;
+      i += n;
+      if (leaf.type !== 'up' && leaf.type !== 'fold') continue;
+      const hs = hingeSideOf(g, leaf.type, 0), parts: Array<{ vfId: string; box: CavityBox }> = [];
+      for (let k = 0; k < n; k++) {
+        const vfId = g.memberVfIds[first + k], panel = vfId ? panelOfVf(vfId, st.shapes) : undefined, box = panel ? panelLocalBox(panel, parent) : null;
+        if (vfId && box) parts.push({ vfId, box });
+      }
+      if (!hs || parts.length !== n) continue;
+      out.push(solveLift(g, leaf.id, leaf.type, first + 1, parts, hs.sign, u as Ax, v as Ax, hosts, st));
+    }
+  }
+  return out;
+}
+function solveLift(g: DoorGroup, leafId: string, type: 'up' | 'fold', num: number, parts: Array<{ vfId: string; box: CavityBox }>, top: Sg, ea: Ax, wa: Ax, hosts: Host[], st: St): LiftDoor {
+  const na = g.axis as Ax, ns = g.side as Sg, ws = -top as Sg;
+  // Üst kapak önce (üst kenara yakın olan).
+  const sorted = [...parts].sort((a, b) => top * ((b.box.max[wa] + b.box.min[wa]) - (a.box.max[wa] + a.box.min[wa])));
+  const A = sorted[0].box, all: CavityBox = { min: [0, 0, 0], max: [0, 0, 0] };
+  for (const k of [0, 1, 2] as Ax[]) { all.min[k] = Math.min(...sorted.map(p => p.box.min[k])); all.max[k] = Math.max(...sorted.map(p => p.box.max[k])); }
+  const edgeTop = (b: CavityBox) => (top > 0 ? b.max[wa] : b.min[wa]), edgeBot = (b: CavityBox) => (top > 0 ? b.min[wa] : b.max[wa]);
+  const inner = ns > 0 ? A.min[na] : A.max[na], width = round1(A.max[ea] - A.min[ea]), height = round1(all.max[wa] - all.min[wa]), thickness = round1(A.max[na] - A.min[na]);
+  const spec = g.lifts?.[leafId], lift = liftOfLeaf(g, leafId, type, st), off = !!spec?.off;
+  const custom = !!spec && (!!spec.off || spec.liftId != null || spec.count != null || spec.side != null || spec.hinge != null);
+  const autoCount: 1 | 2 = !lift || lift.twoFrom <= 0 || width >= lift.twoFrom - 0.05 ? 2 : 1, count = spec?.count ?? autoCount, side = spec?.side ?? lift?.single ?? 'left';
+  const L: Sg = (g.axis === 2 && g.side < 0) || (g.axis === 0 && g.side > 0) ? 1 : -1;   // önden bakışta SOL ucun eksendeki yönü (hingeSideOf ile aynı)
+  const base = { key: leafId, groupId: g.id, leafId, num, type, vfIds: sorted.map(p => p.vfId), boxes: sorted.map(p => p.box), na, ns, ea, wa, leftSign: L, width, height, thickness, lift, spec, custom, off,
+    hingeMode: lift ? liftHingeMode(lift, spec) : 'set' as LiftHingeMode, count, autoCount, side };
+  const none = (error: string | null, cabinetH = height): LiftDoor => ({ ...base, cabinetH, spots: [], notes: [], error });
+  if (off) return none(null);
+  if (!lift) return none(`No ${type === 'fold' ? 'bi-fold lift' : 'lift system'} in the library yet — add one under Accessories › Lift systems`);
+  if (wa !== 1) return none('Lift systems are placed on upright fronts only');
+  if (thickness > g.thickness + 3) return none('This door is turned (angled) — lift systems on turned doors are not placed yet');
+  // Yan paneller: kapağın ucunda, ARKASINDA duran dik parça; iç yüzü kapağın ucuna en yakın olan.
+  const Z = (c: number) => -ns * (c - inner), need = Math.min(60, height * 0.3);
+  const sideAt = (sg: Sg): { h: Host; face: number } | null => {
+    const e = sg < 0 ? A.min[ea] : A.max[ea];
+    let best: { h: Host; face: number; s: number } | null = null;
+    for (const h of hosts) {
+      if (h.thin !== ea || lap(h.box, all, wa) < need) continue;
+      const z0 = Z(h.box.min[na]), z1 = Z(h.box.max[na]), face = sg < 0 ? h.box.max[ea] : h.box.min[ea], ov = sg < 0 ? face - e : e - face;
+      if (Math.max(z0, z1) < 40 || Math.min(z0, z1) > 30 || ov < -12 || ov > 70) continue;
+      const s = lap(h.box, all, wa) - Math.abs(ov);
+      if (!best || s > best.s) best = { h, face, s };
+    }
+    return best;
+  };
+  // Üst panel: kapağın üst kenarının hizasında, arkasında duran yatay parça — "üstten" ölçüsü ALTINDAN başlar.
+  let roof: number | null = null, roofGap = 1e9;
+  for (const h of hosts) {
+    if (h.thin !== wa || lap(h.box, A, ea) < width * 0.3) continue;
+    const z0 = Z(h.box.min[na]), z1 = Z(h.box.max[na]), under = top > 0 ? h.box.min[wa] : h.box.max[wa], gap = top * (edgeTop(A) - under);
+    if (Math.max(z0, z1) < 40 || Math.min(z0, z1) > 30 || gap < -12 || gap > 80 || Math.abs(gap) > roofGap) continue;
+    roof = under; roofGap = Math.abs(gap);
+  }
+  const ends: Array<'left' | 'right'> = count === 2 ? ['left', 'right'] : [side], notes: string[] = [];
+  let cabinetH = height;
+  const spots = ends.map((end): LiftSpot => {
+    const sg = (end === 'left' ? L : -L) as Sg, hit = sideAt(sg), tag = `${g.id}:${leafId}:${end}`;
+    if (!hit) return { end, hostVf: null, ok: false, note: `No side panel behind the ${end} end of the door`, body: [], door: [], housing: null, plates: [], arm: null };
+    const hb = hit.h.box, f = hit.face, hostFront = ns > 0 ? hb.max[na] : hb.min[na], front = ns > 0 ? Math.min(hostFront, inner) : Math.max(hostFront, inner);
+    const KH = round1(hb.max[wa] - hb.min[wa]), y0 = roof ?? edgeTop(A);
+    cabinetH = KH;
+    const P = (axE: number, axN: number, axW: number): Vec3 => { const p: Vec3 = [0, 0, 0]; p[ea] = axE; p[na] = axN; p[wa] = axW; return p; };
+    const dirE: Vec3 = [0, 0, 0], dirN: Vec3 = [0, 0, 0]; dirE[ea] = sg; dirN[na] = ns;
+    const inside = (b: CavityBox, p: Vec3, a: Ax, c: Ax, m: number) => p[a] >= b.min[a] + m && p[a] <= b.max[a] - m && p[c] >= b.min[c] + m && p[c] <= b.max[c] - m;
+    const body = lift.body.map((h): LiftHoleAt => {
+      const center = P(f, front - ns * h.x, y0 + ws * (h.y + lift.yK * KH));
+      return { center, dir: dirE, d: h.d, depth: h.depth, id: `${tag}:b:${h.id}`, vfId: hit.h.vfId, kind: 'lift-body', ok: inside(hb, center, na, wa, h.d / 2 + 1) };
+    });
+    const leafHoles = (j: number): LiftHoleAt[] => {
+      const part = sorted[j], list = j === 0 ? lift.door : lift.door2; if (!part) return [];
+      const b = part.box, le = sg < 0 ? b.min[ea] : b.max[ea], x0 = lift.xRef === 'cabinet' ? f : le, lin = ns > 0 ? b.min[na] : b.max[na];
+      return list.map((h): LiftHoleAt => {
+        const y = j === 0 ? (lift.yRef === 'cabinet' ? y0 : edgeTop(b)) + ws * h.y : lift.door2From === 'top' ? edgeTop(b) + ws * h.y : edgeBot(b) - ws * h.y;
+        const center = P(x0 - sg * h.x, lin, y);
+        return { center, dir: dirN, d: h.d, depth: h.depth, id: `${tag}:d${j}:${h.id}`, vfId: part.vfId, kind: 'lift-door', ok: inside(b, center, ea, wa, h.d / 2 + 0.5) && h.depth <= b.max[na] - b.min[na] - 1 };
+      });
+    };
+    const door = [...leafHoles(0), ...(type === 'fold' ? leafHoles(1) : [])];
+    const badB = body.filter(x => !x.ok).length, badD = door.filter(x => !x.ok).length;
+    const note = badB ? `${end}: ${badB} cabinet hole${badB === 1 ? ' falls' : 's fall'} off the side panel` : badD ? `${end}: ${badD} door hole${badD === 1 ? '' : 's'} off the door or deeper than it is thick` : null;
+    if (note) notes.push(note);
+    // TEMSİLİ MODEL: gövde yan panelin iç yüzünde (deliklerin çevresinde), plakalar kapakların iç yüzünde, kol ikisinin arasında.
+    const [sl, sh, stt] = lift.size, bx = (list: LiftHoleAt[], a: Ax): [number, number] => [Math.min(...list.map(x => x.center[a])), Math.max(...list.map(x => x.center[a]))];
+    let housing: CavityBox | null = null;
+    if (body.length) {
+      const n0 = bx(body, na), w0 = bx(body, wa), cn = (n0[0] + n0[1]) / 2, cw = (w0[0] + w0[1]) / 2, ln = Math.max(sl, n0[1] - n0[0] + 24), lw = Math.max(sh, w0[1] - w0[0] + 24);
+      // gövde kapağın arkasında başlar (kapağın içine girmez) ve üst panele taşmaz
+      const nA = ns > 0 ? Math.min(cn + ln / 2, front - 2) : Math.max(cn - ln / 2, front + 2), wA = top > 0 ? Math.min(cw + lw / 2, y0 - 2) : Math.max(cw - lw / 2, y0 + 2);
+      housing = { min: [0, 0, 0], max: [0, 0, 0] };
+      housing.min[ea] = Math.min(f, f - sg * stt); housing.max[ea] = Math.max(f, f - sg * stt);
+      housing.min[na] = Math.min(nA, nA - ns * ln); housing.max[na] = Math.max(nA, nA - ns * ln);
+      housing.min[wa] = Math.min(wA, wA - top * lw); housing.max[wa] = Math.max(wA, wA - top * lw);
+    }
+    const plates: CavityBox[] = [];
+    for (const j of [0, 1]) {
+      const list = door.filter(x => x.vfId === sorted[j]?.vfId); if (!list.length) continue;
+      const e0 = bx(list, ea), w0 = bx(list, wa), b: CavityBox = { min: [0, 0, 0], max: [0, 0, 0] }, lin = list[0].center[na];
+      b.min[ea] = e0[0] - 9; b.max[ea] = e0[1] + 9; b.min[wa] = w0[0] - 9; b.max[wa] = w0[1] + 9; b.min[na] = Math.min(lin, lin - ns * 5); b.max[na] = Math.max(lin, lin - ns * 5);
+      plates.push(b);
+    }
+    let arm: [Vec3, Vec3] | null = null;
+    const last = plates[plates.length - 1];
+    if (housing && last) {
+      const mid = (b: CavityBox, a: Ax) => (b.min[a] + b.max[a]) / 2, xe = f - sg * Math.min(stt * 0.6, 14);
+      arm = [P(xe, ns > 0 ? housing.max[na] - 12 : housing.min[na] + 12, mid(housing, wa)), P(xe, ns > 0 ? last.min[na] : last.max[na], mid(last, wa))];
+    }
+    return { end, hostVf: hit.h.vfId, ok: true, note, body, door, housing, plates, arm };
+  });
+  for (const s of spots) if (!s.ok && s.note) notes.push(s.note);
+  if (lift.minH > 0 && cabinetH < lift.minH - 0.5) notes.push(`Cabinet ${fmtMm(cabinetH)} mm high — ${lift.name} starts at ${lift.minH} mm`);
+  if (lift.maxH > 0 && cabinetH > lift.maxH + 0.5) notes.push(`Cabinet ${fmtMm(cabinetH)} mm high — ${lift.name} goes up to ${lift.maxH} mm`);
+  if (lift.maxW > 0 && width > lift.maxW + 0.5) notes.push(`Door ${fmtMm(width)} mm wide — ${lift.name} goes up to ${lift.maxW} mm`);
+  if (type === 'fold' && sorted.length < 2) notes.push('A bi-fold lift needs the two doors of a bi-fold front');
+  return { ...base, cabinetH, spots, notes, error: spots.every(s => !s.ok) ? spots[0]?.note ?? 'No side panel to carry the lift system' : null };
+}
+const fmtMm = (v: number): string => String(round1(v));
+export function liftTotals(doors: LiftDoor[]): { n: number; doors: number; bad: number } {
+  const live = doors.filter(d => !d.off);
+  return { n: live.reduce((a, d) => a + d.spots.filter(s => s.ok).length, 0), doors: live.length, bad: live.filter(d => d.error || d.notes.length).length };
+}
+/** PanelEngine son geçişte sorar: bu panelin (yan panel ya da kalkar / katlanır kapak) mekanizma delikleri. */
+export function liftHoleCuttersFor(panel: { parameters?: Record<string, unknown> }, st: St = useAppStore.getState()): HoleCutter[] {
+  const pp = panel.parameters as { parentShapeId?: string; virtualFaceId?: string } | undefined;
+  if (!pp?.parentShapeId || !pp.virtualFaceId || !st.doorGroups.length || !st.lifts.length) return [];
+  const out: HoleCutter[] = [];
+  for (const d of bodyLifts(pp.parentShapeId, st)) {
+    if (d.off || d.error || !d.lift) continue;
+    for (const s of d.spots) for (const x of [...s.body, ...s.door]) {
+      if (!x.ok || x.vfId !== pp.virtualFaceId) continue;
+      out.push(holeCutterOf({ center: x.center, dir: x.dir, radius: Math.max(0.25, x.d / 2), depth: Math.max(0.5, x.depth) }, [0, 0, 0], `lf:${x.id}`,
+        { kind: x.kind, doorGroupId: d.groupId, leafId: d.leafId, liftId: d.lift.id, end: s.end }));
+    }
+  }
+  return out;
+}
+/* Kapak özelinde ayar (DoorGroup.lifts[yaprak]). */
+function writeLiftSpec(groupId: string, leafId: string, fn: (s: DoorLiftSpec) => DoorLiftSpec | null): void {
+  const st = useAppStore.getState(), g = st.doorGroups.find(x => x.id === groupId); if (!g) return;
+  const map = { ...(g.lifts ?? {}) }, next = fn({ ...(map[leafId] ?? {}) });
+  if (!next || (!next.off && next.liftId == null && next.count == null && next.side == null && next.hinge == null)) delete map[leafId]; else map[leafId] = next;
+  st.updateDoorGroup(groupId, { lifts: Object.keys(map).length ? map : undefined });
+}
+type LiftRefKey = Pick<LiftDoor, 'groupId' | 'leafId'>;
+export const resetDoorLift = (d: LiftRefKey): void => writeLiftSpec(d.groupId, d.leafId, () => null);
+export const setDoorLiftOff = (d: LiftRefKey, off: boolean): void => writeLiftSpec(d.groupId, d.leafId, s => ({ ...s, off: off || undefined }));
+/** Mekanizma (null = o kapak tipinin varsayılanı). Mekanizma değişince menteşe seçimi yeni mekanizmanınkine döner. */
+export const setDoorLiftModel = (d: LiftRefKey, liftId: string | null): void => writeLiftSpec(d.groupId, d.leafId, s => ({ ...s, liftId: liftId ?? undefined, hinge: undefined }));
+/** Adet (null = genişliğe göre kendiliğinden) · tek mekanizmanın yanı (null = mekanizmanın kuralı). */
+export const setDoorLiftCount = (d: LiftRefKey, count: 1 | 2 | null): void => writeLiftSpec(d.groupId, d.leafId, s => ({ ...s, count: count ?? undefined }));
+export const setDoorLiftSide = (d: LiftRefKey, side: 'left' | 'right' | null): void => writeLiftSpec(d.groupId, d.leafId, s => ({ ...s, side: side ?? undefined }));
+export const setDoorLiftHinge = (d: LiftRefKey, hinge: LiftHingeMode | null): void => writeLiftSpec(d.groupId, d.leafId, s => ({ ...s, hinge: hinge ?? undefined }));
+/** Kalkar panelini aç (kapak kartının yanında). */
+export function openLiftPanel(g: Pick<DoorGroup, 'id' | 'shapeId'>, label?: string, pick?: string | null): void {
+  const st = useAppStore.getState(), doors = groupLifts(g, st);
+  st.setLiftFit({ shapeId: g.shapeId, groupId: g.id, label, pick: pick ?? doors[0]?.key ?? null });
 }
