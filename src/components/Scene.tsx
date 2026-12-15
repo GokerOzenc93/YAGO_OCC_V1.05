@@ -2439,13 +2439,17 @@ function PlinthVolume({ region }: { region: PlinthRegion }) {
 }
 
 /* ───────── GÖRÜNÜŞ GİZMOSU (dışa adı `ViewCube` kalır; küp yok) ─────────
-   Goker, 15 Ara 2026: "profesyonel CAD gizmosu gibi olsun — ortada sandalyeyle gösteren türden ama kimsede olmayan, turuncu–beyaz temamda,
-   animasyonlu". Ortada küçük bir SANDALYE (yön tek bakışta okunur: sırtlık ARKADA, turuncu minder ÜSTTE) + zemin halkası (turuncu ok = ÖN);
-   çevresinde bir kürenin üstünde 26 BAKIŞ NOKTASI: 6 yüz (harfli pul), 12 kenar, 8 köşe. Hepsi sahneyle birlikte döner; pullar ekrana dönüktür,
-   sandalyenin arkasında kalan pul sandalyeyle örtülür, arka yarıküredekiler soluk ve küçük. O anki görünüşün pulu turuncudur.
-   ANİMASYON: açılışta sandalye ve pullar sırayla "açılır" · üstüne gelinen pul büyür, sandalyeye turuncu bakış çizgisi iner · tıkta halka yayılır.
-   Sürekli dönen bir şey YOK: yalnız bir canlandırma sürerken `invalidate` edilir (demand döngülü sahnelerde boşta kare harcamaz).
-   Snap `__snapView` ile CameraController'a gider; kendi tuvali olan sahneler `onSnap` ile kendi kamerasına bağlar. */
+   Goker, 15 Ara 2026: "profesyonel CAD gizmosu gibi — ortada sandalye, kimsede olmayan, turuncu–beyaz temamda, animasyonlu". 2. tur (22:20):
+   "sandalyenin ZEMİNİNDE çizgiler olsun, bakışları oradan döndürelim: ön / arka / sol / sağ ve güneydoğu gibi çapraz çizgiler; çaprazlara basınca
+   kamera ÜSTTEN dönsün (sağ ön üst, sol ön üst, sağ arka üst, sol arka üst) — alttan çapraz bakış gerekmez; sandalyenin tepesine tıklayınca
+   plandan (üstten) bak."
+     • zemin diskinde 8 çizgi: F / R / B / L uzun çizgi + harfli pul → yan görünüş · 4 çapraz kısa çizgi + nokta → ÜSTTEN izometrik görünüş;
+     • sandalye → plan görünüşü (üstten); alttan görünüş yok;
+     • gizmo HİÇBİR ZAMAN zemine yatay bakmaz: eğimi en az `GZ_MIN_EL` (yan görünüşte zemin çizgileri tıklanabilir kalsın), yönü kameranınki;
+     • o anki görünüşün çizgisi / pulu turuncu (planda zemin halkası); üstüne gelince çizgi kalınlaşır, kameranın geleceği yerden sandalyeye
+       turuncu bakış çizgisi iner (çaprazlarda yukarıdan); tıkta halka yayılır; açılışta sandalye ve çizgiler sırayla açılır.
+   Sürekli dönen bir şey YOK: yalnız bir canlandırma sürerken `invalidate`. Snap `__snapView` ile CameraController'a; kendi tuvali olan sahneler
+   `onSnap` ile kendi kamerasına bağlar. */
 /** Kare canvas dokusu: `draw` çizer, CanvasTexture döner. */
 function canvasTexture(S: number, draw: (ctx: CanvasRenderingContext2D) => void): THREE.CanvasTexture {
   const cv = document.createElement('canvas');
@@ -2456,24 +2460,20 @@ function canvasTexture(S: number, draw: (ctx: CanvasRenderingContext2D) => void)
   return t;
 }
 type GzV3 = [number, number, number];
-interface GzSpot { dir: GzV3; up: GzV3; kind: 'face' | 'edge' | 'corner'; letter?: string }
-const GZ = { ivory: '#fdfbf7', dot: '#ddd5c8', line: '#a59c90', ink: '#3f3b36', accent: '#ea580c', deep: '#c2410c', seat: '#f07a3a', wood: '#f3ebdc', leg: '#cdbfa8', floor: '#f3eee5' } as const;
-const GZ_R = 1.3, GZ_SIZE: Record<GzSpot['kind'], number> = { face: 0.235, edge: 0.07, corner: 0.098 };
-const GZ_SPOTS: GzSpot[] = (() => {
-  const out: GzSpot[] = [
-    { dir: [0, 0, 1], up: [0, 1, 0], kind: 'face', letter: 'F' }, { dir: [0, 0, -1], up: [0, 1, 0], kind: 'face', letter: 'B' },
-    { dir: [1, 0, 0], up: [0, 1, 0], kind: 'face', letter: 'R' }, { dir: [-1, 0, 0], up: [0, 1, 0], kind: 'face', letter: 'L' },
-    { dir: [0, 1, 0], up: [0, 0, -1], kind: 'face', letter: 'T' }, { dir: [0, -1, 0], up: [0, 0, 1], kind: 'face', letter: 'U' },
-  ];
-  // kenar (iki eksen) ve köşe (üç eksen) görünüşleri: up = dünya-Y, zemin yatay kalır
-  for (const x of [-1, 0, 1]) for (const y of [-1, 0, 1]) for (const z of [-1, 0, 1]) {
-    const n = Math.abs(x) + Math.abs(y) + Math.abs(z);
-    if (n < 2) continue;
-    const l = Math.sqrt(n);
-    out.push({ dir: [x / l, y / l, z / l], up: [0, 1, 0], kind: n === 2 ? 'edge' : 'corner' });
-  }
-  return out;
-})();
+interface GzSpot { dir: GzV3; up: GzV3; kind: 'side' | 'iso' | 'top'; letter?: string; az: number; out: number; tip: number; r: number }
+/* 3. tur (22:44): "zemindeki yuvarlak daha kibar olsun; CAD aracı gibi; sandalye belirgin ve ön planda; çevresindeki şerit çizgisel, minimal".
+   Zemin = ince tek halka + çok soluk dolgu (iç halka / koyu disk yok) · yön çizgileri ince, sandalyeden uzakta başlar · pullar küçük ·
+   sandalye 1.3 kat, koyu ayaklar + ince koyu kenar çizgileri (CAD tel çerçevesi gibi). */
+const GZ = { ivory: '#fffdf9', dot: '#ffffff', line: '#cfc6b9', rim: '#bdb2a4', ink: '#4a453f', accent: '#ea580c', deep: '#c2410c', seat: '#e8692c', wood: '#f1e7d7', leg: '#b8a68c', edge: '#6f6457', hot: '#fbd2b4', floor: '#f7f3ed' } as const;
+const GZ_MIN_EL = THREE.MathUtils.degToRad(24), GZ_Y = -0.56, GZ_IN = 0.66, GZ_ISO = 1 / Math.sqrt(3), GZ_CHAIR_S = 1.3;
+const gzSide = (letter: string, x: number, z: number): GzSpot => ({ dir: [x, 0, z], up: [0, 1, 0], kind: 'side', letter, az: Math.atan2(x, z), out: 1.12, tip: 1.28, r: 0.15 });
+const gzIso = (x: number, z: number): GzSpot => ({ dir: [x * GZ_ISO, GZ_ISO, z * GZ_ISO], up: [0, 1, 0], kind: 'iso', az: Math.atan2(x, z), out: 1.06, tip: 1.12, r: 0.055 });
+/** Bakış noktaları: 4 yan (ön = +Z) · 4 üst çapraz · plan. Son eleman (sandalye) = plan. */
+const GZ_SPOTS: GzSpot[] = [
+  gzSide('F', 0, 1), gzIso(1, 1), gzSide('R', 1, 0), gzIso(1, -1), gzSide('B', 0, -1), gzIso(-1, -1), gzSide('L', -1, 0), gzIso(-1, 1),
+  { dir: [0, 1, 0], up: [0, 0, -1], kind: 'top', az: 0, out: 0, tip: 0, r: 0 },
+];
+const GZ_TOP = GZ_SPOTS.length - 1;
 const _gzLetters = new Map<string, THREE.CanvasTexture>();
 /** Beyaz harf (malzemenin rengiyle boyanır: mürekkep ↔ beyaz). */
 const gzLetter = (letter: string): THREE.CanvasTexture => {
@@ -2498,91 +2498,169 @@ const GZ_CHAIR: Array<{ at: GzV3; size: GzV3; color: string }> = [
   { at: [0, 0.555, -0.27], size: [0.66, 0.2, 0.06], color: GZ.wood },                                                              // üst kayıt
   { at: [0, 0.3, -0.27], size: [0.52, 0.07, 0.04], color: GZ.wood },                                                               // ara kayıt
 ];
+/** Kamera yönelimi `q`yu eğimi en az GZ_MIN_EL olacak şekilde (yatay eksen çevresinde) yukarı çevirir; yön (azimut) aynı kalır. */
+const gzLift = (() => {
+  const d = new THREE.Vector3(), a = new THREE.Vector3(), h = new THREE.Vector3(), Y = new THREE.Vector3(0, 1, 0), r = new THREE.Quaternion();
+  return (q: THREE.Quaternion, out: THREE.Quaternion): THREE.Quaternion => {
+    out.copy(q);
+    d.set(0, 0, 1).applyQuaternion(q);                                         // hedeften kameraya
+    if (d.y >= Math.sin(GZ_MIN_EL)) return out;
+    a.set(1, 0, 0).applyQuaternion(q); a.y = 0;
+    if (a.lengthSq() < 1e-8) a.set(1, 0, 0);
+    a.normalize();
+    h.crossVectors(a, Y).normalize();
+    const th = Math.atan2(d.y, d.dot(h)), to = th < -Math.PI / 2 - 1e-6 || th > Math.PI / 2 ? Math.PI - GZ_MIN_EL : GZ_MIN_EL;
+    r.setFromAxisAngle(a.negate(), to - th);
+    return out.premultiply(r);
+  };
+})();
 export const ViewCube: React.FC<{ onSnap?: (dir: THREE.Vector3, up: THREE.Vector3) => void }> = ({ onSnap }) => {
   const invalidate = useThree(s => s.invalidate);
   const root = useRef<THREE.Group>(null), fixed = useRef<THREE.Group>(null), chair = useRef<THREE.Group>(null), sight = useRef<THREE.Group>(null);
-  const beads = useRef<Array<THREE.Group | null>>([]);
-  const live = useRef({ hov: -1, born: 0, hit: -1, hitAt: -1e9, k: GZ_SPOTS.map(() => 1), sight: 0 });
+  const rim = useRef<THREE.Mesh>(null), lines = useRef<Array<THREE.Mesh | null>>([]), tips = useRef<Array<THREE.Group | null>>([]);
+  const live = useRef({ hov: -1, born: 0, hit: -1, hitAt: -1e9, k: GZ_SPOTS.map(() => 0), sight: 0, sightAt: GZ_TOP });
   const geo = useMemo(() => ({
-    disc: new THREE.CircleGeometry(1, 40), ring: new THREE.RingGeometry(0.84, 1, 48), glyph: new THREE.PlaneGeometry(1.5, 1.5),
-    box: new THREE.BoxGeometry(1, 1, 1), floor: new THREE.CircleGeometry(0.8, 56), rim: new THREE.RingGeometry(0.78, 0.82, 64), shade: new THREE.CircleGeometry(0.46, 40),
-    front: (() => { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-0.12, 0, 0.87, 0.12, 0, 0.87, 0, 0, 1.06]), 3)); return g; })(),
+    disc: new THREE.CircleGeometry(1, 40), ring: new THREE.RingGeometry(0.86, 1, 48), glyph: new THREE.PlaneGeometry(1.5, 1.5), box: new THREE.BoxGeometry(1, 1, 1),
+    edges: new THREE.EdgesGeometry(new THREE.BoxGeometry(1, 1, 1)),
+    floor: new THREE.CircleGeometry(1, 96), rim: new THREE.RingGeometry(0.992, 1.004, 128), shade: new THREE.CircleGeometry(1, 48),
   }), []);
-  useEffect(() => () => { Object.values(geo).forEach(g => g.dispose()); }, [geo]);
+  const chairMats = useMemo(() => GZ_CHAIR.map(c => new THREE.MeshLambertMaterial({ color: c.color, toneMapped: false })), []);
+  useEffect(() => () => { Object.values(geo).forEach(g => g.dispose()); chairMats.forEach(m => m.dispose()); }, [geo, chairMats]);
+  /* EĞİM SINIRI: drei GizmoHelper gizmoyu kameranın tersiyle döndürür. Çizimden hemen önce (ebeveynin dünya matrisi o kareye göre hazırken)
+     kendi yerel dönüşümüz, dünya yönelimini "eğimi sınırlanmış kamera"nın tersi yapar: yerel = kamera · sınırlı⁻¹. */
+  useLayoutEffect(() => {
+    const g = root.current;
+    if (!g) return;
+    const pq = new THREE.Quaternion(), cq = new THREE.Quaternion(), lq = new THREE.Quaternion(), tv = new THREE.Vector3(), ts = new THREE.Vector3();
+    g.updateMatrixWorld = function (force?: boolean) {
+      if (this.parent) {
+        this.parent.matrixWorld.decompose(tv, pq, ts);
+        cq.copy(pq).invert();
+        this.quaternion.copy(cq).multiply(gzLift(cq, lq).invert());
+      }
+      THREE.Object3D.prototype.updateMatrixWorld.call(this, force);
+    };
+    return () => { delete (g as Partial<THREE.Group>).updateMatrixWorld; };
+  }, []);
   const snap = useCallback((i: number) => {
-    const s = GZ_SPOTS[i], d = new THREE.Vector3(...s.dir), u = new THREE.Vector3(...s.up);
+    const s = GZ_SPOTS[i], d = new THREE.Vector3(...s.dir).normalize(), u = new THREE.Vector3(...s.up);
     live.current.hit = i; live.current.hitAt = performance.now();
     invalidate();
     if (onSnap) onSnap(d, u); else (window as any).__snapView?.(d, u);
   }, [onSnap, invalidate]);
-  const tmp = useMemo(() => ({ q: new THREE.Quaternion(), inv: new THREE.Quaternion(), v: new THREE.Vector3(), z: new THREE.Vector3(0, 0, 1), c: new THREE.Color() }), []);
+  const tmp = useMemo(() => ({ q: new THREE.Quaternion(), inv: new THREE.Quaternion(), p: new THREE.Quaternion(), d: new THREE.Vector3(), v: new THREE.Vector3(), z: new THREE.Vector3(0, 0, 1),
+    hot: new THREE.Color(GZ.hot), base: GZ_CHAIR.map(c => new THREE.Color(c.color)) }), []);
   useFrame((_, dt) => {
     const g = root.current;
     if (!g) return;
     const L = live.current, now = performance.now();
     if (!L.born) L.born = now;
     const age = now - L.born;
-    let moving = age < 900 || now - L.hitAt < 460;
+    let moving = age < 1200 || now - L.hitAt < 460;
     g.getWorldQuaternion(tmp.q); tmp.inv.copy(tmp.q).invert();
-    fixed.current?.quaternion.copy(tmp.inv);                                   // ışık görüşe sabit: sandalye dönerken gölgelenmesi değişir
-    chair.current?.scale.setScalar(Math.max(0.001, gzBack(age / 420)));
-    for (let i = 0; i < GZ_SPOTS.length; i++) {
-      const b = beads.current[i], s = GZ_SPOTS[i];
-      if (!b) continue;
-      b.quaternion.copy(tmp.inv);                                              // pul ekrana dönük
-      const facing = tmp.v.set(s.dir[0], s.dir[1], s.dir[2]).applyQuaternion(tmp.q).z;   // 1 = şu anki görünüş · −1 = tam arkada
-      // Bakılan yöndeki pul sandalyenin tam önüne düşer → görünüş oraya vardıkça küçülüp kaybolur (zaten oradasın).
-      const hov = L.hov === i, back = facing < -0.2, lit = hov, near = THREE.MathUtils.smoothstep(facing, 0.93, 0.992);
-      const want = (hov ? 1.32 : 1) * (back ? 0.72 : 1) * (1 - near);
-      if (Math.abs(want - L.k[i]) > 0.002) { L.k[i] += (want - L.k[i]) * Math.min(1, dt * 16); moving = true; } else L.k[i] = want;
-      b.scale.setScalar(Math.max(0.0001, GZ_SIZE[s.kind] * L.k[i] * gzBack((age - 140 - i * 14) / 260)));
-      const [fill, rim, wave, glyph] = b.children as THREE.Mesh[], fade = (back ? 0.34 : 1) * (1 - near);
-      const fm = fill.material as THREE.MeshBasicMaterial, rm = rim.material as THREE.MeshBasicMaterial;
-      fm.color.set(lit ? GZ.accent : s.kind === 'face' ? GZ.ivory : GZ.dot); fm.opacity = fade;
-      rm.color.set(lit ? GZ.deep : GZ.line); rm.opacity = fade;
+    fixed.current?.quaternion.copy(tmp.inv);                                   // ışık görüşe sabit
+    g.parent?.getWorldQuaternion(tmp.p);
+    tmp.d.set(0, 0, 1).applyQuaternion(tmp.p.invert());                         // KAMERANIN gerçek yönü (sınırsız): etkin görünüş bundan
+    const ease = (i: number, want: number, speed = 16) => {
+      if (Math.abs(want - L.k[i]) > 0.004) { L.k[i] += (want - L.k[i]) * Math.min(1, dt * speed); moving = true; } else L.k[i] = want;
+      return L.k[i];
+    };
+    // sandalye: açılış + üstüne gelince sıcak renk (tık = plan)
+    chair.current?.scale.setScalar(Math.max(0.001, GZ_CHAIR_S * gzBack(age / 420)));
+    const hotK = ease(GZ_TOP, L.hov === GZ_TOP ? 1 : 0);
+    chairMats.forEach((m, j) => { if (j !== 1) m.color.copy(tmp.base[j]).lerp(tmp.hot, hotK * 0.85); });
+    const topActive = tmp.d.y > 0.9995;
+    if (rim.current) (rim.current.material as THREE.MeshBasicMaterial).color.set(topActive || L.hov === GZ_TOP ? GZ.accent : GZ.rim);
+    for (let i = 0; i < GZ_TOP; i++) {
+      const s = GZ_SPOTS[i], line = lines.current[i], tip = tips.current[i];
+      if (!line || !tip) continue;
+      const hov = L.hov === i, active = tmp.v.set(s.dir[0], s.dir[1], s.dir[2]).normalize().dot(tmp.d) > 0.9995, lit = hov || active, k = ease(i, hov ? 1 : 0);
+      const grow = Math.max(0.001, gzBack((age - 160 - i * 55) / 320));
+      const len = (s.out - GZ_IN) * Math.min(1, grow), w = (s.kind === 'side' ? 0.022 : 0.016) * (1 + 1.6 * k);
+      line.scale.set(w, 0.006, len); line.position.set(0, 0.008, GZ_IN + len / 2);
+      (line.material as THREE.MeshBasicMaterial).color.set(lit ? GZ.accent : GZ.line);
+      tip.quaternion.copy(tmp.inv);
+      tip.scale.setScalar(Math.max(0.0001, s.r * (1 + 0.3 * k) * grow));
+      const [fill, ring, wave, glyph] = tip.children as THREE.Mesh[];
+      // sandalyenin ARKASINDA kalan uç (üstte çizildiği için sandalyenin üzerine düşer) soluk: tıklanır ama sandalyeyi bastırmaz
+      const hd = Math.hypot(tmp.d.x, tmp.d.z), behind = hd > 0.2 && (Math.sin(s.az) * tmp.d.x + Math.cos(s.az) * tmp.d.z) / hd < -0.4 && !lit;
+      const fade = behind ? 0.42 : 1;
+      const fm = fill.material as THREE.MeshBasicMaterial, rm = ring.material as THREE.MeshBasicMaterial;
+      fm.color.set(lit ? GZ.accent : s.kind === 'side' ? GZ.ivory : GZ.dot); fm.opacity = fade;
+      rm.color.set(lit ? GZ.deep : GZ.rim); rm.opacity = fade;
       const t = i === L.hit ? (now - L.hitAt) / 440 : 2;
       wave.visible = t < 1;
       if (t < 1) { wave.scale.setScalar(1 + 1.7 * t); (wave.material as THREE.MeshBasicMaterial).opacity = 0.55 * (1 - t); }
       if (glyph && s.letter) { const gm = glyph.material as THREE.MeshBasicMaterial; gm.color.set(lit ? '#ffffff' : GZ.ink); gm.opacity = fade; }
     }
-    // bakış çizgisi: üstüne gelinen puldan sandalyeye
+    // bakış çizgisi: kameranın geleceği yerden sandalyeye (çaprazlarda yukarıdan, planda tepeden)
     const sg = sight.current, wantS = L.hov >= 0 ? 1 : 0;
+    if (L.hov >= 0) L.sightAt = L.hov;
     if (Math.abs(wantS - L.sight) > 0.01) { L.sight += (wantS - L.sight) * Math.min(1, dt * 14); moving = true; } else L.sight = wantS;
     if (sg) {
       sg.visible = L.sight > 0.02;
-      if (L.hov >= 0) { const s = GZ_SPOTS[L.hov]; sg.quaternion.setFromUnitVectors(tmp.z, tmp.v.set(s.dir[0], s.dir[1], s.dir[2])); }
-      const m = sg.children[0] as THREE.Mesh, len = (GZ_R - 0.72) * L.sight;
-      m.scale.set(0.022, 0.022, Math.max(0.001, len)); m.position.set(0, 0, GZ_R - 0.26 - len / 2);
-      (m.material as THREE.MeshBasicMaterial).opacity = 0.7 * L.sight;
+      const s = GZ_SPOTS[L.sightAt];
+      sg.quaternion.setFromUnitVectors(tmp.z, tmp.v.set(s.dir[0], s.dir[1], s.dir[2]).normalize());
+      const [bar, head] = sg.children as THREE.Mesh[], from = s.kind === 'top' ? 1.0 : 0.66, len = 0.6 * L.sight;
+      bar.scale.set(0.024, 0.024, Math.max(0.001, len)); bar.position.set(0, 0, from + len / 2);
+      head.scale.setScalar(0.085 * L.sight); head.position.set(0, 0, from + len);
+      (bar.material as THREE.MeshBasicMaterial).opacity = 0.75 * L.sight;
     }
     if (moving) invalidate();
   });
   const over = (i: number) => (e: { stopPropagation: () => void }) => { e.stopPropagation(); live.current.hov = i; hoverCursor(true); invalidate(); };
   const out = (i: number) => (e: { stopPropagation: () => void }) => { e.stopPropagation(); if (live.current.hov === i) live.current.hov = -1; hoverCursor(false); invalidate(); };
+  const click = (i: number) => (e: { stopPropagation: () => void }) => { e.stopPropagation(); snap(i); };
+  /* Sandalye pulların ÖNÜNDE durur (yan görünüşte arkadaki pul sandalyenin üstüne düşer); pullar üstte çizildiği için tıkta da önceliklidir:
+     ışın bir pula da değiyorsa sandalye olayı bırakır, olay pula geçer. */
+  type GzEvt = { stopPropagation: () => void; intersections: Array<{ object: THREE.Object3D }> };
+  const onTip = (e: GzEvt) => e.intersections.some(x => x.object.userData.gzTip != null);
+  const chairMove = (e: GzEvt) => {
+    if (onTip(e)) { if (live.current.hov === GZ_TOP) { live.current.hov = -1; invalidate(); } return; }
+    e.stopPropagation();
+    if (live.current.hov !== GZ_TOP) { live.current.hov = GZ_TOP; hoverCursor(true); invalidate(); }
+  };
+  const chairClick = (e: GzEvt) => { if (onTip(e)) return; e.stopPropagation(); snap(GZ_TOP); };
+  const hit = { transparent: true, opacity: 0, depthWrite: false, colorWrite: false } as const;
   return (
     <group ref={root}>
       <group ref={fixed}><ambientLight intensity={2.1} /><directionalLight position={[2.5, 4.5, 5]} intensity={1.5} /></group>
-      <group ref={chair} position={[0, -0.06, 0]}>
-        {GZ_CHAIR.map((c, i) => <mesh key={i} geometry={geo.box} position={c.at} scale={c.size}><meshLambertMaterial color={c.color} toneMapped={false} /></mesh>)}
-        <group position={[0, -0.5, 0]}>
-          <mesh geometry={geo.floor} rotation={[-Math.PI / 2, 0, 0]}><meshBasicMaterial color={GZ.floor} transparent opacity={0.9} side={THREE.DoubleSide} depthWrite={false} toneMapped={false} /></mesh>
-          <mesh geometry={geo.rim} rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.002, 0]}><meshBasicMaterial color={GZ.line} side={THREE.DoubleSide} toneMapped={false} /></mesh>
-          <mesh geometry={geo.shade} rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.004, 0]}><meshBasicMaterial color="#5b4a36" transparent opacity={0.13} side={THREE.DoubleSide} depthWrite={false} toneMapped={false} /></mesh>
-          <mesh geometry={geo.front}><meshBasicMaterial color={GZ.accent} side={THREE.DoubleSide} toneMapped={false} /></mesh>
-        </group>
+      {/* zemin: disk + dış halka (planda turuncu) + iç halka + gölge */}
+      <group position={[0, GZ_Y, 0]}>
+        <mesh geometry={geo.floor} rotation={[-Math.PI / 2, 0, 0]} scale={1.12}><meshBasicMaterial color={GZ.floor} transparent opacity={0.55} side={THREE.DoubleSide} depthWrite={false} toneMapped={false} /></mesh>
+        <mesh ref={rim} geometry={geo.rim} rotation={[-Math.PI / 2, 0, 0]} scale={1.12} position={[0, 0.003, 0]}><meshBasicMaterial color={GZ.rim} side={THREE.DoubleSide} toneMapped={false} /></mesh>
+        <mesh geometry={geo.shade} rotation={[-Math.PI / 2, 0, 0]} scale={[0.5, 0.46, 1]} position={[0, 0.004, -0.01]}><meshBasicMaterial color="#5b4a36" transparent opacity={0.09} side={THREE.DoubleSide} depthWrite={false} toneMapped={false} /></mesh>
+        {/* yön çizgileri (yatay, zeminde) + geniş, görünmez tıklama şeridi */}
+        {GZ_SPOTS.slice(0, GZ_TOP).map((s, i) => (
+          <group key={i} rotation={[0, s.az, 0]} onPointerEnter={over(i)} onPointerLeave={out(i)} onClick={click(i)}>
+            <mesh ref={el => { lines.current[i] = el; }} geometry={geo.box}><meshBasicMaterial color={GZ.line} toneMapped={false} /></mesh>
+            <mesh geometry={geo.box} scale={[s.kind === 'side' ? 0.26 : 0.22, 0.03, s.out - GZ_IN + 0.1]} position={[0, 0.015, (GZ_IN + s.out) / 2]}><meshBasicMaterial {...hit} /></mesh>
+          </group>
+        ))}
       </group>
-      <group ref={sight} visible={false}><mesh geometry={geo.box}><meshBasicMaterial color={GZ.accent} transparent opacity={0} depthWrite={false} toneMapped={false} /></mesh></group>
-      {GZ_SPOTS.map((s, i) => (
-        <group key={i} ref={el => { beads.current[i] = el; }} position={[s.dir[0] * GZ_R, s.dir[1] * GZ_R, s.dir[2] * GZ_R]}
-          onPointerEnter={over(i)} onPointerLeave={out(i)} onClick={e => { e.stopPropagation(); snap(i); }}>
-          <mesh geometry={geo.disc}><meshBasicMaterial transparent toneMapped={false} /></mesh>
-          <mesh geometry={geo.ring} position={[0, 0, 0.02]}><meshBasicMaterial transparent toneMapped={false} /></mesh>
-          <mesh geometry={geo.ring} position={[0, 0, 0.03]} visible={false}><meshBasicMaterial color={GZ.accent} transparent opacity={0} depthWrite={false} toneMapped={false} /></mesh>
-          {s.letter && <mesh geometry={geo.glyph} position={[0, 0, 0.05]}><meshBasicMaterial map={gzLetter(s.letter)} transparent depthWrite={false} toneMapped={false} /></mesh>}
-          {/* küçük pullarda tıklama alanı görünenden geniş */}
-          {s.kind !== 'face' && <mesh geometry={geo.disc} scale={s.kind === 'edge' ? 2.3 : 1.8} position={[0, 0, 0.01]}><meshBasicMaterial transparent opacity={0} depthWrite={false} /></mesh>}
+      {/* çizgi uçları: yanlarda harfli pul, çaprazlarda nokta (ekrana dönük) */}
+      {GZ_SPOTS.slice(0, GZ_TOP).map((s, i) => (
+        <group key={i} ref={el => { tips.current[i] = el; }} position={[Math.sin(s.az) * s.tip, GZ_Y + 0.02, Math.cos(s.az) * s.tip]}
+          onPointerEnter={over(i)} onPointerLeave={out(i)} onClick={click(i)}>
+          {/* üstte çizilir (sandalyenin arkasında kalan pul da görünür ve tıklanır) */}
+          <mesh geometry={geo.disc} renderOrder={20} userData={{ gzTip: i }}><meshBasicMaterial transparent depthTest={false} depthWrite={false} toneMapped={false} /></mesh>
+          <mesh geometry={geo.ring} renderOrder={21}><meshBasicMaterial transparent depthTest={false} depthWrite={false} toneMapped={false} /></mesh>
+          <mesh geometry={geo.ring} renderOrder={22} visible={false}><meshBasicMaterial color={GZ.accent} transparent opacity={0} depthTest={false} depthWrite={false} toneMapped={false} /></mesh>
+          {s.letter
+            ? <mesh geometry={geo.glyph} renderOrder={23}><meshBasicMaterial map={gzLetter(s.letter)} transparent depthTest={false} depthWrite={false} toneMapped={false} /></mesh>
+            : <mesh geometry={geo.disc} scale={2.4} userData={{ gzTip: i }}><meshBasicMaterial {...hit} /></mesh>}
         </group>
       ))}
+      {/* sandalye = plan görünüşü (tıklama alanı sandalyenin dış kutusu: ince dikmelerin arası da sayılır) */}
+      <group ref={chair} position={[0, GZ_Y + 0.495 * GZ_CHAIR_S, 0]} onPointerMove={chairMove} onPointerLeave={out(GZ_TOP)} onClick={chairClick}>
+        {GZ_CHAIR.map((c, i) => <mesh key={i} geometry={geo.box} position={c.at} scale={c.size} material={chairMats[i]} />)}
+        {GZ_CHAIR.map((c, i) => <lineSegments key={`e${i}`} geometry={geo.edges} position={c.at} scale={c.size}><lineBasicMaterial color={GZ.edge} transparent opacity={0.85} toneMapped={false} /></lineSegments>)}
+        <mesh geometry={geo.box} position={[0, 0.08, 0]} scale={[0.74, 1.16, 0.7]}><meshBasicMaterial {...hit} /></mesh>
+      </group>
+      <group ref={sight} visible={false}>
+        <mesh geometry={geo.box}><meshBasicMaterial color={GZ.accent} transparent opacity={0} depthWrite={false} toneMapped={false} /></mesh>
+        <mesh geometry={geo.box}><meshBasicMaterial color={GZ.accent} toneMapped={false} /></mesh>
+      </group>
     </group>
   );
 };
