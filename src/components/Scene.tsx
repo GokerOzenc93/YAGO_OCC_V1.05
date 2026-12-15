@@ -2580,11 +2580,12 @@ export const ViewCube: React.FC<{ onSnap?: (dir: THREE.Vector3, up: THREE.Vector
       line.scale.set(w, 0.006, len); line.position.set(0, 0.008, GZ_IN + len / 2);
       (line.material as THREE.MeshBasicMaterial).color.set(lit ? GZ.accent : GZ.line);
       tip.quaternion.copy(tmp.inv);
-      tip.scale.setScalar(Math.max(0.0001, s.r * (1 + 0.3 * k) * grow));
       const [fill, ring, wave, glyph] = tip.children as THREE.Mesh[];
       // sandalyenin ARKASINDA kalan uç (üstte çizildiği için sandalyenin üzerine düşer) soluk: tıklanır ama sandalyeyi bastırmaz
       const hd = Math.hypot(tmp.d.x, tmp.d.z), behind = hd > 0.2 && (Math.sin(s.az) * tmp.d.x + Math.cos(s.az) * tmp.d.z) / hd < -0.4 && !lit;
-      const fade = behind ? 0.42 : 1;
+      const fade = behind ? 0.6 : 1;
+      // arkadaki çapraz nokta sandalyenin üstüne düşer: biraz büyük çizilir (hedef görünsün); tıklama alanı zaten geniş (~12 px)
+      tip.scale.setScalar(Math.max(0.0001, s.r * (1 + 0.3 * k) * (behind && s.kind === 'iso' ? 1.35 : 1) * grow));
       const fm = fill.material as THREE.MeshBasicMaterial, rm = ring.material as THREE.MeshBasicMaterial;
       fm.color.set(lit ? GZ.accent : s.kind === 'side' ? GZ.ivory : GZ.dot); fm.opacity = fade;
       rm.color.set(lit ? GZ.deep : GZ.rim); rm.opacity = fade;
@@ -2648,7 +2649,10 @@ export const ViewCube: React.FC<{ onSnap?: (dir: THREE.Vector3, up: THREE.Vector
           <mesh geometry={geo.ring} renderOrder={22} visible={false}><meshBasicMaterial color={GZ.accent} transparent opacity={0} depthTest={false} depthWrite={false} toneMapped={false} /></mesh>
           {s.letter
             ? <mesh geometry={geo.glyph} renderOrder={23}><meshBasicMaterial map={gzLetter(s.letter)} transparent depthTest={false} depthWrite={false} toneMapped={false} /></mesh>
-            : <mesh geometry={geo.disc} scale={2.4} userData={{ gzTip: i }}><meshBasicMaterial {...hit} /></mesh>}
+            : null}
+          {/* GENİŞ TIKLAMA ALANI (Goker 22:54: "sol çaprazdayken sağ arka çapraz düğmesine tıklayamıyorum, üst bakışa tıklatıyor"): uç sandalyenin
+              üstüne düştüğünde ~5 px'lik hedef ıskalanınca tık sandalyeye (plana) gidiyordu. Alan ~12 px; sandalye ışında pul varsa olayı bırakır. */}
+          <mesh geometry={geo.disc} scale={s.kind === 'iso' ? 5.4 : 1.9} userData={{ gzTip: i }}><meshBasicMaterial {...hit} /></mesh>
         </group>
       ))}
       {/* sandalye = plan görünüşü (tıklama alanı sandalyenin dış kutusu: ince dikmelerin arası da sayılır) */}
