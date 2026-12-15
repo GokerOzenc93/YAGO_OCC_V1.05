@@ -65,7 +65,7 @@ import { syncPlinthSetsUsingPreset } from './PlinthService';
 import { DrawerSideSchematic, fmt1, stop } from './PanelSchematics';
 import { createPortal } from 'react-dom';
 import { HingeSetsPanel, HingesPanel, type LiftEditorProps, type LiftStep, LiftStepBody, LiftsPanel } from './Hinges';
-import { LIFT_KIND_LABEL, liftMesh, liftModel, liftModelFrame, liftModelsVersion, onLiftModels } from './HingeService';
+import { LIFT_KIND_LABEL, liftMesh, liftSided, liftModel, liftModelFrame, liftModelsVersion, onLiftModels } from './HingeService';
 
 const UNIT_OPTS: Array<{ v: AccessoryUnit; label: string }> = [{ v: 'mm', label: 'mm' }, { v: 'cm', label: 'cm' }, { v: 'm', label: 'm' }, { v: 'in', label: 'in' }];
 const UP_OPTS: Array<{ v: 'y' | 'z'; label: string }> = [{ v: 'y', label: 'Y↑' }, { v: 'z', label: 'Z↑' }];
@@ -5563,7 +5563,7 @@ function LiftStageScene({ lift, step, hint, onHint, onPatch }: { lift: Lift; ste
   React.useSyncExternalStore(onLiftModels, liftModelsVersion);
   const { T, W, D, OV } = LS, H = liftStageH(lift), IW = W - 2 * T, IH = H - 2 * T, fold = lift.kind === 'fold', mid = -IH / 2;
   const holeStep = step === 'body' || step === 'door' || step === 'door2', ghost = holeStep, doorOp = step === 'type' || step === 'count' ? 0.3 : 1;
-  const two = lift.twoFrom <= 0, showR = step !== 'body';
+  const two = !liftSided(lift.kind), showR = step !== 'body';
   const x0 = lift.xRef === 'cabinet' ? 0 : -OV, y0 = lift.yRef === 'cabinet' ? 0 : OV, lowTop = mid - 1.5, lowBot = -IH - OV;
   const bodyP = (h: LiftHole): Vec3 => [0, -h.y, -h.x], doorP = (h: LiftHole): Vec3 => [x0 + h.x, y0 - h.y, 0];
   const door2P = (h: LiftHole): Vec3 => [x0 + h.x, lift.door2From === 'top' ? lowTop - h.y : lowBot + h.y, 0];
@@ -5721,13 +5721,14 @@ function LiftEditor({ draft, setDraft, onSave, onCancel }: LiftEditorProps) {
     tick();
     return () => cancelAnimationFrame(raf);
   }, []);
-  useEffect(() => { if (!fold && (step === 'door2' || step === 'hinge')) setStep('door'); }, [fold, step]);
+  useEffect(() => { if ((!fold && (step === 'door2' || step === 'hinge')) || (step === 'count' && !liftSided(draft.kind))) setStep('door'); }, [fold, step, draft.kind]);
   useEffect(() => { setHint(null); }, [step]);
   const nH = (n: number) => `${n} hole${n === 1 ? '' : 's'}`;
   const steps: Array<[LiftStep, string, string]> = [
     ['type', 'Type', LIFT_KIND_LABEL[draft.kind]], ['body', 'Cabinet side', nH(draft.body.length)], ['door', fold ? 'Upper door' : 'Door', draft.door.length ? nH(draft.door.length) : 'no holes'],
     ...(fold ? [['door2', 'Lower door', nH(draft.door2.length)], ['hinge', 'Hinges', draft.hinge === 'none' ? 'no hinges' : draft.hinge === 'own' ? 'own holes' : 'from the hinge set']] as Array<[LiftStep, string, string]> : []),
-    ['count', 'How many', draft.twoFrom > 0 ? `one up to ${draft.twoFrom} mm, then two` : 'one on each side'],
+    // sağ / sol yalnız piston ve makasta sorulur; katlanır ve tek kalkar hep iki yanda
+    ...(liftSided(draft.kind) ? [['count', 'Side', `${draft.single} · both from ${draft.twoFrom} mm`]] as Array<[LiftStep, string, string]> : []),
   ];
   const stage = <LiftStage lift={draft} step={step} hint={hint} onHint={setHint} onPatch={patch} />;
   const guide = (

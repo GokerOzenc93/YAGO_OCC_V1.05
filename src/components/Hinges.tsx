@@ -15,7 +15,7 @@ import { createPortal } from 'react-dom';
 import * as THREE from 'three';
 import { Canvas } from '@react-three/fiber';
 import { OrbitControls } from '@react-three/drei';
-import { ArrowLeft, BookOpen, Check, ChevronRight, Copy, Lock, Minus, MoveHorizontal, MoveVertical, Pencil, Pin, Plus, RotateCcw, Star, Trash2, Unlock, X } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, BookOpen, Check, ChevronRight, Copy, Lock, Minus, MoveHorizontal, MoveVertical, Pencil, Pin, Plus, RotateCcw, Star, Trash2, Unlock, X } from 'lucide-react';
 import {
   type DoorGroup, type GapSpec, type Hinge, type HingeFit, type HingeHoles, type HingeKind, type HingeLayoutMode, type HingePlate, type HingeRange, type HingeSet, type Lift, type LiftFit,
   type LiftHingeMode, type LiftHole, type LiftKind, useAppStore, useStoreFields,
@@ -35,7 +35,7 @@ import {
   hingeSetSummary, hingeSetUseCount, hingeSummary, hingeTotals, hingeUseCount, hingeWithKind, newHinge, newHingeRange, newHingeSet, normalizeHinge, normalizeHingeSet, normalizeRanges,
   openHingePanel, rangeWithCount, rangeWithDev, rangeWithGap, rangeWithGapMode, rangeWithMode, rangeWithRef, resetDoorHinge, saveHinge, saveHingeSet, setDefaultHingeSet, setDoorHingeCount,
   setDoorHingeDev, setDoorHingeEnd, setDoorHingeGap, setDoorHingeKind, setDoorHingeMode, setDoorHingeModel, setDoorHingeOff, setDoorHingeSet, setDoorHingeSoft, softDefault,
-  LIFT_BRANDS, LIFT_HINGE_LABEL, LIFT_HOLE_MAX, LIFT_KINDS, LIFT_KIND_LABEL, LIFT_KIND_SUB, type LiftDoor, defaultLiftFor, deleteLift, duplicateLift, groupLifts, liftDoorType, liftSummary, liftTotals,
+  LIFT_BRANDS, LIFT_HINGE_LABEL, LIFT_HOLE_MAX, liftSided, LIFT_KINDS, LIFT_KIND_LABEL, LIFT_KIND_SUB, type LiftDoor, defaultLiftFor, deleteLift, duplicateLift, groupLifts, liftDoorType, liftSummary, liftTotals, liftTrust, LIFT_TRUST_TITLE,
   liftUseCount, liftWithKind, newLift, openLiftPanel, resetDoorLift, saveLift, setDefaultLift, setDoorLiftCount, setDoorLiftHinge, setDoorLiftModel, setDoorLiftOff, setDoorLiftSide,
 } from './HingeService';
 
@@ -1128,6 +1128,20 @@ const picCount = (l: boolean, r: boolean) => <>
   {[[5, l], [45, r]].map(([x, on]) => <g key={String(x)}><rect x={x as number} y={5} width={6} height={30} fill={HC.host} stroke={HC.line} strokeWidth={0.8} />
     {on ? <rect x={(x as number) - 1.5} y={8} width={9} height={13} rx={2} fill={HC.soft} stroke="#c2410c" strokeWidth={1} /> : null}</g>)}
 </>;
+/** Kapağın üst panele oturuşu (yandan kesit): üst panel + kapak; yarım binide kapak panelin yarısını örter, içte panelin altında durur. */
+const picSeat = (inset: boolean) => <>
+  <rect x={14} y={8} width={36} height={8} fill={HC.host} stroke={HC.line} strokeWidth={0.9} />
+  <rect x={inset ? 15 : 6} y={inset ? 18 : 12} width={7} height={inset ? 18 : 24} {...PW} />
+  <path d="M34 20v10M30 26l4 4 4-4" {...PO} />
+</>;
+/** GÜVEN ROZETİ (yazı okumayan kullanıcı için tek bakışta): yeşil ✓ = üreticinin 3B modeli + katalog tutuyor · sarı ! = delmeden önce şablonla
+ *  karşılaştır (dolu ! = delik yerleri temsili). Kullanıcının kendi kaydında rozet yoktur. */
+export function LiftTrustMark({ lift, size = 20 }: { lift: Pick<Lift, 'id' | 'updatedAt'>; size?: number }) {
+  const t = liftTrust(lift); if (t == null) return null;
+  const cls = t === 2 ? 'bg-[#e7f6ec] text-[#15803d] ring-[#b7e2c4]' : t === 1 ? 'bg-[#fff8e6] text-[#b45309] ring-[#f3d9a0]' : 'bg-[#f59e0b] text-white ring-[#d97706]';
+  return <span data-lift-trust={t} title={LIFT_TRUST_TITLE[t]} className={`shrink-0 rounded-full ring-1 flex items-center justify-center ${cls}`} style={{ width: size, height: size }}>
+    {t === 2 ? <Check size={size * 0.62} strokeWidth={3} /> : <AlertTriangle size={size * 0.6} strokeWidth={2.4} />}</span>;
+}
 /** DELİK LİSTESİ: her satır bir delik — X · Y · Ø · derinlik; "+" yeni delik ekler (sonuncunun 32 mm ötesine). */
 function HoleRows({ holes, onChange, xLabel, yLabel, hint, onHint, data, seed }: {
   holes: LiftHole[]; onChange: (list: LiftHole[]) => void; xLabel: string; yLabel: string; hint: string | null; onHint: (id: string | null) => void; data: string; seed: Omit<LiftHole, 'id'>;
@@ -1189,7 +1203,7 @@ export type LiftStep = 'type' | 'body' | 'door' | 'door2' | 'hinge' | 'count';
 export function LiftStepBody({ step, draft, setDraft, hint, onHint }: { step: LiftStep; draft: Lift; setDraft: (l: Lift) => void; hint: string | null; onHint: (id: string | null) => void }) {
   // SADE: her adımda resimli seçim + delik listesi; açıklama yazısı yok (ipuçları düğmelerin üstüne gelince). Az kullanılanlar "More"da.
   const [which, setWhich] = useState<'top' | 'mid'>('top'), [more, setMore] = useState(false);
-  const set = (p: Partial<Lift>) => setDraft({ ...draft, ...p }), fold = draft.kind === 'fold', single = draft.twoFrom > 0;
+  const set = (p: Partial<Lift>) => setDraft({ ...draft, ...p }), fold = draft.kind === 'fold';
   const text = (label: string, v: string | undefined, on: (x: string | undefined) => void) => (
     <label className="yago-cell h-[28px] pl-2 pr-1 flex items-center gap-1.5"><span className="yago-label shrink-0">{label}</span>
       <input value={v ?? ''} onChange={e => on(e.target.value || undefined)} onClick={stop} placeholder="—" spellCheck={false} className="yago-field yago-field-text" style={{ flex: 1, minWidth: 0, width: 'auto' }} /></label>
@@ -1201,6 +1215,7 @@ export function LiftStepBody({ step, draft, setDraft, hint, onHint }: { step: Li
         <button type="button" data-lift-default aria-pressed={!!draft.isDefault} onClick={e => { stop(e); set({ isDefault: !draft.isDefault }); }} title={`Comes by itself with every new ${fold ? 'bi-fold' : 'lift-up'} door`}
           className={`h-[28px] px-2.5 rounded-[8px] flex items-center gap-1.5 text-[11.5px] font-semibold ${draft.isDefault ? 'bg-[#fff7f0] text-[#9a3412] ring-[1.5px] ring-[#ea580c]' : 'bg-white text-stone-600 ring-1 ring-[#ddd6cc] hover:ring-[#c4bcb0]'}`}>
           <Star size={13} strokeWidth={2} fill={draft.isDefault ? '#ea580c' : 'none'} className={draft.isDefault ? 'text-[#ea580c]' : 'text-stone-400'} />Default</button>
+        <LiftTrustMark lift={draft} size={22} />
         <span className="flex-1" />
         <button type="button" data-lift-more aria-expanded={more} onClick={e => { stop(e); setMore(v => !v); }} className="h-[28px] px-2 rounded-[8px] flex items-center gap-1 text-[11.5px] font-medium text-stone-500 hover:bg-[#ece7e0]">More<ChevronRight size={12} strokeWidth={2.2} className={more ? 'rotate-90' : ''} /></button>
       </div>
@@ -1216,7 +1231,20 @@ export function LiftStepBody({ step, draft, setDraft, hint, onHint }: { step: Li
       </>}
     </div>
   );
-  if (step === 'body') return <HoleRows data="body" holes={draft.body} onChange={l => set({ body: l })} xLabel="Front" yLabel="Top" hint={hint} onHint={onHint} seed={BODY_SEED} />;
+  if (step === 'body') return (
+    <div className="flex flex-col gap-1.5">
+      <HoleRows data="body" holes={draft.body} onChange={l => set({ body: l })} xLabel="Front" yLabel="Top" hint={hint} onHint={onHint} seed={BODY_SEED} />
+      {liftSided(draft.kind) && <div className="grid grid-cols-2 gap-1" data-lift-seat-add>
+        {([['halfAdd', 'Half', false, 'Half overlay door: the mechanism sits this much lower (the crank of the hinge arm — Blum 9.5)'], ['insetAdd', 'Inset', true, 'Inset door: the mechanism sits this much lower (Blum 18)']] as Array<['halfAdd' | 'insetAdd', string, boolean, string]>).map(([k, label, inset, title]) => (
+          <div key={k} className="yago-cell h-[34px] pl-1 pr-1 flex items-center gap-1" title={title} data-lift-add-cell={k}>
+            <svg viewBox="0 0 56 40" height={26} aria-hidden>{picSeat(inset)}</svg>
+            <span className="flex-1 min-w-0 truncate text-[11.5px] font-semibold text-stone-700">{label} +</span>
+            <Mm value={draft[k]} min={0} max={60} w={36} onCommit={v => set({ [k]: Math.round(v * 10) / 10 } as Partial<Lift>)} />
+          </div>
+        ))}
+      </div>}
+    </div>
+  );
   if (step === 'door') return (
     <div className="flex flex-col gap-1.5">
       <PicPick value={draft.xRef} data="lift-ref" onPick={v => set({ xRef: v, yRef: v })} options={[
@@ -1245,13 +1273,17 @@ export function LiftStepBody({ step, draft, setDraft, hint, onHint }: { step: Li
       </>}
     </div>
   );
+  // YAN + KURAL (yalnız piston / makas): tek mekanizma hangi yanda + ikincisi hangi kapak genişliğinden itibaren.
   return (
     <div className="flex flex-col gap-1.5" data-lift-count>
-      <PicPick value={!single ? 'two' : draft.single} data="lift-count" onPick={v => set(v === 'two' ? { twoFrom: 0 } : { twoFrom: draft.twoFrom > 0 ? draft.twoFrom : 900, single: v })} options={[
-        { v: 'two', label: 'Both', title: 'One mechanism on each side, whatever the width', art: picCount(true, true) },
-        { v: 'left', label: 'Left', title: 'A single mechanism on the left (seen from the front) on narrow doors', art: picCount(true, false) },
-        { v: 'right', label: 'Right', title: 'A single mechanism on the right (seen from the front) on narrow doors', art: picCount(false, true) }]} />
-      {single && <Cell label="Two from width" title="Doors at least this wide get a mechanism on both sides; narrower doors get one"><Mm value={draft.twoFrom} min={1} max={5000} w={48} onCommit={v => set({ twoFrom: Math.round(v) })} /></Cell>}
+      <PicPick value={draft.single} data="lift-side" onPick={v => set({ single: v })} options={[
+        { v: 'left', label: 'Left', title: 'On narrow doors a single mechanism sits on the left (seen from the front)', art: picCount(true, false) },
+        { v: 'right', label: 'Right', title: 'On narrow doors a single mechanism sits on the right (seen from the front)', art: picCount(false, true) }]} />
+      <div className="yago-cell h-[34px] pl-1.5 pr-1 flex items-center gap-1.5" title="Doors at least this wide get a second mechanism on the other side" data-lift-two-from>
+        <svg viewBox="0 0 56 40" height={26} aria-hidden>{picCount(true, true)}</svg>
+        <span className="flex-1 text-[11.5px] font-semibold text-stone-700">Both from</span>
+        <Mm value={draft.twoFrom} min={1} max={5000} w={50} onCommit={v => set({ twoFrom: Math.max(1, Math.round(v)) })} />
+      </div>
     </div>
   );
 }
@@ -1294,6 +1326,7 @@ export function LiftsPanel({ Editor }: { Editor: React.ComponentType<LiftEditorP
                           <span className={`max-w-full truncate ${MUTED}`}>{l.code ? `${l.code} · ` : ''}{liftSummary(l)}</span>
                         </button>
                         {used > 0 && <span className={`shrink-0 ${MUTED}`}>{used} door{used === 1 ? '' : 's'}</span>}
+                        <LiftTrustMark lift={l} />
                         <button type="button" data-lift-star={def ? 'on' : 'off'} title={def ? `Comes with every new ${kind === 'fold' ? 'bi-fold' : 'lift-up'} door` : `Make it the default for ${kind === 'fold' ? 'bi-fold' : 'lift-up'} doors`}
                           onClick={e => { stop(e); if (!def) void setDefaultLift(l.id); }} className={ICON_BTN}><Star size={13} strokeWidth={1.9} fill={def ? '#ea580c' : 'none'} className={def ? 'text-[#ea580c]' : ''} /></button>
                         <button type="button" title="Edit" onClick={edit} className={ICON_BTN}><Pencil size={12} strokeWidth={1.9} /></button>
@@ -1386,26 +1419,28 @@ function LiftPanel({ fit, open }: { fit: LiftFit; open: boolean }) {
                 <div className="shrink-0 rounded-[6px] bg-[#fbfaf7] ring-1 ring-[#efebe4]" style={{ width: 62, height: 46 }}><LiftArt kind={lift?.kind ?? (cur.type === 'fold' ? 'fold' : 'stay')} /></div>
                 <div className="min-w-0 flex-1">
                   <div className="truncate text-[12.5px] font-semibold text-stone-900">{liftTag(fit, cur)} · {DOOR_TYPE_LABEL[cur.type]}</div>
-                  <div className="truncate text-[10.5px] text-stone-500 tabular-nums">{fmt1(cur.width)} × {fmt1(cur.height)} mm · cabinet {fmt1(cur.cabinetH)} high</div>
+                  <div className="truncate text-[10.5px] text-stone-500 tabular-nums">{fmt1(cur.width)} × {fmt1(cur.height)} mm · cabinet {fmt1(cur.cabinetH)} high{cur.kAdd > 0 ? ` · ${cur.seat === 'inset' ? 'inset' : 'half overlay'} +${fmt1(cur.kAdd)}` : ''}</div>
                 </div>
                 <span className="shrink-0 text-[10.5px] text-stone-500">lift</span>
                 <QbSwitch on={!cur.off} onToggle={() => setDoorLiftOff(cur, !cur.off)} title={cur.off ? 'Put a lift system on this door' : 'No lift system on this door'} />
               </div>
               {!cur.off && <>
                 <div>
-                  <div className={`${PANEL_LABEL} pb-0.5`}>System</div>
+                  <div className={`${PANEL_LABEL} pb-0.5 flex items-center gap-1.5`}>System{lift && <LiftTrustMark lift={lift} size={16} />}</div>
                   <Choice value={cur.spec?.liftId && pool.some(l => l.id === cur.spec!.liftId) ? cur.spec.liftId : ''} data="lift" onChange={v => setDoorLiftModel(cur, v || null)}
                     options={[['', def ? `★ Default — ${def.name}${kindTxt(def)}` : 'Default — none yet'], ...pool.filter(l => l.id !== def?.id).map(l => [l.id, `${l.name}${kindTxt(l)}`] as [string, string])]}
                     title="The lift system on this door. The starred one comes by itself; systems are made under Accessories › Lift systems." />
                 </div>
                 {lift && <>
                   <div className="rounded-[8px] bg-[#fbfaf7] ring-1 ring-[#efebe4] p-1.5 flex justify-center"><LiftBoard d={cur} onSide={s => setDoorLiftSide(cur, s)} /></div>
+                  {liftSided(lift.kind) && (
                   <div className="flex flex-wrap items-center gap-1.5" data-lift-howmany>
-                    <span className={`${PANEL_LABEL} flex-1`}>How many</span>
-                    <Seg value={cur.spec?.count == null ? 'auto' : String(cur.spec.count) as 'auto' | '1' | '2'} data="door-lift-count" onPick={v => setDoorLiftCount(cur, v === 'auto' ? null : Number(v) as 1 | 2)}
-                      options={[['auto', `Auto · ${cur.autoCount}`, lift.twoFrom > 0 ? `From the system: one up to ${lift.twoFrom} mm wide, then two` : 'From the system: one on each side'], ['1', 'One'], ['2', 'Two']]} />
-                    {cur.count === 1 && <Seg value={cur.side} data="door-lift-side" onPick={v => setDoorLiftSide(cur, v)} options={[['left', 'Left', 'Seen from the front'], ['right', 'Right', 'Seen from the front']]} />}
-                  </div>
+                      <span className={`${PANEL_LABEL} flex-1`}>How many</span>
+                      <Seg value={cur.spec?.count == null ? 'auto' : String(cur.spec.count) as 'auto' | '1' | '2'} data="door-lift-count" onPick={v => setDoorLiftCount(cur, v === 'auto' ? null : Number(v) as 1 | 2)}
+                        options={[['auto', `Auto · ${cur.autoCount}`, `From the system: one (${lift.single}) up to ${lift.twoFrom} mm wide, then two`], ['1', 'One'], ['2', 'Two']]} />
+                      {cur.count === 1 && <Seg value={cur.side} data="door-lift-side" onPick={v => setDoorLiftSide(cur, v)} options={[['left', 'Left', 'Seen from the front'], ['right', 'Right', 'Seen from the front']]} />}
+                    </div>
+                  )}
                   <div className="flex flex-col gap-0.5" data-lift-hinges={cur.hingeMode}>
                     <span className={PANEL_LABEL}>Hinges</span>
                     {lift.kind === 'fold' ? (

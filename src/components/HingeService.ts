@@ -1038,7 +1038,9 @@ export function hingeRep(h: Pick<Hinge, 'kind' | 'cupEdge'>, soft = false, T = 1
             yok · setten · mekanizmanın kendi delik ölçüleriyle (üst menteşe + iki kapak arası ara menteşe).
      stay — piston / makas: kapağı menteşe taşır; menteşe bini durumuna göre SETTEN kendiliğinden gelir (sorulmaz).
      lift — tek kalkar: mekanizma menteşe görevi görür; menteşe atılmaz, hiçbir yerde sorulmaz.
-   KAÇ MEKANİZMA: kapak genişliği `twoFrom`dan itibaren iki yanda; altında tek — `single` yanında (önden bakışa göre sol / sağ).
+   KAÇ MEKANİZMA: katlanır ve tek kalkar HER ZAMAN iki yanda (sorulmaz). Piston / makas: kapak genişliği `twoFrom`dan itibaren iki yanda, altında
+   tek — `single` yanında (önden bakışa göre sol / sağ); `twoFrom` zorunlu kuraldır (Goker, 15 Ara 2026: "sağ sol sorunca diğer kalkar kapağı
+   hangi genişlikten sonra atacağını kural olarak belirlemem gerekiyor").
    Yan panel: kapağın ucunda, arkasında duran DİK parça (yan / dikme). Üst başvuru: üst panelin ALTI (yoksa kapağın üst kenarı). */
 export const LIFT_KINDS: LiftKind[] = ['fold', 'stay', 'scissor', 'lift'];
 export const LIFT_KIND_LABEL: Record<LiftKind, string> = { fold: 'Bi-fold lift', stay: 'Gas piston', scissor: 'Scissor stay', lift: 'Lift mechanism' };
@@ -1051,25 +1053,31 @@ export const LIFT_KIND_SUB: Record<LiftKind, string> = {
 export const LIFT_HINGE_LABEL: Record<LiftHingeMode, string> = { none: 'No hinges', set: 'From the hinge set', own: 'Own holes' };
 /** Mekanizma tipi hangi KAPAK tipine gider: katlanır → `fold`, piston / makas ve tek kalkar → `up`. */
 export const liftDoorType = (k: LiftKind): 'fold' | 'up' => (k === 'fold' ? 'fold' : 'up');
+/** Tek mekanizma olabilen (sağ / sol sorulan) tipler: piston ve makas. Katlanır ve tek kalkar hep iki yanda. */
+export const liftSided = (k: LiftKind): boolean => k === 'stay' || k === 'scissor';
 export const LIFT_HOLE_MAX = 12;
 const lh = (x: number, y: number, d = 5, depth = 12): LiftHole => ({ id: genId('lh'), x, y, d, depth });
 type LiftNums = Omit<Lift, 'id' | 'name' | 'kind' | 'createdAt' | 'updatedAt' | 'layerId' | 'brand' | 'code' | 'note' | 'isDefault' | 'topHinge' | 'midHinge'>;
 const holesOf = ({ cupEdge, cupD, cupDepth, screwOff, screwGap, screwD, screwDepth, plate, bodyFront, bodyGap, bodyD, bodyDepth }: HingeHoles): HingeHoles =>
   ({ cupEdge, cupD, cupDepth, screwOff, screwGap, screwD, screwDepth, plate, bodyFront, bodyGap, bodyD, bodyDepth });
-/* Varsayılanlar (temsili; her biri düzenleyicide değişir): gövde delikleri Euro vida Ø5 × 12, ön kenardan 37 (32 sistemi); kapak delikleri
-   sunta vidası kılavuzu Ø3 × 10, kabinin iç köşesinden ölçülür. Katlanırda yükseklik Blum HF kuralıyla: kabin yüksekliği × 0.3 − 57. */
+/* Varsayılanlar = ÖRNEK kayıtların ölçüleri (her biri düzenleyicide değişir). Kaynaklar (15 Ara 2026, 7. tur):
+     fold    — Blum AVENTOS HF top, sistem vidası: Ø5 × 11.5 · üst panelin 116 altı (KH 520–1200) + 64 altında ikinci sıra · önden 101 ve 229.
+     stay    — Goker'in pistonlu DWG'si = 90° açılış: yan paneldeki bilyalı pim önden 30, üst panelin 239 altı (Häfele gazlı piston 90° örneği:
+               X 25 · Y 238 · Z 80); kapaktaki bağlantı yandan 13.5, üst panelin 50 / 82 altı.
+     scissor — Blum AVENTOS HK-XS (DWG + katalog): gövde önden 37, üstten 137 ve 169 (H = 137 + D + K); kapak yandan 15.5, üstten 126 / 158.
+     lift    — Blum AVENTOS HK top, sunta vidalı (DWG + katalog): gövde önden 28 / 39 / 130 / 141, üstten 33 / 33 / 42 / 42; kapakta yandan 12.5,
+               üstten 62 + 3 × 32. Sunta vidasının yeri Ø3 × 10 kılavuz deliğidir (katalog: ön delme şart değil). */
+const col = (x: number, ys: number[], d = 3, depth = 10): LiftHole[] => ys.map(y => lh(x, y, d, depth));
+const grid = (xs: number[], ys: number[], d = 5, depth = 11.5): LiftHole[] => ys.flatMap(y => xs.map(x => lh(x, y, d, depth)));
 export const LIFT_DEFAULTS: Record<LiftKind, () => LiftNums> = {
-  fold: () => ({ body: [lh(37, 123), lh(37, 155), lh(69, 123), lh(69, 155)], door: [], door2: [lh(30, 45, 3, 10), lh(30, 77, 3, 10)], xRef: 'cabinet', yRef: 'cabinet', door2From: 'top',
-    hinge: 'set', twoFrom: 0, single: 'left', minH: 480, maxH: 1040, maxW: 1800, size: [190, 150, 26] }),
-  // Örnek DWG (pistonlu kalkar): pistonun alt ucu kapağın ~32 mm arkasında, üst panelin 245 altında; kapaktaki bağlantı yandan 12.8, üstten 44–88.
-  stay: () => ({ body: [lh(32, 229), lh(32, 261)], door: [lh(12.8, 50, 3, 10), lh(12.8, 82, 3, 10)], door2: [], xRef: 'cabinet', yRef: 'cabinet', door2From: 'top',
-    hinge: 'set', twoFrom: 900, single: 'left', minH: 240, maxH: 600, maxW: 1200, size: [64, 30, 14] }),
-  // Makas: yaylı gövde yan panelde üstte, kapaktaki bağlantı yandan 19, üst panelin 170–202 altı.
-  scissor: () => ({ body: [lh(60, 60), lh(92, 60)], door: [lh(19, 170, 3, 10), lh(19, 202, 3, 10)], door2: [], xRef: 'cabinet', yRef: 'cabinet', door2From: 'top',
-    hinge: 'set', twoFrom: 600, single: 'left', minH: 200, maxH: 600, maxW: 1200, size: [86, 40, 14] }),
-  // Örnek DWG (tek kalkar): gövde kapağın 3–188 mm arkasında, üst panelin 4–95 altında (30 kalın); kapaktaki kol plakası yandan 12.3, üstten 56–164.
-  lift: () => ({ body: [lh(37, 30, 5, 11.5), lh(37, 62, 5, 11.5), lh(165, 30, 5, 11.5), lh(165, 62, 5, 11.5)], door: [lh(12.3, 78, 3, 10), lh(12.3, 110, 3, 10), lh(12.3, 142, 3, 10)], door2: [],
-    xRef: 'cabinet', yRef: 'cabinet', door2From: 'top', hinge: 'none', twoFrom: 0, single: 'left', minH: 210, maxH: 600, maxW: 1800, size: [185, 91, 30] }),
+  fold: () => ({ body: grid([101, 229], [116, 180]), door: [], door2: col(30, [45, 77]), xRef: 'cabinet', yRef: 'cabinet', door2From: 'top',
+    hinge: 'set', twoFrom: 0, single: 'left', halfAdd: 0, insetAdd: 0, minH: 520, maxH: 1200, maxW: 1800, size: [230, 150, 26] }),
+  stay: () => ({ body: col(30, [231, 247]), door: col(13.5, [50, 82]), door2: [], xRef: 'cabinet', yRef: 'cabinet', door2From: 'top',
+    hinge: 'set', twoFrom: 900, single: 'left', halfAdd: 0, insetAdd: 0, minH: 240, maxH: 600, maxW: 1200, size: [64, 30, 14] }),
+  scissor: () => ({ body: col(37, [137, 169], 2.5, 12), door: col(15.5, [126, 158], 2.5, 10), door2: [], xRef: 'cabinet', yRef: 'cabinet', door2From: 'top',
+    hinge: 'set', twoFrom: 900, single: 'left', halfAdd: 9.5, insetAdd: 18, minH: 240, maxH: 600, maxW: 1200, size: [92, 173, 21] }),
+  lift: () => ({ body: [lh(28, 33, 3, 10), lh(39, 33, 3, 10), lh(130, 42, 3, 10), lh(141, 42, 3, 10)], door: col(12.5, [62, 94, 126, 158]), door2: [],
+    xRef: 'cabinet', yRef: 'cabinet', door2From: 'top', hinge: 'none', twoFrom: 0, single: 'left', halfAdd: 0, insetAdd: 0, minH: 205, maxH: 600, maxW: 1800, size: [187, 91, 30] }),
 };
 /** Katlanırın KENDİ menteşeleri — örnek DWG'den (katlanarak kalkar): üst menteşenin tası kapağın üstünden ~24, taban üst panelde önden ~37;
  *  ara menteşenin tası alt kapağın üst kenarından ~26 (10.5 derin), tabanı üst kapağın alt kenarından ~34. */
@@ -1090,7 +1098,9 @@ export function normalizeLift(raw: Partial<Lift> & { id: string }): Lift {
     // Menteşe: tek kalkarda yok, piston / makasta hep setten (bini durumuna göre); yalnız katlanırda seçilir.
     hinge: kind === 'lift' ? 'none' : kind !== 'fold' ? 'set' : raw.hinge === 'none' || raw.hinge === 'own' ? raw.hinge : 'set',
     topHinge: normHingeHoles(raw.topHinge ?? FOLD_TOP_HINGE, 'full'), midHinge: normHingeHoles(raw.midHinge ?? FOLD_MID_HINGE, 'fold'),
-    twoFrom: Math.round(num(raw.twoFrom, d.twoFrom, 0, 5000)), single: raw.single === 'right' ? 'right' : 'left',
+    twoFrom: liftSided(kind) ? Math.round(num(raw.twoFrom, 0, 0, 5000)) || d.twoFrom : 0, single: raw.single === 'right' ? 'right' : 'left',
+    // bini farkı yalnız menteşeli tek kapaklarda (piston / makas) anlamlıdır; eski kayıtta yoktur → 0
+    halfAdd: liftSided(kind) ? round1(num(raw.halfAdd, 0, 0, 60)) : 0, insetAdd: liftSided(kind) ? round1(num(raw.insetAdd, 0, 0, 60)) : 0,
     minH: Math.round(num(raw.minH, d.minH, 0, 5000)), maxH: Math.round(num(raw.maxH, d.maxH, 0, 5000)), maxW: Math.round(num(raw.maxW, d.maxW, 0, 6000)),
     size: [num(sz[0], d.size[0], 10, 600), num(sz[1], d.size[1], 10, 600), num(sz[2], d.size[2], 4, 120)],
   };
@@ -1105,7 +1115,7 @@ export const newLift = (kind: LiftKind): Lift => normalizeLift({ id: genId('lift
 export const liftWithKind = (l: Lift, kind: LiftKind): Lift => normalizeLift({ ...l, ...LIFT_DEFAULTS[kind](), kind, isDefault: false, name: l.name === LIFT_KIND_LABEL[l.kind] ? nextLiftName(kind) : l.name });
 export const liftSummary = (l: Lift): string => {
   const doorN = l.door.length + l.door2.length, hinge = l.kind === 'lift' ? 'no hinges' : l.kind !== 'fold' ? 'hinges from the set' : l.hinge === 'none' ? 'no hinges' : l.hinge === 'own' ? 'own hinge holes' : 'hinges from the set';
-  return `${l.body.length} cabinet · ${doorN} door hole${doorN === 1 ? '' : 's'} · ${hinge} · ${l.twoFrom > 0 ? `two from ${l.twoFrom} mm` : 'both sides'}`;
+  return `${l.body.length} cabinet · ${doorN} door hole${doorN === 1 ? '' : 's'} · ${hinge} · ${liftSided(l.kind) ? `${l.single} · two from ${l.twoFrom} mm` : 'both sides'}`;
 };
 /** O kapak tipinin VARSAYILAN mekanizması: işaretli olan, yoksa o tipe giden ilki. */
 export function defaultLiftFor(type: 'fold' | 'up', st: Pick<St, 'lifts'> = useAppStore.getState()): Lift | null {
@@ -1140,70 +1150,128 @@ export function duplicateLift(id: string): Promise<void> {
 export const liftUseCount = (id: string, groups = useAppStore.getState().doorGroups): number =>
   groups.reduce((a, g) => a + Object.values(g.lifts ?? {}).filter(s => s.liftId === id).length, 0);
 
-/* HAZIR MEKANİZMALAR (üretici kataloglarından, 15 Ara 2026). Katalogların çoğunda delik yerleri yalnız çizimde yazıyor; aşağıda `seen` = föyden
-   okunan, `guess` = TEMSİLİ bırakılan ölçü (her kaydın notunda ikisi de yazar). Menteşe gereksinimi üreticinin kendi sınıflamasıdır:
-     Blum — AVENTOS HF (katlanır; CLIP top 120° yaysız + ara menteşe; 1200'den 3, 1800'den 4 menteşe; H = KH × 0.3 − 57, 480–549'da − 28) ·
-            HK top / HK-S / HL / HS (menteşe YOK) · HK-XS (menteşeli; Y = 137 + taban + kol; kapakta 15.5 + bini / 126 + bini, 32 arayla).
-     Samet — Multi-Mech (katlanır; üst + orta menteşe; 480–1040) · Slim-Mech (tekli, Master menteşeyle; gövde 37 / 164, kapak 18 + bini / 132).
-     Häfele — Free fold (katlanır, menteşeli) · Free flap / Free up / Free swing (menteşesiz) · Maxi / Duo (menteşeli makas). */
-interface CatLift { key: string; brand: string; model: string; code?: string; kind: LiftKind; n: Partial<LiftNums>; seen: string; guess: string }
-const b4 = (x: number, y: number, dx: number, dy: number, d = 5, depth = 12): LiftHole[] => [lh(x, y, d, depth), lh(x, y + dy, d, depth), lh(x + dx, y, d, depth), lh(x + dx, y + dy, d, depth)];
-const pair = (x: number, y: number, dy = 32): LiftHole[] => [lh(x, y, 3, 10), lh(x, y + dy, 3, 10)];
+/* HAZIR MEKANİZMALAR — üretici kataloglarından (15 Ara 2026, 7. tur: bütün delikler elden geçti). Yalnız NORMAL (kulplu) sürümler; bas-aç
+   (TIP-ON / push) kayıtları yok. Her kaydın GÜVEN düzeyi vardır (`trust`, arayüzde rozet):
+     2 = üreticinin 3B modeli (Goker'in DWG'si) + katalog ölçüsü birbirini tutuyor (yeşil ✓);
+     1 = katalogdaki sayılar; çizim GÖRÜLEMEDİ (yalnız metni okunabildi), deliklerin dizilişi sayılardan çıkarıldı (sarı !);
+     0 = temsili: tip / menteşe / çap doğru, delik YERLERİ şablondan girilmeli (sarı !).
+   `seen` = katalogdan okunan, `guess` = doğrulanamayan (ikisi de kaydın notunda yazar).
+   Blum — AVENTOS top ailesi (HF / HS / HL top): sistem vidası Ø5 × min 11.5, önden 101 ve 229 (128 arayla), iki sıra 64 arayla; HF top'ta üst
+     sıra H = 116 (KH 520–1200) / 93.5 (KH 480–519), HS / HL top'ta 63. Ön bağlantı (HK / HS / HL top aynı parça): yandan 12.5 + bini, 4 vida 32
+     arayla; ilk vida üstten HK top 62, HS top 195, HL top kol setine göre 113 / 153 / 203 / 256 (+ üst bini). HK top sunta vidalı: önden 28 / 39 /
+     130 / 141, üstten 33 / 42 (DWG ile aynı). HK-XS: H = 137 + D + K (+ üst panel), önden 37, 32 arayla DİK; ön bağlantı 15.5 + bini / 126 + D + K
+     + üst bini; K = menteşe kolunun kırımı (yarım bini 9.5 · içte 18) → `halfAdd` / `insetAdd`.
+   Samet — Slim-Mech: Xd 37 · Hd 164 (yarım 173 · içte 182) · Kd 132 (kapağın üstünden) · Sd 18 + bini; Multi-Mech: pim yeri kabin yüksekliğine bağlı.
+   Häfele — gazlı piston 90°: X 25 · Y 238 · Z 80; Duo forte: ölçüler açıya göre (75° / 90° / 110°); Free flap: yan panel Ø5 × 12, 37 hattı.
+   Grass (Kinvaro) ve Hettich (Lift Advanced) — tip ve çap katalogdan; delik yerleri TEMSİLİ (çizimler okunamadı). */
+interface CatLift { key: string; brand: string; model: string; code?: string; kind: LiftKind; trust: 0 | 1 | 2; n: Partial<LiftNums>; seen: string; guess: string }
+const pair = (x: number, y: number, dy = 32): LiftHole[] => col(x, [y, y + dy]);
+const AV_TOP = (h: number) => grid([101, 229], [h, h + 64]), AV_FRONT = (y: number) => col(12.5, [y, y + 32, y + 64, y + 96]);
+const AV_SEEN = 'system screws Ø5 × min. 11.5: holes 101 and 229 mm from the front edge (128 apart), two rows 64 apart';
+const AV_GUESS = 'the hole layout was read from the catalogue numbers without seeing the drawing (2 rows × 2 columns), heights taken from the underside of the top panel';
+const HL = (key: string, lever: string, y: number): CatLift => ({ key, brand: 'Blum', model: `AVENTOS HL top · lever ${lever}`, code: lever, kind: 'lift', trust: 1,
+  n: { body: AV_TOP(63), door: AV_FRONT(y), minH: 300, maxH: 580, maxW: 1800, size: [230, 150, 28] },
+  seen: `lifts the front straight up, no hinges; ${AV_SEEN}, upper row 63 mm below the top panel; front bracket 12.5 mm + overlay from the side, first screw ${y} mm + overlay below the top panel for lever arm set ${lever}, 4 screws 32 apart; cabinet height 300–580 mm, width up to 1800 mm, inner depth from 264 mm`,
+  guess: `${AV_GUESS}; the lever arm set depends on the cabinet height — pick the record with your lever set (22L3200 113 · 22L3500 153 · 22L3800 203 · 22L3900 256)` });
 const LIFT_CATALOG: CatLift[] = [
-  { key: 'blum-hf', brand: 'Blum', model: 'AVENTOS HF top', code: '22F2x00', kind: 'fold', n: { body: b4(37, 123, 32, 32, 3, 5), door2: pair(30, 45), minH: 480, maxH: 1040, maxW: 1800 },
-    seen: 'height H = cabinet height × 0.3 − 57 (− 28 for 480–549 mm), 37 mm from the front, 4 chipboard screws Ø4 × 35, pegs 5 mm deep; hinges CLIP top 120° unsprung + centre hinge — 3 from 1200 mm, 4 from 1800 mm cabinet width',
-    guess: 'the screw pattern; H is kept fixed below the top panel (the value for a 600 mm cabinet), so the mechanism keeps its distance from the top in any cabinet height; the bracket position on the lower door' },
-  { key: 'samet-multi', brand: 'Samet', model: 'Multi-Mech', kind: 'fold', n: { body: b4(37, 123, 32, 32, 5, 5), door2: pair(30, 45), minH: 480, maxH: 1040, maxW: 1200 },
-    seen: 'cabinet height 480–1040 mm, width up to 1200 mm, pin holes Ø5 × 5 (Ø5 for Euro screws), an upper and a middle hinge with cup distance 3–6',
-    guess: 'the position of the pin holes and of the bracket on the lower door' },
-  { key: 'hafele-fold', brand: 'Häfele', model: 'Free fold', code: '372.37.xxx', kind: 'fold', n: { body: [lh(37, 57), lh(69, 57), lh(101, 57)], door2: pair(30, 45), minH: 450, maxH: 1040, maxW: 1800 },
+  // ── katlanarak kalkar ──
+  { key: 'blum-hf', brand: 'Blum', model: 'AVENTOS HF top', code: '22F2x10', kind: 'fold', trust: 1, n: { body: AV_TOP(116), door2: pair(30, 45), minH: 520, maxH: 1200, maxW: 1800 },
+    seen: `cabinet height 520–1200 mm: ${AV_SEEN}, upper row H = 116 mm below the top panel — the same for every height in this range; CLIP top 120° hinges + centre hinges, 3 from 1200 mm cabinet width or 12 kg, 4 from 1800 mm or 20 kg; width up to 1800 mm, inner depth from 264 mm`,
+    guess: `${AV_GUESS}; the lever-arm plate on the lower front is still representative (catalogue: Z = 189)` },
+  { key: 'blum-hf-low', brand: 'Blum', model: 'AVENTOS HF top · low cabinet', code: '22F2x10', kind: 'fold', trust: 1, n: { body: AV_TOP(93.5), door2: pair(30, 45), minH: 480, maxH: 519, maxW: 1800 },
+    seen: `cabinet height 480–519 mm: ${AV_SEEN}, upper row H = 93.5 mm below the top panel; hinges as AVENTOS HF top`,
+    guess: `${AV_GUESS}; the lever-arm plate on the lower front is still representative (catalogue: Z = 170)` },
+  { key: 'samet-multi', brand: 'Samet', model: 'Multi-Mech', kind: 'fold', trust: 0, n: { body: grid([37, 69], [123, 155], 5, 5), door2: pair(30, 45), minH: 480, maxH: 1040, maxW: 1200 },
+    seen: 'cabinet height 480–1040 mm, width up to 1200 mm, pin holes Ø5 × 5 (Ø5 for Euro screws), an upper and a middle hinge with cup distance 3–6, lower door bracket 13 mm + overlay from the side',
+    guess: 'the position of the pin holes — in the manual it changes with the cabinet height (distance B); enter it for your cabinet height — and the bracket height on the lower door' },
+  { key: 'hafele-fold', brand: 'Häfele', model: 'Free fold', code: '372.37.xxx', kind: 'fold', trust: 0, n: { body: [lh(37, 57, 5, 12), lh(69, 57, 5, 12), lh(101, 57, 5, 12)], door2: pair(30, 45), minH: 450, maxH: 1040, maxW: 1800 },
     seen: 'side panel holes Ø5 × 12 in the 32 / 64 mm pattern, cabinet height 450–1040 mm, concealed hinge on the top flap + connecting hinge between the flaps',
-    guess: 'the height of the hole row and the bracket position on the lower flap' },
-  { key: 'blum-hkxs', brand: 'Blum', model: 'AVENTOS HK-XS', code: '20K1x01', kind: 'stay', n: { body: [lh(37, 137), lh(69, 137)], door: pair(15.5, 126), minH: 240, maxH: 600, maxW: 1200, twoFrom: 900 },
-    seen: 'cabinet fixing 137 mm below the top panel (+ plate spacing + hinge crank), door bracket 15.5 + overlay from the side and 126 + overlay from the top, holes 32 apart; needs CLIP top hinges — 3 from 900 mm cabinet width; one or both sides',
-    guess: 'the distance of the cabinet holes from the front (37 / 69) and the width from which two are used' },
-  { key: 'samet-slim', brand: 'Samet', model: 'Slim-Mech', kind: 'scissor', n: { body: [lh(37, 164), lh(37, 196)], door: pair(18, 132), yRef: 'door', minH: 250, maxH: 600, maxW: 1200, twoFrom: 900 },
-    seen: 'cabinet holes 37 mm from the front and 164 mm below the top (173 half overlay, 182 inset), door bracket 18 + overlay from the side and 132 from the top of the door, screws Ø3.5 × 16; works with Master hinges; cabinet 250–600 mm high, up to 1200 mm wide',
-    guess: 'the second hole of each pair (32 mm further) and the width from which two are used (900)' },
-  { key: 'hafele-maxi', brand: 'Häfele', model: 'Maxi', code: '373.85.xxx', kind: 'scissor', n: { body: [lh(37, 160), lh(69, 160)], door: pair(19, 189), minH: 200, maxH: 600, maxW: 1200, twoFrom: 600 },
-    seen: 'a flap stay used with flap hinges; mounting dimensions 160 and 189 with 32 mm hole spacing (90° opening), flap height up to 600 mm, always two fittings as a flap stay',
+    guess: 'the height of the hole row (it depends on the model / cabinet height) and the bracket position on the lower flap' },
+  { key: 'grass-f20', brand: 'Grass', model: 'Kinvaro F-20', kind: 'fold', trust: 0, n: { body: grid([37, 69], [208, 240], 5, 12), door2: pair(30, 45), minH: 520, maxH: 900, maxW: 0 },
+    seen: 'folding flap fitting; side wall holes Ø5 × 12 (dimensions 31 / 32 / 63 / 64 / 128 on the drawing), their height B comes from a table by cabinet height (e.g. 600–609 mm: B 208); front fixing 11 mm + side overlay and 50 mm + side overlay, Ø4 × 13 (pre-drill Ø2); link hinges in the set, 3 top hinges from 900 mm width, sprung hinges need 120°',
+    guess: 'the hole layout and the reference of B; the fitting position changes with the cabinet height — enter it from the Grass table' },
+  { key: 'hettich-hf', brand: 'Hettich', model: 'Lift Advanced HF', kind: 'fold', trust: 0, n: { body: grid([37, 69], [118, 150], 5, 12), door2: pair(30, 45), minH: 440, maxH: 925, maxW: 0 },
+    seen: 'folding flap fitting, cabinet height 440–925 mm, width from 300 mm, inner depth from 182 mm; carcase holes Ø5 × 12 for Euro screws 6.3 × 14 — one drilling pattern for Lift Advanced HF / HK / HL / HS (dimensions 118 / 22 / 75 / 41 / 85 on the drawing)',
+    guess: 'the hole layout (the drawing could not be read) and the bracket position on the lower front' },
+  // ── gazlı piston (menteşeli) ──
+  { key: 'hafele-gas', brand: 'Häfele', model: 'Gas strut 90°', code: '373.82.9xx', kind: 'stay', trust: 1, n: { body: col(25, [230, 246]), door: col(13.5, [64, 96]), yRef: 'door', minH: 300, maxH: 600, maxW: 0 },
+    seen: 'gas-filled lid stay 60–150 N, 267 mm long, used with full overlay hinges; sample mounting dimensions X 25 · Z 80 for every opening angle and Y 260 (75°) · 238 (90°) · 215 (110°) — this record is the 90° set; lid height 300–600 mm; two stays double the load',
+    guess: 'X is taken as the distance of the cabinet bracket from the front edge, Y as its height below the top panel and Z as the lid bracket below the top edge of the lid (the catalogue page does not label them); the screw spacing of both brackets (16 / 32)' },
+  { key: 'hettich-hk', brand: 'Hettich', model: 'Lift Advanced HK', kind: 'stay', trust: 0, n: { body: col(37, [118, 150], 5, 12), door: col(15.5, [55, 87]), minH: 276, maxH: 720, maxW: 0, twoFrom: 600 },
+    seen: 'upward opening flap fitting with gas springs 150–650 N, flap height 276–720 mm; needs 95° sprung hinges (soft-closing recommended); carcase holes Ø5 × 12 for Euro screws 6.3 × 14 (dimensions 118 / 22 / 75 / 41 / 85), front bracket dimensions 15.5 + A and B + 158',
+    guess: 'the hole layout on the cabinet and on the flap (the drawing could not be read)' },
+  // ── makas / yaylı kol (menteşeli) ──
+  { key: 'blum-hkxs', brand: 'Blum', model: 'AVENTOS HK-XS', code: '20K1x01', kind: 'scissor', trust: 2, n: { body: col(37, [137, 169], 2.5, 12), door: col(15.5, [126, 158], 2.5, 10), halfAdd: 9.5, insetAdd: 18, minH: 240, maxH: 600, maxW: 1200, twoFrom: 900 },
+    seen: 'cabinet fixing 37 mm from the front edge, H = 137 mm below the top panel + plate spacing D + hinge crank K (half overlay 9.5 · inset 18), second screw 32 lower; front bracket 15.5 mm + overlay from the side, 126 + D + K below the top panel, second screw 32 lower; chipboard screws Ø3.5 × 15 (pre-drill Ø2.5 in hard boards); needs CLIP top hinges — 3 from 900 mm cabinet width, 4 from 1200 mm; inner depth from 125 mm; one side or both (doubles the power factor)',
+    guess: 'nothing on the holes — the same values are in your HK-XS drawing; the width from which a second mechanism is used (900) follows the power factor of your door, set it to your own rule' },
+  { key: 'samet-slim', brand: 'Samet', model: 'Slim-Mech', kind: 'scissor', trust: 1, n: { body: col(37, [164, 196], 2, 12), door: col(18, [132, 164], 2, 10), yRef: 'door', halfAdd: 9, insetAdd: 18, minH: 250, maxH: 600, maxW: 1200, twoFrom: 900 },
+    seen: 'cabinet holes Xd 37 mm from the front and Hd 164 mm below the top (half overlay 173, inset 182), door bracket Sd 18 mm + overlay from the side and Kd 132 mm from the top of the door, holes 32 apart, screws Ø3.5 × 16 (pilot Ø2); works with Master hinges; cabinet 250–600 mm high, up to 1200 mm wide, one piece up to 900 mm',
+    guess: 'that the second hole of each pair is 32 mm BELOW the first (as on the Blum HK-XS, which has the same build)' },
+  { key: 'hafele-maxi', brand: 'Häfele', model: 'Maxi', code: '373.85.xxx', kind: 'scissor', trust: 0, n: { body: col(37, [160, 192], 3.5, 12), door: pair(19, 189), minH: 200, maxH: 600, maxW: 1200, twoFrom: 600 },
+    seen: 'a flap stay used with concealed hinges; mounting dimensions 160 and 189 with 32 mm hole spacing for the 90° opening, flap height up to 600 mm, screws Ø3.5',
     guess: 'which of the two dimensions is on the cabinet and which on the flap, and the distances from the front / side' },
-  { key: 'hafele-duo', brand: 'Häfele', model: 'Duo standard', code: '373.66.xxx', kind: 'scissor', n: { body: [lh(37, 92), lh(69, 92)], door: pair(19, 90), minH: 200, maxH: 500, maxW: 1200, twoFrom: 600 },
-    seen: 'a flap stay used with hinges; mounting dimensions 19 / 90 / 92, minimum installation depth 130 mm, two fittings as a flap stay',
-    guess: 'the reference of each dimension and the hole spacing' },
-  { key: 'blum-hktop', brand: 'Blum', model: 'AVENTOS HK top', code: '22K2x00', kind: 'lift', n: { body: b4(37, 44, 64, 32, 5, 11.5), door: [...pair(20, 60), ...pair(52, 60)], minH: 210, maxH: 600, maxW: 1800 },
-    seen: 'no hinges; four holes Ø5 × 11.5 in the 32 mm system (37 and 64 on the drawing), minimum inner height 173 mm, cabinet height up to 600 mm, 4 screws per front bracket, width up to 1800 mm',
-    guess: 'the height of the hole rows below the top panel and the bracket position on the door' },
-  { key: 'blum-hks', brand: 'Blum', model: 'AVENTOS HK-S', code: '20K2x01', kind: 'lift', n: { body: [lh(37, 40, 3, 5), lh(37, 72, 3, 5), lh(69, 56, 3, 5)], door: pair(20, 50), minH: 180, maxH: 400, maxW: 1200, size: [120, 90, 24] },
-    seen: 'no hinges; 3 chipboard screws Ø4 × 35, small stay lift for cabinets up to about 400 mm high',
-    guess: 'the screw pattern and the bracket position on the door' },
-  { key: 'blum-hl', brand: 'Blum', model: 'AVENTOS HL top', code: '22L2x00', kind: 'lift', n: { body: [...b4(37, 60, 64, 32, 3, 5), lh(69, 140, 3, 5)], door: [...pair(20, 80), ...pair(52, 80)], minH: 300, maxH: 580, maxW: 1800, size: [190, 170, 28] },
-    seen: 'lifts the front straight up, no hinges; 5 chipboard screws Ø4 × 35, cabinet height 300–580 mm, width up to 1800 mm',
-    guess: 'the screw pattern and the bracket position on the door' },
-  { key: 'blum-hs', brand: 'Blum', model: 'AVENTOS HS top', code: '22S2x00', kind: 'lift', n: { body: [...b4(37, 60, 64, 32, 3, 5), lh(69, 140, 3, 5)], door: [...pair(20, 120), ...pair(52, 120)], minH: 350, maxH: 800, maxW: 1800, size: [190, 170, 28] },
-    seen: 'swings the front up and over the cabinet, no hinges; 5 chipboard screws Ø4 × 35, cabinet height 350–800 mm, width up to 1800 mm',
-    guess: 'the screw pattern and the bracket position on the door' },
-  { key: 'hafele-flap', brand: 'Häfele', model: 'Free flap 3.15', code: '372.91.xxx', kind: 'lift', n: { body: [lh(37, 60), lh(37, 92)], door: pair(20, 60), minH: 240, maxH: 650, maxW: 1200, size: [131, 100, 36] },
-    seen: 'hinge and lid stay in one (no hinges); side panel drilled 32 / 37 mm, fitting 131 mm long and 36 mm slim, needs 63 mm depth and 173 mm height inside, flaps up to 650 mm high',
-    guess: 'the height of the holes below the top panel and the bracket position on the flap' },
-  { key: 'hafele-up', brand: 'Häfele', model: 'Free up', code: '372.33.xxx', kind: 'lift', n: { body: b4(37, 60, 64, 32), door: [...pair(20, 80), ...pair(52, 80)], minH: 300, maxH: 600, maxW: 1800, size: [277, 150, 26] },
-    seen: 'parallel lift-up front without hinges; fitting 277 mm long and 25.5 mm slim, cabinet height up to 600 mm, screw fixing on a pre-drilled side panel',
+  { key: 'hafele-duo', brand: 'Häfele', model: 'Duo forte', code: '373.66.xxx', kind: 'scissor', trust: 0, n: { body: col(37, [160, 192], 3.5, 12), door: pair(19, 189), minH: 200, maxH: 700, maxW: 1200, twoFrom: 600 },
+    seen: 'a lid stay used with 110° concealed hinges; the mounting dimensions change with the opening angle — 75°: 224 / 196 · 90°: 160 / 189 (or 197 / 144) · 110°: 167 / 138, hole spacing 32, edge distance 19 / 37, screws Ø3.5; installation depth from 175 mm; lid height 200–700 mm, one or two stays by lid weight',
+    guess: 'this record is the 90° set; which dimension is on the cabinet and which on the lid, and the distances from the front / side' },
+  // ── tek kalkar (menteşesiz) ──
+  { key: 'blum-hktop', brand: 'Blum', model: 'AVENTOS HK top', code: '22K2x00', kind: 'lift', trust: 2, n: { body: [lh(28, 33, 3, 10), lh(39, 33, 3, 10), lh(130, 42, 3, 10), lh(141, 42, 3, 10)], door: AV_FRONT(62), minH: 205, maxH: 600, maxW: 1800 },
+    seen: 'no hinges; lift mechanism with 4 chipboard screws Ø4 × 35 (positioning template): 28 / 39 / 130 / 141 mm from the front edge, 33 / 33 / 42 / 42 mm below the top panel — the mechanism touches the top panel; front bracket 12.5 mm + overlay from the side, first screw 62 mm + overlay below the top panel, 4 screws 32 apart; the same position for every cabinet height; cabinet up to 600 mm high and 1800 mm wide, inner height from 173 mm, inner depth from 261 mm',
+    guess: 'nothing on the holes — the same values are in your lift-mechanism drawing; the catalogue needs no pre-drilling for this version, the holes here are Ø3 pilot holes' },
+  { key: 'blum-hktop-sys', brand: 'Blum', model: 'AVENTOS HK top · system screws', code: '22K2x10', kind: 'lift', trust: 1, n: { body: grid([37, 69, 133, 165], [36]), door: AV_FRONT(62), minH: 205, maxH: 600, maxW: 1800 },
+    seen: 'no hinges; lift mechanism with pre-mounted system screws: four holes Ø5 × 11.5 in the 32 mm system (dimensions 36 · 37 · 64 · 32 · 32 on the drawing); front bracket as AVENTOS HK top (12.5 + overlay / 62 + overlay, 4 screws 32 apart — checked on the 3D model)',
+    guess: 'the layout of the four cabinet holes: read as ONE row 36 mm below the top panel at 37 / 69 / 133 / 165 mm from the front; the drawing could not be seen — check with the Blum template before drilling' },
+  { key: 'blum-hks', brand: 'Blum', model: 'AVENTOS HK-S', code: '20K2x01', kind: 'lift', trust: 0, n: { body: [lh(37, 74, 5, 5), lh(101, 74, 5, 5)], door: pair(12.5, 50), minH: 180, maxH: 600, maxW: 0, size: [120, 90, 24] },
+    seen: 'no hinges; small stay lift fixed with 3 chipboard screws Ø4 × 35, positioning pegs Ø5 × 5; cabinet height up to 600 mm, inner depth from 240 mm',
+    guess: 'the peg position (74 mm below the top, 37 and 101 mm from the front) and the bracket position on the front' },
+  HL('blum-hl', '22L3200', 113), HL('blum-hl-35', '22L3500', 153), HL('blum-hl-38', '22L3800', 203), HL('blum-hl-39', '22L3900', 256),
+  { key: 'blum-hs', brand: 'Blum', model: 'AVENTOS HS top', code: '22S2x10', kind: 'lift', trust: 1, n: { body: AV_TOP(63), door: AV_FRONT(195), minH: 350, maxH: 800, maxW: 1800, size: [230, 150, 28] },
+    seen: `swings the front up and over the cabinet, no hinges; ${AV_SEEN}, upper row 63 mm below the top panel; front bracket 12.5 mm + overlay from the side, first screw 195 mm + overlay below the top panel, 4 screws 32 apart; cabinet height 350–800 mm, width up to 1800 mm, inner depth from 264 mm`,
+    guess: `${AV_GUESS}; that 195 is the UPPER screw of the front bracket (as on HK top)` },
+  { key: 'hafele-flap', brand: 'Häfele', model: 'Free flap 3.15', code: '372.91.xxx', kind: 'lift', trust: 0, n: { body: col(37, [38, 70, 102, 134], 5, 12), door: col(15.5, [34, 66, 98]), minH: 350, maxH: 650, maxW: 0, size: [131, 150, 36] },
+    seen: 'hinge and lid stay in one (no hinges), opening 107° (can be limited to 90°); cabinet holes Ø5 × 12 on the 37 mm line, 32 apart (dimensions 38 · 32 · 32 · 32 on the drawing); front panel dimensions 15.5 · 24.5 · 34 · 64 · 166 with 32 spacing; flap height 350–650 mm, inner depth from 132 mm',
+    guess: 'the number of holes and the height of the first one (38 read as the distance below the top panel); the whole front-panel pattern' },
+  { key: 'hafele-up', brand: 'Häfele', model: 'Free up', code: '372.33.xxx', kind: 'lift', trust: 0, n: { body: grid([37, 101], [60, 92], 5, 12), door: [...pair(20, 80), ...pair(52, 80)], minH: 350, maxH: 660, maxW: 1800, size: [277, 150, 26] },
+    seen: 'parallel lift-up front without hinges; fitting 277 mm long and 25.5 mm slim, flap height 350–660 mm, screw fixing on a pre-drilled side panel',
     guess: 'the hole pattern and the bracket position on the front' },
+  { key: 'grass-t57', brand: 'Grass', model: 'Kinvaro T-57', kind: 'lift', trust: 0, n: { body: [lh(37, 30, 5, 12), lh(37, 94, 5, 12), lh(69, 30, 5, 12)], door: col(27, [32, 96]), minH: 200, maxH: 500, maxW: 0, size: [150, 138, 26] },
+    seen: 'lift-up flap fitting (75° / 90°), no hinges; side wall holes Ø5 × 12: 37 mm from the front, 32 spacing along the depth, 30 and 64 on the height; front fixing 27 mm + side overlay, 64 / 32 on the height, Ø4 × 13 (pre-drill Ø2); needs 138 mm height inside',
+    guess: 'how many holes there are and which is where (the drawing could not be seen); the heights on the front' },
+  { key: 'grass-l80', brand: 'Grass', model: 'Kinvaro L-80', kind: 'lift', trust: 0, n: { body: [lh(37, 36, 5, 12), lh(69, 36, 5, 12), lh(197, 36, 5, 12), lh(229, 36, 5, 12), lh(69, 100, 5, 12)], door: col(15, [190, 222, 254, 286]), minH: 350, maxH: 600, maxW: 0, size: [260, 186, 28] },
+    seen: 'parallel lift flap fitting, no hinges; 5 side wall holes Ø5 × 12 (dimensions 37 · 32 · 128 · 32 along the depth, 36 · 32 · 64 on the height); front fixing 15 mm + side overlay, 3 × 32, first hole X by cabinet height (350–369: 190 · 370–389: 210 · 390–409: 230 · 410–429: 250 · 430–600: 270); needs 260 mm depth and 186 mm height',
+    guess: 'the layout of the five holes; X on the front is set for a 350–369 mm cabinet — change it for your height' },
 ];
 const liftCatId = (key: string) => `lift-cat-${key}`;
+const TRUST_NOTE = ['Representative — enter the hole positions from the maker\'s template before drilling', 'Catalogue values; the drawing itself could not be seen — check once against the maker\'s template', 'Checked: the maker\'s 3D model and the catalogue agree'];
 function catalogLift(c: CatLift, createdAt = Date.now()): Lift {
-  return normalizeLift({ id: liftCatId(c.key), kind: c.kind, name: `${c.brand} ${c.model}`, brand: c.brand, code: c.code, createdAt, ...LIFT_DEFAULTS[c.kind](), ...c.n,
-    note: `From the ${c.brand} sheet: ${c.seen}. Representative — check against the maker's template: ${c.guess}.` });
+  return normalizeLift({ id: liftCatId(c.key), kind: c.kind, name: `${c.brand} ${c.model}`, brand: c.brand, code: c.code, createdAt, ...LIFT_DEFAULTS[c.kind](), halfAdd: 0, insetAdd: 0, ...c.n,
+    note: `${TRUST_NOTE[c.trust]}. From the ${c.brand} sheet: ${c.seen}. Not confirmed: ${c.guess}.` });
 }
 export const LIFT_BRANDS = [...new Set(LIFT_CATALOG.map(c => c.brand))];
-const LIFT_CATALOG_KEY = 'yago.lifts.catalog', LIFT_CATALOG_V = 4;   // 4: makas ayrı tip (Slim-Mech · Maxi · Duo) + makas örneği ·   // 3: katlanırlar dolabın üstüne göre (yükseklik katsayısı kalktı)   // 2: örnekler (lift-std-…) Goker'in DWG'lerindeki yerlere çekildi
+const LIFT_CATALOG_KEY = 'yago.lifts.catalog', LIFT_CATALOG_V = 6;   // 6: delikler katalog + DWG ile elden geçti (HK-XS dik çift, HK top, HF / HS / HL top), güven rozeti, Grass + Hettich, bini farkı · 5: HK-XS makas tipinde · 4: makas ayrı tip · 3: katlanırlar dolabın üstüne göre · 2: örnekler DWG'lerdeki yerlere
 const LIFT_SEED: Array<[LiftKind, string, boolean]> = [['fold', 'Bi-fold lift (sample)', true], ['stay', 'Gas piston + hinges (sample)', true], ['scissor', 'Scissor stay + hinges (sample)', false], ['lift', 'Lift mechanism (sample)', false]];
+/** Örneklerin kaynağı (notta yazar) ve güven düzeyi. */
+const SEED_INFO: Record<LiftKind, [0 | 1 | 2, string]> = {
+  fold: [1, 'Blum AVENTOS HF top values (cabinet 520–1200 mm): system screws Ø5 × 11.5, 116 and 180 mm below the top panel, 101 and 229 mm from the front edge. Not confirmed: the hole layout (read from the catalogue numbers, the drawing could not be seen) and the plate on the lower door'],
+  stay: [1, 'From your gas-piston drawing = 90° opening: ball stud on the side panel 30 mm from the front edge and 239 mm below the top panel, door bracket 13.5 mm from the side, screws 50 and 82 mm below the top panel (Häfele gives X 25 · Y 238 · Z 80 for 90°). Not confirmed: the screw spacing of the side bracket (16 mm here) — it depends on the bracket'],
+  scissor: [2, 'Blum AVENTOS HK-XS values — your drawing and the catalogue agree: cabinet 37 mm from the front, 137 and 169 mm below the top panel; door 15.5 mm from the side, 126 and 158 mm below the top panel; half overlay + 9.5, inset + 18'],
+  lift: [2, 'Blum AVENTOS HK top values (chipboard screws) — your drawing and the catalogue agree: cabinet 28 / 39 / 130 / 141 mm from the front, 33 / 33 / 42 / 42 mm below the top panel; door 12.5 mm from the side, 62 / 94 / 126 / 158 mm below the top panel'],
+};
+const seedLift = (k: LiftKind, name: string, isDefault: boolean, createdAt: number, id = `lift-std-${k}`): Lift =>
+  normalizeLift({ id, kind: k, name, isDefault, ...LIFT_DEFAULTS[k](), note: `${TRUST_NOTE[SEED_INFO[k][0]]}. ${SEED_INFO[k][1]}.`, createdAt });
+/** GÜVEN ROZETİ: dokunulmamış hazır kayıt / örnek için 0 | 1 | 2; kullanıcının kaydettiği (kendi ölçüleri) için null. */
+export function liftTrust(l: Pick<Lift, 'id' | 'updatedAt'>): 0 | 1 | 2 | null {
+  if (l.updatedAt) return null;
+  const c = LIFT_CATALOG.find(x => liftCatId(x.key) === l.id); if (c) return c.trust;
+  const seed = LIFT_SEED.find(([k]) => `lift-std-${k}` === l.id);
+  return seed ? SEED_INFO[seed[0]][0] : null;
+}
+export const LIFT_TRUST_TITLE = TRUST_NOTE;
 /** KÜTÜPHANE AÇILIŞI: kayıt hiç yoksa her tipten bir örnek gelir (katlanır ve pistonlu örnek o kapak tipinin varsayılanı — menteşeler setten
  *  gelmeye devam eder); ardından hazır mekanizmalar bir kez eklenir (silinen geri gelmez, sürüm artınca dokunulmamışlar yenilenir). */
 export async function loadLiftLibrary(rec: { list?: Lift[] } | undefined): Promise<void> {
   let lifts = Array.isArray(rec?.list) ? rec!.list!.filter(l => l && l.id).map(normalizeLift) : null;
   const first = !lifts;
-  if (!lifts) lifts = LIFT_SEED.map(([k, name, def], i) => normalizeLift({ id: `lift-std-${k}`, kind: k, name, isDefault: def, ...LIFT_DEFAULTS[k](), createdAt: Date.now() + i }));
+  if (!lifts) lifts = LIFT_SEED.map(([k, name, def], i) => seedLift(k, name, def, Date.now() + i));
   let seen: { v: number; ids: string[] } = { v: 0, ids: [] };
   try { const raw = JSON.parse(localStorage.getItem(LIFT_CATALOG_KEY) ?? 'null') as typeof seen | null; if (raw && typeof raw === 'object') seen = { v: Number(raw.v) || 0, ids: Array.isArray(raw.ids) ? raw.ids : [] }; } catch { /* ilk kez */ }
   const stale = seen.v < LIFT_CATALOG_V;
@@ -1211,12 +1279,12 @@ export async function loadLiftLibrary(rec: { list?: Lift[] } | undefined): Promi
     if (!stale || l.updatedAt) return l;
     const c = LIFT_CATALOG.find(x => liftCatId(x.key) === l.id), seed = LIFT_SEED.find(([k]) => `lift-std-${k}` === l.id);
     // dokunulmamış hazır kayıt / örnek yenilenir (varsayılan işareti korunur)
-    return c ? { ...catalogLift(c, l.createdAt), isDefault: l.isDefault } : seed ? normalizeLift({ id: l.id, kind: seed[0], name: l.name, isDefault: l.isDefault, ...LIFT_DEFAULTS[seed[0]](), createdAt: l.createdAt }) : l;
+    return c ? { ...catalogLift(c, l.createdAt), isDefault: l.isDefault } : seed ? seedLift(seed[0], l.name, !!l.isDefault, l.createdAt, l.id) : l;
   });
   const add = LIFT_CATALOG.filter(c => !seen.ids.includes(liftCatId(c.key)) && !lifts!.some(l => l.id === liftCatId(c.key)));
   // sonradan gelen örnekler (makas): kütüphanesi olan kullanıcıya da bir kez eklenir
   const seeds = LIFT_SEED.filter(([k]) => !seen.ids.includes(`lift-std-${k}`) && !lifts!.some(l => l.id === `lift-std-${k}`))
-    .map(([k, name], i) => normalizeLift({ id: `lift-std-${k}`, kind: k, name, ...LIFT_DEFAULTS[k](), createdAt: Date.now() + i }));
+    .map(([k, name], i) => seedLift(k, name, false, Date.now() + i));
   lifts = [...lifts, ...seeds, ...add.map((c, i) => catalogLift(c, Date.now() + 10 + i))];
   try { localStorage.setItem(LIFT_CATALOG_KEY, JSON.stringify({ v: LIFT_CATALOG_V, ids: [...new Set([...seen.ids, ...LIFT_SEED.map(([k]) => `lift-std-${k}`), ...LIFT_CATALOG.map(c => liftCatId(c.key))])] })); } catch { /* yok */ }
   if (first || add.length || seeds.length || stale) await saveLifts(lifts); else useAppStore.getState().setLifts(lifts);
@@ -1233,6 +1301,7 @@ export interface LiftDoor {
   key: string; groupId: string; leafId: string; num: number; type: 'up' | 'fold'; /** üst kapak önce */ vfIds: string[]; boxes: CavityBox[];
   na: Ax; ns: Sg; ea: Ax; wa: Ax; /** önden bakışta SOL ucun `ea` eksenindeki yönü */ leftSign: Sg; width: number; height: number; thickness: number; /** yan panelin boyu (kabin yüksekliği) */ cabinetH: number;
   lift: Lift | null; spec: DoorLiftSpec | undefined; custom: boolean; off: boolean; hingeMode: LiftHingeMode; count: 1 | 2; autoCount: 1 | 2; side: 'left' | 'right';
+  /** kapağın ÜST panele oturuşu (menteşe türüyle aynı kural) ve ondan gelen bini farkı (mm aşağı) */ seat: 'full' | 'half' | 'inset'; kAdd: number;
   spots: LiftSpot[]; notes: string[]; error: string | null;
 }
 const liftOfLeaf = (g: Pick<DoorGroup, 'lifts'>, leafId: string, type: 'up' | 'fold', st: Pick<St, 'lifts'>): Lift | null => {
@@ -1298,11 +1367,13 @@ function solveLift(g: DoorGroup, leafId: string, type: 'up' | 'fold', num: numbe
   const inner = ns > 0 ? A.min[na] : A.max[na], width = round1(A.max[ea] - A.min[ea]), height = round1(all.max[wa] - all.min[wa]), thickness = round1(A.max[na] - A.min[na]);
   const spec = g.lifts?.[leafId], lift = liftOfLeaf(g, leafId, type, st), off = !!spec?.off;
   const custom = !!spec && (!!spec.off || spec.liftId != null || spec.count != null || spec.side != null || spec.hinge != null);
-  const autoCount: 1 | 2 = !lift || lift.twoFrom <= 0 || width >= lift.twoFrom - 0.05 ? 2 : 1, count = spec?.count ?? autoCount, side = spec?.side ?? lift?.single ?? 'left';
+  // katlanır / tek kalkar hep iki yanda (kapakta elle verilen adet / yan okunmaz); piston / makas kurala göre, kapakta değiştirilebilir
+  const sided = !!lift && liftSided(lift.kind);
+  const autoCount: 1 | 2 = !sided || width >= lift!.twoFrom - 0.05 ? 2 : 1, count: 1 | 2 = sided ? spec?.count ?? autoCount : 2, side = (sided ? spec?.side : undefined) ?? lift?.single ?? 'left';
   const L: Sg = (g.axis === 2 && g.side < 0) || (g.axis === 0 && g.side > 0) ? 1 : -1;   // önden bakışta SOL ucun eksendeki yönü (hingeSideOf ile aynı)
   const base = { key: leafId, groupId: g.id, leafId, num, type, vfIds: sorted.map(p => p.vfId), boxes: sorted.map(p => p.box), na, ns, ea, wa, leftSign: L, width, height, thickness, lift, spec, custom, off,
     hingeMode: lift ? liftHingeMode(lift, spec) : 'set' as LiftHingeMode, count, autoCount, side };
-  const none = (error: string | null, cabinetH = height): LiftDoor => ({ ...base, cabinetH, spots: [], notes: [], error });
+  const none = (error: string | null, cabinetH = height): LiftDoor => ({ ...base, seat: 'full', kAdd: 0, cabinetH, spots: [], notes: [], error });
   if (off) return none(null);
   if (!lift) return none(`No ${type === 'fold' ? 'bi-fold lift' : 'lift system'} in the library yet — add one under Accessories › Lift systems`);
   if (wa !== 1) return none('Lift systems are placed on upright fronts only');
@@ -1322,13 +1393,16 @@ function solveLift(g: DoorGroup, leafId: string, type: 'up' | 'fold', num: numbe
     return best;
   };
   // Üst panel: kapağın üst kenarının hizasında, arkasında duran yatay parça — "üstten" ölçüsü ALTINDAN başlar.
-  let roof: number | null = null, roofGap = 1e9;
+  let roof: number | null = null, roofGap = 1e9, roofOv = 0, roofT = 0;
   for (const h of hosts) {
     if (h.thin !== wa || lap(h.box, A, ea) < width * 0.3) continue;
     const z0 = Z(h.box.min[na]), z1 = Z(h.box.max[na]), under = top > 0 ? h.box.min[wa] : h.box.max[wa], gap = top * (edgeTop(A) - under);
     if (Math.max(z0, z1) < 40 || Math.min(z0, z1) > 30 || gap < -12 || gap > 80 || Math.abs(gap) > roofGap) continue;
-    roof = under; roofGap = Math.abs(gap);
+    roof = under; roofGap = Math.abs(gap); roofOv = gap; roofT = h.box.max[wa] - h.box.min[wa];
   }
+  // BİNİ FARKI (katalogdaki "+ K"): kapak üst panele yarım biniyorsa / içteyse menteşeli mekanizma o kadar aşağı iner (menteşe türü kuralıyla aynı eşik).
+  const seat: LiftDoor['seat'] = roof == null ? 'full' : roofOv < 0.5 ? 'inset' : roofOv > roofT * 0.6 ? 'full' : 'half';
+  const kAdd = seat === 'half' ? lift.halfAdd : seat === 'inset' ? lift.insetAdd : 0;
   const ends: Array<'left' | 'right'> = count === 2 ? ['left', 'right'] : [side], notes: string[] = [];
   let cabinetH = height;
   const spots = ends.map((end): LiftSpot => {
@@ -1341,14 +1415,14 @@ function solveLift(g: DoorGroup, leafId: string, type: 'up' | 'fold', num: numbe
     const dirE: Vec3 = [0, 0, 0], dirN: Vec3 = [0, 0, 0]; dirE[ea] = sg; dirN[na] = ns;
     const inside = (b: CavityBox, p: Vec3, a: Ax, c: Ax, m: number) => p[a] >= b.min[a] + m && p[a] <= b.max[a] - m && p[c] >= b.min[c] + m && p[c] <= b.max[c] - m;
     const body = lift.body.map((h): LiftHoleAt => {
-      const center = P(f, front - ns * h.x, y0 + ws * h.y);
+      const center = P(f, front - ns * h.x, y0 + ws * (h.y + kAdd));
       return { center, dir: dirE, d: h.d, depth: h.depth, id: `${tag}:b:${h.id}`, vfId: hit.h.vfId, kind: 'lift-body', ok: inside(hb, center, na, wa, h.d / 2 + 1) };
     });
     const leafHoles = (j: number): LiftHoleAt[] => {
       const part = sorted[j], list = j === 0 ? lift.door : lift.door2; if (!part) return [];
       const b = part.box, le = sg < 0 ? b.min[ea] : b.max[ea], x0 = lift.xRef === 'cabinet' ? f : le, lin = ns > 0 ? b.min[na] : b.max[na];
       return list.map((h): LiftHoleAt => {
-        const y = j === 0 ? (lift.yRef === 'cabinet' ? y0 : edgeTop(b)) + ws * h.y : lift.door2From === 'top' ? edgeTop(b) + ws * h.y : edgeBot(b) - ws * h.y;
+        const y = j === 0 ? (lift.yRef === 'cabinet' ? y0 + ws * (h.y + kAdd) : edgeTop(b) + ws * h.y) : lift.door2From === 'top' ? edgeTop(b) + ws * h.y : edgeBot(b) - ws * h.y;
         const center = P(x0 - sg * h.x, lin, y);
         return { center, dir: dirN, d: h.d, depth: h.depth, id: `${tag}:d${j}:${h.id}`, vfId: part.vfId, kind: 'lift-door', ok: inside(b, center, ea, wa, h.d / 2 + 0.5) && h.depth <= b.max[na] - b.min[na] - 1 };
       });
@@ -1392,7 +1466,7 @@ function solveLift(g: DoorGroup, leafId: string, type: 'up' | 'fold', num: numbe
   if (lift.maxH > 0 && cabinetH > lift.maxH + 0.5) notes.push(`Cabinet ${fmtMm(cabinetH)} mm high — ${lift.name} goes up to ${lift.maxH} mm`);
   if (lift.maxW > 0 && width > lift.maxW + 0.5) notes.push(`Door ${fmtMm(width)} mm wide — ${lift.name} goes up to ${lift.maxW} mm`);
   if (type === 'fold' && sorted.length < 2) notes.push('A bi-fold lift needs the two doors of a bi-fold front');
-  return { ...base, cabinetH, spots, notes, error: spots.every(s => !s.ok) ? spots[0]?.note ?? 'No side panel to carry the lift system' : null };
+  return { ...base, seat, kAdd, cabinetH, spots, notes, error: spots.every(s => !s.ok) ? spots[0]?.note ?? 'No side panel to carry the lift system' : null };
 }
 const fmtMm = (v: number): string => String(round1(v));
 export function liftTotals(doors: LiftDoor[]): { n: number; doors: number; bad: number } {
@@ -1578,10 +1652,10 @@ export function liftMesh(kind: LiftKind, inp: FoldLiftInput): Record<LiftTone, T
   const avg = (l: number[], d: number) => (l.length ? l.reduce((a, b) => a + b, 0) / l.length : d), lo = (l: number[], d: number) => (l.length ? Math.min(...l) : d), hi = (l: number[], d: number) => (l.length ? Math.max(...l) : d);
   const bys = inp.body.map(p => p[0]), bzs = inp.body.map(p => p[1]), dxs = inp.door.map(p => p[0]), dzs = inp.door.map(p => p[1]);
   /** y–z düzleminde yassı kol (kalınlık x boyunca x0…x1): uçları yuvarlak. */
-  const bar = (py: number, pz: number, qy: number, qz: number, w: number, x0: number, x1: number): THREE.BufferGeometry => {
+  const bar = (py: number, pz: number, qy: number, qz: number, w: number, x0: number, x1: number, r = w / 2, ext = w / 2): THREE.BufferGeometry => {
     const d = V(0, qy - py, qz - pz), len = Math.max(1, d.length()); d.normalize();
     const m = new THREE.Matrix4().makeBasis(d, new THREE.Vector3().crossVectors(V(1, 0, 0), d).normalize(), V(1, 0, 0)).setPosition(0, py, pz);
-    return slab(rrect(-w / 2, len + w / 2, -w / 2, w / 2, w / 2, 6), x0, x1, m);
+    return slab(rrect(-ext, len + ext, -w / 2, w / 2, r, 6), x0, x1, m);
   };
   const rivet = (y: number, z: number, x0: number, x1: number, r = 3.8) => { out.zinc.push(cyl([x0, y, z], [x1, y, z], r, 20)); };
   const screwsBody = (x: number) => { for (const [y, z] of inp.body) out.zinc.push(cyl([x, y, z], [x + 1.6, y, z], 4.2, 20)); };
@@ -1603,9 +1677,9 @@ export function liftMesh(kind: LiftKind, inp: FoldLiftInput): Record<LiftTone, T
     out.satin.push(slab(rrect(0, 24, dz - 10, dz + 10, 7), xs + 4.6, xs + 7, side));
     out.zinc.push(cyl([xs - 4.5, 15, dz], [xs + 4.6, 15, dz], 5.6, 24));
     const A = V(xs, by, bz), B = V(xs, 15, dz), d = A.clone().sub(B), L = d.length(); d.normalize();
-    if (L > 60) {
+    if (L > 24) {
       const at = (s: number): Vec3 => { const p = B.clone().addScaledVector(d, s); return [p.x, p.y, p.z]; };
-      const tube = 16 + (L - 32) * 0.56;
+      const tube = 16 + Math.max(4, (L - 32) * 0.56);
       out.coat.push(cyl(at(4), at(16), 6.4, 22)); out.coat.push(cyl(at(L - 16), at(L - 4), 6.4, 22));       // uç yuvaları
       out.satin.push(cyl(at(16), at(tube), 9.2, 30));                                                       // gövde borusu
       out.zinc.push(cyl(at(15), at(18.5), 10, 30)); out.zinc.push(cyl(at(tube - 4), at(tube), 10, 30));      // bilezikler
@@ -1613,26 +1687,37 @@ export function liftMesh(kind: LiftKind, inp: FoldLiftInput): Record<LiftTone, T
       out.nickel.push(cyl(at(tube), at(L - 16), 4.1, 20));                                                   // mil
     }
   } else if (kind === 'scissor') {
-    // MAKAS: yaylı gövde yan panelde, iki kol dirsekte perçinli; kapak kapalıyken dirsek dolabın içine doğru katlıdır.
-    const by = avg(bys, 76), bz = avg(bzs, -60), dp = doorPlate(0), dz = (dp.z0 + dp.z1) / 2;
-    const ya = lo(bys, by) - 22, yb = hi(bys, by) + 30, zb = lo(bzs, bz) - 20, zt = hi(bzs, bz) + 20;
-    out.satin.push(slab(rrect(ya - 3, yb + 3, zb - 3, zt + 3, 7), 0, 1.8, side));
-    out.satin.push(slab(roundPoly([[ya, zb], [yb - 16, zb], [yb, zb + 14], [yb, zt], [ya, zt]], 8, 5), 1.8, 12, side));
-    out.coat.push(slab(roundPoly([[ya + 2.5, zb + 2.5], [yb - 17, zb + 2.5], [yb - 2.5, zb + 15], [yb - 2.5, zt - 2.5], [ya + 2.5, zt - 2.5]], 7, 5), 12, 14.5, side));
-    screwsBody(14.5);
-    const ay = yb - 12, az = zb + 13;                         // güç ayar vidası (kapakta)
-    out.zinc.push(cyl([14.5, ay, zt - 12], [16, ay, zt - 12], 5.2, 24));
-    out.satin.push(slab(rrect(ay - 3.6, ay + 3.6, zt - 12.6, zt - 11.4, 0.3, 1), 16, 16.4, side));
-    // kapaktaki bağlantı: kulak + pim
-    out.satin.push(slab(rrect(0, 24, dz - 10, dz + 10, 7), 10, 12.4, side));
-    const A: P2 = [ya + 12, az], B: P2 = [15, dz], ab = Math.hypot(B[0] - A[0], B[1] - A[1]), l = Math.max(ab * 0.6, ab / 2 + 4), h = Math.sqrt(Math.max(0, l * l - (ab * ab) / 4));
-    // dirsek: AB'nin ortasından, AB'ye dik ve dolabın içine (+y) doğru
-    let nx = -(B[1] - A[1]) / (ab || 1), nz = (B[0] - A[0]) / (ab || 1); if (nx < 0) { nx = -nx; nz = -nz; }
-    const E: P2 = [(A[0] + B[0]) / 2 + nx * h, (A[1] + B[1]) / 2 + nz * h];
-    out.nickel.push(bar(A[0], A[1], E[0], E[1], 15, 14.6, 17.4));
-    out.nickel.push(bar(E[0], E[1], B[0], B[1], 15, 17.6, 20.4));
-    out.satin.push(bar(A[0] + (E[0] - A[0]) * 0.18, A[1] + (E[1] - A[1]) * 0.18, A[0] + (E[0] - A[0]) * 0.82, A[1] + (E[1] - A[1]) * 0.82, 5, 17.4, 18.2));   // kol üstünde takviye kabartması
-    rivet(A[0], A[1], 12, 19); rivet(E[0], E[1], 13.6, 22.2, 4.4); rivet(B[0], B[1], 9.4, 22.2);
+    /* MAKAS / YAYLI KOL — Blum AVENTOS HK-XS'in DWG'sinden (Goker, 15 Ara 2026): yan panelde DİK bağlantı plakası (iki vida alt alta; altında
+       pim) · pimden yukarı-arkaya YATIK duran yaylı gövde (kartuş, ~157 boy) · kartuşun üst ucundaki pimden öne-aşağı inen KOL · kolun ucundaki
+       mafsal, kapaktaki dik plakanın pimine takılır. Hepsi deliklere bağlıdır: plaka gövde deliklerinin, kapak plakası kapak deliklerinin üstünde. */
+    const by = avg(bys, 38.5), zT = hi(bzs, -137), zB = lo(bzs, -169), dp = doorPlate(0), dz = (dp.z0 + dp.z1) / 2, xc = Math.max(13, dp.x);
+    const y0 = lo(bys, by) - 10.3, y1 = hi(bys, by) + 10.3;
+    out.satin.push(slab(rrect(y0, y1, zB - 26.3, zT + 10.3, 6), 0, 1.6, side));                             // yan paneldeki plaka
+    out.satin.push(slab(rrect(y0 + 2.2, y1 - 2.2, zB - 24.5, zB - 6.5, 5), 1.6, 4.6, side));                // pim yuvası
+    screwsBody(1.6);
+    const A: P2 = [by + 1.5, zB - 16], LEN = 157.5, up = Math.min(147.3, -34 - A[1]), back = Math.sqrt(Math.max(30 * 30, LEN * LEN - up * up));
+    const T: P2 = [A[0] + back, A[1] + up], B: P2 = [12.5, dz];
+    // yaylı gövde (kartuş): çelik kılıf + plastik kapak + güç ayar vidası + gösterge çizgileri
+    const ux = (T[0] - A[0]) / LEN, uz = (T[1] - A[1]) / LEN, at = (t: number, o = 0): P2 => [A[0] + ux * t - uz * o, A[1] + uz * t + ux * o];
+    out.satin.push(bar(A[0], A[1], T[0], T[1], 27, xc - 10, xc + 10, 5, 12));
+    const c0 = at(14), c1 = at(LEN - 30);
+    out.coat.push(bar(c0[0], c0[1], c1[0], c1[1], 21, xc + 10, xc + 11.4, 4, 4));
+    const sv = at(30);
+    out.zinc.push(cyl([xc + 11.4, sv[0], sv[1]], [xc + 12.8, sv[0], sv[1]], 5, 24));
+    out.satin.push(slab(rrect(-3.4, 3.4, -0.6, 0.6, 0.3, 1).map(([u, v]) => [sv[0] + u * ux - v * uz, sv[1] + u * uz + v * ux] as P2), xc + 12.8, xc + 13.2, side));
+    for (let i = 0; i < 5; i++) { const g0 = at(52 + i * 7, -6), g1 = at(52 + i * 7, 6); out.zinc.push(bar(g0[0], g0[1], g1[0], g1[1], 1.1, xc + 11.4, xc + 11.8, 0.3, 0)); }
+    rivet(A[0], A[1], 1.6, xc + 10.6, 3.1); out.zinc.push(cyl([xc + 10, A[0], A[1]], [xc + 10.7, A[0], A[1]], 5.2, 22));
+    rivet(T[0], T[1], xc - 10.7, xc + 10.7, 3.5);
+    // kol: üst pimin çevresinde üçgen baş, düz gövde, kapağa yakın mafsal (plastik klips)
+    const K: P2 = [B[0] + 19, B[1] + 30], kd = Math.hypot(T[0] - K[0], T[1] - K[1]) || 1, kx = (K[0] - T[0]) / kd, kz = (K[1] - T[1]) / kd;
+    out.nickel.push(slab(roundPoly([[T[0] + 13, T[1] + 9], [T[0] + 9, T[1] - 15], [T[0] + kx * 34 - kz * 6, T[1] + kz * 34 + kx * 6], [T[0] + kx * 30 + kz * 7, T[1] + kz * 30 - kx * 7], [T[0] - 6, T[1] + 13]], 4, 4), xc - 6.5, xc + 6.5, side));
+    out.nickel.push(bar(T[0] + kx * 24, T[1] + kz * 24, K[0], K[1], 9, xc - 4, xc + 4, 2, 3));
+    out.satin.push(bar(T[0] + kx * 34, T[1] + kz * 34, K[0] - kx * 8, K[1] - kz * 8, 3.4, xc + 4, xc + 4.8, 1, 0));
+    out.coat.push(slab(roundPoly([[B[0] - 3.5, B[1] - 9], [B[0] + 9, B[1] - 11], [K[0] + 8, K[1] - 4], [K[0] + 1, K[1] + 5], [B[0] - 3.5, B[1] + 9]], 3.5, 4), xc - 6.5, xc + 6.5, side));
+    rivet(K[0] - 3, K[1] - 6, xc - 7.2, xc + 7.2, 2.4);
+    // kapaktaki plakanın iki kulağı + pim
+    for (const x0 of [xc - 8.7, xc + 6.9]) out.satin.push(slab(roundPoly([[2.4, dz - 13], [B[0] + 4, dz - 4.5], [B[0] + 4, dz + 4.5], [2.4, dz + 13]], 2.5, 3), x0, x0 + 1.8, side));
+    rivet(B[0], B[1], xc - 9.4, xc + 9.4, 2);
   } else {
     // TEK KALKAR: gövde üst panelin hemen altında, kollar öne-aşağı kapağın arkasındaki dik kola iner.
     const yc = avg(bys, 100), zc = avg(bzs, -46), Lh = Math.max(185, hi(bys, yc) - lo(bys, yc) + 58), Hh = Math.max(91, hi(bzs, zc) - lo(bzs, zc) + 58);

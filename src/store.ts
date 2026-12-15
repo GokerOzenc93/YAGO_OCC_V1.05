@@ -1031,6 +1031,9 @@ export interface Lift {
   /** MENTEŞE: none = yok · set = menteşe setinden (bini durumuna göre) · own = aşağıdaki delik ölçüleriyle (üst menteşe · ara menteşe) */
   hinge: LiftHingeMode; topHinge: HingeHoles; midHinge: HingeHoles;
   /** KAÇ MEKANİZMA: kapak genişliği bu ölçüden itibaren İKİ (0 = hep iki) · tekken hangi yanda */ twoFrom: number; single: 'left' | 'right';
+  /** BİNİ FARKI (menteşeli mekanizmalar; katalogdaki "+ K": menteşe kolunun kırımı): kapak üst panele YARIM biniyorsa / İÇTEyse gövde delikleri ve
+   *  kabine göre ölçülen kapak delikleri bu kadar AŞAĞI iner (Blum HK-XS: 9.5 / 18 · Samet Slim-Mech: 9 / 18). Tam binide 0. */
+  halfAdd: number; insetAdd: number;
   /** Katalog sınırları (0 = sınır yok): dışına çıkılırsa uyarı. */ minH: number; maxH: number; maxW: number;
   /** temsili modelin gövdesi: derinlik boyunca · yükseklik · kalınlık */ size: [number, number, number];
 }
