@@ -1012,8 +1012,8 @@ export interface HingeFit { shapeId: string; groupId: string; label?: string; pi
    ÜÇ TİP — fold = KATLANARAK kalkar (iki parçalı ön: kol alt kapağa bağlanır; üst kapak menteşeli, iki kapak arası ara menteşe — bazı modellerde
    menteşe yok) · stay = PİSTON / MAKAS (tek kapak; kapağı MENTEŞE taşır, menteşe bini durumuna göre setten gelir) · lift = TEK KALKAR (mekanizma
    menteşe görevi görür: menteşe yok, sorulmaz).
-   DELİKLER: gövdede YAN PANELİN iç yüzünde (`x` ön kenardan içeri · `y` üst panelin altından aşağı; `yK` > 0 ise y'ye yK × kabin yüksekliği
-   eklenir — Blum HF "H = KH × 0.3 − 57" gibi), kapakta İÇ yüzde (`x` yandan · `y` üstten). Kapak deliklerinin başvurusu eksen başına seçilir:
+   DELİKLER: gövdede YAN PANELİN iç yüzünde (`x` ön kenardan içeri · `y` üst panelin ALTINDAN aşağı — HER ZAMAN dolabın üstüne göre: dolap
+   uzayınca mekanizma üstteki mesafesini korur; Goker, 15 Ara 2026), kapakta İÇ yüzde (`x` yandan · `y` üstten). Kapak deliklerinin başvurusu eksen başına seçilir:
    'cabinet' = kabinin iç köşesinden (yan panelin iç yüzü / üst panelin altı — bini değişse de mekanizmayla hizalı kalır; kataloglar böyle verir:
    "18 + bini") · 'door' = kapağın kendi kenarından. Katlanırda `door` ÜST kapak, `door2` ALT kapak (y: alt kapağın üst ya da alt kenarından). */
 export type LiftKind = 'fold' | 'stay' | 'lift';
@@ -1025,7 +1025,7 @@ export type HingeHoles = Pick<Hinge, 'cupEdge' | 'cupD' | 'cupDepth' | 'screwOff
 export interface Lift {
   id: string; name: string; kind: LiftKind; brand?: string; code?: string; note?: string; layerId?: string | null; createdAt: number; updatedAt?: number;
   /** o kapak tipinin VARSAYILANI: fold → katlanır kapak · stay / lift → kalkar kapak (ikisi tek havuz) */ isDefault?: boolean;
-  body: LiftHole[]; /** kabin yüksekliği katsayısı (0 = sabit ölçü) */ yK: number;
+  body: LiftHole[];
   door: LiftHole[]; door2: LiftHole[]; xRef: LiftRef; yRef: LiftRef; /** alt kapakta y hangi kenardan */ door2From: 'top' | 'bottom';
   /** MENTEŞE: none = yok · set = menteşe setinden (bini durumuna göre) · own = aşağıdaki delik ölçüleriyle (üst menteşe · ara menteşe) */
   hinge: LiftHingeMode; topHinge: HingeHoles; midHinge: HingeHoles;

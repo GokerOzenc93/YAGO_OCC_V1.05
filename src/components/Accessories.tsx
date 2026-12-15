@@ -5564,8 +5564,8 @@ function LiftStageScene({ lift, step, hint, onHint, onPatch }: { lift: Lift; ste
   const { T, W, D, OV } = LS, H = liftStageH(lift), IW = W - 2 * T, IH = H - 2 * T, fold = lift.kind === 'fold', mid = -IH / 2;
   const holeStep = step === 'body' || step === 'door' || step === 'door2', ghost = holeStep, doorOp = step === 'type' || step === 'count' ? 0.3 : 1;
   const two = lift.twoFrom <= 0, showR = step !== 'body';
-  const yAdd = lift.yK * H, x0 = lift.xRef === 'cabinet' ? 0 : -OV, y0 = lift.yRef === 'cabinet' ? 0 : OV, lowTop = mid - 1.5, lowBot = -IH - OV;
-  const bodyP = (h: LiftHole): Vec3 => [0, -(h.y + yAdd), -h.x], doorP = (h: LiftHole): Vec3 => [x0 + h.x, y0 - h.y, 0];
+  const x0 = lift.xRef === 'cabinet' ? 0 : -OV, y0 = lift.yRef === 'cabinet' ? 0 : OV, lowTop = mid - 1.5, lowBot = -IH - OV;
+  const bodyP = (h: LiftHole): Vec3 => [0, -h.y, -h.x], doorP = (h: LiftHole): Vec3 => [x0 + h.x, y0 - h.y, 0];
   const door2P = (h: LiftHole): Vec3 => [x0 + h.x, lift.door2From === 'top' ? lowTop - h.y : lowBot + h.y, 0];
   const lists: Array<{ key: 'body' | 'door' | 'door2'; holes: LiftHole[]; at: (h: LiftHole) => Vec3; rot: [number, number, number]; out: Vec3 }> = [
     { key: 'body', holes: lift.body, at: bodyP, rot: [0, Math.PI / 2, 0], out: [0.4, 0, 0] },
@@ -5604,7 +5604,7 @@ function LiftStageScene({ lift, step, hint, onHint, onPatch }: { lift: Lift; ste
       ))}
       {fold && [false, true].map(right => (!right || showR) && (() => {
         // ayrıntılı katlanır mekanizma: gövde deliklerin üstünde, kol pimden alt kapaktaki bağlantının mafsalına (sahne → kanonik: x, −z, y)
-        const m = foldLiftMesh({ body: lift.body.map(h => [h.x, -(h.y + yAdd)] as [number, number]), door: lift.door2.map(h => { const p = door2P(h); return [p[0], p[1]] as [number, number]; }) });
+        const m = foldLiftMesh({ body: lift.body.map(h => [h.x, -h.y] as [number, number]), door: lift.door2.map(h => { const p = door2P(h); return [p[0], p[1]] as [number, number]; }) });
         return (
           <group key={`f${right}`} matrix={frame([right ? IW : 0, 0, 0], right)} matrixAutoUpdate={false}>
             {(['nickel', 'satin', 'coat', 'zinc'] as const).map(t => m[t] && mesh({ tone: t, geo: m[t]! }, ghost || !sideOn(right)))}
@@ -5633,7 +5633,7 @@ function LiftStageScene({ lift, step, hint, onHint, onPatch }: { lift: Lift; ste
         <StageTag at={[1, -IH * 0.62, 12]} text="front edge" color={REF} /><StageTag at={[1, 9, -D * 0.6]} text="top panel" color={REF} />
         {sel && <>
           <SceneDim tag="lift-x" letter="X" label="From the front edge" value={sel.x} a={[1, bodyP(sel)[1], 0]} b={[1, bodyP(sel)[1], -sel.x]} off={[0, -34, 0]} on min={-200} max={2000} onCommit={v => setHole('body', sel.id, { x: round1(v) })} />
-          <SceneDim tag="lift-y" letter="Y" label="From under the top panel" value={sel.y + yAdd} a={[1, 0, -sel.x]} b={[1, bodyP(sel)[1], -sel.x]} off={[0, 0, -34]} on min={-2000} max={3000} onCommit={v => setHole('body', sel.id, { y: round1(v - yAdd) })} />
+          <SceneDim tag="lift-y" letter="Y" label="From under the top panel" value={sel.y} a={[1, 0, -sel.x]} b={[1, bodyP(sel)[1], -sel.x]} off={[0, 0, -34]} on min={-2000} max={3000} onCommit={v => setHole('body', sel.id, { y: round1(v) })} />
         </>}
       </>}
       {(step === 'door' || step === 'door2') && cur && (() => {
@@ -5661,9 +5661,9 @@ const LIFT_STEP_HINT: Record<LiftStep, string> = {
   hinge: 'Top hinge on the top panel · centre hinge on the fold line', count: 'Seen from the front',
 };
 function liftStageView(lift: Lift, step: LiftStep): StageView {
-  const { T, W, D, OV } = LS, H = liftStageH(lift), IW = W - 2 * T, IH = H - 2 * T, mid = -IH / 2, yAdd = lift.yK * H;
+  const { T, W, D, OV } = LS, H = liftStageH(lift), IW = W - 2 * T, IH = H - 2 * T, mid = -IH / 2;
   const mx = (l: LiftHole[], f: (h: LiftHole) => number, d: number) => (l.length ? Math.max(...l.map(f)) : d);
-  if (step === 'body') { const x = Math.max(190, mx(lift.body, h => h.x, 100) + 90), y = Math.max(190, mx(lift.body, h => h.y + yAdd, 100) + 90); return { dir: [1, 0, 0], min: [0, -y, -x], max: [0, T + 14, 34], ortho: true }; }
+  if (step === 'body') { const x = Math.max(190, mx(lift.body, h => h.x, 100) + 90), y = Math.max(190, mx(lift.body, h => h.y, 100) + 90); return { dir: [1, 0, 0], min: [0, -y, -x], max: [0, T + 14, 34], ortho: true }; }
   if (step === 'door') { const x = Math.max(200, mx(lift.door, h => h.x, 60) + 130), y = Math.max(190, mx(lift.door, h => h.y, 80) + 90); return { dir: [0, 0, -1], min: [-T - 8, -y, 0], max: [x, T + 14, 0], ortho: true }; }
   if (step === 'door2') {
     const x = Math.max(200, mx(lift.door2, h => h.x, 60) + 130), y = Math.max(170, mx(lift.door2, h => h.y, 80) + 90);

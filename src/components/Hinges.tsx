@@ -1092,10 +1092,10 @@ function LiftKindCards({ value, onPick }: { value: LiftKind | null; onPick: (k: 
 }
 /** DELİK RESMİ: başvuru köşesi sol üstte (alt kapakta istenirse sol altta); kalın çizgiler başvuru kenarları, delikler numaralı. Üzerine gelinen
  *  (yoksa ilk) deliğin iki ölçüsü çizilir. */
-function HolePlot({ holes, yAdd = 0, xLabel, yLabel, bottom = false, wood = HC.host, hint, data }: {
-  holes: LiftHole[]; yAdd?: number; xLabel: string; yLabel: string; bottom?: boolean; wood?: string; hint: string | null; data: string;
+function HolePlot({ holes, xLabel, yLabel, bottom = false, wood = HC.host, hint, data }: {
+  holes: LiftHole[]; xLabel: string; yLabel: string; bottom?: boolean; wood?: string; hint: string | null; data: string;
 }) {
-  const W = 300, H = 176, x0 = 30, y0 = 24, pts = holes.map(h => ({ ...h, yy: Math.max(0, h.y + yAdd) }));
+  const W = 300, H = 176, x0 = 30, y0 = 24, pts = holes.map(h => ({ ...h, yy: Math.max(0, h.y) }));
   const k = Math.min(2.3, (W - x0 - 46) / Math.max(110, ...pts.map(p => p.x + 34)), (H - y0 - 16) / Math.max(96, ...pts.map(p => p.yy + 30)));
   const X = (mm: number) => x0 + mm * k, yRef = bottom ? H - y0 : y0, Y = (mm: number) => (bottom ? yRef - mm * k : yRef + mm * k), cur = pts.find(p => p.id === hint) ?? pts[0];
   const txt = { fontSize: 9.5, fontWeight: 600, fill: HC.mute, letterSpacing: '0.07em' };
@@ -1208,7 +1208,6 @@ export function LiftStepBody({ step, draft, setDraft, hint, onHint }: { step: Li
   if (step === 'body') return (
     <div className="flex flex-col gap-1.5">
       <HoleRows data="body" holes={draft.body} onChange={l => set({ body: l })} xLabel="From front" yLabel="From top" hint={hint} onHint={onHint} seed={BODY_SEED} />
-      <Cell label="+ cabinet height ×" title="Some systems sit lower in a taller cabinet (Blum AVENTOS HF: cabinet height × 0.3 − 57). The holes are placed at this factor × cabinet height + their own 'from top' value. 0 = a fixed distance."><QbNum value={draft.yK} max={1} w={40} fine onCommit={v => set({ yK: v })} /></Cell>
     </div>
   );
   if (step === 'door') return (
@@ -1414,7 +1413,7 @@ function LiftPanel({ fit, open }: { fit: LiftFit; open: boolean }) {
                   </div>
                   <div className="rounded-[8px] bg-[#fbfaf7] ring-1 ring-[#efebe4] p-1.5 flex flex-col gap-1">
                     <span className={PANEL_LABEL}>Side panel holes · {lift.body.length}</span>
-                    <HolePlot data="panel-body" holes={lift.body} yAdd={lift.yK * cur.cabinetH} xLabel="FRONT EDGE" yLabel="UNDER THE TOP PANEL" hint={null} />
+                    <HolePlot data="panel-body" holes={lift.body} xLabel="FRONT EDGE" yLabel="UNDER THE TOP PANEL" hint={null} />
                   </div>
                 </>}
                 {cur.custom && (

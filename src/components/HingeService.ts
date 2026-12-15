@@ -1058,13 +1058,13 @@ const holesOf = ({ cupEdge, cupD, cupDepth, screwOff, screwGap, screwD, screwDep
 /* Varsayılanlar (temsili; her biri düzenleyicide değişir): gövde delikleri Euro vida Ø5 × 12, ön kenardan 37 (32 sistemi); kapak delikleri
    sunta vidası kılavuzu Ø3 × 10, kabinin iç köşesinden ölçülür. Katlanırda yükseklik Blum HF kuralıyla: kabin yüksekliği × 0.3 − 57. */
 export const LIFT_DEFAULTS: Record<LiftKind, () => LiftNums> = {
-  fold: () => ({ body: [lh(37, -57), lh(37, -25), lh(69, -57), lh(69, -25)], yK: 0.3, door: [], door2: [lh(30, 45, 3, 10), lh(30, 77, 3, 10)], xRef: 'cabinet', yRef: 'cabinet', door2From: 'top',
+  fold: () => ({ body: [lh(37, 123), lh(37, 155), lh(69, 123), lh(69, 155)], door: [], door2: [lh(30, 45, 3, 10), lh(30, 77, 3, 10)], xRef: 'cabinet', yRef: 'cabinet', door2From: 'top',
     hinge: 'set', twoFrom: 0, single: 'left', minH: 480, maxH: 1040, maxW: 1800, size: [190, 150, 26] }),
   // Örnek DWG (pistonlu kalkar): pistonun alt ucu kapağın ~32 mm arkasında, üst panelin 245 altında; kapaktaki bağlantı yandan 12.8, üstten 44–88.
-  stay: () => ({ body: [lh(32, 229), lh(32, 261)], yK: 0, door: [lh(12.8, 50, 3, 10), lh(12.8, 82, 3, 10)], door2: [], xRef: 'cabinet', yRef: 'cabinet', door2From: 'top',
+  stay: () => ({ body: [lh(32, 229), lh(32, 261)], door: [lh(12.8, 50, 3, 10), lh(12.8, 82, 3, 10)], door2: [], xRef: 'cabinet', yRef: 'cabinet', door2From: 'top',
     hinge: 'set', twoFrom: 900, single: 'left', minH: 240, maxH: 600, maxW: 1200, size: [64, 30, 14] }),
   // Örnek DWG (tek kalkar): gövde kapağın 3–188 mm arkasında, üst panelin 4–95 altında (30 kalın); kapaktaki kol plakası yandan 12.3, üstten 56–164.
-  lift: () => ({ body: [lh(37, 30, 5, 11.5), lh(37, 62, 5, 11.5), lh(165, 30, 5, 11.5), lh(165, 62, 5, 11.5)], yK: 0, door: [lh(12.3, 78, 3, 10), lh(12.3, 110, 3, 10), lh(12.3, 142, 3, 10)], door2: [],
+  lift: () => ({ body: [lh(37, 30, 5, 11.5), lh(37, 62, 5, 11.5), lh(165, 30, 5, 11.5), lh(165, 62, 5, 11.5)], door: [lh(12.3, 78, 3, 10), lh(12.3, 110, 3, 10), lh(12.3, 142, 3, 10)], door2: [],
     xRef: 'cabinet', yRef: 'cabinet', door2From: 'top', hinge: 'none', twoFrom: 0, single: 'left', minH: 210, maxH: 600, maxW: 1800, size: [185, 91, 30] }),
 };
 /** Katlanırın KENDİ menteşeleri — örnek DWG'den (katlanarak kalkar): üst menteşenin tası kapağın üstünden ~24, taban üst panelde önden ~37;
@@ -1080,7 +1080,8 @@ export function normalizeLift(raw: Partial<Lift> & { id: string }): Lift {
   return {
     id: raw.id, name: String(raw.name ?? '').trim() || LIFT_KIND_LABEL[kind], kind, layerId: raw.layerId ?? null, createdAt: raw.createdAt ?? Date.now(), updatedAt: raw.updatedAt, isDefault: !!raw.isDefault,
     ...txt('brand', raw.brand), ...txt('code', raw.code), ...txt('note', raw.note),
-    body: normHoles(raw.body, d.body), yK: num(raw.yK, d.yK, 0, 1), door: normHoles(raw.door, d.door), door2: kind === 'fold' ? normHoles(raw.door2, d.door2) : [],
+    // eski kayıt: yükseklik katsayısı (yK × kabin yüksekliği) 600'lük dolaba göre sabit mesafeye çevrilir — mekanizma hep üste göre durur
+    body: normHoles(raw.body, d.body).map(h => ({ ...h, y: round1(h.y + num((raw as { yK?: number }).yK, 0, 0, 1) * 600) })), door: normHoles(raw.door, d.door), door2: kind === 'fold' ? normHoles(raw.door2, d.door2) : [],
     xRef: ref(raw.xRef, d.xRef), yRef: ref(raw.yRef, d.yRef), door2From: raw.door2From === 'bottom' ? 'bottom' : 'top',
     // Menteşe: tek kalkarda yok, piston / makasta hep setten (bini durumuna göre); yalnız katlanırda seçilir.
     hinge: kind === 'lift' ? 'none' : kind === 'stay' ? 'set' : raw.hinge === 'none' || raw.hinge === 'own' ? raw.hinge : 'set',
@@ -1145,13 +1146,13 @@ interface CatLift { key: string; brand: string; model: string; code?: string; ki
 const b4 = (x: number, y: number, dx: number, dy: number, d = 5, depth = 12): LiftHole[] => [lh(x, y, d, depth), lh(x, y + dy, d, depth), lh(x + dx, y, d, depth), lh(x + dx, y + dy, d, depth)];
 const pair = (x: number, y: number, dy = 32): LiftHole[] => [lh(x, y, 3, 10), lh(x, y + dy, 3, 10)];
 const LIFT_CATALOG: CatLift[] = [
-  { key: 'blum-hf', brand: 'Blum', model: 'AVENTOS HF top', code: '22F2x00', kind: 'fold', n: { body: b4(37, -57, 32, 32, 3, 5), yK: 0.3, door2: pair(30, 45), minH: 480, maxH: 1040, maxW: 1800 },
+  { key: 'blum-hf', brand: 'Blum', model: 'AVENTOS HF top', code: '22F2x00', kind: 'fold', n: { body: b4(37, 123, 32, 32, 3, 5), door2: pair(30, 45), minH: 480, maxH: 1040, maxW: 1800 },
     seen: 'height H = cabinet height × 0.3 − 57 (− 28 for 480–549 mm), 37 mm from the front, 4 chipboard screws Ø4 × 35, pegs 5 mm deep; hinges CLIP top 120° unsprung + centre hinge — 3 from 1200 mm, 4 from 1800 mm cabinet width',
-    guess: 'the screw pattern around H and the bracket position on the lower door' },
-  { key: 'samet-multi', brand: 'Samet', model: 'Multi-Mech', kind: 'fold', n: { body: b4(37, -57, 32, 32, 5, 5), yK: 0.3, door2: pair(30, 45), minH: 480, maxH: 1040, maxW: 1200 },
+    guess: 'the screw pattern; H is kept fixed below the top panel (the value for a 600 mm cabinet), so the mechanism keeps its distance from the top in any cabinet height; the bracket position on the lower door' },
+  { key: 'samet-multi', brand: 'Samet', model: 'Multi-Mech', kind: 'fold', n: { body: b4(37, 123, 32, 32, 5, 5), door2: pair(30, 45), minH: 480, maxH: 1040, maxW: 1200 },
     seen: 'cabinet height 480–1040 mm, width up to 1200 mm, pin holes Ø5 × 5 (Ø5 for Euro screws), an upper and a middle hinge with cup distance 3–6',
     guess: 'the position of the pin holes and of the bracket on the lower door' },
-  { key: 'hafele-fold', brand: 'Häfele', model: 'Free fold', code: '372.37.xxx', kind: 'fold', n: { body: [lh(37, 57), lh(69, 57), lh(101, 57)], yK: 0, door2: pair(30, 45), minH: 450, maxH: 1040, maxW: 1800 },
+  { key: 'hafele-fold', brand: 'Häfele', model: 'Free fold', code: '372.37.xxx', kind: 'fold', n: { body: [lh(37, 57), lh(69, 57), lh(101, 57)], door2: pair(30, 45), minH: 450, maxH: 1040, maxW: 1800 },
     seen: 'side panel holes Ø5 × 12 in the 32 / 64 mm pattern, cabinet height 450–1040 mm, concealed hinge on the top flap + connecting hinge between the flaps',
     guess: 'the height of the hole row and the bracket position on the lower flap' },
   { key: 'blum-hkxs', brand: 'Blum', model: 'AVENTOS HK-XS', code: '20K1x01', kind: 'stay', n: { body: [lh(37, 137), lh(69, 137)], door: pair(15.5, 126), minH: 240, maxH: 600, maxW: 1200, twoFrom: 900 },
@@ -1191,7 +1192,7 @@ function catalogLift(c: CatLift, createdAt = Date.now()): Lift {
     note: `From the ${c.brand} sheet: ${c.seen}. Representative — check against the maker's template: ${c.guess}.` });
 }
 export const LIFT_BRANDS = [...new Set(LIFT_CATALOG.map(c => c.brand))];
-const LIFT_CATALOG_KEY = 'yago.lifts.catalog', LIFT_CATALOG_V = 2;   // 2: örnekler (lift-std-…) Goker'in DWG'lerindeki yerlere çekildi
+const LIFT_CATALOG_KEY = 'yago.lifts.catalog', LIFT_CATALOG_V = 3;   // 3: katlanırlar dolabın üstüne göre (yükseklik katsayısı kalktı)   // 2: örnekler (lift-std-…) Goker'in DWG'lerindeki yerlere çekildi
 const LIFT_SEED: Array<[LiftKind, string, boolean]> = [['fold', 'Bi-fold lift (sample)', true], ['stay', 'Gas piston + hinges (sample)', true], ['lift', 'Lift mechanism (sample)', false]];
 /** KÜTÜPHANE AÇILIŞI: kayıt hiç yoksa her tipten bir örnek gelir (katlanır ve pistonlu örnek o kapak tipinin varsayılanı — menteşeler setten
  *  gelmeye devam eder); ardından hazır mekanizmalar bir kez eklenir (silinen geri gelmez, sürüm artınca dokunulmamışlar yenilenir). */
@@ -1333,7 +1334,7 @@ function solveLift(g: DoorGroup, leafId: string, type: 'up' | 'fold', num: numbe
     const dirE: Vec3 = [0, 0, 0], dirN: Vec3 = [0, 0, 0]; dirE[ea] = sg; dirN[na] = ns;
     const inside = (b: CavityBox, p: Vec3, a: Ax, c: Ax, m: number) => p[a] >= b.min[a] + m && p[a] <= b.max[a] - m && p[c] >= b.min[c] + m && p[c] <= b.max[c] - m;
     const body = lift.body.map((h): LiftHoleAt => {
-      const center = P(f, front - ns * h.x, y0 + ws * (h.y + lift.yK * KH));
+      const center = P(f, front - ns * h.x, y0 + ws * h.y);
       return { center, dir: dirE, d: h.d, depth: h.depth, id: `${tag}:b:${h.id}`, vfId: hit.h.vfId, kind: 'lift-body', ok: inside(hb, center, na, wa, h.d / 2 + 1) };
     });
     const leafHoles = (j: number): LiftHoleAt[] => {
