@@ -1469,3 +1469,94 @@ export function liftModel(key: LiftModelKey): LiftModel | null {
 /** Kanonik çerçeve → hedef: `o` orijin, `ex` / `ey` / `ez` kanonik x / y / z eksenlerinin hedefteki yönleri (ayna olabilir). */
 export const liftModelFrame = (o: Vec3, ex: Vec3, ey: Vec3, ez: Vec3): number[] =>
   new THREE.Matrix4().makeBasis(new THREE.Vector3(...ex), new THREE.Vector3(...ey), new THREE.Vector3(...ez)).setPosition(o[0], o[1], o[2]).toArray();
+
+/* ───────── KATLANIR MEKANİZMA (ayrıntılı, kanonik çerçevede) ─────────
+   Örnek DWG'de (katlanarak kalkar) mekanizma YOK — yalnız menteşeler. Model, Blum AVENTOS HF / Samet Multi-Mech'in görünüşünden çizilir ve
+   DELİKLERE BAĞLIDIR: gövde yan paneldeki deliklerin üstüne oturur, kol gövdenin pimi ile ALT KAPAKTAKİ bağlantının mafsalı arasında uzanır
+   (kapak kapalı). Parçalar: yan panel plakası · gövde (çelik) · plastik kapak + güç ayar düğmesi + ayar göstergesi · pim yatağı · teleskopik kol
+   (dış kademe + iç kademe + perçinler) · mafsal · kapak plakası + klips gövdesi + vida başları.
+   Çerçeve: x = yan panelin iç yüzünden içeri · y = kapağın arka yüzünden dolabın içine · z = yukarı (0 = üst panelin altı). */
+export interface FoldLiftInput { /** gövde delikleri (y, z) */ body: Array<[number, number]>; /** alt kapaktaki bağlantı delikleri (x, z); y = 0 kapağın iç yüzü */ door: Array<[number, number]> }
+const _foldMeshes = new Map<string, Record<LiftTone, THREE.BufferGeometry | null>>();
+export function foldLiftMesh(inp: FoldLiftInput): Record<LiftTone, THREE.BufferGeometry | null> {
+  const key = JSON.stringify([inp.body.map(p => p.map(round1)), inp.door.map(p => p.map(round1))]);
+  const hit = _foldMeshes.get(key); if (hit) return hit;
+  const out: Record<LiftTone, THREE.BufferGeometry[]> = { nickel: [], satin: [], coat: [], zinc: [] };
+  const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
+  // gövde: (u, v) = (y, z), kalınlık x boyunca
+  const side = new THREE.Matrix4().makeBasis(V(0, 1, 0), V(0, 0, 1), V(1, 0, 0));
+  const ys = inp.body.map(p => p[0]), zs = inp.body.map(p => p[1]);
+  const y0 = ys.length ? Math.min(...ys) : 40, y1 = ys.length ? Math.max(...ys) : 100, z0 = zs.length ? Math.min(...zs) : -120, z1 = zs.length ? Math.max(...zs) : -60;
+  const L = Math.max(196, y1 - y0 + 70), H = Math.max(86, z1 - z0 + 48);
+  const ya = Math.max(5, (y0 + y1) / 2 - L / 2), yb = ya + L, zt = Math.min(-4, (z0 + z1) / 2 + H / 2), zb = zt - H;
+  // 1) yan panel plakası (deliklerin üstünde, gövdenin altından taşar) + vida başları
+  out.satin.push(slab(rrect(ya - 4, yb + 4, zb - 4, zt + 3, 7), 0, 1.6, side));
+  for (const [y, z] of inp.body) out.zinc.push(cyl([1.6, y, z], [3.4, y, z], 4.4, 20));
+  // 2) çelik gövde: önü (pim tarafı) aşağıya doğru yuvarlak, arkası düz
+  const body = roundPoly([[ya, zb + 18], [ya + 22, zb], [yb, zb], [yb, zt], [ya, zt]], 10, 5);
+  out.satin.push(slab(body, 1.6, 19.5, side));
+  // 3) plastik kapak (içe bakan yüz) — kenardan 2.5 içeride, köşeleri yuvarlak; üzerinde ayar penceresi ve kademe çizgileri
+  out.coat.push(slab(roundPoly([[ya + 3, zb + 19], [ya + 23, zb + 3], [yb - 3, zb + 3], [yb - 3, zt - 3], [ya + 3, zt - 3]], 9, 5), 19.5, 22.5, side));
+  const wy = ya + L * 0.5, wz = zt - H * 0.34;
+  out.satin.push(slab(rrect(wy - 22, wy + 22, wz - 5.5, wz + 5.5, 4), 22.5, 23.1, side));
+  for (let i = -3; i <= 3; i++) out.zinc.push(slab(rrect(wy + i * 5.6 - 0.5, wy + i * 5.6 + 0.5, wz - 3.5, wz + 3.5, 0.3, 1), 23.1, 23.5, side));
+  // güç ayar düğmesi (arkada) + yıldız yuvası
+  const dy = yb - 26, dz = zb + H * 0.42;
+  out.zinc.push(cyl([22.5, dy, dz], [25.6, dy, dz], 10.5, 32));
+  out.satin.push(cyl([25.6, dy, dz], [26.4, dy, dz], 6.2, 28));
+  for (const a of [0, Math.PI / 2]) out.coat.push(slab(rrect(-0.7, 0.7, -4.6, 4.6, 0.3, 1).map(([u, v]) => [dy + u * Math.cos(a) - v * Math.sin(a), dz + u * Math.sin(a) + v * Math.cos(a)] as P2), 26.4, 26.9, side));
+  // 4) pim yatağı (gövdenin önünde, altta)
+  const py = ya + 24, pz = zb + 22, P = V(25, py, pz);
+  out.zinc.push(cyl([19.5, py, pz], [31, py, pz], 12, 32));
+  out.satin.push(cyl([31, py, pz], [33.5, py, pz], 5, 22));
+  // 5) KOL: pimden alt kapaktaki mafsala (kapak yoksa gövdenin altına doğru temsili)
+  const dx = inp.door.length ? inp.door.reduce((a, p) => a + p[0], 0) / inp.door.length : 28;
+  const dzm = inp.door.length ? inp.door.reduce((a, p) => a + p[1], 0) / inp.door.length : zb - 160;
+  const B = V(Math.max(26, dx), 15, dzm), dir = B.clone().sub(P), len = dir.length();
+  if (len > 30) {
+    dir.normalize();
+    // kolun düzlemi: x eksenine dik → genişlik y–z düzleminde, kalınlık x boyunca
+    const xw = V(1, 0, 0), wv = new THREE.Vector3().crossVectors(xw, dir).normalize();
+    const armB = (x0: number) => new THREE.Matrix4().makeBasis(dir.clone(), wv.clone(), xw.clone()).setPosition(x0, P.y, P.z);
+    const a0 = armB(0);
+    // dış kademe (U profil hissi: geniş gövde + kenar dudakları)
+    const sOut = len * 0.62;
+    out.nickel.push(slab(rrect(-14, sOut, -13, 13, 8, 5), 30.5, 37.5, a0));
+    out.satin.push(slab(rrect(6, sOut - 10, -7, 7, 3, 3), 37.5, 38.3, a0));
+    // iç kademe (daha dar, dıştakinin içinden çıkar) + uç başlığı
+    out.zinc.push(slab(rrect(sOut - 40, len - 2, -8.5, 8.5, 4, 4), 31.5, 36.5, a0));
+    out.nickel.push(slab(rrect(len - 20, len + 12, -11, 11, 9, 5), 30.5, 37.5, a0));
+    // perçinler (kademe geçişi + ayar)
+    for (const s of [sOut - 22, sOut - 6]) { const c = P.clone().addScaledVector(dir, s); out.satin.push(cyl([37.5, c.y, c.z], [39.2, c.y, c.z], 3.4, 18)); }
+    // pimdeki göz
+    out.nickel.push(cyl([30.5, py, pz], [37.5, py, pz], 13.5, 32));
+    out.satin.push(cyl([37.5, py, pz], [39.4, py, pz], 4.6, 20));
+    // 6) mafsal (kolun ucunda, kapak plakasına klipslenir)
+    const bx = B.x;
+    out.satin.push(cyl([Math.min(30, bx - 9), B.y, B.z], [Math.max(39, bx + 9), B.y, B.z], 6.5, 26));
+  }
+  // 7) KAPAK PLAKASI (alt kapağın iç yüzünde): taban plakası + klips gövdesi + vida başları
+  if (inp.door.length) {
+    const xs = inp.door.map(p => p[0]), zz = inp.door.map(p => p[1]);
+    const doorB = new THREE.Matrix4().makeBasis(V(1, 0, 0), V(0, 0, 1), V(0, 1, 0));
+    const px0 = Math.min(...xs) - 11, px1 = Math.max(...xs) + 11, pz0 = Math.min(...zz) - 13, pz1 = Math.max(...zz) + 13;
+    out.satin.push(slab(rrect(px0, px1, pz0, pz1, 6), 0, 2.4, doorB));
+    out.coat.push(slab(rrect(px0 + 3, px1 - 3, (pz0 + pz1) / 2 - 11, (pz0 + pz1) / 2 + 11, 5), 2.4, 13, doorB));
+    for (const [x, z] of inp.door) out.zinc.push(cyl([x, 2.4, z], [x, 4, z], 3.7, 18));
+  }
+  const join = (l: THREE.BufferGeometry[]) => (l.length ? mergeGeometries(l.map(g => (g.index ? g.toNonIndexed() : g)), false) : null);
+  const mesh: Record<LiftTone, THREE.BufferGeometry | null> = { nickel: join(out.nickel), satin: join(out.satin), coat: join(out.coat), zinc: join(out.zinc) };
+  if (_foldMeshes.size > 60) _foldMeshes.clear();
+  _foldMeshes.set(key, mesh);
+  return mesh;
+}
+/** Gerçek dolaptaki katlanır mekanizmanın girdisi: gövde delikleri ve alt kapaktaki delikler, yerin çerçevesine (`spot.frame`) göre kanonik. */
+export function foldLiftInputOf(d: LiftDoor, sp: LiftSpot): FoldLiftInput | null {
+  if (!sp.frame || !d.lift) return null;
+  const inv = new THREE.Matrix4().fromArray(sp.frame).invert(), lower = d.vfIds[1];
+  const toC = (p: Vec3) => new THREE.Vector3(...p).applyMatrix4(inv);
+  return {
+    body: sp.body.map(h => { const c = toC(h.center); return [c.y, c.z] as [number, number]; }),
+    door: sp.door.filter(h => h.vfId === lower).map(h => { const c = toC(h.center); return [c.x, c.z] as [number, number]; }),
+  };
+}

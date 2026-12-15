@@ -65,7 +65,7 @@ import { syncPlinthSetsUsingPreset } from './PlinthService';
 import { DrawerSideSchematic, fmt1, stop } from './PanelSchematics';
 import { createPortal } from 'react-dom';
 import { HingeSetsPanel, HingesPanel, type LiftEditorProps, type LiftStep, LiftStepBody, LiftsPanel } from './Hinges';
-import { LIFT_KIND_LABEL, liftModel, liftModelFrame, liftModelsVersion, onLiftModels } from './HingeService';
+import { LIFT_KIND_LABEL, foldLiftMesh, liftModel, liftModelFrame, liftModelsVersion, onLiftModels } from './HingeService';
 
 const UNIT_OPTS: Array<{ v: AccessoryUnit; label: string }> = [{ v: 'mm', label: 'mm' }, { v: 'cm', label: 'cm' }, { v: 'm', label: 'm' }, { v: 'in', label: 'in' }];
 const UP_OPTS: Array<{ v: 'y' | 'z'; label: string }> = [{ v: 'y', label: 'Y↑' }, { v: 'z', label: 'Z↑' }];
@@ -5583,8 +5583,6 @@ function LiftStageScene({ lift, step, hint, onHint, onPatch }: { lift: Lift; ste
     </mesh>
   );
   const sideOn = (right: boolean) => two || (lift.single === 'right') === right;
-  const bodyBox = lift.body.length ? { z: [Math.min(...lift.body.map(h => -h.x)), Math.max(...lift.body.map(h => -h.x))], y: [Math.min(...lift.body.map(h => -(h.y + yAdd))), Math.max(...lift.body.map(h => -(h.y + yAdd)))] } : null;
-  const lowC: Vec3 | null = lift.door2.length ? [x0 + lift.door2[0].x, door2P(lift.door2[Math.floor(lift.door2.length / 2)])[1], -6] : null;
   const REF = '#ea580c', ink = '#57534e';
   return (
     <>
@@ -5604,12 +5602,12 @@ function LiftStageScene({ lift, step, hint, onHint, onPatch }: { lift: Lift; ste
       {model && [false, true].map(right => (!right || showR) && (
         <group key={String(right)} matrix={frame([right ? IW : 0, 0, 0], right)} matrixAutoUpdate={false}>{model.map(m => mesh(m, ghost || !sideOn(right)))}</group>
       ))}
-      {fold && bodyBox && [false, true].map(right => (!right || showR) && (() => {
-        const fx = (x: number) => (right ? IW - x : x), on = sideOn(right) && !ghost, a: Vec3 = [fx(13), bodyBox.y[0] - 20, bodyBox.z[1] + 10], b: Vec3 | null = lowC ? [fx(13), lowC[1], lowC[2]] : null;
+      {fold && [false, true].map(right => (!right || showR) && (() => {
+        // ayrıntılı katlanır mekanizma: gövde deliklerin üstünde, kol pimden alt kapaktaki bağlantının mafsalına (sahne → kanonik: x, −z, y)
+        const m = foldLiftMesh({ body: lift.body.map(h => [h.x, -(h.y + yAdd)] as [number, number]), door: lift.door2.map(h => { const p = door2P(h); return [p[0], p[1]] as [number, number]; }) });
         return (
-          <group key={`f${right}`}>
-            <StageSlab min={[Math.min(fx(0), fx(26)), bodyBox.y[0] - 55, bodyBox.z[0] - 70]} max={[Math.max(fx(0), fx(26)), Math.min(-3, bodyBox.y[1] + 40), Math.min(-3, bodyBox.z[1] + 26)]} color={RS.side} line={RS.steelLine} opacity={on ? 1 : 0.22} />
-            {b && <Line points={[a, b]} color={on ? RS.member : RS.slide} lineWidth={on ? 7 : 3} transparent opacity={on ? 1 : 0.4} raycast={noRay} />}
+          <group key={`f${right}`} matrix={frame([right ? IW : 0, 0, 0], right)} matrixAutoUpdate={false}>
+            {(['nickel', 'satin', 'coat', 'zinc'] as const).map(t => m[t] && mesh({ tone: t, geo: m[t]! }, ghost || !sideOn(right)))}
           </group>
         );
       })())}

@@ -44,7 +44,7 @@ import {
   toggleDrawerTool, type DrawerFrontInfo, type DrawerSolve, drawerFrontKey, fitFrontsOf, drawerUnitHost, railProfileNow, solveDrawerFit, solveDrawerUnit, RAIL_SHEET,
   unitStandInDoorVfs, drawerDisplay, useDrawerFreeze,
 } from './DrawerService';
-import { type HingeTone, bodyHinges, bodyLifts, hingeCtxOf, hingeMatrix, hingeMesh, liftModel, liftModelFrame, liftModelsVersion, onLiftModels } from './HingeService';
+import { type HingeTone, bodyHinges, bodyLifts, hingeCtxOf, hingeMatrix, hingeMesh, foldLiftInputOf, foldLiftMesh, liftModel, liftModelFrame, liftModelsVersion, onLiftModels } from './HingeService';
 import { ErrorBoundary, MONO_FONT, UI_FONT } from './Ui';
 import { DimLayer, DraftLayer } from './DraftView';
 import { useDraft } from './Draft';
@@ -5103,8 +5103,20 @@ export const DoorLifts: React.FC<{ shape: { id: string } }> = ({ shape }) => {
               raycast={noRaycast} castShadow={!on} renderOrder={order}><cylinderGeometry args={[r, r, len, 18]} />{mat(m)}</mesh>
           );
         };
-        // Piston / makas ve tek kalkar: Goker'in örnek DWG'sindeki model (sağ uçta aynalı). Katlanırın kolu için DWG yok → basit model.
-        const model = kind === 'fold' ? null : liftModel(kind);
+        // Katlanır: ayrıntılı mekanizma (gövde deliklere oturur, kol alt kapaktaki bağlantıya uzanır) — sağ uçta çerçeve aynalı.
+        if (kind === 'fold') return d.spots.filter(sp => sp.ok && sp.frame).map(sp => {
+          const inp = foldLiftInputOf(d, sp); if (!inp) return null;
+          const m = foldLiftMesh(inp);
+          return (
+            <group key={`${d.groupId}:${d.key}:${sp.end}`} matrix={new THREE.Matrix4().fromArray(sp.frame!)} matrixAutoUpdate={false}>
+              {(['nickel', 'satin', 'coat', 'zinc'] as const).map(t => m[t] && <mesh key={t} geometry={m[t]!} raycast={noRaycast} castShadow={!on} renderOrder={order}>
+                {on ? <meshStandardMaterial color={t === 'coat' ? '#fdba74' : '#f59e0b'} roughness={0.45} metalness={0} side={THREE.DoubleSide} transparent opacity={0.92} depthTest={false} depthWrite={false} />
+                  : <MetalMat kind={t} color={t === 'nickel' ? layer : undefined} side={THREE.DoubleSide} />}</mesh>)}
+            </group>
+          );
+        });
+        // Piston / makas ve tek kalkar: Goker'in örnek DWG'sindeki model (sağ uçta aynalı).
+        const model = liftModel(kind);
         if (model) return d.spots.filter(sp => sp.ok && sp.frame).map(sp => (
           <group key={`${d.groupId}:${d.key}:${sp.end}`} matrix={new THREE.Matrix4().fromArray(sp.frame!)} matrixAutoUpdate={false}>
             {model.map(m => <mesh key={m.tone} geometry={m.geo} raycast={noRaycast} castShadow={!on} renderOrder={order}>

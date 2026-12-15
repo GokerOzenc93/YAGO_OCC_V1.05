@@ -571,6 +571,13 @@ export const LIST_CSS = `
 [data-sb-narrow] .yago-row-trail[data-tools] { width: ${4 * 24 + 2 * 22 + 5}px !important; }
 [data-sb-narrow] .yago-row-trail:not([data-tools]) { width: auto !important; }
 [data-sb-compact] .yago-row-main { padding-top: 7px; padding-bottom: 7px; }
+/* DAR ÇUBUKTA AÇIK KART (liste genişliğinde kalır — panel / raf / dikme kartı): sıkışan satırlar alt alta iner, 3B araçları ikon üstte · ad altta */
+[data-sb-narrow] [data-cmd-row="edit-3d"] > div { grid-template-columns: repeat(5, minmax(0, 1fr)) !important; }
+[data-sb-narrow] [data-cmd-row="edit-3d"] button { flex-direction: column; height: 38px !important; gap: 3px !important; padding: 0 2px !important; font-size: 9.5px !important; }
+[data-sb-narrow] [data-type-edges] { flex-wrap: wrap; }
+[data-sb-narrow] [data-type-edges] > * { flex: 1 1 100% !important; }
+[data-sb-narrow] [data-group-fields] { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; }
+[data-sb-narrow] [data-group-fields] > :first-child:nth-last-child(3) { grid-column: span 2; }
 .yago-tool { width: 28px; height: 22px; flex-shrink: 0; padding: 0; border: none; outline: none; border-radius: 7px; background: transparent; color: #b5aea5; cursor: pointer;
   display: flex; align-items: center; justify-content: center; transition: background-color .16s, color .16s, box-shadow .16s; }
 .yago-tool:hover { background: #ece7e0; color: #44403c; }
@@ -3131,7 +3138,7 @@ function PanelTypeStrip({ vf, panel }: { vf: VirtualFace; panel: Shape | undefin
   const groups = typeGroupsOf(c.current);
   return (
     <>
-    <div className="flex items-center gap-1" onClick={stop}>
+    <div className="flex items-center gap-1" data-type-edges onClick={stop}>
       <SelectBox label="Type" className={c.manual ? 'is-accent' : ''} value={c.current} options={opts} onChange={t => { askFreeName(vf.id, t); setVfPanelType(vf.id, t); }}
         title={`Panel type — only the types offered on this face (Accessories › Panel rules). ${c.manual ? `Set by hand; automatic would be ${panelTypeLabel(c.auto)}.` : 'Automatic: follows the panel\'s position.'}`} />
       {o && (
@@ -4295,8 +4302,9 @@ export function AssemblyPanel({ drawerStep: DrawerStep, hingeStep: HingeStep, ba
 
   /* ───────────── PANEL LİSTESİ ───────────── */
 
-  /** Liste yerine AÇIK bir satır / kart gösteriliyor (odak görünümü) — o zaman kenar çubuğu dar (yalnız liste) kipinde değildir. */
-  let focusShown = false;
+  /** Liste yerine AÇIK bir satır / kart gösteriliyor (odak görünümü). `focusWide` = açık kart geniş alan ister (kapak · arkalık kartı ·
+   *  hızlı gövde ayarları); panel / raf / dikme / baza kartları liste genişliğinde kalır. */
+  let focusWide = false;
   const renderFaceList = () => {
     if (!selectedShape?.geometry) return null;
     const sid = selectedShape.id;
@@ -4659,7 +4667,7 @@ export function AssemblyPanel({ drawerStep: DrawerStep, hingeStep: HingeStep, ba
                   onClick={() => { if (relocating) setVolumePickMode(null); else startGroupRepick(g.id); }} />
                 <CardAction iconOnly icon={Equal} label="Equalize" title="Equalize gaps (unlock all)" onClick={() => { void equalizeGroupGaps(g.id); }} />
               </div>}>
-              <div className={`grid ${groupTypes.allowed.length > 1 || g.panelType ? 'grid-cols-3' : 'grid-cols-2'} gap-x-1`} style={QB_CELL_ROW}>
+              <div className={`grid ${groupTypes.allowed.length > 1 || g.panelType ? 'grid-cols-3' : 'grid-cols-2'} gap-x-1`} style={QB_CELL_ROW} data-group-fields>
                 {(groupTypes.allowed.length > 1 || g.panelType) && (
                   <SelectBox label="Type" className={g.panelType ? 'is-accent' : ''} value={g.panelType ?? groupTypes.def}
                     options={[...new Set([...(g.panelType ? [g.panelType] : []), ...groupTypes.allowed])].map(t => [t, panelTypeShort(t)] as [PanelTypeId, string])}
@@ -5065,8 +5073,8 @@ export function AssemblyPanel({ drawerStep: DrawerStep, hingeStep: HingeStep, ba
       const idx = rows.findIndex(r => rowKeyOf(r) === focusKey);
       const focused = focusKey.startsWith('quick-') ? (quickParts && quickSaved ? quickRow(quickSaved, quickParts) : null) : idx >= 0 ? renderRow(rows[idx], idx) : null;
       if (focused) {
-        focusShown = true;
         const r = idx >= 0 ? rows[idx] : null;
+        focusWide = !r || r.kind === 'door' || r.kind === 'back';
         const name = !r ? 'Body settings' : r.kind === 'vf' ? panelNameOf(r.vf) : r.kind === 'plinth' ? plinthName(r.set)
           : r.kind === 'group' ? groupName(r.group) : r.kind === 'door' ? doorGroupName(r.group) : backGroupName(r.group);
         return [
@@ -5142,8 +5150,11 @@ export function AssemblyPanel({ drawerStep: DrawerStep, hingeStep: HingeStep, ba
   };
 
   const faceList = selectedShape && (!pickActive || partsInCmd) ? renderFaceList() : null;
-  // DAR KİP: yalnız parça listesi görünürken (açık kart · araç · sihirbaz yokken) — küçük ekranda kenar çubuğu daralır, sahne görünür kalır.
-  const slimList = !!selectedShape && !pickActive && !focusShown && !drawerSampleBusy;
+  /* DAR KİP (küçük ekran): kenar çubuğu PARÇA LİSTESİNİN genişliğinde kalır (Goker, 15 Ara 2026: "panel, raf ve dikme atarken sol bar gereksiz
+     genişliyor; mümkün oldukça arayüz genişliğini panel listesindeki gibi tut"). Panel / raf / dikme / kapak / arkalık / baza yerleştirmesi ve
+     panel · raf · dikme · baza kartları dar kalır; yalnız geniş alan isteyenler genişler: hızlı gövde, iç çekmece sihirbazı, kapak ve arkalık
+     kartları (resimli seçenek kartları), çekmece atölyesi. */
+  const slimList = !!selectedShape && !quickBodyMode && !bayOpen && !focusWide && !drawerSampleBusy;
   useEffect(() => { useSidebarNav.setState({ slim: slimList }); }, [slimList]);
   useEffect(() => () => useSidebarNav.setState({ slim: false }), []);
   return (
