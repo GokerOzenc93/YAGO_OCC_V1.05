@@ -65,7 +65,7 @@ import { syncPlinthSetsUsingPreset } from './PlinthService';
 import { DrawerSideSchematic, fmt1, stop } from './PanelSchematics';
 import { createPortal } from 'react-dom';
 import { HingeSetsPanel, HingesPanel, type LiftEditorProps, type LiftStep, LiftStepBody, LiftsPanel } from './Hinges';
-import { LIFT_KIND_LABEL, foldLiftMesh, liftModel, liftModelFrame, liftModelsVersion, onLiftModels } from './HingeService';
+import { LIFT_KIND_LABEL, liftMesh, liftModel, liftModelFrame, liftModelsVersion, onLiftModels } from './HingeService';
 
 const UNIT_OPTS: Array<{ v: AccessoryUnit; label: string }> = [{ v: 'mm', label: 'mm' }, { v: 'cm', label: 'cm' }, { v: 'm', label: 'm' }, { v: 'in', label: 'in' }];
 const UP_OPTS: Array<{ v: 'y' | 'z'; label: string }> = [{ v: 'y', label: 'Y↑' }, { v: 'z', label: 'Z↑' }];
@@ -5575,7 +5575,7 @@ function LiftStageScene({ lift, step, hint, onHint, onPatch }: { lift: Lift; ste
   const cur = lists.find(l => l.key === step), sel = cur ? cur.holes.find(h => h.id === hint) ?? cur.holes[0] : undefined;
   const setHole = (key: 'body' | 'door' | 'door2', id: string, p: Partial<LiftHole>) => onPatch({ [key]: lift[key].map(h => (h.id === id ? { ...h, ...p } : h)) });
   // TEMSİLİ MEKANİZMA: piston / tek kalkar örnek DWG'den (sağda aynalı); katlanırın kolu basit (DWG'de yok), menteşeleri DWG'den.
-  const model = lift.kind === 'fold' ? null : liftModel(lift.kind), topH = fold && lift.hinge !== 'none' ? liftModel('foldTop') : null, midH = fold && lift.hinge !== 'none' ? liftModel('foldMid') : null;
+  const topH = fold && lift.hinge !== 'none' ? liftModel('foldTop') : null, midH = fold && lift.hinge !== 'none' ? liftModel('foldMid') : null;
   const frame = (o: Vec3, mirror = false) => new THREE.Matrix4().fromArray(liftModelFrame(o, [mirror ? -1 : 1, 0, 0], [0, 0, -1], [0, 1, 0]));
   const mesh = (m: { tone: 'nickel' | 'satin' | 'coat' | 'zinc'; geo: THREE.BufferGeometry }, faint: boolean) => (
     <mesh key={m.tone} geometry={m.geo} raycast={noRay} renderOrder={faint ? 3 : 0}>
@@ -5599,14 +5599,11 @@ function LiftStageScene({ lift, step, hint, onHint, onPatch }: { lift: Lift; ste
         <StageSlab min={[-OV, lowBot, 0]} max={[IW + OV, lowTop, 18]} color={RS.box} opacity={doorOp} />
       </> : <StageSlab min={[-OV, lowBot, 0]} max={[IW + OV, OV, 18]} color={RS.box} opacity={doorOp} />}
       {/* MEKANİZMA */}
-      {model && [false, true].map(right => (!right || showR) && (
-        <group key={String(right)} matrix={frame([right ? IW : 0, 0, 0], right)} matrixAutoUpdate={false}>{model.map(m => mesh(m, ghost || !sideOn(right)))}</group>
-      ))}
-      {fold && [false, true].map(right => (!right || showR) && (() => {
-        // ayrıntılı katlanır mekanizma: gövde deliklerin üstünde, kol pimden alt kapaktaki bağlantının mafsalına (sahne → kanonik: x, −z, y)
-        const m = foldLiftMesh({ body: lift.body.map(h => [h.x, -h.y] as [number, number]), door: lift.door2.map(h => { const p = door2P(h); return [p[0], p[1]] as [number, number]; }) });
+      {[false, true].map(right => (!right || showR) && (() => {
+        // ayrıntılı mekanizma (tipine göre): gövde deliklerin üstünde, kol / piston kapaktaki bağlantıya (sahne → kanonik: x, −z, y)
+        const m = liftMesh(lift.kind, { body: lift.body.map(h => [h.x, -h.y] as [number, number]), door: (fold ? lift.door2 : lift.door).map(h => { const p = fold ? door2P(h) : doorP(h); return [p[0], p[1]] as [number, number]; }) });
         return (
-          <group key={`f${right}`} matrix={frame([right ? IW : 0, 0, 0], right)} matrixAutoUpdate={false}>
+          <group key={`m${right}`} matrix={frame([right ? IW : 0, 0, 0], right)} matrixAutoUpdate={false}>
             {(['nickel', 'satin', 'coat', 'zinc'] as const).map(t => m[t] && mesh({ tone: t, geo: m[t]! }, ghost || !sideOn(right)))}
           </group>
         );
@@ -5656,9 +5653,7 @@ function LiftStageScene({ lift, step, hint, onHint, onPatch }: { lift: Lift; ste
   );
 }
 const LIFT_STEP_HINT: Record<LiftStep, string> = {
-  type: 'Inside the cabinet, seen from the back', body: 'Side panel from inside · front edge on the left · click a hole, then click a value to type',
-  door: 'Inside face of the door · click a hole, then click a value to type', door2: 'Inside face of the lower door · click a hole, then click a value to type',
-  hinge: 'Top hinge on the top panel · centre hinge on the fold line', count: 'Seen from the front',
+  type: 'Overview', body: 'Side panel · click a hole', door: 'Door, inside · click a hole', door2: 'Lower door, inside · click a hole', hinge: 'Hinges', count: 'Front',
 };
 function liftStageView(lift: Lift, step: LiftStep): StageView {
   const { T, W, D, OV } = LS, H = liftStageH(lift), IW = W - 2 * T, IH = H - 2 * T, mid = -IH / 2;
@@ -5742,21 +5737,16 @@ function LiftEditor({ draft, setDraft, onSave, onCancel }: LiftEditorProps) {
           <div className="flex flex-col gap-1.5">
             <LiftStepBody step={id} draft={draft} setDraft={setDraft} hint={hint} onHint={setHint} />
             {i < steps.length - 1 && <button type="button" data-lift-next onClick={e => { stop(e); setStep(steps[i + 1][0]); }}
-              className="self-end h-[26px] pl-2.5 pr-1.5 rounded-[7px] flex items-center gap-0.5 text-[11.5px] font-semibold bg-[#6b6258] text-white hover:bg-[#5c544b]">Next · {steps[i + 1][1]}<ChevronRight size={13} strokeWidth={2.4} /></button>}
+              className="self-end h-[26px] pl-2.5 pr-1.5 rounded-[7px] flex items-center gap-0.5 text-[11.5px] font-semibold bg-[#6b6258] text-white hover:bg-[#5c544b]">Next<ChevronRight size={13} strokeWidth={2.4} /></button>}
           </div>
         </StepBox>
       ))}
     </div>
   );
-  const field = (label: string, v: string | undefined, on: (x: string | undefined) => void, title: string) => (
-    <label className="yago-cell h-[28px] pl-2 pr-1 flex items-center gap-1.5" title={title}><span className="yago-label shrink-0">{label}</span>
-      <input value={v ?? ''} onChange={e => on(e.target.value || undefined)} onClick={stop} placeholder="—" spellCheck={false} className="yago-field yago-field-text" style={{ flex: 1, minWidth: 0, width: 'auto' }} /></label>
-  );
   return (
     <div ref={root} data-lift-editor data-editor-scope data-wide={wide ? '' : undefined} className="flex flex-col" style={{ fontFamily: UI_FONT, ...(wide ? { height: height || 640 } : {}) }}>
       <div className="px-1.5 pt-1.5">
-        <EditorBar kind="Lift system" name={draft.name} placeholder={LIFT_KIND_LABEL[draft.kind]} onName={v => patch({ name: v })} draft={draft} nameData="lift-name" onSave={onSave} onDiscard={onCancel} saveTitle="Save the lift system to the library and close"
-          extra={<div className="grid grid-cols-[132px_minmax(0,1fr)] gap-1">{field('Brand', draft.brand, v => patch({ brand: v }), 'Maker of the lift system')}{field('Code', draft.code, v => patch({ code: v }), "The maker's order number / part number")}</div>} />
+        <EditorBar kind="Lift system" name={draft.name} placeholder={LIFT_KIND_LABEL[draft.kind]} onName={v => patch({ name: v })} draft={draft} nameData="lift-name" onSave={onSave} onDiscard={onCancel} saveTitle="Save the lift system to the library and close" />
       </div>
       {wide ? (
         <div className="flex-1 min-h-0 flex">

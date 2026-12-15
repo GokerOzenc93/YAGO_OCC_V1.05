@@ -44,7 +44,7 @@ import {
   toggleDrawerTool, type DrawerFrontInfo, type DrawerSolve, drawerFrontKey, fitFrontsOf, drawerUnitHost, railProfileNow, solveDrawerFit, solveDrawerUnit, RAIL_SHEET,
   unitStandInDoorVfs, drawerDisplay, useDrawerFreeze,
 } from './DrawerService';
-import { type HingeTone, bodyHinges, bodyLifts, hingeCtxOf, hingeMatrix, hingeMesh, foldLiftInputOf, foldLiftMesh, liftModel, liftModelFrame, liftModelsVersion, onLiftModels } from './HingeService';
+import { type HingeTone, bodyHinges, bodyLifts, hingeCtxOf, hingeMatrix, hingeMesh, liftInputOf, liftMesh, liftModel, liftModelFrame, liftModelsVersion, onLiftModels } from './HingeService';
 import { ErrorBoundary, MONO_FONT, UI_FONT } from './Ui';
 import { DimLayer, DraftLayer } from './DraftView';
 import { useDraft } from './Draft';
@@ -5073,13 +5073,12 @@ export const DoorHinges: React.FC<{ shape: { id: string } }> = ({ shape }) => {
     </>
   );
 };
-/** KALKAR KAPAK MEKANİZMALARI (gövdenin grubunda, gövde-yerel): kalkar / katlanır her kapağın TEMSİLİ mekanizması — yan panelin iç yüzünde gövde,
- *  kapağın iç yüzünde bağlantı plakası, aralarında kol (pistonda kalın gövde + ince mil; katlanırda iki kademeli teleskopik kol). Yerleri
- *  HingeService › bodyLifts çözer, delikleri motor keser. Kalkar paneli açıkken üzerinde çalışılan kapağınki panellerin üstünde turuncu çizilir. */
+/** KALKAR KAPAK MEKANİZMALARI (gövdenin grubunda, gövde-yerel): kalkar / katlanır her kapağın TEMSİLİ mekanizması — tipine göre ayrıntılı model
+ *  (HingeService.liftMesh: piston · makas · tek kalkar · katlanır), DELİKLERE bağlı: gövde yan paneldeki deliklerin üstünde, kol / piston
+ *  kapaktaki bağlantıya uzanır; sağ uçta çerçeve aynalıdır. Kalkar paneli açıkken üzerinde çalışılan kapağınki panellerin üstünde turuncu çizilir. */
 export const DoorLifts: React.FC<{ shape: { id: string } }> = ({ shape }) => {
   const { doorGroups, lifts, liftFit, accessoryLayers } = useStoreFields('doorGroups', 'lifts', 'liftFit', 'accessoryLayers');
   useStoreFields('shapes');   // çözüm buna bağlı
-  React.useSyncExternalStore(onLiftModels, liftModelsVersion);
   if (!lifts.length || !doorGroups.some(g => g.shapeId === shape.id)) return null;
   const picked = liftFit && liftFit.shapeId === shape.id ? `${liftFit.groupId}:${liftFit.pick}` : null;
   return (
@@ -5087,53 +5086,14 @@ export const DoorLifts: React.FC<{ shape: { id: string } }> = ({ shape }) => {
       {bodyLifts(shape.id).flatMap(d => {
         if (d.off || d.error || !d.lift) return [];
         const on = picked === `${d.groupId}:${d.key}`, layer = accessoryLayers.find(l => l.id === d.lift!.layerId)?.color, kind = d.lift.kind;
-        const mat = (m: MetalKind) => (on
-          ? <meshStandardMaterial color={m === 'damper' ? '#ea580c' : '#f59e0b'} roughness={0.45} metalness={0} transparent opacity={0.92} depthTest={false} depthWrite={false} />
-          : <MetalMat kind={m} color={m === 'nickel' ? layer : undefined} />);
-        const order = on ? XRAY_EDGE.order + 2 : 0;
-        const box = (key: string, b: { min: number[]; max: number[] }, m: MetalKind) => (
-          <mesh key={key} position={[(b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2, (b.min[2] + b.max[2]) / 2]} raycast={noRaycast} castShadow={!on} renderOrder={order}>
-            <boxGeometry args={[Math.max(1, b.max[0] - b.min[0]), Math.max(1, b.max[1] - b.min[1]), Math.max(1, b.max[2] - b.min[2])]} />{mat(m)}
-          </mesh>
-        );
-        const rod = (key: string, a: THREE.Vector3, b: THREE.Vector3, r: number, m: MetalKind) => {
-          const len = a.distanceTo(b); if (len < 1) return null;
-          return (
-            <mesh key={key} position={a.clone().add(b).multiplyScalar(0.5)} quaternion={new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), b.clone().sub(a).normalize())}
-              raycast={noRaycast} castShadow={!on} renderOrder={order}><cylinderGeometry args={[r, r, len, 18]} />{mat(m)}</mesh>
-          );
-        };
-        // Katlanır: ayrıntılı mekanizma (gövde deliklere oturur, kol alt kapaktaki bağlantıya uzanır) — sağ uçta çerçeve aynalı.
-        if (kind === 'fold') return d.spots.filter(sp => sp.ok && sp.frame).map(sp => {
-          const inp = foldLiftInputOf(d, sp); if (!inp) return null;
-          const m = foldLiftMesh(inp);
+        return d.spots.filter(sp => sp.ok && sp.frame).map(sp => {
+          const inp = liftInputOf(d, sp); if (!inp) return null;
+          const m = liftMesh(kind, inp);
           return (
             <group key={`${d.groupId}:${d.key}:${sp.end}`} matrix={new THREE.Matrix4().fromArray(sp.frame!)} matrixAutoUpdate={false}>
-              {(['nickel', 'satin', 'coat', 'zinc'] as const).map(t => m[t] && <mesh key={t} geometry={m[t]!} raycast={noRaycast} castShadow={!on} renderOrder={order}>
+              {(['nickel', 'satin', 'coat', 'zinc'] as const).map(t => m[t] && <mesh key={t} geometry={m[t]!} raycast={noRaycast} castShadow={!on} renderOrder={on ? XRAY_EDGE.order + 2 : 0}>
                 {on ? <meshStandardMaterial color={t === 'coat' ? '#fdba74' : '#f59e0b'} roughness={0.45} metalness={0} side={THREE.DoubleSide} transparent opacity={0.92} depthTest={false} depthWrite={false} />
                   : <MetalMat kind={t} color={t === 'nickel' ? layer : undefined} side={THREE.DoubleSide} />}</mesh>)}
-            </group>
-          );
-        });
-        // Piston / makas ve tek kalkar: Goker'in örnek DWG'sindeki model (sağ uçta aynalı).
-        const model = liftModel(kind);
-        if (model) return d.spots.filter(sp => sp.ok && sp.frame).map(sp => (
-          <group key={`${d.groupId}:${d.key}:${sp.end}`} matrix={new THREE.Matrix4().fromArray(sp.frame!)} matrixAutoUpdate={false}>
-            {model.map(m => <mesh key={m.tone} geometry={m.geo} raycast={noRaycast} castShadow={!on} renderOrder={order}>
-              {on ? <meshStandardMaterial color="#f59e0b" roughness={0.45} metalness={0} side={THREE.DoubleSide} transparent opacity={0.92} depthTest={false} depthWrite={false} />
-                : <MetalMat kind={m.tone} color={m.tone === 'nickel' || (kind === 'stay' && m.tone === 'coat') ? layer : undefined} side={THREE.DoubleSide} />}</mesh>)}
-          </group>
-        ));
-        return d.spots.filter(sp => sp.ok).map(sp => {
-          const a = sp.arm ? new THREE.Vector3(...sp.arm[0]) : null, b = sp.arm ? new THREE.Vector3(...sp.arm[1]) : null, mid = a && b ? a.clone().lerp(b, kind === 'lift' ? 1 : 0.58) : null;
-          return (
-            <group key={`${d.groupId}:${d.key}:${sp.end}`}>
-              {sp.housing && box('h', sp.housing, kind === 'stay' ? 'satin' : 'nickel')}
-              {sp.plates.map((pl, i) => box(`p${i}`, pl, 'satin'))}
-              {/* kol: gövdeden kapağa — kalın kısım (piston gövdesi / kolun dış kademesi) + ince kısım (mil / iç kademe) */}
-              {a && b && mid && rod('a1', a, mid, kind === 'stay' ? 7.5 : 6, kind === 'stay' ? 'coat' : 'nickel')}
-              {a && b && mid && kind !== 'lift' && rod('a2', mid, b, kind === 'stay' ? 3.2 : 4.2, 'zinc')}
-              {a && rod('pv', a.clone().setComponent(d.ea, a.getComponent(d.ea) - 5), a.clone().setComponent(d.ea, a.getComponent(d.ea) + 5), 5, 'zinc')}
             </group>
           );
         });

@@ -1010,13 +1010,14 @@ export interface DoorHingeSpec {
 export interface HingeFit { shapeId: string; groupId: string; label?: string; pick: string | null }
 /* ───────── KALKAR KAPAK MEKANİZMASI (HingeService › 7 · Accessories › Lift systems) ─────────
    ÜÇ TİP — fold = KATLANARAK kalkar (iki parçalı ön: kol alt kapağa bağlanır; üst kapak menteşeli, iki kapak arası ara menteşe — bazı modellerde
-   menteşe yok) · stay = PİSTON / MAKAS (tek kapak; kapağı MENTEŞE taşır, menteşe bini durumuna göre setten gelir) · lift = TEK KALKAR (mekanizma
+   menteşe yok) · stay = PİSTON ve scissor = MAKAS (tek kapak; kapağı MENTEŞE taşır, menteşe bini durumuna göre setten gelir — ikisi yalnız
+   doğru MODELE yönelsin diye ayrı tiptir; Goker, 15 Ara 2026) · lift = TEK KALKAR (mekanizma
    menteşe görevi görür: menteşe yok, sorulmaz).
    DELİKLER: gövdede YAN PANELİN iç yüzünde (`x` ön kenardan içeri · `y` üst panelin ALTINDAN aşağı — HER ZAMAN dolabın üstüne göre: dolap
    uzayınca mekanizma üstteki mesafesini korur; Goker, 15 Ara 2026), kapakta İÇ yüzde (`x` yandan · `y` üstten). Kapak deliklerinin başvurusu eksen başına seçilir:
    'cabinet' = kabinin iç köşesinden (yan panelin iç yüzü / üst panelin altı — bini değişse de mekanizmayla hizalı kalır; kataloglar böyle verir:
    "18 + bini") · 'door' = kapağın kendi kenarından. Katlanırda `door` ÜST kapak, `door2` ALT kapak (y: alt kapağın üst ya da alt kenarından). */
-export type LiftKind = 'fold' | 'stay' | 'lift';
+export type LiftKind = 'fold' | 'stay' | 'scissor' | 'lift';
 export interface LiftHole { id: string; x: number; y: number; d: number; depth: number }
 export type LiftHingeMode = 'none' | 'set' | 'own';
 export type LiftRef = 'cabinet' | 'door';

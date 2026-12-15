@@ -1040,11 +1040,12 @@ export function hingeRep(h: Pick<Hinge, 'kind' | 'cupEdge'>, soft = false, T = 1
      lift — tek kalkar: mekanizma menteşe görevi görür; menteşe atılmaz, hiçbir yerde sorulmaz.
    KAÇ MEKANİZMA: kapak genişliği `twoFrom`dan itibaren iki yanda; altında tek — `single` yanında (önden bakışa göre sol / sağ).
    Yan panel: kapağın ucunda, arkasında duran DİK parça (yan / dikme). Üst başvuru: üst panelin ALTI (yoksa kapağın üst kenarı). */
-export const LIFT_KINDS: LiftKind[] = ['fold', 'stay', 'lift'];
-export const LIFT_KIND_LABEL: Record<LiftKind, string> = { fold: 'Bi-fold lift', stay: 'Piston / scissor stay', lift: 'Lift mechanism' };
+export const LIFT_KINDS: LiftKind[] = ['fold', 'stay', 'scissor', 'lift'];
+export const LIFT_KIND_LABEL: Record<LiftKind, string> = { fold: 'Bi-fold lift', stay: 'Gas piston', scissor: 'Scissor stay', lift: 'Lift mechanism' };
 export const LIFT_KIND_SUB: Record<LiftKind, string> = {
   fold: 'a two-part front folds up — the arm holds the lower door',
-  stay: 'one door on hinges, held open by a gas piston or a scissor stay',
+  stay: 'one door on hinges, held open by a gas piston',
+  scissor: 'one door on hinges, held open by a folding scissor stay',
   lift: 'one door carried by the mechanism itself — no hinges',
 };
 export const LIFT_HINGE_LABEL: Record<LiftHingeMode, string> = { none: 'No hinges', set: 'From the hinge set', own: 'Own holes' };
@@ -1063,6 +1064,9 @@ export const LIFT_DEFAULTS: Record<LiftKind, () => LiftNums> = {
   // Örnek DWG (pistonlu kalkar): pistonun alt ucu kapağın ~32 mm arkasında, üst panelin 245 altında; kapaktaki bağlantı yandan 12.8, üstten 44–88.
   stay: () => ({ body: [lh(32, 229), lh(32, 261)], door: [lh(12.8, 50, 3, 10), lh(12.8, 82, 3, 10)], door2: [], xRef: 'cabinet', yRef: 'cabinet', door2From: 'top',
     hinge: 'set', twoFrom: 900, single: 'left', minH: 240, maxH: 600, maxW: 1200, size: [64, 30, 14] }),
+  // Makas: yaylı gövde yan panelde üstte, kapaktaki bağlantı yandan 19, üst panelin 170–202 altı.
+  scissor: () => ({ body: [lh(60, 60), lh(92, 60)], door: [lh(19, 170, 3, 10), lh(19, 202, 3, 10)], door2: [], xRef: 'cabinet', yRef: 'cabinet', door2From: 'top',
+    hinge: 'set', twoFrom: 600, single: 'left', minH: 200, maxH: 600, maxW: 1200, size: [86, 40, 14] }),
   // Örnek DWG (tek kalkar): gövde kapağın 3–188 mm arkasında, üst panelin 4–95 altında (30 kalın); kapaktaki kol plakası yandan 12.3, üstten 56–164.
   lift: () => ({ body: [lh(37, 30, 5, 11.5), lh(37, 62, 5, 11.5), lh(165, 30, 5, 11.5), lh(165, 62, 5, 11.5)], door: [lh(12.3, 78, 3, 10), lh(12.3, 110, 3, 10), lh(12.3, 142, 3, 10)], door2: [],
     xRef: 'cabinet', yRef: 'cabinet', door2From: 'top', hinge: 'none', twoFrom: 0, single: 'left', minH: 210, maxH: 600, maxW: 1800, size: [185, 91, 30] }),
@@ -1084,7 +1088,7 @@ export function normalizeLift(raw: Partial<Lift> & { id: string }): Lift {
     body: normHoles(raw.body, d.body).map(h => ({ ...h, y: round1(h.y + num((raw as { yK?: number }).yK, 0, 0, 1) * 600) })), door: normHoles(raw.door, d.door), door2: kind === 'fold' ? normHoles(raw.door2, d.door2) : [],
     xRef: ref(raw.xRef, d.xRef), yRef: ref(raw.yRef, d.yRef), door2From: raw.door2From === 'bottom' ? 'bottom' : 'top',
     // Menteşe: tek kalkarda yok, piston / makasta hep setten (bini durumuna göre); yalnız katlanırda seçilir.
-    hinge: kind === 'lift' ? 'none' : kind === 'stay' ? 'set' : raw.hinge === 'none' || raw.hinge === 'own' ? raw.hinge : 'set',
+    hinge: kind === 'lift' ? 'none' : kind !== 'fold' ? 'set' : raw.hinge === 'none' || raw.hinge === 'own' ? raw.hinge : 'set',
     topHinge: normHingeHoles(raw.topHinge ?? FOLD_TOP_HINGE, 'full'), midHinge: normHingeHoles(raw.midHinge ?? FOLD_MID_HINGE, 'fold'),
     twoFrom: Math.round(num(raw.twoFrom, d.twoFrom, 0, 5000)), single: raw.single === 'right' ? 'right' : 'left',
     minH: Math.round(num(raw.minH, d.minH, 0, 5000)), maxH: Math.round(num(raw.maxH, d.maxH, 0, 5000)), maxW: Math.round(num(raw.maxW, d.maxW, 0, 6000)),
@@ -1100,7 +1104,7 @@ export const newLift = (kind: LiftKind): Lift => normalizeLift({ id: genId('lift
 /** Tipi değiştirilen taslak: o tipin tipik delikleri gelir. */
 export const liftWithKind = (l: Lift, kind: LiftKind): Lift => normalizeLift({ ...l, ...LIFT_DEFAULTS[kind](), kind, isDefault: false, name: l.name === LIFT_KIND_LABEL[l.kind] ? nextLiftName(kind) : l.name });
 export const liftSummary = (l: Lift): string => {
-  const doorN = l.door.length + l.door2.length, hinge = l.kind === 'lift' ? 'no hinges' : l.kind === 'stay' ? 'hinges from the set' : l.hinge === 'none' ? 'no hinges' : l.hinge === 'own' ? 'own hinge holes' : 'hinges from the set';
+  const doorN = l.door.length + l.door2.length, hinge = l.kind === 'lift' ? 'no hinges' : l.kind !== 'fold' ? 'hinges from the set' : l.hinge === 'none' ? 'no hinges' : l.hinge === 'own' ? 'own hinge holes' : 'hinges from the set';
   return `${l.body.length} cabinet · ${doorN} door hole${doorN === 1 ? '' : 's'} · ${hinge} · ${l.twoFrom > 0 ? `two from ${l.twoFrom} mm` : 'both sides'}`;
 };
 /** O kapak tipinin VARSAYILAN mekanizması: işaretli olan, yoksa o tipe giden ilki. */
@@ -1158,13 +1162,13 @@ const LIFT_CATALOG: CatLift[] = [
   { key: 'blum-hkxs', brand: 'Blum', model: 'AVENTOS HK-XS', code: '20K1x01', kind: 'stay', n: { body: [lh(37, 137), lh(69, 137)], door: pair(15.5, 126), minH: 240, maxH: 600, maxW: 1200, twoFrom: 900 },
     seen: 'cabinet fixing 137 mm below the top panel (+ plate spacing + hinge crank), door bracket 15.5 + overlay from the side and 126 + overlay from the top, holes 32 apart; needs CLIP top hinges — 3 from 900 mm cabinet width; one or both sides',
     guess: 'the distance of the cabinet holes from the front (37 / 69) and the width from which two are used' },
-  { key: 'samet-slim', brand: 'Samet', model: 'Slim-Mech', kind: 'stay', n: { body: [lh(37, 164), lh(37, 196)], door: pair(18, 132), yRef: 'door', minH: 250, maxH: 600, maxW: 1200, twoFrom: 900 },
+  { key: 'samet-slim', brand: 'Samet', model: 'Slim-Mech', kind: 'scissor', n: { body: [lh(37, 164), lh(37, 196)], door: pair(18, 132), yRef: 'door', minH: 250, maxH: 600, maxW: 1200, twoFrom: 900 },
     seen: 'cabinet holes 37 mm from the front and 164 mm below the top (173 half overlay, 182 inset), door bracket 18 + overlay from the side and 132 from the top of the door, screws Ø3.5 × 16; works with Master hinges; cabinet 250–600 mm high, up to 1200 mm wide',
     guess: 'the second hole of each pair (32 mm further) and the width from which two are used (900)' },
-  { key: 'hafele-maxi', brand: 'Häfele', model: 'Maxi', code: '373.85.xxx', kind: 'stay', n: { body: [lh(37, 160), lh(69, 160)], door: pair(19, 189), minH: 200, maxH: 600, maxW: 1200, twoFrom: 600 },
+  { key: 'hafele-maxi', brand: 'Häfele', model: 'Maxi', code: '373.85.xxx', kind: 'scissor', n: { body: [lh(37, 160), lh(69, 160)], door: pair(19, 189), minH: 200, maxH: 600, maxW: 1200, twoFrom: 600 },
     seen: 'a flap stay used with flap hinges; mounting dimensions 160 and 189 with 32 mm hole spacing (90° opening), flap height up to 600 mm, always two fittings as a flap stay',
     guess: 'which of the two dimensions is on the cabinet and which on the flap, and the distances from the front / side' },
-  { key: 'hafele-duo', brand: 'Häfele', model: 'Duo standard', code: '373.66.xxx', kind: 'stay', n: { body: [lh(37, 92), lh(69, 92)], door: pair(19, 90), minH: 200, maxH: 500, maxW: 1200, twoFrom: 600 },
+  { key: 'hafele-duo', brand: 'Häfele', model: 'Duo standard', code: '373.66.xxx', kind: 'scissor', n: { body: [lh(37, 92), lh(69, 92)], door: pair(19, 90), minH: 200, maxH: 500, maxW: 1200, twoFrom: 600 },
     seen: 'a flap stay used with hinges; mounting dimensions 19 / 90 / 92, minimum installation depth 130 mm, two fittings as a flap stay',
     guess: 'the reference of each dimension and the hole spacing' },
   { key: 'blum-hktop', brand: 'Blum', model: 'AVENTOS HK top', code: '22K2x00', kind: 'lift', n: { body: b4(37, 44, 64, 32, 5, 11.5), door: [...pair(20, 60), ...pair(52, 60)], minH: 210, maxH: 600, maxW: 1800 },
@@ -1192,8 +1196,8 @@ function catalogLift(c: CatLift, createdAt = Date.now()): Lift {
     note: `From the ${c.brand} sheet: ${c.seen}. Representative — check against the maker's template: ${c.guess}.` });
 }
 export const LIFT_BRANDS = [...new Set(LIFT_CATALOG.map(c => c.brand))];
-const LIFT_CATALOG_KEY = 'yago.lifts.catalog', LIFT_CATALOG_V = 3;   // 3: katlanırlar dolabın üstüne göre (yükseklik katsayısı kalktı)   // 2: örnekler (lift-std-…) Goker'in DWG'lerindeki yerlere çekildi
-const LIFT_SEED: Array<[LiftKind, string, boolean]> = [['fold', 'Bi-fold lift (sample)', true], ['stay', 'Gas piston + hinges (sample)', true], ['lift', 'Lift mechanism (sample)', false]];
+const LIFT_CATALOG_KEY = 'yago.lifts.catalog', LIFT_CATALOG_V = 4;   // 4: makas ayrı tip (Slim-Mech · Maxi · Duo) + makas örneği ·   // 3: katlanırlar dolabın üstüne göre (yükseklik katsayısı kalktı)   // 2: örnekler (lift-std-…) Goker'in DWG'lerindeki yerlere çekildi
+const LIFT_SEED: Array<[LiftKind, string, boolean]> = [['fold', 'Bi-fold lift (sample)', true], ['stay', 'Gas piston + hinges (sample)', true], ['scissor', 'Scissor stay + hinges (sample)', false], ['lift', 'Lift mechanism (sample)', false]];
 /** KÜTÜPHANE AÇILIŞI: kayıt hiç yoksa her tipten bir örnek gelir (katlanır ve pistonlu örnek o kapak tipinin varsayılanı — menteşeler setten
  *  gelmeye devam eder); ardından hazır mekanizmalar bir kez eklenir (silinen geri gelmez, sürüm artınca dokunulmamışlar yenilenir). */
 export async function loadLiftLibrary(rec: { list?: Lift[] } | undefined): Promise<void> {
@@ -1210,9 +1214,12 @@ export async function loadLiftLibrary(rec: { list?: Lift[] } | undefined): Promi
     return c ? { ...catalogLift(c, l.createdAt), isDefault: l.isDefault } : seed ? normalizeLift({ id: l.id, kind: seed[0], name: l.name, isDefault: l.isDefault, ...LIFT_DEFAULTS[seed[0]](), createdAt: l.createdAt }) : l;
   });
   const add = LIFT_CATALOG.filter(c => !seen.ids.includes(liftCatId(c.key)) && !lifts!.some(l => l.id === liftCatId(c.key)));
-  lifts = [...lifts, ...add.map((c, i) => catalogLift(c, Date.now() + 10 + i))];
-  try { localStorage.setItem(LIFT_CATALOG_KEY, JSON.stringify({ v: LIFT_CATALOG_V, ids: [...new Set([...seen.ids, ...LIFT_CATALOG.map(c => liftCatId(c.key))])] })); } catch { /* yok */ }
-  if (first || add.length || stale) await saveLifts(lifts); else useAppStore.getState().setLifts(lifts);
+  // sonradan gelen örnekler (makas): kütüphanesi olan kullanıcıya da bir kez eklenir
+  const seeds = LIFT_SEED.filter(([k]) => !seen.ids.includes(`lift-std-${k}`) && !lifts!.some(l => l.id === `lift-std-${k}`))
+    .map(([k, name], i) => normalizeLift({ id: `lift-std-${k}`, kind: k, name, ...LIFT_DEFAULTS[k](), createdAt: Date.now() + i }));
+  lifts = [...lifts, ...seeds, ...add.map((c, i) => catalogLift(c, Date.now() + 10 + i))];
+  try { localStorage.setItem(LIFT_CATALOG_KEY, JSON.stringify({ v: LIFT_CATALOG_V, ids: [...new Set([...seen.ids, ...LIFT_SEED.map(([k]) => `lift-std-${k}`), ...LIFT_CATALOG.map(c => liftCatId(c.key))])] })); } catch { /* yok */ }
+  if (first || add.length || seeds.length || stale) await saveLifts(lifts); else useAppStore.getState().setLifts(lifts);
 }
 
 /* ───────── ÇÖZÜM ───────── */
@@ -1233,7 +1240,7 @@ const liftOfLeaf = (g: Pick<DoorGroup, 'lifts'>, leafId: string, type: 'up' | 'f
   return own ?? defaultLiftFor(type, st);
 };
 /** Menteşe kipi: tek kalkarda yok · piston / makasta setten · katlanırda kapağın seçimi, yoksa mekanizmanınki. */
-export const liftHingeMode = (l: Lift, spec?: DoorLiftSpec): LiftHingeMode => (l.kind === 'lift' ? 'none' : l.kind === 'stay' ? 'set' : spec?.hinge ?? l.hinge);
+export const liftHingeMode = (l: Lift, spec?: DoorLiftSpec): LiftHingeMode => (l.kind === 'lift' ? 'none' : l.kind !== 'fold' ? 'set' : spec?.hinge ?? l.hinge);
 /** MENTEŞE KURALI (solveDoor sorar): kalkar / katlanır kapağın mekanizması menteşeyi kapatır (`off`) ya da kendi delik ölçüleriyle verir. */
 function liftHingeRule(g: DoorGroup, d: Pick<HingeDoor, 'type' | 'leafId' | 'leaf'>, st: St): { mode: LiftHingeMode; hinge?: Hinge } | null {
   if (d.type !== 'up' && d.type !== 'fold') return null;
@@ -1551,13 +1558,120 @@ export function foldLiftMesh(inp: FoldLiftInput): Record<LiftTone, THREE.BufferG
   _foldMeshes.set(key, mesh);
   return mesh;
 }
-/** Gerçek dolaptaki katlanır mekanizmanın girdisi: gövde delikleri ve alt kapaktaki delikler, yerin çerçevesine (`spot.frame`) göre kanonik. */
-export function foldLiftInputOf(d: LiftDoor, sp: LiftSpot): FoldLiftInput | null {
+
+/* ───────── PİSTON · MAKAS · TEK KALKAR (ayrıntılı, deliklere bağlı; kanonik çerçeve — bkz. foldLiftMesh) ─────────
+   Goker'in örnek DWG'lerindeki parçalar referans alınarak çizilir (paket dosyasına bağlı değildir — her ortamda aynı görünür):
+     stay (PİSTON)  — yan panelde küçük plaka + bilyalı pim · kapakta L bağlantı + bilyalı pim · aralarında gazlı piston (uç yuvaları, gövde
+                      borusu, bilezikler, mil). Örnek: pistonlu kalkar DWG'si (piston kapağın hemen arkasında, neredeyse dik durur).
+     scissor (MAKAS) — yan panelde yaylı gövde · kapakta bağlantı · iki yassı kol dirsekte perçinle birleşir (kapak kapalıyken katlı durur).
+     lift (TEK KALKAR) — yan panelde plaka + çelik gövde + plastik kapak (ayar vidası, gösterge) · gövdeden çıkan kollar · kapağın arkasında dik
+                      U kol · kapakta klipsli plaka. Örnek: tek kalkar DWG'si (gövde 30 × 185 × 91).
+   Girdi `FoldLiftInput` ile aynı: `body` = yan panel delikleri (y, z) · `door` = kapaktaki delikler (x, z). */
+const _mechMeshes = new Map<string, Record<LiftTone, THREE.BufferGeometry | null>>();
+export function liftMesh(kind: LiftKind, inp: FoldLiftInput): Record<LiftTone, THREE.BufferGeometry | null> {
+  if (kind === 'fold') return foldLiftMesh(inp);
+  const key = JSON.stringify([kind, inp.body.map(p => p.map(round1)), inp.door.map(p => p.map(round1))]);
+  const hit = _mechMeshes.get(key); if (hit) return hit;
+  const out: Record<LiftTone, THREE.BufferGeometry[]> = { nickel: [], satin: [], coat: [], zinc: [] };
+  const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
+  const side = new THREE.Matrix4().makeBasis(V(0, 1, 0), V(0, 0, 1), V(1, 0, 0)), doorB = new THREE.Matrix4().makeBasis(V(1, 0, 0), V(0, 0, 1), V(0, 1, 0));
+  const avg = (l: number[], d: number) => (l.length ? l.reduce((a, b) => a + b, 0) / l.length : d), lo = (l: number[], d: number) => (l.length ? Math.min(...l) : d), hi = (l: number[], d: number) => (l.length ? Math.max(...l) : d);
+  const bys = inp.body.map(p => p[0]), bzs = inp.body.map(p => p[1]), dxs = inp.door.map(p => p[0]), dzs = inp.door.map(p => p[1]);
+  /** y–z düzleminde yassı kol (kalınlık x boyunca x0…x1): uçları yuvarlak. */
+  const bar = (py: number, pz: number, qy: number, qz: number, w: number, x0: number, x1: number): THREE.BufferGeometry => {
+    const d = V(0, qy - py, qz - pz), len = Math.max(1, d.length()); d.normalize();
+    const m = new THREE.Matrix4().makeBasis(d, new THREE.Vector3().crossVectors(V(1, 0, 0), d).normalize(), V(1, 0, 0)).setPosition(0, py, pz);
+    return slab(rrect(-w / 2, len + w / 2, -w / 2, w / 2, w / 2, 6), x0, x1, m);
+  };
+  const rivet = (y: number, z: number, x0: number, x1: number, r = 3.8) => { out.zinc.push(cyl([x0, y, z], [x1, y, z], r, 20)); };
+  const screwsBody = (x: number) => { for (const [y, z] of inp.body) out.zinc.push(cyl([x, y, z], [x + 1.6, y, z], 4.2, 20)); };
+  /** Kapaktaki plaka (iç yüzde) + vida başları; `clip` > 0 ise üstünde klips gövdesi. */
+  const doorPlate = (clip: number): { x: number; z0: number; z1: number } => {
+    const x = avg(dxs, 13), z0 = lo(dzs, -110), z1 = hi(dzs, -60);
+    out.satin.push(slab(rrect(lo(dxs, x) - 9, hi(dxs, x) + 9, z0 - 12, z1 + 12, 5), 0, 2.4, doorB));
+    if (clip > 0) out.coat.push(slab(rrect(x - 6.5, x + 6.5, z0 - 3, z1 + 3, 4), 2.4, 2.4 + clip, doorB));
+    for (const [hx, hz] of inp.door) out.zinc.push(cyl([hx, 2.4 + clip, hz], [hx, 3.8 + clip, hz], 3.6, 18));
+    return { x, z0, z1 };
+  };
+  if (kind === 'stay') {
+    // PİSTON: mil ucu yan paneldeki pimde (altta), boru ucu kapaktaki pimde (üstte).
+    const by = avg(bys, 32), bz = avg(bzs, -245), dp = doorPlate(0), xs = Math.max(11.5, dp.x), dz = (dp.z0 + dp.z1) / 2;
+    out.satin.push(slab(rrect(lo(bys, by) - 11, hi(bys, by) + 11, lo(bzs, bz) - 11, hi(bzs, bz) + 11, 6), 0, 2.2, side));
+    screwsBody(2.2);
+    out.zinc.push(cyl([2.2, by, bz], [xs - 4, by, bz], 3.2, 18)); out.zinc.push(cyl([xs - 4.5, by, bz], [xs + 4.5, by, bz], 5.6, 24));
+    // kapaktaki L bağlantı: plakadan dolabın içine uzanan kulak + pim
+    out.satin.push(slab(rrect(0, 24, dz - 10, dz + 10, 7), xs + 4.6, xs + 7, side));
+    out.zinc.push(cyl([xs - 4.5, 15, dz], [xs + 4.6, 15, dz], 5.6, 24));
+    const A = V(xs, by, bz), B = V(xs, 15, dz), d = A.clone().sub(B), L = d.length(); d.normalize();
+    if (L > 60) {
+      const at = (s: number): Vec3 => { const p = B.clone().addScaledVector(d, s); return [p.x, p.y, p.z]; };
+      const tube = 16 + (L - 32) * 0.56;
+      out.coat.push(cyl(at(4), at(16), 6.4, 22)); out.coat.push(cyl(at(L - 16), at(L - 4), 6.4, 22));       // uç yuvaları
+      out.satin.push(cyl(at(16), at(tube), 9.2, 30));                                                       // gövde borusu
+      out.zinc.push(cyl(at(15), at(18.5), 10, 30)); out.zinc.push(cyl(at(tube - 4), at(tube), 10, 30));      // bilezikler
+      out.coat.push(cyl(at(tube - 30), at(tube - 12), 9.5, 30));                                             // etiket bandı
+      out.nickel.push(cyl(at(tube), at(L - 16), 4.1, 20));                                                   // mil
+    }
+  } else if (kind === 'scissor') {
+    // MAKAS: yaylı gövde yan panelde, iki kol dirsekte perçinli; kapak kapalıyken dirsek dolabın içine doğru katlıdır.
+    const by = avg(bys, 76), bz = avg(bzs, -60), dp = doorPlate(0), dz = (dp.z0 + dp.z1) / 2;
+    const ya = lo(bys, by) - 22, yb = hi(bys, by) + 30, zb = lo(bzs, bz) - 20, zt = hi(bzs, bz) + 20;
+    out.satin.push(slab(rrect(ya - 3, yb + 3, zb - 3, zt + 3, 7), 0, 1.8, side));
+    out.satin.push(slab(roundPoly([[ya, zb], [yb - 16, zb], [yb, zb + 14], [yb, zt], [ya, zt]], 8, 5), 1.8, 12, side));
+    out.coat.push(slab(roundPoly([[ya + 2.5, zb + 2.5], [yb - 17, zb + 2.5], [yb - 2.5, zb + 15], [yb - 2.5, zt - 2.5], [ya + 2.5, zt - 2.5]], 7, 5), 12, 14.5, side));
+    screwsBody(14.5);
+    const ay = yb - 12, az = zb + 13;                         // güç ayar vidası (kapakta)
+    out.zinc.push(cyl([14.5, ay, zt - 12], [16, ay, zt - 12], 5.2, 24));
+    out.satin.push(slab(rrect(ay - 3.6, ay + 3.6, zt - 12.6, zt - 11.4, 0.3, 1), 16, 16.4, side));
+    // kapaktaki bağlantı: kulak + pim
+    out.satin.push(slab(rrect(0, 24, dz - 10, dz + 10, 7), 10, 12.4, side));
+    const A: P2 = [ya + 12, az], B: P2 = [15, dz], ab = Math.hypot(B[0] - A[0], B[1] - A[1]), l = Math.max(ab * 0.6, ab / 2 + 4), h = Math.sqrt(Math.max(0, l * l - (ab * ab) / 4));
+    // dirsek: AB'nin ortasından, AB'ye dik ve dolabın içine (+y) doğru
+    let nx = -(B[1] - A[1]) / (ab || 1), nz = (B[0] - A[0]) / (ab || 1); if (nx < 0) { nx = -nx; nz = -nz; }
+    const E: P2 = [(A[0] + B[0]) / 2 + nx * h, (A[1] + B[1]) / 2 + nz * h];
+    out.nickel.push(bar(A[0], A[1], E[0], E[1], 15, 14.6, 17.4));
+    out.nickel.push(bar(E[0], E[1], B[0], B[1], 15, 17.6, 20.4));
+    out.satin.push(bar(A[0] + (E[0] - A[0]) * 0.18, A[1] + (E[1] - A[1]) * 0.18, A[0] + (E[0] - A[0]) * 0.82, A[1] + (E[1] - A[1]) * 0.82, 5, 17.4, 18.2));   // kol üstünde takviye kabartması
+    rivet(A[0], A[1], 12, 19); rivet(E[0], E[1], 13.6, 22.2, 4.4); rivet(B[0], B[1], 9.4, 22.2);
+  } else {
+    // TEK KALKAR: gövde üst panelin hemen altında, kollar öne-aşağı kapağın arkasındaki dik kola iner.
+    const yc = avg(bys, 100), zc = avg(bzs, -46), Lh = Math.max(185, hi(bys, yc) - lo(bys, yc) + 58), Hh = Math.max(91, hi(bzs, zc) - lo(bzs, zc) + 58);
+    const ya = Math.max(3, yc - Lh / 2), yb = ya + Lh, zt = Math.min(-3.6, zc + Hh / 2), zb = zt - Hh;
+    const shell = (g: number): P2[] => [[ya + g, zt - g], [yb - g, zt - g], [yb - g, zb + g], [ya + 64 + g * 0.4, zb + g], [ya + 30 + g * 0.4, zb + 32 + g], [ya + g, zb + 32 + g]];
+    out.satin.push(slab(rrect(ya - 3, yb + 3, zb - 3, zt + 2, 7), 0, 1.8, side));
+    out.satin.push(slab(roundPoly(shell(0), 9, 5), 1.8, 23, side));
+    out.coat.push(slab(roundPoly(shell(3), 8, 5), 23, 29, side));
+    screwsBody(29);
+    out.satin.push(slab(rrect(yb - 78, yb - 30, zt - 25, zt - 15, 3), 29, 29.6, side));                    // marka şeridi
+    const sy = yb - 22, sz = zb + 22;                                                                      // güç ayar vidası + gösterge
+    out.zinc.push(cyl([29, sy, sz], [31.2, sy, sz], 8.5, 30)); out.satin.push(cyl([31.2, sy, sz], [31.9, sy, sz], 5, 24));
+    for (const a of [0, Math.PI / 2]) out.coat.push(slab(rrect(-0.7, 0.7, -3.8, 3.8, 0.3, 1).map(([u, v]) => [sy + u * Math.cos(a) - v * Math.sin(a), sz + u * Math.sin(a) + v * Math.cos(a)] as P2), 31.9, 32.4, side));
+    out.satin.push(slab(rrect(sy - 46, sy - 16, sz - 5, sz + 5, 3), 29, 29.6, side));
+    for (let i = 0; i < 5; i++) out.zinc.push(slab(rrect(sy - 42 + i * 5.6, sy - 41 + i * 5.6, sz - 3, sz + 3, 0.3, 1), 29.6, 30, side));
+    // kapak plakası (klipsli) + arkasındaki dik U kol
+    const dp = doorPlate(6), f0 = dp.z0 - 22, f1 = dp.z1 + 30;
+    for (const [x0, x1] of [[4.5, 7], [18, 20.5]] as P2[]) out.nickel.push(slab(rrect(4, 26, f0, f1, 6), x0, x1, side));
+    out.satin.push(slab(rrect(7, 18, f0 + 3, f1 - 3, 2), 21, 24, doorB));
+    // kollar: gövdenin ön-alt köşesindeki iki pimden dik kola
+    const P1: P2 = [ya + 42, zb + 22], P2b: P2 = [ya + 76, zb + 13], K: P2 = [27, Math.min(P1[1] - 6, f1 + 16)], J1: P2 = [15, f1 - 12], J2: P2 = [15, f0 + (f1 - f0) * 0.42];
+    out.nickel.push(bar(P1[0], P1[1], K[0], K[1], 18, 8.6, 15.4)); out.nickel.push(bar(K[0], K[1], J1[0], J1[1], 18, 8.6, 15.4));
+    out.satin.push(bar(P2b[0], P2b[1], J2[0], J2[1], 13, 15.6, 18.6));
+    out.zinc.push(bar(ya + 54, zb + 30, 17, f1 - 44, 6, 10, 13));
+    rivet(P1[0], P1[1], 6, 24, 4.6); rivet(P2b[0], P2b[1], 6, 24, 4.2); rivet(K[0], K[1], 7.6, 16.6, 3.4); rivet(J1[0], J1[1], 4, 21.2); rivet(J2[0], J2[1], 4, 21.2);
+  }
+  const join = (l: THREE.BufferGeometry[]) => (l.length ? mergeGeometries(l.map(g => (g.index ? g.toNonIndexed() : g)), false) : null);
+  const mesh: Record<LiftTone, THREE.BufferGeometry | null> = { nickel: join(out.nickel), satin: join(out.satin), coat: join(out.coat), zinc: join(out.zinc) };
+  if (_mechMeshes.size > 80) _mechMeshes.clear();
+  _mechMeshes.set(key, mesh);
+  return mesh;
+}
+/** Gerçek dolaptaki mekanizmanın girdisi: yan panel delikleri ve kapaktaki delikler (katlanırda ALT kapağınkiler), yerin çerçevesine göre kanonik. */
+export function liftInputOf(d: LiftDoor, sp: LiftSpot): FoldLiftInput | null {
   if (!sp.frame || !d.lift) return null;
-  const inv = new THREE.Matrix4().fromArray(sp.frame).invert(), lower = d.vfIds[1];
+  const inv = new THREE.Matrix4().fromArray(sp.frame).invert(), want = d.type === 'fold' ? d.vfIds[1] : d.vfIds[0];
   const toC = (p: Vec3) => new THREE.Vector3(...p).applyMatrix4(inv);
   return {
     body: sp.body.map(h => { const c = toC(h.center); return [c.y, c.z] as [number, number]; }),
-    door: sp.door.filter(h => h.vfId === lower).map(h => { const c = toC(h.center); return [c.x, c.z] as [number, number]; }),
+    door: sp.door.filter(h => h.vfId === want).map(h => { const c = toC(h.center); return [c.x, c.z] as [number, number]; }),
   };
 }

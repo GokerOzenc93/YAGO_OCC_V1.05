@@ -1059,6 +1059,12 @@ function LiftArt({ kind, className = 'w-full h-full' }: { kind: LiftKind; classN
         <line x1={58} y1={34} x2={41} y2={24} stroke={HC.dark} strokeWidth={4} strokeLinecap="round" /><line x1={41} y1={24} x2={24} y2={13.5} stroke={HC.soft} strokeWidth={1.8} strokeLinecap="round" />
         <circle cx={58} cy={34} r={2} fill={HC.ink} /><circle cx={40} cy={16} r={2.4} fill="#fff" stroke={HC.ink} strokeWidth={1} />
       </>}
+      {kind === 'scissor' && <>
+        <line x1={40} y1={16} x2={7} y2={8} {...leaf} />
+        <rect x={52} y={24} width={18} height={11} rx={2.5} fill={HC.metal} stroke="#4b5158" strokeWidth={0.7} />
+        <path d="M55 31 36 33 23 13" fill="none" stroke={HC.soft} strokeWidth={2.4} strokeLinecap="round" strokeLinejoin="round" />
+        <circle cx={36} cy={33} r={2} fill="#fff" stroke={HC.ink} strokeWidth={1} /><circle cx={40} cy={16} r={2.4} fill="#fff" stroke={HC.ink} strokeWidth={1} />
+      </>}
       {kind === 'lift' && <>
         <line x1={37} y1={11} x2={5} y2={3} {...leaf} />
         <rect x={47} y={25} width={24} height={18} rx={2.5} fill={HC.metal} stroke="#4b5158" strokeWidth={0.7} />
@@ -1069,65 +1075,59 @@ function LiftArt({ kind, className = 'w-full h-full' }: { kind: LiftKind; classN
   );
 }
 function LiftKindCards({ value, onPick }: { value: LiftKind | null; onPick: (k: LiftKind) => void }) {
+  // YAZI YOK: büyük resim + ad (açıklama düğmenin ipucunda) — okumadan seçilsin.
   return (
-    <div className="flex flex-col gap-1.5" data-lift-kinds>
+    <div className="grid grid-cols-2 gap-1.5" data-lift-kinds>
       {LIFT_KINDS.map(k => {
         const on = value === k;
         return (
-          <button key={k} type="button" data-lift-kind={k} aria-pressed={on} onClick={e => { stop(e); if (!on) onPick(k); }}
-            className={`relative flex items-center gap-2.5 text-left rounded-[9px] p-1.5 transition-[box-shadow,background-color] duration-150 ${on
+          <button key={k} type="button" data-lift-kind={k} aria-pressed={on} title={`${LIFT_KIND_LABEL[k]} — ${LIFT_KIND_SUB[k]}`} onClick={e => { stop(e); if (!on) onPick(k); }}
+            className={`relative flex flex-col items-center gap-1 rounded-[10px] p-1.5 transition-[box-shadow,background-color] duration-150 ${on
               ? 'bg-[#fff7f0] ring-[1.5px] ring-[#ea580c]' : 'bg-white ring-1 ring-[#e3ddd4] hover:ring-[#c4bcb0] hover:shadow-[0_3px_8px_-4px_rgba(40,30,20,0.18)]'}`} style={{ fontFamily: UI_FONT }}>
             {on && <span className="absolute top-1.5 right-1.5 w-[16px] h-[16px] rounded-full bg-[#ea580c] text-white flex items-center justify-center"><Check size={10} strokeWidth={3} /></span>}
-            <div className="shrink-0 rounded-[6px] bg-[#fbfaf7] ring-1 ring-[#efebe4]" style={{ width: 92, height: 68 }}><LiftArt kind={k} /></div>
-            <div className="min-w-0">
-              <div className={`text-[12.5px] font-semibold ${on ? 'text-[#9a3412]' : 'text-stone-800'}`}>{LIFT_KIND_LABEL[k]}</div>
-              <div className="text-[10.5px] leading-[1.3] text-stone-500">{LIFT_KIND_SUB[k]}</div>
-              <div className="pt-0.5 text-[10px] font-semibold tracking-[0.04em] uppercase text-stone-400">{k === 'fold' ? 'bi-fold doors · hinges: you choose' : k === 'stay' ? 'lift-up doors · hinges from the set' : 'lift-up doors · no hinges'}</div>
-            </div>
+            <div className="w-full rounded-[7px] bg-[#fbfaf7] ring-1 ring-[#efebe4]" style={{ height: 84 }}><LiftArt kind={k} /></div>
+            <span className={`text-[12px] font-semibold leading-tight ${on ? 'text-[#9a3412]' : 'text-stone-800'}`}>{LIFT_KIND_LABEL[k]}</span>
           </button>
         );
       })}
     </div>
   );
 }
-/** DELİK RESMİ: başvuru köşesi sol üstte (alt kapakta istenirse sol altta); kalın çizgiler başvuru kenarları, delikler numaralı. Üzerine gelinen
- *  (yoksa ilk) deliğin iki ölçüsü çizilir. */
-function HolePlot({ holes, xLabel, yLabel, bottom = false, wood = HC.host, hint, data }: {
-  holes: LiftHole[]; xLabel: string; yLabel: string; bottom?: boolean; wood?: string; hint: string | null; data: string;
-}) {
-  const W = 300, H = 176, x0 = 30, y0 = 24, pts = holes.map(h => ({ ...h, yy: Math.max(0, h.y) }));
-  const k = Math.min(2.3, (W - x0 - 46) / Math.max(110, ...pts.map(p => p.x + 34)), (H - y0 - 16) / Math.max(96, ...pts.map(p => p.yy + 30)));
-  const X = (mm: number) => x0 + mm * k, yRef = bottom ? H - y0 : y0, Y = (mm: number) => (bottom ? yRef - mm * k : yRef + mm * k), cur = pts.find(p => p.id === hint) ?? pts[0];
-  const txt = { fontSize: 9.5, fontWeight: 600, fill: HC.mute, letterSpacing: '0.07em' };
+/** RESİMLİ SEÇİM (yazı okumadan seçilsin): küçük çizim + tek kelime; seçili olan turuncu çerçeveli. */
+function PicPick<T extends string>({ value, options, onPick, data, h = 40 }: { value: T; options: Array<{ v: T; label: string; title?: string; art: React.ReactNode }>; onPick: (v: T) => void; data?: string; h?: number }) {
   return (
-    <svg viewBox={`0 0 ${W} ${H}`} className="w-full" style={{ fontFamily: UI_FONT }} data-lift-plot={data}>
-      <rect x={x0} y={bottom ? 6 : y0} width={W - x0 - 6} height={H - y0 - 6} fill={wood} stroke={HC.line} strokeWidth={1} />
-      <line x1={x0} y1={bottom ? 6 : y0} x2={x0} y2={bottom ? yRef : H - 6} stroke={HC.ink} strokeWidth={2.4} />
-      <line x1={x0} y1={yRef} x2={W - 6} y2={yRef} stroke={HC.ink} strokeWidth={2.4} />
-      <text x={x0 - 8} y={H / 2} textAnchor="middle" transform={`rotate(-90 ${x0 - 8} ${H / 2})`} {...txt}>{xLabel}</text>
-      <text x={W - 10} y={bottom ? yRef + 13 : yRef - 7} textAnchor="end" {...txt}>{yLabel}</text>
-      {!pts.length && <text x={(W + x0) / 2} y={H / 2 + 4} textAnchor="middle" fontSize={11} fill={HC.mute}>no holes</text>}
-      {cur && (
-        <g stroke={HC.soft} strokeWidth={1.1} fill="none">
-          <line x1={x0} y1={Y(cur.yy)} x2={X(cur.x)} y2={Y(cur.yy)} strokeDasharray="3 2.4" /><line x1={X(cur.x)} y1={yRef} x2={X(cur.x)} y2={Y(cur.yy)} strokeDasharray="3 2.4" />
-          <g stroke="none" fill={HC.soft} fontSize={10.5} fontWeight={700} style={{ fontVariantNumeric: 'tabular-nums' }}>
-            <text x={(x0 + X(cur.x)) / 2} y={Y(cur.yy) + (bottom ? 12 : -4)} textAnchor="middle">{fmt1(cur.x)}</text>
-            <text x={X(cur.x) + 5} y={(yRef + Y(cur.yy)) / 2 + 3.5}>{fmt1(cur.yy)}</text>
-          </g>
-        </g>
-      )}
-      {pts.map((p, i) => {
-        const r = Math.max(3.2, (p.d / 2) * k), on = p.id === (cur?.id ?? null);
+    <div className="grid gap-1.5" style={{ gridTemplateColumns: `repeat(${options.length}, minmax(0, 1fr))` }} data-seg={data}>
+      {options.map(o => {
+        const on = o.v === value;
         return (
-          <g key={p.id} data-lift-dot={i + 1}>
-            <circle cx={X(p.x)} cy={Y(p.yy)} r={r} fill={on ? HC.soft : HC.hole} />
-            <text x={X(p.x) + r + 3} y={Y(p.yy) + (bottom ? -r + 2 : r + 8)} fontSize={9.5} fontWeight={700} fill={on ? '#c2410c' : HC.ink}>{i + 1}</text>
-          </g>
+          <button key={o.v} type="button" data-seg-opt={o.v} aria-pressed={on} title={o.title ?? o.label} onClick={e => { stop(e); if (!on) onPick(o.v); }}
+            className={`flex flex-col items-center gap-1 rounded-[9px] px-1 pt-1 pb-1.5 transition-[box-shadow,background-color] duration-150 ${on ? 'bg-[#fff7f0] ring-[1.5px] ring-[#ea580c]' : 'bg-white ring-1 ring-[#e3ddd4] hover:ring-[#c4bcb0]'}`}>
+            <svg viewBox="0 0 56 40" height={h} aria-hidden>{o.art}</svg>
+            <span className={`text-[11px] font-semibold leading-none ${on ? 'text-[#9a3412]' : 'text-stone-700'}`}>{o.label}</span>
+          </button>
         );
       })}
-    </svg>
+    </div>
   );
 }
+/* Küçük çizimler (56 × 40): ahşap = kapak / panel, turuncu = ölçü / mekanizma. */
+const PW = { fill: HC.door, stroke: HC.line, strokeWidth: 1 }, PO = { stroke: HC.soft, strokeWidth: 1.6, fill: 'none', strokeLinecap: 'round' as const };
+const picRef = (cab: boolean) => <>
+  {cab ? <path d="M6 4h44v6H12v26H6z" fill={HC.host} stroke={HC.line} strokeWidth={1} /> : <rect x={9} y={7} width={41} height={29} {...PW} />}
+  <circle cx={30} cy={25} r={3} fill={HC.hole} /><path d={cab ? 'M12 25h15M30 10v12' : 'M9 25h18M30 7v15'} {...PO} />
+</>;
+const picFrom = (top: boolean) => <><rect x={10} y={5} width={36} height={30} {...PW} /><circle cx={28} cy={top ? 17 : 23} r={3} fill={HC.hole} /><path d={top ? 'M28 5v9M24 9l4-4 4 4' : 'M28 35v-9M24 31l4 4 4-4'} {...PO} /></>;
+const picHinge = (m: LiftHingeMode) => <>
+  <rect x={8} y={12} width={40} height={24} {...PW} />
+  {m === 'none' ? <path d="M21 5l14 14M35 5 21 19" stroke="#b91c1c" strokeWidth={2} strokeLinecap="round" />
+    : <>{[16, 40].map(x => <g key={x}><circle cx={x} cy={17} r={4} fill="#fff" stroke={HC.ink} strokeWidth={1.2} /><rect x={x - 3} y={6} width={6} height={7} rx={1} fill={HC.metal} stroke="#4b5158" strokeWidth={0.7} /></g>)}
+      {m === 'own' && <path d="M22 27h12M22 24v6M34 24v6" {...PO} />}</>}
+</>;
+const picCount = (l: boolean, r: boolean) => <>
+  <rect x={12} y={5} width={32} height={30} {...PW} />
+  {[[5, l], [45, r]].map(([x, on]) => <g key={String(x)}><rect x={x as number} y={5} width={6} height={30} fill={HC.host} stroke={HC.line} strokeWidth={0.8} />
+    {on ? <rect x={(x as number) - 1.5} y={8} width={9} height={13} rx={2} fill={HC.soft} stroke="#c2410c" strokeWidth={1} /> : null}</g>)}
+</>;
 /** DELİK LİSTESİ: her satır bir delik — X · Y · Ø · derinlik; "+" yeni delik ekler (sonuncunun 32 mm ötesine). */
 function HoleRows({ holes, onChange, xLabel, yLabel, hint, onHint, data, seed }: {
   holes: LiftHole[]; onChange: (list: LiftHole[]) => void; xLabel: string; yLabel: string; hint: string | null; onHint: (id: string | null) => void; data: string; seed: Omit<LiftHole, 'id'>;
@@ -1187,47 +1187,58 @@ const DOOR_SEED: Omit<LiftHole, 'id'> = { x: 20, y: 60, d: 3, depth: 10 }, BODY_
  *  hem burada hem sahnedeki ölçü rozetlerinde yazılır. */
 export type LiftStep = 'type' | 'body' | 'door' | 'door2' | 'hinge' | 'count';
 export function LiftStepBody({ step, draft, setDraft, hint, onHint }: { step: LiftStep; draft: Lift; setDraft: (l: Lift) => void; hint: string | null; onHint: (id: string | null) => void }) {
-  const [which, setWhich] = useState<'top' | 'mid'>('top');
+  // SADE: her adımda resimli seçim + delik listesi; açıklama yazısı yok (ipuçları düğmelerin üstüne gelince). Az kullanılanlar "More"da.
+  const [which, setWhich] = useState<'top' | 'mid'>('top'), [more, setMore] = useState(false);
   const set = (p: Partial<Lift>) => setDraft({ ...draft, ...p }), fold = draft.kind === 'fold', single = draft.twoFrom > 0;
-  const refSeg = (axis: 'x' | 'y') => (
-    <Seg value={axis === 'x' ? draft.xRef : draft.yRef} data={`lift-ref-${axis}`} onPick={v => set(axis === 'x' ? { xRef: v } : { yRef: v })}
-      options={axis === 'x'
-        ? [['cabinet', 'Side: from the cabinet', 'Measured from the inside face of the side panel — the bracket stays in line with the mechanism whatever the overlay (catalogues write it as "value + overlay")'], ['door', 'from the door edge', 'Measured from the edge of the door itself']]
-        : [['cabinet', 'Top: from the cabinet', 'Measured from the underside of the top panel'], ['door', 'from the door top', 'Measured from the top edge of the door itself']]} />
+  const text = (label: string, v: string | undefined, on: (x: string | undefined) => void) => (
+    <label className="yago-cell h-[28px] pl-2 pr-1 flex items-center gap-1.5"><span className="yago-label shrink-0">{label}</span>
+      <input value={v ?? ''} onChange={e => on(e.target.value || undefined)} onClick={stop} placeholder="—" spellCheck={false} className="yago-field yago-field-text" style={{ flex: 1, minWidth: 0, width: 'auto' }} /></label>
   );
   if (step === 'type') return (
     <div className="flex flex-col gap-1.5">
-      {draft.note && <div className="flex items-start gap-1.5 rounded-[8px] bg-[#f6f3ee] ring-1 ring-[#ece6dc] px-2 py-1.5 text-[10.5px] leading-[1.35] text-stone-600" data-lift-note>
-        <BookOpen size={12} strokeWidth={2} className="shrink-0 mt-[1px] text-stone-400" /><span>{draft.note}</span></div>}
       <LiftKindCards value={draft.kind} onPick={k => setDraft(liftWithKind(draft, k))} />
-      <div className="yago-cell h-[30px] pl-2 pr-1.5 flex items-center gap-1.5" title={`Comes by itself with every new ${fold ? 'bi-fold' : 'lift-up'} door (one default per door type)`}>
-        <Star size={12} strokeWidth={2} fill={draft.isDefault ? '#ea580c' : 'none'} className={draft.isDefault ? 'text-[#ea580c]' : 'text-stone-400'} />
-        <span className="flex-1 text-[11.5px] font-medium text-stone-700">Comes with new {fold ? 'bi-fold' : 'lift-up'} doors</span><QbSwitch on={!!draft.isDefault} onToggle={() => set({ isDefault: !draft.isDefault })} /></div>
+      <div className="flex items-center gap-1.5">
+        <button type="button" data-lift-default aria-pressed={!!draft.isDefault} onClick={e => { stop(e); set({ isDefault: !draft.isDefault }); }} title={`Comes by itself with every new ${fold ? 'bi-fold' : 'lift-up'} door`}
+          className={`h-[28px] px-2.5 rounded-[8px] flex items-center gap-1.5 text-[11.5px] font-semibold ${draft.isDefault ? 'bg-[#fff7f0] text-[#9a3412] ring-[1.5px] ring-[#ea580c]' : 'bg-white text-stone-600 ring-1 ring-[#ddd6cc] hover:ring-[#c4bcb0]'}`}>
+          <Star size={13} strokeWidth={2} fill={draft.isDefault ? '#ea580c' : 'none'} className={draft.isDefault ? 'text-[#ea580c]' : 'text-stone-400'} />Default</button>
+        <span className="flex-1" />
+        <button type="button" data-lift-more aria-expanded={more} onClick={e => { stop(e); setMore(v => !v); }} className="h-[28px] px-2 rounded-[8px] flex items-center gap-1 text-[11.5px] font-medium text-stone-500 hover:bg-[#ece7e0]">More<ChevronRight size={12} strokeWidth={2.2} className={more ? 'rotate-90' : ''} /></button>
+      </div>
+      {more && <>
+        <div className="grid grid-cols-2 gap-1">{text('Brand', draft.brand, v => set({ brand: v }))}{text('Code', draft.code, v => set({ code: v }))}</div>
+        <div className="grid grid-cols-3 gap-1" title="The maker's limits — the door card warns outside them (0 = no limit)">
+          <Cell label="Min height"><QbNum value={draft.minH} max={5000} w={40} onCommit={v => set({ minH: Math.round(v) })} /></Cell>
+          <Cell label="Max height"><QbNum value={draft.maxH} max={5000} w={40} onCommit={v => set({ maxH: Math.round(v) })} /></Cell>
+          <Cell label="Max width"><QbNum value={draft.maxW} max={6000} w={40} onCommit={v => set({ maxW: Math.round(v) })} /></Cell>
+        </div>
+        {draft.note && <div className="flex items-start gap-1.5 rounded-[8px] bg-[#f6f3ee] ring-1 ring-[#ece6dc] px-2 py-1.5 text-[10.5px] leading-[1.35] text-stone-600" data-lift-note>
+          <BookOpen size={12} strokeWidth={2} className="shrink-0 mt-[1px] text-stone-400" /><span>{draft.note}</span></div>}
+      </>}
     </div>
   );
-  if (step === 'body') return (
-    <div className="flex flex-col gap-1.5">
-      <HoleRows data="body" holes={draft.body} onChange={l => set({ body: l })} xLabel="From front" yLabel="From top" hint={hint} onHint={onHint} seed={BODY_SEED} />
-    </div>
-  );
+  if (step === 'body') return <HoleRows data="body" holes={draft.body} onChange={l => set({ body: l })} xLabel="Front" yLabel="Top" hint={hint} onHint={onHint} seed={BODY_SEED} />;
   if (step === 'door') return (
     <div className="flex flex-col gap-1.5">
-      <div className="flex flex-wrap gap-1">{refSeg('x')}{refSeg('y')}</div>
-      <HoleRows data="door" holes={draft.door} onChange={l => set({ door: l })} xLabel="From side" yLabel="From top" hint={hint} onHint={onHint} seed={DOOR_SEED} />
+      <PicPick value={draft.xRef} data="lift-ref" onPick={v => set({ xRef: v, yRef: v })} options={[
+        { v: 'cabinet', label: 'From cabinet', title: 'Measured from the inside corner of the cabinet (side panel and top panel) — stays in line with the mechanism whatever the overlay', art: picRef(true) },
+        { v: 'door', label: 'From door', title: 'Measured from the edges of the door itself', art: picRef(false) }]} />
+      <HoleRows data="door" holes={draft.door} onChange={l => set({ door: l })} xLabel="Side" yLabel="Top" hint={hint} onHint={onHint} seed={DOOR_SEED} />
     </div>
   );
   if (step === 'door2') return (
     <div className="flex flex-col gap-1.5">
-      <Seg value={draft.door2From} data="lift-door2-from" onPick={v => set({ door2From: v })} options={[['top', 'From its top edge', 'Measured down from the top edge of the lower door (the fold line)'], ['bottom', 'From its bottom edge', 'Measured up from the bottom edge of the lower door']]} />
-      <HoleRows data="door2" holes={draft.door2} onChange={l => set({ door2: l })} xLabel="From side" yLabel={draft.door2From === 'bottom' ? 'From bottom' : 'From top'} hint={hint} onHint={onHint} seed={{ ...DOOR_SEED, x: 30, y: 45 }} />
+      <PicPick value={draft.door2From} data="lift-door2-from" onPick={v => set({ door2From: v })} options={[
+        { v: 'top', label: 'From top', title: 'Measured down from the top edge of the lower door (the fold line)', art: picFrom(true) },
+        { v: 'bottom', label: 'From bottom', title: 'Measured up from the bottom edge of the lower door', art: picFrom(false) }]} />
+      <HoleRows data="door2" holes={draft.door2} onChange={l => set({ door2: l })} xLabel="Side" yLabel={draft.door2From === 'bottom' ? 'Bottom' : 'Top'} hint={hint} onHint={onHint} seed={{ ...DOOR_SEED, x: 30, y: 45 }} />
     </div>
   );
   if (step === 'hinge') return (
     <div className="flex flex-col gap-1.5" data-lift-hinge={draft.hinge}>
-      <Seg value={draft.hinge} data="lift-hinge" onPick={v => set({ hinge: v })} options={[
-        ['none', 'No hinges', 'This model needs no hinges: neither door gets hinge holes'],
-        ['set', 'From the hinge set', 'Hinges come from the hinge set, by how the door sits (the top door on the top panel, the lower door on the upper door)'],
-        ['own', 'Own holes', 'This model has its own hinges: enter their holes here — top hinge and centre hinge']]} />
+      <PicPick value={draft.hinge} data="lift-hinge" onPick={v => set({ hinge: v })} options={[
+        { v: 'none', label: 'None', title: 'This model needs no hinges: neither door gets hinge holes', art: picHinge('none') },
+        { v: 'set', label: 'Hinge set', title: 'Hinges come from the hinge set, by how the door sits', art: picHinge('set') },
+        { v: 'own', label: 'Own', title: 'This model has its own hinges: enter their holes — top hinge and centre hinge', art: picHinge('own') }]} />
       {draft.hinge === 'own' && <>
         <Seg value={which} data="lift-hinge-which" onPick={setWhich} options={[['top', 'Top hinge', 'Upper door ↔ top panel'], ['mid', 'Centre hinge', 'Lower door ↔ upper door']]} />
         {which === 'top' ? <OwnHingeBlock kind="full" value={draft.topHinge} onChange={v => set({ topHinge: v })} /> : <OwnHingeBlock kind="fold" value={draft.midHinge} onChange={v => set({ midHinge: v })} />}
@@ -1236,19 +1247,11 @@ export function LiftStepBody({ step, draft, setDraft, hint, onHint }: { step: Li
   );
   return (
     <div className="flex flex-col gap-1.5" data-lift-count>
-      <Seg value={single ? 'one' : 'two'} data="lift-two" onPick={v => set({ twoFrom: v === 'one' ? 900 : 0 })} options={[['two', 'Always both sides', 'One mechanism on the left and one on the right, whatever the width'], ['one', 'One on narrow doors', 'A single mechanism up to a door width, two from there on']]} />
-      {single && (
-        <div className="grid grid-cols-2 gap-1">
-          <Cell label="Two from width" title="Doors at least this wide get a mechanism on both sides; narrower doors get one"><Mm value={draft.twoFrom} min={1} max={5000} w={44} onCommit={v => set({ twoFrom: Math.round(v) })} /></Cell>
-          <div className="yago-cell h-[28px] pl-2 pr-0.5 flex items-center gap-1.5" title="Which side the single mechanism sits on, seen from the front"><span className="yago-label flex-1 truncate">Single on</span>
-            <Seg value={draft.single} data="lift-single" onPick={v => set({ single: v })} options={[['left', 'Left'], ['right', 'Right']]} /></div>
-        </div>
-      )}
-      <div className="grid grid-cols-3 gap-1" title="The maker's limits — the door card warns outside them (0 = no limit)">
-        <Cell label="Cabinet from"><QbNum value={draft.minH} max={5000} w={40} onCommit={v => set({ minH: Math.round(v) })} /></Cell>
-        <Cell label="to height"><QbNum value={draft.maxH} max={5000} w={40} onCommit={v => set({ maxH: Math.round(v) })} /></Cell>
-        <Cell label="Max width"><QbNum value={draft.maxW} max={6000} w={40} onCommit={v => set({ maxW: Math.round(v) })} /></Cell>
-      </div>
+      <PicPick value={!single ? 'two' : draft.single} data="lift-count" onPick={v => set(v === 'two' ? { twoFrom: 0 } : { twoFrom: draft.twoFrom > 0 ? draft.twoFrom : 900, single: v })} options={[
+        { v: 'two', label: 'Both', title: 'One mechanism on each side, whatever the width', art: picCount(true, true) },
+        { v: 'left', label: 'Left', title: 'A single mechanism on the left (seen from the front) on narrow doors', art: picCount(true, false) },
+        { v: 'right', label: 'Right', title: 'A single mechanism on the right (seen from the front) on narrow doors', art: picCount(false, true) }]} />
+      {single && <Cell label="Two from width" title="Doors at least this wide get a mechanism on both sides; narrower doors get one"><Mm value={draft.twoFrom} min={1} max={5000} w={48} onCommit={v => set({ twoFrom: Math.round(v) })} /></Cell>}
     </div>
   );
 }
@@ -1280,7 +1283,7 @@ export function LiftsPanel({ Editor }: { Editor: React.ComponentType<LiftEditorP
               return (
                 <React.Fragment key={kind}>
                   <div className="pt-1 px-0.5 flex items-baseline gap-1.5"><span className="text-[10px] font-semibold tracking-[0.08em] uppercase text-stone-500">{LIFT_KIND_LABEL[kind]}</span>
-                    <span className="text-[10px] text-stone-400">{kind === 'fold' ? 'bi-fold doors' : kind === 'stay' ? 'lift-up doors · with hinges' : 'lift-up doors · no hinges'}</span></div>
+                    <span className="text-[10px] text-stone-400">{kind === 'fold' ? 'bi-fold doors' : kind === 'lift' ? 'lift-up doors · no hinges' : 'lift-up doors · with hinges'}</span></div>
                   {rows.map(l => {
                     const used = liftUseCount(l.id, doorGroups), edit = () => setDraft(clone(l)), def = defaultLiftFor(liftDoorType(l.kind), { lifts })?.id === l.id;
                     return (
@@ -1350,7 +1353,7 @@ function LiftPanel({ fit, open }: { fit: LiftFit; open: boolean }) {
   const L = coverAll && phone ? { ...L0, top: 0, height: L0.top + L0.height } : L0, PW = 470;
   const W = coverAll ? L.vw : Math.max(220, PW > L.vw - L.left - 120 ? L.vw - L.left : PW), out = !(open && inn && !!box && L.left > 40);
   const totals = liftTotals(doors), pool = cur ? lifts.filter(l => liftDoorType(l.kind) === cur.type) : [], def = cur ? defaultLiftFor(cur.type, { lifts }) : null, lift = cur?.lift ?? null;
-  const kindTxt = (l: Lift) => (l.kind === 'fold' ? '' : l.kind === 'stay' ? ' · with hinges' : ' · no hinges');
+  const kindTxt = (l: Lift) => (l.kind === 'fold' ? '' : ` · ${LIFT_KIND_LABEL[l.kind].toLowerCase()}`);
   return (
     <div className="fixed z-[41] overflow-hidden pointer-events-none" style={{ left: coverAll ? 0 : L.left, top: L.top, width: W, height: L.height }} data-lift-panel={open ? 'open' : 'closing'}>
       <div className="bone-skin absolute inset-0 flex flex-col" onClick={stop}
@@ -1409,11 +1412,7 @@ function LiftPanel({ fit, open }: { fit: LiftFit; open: boolean }) {
                       <Choice value={(cur.spec?.hinge ?? '') as '' | LiftHingeMode} data="lift-hinge" onChange={v => setDoorLiftHinge(cur, (v || null) as LiftHingeMode | null)}
                         options={[['', `From the system — ${LIFT_HINGE_LABEL[lift.hinge].toLowerCase()}`], ['none', 'No hinges on this door'], ['set', 'From the hinge set'], ['own', "The system's own holes"]]}
                         title="Some bi-fold lifts need no hinges; others use the hinge set or bring their own hinges" />
-                    ) : <div className="text-[11.5px] text-stone-600">{lift.kind === 'stay' ? 'from the hinge set, by how the door sits' : 'none — the mechanism carries the door'}</div>}
-                  </div>
-                  <div className="rounded-[8px] bg-[#fbfaf7] ring-1 ring-[#efebe4] p-1.5 flex flex-col gap-1">
-                    <span className={PANEL_LABEL}>Side panel holes · {lift.body.length}</span>
-                    <HolePlot data="panel-body" holes={lift.body} xLabel="FRONT EDGE" yLabel="UNDER THE TOP PANEL" hint={null} />
+                    ) : <div className="text-[11.5px] text-stone-600">{lift.kind === 'lift' ? 'none — the mechanism carries the door' : 'from the hinge set'}</div>}
                   </div>
                 </>}
                 {cur.custom && (
