@@ -7,7 +7,7 @@ import { Canvas } from '@react-three/fiber';
 import { PerspectiveCamera, OrbitControls } from '@react-three/drei';
 import {
   useStoreFields, shapeById, ViewMode, type Shape, Tool, useAppStore, requestRebuild, type SceneToolStatus, type NavEntry, useSidebarNav, navLevelsOf,
-  sidebarNavBack, escapeOwners,
+  sidebarNavBack, escapeOwners, CHROME_H, useChrome,
 } from '../store';
 import {
   createReplicadBox, convertReplicadToThreeGeometry, evaluateExpression,
@@ -177,13 +177,11 @@ const RailArrow: React.FC<{ dir: -1 | 1; show: boolean; onPage: () => void; onFl
     </div>
   );
 };
-const RailScroller: React.FC<{ children: React.ReactNode; /** değişince etkin düğme görünür alana getirilir */ watch: string; /** rayın görünen yüksekliği (içerikten bağımsız) */ onHeight?: (h: number) => void }> = ({ children, watch, onHeight }) => {
+const RailScroller: React.FC<{ children: React.ReactNode; /** değişince etkin düğme görünür alana getirilir */ watch: string }> = ({ children, watch }) => {
   const ref = useRef<HTMLDivElement>(null), inner = useRef<HTMLDivElement>(null), flow = useRef(0);
   const [s, setS] = useState({ up: false, down: false, top: 0, size: 1 });
-  const hRef = useRef(onHeight); hRef.current = onHeight;
   const measure = useCallback(() => {
     const el = ref.current; if (!el) return;
-    hRef.current?.(el.clientHeight);
     const max = el.scrollHeight - el.clientHeight, over = max > 2;
     const n = { up: over && el.scrollTop > 2, down: over && el.scrollTop < max - 2, top: over ? el.scrollTop / el.scrollHeight : 0, size: over ? el.clientHeight / el.scrollHeight : 1 };
     setS(p => (p.up === n.up && p.down === n.down && Math.abs(p.top - n.top) < 0.002 && Math.abs(p.size - n.size) < 0.002 ? p : n));
@@ -685,74 +683,15 @@ export const SidebarRail: React.FC<{ activeTab: SidebarTab; hasShape: boolean }>
         <RailTool {...t} passive={(needShape && !hasShape) || !!disabled} />
       </React.Fragment>
     )) : null;
-  const list = activeTab === 'parameters' ? params : activeTab === 'assembly' ? panels : accessories, needShape = activeTab !== 'accessories';
-  const active = list.find(t => t.active)?.key ?? '';
-  /* KISA EKRAN (Goker, 14 Ara 2026: "ekran kısaysa seçeneklerini altına al, küçük bir ok ile altındaki seçimleri göreyim"): bütün düğmeler raya
-     sığmıyorsa her GRUP tek düğme olur (etkin olan → son kullanılan → ilk); altındaki "GRUP ⌄" şeridi grubun öteki araçlarını küçük bir
-     açılır şeritte gösterir (seçilen araç grubun düğmesi olur). Sığıyorsa ray eskisi gibi. Çizim panelindeki "aile düğmesi" ile aynı mantık. */
-  const [railH, setRailH] = useState(0);
-  const need = 16 + list.reduce((n, t, i) => n + (t.label.includes('\n') ? 65 : 54) + (t.group ? (i === 0 ? 14 : 25) : 0), 0);
-  const grouped = railH > 0 && need > railH + 2;
-  const [last, setLast] = useState<Record<string, string>>(readRailLast);
-  const [fly, setFly] = useState<{ cap: string; left: number; top: number; up: boolean } | null>(null);
-  useEffect(() => { setFly(null); }, [activeTab, grouped]);
-  useEscapeOwner('rail-flyout', !!fly);
-  useEffect(() => {
-    if (!fly) return;
-    const down = (e: PointerEvent) => { const t = e.target as HTMLElement | null; if (!t?.closest?.('[data-rail-fly], [data-rail-more]')) setFly(null); };
-    const key = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); setFly(null); } };
-    const offA = listen(window, { pointerdown: down, keydown: key }, true), offB = listen(window, { resize: () => setFly(null) });
-    return () => { offA(); offB(); };
-  }, [fly]);
-  const groups: Array<{ cap: string; tools: RailSpec[] }> = [];
-  for (const t of list) { if (t.group || !groups.length) groups.push({ cap: t.group ?? '', tools: [t] }); else groups[groups.length - 1].tools.push(t); }
-  const passiveOf = (t: RailSpec) => (needShape && !hasShape) || !!t.disabled;
-  const toolLook = (t: RailSpec) => ({ label: t.label, icon: t.icon, title: t.title, active: t.active, badge: t.badge });
-  const pick = (cap: string, t: RailSpec) => {
-    setLast(l => { const n = { ...l, [`${activeTab}:${cap}`]: t.key }; attempt(() => localStorage.setItem(RAIL_LAST_KEY, JSON.stringify(n))); return n; });
-    setFly(null); t.onClick();
-  };
-  const flyGroup = fly ? groups.find(g => g.cap === fly.cap) : undefined;
+  const active = (activeTab === 'parameters' ? params : activeTab === 'assembly' ? panels : accessories).find(t => t.active)?.key ?? '';
   return (
-    <RailScroller watch={`${activeTab}:${active}:${grouped ? 'g' : 'f'}`} onHeight={setRailH}>
-      {!grouped ? <>
-        {group(params, 'parameters')}
-        {group(panels, 'assembly')}
-        {group(accessories, 'accessories', false)}
-      </> : groups.map((g, gi) => {
-        const head = g.tools.find(t => t.active) ?? g.tools.find(t => t.key === last[`${activeTab}:${g.cap}`] && !t.disabled) ?? g.tools.find(t => !t.disabled) ?? g.tools[0];
-        const many = g.tools.length > 1, open = fly?.cap === g.cap;
-        return (
-          <div key={`${activeTab}:${g.cap || gi}`} data-rail-group={g.cap} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '1px', paddingTop: gi ? '5px' : 0, marginTop: gi ? '3px' : 0, borderTop: gi ? '1px solid rgba(60,50,40,0.10)' : 'none', width: '54px' }}>
-            <RailTool key={head.key} {...toolLook(head)} onClick={() => pick(g.cap, head)} passive={passiveOf(head)} />
-            {many ? (
-              <button type="button" className="yago-rail-more" data-rail-more={g.cap} aria-expanded={open} aria-label={`More ${g.cap.toLowerCase()} tools`}
-                title={`${g.cap} — ${g.tools.map(t => t.label.replace(/\n/g, ' ')).join(' · ')}`}
-                onClick={e => {
-                  if (open) { setFly(null); return; }
-                  const b = e.currentTarget.getBoundingClientRect(), rail = e.currentTarget.closest('.yago-rail')?.getBoundingClientRect(), H = 78;
-                  const up = b.bottom + 6 + H > window.innerHeight - 8;
-                  setFly({ cap: g.cap, left: Math.round((rail?.left ?? b.left) + 4), top: Math.round(up ? b.top - 60 - H : b.bottom + 5), up });
-                }}>
-                <span>{g.cap}</span>
-                <svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={3} strokeLinecap="round" strokeLinejoin="round" style={{ transform: open ? 'rotate(180deg)' : 'none', transition: 'transform .18s' }}><path d="M6 9l6 6 6-6" /></svg>
-              </button>
-            ) : <div className="yago-rail-more is-cap">{g.cap}</div>}
-          </div>
-        );
-      })}
-      {fly && flyGroup && createPortal(
-        <div data-rail-fly={fly.cap} className="yago-rail-fly" style={{ left: fly.left, top: fly.top, fontFamily: UI_FONT }} onClick={e => e.stopPropagation()}>
-          <div className="yago-rail-fly-cap">{fly.cap}</div>
-          <div style={{ display: 'flex', gap: '2px' }}>
-            {flyGroup.tools.map(t => <RailTool key={t.key} {...toolLook(t)} onClick={() => pick(flyGroup.cap, t)} passive={passiveOf(t)} />)}
-          </div>
-        </div>, document.body)}
+    <RailScroller watch={`${activeTab}:${active}`}>
+      {group(params, 'parameters')}
+      {group(panels, 'assembly')}
+      {group(accessories, 'accessories', false)}
     </RailScroller>
   );
 };
-const RAIL_LAST_KEY = 'yago.rail.last';
-function readRailLast(): Record<string, string> { try { return JSON.parse(localStorage.getItem(RAIL_LAST_KEY) || '{}') as Record<string, string>; } catch { return {}; } }
 
 /* ───────── İKONLAR ─────────
    Tüm düğme ikonları src/icons/<ad>.svg dosyalarıdır (24 birimlik ızgara, stroke="currentColor"); derlemede metin olarak gömülür —
@@ -1063,9 +1002,10 @@ export const StatusBar: React.FC = () => {
   // Ölçü komutu sürerken yönerge onundur (adım adım); boştayken seçili / imleç altındaki ölçü ve ölçme sonucu, başka bir kip yoksa gösterilir.
   const guide = dimCmdGuide ?? sceneExStatus ?? modeGuide ?? dimIdleGuide;
   const selectedShape = shapeById(selectedShapeId, shapes);
+  const { phone } = useChrome();
   const { busy, view } = useBusyView();
   return (
-    <div className="fixed left-0 right-0 z-20" style={STATUS_BAR}>
+    <div className="fixed left-0 right-0 z-20" style={phone ? { ...STATUS_BAR, bottom: `${PH_TERM_H}px`, height: `${PH_STATUS_H}px`, padding: '0 10px', gap: '8px' } : STATUS_BAR}>
       <style>{BUSY_CSS}</style>
       {/* Dolgu: durum çubuğunun kendisi ilerleme çubuğu */}
       <div className="yago-sb-fill" aria-hidden
@@ -1086,11 +1026,12 @@ export const StatusBar: React.FC = () => {
       <DraftStatus />
       {idle && <><VSep /><span style={{ color: '#8a8378', fontSize: '11px', fontWeight: 460, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', minWidth: 0 }}>{idle}</span></>}
       </>}
-      <div style={{ position: 'relative', marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: '8px', flexShrink: 0 }}>
+      {/* telefonda birim / sürüm yok: yönerge yazısının üstüne binmesin */}
+      {!phone && <div style={{ position: 'relative', marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: '8px', flexShrink: 0 }}>
         <span style={{ color: TOKENS.labelClr, fontSize: '10.5px', fontWeight: 420, letterSpacing: '0.05em', textTransform: 'uppercase' }}>mm</span>
         <VSep />
         <span style={{ color: '#6b6560', fontSize: '11px', fontWeight: 500, fontFamily: MONO_FONT, letterSpacing: '0.02em' }}>YAGO v1.0</span>
-      </div>
+      </div>}
     </div>
   );
 };
@@ -1140,7 +1081,8 @@ const SNAP_BTN: React.CSSProperties = {
   cursor: 'pointer', outline: 'none', flexShrink: 0, transition: 'color 0.12s,background 0.12s',
 };
 /** Nesne yakalama — komut satırının sağında küçük şerit: ana anahtar (F3) + 8 kip. Uygulama geneli ayardır (çizim, ölçü ve sonraki araçlar aynısını okur). */
-const SnapStrip: React.FC = () => {
+/** `compact` (telefon): yalnız ana yakalama anahtarı — tür düğmeleri komut satırını sıkıştırmasın. */
+const SnapStrip: React.FC<{ compact?: boolean }> = ({ compact }) => {
   const { snapEnabled: on, snapSettings: kinds, setSnapEnabled, toggleSnapSetting } = useStoreFields('snapEnabled', 'snapSettings', 'setSnapEnabled', 'toggleSnapSetting');
   return (
     <div role="group" aria-label="Object snap" style={{ display: 'flex', alignItems: 'center', gap: 1, flexShrink: 0, paddingLeft: 8, marginLeft: 2, borderLeft: '1px solid rgba(60,50,40,0.14)' }}>
@@ -1148,7 +1090,7 @@ const SnapStrip: React.FC = () => {
         title={`Object snap: ${on ? 'on' : 'off'} (F3)`} onMouseDown={e => e.preventDefault()} onClick={() => setSnapEnabled(!on)}>
         <Icon name="snap" size={20} />
       </button>
-      {SNAP_KINDS.map(k => {
+      {!compact && SNAP_KINDS.map(k => {
         const act = !!(kinds as unknown as Record<string, boolean>)[k];
         return (
           <button key={k} style={{ ...SNAP_BTN, opacity: on ? 1 : 0.45 }} aria-pressed={act} title={`${SNAP_LABEL[k]} snap: ${act ? 'on' : 'off'}`}
@@ -1171,6 +1113,7 @@ export const Terminal: React.FC = () => {
   const draftCmd = useDraft(s => s.cmd), dimCmd = useDim(s => s.cmd), planePick = useDraft(s => s.planePick), lastLog = useDraft(s => s.log[s.log.length - 1] ?? '');
   const cmd = dimCmd ?? draftCmd;   // komut satırı iki sürücüye hizmet eder: 3B ölçülendirme (Dim) ve 2B çizim (Draft)
   const faceCand = useDraft(s => s.planeCandidate?.label ?? null);
+  const { phone } = useChrome();
   useEffect(() => { setTyped(commandInput); }, [commandInput]);
 
   // Girilen komut ölçü komutuna ya da çizim sürücüsüne gider.
@@ -1265,8 +1208,8 @@ export const Terminal: React.FC = () => {
       : 'PLANE  Click a body or panel face to draw on';
 
   return (
-    <div className="fixed bottom-0 left-0 right-0 z-30" style={TERM_BAR}>
-      <div style={{ display: 'flex', alignItems: 'center', height: '100%', padding: '0 10px', gap: '8px' }}>
+    <div className="fixed bottom-0 left-0 right-0 z-30" style={phone ? { ...TERM_BAR, height: `${PH_TERM_H}px` } : TERM_BAR}>
+      <div style={{ display: 'flex', alignItems: 'center', height: '100%', padding: phone ? '0 6px' : '0 10px', gap: phone ? '5px' : '8px' }}>
         <div style={TERM_CMD}>
           <Hash size={11} style={{ color: TT.promptClr }} />
           <span style={{ color: TT.promptClr, fontSize: '10.5px', fontWeight: 600, letterSpacing: '0.05em', textTransform: 'uppercase' }}>{cmd ? cmd.id.replace('_', ' ') : 'CMD'}</span>
@@ -1294,9 +1237,9 @@ export const Terminal: React.FC = () => {
           )}
           <input ref={inputRef} type="text" value={commandInput} onChange={e => setCommandInput(e.target.value)} onKeyDown={onInputKey}
             onFocus={() => setInputFocus(true)} onBlur={() => setInputFocus(false)} spellCheck={false} autoComplete="off"
-            placeholder={cmd || planePick ? '' : 'Type a command (LINE, TRIM, DIM, DIST…) or a value'} style={{ ...TERM_INPUT, minWidth: '60px' }} />
+            placeholder={cmd || planePick ? '' : phone ? 'Command or value' : 'Type a command (LINE, TRIM, DIM, DIST…) or a value'} style={{ ...TERM_INPUT, minWidth: '60px' }} />
           {commandInput ? <span style={TERM_ENTER_HINT}>⏎ Enter</span>
-            : lastLog ? <span style={{ color: '#a8a29e', fontSize: '10.5px', fontFamily: MONO_FONT, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: '38%' }}>{lastLog}</span> : null}
+            : lastLog && !phone ? <span style={{ color: '#a8a29e', fontSize: '10.5px', fontFamily: MONO_FONT, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: '38%' }}>{lastLog}</span> : null}
         </div>
         <button onClick={() => executeCommand(commandInput)} {...sendHoverProps} disabled={!hasCmd}
           style={{
@@ -1309,7 +1252,7 @@ export const Terminal: React.FC = () => {
           onMouseDown={sendLift('0.5px')} onMouseUp={sendLift('-0.5px')}>
           <Send size={12} strokeWidth={2.2} />
         </button>
-        <SnapStrip />
+        <SnapStrip compact={phone} />
       </div>
     </div>
   );
@@ -1357,14 +1300,20 @@ const GROUP_CAP: React.CSSProperties = {
   fontSize: '9px', lineHeight: '10px', fontWeight: 600, letterSpacing: '0.1em', textTransform: 'uppercase', color: '#9c9590', whiteSpace: 'nowrap',
   fontFamily: UI_FONT, userSelect: 'none',
 };
-const CapGroup: React.FC<{ label: string; children: React.ReactNode }> = ({ label, children }) => (
-  <div role="group" aria-label={label} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '3px', flexShrink: 0 }}>
-    <BtnGroup>{children}</BtnGroup>
-    <span style={GROUP_CAP}>{label}</span>
-  </div>
-);
+const CapGroup: React.FC<{ label: string; children: React.ReactNode }> = ({ label, children }) => {
+  const hide = React.useContext(CapHideCtx);
+  return (
+    <div role="group" aria-label={label} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '3px', flexShrink: 0 }}>
+      <BtnGroup>{children}</BtnGroup>
+      {!hide && <span style={GROUP_CAP}>{label}</span>}
+    </div>
+  );
+};
 /** Gruplar arası ayırıcı — başlığın yüksekliği kadar yukarıda, düğmelerin ortasına hizalı. */
-const CapSep: React.FC<{ m?: string }> = ({ m = '0 8px' }) => <div style={{ ...vline(18, 0.12, m), marginBottom: '13px' }} />;
+const CapSep: React.FC<{ m?: string }> = ({ m = '0 8px' }) => {
+  const hide = React.useContext(CapHideCtx);
+  return <div style={{ ...vline(18, 0.12, hide ? '0 5px' : m), marginBottom: hide ? 0 : '13px', flexShrink: 0 }} />;
+};
 const VLine: React.FC<{ h?: number; m?: string; o?: number }> = ({ h = 18, m = '0 8px', o = 0.12 }) => <div style={vline(h, o, m)} />;
 /** Düğme grubu içi ayırıcı. */
 const GroupSep = () => <VLine h={16} m="0 2px" o={0.14} />;
@@ -1420,10 +1369,20 @@ const TOOLBAR_CSS = `
   .tb-dot{position:absolute;bottom:-1px;left:50%;transform:translateX(-50%);width:18px;height:2px;border-radius:99px;
     background:linear-gradient(90deg,transparent,#f97316 50%,transparent);}
   .tb-mi:hover{background:#fff7ed!important;color:#ea580c!important;}
+  .tb-scroll{overflow-x:auto;overflow-y:hidden;scrollbar-width:none;-webkit-overflow-scrolling:touch;}
+  .tb-scroll::-webkit-scrollbar{display:none;}
+  .tb-scroll > *{flex-shrink:0;}
+  .tb-pm-sec{display:flex;align-items:center;justify-content:space-between;width:100%;height:34px;padding:0 10px;border:none;outline:none;background:transparent;
+    border-radius:7px;cursor:pointer;font-family:inherit;font-size:12.5px;font-weight:550;color:#292524;}
+  .tb-pm-sec:hover,.tb-pm-sec[aria-expanded="true"]{background:#f4f1ea;}
+  .tb-pm-sec[aria-expanded="true"]{color:#ea580c;}
 `;
-/* Üst şeritlerin yüksekliği — sol kenar çubuğu bunların altından başlar (TOOLBAR_STACK_H). Başlık ve araç satırı grup başlıkları için yüksek. */
-const HEADER_H = 54, MENU_H = 34, TOOL_H = 56;
-const TOOLBAR_STACK_H = HEADER_H + MENU_H + TOOL_H - 2;
+/* Üst şeritlerin yüksekliği — sol kenar çubuğu bunların altından başlar (store.useChrome().top). Başlık ve araç satırı grup başlıkları için yüksek. */
+const { header: HEADER_H, menu: MENU_H, tool: TOOL_H } = CHROME_H;
+/* TELEFON KİPİ: bkz. store.useChrome — 760 px'ten dar YA DA 560 px'ten kısa pencere. */
+const { phHeader: PH_HEADER_H, phTool: PH_TOOL_H, phTerm: PH_TERM_H, phStatus: PH_STATUS_H } = CHROME_H;
+/** Telefon kipinde grup yazıları (CapGroup) gizli. */
+const CapHideCtx = React.createContext(false);
 const HEADER_ROW: React.CSSProperties = {
   position: 'relative', display: 'flex', alignItems: 'center', height: `${HEADER_H}px`, padding: '0 18px', background: T.headerBg,
   borderBottom: `1px solid ${T.hdrBorder}`, boxShadow: '0 1px 0 rgba(255,255,255,0.5)', gap: '12px',
@@ -1498,19 +1457,23 @@ export const Toolbar: React.FC<{ onOpenCatalog: () => void }> = ({ onOpenCatalog
   );
   const ViewBtn = s.viewMode === ViewMode.SOLID ? ViewSolidButton : s.viewMode === ViewMode.WIREFRAME ? ViewWireframeButton : ViewXRayButton;
   const noSel = !selectedShapeId;
+  const { phone } = useChrome();
+  const runMenu = (label: string) => { const vm = MENU_ACTIONS[label], dc = MENU_COMMANDS[label]; if (vm) s.setViewMode(vm); if (dc) dimRoute(dc); };
 
   return (
-    <>
+    <CapHideCtx.Provider value={phone}>
       <style>{TOOLBAR_CSS}</style>
       <div className="flex flex-col select-none" style={{ fontFamily: UI_FONT }}>
-        <div style={HEADER_ROW}>
-          <img src="/yago_logo.png" alt="YAGO" style={{ height: '26px', width: 'auto', objectFit: 'contain', flexShrink: 0 }} />
-          <VLine h={20} m="0" o={0.18} />
-          <Breadcrumb label="Company" value="Göker İnşaat" color="#d9540a" />
-          <VLine h={20} m="0" o={0.18} />
-          <Breadcrumb label="Project" value="Drawing1" color={T.textStrong} />
-          <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: '6px' }}>
-            <div style={{ position: 'relative', display: 'flex', alignItems: 'center', marginBottom: '13px' }}>
+        <div className={phone ? 'tb-scroll' : undefined} style={phone ? { ...HEADER_ROW, height: `${PH_HEADER_H}px`, padding: '0 8px', gap: '8px' } : HEADER_ROW}>
+          <img src="/yago_logo.png" alt="YAGO" style={{ height: phone ? '20px' : '26px', width: 'auto', objectFit: 'contain', flexShrink: 0 }} />
+          {phone ? <PhoneMenu run={runMenu} /> : <>
+            <VLine h={20} m="0" o={0.18} />
+            <Breadcrumb label="Company" value="Göker İnşaat" color="#d9540a" />
+            <VLine h={20} m="0" o={0.18} />
+            <Breadcrumb label="Project" value="Drawing1" color={T.textStrong} />
+          </>}
+          <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0 }}>
+            {!phone && <div style={{ position: 'relative', display: 'flex', alignItems: 'center', marginBottom: '13px' }}>
               <span style={{ position: 'absolute', left: '10px', pointerEvents: 'none', color: '#b0aaa4', display: 'inline-flex' }}>
                 <Icon name="search" size={15} />
               </span>
@@ -1519,8 +1482,8 @@ export const Toolbar: React.FC<{ onOpenCatalog: () => void }> = ({ onOpenCatalog
                   borderColor: '#f97316', boxShadow: '0 0 0 2.5px rgba(249,115,22,0.14),inset 0 1px 2px rgba(0,0,0,0.03)', background: '#fff',
                 })}
                 onBlur={e => paint(e.currentTarget, { borderColor: T.groupBorder, boxShadow: 'inset 0 1px 2px rgba(0,0,0,0.04)', background: '#f7f6f3' })} />
-            </div>
-            <CapSep m="0 6px" />
+            </div>}
+            {!phone && <CapSep m="0 6px" />}
             <CapGroup label="View">
               <ViewBtn onClick={s.cycleViewMode} />
               {/* Seçim kipi Body ↔ Panel ve panel çizgileri — tel görünüş düğmesinin yanında. */}
@@ -1541,7 +1504,7 @@ export const Toolbar: React.FC<{ onOpenCatalog: () => void }> = ({ onOpenCatalog
           </div>
         </div>
 
-        <div style={MENU_BAR}>
+        {!phone && <div style={MENU_BAR}>
           <div style={MENU_GRAIN} />
           {MENUS.map(menu => {
             const on = activeMenu === menu.label;
@@ -1565,7 +1528,7 @@ export const Toolbar: React.FC<{ onOpenCatalog: () => void }> = ({ onOpenCatalog
                       ? <div key={i} style={{ height: '1px', background: '#f0ede8', margin: '3px 0' }} />
                       : (
                         <button key={i} className="tb-mi" style={MENU_ITEM}
-                          onClick={() => { const vm = MENU_ACTIONS[item[1]], dc = MENU_COMMANDS[item[1]]; if (vm) s.setViewMode(vm); if (dc) dimRoute(dc); setActiveMenu(null); }}>
+                          onClick={() => { runMenu(item[1]); setActiveMenu(null); }}>
                           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                             <span style={{ width: 16, display: 'inline-flex', color: T.textStrong }}>{item[0] && <Icon name={item[0]} size={16} />}</span><span>{item[1]}</span>
                           </div>
@@ -1577,9 +1540,9 @@ export const Toolbar: React.FC<{ onOpenCatalog: () => void }> = ({ onOpenCatalog
               </div>
             );
           })}
-        </div>
+        </div>}
 
-        <div style={TOOL_ROW}>
+        <div className={phone ? 'tb-scroll' : undefined} style={phone ? { ...TOOL_ROW, height: `${PH_TOOL_H}px`, padding: '0 8px' } : TOOL_ROW}>
           <CapGroup label="File"><TBtn icon="file-new" label="New (Ctrl+N)" /><TBtn icon="save" label="Save (Ctrl+S)" /><TBtn icon="save-as" label="Save As" /></CapGroup>
           <CapSep />
           <CapGroup label="History"><TBtn icon="undo" label="Undo (Ctrl+Z)" /><TBtn icon="redo" label="Redo (Ctrl+Y)" /></CapGroup>
@@ -1608,8 +1571,56 @@ export const Toolbar: React.FC<{ onOpenCatalog: () => void }> = ({ onOpenCatalog
           </CapGroup>
         </div>
       </div>
-    </>
+    </CapHideCtx.Provider>
   );
+};
+/** TELEFON MENÜSÜ: menü satırının yerine başlıkta "☰" — açılan kartta menüler alt alta (dokununca öğeleri açılır), öğe çalışınca kart kapanır. */
+const PhoneMenu: React.FC<{ run: (label: string) => void }> = ({ run }) => {
+  const [open, setOpen] = useState(false), [sec, setSec] = useState<string | null>(null), btn = useRef<HTMLButtonElement>(null);
+  const [pos, setPos] = useState({ left: 8, top: PH_HEADER_H });
+  useEscapeOwner('phone-menu', open);
+  useEffect(() => {
+    if (!open) return;
+    const down = (e: PointerEvent) => { const t = e.target as HTMLElement | null; if (!t?.closest?.('[data-phone-menu]')) setOpen(false); };
+    const key = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); setOpen(false); } };
+    const offA = listen(window, { pointerdown: down, keydown: key }, true), offB = listen(window, { resize: () => setOpen(false) });
+    return () => { offA(); offB(); };
+  }, [open]);
+  return <>
+    <button ref={btn} type="button" data-phone-menu="btn" aria-expanded={open} aria-label="Menu" title="Menu — File · Edit · View · Place · Modify · Snap · Measure · Display · Settings · Report · Window · Help"
+      onClick={() => { if (!open) { const r = btn.current!.getBoundingClientRect(); setPos({ left: Math.max(6, Math.round(r.left)), top: Math.round(r.bottom + 6) }); } setOpen(!open); }}
+      style={{ ...BTN_GROUP, height: '32px', padding: '0 10px 0 8px', gap: '6px', cursor: 'pointer', color: open ? '#ea580c' : T.textStrong, fontFamily: UI_FONT, fontSize: TS.ui, fontWeight: 600 }}>
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.2} strokeLinecap="round"><path d="M4 7h16M4 12h16M4 17h10" /></svg>
+      Menu
+    </button>
+    {open && createPortal(
+      <div data-phone-menu="card" className="tb-drop" style={{ ...MENU_DROP, position: 'fixed', left: pos.left, top: pos.top, marginTop: 0, zIndex: 80,
+        width: `min(280px, calc(100vw - ${pos.left + 8}px))`, maxHeight: `calc(100vh - ${pos.top + 12}px)`, overflowY: 'auto', fontFamily: UI_FONT }}>
+        {MENUS.map(m => {
+          const on = sec === m.label;
+          return (
+            <div key={m.label}>
+              <button type="button" className="tb-pm-sec" aria-expanded={on} onClick={() => setSec(on ? null : m.label)}>
+                {m.label}
+                <ChevronRight size={13} strokeWidth={2.2} style={{ transform: on ? 'rotate(90deg)' : 'none', transition: 'transform .16s', color: on ? '#ea580c' : '#a8a29e' }} />
+              </button>
+              {on && <div style={{ padding: '2px 0 4px 8px' }}>
+                {m.items.map((item, i) => item === '-'
+                  ? <div key={i} style={{ height: '1px', background: '#f0ede8', margin: '3px 0' }} />
+                  : (
+                    <button key={i} className="tb-mi" style={MENU_ITEM} onClick={() => { run(item[1]); setOpen(false); }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                        <span style={{ width: 16, display: 'inline-flex', color: T.textStrong }}>{item[0] && <Icon name={item[0]} size={16} />}</span><span>{item[1]}</span>
+                      </div>
+                      <span style={MENU_SHORTCUT}>{item[2]}</span>
+                    </button>
+                  ))}
+              </div>}
+            </div>
+          );
+        })}
+      </div>, document.body)}
+  </>;
 };
 
 const SB = {
@@ -1713,16 +1724,6 @@ const SIDEBAR_CSS = `
 .yago-rail:hover .yago-rail-pos { opacity: 0.8; }
 @keyframes yagoRailNudge { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(var(--nudge, 2px)); } }
 .yago-rail-nudge { animation: yagoRailNudge 1.5s ease-in-out infinite; }
-/* Gruplu ray (kısa ekran): grubun düğmesinin altındaki "GRUP ⌄" şeridi + açılan araç şeridi */
-.yago-rail-more { width: 54px; min-height: 17px; padding: 2px 0; border: none; outline: none; border-radius: 6px; background: transparent; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 2px;
-  font-family: inherit; font-size: 7.5px; line-height: 10px; font-weight: 700; letter-spacing: 0.07em; text-transform: uppercase; color: #8f867b; white-space: nowrap; user-select: none; transition: background .12s, color .12s; }
-.yago-rail-more:hover, .yago-rail-more[aria-expanded="true"] { background: #ffffff; color: #c2410c; box-shadow: 0 0 0 1px rgba(234,88,12,0.30); }
-.yago-rail-more.is-cap { cursor: default; color: #a39b91; }
-.yago-rail-more.is-cap:hover { background: transparent; color: #a39b91; box-shadow: none; }
-@keyframes yagoRailFly { from { opacity: 0; transform: translateY(-4px) scale(.98); } to { opacity: 1; transform: none; } }
-.yago-rail-fly { position: fixed; z-index: 70; padding: 5px 5px 4px; border-radius: 11px; background: #fbfaf8; box-shadow: 0 0 0 1px rgba(60,50,40,0.14), 0 14px 32px -12px rgba(40,30,20,0.45);
-  animation: yagoRailFly .16s cubic-bezier(.2,.8,.2,1); transform-origin: 20px 0; }
-.yago-rail-fly-cap { padding: 1px 4px 4px; font-size: 8.5px; line-height: 10px; font-weight: 700; letter-spacing: 0.09em; text-transform: uppercase; color: #a39b91; }
 /* Menteşe dizilim tahtasındaki çip içi sayı girişi: çıplak, ortalı; rengi çipten gelir. */
 .bone-skin input[type="text"].yago-field.yago-chip-num { height: 20px !important; padding: 0 !important; font-size: 11.5px !important; color: inherit !important; text-align: center !important; }
 .bone-skin input[type="text"].yago-field.yago-chip-num:hover { background: transparent !important; }
@@ -2209,8 +2210,7 @@ export const Sidebar: React.FC<{ parametersContent: React.ReactNode; assemblyCon
   useEffect(() => { useSidebarNav.setState({ tab: activeTab, visible: isVisible }); }, [activeTab, isVisible]);
   // Sabit şeridin genişliği: Panel rules'ta geniş (pencereye göre sınırlı), ötekilerde standart.
   const accCategory = useAppStore(st => st.accessoryCategory);
-  const [winW, setWinW] = useState(() => window.innerWidth);
-  useEffect(() => { return listen(window, { resize: () => setWinW(window.innerWidth) }); }, []);
+  const chrome = useChrome(), winW = chrome.w;
   // ÇEKMECE KASASI (atölye): şerit çekmece arayüzünün kendisi olur — sola yaslı, sabit, Accessories açık, GENİŞ (içinde kasanın sahnesi var:
   // 3B tuval ana ekrandan alınıp arayüzdeki sahne yuvasına oturur); sekme şeridi ve araç rayı gizli (her iş çekmece arayüzünden yapılır).
   const drawerWin = useAppStore(st => !!st.drawerEdit);
@@ -2233,6 +2233,8 @@ export const Sidebar: React.FC<{ parametersContent: React.ReactNode; assemblyCon
     : sidePanel && activeTab === 'assembly' ? (() => { const w = Math.max(SIDE_DOCK_MIN, Math.min(baseW - RAIL_W, winW - SIDE_PANEL_MIN)); return winW - w < COVER_MIN ? winW : w; })()
     : winW - baseW < COVER_MIN ? winW : baseW;
   const tightTabs = docked && dockW < 500;
+  // DAR İÇERİK (telefon dikey): liste satırı sıkışır — Assembly.LIST_CSS `[data-sb-narrow]`
+  const narrow = docked && dockW - (railOff ? 0 : RAIL_W) < 380;
   // Sahneden açma isteği (gövdeye çift tık): sola yaslı şerit sabitlenerek açılır; gövde sekmesi değilse Assembly'ye geçilir.
   useEffect(() => {
     if (!sidebarOpenTick) return;
@@ -2333,7 +2335,7 @@ export const Sidebar: React.FC<{ parametersContent: React.ReactNode; assemblyCon
 
   /* Sol kenar tutamağı: kapalı şeridi açar; ayrı pencere kipinde o pencereyi öne getirir. */
   const edgeHandle = (icon: React.ReactNode, label: string, onClick: () => void) => (
-    <div ref={handleRef} className="fixed left-0 z-40" style={{ top: `${TOOLBAR_STACK_H}px`, bottom: '64px', width: '24px', pointerEvents: 'none' }}>
+    <div ref={handleRef} className="fixed left-0 z-40" style={{ top: `${chrome.top}px`, bottom: `${chrome.bottom}px`, width: '24px', pointerEvents: 'none' }}>
       <div style={EDGE_LINE} />
       <button type="button" onClick={onClick} {...handleHoverProps} aria-label={label} title={label}
         style={{
@@ -2367,10 +2369,10 @@ export const Sidebar: React.FC<{ parametersContent: React.ReactNode; assemblyCon
       {/* Tek çerçeve, iki görünüm: aynı ağaç yuvası → docked ↔ floating geçişinde içerik yeniden kurulmaz. */}
       {mode !== 'window' && (
         <div ref={sidebarRef} data-yago-dock={docked ? '' : undefined}
-          data-sidebar-root data-sb-slim={slim ? '' : undefined} data-sb-compact={compact ? '' : undefined} data-sb-cover={compact && dockW >= winW ? '' : undefined}
+          data-sidebar-root data-sb-slim={slim ? '' : undefined} data-sb-compact={compact ? '' : undefined} data-sb-narrow={narrow ? '' : undefined} data-sb-cover={compact && dockW >= winW ? '' : undefined}
           className={docked ? 'fixed z-40 flex transition-[transform,width] duration-300 ease-[cubic-bezier(0.4,0,0.2,1)]' : 'fixed z-40 flex'}
           style={docked
-            ? { top: `${TOOLBAR_STACK_H}px`, bottom: '64px', left: 0, width: `${dockW}px`, transform: isVisible ? 'translateX(0)' : `translateX(-${dockW}px)` }
+            ? { top: `${chrome.top}px`, bottom: `${chrome.bottom}px`, left: 0, width: `${dockW}px`, transform: isVisible ? 'translateX(0)' : `translateX(-${dockW}px)` }
             : {
               left: `${rect.x}px`, top: `${rect.y}px`, width: `${rect.w}px`, height: `${rect.h}px`, borderRadius: '10px', overflow: 'hidden',
               border: `1px solid ${SB.border}`, boxShadow: FLOAT_SHADOW, background: SB.bg,

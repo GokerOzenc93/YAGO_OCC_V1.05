@@ -1314,6 +1314,18 @@ export const sceneSwap = { muted: false, still: new Set<string>() };
    kırıntı tıkı en derin seviyenin `back`ini çağırır. Üç sekme aynı anda bağlı olduğundan seviyeler sekmeye göre süzülür. */
 export type SidebarTabKey = 'parameters' | 'assembly' | 'accessories';
 export type NavEntry = { id: string; tab: SidebarTabKey; depth: number; label: string; back?: () => void };
+/* EKRAN ŞERİTLERİ (üst: başlık · menü · araç satırı; alt: komut satırı · durum çubuğu) — Ui.Toolbar / StatusBar / Terminal / Sidebar, DraftView.
+   TELEFON KİPİ (Goker, 15 Ara 2026: "ekran en az 5 inch'e kadar küçülebilsin, hem enden hem boydan"): pencere `phoneW`den dar YA DA `phoneH`den
+   kısaysa üst şeritler ikiye iner — menü satırı başlıktaki "Menu" düğmesine girer, grup yazıları gizlenir, başlık / araç satırı sığmazsa yana
+   kayar (kaydırma çubuğu gizli); alt şeritler incelir, nesne yakalama şeridinde yalnız ana anahtar kalır. 360 × 640 / 640 × 360'a kadar. */
+export const CHROME_H: Readonly<Record<"header" | "menu" | "tool" | "phHeader" | "phTool" | "phTerm" | "phStatus" | "phoneW" | "phoneH", number>> = { header: 54, menu: 34, tool: 56, phHeader: 46, phTool: 46, phTerm: 32, phStatus: 22, phoneW: 760, phoneH: 560 };
+const useWinSize = create<{ w: number; h: number }>(() => (typeof window === 'undefined' ? { w: 1440, h: 900 } : { w: window.innerWidth, h: window.innerHeight }));
+if (typeof window !== 'undefined') window.addEventListener('resize', () => useWinSize.setState({ w: window.innerWidth, h: window.innerHeight }));
+/** Ekran şeritleri: telefon kipi mi · sahnenin / kenar çubuğunun üst ve alt payı (px) · pencere boyu. */
+export function useChrome(): { phone: boolean; top: number; bottom: number; w: number; h: number } {
+  const w = useWinSize(s => s.w), h = useWinSize(s => s.h), C = CHROME_H, phone = w < C.phoneW || h < C.phoneH;
+  return { phone, w, h, top: phone ? C.phHeader + C.phTool - 2 : C.header + C.menu + C.tool - 2, bottom: phone ? C.phTerm + C.phStatus : 64 };
+}
 /** `slim` = Assembly yalnız PARÇA LİSTESİNİ gösteriyor (açık kart / araç / sihirbaz yok): küçük ekranda kenar çubuğu daralır (Ui.Sidebar). */
 export const useSidebarNav = create<{ levels: NavEntry[]; tab: SidebarTabKey; visible: boolean; slim: boolean }>(() => ({ levels: [], tab: 'assembly', visible: false, slim: false }));
 export const navLevelsOf = (s: { levels: NavEntry[]; tab: SidebarTabKey }): NavEntry[] =>

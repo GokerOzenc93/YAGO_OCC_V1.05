@@ -174,7 +174,7 @@ export const ROW_ICON = 13;
    Back · Turn — her biri ROW_TOOL_W enli kendi SÜTUNUNDA; sütunların adı listenin başlık satırında (PartsHead) yazar. Ardından sil + aç/kapa
    (22'şer px). Araç sütunu boş kalan satırda (kapak / arkalık üyesi) aynı ende boşluk durur — sütunlar hep hizalı. */
 export const ROW_TOOL_W = 28;
-export const ROW_TOOL_SPACER = 'w-[28px] h-[22px] shrink-0';
+export const ROW_TOOL_SPACER = 'yago-tool-sp w-[28px] h-[22px] shrink-0';
 const ROW_TOOLS: Array<{ key: RowToolKind; label: string; title: string }> = [
   { key: 'fit', label: 'Fit', title: 'Fit — the panel takes the shape of its free region and extends into the cut-outs drawn on its neighbours' },
   { key: 'door', label: 'Door', title: 'Door reference — doors are built from the edges of the marked panels' },
@@ -563,6 +563,13 @@ export const SectionHead = ({ label, count, hint, rule = true, right, className 
    · SATIR ANAHTARLARI (.yago-tool): bkz. RowTool. */
 export const LIST_CSS = `
 [data-sb-slim] .yago-row-dims { display: none; }
+/* DAR İÇERİK (5" telefon dikey — Ui.Sidebar \`data-sb-narrow\`): araç sütunları 24 px, sürükleme tutamağı yok (dokunmada zaten çalışmaz) → ada yer kalır */
+[data-sb-narrow] .yago-row-dims { display: none; }
+[data-sb-narrow] .yago-grip { display: none; }
+[data-sb-narrow] .yago-tool, [data-sb-narrow] .yago-tool-sp { width: 24px; }
+[data-sb-narrow] [data-list-cap] { width: 24px !important; font-size: 7.5px; letter-spacing: .02em; }
+[data-sb-narrow] .yago-row-trail[data-tools] { width: ${4 * 24 + 2 * 22 + 5}px !important; }
+[data-sb-narrow] .yago-row-trail:not([data-tools]) { width: auto !important; }
 [data-sb-compact] .yago-row-main { padding-top: 7px; padding-bottom: 7px; }
 .yago-tool { width: 28px; height: 22px; flex-shrink: 0; padding: 0; border: none; outline: none; border-radius: 7px; background: transparent; color: #b5aea5; cursor: pointer;
   display: flex; align-items: center; justify-content: center; transition: background-color .16s, color .16s, box-shadow .16s; }
@@ -4373,14 +4380,14 @@ export function AssemblyPanel({ drawerStep: DrawerStep, hingeStep: HingeStep, ba
       if (next && rowKeyOf(next) === rowKeyOf(rows[draggedRowIdx])) return clearDrag();
       await doReorder(idsOf(rows[draggedRowIdx]), next ? idsOf(next)[0] : null);
     };
-    const grip = (rowKey: string, rowIdx: number, title: string) => (focusKey ? <span className="shrink-0 w-[14px] ml-[2px] self-stretch" /> : (
+    const grip = (rowKey: string, rowIdx: number, title: string) => (focusKey ? <span className="yago-grip shrink-0 w-[14px] ml-[2px] self-stretch" /> : (
       <span draggable
         onMouseDown={() => setArmedRowKey(rowKey)} onMouseUp={() => setArmedRowKey(null)}
         onMouseLeave={() => { if (dragIndex === null) setArmedRowKey(null); }}
         onDragStart={e => { stop(e); setDragIndex(rowIdx); e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', rowKey); }}
         onDragEnd={() => { clearDrag(); setArmedRowKey(null); }}
         onClick={stop} style={{ cursor: GRIP_CURSOR }} title={title}
-        className={`shrink-0 w-[14px] ml-[2px] self-stretch flex items-center justify-center transition-colors duration-150
+        className={`yago-grip shrink-0 w-[14px] ml-[2px] self-stretch flex items-center justify-center transition-colors duration-150
           ${armedRowKey === rowKey ? 'text-orange-500' : 'text-stone-300/70 group-hover/row:text-stone-400 hover:!text-orange-500'}`}>
         <GripVertical size={13} strokeWidth={1.75} />
       </span>
@@ -5078,8 +5085,8 @@ export function AssemblyPanel({ drawerStep: DrawerStep, hingeStep: HingeStep, ba
       if (!hasQuick) return null;
       return (row.kind === 'vf' && row.vf.quickBody) || (row.kind === 'back' && row.group.quickBody) || (row.kind === 'plinth' && row.set.id === quickSet) ? 'quick' : null;
     };
-    const runs: Array<{ seg: string | null; nodes: React.ReactNode[] }> = [], headDone = new Set<string>();
-    const elements = { push: (seg: string | null, node: React.ReactNode) => { const last = runs[runs.length - 1]; if (last && last.seg === seg) last.nodes.push(node); else runs.push({ seg, nodes: [node] }); } };
+    const runs: Array<{ seg: string | null; nodes: React.ReactElement[] }> = [], headDone = new Set<string>();
+    const elements = { push: (seg: string | null, node: React.ReactElement) => { const last = runs[runs.length - 1]; if (last && last.seg === seg) last.nodes.push(node); else runs.push({ seg, nodes: [node] }); } };
     rows.forEach((row, rowIdx) => {
       const draggingThis = dragIndex === rowIdx, dropHere = dropIndex === rowIdx, seg = segOf(row);
       // grubun başlık satırı: parçalarından ilkinin hemen önünde (bir kez), aynı çerçevede
@@ -5103,7 +5110,7 @@ export function AssemblyPanel({ drawerStep: DrawerStep, hingeStep: HingeStep, ba
       );
       if (dropHere && !draggingThis) elements.push(seg, <div key={`${rowKeyOf(row)}-drop-ind`} className={`${DROP_BAND} -my-0.5`} />);
     });
-    const out: React.ReactNode[] = runs.flatMap((r, i) => (r.seg
+    const out: React.ReactElement[] = runs.flatMap((r, i) => (r.seg
       ? [<div key={`frame-${r.seg}-${i}`} data-row-frame={r.seg.startsWith('bay-') ? 'bay' : 'quick'} className={ROW_FRAME}>{r.nodes}</div>] : r.nodes));
     // Bırakma hep satırın ALTINA olduğundan en üste taşıma için ayrı bırakma alanı gerekir.
     if (dragIndex !== null && dragIndex !== 0 && rows.length > 0) {

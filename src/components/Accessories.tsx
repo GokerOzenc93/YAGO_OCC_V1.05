@@ -17,6 +17,7 @@ import {
   type DrawerBayConfig,
 } from '../store';
 import { Icon, UI_FONT, useEscapeOwner, EditorBar, NavLevel } from './Ui';
+import { useChrome } from '../store';
 import { type AxisDir, type Vec3, round1, standardLegRules } from './Geometry';
 import {
   ACCESSORY_ACCEPT, HOLE_AXES, HOLE_DEFAULTS, LAYER_DEFAULT_COLOR, type LegAssemblyPart, type LegHoleAt, type SnapPoint, accessoryGeometryNow, assemblyFootprint, axisVecOf,
@@ -5861,7 +5862,7 @@ function DrawerPanel({ fit, open, anchor }: { fit: DrawerFit; open: boolean; anc
   const [inn, setInn] = useState(false);
   useEffect(() => { const r = requestAnimationFrame(() => setInn(true)); return () => cancelAnimationFrame(r); }, []);
   // YANINDA YER YOKSA (dik tutulan tablet: kenar çubuğu ekranı kaplıyor) panel çubuğun ÜSTÜNE, ekranın tamamına açılır — başlığındaki × kapatır.
-  const coverAll = !!lay && lay.vw - lay.left < 300;
+  const coverAll = !!lay && lay.vw - lay.left < 300, phone = useChrome().phone;
   const visible = !!lay && lay.left > 40, out = !(open && inn && visible);
   // EKRANI VERİMLİ KULLAN: panel açılınca ön görünüş ekrana sığmıyorsa liste kaydırılır — kapağın üst ayarları (Mount, Split …) yukarı çıkar,
   // ön görünüş + yan görünüş seçim şeridinin hemen altına gelir (küçük ekranda / tablette resim baştan görünür). Açılış başına bir kez.
@@ -5917,7 +5918,10 @@ function DrawerPanel({ fit, open, anchor }: { fit: DrawerFit; open: boolean; anc
   }
 
   // ── YERLEŞİM (panelin üstüne göre px) ──
-  const L = lay ?? { left: 0, top: 0, height: 600, vw: 1200, headH: 40, cardTop: 60, prevTop: 260, prevH: 300, a: null, b: null };
+  const L0 = lay ?? { left: 0, top: 0, height: 600, vw: 1200, headH: 40, cardTop: 60, prevTop: 260, prevH: 300, a: null, b: null };
+  // TELEFON + tam kaplama: panel üst şeritleri de örter (ekranın en üstünden) — kısa ekranda yan görünüşe yer kalsın; kenar çubuğuna hizalama yok,
+  // seçim şeridi başlığın, yan görünüş şeridin hemen altında.
+  const L = coverAll && phone ? { ...L0, top: 0, height: L0.top + L0.height, prevTop: 0, prevH: Math.max(200, L0.top + L0.height - L0.headH - optH - 30) } : L0;
   const prevTop = L.prevTop - L.top, PADX = 10;
   // Genişlik: yan görünüşün ön görünüş ölçeğinde ihtiyacı kadar (en az 460, en çok 900); sağda sahne açık kalır. Dar ekranda kalan alanın tamamı.
   const kY = L.a && L.b && side && side.doors.length ? Math.abs(L.b[0] - L.a[0]) / Math.max(1, (L.a[1] ? side.doors[0].y1 : (side.doors[0].y0 + side.doors[0].y1) / 2)

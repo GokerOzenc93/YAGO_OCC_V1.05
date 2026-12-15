@@ -23,6 +23,7 @@ import {
   dimPointerClick, dimPointerLeave, dimPointerMove, dragDimTo, drawDim, endDimDrag, rctx, selectDim, setDimStyle, setStyleOpen, useDim, wppAt,
 } from './Dim';
 import { Icon, type IconName } from './Ui';
+import { useChrome } from '../store';
 
 /* 2B ÇİZİM GÖRÜNÜMÜ — Draft.ts çekirdeğinin sahne katmanı (DraftLayer) ve sağdaki Drawing paneli. Dosyanın sonunda 3B ölçülendirme görünümü (DimLayer).
    Fare (komut etkinken): sol tık nokta / nesne, sağ tık (sürüklemeden) Enter, sağ sürükle kaydır, tekerlek yakınlaş. */
@@ -1661,6 +1662,7 @@ export const DrawingPanel: React.FC = () => {
   const planeLabel = useDraft(s => (s.activePlane === GROUND_PLANE.id ? 'No face' : s.planes.find(p => p.id === s.activePlane)?.label ?? 'Face'));
   const candLabel = useDraft(s => s.planeCandidate?.label ?? null), iso = useDraft(s => s.isolate), session = useDraft(s => s.session);
   const stage = useAppStore(s => (s.drawerEdit ? s.drawerStage : null));   // çekmece kasası arayüzü: panel arayüzün içinde durur
+  const chromeBottom = useChrome().bottom;   // alt şeritler (telefonda ince)
   // Çekmece arayüzünde panel kılavuz sütununun YERİNE açılır: çizim bitince / vazgeçilince (yüz seçimi yok, oturum yok) kendiliğinden kapanır.
   const idle = useDraft(s => s.panelOpen && !s.planePick && !s.session && !s.isolate && s.activePlane === GROUND_PLANE.id);
   const inDrawer = !!stage;
@@ -1744,7 +1746,7 @@ export const DrawingPanel: React.FC = () => {
       // Çekmece kasası arayüzü: çizim paneli arayüzün İÇİNDE, sahnenin yanındaki ayar sütununun yerine açılır (kapalıyken görünmez).
       position: 'absolute', left: stage.gx, top: stage.gy, height: stage.gh, width: stage.gw, zIndex: 42, display: open ? undefined : 'none',
     } : {
-      position: 'absolute', top: 0, right: 0, bottom: 64, width: PANEL_W, zIndex: 35,
+      position: 'absolute', top: 0, right: 0, bottom: chromeBottom, width: PANEL_W, zIndex: 35,
       transform: open ? 'translateX(0)' : `translateX(${PANEL_W}px)`, transition: `transform ${PANEL_SLIDE_MS}ms cubic-bezier(0.4,0,0.2,1)`,
     }}>
       <style>{PANEL_CSS}</style>

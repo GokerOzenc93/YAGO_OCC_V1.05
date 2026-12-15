@@ -18,6 +18,7 @@ import { OrbitControls } from '@react-three/drei';
 import { ArrowLeft, BookOpen, Check, ChevronRight, Copy, Lock, Minus, MoveHorizontal, MoveVertical, Pencil, Pin, Plus, RotateCcw, Star, Trash2, Unlock, X } from 'lucide-react';
 import { type DoorGroup, type GapSpec, type Hinge, type HingeFit, type HingeKind, type HingeLayoutMode, type HingePlate, type HingeRange, type HingeSet, useAppStore, useStoreFields } from '../store';
 import { Icon, UI_FONT, useEscapeOwner, EditorBar, NavLevel } from './Ui';
+import { useChrome } from '../store';
 import { CardAction, QbNum, QbSection, QbSwitch, unitTxt } from './Assembly';
 import { fmt1, parseNum, stop } from './PanelSchematics';
 import { MetalMat, type MetalKind } from './Scene';
@@ -853,7 +854,9 @@ function HingePanel({ fit, open }: { fit: HingeFit; open: boolean }) {
   useEffect(() => { const r = requestAnimationFrame(() => setInn(true)); return () => cancelAnimationFrame(r); }, []);
   const st = useAppStore.getState(), g = doorGroups.find(x => x.id === fit.groupId);
   const doors = g ? groupHinges(g, st) : [], cur = doors.find(d => d.key === fit.pick) ?? doors[0] ?? null, def = defaultHingeSet({ hingeSets });
-  const L = box ?? { left: 0, top: 0, height: 600, headH: 40, vw: 1200 }, coverAll = !!box && L.vw - L.left < 300;
+  const L0 = box ?? { left: 0, top: 0, height: 600, headH: 40, vw: 1200 }, coverAll = !!box && L0.vw - L0.left < 300, phone = useChrome().phone;
+  // TELEFON + tam kaplama: üst şeritleri de örter (ekranın en üstünden)
+  const L = coverAll && phone ? { ...L0, top: 0, height: L0.top + L0.height } : L0;
   // küçük ekranda kalan ekranı TAM kaplar (ince şerit bırakmaz); yanında yer yoksa (dik tablet) çubuğun üstüne, ekranın tamamına açılır
   const W = coverAll ? L.vw : Math.max(220, PANEL_W > L.vw - L.left - 120 ? L.vw - L.left : PANEL_W);
   const visible = !!box && L.left > 40, out = !(open && inn && visible);
