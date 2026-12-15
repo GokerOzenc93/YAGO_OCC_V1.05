@@ -13,7 +13,7 @@
    7) KALKAR KAPAK MEKANİZMALARI (dosyanın sonunda): katlanarak kalkar · piston / makas · tek kalkar — kütüphane, çözüm, delikler; kalkar /
       katlanır kapağın MENTEŞESİNİ mekanizma yönetir (`liftHingeRule`: yok · setten · mekanizmanın kendi delik ölçüleri). */
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { mergeGeometries, toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import {
   type CavityBox, type DoorGroup, type DoorHingeSpec, type DoorLiftSpec, type DoorType, type GapSpec, type Hinge, type HingeHoles, type HingeKind, type HingeLayoutMode, type HingePlate,
   type HingeRange, type HingeSet, type HingeSpot, type Lift, type LiftHingeMode, type LiftHole, type LiftKind, type LiftRef, childPanelsOf, panelOfVf, requestRebuild, shapeById, useAppStore,
@@ -1060,11 +1060,16 @@ const holesOf = ({ cupEdge, cupD, cupDepth, screwOff, screwGap, screwD, screwDep
 export const LIFT_DEFAULTS: Record<LiftKind, () => LiftNums> = {
   fold: () => ({ body: [lh(37, -57), lh(37, -25), lh(69, -57), lh(69, -25)], yK: 0.3, door: [], door2: [lh(30, 45, 3, 10), lh(30, 77, 3, 10)], xRef: 'cabinet', yRef: 'cabinet', door2From: 'top',
     hinge: 'set', twoFrom: 0, single: 'left', minH: 480, maxH: 1040, maxW: 1800, size: [190, 150, 26] }),
-  stay: () => ({ body: [lh(37, 137), lh(69, 137)], yK: 0, door: [lh(15.5, 126, 3, 10), lh(15.5, 158, 3, 10)], door2: [], xRef: 'cabinet', yRef: 'cabinet', door2From: 'top',
+  // Örnek DWG (pistonlu kalkar): pistonun alt ucu kapağın ~32 mm arkasında, üst panelin 245 altında; kapaktaki bağlantı yandan 12.8, üstten 44–88.
+  stay: () => ({ body: [lh(32, 229), lh(32, 261)], yK: 0, door: [lh(12.8, 50, 3, 10), lh(12.8, 82, 3, 10)], door2: [], xRef: 'cabinet', yRef: 'cabinet', door2From: 'top',
     hinge: 'set', twoFrom: 900, single: 'left', minH: 240, maxH: 600, maxW: 1200, size: [64, 30, 14] }),
-  lift: () => ({ body: [lh(37, 44, 5, 11.5), lh(37, 76, 5, 11.5), lh(101, 44, 5, 11.5), lh(101, 76, 5, 11.5)], yK: 0, door: [lh(20, 60, 3, 10), lh(20, 92, 3, 10), lh(52, 60, 3, 10), lh(52, 92, 3, 10)], door2: [],
-    xRef: 'cabinet', yRef: 'cabinet', door2From: 'top', hinge: 'none', twoFrom: 0, single: 'left', minH: 210, maxH: 600, maxW: 1800, size: [165, 130, 28] }),
+  // Örnek DWG (tek kalkar): gövde kapağın 3–188 mm arkasında, üst panelin 4–95 altında (30 kalın); kapaktaki kol plakası yandan 12.3, üstten 56–164.
+  lift: () => ({ body: [lh(37, 30, 5, 11.5), lh(37, 62, 5, 11.5), lh(165, 30, 5, 11.5), lh(165, 62, 5, 11.5)], yK: 0, door: [lh(12.3, 78, 3, 10), lh(12.3, 110, 3, 10), lh(12.3, 142, 3, 10)], door2: [],
+    xRef: 'cabinet', yRef: 'cabinet', door2From: 'top', hinge: 'none', twoFrom: 0, single: 'left', minH: 210, maxH: 600, maxW: 1800, size: [185, 91, 30] }),
 };
+/** Katlanırın KENDİ menteşeleri — örnek DWG'den (katlanarak kalkar): üst menteşenin tası kapağın üstünden ~24, taban üst panelde önden ~37;
+ *  ara menteşenin tası alt kapağın üst kenarından ~26 (10.5 derin), tabanı üst kapağın alt kenarından ~34. */
+const FOLD_TOP_HINGE: Partial<HingeHoles> = { cupEdge: 24 }, FOLD_MID_HINGE: Partial<HingeHoles> = { cupEdge: 26, cupDepth: 10.5, bodyFront: 34 };
 const normHoles = (raw: unknown, d: LiftHole[]): LiftHole[] => (Array.isArray(raw) ? (raw as Array<Partial<LiftHole>>) : d).slice(0, LIFT_HOLE_MAX).map(h => ({
   id: h?.id || genId('lh'), x: round1(num(h?.x, 37, -200, 2000)), y: round1(num(h?.y, 50, -2000, 3000)), d: round1(num(h?.d, 5, 0.5, 60)), depth: round1(num(h?.depth, 12, 0.5, 60)),
 }));
@@ -1079,7 +1084,7 @@ export function normalizeLift(raw: Partial<Lift> & { id: string }): Lift {
     xRef: ref(raw.xRef, d.xRef), yRef: ref(raw.yRef, d.yRef), door2From: raw.door2From === 'bottom' ? 'bottom' : 'top',
     // Menteşe: tek kalkarda yok, piston / makasta hep setten (bini durumuna göre); yalnız katlanırda seçilir.
     hinge: kind === 'lift' ? 'none' : kind === 'stay' ? 'set' : raw.hinge === 'none' || raw.hinge === 'own' ? raw.hinge : 'set',
-    topHinge: normHingeHoles(raw.topHinge, 'full'), midHinge: normHingeHoles(raw.midHinge, 'fold'),
+    topHinge: normHingeHoles(raw.topHinge ?? FOLD_TOP_HINGE, 'full'), midHinge: normHingeHoles(raw.midHinge ?? FOLD_MID_HINGE, 'fold'),
     twoFrom: Math.round(num(raw.twoFrom, d.twoFrom, 0, 5000)), single: raw.single === 'right' ? 'right' : 'left',
     minH: Math.round(num(raw.minH, d.minH, 0, 5000)), maxH: Math.round(num(raw.maxH, d.maxH, 0, 5000)), maxW: Math.round(num(raw.maxW, d.maxW, 0, 6000)),
     size: [num(sz[0], d.size[0], 10, 600), num(sz[1], d.size[1], 10, 600), num(sz[2], d.size[2], 4, 120)],
@@ -1186,7 +1191,7 @@ function catalogLift(c: CatLift, createdAt = Date.now()): Lift {
     note: `From the ${c.brand} sheet: ${c.seen}. Representative — check against the maker's template: ${c.guess}.` });
 }
 export const LIFT_BRANDS = [...new Set(LIFT_CATALOG.map(c => c.brand))];
-const LIFT_CATALOG_KEY = 'yago.lifts.catalog', LIFT_CATALOG_V = 1;
+const LIFT_CATALOG_KEY = 'yago.lifts.catalog', LIFT_CATALOG_V = 2;   // 2: örnekler (lift-std-…) Goker'in DWG'lerindeki yerlere çekildi
 const LIFT_SEED: Array<[LiftKind, string, boolean]> = [['fold', 'Bi-fold lift (sample)', true], ['stay', 'Gas piston + hinges (sample)', true], ['lift', 'Lift mechanism (sample)', false]];
 /** KÜTÜPHANE AÇILIŞI: kayıt hiç yoksa her tipten bir örnek gelir (katlanır ve pistonlu örnek o kapak tipinin varsayılanı — menteşeler setten
  *  gelmeye devam eder); ardından hazır mekanizmalar bir kez eklenir (silinen geri gelmez, sürüm artınca dokunulmamışlar yenilenir). */
@@ -1197,7 +1202,12 @@ export async function loadLiftLibrary(rec: { list?: Lift[] } | undefined): Promi
   let seen: { v: number; ids: string[] } = { v: 0, ids: [] };
   try { const raw = JSON.parse(localStorage.getItem(LIFT_CATALOG_KEY) ?? 'null') as typeof seen | null; if (raw && typeof raw === 'object') seen = { v: Number(raw.v) || 0, ids: Array.isArray(raw.ids) ? raw.ids : [] }; } catch { /* ilk kez */ }
   const stale = seen.v < LIFT_CATALOG_V;
-  lifts = lifts.map(l => { const c = stale && !l.updatedAt ? LIFT_CATALOG.find(x => liftCatId(x.key) === l.id) : undefined; return c ? { ...catalogLift(c, l.createdAt), isDefault: l.isDefault } : l; });
+  lifts = lifts.map(l => {
+    if (!stale || l.updatedAt) return l;
+    const c = LIFT_CATALOG.find(x => liftCatId(x.key) === l.id), seed = LIFT_SEED.find(([k]) => `lift-std-${k}` === l.id);
+    // dokunulmamış hazır kayıt / örnek yenilenir (varsayılan işareti korunur)
+    return c ? { ...catalogLift(c, l.createdAt), isDefault: l.isDefault } : seed ? normalizeLift({ id: l.id, kind: seed[0], name: l.name, isDefault: l.isDefault, ...LIFT_DEFAULTS[seed[0]](), createdAt: l.createdAt }) : l;
+  });
   const add = LIFT_CATALOG.filter(c => !seen.ids.includes(liftCatId(c.key)) && !lifts!.some(l => l.id === liftCatId(c.key)));
   lifts = [...lifts, ...add.map((c, i) => catalogLift(c, Date.now() + 10 + i))];
   try { localStorage.setItem(LIFT_CATALOG_KEY, JSON.stringify({ v: LIFT_CATALOG_V, ids: [...new Set([...seen.ids, ...LIFT_CATALOG.map(c => liftCatId(c.key))])] })); } catch { /* yok */ }
@@ -1209,6 +1219,7 @@ export interface LiftHoleAt { center: Vec3; dir: Vec3; d: number; depth: number;
 export interface LiftSpot {
   end: 'left' | 'right'; hostVf: string | null; ok: boolean; note: string | null; body: LiftHoleAt[]; door: LiftHoleAt[];
   /** temsili model (gövde-yerel): yan paneldeki gövde · kapaklardaki bağlantı plakaları · kolun iki ucu */ housing: CavityBox | null; plates: CavityBox[]; arm: [Vec3, Vec3] | null;
+  /** örnek-DWG modelinin çerçevesi (Matrix4, 16 sayı): kanonik (yandan içeri · kapağın arkasına · yukarı) → gövde-yerel; sağ uçta aynalı */ frame: number[] | null;
 }
 export interface LiftDoor {
   key: string; groupId: string; leafId: string; num: number; type: 'up' | 'fold'; /** üst kapak önce */ vfIds: string[]; boxes: CavityBox[];
@@ -1314,7 +1325,7 @@ function solveLift(g: DoorGroup, leafId: string, type: 'up' | 'fold', num: numbe
   let cabinetH = height;
   const spots = ends.map((end): LiftSpot => {
     const sg = (end === 'left' ? L : -L) as Sg, hit = sideAt(sg), tag = `${g.id}:${leafId}:${end}`;
-    if (!hit) return { end, hostVf: null, ok: false, note: `No side panel behind the ${end} end of the door`, body: [], door: [], housing: null, plates: [], arm: null };
+    if (!hit) return { end, hostVf: null, ok: false, note: `No side panel behind the ${end} end of the door`, body: [], door: [], housing: null, plates: [], arm: null, frame: null };
     const hb = hit.h.box, f = hit.face, hostFront = ns > 0 ? hb.max[na] : hb.min[na], front = ns > 0 ? Math.min(hostFront, inner) : Math.max(hostFront, inner);
     const KH = round1(hb.max[wa] - hb.min[wa]), y0 = roof ?? edgeTop(A);
     cabinetH = KH;
@@ -1363,7 +1374,10 @@ function solveLift(g: DoorGroup, leafId: string, type: 'up' | 'fold', num: numbe
       const mid = (b: CavityBox, a: Ax) => (b.min[a] + b.max[a]) / 2, xe = f - sg * Math.min(stt * 0.6, 14);
       arm = [P(xe, ns > 0 ? housing.max[na] - 12 : housing.min[na] + 12, mid(housing, wa)), P(xe, ns > 0 ? last.min[na] : last.max[na], mid(last, wa))];
     }
-    return { end, hostVf: hit.h.vfId, ok: true, note, body, door, housing, plates, arm };
+    // Örnek-DWG modeli: orijin = yan panelin iç yüzü · kapağın arka yüzü · üst panelin altı (üst panel yoksa kapağın üstünden 16.5 aşağısı).
+    const ex: Vec3 = [0, 0, 0], ey: Vec3 = [0, 0, 0], ez: Vec3 = [0, 0, 0]; ex[ea] = -sg; ey[na] = -ns; ez[wa] = top;
+    const frame = liftModelFrame(P(f, inner, roof ?? edgeTop(A) - top * 16.5), ex, ey, ez);
+    return { end, hostVf: hit.h.vfId, ok: true, note, body, door, housing, plates, arm, frame };
   });
   for (const s of spots) if (!s.ok && s.note) notes.push(s.note);
   if (lift.minH > 0 && cabinetH < lift.minH - 0.5) notes.push(`Cabinet ${fmtMm(cabinetH)} mm high — ${lift.name} starts at ${lift.minH} mm`);
@@ -1413,3 +1427,45 @@ export function openLiftPanel(g: Pick<DoorGroup, 'id' | 'shapeId'>, label?: stri
   const st = useAppStore.getState(), doors = groupLifts(g, st);
   st.setLiftFit({ shapeId: g.shapeId, groupId: g.id, label, pick: pick ?? doors[0]?.key ?? null });
 }
+
+/* ───────── TEMSİLİ MODELLER: Goker'in örnek DWG'leri (public/lift-models.pack) ─────────
+   Üç DWG (pistonlu kalkar · tek kalkar · katlanarak kalkar) reponun dwg2stl koduyla çevrildi; kapak, kulp ve vidalar atıldı, kalan parçalar
+   KANONİK çerçeveye taşındı ve tona göre birleştirildi (paket biçimi connector-models.pack ile aynı: [u32 başlık boyu][JSON {ad: [başlangıç, boy]}][STL'ler]).
+     stay / lift  — SOL takım: x = yan panelin iç yüzünden içeri · y = kapağın arka yüzünden dolabın içine · z = yukarı (0 = üst panelin altı).
+     foldTop      — katlanırın üst menteşesi: x = menteşe ekseni ortası · y = kapağın arka yüzünden içeri · z = yukarı (0 = kapağın üst kenarı).
+     foldMid      — ara menteşe: aynı, z = 0 alt kapağın üst kenarı.
+   Katlanır DWG'sinde KOL / mekanizma yok (yalnız iki menteşe): katlanırın kolu basit temsili çizilir. Paket yüklenene (ya da yüklenemezse)
+   kadar bütün tiplerde basit kutu + kol çizilir. */
+export type LiftTone = 'nickel' | 'satin' | 'coat' | 'zinc';
+export type LiftModelKey = 'stay' | 'lift' | 'foldTop' | 'foldMid';
+export type LiftModel = Array<{ tone: LiftTone; geo: THREE.BufferGeometry }>;
+const LIFT_TONES: LiftTone[] = ['nickel', 'satin', 'coat', 'zinc'];
+let _liftModels: Partial<Record<LiftModelKey, LiftModel>> | null = null, _liftModelLoad: Promise<void> | null = null, _liftModelV = 0;
+const _liftModelSubs = new Set<() => void>();
+export const onLiftModels = (l: () => void): (() => void) => { _liftModelSubs.add(l); return () => { _liftModelSubs.delete(l); }; };
+export const liftModelsVersion = (): number => _liftModelV;
+async function loadLiftModels(): Promise<void> {
+  try {
+    const res = await fetch(`${import.meta.env.BASE_URL}lift-models.pack`); if (!res.ok) return;
+    const buf = await res.arrayBuffer(), dv = new DataView(buf), hl = dv.getUint32(0, true);
+    const head = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 4, hl))) as Record<string, [number, number]>, out: Partial<Record<LiftModelKey, LiftModel>> = {};
+    for (const [name, [start, len]] of Object.entries(head)) {
+      const [key, tone] = name.split(':') as [LiftModelKey, LiftTone], o = 4 + hl + start, n = dv.getUint32(o + 80, true);
+      if (!LIFT_TONES.includes(tone) || 84 + n * 50 > len) continue;
+      const pos = new Float32Array(n * 9);
+      for (let i = 0; i < n; i++) for (let k = 0; k < 9; k++) pos[i * 9 + k] = dv.getFloat32(o + 84 + i * 50 + 12 + k * 4, true);
+      const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+      (out[key] ??= []).push({ tone, geo: toCreasedNormals(g, Math.PI / 5) });
+    }
+    _liftModels = out; _liftModelV++;
+    for (const l of _liftModelSubs) l();
+  } catch (e) { console.warn('[YAGO][KALKAR] temsili modeller yüklenemedi:', e); }
+}
+/** Tipin örnek-DWG modeli (ton başına ağ). Paket ilk istekte yüklenir; yüklenene dek null (çağıran basit modeli çizer). */
+export function liftModel(key: LiftModelKey): LiftModel | null {
+  if (!_liftModelLoad && typeof fetch === 'function') _liftModelLoad = loadLiftModels();
+  return _liftModels?.[key] ?? null;
+}
+/** Kanonik çerçeve → hedef: `o` orijin, `ex` / `ey` / `ez` kanonik x / y / z eksenlerinin hedefteki yönleri (ayna olabilir). */
+export const liftModelFrame = (o: Vec3, ex: Vec3, ey: Vec3, ez: Vec3): number[] =>
+  new THREE.Matrix4().makeBasis(new THREE.Vector3(...ex), new THREE.Vector3(...ey), new THREE.Vector3(...ez)).setPosition(o[0], o[1], o[2]).toArray();

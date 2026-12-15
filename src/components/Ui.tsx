@@ -2221,7 +2221,7 @@ export const Sidebar: React.FC<{ parametersContent: React.ReactNode; assemblyCon
   useEffect(() => { if (drawerWin) { dockSidebar(); setActiveTab('accessories'); } }, [drawerWin, dockSidebar]);
   const railWin = useAppStore(st => st.railEditOpen);
   const baseW = drawerWin ? Math.max(SIDEBAR_WIDTH, Math.min(DRAWER_DOCK_W, winW))
-    : activeTab === 'accessories' && accCategory === 'rails' && railWin ? Math.max(SIDEBAR_WIDTH, Math.min(RAIL_DOCK_W, winW - SIDEBAR_SCENE_MIN))
+    : activeTab === 'accessories' && (accCategory === 'rails' || accCategory === 'lifts') && railWin ? Math.max(SIDEBAR_WIDTH, Math.min(RAIL_DOCK_W, winW - SIDEBAR_SCENE_MIN))
     : activeTab === 'accessories' && accCategory === 'panelTypes' ? Math.max(SIDEBAR_WIDTH, Math.min(SIDEBAR_WIDE, winW - SIDEBAR_SCENE_MIN)) : SIDEBAR_WIDTH;
   // KÜÇÜK EKRAN (bkz. COMPACT_W)
   const navSlim = useSidebarNav(st => st.slim);

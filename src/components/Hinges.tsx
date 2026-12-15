@@ -18,7 +18,7 @@ import { OrbitControls } from '@react-three/drei';
 import { ArrowLeft, BookOpen, Check, ChevronRight, Copy, Lock, Minus, MoveHorizontal, MoveVertical, Pencil, Pin, Plus, RotateCcw, Star, Trash2, Unlock, X } from 'lucide-react';
 import {
   type DoorGroup, type GapSpec, type Hinge, type HingeFit, type HingeHoles, type HingeKind, type HingeLayoutMode, type HingePlate, type HingeRange, type HingeSet, type Lift, type LiftFit,
-  type LiftHingeMode, type LiftHole, type LiftKind, type LiftRef, useAppStore, useStoreFields,
+  type LiftHingeMode, type LiftHole, type LiftKind, useAppStore, useStoreFields,
 } from '../store';
 import { Icon, UI_FONT, useEscapeOwner, EditorBar, NavLevel } from './Ui';
 import { useChrome } from '../store';
@@ -1182,11 +1182,12 @@ function OwnHingeBlock({ kind, value, onChange }: { kind: 'full' | 'fold'; value
     </div>
   );
 }
-const REF_X: Record<LiftRef, string> = { cabinet: 'FROM THE CABINET SIDE (INSIDE)', door: 'FROM THE DOOR EDGE' };
-const REF_Y: Record<LiftRef, string> = { cabinet: 'UNDER THE TOP PANEL', door: 'TOP OF THE DOOR' };
 const DOOR_SEED: Omit<LiftHole, 'id'> = { x: 20, y: 60, d: 3, depth: 10 }, BODY_SEED: Omit<LiftHole, 'id'> = { x: 37, y: 60, d: 5, depth: 12 };
-function LiftEditor({ draft, setDraft, onSave, onCancel }: { draft: Lift; setDraft: (l: Lift) => void; onSave: () => void; onCancel: () => void }) {
-  const [hint, setHint] = useState<string | null>(null), [kinds, setKinds] = useState(false), [refH, setRefH] = useState(720), [which, setWhich] = useState<'top' | 'mid'>('top');
+/** ADIMIN AYARLARI (Accessories.LiftEditor'ın kılavuz sütununda, 3B sahnenin yanında): her adım tek iş. Sahne o adımın yerine bakar; değerler
+ *  hem burada hem sahnedeki ölçü rozetlerinde yazılır. */
+export type LiftStep = 'type' | 'body' | 'door' | 'door2' | 'hinge' | 'count';
+export function LiftStepBody({ step, draft, setDraft, hint, onHint }: { step: LiftStep; draft: Lift; setDraft: (l: Lift) => void; hint: string | null; onHint: (id: string | null) => void }) {
+  const [which, setWhich] = useState<'top' | 'mid'>('top');
   const set = (p: Partial<Lift>) => setDraft({ ...draft, ...p }), fold = draft.kind === 'fold', single = draft.twoFrom > 0;
   const refSeg = (axis: 'x' | 'y') => (
     <Seg value={axis === 'x' ? draft.xRef : draft.yRef} data={`lift-ref-${axis}`} onPick={v => set(axis === 'x' ? { xRef: v } : { yRef: v })}
@@ -1194,105 +1195,72 @@ function LiftEditor({ draft, setDraft, onSave, onCancel }: { draft: Lift; setDra
         ? [['cabinet', 'Side: from the cabinet', 'Measured from the inside face of the side panel — the bracket stays in line with the mechanism whatever the overlay (catalogues write it as "value + overlay")'], ['door', 'from the door edge', 'Measured from the edge of the door itself']]
         : [['cabinet', 'Top: from the cabinet', 'Measured from the underside of the top panel'], ['door', 'from the door top', 'Measured from the top edge of the door itself']]} />
   );
-  return (
-    <div className="px-1.5 pt-1.5 pb-2 flex flex-col gap-1.5" style={{ fontFamily: UI_FONT }} data-lift-editor data-editor-scope>
-      <EditorBar kind="Lift system" name={draft.name} placeholder={LIFT_KIND_LABEL[draft.kind]} onName={v => set({ name: v })} draft={draft} nameData="lift-name"
-        onSave={onSave} onDiscard={onCancel} saveTitle="Save the lift system to the library and close"
-        extra={<div className="grid grid-cols-[132px_minmax(0,1fr)] gap-1">
-          <label className="yago-cell h-[28px] pl-2 pr-1 flex items-center gap-1.5" title="Maker of the lift system">
-            <span className="yago-label shrink-0">Brand</span>
-            <input value={draft.brand ?? ''} onChange={e => set({ brand: e.target.value || undefined })} onClick={stop} placeholder="—" spellCheck={false} list="yago-lift-brands" className="yago-field yago-field-text" style={{ flex: 1, minWidth: 0, width: 'auto' }} />
-          </label>
-          <datalist id="yago-lift-brands">{LIFT_BRANDS.map(b => <option key={b} value={b} />)}</datalist>
-          <label className="yago-cell h-[28px] pl-2 pr-1 flex items-center gap-1.5" title="The maker's order number / part number">
-            <span className="yago-label shrink-0">Code</span>
-            <input value={draft.code ?? ''} onChange={e => set({ code: e.target.value || undefined })} onClick={stop} placeholder="—" spellCheck={false} className="yago-field yago-field-text" style={{ flex: 1, minWidth: 0, width: 'auto' }} />
-          </label>
-        </div>} />
-      <QbSection title="Type" sub={LIFT_KIND_LABEL[draft.kind]} trailing={<div className="flex items-center gap-1.5 pr-1" title={`Comes by itself with every new ${fold ? 'bi-fold' : 'lift-up'} door (one default per door type)`}>
+  if (step === 'type') return (
+    <div className="flex flex-col gap-1.5">
+      {draft.note && <div className="flex items-start gap-1.5 rounded-[8px] bg-[#f6f3ee] ring-1 ring-[#ece6dc] px-2 py-1.5 text-[10.5px] leading-[1.35] text-stone-600" data-lift-note>
+        <BookOpen size={12} strokeWidth={2} className="shrink-0 mt-[1px] text-stone-400" /><span>{draft.note}</span></div>}
+      <LiftKindCards value={draft.kind} onPick={k => setDraft(liftWithKind(draft, k))} />
+      <div className="yago-cell h-[30px] pl-2 pr-1.5 flex items-center gap-1.5" title={`Comes by itself with every new ${fold ? 'bi-fold' : 'lift-up'} door (one default per door type)`}>
         <Star size={12} strokeWidth={2} fill={draft.isDefault ? '#ea580c' : 'none'} className={draft.isDefault ? 'text-[#ea580c]' : 'text-stone-400'} />
-        <span className="text-[11px] font-medium text-stone-600">Default</span><QbSwitch on={!!draft.isDefault} onToggle={() => set({ isDefault: !draft.isDefault })} /></div>}>
-        <div className="flex flex-col gap-1.5">
-          {draft.note && <div className="flex items-start gap-1.5 rounded-[8px] bg-[#f6f3ee] ring-1 ring-[#ece6dc] px-2 py-1.5 text-[10.5px] leading-[1.35] text-stone-600" data-lift-note>
-            <BookOpen size={12} strokeWidth={2} className="shrink-0 mt-[1px] text-stone-400" /><span>{draft.note}</span></div>}
-          {kinds ? <LiftKindCards value={draft.kind} onPick={k => { setDraft(liftWithKind(draft, k)); setKinds(false); }} /> : (
-            <div className="flex items-center gap-2 rounded-[9px] bg-white ring-1 ring-[#e3ddd4] p-1.5">
-              <div className="shrink-0 rounded-[6px] bg-[#fbfaf7] ring-1 ring-[#efebe4]" style={{ width: 92, height: 68 }}><LiftArt kind={draft.kind} /></div>
-              <div className="min-w-0 flex-1"><div className="text-[12px] font-semibold text-stone-800">{LIFT_KIND_LABEL[draft.kind]}</div><div className="text-[10.5px] leading-[1.3] text-stone-500">{LIFT_KIND_SUB[draft.kind]}</div></div>
-              <CardAction compact icon={Pencil} label="Change type" title="Choose another type — the typical holes of that type are filled in" onClick={() => setKinds(true)} />
-            </div>
-          )}
+        <span className="flex-1 text-[11.5px] font-medium text-stone-700">Comes with new {fold ? 'bi-fold' : 'lift-up'} doors</span><QbSwitch on={!!draft.isDefault} onToggle={() => set({ isDefault: !draft.isDefault })} /></div>
+    </div>
+  );
+  if (step === 'body') return (
+    <div className="flex flex-col gap-1.5">
+      <HoleRows data="body" holes={draft.body} onChange={l => set({ body: l })} xLabel="From front" yLabel="From top" hint={hint} onHint={onHint} seed={BODY_SEED} />
+      <Cell label="+ cabinet height ×" title="Some systems sit lower in a taller cabinet (Blum AVENTOS HF: cabinet height × 0.3 − 57). The holes are placed at this factor × cabinet height + their own 'from top' value. 0 = a fixed distance."><QbNum value={draft.yK} max={1} w={40} fine onCommit={v => set({ yK: v })} /></Cell>
+    </div>
+  );
+  if (step === 'door') return (
+    <div className="flex flex-col gap-1.5">
+      <div className="flex flex-wrap gap-1">{refSeg('x')}{refSeg('y')}</div>
+      <HoleRows data="door" holes={draft.door} onChange={l => set({ door: l })} xLabel="From side" yLabel="From top" hint={hint} onHint={onHint} seed={DOOR_SEED} />
+    </div>
+  );
+  if (step === 'door2') return (
+    <div className="flex flex-col gap-1.5">
+      <Seg value={draft.door2From} data="lift-door2-from" onPick={v => set({ door2From: v })} options={[['top', 'From its top edge', 'Measured down from the top edge of the lower door (the fold line)'], ['bottom', 'From its bottom edge', 'Measured up from the bottom edge of the lower door']]} />
+      <HoleRows data="door2" holes={draft.door2} onChange={l => set({ door2: l })} xLabel="From side" yLabel={draft.door2From === 'bottom' ? 'From bottom' : 'From top'} hint={hint} onHint={onHint} seed={{ ...DOOR_SEED, x: 30, y: 45 }} />
+    </div>
+  );
+  if (step === 'hinge') return (
+    <div className="flex flex-col gap-1.5" data-lift-hinge={draft.hinge}>
+      <Seg value={draft.hinge} data="lift-hinge" onPick={v => set({ hinge: v })} options={[
+        ['none', 'No hinges', 'This model needs no hinges: neither door gets hinge holes'],
+        ['set', 'From the hinge set', 'Hinges come from the hinge set, by how the door sits (the top door on the top panel, the lower door on the upper door)'],
+        ['own', 'Own holes', 'This model has its own hinges: enter their holes here — top hinge and centre hinge']]} />
+      {draft.hinge === 'own' && <>
+        <Seg value={which} data="lift-hinge-which" onPick={setWhich} options={[['top', 'Top hinge', 'Upper door ↔ top panel'], ['mid', 'Centre hinge', 'Lower door ↔ upper door']]} />
+        {which === 'top' ? <OwnHingeBlock kind="full" value={draft.topHinge} onChange={v => set({ topHinge: v })} /> : <OwnHingeBlock kind="fold" value={draft.midHinge} onChange={v => set({ midHinge: v })} />}
+      </>}
+    </div>
+  );
+  return (
+    <div className="flex flex-col gap-1.5" data-lift-count>
+      <Seg value={single ? 'one' : 'two'} data="lift-two" onPick={v => set({ twoFrom: v === 'one' ? 900 : 0 })} options={[['two', 'Always both sides', 'One mechanism on the left and one on the right, whatever the width'], ['one', 'One on narrow doors', 'A single mechanism up to a door width, two from there on']]} />
+      {single && (
+        <div className="grid grid-cols-2 gap-1">
+          <Cell label="Two from width" title="Doors at least this wide get a mechanism on both sides; narrower doors get one"><Mm value={draft.twoFrom} min={1} max={5000} w={44} onCommit={v => set({ twoFrom: Math.round(v) })} /></Cell>
+          <div className="yago-cell h-[28px] pl-2 pr-0.5 flex items-center gap-1.5" title="Which side the single mechanism sits on, seen from the front"><span className="yago-label flex-1 truncate">Single on</span>
+            <Seg value={draft.single} data="lift-single" onPick={v => set({ single: v })} options={[['left', 'Left'], ['right', 'Right']]} /></div>
         </div>
-      </QbSection>
-      <QbSection title="1 · Cabinet side" sub="holes in the side panel">
-        <div className="flex flex-col gap-1.5">
-          <div className="rounded-[8px] bg-[#fbfaf7] ring-1 ring-[#efebe4] p-1.5 flex justify-center"><div className="w-full" style={{ maxWidth: 400 }}>
-            <HolePlot data="body" holes={draft.body} yAdd={draft.yK * refH} xLabel="FRONT EDGE" yLabel="UNDER THE TOP PANEL" hint={hint} /></div></div>
-          <HoleRows data="body" holes={draft.body} onChange={l => set({ body: l })} xLabel="From front" yLabel="From top" hint={hint} onHint={setHint} seed={BODY_SEED} />
-          <div className="grid grid-cols-2 gap-1">
-            <Cell label="+ height ×" title="Some systems sit lower in a taller cabinet (Blum AVENTOS HF: cabinet height × 0.3 − 57). The rows are placed at this factor × cabinet height + their own 'from top' value. 0 = a fixed distance."><QbNum value={draft.yK} max={1} w={40} fine onCommit={v => set({ yK: v })} /></Cell>
-            {draft.yK > 0 && <Cell label="Preview height" title="Cabinet height used for the picture above (the real door uses its own cabinet)"><Mm value={refH} min={100} max={3000} w={44} onCommit={setRefH} /></Cell>}
-          </div>
-        </div>
-      </QbSection>
-      <QbSection title={fold ? '2 · Upper door' : '2 · Door'} sub={fold ? 'holes in the upper door — leave empty if it has none' : 'holes of the bracket, on the inside of the door'}>
-        <div className="flex flex-col gap-1.5">
-          <div className="rounded-[8px] bg-[#fbfaf7] ring-1 ring-[#efebe4] p-1.5 flex justify-center"><div className="w-full" style={{ maxWidth: 400 }}>
-            <HolePlot data="door" holes={draft.door} wood={HC.door} xLabel={REF_X[draft.xRef]} yLabel={REF_Y[draft.yRef]} hint={hint} /></div></div>
-          <div className="flex flex-wrap gap-1">{refSeg('x')}{refSeg('y')}</div>
-          <HoleRows data="door" holes={draft.door} onChange={l => set({ door: l })} xLabel="From side" yLabel="From top" hint={hint} onHint={setHint} seed={DOOR_SEED} />
-        </div>
-      </QbSection>
-      {fold && (
-        <QbSection title="3 · Lower door" sub="the arm holds this door">
-          <div className="flex flex-col gap-1.5">
-            <div className="rounded-[8px] bg-[#fbfaf7] ring-1 ring-[#efebe4] p-1.5 flex justify-center"><div className="w-full" style={{ maxWidth: 400 }}>
-              <HolePlot data="door2" holes={draft.door2} wood={HC.door} bottom={draft.door2From === 'bottom'} xLabel={REF_X[draft.xRef]} yLabel={draft.door2From === 'bottom' ? 'BOTTOM OF THE LOWER DOOR' : 'TOP OF THE LOWER DOOR'} hint={hint} /></div></div>
-            <Seg value={draft.door2From} data="lift-door2-from" onPick={v => set({ door2From: v })} options={[['top', 'From its top edge', 'Measured down from the top edge of the lower door (the fold line)'], ['bottom', 'From its bottom edge', 'Measured up from the bottom edge of the lower door']]} />
-            <HoleRows data="door2" holes={draft.door2} onChange={l => set({ door2: l })} xLabel="From side" yLabel={draft.door2From === 'bottom' ? 'From bottom' : 'From top'} hint={hint} onHint={setHint} seed={{ ...DOOR_SEED, x: 30, y: 45 }} />
-          </div>
-        </QbSection>
       )}
-      {fold && (
-        <QbSection title="4 · Hinges" sub={LIFT_HINGE_LABEL[draft.hinge].toLowerCase()}>
-          <div className="flex flex-col gap-1.5" data-lift-hinge={draft.hinge}>
-            <Seg value={draft.hinge} data="lift-hinge" onPick={v => set({ hinge: v })} options={[
-              ['none', 'No hinges', 'This model needs no hinges: neither door gets hinge holes'],
-              ['set', 'From the hinge set', 'Hinges come from the hinge set, by how the door sits (the top door on the top panel, the lower door on the upper door)'],
-              ['own', 'Own holes', 'This model has its own hinges: enter their holes here — top hinge and centre hinge']]} />
-            {draft.hinge === 'own' && <>
-              <Seg value={which} data="lift-hinge-which" onPick={setWhich} options={[['top', 'Top hinge', 'Upper door ↔ top panel'], ['mid', 'Centre hinge', 'Lower door ↔ upper door']]} />
-              {which === 'top' ? <OwnHingeBlock kind="full" value={draft.topHinge} onChange={v => set({ topHinge: v })} /> : <OwnHingeBlock kind="fold" value={draft.midHinge} onChange={v => set({ midHinge: v })} />}
-            </>}
-          </div>
-        </QbSection>
-      )}
-      <QbSection title={`${fold ? 5 : 3} · How many`} sub={single ? `one up to ${draft.twoFrom} mm, then two` : 'one on each side'}>
-        <div className="flex flex-col gap-1.5" data-lift-count>
-          <Seg value={single ? 'one' : 'two'} data="lift-two" onPick={v => set({ twoFrom: v === 'one' ? 900 : 0 })} options={[['two', 'Always both sides', 'One mechanism on the left and one on the right, whatever the width'], ['one', 'One on narrow doors', 'A single mechanism up to a door width, two from there on']]} />
-          {single && (
-            <div className="grid grid-cols-2 gap-1">
-              <Cell label="Two from width" title="Doors at least this wide get a mechanism on both sides; narrower doors get one"><Mm value={draft.twoFrom} min={1} max={5000} w={44} onCommit={v => set({ twoFrom: Math.round(v) })} /></Cell>
-              <div className="yago-cell h-[28px] pl-2 pr-0.5 flex items-center gap-1.5" title="Which side the single mechanism sits on, seen from the front"><span className="yago-label flex-1 truncate">Single on</span>
-                <Seg value={draft.single} data="lift-single" onPick={v => set({ single: v })} options={[['left', 'Left'], ['right', 'Right']]} /></div>
-            </div>
-          )}
-          <div className="grid grid-cols-3 gap-1" title="The maker's limits — the door card warns outside them (0 = no limit)">
-            <Cell label="Cabinet from"><QbNum value={draft.minH} max={5000} w={40} onCommit={v => set({ minH: Math.round(v) })} /></Cell>
-            <Cell label="to height"><QbNum value={draft.maxH} max={5000} w={40} onCommit={v => set({ maxH: Math.round(v) })} /></Cell>
-            <Cell label="Max width"><QbNum value={draft.maxW} max={6000} w={40} onCommit={v => set({ maxW: Math.round(v) })} /></Cell>
-          </div>
-        </div>
-      </QbSection>
+      <div className="grid grid-cols-3 gap-1" title="The maker's limits — the door card warns outside them (0 = no limit)">
+        <Cell label="Cabinet from"><QbNum value={draft.minH} max={5000} w={40} onCommit={v => set({ minH: Math.round(v) })} /></Cell>
+        <Cell label="to height"><QbNum value={draft.maxH} max={5000} w={40} onCommit={v => set({ maxH: Math.round(v) })} /></Cell>
+        <Cell label="Max width"><QbNum value={draft.maxW} max={6000} w={40} onCommit={v => set({ maxW: Math.round(v) })} /></Cell>
+      </div>
     </div>
   );
 }
-export function LiftsPanel() {
+/** Düzenleyici dışarıdan verilir (Accessories.LiftEditor — 3B sahneli; sahne altyapısı orada, döngüsel içe aktarma olmasın). */
+export type LiftEditorProps = { draft: Lift; setDraft: (l: Lift) => void; onSave: () => void; onCancel: () => void };
+export function LiftsPanel({ Editor }: { Editor: React.ComponentType<LiftEditorProps> }) {
   const { lifts, doorGroups } = useStoreFields('lifts', 'doorGroups');
   const [draft, setDraft] = useState<Lift | null>(null), [picking, setPicking] = useState(false), [brand, setBrand] = useState<string>('all');
   const save = async () => { if (!draft) return; await saveLift({ ...draft, name: draft.name.trim() || LIFT_KIND_LABEL[draft.kind] }); setDraft(null); setPicking(false); };
   const brands = useMemo(() => { const has = new Set(lifts.map(l => l.brand ?? '')); return [...LIFT_BRANDS.filter(b => has.has(b)), ...[...has].filter(b => b && !LIFT_BRANDS.includes(b)).sort()]; }, [lifts]);
-  if (draft) return <LiftEditor draft={draft} setDraft={setDraft} onSave={() => void save()} onCancel={() => { setDraft(null); setPicking(false); }} />;
+  if (draft) return <Editor draft={draft} setDraft={setDraft} onSave={() => void save()} onCancel={() => { setDraft(null); setPicking(false); }} />;
   const ownN = lifts.filter(l => !l.brand).length, shown = brand === 'all' ? lifts : brand === 'own' ? lifts.filter(l => !l.brand) : lifts.filter(l => l.brand === brand);
   const showKinds = picking || !lifts.length;
   return (

@@ -44,7 +44,7 @@ import {
   toggleDrawerTool, type DrawerFrontInfo, type DrawerSolve, drawerFrontKey, fitFrontsOf, drawerUnitHost, railProfileNow, solveDrawerFit, solveDrawerUnit, RAIL_SHEET,
   unitStandInDoorVfs, drawerDisplay, useDrawerFreeze,
 } from './DrawerService';
-import { type HingeTone, bodyHinges, bodyLifts, hingeCtxOf, hingeMatrix, hingeMesh } from './HingeService';
+import { type HingeTone, bodyHinges, bodyLifts, hingeCtxOf, hingeMatrix, hingeMesh, liftModel, liftModelFrame, liftModelsVersion, onLiftModels } from './HingeService';
 import { ErrorBoundary, MONO_FONT, UI_FONT } from './Ui';
 import { DimLayer, DraftLayer } from './DraftView';
 import { useDraft } from './Draft';
@@ -5031,7 +5031,8 @@ const HINGE_MAT: Record<HingeTone, MetalKind> = { metal: 'nickel', dark: 'satin'
 const HINGE_TONES: HingeTone[] = ['metal', 'dark', 'screw', 'soft'];
 export const DoorHinges: React.FC<{ shape: { id: string } }> = ({ shape }) => {
   const { doorGroups, hinges, hingeFit, accessoryLayers } = useStoreFields('doorGroups', 'hinges', 'hingeFit', 'accessoryLayers');
-  useStoreFields('shapes', 'hingeSets');   // çözüm bunlara bağlı
+  useStoreFields('shapes', 'hingeSets', 'lifts');   // çözüm bunlara bağlı
+  React.useSyncExternalStore(onLiftModels, liftModelsVersion);
   if (!hinges.length || !doorGroups.some(g => g.shapeId === shape.id)) return null;
   const picked = hingeFit && hingeFit.shapeId === shape.id ? `${hingeFit.groupId}:${hingeFit.pick}` : null;
   return (
@@ -5041,7 +5042,20 @@ export const DoorHinges: React.FC<{ shape: { id: string } }> = ({ shape }) => {
         const on = picked === `${d.groupId}:${d.key}`, layer = accessoryLayers.find(l => l.id === d.hinge!.layerId)?.color;
         return d.items.map(it => {
           const ctx = hingeCtxOf(d, it.soft); if (!ctx) return null;
-          const mesh = hingeMesh(d.hinge!, ctx), bad = !it.ok;
+          const bad = !it.ok;
+          // Katlanır mekanizmanın KENDİ menteşesi: örnek DWG'deki üst / ara menteşe modeli (orijin: menteşe ekseni · kapağın arka yüzü · menteşe kenarı).
+          const own = d.byLift === 'own' ? liftModel(d.leaf === 1 ? 'foldMid' : 'foldTop') : null;
+          if (own && !bad) {
+            const o: [number, number, number] = [0, 0, 0], ex: [number, number, number] = [0, 0, 0], ey: [number, number, number] = [0, 0, 0], ez: [number, number, number] = [0, 0, 0];
+            o[d.ea] = d.box.min[d.ea] + it.at; o[d.na] = d.inner; o[d.wa] = d.edge; ex[d.ea] = 1; ey[d.na] = -d.ns; ez[d.wa] = -d.ws;
+            return (
+              <group key={`${d.groupId}:${d.key}:${it.i}`} matrix={new THREE.Matrix4().fromArray(liftModelFrame(o, ex, ey, ez))} matrixAutoUpdate={false}>
+                {own.map(m => <mesh key={m.tone} geometry={m.geo} raycast={noRaycast} castShadow={!on} renderOrder={on ? XRAY_EDGE.order + 2 : 0}>
+                  {on ? <meshStandardMaterial color="#f59e0b" roughness={0.45} metalness={0} side={THREE.DoubleSide} transparent opacity={0.92} depthTest={false} depthWrite={false} /> : <MetalMat kind={m.tone} side={THREE.DoubleSide} />}</mesh>)}
+              </group>
+            );
+          }
+          const mesh = hingeMesh(d.hinge!, ctx);
           // üzerinde çalışılan kapağınkiler turuncu ve panellerin üstünde; yerleşmeyen kırmızı; ötekiler gerçek malzemesiyle (nikel, döküm, çinko)
           const mat = (tone: HingeTone) => (bad || on
             ? <meshStandardMaterial color={bad ? '#dc2626' : tone === 'soft' ? '#ea580c' : '#f59e0b'} roughness={0.45} metalness={0} side={THREE.DoubleSide}
@@ -5065,6 +5079,7 @@ export const DoorHinges: React.FC<{ shape: { id: string } }> = ({ shape }) => {
 export const DoorLifts: React.FC<{ shape: { id: string } }> = ({ shape }) => {
   const { doorGroups, lifts, liftFit, accessoryLayers } = useStoreFields('doorGroups', 'lifts', 'liftFit', 'accessoryLayers');
   useStoreFields('shapes');   // çözüm buna bağlı
+  React.useSyncExternalStore(onLiftModels, liftModelsVersion);
   if (!lifts.length || !doorGroups.some(g => g.shapeId === shape.id)) return null;
   const picked = liftFit && liftFit.shapeId === shape.id ? `${liftFit.groupId}:${liftFit.pick}` : null;
   return (
@@ -5088,6 +5103,15 @@ export const DoorLifts: React.FC<{ shape: { id: string } }> = ({ shape }) => {
               raycast={noRaycast} castShadow={!on} renderOrder={order}><cylinderGeometry args={[r, r, len, 18]} />{mat(m)}</mesh>
           );
         };
+        // Piston / makas ve tek kalkar: Goker'in örnek DWG'sindeki model (sağ uçta aynalı). Katlanırın kolu için DWG yok → basit model.
+        const model = kind === 'fold' ? null : liftModel(kind);
+        if (model) return d.spots.filter(sp => sp.ok && sp.frame).map(sp => (
+          <group key={`${d.groupId}:${d.key}:${sp.end}`} matrix={new THREE.Matrix4().fromArray(sp.frame!)} matrixAutoUpdate={false}>
+            {model.map(m => <mesh key={m.tone} geometry={m.geo} raycast={noRaycast} castShadow={!on} renderOrder={order}>
+              {on ? <meshStandardMaterial color="#f59e0b" roughness={0.45} metalness={0} side={THREE.DoubleSide} transparent opacity={0.92} depthTest={false} depthWrite={false} />
+                : <MetalMat kind={m.tone} color={m.tone === 'nickel' || (kind === 'stay' && m.tone === 'coat') ? layer : undefined} side={THREE.DoubleSide} />}</mesh>)}
+          </group>
+        ));
         return d.spots.filter(sp => sp.ok).map(sp => {
           const a = sp.arm ? new THREE.Vector3(...sp.arm[0]) : null, b = sp.arm ? new THREE.Vector3(...sp.arm[1]) : null, mid = a && b ? a.clone().lerp(b, kind === 'lift' ? 1 : 0.58) : null;
           return (

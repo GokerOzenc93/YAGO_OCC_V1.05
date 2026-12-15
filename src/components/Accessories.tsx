@@ -13,7 +13,7 @@ import {
   type HoleSpec, type LayoutKind, type LayoutLine, type LegModel, type LegModelPart, type LegPartRole, type LegPreset, type PanelEdgeDir, type PanelSurface,
   type PanelTypeConfig, type PanelTypeId, type BasePanelTypeId, type StepEnds, type BandTypeId, useAppStore, useStoreFields,
   type DrawerBoxConfig, type DrawerBoxKind, type DrawerBoxType, type DrawerBottomRel, type DrawerCornerKey, type DrawerEdit, type DrawerSlot, DRAWER_BOX_DEFAULTS,
-  type DrawerRail, type DrawerRailType, type RailHole, type RailFrontHole, type RailSize, RAIL_LENGTHS, RAIL_LENGTHS_MORE, DRAWER_RAIL_DEFAULTS, type DoorGroup, type DrawerFit, railBoxType,
+  type Lift, type LiftHole, type DrawerRail, type DrawerRailType, type RailHole, type RailFrontHole, type RailSize, RAIL_LENGTHS, RAIL_LENGTHS_MORE, DRAWER_RAIL_DEFAULTS, type DoorGroup, type DrawerFit, railBoxType,
   type DrawerBayConfig,
 } from '../store';
 import { Icon, UI_FONT, useEscapeOwner, EditorBar, NavLevel } from './Ui';
@@ -64,7 +64,8 @@ import { useDraft as useSketch } from './Draft';
 import { syncPlinthSetsUsingPreset } from './PlinthService';
 import { DrawerSideSchematic, fmt1, stop } from './PanelSchematics';
 import { createPortal } from 'react-dom';
-import { HingeSetsPanel, HingesPanel, LiftsPanel } from './Hinges';
+import { HingeSetsPanel, HingesPanel, type LiftEditorProps, type LiftStep, LiftStepBody, LiftsPanel } from './Hinges';
+import { LIFT_KIND_LABEL, liftModel, liftModelFrame, liftModelsVersion, onLiftModels } from './HingeService';
 
 const UNIT_OPTS: Array<{ v: AccessoryUnit; label: string }> = [{ v: 'mm', label: 'mm' }, { v: 'cm', label: 'cm' }, { v: 'm', label: 'm' }, { v: 'in', label: 'in' }];
 const UP_OPTS: Array<{ v: 'y' | 'z'; label: string }> = [{ v: 'y', label: 'Y↑' }, { v: 'z', label: 'Z↑' }];
@@ -5548,6 +5549,231 @@ function DrawerRailEditor({ draft, setDraft, onSave, onCancel, layers }: {
   );
 }
 const RAIL_GUIDE_W = 332;
+
+/* ═════════════════════════════════════════ KALKAR MEKANİZMASI DÜZENLEYİCİSİ (3B sahne + adımlar) ═════════════════════════════════════════
+   Ray düzenleyicisinin düzeni: solda TEMSİLİ DOLAP sahnesi, sağda numaralı adımlar (aynı anda biri açık). Sahne açık adımın yerine süzülür:
+     Type → içeriden genel bakış · Cabinet side → yan panelin iç yüzü (ön kenar solda) · Door / Upper / Lower door → kapağın iç yüzü ·
+     Hinges → üst kenar + katlanma çizgisi · How many → önden bakış (iki yan).
+   Delikler sahnede numaralı noktalardır (tık = seç); seçili deliğin iki ölçüsü sahnede yazılır ve ROZETE TIKLANIP yerinde değiştirilir.
+   Mekanizma Goker'in örnek DWG'sinden çizilir (HingeService.liftModel); delik adımlarında soluklaşır. Adım ayarları: Hinges.LiftStepBody.
+   Sahne çerçevesi: x = sol yan panelin İÇ yüzünden dolabın içine · y = üst panelin ALTINDAN yukarı (aşağısı eksi) · z = ön kenardan öne (içerisi eksi). */
+const LS = { T: 18, W: 600, D: 300, OV: 16.5 } as const;
+const liftStageH = (l: Lift) => (l.kind === 'fold' ? 720 : 440);
+function LiftStageScene({ lift, step, hint, onHint, onPatch }: { lift: Lift; step: LiftStep; hint: string | null; onHint: (id: string | null) => void; onPatch: (p: Partial<Lift>) => void }) {
+  React.useSyncExternalStore(onLiftModels, liftModelsVersion);
+  const { T, W, D, OV } = LS, H = liftStageH(lift), IW = W - 2 * T, IH = H - 2 * T, fold = lift.kind === 'fold', mid = -IH / 2;
+  const holeStep = step === 'body' || step === 'door' || step === 'door2', ghost = holeStep, doorOp = step === 'type' || step === 'count' ? 0.3 : 1;
+  const two = lift.twoFrom <= 0, showR = step !== 'body';
+  const yAdd = lift.yK * H, x0 = lift.xRef === 'cabinet' ? 0 : -OV, y0 = lift.yRef === 'cabinet' ? 0 : OV, lowTop = mid - 1.5, lowBot = -IH - OV;
+  const bodyP = (h: LiftHole): Vec3 => [0, -(h.y + yAdd), -h.x], doorP = (h: LiftHole): Vec3 => [x0 + h.x, y0 - h.y, 0];
+  const door2P = (h: LiftHole): Vec3 => [x0 + h.x, lift.door2From === 'top' ? lowTop - h.y : lowBot + h.y, 0];
+  const lists: Array<{ key: 'body' | 'door' | 'door2'; holes: LiftHole[]; at: (h: LiftHole) => Vec3; rot: [number, number, number]; out: Vec3 }> = [
+    { key: 'body', holes: lift.body, at: bodyP, rot: [0, Math.PI / 2, 0], out: [0.4, 0, 0] },
+    { key: 'door', holes: lift.door, at: doorP, rot: [0, Math.PI, 0], out: [0, 0, -0.4] },
+    ...(fold ? [{ key: 'door2' as const, holes: lift.door2, at: door2P, rot: [0, Math.PI, 0] as [number, number, number], out: [0, 0, -0.4] as Vec3 }] : []),
+  ];
+  const cur = lists.find(l => l.key === step), sel = cur ? cur.holes.find(h => h.id === hint) ?? cur.holes[0] : undefined;
+  const setHole = (key: 'body' | 'door' | 'door2', id: string, p: Partial<LiftHole>) => onPatch({ [key]: lift[key].map(h => (h.id === id ? { ...h, ...p } : h)) });
+  // TEMSİLİ MEKANİZMA: piston / tek kalkar örnek DWG'den (sağda aynalı); katlanırın kolu basit (DWG'de yok), menteşeleri DWG'den.
+  const model = lift.kind === 'fold' ? null : liftModel(lift.kind), topH = fold && lift.hinge !== 'none' ? liftModel('foldTop') : null, midH = fold && lift.hinge !== 'none' ? liftModel('foldMid') : null;
+  const frame = (o: Vec3, mirror = false) => new THREE.Matrix4().fromArray(liftModelFrame(o, [mirror ? -1 : 1, 0, 0], [0, 0, -1], [0, 1, 0]));
+  const mesh = (m: { tone: 'nickel' | 'satin' | 'coat' | 'zinc'; geo: THREE.BufferGeometry }, faint: boolean) => (
+    <mesh key={m.tone} geometry={m.geo} raycast={noRay} renderOrder={faint ? 3 : 0}>
+      {faint ? <meshStandardMaterial color="#8d949b" roughness={0.6} metalness={0} side={THREE.DoubleSide} transparent opacity={0.2} depthWrite={false} /> : <MetalMat kind={m.tone} side={THREE.DoubleSide} />}
+    </mesh>
+  );
+  const sideOn = (right: boolean) => two || (lift.single === 'right') === right;
+  const bodyBox = lift.body.length ? { z: [Math.min(...lift.body.map(h => -h.x)), Math.max(...lift.body.map(h => -h.x))], y: [Math.min(...lift.body.map(h => -(h.y + yAdd))), Math.max(...lift.body.map(h => -(h.y + yAdd)))] } : null;
+  const lowC: Vec3 | null = lift.door2.length ? [x0 + lift.door2[0].x, door2P(lift.door2[Math.floor(lift.door2.length / 2)])[1], -6] : null;
+  const REF = '#ea580c', ink = '#57534e';
+  return (
+    <>
+      <hemisphereLight args={['#ffffff', '#f1e9dc', 2.3]} />
+      <directionalLight position={[500, 600, -700]} intensity={0.6} /><directionalLight position={[-300, 200, 500]} intensity={0.3} />
+      {/* DOLAP: yanlar, üst, alt (arkası açık — içi görünsün) */}
+      <StageSlab min={[-T, -IH - T, -D]} max={[0, T, 0]} color={RS.cab} line={RS.cabLine} />
+      {showR && <StageSlab min={[IW, -IH - T, -D]} max={[IW + T, T, 0]} color={RS.cab} line={RS.cabLine} opacity={step === 'type' || step === 'hinge' ? 0.25 : 1} />}
+      <StageSlab min={[0, 0, -D]} max={[IW, T, 0]} color={RS.cabBack} line={RS.cabLine} opacity={step === 'type' ? 0.45 : 1} />
+      <StageSlab min={[0, -IH - T, -D]} max={[IW, -IH, 0]} color={RS.cabBack} line={RS.cabLine} />
+      {/* KAPAK(LAR) */}
+      {fold ? <>
+        <StageSlab min={[-OV, mid + 1.5, 0]} max={[IW + OV, OV, 18]} color={RS.box} opacity={doorOp} />
+        <StageSlab min={[-OV, lowBot, 0]} max={[IW + OV, lowTop, 18]} color={RS.box} opacity={doorOp} />
+      </> : <StageSlab min={[-OV, lowBot, 0]} max={[IW + OV, OV, 18]} color={RS.box} opacity={doorOp} />}
+      {/* MEKANİZMA */}
+      {model && [false, true].map(right => (!right || showR) && (
+        <group key={String(right)} matrix={frame([right ? IW : 0, 0, 0], right)} matrixAutoUpdate={false}>{model.map(m => mesh(m, ghost || !sideOn(right)))}</group>
+      ))}
+      {fold && bodyBox && [false, true].map(right => (!right || showR) && (() => {
+        const fx = (x: number) => (right ? IW - x : x), on = sideOn(right) && !ghost, a: Vec3 = [fx(13), bodyBox.y[0] - 20, bodyBox.z[1] + 10], b: Vec3 | null = lowC ? [fx(13), lowC[1], lowC[2]] : null;
+        return (
+          <group key={`f${right}`}>
+            <StageSlab min={[Math.min(fx(0), fx(26)), bodyBox.y[0] - 55, bodyBox.z[0] - 70]} max={[Math.max(fx(0), fx(26)), Math.min(-3, bodyBox.y[1] + 40), Math.min(-3, bodyBox.z[1] + 26)]} color={RS.side} line={RS.steelLine} opacity={on ? 1 : 0.22} />
+            {b && <Line points={[a, b]} color={on ? RS.member : RS.slide} lineWidth={on ? 7 : 3} transparent opacity={on ? 1 : 0.4} raycast={noRay} />}
+          </group>
+        );
+      })())}
+      {[topH, midH].map((mdl, i) => mdl && [100 - OV, ...(showR ? [IW + OV - 100] : [])].map(x => (
+        <group key={`${i}:${x}`} matrix={frame([x, i ? lowTop : OV, 0])} matrixAutoUpdate={false}>{mdl.map(m => mesh(m, step !== 'hinge' && step !== 'type' && step !== 'count'))}</group>
+      )))}
+      {/* DELİKLER: açık adımınkiler her şeyin üstünde ve numaralı; ötekiler küçük ve soluk */}
+      {lists.map(l => l.holes.map((h, i) => {
+        const p = l.at(h), act = l.key === step, on = act && sel?.id === h.id, at: Vec3 = [p[0] + l.out[0], p[1] + l.out[1], p[2] + l.out[2]];
+        return (
+          <group key={`${l.key}:${h.id}`}>
+            <mesh position={at} rotation={l.rot} renderOrder={act ? 30 : 2} onPointerDown={act ? e => { e.stopPropagation(); onHint(h.id); } : undefined} raycast={act ? undefined : noRay}>
+              <circleGeometry args={[Math.max(act ? 3.2 : 2, h.d / 2), 28]} />
+              <meshBasicMaterial color={on ? REF : '#292524'} side={THREE.DoubleSide} transparent opacity={act ? 1 : 0.45} depthTest={!act} depthWrite={false} />
+            </mesh>
+            {act && <StageTag at={[at[0] + (l.key === 'body' ? 0 : -9), at[1] + 9, at[2] + (l.key === 'body' ? -9 : 0)]} text={String(i + 1)} color={on ? REF : ink} />}
+          </group>
+        );
+      }))}
+      {/* BAŞVURU KENARLARI + seçili deliğin ölçüleri (rozete tık = değeri yerinde yaz) */}
+      {step === 'body' && <>
+        <Line points={[[0.6, T, 0], [0.6, -IH - T, 0]]} color={REF} lineWidth={3.2} raycast={noRay} /><Line points={[[0.6, 0, 0], [0.6, 0, -D]]} color={REF} lineWidth={3.2} raycast={noRay} />
+        <StageTag at={[1, -IH * 0.62, 12]} text="front edge" color={REF} /><StageTag at={[1, 9, -D * 0.6]} text="top panel" color={REF} />
+        {sel && <>
+          <SceneDim tag="lift-x" letter="X" label="From the front edge" value={sel.x} a={[1, bodyP(sel)[1], 0]} b={[1, bodyP(sel)[1], -sel.x]} off={[0, -34, 0]} on min={-200} max={2000} onCommit={v => setHole('body', sel.id, { x: round1(v) })} />
+          <SceneDim tag="lift-y" letter="Y" label="From under the top panel" value={sel.y + yAdd} a={[1, 0, -sel.x]} b={[1, bodyP(sel)[1], -sel.x]} off={[0, 0, -34]} on min={-2000} max={3000} onCommit={v => setHole('body', sel.id, { y: round1(v - yAdd) })} />
+        </>}
+      </>}
+      {(step === 'door' || step === 'door2') && cur && (() => {
+        const yRef = step === 'door' ? y0 : lift.door2From === 'top' ? lowTop : lowBot, p = sel ? cur.at(sel) : null, sgn = step === 'door2' && lift.door2From === 'bottom' ? 1 : -1;
+        return <>
+          <Line points={[[x0, yRef + 40, -0.6], [x0, yRef + sgn * 260, -0.6]]} color={REF} lineWidth={3.2} raycast={noRay} /><Line points={[[x0 - 4, yRef, -0.6], [x0 + 240, yRef, -0.6]]} color={REF} lineWidth={3.2} raycast={noRay} />
+          <StageTag at={[x0 + 4, yRef + sgn * 235, -2]} text={lift.xRef === 'cabinet' ? 'cabinet side · inside' : 'door edge'} color={REF} />
+          <StageTag at={[x0 + 205, yRef + 9, -2]} text={step === 'door' ? (lift.yRef === 'cabinet' ? 'under the top panel' : 'top of the door') : lift.door2From === 'top' ? 'top of the lower door' : 'bottom of the lower door'} color={REF} />
+          {sel && p && <>
+            <SceneDim tag="lift-x" letter="X" label="From the side" value={sel.x} a={[x0, p[1], -1]} b={[p[0], p[1], -1]} off={[0, sgn * 34, 0]} on min={-200} max={2000} onCommit={v => setHole(cur.key, sel.id, { x: round1(v) })} />
+            <SceneDim tag="lift-y" letter="Y" label={sgn > 0 ? 'From the bottom edge' : 'From the top'} value={sel.y} a={[p[0], yRef, -1]} b={[p[0], p[1], -1]} off={[34, 0, 0]} on min={-2000} max={3000} onCommit={v => setHole(cur.key, sel.id, { y: round1(v) })} />
+          </>}
+        </>;
+      })()}
+      {step === 'count' && <>
+        <StageTag at={[IW * 0.12, OV + 30, 20]} text={two || lift.single === 'left' ? 'left · mechanism' : 'left · none'} color={sideOn(false) ? REF : '#a39b91'} />
+        <StageTag at={[IW * 0.88, OV + 30, 20]} text={two || lift.single === 'right' ? 'right · mechanism' : 'right · none'} color={sideOn(true) ? REF : '#a39b91'} />
+      </>}
+    </>
+  );
+}
+const LIFT_STEP_HINT: Record<LiftStep, string> = {
+  type: 'Inside the cabinet, seen from the back', body: 'Side panel from inside · front edge on the left · click a hole, then click a value to type',
+  door: 'Inside face of the door · click a hole, then click a value to type', door2: 'Inside face of the lower door · click a hole, then click a value to type',
+  hinge: 'Top hinge on the top panel · centre hinge on the fold line', count: 'Seen from the front',
+};
+function liftStageView(lift: Lift, step: LiftStep): StageView {
+  const { T, W, D, OV } = LS, H = liftStageH(lift), IW = W - 2 * T, IH = H - 2 * T, mid = -IH / 2, yAdd = lift.yK * H;
+  const mx = (l: LiftHole[], f: (h: LiftHole) => number, d: number) => (l.length ? Math.max(...l.map(f)) : d);
+  if (step === 'body') { const x = Math.max(190, mx(lift.body, h => h.x, 100) + 90), y = Math.max(190, mx(lift.body, h => h.y + yAdd, 100) + 90); return { dir: [1, 0, 0], min: [0, -y, -x], max: [0, T + 14, 34], ortho: true }; }
+  if (step === 'door') { const x = Math.max(200, mx(lift.door, h => h.x, 60) + 130), y = Math.max(190, mx(lift.door, h => h.y, 80) + 90); return { dir: [0, 0, -1], min: [-T - 8, -y, 0], max: [x, T + 14, 0], ortho: true }; }
+  if (step === 'door2') {
+    const x = Math.max(200, mx(lift.door2, h => h.x, 60) + 130), y = Math.max(170, mx(lift.door2, h => h.y, 80) + 90);
+    return lift.door2From === 'top' ? { dir: [0, 0, -1], min: [-T - 8, mid - y, 0], max: [x, mid + 50, 0], ortho: true } : { dir: [0, 0, -1], min: [-T - 8, -IH - OV - 14, 0], max: [x, -IH - OV + y, 0], ortho: true };
+  }
+  if (step === 'hinge') return { dir: [0.5, -0.22, -1], min: [-OV, mid - 70, -90], max: [250, T, 18], ortho: false };
+  if (step === 'count') return { dir: [0, 0, 1], min: [-T, -IH - T, 0], max: [IW + T, T + 40, 18], ortho: true };
+  return { dir: [0.62, 0.3, -1], min: [-T, -Math.min(IH, lift.kind === 'fold' ? IH : 300), -D * 0.75], max: [IW * 0.42, T, 18], ortho: false };
+}
+function LiftStage({ lift, step, hint, onHint, onPatch }: { lift: Lift; step: LiftStep; hint: string | null; onHint: (id: string | null) => void; onPatch: (p: Partial<Lift>) => void }) {
+  const box = useRef<HTMLDivElement>(null), rig = useRef<StageRigApi | null>(null), [ortho, setOrtho] = useState(false);
+  useEffect(() => {
+    const el = box.current; if (!el) return;
+    const onWheel = (e: WheelEvent) => e.preventDefault();
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, []);
+  const view = liftStageView(lift, step), n = step === 'body' ? lift.body.length : step === 'door' ? lift.door.length : step === 'door2' ? lift.door2.length : 0;
+  return (
+    <div ref={box} onContextMenu={e => e.preventDefault()} className="relative w-full h-full rounded-[9px] overflow-hidden ring-1 ring-[#ddd6cc]"
+      style={{ background: 'linear-gradient(180deg,#fdfcfa 0%,#f4f0e9 100%)', overscrollBehavior: 'contain' }} data-lift-stage={step} data-ortho={ortho ? '' : undefined}>
+      <Canvas flat dpr={[1, 2]} camera={{ position: [900, 400, -1200], fov: STAGE_FOV, near: 1, far: 60000 }} gl={{ antialias: true, alpha: true }} style={{ touchAction: 'none' }}>
+        <StageRig api={rig} view={view} viewKey={`${step}|${lift.kind}|${lift.door2From}|${n}`} R={900} onOrtho={setOrtho} />
+        <LiftStageScene lift={lift} step={step} hint={hint} onHint={onHint} onPatch={onPatch} />
+        <OrbitControls makeDefault enablePan screenSpacePanning panSpeed={0.9} enableDamping={false} mouseButtons={{ LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.PAN }} />
+        <GizmoHelper alignment="bottom-right" margin={[62, 66]}><group scale={30}><ViewCube onSnap={dir => rig.current?.snap(dir)} /></group></GizmoHelper>
+      </Canvas>
+      <div className="absolute left-2 top-2 right-2 flex items-center gap-1.5 pointer-events-none" style={{ fontFamily: UI_FONT }}>
+        <span className="h-[24px] px-2.5 rounded-full bg-white/95 ring-1 ring-[#ddd6cc] text-stone-700 text-[11px] font-semibold flex items-center shadow-[0_1px_3px_rgba(40,30,20,0.08)] truncate" data-lift-stage-hint>{LIFT_STEP_HINT[step]}</span>
+      </div>
+      <div className="absolute left-2.5 bottom-2 right-[120px] flex flex-wrap items-center gap-x-1.5 gap-y-0.5" style={HUD} title="Drag to turn · wheel to zoom · right-drag to move · click a face of the cube for a straight view">
+        <span className="h-[18px] px-1.5 rounded-full bg-white/90 ring-1 ring-[#e3ddd4] font-semibold text-stone-500 flex items-center">{ortho ? 'Orthographic' : 'Perspective'}</span>
+      </div>
+    </div>
+  );
+}
+function LiftEditor({ draft, setDraft, onSave, onCancel }: LiftEditorProps) {
+  const { setRailEditOpen } = useStoreFields('setRailEditOpen');
+  const fold = draft.kind === 'fold', [step, setStep] = useState<LiftStep>('body'), [hint, setHint] = useState<string | null>(null);
+  const [wide, setWide] = useState(true), [height, setHeight] = useState(0), root = useRef<HTMLDivElement>(null);
+  const draftRef = useRef(draft); draftRef.current = draft;
+  const patch = (p: Partial<Lift>) => setDraft({ ...draftRef.current, ...p });
+  // Şerit bu düzenleyici açıkken genişler (ray düzenleyicisiyle aynı): geniş alanda sahne solda, adımlar sağda; dar alanda sahne üstte yapışık.
+  useEffect(() => { setRailEditOpen(true); return () => setRailEditOpen(false); }, [setRailEditOpen]);
+  useEffect(() => {
+    let raf = 0;
+    const tick = () => {
+      const el = root.current, sc = el?.parentElement?.closest('.bone-skin') as HTMLElement | null;
+      if (el) {
+        const w = el.clientWidth >= 800;
+        setWide(v => (v === w ? v : w));
+        if (sc && w) {
+          if (sc.scrollTop) sc.scrollTop = 0;
+          const a = sc.getBoundingClientRect(), r = el.getBoundingClientRect(), top = Math.max(0, r.top - a.top), fit = Math.max(420, Math.floor(sc.clientHeight - top - Math.min(top, 8)));
+          setHeight(h => (h === fit ? h : fit));
+        }
+      }
+      raf = requestAnimationFrame(tick);
+    };
+    tick();
+    return () => cancelAnimationFrame(raf);
+  }, []);
+  useEffect(() => { if (!fold && (step === 'door2' || step === 'hinge')) setStep('door'); }, [fold, step]);
+  useEffect(() => { setHint(null); }, [step]);
+  const nH = (n: number) => `${n} hole${n === 1 ? '' : 's'}`;
+  const steps: Array<[LiftStep, string, string]> = [
+    ['type', 'Type', LIFT_KIND_LABEL[draft.kind]], ['body', 'Cabinet side', nH(draft.body.length)], ['door', fold ? 'Upper door' : 'Door', draft.door.length ? nH(draft.door.length) : 'no holes'],
+    ...(fold ? [['door2', 'Lower door', nH(draft.door2.length)], ['hinge', 'Hinges', draft.hinge === 'none' ? 'no hinges' : draft.hinge === 'own' ? 'own holes' : 'from the hinge set']] as Array<[LiftStep, string, string]> : []),
+    ['count', 'How many', draft.twoFrom > 0 ? `one up to ${draft.twoFrom} mm, then two` : 'one on each side'],
+  ];
+  const stage = <LiftStage lift={draft} step={step} hint={hint} onHint={setHint} onPatch={patch} />;
+  const guide = (
+    <div className="flex flex-col gap-1.5">
+      {steps.map(([id, title, sub], i) => (
+        <StepBox key={id} n={i + 1} title={title} sub={step === id ? undefined : sub} open={step === id} onToggle={() => setStep(id)} tag={id} unit={id === 'body' || id === 'door' || id === 'door2'}>
+          <div className="flex flex-col gap-1.5">
+            <LiftStepBody step={id} draft={draft} setDraft={setDraft} hint={hint} onHint={setHint} />
+            {i < steps.length - 1 && <button type="button" data-lift-next onClick={e => { stop(e); setStep(steps[i + 1][0]); }}
+              className="self-end h-[26px] pl-2.5 pr-1.5 rounded-[7px] flex items-center gap-0.5 text-[11.5px] font-semibold bg-[#6b6258] text-white hover:bg-[#5c544b]">Next · {steps[i + 1][1]}<ChevronRight size={13} strokeWidth={2.4} /></button>}
+          </div>
+        </StepBox>
+      ))}
+    </div>
+  );
+  const field = (label: string, v: string | undefined, on: (x: string | undefined) => void, title: string) => (
+    <label className="yago-cell h-[28px] pl-2 pr-1 flex items-center gap-1.5" title={title}><span className="yago-label shrink-0">{label}</span>
+      <input value={v ?? ''} onChange={e => on(e.target.value || undefined)} onClick={stop} placeholder="—" spellCheck={false} className="yago-field yago-field-text" style={{ flex: 1, minWidth: 0, width: 'auto' }} /></label>
+  );
+  return (
+    <div ref={root} data-lift-editor data-editor-scope data-wide={wide ? '' : undefined} className="flex flex-col" style={{ fontFamily: UI_FONT, ...(wide ? { height: height || 640 } : {}) }}>
+      <div className="px-1.5 pt-1.5">
+        <EditorBar kind="Lift system" name={draft.name} placeholder={LIFT_KIND_LABEL[draft.kind]} onName={v => patch({ name: v })} draft={draft} nameData="lift-name" onSave={onSave} onDiscard={onCancel} saveTitle="Save the lift system to the library and close"
+          extra={<div className="grid grid-cols-[132px_minmax(0,1fr)] gap-1">{field('Brand', draft.brand, v => patch({ brand: v }), 'Maker of the lift system')}{field('Code', draft.code, v => patch({ code: v }), "The maker's order number / part number")}</div>} />
+      </div>
+      {wide ? (
+        <div className="flex-1 min-h-0 flex">
+          <div className="flex-1 min-w-0 p-2 pr-1.5">{stage}</div>
+          <div className="shrink-0 overflow-y-auto custom-scrollbar border-l border-[#e6dfd5] bg-[#faf8f4] p-2" style={{ width: 372 }} data-lift-guide>{guide}</div>
+        </div>
+      ) : (
+        <>
+          <div className="sticky top-[42px] z-20 p-1.5 bg-[#f8f6f2]" style={{ height: 348, boxShadow: '0 6px 10px -8px rgba(40,30,20,0.18)' }}>{stage}</div>
+          <div className="p-1.5" data-lift-guide>{guide}</div>
+        </>
+      )}
+    </div>
+  );
+}
 /** RAY LİSTESİ + yeni ray (tip seçimi) · düzenleyici. */
 function DrawerRailsPanel({ draft, setDraft }: { draft: DrawerRail | null; setDraft: (r: DrawerRail | null) => void }) {
   const { drawerRails, accessoryLayers, drawerUnits } = useStoreFields('drawerRails', 'accessoryLayers', 'drawerUnits');
@@ -6132,7 +6358,7 @@ export function AccessoriesPanel() {
     if (accessoryCategory === 'rails') return <DrawerRailsPanel draft={railDraft} setDraft={setRailDraft} />;
     if (accessoryCategory === 'hinges') return <HingesPanel />;
     if (accessoryCategory === 'hingeSets') return <HingeSetsPanel />;
-    if (accessoryCategory === 'lifts') return <LiftsPanel />;
+    if (accessoryCategory === 'lifts') return <LiftsPanel Editor={LiftEditor} />;
     if (accessoryCategory === 'connectors') return <ConnectorsPanel draft={connDraft} setDraft={setConnDraft} keepModels={legKeep} />;
     if (accessoryCategory === 'layouts') return <ConnectorLayoutsPanel draft={layoutDraft} setDraft={setLayout} />;
     if (accessoryCategory === 'panelTypes') return <PanelRulesPanel onEditLayout={l => { setLayoutDraft(editableLayoutSet(l)); setCategory('layouts'); setLayoutFrom('panelTypes'); }} />;
