@@ -986,7 +986,7 @@ const WallMesh: React.FC<WallProps> = React.memo(({ id, poly, pk, h, look, top }
   );
 }, (a, b) => a.pk === b.pk && a.h === b.h && a.look === b.look && a.top === b.top && a.id === b.id);
 /** Zemin: kendi AO haritalı malzeme kopyası (duvar diplerinde yumuşak gölgelenme). */
-const FloorMesh: React.FC<{ poly: P2[]; walls: P2[][] }> = React.memo(({ poly, walls }) => {
+const FloorMesh: React.FC<{ poly: P2[]; walls: P2[][] }> = React.memo(({ poly, walls = [] }) => {
   const k = keyOf(poly), wk = walls.map(keyOf).join('|');
   const geo = useMemo(() => new THREE.ShapeGeometry(shapeOf(poly)), [k]);   // eslint-disable-line react-hooks/exhaustive-deps
   const mat = useMemo(() => {
@@ -997,7 +997,11 @@ const FloorMesh: React.FC<{ poly: P2[]; walls: P2[][] }> = React.memo(({ poly, w
   useEffect(() => () => geo.dispose(), [geo]);
   useEffect(() => () => { mat.aoMap?.dispose(); mat.dispose(); }, [mat]);
   return <mesh geometry={geo} material={mat} rotation-x={-Math.PI / 2} receiveShadow userData={{ spaceFloor: true }} />;
-}, (a, b) => keyOf(a.poly) === keyOf(b.poly) && a.walls.length === b.walls.length && a.walls.every((w, i) => keyOf(w) === keyOf(b.walls[i])));
+}, (a, b) => {
+  // Eski sürümden kalan (walls'suz) props ile karşılaştırılırsa da çökmesin.
+  const wa = a.walls ?? [], wb = b.walls ?? [];
+  return keyOf(a.poly ?? []) === keyOf(b.poly ?? []) && wa.length === wb.length && wa.every((w, i) => keyOf(w) === keyOf(wb[i]));
+});
 
 /** Ölçü etiketi: tıklanınca yazılır (onCommit varsa), Enter onaylar, Esc vazgeçer. Html ayrı bir React kökünde çizilir → kontrollü
  *  input orada tuş kaçırır; giriş kontrolsüzdür, değer onayda okunur. */

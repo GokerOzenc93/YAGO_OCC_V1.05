@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import { useShallow } from 'zustand/react/shallow';
 import * as THREE from 'three';
-import { type AxisDir, type Vec3, type LegRule } from './components/Geometry';
+import { type AxisDir, type Vec3, type LegRule, type LegFifth } from './components/Geometry';
 import type { PlinthSet, PlinthPick } from './components/PlinthService';
 import type { PtBind, Shape2 } from './components/Draft';
 
@@ -353,6 +353,8 @@ export interface BackGroup {
   drawerBottom?: boolean;
   /** Seçildiği ARKA yüzün köşe kutusu (gövde-yerel; L gövdede çentikli yüz kutudan dar): gövde kenarı sınırları bu kutuyu okur. */
   faceBox?: CavityBox;
+  /** ASKI APARATI (HangerService): bu arkalığın köşelerine — yan panel ile arkalık arasına — yerleşen askı aparatları. Yoksa dolap asılmaz. */
+  hanger?: BackHangerSpec;
 }
 
 /** Raf/dikme boşluğu: değer (mm) + kilit (küp boyutlanınca sabit kalır). */
@@ -474,6 +476,7 @@ export type CornerKey = 'tl' | 'tr' | 'bl' | 'br';
 /** GÖVDE AYAKLARI (gövde `parameters.legs`): silindir ayak; yükseklik alt panelin alt yüzünden canlı okunur (`bottomVfId`), bulunamazsa `height`. */
 export interface BodyLegs {
   count: 4 | 5 | 6; diameter: number; side: number; front: number; rear: number; height: number; bottomVfId?: string;
+  /** 5 ayakta 5. ayak: 'centre' (varsayılan) ya da 'front' = ön kenarın ortası */ fifth?: LegFifth;
 }
 export interface QuickBodyConfig {
   base: QuickBodyBase;
@@ -484,6 +487,7 @@ export interface QuickBodyConfig {
   /** Ayaklar: bazalıda isteğe bağlı (count 0 = yok); ayaklı tabanda zorunlu. */
   legs: {
     count: 0 | 4 | 5 | 6; height: number; diameter: number; side: number; front: number; rear: number;
+    /** 5 ayakta 5. ayak: 'centre' (varsayılan) ya da 'front' = ön kenarın ortası */ fifth?: LegFifth;
     /** Ayak seti (Aksesuar sekmesi; seçilmemişse kütüphanedeki ilk set) — model + Ø her zaman setten (PanelGroupService.quickLegsOf). */
     presetId?: string | null; legModelId?: string | null;
     /** Düzen / mesafeler elle girildi: adet / mesafeler buradaki değerler; yoksa setten canlı (eski kayıtta `custom` aynı anlamda). */
@@ -523,7 +527,7 @@ export const panelEdgeOf = (cfg: QuickBodyConfig, key: QuickBodyPanelKey, dir: P
 /* ───────── AKSESUAR KÜTÜPHANESİ (AccessoryService) ───────── */
 export type AccessoryUnit = 'mm' | 'cm' | 'm' | 'in';
 /** 'panelTypes' = Panel rules: kenar bandı + bağlayıcı kuralları tek ekranda (eski ayrı 'edgeBands' ekranı bununla birleşti). */
-export type AccessoryCategory = 'legs' | 'rails' | 'hinges' | 'hingeSets' | 'lifts' | 'layers' | 'connectors' | 'layouts' | 'panelTypes' | 'drawerBoxes';
+export type AccessoryCategory = 'legs' | 'legLayouts' | 'rails' | 'hinges' | 'hingeSets' | 'lifts' | 'hangers' | 'layers' | 'connectors' | 'layouts' | 'panelTypes' | 'drawerBoxes';
 /** Aksesuar katmanı: kütüphane geneli liste; parça `layerId` ile bağlanır, katman rengi parçayı boyar. */
 export interface AccessoryLayer { id: string; name: string; color: string; createdAt: number }
 /** Delik (genel): aksesuar çerçevesinde silindir. `dir` delme yönü, `pos` ağız merkezi, `diameter` / `depth` mm.
@@ -548,13 +552,32 @@ export interface LegModelPart {
   /** Panele giren kısım (mm): parçanın tepesinden bu kadarı temas düzleminin üstünde (pimler); yalnız en üst parçada okunur. */
   embed?: number;
 }
-/** Ayak modeli: 3 yuva (base / stem / top); `holes` ayağın delikleri. `stretch` eski alan, okunmaz. */
-export interface LegModel { id: string; name: string; parts: LegModelPart[]; holes?: HoleSpec[]; stretch?: LegPartRole; createdAt: number }
-/** Ayak seti ("kaset"): model, kurallar, varsayılan yükseklik; count / side / front / rear standart düzen parametreleri. */
+/* ───────── AYAKLAR (Accessories › Legs — çekirdek: AccessoryService › AYAKLAR) ─────────
+   AYAK = donanımın kendisi + PANELE açılan delikler. İki tip:
+     'rep'   = TEMSİLİ ayak (hazır resim: taban · boru · kovan · tabla) — yalnız ölçüler ve delikler girilir;
+     'model' = KENDİ MODELİ (DWG / STL; 3 yuva: Top · Middle · Bottom) — delikler yine panelin üstünde girilir.
+   DİZİLİM (kaç ayak, yandan / önden / arkadan mesafe) ayağa ait DEĞİLDİR: ayrı kütüphane kaydıdır (LegPreset = Accessories › Leg layout);
+   aynı ayak başka dizilimlerle, aynı dizilim başka ayaklarla kullanılır. */
+export type LegKind = 'rep' | 'model';
+export type LegPlate = 'square' | 'round';
+/** PANELDEKİ AYAK DELİĞİ: ayak ekseninden `x` SAĞA, `z` ÖNE (mm; dolabın ön-sol ayağı için girilir) · Ø · derinlik (0 = panel boyunca). */
+export interface LegHole { id: string; x: number; z: number; d: number; depth: number }
+/** Temsili ayağın ölçüleri (mm): tabla (panele dayanan parça; `plate` kare / yuvarlak, yuvarlakta `plateW` = Ø) · kovan · boru · taban. */
+export interface LegRep { plate: LegPlate; plateW: number; plateD: number; plateT: number; collarD: number; collarH: number; tubeD: number; footD: number; footH: number }
+/** Ayak kaydı. `parts` = kendi modelinin yuvaları (temsili ayakta boş). `holes` ESKİ kayıt (delik modelin üstünde) — açılışta `panelHoles`a çevrilir.
+ *  `mirror`: delikler ve model köşeye göre aynalanır (sağdaki ayaklarda x, arkadakilerde z ters) — köşeye bakan tablalı ayaklar için.
+ *  `h` = anma yüksekliği (ayaklı gövde / serbest set bununla gelir), `hMin`–`hMax` = ayar aralığı (bilgi + uyarı). Yıldızlı ayak kendiliğinden gelir. */
+export interface LegModel {
+  id: string; name: string; parts: LegModelPart[]; holes?: HoleSpec[]; stretch?: LegPartRole; createdAt: number;
+  kind?: LegKind; rep?: LegRep; panelHoles?: LegHole[]; mirror?: boolean; h?: number; hMin?: number; hMax?: number;
+  brand?: string; code?: string; note?: string; isDefault?: boolean; updatedAt?: number;
+}
+/** AYAK DİZİLİMİ (Accessories › Leg layout; eski adı "ayak seti"): kaç ayak + kenarlardan mesafeler. `legModelId` / `height` ESKİ alanlar
+ *  (set = model + düzen iken) — okunmaz; ayak ayrıca seçilir. Yıldızlı dizilim kendiliğinden gelir. */
 export interface LegPreset {
   id: string; name: string; legModelId: string | null; count: 4 | 5 | 6; side: number; front: number; rear: number; height: number; createdAt: number;
+  /** 5 ayakta 5. ayak: 'centre' (varsayılan) ya da 'front' = ön kenarın ortası (önden mesafeyle) */ fifth?: LegFifth;
   rules?: LegRule[];
-  /** Ayaklarla GELEN set (yıldız): set seçilmemiş ayak (hızlı gövde, baza seti) bunu alır; işaretli yoksa ilk set. */
   isDefault?: boolean;
 }
 
@@ -1041,6 +1064,34 @@ export interface Lift {
 export interface DoorLiftSpec { off?: boolean; liftId?: string; count?: 1 | 2; side?: 'left' | 'right'; hinge?: LiftHingeMode }
 /** KALKAR PANELİ (kapak kartının sağından açılır): `pick` = üzerinde çalışılan yaprak. */
 export interface LiftFit { shapeId: string; groupId: string; label?: string; pick: string | null }
+/* ───────── ASKI APARATI (HangerService · Accessories › Hangers) ─────────
+   Dolabı duvara asan aparat; YAN PANEL ile ARKALIK arasındaki köşeye yerleşir (solda sol yan panel, sağda sağ yan panel).
+   İKİ TİP — inner = İÇ: gövdesi dolabın içinde, arkalığın ÖNÜNDE durur; kancası arkalıktan geçer (arkalık KERTİLİR) ·
+   outer = DIŞ (gizli): arkalığın ARKASINDA, arkalık ile duvar arasındaki payda durur; içeriden yalnız ayar delikleri görünür (arkalığa DELİK).
+   YAN PANEL DELİKLERİ (`side`): `x` derinlik boyunca — `xRef` 'edge' = yan panelin ARKA kenarından içeri · 'back' = arkalıktan (iç tipte
+   arkalığın ÖN yüzünden öne, dış tipte ARKA yüzünden arkaya; kataloglar böyle verir: arkalık nerede olursa olsun aparat ona yaslanır) ·
+   `y` üst panelin ALTINDAN aşağı.
+   ARKALIK (`cut`): none · notch = KERTİK (köşede; `notchW` yan panelin iç yüzünden, `notchH` üst panelin altından) · holes = DELİK
+   (`backHoles`: `x` yan panelin iç yüzünden, `y` üst panelin altından, `d` çap, `len` > 0 ise o boyda DİK kanal / oval delik).
+   Aparat aşağı kaydırılınca (alt köşe / serbest) delikler, kertik ve model birlikte kayar. */
+export type HangerKind = 'inner' | 'outer';
+export type HangerXRef = 'edge' | 'back';
+export type HangerCut = 'none' | 'notch' | 'holes';
+export interface HangerHole { id: string; x: number; y: number; d: number; depth: number }
+export interface HangerBackHole { id: string; x: number; y: number; d: number; len: number }
+export interface Hanger {
+  id: string; name: string; kind: HangerKind; brand?: string; code?: string; note?: string; layerId?: string | null; createdAt: number; updatedAt?: number;
+  /** VARSAYILAN: dolap asılınca kendiliğinden bu aparat gelir (tek). */ isDefault?: boolean;
+  side: HangerHole[]; xRef: HangerXRef;
+  cut: HangerCut; notchW: number; notchH: number; backHoles: HangerBackHole[];
+  /** DIŞ tipte arkalığın arkasında gereken en az pay (0 = denetim yok): azsa uyarı. */ minGap: number;
+  /** temsili gövde: derinlik boyunca · yükseklik · kalınlık (alt köşede aparat bu yükseklikle alt panele oturur) */ size: [number, number, number];
+}
+/** ARKALIK özelinde askı ayarı: hangi aparat (yoksa varsayılan) · hangi köşeler (üst sol / sağ varsayılan) · üsttekiler ne kadar AŞAĞI (`drop`),
+ *  alttakiler ne kadar YUKARI (`rise`). */
+export interface BackHangerSpec { hangerId?: string; tl?: boolean; tr?: boolean; bl?: boolean; br?: boolean; drop?: number; rise?: number }
+/** ASKI PANELİ (arkalık kartının sağından açılır). */
+export interface HangerFit { shapeId: string; groupId: string; label?: string }
 const RAIL_HOOK_OFF: RailHook = { on: false, d: 6, depth: 10, side: 7, up: 11 };
 const RAIL_TELE_NONE = { teleAt: 'center' as const, teleUp: 40, boxHoleD: 3, boxHoleDepth: 10 };
 export const DRAWER_RAIL_DEFAULTS: Record<DrawerRailType, Omit<DrawerRail, 'id' | 'name' | 'sizes' | 'createdAt' | 'holes' | 'boxHoles'>> = {
@@ -1201,6 +1252,8 @@ export interface AppState {
   plinthPickHeight: number; setPlinthPickHeight: (h: number) => void;
   /** Yerleştirmede kullanılacak ayak seti (LegPreset id; null = yerleşik ayak, varsayılan düzen). */
   plinthPickPresetId: string | null; setPlinthPickPresetId: (id: string | null) => void;
+  /** Yerleştirmede kullanılacak AYAK (LegModel id; null = yıldızlı ayak). */
+  plinthPickLegId: string | null; setPlinthPickLegId: (id: string | null) => void;
   /** Gövde yüz rolleri: "Show face roles" açıkken liste ve sahnede tıklanabilir rol rozetleri (iki yön de store'dan). */
   showFaceRoles: boolean; setShowFaceRoles: (b: boolean) => void;
   faceRoleHover: { shapeId: string; gi: number } | null; setFaceRoleHover: (h: { shapeId: string; gi: number } | null) => void;
@@ -1243,6 +1296,9 @@ export interface AppState {
   /* KALKAR KAPAK MEKANİZMALARI: kütüphane (IndexedDB `settings`) · kapak kartının yanındaki panel. */
   lifts: Lift[]; setLifts: (list: Lift[]) => void;
   liftFit: LiftFit | null; setLiftFit: (f: LiftFit | null) => void;
+  /* ASKI APARATLARI: kütüphane (IndexedDB `settings`) · arkalık kartının yanındaki panel. */
+  hangers: Hanger[]; setHangers: (list: Hanger[]) => void;
+  hangerFit: HangerFit | null; setHangerFit: (f: HangerFit | null) => void;
   /* PANEL TİPLERİ + BAĞLAYICILAR (ConnectorService): kütüphane kaydı (IndexedDB), burada canlı kopya. */
   connectors: Connector[]; upsertConnector: (c: Connector) => void; removeConnector: (id: string) => void; setConnectors: (list: Connector[]) => void;
   connectorLayouts: ConnectorLayoutSet[]; setConnectorLayouts: (list: ConnectorLayoutSet[]) => void;
@@ -1422,7 +1478,7 @@ const pickModesOff = () => ({
   doorPickMode: false, doorPickCandidates: [], doorPickIndex: 0,
   backPickMode: false, backPickCandidates: [], backPickIndex: 0,
   plinthPickMode: false, plinthPickCandidates: [], plinthPickIndex: 0,
-  drawerFit: null, hingeFit: null, liftFit: null,
+  drawerFit: null, hingeFit: null, liftFit: null, hangerFit: null,
 });
 /** Kimliğe göre ekle / değiştir (sıra korunur, yeni öğe sona). */
 const upsertById = <T extends { id: string }>(list: T[], item: T): T[] =>
@@ -1479,6 +1535,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       drawerFit: state.drawerFit?.shapeId === id ? null : state.drawerFit,
       hingeFit: state.hingeFit?.shapeId === id ? null : state.hingeFit,
       liftFit: state.liftFit?.shapeId === id ? null : state.liftFit,
+      hangerFit: state.hangerFit?.shapeId === id ? null : state.hangerFit,
       shapes: state.shapes.filter(s => !all.has(s.id)),
       // Gövdeyle birlikte raf/dikme, kapak ve arkalık grupları da gider (üye VF'leri gövdeye bağlıdır).
       panelGroups: state.panelGroups.filter(g => g.shapeId !== id),
@@ -1628,6 +1685,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   setPlinthPick: (c, i) => set({ plinthPickCandidates: c, plinthPickIndex: i }),
   plinthPickHeight: 100, setPlinthPickHeight: (h) => set({ plinthPickHeight: Math.max(1, h), plinthPickCandidates: [], plinthPickIndex: 0 }),
   plinthPickPresetId: null, setPlinthPickPresetId: (id) => set({ plinthPickPresetId: id }),
+  plinthPickLegId: null, setPlinthPickLegId: (id) => set({ plinthPickLegId: id }),
   showFaceRoles: false, setShowFaceRoles: (b) => set({ showFaceRoles: b, ...(b ? {} : { faceRoleHover: null }) }),
   faceRoleHover: null, setFaceRoleHover: (h) => set({ faceRoleHover: h }),
 
@@ -1668,6 +1726,9 @@ export const useAppStore = create<AppState>((set, get) => ({
   lifts: [], setLifts: (list) => set({ lifts: list }),
   liftFit: null,
   setLiftFit: (f) => set((s) => ({ ...(f && !s.liftFit ? { ...pickModesOff(), ...NO_GROUP_SEL, selectedDoorGroupId: f.groupId } : {}), liftFit: f })),
+  hangers: [], setHangers: (list) => set({ hangers: list }),
+  hangerFit: null,
+  setHangerFit: (f) => set((s) => ({ ...(f && !s.hangerFit ? { ...pickModesOff(), ...NO_GROUP_SEL, selectedBackGroupId: f.groupId } : {}), hangerFit: f })),
   setDrawerStage: (r) => set((s) => {
     const o = s.drawerStage;
     return (!r && !o) || (r && o && r.x === o.x && r.y === o.y && r.w === o.w && r.h === o.h && r.gx === o.gx && r.gy === o.gy && r.gw === o.gw && r.gh === o.gh) ? s : { drawerStage: r };
