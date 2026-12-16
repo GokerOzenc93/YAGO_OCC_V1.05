@@ -124,7 +124,14 @@ export const hangerUseCount = (id: string, groups = useAppStore.getState().backG
      Libra H1 290.41.900 (vidalı; arkalıkta iki Ø30 yandan 18.5, üstten 40 ve 64.5 — ya da 12 × 42.5 oval); iç tipler: çelik 290.02.700/701
      (vidalar arkalıktan 11 ve 43, üstten 39; kertik 24 × 28), plastik vidalı 290.00.740 (15 / 47, üstten 32; kertik yüksekliği 40),
      plastik Ø10 pimli 290.18.450/451 (14 / 46, üstten 24; kertik yüksekliği 25), plastik vidalı 290.00.400/401 (28 / 52, üstten 28; kertik 35).
-   Samet ve Grass: üreticinin askı aparatı föyü bulunamadı — kayıt eklenmedi (uydurma ölçü girilmez). */
+   Samet — Teknik Bilgi Kataloğu s. 531, Daset: iki delik arkalığın ön yüzünden 21 ve 53 (32 arayla), üst panelin 30 altı; arkalık köşesi
+     19 × 35.5 boşaltılır; arkalık arka kenardan 15–30 içeride (Knape & Vogt'un Daset föyünde aynı ölçüler).
+   Mesan — ürün föyleri (Ara 2025): HANGSET — iki delik arkalıktan 20 ve 52, üst panelin 34 altı (arka delik arka kenardan 38–45);
+     HANGSET XL — dört Ø10 × 11 delik, 32 × 64 kare, arka sıra arka kenardan 38–45; Gizli Dolap Askı Elemanı Set 105-02-31 — üç Ø10 pim
+     üst panelin 66 / 98 / 130 altında, arkalık arka kenardan en az 16 içeride, arkalıkta 20 × 62 oval (yandan 19, üstten 13);
+     Creox ve Yeni Dolap Askı Elemanı — föyde yalnız gövde çizimi var: delikler gövdenin arka ucundan ve üstünden ölçülü (gövde üst panele
+     ve arkalığa dayalı varsayıldı). Force, 105-02-13, Derin (pimli), 105-02-04 / 06 eklenmedi: dolaptaki delik yeri föyde yok.
+   Grass: üreticinin askı aparatı föyü bulunamadı — kayıt eklenmedi (uydurma ölçü girilmez). */
 interface CatHanger { key: string; brand: string; model: string; code?: string; kind: HangerKind; trust: 0 | 1 | 2; n: Partial<HangerNums>; seen: string; guess?: string }
 const pilot = (xs: number[], y: number): HangerHole[] => xs.map(x => sh(x, y, 3, 10));
 const dowels = (xs: number[], ys: number[], depth: number): HangerHole[] => ys.flatMap(y => xs.map(x => sh(x, y, 10, depth)));
@@ -160,6 +167,29 @@ const HANGER_CATALOG: CatHanger[] = [
   { key: 'hafele-libra-h1', brand: 'Häfele', model: 'Libra H1 · screw mounting', code: '290.41.900', kind: 'outer', trust: 1, n: { side: [], backHoles: [bh(18.5, 40, 30), bh(18.5, 64.5, 30)], minGap: 16, size: [15, 100, 36] },
     seen: 'screwed to the cabinet side with Ø3.5 × 20 screws; in the rear panel two overlapping holes Ø30, 18.5 mm from the cabinet side, 40 and 64.5 mm below the top panel — or instead an oval hole 12 mm wide from 31 to 73.5 mm below the top; service gap 16–21 mm; hanger 36 × 100 × 15 mm; 150 kg per pair',
     guess: 'the positions of the fixing screws are not on the sheet — no side holes are drilled; add pilot holes if you want them' },
+  // ── SAMET ──
+  { key: 'samet-daset', brand: 'Samet', model: 'Daset', code: '1990441 / 1990442', kind: 'inner', trust: 1, n: { side: pilot([21, 53], 30), notchW: 19, notchH: 35.5, size: [65, 35, 19] },
+    seen: 'Samet technical catalogue p. 531: two fixing holes 21 and 53 mm in front of the back panel (32 apart), 30 mm below the top panel; the back panel is cut away 19 mm from the cabinet side and 35.5 mm down from the top panel; back panel 15–30 mm in from the rear edge; 80 kg per pair (the Knape & Vogt Daset sheet shows the same measures)',
+    guess: 'the screw diameter is not on the sheet — Ø3 × 10 pilot holes; housing size (65 × 35 × 19) is only for the picture' },
+  // ── MESAN ──
+  { key: 'mesan-hangset-dowel', brand: 'Mesan', model: 'HANGSET · dowels', code: '105-02-54 / 105-02-55', kind: 'inner', trust: 1, n: { side: dowels([20, 52], [34], 11), notchW: 25, notchH: 45, size: [62, 40, 24] },
+    seen: 'Mesan HANGSET sheet: two holes 20 and 52 mm in front of the back panel (32 apart), 34 mm below the top panel; rear hole 38–45 mm from the rear edge with wall bracket 105-03-28, 30–38 mm with rail 105-03-08 (back panel 18–25 mm in); hook 15 × 18 mm; 150 kg per pair',
+    guess: 'the hole size is not on the HANGSET sheet — Ø10 × 11 is taken from the HANGSET XL sheet (same dowels); the back-panel cut-out is not dimensioned — 25 × 45 mm is taken, check it on a sample' },
+  { key: 'mesan-hangset-screw', brand: 'Mesan', model: 'HANGSET · screws', code: '105-02-51 / 105-02-52', kind: 'inner', trust: 1, n: { side: pilot([20, 52], 34), notchW: 25, notchH: 45, size: [62, 40, 24] },
+    seen: 'Mesan HANGSET sheet: two chipboard screws 20 and 52 mm in front of the back panel (32 apart), 34 mm below the top panel; rear hole 38–45 mm from the rear edge with wall bracket 105-03-28, 30–38 mm with rail 105-03-08; 150 kg per pair',
+    guess: 'the screw diameter is not on the sheet — Ø3 × 10 pilot holes; the back-panel cut-out is not dimensioned — 25 × 45 mm is taken, check it on a sample' },
+  { key: 'mesan-hangset-xl', brand: 'Mesan', model: 'HANGSET XL · dowels', code: '105-02-56 / 105-02-57', kind: 'inner', trust: 1, n: { side: dowels([38, 70], [34, 98], 11), xRef: 'edge', notchW: 25, notchH: 45, size: [70, 120, 24] },
+    seen: 'Mesan HANGSET XL sheet: four holes Ø10 × 11 mm in a 32 × 64 mm square; the rear row 38–45 mm from the rear edge of the cabinet side with wall bracket 105-03-28 (30–38 mm with rail 105-03-08) — the smallest value, 38, is used',
+    guess: 'the height of the top row is not on the sheet — 34 mm below the top panel is taken from the HANGSET sheet; the back-panel cut-out is not dimensioned — 25 × 45 mm is taken, check it on a sample' },
+  { key: 'mesan-creox', brand: 'Mesan', model: 'Creox · dowels', code: '105-02-34', kind: 'inner', trust: 1, n: { side: dowels([15, 47], [25], 11), notchW: 26, notchH: 40, size: [62, 35, 24.5] },
+    seen: 'Mesan Creox sheet (drawing of the hanger only): housing 62 × 35 × 24.5 mm, two Ø10 × 10 plastic dowels 15 and 47 mm from the rear end of the housing (32 apart), 25 mm below its top; hook 13.5 mm high, 15–30 mm behind the housing; 150 kg per pair',
+    guess: 'the sheet has no cabinet drilling plan — the housing is taken to sit against the top panel and the back panel, so the holes are 15 / 47 mm in front of the back panel and 25 mm below the top panel; hole depth 11 and the back-panel cut-out (26 × 40) are taken' },
+  { key: 'mesan-yeni', brand: 'Mesan', model: 'Yeni Dolap Askı Elemanı · screws', code: '105-02-18 / 105-02-19', kind: 'inner', trust: 1, n: { side: [sh(24, 32, 3, 10), sh(56, 32, 3, 10)], notchW: 27, notchH: 42, size: [60, 40, 25] },
+    seen: 'Mesan sheet (drawing of the hanger only): housing 60 × 40 × 25 mm, two Ø4.5 screw holes 24 and 56 mm from the rear end of the housing (32 apart), 32 mm below its top; hook 35 mm behind the housing; 150 kg per pair',
+    guess: 'the sheet has no cabinet drilling plan — the housing is taken to sit against the top panel and the back panel, so the screws are 24 / 56 mm in front of the back panel and 32 mm below the top panel (Ø3 × 10 pilot holes); the back-panel cut-out (27 × 42) is taken' },
+  { key: 'mesan-concealed', brand: 'Mesan', model: 'Gizli Dolap Askı Elemanı · 3 dowels', code: '105-02-31', kind: 'outer', trust: 1, n: { side: dowels([3], [66, 98, 130], 11), backHoles: [bh(29, 44, 20, 62)], minGap: 16, size: [11, 146, 55] },
+    seen: 'Mesan concealed hanger set sheet: three Ø10 dowels in the cabinet side, 66, 98 and 130 mm below the top panel (32 apart); back panel at least 16 mm in from the rear edge; in the back panel an oval hole 20 mm wide and 62 mm long, 19 mm from the cabinet side and 13 mm below the top panel (for the adjusting screws); hanger 55 × 146 × 11 mm; 100 kg each; fit in the upper third of the cabinet when there is no top panel',
+    guess: 'the distance of the dowels behind the back panel is not dimensioned — 3 mm is measured off the drawing; hole depth 11 (dowels stand 10 out) is taken — check both on a sample before drilling' },
 ];
 const hangerCatId = (key: string) => `hanger-cat-${key}`;
 const TRUST_NOTE = ['Representative — enter the hole positions from the maker\'s template before drilling', 'From the maker\'s drawing; one value is not on the sheet and was taken — see below', 'Checked: every value is read from the maker\'s drawing'];
