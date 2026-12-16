@@ -3932,11 +3932,13 @@ function useScrollIntoView(rows: React.MutableRefObject<Map<number | string, HTM
   }, [key]);
 }
 
-export function AssemblyPanel({ drawerStep: DrawerStep, hingeStep: HingeStep, bayStage }: {
+export function AssemblyPanel({ drawerStep: DrawerStep, hingeStep: HingeStep, hangerStep: HangerStep, bayStage }: {
   /** Kapak kartının çekmece adımı (Accessories.DrawerDoorStep): şemayı sarar, kartın sağında çekmece panelini açar. Döngüsel içe aktarma olmasın diye dışarıdan verilir. */
   drawerStep?: React.ComponentType<{ group: DoorGroup; label?: string; children: React.ReactNode }>;
   /** Kapak kartının menteşe adımı (Hinges.HingeDoorStep): şemanın üstüne menteşe şeridini koyar, kartın sağında menteşe panelini açar. */
   hingeStep?: React.ComponentType<{ group: DoorGroup; label?: string; children: React.ReactNode }>;
+  /** Arkalık kartının askı adımı (Hinges.HangerBackStep): kartın başına "Hang" şeridini koyar, kartın sağında askı panelini açar. */
+  hangerStep?: React.ComponentType<{ group: BackGroup; label?: string }>;
   /** İç çekmece sihirbazının 3B sahnesi (Accessories.BayStage). */
   bayStage?: BayStageComponent;
 } = {}) {
@@ -3967,6 +3969,12 @@ export function AssemblyPanel({ drawerStep: DrawerStep, hingeStep: HingeStep, ba
     if (hingeFit && (selectedShapeId !== hingeFit.shapeId || !doorGroups.some(g => g.id === hingeFit.groupId) || (selectedDoorGroupId && selectedDoorGroupId !== hingeFit.groupId)))
       useAppStore.getState().setHingeFit(null);
   }, [hingeFit, selectedDoorGroupId, selectedShapeId, doorGroups]);
+  // Askı paneli arkalık kartının yanında açılır ("Hang" şeridi): gövde / kart değişince kapanır.
+  const { hangerFit } = useStoreFields('hangerFit');
+  useEffect(() => {
+    if (hangerFit && (selectedShapeId !== hangerFit.shapeId || !backGroups.some(g => g.id === hangerFit.groupId) || (selectedBackGroupId && selectedBackGroupId !== hangerFit.groupId)))
+      useAppStore.getState().setHangerFit(null);
+  }, [hangerFit, selectedBackGroupId, selectedShapeId, backGroups]);
   // Roller (ad = rol, satırdaki rol listesi) kütüphaneden okunur: rol kopyası eklenince / adı değişince / yüzey varsayılanı değişince liste yenilensin.
   useStoreFields('panelTypeConfig');
   // Eylemler sabittir (store kurulurken tanımlanır) → abonelik gerekmez.
@@ -4951,6 +4959,7 @@ export function AssemblyPanel({ drawerStep: DrawerStep, hingeStep: HingeStep, ba
           );
           const pas = { accent: !!clearVf, passive: !isGrooved };
           return <>
+            {HangerStep && !g.drawerBottom && <HangerStep group={g} label={label} />}
             {/* Montaj satırı (kapak kartıyla aynı dil): Mount = Nailed | Grooved + hangi parçalara uygulandığı. */}
             <CmdGroup title="Mount & groove" desc={`mount applies to the pieces selected in the drawing — none selected = all · ${isGrooved ? 'hover a value to see it on the section' : 'nailed back — no groove'} · columns / rows split the back`}>
             <div className="grid grid-cols-3 gap-x-1 mb-0.5" style={QB_CELL_ROW}>

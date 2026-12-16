@@ -44,6 +44,7 @@ import {
   toggleDrawerTool, type DrawerFrontInfo, type DrawerSolve, drawerFrontKey, fitFrontsOf, drawerUnitHost, railProfileNow, solveDrawerFit, solveDrawerUnit, RAIL_SHEET,
   unitStandInDoorVfs, drawerDisplay, useDrawerFreeze,
 } from './DrawerService';
+import { HANGER_MAT, bodyHangers, hangerModel } from './HangerService';
 import { type HingeTone, bodyHinges, bodyLifts, hingeCtxOf, hingeMatrix, hingeMesh, liftInputOf, liftMesh, liftModel, liftModelFrame, liftModelsVersion, onLiftModels } from './HingeService';
 import { ErrorBoundary, MONO_FONT, UI_FONT } from './Ui';
 import { DimLayer, DraftLayer } from './DraftView';
@@ -1993,6 +1994,7 @@ export const ShapeWithTransform: React.FC<{ shape: any; isSelected: boolean; orb
         {!draftIso && !draftPreview && !isRefIsoBody && <DrawerUnitRails shape={shape} />}
         {!draftIso && !draftPreview && !isRefIsoBody && <DoorHinges shape={shape} />}
         {!draftIso && !draftPreview && !isRefIsoBody && <DoorLifts shape={shape} />}
+        {!draftIso && !draftPreview && !isRefIsoBody && <BackHangers shape={shape} />}
         {S.faceExtrudeMode && S.faceExtrudeCavityGroupId && !isRefIsoBody && <CavityEditOverlay shape={shape} />}
         {S.faceExtrudeMode && S.faceExtrudePlinthId && <PlinthEditOverlay shape={shape} />}
         {!draftIso && !draftPreview && !isRefIsoBody && <VirtualFaceOverlay shape={shape} />}
@@ -5179,6 +5181,29 @@ export const DoorLifts: React.FC<{ shape: { id: string } }> = ({ shape }) => {
     </>
   );
 };
+/** ASKI APARATLARI (gövdenin grubunda, gövde-yerel): asılı her arkalığın köşelerindeki TEMSİLİ aparat — Goker'in örnek DWG modelleri
+ *  (HangerService.hangerModel: iç · dış), çözümün verdiği çerçevede; sağ uçta aynalı. Askı paneli açıkken o arkalığınkiler panellerin üstünde
+ *  turuncu çizilir (dış tip arkalığın arkasında kaldığı için içeriden böyle görünür). */
+export const BackHangers: React.FC<{ shape: { id: string } }> = ({ shape }) => {
+  const { backGroups, hangers, hangerFit, accessoryLayers } = useStoreFields('backGroups', 'hangers', 'hangerFit', 'accessoryLayers');
+  useStoreFields('shapes');   // çözüm buna bağlı
+  if (!hangers.length || !backGroups.some(g => g.shapeId === shape.id && g.hanger)) return null;
+  return (
+    <>
+      {bodyHangers(shape.id).flatMap(b => {
+        if (!b.on || b.error || !b.hanger) return [];
+        const on = hangerFit?.groupId === b.groupId, layer = accessoryLayers.find(l => l.id === b.hanger!.layerId)?.color, parts = hangerModel(b.hanger.kind);
+        return b.spots.filter(sp => sp.ok && sp.frame).map(sp => (
+          <group key={`${b.groupId}:${sp.key}`} matrix={new THREE.Matrix4().fromArray(sp.frame!)} matrixAutoUpdate={false}>
+            {parts.map((m, i) => <mesh key={m.tone} geometry={m.geo} raycast={noRaycast} castShadow={!on} renderOrder={on ? XRAY_EDGE.order + 2 : 0}>
+              {on ? <meshStandardMaterial color={m.tone === 'shell' ? '#fdba74' : '#f59e0b'} roughness={0.45} metalness={0} side={THREE.DoubleSide} transparent opacity={0.92} depthTest={false} depthWrite={false} />
+                : <MetalMat kind={HANGER_MAT[m.tone].kind} color={i === 0 && layer ? layer : HANGER_MAT[m.tone].color} side={THREE.DoubleSide} />}</mesh>)}
+          </group>
+        ));
+      })}
+    </>
+  );
+};
 /** Akışta seçili çekmece kapağının sahnedeki işareti: turuncu saydam kutu + kenar çizgileri (tıklanmaz; seçim kapak kartının önizlemesinde). */
 function DrawerFrontMark({ front }: { front: DrawerFrontInfo }) {
   const b = front.box, g = 1.2;
@@ -5386,6 +5411,7 @@ const Scene: React.FC = () => {
         if (st.drawerFit) { e.preventDefault(); st.setDrawerFit(null); return; }
         if (st.hingeFit) { e.preventDefault(); st.setHingeFit(null); return; }
         if (st.liftFit) { e.preventDefault(); st.setLiftFit(null); return; }
+        if (st.hangerFit) { e.preventDefault(); st.setHangerFit(null); return; }
         if (st.volumePickMode) { e.preventDefault(); st.setVolumePickMode(null); return; }
         if (st.doorPickMode) { e.preventDefault(); st.setDoorPickMode(false); return; }
         if (st.backPickMode) { e.preventDefault(); st.setBackPickMode(false); return; }

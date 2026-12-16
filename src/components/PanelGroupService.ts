@@ -3625,6 +3625,8 @@ async function applyQuickBodyInner(shapeId: string, cfg: QuickBodyConfig): Promi
     const r = railsOf(c, f);
     return `${r.panel ? 'P' : '-'}:${r.rear.kind}:${r.rear.join ?? 'panel'}:${c.back.enabled && c.back.placement === 'inner' ? r.backRel : 'groove'}:${r.rear.setback}`;
   }).join('|');
+  // Silinip yeniden kurulan arkalık askı ayarını (aparat + köşeler + kaydırma) kaybetmesin: sırayla yeni arkalığa taşınır.
+  const carryHanger = live.map(g => g.hanger);
   if (live.length && backKeyOf(prevCfg) !== backKeyOf(cfg)) { for (const g of live) deleteBackGroupWithMembers(g.id); live = []; }
   if (!b.enabled) {
     for (const g of live) deleteBackGroupWithMembers(g.id);
@@ -3667,6 +3669,7 @@ async function applyQuickBodyInner(shapeId: string, cfg: QuickBodyConfig): Promi
         grooveClear: { front: Math.max(0, b.clear.front), back: Math.max(0, b.clear.back), depth: Math.max(0, b.clear.depth) }, quickBody: true,
         ...depthInit(refVfFor(tg.axis, tg.side, tg.box), pick.depth),
       });
+      if (g && carryHanger[i]) useAppStore.getState().updateBackGroup(g.id, { hanger: carryHanger[i] });
       backCreated = backCreated || !!g;
     });
     useAppStore.getState().setSelectedBackGroupId(null);

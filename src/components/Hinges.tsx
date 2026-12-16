@@ -17,7 +17,7 @@ import { Canvas } from '@react-three/fiber';
 import { OrbitControls } from '@react-three/drei';
 import { AlertTriangle, ArrowLeft, BookOpen, Check, ChevronRight, Copy, Lock, Minus, MoveHorizontal, MoveVertical, Pencil, Pin, Plus, RotateCcw, Star, Trash2, Unlock, X } from 'lucide-react';
 import {
-  type DoorGroup, type GapSpec, type Hinge, type HingeFit, type HingeHoles, type HingeKind, type HingeLayoutMode, type HingePlate, type HingeRange, type HingeSet, type Lift, type LiftFit,
+  type BackGroup, type DoorGroup, type GapSpec, type Hanger, type HangerBackHole, type HangerCut, type HangerFit, type HangerKind, type HangerXRef, type Hinge, type HingeFit, type HingeHoles, type HingeKind, type HingeLayoutMode, type HingePlate, type HingeRange, type HingeSet, type Lift, type LiftFit,
   type LiftHingeMode, type LiftHole, type LiftKind, useAppStore, useStoreFields,
 } from '../store';
 import { Icon, UI_FONT, useEscapeOwner, EditorBar, NavLevel } from './Ui';
@@ -38,6 +38,10 @@ import {
   LIFT_BRANDS, LIFT_HINGE_LABEL, LIFT_HOLE_MAX, liftSided, LIFT_KINDS, LIFT_KIND_LABEL, LIFT_KIND_SUB, type LiftDoor, defaultLiftFor, deleteLift, duplicateLift, groupLifts, liftDoorType, liftSummary, liftTotals, liftTrust, LIFT_TRUST_TITLE,
   liftUseCount, liftWithKind, newLift, openLiftPanel, resetDoorLift, saveLift, setDefaultLift, setDoorLiftCount, setDoorLiftHinge, setDoorLiftModel, setDoorLiftOff, setDoorLiftSide,
 } from './HingeService';
+import {
+  HANGER_BRANDS, HANGER_HOLE_MAX, HANGER_KINDS, HANGER_KIND_LABEL, HANGER_KIND_SUB, HANGER_SPOTS, HANGER_SPOT_LABEL, HANGER_TRUST_TITLE, type BackHangers, defaultHanger, deleteHanger, duplicateHanger,
+  groupHangers, hangerSpotOn, hangerSummary, hangerTotals, hangerTrust, hangerUseCount, hangerWithKind, newHanger, openHangerPanel, saveHanger, setBackHanger, setBackHangerSpot, setDefaultHanger,
+} from './HangerService';
 
 type P2 = [number, number];
 const ICON_BTN = 'shrink-0 w-[24px] h-[24px] flex items-center justify-center rounded-[6px] text-stone-400 hover:text-stone-900 hover:bg-[#ece7e0] transition-colors';
@@ -1497,6 +1501,365 @@ function LiftDoorBar({ group, label }: { group: DoorGroup; label?: string }) {
         </button>
       </div>
       {shown && createPortal(<LiftPanel fit={shown} open={!!fit} />, document.body)}
+    </>
+  );
+}
+
+// ═════════════════════════════════════════ 5. ASKI APARATLARI ═════════════════════════════════════════
+/* Çekirdek: HangerService. İKİ YER:
+   a) Accessories › Hangers — APARATIN KENDİSİ: tip (iç · dış / gizli) + YAN PANEL delikleri (arkalıktan ya da arka kenardan · üstten · Ø · derinlik) +
+      ARKALIK (yok · kertik: en × yükseklik · delikler: yandan · üstten · Ø · oval boyu). Yıldızlı aparat dolap asılınca kendiliğinden gelir.
+      Düzenleyici 3B sahnelidir (Accessories.HangerEditor); adımların ayarları burada (`HangerStepBody`).
+   b) Arkalık kartı — "Hang" şeridi + kartın SAĞINDAN açılan panel: aparat, hangi köşeler (üst sol / sağ varsayılan; alt köşeler isteğe bağlı),
+      üsttekiler ne kadar aşağı, alttakiler ne kadar yukarı — önden bakış resminde köşeye tıklanır. */
+/** TİP RESMİ: dolabın arka köşesine ÜSTTEN bakış — duvar üstte (taralı), yan panel solda, arkalık yatay ince şerit; aparat turuncu. */
+function HangerArt({ kind, className = 'w-full h-full' }: { kind: HangerKind; className?: string }) {
+  const sw = 1.1, wood = { fill: HC.host, stroke: HC.line, strokeWidth: sw, strokeLinejoin: 'round' as const }, inner = kind === 'inner';
+  return (
+    <svg viewBox="0 0 96 72" className={className} preserveAspectRatio="xMidYMid meet" aria-hidden>
+      <rect x={6} y={5} width={84} height={8} fill="#e7e2da" /><path d="M6 13h84" stroke={HC.line} strokeWidth={sw} />
+      {[10, 22, 34, 46, 58, 70, 82].map(x => <path key={x} d={`M${x} 13l6-8`} stroke={HC.mute} strokeWidth={0.8} />)}
+      <rect x={24} y={30} width={66} height={36} fill="#fbf7ef" />
+      <rect x={14} y={13} width={10} height={53} {...wood} />
+      {inner ? <><rect x={42} y={26} width={48} height={4} {...wood} /><rect x={20} y={26} width={5} height={4} {...wood} /></> : <rect x={20} y={26} width={70} height={4} {...wood} />}
+      {inner ? <>
+        <rect x={25} y={30} width={15} height={30} rx={2} fill="#fff" stroke="#c2410c" strokeWidth={1.4} />
+        <path d="M32.5 44V17.5h8v4" fill="none" stroke={HC.soft} strokeWidth={3} strokeLinecap="round" strokeLinejoin="round" />
+        <circle cx={32.5} cy={38} r={1.6} fill={HC.hole} /><circle cx={32.5} cy={52} r={1.6} fill={HC.hole} />
+      </> : <>
+        <rect x={24.5} y={15.5} width={24} height={9} rx={1.5} fill={HC.soft} stroke="#c2410c" strokeWidth={1} />
+        <path d="M17 20h8" stroke={HC.dark} strokeWidth={3.4} strokeLinecap="round" />
+        <path d="M36.5 26v4" stroke="#fbf7ef" strokeWidth={5} /><path d="M36.5 38v-9M33 33l3.5-4 3.5 4" fill="none" stroke={HC.ink} strokeWidth={1.2} strokeLinecap="round" strokeLinejoin="round" />
+      </>}
+    </svg>
+  );
+}
+function HangerKindCards({ value, onPick }: { value: HangerKind | null; onPick: (k: HangerKind) => void }) {
+  return (
+    <div className="grid grid-cols-2 gap-1.5" data-hanger-kinds>
+      {HANGER_KINDS.map(k => {
+        const on = value === k;
+        return (
+          <button key={k} type="button" data-hanger-kind={k} aria-pressed={on} title={`${HANGER_KIND_LABEL[k]} — ${HANGER_KIND_SUB[k]}`} onClick={e => { stop(e); if (!on) onPick(k); }}
+            className={`relative flex flex-col items-center gap-1 rounded-[10px] p-1.5 transition-[box-shadow,background-color] duration-150 ${on
+              ? 'bg-[#fff7f0] ring-[1.5px] ring-[#ea580c]' : 'bg-white ring-1 ring-[#e3ddd4] hover:ring-[#c4bcb0] hover:shadow-[0_3px_8px_-4px_rgba(40,30,20,0.18)]'}`} style={{ fontFamily: UI_FONT }}>
+            {on && <span className="absolute top-1.5 right-1.5 w-[16px] h-[16px] rounded-full bg-[#ea580c] text-white flex items-center justify-center"><Check size={10} strokeWidth={3} /></span>}
+            <div className="w-full rounded-[7px] bg-[#fbfaf7] ring-1 ring-[#efebe4]" style={{ height: 84 }}><HangerArt kind={k} /></div>
+            <span className={`text-[12px] font-semibold leading-tight ${on ? 'text-[#9a3412]' : 'text-stone-800'}`}>{HANGER_KIND_LABEL[k]}</span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+/* Küçük çizimler (56 × 40). Yan panel: iç yüze bakış — arka kenar SAĞDA (sahnedeki gibi), arkalık dik ince şerit. Arkalık: önden bakış, yan panel solda. */
+const picHX = (ref: HangerXRef, kind: HangerKind) => {
+  const bx = 41, hx = kind === 'inner' ? 22 : 47;
+  return <>
+    <rect x={6} y={6} width={46} height={30} {...PW} /><rect x={bx} y={6} width={3} height={30} fill={HC.host} stroke={HC.line} strokeWidth={0.8} />
+    <circle cx={hx} cy={20} r={3} fill={HC.hole} />
+    {ref === 'back' ? <path d={kind === 'inner' ? `M${bx} 20H${hx + 3}` : `M${bx + 3} 20h1.5`} {...PO} strokeWidth={kind === 'inner' ? 1.6 : 2.4} /> : <path d={`M52 28H${hx}M${hx} 28v-5`} {...PO} />}
+    <path d={ref === 'back' ? `M${bx + 1.5} 3v4` : 'M52 3v4'} stroke={HC.soft} strokeWidth={2.4} strokeLinecap="round" />
+  </>;
+};
+const picCut = (c: HangerCut) => <>
+  <rect x={4} y={4} width={6} height={32} fill={HC.host} stroke={HC.line} strokeWidth={0.8} /><rect x={4} y={4} width={48} height={5} fill={HC.host} stroke={HC.line} strokeWidth={0.8} />
+  <path d={c === 'notch' ? 'M22 9h30v27H10V20h12z' : 'M10 9h42v27H10z'} {...PW} />
+  {c === 'notch' && <path d="M10 20h12V9" {...PO} />}
+  {c === 'holes' && <><circle cx={19} cy={17} r={3.2} fill="#fff" stroke={HC.soft} strokeWidth={1.6} /><circle cx={19} cy={28} r={3.2} fill="#fff" stroke={HC.soft} strokeWidth={1.6} /></>}
+</>;
+const picSlide = (down: boolean) => <>
+  <rect x={6} y={4} width={6} height={32} fill={HC.host} stroke={HC.line} strokeWidth={0.8} /><rect x={12} y={4} width={38} height={32} {...PW} />
+  <rect x={12} y={down ? 15 : 13} width={9} height={12} rx={1.5} fill={HC.soft} stroke="#c2410c" strokeWidth={1} />
+  <path d={down ? 'M32 6v14M28 16l4 4 4-4' : 'M32 34V20M28 24l4-4 4 4'} {...PO} />
+</>;
+export function HangerTrustMark({ hanger, size = 20 }: { hanger: Pick<Hanger, 'id' | 'updatedAt'>; size?: number }) {
+  const t = hangerTrust(hanger); if (t == null) return null;
+  const cls = t === 2 ? 'bg-[#e7f6ec] text-[#15803d] ring-[#b7e2c4]' : t === 1 ? 'bg-[#fff8e6] text-[#b45309] ring-[#f3d9a0]' : 'bg-[#f59e0b] text-white ring-[#d97706]';
+  return <span data-hanger-trust={t} title={HANGER_TRUST_TITLE[t]} className={`shrink-0 rounded-full ring-1 flex items-center justify-center ${cls}`} style={{ width: size, height: size }}>
+    {t === 2 ? <Check size={size * 0.62} strokeWidth={3} /> : <AlertTriangle size={size * 0.6} strokeWidth={2.4} />}</span>;
+}
+/** ARKALIK DELİKLERİ: her satır bir delik — yandan · üstten · Ø · boy (boy > Ø ise dik oval delik); "+" yeni delik ekler (sonuncunun 50 mm altına). */
+function BackHoleRows({ holes, onChange, hint, onHint }: { holes: HangerBackHole[]; onChange: (list: HangerBackHole[]) => void; hint: string | null; onHint: (id: string | null) => void }) {
+  const set = (i: number, p: Partial<HangerBackHole>) => onChange(holes.map((h, k) => (k === i ? { ...h, ...p } : h)));
+  const add = () => { const l = holes[holes.length - 1]; onChange([...holes, { ...(l ? { ...l, y: round1(l.y + 50) } : { x: 19, y: 60, d: 15, len: 0 }), id: `hb-${Date.now().toString(36)}${holes.length}` }]); };
+  const cols = 'grid grid-cols-[18px_repeat(4,minmax(0,1fr))_24px] gap-1 items-center';
+  const num = (v: number, on: (x: number) => void, min: number, title: string) => <div className="yago-cell h-[28px] px-1 flex items-center justify-end" title={title}><QbNum value={v} min={min} w={44} onCommit={on} /></div>;
+  return (
+    <div className="flex flex-col gap-1" data-hanger-holes="back">
+      {holes.length > 0 && <div className={`${cols} px-0.5 text-[9.5px] font-semibold tracking-[0.06em] uppercase text-stone-500`}><span /><span className="truncate text-right pr-1">Side</span><span className="truncate text-right pr-1">Top</span><span className="text-right pr-1">Ø</span><span className="text-right pr-1" title="0 = a round hole · longer than Ø = an upright oval hole of this length">Oval</span><span /></div>}
+      {holes.map((h, i) => (
+        <div key={h.id} className={cols} data-hanger-hole={i + 1} onMouseEnter={() => onHint(h.id)} onMouseLeave={() => onHint(null)} onFocus={() => onHint(h.id)}>
+          <LetterBadge letter={String(i + 1)} on={hint === h.id} />
+          {num(h.x, v => set(i, { x: v }), -100, `Hole ${i + 1}: from the inside of the cabinet side (mm)`)}
+          {num(h.y, v => set(i, { y: v }), -500, `Hole ${i + 1}: below the top panel (mm)`)}
+          {num(h.d, v => set(i, { d: v }), 0.5, 'Diameter — the width of an oval hole (mm)')}
+          {num(h.len, v => set(i, { len: v > h.d ? v : 0 }), 0, 'Oval hole: its full height (mm) — 0 = round')}
+          <button type="button" title="Remove this hole" onClick={e => { stop(e); onChange(holes.filter((_, k) => k !== i)); }} className={DEL_BTN}><Trash2 size={12} strokeWidth={1.9} /></button>
+        </div>
+      ))}
+      {holes.length < HANGER_HOLE_MAX && <button type="button" data-hanger-add onClick={e => { stop(e); add(); }} title="Add a hole in the back panel"
+        className="self-start h-[26px] pl-1.5 pr-2.5 rounded-[7px] flex items-center gap-1 text-[11.5px] font-semibold text-stone-700 bg-white ring-1 ring-[#ddd6cc] hover:ring-[#c4bcb0]"><Plus size={13} strokeWidth={2.2} />Add a hole</button>}
+    </div>
+  );
+}
+/** ADIMIN AYARLARI (Accessories.HangerEditor'ın kılavuz sütununda, 3B sahnenin yanında): her adım tek iş; değerler sahnedeki rozetlerde de yazılır. */
+export type HangerStep = 'type' | 'side' | 'back';
+export function HangerStepBody({ step, draft, setDraft, hint, onHint }: { step: HangerStep; draft: Hanger; setDraft: (h: Hanger) => void; hint: string | null; onHint: (id: string | null) => void }) {
+  const [more, setMore] = useState(false);
+  const set = (p: Partial<Hanger>) => setDraft({ ...draft, ...p }), inner = draft.kind === 'inner';
+  const text = (label: string, v: string | undefined, on: (x: string | undefined) => void) => (
+    <label className="yago-cell h-[28px] pl-2 pr-1 flex items-center gap-1.5"><span className="yago-label shrink-0">{label}</span>
+      <input value={v ?? ''} onChange={e => on(e.target.value || undefined)} onClick={stop} placeholder="—" spellCheck={false} className="yago-field yago-field-text" style={{ flex: 1, minWidth: 0, width: 'auto' }} /></label>
+  );
+  if (step === 'type') return (
+    <div className="flex flex-col gap-1.5">
+      <HangerKindCards value={draft.kind} onPick={k => setDraft(hangerWithKind(draft, k))} />
+      <div className="flex items-center gap-1.5">
+        <button type="button" data-hanger-default aria-pressed={!!draft.isDefault} onClick={e => { stop(e); set({ isDefault: !draft.isDefault }); }} title="Comes by itself when a cabinet is hung"
+          className={`h-[28px] px-2.5 rounded-[8px] flex items-center gap-1.5 text-[11.5px] font-semibold ${draft.isDefault ? 'bg-[#fff7f0] text-[#9a3412] ring-[1.5px] ring-[#ea580c]' : 'bg-white text-stone-600 ring-1 ring-[#ddd6cc] hover:ring-[#c4bcb0]'}`}>
+          <Star size={13} strokeWidth={2} fill={draft.isDefault ? '#ea580c' : 'none'} className={draft.isDefault ? 'text-[#ea580c]' : 'text-stone-400'} />Default</button>
+        <HangerTrustMark hanger={draft} size={22} />
+        <span className="flex-1" />
+        <button type="button" data-hanger-more aria-expanded={more} onClick={e => { stop(e); setMore(v => !v); }} className="h-[28px] px-2 rounded-[8px] flex items-center gap-1 text-[11.5px] font-medium text-stone-500 hover:bg-[#ece7e0]">More<ChevronRight size={12} strokeWidth={2.2} className={more ? 'rotate-90' : ''} /></button>
+      </div>
+      {more && <>
+        <div className="grid grid-cols-2 gap-1">{text('Brand', draft.brand, v => set({ brand: v }))}{text('Code', draft.code, v => set({ code: v }))}</div>
+        <div className="grid grid-cols-2 gap-1">
+          <Cell label="Hanger height" title="How tall the hanger is — a hanger in a bottom corner sits on the bottom panel with this height"><Mm value={draft.size[1]} min={10} max={600} w={40} onCommit={v => set({ size: [draft.size[0], round1(v), draft.size[2]] })} /></Cell>
+          {!inner && <Cell label="Behind back, min" title="The least space the hanger needs behind the back panel — the back card warns when there is less (0 = no check)"><Mm value={draft.minGap} min={0} max={100} w={36} onCommit={v => set({ minGap: round1(v) })} /></Cell>}
+        </div>
+        {draft.note && <div className="flex items-start gap-1.5 rounded-[8px] bg-[#f6f3ee] ring-1 ring-[#ece6dc] px-2 py-1.5 text-[10.5px] leading-[1.35] text-stone-600" data-hanger-note>
+          <BookOpen size={12} strokeWidth={2} className="shrink-0 mt-[1px] text-stone-400" /><span>{draft.note}</span></div>}
+      </>}
+    </div>
+  );
+  if (step === 'side') return (
+    <div className="flex flex-col gap-1.5">
+      <PicPick value={draft.xRef} data="hanger-ref" onPick={v => set({ xRef: v })} options={[
+        { v: 'back', label: 'From back panel', title: inner ? 'Measured forward from the front face of the back panel — the hanger leans on the back panel wherever it sits' : 'Measured back from the rear face of the back panel — the hanger leans on the back panel wherever it sits', art: picHX('back', draft.kind) },
+        { v: 'edge', label: 'From rear edge', title: 'Measured in from the rear edge of the cabinet side', art: picHX('edge', draft.kind) }]} />
+      <HoleRows data="hanger-side" holes={draft.side} onChange={l => set({ side: l.slice(0, HANGER_HOLE_MAX) })} xLabel={draft.xRef === 'back' ? 'Back' : 'Edge'} yLabel="Top" hint={hint} onHint={onHint} seed={inner ? { x: 20, y: 30, d: 3, depth: 10 } : { x: 5, y: 60, d: 10, depth: 12.5 }} />
+    </div>
+  );
+  return (
+    <div className="flex flex-col gap-1.5" data-hanger-cut={draft.cut}>
+      <PicPick value={draft.cut} data="hanger-cut" onPick={v => set({ cut: v })} options={[
+        { v: 'none', label: 'Nothing', title: 'The back panel is left as it is', art: picCut('none') },
+        { v: 'notch', label: 'Notch', title: 'The corner of the back panel is cut away so the hook can pass', art: picCut('notch') },
+        { v: 'holes', label: 'Holes', title: 'Holes in the back panel — to reach the adjusting screws of a concealed hanger, or for its cover cap', art: picCut('holes') }]} />
+      {draft.cut === 'notch' && <div className="grid grid-cols-2 gap-1" data-hanger-notch>
+        <Cell letter="W" label="Width" k="notchW" hint={hint} onHint={onHint} title="How wide the notch is, from the inside of the cabinet side"><Mm value={draft.notchW} min={1} max={600} w={40} onCommit={v => set({ notchW: round1(v) })} /></Cell>
+        <Cell letter="H" label="Height" k="notchH" hint={hint} onHint={onHint} title="How high the notch is, from under the top panel"><Mm value={draft.notchH} min={1} max={1500} w={40} onCommit={v => set({ notchH: round1(v) })} /></Cell>
+      </div>}
+      {draft.cut === 'holes' && <BackHoleRows holes={draft.backHoles} onChange={l => set({ backHoles: l })} hint={hint} onHint={onHint} />}
+    </div>
+  );
+}
+/** Düzenleyici dışarıdan verilir (Accessories.HangerEditor — 3B sahneli; sahne altyapısı orada, döngüsel içe aktarma olmasın). */
+export type HangerEditorProps = { draft: Hanger; setDraft: (h: Hanger) => void; onSave: () => void; onCancel: () => void };
+export function HangersPanel({ Editor }: { Editor: React.ComponentType<HangerEditorProps> }) {
+  const { hangers, backGroups } = useStoreFields('hangers', 'backGroups');
+  const [draft, setDraft] = useState<Hanger | null>(null), [picking, setPicking] = useState(false), [brand, setBrand] = useState<string>('all');
+  const save = async () => { if (!draft) return; await saveHanger({ ...draft, name: draft.name.trim() || HANGER_KIND_LABEL[draft.kind] }); setDraft(null); setPicking(false); };
+  const brands = useMemo(() => { const has = new Set(hangers.map(h => h.brand ?? '')); return [...HANGER_BRANDS.filter(b => has.has(b)), ...[...has].filter(b => b && !HANGER_BRANDS.includes(b)).sort()]; }, [hangers]);
+  if (draft) return <Editor draft={draft} setDraft={setDraft} onSave={() => void save()} onCancel={() => { setDraft(null); setPicking(false); }} />;
+  const ownN = hangers.filter(h => !h.brand).length, shown = brand === 'all' ? hangers : brand === 'own' ? hangers.filter(h => !h.brand) : hangers.filter(h => h.brand === brand);
+  const showKinds = picking || !hangers.length, def = defaultHanger({ hangers })?.id;
+  return (
+    <div className="px-1.5 pt-1.5 pb-2 flex flex-col gap-1.5" style={{ fontFamily: UI_FONT }} data-hangers>
+      {picking && <NavLevel tab="accessories" depth={1} label="New hanger — choose its type" onBack={() => setPicking(false)} />}
+      <QbSection title="Hangers" sub={hangers.length ? String(hangers.length) : undefined}
+        trailing={hangers.length ? <CardAction compact icon={picking ? ArrowLeft : Plus} label={picking ? 'Back' : 'New'} title={picking ? 'Back to the list' : 'New hanger'} onClick={() => setPicking(x => !x)} /> : null}>
+        {showKinds ? <HangerKindCards value={null} onPick={k => setDraft(newHanger(k))} /> : (
+          <div className="flex flex-col gap-1">
+            <div className="flex flex-wrap items-center gap-1 pb-0.5" data-hanger-brands>
+              {([['all', `All ${hangers.length}`], ...(ownN ? [['own', `Own ${ownN}`]] : []), ...brands.map(b => [b, b])] as Array<[string, string]>).map(([k, label]) => (
+                <button key={k} type="button" aria-pressed={brand === k} data-hanger-brand-chip={k} onClick={e => { stop(e); setBrand(k); }}
+                  className={`h-[24px] px-2 rounded-full text-[11px] font-semibold transition-colors ${brand === k ? 'bg-[#ffeddf] text-[#c2410c] ring-[1.5px] ring-[#ef8f50]' : 'bg-white text-stone-600 ring-1 ring-[#e0d9cf] hover:ring-[#c4bcb0]'}`}>{label}</button>
+              ))}
+            </div>
+            {HANGER_KINDS.map(kind => {
+              const rows = shown.filter(h => h.kind === kind); if (!rows.length) return null;
+              return (
+                <React.Fragment key={kind}>
+                  <div className="pt-1 px-0.5 flex items-baseline gap-1.5"><span className="text-[10px] font-semibold tracking-[0.08em] uppercase text-stone-500">{HANGER_KIND_LABEL[kind]}</span>
+                    <span className="text-[10px] text-stone-400">{kind === 'inner' ? 'in front of the back panel · notch' : 'behind the back panel · holes'}</span></div>
+                  {rows.map(h => {
+                    const used = hangerUseCount(h.id, backGroups), edit = () => setDraft(clone(h)), isDef = def === h.id;
+                    return (
+                      <div key={h.id} data-hanger-row={h.id} className="yago-cell w-full min-w-0 h-[54px] pl-1.5 pr-1 flex items-center gap-2">
+                        <div className="shrink-0 rounded-[6px] bg-[#fbfaf7] ring-1 ring-[#efebe4]" style={{ width: 58, height: 44 }}><HangerArt kind={h.kind} /></div>
+                        <button type="button" onClick={edit} title="Edit this hanger" className="min-w-0 flex-1 flex flex-col items-start text-left">
+                          <span className="max-w-full truncate text-[12px] font-semibold text-stone-800">{h.name}</span>
+                          <span className={`max-w-full truncate ${MUTED}`}>{h.code ? `${h.code} · ` : ''}{hangerSummary(h)}</span>
+                        </button>
+                        {used > 0 && <span className={`shrink-0 ${MUTED}`}>{used} cabinet{used === 1 ? '' : 's'}</span>}
+                        <HangerTrustMark hanger={h} />
+                        <button type="button" data-hanger-star={isDef ? 'on' : 'off'} title={isDef ? 'Comes by itself when a cabinet is hung' : 'Make it the default hanger'}
+                          onClick={e => { stop(e); if (!isDef) void setDefaultHanger(h.id); }} className={ICON_BTN}><Star size={13} strokeWidth={1.9} fill={isDef ? '#ea580c' : 'none'} className={isDef ? 'text-[#ea580c]' : ''} /></button>
+                        <button type="button" title="Edit" onClick={edit} className={ICON_BTN}><Pencil size={12} strokeWidth={1.9} /></button>
+                        <button type="button" title="Duplicate" onClick={() => void duplicateHanger(h.id)} className={ICON_BTN}><Copy size={12} strokeWidth={1.9} /></button>
+                        <button type="button" title="Delete" onClick={() => void deleteHanger(h.id)} className={DEL_BTN}><Trash2 size={12} strokeWidth={1.9} /></button>
+                      </div>
+                    );
+                  })}
+                </React.Fragment>
+              );
+            })}
+          </div>
+        )}
+      </QbSection>
+    </div>
+  );
+}
+
+/* ───────── ARKALIK KARTI: askı şeridi + sağdan açılan panel ───────── */
+/** ÖNDEN BAKIŞ (dolabın içinden arkalığa): iki yanda yan panel, üstte / altta üst ve alt panel, ortada arkalık. Dört köşe = dört yuva: aparat
+ *  olan köşe turuncu, boş köşe kesikli — TIKLA = o köşeye aparat koy / kaldır. Kertik ve arkalık delikleri yerinde görünür. */
+function HangerBoard({ b, group }: { b: BackHangers; group: BackGroup }) {
+  const W = 320, pad = 30, ea = b.ea, lo = b.faces.left != null && b.faces.right != null ? Math.min(b.faces.left, b.faces.right) : b.box.min[ea], hi = b.faces.left != null && b.faces.right != null ? Math.max(b.faces.left, b.faces.right) : b.box.max[ea];
+  const top = b.roof ?? b.box.max[1], bot = b.floor ?? b.box.min[1], w = Math.max(1, hi - lo), h = Math.max(1, top - bot);
+  const k = Math.min((W - pad * 2) / w, 250 / h), dw = w * k, dh = h * k, H = dh + 44, x0 = (W - dw) / 2, y0 = 20;
+  const SX = (c: number) => x0 + (b.leftSign < 0 ? c - lo : hi - c) * k, SY = (c: number) => y0 + (top - c) * k;
+  const hg = b.hanger, gw = Math.max(11, (hg?.size[2] ?? 20) * k), gh = Math.max(14, (hg?.size[1] ?? 40) * k), drop = group.hanger?.drop ?? 0, rise = group.hanger?.rise ?? 0;
+  const slotY = (row: 'top' | 'bottom') => (row === 'top' ? y0 + Math.min(drop * k, dh - gh) : y0 + Math.max(0, dh - gh - rise * k));
+  return (
+    <svg viewBox={`0 0 ${W} ${H}`} className="w-full" style={{ fontFamily: UI_FONT, maxWidth: 380 }} data-hanger-board={b.groupId}>
+      <rect x={x0} y={y0} width={dw} height={dh} fill={HC.door} stroke={HC.line} strokeWidth={1.1} />
+      {b.roof != null && <rect x={x0 - 12} y={y0 - 12} width={dw + 24} height={12} fill={HC.host} stroke={HC.line} strokeWidth={1} />}
+      {b.floor != null && <rect x={x0 - 12} y={y0 + dh} width={dw + 24} height={12} fill={HC.host} stroke={HC.line} strokeWidth={1} />}
+      {(['left', 'right'] as const).map(end => b.faces[end] != null && <rect key={end} x={end === 'left' ? x0 - 12 : x0 + dw} y={y0 - (b.roof != null ? 12 : 0)} width={12} height={dh + (b.roof != null ? 12 : 0) + (b.floor != null ? 12 : 0)} fill={HC.host} stroke={HC.line} strokeWidth={1} />)}
+      {HANGER_SPOTS.map(key => {
+        const end = key[1] === 'l' ? 'left' : 'right', row = key[0] === 't' ? 'top' : 'bottom', on = hangerSpotOn(group.hanger, key), can = b.faces[end] != null;
+        const x = end === 'left' ? x0 + 1.5 : x0 + dw - gw - 1.5, y = slotY(row);
+        return (
+          <g key={key} data-hanger-slot={key} data-on={on ? '' : undefined} onClick={e => { stop(e); if (can) setBackHangerSpot(group, key, !on); }} style={{ cursor: can ? 'pointer' : 'not-allowed' }}>
+            <title>{on ? `Remove the ${HANGER_SPOT_LABEL[key]} hanger` : can ? `Put a hanger in the ${HANGER_SPOT_LABEL[key]} corner` : `No side panel at the ${end} end`}</title>
+            <rect x={x - 5} y={y - 4} width={gw + 10} height={gh + 8} fill="transparent" />
+            <rect x={x} y={y} width={gw} height={gh} rx={3} fill={on ? HC.soft : '#fff'} fillOpacity={on ? 0.92 : 0.75} stroke={on ? '#c2410c' : HC.mute} strokeWidth={1.3} strokeDasharray={on ? undefined : '3 2.5'} />
+            {!on && can && <path d={`M${x + gw / 2 - 3.5} ${y + gh / 2}h7M${x + gw / 2} ${y + gh / 2 - 3.5}v7`} stroke={HC.mute} strokeWidth={1.4} strokeLinecap="round" />}
+          </g>
+        );
+      })}
+      {/* kertik + arkalık delikleri (gerçek yerlerinde) — yuvanın ÜSTÜNDE çizilir, tıklamayı kesmez */}
+      <g pointerEvents="none">
+      {b.spots.map(s => s.notch && (() => { const xa = SX(s.notch[0]), xb = SX(s.notch[1]), ya = SY(s.notch[3]), yb = SY(s.notch[2]); return <rect key={`n${s.key}`} x={Math.min(xa, xb)} y={Math.min(ya, yb)} width={Math.abs(xb - xa)} height={Math.abs(yb - ya)} fill="#fbf7ef" fillOpacity={0.9} stroke={HC.ink} strokeWidth={1} data-hanger-notch-at={s.key} />; })())}
+      {b.spots.flatMap(s => s.back.map(x => <circle key={x.id} cx={SX(x.center[ea])} cy={SY(x.center[1])} r={Math.max(2, (x.d / 2) * k)} fill={x.ok ? '#fbf7ef' : '#fecaca'} stroke={x.ok ? HC.ink : '#dc2626'} strokeWidth={1} />))}
+      {b.spots.flatMap(s => s.side.map(x => <circle key={x.id} cx={s.end === 'left' ? x0 - 6 : x0 + dw + 6} cy={SY(x.center[1])} r={2} fill={x.ok ? HC.hole : '#dc2626'} />))}
+      </g>
+      {drop > 0 && (hangerSpotOn(group.hanger, 'tl') || hangerSpotOn(group.hanger, 'tr')) && <g pointerEvents="none"><path d={`M${W / 2} ${y0}v${Math.max(6, slotY('top') - y0)}`} stroke={HC.soft} strokeWidth={1.4} /><text x={W / 2 + 5} y={y0 + Math.max(10, (slotY('top') - y0) / 2 + 3)} fontSize={10} fontWeight={700} fill="#c2410c">{fmt1(drop)}</text></g>}
+      <text x={x0 - 6} y={H - 4} textAnchor="middle" fontSize={9.5} fontWeight={700} fill={HC.mute}>L</text><text x={x0 + dw + 6} y={H - 4} textAnchor="middle" fontSize={9.5} fontWeight={700} fill={HC.mute}>R</text>
+      <text x={W / 2} y={H - 4} textAnchor="middle" fontSize={9.5} fill={HC.mute}>seen from the front · click a corner</text>
+    </svg>
+  );
+}
+const HANGER_PANEL_W = 430;
+function HangerPanel({ fit, open }: { fit: HangerFit; open: boolean }) {
+  const { backGroups, hangers } = useStoreFields('backGroups', 'hangers');
+  useStoreFields('shapes');
+  const box = useSidebarBox(), [inn, setInn] = useState(false);
+  useEffect(() => { const r = requestAnimationFrame(() => setInn(true)); return () => cancelAnimationFrame(r); }, []);
+  const st = useAppStore.getState(), g = backGroups.find(x => x.id === fit.groupId), b = g ? groupHangers(g, st) : null;
+  const L0 = box ?? { left: 0, top: 0, height: 600, headH: 40, vw: 1200 }, coverAll = !!box && L0.vw - L0.left < 300, phone = useChrome().phone;
+  const L = coverAll && phone ? { ...L0, top: 0, height: L0.top + L0.height } : L0;
+  const W = coverAll ? L.vw : Math.max(220, HANGER_PANEL_W > L.vw - L.left - 120 ? L.vw - L.left : HANGER_PANEL_W), out = !(open && inn && !!box && L.left > 40);
+  const def = defaultHanger({ hangers }), hg = b?.hanger ?? null, spec = g?.hanger, totals = hangerTotals(b);
+  const kindTxt = (h: Hanger) => ` · ${h.kind === 'inner' ? 'inside' : 'concealed'}`;
+  const topOn = hangerSpotOn(spec, 'tl') || hangerSpotOn(spec, 'tr'), botOn = hangerSpotOn(spec, 'bl') || hangerSpotOn(spec, 'br');
+  return (
+    <div className="fixed z-[41] overflow-hidden pointer-events-none" style={{ left: coverAll ? 0 : L.left, top: L.top, width: W, height: L.height }} data-hanger-panel={open ? 'open' : 'closing'}>
+      <div className="bone-skin absolute inset-0 flex flex-col" onClick={stop}
+        style={{ fontFamily: UI_FONT, background: '#f8f6f2', boxShadow: '14px 0 32px -20px rgba(40,30,20,0.4)', borderRight: '1px solid #e4dfd7',
+          pointerEvents: out ? 'none' : 'auto', transform: out ? 'translateX(-102%)' : 'translateX(0)', transition: `transform ${PANEL_MS}ms cubic-bezier(.2,.8,.2,1)` }}>
+        <div className="shrink-0 flex items-center gap-2 pl-3 pr-1.5 border-b border-[#e4dfd7] bg-[#fcfbf9]" style={{ height: L.headH }}>
+          <span className="shrink-0 text-[13px] font-semibold text-stone-900">Hangers</span>
+          {totals.n > 0 && <span className="min-w-0 truncate text-[11px] text-stone-500 tabular-nums" data-hanger-total>{totals.n} hanger{totals.n === 1 ? '' : 's'}{fit.label ? ` · back ${fit.label}` : ''}</span>}
+          <div className="flex-1 min-w-0" />
+          <button type="button" data-hanger-close title="Close (Esc)" onClick={e => { stop(e); st.setHangerFit(null); }}
+            className="shrink-0 w-[32px] h-[32px] rounded-[8px] flex items-center justify-center text-stone-500 hover:text-stone-900 hover:bg-[#efebe4]"><X size={16} strokeWidth={2.2} /></button>
+        </div>
+        <div className="min-h-0 flex-1 overflow-y-auto custom-scrollbar p-2.5 flex flex-col gap-2.5">
+          {!g || !b ? <div className="rounded-[10px] ring-1 ring-[#e3ddd4] bg-[#faf8f5] p-4 text-center text-[12px] text-stone-500">This back panel is gone</div> : (
+            <div className="rounded-[10px] bg-white ring-1 ring-[#e3ddd4] p-2 flex flex-col gap-2" data-hanger-block>
+              <div className="flex items-center gap-2">
+                <div className="shrink-0 rounded-[6px] bg-[#fbfaf7] ring-1 ring-[#efebe4]" style={{ width: 62, height: 46 }}><HangerArt kind={hg?.kind ?? def?.kind ?? 'inner'} /></div>
+                <div className="min-w-0 flex-1">
+                  <div className="truncate text-[12.5px] font-semibold text-stone-900">{b.on ? hg?.name ?? 'No hanger yet' : 'Not hung'}</div>
+                  <div className="truncate text-[10.5px] text-stone-500 tabular-nums">{b.nailed ? 'nailed back panel' : `${fmt1(b.gap)} mm behind the back panel`}</div>
+                </div>
+                <span className="shrink-0 text-[10.5px] text-stone-500">hang</span>
+                <QbSwitch on={b.on} onToggle={() => setBackHanger(g.id, b.on ? null : {})} title={b.on ? 'Take the hangers off this cabinet' : 'Hang this cabinet — the default hanger comes in the two top corners'} />
+              </div>
+              {b.on && <>
+                <div>
+                  <div className={`${PANEL_LABEL} pb-0.5 flex items-center gap-1.5`}>Hanger{hg && <HangerTrustMark hanger={hg} size={16} />}</div>
+                  <Choice value={spec?.hangerId && hangers.some(h => h.id === spec.hangerId) ? spec.hangerId : ''} data="hanger" onChange={v => setBackHanger(g.id, { hangerId: v || undefined })}
+                    options={[['', def ? `★ Default — ${def.name}${kindTxt(def)}` : 'Default — none yet'], ...hangers.filter(h => h.id !== def?.id).map(h => [h.id, `${h.name}${kindTxt(h)}`] as [string, string])]}
+                    title="The hanger on this cabinet. The starred one comes by itself; hangers are made under Accessories › Hangers." />
+                </div>
+                {hg && <>
+                  <div className="rounded-[8px] bg-[#fbfaf7] ring-1 ring-[#efebe4] p-1.5 flex justify-center"><HangerBoard b={b} group={g} /></div>
+                  <div className="grid grid-cols-2 gap-1" data-hanger-slide>
+                    <div className={`yago-cell h-[34px] pl-1 pr-1 flex items-center gap-1 ${topOn ? '' : 'opacity-45'}`} title="Slide the TOP hangers down by this much — holes, notch and hanger move together (0 = right under the top panel)" data-hanger-drop>
+                      <svg viewBox="0 0 56 40" height={26} aria-hidden>{picSlide(true)}</svg>
+                      <span className="flex-1 min-w-0 truncate text-[11.5px] font-semibold text-stone-700">Down</span>
+                      <Mm value={spec?.drop ?? 0} min={0} max={5000} w={40} onCommit={v => setBackHanger(g.id, { drop: v > 0.05 ? round1(v) : undefined })} />
+                    </div>
+                    <div className={`yago-cell h-[34px] pl-1 pr-1 flex items-center gap-1 ${botOn ? '' : 'opacity-45'}`} title="Lift the BOTTOM hangers up by this much (0 = sitting on the bottom panel)" data-hanger-rise>
+                      <svg viewBox="0 0 56 40" height={26} aria-hidden>{picSlide(false)}</svg>
+                      <span className="flex-1 min-w-0 truncate text-[11.5px] font-semibold text-stone-700">Up</span>
+                      <Mm value={spec?.rise ?? 0} min={0} max={5000} w={40} onCommit={v => setBackHanger(g.id, { rise: v > 0.05 ? round1(v) : undefined })} />
+                    </div>
+                  </div>
+                </>}
+                {b.custom && (
+                  <button type="button" data-hanger-reset onClick={e => { stop(e); setBackHanger(g.id, { hangerId: undefined, tl: undefined, tr: undefined, bl: undefined, br: undefined, drop: undefined, rise: undefined }); }}
+                    title="Drop what was changed by hand — the default hanger in the two top corners again"
+                    className="self-start h-[26px] px-2 rounded-[7px] flex items-center gap-1.5 text-[11.5px] font-semibold text-[#9a3412] bg-[#fff4ec] ring-1 ring-orange-200 hover:ring-orange-300"><RotateCcw size={12} strokeWidth={2.2} />Back to the default</button>
+                )}
+                {(b.error || b.notes.length > 0) && (
+                  <div className="flex flex-col gap-0.5" data-hanger-notes>
+                    {b.error && <div className="text-[11px] leading-[15px] text-red-700" data-hanger-error>{b.error}</div>}
+                    {!b.error && b.notes.map(n => <div key={n} className="text-[11px] leading-[15px] text-[#92400e]" data-hanger-note-line>{n}</div>)}
+                  </div>
+                )}
+              </>}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+/** Arkalık kartının ASKI şeridi: dolap asılı mı · hangi aparat · kaç tane · uyarı + "Hang" / "Details" — kartın sağından askı panelini açar
+ *  ("Hang" dolabı varsayılan aparatla üst iki köşeye asar). */
+export function HangerBackStep({ group, label }: { group: BackGroup; label?: string }) {
+  const { hangerFit } = useStoreFields('hangerFit');
+  useStoreFields('shapes', 'hangers', 'backGroups');
+  const fit = hangerFit?.groupId === group.id ? hangerFit : null;
+  useEscapeOwner('hanger-fit', !!fit);
+  useEffect(() => () => { const st = useAppStore.getState(); if (st.hangerFit?.groupId === group.id) st.setHangerFit(null); }, [group.id]);
+  const [held, setHeld] = useState<HangerFit | null>(fit);
+  useEffect(() => { if (fit) { setHeld(fit); return; } const t = window.setTimeout(() => setHeld(null), PANEL_MS); return () => window.clearTimeout(t); }, [fit]);
+  const shown = fit ?? held, b = groupHangers(group), totals = hangerTotals(b), on = !!group.hanger;
+  return (
+    <>
+      <div className={`mb-1.5 h-[34px] rounded-[9px] pl-2 pr-1 flex items-center gap-2 transition-shadow ${fit ? 'bg-[#fff7f0] ring-[1.5px] ring-[#ea580c]' : 'bg-white ring-1 ring-[#e3ddd4]'}`} data-hanger-bar={group.id}>
+        <Icon name="hanger" size={16} className="shrink-0 text-stone-600" />
+        <span className="yago-section shrink-0">Hang</span>
+        <span className="min-w-0 flex-1 truncate text-[11.5px] text-stone-700 tabular-nums" data-hanger-bar-text title={b?.hanger?.name}>
+          {!on ? <span className="text-stone-400">not hung on the wall</span> : !b?.hanger ? <span className="text-red-700">no hanger yet</span>
+            : <>{!group.hanger?.hangerId && <Star size={10} strokeWidth={2} fill="#ea580c" className="inline -mt-0.5 mr-1 text-[#ea580c]" />}{b.hanger.name} · {totals.n} hanger{totals.n === 1 ? '' : 's'}</>}
+        </span>
+        {on && totals.bad > 0 && <span className="shrink-0 h-[20px] px-1.5 rounded-full bg-red-50 text-red-700 text-[10.5px] font-semibold flex items-center" title="Open Details to see what does not fit" data-hanger-bar-bad>! {totals.bad}</span>}
+        <button type="button" data-hanger-open aria-pressed={!!fit} onClick={e => { stop(e); if (fit) useAppStore.getState().setHangerFit(null); else openHangerPanel(group, label); }}
+          title={fit ? 'Close the hanger panel' : on ? 'Open the hanger panel beside this card: hanger, corners, slide' : 'Hang this cabinet: the default hanger goes into the two top corners, and the hanger panel opens beside this card'}
+          className={`shrink-0 h-[26px] pl-2.5 pr-1.5 rounded-[7px] flex items-center gap-0.5 text-[11.5px] font-semibold transition-colors ${fit ? 'bg-[#ea580c] text-white' : 'bg-[#6b6258] text-white hover:bg-[#5c544b]'}`}>
+          {fit ? 'Close' : on ? 'Details' : 'Hang'}<ChevronRight size={13} strokeWidth={2.4} className={fit ? 'rotate-180' : ''} />
+        </button>
+      </div>
+      {shown && createPortal(<HangerPanel fit={shown} open={!!fit} />, document.body)}
     </>
   );
 }
