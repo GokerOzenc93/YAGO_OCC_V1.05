@@ -48,6 +48,7 @@ import { HANGER_MAT, bodyHangers, hangerModel } from './HangerService';
 import { type HingeTone, bodyHinges, bodyLifts, hingeCtxOf, hingeMatrix, hingeMesh, liftInputOf, liftMesh, liftModel, liftModelFrame, liftModelsVersion, onLiftModels } from './HingeService';
 import { ErrorBoundary, MONO_FONT, UI_FONT } from './Ui';
 import { DimLayer, DraftLayer } from './DraftView';
+import { SpaceLayer } from './Space';
 import { useDraft } from './Draft';
 
 // ═════════════════════════════════════════════════ 1. SAHNE NESNELERİ ═════════════════════════════════════════════════
@@ -5548,6 +5549,8 @@ const Scene: React.FC = () => {
         <DraftLayer />
         {/* 3B ölçülendirme katmanı: ölçüler, önizleme, yakalama işareti (DraftView › DimLayer). */}
         <DimLayer />
+        {/* Mekân katmanı: duvarlar, zemin, plan taraması, duvar çizimi / tutamaklar (Space). */}
+        <SpaceLayer />
 
         <mesh position={[0, -1, 0]} rotation={[-Math.PI / 2, 0, 0]} receiveShadow>
           <planeGeometry args={[30000, 30000]} />

@@ -3912,7 +3912,7 @@ function SceneCommandDock() {
   const sketchPanel = sketchId ? shapeById(sketchId, s.shapes) : undefined;
   const cmd: { kind: string; icon: LucideIcon; sub: string; exit: () => void; hint: string } | null =
     sketchPanel?.type === 'panel' ? { kind: 'Sketch', icon: PenLine, sub: `drawing on ${nameOf(sketchPanel.id)}`, exit: () => { void exitFace(); },
-      hint: 'Draw on the face — the drawing tools are in the Drawing panel on the right; cut it out or give the panel that shape there' }
+      hint: 'Draw on the face — the drawing tools are in the Sketch panel on the right; cut it out or give the panel that shape there' }
     : s.sceneExtrudePanelId ? { kind: s.sceneExtrudePlane ? 'Dimensions edit' : 'Extrude', icon: s.sceneExtrudePlane ? Ruler : MoveVertical,
       sub: `${nameOf(s.sceneExtrudePanelId)} — arrows on its edges in the 3D view`, exit: () => { st.setFaceExtrudeMode(false); st.setSceneExtrudePanelId(null); },
       hint: 'Click an arrow on an edge of the panel in the 3D view, then type the value' }

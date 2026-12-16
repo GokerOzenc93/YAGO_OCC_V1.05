@@ -718,6 +718,7 @@ export type IconName =
   | 'param-add' | 'params' | 'paste' | 'pin' | 'plinth' | 'polar' | 'redo' | 'report' | 'rotate' | 'ruler' | 'save' | 'save-as' | 'scale' | 'search'
   | 'select' | 'select-body' | 'select-panel' | 'settings' | 'shelf' | 'shelf-adj' | 'snap' | 'snap-center' | 'snap-endpoint' | 'snap-intersection'
   | 'snap-midpoint' | 'snap-nearest' | 'snap-perpendicular' | 'snap-quadrant' | 'snap-tangent' | 'undo' | 'unpin'
+  | 'space' | 'space-wall' | 'space-column' | 'space-beam' | 'space-door' | 'space-window' | 'space-ledge' | 'space-niche'
   | 'view-solid' | 'view-wireframe' | 'view-xray' | 'window';
 const ICON_FILES = import.meta.glob('../icons/*.svg', { query: '?raw', import: 'default', eager: true }) as Record<string, string>;
 const ICON_SRC: Record<string, { svg: string; vb: number }> = {};
@@ -1162,7 +1163,7 @@ export const Terminal: React.FC = () => {
           // Yüz kipinde boşta Esc = yüzden çık (yoksa Scene'e düşüp yüz + izolasyon açık kalıyordu).
           // Adımda kaydedilmemiş değişiklik varsa çıkılmaz.
           e.preventDefault(); e.stopPropagation();
-          if (sessionDirty()) useDraft.setState(s => ({ log: [...s.log.slice(-59), 'Unsaved changes on this step — Update or Cancel in the Drawing panel.'] }));
+          if (sessionDirty()) useDraft.setState(s => ({ log: [...s.log.slice(-59), 'Unsaved changes on this step — Update or Cancel in the Sketch panel.'] }));
           else void exitFace();
         }
         if (own) setCommandInput('');
@@ -1346,7 +1347,7 @@ const MENUS: Array<{ label: string; items: MenuItem[] }> = [
     ['view-solid', 'Solid View', '1'], ['view-wireframe', 'Wireframe View', '2'], ['view-xray', 'X-Ray View', '3'], '-',
     [null, 'Zoom In', 'Ctrl++'], [null, 'Zoom Out', 'Ctrl+-'], [null, 'Fit to View', 'F']] },
   { label: 'Place', items: [['add-box', 'Add Box', 'B'], ['cylinder', 'Add Cylinder', 'C'], ['catalog', '3D Objects', '3'], '-',
-    ['draw-rect', '2D Shapes', '2'], ['draw-drawing', 'Drawing Tools', 'L']] },
+    ['draw-rect', '2D Shapes', '2'], ['draw-drawing', 'Sketch Tools', 'L'], ['space', 'Space Tools', '']] },
   { label: 'Modify', items: [['move', 'Move', 'M'], ['rotate', 'Rotate', 'R'], ['scale', 'Scale', 'S'], '-',
     ['draw-mirror', 'Mirror', 'Mi'], ['draw-arrayrect', 'Array', 'Ar'], ['params', 'Edit', 'E']] },
   { label: 'Snap', items: [['snap-endpoint', 'Endpoint Snap', 'End'], ['snap-midpoint', 'Midpoint Snap', 'Mid'], ['snap-center', 'Center Snap', 'Cen'],

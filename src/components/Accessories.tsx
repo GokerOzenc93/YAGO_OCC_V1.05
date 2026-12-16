@@ -25,6 +25,7 @@ import {
   legKindOf, legModelDims, legModelHasStem, legPartDims, legPartEmbed, legPartOffset, legPartStretches, legRepParts, legSummary, legTrust, legUseCount, legWithKind, newAccessoryLayer, newLeg, newLegPreset, onAccessoryGeometry,
   legCountText, presetLayout, pruneUnusedAccessoryModels, saveAccessoryLayer, saveLeg, saveLegPreset, setDefaultLeg, setDefaultLegPreset, updateAccessoryModel,
 } from './AccessoryService';
+import { spaceLayerUse, useSpace } from './Space';
 import {
   CARD_BODY, CARD_BODY_STYLE, CardAction, FIELD_INPUT, LegLayoutDiagram, QB_CELL_ROW, QbNum, QbSection, QbSelect,
   FieldBox, QbSwitch, ROW_SEL_BAR, ROW_SEL_HEAD, RowCells, RowChevron, SECTION_LABEL, type SegItem, Segmented, SelectBox, rectLegPoints, rowCardClass,
@@ -231,7 +232,7 @@ const Mini = ({ label, title, children }: { label: string; title?: string; child
 
 /* ═════════════════════════════════ Katmanlar ═════════════════════════════════
    Satır: renk · ad (yerinde düzenlenir) · kullanan parça sayısı · sil. */
-function LayerRow({ layer, uses }: { layer: AccessoryLayer; uses: number }) {
+function LayerRow({ layer, uses, extra }: { layer: AccessoryLayer; uses: number; extra?: string | null }) {
   const [name, setName] = useState(layer.name);
   useEffect(() => setName(layer.name), [layer.name]);
   const commit = () => { const n = name.trim() || layer.name; if (n !== layer.name) void saveAccessoryLayer({ ...layer, name: n }); else setName(layer.name); };
@@ -244,20 +245,21 @@ function LayerRow({ layer, uses }: { layer: AccessoryLayer; uses: number }) {
       <input type="text" data-commit value={name} spellCheck={false} onChange={e => setName(e.target.value)} onBlur={commit}
         onKeyDown={e => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); if (e.key === 'Escape') { setName(layer.name); (e.target as HTMLInputElement).blur(); } }}
         className="yago-field yago-field-text" style={TEXT_INPUT} title="Layer name — click to rename" />
-      <span className={`shrink-0 ${MUTED}`} title="Parts on this layer">{uses ? `${uses} part${uses === 1 ? '' : 's'}` : 'unused'}</span>
+      <span className={`shrink-0 ${MUTED}`} title="Parts on this layer">{[uses ? `${uses} part${uses === 1 ? '' : 's'}` : '', extra ?? ''].filter(Boolean).join(' · ') || 'unused'}</span>
       <button type="button" title={uses ? 'Delete the layer — its parts become unlayered' : 'Delete'} onClick={() => void deleteAccessoryLayer(layer.id)} className={DEL_BTN}><Trash2 size={12} strokeWidth={1.9} /></button>
     </div>
   );
 }
 function LayersPanel() {
   const { accessoryLayers, legModels, connectors } = useStoreFields('accessoryLayers', 'legModels', 'connectors');
+  useSpace(st => st.walls); useSpace(st => st.layers); useSpace(st => st.floor);   // mekân (duvar / zemin) sayıları güncel kalsın
   return (
     <div className="px-1.5 pt-1.5 pb-2 flex flex-col gap-1.5" style={{ fontFamily: UI_FONT }}>
-      <QbSection title="Layers" sub="shared by every accessory part"
+      <QbSection title="Layers" sub="shared by accessory parts, walls and floors"
         trailing={<CardAction compact icon={Plus} label="New" title="New layer" onClick={() => void saveAccessoryLayer(newAccessoryLayer(`Layer ${accessoryLayers.length + 1}`))} />}>
         {!accessoryLayers.length ? <Empty /> : (
           <div className="flex flex-col gap-1">
-            {accessoryLayers.map(l => <LayerRow key={l.id} layer={l} uses={layerUseCount(l.id, legModels, connectors)} />)}
+            {accessoryLayers.map(l => <LayerRow key={l.id} layer={l} uses={layerUseCount(l.id, legModels, connectors)} extra={spaceLayerUse(l.id)} />)}
           </div>
         )}
       </QbSection>

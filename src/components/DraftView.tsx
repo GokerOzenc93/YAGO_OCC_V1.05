@@ -25,7 +25,7 @@ import {
 import { Icon, type IconName } from './Ui';
 import { useChrome } from '../store';
 
-/* 2B ÇİZİM GÖRÜNÜMÜ — Draft.ts çekirdeğinin sahne katmanı (DraftLayer) ve sağdaki Drawing paneli. Dosyanın sonunda 3B ölçülendirme görünümü (DimLayer).
+/* 2B ÇİZİM GÖRÜNÜMÜ — Draft.ts çekirdeğinin sahne katmanı (DraftLayer) ve sağdaki Sketch paneli. Dosyanın sonunda 3B ölçülendirme görünümü (DimLayer).
    Fare (komut etkinken): sol tık nokta / nesne, sağ tık (sürüklemeden) Enter, sağ sürükle kaydır, tekerlek yakınlaş. */
 
 // ═════════════════════════════════════════════════ 1. DÜZLEM · KAMERA ═════════════════════════════════════════════════
@@ -299,11 +299,11 @@ const UcsIcon: React.FC<{ matrix: THREE.Matrix4 }> = ({ matrix }) => {
 export const SnapGlyph: React.FC<{ kind: SnapKind; size?: number; color?: string }> = ({ kind, size = 20, color = COL.hi }) => (
   <Icon name={`snap-${kind}` as IconName} size={size} color={color} stroke={(1.9 * size) / 20} />
 );
-const TIP_BOX: React.CSSProperties = {
+export const TIP_BOX: React.CSSProperties = {
   display: 'flex', alignItems: 'center', gap: 5, padding: '3px 6px', borderRadius: 6, background: 'rgba(253,252,250,0.96)', border: '1px solid rgba(60,50,40,0.18)',
   boxShadow: '0 4px 14px -4px rgba(40,30,20,0.28)', fontFamily: UI_FONT, fontSize: 11, color: '#44403c', whiteSpace: 'nowrap', userSelect: 'none',
 };
-const tipField = (active: boolean, locked: boolean): React.CSSProperties => ({
+export const tipField = (active: boolean, locked: boolean): React.CSSProperties => ({
   minWidth: 46, padding: '1px 5px', borderRadius: 4, fontFamily: MONO_FONT, fontSize: 11, fontWeight: 600, textAlign: 'right',
   background: active ? '#fff7ed' : '#f4f2ee', color: locked ? '#c2410c' : '#1c1917', boxShadow: active ? 'inset 0 0 0 1px rgba(234,88,12,0.55)' : 'inset 0 0 0 1px rgba(60,50,40,0.12)',
 });
@@ -1337,15 +1337,16 @@ const DICON_ALIAS: Record<string, IconName> = { look: 'eye', check: 'check', clo
 const DIcon: React.FC<{ name: string; size?: number }> = ({ name, size = 26 }) => (
   <Icon name={DICON_ALIAS[name] ?? (`draw-${name.toLowerCase().replace(/_/g, '-')}` as IconName)} size={size} />
 );
-// ── Sağ Drawing paneli ──
-/* Sağdan açılan Drawing paneli (sol kenar çubuğunun aynası); açıkken 3B görünüm sağdan daralır. */
+// ── Sağ Sketch paneli ──
+/* Sağdan açılan Sketch paneli (sol kenar çubuğunun aynası); açıkken 3B görünüm sağdan daralır. Space paneli (Space.tsx) aynı yuvayı,
+   aynı stilleri (PANEL_CSS) ve bölüm yapısını (Section) paylaşır: biri açılınca öteki kapanır, iki dikey sekme üst üste durur. */
 export const PANEL_W = 268;
-const PANEL_SLIDE_MS = 300;
-const P = {
+export const PANEL_SLIDE_MS = 300;
+export const P = {
   bg: '#f8f6f2', head: '#fcfbf9', border: '#d9d3ca', soft: '#e4dfd7', group: 'rgba(60,50,40,0.14)',
   ink: '#1c1917', body: '#44403c', mute: '#78716c', faint: '#9c9590', accent: '#ea580c',
 };
-const PANEL_CSS = `
+export const PANEL_CSS = `
   .dp-root{font-family:${UI_FONT};color:${P.ink};user-select:none}
   .dp-scroll::-webkit-scrollbar{width:10px}
   .dp-scroll::-webkit-scrollbar-thumb{background:rgba(60,50,40,0.18);border-radius:99px;border:2.5px solid transparent;background-clip:padding-box}
@@ -1463,7 +1464,7 @@ const aliasOf = (id: string) => commandById(id)?.aliases[0] ?? id;
 const POLAR_STEPS = [90, 45, 30, 22.5, 15, 10, 5];
 type Hint = { title: string; key?: string } | null;
 
-const Section: React.FC<{ title: string; right?: React.ReactNode; closed?: boolean; children: React.ReactNode }> = ({ title, right, closed, children }) => {
+export const Section: React.FC<{ title: string; right?: React.ReactNode; closed?: boolean; children: React.ReactNode }> = ({ title, right, closed, children }) => {
   const [open, setOpen] = useState(!closed);
   return (
     <div className="dp-sec">
@@ -1658,6 +1659,8 @@ const FaceApply: React.FC<{ tip: TipFn }> = ({ tip }) => {
 
 export const DrawingPanel: React.FC = () => {
   const open = useDraft(s => s.panelOpen), cmd = useDraft(s => s.cmd), aids = useDraft(s => s.aids);
+  // Yuvayı Space paneliyle paylaşır: o açıkken bu panelin kökü de içeri kayar (sekmesi onun kenarında durur), gövdesi gizlenir.
+  const other = useDraft(s => s.spaceOpen), shown = useDraft(s => s.panelOpen || (!s.spaceOpen && s.dockLast === 'sketch'));
   const activePlane = useDraft(s => s.activePlane), planePick = useDraft(s => s.planePick);
   const planeLabel = useDraft(s => (s.activePlane === GROUND_PLANE.id ? 'No face' : s.planes.find(p => p.id === s.activePlane)?.label ?? 'Face'));
   const candLabel = useDraft(s => s.planeCandidate?.label ?? null), iso = useDraft(s => s.isolate), session = useDraft(s => s.session);
@@ -1746,22 +1749,24 @@ export const DrawingPanel: React.FC = () => {
       // Çekmece kasası arayüzü: çizim paneli arayüzün İÇİNDE, sahnenin yanındaki ayar sütununun yerine açılır (kapalıyken görünmez).
       position: 'absolute', left: stage.gx, top: stage.gy, height: stage.gh, width: stage.gw, zIndex: 42, display: open ? undefined : 'none',
     } : {
-      position: 'absolute', top: 0, right: 0, bottom: chromeBottom, width: PANEL_W, zIndex: 35,
-      transform: open ? 'translateX(0)' : `translateX(${PANEL_W}px)`, transition: `transform ${PANEL_SLIDE_MS}ms cubic-bezier(0.4,0,0.2,1)`,
+      position: 'absolute', top: 0, right: 0, bottom: chromeBottom, width: PANEL_W, zIndex: open ? 36 : 35, pointerEvents: 'none',
+      transform: open || other ? 'translateX(0)' : `translateX(${PANEL_W}px)`, transition: `transform ${PANEL_SLIDE_MS}ms cubic-bezier(0.4,0,0.2,1)`,
     }}>
       <style>{PANEL_CSS}</style>
-      <button className={`dp-tab ${open ? 'open' : 'shut'}`} onClick={() => setPanelOpen(!open)} aria-expanded={open} style={stage ? { display: 'none' } : undefined}
-        title={open ? 'Close the drawing tools' : 'Open the drawing tools'}>
-        <span>Drawing</span>
+      <button className={`dp-tab ${open ? 'open' : 'shut'}`} onClick={() => setPanelOpen(!open)} aria-expanded={open}
+        style={stage ? { display: 'none' } : { pointerEvents: 'auto' }}
+        title={open ? 'Close the sketch tools' : 'Open the sketch tools'}>
+        <span>Sketch</span>
         {cmd && <i />}
       </button>
       <div style={{
         display: 'flex', flexDirection: 'column', height: '100%', background: P.bg, borderLeft: `1px solid ${P.border}`,
+        visibility: stage || shown ? 'visible' : 'hidden', pointerEvents: 'auto',
         boxShadow: open ? '-4px 0 18px -8px rgba(40,30,20,0.12),-1px 0 2px rgba(40,30,20,0.06)' : 'none',
       }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, height: 40, padding: '0 6px 0 14px', background: P.head, borderBottom: `1px solid ${P.soft}`, flexShrink: 0 }}>
           <span style={{ color: P.accent, display: 'flex' }}><DIcon name="drawing" size={20} /></span>
-          <span style={{ fontSize: 12.5, fontWeight: 600, letterSpacing: '0.01em' }}>Drawing</span>
+          <span style={{ fontSize: 12.5, fontWeight: 600, letterSpacing: '0.01em' }}>Sketch</span>
           <span style={{ fontSize: 10.5, fontWeight: 500, color: P.mute, background: 'rgba(60,50,40,0.06)', padding: '2px 7px', borderRadius: 99, whiteSpace: 'nowrap' }}>
             {planeLabel}
           </span>
@@ -1853,7 +1858,7 @@ export const DrawingPanel: React.FC = () => {
 
 /** 3B görünüm sarmalayıcısı: sağdaki çizim paneli açılınca hemen daralır, kapanınca kayma bitince genişler; sol şerit için aşağıya bakın. */
 export const DraftViewport: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const open = useDraft(s => s.panelOpen);
+  const open = useDraft(s => s.panelOpen || s.spaceOpen);   // Sketch ya da Space paneli (aynı yuva)
   const [inset, setInset] = useState(open ? PANEL_W : 0);
   useEffect(() => {
     if (open) { setInset(PANEL_W); return; }
