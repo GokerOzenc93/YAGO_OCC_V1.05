@@ -25,11 +25,11 @@ import {
 } from './Geometry';
 import { connectorPartInstances, paintPanelBands, panelBandKey, panelBanding, placementTypeFor, namedFreeRole, panelTypeChoice, edgeKeyRole } from './ConnectorService';
 import {
-  type PlinthPick, type PlinthRegion, type PlinthSet, confirmPlinthPick, plinthBoxOf, plinthBoxesOf, plinthCandidates, plinthLegSpots, plinthPickBox,
+  type PlinthPick, type PlinthRegion, type PlinthSet, type PlinthLegFrame, confirmPlinthPick, plinthBoxOf, plinthBoxesOf, plinthCandidates, plinthLegFrames, plinthPickBox,
   plinthRowKey, plinthSetsOf, isPlinthRow, finishPlinthEdit, plinthRegionOf, prismGeometry, bodyFrontAxis, bodyFaces, setBodyFaceRole, bodyFacesByRole,
   plinthLegsOf, applyPlinthFace,
 } from './PlinthService';
-import { LAYER_DEFAULT_COLOR, type LegAssemblyPart, accessoryGeometryNow, legAssembly, onAccessoryGeometry } from './AccessoryService';
+import { LAYER_DEFAULT_COLOR, type LegAssemblyPart, type LegTone, accessoryGeometryNow, legAssembly, legKindOf, legRepParts, onAccessoryGeometry } from './AccessoryService';
 import {
   boxCenter, executeCavityExtrudeAt, executeCavityExtrudeToReference, groupBoundsPanelPredicate, isInteriorPanel, repickObstacles, collectObstacles,
   gridForObstacles, boxesSurface, rayCavityCandidates, GROUP_PANEL_THICKNESS, confirmVolumePick,
@@ -2289,8 +2289,9 @@ export const PlinthSets: React.FC<{ shape: any }> = ({ shape }) => {
   // Etkin ayak düzeni kayıtlı setten: kütüphane değişince ayaklar yenilenir.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const legsOf = useMemo(() => sets.map(set => plinthLegsOf(set.legs)), [sets, legPresets, legModels, accessoryModels]);
+  // Ayak çerçeveleri: yer + sağ / ön yönü (aynalı ayakta ters) — model ve paneldeki delikler aynı çerçeveyi okur.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  const spots = useMemo(() => sets.map(set => plinthLegSpots(set, shapes)), [sets, shapes, legsOf]);
+  const frames = useMemo(() => sets.map(set => plinthLegFrames(set, shapes)), [sets, shapes, legsOf]);
   if (!sets.length || viewMode === ViewMode.WIREFRAME) return null;
   const xray = viewMode === ViewMode.XRAY;
   return (
@@ -2299,16 +2300,14 @@ export const PlinthSets: React.FC<{ shape: any }> = ({ shape }) => {
         const active = selectedPanelRow === plinthRowKey(set.id);
         const box = regions[k].bbox, h = box.max[1] - box.min[1], y0 = box.min[1];
         const click = (e: any) => { e.stopPropagation(); setSelectedPanelRow(active ? null : plinthRowKey(set.id), shape.id); };
-        // Model ve Ø kayıtlı setten (Auto'da düzen de); kütüphanede set yoksa yerleşik ayak.
+        // Model, Ø ve delikler seçili AYAKTAN, düzen DİZİLİMDEN; kütüphanede ayak yoksa yerleşik ayak.
         const L = legsOf[k];
         return (
           <group key={set.id}>
-            {spots[k].map((p, i) => (
-              <group key={i} position={[p.x, y0, p.z]}>
+            {frames[k].map((p, i) => (
+              <group key={i} matrixAutoUpdate={false} matrix={legFrameMatrix(p, y0)}>
                 {/* Panel yerleştirme kipinde ayaklar tıklamayı ALMAZ: ışın gövdenin yüz seçimine gider (setin üstü orada aday) */}
-                {L.legModelId
-                  ? <ImportedFoot legModelId={L.legModelId} h={h} d={L.diameter} active={active} xray={xray} onClick={click} pickable={!raycastMode} />
-                  : <PlinthFoot h={h} d={L.diameter} active={active} xray={xray} onClick={click} pickable={!raycastMode} />}
+                <LegFoot legModelId={L.legModelId} h={h} d={L.diameter} active={active} xray={xray} onClick={click} pickable={!raycastMode} />
               </group>
             ))}
             {/* Hacim düzenlemede (Volume) bölge ve yüz seçimi PlinthEditOverlay'de çizilir */}
@@ -2319,6 +2318,35 @@ export const PlinthSets: React.FC<{ shape: any }> = ({ shape }) => {
     </>
   );
 };
+/** Ayağın çerçevesi → matris: yerel +X ayağın sağı, +Z önü (aynalı ayakta ters — three eksi ölçekte yüz yönünü kendisi çevirir). */
+function legFrameMatrix(f: PlinthLegFrame, y0: number): THREE.Matrix4 {
+  return new THREE.Matrix4().set(f.ex[0], 0, f.ez[0], f.x, 0, 1, 0, y0, f.ex[1], 0, f.ez[1], f.z, 0, 0, 0, 1);
+}
+const REP_FOOT: Record<LegTone, { color: string; rough: number; metal: number }> = {
+  foot: { color: FOOT_COLORS.plastic, rough: 0.7, metal: 0.05 }, tube: { color: '#32302d', rough: 0.55, metal: 0.05 }, collar: { color: FOOT_COLORS.housing, rough: 0.65, metal: 0.05 },
+  plate: { color: '#3b3835', rough: 0.6, metal: 0.05 }, pin: { color: FOOT_COLORS.screw, rough: 0.35, metal: 0.6 },
+};
+/** SETİN AYAĞI: seçili ayak kaydına göre — temsili ayak (AccessoryService.legRepParts; pimleri paneldeki deliklere girer) ya da kendi modeli
+ *  (ImportedFoot). Kayıt yoksa yerleşik ayak. */
+export function LegFoot({ legModelId, h, d, active, xray, onClick, pickable = true }: Parameters<typeof PlinthFoot>[0] & { legModelId: string | null | undefined }) {
+  const { legModels } = useStoreFields('legModels');
+  const leg = legModelId ? legModels.find(x => x.id === legModelId) : undefined;
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const parts = useMemo(() => (leg && legKindOf(leg) === 'rep' ? legRepParts(leg.rep, h, leg.panelHoles) : null), [leg?.rep, leg?.panelHoles, leg?.kind, h]);
+  if (!leg) return <PlinthFoot h={h} d={d} active={active} xray={xray} onClick={onClick} pickable={pickable} />;
+  if (!parts) return <ImportedFoot legModelId={leg.id} h={h} d={d} active={active} xray={xray} onClick={onClick} pickable={pickable} />;
+  const ev = pickable ? { onClick, onPointerOver: (e: Parameters<typeof onClick>[0]) => { e.stopPropagation(); hoverCursor(true); }, onPointerOut: () => hoverCursor(false) } : { raycast: noRaycast };
+  return (
+    <group>
+      {parts.map(p => (
+        <mesh key={p.tone} geometry={p.geo} castShadow={p.tone !== 'pin'} receiveShadow {...(p.tone === 'pin' ? { raycast: noRaycast } : ev)}>
+          <meshStandardMaterial color={REP_FOOT[p.tone].color} metalness={REP_FOOT[p.tone].metal} roughness={REP_FOOT[p.tone].rough} side={THREE.DoubleSide} transparent={xray} opacity={xray ? 0.35 : 1}
+            emissive={active ? LEG_COLORS.selected : '#000000'} emissiveIntensity={active ? 0.45 : 0} />
+        </mesh>
+      ))}
+    </group>
+  );
+}
 /* Aksesuar kütüphanesinden ayak: parçalar alt alta, `stem` set yüksekliğine göre ölçeklenir; geometri yoksa yerleşik ayak. */
 export function useLegAssembly(legModelId: string | null | undefined, h: number): LegAssemblyPart[] | null {
   const { legModels } = useStoreFields('legModels');

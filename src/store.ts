@@ -525,7 +525,7 @@ export const panelEdgeOf = (cfg: QuickBodyConfig, key: QuickBodyPanelKey, dir: P
 /* ───────── AKSESUAR KÜTÜPHANESİ (AccessoryService) ───────── */
 export type AccessoryUnit = 'mm' | 'cm' | 'm' | 'in';
 /** 'panelTypes' = Panel rules: kenar bandı + bağlayıcı kuralları tek ekranda (eski ayrı 'edgeBands' ekranı bununla birleşti). */
-export type AccessoryCategory = 'legs' | 'rails' | 'hinges' | 'hingeSets' | 'lifts' | 'hangers' | 'layers' | 'connectors' | 'layouts' | 'panelTypes' | 'drawerBoxes';
+export type AccessoryCategory = 'legs' | 'legLayouts' | 'rails' | 'hinges' | 'hingeSets' | 'lifts' | 'hangers' | 'layers' | 'connectors' | 'layouts' | 'panelTypes' | 'drawerBoxes';
 /** Aksesuar katmanı: kütüphane geneli liste; parça `layerId` ile bağlanır, katman rengi parçayı boyar. */
 export interface AccessoryLayer { id: string; name: string; color: string; createdAt: number }
 /** Delik (genel): aksesuar çerçevesinde silindir. `dir` delme yönü, `pos` ağız merkezi, `diameter` / `depth` mm.
@@ -550,13 +550,31 @@ export interface LegModelPart {
   /** Panele giren kısım (mm): parçanın tepesinden bu kadarı temas düzleminin üstünde (pimler); yalnız en üst parçada okunur. */
   embed?: number;
 }
-/** Ayak modeli: 3 yuva (base / stem / top); `holes` ayağın delikleri. `stretch` eski alan, okunmaz. */
-export interface LegModel { id: string; name: string; parts: LegModelPart[]; holes?: HoleSpec[]; stretch?: LegPartRole; createdAt: number }
-/** Ayak seti ("kaset"): model, kurallar, varsayılan yükseklik; count / side / front / rear standart düzen parametreleri. */
+/* ───────── AYAKLAR (Accessories › Legs — çekirdek: AccessoryService › AYAKLAR) ─────────
+   AYAK = donanımın kendisi + PANELE açılan delikler. İki tip:
+     'rep'   = TEMSİLİ ayak (hazır resim: taban · boru · kovan · tabla) — yalnız ölçüler ve delikler girilir;
+     'model' = KENDİ MODELİ (DWG / STL; 3 yuva: Top · Middle · Bottom) — delikler yine panelin üstünde girilir.
+   DİZİLİM (kaç ayak, yandan / önden / arkadan mesafe) ayağa ait DEĞİLDİR: ayrı kütüphane kaydıdır (LegPreset = Accessories › Leg layout);
+   aynı ayak başka dizilimlerle, aynı dizilim başka ayaklarla kullanılır. */
+export type LegKind = 'rep' | 'model';
+export type LegPlate = 'square' | 'round';
+/** PANELDEKİ AYAK DELİĞİ: ayak ekseninden `x` SAĞA, `z` ÖNE (mm; dolabın ön-sol ayağı için girilir) · Ø · derinlik (0 = panel boyunca). */
+export interface LegHole { id: string; x: number; z: number; d: number; depth: number }
+/** Temsili ayağın ölçüleri (mm): tabla (panele dayanan parça; `plate` kare / yuvarlak, yuvarlakta `plateW` = Ø) · kovan · boru · taban. */
+export interface LegRep { plate: LegPlate; plateW: number; plateD: number; plateT: number; collarD: number; collarH: number; tubeD: number; footD: number; footH: number }
+/** Ayak kaydı. `parts` = kendi modelinin yuvaları (temsili ayakta boş). `holes` ESKİ kayıt (delik modelin üstünde) — açılışta `panelHoles`a çevrilir.
+ *  `mirror`: delikler ve model köşeye göre aynalanır (sağdaki ayaklarda x, arkadakilerde z ters) — köşeye bakan tablalı ayaklar için.
+ *  `h` = anma yüksekliği (ayaklı gövde / serbest set bununla gelir), `hMin`–`hMax` = ayar aralığı (bilgi + uyarı). Yıldızlı ayak kendiliğinden gelir. */
+export interface LegModel {
+  id: string; name: string; parts: LegModelPart[]; holes?: HoleSpec[]; stretch?: LegPartRole; createdAt: number;
+  kind?: LegKind; rep?: LegRep; panelHoles?: LegHole[]; mirror?: boolean; h?: number; hMin?: number; hMax?: number;
+  brand?: string; code?: string; note?: string; isDefault?: boolean; updatedAt?: number;
+}
+/** AYAK DİZİLİMİ (Accessories › Leg layout; eski adı "ayak seti"): kaç ayak + kenarlardan mesafeler. `legModelId` / `height` ESKİ alanlar
+ *  (set = model + düzen iken) — okunmaz; ayak ayrıca seçilir. Yıldızlı dizilim kendiliğinden gelir. */
 export interface LegPreset {
   id: string; name: string; legModelId: string | null; count: 4 | 5 | 6; side: number; front: number; rear: number; height: number; createdAt: number;
   rules?: LegRule[];
-  /** Ayaklarla GELEN set (yıldız): set seçilmemiş ayak (hızlı gövde, baza seti) bunu alır; işaretli yoksa ilk set. */
   isDefault?: boolean;
 }
 
@@ -1231,6 +1249,8 @@ export interface AppState {
   plinthPickHeight: number; setPlinthPickHeight: (h: number) => void;
   /** Yerleştirmede kullanılacak ayak seti (LegPreset id; null = yerleşik ayak, varsayılan düzen). */
   plinthPickPresetId: string | null; setPlinthPickPresetId: (id: string | null) => void;
+  /** Yerleştirmede kullanılacak AYAK (LegModel id; null = yıldızlı ayak). */
+  plinthPickLegId: string | null; setPlinthPickLegId: (id: string | null) => void;
   /** Gövde yüz rolleri: "Show face roles" açıkken liste ve sahnede tıklanabilir rol rozetleri (iki yön de store'dan). */
   showFaceRoles: boolean; setShowFaceRoles: (b: boolean) => void;
   faceRoleHover: { shapeId: string; gi: number } | null; setFaceRoleHover: (h: { shapeId: string; gi: number } | null) => void;
@@ -1662,6 +1682,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   setPlinthPick: (c, i) => set({ plinthPickCandidates: c, plinthPickIndex: i }),
   plinthPickHeight: 100, setPlinthPickHeight: (h) => set({ plinthPickHeight: Math.max(1, h), plinthPickCandidates: [], plinthPickIndex: 0 }),
   plinthPickPresetId: null, setPlinthPickPresetId: (id) => set({ plinthPickPresetId: id }),
+  plinthPickLegId: null, setPlinthPickLegId: (id) => set({ plinthPickLegId: id }),
   showFaceRoles: false, setShowFaceRoles: (b) => set({ showFaceRoles: b, ...(b ? {} : { faceRoleHover: null }) }),
   faceRoleHover: null, setFaceRoleHover: (h) => set({ faceRoleHover: h }),
 

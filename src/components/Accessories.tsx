@@ -1,16 +1,16 @@
-/* AKSESUAR SEKMESİ — kategori soldaki raydan (Legs · Connector · Connector layout · Panel rules · Layers); Assembly / Parameters ile aynı parçalar.
+/* AKSESUAR SEKMESİ — kategori soldaki raydan (Legs · Leg layout · Connector · … · Layers); Assembly / Parameters ile aynı parçalar.
    Panel kuralları (temsili dolap → tek parça: kenar bandı + bağlayıcı, rol kopyaları) ve bağlayıcılar dosyanın ikinci yarısında (çekirdek: ConnectorService).
-   Ayak modeli: 3 yuva (Top · Middle · Bottom), her parça nihai ölçü + taşıma + Stretch + katman; delikler önizlemede parça yüzüne
-   tıklanarak eklenir (yön = yüz normali, parçaya bağlı). Ayak seti ("kaset") = model + köşe düzeni + mesafeler + yükseklik; yerleşim
-   otomatik (gövde yüz rolleri). Katmanlar kütüphane geneli (ad + renk). Kütüphane IndexedDB'de. */
+   AYAK (Legs): temsili ayak ya da kendi modeli (3 yuva: Top · Middle · Bottom) + PANELDEKİ delikler — sahneli, adım adım düzenleyici (LegEditor).
+   AYAK DİZİLİMİ (Leg layout): kaç ayak + kenarlardan mesafeler — ayaktan bağımsız kayıt; yerleşim otomatik (gövde yüz rolleri).
+   Katmanlar kütüphane geneli (ad + renk). Kütüphane IndexedDB'de. */
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { Canvas, type ThreeEvent, useFrame, useThree } from '@react-three/fiber';
-import { ContactShadows, GizmoHelper, Grid, Html, Line, OrbitControls, useGizmoContext } from '@react-three/drei';
-import { Plus, Trash2, Upload, Pencil, RotateCcw, Drill, Check, Search, ChevronDown, ChevronLeft, ChevronRight, Copy, CopyPlus, ArrowLeft, RefreshCw, SlidersHorizontal, FlaskConical, Crosshair, Magnet, Maximize2, Minus, MousePointer2, PenLine, Scissors, Spline, Square, BoxSelect, Star, Circle as CircleIcon, Move, MoveVertical, Eye, EyeOff, MousePointerClick, X, Wand2 } from 'lucide-react';
+import { GizmoHelper, Html, Line, OrbitControls } from '@react-three/drei';
+import { AlertTriangle, BookOpen, Plus, Trash2, Upload, Pencil, RotateCcw, Drill, Check, Search, ChevronDown, ChevronLeft, ChevronRight, Copy, CopyPlus, ArrowLeft, RefreshCw, SlidersHorizontal, FlaskConical, Crosshair, Magnet, Maximize2, Minus, MousePointer2, PenLine, Scissors, Spline, Square, BoxSelect, Star, Circle as CircleIcon, Move, MoveVertical, Eye, EyeOff, MousePointerClick, X, Wand2 } from 'lucide-react';
 import {
   type AccessoryLayer, type AccessoryUnit, type ConnHole, type ConnOp, type ConnOpType, type ConnPart, type ConnShape, type ConnSurface, type Connector, type ConnectorGroup, type ConnectorLayoutSet,
-  type HoleSpec, type LayoutKind, type LayoutLine, type LegModel, type LegModelPart, type LegPartRole, type LegPreset, type PanelEdgeDir, type PanelSurface,
+  type LayoutKind, type LayoutLine, type LegHole, type LegKind, type LegModel, type LegModelPart, type LegPartRole, type LegPlate, type LegPreset, type LegRep, type PanelEdgeDir, type PanelSurface,
   type PanelTypeConfig, type PanelTypeId, type BasePanelTypeId, type StepEnds, type BandTypeId, useAppStore, useStoreFields,
   type DrawerBoxConfig, type DrawerBoxKind, type DrawerBoxType, type DrawerBottomRel, type DrawerCornerKey, type DrawerEdit, type DrawerSlot, DRAWER_BOX_DEFAULTS,
   type Hanger, type HangerBackHole, type HangerHole, type Lift, type LiftHole, type DrawerRail, type DrawerRailType, type RailHole, type RailFrontHole, type RailSize, RAIL_LENGTHS, RAIL_LENGTHS_MORE, DRAWER_RAIL_DEFAULTS, type DoorGroup, type DrawerFit, railBoxType,
@@ -18,16 +18,16 @@ import {
 } from '../store';
 import { Icon, UI_FONT, useEscapeOwner, EditorBar, NavLevel } from './Ui';
 import { useChrome } from '../store';
-import { type AxisDir, type Vec3, round1, standardLegRules } from './Geometry';
+import { type Vec3, round1, standardLegRules } from './Geometry';
 import {
-  ACCESSORY_ACCEPT, HOLE_AXES, HOLE_DEFAULTS, LAYER_DEFAULT_COLOR, type LegAssemblyPart, type LegHoleAt, type SnapPoint, accessoryGeometryNow, assemblyFootprint, axisVecOf,
-  deleteAccessoryLayer, deleteLegModel, deleteLegPreset, defaultLegPreset, setDefaultLegPreset, detectPartEmbed, holeAxisOf, holeLegPos, holePosFromLeg, importAccessoryFile, layerUseCount, legAssembly, legContactHeight, legHolesAt,
-  legModelDims, legModelHasStem, legPartDims, legPartEmbed, legPartOffset, legPartStretches, legTopHeight, meshSnapPoints, newAccessoryLayer, newHole, newLegModel, newLegPreset, onAccessoryGeometry,
-  presetLayout, pruneUnusedAccessoryModels, saveAccessoryLayer, saveLegModel, saveLegPreset, snapDirToAxis, updateAccessoryModel,
+  ACCESSORY_ACCEPT, LAYER_DEFAULT_COLOR, LEG_BRANDS, LEG_HOLE_MAX, LEG_KINDS, LEG_KIND_LABEL, LEG_KIND_SUB, LEG_REP_DEFAULT, LEG_TRUST_TITLE, type LegAssemblyPart, type LegTone, accessoryGeometryNow,
+  defaultLeg, defaultLegPreset, deleteAccessoryLayer, deleteLegModel, deleteLegPreset, detectPartEmbed, duplicateLeg, duplicateLegPreset, importAccessoryFile, layerUseCount, legAssembly, legContactHeight, legDiameter,
+  legKindOf, legModelDims, legModelHasStem, legPartDims, legPartEmbed, legPartOffset, legPartStretches, legRepParts, legSummary, legTrust, legUseCount, legWithKind, newAccessoryLayer, newLeg, newLegPreset, onAccessoryGeometry,
+  presetLayout, pruneUnusedAccessoryModels, saveAccessoryLayer, saveLeg, saveLegPreset, setDefaultLeg, setDefaultLegPreset, updateAccessoryModel,
 } from './AccessoryService';
 import {
-  CARD_BODY, CARD_BODY_STYLE, CardAction, FIELD_INPUT, LegLayoutCells, LegLayoutDiagram, QB_CELL_ROW, QbNum, QbSection, QbSelect,
-  FieldBox, QbSwitch, ROW_SEL_BAR, ROW_SEL_HEAD, ReadCell, ReadValue, RowCells, RowChevron, SECTION_LABEL, type SegItem, Segmented, SelectBox, rectLegPoints, rowCardClass,
+  CARD_BODY, CARD_BODY_STYLE, CardAction, FIELD_INPUT, LegLayoutDiagram, QB_CELL_ROW, QbNum, QbSection, QbSelect,
+  FieldBox, QbSwitch, ROW_SEL_BAR, ROW_SEL_HEAD, RowCells, RowChevron, SECTION_LABEL, type SegItem, Segmented, SelectBox, rectLegPoints, rowCardClass,
   unitTxt, BandMark, ConnMark, ConnGlyph, ClearanceRow, EdgeRuleTable, type EdgeRuleRow,
   PanelSteps, type StepEdit, hintCells,
 } from './Assembly';
@@ -59,7 +59,7 @@ import {
   RAIL_TYPES, railDrop, railScrewY, drawerFrontFixNote, drawerFrontFixPoints, setDrawerFrontFix,
   type BayPlan, type BayDrawerEstimate, BAY_FRONT_T, railProfileNow, baySideOn, bayGap, bayFill,
 } from './DrawerService';
-import { MetalMat, SceneDim, ViewCube } from './Scene';
+import { MetalMat, type MetalKind, SceneDim, ViewCube } from './Scene';
 import { useDraft as useSketch } from './Draft';
 import { syncPlinthSetsUsingPreset } from './PlinthService';
 import { DrawerSideSchematic, fmt1, stop } from './PanelSchematics';
@@ -81,7 +81,7 @@ const MUTED = 'text-[10.5px] text-stone-400 tabular-nums';
 /** Set düzenleyici önizlemesinin örnek gövde izi (mm): set gövdeden bağımsızdır (kenardan mm), yerleşince gerçek ize göre çözülür. */
 const SAMPLE_W = 600, SAMPLE_D = 560;
 
-/* ═════════════════════════════════ Önizleme sahnesi ═════════════════════════════════ */
+/* ═════════════════════════════════ Ortak sahne parçaları (ayak · bağlayıcı) ═════════════════════════════════ */
 function useDraftAssembly(leg: LegModel | null, h: number): LegAssemblyPart[] | null {
   const [tick, setTick] = useState(0);
   useEffect(() => onAccessoryGeometry(() => setTick(t => t + 1)), []);
@@ -90,87 +90,18 @@ function useDraftAssembly(leg: LegModel | null, h: number): LegAssemblyPart[] | 
   // eslint-disable-next-line react-hooks/exhaustive-deps
   return useMemo(() => (leg && leg.parts.length ? legAssembly(leg, h, accessoryGeometryNow) : null), [key, h, tick]);
 }
-/* Sahne dili: yumuşak eksen renkleri (doygun kırmızı / yeşil / mavi yerine), turuncu yalnız seçim. */
-const AXIS = { x: '#c75050', y: '#4a9a62', z: '#4a74c9' } as const;
-const SEL = '#ea580c', INK = '#57534e', SOFT = '#b8b0a4';
+/* Sahne dili: turuncu yalnız seçim. */
+const SEL = '#ea580c';
 const PREVIEW_H = 320;
-/** Kamera: model ya da yükseklik kutusu değişince 3/4 görünüşe oturur (fitKey = parçalar + yükseklik). */
-function FitView({ R, total, fitKey }: { R: number; total: number; fitKey: string }) {
-  const camera = useThree(s => s.camera) as THREE.PerspectiveCamera;
-  const controls = useThree(s => s.controls) as unknown as { target: THREE.Vector3; update: () => void } | null;
-  useEffect(() => {
-    // 3/4 görünüş: hedef modelin ortası, uzaklık görüş alanına (fov 26°) model + pay sığacak kadar
-    const target = new THREE.Vector3(0, total * 0.5, 0);
-    camera.position.copy(target).addScaledVector(new THREE.Vector3(0.62, 0.42, 0.68).normalize(), R * 3.9);
-    camera.near = Math.max(0.2, R * 0.005); camera.far = R * 80; camera.updateProjectionMatrix();
-    if (controls) { controls.target.copy(target); controls.update(); } else camera.lookAt(target);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [fitKey, !!controls]);
-  return null;
-}
-/** Bağlayıcı sahnesinin gizmosu: ana sahnedekiyle aynı (Scene.ViewCube); kamera drei'nin kendi süzülmesiyle döner. */
-function MiniTriad() {
-  const { tweenCamera } = useGizmoContext();
-  return <group scale={30}><ViewCube onSnap={dir => tweenCamera(dir)} /></group>;
-}
-/** ORİJİN (0,0,0): ayağın zemine bastığı nokta, iz merkezi — küçük nokta + üç kısa ince eksen çizgisi (yazı rozeti yok). */
-function OriginMark({ len }: { len: number }) {
-  const r = Math.max(0.45, len * 0.045);
-  const axis = (to: [number, number, number], color: string, label: string) => (
-    <group key={label}>
-      <Line points={[[0, 0, 0], to]} color={color} lineWidth={1.1} transparent opacity={0.8} depthTest={false} renderOrder={10} />
-      <Html position={to} center zIndexRange={[20, 30]} style={{ pointerEvents: 'none' }}>
-        <span style={{ fontFamily: UI_FONT, fontSize: 8.5, fontWeight: 700, color, letterSpacing: '0.04em', textShadow: '0 0 2px #fff, 0 0 2px #fff', transform: 'translate(7px, -6px)', display: 'inline-block' }}>{label}</span>
-      </Html>
-    </group>
-  );
-  return (
-    <group>
-      {axis([len, 0, 0], AXIS.x, 'x')}{axis([0, len, 0], AXIS.y, 'y')}{axis([0, 0, len], AXIS.z, 'z')}
-      <mesh renderOrder={11}><sphereGeometry args={[r, 16, 12]} /><meshBasicMaterial color={INK} depthTest={false} /></mesh>
-    </group>
-  );
-}
-/** Yükseklik ölçüsü: modelin yanında ince dikey ölçü çizgisi + uçlarda kısa tırnaklar + değer. */
-function HeightMark({ x, total }: { x: number; total: number }) {
-  const t = Math.max(0.8, total * 0.025);
-  return (
-    <group>
-      <Line points={[[x, 0, 0], [x, total, 0]]} color={SOFT} lineWidth={0.9} />
-      <Line points={[[x - t, 0, 0], [x + t, 0, 0]]} color={SOFT} lineWidth={0.9} />
-      <Line points={[[x - t, total, 0], [x + t, total, 0]]} color={SOFT} lineWidth={0.9} />
-      <Html position={[x, total / 2, 0]} zIndexRange={[20, 30]} style={{ pointerEvents: 'none', transform: 'translate(7px, -50%)' }}>
-        <span style={{ fontFamily: UI_FONT, fontSize: 9.5, fontWeight: 600, color: INK, whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums', textShadow: '0 0 2px #fff, 0 0 2px #fff' }}>
-          {fmt1(total)}
-        </span>
-      </Html>
-    </group>
-  );
-}
-/** Hayalet panel: temas düzleminde yarı saydam 18 mm levha (panele giren kısım görünür); ışına yanıt vermez. */
-function GhostPanel({ y, size }: { y: number; size: number }) {
-  const t = 18;
-  const edges = useMemo(() => { const h = size / 2; const pts: [number, number, number][] = [[-h, 0, -h], [h, 0, -h], [h, 0, h], [-h, 0, h], [-h, 0, -h]]; return pts; }, [size]);
-  return (
-    <group position={[0, y, 0]}>
-      <mesh position={[0, t / 2, 0]} raycast={() => null} renderOrder={5}>
-        <boxGeometry args={[size, t, size]} />
-        <meshStandardMaterial color="#d6b98f" transparent opacity={0.16} depthWrite={false} roughness={0.9} />
-      </mesh>
-      <Line points={edges} color="#c9b18f" lineWidth={0.9} transparent opacity={0.7} />
-      <Line points={edges.map(p => [p[0], t, p[2]] as [number, number, number])} color="#c9b18f" lineWidth={0.9} transparent opacity={0.5} />
-    </group>
-  );
-}
 const UP = new THREE.Vector3(0, 1, 0);
 const quatToDir = (dir: Vec3) => new THREE.Quaternion().setFromUnitVectors(UP, new THREE.Vector3(...dir).normalize());
 const circlePts = (r: number, n = 48): [number, number, number][] => Array.from({ length: n + 1 }, (_, i) => { const a = (i / n) * Math.PI * 2; return [Math.cos(a) * r, 0, Math.sin(a) * r]; });
 /** DELİK İŞARETİ (CAD delik özelliği gibi): ağızda halka + yönde yarı saydam silindir + eksen çizgisi; seçili turuncu, tık satırı seçer. */
-function HoleGlyph({ at, selected, onClick }: { at: Pick<LegHoleAt, 'center' | 'dir' | 'radius' | 'depth'>; selected: boolean; onClick: () => void }) {
+function HoleGlyph({ at, selected, onClick }: { at: { center: Vec3; dir: Vec3; radius: number; depth: number }; selected: boolean; onClick: () => void }) {
   const gl = useThree(s => s.gl);
   const q = useMemo(() => quatToDir(at.dir), [at.dir]);
   const ring = useMemo(() => circlePts(at.radius), [at.radius]);
-  const color = selected ? SEL : INK;
+  const color = selected ? SEL : '#57534e';
   const d = at.depth;
   return (
     <group position={at.center} quaternion={q}>
@@ -184,220 +115,13 @@ function HoleGlyph({ at, selected, onClick }: { at: Pick<LegHoleAt, 'center' | '
     </group>
   );
 }
-/** Delik kipinde imlecin altındaki nokta: hayalet halka + artı; yakalanmışsa türüne göre işaret (■ köşe · ▲ orta · ◎ merkez). */
-function HoverRing({ at, radius }: { at: HoverAt; radius: number }) {
-  const q = useMemo(() => quatToDir(at.dir), [at.dir]);
-  const ring = useMemo(() => circlePts(radius), [radius]);
-  const mark = at.kind === 'vertex' ? <rect x="2" y="2" width="8" height="8" /> : at.kind === 'mid' ? <path d="M6 1.5 L11 10.5 L1 10.5 Z" /> : at.kind === 'center' ? <circle cx="6" cy="6" r="4.2" /> : null;
-  return (
-    <group position={at.point} quaternion={q}>
-      <Line points={ring} color={SEL} lineWidth={1.4} depthTest={false} renderOrder={13} />
-      <Line points={[[-radius * 1.6, 0, 0], [radius * 1.6, 0, 0]]} color={SEL} lineWidth={0.8} depthTest={false} renderOrder={13} />
-      <Line points={[[0, 0, -radius * 1.6], [0, 0, radius * 1.6]]} color={SEL} lineWidth={0.8} depthTest={false} renderOrder={13} />
-      {mark && (
-        <Html center zIndexRange={[20, 30]} style={{ pointerEvents: 'none' }}>
-          <svg width="12" height="12" viewBox="0 0 12 12" style={{ display: 'block', fill: 'none', stroke: SEL, strokeWidth: 1.6, filter: 'drop-shadow(0 0 1.5px #fff)' }}>{mark}</svg>
-        </Html>
-      )}
-    </group>
-  );
-}
-type PickAt = { point: Vec3; dir: Vec3; part: LegPartRole };
-type HoverAt = PickAt & { kind: SnapPoint['kind'] | null };
-/** Yakalama adayı (ayak uzayında): parça yakalama noktası + parça yeri / ölçeği uygulanmış; normaller ölçekle düzeltilmiş. */
-type SnapCand = { kind: SnapPoint['kind']; point: Vec3; normals: Vec3[]; part: LegPartRole };
-const SNAP_PX = 14;
-function snapCandidatesOf(parts: LegAssemblyPart[]): SnapCand[] {
-  const out: SnapCand[] = [];
-  for (const p of parts) {
-    for (const s of meshSnapPoints(p.geo)) {
-      const point: Vec3 = [p.x + s.p[0] * p.scaleX, p.y + s.p[1] * p.scaleY, p.z + s.p[2] * p.scaleZ];
-      const normals = s.normals.map(n => { const v = new THREE.Vector3(n[0] / (p.scaleX || 1), n[1] / (p.scaleY || 1), n[2] / (p.scaleZ || 1)).normalize(); return [v.x, v.y, v.z] as Vec3; });
-      out.push({ kind: s.kind, point, normals, part: p.role });
-    }
-  }
-  return out;
-}
-/** Parça: katman renginde; normal kipte tık yuva satırını açar; delik kipinde olaylar yakalayıcıya (LegScene) gider. */
-function PartMesh({ p, color, highlight, holeMode, onMove, onPick, onSelect, onLeave }: {
-  p: LegAssemblyPart; color: string; highlight: boolean; holeMode: boolean;
-  onMove: (e: any, part: LegAssemblyPart) => void; onPick: () => void; onSelect: () => void; onLeave: () => void;
-}) {
-  const gl = useThree(s => s.gl);
-  return (
-    <mesh geometry={p.geo} position={[p.x, p.y, p.z]} scale={[p.scaleX, p.scaleY, p.scaleZ]} castShadow receiveShadow
-      onPointerMove={e => { if (!holeMode) return; e.stopPropagation(); onMove(e, p); }}
-      onPointerOver={e => { e.stopPropagation(); gl.domElement.style.cursor = holeMode ? 'crosshair' : 'pointer'; }}
-      onPointerOut={() => { onLeave(); gl.domElement.style.cursor = ''; }}
-      onClick={e => { e.stopPropagation(); if (holeMode) onPick(); else onSelect(); }}>
-      <meshStandardMaterial color={color} roughness={0.52} metalness={0.1} emissive={highlight ? SEL : '#000000'} emissiveIntensity={highlight ? 0.22 : 0} />
-    </mesh>
-  );
-}
-/** Delik kipinde TÜM yakalama noktaları soluk nokta olarak (nerede yakalayacağı görünür). */
-function SnapDots({ cands }: { cands: SnapCand[] }) {
-  const geo = useMemo(() => { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(cands.flatMap(c => c.point), 3)); return g; }, [cands]);
-  useEffect(() => () => geo.dispose(), [geo]);
-  if (!cands.length) return null;
-  return <points geometry={geo} renderOrder={11}><pointsMaterial size={3} sizeAttenuation={false} color="#a3998c" depthTest={false} transparent opacity={0.85} /></points>;
-}
-/** Sahne içi: parçalar + delikler + yakalama. Delik kipinde ≤ 14 px içindeki yakalama noktasına kilitlenir (boşluktaki delik ağzı da),
- *  yoksa yüzey noktası (0,5 mm). Yön: yüz normali ya da noktanın kameraya bakan normali, eksene kıstırılmış. */
-function LegScene({ parts, holes, layers, openSlot, onSelectSlot, holeMode, holeRadius, selectedHoleId, onSelectHole, onAddHole, R }: {
-  parts: LegAssemblyPart[] | null; holes: LegHoleAt[]; layers: AccessoryLayer[]; openSlot: LegPartRole | null; onSelectSlot: (r: LegPartRole) => void;
-  holeMode: boolean; holeRadius: number; selectedHoleId: string | null; onSelectHole: (id: string | null) => void; onAddHole: (at: PickAt) => void; R: number;
-}) {
-  const camera = useThree(s => s.camera), size = useThree(s => s.size), gl = useThree(s => s.gl);
-  const [hover, setHover] = useState<HoverAt | null>(null);
-  const hoverRef = useRef<HoverAt | null>(null); hoverRef.current = hover;
-  useEffect(() => { if (!holeMode) setHover(null); }, [holeMode]);
-  const cands = useMemo(() => (holeMode && parts ? snapCandidatesOf(parts) : []), [holeMode, parts]);
-  // Harness kancası (yalnız dev): imlecin altındaki yakalama + ayak uzayı → kanvas pikseli izdüşümü
-  useEffect(() => {
-    if (!import.meta.env.DEV) return;
-    const w = window as unknown as Record<string, unknown>;
-    w.__legHover = hover; w.__legSnaps = cands;
-    w.__legProject = (pt: Vec3) => { const v = new THREE.Vector3(...pt).project(camera); return [(v.x + 1) / 2 * size.width, (1 - v.y) / 2 * size.height]; };
-  }, [hover, cands, camera, size]);
-  const colorOf = (p: LegAssemblyPart) => layers.find(l => l.id === p.layerId)?.color ?? LAYER_DEFAULT_COLOR;
-  const faceDir = (e: any): Vec3 | null => {
-    if (!e.face) return null;
-    const n = e.face.normal.clone().applyMatrix3(new THREE.Matrix3().getNormalMatrix(e.object.matrixWorld)).normalize();
-    return snapDirToAxis([n.x, n.y, n.z]);
-  };
-  const onMove = (e: any, part: LegAssemblyPart | null) => {
-    if (!holeMode) return;
-    const px = e.pointer as THREE.Vector2;
-    let best: SnapCand | null = null, bestD = SNAP_PX, bestZ = Infinity;
-    const v = new THREE.Vector3();
-    for (const c of cands) {
-      v.set(c.point[0], c.point[1], c.point[2]).project(camera);
-      if (v.z > 1 || v.z < -1) continue;
-      const d = Math.hypot((v.x - px.x) * size.width / 2, (v.y - px.y) * size.height / 2);
-      if (d < bestD - 0.5 || (d <= bestD + 0.5 && v.z < bestZ)) { best = c; bestD = Math.min(bestD, d); bestZ = v.z; }
-    }
-    const fd = part ? faceDir(e) : null;
-    if (best) {
-      let dir = fd && part && part.role === best.part ? fd : null;
-      if (!dir) {
-        // Kameraya en çok bakan normal
-        const toCam = new THREE.Vector3().subVectors(camera.position, new THREE.Vector3(...best.point)).normalize();
-        let bn = best.normals[0] ?? [0, 1, 0], bd = -Infinity;
-        for (const n of best.normals) { const d = n[0] * toCam.x + n[1] * toCam.y + n[2] * toCam.z; if (d > bd) { bd = d; bn = n; } }
-        dir = snapDirToAxis(bn);
-      }
-      setHover({ point: best.point, dir, part: best.part, kind: best.kind });
-    } else if (part && fd) {
-      const pt = e.point as THREE.Vector3;
-      setHover({ point: [Math.round(pt.x * 2) / 2, Math.round(pt.y * 2) / 2, Math.round(pt.z * 2) / 2], dir: fd, part: part.role, kind: null });
-    } else setHover(null);
-  };
-  const pick = () => { const h = hoverRef.current; if (h) onAddHole({ point: h.point, dir: h.dir, part: h.part }); };
-  return (
-    <>
-      {parts?.map((p, i) => (
-        <PartMesh key={`${p.modelId}-${i}`} p={p} color={colorOf(p)} highlight={openSlot === p.role} holeMode={holeMode}
-          onMove={onMove} onPick={pick} onSelect={() => onSelectSlot(p.role)} onLeave={() => { if (!hoverRef.current?.kind) setHover(null); }} />
-      ))}
-      {holes.map(at => <HoleGlyph key={at.hole.id} at={at} selected={at.hole.id === selectedHoleId} onClick={() => onSelectHole(at.hole.id)} />)}
-      {holeMode && (
-        <>
-          {/* Arka plan küresi: parça dışında da imleç izlenir (delik merkezi boşlukta kalabilir); görünmez, ışına yanıt verir */}
-          <mesh onPointerMove={e => { e.stopPropagation(); onMove(e, null); gl.domElement.style.cursor = 'crosshair'; }} onPointerOut={() => { setHover(null); gl.domElement.style.cursor = ''; }}
-            onClick={e => { e.stopPropagation(); pick(); }}>
-            <sphereGeometry args={[R * 30, 12, 8]} />
-            <meshBasicMaterial side={THREE.BackSide} transparent opacity={0} depthWrite={false} colorWrite={false} />
-          </mesh>
-          <SnapDots cands={cands} />
-          {hover && <HoverRing at={hover} radius={holeRadius} />}
-        </>
-      )}
-    </>
-  );
-}
 const HUD: React.CSSProperties = { fontFamily: UI_FONT, fontSize: 10.5, color: '#8a8378', pointerEvents: 'none', fontVariantNumeric: 'tabular-nums' };
 const PREVIEW_TOOL = (on: boolean) => `h-[24px] px-2 flex items-center gap-1.5 rounded-[6px] text-[10.5px] font-semibold transition-colors duration-150
   ${on ? 'bg-[#ffeddf] text-[#c2410c] ring-[1.5px] ring-[#ef8f50] font-semibold' : 'bg-white/90 text-stone-600 ring-1 ring-[#e3ddd4] hover:bg-white hover:ring-[#cfc7bc] hover:text-stone-900'}`;
-/** Ayak önizleme sahnesi. Sol sürükle döndür, sağ sürükle kaydır, tekerlek yaklaş (kenar çubuğunu kaydırmaz); "Hole" kipi delik ekler. */
-function LegPreview({ leg, parts, height, layers, openSlot, onSelectSlot, holeMode, onHoleMode, holeRadius, selectedHoleId, onSelectHole, onAddHole }: {
-  leg: LegModel | null; parts: LegAssemblyPart[] | null; height: number; layers: AccessoryLayer[]; openSlot: LegPartRole | null; onSelectSlot: (r: LegPartRole) => void;
-  holeMode: boolean; onHoleMode: (b: boolean) => void; holeRadius: number; selectedHoleId: string | null; onSelectHole: (id: string | null) => void;
-  onAddHole: (at: PickAt) => void;
-}) {
-  const box = useRef<HTMLDivElement>(null);
-  // Tekerlek sahnede kalır (yakınlaştırma); kenar çubuğu kaymaz. React'in wheel'i passive → yerel dinleyici.
-  useEffect(() => {
-    const el = box.current; if (!el) return;
-    const onWheel = (e: WheelEvent) => e.preventDefault();
-    el.addEventListener('wheel', onWheel, { passive: false });
-    return () => el.removeEventListener('wheel', onWheel);
-  }, []);
-  const footprint = useMemo(() => (parts ? Math.max(20, assemblyFootprint(parts)) : 60), [parts]);
-  // total = model tepesi (kadraj); contact = temas yüksekliği (panelin altı; ölçü ve HUD) — pimler panele giriyorsa farklıdır
-  const total = useMemo(() => (parts ? legTopHeight(parts) : height), [parts, height]);
-  const contact = useMemo(() => (parts ? legContactHeight(parts) : height), [parts, height]);
-  const holes = useMemo(() => (leg ? legHolesAt(leg, parts) : []), [leg, parts]);
-  const R = Math.max(total, footprint) * 1.15;
-  // Kamera model ya da yükseklik kutusu değişince modele yeniden oturur (kutu Enter / blur ile tek seferde yazılır).
-  const fitKey = parts ? `${parts.map(p => p.modelId).join('|')}@${Math.round(total)}@${Math.round(footprint)}` : 'none';
-  return (
-    <div ref={box} onContextMenu={e => e.preventDefault()} className="relative w-full rounded-[9px] overflow-hidden ring-1 ring-[#e3ddd4]"
-      style={{ height: PREVIEW_H, background: 'linear-gradient(180deg,#fbfaf7 0%,#f2eee7 100%)', overscrollBehavior: 'contain' }}>
-      <Canvas dpr={[1, 2]} shadows camera={{ position: [R * 2.6, total * 0.5 + R * 1.9, R * 2.85], fov: 26, near: 1, far: 20000 }}
-        gl={{ antialias: true, alpha: true }} style={{ touchAction: 'none' }} onPointerMissed={() => { if (!holeMode) onSelectHole(null); }}>
-        <FitView R={R} total={total} fitKey={fitKey} />
-        {/* Stüdyo: gökyüzü/zemin yarım küre + yumuşak gölgeli ana ışık + arkadan dolgu */}
-        <hemisphereLight args={['#ffffff', '#d8d1c6', 0.95]} />
-        <directionalLight position={[R * 1.4, R * 2.4, R * 1.1]} intensity={0.7} castShadow shadow-mapSize={[2048, 2048]}
-          shadow-camera-left={-R} shadow-camera-right={R} shadow-camera-top={R} shadow-camera-bottom={-R} shadow-camera-near={0.5} shadow-camera-far={R * 8} shadow-bias={-0.0004} shadow-radius={6} />
-        <directionalLight position={[-R * 2, R * 1.1, -R * 1.6]} intensity={0.42} />
-        <directionalLight position={[R * 0.4, R * 0.8, -R * 2.2]} intensity={0.22} />
-        {/* Zemin: ince, düşük kontrastlı ızgara (10 mm hücre, 50 mm bölüm) + yumuşak temas gölgesi */}
-        <Grid position={[0, -0.02, 0]} args={[R * 6, R * 6]} cellSize={10} cellThickness={0.55} cellColor="#d9d2c7" sectionSize={50} sectionThickness={0.9}
-          sectionColor="#c3bab0" fadeDistance={R * 4} fadeStrength={1.6} infiniteGrid followCamera={false} />
-        <ContactShadows position={[0, 0.01, 0]} opacity={0.3} scale={R * 3} blur={2.8} far={total + 10} resolution={512} color="#2f2a25" />
-        <LegScene parts={parts} holes={holes} layers={layers} openSlot={openSlot} onSelectSlot={onSelectSlot} holeMode={holeMode} holeRadius={holeRadius}
-          selectedHoleId={selectedHoleId} onSelectHole={onSelectHole} onAddHole={onAddHole} R={R} />
-        <OriginMark len={Math.max(footprint * 0.45, total * 0.16)} />
-        {parts && <HeightMark x={footprint / 2 + Math.max(8, footprint * 0.22)} total={contact} />}
-        {parts && <GhostPanel y={contact} size={Math.max(footprint * 1.9, 90)} />}
-        {/* Sol = döndür · orta = yaklaş · SAĞ = kaydır */}
-        <OrbitControls makeDefault enablePan screenSpacePanning panSpeed={0.9} enableDamping dampingFactor={0.12} minDistance={R * 1.2} maxDistance={R * 12} maxPolarAngle={Math.PI * 0.85}
-          mouseButtons={{ LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.PAN }} />
-        <GizmoHelper alignment="bottom-right" margin={[52, 56]}>
-          <MiniTriad />
-        </GizmoHelper>
-      </Canvas>
-      {/* Sağ üst: Hole kipi (yüzeye / yakalama noktasına tık → delik) */}
-      {parts && (
-        <div className="absolute right-2 top-2 flex items-center gap-1" style={{ fontFamily: UI_FONT }}>
-          <button type="button" title={holeMode ? 'Hole mode — click a face or a snap point (corner · edge middle · circle centre); Esc to leave' : 'Add holes by clicking the part faces (snaps to corners, edge middles and circle centres)'}
-            onClick={e => { stop(e); onHoleMode(!holeMode); }} className={PREVIEW_TOOL(holeMode)}>
-            <Drill size={12} strokeWidth={2.1} />{holeMode ? 'Click a face' : 'Hole'}
-          </button>
-        </div>
-      )}
-      {parts && (
-        <div className="absolute left-2.5 bottom-2 flex items-center gap-1.5" style={HUD}>
-          <span className="font-semibold text-stone-500" title={total - contact > 0.05 ? `Height to the panel; ${fmt1(total - contact)} mm goes into the panel` : 'Height to the panel'}>H {fmt1(contact)}</span>
-          {total - contact > 0.05 && <><span>·</span><span title="Into the panel">↑ {fmt1(total - contact)}</span></>}<span>·</span>
-          <span className="font-semibold text-stone-500">Ø {fmt1(footprint)}</span><span>·</span>
-          <span>{parts.length} part{parts.length === 1 ? '' : 's'}</span>
-          {holes.length > 0 && <><span>·</span><span>{holes.length} hole{holes.length === 1 ? '' : 's'}</span></>}
-        </div>
-      )}
-      {!parts && leg && leg.parts.length > 0 && (
-        <div className="absolute inset-0 flex items-center justify-center text-[11px] text-stone-400" style={{ fontFamily: UI_FONT }}>Loading…</div>
-      )}
-      {!parts && (!leg || !leg.parts.length) && (
-        <div className="absolute inset-0 flex items-center justify-center text-[11px] text-stone-400" style={{ fontFamily: UI_FONT }}>Add a model below</div>
-      )}
-    </div>
-  );
-}
 
-/* ═════════════════════════════════ Ayak modeli: 3 yuva ═════════════════════════════════
-   Yuva = Assembly satırı gibi başlık; tıklayınca kart (Size / Move nihai mm · Stretch · Unit · Up · Layer). Tek kart açık. */
+/* ═════════════════════════════════ Kendi ayak modeli: 3 yuva ═════════════════════════════════
+   Yuva = Assembly satırı gibi başlık; tıklayınca kart (Size / Move nihai mm · Stretch · Unit · Up · Layer). Tek kart açık. Ayak düzenleyicisinin
+   2. adımında (LegEditor) durur; delikler modelin üstünde DEĞİL, panelde girilir (3. adım). */
 /** Düzenlenebilir hücre (beyaz; Assembly hücreleriyle aynı görünüm). */
 const EditCell = ({ label, title, className = '', children }: { label: string; title?: string; className?: string; children: React.ReactNode }) => (
   <div title={title} onClick={stop} className={`${className} yago-cell min-w-0 h-full pl-2 pr-1 flex items-center gap-1`}>
@@ -447,7 +171,7 @@ function SlotRow({ role, draft, setDraft, onPick, busy, open, onToggle, layers }
   const setOff = (i: number, v: number) => { const o = [...off] as Vec3; o[i] = v; setPart({ offset: o }); };
   const num = (v: number, on: (v: number) => void, min = -100000) => <QbNum value={v} min={min} w={46} onCommit={on} />;
   const toggle = (e: React.MouseEvent) => { stop(e); onToggle(); };
-  const removePart = () => setDraft({ ...draft, parts: draft.parts.filter(p => p.role !== role), holes: (draft.holes ?? []).filter(h => h.part !== role) });
+  const removePart = () => setDraft({ ...draft, parts: draft.parts.filter(p => p.role !== role) });
   return (
     <div className={rowCardClass(open, false, false)}>
       <div onClick={toggle} className={`relative h-[34px] pl-2.5 pr-1 flex items-center gap-2 cursor-pointer transition-colors duration-150 hover:bg-[#faf8f5] ${open ? ROW_SEL_HEAD : ''}`}>
@@ -489,7 +213,7 @@ function SlotRow({ role, draft, setDraft, onPick, busy, open, onToggle, layers }
               <CardAction compact icon={Upload} label="Replace" title="Replace the model file (size and move are kept)" onClick={() => onPick(role)} />
               <CardAction compact icon={RotateCcw} label="Reset" title="Model size, no move" onClick={() => setPart({ dims: undefined, offset: undefined, scale: undefined, embed: undefined })} />
               <div className="flex-1" />
-              <CardAction compact icon={Trash2} label="Remove" title="Remove this part (and its holes)" onClick={removePart} />
+              <CardAction compact icon={Trash2} label="Remove" title="Remove this part" onClick={removePart} />
             </div>
           </div>
         </div>
@@ -498,189 +222,12 @@ function SlotRow({ role, draft, setDraft, onPick, busy, open, onToggle, layers }
   );
 }
 
-/* ═════════════════════════════════ Delikler ═════════════════════════════════
-   Tek satır, kart yok: # · yön · X Y Z (ayak sıfırına göre) · Ø D · parça · sil. Satır ↔ 3D seçimi eşli; Delete siler. */
-const PART_OPTS: Array<{ v: string; label: string }> = [{ v: '', label: 'Origin' }, { v: 'top', label: 'Top' }, { v: 'stem', label: 'Middle' }, { v: 'base', label: 'Bottom' }];
-const DIR_OPTS = [...HOLE_AXES.map(a => ({ v: a.v as string, label: a.label })), { v: 'custom', label: '·' }];
 /** Satır içi küçük alan: harf + değer. */
 const Mini = ({ label, title, children }: { label: string; title?: string; children: React.ReactNode }) => (
   <span className="shrink-0 inline-flex items-center gap-[2px]" title={title} onClick={stop}>
     <span className="text-[10px] font-semibold text-stone-400">{label}</span>{children}
   </span>
 );
-function HoleRow({ hole, index, legPos, parts, selected, onSelect, onChange, onRemove }: {
-  hole: HoleSpec; index: number; legPos: Vec3; parts: LegAssemblyPart[] | null; selected: boolean; onSelect: () => void;
-  onChange: (patch: Partial<HoleSpec>) => void; onRemove: () => void;
-}) {
-  const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => { if (selected) ref.current?.scrollIntoView({ block: 'nearest' }); }, [selected]);
-  const axis = holeAxisOf(hole.dir);
-  const setLeg = (i: number, v: number) => { const p = [...legPos] as Vec3; p[i] = v; onChange({ pos: holePosFromLeg(p, hole.part, parts) }); };
-  const setPartRole = (v: string) => { const part = (v || null) as LegPartRole | null; onChange({ part, pos: holePosFromLeg(legPos, part, parts) }); };
-  const num = (v: number, on: (v: number) => void, min = -100000) => <QbNum value={v} min={min} w={36} onCommit={on} />;
-  return (
-    <div ref={ref} onClick={e => { stop(e); onSelect(); }}
-      className={`relative h-[30px] pl-2 pr-1 flex items-center gap-[5px] rounded-[8px] ring-1 cursor-pointer transition-colors duration-150
-        ${selected ? 'bg-[#fbf9f6] ring-[#d4cdc3]' : 'bg-white ring-[#e6e1d9] hover:ring-[#cfc7bc]'}`}>
-      {selected && <span className={ROW_SEL_BAR} />}
-      <span className={`shrink-0 w-[14px] text-[11px] font-semibold tabular-nums ${selected ? 'text-stone-700' : 'text-stone-400'}`}>{index + 1}</span>
-      <span onClick={stop} title="Drilling direction — out of the leg surface, into the panel it touches">
-        <QbSelect value={axis ?? 'custom'} options={DIR_OPTS} w={40} onChange={v => { if (v !== 'custom') onChange({ dir: axisVecOf(v as AxisDir) }); }} />
-      </span>
-      <Mini label="X" title="From the leg origin (mm)">{num(legPos[0], v => setLeg(0, v))}</Mini>
-      <Mini label="Y" title="From the leg origin (mm)">{num(legPos[1], v => setLeg(1, v))}</Mini>
-      <Mini label="Z" title="From the leg origin (mm)">{num(legPos[2], v => setLeg(2, v))}</Mini>
-      <span className="w-px h-3.5 bg-[#e6e0d6] shrink-0" />
-      <Mini label="Ø" title="Diameter (mm)">{num(hole.diameter, v => onChange({ diameter: Math.max(0.2, v) }), 0.2)}</Mini>
-      <Mini label="D" title="Depth from the mouth (mm) — the panel is cut where the cylinder enters it">{num(hole.depth, v => onChange({ depth: Math.max(0.1, v) }), 0.1)}</Mini>
-      <span className="flex-1 min-w-0" />
-      <span onClick={stop} title="Bound part — the hole moves with it (Origin = fixed to the leg origin)">
-        <QbSelect value={hole.part ?? ''} options={PART_OPTS} w={58} onChange={setPartRole} />
-      </span>
-      <button type="button" title="Remove this hole" onClick={e => { stop(e); onRemove(); }}
-        className="shrink-0 w-[22px] h-[22px] rounded-md flex items-center justify-center text-stone-400 hover:bg-red-50 hover:text-red-500 transition-colors"><Trash2 size={12} strokeWidth={2} /></button>
-    </div>
-  );
-}
-
-/** Ayak modeli düzenleyici: üst blok (ad + önizleme) yapışık kalır — sahne kaydırılmadan delikler görülsün; altı kayar. */
-function LegModelEditor({ draft, setDraft, onSave, onCancel, layers }: {
-  draft: LegModel; setDraft: (m: LegModel) => void; onSave: () => void; onCancel: () => void; layers: AccessoryLayer[];
-}) {
-  const [testH, setTestH] = useState(100);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [info, setInfo] = useState<string | null>(null);   // DWG / DXF dönüşüm özeti (hata değil)
-  const [openSlot, setOpenSlot] = useState<LegPartRole | null>(null);
-  const [holeMode, setHoleMode] = useState(false);
-  const [selectedHole, setSelectedHole] = useState<string | null>(null);
-  const fileRef = useRef<HTMLInputElement>(null);
-  const slotRef = useRef<LegPartRole>('stem');
-  const draftRef = useRef(draft); draftRef.current = draft;
-  const selRef = useRef(selectedHole); selRef.current = selectedHole;
-  const pick = (role: LegPartRole) => { slotRef.current = role; setError(null); setInfo(null); fileRef.current?.click(); };
-  const onFile = async (files: FileList | null) => {
-    const f = files?.[0]; if (!f) return;
-    setBusy(true); setError(null); setInfo(null);
-    try {
-      const m = await importAccessoryFile(f);
-      setInfo(m.note ?? null);
-      const role = slotRef.current, cur = draftRef.current;
-      // Model değiştirilirse yuvanın ölçü / taşıma / uzama / katman ayarı korunur
-      const prev = cur.parts.find(p => p.role === role);
-      setDraft({ ...cur, parts: [...cur.parts.filter(p => p.role !== role), { ...(prev ?? {}), modelId: m.id, role }] });
-    } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
-    finally { setBusy(false); }
-  };
-  const setHoles = (next: HoleSpec[]) => setDraft({ ...draftRef.current, holes: next });
-  const removeHole = (id: string) => { setHoles((draftRef.current.holes ?? []).filter(h => h.id !== id)); if (selRef.current === id) setSelectedHole(null); };
-  // Esc delik kipinden çıkar; Delete (bir giriş alanında değilken) seçili deliği siler
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      const tag = (document.activeElement?.tagName ?? '').toLowerCase();
-      if (e.key === 'Escape') setHoleMode(false);
-      else if ((e.key === 'Delete' || e.key === 'Backspace') && selRef.current && tag !== 'input' && tag !== 'select' && tag !== 'textarea') { e.preventDefault(); removeHole(selRef.current); }
-    };
-    window.addEventListener('keydown', onKey); return () => window.removeEventListener('keydown', onKey);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-  useEscapeOwner('leg-hole', holeMode);
-  const parts = useDraftAssembly(draft, testH);
-  const holes = draft.holes ?? [];
-  const last = holes[holes.length - 1];
-  const holeDefaults = { diameter: last?.diameter ?? HOLE_DEFAULTS.diameter, depth: last?.depth ?? HOLE_DEFAULTS.depth };
-  const addHole = (at: PickAt) => {
-    const h = newHole({ ...holeDefaults, part: at.part, dir: at.dir, pos: holePosFromLeg(at.point, at.part, parts) });
-    setHoles([...(draftRef.current.holes ?? []), h]); setSelectedHole(h.id);
-  };
-  const changeHole = (id: string, patch: Partial<HoleSpec>) => setHoles((draftRef.current.holes ?? []).map(h => (h.id === id ? { ...h, ...patch } : h)));
-  const stretchy = legModelHasStem(draft), natural = legModelDims(draft)?.height ?? 0;
-  return (
-    <>
-      {/* YAPIŞIK üst blok: ad + önizleme (kenar çubuğu kayarken yerinde kalır) */}
-      <div className="sticky top-0 z-30 -mx-1.5 -mt-1.5 px-1.5 pt-1.5 pb-1.5 flex flex-col gap-1.5" onClick={stop}
-        style={{ background: '#f8f6f2', boxShadow: '0 6px 10px -8px rgba(40,30,20,0.18)' }}>
-        <EditorBar kind="Leg model" name={draft.name} placeholder="Leg model" onName={v => setDraft({ ...draft, name: v })} draft={draft}
-          onSave={onSave} onDiscard={onCancel} canSave={!busy && draft.parts.length > 0}
-          saveTitle={draft.parts.length ? 'Save the leg model to the library and close' : 'Add at least one part (top, middle or bottom) first'} />
-        <LegPreview leg={draft} parts={parts} height={testH} layers={layers} openSlot={openSlot} onSelectSlot={r => setOpenSlot(o => (o === r ? null : r))}
-          holeMode={holeMode} onHoleMode={setHoleMode} holeRadius={holeDefaults.diameter / 2} selectedHoleId={selectedHole} onSelectHole={setSelectedHole} onAddHole={addHole} />
-      </div>
-      <QbSection title="Leg model" sub={draft.name || undefined}>
-        <div className="flex flex-col gap-1.5" onClick={stop}>
-          {/* Ayak yüksekliği (mm kutusu): uzayan parçalar bu boya uzar; uzayan parça yoksa ayak doğal boyunda sabit */}
-          <div className="grid grid-cols-2 gap-x-1" style={QB_CELL_ROW}>
-            {stretchy
-              ? <EditCell label="Leg height"><QbNum value={testH} min={1} w={56} onCommit={setTestH} /></EditCell>
-              : <ReadCell label="Leg height"><ReadValue color="#a8a29e">{natural ? `${fmt1(natural)} · fixed` : '—'}</ReadValue></ReadCell>}
-            <ReadCell label="Natural height"><ReadValue color="#57534e">{natural ? fmt1(natural) : '—'}</ReadValue></ReadCell>
-          </div>
-          <div className="flex flex-col gap-1">
-            {SLOTS.map(s => <SlotRow key={s.role} role={s.role} draft={draft} setDraft={setDraft} onPick={pick} busy={busy} layers={layers}
-              open={openSlot === s.role} onToggle={() => setOpenSlot(o => (o === s.role ? null : s.role))} />)}
-          </div>
-          {/* DELİKLER */}
-          {draft.parts.length > 0 && (
-            <div className="flex flex-col gap-1 pt-1">
-              <div className="flex items-center gap-1.5 px-0.5">
-                <span style={SECTION_LABEL}>Holes</span>
-                {holes.length > 0 && <span className="text-[10px] font-semibold tabular-nums text-stone-400">{holes.length}</span>}
-                <span className="min-w-0 truncate text-[10px] text-stone-400">{holeMode ? 'click a face or a snap point · Esc' : holes.length ? 'cut from the panel they touch · Delete removes the selected' : ''}</span>
-                <div className="flex-1" />
-                <CardAction compact icon={Drill} label={holeMode ? 'Done' : 'Add hole'} active={holeMode} tone="amber"
-                  title={holeMode ? 'Leave hole mode' : 'Add a hole: click a part face or a snap point in the preview (corner · edge middle · circle centre)'} onClick={() => setHoleMode(!holeMode)} />
-              </div>
-              {holes.map((h, i) => (
-                <HoleRow key={h.id} hole={h} index={i} legPos={holeLegPos(h, parts).map(round1) as Vec3} parts={parts} selected={selectedHole === h.id}
-                  onSelect={() => setSelectedHole(s => (s === h.id ? null : h.id))} onChange={patch => changeHole(h.id, patch)} onRemove={() => removeHole(h.id)} />
-              ))}
-            </div>
-          )}
-          <input ref={fileRef} type="file" accept={ACCESSORY_ACCEPT} className="hidden" onChange={e => { void onFile(e.target.files); e.target.value = ''; }} />
-          {(busy || error || info) && <div className={`px-1 text-[10.5px] ${busy ? 'text-stone-400' : error ? 'text-red-600' : 'text-stone-500'}`}>{busy ? 'Importing…' : error ?? info}</div>}
-        </div>
-      </QbSection>
-    </>
-  );
-}
-
-/* ═════════════════════════════════ Ayak seti ═════════════════════════════════ */
-/** Set düzenleyici: model · köşe düzeni · mesafeler · yükseklik. Plan örnek iz (600 × 560) üstünde; yerleşince gerçek ize göre çözülür. */
-function LegPresetEditor({ draft, setDraft, legModels, onSave, onCancel }: {
-  draft: LegPreset; setDraft: (p: LegPreset) => void; legModels: LegModel[]; onSave: () => void; onCancel: () => void;
-}) {
-  const [hint, setHint] = useState<string | null>(null);
-  const L = presetLayout(draft);
-  const lm = legModels.find(m => m.id === draft.legModelId);
-  const diameter = legModelDims(lm)?.diameter || 50;
-  const modelOpts: Array<[string, string]> = legModels.length
-    ? [...(lm ? [] : [['', 'Choose a leg model…'] as [string, string]]), ...legModels.map(m => [m.id, m.name] as [string, string])]
-    : [['', 'No leg models yet — add one above']];
-  const setLayout = (p: Partial<{ count: number; side: number; front: number; rear: number }>) => {
-    const n = { ...L, ...p, count: ((p.count ?? L.count) as 4 | 5 | 6) };
-    setDraft({ ...draft, ...n, rules: standardLegRules(n.count, n.side, n.front, n.rear) });
-  };
-  const points = useMemo(() => rectLegPoints({ ...L, diameter }, SAMPLE_W, SAMPLE_D), [L.count, L.side, L.front, L.rear, diameter]);   // eslint-disable-line react-hooks/exhaustive-deps
-  return (
-    <div className="flex flex-col gap-1.5" onClick={stop} onMouseLeave={() => setHint(null)}>
-      <EditorBar kind="Leg set" name={draft.name} placeholder="Leg set" onName={v => setDraft({ ...draft, name: v })} draft={draft}
-        onSave={onSave} onDiscard={onCancel} canSave={!!lm || !legModels.length}
-        saveTitle={lm || !legModels.length ? 'Save the leg set to the library and close' : 'Choose a leg model first'} />
-      <div className="flex items-center gap-1.5">
-        <div className="flex-1 min-w-0 flex">
-          <SelectBox label="Model" className="flex-1" value={lm ? lm.id : ''} options={modelOpts} title="Foot model (Leg models above) — Ø comes from it" onChange={v => setDraft({ ...draft, legModelId: v || null })} />
-        </div>
-      </div>
-      <LegLayoutDiagram points={points} footprint={[{ x: 0, y: 0 }, { x: SAMPLE_W, y: 0 }, { x: SAMPLE_W, y: SAMPLE_D }, { x: 0, y: SAMPLE_D }]} facing="z+"
-        diameter={diameter} active={hint} className="w-full" />
-      <LegLayoutCells legs={L} diameter={diameter}
-        onChange={setLayout} hint={hint} onHint={setHint}
-        heightCell={<EditCell label="Height" title="Default height of a free set (a set under a bottom panel follows the panel)">
-          <QbNum value={draft.height} min={1} onCommit={v => setDraft({ ...draft, height: v })} />
-        </EditCell>} />
-    </div>
-  );
-}
 
 /* ═════════════════════════════════ Katmanlar ═════════════════════════════════
    Satır: renk · ad (yerinde düzenlenir) · kullanan parça sayısı · sil. */
@@ -5951,6 +5498,549 @@ function HangerEditor({ draft, setDraft, onSave, onCancel }: HangerEditorProps) 
     </div>
   );
 }
+/* ═════════════════════════════════════════ AYAKLAR (Accessories › Legs · Leg layout) ═════════════════════════════════════════
+   Çekirdek: AccessoryService › AYAKLAR. Ray / menteşe / askı düzeni: liste (marka süzgeci · güven rozeti · yıldız) + SAHNELİ düzenleyici, adım adım
+   ("Next"): 1 Type (temsili ayak · kendi modeli) → 2 Leg (temsili: yükseklik + tabla / boru / taban ölçüleri · kendi modeli: Top / Middle / Bottom
+   dosyaları) → 3 Holes (PANELDEKİ delikler: ayak ekseninden sağa / öne, Ø, derinlik; hazır desenler; köşeye göre aynalama).
+   Delikler iki tipte de PANELİN üstünde girilir (modelin üstünde değil). DİZİLİM (kaç ayak, kenarlardan mesafe) ayrı kategori: Leg layout.
+   Sahne çerçevesi: orijin ayak ekseninin alt panelin ALT yüzündeki noktası · +x sağ · +y yukarı · +z ön (dolabın ön-sol ayağı: sol kenar −x'te,
+   ön kenar +z'de). Delik adımında üstten bakılır (ön altta — dizilim resmiyle aynı), panel saydamlaşır, ayak altında görünür. */
+type LegStep = 'type' | 'leg' | 'holes';
+/** Temsili alt panel: kalınlık · ayak ekseninden SOL ve ÖN kenara · sağa / arkaya uzanım. */
+const LGS = { T: 18, S: 60, F: 60, W: 200, R: 200 } as const;
+const LEG_STEP_HINT: Record<LegStep, string> = { type: 'Overview · front-left leg', leg: 'From the front', holes: 'Panel from above · click a hole' };
+const LEG_MAT: Record<LegTone, { kind: MetalKind; color?: string }> = {
+  foot: { kind: 'plastic', color: '#3a3c40' }, tube: { kind: 'plastic', color: '#585b60' }, collar: { kind: 'plastic', color: '#45484d' }, plate: { kind: 'plastic', color: '#63676c' }, pin: { kind: 'zinc' },
+};
+const newLegHoleId = (i = 0) => `lgh-${Date.now().toString(36)}${i}${Math.random().toString(36).slice(2, 5)}`;
+/** AYAK RESMİ (liste satırı · tip kartı): yandan — üstte alt panel (turuncu = delikler), tabla, kovan, boru, taban; kendi modelinde dosya rozeti. */
+function LegArt({ leg, kind, className = 'w-full h-full' }: { leg?: LegModel; kind?: LegKind; className?: string }) {
+  const k = kind ?? (leg ? legKindOf(leg) : 'rep'), r = leg?.rep ?? LEG_REP_DEFAULT, s = 46 / Math.max(60, leg?.h ?? 120), cx = 48, y0 = 16, yb = y0 + 46;
+  const w = (v: number) => Math.min(64, Math.max(4, v * s));
+  const pt = Math.max(2, r.plateT * s), ch = Math.min(18, Math.max(3, r.collarH * s)), fh = Math.min(12, Math.max(3, r.footH * s));
+  const pw = w(r.plateW), cw = w(r.collarD), tw = w(r.tubeD), fw = w(r.footD), st = { stroke: '#2b2a28', strokeWidth: 1, strokeLinejoin: 'round' as const };
+  return (
+    <svg viewBox="0 0 96 72" className={className} preserveAspectRatio="xMidYMid meet" aria-hidden>
+      <rect x={8} y={6} width={80} height={10} fill="#e7d9c0" stroke="#9a8f80" strokeWidth={1} />
+      {(leg?.panelHoles ?? []).slice(0, 6).map((h, i) => {
+        const x = cx + Math.max(-34, Math.min(34, h.x * s));
+        return <path key={i} d={`M${round1(x)} 16v${-round1(Math.min(10, Math.max(3, (h.depth || 24) * s)))}`} stroke="#ea580c" strokeWidth={Math.max(1.2, Math.min(4.5, h.d * s))} />;
+      })}
+      <rect x={cx - pw / 2} y={y0} width={pw} height={pt} rx={r.plate === 'round' ? pt / 2 : 0.8} fill="#6b6e73" {...st} />
+      <rect x={cx - cw / 2} y={y0 + pt} width={cw} height={ch} rx={1} fill="#4b4e53" {...st} />
+      <rect x={cx - tw / 2} y={y0 + pt + ch} width={tw} height={Math.max(2, yb - fh - (y0 + pt + ch))} fill="#5b5e63" {...st} />
+      <rect x={cx - fw / 2} y={yb - fh} width={fw} height={fh} rx={1.5} fill="#3a3c40" {...st} />
+      <path d="M10 62.5h76" stroke="#a39b91" strokeWidth={1} strokeDasharray="2 2" />
+      {k === 'model' && <g>
+        <path d="M68 38h13l7 7v19H68z" fill="#fff" stroke="#c2410c" strokeWidth={1.2} strokeLinejoin="round" /><path d="M81 38v7h7" fill="none" stroke="#c2410c" strokeWidth={1.2} strokeLinejoin="round" />
+        <text x={78} y={58.5} textAnchor="middle" fontSize={6.8} fontWeight={700} fill="#c2410c" fontFamily={UI_FONT}>DWG</text>
+      </g>}
+    </svg>
+  );
+}
+function LegKindCards({ value, onPick }: { value: LegKind | null; onPick: (k: LegKind) => void }) {
+  return (
+    <div className="grid grid-cols-2 gap-1.5" data-leg-kinds>
+      {LEG_KINDS.map(k => {
+        const on = value === k;
+        return (
+          <button key={k} type="button" data-leg-kind={k} aria-pressed={on} title={`${LEG_KIND_LABEL[k]} — ${LEG_KIND_SUB[k]}`} onClick={e => { stop(e); if (!on) onPick(k); }}
+            className={`relative flex flex-col items-center gap-1 rounded-[10px] p-1.5 transition-[box-shadow,background-color] duration-150 ${on
+              ? 'bg-[#fff7f0] ring-[1.5px] ring-[#ea580c]' : 'bg-white ring-1 ring-[#e3ddd4] hover:ring-[#c4bcb0] hover:shadow-[0_3px_8px_-4px_rgba(40,30,20,0.18)]'}`} style={{ fontFamily: UI_FONT }}>
+            {on && <span className="absolute top-1.5 right-1.5 w-[16px] h-[16px] rounded-full bg-[#ea580c] text-white flex items-center justify-center"><Check size={10} strokeWidth={3} /></span>}
+            <div className="w-full rounded-[7px] bg-[#fbfaf7] ring-1 ring-[#efebe4]" style={{ height: 84 }}><LegArt kind={k} /></div>
+            <span className={`text-[12px] font-semibold leading-tight ${on ? 'text-[#9a3412]' : 'text-stone-800'}`}>{LEG_KIND_LABEL[k]}</span>
+            <span className="text-[10px] leading-tight text-stone-500 text-center">{k === 'rep' ? 'ready picture · holes on the panel' : 'load a DWG · holes on the panel'}</span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+/** GÜVEN ROZETİ (askı / kalkar ile aynı dil): yeşil ✓ = her değer üreticinin çiziminden · sarı ! = bir değer föyde yok (notta yazar). */
+function LegTrustMark({ leg, size = 20 }: { leg: Pick<LegModel, 'id' | 'updatedAt'>; size?: number }) {
+  const t = legTrust(leg); if (t == null) return null;
+  const cls = t === 2 ? 'bg-[#e7f6ec] text-[#15803d] ring-[#b7e2c4]' : t === 1 ? 'bg-[#fff8e6] text-[#b45309] ring-[#f3d9a0]' : 'bg-[#f59e0b] text-white ring-[#d97706]';
+  return <span data-leg-trust={t} title={LEG_TRUST_TITLE[t]} className={`shrink-0 rounded-full ring-1 flex items-center justify-center ${cls}`} style={{ width: size, height: size }}>
+    {t === 2 ? <Check size={size * 0.62} strokeWidth={3} /> : <AlertTriangle size={size * 0.6} strokeWidth={2.4} />}</span>;
+}
+/** Hazır delik desenleri (son deliğin Ø / derinliğiyle): kare 4 · eksende sıra 2 · tam eksen. */
+function legPattern(kind: 'square' | 'line' | 'centre', seed: LegHole | undefined): LegHole[] {
+  const d = seed?.d ?? (kind === 'square' ? 3 : 10), depth = seed?.depth ?? (kind === 'square' ? 10 : 12), mk = (x: number, z: number, i: number): LegHole => ({ id: newLegHoleId(i), x, z, d, depth });
+  return kind === 'square' ? [mk(-16, 16, 0), mk(16, 16, 1), mk(-16, -16, 2), mk(16, -16, 3)] : kind === 'line' ? [mk(0, 16, 0), mk(0, -16, 1)] : [mk(0, 0, 0)];
+}
+const PAT = { fill: '#fbf7ef', stroke: '#9a8f80', strokeWidth: 1.1 } as const;
+const picPattern = (kind: 'square' | 'line' | 'centre') => (
+  <svg viewBox="0 0 40 30" width={40} height={30} aria-hidden>
+    <rect x={8} y={3} width={24} height={24} rx={3} {...PAT} />
+    {(kind === 'square' ? [[13, 8], [27, 8], [13, 22], [27, 22]] : kind === 'line' ? [[20, 8], [20, 22]] : [[20, 15]]).map(([x, y], i) => <circle key={i} cx={x} cy={y} r={kind === 'square' ? 2 : 3} fill="#ea580c" />)}
+  </svg>
+);
+/** Aynalama resmi: dolaba üstten bakış, dört köşede tablalar — açıkken delikler köşeye göre döner, kapalıyken hepsi aynı yöne bakar. */
+const picMirror = (on: boolean) => (
+  <svg viewBox="0 0 56 40" width={56} height={40} aria-hidden>
+    <rect x={4} y={4} width={48} height={32} {...PAT} /><path d="M4 36h48" stroke="#ea580c" strokeWidth={1.6} />
+    {([[13, 12, 1, -1], [43, 12, -1, -1], [13, 28, 1, 1], [43, 28, -1, 1]] as const).map(([x, y, mx, mz], i) => {
+      const sx = on ? mx : 1, sz = on ? mz : 1;
+      return <g key={i}><circle cx={x} cy={y} r={4.2} fill="#d9d2c6" stroke="#78716c" strokeWidth={0.9} /><circle cx={x - 2.2 * sx} cy={y + 2.2 * sz} r={1.5} fill="#ea580c" /></g>;
+    })}
+  </svg>
+);
+/** PANELDEKİ DELİKLER: her satır bir delik — sağa · öne · Ø · derinlik (0 = panel boyunca); "+" sonuncunun 32 mm sağına ekler. */
+function LegHoleRows({ holes, onChange, hint, onHint }: { holes: LegHole[]; onChange: (list: LegHole[]) => void; hint: string | null; onHint: (id: string | null) => void }) {
+  const set = (i: number, p: Partial<LegHole>) => onChange(holes.map((h, k) => (k === i ? { ...h, ...p } : h)));
+  const add = () => { const l = holes[holes.length - 1]; onChange([...holes, { ...(l ? { ...l, x: round1(l.x + 32) } : { x: 0, z: 0, d: 10, depth: 12 }), id: newLegHoleId(holes.length) }]); };
+  const cols = 'grid grid-cols-[18px_repeat(4,minmax(0,1fr))_24px] gap-1 items-center';
+  const num = (v: number, on: (x: number) => void, min: number, title: string) => <div className="yago-cell h-[28px] px-1 flex items-center justify-end" title={title}><QbNum value={v} min={min} w={44} onCommit={on} /></div>;
+  return (
+    <div className="flex flex-col gap-1" data-leg-holes>
+      {holes.length > 0 && <div className={`${cols} px-0.5 text-[9.5px] font-semibold tracking-[0.06em] uppercase text-stone-500`}><span />
+        <span className="truncate text-right pr-1" title="From the leg axis to the right (− = to the left)">Right</span><span className="truncate text-right pr-1" title="From the leg axis toward the front (− = toward the rear)">Front</span>
+        <span className="text-right pr-1">Ø</span><span className="text-right pr-1" title="0 = through the panel">Depth</span><span /></div>}
+      {holes.map((h, i) => (
+        <div key={h.id} className={cols} data-leg-hole={i + 1} onMouseEnter={() => onHint(h.id)} onFocus={() => onHint(h.id)}>
+          <LetterBadge letter={String(i + 1)} on={hint === h.id} />
+          {num(h.x, v => set(i, { x: v }), -500, `Hole ${i + 1}: from the leg axis to the right — minus = to the left (mm)`)}
+          {num(h.z, v => set(i, { z: v }), -500, `Hole ${i + 1}: from the leg axis toward the front — minus = toward the rear (mm)`)}
+          {num(h.d, v => set(i, { d: v }), 0.5, 'Diameter (mm)')}
+          {num(h.depth, v => set(i, { depth: v }), 0, 'Depth from the underside of the panel (mm) — 0 = through the panel')}
+          <button type="button" title="Remove this hole" onClick={e => { stop(e); onChange(holes.filter((_, k) => k !== i)); }} className={DEL_BTN}><Trash2 size={12} strokeWidth={1.9} /></button>
+        </div>
+      ))}
+      {holes.length < LEG_HOLE_MAX && <button type="button" data-leg-add onClick={e => { stop(e); add(); }} title="Add a hole in the panel"
+        className="self-start h-[26px] pl-1.5 pr-2.5 rounded-[7px] flex items-center gap-1 text-[11.5px] font-semibold text-stone-700 bg-white ring-1 ring-[#ddd6cc] hover:ring-[#c4bcb0]"><Plus size={13} strokeWidth={2.2} />Add a hole</button>}
+    </div>
+  );
+}
+/** Resimli seçim düğmesi (iki-üç seçenek yan yana; seçili turuncu çerçeve). */
+function LegPick({ on, label, title, art, onPick, data }: { on: boolean; label: string; title: string; art: React.ReactNode; onPick: () => void; data: string }) {
+  return (
+    <button type="button" data-leg-pick-opt={data} aria-pressed={on} title={title} onClick={e => { stop(e); onPick(); }}
+      className={`flex-1 min-w-0 flex flex-col items-center gap-0.5 rounded-[8px] px-1 pt-1 pb-1 transition-colors ${on ? 'bg-[#fff7f0] ring-[1.5px] ring-[#ea580c]' : 'bg-white ring-1 ring-[#e3ddd4] hover:ring-[#c4bcb0]'}`}>
+      {art}<span className={`text-[10.5px] font-semibold leading-tight truncate max-w-full ${on ? 'text-[#9a3412]' : 'text-stone-700'}`}>{label}</span>
+    </button>
+  );
+}
+const picPlate = (p: LegPlate) => (
+  <svg viewBox="0 0 40 30" width={40} height={30} aria-hidden>
+    {p === 'square' ? <rect x={8} y={3} width={24} height={24} rx={3} fill="#d9d2c6" stroke="#78716c" strokeWidth={1.1} /> : <circle cx={20} cy={15} r={12} fill="#d9d2c6" stroke="#78716c" strokeWidth={1.1} />}
+    <circle cx={20} cy={15} r={5} fill="#fbf7ef" stroke="#78716c" strokeWidth={1} />
+  </svg>
+);
+/** ADIMIN AYARLARI (düzenleyicinin kılavuz sütunu). `slots` = kendi modelinin dosya yuvaları (dosya seçimi düzenleyicide). */
+function LegStepBody({ step, draft, setDraft, hint, onHint, slots }: { step: LegStep; draft: LegModel; setDraft: (l: LegModel) => void; hint: string | null; onHint: (id: string | null) => void; slots: React.ReactNode }) {
+  const [more, setMore] = useState(false), [sizes, setSizes] = useState(false);
+  const set = (p: Partial<LegModel>) => setDraft({ ...draft, ...p }), rep = legKindOf(draft) === 'rep', r = draft.rep ?? LEG_REP_DEFAULT;
+  const setRep = (p: Partial<LegRep>) => set({ rep: { ...r, ...p } }), cell = { hint, onHint };
+  const text = (label: string, v: string | undefined, on: (x: string | undefined) => void) => (
+    <label className="yago-cell h-[28px] pl-2 pr-1 flex items-center gap-1.5"><span className="yago-label shrink-0">{label}</span>
+      <input value={v ?? ''} onChange={e => on(e.target.value || undefined)} onClick={stop} placeholder="—" spellCheck={false} className="yago-field yago-field-text" style={{ flex: 1, minWidth: 0, width: 'auto' }} /></label>
+  );
+  if (step === 'type') return (
+    <div className="flex flex-col gap-1.5">
+      <LegKindCards value={legKindOf(draft)} onPick={k => setDraft(legWithKind(draft, k))} />
+      <div className="flex items-center gap-1.5">
+        <button type="button" data-leg-default aria-pressed={!!draft.isDefault} onClick={e => { stop(e); set({ isDefault: !draft.isDefault }); }} title="Comes by itself with legs — a body on legs or a plinth leg set gets this leg unless another one is chosen"
+          className={`h-[28px] px-2.5 rounded-[8px] flex items-center gap-1.5 text-[11.5px] font-semibold ${draft.isDefault ? 'bg-[#fff7f0] text-[#9a3412] ring-[1.5px] ring-[#ea580c]' : 'bg-white text-stone-600 ring-1 ring-[#ddd6cc] hover:ring-[#c4bcb0]'}`}>
+          <Star size={13} strokeWidth={2} fill={draft.isDefault ? '#ea580c' : 'none'} className={draft.isDefault ? 'text-[#ea580c]' : 'text-stone-400'} />Default</button>
+        <LegTrustMark leg={draft} size={22} />
+        <span className="flex-1" />
+        <button type="button" data-leg-more aria-expanded={more} onClick={e => { stop(e); setMore(v => !v); }} className="h-[28px] px-2 rounded-[8px] flex items-center gap-1 text-[11.5px] font-medium text-stone-500 hover:bg-[#ece7e0]">More<ChevronRight size={12} strokeWidth={2.2} className={more ? 'rotate-90' : ''} /></button>
+      </div>
+      {more && <>
+        <div className="grid grid-cols-2 gap-1">{text('Brand', draft.brand, v => set({ brand: v }))}{text('Code', draft.code, v => set({ code: v }))}</div>
+        {draft.note && <div className="flex items-start gap-1.5 rounded-[8px] bg-[#f6f3ee] ring-1 ring-[#ece6dc] px-2 py-1.5 text-[10.5px] leading-[1.35] text-stone-600" data-leg-note>
+          <BookOpen size={12} strokeWidth={2} className="shrink-0 mt-[1px] text-stone-400" /><span>{draft.note}</span></div>}
+      </>}
+    </div>
+  );
+  if (step === 'leg') return (
+    <div className="flex flex-col gap-1.5">
+      <div className="grid grid-cols-3 gap-1" data-leg-heights>
+        <LetterCell letter="H" label="Height" k="h" value={draft.h ?? 100} min={10} {...cell} onCommit={v => set({ h: round1(v) })} title="Leg height the leg comes with — floor to the underside of the panel. Under a bottom panel the leg follows the panel." />
+        <LetterCell letter="↓" label="Min" k="hMin" value={draft.hMin ?? 100} min={10} {...cell} onCommit={v => set({ hMin: round1(v), hMax: Math.max(round1(v), draft.hMax ?? 150) })} title="Lowest height the leg can be set to" />
+        <LetterCell letter="↑" label="Max" k="hMax" value={draft.hMax ?? 150} min={10} {...cell} onCommit={v => set({ hMax: Math.max(round1(v), draft.hMin ?? 100) })} title="Highest height the leg can be set to" />
+      </div>
+      {rep ? <>
+        <div className="flex gap-1" data-leg-plate>
+          <LegPick data="square" on={r.plate === 'square'} label="Square top" title="Square or rectangular top plate against the panel" art={picPlate('square')} onPick={() => setRep({ plate: 'square' })} />
+          <LegPick data="round" on={r.plate === 'round'} label="Round top" title="Round top plate against the panel" art={picPlate('round')} onPick={() => setRep({ plate: 'round', plateD: r.plateW })} />
+        </div>
+        <div className="grid grid-cols-2 gap-1">
+          <LetterCell letter="W" label={r.plate === 'round' ? 'Top Ø' : 'Top width'} k="plateW" value={r.plateW} min={10} {...cell} onCommit={v => setRep({ plateW: round1(v), ...(r.plate === 'round' ? { plateD: round1(v) } : {}) })} title="Top plate, left to right" />
+          {r.plate === 'square' && <LetterCell letter="D" label="Top depth" k="plateD" value={r.plateD} min={10} {...cell} onCommit={v => setRep({ plateD: round1(v) })} title="Top plate, front to rear" />}
+        </div>
+        <button type="button" data-leg-sizes aria-expanded={sizes} onClick={e => { stop(e); setSizes(v => !v); }} className="self-start h-[26px] px-2 rounded-[8px] flex items-center gap-1 text-[11.5px] font-medium text-stone-500 hover:bg-[#ece7e0]">Tube, socket and foot<ChevronRight size={12} strokeWidth={2.2} className={sizes ? 'rotate-90' : ''} /></button>
+        {sizes && <div className="grid grid-cols-2 gap-1">
+          <LetterCell letter="T" label="Top thick" k="plateT" value={r.plateT} min={1} {...cell} onCommit={v => setRep({ plateT: round1(v) })} title="Thickness of the top plate" />
+          <LetterCell letter="B" label="Tube Ø" k="tubeD" value={r.tubeD} min={6} {...cell} onCommit={v => setRep({ tubeD: round1(v) })} />
+          <LetterCell letter="S" label="Socket Ø" k="collarD" value={r.collarD} min={8} {...cell} onCommit={v => setRep({ collarD: round1(v) })} title="The socket under the top plate that the tube enters" />
+          <LetterCell letter="s" label="Socket H" k="collarH" value={r.collarH} min={0} {...cell} onCommit={v => setRep({ collarH: round1(v) })} />
+          <LetterCell letter="F" label="Foot Ø" k="footD" value={r.footD} min={10} {...cell} onCommit={v => setRep({ footD: round1(v) })} title="The foot standing on the floor" />
+          <LetterCell letter="f" label="Foot H" k="footH" value={r.footH} min={2} {...cell} onCommit={v => setRep({ footH: round1(v) })} />
+        </div>}
+      </> : slots}
+    </div>
+  );
+  const holes = draft.panelHoles ?? [], last = holes[holes.length - 1];
+  return (
+    <div className="flex flex-col gap-1.5" data-leg-holes-step>
+      <div className="flex gap-1" data-leg-patterns>
+        <LegPick data="square" on={false} label="4 on a square" title="Replace the holes with four on a square around the leg axis — then type the real distances" art={picPattern('square')} onPick={() => set({ panelHoles: legPattern('square', last) })} />
+        <LegPick data="line" on={false} label="2 in a row" title="Replace the holes with two in a row through the leg axis" art={picPattern('line')} onPick={() => set({ panelHoles: legPattern('line', last) })} />
+        <LegPick data="centre" on={false} label="1 on the axis" title="Replace the holes with one on the leg axis (centre dowel or fixing screw)" art={picPattern('centre')} onPick={() => set({ panelHoles: legPattern('centre', last) })} />
+      </div>
+      <LegHoleRows holes={holes} onChange={l => set({ panelHoles: l.slice(0, LEG_HOLE_MAX) })} hint={hint} onHint={onHint} />
+      <div className="flex gap-1 pt-0.5" data-leg-mirror={draft.mirror !== false ? 'on' : 'off'}>
+        <LegPick data="mirror-on" on={draft.mirror !== false} label="Turn by corner" title="The holes are entered for the front-left leg; the right legs are mirrored left-right and the rear legs front-rear — for top plates that face the corner" art={picMirror(true)} onPick={() => set({ mirror: true })} />
+        <LegPick data="mirror-off" on={draft.mirror === false} label="Same on every leg" title="Every leg gets the holes exactly as entered" art={picMirror(false)} onPick={() => set({ mirror: false })} />
+      </div>
+    </div>
+  );
+}
+/** Sahnede çizilen ayak boyu: temsili ayakta anma boyu; kendi modelinde uzuyorsa anma boyu, uzamıyorsa modelin kendi boyu. */
+const legStageH = (l: LegModel, model: LegAssemblyPart[] | null): number => (model ? legContactHeight(model) : Math.max(24, l.h ?? 100));
+function legStageView(l: LegModel, step: LegStep, h: number): StageView {
+  const { T, S, F } = LGS, r = l.rep ?? LEG_REP_DEFAULT, half = Math.max(r.footD, r.plateW, r.plateD) / 2;
+  if (step === 'holes') {
+    const ext = Math.max(84, half + 36, ...(l.panelHoles ?? []).map(x => Math.max(Math.abs(x.x), Math.abs(x.z)) + 46));
+    return { dir: [0, 1, 0], min: [-ext, T, -ext], max: [ext, T, ext], ortho: true };
+  }
+  if (step === 'leg') return { dir: [0, 0, 1], min: [-Math.max(S + 8, half + 30), -h - 10, 0], max: [Math.max(96, half + 66), T + 14, 0], ortho: true };
+  return { dir: [0.72, 0.1, 1], min: [-S - 6, -h - 4, -80], max: [130, T + 8, F + 6], ortho: false };
+}
+function LegStageScene({ leg: l, step, hint, onHint, onPatch, model, layers }: {
+  leg: LegModel; step: LegStep; hint: string | null; onHint: (id: string | null) => void; onPatch: (p: Partial<LegModel>) => void; model: LegAssemblyPart[] | null; layers: AccessoryLayer[];
+}) {
+  const { T, S, F, W, R } = LGS, rep = legKindOf(l) === 'rep', r = l.rep ?? LEG_REP_DEFAULT, h = legStageH(l, rep ? null : model), holes = l.panelHoles ?? [], act = step === 'holes';
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const parts = useMemo(() => (rep ? legRepParts(l.rep, h, holes) : null), [rep, JSON.stringify(l.rep), h, JSON.stringify(holes)]);
+  const sel = act ? holes.find(x => x.id === hint) ?? holes[0] : undefined;
+  const setHole = (id: string, p: Partial<LegHole>) => onPatch({ panelHoles: holes.map(x => (x.id === id ? { ...x, ...p } : x)) });
+  const REF = '#ea580c', yT = T + 0.5, vw = legStageView(l, step, h), ext = vw.max[0];
+  const floor: Vec3[] = [[-S, -h, -90], [140, -h, -90], [140, -h, F + 30], [-S, -h, F + 30], [-S, -h, -90]];
+  const xF = Math.max(r.footD, r.plateW) / 2;
+  return (
+    <>
+      <hemisphereLight args={['#ffffff', '#f1e9dc', 2.3]} />
+      <directionalLight position={[500, 600, 700]} intensity={0.6} /><directionalLight position={[-300, 200, -500]} intensity={0.35} />
+      {/* ALT PANEL (dolabın ön-sol köşesi): delik adımında saydam — altındaki tabla görünür */}
+      <StageSlab min={[-S, 0, -R]} max={[W, T, F]} color={RS.cab} line={RS.cabLine} opacity={act ? 0.28 : 1} />
+      {!act && <Line points={floor} color="#cfc7bb" lineWidth={1} raycast={noRay} />}
+      {/* AYAK: temsili (tona göre) ya da kendi modeli (katman renginde) — tepesi panelin alt yüzünde */}
+      <group position={[0, -h, 0]}>
+        {parts?.map(p => <mesh key={p.tone} geometry={p.geo} raycast={noRay}><MetalMat kind={LEG_MAT[p.tone].kind} color={LEG_MAT[p.tone].color} side={THREE.DoubleSide} /></mesh>)}
+        {!rep && model?.map((p, i) => (
+          <mesh key={`${p.modelId}-${i}`} geometry={p.geo} position={[p.x, p.y, p.z]} scale={[p.scaleX, p.scaleY, p.scaleZ]} raycast={noRay}>
+            <meshStandardMaterial color={layers.find(x => x.id === p.layerId)?.color ?? '#55585d'} roughness={0.6} metalness={0.05} side={THREE.DoubleSide} />
+          </mesh>
+        ))}
+      </group>
+      {/* DELİKLER: panelin üstünden görünen yerleri; delik adımında numaralı ve tıklanır */}
+      {holes.map((x, i) => {
+        const on = act && sel?.id === x.id;
+        return (
+          <group key={x.id}>
+            <mesh position={[x.x, act ? yT : -0.4, x.z]} rotation={[-Math.PI / 2, 0, 0]} renderOrder={act ? 30 : 2} onPointerDown={act ? e => { e.stopPropagation(); onHint(x.id); } : undefined} raycast={act ? undefined : noRay}>
+              <circleGeometry args={[Math.max(act ? 3 : 1.5, x.d / 2), 32]} />
+              <meshBasicMaterial color={on ? REF : '#292524'} side={THREE.DoubleSide} transparent opacity={act ? 1 : 0.5} depthTest={!act} depthWrite={false} />
+            </mesh>
+            {act && <Html position={[x.x, yT, x.z]} center zIndexRange={[20, 30]} style={{ pointerEvents: 'none' }}>
+              <span style={{ display: 'inline-flex', transform: `translate(${Math.max(11, x.d)}px, -${Math.max(11, x.d)}px)` }}><LetterBadge letter={String(i + 1)} on={on} /></span></Html>}
+          </group>
+        );
+      })}
+      {step === 'leg' && <>
+        <SceneDim tag="leg-h" letter="H" label="Leg height · floor to panel" value={h} a={[xF + 4, -h, 0]} b={[xF + 4, 0, 0]} off={[34, 0, 0]} on={hint === 'h' || !hint} min={10} max={1000}
+          onHover={o => onHint(o ? 'h' : null)} onCommit={rep || (model && legModelHasStem(l)) ? v => onPatch({ h: round1(v) }) : undefined} />
+        {rep && <SceneDim tag="leg-w" letter="W" label={r.plate === 'round' ? 'Top plate Ø' : 'Top plate width'} value={r.plateW} a={[-r.plateW / 2, T, 0]} b={[r.plateW / 2, T, 0]} off={[0, 16, 0]} on={hint === 'plateW'} min={10} max={400}
+          onHover={o => onHint(o ? 'plateW' : null)} onCommit={v => onPatch({ rep: { ...r, plateW: round1(v), ...(r.plate === 'round' ? { plateD: round1(v) } : {}) } })} />}
+        <StageTag at={[vw.max[0] * 0.62, T / 2, 1]} text="bottom panel" color="#8a7a5c" /><StageTag at={[vw.min[0] * 0.55, -h + 7, 1]} text="floor" />
+      </>}
+      {act && <>
+        {/* BAŞVURU: ayak ekseni (ince artı) + panelin ön ve sol kenarı (turuncu) */}
+        <Line points={[[-ext, yT, 0], [ext, yT, 0]]} color="#8f877c" lineWidth={1} dashed dashSize={4} gapSize={3} raycast={noRay} />
+        <Line points={[[0, yT, -ext], [0, yT, ext]]} color="#8f877c" lineWidth={1} dashed dashSize={4} gapSize={3} raycast={noRay} />
+        <Line points={[[-S, yT, F], [W, yT, F]]} color={REF} lineWidth={3.2} raycast={noRay} /><Line points={[[-S, yT, -R], [-S, yT, F]]} color={REF} lineWidth={3.2} raycast={noRay} />
+        <StageTag at={[ext * 0.45, yT, F + 9]} text="front edge" color={REF} /><StageTag at={[-S - 2, yT, -ext * 0.62]} text="left side" color={REF} /><StageTag at={[ext * 0.72, yT, -7]} text="leg axis" />
+        {sel && <>
+          <SceneDim tag="leg-x" letter="X" label="Right of the leg axis (− = left)" value={sel.x} a={[0, yT, sel.z]} b={[sel.x, yT, sel.z]} off={[0, 0, 30]} on min={-500} max={500} onCommit={v => setHole(sel.id, { x: round1(v) })} />
+          <SceneDim tag="leg-z" letter="Z" label="Toward the front (− = rear)" value={sel.z} a={[sel.x, yT, 0]} b={[sel.x, yT, sel.z]} off={[sel.x >= 0 ? 30 : -30, 0, 0]} on min={-500} max={500} onCommit={v => setHole(sel.id, { z: round1(v) })} />
+        </>}
+      </>}
+    </>
+  );
+}
+function LegStage({ leg, step, hint, onHint, onPatch, model, layers }: {
+  leg: LegModel; step: LegStep; hint: string | null; onHint: (id: string | null) => void; onPatch: (p: Partial<LegModel>) => void; model: LegAssemblyPart[] | null; layers: AccessoryLayer[];
+}) {
+  const box = useRef<HTMLDivElement>(null), rig = useRef<StageRigApi | null>(null), [ortho, setOrtho] = useState(false);
+  useEffect(() => {
+    const el = box.current; if (!el) return;
+    const onWheel = (e: WheelEvent) => e.preventDefault();
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, []);
+  const rep = legKindOf(leg) === 'rep', h = legStageH(leg, rep ? null : model), view = legStageView(leg, step, h), empty = !rep && !model;
+  return (
+    <div ref={box} onContextMenu={e => e.preventDefault()} className="relative w-full h-full rounded-[9px] overflow-hidden ring-1 ring-[#ddd6cc]"
+      style={{ background: 'linear-gradient(180deg,#fdfcfa 0%,#f4f0e9 100%)', overscrollBehavior: 'contain' }} data-leg-stage={step} data-ortho={ortho ? '' : undefined}>
+      <Canvas flat dpr={[1, 2]} camera={{ position: [600, 100, 900], fov: STAGE_FOV, near: 1, far: 60000 }} gl={{ antialias: true, alpha: true }} style={{ touchAction: 'none' }}>
+        <StageRig api={rig} view={view} viewKey={`${step}|${legKindOf(leg)}|${Math.round(h)}|${(leg.panelHoles ?? []).length}|${empty}`} R={700} onOrtho={setOrtho} />
+        <LegStageScene leg={leg} step={step} hint={hint} onHint={onHint} onPatch={onPatch} model={model} layers={layers} />
+        <OrbitControls makeDefault enablePan screenSpacePanning panSpeed={0.9} enableDamping={false} mouseButtons={{ LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.PAN }} />
+        <GizmoHelper alignment="bottom-right" margin={[62, 66]}><group scale={34}><ViewCube onSnap={dir => rig.current?.snap(dir)} /></group></GizmoHelper>
+      </Canvas>
+      <div className="absolute left-2 top-2 right-2 flex items-center gap-1.5 pointer-events-none" style={{ fontFamily: UI_FONT }}>
+        <span className="h-[24px] px-2.5 rounded-full bg-white/95 ring-1 ring-[#ddd6cc] text-stone-700 text-[11px] font-semibold flex items-center shadow-[0_1px_3px_rgba(40,30,20,0.08)] truncate" data-leg-stage-hint>{LEG_STEP_HINT[step]}</span>
+        {step === 'holes' && <span className="h-[24px] px-2.5 rounded-full bg-[#fff4ec]/95 ring-1 ring-[#f3c9a8] text-[#9a3412] text-[11px] font-semibold flex items-center truncate">front ↓</span>}
+      </div>
+      {empty && <div className="absolute inset-x-0 bottom-10 flex justify-center pointer-events-none" style={{ fontFamily: UI_FONT }}>
+        <span className="px-3 h-[26px] rounded-full bg-white/95 ring-1 ring-[#ddd6cc] text-[11.5px] font-medium text-stone-500 flex items-center">Load your model in step 2</span></div>}
+      <div className="absolute left-2.5 bottom-2 right-[120px] flex flex-wrap items-center gap-x-1.5 gap-y-0.5" style={HUD} title="Drag to turn · wheel to zoom · right-drag to move · click a face of the cube for a straight view">
+        <span className="h-[18px] px-1.5 rounded-full bg-white/90 ring-1 ring-[#e3ddd4] font-semibold text-stone-500 flex items-center">{ortho ? 'Orthographic' : 'Perspective'}</span>
+      </div>
+    </div>
+  );
+}
+/** AYAK DÜZENLEYİCİSİ: solda sahne, sağda üç adım (aynı anda biri açık; "Next" sıradakine geçer). Kendi modelinde dosyalar 2. adımda yüklenir
+ *  (DWG / DXF tarayıcıda STL'ye çevrilir); delikler her iki tipte de 3. adımda PANELİN üstünde girilir. */
+function LegEditor({ draft, setDraft, onSave, onCancel, layers }: { draft: LegModel; setDraft: (l: LegModel) => void; onSave: () => void; onCancel: () => void; layers: AccessoryLayer[] }) {
+  const { setRailEditOpen } = useStoreFields('setRailEditOpen');
+  const [step, setStep] = useState<LegStep>('type'), [hint, setHint] = useState<string | null>(null);
+  const [wide, setWide] = useState(true), [height, setHeight] = useState(0), root = useRef<HTMLDivElement>(null);
+  const [busy, setBusy] = useState(false), [error, setError] = useState<string | null>(null), [info, setInfo] = useState<string | null>(null), [openSlot, setOpenSlot] = useState<LegPartRole | null>(null);
+  const fileRef = useRef<HTMLInputElement>(null), slotRef = useRef<LegPartRole>('stem');
+  const draftRef = useRef(draft); draftRef.current = draft;
+  const patch = (p: Partial<LegModel>) => setDraft({ ...draftRef.current, ...p });
+  useEffect(() => { setRailEditOpen(true); return () => setRailEditOpen(false); }, [setRailEditOpen]);
+  useEffect(() => {
+    let raf = 0;
+    const tick = () => {
+      const el = root.current, sc = el?.parentElement?.closest('.bone-skin') as HTMLElement | null;
+      if (el) {
+        const w = el.clientWidth >= 800;
+        setWide(v => (v === w ? v : w));
+        if (sc && w) {
+          if (sc.scrollTop) sc.scrollTop = 0;
+          const a = sc.getBoundingClientRect(), r = el.getBoundingClientRect(), top = Math.max(0, r.top - a.top), fit = Math.max(420, Math.floor(sc.clientHeight - top - Math.min(top, 8)));
+          setHeight(v => (v === fit ? v : fit));
+        }
+      }
+      raf = requestAnimationFrame(tick);
+    };
+    tick();
+    return () => cancelAnimationFrame(raf);
+  }, []);
+  useEffect(() => { setHint(null); }, [step]);
+  const rep = legKindOf(draft) === 'rep', model = useDraftAssembly(rep ? null : draft, draft.h ?? 100), stretchy = legModelHasStem(draft), natural = legModelDims(draft)?.height ?? 0;
+  const pick = (role: LegPartRole) => { slotRef.current = role; setError(null); setInfo(null); fileRef.current?.click(); };
+  const onFile = async (files: FileList | null) => {
+    const f = files?.[0]; if (!f) return;
+    setBusy(true); setError(null); setInfo(null);
+    try {
+      const m = await importAccessoryFile(f);
+      setInfo(m.note ?? null);
+      const role = slotRef.current, cur = draftRef.current, prev = cur.parts.find(p => p.role === role);   // model değişirse yuvanın ölçü / taşıma / katman ayarı korunur
+      const next: LegModel = { ...cur, parts: [...cur.parts.filter(p => p.role !== role), { ...(prev ?? {}), modelId: m.id, role }] };
+      // İLK DOSYA: ayak yüksekliği modelin kendi boyunu alır (çizim neyse sahnede o görünür); aralık bu boyu içine alacak kadar açılır
+      const own = cur.parts.length ? 0 : round1(legModelDims(next)?.height ?? 0);
+      setDraft(own > 0 ? { ...next, h: own, hMin: Math.min(next.hMin ?? own, own), hMax: Math.max(next.hMax ?? own, own) } : next);
+    } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+    finally { setBusy(false); }
+  };
+  const slots = (
+    <div className="flex flex-col gap-1" data-leg-slots>
+      <div className="text-[10.5px] leading-snug text-stone-500 px-0.5">Load the leg as one file (Middle) or in parts: the top against the panel, the middle that stretches with the height, the foot. DWG, DXF, STL, STEP, OBJ…</div>
+      {SLOTS.map(s => <SlotRow key={s.role} role={s.role} draft={draft} setDraft={setDraft} onPick={pick} busy={busy} layers={layers} open={openSlot === s.role} onToggle={() => setOpenSlot(o => (o === s.role ? null : s.role))} />)}
+      {draft.parts.length > 0 && <div className="text-[10.5px] text-stone-500 px-0.5 tabular-nums">{stretchy ? 'Stretches with the height' : `Fixed height${natural ? ` · ${fmt1(natural)} mm` : ''}`}</div>}
+      <input ref={fileRef} type="file" accept={ACCESSORY_ACCEPT} className="hidden" onChange={e => { void onFile(e.target.files); e.target.value = ''; }} />
+      {(busy || error || info) && <div data-leg-import className={`px-0.5 text-[10.5px] ${busy ? 'text-stone-400' : error ? 'text-red-600' : 'text-stone-500'}`}>{busy ? 'Importing…' : error ?? info}</div>}
+    </div>
+  );
+  const nH = (n: number) => (n ? `${n} hole${n === 1 ? '' : 's'} in the panel` : 'no holes');
+  const steps: Array<[LegStep, string, string]> = [
+    ['type', 'Type', LEG_KIND_LABEL[legKindOf(draft)]],
+    ['leg', rep ? 'Leg' : 'Model', rep ? `H ${fmt1(draft.h ?? 100)} · ${(draft.rep ?? LEG_REP_DEFAULT).plate} top` : draft.parts.length ? `${draft.parts.length} part${draft.parts.length === 1 ? '' : 's'}` : 'no model yet'],
+    ['holes', 'Holes', nH((draft.panelHoles ?? []).length)],
+  ];
+  const canSave = !busy && (rep || draft.parts.length > 0);
+  const stage = <LegStage leg={draft} step={step} hint={hint} onHint={setHint} onPatch={patch} model={model} layers={layers} />;
+  const guide = (
+    <div className="flex flex-col gap-1.5">
+      {steps.map(([id, title, sub], i) => (
+        <StepBox key={id} n={i + 1} title={title} sub={step === id ? undefined : sub} open={step === id} onToggle={() => setStep(id)} tag={id} unit={id !== 'type'}>
+          <div className="flex flex-col gap-1.5">
+            <LegStepBody step={id} draft={draft} setDraft={setDraft} hint={hint} onHint={setHint} slots={slots} />
+            {i < steps.length - 1 ? <button type="button" data-leg-next onClick={e => { stop(e); setStep(steps[i + 1][0]); }}
+              className="self-end h-[26px] pl-2.5 pr-1.5 rounded-[7px] flex items-center gap-0.5 text-[11.5px] font-semibold bg-[#6b6258] text-white hover:bg-[#5c544b]">Next<ChevronRight size={13} strokeWidth={2.4} /></button>
+              : <button type="button" data-leg-finish disabled={!canSave} onClick={e => { stop(e); if (canSave) onSave(); }} title={canSave ? 'Save the leg to the library and close' : 'Load a model in step 2 first'}
+                className={`self-end h-[26px] pl-2 pr-2.5 rounded-[7px] flex items-center gap-1 text-[11.5px] font-semibold text-white ${canSave ? 'bg-[#ea580c] hover:bg-[#c2410c]' : 'bg-stone-300 cursor-default'}`}><Check size={13} strokeWidth={2.6} />Save</button>}
+          </div>
+        </StepBox>
+      ))}
+    </div>
+  );
+  return (
+    <div ref={root} data-leg-editor data-editor-scope data-wide={wide ? '' : undefined} className="flex flex-col" style={{ fontFamily: UI_FONT, ...(wide ? { height: height || 640 } : {}) }}>
+      <div className="px-1.5 pt-1.5">
+        <EditorBar kind="Leg" name={draft.name} placeholder={LEG_KIND_LABEL[legKindOf(draft)]} onName={v => patch({ name: v })} draft={draft} nameData="leg-name" onSave={onSave} onDiscard={onCancel} canSave={canSave}
+          saveTitle={canSave ? 'Save the leg to the library and close' : 'Load a model in step 2 first'} />
+      </div>
+      {wide ? (
+        <div className="flex-1 min-h-0 flex">
+          <div className="flex-1 min-w-0 p-2 pr-1.5">{stage}</div>
+          <div className="shrink-0 overflow-y-auto custom-scrollbar border-l border-[#e6dfd5] bg-[#faf8f4] p-2" style={{ width: 372 }} data-leg-guide>{guide}</div>
+        </div>
+      ) : (
+        <>
+          <div className="sticky top-[42px] z-20 p-1.5 bg-[#f8f6f2]" style={{ height: 348, boxShadow: '0 6px 10px -8px rgba(40,30,20,0.18)' }}>{stage}</div>
+          <div className="p-1.5" data-leg-guide>{guide}</div>
+        </>
+      )}
+    </div>
+  );
+}
+/** AYAK LİSTESİ + yeni ayak (tip seçimi) · düzenleyici. Taslak dışarıda tutulur (açık taslağın modelleri budamada korunur). */
+function LegsPanel({ draft, setDraft, keepModels }: { draft: LegModel | null; setDraft: (l: LegModel | null) => void; /** açık bağlayıcı taslağının modelleri (silinmez) */ keepModels: string[] }) {
+  const { legModels, plinthSets, accessoryLayers } = useStoreFields('legModels', 'plinthSets', 'accessoryLayers');
+  const [picking, setPicking] = useState(false), [brand, setBrand] = useState<string>('all');
+  const close = async () => { setDraft(null); setPicking(false); await pruneUnusedAccessoryModels(keepModels); };
+  const save = async () => {
+    if (!draft) return;
+    await saveLeg({ ...draft, name: draft.name.trim() || LEG_KIND_LABEL[legKindOf(draft)] });
+    await close();
+    syncPlinthSetsUsingPreset(null);   // model / Ø / delikler değişmiş olabilir: ayağı okuyan gövdeler yeniden çözülür
+  };
+  const brands = useMemo(() => { const has = new Set(legModels.map(l => l.brand ?? '')); return [...LEG_BRANDS.filter(b => has.has(b)), ...[...has].filter(b => b && !LEG_BRANDS.includes(b)).sort()]; }, [legModels]);
+  if (draft) return <LegEditor draft={draft} setDraft={setDraft} layers={accessoryLayers} onSave={() => void save()} onCancel={() => void close()} />;
+  const ownN = legModels.filter(l => !l.brand).length, shown = brand === 'all' ? legModels : brand === 'own' ? legModels.filter(l => !l.brand) : legModels.filter(l => l.brand === brand);
+  const showKinds = picking || !legModels.length, def = defaultLeg({ legModels })?.id;
+  return (
+    <div className="px-1.5 pt-1.5 pb-2 flex flex-col gap-1.5" style={{ fontFamily: UI_FONT }} data-legs>
+      {picking && <NavLevel tab="accessories" depth={1} label="New leg — choose its type" onBack={() => setPicking(false)} />}
+      <QbSection title="Legs" sub={legModels.length ? String(legModels.length) : undefined}
+        trailing={legModels.length ? <CardAction compact icon={picking ? ArrowLeft : Plus} label={picking ? 'Back' : 'New'} title={picking ? 'Back to the list' : 'New leg'} onClick={() => setPicking(x => !x)} /> : null}>
+        {showKinds ? <LegKindCards value={null} onPick={k => setDraft(newLeg(k))} /> : (
+          <div className="flex flex-col gap-1">
+            <div className="flex flex-wrap items-center gap-1 pb-0.5" data-leg-brands>
+              {([['all', `All ${legModels.length}`], ...(ownN ? [['own', `Own ${ownN}`]] : []), ...brands.map(b => [b, b])] as Array<[string, string]>).map(([k, label]) => (
+                <button key={k} type="button" aria-pressed={brand === k} data-leg-brand-chip={k} onClick={e => { stop(e); setBrand(k); }}
+                  className={`h-[24px] px-2 rounded-full text-[11px] font-semibold transition-colors ${brand === k ? 'bg-[#ffeddf] text-[#c2410c] ring-[1.5px] ring-[#ef8f50]' : 'bg-white text-stone-600 ring-1 ring-[#e0d9cf] hover:ring-[#c4bcb0]'}`}>{label}</button>
+              ))}
+            </div>
+            {LEG_KINDS.map(kind => {
+              const rows = shown.filter(l => legKindOf(l) === kind); if (!rows.length) return null;
+              return (
+                <React.Fragment key={kind}>
+                  <div className="pt-1 px-0.5 flex items-baseline gap-1.5"><span className="text-[10px] font-semibold tracking-[0.08em] uppercase text-stone-500">{LEG_KIND_LABEL[kind]}</span>
+                    <span className="text-[10px] text-stone-400">{kind === 'rep' ? 'ready picture · holes on the panel' : 'your DWG / STL · holes on the panel'}</span></div>
+                  {rows.map(l => {
+                    const used = legUseCount(l.id, plinthSets), edit = () => setDraft(JSON.parse(JSON.stringify(l)) as LegModel), isDef = def === l.id;
+                    return (
+                      <div key={l.id} data-leg-row={l.id} className="yago-cell w-full min-w-0 h-[54px] pl-1.5 pr-1 flex items-center gap-2">
+                        <div className="shrink-0 rounded-[6px] bg-[#fbfaf7] ring-1 ring-[#efebe4]" style={{ width: 58, height: 44 }}><LegArt leg={l} /></div>
+                        <button type="button" onClick={edit} title="Edit this leg" className="min-w-0 flex-1 flex flex-col items-start text-left">
+                          <span className="max-w-full truncate text-[12px] font-semibold text-stone-800">{l.name}{isDef && <span className="ml-1.5 text-[10px] font-semibold text-[#c2410c]">default</span>}</span>
+                          <span className={`max-w-full truncate ${MUTED}`}>{l.code ? `${l.code} · ` : ''}{legSummary(l)}</span>
+                        </button>
+                        {used > 0 && <span className={`shrink-0 ${MUTED}`}>{used} set{used === 1 ? '' : 's'}</span>}
+                        <LegTrustMark leg={l} />
+                        <button type="button" data-leg-star={isDef ? 'on' : 'off'} title={isDef ? 'Comes by itself with legs' : 'Make it the leg that comes by itself'}
+                          onClick={e => { stop(e); if (!isDef) void setDefaultLeg(l.id).then(() => syncPlinthSetsUsingPreset(null)); }} className={ICON_BTN}><Star size={13} strokeWidth={1.9} fill={isDef ? '#ea580c' : 'none'} className={isDef ? 'text-[#ea580c]' : ''} /></button>
+                        <button type="button" title="Edit" onClick={edit} className={ICON_BTN}><Pencil size={12} strokeWidth={1.9} /></button>
+                        <button type="button" title="Duplicate" onClick={() => void duplicateLeg(l.id)} className={ICON_BTN}><Copy size={12} strokeWidth={1.9} /></button>
+                        <button type="button" title="Delete" onClick={() => void deleteLegModel(l.id).then(() => pruneUnusedAccessoryModels(keepModels)).then(() => syncPlinthSetsUsingPreset(null))} className={DEL_BTN}><Trash2 size={12} strokeWidth={1.9} /></button>
+                      </div>
+                    );
+                  })}
+                </React.Fragment>
+              );
+            })}
+          </div>
+        )}
+      </QbSection>
+    </div>
+  );
+}
+
+/* ───────── AYAK DİZİLİMİ (Accessories › Leg layout) ─────────
+   Ayaktan BAĞIMSIZ kayıt: kaç ayak + ayak ekseninin yandan / önden / arkadan mesafesi. Plan örnek iz (600 × 560) üstünde; yerleşince gövdenin
+   gerçek izine göre çözülür (L / pahlı gövdede her köşeye). Ayak sayısı RESİMLİ kartla seçilir ("4 legs" — "Corners" köşe dolabı sanılıyordu). */
+const picLegCount = (n: 4 | 5 | 6) => (
+  <svg viewBox="0 0 56 40" width={56} height={40} aria-hidden>
+    <rect x={4} y={4} width={48} height={32} {...PAT} /><path d="M4 36h48" stroke="#ea580c" strokeWidth={1.6} />
+    {[[11, 11], [45, 11], [11, 29], [45, 29], ...(n === 5 ? [[28, 20]] : n === 6 ? [[28, 11], [28, 29]] : [])].map(([x, y], i) => <circle key={i} cx={x} cy={y} r={3.4} fill={i > 3 ? '#ea580c' : '#d9d2c6'} stroke={i > 3 ? '#c2410c' : '#78716c'} strokeWidth={0.9} />)}
+  </svg>
+);
+function LegLayoutEditor({ draft, setDraft, onSave, onCancel }: { draft: LegPreset; setDraft: (p: LegPreset) => void; onSave: () => void; onCancel: () => void }) {
+  const { legModels, accessoryModels } = useStoreFields('legModels', 'accessoryModels');
+  const [hint, setHint] = useState<string | null>(null);
+  const L = presetLayout(draft), diameter = legDiameter(defaultLeg({ legModels }), { accessoryModels });
+  const setLayout = (p: Partial<{ count: number; side: number; front: number; rear: number }>) => {
+    const n = { ...L, ...p, count: ((p.count ?? L.count) as 4 | 5 | 6) };
+    setDraft({ ...draft, ...n, rules: standardLegRules(n.count, n.side, n.front, n.rear) });
+  };
+  const points = useMemo(() => rectLegPoints({ ...L, diameter }, SAMPLE_W, SAMPLE_D), [L.count, L.side, L.front, L.rear, diameter]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const { num } = hintCells(hint, setHint);
+  return (
+    <div className="flex flex-col gap-1.5" onClick={stop} onMouseLeave={() => setHint(null)} data-leg-layout-editor>
+      <EditorBar kind="Leg layout" name={draft.name} placeholder="Leg layout" onName={v => setDraft({ ...draft, name: v })} draft={draft} nameData="leg-layout-name" onSave={onSave} onDiscard={onCancel} saveTitle="Save the leg layout to the library and close" />
+      <div className="flex gap-1" data-leg-counts>
+        <LegPick data="4" on={L.count === 4} label="4 legs" title="One leg at every corner of the body" art={picLegCount(4)} onPick={() => setLayout({ count: 4 })} />
+        <LegPick data="5" on={L.count === 5} label="5 legs" title="Every corner + one in the centre" art={picLegCount(5)} onPick={() => setLayout({ count: 5 })} />
+        <LegPick data="6" on={L.count === 6} label="6 legs" title="Every corner + one in the middle of the front and of the rear (wide cabinets)" art={picLegCount(6)} onPick={() => setLayout({ count: 6 })} />
+      </div>
+      <LegLayoutDiagram points={points} footprint={[{ x: 0, y: 0 }, { x: SAMPLE_W, y: 0 }, { x: SAMPLE_W, y: SAMPLE_D }, { x: 0, y: SAMPLE_D }]} facing="z+" diameter={diameter} active={hint} className="w-full" />
+      <div className="grid grid-cols-3 gap-x-1" style={QB_CELL_ROW}>
+        {num('Side', 'ls', L.side, v => setLayout({ side: v }))}
+        {num('Front', 'lf', L.front, v => setLayout({ front: v }))}
+        {num('Rear', 'lr', L.rear, v => setLayout({ rear: v }))}
+      </div>
+      <div className="text-[10.5px] leading-snug text-stone-500 px-0.5">Measured from the edges of the body to the leg axis. The leg itself (model and holes) is chosen separately — Accessories › Legs.</div>
+    </div>
+  );
+}
+function LegLayoutsPanel() {
+  const { legPresets } = useStoreFields('legPresets');
+  const [draft, setDraft] = useState<LegPreset | null>(null);
+  const save = async () => {
+    if (!draft) return;
+    await saveLegPreset({ ...draft, name: draft.name.trim() || 'Leg layout' });
+    setDraft(null);
+    syncPlinthSetsUsingPreset(draft.id);   // dizilimi okuyan setler: engel / damga kutuları ve delikler yenilenir
+  };
+  const def = defaultLegPreset({ legPresets })?.id;
+  return (
+    <div className="px-1.5 pt-1.5 pb-2 flex flex-col gap-1.5" style={{ fontFamily: UI_FONT }} data-leg-layouts data-editor-scope={draft ? '' : undefined}>
+      <QbSection title="Leg layouts" sub={legPresets.length ? String(legPresets.length) : undefined}
+        trailing={!draft && <CardAction compact icon={Plus} label="New" title="New leg layout" onClick={() => setDraft(newLegPreset(`Leg layout ${legPresets.length + 1}`))} />}>
+        {draft ? <LegLayoutEditor draft={draft} setDraft={setDraft} onSave={() => void save()} onCancel={() => setDraft(null)} />
+          : !legPresets.length ? <Empty /> : (
+            <div className="flex flex-col gap-1">
+              {legPresets.map(p => {
+                const L = presetLayout(p), isDef = def === p.id, edit = () => setDraft({ ...p });
+                return (
+                  <div key={p.id} className="yago-cell w-full min-w-0 h-[50px] pl-1.5 pr-1 flex items-center gap-2" data-leg-layout-row={p.id}>
+                    <div className="shrink-0 rounded-[6px] bg-[#fbfaf7] ring-1 ring-[#efebe4] flex items-center justify-center" style={{ width: 58, height: 42 }}>{picLegCount(L.count)}</div>
+                    <button type="button" onClick={edit} title="Edit this leg layout" className="min-w-0 flex-1 flex flex-col items-start text-left">
+                      <span className="max-w-full truncate text-[12px] font-semibold text-stone-800">{p.name}{isDef && <span className="ml-1.5 text-[10px] font-semibold text-[#c2410c]">default</span>}</span>
+                      <span className={`max-w-full truncate ${MUTED}`}>{L.count} legs · side {fmt1(L.side)} · front {fmt1(L.front)} · rear {fmt1(L.rear)}</span>
+                    </button>
+                    <button type="button" data-leg-layout-star={isDef ? 'on' : 'off'} onClick={e => { stop(e); if (!isDef) void setDefaultLegPreset(p.id).then(() => syncPlinthSetsUsingPreset(null)); }}
+                      title={isDef ? 'Comes by itself with legs' : 'Make it the leg layout that comes by itself'} className={ICON_BTN}><Star size={13} strokeWidth={1.9} fill={isDef ? '#ea580c' : 'none'} className={isDef ? 'text-[#ea580c]' : ''} /></button>
+                    <button type="button" title="Edit" onClick={edit} className={ICON_BTN}><Pencil size={12} strokeWidth={1.9} /></button>
+                    <button type="button" title="Duplicate" onClick={() => void duplicateLegPreset(p.id)} className={ICON_BTN}><Copy size={12} strokeWidth={1.9} /></button>
+                    <button type="button" title="Delete" onClick={() => void deleteLegPreset(p.id).then(() => syncPlinthSetsUsingPreset(null))} className={DEL_BTN}><Trash2 size={12} strokeWidth={1.9} /></button>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+      </QbSection>
+    </div>
+  );
+}
 /** RAY LİSTESİ + yeni ray (tip seçimi) · düzenleyici. */
 function DrawerRailsPanel({ draft, setDraft }: { draft: DrawerRail | null; setDraft: (r: DrawerRail | null) => void }) {
   const { drawerRails, accessoryLayers, drawerUnits } = useStoreFields('drawerRails', 'accessoryLayers', 'drawerUnits');
@@ -6493,13 +6583,12 @@ export function DrawerWorkshopBar() {
 const Empty = () => <div className="yago-hint px-1 py-0.5">None yet</div>;
 /** Gezinti şeridindeki kategori adları (raydaki düğmelerin tam adı). */
 const ACC_LABEL: Record<string, string> = {
-  legs: 'Legs', connectors: 'Connectors', drawerBoxes: 'Drawer boxes', rails: 'Drawer rails', hinges: 'Hinges', hingeSets: 'Hinge sets', lifts: 'Lift systems', hangers: 'Hangers',
+  legs: 'Legs', legLayouts: 'Leg layouts', connectors: 'Connectors', drawerBoxes: 'Drawer boxes', rails: 'Drawer rails', hinges: 'Hinges', hingeSets: 'Hinge sets', lifts: 'Lift systems', hangers: 'Hangers',
   layouts: 'Connector layouts', panelTypes: 'Panel rules', layers: 'Layers',
 };
 export function AccessoriesPanel() {
-  const { accessoryCategory, accessoryModels, legModels, legPresets, accessoryLayers, drawerEdit } = useStoreFields('accessoryCategory', 'accessoryModels', 'legModels', 'legPresets', 'accessoryLayers', 'drawerEdit');
+  const { accessoryCategory, drawerEdit } = useStoreFields('accessoryCategory', 'drawerEdit');
   const [legDraft, setLegDraft] = useState<LegModel | null>(null);
-  const [presetDraft, setPresetDraft] = useState<LegPreset | null>(null);
   const [connDraft, setConnDraft] = useState<Connector | null>(null);
   const [layoutDraft, setLayoutDraft] = useState<ConnectorLayoutSet | null>(null);
   const [railDraft, setRailDraft] = useState<DrawerRail | null>(null);
@@ -6511,27 +6600,15 @@ export function AccessoriesPanel() {
     setLayoutDraft(l);
     if (!l && layoutFrom) { setCategory(layoutFrom); setLayoutFrom(null); }
   };
-  // Kaydedilmemiş taslakların modelleri budamada korunur (iki düzenleyici aynı anda açık olabilir).
+  // Kaydedilmemiş taslakların modelleri budamada korunur (ayak ve bağlayıcı düzenleyicisi aynı anda açık olabilir).
   const connKeep = connDraft?.parts.map(p => p.modelId) ?? [], legKeep = legDraft?.parts.map(p => p.modelId) ?? [];
-  const saveLeg = async () => {
-    if (!legDraft || !legDraft.parts.length) return;
-    await saveLegModel({ ...legDraft, name: legDraft.name.trim() || 'Leg' });
-    setLegDraft(null);
-    await pruneUnusedAccessoryModels(connKeep);   // değiştirilen yuvaların eski dosyaları (açık bağlayıcı taslağının modelleri kalır)
-    syncPlinthSetsUsingPreset(null);      // Ø / model / delikler değişmiş olabilir: setleri kullanan gövdeler yeniden çözülür
-  };
-  const cancelLeg = async () => { setLegDraft(null); await pruneUnusedAccessoryModels(connKeep); };
-  const savePreset = async () => {
-    if (!presetDraft) return;
-    await saveLegPreset({ ...presetDraft, name: presetDraft.name.trim() || 'Leg set' });
-    setPresetDraft(null);
-    syncPlinthSetsUsingPreset(presetDraft.id);   // Auto setler düzeni canlı okur: engel / damga kutuları yenilenir
-  };
   // Gezinti kökü: kategori (üst şeritte "Accessories › Connectors"); açık düzenleyici kendi seviyesini ekler (EditorBar).
   const nav = <NavLevel tab="accessories" depth={0} label={drawerEdit ? 'Drawer box' : ACC_LABEL[accessoryCategory] ?? 'Library'} />;
   const page = (() => {
     if (accessoryCategory === 'layers') return <LayersPanel />;
     if (accessoryCategory === 'drawerBoxes' || drawerEdit) return <DrawerBoxesPanel />;   // atölye açıkken şerit kasanın ayar sütunudur
+    if (accessoryCategory === 'legs') return <LegsPanel draft={legDraft} setDraft={setLegDraft} keepModels={connKeep} />;
+    if (accessoryCategory === 'legLayouts') return <LegLayoutsPanel />;
     if (accessoryCategory === 'rails') return <DrawerRailsPanel draft={railDraft} setDraft={setRailDraft} />;
     if (accessoryCategory === 'hinges') return <HingesPanel />;
     if (accessoryCategory === 'hingeSets') return <HingeSetsPanel />;
@@ -6542,55 +6619,7 @@ export function AccessoriesPanel() {
     if (accessoryCategory === 'panelTypes') return <PanelRulesPanel onEditLayout={l => { setLayoutDraft(editableLayoutSet(l)); setCategory('layouts'); setLayoutFrom('panelTypes'); }} />;
     return null;
   })();
-  if (page || accessoryCategory !== 'legs') return <>{nav}{page}</>;
-  return (
-    <div className="px-1.5 pt-1.5 pb-2 flex flex-col gap-1.5" style={{ fontFamily: UI_FONT }} data-editor-scope={legDraft || presetDraft ? '' : undefined}>
-      {nav}
-      {legDraft && <LegModelEditor draft={legDraft} setDraft={setLegDraft} layers={accessoryLayers} onSave={() => void saveLeg()} onCancel={() => void cancelLeg()} />}
-      {!legDraft && <QbSection title="Leg models"
-        trailing={<CardAction compact icon={Plus} label="New" title="New leg model" onClick={() => setLegDraft(newLegModel(`Leg ${legModels.length + 1}`))} />}>
-        {!legModels.length ? <Empty /> : (
-            <div className="flex flex-col gap-1">
-              {legModels.map(lm => {
-                const d = legModelDims(lm, accessoryModels), nh = lm.holes?.length ?? 0;
-                return (
-                  <div key={lm.id} className={ROW}>
-                    <span className="min-w-0 flex-1 truncate text-[11.5px] font-medium text-stone-700">{lm.name}</span>
-                    {d && <span className={`shrink-0 ${MUTED}`}>H {fmt1(d.height)} · Ø {fmt1(d.diameter)}{nh ? ` · ${nh} hole${nh === 1 ? '' : 's'}` : ''}</span>}
-                    <button type="button" title="Edit" onClick={() => setLegDraft({ ...lm, parts: [...lm.parts], holes: [...(lm.holes ?? [])] })} className={ICON_BTN}><Pencil size={12} strokeWidth={1.9} /></button>
-                    <button type="button" title="Delete" onClick={() => void deleteLegModel(lm.id).then(() => pruneUnusedAccessoryModels(connKeep))} className={DEL_BTN}><Trash2 size={12} strokeWidth={1.9} /></button>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-      </QbSection>}
-      <QbSection title="Leg sets" sub={legPresets.length ? String(legPresets.length) : undefined}
-        trailing={!presetDraft && <CardAction compact icon={Plus} label="New" title="New leg set" onClick={() => setPresetDraft(newLegPreset(`Leg set ${legPresets.length + 1}`))} />}>
-        {presetDraft ? <LegPresetEditor draft={presetDraft} setDraft={setPresetDraft} legModels={legModels} onSave={() => void savePreset()} onCancel={() => setPresetDraft(null)} />
-          : !legPresets.length ? <Empty /> : (
-            <div className="flex flex-col gap-1">
-              {legPresets.map(p => {
-                const lm = legModels.find(m => m.id === p.legModelId), L = presetLayout(p), isDef = defaultLegPreset({ legPresets })?.id === p.id;
-                return (
-                  <div key={p.id} className={`${ROW} !pl-0.5`} data-leg-set-row={p.id}>
-                    <button type="button" data-leg-star={isDef ? '1' : '0'} onClick={() => { if (!isDef) void setDefaultLegPreset(p.id); }}
-                      title={isDef ? 'Comes with legs — a body on legs or a plinth leg set gets this set unless another one is chosen' : 'Make this the leg set that comes with legs'}
-                      className={`shrink-0 w-[24px] h-[24px] rounded-[6px] flex items-center justify-center ${isDef ? 'text-[#ea580c]' : 'text-stone-300 hover:text-stone-600 hover:bg-[#ece7e0]'}`}>
-                      <Star size={13} strokeWidth={2} fill={isDef ? '#ea580c' : 'none'} />
-                    </button>
-                    <span className="min-w-0 flex-1 truncate text-[11.5px] font-medium text-stone-700">{p.name}{isDef && <span className="ml-1.5 text-[10px] font-semibold text-[#c2410c]">default</span>}</span>
-                    <span className={`shrink-0 ${MUTED}`}>{lm ? lm.name : 'no model'} · {L.count} legs · {fmt1(L.side)} / {fmt1(L.front)} / {fmt1(L.rear)} · H {fmt1(p.height)}</span>
-                    <button type="button" title="Edit" onClick={() => setPresetDraft({ ...p })} className={ICON_BTN}><Pencil size={12} strokeWidth={1.9} /></button>
-                    <button type="button" title="Delete" onClick={() => void deleteLegPreset(p.id).then(() => syncPlinthSetsUsingPreset(null))} className={DEL_BTN}><Trash2 size={12} strokeWidth={1.9} /></button>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-      </QbSection>
-    </div>
-  );
+  return <>{nav}{page}</>;
 }
 
 /* ═════════════════════════════════ İÇ ÇEKMECE BÖLMESİ SAHNESİ (Assembly › Inner drawers) ═════════════════════════════════

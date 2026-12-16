@@ -12,12 +12,12 @@ import {
   fromFacing, rectPoly, roleOfNormal, signedArea, toFacing,
 } from './Geometry';
 import { type FreeRegion, freeRegionInBox, legSpots } from './PanelGroupService';
-import { type HoleCutter, legHoleCutters, legModelById, legsFromPreset, resolveLegPreset } from './AccessoryService';
+import { type HoleCutter, legDiameter, legNominalHeight, legPanelHoleCutters, legsFromPreset, resolveLeg, resolveLegPreset } from './AccessoryService';
 import * as THREE from 'three';
 
-/** Ayak düzeni: her zaman kayıtlı bir set (`presetId`, yoksa ilk set); model ve Ø oradan, yerleşim otomatik.
- *  Düzen / mesafeler elle girilince `ownLayout`. Custom (`custom: true`) = ayak başına Δ (du sağa, dv öne, `off` kaldırıldı); Auto'da saklanır
- *  ama uygulanmaz. `rules` (eski) okunmaz. */
+/** Ayak seti İKİ ayrı kütüphane kaydını okur: AYAK (`legModelId` — model, Ø, paneldeki delikler; yoksa yıldızlı ayak) ve DİZİLİM
+ *  (`presetId` — adet + kenar mesafeleri; yoksa yıldızlı dizilim). Düzen / mesafeler elle girilince `ownLayout`. Custom (`custom: true`) =
+ *  ayak başına Δ (du sağa, dv öne, `off` kaldırıldı); Auto'da saklanır ama uygulanmaz. `rules` (eski) okunmaz. */
 export interface LegAdjust { du: number; dv: number; off?: boolean }
 export type PlinthLegs = {
   count: 4 | 5 | 6; diameter: number; side: number; front: number; rear: number; legModelId?: string | null; presetId?: string | null; rules?: LegRule[] | null;
@@ -27,14 +27,14 @@ export type PlinthLegs = {
 export const plinthLegsAuto = (legs: PlinthLegs): boolean => !(legs.custom ?? !!legs.adjust);
 /** Düzen / mesafeler setin kendisinde mi (elle girildi); eski kayıtta `custom` aynı anlamdaydı. */
 export const plinthOwnLayout = (legs: PlinthLegs): boolean => legs.ownLayout ?? !!legs.custom;
-/** Etkin ayak düzeni: model + Ø setten; adet / mesafeler elle girildiyse setin kendisinden. Çizim, damga, engel ve kart bunu okur. */
+/** Etkin ayak düzeni: model + Ø seçili AYAKTAN, adet / mesafeler seçili DİZİLİMDEN (elle girildiyse setin kendisinden). Çizim, damga, engel,
+ *  delikler ve kart bunu okur. */
 export function plinthLegsOf(legs: PlinthLegs, st = useAppStore.getState()): PlinthLegs {
-  const preset = resolveLegPreset(legs.presetId, st);
-  if (!preset) return legs;
-  const P = legsFromPreset(preset, st);
+  const preset = resolveLegPreset(legs.presetId, st), leg = resolveLeg(legs.legModelId, st);
+  const lay = preset && !plinthOwnLayout(legs) ? legsFromPreset(preset) : null;
   return {
-    ...legs, presetId: P.presetId, legModelId: P.legModelId, diameter: P.diameter,
-    ...(plinthOwnLayout(legs) ? {} : { count: P.count, side: P.side, front: P.front, rear: P.rear }),
+    ...legs, presetId: preset ? preset.id : null, legModelId: leg ? leg.id : null, diameter: leg ? legDiameter(leg, st) : legs.diameter,
+    ...(lay ? { count: lay.count, side: lay.side, front: lay.front, rear: lay.rear } : {}),
   };
 }
 /** ÖN yön (gövde-yerel): ayak ön/arka mesafeleri bu yöne göre; gövde parametresi (bkz. bodyFrontAxis). */
@@ -316,19 +316,31 @@ export function plinthLegBoxes(s: PlinthSet, shapes = useAppStore.getState().sha
   const R = legRadius(plinthLegsOf(s.legs));
   return plinthLegSpots(s, shapes).map(p => ({ min: [p.x - R, b.min[1], p.z - R] as Vec3, max: [p.x + R, b.max[1], p.z + R] as Vec3 }));
 }
-/** Ayak delikleri → kesiciler: her ayak modelin deliklerini kendi yerine taşır; PanelEngine son geçişte tek boolean ile çıkarır.
- *  Yalnız görünüm / katı — ayak izi, damga, sıralama kesilmemiş geometriyi okur. */
+/** AYAK ÇERÇEVELERİ: her ayağın yeri + SAĞ / ÖN yönü (gövde-yerel x, z). Ayağın "ön"ü gövdenin ön yönüdür; `mirror` açık ayakta bölgenin
+ *  sağ yarısındaki ayaklar x'te, arka yarısındakiler z'de aynalanır (delikler ve model birlikte) — tablası köşeye bakan ayaklar için. */
+export interface PlinthLegFrame { x: number; z: number; ex: [number, number]; ez: [number, number] }
+export function plinthLegFrames(s: PlinthSet, shapes = useAppStore.getState().shapes, st = useAppStore.getState()): PlinthLegFrame[] {
+  const leg = resolveLeg(s.legs.legModelId, st), facing = plinthFacingOf(s, shapes), mirror = !!leg && leg.mirror !== false;
+  const b = plinthRegionOf(s, shapes).bbox, c = toFacing({ x: (b.min[0] + b.max[0]) / 2, y: (b.min[2] + b.max[2]) / 2 }, facing);
+  return plinthLegSpots(s, shapes).map(p => {
+    const f = toFacing({ x: p.x, y: p.z }, facing);
+    const mx = mirror && f.x > c.x + 1 ? -1 : 1, mz = mirror && f.y < c.y - 1 ? -1 : 1;
+    const ex = fromFacing({ x: mx, y: 0 }, facing), ez = fromFacing({ x: 0, y: mz }, facing);
+    return { x: p.x, z: p.z, ex: [ex.x, ex.y], ez: [ez.x, ez.y] };
+  });
+}
+/** Ayak delikleri → kesiciler: ayağın PANELDEKİ delikleri her ayağın yerine (çerçevesine) taşınır; ağız = setin üstü (alt panelin alt yüzü),
+ *  yukarı delinir. PanelEngine son geçişte tek boolean ile çıkarır. Yalnız görünüm / katı — ayak izi, damga, sıralama kesilmemiş geometriyi okur. */
 export function plinthHoleCuttersFor(panel: Shape, st = useAppStore.getState()): HoleCutter[] {
   const parentId = (panel.parameters as any)?.parentShapeId as string | undefined;
   if (!parentId) return [];
   const out: HoleCutter[] = [];
   for (const s of plinthSetsOf(parentId, st.plinthSets)) {
-    const leg = legModelById(plinthLegsOf(s.legs, st).legModelId, st);
-    if (!leg?.holes?.length) continue;
-    const b = plinthRegionOf(s, st.shapes, st.virtualFaces).bbox;
-    const y0 = b.min[1], h = Math.max(1, b.max[1] - y0);
-    plinthLegSpots(s, st.shapes).forEach((p, i) => {
-      out.push(...legHoleCutters(leg, h, [p.x, y0, p.z], holeId => ({ kind: 'leg', setId: s.id, legIndex: i, holeId })));
+    const leg = resolveLeg(s.legs.legModelId, st);
+    if (!leg?.panelHoles?.length) continue;
+    const top = plinthRegionOf(s, st.shapes, st.virtualFaces).bbox.max[1];
+    plinthLegFrames(s, st.shapes, st).forEach((f, i) => {
+      out.push(...legPanelHoleCutters(leg, [f.x, top, f.z], f.ex, f.ez, holeId => ({ kind: 'leg', setId: s.id, legIndex: i, holeId })));
     });
   }
   return out;
@@ -494,7 +506,7 @@ function syncAfterPlinthChange(shapeId: string): void {
   const st = useAppStore.getState();
   if (st.panelGroups.some(g => g.shapeId === shapeId) || childPanelsOf(shapeId, st.shapes).length) void requestRebuild(shapeId);
 }
-/** Kütüphanedeki set / model değişince onu okuyan her set yeniden çözülür. */
+/** Kütüphanedeki ayak / dizilim değişince onu okuyan her set yeniden çözülür (`presetId` verilirse yalnız o dizilimi okuyanlar). */
 export function syncPlinthSetsUsingPreset(presetId: string | null): void {
   const st = useAppStore.getState();
   const done = new Set<string>();
@@ -567,13 +579,13 @@ export function createPlinthSet(shapeId: string, box: CavityBox, legs: PlinthLeg
   if (!opts.quickBody) syncAfterPlinthChange(shapeId);   // hızlı gövde kendi rebuild'ini tetikler
   return set;
 }
-/** Onay: set kurulur (şeritte seçili ayak seti varsa onun düzeni / modeli; ön yön adaydan gövdeye), satırı seçilir, seçme modu kapanır. */
+/** Onay: set kurulur (şeritte seçili ayak + dizilim; ön yön adaydan gövdeye), satırı seçilir, seçme modu kapanır. */
 export function confirmPlinthPick(shapeId: string, pick: PlinthPick, name?: string): PlinthSet | null {
   const st = useAppStore.getState();
   if (!shapeById(shapeId, st.shapes)) return null;
-  // Şeritte seçili set; seçilmemişse kütüphanedeki ilk set (yerleşik ayak yalnız kütüphane boşsa).
-  const preset = resolveLegPreset(st.plinthPickPresetId, st);
-  const legs: PlinthLegs = preset ? legsFromPreset(preset, st) : DEFAULT_PLINTH_LEGS;
+  // Şeritte seçili ayak + dizilim; seçilmemişse yıldızlılar (yerleşik ayak yalnız kütüphane boşsa).
+  const preset = resolveLegPreset(st.plinthPickPresetId, st), leg = resolveLeg(st.plinthPickLegId, st);
+  const legs: PlinthLegs = { ...DEFAULT_PLINTH_LEGS, ...(preset ? legsFromPreset(preset) : {}), legModelId: leg ? leg.id : null, ...(leg ? { diameter: legDiameter(leg, st) } : {}) };
   const set = createPlinthSet(shapeId, pick.box, legs, { name, bottomVfId: pick.bottomVfId, facing: pick.facing });
   st.setPlinthPickMode(false);
   st.setSelectedPanelRow(plinthRowKey(set.id), shapeId);
@@ -635,15 +647,21 @@ export function resetPlinthLayout(id: string): void {
   const s = st.plinthSets.find(x => x.id === id); if (!s) return;
   st.updatePlinthSet(id, { legs: { ...s.legs, ownLayout: false, custom: !plinthLegsAuto(s.legs) } });
 }
-/** Ayak seti uygula: düzen + model setten, Δ'lar silinir (bağsız sette yükseklik de). Set yoksa ilk set. */
+/** DİZİLİM uygula: adet + mesafeler dizilimden, Δ'lar silinir (ayak — model, delikler — değişmez). Dizilim yoksa yıldızlı dizilim. */
 export function applyLegPresetToSet(id: string, presetId: string | null): void {
   const st = useAppStore.getState();
   const s = st.plinthSets.find(x => x.id === id); if (!s) return;
   const preset = resolveLegPreset(presetId, st);
-  const keep = { custom: !plinthLegsAuto(s.legs), ownLayout: false, adjust: null };
-  if (!preset) { st.updatePlinthSet(id, { legs: { ...s.legs, presetId: null, ...keep } }); syncAfterPlinthChange(s.shapeId); return; }
-  st.updatePlinthSet(id, { legs: { ...legsFromPreset(preset, st), ...keep } });
-  if (!plinthIsBound(s) && preset.height > 0) setPlinthHeight(id, preset.height);
+  st.updatePlinthSet(id, { legs: { ...s.legs, ...(preset ? legsFromPreset(preset) : { presetId: null }), custom: !plinthLegsAuto(s.legs), ownLayout: false, adjust: null } });
+  syncAfterPlinthChange(s.shapeId);
+}
+/** AYAK uygula: model, Ø ve paneldeki delikler ayaktan (dizilim değişmez); bağsız sette yükseklik ayağın anma boyuna gelir. */
+export function applyLegToSet(id: string, legId: string | null): void {
+  const st = useAppStore.getState();
+  const s = st.plinthSets.find(x => x.id === id); if (!s) return;
+  const leg = resolveLeg(legId, st);
+  st.updatePlinthSet(id, { legs: { ...s.legs, legModelId: leg ? leg.id : null, ...(leg ? { diameter: legDiameter(leg, st) } : {}) } });
+  if (leg && !plinthIsBound(s)) setPlinthHeight(id, legNominalHeight(leg, st));
   else syncAfterPlinthChange(s.shapeId);
 }
 /** Yükseklik: taban zeminde sabit, üst yüz oynar (bağlı sette etkisiz — üst alt panelden gelir). */

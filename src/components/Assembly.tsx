@@ -68,11 +68,11 @@ import { useDraft as useSketch } from './Draft';
 import { beginFacePick, deleteSketch, editSketch, exitFace, sketchFeaturesOf } from './DraftView';
 import {
   type PlinthSet, type PlinthFacing, confirmPlinthPick, plinthRowKey, plinthSetsOf, quickPlinthSetOf, plinthSize, plinthName, setPlinthLegs, setPlinthHeight, plinthIsBound,
-  deletePlinthSetAndSync, finishPlinthEdit, startPlinthVolumeEdit, applyLegPresetToSet, plinthFacingOf,
+  deletePlinthSetAndSync, finishPlinthEdit, startPlinthVolumeEdit, applyLegPresetToSet, applyLegToSet, plinthFacingOf,
   PLINTH_FACING_LABEL, plinthFootprint, plinthLegsAuto, plinthLegSpots, plinthLegPoints, plinthLegsOf, setPlinthLegsMode, bodyFrontAxis, plinthOwnLayout, resetPlinthLayout,
   type PlinthLegs, type LegAdjust,
 } from './PlinthService';
-import { defaultLegPreset, legPresetById, presetLayout, resolveLegPreset } from './AccessoryService';
+import { defaultLeg, defaultLegPreset, legNominalHeight, legSummary, presetLayout, resolveLeg, resolveLegPreset } from './AccessoryService';
 
 /* ASSEMBLY — gövdenin parça listesi / ürün ağacı sekmesi. 1) şerit + satır parçaları · 2) kart blokları (ipucu hücresi, diyagramlar,
    hızlı gövde) · 3) şeritler, adım listeleri, yerleştirme · 4) parça listesi ve kartlar. Şemalar PanelSchematics.tsx'te. */
@@ -498,27 +498,36 @@ export function SelectBox<T extends string>({ value, options, title, onChange, l
     </div>
   );
 }
-/** Ayak seti seçici: yalnız kayıtlı setler; seçilmemiş / silinmiş → ilk set (resolveLegPreset). Kütüphane boşsa pasif. */
-export function LegPresetSelect({ value, onChange, label, title = 'Leg set — a saved leg layout and model from the Accessories tab' }: {
+/** Kütüphane boşken pasif seçim kutusu (ayak / dizilim ortak). */
+function EmptyLibSelect({ label, text, title }: { label?: string; text: string; title: string }) {
+  const empty = (
+    <div className="relative min-w-0" onClick={stop} title={title}>
+      <select disabled value="" className={`${label ? BARE_SELECT : SELECT_CLASS} opacity-60 cursor-default`} style={{ fontFamily: UI_FONT }}><option value="">{text}</option></select>
+      <ChevronDown size={11} strokeWidth={2.2} className={`pointer-events-none absolute ${label ? 'right-1' : 'right-2'} top-1/2 -translate-y-1/2 text-stone-300`} />
+    </div>
+  );
+  return label ? <FieldBox label={label} title={title}>{empty}</FieldBox> : empty;
+}
+/** AYAK seçici (Accessories › Legs): donanımın kendisi — model + paneldeki delikler. Seçilmemiş / silinmiş → yıldızlı ayak. */
+export function LegSelect({ value, onChange, label, title = 'Leg — the leg itself and its holes in the panel (Accessories › Legs)' }: {
+  value: string | null | undefined; onChange: (legId: string | null) => void; label?: string; title?: string;
+}) {
+  const { legModels } = useStoreFields('legModels');
+  if (!legModels.length) return <EmptyLibSelect label={label} text="No legs yet · Accessories tab" title="No legs in the library yet — add one in the Accessories tab (Legs › New)" />;
+  const def = defaultLeg({ legModels }), cur = legModels.find(l => l.id === value) ?? def ?? legModels[0];
+  const opts: Array<[string, string]> = legModels.map(l => [l.id, `${l.id === def?.id ? '★ ' : ''}${l.name} · ${legSummary(l)}`] as [string, string]);
+  return <SelectBox label={label} className={label ? 'flex-1' : undefined} value={cur.id} options={opts} title={title} onChange={v => onChange(v)} />;
+}
+/** DİZİLİM seçici (Accessories › Leg layout): kaç ayak + kenarlardan mesafeler — ayaktan bağımsız. Seçilmemiş / silinmiş → yıldızlı dizilim. */
+export function LegPresetSelect({ value, onChange, label, title = 'Leg layout — how many legs and how far from the side, the front and the rear (Accessories › Leg layout)' }: {
   value: string | null | undefined; onChange: (presetId: string | null) => void; label?: string; title?: string;
 }) {
-  const { legPresets, legModels } = useStoreFields('legPresets', 'legModels');
-  if (!legPresets.length) {
-    const empty = (
-      <div className="relative min-w-0" onClick={stop} title="No saved leg sets yet — save one in the Accessories tab (Leg sets › New)">
-        <select disabled value="" className={`${label ? BARE_SELECT : SELECT_CLASS} opacity-60 cursor-default`} style={{ fontFamily: UI_FONT }}>
-          <option value="">No saved leg sets · Accessories tab</option>
-        </select>
-        <ChevronDown size={11} strokeWidth={2.2} className={`pointer-events-none absolute ${label ? 'right-1' : 'right-2'} top-1/2 -translate-y-1/2 text-stone-300`} />
-      </div>
-    );
-    return label ? <FieldBox label={label} title={title}>{empty}</FieldBox> : empty;
-  }
-  // Seçilmemiş / silinmiş → ayaklarla gelen (yıldızlı) set.
+  const { legPresets } = useStoreFields('legPresets');
+  if (!legPresets.length) return <EmptyLibSelect label={label} text="No leg layouts yet · Accessories tab" title="No leg layouts yet — save one in the Accessories tab (Leg layout › New)" />;
   const def = defaultLegPreset({ legPresets }), cur = legPresets.find(p => p.id === value) ?? def ?? legPresets[0];
   const opts: Array<[string, string]> = legPresets.map(p => {
-    const L = presetLayout(p), lm = legModels.find(m => m.id === p.legModelId);
-    return [p.id, `${p.id === def?.id ? '★ ' : ''}${p.name} · ${L.count} legs${lm ? ` · ${lm.name}` : ''}`] as [string, string];
+    const L = presetLayout(p);
+    return [p.id, `${p.id === def?.id ? '★ ' : ''}${p.name} · ${L.count} legs · ${fmt1(L.side)} / ${fmt1(L.front)} / ${fmt1(L.rear)}`] as [string, string];
   });
   return <SelectBox label={label} className={label ? 'flex-1' : undefined} value={cur.id} options={opts} title={title} onChange={v => onChange(v)} />;
 }
@@ -1730,7 +1739,8 @@ export function rectLegPoints(legs: Pick<LegDims, 'count' | 'side' | 'front' | '
 }
 
 /* Ayak düzeni hücreleri: her zaman düzenlenir; elle girilen değer sette kalır, setten gelen soluk. */
-const AUTO_COUNT_OPTS = [{ v: '4', label: 'Corners' }, { v: '5', label: '+ centre' }, { v: '6', label: '+ front / rear' }];
+// Seçenek adı AYAK SAYISIDIR ("Corners" köşe dolabı / köşe ayağı sanılıyordu — Goker, 16 Ara 2026).
+const LEG_COUNT_OPTS = [{ v: '4', label: '4 legs' }, { v: '5', label: '5 · + centre' }, { v: '6', label: '6 · + middles' }];
 export function LegLayoutCells({ legs, heightCell, diameter, onChange, hint, onHint }: {
   legs: Pick<LegDims, 'count' | 'side' | 'front' | 'rear'>;
   /** yükseklik hücresi (çağıran kurar: okunur / düzenlenir) */ heightCell: React.ReactNode; diameter: number;
@@ -1739,9 +1749,9 @@ export function LegLayoutCells({ legs, heightCell, diameter, onChange, hint, onH
   const { cell, num } = hintCells(hint, onHint);
   return (
     <div className="grid grid-cols-3 gap-x-1" style={QB_CELL_ROW} onMouseLeave={() => onHint(null)}>
-      {cell('Layout', 'lc', <QbSelect value={String(legs.count || 4)} options={AUTO_COUNT_OPTS} w={88} onChange={v => onChange({ count: parseInt(v, 10) })} />)}
+      {cell('Legs', 'lc', <QbSelect value={String(legs.count || 4)} options={LEG_COUNT_OPTS} w={104} onChange={v => onChange({ count: parseInt(v, 10) })} />)}
       {heightCell}
-      <ReadCell label="Leg Ø" title="Leg diameter — from the leg model"><ReadValue color={INK.soft}>{fmt1(diameter)}</ReadValue>{unitTxt('mm')}</ReadCell>
+      <ReadCell label="Leg Ø" title="Leg diameter — from the leg"><ReadValue color={INK.soft}>{fmt1(diameter)}</ReadValue>{unitTxt('mm')}</ReadCell>
       {num('From side', 'ls', legs.side, v => onChange({ side: v }))}
       {num('From front', 'lf', legs.front, v => onChange({ front: v }))}
       {num('From rear', 'lr', legs.rear, v => onChange({ rear: v }))}
@@ -1794,19 +1804,20 @@ export const LegModeSegmented = ({ custom, onPick, height = 20 }: { custom: bool
     ]} />
 );
 
-/* Hızlı gövde ayak bloğu: set seçici (+ ↺), plan diyagramı, ölçü hücreleri. */
-export function LegsBlock({ legs, W, D, facing, own, presetId, heightReadout, heightEditable, onChange, onPreset, onReset, hint, onHint }: {
-  legs: LegDims; W: number; D: number; facing: PlinthFacing; own: boolean; presetId: string | null | undefined;
+/* Hızlı gövde ayak bloğu: AYAK seçici · DİZİLİM seçici (+ ↺) ayrı ayrı, plan diyagramı, ölçü hücreleri. */
+export function LegsBlock({ legs, W, D, facing, own, presetId, legId, heightReadout, heightEditable, onChange, onPreset, onLeg, onReset, hint, onHint }: {
+  legs: LegDims; W: number; D: number; facing: PlinthFacing; own: boolean; presetId: string | null | undefined; legId: string | null | undefined;
   heightReadout?: number; heightEditable?: boolean;
-  onChange: (p: Partial<LegDims>) => void; onPreset: (id: string | null) => void; onReset: () => void; hint: string | null; onHint: (k: string | null) => void;
+  onChange: (p: Partial<LegDims>) => void; onPreset: (id: string | null) => void; onLeg: (id: string | null) => void; onReset: () => void; hint: string | null; onHint: (k: string | null) => void;
 }) {
   const { num, cell } = hintCells(hint, onHint);
   const points = useMemo(() => rectLegPoints(legs, W, D, facing), [legs.count, legs.side, legs.front, legs.rear, legs.diameter, W, D, facing]);   // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <div className="flex flex-col gap-1.5" onMouseLeave={() => onHint(null)}>
-      <div className="flex items-center gap-1.5">
-        <div className="flex-1 min-w-0 flex"><LegPresetSelect label="Leg set" value={presetId} onChange={onPreset} /></div>
-        {own && <CardAction compact icon={RotateCcw} label="Set values" title="Back to the leg set's layout and offsets" onClick={onReset} />}
+      <div className="flex min-w-0" data-leg-pick><LegSelect label="Leg" value={legId} onChange={onLeg} /></div>
+      <div className="flex items-center gap-1.5" data-leg-layout-pick>
+        <div className="flex-1 min-w-0 flex"><LegPresetSelect label="Leg layout" value={presetId} onChange={onPreset} /></div>
+        {own && <CardAction compact icon={RotateCcw} label="Layout values" title="Back to the leg layout's count and distances" onClick={onReset} />}
       </div>
       <LegLayoutDiagram points={points} footprint={rectPoly(0, 0, W, D)} facing={facing} diameter={legs.diameter} active={hint} className="w-full" />
       <LegLayoutCells legs={legs} diameter={legs.diameter} onChange={onChange} hint={hint} onHint={onHint}
@@ -1928,12 +1939,12 @@ export function QuickBodyPanel({ shape, cfg, setCfg, busy, existingCount, onAppl
   const backKey = b.enabled ? b.placement : 'none';
   const legsSwitch = (
     <div style={{ width: 128 }}><Segmented height={22} active={legCount ? 'on' : 'off'}
-      items={[{ key: 'off', label: 'None', title: 'No legs — the plinth carries the body' }, { key: 'on', label: 'Legs', title: 'Legs under the bottom panel (saved leg set)' }]}
+      items={[{ key: 'off', label: 'None', title: 'No legs — the plinth carries the body' }, { key: 'on', label: 'Legs', title: 'Legs under the bottom panel — choose the leg and the leg layout' }]}
       onPick={k => (k === 'on' ? setCfg(withBottom({ legs: { ...cfg.legs, count: (cfg.legs.count || 4) as 4 | 5 | 6 } })) : setLegs({ count: 0 }))} /></div>
   );
   const legsBlock = legsLive ? (
     <LegsBlock legs={{ ...legsLive, count: legsLive.count, diameter: legsLive.diameter, height: isPlinth ? cfg.plinth.height : cfg.legs.height }}
-      W={W} D={D} facing={bodyFrontAxis(shape).facing} own={legsOwn} presetId={legsLive.presetId} heightEditable={isLegs}
+      W={W} D={D} facing={bodyFrontAxis(shape).facing} own={legsOwn} presetId={legsLive.presetId} legId={legsLive.legModelId} heightEditable={isLegs}
       heightReadout={isPlinth ? cfg.plinth.height : undefined} hint={hint} onHint={setHint}
       onChange={p => {
         // Mesafe / düzen elle girilince hızlı gövdenin kendi değeri olur (o anki etkin düzenin üstüne)
@@ -1942,9 +1953,14 @@ export function QuickBodyPanel({ shape, cfg, setCfg, busy, existingCount, onAppl
           ...(p as Partial<QuickBodyConfig['legs']>), ...(lay ? { ownLayout: true, custom: false } : {}) });
       }}
       onPreset={id => {
-        // Set değişince düzen + model setten; Legs tabanında yükseklik de setten.
+        // Dizilim değişince adet + mesafeler dizilimden (ayak değişmez).
         const p = resolveLegPreset(id);
-        setLegs({ presetId: p ? p.id : null, legModelId: p?.legModelId ?? null, ownLayout: false, custom: false, rules: null, ...(isLegs && p && p.height > 0 ? { height: p.height } : {}) });
+        setLegs({ presetId: p ? p.id : null, ownLayout: false, custom: false, rules: null });
+      }}
+      onLeg={id => {
+        // Ayak değişince model + delikler ayaktan (dizilim değişmez); Legs tabanında yükseklik ayağın anma boyuna gelir.
+        const l = resolveLeg(id);
+        setLegs({ legModelId: l ? l.id : null, ...(isLegs && l ? { height: legNominalHeight(l) } : {}) });
       }}
       onReset={() => setLegs({ ownLayout: false, custom: false })} />
   ) : null;
@@ -1987,7 +2003,7 @@ export function QuickBodyPanel({ shape, cfg, setCfg, busy, existingCount, onAppl
               {legCount > 0 ? legsBlock : null}
             </OptionNest>
           </>}
-          {isLegs && <OptionNest label="Legs" desc="a saved leg set — its layout and offsets can be changed here">{legsBlock}</OptionNest>}
+          {isLegs && <OptionNest label="Legs" desc="the leg (model + holes) and the leg layout (count + distances) are chosen separately">{legsBlock}</OptionNest>}
         </CmdGroup>
         {/* ARKALIK: tip başlıkta; arkalık kartıyla aynı kesit diyagramı, büyük */}
         <CmdGroup title="3 · Back panel" desc={b.enabled ? (grooved ? `in a groove, set back from the ${backRefOf(cfg) ? BACK_REF_LABEL[backRefOf(cfg)!] : 'rear'}` : 'nailed on the rear edges') : 'no back panel'}
@@ -3565,12 +3581,12 @@ export function PlacementDocks({ shape, bayStage }: { shape: Shape | undefined; 
   const {
     virtualFaces, panelGroups, raycastMode, raycastPendingVf, volumePickMode, volumePickGroupId, volumePickCandidates, volumePickIndex,
     doorPickMode, doorPickCandidates, doorPickIndex, doorPickPlacement, backPickMode, backPickCandidates, backPickIndex, backPickPlacement,
-    plinthPickMode, plinthPickCandidates, plinthPickIndex, plinthPickHeight, plinthPickPresetId, volumePickAdjustable, placementPinRow, placementClearance, placementPanelType, panelTypeConfig,
+    plinthPickMode, plinthPickCandidates, plinthPickIndex, plinthPickHeight, plinthPickPresetId, plinthPickLegId, volumePickAdjustable, placementPinRow, placementClearance, placementPanelType, panelTypeConfig,
     volumePickBay, bayDraft,
   } = useStoreFields('virtualFaces', 'panelGroups', 'raycastMode', 'raycastPendingVf', 'volumePickMode', 'volumePickGroupId', 'volumePickAdjustable', 'placementPinRow', 'volumePickBay', 'bayDraft',
     'placementClearance', 'placementPanelType', 'panelTypeConfig', 'volumePickCandidates',
     'volumePickIndex', 'doorPickMode', 'doorPickCandidates', 'doorPickIndex', 'doorPickPlacement', 'backPickMode', 'backPickCandidates', 'backPickIndex',
-    'backPickPlacement', 'plinthPickMode', 'plinthPickCandidates', 'plinthPickIndex', 'plinthPickHeight', 'plinthPickPresetId');
+    'backPickPlacement', 'plinthPickMode', 'plinthPickCandidates', 'plinthPickIndex', 'plinthPickHeight', 'plinthPickPresetId', 'plinthPickLegId');
   const { setRaycastMode, setVolumePickMode, setDoorPickMode, setDoorPickPlacement, setBackPickMode, setBackPickPlacement, setPlinthPickMode, setPlinthPickHeight } =
     useAppStore.getState();
   const noShape = 'Select a body first';
@@ -3664,7 +3680,7 @@ export function PlacementDocks({ shape, bayStage }: { shape: Shape | undefined; 
   // BAZA AYAĞI SETİ (PlinthService): aday hacim yüksekliği komutta (varsayılan 100); tık döner, sağ tık / Place yerleştirir.
   const plinth = () => {
     const n = plinthPickCandidates.length, ready = !!shape && n > 0, cur = plinthPickCandidates[plinthPickIndex];
-    const { setPlinthPickPresetId } = useAppStore.getState();
+    const { setPlinthPickPresetId, setPlinthPickLegId } = useAppStore.getState();
     return (
       <PlacementDock icon="plinth" kind="Plinth leg set" sub="legs under the body — they follow its faces" defaultName="Plinth" ready={ready}
         confirmTitle="Place the plinth leg set"
@@ -3672,8 +3688,9 @@ export function PlacementDocks({ shape, bayStage }: { shape: Shape | undefined; 
           <div className="grid grid-cols-[minmax(0,0.8fr)_minmax(0,1.6fr)] gap-x-1" style={QB_CELL_ROW}>
             <FieldBox label="Height" title="Height of the set inside the body (mm), from the floor up — a raised bottom panel also offers the gap under it">
               <QbNum value={plinthPickHeight} min={1} w={40} onCommit={setPlinthPickHeight} />{unitTxt('mm')}</FieldBox>
-            <div className="min-w-0 flex"><LegPresetSelect label="Leg set" value={plinthPickPresetId} onChange={id => { setPlinthPickPresetId(id); const p = legPresetById(id); if (p && p.height > 0) setPlinthPickHeight(p.height); }} /></div>
+            <div className="min-w-0 flex"><LegSelect label="Leg" value={plinthPickLegId} onChange={id => { setPlinthPickLegId(id); const l = resolveLeg(id); if (l) setPlinthPickHeight(legNominalHeight(l)); }} /></div>
           </div>
+          <div className="flex min-w-0 pt-1"><LegPresetSelect label="Leg layout" value={plinthPickPresetId} onChange={setPlinthPickPresetId} /></div>
         </div>}
         status={!shape ? noShape
           : n === 0 ? 'Nothing picked yet'
@@ -4480,13 +4497,14 @@ export function AssemblyPanel({ drawerStep: DrawerStep, hingeStep: HingeStep, ha
                 const fp = plinthFootprint(set), facing = plinthFacingOf(set), all = plinthLegPoints(set);
                 const activeLeg = legsHint && legsHint.startsWith('leg-') ? parseInt(legsHint.slice(4), 10) : null;
                 return <>
-                  <CmdGroup title="Leg set" desc={`${own ? 'layout changed here — Set values goes back to the set' : 'a saved set — its layout and offsets'} · Volume: the space the legs stand in`}
+                  <CmdGroup title="Leg and layout" desc={`${own ? 'count / distances changed here — Layout values goes back to the layout' : 'the leg itself and where the legs stand — two separate choices'} · Volume: the space the legs stand in`}
                     right={<div className="flex items-center gap-1">
-                      {own && <CardAction compact icon={RotateCcw} label="Set values" title="Back to the leg set's layout and offsets" onClick={() => resetPlinthLayout(set.id)} />}
+                      {own && <CardAction compact icon={RotateCcw} label="Layout values" title="Back to the leg layout's count and distances" onClick={() => resetPlinthLayout(set.id)} />}
                       <CardAction compact icon={Box} label="Volume" active={editingVol} title="Volume — arrows appear on the faces of the set in the 3D view (Fixed size / Dyn offset)"
                         onClick={() => { if (editingVol) setFaceExtrudeMode(false); else startPlinthVolumeEdit(set.id); }} />
                     </div>}>
-                    <div className="flex min-w-0"><LegPresetSelect value={L.presetId} onChange={id => applyLegPresetToSet(set.id, id)} /></div>
+                    <div className="flex min-w-0" data-leg-pick><LegSelect label="Leg" value={L.legModelId} onChange={id => applyLegToSet(set.id, id)} /></div>
+                    <div className="flex min-w-0" data-leg-layout-pick><LegPresetSelect label="Leg layout" value={L.presetId} onChange={id => applyLegPresetToSet(set.id, id)} /></div>
                     <LegLayoutDiagram points={all.map(p => (p.off ? null : { x: p.x, y: p.z }))} footprint={fp} facing={facing} diameter={L.diameter}
                       active={legsHint} className="w-full" />
                     <LegLayoutCells legs={L} diameter={L.diameter} onChange={p => setPlinthLegs(set.id, p as Partial<PlinthLegs>)} hint={legsHint} onHint={setLegsHint}

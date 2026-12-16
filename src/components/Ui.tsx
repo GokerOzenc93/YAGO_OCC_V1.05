@@ -663,7 +663,9 @@ export const SidebarRail: React.FC<{ activeTab: SidebarTab; hasShape: boolean }>
   ];
   // Aksesuar: kategori raydan seçilir (panelde ayrıca tip seçimi yok); kütüphane gövdeden bağımsız → şekil seçili olmasa da etkin.
   const accessories: RailSpec[] = [
-    { key: 'acc-legs', group: 'Hardware', label: 'Legs', icon: 'legs', title: 'Leg models and leg sets', active: s.accessoryCategory === 'legs', onClick: () => s.setAccessoryCategory('legs') },
+    // Ayak: donanımın kendisi (temsili ayak ya da kendi modeli + PANELDEKİ delikler) · dizilim AYRI kayıt (kaç ayak, kenarlardan mesafe) — ikisi bağımsız seçilir.
+    { key: 'acc-legs', group: 'Hardware', label: 'Legs', icon: 'legs', title: 'the leg itself: a representative leg or your own DWG model, and its holes in the panel — the starred leg comes by itself', active: s.accessoryCategory === 'legs', onClick: () => s.setAccessoryCategory('legs') },
+    { key: 'acc-leg-layouts', label: 'Leg\nlayout', icon: 'leg-layout', title: 'where the legs stand: how many legs and how far from the side, the front and the rear — kept apart from the leg itself; the starred layout comes by itself', active: s.accessoryCategory === 'legLayouts', onClick: () => s.setAccessoryCategory('legLayouts') },
     { key: 'acc-connectors', label: 'Connector', icon: 'connector', title: 'the connector itself: holes, drawn operations and a 3D model on a two-panel joint', active: s.accessoryCategory === 'connectors', onClick: () => s.setAccessoryCategory('connectors') },
     // Çekmece: kasa (kendi sade sahnesinde kurulur) + ray (sonraki aşama).
     { key: 'acc-drawer-box', group: 'Drawers', label: 'Drawer\nbox', icon: 'drawer-box', title: 'build a drawer box in its own simple scene: left and right side, front, back and bottom (nailed or grooved) — wood or metal', active: s.accessoryCategory === 'drawerBoxes', onClick: () => s.setAccessoryCategory('drawerBoxes') },
@@ -712,7 +714,7 @@ export type IconName =
   | 'draw-modea' | 'draw-modep' | 'draw-move' | 'draw-offset' | 'draw-pline' | 'draw-poly' | 'draw-poly-c' | 'draw-poly-e' | 'draw-rect'
   | 'draw-rect-cen' | 'draw-rect-rot' | 'draw-rotate' | 'draw-scale' | 'draw-shape' | 'draw-solo' | 'draw-stretch' | 'draw-stretchx'
   | 'draw-stretchy' | 'draw-trim' | 'edge-band' | 'exit' | 'export' | 'eye' | 'face-roles' | 'file-new' | 'float' | 'fullscreen' | 'grid' | 'grip' | 'help' | 'import'
-  | 'hanger' | 'hinge' | 'hinge-set' | 'layers' | 'layout' | 'legs' | 'lift' | 'light' | 'material' | 'monitor' | 'move' | 'move-p2p' | 'open' | 'ortho' | 'outlines' | 'panel'
+  | 'hanger' | 'hinge' | 'hinge-set' | 'layers' | 'layout' | 'leg-layout' | 'legs' | 'lift' | 'light' | 'material' | 'monitor' | 'move' | 'move-p2p' | 'open' | 'ortho' | 'outlines' | 'panel'
   | 'param-add' | 'params' | 'paste' | 'pin' | 'plinth' | 'polar' | 'redo' | 'report' | 'rotate' | 'ruler' | 'save' | 'save-as' | 'scale' | 'search'
   | 'select' | 'select-body' | 'select-panel' | 'settings' | 'shelf' | 'shelf-adj' | 'snap' | 'snap-center' | 'snap-endpoint' | 'snap-intersection'
   | 'snap-midpoint' | 'snap-nearest' | 'snap-perpendicular' | 'snap-quadrant' | 'snap-tangent' | 'undo' | 'unpin'
@@ -2225,7 +2227,7 @@ export const Sidebar: React.FC<{ parametersContent: React.ReactNode; assemblyCon
   useEffect(() => { if (drawerWin) { dockSidebar(); setActiveTab('accessories'); } }, [drawerWin, dockSidebar]);
   const railWin = useAppStore(st => st.railEditOpen);
   const baseW = drawerWin ? Math.max(SIDEBAR_WIDTH, Math.min(DRAWER_DOCK_W, winW))
-    : activeTab === 'accessories' && (accCategory === 'rails' || accCategory === 'lifts' || accCategory === 'hangers') && railWin ? Math.max(SIDEBAR_WIDTH, Math.min(RAIL_DOCK_W, winW - SIDEBAR_SCENE_MIN))
+    : activeTab === 'accessories' && (accCategory === 'rails' || accCategory === 'lifts' || accCategory === 'hangers' || accCategory === 'legs') && railWin ? Math.max(SIDEBAR_WIDTH, Math.min(RAIL_DOCK_W, winW - SIDEBAR_SCENE_MIN))
     : activeTab === 'accessories' && accCategory === 'panelTypes' ? Math.max(SIDEBAR_WIDTH, Math.min(SIDEBAR_WIDE, winW - SIDEBAR_SCENE_MIN)) : SIDEBAR_WIDTH;
   // KÜÇÜK EKRAN (bkz. COMPACT_W)
   const navSlim = useSidebarNav(st => st.slim);
