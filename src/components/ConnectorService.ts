@@ -1609,9 +1609,10 @@ export async function seedConnectorSample(): Promise<void> {
       if (useAppStore.getState().connectorLayouts.length) localStorage.setItem(LAYOUT_SEEDED_KEY, '1');
     }
   } catch (err) { console.warn('[YAGO][BAĞLAYICI] örnek bağlayıcı / dizilim eklenemedi:', err); }
-  // Hazır bağlayıcılar (Minifix, kavela, Linco, Cabineo, Fixt, Unifixt …) + setleri, sonra önerilen panel kuralları — her biri bir kez.
-  try { await seedCatalogConnectors(); } catch (err) { console.warn('[YAGO][BAĞLAYICI] hazır bağlayıcılar eklenemedi:', err); }
+  // Önerilen panel kuralları ÖNCE: kural yalnız bağlayıcı GRUBUNU söyler, kataloğa ihtiyacı yok — ilk açılışta katalog (28 bağlayıcı + modeller)
+  // dakikalar sürebiliyordu, o arada yerleştirilen paneller kuralsız / bağlayıcısız geliyordu. Sonra hazır bağlayıcılar + setleri.
   await seedRecommendedRules();
+  try { await seedCatalogConnectors(); } catch (err) { console.warn('[YAGO][BAĞLAYICI] hazır bağlayıcılar eklenemedi:', err); }
 }
 
 // ═════════════════════════════════════════════════ 7b. HAZIR BAĞLAYICILAR (katalog) ═════════════════════════════════════════════════
@@ -2000,15 +2001,29 @@ const RECOMMENDED: Partial<Record<BasePanelTypeId, RecRule>> = {
   bayCabTop: { edges: lr, flip: false, both: true, band: { front: 1 } }, bayCabBottom: { edges: lr, flip: false, both: true, band: { front: 1 } },
   // ilave kabinin kayıtları: hızlı gövdenin kayıtları gibi (sol + sağ)
   bayCabRailH: { edges: lr, flip: true, band: { front: 1 } }, bayCabRailV: { edges: lr, flip: false },
+  // köşe dolapları (Goker, 17 Aralık 2026 — "kenarbandı ve bağlayıcı kuralları panellere default ayarlı gelsin"): ön parçalar (kör kapak, ekstra
+  // parça) görünen dört kenarından bantlı; iç ekstra parça ve köşe dikmesinin dolabın içinden görünen ön kenarı. Bağlayıcı, parçanın başka
+  // panele UCUYLA dayanabileceği bütün kenarlarında — gerçekten dayanmayan kenarda birleşim oluşmaz, bağlayıcı da atılmaz. Delik yüzü içe.
+  blindDoor: { edges: [...lr, ...tb], flip: false, band: { top: 1, bottom: 1, left: 1, right: 1 } },
+  filler: { edges: [...lr, ...tb], flip: false, band: { top: 1, bottom: 1, left: 1, right: 1 } },
+  fillerInner: { edges: [...lr, ...tb], flip: false, band: { front: 1 } },
+  cornerPost: { edges: tb, flip: true, band: { front: 1 } },
+  // çekmece kasası: ön / arka yanların ARASINDA ya da yan uçlarının ÜSTÜNDE olabilir — iki kurguda da birleşimi taşıyan kenarlar kurallı
+  // (yanların ön / arka kenarı, ön ve arkanın sol / sağ kenarı); delik kasanın içine bakar. Taban kanalda / altta: bağlayıcısız.
+  drawerLeft: { edges: ['front', 'rear'], flip: true, band: { top: 1 } }, drawerRight: { edges: ['front', 'rear'], flip: true, band: { top: 1 } },
+  drawerFront: { edges: lr, flip: false, band: { top: 1 } }, drawerBack: { edges: lr, flip: true, band: { top: 1 } },
 };
-const REC_RULES_KEY = 'yago.panelRules.recommended', REC_RULES_V = 1, REC_BAY_KEY = 'yago.panelRules.recommended.bay', REC_BAY_RAIL_KEY = 'yago.panelRules.recommended.bayRails';
-/** Önerilen kuralları uygular. `force` = arayüzdeki düğme: kuralı olan tiplerde de tablo yazılır (bant yine yalnız boş kenarlara). */
-export async function applyRecommendedPanelRules(force = false, only?: (id: PanelTypeId) => boolean): Promise<void> {
+const REC_RULES_KEY = 'yago.panelRules.recommended', REC_RULES_V = 2, REC_BAY_KEY = 'yago.panelRules.recommended.bay', REC_BAY_RAIL_KEY = 'yago.panelRules.recommended.bayRails';
+/** Önerilen kuralları uygular. `force` = arayüzdeki düğme: kuralı olan tiplerde de tablo yazılır (bant yine yalnız boş kenarlara).
+ *  `emptyOnly` (sürüm yükseltmesi): yalnız HİÇ bağlayıcı kuralı olmayan tiplere tablo, yalnız HİÇ bandı olmayan tiplere bant yazılır —
+ *  kullanıcının girdiği hiçbir ayar (yüz seçimi dahil) değişmez. */
+export async function applyRecommendedPanelRules(force = false, only?: (id: PanelTypeId) => boolean, emptyOnly = false): Promise<void> {
   const st = useAppStore.getState(), cfg = st.panelTypeConfig, rules = { ...cfg.rules };
   for (const t of allPanelTypes(cfg)) {
     if (only && !only(t.id)) continue;
     const rec = RECOMMENDED[baseTypeOf(t.id)]; if (!rec) continue;
     const cur = typeRuleOf(t.id, cfg), edges: PanelTypeRule['edges'] = {};
+    if (emptyOnly && ruleHasGroup(cur)) continue;
     if (ruleHasGroup(cur) && !force) {
       if (rec.both) continue;
       // Kullanıcının kenar / grup seçimi kalır; yalnız delik yüzü içe döner (çentik kayıtlarında da).
@@ -2026,6 +2041,7 @@ export async function applyRecommendedPanelRules(force = false, only?: (id: Pane
     if (only && !only(t.id)) continue;
     const rec = RECOMMENDED[baseTypeOf(t.id)]?.band; if (!rec) continue;
     const cur: EdgeBandRule = { ...(bands[t.id] ?? (isTypeCopy(t.id) ? {} : DEFAULT_EDGE_BANDS.rules[t.id as BasePanelTypeId] ?? {})) };
+    if (emptyOnly && Object.values(cur).some(v => (v ?? 0) > 0)) continue;
     for (const [e, mm] of Object.entries(rec) as Array<[PanelEdgeDir, number]>) if (!(cur[e]! > 0)) cur[e] = mm;
     bands[t.id] = cur;
   }
@@ -2034,8 +2050,16 @@ export async function applyRecommendedPanelRules(force = false, only?: (id: Pane
 }
 async function seedRecommendedRules(): Promise<void> {
   try {
+    // Sürüm 2 (17 Aralık 2026): köşe + çekmece kasası rolleri eklendi; önceden kurulmuş kütüphanede HİÇ kuralı olmayan bütün roller (bağlayıcı
+    // ve bant ayrı ayrı) bir kez doldurulur — girilmiş ayarlara dokunulmaz.
+    const was = Number(localStorage.getItem(REC_RULES_KEY) ?? 0);
+    if (was >= 1 && was < REC_RULES_V) {
+      await applyRecommendedPanelRules(false, undefined, true);
+      localStorage.setItem(REC_RULES_KEY, String(REC_RULES_V)); localStorage.setItem(REC_BAY_KEY, '1'); localStorage.setItem(REC_BAY_RAIL_KEY, '1');
+      return;
+    }
     // Sonradan eklenen roller (iç çekmece bölmesi): yalnız onlara, bir kez — öteki rollerin kullanıcı ayarına dokunulmaz.
-    const done = Number(localStorage.getItem(REC_RULES_KEY) ?? 0) >= REC_RULES_V, hadBay = !!localStorage.getItem(REC_BAY_KEY);
+    const done = was >= REC_RULES_V, hadBay = !!localStorage.getItem(REC_BAY_KEY);
     if (done && !localStorage.getItem(REC_BAY_KEY)) await applyRecommendedPanelRules(false, id => TYPE_BY_ID.get(baseTypeOf(id))?.group === 'bay');
     localStorage.setItem(REC_BAY_KEY, '1');
     // ilave kabinin kayıt rolleri sonradan eklendi: bölme rolleri daha önce işlendiyse yalnız onlara, bir kez
