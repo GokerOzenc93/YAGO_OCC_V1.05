@@ -1,15 +1,16 @@
 /* AKSESUAR KÜTÜPHANESİ. PlinthService'i içe aktarmaz (o buradan okur).
    1) Dosya → tek BufferGeometry (Three yükleyicileri + STEP), birim / yukarı eksen normalize, taban y=0. DWG / DXF içe aktarırken
       dwg2stl.wasm ile STL'ye çevrilip STL olarak kaydedilir. 2) Kalıcılık: IndexedDB `yago-accessories` (yoksa yalnız bellek).
-   3) Ayak modeli = 1–3 parça; `legAssembly` istifler, uzayan parçalar kalan boyu paylaşır. 4) Ayak seti → `legsFromPreset`.
-   5) Katmanlar: parça rengi. 6) Delikler (HoleSpec): `legHolesAt` montaj yeri, `legHoleCutters` gövde-yerel kesiciler (ray / menteşe de kullanacak). */
+   3) AYAK (Accessories › Legs) = temsili ayak ya da kendi modeli (1–3 parça; `legAssembly` istifler) + PANELDEKİ delikler (`legPanelHolesAt`).
+      Hazır ayaklar üretici föylerinden (LEG_CATALOG). 4) AYAK DİZİLİMİ (Accessories › Leg layout; LegPreset) ayaktan bağımsızdır → `legsFromPreset`.
+   5) Katmanlar: parça rengi. 6) Delik kesicileri (`holeCutterOf`): ayak · ray · menteşe · askı ortak kullanır. */
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { mergeGeometries, toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import {
-  type AccessoryLayer, type AccessoryModel, type AccessoryUnit, type CavityBox, type Connector, type HoleSpec, type LegModel, type LegModelPart,
-  type ConnectorLayoutSet, type DrawerBox, type DrawerRail, type Hinge, type HingeSet, type Lift, type LegPartRole, type LegPreset, type PanelHole, type PanelTypeConfig, type EdgeBandConfig, normalizeEdgeBandConfig, normalizePanelTypeConfig, useAppStore,
+  type AccessoryLayer, type AccessoryModel, type AccessoryUnit, type CavityBox, type Connector, type HoleSpec, type LegHole, type LegKind, type LegModel, type LegModelPart, type LegRep,
+  type ConnectorLayoutSet, type DrawerBox, type DrawerRail, type Hanger, type Hinge, type HingeSet, type Lift, type LegPartRole, type LegPreset, type PanelHole, type PanelTypeConfig, type EdgeBandConfig, normalizeEdgeBandConfig, normalizePanelTypeConfig, useAppStore,
 } from '../store';
-import { type AxisDir, type Vec3, convertReplicadToThreeGeometry, genId, initReplicad, round1, type LegRule, standardLegRules, standardOf, vdot, vmid } from './Geometry';
+import { type AxisDir, type Vec3, convertReplicadToThreeGeometry, genId, initReplicad, round1, type LegFifth, type LegRule, standardLegRules, standardOf } from './Geometry';
 
 /* ───────────────────────────── Biçimler ───────────────────────────── */
 /** Desteklenen uzantılar (küçük harf, noktasız) → yükleyici anahtarı. */
@@ -249,6 +250,8 @@ export const HINGES_ID = 'hinges';
 export const HINGE_SETS_ID = 'hingeSets';
 /** `settings` deposundaki kalkar kapak mekanizmaları: `{ id, list }` (HingeService › 7). */
 export const LIFTS_ID = 'lifts';
+/** `settings` deposundaki askı aparatları: `{ id, list }` (HangerService). */
+export const HANGERS_ID = 'hangers';
 
 /** Çözülmüş (hazır) geometriler — eşzamanlı okuma için. */
 const readyGeo = new Map<string, { geo: THREE.BufferGeometry; size: Vec3 }>();
@@ -283,6 +286,7 @@ async function readAccessoryLibrary(): Promise<void> {
     seededFlag(true);
   }
   useAppStore.getState().setAccessoryLibrary({ accessoryModels: meta.sort(by), legModels: legModels.sort(by), legPresets: legPresets.sort(by), accessoryLayers: layers.sort(by) });
+  await loadLegLibrary();   // eski kayıtlar bugünkü biçime + örnek ayak + hazır (katalog) ayaklar + ilk dizilim
   useAppStore.getState().setConnectors(connectors.sort(by));
   const cfg = settings.find(x => x.id === PANEL_TYPE_CONFIG_ID);
   if (cfg) useAppStore.getState().setPanelTypeConfig(normalizePanelTypeConfig(cfg));
@@ -305,6 +309,8 @@ async function readAccessoryLibrary(): Promise<void> {
   await HS.loadHingeLibrary(recs.find(x => x.id === HINGES_ID) as { list?: Hinge[] } | undefined, recs.find(x => x.id === HINGE_SETS_ID) as { list?: HingeSet[] } | undefined);
   // Kalkar kapak mekanizmaları: ilk açılışta her tipten bir örnek + hazır (katalog) kayıtlar.
   await HS.loadLiftLibrary(recs.find(x => x.id === LIFTS_ID) as { list?: Lift[] } | undefined);
+  // Askı aparatları: ilk açılışta iki örnek (iç · dış) + hazır (katalog) kayıtlar; iç örnek varsayılandır.
+  await (await import('./HangerService')).loadHangerLibrary(recs.find(x => x.id === HANGERS_ID) as { list?: Hanger[] } | undefined);
 }
 const SEEDED_KEY = 'yago.accessories.layersSeeded';
 function seededFlag(set = false): boolean {
@@ -418,7 +424,6 @@ export async function deleteLegPreset(id: string): Promise<void> {
   useAppStore.getState().removeLegPreset(id);
   await idbDelete('legPresets', id);
 }
-export const newLegModel = (name = 'Leg'): LegModel => ({ id: genId('leg'), name, parts: [], stretch: 'stem', createdAt: Date.now() });
 /** Parça uzar mı: parçanın ayarı; eski kayıtta yoksa orta parça uzar, üst / alt sabit. */
 export const legPartStretches = (p: Pick<LegModelPart, 'stretch' | 'role'>): boolean => p.stretch ?? p.role === 'stem';
 /** Parçanın taşıması (mm). */
@@ -435,7 +440,7 @@ export async function pruneUnusedAccessoryModels(keep: string[] = []): Promise<v
   const used = new Set([...keep, ...st.legModels.flatMap(l => l.parts.map(p => p.modelId)), ...st.connectors.flatMap(c => c.parts.map(p => p.modelId))]);
   for (const m of st.accessoryModels) if (!used.has(m.id)) await deleteAccessoryModel(m.id);
 }
-export const newLegPreset = (name = 'Leg set'): LegPreset =>
+export const newLegPreset = (name = 'Leg layout'): LegPreset =>
   ({ id: genId('legset'), name, legModelId: null, count: 4, side: 60, front: 60, rear: 60, height: 100, rules: standardLegRules(4, 60, 60, 60), createdAt: Date.now() });
 
 /** Parçalar rol sırasına (taban → mil → tabla) dizilir; aynı rolde ekleme sırası korunur. */
@@ -533,37 +538,365 @@ export function legModelDims(leg: LegModel | undefined, models = useAppStore.get
 /** Ayak boyla değişir mi (en az bir uzayan parça). */
 export const legModelHasStem = (leg: LegModel | undefined) => !!leg && leg.parts.some(legPartStretches);
 
-/** Setin köşe düzeni; eski ayak ayak kurallar standart düzene denkse oradan okunur. */
-export function presetLayout(p: Pick<LegPreset, 'rules' | 'count' | 'side' | 'front' | 'rear'>): { count: 4 | 5 | 6; side: number; front: number; rear: number } {
+export type LegLayoutValues = { count: 4 | 5 | 6; side: number; front: number; rear: number; fifth?: LegFifth };
+/** Setin köşe düzeni; eski ayak ayak kurallar standart düzene denkse oradan okunur. `fifth` yalnız 5 ayakta anlamlı ('front' = ön orta). */
+export function presetLayout(p: Pick<LegPreset, 'rules' | 'count' | 'side' | 'front' | 'rear' | 'fifth'>): LegLayoutValues {
   const std = p.rules && p.rules.length ? standardOf(p.rules) : null;
-  return std ?? { count: p.count, side: p.side, front: p.front, rear: p.rear };
+  const L = std ?? { count: p.count, side: p.side, front: p.front, rear: p.rear, fifth: p.fifth };
+  return { ...L, fifth: L.count === 5 && L.fifth === 'front' ? 'front' : 'centre' };
 }
-/** Setten PlinthLegs alanları (PlinthService / hızlı gövde): adet, kenar mesafeleri, model, Ø modelden (yoksa 50). */
-export function legsFromPreset(preset: LegPreset, st = useAppStore.getState()): {
-  count: 4 | 5 | 6; diameter: number; side: number; front: number; rear: number; legModelId: string | null; presetId: string; rules: LegRule[];
-} {
-  const leg = preset.legModelId ? st.legModels.find(x => x.id === preset.legModelId) : undefined;
-  const dims = legModelDims(leg, st.accessoryModels);
+/** Dizilimden PlinthLegs alanları (PlinthService / hızlı gövde): adet + kenar mesafeleri. Ayak (model, Ø, delikler) ayrı seçilir → `resolveLeg`. */
+export function legsFromPreset(preset: LegPreset): LegLayoutValues & { presetId: string; rules: LegRule[] } {
   const L = presetLayout(preset);
-  return { ...L, diameter: dims?.diameter || 50, legModelId: leg ? leg.id : null, presetId: preset.id, rules: standardLegRules(L.count, L.side, L.front, L.rear) };
+  return { ...L, presetId: preset.id, rules: standardLegRules(L.count, L.side, L.front, L.rear, L.fifth) };
 }
+/** Dizilimin kısa adı: "4 legs" · "5 legs · centre" · "5 legs · front middle" · "6 legs". */
+export const legCountText = (L: Pick<LegLayoutValues, 'count' | 'fifth'>): string =>
+  L.count === 5 ? `5 legs · ${L.fifth === 'front' ? 'front middle' : 'centre'}` : `${L.count} legs`;
 export const legPresetById = (id: string | null | undefined, st = useAppStore.getState()) => (id ? st.legPresets.find(p => p.id === id) : undefined);
-/** Kullanılacak set: verilen id, yoksa kütüphanedeki ilk set; kütüphane boşsa undefined (yalnız o zaman yerleşik ayak). */
-/** Ayaklarla GELEN set: yıldızlı olan, yoksa ilk set. */
+/** Kendiliğinden gelen DİZİLİM: yıldızlı olan, yoksa ilki. */
 export const defaultLegPreset = (st: Pick<ReturnType<typeof useAppStore.getState>, 'legPresets'> = useAppStore.getState()): LegPreset | undefined =>
   st.legPresets.find(p => p.isDefault) ?? st.legPresets[0];
-/** Seçilen set; seçilmemiş / silinmiş → ayaklarla gelen (yıldızlı) set. */
+/** Seçilen dizilim; seçilmemiş / silinmiş → yıldızlı dizilim. */
 export const resolveLegPreset = (id: string | null | undefined, st = useAppStore.getState()): LegPreset | undefined =>
   legPresetById(id, st) ?? defaultLegPreset(st);
-/** Yıldız: bu set ayaklarla gelsin (öteki setlerin işareti kalkar). */
+/** Yıldız: bu dizilim kendiliğinden gelsin (ötekilerin işareti kalkar). */
 export async function setDefaultLegPreset(id: string): Promise<void> {
   for (const p of useAppStore.getState().legPresets) {
     const on = p.id === id;
     if (!!p.isDefault !== on) await saveLegPreset({ ...p, isDefault: on || undefined });
   }
 }
+export async function duplicateLegPreset(id: string): Promise<void> {
+  const list = useAppStore.getState().legPresets, src = list.find(p => p.id === id); if (!src) return;
+  await saveLegPreset({ ...src, id: genId('legset'), name: copyName(src.name, list.map(p => p.name)), isDefault: undefined, createdAt: Date.now() });
+}
+const copyName = (name: string, used: string[]): string => {
+  let n = `${name} copy`;
+  for (let i = 2; used.includes(n); i++) n = `${name} copy ${i}`;
+  return n;
+};
 export const legModelById = (id: string | null | undefined, st = useAppStore.getState()) => (id ? st.legModels.find(p => p.id === id) : undefined);
 
+/* ═════════════════════════════ AYAKLAR (Accessories › Legs) ═════════════════════════════
+   Ayak = donanımın kendisi + PANELE açılan delikler (dizilim ayrı kayıt: LegPreset). İki tip (LegKind):
+     'rep'   TEMSİLİ ayak — Goker'in örnek DWG'sindeki yapı: yivli taban + ayar mili + boru + kovan + tabla (kare / yuvarlak) + panele giren
+             pimler; ölçüler `LegRep`, geometri `legRepParts` (sahne ve düzenleyici aynı ağı çizer).
+     'model' KENDİ MODELİ — DWG / STL, 3 yuva (Top · Middle · Bottom; `legAssembly`).
+   İkisinde de delikler PANELDE girilir (`panelHoles`: ayak ekseninden sağa x, öne z; ön-sol ayak için). `mirror` açıkken sağdaki ayaklarda x,
+   arkadakilerde z aynalanır (köşeye bakan tablalar) — çerçeveyi PlinthService.plinthLegFrames verir, delikleri `legPanelHoleCutters` keser.
+   Yıldızlı ayak kendiliğinden gelir (`resolveLeg`). Hazır ayaklar üretici föylerinden (`LEG_CATALOG`); güven rozeti askı aparatlarındaki gibi. */
+export const LEG_KINDS: LegKind[] = ['rep', 'model'];
+export const LEG_KIND_LABEL: Record<LegKind, string> = { rep: 'Representative leg', model: 'Own model' };
+export const LEG_KIND_SUB: Record<LegKind, string> = {
+  rep: 'a ready leg picture — enter its size and the holes in the panel',
+  model: 'your own DWG / STL model — the holes are still entered on the panel',
+};
+export const LEG_HOLE_MAX = 12;
+/** Derinliği 0 olan delik panel boyunca: kesici bu kadar uzar (en kalın panelden fazla). */
+const LEG_THROUGH = 80;
+/** Örnek DWG'deki ayak (ayak_örnek.dwg): taban Ø40 × 15 · boru Ø26 · kovan Ø40 × 22.5 · tabla 45 × 45 × 5 · boy 120. */
+export const LEG_REP_DEFAULT: LegRep = { plate: 'square', plateW: 45, plateD: 45, plateT: 5, collarD: 40, collarH: 22.5, tubeD: 26, footD: 40, footH: 15 };
+const lh = (x: number, z: number, d: number, depth: number): LegHole => ({ id: genId('lgh'), x, z, d, depth });
+const lnum = (v: unknown, d: number, min = 0, max = 1e5): number => { const n = Number(v); return Number.isFinite(n) ? round1(Math.min(max, Math.max(min, n))) : d; };
+const ltxt = <K extends string>(k: K, v: unknown): Partial<Record<K, string>> => (typeof v === 'string' && v.trim() ? { [k]: v.trim() } as Record<K, string> : {});
+export const legKindOf = (l: Pick<LegModel, 'kind' | 'parts'>): LegKind => l.kind ?? (l.parts?.length ? 'model' : 'rep');
+const normLegHoles = (raw: unknown): LegHole[] => (Array.isArray(raw) ? (raw as Array<Partial<LegHole>>) : []).slice(0, LEG_HOLE_MAX).map(h => ({
+  id: h?.id || genId('lgh'), x: lnum(h?.x, 0, -500, 500), z: lnum(h?.z, 0, -500, 500), d: lnum(h?.d, 3, 0.5, 80), depth: lnum(h?.depth, 10, 0, 80),
+}));
+/** Kayıt bugünkü biçime: tip, temsili ölçüler, paneldeki delikler, boy aralığı. Eski `holes` (modelin üstündeki delikler) açılışta çevrilene kadar taşınır. */
+export function normalizeLeg(raw: Partial<LegModel> & { id: string }): LegModel {
+  const parts = Array.isArray(raw.parts) ? raw.parts : [];
+  const kind: LegKind = raw.kind === 'rep' || raw.kind === 'model' ? raw.kind : parts.length ? 'model' : 'rep';
+  const r = { ...LEG_REP_DEFAULT, ...(raw.rep ?? {}) };
+  const hMin = lnum(raw.hMin, 100, 10, 1000), hMax = Math.max(hMin, lnum(raw.hMax, 150, 10, 1000));
+  return {
+    id: raw.id, name: String(raw.name ?? '').trim() || LEG_KIND_LABEL[kind], parts, createdAt: raw.createdAt ?? Date.now(), updatedAt: raw.updatedAt,
+    // anma boyu her zaman ayar aralığının içinde
+    kind, mirror: raw.mirror !== false, isDefault: !!raw.isDefault, h: Math.min(hMax, Math.max(hMin, lnum(raw.h, Math.min(hMax, Math.max(hMin, 100)), 10, 1000))), hMin, hMax,
+    rep: {
+      plate: r.plate === 'round' ? 'round' : 'square', plateW: lnum(r.plateW, 45, 10, 400), plateD: lnum(r.plateD, 45, 10, 400), plateT: lnum(r.plateT, 5, 1, 40),
+      collarD: lnum(r.collarD, 40, 8, 300), collarH: lnum(r.collarH, 22.5, 0, 200), tubeD: lnum(r.tubeD, 26, 6, 200), footD: lnum(r.footD, 40, 10, 300), footH: lnum(r.footH, 15, 2, 100),
+    },
+    panelHoles: normLegHoles(raw.panelHoles), ...ltxt('brand', raw.brand), ...ltxt('code', raw.code), ...ltxt('note', raw.note),
+    ...(raw.panelHoles === undefined && raw.holes?.length ? { holes: raw.holes } : {}),
+  };
+}
+export function nextLegName(base: string, list = useAppStore.getState().legModels): string {
+  const used = new Set(list.map(l => l.name));
+  if (!used.has(base)) return base;
+  for (let i = 2; ; i++) if (!used.has(`${base} ${i}`)) return `${base} ${i}`;
+}
+export const newLeg = (kind: LegKind): LegModel => normalizeLeg({
+  id: genId('leg'), kind, name: nextLegName(kind === 'rep' ? 'Leg' : 'Own leg'), parts: [], createdAt: Date.now(),
+  ...(kind === 'rep' ? { panelHoles: [lh(-16.3, 16.3, 3, 10), lh(16.3, 16.3, 3, 10), lh(-16.3, -16.3, 3, 10), lh(16.3, -16.3, 3, 10)], h: 120 } : { panelHoles: [] }),
+});
+/** Tipi değiştirilen taslak: delikler ve ad kalır; temsili ayağa dönünce yüklenen model parçaları bırakılır. */
+export const legWithKind = (l: LegModel, kind: LegKind): LegModel => normalizeLeg({ ...l, kind, parts: kind === 'rep' ? [] : l.parts });
+/** Ayağı kaydet (kullanıcının kaydı: `updatedAt` yazılır → hazır katalog kaydı artık tazelenmez, güven rozeti kalkar). Varsayılan tektir. */
+export async function saveLeg(l: LegModel): Promise<void> {
+  const next = { ...normalizeLeg(l), updatedAt: Date.now() };
+  if (next.isDefault) for (const o of useAppStore.getState().legModels) if (o.id !== next.id && o.isDefault) await saveLegModel({ ...o, isDefault: false });
+  await saveLegModel(next);
+}
+/** Kendiliğinden gelen AYAK: yıldızlı olan, yoksa ilki. */
+export const defaultLeg = (st: Pick<ReturnType<typeof useAppStore.getState>, 'legModels'> = useAppStore.getState()): LegModel | undefined =>
+  st.legModels.find(l => l.isDefault) ?? st.legModels[0];
+/** Seçilen ayak; seçilmemiş / silinmiş → yıldızlı ayak. */
+export const resolveLeg = (id: string | null | undefined, st = useAppStore.getState()): LegModel | undefined => legModelById(id, st) ?? defaultLeg(st);
+export async function setDefaultLeg(id: string): Promise<void> {
+  for (const l of useAppStore.getState().legModels) {
+    const on = l.id === id;
+    if (!!l.isDefault !== on) await saveLegModel({ ...l, isDefault: on });
+  }
+}
+export async function duplicateLeg(id: string): Promise<void> {
+  const list = useAppStore.getState().legModels, src = list.find(l => l.id === id); if (!src) return;
+  await saveLegModel({ ...(JSON.parse(JSON.stringify(src)) as LegModel), id: genId('leg'), name: copyName(src.name, list.map(l => l.name)), isDefault: false, createdAt: Date.now(), updatedAt: Date.now(),
+    panelHoles: (src.panelHoles ?? []).map(h => ({ ...h, id: genId('lgh') })) });
+}
+/** Ayağın taban izi çapı (dizilimde kenara yaklaşma payı): temsili ayakta taban / tabla, kendi modelinde modelin ölçüsü. */
+export function legDiameter(leg: LegModel | undefined, st: Pick<ReturnType<typeof useAppStore.getState>, 'accessoryModels'> = useAppStore.getState()): number {
+  if (!leg) return 50;
+  if (legKindOf(leg) === 'model') return legModelDims(leg, st.accessoryModels)?.diameter || 50;
+  const r = leg.rep ?? LEG_REP_DEFAULT;
+  return round1(Math.max(r.footD, r.plateW, r.plate === 'round' ? r.plateW : r.plateD));
+}
+/** AYAR ARALIĞI (Goker, 16 Ara 2026): ayak seçiliyse dolap çizerken ayak yüksekliği [hMin, hMax] dışına çıkamaz — hızlı gövde, serbest ayak
+ *  seti, Volume okları ve yerleştirme şeridi bununla kıstırır. Ayak yoksa sınır yok (null). */
+export function legHeightRange(leg: LegModel | undefined): { min: number; max: number } | null {
+  if (!leg) return null;
+  const min = leg.hMin ?? 100;
+  return { min, max: Math.max(min, leg.hMax ?? 150) };
+}
+/** Yüksekliği ayağın aralığına kıstırır (ayak yoksa olduğu gibi). */
+export function clampLegHeight(leg: LegModel | undefined, h: number): number {
+  const r = legHeightRange(leg);
+  return r ? round1(Math.min(r.max, Math.max(r.min, h))) : h;
+}
+/** Aralık metni (hücre başlığı / uyarı): "100–150 mm". */
+export const legRangeText = (leg: LegModel | undefined): string => {
+  const r = legHeightRange(leg);
+  return r ? `${round1(r.min)}–${round1(r.max)} mm` : '';
+};
+/** Ayağın anma yüksekliği: ayaklı gövde / serbest ayak seti bu boyla gelir (uzamayan kendi modelinde modelin doğal boyu); aralığın içinde. */
+export function legNominalHeight(leg: LegModel | undefined, st: Pick<ReturnType<typeof useAppStore.getState>, 'accessoryModels'> = useAppStore.getState()): number {
+  if (!leg) return 100;
+  if (legKindOf(leg) === 'model' && leg.parts.length && !legModelHasStem(leg)) return clampLegHeight(leg, legModelDims(leg, st.accessoryModels)?.height || leg.h || 100);
+  return clampLegHeight(leg, leg.h && leg.h > 0 ? leg.h : 100);
+}
+const fmtMm = (v: number): string => String(round1(v));
+export function legSummary(l: LegModel): string {
+  const hs = l.panelHoles ?? [], n = hs.length, ds = [...new Set(hs.map(h => h.d))];
+  const holes = n ? `${n} hole${n === 1 ? '' : 's'} Ø${ds.map(fmtMm).join(' / ')}` : 'no holes';
+  return `${holes} · ${l.hMin === l.hMax ? `H ${fmtMm(l.hMin ?? 100)}` : `H ${fmtMm(l.hMin ?? 100)}–${fmtMm(l.hMax ?? 150)}`}`;
+}
+/** Ayağı ELLE seçmiş ayak seti sayısı (yıldızla gelenler sayılmaz). */
+export const legUseCount = (id: string, sets = useAppStore.getState().plinthSets): number => sets.filter(s => s.legs.legModelId === id).length;
+
+/** PANELDEKİ delik kesicileri (gövde-yerel): `top` = ayak ekseninin panelin alt yüzündeki noktası · `ex` / `ez` = ayağın SAĞ / ÖN yönü
+ *  (gövde x, z; aynalı ayakta ters). Delik yukarı (+Y) delinir; derinlik 0 = panel boyunca. */
+export function legPanelHoleCutters(leg: LegModel, top: Vec3, ex: [number, number], ez: [number, number], source: (holeId: string) => PanelHole['source']): HoleCutter[] {
+  return (leg.panelHoles ?? []).map(h => {
+    const c: Vec3 = [top[0] + ex[0] * h.x + ez[0] * h.z, top[1], top[2] + ex[1] * h.x + ez[1] * h.z];
+    return holeCutterOf({ center: c, dir: [0, 1, 0], radius: Math.max(0.25, h.d / 2), depth: h.depth > 0 ? h.depth : LEG_THROUGH }, [0, 0, 0], `${h.id}@${c.map(round1).join(',')}`, source(h.id));
+  });
+}
+
+/* ───────── TEMSİLİ AYAK GEOMETRİSİ ─────────
+   Yerel çerçeve: orijin zeminde ayak ekseni, +Y yukarı, +X sağ, +Z ön; tablanın üstü y = h (panelin altı). Parçalar tona göre birleşik ağ. */
+export type LegTone = 'foot' | 'tube' | 'collar' | 'plate' | 'pin';
+export interface LegRepPart { tone: LegTone; geo: THREE.BufferGeometry }
+const latheOf = (profile: Array<[number, number]>, seg = 48): THREE.BufferGeometry => new THREE.LatheGeometry(profile.map(([r, y]) => new THREE.Vector2(Math.max(0, r), y)), seg);
+/** Yiv: yarıçapı `from`dan büyük köşeler çevrede `n` dişle `depth` kadar içeri girip çıkar (elle tutma yivi / dişli taban). */
+function flute(geo: THREE.BufferGeometry, from: number, n: number, depth: number): THREE.BufferGeometry {
+  const pos = geo.getAttribute('position') as THREE.BufferAttribute;
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i), z = pos.getZ(i), r = Math.hypot(x, z);
+    if (r < from) continue;
+    const k = (r - depth * (0.5 - 0.5 * Math.cos(n * Math.atan2(z, x)))) / r;
+    pos.setXYZ(i, x * k, pos.getY(i), z * k);
+  }
+  return geo;
+}
+const crisp = (g: THREE.BufferGeometry, deg = 32): THREE.BufferGeometry => { const n = g.index ? g.toNonIndexed() : g; n.deleteAttribute('normal'); return toCreasedNormals(n, THREE.MathUtils.degToRad(deg)); };
+const joinGeo = (list: THREE.BufferGeometry[]): THREE.BufferGeometry | null => {
+  const flat = list.map(g => { const n = g.index ? g.toNonIndexed() : g; n.deleteAttribute('uv'); return n; });
+  return flat.length ? (flat.length === 1 ? flat[0] : mergeGeometries(flat, false)) : null;
+};
+const _repCache = new Map<string, LegRepPart[]>();
+export function legRepParts(repIn: LegRep | undefined, h: number, holes: LegHole[] = []): LegRepPart[] {
+  const rep = repIn ?? LEG_REP_DEFAULT;
+  const key = `${JSON.stringify(rep)}|${round1(h)}|${holes.map(x => `${x.x},${x.z},${x.d},${x.depth}`).join(';')}`;
+  const hit = _repCache.get(key); if (hit) return hit;
+  const H = Math.max(24, h), pt = Math.min(rep.plateT, H * 0.2), footH = Math.min(rep.footH, H * 0.3);
+  const collarH = Math.max(0, Math.min(rep.collarH, H - pt - footH - 8)), yPlate = H - pt, yCollar = yPlate - collarH;
+  const rf = rep.footD / 2, rt = rep.tubeD / 2, rc = Math.max(rt + 1, rep.collarD / 2);
+  // TABAN: zemine basan yivli disk (elle / anahtarla çevrilir) + üstünde boyun
+  const foot = crisp(flute(latheOf([[0, 0], [rf - 1.2, 0], [rf, 1.2], [rf, footH - 1.6], [rf - 1.6, footH], [0, footH]], 96), rf - 0.4, 24, Math.min(1.4, rf * 0.07)));
+  // AYAR MİLİ: taban ile boru arasında görünen dişli kısım (3 mm hatve)
+  const gap = Math.max(0, yCollar - footH), spTop = footH + Math.min(gap * 0.28, 22), rs = Math.max(3, rt - 2.6), td = Math.min(1, rs * 0.14);
+  const thread: Array<[number, number]> = [[0, footH - 0.5], [rs - td, footH - 0.5]];
+  for (let y = footH; y < spTop - 1; y += 3) thread.push([rs, y + 1.5], [rs - td, Math.min(spTop, y + 3)]);
+  thread.push([rs - td, spTop + 1], [0, spTop + 1]);
+  // BORU: altında bilezik, kovana girer
+  const tube = latheOf([[0, spTop], [rt + 1.4, spTop], [rt + 1.4, spTop + 3], [rt, spTop + 4.5], [rt, yCollar + Math.min(2, collarH)], [0, yCollar + Math.min(2, collarH)]], 48);
+  const tubeGeo = joinGeo([crisp(latheOf(thread, 32), 50), crisp(tube)]);
+  // KOVAN: borunun girdiği yuva — altı pahlı, çevresi ince yivli
+  const collar = collarH > 0.5 ? crisp(flute(latheOf([[0, yCollar], [rc - Math.min(2, collarH * 0.4), yCollar], [rc, yCollar + Math.min(2, collarH * 0.4)], [rc, yPlate], [0, yPlate]], 96), rc - 0.3, 18, Math.min(0.8, rc * 0.04))) : null;
+  // TABLA: panele dayanan parça (kare: köşeleri yuvarlak)
+  let plate: THREE.BufferGeometry;
+  if (rep.plate === 'round') plate = new THREE.CylinderGeometry(rep.plateW / 2, rep.plateW / 2, pt, 64).translate(0, yPlate + pt / 2, 0);
+  else {
+    const w = rep.plateW / 2, d = rep.plateD / 2, cr = Math.min(5, w * 0.4, d * 0.4), s = new THREE.Shape();
+    s.moveTo(-w + cr, -d); s.lineTo(w - cr, -d); s.quadraticCurveTo(w, -d, w, -d + cr); s.lineTo(w, d - cr); s.quadraticCurveTo(w, d, w - cr, d);
+    s.lineTo(-w + cr, d); s.quadraticCurveTo(-w, d, -w, d - cr); s.lineTo(-w, -d + cr); s.quadraticCurveTo(-w, -d, -w + cr, -d);
+    plate = new THREE.ExtrudeGeometry(s, { depth: pt, bevelEnabled: false, curveSegments: 6 }).rotateX(-Math.PI / 2).translate(0, yPlate, 0);
+  }
+  // PİMLER: deliğe giren kısım (dübel / vida) — tablanın üstünden deliğin dibine (panel boyunca delikte 18)
+  const pins = holes.map(x => { const len = Math.max(1, (x.depth > 0 ? x.depth : 18) - 0.5), r = Math.max(0.6, x.d / 2 - 0.2); return new THREE.CylinderGeometry(r, r, len, 20).translate(x.x, H + len / 2, x.z); });
+  const pinGeo = joinGeo(pins.map(p => crisp(p)));
+  const out: LegRepPart[] = [{ tone: 'foot', geo: foot }, ...(tubeGeo ? [{ tone: 'tube' as const, geo: tubeGeo }] : []), ...(collar ? [{ tone: 'collar' as const, geo: collar }] : []),
+    { tone: 'plate', geo: crisp(plate) }, ...(pinGeo ? [{ tone: 'pin' as const, geo: pinGeo }] : [])];
+  if (_repCache.size > 96) { for (const v of _repCache.values()) for (const p of v) p.geo.dispose(); _repCache.clear(); }
+  _repCache.set(key, out);
+  return out;
+}
+
+/* ───────── HAZIR AYAKLAR — üretici föylerinden (16 Ara 2026; föylerin ÇİZİMLERİ tarayıcıda büyütülerek görüldü) ─────────
+   GÜVEN: 2 = bütün değerler üreticinin çiziminden (yeşil ✓) · 1 = çizimden; bir değer föyde yok (sarı !). Föyde ölçüsü OLMAYAN delik yeri
+   uydurulmaz: o kayıt deliksiz gelir, not delikleri numuneden girmeyi söyler.
+   Mesan (mesan.com.tr ürün föyleri): Master Baza Ayak 104-01-80 + üst 104-01-68 — üst Ø60 × 22, dört vida deliği Ø4.3, eksenin çevresinde 34 × 34
+     kare; boru Ø32, taban Ø50; boy 100–150. Baza Üst Bağlantı 104-01-31 (Ø60 × 30, Ø4 vida delikleri — yerleri ölçüsüz) · Tespit Vidalı 104-01-32
+     (M10 plastik tespit vidası 104-92-02 alt panelin içinden) · Kare 104-01-30 (64 × 52 × 30, vidalı — yerler ölçüsüz) · Kare Dübelli 104-01-34
+     (64 × 52 × 30, iki Ø10 × 12 dübel — yerler ölçüsüz) · Dübelli 104-01-35 (Ø60 × 27, eksende Ø15 × 12 açılır dübel) · Hector Baza Üst 3 Pimli
+     104-01-67 (eksende Ø15 × 13 dübel, iki dik kolda eksenden 64'te Ø10 × 12 dübel, 42'de vida deliği; gövde 29.5). Baza / Lockey boruları:
+     boru Ø28, taban Ø46, 80 (75–105) · 100 (95–125) · 120 (115–145) · 150 (145–175), ayar −5 / +25.
+   Häfele (US katalog FC 6.21–6.22, Base Cabinet Feet): Square Mounting Plate 637.79.300 (press-fit) / 637.79.301 (screw-mount) — dört bağlantı
+     noktası 64 × 64 kare, pimler Ø10 × 11, plaka 25 yüksek; boru Ø35, taban Ø78; boy 80 / 100 / 120 / 150 (637.80.350–353), ayar −10 / +18.
+   Hettich (Technik & Anwendung 2023 s. 796, Sockelverstellfuß Korrekt): Gleiter Universal zum Einschlagen 0 079 689 — iki Ø15 × 13 delik, 64
+     arayla, eksenden geçen ve yan panele paralel çizgide; plaka 92 × 80 × 25; eksen yan panelin dışından 39.5.
+   EKLENMEDİ (föyde ayak ekseninin delik desenine göre yeri yok): Häfele Triangle Mounting Plate 637.79.310 / 311, Hettich Gleiter Planform
+     (3 dübel 0 074 667 / 668, vidalı 0 079 693), Mesan Ekonomik 104-01-33, Hector 104-01-65 / 66. Häfele PFT01 / PFT02 (Türkiye), Samet, Starax,
+     Metali, Vedat Plastik, Adem Koç: üreticinin delik föyü bulunamadı. */
+interface CatLeg { key: string; brand: string; model: string; code?: string; trust: 0 | 1 | 2; rep: Partial<LegRep>; holes: Array<[number, number, number, number]>; h: number; hMin: number; hMax: number; mirror?: boolean; seen: string; guess?: string }
+const sq4 = (a: number, d: number, depth: number): Array<[number, number, number, number]> => [[-a, a, d, depth], [a, a, d, depth], [-a, -a, d, depth], [a, -a, d, depth]];
+const MESAN_TUBE = { tubeD: 28, footD: 46, footH: 16 };
+const NO_POS = 'the hole positions are not dimensioned on the sheet — this record comes WITHOUT holes; measure them on a sample and enter them in the Holes step';
+const LEG_CATALOG: CatLeg[] = [
+  { key: 'mesan-master', brand: 'Mesan', model: 'Master Baza Ayak 100–150', code: '104-01-80 + 104-01-68', trust: 1, h: 100, hMin: 100, hMax: 150,
+    rep: { plate: 'round', plateW: 60, plateD: 60, plateT: 3, collarD: 50, collarH: 19, tubeD: 32, footD: 50, footH: 12 }, holes: sq4(17, 3, 10),
+    seen: 'top section Ø60 × 22 mm (75 with its tab), four screw holes Ø4.3 on a 34 × 34 mm square around the leg axis; tube Ø32, foot Ø50; height 100–150 mm',
+    guess: 'the screw diameter is not on the sheet — the holes here are Ø3 × 10 pilot holes' },
+  { key: 'mesan-m10', brand: 'Mesan', model: 'Baza Üst Bağlantı · tespit vidalı (M10)', code: '104-01-32 + 104-92-02', trust: 1, h: 100, hMin: 95, hMax: 125,
+    rep: { plate: 'round', plateW: 60, plateD: 60, plateT: 3, collarD: 50, collarH: 27, ...MESAN_TUBE }, holes: [[0, 0, 10, 0]],
+    seen: 'top section Ø60 × 30 mm, fixed with the M10 plastic fixing screw (104-92-02) through the bottom panel on the leg axis; tube Ø28, foot Ø46; with Baza Boru 100: 95–125 mm (80: 75–105 · 120: 115–145 · 150: 145–175)',
+    guess: 'the hole diameter is not on the sheet — Ø10 through the panel is taken for the M10 screw' },
+  { key: 'mesan-dowel', brand: 'Mesan', model: 'Baza Üst Bağlantı · dübelli', code: '104-01-35', trust: 1, h: 100, hMin: 95, hMax: 125,
+    rep: { plate: 'round', plateW: 60, plateD: 60, plateT: 3, collarD: 50, collarH: 24, ...MESAN_TUBE }, holes: [[0, 0, 15, 13]],
+    seen: 'top section Ø60 × 27 mm (70 with its tab), one spreading dowel Ø15 × 12 mm on the leg axis; tube Ø28, foot Ø46; with Baza Boru 100: 95–125 mm',
+    guess: 'the drilling depth is not on the sheet — 13 mm is taken for the 12 mm dowel' },
+  { key: 'mesan-hector3', brand: 'Mesan', model: 'Hector Baza Üst · 3 pimli', code: '104-01-67', trust: 1, h: 100, hMin: 95, hMax: 125,
+    rep: { plate: 'round', plateW: 60, plateD: 60, plateT: 3, collarD: 52, collarH: 26.5, ...MESAN_TUBE }, holes: [[0, 0, 15, 14], [64, 0, 10, 13], [0, -64, 10, 13]],
+    seen: 'spreading dowel Ø15 × 13 mm on the leg axis and two Ø10 × 12 mm dowels 64 mm from the axis on two arms at a right angle (screw holes at 42 mm on each arm); housing 29.5 mm high, 106 × 106 mm overall',
+    guess: 'the drilling depths are not on the sheet — 1 mm more than the dowels is taken; which way the two arms point on the cabinet is not on the sheet — here they run along the front (to the right) and along the side (to the rear) for the front-left leg; turn the two holes in the Holes step if you fit it the other way' },
+  { key: 'mesan-round', brand: 'Mesan', model: 'Baza Üst Bağlantı · vidalı', code: '104-01-31', trust: 1, h: 100, hMin: 95, hMax: 125,
+    rep: { plate: 'round', plateW: 60, plateD: 60, plateT: 3, collarD: 50, collarH: 27, ...MESAN_TUBE }, holes: [],
+    seen: 'top section Ø60 × 30 mm, screwed to the bottom panel through Ø4 holes; tube Ø28, foot Ø46; with Baza Boru 100: 95–125 mm', guess: NO_POS },
+  { key: 'mesan-square', brand: 'Mesan', model: 'Baza Üst Bağlantı · kare', code: '104-01-30', trust: 1, h: 100, hMin: 95, hMax: 125,
+    rep: { plate: 'square', plateW: 64, plateD: 52, plateT: 3, collarD: 46, collarH: 27, ...MESAN_TUBE }, holes: [],
+    seen: 'rectangular top section 64 × 52 × 30 mm, screwed to the bottom panel; tube Ø28, foot Ø46; with Baza Boru 100: 95–125 mm', guess: NO_POS },
+  { key: 'mesan-square-dowel', brand: 'Mesan', model: 'Baza Üst Bağlantı · kare dübelli', code: '104-01-34', trust: 1, h: 100, hMin: 95, hMax: 125,
+    rep: { plate: 'square', plateW: 64, plateD: 52, plateT: 3, collarD: 46, collarH: 27, ...MESAN_TUBE }, holes: [],
+    seen: 'rectangular top section 64 × 52 × 30 mm with two dowels Ø10 × 12 mm on opposite corners; tube Ø28, foot Ø46; with Baza Boru 100: 95–125 mm', guess: NO_POS },
+  { key: 'hafele-square-press', brand: 'Häfele', model: 'Square mounting plate · press-fit', code: '637.79.300', trust: 1, h: 100, hMin: 90, hMax: 118,
+    rep: { plate: 'square', plateW: 78, plateD: 78, plateT: 4, collarD: 46, collarH: 21, tubeD: 35, footD: 78, footH: 30 }, holes: sq4(32, 10, 12),
+    seen: 'four press-fit pins Ø10 × 11 mm on a 64 × 64 mm square around the tube; mounting plate 25 mm high; tube Ø35, foot Ø78; base heights 80 / 100 / 120 / 150 mm (637.80.350–353), adjustment −10 / +18 mm; 150 kg per leg',
+    guess: 'the drilling depth is not on the sheet — 12 mm is taken for the 11 mm pins' },
+  { key: 'hafele-square-screw', brand: 'Häfele', model: 'Square mounting plate · screw-mount', code: '637.79.301', trust: 1, h: 100, hMin: 90, hMax: 118,
+    rep: { plate: 'square', plateW: 78, plateD: 78, plateT: 4, collarD: 46, collarH: 21, tubeD: 35, footD: 78, footH: 30 }, holes: sq4(32, 3, 10),
+    seen: 'four fixing points on a 64 × 64 mm square around the tube; mounting plate 25 mm high; tube Ø35, foot Ø78; base heights 80 / 100 / 120 / 150 mm, adjustment −10 / +18 mm',
+    guess: 'the screw diameter is not on the sheet — Ø3 × 10 pilot holes' },
+  { key: 'hettich-universal', brand: 'Hettich', model: 'Korrekt · Gleiter Universal, 2 dowels', code: '0 079 689', trust: 2, h: 100, hMin: 89, hMax: 125,
+    rep: { plate: 'square', plateW: 80, plateD: 92, plateT: 4, collarD: 50, collarH: 21, tubeD: 35, footD: 80, footH: 28 }, holes: [[0, 32, 15, 13], [0, -32, 15, 13]],
+    seen: 'knock-in glide with two expanding dowels: two holes Ø15 × 13 mm, 64 mm apart, on a line through the leg axis parallel to the cabinet side; glide 92 × 80 × 25 mm; the leg axis sits 39.5 mm from the outside of the cabinet side (use it as "From side" in the leg layout); Korrekt leg 100: 89–125 mm' },
+];
+const legCatId = (key: string) => `leg-cat-${key}`;
+const LEG_SEED_ID = 'leg-std-sample';
+const LEG_TRUST_NOTE = ['Representative — enter the hole positions from the maker\'s template before drilling', 'From the maker\'s drawing; one value is not on the sheet — see below', 'Checked: every value is read from the maker\'s drawing'];
+export const LEG_TRUST_TITLE = LEG_TRUST_NOTE;
+const SEED_NOTE = `${LEG_TRUST_NOTE[1]}. From your leg drawing (ayak_örnek): foot Ø40 × 15, tube Ø26, socket Ø40, square top plate 45 × 45 × 5 with four Ø3 pins on a 32.6 × 32.6 mm square, 120 mm high. Not in the drawing: the hole depth (Ø3 × 10 pilot holes are taken) and the adjusting range (100–150 taken).`;
+const seedLeg = (createdAt: number, isDefault: boolean, name = 'Plinth leg (sample)'): LegModel => normalizeLeg({
+  id: LEG_SEED_ID, kind: 'rep', name, isDefault, createdAt, rep: LEG_REP_DEFAULT, panelHoles: sq4(16.3, 3, 10).map(([x, z, d, dp]) => lh(x, z, d, dp)), h: 120, hMin: 100, hMax: 150, note: SEED_NOTE });
+function catalogLeg(c: CatLeg, createdAt = Date.now()): LegModel {
+  return normalizeLeg({ id: legCatId(c.key), kind: 'rep', name: `${c.brand} ${c.model}`, brand: c.brand, code: c.code, createdAt, rep: { ...LEG_REP_DEFAULT, ...c.rep },
+    panelHoles: c.holes.map(([x, z, d, dp]) => lh(x, z, d, dp)), mirror: c.mirror !== false, h: c.h, hMin: c.hMin, hMax: c.hMax,
+    note: `${LEG_TRUST_NOTE[c.trust]}. From the ${c.brand} sheet: ${c.seen}.${c.guess ? ` Not on the sheet: ${c.guess}.` : ''}` });
+}
+export const LEG_BRANDS = [...new Set(LEG_CATALOG.map(c => c.brand))];
+/** GÜVEN ROZETİ: dokunulmamış hazır kayıt / örnek için 1 | 2; kullanıcının kaydettiği (kendi ölçüleri) için null. */
+export function legTrust(l: Pick<LegModel, 'id' | 'updatedAt'>): 0 | 1 | 2 | null {
+  if (l.updatedAt) return null;
+  const c = LEG_CATALOG.find(x => legCatId(x.key) === l.id); if (c) return c.trust;
+  return l.id === LEG_SEED_ID ? 1 : null;
+}
+const LEG_CATALOG_KEY = 'yago.legs.catalog', LEG_CATALOG_V = 1;
+/** Eski kayıt (delikler MODELİN üstünde): yukarı bakan delikler paneldeki deliğe çevrilir — yer aynı (ayak ekseninden x / z), derinlik panelin
+ *  alt yüzünden itibaren kalan kısım. Yana / aşağı bakan delik panele değmediği için düşer. */
+function migrateLegHoles(leg: LegModel): LegHole[] {
+  const h0 = legModelDims(leg)?.height || 100, parts = legLayout(leg, h0), contact = parts ? legContactHeight(parts) : h0;
+  return (leg.holes ?? []).filter(h => h.dir[1] > 0.7).map(h => {
+    const p = holeLegPos(h, parts);
+    return lh(round1(p[0]), round1(p[2]), round1(h.diameter), round1(Math.max(0.5, h.depth - Math.max(0, contact - p[1]))));
+  });
+}
+function holeLegPos(hole: HoleSpec, parts: LegPartPlacement[] | null): Vec3 {
+  const p = hole.part && parts ? parts.find(x => x.role === hole.part) ?? null : null;
+  if (!p) return [...hole.pos] as Vec3;
+  return [p.x + hole.pos[0] * p.scaleX, p.y + hole.pos[1] * p.scaleY, p.z + hole.pos[2] * p.scaleZ];
+}
+/** KÜTÜPHANE AÇILIŞI (store'a yüklenen kayıtlar üstünde): eski ayak modelleri bugünkü biçime (delikler panele, aynasız, tip 'model');
+ *  hiç ayak yoksa ÖRNEK ayak gelir (varsayılan); hazır ayaklar bir kez eklenir (silinen geri gelmez, sürüm artınca dokunulmamışlar yenilenir);
+ *  yıldızlı ayak / dizilim yoksa eski varsayılan setin modeli ve ilk dizilim yıldızlanır; hiç dizilim yoksa iki dizilim gelir. */
+export async function loadLegLibrary(): Promise<void> {
+  const st = useAppStore.getState();
+  let seen: { v: number; ids: string[] } = { v: 0, ids: [] };
+  try { const raw = JSON.parse(localStorage.getItem(LEG_CATALOG_KEY) ?? 'null') as typeof seen | null; if (raw && typeof raw === 'object') seen = { v: Number(raw.v) || 0, ids: Array.isArray(raw.ids) ? raw.ids : [] }; } catch { /* ilk kez */ }
+  const stale = seen.v < LEG_CATALOG_V, put: LegModel[] = [];
+  let list = st.legModels.map(l => {
+    const old = l.kind === undefined;
+    if (!old && !(stale && !l.updatedAt)) return l;
+    let n: LegModel;
+    if (old) { n = normalizeLeg({ ...l, kind: l.parts?.length ? 'model' : 'rep', mirror: false, panelHoles: undefined }); n = { ...n, panelHoles: migrateLegHoles(n), holes: undefined }; }
+    else {
+      const c = LEG_CATALOG.find(x => legCatId(x.key) === l.id);
+      n = c ? { ...catalogLeg(c, l.createdAt), isDefault: !!l.isDefault } : l.id === LEG_SEED_ID ? seedLeg(l.createdAt, !!l.isDefault, l.name) : l;
+    }
+    if (n !== l) put.push(n);
+    return n;
+  });
+  if (!list.length && !seen.ids.includes(LEG_SEED_ID)) { const s = seedLeg(Date.now(), true); list = [s]; put.push(s); }
+  const add = LEG_CATALOG.filter(c => !seen.ids.includes(legCatId(c.key)) && !list.some(l => l.id === legCatId(c.key))).map((c, i) => catalogLeg(c, Date.now() + 10 + i));
+  list = [...list, ...add]; put.push(...add);
+  // Dizilimler: hiç yoksa standart (varsayılan) + örnek çizimdeki mesafeler.
+  let presets = st.legPresets; const putP: LegPreset[] = [];
+  if (!presets.length) {
+    const mk = (name: string, side: number, front: number, rear: number, isDefault: boolean, k: number): LegPreset =>
+      ({ id: genId('legset'), name, legModelId: null, count: 4, side, front, rear, height: 100, rules: standardLegRules(4, side, front, rear), createdAt: Date.now() + k, ...(isDefault ? { isDefault: true } : {}) });
+    presets = [mk('Standard · 60 from the edges', 60, 60, 60, true, 0), mk('Sample drawing · 82.5 / 90.5 / 112.5', 82.5, 90.5, 112.5, false, 1)];
+    putP.push(...presets);
+  }
+  // Eski setler modeli de taşıyordu: yıldızlı ayak yoksa varsayılan setin modeli yıldızlanır (yerleşmiş dolaplar aynı ayakla kalsın).
+  if (!list.some(l => l.isDefault) && list.length) {
+    const from = (presets.find(p => p.isDefault) ?? presets[0])?.legModelId, pick = list.find(l => l.id === from) ?? list[0];
+    list = list.map(l => (l.id === pick.id ? { ...l, isDefault: true } : l));
+    if (!put.some(x => x.id === pick.id)) put.push(list.find(l => l.id === pick.id)!); else put.splice(put.findIndex(x => x.id === pick.id), 1, list.find(l => l.id === pick.id)!);
+  }
+  st.setAccessoryLibrary({ legModels: list, legPresets: presets });
+  for (const l of put) await idbPut('legModels', l);
+  for (const p of putP) await idbPut('legPresets', p);
+  try { localStorage.setItem(LEG_CATALOG_KEY, JSON.stringify({ v: LEG_CATALOG_V, ids: [...new Set([...seen.ids, LEG_SEED_ID, ...LEG_CATALOG.map(c => legCatId(c.key))])] })); } catch { /* yok */ }
+}
 /* ───────────────────────────── Katmanlar ─────────────────────────────
    Parça → katman bağı parçada (`layerId`); katman silinince bağ düşer. */
 export const LAYER_PALETTE = ['#8a8f99', '#3f3f46', '#b45309', '#0f766e', '#2563eb', '#be123c', '#4d7c0f', '#7c3aed', '#a16207', '#57534e'];
@@ -598,64 +931,21 @@ export const layerUseCount = (id: string, legModels = useAppStore.getState().leg
   + connectors.reduce((n, c) => n + c.parts.filter(p => p.layerId === id).length, 0);
 
 /* ───────────────────────────── Delikler ─────────────────────────────
-   HoleSpec parçanın ölçeksiz model uzayında; montaj yeri `legLayout`'tan. Kesici ağzı HOLE_MOUTH geri alınır (panel yüzüyle
-   çakışık kapak boolean'ı bozmasın); panelden çıkan = silindir ∩ panel. */
-export const HOLE_DEFAULTS = { diameter: 4, depth: 12 } as const;
+   Kesici ağzı HOLE_MOUTH geri alınır (panel yüzüyle çakışık kapak boolean'ı bozmasın); panelden çıkan = silindir ∩ panel. */
 /** Ağız payı (mm): silindir ağızdan bu kadar geride başlar. */
 export const HOLE_MOUTH = 1;
-export const HOLE_AXES: Array<{ v: AxisDir; label: string }> = [
-  { v: 'y+', label: '+Y' }, { v: 'y-', label: '−Y' }, { v: 'x+', label: '+X' }, { v: 'x-', label: '−X' }, { v: 'z+', label: '+Z' }, { v: 'z-', label: '−Z' },
-];
-export const axisVecOf = (a: AxisDir): Vec3 => {
-  const s = a[1] === '+' ? 1 : -1;
-  return a[0] === 'x' ? [s, 0, 0] : a[0] === 'y' ? [0, s, 0] : [0, 0, s];
-};
 /** Yön eksen-hizalıysa (|c| > 0.95) ekseni, değilse null. */
 export const holeAxisOf = (dir: Vec3): AxisDir | null => {
   for (const [i, l] of [[0, 'x'], [1, 'y'], [2, 'z']] as Array<[number, string]>) { if (dir[i] > 0.95) return `${l}+` as AxisDir; if (dir[i] < -0.95) return `${l}-` as AxisDir; }
   return null;
 };
-/** Yüzey normalini en yakın eksene kıstırır (aksesuar delikleri eksen boyunca delinir). */
-export const snapDirToAxis = (n: Vec3): Vec3 => {
-  const a = [Math.abs(n[0]), Math.abs(n[1]), Math.abs(n[2])], i = a.indexOf(Math.max(...a));
-  const out: Vec3 = [0, 0, 0]; out[i] = n[i] >= 0 ? 1 : -1; return out;
-};
-export const newHole = (init: Partial<HoleSpec> = {}): HoleSpec =>
-  ({ id: genId('hole'), part: null, pos: [0, 0, 0], dir: [0, 1, 0], diameter: HOLE_DEFAULTS.diameter, depth: HOLE_DEFAULTS.depth, ...init });
-const partByRole = (parts: LegPartPlacement[] | null, role: LegPartRole | null | undefined) => (role && parts ? parts.find(p => p.role === role) ?? null : null);
-/** Deliğin AYAK uzayındaki ağız merkezi (parça yer + ölçek uygulanmış); parçası yoksa / bulunamazsa pos olduğu gibi. */
-export function holeLegPos(hole: HoleSpec, parts: LegPartPlacement[] | null): Vec3 {
-  const p = partByRole(parts, hole.part);
-  if (!p) return [...hole.pos] as Vec3;
-  return [p.x + hole.pos[0] * p.scaleX, p.y + hole.pos[1] * p.scaleY, p.z + hole.pos[2] * p.scaleZ];
-}
-/** Ayak uzayındaki nokta → o parçanın ölçeksiz model uzayı (deliği parçaya bağlarken / X Y Z düzenlerken). */
-export function holePosFromLeg(point: Vec3, part: LegPartRole | null | undefined, parts: LegPartPlacement[] | null): Vec3 {
-  const p = partByRole(parts, part);
-  if (!p) return [...point] as Vec3;
-  const d = (v: number, s: number) => (Math.abs(s) > 1e-9 ? v / s : v);
-  return [d(point[0] - p.x, p.scaleX), d(point[1] - p.y, p.scaleY), d(point[2] - p.z, p.scaleZ)];
-}
-export interface LegHoleAt { hole: HoleSpec; center: Vec3; dir: Vec3; radius: number; depth: number }
-/** Ayağın delikleri montaj (ayak) uzayında — önizleme ve kesici üretimi. */
-export function legHolesAt(leg: Pick<LegModel, 'holes'>, parts: LegPartPlacement[] | null): LegHoleAt[] {
-  return (leg.holes ?? []).map(h => ({ hole: h, center: holeLegPos(h, parts), dir: unit(h.dir), radius: Math.max(0.1, h.diameter / 2), depth: Math.max(0.1, h.depth) }));
-}
-const unit = (v: Vec3): Vec3 => { const l = Math.hypot(v[0], v[1], v[2]) || 1; return [v[0] / l, v[1] / l, v[2] / l]; };
 /** KESİCİ SİLİNDİR (gövde-yerel; PanelEngine): `start` = ağız − dir·mouth, `length` = mouth + depth. `key` önbellek imzası. */
 export interface HoleCutter { id: string; key: string; start: Vec3; dir: Vec3; radius: number; length: number; mouth: number; source: PanelHole['source'] }
-export function holeCutterOf(at: Pick<LegHoleAt, 'center' | 'dir' | 'radius' | 'depth'>, origin: Vec3, id: string, source: PanelHole['source'], mouth = HOLE_MOUTH): HoleCutter {
+export function holeCutterOf(at: { center: Vec3; dir: Vec3; radius: number; depth: number }, origin: Vec3, id: string, source: PanelHole['source'], mouth = HOLE_MOUTH): HoleCutter {
   const start: Vec3 = [origin[0] + at.center[0] - at.dir[0] * mouth, origin[1] + at.center[1] - at.dir[1] * mouth, origin[2] + at.center[2] - at.dir[2] * mouth];
   const length = mouth + at.depth;
   const key = `${start.map(round1).join(',')}|${at.dir.map(v => v.toFixed(3)).join(',')}|${round1(at.radius)}|${round1(length)}`;
   return { id, key, start, dir: at.dir, radius: at.radius, length, mouth, source };
-}
-/** Ayağın (origin'e yerleşmiş, h boyunda) kesici silindirleri; model ölçüleri bilinmiyorsa boş. */
-export function legHoleCutters(leg: LegModel, h: number, origin: Vec3, source: (holeId: string) => PanelHole['source'], sizeOf?: (id: string) => Vec3 | null): HoleCutter[] {
-  if (!leg.holes?.length) return [];
-  const parts = legLayout(leg, h, sizeOf);
-  if (!parts && leg.holes.some(x => x.part)) return [];
-  return legHolesAt(leg, parts).map(at => holeCutterOf(at, origin, `${at.hole.id}@${origin.map(round1).join(',')}`, source(at.hole.id)));
 }
 /** Kesicinin eksen-hizalı kutusu (panel kutusuyla hızlı eleme). */
 export function holeCutterBox(c: HoleCutter): CavityBox {
@@ -663,160 +953,6 @@ export function holeCutterBox(c: HoleCutter): CavityBox {
   const r = c.radius;
   return { min: [Math.min(c.start[0], end[0]) - r, Math.min(c.start[1], end[1]) - r, Math.min(c.start[2], end[2]) - r], max: [Math.max(c.start[0], end[0]) + r, Math.max(c.start[1], end[1]) + r, Math.max(c.start[2], end[2]) + r] };
 }
-/* ───────────────────────────── Yakalama noktaları ─────────────────────────────
-   Üçgen ağından köşe / orta / merkez (kapalı keskin kenar çevriminin çemberi); keskin kenar > 25° ya da sınır.
-   Geometri başına bir kez (WeakMap); 150k üçgenden büyük ağ atlanır. */
-export interface SnapPoint { kind: 'vertex' | 'mid' | 'center'; p: Vec3; normals: Vec3[] }
-const _snapCache = new WeakMap<THREE.BufferGeometry, SnapPoint[]>();
-const SNAP_SHARP = Math.cos((25 * Math.PI) / 180), SNAP_STRAIGHT = Math.cos((3 * Math.PI) / 180), SNAP_BEND = Math.cos((20 * Math.PI) / 180);
-export function meshSnapPoints(geo: THREE.BufferGeometry): SnapPoint[] {
-  const hit = _snapCache.get(geo); if (hit) return hit;
-  const out = computeSnapPoints(geo);
-  _snapCache.set(geo, out);
-  return out;
-}
-function computeSnapPoints(geo: THREE.BufferGeometry): SnapPoint[] {
-  const pos = geo.getAttribute('position') as THREE.BufferAttribute | undefined;
-  if (!pos) return [];
-  const index = geo.index;
-  const triCount = index ? index.count / 3 : pos.count / 3;
-  if (triCount > 150000 || triCount < 1) return [];
-  // Kaynak: 0.01 mm'de aynı köşeler tek köşe
-  const vid = new Map<string, number>(); const verts: Vec3[] = [];
-  const idOf = (i: number) => {
-    const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
-    const k = `${Math.round(x * 100)},${Math.round(y * 100)},${Math.round(z * 100)}`;
-    let id = vid.get(k); if (id == null) { id = verts.length; vid.set(k, id); verts.push([x, y, z]); } return id;
-  };
-  const tri: number[] = [], fn: Vec3[] = [];
-  const vertFaces = new Map<number, number[]>();
-  for (let t = 0; t < triCount; t++) {
-    const i0 = index ? index.getX(t * 3) : t * 3, i1 = index ? index.getX(t * 3 + 1) : t * 3 + 1, i2 = index ? index.getX(t * 3 + 2) : t * 3 + 2;
-    const a = idOf(i0), b = idOf(i1), c = idOf(i2);
-    if (a === b || b === c || a === c) continue;
-    const A = verts[a], B = verts[b], C = verts[c];
-    const ux = B[0] - A[0], uy = B[1] - A[1], uz = B[2] - A[2], vx = C[0] - A[0], vy = C[1] - A[1], vz = C[2] - A[2];
-    const n: Vec3 = [uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx];
-    const l = Math.hypot(...n); if (l < 1e-9) continue;
-    const f = fn.length; fn.push([n[0] / l, n[1] / l, n[2] / l]); tri.push(a, b, c);
-    for (const v of [a, b, c]) { const arr = vertFaces.get(v); if (arr) arr.push(f); else vertFaces.set(v, [f]); }
-  }
-  // Kenarlar → yüzler
-  const edges = new Map<string, { a: number; b: number; faces: number[] }>();
-  for (let f = 0; f < fn.length; f++) {
-    const v = [tri[f * 3], tri[f * 3 + 1], tri[f * 3 + 2]];
-    for (let k = 0; k < 3; k++) {
-      const a = v[k], b = v[(k + 1) % 3], lo = Math.min(a, b), hi = Math.max(a, b), key = `${lo}_${hi}`;
-      const e = edges.get(key); if (e) e.faces.push(f); else edges.set(key, { a: lo, b: hi, faces: [f] });
-    }
-  }
-  // Keskin kenarlar + köşe derecesi
-  const sharp: Array<{ a: number; b: number; faces: number[] }> = [];
-  for (const e of edges.values()) {
-    if (e.faces.length === 1 || (e.faces.length === 2 && vdot(fn[e.faces[0]], fn[e.faces[1]]) < SNAP_SHARP)) sharp.push(e);
-  }
-  if (!sharp.length) return [];
-  const adj = new Map<number, number[]>();
-  sharp.forEach((e, i) => { for (const v of [e.a, e.b]) { const arr = adj.get(v); if (arr) arr.push(i); else adj.set(v, [i]); } });
-  // Zincirler: derecesi 2 olan köşelerden geçerek yürü
-  const visited = new Uint8Array(sharp.length);
-  const chains: Array<{ verts: number[]; edges: number[]; closed: boolean }> = [];
-  const other = (ei: number, v: number) => (sharp[ei].a === v ? sharp[ei].b : sharp[ei].a);
-  /** startV'den firstE üzerinden yürür; derecesi 2 olmayan köşede ya da başa dönünce (kapalı) durur. */
-  const walkFrom = (startV: number, firstE: number): { vs: number[]; es: number[]; closed: boolean } => {
-    const vs = [startV], es: number[] = []; let e = firstE, v = startV;
-    while (true) {
-      visited[e] = 1; es.push(e); v = other(e, v); vs.push(v);
-      if (v === startV) return { vs, es, closed: true };
-      const nb = adj.get(v)!; if (nb.length !== 2) return { vs, es, closed: false };
-      const ne = nb[0] === e ? nb[1] : nb[0];
-      if (visited[ne]) return { vs, es, closed: false };
-      e = ne;
-    }
-  };
-  for (let i = 0; i < sharp.length; i++) {
-    if (visited[i]) continue;
-    const e = sharp[i];
-    const degA = adj.get(e.a)!.length, degB = adj.get(e.b)!.length;
-    let r: { vs: number[]; es: number[]; closed: boolean };
-    if (degA !== 2) r = walkFrom(e.a, i);
-    else if (degB !== 2) r = walkFrom(e.b, i);
-    else {
-      // İki uç da derece 2: ileri yürü; kapanmadıysa geri yönü de yürüyüp birleştir
-      const fwd = walkFrom(e.a, i);
-      if (fwd.closed) r = fwd;
-      else {
-        const nb = adj.get(e.a)!, otherE = nb[0] === i ? nb[1] : nb[0];
-        const bwd = visited[otherE] ? { vs: [e.a], es: [] as number[] } : walkFrom(e.a, otherE);
-        r = { vs: [...bwd.vs.slice(1).reverse(), ...fwd.vs], es: [...bwd.es.slice().reverse(), ...fwd.es], closed: false };
-      }
-    }
-    chains.push({ verts: r.vs, edges: r.es, closed: r.closed });
-  }
-  const out: SnapPoint[] = []; const seen = new Set<string>();
-  const push = (kind: SnapPoint['kind'], p: Vec3, normals: Vec3[]) => {
-    const k = `${kind}:${Math.round(p[0] * 20)},${Math.round(p[1] * 20)},${Math.round(p[2] * 20)}`;
-    if (seen.has(k)) return; seen.add(k); out.push({ kind, p, normals });
-  };
-  const uniqueNormals = (faces: Iterable<number>, max = 4): Vec3[] => {
-    const ns: Vec3[] = [];
-    for (const f of faces) { const n = fn[f]; if (!ns.some(m => vdot(m, n) > 0.98)) ns.push(n); if (ns.length >= max) break; }
-    return ns;
-  };
-  const sub = (p: Vec3, q: Vec3): Vec3 => [p[0] - q[0], p[1] - q[1], p[2] - q[2]];
-  const len = (p: Vec3) => Math.hypot(p[0], p[1], p[2]);
-  const unitv = (p: Vec3): Vec3 => { const l = len(p) || 1; return [p[0] / l, p[1] / l, p[2] / l]; };
-  const corners = new Set<number>();
-  for (const ch of chains) {
-    const vs = ch.closed ? ch.verts.slice(0, -1) : ch.verts;
-    if (vs.length < 2) continue;
-    // ÇEMBER: kapalı, ≥ 6 köşe, düzlemsel, merkeze eşit uzaklık
-    if (ch.closed && vs.length >= 6) {
-      const c: Vec3 = [0, 0, 0]; for (const v of vs) { c[0] += verts[v][0]; c[1] += verts[v][1]; c[2] += verts[v][2]; }
-      c[0] /= vs.length; c[1] /= vs.length; c[2] /= vs.length;
-      const nn: Vec3 = [0, 0, 0];   // Newell
-      for (let i = 0; i < vs.length; i++) { const p = verts[vs[i]], q = verts[vs[(i + 1) % vs.length]]; nn[0] += (p[1] - q[1]) * (p[2] + q[2]); nn[1] += (p[2] - q[2]) * (p[0] + q[0]); nn[2] += (p[0] - q[0]) * (p[1] + q[1]); }
-      const n = unitv(nn);
-      const radii = vs.map(v => len(sub(verts[v], c))); const rm = radii.reduce((a, b) => a + b, 0) / radii.length;
-      const planar = vs.every(v => Math.abs(vdot(sub(verts[v], c), n)) <= Math.max(0.05, rm * 0.02));
-      const round = radii.every(r => Math.abs(r - rm) <= rm * 0.03 + 0.02);
-      if (planar && round && rm > 0.3) {
-        // Yön: çevrimin düzlemine paralel komşu yüzün dış normali (tabla yüzü / disk kapağı); yoksa iki yön
-        const par = new Set<number>(); for (const ei of ch.edges) for (const f of sharp[ei].faces) if (Math.abs(vdot(fn[f], n)) > 0.9) par.add(f);
-        push('center', c, par.size ? uniqueNormals(par, 2) : [n, [-n[0], -n[1], -n[2]]]);
-        continue;
-      }
-    }
-    // DÜZ PARÇALAR: aynı yönde ardışık kenarlar birleşir; kapalı zincirde ilk kırılmadan başla
-    const n = vs.length, m = ch.closed ? n : n - 1;
-    const dirs: Vec3[] = []; for (let i = 0; i < m; i++) dirs.push(unitv(sub(verts[vs[(i + 1) % n]], verts[vs[i]])));
-    let start = 0;
-    if (ch.closed) { for (let i = 0; i < m; i++) if (vdot(dirs[(i + m - 1) % m], dirs[i]) < SNAP_STRAIGHT) { start = i; break; } }
-    const runs: Array<{ s: number; e: number; d: Vec3; edges: number[] }> = [];
-    let cur: { s: number; e: number; d: Vec3; edges: number[] } | null = null;
-    for (let k = 0; k < m; k++) {
-      const i = (start + k) % m, d = dirs[i], e = ch.edges[i];
-      if (cur && vdot(cur.d, d) >= SNAP_STRAIGHT) { cur.e = (i + 1) % n; cur.edges.push(e); }
-      else { if (cur) runs.push(cur); cur = { s: i, e: (i + 1) % n, d, edges: [e] }; }
-    }
-    if (cur) runs.push(cur);
-    for (const r of runs) {
-      const P = verts[vs[r.s]], Q = verts[vs[r.e]], L = len(sub(Q, P));
-      if (L >= 1.5) push('mid', vmid(P, Q), uniqueNormals(r.edges.flatMap(ei => sharp[ei].faces), 3));
-    }
-    // KÖŞELER: ardışık düz parçalar arasında kırılma; açık zincirin uçları (derecesi ≠ 2 köşeler)
-    const bends = ch.closed ? runs.length : runs.length - 1;
-    for (let i = 0; i < bends; i++) {
-      const a = runs[i], b = runs[(i + 1) % runs.length];
-      const la = len(sub(verts[vs[a.e]], verts[vs[a.s]])), lb = len(sub(verts[vs[b.e]], verts[vs[b.s]]));
-      if (vdot(a.d, b.d) < SNAP_BEND && la >= 1.5 && lb >= 1.5) corners.add(vs[a.e]);
-    }
-    if (!ch.closed) { for (const v of [vs[0], vs[n - 1]]) if ((adj.get(v)?.length ?? 0) !== 2) corners.add(v); }
-  }
-  for (const v of corners) push('vertex', verts[v], uniqueNormals(vertFaces.get(v) ?? [], 4));
-  return out;
-}
-
 /** Panel delik kaydı (üretim): giriş noktası, derinlik, giriş yüzü, geçiyor mu. Eğik delikte giriş ≈ silindir başı. */
 export function panelHoleRecord(c: HoleCutter, pb: { min: Vec3; max: Vec3 }): PanelHole {
   const axis = holeAxisOf(c.dir);
