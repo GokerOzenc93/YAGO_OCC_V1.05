@@ -57,16 +57,6 @@ const areaOf = (poly: P2[]) => {
   for (let i = 0; i < poly.length; i++) { const a = poly[i], b = poly[(i + 1) % poly.length]; s += a.x * b.y - b.x * a.y; }
   return s / 2;
 };
-/** Dışbükey zarf (saat yönü tersine). */
-function hull(pts: P2[]): P2[] {
-  const p = [...pts].sort((a, b) => a.x - b.x || a.y - b.y);
-  if (p.length < 3) return p;
-  const cr = (o: P2, a: P2, b: P2) => (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x);
-  const lo: P2[] = [], up: P2[] = [];
-  for (const q of p) { while (lo.length >= 2 && cr(lo[lo.length - 2], lo[lo.length - 1], q) <= 0) lo.pop(); lo.push(q); }
-  for (let i = p.length - 1; i >= 0; i--) { const q = p[i]; while (up.length >= 2 && cr(up[up.length - 2], up[up.length - 1], q) <= 0) up.pop(); up.push(q); }
-  return lo.slice(0, -1).concat(up.slice(0, -1));
-}
 /** Açık / kapalı çizginin paralel kopyası: kenar i (pts[i]→pts[i+1]) SOLA ds[i] kadar kayar; köşe = komşu kopyaların kesişimi (sivride orta nokta). */
 function offsetPath(pts: P2[], ds: number[], closed: boolean): P2[] {
   const n = pts.length, m = closed ? n : n - 1;
@@ -135,55 +125,34 @@ function outlines(g: Graph): Map<string, Ol> {
   olCache.set(g.walls, { nodes: g.nodes, map });
   return map;
 }
-/** Zeminler: her bağlı duvar grubu için. Kapalı oda varsa düzlemsel grafın DIŞ yüzü (sarkan duvar uçları ayıklanır) kenar başına
- *  (kalınlık / 2 + taşma) kadar dışa kaydırılır; oda yoksa duvar konturlarının dışbükey zarfı taşma kadar büyütülür. */
+/** Zeminler: HER ZAMAN DİKDÖRTGEN (Goker, 17 Aralık 2026 — "zemin her zaman dikdörtgen olsun, duvarın anlık en dış sınırlarını görsün").
+ *  Her bağlı duvar grubunun konturlarının en dış sınırı (plan X / Y'ye hizalı kutu) taşma kadar büyütülür; üst üste binen kutular birleşir
+ *  (aynı düzlemde iki zemin z-fight yapmasın). Çizim sürerken imleçteki geçici duvar da sayılır → zemin canlı büyür. */
 function floorsOf(g: Graph, over: number): P2[][] {
-  const adj = new Map<string, Map<string, SpaceWall>>();
-  const link = (u: string, v: string, w: SpaceWall) => { if (!adj.has(u)) adj.set(u, new Map()); adj.get(u)!.set(v, w); };
-  for (const w of g.walls) if (w.a !== w.b && g.nodes[w.a] && g.nodes[w.b]) { link(w.a, w.b, w); link(w.b, w.a, w); }
-  const ang = (u: string, v: string) => Math.atan2(g.nodes[v].y - g.nodes[u].y, g.nodes[v].x - g.nodes[u].x);
-  const nb = new Map<string, string[]>();
-  for (const [u, m] of adj) nb.set(u, [...m.keys()].sort((a, b) => ang(u, a) - ang(u, b)));
-  const ol = outlines(g), seen = new Set<string>(), out: P2[][] = [];
-  for (const start of adj.keys()) {
-    if (seen.has(start)) continue;
-    const comp = new Set<string>([start]), stack = [start];
-    seen.add(start);
-    while (stack.length) { const u = stack.pop()!; for (const v of adj.get(u)!.keys()) if (!seen.has(v)) { seen.add(v); comp.add(v); stack.push(v); } }
-    const used = new Set<string>();
-    let outer: string[] | null = null, outerA = 0;
-    for (const u of comp) for (const v of nb.get(u)!) {
-      if (used.has(`${u}>${v}`)) continue;
-      const face: string[] = [];
-      let a = u, b = v, guard = 0;
-      while (!used.has(`${a}>${b}`) && guard++ < 20000) {
-        used.add(`${a}>${b}`); face.push(a);
-        const l = nb.get(b)!, c = l[(l.indexOf(a) - 1 + l.length) % l.length];
-        a = b; b = c;
-      }
-      const A = areaOf(face.map(id => g.nodes[id]));
-      if (A < outerA) { outerA = A; outer = face; }
-    }
-    if (outer && outerA < -1) {
-      let f = outer.slice().reverse();
-      for (let changed = true; changed && f.length > 3;) {
-        changed = false;
-        for (let i = 0; i < f.length; i++) {
-          if (f[(i - 1 + f.length) % f.length] !== f[(i + 1) % f.length]) continue;
-          const j = (i + 1) % f.length;
-          f = f.filter((_, k) => k !== i && k !== j); changed = true; break;
-        }
-      }
-      if (f.length >= 3) {
-        const ds = f.map((id, i) => -((adj.get(id)?.get(f[(i + 1) % f.length])?.t ?? 0) / 2 + over));
-        out.push(offsetPath(f.map(id => g.nodes[id]), ds, true));
-        continue;
-      }
-    }
-    const cloud = g.walls.filter(w => comp.has(w.a)).flatMap(w => ol.get(w.id)?.poly ?? []);
-    if (cloud.length >= 3) { const h = hull(cloud); if (h.length >= 3) out.push(offsetPath(h, h.map(() => -over), true)); }
+  const ol = outlines(g), parent = new Map<string, string>();
+  const find = (x: string): string => { let r = x; while (parent.get(r) !== r) r = parent.get(r)!; parent.set(x, r); return r; };
+  for (const w of g.walls) for (const id of [w.a, w.b]) if (!parent.has(id)) parent.set(id, id);
+  for (const w of g.walls) parent.set(find(w.a), find(w.b));
+  type R = { x0: number; y0: number; x1: number; y1: number };
+  const boxes = new Map<string, R>();
+  for (const w of g.walls) {
+    const poly = ol.get(w.id)?.poly; if (!poly) continue;
+    const k = find(w.a), r = boxes.get(k) ?? { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity };
+    for (const p of poly) { r.x0 = Math.min(r.x0, p.x); r.y0 = Math.min(r.y0, p.y); r.x1 = Math.max(r.x1, p.x); r.y1 = Math.max(r.y1, p.y); }
+    boxes.set(k, r);
   }
-  return out;
+  let rects = [...boxes.values()].map(r => ({ x0: r.x0 - over, y0: r.y0 - over, x1: r.x1 + over, y1: r.y1 + over }));
+  for (let merged = true; merged;) {
+    merged = false;
+    outer: for (let i = 0; i < rects.length; i++) for (let j = i + 1; j < rects.length; j++) {
+      const a = rects[i], b = rects[j];
+      if (a.x0 <= b.x1 && b.x0 <= a.x1 && a.y0 <= b.y1 && b.y0 <= a.y1) {
+        rects[i] = { x0: Math.min(a.x0, b.x0), y0: Math.min(a.y0, b.y0), x1: Math.max(a.x1, b.x1), y1: Math.max(a.y1, b.y1) };
+        rects = rects.filter((_, k) => k !== j); merged = true; break outer;
+      }
+    }
+  }
+  return rects.filter(r => r.x1 - r.x0 > 1 && r.y1 - r.y0 > 1).map(r => [v2(r.x0, r.y0), v2(r.x1, r.y0), v2(r.x1, r.y1), v2(r.x0, r.y1)]);
 }
 
 // ═════════════════════════════════════════════════ 3. DEPO VE İŞLEMLER ═════════════════════════════════════════════════
@@ -1100,8 +1069,8 @@ export const SpaceLayer: React.FC = () => {
 
   const dg = useMemo(() => previewGraph({ nodes, walls, chain, cursor, tool, cfg }), [nodes, walls, chain, cursor, tool, cfg]);
   const ol = useMemo(() => outlines(dg.g), [dg]);
-  const floors = useMemo(() => (floor.on && walls.length ? floorsOf({ nodes, walls }, floor.over) : []), [nodes, walls, floor]);
-  const wallPolys = useMemo(() => { const o = outlines({ nodes, walls }); return walls.map(w => o.get(w.id)?.poly).filter((p): p is P2[] => !!p); }, [nodes, walls]);
+  const floors = useMemo(() => (floor.on && dg.g.walls.length ? floorsOf(dg.g, floor.over) : []), [dg, floor]);   // geçici duvar dahil: zemin çizerken büyür
+  const wallPolys = useMemo(() => dg.g.walls.map(w => ol.get(w.id)?.poly).filter((p): p is P2[] => !!p), [dg, ol]);
   // Mekân ortamı (yansıma + yumuşak ışık) bir kez üretilip duvar / zemin malzemelerine bağlanır.
   useMemo(() => {
     if (!dg.g.walls.length) return;
