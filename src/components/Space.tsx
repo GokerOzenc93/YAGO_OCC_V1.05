@@ -778,8 +778,8 @@ export function spaceMats(): Mats {
     emissive: new THREE.Color('#ea580c'), emissiveIntensity: emissive, transparent: opacity < 1, opacity, depthWrite: opacity >= 1,
   });
   MATS = {
-    wall: { base: wall(0), hover: wall(0.07), sel: wall(0.16), temp: wall(0.12, 0.62) },
-    hatch: { base: hatchMat('#78716c', '#f1ede6'), hover: hatchMat('#c2410c', '#f6efe6'), sel: hatchMat('#ea580c', '#fdf0e4'), temp: hatchMat('#ea580c', '#fff6ee') },
+    wall: { base: wall(0), hover: wall(0.12), sel: wall(0.3), temp: wall(0.12, 0.62) },
+    hatch: { base: hatchMat('#78716c', '#f1ede6'), hover: hatchMat('#c2410c', '#f8ece0'), sel: hatchMat('#ea580c', '#fcdcc4'), temp: hatchMat('#ea580c', '#fff6ee') },
     // Zemin: kalınlığı yok; derinlikte geri itilir → aynı düzlemdeki gövde altları / duvar dipleri her zaman önde (z-fight yok).
     floor: new THREE.MeshStandardMaterial({
       color: '#d9cfbf', map: tex(oak.map, true, 1200), bumpMap: tex(oak.bump, false, 1200), bumpScale: 3, roughness: 0.55, metalness: 0,
@@ -816,6 +816,16 @@ function wallGeometry(poly: P2[], h: number) {
 const WallMesh: React.FC<WallProps> = React.memo(({ id, poly, pk, h, look, top }) => {
   const geo = useMemo(() => wallGeometry(poly, h), [pk, h]);   // eslint-disable-line react-hooks/exhaustive-deps
   const flat = useMemo(() => (top ? new THREE.ShapeGeometry(shapeOf(poly)) : null), [pk, top]);   // eslint-disable-line react-hooks/exhaustive-deps
+  // Seçili / üzerine gelinen duvarın konturu (katının kenarları): seçili = kalın turuncu + arkada kalan kenarlar soluk (duvar başka bir
+  // şeyin arkasında kalsa da seçili olduğu anlaşılır); üzerine gelinen = ince açık turuncu.
+  const ring = look === 'sel' || look === 'hover';
+  const edges = useMemo(() => {
+    if (!ring) return null;
+    const e = new THREE.EdgesGeometry(geo, 25), a = e.getAttribute('position'), out: [number, number, number][] = [];
+    for (let i = 0; i < a.count; i++) out.push([a.getX(i), a.getY(i), a.getZ(i)]);
+    e.dispose();
+    return out;
+  }, [geo, ring]);
   useEffect(() => () => geo.dispose(), [geo]);
   useEffect(() => () => flat?.dispose(), [flat]);
   const m = spaceMats();
@@ -824,6 +834,13 @@ const WallMesh: React.FC<WallProps> = React.memo(({ id, poly, pk, h, look, top }
     <group rotation-x={-Math.PI / 2}>
       <mesh geometry={geo} material={m.wall[look]} receiveShadow userData={{ spaceWall: id }} renderOrder={look === 'temp' ? 3 : 0} />
       {flat && <mesh geometry={flat} position-z={h + 1} material={m.hatch[look]} userData={{ spaceWall: id }} renderOrder={2} />}
+      {edges && !top && (
+        <>
+          <Line points={edges} segments color={COL.accent} lineWidth={look === 'sel' ? 2.6 : 1.5} renderOrder={6} transparent opacity={look === 'sel' ? 1 : 0.7} />
+          {look === 'sel' && <Line points={edges} segments color={COL.accent} lineWidth={1.2} depthTest={false} renderOrder={7} transparent opacity={0.3}
+            dashed dashSize={60} gapSize={45} />}
+        </>
+      )}
     </group>
   );
 }, (a, b) => a.pk === b.pk && a.h === b.h && a.look === b.look && a.top === b.top && a.id === b.id);
@@ -934,13 +951,14 @@ export const SpaceLayer: React.FC = () => {
 
   // Üstten bakış (plan) algısı + piksel başına dünya ölçüsü; tarama sıklığı ekran pikseline bağlı.
   const tmp = useMemo(() => new THREE.Vector3(), []), wppRef = useRef(1), topRef = useRef(false);
-  useFrame(() => {
+  useFrame(({ clock }) => {
     const isTop = camera.getWorldDirection(tmp).y < -0.985;
     if (isTop !== topRef.current) { topRef.current = isTop; setTop(isTop); }
     const w = worldPerPixel(camera, size.height, controls?.target ?? tmp.set(0, 0, 0));
     if (Math.abs(w - wppRef.current) / wppRef.current > 0.06) { wppRef.current = w; setWpp(w); }
     const dpr = gl.getPixelRatio();
     HATCH_U.uGap.value = 7 * dpr; HATCH_U.uW.value = 0.55 * dpr;
+    if (sel) spaceMats().wall.sel.emissiveIntensity = 0.26 + 0.09 * Math.sin(clock.elapsedTime * 3.2);   // seçili duvar hafifçe "nefes alır"
   });
   const busy = !!tool || !!move;
   useEffect(() => {
@@ -954,7 +972,9 @@ export const SpaceLayer: React.FC = () => {
   useEffect(() => {
     const el = gl.domElement, rc = new THREE.Raycaster(), ndc = new THREE.Vector2();
     let rightDown: { x: number; y: number } | null = null, leftDown: { x: number; y: number; wall: string | null } | null = null;
-    let swallow = false, raf = 0;
+    // swallow: ardından gelen click yutulur. downEaten: pointerdown yutulduysa pointerup da yutulur — yutulmadıysa (duvar seçimi)
+    // pointerup yörünge kontrolüne MUTLAKA ulaşmalı, yoksa kontrol sürüklemede kalır ve kamera fareyle dönmeye devam eder.
+    let swallow = false, downEaten = false, raf = 0;
     const ray = (e: MouseEvent) => {
       const r = el.getBoundingClientRect();
       ndc.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
@@ -1015,7 +1035,7 @@ export const SpaceLayer: React.FC = () => {
           if (e.button !== 0) return;
           const g = ground(e);
           if (g) cursorAt(g, tol(), e.shiftKey);
-          commitMove(); swallow = true; stop(e);
+          commitMove(); swallow = true; downEaten = true; stop(e);
           return;
         }
         if (s.tool) {
@@ -1023,7 +1043,7 @@ export const SpaceLayer: React.FC = () => {
           if (e.button !== 0) return;
           const g = ground(e);
           if (g) { cursorAt(g, tol(), e.shiftKey); const c = get().cursor; if (c) addPoint(c.p, c.snap); refreshCursor(); }
-          swallow = true; stop(e);
+          swallow = true; downEaten = true; stop(e);
           return;
         }
         if (e.button === 0 && !otherBusy()) leftDown = { x: e.clientX, y: e.clientY, wall: s.walls.length && s.show.wall ? wallAt(e) : null };
@@ -1043,7 +1063,7 @@ export const SpaceLayer: React.FC = () => {
           else if (still && s.sel) selectWall(null);
         }
         if (e.button === 0) leftDown = null;
-        if (swallow && e.button === 0) stop(e);
+        if (downEaten && e.button === 0) { stop(e); downEaten = false; }
       },
       click: e => { if (swallow) { stop(e); swallow = false; } },
     };
