@@ -8,11 +8,11 @@ import {
 } from '../store';
 import {
   type AxisDir, type FaceData, type Vec3, axisDirToVec, computeFaceComponentContour, createFaceDescriptor, genId, getFacesAndGroups, localBboxOf,
-  round1, type EdgeRole, type FaceKind, type FaceRole, type LegRule, type Pt, isFaceKind, autoLegPoints, clampInsidePoly, cleanPoly, clipPolyToRect, edgeRoles,
+  round1, type EdgeRole, type FaceKind, type FaceRole, type LegFifth, type LegRule, type Pt, isFaceKind, autoLegPoints, clampInsidePoly, cleanPoly, clipPolyToRect, edgeRoles,
   fromFacing, rectPoly, roleOfNormal, signedArea, toFacing,
 } from './Geometry';
 import { type FreeRegion, freeRegionInBox, legSpots } from './PanelGroupService';
-import { type HoleCutter, legDiameter, legNominalHeight, legPanelHoleCutters, legsFromPreset, resolveLeg, resolveLegPreset } from './AccessoryService';
+import { type HoleCutter, clampLegHeight, legDiameter, legHeightRange, legNominalHeight, legPanelHoleCutters, legsFromPreset, resolveLeg, resolveLegPreset } from './AccessoryService';
 import * as THREE from 'three';
 
 /** Ayak seti İKİ ayrı kütüphane kaydını okur: AYAK (`legModelId` — model, Ø, paneldeki delikler; yoksa yıldızlı ayak) ve DİZİLİM
@@ -21,6 +21,7 @@ import * as THREE from 'three';
 export interface LegAdjust { du: number; dv: number; off?: boolean }
 export type PlinthLegs = {
   count: 4 | 5 | 6; diameter: number; side: number; front: number; rear: number; legModelId?: string | null; presetId?: string | null; rules?: LegRule[] | null;
+  /** 5 ayakta 5. ayak: 'centre' (varsayılan) ya da 'front' = ön kenarın ortası */ fifth?: LegFifth;
   inner?: boolean; ownLayout?: boolean; custom?: boolean; adjust?: LegAdjust[] | null;
 };
 /** Auto = ayak başına Δ uygulanmaz (liste pasif); eski kayıtta `custom` yoksa Δ listesi varsa Custom. */
@@ -34,7 +35,7 @@ export function plinthLegsOf(legs: PlinthLegs, st = useAppStore.getState()): Pli
   const lay = preset && !plinthOwnLayout(legs) ? legsFromPreset(preset) : null;
   return {
     ...legs, presetId: preset ? preset.id : null, legModelId: leg ? leg.id : null, diameter: leg ? legDiameter(leg, st) : legs.diameter,
-    ...(lay ? { count: lay.count, side: lay.side, front: lay.front, rear: lay.rear } : {}),
+    ...(lay ? { count: lay.count, side: lay.side, front: lay.front, rear: lay.rear, fifth: lay.fifth } : {}),
   };
 }
 /** ÖN yön (gövde-yerel): ayak ön/arka mesafeleri bu yöne göre; gövde parametresi (bkz. bodyFrontAxis). */
@@ -399,7 +400,7 @@ export function plinthEdgeRoles(s: PlinthSet, shapes = useAppStore.getState().sh
 /** OTOMATİK ayak merkezleri (gövde-yerel x/z; Δ düzeltme uygulanmamış): köşe düzeni (etkin düzen: Auto'da setten) + kenar rolleri. */
 export function plinthAutoLegSpots(s: PlinthSet, shapes = useAppStore.getState().shapes, region = plinthRegionOf(s, shapes)): Pt[] {
   const L = plinthLegsOf(s.legs);
-  return autoLegPoints(region.poly, plinthEdgeRoles(s, shapes, region), { count: L.count, side: L.side, front: L.front, rear: L.rear, inner: L.inner }, plinthFacingOf(s, shapes), legRadius(L));
+  return autoLegPoints(region.poly, plinthEdgeRoles(s, shapes, region), { count: L.count, side: L.side, front: L.front, rear: L.rear, inner: L.inner, fifth: L.fifth }, plinthFacingOf(s, shapes), legRadius(L));
 }
 /** TÜM ayaklar otomatik sırada: otomatik nokta + CUSTOM Δ (ön çerçevede, izin içinde kıstırılmış) + kapalı mı (kart satırları / diyagram). */
 export function plinthLegPoints(s: PlinthSet, shapes = useAppStore.getState().shapes): Array<{ x: number; z: number; off: boolean }> {
@@ -450,7 +451,7 @@ function bodyFloorOutline(body: Shape): Pt[] | null {
   return out;
 }
 /** `legSpots` ön = +Z varsayar; ön yöne göre döndürülür (W = x açıklığı, D = z açıklığı; sonuç kutu-yerel x/z). */
-export function legSpotsFacing(legs: Pick<PlinthLegs, 'count' | 'side' | 'front' | 'rear'>, W: number, D: number, facing: PlinthFacing): Array<{ x: number; z: number }> {
+export function legSpotsFacing(legs: Pick<PlinthLegs, 'count' | 'side' | 'front' | 'rear' | 'fifth'>, W: number, D: number, facing: PlinthFacing): Array<{ x: number; z: number }> {
   if (facing === 'z+') return legSpots(legs, W, D);
   if (facing === 'z-') return legSpots(legs, W, D).map(p => ({ x: p.x, z: D - p.z }));
   // Ön ±X: derinlik ekseni X — düzen (genişlik = D, derinlik = W) hesaplanıp eksenler takas edilir.
@@ -586,7 +587,10 @@ export function confirmPlinthPick(shapeId: string, pick: PlinthPick, name?: stri
   // Şeritte seçili ayak + dizilim; seçilmemişse yıldızlılar (yerleşik ayak yalnız kütüphane boşsa).
   const preset = resolveLegPreset(st.plinthPickPresetId, st), leg = resolveLeg(st.plinthPickLegId, st);
   const legs: PlinthLegs = { ...DEFAULT_PLINTH_LEGS, ...(preset ? legsFromPreset(preset) : {}), legModelId: leg ? leg.id : null, ...(leg ? { diameter: legDiameter(leg, st) } : {}) };
-  const set = createPlinthSet(shapeId, pick.box, legs, { name, bottomVfId: pick.bottomVfId, facing: pick.facing });
+  // Bağsız set: yükseklik ayağın ayar aralığına kıstırılır (bağlı sette alt panelden gelir — kart aralık dışıysa uyarır)
+  const h = pick.bottomVfId ? 0 : clampLegHeight(leg, pick.box.max[1] - pick.box.min[1]);
+  const box: CavityBox = h > 0 ? { min: [...pick.box.min] as Vec3, max: [pick.box.max[0], round1(pick.box.min[1] + h), pick.box.max[2]] } : pick.box;
+  const set = createPlinthSet(shapeId, box, legs, { name, bottomVfId: pick.bottomVfId, facing: pick.facing });
   st.setPlinthPickMode(false);
   st.setSelectedPanelRow(plinthRowKey(set.id), shapeId);
   return set;
@@ -627,10 +631,10 @@ export function setPlinthLegs(id: string, patch: Partial<PlinthLegs>): void {
   const st = useAppStore.getState();
   const s = st.plinthSets.find(x => x.id === id); if (!s) return;
   // Düzen / mesafe elle girilince setin kendi değeri olur (set bağı — model, Ø — kalır); Δ listesi modu değiştirmez.
-  const layout = ['count', 'side', 'front', 'rear', 'inner'].some(k => k in patch);
+  const layout = ['count', 'side', 'front', 'rear', 'inner', 'fifth'].some(k => k in patch);
   const base = layout && !plinthOwnLayout(s.legs) ? plinthLegsOf(s.legs, st) : s.legs;
   const next: PlinthLegs = {
-    ...s.legs, ...(layout ? { count: base.count, side: base.side, front: base.front, rear: base.rear } : {}), ...patch,
+    ...s.legs, ...(layout ? { count: base.count, side: base.side, front: base.front, rear: base.rear, fifth: base.fifth } : {}), ...patch,
     ...(layout && !('ownLayout' in patch) ? { ownLayout: true } : {}), custom: 'custom' in patch ? patch.custom : !plinthLegsAuto(s.legs),
   };
   st.updatePlinthSet(id, { legs: next });
@@ -664,11 +668,18 @@ export function applyLegToSet(id: string, legId: string | null): void {
   if (leg && !plinthIsBound(s)) setPlinthHeight(id, legNominalHeight(leg, st));
   else syncAfterPlinthChange(s.shapeId);
 }
-/** Yükseklik: taban zeminde sabit, üst yüz oynar (bağlı sette etkisiz — üst alt panelden gelir). */
+/** Setin ayağının ayar aralığı (ayak seçili / yıldızlı ayak); ayak yoksa null. */
+export const plinthHeightRange = (s: PlinthSet, st = useAppStore.getState()) => legHeightRange(resolveLeg(s.legs.legModelId, st));
+/** Bağlı sette (yükseklik alt panelden) okunan yükseklik ayağın aralığının dışında mı — kart uyarısı. */
+export function plinthHeightOutOfRange(s: PlinthSet, H: number, st = useAppStore.getState()): boolean {
+  const r = plinthHeightRange(s, st);
+  return !!r && (H < r.min - 0.05 || H > r.max + 0.05);
+}
+/** Yükseklik: taban zeminde sabit, üst yüz oynar (bağlı sette etkisiz — üst alt panelden gelir). Ayağın ayar aralığına kıstırılır. */
 export function setPlinthHeight(id: string, h: number): void {
   const st = useAppStore.getState();
   const s = st.plinthSets.find(x => x.id === id); if (!s || plinthIsBound(s)) return;
-  const v = Math.max(1, h);
+  const v = Math.max(1, clampLegHeight(resolveLeg(s.legs.legModelId, st), h));
   st.updatePlinthSet(id, { box: { min: [...s.box.min] as Vec3, max: [s.box.max[0], round1(s.box.min[1] + v), s.box.max[2]] } });
   syncAfterPlinthChange(s.shapeId);
 }
@@ -689,8 +700,14 @@ export function applyPlinthArrow(id: string, axis: AxisDir, value: number, mode:
   const a = axisDirToVec(axis);
   if (Math.abs(a.y) > 0.5 && plinthIsBound(s)) return false;   // bağlı sette yükseklik alt panelden gelir
   const cur = plinthBoxOf(s, st.shapes);
-  const next = plinthBoxAfterArrow(cur, axis, value, mode);
+  let next = plinthBoxAfterArrow(cur, axis, value, mode);
   if (next === cur) return false;
+  // Y oku: yükseklik ayağın ayar aralığından çıkamaz (üst yüz kıstırılır; değişmiyorsa ok etkisiz)
+  if (Math.abs(a.y) > 0.5) {
+    const h = clampLegHeight(resolveLeg(s.legs.legModelId, st), next.max[1] - next.min[1]);
+    if (Math.abs(h - (cur.max[1] - cur.min[1])) < 0.05) return false;
+    next = { min: next.min, max: [next.max[0], round1(next.min[1] + h), next.max[2]] };
+  }
   st.updatePlinthSet(id, { box: next });
   syncAfterPlinthChange(s.shapeId);
   return true;

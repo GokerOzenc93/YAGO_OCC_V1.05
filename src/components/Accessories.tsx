@@ -18,12 +18,12 @@ import {
 } from '../store';
 import { Icon, UI_FONT, useEscapeOwner, EditorBar, NavLevel } from './Ui';
 import { useChrome } from '../store';
-import { type Vec3, round1, standardLegRules } from './Geometry';
+import { type LegFifth, type Vec3, round1, standardLegRules } from './Geometry';
 import {
   ACCESSORY_ACCEPT, LAYER_DEFAULT_COLOR, LEG_BRANDS, LEG_HOLE_MAX, LEG_KINDS, LEG_KIND_LABEL, LEG_KIND_SUB, LEG_REP_DEFAULT, LEG_TRUST_TITLE, type LegAssemblyPart, type LegTone, accessoryGeometryNow,
   defaultLeg, defaultLegPreset, deleteAccessoryLayer, deleteLegModel, deleteLegPreset, detectPartEmbed, duplicateLeg, duplicateLegPreset, importAccessoryFile, layerUseCount, legAssembly, legContactHeight, legDiameter,
   legKindOf, legModelDims, legModelHasStem, legPartDims, legPartEmbed, legPartOffset, legPartStretches, legRepParts, legSummary, legTrust, legUseCount, legWithKind, newAccessoryLayer, newLeg, newLegPreset, onAccessoryGeometry,
-  presetLayout, pruneUnusedAccessoryModels, saveAccessoryLayer, saveLeg, saveLegPreset, setDefaultLeg, setDefaultLegPreset, updateAccessoryModel,
+  legCountText, presetLayout, pruneUnusedAccessoryModels, saveAccessoryLayer, saveLeg, saveLegPreset, setDefaultLeg, setDefaultLegPreset, updateAccessoryModel,
 } from './AccessoryService';
 import {
   CARD_BODY, CARD_BODY_STYLE, CardAction, FIELD_INPUT, LegLayoutDiagram, QB_CELL_ROW, QbNum, QbSection, QbSelect,
@@ -5564,16 +5564,24 @@ function LegTrustMark({ leg, size = 20 }: { leg: Pick<LegModel, 'id' | 'updatedA
   return <span data-leg-trust={t} title={LEG_TRUST_TITLE[t]} className={`shrink-0 rounded-full ring-1 flex items-center justify-center ${cls}`} style={{ width: size, height: size }}>
     {t === 2 ? <Check size={size * 0.62} strokeWidth={3} /> : <AlertTriangle size={size * 0.6} strokeWidth={2.4} />}</span>;
 }
-/** Hazır delik desenleri (son deliğin Ø / derinliğiyle): kare 4 · eksende sıra 2 · tam eksen. */
-function legPattern(kind: 'square' | 'line' | 'centre', seed: LegHole | undefined): LegHole[] {
-  const d = seed?.d ?? (kind === 'square' ? 3 : 10), depth = seed?.depth ?? (kind === 'square' ? 10 : 12), mk = (x: number, z: number, i: number): LegHole => ({ id: newLegHoleId(i), x, z, d, depth });
-  return kind === 'square' ? [mk(-16, 16, 0), mk(16, 16, 1), mk(-16, -16, 2), mk(16, -16, 3)] : kind === 'line' ? [mk(0, 16, 0), mk(0, -16, 1)] : [mk(0, 0, 0)];
+/** Hazır delik desenleri (son deliğin Ø / derinliğiyle): kare 4 · üçgen 3 (bir önde ortada, ikisi arkada köşelerde — üç pimli tablalar) ·
+ *  eksende sıra 2 · tam eksen. Desen yalnız başlangıç: gerçek mesafeler satırlara yazılır. */
+type LegPatternKind = 'square' | 'triangle' | 'line' | 'centre';
+function legPattern(kind: LegPatternKind, seed: LegHole | undefined): LegHole[] {
+  const small = kind === 'square' || kind === 'triangle';
+  const d = seed?.d ?? (small ? 3 : 10), depth = seed?.depth ?? (small ? 10 : 12), mk = (x: number, z: number, i: number): LegHole => ({ id: newLegHoleId(i), x, z, d, depth });
+  return kind === 'square' ? [mk(-16, 16, 0), mk(16, 16, 1), mk(-16, -16, 2), mk(16, -16, 3)]
+    : kind === 'triangle' ? [mk(0, 16, 0), mk(-16, -16, 1), mk(16, -16, 2)]
+    : kind === 'line' ? [mk(0, 16, 0), mk(0, -16, 1)] : [mk(0, 0, 0)];
 }
 const PAT = { fill: '#fbf7ef', stroke: '#9a8f80', strokeWidth: 1.1 } as const;
-const picPattern = (kind: 'square' | 'line' | 'centre') => (
+const PAT_DOTS: Record<LegPatternKind, number[][]> = {
+  square: [[13, 8], [27, 8], [13, 22], [27, 22]], triangle: [[20, 22], [13, 8], [27, 8]], line: [[20, 8], [20, 22]], centre: [[20, 15]],
+};
+const picPattern = (kind: LegPatternKind) => (
   <svg viewBox="0 0 40 30" width={40} height={30} aria-hidden>
     <rect x={8} y={3} width={24} height={24} rx={3} {...PAT} />
-    {(kind === 'square' ? [[13, 8], [27, 8], [13, 22], [27, 22]] : kind === 'line' ? [[20, 8], [20, 22]] : [[20, 15]]).map(([x, y], i) => <circle key={i} cx={x} cy={y} r={kind === 'square' ? 2 : 3} fill="#ea580c" />)}
+    {PAT_DOTS[kind].map(([x, y], i) => <circle key={i} cx={x} cy={y} r={kind === 'square' || kind === 'triangle' ? 2 : 3} fill="#ea580c" />)}
   </svg>
 );
 /** Aynalama resmi: dolaba üstten bakış, dört köşede tablalar — açıkken delikler köşeye göre döner, kapalıyken hepsi aynı yöne bakar. */
@@ -5632,6 +5640,9 @@ function LegStepBody({ step, draft, setDraft, hint, onHint, slots }: { step: Leg
   const [more, setMore] = useState(false), [sizes, setSizes] = useState(false);
   const set = (p: Partial<LegModel>) => setDraft({ ...draft, ...p }), rep = legKindOf(draft) === 'rep', r = draft.rep ?? LEG_REP_DEFAULT;
   const setRep = (p: Partial<LegRep>) => set({ rep: { ...r, ...p } }), cell = { hint, onHint };
+  // Ayar aralığı: Min ≤ Max; anma boyu (Comes at) her zaman aralığın içinde.
+  const hMin = draft.hMin ?? 100, hMax = Math.max(hMin, draft.hMax ?? 150), hNow = Math.min(hMax, Math.max(hMin, draft.h ?? 100));
+  const setRange = (lo: number, hi: number) => { const a = round1(lo), b = round1(Math.max(lo, hi)); set({ hMin: a, hMax: b, h: round1(Math.min(b, Math.max(a, draft.h ?? 100))) }); };
   const text = (label: string, v: string | undefined, on: (x: string | undefined) => void) => (
     <label className="yago-cell h-[28px] pl-2 pr-1 flex items-center gap-1.5"><span className="yago-label shrink-0">{label}</span>
       <input value={v ?? ''} onChange={e => on(e.target.value || undefined)} onClick={stop} placeholder="—" spellCheck={false} className="yago-field yago-field-text" style={{ flex: 1, minWidth: 0, width: 'auto' }} /></label>
@@ -5657,10 +5668,11 @@ function LegStepBody({ step, draft, setDraft, hint, onHint, slots }: { step: Leg
   if (step === 'leg') return (
     <div className="flex flex-col gap-1.5">
       <div className="grid grid-cols-3 gap-1" data-leg-heights>
-        <LetterCell letter="H" label="Height" k="h" value={draft.h ?? 100} min={10} {...cell} onCommit={v => set({ h: round1(v) })} title="Leg height the leg comes with — floor to the underside of the panel. Under a bottom panel the leg follows the panel." />
-        <LetterCell letter="↓" label="Min" k="hMin" value={draft.hMin ?? 100} min={10} {...cell} onCommit={v => set({ hMin: round1(v), hMax: Math.max(round1(v), draft.hMax ?? 150) })} title="Lowest height the leg can be set to" />
-        <LetterCell letter="↑" label="Max" k="hMax" value={draft.hMax ?? 150} min={10} {...cell} onCommit={v => set({ hMax: Math.max(round1(v), draft.hMin ?? 100) })} title="Highest height the leg can be set to" />
+        <LetterCell letter="↓" label="Min" k="hMin" value={hMin} min={10} {...cell} onCommit={v => setRange(v, Math.max(v, hMax))} title="Lowest height the leg can be set to — a cabinet drawn with this leg cannot go lower" />
+        <LetterCell letter="↑" label="Max" k="hMax" value={hMax} min={10} {...cell} onCommit={v => setRange(Math.min(v, hMin), v)} title="Highest height the leg can be set to — a cabinet drawn with this leg cannot go higher" />
+        <LetterCell letter="H" label="Comes at" k="h" value={hNow} min={hMin} {...cell} onCommit={v => set({ h: round1(Math.min(hMax, Math.max(hMin, v))) })} title={`Height the leg comes with, inside ${round1(hMin)}–${round1(hMax)} mm — floor to the underside of the panel`} />
       </div>
+      <div className="px-0.5 text-[10.5px] leading-snug text-stone-500" data-leg-range-hint>Range {round1(hMin)}–{round1(hMax)} mm — when this leg is chosen, the leg height of a cabinet stays inside it.</div>
       {rep ? <>
         <div className="flex gap-1" data-leg-plate>
           <LegPick data="square" on={r.plate === 'square'} label="Square top" title="Square or rectangular top plate against the panel" art={picPlate('square')} onPick={() => setRep({ plate: 'square' })} />
@@ -5686,9 +5698,10 @@ function LegStepBody({ step, draft, setDraft, hint, onHint, slots }: { step: Leg
   return (
     <div className="flex flex-col gap-1.5" data-leg-holes-step>
       <div className="flex gap-1" data-leg-patterns>
-        <LegPick data="square" on={false} label="4 on a square" title="Replace the holes with four on a square around the leg axis — then type the real distances" art={picPattern('square')} onPick={() => set({ panelHoles: legPattern('square', last) })} />
-        <LegPick data="line" on={false} label="2 in a row" title="Replace the holes with two in a row through the leg axis" art={picPattern('line')} onPick={() => set({ panelHoles: legPattern('line', last) })} />
-        <LegPick data="centre" on={false} label="1 on the axis" title="Replace the holes with one on the leg axis (centre dowel or fixing screw)" art={picPattern('centre')} onPick={() => set({ panelHoles: legPattern('centre', last) })} />
+        <LegPick data="square" on={holes.length === 4} label="4 · square" title="Replace the holes with four on a square around the leg axis — then type the real distances" art={picPattern('square')} onPick={() => set({ panelHoles: legPattern('square', last) })} />
+        <LegPick data="triangle" on={holes.length === 3} label="3 · triangle" title="Replace the holes with three — one at the front on the axis, two at the rear corners (three-pin top plates) — then type the real distances" art={picPattern('triangle')} onPick={() => set({ panelHoles: legPattern('triangle', last) })} />
+        <LegPick data="line" on={holes.length === 2} label="2 · row" title="Replace the holes with two in a row through the leg axis" art={picPattern('line')} onPick={() => set({ panelHoles: legPattern('line', last) })} />
+        <LegPick data="centre" on={holes.length === 1} label="1 · axis" title="Replace the holes with one on the leg axis (centre dowel or fixing screw)" art={picPattern('centre')} onPick={() => set({ panelHoles: legPattern('centre', last) })} />
       </div>
       <LegHoleRows holes={holes} onChange={l => set({ panelHoles: l.slice(0, LEG_HOLE_MAX) })} hint={hint} onHint={onHint} />
       <div className="flex gap-1 pt-0.5" data-leg-mirror={draft.mirror !== false ? 'on' : 'off'}>
@@ -5967,28 +5980,31 @@ function LegsPanel({ draft, setDraft, keepModels }: { draft: LegModel | null; se
 /* ───────── AYAK DİZİLİMİ (Accessories › Leg layout) ─────────
    Ayaktan BAĞIMSIZ kayıt: kaç ayak + ayak ekseninin yandan / önden / arkadan mesafesi. Plan örnek iz (600 × 560) üstünde; yerleşince gövdenin
    gerçek izine göre çözülür (L / pahlı gövdede her köşeye). Ayak sayısı RESİMLİ kartla seçilir ("4 legs" — "Corners" köşe dolabı sanılıyordu). */
-const picLegCount = (n: 4 | 5 | 6) => (
+/** Üstten bakış, ön altta (turuncu çizgi): 4 köşe + 5. ayak ortada ya da önde ortada · 6 = ön ve arka orta. */
+const picLegCount = (n: 4 | 5 | 6, fifth: LegFifth = 'centre') => (
   <svg viewBox="0 0 56 40" width={56} height={40} aria-hidden>
     <rect x={4} y={4} width={48} height={32} {...PAT} /><path d="M4 36h48" stroke="#ea580c" strokeWidth={1.6} />
-    {[[11, 11], [45, 11], [11, 29], [45, 29], ...(n === 5 ? [[28, 20]] : n === 6 ? [[28, 11], [28, 29]] : [])].map(([x, y], i) => <circle key={i} cx={x} cy={y} r={3.4} fill={i > 3 ? '#ea580c' : '#d9d2c6'} stroke={i > 3 ? '#c2410c' : '#78716c'} strokeWidth={0.9} />)}
+    {[[11, 11], [45, 11], [11, 29], [45, 29], ...(n === 5 ? [fifth === 'front' ? [28, 29] : [28, 20]] : n === 6 ? [[28, 11], [28, 29]] : [])].map(([x, y], i) => <circle key={i} cx={x} cy={y} r={3.4} fill={i > 3 ? '#ea580c' : '#d9d2c6'} stroke={i > 3 ? '#c2410c' : '#78716c'} strokeWidth={0.9} />)}
   </svg>
 );
 function LegLayoutEditor({ draft, setDraft, onSave, onCancel }: { draft: LegPreset; setDraft: (p: LegPreset) => void; onSave: () => void; onCancel: () => void }) {
   const { legModels, accessoryModels } = useStoreFields('legModels', 'accessoryModels');
   const [hint, setHint] = useState<string | null>(null);
   const L = presetLayout(draft), diameter = legDiameter(defaultLeg({ legModels }), { accessoryModels });
-  const setLayout = (p: Partial<{ count: number; side: number; front: number; rear: number }>) => {
+  const setLayout = (p: Partial<{ count: number; side: number; front: number; rear: number; fifth: LegFifth }>) => {
     const n = { ...L, ...p, count: ((p.count ?? L.count) as 4 | 5 | 6) };
-    setDraft({ ...draft, ...n, rules: standardLegRules(n.count, n.side, n.front, n.rear) });
+    setDraft({ ...draft, ...n, rules: standardLegRules(n.count, n.side, n.front, n.rear, n.fifth) });
   };
-  const points = useMemo(() => rectLegPoints({ ...L, diameter }, SAMPLE_W, SAMPLE_D), [L.count, L.side, L.front, L.rear, diameter]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const points = useMemo(() => rectLegPoints({ ...L, diameter }, SAMPLE_W, SAMPLE_D), [L.count, L.fifth, L.side, L.front, L.rear, diameter]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const five = L.count === 5;
   const { num } = hintCells(hint, setHint);
   return (
     <div className="flex flex-col gap-1.5" onClick={stop} onMouseLeave={() => setHint(null)} data-leg-layout-editor>
       <EditorBar kind="Leg layout" name={draft.name} placeholder="Leg layout" onName={v => setDraft({ ...draft, name: v })} draft={draft} nameData="leg-layout-name" onSave={onSave} onDiscard={onCancel} saveTitle="Save the leg layout to the library and close" />
       <div className="flex gap-1" data-leg-counts>
         <LegPick data="4" on={L.count === 4} label="4 legs" title="One leg at every corner of the body" art={picLegCount(4)} onPick={() => setLayout({ count: 4 })} />
-        <LegPick data="5" on={L.count === 5} label="5 legs" title="Every corner + one in the centre" art={picLegCount(5)} onPick={() => setLayout({ count: 5 })} />
+        <LegPick data="5" on={five && L.fifth !== 'front'} label="5 · centre" title="Every corner + one in the centre of the body" art={picLegCount(5)} onPick={() => setLayout({ count: 5, fifth: 'centre' })} />
+        <LegPick data="5f" on={five && L.fifth === 'front'} label="5 · front" title="Every corner + one in the middle of the front, at the front distance (under a heavy front or a long kick)" art={picLegCount(5, 'front')} onPick={() => setLayout({ count: 5, fifth: 'front' })} />
         <LegPick data="6" on={L.count === 6} label="6 legs" title="Every corner + one in the middle of the front and of the rear (wide cabinets)" art={picLegCount(6)} onPick={() => setLayout({ count: 6 })} />
       </div>
       <LegLayoutDiagram points={points} footprint={[{ x: 0, y: 0 }, { x: SAMPLE_W, y: 0 }, { x: SAMPLE_W, y: SAMPLE_D }, { x: 0, y: SAMPLE_D }]} facing="z+" diameter={diameter} active={hint} className="w-full" />
@@ -6022,10 +6038,10 @@ function LegLayoutsPanel() {
                 const L = presetLayout(p), isDef = def === p.id, edit = () => setDraft({ ...p });
                 return (
                   <div key={p.id} className="yago-cell w-full min-w-0 h-[50px] pl-1.5 pr-1 flex items-center gap-2" data-leg-layout-row={p.id}>
-                    <div className="shrink-0 rounded-[6px] bg-[#fbfaf7] ring-1 ring-[#efebe4] flex items-center justify-center" style={{ width: 58, height: 42 }}>{picLegCount(L.count)}</div>
+                    <div className="shrink-0 rounded-[6px] bg-[#fbfaf7] ring-1 ring-[#efebe4] flex items-center justify-center" style={{ width: 58, height: 42 }}>{picLegCount(L.count, L.fifth)}</div>
                     <button type="button" onClick={edit} title="Edit this leg layout" className="min-w-0 flex-1 flex flex-col items-start text-left">
                       <span className="max-w-full truncate text-[12px] font-semibold text-stone-800">{p.name}{isDef && <span className="ml-1.5 text-[10px] font-semibold text-[#c2410c]">default</span>}</span>
-                      <span className={`max-w-full truncate ${MUTED}`}>{L.count} legs · side {fmt1(L.side)} · front {fmt1(L.front)} · rear {fmt1(L.rear)}</span>
+                      <span className={`max-w-full truncate ${MUTED}`}>{legCountText(L)} · side {fmt1(L.side)} · front {fmt1(L.front)} · rear {fmt1(L.rear)}</span>
                     </button>
                     <button type="button" data-leg-layout-star={isDef ? 'on' : 'off'} onClick={e => { stop(e); if (!isDef) void setDefaultLegPreset(p.id).then(() => syncPlinthSetsUsingPreset(null)); }}
                       title={isDef ? 'Comes by itself with legs' : 'Make it the leg layout that comes by itself'} className={ICON_BTN}><Star size={13} strokeWidth={1.9} fill={isDef ? '#ea580c' : 'none'} className={isDef ? 'text-[#ea580c]' : ''} /></button>

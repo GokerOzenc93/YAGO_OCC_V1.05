@@ -3323,23 +3323,29 @@ export type Facing = AxisDir;
 const r1 = (v: number) => Math.round(v * 10) / 10;
 export const sameRule = (a: LegRule, b: LegRule) => a.ax === b.ax && a.az === b.az && Math.abs(a.dx - b.dx) < 0.05 && Math.abs(a.dz - b.dz) < 0.05;
 
-/** STANDART DÜZEN (eski count / side / front / rear): 4 köşe · 5 = + orta · 6 = + ön/arka orta. Kurallar sonra ayak ayak düzenlenebilir. */
-export function standardLegRules(count: 4 | 5 | 6, side: number, front: number, rear: number): LegRule[] {
+/** 5 AYAKTA 5. AYAĞIN YERİ: 'centre' = gövdenin ortası (varsayılan, eski kayıtlar) · 'front' = ön kenarın ortası (önden mesafeyle). */
+export type LegFifth = 'centre' | 'front';
+/** STANDART DÜZEN (eski count / side / front / rear): 4 köşe · 5 = + orta (ya da ön orta) · 6 = + ön/arka orta. Kurallar sonra ayak ayak düzenlenebilir. */
+export function standardLegRules(count: 4 | 5 | 6, side: number, front: number, rear: number, fifth: LegFifth = 'centre'): LegRule[] {
   const rules: LegRule[] = [
     { ax: 'left', dx: side, az: 'front', dz: front }, { ax: 'right', dx: side, az: 'front', dz: front },
     { ax: 'left', dx: side, az: 'rear', dz: rear }, { ax: 'right', dx: side, az: 'rear', dz: rear },
   ];
-  if (count === 5) rules.push({ ax: 'center', dx: 0, az: 'center', dz: 0 });
+  if (count === 5) rules.push(fifth === 'front' ? { ax: 'center', dx: 0, az: 'front', dz: front } : { ax: 'center', dx: 0, az: 'center', dz: 0 });
   if (count === 6) rules.push({ ax: 'center', dx: 0, az: 'front', dz: front }, { ax: 'center', dx: 0, az: 'rear', dz: rear });
   return rules;
 }
 /** Kurallar standart düzene denk mi (4/5/6 + ortak side/front/rear)? Denkse parametreleri döner (basit kart için). */
-export function standardOf(rules: LegRule[]): { count: 4 | 5 | 6; side: number; front: number; rear: number } | null {
+export function standardOf(rules: LegRule[]): { count: 4 | 5 | 6; side: number; front: number; rear: number; fifth?: LegFifth } | null {
   if (rules.length < 4 || rules.length > 6) return null;
   const f = rules.find(r => r.ax === 'left' && r.az === 'front'), b = rules.find(r => r.ax === 'left' && r.az === 'rear');
   if (!f || !b) return null;
-  const guess = standardLegRules(rules.length as 4 | 5 | 6, f.dx, f.dz, b.dz);
-  return guess.every((g, i) => rules[i] && sameRule(g, rules[i])) ? { count: rules.length as 4 | 5 | 6, side: f.dx, front: f.dz, rear: b.dz } : null;
+  const n = rules.length as 4 | 5 | 6;
+  for (const fifth of (n === 5 ? ['centre', 'front'] : ['centre']) as LegFifth[]) {
+    const guess = standardLegRules(n, f.dx, f.dz, b.dz, fifth);
+    if (guess.every((g, i) => rules[i] && sameRule(g, rules[i]))) return { count: n, side: f.dx, front: f.dz, rear: b.dz, ...(n === 5 ? { fifth } : {}) };
+  }
+  return null;
 }
 
 /* ───────── Ön çerçeve: gövde-yerel (x, z) ↔ önden bakış (u sağa, v öne) ───────── */
@@ -3503,8 +3509,8 @@ const segDist = (q: Pt, a: Pt, b: Pt): number => {
 
 /* ───────── OTOMATİK KÖŞE DÜZENİ ─────────
    Her köşeyi kuran iki kenar kendi rolünün mesafesi kadar içeri ötelenir; kesişim ayak merkezidir (açıdan bağımsız: pah, L, U).
-   5 = + merkez, 6 = + ön / arka kenar ortası. Dikdörtgende eski legSpots düzeniyle birebir. */
-export interface AutoLegCfg { count: 4 | 5 | 6; side: number; front: number; rear: number; inner?: boolean }
+   5 = + merkez (fifth 'front' → ön kenar ortası), 6 = + ön / arka kenar ortası. Dikdörtgende eski legSpots düzeniyle birebir. */
+export interface AutoLegCfg { count: 4 | 5 | 6; side: number; front: number; rear: number; inner?: boolean; fifth?: LegFifth }
 export const offsetForRole = (r: FaceRole, cfg: Pick<AutoLegCfg, 'side' | 'front' | 'rear'>): number =>
   r === 'front' ? cfg.front : r === 'rear' ? cfg.rear : cfg.side;
 export function autoLegPoints(poly: Pt[], edges: EdgeRole[], cfg: AutoLegCfg, facing: Facing, R: number): Pt[] {
@@ -3535,13 +3541,14 @@ export function autoLegPoints(poly: Pt[], edges: EdgeRole[], cfg: AutoLegCfg, fa
     if (Math.abs(det) < 1e-9) continue;
     add(settle({ x: (c0 * e1.n.y - c1 * e0.n.y) / det, y: (e0.n.x * c1 - e1.n.x * c0) / det }));
   }
-  if (cfg.count === 5) {
+  if (cfg.count === 5 && cfg.fifth !== 'front') {
     const q = fromFacing(resolveLegRule({ ax: 'center', dx: 0, az: 'center', dz: 0 }, poly.map(p => toFacing(p, facing)), R), facing);
     add(settle(q));
   }
-  if (cfg.count === 6) {
+  // 6 = ön ve arka kenarların ortası · 5 + ön orta = yalnız ön kenar(lar)ın ortası (iki ön köşe ayağının arası)
+  if (cfg.count === 6 || (cfg.count === 5 && cfg.fifth === 'front')) {
     for (const e of edges) {
-      if (e.role !== 'front' && e.role !== 'rear') continue;
+      if (e.role !== 'front' && (e.role !== 'rear' || cfg.count === 5)) continue;
       const c = lineC(e);
       const on = pts.filter(p => Math.abs(e.n.x * p.x + e.n.y * p.y - c) < 0.5).sort((p, q) => (p.x * e.d.x + p.y * e.d.y) - (q.x * e.d.x + q.y * e.d.y));
       for (let k = 0; k + 1 < on.length; k++) {

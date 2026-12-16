@@ -18,6 +18,7 @@ import {
   deleteBackGroupWithMembers,
 } from './BackService';
 import { doorJointForBond, moveDoorJointTo, isDoorPanel } from './DoorService';
+import { clampLegHeight, resolveLeg } from './AccessoryService';
 import { groupClearanceOf, groupPinDrop, isAdjustableShelfType, liveType, panelNameOf, panelTypeLabel, pinRowLevels, pinRowOf, refreshConnectorBodies, surfaceRuleOf, typeClearanceOf } from './ConnectorService';
 import {
   type BodyFace, type PlinthLegs, axisDirOfNormal, bodyFaceAt, bodyFaces, bodyFacesByRole, bodyFacesByRoleAll, bodyFrontAxis, plinthLegBoxes, plinthLegsOf,
@@ -2932,14 +2933,19 @@ export function panelOrderFor(joins: Record<CornerKey, JoinPass>): { order: Quic
   return { order, cyclic };
 }
 
-/** Tabanın alt panelin altında bıraktığı yükseklik (ayak / baza); düzde 0. */
-export const baseLiftOf = (cfg: QuickBodyConfig): number => (cfg.base === 'plinth' ? cfg.plinth.height : cfg.base === 'legs' ? cfg.legs.height : 0);
+/** Tabanın alt panelin altında bıraktığı yükseklik (ayak / baza); düzde 0. AYAK VARSA (ayaklı taban ya da bazanın altında ayak) yükseklik
+ *  ayağın AYAR ARALIĞINA kıstırılır — kütüphanede aralık sonradan değişse de Rebuild aralığın dışına çıkmaz (Goker, 16 Ara 2026). */
+export function baseLiftOf(cfg: QuickBodyConfig): number {
+  const h = cfg.base === 'plinth' ? cfg.plinth.height : cfg.base === 'legs' ? cfg.legs.height : 0;
+  const legs = cfg.base === 'legs' || (cfg.base === 'plinth' && cfg.legs.count > 0);
+  return legs ? clampLegHeight(resolveLeg(cfg.legs.legModelId), h) : h;
+}
 /** Hızlı gövde ayakları (plinthLegsOf ile aynı kural): kayıtlı set (yoksa ilk set); `ownLayout`'ta cfg değerleri. null = ayak yok. */
 export function quickLegsOf(cfg: QuickBodyConfig, st = useAppStore.getState()): PlinthLegs | null {
   const on = cfg.base === 'legs' || (cfg.base === 'plinth' && cfg.legs.count > 0);
   if (!on) return null;
   const own: PlinthLegs = {
-    count: (cfg.legs.count || 4) as 4 | 5 | 6, diameter: cfg.legs.diameter, side: cfg.legs.side, front: cfg.legs.front, rear: cfg.legs.rear,
+    count: (cfg.legs.count || 4) as 4 | 5 | 6, diameter: cfg.legs.diameter, side: cfg.legs.side, front: cfg.legs.front, rear: cfg.legs.rear, fifth: cfg.legs.fifth,
     legModelId: cfg.legs.legModelId ?? null, presetId: cfg.legs.presetId ?? null, ownLayout: cfg.legs.ownLayout ?? !!cfg.legs.custom,
   };
   return plinthLegsOf(own, st);
@@ -2948,10 +2954,10 @@ export function quickLegsOf(cfg: QuickBodyConfig, st = useAppStore.getState()): 
 /* ───────── Ayak yerleşimi (gövde-yerel; ön = +Z) ───────── */
 export interface LegSpot { x: number; z: number }
 /** 4 = köşeler; 5 = + merkez; 6 = + ön/arka ortası. `side/front/rear` = ayak MERKEZİNİN kenara mesafesi. */
-export function legSpots(legs: Pick<BodyLegs, 'count' | 'side' | 'front' | 'rear'>, W: number, D: number): LegSpot[] {
+export function legSpots(legs: Pick<BodyLegs, 'count' | 'side' | 'front' | 'rear' | 'fifth'>, W: number, D: number): LegSpot[] {
   const xl = legs.side, xr = W - legs.side, zf = D - legs.front, zb = legs.rear;
   const pts: LegSpot[] = [{ x: xl, z: zf }, { x: xr, z: zf }, { x: xl, z: zb }, { x: xr, z: zb }];
-  if (legs.count === 5) pts.push({ x: W / 2, z: (zf + zb) / 2 });
+  if (legs.count === 5) pts.push({ x: W / 2, z: legs.fifth === 'front' ? zf : (zf + zb) / 2 });
   if (legs.count === 6) pts.push({ x: W / 2, z: zf }, { x: W / 2, z: zb });
   return pts;
 }

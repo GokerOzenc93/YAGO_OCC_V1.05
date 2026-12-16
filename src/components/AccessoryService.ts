@@ -10,7 +10,7 @@ import {
   type AccessoryLayer, type AccessoryModel, type AccessoryUnit, type CavityBox, type Connector, type HoleSpec, type LegHole, type LegKind, type LegModel, type LegModelPart, type LegRep,
   type ConnectorLayoutSet, type DrawerBox, type DrawerRail, type Hanger, type Hinge, type HingeSet, type Lift, type LegPartRole, type LegPreset, type PanelHole, type PanelTypeConfig, type EdgeBandConfig, normalizeEdgeBandConfig, normalizePanelTypeConfig, useAppStore,
 } from '../store';
-import { type AxisDir, type Vec3, convertReplicadToThreeGeometry, genId, initReplicad, round1, type LegRule, standardLegRules, standardOf } from './Geometry';
+import { type AxisDir, type Vec3, convertReplicadToThreeGeometry, genId, initReplicad, round1, type LegFifth, type LegRule, standardLegRules, standardOf } from './Geometry';
 
 /* ───────────────────────────── Biçimler ───────────────────────────── */
 /** Desteklenen uzantılar (küçük harf, noktasız) → yükleyici anahtarı. */
@@ -538,16 +538,21 @@ export function legModelDims(leg: LegModel | undefined, models = useAppStore.get
 /** Ayak boyla değişir mi (en az bir uzayan parça). */
 export const legModelHasStem = (leg: LegModel | undefined) => !!leg && leg.parts.some(legPartStretches);
 
-/** Setin köşe düzeni; eski ayak ayak kurallar standart düzene denkse oradan okunur. */
-export function presetLayout(p: Pick<LegPreset, 'rules' | 'count' | 'side' | 'front' | 'rear'>): { count: 4 | 5 | 6; side: number; front: number; rear: number } {
+export type LegLayoutValues = { count: 4 | 5 | 6; side: number; front: number; rear: number; fifth?: LegFifth };
+/** Setin köşe düzeni; eski ayak ayak kurallar standart düzene denkse oradan okunur. `fifth` yalnız 5 ayakta anlamlı ('front' = ön orta). */
+export function presetLayout(p: Pick<LegPreset, 'rules' | 'count' | 'side' | 'front' | 'rear' | 'fifth'>): LegLayoutValues {
   const std = p.rules && p.rules.length ? standardOf(p.rules) : null;
-  return std ?? { count: p.count, side: p.side, front: p.front, rear: p.rear };
+  const L = std ?? { count: p.count, side: p.side, front: p.front, rear: p.rear, fifth: p.fifth };
+  return { ...L, fifth: L.count === 5 && L.fifth === 'front' ? 'front' : 'centre' };
 }
 /** Dizilimden PlinthLegs alanları (PlinthService / hızlı gövde): adet + kenar mesafeleri. Ayak (model, Ø, delikler) ayrı seçilir → `resolveLeg`. */
-export function legsFromPreset(preset: LegPreset): { count: 4 | 5 | 6; side: number; front: number; rear: number; presetId: string; rules: LegRule[] } {
+export function legsFromPreset(preset: LegPreset): LegLayoutValues & { presetId: string; rules: LegRule[] } {
   const L = presetLayout(preset);
-  return { ...L, presetId: preset.id, rules: standardLegRules(L.count, L.side, L.front, L.rear) };
+  return { ...L, presetId: preset.id, rules: standardLegRules(L.count, L.side, L.front, L.rear, L.fifth) };
 }
+/** Dizilimin kısa adı: "4 legs" · "5 legs · centre" · "5 legs · front middle" · "6 legs". */
+export const legCountText = (L: Pick<LegLayoutValues, 'count' | 'fifth'>): string =>
+  L.count === 5 ? `5 legs · ${L.fifth === 'front' ? 'front middle' : 'centre'}` : `${L.count} legs`;
 export const legPresetById = (id: string | null | undefined, st = useAppStore.getState()) => (id ? st.legPresets.find(p => p.id === id) : undefined);
 /** Kendiliğinden gelen DİZİLİM: yıldızlı olan, yoksa ilki. */
 export const defaultLegPreset = (st: Pick<ReturnType<typeof useAppStore.getState>, 'legPresets'> = useAppStore.getState()): LegPreset | undefined =>
@@ -607,7 +612,8 @@ export function normalizeLeg(raw: Partial<LegModel> & { id: string }): LegModel 
   const hMin = lnum(raw.hMin, 100, 10, 1000), hMax = Math.max(hMin, lnum(raw.hMax, 150, 10, 1000));
   return {
     id: raw.id, name: String(raw.name ?? '').trim() || LEG_KIND_LABEL[kind], parts, createdAt: raw.createdAt ?? Date.now(), updatedAt: raw.updatedAt,
-    kind, mirror: raw.mirror !== false, isDefault: !!raw.isDefault, h: lnum(raw.h, Math.min(hMax, Math.max(hMin, 100)), 10, 1000), hMin, hMax,
+    // anma boyu her zaman ayar aralığının içinde
+    kind, mirror: raw.mirror !== false, isDefault: !!raw.isDefault, h: Math.min(hMax, Math.max(hMin, lnum(raw.h, Math.min(hMax, Math.max(hMin, 100)), 10, 1000))), hMin, hMax,
     rep: {
       plate: r.plate === 'round' ? 'round' : 'square', plateW: lnum(r.plateW, 45, 10, 400), plateD: lnum(r.plateD, 45, 10, 400), plateT: lnum(r.plateT, 5, 1, 40),
       collarD: lnum(r.collarD, 40, 8, 300), collarH: lnum(r.collarH, 22.5, 0, 200), tubeD: lnum(r.tubeD, 26, 6, 200), footD: lnum(r.footD, 40, 10, 300), footH: lnum(r.footH, 15, 2, 100),
@@ -656,11 +662,28 @@ export function legDiameter(leg: LegModel | undefined, st: Pick<ReturnType<typeo
   const r = leg.rep ?? LEG_REP_DEFAULT;
   return round1(Math.max(r.footD, r.plateW, r.plate === 'round' ? r.plateW : r.plateD));
 }
-/** Ayağın anma yüksekliği: ayaklı gövde / serbest ayak seti bu boyla gelir (uzamayan kendi modelinde modelin doğal boyu). */
+/** AYAR ARALIĞI (Goker, 16 Ara 2026): ayak seçiliyse dolap çizerken ayak yüksekliği [hMin, hMax] dışına çıkamaz — hızlı gövde, serbest ayak
+ *  seti, Volume okları ve yerleştirme şeridi bununla kıstırır. Ayak yoksa sınır yok (null). */
+export function legHeightRange(leg: LegModel | undefined): { min: number; max: number } | null {
+  if (!leg) return null;
+  const min = leg.hMin ?? 100;
+  return { min, max: Math.max(min, leg.hMax ?? 150) };
+}
+/** Yüksekliği ayağın aralığına kıstırır (ayak yoksa olduğu gibi). */
+export function clampLegHeight(leg: LegModel | undefined, h: number): number {
+  const r = legHeightRange(leg);
+  return r ? round1(Math.min(r.max, Math.max(r.min, h))) : h;
+}
+/** Aralık metni (hücre başlığı / uyarı): "100–150 mm". */
+export const legRangeText = (leg: LegModel | undefined): string => {
+  const r = legHeightRange(leg);
+  return r ? `${round1(r.min)}–${round1(r.max)} mm` : '';
+};
+/** Ayağın anma yüksekliği: ayaklı gövde / serbest ayak seti bu boyla gelir (uzamayan kendi modelinde modelin doğal boyu); aralığın içinde. */
 export function legNominalHeight(leg: LegModel | undefined, st: Pick<ReturnType<typeof useAppStore.getState>, 'accessoryModels'> = useAppStore.getState()): number {
   if (!leg) return 100;
-  if (legKindOf(leg) === 'model' && leg.parts.length && !legModelHasStem(leg)) return legModelDims(leg, st.accessoryModels)?.height || leg.h || 100;
-  return leg.h && leg.h > 0 ? leg.h : 100;
+  if (legKindOf(leg) === 'model' && leg.parts.length && !legModelHasStem(leg)) return clampLegHeight(leg, legModelDims(leg, st.accessoryModels)?.height || leg.h || 100);
+  return clampLegHeight(leg, leg.h && leg.h > 0 ? leg.h : 100);
 }
 const fmtMm = (v: number): string => String(round1(v));
 export function legSummary(l: LegModel): string {

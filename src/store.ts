@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import { useShallow } from 'zustand/react/shallow';
 import * as THREE from 'three';
-import { type AxisDir, type Vec3, type LegRule } from './components/Geometry';
+import { type AxisDir, type Vec3, type LegRule, type LegFifth } from './components/Geometry';
 import type { PlinthSet, PlinthPick } from './components/PlinthService';
 import type { PtBind, Shape2 } from './components/Draft';
 
@@ -476,6 +476,7 @@ export type CornerKey = 'tl' | 'tr' | 'bl' | 'br';
 /** GÖVDE AYAKLARI (gövde `parameters.legs`): silindir ayak; yükseklik alt panelin alt yüzünden canlı okunur (`bottomVfId`), bulunamazsa `height`. */
 export interface BodyLegs {
   count: 4 | 5 | 6; diameter: number; side: number; front: number; rear: number; height: number; bottomVfId?: string;
+  /** 5 ayakta 5. ayak: 'centre' (varsayılan) ya da 'front' = ön kenarın ortası */ fifth?: LegFifth;
 }
 export interface QuickBodyConfig {
   base: QuickBodyBase;
@@ -486,6 +487,7 @@ export interface QuickBodyConfig {
   /** Ayaklar: bazalıda isteğe bağlı (count 0 = yok); ayaklı tabanda zorunlu. */
   legs: {
     count: 0 | 4 | 5 | 6; height: number; diameter: number; side: number; front: number; rear: number;
+    /** 5 ayakta 5. ayak: 'centre' (varsayılan) ya da 'front' = ön kenarın ortası */ fifth?: LegFifth;
     /** Ayak seti (Aksesuar sekmesi; seçilmemişse kütüphanedeki ilk set) — model + Ø her zaman setten (PanelGroupService.quickLegsOf). */
     presetId?: string | null; legModelId?: string | null;
     /** Düzen / mesafeler elle girildi: adet / mesafeler buradaki değerler; yoksa setten canlı (eski kayıtta `custom` aynı anlamda). */
@@ -574,6 +576,7 @@ export interface LegModel {
  *  (set = model + düzen iken) — okunmaz; ayak ayrıca seçilir. Yıldızlı dizilim kendiliğinden gelir. */
 export interface LegPreset {
   id: string; name: string; legModelId: string | null; count: 4 | 5 | 6; side: number; front: number; rear: number; height: number; createdAt: number;
+  /** 5 ayakta 5. ayak: 'centre' (varsayılan) ya da 'front' = ön kenarın ortası (önden mesafeyle) */ fifth?: LegFifth;
   rules?: LegRule[];
   isDefault?: boolean;
 }
