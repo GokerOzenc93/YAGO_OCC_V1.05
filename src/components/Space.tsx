@@ -679,8 +679,11 @@ useDraft.subscribe((a, b) => {
 });
 
 // ═════════════════════════════════════════════════ 4. MALZEMELER ═════════════════════════════════════════════════
-/* Malzemeler kodla üretilir (dosya / ağ yok): duvar = ince dokulu sıva, zemin = açık meşe parke; ikisinde de kabartma (bump) haritası var.
-   UV milimetre cinsinden (ExtrudeGeometry / ShapeGeometry dünya UV'si) → doku ölçüsü gerçek: sıva 900 mm, parke 1200 mm'de bir tekrarlar.
+/* Malzemeler kodla üretilir (dosya / ağ yok, yayında sorun çıkarmaz), PBR düzeninde: renk + normal + pürüzlülük haritası.
+   Duvar = ince rulo dokulu boyalı sıva (1024 px / 1200 mm), zemin = uzun tahtalı, damarlı, gözenekli, pahlı açık meşe parke (2048 px / 2400 mm),
+   ince vernik (clearcoat). UV milimetre cinsinden → doku ölçüsü gerçek.
+   "Render" hissi: sahnenin güçlü ortam ışığı (4.0) mekân yüzeylerinde kısılır, yerine yumuşak bir stüdyo ortamı (PMREM) ışık ve yansıma verir;
+   zeminde duvar diplerine doğru yumuşak gölgelenme (AO haritası) ve duvar dibinde koyulaşma var. Dolapların görünümü değişmez.
    Malzeme yöneticisi gelince `spaceMats().wall / floor` değiştirilecek. */
 function rng(seed: number) {
   let s = seed >>> 0;
@@ -702,42 +705,106 @@ function vn(l: Float32Array, n: number, m: number, u: number, v: number) {
   const a = l[ya * n + xa], b = l[ya * n + xb], c = l[yb * n + xa], d = l[yb * n + xb];
   return a + (b - a) * fx + (c - a) * fy + (a - b - c + d) * fx * fy;
 }
-function pixels(S: number, fill: (x: number, y: number, rgb: Uint8ClampedArray, i: number, bump: Uint8ClampedArray) => void) {
+const smooth = (a: number, b: number, x: number) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+type Pbr = { map: HTMLCanvasElement; normal: HTMLCanvasElement; rough: HTMLCanvasElement };
+type Fill = (x: number, y: number, out: { r: number; g: number; b: number; h: number; ro: number }) => void;
+/** S × S doku: fill her piksel için renk (0..255), yükseklik (0..1), pürüzlülük (0..1) yazar; normal haritası yükseklikten türetilir.
+ *  `slice` verilirse iş ~10 ms'lik dilimlere bölünür (arayüz donmaz): yüksek çözünürlüklü dokular böyle arka planda üretilir. */
+function* pbrSteps(S: number, strength: number, fill: Fill): Generator<void, Pbr, void> {
   const mk = () => { const c = document.createElement('canvas'); c.width = c.height = S; return c; };
-  const cm = mk(), cb = mk(), xm = cm.getContext('2d')!, xb = cb.getContext('2d')!;
-  const im = xm.createImageData(S, S), ib = xb.createImageData(S, S);
-  for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) { const i = (y * S + x) * 4; fill(x, y, im.data, i, ib.data); im.data[i + 3] = 255; ib.data[i + 3] = 255; }
-  xm.putImageData(im, 0, 0); xb.putImageData(ib, 0, 0);
-  return { map: cm, bump: cb };
+  const cm = mk(), cn = mk(), cr = mk();
+  const im = new ImageData(S, S), inn = new ImageData(S, S), ir = new ImageData(S, S), H = new Float32Array(S * S);
+  const o = { r: 0, g: 0, b: 0, h: 0, ro: 0 };
+  for (let y = 0; y < S; y++) {
+    for (let x = 0; x < S; x++) {
+      fill(x, y, o);
+      const i = y * S + x, j = i * 4;
+      im.data[j] = o.r; im.data[j + 1] = o.g; im.data[j + 2] = o.b; im.data[j + 3] = 255;
+      ir.data[j] = ir.data[j + 1] = ir.data[j + 2] = o.ro * 255; ir.data[j + 3] = 255;
+      H[i] = o.h;
+    }
+    yield;
+  }
+  // Normal (OpenGL düzeni, yeşil = doku yukarısı = tuvalin yukarısı); doku kendini tekrarlar → kenarlar sarılır.
+  for (let y = 0; y < S; y++) { yield; for (let x = 0; x < S; x++) {
+    const l = H[y * S + ((x - 1 + S) % S)], r = H[y * S + ((x + 1) % S)], u = H[((y - 1 + S) % S) * S + x], d = H[((y + 1) % S) * S + x];
+    let nx = -(r - l) * strength, ny = -(u - d) * strength, nz = 1;
+    const k = 1 / Math.hypot(nx, ny, nz); nx *= k; ny *= k; nz *= k;
+    const j = (y * S + x) * 4;
+    inn.data[j] = (nx * 0.5 + 0.5) * 255; inn.data[j + 1] = (ny * 0.5 + 0.5) * 255; inn.data[j + 2] = (nz * 0.5 + 0.5) * 255; inn.data[j + 3] = 255;
+  } }
+  cm.getContext('2d')!.putImageData(im, 0, 0); cn.getContext('2d')!.putImageData(inn, 0, 0); cr.getContext('2d')!.putImageData(ir, 0, 0);
+  return { map: cm, normal: cn, rough: cr };
 }
-function plasterCanvas() {
-  const S = 512, r = rng(7), F = [4, 8, 16, 32, 64, 128], A = [0.3, 0.24, 0.18, 0.13, 0.09, 0.06];
-  const L = F.map(f => lattice(f, f, r)), base = [226, 220, 210];
-  return pixels(S, (x, y, c, i, b) => {
-    let n = 0;
-    for (let k = 0; k < F.length; k++) n += A[k] * vn(L[k], F[k], F[k], (x / S) * F[k], (y / S) * F[k]);
-    const g = r(), sh = 0.955 + (n - 0.5) * 0.12 + (g - 0.5) * 0.03;
-    c[i] = base[0] * sh; c[i + 1] = base[1] * sh; c[i + 2] = base[2] * sh;
-    const bv = 128 + (n - 0.5) * 320 + (g - 0.5) * 46;
-    b[i] = b[i + 1] = b[i + 2] = bv;
+/** Hemen (eşzamanlı) üretim. */
+function pbrNow(S: number, f: { strength: number; fill: Fill }): Pbr {
+  const g = pbrSteps(S, f.strength, f.fill);
+  for (;;) { const r = g.next(); if (r.done) return r.value; }
+}
+/** Arka planda üretim: ~10 ms'lik dilimler, aralarda arayüz çizilir. */
+function pbrLater(S: number, f: { strength: number; fill: Fill }): Promise<Pbr> {
+  const g = pbrSteps(S, f.strength, f.fill);
+  return new Promise(done => {
+    const run = () => {
+      const t0 = performance.now();
+      for (;;) { const r = g.next(); if (r.done) { done(r.value); return; } if (performance.now() - t0 > 10) break; }
+      setTimeout(run, 0);
+    };
+    run();
   });
 }
-function oakCanvas() {
-  const S = 1024, ROWS = 8, RH = S / ROWS, r = rng(11);
-  const rows = Array.from({ length: ROWS }, () => { const k = r() < 0.55 ? 2 : 3; return { off: Math.floor(r() * S), L: S / k, tone: Array.from({ length: k }, () => r()) }; });
-  const G = lattice(5, 96, r), Fi = lattice(22, 400, r), Wp = lattice(6, 24, r);
-  const light = [222, 197, 160], mid = [196, 162, 118];
-  return pixels(S, (x, y, c, i, b) => {
-    const row = Math.floor(y / RH), ly = y - row * RH, R = rows[row];
-    const xs = (x - R.off + S) % S, k = Math.floor(xs / R.L), lx = xs - k * R.L, tone = R.tone[k];
-    const warp = vn(Wp, 6, 24, (xs / S) * 6, (y / S) * 24) * 3.2;
-    const g1 = vn(G, 5, 96, (xs / S) * 5 + k * 1.7 + row * 0.37, (y / S) * 96 + warp), g2 = vn(Fi, 22, 400, (xs / S) * 22, (y / S) * 400 + warp * 4);
-    const grain = 0.58 * g1 + 0.42 * g2;
-    let sh = 0.86 + grain * 0.24 + (tone - 0.5) * 0.06, bv = 150 + (grain - 0.5) * 80;
-    if (ly < 2 || lx < 2) { sh *= 0.6; bv = 36; } else if (ly < 4 || lx < 4) { sh *= 0.93; bv = 112; }
-    for (let j = 0; j < 3; j++) c[i + j] = (mid[j] + (light[j] - mid[j]) * tone) * sh;
-    b[i] = b[i + 1] = b[i + 2] = bv;
+const PLASTER_MM = 1200, OAK_MM = 2400;
+/** Boyalı sıva: çok hafif büyük ölçekli ton dalgası + ince rulo (portakal kabuğu) dokusu; renk neredeyse düz, derinliği ışık verir. */
+function plasterFill(S: number): { strength: number; fill: Fill } {
+  const r = rng(7);
+  const L1 = lattice(3, 3, r), L2 = lattice(7, 7, r), F1 = lattice(110, 110, r), F2 = lattice(230, 230, r), F3 = lattice(420, 420, r);
+  const base = [238, 233, 225];
+  return { strength: 2.2 * S / 1024, fill: (x, y, o) => {
+    const u = x / S, v = y / S;
+    const low = 0.6 * vn(L1, 3, 3, u * 3, v * 3) + 0.4 * vn(L2, 7, 7, u * 7, v * 7);
+    const peel = 0.55 * vn(F1, 110, 110, u * 110, v * 110) + 0.3 * vn(F2, 230, 230, u * 230, v * 230) + 0.15 * vn(F3, 420, 420, u * 420, v * 420);
+    const sh = 0.975 + (low - 0.5) * 0.045 + (peel - 0.5) * 0.018;
+    o.r = base[0] * sh; o.g = base[1] * sh; o.b = base[2] * sh;
+    o.h = peel * 0.9 + low * 0.1;
+    o.ro = 0.86 + (peel - 0.5) * 0.08;
+  } };
+}
+/** Açık meşe parke: 200 mm genişlikte, 700–2400 mm boylu tahtalar (sıra başına rastgele kaydırma); her tahtanın kendi tonu, damar akışı,
+ *  yarısında düz biçilmiş (katedral) halka deseni, uzamış gözenekler ve iki yanında ince pah. Doku 2400 mm'de bir kendini tekrarlar. */
+function oakFill(S: number): { strength: number; fill: Fill } {
+  const ROWS = 12, r = rng(23), pxmm = S / OAK_MM, bev = 2.6 * S / 2048;
+  const patterns = [[2400], [1200, 1200], [1500, 900], [1700, 700], [1000, 1400], [800, 800, 800], [1600, 800]];
+  const rows = Array.from({ length: ROWS }, () => {
+    const pat = patterns[Math.floor(r() * patterns.length)], off = Math.floor(r() * S);
+    const cuts: number[] = []; let acc = 0;
+    for (const p of pat) { acc += p * pxmm; cuts.push(acc); }
+    return { off, cuts, boards: pat.map(() => ({ tone: r(), ring: r() < 0.55, rc: 0.25 + r() * 0.5, rf: 5 + r() * 5, rs: r() * 50, ga: r() * 40 })) };
   });
+  const W1 = lattice(5, 30, r), G1 = lattice(8, 240, r), G2 = lattice(24, 700, r), P1 = lattice(260, 1300, r), K = lattice(6, 6, r);
+  const pale = [224, 196, 154], honey = [188, 142, 92];
+  const RH = S / ROWS;
+  return { strength: 3.2 * S / 2048, fill: (x, y, o) => {
+    const row = Math.floor(y / RH), R = rows[row], ly = y - row * RH, xs = (x - R.off + S * 2) % S;
+    let k = 0; while (k < R.cuts.length - 1 && xs >= R.cuts[k]) k++;
+    const x0 = k ? R.cuts[k - 1] : 0, Lb = R.cuts[k] - x0, lx = xs - x0, B = R.boards[k];
+    const u = xs / S, v = y / S, warp = vn(W1, 5, 30, u * 5 + B.ga, v * 30) * 2.4;
+    const streak = 0.62 * vn(G1, 8, 240, u * 8 + B.ga, v * 240 + warp * 3) + 0.38 * vn(G2, 24, 700, u * 24 + B.ga, v * 700 + warp * 9);
+    let ring = 0;
+    if (B.ring) {
+      const t = lx / Lb - B.rc, c = (ly / RH - 0.5) * 2.2 + t * t * 3.2 + warp * 0.12;
+      ring = Math.pow(0.5 + 0.5 * Math.sin((c * B.rf + B.rs) * Math.PI * 2), 3.5);
+    }
+    const pore = smooth(0.78, 0.96, vn(P1, 260, 1300, u * 260 + B.ga * 7, v * 1300 + warp * 6));
+    const mott = vn(K, 6, 6, u * 6, v * 6);
+    const tone = clamp(B.tone * 0.85 + (mott - 0.5) * 0.25, 0, 1);
+    let sh = 0.8 + streak * 0.3 - ring * 0.13 - pore * 0.2;
+    let h = 0.55 + (streak - 0.5) * 0.08 - ring * 0.03 - pore * 0.22, ro = 0.42 + pore * 0.2 + ring * 0.04;
+    // Pah: tahta kenarına 2.5 px kala yüzey aşağı kıvrılır, birleşim çizgisi koyu.
+    const e = Math.min(ly, RH - 1 - ly, lx, Lb - 1 - lx);
+    if (e < bev) { const q = 1 - e / bev; h -= q * q * 0.5; sh *= 1 - q * 0.32; ro = Math.max(ro, 0.7 * q + ro * (1 - q)); }
+    for (let c = 0; c < 3; c++) { const b = pale[c] + (honey[c] - pale[c]) * tone; if (c === 0) o.r = b * sh; else if (c === 1) o.g = b * sh; else o.b = b * sh; }
+    o.h = h; o.ro = ro;
+  } };
 }
 const HATCH_U = { uGap: { value: 7 }, uW: { value: 0.6 } };
 /** Üstten bakışta duvar kesiti: ekran uzayında 45° tarama (yakınlaştırmayla sıklaşmaz, CAD'deki gibi). */
@@ -754,40 +821,114 @@ function hatchMat(ink: string, fill: string) {
     polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4,
   });
 }
+/** Mekân yüzeylerinde sahnenin ortam ışığı kısılır (düz, çizgi film gibi görünmesin); eksik ışığı ortam haritası (PMREM) verir. */
+const AMBIENT_K = 0.22;
+function spaceLit<M extends THREE.Material>(m: M): M {
+  m.onBeforeCompile = sh => {
+    sh.fragmentShader = sh.fragmentShader.replace('#include <lights_fragment_begin>', THREE.ShaderChunk.lights_fragment_begin.replace(
+      'vec3 irradiance = getAmbientLightIrradiance( ambientLightColor );', `vec3 irradiance = getAmbientLightIrradiance( ambientLightColor ) * ${AMBIENT_K.toFixed(2)};`));
+  };
+  m.customProgramCacheKey = () => `yago-space-lit-${AMBIENT_K}`;
+  return m;
+}
 type WallLook = 'base' | 'hover' | 'sel' | 'temp';
-type Mats = { wall: Record<WallLook, THREE.MeshStandardMaterial>; hatch: Record<WallLook, THREE.ShaderMaterial>; floor: THREE.MeshStandardMaterial; swatch: { wall: string; floor: string } };
+type Mats = { wall: Record<WallLook, THREE.MeshStandardMaterial>; hatch: Record<WallLook, THREE.ShaderMaterial>; floor: THREE.MeshPhysicalMaterial; swatch: { wall: string; floor: string } };
 let MATS: Mats | null = null;
 export function spaceMats(): Mats {
   if (MATS) return MATS;
   const tex = (c: HTMLCanvasElement, srgb: boolean, rep: number) => {
     const t = new THREE.CanvasTexture(c);
-    t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(1 / rep, 1 / rep); t.anisotropy = 8;
-    if (srgb) t.colorSpace = THREE.SRGBColorSpace;
+    t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(1 / rep, 1 / rep); t.anisotropy = 16;
+    t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
     return t;
   };
-  const swatch = (c: HTMLCanvasElement, s: number) => {
+  const swatch = (c: HTMLCanvasElement, sx: number, sy: number) => {
     const o = document.createElement('canvas'); o.width = 120; o.height = 72;
-    o.getContext('2d')!.drawImage(c, 0, 0, s, s * 0.6, 0, 0, 120, 72);
+    o.getContext('2d')!.drawImage(c, 0, 0, sx, sy, 0, 0, 120, 72);
     return o.toDataURL('image/png');
   };
-  const pl = plasterCanvas(), oak = oakCanvas();
-  const plMap = tex(pl.map, true, 900), plBump = tex(pl.bump, false, 900);
-  // Sahnenin ortam ışığı güçlü (4.0): açık renkli sıva beyaza doyuyordu → taban ton koyulaştırıldı, yüzler ışıkla ayrışır.
-  const wall = (emissive: number, opacity = 1) => new THREE.MeshStandardMaterial({
-    color: '#c9c1b5', map: plMap, bumpMap: plBump, bumpScale: 3.0, roughness: 0.9, metalness: 0, vertexColors: true,
+  // Önce düşük çözünürlük (anında, ~60 ms), ardından yüksek çözünürlük (1024 / 2048 px) arka planda dilim dilim → aynı dokulara yazılır.
+  const pl = pbrNow(256, plasterFill(256)), oak = pbrNow(512, oakFill(512));
+  const plMap = tex(pl.map, true, PLASTER_MM), plNor = tex(pl.normal, false, PLASTER_MM), plRough = tex(pl.rough, false, PLASTER_MM);
+  const wall = (emissive: number, opacity = 1) => spaceLit(new THREE.MeshStandardMaterial({
+    color: '#e9e3d9', map: plMap, normalMap: plNor, normalScale: new THREE.Vector2(0.55, 0.55), roughnessMap: plRough, roughness: 1, metalness: 0,
+    vertexColors: true, envMapIntensity: 0.75,
     emissive: new THREE.Color('#ea580c'), emissiveIntensity: emissive, transparent: opacity < 1, opacity, depthWrite: opacity >= 1,
-  });
+  }));
+  const floorMap = tex(oak.map, true, OAK_MM), floorNor = tex(oak.normal, false, OAK_MM), floorRough = tex(oak.rough, false, OAK_MM);
+  const upgrade = async () => {
+    const swap = (t: THREE.Texture, c: HTMLCanvasElement) => { t.image = c; t.needsUpdate = true; };
+    const hp = await pbrLater(1024, plasterFill(1024));
+    swap(plMap, hp.map); swap(plNor, hp.normal); swap(plRough, hp.rough);
+    const hf = await pbrLater(2048, oakFill(2048));
+    swap(floorMap, hf.map); swap(floorNor, hf.normal); swap(floorRough, hf.rough);
+    if (MATS) MATS.swatch = { wall: swatch(hp.map, 300, 180), floor: swatch(hf.map, 700, 420) };
+    useSpace.setState(st => ({ show: { ...st.show } }));   // panelin örnek görselleri yenilensin
+  };
+  setTimeout(() => void upgrade(), 50);
   MATS = {
     wall: { base: wall(0), hover: wall(0.12), sel: wall(0.3), temp: wall(0.12, 0.62) },
     hatch: { base: hatchMat('#78716c', '#f1ede6'), hover: hatchMat('#c2410c', '#f8ece0'), sel: hatchMat('#ea580c', '#fcdcc4'), temp: hatchMat('#ea580c', '#fff6ee') },
     // Zemin: kalınlığı yok; derinlikte geri itilir → aynı düzlemdeki gövde altları / duvar dipleri her zaman önde (z-fight yok).
-    floor: new THREE.MeshStandardMaterial({
-      color: '#d9cfbf', map: tex(oak.map, true, 1200), bumpMap: tex(oak.bump, false, 1200), bumpScale: 3, roughness: 0.55, metalness: 0,
+    floor: spaceLit(new THREE.MeshPhysicalMaterial({
+      color: '#ece0cf', map: floorMap, normalMap: floorNor, normalScale: new THREE.Vector2(0.8, 0.8),
+      roughnessMap: floorRough, roughness: 1, metalness: 0, clearcoat: 0.35, clearcoatRoughness: 0.2, envMapIntensity: 0.9,
       polygonOffset: true, polygonOffsetFactor: 2, polygonOffsetUnits: 6,
-    }),
-    swatch: { wall: swatch(pl.map, 220), floor: swatch(oak.map, 420) },
+    })),
+    swatch: { wall: swatch(pl.map, 75, 45), floor: swatch(oak.map, 175, 105) },
   };
   return MATS;
+}
+/** Mekân için yumuşak stüdyo ortamı: sıcak beyaz kubbe (yukarısı aydınlık, aşağısı koyu) + iki büyük ışık panosu (pencere / tavan).
+ *  Bir kez üretilir; duvar ve zemin malzemelerine bağlanır (dolapların malzemesine dokunmaz). */
+let ENV: THREE.Texture | null = null;
+function spaceEnv(gl: THREE.WebGLRenderer): THREE.Texture {
+  if (ENV) return ENV;
+  const sc = new THREE.Scene(), dome = new THREE.SphereGeometry(10, 48, 24), pos = dome.getAttribute('position'), col: number[] = [];
+  const top = new THREE.Color('#d9d6d0'), hor = new THREE.Color('#9c958b'), low = new THREE.Color('#3a3631'), c = new THREE.Color();
+  for (let i = 0; i < pos.count; i++) {
+    const y = pos.getY(i) / 10;
+    if (y >= 0) c.copy(hor).lerp(top, Math.pow(y, 0.6)); else c.copy(hor).lerp(low, Math.min(1, -y * 1.8));
+    col.push(c.r, c.g, c.b);
+  }
+  dome.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  sc.add(new THREE.Mesh(dome, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide })));
+  const panel = (w: number, h: number, at: [number, number, number], k: number) => {
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ color: new THREE.Color(k, k * 0.97, k * 0.92), side: THREE.DoubleSide }));
+    m.position.set(...at); m.lookAt(0, 0, 0); sc.add(m);
+  };
+  panel(7, 4.5, [7.5, 3, 4.5], 4.2);   // pencere (sağ ön) — yüzleri ayıran ana yön
+  panel(8, 8, [0, 9.2, 0], 1.3);       // tavan
+  panel(4, 2.5, [-8, 1.5, -3], 0.5);   // zayıf dolgu
+  const pm = new THREE.PMREMGenerator(gl);
+  ENV = pm.fromScene(sc, 0.035).texture;
+  pm.dispose();
+  return ENV;
+}
+/** Zemin AO haritası: duvar konturları zeminin sınır kutusuna çizilip bulanıklaştırılır → duvar diplerine doğru yumuşak koyulaşma. */
+function floorAo(floor: P2[], walls: P2[][]): THREE.CanvasTexture | null {
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const p of floor) { x0 = Math.min(x0, p.x); y0 = Math.min(y0, p.y); x1 = Math.max(x1, p.x); y1 = Math.max(y1, p.y); }
+  const W = x1 - x0, H = y1 - y0;
+  if (!(W > 1 && H > 1)) return null;
+  const k = 512 / Math.max(W, H), cw = Math.max(8, Math.ceil(W * k)), ch = Math.max(8, Math.ceil(H * k));
+  const a = document.createElement('canvas'), b = document.createElement('canvas');
+  a.width = b.width = cw; a.height = b.height = ch;
+  const ca = a.getContext('2d')!, cb = b.getContext('2d')!;
+  ca.fillStyle = '#fff'; ca.fillRect(0, 0, cw, ch); ca.fillStyle = '#000';
+  for (const poly of walls) {
+    ca.beginPath();
+    poly.forEach((p, i) => { const X = (p.x - x0) * k, Y = (y1 - p.y) * k; if (i) ca.lineTo(X, Y); else ca.moveTo(X, Y); });
+    ca.closePath(); ca.fill();
+  }
+  cb.fillStyle = '#fff'; cb.fillRect(0, 0, cw, ch);
+  cb.filter = `blur(${Math.max(1.5, 300 * k).toFixed(1)}px)`;
+  cb.drawImage(a, 0, 0);
+  const t = new THREE.CanvasTexture(b);
+  t.colorSpace = THREE.NoColorSpace; t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping;
+  // Zeminin UV'si plan milimetresidir: harita kendi dönüşümüyle sınır kutusuna oturur (flipY: tuvalin altı = en küçük y).
+  t.repeat.set(1 / (cw / k), 1 / (ch / k)); t.offset.set(-x0 / (cw / k), -y0 / (ch / k));
+  return t;
 }
 
 // ═════════════════════════════════════════════════ 5. SAHNE KATMANI ═════════════════════════════════════════════════
@@ -844,11 +985,19 @@ const WallMesh: React.FC<WallProps> = React.memo(({ id, poly, pk, h, look, top }
     </group>
   );
 }, (a, b) => a.pk === b.pk && a.h === b.h && a.look === b.look && a.top === b.top && a.id === b.id);
-const FloorMesh: React.FC<{ poly: P2[] }> = React.memo(({ poly }) => {
-  const k = keyOf(poly), geo = useMemo(() => new THREE.ShapeGeometry(shapeOf(poly)), [k]);   // eslint-disable-line react-hooks/exhaustive-deps
+/** Zemin: kendi AO haritalı malzeme kopyası (duvar diplerinde yumuşak gölgelenme). */
+const FloorMesh: React.FC<{ poly: P2[]; walls: P2[][] }> = React.memo(({ poly, walls }) => {
+  const k = keyOf(poly), wk = walls.map(keyOf).join('|');
+  const geo = useMemo(() => new THREE.ShapeGeometry(shapeOf(poly)), [k]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const mat = useMemo(() => {
+    const m = spaceLit(spaceMats().floor.clone());
+    m.aoMap = floorAo(poly, walls); m.aoMapIntensity = 1;
+    return m;
+  }, [k, wk]);   // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => geo.dispose(), [geo]);
-  return <mesh geometry={geo} material={spaceMats().floor} rotation-x={-Math.PI / 2} receiveShadow userData={{ spaceFloor: true }} />;
-}, (a, b) => keyOf(a.poly) === keyOf(b.poly));
+  useEffect(() => () => { mat.aoMap?.dispose(); mat.dispose(); }, [mat]);
+  return <mesh geometry={geo} material={mat} rotation-x={-Math.PI / 2} receiveShadow userData={{ spaceFloor: true }} />;
+}, (a, b) => keyOf(a.poly) === keyOf(b.poly) && a.walls.length === b.walls.length && a.walls.every((w, i) => keyOf(w) === keyOf(b.walls[i])));
 
 /** Ölçü etiketi: tıklanınca yazılır (onCommit varsa), Enter onaylar, Esc vazgeçer. Html ayrı bir React kökünde çizilir → kontrollü
  *  input orada tuş kaçırır; giriş kontrolsüzdür, değer onayda okunur. */
@@ -948,6 +1097,13 @@ export const SpaceLayer: React.FC = () => {
   const dg = useMemo(() => previewGraph({ nodes, walls, chain, cursor, tool, cfg }), [nodes, walls, chain, cursor, tool, cfg]);
   const ol = useMemo(() => outlines(dg.g), [dg]);
   const floors = useMemo(() => (floor.on && walls.length ? floorsOf({ nodes, walls }, floor.over) : []), [nodes, walls, floor]);
+  const wallPolys = useMemo(() => { const o = outlines({ nodes, walls }); return walls.map(w => o.get(w.id)?.poly).filter((p): p is P2[] => !!p); }, [nodes, walls]);
+  // Mekân ortamı (yansıma + yumuşak ışık) bir kez üretilip duvar / zemin malzemelerine bağlanır.
+  useMemo(() => {
+    if (!dg.g.walls.length) return;
+    const env = spaceEnv(gl), m = spaceMats();
+    for (const x of [...Object.values(m.wall), m.floor]) if (x.envMap !== env) { x.envMap = env; x.needsUpdate = true; }
+  }, [gl, dg.g.walls.length > 0]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   // Üstten bakış (plan) algısı + piksel başına dünya ölçüsü; tarama sıklığı ekran pikseline bağlı.
   const tmp = useMemo(() => new THREE.Vector3(), []), wppRef = useRef(1), topRef = useRef(false);
@@ -1116,7 +1272,7 @@ export const SpaceLayer: React.FC = () => {
 
   return (
     <>
-      {show.floor && floors.map((f, i) => <FloorMesh key={i} poly={f} />)}
+      {show.floor && floors.map((f, i) => <FloorMesh key={i} poly={f} walls={wallPolys} />)}
       {show.wall && (
         <group ref={group}>
           {dg.g.walls.map(w => {
