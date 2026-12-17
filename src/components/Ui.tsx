@@ -7,7 +7,7 @@ import { Canvas } from '@react-three/fiber';
 import { PerspectiveCamera, OrbitControls } from '@react-three/drei';
 import {
   useStoreFields, shapeById, ViewMode, type Shape, Tool, useAppStore, requestRebuild, type SceneToolStatus, type NavEntry, useSidebarNav, navLevelsOf,
-  sidebarNavBack, escapeOwners, CHROME_H, useChrome, PANEL_SLIDE,
+  sidebarNavBack, escapeOwners, CHROME_H, useChrome, PANEL_SLIDE, playPanelEntrance,
 } from '../store';
 import {
   createReplicadBox, convertReplicadToThreeGeometry, evaluateExpression,
@@ -2323,6 +2323,12 @@ export const Sidebar: React.FC<{ parametersContent: React.ReactNode; assemblyCon
     setIsOpen(false); setIsPinned(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sidebarCloseTick]);
+  // AÇILIŞ GÖSTERİSİ: sola yaslı şerit açılırken içindeki yazılar / bileşenler rastgele bir gösteriyle gelir (store.playPanelEntrance).
+  const shownDocked = docked && isVisible && !drawerWin, wasShown = useRef(shownDocked);
+  useEffect(() => {
+    if (shownDocked && !wasShown.current) playPanelEntrance(sidebarRef.current);
+    wasShown.current = shownDocked;
+  }, [shownDocked]);
   // Açık sabit şerit sahneyi ÖRTMEZ: genişliği store'a yazılır, 3B görünüm soldan o kadar daralır (DraftViewport).
   useEffect(() => {
     // Atölyede şerit genişler ama tuval ana ekranda değildir: kamera kayması tetiklenmesin diye bildirilen pay olağan en olarak kalır.

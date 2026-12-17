@@ -23,7 +23,7 @@ import {
   dimPointerClick, dimPointerLeave, dimPointerMove, dragDimTo, drawDim, endDimDrag, rctx, selectDim, setDimStyle, setStyleOpen, useDim, wppAt,
 } from './Dim';
 import { Icon, type IconName } from './Ui';
-import { useChrome, PANEL_W, PANEL_SLIDE, useLeftInset, leftInsetNow, leftVisualInset } from '../store';
+import { useChrome, PANEL_W, PANEL_SLIDE, useLeftInset, leftInsetNow, leftVisualInset, playPanelEntrance } from '../store';
 
 /* 2B ÇİZİM GÖRÜNÜMÜ — Draft.ts çekirdeğinin sahne katmanı (DraftLayer) ve sağdaki Sketch paneli. Dosyanın sonunda 3B ölçülendirme görünümü (DimLayer).
    Fare (komut etkinken): sol tık nokta / nesne, sağ tık (sürüklemeden) Enter, sağ sürükle kaydır, tekerlek yakınlaş. */
@@ -1675,6 +1675,12 @@ export const DrawingPanel: React.FC = () => {
     }, 200);
     return () => clearTimeout(t);
   }, [inDrawer, idle]);
+  // AÇILIŞ GÖSTERİSİ (store.playPanelEntrance): panel açılırken içerik rastgele bir gösteriyle gelir (çekmece arayüzünde değil).
+  const rootRef = useRef<HTMLDivElement>(null), wasOpen = useRef(open);
+  useEffect(() => {
+    if (open && !wasOpen.current && !inDrawer) playPanelEntrance(rootRef.current);
+    wasOpen.current = open;
+  }, [open, inDrawer]);
   const ortho = useAppStore(s => s.orthoMode) === OrthoMode.ON, toggleOrtho = useAppStore(s => s.toggleOrthoMode);
   const snapOn = useAppStore(s => s.snapEnabled), setSnapOn = useAppStore(s => s.setSnapEnabled);
   const snapSettings = useAppStore(s => s.snapSettings), toggleSnap = useAppStore(s => s.toggleSnapSetting);
@@ -1743,7 +1749,7 @@ export const DrawingPanel: React.FC = () => {
       : null;
 
   return (
-    <div className="dp-root" style={stage ? {
+    <div ref={rootRef} className="dp-root" style={stage ? {
       // Çekmece kasası arayüzü: çizim paneli arayüzün İÇİNDE, sahnenin yanındaki ayar sütununun yerine açılır (kapalıyken görünmez).
       position: 'absolute', left: stage.gx, top: stage.gy, height: stage.gh, width: stage.gw, zIndex: 42, display: open ? undefined : 'none',
     } : {

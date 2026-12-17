@@ -1425,29 +1425,120 @@ export function useChrome(): { phone: boolean; top: number; bottom: number; w: n
   const w = useWinSize(s => s.w), h = useWinSize(s => s.h), C = CHROME_H, phone = w < C.phoneW || h < C.phoneH;
   return { phone, w, h, top: phone ? C.phHeader + C.phTool - 2 : C.header + C.menu + C.tool - 2, bottom: phone ? C.phTerm + C.phStatus : 64 };
 }
-/* SOL YUVA: Edit (kenar çubuğu) · Space · Sketch — soldaki sekme şeridinden açılır, aynı anda biri (DraftView, Space.SideTabs, Ui.Sidebar).
-   Paneller, şerit ve sahne aynı süre ve eğriyle kayar: kenarları birlikte akar, sahne bu kenarı izleyerek daralır (Scene.CameraController). */
+/* SOL YUVA: Edit (kenar çubuğu) · Space · Sketch — sol kenardaki dikey sekmelerden açılır, aynı anda biri (DraftView, Space.SideTabs, Ui.Sidebar).
+   Paneller ve sekmeler aynı süre ve eğriyle kayar: kenarları birlikte akar, sahne bu kenarı izleyerek daralır (Scene.CameraController).
+   Açılışta panelin yazıları / bileşenleri rastgele bir gösteriyle gelir (playPanelEntrance). */
 export const PANEL_W = 268;
 /** Space paneli: solda araç rayı + yanında seçili aracın ayarları — Sketch'ten biraz geniş. */
 export const SPACE_W = 340;
-/** Sekme şeridinin eni: hep görünür, sahne onun sağından başlar. */
-export const SIDE_STRIP_W = 20;
-export const PANEL_SLIDE_MS = 440;
-export const PANEL_SLIDE = `${PANEL_SLIDE_MS}ms cubic-bezier(0.32,0.72,0,1)`;
-const leftInsetOf = (sb: number, spaceOpen: boolean, panelOpen: boolean) => Math.max(sb, spaceOpen ? SPACE_W : panelOpen ? PANEL_W : 0) + SIDE_STRIP_W;
-/** Sol yuvanın sahneden aldığı HEDEF genişlik: açık panel (Edit şeridi · Space · Sketch) + sekme şeridi. */
+export const PANEL_SLIDE_MS = 720;
+export const PANEL_SLIDE = `${PANEL_SLIDE_MS}ms cubic-bezier(0.22,1,0.36,1)`;
+const leftInsetOf = (sb: number, spaceOpen: boolean, panelOpen: boolean) => Math.max(sb, spaceOpen ? SPACE_W : panelOpen ? PANEL_W : 0);
+/** Sol yuvanın sahneden aldığı HEDEF genişlik: açık panel (Edit şeridi · Space · Sketch). Sekmeler sahnenin üstünde durur. */
 export function useLeftInset(): number {
   const sb = useAppStore(st => st.sidebarInset), space = useDraft(s => s.spaceOpen), sketch = useDraft(s => s.panelOpen);
   return leftInsetOf(sb, space, sketch);
 }
 export const leftInsetNow = (): number => { const d = useDraft.getState(); return leftInsetOf(useAppStore.getState().sidebarInset, d.spaceOpen, d.panelOpen); };
-/** Sol yuvanın sahneyi O AN örttüğü genişlik (kayarken ara değer; görünüm kabının soluna göre): kenar çubuğunun / sekme şeridinin gerçek sağ
- *  kenarı. Şerit açık panelin kenarına yapışık kaydığından onun kenarı Space / Sketch'in de kenarıdır. Hiçbiri yoksa null. */
+/** Sol yuvanın sahneyi O AN örttüğü genişlik (kayarken ara değer; görünüm kabının soluna göre): kenar çubuğunun sağ kenarı ya da sekmelerin
+ *  sol kenarı (sekmeler açık panelin kenarına yapışık kayar — onların solu Space / Sketch'in de kenarıdır). Hiçbiri yoksa null. */
 export function leftVisualInset(parentRect: DOMRect): number | null {
   let r = -Infinity;
-  document.querySelectorAll('[data-yago-dock],[data-yago-left]').forEach(el => { r = Math.max(r, el.getBoundingClientRect().right); });
+  document.querySelectorAll('[data-yago-dock]').forEach(el => { r = Math.max(r, el.getBoundingClientRect().right); });
+  const tabs = document.querySelector('[data-side-tabs]');
+  if (tabs) r = Math.max(r, tabs.getBoundingClientRect().left);
   return r === -Infinity ? null : Math.max(0, Math.min(parentRect.width, r - parentRect.left));
 }
+
+/* AÇILIŞ GÖSTERİSİ (Goker, 18 Ara 2026: "yazılar ve bileşenler havada uçuşuyormuş gibi, bazen diziliyormuş gibi gelsin — rastgele"):
+   panel açılınca görünen satırlar / düğmeler toplanır, her açılışta rastgele seçilen bir gösteriyle yerlerine gelir. Web Animations ile —
+   React'in stillerine dokunmaz, iz bırakmaz (bekleme süresince başlangıç hâlinde, bitince öğenin kendi hâline döner). Panelin üstünden bir
+   ışık süzülür, kenarında accent bir çizgi yanıp söner. "Hareketi azalt" açıksa yapılmaz. */
+type Entrance = 'float' | 'cascade' | 'rise' | 'flip' | 'assemble';
+const ENTRANCES: Entrance[] = ['float', 'cascade', 'rise', 'flip', 'assemble'];
+let lastEntrance: Entrance | null = null;
+/** Animasyona girecek öğeler: panelin görünen kısmında, en üstteki "satır boyu" öğeler (≤ 72 px); yatay bir dizi küçük öğeyse (düğme sırası)
+ *  tek tek. Büyük kaplar (bölümler) açılıp içine inilir. */
+function entranceItems(root: HTMLElement, max: number): HTMLElement[] {
+  const rr = root.getBoundingClientRect(), out: HTMLElement[] = [];
+  const visit = (el: Element, depth: number) => {
+    for (const c of Array.from(el.children)) {
+      if (out.length >= max || !(c instanceof HTMLElement) || c.tagName === 'STYLE' || c.hasAttribute('data-entrance-skip')) continue;
+      const cs = getComputedStyle(c);
+      if (cs.display === 'none' || cs.visibility === 'hidden' || cs.position === 'fixed') continue;
+      if (cs.display === 'contents') { visit(c, depth); continue; }
+      const r = c.getBoundingClientRect();
+      if (r.width < 2 || r.height < 2 || r.bottom < rr.top + 1 || r.top > rr.bottom - 1) continue;
+      const kids = Array.from(c.children).filter(k => k instanceof HTMLElement && k.getBoundingClientRect().width > 1) as HTMLElement[];
+      if (r.height > 72 && kids.length && depth < 14) { visit(c, depth + 1); continue; }
+      // yatay dizi (düğme / sekme sırası): parçalar tek tek gelsin
+      const row = kids.length >= 2 && kids.length <= 9 && kids.every(k => k.getBoundingClientRect().width < r.width * 0.62);
+      if (row && r.height <= 72) { for (const k of kids) if (out.length < max) out.push(k); continue; }
+      out.push(c);
+    }
+  };
+  visit(root, 0);
+  return out;
+}
+const rnd = (a: number, b: number) => a + Math.random() * (b - a);
+/** Panel açılışı: `root` paneli (kayarken de çağrılabilir; konumlar köke göredir). Seçilen gösterinin adını döndürür. */
+export function playPanelEntrance(root: HTMLElement | null, opts: { delay?: number; edge?: 'right' | 'left' } = {}): Entrance | null {
+  if (!root || typeof window === 'undefined' || !root.animate) return null;
+  if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return null;
+  const pool = ENTRANCES.filter(e => e !== lastEntrance), kind = pool[Math.floor(Math.random() * pool.length)];
+  lastEntrance = kind;
+  const base = opts.delay ?? 90, rr = root.getBoundingClientRect(), items = entranceItems(root, 90), n = items.length;
+  const cx = rr.left + rr.width / 2, cy = rr.top + rr.height / 2;
+  items.forEach((el, i) => {
+    const r = el.getBoundingClientRect(), own = getComputedStyle(el).transform, tail = own && own !== 'none' ? ` ${own}` : '';
+    const dy = r.top - rr.top;
+    let from: Keyframe, delay: number, dur: number, easing: string, origin: string | undefined;
+    switch (kind) {
+      case 'float': {   // havada süzülerek: her öğe başka yönden, başka anda
+        from = { opacity: 0, transform: `translate(${rnd(-34, 34)}px,${rnd(14, 46)}px) rotate(${rnd(-7, 7)}deg) scale(${rnd(0.84, 0.94)})${tail}`, filter: 'blur(6px)' };
+        delay = base + rnd(0, 460); dur = rnd(820, 1150); easing = 'cubic-bezier(0.16,1,0.3,1)'; break;
+      }
+      case 'cascade': {   // sırayla dizilerek: soldan, hafif eğik
+        from = { opacity: 0, transform: `translateX(-30px) skewX(-8deg)${tail}`, filter: 'blur(2px)' };
+        delay = base + i * Math.min(34, 900 / Math.max(1, n)); dur = 620; easing = 'cubic-bezier(0.34,1.45,0.64,1)'; break;
+      }
+      case 'rise': {   // aşağıdan yükselerek, yukarıdan aşağı dalga
+        from = { opacity: 0, transform: `translateY(26px) scale(0.96)${tail}`, filter: 'blur(4px)' };
+        delay = base + dy * 0.9 + rnd(0, 40); dur = 760; easing = 'cubic-bezier(0.22,1,0.36,1)'; break;
+      }
+      case 'flip': {   // kart gibi devrilerek dizilir
+        from = { opacity: 0, transform: `perspective(700px) rotateX(-78deg) translateY(-6px)${tail}` };
+        delay = base + i * Math.min(30, 850 / Math.max(1, n)); dur = 700; easing = 'cubic-bezier(0.34,1.3,0.64,1)'; origin = '50% 0%'; break;
+      }
+      default: {   // dağınıktan toplanarak: uzaktan, dönerek gelir; merkeze yakın olan önce
+        const ex = r.left + r.width / 2 - cx, ey = r.top + r.height / 2 - cy, d = Math.hypot(ex, ey);
+        from = { opacity: 0, transform: `translate(${ex * 0.45 + rnd(-90, 90)}px,${ey * 0.35 + rnd(-70, 70)}px) rotate(${rnd(-18, 18)}deg) scale(0.6)${tail}`, filter: 'blur(8px)' };
+        delay = base + d * 0.55 + rnd(0, 160); dur = rnd(900, 1250); easing = 'cubic-bezier(0.2,1.15,0.32,1)';
+      }
+    }
+    const to: Keyframe = { opacity: 1, transform: own && own !== 'none' ? own : 'none', ...(from.filter ? { filter: 'blur(0px)' } : null) };
+    if (origin) { from.transformOrigin = origin; to.transformOrigin = origin; }
+    el.animate([from, to], { duration: dur, delay, easing, fill: 'backwards' });
+  });
+  // IŞIK SÜZÜLMESİ + KENAR PARILTISI: kökün üstüne geçici bir katman (bitince kaldırılır).
+  const veil = document.createElement('div'), edge = opts.edge ?? 'right';
+  veil.setAttribute('aria-hidden', 'true');
+  veil.setAttribute('data-entrance-skip', '');
+  veil.style.cssText = 'position:absolute;inset:0;pointer-events:none;overflow:hidden;z-index:30;border-radius:inherit';
+  const sheen = document.createElement('div');
+  sheen.style.cssText = 'position:absolute;top:-10%;bottom:-10%;left:0;width:60%;background:linear-gradient(100deg,transparent 0%,rgba(255,253,249,0) 20%,rgba(255,253,249,0.75) 50%,rgba(255,237,213,0.35) 58%,transparent 80%)';
+  const glow = document.createElement('div');
+  glow.style.cssText = `position:absolute;top:0;bottom:0;${edge}:0;width:2px;background:linear-gradient(180deg,transparent,#f97316 30%,#ea580c 50%,#f97316 70%,transparent);box-shadow:0 0 14px 2px rgba(249,115,22,0.45)`;
+  veil.append(sheen, glow);
+  root.appendChild(veil);
+  sheen.animate([{ transform: 'translateX(-120%) skewX(-12deg)' }, { transform: 'translateX(260%) skewX(-12deg)' }],
+    { duration: 1300, delay: base + 120, easing: 'cubic-bezier(0.45,0,0.2,1)', fill: 'both' });
+  glow.animate([{ opacity: 0, transform: 'scaleY(0.2)' }, { opacity: 1, transform: 'scaleY(1)', offset: 0.35 }, { opacity: 0, transform: 'scaleY(1)' }],
+    { duration: 1400, delay: base, easing: 'ease-out', fill: 'both' });
+  window.setTimeout(() => veil.remove(), base + 1600);
+  return kind;
+}
+
 /** `slim` = Assembly yalnız PARÇA LİSTESİNİ gösteriyor (açık kart / araç / sihirbaz yok): küçük ekranda kenar çubuğu daralır (Ui.Sidebar). */
 export const useSidebarNav = create<{ levels: NavEntry[]; tab: SidebarTabKey; visible: boolean; slim: boolean }>(() => ({ levels: [], tab: 'assembly', visible: false, slim: false }));
 export const navLevelsOf = (s: { levels: NavEntry[]; tab: SidebarTabKey }): NavEntry[] =>
