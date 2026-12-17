@@ -375,7 +375,9 @@ type Dyn = { field: 'len' | 'ang'; len: number | null; ang: number | null; typed
 type Tool = 'wall' | 'column' | 'beam';
 /** Kolon taşıma (orta tutamak) ya da kiriş ucu taşıma (uç tutamağı). */
 type Grab = { kind: 'col'; id: string; orig: SpaceColumn; drag: boolean } | { kind: 'beam'; id: string; end: 'a' | 'b'; orig: SpaceBeam; drag: boolean }
-  | { kind: 'beamMove'; id: string; orig: SpaceBeam; drag: boolean };
+  | { kind: 'beamMove'; id: string; orig: SpaceBeam; drag: boolean }
+  /** Duvarı paralel kaydırma (ok tutamağı): n = iç yüz normali, from = okun dünya konumu, d = kayma (+ içeri), typed = yazılan değer. */
+  | { kind: 'wall'; id: string; n: P2; from: P2; d: number; typed: string; carry: Carry; orig: Pick<SpaceState, 'nodes' | 'cols' | 'beams'>; drag: boolean };
 export interface SpaceState {
   nodes: Record<string, P2>; walls: SpaceWall[]; cols: SpaceColumn[]; beams: SpaceBeam[];
   tool: Tool | null;
@@ -994,11 +996,18 @@ export function setBeamLength(id: string, L: number) {
 
 // ── Kolon / kiriş tutamakları ──
 let grabDown: { x: number; y: number } | null = null;
-export function beginGrab(g: { kind: 'col'; id: string } | { kind: 'beam'; id: string; end: 'a' | 'b' } | { kind: 'beamMove'; id: string }, at?: { x: number; y: number }) {
+export function beginGrab(g: { kind: 'col'; id: string } | { kind: 'beam'; id: string; end: 'a' | 'b' } | { kind: 'beamMove'; id: string } | { kind: 'wall'; id: string },
+  at?: { x: number; y: number }) {
   const s = get();
   if (s.tool || s.move || s.grab) return;
   pushUndo();
   grabDown = at ?? null;
+  if (g.kind === 'wall') {
+    const w = s.walls.find(x => x.id === g.id), sh = w && shiftFrame(s, w);
+    if (w && sh) set({ grab: { kind: 'wall', id: w.id, n: sh.n, from: sh.mid, d: 0, typed: '', carry: carryOf(s, w), orig: { nodes: s.nodes, cols: s.cols, beams: s.beams }, drag: false }, hover: null, dyn: DYN0, cursor: null });
+    if (!get().grab) set({ undo: get().undo.slice(0, -1) });
+    return;
+  }
   if (g.kind === 'col') { const c = s.cols.find(x => x.id === g.id); if (c) set({ grab: { kind: 'col', id: c.id, orig: c, drag: false }, hover: null, dyn: DYN0, cursor: null }); }
   else if (g.kind === 'beam') { const b = s.beams.find(x => x.id === g.id); if (b) set({ grab: { kind: 'beam', id: b.id, end: g.end, orig: b, drag: false }, hover: null, dyn: DYN0, cursor: null }); }
   else { const b = s.beams.find(x => x.id === g.id); if (b) set({ grab: { kind: 'beamMove', id: b.id, orig: b, drag: false }, hover: null, dyn: DYN0, cursor: null }); }
@@ -1012,11 +1021,80 @@ export function cancelGrab() {
   const s = get(), g = s.grab;
   if (!g) return;
   grabDown = null;
+  if (g.kind === 'wall') { set({ ...g.orig, grab: null, cursor: null, dyn: DYN0, undo: s.undo.slice(0, -1) }); return; }
   set({
     cols: g.kind === 'col' ? s.cols.map(c => (c.id === g.id ? g.orig : c)) : s.cols,
     beams: g.kind !== 'col' ? s.beams.map(b => (b.id === g.id ? g.orig : b)) : s.beams,
     grab: null, ghost: null, bghost: null, cursor: null, dyn: DYN0, undo: s.undo.slice(0, -1),
   });
+}
+
+// ── Duvarı paralel kaydırma (Goker, 17 Aralık 2026 — "duvar olduğu gibi taşınabilsin, bağlı duvarlar, kolon, kiriş de taşınsın; ok çıksın,
+//    değer girerek de kısaltabileyim; düğüm noktaları kalsın") ──
+/** Duvarla birlikte gidenler: kendi iki düğümü + bu duvara (düğüm paylaşmadan) dayanan duvarların değen uç düğümleri → bağlı duvarlar
+ *  uzar / kısalır; duvara değen / gömülü kolonlar ve paralel yaslı kirişler kayar; duvara dayanan kiriş ucu uzar / kısalır. */
+type Carry = { nodes: string[]; cols: string[]; beams: { id: string; ends: ('a' | 'b')[] }[] };
+const pointPolyDist = (p: P2, poly: P2[]) => (pip(p, poly) ? 0 : Math.min(...poly.map((a, i) => dist(p, closestOnSeg(p, a, poly[(i + 1) % poly.length])))));
+const polyDist = (A: P2[], B: P2[]) => Math.min(...A.map(p => pointPolyDist(p, B)), ...B.map(p => pointPolyDist(p, A)));
+function carryOf(s: Pick<SpaceState, 'nodes' | 'walls' | 'cols' | 'beams'>, w: SpaceWall): Carry {
+  const g = { nodes: s.nodes, walls: s.walls }, poly = outlines(g).get(w.id)?.poly ?? [], TOL = 1.5;
+  const nodes = new Set([w.a, w.b]);
+  for (const x of s.walls) if (x.id !== w.id) for (const id of [x.a, x.b]) if (!nodes.has(id) && s.nodes[id] && poly.length && pointPolyDist(s.nodes[id], poly) <= TOL) nodes.add(id);
+  const cols = poly.length ? s.cols.filter(c => polyDist(colPoly(c), poly) <= TOL).map(c => c.id) : [];
+  const d = s.nodes[w.a] && s.nodes[w.b] ? unit(sub(s.nodes[w.b], s.nodes[w.a])) : v2(1, 0);
+  const beams: Carry['beams'] = [];
+  for (const b of s.beams) {
+    if (!poly.length || polyDist(beamPoly(b), poly) > TOL) continue;
+    if (Math.abs(cross(unit(sub(b.b, b.a)), d)) < 0.02) { beams.push({ id: b.id, ends: ['a', 'b'] }); continue; }
+    const ends = (['a', 'b'] as const).filter(k => pointPolyDist(b[k], poly) <= b.w / 2 + TOL);
+    if (ends.length) beams.push({ id: b.id, ends });
+  }
+  // Zincir: tümüyle kayan kolon / kirişe dayanan öteki kirişlerin o ucu da gelir (duvara yaslı kirişe oturan kiriş).
+  for (let grow = true; grow;) {
+    grow = false;
+    const moved = [...s.cols.filter(c => cols.includes(c.id)).map(colPoly), ...s.beams.filter(b => beams.some(x => x.id === b.id && x.ends.length === 2)).map(beamPoly)];
+    for (const b of s.beams) {
+      const cur = beams.find(x => x.id === b.id);
+      if (cur?.ends.length === 2) continue;
+      const ends = (['a', 'b'] as const).filter(k => !cur?.ends.includes(k) && moved.some(P => pointPolyDist(b[k], P) <= b.w / 2 + TOL));
+      if (!ends.length) continue;
+      if (cur) cur.ends.push(...ends); else beams.push({ id: b.id, ends: [...ends] });
+      grow = true;
+    }
+  }
+  return { nodes: [...nodes], cols, beams };
+}
+/** Okun yeri: iç yüzün ortası, iç normal (odaya doğru). */
+function shiftFrame(s: Pick<SpaceState, 'nodes' | 'walls'>, w: SpaceWall): { mid: P2; n: P2 } | null {
+  const g = { nodes: s.nodes, walls: s.walls }, f = innerFace(g, w, outlines(g).get(w.id)), a = s.nodes[w.a], b = s.nodes[w.b];
+  if (!f || !a || !b) return null;
+  // Yüzün ortası değil %30'u: ortada uzunluk ölçüsünün etiketi var.
+  return { mid: add(f.p, mul(sub(f.q, f.p), 0.3)), n: mul(leftN(unit(sub(b, a))), innerSide(g, w)) };
+}
+/** Kaymayı uygular (her zaman ilk duruma göre — birikmez). */
+function applyShift(d: number) {
+  const s = get(), g = s.grab;
+  if (g?.kind !== 'wall') return;
+  const v = mul(g.n, d), o = g.orig, nodes = { ...o.nodes };
+  for (const id of g.carry.nodes) if (o.nodes[id]) nodes[id] = add(o.nodes[id], v);
+  set({
+    nodes,
+    cols: o.cols.map(c => (g.carry.cols.includes(c.id) ? { ...c, c: add(c.c, v) } : c)),
+    beams: o.beams.map(b => { const k = g.carry.beams.find(x => x.id === b.id); return k ? { ...b, ...Object.fromEntries(k.ends.map(e => [e, add(b[e], v)])) } : b; }),
+    grab: { ...g, d },
+  });
+}
+function wallShiftCursor(raw: P2) {
+  const g = get().grab;
+  if (g?.kind !== 'wall' || g.typed) return;
+  applyShift(Math.round(dot(sub(raw, g.from), g.n) / 10) * 10);   // 10 mm adım; kesin değer yazılır
+}
+/** Paneldeki "Move" alanı: duvarı d kadar kaydırır (+ içeri, − dışarı), bağlılar birlikte. */
+function shiftWall(id: string, d: number) {
+  if (!d || get().grab || get().move || get().tool) return;
+  beginGrab({ kind: 'wall', id });
+  applyShift(d);
+  commitGrab();
 }
 /** Seçili kolon / kiriş: yüzlerinden dışarı doğru en yakın duvar / kolon yüzüne açıklıklar (ölçü okları). Ölçü yüzün ortasından değil
  *  çeyreğinden çıkar → yüz boyunca yazılan en / boy ölçüsünün etiketiyle çakışmaz. t = 0: o yön yaslı / gömülü (ölçü çizilmez). */
@@ -1107,6 +1185,7 @@ function cursorAt(raw: P2, tol: number, shift: boolean) {
   const s = get();
   if (s.tool === 'column' || s.grab?.kind === 'col') { colCursor(raw, tol, shift); return; }
   if (s.tool === 'beam' || s.grab?.kind === 'beamMove') { beamCursor(raw, tol, shift); return; }
+  if (s.grab?.kind === 'wall') { wallShiftCursor(raw); return; }
   if (!s.tool && !s.move && !s.grab) return;
   const bg = s.grab?.kind === 'beam' ? s.grab : null;
   const base = s.move ? s.move.anchor : bg ? (bg.end === 'a' ? bg.orig.b : bg.orig.a) : s.chain ? s.chain.pts[s.chain.pts.length - 1] : null;
@@ -1256,6 +1335,16 @@ function onKeyDown(e: KeyboardEvent) {
     return;
   }
   if (e.altKey) return;
+  // Duvar kaydırma: yazılan değer = kayma (+ içeri, − dışarı); Enter uygular, Esc vazgeçer.
+  if (s.grab?.kind === 'wall') {
+    const g = s.grab;
+    if (/^[0-9.,]$/.test(k) || k === '-') { eat(); const typed = g.typed + (k === ',' ? '.' : k), v = parseFloat(typed); set({ grab: { ...g, typed } }); if (isFinite(v)) applyShift(v); return; }
+    if (k === 'Backspace') { eat(); const typed = g.typed.slice(0, -1), v = parseFloat(typed); set({ grab: { ...g, typed } }); applyShift(isFinite(v) ? v : 0); return; }
+    if (k === 'Enter' || k === ' ') { eat(); commitGrab(); return; }
+    if (k === 'Escape') { eat(); cancelGrab(); return; }
+    if (k.length === 1 || k === 'Delete' || k === 'Tab') eat();
+    return;
+  }
   // Kolon / kiriş aracı: R çevirir (kolon: en ↔ derinlik, kiriş: öteki açıklık yönü); rakam girişi yok.
   if (s.tool === 'column' || s.tool === 'beam' || s.grab?.kind === 'col' || s.grab?.kind === 'beamMove') {
     if (k === 'r' || k === 'R') {
@@ -1297,7 +1386,10 @@ function syncGuide() {
   const s = get(), app = useAppStore.getState();
   if (!s.tool && !s.move && !s.grab) { if (guideOn) { guideOn = false; app.setSceneExStatus(null); } return; }
   const n = s.chain?.pts.length ?? 0;
-  const g: SceneToolStatus = s.grab?.kind === 'col'
+  const g: SceneToolStatus = s.grab?.kind === 'wall'
+    ? { label: 'Move wall', type: null, steps: ['Grip', 'Place'], step: 1, text: 'Drag to move the wall — joined walls, columns and beams follow. Or type a distance (− = outward)',
+      keys: [gk('Click', 'place'), gk('Enter', 'apply'), gk('Esc', 'cancel')] }
+    : s.grab?.kind === 'col'
     ? { label: 'Column', type: null, steps: ['Grip', 'Place'], step: 1, text: 'Move the column — it turns and sits against a wall face, corner or another column',
       keys: [gk('Click', 'place'), gk('Shift', 'free'), gk('Esc', 'cancel')] }
     : s.grab?.kind === 'beam' ? { label: 'Beam end', type: null, steps: ['Grip', 'Place'], step: 1, text: 'Move the beam end — click to place, or type a length (Tab: angle)',
@@ -1747,6 +1839,19 @@ const DimArrow: React.FC<{ a: P2; b: P2; y: number; wpp: number; color: string; 
       </>
     );
   };
+/** Duvar kaydırma oku: iç yüzden odaya doğru çift başlı ok + ucunda tutamak (sürükle ya da tıkla-taşı-tıkla; yazılan değer kesin kayma). */
+const WallArrow: React.FC<{ at: P2; n: P2; y: number; wpp: number; live: boolean; onDown: (e: React.PointerEvent) => void }> = ({ at, n, y, wpp, live, onDown }) => {
+  const L = 46 * wpp, h = 8 * wpp, wd = 4.5 * wpp, t = leftN(n), tip = add(at, mul(n, L)), base = add(at, mul(n, 6 * wpp));
+  const head = (p: P2, dir: P2) => { const b = sub(p, mul(dir, h)); return [a3(add(b, mul(t, wd)), y), a3(p, y), a3(p, y), a3(sub(b, mul(t, wd)), y)]; };
+  return (
+    <>
+      <Line points={[a3(base, y), a3(tip, y), ...head(tip, n), ...head(base, mul(n, -1))]} segments color={COL.accent} lineWidth={2.2} depthTest={false} renderOrder={1102} transparent />
+      <Html position={w3(add(tip, mul(n, 9 * wpp)), y)} center zIndexRange={[45, 0]} style={{ pointerEvents: live ? 'auto' : 'none' }}>
+        <div className={`sp-grip round${live ? '' : ' moving'}`} onPointerDown={onDown} title="Move the wall — drag, or click then click; type a distance (− = outward). Joined walls, columns and beams follow" />
+      </Html>
+    </>
+  );
+};
 const Grip: React.FC<{ at: THREE.Vector3; live: boolean; onDown: (e: React.PointerEvent) => void; title?: string; round?: boolean }> = ({ at, live, onDown, title, round }) => (
   <Html position={at} center zIndexRange={[45, 0]} style={{ pointerEvents: live ? 'auto' : 'none' }}>
     <div className={`sp-grip${live ? '' : ' moving'}${round ? ' round' : ''}`} onPointerDown={onDown}
@@ -2064,6 +2169,17 @@ export const SpaceLayer: React.FC = () => {
       {/* Seçili duvar: uzunluk ölçüsü (tıklanınca yazılır) + uç tutamakları; taşınırken bağlı duvarların canlı ölçüleri. */}
       {show.wall && selWall && !move && dimFor(selWall, 'accent', true)}
       {show.wall && selWall && !tool && grips(selWall)}
+      {/* Duvar kaydırma oku (iç yüzden odaya); kayarken eski yerden yeni yere kayma ölçüsü. */}
+      {show.wall && selWall && !tool && !move && (!grab || (grab.kind === 'wall' && grab.id === selWall.id)) && (() => {
+        const fr = shiftFrame({ nodes, walls }, selWall);
+        return fr ? <WallArrow at={fr.mid} n={fr.n} y={selWall.h + 3} wpp={wpp} live={!grab}
+          onDown={e => { e.stopPropagation(); e.preventDefault(); if (get().grab) { commitGrab(); return; } beginGrab({ kind: 'wall', id: selWall.id }, { x: e.clientX, y: e.clientY }); }} /> : null;
+      })()}
+      {grab?.kind === 'wall' && Math.abs(grab.d) > 0.5 && (() => {
+        const w = walls.find(x => x.id === grab.id), to = add(grab.from, mul(grab.n, grab.d));
+        return w ? <DimArrow a={grab.from} b={to} y={w.h + 3} wpp={wpp} color={COL.accent} tone="accent"
+          text={`${grab.d < 0 ? '−' : ''}${grab.typed ? grab.typed.replace('-', '') : fmtMm(Math.abs(grab.d))}`} /> : null;
+      })()}
       {move && moveWalls.map(w => dimFor(w, 'accent', false))}
       {move && !selWall && moveWalls[0] && grips(moveWalls[0])}
 
@@ -2277,6 +2393,21 @@ const NumField: React.FC<{ cap: string; value: number; unit: string; onCommit: (
     );
   };
 
+/** Kayma alanı: yazılan değer kadar uygular (+ içeri, − dışarı) ve boşalır — kalıcı bir değeri yoktur. */
+const MoveField: React.FC<{ cap: string; onCommit: (v: number) => void; tip?: ReturnType<TipFn> }> = ({ cap, onCommit, tip }) => {
+  const [txt, setTxt] = useState('');
+  const commit = () => { const v = parseTyped(txt); if (v !== null && v !== 0) onCommit(v); setTxt(''); };
+  return (
+    <div className="sp-field" {...tip}>
+      <span className="dp-cap">{cap}</span>
+      <label className="dp-num">
+        <input value={txt} placeholder="0" onChange={e => setTxt(e.target.value)} onBlur={commit}
+          onKeyDown={e => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); if (e.key === 'Escape') { setTxt(''); (e.target as HTMLInputElement).blur(); } }} />
+        <span>mm</span>
+      </label>
+    </div>
+  );
+};
 /** Kiriş önizlemesi — plan: iki kolon arasında açıklığı kendiliğinden kaplayan kiriş (kesikli), oklu "auto" boy; R ile dik yön. */
 const BeamArt: React.FC<{ turned: boolean }> = ({ turned }) => {
   const ease = { transition: 'all .25s cubic-bezier(.4,0,.2,1)' };
@@ -2446,7 +2577,8 @@ export const SpacePanel: React.FC = () => {
   };
   const info = PAGE_INFO[page], running = !!info.tool && tool === info.tool;
   const prompt = move ? 'Move the node — click to place · type a length, Tab for the angle'
-    : grab ? (grab.kind === 'col' ? 'Move the column — click to place · Shift: free' : grab.kind === 'beamMove' ? 'Move the beam — it spans between the supports · click to place'
+    : grab ? (grab.kind === 'wall' ? 'Move the wall — click to place · or type a distance (− outward), Enter'
+      : grab.kind === 'col' ? 'Move the column — click to place · Shift: free' : grab.kind === 'beamMove' ? 'Move the beam — it spans between the supports · click to place'
       : 'Move the beam end — click to place · type a length')
     : tool === 'column' ? 'Click to place a column · R turns it 90° · Shift: free'
     : tool === 'beam' ? (bghost ? 'Click to place — the length comes from the supports · R other way' : 'Point between two walls or columns')
@@ -2526,6 +2658,8 @@ export const SpacePanel: React.FC = () => {
                   <NumField cap="Angle" value={selAng} unit="°" deg onCommit={v => setWallAngle(selWall.id, v)} tip={tip('From the X axis, counter-clockwise')} />
                   <NumField cap="Height" value={selWall.h} unit="mm" onCommit={v => patchWall(selWall.id, { h: v })} />
                   <NumField cap="Thickness" value={selWall.t} unit="mm" min={10} onCommit={v => patchWall(selWall.id, { t: v })} />
+                  <MoveField cap="Move in / out" onCommit={v => shiftWall(selWall.id, v)}
+                    tip={tip('Move the whole wall: + into the room, − outward. Joined walls, columns and beams follow — or drag the orange arrow')} />
                 </div>
                 <div className="sp-row" style={{ marginTop: 10, justifyContent: 'flex-end' }}>
                   <button className="sp-del" onClick={() => deleteWall(selWall.id)} {...tip('Delete the wall', 'Del')}><Icon name="delete" size={16} />Delete</button>
