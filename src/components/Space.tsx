@@ -776,8 +776,9 @@ export function setColumnSize(id: string, axis: 'w' | 'd', v: number) {
  *  "duvarlara tıklamadan, farenin durduğu yere göre hesaplansın"). Fare nerede durursa kiriş orada, açıklığı kendiliğinden bulur:
  *  - ODA İÇİ: kiriş kotuna uzanan desteklere (duvar / kolon / öteki kiriş) iki yana ışın atılır; yön adayları duvar / kolon / kiriş yönleri
  *    ve X / Y. Öncelik: iki ucu desteğe değen > tek ucu değen; sonra kolona oturan uç sayısı; sonra en kısa açıklık (R: ona dik olan,
- *    taşırken kendi yönüne en yakın olan). Tek yanda destek yoksa kiriş o yanda imlece kadar uzanır (konsol); hiç destek yoksa imlece ortalı.
- *    Uçlar desteğin yüzünde biter; yanal olarak duvar / kolon / kiriş yüzüne yaslanır ya da duvar / kolon eksenine ortalanır (Shift serbest).
+ *    taşırken kendi yönüne en yakın olan). Bir yanda destek yoksa en yakın duvar yüzünün DOĞRULTUSUNA (izdüşüm) kadar uzanır; o da
+ *    yoksa imlece kadar (konsol); hiç destek yoksa imlece ortalı. Uçlar desteğin yüzünde biter. Yanal: kirişe paralel duvar / kolon yüzü
+ *    kiriş genişliği kadar yakınsa kiriş o yüze dayanır (sağ / sol duvar mıknatısı); yoksa kolon / duvar eksenine ortalanır (Shift serbest).
  *  - DUVARIN ÜSTÜ: kiriş o duvarın ekseni boyunca duvara oturur (duvar hattı kirişi): aynı hattaki duvar dizisinin iki ucuna kadar, köşede
  *    bağlanan duvarın dış yüzüne kadar uzar; arada kolon / kiriş varsa onun yüzünde biter. */
 function beamAt(raw: P2, tol: number, free: boolean, cfg: { w: number; d: number; top: number; rot: number }, exId: string | null, keepAng?: number):
@@ -837,33 +838,82 @@ function beamAt(raw: P2, tol: number, free: boolean, cfg: { w: number; d: number
   for (const c of s.cols) { addA(c.rot); addA(c.rot + 90); }
   for (const b of s.beams) if (b.id !== exId && dist(b.a, b.b) > 1) { const g = Math.atan2(b.b.y - b.a.y, b.b.x - b.a.x) / RAD; addA(g); addA(g + 90); }
   const gap = (x: number, y: number) => { const k = Math.abs(normDeg(x - y) % 180); return Math.min(k, 180 - k); };
-  const sides = (c: { tp: number; tn: number }) => (isFinite(c.tp) ? 1 : 0) + (isFinite(c.tn) ? 1 : 0);
+  // Karşıda duvar yoksa (Goker: "en mantıklı duvarın izdüşümünü al"): o yöne bakan duvar yüzlerinin SONSUZ doğrultuları — kirişe dik
+  // duran yüzlerden ileride ilk kesileni. Kiriş oraya dek uzanır (L oda, girintili oda, kısa duvar karşısı).
+  const faces: [P2, P2][] = [];
+  for (const o of outlines({ nodes: s.nodes, walls: s.walls }).values()) for (const e of o.edges) if (dist(e[0], e[1]) > 1) faces.push(e);
+  const proj = (p: P2, dir: P2): number => {
+    let best = Infinity;
+    for (const [a, b] of faces) {
+      const e = sub(b, a);
+      if (Math.abs(dot(unit(e), dir)) > 0.05) continue;   // yüz kirişe dik değil
+      const c = cross(dir, e);
+      if (Math.abs(c) < 1e-9) continue;
+      const t = cross(sub(a, p), e) / c;
+      if (t > 1 && t < best) best = t;
+    }
+    return best;
+  };
+  type Span = { tp: number; tn: number; cols: number; real: number; reach: number };
+  /** Gerçek değmeler (destek) + yoksa izdüşüm; real = gerçek destekli uç sayısı, reach = boyu belli uç sayısı. */
+  const full = (p: P2, u: P2): Span => {
+    const r = spanAt(p, u, all), real = (isFinite(r.tp) ? 1 : 0) + (isFinite(r.tn) ? 1 : 0);
+    const tp = isFinite(r.tp) ? r.tp : proj(p, u), tn = isFinite(r.tn) ? r.tn : proj(p, mul(u, -1));
+    return { tp, tn, cols: r.cols, real, reach: (isFinite(tp) ? 1 : 0) + (isFinite(tn) ? 1 : 0) };
+  };
   const span = (c: { tp: number; tn: number }) => (isFinite(c.tp) ? c.tp : 0) + (isFinite(c.tn) ? c.tn : 0);
-  const cands = angs.map(a => ({ a, ...spanAt(raw, dirOf(a * RAD), all) })).filter(c => sides(c) > 0);
-  // Hiç destek yoksa: imlece ortalı, varsayılan boyda (X; R ile Y).
+  const cands = angs.map(a => ({ a, ...full(raw, dirOf(a * RAD)) })).filter(c => c.reach > 0);
+  // Hiç destek / duvar doğrultusu yoksa: imlece ortalı, varsayılan boyda (X; R ile Y).
   if (!cands.length) {
     const u = dirOf((keepAng ?? (cfg.rot ? 90 : 0)) * RAD);
     return { a: sub(raw, mul(u, 1500)), b: add(raw, mul(u, 1500)), guides: [] };
   }
-  // Öncelik: iki ucu desteğe değen > tek ucu; kolona oturan uç sayısı; en kısa açıklık.
-  cands.sort((p, q) => sides(q) - sides(p) || q.cols - p.cols || span(p) - span(q));
+  // Öncelik: boyu iki ucundan belli > tek ucu; gerçek destekli uç sayısı; kolona oturan uç sayısı; en kısa açıklık.
+  const rank = (p: Span, q: Span) => q.reach - p.reach || q.real - p.real || q.cols - p.cols || span(p) - span(q);
+  cands.sort(rank);
   let pick = cands[0];
-  if (keepAng !== undefined) pick = [...cands].sort((p, q) => gap(p.a, keepAng) - gap(q.a, keepAng) || sides(q) - sides(p) || span(p) - span(q))[0];
+  if (keepAng !== undefined) pick = [...cands].sort((p, q) => gap(p.a, keepAng) - gap(q.a, keepAng) || rank(p, q))[0];
   else if (cfg.rot) pick = cands.find(c => gap(c.a, cands[0].a + 90) < 0.1) ?? cands[0];
   const u = dirOf(pick.a * RAD), n = leftN(u), guides: [P2, P2][] = [];
-  let p = raw, sp = { tp: pick.tp, tn: pick.tn };
+  let p = raw, sp: Span = pick;
   if (!free) {
-    // Yanal yaslanma çizgileri: duvar / kolon / kiriş yüzleri, duvar eksenleri, kolonların iki ekseni (kiriş kolon hattına ortalanır).
-    const lines = snapLines(s, null);
-    for (const c of s.cols) { const { ux, uy } = colAxes(c.rot); lines.push({ p: sub(c.c, mul(ux, c.w / 2)), q: add(c.c, mul(ux, c.w / 2)), center: true }, { p: sub(c.c, mul(uy, c.d / 2)), q: add(c.c, mul(uy, c.d / 2)), center: true }); }
-    for (const b of s.beams) if (b.id !== exId) { const P = beamPoly(b); P.forEach((x, i) => lines.push({ p: x, q: P[(i + 1) % 4] })); lines.push({ p: b.a, q: b.b, center: true }); }
-    const sn = axisSnap(raw, n, half, u, Math.min(Math.max(isFinite(pick.tp) ? pick.tp : 0, isFinite(pick.tn) ? pick.tn : 0, MIN), 20000), lines, tol * 1.4);
-    if (sn) {
-      const q = add(raw, mul(n, sn.shift)), sq = spanAt(q, u, all);
-      if (sides(sq) >= sides(pick)) { p = q; sp = sq; guides.push([sn.line.p, sn.line.q]); }
+    const cu = dot(raw, u), cn = dot(raw, n);
+    const lo = cu - (isFinite(pick.tn) ? pick.tn : 1000), hi = cu + (isFinite(pick.tp) ? pick.tp : 1000);
+    // 1) Yan duvara yaslanma (mıknatıs): kirişe paralel duvar / kolon yüzü yakınsa (kiriş genişliği kadar) kiriş o yüze dayanır.
+    const reachN = Math.max(cfg.w * 1.2, tol * 4);
+    let best: { q: P2; sp: Span; d: number; e: [P2, P2] } | null = null;
+    const par: [P2, P2][] = [...faces];
+    for (const c of s.cols) { const P = colPoly(c); P.forEach((x, k) => par.push([x, P[(k + 1) % 4]])); }
+    for (const e of par) {
+      const d = unit(sub(e[1], e[0]));
+      if (Math.abs(cross(d, u)) > 0.02) continue;   // kirişe paralel değil
+      const a = dot(e[0], u), b = dot(e[1], u);
+      if (Math.max(a, b) < lo + 1 || Math.min(a, b) > hi - 1) continue;   // kirişin boyunca değil
+      const k = dot(e[0], n);
+      for (const target of [k - half, k + half]) {
+        const sh = target - cn;
+        if (Math.abs(sh) > reachN || (best && Math.abs(sh) >= best.d)) continue;
+        const q = add(raw, mul(n, sh));
+        if (all.some(m => inMass(m, q))) continue;   // yüzün öteki (duvar içi) tarafı değil
+        const sq = full(q, u);
+        if (sq.reach < pick.reach) continue;
+        best = { q, sp: sq, d: Math.abs(sh), e };
+      }
+    }
+    if (best) { p = best.q; sp = best.sp; guides.push(best.e); }
+    else {
+      // 2) Kolon / duvar eksenine ortalama, kiriş yüzlerine yaslanma.
+      const lines = snapLines(s, null);
+      for (const c of s.cols) { const { ux, uy } = colAxes(c.rot); lines.push({ p: sub(c.c, mul(ux, c.w / 2)), q: add(c.c, mul(ux, c.w / 2)), center: true }, { p: sub(c.c, mul(uy, c.d / 2)), q: add(c.c, mul(uy, c.d / 2)), center: true }); }
+      for (const b of s.beams) if (b.id !== exId) { const P = beamPoly(b); P.forEach((x, k) => lines.push({ p: x, q: P[(k + 1) % 4] })); lines.push({ p: b.a, q: b.b, center: true }); }
+      const sn = axisSnap(raw, n, half, u, Math.min(Math.max(hi - cu, cu - lo, MIN), 20000), lines, tol * 1.4);
+      if (sn) {
+        const q = add(raw, mul(n, sn.shift)), sq = full(q, u);
+        if (sq.reach >= pick.reach) { p = q; sp = sq; guides.push([sn.line.p, sn.line.q]); }
+      }
     }
   }
-  // Desteği olmayan yan: imlece kadar (konsol), en az MIN boy.
+  // Boyu belirsiz kalan yan (ne destek ne duvar doğrultusu): imlece kadar, en az MIN boy.
   let { tp, tn } = sp;
   if (!isFinite(tp)) tp = Math.max(0, MIN - tn);
   if (!isFinite(tn)) tn = Math.max(0, MIN - tp);
