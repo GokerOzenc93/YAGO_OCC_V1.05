@@ -76,7 +76,8 @@ function offsetPath(pts: P2[], ds: number[], closed: boolean): P2[] {
 }
 
 // ═════════════════════════════════════════════════ 2. DUVAR GEOMETRİSİ ═════════════════════════════════════════════════
-export interface SpaceWall { id: string; a: string; b: string; t: number; h: number }
+/** inner: mekânın iç yüzünün tarafı (a → b yönüne göre +1 sol, −1 sağ) — çizilen noktalar o yüzdedir; ölçüler o yüzden alınır. */
+export interface SpaceWall { id: string; a: string; b: string; t: number; h: number; inner?: 1 | -1 }
 type Graph = { nodes: Record<string, P2>; walls: SpaceWall[] };
 /** Duvarın plan konturu: poly = katı (ExtrudeGeometry), edges = çizilecek kenarlar (birleşim dikişleri hariç). */
 type Ol = { poly: P2[]; edges: [P2, P2][] };
@@ -364,7 +365,6 @@ function rayHit(o: P2, u: P2, ms: Mass[], max = 40000): number | null {
 }
 
 // ═════════════════════════════════════════════════ 3. DEPO VE İŞLEMLER ═════════════════════════════════════════════════
-type Justify = 'left' | 'centre' | 'right';
 type AngleMode = 'axis' | 'corner';
 type Snap = { kind: SnapKind; p: P2; nodeId?: string; wallId?: string; center?: boolean };
 type Track = { from: P2; ang: number; kind: 'ortho' | 'polar' | 'lock' };
@@ -380,7 +380,7 @@ export interface SpaceState {
   nodes: Record<string, P2>; walls: SpaceWall[]; cols: SpaceColumn[]; beams: SpaceBeam[];
   tool: Tool | null;
   /** Yeni duvar ayarları: yükseklik, kalınlık, referans çizgisi (sol yüz / eksen / sağ yüz), açı girişi (X ekseninden / iki duvar arası). */
-  cfg: { h: number; t: number; justify: Justify; angle: AngleMode };
+  cfg: { h: number; t: number; angle: AngleMode };
   /** Yeni kolon: en (yerel X — duvara yaslanınca duvar boyunca), derinlik, yükseklik, ek dönüş (0 / 90). */
   ccfg: { w: number; d: number; h: number; rot: number };
   /** Yeni kiriş: genişlik, sarkma (derinlik), üst kotu, yön tercihi (0: en kısa açıklık, 90: ona dik olan). */
@@ -406,7 +406,7 @@ export interface SpaceState {
 const DYN0: Dyn = { field: 'len', len: null, ang: null, typed: '' };
 export const useSpace = create<SpaceState>(() => ({
   nodes: {}, walls: [], cols: [], beams: [], tool: null,
-  cfg: { h: 2700, t: 200, justify: 'centre', angle: 'axis' },
+  cfg: { h: 2700, t: 200, angle: 'axis' },
   ccfg: { w: 400, d: 400, h: 2700, rot: 0 },
   bcfg: { w: 250, d: 500, top: 2700, rot: 0 },
   floor: { on: true, over: 100 }, show: { wall: true, floor: true, struct: true }, layers: { wall: null, floor: null, struct: null },
@@ -415,7 +415,40 @@ export const useSpace = create<SpaceState>(() => ({
 const get = useSpace.getState, set = useSpace.setState;
 let seq = 0;
 const uid = (p: string) => `${p}${Date.now().toString(36)}${(seq++).toString(36)}`;
-const justOff = (c: SpaceState['cfg']) => (c.justify === 'left' ? -c.t / 2 : c.justify === 'right' ? c.t / 2 : 0);
+/** Çizilen noktalar MEKÂNIN İÇ YÜZÜDÜR, kalınlık arkaya (dışa) gider (Goker, 17 Aralık 2026 — "mekânın içi her zaman net kalır; iç / dış /
+ *  merkez sormaya gerek yok"). İç taraf dizinin dönüş yönünden çıkar: saat yönünün tersine (alan > 0) iç sol, duvar gövdesi sağda → eksen
+ *  sağa kayar (−t/2); saat yönünde tersi. Düz dizide iç taraf, öteki duvarların bulunduğu taraftır; hiçbiri yoksa sol. Dizi döndükçe
+ *  (yeni nokta, imleç) taraf yeniden çözülür ve dizinin kendi düğümleri yeni eksene taşınır. */
+function faceOff(pts: P2[], t: number, others: P2[]): number {
+  let L = 0;
+  for (let i = 1; i < pts.length; i++) L += dist(pts[i], pts[i - 1]);
+  const A = pts.length >= 3 ? areaOf(pts) : 0;
+  if (Math.abs(A) > 1e-3 * L * L) return A > 0 ? -t / 2 : t / 2;
+  if (others.length && pts.length >= 2 && dist(pts[0], pts[pts.length - 1]) > 1) {
+    const c = mul(others.reduce((a, p) => add(a, p), v2(0, 0)), 1 / others.length), side = cross(sub(pts[pts.length - 1], pts[0]), sub(c, pts[0]));
+    if (Math.abs(side) > 1) return side > 0 ? -t / 2 : t / 2;
+  }
+  return -t / 2;
+}
+/** Duvarın iç yüzü tarafı: kayıtlı değilse duvarların ağırlık merkezinin bulunduğu yan (eski çizimler). */
+function innerSide(g: Graph, w: SpaceWall): 1 | -1 {
+  if (w.inner) return w.inner;
+  const a = g.nodes[w.a], b = g.nodes[w.b], ps = Object.values(g.nodes);
+  if (!a || !b || !ps.length) return 1;
+  const c = mul(ps.reduce((x, p) => add(x, p), v2(0, 0)), 1 / ps.length);
+  return dot(leftN(unit(sub(b, a))), sub(c, a)) >= 0 ? 1 : -1;
+}
+/** İç yüz kenarı a → b sırasıyla (eksen yönünde) ve uzunluğu. */
+function innerFace(g: Graph, w: SpaceWall, o: Ol | undefined): { p: P2; q: P2; L: number } | null {
+  const a = g.nodes[w.a], b = g.nodes[w.b];
+  if (!a || !b || !o) return null;
+  const e = o.edges[innerSide(g, w) > 0 ? 1 : 0], d = unit(sub(b, a));
+  if (!e) return null;
+  const [p, q] = dot(e[0], d) <= dot(e[1], d) ? [e[0], e[1]] : [e[1], e[0]];
+  return { p, q, L: dist(p, q) };
+}
+const chainD = (nodes: Record<string, P2>, ch: Pick<Chain, 'ids'>, pts: P2[], t: number) =>
+  faceOff(pts, t, Object.entries(nodes).filter(([id]) => !ch.ids.includes(id) && id !== '__tmpn').map(([, p]) => p));
 const newWall = (a: string, b: string, c: SpaceState['cfg']): SpaceWall => ({ id: uid('w'), a, b, t: c.t, h: c.h });
 const degreeOf = (walls: SpaceWall[], id: string) => walls.reduce((n, w) => n + (w.a === id ? 1 : 0) + (w.b === id ? 1 : 0), 0);
 function prune(nodes: Record<string, P2>, walls: SpaceWall[], keep: string[] = []): Record<string, P2> {
@@ -448,6 +481,9 @@ function splitWall(nodes: Record<string, P2>, walls: SpaceWall[], wallId: string
   walls.push({ ...w, id: uid('w'), a: id });
   return id;
 }
+/** Dizinin duvarlarına iç yüz tarafı: eksen sağa kaydıysa (d < 0) iç yüz soldadır. */
+const markInner = (walls: SpaceWall[], ids: string[], d: number): SpaceWall[] =>
+  walls.map(w => (ids.includes(w.a) && ids.includes(w.b) ? { ...w, inner: d < 0 ? 1 : -1 } : w));
 /** Dizinin kendi düğümleri referans çizgisinden eksene (ofset) taşınır. */
 function placeChain(nodes: Record<string, P2>, ch: Chain, closed: boolean) {
   const pts = ch.d ? offsetPath(ch.pts, ch.pts.map(() => ch.d), closed) : ch.pts;
@@ -542,17 +578,12 @@ function addPoint(p: P2, snap: Snap | null) {
   if (s.tool !== 'wall') return;
   ensureLayers();
   const nodes = { ...s.nodes }, walls = [...s.walls], ch = s.chain;
-  const attach = (lastId?: string): string | null => {
-    if (s.cfg.justify !== 'centre' || !snap) return null;
-    if (snap.nodeId && nodes[snap.nodeId]) return snap.nodeId === lastId ? null : snap.nodeId;
-    if (snap.center && snap.wallId) return splitWall(nodes, walls, snap.wallId, snap.p);
-    return null;
-  };
+  void snap;   // iç yüz çiziminde noktalar var olan düğümlere bağlanmaz (düğümler eksende); yakalama yalnız konumu verir
   if (!ch) {
     pushUndo();
-    const ex = attach(), id = ex ?? uid('n');
-    if (!ex) nodes[id] = { ...p };
-    set({ nodes, walls, chain: { pts: [{ ...p }], ids: [id], own: [!ex], d: justOff(s.cfg) }, dyn: DYN0, sel: null });
+    const id = uid('n');
+    nodes[id] = { ...p };
+    set({ nodes, walls, chain: { pts: [{ ...p }], ids: [id], own: [true], d: -s.cfg.t / 2 }, dyn: DYN0, sel: null });
     return;
   }
   const last = ch.pts[ch.pts.length - 1], lastId = ch.ids[ch.ids.length - 1];
@@ -560,19 +591,19 @@ function addPoint(p: P2, snap: Snap | null) {
   if (ch.pts.length >= 3 && dist(p, ch.pts[0]) < 0.5) {
     pushUndo();
     walls.push(newWall(lastId, ch.ids[0], s.cfg));
-    placeChain(nodes, ch, true);
-    set({ nodes, walls, chain: null, dyn: DYN0 });
+    const d = chainD(s.nodes, ch, ch.pts, s.cfg.t);
+    placeChain(nodes, { ...ch, d }, true);
+    set({ nodes, walls: markInner(walls, ch.ids, d), chain: null, dyn: DYN0 });
     return;
   }
-  const ex = attach(lastId);
-  if (ex && walls.some(w => (w.a === ex && w.b === lastId) || (w.b === ex && w.a === lastId))) return;   // aynı duvar ikinci kez
   pushUndo();
-  const id = ex ?? uid('n');
-  if (!ex) nodes[id] = { ...p };
+  const id = uid('n');
+  nodes[id] = { ...p };
   walls.push(newWall(lastId, id, s.cfg));
-  const next: Chain = { ...ch, pts: [...ch.pts, { ...p }], ids: [...ch.ids, id], own: [...ch.own, !ex] };
+  const pts = [...ch.pts, { ...p }];
+  const next: Chain = { ...ch, pts, ids: [...ch.ids, id], own: [...ch.own, true], d: chainD(s.nodes, ch, pts, s.cfg.t) };
   placeChain(nodes, next, false);
-  set({ nodes, walls, chain: next, dyn: DYN0 });
+  set({ nodes, walls: markInner(walls, next.ids, next.d), chain: next, dyn: DYN0 });
 }
 /** Çizim sürerken sahnede gösterilen grafik: dizi + imleçteki geçici duvar (köşeler canlı çözülür). */
 function previewGraph(s: Pick<SpaceState, 'nodes' | 'walls' | 'chain' | 'cursor' | 'tool' | 'cfg'>): { g: Graph; temp: string | null } {
@@ -583,12 +614,12 @@ function previewGraph(s: Pick<SpaceState, 'nodes' | 'walls' | 'chain' | 'cursor'
   const nodes = { ...s.nodes }, walls = [...s.walls], tid = '__tmpw';
   if (ch.pts.length >= 3 && dist(p, ch.pts[0]) < 0.5) {
     walls.push({ id: tid, a: lastId, b: ch.ids[0], t: s.cfg.t, h: s.cfg.h });
-    placeChain(nodes, ch, true);
+    placeChain(nodes, { ...ch, d: chainD(s.nodes, ch, ch.pts, s.cfg.t) }, true);
   } else {
-    const sn = s.cursor.snap, nid = s.cfg.justify === 'centre' && sn?.nodeId && sn.nodeId !== lastId && nodes[sn.nodeId] ? sn.nodeId : '__tmpn';
-    if (nid === '__tmpn') nodes[nid] = { ...p };
+    const nid = '__tmpn', pts = [...ch.pts, p];
+    nodes[nid] = { ...p };
     walls.push({ id: tid, a: lastId, b: nid, t: s.cfg.t, h: s.cfg.h });
-    placeChain(nodes, { ...ch, pts: [...ch.pts, p], ids: [...ch.ids, nid], own: [...ch.own, nid === '__tmpn'] }, false);
+    placeChain(nodes, { ...ch, pts, ids: [...ch.ids, nid], own: [...ch.own, true], d: chainD(s.nodes, ch, pts, s.cfg.t) }, false);
   }
   return { g: { nodes, walls }, temp: tid };
 }
@@ -629,12 +660,28 @@ function freeEnd(s: SpaceState, w: SpaceWall): { fixed: string; free: string } {
   const moveA = degreeOf(s.walls, w.b) > 1 && degreeOf(s.walls, w.a) === 1;
   return moveA ? { fixed: w.b, free: w.a } : { fixed: w.a, free: w.b };
 }
+/** Uzunluk = İÇ YÜZ uzunluğu (mekânın net ölçüsü); eksen boyu köşe farkı korunarak buna göre ayarlanır. */
 export function setWallLength(id: string, L: number) {
   const s = get(), w = s.walls.find(x => x.id === id);
   if (!w || !(L > 1)) return;
+  const g = { nodes: s.nodes, walls: s.walls }, f0 = innerFace(g, w, outlines(g).get(w.id));
   const { fixed, free } = freeEnd(s, w), f = s.nodes[fixed], d = unit(sub(s.nodes[free], f));
+  // Köşe gönyeleri uç taşındıkça değişir (bağlı duvar eğilir) → iç yüz tam L olana dek birkaç adımda düzeltilir.
+  let Lx = f0 ? L + (dist(s.nodes[free], f) - f0.L) : L, nodes = s.nodes;
+  for (let i = 0; i < 6 && Lx > 1; i++) {
+    nodes = { ...s.nodes, [free]: add(f, mul(d, Lx)) };
+    const g2 = { nodes, walls: s.walls }, fi = innerFace(g2, w, outlines(g2).get(w.id));
+    if (!fi || Math.abs(fi.L - L) < 0.05) break;
+    Lx += L - fi.L;
+  }
+  if (!(Lx > 1)) return;
   pushUndo();
-  set({ nodes: { ...s.nodes, [free]: add(f, mul(d, L)) } });
+  set({ nodes });
+}
+/** Duvarın iç yüz uzunluğu (yoksa eksen boyu). */
+function wallLength(g: Graph, w: SpaceWall): number {
+  const f = innerFace(g, w, outlines(g).get(w.id));
+  return f ? f.L : g.nodes[w.a] && g.nodes[w.b] ? dist(g.nodes[w.a], g.nodes[w.b]) : 0;
 }
 /** Açı: a → b yönünün +X'ten açısı. */
 export function setWallAngle(id: string, deg: number) {
@@ -779,12 +826,11 @@ export function setColumnSize(id: string, axis: 'w' | 'd', v: number) {
  *    taşırken kendi yönüne en yakın olan). Bir yanda destek yoksa en yakın duvar yüzünün DOĞRULTUSUNA (izdüşüm) kadar uzanır; o da
  *    yoksa imlece kadar (konsol); hiç destek yoksa imlece ortalı. Uçlar desteğin yüzünde biter. Yanal: kirişe paralel duvar / kolon yüzü
  *    kiriş genişliği kadar yakınsa kiriş o yüze dayanır (sağ / sol duvar mıknatısı); yoksa kolon / duvar eksenine ortalanır (Shift serbest).
- *  - DUVARIN ÜSTÜ: kiriş o duvarın ekseni boyunca duvara oturur (duvar hattı kirişi): aynı hattaki duvar dizisinin iki ucuna kadar, köşede
- *    bağlanan duvarın dış yüzüne kadar uzar; arada kolon / kiriş varsa onun yüzünde biter. */
-function beamAt(raw: P2, tol: number, free: boolean, cfg: { w: number; d: number; top: number; rot: number }, exId: string | null, keepAng?: number):
+ *  - DUVARIN ÜSTÜ: kiriş duvara geçmez — duvarın iç (oda) yüzüne yaslanır, duvar yönünde uzanır; boyu oda içindeki gibi bulunur. */
+function beamAt(raw: P2, tol: number, free: boolean, cfg: { w: number; d: number; top: number; rot: number }, exId: string | null, keepAng?: number, exact = false):
   { a: P2; b: P2; guides: [P2, P2][] } | null {
   const s = get(), zb = cfg.top - cfg.d, half = cfg.w / 2, MIN = 300;
-  raw = v2(Math.round(raw.x / 10) * 10, Math.round(raw.y / 10) * 10);   // 10 mm adım (kolon gibi)
+  if (!exact) raw = v2(Math.round(raw.x / 10) * 10, Math.round(raw.y / 10) * 10);   // 10 mm adım (kolon gibi)
   const all = massesOf({ nodes: s.nodes, walls: s.walls }, s.cols, s.beams.filter(b => b.id !== exId)).filter(m => m.z1 > zb + 1 && m.z0 < cfg.top - 1);
   if (all.some(m => m.kind !== 'wall' && inMass(m, raw))) return null;   // imleç bir kolonun / kirişin üstünde
   /** İki yana açıklık (kenarlardan ve eksenden ışın; ilk değilen yüz) + o uçtaki destek kolon mu. */
@@ -804,30 +850,22 @@ function beamAt(raw: P2, tol: number, free: boolean, cfg: { w: number; d: number
     return { tp, tn, cols: (cp ? 1 : 0) + (cn ? 1 : 0) };
   };
 
-  // ── Duvarın üstü: duvar hattı kirişi ──
+  // ── Duvarın üstü: kiriş duvarın İÇ yüzüne yaslanır (Goker: "kirişi her zaman duvarın içine doğru snaple, duvara geçmesin") ──
+  // İç taraf: duvarların ağırlık merkezinin bulunduğu yan (tek duvarda imlecin bulunduğu yan). Kiriş o yüzün önünde, duvar yönünde
+  // uzanır; boyunu oda içindeki gibi destekler (dik duvarların iç yüzü, kolon, kiriş) ya da izdüşüm belirler.
   const onWall = all.find(m => m.kind === 'wall' && inMass(m, raw));
-  if (onWall) {
+  if (onWall && !exact) {
     const w = s.walls.find(x => x.id === onWall.id), A = w && s.nodes[w.a], B = w && s.nodes[w.b];
     if (!w || !A || !B || dist(A, B) < 1) return null;
-    const u = unit(sub(B, A)), at = (q: P2) => dot(sub(q, A), u);
-    const line = (x: SpaceWall) => { const a = s.nodes[x.a], b = s.nodes[x.b]; return !!a && !!b && Math.abs(cross(u, unit(sub(b, a)))) < 1e-3 && Math.abs(cross(u, sub(a, A))) < 1; };
-    // Aynı hattaki duvarların birleşik aralığı (düz devam eden duvarlar tek hat).
-    const iv = s.walls.filter(line).map(x => [at(s.nodes[x.a]), at(s.nodes[x.b])].sort((p, q) => p - q) as [number, number]).sort((p, q) => p[0] - q[0]);
-    const k0 = at(raw);
-    let lo = Math.min(at(A), at(B)), hi = Math.max(at(A), at(B));
-    for (let grow = true; grow;) { grow = false; for (const [a, b] of iv) if (b >= lo - 1 && a <= hi + 1 && (a < lo - 1e-6 || b > hi + 1e-6)) { lo = Math.min(lo, a); hi = Math.max(hi, b); grow = true; } }
-    // Uçta bağlanan (hattın dışındaki) duvarların yarı kalınlığı kadar uzar → köşeyi dış yüze dek kaplar.
-    const ext = (k: number) => {
-      const P = add(A, mul(u, k));
-      return s.walls.filter(x => !line(x) && [x.a, x.b].some(id => s.nodes[id] && dist(s.nodes[id], P) < 1)).reduce((e, x) => Math.max(e, x.t / 2), 0);
-    };
-    const p = add(A, mul(u, k0));
-    let tp = hi + ext(hi) - k0, tn = k0 - (lo - ext(lo));
-    // Arada kolon / kiriş varsa onun yüzünde biter.
-    const sp = spanAt(p, u, all.filter(m => m.kind !== 'wall'));
-    tp = Math.min(tp, sp.tp); tn = Math.min(tn, sp.tn);
-    if (tp + tn < 1) return null;
-    return { a: sub(p, mul(u, tn)), b: add(p, mul(u, tp)), guides: [[add(A, mul(u, lo)), add(A, mul(u, hi))]] };
+    const u = unit(sub(B, A)), n = leftN(u), ps = Object.values(s.nodes);
+    const c = mul(ps.reduce((a, p) => add(a, p), v2(0, 0)), 1 / Math.max(ps.length, 1));
+    let side = Math.sign(dot(sub(c, A), n));
+    if (Math.abs(dot(sub(c, A), n)) < 1) side = Math.sign(dot(sub(raw, A), n)) || 1;
+    const q = add(add(A, mul(u, dot(sub(raw, A), u))), mul(n, side * (w.t / 2 + half)));
+    const r = beamAt(q, tol, true, cfg, exId, Math.atan2(u.y, u.x) / RAD, true);
+    const o = outlines({ nodes: s.nodes, walls: s.walls }).get(w.id), face = o?.edges[side > 0 ? 1 : 0];
+    if (r && face) r.guides.push(face);
+    return r;
   }
 
   // ── Oda içi ──
@@ -1016,7 +1054,7 @@ export function setGap(id: string, key: string, v: number) {
 /** Ayar değişimi: kalınlık / referans çizgisi dizinin ortasında değişirse dizi orada biter (eski duvarlar kaymasın). */
 export function setWallCfg(p: Partial<SpaceState['cfg']>) {
   const s = get();
-  if (s.chain && (('t' in p && p.t !== s.cfg.t) || ('justify' in p && p.justify !== s.cfg.justify))) finishChain();
+  if (s.chain && 't' in p && p.t !== s.cfg.t) finishChain();
   // Duvar yüksekliği değişince ona eşit duran kolon yüksekliği / kiriş üst kotu da izler (tavan aynı).
   if (p.h !== undefined && p.h !== s.cfg.h) {
     if (s.ccfg.h === s.cfg.h) set({ ccfg: { ...s.ccfg, h: p.h } });
@@ -1939,18 +1977,14 @@ export const SpaceLayer: React.FC = () => {
   const selWall = sel ? walls.find(w => w.id === sel) ?? null : null;
   const selCol = sel ? cols.find(c => c.id === sel) ?? null : null;
   const selBeam = sel ? beams.find(b => b.id === sel) ?? null : null;
-  const centroid = useMemo(() => {
-    const ps = Object.values(nodes);
-    return ps.length ? mul(ps.reduce((a, p) => add(a, p), v2(0, 0)), 1 / ps.length) : v2(0, 0);
-  }, [nodes]);
   /** Ölçü duvarın dışına (odanın merkezinden uzağa) yazılır. */
+  /** Ölçü İÇ YÜZDEN (mekânın net boyu), odanın içine yazılır. */
   const dimFor = (w: SpaceWall, tone: 'ink' | 'accent', editable: boolean) => {
-    const a = nodes[w.a], b = nodes[w.b];
-    if (!a || !b) return null;
-    const mid = mul(add(a, b), 0.5), n = leftN(unit(sub(b, a))), s = dot(n, sub(centroid, mid)) > 0 ? -1 : 1;
+    const g = { nodes, walls }, f = innerFace(g, w, outlines(g).get(w.id));
+    if (!f) return null;
     return (
-      <DimRun key={`d${w.id}`} a={a} b={b} side={s * (w.t / 2 + 24 * wpp)} gap={w.t / 2 + 3 * wpp} y={w.h + 3} wpp={wpp} color={tone === 'accent' ? COL.accent : COL.dim}
-        text={fmtMm(dist(a, b))} tone={tone} title={editable ? 'Wall length — click to type a new length' : undefined}
+      <DimRun key={`d${w.id}`} a={f.p} b={f.q} side={innerSide(g, w) * 24 * wpp} gap={3 * wpp} y={w.h + 3} wpp={wpp} color={tone === 'accent' ? COL.accent : COL.dim}
+        text={fmtMm(f.L)} tone={tone} title={editable ? 'Inside length — click to type a new length' : undefined}
         onCommit={editable ? v => setWallLength(w.id, v) : undefined} />
     );
   };
@@ -2087,8 +2121,8 @@ export const SpaceLayer: React.FC = () => {
         <>
           <AngleArc at={base} from={prevA !== null ? prevA + Math.PI : 0} to={curAng} y={yTop} wpp={wpp}
             label={fmtDeg(prevA !== null ? Math.abs(cornerOf(prevA, curAng)) : normDeg(curAng / RAD))} />
-          {/* Ölçü, gövdenin OLMADIĞI yana yazılır (sol yüz kipinde gövde sağda kalır, sağ yüz kipinde solda). */}
-          <DimRun a={base} b={cursor!.p} side={(cfg.justify === 'right' ? -1 : 1) * ((cfg.justify === 'centre' ? cfg.t / 2 : 0) + 22 * wpp)}
+          {/* Ölçü, gövdenin OLMADIĞI yana (odanın içine) yazılır. */}
+          <DimRun a={base} b={cursor!.p} side={(chain && chainD(nodes, chain, [...chain.pts, cursor!.p], cfg.t) > 0 ? -1 : 1) * 22 * wpp}
             gap={3 * wpp} y={yTop} wpp={wpp} color={COL.accent} text={fmtMm(segLen)} tone="accent" />
         </>
       )}
@@ -2196,38 +2230,6 @@ const NumField: React.FC<{ cap: string; value: number; unit: string; onCommit: (
     );
   };
 
-/** Referans çizgisi seçimi — plan kesiti: duvar şeridi (taralı), çizim yönü oku ve kesikli referans çizgisi; şeride tıklayarak da seçilir. */
-const JustifyArt: React.FC<{ value: Justify; t: number; onPick: (j: Justify) => void }> = ({ value, t, onPick }) => {
-  const [hov, setHov] = useState<Justify | null>(null);
-  const Y = { left: 24, centre: 37, right: 50 } as const, y = Y[value];
-  const zones: [Justify, number, number][] = [['left', 6, 30.5], ['centre', 30.5, 43.5], ['right', 43.5, 68]];
-  return (
-    <svg viewBox="0 0 236 74" className="sp-art" aria-hidden>
-      <defs>
-        <pattern id="sp-hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(-45)">
-          <line x1="0" y1="0" x2="0" y2="6" stroke="#a8a29e" strokeWidth="1" />
-        </pattern>
-      </defs>
-      <rect x="30" y="24" width="176" height="26" fill="#f3efe8" />
-      <rect x="30" y="24" width="176" height="26" fill="url(#sp-hatch)" />
-      <path d="M30 24H206M30 50H206" stroke="#44403c" strokeWidth="1.4" />
-      <path d="M30 24V50M206 24V50" stroke="#44403c" strokeWidth="0.8" />
-      <path d="M17 24V50M14 24h6M14 50h6" stroke="#9c9590" strokeWidth="0.9" />
-      <text x="13" y="40.5" fontSize="8.5" fontFamily={MONO_FONT} fill="#78716c" textAnchor="end" transform="rotate(-90 13 37)">{fmtMm(t)}</text>
-      {hov && hov !== value && <line x1="22" y1={Y[hov]} x2="214" y2={Y[hov]} stroke="#d6a487" strokeWidth="1.2" strokeDasharray="4 3" />}
-      <line x1="22" y1={y} x2="212" y2={y} stroke="#ea580c" strokeWidth="1.6" strokeDasharray="6 3.5" style={{ transition: 'all .25s cubic-bezier(.4,0,.2,1)' }} />
-      <circle cx="30" cy={y} r="3.2" fill="#fff" stroke="#ea580c" strokeWidth="1.6" style={{ transition: 'all .25s cubic-bezier(.4,0,.2,1)' }} />
-      <path d={`M212 ${y - 4}l7 4-7 4z`} fill="#ea580c" style={{ transition: 'all .25s cubic-bezier(.4,0,.2,1)' }} />
-      <text x="118" y="16" fontSize="8" fontFamily={UI_FONT} fill="#9c9590" textAnchor="middle" letterSpacing="0.06em">LEFT FACE</text>
-      <text x="118" y="66" fontSize="8" fontFamily={UI_FONT} fill="#9c9590" textAnchor="middle" letterSpacing="0.06em">RIGHT FACE</text>
-      {zones.map(([j, a, b]) => (
-        <g key={j} className="zone" onClick={() => onPick(j)} onMouseEnter={() => setHov(j)} onMouseLeave={() => setHov(null)}>
-          <rect x="4" y={a} width="228" height={b - a} rx="4" fill="transparent" />
-        </g>
-      ))}
-    </svg>
-  );
-};
 /** Kiriş önizlemesi — plan: iki kolon arasında açıklığı kendiliğinden kaplayan kiriş (kesikli), oklu "auto" boy; R ile dik yön. */
 const BeamArt: React.FC<{ turned: boolean }> = ({ turned }) => {
   const ease = { transition: 'all .25s cubic-bezier(.4,0,.2,1)' };
@@ -2378,10 +2380,10 @@ export const SpacePanel: React.FC = () => {
   if (drawer) return null;
 
   const selWall = sel ? walls.find(w => w.id === sel) ?? null : null;
-  const selLen = selWall && nodes[selWall.a] && nodes[selWall.b] ? dist(nodes[selWall.a], nodes[selWall.b]) : 0;
+  const selLen = selWall ? wallLength({ nodes, walls }, selWall) : 0;
   const selAng = selWall && nodes[selWall.a] && nodes[selWall.b] ? normDeg(Math.atan2(nodes[selWall.b].y - nodes[selWall.a].y, nodes[selWall.b].x - nodes[selWall.a].x) / RAD) : 0;
   const selCol = sel ? cols.find(c => c.id === sel) ?? null : null, selBeam = sel ? beams.find(b => b.id === sel) ?? null : null;
-  const total = walls.reduce((n, w) => n + (nodes[w.a] && nodes[w.b] ? dist(nodes[w.a], nodes[w.b]) : 0), 0);
+  const total = walls.reduce((n, w) => n + wallLength({ nodes, walls }, w), 0);
   const area = floor.on && (walls.length || cols.length) ? floorsOf({ nodes, walls }, floor.over, cols.map(colPoly)).reduce((n, f) => n + Math.abs(areaOf(f)), 0) : 0;
   const layerOf = (id: string | null) => accessoryLayers.find(l => l.id === id) ?? null;
   const run = (t: ToolDef) => {
@@ -2449,7 +2451,7 @@ export const SpacePanel: React.FC = () => {
           {selWall && (
             <Section title="Selected wall" right={<button className="dp-x" onClick={() => selectWall(null)} aria-label="Deselect" {...tip('Deselect', 'Esc')}><Icon name="close" size={18} /></button>}>
               <div className="sp-grid" style={{ gridTemplateColumns: '1fr 1fr' }}>
-                <NumField cap="Length" value={selLen} unit="mm" onCommit={v => setWallLength(selWall.id, v)} tip={tip('Length along the wall axis — the free end moves')} />
+                <NumField cap="Length" value={selLen} unit="mm" onCommit={v => setWallLength(selWall.id, v)} tip={tip('Inside length (room side) — the free end moves')} />
                 <NumField cap="Angle" value={selAng} unit="°" deg onCommit={v => setWallAngle(selWall.id, v)} tip={tip('Direction from the X axis, counter-clockwise')} />
                 <NumField cap="Height" value={selWall.h} unit="mm" onCommit={v => patchWall(selWall.id, { h: v })} />
                 <NumField cap="Thickness" value={selWall.t} unit="mm" min={10} onCommit={v => patchWall(selWall.id, { t: v })} />
@@ -2544,15 +2546,10 @@ export const SpacePanel: React.FC = () => {
           )}
 
           {(tool === 'wall' || !tool) && <Section title="Wall">
-            <span className="dp-cap" style={{ display: 'block', marginBottom: 5 }}>Drawing line</span>
-            <JustifyArt value={cfg.justify} t={cfg.t} onPick={j => setWallCfg({ justify: j })} />
-            <div className="dp-seg" style={{ marginTop: 7 }}>
-              {([['left', 'Left face'], ['centre', 'Centre'], ['right', 'Right face']] as [Justify, string][]).map(([j, l]) => (
-                <button key={j} className={cfg.justify === j ? 'on' : ''} onClick={() => setWallCfg({ justify: j })}
-                  {...tip(j === 'centre' ? 'Points are on the wall axis — joins to other walls' : `Points are on the ${l.toLowerCase()} — draw along a known inner or outer size`)}>{l}</button>
-              ))}
-            </div>
-            <div className="sp-grid" style={{ gridTemplateColumns: '1fr 1fr', marginTop: 12 }}>
+            <span style={{ display: 'block', fontSize: 10.5, color: P.faint, lineHeight: '13px', marginBottom: 8 }}>
+              Click the inside corners of the room — the thickness goes outward, so the room size stays exact
+            </span>
+            <div className="sp-grid" style={{ gridTemplateColumns: '1fr 1fr' }}>
               <NumField cap="Height" value={cfg.h} unit="mm" onCommit={v => setWallCfg({ h: v })} tip={tip('Height of the next walls')} />
               <NumField cap="Thickness" value={cfg.t} unit="mm" min={10} onCommit={v => setWallCfg({ t: v })} tip={tip('Thickness of the next walls')} />
             </div>
