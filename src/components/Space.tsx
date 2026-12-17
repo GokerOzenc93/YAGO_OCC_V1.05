@@ -1,9 +1,10 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { create } from 'zustand';
 import { Line, Html } from '@react-three/drei';
 import { useThree, useFrame } from '@react-three/fiber';
-import { useAppStore, OrthoMode, SnapType, useChrome, PANEL_W, SPACE_W, PANEL_SLIDE, playPanelEntrance, type SceneToolStatus } from '../store';
+import { useAppStore, OrthoMode, SnapType, useChrome, PANEL_W, SPACE_W, PANEL_SLIDE, SIDE_STRIP_W, type SceneToolStatus } from '../store';
 import { useDraft, setSpaceOpen, setPanelOpen, setAids, cancelCommand, commandActive, SNAP_LABEL, type SnapKind } from './Draft';
 import { dimActive } from './Dim';
 import { SnapGlyph, PANEL_CSS, P, Section, TIP_BOX, tipField } from './DraftView';
@@ -145,7 +146,8 @@ export function wallCollisionSegments(): number[][] {
   const s = useSpace.getState();
   // Duvarlar + kolonlar (zemine basan kütleler; kiriş başın üstünde kalır) — birleşik dış hat.
   const ms = massesOf(s.show.wall ? { nodes: s.nodes, walls: s.walls } : { nodes: {}, walls: [] }, s.show.struct ? s.cols : [], []);
-  return planLines(ms).map(l => [l.a.x, -l.a.y, l.b.x, -l.b.y]);
+  // Kapı boşluklarından geçilir (300 mm kesit: pencere altı duvar kalır).
+  return planLines(atCut(cutMasses(ms, s.show.wall ? framesOf(s) : []), 300)).map(l => [l.a.x, -l.a.y, l.b.x, -l.b.y]);
 }
 function floorsOf(g: Graph, over: number, extra: P2[][] = []): P2[][] {
   const ol = outlines(g), parent = new Map<string, string>();
@@ -428,15 +430,17 @@ type Track = { from: P2; ang: number; kind: 'ortho' | 'polar' | 'lock' };
 /** Çizilen dizi: tıklanan noktalar (referans çizgisi), düğümleri, düğüm bu diziye mi ait (konum ofsetle yeniden hesaplanır), eksen ofseti. */
 /** joinA: dizi var olan bir duvarın ucundan başladı (ilk parça çizilince o uçla birleşir); lock: iç taraf o duvardan alındı, dönüşle değişmez. */
 type Chain = { pts: P2[]; ids: string[]; own: boolean[]; d: number; joinA?: { node: string; wall: string }; lock?: boolean };
-type Snapshot = { nodes: Record<string, P2>; walls: SpaceWall[]; cols: SpaceColumn[]; beams: SpaceBeam[]; chain: Chain | null };
+type Snapshot = { nodes: Record<string, P2>; walls: SpaceWall[]; cols: SpaceColumn[]; beams: SpaceBeam[]; opens: SpaceOpening[]; chain: Chain | null };
 type Dyn = { field: 'len' | 'ang'; len: number | null; ang: number | null; typed: string };
-type Tool = 'wall' | 'column' | 'beam' | 'split';
+type Tool = 'wall' | 'column' | 'beam' | 'split' | 'door' | 'window';
 /** Kolon taşıma (orta tutamak) ya da kiriş ucu taşıma (uç tutamağı). */
 type Grab = { kind: 'col'; id: string; orig: SpaceColumn; drag: boolean } | { kind: 'beam'; id: string; end: 'a' | 'b'; orig: SpaceBeam; drag: boolean }
   | { kind: 'beamMove'; id: string; orig: SpaceBeam; drag: boolean }
+  /** Kapı / pencere taşıma: imlecin altındaki duvara oturur (başka duvara da geçebilir). */
+  | { kind: 'open'; id: string; orig: SpaceOpening; drag: boolean }
   /** Duvarı paralel kaydırma (ok tutamağı): n = iç yüz normali, from = okun dünya konumu, d = kayma (+ içeri), typed = yazılan değer. */
   /** gap0 = başlarken referans karşı yüze iç mesafe (yoksa null) — yazılan değer o mesafedir; off = tutulan noktanın yüzden uzaklığı. */
-  | { kind: 'wall'; id: string; n: P2; from: P2; d: number; typed: string; carry: Carry; orig: Pick<SpaceState, 'nodes' | 'cols' | 'beams'>; drag: boolean;
+  | { kind: 'wall'; id: string; n: P2; from: P2; d: number; typed: string; carry: Carry; orig: Pick<SpaceState, 'nodes' | 'cols' | 'beams' | 'opens'>; drag: boolean;
     gap0: number | null; off: number | null };
 export interface SpaceState {
   nodes: Record<string, P2>; walls: SpaceWall[]; cols: SpaceColumn[]; beams: SpaceBeam[];
@@ -468,6 +472,10 @@ export interface SpaceState {
   sghost: { wall: string; at: P2; fp: P2; pa: P2; pb: P2; from: 'a' | 'b'; d: number; L: number; ok: boolean; rm: string | null } | null;
   /** Bölücü aracında yazılan mesafe + Tab ile öteki uçtan ölçme. */
   styped: string; sflip: boolean;
+  /** Kapı / pencereler + yeni kapı / pencere ayarı + araçtaki aday (ok: yer uygun, from: mesafenin ölçüldüğü iç yüz ucu) + onay bekliyor mu
+   *  + yazılan mesafe / Tab ile öteki uç. */
+  opens: SpaceOpening[]; ocfg: Record<OpenKind, OCfg>;
+  oghost: { o: SpaceOpening; ok: boolean; from: 'a' | 'b' } | null; opend: boolean; otyped: string; oflip: boolean;
   /** Seçili duvarın karşı mesafesinde referans alınan kütle (duvar / kolon kimliği) — oka tıklanarak seçilir; yoksa en geniş karşı yüz. */
   wref: string | null;
   undo: Snapshot[]; redo: Snapshot[];
@@ -480,6 +488,11 @@ export const useSpace = create<SpaceState>(() => ({
   bcfg: { w: 250, d: 500, top: 2700, rot: 0 },
   floor: { on: true, over: 100 }, show: { wall: true, floor: true, struct: true }, layers: { wall: null, floor: null, struct: null },
   chain: null, cursor: null, dyn: DYN0, sel: null, hover: null, move: null, ghost: null, bghost: null, grab: null, sghost: null, styped: '', sflip: false, wref: null, undo: [], redo: [],
+  opens: [], oghost: null, opend: false, otyped: '', oflip: false,
+  ocfg: {
+    door: { model: '01ML201', w: 1110, h: 2180, sill: 0, swing: 'in', hand: 'l' },
+    window: { model: 'C', w: 1200, h: 1220, sill: 900, swing: 'in', hand: 'l' },
+  },
 }));
 const get = useSpace.getState, set = useSpace.setState;
 let seq = 0;
@@ -595,17 +608,19 @@ function placeChain(nodes: Record<string, P2>, ch: Chain, closed: boolean) {
   const pts = ch.d ? offsetPath(ch.pts, ch.pts.map(() => ch.d), closed) : ch.pts;
   ch.ids.forEach((id, i) => { if (ch.own[i]) nodes[id] = { ...pts[i] }; });
 }
-const snapshot = (): Snapshot => { const s = get(); return { nodes: s.nodes, walls: s.walls, cols: s.cols, beams: s.beams, chain: s.chain }; };
+const snapshot = (): Snapshot => { const s = get(); return { nodes: s.nodes, walls: s.walls, cols: s.cols, beams: s.beams, opens: s.opens, chain: s.chain }; };
 const pushUndo = () => set(s => ({ undo: [...s.undo.slice(-79), snapshot()], redo: [] }));
-/** Kimliğin türü: duvar / kolon / kiriş (yoksa null). */
-function kindOf(s: Pick<SpaceState, 'walls' | 'cols' | 'beams'>, id: string | null): MassKind | null {
+/** Kimliğin türü: duvar / kolon / kiriş / kapı / pencere (yoksa null). */
+function kindOf(s: Pick<SpaceState, 'walls' | 'cols' | 'beams' | 'opens'>, id: string | null): MassKind | OpenKind | null {
   if (!id) return null;
-  return s.walls.some(w => w.id === id) ? 'wall' : s.cols.some(c => c.id === id) ? 'col' : s.beams.some(b => b.id === id) ? 'beam' : null;
+  return s.walls.some(w => w.id === id) ? 'wall' : s.cols.some(c => c.id === id) ? 'col' : s.beams.some(b => b.id === id) ? 'beam'
+    : s.opens.find(o => o.id === id)?.kind ?? null;
 }
 function restore(u: Snapshot, undo: Snapshot[], redo: Snapshot[]) {
   const s = get();
   set({
-    nodes: u.nodes, walls: u.walls, cols: u.cols, beams: u.beams, chain: s.tool === 'wall' ? u.chain : null, undo, redo, move: null, grab: null, dyn: DYN0,
+    nodes: u.nodes, walls: u.walls, cols: u.cols, beams: u.beams, opens: u.opens, chain: s.tool === 'wall' ? u.chain : null, undo, redo, move: null, grab: null, dyn: DYN0,
+    oghost: null, opend: false,
     sel: kindOf(u, s.sel) ? s.sel : null, hover: null,
   });
   refreshCursor();
@@ -638,13 +653,804 @@ const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
 /** Katman yöneticisi satırı: bu katmanda kaç duvar / zemin / kolon–kiriş var (yoksa null). */
 export function spaceLayerUse(layerId: string): string | null {
   const s = get();
-  if (layerId === s.layers.wall && s.walls.length) return plural(s.walls.length, 'wall');
+  if (layerId === s.layers.wall && s.walls.length) {
+    const n = (k: OpenKind) => s.opens.filter(o => o.kind === k).length;
+    return [plural(s.walls.length, 'wall'), n('door') && plural(n('door'), 'door'), n('window') && plural(n('window'), 'window')].filter(Boolean).join(' · ');
+  }
   if (layerId === s.layers.struct && (s.cols.length || s.beams.length)) return [s.cols.length && plural(s.cols.length, 'column'), s.beams.length && plural(s.beams.length, 'beam')].filter(Boolean).join(' · ');
   if (layerId === s.layers.floor && (s.walls.length || s.cols.length) && s.floor.on) {
     const n = floorsOf({ nodes: s.nodes, walls: s.walls }, s.floor.over, s.cols.map(colPoly)).length;
     return n ? plural(n, 'floor') : null;
   }
   return null;
+}
+
+// ═════════════════════════════════════════════════ KAPI / PENCERE MODELLERİ ═════════════════════════════════════════════════
+/* Goker'in DWG kitaplığından (WallObjects: Door 73, window 41 model) elden geçirilip PARAMETRİK yeniden çizildi — DWG'nin kendisi okunmaz.
+   Varsayılan ölçüler DWG adından (cm → mm): en × boy × derinlik. Profil / kasa / pervaz genişlikleri, kol ve menteşe ölçüleri SABİT mm'dir
+   (DWG'den ölçüldü): ölçü değişince yalnız paneller, camlar ve aralıklar uzar — kol, kulp, menteşe bozulmaz.
+   Model koordinatı (mm): x = duvar boşluğunun solundan sağa (İÇERİDEN bakınca), z = boşluk tabanından yukarı, y = iç yüzden (0) dış yüze (T).
+   Parçalar x-z düzleminde bir dış hat (delikli olabilir) + y aralığı: sahnede y boyunca çekilir. */
+type OP = [number, number];
+type OMat = 'frame' | 'leaf' | 'glass' | 'metal' | 'chrome' | 'sill' | 'gold' | 'groove' | 'wall' | 'panel' | 'dark' | 'slat';
+interface OPiece { o: OP[]; h?: OP[][]; y0: number; y1: number; m: OMat; c?: string }
+type OpenKind = 'door' | 'window';
+interface OCtx { hw: number; hh: number; T: number; swing: 'in' | 'out'; hand: 'l' | 'r' }
+interface OModel {
+  id: string; kind: OpenKind; name: string; group: string;
+  /** DWG ölçüsü (mm): dış en × boy × derinlik. */ W: number; H: number; D: number;
+  /** Pervazın boşluktan taşması (yan / üst): boşluk = W − 2·ov, H − ovT. */ ov: number; ovT: number;
+  /** Açılış yönü sorulur mu (kanatlı kapı); sürme / sabit / boşlukta sorulmaz. */ swing: boolean;
+  /** Kemerli üst (yarım daire): boşluğun köşeleri duvarla doldurulur. */ arch?: boolean;
+  build: (c: OCtx) => OPiece[];
+}
+const Rq = (x0: number, z0: number, x1: number, z1: number): OP[] => [[x0, z0], [x1, z0], [x1, z1], [x0, z1]];
+const arcPts = (cx: number, cz: number, r: number, a0: number, a1: number, n = 24): OP[] =>
+  Array.from({ length: n + 1 }, (_, i) => { const a = a0 + ((a1 - a0) * i) / n; return [cx + r * Math.cos(a), cz + r * Math.sin(a)] as OP; });
+/** Kalın çizgi (oluk / çıta) parçası: a → b, genişlik w. */
+function segPoly(a: OP, b: OP, w: number): OP[] {
+  const dx = b[0] - a[0], dz = b[1] - a[1], L = Math.hypot(dx, dz) || 1, nx = (-dz / L) * w / 2, nz = (dx / L) * w / 2;
+  return [[a[0] + nx, a[1] + nz], [b[0] + nx, b[1] + nz], [b[0] - nx, b[1] - nz], [a[0] - nx, a[1] - nz]];
+}
+/** Basit çokgen ofseti (köşe açıortayı; dışbükey / hafif içbükey biçimler için yeter). d > 0 dışa. */
+function offsetPoly(P: OP[], d: number): OP[] {
+  let A = 0;
+  for (let i = 0; i < P.length; i++) { const p = P[i], q = P[(i + 1) % P.length]; A += p[0] * q[1] - q[0] * p[1]; }
+  const s = A > 0 ? 1 : -1, n = P.length;
+  return P.map((p, i) => {
+    const a = P[(i - 1 + n) % n], b = P[(i + 1) % n];
+    const e1 = [p[0] - a[0], p[1] - a[1]], e2 = [b[0] - p[0], b[1] - p[1]];
+    const l1 = Math.hypot(e1[0], e1[1]) || 1, l2 = Math.hypot(e2[0], e2[1]) || 1;
+    const n1 = [(e1[1] / l1) * s, (-e1[0] / l1) * s], n2 = [(e2[1] / l2) * s, (-e2[0] / l2) * s];
+    const m = [n1[0] + n2[0], n1[1] + n2[1]], ml = Math.hypot(m[0], m[1]) || 1, k = d / Math.max(0.35, (m[0] * n1[0] + m[1] * n1[1]) / ml);
+    return [p[0] + (m[0] / ml) * k, p[1] + (m[1] / ml) * k] as OP;
+  });
+}
+/** Çokgenin z yüksekliğindeki yatay kesiti (en sol / en sağ x) — çıtalar cam biçimine göre kırpılır. */
+function spanAt(P: OP[], z: number): [number, number] | null {
+  let lo = Infinity, hi = -Infinity;
+  for (let i = 0; i < P.length; i++) {
+    const a = P[i], b = P[(i + 1) % P.length];
+    if ((a[1] - z) * (b[1] - z) > 0 || a[1] === b[1]) continue;
+    const x = a[0] + ((z - a[1]) / (b[1] - a[1])) * (b[0] - a[0]);
+    lo = Math.min(lo, x); hi = Math.max(hi, x);
+  }
+  return lo < hi ? [lo, hi] : null;
+}
+/** Halka parça: dış hat − iç hat. */
+/** Kemerli boşluğun üst köşeleri (duvar dolgusu): boşluk dikdörtgen açılır, kemerin dışı duvarla kapanır. */
+const spandrels = (hw: number, hh: number, zs: number, T: number): OPiece[] => {
+  const R = hw / 2;
+  return [
+    { o: [[0, zs], [0, hh], [R, hh], ...arcPts(R, zs, R, Math.PI / 2, Math.PI, 14).slice(1, -1)], y0: 0, y1: T, m: 'wall' },
+    { o: [[hw, zs], [hw, hh], [R, hh], ...arcPts(R, zs, R, Math.PI / 2, 0, 14).slice(1, -1)], y0: 0, y1: T, m: 'wall' },
+  ];
+};
+const ringPiece = (inner: OP[], w: number, y0: number, y1: number, m: OMat, c?: string): OPiece => ({ o: offsetPoly(inner, w), h: [inner], y0, y1, m, c });
+
+// ── Kapı kanadı süslemeleri (kanat koordinatı: lx 0..LW menteşe tarafından, lz 0..LH alttan) ──
+/** Konum: ≥ 0 baştan mm, < 0 sondan mm, [f, ek] = f · boy + ek (orana bağlı, ölçüyle uzar). */
+type Q = number | [number, number];
+const qv = (v: Q, L: number) => (Array.isArray(v) ? v[0] * L + v[1] : v >= 0 ? v : L + v);
+type GlassShape = 'rect' | 'bow' | 'tilt' | 'cap' | 'circle';
+type Deco =
+  | { k: 'g'; x: [Q, Q]; z: [Q, Q]; bars?: number; grid?: [number, number]; bead?: 'w' | 'dark' | 'gold' | 'none'; sh?: GlassShape }
+  | { k: 'p'; x: [Q, Q]; z: [Q, Q]; st?: 'mold' | 'gold' | 'raised' | 'double' | 'flat'; sh?: GlassShape }
+  | { k: 'l'; pts: [Q, Q][]; w?: number }
+  | { k: 's'; x: [Q, Q]; z: [Q, Q]; c: string };
+function shapeOfQ(sh: GlassShape | undefined, x0: number, z0: number, x1: number, z1: number): OP[] {
+  const w = x1 - x0, h = z1 - z0;
+  if (sh === 'bow') {   // kum saati: yanlar içe kavisli
+    const sag = Math.min(0.2 * w, 120), L: OP[] = [], Rr: OP[] = [];
+    for (let i = 0; i <= 16; i++) { const t = i / 16, z = z0 + h * t, s = sag * Math.sin(Math.PI * t); L.push([x0 + s, z]); Rr.push([x1 - s, z]); }
+    return [...Rr, ...L.reverse()];
+  }
+  if (sh === 'tilt') {   // eğik cam: üst / alt kenar eğik, sağ kenar içe kavisli
+    const R: OP[] = [];
+    for (let i = 0; i <= 12; i++) { const t = i / 12; R.push([x1 - Math.min(0.12 * w, 70) * Math.sin(Math.PI * t), z0 + 0.08 * h * (1 - t) * 0 + (h - 0.06 * h) * t + 0.03 * h]); }
+    return [[x0, z0], ...R, [x0 + 0.04 * w, z1]];
+  }
+  if (sh === 'cap') {   // omuzlu kemer üst (02D2 / 02D95)
+    const rise = Math.min(0.12 * h, 0.18 * w, 160), sh0 = z1 - rise, P: OP[] = [[x0, z0], [x1, z0], [x1, sh0]];
+    for (let i = 0; i <= 16; i++) { const t = i / 16, x = x1 - w * t; P.push([x, sh0 + rise * Math.sin(Math.PI * t)]); }
+    P.push([x0, sh0]);
+    return P;
+  }
+  if (sh === 'circle') { const r = Math.min(w, h) / 2; return arcPts((x0 + x1) / 2, (z0 + z1) / 2, r, 0, Math.PI * 2, 40).slice(0, -1); }
+  return Rq(x0, z0, x1, z1);
+}
+
+// ── Kol ve menteşe (SABİT ölçü — DWG: kol 130 × 25, rozet ø50, yerden 1050, kanat kenarından 63) ──
+const circ = (cx: number, cz: number, r: number, n = 18): OP[] => arcPts(cx, cz, r, 0, Math.PI * 2, n).slice(0, -1);
+/** Kapı kolu (iki yüze): lockX = kilit kenarının x'i, toHinge = kilit kenarından menteşeye yön (±1), zc = kol kotu, yIn / yOut = kanat yüzleri.
+ *  Rozet kenardan 63 mm içeride; kol menteşe tarafına uzanır (DWG). */
+function doorHandle(out: OPiece[], lockX: number, toHinge: number, zc: number, yIn: number, yOut: number, m: OMat = 'metal') {
+  const rx = lockX + toHinge * 63;
+  for (const [face, s] of [[yIn, -1], [yOut, 1]] as const) {
+    const a = s < 0 ? face - 8 : face, b = s < 0 ? face : face + 8;
+    out.push({ o: circ(rx, zc, 25), y0: a, y1: b, m });                                  // rozet
+    out.push({ o: circ(rx, zc - 100, 22), y0: a, y1: b, m });                            // anahtar rozeti
+    out.push({ o: Rq(rx - 2.5, zc - 112, rx + 2.5, zc - 92), y0: s < 0 ? face - 9 : face + 8, y1: s < 0 ? face - 8 : face + 9, m: 'dark' });
+    const n0 = s < 0 ? face - 38 : face + 8, n1 = s < 0 ? face - 8 : face + 38;
+    out.push({ o: circ(rx, zc, 9, 12), y0: n0, y1: n1, m });                             // boyun
+    const l0 = s < 0 ? face - 48 : face + 22, l1 = s < 0 ? face - 22 : face + 48;
+    const xa = rx - toHinge * 15, xb = rx + toHinge * 115;
+    out.push({ o: Rq(Math.min(xa, xb), zc - 12.5, Math.max(xa, xb), zc + 12.5), y0: l0, y1: l1, m });   // kol
+  }
+}
+/** Pencere kolu (iç yüz): x, z = pivot; dir: 'down' (kanat), 'side' (vasistas — üstte yatay). */
+function winHandle(out: OPiece[], x: number, z: number, y: number, dir: 'down' | 'side' = 'down', m: OMat = 'chrome') {
+  if (dir === 'down') {
+    out.push({ o: Rq(x - 15, z - 30, x + 15, z + 30), y0: y - 8, y1: y, m });
+    out.push({ o: Rq(x - 10.5, z - 95, x + 10.5, z + 7), y0: y - 34, y1: y - 8, m });
+  } else {
+    out.push({ o: Rq(x - 30, z - 15, x + 30, z + 15), y0: y - 8, y1: y, m });
+    out.push({ o: Rq(x - 7, z - 10.5, x + 95, z + 10.5), y0: y - 34, y1: y - 8, m });
+  }
+}
+const hingeBox = (out: OPiece[], x: number, z: number, y: number, m: OMat = 'chrome') => out.push({ o: Rq(x - 7, z - 50, x + 7, z + 50), y0: y - 14, y1: y, m });
+
+// ── Kanatlı kapı ──
+type Fam = { kj: number; aw: number; ov: number; gap: number; lt: number };
+const F01: Fam = { kj: 53, aw: 100, ov: 70, gap: 13, lt: 40 };   // 01 iç kapı: pervaz 100, kasa görünen 53 (DWG 111 × 218)
+const F02: Fam = { kj: 65, aw: 60, ov: 0, gap: 10, lt: 40 };     // 02 kapı: kasa 65–70, pervaz kasanın üstünde
+interface DoorSpec { leaf?: string; deco?: Deco[]; arch?: boolean; side?: { w: number; deco?: Deco[] }; double?: boolean; frame?: string; trim?: 'gold' }
+function swingDoor(c: OCtx, f: Fam, sp: DoorSpec): OPiece[] {
+  const out: OPiece[] = [], { hw, hh, T } = c, AT = 15, kj = f.kj;
+  const mir = c.hand === 'r';
+  const X = (x: number) => (mir ? hw - x : x);   // tasarım menteşe solda çizilir; sağ menteşede aynalanır
+  const box = (x0: number, z0: number, x1: number, z1: number, y0: number, y1: number, m: OMat, col?: string) =>
+    out.push({ o: Rq(Math.min(X(x0), X(x1)), z0, Math.max(X(x0), X(x1)), z1), y0, y1, m, c: col });
+  const poly = (P: OP[], y0: number, y1: number, m: OMat, holes?: OP[][], col?: string) =>
+    out.push({ o: P.map(([x, z]) => [X(x), z] as OP), h: holes?.map(H => H.map(([x, z]) => [X(x), z] as OP)), y0, y1, m, c: col });
+  const fr = sp.frame;
+  // Yan sabit (kilit tarafında) ve kanat alanı.
+  const sw = sp.side ? Math.min(sp.side.w, hw * 0.4) : 0, mull = sp.side ? kj : 0;
+  const lx0 = kj, lx1 = hw - kj - sw - mull;
+  const R = hw / 2, zs = sp.arch ? hh - R : hh;
+  // Kasa (boşluğu doldurur, duvar kalınlığında) + pervaz (iki yüzde).
+  if (sp.arch) {
+    box(0, 0, kj, zs, 0, T, 'frame', fr); box(hw - kj, 0, hw, zs, 0, T, 'frame', fr);
+    poly([...arcPts(R, zs, R, 0, Math.PI), ...arcPts(R, zs, R - kj, Math.PI, 0)], 0, T, 'frame', undefined, fr);
+    // Kemer köşeleri: duvar dolgusu (boşluk dikdörtgen açılır).
+    out.push(...spandrels(hw, hh, zs, T));
+    for (const [y0, y1] of [[-AT, 0], [T, T + AT]]) {
+      box(-f.ov, 0, -f.ov + f.aw, zs, y0, y1, 'frame', fr); box(hw + f.ov - f.aw, 0, hw + f.ov, zs, y0, y1, 'frame', fr);
+      poly([...arcPts(R, zs, R + f.ov, 0, Math.PI), ...arcPts(R, zs, R + f.ov - f.aw, Math.PI, 0)], y0, y1, 'frame', undefined, fr);
+    }
+  } else {
+    box(0, 0, kj, hh, 0, T, 'frame', fr); box(hw - kj, 0, hw, hh, 0, T, 'frame', fr); box(kj, hh - kj, hw - kj, hh, 0, T, 'frame', fr);
+    if (sw) box(lx1, 0, lx1 + mull, hh - kj, 0, T, 'frame', fr);
+    for (const [y0, y1] of [[-AT, 0], [T, T + AT]]) {
+      box(-f.ov, 0, -f.ov + f.aw, hh + f.ov, y0, y1, 'frame', fr); box(hw + f.ov - f.aw, 0, hw + f.ov, hh + f.ov, y0, y1, 'frame', fr);
+      box(-f.ov + f.aw, hh + f.ov - f.aw, hw + f.ov - f.aw, hh + f.ov, y0, y1, 'frame', fr);
+    }
+  }
+  // Kanat(lar): açılış tarafındaki yüze yakın.
+  const lt = Math.min(f.lt, T - 4), ly0 = c.swing === 'in' ? 2 : T - 2 - lt, ly1 = ly0 + lt;
+  const leaves: [number, number, boolean][] = sp.double ? [[lx0, (lx0 + lx1) / 2 - 2, false], [(lx0 + lx1) / 2 + 2, lx1, true]] : [[lx0, lx1, false]];
+  for (const [a, b, second] of leaves) {
+    const LW = b - a, LH = (sp.arch ? hh : hh - kj) - f.gap, lz0 = f.gap;
+    const L = (x: number) => (second ? b - x : a + x);   // ikinci kanat aynalı
+    const outline: OP[] = sp.arch
+      ? [[a, lz0], [b, lz0], [b, zs], ...arcPts(R, zs, R - kj, 0, Math.PI).slice(1, -1), [a, zs]]
+      : Rq(a, lz0, b, lz0 + LH);
+    const holes: OP[][] = [];
+    const deco = sp.deco ?? [];
+    const lp = (x: Q, z: Q): OP => [L(qv(x, LW)), lz0 + qv(z, LH)];
+    for (const d of deco) {
+      if (d.k === 'g') {
+        const x0 = qv(d.x[0], LW), x1 = qv(d.x[1], LW), z0 = lz0 + qv(d.z[0], LH), z1 = lz0 + qv(d.z[1], LH);
+        const P = shapeOfQ(d.sh, Math.min(L(x0), L(x1)), z0, Math.max(L(x0), L(x1)), z1);
+        holes.push(P);
+        const gm = (lt - 6) / 2;
+        poly(P, ly0 + gm, ly1 - gm, 'glass');
+        const bm: OMat = d.bead === 'dark' ? 'dark' : d.bead === 'gold' ? 'gold' : 'leaf';
+        if (d.bead !== 'none') for (const [y0, y1] of [[ly0 - 6, ly0 + gm], [ly1 - gm, ly1 + 6]]) out.push({ ...ringPiece(P.map(([x, z]) => [X(x), z] as OP), 16, y0, y1, bm, sp.leaf) });
+        const bx0 = Math.min(L(x0), L(x1)), bx1 = Math.max(L(x0), L(x1));
+        for (let i = 1; i <= (d.bars ?? 0); i++) {
+          const z = z0 + ((z1 - z0) * i) / ((d.bars ?? 0) + 1), sp0 = spanAt(P, z) ?? [bx0, bx1];
+          out.push({ o: Rq(Math.min(X(sp0[0]), X(sp0[1])), z - 7, Math.max(X(sp0[0]), X(sp0[1])), z + 7), y0: ly0 - 2, y1: ly1 + 2, m: d.bead === 'dark' ? 'dark' : 'leaf', c: sp.leaf });
+        }
+        if (d.grid) {
+          const [gc, gr] = d.grid;
+          for (let i = 1; i < gc; i++) { const x = bx0 + ((bx1 - bx0) * i) / gc; box(x - 10, z0, x + 10, z1, ly0 - 3, ly1 + 3, 'leaf', sp.leaf); }
+          for (let i = 1; i < gr; i++) { const z = z0 + ((z1 - z0) * i) / gr; box(bx0, z - 10, bx1, z + 10, ly0 - 3, ly1 + 3, 'leaf', sp.leaf); }
+        }
+      } else if (d.k === 'p') {
+        const x0 = qv(d.x[0], LW), x1 = qv(d.x[1], LW), z0 = lz0 + qv(d.z[0], LH), z1 = lz0 + qv(d.z[1], LH);
+        const P = shapeOfQ(d.sh, Math.min(L(x0), L(x1)), z0, Math.max(L(x0), L(x1)), z1);
+        const st = d.st ?? 'mold', m: OMat = st === 'gold' ? 'gold' : 'leaf';
+        for (const [y0, y1, s] of [[ly0 - 6, ly0, -1], [ly1, ly1 + 6, 1]] as const) {
+          if (st === 'flat') { out.push({ ...ringPiece(P.map(([x, z]) => [X(x), z] as OP), 4, s < 0 ? ly0 - 0.6 : ly1, s < 0 ? ly0 : ly1 + 0.6, 'groove') }); continue; }
+          out.push({ ...ringPiece(P.map(([x, z]) => [X(x), z] as OP), 18, y0, y1, m, sp.leaf) });
+          if (st === 'double') out.push({ ...ringPiece(offsetPoly(P, -34).map(([x, z]) => [X(x), z] as OP), 6, s < 0 ? ly0 - 3 : ly1, s < 0 ? ly0 : ly1 + 3, 'leaf', sp.leaf) });
+          if (st === 'raised') poly(offsetPoly(P, -24), s < 0 ? ly0 - 3 : ly1, s < 0 ? ly0 : ly1 + 3, 'leaf', undefined, sp.leaf);
+          if (st === 'gold') out.push({ ...ringPiece(offsetPoly(P, -30).map(([x, z]) => [X(x), z] as OP), 5, s < 0 ? ly0 - 3 : ly1, s < 0 ? ly0 : ly1 + 3, 'leaf', sp.leaf) });
+        }
+      } else if (d.k === 'l') {
+        const w = d.w ?? 4;
+        for (let i = 0; i + 1 < d.pts.length; i++) {
+          const P = segPoly(lp(...d.pts[i]), lp(...d.pts[i + 1]), w);
+          poly(P, ly0 - 0.6, ly0, 'groove'); poly(P, ly1, ly1 + 0.6, 'groove');
+        }
+      } else if (d.k === 's') {
+        const x0 = L(qv(d.x[0], LW)), x1 = L(qv(d.x[1], LW)), z0 = lz0 + qv(d.z[0], LH), z1 = lz0 + qv(d.z[1], LH);
+        box(Math.min(x0, x1), z0, Math.max(x0, x1), z1, ly0 - 0.8, ly1 + 0.8, 'leaf', d.c);
+      }
+    }
+    poly(outline, ly0, ly1, 'leaf', holes, sp.leaf);
+    // Kol: kilit kenarında; çift kanatta yalnız ikinci (aktif) kanatta.
+    if (!sp.double || second) {
+      const lock = second ? a : b, toH = second ? 1 : -1;
+      const zc = Math.min(1050, lz0 + LH - 300);
+      // Aynalama: X() kol geometrisine de uygulanır (kol yönü kanadın menteşesine bakar).
+      const tmp: OPiece[] = [];
+      doorHandle(tmp, lock, toH, zc, ly0, ly1);
+      for (const p of tmp) out.push({ ...p, o: p.o.map(([x, z]) => [X(x), z] as OP) });
+    }
+    // Menteşeler (açılış yüzünde, menteşe kenarında).
+    const hx = second ? b : a, hy = c.swing === 'in' ? ly0 : ly1 + 14;
+    for (const z of [lz0 + 220, lz0 + LH / 2 + 80, lz0 + LH - 220]) { const tmp: OPiece[] = []; hingeBox(tmp, hx, z, hy); out.push({ ...tmp[0], o: tmp[0].o.map(([x, zz]) => [X(x), zz] as OP) }); }
+  }
+  // Yan sabit panel (kilit tarafı).
+  if (sw) {
+    const a = lx1 + mull, b = hw - kj, z0 = 0, z1 = hh - kj, SW = b - a, SH = z1 - z0, sy0 = T / 2 - 20, sy1 = T / 2 + 20;
+    const holes: OP[][] = [];
+    for (const d of sp.side?.deco ?? []) if (d.k === 'g') {
+      const P = shapeOfQ(d.sh, a + qv(d.x[0], SW), z0 + qv(d.z[0], SH), a + qv(d.x[1], SW), z0 + qv(d.z[1], SH));
+      holes.push(P); poly(P, sy0 + 17, sy1 - 17, 'glass');
+      for (const [y0, y1] of [[sy0 - 6, sy0 + 17], [sy1 - 17, sy1 + 6]]) out.push({ ...ringPiece(P.map(([x, z]) => [X(x), z] as OP), 14, y0, y1, 'leaf', sp.leaf) });
+    } else if (d.k === 'p') {
+      const P = shapeOfQ(d.sh, a + qv(d.x[0], SW), z0 + qv(d.z[0], SH), a + qv(d.x[1], SW), z0 + qv(d.z[1], SH));
+      for (const [y0, y1] of [[sy0 - 0.6, sy0], [sy1, sy1 + 0.6]]) out.push({ ...ringPiece(P.map(([x, z]) => [X(x), z] as OP), 4, y0, y1, 'groove') });
+    }
+    poly(Rq(a, z0, b, z1), sy0, sy1, 'leaf', holes, sp.leaf);
+  }
+  return out;
+}
+
+// ── PVC doğrama: pencere, balkon kapısı, sürme, cam bölme ──
+/* Yerleşim dili: h(…) yan yana, v(…) üst üste, s(…) sürme kanatlar (üst üste biner, kayıt yok).
+   Hücre: F sabit cam, L sol menteşeli kanat (kol sağda), R sağ menteşeli, T vasistas (kol üstte), D balkon kapısı kanadı (kol 1050'de),
+   P dolu panel, V panjur, O boş. Ekler: #cxr cam kayıtları (sütun x satır), :ölçü (> 2 → mm sabit, ≤ 2 → oran). */
+type WCell = { t: string; g?: [number, number]; s: number };
+type WNode = { d: 'h' | 'v' | 's'; s: number; c: (WNode | WCell)[] };
+function parseLay(src: string): WNode {
+  let i = 0;
+  const ws = () => { while (src[i] === ' ') i++; };
+  const num = () => { const m = /^[0-9.]+/.exec(src.slice(i)); i += m ? m[0].length : 0; return m ? parseFloat(m[0]) : 1; };
+  const item = (): WNode | WCell => {
+    ws();
+    const ch = src[i];
+    if ((ch === 'h' || ch === 'v' || ch === 's') && src[i + 1] === '(') {
+      i += 2; const c: (WNode | WCell)[] = [];
+      for (ws(); src[i] !== ')'; ws()) c.push(item());
+      i++;
+      const n: WNode = { d: ch, s: 1, c };
+      if (src[i] === ':') { i++; n.s = num(); }
+      return n;
+    }
+    const t = src[i++], cell: WCell = { t, s: 1 };
+    for (;;) {
+      if (src[i] === '#') { i++; const a = num(); i++; const b = num(); cell.g = [a, b]; continue; }
+      if (src[i] === ':') { i++; cell.s = num(); continue; }
+      break;
+    }
+    return cell;
+  };
+  const r = item();
+  return 'd' in r ? r : { d: 'h', s: 1, c: [r] };
+}
+/** Boyları dağıtır: > 2 → mm sabit, ≤ 2 → kalan alanda oran. */
+function split(total: number, sizes: number[], gap: number): number[] {
+  const free = total - gap * (sizes.length - 1), fixed = sizes.reduce((n, s) => n + (s > 2 ? s : 0), 0), wsum = sizes.reduce((n, s) => n + (s > 2 ? 0 : s), 0);
+  return sizes.map(s => (s > 2 ? s : wsum ? ((free - fixed) * s) / wsum : 0));
+}
+interface WinSpec { lay: string; door?: boolean; arch?: 'fan' | 'plain' | 'split'; sill?: boolean; alu?: boolean; panel?: string }
+const FW = 70, MW = 84, SASH = 55, BEAD = 22;
+function pvc(c: OCtx, sp: WinSpec): OPiece[] {
+  const out: OPiece[] = [], { hw, hh, T } = c;
+  const sillH = sp.door ? 0 : sp.sill === false ? 0 : 20;
+  const fd = Math.min(76, T - 4), fy0 = Math.max(2, T / 2 - fd / 2), fy1 = fy0 + fd;   // kasa derinliği (DWG 76), duvarın ortasında
+  const box = (x0: number, z0: number, x1: number, z1: number, y0: number, y1: number, m: OMat, col?: string) => {
+    if (x1 - x0 > 0.1 && z1 - z0 > 0.1) out.push({ o: Rq(x0, z0, x1, z1), y0, y1, m, c: col });
+  };
+  // Denizlik (iç tarafta 20 mm taşar) / eşik.
+  if (sillH) box(0, 0, hw, sillH, -22, fy0 + 10, 'sill');
+  const bot = sp.door ? 0 : sillH, bfw = sp.door ? 50 : FW;
+  const top = sp.arch ? hh - hw / 2 : hh, R = hw / 2;
+  // Kasa.
+  box(0, bot, FW, top, fy0, fy1, 'frame'); box(hw - FW, bot, hw, top, fy0, fy1, 'frame');
+  box(FW, bot, hw - FW, bot + bfw, fy0, fy1, 'frame');
+  if (sp.arch) {
+    out.push({ o: [...arcPts(R, top, R, 0, Math.PI), ...arcPts(R, top, R - FW, Math.PI, 0)], y0: fy0, y1: fy1, m: 'frame' });
+    out.push(...spandrels(hw, hh, top, T));
+    box(FW, top - MW / 2, hw - FW, top + MW / 2, fy0, fy1, 'frame');   // kemer altı kayıt
+    const ri = R - FW, gm = 26;
+    const arcIn: OP[] = [...arcPts(R, top + MW / 2, ri, 0, Math.PI, 28)];
+    const blind = sp.lay === 'P';   // kör panel: kemer de dolu
+    out.push(blind ? { o: arcIn, y0: fy0 + 10, y1: fy1 - 10, m: 'panel', c: sp.panel } : { o: arcIn, y0: fy0 + gm, y1: fy0 + gm + 24, m: 'glass' });
+    out.push({ o: offsetPoly(arcIn, 0), h: [offsetPoly(arcIn, -BEAD)], y0: fy0 - 4, y1: fy0 + gm, m: 'frame' });
+    if (sp.arch === 'fan') {
+      for (const a of [Math.PI / 4, Math.PI / 2, (3 * Math.PI) / 4]) {
+        const p: OP = [R + Math.cos(a) * ri * 0.36, top + MW / 2 + Math.sin(a) * ri * 0.36], q: OP = [R + Math.cos(a) * ri, top + MW / 2 + Math.sin(a) * ri];
+        out.push({ o: segPoly(p, q, 22), y0: fy0 - 6, y1: fy0 + gm, m: 'frame' });
+      }
+      out.push({ o: [...arcPts(R, top + MW / 2, ri * 0.36 + 11, 0, Math.PI, 16), ...arcPts(R, top + MW / 2, ri * 0.36 - 11, Math.PI, 0, 16)], y0: fy0 - 6, y1: fy0 + gm, m: 'frame' });
+    } else if (sp.arch === 'split') out.push({ o: Rq(R - 11, top + MW / 2, R + 11, top + ri), y0: fy0 - 6, y1: fy0 + gm, m: 'frame' });
+  } else box(FW, top - FW, hw - FW, top, fy0, fy1, 'frame');
+  const x0 = FW, x1 = hw - FW, z0 = bot + bfw, z1 = sp.arch ? top - MW / 2 : top - FW;
+  // Yerleşim.
+  const cell = (cl: WCell, a: number, b: number, za: number, zb: number) => {
+    const t = cl.t, gm = 26, gy0 = fy0 + gm, gy1 = gy0 + 24;
+    if (t === 'O') return;
+    const grid = (ga: number, gb: number, gza: number, gzb: number, y0: number, y1: number) => {
+      if (!cl.g) return;
+      const [gc, gr] = cl.g;
+      for (let i = 1; i < gc; i++) { const x = ga + ((gb - ga) * i) / gc; box(x - 11, gza, x + 11, gzb, y0, y1, 'frame'); }
+      for (let i = 1; i < gr; i++) { const z = gza + ((gzb - gza) * i) / gr; box(ga, z - 11, gb, z + 11, y0, y1, 'frame'); }
+    };
+    if (t === 'P' || t === 'V') {
+      box(a, za, b, zb, fy0 + 10, fy1 - 10, t === 'P' ? 'panel' : 'slat', sp.panel);
+      if (t === 'V') for (let z = za + 40; z < zb - 20; z += 60) box(a + 6, z - 10, b - 6, z + 10, fy0 - 6, fy0 + 20, 'slat');
+      return;
+    }
+    if (t === 'F') {   // sabit: cam kasaya, çıta ile
+      box(a, za, b, zb, gy0, gy1, 'glass');
+      for (const [y0, y1] of [[fy0 - 4, gy0]]) {
+        box(a, za, a + BEAD, zb, y0, y1, 'frame'); box(b - BEAD, za, b, zb, y0, y1, 'frame');
+        box(a + BEAD, za, b - BEAD, za + BEAD, y0, y1, 'frame'); box(a + BEAD, zb - BEAD, b - BEAD, zb, y0, y1, 'frame');
+      }
+      grid(a + BEAD, b - BEAD, za + BEAD, zb - BEAD, fy0 - 8, gy1 + 6);
+      return;
+    }
+    // Açılır kanat: kasa iç kenarını 12 mm bindirir, kanat yüzü SASH.
+    const sa = a - 12, sb = b + 12, sza = za - 12, szb = zb + 12, sy0 = fy0 - 6, sy1 = fy0 + 56;
+    box(sa, sza, sa + SASH, szb, sy0, sy1, 'frame'); box(sb - SASH, sza, sb, szb, sy0, sy1, 'frame');
+    box(sa + SASH, sza, sb - SASH, sza + SASH, sy0, sy1, 'frame'); box(sa + SASH, szb - SASH, sb - SASH, szb, sy0, sy1, 'frame');
+    box(sa + SASH, sza + SASH, sb - SASH, szb - SASH, gy0, gy1, 'glass');
+    grid(sa + SASH, sb - SASH, sza + SASH, szb - SASH, sy0 - 2, gy1 + 6);
+    const hz = t === 'D' ? Math.min(1050 - (c.hh > 1800 ? 0 : 0), szb - 200) : (sza + szb) / 2;
+    if (t === 'L' || t === 'D' || t === 'R') {
+      const lockR = t !== 'R';
+      winHandle(out, lockR ? sb - SASH / 2 : sa + SASH / 2, Math.max(sza + 150, Math.min(hz, szb - 150)), sy0);
+      const hx = lockR ? sa - 2 : sb + 2;
+      for (const z of [sza + 140, szb - 140]) hingeBox(out, hx, z, fy0 - 2);
+      if (t === 'D') {   // balkon kapısı: dışta da kol (aynı ölçü, dış yüzde)
+        const tmp: OPiece[] = [];
+        winHandle(tmp, lockR ? sb - SASH / 2 : sa + SASH / 2, hz, sy0);
+        out.push(...tmp.map(p => ({ ...p, y0: sy0 + fd + 20 - (p.y1 - sy0), y1: sy0 + fd + 20 - (p.y0 - sy0) })));
+      }
+    } else if (t === 'T') {
+      winHandle(out, (sa + sb) / 2 - 40, szb - SASH / 2, sy0, 'side');
+      for (const x of [sa + 140, sb - 140]) out.push({ o: Rq(x - 50, sza - 7, x + 50, sza + 7), y0: fy0 - 16, y1: fy0 - 2, m: 'chrome' });
+    }
+  };
+  const lay = (n: WNode, a: number, b: number, za: number, zb: number) => {
+    if (n.d === 's') {   // sürme: kanatlar iki rayda, 60 mm bindirmeli
+      const k = n.c.length, ov = 60, wv = (b - a + ov * (k - 1)) / k, sy = [fy0 + 4, fy0 + fd / 2 + 2];
+      n.c.forEach((it, i) => {
+        const sa = a + i * (wv - ov), sb = sa + wv, y0 = sy[i % 2], y1 = y0 + Math.min(34, fd / 2 - 6), cl = it as WCell;
+        box(sa, za, sa + 60, zb, y0, y1, 'frame'); box(sb - 60, za, sb, zb, y0, y1, 'frame');
+        box(sa + 60, za, sb - 60, za + 60, y0, y1, 'frame'); box(sa + 60, zb - 60, sb - 60, zb, y0, y1, 'frame');
+        box(sa + 60, za + 60, sb - 60, zb - 60, y0 + 6, y1 - 6, 'glass');
+        if (cl.g) {
+          const [gc, gr] = cl.g;
+          for (let j = 1; j < gc; j++) { const x = sa + 60 + ((wv - 120) * j) / gc; box(x - 11, za + 60, x + 11, zb - 60, y0 - 2, y1 + 2, 'frame'); }
+          for (let j = 1; j < gr; j++) { const z = za + 60 + ((zb - za - 120) * j) / gr; box(sa + 60, z - 11, sb - 60, z + 11, y0 - 2, y1 + 2, 'frame'); }
+        }
+        // Çekme kolu: kanadın dış (bindirmesiz) kenarında.
+        const hx = i === 0 ? sa + 30 : i === k - 1 ? sb - 30 : sb - 30, hz = sp.door ? Math.min(1050 - z0 + za, (za + zb) / 2) : (za + zb) / 2;
+        box(hx - 10, hz - 70, hx + 10, hz + 70, Math.min(y0, fy0) - 22, Math.min(y0, fy0) - 4, 'chrome');
+      });
+      return;
+    }
+    const sizes = n.c.map(x => x.s);
+    if (n.d === 'h') {
+      const ws = split(b - a, sizes, MW);
+      let x = a;
+      n.c.forEach((it, i) => {
+        if (i) { box(x, za, x + MW, zb, fy0, fy1, 'frame'); x += MW; }
+        if ('d' in it) lay(it, x, x + ws[i], za, zb); else cell(it, x, x + ws[i], za, zb);
+        x += ws[i];
+      });
+    } else {
+      // v: yukarıdan aşağı yazılır (üstteki ilk).
+      const hs = split(zb - za, sizes, MW);
+      let z = zb;
+      n.c.forEach((it, i) => {
+        if (i) { box(a, z - MW, b, z, fy0, fy1, 'frame'); z -= MW; }
+        if ('d' in it) lay(it, a, b, z - hs[i], z); else cell(it, a, b, z - hs[i], z);
+        z -= hs[i];
+      });
+    }
+  };
+  lay(parseLay(sp.lay), x0, x1, z0, z1);
+  return out;
+}
+
+// ── Katalog ──
+const m = (id: string, kind: OpenKind, group: string, name: string, cm: [number, number, number], o: Partial<OModel> & { build: OModel['build'] }): OModel =>
+  ({ id, kind, group, name, W: cm[0] * 10, H: cm[1] * 10, D: cm[2] * 10, ov: 0, ovT: 0, swing: false, ...o });
+const d01 = (id: string, name: string, sp: DoorSpec, group = 'Interior'): OModel =>
+  m(id, 'door', group, name, [111, 218, 12], { ov: F01.ov, ovT: F01.ov, swing: true, build: c => swingDoor(c, F01, sp) });
+const d02 = (id: string, name: string, cm: [number, number, number], sp: DoorSpec, group = 'Entrance & classic'): OModel =>
+  m(id, 'door', group, name, cm, { swing: true, arch: sp.arch, build: c => swingDoor(c, F02, sp) });
+const dp = (id: string, name: string, cm: [number, number, number], sp: WinSpec, swing = false, group = 'Balcony & sliding'): OModel =>
+  m(id, 'door', group, name, cm, { swing, build: c => pvc(c, { ...sp, door: true }) });
+const w = (id: string, name: string, cm: [number, number, number], sp: WinSpec, group: string): OModel =>
+  m(id, 'window', group, name, cm, { arch: !!sp.arch, build: c => pvc(c, sp) });
+
+// İç kapı süsleri (kanat 870 × 2047 — kenar paylar sabit, aralar oranla)
+const G = (x: [Q, Q], z: [Q, Q], o: Partial<Extract<Deco, { k: 'g' }>> = {}): Deco => ({ k: 'g', x, z, ...o });
+const Pn = (x: [Q, Q], z: [Q, Q], st: Extract<Deco, { k: 'p' }>['st'] = 'mold', sh?: GlassShape): Deco => ({ k: 'p', x, z, st, sh });
+const Hl = (z: Q, x0: Q = 0, x1: Q = -0.001): Deco => ({ k: 'l', pts: [[x0, z], [x1, z]] });
+const Vl = (x: Q, z0: Q, z1: Q): Deco => ({ k: 'l', pts: [[x, z0], [x, z1]] });
+const RL = (x0: Q, z0: Q, x1: Q, z1: Q): Deco => ({ k: 'l', pts: [[x0, z0], [x1, z0], [x1, z1], [x0, z1], [x0, z0]] });
+const curveL = (side: 1 | -1, inset: number, sag: number): Deco => ({
+  k: 'l', pts: Array.from({ length: 13 }, (_, i) => { const t = i / 12; const x = inset + sag * Math.sin(Math.PI * t); return [side > 0 ? x : -x - 0.001, [t, 0]] as [Q, Q]; }),
+});
+const UP: [Q, Q] = [[0.44, 60], -150];   // üst cam / panel
+const MID3: [Q, Q] = [300, -150];
+const OPEN_MODELS: OModel[] = [
+  // ── 01 iç kapılar ──
+  d01('01LIMA203', 'Lima — flush', {}),
+  d01('01LN201', 'Line — strip', { leaf: '#ddddc0', deco: [{ k: 's', x: [[0.78, 0], [0.78, 40]], z: [0, -0.001], c: '#ffffff' }] }),
+  d01('01LR201', 'Line 201 — band', { deco: [Hl([0.45, 0]), Hl([0.45, 55])] }),
+  d01('01LR201C', 'Line 201 — glass', { deco: [G([150, -150], MID3, { bars: 2 })] }, 'Interior glass'),
+  d01('01LR202', 'Line 202 — grooves', { deco: [Hl([0.2, 0]), Hl([0.4, 0]), Hl([0.6, 0]), Hl([0.8, 0])] }),
+  d01('01LR202C', 'Line 202 — dark glass', { deco: [G([150, -150], MID3, { bars: 2, bead: 'dark' })] }, 'Interior glass'),
+  d01('01LR203', 'Line 203 — panel lines', { deco: [Vl(120, 120, -120), Vl(-120, 120, -120), Hl([0.25, 0], 120, -120), Hl([0.5, 0], 120, -120), Hl([0.75, 0], 120, -120)] }),
+  d01('01LR203C', 'Line 203 — glass', { deco: [G([150, -150], [[0.28, 0], -150], { bars: 2 }), Hl([0.2, 0], 120, -120)] }, 'Interior glass'),
+  d01('01LR205', 'Line 205 — offset grooves', { deco: [Hl([0.82, 0], 0, [0.45, 0]), Hl([0.62, 0], [0.55, 0], -0.001), Hl([0.42, 0], 0, [0.45, 0]), Hl([0.22, 0], [0.55, 0], -0.001)] }),
+  d01('01LR205C', 'Line 205 — glass', { deco: [G([150, -150], [[0.25, 0], -150], { bars: 2 })] }, 'Interior glass'),
+  d01('01LR207', 'Line 207 — frames', { deco: [RL(120, [0.42, 0], [0.55, 0], -150), RL([0.45, 0], 150, -150, [0.62, 0])] }),
+  d01('01LR207C', 'Line 207 — glass', { deco: [G([130, [0.6, 0]], [[0.42, 0], -150]), RL([0.45, 0], 150, -150, [0.62, 0])] }, 'Interior glass'),
+  d01('01LR208', 'Line 208 — brick', { deco: [Hl([0.2, 0]), Hl([0.4, 0]), Hl([0.6, 0]), Hl([0.8, 0]), Vl([0.33, 0], [0.8, 0], -0.001), Vl([0.66, 0], [0.6, 0], [0.8, 0]), Vl([0.4, 0], [0.4, 0], [0.6, 0]), Vl([0.6, 0], [0.2, 0], [0.4, 0]), Vl([0.33, 0], 0, [0.2, 0])] }),
+  d01('01LR208C', 'Line 208 — glass', { deco: [G([150, -150], [[0.22, 0], -150], { bars: 2 })] }, 'Interior glass'),
+  d01('01LR209', 'Line 209 — slant', { deco: [0.15, 0.32, 0.5, 0.68, 0.85].map(t => ({ k: 'l', pts: [[0, [t, -60]], [-100, [t, 60]]] }) as Deco).concat([curveL(-1, 100, 70)]) }),
+  d01('01LR209C', 'Line 209 — glass', { deco: [G([120, -110], [180, -170], { sh: 'tilt' })] }, 'Interior glass'),
+  d01('01LR210', 'Line 210 — curves', { deco: [curveL(1, 110, 90), curveL(-1, 110, 90), Hl([0.33, 0], 200, -200), Hl([0.66, 0], 200, -200)] }),
+  d01('01LR210C', 'Line 210 — glass', { deco: [G([130, -130], [140, -140], { bars: 2, sh: 'bow' })] }, 'Interior glass'),
+  d01('01LR212', 'Line 212 — band', { deco: [Hl([0.45, 0]), Hl([0.45, 70])] }),
+  d01('01LR212C', 'Line 212 — glass', { deco: [G([150, -150], [[0.12, 0], -150], { bars: 2 })] }, 'Interior glass'),
+  d01('01LS201', 'Classic 201', { deco: [Pn([130, -130], UP), Pn([130, -130], [180, [0.3, 0]])] }, 'Interior panel'),
+  d01('01ML201', 'Modern 201', { deco: [Pn([130, -130], [150, -150], 'double')] }, 'Interior panel'),
+  d01('01ML201C', 'Modern 201 — glass', { deco: [G([140, -140], [160, -160])] }, 'Interior glass'),
+  d01('01ML202', 'Modern 202 — gold', { deco: [Pn([130, -130], UP, 'gold'), Pn([130, -130], [180, [0.3, 0]], 'gold')] }, 'Interior panel'),
+  d01('01ML202C', 'Modern 202 — gold glass', { deco: [G([130, -130], UP, { bead: 'gold' }), Pn([130, -130], [180, [0.3, 0]], 'gold')] }, 'Interior glass'),
+  d01('01ML203', 'Modern 203', { deco: [Pn([130, -130], UP, 'double'), Pn([130, -130], [180, [0.3, 0]], 'double')] }, 'Interior panel'),
+  d01('01ML203C', 'Modern 203 — glass', { deco: [G([140, -140], UP), Pn([130, -130], [180, [0.3, 0]], 'double')] }, 'Interior glass'),
+  d01('01ML204', 'Modern 204', { deco: [Pn([130, -130], [130, -130], 'double')] }, 'Interior panel'),
+  d01('01ML204C', 'Modern 204 — glass', { deco: [G([150, -150], [180, -150], { bead: 'dark' })] }, 'Interior glass'),
+  d01('01ML206', 'Modern 206', { deco: [Pn([130, -130], [[0.47, 0], -130], 'flat'), Pn([130, -130], [130, [0.42, 0]], 'flat')] }, 'Interior panel'),
+  d01('01ML206C', 'Modern 206 — glass', { deco: [G([140, -140], [200, -160])] }, 'Interior glass'),
+  d01('01ML207', 'Modern 207', { deco: [Pn([130, -130], [[0.55, 0], -130], 'double'), Pn([130, -130], [[0.38, 0], [0.5, 0]], 'double'), Pn([130, -130], [150, [0.33, 0]], 'double')] }, 'Interior panel'),
+  d01('01ML207C', 'Modern 207 — grid glass', { deco: [G([140, -140], [[0.3, 0], -140], { grid: [2, 3] }), Pn([130, -130], [150, [0.25, 0]], 'mold')] }, 'Interior glass'),
+  d01('01ML208', 'Modern 208', { deco: [Pn([130, -130], [180, -150], 'mold')] }, 'Interior panel'),
+  d01('01ML208C', 'Modern 208 — grid glass', { deco: [G([140, -140], [[0.3, 0], -140], { grid: [2, 3] })] }, 'Interior glass'),
+  d01('01ML209', 'Modern 209', { deco: [Pn([130, -130], [150, -150], 'flat')] }, 'Interior panel'),
+  d01('01ML209C', 'Modern 209 — grid glass', { deco: [G([140, -140], [150, -140], { grid: [2, 3] })] }, 'Interior glass'),
+  d01('01ML210', 'Modern 210', { deco: [Pn([140, -140], [160, -160], 'mold')] }, 'Interior panel'),
+  d01('01ML210C', 'Modern 210 — glass', { deco: [G([150, -150], [180, -150])] }, 'Interior glass'),
+  d01('01ML2201', 'Modern 2201', { deco: [Pn([130, -130], [150, -150], 'raised')] }, 'Interior panel'),
+  d01('01ML2201C', 'Modern 2201 — glass', { deco: [G([140, -140], [200, -150])] }, 'Interior glass'),
+  d01('01ML2202', 'Modern 2202', { deco: [Pn([130, -130], UP, 'raised'), Pn([130, -130], [180, [0.32, 0]], 'raised')] }, 'Interior panel'),
+  d01('01ML2202C', 'Modern 2202 — glass', { deco: [G([140, -140], UP), G([140, -140], [180, [0.32, 0]])] }, 'Interior glass'),
+  d01('01ML2203', 'Modern 2203', { deco: [Pn([130, -130], [[0.68, 0], -150], 'raised'), Pn([130, -130], [[0.36, 0], [0.62, 0]], 'raised'), Pn([130, -130], [150, [0.3, 0]], 'raised')] }, 'Interior panel'),
+  d01('01ML2203C', 'Modern 2203 — glass', { deco: [G([150, -150], [[0.68, 0], -160]), G([150, -150], [[0.38, 0], [0.6, 0]]), G([150, -150], [160, [0.3, 0]])] }, 'Interior glass'),
+  // ── 02 kapılar ──
+  d02('02D1', 'Entrance — grooves', [102, 205, 20], { deco: [Hl([0.2, 0], 60, -0.001), Hl([0.4, 0], 60, -0.001), Hl([0.6, 0], 60, -0.001), Hl([0.8, 0], 60, -0.001), Vl(60, 0, -0.001)] }),
+  d02('02D2', 'Classic — arch glass', [105, 205, 20], { deco: [G([120, -120], [[0.48, 0], -120], { sh: 'cap' }), Pn([120, -120], [150, [0.4, 0]], 'raised')] }),
+  d02('02D3', 'Arch door', [102, 216, 20], { arch: true, leaf: '#f6f1dc' }, 'Arch'),
+  d02('02D4', 'Arch door — porthole', [102, 216, 20], { arch: true, deco: [G([[0.5, -230], [0.5, 230]], [[0.84, -230], [0.84, 230]], { sh: 'circle' })] }, 'Arch'),
+  dp('02D5C', 'Glass door — grid', [100, 215, 20], { lay: 'D#2x4' }, true, 'Entrance & classic'),
+  dp('02D7', 'Sliding — 2 panes', [170, 210, 20], { lay: 's(F F)' }),
+  m('02D8', 'door', 'Special', 'Opening — no door', [90, 210, 20], { build: c => [
+    { o: Rq(0, 0, 20, c.hh), y0: 0, y1: c.T, m: 'frame' }, { o: Rq(c.hw - 20, 0, c.hw, c.hh), y0: 0, y1: c.T, m: 'frame' }, { o: Rq(20, c.hh - 20, c.hw - 20, c.hh), y0: 0, y1: c.T, m: 'frame' }] }),
+  d02('02D92', 'Side light — panels', [142, 201, 20], { deco: [0, 1, 2, 3].map(i => Pn([110, -110], [[0.04 + i * 0.24, 0], [0.22 + i * 0.24, 0]], 'flat')),
+    side: { w: 320, deco: [0, 1, 2, 3].map(i => Pn([60, -60], [[0.04 + i * 0.24, 0], [0.22 + i * 0.24, 0]], 'flat')) } }, 'Side light'),
+  d02('02D92C', 'Side light — glass', [142, 201, 20], { deco: [0, 1, 2, 3].map(i => G([110, -110], [[0.05 + i * 0.235, 0], [0.22 + i * 0.235, 0]])),
+    side: { w: 320, deco: [0, 1, 2, 3].map(i => G([70, -70], [[0.05 + i * 0.235, 0], [0.22 + i * 0.235, 0]])) } }, 'Side light'),
+  d02('02D93', 'Side light — tall', [142, 201, 20], { deco: [0, 1, 2, 3].map(i => Pn([110, -110], [[0.04 + i * 0.24, 0], [0.22 + i * 0.24, 0]], 'flat')),
+    side: { w: 360, deco: [Pn([70, -70], [120, -120], 'flat')] } }, 'Side light'),
+  d02('02D93C', 'Side light — tall glass', [142, 201, 20], { deco: [0, 1, 2, 3].map(i => G([110, -110], [[0.05 + i * 0.235, 0], [0.22 + i * 0.235, 0]])),
+    side: { w: 360, deco: [G([80, -80], [120, -120])] } }, 'Side light'),
+  d02('02D93C1', 'Classic — bow glass', [101, 207, 20], { deco: [G([110, -110], [110, -110], { sh: 'bow' })] }),
+  d02('02D95', 'Classic — carved', [95, 205, 20], { deco: [Pn([120, -120], [[0.42, 0], -130], 'mold', 'cap'), Pn([120, -120], [130, [0.36, 0]], 'mold', 'cap')] }),
+  m('02D96', 'door', 'Special', 'Glass wall', [400, 250, 20], { build: c => pvc(c, { lay: 'v(h(F#2x1 F#3x1 F#2x1 F#3x1):380 h(F#2x4 F#3x4 F#2x4 F#3x4))', door: true }) }),
+  m('02D97', 'door', 'Special', 'Glass wall — passage', [400, 250, 20], { build: c => pvc(c, { lay: 'v(h(F#2x1 F#3x1 F#2x1):380 h(F#2x4 O:900 F#2x4))', door: true }) }),
+  d02('02D9', 'Entrance — panels', [101, 201, 20], { deco: [0, 1, 2, 3, 4].map(i => Pn([140, -110], [[0.03 + i * 0.195, 0], [0.18 + i * 0.195, 0]], 'flat')).concat([Vl(60, 0, -0.001)]) }),
+  dp('02D9C', 'Sliding — narrow', [101, 201, 20], { lay: 's(F F)' }),
+  dp('02PVC2', 'Sliding — 2 panes', [160, 210, 20], { lay: 's(F F)' }),
+  d02('02PVC3', 'Double door — glass strips', [200, 210, 20], { double: true, leaf: '#ece4cc', deco: [0, 1, 2, 3].map(i => G([150, -150], [[0.1 + i * 0.21, 0], [0.24 + i * 0.21, 0]])) }),
+  dp('02PVC4', 'Sliding — wide', [240, 210, 20], { lay: 's(F F)' }),
+  dp('02PVC55', 'Sliding — 3 panes', [300, 210, 20], { lay: 's(F F F)' }),
+  dp('02PVC72', 'Sliding — grid', [160, 210, 20], { lay: 's(F#2x5 F#2x5)' }),
+  dp('02PVC73', 'Sliding — grid wide', [200, 210, 20], { lay: 's(F#2x5 F#2x5)' }),
+  dp('02PVC74', 'Sliding — grid 240', [240, 210, 20], { lay: 's(F#3x5 F#3x5)' }),
+  dp('02PVC75', 'Sliding — grid 3 panes', [300, 210, 20], { lay: 's(F#2x5 F#2x5 F#2x5)' }),
+  dp('02PVC96', 'Balcony door', [90, 210, 20], { lay: 'D' }, true),
+  dp('02PVC97', 'Balcony door — grid', [90, 210, 20], { lay: 'D#3x5' }, true),
+  // ── Pencereler ──
+  w('A', 'Fixed + casement', [120, 122, 20], { lay: 'h(F L)' }, 'Casement'),
+  w('B', 'Casement pair — deep', [120, 122, 20], { lay: 'h(R L)' }, 'Casement'),
+  w('C', 'Casement pair', [120, 122, 20], { lay: 'h(R L)' }, 'Casement'),
+  w('D', '3 panes 140', [140, 122, 20], { lay: 'h(R F L)' }, 'Casement'),
+  w('E', '3 panes 160', [160, 122, 20], { lay: 'h(R F L)' }, 'Casement'),
+  w('F', '3 panes 180', [180, 122, 20], { lay: 'h(R F L)' }, 'Casement'),
+  w('G', '3 panes 200', [200, 122, 20], { lay: 'h(R F:1.4 L)' }, 'Casement'),
+  w('H', 'Single — hinge right', [60, 122, 20], { lay: 'R' }, 'Casement'),
+  w('I', 'Single — hinge left', [60, 122, 20], { lay: 'L' }, 'Casement'),
+  w('J', 'Sliding 140', [140, 122, 20], { lay: 's(F F)' }, 'Sliding'),
+  w('K', 'Sliding 3 panes', [160, 122, 20], { lay: 's(F F F)' }, 'Sliding'),
+  w('L', 'Sliding 180', [180, 122, 20], { lay: 's(F F)' }, 'Sliding'),
+  w('M', 'Transom + casement', [60, 122, 20], { lay: 'v(T:380 L)' }, 'Transom'),
+  w('N', 'Fixed top + casement', [60, 122, 20], { lay: 'v(F:330 L)' }, 'Transom'),
+  w('O', 'Transom + fixed', [120, 122, 20], { lay: 'h(v(T:330 L) F)' }, 'Transom'),
+  w('P', 'Transom row', [120, 122, 20], { lay: 'v(h(T F):330 h(L R))' }, 'Transom'),
+  w('R', 'Tall pair', [160, 192, 20], { lay: 'h(R L)' }, 'Casement'),
+  w('S', 'Tilt 120', [120, 62, 20], { lay: 'T' }, 'Small'),
+  w('T', 'Casement 60 × 62', [60, 62, 20], { lay: 'L' }, 'Small'),
+  w('U', 'Fixed 60 × 62', [60, 62, 20], { lay: 'F' }, 'Small'),
+  w('V', 'Single — grid', [60, 122, 20], { lay: 'L#2x4' }, 'Grid'),
+  w('Y', 'Single — grid right', [60, 122, 20], { lay: 'R#2x4' }, 'Grid'),
+  w('Z31', 'Pair — grid', [120, 122, 20], { lay: 'h(R#2x4 L#2x4)' }, 'Grid'),
+  w('Z32', 'Pair — grid light', [120, 122, 20], { lay: 'h(R#2x3 L#2x3)' }, 'Grid'),
+  w('Z33', 'Pair — grid 120', [120, 122, 20], { lay: 'h(R#2x4 L#2x4)' }, 'Grid'),
+  w('Z34', '3 panes — grid 140', [140, 122, 20], { lay: 'h(R#2x4 F#2x4 L#2x4)' }, 'Grid'),
+  w('Z35', '3 panes — grid 160', [160, 122, 20], { lay: 'h(R#2x4 F#2x4 L#2x4)' }, 'Grid'),
+  w('Z36', '3 panes — grid 180', [180, 122, 20], { lay: 'h(R#2x4 F#3x4 L#2x4)' }, 'Grid'),
+  w('Z37', '3 panes — grid 200', [200, 122, 20], { lay: 'h(R#2x4 F#4x4:1.4 L#2x4)' }, 'Grid'),
+  w('Z38', 'Arch — fan', [112, 138, 20], { lay: 'h(R L)', arch: 'fan' }, 'Arch'),
+  w('Z39', 'Arch — pair', [120, 142, 20], { lay: 'h(R L)', arch: 'split' }, 'Arch'),
+  w('Z49', 'Transom grid row', [160, 172, 20], { lay: 'v(h(F#2x1 F#2x1 F#2x1):360 h(R F L))' }, 'Transom'),
+  w('Z51', 'Tall pair — grid', [156, 201, 20], { lay: 'h(R#2x5 L#2x5)' }, 'Grid'),
+  w('Z52', 'Tall 3 — grid', [221, 201, 20], { lay: 'h(R#2x5 F#2x5 L#2x5)' }, 'Grid'),
+  w('Z53', 'Tall + transom — grid', [146, 238, 20], { lay: 'v(F#3x1:360 L#3x4)' }, 'Grid'),
+  w('Z54', 'Sliding tall — grid', [266, 238, 20], { lay: 's(F#3x4 F#3x4)' }, 'Sliding'),
+  w('Z55', 'Blind panel', [50, 50, 20], { lay: 'P', panel: '#eee8da', sill: false }, 'Accent'),
+  w('Z56', 'Blind arch', [50, 50, 20], { lay: 'P', panel: '#eee8da', arch: 'plain', sill: false }, 'Accent'),
+  w('Z57', 'Blind arch light', [50, 50, 20], { lay: 'P', panel: '#f3eee2', arch: 'plain', sill: false }, 'Accent'),
+  w('Z58', 'Round panel', [60, 60, 20], { lay: 'P', panel: '#eee8da', sill: false }, 'Accent'),
+  w('Z59', 'Louvre vent', [60, 60, 20], { lay: 'V', sill: false }, 'Accent'),
+];
+const openModel = (id: string): OModel => OPEN_MODELS.find(x => x.id === id) ?? OPEN_MODELS[0];
+/** Boşluk (duvarda açılan) = model ölçüsü − pervaz taşması. */
+const holeOf = (md: OModel, W: number, H: number) => ({ hw: Math.max(200, W - 2 * md.ov), hh: Math.max(200, H - md.ovT) });
+
+/** Model kanatları (tasarım koordinatı, menteşe solda): [menteşe x, kilit x] — planda açılış yayı için. */
+function leavesOf(md: OModel, hw: number): [number, number][] {
+  if (!md.swing) return [];
+  if (md.id.startsWith('01')) return [[F01.kj, hw - F01.kj]];
+  if (md.group === 'Balcony & sliding' || md.id === '02D5C') return [[FW - 12, hw - FW + 12]];
+  if (md.id === '02PVC3') { const mid = hw / 2; return [[F02.kj, mid - 2], [hw - F02.kj, mid + 2]]; }
+  const side = md.id === '02D92' || md.id === '02D92C' ? 320 : md.id === '02D93' || md.id === '02D93C' ? 360 : 0;
+  const sw = side ? Math.min(side, hw * 0.4) + F02.kj : 0;
+  return [[F02.kj, hw - F02.kj - sw]];
+}
+
+// ═════════════════════════════════════════════════ KAPI / PENCERE: DUVARA OTURAN BOŞLUK ═════════════════════════════════════════════════
+/* Goker, 17 Aralık 2026 — "kapıyı duvara yerleştirdikten sonra kapının boşluğunu duvardan çıkarsın, sonradan taşınabilsin, ölçüsü
+   değiştirilebilsin (kolon / kiriş gibi sahnede dinamik); kapının açılış yönünü sorsun (içeri / dışarı), onayladıktan sonra yerleşsin;
+   pencere alttan yüksekliğini de sorsun; DWG'deki ölçüler varsayılan gelsin; ölçü değişince kol / kulp bozulmasın".
+   Kapı / pencere planda bir NOKTA (c, duvar ekseninde) + ev sahibi duvarla tutulur: duvar kayınca nokta da kayar (carryOf), düğüm
+   taşınınca / duvar bölününce / birleşince nokta o anki eksene izdüşürülür (hostOf) — kimliği değişen duvarda da yerinde kalır. */
+export interface SpaceOpening {
+  id: string; kind: OpenKind; model: string; wall: string; c: P2;
+  /** Model (DWG) ölçüsü: dış en × boy, mm. */ w: number; h: number;
+  /** Zeminden alt kot (pencere); kapıda 0. */ sill: number;
+  /** Kanadın açıldığı yön (içeri = odaya) ve menteşe tarafı (içeriden bakınca). */ swing: 'in' | 'out'; hand: 'l' | 'r';
+}
+type OCfg = { model: string; w: number; h: number; sill: number; swing: 'in' | 'out'; hand: 'l' | 'r' };
+/** Boşluğun o anki duvardaki yeri: A + d·u eksende orta; inN odaya bakan normal; rgt içeriden bakınca sağ; lo / hi iki yüzün ortak boyu. */
+type OFrame = { o: SpaceOpening; w: SpaceWall; md: OModel; A: P2; d: P2; L: number; u: number; inN: P2; rgt: P2; T: number; hw: number; hh: number; lo: number; hi: number };
+function hostOf(g: Graph, o: SpaceOpening) {
+  const fit = (w: SpaceWall, slack: number) => {
+    const A = g.nodes[w.a], B = g.nodes[w.b];
+    if (!A || !B || dist(A, B) < 1) return null;
+    const L = dist(A, B), d = unit(sub(B, A)), r = sub(o.c, A), u = dot(r, d), v = Math.abs(dot(r, leftN(d)));
+    return v <= w.t / 2 + slack && u >= -1 && u <= L + 1 ? { w, A, d, L, u, v } : null;
+  };
+  const own = g.walls.find(w => w.id === o.wall), f0 = own ? fit(own, 600) : null;
+  if (f0) return f0;
+  let best: ReturnType<typeof fit> = null;
+  for (const w of g.walls) { const f = fit(w, 2); if (f && (!best || f.v < best.v)) best = f; }
+  return best;
+}
+function openFrame(g: Graph, o: SpaceOpening, ol: Map<string, Ol>): OFrame | null {
+  const h = hostOf(g, o), out = h ? ol.get(h.w.id) : null;
+  if (!h || !out) return null;
+  const { w, A, d } = h, md = openModel(o.model), { hw, hh } = holeOf(md, o.w, o.h), inN = mul(leftN(d), innerSide(g, w));
+  let lo = -Infinity, hi = Infinity;
+  for (const e of out.edges.slice(0, 2)) {
+    if (!e) continue;
+    const a = dot(sub(e[0], A), d), b = dot(sub(e[1], A), d);
+    lo = Math.max(lo, Math.min(a, b)); hi = Math.min(hi, Math.max(a, b));
+  }
+  if (!isFinite(lo) || !isFinite(hi)) { lo = 0; hi = h.L; }
+  const u = hi - lo >= hw ? clamp(h.u, lo + hw / 2, hi - hw / 2) : (lo + hi) / 2, f = mul(inN, -1);
+  return { o, w, md, A, d, L: h.L, u, inN, rgt: v2(f.y, -f.x), T: w.t, hw, hh, lo, hi };
+}
+/** Model koordinatından (x sağa, y duvar içine) plana. */
+const oAt = (f: OFrame, x: number, y: number): P2 => add(add(add(f.A, mul(f.d, f.u)), mul(f.inN, f.T / 2 - y)), mul(f.rgt, x - f.hw / 2));
+function framesOf(s: Pick<SpaceState, 'nodes' | 'walls' | 'opens'>, list: SpaceOpening[] = s.opens): OFrame[] {
+  if (!list.length) return [];
+  const g = { nodes: s.nodes, walls: s.walls }, ol = outlines(g);
+  return list.map(o => openFrame(g, o, ol)).filter((f): f is OFrame => !!f);
+}
+/** Duvarın üst kotu eksende u konumunda (eğimli duvar dahil). */
+const topAtU = (w: SpaceWall, u: number, L: number) => endH(w, 'a') + (endH(w, 'b') - endH(w, 'a')) * clamp(u / Math.max(L, 1), 0, 1);
+/** Yer uygun mu: iki yüzün ortak boyuna sığar, öteki boşluklarla çakışmaz, duvarın üstünden taşmaz. */
+function openFits(s: Pick<SpaceState, 'nodes' | 'walls' | 'opens'>, f: OFrame): boolean {
+  if (f.hi - f.lo < f.hw - 0.5) return false;
+  const top = f.o.sill + f.hh;
+  if (top > Math.min(topAtU(f.w, f.u - f.hw / 2, f.L), topAtU(f.w, f.u + f.hw / 2, f.L)) - 20) return false;
+  const a0 = f.u - f.o.w / 2, a1 = f.u + f.o.w / 2, ids = new Set(runOf(s, f.w).map(r => r.id));
+  return !framesOf(s, s.opens.filter(x => x.id !== f.o.id)).some(x => {
+    if (!ids.has(x.w.id)) return false;
+    const xu = dot(sub(add(x.A, mul(x.d, x.u)), f.A), f.d);
+    return a0 < xu + x.o.w / 2 - 1 && xu - x.o.w / 2 + 1 < a1;
+  });
+}
+/** Çokgeni eksen boyunca [u0, u1] dilimine kırpar. */
+function clipU(P: P2[], A: P2, d: P2, u0: number, u1: number): P2[] {
+  const half = (Q: P2[], f: (p: P2) => number) => {
+    const out: P2[] = [];
+    for (let i = 0; i < Q.length; i++) {
+      const a = Q[i], b = Q[(i + 1) % Q.length], fa = f(a), fb = f(b);
+      if (fa >= 0) out.push(a);
+      if ((fa >= 0) !== (fb >= 0)) out.push(add(a, mul(sub(b, a), fa / (fa - fb))));
+    }
+    return out;
+  };
+  let Q = P;
+  if (isFinite(u0)) Q = half(Q, p => dot(sub(p, A), d) - u0);
+  if (isFinite(u1)) Q = half(Q, p => u1 - dot(sub(p, A), d));
+  return Q.length >= 3 ? Q : [];
+}
+/** Boşluklu duvar = dilimler: boşluk aralıklarında eşik altı + lento üstü, aralarda tam boy (CSG yok; birleşik kontur `featureLines`'tan). */
+function wallCuts(wm: Mass, frs: OFrame[]): Mass[] {
+  const { A, d } = frs[0];
+  const holes = frs.map(f => ({ u0: f.u - f.hw / 2, u1: f.u + f.hw / 2, z0: f.o.sill, z1: f.o.sill + f.hh }));
+  const br = [...new Set(holes.flatMap(h => [h.u0, h.u1]))].sort((a, b) => a - b), cuts = [-Infinity, ...br, Infinity], out: Mass[] = [];
+  for (let i = 0; i + 1 < cuts.length; i++) {
+    const a = cuts[i], b = cuts[i + 1];
+    if (b - a < 0.5) continue;
+    const P = clipU(wm.poly, A, d, a, b);
+    if (!P.length) continue;
+    const m = isFinite(a) && isFinite(b) ? (a + b) / 2 : isFinite(a) ? a + 1 : b - 1;
+    const cov = holes.filter(h => h.u0 < m && m < h.u1).sort((x, y) => x.z0 - y.z0), segs: [number, number][] = [];
+    let z = 0;
+    for (const h of cov) { if (h.z0 > z + 0.5) segs.push([z, h.z0]); z = Math.max(z, h.z1); }
+    segs.push([z, Infinity]);
+    for (const [z0, z1] of segs) {
+      const vz = !isFinite(z1) && wm.slope ? P.map(p => topAt(wm, p)) : undefined;
+      const zt = isFinite(z1) ? z1 : vz ? Math.max(...vz) : wm.z1;
+      if (zt - z0 < 1 || (vz && Math.min(...vz) - z0 < 1)) continue;
+      out.push({ ...mass(wm.id, 'wall', P, z0, zt), ...(vz ? { vz, slope: wm.slope } : {}) });
+    }
+  }
+  return out;
+}
+/** Kütleler, boşluklu duvarlar dilimlenmiş olarak (görünüm, kontur çizgileri, plan kesiti, yürüme çarpışması). */
+function cutMasses(ms: Mass[], frames: OFrame[]): Mass[] {
+  if (!frames.length) return ms;
+  const by = new Map<string, OFrame[]>();
+  for (const f of frames) by.set(f.w.id, [...(by.get(f.w.id) ?? []), f]);
+  return ms.flatMap(m => (m.kind === 'wall' && by.has(m.id) ? wallCuts(m, by.get(m.id)!) : [m]));
+}
+/** Plan kesit kotu (mimari çizim): bu kotu kesen dilimler planda taranır — kapı boşluğu açık, pencere altı çizgiyle görünür. */
+const PLAN_CUT = 1000;
+const atCut = (ms: Mass[], z = PLAN_CUT) => ms.filter(m => m.z0 < z && m.z1 > z);
+
+// ── Kapı / pencere aracı ──
+const isOpenTool = (t: Tool | null): t is OpenKind => t === 'door' || t === 'window';
+/** İmleçteki aday (araçta) ya da taşınan boşluk: imlecin altındaki duvara oturur; mesafe yakın İÇ YÜZ ucundan model kenarına ölçülür
+ *  (10 mm adım, Shift 1 mm), iç yüzün ortasına yakalanır; yazılan değer mesafeyi sabitler (Tab: öteki uç). */
+function openCursor(raw: P2, tol: number, shift: boolean) {
+  const s = get(), mv = s.grab?.kind === 'open' ? s.grab : null;
+  if (s.opend && !mv) return;
+  const kind: OpenKind | null = mv ? mv.orig.kind : isOpenTool(s.tool) ? s.tool : null;
+  if (!kind) return;
+  const base: SpaceOpening = mv ? mv.orig : { id: '__oghost', kind, ...s.ocfg[kind], wall: '', c: raw };
+  const g = { nodes: s.nodes, walls: s.walls }, ol = outlines(g), typed = mv ? null : parseTyped(s.otyped);
+  let w: SpaceWall | null = null, bd = tol * 1.5;
+  for (const x of s.walls) { const P = ol.get(x.id)?.poly; if (!P) continue; const dd = pointPolyDist(raw, P); if (dd < bd) { bd = dd; w = x; } }
+  if (!w && typed !== null && s.oghost) w = s.walls.find(x => x.id === s.oghost!.o.wall) ?? null;
+  if (!w || !s.nodes[w.a] || !s.nodes[w.b]) { if (!mv && s.oghost) set({ oghost: null }); return; }
+  const A = s.nodes[w.a], d = unit(sub(s.nodes[w.b], A)), fi = innerFace(g, w, ol.get(w.id));
+  if (!fi) return;
+  const ui0 = dot(sub(fi.p, A), d), ui1 = dot(sub(fi.q, A), d), half = base.w / 2, step = shift ? 1 : 10;
+  let u = dot(sub(raw, A), d);
+  const from: 'a' | 'b' = (u - ui0 <= ui1 - u) !== s.oflip ? 'a' : 'b';
+  if (typed !== null) u = from === 'a' ? ui0 + typed + half : ui1 - typed - half;
+  else if (Math.abs(u - (ui0 + ui1) / 2) < tol) u = (ui0 + ui1) / 2;
+  else { const r = Math.round((from === 'a' ? u - half - ui0 : ui1 - u - half) / step) * step; u = from === 'a' ? ui0 + r + half : ui1 - r - half; }
+  const fr = openFrame(g, { ...base, wall: w.id, c: add(A, mul(d, u)) }, ol);
+  if (!fr) return;
+  const o: SpaceOpening = { ...base, wall: w.id, c: add(A, mul(d, fr.u)) };
+  // Uzun pencere duvara sığmıyorsa alt kot sığacak kadar iner (onay kartında görünür, değiştirilebilir).
+  if (o.kind === 'window' && !mv) {
+    const room = Math.min(topAtU(w, fr.u - fr.hw / 2, fr.L), topAtU(w, fr.u + fr.hw / 2, fr.L)) - 20 - fr.hh;
+    if (o.sill > room) o.sill = Math.max(0, Math.floor(room / 10) * 10);
+  }
+  const ok = openFits(s, { ...fr, o });
+  if (mv) { if (ok) set({ opens: s.opens.map(x => (x.id === mv.id ? o : x)) }); return; }
+  set({ oghost: { o, ok, from } });
+}
+/** Tıklama: yer uygunsa aday donar ve onay kartı açılır (kapı: içeri / dışarı + menteşe, pencere: alttan yükseklik). */
+function placeOpen() {
+  const s = get();
+  if (!isOpenTool(s.tool) || !s.oghost?.ok) return;
+  if (s.opend) { confirmOpen(); return; }
+  set({ opend: true });
+}
+function confirmOpen() {
+  const s = get(), g = s.oghost;
+  if (!g) return;
+  const fr = framesOf(s, [g.o])[0];
+  if (!fr || !openFits(s, fr)) return;
+  pushUndo();
+  const o: SpaceOpening = { ...g.o, id: uid('o') };
+  set({
+    opens: [...s.opens, o], oghost: null, opend: false, otyped: '', oflip: false,
+    ocfg: { ...s.ocfg, [o.kind]: { ...s.ocfg[o.kind], swing: o.swing, hand: o.hand, sill: o.sill } },
+  });
+  refreshCursor();
+}
+function cancelOpenPending() { set({ opend: false }); refreshCursor(); }
+/** Onay kartındaki seçimler adayı canlı değiştirir. */
+function setPending(p: Partial<SpaceOpening>) { const g = get().oghost; if (g) set({ oghost: { ...g, o: { ...g.o, ...p } } }); }
+/** Yeni kapı / pencere ayarı (model seçilince DWG ölçüleri gelir). */
+function setOpenCfg(kind: OpenKind, p: Partial<OCfg>) {
+  const s = get(), cur = s.ocfg[kind], md = p.model && p.model !== cur.model ? openModel(p.model) : null;
+  const next = { ...cur, ...p, ...(md ? { w: md.W, h: md.H } : {}) };
+  set({ ocfg: { ...s.ocfg, [kind]: next }, ...(s.oghost && s.oghost.o.kind === kind ? { oghost: { ...s.oghost, o: { ...s.oghost.o, ...next } } } : {}) });
+  refreshCursor();
+}
+/** Yerleşmiş kapı / pencereyi değiştirir (ölçü, model, kot, açılış). Sığmayan ölçü uygulanmaz. */
+function patchOpen(id: string, p: Partial<SpaceOpening>): boolean {
+  const s = get(), o = s.opens.find(x => x.id === id);
+  if (!o) return false;
+  const md = p.model && p.model !== o.model ? openModel(p.model) : null;
+  const n: SpaceOpening = { ...o, ...p, ...(md && p.w === undefined ? { w: md.W, h: md.H } : {}) };
+  n.w = Math.max(n.w, 2 * openModel(n.model).ov + 300); n.h = Math.max(n.h, openModel(n.model).ovT + 300); n.sill = Math.max(0, n.sill);
+  const fr = framesOf(s, [n])[0];
+  if (!fr || !openFits(s, fr)) return false;
+  pushUndo();
+  set({ opens: s.opens.map(x => (x.id === id ? { ...n, c: add(fr.A, mul(fr.d, fr.u)) } : x)) });
+  return true;
+}
+/** Yan mesafeler (iç yüz boyunca): model dış kenarından duvarın (bölücülerle bölünmüş düz devamı dahil) ucuna ya da komşu boşluğun
+ *  kenarına. side −1: A tarafı, +1: B tarafı. */
+function openGaps(s: Pick<SpaceState, 'nodes' | 'walls' | 'opens'>, f: OFrame): { side: -1 | 1; from: number; to: number }[] {
+  const g = { nodes: s.nodes, walls: s.walls }, ol = outlines(g), run = runOf(g, f.w), ids = new Set(run.map(r => r.id));
+  let ui0 = Infinity, ui1 = -Infinity;
+  for (const r of run) {
+    const fi = innerFace(g, r, ol.get(r.id));
+    if (!fi) continue;
+    for (const p of [fi.p, fi.q]) { const u = dot(sub(p, f.A), f.d); ui0 = Math.min(ui0, u); ui1 = Math.max(ui1, u); }
+  }
+  if (!isFinite(ui0)) return [];
+  const a = f.u - f.o.w / 2, b = f.u + f.o.w / 2;
+  let lo = ui0, hi = ui1;
+  for (const x of framesOf(s, s.opens.filter(y => y.id !== f.o.id))) {
+    if (!ids.has(x.w.id)) continue;
+    const xu = dot(sub(add(x.A, mul(x.d, x.u)), f.A), f.d), xa = xu - x.o.w / 2, xb = xu + x.o.w / 2;
+    if (xb <= a + 0.5) lo = Math.max(lo, xb);
+    if (xa >= b - 0.5) hi = Math.min(hi, xa);
+  }
+  return [{ side: -1, from: lo, to: a }, { side: 1, from: b, to: hi }];
+}
+function setOpenGap(id: string, side: -1 | 1, v: number) {
+  const s = get(), o = s.opens.find(x => x.id === id), f = o && framesOf(s, [o])[0];
+  if (!o || !f || !(v >= 0)) return;
+  const gp = openGaps(s, f).find(x => x.side === side);
+  if (!gp) return;
+  const du = side < 0 ? v - (gp.to - gp.from) : (gp.to - gp.from) - v;
+  patchOpen(id, { c: add(f.A, mul(f.d, f.u + du)) });
 }
 
 // ── Araç ──
@@ -655,15 +1461,16 @@ export function startSpaceTool(t: Tool) {
   if (get().grab) cancelGrab();
   if (get().tool) exitSpaceTool();
   (document.activeElement as HTMLElement | null)?.blur?.();
-  set({ tool: t, sel: null, hover: null, dyn: DYN0, cursor: null, chain: null, ghost: null, bghost: null, sghost: null, styped: '', sflip: false });
-  if (t !== 'split') ensureLayers(t !== 'wall');
+  set({ tool: t, sel: null, hover: null, dyn: DYN0, cursor: null, chain: null, ghost: null, bghost: null, sghost: null, styped: '', sflip: false,
+    oghost: null, opend: false, otyped: '', oflip: false });
+  if (t !== 'split' && !isOpenTool(t)) ensureLayers(t !== 'wall');
   // Plan görünüşü: üstten (ekranın yukarısı = dünya −Z), ortografik — Scene.CameraController geçişi yumuşak yapar.
   (window as unknown as { __snapView?: (d: THREE.Vector3, u: THREE.Vector3) => void }).__snapView?.(new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, 0, -1));
 }
 export const startWallTool = () => startSpaceTool('wall');
 export function exitSpaceTool() {
   finishChain();
-  set({ tool: null, cursor: null, dyn: DYN0, ghost: null, bghost: null, sghost: null, styped: '', sflip: false });
+  set({ tool: null, cursor: null, dyn: DYN0, ghost: null, bghost: null, sghost: null, styped: '', sflip: false, oghost: null, opend: false, otyped: '', oflip: false });
 }
 export function finishChain() {
   const s = get(), ch = s.chain;
@@ -682,6 +1489,7 @@ function addPoint(p: P2, snap: Snap | null) {
   if (s.tool === 'beam') { placeBeam(); return; }
   if (s.tool === 'column') { placeColumn(); return; }
   if (s.tool === 'split') { placeSplit(); return; }
+  if (isOpenTool(s.tool)) { placeOpen(); return; }
   if (s.tool !== 'wall') return;
   ensureLayers();
   const nodes = { ...s.nodes }, walls = [...s.walls], ch = s.chain;
@@ -878,9 +1686,12 @@ function splitCursor(raw: P2, tol: number, shift: boolean) {
   const from: 'a' | 'b' = (t <= f.L / 2) !== s.sflip ? 'a' : 'b', step = shift ? 1 : 10;
   let d = typed ?? Math.round((from === 'a' ? t : f.L - t) / step) * step;
   if (typed === null && Math.abs(t - f.L / 2) < tol) d = f.L / 2;
-  const ok = d >= 10 && d <= f.L - 10;
+  let ok = d >= 10 && d <= f.L - 10;
   d = clamp(d, 0, f.L);
   const fp = add(f.p, mul(dir, from === 'a' ? d : f.L - d)), at = add(A, mul(dir, dot(sub(fp, A), dir)));
+  // Kapı / pencerenin içinden bölünmez (boşluk iki parçaya düşmesin).
+  const ua = dot(sub(at, A), dir);
+  if (framesOf(s).some(x => x.w.id === w!.id && Math.abs(ua - x.u) < x.o.w / 2 + 1)) ok = false;
   set({ sghost: { wall: w.id, at, fp, pa: f.p, pb: f.q, from, d, L: f.L, ok: ok && dist(at, A) > 5 && dist(at, B) > 5, rm: null } });
 }
 function placeSplit() {
@@ -896,8 +1707,10 @@ export function deleteWall(id: string) {
   const s = get();
   if (!s.walls.some(w => w.id === id)) return;
   pushUndo();
-  const walls = s.walls.filter(w => w.id !== id);
-  set({ walls, nodes: prune(s.nodes, walls), sel: s.sel === id ? null : s.sel, hover: null });
+  const walls = s.walls.filter(w => w.id !== id), nodes = prune(s.nodes, walls);
+  // Duvarla birlikte üstündeki kapı / pencereler de gider (başka duvarın eksenine düşen kalır).
+  const alive = new Set(framesOf({ nodes, walls, opens: s.opens }).map(f => f.o.id));
+  set({ walls, nodes, opens: s.opens.filter(o => alive.has(o.id)), sel: s.sel === id ? null : s.sel, hover: null });
 }
 /** Seçili nesneyi siler (duvar / kolon / kiriş). */
 export function deleteItem(id: string) {
@@ -905,6 +1718,7 @@ export function deleteItem(id: string) {
   if (k === 'wall') { deleteWall(id); return; }
   if (!k) return;
   pushUndo();
+  if (k === 'door' || k === 'window') { set({ opens: s.opens.filter(o => o.id !== id), sel: s.sel === id ? null : s.sel, hover: null }); return; }
   set({ cols: s.cols.filter(c => c.id !== id), beams: s.beams.filter(b => b.id !== id), sel: s.sel === id ? null : s.sel, hover: null });
 }
 export const selectWall = (id: string | null) => set({ sel: id, hover: null });
@@ -1188,7 +2002,8 @@ export function setBeamLength(id: string, L: number) {
 
 // ── Kolon / kiriş tutamakları ──
 let grabDown: { x: number; y: number } | null = null;
-export function beginGrab(g: { kind: 'col'; id: string } | { kind: 'beam'; id: string; end: 'a' | 'b' } | { kind: 'beamMove'; id: string } | { kind: 'wall'; id: string },
+export function beginGrab(g: { kind: 'col'; id: string } | { kind: 'beam'; id: string; end: 'a' | 'b' } | { kind: 'beamMove'; id: string } | { kind: 'wall'; id: string }
+  | { kind: 'open'; id: string },
   at?: { x: number; y: number }) {
   const s = get();
   if (s.tool || s.move || s.grab) return;
@@ -1198,20 +2013,23 @@ export function beginGrab(g: { kind: 'col'; id: string } | { kind: 'beam'; id: s
   if (g.kind === 'wall') {
     const w = s.walls.find(x => x.id === g.id), sh = w && shiftFrame(s, w);
     if (w && sh) set({
-      grab: { kind: 'wall', id: w.id, n: sh.n, from: sh.mid, d: 0, typed: '', carry: carryOf(s, w), orig: { nodes: s.nodes, cols: s.cols, beams: s.beams }, drag: false,
+      grab: { kind: 'wall', id: w.id, n: sh.n, from: sh.mid, d: 0, typed: '', carry: carryOf(s, w), orig: { nodes: s.nodes, cols: s.cols, beams: s.beams, opens: s.opens }, drag: false,
         gap0: refGap(s, w)?.t ?? null, off: null },
       hover: null, dyn: DYN0, cursor: null,
     });
     if (!get().grab) set({ undo: get().undo.slice(0, -1) });
     return;
   }
-  if (g.kind === 'col') { const c = s.cols.find(x => x.id === g.id); if (c) set({ grab: { kind: 'col', id: c.id, orig: c, drag: false }, hover: null, dyn: DYN0, cursor: null }); }
+  if (g.kind === 'open') { const o = s.opens.find(x => x.id === g.id); if (o) set({ grab: { kind: 'open', id: o.id, orig: o, drag: false }, hover: null, dyn: DYN0, cursor: null }); }
+  else if (g.kind === 'col') { const c = s.cols.find(x => x.id === g.id); if (c) set({ grab: { kind: 'col', id: c.id, orig: c, drag: false }, hover: null, dyn: DYN0, cursor: null }); }
   else if (g.kind === 'beam') { const b = s.beams.find(x => x.id === g.id); if (b) set({ grab: { kind: 'beam', id: b.id, end: g.end, orig: b, drag: false }, hover: null, dyn: DYN0, cursor: null }); }
   else { const b = s.beams.find(x => x.id === g.id); if (b) set({ grab: { kind: 'beamMove', id: b.id, orig: b, drag: false }, hover: null, dyn: DYN0, cursor: null }); }
   if (!get().grab) set({ undo: get().undo.slice(0, -1) });
 }
 export function commitGrab() {
   grabDown = null;
+  const g0 = get().grab;
+  if (g0?.kind === 'open' && get().opens.find(o => o.id === g0.id) === g0.orig) set(st => ({ undo: st.undo.slice(0, -1) }));
   set({ grab: null, ghost: null, bghost: null, cursor: null, dyn: DYN0 });
 }
 export function cancelGrab() {
@@ -1219,6 +2037,7 @@ export function cancelGrab() {
   if (!g) return;
   grabDown = null;
   if (g.kind === 'wall') { set({ ...g.orig, grab: null, cursor: null, dyn: DYN0, undo: s.undo.slice(0, -1) }); return; }
+  if (g.kind === 'open') { set({ opens: s.opens.map(o => (o.id === g.id ? g.orig : o)), grab: null, cursor: null, dyn: DYN0, undo: s.undo.slice(0, -1) }); return; }
   set({
     cols: g.kind === 'col' ? s.cols.map(c => (c.id === g.id ? g.orig : c)) : s.cols,
     beams: g.kind !== 'col' ? s.beams.map(b => (b.id === g.id ? g.orig : b)) : s.beams,
@@ -1230,7 +2049,8 @@ export function cancelGrab() {
 //    değer girerek de kısaltabileyim; düğüm noktaları kalsın") ──
 /** Duvarla birlikte gidenler: kendi iki düğümü + bu duvara (düğüm paylaşmadan) dayanan duvarların değen uç düğümleri → bağlı duvarlar
  *  uzar / kısalır; duvara değen / gömülü kolonlar ve paralel yaslı kirişler kayar; duvara dayanan kiriş ucu uzar / kısalır. */
-type Carry = { nodes: string[]; cols: string[]; beams: { id: string; ends: ('a' | 'b')[] }[]; /** Birlikte kayan duvarlar: seçili duvar + düz devamları. */ run: string[] };
+type Carry = { nodes: string[]; cols: string[]; beams: { id: string; ends: ('a' | 'b')[] }[]; /** Birlikte kayan duvarlar: seçili duvar + düz devamları. */ run: string[];
+  /** Bu duvarlardaki kapı / pencereler. */ opens: string[] };
 const pointPolyDist = (p: P2, poly: P2[]) => (pip(p, poly) ? 0 : Math.min(...poly.map((a, i) => dist(p, closestOnSeg(p, a, poly[(i + 1) % poly.length])))));
 const polyDist = (A: P2[], B: P2[]) => Math.min(...A.map(p => pointPolyDist(p, B)), ...B.map(p => pointPolyDist(p, A)));
 /** Duvarla düz devam eden parçalar (bölücüyle ayrılmış ya da uç uca eklenmiş, aynı eksende): taşırken tek duvar gibi davranırlar. */
@@ -1249,7 +2069,7 @@ function runOf(s: Pick<SpaceState, 'nodes' | 'walls'>, w: SpaceWall): SpaceWall[
   }
   return run;
 }
-function carryOf(s: Pick<SpaceState, 'nodes' | 'walls' | 'cols' | 'beams'>, w: SpaceWall): Carry {
+function carryOf(s: Pick<SpaceState, 'nodes' | 'walls' | 'cols' | 'beams' | 'opens'>, w: SpaceWall): Carry {
   const g = { nodes: s.nodes, walls: s.walls }, ol = outlines(g), TOL = 1.5, run = runOf(s, w), inRun = new Set(run.map(r => r.id));
   const polys = run.map(r => ol.get(r.id)?.poly ?? []).filter(P => P.length);
   const near = (p: P2) => polys.some(P => pointPolyDist(p, P) <= TOL), nearPoly = (Q: P2[]) => polys.some(P => polyDist(Q, P) <= TOL);
@@ -1277,7 +2097,7 @@ function carryOf(s: Pick<SpaceState, 'nodes' | 'walls' | 'cols' | 'beams'>, w: S
       grow = true;
     }
   }
-  return { nodes: [...nodes], cols, beams, run: run.map(r => r.id) };
+  return { nodes: [...nodes], cols, beams, run: run.map(r => r.id), opens: framesOf(s).filter(f => inRun.has(f.w.id)).map(f => f.o.id) };
 }
 /** Okun yeri: iç yüzün ortası, iç normal (odaya doğru). */
 function shiftFrame(s: Pick<SpaceState, 'nodes' | 'walls'>, w: SpaceWall): { mid: P2; n: P2 } | null {
@@ -1294,7 +2114,7 @@ type WallGap = { t: number; o: P2; ids: string[]; span: number };
 function wallGaps(s: Pick<SpaceState, 'nodes' | 'walls' | 'cols' | 'beams'>, w: SpaceWall): { n: P2; gaps: WallGap[] } | null {
   const g = { nodes: s.nodes, walls: s.walls }, f = innerFace(g, w, outlines(g).get(w.id)), a = s.nodes[w.a], b = s.nodes[w.b];
   if (!f || !a || !b || f.L < 1) return null;
-  const n = mul(leftN(unit(sub(b, a))), innerSide(g, w)), carried = carryOf(s, w).cols;
+  const n = mul(leftN(unit(sub(b, a))), innerSide(g, w)), carried = carryOf({ ...s, opens: [] }, w).cols;
   const ms = massesOf(g, s.cols.filter(c => !carried.includes(c.id)), []).filter(m => m.id !== w.id);
   const N = clamp(Math.ceil(f.L / 40), 8, 400), d = sub(f.q, f.p);
   const runs: { t: number; id: string; i0: number; i1: number }[] = [];
@@ -1356,6 +2176,7 @@ function applyShift(d: number) {
     nodes,
     cols: o.cols.map(c => (g.carry.cols.includes(c.id) ? { ...c, c: add(c.c, v) } : c)),
     beams: o.beams.map(b => { const k = g.carry.beams.find(x => x.id === b.id); return k ? { ...b, ...Object.fromEntries(k.ends.map(e => [e, add(b[e], v)])) } : b; }),
+    opens: o.opens.map(x => (g.carry.opens.includes(x.id) ? { ...x, c: add(x.c, v) } : x)),
     grab: { ...g, d },
   });
 }
@@ -1468,6 +2289,7 @@ function cursorAt(raw: P2, tol: number, shift: boolean) {
   if (s.tool === 'beam' || s.grab?.kind === 'beamMove') { beamCursor(raw, tol, shift); return; }
   if (s.grab?.kind === 'wall') { wallShiftCursor(raw); return; }
   if (s.tool === 'split' && !s.move && !s.grab) { splitCursor(raw, tol, shift); return; }
+  if ((isOpenTool(s.tool) && !s.move && !s.grab) || s.grab?.kind === 'open') { openCursor(raw, tol, shift); return; }
   if (!s.tool && !s.move && !s.grab) return;
   const bg = s.grab?.kind === 'beam' ? s.grab : null;
   const base = s.move ? s.move.anchor : bg ? (bg.end === 'a' ? bg.orig.b : bg.orig.a) : s.chain ? s.chain.pts[s.chain.pts.length - 1] : null;
@@ -1641,6 +2463,30 @@ function onKeyDown(e: KeyboardEvent) {
     if (k.length === 1 || k === 'Delete') eat();
     return;
   }
+  // Kapı / pencere aracı: rakamlar yan mesafe, Tab öteki uçtan ölçer, Enter yerleştirir / onaylar, Esc onaydan geri döner.
+  if (isOpenTool(s.tool) && !s.move && !s.grab) {
+    if (s.opend) {
+      if (k === 'Enter' || k === ' ') { eat(); confirmOpen(); return; }
+      if (k === 'Escape') { eat(); cancelOpenPending(); return; }
+      if (s.tool === 'door' && (k === 'i' || k === 'I' || k === 'o' || k === 'O')) { eat(); setPending({ swing: k.toLowerCase() === 'i' ? 'in' : 'out' }); return; }
+      if (s.tool === 'door' && (k === 'l' || k === 'L' || k === 'r' || k === 'R')) { eat(); setPending({ hand: k.toLowerCase() === 'l' ? 'l' : 'r' }); return; }
+      if (k.length === 1 || k === 'Tab' || k === 'Delete') eat();
+      return;
+    }
+    if (/^[0-9.,]$/.test(k)) { eat(); set({ otyped: s.otyped + (k === ',' ? '.' : k) }); refreshCursor(); return; }
+    if (k === 'Backspace') { eat(); set({ otyped: s.otyped.slice(0, -1) }); refreshCursor(); return; }
+    if (k === 'Tab') { eat(); set({ oflip: !s.oflip }); refreshCursor(); return; }
+    if (k === 'Enter' || k === ' ') { eat(); placeOpen(); return; }
+    if (k === 'Escape') { eat(); if (s.otyped) { set({ otyped: '' }); refreshCursor(); } else exitSpaceTool(); return; }
+    if (k.length === 1 || k === 'Delete') eat();
+    return;
+  }
+  if (s.grab?.kind === 'open') {
+    if (k === 'Enter' || k === ' ') { eat(); commitGrab(); return; }
+    if (k === 'Escape') { eat(); cancelGrab(); return; }
+    if (k.length === 1 || k === 'Delete' || k === 'Tab') eat();
+    return;
+  }
   // Kolon / kiriş aracı: R çevirir (kolon: en ↔ derinlik, kiriş: öteki açıklık yönü); rakam girişi yok.
   if (s.tool === 'column' || s.tool === 'beam' || s.grab?.kind === 'col' || s.grab?.kind === 'beamMove') {
     if (k === 'r' || k === 'R') {
@@ -1699,6 +2545,13 @@ function syncGuide() {
     : s.tool === 'beam' ? { label: 'Beam', type: null, steps: ['Place'], step: 0,
       text: 'Point between two walls / columns — the beam finds its length; click to place',
       keys: [gk('R', 'other direction'), gk('Shift', 'free'), gk('F3', 'snap'), gk('Esc', 'exit')] }
+    : s.grab?.kind === 'open' ? { label: s.grab.orig.kind === 'door' ? 'Door' : 'Window', type: null, steps: ['Grip', 'Place'], step: 1,
+      text: 'Move it along the wall — or onto another wall. Click to place', keys: [gk('Click', 'place'), gk('Shift', '1 mm'), gk('Esc', 'cancel')] }
+    : isOpenTool(s.tool) ? { label: s.tool === 'door' ? 'Door' : 'Window', type: null, steps: ['Wall', 'Confirm'], step: s.opend ? 1 : 0,
+      text: s.opend ? (s.tool === 'door' ? 'Opens inward or outward? Then Place' : 'Height from the floor? Then Place')
+        : `Point at a wall — click to put the ${s.tool} there, or type the side distance`,
+      keys: s.opend ? [gk('Enter', 'place'), ...(s.tool === 'door' ? [gk('I / O', 'in / out'), gk('L / R', 'hinge')] : []), gk('Esc', 'back')]
+        : [gk('Tab', 'measure from other end'), gk('Enter', 'place'), gk('Shift', '1 mm'), gk('Esc', 'exit')] }
     : s.tool === 'split' ? { label: 'Split', type: null, steps: ['Point', 'Split'], step: 0,
       text: 'Click a wall to split it — or type the distance, Enter. Click a ↕ height to slope the wall',
       keys: [gk('Tab', 'measure from other end'), gk('Enter', 'split'), gk('Shift', '1 mm'), gk('Esc', 'exit')] }
@@ -1714,7 +2567,7 @@ function syncGuide() {
   app.setSceneExStatus(g);
 }
 useSpace.subscribe((a, b) => {
-  if (a.tool !== b.tool || a.move !== b.move || !a.grab !== !b.grab || a.chain?.pts.length !== b.chain?.pts.length) syncGuide();
+  if (a.tool !== b.tool || a.move !== b.move || !a.grab !== !b.grab || a.chain?.pts.length !== b.chain?.pts.length || a.opend !== b.opend) syncGuide();
 });
 useAppStore.subscribe((a, b) => {
   if (a.orthoMode !== b.orthoMode || a.snapEnabled !== b.snapEnabled || a.snapSettings !== b.snapSettings) refreshCursor();
@@ -2016,7 +2869,8 @@ function worldPerPixel(camera: THREE.Camera, h: number, at: THREE.Vector3) {
 /** z0: katının taban kotu (kiriş), H: gölgelenmenin ölçüldüğü tavan kotu (kirişte üst kotu) — duvar, kolon ve kiriş aynı kotta aynı tonu
  *  alır, bindikleri / yaslandıkları yerde ton farkı (dikiş) görünmez. kind: plan görünüşünde tarama (duvar / kolon kesiti; kiriş planda kesikli). */
 type WallProps = { id: string; poly: P2[]; pk: string; h: number; look: WallLook; top: boolean; z0?: number; H?: number; kind?: MassKind;
-  /** Eğimli duvar: kontur köşelerinin üst kotları. */ vz?: number[] };
+  /** Eğimli duvar: kontur köşelerinin üst kotları. */ vz?: number[];
+  /** false: vurgu konturu çizilmez (boşluklu duvarın dilimi — vurgu dilimlerin birleşik konturundan çizilir). */ ring?: boolean };
 /** Duvar katısı + yükseklik boyunca hafif gölgelenme (dipte zemine değen koyuluk, yukarı doğru açılır) — düz beyaz blok gibi durmasın. */
 function wallGeometry(poly: P2[], h: number, z0 = 0, H = h + z0, vz?: number[]) {
   const g = new THREE.ExtrudeGeometry(shapeOf(poly), { depth: h, bevelEnabled: false, curveSegments: 1 });
@@ -2042,13 +2896,13 @@ function wallGeometry(poly: P2[], h: number, z0 = 0, H = h + z0, vz?: number[]) 
   g.setAttribute('color', new THREE.BufferAttribute(col, 3));
   return g;
 }
-const WallMesh: React.FC<WallProps> = React.memo(({ id, poly, pk, h, look, top, z0 = 0, H, kind = 'wall', vz }) => {
+const WallMesh: React.FC<WallProps> = React.memo(({ id, poly, pk, h, look, top, z0 = 0, H, kind = 'wall', vz, ring: ringOn = true }) => {
   const vk = vz ? vz.join(',') : '';
   const geo = useMemo(() => wallGeometry(poly, h, z0, H, vz), [pk, h, z0, H, vk]);   // eslint-disable-line react-hooks/exhaustive-deps
   const flat = useMemo(() => (top ? new THREE.ShapeGeometry(shapeOf(poly)) : null), [pk, top]);   // eslint-disable-line react-hooks/exhaustive-deps
   // Seçili / üzerine gelinen duvarın konturu (katının kenarları): seçili = kalın turuncu + arkada kalan kenarlar soluk (duvar başka bir
   // şeyin arkasında kalsa da seçili olduğu anlaşılır); üzerine gelinen = ince açık turuncu.
-  const ring = look === 'sel' || look === 'hover';
+  const ring = (look === 'sel' || look === 'hover') && ringOn;
   const edges = useMemo(() => {
     if (!ring) return null;
     const e = new THREE.EdgesGeometry(geo, 25), a = e.getAttribute('position'), out: [number, number, number][] = [];
@@ -2080,7 +2934,7 @@ const WallMesh: React.FC<WallProps> = React.memo(({ id, poly, pk, h, look, top, 
     </group>
   );
 }, (a, b) => a.pk === b.pk && a.h === b.h && a.look === b.look && a.top === b.top && a.id === b.id && a.z0 === b.z0 && a.H === b.H && a.kind === b.kind
-  && (a.vz ? a.vz.join(',') : '') === (b.vz ? b.vz.join(',') : ''));
+  && (a.vz ? a.vz.join(',') : '') === (b.vz ? b.vz.join(',') : '') && a.ring === b.ring);
 /** Zemin: kendi AO haritalı malzeme kopyası (duvar diplerinde yumuşak gölgelenme). */
 const FloorMesh: React.FC<{ poly: P2[]; walls: P2[][] }> = React.memo(({ poly, walls = [] }) => {
   const k = keyOf(poly), wk = walls.map(keyOf).join('|');
@@ -2217,6 +3071,153 @@ const AngleArc: React.FC<{ at: P2; from: number; to: number; y: number; wpp: num
   );
 };
 
+// ── Kapı / pencere sahnesi ──
+const OMATS = new Map<string, THREE.Material>();
+/** Kapı / pencere malzemeleri (kanat / panel rengi modele göre). Kemer köşesi dolgusu duvar malzemesini kullanır. */
+function openMat(m: OMat, col?: string): THREE.Material {
+  if (m === 'wall') return spaceMats().wall.base;
+  const key = m + (col ?? '');
+  const hit = OMATS.get(key);
+  if (hit) return hit;
+  const std = (p: THREE.MeshStandardMaterialParameters) => new THREE.MeshStandardMaterial({ side: THREE.DoubleSide, ...p });
+  const x = m === 'glass' ? std({ color: '#c3d9e5', roughness: 0.04, metalness: 0.1, transparent: true, opacity: 0.3, depthWrite: false, envMapIntensity: 1.4 })
+    : m === 'metal' ? std({ color: '#1d1d1f', roughness: 0.32, metalness: 0.65 })
+    : m === 'chrome' ? std({ color: '#d4d7db', roughness: 0.22, metalness: 0.9 })
+    : m === 'gold' ? std({ color: '#b48f45', roughness: 0.3, metalness: 0.85 })
+    : m === 'sill' ? std({ color: '#e7e0d3', roughness: 0.3 })
+    : m === 'groove' ? std({ color: '#cbc4b8', roughness: 0.8 })
+    : m === 'dark' ? std({ color: '#3f464b', roughness: 0.4, metalness: 0.3 })
+    : m === 'slat' ? std({ color: '#a9aeb3', roughness: 0.5, metalness: 0.2 })
+    : m === 'panel' ? std({ color: col ?? '#eee8da', roughness: 0.6 })
+    : m === 'leaf' ? std({ color: col ?? '#f4f1ea', roughness: 0.5 })
+    : std({ color: col ?? '#f6f4ef', roughness: 0.42 });
+  OMATS.set(key, x);
+  return x;
+}
+/** Parçalar → malzeme başına tek geometri (x-z dış hattı y boyunca çekilir). */
+function openGeometry(ps: OPiece[]): { mat: THREE.Material; geo: THREE.BufferGeometry }[] {
+  const by = new Map<string, { m: OMat; c?: string; gs: THREE.BufferGeometry[] }>();
+  for (const p of ps) {
+    if (p.y1 - p.y0 < 0.05 || p.o.length < 3) continue;
+    const sh = new THREE.Shape(p.o.map(([x, z]) => new THREE.Vector2(x, z)));
+    for (const h of p.h ?? []) sh.holes.push(new THREE.Path(h.map(([x, z]) => new THREE.Vector2(x, z))));
+    const g = new THREE.ExtrudeGeometry(sh, { depth: p.y1 - p.y0, bevelEnabled: false, curveSegments: 1 });
+    g.translate(0, 0, p.y0);
+    const c = p.m === 'leaf' || p.m === 'panel' || p.m === 'frame' ? p.c : undefined, k = p.m + (c ?? '');
+    const e = by.get(k) ?? { m: p.m, c, gs: [] };
+    e.gs.push(g); by.set(k, e);
+  }
+  return [...by.values()].map(({ m, c, gs }) => {
+    const geo = (gs.length > 1 ? mergeGeometries(gs, false) : gs[0]) ?? gs[0];
+    if (geo !== gs[0] || gs.length > 1) for (const g of gs) if (g !== geo) g.dispose();
+    if (m === 'wall') {   // duvar malzemesi köşe rengi ister (yükseklik gölgelemesi)
+      const n = geo.getAttribute('position').count;
+      geo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(n * 3).fill(0.96), 3));
+    }
+    return { mat: openMat(m, c), geo };
+  });
+}
+/** Model (x sağa, z yukarı, y duvar içine) → dünya: konum / dönüş / ölçek (aynalı taban da olabilir → çift yüzlü malzeme). */
+function openPose(f: OFrame) {
+  const O = oAt(f, 0, 0), M = new THREE.Matrix4().makeBasis(new THREE.Vector3(f.rgt.x, 0, -f.rgt.y), new THREE.Vector3(0, 1, 0), new THREE.Vector3(-f.inN.x, 0, f.inN.y));
+  M.setPosition(O.x, f.o.sill, -O.y);
+  const p = new THREE.Vector3(), q = new THREE.Quaternion(), s = new THREE.Vector3();
+  M.decompose(p, q, s);
+  return { p, q, s };
+}
+const OpeningMesh: React.FC<{ f: OFrame; look: WallLook; bad?: boolean }> = ({ f, look, bad }) => {
+  const { md, hw, hh, T } = f, sw = f.o.swing, hand = f.o.hand;
+  const parts = useMemo(() => openGeometry(md.build({ hw, hh, T, swing: sw, hand })), [md, hw, hh, T, sw, hand]);
+  useEffect(() => () => parts.forEach(p => p.geo.dispose()), [parts]);
+  // İnce kontur (duvarlardaki edgeless çizgiyle aynı dil): beyaz kasa / pervaz / çıtalar beyaz duvarda okunsun. Cam ve duvar dolgusu hariç.
+  const edges = useMemo(() => {
+    const out: [number, number, number][] = [];
+    for (const x of parts) {
+      if (x.mat.transparent || x.mat === spaceMats().wall.base) continue;
+      const e = new THREE.EdgesGeometry(x.geo, 30), a = e.getAttribute('position');
+      for (let i = 0; i < a.count; i++) out.push([a.getX(i), a.getY(i), a.getZ(i)]);
+      e.dispose();
+    }
+    return out;
+  }, [parts]);
+  const { p, q, s } = openPose(f);
+  // Seçili / üzerine gelinen / yeri uygun değil: modelin dış kutusu çizilir.
+  const ring = look === 'sel' || look === 'hover' || bad;
+  const box = useMemo(() => {
+    if (!ring) return null;
+    const x0 = -md.ov, x1 = hw + md.ov, z1 = hh + md.ovT, y0 = -16, y1 = T + 16, c: [number, number, number][] = [];
+    const P = (x: number, y: number, z: number): [number, number, number] => [x, z, y];   // yerel: x, yukarı, derinlik
+    for (const y of [y0, y1]) for (const z of [0, z1]) c.push(P(x0, y, z), P(x1, y, z));
+    for (const x of [x0, x1]) for (const z of [0, z1]) c.push(P(x, y0, z), P(x, y1, z));
+    for (const x of [x0, x1]) for (const y of [y0, y1]) c.push(P(x, y, 0), P(x, y, z1));
+    return c;
+  }, [ring, md, hw, hh, T]);
+  return (
+    <group position={p} quaternion={q} scale={s}>
+      {parts.map((x, i) => <mesh key={i} geometry={x.geo} material={x.mat} userData={{ spaceWall: f.o.id }} renderOrder={x.mat.transparent ? 2 : 0} />)}
+      {edges.length > 0 && <Line points={edges} segments color={COL.edge} lineWidth={0.8} transparent opacity={0.45} renderOrder={4} />}
+      {box && <Line points={box} segments color={bad ? '#dc2626' : COL.accent} lineWidth={look === 'sel' || bad ? 2 : 1.2} transparent opacity={look === 'hover' ? 0.7 : 1}
+        depthTest={false} renderOrder={1050} />}
+    </group>
+  );
+};
+/** Planda kapı açılış yayı + açık kanat çizgisi (mimari sembol). */
+function swingLines(f: OFrame): [number, number, number][] {
+  const out: [number, number, number][] = [], mir = f.o.hand === 'r', X = (x: number) => (mir ? f.hw - x : x);
+  const yH = f.o.swing === 'in' ? 0 : f.T, sy = f.o.swing === 'in' ? -1 : 1, z = f.o.sill + 14;
+  for (const [h0, l0] of leavesOf(f.md, f.hw)) {
+    const hx = X(h0), lx = X(l0), L = Math.abs(lx - hx), sx = Math.sign(lx - hx) || 1;
+    const P = (t: number) => oAt(f, hx + sx * L * Math.cos(t), yH + sy * L * Math.sin(t));
+    for (let i = 0; i < 24; i++) out.push(a3(P((i / 24) * (Math.PI / 2)), z), a3(P(((i + 1) / 24) * (Math.PI / 2)), z));
+    out.push(a3(oAt(f, hx, yH), z), a3(P(Math.PI / 2), z));
+  }
+  return out;
+}
+/** Onay kartı: kapı → içeri / dışarı + menteşe; pencere → alttan yükseklik. Sonra "Place". */
+const OpenConfirm: React.FC<{ o: SpaceOpening; md: OModel }> = ({ o, md }) => {
+  const [sill, setSill] = useState(String(o.sill));
+  useEffect(() => setSill(String(o.sill)), [o.sill]);
+  const stop = (e: React.SyntheticEvent) => e.stopPropagation();
+  const seg = (on: boolean, label: string, act: () => void, icon?: React.ReactNode) => (
+    <button type="button" className={`sp-oc-seg${on ? ' on' : ''}`} onClick={act}>{icon}{label}</button>
+  );
+  const commitSill = () => { const v = parseTyped(sill); if (v !== null && v >= 0) setPending({ sill: Math.round(v) }); };
+  return (
+    <div className="sp-oc" onPointerDown={stop} onPointerUp={stop} onClick={stop} onWheel={stop}>
+      <div className="sp-oc-t">{o.kind === 'door' ? 'Place the door' : 'Place the window'}<span>{md.name}</span></div>
+      {o.kind === 'door' && md.swing && (
+        <>
+          <div className="sp-oc-cap">Opens</div>
+          <div className="sp-oc-row">
+            {seg(o.swing === 'in', 'Inward', () => setPending({ swing: 'in' }), <svg viewBox="0 0 24 24"><path d="M3 18h7M14 18h7M10 18a9 9 0 0 1 9-9" /><path d="M10 18V9" /></svg>)}
+            {seg(o.swing === 'out', 'Outward', () => setPending({ swing: 'out' }), <svg viewBox="0 0 24 24"><path d="M3 6h7M14 6h7M10 6a9 9 0 0 0 9 9" /><path d="M10 6v9" /></svg>)}
+          </div>
+          <div className="sp-oc-cap">Hinge side (from inside)</div>
+          <div className="sp-oc-row">
+            {seg(o.hand === 'l', 'Left', () => setPending({ hand: 'l' }))}
+            {seg(o.hand === 'r', 'Right', () => setPending({ hand: 'r' }))}
+          </div>
+        </>
+      )}
+      {o.kind === 'door' && !md.swing && <div className="sp-oc-note">{/^0?2(PVC|D7|D9C)/.test(md.id) ? 'Sliding — nothing to choose' : 'No leaf — nothing to choose'}</div>}
+      {o.kind === 'window' && (
+        <>
+          <div className="sp-oc-cap">Height from the floor</div>
+          <label className="sp-oc-num">
+            <input autoFocus value={sill} onChange={e => setSill(e.target.value)} onFocus={e => e.currentTarget.select()} onBlur={commitSill}
+              onKeyDown={e => { e.stopPropagation(); if (e.key === 'Enter') { commitSill(); setTimeout(confirmOpen, 0); } if (e.key === 'Escape') cancelOpenPending(); }} />
+            <span>mm</span>
+          </label>
+        </>
+      )}
+      <div className="sp-oc-row" style={{ marginTop: 10 }}>
+        <button type="button" className="sp-oc-back" onClick={cancelOpenPending}>Back</button>
+        <button type="button" className="sp-oc-go" onClick={() => { if (o.kind === 'window') commitSill(); setTimeout(confirmOpen, 0); }}>Place<kbd>Enter</kbd></button>
+      </div>
+    </div>
+  );
+};
+
 export const SpaceLayer: React.FC = () => {
   const camera = useThree(s => s.camera), gl = useThree(s => s.gl), scene = useThree(s => s.scene), size = useThree(s => s.size);
   const controls = useThree(s => s.controls) as unknown as { target?: THREE.Vector3 } | null;
@@ -2225,6 +3226,7 @@ export const SpaceLayer: React.FC = () => {
   const sel = useSpace(s => s.sel), hover = useSpace(s => s.hover), move = useSpace(s => s.move);
   const cols = useSpace(s => s.cols), beams = useSpace(s => s.beams), ghost = useSpace(s => s.ghost), bghost = useSpace(s => s.bghost);
   const grab = useSpace(s => s.grab);
+  const opens = useSpace(s => s.opens), oghost = useSpace(s => s.oghost), opend = useSpace(s => s.opend), otyped = useSpace(s => s.otyped);
   const [wpp, setWpp] = useState(1);
   const [top, setTop] = useState(false);
   const group = useRef<THREE.Group>(null);
@@ -2239,6 +3241,14 @@ export const SpaceLayer: React.FC = () => {
   const vBeams = useMemo(() => (show.struct ? beams : []), [show.struct, beams]);
   /** Görünen kütleler (duvar + kolon + kiriş): kontur çizgileri bunların BİRLEŞİMİNDEN çıkar (dikiş yok). */
   const masses = useMemo(() => massesOf(show.wall ? dg.g : { nodes: {}, walls: [] }, vCols, vBeams), [dg, vCols, vBeams, show.wall]);
+  /** Kapı / pencereler (araçtaki aday dahil) ve onların açtığı boşluklarla dilimlenmiş kütleler (görünen duvar, kontur, plan kesiti). */
+  const ofr = useMemo(() => {
+    if (!show.wall) return [];
+    const list = [...opens, ...(oghost && isOpenTool(tool) ? [oghost.o] : [])];
+    return list.map(o => openFrame(dg.g, o, ol)).filter((f): f is OFrame => !!f);
+  }, [dg, ol, opens, oghost, tool, show.wall]);
+  const vmasses = useMemo(() => cutMasses(masses, ofr), [masses, ofr]);
+  const cutIds = useMemo(() => new Set(ofr.map(f => f.w.id)), [ofr]);
   const colPolys = useMemo(() => vCols.map(colPoly), [vCols]);
   const floors = useMemo(() => (floor.on && (dg.g.walls.length || colPolys.length) ? floorsOf(dg.g, floor.over, colPolys) : []), [dg, floor, colPolys]);   // geçici duvar dahil: zemin çizerken büyür
   const wallPolys = useMemo(() => [...dg.g.walls.map(w => ol.get(w.id)?.poly).filter((p): p is P2[] => !!p), ...colPolys], [dg, ol, colPolys]);
@@ -2346,7 +3356,7 @@ export const SpaceLayer: React.FC = () => {
           if (e.button === 2) { rightDown = { x: e.clientX, y: e.clientY }; return; }
           if (e.button !== 0) return;
           const g = ground(e);
-          if (g) { cursorAt(g, tol(), e.shiftKey); const c = get().cursor; if (s.tool === 'column' || s.tool === 'beam' || s.tool === 'split') addPoint(v2(0, 0), null); else if (c) addPoint(c.p, c.snap); refreshCursor(); }
+          if (g) { cursorAt(g, tol(), e.shiftKey); const c = get().cursor; if (s.tool === 'column' || s.tool === 'beam' || s.tool === 'split' || isOpenTool(s.tool)) addPoint(v2(0, 0), null); else if (c) addPoint(c.p, c.snap); refreshCursor(); }
           swallow = true; downEaten = true; stop(e);
           return;
         }
@@ -2383,23 +3393,41 @@ export const SpaceLayer: React.FC = () => {
   const strokes = useMemo(() => {
     if (!top) return null;
     const by: Record<'base' | 'accent' | 'beam' | 'beamSel', [number, number, number][]> = { base: [], accent: [], beam: [], beamSel: [] };
-    for (const l of planLines(masses.filter(m => m.kind !== 'beam'))) by[lookOf(l.id) === 'base' ? 'base' : 'accent'].push(a3(l.a, l.z + 1.5), a3(l.b, l.z + 1.5));
+    for (const l of planLines(atCut(vmasses.filter(m => m.kind !== 'beam')))) by[lookOf(l.id) === 'base' ? 'base' : 'accent'].push(a3(l.a, l.z + 1.5), a3(l.b, l.z + 1.5));
     for (const b of [...vBeams, ...(tempBeam ? [tempBeam] : [])]) {
       const P = beamPoly(b), k = lookOf(b.id) === 'base' ? 'beam' : 'beamSel';
       P.forEach((p, i) => by[k].push(a3(p, b.top + 2), a3(P[(i + 1) % 4], b.top + 2)));
     }
     return by;
-  }, [top, masses, vBeams, tempBeam, sel, hover, move, grab]);   // eslint-disable-line react-hooks/exhaustive-deps
+  }, [top, vmasses, vBeams, tempBeam, sel, hover, move, grab]);   // eslint-disable-line react-hooks/exhaustive-deps
   // 3B kontur (edgeless): birleşik kütlenin gerçek kenarları — taban, üst, kiriş altı, basamaklar ve köşe dikmeleri. Aynı düzlemde devam
   // eden yüzlerdeki dikişler (duvar gönyesi, duvara yaslı / gömülü kolon, yan yana kolonlar, kolona oturan kiriş) çizilmez → tek kütle.
   const outline3d = useMemo(() => {
     if (top) return null;
     const pts: [number, number, number][] = [], LIFT = 0.6, lift = (z: number) => (z < LIFT ? LIFT : z);
-    const fl = featureLines(masses);
-    for (const [a, b, za, zb] of fl.h) pts.push(a3(a, lift(za)), a3(b, lift(zb)));
-    for (const [p, z0, z1] of fl.v) pts.push(a3(p, lift(z0)), a3(p, z1));
+    const fl = featureLines(vmasses);
+    // Kemerli boşluk dikdörtgen açılır, köşeleri modelin duvar dolgusudur: kemer üstündeki kesim çizgileri (üst kenar + kemer başlangıcından
+    // yukarı söve köşeleri) çizilmez — kemerin çizgisini modelin kasası verir.
+    const arcs = ofr.filter(f => f.md.arch).map(f => {
+      const z1 = f.o.sill + f.hh, zs = z1 - f.hw / 2, C = add(f.A, mul(f.d, f.u));
+      const loc = (p: P2) => ({ u: dot(sub(p, C), f.d), v: Math.abs(dot(sub(p, C), leftN(f.d))) });
+      return { z1, zs, half: f.hw / 2, T: f.T, loc };
+    });
+    const inArc = (p: P2, k: (typeof arcs)[number], edge: boolean) => {
+      const { u, v } = k.loc(p);
+      return v <= k.T / 2 + 1 && (edge ? Math.abs(Math.abs(u) - k.half) < 1 : Math.abs(u) <= k.half + 1);
+    };
+    for (const [a, b, za, zb] of fl.h) {
+      if (arcs.some(k => Math.abs(za - k.z1) < 1 && Math.abs(zb - k.z1) < 1 && inArc(a, k, false) && inArc(b, k, false))) continue;
+      pts.push(a3(a, lift(za)), a3(b, lift(zb)));
+    }
+    for (const [p, z0, z1] of fl.v) {
+      const k = arcs.find(x => inArc(p, x, true) && z1 > x.zs + 1 && z0 < x.z1 - 1);
+      if (k) { if (z0 < k.zs - 1) pts.push(a3(p, lift(z0)), a3(p, k.zs)); continue; }
+      pts.push(a3(p, lift(z0)), a3(p, z1));
+    }
     return pts;
-  }, [top, masses]);
+  }, [top, vmasses, ofr]);
 
   const selWall = sel ? walls.find(w => w.id === sel) ?? null : null;
   const wref = useSpace(s => s.wref), sghost = useSpace(s => s.sghost), styped = useSpace(s => s.styped);
@@ -2455,6 +3483,32 @@ export const SpaceLayer: React.FC = () => {
     );
   };
   const grabbing = (e: React.PointerEvent) => { e.stopPropagation(); e.preventDefault(); if (get().grab) { commitGrab(); return true; } return false; };
+  /** Kapı / pencere ölçüleri: en (model dış ölçüsü) + iki yanındaki mesafe zincir ölçü olarak iç yüzde; yükseklik ve (pencere) alt kot
+   *  etiketleri. editable: yazılan değer uygulanır. live: araçtaki aday — yazılan mesafe ölçülen yanda görünür. */
+  const openDims = (f: OFrame, editable: boolean, live?: { from: 'a' | 'b'; typed: string }) => {
+    const st = { nodes: dg.g.nodes, walls: dg.g.walls, opens }, y = f.o.sill + f.hh + f.md.ovT + 4;
+    const pt = (u: number) => add(add(f.A, mul(f.d, u)), mul(f.inN, f.T / 2));
+    const side = (a: P2, b: P2) => (dot(leftN(unit(sub(b, a))), f.inN) > 0 ? 1 : -1) * 26 * wpp;
+    const a = pt(f.u - f.o.w / 2), b = pt(f.u + f.o.w / 2), what = f.o.kind === 'door' ? 'Door' : 'Window';
+    const els: React.ReactNode[] = [
+      <DimRun key="w" a={a} b={b} side={side(a, b)} gap={3 * wpp} y={y} wpp={wpp} color={COL.accent} text={fmtMm(f.o.w)} tone="accent"
+        title={editable ? `${what} width — click to type` : undefined} onCommit={editable ? v => { patchOpen(f.o.id, { w: v }); } : undefined} />,
+    ];
+    for (const gp of openGaps(st, f)) {
+      if (gp.to - gp.from < 0.5) continue;
+      const p = pt(gp.from), q = pt(gp.to), on = !!live && (live.from === 'a') === (gp.side < 0);
+      els.push(<DimRun key={`g${gp.side}`} a={p} b={q} side={side(p, q)} gap={3 * wpp} y={y} wpp={wpp} color={on || editable ? COL.accent : COL.dim} tone={on || editable ? 'accent' : 'ink'}
+        text={on && live?.typed ? live.typed : fmtMm(gp.to - gp.from)} title={editable ? 'Distance — click to type and the opening slides' : undefined}
+        onCommit={editable ? v => setOpenGap(f.o.id, gp.side, v) : undefined} />);
+    }
+    els.push(<DimLabel key="h" at={w3(oAt(f, f.hw / 2, -50 * wpp), f.o.sill + f.hh * 0.55)} pre="H" text={fmtMm(f.o.h)} tone="ink"
+      title={editable ? `${what} height — click to type` : undefined} onCommit={editable ? v => { patchOpen(f.o.id, { h: v }); } : undefined} />);
+    if (f.o.kind === 'window') els.push(<DimLabel key="s" at={w3(oAt(f, f.hw / 2, -76 * wpp), Math.max(2, f.o.sill / 2))} pre="↑" text={fmtMm(f.o.sill)} tone="ink" zero
+      title={editable ? 'Height from the floor — click to type' : undefined} onCommit={editable ? v => { patchOpen(f.o.id, { sill: v }); } : undefined} />);
+    return els;
+  };
+  const selOF = sel ? ofr.find(f => f.o.id === sel) ?? null : null, ghostOF = oghost ? ofr.find(f => f.o.id === '__oghost') ?? null : null;
+  const swings = useMemo(() => (top ? ofr.flatMap(swingLines) : []), [top, ofr]);
   /** Köşe kotu etiketi: düğümün DIŞ tarafında durur (duvar gövdesi ve tutamaklar tıklanabilir kalsın); yazılınca o köşe yükselir / alçalır. */
   const nodeTag = (id: string) => {
     const n = nodes[id], g = { nodes, walls };
@@ -2494,15 +3548,23 @@ export const SpaceLayer: React.FC = () => {
     <>
       {show.floor && floors.map((f, i) => <FloorMesh key={i} poly={f} walls={wallPolys} />)}
       <group ref={group}>
-        {show.wall && dg.g.walls.map(w => {
-          const o = ol.get(w.id);
-          return o ? <WallMesh key={w.id} id={w.id} poly={o.poly} pk={keyOf(o.poly)} h={w.h} look={lookOf(w.id)} top={top} vz={wallVz(dg.g, w, o.poly)?.vz} /> : null;
-        })}
+        {/* Duvarlar (boşluklu olanlar dilim dilim). Planda kesit kotunun üstündeki dilim (lento) çizilmez, altındaki (pencere altı) taranmaz. */}
+        {show.wall && vmasses.map((m, i) => (m.kind !== 'wall' || (top && m.z0 >= PLAN_CUT) ? null : (
+          <WallMesh key={`${m.id}:${i}`} id={m.id} poly={m.poly} pk={keyOf(m.poly)} h={m.z1 - m.z0} z0={m.z0} H={dg.g.walls.find(w => w.id === m.id)?.h}
+            look={lookOf(m.id)} top={top && m.z1 > PLAN_CUT} vz={m.vz?.map(v => v - m.z0)} ring={!cutIds.has(m.id)} />
+        )))}
+        {ofr.map(f => <OpeningMesh key={f.o.id} f={f} look={lookOf(f.o.id)} bad={f.o.id === '__oghost' && !oghost?.ok} />)}
         {masses.filter(m => m.kind !== 'wall').map(m => massMesh(m, m.kind === 'beam' ? m.z1 : undefined))}
         {tempBeam && massMesh(mass(tempBeam.id, 'beam', beamPoly(tempBeam), Math.max(0, tempBeam.top - tempBeam.d), tempBeam.top), tempBeam.top)}
         {ghostCol && massMesh(mass('__ghost', 'col', colPoly(ghostCol), 0, ghostCol.h))}
       </group>
       {outline3d && outline3d.length > 0 && <Line points={outline3d} segments color={COL.edge} lineWidth={1} renderOrder={4} transparent opacity={0.82} />}
+      {!top && [sel, hover].filter((id, i, a): id is string => !!id && cutIds.has(id) && a.indexOf(id) === i).map(id => {
+        const fl = featureLines(vmasses.filter(m => m.id === id)), pts: [number, number, number][] = [], on = id === sel || id === move?.wallId || id === grab?.id;
+        for (const [a, b, za, zb] of fl.h) pts.push(a3(a, za), a3(b, zb));
+        for (const [p, z0, z1] of fl.v) pts.push(a3(p, z0), a3(p, z1));
+        return pts.length ? <Line key={`ring${id}`} points={pts} segments color={COL.accent} lineWidth={on ? 2.6 : 1.5} renderOrder={6} transparent opacity={on ? 1 : 0.7} /> : null;
+      })}
       {strokes && strokes.base.length > 0 && <Line points={strokes.base} segments color={COL.ink} lineWidth={1.3} renderOrder={4} />}
       {strokes && strokes.accent.length > 0 && <Line points={strokes.accent} segments color={COL.accent} lineWidth={1.8} renderOrder={5} />}
       {strokes && strokes.beam.length > 0 && <Line points={strokes.beam} segments color={COL.ink} lineWidth={1.1} dashed dashSize={9 * wpp} gapSize={5 * wpp} renderOrder={5} />}
@@ -2572,6 +3634,22 @@ export const SpaceLayer: React.FC = () => {
           </>
         );
       })()}
+      {/* Kapı / pencere: planda açılış yayı; seçiliyken ölçüler + taşıma tutamağı; araçta adayın ölçüleri ve onay kartı. */}
+      {swings.length > 0 && <Line points={swings} segments color={COL.ink} lineWidth={1} renderOrder={5} transparent opacity={0.85} />}
+      {selOF && !tool && !move && (!grab || grab.id === selOF.o.id) && (
+        <>
+          {openDims(selOF, !grab)}
+          <Grip key="go" at={w3(oAt(selOF, selOF.hw / 2, selOF.T / 2), selOF.o.sill + selOF.hh + selOF.md.ovT + 4)} live={!grab} round
+            title={`Move the ${selOF.o.kind} — drag along the wall, or click then click the new place (another wall works too)`}
+            onDown={e => { if (!grabbing(e)) beginGrab({ kind: 'open', id: selOF.o.id }, { x: e.clientX, y: e.clientY }); }} />
+        </>
+      )}
+      {ghostOF && !opend && openDims(ghostOF, false, { from: oghost!.from, typed: otyped })}
+      {ghostOF && opend && (
+        <Html position={w3(oAt(ghostOF, ghostOF.hw / 2, -Math.max(420, 140 * wpp)), ghostOF.o.sill + ghostOF.hh / 2)} center zIndexRange={[60, 0]}>
+          <OpenConfirm o={oghost!.o} md={ghostOF.md} />
+        </Html>
+      )}
       {/* Karşıda bir şey yoksa: eski yerden yeni yere kayma ölçüsü. */}
       {grab?.kind === 'wall' && grab.gap0 === null && Math.abs(grab.d) > 0.5 && (() => {
         const w = walls.find(x => x.id === grab.id), to = add(grab.from, mul(grab.n, grab.d));
@@ -2731,6 +3809,40 @@ const SPACE_CSS = `
   .sp-grip:hover{transform:scale(1.35);background:#ea580c}
   .sp-grip.moving{background:#ea580c;transform:scale(1.15)}
   .sp-grip.round{width:13px;height:13px;border-radius:50%;box-shadow:0 0 0 1.6px #ea580c,0 0 0 4px rgba(234,88,12,0.16),0 1px 3px rgba(40,30,20,0.35)}
+  .sp-ocur{display:flex;align-items:center;gap:10px;padding:8px;border-radius:9px;background:#fff;box-shadow:0 0 0 1px #e6e1d9}
+  .sp-ocur img{width:58px;height:74px;object-fit:contain;flex-shrink:0}
+  .sp-ocur div{display:flex;flex-direction:column;align-items:flex-start;gap:3px;min-width:0}
+  .sp-ocur b{font:600 12.5px ${UI_FONT};color:#1c1917}
+  .sp-ocur span{font:500 10.5px ${MONO_FONT};color:#78716c}
+  .sp-ocur .dp-chip{height:24px;font-size:11px;margin-top:2px}
+  .sp-ogc{margin:12px 0 5px;font:600 9.5px/12px ${UI_FONT};letter-spacing:0.08em;text-transform:uppercase;color:#a8a29e}
+  .sp-og{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px}
+  .sp-om{display:flex;flex-direction:column;align-items:center;gap:2px;padding:6px 2px 4px;border:none;border-radius:8px;background:#fff;cursor:pointer;
+    box-shadow:0 0 0 1px #ebe6de;font:500 9.5px ${MONO_FONT};color:#78716c;transition:box-shadow .12s,background .12s}
+  .sp-om img{height:60px;max-width:100%;object-fit:contain}
+  .sp-om:hover{box-shadow:0 0 0 1px #cfc7bc;background:#fdfcfa}
+  .sp-om.on{box-shadow:0 0 0 1.5px #ea580c,0 2px 8px -3px rgba(234,88,12,0.4);color:#c2410c;background:#fffaf5}
+  .sp-oc{width:224px;padding:12px;border-radius:12px;background:rgba(253,252,250,0.98);box-shadow:0 0 0 1px rgba(60,50,40,0.12),0 12px 32px -10px rgba(40,30,20,0.35);
+    font:400 12px ${UI_FONT};color:#292524;user-select:none}
+  .sp-oc-t{display:flex;flex-direction:column;gap:1px;font:600 13.5px ${UI_FONT};color:#1c1917}
+  .sp-oc-t span{font:500 11px ${UI_FONT};color:#78716c}
+  .sp-oc-cap{margin:10px 0 5px;font:600 9.5px ${UI_FONT};letter-spacing:0.08em;text-transform:uppercase;color:#a8a29e}
+  .sp-oc-row{display:flex;gap:6px}
+  .sp-oc-seg{flex:1;display:flex;align-items:center;justify-content:center;gap:6px;height:34px;border:none;border-radius:8px;background:#f3f0ea;cursor:pointer;
+    box-shadow:0 0 0 1px #e6e1d9;font:600 12px ${UI_FONT};color:#57534e}
+  .sp-oc-seg svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round}
+  .sp-oc-seg:hover{box-shadow:0 0 0 1px #cfc7bc;color:#1c1917}
+  .sp-oc-seg.on{background:#fff7ed;color:#c2410c;box-shadow:0 0 0 1.5px #ea580c}
+  .sp-oc-note{margin-top:8px;font:400 11.5px/15px ${UI_FONT};color:#78716c}
+  .sp-oc-num{display:flex;align-items:center;gap:6px;height:36px;padding:0 10px;border-radius:8px;background:#fff;box-shadow:0 0 0 1.5px #ea580c}
+  .sp-oc-num input{flex:1;min-width:0;border:none;outline:none;background:transparent;font:600 15px ${MONO_FONT};color:#1c1917;text-align:right}
+  .sp-oc-num span{font:500 11px ${UI_FONT};color:#a8a29e}
+  .sp-oc-back{height:34px;padding:0 12px;border:none;border-radius:8px;background:transparent;color:#78716c;font:500 12px ${UI_FONT};cursor:pointer}
+  .sp-oc-back:hover{background:#f3f0ea;color:#1c1917}
+  .sp-oc-go{flex:1;display:flex;align-items:center;justify-content:center;gap:8px;height:34px;border:none;border-radius:8px;background:#ea580c;color:#fff;
+    font:600 13px ${UI_FONT};cursor:pointer;box-shadow:0 1px 2px rgba(120,40,0,0.25),0 4px 12px -4px rgba(234,88,12,0.55)}
+  .sp-oc-go:hover{background:#dc4f08}
+  .sp-oc-go kbd{font:500 10px ${MONO_FONT};padding:1px 5px;border-radius:4px;background:rgba(255,255,255,0.22)}
   .sp-dim{border:none;padding:1px 6px;border-radius:5px;font:600 11px ${MONO_FONT};white-space:nowrap;background:rgba(253,252,250,0.95);
     box-shadow:0 0 0 1px rgba(60,50,40,0.16),0 2px 6px -2px rgba(40,30,20,0.25);color:#44403c;outline:none}
   .sp-dim.accent{color:#c2410c;box-shadow:0 0 0 1px rgba(234,88,12,0.45),0 2px 6px -2px rgba(234,88,12,0.3)}
@@ -2755,7 +3867,7 @@ if (typeof document !== 'undefined') {
    gelsin; kullanıcılar ekrandakini okumaya üşenir, ilk bakışta anlaşılsın"): solda dikey ray (ikon + kısa ad, gruplu), sağda YALNIZ seçili
    düğmenin sayfası — büyük başlık, tek cümle ne yapılacağı, büyük başlat / durdur düğmesi, sonra birkaç alan. Çizim araçları rayda seçilince
    hemen başlar; Floor / Layers / Aids yalnız sayfa açar. Sahnede bir duvar / kolon / kiriş seçilince ray o sayfaya geçer. */
-type Page = 'wall' | 'column' | 'beam' | 'split' | 'floor' | 'layers' | 'aids';
+type Page = 'wall' | 'column' | 'beam' | 'split' | 'door' | 'window' | 'floor' | 'layers' | 'aids';
 type RailItem = { id: Page | 'door' | 'window' | 'ledge' | 'niche'; icon: IconName; label: string; desc: string; soon?: boolean };
 const SP_RAIL: { cap: string; items: RailItem[] }[] = [
   { cap: 'Draw', items: [
@@ -2764,8 +3876,8 @@ const SP_RAIL: { cap: string; items: RailItem[] }[] = [
     { id: 'beam', icon: 'space-beam', label: 'Beam', desc: 'Place beams — the length is found by itself' },
     { id: 'split', icon: 'space-split', label: 'Split', desc: 'Split a wall at a distance, then raise or lower its corners (sloped walls)' }] },
   { cap: 'Openings', items: [
-    { id: 'door', icon: 'space-door', label: 'Door', desc: 'Door — coming soon', soon: true },
-    { id: 'window', icon: 'space-window', label: 'Window', desc: 'Window — coming soon', soon: true }] },
+    { id: 'door', icon: 'space-door', label: 'Door', desc: 'Doors — pick a model, click a wall, choose in / out' },
+    { id: 'window', icon: 'space-window', label: 'Window', desc: 'Windows — pick a model, click a wall, give the height' }] },
   { cap: 'Recesses', items: [
     { id: 'ledge', icon: 'space-ledge', label: 'Ledge', desc: 'Ledge — coming soon', soon: true },
     { id: 'niche', icon: 'space-niche', label: 'Niche', desc: 'Niche — coming soon', soon: true }] },
@@ -2779,6 +3891,8 @@ const PAGE_INFO: Record<Page, { icon: IconName; title: string; line: string; too
   column: { icon: 'space-column', title: 'Column', line: 'Click to place. Near a wall it turns and sits against it.', tool: 'column', go: 'Place columns', busy: 'Placing columns' },
   beam: { icon: 'space-beam', title: 'Beam', line: 'Point between two walls or columns. The length is found by itself.', tool: 'beam', go: 'Place beams', busy: 'Placing beams' },
   split: { icon: 'space-split', title: 'Split & slope', line: 'Click a wall to split it. Then click a ↕ height and type — the wall slopes.', tool: 'split', go: 'Split walls', busy: 'Splitting walls' },
+  door: { icon: 'space-door', title: 'Door', line: 'Pick a model, click a wall. Choose inward or outward, then Place.', tool: 'door', go: 'Place doors', busy: 'Placing doors' },
+  window: { icon: 'space-window', title: 'Window', line: 'Pick a model, click a wall. Give the height from the floor, then Place.', tool: 'window', go: 'Place windows', busy: 'Placing windows' },
   floor: { icon: 'grid', title: 'Floor', line: 'Made by itself under the walls.' },
   layers: { icon: 'layers', title: 'Layers', line: 'Show or hide parts of the room.' },
   aids: { icon: 'snap', title: 'Drafting aids', line: 'Helpers while drawing.' },
@@ -2878,58 +3992,40 @@ const AngleGlyph: React.FC<{ corner: boolean }> = ({ corner }) => (
   </svg>
 );
 
-/* SOL SEKMELER: yandan açılan panellerin dikey sekmeleri, sol kenarda ortada alt alta — açık panelin sağ kenarına yapışır, onunla kayar.
-   Aynı anda tek panel açık: biri açılınca öteki kapanır. Her sekmede küçük bir simge + dik yazı; açık sekme beyaz, panele bakan kenarında
-   parlayan accent çizgi. İlk açılışta sekmeler sırayla süzülerek gelir; üstüne gelince yaylanarak dışarı çıkar.
-   Kenar çubuğunun yanına açılan paneller (çekmece · menteşe · kalkar · askı · iç çekmece sahnesi) açıkken sekmeler söner (o panellerin
-   üstüne binmesin; yeri korunur — sahne kımıldamaz). Telefonda yuva ekranı kaplarsa sekmeler ekranın sağ kenarına yaslanır (aynada).
+/* SOL SEKME ŞERİDİ: yandan açılan panellerin dikey sekmeleri — ekranın sol kenarında boydan boya ince bir şerit (SIDE_STRIP_W).
+   Şerit açık panelin sağ kenarına yapışır ve onunla birlikte kayar; sahne şeridin sağından başlar (DraftView.useLeftInset). Aynı anda tek
+   panel açık: biri açılınca öteki kapanır. Açık sekme panelin zemin renginde (panelden şeride uzanır), sağında accent çizgi.
+   Kenar çubuğunun yanına açılan paneller (çekmece · menteşe · kalkar · askı · iç çekmece sahnesi) şeridin yerine oturur: o sırada şerit
+   söner (yeri korunur — sahne kımıldamaz). Telefonda yuva ekranı kaplarsa şerit zeminsiz, yalnız sekmeler ekranın sağ kenarında.
    İleride yeni yan panel eklemek = SIDE_TABS'a bir satır. Çekmece atölyesinde gizli (orada şerit atölyenin parçası). */
 type SideKey = 'edit' | 'space' | 'sketch';
-const SIDE_TAB_W = 26;
-const SIDE_TABS: { key: SideKey; label: string; title: string; icon: React.ReactNode }[] = [
-  { key: 'edit', label: 'Edit', title: 'Parameters, assembly and accessories',
-    icon: <><path d="M2.5 4h3.2M8.8 4h4.7M2.5 8h7M12.6 8h.9M2.5 12h1.6M7.2 12h6.3" /><circle cx="7.2" cy="4" r="1.5" /><circle cx="11" cy="8" r="1.5" /><circle cx="5.6" cy="12" r="1.5" /></> },
-  { key: 'space', label: 'Space', title: 'Space tools — walls, floor',
-    icon: <><path d="M2.5 13.5v-11h11v11H9" /><path d="M2.5 8.2h4.2M9 13.5v-3.2" /></> },
-  { key: 'sketch', label: 'Sketch', title: 'Sketch tools',
-    icon: <><path d="M10.6 2.4l3 3-8.2 8.2H2.4v-3z" /><path d="M9 4l3 3" /></> },
+const SIDE_TABS: { key: SideKey; label: string; title: string }[] = [
+  { key: 'edit', label: 'Edit', title: 'Parameters, assembly and accessories' },
+  { key: 'space', label: 'Space', title: 'Space tools — walls, floor' },
+  { key: 'sketch', label: 'Sketch', title: 'Sketch tools' },
 ];
 const SIDE_CSS = `
-  @keyframes sdTabIn{0%{opacity:0;transform:translateX(-22px) scale(.92)}60%{opacity:1}100%{opacity:1;transform:none}}
-  @keyframes sdTabInR{0%{opacity:0;transform:translateX(22px) scale(.92)}60%{opacity:1}100%{opacity:1;transform:none}}
-  @keyframes sdDot{0%,100%{transform:scale(.75);opacity:.55}50%{transform:scale(1);opacity:1}}
-  .sd-tabs{position:absolute;top:0;width:${SIDE_TAB_W + 6}px;display:flex;flex-direction:column;justify-content:center;gap:10px;pointer-events:none;
-    transition:left ${PANEL_SLIDE},opacity .25s ease}
-  .sd-tabs.off{opacity:0}
-  .sd-tabs.off .sd-tab{pointer-events:none}
-  .sd-tab{position:relative;width:${SIDE_TAB_W}px;flex:0 1 104px;min-height:62px;padding:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:9px;
-    pointer-events:auto;cursor:pointer;outline:none;border:1px solid rgba(60,50,40,0.13);border-left:none;border-radius:0 12px 12px 0;
-    background:linear-gradient(180deg,rgba(255,254,251,0.95) 0%,rgba(245,242,236,0.95) 100%);backdrop-filter:blur(10px) saturate(1.3);-webkit-backdrop-filter:blur(10px) saturate(1.3);
-    box-shadow:inset 0 1px 0 #fff,inset -1px 0 0 rgba(255,255,255,0.7),3px 6px 16px -8px rgba(40,30,20,0.32),1px 1px 3px rgba(40,30,20,0.07);
-    animation:sdTabIn .7s cubic-bezier(0.22,1,0.36,1) backwards;
-    transition:transform .5s cubic-bezier(0.34,1.56,0.64,1),box-shadow .3s ease,background .3s ease,border-color .3s ease}
-  .sd-tab:nth-child(3){animation-delay:.08s}.sd-tab:nth-child(4){animation-delay:.16s}.sd-tab:nth-child(5){animation-delay:.24s}
-  .sd-tab svg{width:13px;height:13px;flex-shrink:0;fill:none;stroke:currentColor;stroke-width:1.35;stroke-linecap:round;stroke-linejoin:round;color:#a39b91;
-    transition:color .25s ease,transform .5s cubic-bezier(0.34,1.56,0.64,1)}
-  .sd-tab span{writing-mode:vertical-rl;transform:rotate(180deg);font:620 9.5px ${UI_FONT};letter-spacing:0.24em;text-transform:uppercase;color:#6f675f;
-    transition:color .25s ease}
-  .sd-tab i{position:absolute;bottom:9px;width:5px;height:5px;border-radius:50%;background:${P.accent};box-shadow:0 0 0 3px rgba(234,88,12,0.16),0 0 8px rgba(249,115,22,0.6);
-    animation:sdDot 1.3s ease-in-out infinite}
-  .sd-tab:hover{transform:translateX(4px);box-shadow:inset 0 1px 0 #fff,inset -1px 0 0 rgba(255,255,255,0.7),6px 10px 22px -10px rgba(40,30,20,0.38),2px 2px 5px rgba(40,30,20,0.08)}
-  .sd-tab:hover span,.sd-tab:hover svg{color:${P.accent}}
-  .sd-tab:hover svg{transform:rotate(-8deg) scale(1.12)}
-  .sd-tab:active{transform:translateX(2px) scale(.97);transition-duration:.12s}
-  .sd-tab.open{background:#fffefc;border-color:rgba(234,88,12,0.26);
-    box-shadow:inset 0 1px 0 #fff,4px 8px 22px -10px rgba(194,65,12,0.38),1px 1px 3px rgba(40,30,20,0.07)}
+  .sd-tabs{position:absolute;top:0;width:${SIDE_STRIP_W}px;box-sizing:border-box;display:flex;flex-direction:column;padding:10px 0;overflow:hidden;
+    background:linear-gradient(90deg,#ebe7e0 0%,#f2efe9 55%,#f5f2ed 100%);border-right:1px solid #d9d2c8;
+    box-shadow:2px 0 10px -5px rgba(40,30,20,0.16),inset -1px 0 0 rgba(255,255,255,0.65);
+    transition:left ${PANEL_SLIDE},opacity .2s ease}
+  .sd-tabs.off{opacity:0;pointer-events:none}
+  .sd-tab{position:relative;width:100%;flex:0 1 84px;min-height:58px;padding:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:7px;
+    background:transparent;border:none;cursor:pointer;outline:none;transition:background .18s ease}
+  .sd-tab+.sd-tab::before{content:'';position:absolute;top:0;left:6px;right:6px;height:1px;background:rgba(60,50,40,0.11)}
+  .sd-tab span{writing-mode:vertical-rl;transform:rotate(180deg);font:600 9.5px ${UI_FONT};letter-spacing:0.22em;text-transform:uppercase;color:#7d756d;
+    transition:color .18s ease}
+  .sd-tab i{width:4px;height:4px;border-radius:50%;background:${P.accent};box-shadow:0 0 0 2.5px rgba(234,88,12,0.16)}
+  .sd-tab:hover{background:rgba(255,255,255,0.55)}
+  .sd-tab:hover span{color:${P.accent}}
+  .sd-tab.open{background:${P.bg};box-shadow:inset 0 1px 0 rgba(60,50,40,0.08),inset 0 -1px 0 rgba(60,50,40,0.08)}
+  .sd-tab.open+.sd-tab::before,.sd-tab.open::before{opacity:0}
   .sd-tab.open span{color:#c2410c}
-  .sd-tab.open svg{color:${P.accent}}
-  .sd-tab.open::before{content:'';position:absolute;left:0;top:24px;bottom:24px;width:2.5px;border-radius:0 3px 3px 0;
-    background:linear-gradient(180deg,#fdba74,#f97316 40%,#ea580c);box-shadow:0 0 10px rgba(249,115,22,0.55)}
-  .sd-tab:focus-visible{box-shadow:0 0 0 2px rgba(234,88,12,0.35),3px 6px 16px -8px rgba(40,30,20,0.32)}
-  @media (max-height:560px){.sd-tabs{gap:6px;padding:6px 0;box-sizing:border-box}.sd-tab svg{display:none}}
-  .sd-tabs.cover .sd-tab{border-left:1px solid rgba(60,50,40,0.13);border-right:none;border-radius:12px 0 0 12px;animation-name:sdTabInR}
-  .sd-tabs.cover .sd-tab:hover{transform:translateX(-4px)}
-  .sd-tabs.cover .sd-tab.open::before{left:auto;right:0;border-radius:3px 0 0 3px}
+  .sd-tab.open::after{content:'';position:absolute;right:-1px;top:14px;bottom:14px;width:2px;border-radius:2px;background:linear-gradient(180deg,transparent,#f97316 50%,transparent)}
+  .sd-tab:focus-visible{box-shadow:inset 0 0 0 2px rgba(234,88,12,0.35)}
+  .sd-tabs.cover{background:none;border:none;box-shadow:none;pointer-events:none;justify-content:center;gap:4px}
+  .sd-tabs.cover .sd-tab{pointer-events:auto;background:${P.bg};border:1px solid ${P.group};border-right:none;border-radius:8px 0 0 8px;box-shadow:-2px 1px 8px rgba(40,30,20,0.10)}
+  .sd-tabs.cover .sd-tab::before{display:none}
 `;
 export const SideTabs: React.FC = () => {
   const sb = useAppStore(s => s.sidebarInset), win = useAppStore(s => !!s.drawerEdit);
@@ -2950,7 +4046,7 @@ export const SideTabs: React.FC = () => {
   }, [sb, space, sketch]);
   if (win) return null;
   const left = open === 'edit' ? sb : open === 'space' ? SPACE_W : open ? PANEL_W : 0;
-  const cover = left + SIDE_TAB_W > vw;
+  const cover = left + SIDE_STRIP_W > vw;
   const click = (k: SideKey) => {
     const st = useAppStore.getState();
     if (k === open) {
@@ -2961,15 +4057,14 @@ export const SideTabs: React.FC = () => {
     else { if (sb > 0) st.requestSidebarClose(); if (k === 'space') setSpaceOpen(true); else setPanelOpen(true); }
   };
   return (
-    <div data-side-tabs="" className={`sd-tabs${cover ? ' cover' : ''}${beside && open === 'edit' ? ' off' : ''}`}
-      style={{ left: cover ? `calc(100% - ${SIDE_TAB_W}px)` : left, bottom: chromeBottom, zIndex: 45 }}>
+    <div data-side-tabs="" data-yago-left="" className={`sd-tabs${cover ? ' cover' : ''}${beside && open === 'edit' ? ' off' : ''}`}
+      style={{ left: `min(${left}px, calc(100% - ${SIDE_STRIP_W}px))`, bottom: chromeBottom, zIndex: 45 }}>
       <style>{SIDE_CSS}</style>
       {SIDE_TABS.map(t => {
         const on = t.key === open, busy = t.key === 'sketch' ? sketchCmd : t.key === 'space' ? spaceBusy : false;
         return (
           <button key={t.key} type="button" className={`sd-tab ${on ? 'open' : 'shut'}`} onClick={() => click(t.key)} aria-expanded={on}
             title={on ? `Close — ${t.title}` : t.title}>
-            <svg viewBox="0 0 16 16" aria-hidden>{t.icon}</svg>
             <span>{t.label}</span>
             {busy && <i />}
           </button>
@@ -2979,6 +4074,103 @@ export const SideTabs: React.FC = () => {
   );
 };
 
+/** Model önizlemesi (içeriden önden görünüş, sahnedeki modelle aynı üreticiden) — bir kez SVG veri adresi olarak üretilir. */
+const OART = new Map<string, string>();
+const OART_FILL: Record<OMat, string> = { frame: '#fbfaf7', leaf: '#f5f2eb', glass: '#b7cddd', metal: '#26262a', chrome: '#9aa0a6', sill: '#ddd4c4', gold: '#a8893f',
+  groove: '#b6aea2', wall: '#e2ddd4', panel: '#eee8da', dark: '#4a5258', slat: '#a3a8ad' };
+function openArt(md: OModel): string {
+  const hit = OART.get(md.id);
+  if (hit) return hit;
+  const { hw, hh } = holeOf(md, md.W, md.H), ps = md.build({ hw, hh, T: 200, swing: 'in', hand: 'l' });
+  const x0 = -md.ov - 20, x1 = hw + md.ov + 20, z1 = hh + md.ovT + 20, sw = Math.max(5, (x1 - x0) / 160);
+  const path = (P: OP[]) => 'M' + P.map(([x, z]) => `${Math.round(x)} ${Math.round(-z)}`).join('L') + 'Z';
+  const body = [...ps].sort((a, b) => b.y0 - a.y0).map(p => {
+    const fill = p.c && (p.m === 'leaf' || p.m === 'panel') ? p.c : OART_FILL[p.m];
+    return `<path d="${path(p.o)}${(p.h ?? []).map(path).join('')}" fill-rule="evenodd" fill="${fill}" stroke="#8a8279" stroke-width="${sw}"${p.m === 'glass' ? ' fill-opacity="0.9"' : ''}/>`;
+  }).join('');
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${x0} ${-z1} ${x1 - x0} ${z1 + 20}">${body}</svg>`;
+  const url = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+  OART.set(md.id, url);
+  return url;
+}
+const OPEN_GROUPS = (kind: OpenKind) => {
+  const g = new Map<string, OModel[]>();
+  for (const m of OPEN_MODELS) if (m.kind === kind) g.set(m.group, [...(g.get(m.group) ?? []), m]);
+  return [...g.entries()];
+};
+const cmOf = (md: OModel) => `${md.W / 10} × ${md.H / 10} × ${md.D / 10} cm`;
+/** Kapı / pencere sayfası: seçili olanın ayarları (yoksa yenilerin), model kartı ve model ızgarası. */
+const OpenPage: React.FC<{ kind: OpenKind; tip: TipFn }> = ({ kind, tip }) => {
+  const sel = useSpace(s => s.sel), opens = useSpace(s => s.opens), cfg = useSpace(s => s.ocfg[kind]), pend = useSpace(s => (s.opend ? s.oghost?.o ?? null : null));
+  const so = opens.find(o => o.id === sel && o.kind === kind) ?? null;
+  const cur = so ?? cfg, md = openModel(cur.model), groups = useMemo(() => OPEN_GROUPS(kind), [kind]);
+  const [note, setNote] = useState<string | null>(null);
+  useEffect(() => { setNote(null); }, [sel, kind]);
+  const apply = (p: Partial<SpaceOpening>) => {
+    if (so) { const ok = patchOpen(so.id, p); setNote(ok ? null : "That doesn't fit here — it would overlap or leave the wall."); }
+    else setOpenCfg(kind, p);
+  };
+  const what = kind === 'door' ? 'door' : 'window';
+  const seg = <T extends string>(val: T, opts: [T, string][], set: (v: T) => void) => (
+    <div className="dp-steps">{opts.map(([v, l]) => <button key={v} className={`dp-step${val === v ? ' on' : ''}`} style={{ fontFamily: UI_FONT }} onClick={() => set(v)}>{l}</button>)}</div>
+  );
+  const sizeFields = (
+    <div className="sp-grid" style={{ gridTemplateColumns: '1fr 1fr' }}>
+      <NumField cap="Width" value={cur.w} unit="mm" min={2 * md.ov + 299} onCommit={v => apply({ w: v })} tip={tip('Outer width — handles and frames keep their size')} />
+      <NumField cap="Height" value={cur.h} unit="mm" min={md.ovT + 299} onCommit={v => apply({ h: v })} />
+      {kind === 'window' && <NumField cap="From floor" value={cur.sill} unit="mm" min={-1} onCommit={v => apply({ sill: v })} tip={tip('Height of the window bottom from the floor')} />}
+    </div>
+  );
+  const swingFields = kind === 'door' && md.swing && (
+    <div className="sp-grid" style={{ gridTemplateColumns: '1fr', marginTop: 8 }}>
+      <div><span className="dp-cap">Opens</span>{seg(cur.swing, [['in', 'Inward'], ['out', 'Outward']], v => apply({ swing: v }))}</div>
+      <div><span className="dp-cap">Hinge (from inside)</span>{seg(cur.hand, [['l', 'Left'], ['r', 'Right']], v => apply({ hand: v }))}</div>
+    </div>
+  );
+  return (
+    <>
+      {so && (
+        <Section title={`Selected ${what}`} right={<button className="dp-x" onClick={() => selectWall(null)} aria-label="Deselect" {...tip('Deselect', 'Esc')}><Icon name="close" size={18} /></button>}>
+          {sizeFields}
+          {swingFields}
+          {kind === 'window' && <div className="sp-grid" style={{ gridTemplateColumns: '1fr', marginTop: 8 }}>
+            <div><span className="dp-cap">Hinge (from inside)</span>{seg(cur.hand, [['l', 'As drawn'], ['r', 'Mirrored']], v => apply({ hand: v }))}</div></div>}
+          {note && <p className="sp-note" style={{ color: '#b91c1c', marginTop: 8 }}>{note}</p>}
+          <div className="sp-row" style={{ marginTop: 10 }}>
+            <span className="sp-note">Drag the orange dot to move it · click a measure to type</span>
+            <button className="sp-del" onClick={() => deleteItem(so.id)} {...tip(`Delete the ${what}`, 'Del')}><Icon name="delete" size={16} />Delete</button>
+          </div>
+        </Section>
+      )}
+      {!so && !pend && (
+        <Section title={`New ${what}s`}>
+          {sizeFields}
+          {swingFields}
+          {kind === 'door' && md.swing && <p className="sp-note" style={{ marginTop: 8 }}>You can still change it when you place the door.</p>}
+        </Section>
+      )}
+      <Section title="Model">
+        <div className="sp-ocur">
+          <img src={openArt(md)} alt="" />
+          <div><b>{md.name}</b><span>{cmOf(md)}</span>
+            {(cur.w !== md.W || cur.h !== md.H) && <button className="dp-chip" onClick={() => apply({ w: md.W, h: md.H })} {...tip('Back to the size of the drawing')}>DWG size</button>}</div>
+        </div>
+        {groups.map(([g, list]) => (
+          <React.Fragment key={g}>
+            <div className="sp-ogc">{g}</div>
+            <div className="sp-og">
+              {list.map(m => (
+                <button key={m.id} data-model={m.id} className={`sp-om${m.id === cur.model ? ' on' : ''}`} onClick={() => apply({ model: m.id })} {...tip(`${m.name} · ${cmOf(m)}`)}>
+                  <img src={openArt(m)} alt="" loading="lazy" /><span>{m.W / 10}×{m.H / 10}</span>
+                </button>
+              ))}
+            </div>
+          </React.Fragment>
+        ))}
+      </Section>
+    </>
+  );
+};
 export const SpacePanel: React.FC = () => {
   const open = useDraft(s => s.spaceOpen), other = useDraft(s => s.panelOpen), shown = useDraft(s => s.spaceOpen || (!s.panelOpen && s.dockLast === 'space'));
   const drawer = useAppStore(s => !!s.drawerEdit), chromeBottom = useChrome().bottom;
@@ -2987,6 +4179,7 @@ export const SpacePanel: React.FC = () => {
   const cols = useSpace(s => s.cols), beams = useSpace(s => s.beams), ccfg = useSpace(s => s.ccfg), bcfg = useSpace(s => s.bcfg);
   const grab = useSpace(s => s.grab), bghost = useSpace(s => !!s.bghost), wref = useSpace(s => s.wref);
   const splitRm = useSpace(s => !!s.sghost?.rm), splitOn = useSpace(s => !!s.sghost), styped = useSpace(s => s.styped);
+  const opend = useSpace(s => s.opend), ghostOn = useSpace(s => !!s.oghost);
   const accessoryLayers = useAppStore(s => s.accessoryLayers);
   const ortho = useAppStore(s => s.orthoMode) === OrthoMode.ON, toggleOrtho = useAppStore(s => s.toggleOrthoMode);
   const snapOn = useAppStore(s => s.snapEnabled), setSnapOn = useAppStore(s => s.setSnapEnabled);
@@ -3003,12 +4196,6 @@ export const SpacePanel: React.FC = () => {
   const [page, setPage] = useState<Page>('wall');
   useEffect(() => { if (tool) setPage(tool); }, [tool]);
   useEffect(() => { if (selKind) setPage(selKind === 'col' ? 'column' : selKind); }, [selKind]);
-  // AÇILIŞ GÖSTERİSİ (store.playPanelEntrance): panel açılırken içerik rastgele bir gösteriyle gelir.
-  const rootRef = useRef<HTMLDivElement>(null), wasOpen = useRef(open);
-  useEffect(() => {
-    if (open && !wasOpen.current && !useAppStore.getState().drawerEdit) playPanelEntrance(rootRef.current);
-    wasOpen.current = open;
-  }, [open]);
   if (drawer) return null;
 
   const selWall = sel ? walls.find(w => w.id === sel) ?? null : null;
@@ -3028,10 +4215,13 @@ export const SpacePanel: React.FC = () => {
   };
   const info = PAGE_INFO[page], running = !!info.tool && tool === info.tool;
   const prompt = move ? 'Move the node — click to place · type a length, Tab for the angle'
+    : grab?.kind === 'open' ? 'Move it along the wall — or onto another wall. Click to place'
     : grab ? (grab.kind === 'wall' ? (grab.gap0 !== null ? 'Move the wall — click to place · or type the distance to the opposite wall, Enter' : 'Move the wall — click to place · or type a distance (− outward), Enter')
       : grab.kind === 'col' ? 'Move the column — click to place · Shift: free' : grab.kind === 'beamMove' ? 'Move the beam — it spans between the supports · click to place'
       : 'Move the beam end — click to place · type a length')
     : tool === 'column' ? 'Click to place a column · R turns it 90° · Shift: free'
+    : isOpenTool(tool) ? (opend ? (tool === 'door' ? 'Choose inward or outward, then Place' : 'Give the height from the floor, then Place')
+      : ghostOn ? `Click to put the ${tool} here · or type the side distance` : 'Point at a wall')
     : tool === 'split' ? (splitRm ? 'Click to remove this divider' : styped ? `${styped} mm from the orange end — Enter splits · Tab other end`
       : splitOn ? 'Click to split here · or type the distance' : 'Point at a wall · or click a ↕ height to slope it')
     : tool === 'beam' ? (bghost ? 'Click to place — the length comes from the supports · R other way' : 'Point between two walls or columns')
@@ -3055,7 +4245,7 @@ export const SpacePanel: React.FC = () => {
   );
 
   return (
-    <div ref={rootRef} className="dp-root" style={{
+    <div className="dp-root" style={{
       position: 'absolute', top: 0, left: 0, bottom: chromeBottom, width: SPACE_W, zIndex: open ? 36 : 35, pointerEvents: 'none',
       transform: open || other ? 'translateX(0)' : `translateX(-${SPACE_W}px)`, transition: `transform ${PANEL_SLIDE}`,
     }}>
@@ -3141,6 +4331,7 @@ export const SpacePanel: React.FC = () => {
               </Section>
             )}
 
+            {(page === 'door' || page === 'window') && <OpenPage kind={page} tip={tip} />}
             {page === 'split' && (
               <Section title="How it works">
                 {/* Duvarın önden görünüşü: bölücü (kesikli) + köşe kotları — bir bakışta anlaşılsın. */}
