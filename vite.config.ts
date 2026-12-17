@@ -14,7 +14,18 @@ export default defineConfig({
     }
   ],
   optimizeDeps: {
-    exclude: ['opencascade.js', 'replicad']
+    exclude: ['opencascade.js', 'replicad'],
+    // Realtime render kipinin tembel (lazy) yüklediği modüller sunucu açılışında paketlenir. Aksi halde Vite bunları ilk tıklamada
+    // keşfedip yeniden paketler, o anki dinamik içe aktarma başarısız olur ve kip "not available" der (StackBlitz her açılışta temiz kurar).
+    include: [
+      'three-gpu-pathtracer',
+      'three/examples/jsm/postprocessing/EffectComposer.js',
+      'three/examples/jsm/postprocessing/RenderPass.js',
+      'three/examples/jsm/postprocessing/GTAOPass.js',
+      'three/examples/jsm/postprocessing/UnrealBloomPass.js',
+      'three/examples/jsm/postprocessing/OutputPass.js',
+      'three/examples/jsm/postprocessing/Pass.js'
+    ]
   },
   build: {
     target: 'esnext',

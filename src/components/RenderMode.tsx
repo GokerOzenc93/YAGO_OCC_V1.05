@@ -447,14 +447,18 @@ const Engine: React.FC = () => {
     let alive = true;
     const s = st.current;
     setStatus({ phase: 'loading', samples: 0, note: '' });
-    getEngine(gl).then(eng => {
+    // Yükleme bir kez tekrar denenir: geliştirme sunucusu modülü o an yeniden paketliyorsa ilk istek boşa düşer.
+    const load = () => getEngine(gl).catch(() => new Promise<Shared>(r => setTimeout(r, 1500)).then(() => getEngine(gl)));
+    load().then(eng => {
       if (!alive) return;
       s.eng = eng; s.warm = 4; s.camSig = []; s.cam = null; s.hash = NaN; s.traced = NaN;
       setStatus({ tracer: !!eng.pt });
     }).catch(err => {
       console.warn('[render] render motoru kurulamadı:', err);
+      if (!alive) return;
       s.failed = true;
-      setStatus({ phase: 'failed', note: 'Realtime render is not available on this device' });
+      const msg = String((err as Error)?.message ?? err);
+      setStatus({ phase: 'failed', note: /fetch|import|module/i.test(msg) ? 'Render engine could not be loaded — reload the page' : 'Realtime render is not available on this device' });
     });
     const prevClear = gl.getClearColor(new THREE.Color()), prevAlpha = gl.getClearAlpha(), prevExposure = gl.toneMappingExposure;
     gl.toneMappingExposure = prevExposure * EXPOSURE;
