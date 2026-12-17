@@ -4,7 +4,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { create } from 'zustand';
 import { Line, Html } from '@react-three/drei';
 import { useThree, useFrame } from '@react-three/fiber';
-import { useAppStore, OrthoMode, SnapType, useChrome, PANEL_W, SPACE_W, PANEL_SLIDE, SIDE_STRIP_W, type SceneToolStatus } from '../store';
+import { useAppStore, OrthoMode, SnapType, useChrome, PANEL_W, SPACE_W, PANEL_SLIDE, playPanelEntrance, type SceneToolStatus } from '../store';
 import { useDraft, setSpaceOpen, setPanelOpen, setAids, cancelCommand, commandActive, SNAP_LABEL, type SnapKind } from './Draft';
 import { dimActive } from './Dim';
 import { SnapGlyph, PANEL_CSS, P, Section, TIP_BOX, tipField } from './DraftView';
@@ -3992,40 +3992,58 @@ const AngleGlyph: React.FC<{ corner: boolean }> = ({ corner }) => (
   </svg>
 );
 
-/* SOL SEKME ŞERİDİ: yandan açılan panellerin dikey sekmeleri — ekranın sol kenarında boydan boya ince bir şerit (SIDE_STRIP_W).
-   Şerit açık panelin sağ kenarına yapışır ve onunla birlikte kayar; sahne şeridin sağından başlar (DraftView.useLeftInset). Aynı anda tek
-   panel açık: biri açılınca öteki kapanır. Açık sekme panelin zemin renginde (panelden şeride uzanır), sağında accent çizgi.
-   Kenar çubuğunun yanına açılan paneller (çekmece · menteşe · kalkar · askı · iç çekmece sahnesi) şeridin yerine oturur: o sırada şerit
-   söner (yeri korunur — sahne kımıldamaz). Telefonda yuva ekranı kaplarsa şerit zeminsiz, yalnız sekmeler ekranın sağ kenarında.
+/* SOL SEKMELER: yandan açılan panellerin dikey sekmeleri, sol kenarda ortada alt alta — açık panelin sağ kenarına yapışır, onunla kayar.
+   Aynı anda tek panel açık: biri açılınca öteki kapanır. Her sekmede küçük bir simge + dik yazı; açık sekme beyaz, panele bakan kenarında
+   parlayan accent çizgi. İlk açılışta sekmeler sırayla süzülerek gelir; üstüne gelince yaylanarak dışarı çıkar.
+   Kenar çubuğunun yanına açılan paneller (çekmece · menteşe · kalkar · askı · iç çekmece sahnesi) açıkken sekmeler söner (o panellerin
+   üstüne binmesin; yeri korunur — sahne kımıldamaz). Telefonda yuva ekranı kaplarsa sekmeler ekranın sağ kenarına yaslanır (aynada).
    İleride yeni yan panel eklemek = SIDE_TABS'a bir satır. Çekmece atölyesinde gizli (orada şerit atölyenin parçası). */
 type SideKey = 'edit' | 'space' | 'sketch';
-const SIDE_TABS: { key: SideKey; label: string; title: string }[] = [
-  { key: 'edit', label: 'Edit', title: 'Parameters, assembly and accessories' },
-  { key: 'space', label: 'Space', title: 'Space tools — walls, floor' },
-  { key: 'sketch', label: 'Sketch', title: 'Sketch tools' },
+const SIDE_TAB_W = 26;
+const SIDE_TABS: { key: SideKey; label: string; title: string; icon: React.ReactNode }[] = [
+  { key: 'edit', label: 'Edit', title: 'Parameters, assembly and accessories',
+    icon: <><path d="M2.5 4h3.2M8.8 4h4.7M2.5 8h7M12.6 8h.9M2.5 12h1.6M7.2 12h6.3" /><circle cx="7.2" cy="4" r="1.5" /><circle cx="11" cy="8" r="1.5" /><circle cx="5.6" cy="12" r="1.5" /></> },
+  { key: 'space', label: 'Space', title: 'Space tools — walls, floor',
+    icon: <><path d="M2.5 13.5v-11h11v11H9" /><path d="M2.5 8.2h4.2M9 13.5v-3.2" /></> },
+  { key: 'sketch', label: 'Sketch', title: 'Sketch tools',
+    icon: <><path d="M10.6 2.4l3 3-8.2 8.2H2.4v-3z" /><path d="M9 4l3 3" /></> },
 ];
 const SIDE_CSS = `
-  .sd-tabs{position:absolute;top:0;width:${SIDE_STRIP_W}px;box-sizing:border-box;display:flex;flex-direction:column;padding:10px 0;overflow:hidden;
-    background:linear-gradient(90deg,#ebe7e0 0%,#f2efe9 55%,#f5f2ed 100%);border-right:1px solid #d9d2c8;
-    box-shadow:2px 0 10px -5px rgba(40,30,20,0.16),inset -1px 0 0 rgba(255,255,255,0.65);
-    transition:left ${PANEL_SLIDE},opacity .2s ease}
-  .sd-tabs.off{opacity:0;pointer-events:none}
-  .sd-tab{position:relative;width:100%;flex:0 1 84px;min-height:58px;padding:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:7px;
-    background:transparent;border:none;cursor:pointer;outline:none;transition:background .18s ease}
-  .sd-tab+.sd-tab::before{content:'';position:absolute;top:0;left:6px;right:6px;height:1px;background:rgba(60,50,40,0.11)}
-  .sd-tab span{writing-mode:vertical-rl;transform:rotate(180deg);font:600 9.5px ${UI_FONT};letter-spacing:0.22em;text-transform:uppercase;color:#7d756d;
-    transition:color .18s ease}
-  .sd-tab i{width:4px;height:4px;border-radius:50%;background:${P.accent};box-shadow:0 0 0 2.5px rgba(234,88,12,0.16)}
-  .sd-tab:hover{background:rgba(255,255,255,0.55)}
-  .sd-tab:hover span{color:${P.accent}}
-  .sd-tab.open{background:${P.bg};box-shadow:inset 0 1px 0 rgba(60,50,40,0.08),inset 0 -1px 0 rgba(60,50,40,0.08)}
-  .sd-tab.open+.sd-tab::before,.sd-tab.open::before{opacity:0}
+  @keyframes sdTabIn{0%{opacity:0;transform:translateX(-22px) scale(.92)}60%{opacity:1}100%{opacity:1;transform:none}}
+  @keyframes sdTabInR{0%{opacity:0;transform:translateX(22px) scale(.92)}60%{opacity:1}100%{opacity:1;transform:none}}
+  @keyframes sdDot{0%,100%{transform:scale(.75);opacity:.55}50%{transform:scale(1);opacity:1}}
+  .sd-tabs{position:absolute;top:0;width:${SIDE_TAB_W + 6}px;display:flex;flex-direction:column;justify-content:center;gap:10px;pointer-events:none;
+    transition:left ${PANEL_SLIDE},opacity .25s ease}
+  .sd-tabs.off{opacity:0}
+  .sd-tabs.off .sd-tab{pointer-events:none}
+  .sd-tab{position:relative;width:${SIDE_TAB_W}px;flex:0 1 104px;min-height:62px;padding:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:9px;
+    pointer-events:auto;cursor:pointer;outline:none;border:1px solid rgba(60,50,40,0.13);border-left:none;border-radius:0 12px 12px 0;
+    background:linear-gradient(180deg,rgba(255,254,251,0.95) 0%,rgba(245,242,236,0.95) 100%);backdrop-filter:blur(10px) saturate(1.3);-webkit-backdrop-filter:blur(10px) saturate(1.3);
+    box-shadow:inset 0 1px 0 #fff,inset -1px 0 0 rgba(255,255,255,0.7),3px 6px 16px -8px rgba(40,30,20,0.32),1px 1px 3px rgba(40,30,20,0.07);
+    animation:sdTabIn .7s cubic-bezier(0.22,1,0.36,1) backwards;
+    transition:transform .5s cubic-bezier(0.34,1.56,0.64,1),box-shadow .3s ease,background .3s ease,border-color .3s ease}
+  .sd-tab:nth-child(3){animation-delay:.08s}.sd-tab:nth-child(4){animation-delay:.16s}.sd-tab:nth-child(5){animation-delay:.24s}
+  .sd-tab svg{width:13px;height:13px;flex-shrink:0;fill:none;stroke:currentColor;stroke-width:1.35;stroke-linecap:round;stroke-linejoin:round;color:#a39b91;
+    transition:color .25s ease,transform .5s cubic-bezier(0.34,1.56,0.64,1)}
+  .sd-tab span{writing-mode:vertical-rl;transform:rotate(180deg);font:620 9.5px ${UI_FONT};letter-spacing:0.24em;text-transform:uppercase;color:#6f675f;
+    transition:color .25s ease}
+  .sd-tab i{position:absolute;bottom:9px;width:5px;height:5px;border-radius:50%;background:${P.accent};box-shadow:0 0 0 3px rgba(234,88,12,0.16),0 0 8px rgba(249,115,22,0.6);
+    animation:sdDot 1.3s ease-in-out infinite}
+  .sd-tab:hover{transform:translateX(4px);box-shadow:inset 0 1px 0 #fff,inset -1px 0 0 rgba(255,255,255,0.7),6px 10px 22px -10px rgba(40,30,20,0.38),2px 2px 5px rgba(40,30,20,0.08)}
+  .sd-tab:hover span,.sd-tab:hover svg{color:${P.accent}}
+  .sd-tab:hover svg{transform:rotate(-8deg) scale(1.12)}
+  .sd-tab:active{transform:translateX(2px) scale(.97);transition-duration:.12s}
+  .sd-tab.open{background:#fffefc;border-color:rgba(234,88,12,0.26);
+    box-shadow:inset 0 1px 0 #fff,4px 8px 22px -10px rgba(194,65,12,0.38),1px 1px 3px rgba(40,30,20,0.07)}
   .sd-tab.open span{color:#c2410c}
-  .sd-tab.open::after{content:'';position:absolute;right:-1px;top:14px;bottom:14px;width:2px;border-radius:2px;background:linear-gradient(180deg,transparent,#f97316 50%,transparent)}
-  .sd-tab:focus-visible{box-shadow:inset 0 0 0 2px rgba(234,88,12,0.35)}
-  .sd-tabs.cover{background:none;border:none;box-shadow:none;pointer-events:none;justify-content:center;gap:4px}
-  .sd-tabs.cover .sd-tab{pointer-events:auto;background:${P.bg};border:1px solid ${P.group};border-right:none;border-radius:8px 0 0 8px;box-shadow:-2px 1px 8px rgba(40,30,20,0.10)}
-  .sd-tabs.cover .sd-tab::before{display:none}
+  .sd-tab.open svg{color:${P.accent}}
+  .sd-tab.open::before{content:'';position:absolute;left:0;top:24px;bottom:24px;width:2.5px;border-radius:0 3px 3px 0;
+    background:linear-gradient(180deg,#fdba74,#f97316 40%,#ea580c);box-shadow:0 0 10px rgba(249,115,22,0.55)}
+  .sd-tab:focus-visible{box-shadow:0 0 0 2px rgba(234,88,12,0.35),3px 6px 16px -8px rgba(40,30,20,0.32)}
+  @media (max-height:560px){.sd-tabs{gap:6px;padding:6px 0;box-sizing:border-box}.sd-tab svg{display:none}}
+  .sd-tabs.cover .sd-tab{border-left:1px solid rgba(60,50,40,0.13);border-right:none;border-radius:12px 0 0 12px;animation-name:sdTabInR}
+  .sd-tabs.cover .sd-tab:hover{transform:translateX(-4px)}
+  .sd-tabs.cover .sd-tab.open::before{left:auto;right:0;border-radius:3px 0 0 3px}
 `;
 export const SideTabs: React.FC = () => {
   const sb = useAppStore(s => s.sidebarInset), win = useAppStore(s => !!s.drawerEdit);
@@ -4046,7 +4064,7 @@ export const SideTabs: React.FC = () => {
   }, [sb, space, sketch]);
   if (win) return null;
   const left = open === 'edit' ? sb : open === 'space' ? SPACE_W : open ? PANEL_W : 0;
-  const cover = left + SIDE_STRIP_W > vw;
+  const cover = left + SIDE_TAB_W > vw;
   const click = (k: SideKey) => {
     const st = useAppStore.getState();
     if (k === open) {
@@ -4057,14 +4075,15 @@ export const SideTabs: React.FC = () => {
     else { if (sb > 0) st.requestSidebarClose(); if (k === 'space') setSpaceOpen(true); else setPanelOpen(true); }
   };
   return (
-    <div data-side-tabs="" data-yago-left="" className={`sd-tabs${cover ? ' cover' : ''}${beside && open === 'edit' ? ' off' : ''}`}
-      style={{ left: `min(${left}px, calc(100% - ${SIDE_STRIP_W}px))`, bottom: chromeBottom, zIndex: 45 }}>
+    <div data-side-tabs="" className={`sd-tabs${cover ? ' cover' : ''}${beside && open === 'edit' ? ' off' : ''}`}
+      style={{ left: cover ? `calc(100% - ${SIDE_TAB_W}px)` : left, bottom: chromeBottom, zIndex: 45 }}>
       <style>{SIDE_CSS}</style>
       {SIDE_TABS.map(t => {
         const on = t.key === open, busy = t.key === 'sketch' ? sketchCmd : t.key === 'space' ? spaceBusy : false;
         return (
           <button key={t.key} type="button" className={`sd-tab ${on ? 'open' : 'shut'}`} onClick={() => click(t.key)} aria-expanded={on}
             title={on ? `Close — ${t.title}` : t.title}>
+            <svg viewBox="0 0 16 16" aria-hidden>{t.icon}</svg>
             <span>{t.label}</span>
             {busy && <i />}
           </button>
@@ -4196,6 +4215,12 @@ export const SpacePanel: React.FC = () => {
   const [page, setPage] = useState<Page>('wall');
   useEffect(() => { if (tool) setPage(tool); }, [tool]);
   useEffect(() => { if (selKind) setPage(selKind === 'col' ? 'column' : selKind); }, [selKind]);
+  // AÇILIŞ GÖSTERİSİ (store.playPanelEntrance): panel açılırken içerik rastgele bir gösteriyle gelir.
+  const rootRef = useRef<HTMLDivElement>(null), wasOpen = useRef(open);
+  useEffect(() => {
+    if (open && !wasOpen.current && !useAppStore.getState().drawerEdit) playPanelEntrance(rootRef.current);
+    wasOpen.current = open;
+  }, [open]);
   if (drawer) return null;
 
   const selWall = sel ? walls.find(w => w.id === sel) ?? null : null;
@@ -4245,7 +4270,7 @@ export const SpacePanel: React.FC = () => {
   );
 
   return (
-    <div className="dp-root" style={{
+    <div ref={rootRef} className="dp-root" style={{
       position: 'absolute', top: 0, left: 0, bottom: chromeBottom, width: SPACE_W, zIndex: open ? 36 : 35, pointerEvents: 'none',
       transform: open || other ? 'translateX(0)' : `translateX(-${SPACE_W}px)`, transition: `transform ${PANEL_SLIDE}`,
     }}>
