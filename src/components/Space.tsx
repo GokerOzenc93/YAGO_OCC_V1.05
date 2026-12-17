@@ -452,9 +452,9 @@ export interface SpaceState {
   /** Yeni kiriş: genişlik, sarkma (derinlik), üst kotu, yön tercihi (0: en kısa açıklık, 90: ona dik olan). */
   bcfg: { w: number; d: number; top: number; rot: number };
   floor: { on: boolean; over: number };
-  show: { wall: boolean; floor: boolean; struct: boolean };
+  show: { wall: boolean; floor: boolean; struct: boolean } & Record<OLayer, boolean>;
   /** Katman yöneticisindeki "Wall" / "Floor" / "Structure" katmanları (ilk duvar / kolon / kirişle oluşur). */
-  layers: { wall: string | null; floor: string | null; struct: string | null };
+  layers: { wall: string | null; floor: string | null; struct: string | null } & Partial<Record<OLayer, string | null>>;
   chain: Chain | null;
   cursor: { p: P2; snap: Snap | null; track: Track | null; base: P2 | null } | null;
   dyn: Dyn;
@@ -486,7 +486,7 @@ export const useSpace = create<SpaceState>(() => ({
   cfg: { h: 2700, t: 200, angle: 'axis' },
   ccfg: { w: 400, d: 400, h: 2700, rot: 0 },
   bcfg: { w: 250, d: 500, top: 2700, rot: 0 },
-  floor: { on: true, over: 100 }, show: { wall: true, floor: true, struct: true }, layers: { wall: null, floor: null, struct: null },
+  floor: { on: true, over: 100 }, show: { wall: true, floor: true, struct: true, glass: true, pvc: true, door: true, hw: true, sill: true }, layers: { wall: null, floor: null, struct: null },
   chain: null, cursor: null, dyn: DYN0, sel: null, hover: null, move: null, ghost: null, bghost: null, grab: null, sghost: null, styped: '', sflip: false, wref: null, undo: [], redo: [],
   opens: [], oghost: null, opend: false, otyped: '', oflip: false,
   ocfg: {
@@ -649,6 +649,19 @@ function ensureLayers(struct = false) {
   if (!st && (struct || s.cols.length || s.beams.length)) st = mk('Structure', '#8a8580');
   if (wall !== s.layers.wall || floor !== s.layers.floor || st !== s.layers.struct) set({ layers: { wall, floor, struct: st } });
 }
+/** Kapı / pencere katmanları (Glass, Plastic, Door, Metal, Sill) katman yöneticisinde yoksa oluşturulur — ilk kapı / pencereyle. */
+function ensureOpenLayers() {
+  const app = useAppStore.getState(), s = get(), next = { ...s.layers };
+  let changed = false;
+  for (const L of OPEN_LAYERS) {
+    const cur = next[L.k];
+    if (cur && app.accessoryLayers.some(l => l.id === cur)) continue;
+    const found = app.accessoryLayers.find(l => l.name.trim().toLowerCase() === L.name.toLowerCase())?.id;
+    next[L.k] = found ?? (() => { const l = newAccessoryLayer(L.name, L.color); void saveAccessoryLayer(l); return l.id; })();
+    changed = true;
+  }
+  if (changed) set({ layers: next });
+}
 const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
 /** Katman yöneticisi satırı: bu katmanda kaç duvar / zemin / kolon–kiriş var (yoksa null). */
 export function spaceLayerUse(layerId: string): string | null {
@@ -658,6 +671,11 @@ export function spaceLayerUse(layerId: string): string | null {
     return [plural(s.walls.length, 'wall'), n('door') && plural(n('door'), 'door'), n('window') && plural(n('window'), 'window')].filter(Boolean).join(' · ');
   }
   if (layerId === s.layers.struct && (s.cols.length || s.beams.length)) return [s.cols.length && plural(s.cols.length, 'column'), s.beams.length && plural(s.beams.length, 'beam')].filter(Boolean).join(' · ');
+  const ol = OPEN_LAYERS.find(L => s.layers[L.k] === layerId);
+  if (ol) {
+    const n = (k: OpenKind) => s.opens.filter(o => o.kind === k && modelLayers(openModel(o.model)).has(ol.k)).length;
+    return [n('door') && plural(n('door'), 'door'), n('window') && plural(n('window'), 'window')].filter(Boolean).join(' · ') || null;
+  }
   if (layerId === s.layers.floor && (s.walls.length || s.cols.length) && s.floor.on) {
     const n = floorsOf({ nodes: s.nodes, walls: s.walls }, s.floor.over, s.cols.map(colPoly)).length;
     return n ? plural(n, 'floor') : null;
@@ -672,7 +690,7 @@ export function spaceLayerUse(layerId: string): string | null {
    Model koordinatı (mm): x = duvar boşluğunun solundan sağa (İÇERİDEN bakınca), z = boşluk tabanından yukarı, y = iç yüzden (0) dış yüze (T).
    Parçalar x-z düzleminde bir dış hat (delikli olabilir) + y aralığı: sahnede y boyunca çekilir. */
 type OP = [number, number];
-type OMat = 'frame' | 'leaf' | 'glass' | 'metal' | 'chrome' | 'sill' | 'gold' | 'groove' | 'wall' | 'panel' | 'dark' | 'slat';
+type OMat = 'frame' | 'pvc' | 'leaf' | 'glass' | 'metal' | 'chrome' | 'sill' | 'gold' | 'groove' | 'wall' | 'panel' | 'dark' | 'slat';
 interface OPiece { o: OP[]; h?: OP[][]; y0: number; y1: number; m: OMat; c?: string }
 type OpenKind = 'door' | 'window';
 interface OCtx { hw: number; hh: number; T: number; swing: 'in' | 'out'; hand: 'l' | 'r' }
@@ -1067,7 +1085,7 @@ function pvc(c: OCtx, sp: WinSpec): OPiece[] {
     }
   };
   lay(parseLay(sp.lay), x0, x1, z0, z1);
-  return out;
+  return out.map(p => (p.m === 'frame' ? { ...p, m: 'pvc' } : p));   // doğrama plastik: PVC katmanı / malzemesi
 }
 
 // ── Katalog ──
@@ -1174,15 +1192,15 @@ const OPEN_MODELS: OModel[] = [
   dp('02PVC96', 'Balcony door', [90, 210, 20], { lay: 'D' }, true),
   dp('02PVC97', 'Balcony door — grid', [90, 210, 20], { lay: 'D#3x5' }, true),
   // ── Pencereler ──
-  w('A', 'Fixed + casement', [120, 122, 20], { lay: 'h(F L)' }, 'Casement'),
-  w('B', 'Casement pair — deep', [120, 122, 20], { lay: 'h(R L)' }, 'Casement'),
-  w('C', 'Casement pair', [120, 122, 20], { lay: 'h(R L)' }, 'Casement'),
-  w('D', '3 panes 140', [140, 122, 20], { lay: 'h(R F L)' }, 'Casement'),
-  w('E', '3 panes 160', [160, 122, 20], { lay: 'h(R F L)' }, 'Casement'),
-  w('F', '3 panes 180', [180, 122, 20], { lay: 'h(R F L)' }, 'Casement'),
-  w('G', '3 panes 200', [200, 122, 20], { lay: 'h(R F:1.4 L)' }, 'Casement'),
-  w('H', 'Single — hinge right', [60, 122, 20], { lay: 'R' }, 'Casement'),
-  w('I', 'Single — hinge left', [60, 122, 20], { lay: 'L' }, 'Casement'),
+  w('A', 'Fixed + casement', [120, 122, 20], { lay: 'h(F R)' }, 'Casement'),
+  w('B', 'Casement pair — deep', [120, 122, 20], { lay: 'h(L R)' }, 'Casement'),
+  w('C', 'Casement pair', [120, 122, 20], { lay: 'h(L R)' }, 'Casement'),
+  w('D', '3 panes 140', [140, 122, 20], { lay: 'h(L F R)' }, 'Casement'),
+  w('E', '3 panes 160', [160, 122, 20], { lay: 'h(L F R)' }, 'Casement'),
+  w('F', '3 panes 180', [180, 122, 20], { lay: 'h(L F R)' }, 'Casement'),
+  w('G', '3 panes 200', [200, 122, 20], { lay: 'h(L F:1.4 R)' }, 'Casement'),
+  w('H', 'Single — hinge left', [60, 122, 20], { lay: 'L' }, 'Casement'),
+  w('I', 'Single — hinge right', [60, 122, 20], { lay: 'R' }, 'Casement'),
   w('J', 'Sliding 140', [140, 122, 20], { lay: 's(F F)' }, 'Sliding'),
   w('K', 'Sliding 3 panes', [160, 122, 20], { lay: 's(F F F)' }, 'Sliding'),
   w('L', 'Sliding 180', [180, 122, 20], { lay: 's(F F)' }, 'Sliding'),
@@ -1190,24 +1208,24 @@ const OPEN_MODELS: OModel[] = [
   w('N', 'Fixed top + casement', [60, 122, 20], { lay: 'v(F:330 L)' }, 'Transom'),
   w('O', 'Transom + fixed', [120, 122, 20], { lay: 'h(v(T:330 L) F)' }, 'Transom'),
   w('P', 'Transom row', [120, 122, 20], { lay: 'v(h(T F):330 h(L R))' }, 'Transom'),
-  w('R', 'Tall pair', [160, 192, 20], { lay: 'h(R L)' }, 'Casement'),
+  w('R', 'Tall pair', [160, 192, 20], { lay: 'h(L R)' }, 'Casement'),
   w('S', 'Tilt 120', [120, 62, 20], { lay: 'T' }, 'Small'),
   w('T', 'Casement 60 × 62', [60, 62, 20], { lay: 'L' }, 'Small'),
   w('U', 'Fixed 60 × 62', [60, 62, 20], { lay: 'F' }, 'Small'),
   w('V', 'Single — grid', [60, 122, 20], { lay: 'L#2x4' }, 'Grid'),
   w('Y', 'Single — grid right', [60, 122, 20], { lay: 'R#2x4' }, 'Grid'),
-  w('Z31', 'Pair — grid', [120, 122, 20], { lay: 'h(R#2x4 L#2x4)' }, 'Grid'),
-  w('Z32', 'Pair — grid light', [120, 122, 20], { lay: 'h(R#2x3 L#2x3)' }, 'Grid'),
-  w('Z33', 'Pair — grid 120', [120, 122, 20], { lay: 'h(R#2x4 L#2x4)' }, 'Grid'),
-  w('Z34', '3 panes — grid 140', [140, 122, 20], { lay: 'h(R#2x4 F#2x4 L#2x4)' }, 'Grid'),
-  w('Z35', '3 panes — grid 160', [160, 122, 20], { lay: 'h(R#2x4 F#2x4 L#2x4)' }, 'Grid'),
-  w('Z36', '3 panes — grid 180', [180, 122, 20], { lay: 'h(R#2x4 F#3x4 L#2x4)' }, 'Grid'),
-  w('Z37', '3 panes — grid 200', [200, 122, 20], { lay: 'h(R#2x4 F#4x4:1.4 L#2x4)' }, 'Grid'),
-  w('Z38', 'Arch — fan', [112, 138, 20], { lay: 'h(R L)', arch: 'fan' }, 'Arch'),
-  w('Z39', 'Arch — pair', [120, 142, 20], { lay: 'h(R L)', arch: 'split' }, 'Arch'),
-  w('Z49', 'Transom grid row', [160, 172, 20], { lay: 'v(h(F#2x1 F#2x1 F#2x1):360 h(R F L))' }, 'Transom'),
-  w('Z51', 'Tall pair — grid', [156, 201, 20], { lay: 'h(R#2x5 L#2x5)' }, 'Grid'),
-  w('Z52', 'Tall 3 — grid', [221, 201, 20], { lay: 'h(R#2x5 F#2x5 L#2x5)' }, 'Grid'),
+  w('Z31', 'Pair — grid', [120, 122, 20], { lay: 'h(L#2x4 R#2x4)' }, 'Grid'),
+  w('Z32', 'Pair — grid light', [120, 122, 20], { lay: 'h(L#2x3 R#2x3)' }, 'Grid'),
+  w('Z33', 'Pair — grid 120', [120, 122, 20], { lay: 'h(L#2x4 R#2x4)' }, 'Grid'),
+  w('Z34', '3 panes — grid 140', [140, 122, 20], { lay: 'h(L#2x4 F#2x4 R#2x4)' }, 'Grid'),
+  w('Z35', '3 panes — grid 160', [160, 122, 20], { lay: 'h(L#2x4 F#2x4 R#2x4)' }, 'Grid'),
+  w('Z36', '3 panes — grid 180', [180, 122, 20], { lay: 'h(L#2x4 F#3x4 R#2x4)' }, 'Grid'),
+  w('Z37', '3 panes — grid 200', [200, 122, 20], { lay: 'h(L#2x4 F#4x4:1.4 R#2x4)' }, 'Grid'),
+  w('Z38', 'Arch — fan', [112, 138, 20], { lay: 'h(L R)', arch: 'fan' }, 'Arch'),
+  w('Z39', 'Arch — pair', [120, 142, 20], { lay: 'h(L R)', arch: 'split' }, 'Arch'),
+  w('Z49', 'Transom grid row', [160, 172, 20], { lay: 'v(h(F#2x1 F#2x1 F#2x1):360 h(L F R))' }, 'Transom'),
+  w('Z51', 'Tall pair — grid', [156, 201, 20], { lay: 'h(L#2x5 R#2x5)' }, 'Grid'),
+  w('Z52', 'Tall 3 — grid', [221, 201, 20], { lay: 'h(L#2x5 F#2x5 R#2x5)' }, 'Grid'),
   w('Z53', 'Tall + transom — grid', [146, 238, 20], { lay: 'v(F#3x1:360 L#3x4)' }, 'Grid'),
   w('Z54', 'Sliding tall — grid', [266, 238, 20], { lay: 's(F#3x4 F#3x4)' }, 'Sliding'),
   w('Z55', 'Blind panel', [50, 50, 20], { lay: 'P', panel: '#eee8da', sill: false }, 'Accent'),
@@ -1217,6 +1235,28 @@ const OPEN_MODELS: OModel[] = [
   w('Z59', 'Louvre vent', [60, 60, 20], { lay: 'V', sill: false }, 'Accent'),
 ];
 const openModel = (id: string): OModel => OPEN_MODELS.find(x => x.id === id) ?? OPEN_MODELS[0];
+/** Kapı / pencere parçalarının katmanları (Goker, 18 Aralık 2026 — "cam cam katmanında, pencereler plastikse plastik katmanında"): cam →
+ *  Glass, PVC doğrama → Plastic, ahşap kapı kasa / kanat / pervaz → Door, kol / menteşe → Metal, denizlik → Sill. Plastic ve Metal
+ *  katman yöneticisinde zaten varsa (adıyla) onlar kullanılır; yoksa oluşturulur. Kemer köşe dolgusu duvardır. */
+type OLayer = 'glass' | 'pvc' | 'door' | 'hw' | 'sill';
+const OPEN_LAYERS: { k: OLayer; name: string; color: string }[] = [
+  { k: 'glass', name: 'Glass', color: '#7fb3d5' }, { k: 'pvc', name: 'Plastic', color: '#c9c4bb' }, { k: 'door', name: 'Door', color: '#b08a5f' },
+  { k: 'hw', name: 'Metal', color: '#55595e' }, { k: 'sill', name: 'Sill', color: '#d9cdb8' },
+];
+const layerOfMat = (m: OMat): OLayer | 'wall' =>
+  m === 'glass' ? 'glass' : m === 'pvc' || m === 'slat' || m === 'panel' ? 'pvc' : m === 'metal' || m === 'chrome' || m === 'dark' ? 'hw'
+    : m === 'sill' ? 'sill' : m === 'wall' ? 'wall' : 'door';
+/** Modelin hangi katmanlarda parçası var (sayaçlar için; varsayılan ölçüden bir kez). */
+const OLAY_CACHE = new Map<string, Set<OLayer | 'wall'>>();
+function modelLayers(md: OModel): Set<OLayer | 'wall'> {
+  let x = OLAY_CACHE.get(md.id);
+  if (!x) {
+    const { hw, hh } = holeOf(md, md.W, md.H);
+    x = new Set(md.build({ hw, hh, T: 200, swing: 'in', hand: 'l' }).map(p => layerOfMat(p.m)));
+    OLAY_CACHE.set(md.id, x);
+  }
+  return x;
+}
 /** Boşluk (duvarda açılan) = model ölçüsü − pervaz taşması. */
 const holeOf = (md: OModel, W: number, H: number) => ({ hw: Math.max(200, W - 2 * md.ov), hh: Math.max(200, H - md.ovT) });
 
@@ -1393,6 +1433,7 @@ function confirmOpen() {
   const fr = framesOf(s, [g.o])[0];
   if (!fr || !openFits(s, fr)) return;
   pushUndo();
+  ensureLayers(); ensureOpenLayers();
   const o: SpaceOpening = { ...g.o, id: uid('o') };
   set({
     opens: [...s.opens, o], oghost: null, opend: false, otyped: '', oflip: false,
@@ -1465,7 +1506,8 @@ export function startSpaceTool(t: Tool) {
     oghost: null, opend: false, otyped: '', oflip: false });
   if (t !== 'split' && !isOpenTool(t)) ensureLayers(t !== 'wall');
   // Plan görünüşü: üstten (ekranın yukarısı = dünya −Z), ortografik — Scene.CameraController geçişi yumuşak yapar.
-  (window as unknown as { __snapView?: (d: THREE.Vector3, u: THREE.Vector3) => void }).__snapView?.(new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, 0, -1));
+  // Kapı / pencere perspektifte de yerleşir / kayar (imleç duvar yüzünden okunur) — plana zorlanmaz.
+  if (!isOpenTool(t)) (window as unknown as { __snapView?: (d: THREE.Vector3, u: THREE.Vector3) => void }).__snapView?.(new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, 0, -1));
 }
 export const startWallTool = () => startSpaceTool('wall');
 export function exitSpaceTool() {
@@ -3072,30 +3114,40 @@ const AngleArc: React.FC<{ at: P2; from: number; to: number; y: number; wpp: num
 };
 
 // ── Kapı / pencere sahnesi ──
-const OMATS = new Map<string, THREE.Material>();
-/** Kapı / pencere malzemeleri (kanat / panel rengi modele göre). Kemer köşesi dolgusu duvar malzemesini kullanır. */
+const OMATS = new Map<string, THREE.MeshStandardMaterial>();
+/** Mekânın yansıma ortamı (SpaceLayer kurar): kapı / pencere malzemeleri de onunla gölgelenir — düz beyaz "kireç" görünmesin. */
+let OENV: THREE.Texture | null = null;
+function setOpenEnv(env: THREE.Texture) {
+  OENV = env;
+  for (const x of OMATS.values()) if (x.envMap !== env) { x.envMap = env; x.needsUpdate = true; }
+}
+/** Kapı / pencere malzemeleri (kanat / panel rengi modele göre). Tonlar bilerek ayrık: kasa / pervaz, kanat, PVC, çıta / oluk birbirinden
+ *  ve duvardan ayrılsın. Kemer köşesi dolgusu duvar malzemesini kullanır. */
 function openMat(m: OMat, col?: string): THREE.Material {
   if (m === 'wall') return spaceMats().wall.base;
   const key = m + (col ?? '');
   const hit = OMATS.get(key);
   if (hit) return hit;
-  const std = (p: THREE.MeshStandardMaterialParameters) => new THREE.MeshStandardMaterial({ side: THREE.DoubleSide, ...p });
-  const x = m === 'glass' ? std({ color: '#c3d9e5', roughness: 0.04, metalness: 0.1, transparent: true, opacity: 0.3, depthWrite: false, envMapIntensity: 1.4 })
-    : m === 'metal' ? std({ color: '#1d1d1f', roughness: 0.32, metalness: 0.65 })
-    : m === 'chrome' ? std({ color: '#d4d7db', roughness: 0.22, metalness: 0.9 })
+  // Yüzler derinlikte hafif geri itilir (duvar malzemesi gibi): kontur çizgileri yüzle aynı derinlikte kavga edip kaybolmasın.
+  const std = (p: THREE.MeshStandardMaterialParameters) => new THREE.MeshStandardMaterial({
+    side: THREE.DoubleSide, envMap: OENV, envMapIntensity: 0.9, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1, ...p });
+  const x = m === 'glass' ? std({ color: '#a9c6d8', roughness: 0.03, metalness: 0.2, transparent: true, opacity: 0.42, depthWrite: false, envMapIntensity: 1.6 })
+    : m === 'metal' ? std({ color: '#1b1b1d', roughness: 0.3, metalness: 0.7 })
+    : m === 'chrome' ? std({ color: '#c9ccd1', roughness: 0.2, metalness: 0.9 })
     : m === 'gold' ? std({ color: '#b48f45', roughness: 0.3, metalness: 0.85 })
-    : m === 'sill' ? std({ color: '#e7e0d3', roughness: 0.3 })
-    : m === 'groove' ? std({ color: '#cbc4b8', roughness: 0.8 })
+    : m === 'sill' ? std({ color: '#ddd3c2', roughness: 0.28 })
+    : m === 'groove' ? std({ color: '#9f978b', roughness: 0.85 })
     : m === 'dark' ? std({ color: '#3f464b', roughness: 0.4, metalness: 0.3 })
     : m === 'slat' ? std({ color: '#a9aeb3', roughness: 0.5, metalness: 0.2 })
-    : m === 'panel' ? std({ color: col ?? '#eee8da', roughness: 0.6 })
-    : m === 'leaf' ? std({ color: col ?? '#f4f1ea', roughness: 0.5 })
-    : std({ color: col ?? '#f6f4ef', roughness: 0.42 });
+    : m === 'panel' ? std({ color: col ?? '#e9e2d3', roughness: 0.6 })
+    : m === 'pvc' ? std({ color: '#fbfbf9', roughness: 0.32 })
+    : m === 'leaf' ? std({ color: col ?? '#ece7de', roughness: 0.55 })
+    : std({ color: col ?? '#f4f1eb', roughness: 0.45 });
   OMATS.set(key, x);
   return x;
 }
 /** Parçalar → malzeme başına tek geometri (x-z dış hattı y boyunca çekilir). */
-function openGeometry(ps: OPiece[]): { mat: THREE.Material; geo: THREE.BufferGeometry }[] {
+function openGeometry(ps: OPiece[]): { mat: THREE.Material; geo: THREE.BufferGeometry; lay: OLayer | 'wall' }[] {
   const by = new Map<string, { m: OMat; c?: string; gs: THREE.BufferGeometry[] }>();
   for (const p of ps) {
     if (p.y1 - p.y0 < 0.05 || p.o.length < 3) continue;
@@ -3114,7 +3166,7 @@ function openGeometry(ps: OPiece[]): { mat: THREE.Material; geo: THREE.BufferGeo
       const n = geo.getAttribute('position').count;
       geo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(n * 3).fill(0.96), 3));
     }
-    return { mat: openMat(m, c), geo };
+    return { mat: openMat(m, c), geo, lay: layerOfMat(m) };
   });
 }
 /** Model (x sağa, z yukarı, y duvar içine) → dünya: konum / dönüş / ölçek (aynalı taban da olabilir → çift yüzlü malzeme). */
@@ -3123,24 +3175,31 @@ function openPose(f: OFrame) {
   M.setPosition(O.x, f.o.sill, -O.y);
   const p = new THREE.Vector3(), q = new THREE.Quaternion(), s = new THREE.Vector3();
   M.decompose(p, q, s);
-  return { p, q, s };
+  return { p, q, s, M };
 }
-const OpeningMesh: React.FC<{ f: OFrame; look: WallLook; bad?: boolean }> = ({ f, look, bad }) => {
+/** Çizgi noktaları dünyaya (aynalı tabanlı grubun içinde kalın çizgi arka yüz sayılıp ayıklanır — çizgiler grubun dışında çizilir). */
+const toWorld = (pts: [number, number, number][], M: THREE.Matrix4): [number, number, number][] => {
+  const v = new THREE.Vector3();
+  return pts.map(([x, y, z]) => { v.set(x, y, z).applyMatrix4(M); return [v.x, v.y, v.z]; });
+};
+const OpeningMesh: React.FC<{ f: OFrame; look: WallLook; bad?: boolean; show: Record<OLayer, boolean> }> = ({ f, look, bad, show }) => {
   const { md, hw, hh, T } = f, sw = f.o.swing, hand = f.o.hand;
   const parts = useMemo(() => openGeometry(md.build({ hw, hh, T, swing: sw, hand })), [md, hw, hh, T, sw, hand]);
   useEffect(() => () => parts.forEach(p => p.geo.dispose()), [parts]);
-  // İnce kontur (duvarlardaki edgeless çizgiyle aynı dil): beyaz kasa / pervaz / çıtalar beyaz duvarda okunsun. Cam ve duvar dolgusu hariç.
+  const { p, q, s, M } = openPose(f), mk = M.elements.map(x => x.toFixed(2)).join(',');
+  // Kontur (Goker, 18 Aralık 2026 — "kapının şekli şemali belli olmuyor, kireç gibi"): her parçanın kenarları belirgin koyu çizgi →
+  // kasa, pervaz, kanat, panel çıtası, oluk, cam çıtası, kol seçilir. Duvar dolgusu hariç; cam kenarı daha soluk. Katmana göre süzülür.
+  const shown = parts.filter(x => x.lay === 'wall' || show[x.lay]);
   const edges = useMemo(() => {
-    const out: [number, number, number][] = [];
+    const solid: [number, number, number][] = [], glass: [number, number, number][] = [];
     for (const x of parts) {
-      if (x.mat.transparent || x.mat === spaceMats().wall.base) continue;
-      const e = new THREE.EdgesGeometry(x.geo, 30), a = e.getAttribute('position');
+      if (x.lay === 'wall' || !show[x.lay]) continue;
+      const e = new THREE.EdgesGeometry(x.geo, 24), a = e.getAttribute('position'), out = x.lay === 'glass' ? glass : solid;
       for (let i = 0; i < a.count; i++) out.push([a.getX(i), a.getY(i), a.getZ(i)]);
       e.dispose();
     }
-    return out;
-  }, [parts]);
-  const { p, q, s } = openPose(f);
+    return { solid: toWorld(solid, M), glass: toWorld(glass, M) };
+  }, [parts, show, mk]);   // eslint-disable-line react-hooks/exhaustive-deps
   // Seçili / üzerine gelinen / yeri uygun değil: modelin dış kutusu çizilir.
   const ring = look === 'sel' || look === 'hover' || bad;
   const box = useMemo(() => {
@@ -3150,15 +3209,18 @@ const OpeningMesh: React.FC<{ f: OFrame; look: WallLook; bad?: boolean }> = ({ f
     for (const y of [y0, y1]) for (const z of [0, z1]) c.push(P(x0, y, z), P(x1, y, z));
     for (const x of [x0, x1]) for (const z of [0, z1]) c.push(P(x, y0, z), P(x, y1, z));
     for (const x of [x0, x1]) for (const y of [y0, y1]) c.push(P(x, y, 0), P(x, y, z1));
-    return c;
-  }, [ring, md, hw, hh, T]);
+    return toWorld(c, M);
+  }, [ring, md, hw, hh, T, mk]);   // eslint-disable-line react-hooks/exhaustive-deps
   return (
-    <group position={p} quaternion={q} scale={s}>
-      {parts.map((x, i) => <mesh key={i} geometry={x.geo} material={x.mat} userData={{ spaceWall: f.o.id }} renderOrder={x.mat.transparent ? 2 : 0} />)}
-      {edges.length > 0 && <Line points={edges} segments color={COL.edge} lineWidth={0.8} transparent opacity={0.45} renderOrder={4} />}
+    <>
+      <group position={p} quaternion={q} scale={s}>
+        {shown.map((x, i) => <mesh key={i} geometry={x.geo} material={x.mat} userData={{ spaceWall: f.o.id }} renderOrder={x.mat.transparent ? 2 : 0} />)}
+      </group>
+      {edges.solid.length > 0 && <Line points={edges.solid} segments color="#4a443d" lineWidth={1.05} transparent opacity={0.82} renderOrder={4} />}
+      {edges.glass.length > 0 && <Line points={edges.glass} segments color="#5d7f95" lineWidth={0.8} transparent opacity={0.5} renderOrder={4} />}
       {box && <Line points={box} segments color={bad ? '#dc2626' : COL.accent} lineWidth={look === 'sel' || bad ? 2 : 1.2} transparent opacity={look === 'hover' ? 0.7 : 1}
         depthTest={false} renderOrder={1050} />}
-    </group>
+    </>
   );
 };
 /** Planda kapı açılış yayı + açık kanat çizgisi (mimari sembol). */
@@ -3258,6 +3320,7 @@ export const SpaceLayer: React.FC = () => {
     if (!any) return;
     const env = spaceEnv(gl), m = spaceMats();
     for (const x of [...Object.values(m.wall), ...Object.values(m.col), m.floor]) if (x.envMap !== env) { x.envMap = env; x.needsUpdate = true; }
+    setOpenEnv(env);
   }, [gl, any]);
 
   // Üstten bakış (plan) algısı + piksel başına dünya ölçüsü; tarama sıklığı ekran pikseline bağlı.
@@ -3301,6 +3364,34 @@ export const SpaceLayer: React.FC = () => {
       return v2(w.x, -w.z);
     };
     const tol = () => 10 * live.current.wpp;
+    /** Kapı / pencere (araç ya da taşıma) perspektifteyken imleç DUVARDAN okunur (Goker, 18 Aralık 2026 — "perspektif kameradan da sağa sola
+     *  kaydırabileyim, illa üstten kaydırmaya zorlama"): önce şu anki ev sahibi duvarın eksen düzlemi (imleç o duvarın boyunda / yüksekliğinde
+     *  kaldıkça kapı onda kayar — boşluktan arkadaki duvara atlamaz), değilse imlecin altındaki duvar; planda zemin. */
+    const dirTmp = new THREE.Vector3();
+    const pick = (e: MouseEvent): P2 | null => {
+      const s = get(), opening = isOpenTool(s.tool) || s.grab?.kind === 'open';
+      if (!opening || live.current.camera.getWorldDirection(dirTmp).y < -0.985) return ground(e);
+      const r = ray(e), g = { nodes: s.nodes, walls: s.walls };
+      const cur = s.grab?.kind === 'open' ? s.opens.find(o => o.id === s.grab!.id) : s.oghost?.o;
+      const h = cur ? hostOf(g, cur) : null;
+      if (h) {
+        const n = leftN(h.d), N = new THREE.Vector3(n.x, 0, -n.y), O = new THREE.Vector3(h.A.x, 0, -h.A.y), den = r.direction.dot(N);
+        if (Math.abs(den) > 1e-6) {
+          const t = O.clone().sub(r.origin).dot(N) / den;
+          if (t > 0) {
+            const q = r.origin.clone().addScaledVector(r.direction, t), P = v2(q.x, -q.z), u = dot(sub(P, h.A), h.d);
+            if (u > -300 && u < h.L + 300 && q.y > -200 && q.y < topAtU(h.w, u, h.L) + 300) return P;
+          }
+        }
+      }
+      const grp = live.current.group.current;
+      if (grp) {
+        rc.camera = live.current.camera;
+        const hit = rc.intersectObject(grp, true).find(x => s.walls.some(w => w.id === x.object.userData.spaceWall));
+        if (hit) return v2(hit.point.x, -hit.point.z);
+      }
+      return ground(e);
+    };
     const inCube = (e: MouseEvent) => { const r = el.getBoundingClientRect(); return Math.hypot(e.clientX - (r.right - 125), e.clientY - (r.bottom - 155)) < 80; };
     const stop = (e: Event) => e.stopPropagation();
     const shown = (o: THREE.Object3D | null) => { for (let x = o; x; x = x.parent) if (!x.visible) return false; return true; };
@@ -3330,7 +3421,7 @@ export const SpaceLayer: React.FC = () => {
           if (s.move && gripDown && !s.move.drag && Math.hypot(e.clientX - gripDown.x, e.clientY - gripDown.y) > 5) set({ move: { ...s.move, drag: true } });
           if (s.grab && grabDown && !s.grab.drag && Math.hypot(e.clientX - grabDown.x, e.clientY - grabDown.y) > 5) set({ grab: { ...s.grab, drag: true } });
           if (e.target !== el) return;
-          const g = ground(e);
+          const g = pick(e);
           if (g) cursorAt(g, tol(), e.shiftKey);
           if (e.buttons === 0) stop(e);   // gövde / panel vurguları tetiklenmesin
           return;
@@ -3346,7 +3437,7 @@ export const SpaceLayer: React.FC = () => {
         if (s.move || s.grab) {
           if (e.button === 2) { rightDown = { x: e.clientX, y: e.clientY }; return; }
           if (e.button !== 0) return;
-          const g = ground(e);
+          const g = pick(e);
           if (g) cursorAt(g, tol(), e.shiftKey);
           if (s.move) commitMove(); else commitGrab();
           swallow = true; downEaten = true; stop(e);
@@ -3355,7 +3446,7 @@ export const SpaceLayer: React.FC = () => {
         if (s.tool) {
           if (e.button === 2) { rightDown = { x: e.clientX, y: e.clientY }; return; }
           if (e.button !== 0) return;
-          const g = ground(e);
+          const g = pick(e);
           if (g) { cursorAt(g, tol(), e.shiftKey); const c = get().cursor; if (s.tool === 'column' || s.tool === 'beam' || s.tool === 'split' || isOpenTool(s.tool)) addPoint(v2(0, 0), null); else if (c) addPoint(c.p, c.snap); refreshCursor(); }
           swallow = true; downEaten = true; stop(e);
           return;
@@ -3553,7 +3644,7 @@ export const SpaceLayer: React.FC = () => {
           <WallMesh key={`${m.id}:${i}`} id={m.id} poly={m.poly} pk={keyOf(m.poly)} h={m.z1 - m.z0} z0={m.z0} H={dg.g.walls.find(w => w.id === m.id)?.h}
             look={lookOf(m.id)} top={top && m.z1 > PLAN_CUT} vz={m.vz?.map(v => v - m.z0)} ring={!cutIds.has(m.id)} />
         )))}
-        {ofr.map(f => <OpeningMesh key={f.o.id} f={f} look={lookOf(f.o.id)} bad={f.o.id === '__oghost' && !oghost?.ok} />)}
+        {ofr.map(f => <OpeningMesh key={f.o.id} f={f} look={lookOf(f.o.id)} bad={f.o.id === '__oghost' && !oghost?.ok} show={show} />)}
         {masses.filter(m => m.kind !== 'wall').map(m => massMesh(m, m.kind === 'beam' ? m.z1 : undefined))}
         {tempBeam && massMesh(mass(tempBeam.id, 'beam', beamPoly(tempBeam), Math.max(0, tempBeam.top - tempBeam.d), tempBeam.top), tempBeam.top)}
         {ghostCol && massMesh(mass('__ghost', 'col', colPoly(ghostCol), 0, ghostCol.h))}
@@ -4095,7 +4186,7 @@ export const SideTabs: React.FC = () => {
 
 /** Model önizlemesi (içeriden önden görünüş, sahnedeki modelle aynı üreticiden) — bir kez SVG veri adresi olarak üretilir. */
 const OART = new Map<string, string>();
-const OART_FILL: Record<OMat, string> = { frame: '#fbfaf7', leaf: '#f5f2eb', glass: '#b7cddd', metal: '#26262a', chrome: '#9aa0a6', sill: '#ddd4c4', gold: '#a8893f',
+const OART_FILL: Record<OMat, string> = { frame: '#fbfaf7', pvc: '#fdfdfc', leaf: '#f5f2eb', glass: '#b7cddd', metal: '#26262a', chrome: '#9aa0a6', sill: '#ddd4c4', gold: '#a8893f',
   groove: '#b6aea2', wall: '#e2ddd4', panel: '#eee8da', dark: '#4a5258', slat: '#a3a8ad' };
 function openArt(md: OModel): string {
   const hit = OART.get(md.id);
@@ -4198,7 +4289,7 @@ export const SpacePanel: React.FC = () => {
   const cols = useSpace(s => s.cols), beams = useSpace(s => s.beams), ccfg = useSpace(s => s.ccfg), bcfg = useSpace(s => s.bcfg);
   const grab = useSpace(s => s.grab), bghost = useSpace(s => !!s.bghost), wref = useSpace(s => s.wref);
   const splitRm = useSpace(s => !!s.sghost?.rm), splitOn = useSpace(s => !!s.sghost), styped = useSpace(s => s.styped);
-  const opend = useSpace(s => s.opend), ghostOn = useSpace(s => !!s.oghost);
+  const opend = useSpace(s => s.opend), ghostOn = useSpace(s => !!s.oghost), opensAll = useSpace(s => s.opens), opensN = opensAll.length;
   const accessoryLayers = useAppStore(s => s.accessoryLayers);
   const ortho = useAppStore(s => s.orthoMode) === OrthoMode.ON, toggleOrtho = useAppStore(s => s.toggleOrthoMode);
   const snapOn = useAppStore(s => s.snapEnabled), setSnapOn = useAppStore(s => s.setSnapEnabled);
@@ -4483,6 +4574,22 @@ export const SpacePanel: React.FC = () => {
                         <em>{use}</em>
                         <button className={`sp-eye${on ? '' : ' off'}`} aria-pressed={on} aria-label={`${def} visibility`}
                           onClick={() => useSpace.setState(s => ({ show: { ...s.show, [k]: !s.show[k] }, ...(k !== 'floor' && on ? { sel: null, hover: null } : {}) }))}>
+                          <Icon name="eye" size={16} muted={!on} />
+                        </button>
+                      </div>
+                    );
+                  })}
+                  {/* Kapı / pencere katmanları (ilk kapı / pencereyle oluşur). */}
+                  {opensN > 0 && OPEN_LAYERS.map(L => {
+                    const l = layerOf(layers[L.k] ?? null), on = show[L.k];
+                    const n = (k: OpenKind) => opensAll.filter(o => o.kind === k && modelLayers(openModel(o.model)).has(L.k)).length;
+                    const use = [n('door') && `${n('door')} door`, n('window') && `${n('window')} win`].filter(Boolean).join(' · ') || 'empty';
+                    return (
+                      <div key={L.k} className="sp-layer" {...tip(l ? `Layer "${l.name}" in the layer manager` : 'Made with the first door or window')}>
+                        <i style={{ background: l?.color ?? L.color }} /><span>{l?.name ?? L.name}</span>
+                        <em>{use}</em>
+                        <button className={`sp-eye${on ? '' : ' off'}`} aria-pressed={on} aria-label={`${L.name} visibility`}
+                          onClick={() => useSpace.setState(st => ({ show: { ...st.show, [L.k]: !st.show[L.k] } }))}>
                           <Icon name="eye" size={16} muted={!on} />
                         </button>
                       </div>
