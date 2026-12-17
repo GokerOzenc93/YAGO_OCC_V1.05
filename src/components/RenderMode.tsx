@@ -45,6 +45,8 @@ const CONVERTED = new WeakMap<THREE.Material, THREE.MeshStandardMaterial>();
 const HIDDEN = new THREE.MeshStandardMaterial({ transparent: true, opacity: 0 });
 /** null → bu malzemeli ağ izlenmez (yardımcı / kaplama / neredeyse saydam). */
 function rtMaterial(src: THREE.Material): THREE.Material | null {
+  const base = src.userData?.rtBase as THREE.Material | undefined;   // vurgu kopyası → temel malzeme (ör. seçili duvar)
+  if (base) return rtMaterial(base);
   const m = src as AnyMat;
   if (!m.visible || m.colorWrite === false || m.depthTest === false) return null;
   if (m.transparent && m.opacity < 0.3) return null;
@@ -60,9 +62,9 @@ function rtMaterial(src: THREE.Material): THREE.Material | null {
   out.metalness = 0;
   // Phong parlaklığı → pürüzlülük; Lambert / Toon: ince mat lake (yonga levha yüzeyi gibi).
   out.roughness = m.isMeshPhongMaterial ? THREE.MathUtils.clamp(1 - Math.sqrt((m.shininess ?? 30) / 200), 0.25, 0.9) : 0.72;
-  // Seçim / referans vurgusu (belirgin renkli emissive) korunur; panellerin ortam kaldırma tonu (#2a2a2a) izde gerekmez.
-  const e = m.emissive, strong = !!e && Math.max(e.r, e.g, e.b) > 0.2;
-  out.emissive.copy(strong ? e! : BLACK); out.emissiveIntensity = strong ? (m.emissiveIntensity ?? 1) * 0.35 : 0;
+  // Emissive (ortam kaldırma tonu, seçim / üzerine gelme vurgusu) izde YOK: render saf malzemeyi gösterir ve vurgu değişince
+  // sahne yeniden kurulmaz.
+  out.emissive.copy(BLACK); out.emissiveIntensity = 0;
   return out;
 }
 const WHITE = new THREE.Color(1, 1, 1), BLACK = new THREE.Color(0, 0, 0);
@@ -142,9 +144,9 @@ function scan(live: THREE.Scene, rig: Rig | null, apply: boolean): number {
           mix(mesh.id); mix(geo.id); mix(pos.version); mix(geo.index?.version ?? 0);
           const e = mesh.matrixWorld.elements;
           for (let i = 0; i < 16; i++) mix(Math.round(e[i] * (i >= 12 ? 1 : 1000)));
-          for (const m of srcMats) {
-            const a = m as AnyMat;
-            mix(m.id); mix(a.color ? a.color.getHex() : 0); mix(Math.round(m.opacity * 100)); mix(a.emissive ? a.emissive.getHex() : 0);
+          for (const m0 of srcMats) {
+            const m = (m0.userData?.rtBase as THREE.Material | undefined) ?? m0, a = m as AnyMat;
+            mix(m.id); mix(a.color ? a.color.getHex() : 0); mix(Math.round(m.opacity * 100));   // emissive (vurgu) bilerek dışarıda
           }
           if (apply && rig && seen) {
             let p = rig.proxies.get(mesh);
@@ -181,23 +183,43 @@ function placeLights(rig: Rig) {
   rig.key.updateMatrixWorld(); rig.sun.updateMatrixWorld(); rig.sun.target.updateMatrixWorld();
 }
 
-/** WebGLPathTracer.dispose() 0.0.23'te hatalı (_renderQuad yok → TypeError, kip kapanırken tuval çöker). Parçalar tek tek bırakılır. */
-function disposeTracer(pt: WebGLPathTracer) {
-  const p = pt as unknown as Record<string, { dispose?: () => void; material?: { dispose?: () => void } } | undefined>;
-  const free = (f: () => void) => { try { f(); } catch { /* yut */ } };
-  free(() => p._quad?.dispose?.());
-  free(() => p._quad?.material?.dispose?.());
-  free(() => p._lowResPathTracer?.dispose?.());
-  free(() => p._pathTracer?.dispose?.());
-  free(() => p._pathTracer?.material?.dispose?.());
-  free(() => p._colorBackground?.dispose?.());
-}
-
 /** Sahne içi katman: kip RENDER iken ekranı path tracer ile çizer. */
 export const RenderLayer: React.FC = () => {
   const on = useAppStore(s => s.viewMode) === ViewMode.RENDER;
   return on ? <Tracer /> : null;
 };
+
+/* TEK İZLEYİCİ (singleton). Kip kapanınca path tracer YOK EDİLMEZ, yalnız çizim durur.
+   Neden: Windows / ANGLE (D3D) üzerinde iz gölgelendiricisinin derlenmesi saniyeler sürer ve GPU sürecinde yürür. Kip kapanırken
+   derleme / iz işi sürerken program ve dokular silinince (dispose) GPU süreci kilitleniyor → bütün tarayıcı (diğer sekmeler dahil)
+   donuyordu. Artık çıkışta GPU'ya hiçbir silme komutu gitmez; tekrar açılışta aynı izleyici kullanılır (yeniden derleme de yok). */
+type Shared = { gl: THREE.WebGLRenderer; pt: WebGLPathTracer; rig: Rig };
+let SHARED: Shared | null = null;
+let LOADING: Promise<Shared | null> | null = null;
+function getTracer(gl: THREE.WebGLRenderer, scene: THREE.Scene): Promise<Shared | null> {
+  if (SHARED && SHARED.gl === gl) return Promise.resolve(SHARED);
+  if (SHARED && SHARED.gl !== gl) SHARED = null;              // tuval yeniden kuruldu: eski bağlam tuvalle birlikte gitti, dokunma
+  if (LOADING) return LOADING;
+  LOADING = import('three-gpu-pathtracer').then(lib => {
+    const pt = new lib.WebGLPathTracer(gl);
+    pt.bounces = 4;
+    pt.filterGlossyFactor = 0.5;
+    pt.renderDelay = 80;
+    pt.minSamples = 2;
+    pt.fadeDuration = 350;
+    pt.dynamicLowRes = true;
+    pt.lowResScale = 0.2;
+    // Bir karede GPU'ya giden iş küçük tutulur (3×3 karo, ≈1,3 MP üstü çözünürlük kısılır): uzun tek bir çizim çağrısı
+    // tarayıcının ortak GPU sürecini tıkar, diğer sekmeler de donar.
+    const px = gl.domElement.width * gl.domElement.height;
+    pt.renderScale = Math.min(1, Math.sqrt(1.3e6 / Math.max(1, px)));
+    pt.tiles.set(3, 3);
+    SHARED = { gl, pt, rig: makeRig(lib.GradientEquirectTexture as never) };
+    pt.rasterizeSceneCallback = (_s, cam) => gl.render(scene, cam);   // derleme sürerken: canlı sahnenin normal görüntüsü
+    return SHARED;
+  }).finally(() => { LOADING = null; });
+  return LOADING;
+}
 
 const Tracer: React.FC = () => {
   const gl = useThree(s => s.gl), scene = useThree(s => s.scene);
@@ -205,48 +227,27 @@ const Tracer: React.FC = () => {
     pt: null, rig: null, hash: 0, cam: null, camSig: [], nextScan: 0, dirty: true, failed: false, shown: 0,
   });
 
-  // Kurulum: kütüphane yalnız bu kip açılınca yüklenir (ana paket büyümesin).
+  // Kurulum: kütüphane yalnız bu kip ilk açıldığında yüklenir (ana paket büyümesin).
   useEffect(() => {
     let alive = true;
     const s = st.current;
     setStatus({ phase: 'loading', samples: 0, note: '' });
-    import('three-gpu-pathtracer').then(lib => {
-      if (!alive) return;
-      try {
-        const pt = new lib.WebGLPathTracer(gl);
-        pt.bounces = 5;
-        pt.filterGlossyFactor = 0.5;
-        pt.renderDelay = 60;
-        pt.minSamples = 2;
-        pt.fadeDuration = 350;
-        pt.dynamicLowRes = true;
-        pt.lowResScale = 0.22;
-        pt.renderScale = Math.min(1, 1.25 / Math.max(1, gl.getPixelRatio()));
-        pt.tiles.set(2, 2);   // bir örnek 4 karede: büyük sahnede de kare süresi kısa kalır, arayüz donmaz
-        pt.rasterizeSceneCallback = (_s, cam) => gl.render(scene, cam);   // derleme sürerken: canlı sahnenin normal görüntüsü
-        s.pt = pt;
-        s.rig = makeRig(lib.GradientEquirectTexture as never);
-        s.dirty = true;
-      } catch (err) {
-        console.warn('[render] path tracer kurulamadı:', err);
-        s.failed = true;
-        setStatus({ phase: 'failed', note: 'GPU path tracing is not available on this device' });
-      }
+    getTracer(gl, scene).then(sh => {
+      if (!alive || !sh) return;
+      s.pt = sh.pt; s.rig = sh.rig; s.dirty = true; s.camSig = []; s.cam = null;
     }).catch(err => {
-      console.warn('[render] three-gpu-pathtracer yüklenemedi:', err);
+      console.warn('[render] path tracer kurulamadı:', err);
       s.failed = true;
-      setStatus({ phase: 'failed', note: 'Render engine could not be loaded' });
+      setStatus({ phase: 'failed', note: 'GPU path tracing is not available on this device' });
     });
-    // Depo değişiklikleri: bir sonraki karede tarama.
-    const unsub = useAppStore.subscribe(() => { st.current.nextScan = 0; });
     const prevClear = gl.getClearColor(new THREE.Color()), prevAlpha = gl.getClearAlpha(), prevExposure = gl.toneMappingExposure;
     gl.toneMappingExposure = prevExposure * EXPOSURE;
     return () => {
-      alive = false; unsub();
-      if (s.pt) disposeTracer(s.pt);
-      s.pt = null;
-      if (s.rig) { s.rig.env.dispose(); s.rig.ground.geometry.dispose(); (s.rig.ground.material as THREE.Material).dispose(); s.rig.scene.clear(); }
-      s.rig = null; s.cam = null; s.hash = 0;
+      alive = false;
+      // Yalnız CPU tarafı: vekiller bırakılır (silinen parçaların geometrisi tutulmasın); GPU kaynakları olduğu gibi kalır.
+      if (s.rig) { for (const p of s.rig.proxies.values()) s.rig.scene.remove(p); s.rig.proxies.clear(); }
+      s.pt = null; s.rig = null; s.cam = null; s.hash = 0;
+      gl.setRenderTarget(null);
       gl.setClearColor(prevClear, prevAlpha);
       gl.toneMappingExposure = prevExposure;
       setStatus({ phase: 'off', samples: 0, note: '' });

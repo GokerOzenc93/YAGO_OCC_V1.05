@@ -839,8 +839,11 @@ export function spaceMats(): Mats {
     useSpace.setState(st => ({ show: { ...st.show } }));   // panelin örnek görselleri yenilensin
   };
   setTimeout(() => void upgrade(), 50);
+  const wallBase = wall(0), wallHover = wall(0.12), wallSel = wall(0.3);
+  // Realtime render: üzerine gelme / seçim görünümleri izde temel duvar malzemesiyle çizilir (vurgu değişince sahne yeniden kurulmaz).
+  wallHover.userData.rtBase = wallBase; wallSel.userData.rtBase = wallBase;
   MATS = {
-    wall: { base: wall(0), hover: wall(0.12), sel: wall(0.3), temp: wall(0.12, 0.62) },
+    wall: { base: wallBase, hover: wallHover, sel: wallSel, temp: wall(0.12, 0.62) },
     hatch: { base: hatchMat('#78716c', '#f1ede6'), hover: hatchMat('#c2410c', '#f8ece0'), sel: hatchMat('#ea580c', '#fcdcc4'), temp: hatchMat('#ea580c', '#fff6ee') },
     // Zemin: kalınlığı yok; derinlikte geri itilir → aynı düzlemdeki gövde altları / duvar dipleri her zaman önde (z-fight yok).
     floor: spaceLit(new THREE.MeshPhysicalMaterial({
