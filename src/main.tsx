@@ -10,7 +10,7 @@ import { AssemblyPanel } from './components/Assembly';
 import { AccessoriesPanel, DrawerDoorStep, BayStage, DrawerWorkshopBar } from './components/Accessories';
 import { HangerBackStep, HingeDoorStep } from './components/Hinges';
 import { DraftViewport, DrawingPanel } from './components/DraftView';
-import { SpacePanel } from './components/Space';
+import { SpacePanel, SideTabs } from './components/Space';
 import { loadAccessoryLibrary } from './components/AccessoryService';
 import { seedConnectorSample } from './components/ConnectorService';
 // Yan etki: rebuild motoru store'a kaydolur (bkz. store.requestRebuild).
@@ -115,14 +115,15 @@ function App() {
       )}
       <Toolbar onOpenCatalog={handleOpenCatalog} />
       <div className="flex-1 overflow-hidden relative" style={{ background: '#fdfcfa' }}>
-        {/* Sağdaki Sketch / Space paneli açıkken 3B görünüm sağdan daralır (DraftView). */}
+        {/* Soldaki Space / Sketch paneli ya da kenar çubuğu açıkken 3B görünüm soldan daralır (DraftView). */}
         <DraftViewport><Scene /></DraftViewport>
         {/* Çekmece kasası atölyesi açıkken: sahnenin üstünde "neredeyim / nasıl dönerim" şeridi. */}
         <DrawerWorkshopBar />
         <Sidebar parametersContent={<ParametersPanel />} assemblyContent={<AssemblyPanel drawerStep={DrawerDoorStep} hingeStep={HingeDoorStep} hangerStep={HangerBackStep} bayStage={BayStage} />} accessoriesContent={<AccessoriesPanel />} />
-        {/* Sağ yuva: Space (mekân) ve Sketch (çizim) panelleri — biri açılınca öteki kapanır. */}
+        {/* Sol yuva: Edit (kenar çubuğu), Space (mekân) ve Sketch (çizim) — sol kenardaki sekme şeridinden açılır, aynı anda biri açık. */}
         <SpacePanel />
         <DrawingPanel />
+        <SideTabs />
       </div>
       <div className="relative">
         <Terminal />

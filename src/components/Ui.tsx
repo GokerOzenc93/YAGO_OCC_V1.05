@@ -2124,7 +2124,7 @@ const RESIZE_GRIP_BG = 'linear-gradient(135deg,transparent 50%,rgba(60,50,40,0.2
 
 export const Sidebar: React.FC<{ parametersContent: React.ReactNode; assemblyContent: React.ReactNode; accessoriesContent?: React.ReactNode }> =
   ({ parametersContent, assemblyContent, accessoriesContent }) => {
-  const { selectedShapeId, sidebarOpenTick } = useStoreFields('selectedShapeId', 'sidebarOpenTick');
+  const { selectedShapeId, sidebarOpenTick, sidebarCloseTick } = useStoreFields('selectedShapeId', 'sidebarOpenTick', 'sidebarCloseTick');
   const [initial] = useState(readSidebarLayout);
   // Açılışta her zaman sola yaslı ve KAPALI başlar; kaydedilen kip yalnız yüzen panelin konum/boyutu için okunur.
   const [mode, setMode] = useState<SidebarMode>('docked');
@@ -2141,7 +2141,6 @@ export const Sidebar: React.FC<{ parametersContent: React.ReactNode; assemblyCon
   const sidebarRef = useRef<HTMLDivElement>(null);
   const handleRef = useRef<HTMLDivElement>(null);
   const dragRef = useRef<{ kind: 'move' | 'resize'; dx: boolean; dy: boolean; sx: number; sy: number; start: FloatRect; live: FloatRect } | null>(null);
-  const openSidebar = useCallback(() => { setIsOpen(true); setIsPinned(true); }, []);
   const showDocked = useCallback(() => {
     setMode('docked'); setIsPinned(true); setIsOpen(true); writeSidebarLayout('docked', rectRef.current);
   }, []);
@@ -2227,6 +2226,7 @@ export const Sidebar: React.FC<{ parametersContent: React.ReactNode; assemblyCon
     const onPointerDown = (e: PointerEvent) => {
       const target = e.target as Node | null;
       if (!target || sidebarRef.current?.contains(target) || handleRef.current?.contains(target)) return;
+      if ((target as Element).closest?.('[data-side-tabs]')) return;   // sol sekme şeridi kendi işini görür
       setIsOpen(false);
     };
     return listen(window, { pointerdown: onPointerDown }, true);
@@ -2301,6 +2301,12 @@ export const Sidebar: React.FC<{ parametersContent: React.ReactNode; assemblyCon
     setActiveTab(t => (t === 'accessories' ? 'assembly' : t));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sidebarOpenTick]);
+  // Sol sekme şeridinden kapatma (Edit sekmesine yeniden basmak; Space / Sketch açılınca yuva onlara geçer).
+  useEffect(() => {
+    if (!sidebarCloseTick || mode !== 'docked') return;
+    setIsOpen(false); setIsPinned(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sidebarCloseTick]);
   // Açık sabit şerit sahneyi ÖRTMEZ: genişliği store'a yazılır, 3B görünüm soldan o kadar daralır (DraftViewport).
   useEffect(() => {
     // Atölyede şerit genişler ama tuval ana ekranda değildir: kamera kayması tetiklenmesin diye bildirilen pay olağan en olarak kalır.
@@ -2419,10 +2425,7 @@ export const Sidebar: React.FC<{ parametersContent: React.ReactNode; assemblyCon
 
   return (
     <>
-      {docked && !isVisible && edgeHandle(
-        <Icon name="chevron-right" size={16}
-          style={{ color: handleInk, transition: 'color 0.15s,transform 0.22s', transform: handleHover ? 'translateX(1.5px)' : 'translateX(0)' }} />,
-        'Open sidebar', openSidebar)}
+      {/* Kapalı sola yaslı şerit: açma düğmesi artık sol sekme şeridindeki "Edit" sekmesi (DraftView.SideTabs). */}
       {mode === 'window' && edgeHandle(
         <Icon name="window" size={18} style={{ color: handleInk, transition: 'color 0.15s' }} />,
         'Panel is open in a separate window — click to bring it to front', popOutSidebar)}

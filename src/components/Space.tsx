@@ -4,7 +4,7 @@ import { create } from 'zustand';
 import { Line, Html } from '@react-three/drei';
 import { useThree, useFrame } from '@react-three/fiber';
 import { useAppStore, OrthoMode, SnapType, useChrome, type SceneToolStatus } from '../store';
-import { useDraft, setSpaceOpen, setAids, cancelCommand, commandActive, SNAP_LABEL, type SnapKind } from './Draft';
+import { useDraft, setSpaceOpen, setPanelOpen, setAids, cancelCommand, commandActive, SNAP_LABEL, type SnapKind } from './Draft';
 import { dimActive } from './Dim';
 import { SnapGlyph, PANEL_W, PANEL_SLIDE_MS, PANEL_CSS, P, Section, TIP_BOX, tipField } from './DraftView';
 import { Icon, type IconName } from './Ui';
@@ -1465,6 +1465,76 @@ const AngleGlyph: React.FC<{ corner: boolean }> = ({ corner }) => (
   </svg>
 );
 
+/* SOL SEKME ŞERİDİ: yandan açılan panellerin dikey sekmeleri, sol kenarda alt alta (Space / Sketch sekmesinin görünümü, aynada).
+   Şerit açık panelin sağ kenarına yapışır ve onunla birlikte kayar. Aynı anda tek panel açık: biri açılınca öteki kapanır.
+   İleride yeni yan panel eklemek = SIDE_TABS'a bir satır. Çekmece atölyesinde gizli (orada şerit atölyenin parçası). */
+type SideKey = 'edit' | 'space' | 'sketch';
+const SIDE_TABS: { key: SideKey; label: string; title: string }[] = [
+  { key: 'edit', label: 'Edit', title: 'Parameters, assembly and accessories' },
+  { key: 'space', label: 'Space', title: 'Space tools — walls, floor' },
+  { key: 'sketch', label: 'Sketch', title: 'Sketch tools' },
+];
+const SIDE_CSS = `
+  .sd-tabs{position:absolute;top:0;display:flex;flex-direction:column;justify-content:center;gap:6px;width:26px;pointer-events:none;
+    transition:left ${PANEL_SLIDE_MS}ms cubic-bezier(0.4,0,0.2,1)}
+  .sd-tab{position:relative;width:26px;height:92px;padding:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;
+    background:${P.bg};border:1px solid ${P.group};border-left:none;border-radius:0 11px 11px 0;cursor:pointer;outline:none;pointer-events:auto;
+    transition:transform .22s cubic-bezier(0.4,0,0.2,1),box-shadow .22s,background .15s;
+    box-shadow:2px 1px 8px rgba(40,30,20,0.09),0.5px 0 1px rgba(40,30,20,0.05),inset 0 0.5px 0 rgba(255,255,255,0.95)}
+  .sd-tab span{writing-mode:vertical-rl;transform:rotate(180deg);font:600 10px ${UI_FONT};letter-spacing:0.2em;text-transform:uppercase;color:${P.body};transition:color .15s}
+  .sd-tab i{width:5px;height:5px;border-radius:50%;background:${P.accent};box-shadow:0 0 0 3px rgba(234,88,12,0.15)}
+  .sd-tab:hover{box-shadow:4px 3px 16px rgba(40,30,20,0.16),1.5px 0 4px rgba(40,30,20,0.10),inset 0 0.5px 0 rgba(255,255,255,0.95)}
+  .sd-tab:hover span{color:${P.accent}}
+  .sd-tab.shut:hover{transform:translateX(3px)}
+  .sd-tab.open{background:#fff;border-color:${P.border}}
+  .sd-tab.open span{color:${P.accent}}
+  .sd-tab.open::before{content:'';position:absolute;right:-1px;top:16px;bottom:16px;width:2px;border-radius:2px;background:linear-gradient(180deg,transparent,#f97316 50%,transparent)}
+  .sd-tab:focus-visible{box-shadow:0 0 0 2px rgba(234,88,12,0.35)}
+`;
+export const SideTabs: React.FC = () => {
+  const sb = useAppStore(s => s.sidebarInset), win = useAppStore(s => !!s.drawerEdit);
+  const space = useDraft(s => s.spaceOpen), sketch = useDraft(s => s.panelOpen);
+  const sketchCmd = useDraft(s => !!s.cmd), spaceBusy = useSpace(s => !!s.tool || !!s.move);
+  const chromeBottom = useChrome().bottom;
+  const open: SideKey | null = sb > 0 ? 'edit' : space ? 'space' : sketch ? 'sketch' : null;
+  // Tek yuva: Space / Sketch açılınca sola yaslı şerit kapanır; şerit açılınca (sekme, gövdeye çift tık) Space / Sketch kapanır.
+  // Çekmece atölyesinde dokunulmaz (Sketch orada atölyenin içinde, şerit atölyenin ayar sütunu).
+  const prev = useRef({ sb, space, sketch });
+  useEffect(() => {
+    const p = prev.current;
+    prev.current = { sb, space, sketch };
+    if (useAppStore.getState().drawerEdit) return;
+    if ((space && !p.space) || (sketch && !p.sketch)) { if (sb > 0) useAppStore.getState().requestSidebarClose(); return; }
+    if (sb > 0 && !(p.sb > 0)) { if (space) setSpaceOpen(false); if (sketch) setPanelOpen(false); }
+  }, [sb, space, sketch]);
+  if (win) return null;
+  const left = open === 'edit' ? sb : open ? PANEL_W : 0;
+  const click = (k: SideKey) => {
+    const st = useAppStore.getState();
+    if (k === open) {
+      if (k === 'edit') st.requestSidebarClose(); else if (k === 'space') setSpaceOpen(false); else setPanelOpen(false);
+      return;
+    }
+    if (k === 'edit') { setSpaceOpen(false); setPanelOpen(false); st.requestSidebarOpen(); }
+    else { if (sb > 0) st.requestSidebarClose(); if (k === 'space') setSpaceOpen(true); else setPanelOpen(true); }
+  };
+  return (
+    <div data-side-tabs="" className="sd-tabs" style={{ left: `min(${left}px, calc(100% - 26px))`, bottom: chromeBottom, zIndex: 45 }}>
+      <style>{SIDE_CSS}</style>
+      {SIDE_TABS.map(t => {
+        const on = t.key === open, busy = t.key === 'sketch' ? sketchCmd : t.key === 'space' ? spaceBusy : false;
+        return (
+          <button key={t.key} type="button" className={`sd-tab ${on ? 'open' : 'shut'}`} onClick={() => click(t.key)} aria-expanded={on}
+            title={on ? `Close — ${t.title}` : t.title}>
+            <span>{t.label}</span>
+            {busy && <i />}
+          </button>
+        );
+      })}
+    </div>
+  );
+};
+
 export const SpacePanel: React.FC = () => {
   const open = useDraft(s => s.spaceOpen), other = useDraft(s => s.panelOpen), shown = useDraft(s => s.spaceOpen || (!s.panelOpen && s.dockLast === 'space'));
   const drawer = useAppStore(s => !!s.drawerEdit), chromeBottom = useChrome().bottom;
@@ -1511,18 +1581,14 @@ export const SpacePanel: React.FC = () => {
 
   return (
     <div className="dp-root" style={{
-      position: 'absolute', top: 0, right: 0, bottom: chromeBottom, width: PANEL_W, zIndex: open ? 36 : 35, pointerEvents: 'none',
-      transform: open || other ? 'translateX(0)' : `translateX(${PANEL_W}px)`, transition: `transform ${PANEL_SLIDE_MS}ms cubic-bezier(0.4,0,0.2,1)`,
+      position: 'absolute', top: 0, left: 0, bottom: chromeBottom, width: PANEL_W, zIndex: open ? 36 : 35, pointerEvents: 'none',
+      transform: open || other ? 'translateX(0)' : `translateX(-${PANEL_W}px)`, transition: `transform ${PANEL_SLIDE_MS}ms cubic-bezier(0.4,0,0.2,1)`,
     }}>
       <style>{PANEL_CSS}</style>
-      <button className={`dp-tab ${open ? 'open' : 'shut'}`} onClick={() => setSpaceOpen(!open)} aria-expanded={open}
-        style={{ top: 'calc(50% - 124px)', pointerEvents: 'auto' }} title={open ? 'Close the space tools' : 'Open the space tools — walls, floor'}>
-        <span>Space</span>
-        {(tool || move) && <i />}
-      </button>
+      {/* Açma sekmesi sol sekme şeridinde (SideTabs). */}
       <div style={{
-        display: 'flex', flexDirection: 'column', height: '100%', background: P.bg, borderLeft: `1px solid ${P.border}`, visibility: shown ? 'visible' : 'hidden',
-        pointerEvents: 'auto', boxShadow: open ? '-4px 0 18px -8px rgba(40,30,20,0.12),-1px 0 2px rgba(40,30,20,0.06)' : 'none',
+        display: 'flex', flexDirection: 'column', height: '100%', background: P.bg, borderRight: `1px solid ${P.border}`, visibility: shown ? 'visible' : 'hidden',
+        pointerEvents: 'auto', boxShadow: open ? '4px 0 18px -8px rgba(40,30,20,0.12),1px 0 2px rgba(40,30,20,0.06)' : 'none',
       }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, height: 40, padding: '0 6px 0 14px', background: P.head, borderBottom: `1px solid ${P.soft}`, flexShrink: 0 }}>
           <span style={{ color: P.accent, display: 'flex' }}><Icon name="space" size={20} /></span>

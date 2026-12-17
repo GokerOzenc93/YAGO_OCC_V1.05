@@ -1183,6 +1183,8 @@ export interface AppState {
   /** Sol kenar çubuğu ↔ sahne: `sidebarOpenTick` artınca şerit açılır (gövdeye çift tık); `sidebarInset` = sabitli açık şeridin genişliği —
    *  3B görünüm soldan o kadar daralır (yüzen / kapalı panelde 0). */
   sidebarOpenTick: number; requestSidebarOpen: () => void;
+  /** Sol sekme şeridinden (SideTabs) kapatma isteği: sola yaslı şerit kapanır (Space / Sketch açılınca da). */
+  sidebarCloseTick: number; requestSidebarClose: () => void;
   sidebarInset: number; setSidebarInset: (px: number) => void;
   /** Sahne extrude aracı (Assembly › panel satırı › Extrude): okların çizildiği panel. null = araç kapalı. Kapanınca o paneldeki yüz extrude da düşer. */
   sceneExtrudePanelId: string | null;
@@ -1585,6 +1587,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   panelSelectMode: false,
   setPanelSelectMode: (b) => set({ ...NO_GROUP_SEL, panelSelectMode: b, selectedPanelRowParentId: null }),
   sidebarOpenTick: 0, requestSidebarOpen: () => set((s) => ({ sidebarOpenTick: s.sidebarOpenTick + 1 })),
+  sidebarCloseTick: 0, requestSidebarClose: () => set((s) => ({ sidebarCloseTick: s.sidebarCloseTick + 1 })),
   sidebarInset: 0, setSidebarInset: (px) => { if (get().sidebarInset !== px) set({ sidebarInset: px }); },
   sceneExtrudePanelId: null, sceneExtrudePlane: false,
   setSceneExtrudePanelId: (id, plane = false) => {

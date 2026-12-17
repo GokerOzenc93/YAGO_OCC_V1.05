@@ -1337,9 +1337,9 @@ const DICON_ALIAS: Record<string, IconName> = { look: 'eye', check: 'check', clo
 const DIcon: React.FC<{ name: string; size?: number }> = ({ name, size = 26 }) => (
   <Icon name={DICON_ALIAS[name] ?? (`draw-${name.toLowerCase().replace(/_/g, '-')}` as IconName)} size={size} />
 );
-// ── Sağ Sketch paneli ──
-/* Sağdan açılan Sketch paneli (sol kenar çubuğunun aynası); açıkken 3B görünüm sağdan daralır. Space paneli (Space.tsx) aynı yuvayı,
-   aynı stilleri (PANEL_CSS) ve bölüm yapısını (Section) paylaşır: biri açılınca öteki kapanır, iki dikey sekme üst üste durur. */
+// ── Sol yuva: Edit (kenar çubuğu) · Space · Sketch ──
+/* Yandan açılan bütün paneller SOLDA, tek yuvada: sol kenardaki dikey sekme şeridinden (SideTabs) açılır, aynı anda biri açıktır.
+   Sketch ve Space paneli (Space.tsx) aynı stilleri (PANEL_CSS) ve bölüm yapısını (Section) paylaşır; açıkken 3B görünüm soldan daralır. */
 export const PANEL_W = 268;
 export const PANEL_SLIDE_MS = 300;
 export const P = {
@@ -1749,20 +1749,16 @@ export const DrawingPanel: React.FC = () => {
       // Çekmece kasası arayüzü: çizim paneli arayüzün İÇİNDE, sahnenin yanındaki ayar sütununun yerine açılır (kapalıyken görünmez).
       position: 'absolute', left: stage.gx, top: stage.gy, height: stage.gh, width: stage.gw, zIndex: 42, display: open ? undefined : 'none',
     } : {
-      position: 'absolute', top: 0, right: 0, bottom: chromeBottom, width: PANEL_W, zIndex: open ? 36 : 35, pointerEvents: 'none',
-      transform: open || other ? 'translateX(0)' : `translateX(${PANEL_W}px)`, transition: `transform ${PANEL_SLIDE_MS}ms cubic-bezier(0.4,0,0.2,1)`,
+      position: 'absolute', top: 0, left: 0, bottom: chromeBottom, width: PANEL_W, zIndex: open ? 36 : 35, pointerEvents: 'none',
+      transform: open || other ? 'translateX(0)' : `translateX(-${PANEL_W}px)`, transition: `transform ${PANEL_SLIDE_MS}ms cubic-bezier(0.4,0,0.2,1)`,
     }}>
       <style>{PANEL_CSS}</style>
-      <button className={`dp-tab ${open ? 'open' : 'shut'}`} onClick={() => setPanelOpen(!open)} aria-expanded={open}
-        style={stage ? { display: 'none' } : { pointerEvents: 'auto' }}
-        title={open ? 'Close the sketch tools' : 'Open the sketch tools'}>
-        <span>Sketch</span>
-        {cmd && <i />}
-      </button>
+      {/* Açma sekmesi sol sekme şeridinde (SideTabs). */}
       <div style={{
-        display: 'flex', flexDirection: 'column', height: '100%', background: P.bg, borderLeft: `1px solid ${P.border}`,
+        display: 'flex', flexDirection: 'column', height: '100%', background: P.bg, borderRight: stage ? undefined : `1px solid ${P.border}`,
+        borderLeft: stage ? `1px solid ${P.border}` : undefined,
         visibility: stage || shown ? 'visible' : 'hidden', pointerEvents: 'auto',
-        boxShadow: open ? '-4px 0 18px -8px rgba(40,30,20,0.12),-1px 0 2px rgba(40,30,20,0.06)' : 'none',
+        boxShadow: open && !stage ? '4px 0 18px -8px rgba(40,30,20,0.12),1px 0 2px rgba(40,30,20,0.06)' : 'none',
       }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, height: 40, padding: '0 6px 0 14px', background: P.head, borderBottom: `1px solid ${P.soft}`, flexShrink: 0 }}>
           <span style={{ color: P.accent, display: 'flex' }}><DIcon name="drawing" size={20} /></span>
@@ -1856,7 +1852,7 @@ export const DrawingPanel: React.FC = () => {
   );
 };
 
-/** 3B görünüm sarmalayıcısı: sağdaki çizim paneli açılınca hemen daralır, kapanınca kayma bitince genişler; sol şerit için aşağıya bakın. */
+/** 3B görünüm sarmalayıcısı: soldaki Space / Sketch paneli açılınca hemen daralır, kapanınca kayma bitince genişler; sol şerit için aşağıya bakın. */
 export const DraftViewport: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const open = useDraft(s => s.panelOpen || s.spaceOpen);   // Sketch ya da Space paneli (aynı yuva)
   const [inset, setInset] = useState(open ? PANEL_W : 0);
@@ -1889,7 +1885,7 @@ export const DraftViewport: React.FC<{ children: React.ReactNode }> = ({ childre
   // ÇEKMECE KASASI: tuval ana ekrandan alınır, çekmece arayüzünün içindeki sahne yuvasına oturur (yuva ölçülene dek görünmez). Tuval
   // yeniden kurulmaz — yalnız yeri ve boyu değişir; arayüz (kenar çubuğu) z-40'ta olduğundan tuval onun üstünde durur.
   const win = useAppStore(st => !!st.drawerEdit), stage = useAppStore(st => st.drawerStage);
-  const style: React.CSSProperties = !win ? { position: 'absolute', top: 0, left, bottom: 0, right: inset }
+  const style: React.CSSProperties = !win ? { position: 'absolute', top: 0, left: Math.max(left, inset), bottom: 0, right: 0 }
     : stage ? { position: 'absolute', left: stage.x, top: stage.y, width: stage.w, height: stage.h, zIndex: 41, borderRadius: 9, overflow: 'hidden' }
       : { position: 'absolute', left: 0, top: 0, width: 480, height: 360, visibility: 'hidden' };
   return <div ref={boxRef} data-yago-viewport="" style={style}>{children}</div>;
