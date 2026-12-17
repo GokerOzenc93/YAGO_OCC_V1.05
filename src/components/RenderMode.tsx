@@ -219,7 +219,81 @@ function placeSun(rig: Rig) {
 type Raster = {
   composer: EffectComposer; rp: RenderPass; gtao: GTAOPass; bloom: UnrealBloomPass; quad: FullScreenQuad; copy: THREE.ShaderMaterial;
   w: number; h: number; tier: number; applied: number; at: number;
+  rig: Rig; edges: Edges;
 };
+/* KONTUR (outline): her iki katmanın da üstüne çok ince, belli belirsiz hat çizgisi. Vekil sahnenin normal + derinlik görüntüsü ayrı
+   bir tampona çizilir (zemin diski hariç); ekran üstü bir gölgelendirici normal kırılmasını (köşe, kenar) ve derinlik sıçramasını
+   (siluet, öndeki nesne) arar ve 1 piksellik koyu çizgiyi düşük saydamlıkla basar. Dokular (parke, sıva kabartması) çizgi üretmez:
+   yalnız gerçek geometri. Işın izlenmiş görüntüde de aynı tampon kullanılır (aynı sahne, aynı kamera). */
+type Edges = { rt: THREE.WebGLRenderTarget; mat: THREE.MeshNormalMaterial; quad: FullScreenQuad; shader: THREE.ShaderMaterial };
+const EDGE_ALPHA = 0.3, EDGE_COLOR = new THREE.Color('#2a2420');
+function makeEdges(L: PostLibs): Edges {
+  const rt = new THREE.WebGLRenderTarget(2, 2, { type: THREE.HalfFloatType, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter });
+  rt.depthTexture = new THREE.DepthTexture(2, 2, THREE.UnsignedIntType);
+  const mat = new THREE.MeshNormalMaterial({ side: THREE.DoubleSide });
+  const shader = new THREE.ShaderMaterial({
+    uniforms: {
+      tNormal: { value: rt.texture }, tDepth: { value: rt.depthTexture }, texel: { value: new THREE.Vector2(0.5, 0.5) },
+      cameraNear: { value: 1 }, cameraFar: { value: 50000 }, persp: { value: 1 }, alpha: { value: EDGE_ALPHA }, color: { value: EDGE_COLOR },
+    },
+    transparent: true, depthTest: false, depthWrite: false, toneMapped: false,
+    vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
+    fragmentShader: `
+      #include <packing>
+      uniform sampler2D tNormal; uniform sampler2D tDepth; uniform vec2 texel;
+      uniform float cameraNear; uniform float cameraFar; uniform float persp; uniform float alpha; uniform vec3 color;
+      varying vec2 vUv;
+      float vz(vec2 uv) {
+        float d = texture2D(tDepth, uv).x;
+        if (d >= 0.99999) return 1.0;                                   // arka plan
+        return persp > 0.5 ? perspectiveDepthToViewZ(d, cameraNear, cameraFar) : orthographicDepthToViewZ(d, cameraNear, cameraFar);
+      }
+      vec3 nr(vec2 uv) { return normalize(texture2D(tNormal, uv).xyz * 2.0 - 1.0); }
+      void main() {
+        vec2 dx = vec2(texel.x, 0.0), dy = vec2(0.0, texel.y);
+        float zc = vz(vUv), zl = vz(vUv - dx), zr = vz(vUv + dx), zd = vz(vUv - dy), zu = vz(vUv + dy);
+        bool bc = zc > 0.0;
+        // Siluet: geometri ↔ arka plan sınırı (çizgi geometri tarafında kalır).
+        float sil = (!bc && (zr > 0.0 || zu > 0.0 || zl > 0.0 || zd > 0.0)) ? 1.0 : 0.0;
+        float e = sil;
+        if (!bc && zr <= 0.0 && zu <= 0.0 && zl <= 0.0 && zd <= 0.0) {
+          // Derinlik sıçraması: ikinci türev (düz yüzey eğik bakışta yanlış çizgi vermez), uzaklığa göre bağıl.
+          float lap = abs(zl + zr - 2.0 * zc) + abs(zd + zu - 2.0 * zc);
+          float de = smoothstep(0.015, 0.05, lap / max(1.0, -zc));
+          // Normal kırılması: köşe / kenar (yalnız sağ ve üst komşu → 1 piksel kalınlık).
+          vec3 nc = nr(vUv);
+          float nd = max(1.0 - dot(nc, nr(vUv + dx)), 1.0 - dot(nc, nr(vUv + dy)));
+          float ne = smoothstep(0.06, 0.3, nd);
+          e = max(de, ne);
+        }
+        if (e < 0.01) discard;
+        gl_FragColor = vec4(color, e * alpha);
+      }`,
+  });
+  return { rt, mat, quad: new L.FullScreenQuad(shader), shader };
+}
+/** Kontur tamponu: vekil sahnenin normal + derinlik görüntüsü (zemin diski ve gökyüzü hariç). */
+function drawEdgeBuffer(r: Raster, gl: THREE.WebGLRenderer, camera: THREE.Camera) {
+  const ed = r.edges, sc = r.rig.scene, bg = sc.background, prevClear = gl.getClearColor(new THREE.Color()), prevAlpha = gl.getClearAlpha();
+  if (ed.rt.width !== r.w || ed.rt.height !== r.h) {
+    ed.rt.setSize(r.w, r.h);
+    if (ed.rt.depthTexture) { ed.rt.depthTexture.image.width = r.w; ed.rt.depthTexture.image.height = r.h; }
+  }
+  sc.background = null; sc.overrideMaterial = ed.mat; r.rig.ground.visible = false;
+  gl.setRenderTarget(ed.rt); gl.setClearColor(0x7f7fff, 1); gl.clear(true, true, false);
+  gl.render(sc, camera);
+  sc.background = bg; sc.overrideMaterial = null; r.rig.ground.visible = true;
+  gl.setClearColor(prevClear, prevAlpha); gl.setRenderTarget(null);
+  const u = ed.shader.uniforms, cam = camera as THREE.PerspectiveCamera;
+  u.texel.value.set(1 / r.w, 1 / r.h); u.cameraNear.value = cam.near; u.cameraFar.value = cam.far; u.persp.value = cam.isPerspectiveCamera ? 1 : 0;
+}
+/** Konturu ekrandaki son görüntünün (raster ya da ışın izleme) üstüne basar. */
+function drawEdges(r: Raster, gl: THREE.WebGLRenderer) {
+  const auto = gl.autoClear;
+  gl.setRenderTarget(null); gl.autoClear = false;
+  r.edges.quad.render(gl);
+  gl.autoClear = auto;
+}
 type PostLibs = {
   EffectComposer: typeof import('three/examples/jsm/postprocessing/EffectComposer.js').EffectComposer;
   RenderPass: typeof import('three/examples/jsm/postprocessing/RenderPass.js').RenderPass;
@@ -245,7 +319,7 @@ function makeRaster(gl: THREE.WebGLRenderer, rig: Rig, L: PostLibs): Raster {
     vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
     fragmentShader: 'uniform sampler2D map; varying vec2 vUv; void main(){ gl_FragColor = vec4(texture2D(map, vUv).rgb, 1.0); }',
   });
-  return { composer, rp, gtao, bloom, quad: new L.FullScreenQuad(copy), copy, w: 0, h: 0, tier: 0, applied: -1, at: 0 };
+  return { composer, rp, gtao, bloom, quad: new L.FullScreenQuad(copy), copy, w: 0, h: 0, tier: 0, applied: -1, at: 0, rig, edges: makeEdges(L) };
 }
 /** Tampon ölçüsü / kalite kademesi değiştiyse uygular; true → yeniden çizim gerekir. */
 function fitRaster(r: Raster, gl: THREE.WebGLRenderer): boolean {
@@ -263,6 +337,7 @@ function drawRaster(r: Raster, gl: THREE.WebGLRenderer, camera: THREE.Camera) {
   const persp = (camera as THREE.PerspectiveCamera).isPerspectiveCamera ? 1 : 0, m = r.gtao.gtaoMaterial;
   if (m.defines.PERSPECTIVE_CAMERA !== persp) { m.defines.PERSPECTIVE_CAMERA = persp; m.needsUpdate = true; }
   r.composer.render();
+  drawEdgeBuffer(r, gl, camera);
   r.at = performance.now();
 }
 function blitRaster(r: Raster, gl: THREE.WebGLRenderer) {
@@ -524,6 +599,7 @@ const Engine: React.FC = () => {
       if (dirty || (fade < 1 && now - raster.at > 1000)) drawRaster(raster, gl, camera);
       gl.setRenderTarget(null);
       if (pt && !Number.isNaN(s.traced)) pt.renderSample(); else blitRaster(raster, gl);
+      drawEdges(raster, gl);
       gl.setRenderTarget(null);
 
       // Kalite kademesi: hareket halinde kare süresi uzun kalırsa bir kademe düşülür (geri çıkılmaz).
