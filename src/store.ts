@@ -3,7 +3,7 @@ import { useShallow } from 'zustand/react/shallow';
 import * as THREE from 'three';
 import { type AxisDir, type Vec3, type LegRule, type LegFifth } from './components/Geometry';
 import type { PlinthSet, PlinthPick } from './components/PlinthService';
-import type { PtBind, Shape2 } from './components/Draft';
+import { useDraft, type PtBind, type Shape2 } from './components/Draft';
 
 export interface FaceDescriptor {
   normal: [number, number, number];
@@ -1153,6 +1153,7 @@ export type GuideKey = { k: string; t: string };
 export type SceneToolStatus = {
   label: string; type: 'fixed' | 'dyn' | 'ref' | null; text: string;
   steps?: string[]; /** şimdiki adım; `steps.length` = hepsi bitti */ step?: number; note?: string | null; keys?: GuideKey[];
+  /** komut değil (ör. gövde ayarları): durum çubuğu komut rengine dönmez */ calm?: boolean;
 };
 export type RefFacePick = { panelId: string; faceGroupIndex: number; normalWorld: Vec3; pointWorld: Vec3; /** eğri (bombeli) yüz: yalnız panel Extrude / Dimensions edit referansı */ curved?: boolean };
 
@@ -1423,6 +1424,29 @@ if (typeof window !== 'undefined') window.addEventListener('resize', () => useWi
 export function useChrome(): { phone: boolean; top: number; bottom: number; w: number; h: number } {
   const w = useWinSize(s => s.w), h = useWinSize(s => s.h), C = CHROME_H, phone = w < C.phoneW || h < C.phoneH;
   return { phone, w, h, top: phone ? C.phHeader + C.phTool - 2 : C.header + C.menu + C.tool - 2, bottom: phone ? C.phTerm + C.phStatus : 64 };
+}
+/* SOL YUVA: Edit (kenar çubuğu) · Space · Sketch — soldaki sekme şeridinden açılır, aynı anda biri (DraftView, Space.SideTabs, Ui.Sidebar).
+   Paneller, şerit ve sahne aynı süre ve eğriyle kayar: kenarları birlikte akar, sahne bu kenarı izleyerek daralır (Scene.CameraController). */
+export const PANEL_W = 268;
+/** Space paneli: solda araç rayı + yanında seçili aracın ayarları — Sketch'ten biraz geniş. */
+export const SPACE_W = 340;
+/** Sekme şeridinin eni: hep görünür, sahne onun sağından başlar. */
+export const SIDE_STRIP_W = 20;
+export const PANEL_SLIDE_MS = 440;
+export const PANEL_SLIDE = `${PANEL_SLIDE_MS}ms cubic-bezier(0.32,0.72,0,1)`;
+const leftInsetOf = (sb: number, spaceOpen: boolean, panelOpen: boolean) => Math.max(sb, spaceOpen ? SPACE_W : panelOpen ? PANEL_W : 0) + SIDE_STRIP_W;
+/** Sol yuvanın sahneden aldığı HEDEF genişlik: açık panel (Edit şeridi · Space · Sketch) + sekme şeridi. */
+export function useLeftInset(): number {
+  const sb = useAppStore(st => st.sidebarInset), space = useDraft(s => s.spaceOpen), sketch = useDraft(s => s.panelOpen);
+  return leftInsetOf(sb, space, sketch);
+}
+export const leftInsetNow = (): number => { const d = useDraft.getState(); return leftInsetOf(useAppStore.getState().sidebarInset, d.spaceOpen, d.panelOpen); };
+/** Sol yuvanın sahneyi O AN örttüğü genişlik (kayarken ara değer; görünüm kabının soluna göre): kenar çubuğunun / sekme şeridinin gerçek sağ
+ *  kenarı. Şerit açık panelin kenarına yapışık kaydığından onun kenarı Space / Sketch'in de kenarıdır. Hiçbiri yoksa null. */
+export function leftVisualInset(parentRect: DOMRect): number | null {
+  let r = -Infinity;
+  document.querySelectorAll('[data-yago-dock],[data-yago-left]').forEach(el => { r = Math.max(r, el.getBoundingClientRect().right); });
+  return r === -Infinity ? null : Math.max(0, Math.min(parentRect.width, r - parentRect.left));
 }
 /** `slim` = Assembly yalnız PARÇA LİSTESİNİ gösteriyor (açık kart / araç / sihirbaz yok): küçük ekranda kenar çubuğu daralır (Ui.Sidebar). */
 export const useSidebarNav = create<{ levels: NavEntry[]; tab: SidebarTabKey; visible: boolean; slim: boolean }>(() => ({ levels: [], tab: 'assembly', visible: false, slim: false }));

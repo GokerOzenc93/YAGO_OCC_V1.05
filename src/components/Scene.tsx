@@ -7,7 +7,7 @@ import { RefreshCw, MoveVertical, Move, PenLine, Trash2, ArrowLeftRight } from '
 import {
   type DoorGroup, engineLoad, entryGate, sceneSwap, useAppStore, shapeById, useStoreFields, ViewMode, type VirtualFace, childPanelsOf, vfOfPanel, type CavityPick,
   type XformDelta, applyXformDelta, hostedDrawerShapeIds, rigidXformMap, Tool, type Shape, CameraType, type SceneToolStatus, type GuideKey, type PanelGroup, type DrawerRail, type RailSize,
-  sidebarNavBack,
+  sidebarNavBack, useLeftInset, leftVisualInset,
 } from '../store';
 import {
   type DoorMemberRect, doorMembersOf, doorPlaneAxes, isDoorPanel, splitDoorAtPanel, collectDoorCuts, DOOR_THICKNESS, confirmDoorPick, doorSlabPolygon,
@@ -2712,12 +2712,6 @@ const perspDistFor = (zoom: number, h: number) => h / (2 * Math.max(zoom, 1e-6) 
 const NARROW_FOV = 4, CAMERA_BLEND_MS = 260;
 const tanHalfDeg = (deg: number) => Math.tan((deg * Math.PI / 180) / 2);
 
-/** Sola yaslı şeridin sahneyi o an örttüğü genişlik (görünüm kabının soluna göre; kayarken ara değer). Şerit yaslı değilse null. */
-function sidebarVisualInset(parentRect: DOMRect): number | null {
-  const el = document.querySelector('[data-yago-dock]');
-  if (!el) return null;
-  return Math.max(0, Math.min(parentRect.width, el.getBoundingClientRect().right - parentRect.left));
-}
 /** Görünen genişlik `fromW` → `toW` daralırken seçili (yoksa görünen) gövdelerin yatayda sığması için gereken ek pay: perspektifte geri
  *  çekilme (dünya birimi), ortografikte ln(yakınlaştırma çarpanı) (< 0 = uzaklaş). Daralmadan önce de sığmıyorsa (yakın çalışma) pay yok. */
 function sidebarFitPull(cam: THREE.Camera, controls: { target: THREE.Vector3 }, fromW: number, toW: number, h: number): { persp: number; ortho: number } {
@@ -3061,13 +3055,13 @@ const CameraController: React.FC<{ controlsRef: React.RefObject<any>; cameraType
     if (Math.abs(near - cam.near) / cam.near > 0.05) { cam.near = near; cam.updateProjectionMatrix(); }
   });
 
-  // SOL ŞERİT KAYMASI — sahne şeritle birlikte akar: şerit kayarken tuval TAM genişlikte kalır (DraftViewport açılışta kayma bitince
+  // SOL YUVA KAYMASI (Edit şeridi · Space · Sketch, hepsi sekme şeridiyle) — sahne yuvanın kenarıyla birlikte akar: şerit kayarken tuval TAM genişlikte kalır (DraftViewport açılışta kayma bitince
   // daralır, kapanışta hemen genişler); her karede kamera projeksiyonu (setViewOffset) şeridin GERÇEK kenarına göre kaydırılır → gövde
   // görünen alanın ortasına süzülür. Daralınca yatayda sığmayacak gövde için kamera yalnız GEREKTİĞİ kadar geri çekilir (daralmadan önce de
   // sığmıyorsa — yakın çalışma — dokunulmaz), şerit kapanınca verilen pay geri alınır; ikisi de şeridin yolu boyunca, oranla.
   // Kaymanın sonunda tuval boyutu değişir: R3F yeni boyutu ResizeObserver → React ile bir kare geç görür → değiştiği karede burada uygulanır,
   // projeksiyon kaydırması da gerçek dikdörtgenlerden hesaplandığından el değişiminde sahne kımıldamaz.
-  const sbInset = useAppStore(st => st.sidebarInset);
+  const sbInset = useLeftInset();
   const prevInset = useRef(sbInset);
   const pulled = useRef({ persp: 0, ortho: 0 });   // şerit yüzünden verilmiş pay (perspektif: dünya birimi geri · ortografik: ln yakınlaştırma)
   const glide = useRef<{ from: number; to: number; t0: number; pull: { persp: number; ortho: number }; done: number; still: number; lastV: number } | null>(null);
@@ -3076,9 +3070,11 @@ const CameraController: React.FC<{ controlsRef: React.RefObject<any>; cameraType
     const from0 = prevInset.current;
     prevInset.current = sbInset;
     if (from0 === sbInset) return;
+    // Çekmece atölyesinde tuval ana ekranda değil (sahne yuvası): kayma yok.
+    if (useAppStore.getState().drawerEdit) { glide.current = null; return; }
     const cv = document.querySelector('[data-yago-viewport] canvas') as HTMLCanvasElement | null;
     const vp = cv?.closest('[data-yago-viewport]') as HTMLElement | null, par = vp?.parentElement;
-    const from = par ? sidebarVisualInset(par.getBoundingClientRect()) ?? from0 : from0;
+    const from = par ? leftVisualInset(par.getBoundingClientRect()) ?? from0 : from0;
     let pull = { persp: 0, ortho: 0 };
     const cam = cameraRef.current, controls = controlsRef.current;
     if (sbInset < from) pull = { persp: -pulled.current.persp, ortho: -pulled.current.ortho };   // açılıyor değil → verilen pay geri
@@ -3104,7 +3100,7 @@ const CameraController: React.FC<{ controlsRef: React.RefObject<any>; cameraType
       state.setSize(wr.width, wr.height, undefined, wr.top, wr.left);
     }
     const pr = par.getBoundingClientRect(), vr = vp.getBoundingClientRect();
-    const v = sidebarVisualInset(pr) ?? g.to;
+    const v = leftVisualInset(pr) ?? g.to;
     // Geri çekilme: şeridin yolundaki ilerleme oranında.
     const e = Math.abs(g.to - g.from) < 0.5 ? 1 : Math.min(1, Math.max(0, (v - g.from) / (g.to - g.from)));
     const d = e - g.done, controls = controlsRef.current;

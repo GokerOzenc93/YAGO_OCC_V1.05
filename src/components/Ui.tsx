@@ -7,7 +7,7 @@ import { Canvas } from '@react-three/fiber';
 import { PerspectiveCamera, OrbitControls } from '@react-three/drei';
 import {
   useStoreFields, shapeById, ViewMode, type Shape, Tool, useAppStore, requestRebuild, type SceneToolStatus, type NavEntry, useSidebarNav, navLevelsOf,
-  sidebarNavBack, escapeOwners, CHROME_H, useChrome,
+  sidebarNavBack, escapeOwners, CHROME_H, useChrome, PANEL_SLIDE,
 } from '../store';
 import {
   createReplicadBox, convertReplicadToThreeGeometry, evaluateExpression,
@@ -829,6 +829,8 @@ const READY_DOT: React.CSSProperties = {
   width: '6px', height: '6px', borderRadius: '50%', background: '#10b981', boxShadow: '0 0 0 2.5px rgba(16,185,129,0.18),0 0 4px rgba(16,185,129,0.4)',
 };
 
+/** KOMUT RENGİ: bir komut / araç sürerken durum çubuğu boydan boya bu renge döner (yazılar beyaz) — "şu an komuttasın" tek bakışta okunur. */
+const SB_CMD = '#d9540a';
 /* ───────── DURUM ÇUBUĞU = İLERLEME ÇUBUĞU ─────────
    Motor uzun bir üretimdeyken (store.engineBusy; iş takibi PanelEngine'de) durum çubuğunun KENDİSİ ilerleme çubuğuna döner: arka planı
    soldan sağa açık turuncuyla dolar (alt kenarında ince turuncu çizgi), solda işin adı · süren panel · yüzde · geçen / kalan süre.
@@ -840,6 +842,8 @@ const BUSY_CSS = `
   background:linear-gradient(90deg,rgba(234,88,12,.05),rgba(234,88,12,.13));border-bottom:2px solid #ea580c;transition-property:transform,opacity;transition-timing-function:linear}
 .yago-sb-dot{width:7px;height:7px;border-radius:50%;background:#ea580c;will-change:transform,opacity;animation:yagoBusyPulse 1.1s ease-in-out infinite}
 html.yago-busy-lock,html.yago-busy-lock *{cursor:progress!important}
+.yago-sb-cmd{position:absolute;left:0;right:0;top:-1px;bottom:-1px;z-index:-1;pointer-events:none;background:${SB_CMD};
+  box-shadow:inset 0 1px 0 rgba(255,255,255,0.20),inset 0 -1px 0 rgba(124,45,18,0.22);transition:opacity .24s ease}
 `;
 const fmtSeconds = (ms: number) => (ms < 9950 ? `${(ms / 1000).toFixed(1)} s` : `${Math.round(ms / 1000)} s`);
 /** Durum çubuğunun meşgul görünümü: dolgu katmanı + soldaki iş bilgisi. Kapanırken son durum kısa süre kalır (dolgu söner). */
@@ -886,53 +890,61 @@ const KEYCAP: React.CSSProperties = {
   background: 'linear-gradient(180deg,#ffffff 0%,#f5f2ec 100%)', border: '1px solid rgba(60,50,40,0.16)', borderBottomWidth: 2, whiteSpace: 'nowrap',
 };
 
-function GuideStatus({ g }: { g: SceneToolStatus }) {
+const KEYCAP_ON: React.CSSProperties = { ...KEYCAP, color: '#9a3412', background: '#fffdf9', border: '1px solid rgba(124,45,18,0.28)', borderBottomWidth: 2 };
+/** `on`: komut sürüyor — çubuk komut renginde, her şey beyaz üstüne (adımlar, yönerge, tuşlar). */
+function GuideStatus({ g, on = false }: { g: SceneToolStatus; on?: boolean }) {
   const accent = g.type ? GUIDE_CLR[g.type] : GUIDE_INK;
   const steps = g.steps ?? [], cur = g.step ?? 0;
   const line = g.note ?? g.text;
+  const sep = on ? <div style={{ width: 1, height: 14, flexShrink: 0, background: 'rgba(255,255,255,0.34)' }} /> : <VSep />;
   return (
     <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0, flex: 1 }} role="status" aria-live="polite">
       <style>{GUIDE_CSS}</style>
-      {/* BAŞLIK ŞERİDİ: aracın adı koyu şeritte (solda vurgu çizgisi) — adımlardan ve yönergeden ayrı okunur. */}
+      {/* BAŞLIK: aracın adı — boştayken koyu şerit (solda vurgu çizgisi), komutta beyaz etiket — adımlardan ve yönergeden ayrı okunur. */}
       <div data-guide-head style={{
         display: 'flex', alignItems: 'center', gap: '7px', flexShrink: 0, height: 20, padding: '0 9px 0 10px', borderRadius: 5,
-        background: 'linear-gradient(180deg,#34302c,#231f1c)', boxShadow: `inset 3px 0 0 ${g.type ? accent : '#ea580c'}, 0 1px 2px rgba(40,30,20,0.25)`,
+        background: on ? '#fffdf9' : 'linear-gradient(180deg,#34302c,#231f1c)',
+        boxShadow: on ? '0 1px 2px rgba(124,45,18,0.28)' : `inset 3px 0 0 ${g.type ? accent : '#ea580c'}, 0 1px 2px rgba(40,30,20,0.25)`,
       }}>
-        <span style={{ color: '#fffdf9', fontSize: '10.5px', fontWeight: 700, letterSpacing: '0.08em', textTransform: 'uppercase', whiteSpace: 'nowrap' }}>{g.label}</span>
-        {g.type && <span style={{ color: g.type === 'fixed' ? '#93c5fd' : g.type === 'ref' ? '#fcd34d' : '#fdba74', fontSize: '10.5px', fontWeight: 650, whiteSpace: 'nowrap' }}>{GUIDE_TYPE[g.type]}</span>}
+        <span style={{ color: on ? '#9a3412' : '#fffdf9', fontSize: '10.5px', fontWeight: 700, letterSpacing: '0.08em', textTransform: 'uppercase', whiteSpace: 'nowrap' }}>{g.label}</span>
+        {g.type && <span style={{ color: on ? accent : g.type === 'fixed' ? '#93c5fd' : g.type === 'ref' ? '#fcd34d' : '#fdba74', fontSize: '10.5px', fontWeight: 650, whiteSpace: 'nowrap' }}>{GUIDE_TYPE[g.type]}</span>}
       </div>
       {steps.length > 0 && <>
-        <VSep />
+        {sep}
         <div style={{ display: 'flex', alignItems: 'center', gap: '4px', flexShrink: 0 }} aria-label={`Step ${Math.min(cur + 1, steps.length)} of ${steps.length}`}>
           {steps.map((name, i) => {
             const done = i < cur, now = i === cur;
+            const dot: React.CSSProperties = on
+              ? { background: now ? '#fffdf9' : done ? 'rgba(255,255,255,0.24)' : 'transparent', color: now ? '#c2410c' : done ? '#fffdf9' : 'rgba(255,255,255,0.72)',
+                  border: now || done ? '1px solid transparent' : '1px solid rgba(255,255,255,0.5)' }
+              : { background: now ? accent : done ? `${accent}1f` : 'transparent', color: now ? '#fffdf9' : done ? accent : '#b5aea5',
+                  border: now || done ? '1px solid transparent' : '1px solid #dbd5cb' };
+            const ink = on ? (now ? '#ffffff' : done ? 'rgba(255,255,255,0.78)' : 'rgba(255,255,255,0.62)') : now ? '#1c1917' : done ? '#8a8378' : '#b5aea5';
             return (
               <React.Fragment key={i}>
-                {i > 0 && <ChevronRight size={11} strokeWidth={2} color="#cfc8be" style={{ flexShrink: 0 }} />}
+                {i > 0 && <ChevronRight size={11} strokeWidth={2} color={on ? 'rgba(255,255,255,0.55)' : '#cfc8be'} style={{ flexShrink: 0 }} />}
                 <span className="yago-gd-step" style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }} aria-current={now ? 'step' : undefined}>
                   <span style={{
                     width: 15, height: 15, borderRadius: 8, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', boxSizing: 'border-box',
-                    fontSize: '9.5px', fontWeight: 700, fontVariantNumeric: 'tabular-nums',
-                    background: now ? accent : done ? `${accent}1f` : 'transparent', color: now ? '#fffdf9' : done ? accent : '#b5aea5',
-                    border: now || done ? '1px solid transparent' : '1px solid #dbd5cb',
+                    fontSize: '9.5px', fontWeight: 700, fontVariantNumeric: 'tabular-nums', ...dot,
                   }}>{done ? <Check size={9} strokeWidth={3.2} /> : i + 1}</span>
-                  <span style={{ fontSize: '11.5px', fontWeight: now ? 620 : 470, color: now ? '#1c1917' : done ? '#8a8378' : '#b5aea5', whiteSpace: 'nowrap' }}>{name}</span>
+                  <span style={{ fontSize: '11.5px', fontWeight: now ? 620 : 470, color: ink, whiteSpace: 'nowrap' }}>{name}</span>
                 </span>
               </React.Fragment>
             );
           })}
         </div>
       </>}
-      <VSep />
+      {sep}
       <span key={line} className="yago-gd-text" title={line}
-        style={{ color: g.note ? accent : '#292524', fontSize: '11.5px', fontWeight: g.note ? 540 : 500, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', minWidth: 0 }}>
+        style={{ color: on ? '#ffffff' : g.note ? accent : '#292524', fontSize: '11.5px', fontWeight: on ? (g.note ? 620 : 540) : g.note ? 540 : 500, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', minWidth: 0 }}>
         {line}
       </span>
       {!!g.keys?.length && (
         <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: '10px', flexShrink: 0, paddingLeft: 6 }}>
           {g.keys.map(({ k, t }) => (
             <span key={k + t} style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', whiteSpace: 'nowrap' }}>
-              <kbd style={KEYCAP}>{k}</kbd><span style={{ color: '#8a8378', fontSize: '10.5px', fontWeight: 460 }}>{t}</span>
+              <kbd style={on ? KEYCAP_ON : KEYCAP}>{k}</kbd><span style={{ color: on ? 'rgba(255,255,255,0.86)' : '#8a8378', fontSize: '10.5px', fontWeight: on ? 500 : 460 }}>{t}</span>
             </span>
           ))}
         </div>
@@ -987,7 +999,7 @@ function useModeGuide(): SceneToolStatus | null {
     text: 'Choose the options, then Place body', keys: [gk('Enter', 'place body'), ...exit] };
   // Body satırı (yerleşmiş hızlı gövdenin ayarları): değiştir → Rebuild.
   if (typeof s.selectedPanelRow === 'string' && s.selectedPanelRow.startsWith('quick-')) return { label: 'Body settings', type: null, steps: ['Change the options', 'Rebuild'],
-    step: 0, text: 'Change the options, then Rebuild', keys: [gk('Enter', 'rebuild'), gk('Esc', 'back')] };
+    step: 0, text: 'Change the options, then Rebuild', keys: [gk('Enter', 'rebuild'), gk('Esc', 'back')], calm: true };
   return null;
 }
 
@@ -1008,17 +1020,21 @@ export const StatusBar: React.FC = () => {
   const { shapes, selectedShapeId, sceneExStatus } = useStoreFields('shapes', 'selectedShapeId', 'sceneExStatus');
   const modeGuide = useModeGuide(), idle = useIdleHint(), dimCmdGuide = useDimCommandStatus(), dimIdleGuide = useDimIdleStatus();
   // Ölçü komutu sürerken yönerge onundur (adım adım); boştayken seçili / imleç altındaki ölçü ve ölçme sonucu, başka bir kip yoksa gösterilir.
-  const guide = dimCmdGuide ?? sceneExStatus ?? modeGuide ?? dimIdleGuide;
+  const cmdGuide = dimCmdGuide ?? sceneExStatus ?? modeGuide;
+  const guide = cmdGuide ?? dimIdleGuide;
   const selectedShape = shapeById(selectedShapeId, shapes);
   const { phone } = useChrome();
   const { busy, view } = useBusyView();
+  // KOMUTTA: çubuk boydan boya komut renginde (motor meşgulken ilerleme görünümü öne geçer).
+  const cmdOn = !view && !!cmdGuide && !cmdGuide.calm;
   return (
     <div className="fixed left-0 right-0 z-20" style={phone ? { ...STATUS_BAR, bottom: `${PH_TERM_H}px`, height: `${PH_STATUS_H}px`, padding: '0 10px', gap: '8px' } : STATUS_BAR}>
       <style>{BUSY_CSS}</style>
+      <div className="yago-sb-cmd" aria-hidden style={{ opacity: cmdOn ? 1 : 0 }} />
       {/* Dolgu: durum çubuğunun kendisi ilerleme çubuğu */}
       <div className="yago-sb-fill" aria-hidden
         style={{ transform: `scaleX(${view ? Math.max(0.006, view.fracTo) : 0})`, opacity: busy ? 1 : 0, transitionDuration: `${view ? Math.round(view.stepMs) : 200}ms, 240ms` }} />
-      {view ? <BusyStatus view={view} live={!!busy} /> : guide ? <GuideStatus g={guide} /> : <>
+      {view ? <BusyStatus view={view} live={!!busy} /> : guide ? <GuideStatus g={guide} on={cmdOn} /> : <>
       <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0 }}>
         <span style={READY_DOT} />
         <span style={{ color: '#047857', fontSize: '11px', fontWeight: 540, letterSpacing: '0.04em', textTransform: 'uppercase' }}>Ready</span>
@@ -1036,9 +1052,9 @@ export const StatusBar: React.FC = () => {
       </>}
       {/* telefonda birim / sürüm yok: yönerge yazısının üstüne binmesin */}
       {!phone && <div style={{ position: 'relative', marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: '8px', flexShrink: 0 }}>
-        <span style={{ color: TOKENS.labelClr, fontSize: '10.5px', fontWeight: 420, letterSpacing: '0.05em', textTransform: 'uppercase' }}>mm</span>
-        <VSep />
-        <span style={{ color: '#6b6560', fontSize: '11px', fontWeight: 500, fontFamily: MONO_FONT, letterSpacing: '0.02em' }}>YAGO v1.0</span>
+        <span style={{ color: cmdOn ? 'rgba(255,255,255,0.72)' : TOKENS.labelClr, fontSize: '10.5px', fontWeight: 420, letterSpacing: '0.05em', textTransform: 'uppercase' }}>mm</span>
+        {cmdOn ? <div style={{ width: 1, height: 14, background: 'rgba(255,255,255,0.34)' }} /> : <VSep />}
+        <span style={{ color: cmdOn ? 'rgba(255,255,255,0.86)' : '#6b6560', fontSize: '11px', fontWeight: 500, fontFamily: MONO_FONT, letterSpacing: '0.02em' }}>YAGO v1.0</span>
       </div>}
     </div>
   );
@@ -2434,9 +2450,10 @@ export const Sidebar: React.FC<{ parametersContent: React.ReactNode; assemblyCon
       {mode !== 'window' && (
         <div ref={sidebarRef} data-yago-dock={docked ? '' : undefined}
           data-sidebar-root data-sb-slim={slim ? '' : undefined} data-sb-compact={compact ? '' : undefined} data-sb-narrow={narrow ? '' : undefined} data-sb-cover={compact && dockW >= winW ? '' : undefined}
-          className={docked ? 'fixed z-40 flex transition-[transform,width] duration-300 ease-[cubic-bezier(0.4,0,0.2,1)]' : 'fixed z-40 flex'}
+          className="fixed z-40 flex"
           style={docked
-            ? { top: `${chrome.top}px`, bottom: `${chrome.bottom}px`, left: 0, width: `${dockW}px`, transform: isVisible ? 'translateX(0)' : `translateX(-${dockW}px)` }
+            ? { top: `${chrome.top}px`, bottom: `${chrome.bottom}px`, left: 0, width: `${dockW}px`, transform: isVisible ? 'translateX(0)' : `translateX(-${dockW}px)`,
+              transition: `transform ${PANEL_SLIDE},width ${PANEL_SLIDE}` }
             : {
               left: `${rect.x}px`, top: `${rect.y}px`, width: `${rect.w}px`, height: `${rect.h}px`, borderRadius: '10px', overflow: 'hidden',
               border: `1px solid ${SB.border}`, boxShadow: FLOAT_SHADOW, background: SB.bg,

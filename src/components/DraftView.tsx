@@ -23,7 +23,7 @@ import {
   dimPointerClick, dimPointerLeave, dimPointerMove, dragDimTo, drawDim, endDimDrag, rctx, selectDim, setDimStyle, setStyleOpen, useDim, wppAt,
 } from './Dim';
 import { Icon, type IconName } from './Ui';
-import { useChrome } from '../store';
+import { useChrome, PANEL_W, PANEL_SLIDE, useLeftInset, leftInsetNow, leftVisualInset } from '../store';
 
 /* 2B ÇİZİM GÖRÜNÜMÜ — Draft.ts çekirdeğinin sahne katmanı (DraftLayer) ve sağdaki Sketch paneli. Dosyanın sonunda 3B ölçülendirme görünümü (DimLayer).
    Fare (komut etkinken): sol tık nokta / nesne, sağ tık (sürüklemeden) Enter, sağ sürükle kaydır, tekerlek yakınlaş. */
@@ -186,7 +186,7 @@ function viewInset(canvas: HTMLElement): { shiftPx: number; visW: number } {
   if (!vp || !par) return { shiftPx: 0, visW: canvas.getBoundingClientRect().width };
   const v = vp.getBoundingClientRect(), p = par.getBoundingClientRect();
   if (useAppStore.getState().drawerEdit) return { shiftPx: 0, visW: Math.max(160, v.width) };   // çekmece sahnesi: tuvalin tamamı görünür
-  return { shiftPx: 0, visW: Math.max(160, v.right - (p.left + useAppStore.getState().sidebarInset)) };
+  return { shiftPx: 0, visW: Math.max(160, v.right - (p.left + leftInsetNow())) };
 }
 function flyTo(camera: THREE.Camera, controls: OrbitLike, focus: THREE.Vector3, dir: THREE.Vector3, up: THREE.Vector3, extent: number, viewH: number,
   exact?: { dist: number; zoom: number } | null, view?: { shiftPx: number; visW: number }, done?: () => void) {
@@ -1339,11 +1339,7 @@ const DIcon: React.FC<{ name: string; size?: number }> = ({ name, size = 26 }) =
 );
 // ── Sol yuva: Edit (kenar çubuğu) · Space · Sketch ──
 /* Yandan açılan bütün paneller SOLDA, tek yuvada: sol kenardaki dikey sekme şeridinden (SideTabs) açılır, aynı anda biri açıktır.
-   Sketch ve Space paneli (Space.tsx) aynı stilleri (PANEL_CSS) ve bölüm yapısını (Section) paylaşır; açıkken 3B görünüm soldan daralır. */
-export const PANEL_W = 268;
-/** Space paneli: solda araç rayı + yanında seçili aracın ayarları (Edit kenar çubuğu gibi) — Sketch'ten biraz geniş. */
-export const SPACE_W = 340;
-export const PANEL_SLIDE_MS = 300;
+   Sketch ve Space paneli (Space.tsx) aynı stilleri (PANEL_CSS) ve bölüm yapısını (Section) paylaşır; genişlikler ve kayma store.ts'te (sol yuva). */
 export const P = {
   bg: '#f8f6f2', head: '#fcfbf9', border: '#d9d3ca', soft: '#e4dfd7', group: 'rgba(60,50,40,0.14)',
   ink: '#1c1917', body: '#44403c', mute: '#78716c', faint: '#9c9590', accent: '#ea580c',
@@ -1752,7 +1748,7 @@ export const DrawingPanel: React.FC = () => {
       position: 'absolute', left: stage.gx, top: stage.gy, height: stage.gh, width: stage.gw, zIndex: 42, display: open ? undefined : 'none',
     } : {
       position: 'absolute', top: 0, left: 0, bottom: chromeBottom, width: PANEL_W, zIndex: open ? 36 : 35, pointerEvents: 'none',
-      transform: open || other ? 'translateX(0)' : `translateX(-${PANEL_W}px)`, transition: `transform ${PANEL_SLIDE_MS}ms cubic-bezier(0.4,0,0.2,1)`,
+      transform: open || other ? 'translateX(0)' : `translateX(-${PANEL_W}px)`, transition: `transform ${PANEL_SLIDE}`,
     }}>
       <style>{PANEL_CSS}</style>
       {/* Açma sekmesi sol sekme şeridinde (SideTabs). */}
@@ -1854,41 +1850,32 @@ export const DrawingPanel: React.FC = () => {
   );
 };
 
-/** 3B görünüm sarmalayıcısı: soldaki Space / Sketch paneli açılınca hemen daralır, kapanınca kayma bitince genişler; sol şerit için aşağıya bakın. */
+/** 3B görünüm sarmalayıcısı: sol yuva (Edit şeridi · Space · Sketch) açılırken tuval TAM genişlikte kalır — sahne yuvanın kayan kenarıyla
+ *  birlikte süzülerek görünen alana ortalanır (Scene.CameraController) — kenar hedefe varınca ya da kımıldamaz olunca daralır; kapanırken hemen
+ *  genişler (açılan alan kayan panelin altında kalır). Daralma anı süreye değil kenarın GERÇEK yerine bağlı (yavaş karede erken daralıp boşluk açmaz). */
 export const DraftViewport: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const open = useDraft(s => s.panelOpen || s.spaceOpen);   // Sketch ya da Space paneli (aynı yuva)
-  const w = useDraft(s => (s.spaceOpen ? SPACE_W : PANEL_W));
-  const [inset, setInset] = useState(open ? w : 0);
-  useEffect(() => {
-    if (open) { setInset(w); return; }
-    const t = window.setTimeout(() => setInset(0), PANEL_SLIDE_MS);
-    return () => window.clearTimeout(t);
-  }, [open, w]);
-  // Sol kenar çubuğu (sabitli açık şerit) sahneyi örtmez: görünüm soldan da daralır. Şerit kayarken tuval TAM genişlikte kalır — sahne
-  // şeridin kenarıyla birlikte kayarak ortalanır (Scene.CameraController) — açılırken kayma bitince daralır, kapanırken hemen genişler
-  // (açılan alan şeridin altında kalır, kayan şerit arkasında sahneyi bulur).
-  // Daralma anı süreye değil şeridin GERÇEK yerine bağlı: kenarı hedefe varınca ya da kımıldamaz olunca (yavaş karede erken daralıp boşluk açmaz).
-  const sb = useAppStore(st => st.sidebarInset);
-  const [left, setLeft] = useState(sb);
+  const target = useLeftInset(), vw = useChrome().w;
+  const [left, setLeft] = useState(target);
+  const leftRef = useRef(left);
+  useEffect(() => { leftRef.current = left; }, [left]);
   const boxRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (!sb) { setLeft(0); return; }
+    if (target <= leftRef.current) { setLeft(target); return; }
     let raf = 0, last = NaN, still = 0;
     const tick = () => {
-      const el = document.querySelector('[data-yago-dock]'), par = boxRef.current?.parentElement;
-      if (!el || !par) { setLeft(sb); return; }
-      const r = el.getBoundingClientRect().right - par.getBoundingClientRect().left;
+      const par = boxRef.current?.parentElement, r = par ? leftVisualInset(par.getBoundingClientRect()) : null;
+      if (r === null) { setLeft(target); return; }
       still = Math.abs(r - last) < 0.3 ? still + 1 : 0;
       last = r;
-      if (r >= sb - 0.5 || still >= 12) setLeft(sb); else raf = requestAnimationFrame(tick);
+      if (r >= target - 0.5 || still >= 12) setLeft(target); else raf = requestAnimationFrame(tick);
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, [sb]);
+  }, [target]);
   // ÇEKMECE KASASI: tuval ana ekrandan alınır, çekmece arayüzünün içindeki sahne yuvasına oturur (yuva ölçülene dek görünmez). Tuval
   // yeniden kurulmaz — yalnız yeri ve boyu değişir; arayüz (kenar çubuğu) z-40'ta olduğundan tuval onun üstünde durur.
   const win = useAppStore(st => !!st.drawerEdit), stage = useAppStore(st => st.drawerStage);
-  const style: React.CSSProperties = !win ? { position: 'absolute', top: 0, left: Math.max(left, inset), bottom: 0, right: 0 }
+  const style: React.CSSProperties = !win ? { position: 'absolute', top: 0, left: Math.max(0, Math.min(left, vw - 12)), bottom: 0, right: 0 }
     : stage ? { position: 'absolute', left: stage.x, top: stage.y, width: stage.w, height: stage.h, zIndex: 41, borderRadius: 9, overflow: 'hidden' }
       : { position: 'absolute', left: 0, top: 0, width: 480, height: 360, visibility: 'hidden' };
   return <div ref={boxRef} data-yago-viewport="" style={style}>{children}</div>;

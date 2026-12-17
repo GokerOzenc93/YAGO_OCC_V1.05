@@ -3,10 +3,10 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { create } from 'zustand';
 import { Line, Html } from '@react-three/drei';
 import { useThree, useFrame } from '@react-three/fiber';
-import { useAppStore, OrthoMode, SnapType, useChrome, type SceneToolStatus } from '../store';
+import { useAppStore, OrthoMode, SnapType, useChrome, PANEL_W, SPACE_W, PANEL_SLIDE, SIDE_STRIP_W, type SceneToolStatus } from '../store';
 import { useDraft, setSpaceOpen, setPanelOpen, setAids, cancelCommand, commandActive, SNAP_LABEL, type SnapKind } from './Draft';
 import { dimActive } from './Dim';
-import { SnapGlyph, PANEL_W, SPACE_W, PANEL_SLIDE_MS, PANEL_CSS, P, Section, TIP_BOX, tipField } from './DraftView';
+import { SnapGlyph, PANEL_CSS, P, Section, TIP_BOX, tipField } from './DraftView';
 import { Icon, type IconName } from './Ui';
 import { newAccessoryLayer, saveAccessoryLayer } from './AccessoryService';
 
@@ -2878,8 +2878,11 @@ const AngleGlyph: React.FC<{ corner: boolean }> = ({ corner }) => (
   </svg>
 );
 
-/* SOL SEKME ŞERİDİ: yandan açılan panellerin dikey sekmeleri, sol kenarda alt alta (Space / Sketch sekmesinin görünümü, aynada).
-   Şerit açık panelin sağ kenarına yapışır ve onunla birlikte kayar. Aynı anda tek panel açık: biri açılınca öteki kapanır.
+/* SOL SEKME ŞERİDİ: yandan açılan panellerin dikey sekmeleri — ekranın sol kenarında boydan boya ince bir şerit (SIDE_STRIP_W).
+   Şerit açık panelin sağ kenarına yapışır ve onunla birlikte kayar; sahne şeridin sağından başlar (DraftView.useLeftInset). Aynı anda tek
+   panel açık: biri açılınca öteki kapanır. Açık sekme panelin zemin renginde (panelden şeride uzanır), sağında accent çizgi.
+   Kenar çubuğunun yanına açılan paneller (çekmece · menteşe · kalkar · askı · iç çekmece sahnesi) şeridin yerine oturur: o sırada şerit
+   söner (yeri korunur — sahne kımıldamaz). Telefonda yuva ekranı kaplarsa şerit zeminsiz, yalnız sekmeler ekranın sağ kenarında.
    İleride yeni yan panel eklemek = SIDE_TABS'a bir satır. Çekmece atölyesinde gizli (orada şerit atölyenin parçası). */
 type SideKey = 'edit' | 'space' | 'sketch';
 const SIDE_TABS: { key: SideKey; label: string; title: string }[] = [
@@ -2888,27 +2891,34 @@ const SIDE_TABS: { key: SideKey; label: string; title: string }[] = [
   { key: 'sketch', label: 'Sketch', title: 'Sketch tools' },
 ];
 const SIDE_CSS = `
-  .sd-tabs{position:absolute;top:0;display:flex;flex-direction:column;justify-content:center;gap:6px;width:26px;pointer-events:none;
-    transition:left ${PANEL_SLIDE_MS}ms cubic-bezier(0.4,0,0.2,1)}
-  .sd-tab{position:relative;width:26px;height:92px;padding:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;
-    background:${P.bg};border:1px solid ${P.group};border-left:none;border-radius:0 11px 11px 0;cursor:pointer;outline:none;pointer-events:auto;
-    transition:transform .22s cubic-bezier(0.4,0,0.2,1),box-shadow .22s,background .15s;
-    box-shadow:2px 1px 8px rgba(40,30,20,0.09),0.5px 0 1px rgba(40,30,20,0.05),inset 0 0.5px 0 rgba(255,255,255,0.95)}
-  .sd-tab span{writing-mode:vertical-rl;transform:rotate(180deg);font:600 10px ${UI_FONT};letter-spacing:0.2em;text-transform:uppercase;color:${P.body};transition:color .15s}
-  .sd-tab i{width:5px;height:5px;border-radius:50%;background:${P.accent};box-shadow:0 0 0 3px rgba(234,88,12,0.15)}
-  .sd-tab:hover{box-shadow:4px 3px 16px rgba(40,30,20,0.16),1.5px 0 4px rgba(40,30,20,0.10),inset 0 0.5px 0 rgba(255,255,255,0.95)}
+  .sd-tabs{position:absolute;top:0;width:${SIDE_STRIP_W}px;box-sizing:border-box;display:flex;flex-direction:column;padding:10px 0;overflow:hidden;
+    background:linear-gradient(90deg,#ebe7e0 0%,#f2efe9 55%,#f5f2ed 100%);border-right:1px solid #d9d2c8;
+    box-shadow:2px 0 10px -5px rgba(40,30,20,0.16),inset -1px 0 0 rgba(255,255,255,0.65);
+    transition:left ${PANEL_SLIDE},opacity .2s ease}
+  .sd-tabs.off{opacity:0;pointer-events:none}
+  .sd-tab{position:relative;width:100%;flex:0 1 84px;min-height:58px;padding:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:7px;
+    background:transparent;border:none;cursor:pointer;outline:none;transition:background .18s ease}
+  .sd-tab+.sd-tab::before{content:'';position:absolute;top:0;left:6px;right:6px;height:1px;background:rgba(60,50,40,0.11)}
+  .sd-tab span{writing-mode:vertical-rl;transform:rotate(180deg);font:600 9.5px ${UI_FONT};letter-spacing:0.22em;text-transform:uppercase;color:#7d756d;
+    transition:color .18s ease}
+  .sd-tab i{width:4px;height:4px;border-radius:50%;background:${P.accent};box-shadow:0 0 0 2.5px rgba(234,88,12,0.16)}
+  .sd-tab:hover{background:rgba(255,255,255,0.55)}
   .sd-tab:hover span{color:${P.accent}}
-  .sd-tab.shut:hover{transform:translateX(3px)}
-  .sd-tab.open{background:#fff;border-color:${P.border}}
-  .sd-tab.open span{color:${P.accent}}
-  .sd-tab.open::before{content:'';position:absolute;right:-1px;top:16px;bottom:16px;width:2px;border-radius:2px;background:linear-gradient(180deg,transparent,#f97316 50%,transparent)}
-  .sd-tab:focus-visible{box-shadow:0 0 0 2px rgba(234,88,12,0.35)}
+  .sd-tab.open{background:${P.bg};box-shadow:inset 0 1px 0 rgba(60,50,40,0.08),inset 0 -1px 0 rgba(60,50,40,0.08)}
+  .sd-tab.open+.sd-tab::before,.sd-tab.open::before{opacity:0}
+  .sd-tab.open span{color:#c2410c}
+  .sd-tab.open::after{content:'';position:absolute;right:-1px;top:14px;bottom:14px;width:2px;border-radius:2px;background:linear-gradient(180deg,transparent,#f97316 50%,transparent)}
+  .sd-tab:focus-visible{box-shadow:inset 0 0 0 2px rgba(234,88,12,0.35)}
+  .sd-tabs.cover{background:none;border:none;box-shadow:none;pointer-events:none;justify-content:center;gap:4px}
+  .sd-tabs.cover .sd-tab{pointer-events:auto;background:${P.bg};border:1px solid ${P.group};border-right:none;border-radius:8px 0 0 8px;box-shadow:-2px 1px 8px rgba(40,30,20,0.10)}
+  .sd-tabs.cover .sd-tab::before{display:none}
 `;
 export const SideTabs: React.FC = () => {
   const sb = useAppStore(s => s.sidebarInset), win = useAppStore(s => !!s.drawerEdit);
+  const beside = useAppStore(s => !!s.drawerFit || !!s.hingeFit || !!s.liftFit || !!s.hangerFit || !!s.bayDraft);
   const space = useDraft(s => s.spaceOpen), sketch = useDraft(s => s.panelOpen);
   const sketchCmd = useDraft(s => !!s.cmd), spaceBusy = useSpace(s => !!s.tool || !!s.move);
-  const chromeBottom = useChrome().bottom;
+  const { bottom: chromeBottom, w: vw } = useChrome();
   const open: SideKey | null = sb > 0 ? 'edit' : space ? 'space' : sketch ? 'sketch' : null;
   // Tek yuva: Space / Sketch açılınca sola yaslı şerit kapanır; şerit açılınca (sekme, gövdeye çift tık) Space / Sketch kapanır.
   // Çekmece atölyesinde dokunulmaz (Sketch orada atölyenin içinde, şerit atölyenin ayar sütunu).
@@ -2922,6 +2932,7 @@ export const SideTabs: React.FC = () => {
   }, [sb, space, sketch]);
   if (win) return null;
   const left = open === 'edit' ? sb : open === 'space' ? SPACE_W : open ? PANEL_W : 0;
+  const cover = left + SIDE_STRIP_W > vw;
   const click = (k: SideKey) => {
     const st = useAppStore.getState();
     if (k === open) {
@@ -2932,7 +2943,8 @@ export const SideTabs: React.FC = () => {
     else { if (sb > 0) st.requestSidebarClose(); if (k === 'space') setSpaceOpen(true); else setPanelOpen(true); }
   };
   return (
-    <div data-side-tabs="" className="sd-tabs" style={{ left: `min(${left}px, calc(100% - 26px))`, bottom: chromeBottom, zIndex: 45 }}>
+    <div data-side-tabs="" data-yago-left="" className={`sd-tabs${cover ? ' cover' : ''}${beside && open === 'edit' ? ' off' : ''}`}
+      style={{ left: `min(${left}px, calc(100% - ${SIDE_STRIP_W}px))`, bottom: chromeBottom, zIndex: 45 }}>
       <style>{SIDE_CSS}</style>
       {SIDE_TABS.map(t => {
         const on = t.key === open, busy = t.key === 'sketch' ? sketchCmd : t.key === 'space' ? spaceBusy : false;
@@ -3020,7 +3032,7 @@ export const SpacePanel: React.FC = () => {
   return (
     <div className="dp-root" style={{
       position: 'absolute', top: 0, left: 0, bottom: chromeBottom, width: SPACE_W, zIndex: open ? 36 : 35, pointerEvents: 'none',
-      transform: open || other ? 'translateX(0)' : `translateX(-${SPACE_W}px)`, transition: `transform ${PANEL_SLIDE_MS}ms cubic-bezier(0.4,0,0.2,1)`,
+      transform: open || other ? 'translateX(0)' : `translateX(-${SPACE_W}px)`, transition: `transform ${PANEL_SLIDE}`,
     }}>
       <style>{PANEL_CSS}</style>
       {/* Açma sekmesi sol sekme şeridinde (SideTabs). */}
