@@ -1341,6 +1341,8 @@ const DIcon: React.FC<{ name: string; size?: number }> = ({ name, size = 26 }) =
 /* Yandan açılan bütün paneller SOLDA, tek yuvada: sol kenardaki dikey sekme şeridinden (SideTabs) açılır, aynı anda biri açıktır.
    Sketch ve Space paneli (Space.tsx) aynı stilleri (PANEL_CSS) ve bölüm yapısını (Section) paylaşır; açıkken 3B görünüm soldan daralır. */
 export const PANEL_W = 268;
+/** Space paneli: solda araç rayı + yanında seçili aracın ayarları (Edit kenar çubuğu gibi) — Sketch'ten biraz geniş. */
+export const SPACE_W = 340;
 export const PANEL_SLIDE_MS = 300;
 export const P = {
   bg: '#f8f6f2', head: '#fcfbf9', border: '#d9d3ca', soft: '#e4dfd7', group: 'rgba(60,50,40,0.14)',
@@ -1855,12 +1857,13 @@ export const DrawingPanel: React.FC = () => {
 /** 3B görünüm sarmalayıcısı: soldaki Space / Sketch paneli açılınca hemen daralır, kapanınca kayma bitince genişler; sol şerit için aşağıya bakın. */
 export const DraftViewport: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const open = useDraft(s => s.panelOpen || s.spaceOpen);   // Sketch ya da Space paneli (aynı yuva)
-  const [inset, setInset] = useState(open ? PANEL_W : 0);
+  const w = useDraft(s => (s.spaceOpen ? SPACE_W : PANEL_W));
+  const [inset, setInset] = useState(open ? w : 0);
   useEffect(() => {
-    if (open) { setInset(PANEL_W); return; }
+    if (open) { setInset(w); return; }
     const t = window.setTimeout(() => setInset(0), PANEL_SLIDE_MS);
     return () => window.clearTimeout(t);
-  }, [open]);
+  }, [open, w]);
   // Sol kenar çubuğu (sabitli açık şerit) sahneyi örtmez: görünüm soldan da daralır. Şerit kayarken tuval TAM genişlikte kalır — sahne
   // şeridin kenarıyla birlikte kayarak ortalanır (Scene.CameraController) — açılırken kayma bitince daralır, kapanırken hemen genişler
   // (açılan alan şeridin altında kalır, kayan şerit arkasında sahneyi bulur).

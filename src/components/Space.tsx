@@ -6,7 +6,7 @@ import { useThree, useFrame } from '@react-three/fiber';
 import { useAppStore, OrthoMode, SnapType, useChrome, type SceneToolStatus } from '../store';
 import { useDraft, setSpaceOpen, setPanelOpen, setAids, cancelCommand, commandActive, SNAP_LABEL, type SnapKind } from './Draft';
 import { dimActive } from './Dim';
-import { SnapGlyph, PANEL_W, PANEL_SLIDE_MS, PANEL_CSS, P, Section, TIP_BOX, tipField } from './DraftView';
+import { SnapGlyph, PANEL_W, SPACE_W, PANEL_SLIDE_MS, PANEL_CSS, P, Section, TIP_BOX, tipField } from './DraftView';
 import { Icon, type IconName } from './Ui';
 import { newAccessoryLayer, saveAccessoryLayer } from './AccessoryService';
 
@@ -2144,6 +2144,36 @@ export const SpaceLayer: React.FC = () => {
 // ═════════════════════════════════════════════════ 6. SPACE PANELİ ═════════════════════════════════════════════════
 const SPACE_CSS = `
   .sp-grid{display:grid;gap:8px}
+  .sp-rail{width:62px;flex-shrink:0;display:flex;flex-direction:column;align-items:center;gap:2px;padding:8px 0;overflow-y:auto;overflow-x:hidden;
+    background:#f3f0ea;border-right:1px solid rgba(60,50,40,0.10);box-shadow:inset -1px 0 0 rgba(255,255,255,0.7);scrollbar-width:none}
+  .sp-rail::-webkit-scrollbar{display:none}
+  .sp-rcap{width:54px;padding:6px 0 2px;margin-top:3px;border-top:1px solid rgba(60,50,40,0.10);text-align:center;font:600 8.5px/10px ${UI_FONT};
+    letter-spacing:0.08em;text-transform:uppercase;color:#a39b91;flex-shrink:0;user-select:none}
+  .sp-rcap.first{border-top:none;margin-top:0;padding-top:1px}
+  .sp-rbtn{position:relative;width:54px;min-height:46px;flex-shrink:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;
+    padding:4px 0 5px;border:none;border-radius:8px;outline:none;background:transparent;color:#292524;cursor:pointer;font:500 10px/1.15 ${UI_FONT};
+    transition:background .12s,box-shadow .12s,color .12s}
+  .sp-rbtn:hover{background:rgba(255,255,255,0.75);box-shadow:0 0 0 1px rgba(60,50,40,0.10),0 1px 2px rgba(40,30,20,0.06);color:#0c0a09}
+  .sp-rbtn.on{background:#fff;color:#c2410c;font-weight:600;box-shadow:0 0 0 1px rgba(234,88,12,0.35),0 1px 3px rgba(40,30,20,0.10)}
+  .sp-rbtn.on .yi{color:#ea580c}
+  .sp-rbtn.on::before{content:'';position:absolute;left:-4px;top:9px;bottom:9px;width:2px;border-radius:0 2px 2px 0;background:#ea580c}
+  .sp-rbtn.live::after{content:'';position:absolute;top:5px;right:6px;width:6px;height:6px;border-radius:50%;background:#ea580c;animation:sp-pulse 1.4s ease-in-out infinite}
+  .sp-rbtn.soon{opacity:.34;cursor:default}
+  .sp-rbtn.soon:hover{background:transparent;box-shadow:none}
+  .sp-page{padding:14px 14px 12px;border-bottom:1px solid #ece7df}
+  .sp-ptitle{display:flex;align-items:center;gap:8px;font:600 15px ${UI_FONT};color:#1c1917;letter-spacing:0.005em}
+  .sp-ptitle .yi{color:#ea580c}
+  .sp-pline{margin:6px 0 0;font:400 12px/17px ${UI_FONT};color:#57534e}
+  .sp-go{margin-top:12px;width:100%;height:40px;display:flex;align-items:center;justify-content:center;gap:8px;border:none;border-radius:9px;outline:none;
+    background:#ea580c;color:#fff;font:600 13px ${UI_FONT};cursor:pointer;box-shadow:0 1px 2px rgba(120,40,0,0.25),0 4px 12px -4px rgba(234,88,12,0.55);
+    transition:background .12s,transform .1s,box-shadow .12s}
+  .sp-go:hover{background:#dc5208}
+  .sp-go:active{transform:scale(0.98)}
+  .sp-go.on{background:#fff7ed;color:#c2410c;box-shadow:0 0 0 1px rgba(234,88,12,0.45);justify-content:flex-start;padding:0 12px}
+  .sp-go.on i{width:8px;height:8px;border-radius:50%;background:#ea580c;animation:sp-pulse 1.4s ease-in-out infinite}
+  .sp-go.on span{margin-left:auto;font:500 11px ${UI_FONT};color:#9a3412;padding:3px 8px;border-radius:6px;background:#fff;box-shadow:0 0 0 1px rgba(234,88,12,0.3)}
+  .sp-go.on:hover span{background:#ea580c;color:#fff}
+  .sp-note{flex:1;font:400 11px/14px ${UI_FONT};color:#9c9590}
   .sp-tool{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;width:50px;height:50px;padding:0;border:none;
     border-radius:7px;background:transparent;color:#292524;cursor:pointer;outline:none;font:500 9.5px ${UI_FONT};letter-spacing:0.02em;
     transition:background .12s,color .12s,box-shadow .12s,transform .12s}
@@ -2195,19 +2225,36 @@ if (typeof document !== 'undefined') {
   if (!el.parentNode) document.head.appendChild(el);
 }
 
-type ToolDef = { id: string; icon: IconName; label: string; desc: string; ready: boolean };
-const TOOL_GROUPS: { cap: string; tools: ToolDef[] }[] = [
-  { cap: 'Walls', tools: [{ id: 'wall', icon: 'space-wall', label: 'Wall', desc: 'Wall — click points in plan, type lengths and angles', ready: true }] },
-  { cap: 'Structure', tools: [
-    { id: 'column', icon: 'space-column', label: 'Column', desc: 'Column — click to place; sits against walls, corners and other columns', ready: true },
-    { id: 'beam', icon: 'space-beam', label: 'Beam', desc: 'Beam — click start and end; column centres and faces snap', ready: true }] },
-  { cap: 'Openings', tools: [
-    { id: 'door', icon: 'space-door', label: 'Door', desc: 'Door opening — comes in the next step', ready: false },
-    { id: 'window', icon: 'space-window', label: 'Window', desc: 'Window — comes in the next step', ready: false }] },
-  { cap: 'Recesses', tools: [
-    { id: 'ledge', icon: 'space-ledge', label: 'Ledge', desc: 'Ledge (set) — comes in the next step', ready: false },
-    { id: 'niche', icon: 'space-niche', label: 'Niche', desc: 'Niche — comes in the next step', ready: false }] },
+/* Space paneli = Edit kenar çubuğu düzeni (Goker, 17 Aralık 2026 — "düğmeleri edit moddaki gibi ayrı tut, seçili düğmenin ayarları yanında
+   gelsin; kullanıcılar ekrandakini okumaya üşenir, ilk bakışta anlaşılsın"): solda dikey ray (ikon + kısa ad, gruplu), sağda YALNIZ seçili
+   düğmenin sayfası — büyük başlık, tek cümle ne yapılacağı, büyük başlat / durdur düğmesi, sonra birkaç alan. Çizim araçları rayda seçilince
+   hemen başlar; Floor / Layers / Aids yalnız sayfa açar. Sahnede bir duvar / kolon / kiriş seçilince ray o sayfaya geçer. */
+type Page = 'wall' | 'column' | 'beam' | 'floor' | 'layers' | 'aids';
+type RailItem = { id: Page | 'door' | 'window' | 'ledge' | 'niche'; icon: IconName; label: string; desc: string; soon?: boolean };
+const SP_RAIL: { cap: string; items: RailItem[] }[] = [
+  { cap: 'Draw', items: [
+    { id: 'wall', icon: 'space-wall', label: 'Wall', desc: 'Draw walls — click the inside corners of the room' },
+    { id: 'column', icon: 'space-column', label: 'Column', desc: 'Place columns — they sit against walls by themselves' },
+    { id: 'beam', icon: 'space-beam', label: 'Beam', desc: 'Place beams — the length is found by itself' }] },
+  { cap: 'Openings', items: [
+    { id: 'door', icon: 'space-door', label: 'Door', desc: 'Door — coming soon', soon: true },
+    { id: 'window', icon: 'space-window', label: 'Window', desc: 'Window — coming soon', soon: true }] },
+  { cap: 'Recesses', items: [
+    { id: 'ledge', icon: 'space-ledge', label: 'Ledge', desc: 'Ledge — coming soon', soon: true },
+    { id: 'niche', icon: 'space-niche', label: 'Niche', desc: 'Niche — coming soon', soon: true }] },
+  { cap: 'Room', items: [
+    { id: 'floor', icon: 'grid', label: 'Floor', desc: 'Floor under the walls' },
+    { id: 'layers', icon: 'layers', label: 'Layers', desc: 'Show / hide walls, columns, floor' },
+    { id: 'aids', icon: 'snap', label: 'Aids', desc: 'Ortho, polar, snaps' }] },
 ];
+const PAGE_INFO: Record<Page, { icon: IconName; title: string; line: string; tool?: Tool; go?: string; busy?: string }> = {
+  wall: { icon: 'space-wall', title: 'Wall', line: 'Click the inside corners of the room. The thickness goes outward.', tool: 'wall', go: 'Draw walls', busy: 'Drawing walls' },
+  column: { icon: 'space-column', title: 'Column', line: 'Click to place. Near a wall it turns and sits against it.', tool: 'column', go: 'Place columns', busy: 'Placing columns' },
+  beam: { icon: 'space-beam', title: 'Beam', line: 'Point between two walls or columns. The length is found by itself.', tool: 'beam', go: 'Place beams', busy: 'Placing beams' },
+  floor: { icon: 'grid', title: 'Floor', line: 'Made by itself under the walls.' },
+  layers: { icon: 'layers', title: 'Layers', line: 'Show or hide parts of the room.' },
+  aids: { icon: 'snap', title: 'Drafting aids', line: 'Helpers while drawing.' },
+};
 type Hint = { title: string; key?: string } | null;
 type TipFn = (title: string, key?: string) => { onMouseEnter: () => void; onMouseLeave: () => void };
 
@@ -2331,7 +2378,7 @@ export const SideTabs: React.FC = () => {
     if (sb > 0 && !(p.sb > 0)) { if (space) setSpaceOpen(false); if (sketch) setPanelOpen(false); }
   }, [sb, space, sketch]);
   if (win) return null;
-  const left = open === 'edit' ? sb : open ? PANEL_W : 0;
+  const left = open === 'edit' ? sb : open === 'space' ? SPACE_W : open ? PANEL_W : 0;
   const click = (k: SideKey) => {
     const st = useAppStore.getState();
     if (k === open) {
@@ -2377,6 +2424,10 @@ export const SpacePanel: React.FC = () => {
   useEffect(() => keepHint, []);
   const tip: TipFn = (title, key) => ({ onMouseEnter: () => { keepHint(); setHint({ title, key }); }, onMouseLeave: dropHint });
   const mats = useMemo(() => (open ? spaceMats() : null), [open]);   // dokular ilk açılışta üretilir
+  const selKind = useSpace(s => kindOf(s, s.sel));
+  const [page, setPage] = useState<Page>('wall');
+  useEffect(() => { if (tool) setPage(tool); }, [tool]);
+  useEffect(() => { if (selKind) setPage(selKind === 'col' ? 'column' : selKind); }, [selKind]);
   if (drawer) return null;
 
   const selWall = sel ? walls.find(w => w.id === sel) ?? null : null;
@@ -2386,11 +2437,14 @@ export const SpacePanel: React.FC = () => {
   const total = walls.reduce((n, w) => n + wallLength({ nodes, walls }, w), 0);
   const area = floor.on && (walls.length || cols.length) ? floorsOf({ nodes, walls }, floor.over, cols.map(colPoly)).reduce((n, f) => n + Math.abs(areaOf(f)), 0) : 0;
   const layerOf = (id: string | null) => accessoryLayers.find(l => l.id === id) ?? null;
-  const run = (t: ToolDef) => {
-    if (!t.ready) return;
+  const pick = (it: RailItem) => {
+    if (it.soon) return;
     (document.activeElement as HTMLElement | null)?.blur?.();
-    if (tool === t.id) exitSpaceTool(); else startSpaceTool(t.id as Tool);
+    const pg = it.id as Page, t = PAGE_INFO[pg].tool;
+    setPage(pg);
+    if (t) { if (tool === t) exitSpaceTool(); else startSpaceTool(t); }
   };
+  const info = PAGE_INFO[page], running = !!info.tool && tool === info.tool;
   const prompt = move ? 'Move the node — click to place · type a length, Tab for the angle'
     : grab ? (grab.kind === 'col' ? 'Move the column — click to place · Shift: free' : grab.kind === 'beamMove' ? 'Move the beam — it spans between the supports · click to place'
       : 'Move the beam end — click to place · type a length')
@@ -2410,10 +2464,15 @@ export const SpacePanel: React.FC = () => {
         : <span style={{ color: P.faint }}>Start with Wall — the view turns to plan.</span>;
   const snapKinds: [SnapKind, string][] = [['endpoint', 'Endpoint'], ['midpoint', 'Midpoint'], ['perpendicular', 'Perpendicular'], ['nearest', 'Nearest']];
 
+  const close = <button className="dp-x" onClick={() => selectWall(null)} aria-label="Deselect" {...tip('Deselect', 'Esc')}><Icon name="close" size={18} /></button>;
+  const wallH = (on: (v: number) => void, what: string) => (
+    <button className="dp-chip" onClick={() => on(cfg.h)} {...tip(`Use the wall height for ${what} (${fmtMm(cfg.h)} mm)`)}>= Wall height</button>
+  );
+
   return (
     <div className="dp-root" style={{
-      position: 'absolute', top: 0, left: 0, bottom: chromeBottom, width: PANEL_W, zIndex: open ? 36 : 35, pointerEvents: 'none',
-      transform: open || other ? 'translateX(0)' : `translateX(-${PANEL_W}px)`, transition: `transform ${PANEL_SLIDE_MS}ms cubic-bezier(0.4,0,0.2,1)`,
+      position: 'absolute', top: 0, left: 0, bottom: chromeBottom, width: SPACE_W, zIndex: open ? 36 : 35, pointerEvents: 'none',
+      transform: open || other ? 'translateX(0)' : `translateX(-${SPACE_W}px)`, transition: `transform ${PANEL_SLIDE_MS}ms cubic-bezier(0.4,0,0.2,1)`,
     }}>
       <style>{PANEL_CSS}</style>
       {/* Açma sekmesi sol sekme şeridinde (SideTabs). */}
@@ -2424,208 +2483,215 @@ export const SpacePanel: React.FC = () => {
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, height: 40, padding: '0 6px 0 14px', background: P.head, borderBottom: `1px solid ${P.soft}`, flexShrink: 0 }}>
           <span style={{ color: P.accent, display: 'flex' }}><Icon name="space" size={20} /></span>
           <span style={{ fontSize: 12.5, fontWeight: 600, letterSpacing: '0.01em' }}>Space</span>
-          <span style={{ fontSize: 10.5, fontWeight: 500, color: tool ? '#c2410c' : P.mute, background: tool ? 'rgba(234,88,12,0.08)' : 'rgba(60,50,40,0.06)', padding: '2px 7px', borderRadius: 99, whiteSpace: 'nowrap' }}>
-            {tool ? ({ wall: 'Drawing walls', column: 'Placing columns', beam: 'Drawing beams' } as const)[tool] : walls.length + cols.length + beams.length ? `${walls.length + cols.length + beams.length} item${walls.length + cols.length + beams.length === 1 ? '' : 's'}` : 'Empty'}
+          <span style={{ fontSize: 10.5, fontWeight: 500, color: P.mute, background: 'rgba(60,50,40,0.06)', padding: '2px 7px', borderRadius: 99, whiteSpace: 'nowrap' }}>
+            {walls.length + cols.length + beams.length ? `${walls.length + cols.length + beams.length} item${walls.length + cols.length + beams.length === 1 ? '' : 's'}` : 'Empty'}
           </span>
           <button className="dp-x" style={{ marginLeft: 'auto' }} onClick={() => setSpaceOpen(false)} aria-label="Close" {...tip('Close the panel')}><Icon name="close" size={20} /></button>
         </div>
-        <div className="dp-scroll" style={{ flex: 1, minHeight: 0, overflowY: 'auto', overflowX: 'hidden' }}>
-          <Section title="Build">
-            <div className="dp-flow">
-              {TOOL_GROUPS.map(g => (
-                <div key={g.cap} className="dp-blk">
-                  <span className="dp-cap">{g.cap}</span>
-                  <div className="dp-card" style={{ gridTemplateColumns: `repeat(${g.tools.length}, 50px)` }}>
-                    {g.tools.map(t => (
-                      <button key={t.id} className={`sp-tool${tool === t.id ? ' on' : ''}${t.ready ? '' : ' soon'}`} aria-disabled={!t.ready} aria-pressed={tool === t.id}
-                        onClick={() => run(t)} {...tip(t.ready && tool === t.id ? `${t.label} — click again to stop` : t.desc, t.ready ? 'Esc' : undefined)}>
-                        <Icon name={t.icon} size={24} />{t.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              ))}
-            </div>
-          </Section>
-
-          {selWall && (
-            <Section title="Selected wall" right={<button className="dp-x" onClick={() => selectWall(null)} aria-label="Deselect" {...tip('Deselect', 'Esc')}><Icon name="close" size={18} /></button>}>
-              <div className="sp-grid" style={{ gridTemplateColumns: '1fr 1fr' }}>
-                <NumField cap="Length" value={selLen} unit="mm" onCommit={v => setWallLength(selWall.id, v)} tip={tip('Inside length (room side) — the free end moves')} />
-                <NumField cap="Angle" value={selAng} unit="°" deg onCommit={v => setWallAngle(selWall.id, v)} tip={tip('Direction from the X axis, counter-clockwise')} />
-                <NumField cap="Height" value={selWall.h} unit="mm" onCommit={v => patchWall(selWall.id, { h: v })} />
-                <NumField cap="Thickness" value={selWall.t} unit="mm" min={10} onCommit={v => patchWall(selWall.id, { t: v })} />
-              </div>
-              <div className="sp-row" style={{ marginTop: 10 }}>
-                <span style={{ flex: 1, fontSize: 11, color: P.faint, lineHeight: '14px' }}>Drag a square grip to move a corner</span>
-                <button className="sp-del" onClick={() => deleteWall(selWall.id)} {...tip('Delete the wall', 'Del')}><Icon name="delete" size={16} />Delete</button>
-              </div>
-            </Section>
-          )}
-
-          {selCol && (
-            <Section title="Selected column" right={<button className="dp-x" onClick={() => selectWall(null)} aria-label="Deselect" {...tip('Deselect', 'Esc')}><Icon name="close" size={18} /></button>}>
-              <div className="sp-grid" style={{ gridTemplateColumns: '1fr 1fr' }}>
-                <NumField cap="Width" value={selCol.w} unit="mm" min={10} onCommit={v => setColumnSize(selCol.id, 'w', v)} tip={tip('Width — the face against a wall stays put')} />
-                <NumField cap="Depth" value={selCol.d} unit="mm" min={10} onCommit={v => setColumnSize(selCol.id, 'd', v)} tip={tip('Depth — the face against a wall stays put')} />
-                <NumField cap="Height" value={selCol.h} unit="mm" min={10} onCommit={v => patchColumn(selCol.id, { h: v })} />
-                <NumField cap="Angle" value={selCol.rot} unit="°" deg onCommit={v => patchColumn(selCol.id, { rot: normDeg(v) })} tip={tip('Turn around the centre, from the X axis')} />
-              </div>
-              <div className="sp-row" style={{ marginTop: 10 }}>
-                <span style={{ flex: 1, fontSize: 11, color: P.faint, lineHeight: '14px' }}>Click a distance arrow to set the gap to a wall · drag the round grip to move</span>
-                <button className="sp-del" onClick={() => deleteItem(selCol.id)} {...tip('Delete the column', 'Del')}><Icon name="delete" size={16} />Delete</button>
-              </div>
-            </Section>
-          )}
-
-          {selBeam && (
-            <Section title="Selected beam" right={<button className="dp-x" onClick={() => selectWall(null)} aria-label="Deselect" {...tip('Deselect', 'Esc')}><Icon name="close" size={18} /></button>}>
-              <div className="sp-grid" style={{ gridTemplateColumns: '1fr 1fr' }}>
-                <NumField cap="Length" value={dist(selBeam.a, selBeam.b)} unit="mm" onCommit={v => setBeamLength(selBeam.id, v)} tip={tip('Length — the end resting on a wall or column stays')} />
-                <NumField cap="Width" value={selBeam.w} unit="mm" min={10} onCommit={v => patchBeam(selBeam.id, { w: v })} />
-                <NumField cap="Depth" value={selBeam.d} unit="mm" min={10} onCommit={v => patchBeam(selBeam.id, { d: v })} tip={tip('How far the beam hangs below its top')} />
-                <NumField cap="Top level" value={selBeam.top} unit="mm" min={10} onCommit={v => patchBeam(selBeam.id, { top: v })} tip={tip('Height of the beam top from the floor (ceiling)')} />
-              </div>
-              <div className="sp-row" style={{ marginTop: 10 }}>
-                <span style={{ flex: 1, fontSize: 11, color: P.faint, lineHeight: '14px' }}>Click a distance arrow to shift it from a wall · drag an end grip</span>
-                <button className="sp-del" onClick={() => deleteItem(selBeam.id)} {...tip('Delete the beam', 'Del')}><Icon name="delete" size={16} />Delete</button>
-              </div>
-            </Section>
-          )}
-
-          {tool === 'column' && (
-            <Section title="Column">
-              <ColumnArt w={ccfg.w} d={ccfg.d} rot={ccfg.rot} />
-              <div className="sp-grid" style={{ gridTemplateColumns: '1fr 1fr 1fr', marginTop: 10 }}>
-                <NumField cap="Width" value={ccfg.w} unit="mm" min={10} onCommit={v => setColumnCfg({ w: v })} tip={tip('Along the wall when it sits against one')} />
-                <NumField cap="Depth" value={ccfg.d} unit="mm" min={10} onCommit={v => setColumnCfg({ d: v })} tip={tip('Out from the wall')} />
-                <NumField cap="Height" value={ccfg.h} unit="mm" min={10} onCommit={v => setColumnCfg({ h: v })} tip={tip('Floor to top of the column')} />
-              </div>
-              <div className="dp-steps" style={{ marginTop: 6 }}>
-                {([[300, 300], [400, 400], [300, 500], [300, 600], [500, 500]] as [number, number][]).map(([w, d]) => (
-                  <button key={`${w}x${d}`} className={`dp-step${ccfg.w === w && ccfg.d === d ? ' on' : ''}`} onClick={() => setColumnCfg({ w, d })} {...tip(`${w} × ${d} mm column`)}>{w}×{d}</button>
-                ))}
-              </div>
-              <div className="sp-row" style={{ marginTop: 8 }}>
-                <button className="dp-chip" onClick={() => setColumnCfg({ rot: ccfg.rot ? 0 : 90 })} {...tip('Turn the column 90° — width and depth swap sides', 'R')}>
-                  <Icon name="rotate" size={18} />Turn 90°<kbd>R</kbd>
-                </button>
-                <span style={{ flex: 1, fontSize: 10.5, color: P.faint, lineHeight: '13px' }}>Near a wall it turns with it and sits against the face</span>
-              </div>
-              <div className="sp-row" style={{ marginTop: 4 }}>
-                <span style={{ flex: 1, fontSize: 10.5, color: P.faint, lineHeight: '13px' }}>Height follows the walls</span>
-                <button className="dp-chip" onClick={() => setColumnCfg({ h: cfg.h })} {...tip(`Use the wall height (${fmtMm(cfg.h)} mm)`)}>= Wall {fmtMm(cfg.h)}</button>
-              </div>
-            </Section>
-          )}
-
-          {tool === 'beam' && (
-            <Section title="Beam">
-              <BeamArt turned={!!bcfg.rot} />
-              <div className="sp-grid" style={{ gridTemplateColumns: '1fr 1fr 1fr', marginTop: 10 }}>
-                <NumField cap="Width" value={bcfg.w} unit="mm" min={10} onCommit={v => setBeamCfg({ w: v })} />
-                <NumField cap="Depth" value={bcfg.d} unit="mm" min={10} onCommit={v => setBeamCfg({ d: v })} tip={tip('How far the beam hangs below its top')} />
-                <NumField cap="Top level" value={bcfg.top} unit="mm" min={10} onCommit={v => setBeamCfg({ top: v })} tip={tip('Beam top from the floor — usually the ceiling')} />
-              </div>
-              <div className="dp-steps" style={{ marginTop: 6 }}>
-                {([[250, 500], [300, 500], [300, 600], [200, 400]] as [number, number][]).map(([w, d]) => (
-                  <button key={`${w}x${d}`} className={`dp-step${bcfg.w === w && bcfg.d === d ? ' on' : ''}`} onClick={() => setBeamCfg({ w, d })} {...tip(`${w} wide, ${d} deep`)}>{w}×{d}</button>
-                ))}
-              </div>
-              <div className="sp-row" style={{ marginTop: 6 }}>
-                <span style={{ flex: 1, fontSize: 10.5, color: P.faint, lineHeight: '13px' }}>Top sits at the ceiling</span>
-                <button className="dp-chip" onClick={() => setBeamCfg({ top: cfg.h })} {...tip(`Use the wall height (${fmtMm(cfg.h)} mm)`)}>= Wall {fmtMm(cfg.h)}</button>
-              </div>
-              <div className="sp-row" style={{ marginTop: 4 }}>
-                <button className={`dp-chip${bcfg.rot ? ' on' : ''}`} onClick={() => setBeamCfg({ rot: bcfg.rot ? 0 : 90 })} {...tip('Span the other way — across instead of the shortest gap', 'R')}>
-                  <Icon name="rotate" size={18} />Other way<kbd>R</kbd>
-                </button>
-                <span style={{ flex: 1, fontSize: 10.5, color: P.faint, lineHeight: '13px' }}>Length is found from the walls / columns it rests on</span>
-              </div>
-            </Section>
-          )}
-
-          {(tool === 'wall' || !tool) && <Section title="Wall">
-            <span style={{ display: 'block', fontSize: 10.5, color: P.faint, lineHeight: '13px', marginBottom: 8 }}>
-              Click the inside corners of the room — the thickness goes outward, so the room size stays exact
-            </span>
-            <div className="sp-grid" style={{ gridTemplateColumns: '1fr 1fr' }}>
-              <NumField cap="Height" value={cfg.h} unit="mm" onCommit={v => setWallCfg({ h: v })} tip={tip('Height of the next walls')} />
-              <NumField cap="Thickness" value={cfg.t} unit="mm" min={10} onCommit={v => setWallCfg({ t: v })} tip={tip('Thickness of the next walls')} />
-            </div>
-            <div className="dp-steps" style={{ marginTop: 6 }}>
-              {[100, 150, 200, 250, 300].map(t => (
-                <button key={t} className={`dp-step${cfg.t === t ? ' on' : ''}`} onClick={() => setWallCfg({ t })} {...tip(`${t} mm wall`)}>{t}</button>
-              ))}
-            </div>
-            <span className="dp-cap" style={{ display: 'block', margin: '12px 0 5px' }}>Typed angle</span>
-            <div className="dp-seg">
-              <button className={cfg.angle === 'axis' ? 'on' : ''} onClick={() => setWallCfg({ angle: 'axis' })}
-                {...tip('Angle from the X axis, counter-clockwise (0° right, 90° up)')}><AngleGlyph corner={false} />From X axis</button>
-              <button className={cfg.angle === 'corner' ? 'on' : ''} onClick={() => setWallCfg({ angle: 'corner' })}
-                {...tip('Angle between the last wall and the new one — 90 turns left, −90 turns right')}><AngleGlyph corner />Between walls</button>
-            </div>
-          </Section>}
-
-          <Section title="Floor" right={<button className={`dp-switch${floor.on ? ' on' : ''}`} onClick={() => useSpace.setState(s => ({ floor: { ...s.floor, on: !s.floor.on } }))}
-            aria-pressed={floor.on} aria-label="Automatic floor" {...tip(`Automatic floor ${floor.on ? 'on' : 'off'} — follows the walls`)} />}>
-            <div className="sp-grid" style={{ gridTemplateColumns: '1fr 1fr', alignItems: 'end' }}>
-              <NumField cap="Overhang" value={floor.over} unit="mm" min={-1} onCommit={v => useSpace.setState(s => ({ floor: { ...s.floor, over: Math.max(0, v) } }))}
-                tip={tip('How far the floor runs past the outer face of the walls')} />
-              <div style={{ fontSize: 10.5, color: P.faint, lineHeight: '13px', paddingBottom: 3 }}>No thickness — sits under the walls</div>
-            </div>
-            <span className="dp-cap" style={{ display: 'block', margin: '12px 0 5px' }}>Materials</span>
-            <div className="sp-row">
-              <div className="sp-swatch" {...tip('Wall material — will be chosen in the material manager')}>
-                {mats && <img src={mats.swatch.wall} alt="" />}<div><b>Plaster</b><small>Wall</small></div>
-              </div>
-              <div className="sp-swatch" {...tip('Floor material — will be chosen in the material manager')}>
-                {mats && <img src={mats.swatch.floor} alt="" />}<div><b>Light oak</b><small>Floor</small></div>
-              </div>
-            </div>
-          </Section>
-
-          <Section title="Layers">
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
-              {([['wall', layers.wall, 'Wall'], ['struct', layers.struct, 'Structure'], ['floor', layers.floor, 'Floor']] as ['wall' | 'floor' | 'struct', string | null, string][]).map(([k, id, def]) => {
-                const l = layerOf(id), on = show[k];
-                const use = k === 'wall' ? plural(walls.length, 'wall') : k === 'struct' ? (cols.length + beams.length ? `${cols.length} col · ${beams.length} beam` : 'empty') : floor.on && (walls.length || cols.length) ? 'auto' : 'off';
-                return (
-                  <div key={k} className="sp-layer" {...tip(l ? `Layer "${l.name}" in the layer manager` : `Created in the layer manager with the first ${k === 'struct' ? 'column or beam' : 'wall'}`)}>
-                    <i style={{ background: l?.color ?? '#e7e2da' }} /><span>{l?.name ?? def}</span>
-                    <em>{use}</em>
-                    <button className={`sp-eye${on ? '' : ' off'}`} aria-pressed={on} aria-label={`${def} visibility`}
-                      onClick={() => useSpace.setState(s => ({ show: { ...s.show, [k]: !s.show[k] }, ...(k !== 'floor' && on ? { sel: null, hover: null } : {}) }))}>
-                      <Icon name="eye" size={16} muted={!on} />
+        <div style={{ flex: 1, minHeight: 0, display: 'flex' }}>
+          {/* Ray: düğmeler ayrı; seçilenin ayarları yanda. */}
+          <div className="sp-rail">
+            {SP_RAIL.map((g, gi) => (
+              <React.Fragment key={g.cap}>
+                <div className={`sp-rcap${gi ? '' : ' first'}`}>{g.cap}</div>
+                {g.items.map(it => {
+                  const pg = it.soon ? null : (it.id as Page), on = pg === page, live = !!pg && PAGE_INFO[pg].tool === tool && !!tool;
+                  return (
+                    <button key={it.id} className={`sp-rbtn${on ? ' on' : ''}${live ? ' live' : ''}${it.soon ? ' soon' : ''}`} aria-pressed={on} aria-disabled={it.soon}
+                      onClick={() => pick(it)} {...tip(it.desc)}>
+                      <Icon name={it.icon} size={24} />{it.label}
                     </button>
-                  </div>
-                );
-              })}
+                  );
+                })}
+              </React.Fragment>
+            ))}
+          </div>
+          <div className="dp-scroll" style={{ flex: 1, minWidth: 0, overflowY: 'auto', overflowX: 'hidden' }}>
+            {/* Sayfa başlığı: ne · tek cümle ne yapılır · (araçsa) büyük başlat / durdur. */}
+            <div className="sp-page">
+              <div className="sp-ptitle"><Icon name={info.icon} size={22} />{info.title}</div>
+              <p className="sp-pline">{info.line}</p>
+              {info.tool && (
+                <button className={`sp-go${running ? ' on' : ''}`} onClick={() => (running ? exitSpaceTool() : startSpaceTool(info.tool!))}
+                  {...tip(running ? 'Stop' : info.go!, running ? 'Esc' : undefined)}>
+                  {running ? <><i />{info.busy}<span>Stop · Esc</span></> : <><Icon name={info.icon} size={20} />{info.go}</>}
+                </button>
+              )}
             </div>
-          </Section>
 
-          <Section title="Drafting aids" closed>
-            <div className="dp-chips">
-              <button className={`dp-chip${ortho ? ' on' : ''}`} onClick={toggleOrtho} aria-pressed={ortho} {...tip('Ortho — walls only horizontal / vertical (Shift flips it)', 'F8')}>
-                <Icon name="ortho" size={18} />Ortho<kbd>F8</kbd>
-              </button>
-              <button className={`dp-chip${polar ? ' on' : ''}`} onClick={() => setAids({ polar: !polar })} aria-pressed={polar} {...tip(`Polar — angles lock every ${polarStep}°`, 'F10')}>
-                <Icon name="polar" size={18} />Polar<kbd>F10</kbd>
-              </button>
-              <button className={`dp-chip wide${snapOn ? ' on' : ''}`} onClick={() => setSnapOn(!snapOn)} aria-pressed={snapOn} {...tip('Object snap — wall ends, faces, middles', 'F3')}>
-                <Icon name="snap" size={18} />Object snap<kbd>F3</kbd>
-              </button>
-              {snapKinds.map(([k, l]) => {
-                const on = !!snapSettings[k as unknown as SnapType];
-                return (
-                  <button key={k} className={`dp-chip${on ? ' on' : ''}${snapOn ? '' : ' dim'}`} onClick={() => toggleSnap(k as unknown as SnapType)} aria-pressed={on}
-                    {...tip(k === 'nearest' ? 'Nearest — start a wall anywhere on another wall (T join)' : `${l} snap`)}>
-                    <SnapGlyph kind={k} size={18} color="currentColor" />{l}
+            {page === 'wall' && selWall && (
+              <Section title="Selected wall" right={close}>
+                <div className="sp-grid" style={{ gridTemplateColumns: '1fr 1fr' }}>
+                  <NumField cap="Length" value={selLen} unit="mm" onCommit={v => setWallLength(selWall.id, v)} tip={tip('Inside length (room side)')} />
+                  <NumField cap="Angle" value={selAng} unit="°" deg onCommit={v => setWallAngle(selWall.id, v)} tip={tip('From the X axis, counter-clockwise')} />
+                  <NumField cap="Height" value={selWall.h} unit="mm" onCommit={v => patchWall(selWall.id, { h: v })} />
+                  <NumField cap="Thickness" value={selWall.t} unit="mm" min={10} onCommit={v => patchWall(selWall.id, { t: v })} />
+                </div>
+                <div className="sp-row" style={{ marginTop: 10, justifyContent: 'flex-end' }}>
+                  <button className="sp-del" onClick={() => deleteWall(selWall.id)} {...tip('Delete the wall', 'Del')}><Icon name="delete" size={16} />Delete</button>
+                </div>
+              </Section>
+            )}
+            {page === 'wall' && (
+              <Section title={selWall ? 'New walls' : 'Size'}>
+                <div className="sp-grid" style={{ gridTemplateColumns: '1fr 1fr' }}>
+                  <NumField cap="Height" value={cfg.h} unit="mm" onCommit={v => setWallCfg({ h: v })} />
+                  <NumField cap="Thickness" value={cfg.t} unit="mm" min={10} onCommit={v => setWallCfg({ t: v })} />
+                </div>
+                <div className="dp-steps" style={{ marginTop: 6 }}>
+                  {[100, 150, 200, 250, 300].map(t => (
+                    <button key={t} className={`dp-step${cfg.t === t ? ' on' : ''}`} onClick={() => setWallCfg({ t })} {...tip(`${t} mm thick`)}>{t}</button>
+                  ))}
+                </div>
+              </Section>
+            )}
+
+            {page === 'column' && selCol && (
+              <Section title="Selected column" right={close}>
+                <div className="sp-grid" style={{ gridTemplateColumns: '1fr 1fr' }}>
+                  <NumField cap="Width" value={selCol.w} unit="mm" min={10} onCommit={v => setColumnSize(selCol.id, 'w', v)} />
+                  <NumField cap="Depth" value={selCol.d} unit="mm" min={10} onCommit={v => setColumnSize(selCol.id, 'd', v)} />
+                  <NumField cap="Height" value={selCol.h} unit="mm" min={10} onCommit={v => patchColumn(selCol.id, { h: v })} />
+                  <NumField cap="Angle" value={selCol.rot} unit="°" deg onCommit={v => patchColumn(selCol.id, { rot: normDeg(v) })} />
+                </div>
+                <div className="sp-row" style={{ marginTop: 10 }}>
+                  <span className="sp-note">Click an orange distance to move it</span>
+                  <button className="sp-del" onClick={() => deleteItem(selCol.id)} {...tip('Delete the column', 'Del')}><Icon name="delete" size={16} />Delete</button>
+                </div>
+              </Section>
+            )}
+            {page === 'column' && (
+              <Section title={selCol ? 'New columns' : 'Size'}>
+                <ColumnArt w={ccfg.w} d={ccfg.d} rot={ccfg.rot} />
+                <div className="dp-steps" style={{ marginTop: 8 }}>
+                  {([[300, 300], [400, 400], [300, 500], [300, 600], [500, 500]] as [number, number][]).map(([w, d]) => (
+                    <button key={`${w}x${d}`} className={`dp-step${ccfg.w === w && ccfg.d === d ? ' on' : ''}`} onClick={() => setColumnCfg({ w, d })} {...tip(`${w} × ${d} mm`)}>{w}×{d}</button>
+                  ))}
+                </div>
+                <div className="sp-grid" style={{ gridTemplateColumns: '1fr 1fr 1fr', marginTop: 8 }}>
+                  <NumField cap="Width" value={ccfg.w} unit="mm" min={10} onCommit={v => setColumnCfg({ w: v })} />
+                  <NumField cap="Depth" value={ccfg.d} unit="mm" min={10} onCommit={v => setColumnCfg({ d: v })} />
+                  <NumField cap="Height" value={ccfg.h} unit="mm" min={10} onCommit={v => setColumnCfg({ h: v })} />
+                </div>
+                <div className="sp-row" style={{ marginTop: 8 }}>
+                  <button className="dp-chip" onClick={() => setColumnCfg({ rot: ccfg.rot ? 0 : 90 })} {...tip('Turn 90° — width and depth swap', 'R')}>
+                    <Icon name="rotate" size={18} />Turn<kbd>R</kbd>
                   </button>
-                );
-              })}
-            </div>
-          </Section>
+                  {ccfg.h !== cfg.h && wallH(v => setColumnCfg({ h: v }), 'columns')}
+                </div>
+              </Section>
+            )}
+
+            {page === 'beam' && selBeam && (
+              <Section title="Selected beam" right={close}>
+                <div className="sp-grid" style={{ gridTemplateColumns: '1fr 1fr' }}>
+                  <NumField cap="Length" value={dist(selBeam.a, selBeam.b)} unit="mm" onCommit={v => setBeamLength(selBeam.id, v)} />
+                  <NumField cap="Width" value={selBeam.w} unit="mm" min={10} onCommit={v => patchBeam(selBeam.id, { w: v })} />
+                  <NumField cap="Depth" value={selBeam.d} unit="mm" min={10} onCommit={v => patchBeam(selBeam.id, { d: v })} tip={tip('How far it hangs down')} />
+                  <NumField cap="Top level" value={selBeam.top} unit="mm" min={10} onCommit={v => patchBeam(selBeam.id, { top: v })} tip={tip('Top of the beam from the floor')} />
+                </div>
+                <div className="sp-row" style={{ marginTop: 10 }}>
+                  <span className="sp-note">Click an orange distance to move it</span>
+                  <button className="sp-del" onClick={() => deleteItem(selBeam.id)} {...tip('Delete the beam', 'Del')}><Icon name="delete" size={16} />Delete</button>
+                </div>
+              </Section>
+            )}
+            {page === 'beam' && (
+              <Section title={selBeam ? 'New beams' : 'Size'}>
+                <BeamArt turned={!!bcfg.rot} />
+                <div className="dp-steps" style={{ marginTop: 8 }}>
+                  {([[250, 500], [300, 500], [300, 600], [200, 400]] as [number, number][]).map(([w, d]) => (
+                    <button key={`${w}x${d}`} className={`dp-step${bcfg.w === w && bcfg.d === d ? ' on' : ''}`} onClick={() => setBeamCfg({ w, d })} {...tip(`${w} wide, ${d} deep`)}>{w}×{d}</button>
+                  ))}
+                </div>
+                <div className="sp-grid" style={{ gridTemplateColumns: '1fr 1fr 1fr', marginTop: 8 }}>
+                  <NumField cap="Width" value={bcfg.w} unit="mm" min={10} onCommit={v => setBeamCfg({ w: v })} />
+                  <NumField cap="Depth" value={bcfg.d} unit="mm" min={10} onCommit={v => setBeamCfg({ d: v })} tip={tip('How far it hangs down')} />
+                  <NumField cap="Top" value={bcfg.top} unit="mm" min={10} onCommit={v => setBeamCfg({ top: v })} tip={tip('Top of the beam from the floor')} />
+                </div>
+                <div className="sp-row" style={{ marginTop: 8 }}>
+                  <button className={`dp-chip${bcfg.rot ? ' on' : ''}`} onClick={() => setBeamCfg({ rot: bcfg.rot ? 0 : 90 })} {...tip('Span the other way', 'R')}>
+                    <Icon name="rotate" size={18} />Other way<kbd>R</kbd>
+                  </button>
+                  {bcfg.top !== cfg.h && wallH(v => setBeamCfg({ top: v }), 'the beam top')}
+                </div>
+              </Section>
+            )}
+
+            {page === 'floor' && (
+              <Section title="Settings">
+                <div className="sp-row">
+                  <span style={{ flex: 1, fontSize: 12, fontWeight: 500 }}>Automatic floor</span>
+                  <button className={`dp-switch${floor.on ? ' on' : ''}`} onClick={() => useSpace.setState(s => ({ floor: { ...s.floor, on: !s.floor.on } }))}
+                    aria-pressed={floor.on} aria-label="Automatic floor" {...tip(floor.on ? 'Turn the floor off' : 'Turn the floor on')} />
+                </div>
+                <div className="sp-grid" style={{ gridTemplateColumns: '1fr 1fr', marginTop: 8 }}>
+                  <NumField cap="Overhang" value={floor.over} unit="mm" min={-1} onCommit={v => useSpace.setState(s => ({ floor: { ...s.floor, over: Math.max(0, v) } }))}
+                    tip={tip('How far the floor runs past the walls')} />
+                </div>
+                <span className="dp-cap" style={{ display: 'block', margin: '12px 0 5px' }}>Materials</span>
+                <div className="sp-row">
+                  <div className="sp-swatch" {...tip('Wall material')}>{mats && <img src={mats.swatch.wall} alt="" />}<div><b>Plaster</b><small>Wall</small></div></div>
+                  <div className="sp-swatch" {...tip('Floor material')}>{mats && <img src={mats.swatch.floor} alt="" />}<div><b>Light oak</b><small>Floor</small></div></div>
+                </div>
+              </Section>
+            )}
+
+            {page === 'layers' && (
+              <Section title="Visibility">
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+                  {([['wall', layers.wall, 'Wall'], ['struct', layers.struct, 'Structure'], ['floor', layers.floor, 'Floor']] as ['wall' | 'floor' | 'struct', string | null, string][]).map(([k, id, def]) => {
+                    const l = layerOf(id), on = show[k];
+                    const use = k === 'wall' ? plural(walls.length, 'wall') : k === 'struct' ? (cols.length + beams.length ? `${cols.length} col · ${beams.length} beam` : 'empty') : floor.on && (walls.length || cols.length) ? 'auto' : 'off';
+                    return (
+                      <div key={k} className="sp-layer" {...tip(l ? `Layer "${l.name}" in the layer manager` : 'Made with the first item')}>
+                        <i style={{ background: l?.color ?? '#e7e2da' }} /><span>{l?.name ?? def}</span>
+                        <em>{use}</em>
+                        <button className={`sp-eye${on ? '' : ' off'}`} aria-pressed={on} aria-label={`${def} visibility`}
+                          onClick={() => useSpace.setState(s => ({ show: { ...s.show, [k]: !s.show[k] }, ...(k !== 'floor' && on ? { sel: null, hover: null } : {}) }))}>
+                          <Icon name="eye" size={16} muted={!on} />
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              </Section>
+            )}
+
+            {page === 'aids' && (
+              <>
+                <Section title="While drawing">
+                  <div className="dp-chips">
+                    <button className={`dp-chip${ortho ? ' on' : ''}`} onClick={toggleOrtho} aria-pressed={ortho} {...tip('Only horizontal / vertical (Shift flips it)', 'F8')}>
+                      <Icon name="ortho" size={18} />Ortho<kbd>F8</kbd>
+                    </button>
+                    <button className={`dp-chip${polar ? ' on' : ''}`} onClick={() => setAids({ polar: !polar })} aria-pressed={polar} {...tip(`Angles lock every ${polarStep}°`, 'F10')}>
+                      <Icon name="polar" size={18} />Polar<kbd>F10</kbd>
+                    </button>
+                    <button className={`dp-chip wide${snapOn ? ' on' : ''}`} onClick={() => setSnapOn(!snapOn)} aria-pressed={snapOn} {...tip('Snap to corners, faces, middles', 'F3')}>
+                      <Icon name="snap" size={18} />Snap<kbd>F3</kbd>
+                    </button>
+                    {snapKinds.map(([k, l]) => {
+                      const on = !!snapSettings[k as unknown as SnapType];
+                      return (
+                        <button key={k} className={`dp-chip${on ? ' on' : ''}${snapOn ? '' : ' dim'}`} onClick={() => toggleSnap(k as unknown as SnapType)} aria-pressed={on} {...tip(`${l} snap`)}>
+                          <SnapGlyph kind={k} size={18} color="currentColor" />{l}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </Section>
+                <Section title="Typed angle">
+                  <div className="dp-seg">
+                    <button className={cfg.angle === 'axis' ? 'on' : ''} onClick={() => setWallCfg({ angle: 'axis' })}
+                      {...tip('From the X axis (0° right, 90° up)')}><AngleGlyph corner={false} />From X axis</button>
+                    <button className={cfg.angle === 'corner' ? 'on' : ''} onClick={() => setWallCfg({ angle: 'corner' })}
+                      {...tip('Between the last wall and the new one (90 = turn left)')}><AngleGlyph corner />Between walls</button>
+                  </div>
+                </Section>
+              </>
+            )}
+          </div>
         </div>
         <div onMouseEnter={() => { if (hint) keepHint(); }} onMouseLeave={dropHint} style={{
           display: 'flex', alignItems: 'flex-start', gap: 7, minHeight: 34, padding: '9px 14px', boxSizing: 'border-box', borderTop: `1px solid ${P.soft}`,
