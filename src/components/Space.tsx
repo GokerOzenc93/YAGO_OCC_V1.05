@@ -128,6 +128,12 @@ function outlines(g: Graph): Map<string, Ol> {
 /** Zeminler: HER ZAMAN DİKDÖRTGEN (Goker, 17 Aralık 2026 — "zemin her zaman dikdörtgen olsun, duvarın anlık en dış sınırlarını görsün").
  *  Her bağlı duvar grubunun konturlarının en dış sınırı (plan X / Y'ye hizalı kutu) taşma kadar büyütülür; üst üste binen kutular birleşir
  *  (aynı düzlemde iki zemin z-fight yapmasın). Çizim sürerken imleçteki geçici duvar da sayılır → zemin canlı büyür. */
+/** Yürüme kipi (RenderMode) çarpışması: duvarların dış hat parçaları, dünya XZ düzleminde [x1, z1, x2, z2] (plan y → dünya −z). */
+export function wallCollisionSegments(): number[][] {
+  const s = useSpace.getState(), out: number[][] = [];
+  for (const o of outlines({ nodes: s.nodes, walls: s.walls }).values()) for (const [p, q] of o.edges) out.push([p.x, -p.y, q.x, -q.y]);
+  return out;
+}
 function floorsOf(g: Graph, over: number): P2[][] {
   const ol = outlines(g), parent = new Map<string, string>();
   const find = (x: string): string => { let r = x; while (parent.get(r) !== r) r = parent.get(r)!; parent.set(x, r); return r; };
@@ -841,7 +847,9 @@ export function spaceMats(): Mats {
   setTimeout(() => void upgrade(), 50);
   const wallBase = wall(0), wallHover = wall(0.12), wallSel = wall(0.3);
   // Realtime render: üzerine gelme / seçim görünümleri izde temel duvar malzemesiyle çizilir (vurgu değişince sahne yeniden kurulmaz).
-  wallHover.userData.rtBase = wallBase; wallSel.userData.rtBase = wallBase;
+  // Render eşi: aynı dokular, kabartma çok hafif — güneş yalayınca iri pütür değil boyalı sıva görünsün; ortam ışığını render sahnesinden alır.
+  const wallRt = wall(0); wallRt.normalScale.setScalar(0.16); wallRt.envMapIntensity = 1;
+  wallBase.userData.rtBase = wallRt; wallHover.userData.rtBase = wallBase; wallSel.userData.rtBase = wallBase;
   MATS = {
     wall: { base: wallBase, hover: wallHover, sel: wallSel, temp: wall(0.12, 0.62) },
     hatch: { base: hatchMat('#78716c', '#f1ede6'), hover: hatchMat('#c2410c', '#f8ece0'), sel: hatchMat('#ea580c', '#fcdcc4'), temp: hatchMat('#ea580c', '#fff6ee') },

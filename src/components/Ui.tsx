@@ -820,9 +820,6 @@ export const ToggleIconButton: React.FC<ToggleIconButtonProps> = ({ active, onCl
 type PresetProps = Omit<IconButtonProps, 'icon' | 'title'>;
 const preset = (icon: IconName, title: string): React.FC<PresetProps> => (props) => <IconButton icon={icon} title={title} {...props} />;
 export const AddBoxButton = preset('add-box', 'Add Box (B)');
-export const ViewSolidButton = preset('view-solid', 'Solid View');
-export const ViewWireframeButton = preset('view-wireframe', 'Wireframe View');
-export const ViewXRayButton = preset('view-xray', 'X-Ray View');
 
 const STATUS_BAR: React.CSSProperties = {
   bottom: '38px', height: '26px', display: 'flex', alignItems: 'center', padding: '0 14px', gap: '10px', background: TOKENS.bg,
@@ -1440,7 +1437,7 @@ const TOOL_ROW: React.CSSProperties = {
 
 export const Toolbar: React.FC<{ onOpenCatalog: () => void }> = ({ onOpenCatalog }) => {
   const s = useStoreFields('setActiveTool', 'activeTool', 'addShape', 'selectedShapeId',
-    'viewMode', 'setViewMode', 'cycleViewMode', 'shapes', 'updateShape', 'deleteShape',
+    'viewMode', 'setViewMode', 'shapes', 'updateShape', 'deleteShape',
     'panelSelectMode', 'setPanelSelectMode', 'showOutlines', 'setShowOutlines');
   const { activeTool, setActiveTool, selectedShapeId, panelSelectMode } = s;
   const [activeMenu, setActiveMenu] = useState<string | null>(null);
@@ -1467,7 +1464,6 @@ export const Toolbar: React.FC<{ onOpenCatalog: () => void }> = ({ onOpenCatalog
   const dimBtn = (icon: IconName, label: string, id: string) => (
     <TBtn icon={icon} label={label} active={dimCmdId === id} onClick={() => { if (dimCmdId === id) cancelDim(); else startDim(id); }} />
   );
-  const ViewBtn = s.viewMode === ViewMode.SOLID ? ViewSolidButton : s.viewMode === ViewMode.WIREFRAME ? ViewWireframeButton : ViewXRayButton;
   const noSel = !selectedShapeId;
   const { phone } = useChrome();
   const runMenu = (label: string) => { const vm = MENU_ACTIONS[label], dc = MENU_COMMANDS[label]; if (vm) s.setViewMode(vm); if (dc) dimRoute(dc); };
@@ -1497,10 +1493,7 @@ export const Toolbar: React.FC<{ onOpenCatalog: () => void }> = ({ onOpenCatalog
             </div>}
             {!phone && <CapSep m="0 6px" />}
             <CapGroup label="View">
-              <ViewBtn onClick={s.cycleViewMode} />
-              {/* Dördüncü kip: gerçek zamanlı ışın izleme (RenderMode.tsx) — açıkken tekrar basınca dolu görünüme döner. */}
-              <ToggleIconButton active={s.viewMode === ViewMode.RENDER} onClick={() => s.setViewMode(s.viewMode === ViewMode.RENDER ? ViewMode.SOLID : ViewMode.RENDER)}
-                title={s.viewMode === ViewMode.RENDER ? 'Realtime render: on — click for solid view' : 'Realtime render (path traced)'} icon="view-render" />
+              <ViewModeMenu mode={s.viewMode} onPick={s.setViewMode} />
               {/* Seçim kipi Body ↔ Panel ve panel çizgileri — tel görünüş düğmesinin yanında. */}
               <ToggleIconButton active={panelSelectMode} onClick={() => s.setPanelSelectMode(!panelSelectMode)}
                 title={panelSelectMode ? 'Selection: Panel — click to select whole bodies' : 'Selection: Body — click to select individual panels'}
@@ -1588,6 +1581,57 @@ export const Toolbar: React.FC<{ onOpenCatalog: () => void }> = ({ onOpenCatalog
       </div>
     </CapHideCtx.Provider>
   );
+};
+/** GÖRÜNÜM KİPİ MENÜSÜ: düğme etkin kipin ikonunu gösterir; basınca aşağı doğru dört kip açılır (dolu · tel · X-ray · gerçek zamanlı render). */
+const VIEW_MODES: [ViewMode, IconName, string, string][] = [
+  [ViewMode.SOLID, 'view-solid', 'Solid', 'Shaded panels with edges'],
+  [ViewMode.WIREFRAME, 'view-wireframe', 'Wireframe', 'Edges only'],
+  [ViewMode.XRAY, 'view-xray', 'X-Ray', 'See-through panels'],
+  [ViewMode.RENDER, 'view-render', 'Realtime render', 'Walk through the rendered scene'],
+];
+const ViewModeMenu: React.FC<{ mode: ViewMode; onPick: (m: ViewMode) => void }> = ({ mode, onPick }) => {
+  const [open, setOpen] = useState(false), btn = useRef<HTMLButtonElement>(null), [pos, setPos] = useState({ left: 0, top: 0 });
+  const cur = VIEW_MODES.find(v => v[0] === mode) ?? VIEW_MODES[0];
+  useEscapeOwner('view-mode-menu', open);
+  useEffect(() => {
+    if (!open) return;
+    const down = (e: PointerEvent) => { const t = e.target as HTMLElement | null; if (!t?.closest?.('[data-view-menu]')) setOpen(false); };
+    const key = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); setOpen(false); } };
+    const offA = listen(window, { pointerdown: down, keydown: key }, true), offB = listen(window, { resize: () => setOpen(false) });
+    return () => { offA(); offB(); };
+  }, [open]);
+  const W = 236;
+  return <>
+    <button ref={btn} type="button" data-view-menu="btn" aria-haspopup="menu" aria-expanded={open} title={`View: ${cur[2]} — click to change`}
+      onClick={() => {
+        if (!open) { const r = btn.current!.getBoundingClientRect(); setPos({ left: Math.max(6, Math.min(Math.round(r.left), window.innerWidth - W - 6)), top: Math.round(r.bottom + 7) }); }
+        setOpen(!open);
+      }}
+      style={{ width: 40, height: 30, gap: 1 }}
+      className={`${ICON_BTN} cursor-pointer ${open || mode === ViewMode.RENDER
+        ? 'bg-[#fff1e6] text-[#ea580c] shadow-[inset_0_0_0_1px_rgba(234,88,12,0.28)]' : 'text-stone-800 hover:bg-stone-100 hover:text-black'}`}>
+      <Icon name={cur[1]} size={26} />
+      <ChevronRight size={9} strokeWidth={2.6} style={{ transform: open ? 'rotate(-90deg)' : 'rotate(90deg)', transition: 'transform .16s', opacity: 0.6, marginLeft: -1 }} />
+    </button>
+    {open && createPortal(
+      <div data-view-menu="card" role="menu" className="tb-drop" style={{ ...MENU_DROP, position: 'fixed', left: pos.left, top: pos.top, marginTop: 0, zIndex: 80, width: W, fontFamily: UI_FONT }}>
+        {VIEW_MODES.map(([m, icon, label, hint], i) => {
+          const on = m === mode;
+          return <React.Fragment key={m}>
+            {i === 3 && <div style={{ height: '1px', background: '#f0ede8', margin: '4px 0' }} />}
+            <button type="button" role="menuitemradio" aria-checked={on} className="tb-mi" onClick={() => { onPick(m); setOpen(false); }}
+              style={{ ...MENU_ITEM, height: 40, padding: '0 9px 0 7px', justifyContent: 'flex-start', gap: 9, background: on ? '#fff7ed' : 'transparent', color: on ? '#ea580c' : T.textBody }}>
+              <span style={{ width: 26, height: 26, display: 'inline-flex', flexShrink: 0, color: on ? '#ea580c' : T.textStrong }}><Icon name={icon} size={26} /></span>
+              <span style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', minWidth: 0, lineHeight: 1.25 }}>
+                <span style={{ fontWeight: on ? 600 : 500 }}>{label}</span>
+                <span style={{ fontSize: '10.5px', color: '#a8a29e', fontWeight: 400, whiteSpace: 'nowrap' }}>{hint}</span>
+              </span>
+              {on && <span style={{ marginLeft: 'auto', width: 6, height: 6, borderRadius: 99, background: '#ea580c', flexShrink: 0 }} />}
+            </button>
+          </React.Fragment>;
+        })}
+      </div>, document.body)}
+  </>;
 };
 /** TELEFON MENÜSÜ: menü satırının yerine başlıkta "☰" — açılan kartta menüler alt alta (dokununca öğeleri açılır), öğe çalışınca kart kapanır. */
 const PhoneMenu: React.FC<{ run: (label: string) => void }> = ({ run }) => {

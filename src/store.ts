@@ -1168,7 +1168,7 @@ export interface AppState {
 
   activeTool: Tool; setActiveTool: (t: Tool) => void;
   cameraType: CameraType; setCameraType: (t: CameraType) => void;
-  viewMode: ViewMode; setViewMode: (m: ViewMode) => void; cycleViewMode: () => void;
+  viewMode: ViewMode; setViewMode: (m: ViewMode) => void;
   orthoMode: OrthoMode; toggleOrthoMode: () => void;
   /** Uygulama geneli nesne yakalama: ana anahtar + kipler (2B çizim, ileride panel yerleşimi vb. aynı kaynağı okur). */
   snapEnabled: boolean; setSnapEnabled: (b: boolean) => void;
@@ -1569,11 +1569,6 @@ export const useAppStore = create<AppState>((set, get) => ({
   activeTool: Tool.SELECT, setActiveTool: (t) => set({ activeTool: t }),
   cameraType: CameraType.PERSPECTIVE, setCameraType: (t) => set({ cameraType: t }),
   viewMode: ViewMode.SOLID, setViewMode: (m) => set({ viewMode: m }),
-  cycleViewMode: () => {
-    // Döngü dolu → tel → X-ray; Realtime render kendi düğmesiyle açılır (ağır kip, döngüde geçerken yüklenmesin). Render'dan döngü → dolu.
-    const order = [ViewMode.SOLID, ViewMode.WIREFRAME, ViewMode.XRAY];
-    set({ viewMode: order[(order.indexOf(get().viewMode) + 1) % order.length] });
-  },
   orthoMode: OrthoMode.OFF,
   toggleOrthoMode: () => set((s) => ({ orthoMode: s.orthoMode === OrthoMode.ON ? OrthoMode.OFF : OrthoMode.ON })),
   // Nesne yakalama — tek kaynak (Draft.ts ve sonraki tüketiciler okur).
