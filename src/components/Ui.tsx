@@ -718,7 +718,7 @@ export type IconName =
   | 'param-add' | 'params' | 'paste' | 'pin' | 'plinth' | 'polar' | 'redo' | 'report' | 'rotate' | 'ruler' | 'save' | 'save-as' | 'scale' | 'search'
   | 'select' | 'select-body' | 'select-panel' | 'settings' | 'shelf' | 'shelf-adj' | 'snap' | 'snap-center' | 'snap-endpoint' | 'snap-intersection'
   | 'snap-midpoint' | 'snap-nearest' | 'snap-perpendicular' | 'snap-quadrant' | 'snap-tangent' | 'undo' | 'unpin'
-  | 'space' | 'space-wall' | 'space-column' | 'space-beam' | 'space-door' | 'space-window' | 'space-ledge' | 'space-niche'
+  | 'space' | 'space-wall' | 'space-column' | 'space-beam' | 'space-door' | 'space-window' | 'space-ledge' | 'space-niche' | 'space-split'
   | 'view-solid' | 'view-wireframe' | 'view-xray' | 'view-render' | 'window';
 const ICON_FILES = import.meta.glob('../icons/*.svg', { query: '?raw', import: 'default', eager: true }) as Record<string, string>;
 const ICON_SRC: Record<string, { svg: string; vb: number }> = {};
