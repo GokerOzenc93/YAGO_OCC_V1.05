@@ -772,26 +772,22 @@ export function setColumnSize(id: string, axis: 'w' | 'd', v: number) {
 }
 
 // ── Kiriş ──
-/** İmleçteki kiriş (Goker, 17 Aralık 2026 — "kiriş de kolon gibi nereye yerleşecekse uzunluğunu otomatik algılasın, tıklanınca yerleşsin"):
- *  imlecin altında, kiriş kotuna uzanan iki destek (duvar / kolon / öteki kiriş) arasındaki açıklığı bulur ve onu baştan başa kaplar.
- *  Yön adayları duvar ve kolon yönleri (ve X / Y); iki ucu da bir desteğe değen EN KISA açıklık seçilir (R: ona dik olan, taşırken kendi
- *  yönüne en yakın olan). Uçlar desteğin yüzünde biter — birleşik kütle dikişsiz görünür. Yanal olarak duvar / kolon / kiriş yüzüne yaslanır
- *  ya da duvar / kolon eksenine ortalanır (Shift: serbest). Açıklık ışınları kirişin iki kenarından ve ekseninden atılır → ilk değdiği yüzde durur. */
+/** İmleçteki kiriş (Goker, 17 Aralık 2026 — "kiriş de kolon gibi nereye yerleşecekse uzunluğunu otomatik algılasın, tıklanınca yerleşsin";
+ *  "duvarlara tıklamadan, farenin durduğu yere göre hesaplansın"). Fare nerede durursa kiriş orada, açıklığı kendiliğinden bulur:
+ *  - ODA İÇİ: kiriş kotuna uzanan desteklere (duvar / kolon / öteki kiriş) iki yana ışın atılır; yön adayları duvar / kolon / kiriş yönleri
+ *    ve X / Y. Öncelik: iki ucu desteğe değen > tek ucu değen; sonra kolona oturan uç sayısı; sonra en kısa açıklık (R: ona dik olan,
+ *    taşırken kendi yönüne en yakın olan). Tek yanda destek yoksa kiriş o yanda imlece kadar uzanır (konsol); hiç destek yoksa imlece ortalı.
+ *    Uçlar desteğin yüzünde biter; yanal olarak duvar / kolon / kiriş yüzüne yaslanır ya da duvar / kolon eksenine ortalanır (Shift serbest).
+ *  - DUVARIN ÜSTÜ: kiriş o duvarın ekseni boyunca duvara oturur (duvar hattı kirişi): aynı hattaki duvar dizisinin iki ucuna kadar, köşede
+ *    bağlanan duvarın dış yüzüne kadar uzar; arada kolon / kiriş varsa onun yüzünde biter. */
 function beamAt(raw: P2, tol: number, free: boolean, cfg: { w: number; d: number; top: number; rot: number }, exId: string | null, keepAng?: number):
   { a: P2; b: P2; guides: [P2, P2][] } | null {
-  const s = get(), zb = cfg.top - cfg.d;
+  const s = get(), zb = cfg.top - cfg.d, half = cfg.w / 2, MIN = 300;
   raw = v2(Math.round(raw.x / 10) * 10, Math.round(raw.y / 10) * 10);   // 10 mm adım (kolon gibi)
-  const sup = massesOf({ nodes: s.nodes, walls: s.walls }, s.cols, s.beams.filter(b => b.id !== exId)).filter(m => m.z1 > zb + 1 && m.z0 < cfg.top - 1);
-  if (!sup.length || sup.some(m => inMass(m, raw))) return null;
-  const angs: number[] = [];
-  const addA = (a: number) => { const v = normDeg(a) % 180; if (!angs.some(x => Math.abs(x - v) < 0.05 || Math.abs(x - v) > 179.95)) angs.push(v); };
-  addA(0); addA(90);
-  for (const w of s.walls) { const a = s.nodes[w.a], b = s.nodes[w.b]; if (a && b && dist(a, b) > 1) { const g = Math.atan2(b.y - a.y, b.x - a.x) / RAD; addA(g); addA(g + 90); } }
-  for (const c of s.cols) { addA(c.rot); addA(c.rot + 90); }
-  for (const b of s.beams) if (b.id !== exId && dist(b.a, b.b) > 1) { const g = Math.atan2(b.b.y - b.a.y, b.b.x - b.a.x) / RAD; addA(g); addA(g + 90); }
-  const half = cfg.w / 2;
-  /** Açıklık: iki yöne ilk değilen yüze uzaklık + o uçta duran destek kolon mu (kolondan kolona kiriş öncelikli). */
-  const spanAt = (p: P2, u: P2) => {
+  const all = massesOf({ nodes: s.nodes, walls: s.walls }, s.cols, s.beams.filter(b => b.id !== exId)).filter(m => m.z1 > zb + 1 && m.z0 < cfg.top - 1);
+  if (all.some(m => m.kind !== 'wall' && inMass(m, raw))) return null;   // imleç bir kolonun / kirişin üstünde
+  /** İki yana açıklık (kenarlardan ve eksenden ışın; ilk değilen yüz) + o uçtaki destek kolon mu. */
+  const spanAt = (p: P2, u: P2, sup: Mass[]) => {
     const n = leftN(u);
     let tp = Infinity, tn = Infinity, cp = false, cn = false;
     for (const k of [-0.98, 0, 0.98]) {
@@ -806,26 +802,71 @@ function beamAt(raw: P2, tol: number, free: boolean, cfg: { w: number; d: number
     }
     return { tp, tn, cols: (cp ? 1 : 0) + (cn ? 1 : 0) };
   };
-  const cands = angs.map(a => ({ a, ...spanAt(raw, dirOf(a * RAD)) })).filter(c => isFinite(c.tp) && isFinite(c.tn));
-  if (!cands.length) return null;
+
+  // ── Duvarın üstü: duvar hattı kirişi ──
+  const onWall = all.find(m => m.kind === 'wall' && inMass(m, raw));
+  if (onWall) {
+    const w = s.walls.find(x => x.id === onWall.id), A = w && s.nodes[w.a], B = w && s.nodes[w.b];
+    if (!w || !A || !B || dist(A, B) < 1) return null;
+    const u = unit(sub(B, A)), at = (q: P2) => dot(sub(q, A), u);
+    const line = (x: SpaceWall) => { const a = s.nodes[x.a], b = s.nodes[x.b]; return !!a && !!b && Math.abs(cross(u, unit(sub(b, a)))) < 1e-3 && Math.abs(cross(u, sub(a, A))) < 1; };
+    // Aynı hattaki duvarların birleşik aralığı (düz devam eden duvarlar tek hat).
+    const iv = s.walls.filter(line).map(x => [at(s.nodes[x.a]), at(s.nodes[x.b])].sort((p, q) => p - q) as [number, number]).sort((p, q) => p[0] - q[0]);
+    const k0 = at(raw);
+    let lo = Math.min(at(A), at(B)), hi = Math.max(at(A), at(B));
+    for (let grow = true; grow;) { grow = false; for (const [a, b] of iv) if (b >= lo - 1 && a <= hi + 1 && (a < lo - 1e-6 || b > hi + 1e-6)) { lo = Math.min(lo, a); hi = Math.max(hi, b); grow = true; } }
+    // Uçta bağlanan (hattın dışındaki) duvarların yarı kalınlığı kadar uzar → köşeyi dış yüze dek kaplar.
+    const ext = (k: number) => {
+      const P = add(A, mul(u, k));
+      return s.walls.filter(x => !line(x) && [x.a, x.b].some(id => s.nodes[id] && dist(s.nodes[id], P) < 1)).reduce((e, x) => Math.max(e, x.t / 2), 0);
+    };
+    const p = add(A, mul(u, k0));
+    let tp = hi + ext(hi) - k0, tn = k0 - (lo - ext(lo));
+    // Arada kolon / kiriş varsa onun yüzünde biter.
+    const sp = spanAt(p, u, all.filter(m => m.kind !== 'wall'));
+    tp = Math.min(tp, sp.tp); tn = Math.min(tn, sp.tn);
+    if (tp + tn < 1) return null;
+    return { a: sub(p, mul(u, tn)), b: add(p, mul(u, tp)), guides: [[add(A, mul(u, lo)), add(A, mul(u, hi))]] };
+  }
+
+  // ── Oda içi ──
+  const angs: number[] = [];
+  const addA = (a: number) => { const v = normDeg(a) % 180; if (!angs.some(x => Math.abs(x - v) < 0.05 || Math.abs(x - v) > 179.95)) angs.push(v); };
+  addA(0); addA(90);
+  for (const w of s.walls) { const a = s.nodes[w.a], b = s.nodes[w.b]; if (a && b && dist(a, b) > 1) { const g = Math.atan2(b.y - a.y, b.x - a.x) / RAD; addA(g); addA(g + 90); } }
+  for (const c of s.cols) { addA(c.rot); addA(c.rot + 90); }
+  for (const b of s.beams) if (b.id !== exId && dist(b.a, b.b) > 1) { const g = Math.atan2(b.b.y - b.a.y, b.b.x - b.a.x) / RAD; addA(g); addA(g + 90); }
   const gap = (x: number, y: number) => { const k = Math.abs(normDeg(x - y) % 180); return Math.min(k, 180 - k); };
-  // Öncelik: iki ucu kolona oturan > bir ucu kolona > duvar / kiriş arası; eşitse en kısa açıklık.
-  cands.sort((p, q) => q.cols - p.cols || p.tp + p.tn - (q.tp + q.tn));
+  const sides = (c: { tp: number; tn: number }) => (isFinite(c.tp) ? 1 : 0) + (isFinite(c.tn) ? 1 : 0);
+  const span = (c: { tp: number; tn: number }) => (isFinite(c.tp) ? c.tp : 0) + (isFinite(c.tn) ? c.tn : 0);
+  const cands = angs.map(a => ({ a, ...spanAt(raw, dirOf(a * RAD), all) })).filter(c => sides(c) > 0);
+  // Hiç destek yoksa: imlece ortalı, varsayılan boyda (X; R ile Y).
+  if (!cands.length) {
+    const u = dirOf((keepAng ?? (cfg.rot ? 90 : 0)) * RAD);
+    return { a: sub(raw, mul(u, 1500)), b: add(raw, mul(u, 1500)), guides: [] };
+  }
+  // Öncelik: iki ucu desteğe değen > tek ucu; kolona oturan uç sayısı; en kısa açıklık.
+  cands.sort((p, q) => sides(q) - sides(p) || q.cols - p.cols || span(p) - span(q));
   let pick = cands[0];
-  if (keepAng !== undefined) pick = [...cands].sort((p, q) => gap(p.a, keepAng) - gap(q.a, keepAng) || p.tp + p.tn - (q.tp + q.tn))[0];
+  if (keepAng !== undefined) pick = [...cands].sort((p, q) => gap(p.a, keepAng) - gap(q.a, keepAng) || sides(q) - sides(p) || span(p) - span(q))[0];
   else if (cfg.rot) pick = cands.find(c => gap(c.a, cands[0].a + 90) < 0.1) ?? cands[0];
   const u = dirOf(pick.a * RAD), n = leftN(u), guides: [P2, P2][] = [];
-  let p = raw;
+  let p = raw, sp = { tp: pick.tp, tn: pick.tn };
   if (!free) {
     // Yanal yaslanma çizgileri: duvar / kolon / kiriş yüzleri, duvar eksenleri, kolonların iki ekseni (kiriş kolon hattına ortalanır).
     const lines = snapLines(s, null);
     for (const c of s.cols) { const { ux, uy } = colAxes(c.rot); lines.push({ p: sub(c.c, mul(ux, c.w / 2)), q: add(c.c, mul(ux, c.w / 2)), center: true }, { p: sub(c.c, mul(uy, c.d / 2)), q: add(c.c, mul(uy, c.d / 2)), center: true }); }
     for (const b of s.beams) if (b.id !== exId) { const P = beamPoly(b); P.forEach((x, i) => lines.push({ p: x, q: P[(i + 1) % 4] })); lines.push({ p: b.a, q: b.b, center: true }); }
-    const sn = axisSnap(raw, n, half, u, Math.max(pick.tp, pick.tn), lines, tol * 1.4);
-    if (sn) { p = add(raw, mul(n, sn.shift)); guides.push([sn.line.p, sn.line.q]); }
+    const sn = axisSnap(raw, n, half, u, Math.min(Math.max(isFinite(pick.tp) ? pick.tp : 0, isFinite(pick.tn) ? pick.tn : 0, MIN), 20000), lines, tol * 1.4);
+    if (sn) {
+      const q = add(raw, mul(n, sn.shift)), sq = spanAt(q, u, all);
+      if (sides(sq) >= sides(pick)) { p = q; sp = sq; guides.push([sn.line.p, sn.line.q]); }
+    }
   }
-  let { tp, tn } = spanAt(p, u);
-  if (!isFinite(tp) || !isFinite(tn)) { p = raw; tp = pick.tp; tn = pick.tn; guides.length = 0; }
+  // Desteği olmayan yan: imlece kadar (konsol), en az MIN boy.
+  let { tp, tn } = sp;
+  if (!isFinite(tp)) tp = Math.max(0, MIN - tn);
+  if (!isFinite(tn)) tn = Math.max(0, MIN - tp);
   return { a: sub(p, mul(u, tn)), b: add(p, mul(u, tp)), guides };
 }
 function beamCursor(raw: P2, tol: number, shift: boolean) {
@@ -1334,19 +1375,22 @@ function oakFill(S: number): { strength: number; fill: Fill } {
 }
 const HATCH_U = { uGap: { value: 7 }, uW: { value: 0.6 } };
 /** Üstten bakışta duvar kesiti: ekran uzayında 45° tarama (yakınlaştırmayla sıklaşmaz, CAD'deki gibi). */
-/** cross = kolon kesiti (betonarme): çapraz tarama, duvar taramasının ÜSTÜNDE çizilir (bindikleri yerde kolon görünür). */
-function hatchMat(ink: string, fill: string, cross = false) {
+/** Plan taraması. col = kolon kesiti (betonarme): çapraz tarama, duvar taramasının ÜSTÜNDE; beam = kiriş: ters yönde seyrek tarama,
+ *  hepsinin üstünde (Goker: "kiriş de taranmış olsun, üst görünüşten belli olmuyor"). */
+function hatchMat(ink: string, fill: string, kind: 'wall' | 'col' | 'beam' = 'wall') {
+  const cross = kind === 'col';
   return new THREE.ShaderMaterial({
     uniforms: { uInk: { value: new THREE.Color(ink) }, uFill: { value: new THREE.Color(fill) }, uGap: HATCH_U.uGap, uW: HATCH_U.uW },
     vertexShader: 'void main(){ gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
     fragmentShader: `uniform vec3 uInk; uniform vec3 uFill; uniform float uGap; uniform float uW;
       void main(){
-        float d = mod(gl_FragCoord.x - gl_FragCoord.y, uGap), k = min(d, uGap - d);
+        ${kind === 'beam' ? 'float g = uGap * 1.6; float d = mod(gl_FragCoord.x + gl_FragCoord.y, g), k = min(d, g - d);'
+          : 'float d = mod(gl_FragCoord.x - gl_FragCoord.y, uGap), k = min(d, uGap - d);'}
         ${cross ? 'float e = mod(gl_FragCoord.x + gl_FragCoord.y, uGap); k = min(k, min(e, uGap - e));' : ''}
         gl_FragColor = vec4(mix(uFill, uInk, 1.0 - smoothstep(uW, uW + 1.0, k)), 1.0);
         #include <colorspace_fragment>
       }`,
-    polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: cross ? -7 : -4,
+    polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: kind === 'beam' ? -10 : cross ? -7 : -4,
   });
 }
 /** Mekân yüzeylerinde sahnenin ortam ışığı kısılır (düz, çizgi film gibi görünmesin); eksik ışığı ortam haritası (PMREM) verir. */
@@ -1364,7 +1408,7 @@ type Mats = {
   wall: Record<WallLook, THREE.MeshStandardMaterial>; hatch: Record<WallLook, THREE.ShaderMaterial>; floor: THREE.MeshPhysicalMaterial; swatch: { wall: string; floor: string };
   /** Kolon / kiriş: duvarla AYNI sıva (birleşik kütle), yalnız derinlikte biraz daha geride → duvarla aynı düzlemde bindiği yerde duvar kazanır
    *  (iki yüz titreşmez). colHatch: plandaki kolon kesiti. */
-  col: Record<WallLook, THREE.MeshStandardMaterial>; colHatch: Record<WallLook, THREE.ShaderMaterial>;
+  col: Record<WallLook, THREE.MeshStandardMaterial>; colHatch: Record<WallLook, THREE.ShaderMaterial>; beamHatch: Record<WallLook, THREE.ShaderMaterial>;
 };
 let MATS: Mats | null = null;
 export function spaceMats(): Mats {
@@ -1412,7 +1456,8 @@ export function spaceMats(): Mats {
   colBase.userData.rtBase = wallRt; colHover.userData.rtBase = wallRt; colSel.userData.rtBase = wallRt;
   MATS = {
     col: { base: colBase, hover: colHover, sel: colSel, temp: wall(0.12, 0.62, 3) },
-    colHatch: { base: hatchMat('#57534e', '#e4dfd7', true), hover: hatchMat('#c2410c', '#f6e6d8', true), sel: hatchMat('#ea580c', '#fbd5b8', true), temp: hatchMat('#ea580c', '#fff1e4', true) },
+    colHatch: { base: hatchMat('#57534e', '#e4dfd7', 'col'), hover: hatchMat('#c2410c', '#f6e6d8', 'col'), sel: hatchMat('#ea580c', '#fbd5b8', 'col'), temp: hatchMat('#ea580c', '#fff1e4', 'col') },
+    beamHatch: { base: hatchMat('#8f857b', '#eee8df', 'beam'), hover: hatchMat('#c2410c', '#f8ebdf', 'beam'), sel: hatchMat('#ea580c', '#fcdcc4', 'beam'), temp: hatchMat('#ea580c', '#fff3e8', 'beam') },
     wall: { base: wallBase, hover: wallHover, sel: wallSel, temp: wall(0.12, 0.62) },
     hatch: { base: hatchMat('#78716c', '#f1ede6'), hover: hatchMat('#c2410c', '#f8ece0'), sel: hatchMat('#ea580c', '#fcdcc4'), temp: hatchMat('#ea580c', '#fff6ee') },
     // Zemin: kalınlığı yok; derinlikte geri itilir → aynı düzlemdeki gövde altları / duvar dipleri her zaman önde (z-fight yok).
@@ -1505,7 +1550,7 @@ function wallGeometry(poly: P2[], h: number, z0 = 0, H = h + z0) {
 }
 const WallMesh: React.FC<WallProps> = React.memo(({ id, poly, pk, h, look, top, z0 = 0, H, kind = 'wall' }) => {
   const geo = useMemo(() => wallGeometry(poly, h, z0, H), [pk, h, z0, H]);   // eslint-disable-line react-hooks/exhaustive-deps
-  const flat = useMemo(() => (top && kind !== 'beam' ? new THREE.ShapeGeometry(shapeOf(poly)) : null), [pk, top, kind]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const flat = useMemo(() => (top ? new THREE.ShapeGeometry(shapeOf(poly)) : null), [pk, top]);   // eslint-disable-line react-hooks/exhaustive-deps
   // Seçili / üzerine gelinen duvarın konturu (katının kenarları): seçili = kalın turuncu + arkada kalan kenarlar soluk (duvar başka bir
   // şeyin arkasında kalsa da seçili olduğu anlaşılır); üzerine gelinen = ince açık turuncu.
   const ring = look === 'sel' || look === 'hover';
@@ -1519,8 +1564,12 @@ const WallMesh: React.FC<WallProps> = React.memo(({ id, poly, pk, h, look, top, 
   useEffect(() => () => geo.dispose(), [geo]);
   useEffect(() => () => flat?.dispose(), [flat]);
   const m = spaceMats(), wallish = kind === 'wall';
-  // Planda kiriş katısı gösterilmez (kesit düzleminin üstünde kalır — kesikli çizgiyle çizilir).
-  if (top && kind === 'beam') return null;
+  // Planda kiriş katısı yerine taranmış iz (kesikli dış hattıyla) — duvar / kolon taramasının üstünde, hangisinin üstünden geçerse geçsin görünür.
+  if (top && kind === 'beam') return flat ? (
+    <group rotation-x={-Math.PI / 2}>
+      <mesh geometry={flat} position-z={z0 + h + 1.2} material={m.beamHatch[look]} userData={{ spaceWall: id }} renderOrder={3} />
+    </group>
+  ) : null;
   return (
     // Plan (x, y) → dünya (x, z = −y); katı yerel +Z'ye (yukarı) çekilir.
     <group rotation-x={-Math.PI / 2}>
