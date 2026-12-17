@@ -335,7 +335,7 @@ export interface CurveHit { src: Src; c: Curve; p: V }
 type Scan = { snap: SnapHit3 | null; curve: CurveHit | null };
 /** 3B nesne yakalama + imlecin altındaki kenar. Mesafeler ekran pikselinde ölçülür; `from` dik / teğet için son noktadır. */
 export function scan(cur: Cursor, R: RCtx, on: Record<SnapKind, boolean> | null, from: V | null, pick: 'curve' | 'arc' | 'line' | null): Scan {
-  const tol = SNAP_PX, solid = useAppStore.getState().viewMode === ViewMode.SOLID;
+  const tol = SNAP_PX, vm = useAppStore.getState().viewMode, solid = vm === ViewMode.SOLID || vm === ViewMode.RENDER;
   type Cand = { p: V; kind: SnapKind; src: Src; cost: number };
   const cands: Cand[] = [], nearLines: { src: Src; c: LineC }[] = [], curves: (CurveHit & { d: number })[] = [];
   const pa = { x: 0, y: 0 }, pb = { x: 0, y: 0 }, pc = { x: 0, y: 0 };

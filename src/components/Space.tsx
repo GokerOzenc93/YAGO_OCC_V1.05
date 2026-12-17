@@ -650,7 +650,7 @@ useDraft.subscribe((a, b) => {
 // ═════════════════════════════════════════════════ 4. MALZEMELER ═════════════════════════════════════════════════
 /* Malzemeler kodla üretilir (dosya / ağ yok, yayında sorun çıkarmaz), PBR düzeninde: renk + normal + pürüzlülük haritası.
    Duvar = ince rulo dokulu boyalı sıva (1024 px / 1200 mm), zemin = uzun tahtalı, damarlı, gözenekli, pahlı açık meşe parke (2048 px / 2400 mm),
-   ince vernik (clearcoat). UV milimetre cinsinden → doku ölçüsü gerçek.
+   yağlı mat yüzey (vernik yok, düşük yansıma). UV milimetre cinsinden → doku ölçüsü gerçek.
    "Render" hissi: sahnenin güçlü ortam ışığı (4.0) mekân yüzeylerinde kısılır, yerine yumuşak bir stüdyo ortamı (PMREM) ışık ve yansıma verir;
    zeminde duvar diplerine doğru yumuşak gölgelenme (AO haritası) ve duvar dibinde koyulaşma var. Dolapların görünümü değişmez.
    Malzeme yöneticisi gelince `spaceMats().wall / floor` değiştirilecek. */
@@ -767,7 +767,7 @@ function oakFill(S: number): { strength: number; fill: Fill } {
     const mott = vn(K, 6, 6, u * 6, v * 6);
     const tone = clamp(B.tone * 0.85 + (mott - 0.5) * 0.25, 0, 1);
     let sh = 0.8 + streak * 0.3 - ring * 0.13 - pore * 0.2;
-    let h = 0.55 + (streak - 0.5) * 0.08 - ring * 0.03 - pore * 0.22, ro = 0.42 + pore * 0.2 + ring * 0.04;
+    let h = 0.55 + (streak - 0.5) * 0.08 - ring * 0.03 - pore * 0.22, ro = 0.72 + pore * 0.14 + ring * 0.03;   // yağlı mat parke: güneş / pencere yansıması parlama yapmaz
     // Pah: tahta kenarına 2.5 px kala yüzey aşağı kıvrılır, birleşim çizgisi koyu.
     const e = Math.min(ly, RH - 1 - ly, lx, Lb - 1 - lx);
     if (e < bev) { const q = 1 - e / bev; h -= q * q * 0.5; sh *= 1 - q * 0.32; ro = Math.max(ro, 0.7 * q + ro * (1 - q)); }
@@ -822,11 +822,15 @@ export function spaceMats(): Mats {
   const wall = (emissive: number, opacity = 1) => spaceLit(new THREE.MeshStandardMaterial({
     color: '#e9e3d9', map: plMap, normalMap: plNor, normalScale: new THREE.Vector2(0.55, 0.55), roughnessMap: plRough, roughness: 1, metalness: 0,
     vertexColors: true, envMapIntensity: 0.75,
+    // Yüzler derinlikte hafif geri itilir → 3B kontur çizgileri (edgeless) yüzle kavga etmeden üstte kalır (zemin daha da geride).
+    polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1,
     emissive: new THREE.Color('#ea580c'), emissiveIntensity: emissive, transparent: opacity < 1, opacity, depthWrite: opacity >= 1,
   }));
   const floorMap = tex(oak.map, true, OAK_MM), floorNor = tex(oak.normal, false, OAK_MM), floorRough = tex(oak.rough, false, OAK_MM);
   const upgrade = async () => {
-    const swap = (t: THREE.Texture, c: HTMLCanvasElement) => { t.image = c; t.needsUpdate = true; };
+    // Ölçü değiştiği için GPU dokusu baştan kurulur (önce dispose, sonra yeni kaynak): aynı dokuya büyük görüntü yazmak (texSubImage)
+    // taşma hatası verir ve doku sessizce düşük çözünürlükte kalırdı.
+    const swap = (t: THREE.Texture, c: HTMLCanvasElement) => { t.dispose(); t.source = new THREE.Source(c); t.needsUpdate = true; };
     const hp = await pbrLater(1024, plasterFill(1024));
     swap(plMap, hp.map); swap(plNor, hp.normal); swap(plRough, hp.rough);
     const hf = await pbrLater(2048, oakFill(2048));
@@ -841,7 +845,8 @@ export function spaceMats(): Mats {
     // Zemin: kalınlığı yok; derinlikte geri itilir → aynı düzlemdeki gövde altları / duvar dipleri her zaman önde (z-fight yok).
     floor: spaceLit(new THREE.MeshPhysicalMaterial({
       color: '#ece0cf', map: floorMap, normalMap: floorNor, normalScale: new THREE.Vector2(0.8, 0.8),
-      roughnessMap: floorRough, roughness: 1, metalness: 0, clearcoat: 0.35, clearcoatRoughness: 0.2, envMapIntensity: 0.9,
+      // Vernik (clearcoat) YOK, yansıma gücü düşük: kamera dönerken zeminde ışık patlaması / parlama görünmez; aydınlanma aynı kalır.
+      roughnessMap: floorRough, roughness: 1, metalness: 0, specularIntensity: 0.35, envMapIntensity: 0.55,
       polygonOffset: true, polygonOffsetFactor: 2, polygonOffsetUnits: 6,
     })),
     swatch: { wall: swatch(pl.map, 75, 45), floor: swatch(oak.map, 175, 105) },
@@ -901,7 +906,7 @@ function floorAo(floor: P2[], walls: P2[][]): THREE.CanvasTexture | null {
 }
 
 // ═════════════════════════════════════════════════ 5. SAHNE KATMANI ═════════════════════════════════════════════════
-const COL = { ink: '#292524', accent: '#ea580c', track: '#0f766e', ref: '#a8a29e', dim: '#57534e' };
+const COL = { edge: '#3f3a36', ink: '#292524', accent: '#ea580c', track: '#0f766e', ref: '#a8a29e', dim: '#57534e' };
 const keyOf = (poly: P2[]) => poly.map(p => `${p.x.toFixed(2)},${p.y.toFixed(2)}`).join(';');
 const shapeOf = (poly: P2[]) => new THREE.Shape(poly.map(p => new THREE.Vector2(p.x, p.y)));
 function worldPerPixel(camera: THREE.Camera, h: number, at: THREE.Vector3) {
@@ -1210,6 +1215,32 @@ export const SpaceLayer: React.FC = () => {
     }
     return by;
   }, [top, dg, ol, sel, hover, move]);   // eslint-disable-line react-hooks/exhaustive-deps
+  // 3B kontur (edgeless): duvar kütlesinin dış hatları ince koyu çizgiyle — alt ve üst kenarlar + köşe dikmeleri. Birleşim dikişleri
+  // (gönye yüzleri) ve düz devam eden noktalar (T bağlantısında bölünmüş duvarın arka yüzü) çizilmez → duvarlar tek kütle gibi okunur.
+  const outline3d = useMemo(() => {
+    if (top) return null;
+    const pts: [number, number, number][] = [], LIFT = 0.6;
+    const corners = new Map<string, { p: P2; h: number; dirs: P2[] }>();
+    const at = (p: P2, q: P2, h: number) => {
+      const k = `${Math.round(p.x * 2)},${Math.round(p.y * 2)}`;
+      let c = corners.get(k);
+      if (!c) corners.set(k, (c = { p, h, dirs: [] }));
+      c.h = Math.max(c.h, h); c.dirs.push(unit(sub(q, p)));
+    };
+    for (const w of dg.g.walls) {
+      const o = ol.get(w.id);
+      if (o) for (const [p, q] of o.edges) {
+        if (dist(p, q) < 0.5) continue;
+        pts.push(a3(p, LIFT), a3(q, LIFT), a3(p, w.h), a3(q, w.h));
+        at(p, q, w.h); at(q, p, w.h);
+      }
+    }
+    for (const c of corners.values()) {
+      const straight = c.dirs.length === 2 && dot(c.dirs[0], c.dirs[1]) < -0.9995;
+      if (!straight) pts.push(a3(c.p, LIFT), a3(c.p, c.h));
+    }
+    return pts;
+  }, [top, dg, ol]);
 
   const selWall = sel ? walls.find(w => w.id === sel) ?? null : null;
   const centroid = useMemo(() => {
@@ -1254,6 +1285,7 @@ export const SpaceLayer: React.FC = () => {
           })}
         </group>
       )}
+      {show.wall && outline3d && outline3d.length > 0 && <Line points={outline3d} segments color={COL.edge} lineWidth={1} renderOrder={4} transparent opacity={0.82} />}
       {show.wall && strokes && strokes.base.length > 0 && <Line points={strokes.base} segments color={COL.ink} lineWidth={1.3} renderOrder={4} />}
       {show.wall && strokes && strokes.accent.length > 0 && <Line points={strokes.accent} segments color={COL.accent} lineWidth={1.8} renderOrder={5} />}
 

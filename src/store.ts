@@ -1138,7 +1138,8 @@ export enum Tool {
   POLYLINE = 'Polyline', POLYLINE_EDIT = 'Polyline Edit',
   RECTANGLE = 'Rectangle', CIRCLE = 'Circle', DIMENSION = 'Dimension',
 }
-export enum ViewMode { WIREFRAME = 'wireframe', SOLID = 'solid', XRAY = 'xray' }
+/** RENDER: dolu görünüm + gerçek zamanlı ışın izleme (RenderMode.tsx). Raster tarafında SOLID gibi davranır. */
+export enum ViewMode { WIREFRAME = 'wireframe', SOLID = 'solid', XRAY = 'xray', RENDER = 'render' }
 export enum SnapType {
   ENDPOINT = 'endpoint', MIDPOINT = 'midpoint', CENTER = 'center', QUADRANT = 'quadrant',
   PERPENDICULAR = 'perpendicular', INTERSECTION = 'intersection', TANGENT = 'tangent', NEAREST = 'nearest',
@@ -1569,6 +1570,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   cameraType: CameraType.PERSPECTIVE, setCameraType: (t) => set({ cameraType: t }),
   viewMode: ViewMode.SOLID, setViewMode: (m) => set({ viewMode: m }),
   cycleViewMode: () => {
+    // Döngü dolu → tel → X-ray; Realtime render kendi düğmesiyle açılır (ağır kip, döngüde geçerken yüklenmesin). Render'dan döngü → dolu.
     const order = [ViewMode.SOLID, ViewMode.WIREFRAME, ViewMode.XRAY];
     set({ viewMode: order[(order.indexOf(get().viewMode) + 1) % order.length] });
   },

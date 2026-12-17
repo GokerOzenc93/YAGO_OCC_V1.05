@@ -49,6 +49,7 @@ import { type HingeTone, bodyHinges, bodyLifts, hingeCtxOf, hingeMatrix, hingeMe
 import { ErrorBoundary, MONO_FONT, UI_FONT } from './Ui';
 import { DimLayer, DraftLayer } from './DraftView';
 import { SpaceLayer } from './Space';
+import { RenderLayer, RenderBadge } from './RenderMode';
 import { useDraft } from './Draft';
 
 // ═════════════════════════════════════════════════ 1. SAHNE NESNELERİ ═════════════════════════════════════════════════
@@ -1961,7 +1962,8 @@ export const ShapeWithTransform: React.FC<{ shape: any; isSelected: boolean; orb
         onContextMenu={(e: any) => { if (isMoveRefPickActive) e.stopPropagation(); }}>
         {!isWireframe && !isXray && !shouldShowAsReference && (
           <>
-            <mesh ref={meshRef} geometry={drawGeometry} castShadow receiveShadow {...raycastProps} {...hoverProps}>
+            {/* Gövde kutusu yalnız seçim / çerçeve içindir (neredeyse saydam): gölge DÜŞÜRMEZ — gölge eklenen panellerden gelir. */}
+            <mesh ref={meshRef} geometry={drawGeometry} {...raycastProps} {...hoverProps}>
               <meshStandardMaterial color="#c8c8c8" emissive={bodyEmissive} emissiveIntensity={moveRefBodyHighlight ? 0.9 : 0}
                 metalness={0} roughness={1.0} transparent opacity={bodyOpacity}
                 side={THREE.DoubleSide} depthWrite={false} flatShading={false} polygonOffset polygonOffsetFactor={4} polygonOffsetUnits={8} />
@@ -5299,7 +5301,7 @@ function DrawerFitLayer() {
 const GL_OPTS = { antialias: true, alpha: false, preserveDrawingBuffer: true, powerPreference: 'high-performance' } as const;
 /** Ana ışık. GÖLGE yalnız dolu (solid) görünümde: X-ray / tel kafeste saydam paneller ve donanım zemine gereksiz gölge düşürmesin. */
 function ShadowLight() {
-  const solid = useAppStore(s => s.viewMode) === ViewMode.SOLID;
+  const vm = useAppStore(s => s.viewMode), solid = vm === ViewMode.SOLID || vm === ViewMode.RENDER;
   return (
     <directionalLight position={[1500, 2500, 1500]} intensity={4.8} castShadow={solid}
       shadow-mapSize-width={2048} shadow-mapSize-height={2048} shadow-bias={-0.0005}
@@ -5421,6 +5423,7 @@ const Scene: React.FC = () => {
   const upFixRef = useRef<THREE.Vector3 | null>(null);   // hareketin başındaki bakış yönü; yalnız yön değişirse (döndürme) up düzeltilir
   const { shapes, cameraType, selectedShapeId, secondarySelectedShapeId, selectShape, deleteShape, exitIsolation } =
     useStoreFields('shapes', 'cameraType', 'selectedShapeId', 'secondarySelectedShapeId', 'selectShape', 'deleteShape', 'exitIsolation');
+  const rendering = useAppStore(s => s.viewMode) === ViewMode.RENDER;
   useEffect(() => {
     const handle = (e: KeyboardEvent) => {
       // Kısayollar input/textarea içindeyken ÇALIŞMAZ (Delete gövdeyi silmesin, Escape panel satırını kapatmasın).
@@ -5551,18 +5554,22 @@ const Scene: React.FC = () => {
         <DimLayer />
         {/* Mekân katmanı: duvarlar, zemin, plan taraması, duvar çizimi / tutamaklar (Space). */}
         <SpaceLayer />
+        {/* Realtime render kipi: ekranı path tracer çizer (RenderMode). */}
+        <RenderLayer />
 
         <mesh position={[0, -1, 0]} rotation={[-Math.PI / 2, 0, 0]} receiveShadow>
           <planeGeometry args={[30000, 30000]} />
           <shadowMaterial opacity={0.12} />
         </mesh>
 
-        <GizmoHelper alignment="bottom-right" margin={[125, 155]}>
+        {/* Render kipinde sahneyi RenderLayer çizer (öncelik 1); küp yalnız kendi HUD'unu üstüne basar (öncelik 2). */}
+        <GizmoHelper key={rendering ? 'rt' : 'raster'} alignment="bottom-right" margin={[125, 155]} renderPriority={rendering ? 2 : 1}>
           <group scale={42}>
             <ViewCube />
           </group>
         </GizmoHelper>
       </Canvas>
+      <RenderBadge />
     </ErrorBoundary>
   );
 };

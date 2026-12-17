@@ -719,7 +719,7 @@ export type IconName =
   | 'select' | 'select-body' | 'select-panel' | 'settings' | 'shelf' | 'shelf-adj' | 'snap' | 'snap-center' | 'snap-endpoint' | 'snap-intersection'
   | 'snap-midpoint' | 'snap-nearest' | 'snap-perpendicular' | 'snap-quadrant' | 'snap-tangent' | 'undo' | 'unpin'
   | 'space' | 'space-wall' | 'space-column' | 'space-beam' | 'space-door' | 'space-window' | 'space-ledge' | 'space-niche'
-  | 'view-solid' | 'view-wireframe' | 'view-xray' | 'window';
+  | 'view-solid' | 'view-wireframe' | 'view-xray' | 'view-render' | 'window';
 const ICON_FILES = import.meta.glob('../icons/*.svg', { query: '?raw', import: 'default', eager: true }) as Record<string, string>;
 const ICON_SRC: Record<string, { svg: string; vb: number }> = {};
 for (const [path, svg] of Object.entries(ICON_FILES)) {
@@ -1344,7 +1344,8 @@ const MENUS: Array<{ label: string; items: MenuItem[] }> = [
   { label: 'Edit', items: [['undo', 'Undo', 'Ctrl+Z'], ['redo', 'Redo', 'Ctrl+Y'], '-', ['cut', 'Cut', 'Ctrl+X'], ['copy', 'Copy', 'Ctrl+C'],
     ['paste', 'Paste', 'Ctrl+V'], '-', ['delete', 'Delete', 'Del']] },
   { label: 'View', items: [['grid', 'Show Grid', 'G'], ['layers', 'Show Layers', 'L'], ['eye', 'Visibility', 'V'], '-',
-    ['view-solid', 'Solid View', '1'], ['view-wireframe', 'Wireframe View', '2'], ['view-xray', 'X-Ray View', '3'], '-',
+    ['view-solid', 'Solid View', '1'], ['view-wireframe', 'Wireframe View', '2'], ['view-xray', 'X-Ray View', '3'],
+    ['view-render', 'Realtime Render', '4'], '-',
     [null, 'Zoom In', 'Ctrl++'], [null, 'Zoom Out', 'Ctrl+-'], [null, 'Fit to View', 'F']] },
   { label: 'Place', items: [['add-box', 'Add Box', 'B'], ['cylinder', 'Add Cylinder', 'C'], ['catalog', '3D Objects', '3'], '-',
     ['draw-rect', '2D Shapes', '2'], ['draw-drawing', 'Sketch Tools', 'L'], ['space', 'Space Tools', '']] },
@@ -1366,7 +1367,7 @@ const MENUS: Array<{ label: string; items: MenuItem[] }> = [
   { label: 'Help', items: [['help', 'User Manual', 'F1'], ['help', 'Keyboard Shortcuts', 'Ctrl+?'], ['monitor', 'Video Tutorials', 'Ctrl+T'], '-',
     ['help', 'About', 'Ctrl+H'], ['help', 'Check Updates', 'Ctrl+U']] },
 ];
-const MENU_ACTIONS: Record<string, ViewMode> = { 'Solid View': ViewMode.SOLID, 'Wireframe View': ViewMode.WIREFRAME, 'X-Ray View': ViewMode.XRAY };
+const MENU_ACTIONS: Record<string, ViewMode> = { 'Solid View': ViewMode.SOLID, 'Wireframe View': ViewMode.WIREFRAME, 'X-Ray View': ViewMode.XRAY, 'Realtime Render': ViewMode.RENDER };
 /** Measure menüsü → ölçülendirme komutları (Dim.ts). */
 const MENU_COMMANDS: Record<string, string> = {
   Distance: 'DIST', Angle: 'MEASUREANGLE', Area: 'AREA', 'Add Dimension': 'DIM', 'Dimension Style': 'DIMSTYLE', 'Show / Hide Dimensions': 'DIMVIS',
@@ -1497,6 +1498,9 @@ export const Toolbar: React.FC<{ onOpenCatalog: () => void }> = ({ onOpenCatalog
             {!phone && <CapSep m="0 6px" />}
             <CapGroup label="View">
               <ViewBtn onClick={s.cycleViewMode} />
+              {/* Dördüncü kip: gerçek zamanlı ışın izleme (RenderMode.tsx) — açıkken tekrar basınca dolu görünüme döner. */}
+              <ToggleIconButton active={s.viewMode === ViewMode.RENDER} onClick={() => s.setViewMode(s.viewMode === ViewMode.RENDER ? ViewMode.SOLID : ViewMode.RENDER)}
+                title={s.viewMode === ViewMode.RENDER ? 'Realtime render: on — click for solid view' : 'Realtime render (path traced)'} icon="view-render" />
               {/* Seçim kipi Body ↔ Panel ve panel çizgileri — tel görünüş düğmesinin yanında. */}
               <ToggleIconButton active={panelSelectMode} onClick={() => s.setPanelSelectMode(!panelSelectMode)}
                 title={panelSelectMode ? 'Selection: Panel — click to select whole bodies' : 'Selection: Body — click to select individual panels'}
