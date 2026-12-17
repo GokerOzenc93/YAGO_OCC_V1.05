@@ -377,7 +377,9 @@ type Tool = 'wall' | 'column' | 'beam';
 type Grab = { kind: 'col'; id: string; orig: SpaceColumn; drag: boolean } | { kind: 'beam'; id: string; end: 'a' | 'b'; orig: SpaceBeam; drag: boolean }
   | { kind: 'beamMove'; id: string; orig: SpaceBeam; drag: boolean }
   /** Duvarı paralel kaydırma (ok tutamağı): n = iç yüz normali, from = okun dünya konumu, d = kayma (+ içeri), typed = yazılan değer. */
-  | { kind: 'wall'; id: string; n: P2; from: P2; d: number; typed: string; carry: Carry; orig: Pick<SpaceState, 'nodes' | 'cols' | 'beams'>; drag: boolean };
+  /** gap0 = başlarken referans karşı yüze iç mesafe (yoksa null) — yazılan değer o mesafedir; off = tutulan noktanın yüzden uzaklığı. */
+  | { kind: 'wall'; id: string; n: P2; from: P2; d: number; typed: string; carry: Carry; orig: Pick<SpaceState, 'nodes' | 'cols' | 'beams'>; drag: boolean;
+    gap0: number | null; off: number | null };
 export interface SpaceState {
   nodes: Record<string, P2>; walls: SpaceWall[]; cols: SpaceColumn[]; beams: SpaceBeam[];
   tool: Tool | null;
@@ -403,6 +405,8 @@ export interface SpaceState {
   /** Kiriş aracında imleçteki kiriş (iki destek arasına oturmuş) + yaslandığı çizgiler. */
   bghost: { beam: SpaceBeam; guides: [P2, P2][] } | null;
   grab: Grab | null;
+  /** Seçili duvarın karşı mesafesinde referans alınan kütle (duvar / kolon kimliği) — oka tıklanarak seçilir; yoksa en geniş karşı yüz. */
+  wref: string | null;
   undo: Snapshot[]; redo: Snapshot[];
 }
 const DYN0: Dyn = { field: 'len', len: null, ang: null, typed: '' };
@@ -412,7 +416,7 @@ export const useSpace = create<SpaceState>(() => ({
   ccfg: { w: 400, d: 400, h: 2700, rot: 0 },
   bcfg: { w: 250, d: 500, top: 2700, rot: 0 },
   floor: { on: true, over: 100 }, show: { wall: true, floor: true, struct: true }, layers: { wall: null, floor: null, struct: null },
-  chain: null, cursor: null, dyn: DYN0, sel: null, hover: null, move: null, ghost: null, bghost: null, grab: null, undo: [], redo: [],
+  chain: null, cursor: null, dyn: DYN0, sel: null, hover: null, move: null, ghost: null, bghost: null, grab: null, wref: null, undo: [], redo: [],
 }));
 const get = useSpace.getState, set = useSpace.setState;
 let seq = 0;
@@ -1000,11 +1004,16 @@ export function beginGrab(g: { kind: 'col'; id: string } | { kind: 'beam'; id: s
   at?: { x: number; y: number }) {
   const s = get();
   if (s.tool || s.move || s.grab) return;
+  (document.activeElement as HTMLElement | null)?.blur?.();   // açık bir ölçü girişi varsa kapanır — yazılan rakamlar taşımaya gider
   pushUndo();
   grabDown = at ?? null;
   if (g.kind === 'wall') {
     const w = s.walls.find(x => x.id === g.id), sh = w && shiftFrame(s, w);
-    if (w && sh) set({ grab: { kind: 'wall', id: w.id, n: sh.n, from: sh.mid, d: 0, typed: '', carry: carryOf(s, w), orig: { nodes: s.nodes, cols: s.cols, beams: s.beams }, drag: false }, hover: null, dyn: DYN0, cursor: null });
+    if (w && sh) set({
+      grab: { kind: 'wall', id: w.id, n: sh.n, from: sh.mid, d: 0, typed: '', carry: carryOf(s, w), orig: { nodes: s.nodes, cols: s.cols, beams: s.beams }, drag: false,
+        gap0: refGap(s, w)?.t ?? null, off: null },
+      hover: null, dyn: DYN0, cursor: null,
+    });
     if (!get().grab) set({ undo: get().undo.slice(0, -1) });
     return;
   }
@@ -1046,7 +1055,7 @@ function carryOf(s: Pick<SpaceState, 'nodes' | 'walls' | 'cols' | 'beams'>, w: S
   for (const b of s.beams) {
     if (!poly.length || polyDist(beamPoly(b), poly) > TOL) continue;
     if (Math.abs(cross(unit(sub(b.b, b.a)), d)) < 0.02) { beams.push({ id: b.id, ends: ['a', 'b'] }); continue; }
-    const ends = (['a', 'b'] as const).filter(k => pointPolyDist(b[k], poly) <= b.w / 2 + TOL);
+    const ends = (['a', 'b'] as const).filter(k => pointPolyDist(b[k], poly) <= TOL);
     if (ends.length) beams.push({ id: b.id, ends });
   }
   // Zincir: tümüyle kayan kolon / kirişe dayanan öteki kirişlerin o ucu da gelir (duvara yaslı kirişe oturan kiriş).
@@ -1056,7 +1065,7 @@ function carryOf(s: Pick<SpaceState, 'nodes' | 'walls' | 'cols' | 'beams'>, w: S
     for (const b of s.beams) {
       const cur = beams.find(x => x.id === b.id);
       if (cur?.ends.length === 2) continue;
-      const ends = (['a', 'b'] as const).filter(k => !cur?.ends.includes(k) && moved.some(P => pointPolyDist(b[k], P) <= b.w / 2 + TOL));
+      const ends = (['a', 'b'] as const).filter(k => !cur?.ends.includes(k) && moved.some(P => pointPolyDist(b[k], P) <= TOL));
       if (!ends.length) continue;
       if (cur) cur.ends.push(...ends); else beams.push({ id: b.id, ends: [...ends] });
       grow = true;
@@ -1070,6 +1079,51 @@ function shiftFrame(s: Pick<SpaceState, 'nodes' | 'walls'>, w: SpaceWall): { mid
   if (!f || !a || !b) return null;
   // Yüzün ortası değil %30'u: ortada uzunluk ölçüsünün etiketi var.
   return { mid: add(f.p, mul(sub(f.q, f.p), 0.3)), n: mul(leftN(unit(sub(b, a))), innerSide(g, w)) };
+}
+/** Duvarın KARŞISI (Goker, 17 Aralık 2026 — "duvarın karşısında ne varsa mesafesini göstererek kaydır; farklı mesafelerde birden fazla duvar
+ *  varsa oka tıklatarak referansı seçtir; iç mesafe dinamik güncellensin, ölçüden de değiştirilebilsin"): iç yüz boyunca sık aralıkla odaya
+ *  doğru ışın atılır; ilk değilen duvar / kolon yüzleri (duvarla birlikte taşınan kolonlar hariç) mesafeye göre gruplanır — her farklı
+ *  mesafe bir ölçü okudur, ok o yüzün karşısına denk gelen en uzun kesitin içinden çıkar. Eğik (paralel olmayan) yüzler sayılmaz. */
+type WallGap = { t: number; o: P2; ids: string[]; span: number };
+function wallGaps(s: Pick<SpaceState, 'nodes' | 'walls' | 'cols' | 'beams'>, w: SpaceWall): { n: P2; gaps: WallGap[] } | null {
+  const g = { nodes: s.nodes, walls: s.walls }, f = innerFace(g, w, outlines(g).get(w.id)), a = s.nodes[w.a], b = s.nodes[w.b];
+  if (!f || !a || !b || f.L < 1) return null;
+  const n = mul(leftN(unit(sub(b, a))), innerSide(g, w)), carried = carryOf(s, w).cols;
+  const ms = massesOf(g, s.cols.filter(c => !carried.includes(c.id)), []).filter(m => m.id !== w.id);
+  const N = clamp(Math.ceil(f.L / 40), 8, 400), d = sub(f.q, f.p);
+  const runs: { t: number; id: string; i0: number; i1: number }[] = [];
+  for (let i = 0; i < N; i++) {
+    const o = add(add(f.p, mul(d, (i + 0.5) / N)), mul(n, 0.5)), h = rayHit(o, n, ms);
+    if (h === null) continue;
+    const t = Math.round((h + 0.5) * 10) / 10, id = ms.find(m => inMass(m, add(o, mul(n, h + 1))))?.id ?? '';
+    const last = runs[runs.length - 1];
+    if (last && last.i1 === i - 1 && last.id === id && Math.abs(last.t - t) < 0.6) last.i1 = i; else runs.push({ t, id, i0: i, i1: i });
+  }
+  const by = new Map<number, { t: number; ids: Set<string>; span: number; best: [number, number] }>();
+  for (const r of runs) {
+    if (r.i1 === r.i0) continue;   // tek örnek: eğik yüz ya da kıl payı değme
+    const k = Math.round(r.t), e = by.get(k) ?? { t: r.t, ids: new Set<string>(), span: 0, best: [r.i0, r.i1] as [number, number] };
+    e.ids.add(r.id); e.span += r.i1 - r.i0 + 1;
+    if (r.i1 - r.i0 > e.best[1] - e.best[0]) e.best = [r.i0, r.i1];
+    by.set(k, e);
+  }
+  const gaps = [...by.values()].map(e => {
+    // Uzun kesitte ok %30'dan çıkar (ortada duvarın uzunluk etiketi var), kısa kesitte ortasından.
+    const [i0, i1] = e.best, len = ((i1 - i0 + 1) / N) * f.L, k = (i0 + (i1 - i0 + 1) * (len > 1200 ? 0.3 : 0.5)) / N;
+    return { t: e.t, o: add(f.p, mul(d, k)), ids: [...e.ids], span: e.span };
+  }).sort((p, q) => p.t - q.t);
+  return { n, gaps };
+}
+/** Referans karşı yüz: oka tıklanarak seçilen (wref), yoksa en geniş karşı yüz (eşitse yakın olan). */
+function refGap(s: Pick<SpaceState, 'nodes' | 'walls' | 'cols' | 'beams' | 'wref'>, w: SpaceWall, wg = wallGaps(s, w)): WallGap | null {
+  if (!wg || !wg.gaps.length) return null;
+  return wg.gaps.find(x => !!s.wref && x.ids.includes(s.wref)) ?? [...wg.gaps].sort((p, q) => q.span - p.span || p.t - q.t)[0];
+}
+/** Karşı mesafeyi v yapar: duvar o kadar kayar (bağlı duvar / kolon / kiriş birlikte). */
+function setWallGap(id: string, gp: WallGap, v: number) {
+  if (!(v >= 0)) return;
+  set({ wref: gp.ids[0] ?? null });
+  shiftWall(id, gp.t - v);
 }
 /** Kaymayı uygular (her zaman ilk duruma göre — birikmez). */
 function applyShift(d: number) {
@@ -1087,7 +1141,13 @@ function applyShift(d: number) {
 function wallShiftCursor(raw: P2) {
   const g = get().grab;
   if (g?.kind !== 'wall' || g.typed) return;
-  applyShift(Math.round(dot(sub(raw, g.from), g.n) / 10) * 10);   // 10 mm adım; kesin değer yazılır
+  const k = dot(sub(raw, g.from), g.n);
+  // İlk imleç konumu tutulan noktadır: duvar oradan itibaren imleçle gider (tutamak yüzün önünde durduğu için sıçramaz).
+  if (g.off === null) { set({ grab: { ...g, off: k - g.d } }); return; }
+  let d = k - g.off;
+  // 10 mm adım: referans varsa KARŞI MESAFE yuvarlanır (karşı yüzün ötesine geçmez), yoksa kayma. Kesin değer yazılır.
+  if (g.gap0 !== null) d = g.gap0 - Math.max(0, Math.round((g.gap0 - d) / 10) * 10); else d = Math.round(d / 10) * 10;
+  applyShift(d);
 }
 /** Paneldeki "Move" alanı: duvarı d kadar kaydırır (+ içeri, − dışarı), bağlılar birlikte. */
 function shiftWall(id: string, d: number) {
@@ -1338,8 +1398,10 @@ function onKeyDown(e: KeyboardEvent) {
   // Duvar kaydırma: yazılan değer = kayma (+ içeri, − dışarı); Enter uygular, Esc vazgeçer.
   if (s.grab?.kind === 'wall') {
     const g = s.grab;
-    if (/^[0-9.,]$/.test(k) || k === '-') { eat(); const typed = g.typed + (k === ',' ? '.' : k), v = parseFloat(typed); set({ grab: { ...g, typed } }); if (isFinite(v)) applyShift(v); return; }
-    if (k === 'Backspace') { eat(); const typed = g.typed.slice(0, -1), v = parseFloat(typed); set({ grab: { ...g, typed } }); applyShift(isFinite(v) ? v : 0); return; }
+    // Referans karşı yüz varsa yazılan değer KARŞI İÇ MESAFEDİR; yoksa kayma (+ içeri, − dışarı).
+    const to = (v: number) => (g.gap0 !== null ? g.gap0 - Math.max(0, v) : v);
+    if (/^[0-9.,]$/.test(k) || (k === '-' && g.gap0 === null)) { eat(); const typed = g.typed + (k === ',' ? '.' : k), v = parseFloat(typed); set({ grab: { ...g, typed } }); if (isFinite(v)) applyShift(to(v)); return; }
+    if (k === 'Backspace') { eat(); const typed = g.typed.slice(0, -1), v = parseFloat(typed); set({ grab: { ...g, typed } }); applyShift(isFinite(v) ? to(v) : 0); return; }
     if (k === 'Enter' || k === ' ') { eat(); commitGrab(); return; }
     if (k === 'Escape') { eat(); cancelGrab(); return; }
     if (k.length === 1 || k === 'Delete' || k === 'Tab') eat();
@@ -1387,7 +1449,8 @@ function syncGuide() {
   if (!s.tool && !s.move && !s.grab) { if (guideOn) { guideOn = false; app.setSceneExStatus(null); } return; }
   const n = s.chain?.pts.length ?? 0;
   const g: SceneToolStatus = s.grab?.kind === 'wall'
-    ? { label: 'Move wall', type: null, steps: ['Grip', 'Place'], step: 1, text: 'Drag to move the wall — joined walls, columns and beams follow. Or type a distance (− = outward)',
+    ? { label: 'Move wall', type: null, steps: ['Grip', 'Place'], step: 1,
+      text: s.grab.gap0 !== null ? 'Move the wall — the distance to the opposite wall updates. Or type that distance' : 'Move the wall — or type a distance (− = outward)',
       keys: [gk('Click', 'place'), gk('Enter', 'apply'), gk('Esc', 'cancel')] }
     : s.grab?.kind === 'col'
     ? { label: 'Column', type: null, steps: ['Grip', 'Place'], step: 1, text: 'Move the column — it turns and sits against a wall face, corner or another column',
@@ -1785,7 +1848,8 @@ const FloorMesh: React.FC<{ poly: P2[]; walls: P2[][] }> = React.memo(({ poly, w
 
 /** Ölçü etiketi: tıklanınca yazılır (onCommit varsa), Enter onaylar, Esc vazgeçer. Html ayrı bir React kökünde çizilir → kontrollü
  *  input orada tuş kaçırır; giriş kontrolsüzdür, değer onayda okunur. */
-const DimLabel: React.FC<{ at: THREE.Vector3; text: string; tone: 'ink' | 'accent'; onCommit?: (v: number) => void; title?: string; zero?: boolean }> = ({ at, text, tone, onCommit, title, zero }) => {
+const DimLabel: React.FC<{ at: THREE.Vector3; text: string; tone: 'ink' | 'accent'; onCommit?: (v: number) => void; title?: string; zero?: boolean;
+  /** Verilirse tıklama yazmayı açmaz, bunu çağırır (referans seçme). */ onPick?: () => void }> = ({ at, text, tone, onCommit, title, zero, onPick }) => {
   const [edit, setEdit] = useState(false);
   const closed = useRef(false);
   const done = (el: HTMLInputElement, ok: boolean) => {
@@ -1796,13 +1860,13 @@ const DimLabel: React.FC<{ at: THREE.Vector3; text: string; tone: 'ink' | 'accen
     setEdit(false);
   };
   return (
-    <Html position={at} center zIndexRange={[44, 0]} style={{ pointerEvents: onCommit ? 'auto' : 'none' }}>
+    <Html position={at} center zIndexRange={[44, 0]} style={{ pointerEvents: onCommit || onPick ? 'auto' : 'none' }}>
       {edit ? (
         <input autoFocus className="sp-dim-in" defaultValue={text} onBlur={e => done(e.currentTarget, true)} onFocus={e => e.currentTarget.select()}
           onKeyDown={e => { e.stopPropagation(); if (e.key === 'Enter') done(e.currentTarget, true); if (e.key === 'Escape') done(e.currentTarget, false); }} />
       ) : (
-        <button type="button" className={`sp-dim ${tone}${onCommit ? ' edit' : ''}`} title={title}
-          onPointerDown={e => e.stopPropagation()} onClick={() => { if (onCommit) { closed.current = false; setEdit(true); } }}>{text}</button>
+        <button type="button" className={`sp-dim ${tone}${onPick ? ' pick' : onCommit ? ' edit' : ''}`} title={title}
+          onPointerDown={e => e.stopPropagation()} onClick={() => { if (onPick) onPick(); else if (onCommit) { closed.current = false; setEdit(true); } }}>{text}</button>
       )}
     </Html>
   );
@@ -1825,8 +1889,9 @@ const DimRun: React.FC<{ a: P2; b: P2; side: number; gap: number; y: number; wpp
   );
 };
 /** Açıklık ölçüsü (oklu): a → b, iki ucunda ok, ortada etiket — tıklanıp yazılınca nesne o yönde açılır / yaklaşır (0 = yaslanır). */
-const DimArrow: React.FC<{ a: P2; b: P2; y: number; wpp: number; color: string; text: string; tone: 'ink' | 'accent'; onCommit?: (v: number) => void; title?: string }> =
-  ({ a, b, y, wpp, color, text, tone, onCommit, title }) => {
+const DimArrow: React.FC<{ a: P2; b: P2; y: number; wpp: number; color: string; text: string; tone: 'ink' | 'accent'; onCommit?: (v: number) => void; title?: string;
+  onPick?: () => void; dashed?: boolean }> =
+  ({ a, b, y, wpp, color, text, tone, onCommit, title, onPick, dashed }) => {
     const d = unit(sub(b, a)), n = leftN(d), ah = Math.min(8 * wpp, dist(a, b) / 3), aw = ah * 0.4;
     const head = (p: P2, dir: P2): [number, number, number][] => {
       const bk = sub(p, mul(dir, ah));
@@ -1834,8 +1899,9 @@ const DimArrow: React.FC<{ a: P2; b: P2; y: number; wpp: number; color: string; 
     };
     return (
       <>
-        <Line points={[a3(a, y), a3(b, y), ...head(a, mul(d, -1)), ...head(b, d)]} segments color={color} lineWidth={1.1} depthTest={false} renderOrder={1100} transparent />
-        <DimLabel at={w3(mul(add(a, b), 0.5), y)} text={text} tone={tone} onCommit={onCommit} title={title} zero />
+        <Line points={[a3(a, y), a3(b, y), ...head(a, mul(d, -1)), ...head(b, d)]} segments color={color} lineWidth={dashed ? 1 : 1.1} depthTest={false} renderOrder={1100} transparent
+          dashed={!!dashed} dashSize={5 * wpp} gapSize={4 * wpp} />
+        <DimLabel at={w3(mul(add(a, b), 0.5), y)} text={text} tone={tone} onCommit={onCommit} title={title} zero onPick={onPick} />
       </>
     );
   };
@@ -2080,6 +2146,9 @@ export const SpaceLayer: React.FC = () => {
   }, [top, masses]);
 
   const selWall = sel ? walls.find(w => w.id === sel) ?? null : null;
+  const wref = useSpace(s => s.wref);
+  const wGaps = useMemo(() => (selWall && show.wall ? wallGaps({ nodes, walls, cols, beams }, selWall) : null), [selWall, nodes, walls, cols, beams, show.wall]);
+  const wRef = selWall ? refGap({ nodes, walls, cols, beams, wref }, selWall, wGaps) : null;
   const selCol = sel ? cols.find(c => c.id === sel) ?? null : null;
   const selBeam = sel ? beams.find(b => b.id === sel) ?? null : null;
   /** Ölçü duvarın dışına (odanın merkezinden uzağa) yazılır. */
@@ -2169,13 +2238,31 @@ export const SpaceLayer: React.FC = () => {
       {/* Seçili duvar: uzunluk ölçüsü (tıklanınca yazılır) + uç tutamakları; taşınırken bağlı duvarların canlı ölçüleri. */}
       {show.wall && selWall && !move && dimFor(selWall, 'accent', true)}
       {show.wall && selWall && !tool && grips(selWall)}
-      {/* Duvar kaydırma oku (iç yüzden odaya); kayarken eski yerden yeni yere kayma ölçüsü. */}
+      {/* Duvarın karşısı: her farklı mesafe için bir ölçü oku. Turuncu = referans (kayarken canlı güncellenir, tıklanıp yazılır); gri kesikli
+          oklara tıklanınca referans o olur. Kaydırma oku referans ölçünün dibinde durur (ölçü kısaysa yanına kayar). */}
       {show.wall && selWall && !tool && !move && (!grab || (grab.kind === 'wall' && grab.id === selWall.id)) && (() => {
-        const fr = shiftFrame({ nodes, walls }, selWall);
-        return fr ? <WallArrow at={fr.mid} n={fr.n} y={selWall.h + 3} wpp={wpp} live={!grab}
-          onDown={e => { e.stopPropagation(); e.preventDefault(); if (get().grab) { commitGrab(); return; } beginGrab({ kind: 'wall', id: selWall.id }, { x: e.clientX, y: e.clientY }); }} /> : null;
+        const fr = shiftFrame({ nodes, walls }, selWall), y = selWall.h + 3, moving = grab?.kind === 'wall' ? grab : null;
+        if (!fr) return null;
+        const at = wRef ? (wRef.t < 150 * wpp ? add(wRef.o, mul(leftN(fr.n), 24 * wpp)) : wRef.o) : fr.mid;
+        return (
+          <>
+            {wGaps?.gaps.filter(gp => gp.t > 0.5).map(gp => {
+              const on = gp === wRef, to = add(gp.o, mul(fr.n, gp.t));
+              return (
+                <DimArrow key={`wg${Math.round(gp.t)}`} a={gp.o} b={to} y={y} wpp={wpp} color={on ? COL.accent : COL.dim} tone={on ? 'accent' : 'ink'} dashed={!on}
+                  text={on && moving?.typed ? moving.typed : fmtMm(gp.t)}
+                  title={moving ? undefined : on ? 'Inside distance to the opposite wall — click and type to move the wall' : 'Click to measure from this one'}
+                  onPick={!moving && !on ? () => useSpace.setState({ wref: gp.ids[0] ?? null }) : undefined}
+                  onCommit={!moving && on ? v => setWallGap(selWall.id, gp, v) : undefined} />
+              );
+            })}
+            <WallArrow at={at} n={fr.n} y={y} wpp={wpp} live={!grab}
+              onDown={e => { e.stopPropagation(); e.preventDefault(); if (get().grab) { commitGrab(); return; } beginGrab({ kind: 'wall', id: selWall.id }, { x: e.clientX, y: e.clientY }); }} />
+          </>
+        );
       })()}
-      {grab?.kind === 'wall' && Math.abs(grab.d) > 0.5 && (() => {
+      {/* Karşıda bir şey yoksa: eski yerden yeni yere kayma ölçüsü. */}
+      {grab?.kind === 'wall' && grab.gap0 === null && Math.abs(grab.d) > 0.5 && (() => {
         const w = walls.find(x => x.id === grab.id), to = add(grab.from, mul(grab.n, grab.d));
         return w ? <DimArrow a={grab.from} b={to} y={w.h + 3} wpp={wpp} color={COL.accent} tone="accent"
           text={`${grab.d < 0 ? '−' : ''}${grab.typed ? grab.typed.replace('-', '') : fmtMm(Math.abs(grab.d))}`} /> : null;
@@ -2330,6 +2417,8 @@ const SPACE_CSS = `
     box-shadow:0 0 0 1px rgba(60,50,40,0.16),0 2px 6px -2px rgba(40,30,20,0.25);color:#44403c;outline:none}
   .sp-dim.accent{color:#c2410c;box-shadow:0 0 0 1px rgba(234,88,12,0.45),0 2px 6px -2px rgba(234,88,12,0.3)}
   .sp-dim.edit{cursor:text}
+  .sp-dim.pick{cursor:pointer;color:#78716c}
+  .sp-dim.pick:hover{color:#c2410c;background:#fff7ed;box-shadow:0 0 0 1px rgba(234,88,12,0.45),0 2px 6px -2px rgba(234,88,12,0.3)}
   .sp-dim.edit:hover{background:#fff7ed}
   .sp-dim-in{width:70px;padding:2px 6px;border:none;border-radius:5px;outline:none;text-align:center;font:600 11px ${MONO_FONT};color:#1c1917;background:#fff;
     box-shadow:0 0 0 1.5px #ea580c,0 0 0 4px rgba(234,88,12,0.15)}
@@ -2542,7 +2631,7 @@ export const SpacePanel: React.FC = () => {
   const tool = useSpace(s => s.tool), cfg = useSpace(s => s.cfg), floor = useSpace(s => s.floor), show = useSpace(s => s.show), layers = useSpace(s => s.layers);
   const walls = useSpace(s => s.walls), nodes = useSpace(s => s.nodes), sel = useSpace(s => s.sel), chain = useSpace(s => !!s.chain), move = useSpace(s => !!s.move);
   const cols = useSpace(s => s.cols), beams = useSpace(s => s.beams), ccfg = useSpace(s => s.ccfg), bcfg = useSpace(s => s.bcfg);
-  const grab = useSpace(s => s.grab), bghost = useSpace(s => !!s.bghost);
+  const grab = useSpace(s => s.grab), bghost = useSpace(s => !!s.bghost), wref = useSpace(s => s.wref);
   const accessoryLayers = useAppStore(s => s.accessoryLayers);
   const ortho = useAppStore(s => s.orthoMode) === OrthoMode.ON, toggleOrtho = useAppStore(s => s.toggleOrthoMode);
   const snapOn = useAppStore(s => s.snapEnabled), setSnapOn = useAppStore(s => s.setSnapEnabled);
@@ -2563,6 +2652,7 @@ export const SpacePanel: React.FC = () => {
 
   const selWall = sel ? walls.find(w => w.id === sel) ?? null : null;
   const selLen = selWall ? wallLength({ nodes, walls }, selWall) : 0;
+  const selGap = selWall && open ? refGap({ nodes, walls, cols, beams, wref }, selWall) : null;
   const selAng = selWall && nodes[selWall.a] && nodes[selWall.b] ? normDeg(Math.atan2(nodes[selWall.b].y - nodes[selWall.a].y, nodes[selWall.b].x - nodes[selWall.a].x) / RAD) : 0;
   const selCol = sel ? cols.find(c => c.id === sel) ?? null : null, selBeam = sel ? beams.find(b => b.id === sel) ?? null : null;
   const total = walls.reduce((n, w) => n + wallLength({ nodes, walls }, w), 0);
@@ -2577,7 +2667,7 @@ export const SpacePanel: React.FC = () => {
   };
   const info = PAGE_INFO[page], running = !!info.tool && tool === info.tool;
   const prompt = move ? 'Move the node — click to place · type a length, Tab for the angle'
-    : grab ? (grab.kind === 'wall' ? 'Move the wall — click to place · or type a distance (− outward), Enter'
+    : grab ? (grab.kind === 'wall' ? (grab.gap0 !== null ? 'Move the wall — click to place · or type the distance to the opposite wall, Enter' : 'Move the wall — click to place · or type a distance (− outward), Enter')
       : grab.kind === 'col' ? 'Move the column — click to place · Shift: free' : grab.kind === 'beamMove' ? 'Move the beam — it spans between the supports · click to place'
       : 'Move the beam end — click to place · type a length')
     : tool === 'column' ? 'Click to place a column · R turns it 90° · Shift: free'
@@ -2660,6 +2750,8 @@ export const SpacePanel: React.FC = () => {
                   <NumField cap="Thickness" value={selWall.t} unit="mm" min={10} onCommit={v => patchWall(selWall.id, { t: v })} />
                   <MoveField cap="Move in / out" onCommit={v => shiftWall(selWall.id, v)}
                     tip={tip('Move the whole wall: + into the room, − outward. Joined walls, columns and beams follow — or drag the orange arrow')} />
+                  {selGap && <NumField cap="To opposite" value={selGap.t} unit="mm" min={-1} onCommit={v => setWallGap(selWall.id, selGap, v)}
+                    tip={tip('Inside distance to the opposite wall (the orange measure) — type it and the wall moves')} />}
                 </div>
                 <div className="sp-row" style={{ marginTop: 10, justifyContent: 'flex-end' }}>
                   <button className="sp-del" onClick={() => deleteWall(selWall.id)} {...tip('Delete the wall', 'Del')}><Icon name="delete" size={16} />Delete</button>
