@@ -179,7 +179,7 @@ function sync(live: THREE.Scene, rig: Rig): number {
         const srcMats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
         const mats = srcMats.map(rtMaterial);
         if (mats.some(Boolean)) {
-          mix(mesh.id); mix(geo.id); mix(pos.version); mix(geo.index?.version ?? 0);
+          mix(mesh.id); mix(geo.id); mix((pos as THREE.BufferAttribute).version ?? 0); mix(geo.index?.version ?? 0);
           const e = mesh.matrixWorld.elements;
           for (let i = 0; i < 16; i++) mix(Math.round(e[i] * (i >= 12 ? 1 : 1000)));
           for (const m0 of srcMats) {

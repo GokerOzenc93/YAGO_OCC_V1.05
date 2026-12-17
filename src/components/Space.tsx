@@ -10,14 +10,14 @@ import { SnapGlyph, PANEL_W, PANEL_SLIDE_MS, PANEL_CSS, P, Section, TIP_BOX, tip
 import { Icon, type IconName } from './Ui';
 import { newAccessoryLayer, saveAccessoryLayer } from './AccessoryService';
 
-/* MEKÂN ÇİZİMİ (Space) — sağdaki Space paneli (Sketch ile aynı yuva) ve sahne katmanı (SpaceLayer).
-   Bu aşamada yalnız DUVAR çalışır; kolon / kiriş / kapı / pencere / set / niş düğmeleri yerinde, sıradaki aşamalarda bağlanacak.
+/* MEKÂN ÇİZİMİ (Space) — soldaki Space paneli (Sketch ile aynı yuva) ve sahne katmanı (SpaceLayer).
+   Çalışanlar: DUVAR, KOLON, KİRİŞ; kapı / pencere / set / niş düğmeleri yerinde, sıradaki aşamalarda bağlanacak.
 
    Model: düğüm grafı. Duvar = iki düğüm (a, b) + kalınlık + yükseklik; düğümler duvar EKSENİ üzerindedir ve komşu duvarlarca paylaşılır →
    bir düğüm taşınınca ona bağlı bütün duvarlar birlikte uzar / döner, köşeler (gönye) her karede yeniden çözülür.
    Plan koordinatı: x = dünya X, y = dünya −Z (üstten bakışta ekranın yukarısı); açılar mimari / CAD alışkanlığıyla +X'ten saat yönünün tersine.
-   Zemin duvarlardan türetilir (kapalı oda → dış kontur + taşma, açık duvar dizisi → dışbükey zarf + taşma); kalınlığı yoktur, z-fight'a karşı
-   derinlikte geri itilir. Duvarlar ve zemin katman yöneticisinde "Wall" / "Floor" katmanındadır. */
+   Zemin duvarlardan (ve kolonlardan) türetilir: her zaman dikdörtgen, en dış sınır + taşma; kalınlığı yoktur, z-fight'a karşı derinlikte
+   geri itilir. Duvarlar, kolon / kirişler ve zemin katman yöneticisinde "Wall" / "Structure" / "Floor" katmanındadır. */
 
 // ═════════════════════════════════════════════════ 1. TEMEL ═════════════════════════════════════════════════
 type P2 = { x: number; y: number };
@@ -130,11 +130,12 @@ function outlines(g: Graph): Map<string, Ol> {
  *  (aynı düzlemde iki zemin z-fight yapmasın). Çizim sürerken imleçteki geçici duvar da sayılır → zemin canlı büyür. */
 /** Yürüme kipi (RenderMode) çarpışması: duvarların dış hat parçaları, dünya XZ düzleminde [x1, z1, x2, z2] (plan y → dünya −z). */
 export function wallCollisionSegments(): number[][] {
-  const s = useSpace.getState(), out: number[][] = [];
-  for (const o of outlines({ nodes: s.nodes, walls: s.walls }).values()) for (const [p, q] of o.edges) out.push([p.x, -p.y, q.x, -q.y]);
-  return out;
+  const s = useSpace.getState();
+  // Duvarlar + kolonlar (zemine basan kütleler; kiriş başın üstünde kalır) — birleşik dış hat.
+  const ms = massesOf(s.show.wall ? { nodes: s.nodes, walls: s.walls } : { nodes: {}, walls: [] }, s.show.struct ? s.cols : [], []);
+  return planLines(ms).map(l => [l.a.x, -l.a.y, l.b.x, -l.b.y]);
 }
-function floorsOf(g: Graph, over: number): P2[][] {
+function floorsOf(g: Graph, over: number, extra: P2[][] = []): P2[][] {
   const ol = outlines(g), parent = new Map<string, string>();
   const find = (x: string): string => { let r = x; while (parent.get(r) !== r) r = parent.get(r)!; parent.set(x, r); return r; };
   for (const w of g.walls) for (const id of [w.a, w.b]) if (!parent.has(id)) parent.set(id, id);
@@ -147,6 +148,12 @@ function floorsOf(g: Graph, over: number): P2[][] {
     for (const p of poly) { r.x0 = Math.min(r.x0, p.x); r.y0 = Math.min(r.y0, p.y); r.x1 = Math.max(r.x1, p.x); r.y1 = Math.max(r.y1, p.y); }
     boxes.set(k, r);
   }
+  // Kolonlar da zemine basar: duvarın dışında kalan kolonun altı da zemin olsun (kutusu ötekilerle birleşir).
+  extra.forEach((poly, i) => {
+    const r = { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity };
+    for (const p of poly) { r.x0 = Math.min(r.x0, p.x); r.y0 = Math.min(r.y0, p.y); r.x1 = Math.max(r.x1, p.x); r.y1 = Math.max(r.y1, p.y); }
+    boxes.set(`__x${i}`, r);
+  });
   let rects = [...boxes.values()].map(r => ({ x0: r.x0 - over, y0: r.y0 - over, x1: r.x1 + over, y1: r.y1 + over }));
   for (let merged = true; merged;) {
     merged = false;
@@ -161,6 +168,201 @@ function floorsOf(g: Graph, over: number): P2[][] {
   return rects.filter(r => r.x1 - r.x0 > 1 && r.y1 - r.y0 > 1).map(r => [v2(r.x0, r.y0), v2(r.x1, r.y0), v2(r.x1, r.y1), v2(r.x0, r.y1)]);
 }
 
+// ═════════════════════════════════════════════════ 2b. KOLON, KİRİŞ VE BİRLEŞİK KÜTLE ═════════════════════════════════════════════════
+/* Kolon = plan dikdörtgeni (merkez, en w yerel X boyunca, derinlik d yerel Y boyunca, dönüş) zeminden h yüksekliğe.
+   Kiriş = eksen (a → b) boyunca genişliği w olan şerit, üstü `top` kotunda, d kadar sarkar (alt yüzü top − d).
+   Duvar / kolon / kiriş TEK KÜTLE gibi okunur (Goker, 17 Aralık 2026 — "kolon duvarla birleştiği zaman ek gibi olmasın"): aynı sıva malzemesi,
+   kontur çizgileri her nesnenin kendi kenarlarından değil birleşik kütlenin gerçek kenarlarından çıkarılır — aynı düzlemde devam eden yüzlerde
+   (kolon duvarın yüzüyle aynı hizada, iki kolon yan yana, kiriş kolona oturuyor) çizgi çıkmaz; içe dönük köşeler ve basamaklar çizilir. */
+export interface SpaceColumn { id: string; c: P2; w: number; d: number; rot: number; h: number }
+export interface SpaceBeam { id: string; a: P2; b: P2; w: number; d: number; top: number }
+const colAxes = (rot: number) => { const ux = dirOf(rot * RAD); return { ux, uy: leftN(ux) }; };
+function colPoly(c: Pick<SpaceColumn, 'c' | 'w' | 'd' | 'rot'>): P2[] {
+  const { ux, uy } = colAxes(c.rot), X = mul(ux, c.w / 2), Y = mul(uy, c.d / 2);
+  return [sub(sub(c.c, X), Y), sub(add(c.c, X), Y), add(add(c.c, X), Y), add(sub(c.c, X), Y)];
+}
+function beamPoly(b: Pick<SpaceBeam, 'a' | 'b' | 'w'>): P2[] {
+  const n = mul(leftN(unit(sub(b.b, b.a))), b.w / 2);
+  return [sub(b.a, n), sub(b.b, n), add(b.b, n), add(b.a, n)];
+}
+/** Kutu yarı ölçüsü bir yön boyunca (döndürülmüş kolonun o yöndeki yarı kalınlığı). */
+const halfAlong = (rot: number, w: number, d: number, v: P2) => { const { ux, uy } = colAxes(rot); return (w / 2) * Math.abs(dot(ux, v)) + (d / 2) * Math.abs(dot(uy, v)); };
+
+type MassKind = 'wall' | 'col' | 'beam';
+type Mass = { id: string; kind: MassKind; poly: P2[]; z0: number; z1: number; bb: [number, number, number, number] };
+function mass(id: string, kind: MassKind, poly: P2[], z0: number, z1: number): Mass {
+  const bb: Mass['bb'] = [Infinity, Infinity, -Infinity, -Infinity];
+  for (const p of poly) { bb[0] = Math.min(bb[0], p.x); bb[1] = Math.min(bb[1], p.y); bb[2] = Math.max(bb[2], p.x); bb[3] = Math.max(bb[3], p.y); }
+  return { id, kind, poly, z0, z1, bb };
+}
+function massesOf(g: Graph, cols: SpaceColumn[], beams: SpaceBeam[]): Mass[] {
+  const ol = outlines(g), out: Mass[] = [];
+  for (const w of g.walls) { const o = ol.get(w.id); if (o) out.push(mass(w.id, 'wall', o.poly, 0, w.h)); }
+  for (const c of cols) if (c.w > 0.5 && c.d > 0.5 && c.h > 0.5) out.push(mass(c.id, 'col', colPoly(c), 0, c.h));
+  for (const b of beams) if (dist(b.a, b.b) > 0.5 && b.w > 0.5 && b.d > 0.5) out.push(mass(b.id, 'beam', beamPoly(b), Math.max(0, b.top - b.d), b.top));
+  return out;
+}
+function pip(p: P2, poly: P2[]): boolean {
+  let c = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const a = poly[i], b = poly[j];
+    if ((a.y > p.y) !== (b.y > p.y) && p.x < ((b.x - a.x) * (p.y - a.y)) / (b.y - a.y) + a.x) c = !c;
+  }
+  return c;
+}
+const inMass = (m: Mass, p: P2) => p.x >= m.bb[0] && p.x <= m.bb[2] && p.y >= m.bb[1] && p.y <= m.bb[3] && pip(p, m.poly);
+const cross = (a: P2, b: P2) => a.x * b.y - a.y * b.x;
+/** p → q parçasını öteki kütle kenarlarıyla kesiştiği / üst üste bindiği yerlerden böler (0..1 parametreleri). */
+function cuts(p: P2, q: P2, ms: Mass[]): number[] {
+  const d = sub(q, p), L2 = dot(d, d), L = Math.sqrt(L2), ts = [0, 1];
+  if (L < 1e-6) return ts;
+  const x0 = Math.min(p.x, q.x) - 1, x1 = Math.max(p.x, q.x) + 1, y0 = Math.min(p.y, q.y) - 1, y1 = Math.max(p.y, q.y) + 1;
+  for (const m of ms) {
+    if (m.bb[2] < x0 || m.bb[0] > x1 || m.bb[3] < y0 || m.bb[1] > y1) continue;
+    const P = m.poly;
+    for (let i = 0; i < P.length; i++) {
+      const r = P[i], s = P[(i + 1) % P.length], e = sub(s, r), c = cross(d, e), el = len(e);
+      if (el < 1e-6) continue;
+      if (Math.abs(c) < 1e-7 * L * el) {
+        if (Math.abs(cross(sub(r, p), d)) / L < 0.01) for (const v of [r, s]) { const t = dot(sub(v, p), d) / L2; if (t > 0 && t < 1) ts.push(t); }
+        continue;
+      }
+      const rp = sub(r, p), t = cross(rp, e) / c, u = cross(rp, d) / c;
+      if (t > 0 && t < 1 && u >= -1e-6 && u <= 1 + 1e-6) ts.push(t);
+    }
+  }
+  ts.sort((a, b) => a - b);
+  const out = [0];
+  for (const t of ts) if ((t - out[out.length - 1]) * L > 0.05) out.push(t);
+  out[out.length - 1] = 1;
+  return out.length < 2 ? [0, 1] : out;
+}
+const segKey = (a: P2, b: P2, z: number) => {
+  const A = `${Math.round(a.x * 10)},${Math.round(a.y * 10)}`, B = `${Math.round(b.x * 10)},${Math.round(b.y * 10)}`;
+  return `${A < B ? A + '|' + B : B + '|' + A}|${Math.round(z * 10)}`;
+};
+const EPS = 0.4;
+/** Plan noktasında, o kotta (z0..z1 aralığındaki) kütlelerin birleşiminin köşesi mi? Düğüme gelen kenar yönleri arasındaki dilimler
+ *  doluluk için yoklanır; sınır ışınları yoksa (iç / dış) ya da tam karşılıklı ikiyse (düz devam) köşe değildir. */
+function isCorner(p: P2, act: Mass[]): boolean {
+  const angs: number[] = [];
+  for (const m of act) {
+    const P = m.poly;
+    for (let i = 0; i < P.length; i++) {
+      const r = P[i], s = P[(i + 1) % P.length];
+      if (dist(closestOnSeg(p, r, s), p) > 0.02) continue;
+      if (dist(p, r) > 0.02) angs.push(Math.atan2(r.y - p.y, r.x - p.x));
+      if (dist(p, s) > 0.02) angs.push(Math.atan2(s.y - p.y, s.x - p.x));
+    }
+  }
+  if (!angs.length) return false;
+  angs.sort((a, b) => a - b);
+  const u = angs.filter((a, i) => !i || a - angs[i - 1] > 1e-5), n = u.length;
+  const full = (a: number) => act.some(m => inMass(m, add(p, mul(dirOf(a), EPS))));
+  const o = u.map((a, i) => full(i + 1 < n ? (a + u[i + 1]) / 2 : (a + u[0] + 2 * Math.PI) / 2));
+  const rays = u.filter((_, i) => o[(i - 1 + n) % n] !== o[i]);
+  if (!rays.length) return false;
+  return !(rays.length === 2 && Math.abs(Math.abs(rays[0] - rays[1]) - Math.PI) < 1e-3);
+}
+type Seg3 = [P2, P2, number];
+/** Birleşik kütlenin 3B kontur çizgileri. Yatay aday = her kütle kenarı, her kot düzeyinde (taban / üst / kiriş altı); kenarın iki yanı ve
+ *  altı / üstü (4 çeyrek) yoklanır — çizgi yalnız yüz orada GERÇEKTEN kırılıyorsa çizilir (düz devam eden düşey ya da yatay yüzde değil).
+ *  Dikme aday = köşeler + kenar kesişimleri; her kot aralığında birleşim kesitinin köşesiyse çizilir. */
+function featureLines(ms: Mass[]): { h: Seg3[]; v: [P2, number, number][] } {
+  const r2 = (z: number) => Math.round(z * 100) / 100;
+  const levels = [...new Set(ms.flatMap(m => [r2(m.z0), r2(m.z1)]))].sort((a, b) => a - b);
+  const occ = (p: P2, z: number) => ms.some(m => z > m.z0 && z < m.z1 && inMass(m, p));
+  const seen = new Set<string>(), h: Seg3[] = [];
+  for (const m of ms) {
+    const P = m.poly;
+    for (let i = 0; i < P.length; i++) {
+      const p = P[i], q = P[(i + 1) % P.length];
+      if (dist(p, q) < 0.3) continue;
+      const ts = cuts(p, q, ms), d = sub(q, p), n = mul(leftN(unit(d)), EPS);
+      for (const z of levels) {
+        if (z < m.z0 - 0.01 || z > m.z1 + 0.01) continue;
+        for (let k = 0; k + 1 < ts.length; k++) {
+          const A = add(p, mul(d, ts[k])), B = add(p, mul(d, ts[k + 1]));
+          if (dist(A, B) < 0.3) continue;
+          const mid = mul(add(A, B), 0.5), Lp = add(mid, n), Rp = sub(mid, n);
+          const la = occ(Lp, z + EPS), lb = occ(Lp, z - EPS), ra = occ(Rp, z + EPS), rb = occ(Rp, z - EPS);
+          if ((la === lb && ra === rb) || (la === ra && lb === rb)) continue;
+          const key = segKey(A, B, z);
+          if (seen.has(key)) continue;
+          seen.add(key); h.push([A, B, z]);
+        }
+      }
+    }
+  }
+  const cand = new Map<string, P2>();
+  const addC = (p: P2) => { const k = `${Math.round(p.x * 10)},${Math.round(p.y * 10)}`; if (!cand.has(k)) cand.set(k, p); };
+  for (const m of ms) for (const p of m.poly) addC(p);
+  for (let i = 0; i < ms.length; i++) for (let j = i + 1; j < ms.length; j++) {
+    const A = ms[i], B = ms[j];
+    if (A.bb[2] < B.bb[0] || B.bb[2] < A.bb[0] || A.bb[3] < B.bb[1] || B.bb[3] < A.bb[1]) continue;
+    for (let a = 0; a < A.poly.length; a++) for (let b = 0; b < B.poly.length; b++) {
+      const p = A.poly[a], d = sub(A.poly[(a + 1) % A.poly.length], p), r = B.poly[b], e = sub(B.poly[(b + 1) % B.poly.length], r), c = cross(d, e);
+      if (Math.abs(c) < 1e-9) continue;
+      const rp = sub(r, p), t = cross(rp, e) / c, u = cross(rp, d) / c;
+      if (t > 1e-6 && t < 1 - 1e-6 && u > 1e-6 && u < 1 - 1e-6) addC(add(p, mul(d, t)));
+    }
+  }
+  const v: [P2, number, number][] = [];
+  for (const p of cand.values()) {
+    let run: [number, number] | null = null;
+    for (let k = 0; k + 1 < levels.length; k++) {
+      const z0 = levels[k], z1 = levels[k + 1];
+      if (z1 - z0 < 0.5) continue;
+      const zm = (z0 + z1) / 2;
+      const act = ms.filter(m => zm > m.z0 && zm < m.z1 && p.x >= m.bb[0] - 1 && p.x <= m.bb[2] + 1 && p.y >= m.bb[1] - 1 && p.y <= m.bb[3] + 1);
+      if (act.length && isCorner(p, act)) {
+        if (run && Math.abs(run[1] - z0) < 0.01) run[1] = z1;
+        else { if (run) v.push([p, run[0], run[1]]); run = [z0, z1]; }
+      } else if (run) { v.push([p, run[0], run[1]]); run = null; }
+    }
+    if (run) v.push([p, run[0], run[1]]);
+  }
+  return { h, v };
+}
+/** Planda (üstten) birleşik kütlenin dış hatları: kenarın bir yanı dolu, öteki boşsa çizilir (duvar–kolon, kolon–kolon dikişi yok). */
+function planLines(ms: Mass[]): { a: P2; b: P2; id: string; z: number }[] {
+  const occ = (p: P2) => ms.some(m => inMass(m, p));
+  const seen = new Set<string>(), out: { a: P2; b: P2; id: string; z: number }[] = [];
+  for (const m of ms) {
+    const P = m.poly;
+    for (let i = 0; i < P.length; i++) {
+      const p = P[i], q = P[(i + 1) % P.length];
+      if (dist(p, q) < 0.3) continue;
+      const ts = cuts(p, q, ms), d = sub(q, p), n = mul(leftN(unit(d)), EPS);
+      for (let k = 0; k + 1 < ts.length; k++) {
+        const A = add(p, mul(d, ts[k])), B = add(p, mul(d, ts[k + 1]));
+        if (dist(A, B) < 0.3) continue;
+        const mid = mul(add(A, B), 0.5);
+        if (occ(add(mid, n)) === occ(sub(mid, n))) continue;
+        const key = segKey(A, B, 0);
+        if (seen.has(key)) continue;
+        seen.add(key); out.push({ a: A, b: B, id: m.id, z: m.z1 });
+      }
+    }
+  }
+  return out;
+}
+/** Işın o + u·t'nin kütlelere ilk girdiği t (yoksa null). Başlangıç bir kütlenin içindeyse (yaslı / gömülü yön) null. */
+function rayHit(o: P2, u: P2, ms: Mass[], max = 40000): number | null {
+  if (ms.some(m => inMass(m, add(o, mul(u, 0.5))))) return null;
+  let best: number | null = null;
+  for (const m of ms) {
+    const P = m.poly;
+    for (let i = 0; i < P.length; i++) {
+      const r = P[i], e = sub(P[(i + 1) % P.length], r), c = cross(u, e);
+      if (Math.abs(c) < 1e-9) continue;
+      const ro = sub(r, o), t = cross(ro, e) / c, w = cross(ro, u) / c;
+      if (t > 0.01 && w >= -1e-6 && w <= 1 + 1e-6 && t < (best ?? max)) best = t;
+    }
+  }
+  return best;
+}
+
 // ═════════════════════════════════════════════════ 3. DEPO VE İŞLEMLER ═════════════════════════════════════════════════
 type Justify = 'left' | 'centre' | 'right';
 type AngleMode = 'axis' | 'corner';
@@ -168,31 +370,46 @@ type Snap = { kind: SnapKind; p: P2; nodeId?: string; wallId?: string; center?: 
 type Track = { from: P2; ang: number; kind: 'ortho' | 'polar' | 'lock' };
 /** Çizilen dizi: tıklanan noktalar (referans çizgisi), düğümleri, düğüm bu diziye mi ait (konum ofsetle yeniden hesaplanır), eksen ofseti. */
 type Chain = { pts: P2[]; ids: string[]; own: boolean[]; d: number };
-type Snapshot = { nodes: Record<string, P2>; walls: SpaceWall[]; chain: Chain | null };
+type Snapshot = { nodes: Record<string, P2>; walls: SpaceWall[]; cols: SpaceColumn[]; beams: SpaceBeam[]; chain: Chain | null };
 type Dyn = { field: 'len' | 'ang'; len: number | null; ang: number | null; typed: string };
+type Tool = 'wall' | 'column' | 'beam';
+/** Kolon taşıma (orta tutamak) ya da kiriş ucu taşıma (uç tutamağı). */
+type Grab = { kind: 'col'; id: string; orig: SpaceColumn; drag: boolean } | { kind: 'beam'; id: string; end: 'a' | 'b'; orig: SpaceBeam; drag: boolean };
 export interface SpaceState {
-  nodes: Record<string, P2>; walls: SpaceWall[];
-  tool: 'wall' | null;
+  nodes: Record<string, P2>; walls: SpaceWall[]; cols: SpaceColumn[]; beams: SpaceBeam[];
+  tool: Tool | null;
   /** Yeni duvar ayarları: yükseklik, kalınlık, referans çizgisi (sol yüz / eksen / sağ yüz), açı girişi (X ekseninden / iki duvar arası). */
   cfg: { h: number; t: number; justify: Justify; angle: AngleMode };
+  /** Yeni kolon: en (yerel X — duvara yaslanınca duvar boyunca), derinlik, yükseklik, ek dönüş (0 / 90). */
+  ccfg: { w: number; d: number; h: number; rot: number };
+  /** Yeni kiriş: genişlik, sarkma (derinlik), üst kotu, çizim çizgisi (sol yüz / eksen / sağ yüz). */
+  bcfg: { w: number; d: number; top: number; justify: Justify };
   floor: { on: boolean; over: number };
-  show: { wall: boolean; floor: boolean };
-  /** Katman yöneticisindeki "Wall" / "Floor" katmanları (ilk duvarla oluşur). */
-  layers: { wall: string | null; floor: string | null };
+  show: { wall: boolean; floor: boolean; struct: boolean };
+  /** Katman yöneticisindeki "Wall" / "Floor" / "Structure" katmanları (ilk duvar / kolon / kirişle oluşur). */
+  layers: { wall: string | null; floor: string | null; struct: string | null };
   chain: Chain | null;
   cursor: { p: P2; snap: Snap | null; track: Track | null; base: P2 | null } | null;
   dyn: Dyn;
+  /** Seçili / üzerine gelinen nesne: duvar, kolon ya da kiriş kimliği. */
   sel: string | null; hover: string | null;
   /** Tutamakla düğüm taşıma: çapa = seçili duvarın öteki ucu (uzunluk / açı ondan ölçülür). */
   move: { nodeId: string; wallId: string; orig: P2; anchor: P2 | null; drag: boolean } | null;
+  /** Kolon aracında imleçteki (yaslanmış) kolon + yaslandığı çizgiler (kılavuz). */
+  ghost: { col: SpaceColumn; guides: [P2, P2][] } | null;
+  /** Kiriş aracında ilk tıklanan nokta. */
+  beamA: P2 | null;
+  grab: Grab | null;
   undo: Snapshot[]; redo: Snapshot[];
 }
 const DYN0: Dyn = { field: 'len', len: null, ang: null, typed: '' };
 export const useSpace = create<SpaceState>(() => ({
-  nodes: {}, walls: [], tool: null,
+  nodes: {}, walls: [], cols: [], beams: [], tool: null,
   cfg: { h: 2700, t: 200, justify: 'centre', angle: 'axis' },
-  floor: { on: true, over: 100 }, show: { wall: true, floor: true }, layers: { wall: null, floor: null },
-  chain: null, cursor: null, dyn: DYN0, sel: null, hover: null, move: null, undo: [], redo: [],
+  ccfg: { w: 400, d: 400, h: 2700, rot: 0 },
+  bcfg: { w: 250, d: 500, top: 2700, justify: 'centre' },
+  floor: { on: true, over: 100 }, show: { wall: true, floor: true, struct: true }, layers: { wall: null, floor: null, struct: null },
+  chain: null, cursor: null, dyn: DYN0, sel: null, hover: null, move: null, ghost: null, beamA: null, grab: null, undo: [], redo: [],
 }));
 const get = useSpace.getState, set = useSpace.setState;
 let seq = 0;
@@ -235,13 +452,18 @@ function placeChain(nodes: Record<string, P2>, ch: Chain, closed: boolean) {
   const pts = ch.d ? offsetPath(ch.pts, ch.pts.map(() => ch.d), closed) : ch.pts;
   ch.ids.forEach((id, i) => { if (ch.own[i]) nodes[id] = { ...pts[i] }; });
 }
-const snapshot = (): Snapshot => { const s = get(); return { nodes: s.nodes, walls: s.walls, chain: s.chain }; };
+const snapshot = (): Snapshot => { const s = get(); return { nodes: s.nodes, walls: s.walls, cols: s.cols, beams: s.beams, chain: s.chain }; };
 const pushUndo = () => set(s => ({ undo: [...s.undo.slice(-79), snapshot()], redo: [] }));
+/** Kimliğin türü: duvar / kolon / kiriş (yoksa null). */
+function kindOf(s: Pick<SpaceState, 'walls' | 'cols' | 'beams'>, id: string | null): MassKind | null {
+  if (!id) return null;
+  return s.walls.some(w => w.id === id) ? 'wall' : s.cols.some(c => c.id === id) ? 'col' : s.beams.some(b => b.id === id) ? 'beam' : null;
+}
 function restore(u: Snapshot, undo: Snapshot[], redo: Snapshot[]) {
   const s = get();
   set({
-    nodes: u.nodes, walls: u.walls, chain: s.tool ? u.chain : null, undo, redo, move: null, dyn: DYN0,
-    sel: s.sel && u.walls.some(w => w.id === s.sel) ? s.sel : null, hover: null,
+    nodes: u.nodes, walls: u.walls, cols: u.cols, beams: u.beams, chain: s.tool === 'wall' ? u.chain : null, undo, redo, move: null, grab: null, dyn: DYN0,
+    sel: kindOf(u, s.sel) ? s.sel : null, hover: null,
   });
   refreshCursor();
 }
@@ -258,39 +480,47 @@ export function spaceRedo(): boolean {
   return true;
 }
 /** "Wall" ve "Floor" katmanları katman yöneticisinde yoksa oluşturulur (adıyla bulunur; silinmişse yeniden). */
-function ensureLayers() {
+function ensureLayers(struct = false) {
   const app = useAppStore.getState(), s = get();
   const has = (id: string | null) => !!id && app.accessoryLayers.some(l => l.id === id);
   const byName = (n: string) => app.accessoryLayers.find(l => l.name.trim().toLowerCase() === n)?.id ?? null;
-  let wall = has(s.layers.wall) ? s.layers.wall : byName('wall'), floor = has(s.layers.floor) ? s.layers.floor : byName('floor');
-  if (!wall) { const l = newAccessoryLayer('Wall', '#a8a29e'); void saveAccessoryLayer(l); wall = l.id; }
-  if (!floor) { const l = newAccessoryLayer('Floor', '#b8956a'); void saveAccessoryLayer(l); floor = l.id; }
-  if (wall !== s.layers.wall || floor !== s.layers.floor) set({ layers: { wall, floor } });
+  const mk = (name: string, color: string) => { const l = newAccessoryLayer(name, color); void saveAccessoryLayer(l); return l.id; };
+  const wall = (has(s.layers.wall) ? s.layers.wall : byName('wall')) ?? mk('Wall', '#a8a29e');
+  const floor = (has(s.layers.floor) ? s.layers.floor : byName('floor')) ?? mk('Floor', '#b8956a');
+  let st = has(s.layers.struct) ? s.layers.struct : byName('structure');
+  if (!st && (struct || s.cols.length || s.beams.length)) st = mk('Structure', '#8a8580');
+  if (wall !== s.layers.wall || floor !== s.layers.floor || st !== s.layers.struct) set({ layers: { wall, floor, struct: st } });
 }
-/** Katman yöneticisi satırı: bu katmanda kaç duvar / zemin var (yoksa null). */
+const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
+/** Katman yöneticisi satırı: bu katmanda kaç duvar / zemin / kolon–kiriş var (yoksa null). */
 export function spaceLayerUse(layerId: string): string | null {
   const s = get();
-  if (layerId === s.layers.wall && s.walls.length) return `${s.walls.length} wall${s.walls.length === 1 ? '' : 's'}`;
-  if (layerId === s.layers.floor && s.walls.length && s.floor.on) {
-    const n = floorsOf({ nodes: s.nodes, walls: s.walls }, s.floor.over).length;
-    return n ? `${n} floor${n === 1 ? '' : 's'}` : null;
+  if (layerId === s.layers.wall && s.walls.length) return plural(s.walls.length, 'wall');
+  if (layerId === s.layers.struct && (s.cols.length || s.beams.length)) return [s.cols.length && plural(s.cols.length, 'column'), s.beams.length && plural(s.beams.length, 'beam')].filter(Boolean).join(' · ');
+  if (layerId === s.layers.floor && (s.walls.length || s.cols.length) && s.floor.on) {
+    const n = floorsOf({ nodes: s.nodes, walls: s.walls }, s.floor.over, s.cols.map(colPoly)).length;
+    return n ? plural(n, 'floor') : null;
   }
   return null;
 }
 
 // ── Araç ──
-export function startWallTool() {
+/** Mekân aracını başlatır (duvar / kolon / kiriş): çizim komutu ve taşımalar biter, görünüş plana (üstten) döner. */
+export function startSpaceTool(t: Tool) {
   if (commandActive()) cancelCommand();
   if (get().move) cancelMove();
+  if (get().grab) cancelGrab();
+  if (get().tool) exitSpaceTool();
   (document.activeElement as HTMLElement | null)?.blur?.();
-  set({ tool: 'wall', sel: null, hover: null, dyn: DYN0, cursor: null, chain: null });
-  ensureLayers();
+  set({ tool: t, sel: null, hover: null, dyn: DYN0, cursor: null, chain: null, ghost: null, beamA: null });
+  ensureLayers(t !== 'wall');
   // Plan görünüşü: üstten (ekranın yukarısı = dünya −Z), ortografik — Scene.CameraController geçişi yumuşak yapar.
   (window as unknown as { __snapView?: (d: THREE.Vector3, u: THREE.Vector3) => void }).__snapView?.(new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, 0, -1));
 }
+export const startWallTool = () => startSpaceTool('wall');
 export function exitSpaceTool() {
   finishChain();
-  set({ tool: null, cursor: null, dyn: DYN0 });
+  set({ tool: null, cursor: null, dyn: DYN0, ghost: null, beamA: null });
 }
 export function finishChain() {
   const s = get(), ch = s.chain;
@@ -306,6 +536,8 @@ export function closeChain() {
  *  yakalanan nokta ona bağlanır (duvar bölünür → T birleşimi). */
 function addPoint(p: P2, snap: Snap | null) {
   const s = get();
+  if (s.tool === 'beam') { beamPoint(p); return; }
+  if (s.tool === 'column') { placeColumn(); return; }
   if (s.tool !== 'wall') return;
   ensureLayers();
   const nodes = { ...s.nodes }, walls = [...s.walls], ch = s.chain;
@@ -425,17 +657,222 @@ export function deleteWall(id: string) {
   const walls = s.walls.filter(w => w.id !== id);
   set({ walls, nodes: prune(s.nodes, walls), sel: s.sel === id ? null : s.sel, hover: null });
 }
+/** Seçili nesneyi siler (duvar / kolon / kiriş). */
+export function deleteItem(id: string) {
+  const s = get(), k = kindOf(s, id);
+  if (k === 'wall') { deleteWall(id); return; }
+  if (!k) return;
+  pushUndo();
+  set({ cols: s.cols.filter(c => c.id !== id), beams: s.beams.filter(b => b.id !== id), sel: s.sel === id ? null : s.sel, hover: null });
+}
 export const selectWall = (id: string | null) => set({ sel: id, hover: null });
+
+// ── Kolon ──
+type SnapLine = { p: P2; q: P2; center?: boolean };
+/** Yaslanma çizgileri: duvar / kolon konturlarının kenarları (yüzler, uç kesitleri) + duvar eksenleri (kolon ekseni ortalanır). */
+function snapLines(s: SpaceState, exId: string | null): SnapLine[] {
+  const ms = massesOf({ nodes: s.nodes, walls: s.walls }, s.cols.filter(c => c.id !== exId), []), out: SnapLine[] = [];
+  for (const m of ms) for (let i = 0; i < m.poly.length; i++) out.push({ p: m.poly[i], q: m.poly[(i + 1) % m.poly.length] });
+  for (const w of s.walls) if (s.nodes[w.a] && s.nodes[w.b]) out.push({ p: s.nodes[w.a], q: s.nodes[w.b], center: true });
+  return out;
+}
+/** Kutuyu u ekseni boyunca en yakın paralel çizgiye YÜZÜNDEN (eksen çizgisine ortasından) yaslar; çizgi kutunun yanında olmalı. */
+function axisSnap(c: P2, u: P2, hu: number, v: P2, hv: number, lines: SnapLine[], tol: number): { shift: number; line: SnapLine } | null {
+  const cu = dot(c, u), cv = dot(c, v);
+  let best: { shift: number; line: SnapLine } | null = null;
+  for (const l of lines) {
+    if (dist(l.p, l.q) < 1 || Math.abs(dot(unit(sub(l.q, l.p)), u)) > 0.02) continue;
+    const k = dot(l.p, u), a = dot(l.p, v), b = dot(l.q, v);
+    if (Math.max(a, b) < cv - hv - tol || Math.min(a, b) > cv + hv + tol) continue;
+    const opts = l.center ? [k - cu] : [k - (cu - hu), k - (cu + hu)];
+    for (const sh of opts) if (Math.abs(sh) <= tol && (!best || Math.abs(sh) < Math.abs(best.shift) - 1e-6)) best = { shift: sh, line: l };
+  }
+  return best;
+}
+/** İmleçteki kolon: duvara yakınsa duvarın yönüne döner ve dik yönde beş konumdan imlece en yakınına oturur — duvarın iki yüzüne dışarıdan
+ *  yaslı, dış yüzle aynı hizada içe gömülü (iki yan) ya da duvar eksenine ortalı. Duvar boyunca köşelere, duvar uçlarına ve öteki kolonlara
+ *  yüzünden yaslanır. Uzakta ya da Shift basılıyken serbesttir (yine de yakın yüzlere yaslanır). */
+function columnAt(raw: P2, tol: number, free: boolean, cfg: { w: number; d: number; h: number; rot: number }, exId: string | null, keep?: number): { c: P2; rot: number; guides: [P2, P2][] } {
+  const s = get(), lines = snapLines(s, exId), guides: [P2, P2][] = [];
+  let best: { w: SpaceWall; a: P2; d: P2; n: P2; t: number; sd: number } | null = null, bs = Infinity;
+  if (!free) for (const w of s.walls) {
+    const a = s.nodes[w.a], b = s.nodes[w.b];
+    if (!a || !b || dist(a, b) < 1) continue;
+    const d = unit(sub(b, a)), n = leftN(d), L = dist(a, b), t = dot(sub(raw, a), d), sd = dot(sub(raw, a), n);
+    if (t < -tol || t > L + tol || Math.abs(sd) > w.t / 2 + Math.max(cfg.w, cfg.d) + tol) continue;
+    const score = Math.max(0, Math.abs(sd) - w.t / 2);
+    if (score < bs) { bs = score; best = { w, a, d, n, t, sd }; }
+  }
+  // Fareyle konum 10 mm adımla (mimari cm hassasiyeti); kesin mesafe sonra ölçü okuna yazılarak verilir.
+  const r10 = (v: number) => Math.round(v / 10) * 10;
+  let rot = cfg.rot, c = v2(r10(raw.x), r10(raw.y));
+  if (best) {
+    const { w, a, d, n, t, sd } = best;
+    // Yeni kolonda ek dönüş (0 / 90) duvara göredir; taşınan kolon duvarın iki yönünden kendi yönüne yakın olanı alır (en / derinlik yer değiştirmez).
+    const wa = normDeg(Math.atan2(d.y, d.x) / RAD) % 180, near = (x: number) => { const k = Math.abs(normDeg(x - (keep ?? 0)) % 180); return Math.min(k, 180 - k); };
+    rot = keep === undefined ? normDeg(wa + cfg.rot) % 180 : (near(wa) <= near(wa + 90) ? wa : (wa + 90) % 180);
+    const en = halfAlong(rot, cfg.w, cfg.d, n), ed = halfAlong(rot, cfg.w, cfg.d, d), ht = w.t / 2;
+    const perps = [ht + en, -(ht + en), ...(en > ht ? [0, ht - en, en - ht] : [ht - en, en - ht])];
+    const perp = perps.reduce((p, q) => (Math.abs(q - sd) < Math.abs(p - sd) ? q : p));
+    c = add(add(a, mul(d, r10(t))), mul(n, perp));
+    const sn = axisSnap(c, d, ed, n, en, lines, tol * 1.4);
+    if (sn) { c = add(c, mul(d, sn.shift)); guides.push([sn.line.p, sn.line.q]); }
+    // Yaslandığı duvar yüzü de kılavuz olarak görünsün.
+    const o = outlines({ nodes: s.nodes, walls: s.walls }).get(w.id);
+    if (o && Math.abs(perp) > 1e-6) { const e = o.edges[perp > 0 ? 1 : 0]; if (e) guides.push(e); }
+  } else {
+    const { ux, uy } = colAxes(rot);
+    for (const [u, v, hu, hv] of [[ux, uy, cfg.w / 2, cfg.d / 2], [uy, ux, cfg.d / 2, cfg.w / 2]] as [P2, P2, number, number][]) {
+      const sn = axisSnap(c, u, hu, v, hv, lines, tol);
+      if (sn) { c = add(c, mul(u, sn.shift)); guides.push([sn.line.p, sn.line.q]); }
+    }
+  }
+  return { c, rot, guides };
+}
+function colCursor(raw: P2, tol: number, shift: boolean) {
+  const s = get();
+  if (s.grab?.kind === 'col') {
+    // Taşırken kolonun kendi yönü korunur; duvara yaklaşınca yeniden yaslanır (duvar yönüne döner).
+    const o = s.grab.orig, r = columnAt(raw, tol, shift, { w: o.w, d: o.d, h: o.h, rot: o.rot }, o.id, o.rot);
+    set({ cols: s.cols.map(c => (c.id === o.id ? { ...c, c: r.c, rot: r.rot } : c)), ghost: { col: { ...o, c: r.c, rot: r.rot }, guides: r.guides } });
+    return;
+  }
+  const r = columnAt(raw, tol, shift, s.ccfg, null);
+  set({ ghost: { col: { id: '__ghost', c: r.c, w: s.ccfg.w, d: s.ccfg.d, h: s.ccfg.h, rot: r.rot }, guides: r.guides } });
+}
+function placeColumn() {
+  const s = get(), g = s.ghost;
+  if (s.tool !== 'column' || !g) return;
+  pushUndo();
+  ensureLayers(true);
+  const col: SpaceColumn = { ...g.col, id: uid('c') };
+  set({ cols: [...s.cols, col], sel: col.id, hover: null });
+}
+export function patchColumn(id: string, p: Partial<Omit<SpaceColumn, 'id'>>) {
+  const s = get();
+  if (!s.cols.some(c => c.id === id)) return;
+  pushUndo();
+  set({ cols: s.cols.map(c => (c.id === id ? { ...c, ...p } : c)) });
+}
+/** Kolon / kiriş ölçü değişimi: duvara (ya da başka bir kütleye) en yakın / yaslı yüz yerinde kalır, karşı yüz uzar. */
+function anchoredResize(c: SpaceColumn, axis: 'w' | 'd', v: number): P2 {
+  const s = get(), { ux, uy } = colAxes(c.rot), u = axis === 'w' ? ux : uy, half = (axis === 'w' ? c.w : c.d) / 2;
+  const ms = massesOf({ nodes: s.nodes, walls: s.walls }, s.cols.filter(x => x.id !== c.id), []);
+  const gap = (dir: P2) => { const o = add(c.c, mul(dir, half)); return ms.some(m => inMass(m, add(o, mul(dir, 0.5)))) ? 0 : rayHit(o, dir, ms) ?? Infinity; };
+  const gp = gap(u), gn = gap(mul(u, -1));
+  if (gp === Infinity && gn === Infinity) return c.c;
+  const dv = (v - half * 2) / 2;
+  return gp <= gn ? sub(c.c, mul(u, dv)) : add(c.c, mul(u, dv));   // + yüz sabit → merkez −u'ya kayar
+}
+export function setColumnSize(id: string, axis: 'w' | 'd', v: number) {
+  const c = get().cols.find(x => x.id === id);
+  if (!c || !(v > 1)) return;
+  patchColumn(id, { [axis]: v, c: anchoredResize(c, axis, v) });
+}
+
+// ── Kiriş ──
+function beamPoint(p: P2) {
+  const s = get();
+  if (!s.beamA) { set({ beamA: { ...p }, dyn: DYN0 }); return; }
+  const a = s.beamA;
+  if (dist(a, p) < 1) return;
+  const c = s.bcfg, off = c.justify === 'left' ? -c.w / 2 : c.justify === 'right' ? c.w / 2 : 0, n = mul(leftN(unit(sub(p, a))), off);
+  pushUndo();
+  ensureLayers(true);
+  const b: SpaceBeam = { id: uid('b'), a: add(a, n), b: add(p, n), w: c.w, d: c.d, top: c.top };
+  set({ beams: [...s.beams, b], beamA: null, sel: b.id, dyn: DYN0 });
+}
+export function patchBeam(id: string, p: Partial<Omit<SpaceBeam, 'id'>>) {
+  const s = get();
+  if (!s.beams.some(b => b.id === id)) return;
+  pushUndo();
+  set({ beams: s.beams.map(b => (b.id === id ? { ...b, ...p } : b)) });
+}
+/** Kiriş boyu: duvara / kolona yaslı (ya da gömülü) uç yerinde kalır, öteki uç uzar. */
+export function setBeamLength(id: string, L: number) {
+  const s = get(), b = s.beams.find(x => x.id === id);
+  if (!b || !(L > 1)) return;
+  const d = unit(sub(b.b, b.a)), ms = massesOf({ nodes: s.nodes, walls: s.walls }, s.cols, []);
+  const held = (p: P2) => ms.some(m => inMass(m, p));
+  if (held(b.b) && !held(b.a)) patchBeam(id, { a: sub(b.b, mul(d, L)) });
+  else patchBeam(id, { b: add(b.a, mul(d, L)) });
+}
+
+// ── Kolon / kiriş tutamakları ──
+let grabDown: { x: number; y: number } | null = null;
+export function beginGrab(g: { kind: 'col'; id: string } | { kind: 'beam'; id: string; end: 'a' | 'b' }, at?: { x: number; y: number }) {
+  const s = get();
+  if (s.tool || s.move || s.grab) return;
+  pushUndo();
+  grabDown = at ?? null;
+  if (g.kind === 'col') { const c = s.cols.find(x => x.id === g.id); if (c) set({ grab: { kind: 'col', id: c.id, orig: c, drag: false }, hover: null, dyn: DYN0, cursor: null }); }
+  else { const b = s.beams.find(x => x.id === g.id); if (b) set({ grab: { kind: 'beam', id: b.id, end: g.end, orig: b, drag: false }, hover: null, dyn: DYN0, cursor: null }); }
+  if (!get().grab) set({ undo: get().undo.slice(0, -1) });
+}
+export function commitGrab() {
+  grabDown = null;
+  set({ grab: null, ghost: null, cursor: null, dyn: DYN0 });
+}
+export function cancelGrab() {
+  const s = get(), g = s.grab;
+  if (!g) return;
+  grabDown = null;
+  set({
+    cols: g.kind === 'col' ? s.cols.map(c => (c.id === g.id ? g.orig : c)) : s.cols,
+    beams: g.kind === 'beam' ? s.beams.map(b => (b.id === g.id ? g.orig : b)) : s.beams,
+    grab: null, ghost: null, cursor: null, dyn: DYN0, undo: s.undo.slice(0, -1),
+  });
+}
+/** Seçili kolon / kiriş: yüzlerinden dışarı doğru en yakın duvar / kolon yüzüne açıklıklar (ölçü okları). Ölçü yüzün ortasından değil
+ *  çeyreğinden çıkar → yüz boyunca yazılan en / boy ölçüsünün etiketiyle çakışmaz. t = 0: o yön yaslı / gömülü (ölçü çizilmez). */
+type Gap = { o: P2; u: P2; t: number; key: string };
+function gapsOf(s: Pick<SpaceState, 'nodes' | 'walls' | 'cols' | 'beams'>, id: string): Gap[] {
+  const c = s.cols.find(x => x.id === id), b = c ? null : s.beams.find(x => x.id === id);
+  const g = { nodes: s.nodes, walls: s.walls }, out: Gap[] = [];
+  const probe = (o: P2, u: P2, key: string, ms: Mass[]) => {
+    if (ms.some(m => inMass(m, add(o, mul(u, 0.5))))) { out.push({ o, u, t: 0, key }); return; }
+    const t = rayHit(o, u, ms);
+    if (t !== null) out.push({ o, u, t, key });
+  };
+  if (c) {
+    const ms = massesOf(g, s.cols.filter(x => x.id !== id), []), { ux, uy } = colAxes(c.rot);
+    for (const [u, v, h, hv, key] of [[ux, uy, c.w / 2, c.d / 2, '+x'], [mul(ux, -1), uy, c.w / 2, c.d / 2, '-x'], [uy, ux, c.d / 2, c.w / 2, '+y'], [mul(uy, -1), ux, c.d / 2, c.w / 2, '-y']] as [P2, P2, number, number, string][])
+      probe(add(add(c.c, mul(u, h)), mul(v, hv * 0.5)), u, key, ms);
+  } else if (b && dist(b.a, b.b) > 1) {
+    // Kiriş kotunda duran kütleler: kirişin altına uzanan duvarlar ve kolonlar.
+    const ms = massesOf(g, s.cols, []).filter(m => m.z1 > b.top - b.d + 1);
+    const d = unit(sub(b.b, b.a)), n = leftN(d), q = add(b.a, mul(sub(b.b, b.a), 0.25));
+    for (const [u, key] of [[n, '+n'], [mul(n, -1), '-n']] as [P2, string][]) probe(add(q, mul(u, b.w / 2)), u, key, ms);
+  }
+  return out;
+}
+/** Açıklık ölçüsüne yazılan değer: nesne o yönde kayar (açıklık = yazılan). */
+export function setGap(id: string, key: string, v: number) {
+  const s = get(), gp = gapsOf(s, id).find(x => x.key === key);
+  if (!gp || !(gp.t > 0) || !(v >= 0)) return;
+  const dv = mul(gp.u, gp.t - v);
+  const c = s.cols.find(x => x.id === id);
+  if (c) { patchColumn(id, { c: add(c.c, dv) }); return; }
+  const b = s.beams.find(x => x.id === id);
+  if (b) patchBeam(id, { a: add(b.a, dv), b: add(b.b, dv) });
+}
 /** Ayar değişimi: kalınlık / referans çizgisi dizinin ortasında değişirse dizi orada biter (eski duvarlar kaymasın). */
 export function setWallCfg(p: Partial<SpaceState['cfg']>) {
   const s = get();
   if (s.chain && (('t' in p && p.t !== s.cfg.t) || ('justify' in p && p.justify !== s.cfg.justify))) finishChain();
+  // Duvar yüksekliği değişince ona eşit duran kolon yüksekliği / kiriş üst kotu da izler (tavan aynı).
+  if (p.h !== undefined && p.h !== s.cfg.h) {
+    if (s.ccfg.h === s.cfg.h) set({ ccfg: { ...s.ccfg, h: p.h } });
+    if (s.bcfg.top === s.cfg.h) set({ bcfg: { ...s.bcfg, top: p.h } });
+  }
   set({ cfg: { ...get().cfg, ...p } });
   refreshCursor();
 }
+export function setColumnCfg(p: Partial<SpaceState['ccfg']>) { set({ ccfg: { ...get().ccfg, ...p } }); refreshCursor(); }
+export function setBeamCfg(p: Partial<SpaceState['bcfg']>) { set({ bcfg: { ...get().bcfg, ...p } }); refreshCursor(); }
 
 // ── Yakalama + imleç ──
-function findSnap(raw: P2, tol: number, base: P2 | null, exW: Set<string>, exN: Set<string>, g: Graph, extra: P2[]): Snap | null {
+function findSnap(raw: P2, tol: number, base: P2 | null, exW: Set<string>, exN: Set<string>, g: Graph, extra: P2[], pts: Snap[] = []): Snap | null {
   const app = useAppStore.getState();
   if (!app.snapEnabled) return null;
   const on = app.snapSettings as unknown as Record<string, boolean>;
@@ -451,6 +888,7 @@ function findSnap(raw: P2, tol: number, base: P2 | null, exW: Set<string>, exN: 
     for (const w of g.walls) if (!exW.has(w.id)) for (const p of ol.get(w.id)?.poly ?? []) take({ kind: 'endpoint', p }, 0);
     for (const p of extra) take({ kind: 'endpoint', p }, 0);
   }
+  for (const sp of pts) if (on[sp.kind] !== false) take(sp, sp.kind === 'midpoint' ? 1 : 0);   // kolon merkezi / yüz ortası, kiriş ucu
   for (const w of g.walls) {
     if (exW.has(w.id)) continue;
     const a = g.nodes[w.a], b = g.nodes[w.b];
@@ -472,12 +910,24 @@ let lastRaw: { p: P2; tol: number; shift: boolean } | null = null;
 function cursorAt(raw: P2, tol: number, shift: boolean) {
   lastRaw = { p: raw, tol, shift };
   const s = get();
-  if (!s.tool && !s.move) return;
-  const base = s.move ? s.move.anchor : s.chain ? s.chain.pts[s.chain.pts.length - 1] : null;
+  if (s.tool === 'column' || s.grab?.kind === 'col') { colCursor(raw, tol, shift); return; }
+  if (!s.tool && !s.move && !s.grab) return;
+  const bg = s.grab?.kind === 'beam' ? s.grab : null;
+  const base = s.move ? s.move.anchor : bg ? (bg.end === 'a' ? bg.orig.b : bg.orig.a) : s.tool === 'beam' ? s.beamA : s.chain ? s.chain.pts[s.chain.pts.length - 1] : null;
   const exW = new Set<string>(), exN = new Set<string>();
   if (s.move) { exN.add(s.move.nodeId); for (const w of s.walls) if (w.a === s.move.nodeId || w.b === s.move.nodeId) exW.add(w.id); }
   const locked = s.dyn.len !== null || s.dyn.ang !== null;
-  const snap = locked ? null : findSnap(raw, tol, base, exW, exN, { nodes: s.nodes, walls: s.walls }, s.chain ? s.chain.pts : []);
+  // Kiriş: kolon merkezleri / yüz ortaları ve öteki kirişlerin uçları da yakalanır.
+  const pts: Snap[] = [];
+  if (s.tool === 'beam' || bg) {
+    for (const c of s.cols) {
+      pts.push({ kind: 'center', p: c.c });
+      const P = colPoly(c);
+      P.forEach((p, i) => pts.push({ kind: 'midpoint', p: mul(add(p, P[(i + 1) % 4]), 0.5) }));
+    }
+    for (const b of s.beams) if (b.id !== bg?.id) pts.push({ kind: 'endpoint', p: b.a }, { kind: 'endpoint', p: b.b });
+  }
+  const snap = locked ? null : findSnap(raw, tol, base, exW, exN, { nodes: s.nodes, walls: s.walls }, s.chain ? s.chain.pts : [], pts);
   let p: P2, track: Track | null = null;
   if (snap) p = { ...snap.p };
   else if (base) {
@@ -498,6 +948,7 @@ function cursorAt(raw: P2, tol: number, shift: boolean) {
   } else p = v2(Math.round(raw.x), Math.round(raw.y));
   set({ cursor: { p, snap, track, base } });
   if (s.move) { const id = s.move.nodeId; set(st => ({ nodes: { ...st.nodes, [id]: { ...p } } })); }
+  if (bg) set(st => ({ beams: st.beams.map(b => (b.id === bg.id ? { ...b, [bg.end]: { ...p } } : b)) }));
 }
 function refreshCursor() { if (lastRaw) cursorAt(lastRaw.p, lastRaw.tol, lastRaw.shift); }
 /** Son çizilen parçanın yönü ("iki duvar arası" açı girişinin referansı). */
@@ -527,11 +978,12 @@ function lockField(): boolean {
   return true;
 }
 function placeCurrent() {
-  const s = get(), base = s.move ? s.move.anchor : s.chain ? s.chain.pts[s.chain.pts.length - 1] : null;
+  const s = get(), base = s.cursor?.base ?? (s.move ? s.move.anchor : s.tool === 'beam' ? s.beamA : s.chain ? s.chain.pts[s.chain.pts.length - 1] : null);
   if (!base) return;
   let p = s.cursor?.p;
   if (!p || !lastRaw) { const a = (s.dyn.ang ?? 0) * RAD; p = add(base, mul(dirOf(a), s.dyn.len ?? 0)); }
   if (s.move) { if (s.cursor) commitMove(); return; }
+  if (s.grab) { if (s.cursor) commitGrab(); return; }
   addPoint(p, null);
   refreshCursor();
 }
@@ -547,7 +999,9 @@ function enterKey() {
   }
   if (s.dyn.len !== null || s.dyn.ang !== null) { placeCurrent(); return; }
   if (s.move) commitMove();
+  else if (s.grab) commitGrab();
   else if (s.chain) finishChain();
+  else if (s.beamA) set({ beamA: null });
 }
 function tabKey() {
   const f = get().dyn.field;
@@ -559,13 +1013,16 @@ function escKey() {
   const s = get();
   if (s.dyn.typed || s.dyn.len !== null || s.dyn.ang !== null) { set({ dyn: DYN0 }); refreshCursor(); return; }
   if (s.move) { cancelMove(); return; }
+  if (s.grab) { cancelGrab(); return; }
   if (s.chain) { finishChain(); return; }
+  if (s.beamA) { set({ beamA: null }); refreshCursor(); return; }
   exitSpaceTool();
 }
 function backKey() {
   const s = get();
   if (s.dyn.typed) { set({ dyn: { ...s.dyn, typed: s.dyn.typed.slice(0, -1) } }); return; }
   if (s.chain && !s.move) spaceUndo();
+  else if (s.beamA) { set({ beamA: null }); refreshCursor(); }
 }
 /** Başka bir araç (çizim komutu, ölçü, panel yerleştirme / taşıma …) sürerken duvar seçimi devreye girmez. */
 function otherBusy(): boolean {
@@ -582,10 +1039,10 @@ function onKeyDown(e: KeyboardEvent) {
   const inField = !!t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable);
   const eat = () => { e.preventDefault(); e.stopImmediatePropagation(); };
   const ctrl = e.ctrlKey || e.metaKey, k = e.key;
-  if (!s.tool && !s.move) {
+  if (!s.tool && !s.move && !s.grab) {
     if (inField || e.altKey) return;
     const open = useDraft.getState().spaceOpen;
-    if (s.sel && k === 'Delete') { eat(); deleteWall(s.sel); return; }
+    if (s.sel && k === 'Delete') { eat(); deleteItem(s.sel); return; }
     if (s.sel && k === 'Escape') { eat(); selectWall(null); return; }
     if (ctrl && (open || s.sel)) {
       const z = k.toLowerCase() === 'z', y = k.toLowerCase() === 'y';
@@ -597,11 +1054,18 @@ function onKeyDown(e: KeyboardEvent) {
   if (inField || /^F\d+$/.test(k)) return;
   if (ctrl) {
     const l = k.toLowerCase();
-    if (l === 'z') { eat(); if (s.move) cancelMove(); else spaceUndo(); }
+    if (l === 'z') { eat(); if (s.move) cancelMove(); else if (s.grab) cancelGrab(); else spaceUndo(); }
     else if (l === 'y') { eat(); spaceRedo(); }
     return;
   }
   if (e.altKey) return;
+  // Kolon aracı: R kolonu 90° çevirir (en ↔ derinlik); rakam girişi yok.
+  if (s.tool === 'column' || s.grab?.kind === 'col') {
+    if (k === 'r' || k === 'R') { eat(); if (s.tool === 'column') { setColumnCfg({ rot: s.ccfg.rot ? 0 : 90 }); } return; }
+    if (k === 'Escape') { eat(); escKey(); return; }
+    if (k.length === 1 || k === 'Delete' || k === 'Enter' || k === 'Tab') eat();
+    return;
+  }
   if (/^[0-9.,]$/.test(k) || k === '-') { eat(); set({ dyn: { ...s.dyn, typed: s.dyn.typed + k } }); return; }
   if (k === 'Backspace') { eat(); backKey(); return; }
   if (k === 'Tab') { eat(); tabKey(); return; }
@@ -630,9 +1094,20 @@ const gk = (k: string, t: string) => ({ k, t });
 let guideOn = false;
 function syncGuide() {
   const s = get(), app = useAppStore.getState();
-  if (!s.tool && !s.move) { if (guideOn) { guideOn = false; app.setSceneExStatus(null); } return; }
+  if (!s.tool && !s.move && !s.grab) { if (guideOn) { guideOn = false; app.setSceneExStatus(null); } return; }
   const n = s.chain?.pts.length ?? 0;
-  const g: SceneToolStatus = s.move
+  const g: SceneToolStatus = s.grab?.kind === 'col'
+    ? { label: 'Column', type: null, steps: ['Grip', 'Place'], step: 1, text: 'Move the column — it turns and sits against a wall face, corner or another column',
+      keys: [gk('Click', 'place'), gk('Shift', 'free'), gk('Esc', 'cancel')] }
+    : s.grab ? { label: 'Beam end', type: null, steps: ['Grip', 'Place'], step: 1, text: 'Move the beam end — click to place, or type a length (Tab: angle)',
+      keys: [gk('Click', 'place'), gk('Tab', 'length ↔ angle'), gk('F8', 'ortho'), gk('Esc', 'cancel')] }
+    : s.tool === 'column' ? { label: 'Column', type: null, steps: ['Place'], step: 0,
+      text: 'Click to place — near a wall it turns and sits against the face, into corners and next to other columns',
+      keys: [gk('R', 'turn 90°'), gk('Shift', 'free'), gk('F3', 'snap'), gk('Esc', 'exit')] }
+    : s.tool === 'beam' ? { label: 'Beam', type: null, steps: ['Start', 'End'], step: s.beamA ? 1 : 0,
+      text: s.beamA ? 'Click the end of the beam — or type a length, Tab for the angle' : 'Click the start of the beam — column centres and faces snap',
+      keys: s.beamA ? [gk('Enter', 'place'), gk('Tab', 'length ↔ angle'), gk('F8', 'ortho'), gk('Esc', 'restart')] : [gk('F8', 'ortho'), gk('F3', 'snap'), gk('Esc', 'exit')] }
+    : s.move
     ? { label: 'Wall node', type: null, steps: ['Grip', 'Place'], step: 1, text: 'Move the node — click to place, or type a length (Tab: angle) and press Enter',
       keys: [gk('Click', 'place'), gk('Tab', 'length ↔ angle'), gk('F8', 'ortho'), gk('Esc', 'cancel')] }
     : !n ? { label: 'Wall', type: null, steps: ['Start', 'Next point', 'Finish'], step: 0, text: 'Click the start point of the wall',
@@ -643,14 +1118,16 @@ function syncGuide() {
   guideOn = true;
   app.setSceneExStatus(g);
 }
-useSpace.subscribe((a, b) => { if (a.tool !== b.tool || a.move !== b.move || a.chain?.pts.length !== b.chain?.pts.length) syncGuide(); });
+useSpace.subscribe((a, b) => {
+  if (a.tool !== b.tool || a.move !== b.move || !a.grab !== !b.grab || !a.beamA !== !b.beamA || a.chain?.pts.length !== b.chain?.pts.length) syncGuide();
+});
 useAppStore.subscribe((a, b) => {
   if (a.orthoMode !== b.orthoMode || a.snapEnabled !== b.snapEnabled || a.snapSettings !== b.snapSettings) refreshCursor();
   if (a.drawerEdit && !b.drawerEdit && useDraft.getState().spaceOpen) setSpaceOpen(false);   // çekmece atölyesinde mekân paneli yok
 });
 useDraft.subscribe((a, b) => {
   if (a.aids.polar !== b.aids.polar || a.aids.polarStep !== b.aids.polarStep) refreshCursor();
-  if (b.spaceOpen && !a.spaceOpen) { if (get().move) cancelMove(); if (get().tool) exitSpaceTool(); set({ hover: null }); }
+  if (b.spaceOpen && !a.spaceOpen) { if (get().move) cancelMove(); if (get().grab) cancelGrab(); if (get().tool) exitSpaceTool(); set({ hover: null }); }
 });
 
 // ═════════════════════════════════════════════════ 4. MALZEMELER ═════════════════════════════════════════════════
@@ -783,17 +1260,19 @@ function oakFill(S: number): { strength: number; fill: Fill } {
 }
 const HATCH_U = { uGap: { value: 7 }, uW: { value: 0.6 } };
 /** Üstten bakışta duvar kesiti: ekran uzayında 45° tarama (yakınlaştırmayla sıklaşmaz, CAD'deki gibi). */
-function hatchMat(ink: string, fill: string) {
+/** cross = kolon kesiti (betonarme): çapraz tarama, duvar taramasının ÜSTÜNDE çizilir (bindikleri yerde kolon görünür). */
+function hatchMat(ink: string, fill: string, cross = false) {
   return new THREE.ShaderMaterial({
     uniforms: { uInk: { value: new THREE.Color(ink) }, uFill: { value: new THREE.Color(fill) }, uGap: HATCH_U.uGap, uW: HATCH_U.uW },
     vertexShader: 'void main(){ gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
     fragmentShader: `uniform vec3 uInk; uniform vec3 uFill; uniform float uGap; uniform float uW;
       void main(){
         float d = mod(gl_FragCoord.x - gl_FragCoord.y, uGap), k = min(d, uGap - d);
+        ${cross ? 'float e = mod(gl_FragCoord.x + gl_FragCoord.y, uGap); k = min(k, min(e, uGap - e));' : ''}
         gl_FragColor = vec4(mix(uFill, uInk, 1.0 - smoothstep(uW, uW + 1.0, k)), 1.0);
         #include <colorspace_fragment>
       }`,
-    polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4,
+    polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: cross ? -7 : -4,
   });
 }
 /** Mekân yüzeylerinde sahnenin ortam ışığı kısılır (düz, çizgi film gibi görünmesin); eksik ışığı ortam haritası (PMREM) verir. */
@@ -807,7 +1286,12 @@ function spaceLit<M extends THREE.Material>(m: M): M {
   return m;
 }
 type WallLook = 'base' | 'hover' | 'sel' | 'temp';
-type Mats = { wall: Record<WallLook, THREE.MeshStandardMaterial>; hatch: Record<WallLook, THREE.ShaderMaterial>; floor: THREE.MeshPhysicalMaterial; swatch: { wall: string; floor: string } };
+type Mats = {
+  wall: Record<WallLook, THREE.MeshStandardMaterial>; hatch: Record<WallLook, THREE.ShaderMaterial>; floor: THREE.MeshPhysicalMaterial; swatch: { wall: string; floor: string };
+  /** Kolon / kiriş: duvarla AYNI sıva (birleşik kütle), yalnız derinlikte biraz daha geride → duvarla aynı düzlemde bindiği yerde duvar kazanır
+   *  (iki yüz titreşmez). colHatch: plandaki kolon kesiti. */
+  col: Record<WallLook, THREE.MeshStandardMaterial>; colHatch: Record<WallLook, THREE.ShaderMaterial>;
+};
 let MATS: Mats | null = null;
 export function spaceMats(): Mats {
   if (MATS) return MATS;
@@ -825,11 +1309,11 @@ export function spaceMats(): Mats {
   // Önce düşük çözünürlük (anında, ~60 ms), ardından yüksek çözünürlük (1024 / 2048 px) arka planda dilim dilim → aynı dokulara yazılır.
   const pl = pbrNow(256, plasterFill(256)), oak = pbrNow(512, oakFill(512));
   const plMap = tex(pl.map, true, PLASTER_MM), plNor = tex(pl.normal, false, PLASTER_MM), plRough = tex(pl.rough, false, PLASTER_MM);
-  const wall = (emissive: number, opacity = 1) => spaceLit(new THREE.MeshStandardMaterial({
+  const wall = (emissive: number, opacity = 1, back = 0) => spaceLit(new THREE.MeshStandardMaterial({
     color: '#e9e3d9', map: plMap, normalMap: plNor, normalScale: new THREE.Vector2(0.55, 0.55), roughnessMap: plRough, roughness: 1, metalness: 0,
     vertexColors: true, envMapIntensity: 0.75,
     // Yüzler derinlikte hafif geri itilir → 3B kontur çizgileri (edgeless) yüzle kavga etmeden üstte kalır (zemin daha da geride).
-    polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1,
+    polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 + back,
     emissive: new THREE.Color('#ea580c'), emissiveIntensity: emissive, transparent: opacity < 1, opacity, depthWrite: opacity >= 1,
   }));
   const floorMap = tex(oak.map, true, OAK_MM), floorNor = tex(oak.normal, false, OAK_MM), floorRough = tex(oak.rough, false, OAK_MM);
@@ -850,7 +1334,11 @@ export function spaceMats(): Mats {
   // Render eşi: aynı dokular, kabartma çok hafif — güneş yalayınca iri pütür değil boyalı sıva görünsün; ortam ışığını render sahnesinden alır.
   const wallRt = wall(0); wallRt.normalScale.setScalar(0.16); wallRt.envMapIntensity = 1;
   wallBase.userData.rtBase = wallRt; wallHover.userData.rtBase = wallBase; wallSel.userData.rtBase = wallBase;
+  const colBase = wall(0, 1, 3), colHover = wall(0.12, 1, 3), colSel = wall(0.3, 1, 3);
+  colBase.userData.rtBase = wallRt; colHover.userData.rtBase = wallRt; colSel.userData.rtBase = wallRt;
   MATS = {
+    col: { base: colBase, hover: colHover, sel: colSel, temp: wall(0.12, 0.62, 3) },
+    colHatch: { base: hatchMat('#57534e', '#e4dfd7', true), hover: hatchMat('#c2410c', '#f6e6d8', true), sel: hatchMat('#ea580c', '#fbd5b8', true), temp: hatchMat('#ea580c', '#fff1e4', true) },
     wall: { base: wallBase, hover: wallHover, sel: wallSel, temp: wall(0.12, 0.62) },
     hatch: { base: hatchMat('#78716c', '#f1ede6'), hover: hatchMat('#c2410c', '#f8ece0'), sel: hatchMat('#ea580c', '#fcdcc4'), temp: hatchMat('#ea580c', '#fff6ee') },
     // Zemin: kalınlığı yok; derinlikte geri itilir → aynı düzlemdeki gövde altları / duvar dipleri her zaman önde (z-fight yok).
@@ -926,22 +1414,24 @@ function worldPerPixel(camera: THREE.Camera, h: number, at: THREE.Vector3) {
   const oc = camera as THREE.OrthographicCamera;
   return (oc.top - oc.bottom) / (oc.zoom || 1) / Math.max(h, 1);
 }
-type WallProps = { id: string; poly: P2[]; pk: string; h: number; look: WallLook; top: boolean };
+/** z0: katının taban kotu (kiriş), H: gölgelenmenin ölçüldüğü tavan kotu (kirişte üst kotu) — duvar, kolon ve kiriş aynı kotta aynı tonu
+ *  alır, bindikleri / yaslandıkları yerde ton farkı (dikiş) görünmez. kind: plan görünüşünde tarama (duvar / kolon kesiti; kiriş planda kesikli). */
+type WallProps = { id: string; poly: P2[]; pk: string; h: number; look: WallLook; top: boolean; z0?: number; H?: number; kind?: MassKind };
 /** Duvar katısı + yükseklik boyunca hafif gölgelenme (dipte zemine değen koyuluk, yukarı doğru açılır) — düz beyaz blok gibi durmasın. */
-function wallGeometry(poly: P2[], h: number) {
+function wallGeometry(poly: P2[], h: number, z0 = 0, H = h + z0) {
   const g = new THREE.ExtrudeGeometry(shapeOf(poly), { depth: h, bevelEnabled: false, curveSegments: 1 });
   const pos = g.getAttribute('position'), col = new Float32Array(pos.count * 3);
   for (let i = 0; i < pos.count; i++) {
-    const z = pos.getZ(i), t = clamp(z / Math.max(h, 1), 0, 1);
+    const z = pos.getZ(i) + z0, t = clamp(z / Math.max(H, 1), 0, 1);
     const c = 0.8 + 0.2 * Math.sqrt(t) - (z < 60 ? 0.06 * (1 - z / 60) : 0);
     col[i * 3] = col[i * 3 + 1] = col[i * 3 + 2] = c;
   }
   g.setAttribute('color', new THREE.BufferAttribute(col, 3));
   return g;
 }
-const WallMesh: React.FC<WallProps> = React.memo(({ id, poly, pk, h, look, top }) => {
-  const geo = useMemo(() => wallGeometry(poly, h), [pk, h]);   // eslint-disable-line react-hooks/exhaustive-deps
-  const flat = useMemo(() => (top ? new THREE.ShapeGeometry(shapeOf(poly)) : null), [pk, top]);   // eslint-disable-line react-hooks/exhaustive-deps
+const WallMesh: React.FC<WallProps> = React.memo(({ id, poly, pk, h, look, top, z0 = 0, H, kind = 'wall' }) => {
+  const geo = useMemo(() => wallGeometry(poly, h, z0, H), [pk, h, z0, H]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const flat = useMemo(() => (top && kind !== 'beam' ? new THREE.ShapeGeometry(shapeOf(poly)) : null), [pk, top, kind]);   // eslint-disable-line react-hooks/exhaustive-deps
   // Seçili / üzerine gelinen duvarın konturu (katının kenarları): seçili = kalın turuncu + arkada kalan kenarlar soluk (duvar başka bir
   // şeyin arkasında kalsa da seçili olduğu anlaşılır); üzerine gelinen = ince açık turuncu.
   const ring = look === 'sel' || look === 'hover';
@@ -954,22 +1444,24 @@ const WallMesh: React.FC<WallProps> = React.memo(({ id, poly, pk, h, look, top }
   }, [geo, ring]);
   useEffect(() => () => geo.dispose(), [geo]);
   useEffect(() => () => flat?.dispose(), [flat]);
-  const m = spaceMats();
+  const m = spaceMats(), wallish = kind === 'wall';
+  // Planda kiriş katısı gösterilmez (kesit düzleminin üstünde kalır — kesikli çizgiyle çizilir).
+  if (top && kind === 'beam') return null;
   return (
     // Plan (x, y) → dünya (x, z = −y); katı yerel +Z'ye (yukarı) çekilir.
     <group rotation-x={-Math.PI / 2}>
-      <mesh geometry={geo} material={m.wall[look]} receiveShadow userData={{ spaceWall: id }} renderOrder={look === 'temp' ? 3 : 0} />
-      {flat && <mesh geometry={flat} position-z={h + 1} material={m.hatch[look]} userData={{ spaceWall: id }} renderOrder={2} />}
+      <mesh geometry={geo} position-z={z0} material={(wallish ? m.wall : m.col)[look]} receiveShadow userData={{ spaceWall: id }} renderOrder={look === 'temp' ? 3 : 0} />
+      {flat && <mesh geometry={flat} position-z={z0 + h + 1} material={(wallish ? m.hatch : m.colHatch)[look]} userData={{ spaceWall: id }} renderOrder={2} />}
       {edges && !top && (
-        <>
+        <group position-z={z0}>
           <Line points={edges} segments color={COL.accent} lineWidth={look === 'sel' ? 2.6 : 1.5} renderOrder={6} transparent opacity={look === 'sel' ? 1 : 0.7} />
           {look === 'sel' && <Line points={edges} segments color={COL.accent} lineWidth={1.2} depthTest={false} renderOrder={7} transparent opacity={0.3}
             dashed dashSize={60} gapSize={45} />}
-        </>
+        </group>
       )}
     </group>
   );
-}, (a, b) => a.pk === b.pk && a.h === b.h && a.look === b.look && a.top === b.top && a.id === b.id);
+}, (a, b) => a.pk === b.pk && a.h === b.h && a.look === b.look && a.top === b.top && a.id === b.id && a.z0 === b.z0 && a.H === b.H && a.kind === b.kind);
 /** Zemin: kendi AO haritalı malzeme kopyası (duvar diplerinde yumuşak gölgelenme). */
 const FloorMesh: React.FC<{ poly: P2[]; walls: P2[][] }> = React.memo(({ poly, walls = [] }) => {
   const k = keyOf(poly), wk = walls.map(keyOf).join('|');
@@ -990,14 +1482,14 @@ const FloorMesh: React.FC<{ poly: P2[]; walls: P2[][] }> = React.memo(({ poly, w
 
 /** Ölçü etiketi: tıklanınca yazılır (onCommit varsa), Enter onaylar, Esc vazgeçer. Html ayrı bir React kökünde çizilir → kontrollü
  *  input orada tuş kaçırır; giriş kontrolsüzdür, değer onayda okunur. */
-const DimLabel: React.FC<{ at: THREE.Vector3; text: string; tone: 'ink' | 'accent'; onCommit?: (v: number) => void; title?: string }> = ({ at, text, tone, onCommit, title }) => {
+const DimLabel: React.FC<{ at: THREE.Vector3; text: string; tone: 'ink' | 'accent'; onCommit?: (v: number) => void; title?: string; zero?: boolean }> = ({ at, text, tone, onCommit, title, zero }) => {
   const [edit, setEdit] = useState(false);
   const closed = useRef(false);
   const done = (el: HTMLInputElement, ok: boolean) => {
     if (closed.current) return;
     closed.current = true;
     const v = parseTyped(el.value);
-    if (ok && v !== null && v > 0) onCommit?.(v);
+    if (ok && v !== null && (zero ? v >= 0 : v > 0)) onCommit?.(v);
     setEdit(false);
   };
   return (
@@ -1029,16 +1521,32 @@ const DimRun: React.FC<{ a: P2; b: P2; side: number; gap: number; y: number; wpp
     </>
   );
 };
-const Grip: React.FC<{ at: THREE.Vector3; live: boolean; onDown: (e: React.PointerEvent) => void }> = ({ at, live, onDown }) => (
+/** Açıklık ölçüsü (oklu): a → b, iki ucunda ok, ortada etiket — tıklanıp yazılınca nesne o yönde açılır / yaklaşır (0 = yaslanır). */
+const DimArrow: React.FC<{ a: P2; b: P2; y: number; wpp: number; color: string; text: string; tone: 'ink' | 'accent'; onCommit?: (v: number) => void; title?: string }> =
+  ({ a, b, y, wpp, color, text, tone, onCommit, title }) => {
+    const d = unit(sub(b, a)), n = leftN(d), ah = Math.min(8 * wpp, dist(a, b) / 3), aw = ah * 0.4;
+    const head = (p: P2, dir: P2): [number, number, number][] => {
+      const bk = sub(p, mul(dir, ah));
+      return [a3(p, y), a3(add(bk, mul(n, aw)), y), a3(p, y), a3(sub(bk, mul(n, aw)), y)];
+    };
+    return (
+      <>
+        <Line points={[a3(a, y), a3(b, y), ...head(a, mul(d, -1)), ...head(b, d)]} segments color={color} lineWidth={1.1} depthTest={false} renderOrder={1100} transparent />
+        <DimLabel at={w3(mul(add(a, b), 0.5), y)} text={text} tone={tone} onCommit={onCommit} title={title} zero />
+      </>
+    );
+  };
+const Grip: React.FC<{ at: THREE.Vector3; live: boolean; onDown: (e: React.PointerEvent) => void; title?: string; round?: boolean }> = ({ at, live, onDown, title, round }) => (
   <Html position={at} center zIndexRange={[45, 0]} style={{ pointerEvents: live ? 'auto' : 'none' }}>
-    <div className={`sp-grip${live ? '' : ' moving'}`} onPointerDown={onDown} title="Move this node — drag, or click then click the new place (type a length for an exact size)" />
+    <div className={`sp-grip${live ? '' : ' moving'}${round ? ' round' : ''}`} onPointerDown={onDown}
+      title={title ?? 'Move this node — drag, or click then click the new place (type a length for an exact size)'} />
   </Html>
 );
 const WallTip: React.FC = () => {
   const cursor = useSpace(s => s.cursor), dyn = useSpace(s => s.dyn), move = useSpace(s => !!s.move), started = useSpace(s => !!s.chain);
-  const corner = useSpace(s => s.cfg.angle === 'corner');
+  const corner = useSpace(s => s.cfg.angle === 'corner'), beam = useSpace(s => s.tool === 'beam' || s.grab?.kind === 'beam');
   if (!cursor) return null;
-  const base = cursor.base, text = move ? 'Node' : started ? 'Next point' : 'Start point';
+  const base = cursor.base, text = move ? 'Node' : beam ? (base ? 'Beam end' : 'Beam start') : started ? 'Next point' : 'Start point';
   if (!base) return <div style={TIP_BOX}><span style={{ color: '#706b65' }}>{text}</span><span style={{ fontFamily: MONO_FONT, color: '#1c1917' }}>{fmtMm(cursor.p.x)}, {fmtMm(cursor.p.y)}</span></div>;
   const L = dist(base, cursor.p), a = Math.atan2(cursor.p.y - base.y, cursor.p.x - base.x), prev = corner ? prevAngle() : null;
   const shownAng = prev !== null ? cornerOf(prev, a) : normDeg(a / RAD);
@@ -1077,6 +1585,8 @@ export const SpaceLayer: React.FC = () => {
   const nodes = useSpace(s => s.nodes), walls = useSpace(s => s.walls), tool = useSpace(s => s.tool), chain = useSpace(s => s.chain);
   const cursor = useSpace(s => s.cursor), cfg = useSpace(s => s.cfg), floor = useSpace(s => s.floor), show = useSpace(s => s.show);
   const sel = useSpace(s => s.sel), hover = useSpace(s => s.hover), move = useSpace(s => s.move);
+  const cols = useSpace(s => s.cols), beams = useSpace(s => s.beams), ghost = useSpace(s => s.ghost), beamA = useSpace(s => s.beamA);
+  const grab = useSpace(s => s.grab), bcfg = useSpace(s => s.bcfg);
   const [wpp, setWpp] = useState(1);
   const [top, setTop] = useState(false);
   const group = useRef<THREE.Group>(null);
@@ -1085,14 +1595,26 @@ export const SpaceLayer: React.FC = () => {
 
   const dg = useMemo(() => previewGraph({ nodes, walls, chain, cursor, tool, cfg }), [nodes, walls, chain, cursor, tool, cfg]);
   const ol = useMemo(() => outlines(dg.g), [dg]);
-  const floors = useMemo(() => (floor.on && dg.g.walls.length ? floorsOf(dg.g, floor.over) : []), [dg, floor]);   // geçici duvar dahil: zemin çizerken büyür
-  const wallPolys = useMemo(() => dg.g.walls.map(w => ol.get(w.id)?.poly).filter((p): p is P2[] => !!p), [dg, ol]);
-  // Mekân ortamı (yansıma + yumuşak ışık) bir kez üretilip duvar / zemin malzemelerine bağlanır.
+  const vCols = useMemo(() => (show.struct ? cols : []), [show.struct, cols]);
+  // Kiriş önizlemesi: ilk noktadan imlece (çizim çizgisi kaydırması dahil).
+  const tempBeam = useMemo<SpaceBeam | null>(() => {
+    if (tool !== 'beam' || !beamA || !cursor || dist(beamA, cursor.p) < 1) return null;
+    const off = bcfg.justify === 'left' ? -bcfg.w / 2 : bcfg.justify === 'right' ? bcfg.w / 2 : 0, n = mul(leftN(unit(sub(cursor.p, beamA))), off);
+    return { id: '__tmpb', a: add(beamA, n), b: add(cursor.p, n), w: bcfg.w, d: bcfg.d, top: bcfg.top };
+  }, [tool, beamA, cursor, bcfg]);
+  const vBeams = useMemo(() => (show.struct ? beams : []), [show.struct, beams]);
+  /** Görünen kütleler (duvar + kolon + kiriş): kontur çizgileri bunların BİRLEŞİMİNDEN çıkar (dikiş yok). */
+  const masses = useMemo(() => massesOf(show.wall ? dg.g : { nodes: {}, walls: [] }, vCols, vBeams), [dg, vCols, vBeams, show.wall]);
+  const colPolys = useMemo(() => vCols.map(colPoly), [vCols]);
+  const floors = useMemo(() => (floor.on && (dg.g.walls.length || colPolys.length) ? floorsOf(dg.g, floor.over, colPolys) : []), [dg, floor, colPolys]);   // geçici duvar dahil: zemin çizerken büyür
+  const wallPolys = useMemo(() => [...dg.g.walls.map(w => ol.get(w.id)?.poly).filter((p): p is P2[] => !!p), ...colPolys], [dg, ol, colPolys]);
+  const any = dg.g.walls.length + cols.length + beams.length > 0;
+  // Mekân ortamı (yansıma + yumuşak ışık) bir kez üretilip duvar / kolon / zemin malzemelerine bağlanır.
   useMemo(() => {
-    if (!dg.g.walls.length) return;
+    if (!any) return;
     const env = spaceEnv(gl), m = spaceMats();
-    for (const x of [...Object.values(m.wall), m.floor]) if (x.envMap !== env) { x.envMap = env; x.needsUpdate = true; }
-  }, [gl, dg.g.walls.length > 0]);   // eslint-disable-line react-hooks/exhaustive-deps
+    for (const x of [...Object.values(m.wall), ...Object.values(m.col), m.floor]) if (x.envMap !== env) { x.envMap = env; x.needsUpdate = true; }
+  }, [gl, any]);
 
   // Üstten bakış (plan) algısı + piksel başına dünya ölçüsü; tarama sıklığı ekran pikseline bağlı.
   const tmp = useMemo(() => new THREE.Vector3(), []), wppRef = useRef(1), topRef = useRef(false);
@@ -1103,9 +1625,9 @@ export const SpaceLayer: React.FC = () => {
     if (Math.abs(w - wppRef.current) / wppRef.current > 0.06) { wppRef.current = w; setWpp(w); }
     const dpr = gl.getPixelRatio();
     HATCH_U.uGap.value = 7 * dpr; HATCH_U.uW.value = 0.55 * dpr;
-    if (sel) spaceMats().wall.sel.emissiveIntensity = 0.26 + 0.09 * Math.sin(clock.elapsedTime * 3.2);   // seçili duvar hafifçe "nefes alır"
+    if (sel) { const k = 0.26 + 0.09 * Math.sin(clock.elapsedTime * 3.2), m = spaceMats(); m.wall.sel.emissiveIntensity = k; m.col.sel.emissiveIntensity = k; }   // seçili nesne hafifçe "nefes alır"
   });
-  const busy = !!tool || !!move;
+  const busy = !!tool || !!move || !!grab;
   useEffect(() => {
     const el = gl.domElement;
     if (busy) { el.style.cursor = 'crosshair'; return () => { el.style.cursor = ''; }; }
@@ -1113,11 +1635,11 @@ export const SpaceLayer: React.FC = () => {
     return undefined;
   }, [gl, busy, hover]);
 
-  // Fare (modül düzeyindeki yakalama dinleyicisi buraya düşer): çizim, düğüm taşıma, boştayken duvar seçimi / vurgusu.
+  // Fare (modül düzeyindeki yakalama dinleyicisi buraya düşer): çizim / yerleştirme, düğüm ve tutamak taşıma, boştayken seçim / vurgu.
   useEffect(() => {
     const el = gl.domElement, rc = new THREE.Raycaster(), ndc = new THREE.Vector2();
     let rightDown: { x: number; y: number } | null = null, leftDown: { x: number; y: number; wall: string | null } | null = null;
-    // swallow: ardından gelen click yutulur. downEaten: pointerdown yutulduysa pointerup da yutulur — yutulmadıysa (duvar seçimi)
+    // swallow: ardından gelen click yutulur. downEaten: pointerdown yutulduysa pointerup da yutulur — yutulmadıysa (seçim)
     // pointerup yörünge kontrolüne MUTLAKA ulaşmalı, yoksa kontrol sürüklemede kalır ve kamera fareyle dönmeye devam eder.
     let swallow = false, downEaten = false, raf = 0;
     const ray = (e: MouseEvent) => {
@@ -1139,28 +1661,30 @@ export const SpaceLayer: React.FC = () => {
     const stop = (e: Event) => e.stopPropagation();
     const shown = (o: THREE.Object3D | null) => { for (let x = o; x; x = x.parent) if (!x.visible) return false; return true; };
     const solid = (o: THREE.Object3D) => {
-      const any = o as THREE.Object3D & { isMesh?: boolean; isLine2?: boolean; isLineSegments2?: boolean; material?: THREE.Material | THREE.Material[] };
-      if (!any.isMesh || any.isLine2 || any.isLineSegments2 || o.userData.spaceFloor || !shown(o)) return false;
-      const m = any.material;
+      const a = o as THREE.Object3D & { isMesh?: boolean; isLine2?: boolean; isLineSegments2?: boolean; material?: THREE.Material | THREE.Material[] };
+      if (!a.isMesh || a.isLine2 || a.isLineSegments2 || o.userData.spaceFloor || !shown(o)) return false;
+      const m = a.material;
       if (!m || Array.isArray(m)) return true;
       return m.type !== 'ShadowMaterial' && !(m.transparent && m.opacity < 0.5);
     };
-    /** İmlecin altındaki duvar — önünde başka bir katı (gövde, panel) yoksa. */
+    /** İmlecin altındaki duvar / kolon / kiriş — önünde başka bir katı (gövde, panel) yoksa. */
     const wallAt = (e: MouseEvent): string | null => {
       const L = live.current, grp = L.group.current;
-      if (!grp || !get().show.wall) return null;
+      if (!grp) return null;
       ray(e);
       rc.camera = L.camera;
-      const h0 = rc.intersectObject(grp, true).find(h => h.object.userData.spaceWall);
+      const h0 = rc.intersectObject(grp, true).find(h => h.object.userData.spaceWall && !String(h.object.userData.spaceWall).startsWith('__'));
       if (!h0) return null;
       const occ = rc.intersectObjects(L.scene.children.filter(o => o !== grp), true).find(h => solid(h.object));
       return occ && occ.distance < h0.distance - 1 ? null : (h0.object.userData.spaceWall as string);
     };
+    const anyItem = (s: SpaceState) => (s.show.wall && s.walls.length > 0) || (s.show.struct && s.cols.length + s.beams.length > 0);
     ptr = {
       move: e => {
         const s = get();
-        if (s.tool || s.move) {
+        if (s.tool || s.move || s.grab) {
           if (s.move && gripDown && !s.move.drag && Math.hypot(e.clientX - gripDown.x, e.clientY - gripDown.y) > 5) set({ move: { ...s.move, drag: true } });
+          if (s.grab && grabDown && !s.grab.drag && Math.hypot(e.clientX - grabDown.x, e.clientY - grabDown.y) > 5) set({ grab: { ...s.grab, drag: true } });
           if (e.target !== el) return;
           const g = ground(e);
           if (g) cursorAt(g, tol(), e.shiftKey);
@@ -1168,41 +1692,45 @@ export const SpaceLayer: React.FC = () => {
           return;
         }
         if (e.buttons !== 0 || e.target !== el) return;
-        if (!s.walls.length || !(useDraft.getState().spaceOpen || s.sel) || otherBusy()) { if (s.hover) set({ hover: null }); return; }
+        if (!anyItem(s) || !(useDraft.getState().spaceOpen || s.sel) || otherBusy()) { if (s.hover) set({ hover: null }); return; }
         if (raf) return;
         raf = requestAnimationFrame(() => { raf = 0; const id = wallAt(e); if (id !== get().hover) set({ hover: id }); });
       },
       down: e => {
         if (e.target !== el || inCube(e)) return;
         const s = get();
-        if (s.move) {
+        if (s.move || s.grab) {
           if (e.button === 2) { rightDown = { x: e.clientX, y: e.clientY }; return; }
           if (e.button !== 0) return;
           const g = ground(e);
           if (g) cursorAt(g, tol(), e.shiftKey);
-          commitMove(); swallow = true; downEaten = true; stop(e);
+          if (s.move) commitMove(); else commitGrab();
+          swallow = true; downEaten = true; stop(e);
           return;
         }
         if (s.tool) {
           if (e.button === 2) { rightDown = { x: e.clientX, y: e.clientY }; return; }
           if (e.button !== 0) return;
           const g = ground(e);
-          if (g) { cursorAt(g, tol(), e.shiftKey); const c = get().cursor; if (c) addPoint(c.p, c.snap); refreshCursor(); }
+          if (g) { cursorAt(g, tol(), e.shiftKey); const c = get().cursor; if (s.tool === 'column') addPoint(v2(0, 0), null); else if (c) addPoint(c.p, c.snap); refreshCursor(); }
           swallow = true; downEaten = true; stop(e);
           return;
         }
-        if (e.button === 0 && !otherBusy()) leftDown = { x: e.clientX, y: e.clientY, wall: s.walls.length && s.show.wall ? wallAt(e) : null };
+        if (e.button === 0 && !otherBusy()) leftDown = { x: e.clientX, y: e.clientY, wall: anyItem(s) ? wallAt(e) : null };
       },
       up: e => {
         const s = get();
         if (e.button === 2 && rightDown) {
           const still = Math.hypot(e.clientX - rightDown.x, e.clientY - rightDown.y) < 5;
           rightDown = null;
-          if (still) { if (s.move) commitMove(); else if (s.tool && s.chain) finishChain(); }   // sağ tık (sürüklemeden) = Enter
+          // sağ tık (sürüklemeden) = Enter
+          if (still) { if (s.move) commitMove(); else if (s.grab) commitGrab(); else if (s.tool && s.chain) finishChain(); else if (s.beamA) { set({ beamA: null }); refreshCursor(); } }
         }
         if (e.button === 0 && s.move?.drag) { commitMove(); swallow = true; }   // tutamak sürüklenip bırakıldı
+        if (e.button === 0 && s.grab?.drag) { commitGrab(); swallow = true; }
         if (e.button === 0 && s.move) gripDown = null;
-        if (e.button === 0 && leftDown && !s.tool && !s.move) {
+        if (e.button === 0 && s.grab) grabDown = null;
+        if (e.button === 0 && leftDown && !s.tool && !s.move && !s.grab) {
           const still = Math.hypot(e.clientX - leftDown.x, e.clientY - leftDown.y) < 5, w = leftDown.wall;
           if (still && w) { selectWall(w); swallow = true; }
           else if (still && s.sel) selectWall(null);
@@ -1216,44 +1744,32 @@ export const SpaceLayer: React.FC = () => {
   }, [gl]);
 
   // ── çizimler ──
-  const lookOf = (id: string): WallLook => (id === dg.temp ? 'temp' : id === sel || id === move?.wallId ? 'sel' : id === hover ? 'hover' : 'base');
+  const lookOf = (id: string): WallLook => (id === dg.temp || id.startsWith('__') ? 'temp' : id === sel || id === move?.wallId || id === grab?.id ? 'sel' : id === hover ? 'hover' : 'base');
+  // Plan: zemine basan kütlelerin (duvar + kolon) birleşik dış hattı — duvar–kolon, kolon–kolon arasında dikiş yok. Kiriş kesikli.
   const strokes = useMemo(() => {
     if (!top) return null;
-    const by: Record<'base' | 'accent', [number, number, number][]> = { base: [], accent: [] };
-    for (const w of dg.g.walls) {
-      const o = ol.get(w.id), k = lookOf(w.id) === 'base' ? 'base' : 'accent';
-      if (o) for (const [p, q] of o.edges) by[k].push(a3(p, w.h + 1.5), a3(q, w.h + 1.5));
+    const by: Record<'base' | 'accent' | 'beam' | 'beamSel', [number, number, number][]> = { base: [], accent: [], beam: [], beamSel: [] };
+    for (const l of planLines(masses.filter(m => m.kind !== 'beam'))) by[lookOf(l.id) === 'base' ? 'base' : 'accent'].push(a3(l.a, l.z + 1.5), a3(l.b, l.z + 1.5));
+    for (const b of [...vBeams, ...(tempBeam ? [tempBeam] : [])]) {
+      const P = beamPoly(b), k = lookOf(b.id) === 'base' ? 'beam' : 'beamSel';
+      P.forEach((p, i) => by[k].push(a3(p, b.top + 2), a3(P[(i + 1) % 4], b.top + 2)));
     }
     return by;
-  }, [top, dg, ol, sel, hover, move]);   // eslint-disable-line react-hooks/exhaustive-deps
-  // 3B kontur (edgeless): duvar kütlesinin dış hatları ince koyu çizgiyle — alt ve üst kenarlar + köşe dikmeleri. Birleşim dikişleri
-  // (gönye yüzleri) ve düz devam eden noktalar (T bağlantısında bölünmüş duvarın arka yüzü) çizilmez → duvarlar tek kütle gibi okunur.
+  }, [top, masses, vBeams, tempBeam, sel, hover, move, grab]);   // eslint-disable-line react-hooks/exhaustive-deps
+  // 3B kontur (edgeless): birleşik kütlenin gerçek kenarları — taban, üst, kiriş altı, basamaklar ve köşe dikmeleri. Aynı düzlemde devam
+  // eden yüzlerdeki dikişler (duvar gönyesi, duvara yaslı / gömülü kolon, yan yana kolonlar, kolona oturan kiriş) çizilmez → tek kütle.
   const outline3d = useMemo(() => {
     if (top) return null;
-    const pts: [number, number, number][] = [], LIFT = 0.6;
-    const corners = new Map<string, { p: P2; h: number; dirs: P2[] }>();
-    const at = (p: P2, q: P2, h: number) => {
-      const k = `${Math.round(p.x * 2)},${Math.round(p.y * 2)}`;
-      let c = corners.get(k);
-      if (!c) corners.set(k, (c = { p, h, dirs: [] }));
-      c.h = Math.max(c.h, h); c.dirs.push(unit(sub(q, p)));
-    };
-    for (const w of dg.g.walls) {
-      const o = ol.get(w.id);
-      if (o) for (const [p, q] of o.edges) {
-        if (dist(p, q) < 0.5) continue;
-        pts.push(a3(p, LIFT), a3(q, LIFT), a3(p, w.h), a3(q, w.h));
-        at(p, q, w.h); at(q, p, w.h);
-      }
-    }
-    for (const c of corners.values()) {
-      const straight = c.dirs.length === 2 && dot(c.dirs[0], c.dirs[1]) < -0.9995;
-      if (!straight) pts.push(a3(c.p, LIFT), a3(c.p, c.h));
-    }
+    const pts: [number, number, number][] = [], LIFT = 0.6, lift = (z: number) => (z < LIFT ? LIFT : z);
+    const fl = featureLines(masses);
+    for (const [a, b, z] of fl.h) pts.push(a3(a, lift(z)), a3(b, lift(z)));
+    for (const [p, z0, z1] of fl.v) pts.push(a3(p, lift(z0)), a3(p, z1));
     return pts;
-  }, [top, dg, ol]);
+  }, [top, masses]);
 
   const selWall = sel ? walls.find(w => w.id === sel) ?? null : null;
+  const selCol = sel ? cols.find(c => c.id === sel) ?? null : null;
+  const selBeam = sel ? beams.find(b => b.id === sel) ?? null : null;
   const centroid = useMemo(() => {
     const ps = Object.values(nodes);
     return ps.length ? mul(ps.reduce((a, p) => add(a, p), v2(0, 0)), 1 / ps.length) : v2(0, 0);
@@ -1276,29 +1792,71 @@ export const SpaceLayer: React.FC = () => {
       beginMove(id, w.id, { x: e.clientX, y: e.clientY });
     }} />
   ));
+  /** Açıklık okları (yüzden en yakın duvara / kolona). editable: etikete yazılan değer nesneyi kaydırır. */
+  const gapDims = (id: string, st: Pick<SpaceState, 'nodes' | 'walls' | 'cols' | 'beams'>, y: number, editable: boolean, color: string) =>
+    gapsOf(st, id).filter(g => g.t > 0.5).map(g => (
+      <DimArrow key={`gp${id}${g.key}`} a={g.o} b={add(g.o, mul(g.u, g.t))} y={y} wpp={wpp} color={color} text={fmtMm(g.t)} tone={editable ? 'accent' : 'ink'}
+        title={editable ? 'Clear distance — click and type a new distance (0 sits against it)' : undefined}
+        onCommit={editable ? v => setGap(id, g.key, v) : undefined} />
+    ));
+  /** Kolon en / derinlik ölçüleri: açıklığı büyük (boş) yana yazılır; tıklanınca yazılır — duvara yaslı yüz yerinde kalır. */
+  const colSizeDims = (c: SpaceColumn, editable: boolean) => {
+    const gp = gapsOf({ nodes, walls, cols, beams }, c.id), room = (k: string) => gp.find(g => g.key === k)?.t ?? Infinity;
+    const { ux, uy } = colAxes(c.rot), y = c.h + 3, X = mul(ux, c.w / 2), Y = mul(uy, c.d / 2);
+    const sy = room('+y') >= room('-y') ? 1 : -1, sx = room('+x') >= room('-x') ? 1 : -1;
+    return (
+      <>
+        <DimRun a={add(sub(c.c, X), mul(Y, sy))} b={add(add(c.c, X), mul(Y, sy))} side={sy * 22 * wpp} gap={3 * wpp} y={y} wpp={wpp} color={COL.accent}
+          text={fmtMm(c.w)} tone="accent" title="Column width — click to type" onCommit={editable ? v => setColumnSize(c.id, 'w', v) : undefined} />
+        <DimRun a={add(sub(c.c, Y), mul(X, sx))} b={add(add(c.c, Y), mul(X, sx))} side={-sx * 22 * wpp} gap={3 * wpp} y={y} wpp={wpp} color={COL.accent}
+          text={fmtMm(c.d)} tone="accent" title="Column depth — click to type" onCommit={editable ? v => setColumnSize(c.id, 'd', v) : undefined} />
+      </>
+    );
+  };
+  const beamLenDim = (b: SpaceBeam, editable: boolean) => {
+    const gp = gapsOf({ nodes, walls, cols, beams }, b.id), room = (k: string) => gp.find(g => g.key === k)?.t ?? Infinity;
+    const s = room('+n') >= room('-n') ? 1 : -1;
+    return (
+      <DimRun a={b.a} b={b.b} side={s * (b.w / 2 + 24 * wpp)} gap={b.w / 2 + 3 * wpp} y={b.top + 3} wpp={wpp} color={COL.accent} text={fmtMm(dist(b.a, b.b))} tone="accent"
+        title={editable ? 'Beam length — click to type (the end resting on a wall or column stays)' : undefined} onCommit={editable ? v => setBeamLength(b.id, v) : undefined} />
+    );
+  };
+  const grabbing = (e: React.PointerEvent) => { e.stopPropagation(); e.preventDefault(); if (get().grab) { commitGrab(); return true; } return false; };
 
-  const yTop = cfg.h + 3, base = cursor?.base ?? null;
+  const yTop = (tool === 'beam' || grab?.kind === 'beam' ? bcfg.top : cfg.h) + 3, base = cursor?.base ?? null;
   const drawing = tool === 'wall' && !!cursor;
+  const beamDraw = (tool === 'beam' && !!beamA && !!cursor) || (grab?.kind === 'beam' && !!cursor);
+  const pointing = (tool === 'wall' || tool === 'beam') && !!cursor;
   const segLen = base && cursor ? dist(base, cursor.p) : 0;
   const curAng = base && cursor ? Math.atan2(cursor.p.y - base.y, cursor.p.x - base.x) : 0;
   const prevA = drawing && cfg.angle === 'corner' ? prevAngle() : null;
   const trackLen = wpp * 6000;
   const moveWalls = move ? walls.filter(w => w.a === move.nodeId || w.b === move.nodeId) : [];
+  const grabBeam = grab?.kind === 'beam' ? beams.find(b => b.id === grab.id) ?? null : null;
+  const grabCol = grab?.kind === 'col' ? cols.find(c => c.id === grab.id) ?? null : null;
+  const ghostCol = tool === 'column' && ghost ? ghost.col : null;
+  const guideCol = ghostCol ?? grabCol;
+  const massMesh = (m: Mass, H?: number) => (
+    <WallMesh key={m.id} id={m.id} poly={m.poly} pk={keyOf(m.poly)} h={m.z1 - m.z0} z0={m.z0} H={H} kind={m.kind} look={lookOf(m.id)} top={top} />
+  );
 
   return (
     <>
       {show.floor && floors.map((f, i) => <FloorMesh key={i} poly={f} walls={wallPolys} />)}
-      {show.wall && (
-        <group ref={group}>
-          {dg.g.walls.map(w => {
-            const o = ol.get(w.id);
-            return o ? <WallMesh key={w.id} id={w.id} poly={o.poly} pk={keyOf(o.poly)} h={w.h} look={lookOf(w.id)} top={top} /> : null;
-          })}
-        </group>
-      )}
-      {show.wall && outline3d && outline3d.length > 0 && <Line points={outline3d} segments color={COL.edge} lineWidth={1} renderOrder={4} transparent opacity={0.82} />}
-      {show.wall && strokes && strokes.base.length > 0 && <Line points={strokes.base} segments color={COL.ink} lineWidth={1.3} renderOrder={4} />}
-      {show.wall && strokes && strokes.accent.length > 0 && <Line points={strokes.accent} segments color={COL.accent} lineWidth={1.8} renderOrder={5} />}
+      <group ref={group}>
+        {show.wall && dg.g.walls.map(w => {
+          const o = ol.get(w.id);
+          return o ? <WallMesh key={w.id} id={w.id} poly={o.poly} pk={keyOf(o.poly)} h={w.h} look={lookOf(w.id)} top={top} /> : null;
+        })}
+        {masses.filter(m => m.kind !== 'wall').map(m => massMesh(m, m.kind === 'beam' ? m.z1 : undefined))}
+        {tempBeam && massMesh(mass(tempBeam.id, 'beam', beamPoly(tempBeam), Math.max(0, tempBeam.top - tempBeam.d), tempBeam.top), tempBeam.top)}
+        {ghostCol && massMesh(mass('__ghost', 'col', colPoly(ghostCol), 0, ghostCol.h))}
+      </group>
+      {outline3d && outline3d.length > 0 && <Line points={outline3d} segments color={COL.edge} lineWidth={1} renderOrder={4} transparent opacity={0.82} />}
+      {strokes && strokes.base.length > 0 && <Line points={strokes.base} segments color={COL.ink} lineWidth={1.3} renderOrder={4} />}
+      {strokes && strokes.accent.length > 0 && <Line points={strokes.accent} segments color={COL.accent} lineWidth={1.8} renderOrder={5} />}
+      {strokes && strokes.beam.length > 0 && <Line points={strokes.beam} segments color={COL.ink} lineWidth={1.1} dashed dashSize={9 * wpp} gapSize={5 * wpp} renderOrder={5} />}
+      {strokes && strokes.beamSel.length > 0 && <Line points={strokes.beamSel} segments color={COL.accent} lineWidth={1.6} dashed dashSize={9 * wpp} gapSize={5 * wpp} renderOrder={5} />}
 
       {/* Seçili duvar: uzunluk ölçüsü (tıklanınca yazılır) + uç tutamakları; taşınırken bağlı duvarların canlı ölçüleri. */}
       {show.wall && selWall && !move && dimFor(selWall, 'accent', true)}
@@ -1306,25 +1864,56 @@ export const SpaceLayer: React.FC = () => {
       {move && moveWalls.map(w => dimFor(w, 'accent', false))}
       {move && !selWall && moveWalls[0] && grips(moveWalls[0])}
 
+      {/* Seçili kolon: en / derinlik ölçüleri + yüzlerinden duvarlara açıklık okları (yazılınca kayar) + orta tutamak (sürükle / tıkla-taşı).
+          Araç sürerken (yeni kolon / kiriş yerleştirilirken) ölçüler yalnız gösterilir, tutamak yok — tıklamalar sahneye gitsin. */}
+      {show.struct && selCol && !grab && colSizeDims(selCol, !tool)}
+      {show.struct && selCol && !grab && gapDims(selCol.id, { nodes, walls, cols, beams }, selCol.h + 3, !tool, COL.accent)}
+      {show.struct && selCol && !move && !tool && (
+        <Grip key="gc" at={w3(selCol.c, selCol.h + 3)} live={!grab} round title="Move the column — drag, or click then click the new place"
+          onDown={e => { if (!grabbing(e)) beginGrab({ kind: 'col', id: selCol.id }, { x: e.clientX, y: e.clientY }); }} />
+      )}
+      {/* Seçili kiriş: boy ölçüsü + iki yanından açıklık okları + uç tutamakları. */}
+      {show.struct && selBeam && !grab && beamLenDim(selBeam, !tool)}
+      {show.struct && selBeam && !grab && gapDims(selBeam.id, { nodes, walls, cols, beams }, selBeam.top + 3, !tool, COL.accent)}
+      {show.struct && selBeam && !move && !tool && (['a', 'b'] as const).map(k => (
+        <Grip key={`gb${k}`} at={w3(selBeam[k], selBeam.top + 3)} live={!grab} title="Move this beam end — drag, or click then click the new place"
+          onDown={e => { if (!grabbing(e)) beginGrab({ kind: 'beam', id: selBeam.id, end: k }, { x: e.clientX, y: e.clientY }); }} />
+      ))}
+      {grabBeam && beamLenDim(grabBeam, false)}
+
+      {/* Kolon yerleştirme / taşıma: yaslandığı çizgiler (kılavuz) + duvarlara canlı açıklıklar. */}
+      {guideCol && ghost && ghost.guides.length > 0 && (
+        <Line points={ghost.guides.flatMap(([p, q]) => { const d = unit(sub(q, p)), e = 400; return [a3(sub(p, mul(d, e)), guideCol.h + 2), a3(add(q, mul(d, e)), guideCol.h + 2)]; })}
+          segments color={COL.track} lineWidth={1.2} dashed dashSize={4 * wpp} gapSize={3 * wpp} depthTest={false} renderOrder={1100} transparent />
+      )}
+      {ghostCol && gapDims('__ghost', { nodes, walls, cols: [...cols, ghostCol], beams }, ghostCol.h + 3, false, COL.track)}
+      {grabCol && gapDims(grabCol.id, { nodes, walls, cols, beams }, grabCol.h + 3, false, COL.track)}
+
       {/* Çizim: referans çizgisi (tıklanan noktalar), izleme çizgisi, açı yayı, canlı uzunluk, yakalama işareti, imleç yanındaki giriş. */}
       {drawing && chain && (
         <Line points={[...chain.pts, ...(cursor && segLen > 0.5 ? [cursor.p] : [])].map(p => a3(p, yTop))} color={COL.accent} lineWidth={1.2} dashed
           dashSize={6 * wpp} gapSize={4 * wpp} depthTest={false} renderOrder={1101} transparent />
       )}
-      {(drawing || move) && cursor?.track && (
+      {beamDraw && base && segLen > 0.5 && (
+        <Line points={[a3(base, yTop), a3(cursor!.p, yTop)]} color={COL.accent} lineWidth={1.2} dashed dashSize={6 * wpp} gapSize={4 * wpp} depthTest={false} renderOrder={1101} transparent />
+      )}
+      {(pointing || move || grab?.kind === 'beam') && cursor?.track && (
         <Line points={[a3(cursor.track.from, yTop), a3(add(cursor.track.from, mul(dirOf(cursor.track.ang), trackLen)), yTop)]} color={COL.track} lineWidth={1}
           dashed dashSize={3 * wpp} gapSize={3 * wpp} depthTest={false} renderOrder={1100} transparent opacity={0.75} />
       )}
-      {drawing && base && segLen > 40 * wpp && (
+      {(drawing || (tool === 'beam' && beamDraw)) && base && segLen > 40 * wpp && (
         <>
           <AngleArc at={base} from={prevA !== null ? prevA + Math.PI : 0} to={curAng} y={yTop} wpp={wpp}
             label={fmtDeg(prevA !== null ? Math.abs(cornerOf(prevA, curAng)) : normDeg(curAng / RAD))} />
-          {/* Ölçü, duvar gövdesinin OLMADIĞI yana yazılır (sol yüz kipinde gövde sağda kalır, sağ yüz kipinde solda). */}
-          <DimRun a={base} b={cursor!.p} side={(cfg.justify === 'right' ? -1 : 1) * ((cfg.justify === 'centre' ? cfg.t / 2 : 0) + 22 * wpp)}
-            gap={3 * wpp} y={yTop} wpp={wpp} color={COL.accent} text={fmtMm(segLen)} tone="accent" />
+          {/* Ölçü, gövdenin OLMADIĞI yana yazılır (sol yüz kipinde gövde sağda kalır, sağ yüz kipinde solda). */}
+          {drawing
+            ? <DimRun a={base} b={cursor!.p} side={(cfg.justify === 'right' ? -1 : 1) * ((cfg.justify === 'centre' ? cfg.t / 2 : 0) + 22 * wpp)}
+              gap={3 * wpp} y={yTop} wpp={wpp} color={COL.accent} text={fmtMm(segLen)} tone="accent" />
+            : <DimRun a={base} b={cursor!.p} side={(bcfg.justify === 'right' ? -1 : 1) * ((bcfg.justify === 'centre' ? bcfg.w / 2 : 0) + 22 * wpp)}
+              gap={3 * wpp} y={yTop} wpp={wpp} color={COL.accent} text={fmtMm(segLen)} tone="accent" />}
         </>
       )}
-      {(drawing || move) && cursor?.snap && (
+      {(pointing || move || grab?.kind === 'beam') && cursor?.snap && (
         <Html position={w3(cursor.snap.p, yTop)} center zIndexRange={[46, 0]} style={{ pointerEvents: 'none' }}>
           <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 2, transform: 'translateY(9px)' }}>
             <SnapGlyph kind={cursor.snap.kind} />
@@ -1332,7 +1921,7 @@ export const SpaceLayer: React.FC = () => {
           </div>
         </Html>
       )}
-      {(drawing || move) && cursor && (
+      {(pointing || move || grab?.kind === 'beam') && cursor && (
         <Html position={w3(cursor.p, 0)} zIndexRange={[47, 0]} style={{ pointerEvents: 'none', transform: 'translate(20px, 18px)' }}><WallTip /></Html>
       )}
     </>
@@ -1377,6 +1966,7 @@ const SPACE_CSS = `
     transition:transform .12s,background .12s}
   .sp-grip:hover{transform:scale(1.35);background:#ea580c}
   .sp-grip.moving{background:#ea580c;transform:scale(1.15)}
+  .sp-grip.round{width:13px;height:13px;border-radius:50%;box-shadow:0 0 0 1.6px #ea580c,0 0 0 4px rgba(234,88,12,0.16),0 1px 3px rgba(40,30,20,0.35)}
   .sp-dim{border:none;padding:1px 6px;border-radius:5px;font:600 11px ${MONO_FONT};white-space:nowrap;background:rgba(253,252,250,0.95);
     box-shadow:0 0 0 1px rgba(60,50,40,0.16),0 2px 6px -2px rgba(40,30,20,0.25);color:#44403c;outline:none}
   .sp-dim.accent{color:#c2410c;box-shadow:0 0 0 1px rgba(234,88,12,0.45),0 2px 6px -2px rgba(234,88,12,0.3)}
@@ -1396,8 +1986,8 @@ type ToolDef = { id: string; icon: IconName; label: string; desc: string; ready:
 const TOOL_GROUPS: { cap: string; tools: ToolDef[] }[] = [
   { cap: 'Walls', tools: [{ id: 'wall', icon: 'space-wall', label: 'Wall', desc: 'Wall — click points in plan, type lengths and angles', ready: true }] },
   { cap: 'Structure', tools: [
-    { id: 'column', icon: 'space-column', label: 'Column', desc: 'Column — comes in the next step', ready: false },
-    { id: 'beam', icon: 'space-beam', label: 'Beam', desc: 'Beam — comes in the next step', ready: false }] },
+    { id: 'column', icon: 'space-column', label: 'Column', desc: 'Column — click to place; sits against walls, corners and other columns', ready: true },
+    { id: 'beam', icon: 'space-beam', label: 'Beam', desc: 'Beam — click start and end; column centres and faces snap', ready: true }] },
   { cap: 'Openings', tools: [
     { id: 'door', icon: 'space-door', label: 'Door', desc: 'Door opening — comes in the next step', ready: false },
     { id: 'window', icon: 'space-window', label: 'Window', desc: 'Window — comes in the next step', ready: false }] },
@@ -1456,6 +2046,31 @@ const JustifyArt: React.FC<{ value: Justify; t: number; onPick: (j: Justify) => 
           <rect x="4" y={a} width="228" height={b - a} rx="4" fill="transparent" />
         </g>
       ))}
+    </svg>
+  );
+};
+/** Kolon önizlemesi — plan: duvar şeridi (taralı) ve ona yaslanan kolon (çapraz taralı), ölçüleri; 90° çevrilince en / derinlik yer değiştirir. */
+const ColumnArt: React.FC<{ w: number; d: number; rot: number }> = ({ w, d, rot }) => {
+  const along = rot ? d : w, out = rot ? w : d, k = Math.min(120 / Math.max(along, 1), 40 / Math.max(out, 1)), cw = along * k, ch = out * k, x = 118 - cw / 2, y = 24;
+  const ease = { transition: 'all .25s cubic-bezier(.4,0,.2,1)' };
+  return (
+    <svg viewBox="0 0 236 82" className="sp-art" aria-hidden>
+      <defs>
+        <pattern id="sp-hatch-w" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(-45)"><line x1="0" y1="0" x2="0" y2="6" stroke="#a8a29e" strokeWidth="1" /></pattern>
+        <pattern id="sp-hatch-c" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+          <line x1="0" y1="0" x2="0" y2="5" stroke="#78716c" strokeWidth="0.9" /><line x1="0" y1="0" x2="5" y2="0" stroke="#78716c" strokeWidth="0.9" />
+        </pattern>
+      </defs>
+      <rect x="14" y="10" width="208" height="14" fill="#f3efe8" /><rect x="14" y="10" width="208" height="14" fill="url(#sp-hatch-w)" />
+      {/* Birleşik dış hat: duvar + kolon tek kontur (aradaki dikiş çizilmez). */}
+      <path d={`M14 10H222M14 24H${x}V${y + ch}H${x + cw}V24H222`} fill="none" stroke="#44403c" strokeWidth="1.3" style={ease} />
+      <rect x={x} y={y} width={cw} height={ch} fill="#ebe6de" style={ease} />
+      <rect x={x} y={y} width={cw} height={ch} fill="url(#sp-hatch-c)" style={ease} />
+      <path d={`M${x} ${y + ch + 7}H${x + cw}M${x} ${y + ch + 4}v6M${x + cw} ${y + ch + 4}v6`} stroke="#ea580c" strokeWidth="1" style={ease} />
+      <text x="118" y={y + ch + 17} fontSize="8.5" fontFamily={MONO_FONT} fill="#c2410c" textAnchor="middle" style={ease}>{fmtMm(along)}</text>
+      <path d={`M${x + cw + 7} 24V${y + ch}M${x + cw + 4} 24h6M${x + cw + 4} ${y + ch}h6`} stroke="#ea580c" strokeWidth="1" style={ease} />
+      <text x={x + cw + 13} y={24 + ch / 2 + 3} fontSize="8.5" fontFamily={MONO_FONT} fill="#c2410c" style={ease}>{fmtMm(out)}</text>
+      <text x="20" y="7" fontSize="7.5" fontFamily={UI_FONT} fill="#9c9590" letterSpacing="0.06em">WALL</text>
     </svg>
   );
 };
@@ -1540,6 +2155,8 @@ export const SpacePanel: React.FC = () => {
   const drawer = useAppStore(s => !!s.drawerEdit), chromeBottom = useChrome().bottom;
   const tool = useSpace(s => s.tool), cfg = useSpace(s => s.cfg), floor = useSpace(s => s.floor), show = useSpace(s => s.show), layers = useSpace(s => s.layers);
   const walls = useSpace(s => s.walls), nodes = useSpace(s => s.nodes), sel = useSpace(s => s.sel), chain = useSpace(s => !!s.chain), move = useSpace(s => !!s.move);
+  const cols = useSpace(s => s.cols), beams = useSpace(s => s.beams), ccfg = useSpace(s => s.ccfg), bcfg = useSpace(s => s.bcfg);
+  const grab = useSpace(s => s.grab), beamA = useSpace(s => !!s.beamA);
   const accessoryLayers = useAppStore(s => s.accessoryLayers);
   const ortho = useAppStore(s => s.orthoMode) === OrthoMode.ON, toggleOrtho = useAppStore(s => s.toggleOrthoMode);
   const snapOn = useAppStore(s => s.snapEnabled), setSnapOn = useAppStore(s => s.setSnapEnabled);
@@ -1557,24 +2174,29 @@ export const SpacePanel: React.FC = () => {
   const selWall = sel ? walls.find(w => w.id === sel) ?? null : null;
   const selLen = selWall && nodes[selWall.a] && nodes[selWall.b] ? dist(nodes[selWall.a], nodes[selWall.b]) : 0;
   const selAng = selWall && nodes[selWall.a] && nodes[selWall.b] ? normDeg(Math.atan2(nodes[selWall.b].y - nodes[selWall.a].y, nodes[selWall.b].x - nodes[selWall.a].x) / RAD) : 0;
+  const selCol = sel ? cols.find(c => c.id === sel) ?? null : null, selBeam = sel ? beams.find(b => b.id === sel) ?? null : null;
   const total = walls.reduce((n, w) => n + (nodes[w.a] && nodes[w.b] ? dist(nodes[w.a], nodes[w.b]) : 0), 0);
-  const area = floor.on && walls.length ? floorsOf({ nodes, walls }, floor.over).reduce((n, f) => n + Math.abs(areaOf(f)), 0) : 0;
+  const area = floor.on && (walls.length || cols.length) ? floorsOf({ nodes, walls }, floor.over, cols.map(colPoly)).reduce((n, f) => n + Math.abs(areaOf(f)), 0) : 0;
   const layerOf = (id: string | null) => accessoryLayers.find(l => l.id === id) ?? null;
   const run = (t: ToolDef) => {
     if (!t.ready) return;
     (document.activeElement as HTMLElement | null)?.blur?.();
-    if (tool === t.id) exitSpaceTool(); else startWallTool();
+    if (tool === t.id) exitSpaceTool(); else startSpaceTool(t.id as Tool);
   };
   const prompt = move ? 'Move the node — click to place · type a length, Tab for the angle'
+    : grab ? (grab.kind === 'col' ? 'Move the column — click to place · Shift: free' : 'Move the beam end — click to place · type a length')
+    : tool === 'column' ? 'Click to place a column · R turns it 90° · Shift: free'
+    : tool === 'beam' ? (beamA ? 'Click the end of the beam · type a length, Tab for the angle' : 'Click the start of the beam')
     : tool ? (chain ? 'Next point — type a length · Tab angle · Enter finish · C close' : 'Click the start point of the wall') : null;
+  const counts = [walls.length && plural(walls.length, 'wall'), cols.length && plural(cols.length, 'column'), beams.length && plural(beams.length, 'beam')].filter(Boolean).join(' · ');
   const readout = hint
     ? <><span style={{ flex: 1, minWidth: 0, color: P.ink, fontWeight: 600, overflowWrap: 'anywhere' }}>{hint.title}</span>
       {hint.key && <kbd style={{ flexShrink: 0, font: `500 10px/16px ${MONO_FONT}`, color: '#c2410c', background: 'rgba(234,88,12,0.08)', padding: '0 5px', borderRadius: 4 }}>{hint.key}</kbd>}</>
     : prompt
       ? <><i style={{ width: 6, height: 6, margin: '5px 0', borderRadius: '50%', background: P.accent, flexShrink: 0 }} />
         <span style={{ flex: 1, minWidth: 0, color: P.mute, overflowWrap: 'anywhere' }}>{prompt}</span></>
-      : walls.length
-        ? <span style={{ color: P.mute }}><b style={{ color: P.ink, fontWeight: 600 }}>{walls.length}</b> wall{walls.length === 1 ? '' : 's'} · <b style={{ color: P.ink, fontWeight: 600 }}>{(total / 1000).toFixed(2)}</b> m
+      : walls.length || cols.length || beams.length
+        ? <span style={{ color: P.mute }}>{counts}{walls.length > 0 && <> · <b style={{ color: P.ink, fontWeight: 600 }}>{(total / 1000).toFixed(2)}</b> m</>}
           {area > 0 && <> · floor <b style={{ color: P.ink, fontWeight: 600 }}>{(area / 1e6).toFixed(2)}</b> m²</>}</span>
         : <span style={{ color: P.faint }}>Start with Wall — the view turns to plan.</span>;
   const snapKinds: [SnapKind, string][] = [['endpoint', 'Endpoint'], ['midpoint', 'Midpoint'], ['perpendicular', 'Perpendicular'], ['nearest', 'Nearest']];
@@ -1594,7 +2216,7 @@ export const SpacePanel: React.FC = () => {
           <span style={{ color: P.accent, display: 'flex' }}><Icon name="space" size={20} /></span>
           <span style={{ fontSize: 12.5, fontWeight: 600, letterSpacing: '0.01em' }}>Space</span>
           <span style={{ fontSize: 10.5, fontWeight: 500, color: tool ? '#c2410c' : P.mute, background: tool ? 'rgba(234,88,12,0.08)' : 'rgba(60,50,40,0.06)', padding: '2px 7px', borderRadius: 99, whiteSpace: 'nowrap' }}>
-            {tool ? 'Drawing walls' : walls.length ? `${walls.length} wall${walls.length === 1 ? '' : 's'}` : 'Empty'}
+            {tool ? ({ wall: 'Drawing walls', column: 'Placing columns', beam: 'Drawing beams' } as const)[tool] : walls.length + cols.length + beams.length ? `${walls.length + cols.length + beams.length} item${walls.length + cols.length + beams.length === 1 ? '' : 's'}` : 'Empty'}
           </span>
           <button className="dp-x" style={{ marginLeft: 'auto' }} onClick={() => setSpaceOpen(false)} aria-label="Close" {...tip('Close the panel')}><Icon name="close" size={20} /></button>
         </div>
@@ -1607,7 +2229,7 @@ export const SpacePanel: React.FC = () => {
                   <div className="dp-card" style={{ gridTemplateColumns: `repeat(${g.tools.length}, 50px)` }}>
                     {g.tools.map(t => (
                       <button key={t.id} className={`sp-tool${tool === t.id ? ' on' : ''}${t.ready ? '' : ' soon'}`} aria-disabled={!t.ready} aria-pressed={tool === t.id}
-                        onClick={() => run(t)} {...tip(t.ready && tool === t.id ? 'Wall — click again to stop drawing' : t.desc, t.ready ? 'Esc' : undefined)}>
+                        onClick={() => run(t)} {...tip(t.ready && tool === t.id ? `${t.label} — click again to stop` : t.desc, t.ready ? 'Esc' : undefined)}>
                         <Icon name={t.icon} size={24} />{t.label}
                       </button>
                     ))}
@@ -1632,7 +2254,90 @@ export const SpacePanel: React.FC = () => {
             </Section>
           )}
 
-          <Section title="Wall">
+          {selCol && (
+            <Section title="Selected column" right={<button className="dp-x" onClick={() => selectWall(null)} aria-label="Deselect" {...tip('Deselect', 'Esc')}><Icon name="close" size={18} /></button>}>
+              <div className="sp-grid" style={{ gridTemplateColumns: '1fr 1fr' }}>
+                <NumField cap="Width" value={selCol.w} unit="mm" min={10} onCommit={v => setColumnSize(selCol.id, 'w', v)} tip={tip('Width — the face against a wall stays put')} />
+                <NumField cap="Depth" value={selCol.d} unit="mm" min={10} onCommit={v => setColumnSize(selCol.id, 'd', v)} tip={tip('Depth — the face against a wall stays put')} />
+                <NumField cap="Height" value={selCol.h} unit="mm" min={10} onCommit={v => patchColumn(selCol.id, { h: v })} />
+                <NumField cap="Angle" value={selCol.rot} unit="°" deg onCommit={v => patchColumn(selCol.id, { rot: normDeg(v) })} tip={tip('Turn around the centre, from the X axis')} />
+              </div>
+              <div className="sp-row" style={{ marginTop: 10 }}>
+                <span style={{ flex: 1, fontSize: 11, color: P.faint, lineHeight: '14px' }}>Click a distance arrow to set the gap to a wall · drag the round grip to move</span>
+                <button className="sp-del" onClick={() => deleteItem(selCol.id)} {...tip('Delete the column', 'Del')}><Icon name="delete" size={16} />Delete</button>
+              </div>
+            </Section>
+          )}
+
+          {selBeam && (
+            <Section title="Selected beam" right={<button className="dp-x" onClick={() => selectWall(null)} aria-label="Deselect" {...tip('Deselect', 'Esc')}><Icon name="close" size={18} /></button>}>
+              <div className="sp-grid" style={{ gridTemplateColumns: '1fr 1fr' }}>
+                <NumField cap="Length" value={dist(selBeam.a, selBeam.b)} unit="mm" onCommit={v => setBeamLength(selBeam.id, v)} tip={tip('Length — the end resting on a wall or column stays')} />
+                <NumField cap="Width" value={selBeam.w} unit="mm" min={10} onCommit={v => patchBeam(selBeam.id, { w: v })} />
+                <NumField cap="Depth" value={selBeam.d} unit="mm" min={10} onCommit={v => patchBeam(selBeam.id, { d: v })} tip={tip('How far the beam hangs below its top')} />
+                <NumField cap="Top level" value={selBeam.top} unit="mm" min={10} onCommit={v => patchBeam(selBeam.id, { top: v })} tip={tip('Height of the beam top from the floor (ceiling)')} />
+              </div>
+              <div className="sp-row" style={{ marginTop: 10 }}>
+                <span style={{ flex: 1, fontSize: 11, color: P.faint, lineHeight: '14px' }}>Click a distance arrow to shift it from a wall · drag an end grip</span>
+                <button className="sp-del" onClick={() => deleteItem(selBeam.id)} {...tip('Delete the beam', 'Del')}><Icon name="delete" size={16} />Delete</button>
+              </div>
+            </Section>
+          )}
+
+          {tool === 'column' && (
+            <Section title="Column">
+              <ColumnArt w={ccfg.w} d={ccfg.d} rot={ccfg.rot} />
+              <div className="sp-grid" style={{ gridTemplateColumns: '1fr 1fr 1fr', marginTop: 10 }}>
+                <NumField cap="Width" value={ccfg.w} unit="mm" min={10} onCommit={v => setColumnCfg({ w: v })} tip={tip('Along the wall when it sits against one')} />
+                <NumField cap="Depth" value={ccfg.d} unit="mm" min={10} onCommit={v => setColumnCfg({ d: v })} tip={tip('Out from the wall')} />
+                <NumField cap="Height" value={ccfg.h} unit="mm" min={10} onCommit={v => setColumnCfg({ h: v })} tip={tip('Floor to top of the column')} />
+              </div>
+              <div className="dp-steps" style={{ marginTop: 6 }}>
+                {([[300, 300], [400, 400], [300, 500], [300, 600], [500, 500]] as [number, number][]).map(([w, d]) => (
+                  <button key={`${w}x${d}`} className={`dp-step${ccfg.w === w && ccfg.d === d ? ' on' : ''}`} onClick={() => setColumnCfg({ w, d })} {...tip(`${w} × ${d} mm column`)}>{w}×{d}</button>
+                ))}
+              </div>
+              <div className="sp-row" style={{ marginTop: 8 }}>
+                <button className="dp-chip" onClick={() => setColumnCfg({ rot: ccfg.rot ? 0 : 90 })} {...tip('Turn the column 90° — width and depth swap sides', 'R')}>
+                  <Icon name="rotate" size={18} />Turn 90°<kbd>R</kbd>
+                </button>
+                <span style={{ flex: 1, fontSize: 10.5, color: P.faint, lineHeight: '13px' }}>Near a wall it turns with it and sits against the face</span>
+              </div>
+              <div className="sp-row" style={{ marginTop: 4 }}>
+                <span style={{ flex: 1, fontSize: 10.5, color: P.faint, lineHeight: '13px' }}>Height follows the walls</span>
+                <button className="dp-chip" onClick={() => setColumnCfg({ h: cfg.h })} {...tip(`Use the wall height (${fmtMm(cfg.h)} mm)`)}>= Wall {fmtMm(cfg.h)}</button>
+              </div>
+            </Section>
+          )}
+
+          {tool === 'beam' && (
+            <Section title="Beam">
+              <span className="dp-cap" style={{ display: 'block', marginBottom: 5 }}>Drawing line</span>
+              <JustifyArt value={bcfg.justify} t={bcfg.w} onPick={j => setBeamCfg({ justify: j })} />
+              <div className="dp-seg" style={{ marginTop: 7 }}>
+                {([['left', 'Left face'], ['centre', 'Centre'], ['right', 'Right face']] as [Justify, string][]).map(([j, l]) => (
+                  <button key={j} className={bcfg.justify === j ? 'on' : ''} onClick={() => setBeamCfg({ justify: j })}
+                    {...tip(j === 'centre' ? 'Points are on the beam axis — snaps onto column centres' : `Points are on the ${l.toLowerCase()} of the beam`)}>{l}</button>
+                ))}
+              </div>
+              <div className="sp-grid" style={{ gridTemplateColumns: '1fr 1fr 1fr', marginTop: 12 }}>
+                <NumField cap="Width" value={bcfg.w} unit="mm" min={10} onCommit={v => setBeamCfg({ w: v })} />
+                <NumField cap="Depth" value={bcfg.d} unit="mm" min={10} onCommit={v => setBeamCfg({ d: v })} tip={tip('How far the beam hangs below its top')} />
+                <NumField cap="Top level" value={bcfg.top} unit="mm" min={10} onCommit={v => setBeamCfg({ top: v })} tip={tip('Beam top from the floor — usually the ceiling')} />
+              </div>
+              <div className="dp-steps" style={{ marginTop: 6 }}>
+                {([[250, 500], [300, 500], [300, 600], [200, 400]] as [number, number][]).map(([w, d]) => (
+                  <button key={`${w}x${d}`} className={`dp-step${bcfg.w === w && bcfg.d === d ? ' on' : ''}`} onClick={() => setBeamCfg({ w, d })} {...tip(`${w} wide, ${d} deep`)}>{w}×{d}</button>
+                ))}
+              </div>
+              <div className="sp-row" style={{ marginTop: 6 }}>
+                <span style={{ flex: 1, fontSize: 10.5, color: P.faint, lineHeight: '13px' }}>Top sits at the ceiling</span>
+                <button className="dp-chip" onClick={() => setBeamCfg({ top: cfg.h })} {...tip(`Use the wall height (${fmtMm(cfg.h)} mm)`)}>= Wall {fmtMm(cfg.h)}</button>
+              </div>
+            </Section>
+          )}
+
+          {(tool === 'wall' || !tool) && <Section title="Wall">
             <span className="dp-cap" style={{ display: 'block', marginBottom: 5 }}>Drawing line</span>
             <JustifyArt value={cfg.justify} t={cfg.t} onPick={j => setWallCfg({ justify: j })} />
             <div className="dp-seg" style={{ marginTop: 7 }}>
@@ -1657,7 +2362,7 @@ export const SpacePanel: React.FC = () => {
               <button className={cfg.angle === 'corner' ? 'on' : ''} onClick={() => setWallCfg({ angle: 'corner' })}
                 {...tip('Angle between the last wall and the new one — 90 turns left, −90 turns right')}><AngleGlyph corner />Between walls</button>
             </div>
-          </Section>
+          </Section>}
 
           <Section title="Floor" right={<button className={`dp-switch${floor.on ? ' on' : ''}`} onClick={() => useSpace.setState(s => ({ floor: { ...s.floor, on: !s.floor.on } }))}
             aria-pressed={floor.on} aria-label="Automatic floor" {...tip(`Automatic floor ${floor.on ? 'on' : 'off'} — follows the walls`)} />}>
@@ -1679,14 +2384,15 @@ export const SpacePanel: React.FC = () => {
 
           <Section title="Layers">
             <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
-              {([['wall', layers.wall, 'Wall'], ['floor', layers.floor, 'Floor']] as ['wall' | 'floor', string | null, string][]).map(([k, id, def]) => {
+              {([['wall', layers.wall, 'Wall'], ['struct', layers.struct, 'Structure'], ['floor', layers.floor, 'Floor']] as ['wall' | 'floor' | 'struct', string | null, string][]).map(([k, id, def]) => {
                 const l = layerOf(id), on = show[k];
+                const use = k === 'wall' ? plural(walls.length, 'wall') : k === 'struct' ? (cols.length + beams.length ? `${cols.length} col · ${beams.length} beam` : 'empty') : floor.on && (walls.length || cols.length) ? 'auto' : 'off';
                 return (
-                  <div key={k} className="sp-layer" {...tip(l ? `Layer "${l.name}" in the layer manager` : 'Created in the layer manager with the first wall')}>
+                  <div key={k} className="sp-layer" {...tip(l ? `Layer "${l.name}" in the layer manager` : `Created in the layer manager with the first ${k === 'struct' ? 'column or beam' : 'wall'}`)}>
                     <i style={{ background: l?.color ?? '#e7e2da' }} /><span>{l?.name ?? def}</span>
-                    <em>{k === 'wall' ? `${walls.length} wall${walls.length === 1 ? '' : 's'}` : floor.on && walls.length ? 'auto' : 'off'}</em>
+                    <em>{use}</em>
                     <button className={`sp-eye${on ? '' : ' off'}`} aria-pressed={on} aria-label={`${def} visibility`}
-                      onClick={() => useSpace.setState(s => ({ show: { ...s.show, [k]: !s.show[k] }, ...(k === 'wall' && on ? { sel: null, hover: null } : {}) }))}>
+                      onClick={() => useSpace.setState(s => ({ show: { ...s.show, [k]: !s.show[k] }, ...(k !== 'floor' && on ? { sel: null, hover: null } : {}) }))}>
                       <Icon name="eye" size={16} muted={!on} />
                     </button>
                   </div>

@@ -252,7 +252,7 @@ function LayerRow({ layer, uses, extra }: { layer: AccessoryLayer; uses: number;
 }
 function LayersPanel() {
   const { accessoryLayers, legModels, connectors } = useStoreFields('accessoryLayers', 'legModels', 'connectors');
-  useSpace(st => st.walls); useSpace(st => st.layers); useSpace(st => st.floor);   // mekân (duvar / zemin) sayıları güncel kalsın
+  useSpace(st => st.walls); useSpace(st => st.layers); useSpace(st => st.floor); useSpace(st => st.cols); useSpace(st => st.beams);   // mekân (duvar / zemin / kolon / kiriş) sayıları güncel kalsın
   return (
     <div className="px-1.5 pt-1.5 pb-2 flex flex-col gap-1.5" style={{ fontFamily: UI_FONT }}>
       <QbSection title="Layers" sub="shared by accessory parts, walls and floors"
