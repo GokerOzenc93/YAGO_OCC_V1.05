@@ -2638,11 +2638,16 @@ export const ViewCube: React.FC<{ onSnap?: (dir: THREE.Vector3, up: THREE.Vector
           // Ekrandaki dış sınır (gövde merkezine göre, gizmo birimi): GizmoHelper'ın sanal kamerası 1 birim = 1 CSS px, x sağa, y yukarı.
           wq.copy(pq).multiply(this.quaternion);
           ex.set(1, 0, 0).applyQuaternion(wq); ez.set(0, 0, 1).applyQuaternion(wq); pv.set(0, GZ_Y, 0).applyQuaternion(wq);
-          let right = pv.x + GZ_FLOOR_R * Math.hypot(ex.x, ez.x), bottom = pv.y - GZ_FLOOR_R * Math.hypot(ex.y, ez.y);
+          // DÖNÜŞTE KIMILDAMAZ (Goker, 18 Ara 2026: "gizmo dönerken hafif hareket ederek dönüyor sağa sola"). Kök: dış sınır, uç noktaların
+          // O ANKİ yerlerinin en dışından alınıyordu; kamera dönünce en dıştaki uç değişip içeri / dışarı kaydıkça gizmo yana kayıyordu.
+          // Şimdi sınır, uçların dolaştığı ÇEMBERİN izdüşümüdür: zemin düzleminde dönme (yatay döndürme) izdüşüm genişliğini değiştirmez →
+          // gizmo yatay dönüşte yerinde döner; yalnız eğim değişince (elips basıklığı) yumuşakça ayarlanır. Boşluk yine en dış parçadan 10 mm.
+          const hx = Math.hypot(ex.x, ez.x), hy = Math.hypot(ex.y, ez.y);
+          let right = pv.x + GZ_FLOOR_R * hx, bottom = pv.y - GZ_FLOOR_R * hy;
+          pv.set(0, GZ_Y + 0.02, 0).applyQuaternion(wq);
           for (let i = 0; i < GZ_TOP; i++) {
             const s = GZ_SPOTS[i];
-            pv.set(Math.sin(s.az) * s.tip, GZ_Y + 0.02, Math.cos(s.az) * s.tip).applyQuaternion(wq);
-            right = Math.max(right, pv.x + s.r); bottom = Math.min(bottom, pv.y - s.r);
+            right = Math.max(right, pv.x + s.tip * hx + s.r); bottom = Math.min(bottom, pv.y - s.tip * hy - s.r);
           }
           const k = ts.x || 1, sx = f[0] - right * k - GZ_GAP_PX, sy = GZ_GAP_PX + cover.current - (f[1] + bottom * k);
           this.position.set(sx / k, sy / k, 0).applyQuaternion(cq);
