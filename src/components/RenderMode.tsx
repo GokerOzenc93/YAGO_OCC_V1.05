@@ -31,12 +31,22 @@ import { wallCollisionSegments } from './Space';
    Çizim sırası: bu katman useFrame önceliği 1 ile ekranı kendisi çizer; görünüş küpü (GizmoHelper) bu kipte önceliği 2 alır ve yalnız
    kendi HUD'unu üstüne basar. Işın izleme kurulamazsa kip raster katmanıyla çalışmayı sürdürür; o da kurulamazsa normal görünüm çizilir. */
 
-const MAX_SAMPLES = 640;          // bu kadar örnekten sonra izleme durur (dizüstü GPU'yu yormasın); kamera / sahne değişince yeniden başlar
+/* NETLEŞME (Goker, 18 Ara 2026: "kamerayı sabit bırakıp beklesem bile görüntü pütürlü ve bulanık, netleşmiyor; ne kadar beklersem o kadar
+   fotoğraf kalitesinde olsun"). Bulanıklığın kökü: ışın izleme ekranın ~1,3 MP'lik küçültülmüş kopyasında yapılıp büyütülüyordu (yüksek DPI
+   ekranda %50–65 ölçek), dokular 1024 px'e indiriliyordu, kontur tamponu da raster tavanında kalıyordu. Pütürün kökü: 640 örnekte durmak
+   (iç mekânda pencereden gelen ışık bu sayıda temizlenmez). Şimdi: tam çözünürlük (iş karolara bölünür, kare kısa kalır), 2048 px doku,
+   tam çözünürlük kontur; örnek tavanı 8192 (gürültü √n ile düşer: 640 → 8192 ≈ 3,6 kat temiz); erken örneklerde kenar koruyan gürültü
+   süzgeci, örnek arttıkça zayıflar ve ~1000 örnekte tamamen kalkar — beklendikçe görüntü süzgeçsiz, ham ışın izleme kalitesine ulaşır. */
+const MAX_SAMPLES = 8192;         // bu kadar örnekten sonra izleme durur (GPU boşuna çalışmasın); kamera / sahne değişince yeniden başlar
+const TILE_PX = 0.45e6;           // bir karede izlenen karonun piksel bütçesi (büyük ekranda daha çok karo: kare süresi kısa kalır)
 const MIN_SAMPLES = 14;           // ışın izleme bu kadar örnek biriktirmeden görünmez (gürültülü ilk kareler gösterilmez)
 const SETTLE_MS = 380;            // kamera / sahne bu kadar durunca ışın izleme başlar
 const EXPOSURE = 1.0;
 const EYE = 1600, BODY_R = 260, WALK_SPEED = 1500, RUN_SPEED = 3400, WALK_FOV = 66;
 const PX_CAP = [2.1e6, 1.8e6, 1.6e6, 1.6e6];   // raster tampon piksel üst sınırı (kalite kademesi 0…3)
+const EDGE_PX_CAP = 8.4e6;                      // kontur tamponu: ekran çözünürlüğünde (4K'ya kadar) — çizgiler bulanık büyütülmesin
+/** Gürültü süzgecinin gücü (piksel yarıçapı): ilk örneklerde ~2,6, 1000 örnek civarında sıfır. */
+const denoiseSigma = (n: number) => (n < 1 ? 0 : Math.max(0, 2.6 * Math.sqrt(16 / Math.max(16, n)) - 0.33));
 
 // ── durum (rozet + yürüme) ──
 type RenderStatus = { phase: 'off' | 'loading' | 'live' | 'refining' | 'done' | 'failed'; samples: number; note: string; walk: boolean; tracer: boolean };
@@ -275,9 +285,11 @@ function makeEdges(L: PostLibs): Edges {
 /** Kontur tamponu: vekil sahnenin normal + derinlik görüntüsü (zemin diski ve gökyüzü hariç). */
 function drawEdgeBuffer(r: Raster, gl: THREE.WebGLRenderer, camera: THREE.Camera) {
   const ed = r.edges, sc = r.rig.scene, bg = sc.background, prevClear = gl.getClearColor(new THREE.Color()), prevAlpha = gl.getClearAlpha();
-  if (ed.rt.width !== r.w || ed.rt.height !== r.h) {
-    ed.rt.setSize(r.w, r.h);
-    if (ed.rt.depthTexture) { ed.rt.depthTexture.image.width = r.w; ed.rt.depthTexture.image.height = r.h; }
+  const cw = gl.domElement.width, ch = gl.domElement.height, k = Math.min(1, Math.sqrt(EDGE_PX_CAP / Math.max(1, cw * ch)));
+  const w = Math.max(2, Math.round(cw * k)), h = Math.max(2, Math.round(ch * k));
+  if (ed.rt.width !== w || ed.rt.height !== h) {
+    ed.rt.setSize(w, h);
+    if (ed.rt.depthTexture) { ed.rt.depthTexture.image.width = w; ed.rt.depthTexture.image.height = h; }
   }
   sc.background = null; sc.overrideMaterial = ed.mat; r.rig.ground.visible = false;
   gl.setRenderTarget(ed.rt); gl.setClearColor(0x7f7fff, 1); gl.clear(true, true, false);
@@ -285,7 +297,7 @@ function drawEdgeBuffer(r: Raster, gl: THREE.WebGLRenderer, camera: THREE.Camera
   sc.background = bg; sc.overrideMaterial = null; r.rig.ground.visible = true;
   gl.setClearColor(prevClear, prevAlpha); gl.setRenderTarget(null);
   const u = ed.shader.uniforms, cam = camera as THREE.PerspectiveCamera;
-  u.texel.value.set(1 / r.w, 1 / r.h); u.cameraNear.value = cam.near; u.cameraFar.value = cam.far; u.persp.value = cam.isPerspectiveCamera ? 1 : 0;
+  u.texel.value.set(1 / w, 1 / h); u.cameraNear.value = cam.near; u.cameraFar.value = cam.far; u.persp.value = cam.isPerspectiveCamera ? 1 : 0;
 }
 /** Konturu ekrandaki son görüntünün (raster ya da ışın izleme) üstüne basar. */
 function drawEdges(r: Raster, gl: THREE.WebGLRenderer) {
@@ -381,6 +393,22 @@ function getEngine(gl: THREE.WebGLRenderer): Promise<Shared> {
       // Bir karede GPU'ya giden iş küçük tutulur (3×3 karo): uzun tek bir çizim çağrısı tarayıcının ortak GPU sürecini tıkar.
       pt.tiles.set(3, 3);
       pt.rasterizeSceneCallback = () => blitRaster(raster, gl);
+      pt.textureSize.set(2048, 2048);                           // dokular (parke, sıva) izde de keskin
+      // Ekrana basış: erken örneklerde kenar koruyan gürültü süzgeci (glslSmartDeNoise), örnek arttıkça zayıflar ve kalkar.
+      const dn = new lib.DenoiseMaterial({ premultipliedAlpha: gl.getContextAttributes()?.premultipliedAlpha ?? false }) as THREE.ShaderMaterial;
+      const dnQuad = new f.FullScreenQuad(dn), tracer = pt;
+      pt.renderToCanvasCallback = (target, renderer, quad) => {
+        const auto = renderer.autoClear, n = tracer.samples, sigma = denoiseSigma(n), op = (quad.material as THREE.ShaderMaterial & { opacity: number }).opacity;
+        renderer.autoClear = false;
+        if (sigma > 0.05) {
+          const u = dn.uniforms;
+          u.map.value = target.texture; u.sigma.value = sigma; u.kSigma.value = 1.5; u.opacity.value = op;
+          u.threshold.value = 0.04 + 0.14 * Math.sqrt(16 / Math.max(16, n));   // gürültü büyükken eşik geniş, sonra yalnız gerçek kenarlar korunur
+          dn.blending = op < 1 ? THREE.NormalBlending : THREE.NoBlending; dn.transparent = op < 1;
+          dnQuad.render(renderer);
+        } else quad.render(renderer);
+        renderer.autoClear = auto;
+      };
     } catch (err) {
       console.warn('[render] ışın izleme kurulamadı, raster katmanla devam:', err);
       pt = null;
@@ -575,7 +603,12 @@ const Engine: React.FC = () => {
       // Kamera: matris / projeksiyon değişimi.
       const e = camera.matrixWorld.elements, pe = camera.projectionMatrix.elements, sig = s.camSig;
       let moved = sig.length !== 32 || camera !== s.cam;
-      for (let i = 0; i < 16 && !moved; i++) moved = Math.abs(sig[i] - e[i]) > 1e-6 || Math.abs(sig[16 + i] - pe[i]) > 1e-9;
+      // Sönümlemenin (damping) görünmez kuyruğu ve her karede yeniden hesaplanan yakın düzlemin kayan nokta titremesi örnekleri sıfırlamasın:
+      // dönüş / projeksiyon bağıl 1e-7, konum 0,001 mm altı "hareket" sayılmaz.
+      for (let i = 0; i < 16 && !moved; i++) {
+        const tol = i >= 12 && i < 15 ? 1e-3 : 1e-7 * Math.max(1, Math.abs(e[i]));
+        moved = Math.abs(sig[i] - e[i]) > tol || Math.abs(sig[16 + i] - pe[i]) > 1e-7 * Math.max(1, Math.abs(pe[i]));
+      }
       if (moved) { s.camSig = [...e, ...pe]; s.movedAt = now; dirty = true; }
       if (fitRaster(raster, gl)) dirty = true;
 
@@ -584,8 +617,10 @@ const Engine: React.FC = () => {
       let fade = 0;
       const has = !Number.isNaN(s.traced);                       // ışın izleme sahnesi en az bir kez kuruldu
       if (pt) {
-        const px = gl.domElement.width * gl.domElement.height;
-        pt.renderScale = Math.min(1, Math.sqrt(1.3e6 / Math.max(1, px)));
+        // Tam çözünürlük; iş karolara bölünür (karo başına ~0,45 MP → kare kısa, tarayıcının GPU süreci tıkanmaz).
+        const px = gl.domElement.width * gl.domElement.height, nt = THREE.MathUtils.clamp(Math.ceil(Math.sqrt(px / TILE_PX)), 2, 6);
+        pt.renderScale = 1;
+        if (pt.tiles.x !== nt) pt.tiles.set(nt, nt);
         if (settled && s.traced !== s.hash) { pt.setScene(rig.scene, camera); s.traced = s.hash; s.cam = camera; }
         else if (camera !== s.cam && has) { pt.setCamera(camera); s.cam = camera; }
         else if (moved && has) pt.updateCamera();
@@ -651,7 +686,7 @@ export const RenderBadge: React.FC = () => {
   const dot = phase === 'failed' ? '#b91c1c' : phase === 'done' ? '#15803d' : phase === 'live' ? '#0ea5e9' : '#ea580c';
   const label = phase === 'loading' ? 'Preparing render engine' : phase === 'failed' ? note : phase === 'done' ? 'Final quality'
     : phase === 'live' ? (tracer ? 'Live preview' : 'Live preview only') : 'Refining';
-  const pct = Math.min(1, samples / MAX_SAMPLES);
+  const pct = Math.min(1, Math.log2(1 + samples) / Math.log2(1 + MAX_SAMPLES));   // logaritmik: gürültü √n ile düştüğü için algıya uygun
   const key = (k: string) => <span className="yago-rt-key">{k}</span>;
   return <>
     <style>{HUD_CSS}</style>

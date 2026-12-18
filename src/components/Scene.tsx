@@ -2547,8 +2547,35 @@ const gzLift = (() => {
     return out.premultiply(r);
   };
 })();
-export const ViewCube: React.FC<{ onSnap?: (dir: THREE.Vector3, up: THREE.Vector3) => void }> = ({ onSnap }) => {
+/* KÖŞEYE OTURMA (Goker, 18 Ara 2026: "gizmo biraz daha sağa ve alta — en dış kısmından, altındaki yuvarlağın kapladığı alandan 10 mm sağa,
+   10 mm alta pay kalsın"). Gizmonun ekrandaki en dış noktası her karede hesaplanır: zemin halkası (eğik bakışta elips) ve halkanın üstündeki
+   pullar (ekrana dönük daireler). Gövde, sağdaki en dış nokta görünür alanın sağ kenarından, alttaki en dış nokta durum çubuğunun üstünden
+   tam GZ_GAP_PX uzakta kalacak kadar kaydırılır (bakış eğildikçe elips büyür / küçülür; pay hep aynı kalır). 10 mm = 37,8 CSS piksel. */
+const GZ_GAP_PX = 38, GZ_FLOOR_R = 1.12;
+/** Tuvalin altını örten çubukların (durum + komut satırı) yüksekliği, CSS px. */
+function useBottomCover(canvas: HTMLCanvasElement): React.MutableRefObject<number> {
+  const cover = useRef(64);
+  useEffect(() => {
+    const read = () => {
+      const bar = document.querySelector('[data-yago-statusbar]') as HTMLElement | null, cr = canvas.getBoundingClientRect();
+      cover.current = bar ? Math.max(0, cr.bottom - bar.getBoundingClientRect().top) : 0;
+    };
+    read();
+    const ro = new ResizeObserver(read);
+    ro.observe(canvas);
+    const bar = document.querySelector('[data-yago-statusbar]');
+    if (bar) ro.observe(bar);
+    window.addEventListener('resize', read);
+    return () => { ro.disconnect(); window.removeEventListener('resize', read); };
+  }, [canvas]);
+  return cover;
+}
+/** fit: GizmoHelper'ın margin'i [sağ, alt] (gövde merkezinin köşeye uzaklığı) — verilirse gizmo dış hattıyla köşeye oturur. */
+export const ViewCube: React.FC<{ onSnap?: (dir: THREE.Vector3, up: THREE.Vector3) => void; fit?: [number, number] }> = ({ onSnap, fit }) => {
   const invalidate = useThree(s => s.invalidate);
+  const cover = useBottomCover(useThree(s => s.gl).domElement);
+  const fitRef = useRef(fit);
+  fitRef.current = fit;
   const root = useRef<THREE.Group>(null), fixed = useRef<THREE.Group>(null), chair = useRef<THREE.Group>(null), sight = useRef<THREE.Group>(null);
   const rim = useRef<THREE.Mesh>(null), lines = useRef<Array<THREE.Mesh | null>>([]), tips = useRef<Array<THREE.Group | null>>([]);
   const live = useRef({ hov: -1, born: 0, hit: -1, hitAt: -1e9, k: GZ_SPOTS.map(() => 0), sight: 0, sightAt: GZ_TOP });
@@ -2565,16 +2592,31 @@ export const ViewCube: React.FC<{ onSnap?: (dir: THREE.Vector3, up: THREE.Vector
     const g = root.current;
     if (!g) return;
     const pq = new THREE.Quaternion(), cq = new THREE.Quaternion(), lq = new THREE.Quaternion(), tv = new THREE.Vector3(), ts = new THREE.Vector3();
+    const wq = new THREE.Quaternion(), ex = new THREE.Vector3(), ez = new THREE.Vector3(), pv = new THREE.Vector3();
     g.updateMatrixWorld = function (force?: boolean) {
       if (this.parent) {
         this.parent.matrixWorld.decompose(tv, pq, ts);
         cq.copy(pq).invert();
         this.quaternion.copy(cq).multiply(gzLift(cq, lq).invert());
+        const f = fitRef.current;
+        if (f) {
+          // Ekrandaki dış sınır (gövde merkezine göre, gizmo birimi): GizmoHelper'ın sanal kamerası 1 birim = 1 CSS px, x sağa, y yukarı.
+          wq.copy(pq).multiply(this.quaternion);
+          ex.set(1, 0, 0).applyQuaternion(wq); ez.set(0, 0, 1).applyQuaternion(wq); pv.set(0, GZ_Y, 0).applyQuaternion(wq);
+          let right = pv.x + GZ_FLOOR_R * Math.hypot(ex.x, ez.x), bottom = pv.y - GZ_FLOOR_R * Math.hypot(ex.y, ez.y);
+          for (let i = 0; i < GZ_TOP; i++) {
+            const s = GZ_SPOTS[i];
+            pv.set(Math.sin(s.az) * s.tip, GZ_Y + 0.02, Math.cos(s.az) * s.tip).applyQuaternion(wq);
+            right = Math.max(right, pv.x + s.r); bottom = Math.min(bottom, pv.y - s.r);
+          }
+          const k = ts.x || 1, sx = f[0] - right * k - GZ_GAP_PX, sy = GZ_GAP_PX + cover.current - (f[1] + bottom * k);
+          this.position.set(sx / k, sy / k, 0).applyQuaternion(cq);
+        }
       }
       THREE.Object3D.prototype.updateMatrixWorld.call(this, force);
     };
     return () => { delete (g as Partial<THREE.Group>).updateMatrixWorld; };
-  }, []);
+  }, [cover]);
   const snap = useCallback((i: number) => {
     const s = GZ_SPOTS[i], d = new THREE.Vector3(...s.dir).normalize(), u = new THREE.Vector3(...s.up);
     live.current.hit = i; live.current.hitAt = performance.now();
@@ -2703,6 +2745,8 @@ export const ViewCube: React.FC<{ onSnap?: (dir: THREE.Vector3, up: THREE.Vector
 };
 
 const PERSP_FOV = 45;
+/** Ana sahne gizmosunun merkezi (köşeden, CSS px); son yeri ViewCube `fit` ile dış hattına göre ayarlanır (sağ / alt 10 mm). */
+const GZ_MARGIN: [number, number] = [100, 165];
 /** Odak düzleminde perspektifle aynı ölçeği veren ortografik zoom. */
 const orthoZoomFor = (dist: number, h: number) => h / (2 * dist * Math.tan((PERSP_FOV * Math.PI / 180) / 2));
 /** Ters eşleme: ortografik zoom'un verdiği çerçeveyi perspektifte veren uzaklık. */
@@ -5559,9 +5603,9 @@ const Scene: React.FC = () => {
         </mesh>
 
         {/* Render kipinde sahneyi RenderLayer çizer (öncelik 1); küp yalnız kendi HUD'unu üstüne basar (öncelik 2). */}
-        <GizmoHelper key={rendering ? 'rt' : 'raster'} alignment="bottom-right" margin={[125, 155]} renderPriority={rendering ? 2 : 1}>
+        <GizmoHelper key={rendering ? 'rt' : 'raster'} alignment="bottom-right" margin={GZ_MARGIN} renderPriority={rendering ? 2 : 1}>
           <group scale={42}>
-            <ViewCube />
+            <ViewCube fit={GZ_MARGIN} />
           </group>
         </GizmoHelper>
       </Canvas>

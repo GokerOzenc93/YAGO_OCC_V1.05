@@ -1028,7 +1028,7 @@ export const StatusBar: React.FC = () => {
   // KOMUTTA: çubuk boydan boya komut renginde (motor meşgulken ilerleme görünümü öne geçer).
   const cmdOn = !view && !!cmdGuide && !cmdGuide.calm;
   return (
-    <div className="fixed left-0 right-0 z-20" style={phone ? { ...STATUS_BAR, bottom: `${PH_TERM_H}px`, height: `${PH_STATUS_H}px`, padding: '0 10px', gap: '8px' } : STATUS_BAR}>
+    <div className="fixed left-0 right-0 z-20" data-yago-statusbar style={phone ? { ...STATUS_BAR, bottom: `${PH_TERM_H}px`, height: `${PH_STATUS_H}px`, padding: '0 10px', gap: '8px' } : STATUS_BAR}>
       <style>{BUSY_CSS}</style>
       <div className="yago-sb-cmd" aria-hidden style={{ opacity: cmdOn ? 1 : 0 }} />
       {/* Dolgu: durum çubuğunun kendisi ilerleme çubuğu */}
