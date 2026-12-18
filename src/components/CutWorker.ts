@@ -284,9 +284,28 @@ type Waiter = { job: CutJob; key: string; resolve: (r: CutReply) => void };
 let _worker: Worker | null = null, _ready = false, _broken = false, _busy: Waiter | null = null;
 const _queue: Waiter[] = [];
 let _seq = 0;
-/** İşçi kullanılabilir mi (OCC yüklendi, çökmedi). Hazır değilken kesim ana iş parçacığında yapılır. */
-export const cutWorkerReady = (): boolean => _ready && !_broken;
-/** İşçiyi başlatır (bir kez). Ana OCC yüklendikten sonra boşta çağrılır: iki 50 MB'lık derleme aynı anda yarışmasın. */
+/* BELLEK (Goker, 18 Ara 2026: "program çok bellek harcıyor"). İşçinin kendi OCC örneği ~200 MB tutar (ölçüm: ana pencere ~205 MB, işçi ~202 MB).
+   Artık açılışta kendiliğinden yüklenmez: İLK kesim isteğinde başlar (o kesim — eskiden olduğu gibi işçi hazır olana dek — ana iş parçacığında
+   yapılır) ve IDLE_MS boyunca iş gelmezse kapatılır (bellek tarayıcıya geri döner); sonraki kesim onu yeniden başlatır. Böylece boş / bitmiş
+   sahnede ikinci OCC örneği bellekte durmaz, düzenleme sürerken kesimler yine ana iş parçacığının dışındadır. */
+const IDLE_MS = 90_000;
+let _idle: ReturnType<typeof setTimeout> | 0 = 0;
+const armIdle = () => {
+  if (_idle) clearTimeout(_idle);
+  _idle = setTimeout(() => {
+    _idle = 0;
+    if (!_worker || _busy || _queue.length) return;
+    try { _worker.terminate(); } catch { /* zaten kapalı */ }
+    _worker = null; _ready = false;
+  }, IDLE_MS);
+};
+/** İşçi kullanılabilir mi (OCC yüklendi, çökmedi). Hazır değilken kesim ana iş parçacığında yapılır; işçi kapalıysa burada başlatılır. */
+export const cutWorkerReady = (): boolean => {
+  if (!_worker && !_broken) startCutWorker();
+  if (_ready && !_broken) armIdle();
+  return _ready && !_broken;
+};
+/** İşçiyi başlatır (kapalıysa). İlk kesim isteğinde çağrılır (cutWorkerReady). */
 export function startCutWorker(): void {
   if (_worker || _broken || typeof Worker === 'undefined') return;
   try {
@@ -294,10 +313,11 @@ export function startCutWorker(): void {
   } catch (err) { _broken = true; console.warn('[YAGO][KESİM] işçi başlatılamadı, kesim ana iş parçacığında:', (err as Error)?.message ?? err); return; }
   _worker.onmessage = (e: MessageEvent<CutReply>) => {
     const r = e.data;
-    if (r.type === 'ready') { _ready = true; pump(); return; }
+    if (r.type === 'ready') { _ready = true; armIdle(); pump(); return; }
     if (r.type === 'failed') { fail(r.msg); return; }
     const w = _busy; _busy = null;
     if (w && w.job.id === r.id) w.resolve(r);
+    armIdle();
     pump();
   };
   _worker.onerror = e => fail(e.message || 'worker error');

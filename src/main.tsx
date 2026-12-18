@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react';
 import { createRoot } from 'react-dom/client';
 import { type Shape, useStoreFields, useAppStore, requestRebuild, sceneSwap } from './store';
 import {
-  type CatalogItem, catalogService, Toolbar, Sidebar, ParametersPanel, Terminal, StatusBar, CatalogPanel, ErrorBoundary,
+  type CatalogItem, catalogService, Toolbar, Sidebar, ParametersPanel, CommandKeys, StatusBar, CatalogPanel, ErrorBoundary,
 } from './components/Ui';
 import { initReplicad, rebuildBodySolid, listen } from './components/Geometry';
 import Scene from './components/Scene';
@@ -126,7 +126,7 @@ function App() {
         <SideTabs />
       </div>
       <div className="relative">
-        <Terminal />
+        <CommandKeys />
         <StatusBar />
       </div>
       <CatalogPanel isOpen={catalogOpen} onClose={() => setCatalogOpen(false)} onLoad={handleLoadFromCatalog}

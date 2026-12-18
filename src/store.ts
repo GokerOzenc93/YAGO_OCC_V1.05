@@ -1406,6 +1406,23 @@ export const engineLoad = { active: false };
 export const entryGate = { ready: new Set<string>(), decor: new Set<string>(), playing: 0, waiting: 0, readyTick: 0 };
 /** SAHNE DEĞİŞİMİ (çekmece atölyesi): `muted` iken panel kümesi değişimi yeniden üretim İSTEMEZ (asıl sahne olduğu gibi geri konur);
  *  `still` = geri konan paneller — giriş animasyonu oynamaz (yeni doğmadılar). */
+/* ───── KARE SÜRÜCÜSÜ (Ui.FrameDriver) ─────
+   Goker (18 Ara 2026: "sahnem yüklendikten sonra program çok bellek harcıyor; program akıcı olsun, performansta zaafiyet yaratacak her şeyi bir
+   özellikten vazgeçmeden düzelt"). Tuvaller artık sürekli (saniyede 60 kez) çizilmez: `frameloop="demand"` — yalnız bir şey değişince
+   (fare / klavye / tekerlek, store değişimi, React güncellemesi, kamera) ve değişimden sonra kısa bir kuyrukta çizilir. Sürekli kare isteyen
+   canlı animasyonlar (nabız, ok salınımı, yankı) `useLiveFrames` ile kayıt olur; panel giriş animasyonu `entryGate` sayaçlarıyla. */
+/** Son karelerin zaman damgaları (ms, halka) — Ui.FpsMeter okur. */
+export const frameStats = { t: new Float64Array(240), i: 0, dpr: 1, geo: 0, tex: 0 };
+/** Tuval başına canlı animasyon sayısı (anahtar: o tuvalin çizicisi). */
+export const liveFrames = new WeakMap<object, number>();
+/** Kare sürücülerinin "kısa süre çiz" çağrıları (tuval başına bir). */
+export const frameKicks = new Set<(ms: number) => void>();
+/** Sahneyi kısa bir süre (varsayılan ~1 sn) sürekli çizdirir: store dışı, kendiliğinden ilerleyen değişimler için (doku yüklendi, kamera uçuşu…). */
+export function kickFrames(ms = 900): void { for (const k of frameKicks) k(ms); }
+/** Ana tuvalin o anki görüntüsü (Ui.FrameDriver kurar): çizim tamponu korunmadığından (preserveDrawingBuffer: false) önce bir kez çizilir. */
+export const canvasSnapshot: { fn: ((type: string, quality?: number) => string) | null } = { fn: null };
+/** Render kipinin konturuna giren GERÇEK kenar çizgisi (Line2 `userData`; RenderMode.syncEdgeLines): panel kenarı, duvar hattı. */
+export const RT_EDGE = { rtEdge: true } as const;
 export const sceneSwap = { muted: false, still: new Set<string>() };
 
 /* ───── KENAR ÇUBUĞU GEZİNTİSİ ─────
@@ -1413,17 +1430,17 @@ export const sceneSwap = { muted: false, still: new Set<string>() };
    kırıntı tıkı en derin seviyenin `back`ini çağırır. Üç sekme aynı anda bağlı olduğundan seviyeler sekmeye göre süzülür. */
 export type SidebarTabKey = 'parameters' | 'assembly' | 'accessories';
 export type NavEntry = { id: string; tab: SidebarTabKey; depth: number; label: string; back?: () => void };
-/* EKRAN ŞERİTLERİ (üst: başlık · menü · araç satırı; alt: komut satırı · durum çubuğu) — Ui.Toolbar / StatusBar / Terminal / Sidebar, DraftView.
+/* EKRAN ŞERİTLERİ (üst: başlık · menü · araç satırı; alt: durum çubuğu — komut satırı 18 Ara 2026'da kaldırıldı, yankısı durum çubuğunda) — Ui.Toolbar / StatusBar / Sidebar, DraftView.
    TELEFON KİPİ (Goker, 15 Ara 2026: "ekran en az 5 inch'e kadar küçülebilsin, hem enden hem boydan"): pencere `phoneW`den dar YA DA `phoneH`den
    kısaysa üst şeritler ikiye iner — menü satırı başlıktaki "Menu" düğmesine girer, grup yazıları gizlenir, başlık / araç satırı sığmazsa yana
-   kayar (kaydırma çubuğu gizli); alt şeritler incelir, nesne yakalama şeridinde yalnız ana anahtar kalır. 360 × 640 / 640 × 360'a kadar. */
-export const CHROME_H: Readonly<Record<"header" | "menu" | "tool" | "phHeader" | "phTool" | "phTerm" | "phStatus" | "phoneW" | "phoneH", number>> = { header: 54, menu: 34, tool: 56, phHeader: 46, phTool: 46, phTerm: 32, phStatus: 22, phoneW: 760, phoneH: 560 };
+   kayar (kaydırma çubuğu gizli); durum çubuğu incelir, nesne yakalama şeridinde yalnız ana anahtar kalır. 360 × 640 / 640 × 360'a kadar. */
+export const CHROME_H: Readonly<Record<"header" | "menu" | "tool" | "status" | "phHeader" | "phTool" | "phStatus" | "phoneW" | "phoneH", number>> = { header: 54, menu: 34, tool: 56, status: 26, phHeader: 46, phTool: 46, phStatus: 24, phoneW: 760, phoneH: 560 };
 const useWinSize = create<{ w: number; h: number }>(() => (typeof window === 'undefined' ? { w: 1440, h: 900 } : { w: window.innerWidth, h: window.innerHeight }));
 if (typeof window !== 'undefined') window.addEventListener('resize', () => useWinSize.setState({ w: window.innerWidth, h: window.innerHeight }));
 /** Ekran şeritleri: telefon kipi mi · sahnenin / kenar çubuğunun üst ve alt payı (px) · pencere boyu. */
 export function useChrome(): { phone: boolean; top: number; bottom: number; w: number; h: number } {
   const w = useWinSize(s => s.w), h = useWinSize(s => s.h), C = CHROME_H, phone = w < C.phoneW || h < C.phoneH;
-  return { phone, w, h, top: phone ? C.phHeader + C.phTool - 2 : C.header + C.menu + C.tool - 2, bottom: phone ? C.phTerm + C.phStatus : 64 };
+  return { phone, w, h, top: phone ? C.phHeader + C.phTool - 2 : C.header + C.menu + C.tool - 2, bottom: phone ? C.phStatus : C.status };
 }
 /* SOL YUVA: Edit (kenar çubuğu) · Space · Sketch — sol kenardaki dikey sekmelerden açılır, aynı anda biri (DraftView, Space.SideTabs, Ui.Sidebar).
    Paneller ve sekmeler aynı süre ve eğriyle kayar: kenarları birlikte akar, sahne bu kenarı izleyerek daralır (Scene.CameraController).
@@ -1964,3 +1981,26 @@ export function useStoreFields<K extends keyof AppState>(...keys: K[]): Pick<App
     return o;
   }));
 }
+
+/* GEOMETRİ ÇÖPÜ (Goker, 18 Ara 2026 — bellek). Panel / gövde yeniden üretilince eski BufferGeometry yalnız JS'ten düşürülüyordu; three, dispose()
+   çağrılmadan GPU tamponlarını ve köşe dizisi durumunu (VAO) bırakmaz → her yeniden üretimde (ölçü değişimi, taşıma, bağlayıcı) GPU ve JS belleği
+   büyüyordu (ölçüm: 7 panellik gövdede yeniden üretim başına +8 geometri). Şekil listesinden düşen geometri, kısa bir bekleme sonrası hâlâ hiçbir
+   şekilde (geometry / ungroovedGeometry) kullanılmıyorsa dispose edilir. Dispose yalnız GPU kopyasını bırakır: aynı geometri sonradan yeniden
+   çizilirse (atölyeden dönen sahne, önbellek isabeti) three onu kendiliğinden yeniden yükler — davranış değişmez. */
+const _geoDrop = new Set<THREE.BufferGeometry>();
+let _geoSweep: ReturnType<typeof setTimeout> | 0 = 0;
+const shapeGeos = (s: Shape): Array<THREE.BufferGeometry | undefined> => [s.geometry, s.ungroovedGeometry];
+useAppStore.subscribe((st, prev) => {
+  if (st.shapes === prev.shapes) return;
+  for (const s of prev.shapes) for (const g of shapeGeos(s)) if (g) _geoDrop.add(g);
+  if (_geoSweep) return;
+  _geoSweep = setTimeout(() => {
+    _geoSweep = 0;
+    // Canlı = çizilen geometri. Yalnız `ungroovedGeometry` olarak kalan (kesilmemiş, artık çizilmeyen ağ) GPU'dan bırakılır; JS kopyası ayak izi
+    // hesabı için yerinde durur.
+    const live = new Set<THREE.BufferGeometry>();
+    for (const s of useAppStore.getState().shapes) if (s.geometry) live.add(s.geometry);
+    for (const g of _geoDrop) if (!live.has(g)) g.dispose();
+    _geoDrop.clear();
+  }, 1500);
+});

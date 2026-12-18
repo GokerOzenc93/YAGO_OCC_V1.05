@@ -4,11 +4,11 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { create } from 'zustand';
 import { Line, Html } from '@react-three/drei';
 import { useThree, useFrame } from '@react-three/fiber';
-import { useAppStore, OrthoMode, SnapType, useChrome, PANEL_W, SPACE_W, PANEL_SLIDE, playPanelEntrance, type SceneToolStatus } from '../store';
+import { useAppStore, OrthoMode, SnapType, RT_EDGE, kickFrames, useChrome, PANEL_W, SPACE_W, PANEL_SLIDE, playPanelEntrance, type SceneToolStatus } from '../store';
 import { useDraft, setSpaceOpen, setPanelOpen, setAids, cancelCommand, commandActive, SNAP_LABEL, type SnapKind } from './Draft';
 import { dimActive } from './Dim';
 import { SnapGlyph, PANEL_CSS, P, Section, TIP_BOX, tipField } from './DraftView';
-import { Icon, type IconName } from './Ui';
+import { Icon, type IconName, useAutoDispose, useLiveFrames } from './Ui';
 import { newAccessoryLayer, saveAccessoryLayer } from './AccessoryService';
 
 /* MEKÂN ÇİZİMİ (Space) — soldaki Space paneli (Sketch ile aynı yuva) ve sahne katmanı (SpaceLayer).
@@ -2952,6 +2952,7 @@ export function spaceMats(): Mats {
     const hf = await pbrLater(2048, oakFill(2048));
     swap(floorMap, hf.map); swap(floorNor, hf.normal); swap(floorRough, hf.rough);
     if (MATS) MATS.swatch = { wall: swatch(hp.map, 300, 180), floor: swatch(hf.map, 700, 420) };
+    kickFrames();   // yüksek çözünürlüklü dokular hazır: sahne bir kez yeniden çizilsin
     useSpace.setState(st => ({ show: { ...st.show } }));   // panelin örnek görselleri yenilensin
   };
   setTimeout(() => void upgrade(), 50);
@@ -3075,6 +3076,7 @@ const WallMesh: React.FC<WallProps> = React.memo(({ id, poly, pk, h, look, top, 
   const vk = vz ? vz.join(',') : '';
   const geo = useMemo(() => wallGeometry(poly, h, z0, H, vz), [pk, h, z0, H, vk]);   // eslint-disable-line react-hooks/exhaustive-deps
   const flat = useMemo(() => (top ? new THREE.ShapeGeometry(shapeOf(poly)) : null), [pk, top]);   // eslint-disable-line react-hooks/exhaustive-deps
+  useAutoDispose(geo, flat);   // duvar sürüklenirken her değişimde yeni geometri: eskisi GPU'dan bırakılır
   // Seçili / üzerine gelinen duvarın konturu (katının kenarları): seçili = kalın turuncu + arkada kalan kenarlar soluk (duvar başka bir
   // şeyin arkasında kalsa da seçili olduğu anlaşılır); üzerine gelinen = ince açık turuncu.
   const ring = (look === 'sel' || look === 'hover') && ringOn;
@@ -3114,6 +3116,7 @@ const WallMesh: React.FC<WallProps> = React.memo(({ id, poly, pk, h, look, top, 
 const FloorMesh: React.FC<{ poly: P2[]; walls: P2[][] }> = React.memo(({ poly, walls = [] }) => {
   const k = keyOf(poly), wk = walls.map(keyOf).join('|');
   const geo = useMemo(() => new THREE.ShapeGeometry(shapeOf(poly)), [k]);   // eslint-disable-line react-hooks/exhaustive-deps
+  useAutoDispose(geo);
   const mat = useMemo(() => {
     const m = spaceLit(spaceMats().floor.clone());
     m.aoMap = floorAo(poly, walls); m.aoMapIntensity = 1;
@@ -3546,6 +3549,7 @@ export const SpaceLayer: React.FC = () => {
 
   // Üstten bakış (plan) algısı + piksel başına dünya ölçüsü; tarama sıklığı ekran pikseline bağlı.
   const tmp = useMemo(() => new THREE.Vector3(), []), wppRef = useRef(1), topRef = useRef(false);
+  useLiveFrames(!!sel);   // seçili nesne "nefes alır": her kare
   useFrame(({ clock }) => {
     const isTop = camera.getWorldDirection(tmp).y < -0.985;
     if (isTop !== topRef.current) { topRef.current = isTop; setTop(isTop); }
@@ -3870,7 +3874,7 @@ export const SpaceLayer: React.FC = () => {
         {tempBeam && massMesh(mass(tempBeam.id, 'beam', beamPoly(tempBeam), Math.max(0, tempBeam.top - tempBeam.d), tempBeam.top), tempBeam.top)}
         {ghostCol && massMesh(mass('__ghost', 'col', colPoly(ghostCol), 0, ghostCol.h))}
       </group>
-      {outline3d && outline3d.length > 0 && <Line points={outline3d} segments color={COL.edge} lineWidth={1} renderOrder={4} transparent opacity={0.82} />}
+      {outline3d && outline3d.length > 0 && <Line points={outline3d} segments color={COL.edge} lineWidth={1} renderOrder={4} transparent opacity={0.82} userData={RT_EDGE} />}
       {!top && [sel, hover].filter((id, i, a): id is string => !!id && cutIds.has(id) && a.indexOf(id) === i).map(id => {
         const fl = featureLines(vmasses.filter(m => m.id === id)), pts: [number, number, number][] = [], on = id === sel || id === move?.wallId || id === grab?.id;
         for (const [a, b, za, zb] of fl.h) pts.push(a3(a, za), a3(b, zb));

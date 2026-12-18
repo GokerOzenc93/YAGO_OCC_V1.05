@@ -1906,7 +1906,7 @@ export const DraftStatus: React.FC = () => {
 
 // ═════════════════════════════════════════════════ 3B ÖLÇÜLENDİRME (Dim.ts çekirdeğinin sahne katmanı) ═════════════════════════════════════════════════
 /* 3B ÖLÇÜLENDİRME GÖRÜNÜMÜ — Dim.ts çekirdeğinin sahne katmanı (DimLayer, Canvas içinde): ölçüler, önizleme, yakalama işareti, stil penceresi.
-   Araç düğmeleri üst araç çubuğunda, yakalama düğmeleri komut satırının sağındadır (ikisi de Ui.tsx).
+   Araç düğmeleri üst araç çubuğunda, yakalama düğmeleri durum çubuğunun sağındadır (ikisi de Ui.tsx; komut satırı kaldırıldı, yankısı durum çubuğunda).
    Fare (komut etkinken): sol tık nokta / nesne, sağ tık (sürüklemeden) Enter, sağ sürükle kaydır, orta tuşla sürükle döndür, tekerlek yakınlaş.
    Boştayken: ölçünün çizgisine / okuna / yazısına tık = seç (Shift ekler), sürükle = ölçü çizgisini taşı, Delete ya da yazının yanındaki × = sil. */
 

@@ -1,13 +1,14 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
-import { Plus, Hash, ChevronRight, ChevronLeft, Send, Trash2, X, Check } from 'lucide-react';
+import { Plus, ChevronRight, ChevronLeft, Trash2, X, Check } from 'lucide-react';
 import { createPortal } from 'react-dom';
+import { create as createStore } from 'zustand';
 import { createClient } from '@supabase/supabase-js';
 import * as THREE from 'three';
-import { Canvas } from '@react-three/fiber';
+import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { PerspectiveCamera, OrbitControls } from '@react-three/drei';
 import {
   useStoreFields, shapeById, ViewMode, type Shape, Tool, useAppStore, requestRebuild, type SceneToolStatus, type NavEntry, useSidebarNav, navLevelsOf,
-  sidebarNavBack, escapeOwners, CHROME_H, useChrome, PANEL_SLIDE, playPanelEntrance,
+  sidebarNavBack, escapeOwners, CHROME_H, useChrome, PANEL_SLIDE, playPanelEntrance, frameStats, liveFrames, frameKicks, canvasSnapshot, entryGate,
 } from '../store';
 import {
   createReplicadBox, convertReplicadToThreeGeometry, evaluateExpression,
@@ -23,7 +24,7 @@ import {
   useDim, dimActive, dimRoute, dimEscape, dimDelete, dimUndo, dimTextEntry, dimWantsEnter, isDimCommand, startDim, cancelDim, useDimCommandStatus, useDimIdleStatus,
 } from './Dim';
 
-/* Uygulama kabuğu: tasarım jetonları, ErrorBoundary, ikonlar, durum çubuğu, terminal, üst araç çubuğu ve sol kenar çubuğu. */
+/* Uygulama kabuğu: tasarım jetonları, ErrorBoundary, ikonlar, durum çubuğu (komut yankısı + FPS + nesne yakalama), üst araç çubuğu ve sol kenar çubuğu. */
 
 export const UI_FONT = "'Inter','SF Pro Text',system-ui,sans-serif";
 export const MONO_FONT = "'SF Mono','Fira Code','Cascadia Code',monospace";
@@ -822,7 +823,7 @@ const preset = (icon: IconName, title: string): React.FC<PresetProps> => (props)
 export const AddBoxButton = preset('add-box', 'Add Box (B)');
 
 const STATUS_BAR: React.CSSProperties = {
-  bottom: '38px', height: '26px', display: 'flex', alignItems: 'center', padding: '0 14px', gap: '10px', background: TOKENS.bg,
+  bottom: 0, height: '26px', display: 'flex', alignItems: 'center', padding: '0 14px', gap: '10px', background: TOKENS.bg,
   borderTop: `1px solid ${TOKENS.border}`, borderBottom: `1px solid ${TOKENS.border}`, boxShadow: TOKENS.topShine, fontFamily: UI_FONT, overflow: 'hidden',
 };
 const READY_DOT: React.CSSProperties = {
@@ -898,7 +899,7 @@ function GuideStatus({ g, on = false }: { g: SceneToolStatus; on?: boolean }) {
   const line = g.note ?? g.text;
   const sep = on ? <div style={{ width: 1, height: 14, flexShrink: 0, background: 'rgba(255,255,255,0.34)' }} /> : <VSep />;
   return (
-    <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0, flex: 1 }} role="status" aria-live="polite">
+    <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0, flex: 1, overflow: 'hidden' }} role="status" aria-live="polite">
       <style>{GUIDE_CSS}</style>
       {/* BAŞLIK: aracın adı — boştayken koyu şerit (solda vurgu çizgisi), komutta beyaz etiket — adımlardan ve yönergeden ayrı okunur. */}
       <div data-guide-head style={{
@@ -1028,7 +1029,7 @@ export const StatusBar: React.FC = () => {
   // KOMUTTA: çubuk boydan boya komut renginde (motor meşgulken ilerleme görünümü öne geçer).
   const cmdOn = !view && !!cmdGuide && !cmdGuide.calm;
   return (
-    <div className="fixed left-0 right-0 z-20" data-yago-statusbar style={phone ? { ...STATUS_BAR, bottom: `${PH_TERM_H}px`, height: `${PH_STATUS_H}px`, padding: '0 10px', gap: '8px' } : STATUS_BAR}>
+    <div className="fixed left-0 right-0 z-20" data-yago-statusbar style={phone ? { ...STATUS_BAR, height: `${PH_STATUS_H}px`, padding: '0 10px', gap: '8px' } : STATUS_BAR}>
       <style>{BUSY_CSS}</style>
       <div className="yago-sb-cmd" aria-hidden style={{ opacity: cmdOn ? 1 : 0 }} />
       {/* Dolgu: durum çubuğunun kendisi ilerleme çubuğu */}
@@ -1050,12 +1051,18 @@ export const StatusBar: React.FC = () => {
       <DraftStatus />
       {idle && <><VSep /><span style={{ color: '#8a8378', fontSize: '11px', fontWeight: 460, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', minWidth: 0 }}>{idle}</span></>}
       </>}
-      {/* telefonda birim / sürüm yok: yönerge yazısının üstüne binmesin */}
-      {!phone && <div style={{ position: 'relative', marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: '8px', flexShrink: 0 }}>
-        <span style={{ color: cmdOn ? 'rgba(255,255,255,0.72)' : TOKENS.labelClr, fontSize: '10.5px', fontWeight: 420, letterSpacing: '0.05em', textTransform: 'uppercase' }}>mm</span>
-        {cmdOn ? <div style={{ width: 1, height: 14, background: 'rgba(255,255,255,0.34)' }} /> : <VSep />}
-        <span style={{ color: cmdOn ? 'rgba(255,255,255,0.86)' : '#6b6560', fontSize: '11px', fontWeight: 500, fontFamily: MONO_FONT, letterSpacing: '0.02em' }}>YAGO v1.0</span>
-      </div>}
+      {/* Komut yankısı (eski komut satırı): istem · seçenekler · yazılan metin. */}
+      <CmdEcho on={cmdOn} prompt={!guide} />
+      {/* Sağ: FPS · nesne yakalama · birim / sürüm (telefonda yalnız yakalama anahtarı: yönerge yazısının üstüne binmesin). */}
+      <div style={{ position: 'relative', marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: '8px', flexShrink: 0 }}>
+        {!phone && <FpsMeter on={cmdOn} />}
+        <SnapStrip compact={phone} />
+        {!phone && <>
+          <span style={{ color: cmdOn ? 'rgba(255,255,255,0.72)' : TOKENS.labelClr, fontSize: '10.5px', fontWeight: 420, letterSpacing: '0.05em', textTransform: 'uppercase' }}>mm</span>
+          {cmdOn ? <div style={{ width: 1, height: 14, background: 'rgba(255,255,255,0.34)' }} /> : <VSep />}
+          <span style={{ color: cmdOn ? 'rgba(255,255,255,0.86)' : '#6b6560', fontSize: '11px', fontWeight: 500, fontFamily: MONO_FONT, letterSpacing: '0.02em' }}>YAGO v1.0</span>
+        </>}
+      </div>
     </div>
   );
 };
@@ -1067,30 +1074,10 @@ const TT = {
   promptClr: '#d9540a', sendBg: 'linear-gradient(180deg,#f97316 0%,#ea580c 100%)', sendBgHover: 'linear-gradient(180deg,#fb923c 0%,#f97316 100%)',
   sendShadow: '0 1px 2px rgba(234,88,12,0.35),0 0 0 0.5px rgba(154,52,18,0.4),inset 0 1px 0 rgba(255,255,255,0.25)',
 };
-const TERM_BAR: React.CSSProperties = {
-  height: '38px', background: TT.bg, borderTop: `1px solid ${TT.borderTop}`, boxShadow: `${TT.shineTop},0 -1px 4px rgba(40,30,20,0.05)`, fontFamily: UI_FONT,
-};
-const TERM_CMD: React.CSSProperties = {
-  display: 'flex', alignItems: 'center', gap: '5px', flexShrink: 0, padding: '0 8px', height: '26px',
-  background: 'rgba(217,84,10,0.08)', border: '1px solid rgba(217,84,10,0.18)', borderRadius: '6px',
-};
-const TERM_INPUT: React.CSSProperties = {
-  flex: 1, background: 'transparent', border: 'none', outline: 'none', color: TT.inputText, fontFamily: MONO_FONT, fontSize: '12px', fontWeight: 500,
-  letterSpacing: '0.01em',
-};
-const TERM_ENTER_HINT: React.CSSProperties = {
-  color: '#b0aaa4', fontSize: '9.5px', fontFamily: MONO_FONT, fontWeight: 500, letterSpacing: '0.05em', textTransform: 'uppercase', padding: '2px 5px',
-  background: 'rgba(60,50,40,0.06)', borderRadius: '4px', flexShrink: 0,
-};
 // Gezinme/düzenleme tuşları terminale yazılmaz.
 const TERM_PASS_KEYS = [
   'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Shift', 'CapsLock', 'Insert', 'Delete', 'Home', 'End', 'PageUp', 'PageDown', 'Control', 'Alt', 'Meta',
 ];
-const TERM_PROMPT: React.CSSProperties = { color: '#44403c', fontSize: '11.5px', fontWeight: 500, whiteSpace: 'nowrap', flexShrink: 0 };
-const TERM_OPT: React.CSSProperties = {
-  height: '18px', padding: '0 6px', border: 'none', borderRadius: '4px', background: 'rgba(60,50,40,0.07)', color: '#57534e', fontSize: '11px', fontWeight: 500,
-  cursor: 'pointer', whiteSpace: 'nowrap', flexShrink: 0, fontFamily: UI_FONT,
-};
 /** Seçenek etiketi: yazılacak harfler (anahtar) turuncu ve kalın. */
 const OptLabel: React.FC<{ label: string; k: string }> = ({ label, k }) => {
   let i = label.indexOf(k);
@@ -1099,27 +1086,31 @@ const OptLabel: React.FC<{ label: string; k: string }> = ({ label, k }) => {
   return <>{label.slice(0, i)}<b style={{ color: '#d9540a', fontWeight: 700 }}>{label.slice(i, i + k.length)}</b>{label.slice(i + k.length)}</>;
 };
 
-/** Komut satırı: etkin komutun istemi ve seçenekleri; Enter / Boşluk onaylar ya da son komutu yineler, Esc iptal, Tab uzunluk ↔ açı. */
+/* KOMUT SATIRI KALDIRILDI (Goker, 18 Ara 2026: "komut satırını projemden kaldır, gereksiz çok alan kaplıyor"). Alttaki 38 px'lik şerit yok;
+   işlevi yerinde: klavye (komut adı / değer yazma, Enter / Boşluk onay ve son komutu yineleme, Esc, Tab, F3 / F8 / F10, Ctrl+Z / Y, Delete)
+   görünmez `CommandKeys` dinleyicisinde; yazılan metin, etkin komutun istemi ve seçenekleri durum çubuğunda (`CmdEcho`), nesne yakalama
+   düğmeleri durum çubuğunun sağında (`SnapStrip`). Çizimde değer imlecin yanındaki dinamik girişte de görünür (Draft.setTyped). */
 const SNAP_BTN: React.CSSProperties = {
-  width: 22, height: 22, display: 'flex', alignItems: 'center', justifyContent: 'center', border: 'none', borderRadius: 4, padding: 0, background: 'transparent',
+  width: 20, height: 20, display: 'flex', alignItems: 'center', justifyContent: 'center', border: 'none', borderRadius: 4, padding: 0, background: 'transparent',
   cursor: 'pointer', outline: 'none', flexShrink: 0, transition: 'color 0.12s,background 0.12s',
 };
-/** Nesne yakalama — komut satırının sağında küçük şerit: ana anahtar (F3) + 8 kip. Uygulama geneli ayardır (çizim, ölçü ve sonraki araçlar aynısını okur). */
-/** `compact` (telefon): yalnız ana yakalama anahtarı — tür düğmeleri komut satırını sıkıştırmasın. */
+/** Nesne yakalama — durum çubuğunun sağında küçük şerit: ana anahtar (F3) + 8 kip. Uygulama geneli ayardır (çizim, ölçü ve sonraki araçlar aynısını okur). */
+/** `compact` (telefon): yalnız ana yakalama anahtarı. Açık zeminli kapsül: komut sürerken turuncu çubukta da okunur. */
 const SnapStrip: React.FC<{ compact?: boolean }> = ({ compact }) => {
   const { snapEnabled: on, snapSettings: kinds, setSnapEnabled, toggleSnapSetting } = useStoreFields('snapEnabled', 'snapSettings', 'setSnapEnabled', 'toggleSnapSetting');
   return (
-    <div role="group" aria-label="Object snap" style={{ display: 'flex', alignItems: 'center', gap: 1, flexShrink: 0, paddingLeft: 8, marginLeft: 2, borderLeft: '1px solid rgba(60,50,40,0.14)' }}>
-      <button style={{ ...SNAP_BTN, width: 24, color: on ? '#ea580c' : '#57534e', background: on ? 'rgba(234,88,12,0.09)' : 'transparent' }} aria-pressed={on}
+    <div role="group" aria-label="Object snap" style={{ display: 'flex', alignItems: 'center', gap: 1, flexShrink: 0, height: 20, padding: '0 2px', borderRadius: 6,
+      background: 'rgba(255,253,249,0.92)', boxShadow: '0 0 0 1px rgba(60,50,40,0.1)' }}>
+      <button style={{ ...SNAP_BTN, width: 22, color: on ? '#ea580c' : '#57534e', background: on ? 'rgba(234,88,12,0.09)' : 'transparent' }} aria-pressed={on}
         title={`Object snap: ${on ? 'on' : 'off'} (F3)`} onMouseDown={e => e.preventDefault()} onClick={() => setSnapEnabled(!on)}>
-        <Icon name="snap" size={20} />
+        <Icon name="snap" size={17} />
       </button>
       {!compact && SNAP_KINDS.map(k => {
         const act = !!(kinds as unknown as Record<string, boolean>)[k];
         return (
           <button key={k} style={{ ...SNAP_BTN, opacity: on ? 1 : 0.45 }} aria-pressed={act} title={`${SNAP_LABEL[k]} snap: ${act ? 'on' : 'off'}`}
             onMouseDown={e => e.preventDefault()} onClick={() => toggleSnapSetting(k as never)}>
-            <SnapGlyph kind={k} size={18} color={act ? '#292524' : '#cfc8be'} />
+            <SnapGlyph kind={k} size={15} color={act ? '#292524' : '#cfc8be'} />
           </button>
         );
       })}
@@ -1127,157 +1118,265 @@ const SnapStrip: React.FC<{ compact?: boolean }> = ({ compact }) => {
   );
 };
 
-export const Terminal: React.FC = () => {
-  const [commandInput, setCommandInput] = useState('');
-  const [inputFocus, setInputFocus] = useState(false);
-  const [sendHover, sendHoverProps] = useHover();
-  const inputRef = useRef<HTMLInputElement>(null);
-  const textRef = useRef('');
-  textRef.current = commandInput;
-  const draftCmd = useDraft(s => s.cmd), dimCmd = useDim(s => s.cmd), planePick = useDraft(s => s.planePick), lastLog = useDraft(s => s.log[s.log.length - 1] ?? '');
-  const cmd = dimCmd ?? draftCmd;   // komut satırı iki sürücüye hizmet eder: 3B ölçülendirme (Dim) ve 2B çizim (Draft)
-  const faceCand = useDraft(s => s.planeCandidate?.label ?? null);
-  const { phone } = useChrome();
-  useEffect(() => { setTyped(commandInput); }, [commandInput]);
-
-  // Girilen komut ölçü komutuna ya da çizim sürücüsüne gider.
-  const executeCommand = useCallback((command: string) => {
-    const trimmed = command.trim();
-    // Ölçü komutu etkinse girdi onundur (seçenek harfi, sayı, ölçü yazısı).
-    if (dimActive()) { dimRoute(command); setCommandInput(''); return; }
-    // Boştayken: ölçü komutu adı (DIM, DLI, DIST …) ya da — son komut ölçüyse — boş Enter ile yineleme; gerisi çizim sürücüsüne.
-    if (!commandActive() && dimRoute(trimmed)) { setCommandInput(''); return; }
-    submitText(trimmed);
-    setCommandInput('');
+/* ───── KARE SÜRÜCÜSÜ (store › KARE SÜRÜCÜSÜ) ─────
+   Her tuvale konur (Canvas frameloop="demand"). Çizim yalnız şu durumlarda olur: girdi (fare / tekerlek / klavye) ve store değişimi → kısa bir
+   kuyruk (~1 sn) boyunca kesintisiz; R3F'in kendi güncellemeleri (React değişimi, kontroller) → tek kare; canlı animasyon (`useLiveFrames`)
+   ve panel giriş animasyonu sürdükçe her kare. Boştayken GPU / CPU sıfıra iner.
+   Ana tuvalde ek olarak:
+   · GÖLGE haritası yalnız gölge düşüren nesneler (kimlik, geometri, dünya matrisi) değişince yeniden çizilir — kamera dönerken her karede
+     2048² gölge geçişi yapılmaz (ışık dünyaya sabit).
+   · UYARLANIR ÇÖZÜNÜRLÜK: hareket sırasında kareler uzun sürerse piksel oranı adım adım düşer (en az 1), sahne durunca tam keskinliğe döner.
+   · Kare istatistiği (FpsMeter) ve tuval görüntüsü (canvasSnapshot: çizim tamponu korunmuyor, görüntüden hemen önce bir kez çizilir). */
+const shadowSig = (scene: THREE.Scene): number => {
+  let h = 7;
+  const mix = (x: number) => { h = (Math.imul(h, 31) + (x | 0)) | 0; };
+  scene.traverseVisible(o => {
+    if (!o.castShadow) return;
+    const m = o as THREE.Mesh & { instanceMatrix?: THREE.BufferAttribute; count?: number }, e = o.matrixWorld.elements;
+    mix(o.id);
+    const g = m.geometry as THREE.BufferGeometry | undefined;
+    if (g) { mix(g.id); const p = g.attributes?.position as THREE.BufferAttribute | undefined; if (p) mix(p.version); }
+    if (m.instanceMatrix) { mix(m.instanceMatrix.version); mix(m.count ?? 0); }
+    for (let k = 0; k < 12; k++) if (k % 4 !== 3) mix(Math.round(e[k] * 1e4));
+    mix(Math.round(e[12] * 100)); mix(Math.round(e[13] * 100)); mix(Math.round(e[14] * 100));
+  });
+  return h;
+};
+export const FrameDriver: React.FC<{ main?: boolean }> = ({ main = false }) => {
+  const gl = useThree(s => s.gl), scene = useThree(s => s.scene), invalidate = useThree(s => s.invalidate), setDpr = useThree(s => s.setDpr), get = useThree(s => s.get);
+  const st = useRef({ until: 0, last: 0, ema: 16, slow: 0, dpr: 1, maxDpr: 1, shadowH: NaN, rest: 0 as ReturnType<typeof setTimeout> | 0 });
+  useEffect(() => {
+    const s = st.current;
+    s.maxDpr = s.dpr = gl.getPixelRatio();
+    const burst = (ms: number) => { const t = performance.now() + ms; if (t > s.until) s.until = t; invalidate(); };
+    frameKicks.add(burst);
+    // Ana tuval bütün pencereyi dinler (kenar çubuğundaki bir alan da sahneyi değiştirebilir); küçük önizleme tuvalleri yalnız kendi üstünü.
+    const target: EventTarget = main ? window : (gl.domElement.parentElement ?? gl.domElement), onInput = () => burst(1100), opt = { capture: true, passive: true };
+    const evs = ['pointermove', 'pointerdown', 'pointerup', 'wheel', 'keydown', 'keyup', 'touchmove'];
+    for (const e of evs) target.addEventListener(e, onInput, opt);
+    window.addEventListener('resize', onInput);
+    const unsubs = main ? [useAppStore.subscribe(() => burst(700)), useDraft.subscribe(() => burst(700)), useDim.subscribe(() => burst(700))] : [];
+    const prevBefore = scene.onBeforeRender;
+    if (main) {
+      gl.shadowMap.autoUpdate = false; gl.shadowMap.needsUpdate = true;
+      // Dünya matrisleri güncellendikten SONRA, gölge geçişinden ÖNCE çağrılır (WebGLRenderer.render).
+      scene.onBeforeRender = (...a) => {
+        prevBefore.apply(scene, a);
+        if (!gl.shadowMap.enabled) return;
+        const h = shadowSig(scene);
+        if (h !== s.shadowH) { s.shadowH = h; gl.shadowMap.needsUpdate = true; }
+      };
+      canvasSnapshot.fn = (type, q) => { const r = get(); r.gl.render(r.scene, r.camera); return r.gl.domElement.toDataURL(type, q); };
+      if (import.meta.env.DEV) (window as unknown as { __yago3?: typeof get }).__yago3 = get;   // geliştirme: konsoldan sahne / çizici incelemesi
+    }
+    return () => {
+      frameKicks.delete(burst);
+      for (const e of evs) target.removeEventListener(e, onInput, opt);
+      window.removeEventListener('resize', onInput);
+      unsubs.forEach(u => u());
+      if (main) { scene.onBeforeRender = prevBefore; gl.shadowMap.autoUpdate = true; canvasSnapshot.fn = null; }
+      if (s.rest) clearTimeout(s.rest);
+    };
+  }, [gl, scene, invalidate, get, main]);
+  useFrame(() => {
+    const s = st.current, now = performance.now(), dt = now - s.last;
+    s.last = now;
+    if (main) {
+      frameStats.t[frameStats.i++ % frameStats.t.length] = now; frameStats.dpr = gl.getPixelRatio();
+      frameStats.geo = gl.info.memory.geometries; frameStats.tex = gl.info.memory.textures;
+      // Uyarlanır çözünürlük (render kipi kendi piksel tavanını yönetir).
+      if (dt < 120 && useAppStore.getState().viewMode !== ViewMode.RENDER) {
+        s.ema += (dt - s.ema) * 0.08;
+        if (s.ema > 26 && s.dpr > 1) { if (++s.slow > 18) { s.dpr = Math.max(1, s.dpr - 0.25); setDpr(s.dpr); s.slow = 0; s.ema = 16; } }
+        else s.slow = 0;
+      }
+    }
+    const live = (liveFrames.get(gl) ?? 0) > 0 || (main && (entryGate.playing > 0 || entryGate.waiting > 0));
+    if (live || now < s.until) { invalidate(); if (s.rest) { clearTimeout(s.rest); s.rest = 0; } return; }
+    // Boşa düştü: düşürülmüş çözünürlük kısa bir beklemeden sonra tam keskinliğe döner (tek kare).
+    if (main && s.dpr < s.maxDpr && !s.rest) s.rest = setTimeout(() => { s.rest = 0; s.dpr = s.maxDpr; s.ema = 16; setDpr(s.maxDpr); invalidate(); }, 260);
+  });
+  return null;
+};
+/** Bileşenin kendi ürettiği (useMemo) geometri / malzeme: değişince ve bileşen kalkınca eskisi GPU'dan bırakılır (dispose). Çağrı başına
+ *  argüman sayısı sabit kalmalı (hook bağımlılığı). Ortak / önbellekten gelen nesne de güvenle verilebilir: dispose yalnız GPU kopyasını
+ *  bırakır, nesne yeniden çizilirse three onu yeniden yükler. */
+export function useAutoDispose(...xs: Array<{ dispose(): void } | null | undefined | false>): void {
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => () => { for (const x of xs) if (x) x.dispose(); }, xs);
+}
+/** Sürekli kare isteyen animasyon (nabız, salınım, yankı): bileşen bağlı ve `on` iken o tuval her kare çizilir. */
+export function useLiveFrames(on = true): void {
+  const gl = useThree(s => s.gl), invalidate = useThree(s => s.invalidate);
+  useEffect(() => {
+    if (!on) return;
+    liveFrames.set(gl, (liveFrames.get(gl) ?? 0) + 1); invalidate();
+    return () => { liveFrames.set(gl, Math.max(0, (liveFrames.get(gl) ?? 1) - 1)); };
+  }, [on, gl, invalidate]);
+}
+/** FPS göstergesi (durum çubuğu): son 1 sn'deki kare sayısı + 12 sn'lik küçük çubuk grafiği. Sahne boştayken "idle" (GPU çalışmıyor). */
+const FPS_CSS = `.yago-fps{display:flex;align-items:center;gap:6px;height:20px;padding:0 7px 0 6px;border-radius:6px;background:rgba(255,253,249,0.92);
+  box-shadow:0 0 0 1px rgba(60,50,40,0.1);font:600 10.5px ${MONO_FONT};color:#44403c;cursor:default;flex-shrink:0;user-select:none}
+.yago-fps-bars{display:flex;align-items:flex-end;gap:1px;height:12px}
+.yago-fps-bars i{display:block;width:2px;border-radius:1px;transition:height .3s}`;
+const fpsTone = (f: number) => (f >= 50 ? '#16a34a' : f >= 30 ? '#d97706' : '#dc2626');
+const FpsMeter: React.FC<{ on: boolean }> = () => {
+  const [v, setV] = useState<{ fps: number; idle: boolean; hist: number[] }>({ fps: 0, idle: true, hist: [] });
+  const [tip, setTip] = useState('');
+  useEffect(() => {
+    const tick = () => {
+      const now = performance.now(), T = frameStats.t;
+      let n = 0, last = 0;
+      for (let k = 0; k < T.length; k++) { const t = T[k]; if (t > now - 1000) n++; if (t > last) last = t; }
+      const idle = now - last > 600;
+      setV(p => {
+        const hist = [...p.hist, idle ? 0 : n].slice(-24);
+        return p.fps === n && p.idle === idle && p.hist.length === hist.length && p.hist.every((x, i) => x === hist[i]) ? p : { fps: n, idle, hist };
+      });
+    };
+    const id = setInterval(tick, 500);
+    return () => clearInterval(id);
   }, []);
+  const onEnter = () => {
+    const pm = (performance as Performance & { memory?: { usedJSHeapSize: number } }).memory;
+    setTip(`Frames per second — the scene is drawn only while something changes; "idle" = no GPU work`
+      + `${pm ? ` · JS heap ${Math.round(pm.usedJSHeapSize / 1e6)} MB` : ''} · GPU geometries ${frameStats.geo}, textures ${frameStats.tex} · pixel ratio ${frameStats.dpr.toFixed(2)}`);
+  };
+  return (
+    <div className="yago-fps" title={tip} onMouseEnter={onEnter} aria-label={v.idle ? 'Scene idle' : `${v.fps} frames per second`}>
+      <style>{FPS_CSS}</style>
+      <span className="yago-fps-bars" aria-hidden>
+        {Array.from({ length: 24 }, (_, i) => {
+          const f = v.hist[i - (24 - v.hist.length)] ?? 0;
+          return <i key={i} style={{ height: Math.max(1, Math.min(12, (f / 60) * 12)), background: f ? fpsTone(f) : '#d6d1c8' }} />;
+        })}
+      </span>
+      <span style={{ minWidth: 38, textAlign: 'right', color: v.idle ? '#a8a29e' : fpsTone(v.fps) }}>{v.idle ? 'idle' : `${v.fps} fps`}</span>
+    </div>
+  );
+};
 
+/** Yazılan komut / değer (görünmez komut satırının metni). Durum çubuğu (CmdEcho) ve dinleyici (CommandKeys) paylaşır. */
+const useCmdLine = createStore<{ text: string }>(() => ({ text: '' }));
+const setCmdText = (t: string | ((prev: string) => string)) => {
+  const text = typeof t === 'function' ? t(useCmdLine.getState().text) : t;
+  if (text !== useCmdLine.getState().text) { useCmdLine.setState({ text }); setTyped(text); }
+};
+/** Girilen komut ölçü komutuna ya da çizim sürücüsüne gider. */
+function executeCommand(command: string) {
+  const trimmed = command.trim();
+  // Ölçü komutu etkinse girdi onundur (seçenek harfi, sayı, ölçü yazısı).
+  if (dimActive()) { dimRoute(command); setCmdText(''); return; }
+  // Boştayken: ölçü komutu adı (DIM, DLI, DIST …) ya da — son komut ölçüyse — boş Enter ile yineleme; gerisi çizim sürücüsüne.
+  if (!commandActive() && dimRoute(trimmed)) { setCmdText(''); return; }
+  submitText(trimmed);
+  setCmdText('');
+}
+const pickCmdOpt = (key: string) => { if (!dimActive() || !dimRoute(key)) submitText(key); setCmdText(''); };
+
+/** Görünmez komut dinleyicisi: eski komut satırının bütün klavye davranışı (alan yok, metin durum çubuğunda). */
+export const CommandKeys: React.FC = () => {
   useEffect(() => {
     const handleGlobalKeyDown = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement | null;
-      const own = t === inputRef.current;
       const inField = t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || t instanceof HTMLSelectElement || !!t?.isContentEditable;
-      const st = useDraft.getState(), active = commandActive();
+      const st = useDraft.getState(), active = commandActive(), text = useCmdLine.getState().text;
       if (e.key === 'F8') { e.preventDefault(); useAppStore.getState().toggleOrthoMode(); return; }
       if (e.key === 'F10') { e.preventDefault(); setAids({ polar: !st.aids.polar }); return; }
       if (e.key === 'F3') { e.preventDefault(); const a = useAppStore.getState(); a.setSnapEnabled(!a.snapEnabled); return; }
-      if (inField && !own) return;
+      if (inField) return;
       if (e.key === 'Escape') {
+        // Yazılmış metin silinir; Esc ayrıca (eski komut satırındaki gibi) komutu / seçimi de kapatır.
+        if (text) setCmdText('');
         // Ölçü komutu varsa Esc onu kapatır; çizimde kapatılacak bir şey yoksa ölçme sonucu / ölçü seçimi kapanır (Scene'in Esc'i çalışmaz).
-        if ((dimActive() || !(active || st.planePick || st.selection.length || st.psel.length)) && dimEscape()) {
-          e.preventDefault(); e.stopPropagation();
-          if (own) setCommandInput('');
-          return;
-        }
+        if ((dimActive() || !(active || st.planePick || st.selection.length || st.psel.length)) && dimEscape()) { e.preventDefault(); e.stopPropagation(); return; }
         // Çizim komutu / düzlem seçimi / çizim seçimi varsa Esc yalnız onu kapatır (Scene'in Esc'i çalışmaz).
         if (active || st.planePick || st.selection.length || st.psel.length) {
           e.preventDefault(); e.stopPropagation();
           if (!cancelCommand()) { setPlanePick(false); selectEntity(null); }
         } else if (st.activePlane !== 'ground' || st.session) {
-          // Yüz kipinde boşta Esc = yüzden çık (yoksa Scene'e düşüp yüz + izolasyon açık kalıyordu).
-          // Adımda kaydedilmemiş değişiklik varsa çıkılmaz.
+          // Yüz kipinde boşta Esc = yüzden çık (yoksa Scene'e düşüp yüz + izolasyon açık kalıyordu). Adımda kaydedilmemiş değişiklik varsa çıkılmaz.
           e.preventDefault(); e.stopPropagation();
           if (sessionDirty()) useDraft.setState(s => ({ log: [...s.log.slice(-59), 'Unsaved changes on this step — Update or Cancel in the Sketch panel.'] }));
           else void exitFace();
         }
-        if (own) setCommandInput('');
         return;
       }
       if (e.ctrlKey || e.metaKey) {
         const k = e.key.toLowerCase();
-        if (e.altKey || (own && textRef.current)) return;
+        if (e.altKey || text) return;
         if (k === 'z' && (active || st.undoStack.length || (e.shiftKey && st.redoStack.length))) { e.preventDefault(); e.stopPropagation(); if (e.shiftKey) redo(); else undo(); }
         else if (k === 'y' && st.redoStack.length) { e.preventDefault(); e.stopPropagation(); redo(); }
         else if (k === 'z' && !e.shiftKey && dimUndo()) { e.preventDefault(); e.stopPropagation(); }   // çizimde geri alınacak yoksa son ölçü
         return;
       }
       if (e.altKey) return;
-      if (e.key === 'Delete' && !active && st.selection.length && !(own && textRef.current)) { e.preventDefault(); e.stopPropagation(); eraseSelection(); return; }
+      if (e.key === 'Delete' && !active && st.selection.length && !text) { e.preventDefault(); e.stopPropagation(); eraseSelection(); return; }
       // Seçili ölçü: Delete onu siler (gövdeyi değil).
-      if (e.key === 'Delete' && !(own && textRef.current) && dimDelete()) { e.preventDefault(); e.stopPropagation(); return; }
-      if (own) return;   // odak komut satırında: tuşlar input'un kendi işleyicisinde
+      if (e.key === 'Delete' && !text && dimDelete()) { e.preventDefault(); e.stopPropagation(); return; }
       // Ölçü yazısı girilirken boşluk onay değil, karakterdir.
-      if (e.key === ' ' && dimTextEntry()) { e.preventDefault(); inputRef.current?.focus(); setCommandInput(prev => prev + ' '); return; }
+      if (e.key === ' ' && dimTextEntry()) { e.preventDefault(); setCmdText(p => p + ' '); return; }
       if (e.key === 'Enter' || e.key === ' ') {
         const onControl = !!t?.closest?.('button,a,select,summary,[role="button"]');
-        if (active || dimActive() || (dimWantsEnter() && !onControl) || (st.planePick && !onControl) || (st.lastCmd && !onControl)) {
+        // Boşluk, yazılmış bir komut adını / değeri de onaylar (eski komut satırındaki gibi).
+        const typedCmd = e.key === ' ' ? (isCommandName(text) || isDimCommand(text) || (!!text.trim() && (active || dimActive()))) : !!text.trim();
+        if (active || dimActive() || typedCmd || (dimWantsEnter() && !onControl) || (st.planePick && !onControl) || (st.lastCmd && !onControl)) {
           e.preventDefault(); e.stopPropagation();
           if (onControl) t?.blur?.();
-          executeCommand(textRef.current);
+          executeCommand(text);
         }
         return;
       }
-      if (e.key === 'Tab') { if (active && tabKey(textRef.current)) { e.preventDefault(); setCommandInput(''); } return; }
+      if (e.key === 'Tab') { if (active && tabKey(text)) { e.preventDefault(); setCmdText(''); } return; }
       if (TERM_PASS_KEYS.includes(e.key) || (e.key.length > 1 && e.key.startsWith('F'))) return;
       if (e.key.length > 1 && e.key !== 'Backspace') return;
+      if (e.key === 'Backspace' && !text) return;   // silinecek metin yok: tarayıcının / sahnenin işi
       if (/^[a-zA-Z0-9.,+\-*/()@<#]$/.test(e.key) || e.key === 'Backspace' || (dimTextEntry() && e.key.length === 1)) {
         e.preventDefault();
-        if (!inputRef.current) return;
-        inputRef.current.focus();
-        setCommandInput(prev => (e.key === 'Backspace' ? prev.slice(0, -1) : prev + e.key));
+        setCmdText(prev => (e.key === 'Backspace' ? prev.slice(0, -1) : prev + e.key));
       }
     };
     return listen(window, { keydown: handleGlobalKeyDown }, true);
-  }, [executeCommand]);
+  }, []);
+  return null;
+};
 
-  const onInputKey = (e: React.KeyboardEvent<HTMLInputElement>) => {
-    if (e.key === 'Enter') { e.preventDefault(); executeCommand(commandInput); }
-    else if (e.key === ' ' && !dimTextEntry() && (commandActive() || dimActive() || !commandInput.trim() || isCommandName(commandInput) || isDimCommand(commandInput))) { e.preventDefault(); executeCommand(commandInput); }
-    else if (e.key === 'Tab' && commandActive() && tabKey(commandInput)) { e.preventDefault(); setCommandInput(''); }
-  };
-  const pickOpt = (key: string) => { if (!dimActive() || !dimRoute(key)) submitText(key); setCommandInput(''); inputRef.current?.focus(); };
-  const hasCmd = !!commandInput.trim();
-  const sendLift = (y: string) => (e: React.MouseEvent<HTMLButtonElement>) => { if (hasCmd) e.currentTarget.style.transform = `translateY(${y})`; };
-  const promptText = cmd ? cmd.prompt : !planePick ? ''
-    : faceCand ? `PLANE  ${faceCand} — right-click or Enter to confirm, click again for the face behind`
-      : 'PLANE  Click a body or panel face to draw on';
-
+/** Durum çubuğunda komut yankısı: etkin komutun istemi + seçenekleri (tıklanır) + yazılan metin. Komut ya da metin yoksa çizilmez. */
+const CMD_CSS = `@keyframes yagoCaret{0%,49%{opacity:1}50%,100%{opacity:0}}
+.yago-cmd-opt{height:17px;padding:0 6px;border:none;border-radius:4px;background:rgba(60,50,40,0.08);color:#57534e;font:500 10.5px ${UI_FONT};cursor:pointer;white-space:nowrap;flex-shrink:0}
+.yago-cmd-opt:hover{background:#fff;color:#c2410c}
+.yago-cmd-on .yago-cmd-opt{background:rgba(255,255,255,0.2);color:#fff}
+.yago-cmd-on .yago-cmd-opt:hover{background:#fffdf9;color:#c2410c}
+.yago-cmd-on .yago-cmd-opt b{color:#fff !important;text-decoration:underline;text-underline-offset:2px}
+.yago-cmd-on .yago-cmd-opt:hover b{color:#c2410c !important}`;
+/** `prompt`: istem yazısı da gösterilsin mi (ölçü komutunda yönerge zaten durum çubuğunda adım adım yazılı → yalnız seçenekler + metin). */
+const CmdEcho: React.FC<{ on: boolean; prompt: boolean }> = ({ on, prompt }) => {
+  const text = useCmdLine(s => s.text);
+  const draftCmd = useDraft(s => s.cmd), dimCmd = useDim(s => s.cmd), planePick = useDraft(s => s.planePick);
+  const faceCand = useDraft(s => s.planeCandidate?.label ?? null);
+  const cmd = dimCmd ?? draftCmd;
+  const promptText = !prompt ? '' : cmd ? cmd.prompt.replace(/^.*? {2}/, '') : !planePick ? ''
+    : faceCand ? `${faceCand} — right-click or Enter to confirm, click again for the face behind` : 'Click a body or panel face to draw on';
+  if (!cmd && !planePick && !text) return null;
+  const ink = on ? '#ffffff' : '#44403c', soft = on ? 'rgba(255,255,255,0.7)' : '#9c9590';
   return (
-    <div className="fixed bottom-0 left-0 right-0 z-30" style={phone ? { ...TERM_BAR, height: `${PH_TERM_H}px` } : TERM_BAR}>
-      <div style={{ display: 'flex', alignItems: 'center', height: '100%', padding: phone ? '0 6px' : '0 10px', gap: phone ? '5px' : '8px' }}>
-        <div style={TERM_CMD}>
-          <Hash size={11} style={{ color: TT.promptClr }} />
-          <span style={{ color: TT.promptClr, fontSize: '10.5px', fontWeight: 600, letterSpacing: '0.05em', textTransform: 'uppercase' }}>{cmd ? cmd.id.replace('_', ' ') : 'CMD'}</span>
-        </div>
-        <div style={{
-          flex: 1, minWidth: 0, display: 'flex', alignItems: 'center', height: '26px', padding: '0 10px', gap: '6px', background: TT.inputBg,
-          border: `1px solid ${inputFocus || cmd ? '#f97316' : TT.inputBorder}`, borderRadius: '7px', transition: 'border-color 0.15s,box-shadow 0.15s',
-          boxShadow: inputFocus ? '0 0 0 2.5px rgba(249,115,22,0.14),inset 0 1px 2px rgba(40,30,20,0.04)' : TT.inputShadow, overflow: 'hidden',
-        }}>
-          <ChevronRight size={12} style={{ color: inputFocus || cmd ? TT.promptClr : '#a8a29e', flexShrink: 0, transition: 'color 0.15s' }} />
-          {promptText && (
-            <span style={TERM_PROMPT}>
-              {promptText.replace(/^.*? {2}/, '')}{cmd?.def ? <span style={{ color: '#9c9590' }}> &lt;{cmd.def}&gt;</span> : null}{cmd && !cmd.opts.length ? ':' : ''}
-            </span>
-          )}
-          {cmd && cmd.opts.length > 0 && (
-            <span style={{ display: 'flex', alignItems: 'center', gap: '3px', flexShrink: 1, minWidth: 0, overflow: 'hidden' }}>
-              {cmd.opts.map(op => (
-                <button key={op.key} style={TERM_OPT} title={`Type ${op.key}`} onMouseDown={e => e.preventDefault()} onClick={() => pickOpt(op.key)}>
-                  <OptLabel label={op.label} k={op.key} />
-                </button>
-              ))}
-              <span style={TERM_PROMPT}>:</span>
-            </span>
-          )}
-          <input ref={inputRef} type="text" value={commandInput} onChange={e => setCommandInput(e.target.value)} onKeyDown={onInputKey}
-            onFocus={() => setInputFocus(true)} onBlur={() => setInputFocus(false)} spellCheck={false} autoComplete="off"
-            placeholder={cmd || planePick ? '' : phone ? 'Command or value' : 'Type a command (LINE, TRIM, DIM, DIST…) or a value'} style={{ ...TERM_INPUT, minWidth: '60px' }} />
-          {commandInput ? <span style={TERM_ENTER_HINT}>⏎ Enter</span>
-            : lastLog && !phone ? <span style={{ color: '#a8a29e', fontSize: '10.5px', fontFamily: MONO_FONT, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: '38%' }}>{lastLog}</span> : null}
-        </div>
-        <button onClick={() => executeCommand(commandInput)} {...sendHoverProps} disabled={!hasCmd}
-          style={{
-            display: 'flex', alignItems: 'center', justifyContent: 'center', width: '28px', height: '26px', border: 'none', borderRadius: '6px',
-            background: hasCmd ? (sendHover ? TT.sendBgHover : TT.sendBg) : 'rgba(60,50,40,0.08)',
-            boxShadow: hasCmd ? TT.sendShadow : 'inset 0 0 0 0.5px rgba(60,50,40,0.1)', color: hasCmd ? '#fff' : '#b0aaa4',
-            cursor: hasCmd ? 'pointer' : 'not-allowed', outline: 'none', flexShrink: 0,
-            transition: 'background 0.12s,transform 0.08s,box-shadow 0.12s', transform: sendHover && hasCmd ? 'translateY(-0.5px)' : 'translateY(0)',
-          }}
-          onMouseDown={sendLift('0.5px')} onMouseUp={sendLift('-0.5px')}>
-          <Send size={12} strokeWidth={2.2} />
+    <div className={on ? 'yago-cmd-on' : undefined} style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0, flexShrink: prompt ? 1 : 0, maxWidth: '55%', overflow: 'hidden', fontFamily: UI_FONT }}>
+      <style>{CMD_CSS}</style>
+      {(prompt || !cmd) && <span style={{ color: on ? '#fff' : TT.promptClr, fontSize: '10px', fontWeight: 700, letterSpacing: '0.08em', textTransform: 'uppercase', flexShrink: 0 }}>
+        {cmd ? cmd.id.replace('_', ' ') : planePick ? 'Plane' : 'Cmd'}
+      </span>}
+      {promptText && <span style={{ color: ink, fontSize: '11px', fontWeight: 500, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', minWidth: 0 }}>
+        {promptText}{cmd?.def ? <span style={{ color: soft }}> &lt;{cmd.def}&gt;</span> : null}</span>}
+      {cmd && cmd.opts.length > 0 && cmd.opts.map(op => (
+        <button key={op.key} className="yago-cmd-opt" title={`Type ${op.key}`} onMouseDown={e => e.preventDefault()} onClick={() => pickCmdOpt(op.key)}>
+          <OptLabel label={op.label} k={op.key} />
         </button>
-        <SnapStrip compact={phone} />
-      </div>
+      ))}
+      <span style={{ display: 'flex', alignItems: 'center', gap: 1, flexShrink: 0, fontFamily: MONO_FONT, fontSize: '11.5px', fontWeight: 600, color: ink,
+        padding: '0 6px', height: 18, borderRadius: 4, background: on ? 'rgba(255,255,255,0.16)' : 'rgba(60,50,40,0.06)' }}>
+        <ChevronRight size={11} style={{ color: on ? '#fff' : TT.promptClr }} />{text}
+        <span style={{ width: 1.5, height: 12, background: on ? '#fff' : '#ea580c', animation: 'yagoCaret 1s steps(1) infinite' }} />
+      </span>
     </div>
   );
 };
@@ -1405,7 +1504,7 @@ const TOOLBAR_CSS = `
 /* Üst şeritlerin yüksekliği — sol kenar çubuğu bunların altından başlar (store.useChrome().top). Başlık ve araç satırı grup başlıkları için yüksek. */
 const { header: HEADER_H, menu: MENU_H, tool: TOOL_H } = CHROME_H;
 /* TELEFON KİPİ: bkz. store.useChrome — 760 px'ten dar YA DA 560 px'ten kısa pencere. */
-const { phHeader: PH_HEADER_H, phTool: PH_TOOL_H, phTerm: PH_TERM_H, phStatus: PH_STATUS_H } = CHROME_H;
+const { phHeader: PH_HEADER_H, phTool: PH_TOOL_H, phStatus: PH_STATUS_H } = CHROME_H;
 /** Telefon kipinde grup yazıları (CapGroup) gizli. */
 const CapHideCtx = React.createContext(false);
 const HEADER_ROW: React.CSSProperties = {
@@ -2523,7 +2622,8 @@ const GeometryPreview: React.FC<{ geometryData: any }> = ({ geometryData }) => {
   }, [geometry]);
   return (
     <div className={PREVIEW_BOX}>
-      <Canvas dpr={[1, 2]} gl={{ alpha: false, antialias: true }}>
+      <Canvas frameloop="demand" dpr={[1, 2]} gl={{ alpha: false, antialias: true }}>
+        <FrameDriver />
         <color attach="background" args={['#f8fafc']} />
         <PerspectiveCamera makeDefault position={[cameraDistance, cameraDistance * 0.7, cameraDistance * 0.8]} fov={40} />
         <OrbitControls enableZoom enablePan={false} target={[0, 0, 0]} />

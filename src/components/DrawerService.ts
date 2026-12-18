@@ -3,7 +3,7 @@ import { create } from 'zustand';
 import {
   type BackGroup, type BackPick, type CavityBox, type DoorGroup, type DrawerBackdrop, type DrawerBox, type DrawerBoxConfig, type DrawerBoxKind, type DrawerBoxType, type DrawerBottomRel,
   type DoorType, type DrawerCornerKey, type DrawerFit, type DrawerFrontFix, type DrawerPlan, type DrawerNotch, type DrawerPartKey, type DrawerRail, type DrawerRailType, type DrawerSlot, type DrawerUnit,
-  type DrawerWallKey, type PanelGroup, type RailHole, type RailHook, type RailSize, type Shape, type VirtualFace, DRAWER_BOX_DEFAULTS, DRAWER_FRONT_FIX_DEFAULT, DRAWER_RAIL_DEFAULTS, RAIL_LENGTHS,
+  type DrawerWallKey, canvasSnapshot, type PanelGroup, type RailHole, type RailHook, type RailSize, type Shape, type VirtualFace, DRAWER_BOX_DEFAULTS, DRAWER_FRONT_FIX_DEFAULT, DRAWER_RAIL_DEFAULTS, RAIL_LENGTHS,
   DRAWER_NOTCH_DEFAULT, childPanelsOf, panelOfVf, railBoxType,
   requestRebuild, sceneSwap, shapeById, useAppStore,
   type BayDraft, type BayDrawerPlan, type CavityPick, type CornerKey, type DoorPick, type DrawerBayConfig, type GapSpec, type JoinPass, type PanelTypeId, type QuickBodyConfig, type QuickBodyRails,
@@ -796,7 +796,9 @@ function captureBackdrop(): DrawerBackdrop | null {
     const cv = document.querySelector('[data-yago-viewport] canvas') as HTMLCanvasElement | null, par = cv?.closest('[data-yago-viewport]')?.parentElement;
     if (!cv || !par) return null;
     const r = cv.getBoundingClientRect(), p = par.getBoundingClientRect();
-    return { url: cv.toDataURL('image/jpeg', 0.92), x: r.left - p.left, y: r.top - p.top, w: r.width, h: r.height };
+    // Çizim tamponu korunmuyor: görüntü, hemen önce bir kez çizdirilerek alınır (store.canvasSnapshot).
+    const url = canvasSnapshot.fn?.('image/jpeg', 0.92) ?? cv.toDataURL('image/jpeg', 0.92);
+    return { url, x: r.left - p.left, y: r.top - p.top, w: r.width, h: r.height };
   } catch { return null; }
 }
 /** Resim, tuval ana ekrana dönüp kullanıcının sahnesini yeniden çizdikten sonra kalkar (arada kasa ana ekranda görünmesin). */

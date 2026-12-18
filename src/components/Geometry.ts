@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import initOpenCascade from 'opencascade.js';
 import { Plane, type Shape3D, cast, draw, iterTopo, makePolygon, makeSolid, measureVolume, setOC } from 'replicad';
-import { type BrepTriInfo, cutShape, geometryFromMeshData, meshDataOf, startCutWorker } from './CutWorker';
+import { type BrepTriInfo, cutShape, geometryFromMeshData, meshDataOf } from './CutWorker';
 import {
   type VirtualFace, type FaceDescriptor, type Shape, shapeById, requestRebuild, vfOfPanel, type RefFacePick,
   type RailStripSpec, type RailExt, type RailExtTarget, type QuickBand, type QuickEdge, type SketchFeature, useAppStore,
@@ -563,8 +563,7 @@ export const initReplicad = async () => {
     const oc = await initOpenCascade();
     setOC(oc);
     window.__ocInstance = oc;
-    // Kesim işçisi (ikinci OCC örneği) ana örnek hazır olduktan sonra, boşta yüklenir: iki büyük derleme aynı anda yarışmasın.
-    setTimeout(startCutWorker, 1500);
+    // Kesim işçisi (ikinci OCC örneği, ~200 MB) açılışta yüklenmez: ilk kesim isteğinde başlar, boşta kalınca kapanır (CutWorker.cutWorkerReady).
     return oc;
   })().catch((error) => {
     window.__ocInitPromise = undefined;

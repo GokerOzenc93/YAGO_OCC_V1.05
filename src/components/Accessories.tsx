@@ -16,7 +16,7 @@ import {
   type Hanger, type HangerBackHole, type HangerHole, type Lift, type LiftHole, type DrawerRail, type DrawerRailType, type RailHole, type RailFrontHole, type RailSize, RAIL_LENGTHS, RAIL_LENGTHS_MORE, DRAWER_RAIL_DEFAULTS, type DoorGroup, type DrawerFit, railBoxType,
   type DrawerBayConfig,
 } from '../store';
-import { Icon, UI_FONT, useEscapeOwner, EditorBar, NavLevel } from './Ui';
+import { Icon, UI_FONT, useEscapeOwner, EditorBar, NavLevel, FrameDriver } from './Ui';
 import { useChrome } from '../store';
 import { type LegFifth, type Vec3, round1, standardLegRules } from './Geometry';
 import {
@@ -2446,7 +2446,7 @@ type SurfHover = { along: number; across: number; snapAlong: boolean; snapAcross
 /** Kamera etkin yüzeye döner (yön yumuşak geçer, uzaklık korunur); ilk açılışta doğrudan oturur. */
 function JointCamera({ surface }: { surface: ConnSurface }) {
   const camera = useThree(s => s.camera) as THREE.PerspectiveCamera;
-  const controls = useThree(s => s.controls) as unknown as { target: THREE.Vector3; update: () => void } | null;
+  const controls = useThree(s => s.controls) as unknown as { target: THREE.Vector3; update: () => void } | null, invalidate = useThree(s => s.invalidate);
   const goal = useRef<THREE.Vector3 | null>(null), first = useRef(true);
   useEffect(() => {
     const off = new THREE.Vector3(...JOINT_VIEW[surface]).normalize().multiplyScalar(JOINT_R * 5.3);
@@ -2460,7 +2460,7 @@ function JointCamera({ surface }: { surface: ConnSurface }) {
     const g = goal.current; if (!g) return;
     const cur = camera.position.clone().sub(JOINT_TARGET), len = cur.length() + (g.length() - cur.length()) * 0.2;
     cur.lerp(g, 0.2).setLength(len);
-    if (cur.distanceTo(g) < 1) { cur.copy(g); goal.current = null; }
+    if (cur.distanceTo(g) < 1) { cur.copy(g); goal.current = null; } else invalidate();   // istek üzerine çizim: süzülme bitene dek kare
     camera.position.copy(JOINT_TARGET).add(cur); controls?.update();
   });
   return null;
@@ -2654,8 +2654,9 @@ function JointPreview({ conn, tA, tB, active, onActive, mode, onMode, holeRadius
   return (
     <div ref={box} onContextMenu={e => e.preventDefault()} className="relative w-full rounded-[9px] overflow-hidden ring-1 ring-[#e3ddd4]"
       style={{ height: PREVIEW_H, background: 'linear-gradient(180deg,#fbfaf7 0%,#f2eee7 100%)', overscrollBehavior: 'contain' }}>
-      <Canvas flat dpr={[1, 2]} shadows camera={{ position: [R * 2.6, R * 2.6, R * 3], fov: 26, near: 1, far: 8000 }} gl={{ antialias: true, alpha: true }} style={{ touchAction: 'none' }}
+      <Canvas flat frameloop="demand" dpr={[1, 2]} shadows camera={{ position: [R * 2.6, R * 2.6, R * 3], fov: 26, near: 1, far: 8000 }} gl={{ antialias: true, alpha: true }} style={{ touchAction: 'none' }}
         onPointerMissed={() => { if (mode === 'none') onSel(null); }}>
+        <FrameDriver />
         <JointCamera surface={active} />
         <hemisphereLight args={['#ffffff', '#efe6d6', 1.9]} />
         <directionalLight position={[R * 1.4, R * 2.4, R * 1.1]} intensity={0.9} castShadow shadow-mapSize={[1024, 1024]}
@@ -4067,7 +4068,7 @@ interface StageFit { inset: { t: number; b: number; l: number; r: number }; zoom
 type RigState = { dir: THREE.Vector3; target: THREE.Vector3; half: number; tan: number };
 const tanHalf = (fov: number) => Math.tan(THREE.MathUtils.degToRad(fov) / 2);
 function StageRig({ api, view, viewKey, R, onOrtho, fit }: { api: React.MutableRefObject<StageRigApi | null>; view: StageView; viewKey: string; /** sahnenin yarıçapı (kırpma düzlemleri) */ R: number; onOrtho: (o: boolean) => void; fit?: StageFit }) {
-  const camera = useThree(s => s.camera) as THREE.PerspectiveCamera, size = useThree(s => s.size);
+  const camera = useThree(s => s.camera) as THREE.PerspectiveCamera, size = useThree(s => s.size), invalidate = useThree(s => s.invalidate);
   const controls = useThree(s => s.controls) as unknown as (THREE.EventDispatcher<{ start: object; end: object }> & { target: THREE.Vector3; update: () => void; minDistance: number; maxDistance: number }) | null;
   const anim = useRef<{ t0: number; dur: number; from: RigState; to: RigState; q: THREE.Quaternion } | null>(null);
   // Ortografik görünüş fareyle dönerken perspektif DÖNÜŞLE BİRLİKTE açılır (bırakınca "sonradan genişleme" olmasın): yalnız açı / uzaklık
@@ -4176,7 +4177,7 @@ function StageRig({ api, view, viewKey, R, onOrtho, fit }: { api: React.MutableR
         dir: a.from.dir.clone().applyQuaternion(new THREE.Quaternion().slerp(a.q, e)), target: a.from.target.clone().lerp(a.to.target, e),
         half: a.from.half + (a.to.half - a.from.half) * e, tan: Math.exp(Math.log(a.from.tan) + (Math.log(a.to.tan) - Math.log(a.from.tan)) * e),
       });
-      if (t >= 1) anim.current = null;
+      if (t >= 1) anim.current = null; else invalidate();
       return;
     }
     if (drag.current && live.current.ortho && !open.current && camera.position.clone().sub(controls.target).normalize().angleTo(drag.current) > 0.012) {
@@ -4188,7 +4189,7 @@ function StageRig({ api, view, viewKey, R, onOrtho, fit }: { api: React.MutableR
     if (o) {
       const t = Math.min(1, (performance.now() - o.t0) / o.dur), e = t * t * (3 - 2 * t), s = stateNow();
       place({ dir: s.dir, target: s.target, half: o.half, tan: Math.exp(Math.log(o.from) + (Math.log(o.to) - Math.log(o.from)) * e) });
-      if (t >= 1) open.current = null;
+      if (t >= 1) open.current = null; else invalidate();
       return;
     }
     // Tekerlekle yaklaşıp uzaklaşınca kırpma düzlemleri uzaklığı izler.
@@ -4605,7 +4606,8 @@ function RailStage({ rail, size, step, hint, onHint, onPatch, onSelectSize, selH
   return (
     <div ref={box} onContextMenu={e => e.preventDefault()} className="relative w-full h-full rounded-[9px] overflow-hidden ring-1 ring-[#ddd6cc]"
       style={{ background: 'linear-gradient(180deg,#fdfcfa 0%,#f4f0e9 100%)', overscrollBehavior: 'contain' }} data-rail-stage data-look={look} data-ortho={ortho ? '' : undefined}>
-      <Canvas flat dpr={[1, 2]} camera={{ position: [L, L * 0.6, L * 1.4], fov: STAGE_FOV, near: 1, far: 60000 }} gl={{ antialias: true, alpha: true }} style={{ touchAction: 'none' }} onPointerMissed={() => onSelectHole(null)}>
+      <Canvas flat frameloop="demand" dpr={[1, 2]} camera={{ position: [L, L * 0.6, L * 1.4], fov: STAGE_FOV, near: 1, far: 60000 }} gl={{ antialias: true, alpha: true }} style={{ touchAction: 'none' }} onPointerMissed={() => onSelectHole(null)}>
+        <FrameDriver />
         <StageRig api={rig} view={view} viewKey={viewKey} R={Math.max(300, L)} onOrtho={setOrtho} />
         <RailStageScene rail={rail} size={size} step={step} look={look} hint={hint} onHint={onHint} onPatch={onPatch} showDoor={showDoor} showBox={showBox}
           selHole={selHole} onSelectHole={onSelectHole} onAddHole={onAddHole} onPatchHole={onPatchHole} layers={layers} />
@@ -5221,7 +5223,8 @@ function LiftStage({ lift, step, hint, onHint, onPatch }: { lift: Lift; step: Li
   return (
     <div ref={box} onContextMenu={e => e.preventDefault()} className="relative w-full h-full rounded-[9px] overflow-hidden ring-1 ring-[#ddd6cc]"
       style={{ background: 'linear-gradient(180deg,#fdfcfa 0%,#f4f0e9 100%)', overscrollBehavior: 'contain' }} data-lift-stage={step} data-ortho={ortho ? '' : undefined}>
-      <Canvas flat dpr={[1, 2]} camera={{ position: [900, 400, -1200], fov: STAGE_FOV, near: 1, far: 60000 }} gl={{ antialias: true, alpha: true }} style={{ touchAction: 'none' }}>
+      <Canvas flat frameloop="demand" dpr={[1, 2]} camera={{ position: [900, 400, -1200], fov: STAGE_FOV, near: 1, far: 60000 }} gl={{ antialias: true, alpha: true }} style={{ touchAction: 'none' }}>
+        <FrameDriver />
         <StageRig api={rig} view={view} viewKey={`${step}|${lift.kind}|${lift.door2From}|${n}`} R={900} onOrtho={setOrtho} />
         <LiftStageScene lift={lift} step={step} hint={hint} onHint={onHint} onPatch={onPatch} />
         <OrbitControls makeDefault enablePan screenSpacePanning panSpeed={0.9} enableDamping={false} mouseButtons={{ LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.PAN }} />
@@ -5420,7 +5423,8 @@ function HangerStage({ hanger, step, hint, onHint, onPatch }: { hanger: Hanger; 
   return (
     <div ref={box} onContextMenu={e => e.preventDefault()} className="relative w-full h-full rounded-[9px] overflow-hidden ring-1 ring-[#ddd6cc]"
       style={{ background: 'linear-gradient(180deg,#fdfcfa 0%,#f4f0e9 100%)', overscrollBehavior: 'contain' }} data-hanger-stage={step} data-ortho={ortho ? '' : undefined}>
-      <Canvas flat dpr={[1, 2]} camera={{ position: [900, 300, 1200], fov: STAGE_FOV, near: 1, far: 60000 }} gl={{ antialias: true, alpha: true }} style={{ touchAction: 'none' }}>
+      <Canvas flat frameloop="demand" dpr={[1, 2]} camera={{ position: [900, 300, 1200], fov: STAGE_FOV, near: 1, far: 60000 }} gl={{ antialias: true, alpha: true }} style={{ touchAction: 'none' }}>
+        <FrameDriver />
         <StageRig api={rig} view={view} viewKey={`${step}|${hanger.kind}|${hanger.xRef}|${hanger.cut}|${hanger.side.length}|${hanger.backHoles.length}`} R={900} onOrtho={setOrtho} />
         <HangerStageScene hanger={hanger} step={step} hint={hint} onHint={onHint} onPatch={onPatch} />
         <OrbitControls makeDefault enablePan screenSpacePanning panSpeed={0.9} enableDamping={false} mouseButtons={{ LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.PAN }} />
@@ -5800,7 +5804,8 @@ function LegStage({ leg, step, hint, onHint, onPatch, model, layers }: {
   return (
     <div ref={box} onContextMenu={e => e.preventDefault()} className="relative w-full h-full rounded-[9px] overflow-hidden ring-1 ring-[#ddd6cc]"
       style={{ background: 'linear-gradient(180deg,#fdfcfa 0%,#f4f0e9 100%)', overscrollBehavior: 'contain' }} data-leg-stage={step} data-ortho={ortho ? '' : undefined}>
-      <Canvas flat dpr={[1, 2]} camera={{ position: [600, 100, 900], fov: STAGE_FOV, near: 1, far: 60000 }} gl={{ antialias: true, alpha: true }} style={{ touchAction: 'none' }}>
+      <Canvas flat frameloop="demand" dpr={[1, 2]} camera={{ position: [600, 100, 900], fov: STAGE_FOV, near: 1, far: 60000 }} gl={{ antialias: true, alpha: true }} style={{ touchAction: 'none' }}>
+        <FrameDriver />
         <StageRig api={rig} view={view} viewKey={`${step}|${legKindOf(leg)}|${Math.round(h)}|${(leg.panelHoles ?? []).length}|${empty}`} R={700} onOrtho={setOrtho} />
         <LegStageScene leg={leg} step={step} hint={hint} onHint={onHint} onPatch={onPatch} model={model} layers={layers} />
         <OrbitControls makeDefault enablePan screenSpacePanning panSpeed={0.9} enableDamping={false} mouseButtons={{ LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.PAN }} />
@@ -6857,7 +6862,8 @@ export function BayStage(props: BayStageProps) {
       style={{ background: 'linear-gradient(180deg,#fdfcfa 0%,#f4f0e9 100%)', overscrollBehavior: 'contain' }} data-bay-stage-3d data-look={look}>
       <div className="shrink-0" style={{ width: BAY_COL }} />
       <div className="relative min-w-0 flex-1">
-        <Canvas flat dpr={[1, 2]} camera={{ position: [w, h, depth * 1.6], fov: STAGE_FOV, near: 1, far: 60000 }} gl={{ antialias: true, alpha: true }} style={{ touchAction: 'none' }}>
+        <Canvas flat frameloop="demand" dpr={[1, 2]} camera={{ position: [w, h, depth * 1.6], fov: STAGE_FOV, near: 1, far: 60000 }} gl={{ antialias: true, alpha: true }} style={{ touchAction: 'none' }}>
+          <FrameDriver />
           <StageRig api={rig} view={view} viewKey={viewKey} R={Math.max(400, w, h, depth)} onOrtho={setOrtho} fit={BAY_FIT} />
           <BayStageScene {...props} look={look} hint={hint} dims={dims} onAnchors={setAnchors} />
           <OrbitControls makeDefault enablePan={false} enableDamping={false} rotateSpeed={0.6}

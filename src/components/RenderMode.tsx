@@ -147,7 +147,8 @@ function cleanGeo(src: THREE.BufferGeometry): THREE.BufferGeometry {
 }
 
 // ── iz sahnesi ──
-type Rig = { scene: THREE.Scene; proxies: Map<THREE.Mesh, THREE.Mesh>; ground: THREE.Mesh; sun: THREE.DirectionalLight; sky: THREE.Texture };
+/** Vekiller: anahtar kaynak ağ; örneklemeli ağda (InstancedMesh — bağlayıcılar) her örnek ayrı vekil, anahtar `uuid#i`. */
+type Rig = { scene: THREE.Scene; proxies: Map<THREE.Mesh | string, THREE.Mesh>; ground: THREE.Mesh; sun: THREE.DirectionalLight; sky: THREE.Texture };
 type SkyTex = THREE.DataTexture & { generationCallback: ((polar: THREE.Spherical, uv: THREE.Vector2, coord: THREE.Vector2, color: THREE.Color) => void) | null; update(): void };
 const SUN_DIR = new THREE.Vector3(1, 1.55, 1.2).normalize();
 function makeRig(Sky: new (w?: number, h?: number) => SkyTex): Rig {
@@ -173,11 +174,11 @@ function makeRig(Sky: new (w?: number, h?: number) => SkyTex): Rig {
   return { scene, proxies: new Map(), ground, sun, sky };
 }
 /** Canlı sahneden vekil ağları eşitler; özet (hash) döner — geometri / malzeme / matris değişince özet değişir. */
-const _box = new THREE.Box3(), _b = new THREE.Box3(), _sph = new THREE.Sphere();
+const _box = new THREE.Box3(), _b = new THREE.Box3(), _sph = new THREE.Sphere(), _im = new THREE.Matrix4(), _wm = new THREE.Matrix4();
 function sync(live: THREE.Scene, rig: Rig): number {
   let h = 17;
   const mix = (x: number) => { h = (Math.imul(h, 31) + (x | 0)) | 0; };
-  const seen = new Set<THREE.Mesh>();
+  const seen = new Set<THREE.Mesh | string>();
   _box.makeEmpty();
   const visit = (o: THREE.Object3D) => {
     if (!o.visible) return;
@@ -196,14 +197,20 @@ function sync(live: THREE.Scene, rig: Rig): number {
             const m = (m0.userData?.rtBase as THREE.Material | undefined) ?? m0, a = m as AnyMat;
             mix(m.id); mix(a.color ? a.color.getHex() : 0); mix(Math.round(m.opacity * 100));   // emissive (vurgu) bilerek dışarıda
           }
-          let p = rig.proxies.get(mesh);
-          if (!p) { p = new THREE.Mesh(); p.matrixAutoUpdate = false; p.castShadow = p.receiveShadow = true; rig.proxies.set(mesh, p); rig.scene.add(p); }
-          p.geometry = cleanGeo(geo);
-          p.material = Array.isArray(mesh.material) ? mats.map(x => x ?? HIDDEN) : (mats[0] ?? HIDDEN);
-          p.matrix.copy(mesh.matrixWorld); p.matrixWorld.copy(mesh.matrixWorld);
-          seen.add(mesh);
+          const inst = mesh as unknown as THREE.InstancedMesh, n = inst.isInstancedMesh ? inst.count : 1;
+          if (inst.isInstancedMesh) mix(inst.instanceMatrix.version);
           if (!geo.boundingBox) geo.computeBoundingBox();
-          if (geo.boundingBox) _box.union(_b.copy(geo.boundingBox).applyMatrix4(mesh.matrixWorld));
+          for (let i = 0; i < n; i++) {
+            const key = inst.isInstancedMesh ? `${mesh.uuid}#${i}` : mesh;
+            if (inst.isInstancedMesh) { inst.getMatrixAt(i, _im); _wm.multiplyMatrices(mesh.matrixWorld, _im); } else _wm.copy(mesh.matrixWorld);
+            let p = rig.proxies.get(key);
+            if (!p) { p = new THREE.Mesh(); p.matrixAutoUpdate = false; p.castShadow = p.receiveShadow = true; rig.proxies.set(key, p); rig.scene.add(p); }
+            p.geometry = cleanGeo(geo);
+            p.material = Array.isArray(mesh.material) ? mats.map(x => x ?? HIDDEN) : (mats[0] ?? HIDDEN);
+            p.matrix.copy(_wm); p.matrixWorld.copy(_wm);
+            seen.add(key);
+            if (geo.boundingBox) _box.union(_b.copy(geo.boundingBox).applyMatrix4(_wm));
+          }
         }
       }
     }
@@ -231,76 +238,88 @@ type Raster = {
   w: number; h: number; tier: number; applied: number; at: number;
   rig: Rig; edges: Edges;
 };
-/* KONTUR (outline): her iki katmanın da üstüne çok ince, belli belirsiz hat çizgisi. Vekil sahnenin normal + derinlik görüntüsü ayrı
-   bir tampona çizilir (zemin diski hariç); ekran üstü bir gölgelendirici normal kırılmasını (köşe, kenar) ve derinlik sıçramasını
-   (siluet, öndeki nesne) arar ve 1 piksellik koyu çizgiyi düşük saydamlıkla basar. Dokular (parke, sıva kabartması) çizgi üretmez:
-   yalnız gerçek geometri. Işın izlenmiş görüntüde de aynı tampon kullanılır (aynı sahne, aynı kamera). */
-type Edges = { rt: THREE.WebGLRenderTarget; mat: THREE.MeshNormalMaterial; quad: FullScreenQuad; shader: THREE.ShaderMaterial };
-const EDGE_ALPHA = 0.3, EDGE_COLOR = new THREE.Color('#2a2420');
-function makeEdges(L: PostLibs): Edges {
-  const rt = new THREE.WebGLRenderTarget(2, 2, { type: THREE.HalfFloatType, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter });
-  rt.depthTexture = new THREE.DepthTexture(2, 2, THREE.UnsignedIntType);
-  const mat = new THREE.MeshNormalMaterial({ side: THREE.DoubleSide });
-  const shader = new THREE.ShaderMaterial({
-    uniforms: {
-      tNormal: { value: rt.texture }, tDepth: { value: rt.depthTexture }, texel: { value: new THREE.Vector2(0.5, 0.5) },
-      cameraNear: { value: 1 }, cameraFar: { value: 50000 }, persp: { value: 1 }, alpha: { value: EDGE_ALPHA }, color: { value: EDGE_COLOR },
-    },
-    transparent: true, depthTest: false, depthWrite: false, toneMapped: false,
+/* KONTUR — her iki katmanın da üstüne ince, KESİNTİSİZ hat çizgisi.
+   Goker (18 Ara 2026, 2. tur: "render alırken çizgiler kesik kesik görünüyor; renderda daha net, kusursuz, kaliteli görünsün"). Kök: kontur
+   ekran uzayında, kenar yumuşatmasız (en yakın komşu) normal + derinlik tamponundan 1 piksellik eşikle ÇIKARILIYORDU → eğik kenarda
+   basamak basamak kopan tireler, uzakta eşik altına düşüp kaybolan parçalar. Şimdi çizgiler TÜRETİLMEZ: sahnenin GERÇEK kenar çizgileri
+   (panel kenarı, duvar hattı — canlı sahnede `userData.rtEdge` işaretli Line2) vektör olarak, çok örnekli (MSAA) bir tampona, vekil sahnenin
+   derinliğine göre gizlenerek (arkada kalan kenar çizilmez) çizilir; tampon görüntünün (raster ya da ışın izleme) üstüne basılır.
+   Sonuç: kenar yumuşatmalı, her çözünürlükte keskin, kopuksuz çizgi. Tampon yalnız kamera / sahne / boyut değişince yeniden çizilir. */
+type Edges = {
+  rt: THREE.WebGLRenderTarget; depthMat: THREE.MeshBasicMaterial; scene: THREE.Scene; lines: Map<THREE.Object3D, THREE.Object3D>;
+  mat: (THREE.Material & { linewidth: number; resolution: THREE.Vector2 }) | null; quad: FullScreenQuad; comp: THREE.ShaderMaterial; hash: number; drawn: boolean;
+};
+const EDGE_OPACITY = 0.55, EDGE_WIDTH = 1.15, EDGE_COLOR = new THREE.Color('#2a2420');
+function makeEdges(L: PostLibs, gl: THREE.WebGLRenderer): Edges {
+  // 4× MSAA, 8 bit: çizgi için yeterli kenar yumuşatma; yarım-kayan nokta / 8 örnek tam çözünürlükte GPU belleğini boşa katlıyordu.
+  const rt = new THREE.WebGLRenderTarget(2, 2, { samples: Math.max(0, Math.min(4, gl.capabilities.maxSamples || 0)), type: THREE.UnsignedByteType });
+  // Derinlik ön geçişi: renk yazılmaz, yüzeyler çok az geri itilir → yüzeyin tam üstündeki kenar çizgisi derinlik testinden geçer.
+  const depthMat = new THREE.MeshBasicMaterial({ colorWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 1.5, polygonOffsetUnits: 2 });
+  // Tampon ön-çarpımlı (premultiplied) renk tutar; ekrana sRGB'ye çevrilerek basılır.
+  const comp = new THREE.ShaderMaterial({
+    uniforms: { map: { value: rt.texture } }, transparent: true, depthTest: false, depthWrite: false, toneMapped: false,
+    blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
+    blendSrcAlpha: THREE.OneFactor, blendDstAlpha: THREE.OneMinusSrcAlphaFactor,
     vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
-    fragmentShader: `
-      #include <packing>
-      uniform sampler2D tNormal; uniform sampler2D tDepth; uniform vec2 texel;
-      uniform float cameraNear; uniform float cameraFar; uniform float persp; uniform float alpha; uniform vec3 color;
-      varying vec2 vUv;
-      float vz(vec2 uv) {
-        float d = texture2D(tDepth, uv).x;
-        if (d >= 0.99999) return 1.0;                                   // arka plan
-        return persp > 0.5 ? perspectiveDepthToViewZ(d, cameraNear, cameraFar) : orthographicDepthToViewZ(d, cameraNear, cameraFar);
-      }
-      vec3 nr(vec2 uv) { return normalize(texture2D(tNormal, uv).xyz * 2.0 - 1.0); }
-      void main() {
-        vec2 dx = vec2(texel.x, 0.0), dy = vec2(0.0, texel.y);
-        float zc = vz(vUv), zl = vz(vUv - dx), zr = vz(vUv + dx), zd = vz(vUv - dy), zu = vz(vUv + dy);
-        bool bc = zc > 0.0;
-        // Siluet: geometri ↔ arka plan sınırı (çizgi geometri tarafında kalır).
-        float sil = (!bc && (zr > 0.0 || zu > 0.0 || zl > 0.0 || zd > 0.0)) ? 1.0 : 0.0;
-        float e = sil;
-        if (!bc && zr <= 0.0 && zu <= 0.0 && zl <= 0.0 && zd <= 0.0) {
-          // Derinlik sıçraması: ikinci türev (düz yüzey eğik bakışta yanlış çizgi vermez), uzaklığa göre bağıl.
-          float lap = abs(zl + zr - 2.0 * zc) + abs(zd + zu - 2.0 * zc);
-          float de = smoothstep(0.015, 0.05, lap / max(1.0, -zc));
-          // Normal kırılması: köşe / kenar (yalnız sağ ve üst komşu → 1 piksel kalınlık).
-          vec3 nc = nr(vUv);
-          float nd = max(1.0 - dot(nc, nr(vUv + dx)), 1.0 - dot(nc, nr(vUv + dy)));
-          float ne = smoothstep(0.06, 0.3, nd);
-          e = max(de, ne);
-        }
-        if (e < 0.01) discard;
-        gl_FragColor = vec4(color, e * alpha);
-      }`,
+    fragmentShader: `uniform sampler2D map; varying vec2 vUv;
+      void main(){ vec4 c = texture2D(map, vUv); if (c.a < 0.002) discard; gl_FragColor = vec4(pow(c.rgb / c.a, vec3(1.0 / 2.2)) * c.a, c.a); }`,
   });
-  return { rt, mat, quad: new L.FullScreenQuad(shader), shader };
+  return { rt, depthMat, scene: new THREE.Scene(), lines: new Map(), mat: null, quad: new L.FullScreenQuad(comp), comp, hash: NaN, drawn: false };
 }
-/** Kontur tamponu: vekil sahnenin normal + derinlik görüntüsü (zemin diski ve gökyüzü hariç). */
+/** Canlı sahnedeki işaretli kenar çizgilerini (Line2) kontur sahnesine eşitler; özet döner. Geometri ortaktır (kopya yok). */
+function syncEdgeLines(live: THREE.Scene, ed: Edges): number {
+  let h = 29;
+  const mix = (x: number) => { h = (Math.imul(h, 31) + (x | 0)) | 0; };
+  const seen = new Set<THREE.Object3D>();
+  const visit = (o: THREE.Object3D) => {
+    if (!o.visible) return;
+    const l = o as THREE.Mesh & { isLineSegments2?: boolean };
+    if (l.isLineSegments2 && o.userData?.rtEdge && l.geometry) {
+      const src = l.material as THREE.Material;
+      if (!ed.mat) {
+        // Malzeme, canlı çizginin kendi sınıfından kurulur (drei / three-stdlib LineMaterial) → ek içe aktarma yok.
+        const M = src.constructor as new (p: object) => NonNullable<Edges['mat']>;
+        ed.mat = new M({ color: EDGE_COLOR, linewidth: EDGE_WIDTH, transparent: true, opacity: EDGE_OPACITY, depthTest: true, depthWrite: false, toneMapped: false });
+      }
+      let p = ed.lines.get(o);
+      if (!p) {
+        const C = o.constructor as new (g: THREE.BufferGeometry, m: THREE.Material) => THREE.Object3D;
+        p = new C(l.geometry, ed.mat); p.matrixAutoUpdate = false; p.frustumCulled = false; ed.lines.set(o, p); ed.scene.add(p);
+      }
+      (p as THREE.Mesh).geometry = l.geometry;
+      p.matrix.copy(o.matrixWorld); p.matrixWorld.copy(o.matrixWorld);
+      mix(l.geometry.id); const e = o.matrixWorld.elements; for (let i = 0; i < 16; i++) mix(Math.round(e[i] * (i >= 12 ? 1 : 1000)));
+      seen.add(o);
+    }
+    for (const c of o.children) visit(c);
+  };
+  visit(live);
+  for (const [src, p] of ed.lines) if (!seen.has(src)) { ed.scene.remove(p); ed.lines.delete(src); }
+  return h;
+}
+/** Kontur tamponu: vekil sahnenin derinliği (renksiz) + kenar çizgileri, çok örnekli hedefe. */
 function drawEdgeBuffer(r: Raster, gl: THREE.WebGLRenderer, camera: THREE.Camera) {
-  const ed = r.edges, sc = r.rig.scene, bg = sc.background, prevClear = gl.getClearColor(new THREE.Color()), prevAlpha = gl.getClearAlpha();
+  const ed = r.edges, sc = r.rig.scene, bg = sc.background, prevClear = gl.getClearColor(new THREE.Color()), prevAlpha = gl.getClearAlpha(), auto = gl.autoClear;
   const cw = gl.domElement.width, ch = gl.domElement.height, k = Math.min(1, Math.sqrt(EDGE_PX_CAP / Math.max(1, cw * ch)));
   const w = Math.max(2, Math.round(cw * k)), h = Math.max(2, Math.round(ch * k));
-  if (ed.rt.width !== w || ed.rt.height !== h) {
-    ed.rt.setSize(w, h);
-    if (ed.rt.depthTexture) { ed.rt.depthTexture.image.width = w; ed.rt.depthTexture.image.height = h; }
+  if (ed.rt.width !== w || ed.rt.height !== h) ed.rt.setSize(w, h);
+  gl.setRenderTarget(ed.rt); gl.setClearColor(0x000000, 0); gl.clear(true, true, false);
+  if (ed.mat && ed.lines.size) {
+    sc.background = null; sc.overrideMaterial = ed.depthMat; r.rig.ground.visible = false;
+    gl.autoClear = false;
+    gl.render(sc, camera);
+    sc.background = bg; sc.overrideMaterial = null; r.rig.ground.visible = true;
+    // Çizgi kalınlığı tampon pikseli cinsinden: ekranda ~1,15 CSS pikseli (yüksek DPI ekranda da aynı incelik).
+    ed.mat.resolution.set(w, h); ed.mat.linewidth = Math.max(1, EDGE_WIDTH * gl.getPixelRatio() * k);
+    gl.render(ed.scene, camera);
   }
-  sc.background = null; sc.overrideMaterial = ed.mat; r.rig.ground.visible = false;
-  gl.setRenderTarget(ed.rt); gl.setClearColor(0x7f7fff, 1); gl.clear(true, true, false);
-  gl.render(sc, camera);
-  sc.background = bg; sc.overrideMaterial = null; r.rig.ground.visible = true;
+  gl.autoClear = auto;
   gl.setClearColor(prevClear, prevAlpha); gl.setRenderTarget(null);
-  const u = ed.shader.uniforms, cam = camera as THREE.PerspectiveCamera;
-  u.texel.value.set(1 / w, 1 / h); u.cameraNear.value = cam.near; u.cameraFar.value = cam.far; u.persp.value = cam.isPerspectiveCamera ? 1 : 0;
+  ed.drawn = true;
 }
 /** Konturu ekrandaki son görüntünün (raster ya da ışın izleme) üstüne basar. */
 function drawEdges(r: Raster, gl: THREE.WebGLRenderer) {
+  if (!r.edges.drawn || !r.edges.lines.size) return;
   const auto = gl.autoClear;
   gl.setRenderTarget(null); gl.autoClear = false;
   r.edges.quad.render(gl);
@@ -331,7 +350,7 @@ function makeRaster(gl: THREE.WebGLRenderer, rig: Rig, L: PostLibs): Raster {
     vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
     fragmentShader: 'uniform sampler2D map; varying vec2 vUv; void main(){ gl_FragColor = vec4(texture2D(map, vUv).rgb, 1.0); }',
   });
-  return { composer, rp, gtao, bloom, quad: new L.FullScreenQuad(copy), copy, w: 0, h: 0, tier: 0, applied: -1, at: 0, rig, edges: makeEdges(L) };
+  return { composer, rp, gtao, bloom, quad: new L.FullScreenQuad(copy), copy, w: 0, h: 0, tier: 0, applied: -1, at: 0, rig, edges: makeEdges(L, gl) };
 }
 /** Tampon ölçüsü / kalite kademesi değiştiyse uygular; true → yeniden çizim gerekir. */
 function fitRaster(r: Raster, gl: THREE.WebGLRenderer): boolean {
@@ -344,12 +363,13 @@ function fitRaster(r: Raster, gl: THREE.WebGLRenderer): boolean {
   r.w = w; r.h = h; r.applied = r.tier;
   return true;
 }
-function drawRaster(r: Raster, gl: THREE.WebGLRenderer, camera: THREE.Camera) {
+function drawRaster(r: Raster, camera: THREE.Camera) {
   r.rp.camera = camera; r.gtao.camera = camera;
   const persp = (camera as THREE.PerspectiveCamera).isPerspectiveCamera ? 1 : 0, m = r.gtao.gtaoMaterial;
   if (m.defines.PERSPECTIVE_CAMERA !== persp) { m.defines.PERSPECTIVE_CAMERA = persp; m.needsUpdate = true; }
+  // Gölge haritası kendiliğinden güncellenmez (Ui.FrameDriver: autoUpdate kapalı) → güneş gölgesi her raster çiziminde açıkça istenir.
+  const gl = r.composer.renderer; gl.shadowMap.needsUpdate = true;
   r.composer.render();
-  drawEdgeBuffer(r, gl, camera);
   r.at = performance.now();
 }
 function blitRaster(r: Raster, gl: THREE.WebGLRenderer) {
@@ -539,7 +559,7 @@ export const RenderLayer: React.FC = () => {
 };
 
 const Engine: React.FC = () => {
-  const gl = useThree(s => s.gl), scene = useThree(s => s.scene);
+  const gl = useThree(s => s.gl), scene = useThree(s => s.scene), invalidate = useThree(s => s.invalidate);
   const st = useRef({
     eng: null as Shared | null, failed: false, hash: NaN, hashAt: 0, traced: NaN, cam: null as THREE.Camera | null, camSig: [] as number[],
     movedAt: 0, warm: 4, shown: 0, slow: 0, ema: 0.016,
@@ -556,6 +576,7 @@ const Engine: React.FC = () => {
       if (!alive) return;
       s.eng = eng; s.warm = 4; s.camSig = []; s.cam = null; s.hash = NaN; s.traced = NaN;
       setStatus({ tracer: !!eng.pt });
+      invalidate();
     }).catch(err => {
       console.warn('[render] render motoru kurulamadı:', err);
       if (!alive) return;
@@ -585,7 +606,7 @@ const Engine: React.FC = () => {
   useFrame((state, delta) => {
     const s = st.current, { camera } = state, eng = s.eng, controls = state.controls as unknown as Controls;
     controlsRef.current = controls; camRef.current = camera;
-    if (!eng || s.failed) { gl.render(scene, camera); return; }   // yüklenirken / yedek: normal görüntü
+    if (!eng || s.failed) { gl.render(scene, camera); return; }   // yüklenirken / yedek: normal görüntü (motor hazır olunca `invalidate`)
     const { rig, raster, pt } = eng;
     try {
       const now = performance.now(), dt = Math.min(0.1, delta);
@@ -631,7 +652,10 @@ const Engine: React.FC = () => {
       if (!pt) s.cam = camera;
       // 1. katman: yalnız gerektiğinde yeniden çizilir (hareket, sahne değişimi, boyut; ışın izleme tam görünene dek saniyede bir tazeleme —
       // geç yüklenen dokular için). Dururken tampondaki hazır kare ekrana basılır.
-      if (dirty || (fade < 1 && now - raster.at > 1000)) drawRaster(raster, gl, camera);
+      if (dirty || (fade < 1 && now - raster.at > 1000)) drawRaster(raster, camera);
+      // Kontur: kenar çizgileri değişince ya da görüntü yeniden çizilince (kamera, boyut) tampon tazelenir.
+      const lh = syncEdgeLines(scene, raster.edges);
+      if (dirty || lh !== raster.edges.hash || !raster.edges.drawn) { raster.edges.hash = lh; drawEdgeBuffer(raster, gl, camera); }
       gl.setRenderTarget(null);
       if (pt && !Number.isNaN(s.traced)) pt.renderSample(); else blitRaster(raster, gl);
       drawEdges(raster, gl);
@@ -648,6 +672,8 @@ const Engine: React.FC = () => {
       if (live) setStatus({ phase: 'live', samples: 0 });
       else if (n >= MAX_SAMPLES) setStatus({ phase: 'done', samples: n });
       else if (now - s.shown > 250) { s.shown = now; setStatus({ phase: 'refining', samples: n }); }
+      // İstek üzerine çizim (Ui.FrameDriver): iz örnek biriktirdikçe / yürürken / sahne oturana dek her kare; son kaliteye ulaşınca durur.
+      if (walk.on || walk.want || (pt ? n < MAX_SAMPLES : now - s.movedAt < SETTLE_MS * 3)) invalidate();
     } catch (err) {
       console.warn('[render] render hatası, normal görünüme düşülüyor:', err);
       s.failed = true;
@@ -714,7 +740,7 @@ export const RenderBadge: React.FC = () => {
       </div>
     </div>
     {walking && !touch && (
-      <div style={{ position: 'absolute', left: '50%', bottom: 78, transform: 'translateX(-50%)', zIndex: 5, pointerEvents: 'none', animation: 'yagoRtIn .22s ease-out' }}>
+      <div style={{ position: 'absolute', left: '50%', bottom: 44, transform: 'translateX(-50%)', zIndex: 5, pointerEvents: 'none', animation: 'yagoRtIn .22s ease-out' }}>
         <div style={{ ...PILL, padding: '6px 12px', gap: 7 }}>
           {key('W')}{key('A')}{key('S')}{key('D')}<span>move</span><span style={{ color: '#d6d3d1' }}>·</span>
           <span>drag to look</span><span style={{ color: '#d6d3d1' }}>·</span>
@@ -741,7 +767,7 @@ const Joystick: React.FC = () => {
   return (
     <div onPointerDown={e => { e.currentTarget.setPointerCapture(e.pointerId); set(e); }} onPointerMove={e => { if (e.buttons || e.pointerType === 'touch') set(e); }}
       onPointerUp={end} onPointerCancel={end}
-      style={{ position: 'absolute', left: 22, bottom: 92, width: 116, height: 116, borderRadius: '50%', zIndex: 6, touchAction: 'none',
+      style={{ position: 'absolute', left: 22, bottom: 56, width: 116, height: 116, borderRadius: '50%', zIndex: 6, touchAction: 'none',
         background: 'rgba(253,252,250,0.72)', border: '1px solid #e7e2da', boxShadow: '0 4px 16px rgba(41,37,36,0.12)', backdropFilter: 'blur(6px)' }}>
       <div style={{ position: 'absolute', left: '50%', top: '50%', width: 46, height: 46, marginLeft: -23, marginTop: -23, borderRadius: '50%', background: '#fff',
         border: '1px solid rgba(234,88,12,0.45)', boxShadow: '0 2px 6px rgba(41,37,36,0.18)', transform: `translate(${knob.x * R}px, ${knob.y * R}px)` }} />

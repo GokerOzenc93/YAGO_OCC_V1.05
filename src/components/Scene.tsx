@@ -7,7 +7,7 @@ import { RefreshCw, MoveVertical, Move, PenLine, Trash2, ArrowLeftRight } from '
 import {
   type DoorGroup, engineLoad, entryGate, sceneSwap, useAppStore, shapeById, useStoreFields, ViewMode, type VirtualFace, childPanelsOf, vfOfPanel, type CavityPick,
   type XformDelta, applyXformDelta, hostedDrawerShapeIds, rigidXformMap, Tool, type Shape, CameraType, type SceneToolStatus, type GuideKey, type PanelGroup, type DrawerRail, type RailSize,
-  sidebarNavBack, useLeftInset, leftVisualInset,
+  sidebarNavBack, useLeftInset, leftVisualInset, RT_EDGE,
 } from '../store';
 import {
   type DoorMemberRect, doorMembersOf, doorPlaneAxes, isDoorPanel, splitDoorAtPanel, collectDoorCuts, DOOR_THICKNESS, confirmDoorPick, doorSlabPolygon,
@@ -46,7 +46,7 @@ import {
 } from './DrawerService';
 import { HANGER_MAT, bodyHangers, hangerModel } from './HangerService';
 import { type HingeTone, bodyHinges, bodyLifts, hingeCtxOf, hingeMatrix, hingeMesh, liftInputOf, liftMesh, liftModel, liftModelFrame, liftModelsVersion, onLiftModels } from './HingeService';
-import { ErrorBoundary, MONO_FONT, UI_FONT } from './Ui';
+import { ErrorBoundary, FrameDriver, MONO_FONT, UI_FONT, useAutoDispose, useLiveFrames } from './Ui';
 import { DimLayer, DraftLayer } from './DraftView';
 import { SpaceLayer } from './Space';
 import { RenderLayer, RenderBadge } from './RenderMode';
@@ -717,6 +717,7 @@ export const PanelDrawing: React.FC<{ shape: any; isSelected: boolean }> = React
     ? groupHighlight(faces, faceGroups, hoveredExtrudeGroup) : null), [isFaceExtrudeTarget, hoveredExtrudeGroup, faceGroups, faces, S.faceExtrudeSelectedFace]);
   const extrudeSelectedGeometry = useMemo(() => (isFaceExtrudeTarget && faces.length ? groupHighlight(faces, faceGroups, S.faceExtrudeSelectedFace) : null),
     [isFaceExtrudeTarget, S.faceExtrudeSelectedFace, faceGroups, faces]);
+  useAutoDispose(extrudeHighlightGeometry, extrudeSelectedGeometry);
 
   if (!shape.geometry) return null;
   if (isRepickHidden || isRefHidden) return null;
@@ -785,7 +786,7 @@ export const PanelDrawing: React.FC<{ shape: any; isSelected: boolean }> = React
     <Line ref={edgeRef} points={edgePoints} segments color={edgeColor} lineWidth={xray ? edgeWidth + XRAY_EDGE.extra : edgeWidth}
       transparent={xray} opacity={1} depthTest={!xray} depthWrite={!xray}
       {...(!xray && !isWireframe ? { polygonOffset: true, polygonOffsetFactor: EDGE_OFFSET_FACTOR, polygonOffsetUnits: EDGE_OFFSET_UNITS } : {})}
-      renderOrder={xray ? XRAY_EDGE.order : EDGE_RENDER_ORDER} raycast={noRaycast} />
+      renderOrder={xray ? XRAY_EDGE.order : EDGE_RENDER_ORDER} raycast={noRaycast} userData={RT_EDGE} />
   );
 
   return (
@@ -1041,6 +1042,8 @@ export const VirtualFaceOverlay: React.FC<{ shape: any }> = ({ shape }) => {
   const shapeFaces = useMemo(() => virtualFaces.filter(f => f.shapeId === shape.id && !f.hasPanel && !f.plinthId), [virtualFaces, shape.id]);
   const meshes = useMemo(() => shapeFaces.map(vf => { const r = buildSurfaceMeshes(vf); return r ? { id: vf.id, vf, ...r } : null; })
     .filter(Boolean) as Array<{ id: string; vf: VirtualFace; geo: THREE.BufferGeometry; edgeGeo: THREE.BufferGeometry }>, [shapeFaces]);
+  // Yüz kaplamaları her VF değişiminde yeniden kurulur: eskiler GPU'dan bırakılır (yoksa her yeniden üretimde birikiyordu).
+  useEffect(() => () => meshes.forEach(m => { m.geo.dispose(); m.edgeGeo.dispose(); }), [meshes]);
   if (meshes.length === 0) return null;
   return (
     <>
@@ -1100,6 +1103,7 @@ export const FaceRaycastOverlay: React.FC<{ shape: any; allShapes?: any[] }> = (
       && Math.abs(new THREE.Vector3(...vf.center).sub(gc).dot(gn)) < 2);
   }, [faceGroups, shapeVirtualFaces]);
   const hoverHighlightGeometry = useMemo(() => groupHighlight(faces, faceGroups, hoveredGroupIndex), [hoveredGroupIndex, faceGroups, faces]);
+  useAutoDispose(hoverHighlightGeometry);
   const localNormalOf = (gi: number) => faceGroups[gi].normal.clone().normalize();
   const worldNormalOf = (gi: number) => localNormalOf(gi).applyMatrix3(normalMatrix).normalize();
   const inGroup = (fis: number[], fcs: FaceData[], p: THREE.Vector3, toWorld?: THREE.Matrix4) => fis.some(fi => {
@@ -1547,6 +1551,7 @@ export const VolumePickOverlay: React.FC<{ shape: any; allShapes: any[] }> = ({ 
   useDisposable(currentMesh?.geo);
   const { worldToLocal } = useShapeMatrices(shape);
   const pickGeo = useMemo(() => (grid ? pickBoxGeometry(grid.body) : null), [grid]);
+  useAutoDispose(pickGeo);
   useDisposable(pickGeo);
   const selected = volumePickCandidates[volumePickIndex] || null;
   // İÇ ÇEKMECE: yalnız DÜZ KUTU hacimler (tıklanan yerin kutusu). Hareketli raf ön / yan payı kadar kısa olduğundan altı ile üstü birleşik bir
@@ -1657,6 +1662,7 @@ function SlabPickOverlay<P extends { key: string }>({ shape, active, candidates,
     return bb ? { min: [bb.min.x, bb.min.y, bb.min.z], max: [bb.max.x, bb.max.y, bb.max.z] } : null;
   }, [shape.geometry]);
   const pickGeo = useMemo(() => (body ? pickBoxGeometry(body) : null), [body]);
+  useAutoDispose(pickGeo);
   useDisposable(pickGeo);
   const selected = candidates[index] || null;
   const cycle = usePickCycle<P>(active, e => (body && active && e?.ray ? candidatesAt(...localRay(e, worldToLocal), body) : []), setPick,
@@ -1759,10 +1765,12 @@ const BoxFacePickOverlay: React.FC<{ shape: any; active: boolean; boxes: Array<{
   const selFace = useAppStore(st => st.faceExtrudeSelectedFace);
   const cavKey = boxesKey(boxes);
   const boxGeo = useMemo(() => boxSurfaceGeometry(boxes), [cavKey]);   // eslint-disable-line react-hooks/exhaustive-deps
+  useAutoDispose(boxGeo);
   useDisposable(boxGeo);
   const { faces, groups } = useMemo(() => (boxGeo ? getFacesAndGroups(boxGeo) : NO_FACES), [boxGeo]);
   const edgePts = useMemo(() => (boxGeo ? edgePointsOf(boxGeo, 1) : []), [boxGeo]);
   const selGeo = useMemo(() => groupHighlight(faces, groups, selFace), [selFace, groups, faces]);
+  useAutoDispose(selGeo);
   if (!active || !boxGeo) return null;
   return (
     <>
@@ -1815,11 +1823,16 @@ export const ShapeWithTransform: React.FC<{ shape: any; isSelected: boolean; orb
   const edgePoints = useMemo(() => safeEdgePoints(drawGeometry, 5), [drawGeometry]);
 
   // Çizilen gövde = shape.geometry (yerleştirme, VF regen ve motorla aynı kaynak).
+  // Kopya bu bileşenindir: yenisi gelince / bileşen kalkınca eskisi GPU'dan bırakılır (her gövde yeniden üretiminde bir kopya birikiyordu).
+  const ownGeo = useRef<THREE.BufferGeometry | null>(null);
   useEffect(() => {
     if (!shape.geometry || shape.geometry === localGeometry) return;
-    setLocalGeometry(shape.geometry.clone());
+    const copy = shape.geometry.clone();
+    ownGeo.current?.dispose(); ownGeo.current = copy;
+    setLocalGeometry(copy);
     setGeometryKey(prev => prev + 1);
   }, [shape.parameters?.width, shape.parameters?.height, shape.parameters?.depth, shape.parameters?.modified, shape.geometry, shape.id]);
+  useEffect(() => () => { ownGeo.current?.dispose(); ownGeo.current = null; }, []);
 
   useEffect(() => { isUpdatingRef.current = false; initialRef.current = null; }, [S.panelSelectMode]);
 
@@ -2193,6 +2206,7 @@ export const PlinthPickOverlay: React.FC<{ shape: any }> = ({ shape }) => {
   const { plinthPickMode: active, plinthPickHeight: H, shapes, virtualFaces } = s;
   const hitBox = useMemo(() => (active ? plinthPickBox(shape) : null), [active, shape]);
   const pickGeo = useMemo(() => (hitBox ? pickBoxGeometry(hitBox) : null), [hitBox]);
+  useAutoDispose(pickGeo);
   useDisposable(pickGeo);
   // ÖN YÖN gövdenin parametresidir (bodyFrontAxis: parametre → kapaklar → +Z).
   const candsAt = () => (active ? plinthCandidates(shape, shapes, virtualFaces, H, bodyFrontAxis(shape).facing) : []);
@@ -2360,29 +2374,48 @@ export function useLegAssembly(legModelId: string | null | undefined, h: number)
   return useMemo(() => (leg ? legAssembly(leg, h) : null), [leg, h, tick]);
 }
 const IMPORTED_FOOT_COLORS: Record<string, string> = { base: FOOT_COLORS.plastic, stem: FOOT_COLORS.housing, top: FOOT_COLORS.plate };
-/** BAĞLAYICI MODELLERİ: gövdenin birleşim noktalarında (gövde-yerel), bağlayıcı editöründeki duruşuyla. Tıklanmaz; rengi katmanından. */
+/** BAĞLAYICI MODELLERİ: gövdenin birleşim noktalarında (gövde-yerel), bağlayıcı editöründeki duruşuyla. Tıklanmaz; rengi katmanından.
+ *  ÖRNEKLEMELİ ÇİZİM (Goker, 18 Ara 2026 — performans): aynı model + aynı malzemedeki bütün parçalar TEK InstancedMesh, tek çizim çağrısı
+ *  ve ortak malzeme. Eskiden her parça ayrı ağ + ayrı malzeme idi (4 dolapta 100 ağ, 100 malzeme → gölge geçişiyle kare başına ~200 çağrı). */
+type ConnBatch = { key: string; geo: THREE.BufferGeometry; metal: boolean; color: string; mats: THREE.Matrix4[] };
 function ConnectorParts({ shape, xray }: { shape: { id: string }; xray: boolean }) {
   const { shapes, virtualFaces, panelGroups, connectors, panelTypeConfig, accessoryLayers } =
     useStoreFields('shapes', 'virtualFaces', 'panelGroups', 'connectors', 'panelTypeConfig', 'accessoryLayers');
-  const [, setTick] = useState(0);
+  const [tick, setTick] = useState(0);
   useEffect(() => onAccessoryGeometry(() => setTick(t => t + 1)), []);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const items = useMemo(() => connectorPartInstances(shape.id), [shape.id, shapes, virtualFaces, panelGroups, connectors, panelTypeConfig]);
-  if (!items.length) return null;
+  const batches = useMemo(() => {
+    const by = new Map<string, ConnBatch>(), q = new THREE.Quaternion(), p = new THREE.Vector3(), sc = new THREE.Vector3();
+    for (const it of items) {
+      const g = accessoryGeometryNow(it.modelId);
+      if (!g) continue;
+      const layer = accessoryLayers.find(l => l.id === it.layerId);
+      // "Metal" katmanındaki parça (kam, mil, vida) öteki donanımla aynı çelik görünümde; plastik gövde katmanının renginde, mat.
+      const metal = !!layer && /metal|steel|zinc|nickel/i.test(layer.name), color = layer?.color ?? LAYER_DEFAULT_COLOR;
+      const key = `${it.modelId}|${metal ? 'metal' : color}`;
+      let b = by.get(key);
+      if (!b) { b = { key, geo: g.geo, metal, color, mats: [] }; by.set(key, b); }
+      b.mats.push(new THREE.Matrix4().compose(p.set(...it.pos), q.set(...it.quat), sc.set(...(it.scale ?? [1, 1, 1]))));
+    }
+    return [...by.values()];
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [items, accessoryLayers, tick]);
+  if (!batches.length) return null;
+  return <>{batches.map(b => <ConnInstances key={`${b.key}|${b.mats.length}`} b={b} xray={xray} />)}</>;
+}
+function ConnInstances({ b, xray }: { b: ConnBatch; xray: boolean }) {
+  const ref = useRef<THREE.InstancedMesh>(null);
+  useLayoutEffect(() => {
+    const m = ref.current; if (!m) return;
+    b.mats.forEach((x, i) => m.setMatrixAt(i, x));
+    m.count = b.mats.length; m.instanceMatrix.needsUpdate = true; m.computeBoundingSphere();
+  }, [b]);
   return (
-    <>
-      {items.map(it => {
-        const g = accessoryGeometryNow(it.modelId), layer = accessoryLayers.find(l => l.id === it.layerId);
-        // "Metal" katmanındaki parça (kam, mil, vida) öteki donanımla aynı çelik görünümde; plastik gövde katmanının renginde, mat.
-        return g ? (
-          <mesh key={it.key} geometry={g.geo} position={it.pos} quaternion={it.quat} scale={it.scale ?? [1, 1, 1]} raycast={noRaycast} castShadow={!xray}>
-            {layer && /metal|steel|zinc|nickel/i.test(layer.name)
-              ? <MetalMat kind="satin" transparent={xray} opacity={xray ? 0.5 : 1} />
-              : <meshStandardMaterial color={layer?.color ?? LAYER_DEFAULT_COLOR} metalness={0.05} roughness={0.62} transparent={xray} opacity={xray ? 0.5 : 1} />}
-          </mesh>
-        ) : null;
-      })}
-    </>
+    <instancedMesh ref={ref} args={[b.geo, undefined, b.mats.length]} raycast={noRaycast} castShadow={!xray} frustumCulled={false}>
+      {b.metal ? <MetalMat kind="satin" transparent={xray} opacity={xray ? 0.5 : 1} />
+        : <meshStandardMaterial color={b.color} metalness={0.05} roughness={0.62} transparent={xray} opacity={xray ? 0.5 : 1} />}
+    </instancedMesh>
   );
 }
 export function ImportedFoot({ legModelId, h, d, active, xray, onClick, pickable = true }: {
@@ -2449,6 +2482,7 @@ const BodyFaceRoleLabels: React.FC<{ shape: any; hovered: number | null }> = ({ 
 /** YÜZ ROLÜ VURGUSU (Faces satırına ya da küpteki rozete gelince): yüz grubu turuncu dolgu + kenar (rozet BodyFaceRoleLabels'ta). */
 const FaceRoleHighlight: React.FC<{ shape: any; faces: FaceData[]; groups: CoplanarFaceGroup[]; gi: number }> = ({ faces, groups, gi }) => {
   const geo = useMemo(() => groupHighlight(faces, groups, gi), [faces, groups, gi]);
+  useAutoDispose(geo);
   useDisposable(geo);
   if (!geo) return null;
   return (
@@ -2462,6 +2496,7 @@ const FaceRoleHighlight: React.FC<{ shape: any; faces: FaceData[]; groups: Copla
 function PlinthVolume({ region }: { region: PlinthRegion }) {
   const { bbox, poly } = region;
   const m = useMemo(() => { const geo = prismGeometry(poly, bbox.min[1], bbox.max[1]); return { geo, edgePts: edgePointsOf(geo, 1) }; }, [poly, bbox]);
+  useAutoDispose(m.geo);
   useDisposable(m.geo);
   return (
     <>
@@ -2829,6 +2864,7 @@ const CameraController: React.FC<{ controlsRef: React.RefObject<any>; cameraType
       return;
     }
     if (c) { c.target.copy(t); c.enabled = false; }
+    invalidate();   // geçiş sürüyor
     if (cam) {
       if (pose) { const d = cam.position.distanceTo(t) || 1; cam.position.copy(t).addScaledVector(pose.dir, d); blendUp.current.copy(pose.up); }
       cam.quaternion.setFromRotationMatrix(blendM.current.lookAt(cam.position, t, blendUp.current)); cam.updateMatrixWorld();
@@ -3168,6 +3204,7 @@ const CameraController: React.FC<{ controlsRef: React.RefObject<any>; cameraType
     g.lastV = v;
     const age = performance.now() - g.t0;
     if (g.still >= 3 && ((age > 200 && e >= 1 && Math.abs(off) <= 0.25) || age > 2600)) end();   // şerit durduysa; el değişimi gecikirse 2,6 s güvenlik
+    else invalidate();   // kayma sürüyor: sahne her karede şeridin kenarını izler (istek üzerine çizimde kare kendiliğinden gelmez)
   }, -3);
 
   // Mount prop'ları yalnız kamera tipi değişince; yoksa R3F etkileşim ortasında yeniden uygular, kamera kontrolden kopar.
@@ -3399,6 +3436,7 @@ function RefIsolatePicker({ rp }: { rp: RefPick }) {
     return idx.length ? createFaceHighlightGeometry(faces, idx) : null;
   }, [faces, groups, verdicts]);
   const hoverGeo = useMemo(() => groupHighlight(faces, groups, hover), [faces, groups, hover]);
+  useAutoDispose(hoverGeo);
   useDisposable(blockedGeo); useDisposable(hoverGeo);
   const edges = useMemo(() => (hoverGeo ? edgePointsOf(hoverGeo, 1) : []), [hoverGeo]);
   useEffect(() => () => { hoverCursor(false); useAppStore.getState().setRefPickNote(null); }, []);
@@ -3805,6 +3843,7 @@ function SceneExArrow({ origin, normal, rail, sign, base, color, litColor, lit, 
   const tag = useRef<HTMLDivElement>(null), sideTag = useRef<HTMLDivElement>(null), tagA = useRef(new THREE.Vector3()), tagB = useRef(new THREE.Vector3());
   const settled = useRef<THREE.Group | null>(null);
   useScreenLockedScale(root, base);
+  useLiveFrames();   // ok hafifçe salınır: her kare
   const target = useMemo(() => new THREE.Quaternion().setFromUnitVectors(EX_Y, normal.clone().multiplyScalar(sign)), [normal, sign]);
   const tmp = useRef(new THREE.Vector3());
   const showArrow = !compact || lit;
@@ -3915,6 +3954,7 @@ function SceneExDot({ position, normal, rail, thick, selected, onPick, onHover, 
   const g = useRef<THREE.Group>(null), halo = useRef<THREE.Mesh>(null), tmp = useRef(new THREE.Vector3()), sideTag = useRef<HTMLDivElement>(null);
   const [hov, setHov] = useState(false);
   const px = selected ? 13 : hov ? 13 : 10;
+  useLiveFrames();   // hale nabzı
   useFrame(({ camera, size, clock }) => {
     const o = g.current;
     if (!o) return;
@@ -3984,6 +4024,7 @@ function SceneExPreview({ matrix, face, amount, demo, color, measure, plane }: {
   useEffect(() => () => warp?.fill.dispose(), [warp]);
   const echoes = useRef<Array<THREE.Group | null>>([]);
   const N = 3;
+  useLiveFrames();   // yankılar akar
   useFrame(({ clock }) => {
     for (let i = 0; i < N; i++) {
       const g = echoes.current[i];
@@ -4299,6 +4340,7 @@ function deselectBoxFace() {
 function useBoxFaces(boxes: Array<{ min: Vec3; max: Vec3 }>, spanOf: (n: THREE.Vector3, anchor: THREE.Vector3) => number) {
   const key = boxesKey(boxes);
   const geo = useMemo(() => boxSurfaceGeometry(boxes), [key]);   // eslint-disable-line react-hooks/exhaustive-deps
+  useAutoDispose(geo);
   useDisposable(geo);
   const faces = useMemo(() => (geo ? boxSceneFaces(geo, spanOf) : []), [geo]);   // eslint-disable-line react-hooks/exhaustive-deps
   useFaceDisposal(faces);
@@ -4371,6 +4413,7 @@ function ScenePanelGhost({ matrix, edges, color, demo, pose }: {
 }) {
   const echoes = useRef<Array<THREE.Group | null>>([]), target = useRef<THREE.Group>(null);
   const N = 3;
+  useLiveFrames();   // yankılar akar
   useFrame(({ clock }) => {
     if (target.current) pose(1, target.current);
     for (let i = 0; i < N; i++) {
@@ -5338,7 +5381,9 @@ function DrawerFitLayer() {
   );
 }
 
-const GL_OPTS = { antialias: true, alpha: false, preserveDrawingBuffer: true, powerPreference: 'high-performance' } as const;
+/** Çizim tamponu KORUNMAZ (preserveDrawingBuffer: false): korunan tampon her karede fazladan kopya + tam ekran bellek demekti. Tuvalin
+ *  görüntüsü gereken yer (çekmece atölyesinin arka planı) `canvasSnapshot` ile hemen önce bir kez çizdirir. */
+const GL_OPTS = { antialias: true, alpha: false, preserveDrawingBuffer: false, powerPreference: 'high-performance' } as const;
 /** Ana ışık. GÖLGE yalnız dolu (solid) görünümde: X-ray / tel kafeste saydam paneller ve donanım zemine gereksiz gölge düşürmesin. */
 function ShadowLight() {
   const vm = useAppStore(s => s.viewMode), solid = vm === ViewMode.SOLID || vm === ViewMode.RENDER;
@@ -5552,7 +5597,9 @@ const Scene: React.FC = () => {
 
   return (
     <ErrorBoundary>
-      <Canvas shadows gl={GL_OPTS} dpr={[1, 2]} onCreated={handleCreated}>
+      <Canvas shadows frameloop="demand" gl={GL_OPTS} dpr={[1, 2]} onCreated={handleCreated}>
+        {/* Yalnız değişince çizim + gölge haritası yalnız sahne değişince + uyarlanır çözünürlük + FPS (Ui.FrameDriver). */}
+        <FrameDriver main />
         <color attach="background" args={['#fdfcfa']} />
         <CameraController controlsRef={controlsRef} cameraType={cameraType} />
 
