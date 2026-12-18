@@ -690,8 +690,9 @@ export function spaceLayerUse(layerId: string): string | null {
    Model koordinatı (mm): x = duvar boşluğunun solundan sağa (İÇERİDEN bakınca), z = boşluk tabanından yukarı, y = iç yüzden (0) dış yüze (T).
    Parçalar x-z düzleminde bir dış hat (delikli olabilir) + y aralığı: sahnede y boyunca çekilir. */
 type OP = [number, number];
-type OMat = 'frame' | 'pvc' | 'leaf' | 'glass' | 'metal' | 'chrome' | 'sill' | 'gold' | 'groove' | 'wall' | 'panel' | 'dark' | 'slat';
-interface OPiece { o: OP[]; h?: OP[][]; y0: number; y1: number; m: OMat; c?: string }
+type OMat = 'frame' | 'pvc' | 'leaf' | 'glass' | 'metal' | 'chrome' | 'sill' | 'gold' | 'groove' | 'wall' | 'panel' | 'dark' | 'slat' | 'rubber';
+/** Parça: x-z dış hattı y boyunca çekilir; sw varsa profil süpürülür, ms varsa DWG ağı konur (o / y0 / y1 o zaman önizleme izi). ne: kontur çizilmez. */
+interface OPiece { o: OP[]; h?: OP[][]; y0: number; y1: number; m: OMat; c?: string; sw?: OSweep; ms?: OMeshRef; ne?: boolean }
 type OpenKind = 'door' | 'window';
 interface OCtx { hw: number; hh: number; T: number; swing: 'in' | 'out'; hand: 'l' | 'r' }
 interface OModel {
@@ -734,6 +735,94 @@ function spanAt(P: OP[], z: number): [number, number] | null {
     lo = Math.min(lo, x); hi = Math.max(hi, x);
   }
   return lo < hi ? [lo, hi] : null;
+}
+// ── Detay: profil süpürme ve DWG ağları ──
+/* Goker, 18 Aralık 2026 — "dwgleri aç, çizimler çok detaysız, daha detaylı çiz": kasa, pervaz, kanat, çıta, PVC kasa / kanat, denizlik artık
+   kutu değil — kesit PROFİLİ yol boyunca süpürülür (köşelerde gönyeli, eğride kemer boyunca). Profiller DWG kesitlerinden ölçüldü
+   (01LR201C kasa / pervaz / cam çıtası, 02D1 oluklu pervaz, A_120x122x20 PVC kasa / kanat). Kapı kolu, rozet, anahtar rozeti, pencere kolu
+   ve pencere menteşesi DWG'deki ağların kendisidir (0,1 mm'ye yuvarlanıp gömüldü) — ölçü değişse de sabit kalır. */
+/** Süpürme: yol x-z düzleminde; profil [n, y] — n yolun SAĞINA (kapalı yol saat yönü tersine çevrilir → n > 0 dışa), y derinlik. */
+interface OSweep { path: OP[]; closed: boolean; pr: OP[] }
+type OMeshId = 'dlever' | 'drose' | 'dkey' | 'wlever' | 'whinge';
+/** Gömülü ağ yerleşimi: ağın a (sağa) · b (yüzden dışa) · c (yukarı) ekseni → model x = x + sx·a′, y = y + sy·b, z = z + c′ (a′, c′: a-c düzleminde r kadar döndürülmüş). */
+interface OMeshRef { id: OMeshId; x: number; y: number; z: number; sx: number; sy: number; r?: number }
+/** Profil köşelerini yuvarlar: r[i] > 0 olan köşe teğet daire yayıyla değişir (adım ≤ 22,5° → yay üstünde kontur çizgisi çıkmaz). */
+function fillet(P: OP[], r: number[]): OP[] {
+  const out: OP[] = [], N = P.length;
+  P.forEach((p, i) => {
+    const rr = r[i] ?? 0;
+    const a = P[(i - 1 + N) % N], b = P[(i + 1) % N];
+    const ux = p[0] - a[0], uz = p[1] - a[1], wx = b[0] - p[0], wz = b[1] - p[1], lu = Math.hypot(ux, uz), lw = Math.hypot(wx, wz);
+    if (!rr || !lu || !lw) { out.push(p); return; }
+    const cr = ux * wz - uz * wx, phi = Math.acos(Math.max(-1, Math.min(1, (ux * wx + uz * wz) / (lu * lw))));
+    if (phi < 1e-3) { out.push(p); return; }
+    const t = Math.min(rr * Math.tan(phi / 2), lu * 0.48, lw * 0.48), R = t / Math.tan(phi / 2), s = cr > 0 ? 1 : -1;
+    const A: OP = [p[0] - (ux / lu) * t, p[1] - (uz / lu) * t];
+    const O: OP = [A[0] - s * (uz / lu) * R, A[1] + s * (ux / lu) * R];
+    const a0 = Math.atan2(A[1] - O[1], A[0] - O[0]), k = Math.max(2, Math.ceil(phi / (Math.PI / 8)));
+    for (let j = 0; j <= k; j++) { const an = a0 + (s * phi * j) / k; out.push([O[0] + R * Math.cos(an), O[1] + R * Math.sin(an)]); }
+  });
+  return out;
+}
+const polyArea = (P: OP[]) => { let A = 0; for (let i = 0; i < P.length; i++) { const p = P[i], q = P[(i + 1) % P.length]; A += p[0] * q[1] - q[0] * p[1]; } return A / 2; };
+/** Yol köşelerinde gönye: her noktada konum, açıortay yönü ve ölçek (profil n · k kadar kayar). Ardışık çift noktalar atılır. */
+function miterOf(path: OP[], closed: boolean): { p: OP; m: OP; k: number }[] {
+  const P: OP[] = [];
+  for (const q of path) { const l = P[P.length - 1]; if (!l || Math.hypot(q[0] - l[0], q[1] - l[1]) > 0.01) P.push(q); }
+  if (closed && P.length > 2 && Math.hypot(P[0][0] - P[P.length - 1][0], P[0][1] - P[P.length - 1][1]) < 0.01) P.pop();
+  const n = P.length;
+  const nrm = (a: OP, b: OP): OP => { const dx = b[0] - a[0], dz = b[1] - a[1], L = Math.hypot(dx, dz) || 1; return [dz / L, -dx / L]; };
+  return P.map((p, i) => {
+    const prev = i > 0 ? P[i - 1] : closed ? P[n - 1] : null, next = i < n - 1 ? P[i + 1] : closed ? P[0] : null;
+    if (!prev) return { p, m: nrm(p, next ?? p), k: 1 };
+    if (!next) return { p, m: nrm(prev, p), k: 1 };
+    const a = nrm(prev, p), b = nrm(p, next), sx = a[0] + b[0], sz = a[1] + b[1], L = Math.hypot(sx, sz);
+    if (L < 1e-6) return { p, m: a, k: 1 };
+    const m: OP = [sx / L, sz / L];
+    return { p, m, k: 1 / Math.max(0.2, m[0] * a[0] + m[1] * a[1]) };
+  });
+}
+const offPath = (V: { p: OP; m: OP; k: number }[], n: number): OP[] => V.map(v => [v.p[0] + v.m[0] * n * v.k, v.p[1] + v.m[1] * n * v.k] as OP);
+/** Profil süpürme parçası. Kapalı yol saat yönü tersine çevrilir (n > 0 hep dışa). o / h: önizleme için ön görünüş izi. */
+function sweep(path: OP[], closed: boolean, pr: OP[], m: OMat, c?: string): OPiece {
+  const P = closed && polyArea(path) < 0 ? [...path].reverse() : path;
+  const V = miterOf(P, closed), ns = pr.map(p => p[0]), ys = pr.map(p => p[1]);
+  const a = offPath(V, Math.max(...ns)), b = offPath(V, Math.min(...ns));
+  return { o: closed ? a : [...a, ...b.reverse()], h: closed ? [b] : undefined, y0: Math.min(...ys), y1: Math.max(...ys), m, c, sw: { path: P, closed, pr } };
+}
+/** Profil yüze göre (n, h) yazılır — h yüzden dışa yükseklik: iç yüzde y = yüz − h, dış yüzde y = yüz + h. */
+const onFace = (pr: OP[], face: number, s: -1 | 1): OP[] => pr.map(([n, h]) => [n, face + s * h] as OP);
+/** Düz çıta / kayıt: a → b doğrusu boyunca profil. */
+const bar = (a: OP, b: OP, pr: OP[], m: OMat, c?: string) => sweep([a, b], false, pr, m, c);
+
+const OMESH = new Map<OMeshId, { v: Int16Array; i: Uint16Array; bb: number[] }>();
+/** Gömülü ağ (köşe: int16 · 0,1 mm, üçgen: uint16) — ilk kullanımda çözülür. */
+function omesh(id: OMeshId) {
+  let x = OMESH.get(id);
+  if (!x) {
+    const dec = (s: string) => { const b = atob(s), u = new Uint8Array(b.length); for (let k = 0; k < b.length; k++) u[k] = b.charCodeAt(k); return u.buffer; };
+    const [vs, is] = OMESH_SRC[id], v = new Int16Array(dec(vs)), i = new Uint16Array(dec(is)), bb = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
+    for (let k = 0; k < v.length; k++) { const c = k % 3, q = v[k] / 10; if (q < bb[c]) bb[c] = q; if (q > bb[c + 3]) bb[c + 3] = q; }
+    x = { v, i, bb };
+    OMESH.set(id, x);
+  }
+  return x;
+}
+/** DWG ağı parçası (kontursuz: yuvarlak yüzeyde çizgi kalabalığı olmasın). */
+function meshPiece(id: OMeshId, x: number, y: number, z: number, sx: number, sy: number, m: OMat, r = 0): OPiece {
+  const { bb } = omesh(id), cs = Math.cos(r), sn = Math.sin(r);
+  const o = ([[bb[0], bb[2]], [bb[3], bb[2]], [bb[3], bb[5]], [bb[0], bb[5]]] as OP[]).map(([a, c]) => [x + sx * (a * cs - c * sn), z + a * sn + c * cs] as OP);
+  const ya = y + sy * bb[1], yb = y + sy * bb[4];
+  return { o, y0: Math.min(ya, yb), y1: Math.max(ya, yb), m, ne: true, ms: { id, x, y, z, sx, sy, r } };
+}
+/** Ayna (x → W − x): sağ menteşe / aynalı pencere. Açık yollar ters çevrilir (n yönü korunur), ağlar sx ile aynalanır. */
+function mirrorX(ps: OPiece[], W: number): OPiece[] {
+  const X = (P: OP[]) => P.map(([x, z]) => [W - x, z] as OP);
+  return ps.map(p => ({
+    ...p, o: X(p.o), h: p.h?.map(X),
+    sw: p.sw && { ...p.sw, path: X(p.sw.path).reverse() },
+    ms: p.ms && { ...p.ms, x: W - p.ms.x, sx: -p.ms.sx },
+  }));
 }
 /** Halka parça: dış hat − iç hat. */
 /** Kemerli boşluğun üst köşeleri (duvar dolgusu): boşluk dikdörtgen açılır, kemerin dışı duvarla kapanır. */
@@ -778,154 +867,170 @@ function shapeOfQ(sh: GlassShape | undefined, x0: number, z0: number, x1: number
   return Rq(x0, z0, x1, z1);
 }
 
-// ── Kol ve menteşe (SABİT ölçü — DWG: kol 130 × 25, rozet ø50, yerden 1050, kanat kenarından 63) ──
+// ── Kol ve menteşe (SABİT ölçü — DWG ağları: kol 130 × 25, rozet ø50, anahtar rozeti 100 mm altta, rozet kilit kenarından 63) ──
 const circ = (cx: number, cz: number, r: number, n = 18): OP[] => arcPts(cx, cz, r, 0, Math.PI * 2, n).slice(0, -1);
-/** Kapı kolu (iki yüze): lockX = kilit kenarının x'i, toHinge = kilit kenarından menteşeye yön (±1), zc = kol kotu, yIn / yOut = kanat yüzleri.
- *  Rozet kenardan 63 mm içeride; kol menteşe tarafına uzanır (DWG). */
+/** Kapı kolu (iki yüze, DWG ağı): lockX = kanat kilit kenarı, toHinge = kilit kenarından menteşeye yön (±1), zc = kol kotu, yIn / yOut = kanat yüzleri.
+ *  Kol menteşe tarafına uzanır (DWG); dışarıdan bakınca da aynı yöne. */
 function doorHandle(out: OPiece[], lockX: number, toHinge: number, zc: number, yIn: number, yOut: number, m: OMat = 'metal') {
-  const rx = lockX + toHinge * 63;
-  for (const [face, s] of [[yIn, -1], [yOut, 1]] as const) {
-    const a = s < 0 ? face - 8 : face, b = s < 0 ? face : face + 8;
-    out.push({ o: circ(rx, zc, 25), y0: a, y1: b, m });                                  // rozet
-    out.push({ o: circ(rx, zc - 100, 22), y0: a, y1: b, m });                            // anahtar rozeti
-    out.push({ o: Rq(rx - 2.5, zc - 112, rx + 2.5, zc - 92), y0: s < 0 ? face - 9 : face + 8, y1: s < 0 ? face - 8 : face + 9, m: 'dark' });
-    const n0 = s < 0 ? face - 38 : face + 8, n1 = s < 0 ? face - 8 : face + 38;
-    out.push({ o: circ(rx, zc, 9, 12), y0: n0, y1: n1, m });                             // boyun
-    const l0 = s < 0 ? face - 48 : face + 22, l1 = s < 0 ? face - 22 : face + 48;
-    const xa = rx - toHinge * 15, xb = rx + toHinge * 115;
-    out.push({ o: Rq(Math.min(xa, xb), zc - 12.5, Math.max(xa, xb), zc + 12.5), y0: l0, y1: l1, m });   // kol
-  }
+  const rx = lockX + toHinge * 63, sx = -toHinge;
+  for (const [y, sy] of [[yIn, -1], [yOut, 1]] as const)
+    out.push(meshPiece('drose', rx, y, zc, sx, sy, m), meshPiece('dlever', rx, y, zc, sx, sy, m), meshPiece('dkey', rx, y, zc - 100, sx, sy, m));
 }
-/** Pencere kolu (iç yüz): x, z = pivot; dir: 'down' (kanat), 'side' (vasistas — üstte yatay). */
-function winHandle(out: OPiece[], x: number, z: number, y: number, dir: 'down' | 'side' = 'down', m: OMat = 'chrome') {
-  if (dir === 'down') {
-    out.push({ o: Rq(x - 15, z - 30, x + 15, z + 30), y0: y - 8, y1: y, m });
-    out.push({ o: Rq(x - 10.5, z - 95, x + 10.5, z + 7), y0: y - 34, y1: y - 8, m });
-  } else {
-    out.push({ o: Rq(x - 30, z - 15, x + 30, z + 15), y0: y - 8, y1: y, m });
-    out.push({ o: Rq(x - 7, z - 10.5, x + 95, z + 10.5), y0: y - 34, y1: y - 8, m });
-  }
+/** Kapı menteşesi: yuvarlak gövde (ø14) + uç topuzları, menteşe kenarında açılış yüzünde. */
+function doorHinge(out: OPiece[], x: number, y: number, z: number, m: OMat = 'chrome') {
+  out.push(bar([x, z - 50], [x, z + 50], circ(0, y, 7, 16), m));
+  for (const s of [-1, 1]) out.push(bar([x, z + s * 50], [x, z + s * 56], circ(0, y, 4.5, 12), m));
 }
-const hingeBox = (out: OPiece[], x: number, z: number, y: number, m: OMat = 'chrome') => out.push({ o: Rq(x - 7, z - 50, x + 7, z + 50), y0: y - 14, y1: y, m });
+/** Pencere kolu (DWG ağı, iç yüzde): x, z = pivot; 'down' kanat (kol aşağı), 'side' vasistas (kol yana). */
+const winHandle = (out: OPiece[], x: number, z: number, y: number, dir: 'down' | 'side' = 'down', m: OMat = 'chrome') =>
+  out.push(meshPiece('wlever', x, y, z, 1, -1, m, dir === 'side' ? Math.PI / 2 : 0));
+/** Pencere menteşesi (DWG ağı: 80 mm silindir + bilezikler); yatay için r = π/2. */
+const winHinge = (out: OPiece[], x: number, z: number, y: number, horiz = false, m: OMat = 'chrome') => out.push(meshPiece('whinge', x, y, z, 1, -1, m, horiz ? Math.PI / 2 : 0));
 
 // ── Kanatlı kapı ──
-type Fam = { kj: number; aw: number; ov: number; gap: number; lt: number };
-const F01: Fam = { kj: 53, aw: 100, ov: 70, gap: 13, lt: 40 };   // 01 iç kapı: pervaz 100, kasa görünen 53 (DWG 111 × 218)
-const F02: Fam = { kj: 65, aw: 60, ov: 0, gap: 10, lt: 40 };     // 02 kapı: kasa 65–70, pervaz kasanın üstünde
+/* Aile ölçüleri (mm; n boşluk kenarından DUVARA doğru +, boşluğa doğru −):
+   kj kasa (boşluk kenarı → ışık kenarı), le kanat kenarı (boşluk kenarından), ov pervaz taşması, lt kanat kalınlığı, ly kanadın iç yüzü (y),
+   jamb(T, lt) kasa kesiti (içeri açılan), arch pervaz kesiti (n, h). */
+type Fam = { kj: number; le: number; ov: number; gap: number; lt: number; ly: number; jamb: (T: number, lt: number) => OP[]; arP: OP[] };
+/** 01 iç kapı (DWG 01LR201C): pervaz 100 × 18 kenarları R4 + iç kenarda ince oluk; kasa 33 (10 lambalı, pervazın altına girer), duvardan
+ *  8 taşar; kanat 42, duvar yüzünden 3 dışarıda; kanat kasa ışığına 5,5 biner. */
+const F01: Fam = {
+  kj: 33, le: 27.5, ov: 96, gap: 13, lt: 42, ly: -3,
+  jamb: T => fillet([[2, -8], [-23, -8], [-23, 41], [-33, 41], [-33, T + 8], [2, T + 8]], [0, 3, 0, 0, 3, 0]),
+  arP: fillet([[-4, 0], [-4, 18], [5, 18], [5, 16.5], [8, 16.5], [8, 18], [96, 18], [96, 0]], [0, 4, 0, 0, 0, 0, 4, 0]),
+};
+/** 02 kapı (DWG 02D1): kasa 70 × duvar, pervaz 60 × 15 üç V oluklu (kasanın üstünde), kanat 65 duvar yüzüyle aynı; 12'lik lamba. */
+const F02: Fam = {
+  kj: 70, le: 75, ov: 0, gap: 10, lt: 65, ly: 0,
+  jamb: (T, lt) => { const s0 = Math.min(lt + 2, T - 8), s1 = Math.min(lt + 32, T); return [[0, 0], [-70, 0], [-70, s0], [-82, s0], [-82, s1], [-70, s1], [-70, T], [0, T]]; },
+  arP: fillet([[-60, 0], [-60, 12], [-57, 15], [-53, 15], [-50, 12], [-47, 15], [-33, 15], [-30, 12], [-27, 15], [-13, 15], [-10, 12], [-7, 15], [-3, 15], [0, 12], [0, 0]],
+    [0, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 0]),   // oluklar yuvarlatılmış: gölgeyle okunur, çizgi kalabalığı yapmaz
+};
+/** Boşluk kenarı yolu (sağ alt → yukarı → üst / kemer → sol alt; tabanda açık): n > 0 duvara. */
+function uPath(hw: number, hh: number, arch: boolean, d = 0): OP[] {
+  if (!arch) return [[hw - d, 0], [hw - d, hh - d], [d, hh - d], [d, 0]];
+  const R = hw / 2, zs = hh - R;
+  return [[hw - d, 0], ...arcPts(R, zs, R - d, 0, Math.PI, 32), [d, 0]];
+}
+/** Kanat yüzüne profiller (h > 0 yüzden dışa). */
+const PR_BEAD = (dg: number) => fillet([[8, 0], [8, 4], [-14, 4], [-14, -dg], [0, -dg], [0, 0]], [0, 2, 2, 0, 0, 0]);   // DWG cam çıtası 22 × 4
+const PR_MOLD = fillet([[0, 0], [0, 3], [3, 6], [8, 8], [14, 8], [18, 6], [22, 2], [22, 0]], [0, 1.5, 2, 3, 3, 2, 1.5, 0]);   // bolection çıta 22 × 8
+const PR_HALF = (w: number) => fillet([[0, 0], [0, w / 4], [w / 2, w / 2], [w, w / 4], [w, 0]], [0, w / 4, w / 3, w / 4, 0]);   // yarım yuvarlak
 interface DoorSpec { leaf?: string; deco?: Deco[]; arch?: boolean; side?: { w: number; deco?: Deco[] }; double?: boolean; frame?: string; trim?: 'gold' }
 function swingDoor(c: OCtx, f: Fam, sp: DoorSpec): OPiece[] {
-  const out: OPiece[] = [], { hw, hh, T } = c, AT = 15, kj = f.kj;
-  const mir = c.hand === 'r';
-  const X = (x: number) => (mir ? hw - x : x);   // tasarım menteşe solda çizilir; sağ menteşede aynalanır
-  const box = (x0: number, z0: number, x1: number, z1: number, y0: number, y1: number, m: OMat, col?: string) =>
-    out.push({ o: Rq(Math.min(X(x0), X(x1)), z0, Math.max(X(x0), X(x1)), z1), y0, y1, m, c: col });
-  const poly = (P: OP[], y0: number, y1: number, m: OMat, holes?: OP[][], col?: string) =>
-    out.push({ o: P.map(([x, z]) => [X(x), z] as OP), h: holes?.map(H => H.map(([x, z]) => [X(x), z] as OP)), y0, y1, m, c: col });
-  const fr = sp.frame;
-  // Yan sabit (kilit tarafında) ve kanat alanı.
-  const sw = sp.side ? Math.min(sp.side.w, hw * 0.4) : 0, mull = sp.side ? kj : 0;
-  const lx0 = kj, lx1 = hw - kj - sw - mull;
+  const out: OPiece[] = [], { hw, hh, T } = c, fr = sp.frame, lf = sp.leaf;
   const R = hw / 2, zs = sp.arch ? hh - R : hh;
-  // Kasa (boşluğu doldurur, duvar kalınlığında) + pervaz (iki yüzde).
-  if (sp.arch) {
-    box(0, 0, kj, zs, 0, T, 'frame', fr); box(hw - kj, 0, hw, zs, 0, T, 'frame', fr);
-    poly([...arcPts(R, zs, R, 0, Math.PI), ...arcPts(R, zs, R - kj, Math.PI, 0)], 0, T, 'frame', undefined, fr);
-    // Kemer köşeleri: duvar dolgusu (boşluk dikdörtgen açılır).
-    out.push(...spandrels(hw, hh, zs, T));
-    for (const [y0, y1] of [[-AT, 0], [T, T + AT]]) {
-      box(-f.ov, 0, -f.ov + f.aw, zs, y0, y1, 'frame', fr); box(hw + f.ov - f.aw, 0, hw + f.ov, zs, y0, y1, 'frame', fr);
-      poly([...arcPts(R, zs, R + f.ov, 0, Math.PI), ...arcPts(R, zs, R + f.ov - f.aw, Math.PI, 0)], y0, y1, 'frame', undefined, fr);
-    }
-  } else {
-    box(0, 0, kj, hh, 0, T, 'frame', fr); box(hw - kj, 0, hw, hh, 0, T, 'frame', fr); box(kj, hh - kj, hw - kj, hh, 0, T, 'frame', fr);
-    if (sw) box(lx1, 0, lx1 + mull, hh - kj, 0, T, 'frame', fr);
-    for (const [y0, y1] of [[-AT, 0], [T, T + AT]]) {
-      box(-f.ov, 0, -f.ov + f.aw, hh + f.ov, y0, y1, 'frame', fr); box(hw + f.ov - f.aw, 0, hw + f.ov, hh + f.ov, y0, y1, 'frame', fr);
-      box(-f.ov + f.aw, hh + f.ov - f.aw, hw + f.ov - f.aw, hh + f.ov, y0, y1, 'frame', fr);
-    }
+  const inn = c.swing === 'in', Y = (y: number) => (inn ? y : T - y);   // dışa açılanda kasa / kanat duvar içinde aynalanır
+  const lt = Math.min(f.lt, T - 4), ly0 = inn ? f.ly : T - f.ly - lt, ly1 = ly0 + lt;
+  // Kasa (boşluk kenarı boyunca, köşede gönyeli) + iki yüzde pervaz.
+  const U = uPath(hw, hh, !!sp.arch);
+  out.push(sweep(U, false, f.jamb(T, lt).map(([n, y]) => [n, Y(y)] as OP), 'frame', fr));
+  for (const [face, s] of [[0, -1], [T, 1]] as const) out.push(sweep(U, false, onFace(f.arP, face, s), 'frame', fr));
+  if (sp.arch) out.push(...spandrels(hw, hh, zs, T));
+  // Yan sabit (kilit tarafında): kayıt + panel.
+  const sw = sp.side ? Math.min(sp.side.w, hw * 0.4) : 0, mull = sp.side ? f.kj : 0;
+  const lx1 = hw - f.kj - sw - mull;   // kanat alanı sağ sınırı (kayıt solu)
+  if (sw) {
+    out.push({ o: Rq(lx1, 0, lx1 + mull, hh - f.kj), y0: 0, y1: T, m: 'frame', c: fr });
+    const s0 = Y(Math.min(lt + 2, T - 8)), s1 = Y(Math.min(lt + 32, T));
+    out.push({ o: Rq(lx1 - 12, 0, lx1, hh - f.kj), y0: Math.min(s0, s1), y1: Math.max(s0, s1), m: 'frame', c: fr });   // kayıttaki lamba
   }
-  // Kanat(lar): açılış tarafındaki yüze yakın.
-  const lt = Math.min(f.lt, T - 4), ly0 = c.swing === 'in' ? 2 : T - 2 - lt, ly1 = ly0 + lt;
-  const leaves: [number, number, boolean][] = sp.double ? [[lx0, (lx0 + lx1) / 2 - 2, false], [(lx0 + lx1) / 2 + 2, lx1, true]] : [[lx0, lx1, false]];
+  // Kanat(lar).
+  const lA = f.le, lB = sw ? lx1 - (f.le - f.kj) : hw - f.le;
+  const leaves: [number, number, boolean][] = sp.double ? [[lA, (lA + lB) / 2 - 2, false], [(lA + lB) / 2 + 2, lB, true]] : [[lA, lB, false]];
+  const lz0 = f.gap, topZ = sp.arch ? hh : hh - f.le;
   for (const [a, b, second] of leaves) {
-    const LW = b - a, LH = (sp.arch ? hh : hh - kj) - f.gap, lz0 = f.gap;
+    const LW = b - a, LH = topZ - lz0;
     const L = (x: number) => (second ? b - x : a + x);   // ikinci kanat aynalı
-    const outline: OP[] = sp.arch
-      ? [[a, lz0], [b, lz0], [b, zs], ...arcPts(R, zs, R - kj, 0, Math.PI).slice(1, -1), [a, zs]]
-      : Rq(a, lz0, b, lz0 + LH);
+    const outline: OP[] = sp.arch ? [[a, lz0], [b, lz0], [b, zs], ...arcPts(R, zs, R - f.le, 0, Math.PI, 32).slice(1, -1), [a, zs]] : Rq(a, lz0, b, lz0 + LH);
     const holes: OP[][] = [];
-    const deco = sp.deco ?? [];
-    const lp = (x: Q, z: Q): OP => [L(qv(x, LW)), lz0 + qv(z, LH)];
-    for (const d of deco) {
+    const face = (pr: OP[], s: -1 | 1) => onFace(pr, s < 0 ? ly0 : ly1, s);
+    const rect = (d: { x: [Q, Q]; z: [Q, Q]; sh?: GlassShape }): OP[] => {
+      const x0 = L(qv(d.x[0], LW)), x1 = L(qv(d.x[1], LW));
+      return shapeOfQ(d.sh, Math.min(x0, x1), lz0 + qv(d.z[0], LH), Math.max(x0, x1), lz0 + qv(d.z[1], LH));
+    };
+    for (const d of sp.deco ?? []) {
       if (d.k === 'g') {
-        const x0 = qv(d.x[0], LW), x1 = qv(d.x[1], LW), z0 = lz0 + qv(d.z[0], LH), z1 = lz0 + qv(d.z[1], LH);
-        const P = shapeOfQ(d.sh, Math.min(L(x0), L(x1)), z0, Math.max(L(x0), L(x1)), z1);
+        // Cam (DWG: 4 mm, kanat ortasında) + iki yüzde profilli cam çıtası (22 × 4, kanada 8 biner) + kayıtlar.
+        const P = rect(d);
         holes.push(P);
-        const gm = (lt - 6) / 2;
-        poly(P, ly0 + gm, ly1 - gm, 'glass');
+        const gm = lt / 2, dg = gm - 2;
+        out.push({ o: offsetPoly(P, 6), y0: ly0 + gm - 2, y1: ly0 + gm + 2, m: 'glass' });
         const bm: OMat = d.bead === 'dark' ? 'dark' : d.bead === 'gold' ? 'gold' : 'leaf';
-        if (d.bead !== 'none') for (const [y0, y1] of [[ly0 - 6, ly0 + gm], [ly1 - gm, ly1 + 6]]) out.push({ ...ringPiece(P.map(([x, z]) => [X(x), z] as OP), 16, y0, y1, bm, sp.leaf) });
-        const bx0 = Math.min(L(x0), L(x1)), bx1 = Math.max(L(x0), L(x1));
+        if (d.bead !== 'none') for (const s of [-1, 1] as const) out.push(sweep(P, true, face(PR_BEAD(dg), s), bm, bm === 'leaf' ? lf : undefined));
+        const bx0 = Math.min(...P.map(p => p[0])), bx1 = Math.max(...P.map(p => p[0])), z0 = Math.min(...P.map(p => p[1])), z1 = Math.max(...P.map(p => p[1]));
+        const bm2: OMat = d.bead === 'dark' ? 'dark' : 'leaf', BAR = fillet([[-11, ly0 - 4], [11, ly0 - 4], [11, ly1 + 4], [-11, ly1 + 4]], [2, 2, 2, 2]);
         for (let i = 1; i <= (d.bars ?? 0); i++) {
-          const z = z0 + ((z1 - z0) * i) / ((d.bars ?? 0) + 1), sp0 = spanAt(P, z) ?? [bx0, bx1];
-          out.push({ o: Rq(Math.min(X(sp0[0]), X(sp0[1])), z - 7, Math.max(X(sp0[0]), X(sp0[1])), z + 7), y0: ly0 - 2, y1: ly1 + 2, m: d.bead === 'dark' ? 'dark' : 'leaf', c: sp.leaf });
+          const z = z0 + ((z1 - z0) * i) / ((d.bars ?? 0) + 1), s0 = spanAt(P, z) ?? [bx0, bx1];
+          out.push(bar([s0[0] - 6, z], [s0[1] + 6, z], BAR, bm2, lf));
         }
         if (d.grid) {
           const [gc, gr] = d.grid;
-          for (let i = 1; i < gc; i++) { const x = bx0 + ((bx1 - bx0) * i) / gc; box(x - 10, z0, x + 10, z1, ly0 - 3, ly1 + 3, 'leaf', sp.leaf); }
-          for (let i = 1; i < gr; i++) { const z = z0 + ((z1 - z0) * i) / gr; box(bx0, z - 10, bx1, z + 10, ly0 - 3, ly1 + 3, 'leaf', sp.leaf); }
+          for (let i = 1; i < gc; i++) { const x = bx0 + ((bx1 - bx0) * i) / gc; out.push(bar([x, z0 - 6], [x, z1 + 6], BAR, 'leaf', lf)); }
+          for (let i = 1; i < gr; i++) { const z = z0 + ((z1 - z0) * i) / gr; out.push(bar([bx0 - 6, z], [bx1 + 6, z], BAR, 'leaf', lf)); }
         }
       } else if (d.k === 'p') {
-        const x0 = qv(d.x[0], LW), x1 = qv(d.x[1], LW), z0 = lz0 + qv(d.z[0], LH), z1 = lz0 + qv(d.z[1], LH);
-        const P = shapeOfQ(d.sh, Math.min(L(x0), L(x1)), z0, Math.max(L(x0), L(x1)), z1);
-        const st = d.st ?? 'mold', m: OMat = st === 'gold' ? 'gold' : 'leaf';
-        for (const [y0, y1, s] of [[ly0 - 6, ly0, -1], [ly1, ly1 + 6, 1]] as const) {
-          if (st === 'flat') { out.push({ ...ringPiece(P.map(([x, z]) => [X(x), z] as OP), 4, s < 0 ? ly0 - 0.6 : ly1, s < 0 ? ly0 : ly1 + 0.6, 'groove') }); continue; }
-          out.push({ ...ringPiece(P.map(([x, z]) => [X(x), z] as OP), 18, y0, y1, m, sp.leaf) });
-          if (st === 'double') out.push({ ...ringPiece(offsetPoly(P, -34).map(([x, z]) => [X(x), z] as OP), 6, s < 0 ? ly0 - 3 : ly1, s < 0 ? ly0 : ly1 + 3, 'leaf', sp.leaf) });
-          if (st === 'raised') poly(offsetPoly(P, -24), s < 0 ? ly0 - 3 : ly1, s < 0 ? ly0 : ly1 + 3, 'leaf', undefined, sp.leaf);
-          if (st === 'gold') out.push({ ...ringPiece(offsetPoly(P, -30).map(([x, z]) => [X(x), z] as OP), 5, s < 0 ? ly0 - 3 : ly1, s < 0 ? ly0 : ly1 + 3, 'leaf', sp.leaf) });
+        const P = rect(d), st = d.st ?? 'mold';
+        if (st === 'flat') {   // V oluk: koyu ince iz
+          for (const s of [-1, 1] as const) out.push({ ...ringPiece(P, 4, s < 0 ? ly0 - 0.6 : ly1, s < 0 ? ly0 : ly1 + 0.6, 'groove') });
+          continue;
+        }
+        if (st === 'raised') {
+          // Kabartma tabla: kanatta boşluk; tabla göbeği 10 içeride, 46 mm eğimli pah, düz alan 2 mm geride; kanat kenarında yarım yuvarlak çıta.
+          holes.push(P);
+          out.push({ o: offsetPoly(P, 8), y0: ly0 + 10, y1: ly1 - 10, m: 'leaf', c: lf });
+          const F = offsetPoly(P, -50);
+          out.push({ o: F, y0: ly0 + 2, y1: ly1 - 2, m: 'leaf', c: lf });
+          for (const s of [-1, 1] as const) {
+            out.push(sweep(P, true, face([[-1, -10], [-1, -8], [-50, -2], [-50, -10]], s), 'leaf', lf));
+            out.push(sweep(P, true, face(PR_HALF(8), s), 'leaf', lf));
+          }
+          continue;
+        }
+        // Çıtalı panel (bolection): yüze oturan 22 × 8 profil; 'double' içte ikinci ince çıta, 'gold' dış çıta altın + içte ince çıta.
+        const m1: OMat = st === 'gold' ? 'gold' : 'leaf';
+        for (const s of [-1, 1] as const) {
+          out.push(sweep(P, true, face(PR_MOLD, s), m1, m1 === 'leaf' ? lf : undefined));
+          if (st === 'double' || st === 'gold') out.push(sweep(offsetPoly(P, -34), true, face(PR_HALF(st === 'gold' ? 6 : 8), s), 'leaf', lf));
         }
       } else if (d.k === 'l') {
         const w = d.w ?? 4;
         for (let i = 0; i + 1 < d.pts.length; i++) {
-          const P = segPoly(lp(...d.pts[i]), lp(...d.pts[i + 1]), w);
-          poly(P, ly0 - 0.6, ly0, 'groove'); poly(P, ly1, ly1 + 0.6, 'groove');
+          const p = segPoly([L(qv(d.pts[i][0], LW)), lz0 + qv(d.pts[i][1], LH)], [L(qv(d.pts[i + 1][0], LW)), lz0 + qv(d.pts[i + 1][1], LH)], w);
+          out.push({ o: p, y0: ly0 - 0.6, y1: ly0, m: 'groove' }, { o: p, y0: ly1, y1: ly1 + 0.6, m: 'groove' });
         }
       } else if (d.k === 's') {
-        const x0 = L(qv(d.x[0], LW)), x1 = L(qv(d.x[1], LW)), z0 = lz0 + qv(d.z[0], LH), z1 = lz0 + qv(d.z[1], LH);
-        box(Math.min(x0, x1), z0, Math.max(x0, x1), z1, ly0 - 0.8, ly1 + 0.8, 'leaf', d.c);
+        const x0 = L(qv(d.x[0], LW)), x1 = L(qv(d.x[1], LW));
+        out.push({ o: Rq(Math.min(x0, x1), lz0 + qv(d.z[0], LH), Math.max(x0, x1), lz0 + qv(d.z[1], LH)), y0: ly0 - 0.8, y1: ly1 + 0.8, m: 'leaf', c: d.c });
       }
     }
-    poly(outline, ly0, ly1, 'leaf', holes, sp.leaf);
+    out.push({ o: outline, h: holes, y0: ly0, y1: ly1, m: 'leaf', c: lf });
     // Kol: kilit kenarında; çift kanatta yalnız ikinci (aktif) kanatta.
     if (!sp.double || second) {
       const lock = second ? a : b, toH = second ? 1 : -1;
-      const zc = Math.min(1050, lz0 + LH - 300);
-      // Aynalama: X() kol geometrisine de uygulanır (kol yönü kanadın menteşesine bakar).
-      const tmp: OPiece[] = [];
-      doorHandle(tmp, lock, toH, zc, ly0, ly1);
-      for (const p of tmp) out.push({ ...p, o: p.o.map(([x, z]) => [X(x), z] as OP) });
+      doorHandle(out, lock, toH, Math.min(1050, lz0 + LH - 300), ly0, ly1, sp.trim === 'gold' ? 'gold' : 'metal');
     }
-    // Menteşeler (açılış yüzünde, menteşe kenarında).
-    const hx = second ? b : a, hy = c.swing === 'in' ? ly0 : ly1 + 14;
-    for (const z of [lz0 + 220, lz0 + LH / 2 + 80, lz0 + LH - 220]) { const tmp: OPiece[] = []; hingeBox(tmp, hx, z, hy); out.push({ ...tmp[0], o: tmp[0].o.map(([x, zz]) => [X(x), zz] as OP) }); }
+    // Menteşeler: menteşe kenarında, açılış yüzünde (üç adet).
+    const hx = second ? b + 2 : a - 2, hy = inn ? ly0 : ly1;
+    const zt = sp.arch ? Math.min(lz0 + LH - 220, zs - 150) : lz0 + LH - 220;   // kemerde üst menteşe kemer başlangıcının altında
+    for (const z of [lz0 + 220, (lz0 + 220 + zt) / 2, zt]) doorHinge(out, hx, hy, z);
   }
   // Yan sabit panel (kilit tarafı).
   if (sw) {
-    const a = lx1 + mull, b = hw - kj, z0 = 0, z1 = hh - kj, SW = b - a, SH = z1 - z0, sy0 = T / 2 - 20, sy1 = T / 2 + 20;
+    const a = lx1 + mull, b = hw - f.kj, z0 = 0, z1 = hh - f.kj, SW = b - a, SH = z1 - z0, sy0 = T / 2 - 20, sy1 = T / 2 + 20;
     const holes: OP[][] = [];
-    for (const d of sp.side?.deco ?? []) if (d.k === 'g') {
+    for (const d of sp.side?.deco ?? []) {
+      if (d.k !== 'g' && d.k !== 'p') continue;
       const P = shapeOfQ(d.sh, a + qv(d.x[0], SW), z0 + qv(d.z[0], SH), a + qv(d.x[1], SW), z0 + qv(d.z[1], SH));
-      holes.push(P); poly(P, sy0 + 17, sy1 - 17, 'glass');
-      for (const [y0, y1] of [[sy0 - 6, sy0 + 17], [sy1 - 17, sy1 + 6]]) out.push({ ...ringPiece(P.map(([x, z]) => [X(x), z] as OP), 14, y0, y1, 'leaf', sp.leaf) });
-    } else if (d.k === 'p') {
-      const P = shapeOfQ(d.sh, a + qv(d.x[0], SW), z0 + qv(d.z[0], SH), a + qv(d.x[1], SW), z0 + qv(d.z[1], SH));
-      for (const [y0, y1] of [[sy0 - 0.6, sy0], [sy1, sy1 + 0.6]]) out.push({ ...ringPiece(P.map(([x, z]) => [X(x), z] as OP), 4, y0, y1, 'groove') });
+      if (d.k === 'g') {
+        holes.push(P);
+        out.push({ o: offsetPoly(P, 6), y0: T / 2 - 2, y1: T / 2 + 2, m: 'glass' });
+        for (const s of [-1, 1] as const) out.push(sweep(P, true, onFace(PR_BEAD(18), s < 0 ? sy0 : sy1, s), 'leaf', lf));
+      } else if (d.k === 'p') for (const [y0, y1] of [[sy0 - 0.6, sy0], [sy1, sy1 + 0.6]]) out.push({ ...ringPiece(P, 4, y0, y1, 'groove') });
     }
-    poly(Rq(a, z0, b, z1), sy0, sy1, 'leaf', holes, sp.leaf);
+    out.push({ o: Rq(a, z0, b, z1), h: holes, y0: sy0, y1: sy1, m: 'leaf', c: lf });
   }
-  return out;
+  return c.hand === 'r' ? mirrorX(out, hw) : out;
 }
 
 // ── PVC doğrama: pencere, balkon kapısı, sürme, cam bölme ──
@@ -966,101 +1071,114 @@ function split(total: number, sizes: number[], gap: number): number[] {
   return sizes.map(s => (s > 2 ? s : wsum ? ((free - fixed) * s) / wsum : 0));
 }
 interface WinSpec { lay: string; door?: boolean; arch?: 'fan' | 'plain' | 'split'; sill?: boolean; alu?: boolean; panel?: string }
-const FW = 70, MW = 84, SASH = 55, BEAD = 22;
+/* PVC sistemi (DWG A_120x122x20 kesitinden): kasa 62 görünür × 67 derin, duvar tarafında 17'lik R3 burunlu dudak, ışık tarafı 5 geride;
+   kayıt 76; kanat kasaya 12 biner, yüzü 50, kasadan 8,7 içeride, R3 burun; eğimli cam çıtası 20, siyah conta; çift cam 4-24-4 + ara çıta. */
+const FW = 62, MW = 76, OVL = 12;
+const PR_FR = fillet([[0, 0], [-17, 0], [-17, 5], [-62, 5], [-62, 67], [0, 67]], [0, 3, 0, 0, 2, 0]);
+const PR_MU = fillet([[-38, 5], [38, 5], [38, 67], [-38, 67]], [1.5, 1.5, 1.5, 1.5]);
+const PR_SA = fillet([[0, 4], [0, -8.7], [-50, -8.7], [-50, 2], [-52, 2], [-52, 50], [-62, 50], [-62, 58], [-14, 58], [-14, 4]], [0, 3, 1.5, 0, 0, 0, 0, 1.5, 0, 0]);
+const PR_BS = fillet([[-50, -4], [-53, -4], [-70, 7], [-70, 14], [-52, 14]], [0, 2, 1.5, 0, 0]);   // kanat cam çıtası
+const PR_BF = fillet([[0, 5], [-3, 5], [-20, 14], [-20, 20], [0, 20]], [0, 2, 1.5, 0, 0]);         // sabit cam çıtası
 function pvc(c: OCtx, sp: WinSpec): OPiece[] {
   const out: OPiece[] = [], { hw, hh, T } = c;
   const sillH = sp.door ? 0 : sp.sill === false ? 0 : 20;
-  const fd = Math.min(76, T - 4), fy0 = Math.max(2, T / 2 - fd / 2), fy1 = fy0 + fd;   // kasa derinliği (DWG 76), duvarın ortasında
+  const fd = Math.min(67, T - 4), fy0 = Math.max(2, T / 2 - fd / 2), k = fd / 67;   // kasa duvarın ortasında; ince duvarda derinlik oranla
+  const Yp = (pr: OP[]): OP[] => pr.map(([n, y]) => [n, fy0 + y * k] as OP);
   const box = (x0: number, z0: number, x1: number, z1: number, y0: number, y1: number, m: OMat, col?: string) => {
     if (x1 - x0 > 0.1 && z1 - z0 > 0.1) out.push({ o: Rq(x0, z0, x1, z1), y0, y1, m, c: col });
   };
-  // Denizlik (iç tarafta 20 mm taşar) / eşik.
-  if (sillH) box(0, 0, hw, sillH, -22, fy0 + 10, 'sill');
-  const bot = sp.door ? 0 : sillH, bfw = sp.door ? 50 : FW;
-  const top = sp.arch ? hh - hw / 2 : hh, R = hw / 2;
-  // Kasa.
-  box(0, bot, FW, top, fy0, fy1, 'frame'); box(hw - FW, bot, hw, top, fy0, fy1, 'frame');
-  box(FW, bot, hw - FW, bot + bfw, fy0, fy1, 'frame');
+  /** Çift cam (iki 4 mm cam + gri ara çıta) — P cam kenarı, gy0 iç camın iç yüzü (profil y'si). */
+  const glaze = (P: OP[], gy0: number, gy1: number) => {
+    const a = fy0 + gy0 * k, b = fy0 + gy1 * k;
+    out.push({ o: P, y0: a, y1: a + 4, m: 'glass' }, { o: P, y0: b - 4, y1: b, m: 'glass' });
+    out.push({ ...ringPiece(offsetPoly(P, -12), 12, a + 4, b - 4, 'slat') });
+  };
+  /** Gürcü kayıtları (camın iki yüzünde + camlar arasında beyaz ara kayıt). */
+  const muntins = (g: [number, number] | undefined, P: OP[], gy0: number, gy1: number) => {
+    if (!g) return;
+    const xs = P.map(p => p[0]), zs = P.map(p => p[1]), ga = Math.min(...xs), gb = Math.max(...xs), za = Math.min(...zs), zb = Math.max(...zs);
+    const a = fy0 + gy0 * k, b = fy0 + gy1 * k;
+    const prs: [OP[], OMat][] = [[fillet([[-11, a], [-11, a - 7], [11, a - 7], [11, a]], [0, 2, 2, 0]), 'frame'], [fillet([[-11, b], [-11, b + 7], [11, b + 7], [11, b]], [0, 2, 2, 0]), 'frame'],
+      [[[-9, a + 4], [9, a + 4], [9, b - 4], [-9, b - 4]], 'frame']];
+    const [gc, gr] = g;
+    for (let i = 1; i < gc; i++) { const x = ga + ((gb - ga) * i) / gc; for (const [pr, m] of prs) out.push(bar([x, za], [x, zb], pr, m)); }
+    for (let i = 1; i < gr; i++) { const z = za + ((zb - za) * i) / gr; for (const [pr, m] of prs) out.push(bar([ga, z], [gb, z], pr, m)); }
+  };
+  // Denizlik (iç tarafta 22 taşar, ön kenarlar yuvarlak) / eşik.
+  if (sillH) out.push(bar([0, sillH], [hw, sillH], fillet([[0, -22], [0, fy0 + 10], [sillH, fy0 + 10], [sillH, -22]], [6, 0, 0, 6]), 'sill'));
+  const bot = sillH, top = sp.arch ? hh - hw / 2 : hh, R = hw / 2;
+  // Kasa: boşluk çevresi boyunca profil (kemerde kemer boyunca).
+  const hole: OP[] = sp.arch ? [[0, bot], [hw, bot], ...arcPts(R, top, R, 0, Math.PI, 36)] : Rq(0, bot, hw, top);
+  out.push(sweep(hole, true, Yp(PR_FR), 'frame'));
+  const fixedGlass = (P: OP[], g?: [number, number]) => {   // sabit cam: çıta + conta + çift cam + dış dudak
+    out.push(sweep(P, true, Yp(PR_BF), 'frame'), sweep(P, true, Yp([[-20, 20], [-20, 17], [-23, 20]]), 'rubber'));
+    out.push(sweep(P, true, Yp(fillet([[0, 52], [-8, 52], [-8, 56], [0, 60]], [0, 0, 2, 0])), 'frame'), sweep(P, true, Yp([[-8, 52], [-11, 52], [-8, 55]]), 'rubber'));
+    glaze(offsetPoly(P, -4), 20, 52);
+    muntins(g, offsetPoly(P, -20), 20, 52);
+  };
   if (sp.arch) {
-    out.push({ o: [...arcPts(R, top, R, 0, Math.PI), ...arcPts(R, top, R - FW, Math.PI, 0)], y0: fy0, y1: fy1, m: 'frame' });
     out.push(...spandrels(hw, hh, top, T));
-    box(FW, top - MW / 2, hw - FW, top + MW / 2, fy0, fy1, 'frame');   // kemer altı kayıt
-    const ri = R - FW, gm = 26;
-    const arcIn: OP[] = [...arcPts(R, top + MW / 2, ri, 0, Math.PI, 28)];
-    const blind = sp.lay === 'P';   // kör panel: kemer de dolu
-    out.push(blind ? { o: arcIn, y0: fy0 + 10, y1: fy1 - 10, m: 'panel', c: sp.panel } : { o: arcIn, y0: fy0 + gm, y1: fy0 + gm + 24, m: 'glass' });
-    out.push({ o: offsetPoly(arcIn, 0), h: [offsetPoly(arcIn, -BEAD)], y0: fy0 - 4, y1: fy0 + gm, m: 'frame' });
-    if (sp.arch === 'fan') {
-      for (const a of [Math.PI / 4, Math.PI / 2, (3 * Math.PI) / 4]) {
-        const p: OP = [R + Math.cos(a) * ri * 0.36, top + MW / 2 + Math.sin(a) * ri * 0.36], q: OP = [R + Math.cos(a) * ri, top + MW / 2 + Math.sin(a) * ri];
-        out.push({ o: segPoly(p, q, 22), y0: fy0 - 6, y1: fy0 + gm, m: 'frame' });
-      }
-      out.push({ o: [...arcPts(R, top + MW / 2, ri * 0.36 + 11, 0, Math.PI, 16), ...arcPts(R, top + MW / 2, ri * 0.36 - 11, Math.PI, 0, 16)], y0: fy0 - 6, y1: fy0 + gm, m: 'frame' });
-    } else if (sp.arch === 'split') out.push({ o: Rq(R - 11, top + MW / 2, R + 11, top + ri), y0: fy0 - 6, y1: fy0 + gm, m: 'frame' });
-  } else box(FW, top - FW, hw - FW, top, fy0, fy1, 'frame');
-  const x0 = FW, x1 = hw - FW, z0 = bot + bfw, z1 = sp.arch ? top - MW / 2 : top - FW;
+    out.push(bar([FW, top], [hw - FW, top], Yp(PR_MU), 'frame'));   // kemer altı kayıt
+    const ri = R - FW, h2 = MW / 2, a0 = Math.asin(Math.min(0.95, h2 / ri)), zA = top + h2;
+    const arcIn: OP[] = arcPts(R, top, ri, a0, Math.PI - a0, 28);
+    if (sp.lay === 'P') out.push({ o: arcIn, y0: fy0 + 10 * k, y1: fy0 + 57 * k, m: 'panel', c: sp.panel });   // kör panel: kemer de dolu
+    else {
+      fixedGlass(arcIn);
+      const hub = ri * 0.36, BR = Yp(fillet([[-11, 20], [-11, 12], [11, 12], [11, 20]], [0, 2, 2, 0]));
+      if (sp.arch === 'fan') {
+        for (const a of [Math.PI / 4, Math.PI / 2, (3 * Math.PI) / 4])
+          out.push(bar([R + Math.cos(a) * (hub + 11), top + Math.sin(a) * (hub + 11)], [R + Math.cos(a) * (ri - 18), top + Math.sin(a) * (ri - 18)], BR, 'frame'));
+        out.push(sweep(arcPts(R, top, hub, Math.asin(Math.min(0.95, h2 / hub)), Math.PI - Math.asin(Math.min(0.95, h2 / hub)), 16).reverse(), false, BR, 'frame'));
+      } else if (sp.arch === 'split') out.push(bar([R, zA], [R, top + ri - 18], BR, 'frame'));
+    }
+  }
+  const x0 = FW, x1 = hw - FW, z0 = bot + FW, z1 = sp.arch ? top - MW / 2 : top - FW;
   // Yerleşim.
   const cell = (cl: WCell, a: number, b: number, za: number, zb: number) => {
-    const t = cl.t, gm = 26, gy0 = fy0 + gm, gy1 = gy0 + 24;
+    const t = cl.t;
     if (t === 'O') return;
-    const grid = (ga: number, gb: number, gza: number, gzb: number, y0: number, y1: number) => {
-      if (!cl.g) return;
-      const [gc, gr] = cl.g;
-      for (let i = 1; i < gc; i++) { const x = ga + ((gb - ga) * i) / gc; box(x - 11, gza, x + 11, gzb, y0, y1, 'frame'); }
-      for (let i = 1; i < gr; i++) { const z = gza + ((gzb - gza) * i) / gr; box(ga, z - 11, gb, z + 11, y0, y1, 'frame'); }
-    };
     if (t === 'P' || t === 'V') {
-      box(a, za, b, zb, fy0 + 10, fy1 - 10, t === 'P' ? 'panel' : 'slat', sp.panel);
-      if (t === 'V') for (let z = za + 40; z < zb - 20; z += 60) box(a + 6, z - 10, b - 6, z + 10, fy0 - 6, fy0 + 20, 'slat');
+      if (t === 'P') box(a, za, b, zb, fy0 + 10 * k, fy0 + 57 * k, 'panel', sp.panel);
+      else box(a, za, b, zb, fy0 + 53 * k, fy0 + 57 * k, 'dark');   // panjur: arkası koyu
+      if (t === 'P') out.push(sweep(Rq(a, za, b, zb), true, Yp(fillet([[0, 5], [-3, 5], [-14, 10], [0, 10]], [0, 2, 0, 0])), 'frame'));
+      if (t === 'V') for (let z = zb - 20; z > za + 30; z -= 45) out.push(bar([a, z], [b, z], fillet([[0, fy0 + 2], [5, fy0 + 2], [33, fy0 + 34], [28, fy0 + 34]], [1, 1, 1, 1]), 'slat'));
       return;
     }
-    if (t === 'F') {   // sabit: cam kasaya, çıta ile
-      box(a, za, b, zb, gy0, gy1, 'glass');
-      for (const [y0, y1] of [[fy0 - 4, gy0]]) {
-        box(a, za, a + BEAD, zb, y0, y1, 'frame'); box(b - BEAD, za, b, zb, y0, y1, 'frame');
-        box(a + BEAD, za, b - BEAD, za + BEAD, y0, y1, 'frame'); box(a + BEAD, zb - BEAD, b - BEAD, zb, y0, y1, 'frame');
-      }
-      grid(a + BEAD, b - BEAD, za + BEAD, zb - BEAD, fy0 - 8, gy1 + 6);
-      return;
-    }
-    // Açılır kanat: kasa iç kenarını 12 mm bindirir, kanat yüzü SASH.
-    const sa = a - 12, sb = b + 12, sza = za - 12, szb = zb + 12, sy0 = fy0 - 6, sy1 = fy0 + 56;
-    box(sa, sza, sa + SASH, szb, sy0, sy1, 'frame'); box(sb - SASH, sza, sb, szb, sy0, sy1, 'frame');
-    box(sa + SASH, sza, sb - SASH, sza + SASH, sy0, sy1, 'frame'); box(sa + SASH, szb - SASH, sb - SASH, szb, sy0, sy1, 'frame');
-    box(sa + SASH, sza + SASH, sb - SASH, szb - SASH, gy0, gy1, 'glass');
-    grid(sa + SASH, sb - SASH, sza + SASH, szb - SASH, sy0 - 2, gy1 + 6);
-    const hz = t === 'D' ? Math.min(1050 - (c.hh > 1800 ? 0 : 0), szb - 200) : (sza + szb) / 2;
+    if (t === 'F') { fixedGlass(Rq(a, za, b, zb), cl.g); return; }
+    // Açılır kanat: kasa / kayıt ışık kenarına 12 biner.
+    const sa = a - OVL, sb = b + OVL, sza = za - OVL, szb = zb + OVL, S = Rq(sa, sza, sb, szb);
+    out.push(sweep(S, true, Yp(PR_SA), 'frame'), sweep(S, true, Yp(PR_BS), 'frame'));
+    out.push(sweep(S, true, Yp([[-70, 14], [-70, 11], [-73, 14]]), 'rubber'), sweep(S, true, Yp([[-62, 50], [-65, 50], [-62, 47]]), 'rubber'));
+    out.push(sweep(S, true, Yp([[0, 4], [0, 5], [-12, 5], [-12, 4]]), 'rubber'));   // kanat–kasa contası
+    glaze(offsetPoly(S, -58), 14, 48);
+    muntins(cl.g, offsetPoly(S, -70), 14, 48);
+    const yF = fy0 - 8.7 * k, zm = (sza + szb) / 2;
     if (t === 'L' || t === 'D' || t === 'R') {
-      const lockR = t !== 'R';
-      winHandle(out, lockR ? sb - SASH / 2 : sa + SASH / 2, Math.max(sza + 150, Math.min(hz, szb - 150)), sy0);
-      const hx = lockR ? sa - 2 : sb + 2;
-      for (const z of [sza + 140, szb - 140]) hingeBox(out, hx, z, fy0 - 2);
-      if (t === 'D') {   // balkon kapısı: dışta da kol (aynı ölçü, dış yüzde)
-        const tmp: OPiece[] = [];
-        winHandle(tmp, lockR ? sb - SASH / 2 : sa + SASH / 2, hz, sy0);
-        out.push(...tmp.map(p => ({ ...p, y0: sy0 + fd + 20 - (p.y1 - sy0), y1: sy0 + fd + 20 - (p.y0 - sy0) })));
-      }
+      const lockR = t !== 'R', hx = lockR ? sb - 25 : sa + 25;
+      const hz = t === 'D' ? Math.max(sza + 200, Math.min(1050, szb - 200)) : Math.max(sza + 150, Math.min(zm, szb - 150));
+      winHandle(out, hx, hz, yF);
+      if (t === 'D') out.push(meshPiece('wlever', hx, fy0 + 58 * k, hz, 1, 1, 'chrome'));   // balkon kapısı: dış yüzde de kol
+      const hgx = lockR ? sa - 6.4 : sb + 6.4;
+      for (const z of [sza + 130, szb - 130]) winHinge(out, hgx, z, fy0 - 1.25 * k);
     } else if (t === 'T') {
-      winHandle(out, (sa + sb) / 2 - 40, szb - SASH / 2, sy0, 'side');
-      for (const x of [sa + 140, sb - 140]) out.push({ o: Rq(x - 50, sza - 7, x + 50, sza + 7), y0: fy0 - 16, y1: fy0 - 2, m: 'chrome' });
+      winHandle(out, (sa + sb) / 2, szb - 25, yF, 'side');
+      for (const x of [sa + 130, sb - 130]) winHinge(out, x, sza - 6.4, fy0 - 1.25 * k, true);
     }
   };
   const lay = (n: WNode, a: number, b: number, za: number, zb: number) => {
     if (n.d === 's') {   // sürme: kanatlar iki rayda, 60 mm bindirmeli
-      const k = n.c.length, ov = 60, wv = (b - a + ov * (k - 1)) / k, sy = [fy0 + 4, fy0 + fd / 2 + 2];
+      const kk = n.c.length, ov = 60, wv = (b - a + ov * (kk - 1)) / kk, half = fd / 2;
       n.c.forEach((it, i) => {
-        const sa = a + i * (wv - ov), sb = sa + wv, y0 = sy[i % 2], y1 = y0 + Math.min(34, fd / 2 - 6), cl = it as WCell;
-        box(sa, za, sa + 60, zb, y0, y1, 'frame'); box(sb - 60, za, sb, zb, y0, y1, 'frame');
-        box(sa + 60, za, sb - 60, za + 60, y0, y1, 'frame'); box(sa + 60, zb - 60, sb - 60, zb, y0, y1, 'frame');
-        box(sa + 60, za + 60, sb - 60, zb - 60, y0 + 6, y1 - 6, 'glass');
-        if (cl.g) {
-          const [gc, gr] = cl.g;
-          for (let j = 1; j < gc; j++) { const x = sa + 60 + ((wv - 120) * j) / gc; box(x - 11, za + 60, x + 11, zb - 60, y0 - 2, y1 + 2, 'frame'); }
-          for (let j = 1; j < gr; j++) { const z = za + 60 + ((zb - za - 120) * j) / gr; box(sa + 60, z - 11, sb - 60, z + 11, y0 - 2, y1 + 2, 'frame'); }
-        }
-        // Çekme kolu: kanadın dış (bindirmesiz) kenarında.
-        const hx = i === 0 ? sa + 30 : i === k - 1 ? sb - 30 : sb - 30, hz = sp.door ? Math.min(1050 - z0 + za, (za + zb) / 2) : (za + zb) / 2;
-        box(hx - 10, hz - 70, hx + 10, hz + 70, Math.min(y0, fy0) - 22, Math.min(y0, fy0) - 4, 'chrome');
+        const sa = a + i * (wv - ov), sb = sa + wv, y0 = fy0 + (i % 2 ? half + 2 : 4), y1 = y0 + Math.min(34, half - 6), cl = it as WCell, S = Rq(sa, za, sb, zb);
+        out.push(sweep(S, true, fillet([[0, y0], [-60, y0], [-60, y1], [0, y1]], [2.5, 1.5, 0, 0]), 'frame'));
+        out.push(sweep(S, true, fillet([[-60, y0 + 2], [-63, y0 + 2], [-74, y0 + 8], [-74, y0 + 12], [-60, y0 + 12]], [0, 2, 1.5, 0, 0]), 'frame'));
+        const G = offsetPoly(S, -66), gm = (y0 + y1) / 2;
+        out.push({ o: G, y0: gm - 7, y1: gm - 3, m: 'glass' }, { o: G, y0: gm + 3, y1: gm + 7, m: 'glass' });
+        if (cl.g) muntins(cl.g, offsetPoly(S, -74), (gm - 7 - fy0) / k, (gm + 7 - fy0) / k);
+        // Çekme kolu: kanadın dış (bindirmesiz) kenarında, yuvarlak çubuk.
+        const hx = i === 0 ? sa + 30 : sb - 30, hz = sp.door ? Math.min(1050, (za + zb) / 2) : (za + zb) / 2;
+        const yb = Math.min(y0, fy0);
+        out.push(bar([hx, hz - 70], [hx, hz + 70], fillet([[-10, yb - 4], [-10, yb - 22], [10, yb - 22], [10, yb - 4]], [0, 4, 4, 0]), 'chrome'));
       });
       return;
     }
@@ -1069,7 +1187,7 @@ function pvc(c: OCtx, sp: WinSpec): OPiece[] {
       const ws = split(b - a, sizes, MW);
       let x = a;
       n.c.forEach((it, i) => {
-        if (i) { box(x, za, x + MW, zb, fy0, fy1, 'frame'); x += MW; }
+        if (i) { out.push(bar([x + MW / 2, za], [x + MW / 2, zb], Yp(PR_MU), 'frame')); x += MW; }
         if ('d' in it) lay(it, x, x + ws[i], za, zb); else cell(it, x, x + ws[i], za, zb);
         x += ws[i];
       });
@@ -1078,14 +1196,15 @@ function pvc(c: OCtx, sp: WinSpec): OPiece[] {
       const hs = split(zb - za, sizes, MW);
       let z = zb;
       n.c.forEach((it, i) => {
-        if (i) { box(a, z - MW, b, z, fy0, fy1, 'frame'); z -= MW; }
+        if (i) { out.push(bar([a, z - MW / 2], [b, z - MW / 2], Yp(PR_MU), 'frame')); z -= MW; }
         if ('d' in it) lay(it, a, b, z - hs[i], z); else cell(it, a, b, z - hs[i], z);
         z -= hs[i];
       });
     }
   };
   lay(parseLay(sp.lay), x0, x1, z0, z1);
-  return out.map(p => (p.m === 'frame' ? { ...p, m: 'pvc' } : p));   // doğrama plastik: PVC katmanı / malzemesi
+  const res = out.map(p => (p.m === 'frame' ? { ...p, m: 'pvc' as OMat } : p));   // doğrama plastik: PVC katmanı / malzemesi
+  return c.hand === 'r' ? mirrorX(res, hw) : res;
 }
 
 // ── Katalog ──
@@ -1244,7 +1363,7 @@ const OPEN_LAYERS: { k: OLayer; name: string; color: string }[] = [
   { k: 'hw', name: 'Metal', color: '#55595e' }, { k: 'sill', name: 'Sill', color: '#d9cdb8' },
 ];
 const layerOfMat = (m: OMat): OLayer | 'wall' =>
-  m === 'glass' ? 'glass' : m === 'pvc' || m === 'slat' || m === 'panel' ? 'pvc' : m === 'metal' || m === 'chrome' || m === 'dark' ? 'hw'
+  m === 'glass' ? 'glass' : m === 'pvc' || m === 'slat' || m === 'panel' || m === 'rubber' ? 'pvc' : m === 'metal' || m === 'chrome' || m === 'dark' ? 'hw'
     : m === 'sill' ? 'sill' : m === 'wall' ? 'wall' : 'door';
 /** Modelin hangi katmanlarda parçası var (sayaçlar için; varsayılan ölçüden bir kez). */
 const OLAY_CACHE = new Map<string, Set<OLayer | 'wall'>>();
@@ -1263,13 +1382,27 @@ const holeOf = (md: OModel, W: number, H: number) => ({ hw: Math.max(200, W - 2 
 /** Model kanatları (tasarım koordinatı, menteşe solda): [menteşe x, kilit x] — planda açılış yayı için. */
 function leavesOf(md: OModel, hw: number): [number, number][] {
   if (!md.swing) return [];
-  if (md.id.startsWith('01')) return [[F01.kj, hw - F01.kj]];
-  if (md.group === 'Balcony & sliding' || md.id === '02D5C') return [[FW - 12, hw - FW + 12]];
-  if (md.id === '02PVC3') { const mid = hw / 2; return [[F02.kj, mid - 2], [hw - F02.kj, mid + 2]]; }
+  if (md.id.startsWith('01')) return [[F01.le, hw - F01.le]];
+  if (md.group === 'Balcony & sliding' || md.id === '02D5C') return [[FW - OVL, hw - FW + OVL]];
+  if (md.id === '02PVC3') { const mid = hw / 2; return [[F02.le, mid - 2], [hw - F02.le, mid + 2]]; }
   const side = md.id === '02D92' || md.id === '02D92C' ? 320 : md.id === '02D93' || md.id === '02D93C' ? 360 : 0;
   const sw = side ? Math.min(side, hw * 0.4) + F02.kj : 0;
-  return [[F02.kj, hw - F02.kj - sw]];
+  return [[F02.le, hw - F02.le - sw]];
 }
+
+/** DWG ağları (01LR201C kol / rozet / anahtar rozeti, A_120x122x20 pencere kolu / menteşe): köşe int16 · 0,1 mm (a, b, c), üçgen uint16, base64. */
+const OMESH_SRC: Record<OMeshId, [string, string]> = {
+  dlever: ['oPvQAdL/oPvNAcf/eADQAdL/oPvUAfX/oPvTAen/eADUAfX/oPvSAd7/eADTAen/oPvJAbz/oPvFAbH/eADJAbz/oPvAAVgAoPvFAU8AeADAAVgAoPvQAS4AoPvSASIAeADQAS4AoPvJAUQAoPvNATkAeADJAUQAeADNATkAoPvTARcAeADSASIAeADFAU8AeADNAcf/oPu7AWEAeAC7AWEAeADSAd7/oPvUAQsAeADTARcAoPvAAaj/oPu7AZ//eADAAaj/oPvUAQAAeADUAQAAjgCvAWMAgwC+AVcAjgC5AVQAjgCkAW0AgwC0AWcAlACeAWUAlACnAVwAlACWAWkAjgCQAXQAgwCcAXkAjgCaAXMAlACQAWoAlgC1Aez/lgC1ARQAlgC2AQAAlgCyAdj/lgCyASgAlgCtAcf/lgCtATkAlgCmAbb/lgCmAUoAlgCeAav/lgCeAVUAlgCYAVwAlgCbAaf/lgCYAaT/lgCVAaP/lgCTAV4AlgCTAaH/lgCRAaH/lgCQAV8AlgCQAaH/lgCPAaH/lgCNAV8AlgCNAaH/lgCLAaP/lgCIAVwAlgCIAaT/lgCFAaf/lgCCAVUAlgCCAav/lgB+AbD/lgB6AUoAlgB6Abb/lgBzAcf/lgBzATkAlgBuASgAlgBuAdj/lgBrAez/lgBrARQAlgBqAQAAlACwAU8AgwCoAXMAlAC4AT0AjgDHASwAlAC9ASoAjgDHAdT/gwDNAdL/jgDBAcD/gwDIAb7/jgC5Aaz/gwDRARcAjgDKARYAjgDBAUAAlAC9Adb/lADAAev/jgDKAer/lADAARUAgwDIAUIAlADBAQAAjgDMAQAAgwDRAen/gwC+Aan/jgCvAZ3/lAC4AcP/gwDSAQAAlACwAbH/gwDNAS4AlACnAaT/jgCqAZj/gwCvAZP/jgCkAZP/lACjAZ//lACWAZf/lACbAZn/jgCgAZD/jgCQAYz/gwCJAYb/jgCLAYz/gwCjAYr/jgCaAY3/lACNAZb/lACQAZb/lACeAZv/gwCcAYf/jgCVAYz/gwCXAYb/lACTAZb/gwC0AZn/gwCoAY3/gwCEAYf/jgCGAY3/jgBxAZ3/lAB5AaT/lAB9AZ//jgB8AZP/gwBxAZP/jgB2AZj/lACKAZf/lACCAZv/jgBsAaT/lAB0Aar/jgCAAZD/lACFAZn/jgBnAaz/lABwAbH/jgBfAcD/gwBYAb7/gwBsAZn/gwBiAan/gwB4AY3/gwB9AYr/gwBmAaH/lABoAcP/jgBVAQAAlABgARUAlABfAQAAjgBfAUAAjgBZASwAgwBTAS4AjgBZAdT/lABjAdb/jgBWAer/gwBTAdL/jgBnAVQAlAB5AVwAlABwAU8AjgBxAWMAgwBsAWcAjgB8AW0AjgBWARYAlABjASoAlABoAT0AgwBYAUIAlABgAev/gwBOAQAAgwBPARcAgwBiAVcAewCcAXsAeACQAX0AeACWAXwAfQCpAXQAeACjAXgAeACpAXQAjgCGAXMAlACKAWkAeACcAXsAeACvAW8AgwCQAXsAgwCEAXkAgwB4AXMAeAC1AWkAlACCAWUAeADUAQsAeAC7AZ//eAC1AZf/fQC1AZj/eADFAbH/egCXAYT/eACWAYT/egCQAYP/egCcAYX/eACjAYj/eACcAYX/fQCwAZL/ewCpAYz/gwCQAYX/eACQAYP/eACvAZH/eACpAYz/ewCkAYj/egCJAYT/eABrAZf/fQBwAZL/eABxAZH/ewB8AYj/ewB3AYz/eABbAbH/egCEAYX/eAB9AYj/eAB3AYz/eABgAaj/eABlAZ//eACKAYT/eACEAYX/fQBrAZj/eABbAU8AeABXAUQAeABMAQsAfQBNAQAAeABMAQAAeABTAcf/ewBNAen/eABMAfX/gwBPAen/eABNAen/eABTATkAeABRAS4AeABOASIAewBNARcAeABNARcAeABgAVgAeABOAd7/eABRAdL/eABrAWkAeABlAWEAeABxAW8AfQB3AXQAewCEAXsAeAB9AXgAeACEAXsAeAB3AXQAeABXAbz/eACKAXwAoPuQAX0AoPuWAXwAAACQAX0AoPucAXsAoPujAXgAoPupAXQAoPuvAW8AoPu1AWkAoPtrAZf/x/9xAZH/oPtxAZH/OgBxAZH/9f+KAYT/AACPAYP/oPuKAYT/CwCKAYP/oPu1AZf/AACQAYP/oPuQAYP/6f+DAYX/oPuEAYX/oPt9AYj/6f+EAYX/oPuvAZH/oPujAYj/oPucAYX/oPupAYz/oPt3AYz/0v93AYz/LgB3AYz/oPuWAYT/9f+JAYT/oPtbAbH/qP9gAaj/oPtgAaj/WQBgAaj/p/9fAan/oPtlAZ//vP9rAZf/RQBrAZf/u/9qAZj/3f98AYj/3f99AYj/oPtTATkAjP9RAS4AoPtRAS4AdQBRAS4Ajf9RATAAoPtNAen/iP9OAd7/oPtOAd7/iP9OAeD/jP9RAdL/oPtRAdL/dQBRAdL/i/9QAdT/oPtOASIAhf9NARcAoPtNARcAhv9NARkAhP9MAQsAoPtMAQsAhP9MAQ4AoPtTAcf/mP9XAbz/oPtXAbz/aQBXAbz/l/9WAb7/g/9MAQAAoPtMAQAAhP9MAQIAn/9bAbH/YQBbAbH/nv9aAbP/kf9TAcf/bwBTAcf/kP9TAcn/oPtXAUQAkf9TATkAbwBTATkAk/9UATsAiP9OASIAif9PASUAoPtlAWEAqP9gAVgAoPtgAVgAWQBgAVgAqf9hAVoAsv9lAZ//TwBlAZ//sP9kAaD/oPtbAU8AmP9XAUQAaQBXAUQAmf9YAUYAoPtMAfX/hf9NAen/hf9NAez/oPtxAW8AvP9rAWkAoPtrAWkARQBrAWkAvf9sAWkAn/9bAU8AYQBbAU8Aof9cAVAA6v+EAXsAoPuEAXsAoPuKAXwAyP9yAXAAoPt3AXQAx/9xAW8AOgBxAW8A9f+LAX0ADACKAX0AhP9MAfX/hP9MAff/0/94AXUAoPt9AXgA0v93AXQALgB3AXQAsv9lAWEATwBlAWEAs/9mAWIA3/9+AXgA3v99AXgA3/99AXgA3v99AYj/IgB9AYj/FwCDAYX/IwB9AYj/6v+EAYX/FwCEAYX/CwCJAYT/IwB+AXgAFwCEAXsAGACEAXsA9f+KAXwAIwB9AXgADACKAXwAhfuwAU8Ahfu4AT0Ai/vBAUAAi/u5AVQAlfvIAUIAlfucAXkAi/uQAXQAi/uaAXMAi/vHASwAi/vKARYAlfvRARcAhfuWAWkAhfueAWUAi/ukAW0AhfunAVwAi/uvAWMAgvu1ARQAgvu1Aez/gvu2AQAAgvuyASgAgvuyAdj/gvutATkAgvutAcf/gvumAUoAgvumAbb/gvueAav/gvueAVUAgvuYAVwAgvubAaf/gvuYAaT/gvuVAaP/gvuTAV4AgvuTAaH/gvuQAV8AgvuRAaH/gvuQAaH/gvuNAV8AgvuPAaH/gvuNAaH/gvuIAVwAgvuLAaP/gvuIAaT/gvuCAVUAgvuFAaf/gvuCAav/gvt6AUoAgvt+AbD/gvt6Abb/gvtzAcf/gvtzATkAgvtuASgAgvtuAdj/gvtrAez/gvtrARQAgvtqAQAAlfu+AVcAhfuQAWoAlfvNAS4AlfuoAXMAlfu0AWcAhfu9ASoAlfvNAdL/i/vBAcD/lfvIAb7/hfu9Adb/i/vHAdT/i/vKAer/hfu4AcP/lfvRAen/hfunAaT/i/uvAZ3/i/u5Aaz/lfuvAZP/i/ukAZP/lfuoAY3/hfvAARUAhfvAAev/i/vMAQAAlfvSAQAAhfvBAQAAlfu+Aan/hfuwAbH/lfu0AZn/i/uqAZj/hfujAZ//hfuTAZb/i/uVAYz/i/uaAY3/i/uLAYz/hfuQAZb/hfuNAZb/lfucAYf/lfuXAYb/lfuJAYb/i/uQAYz/i/uGAY3/hfuKAZf/lfujAYr/lfuEAYf/hfubAZn/i/ugAZD/hfuWAZf/hfueAZv/lft4AY3/i/uAAZD/i/t8AZP/lfuQAYX/lft9AYr/hfuFAZn/i/txAZ3/hft9AZ//hft5AaT/i/tfAcD/hftwAbH/hftoAcP/i/tnAaz/hft0Aar/i/tWAer/lftPAen/lftTAdL/i/tZAdT/i/tsAaT/lftmAaH/hftjAdb/lftxAZP/i/t2AZj/hfuCAZv/lftYAb7/hftgAev/lftOAQAAi/tVAQAAlftiAan/lftsAZn/i/txAWMAhfuCAWUAi/t8AW0AlftTAS4AlftPARcAi/tZASwAlftYAUIAi/tfAUAAi/tWARYAhftgARUAlftsAWcAlftiAVcAlft4AXMAi/uGAXMAlfuEAXkAi/tnAVQAhfuKAWkAlfuQAXsAhftfAQAAhftoAT0AhftjASoAhftwAU8Ahft5AVwAnvucAXsAm/upAXQAnPu1AZj/nvukAYj/nvupAYz/nPuwAZL/n/ucAYX/n/uQAYP/n/uXAYT/n/uJAYT/n/uEAYX/nvt8AYj/nPtrAZj/nPtwAZL/nvt3AYz/m/t3AXQAnvuEAXsAiP+QAd7/hf+QAen/hf9aAOn/n/+QAbH/mP+QAbz/mP9aALz/jP+QAdL/iP9aAN7/hP+QAfX/g/+QAQAAg/9aAAAAhP9aAPX/kf+QAcf/kf9aAMf/jP9aANL/RQCQAZf/OgBaAJH/OgCQAZH/6v9aAIX/6v+QAYX/9f+QAYT/LgBaAIz/LgCQAYz/IwBaAIj/IwCQAYj/YQCQAbH/WQCQAaj/WQBaAKj/qP+QAaj/n/9aALH/DABaAIT/DACQAYT/FwCQAYX/sv9aAJ//sv+QAZ//vP+QAZf/0v9aAIz/0v+QAYz/3v+QAYj/qP9aAKj/3v9aAIj/x/9aAJH/x/+QAZH/AABaAIP/TwCQAZ//RQBaAJf/vP9aAJf/FwBaAIX/ewCQAen/eQCQAd7/eQBaAN7/dQCQAdL/bwCQAcf/bwBaAMf/9f9aAIT/aQCQAbz/aQBaALz/dQCQAS4AeQCQASIAeQBaACIAfQBaAAsAewCQARcAfQCQAQsAfQCQAfX/ewBaAOn/YQBaALH/TwBaAJ//ewBaABcAdQBaANL/YQCQAU8AaQCQAUQAaQBaAEQAbwCQATkAdQBaAC4AfQBaAPX/fQCQAQAAWQCQAVgAYQBaAE8AbwBaADkA9f+QAXwA6v+QAXsA9f9aAHwA3v+QAXgA0v+QAXQA3v9aAHgAOgCQAW8AOgBaAG8ALgCQAXQAIwCQAXgALgBaAHQAFwCQAXsADACQAXwAFwBaAHsAWQBaAFgATwCQAWEAIwBaAHgARQCQAWkARQBaAGkATwBaAGEADABaAHwAsv+QAWEAqP+QAVgAsv9aAGEAhP+QAQsAhP9aAAsAx/+QAW8A0v9aAHQAfQBaAAAAvP+QAWkAvP9aAGkA6v9aAHsAkf+QATkAmP+QAUQAmP9aAEQAhf+QARcAiP+QASIAiP9aACIAhf9aABcAn/+QAU8An/9aAE8AjP+QAS4AjP9aAC4Ax/9aAG8AAABaAH0Akf9aADkAqP9aAFgA',
+    'AAACAAEAAwAFAAQABAAHAAYACAAKAAkACwANAAwADgAQAA8AEQATABIAEgAUAA4ADwAWABUADAAXABEAAQAYAAgAGQAaAAsABgAbAAAAFQAdABwAHgAgAB8AIQAiAAMAIwAlACQAJgAjACcAKAApACMAKgAoACYAKwAtACwALgAqAC0ALwAxADAAMAAyAC8AMAAzADIAMwA0ADIAMwA1ADQANQA2ADQANQA3ADYANwA4ADYANwA5ADgAOQA6ADgAOgA7ADgAOgA8ADsAOgA9ADwAOgA+AD0APgA/AD0APgBAAD8APgBBAEAAQQBCAEAAQQBDAEIAQQBEAEMARABFAEMARABGAEUARABHAEYARwBIAEYARwBJAEgARwBKAEkASgBLAEkASgBMAEsASgBNAEwATQBOAEwATQBPAE4ATQBQAE8AUABRAE8AUQBSAE8AUQBTAFIAUQBUAFMAVABVAFMAKQBWACUALQAmAFcAWABaAFkAWwBdAFwAXQBfAF4AWQBhAGAAVgBYAGIAYwBlAGQAWgBmAGEAJQBiAGcAZABpAGgAZQBbAGoAYABhAGkAXwBsAGsAZgBoAGkAbQBbAGMAbgBpAGUAbwBdAG0AYgBZAHAAcQBfAG8AcgB0AHMAdQBsAHEAdgB4AHcAeQB7AHoAeAB9AHwAewB/AH4AdwB0AIAAfQCCAIEAggB5AIMAgAByAHUAhAB9AHYAbAByAIUAdAB4AIYAfwCCAIQAewCIAIcAiQCLAIoAjACOAI0AiAB+AI8AjgCQAIsAkQCKAJIAkwCPAJQAlQCSAJYAlwCYAJUAiQCZAI4AlQCaAJEAkwCMAJsAiACTAJwAjACUAJAAkQCdAIkAlwCWAJ4AnwChAKAAogCkAKMApQCeAKYApwCoAKUAqQCrAKoArACuAK0ArwCgALAAogCxAKsAqQCyAKIApQCmALMArwC0AJ8AnwC0AKcAowC1AK8AnwCzAKEApQCoAJcAowCwALEArAC2AKkAtwC5ALgAugC8ALsAvQC+AC4AtwC/ALkAEwBnABQAugDAALwAwQAsALcAvQArAMIAugC7ALcALAC6ALcAGgAkAA0ArgC9AMMAxAAnABoADQAkABcArgDFAL4AtwC7AL8AwAAnAMQArACqAMUAFwBnABMAYADGAB0AFgBgAB0AawDHACAAxwDJAMgABQBqAAcAygBrACAAJABnABcABwBqABsAZwBwABQAJwAkABoAXAAYAAIAXgDKAAoAVwAnALoAEABwABYAbgBqAAUAxgBuACIAGwBcAAIAJwDAALoAIgBuAAUAcABgABYAywDNAMwAOQA3AFYAGABeAAoAzgDQAM8AyQBzANEAhgDSANEAgwDLAM4AywDMANAAawDJAMcA0wDNAMsAQQA+ACoAzQDUAMwAyQDRAMgA0QDSANUA0gDXANYA1wDOAM8AfADXANIAzgDLANAAYABuAMYA0gDWANUAPgA6ACgAMgBjAGQAXABeABgANABjADIAPQCAADwAMwAwAGYAawCFAMkAPACAAHUAOwB1ADgALwBkAGgAQACEAHYAPwB2AHcAOABxAG8AOgA5ACkANwA1AFgAMAAxAGgAfACBANcAagBcABsANgBvAG0ANQAzAFoAQgB/AIQA0wDYAM0A2QDbANoAhwCcANwAnADdANwAmADeAJoAfgB/AEIAmwCNANoA2gDbAN0A3ADgAN8A3ADhAOAA4gDjAJ0A3QDbAOEAXgBrAMoAzQDYAOQA3wDgAOUA3gDiAJoA4wDZAOYA2ADlAOQA3ADdAOEAegDfANgAmQDmAI0A5wDoALIA6QDrAOoA6gC0AOkAqADsAJgA7QDvAO4A7gDwAO0A8QDyAKQAnQDmAJkA8wD1APQA9AC1APMA9gDnALYAnQDjAOYA9wD4AKgA6QC1APQA9AD1AOkA6ADxALIA6wDuALQAtADqAOsA8gDzAKQA8AD3AO8A7wDtAPAA+QD6AK0A+wD5AK0A+gD2ALYAigBJAEsAkABGAEgAwgD9APwA/AD9AP4AtADuAO8AngBOAE8ArQD8APsAlABFAEYA/QD/AP4A/AAAAfsAjwBDAEUA7AABAZgAwQC4AP0A7wD3AKgA/AD+AAAB/QC4AAIBiwBIAEkAlgBMAE4A/QACAf8AsgDxAKQAKwAuAC0AKwAsAMEAoQCzAFMAxQBEAL4AsABQALEALQBXACwAKAAjACYAKQAlACMAJAAlAGcAzQDkANQApADzALUArQD6ALYAqgBHAMUAJwAjACQAswBSAFMAqwBNAEoAtQDpALQAVgBiACUAvgBBAC4ArQDDAPwAKgAmAC0AkgBLAEwApgBPAFIAoQBUAKAAsQBNAKsAoABRALAAtgDnALIAJgAnAFcAjACNAJsAWgBhAFkAqACYAJcApQCXAJ4AeAB8AIYAiACcAIcApwDvAKgAZABlAGkApwClALMAtADvAKcAcQBsAF8AZgBpAGEAfwB5AIIAeQB6ANMAiAB7AH4AggCDAIEAbwBfAF0AhQByAHMAdACGAHMAgAB0AHIAWABZAGIAawBsAIUAdwB4AHQAYABpAG4AeQDTAIMAfQCBAHwAbQBdAFsAZwBiAHAAXABdAF4AXgBfAGsAewB5AH8AewCHAHoAkwCIAI8AagBbAFwAmQCNAI4AkQCJAIoAmgCdAJEAdQByAGwAdgB9AHgAhACCAH0AkwCbAJwAcABZAGAAbgBlAGoAYwBbAGUAjACTAJQAiQCOAIsAlQCRAJIAmACaAJUAlwCVAJYAnQCZAIkAjgCMAJAAnwCnALMAtQC0AK8ArgDDAK0ANgBtADQArwCwAKMAsgCkAKIAowCxAKIAwQC3ALgALgBBACoAKwDBAMIAFABwABAANwBYAFYALwBoADEANABtAGMAqQCqAKwAOgApACgAogCrAKkAOABvADYArADFAK4AnwCgAK8ArgC+AL0A1wDPANYAgQDOANcAPAB1ADsANQBaAFgApAC1AKMAOAB1AHEAvQDCAMMAhQBzAMkAPQB3AIAAtgCyAKkAMgBkAC8AQAB2AD8AhgB8ANIAgQCDAM4AvQAuACsAcwCGANEAOQBWACkAMwBmAFoALABXALoAMABoAGYArQC2AKwAyADRANUAgwDTAMsAPgAoACoAsABRAFAAiwCQAEgAoABUAFEAmgDiAJ0AlgCSAEwAoQBVAFQAngCWAE4AqwBKAKoAxQBHAEQAfgBCAEMAnACbAN0AmwDaAN0AlACPAEUAegCHAN8A5gDaAI0AjwB+AEMAqgBKAEcAkACUAEYAkgCKAEsAuAAEAQMBAwEFAbgAQgCEAEAAqAD4AOwAvwAHAQYB2ADfAOUA5gDZANoAPwB3AD0AmAABAd4AhwDcAN8AwgDBAP0AsQBQAE0AigCLAEkApgCeAE8A0wB6ANgAoQBTAFUAswCmAFIAvgBEAEEAwwDCAPwAvAAJAQgBuQAGAQQBuwAIAQcBCgHEABkACQHAAAoBCwENAQwBDAEOAQsBDgHbAAsBDwERARABEAESAQ8BEAHUABIB1ADkABIBHwDHABMBFAEVAcwAzADUABQBFgEYARcBFwEZARYBEwHIABoBzwAcARsB1QAdARoB4QANAR4BHgEfAeEAHwEgAeEA0AAhARwB1gAbAR0BIgEXAREBEQEPASIBCQDKAB4AIwElASQBJAEmASMBJgEnASMBJgHiACcBHADGACEAKAELASkBKQEqASgBKgErASgBKgHZACsBLAEeARgBGAEtASwBLgEwAS8BLwExAS4BMQEyAS4BMwE1ATQBNAH3ADMB9wA2ATMBNQE4ATcBNwE5ATUBOQE6ATUBOwE9ATwBPAH1ADsB9QA+ATsBPQFAAT8BPwHpAD0B6QBBAT0BQgFEAUMBQwFFAUIBRQFGAUIBQAFIAUcBRwHrAEAB6wBJAUABRAEjAUoBSgFLAUQBSwFMAUQBOAFCAU0BTQFOATgBTgFPATgBUAEuAVEBUQFSAVABUgFTAVABMAE7AVQBVAHzADAB8wBVATABVgFYAVcBVwFZAVYBWQFaAVYBJQEoAVsBWwFcASUBXAFdASUBXAHjAF0BXgFQAV8BXwFgAV4BYAFhAV4BYgEzAWMBYwHwAGIB8ABkAWIBZQFnAWYBZgFoAWUBaAFpAWUBaAH5AGkBuAC5AAQBFAAQAA4AHQDGABwAGgANAAsAFgAdABUAIgAFAAMAWAFeAWoBagFrAVgBawFsAVgBbQFvAW4BbgFtAW0BwADEAAoBuwC8AAgBcAFxAWUBZQFyAXABcgFzAXABcwH7AHABBQEDAXQBdAF1AQUBdQG4AAUBdQECAbgAuQC/AAYBSAFiAXYBdgHuAEgB7gB3AUgBeAF5AXEBcQF6AXgBegF7AXgBewF7AXgBewEAAXsBxAAaABkAZwFWAXwBfAF9AWcBfQF+AWcBfQH6AH4BfwFuAXkBeQGAAX8BgAGBAX8BvwC7AAcBDQAXAAwAEwAUABIAvADAAAkBEAAWAA8AFwATABEA1QDWAB0BzAAVASEBXQHjAOIA4gAlAV0B4gAkASUB4gAmASQBxgAiACEABwAbAAYA1gDPABsBZAHwAO4A7gBiAWQB7gB2AWIBBQAHAAQAGAAKAAgA0ADMACEBDAENAeEA4QAOAQwB4QDbAA4BRQEBAewA7ABGAUUB7ABCAUYB7ABNAUIB7ABOAU0BOQH4APcA9wA6ATkB9wA1AToB9wA0ATUBKwHZAOMA4wAoASsB4wBbASgB4wBcAVsBNgH3APAA8AAzATYB8ABjATMBAgAYAAEALQEYARYBFgGCAS0BFgGDAYIBFgGEAYMBhAHlAIMB5QCFAYMB5QDgAIUBzwDQABwBCwHbANkA2QApAQsB2QAqASkBIADHAB8AEAERARUBFQEUARABJwHiAN4A3gAjAScB3gBKASMB3gBLAUoBGwACAAAAyADVABoBygAgAB4ASwHeAAEBAQFMAUsBAQFEAUwBAQFDAUQBAQFFAUMBTwFOAewA7AD4AE8B+AA4AU8B+AA3ATgB+AA5ATcBGQEXASIBIgGGARkBIgGHAYYBIgGIAYcBiAHkAIcB5ACHAYcB5ADlAIcBHwEeASwBLAEgAR8BLAHgACAB4ADhACABCgDKAAkAxwDIABMBbAFrAecA5wD2AGwB9gBYAWwB9gBXAVgB9gBZAVcBfgH6APkA+QBnAX4B+QBmAWcB+QBoAWYBQQHpAPUA9QA9AUEB9QA8AT0BMQHyAPEA8QAyATEB8QAuATIB8QBRAS4B8QBSAVEBaQH5APsA+wBlAWkB+wByAWUB+wBzAXIBbQFuAX8BfwGJAW0BiQFtAW0BiQGKAW0BiQGLAYoBiQH/AIsBiQH+AP8AegFxAXABcAH7AHoB+wB7AXoB+wAAAXsBdwHuAOsA6wBIAXcB6wBHAUgBUgHxAOgA6ABTAVIB6ABQAVMB6ABfAVAB6ABgAV8BPgH1APMA8wA7AT4B8wBUATsBdAEDAW8BbwGMAXQBYQFgAegA6ADnAGEB5wBeAWEB5wBqAV4B5wBrAWoBgAF5AXgBeAF7AYABewGBAYABewGNAYEBewGNAY0BewH+AI0BewEAAf4AVQHzAPIA8gAwAVUB8gAvATAB8gAxAS8BWQH2APoA+gBaAVkB+gBWAVoB+gB8AVYB+gB9AXwBjAFvAW0BbQFtAYwBbQGKAYwBigGOAYwBigECAY4BigGLAQIBiwH/AAIBSQHrAOkA6QBAAUkB6QA/AUABjwGRAZABkgGTAZEBlAGWAZUBlwGZAZgBmgGcAZsBmwGeAZ0BnwGhAaABoAGiAZ8BoAGjAaIBowGkAaIBowGlAaQBpQGmAaQBpQGnAaYBpwGoAaYBqAGpAaYBqAGqAakBqAGrAaoBqwGsAaoBrAGtAaoBrQGuAaoBrQGvAa4BrwGwAa4BrwGxAbABsQGyAbABsgGzAbABsgG0AbMBtAG1AbMBtQG2AbMBtQG3AbYBtwG4AbYBuAG5AbYBuAG6AbkBugG7AbkBuwG8AbkBuwG9AbwBvQG+AbwBvgG/AbwBvwHAAbwBvwHBAcABvwHCAcEBwgHDAcEBwwHEAcEBwwHFAcQBngHGAZIBxwGWAZoBkQHIAZcByQGcAZYBygGeAZwBkAGXAcsBnQGSAY8BzAHOAc0BzwHRAdAB0gHQAc0B0wHMAdAB1AHWAdUB1wHZAdgBywGYAdoB2wHcAdEB3QHTAdEB2gHcAd4BmQHdAdwBzgHfAdYB4AHNAdYB4QHXAeIB4wHVAeIB3wHhAdUB5AHmAeUB5wHpAegB6gHrAeUB7AHnAe0B7gHvAekB8AHqAeYB8QHuAecB8gHYAfMB6AHlAe0B9AHzAeYB9QHiAdgB9gH4AfcB6wH5Ae0B+gH3Ae4B9wH7Ae8B2QHwAfMB/AH+Af0B/wEBAgACAgIAAgMCBAIGAgUCBwL/AQYCCAL8AQkCCAIDAv4BBwIKAgECCwIMAvgB+AENAvsB/wECAg4CBAIPAgcCEAIRAgQCAgIIAhIC/AEMAhMCDAL9AQ0CFAIWAhUCFwIZAhgCGgIbAhcCGAIcAhACEQIcAh0CHgIUAh8CHgIgAhYCIAIiAiECHwIjAhoCFgIhAiQCIgIlApUBEQImAg8CGQIbAicCHAIZAigCGwIjAikCIwIUAioCAwEEASsCCQEKAcoBBwEsAisCxgEMAJMBCAEJASwCBAEGASsCCwAMAMYBAwErAiUCLALKAckBDgAPAMgBGQALAMYBIQKVAccBEQASAJMBCgEZAMoBLALJAZQBCQHKASwCDAARAJMBBwEIASwCDwAVAJkBBgEHASsCAwAEANMBBgAAAMwBHwATAS0CCQAeAN8B3QEhAAMAHQEbAS4CGgEdAS8CGgEvAjACzgEIAAkAAQAIAM4BzAEAAAEA3wEeAB8AyAEPAJkBBAAGANMBmQEVABwA3QEDANMBHAAhAN0BEgAOAMgBygEZAMYB3wEfAC0CGwExAi4CEwEaATAC0wEGAMwBGwEcATECIQEVATICLwIuAvABMQIzAusBHAEzAjECqgGbAZ0BMwIyAvkBmQEcAN0BrgGaAZsBLQIwAtcBLwLZATACpgGPAZABogHLAdoBqQGdAY8BsAHHAZoBnwHaAd4BpAGQAcsBowHbAc8BzAEBAM4BLgLqAfAB3wEtAuEBpwHSAeABrwHyAfQB6AGyAeQBNALsAfkBoAHeAdsBqAHgAdQBrAHjAfUB6QG0AbIBzgEJAN8BEQE0AjICsQH0AeQBEQEXATQCrQGsAfUBFwEYATUCGAEeATYCpQGjAc8BqAHUAeMBNQEGAjgBCQITAjcCJQEJAigBKAE3AgsBNwI4AgsBBgJCATgBHgENATkCIwESAiUBOQL2AfoBNQLxAewBEwILAjcCDQE4AjkCCQI3AigBMwEFAjUBYgEFAjMBDgIjAUQBOQI4AvYBCwE4Ag0BNQI2AvEBGAE2AjUCSAEQAmIBWAEfAl4BVgEfAlgBZQEeAmcBcQF5AToCbgFvATsCMAEXAjsBQAEQAkgBbwEDATsCeQE7AjoCAwElAjsCOwIiAjoCLgEXAjABGAJAAT0BXgEaAlABUAEaAi4BeQFuATsCOwEYAj0BZwEeAlYBCgK/AQEC/gG6Af0BJgIdAsQBHwIaAl4BAQK+AQACZQFxAToCAwK7Af4BDwLCAQoC7wG0AekBFwIYAjsBGgIXAi4B/QG4AQ0CEAIFAmIBJwIpArwBHQIoAsEBDQK3AfsBBQIGAjUBAAK9AQMCZQE6Ah4C+wG1Ae8BJgLFAcMBHgIfAlYBOgIgAh4CQgEOAkQB0QHTAdAB9AHyAfMByQHKAZwBnQGeAZIBzQHOAdYBygHGAZ4BmgGWAZwB0AHMAc0BGAIQAkAB0gHPAdABmwGcAZ4BkAGRAZcBKAInAsABFQIkArMBJALHAbABFQERATICxwGVAZYBxgGTAZIBjwGSAZEByAGZAZcBywGXAZgBlAHJAZYBmQHcAZgB3AHdAdEB2wHeAdwBzwHbAdEB4AHSAc0B1gHfAdUBkwHIAZEB1AHgAdYB1QHhAeIB4wHUAdUB2gGYAdwB9QHjAeIB2QHzAdgB1wHYAeIB8gH1AdgB8AHmAfMB6gHlAeYB5AH0AeYBKgIVArYBKQK5AbwBJQKUAZUB7AHxAecB/AH9AQwC+AH7AfcB+QHsAe0B7gHpAecBBwIBAv8B9wHvAe4BBAIHAgYC6AHkAeUBCAL+AfwBGQInAigCEgIIAgkCEQIPAgQC8QH6Ae4BHAIRAhACIwIbAhoCFgIkAhUC6wHtAeUB5wHoAe0B+gH2AfcBEwIMAgsCDgICAhICBgL/AQ4CFAIjAh8CBwIPAgoCGwIpAicCFAIVAioCIgKVASECIQLHASQCGwIZAhcCDAINAvgBCQL8ARMCHgIWAhQCKwKUASUCKwIsApQBkwESAMgBHQEuAi8C4QEtAtcBHAEhATMCEAIEAgUCGQIcAhgCMQLrAeoBIQEyAjMCLwLwAdkB9gELAvgBAgIDAggCHAIoAh0CIAIhAhYCEQIdAiYC/wEAAgICIwIqAikCLQITATACMALZAdcBMwL5AesBnwHeAaEBogHaAZ8BoAGhAd4BqwGoAeMBpQHPAdIBrAGrAeMBqgGdAakBHgE5AjYCEgIJAiUBDgISAiMBNgL6AfEBsQGvAfQBFwE1AjQCOAILAvYBOgIiAiAC6QGyAegBNAI1AuwBrwGtAfIBrQH1AfIBOwIlAiICowGgAdsB7wG1AbQB+wG3AbUBpgGQAaQBpwGlAdIBMgI0AvkBqAGnAeABpAHLAaIBNgI5AvoBMQLqAS4CNwILAjgCBgIOAkIBsgGxAeQBsAGaAa4BqQGPAaYBrgGbAaoBHQLBAcQBKQIqArkBYwE9AjwCPAI2AWMBNgE+AmMBDQK4AbcBKALAAcEBAQK/Ab4BQwFAAj8CPwJMAUMBTAFBAkMBNAE8AkICQgI6ATQBOgFDAjQBRwFFAkQCRAJ3AUcBdwFGAkcB/gG7AboBdgFEAj0CPQJkAXYBZAFHAnYBCgLCAb8BJgLDAQ8CTQFIAkACQAJGAU0BRgFJAk0BAAK+Ab0BDwLDAcIBAwK9AbsB/QG6AbgBFQKzAbYBNwFCAkgCSAJPATcBTwFKAjcBJwK8AcABKgK2AbkBJAKwAbMBJgLEAcUBSwJMAg4BDgFNAksCDwFOAoYBhgFPAg8BTwJQAg8BTQJRAiABIAFSAk0CUgJTAoUBhQFUAlICJgFWAlUCVQJXAiYBSgE/AlgCWAInAUoBJwFZAkoBWgKIARIBEgFbAloCWwKHAVoCWwJcAocBKwFdAlsBWwFeAisBXgJfAisBLAFgAh8BHwFhAiwBYQItASwBYQJiAi0BXQFjAiQBJAFYAl0BWAJeAl0BFgFkAoIBggFiAhYBYgIZARYBYgJPAhkBYQJlAgwBDAFmAmECZwIQARQBFAGIAWcCFAESAYgBFAFbAhIBaAJpAioBKgFLAmgCZgJqAikBKQFfAmYCgwFrAoQBhAGHAVwCXAJUAoQBVAKDAYQB9wBtAmwCbAJuAvcATgFwAm8CbwJxAk4BEAFyAiIBIgEPAVACUAIUASIBFAEQASIBRQFzAnACcAJ0AkUB8wB2AnUCdQJ3AvMAeAJ6AnkC7QBsAnsCewJ8Au0ASwFVAnMCcwJ9AksBVgJ+AlwBXAFoAlYC9AB5AnYCdgJ/AvQAOQFvAm0CbQKAAjkBYAGCAoECgQKDAmABMQF1AoQChAKFAjEBhgJ7AocCawGBAogCiAKJAmsBUgGEAoICggKKAlIBiwKMAm0BbQFtAYsCbQGNAosCjQJ0AYsCjQKMAXQBjgKPAngBeAGQAo4CkAKAAY4CkQKTApICkgJzAZECewGTAnsBkwKUAo0BjQGVApMClQJ7AZMCigGWAooBlgKXAnUBdQGOAZYCjgGYApYCmAKKAZYCiAKaApkCmQJZAYgCiQGUAo0BlAKWAosBiwGLAZQCiwGbApQCmwKNAZQCnAKRAp0CnQJoAZwCmgKcAp4CngJ9AZoClwIFAZ8CnwJ1AZcCnwKOAXUBLAEtAYIBggHgACwBggGFAeAAggGDAYUBoAKhAloBWgGiAqACogJ8AaACPwGjAkUCRQJJAT8BSQGkAj8BjwKlAnABcAGmAo8CpgJ6AY8C6gCHAnoCegKnAuoAdwFEAnYBdgFHAncBRwJGAncBqAKgAn4BfgGpAqgCqQJmAagCbQGMAm0BjAKOAn8BfwGBAYwCgQGqAowCqgJtAYwCNgE8AjQBNAFDAjYBQwI+AjYBXwGsAqsCqwJTAV8BUwGtAl8BVAGvAq4CrgI+AVQBPgGwAlQBPAGuAqMCowJBATwBQQGxAjwBagGyAqwCrAJhAWoBYQGzAmoBLwG0Aq8CrwJVAS8BVQG1Ai8BpQKoAmkBaQG2AqUCtgJyAaUCBQGLAnQBdAGMAQUBjAG3AgUBUQGrArQCtAIyAVEBMgG4AlEBZAE9AmMBYwE+AmQBPgJHAmQBVwGhArICsgJsAVcBbAG5AlcBRgFAAkMBQwFBAkYBQQJJAkYBYAJlAmECYQIfAWACeAJ5AvQA9AB/AngCOgFCAjcBNwFKAjoBSgJDAjoBhgJ8AnsCTwFIAk0BTQFJAk8BSQJKAk8BUwJrAoMBgwGFAVMCTAJRAk0CTQIOAUwCZwJyAhABXQJjAl0BXQFeAl0CXgJbAV0CcgJOAg8BDwEiAXICfQJzAkUBRQF0An0CcQJvAjkBOQGAAnECWgJnAogBagJdAisBKwFfAmoCXwIpAWoCTgJkAhYBFgEZAU4CGQFPAk4CTwKGAU4CgAJtAvcA9wBuAoAChgKHAuoA6gCnAoYCZAJgAiwBLAEtAWQCLQGCAWQCUQJTAlICUgIgAVECTAE/AkoBSgFZAkwBWQJBAkwBhAFrAocBawJaAocBhwFcAmsCXAKHAWsCZQJqAmYCZgIMAWUCfgJpAmgCaAJcAX4CVwJ+AlYCVgImAVcCJwFYAiQBJAFjAicBYwJZAicBdwJ1AjEBMQGFAncCVwJVAksBSwF9AlcCfwJ2AvMA8wB3An8CdAJwAk4BTgFxAnQCaQJMAksCSwIqAWkCbgJsAu0A7QB8Am4CVQGvAlQBVAG1AlUBVAGwArUCiQKIAlkBWQGZAokCbQGMAm0BbQFtAaoCqgKNAm0BjQJtAW0BbQFtAW0BkgKTAnsBewF7AZUClQKSAnsBmQKaAn0BfQGeApkCigKCAmABYAGDAooCgwKBAmsBawGJAoMCngKcAmgBaAGdAp4CjQGNAZsCmwKVAo0BnQKRAnMBcwGSAp0CmAKOAZ8CgQGAAZACkAKqAoEBfgGgAnwBfAGiAn4BogKpAn4BSQFFAkcBRwGkAkkBRwFGAqQCUwGrAlEBUQGtAlMBUQG4Aq0ChQKEAlIBUgGKAoUCaQGoAmYBZgGpAmkBqQK2AmkBWgGhAlcBVwG5AloBuQKiAloBnwIFAbcCeAGPAnoBegGmAngBpgKQAngBQQGjAj8BPwGxAkEBPwGkArECbAGyAmoBagG5AmwBagGzArkCYQGsAl8BXwGzAmEBXwGtArMCcAGlAnIBcgG2AnABtgKmAnABiwGWAooBigGKAZgCmAKbAooBmwKLAYoBiwGLAYoBtwKMAY0CMgG0Ai8BLwG4AjIBLwG1ArgCeAKnAnoCPgGuAjwBPAGwAj4BPAGxArACWwIUAVACUAJcAlsCUAJPAlwCTwJUAlwCTwJiAlQCYgJSAlQCYgJhAlICYQJNAlICYQJmAk0CZgJLAk0CZgJfAksCXwJoAksCXwJeAmgCXgJWAmgCXgJYAlYCWAJVAlYCWAI/AlUCPwJzAlUCPwJAAnMCQAJwAnMCQAJIAnACSAJvAnACSAJCAm8CQgJtAm8CQgI8Am0CPAJsAm0CPAI9AmwCPQJ7AmwCPQJEAnsCRAKHAnsCRAJFAocCRQJ6AocCRQKjAnoCowJ5AnoCowKuAnkCrgJ2AnkCrgKvAnYCrwJ1AnYCrwK0AnUCtAKEAnUCtAKrAoQCqwKCAoQCqwKsAoICrAKBAoICrAKyAoECsgKIAoECsgKhAogCoQKaAogCoQKgApoCoAKcApoCoAKoApwCqAKRApwCqAKlApECpQKTApECpQKPApMCjwKUApMCjwKOApQCjgKWApQCjgKMApYCjAKXApYCjAKLApcCiwIFAZcCcgJnAloCWgJOAnICWgJrAk4CawJkAk4CawJTAmQCUwJgAmQCUwJRAmACUQJlAmACUQJMAmUCTAJqAmUCTAJpAmoCaQJdAmoCaQJ+Al0CfgJjAl0CfgJXAmMCVwJZAmMCVwJ9AlkCfQJBAlkCfQJ0AkECdAJJAkECdAJxAkkCcQJKAkkCcQKAAkoCgAJDAkoCgAJuAkMCbgI+AkMCbgJ8Aj4CfAJHAj4CfAKGAkcChgJGAkcChgKnAkYCpwKkAkYCpwJ4AqQCeAKxAqQCeAJ/ArECfwKwArECfwJ3ArACdwK1ArACdwKFArUChQK4ArUChQKKArgCigKtArgCigKDAq0CgwKzAq0CgwKJArMCiQK5ArMCiQKZArkCmQKiArkCmQKeAqICngKpAqICngKdAqkCnQK2AqkCnQKSArYCkgKmArYCkgKVAqYClQKQAqYClQKbApACmwKqApACmwKYAqoCmAKNAqoCmAKfAo0CnwK3Ao0C'],
+  drose: ['Df8AAAf/8AAAAAb/EP8AAAb/9AAAAAf/Cf8AAAn/9wAAAAn/B/8AAAz/+gAAAAz/Bv8AABD/+gAAABD/Bv8AAPAA+gAAAPAAB/8AAPQA+gAAAPQACf8AAPcA9wAAAPcADf8AAPkA9AAAAPkAEP8AAPoA8AAAAPoAAAAAAPoA+gAjABD/+gBGAIj/+gBGABD/+gBGAAAA+gBGAPAA+gA1APAA+gAjAPAA+gASABD/+gASAPAAAABGAPoAEP81APoAEP9GAPoAEP8jAPoAEP8SAPoAeABGAPoA8ABGAPoA8AA1APoA8AAjAPoA8AASAPoABv81APAABv9GAHgABv9GAPAABv9GAAAABv9GAIj/Bv9GABD/Bv81ABD/Bv8jAPAABv8jABD/Bv8SAPAABv8SABD/EP8SAAb/EP8jAAb/EP81AAb/EP9GAAb/iP9GAAb/AABGAAb/8ABGAAb/8AASAAb/8AAjAAb/8AA1AAb/+gA1AAz/+gBGAA7/+gBGAAz/+gASAAz/+gAjAAz/9wASAAn/9wA1AAn/+QBGAAv/9wBGAAn/9AA1AAf/8gBGAAb/9wAjAAn/9AASAAf/9gBGAAj/9ABGAAf/8ABQAAAAeABQABD/8ABQABD/AABQABD/iP9QABD/EP9QABD/EP9QAIj/EP9QAAAA8ABQAHgAEP9QAHgA8ABQAPAAEP9QAPAAeABQAPAAAABQAPAAiP9QAPAA9AAjAAf/+gBKAAAA9wBNAIj/+gBKAIj/+gBKAHgA9wBNAAAA9ABPAIj/9wBNAHgA9ABPAAAA+QBLABD/9wBNABD/9gBOABD/9gBOAPAA9wBNAPAA8gBQAPAA9ABPAHgA9ABPAPAA+gBIAPAA+gBKAPAA+QBLAPAA+gBIABD/+gBKABD/8gBQABD/+gASAPQA9wAjAPcA+gAjAPQA9ABPABD/9wA1APcA9wBGAPcA+QBGAPUA9gBGAPgA9wASAPcA9AASAPkA9AA1APkA+gA1APQA+gBGAPQA+gBGAPIA9AAjAPkA8gBGAPoAD/9GAAb/Df9GAAf/C/9GAAj/Df81AAf/Cf8jAAn/Df8jAAf/Cf8SAAn/Df8SAAf/Cf81AAn/B/8jAAz/9ABGAPkAB/8SAAz/B/81AAz/B/9GAA7/Cf9GAAn/CP9GAAv/B/9GAAz/AABPAAz/AABNAAn/eABNAAn/8ABQAA7/eABPAAz/8ABPAAz/AABKAAf/iP9KAAf/eABKAAf/iP9PAAz/iP9NAAn/8ABIAAb/8ABOAAv/8ABLAAj/8ABKAAf/8ABNAAn/EP9OAAv/EP9IAAb/EP9NAAn/EP9QAA7/EP9KAAf/B/8jAPQAB/81APQACf8jAPcAEP9PAAz/Df8jAPkACf81APcAB/8SAPQACf8SAPcADf8SAPkAEP9LAAj/Df81APkACP9GAPUAC/9GAPkACf9GAPcAB/9GAPMADv9GAPoAB/9IABD/B/9KAIj/Df9PAIj/C/9OABD/Df9PABD/CP9LABD/Cf9NAIj/B/9KABD/Cf9NAHgACf9NAAAADf9PAHgAB/9KAAAAB/9KAHgACf9NABD/D/9QABD/Df9PAAAAC/9OAPAADf9PAPAACP9LAPAACf9NAPAAB/9IAPAAB/9KAPAAD/9QAPAAeABKAPkAAABKAPkAeABNAPcAAABNAPcAeABPAPQAiP9NAPcAEP9LAPgAEP9NAPcAiP9KAPkAAABPAPQAEP9PAPQAEP9QAPIAiP9PAPQAEP9OAPUAEP9IAPoAEP9KAPkA8ABJAPoA8ABLAPkA8ABNAPcA8ABPAPUA8ABQAPMA+ABLAAv/9ABNAAn/9ABJAAf/9wBNAA7/9ABPAA3/9wBIAAn/+gBJAA3/9ABPAPMA+ABLAPUA9wBNAPIA9ABNAPcA9ABJAPkA9wBIAPcAD/9NAAn/C/9NAAv/Df9KAAf/+gBJAPMACP9KAA3/Cv9KAAn/Dv9PAA3/Cf9NAA7/Dv9PAPMAD/9NAPcAC/9NAPUACf9NAPIADf9KAPkACv9KAPcACP9KAPMA',
+    'AAACAAEAAQADAAAAAwAEAAAAAwAFAAQABQAGAAQABQAHAAYABwAIAAYABwAJAAgACQAKAAgACQALAAoACwAMAAoACwANAAwADQAOAAwADQAPAA4ADwAQAA4ADwARABAAEQASABAAEQATABIAEwAUABIAFQAXABYAFgAYABUAGAAZABUAGQAaABUAGgAbABUAGwAcABUAGwAdABwAHQAJABwAHQALAAkAHgAgAB8AHwAhAB4AIQAiAB4AIgASAB4AEgAUAB4AFAAjAB4AFAATACMAEwAkACMAEwAlACQAEwAmACUAEwAnACYAKAAqACkAKQArACgAKwAsACgALAAtACgALQAuACgALgAvACgALgAwAC8AMAAxAC8AMAAyADEAMgAKADEAMgAIAAoAAQACADMAMwA0AAEANAA1AAEANQA2AAEANgA3AAEANwA4AAEAOAA5AAEAOQA6AAEAOQA7ADoAOQA8ADsAPQA/AD4AQABCAEEAQwBFAEQAPQBDAEQARgA8AEcASABCAEkAQQBIAD0APQA+ABcAPQBEAD8ASgBGAEsATABOAE0ATQBPAEwATwBQAEwAUABRAEwAUQBSAEwAUgBTAEwAUwBUAEwAUwBVAFQAVQBWAFQAVQBXAFYAVwBYAFYAVwBZAFgAVwBaAFkAFQA9ABcAWwA7ADwASwBGAEcAQwBIAFsAQwBGAEoACQAHAEAAFQBBAD0ABwAFAEIARgBbADwACQBAABwAAwABADoARQBDAEoAXABeAF0ASABJAFsAHABAAEEASQADADoAQgAFAEkAXwBcAGAABQADAEkABwBCAEAAHABBABUAYABdAGEASABDAD0AQgBIAEEAWwBJADsAYgBgAGMARwA8ADkASQA6ADsAQwBbAEYAZABlAF0AXQBlAGYAGQAYAF8AGABcAF8AZwBoAGIAaQBrAGoAaQBqAFQAGQBfAGwAbABfAG0AVABjAEwAbgBiAGgAFgAXAG8AbQBfAG4AXwBiAG4ATABhAE4AawBnAGoAFgBvAF4AFgBeAFwAXgBkAF0AZwBiAGoAbwBwAF4AYwBgAGEAYQBdAGYAGAAWAFwAVgBpAFQAYQBxAE4AXwBgAGIAcgB0AHMAXABdAGAATABjAGEAYQB1AHEAVABqAGMAXgBwAGQAYQBmAHUAagBiAGMAdgB4AHcAdgB3AHkAegB7ABEAdgB5AHwAdAB9AHYAewAnABMAcgAdABsAfAAlACYAcwB2AHwAfQB/AH4ADQAdAHIAGgAZAH8AfQB+AHgADwByAHoAewCAACcAfACBACUAegBzAIAAdAAaAH0AgQAkACUADwB6ABEAfQAaAH8ANgA1AIIAcwB0AHYAEQB7ABMADwANAHIAgwCFAIQAhQCHAIYAhwCJAIgAhgCLAIoAcwB8AIAAdgB9AHgAdAAbABoAeQCMAHwAfACMAIEAegCAAHsAiACNAIYAgAAmACcAggCFAIMANACHAIUADQALAB0AgAB8ACYAegByAHMAcgAbAHQAjgAuAI8ANAAzAIcAjQAwAIsAMwCJAIcAiwAuAI4AigCRAJAANQA0AIUAjgCPAJIABAAGAI0AjQAyADAAigCOAJEAhQCKAIQAiwAwAC4AhQCGAIoAhwCIAIYAAgAAAIkAAAAEAIgAjgCSAJEAiQAAAIgAMwACAIkANQCFAIIABgAyAI0ALgAtAI8AiwCOAIoAhACKAJAAjQCLAIYAkwCVAJQAlgCYAJcATwBNAJMAmQA3AJoABACNAIgAmwCZAJQAnACUAJ0AOQA4AJsAngA5AJsATQCWAJcAmQCaAJ0AlwCfAJUAoACbAJUAmwA4AJkABgAIADIAoAChAJsAnwCiAJUAoQCeAJsAlwCYAJ8ATQBOAJYAnACdAKMATwCTAJwANwA2AKQAmQA4ADcAowCdAKUAnACTAJQAUQBQAKYAmgCkAKcAqACqAKkApgCcAKsAUABPAJwArACtAKoAUACcAKYAmgA3AKQATQCXAJMArgCvAKgAogCgAJUAsACqAK8AnQCaALEAnQCxAKUAmgCnALEAkwCXAJUAlACZAJ0AlQCbAJQAqwCcAKMAqgCtAKkArACyAK0ALwCpACgAqQCtALMAIgAhALAAsACsAKoAtAC1AK0ArQC1ALMAIgCwABAAKACpALYAMQCoAC8ACgAMAK4AsgC0AK0ArwCqAKgAtwC0ALIAIQAfAKwADACvAK4ALwCoAKkAHwC3ALIAEACwAA4AqQCzALYAKAC2ACoAHwAgALcALAC5ALgAugC8ALsAuQC+AL0AIQCsALAAuAC5AL8AEgAiABAAwADCAMEAvwC5AL0ALAArALkAMQCuAKgAKQDEAMMAvgC7AMUACgCuADEAugDGALwAsACvAA4AwwDEAMAAuQDDAMEAwQDHAL4ADAAOAK8ALQAsALgAHwCyAKwAxwBTAFIAyADCAMAAyADJAMIAKwApAMMAygDLAMAAKQAqAMwAzADNAMQAugBSAMYAyQDOAMIAvQC+AMUAxADNAMoAzgBXAFUAwwDAAMEAUgBRAMYAKQDMAMQAxADKAMAAKwDDALkAwgDHAMEAxwBSALoAwgBVAFMAzgBVAMIAywDIAMAAvgC6ALsAwgBTAMcAuQDBAL4AxwC6AL4AzwDRANAA0gDRANMA1ADWANUA1wDUANUA1ADSANgA2QDbANoA2wBaANoA3ADbANkA2ABZAFoA1ADbANwA1gDUANwA0ADSANcA1wDeAN0A1wDVAN4A3wDPACMAIwDQAB4A1wDdACAAHgDXACAA4ADhANEA3wDgAM8A2gBaAFcA0wBYAFkA2ADTAFkA0QDiANMA0QDSANAA0gDTANgA0wDjAFgA1ADYANsA4wBWAFgA5ADmAOUARwA5AJ4A0gDUANcASwBHAOYAIwDPANAAHgDQANcA2wDYAFoA5gChAKAA4ADRAM8AJADfACMA5wDkAOgA5gCeAKEA5QCgAKIA0QDhAOIA4gDjANMARQBKAOkAbwDqAHAAPgA/AOoATgBxAJYA5gBHAJ4APwBEAOoARABFAOkAZADnAGUAdQBmAOgA5QDmAKAA5ADnAGQAPgDqAG8AcQDoAJYA6ACfAJgAlgDoAJgA6QBKAOYARADpAOQAFwA+AG8AcQB1AOgAZgBlAOcAZgDnAOgA6ADlAJ8A6wBrAGkA4wBpAFYAgQDfACQA7ABuAO0A6gBkAHAA7gDrAOIA6wBpAOMASgBLAOYAnwDlAKIA6gDkAGQA7gDsAOsA6ADkAOUA7wDfAIEA7wDgAN8ARADkAOoA7ADvAPAAjADvAIEA7QBoAGcA6wBnAGsAeQDvAIwA7gDgAO8A4gDrAOMA5ADpAOYA7ADtAOsA8QDzAPIAfwBsAPQAxgBRAKYA7gDhAOAA9QDyAPYAvADGAPcAvQDFAPgA6wDtAGcAfgB/APQA8ADvAHkAdwB4APAAeAD0AOwA4QDuAOIAdwDwAHkA9ABuAOwA9ABtAG4AbgBoAO0AeAB+APQAbABtAPQAfwAZAGwAeADsAPAA7ADuAO8AxgCmAPcAkgCPAPUAhACQAPYAuwC8APcApACCAPMAuwDyAPgApQCxAPEAuwD3APIAjwAtALgAxQC7APgAowClAPEA8gCjAPEAsQDzAPEAuAC/APUA9wCjAPIAjwC4APUApgCrAPcA9QC9APgA9wCrAKMAkQCSAPUAkQD1APYApwCkAPMA8wD2APIA+QDOAMkA2gBXAM4A+QDaAM4A+gDWANwA+gDcAPsA+wDIAPwA9QD4APIA1QDWAPoA+QDJAMgA/QD7AP4A2QDaAPkA+wD5AMgAkACRAPYA8wCDAIQA3ADZAPkAggCDAPMA9QC/AL0A/wD7APwAygD8AMsApAA2AIIA8wCEAPYAsQCnAPMAtwD9ALQAswD+AP8AKgC2AMwA/ADIAMsAzAD/AM0A/wD8AMoA3QD9ALcA3QDeAP0AtAD+ALUAtgCzAP8A/wDKAM0A1QD6AP0AIADdALcA3gDVAP0A/QD+ALQAtgD/AMwA+gD7AP0A/wD+APsAswC1AP4A3AD5APsA'],
+  dkey: ['8gBGAAb/8ABGAAb/8AA1AAb/+gASABD/+gAjAAz/+gASAAz/+gA1AAz/+gBGAAz/+QBGAAv/9wAjAAn/9AASAAf/9wASAAn/+gAAABD/8AAjAAb/8AASAAb/9AAjAAf/+gAjABD/+gBGABD/+gAAAAz/9gBGAAj/9ABGAAf/9AA1AAf/9wA1AAn/9wBGAAn/+gBGAA7/9AAAAAf/8AAAAAb/+gBGAHgA+gBKAHgA+gBGAAAA+QBLAPAA9wBNAHgA9wAAAAn/9wBNAAAA+gBKAAAA9wBNAIj/+gBKAIj/+gBGAPAA+gBIAPAA+gBGAIj/+gBKAPAA9ABPAIj/9ABPAAAA9gBOAPAA9wBNAPAA8ABQAAAA8ABQAIj/8ABQABD/8gBQABD/8ABQAPAA8ABQAHgA8gBQAPAA9ABPABD/9gBOABD/9ABPAHgA9ABPAPAA+gBIABD/+gBKABD/9wBNABD/+QBLABD/+gASAPQA9wAjAPcA+gAjAPQA+gAAAPQA+gASAPAA9AA1APkA9wA1APcA9AASAPkA8AASAPoA9AAjAPkA9wASAPcA+gA1APQA+gBGAPMA+gA1APAA9wBGAPcA+QBGAPUA9AAAAPkA8AAjAPoA+gAjAPAA8wBGAPoA8AA1APoA8ABGAPoA9wAAAPcA8AAAAPoAEP8jAAb/Df81AAf/Df8jAAf/C/9GAAf/Cf81AAn/9QBGAPkACf8SAAn/Cf8jAAn/B/8SAAz/+gAAAPAAB/8jAAz/Df8SAAf/EP81AAb/Dv9GAAb/EP8SAAb/Bv81ABD/B/9GAA3/Bv9GABD/B/8AAAz/Bv8SABD/B/81AAz/CP9GAAv/Df8AAAf/Cf8AAAn/Bv8AABD/EP8AAAb/EP9GAAb/Cf9GAAn/Bv8jABD/8ABIAAb/eABKAAf/8ABLAAj/8ABKAAf/eABQABD/8ABQAA7/eABPAAz/eABNAAn/8ABOAAv/8ABNAAn/iP9PAAz/iP9NAAn/AABNAAn/AABGAAb/8ABPAAz/AABKAAf/iP9KAAf/AABPAAz/iP9GAAb/AABQABD/EP9NAAn/EP9LAAj/EP9PAAz/EP9OAAv/EP9IAAb/Df8jAPkACf8jAPcACf81APcAEP9QABD/Df8SAPkACf8SAPcAB/8SAPQAB/8jAPQABv81APAABv9GAPAAB/9GAPIAEP9KAAf/B/81APQAEP9QAA7/D/9GAPoADf81APkADf9GAPkABv8jAPAAEP8SAPoADf8AAPkAC/9GAPgACP9GAPUACf9GAPcABv8SAPAAEP8jAPoAB/8AAPQACf8AAPcAB/9GAPQAEP81APoABv8AAPAAB/9IABD/B/9KAIj/Bv9GAAAAB/9KAAAACf9NAHgAB/9KAHgAEP9GAPoAB/9KABD/EP8AAPoACP9LABD/Cf9NAIj/Bv9GAHgACf9NAAAADf9PAAAACf9NABD/C/9OABD/Df9PAIj/Df9PABD/D/9QABD/Df9PAHgAD/9QAPAAEP9QAPAACf9NAPAAC/9OAPAAEP9QAIj/B/9IAPAAB/9KAPAACP9LAPAAAABKAPkAiP9KAPkAAABNAPcAEP9QAAAADf9PAPAAiP9NAPcAAABPAPQAEP9QAPIAiP9QAPAAEP9KAPkAEP9LAPgAeABPAPQAeABNAPcAEP9NAPcAEP9OAPUAiP9PAPQAAABGAPoAiP9GAPoAeABKAPkAEP9IAPoAEP9PAPQAAABQAPAA8ABIAPoA8ABKAPkA8ABLAPgAeABGAPoA8gBNAAn/8ABQAPIA8ABPAPQA8ABOAPUA8ABNAPcAeABQAPAA8wBPAA3/+QBKAA3/+ABNAA7/9QBNAAv/9wBKAAn/9ABKAAf/9QBNAPUA+ABNAPIA8wBPAPMA9ABKAPkA8gBNAPcA+QBKAPMA9wBKAPcADv9PAA3/CP9KAA3/Cv9KAAn/C/9NAAv/D/9NAAn/Df9KAAf/Cf9NAA7/D/9NAPcAC/9NAPUADv9PAPMACf9NAPIACP9KAPMADf9KAPkACv9KAPcACwBQAFL/AABQAFH/FgBQAFX/IQBQAFv/KwBQAGP/MwBQAGz/OABQAHf/OwBQAIL/PABQAI3/PABQAJ7/PABQAK7/PABQAL//PABQAM//PABQAOD/PABQAPH/PABQAAEAPABQABIARQBQABsATQBQACYAVABQADMAWABQAEAAWgBQAE4AWgBQAFsAWABQAGkAVABQAHUATwBQAIEASABQAIwAPgBQAJYAMwBQAJ8AJwBQAKYAGwBQAKsADQBQAK4AAABQAK8A9f9QAFL/6v9QAFX/4P9QAFv/1v9QAGP/zv9QAGz/yf9QAHf/xf9QAIL/xP9QAI3/xP9QAJ7/xP9QAK7/xP9QAL//xP9QAM//xP9QAOD/xP9QAPH/xP9QAAEAu/9QABsAxP9QABIAtP9QACYArf9QADMAqf9QAEAAp/9QAE4Ap/9QAFsAqf9QAGkArP9QAHUAsv9QAIEAuf9QAIwAw/9QAJYAzf9QAJ8A2f9QAKYA5v9QAKsA8/9QAK4A9f8AAFL/6v8AAFX/4P8AAFv/1v8AAGP/zv8AAGz/yf8AAHf/AAAAAFH/xf8AAIL/xP8AAI3/xP8AAK7/xP8AAM//xP8AAPH/u/8AABsAxP8AABIAtP8AACYArf8AADMAqf8AAEAAp/8AAE4Ap/8AAFsAqf8AAGkArP8AAHUAsv8AAIEAuf8AAIwAw/8AAJYAzf8AAJ8A2f8AAKYA5v8AAKsA8/8AAK4AAAAAAK8AOAAAAHf/MwAAAGz/KwAAAGP/IQAAAFv/FgAAAFX/CwAAAFL/OwAAAIL/PAAAAI3/PAAAAK7/PAAAAM//PAAAAPH/RQAAABsAPAAAABIATQAAACYAVAAAADMAWAAAAEAAWgAAAE4AWgAAAFsAWAAAAGkAVAAAAHUATwAAAIEASAAAAIwAPgAAAJYAMwAAAJ8AJwAAAKYAGwAAAKsADQAAAK4APAAoAI3/PAAUAI3/xP88AI3/PAA8AI3/xP8UAI3/xP8oAI3/xP88ABIAxP8oABIAxP8UABIAPAAUABIAPAAoABIAPAA8ABIA',
+    'AAACAAEAAwAFAAQABgAIAAcACQALAAoADAAFAAMACgAOAA0ADwANAAIAEAAEAAYAEAAGABEAEgALAAUAEwAVABQAFgAXAAgAFwAWABMABgAYABEAFAAVAAAAFgAVABMABgAWAAgABgAHABgAGQAaAA4AGwAdABwACQAKAA8AHAAfAB4ACQAWAAYAEgAgAAsACgAZAA4AHAAiACEAIgAkACMADAASAAUAJQAbACYAAwAEABAAJwAkACIAJgAcACgAFgAPABUAFQACAAAAGwAcACYAIQAjACkAIAAZAAoACwAJAAQADwAKAA0AKAAcAB4AFQAPAAIAHwAhACoACwAgAAoAKwAsAB8ALQAqACkALgAwAC8AMQAzADIAKQA1ADQAKQA0ADAAKQAjADUAHQAiABwAMwA3ADYAOAA5ACQAKwAfADYAJwARADgAMgA2ACoAJwA4ACQAIgAjACEANgAfACoAKgAhACkAIwA6ADUAHAAhAB8AHQAnACIANwArADYAMgAqAC0AJAA5ADsAOwA6ACMAMwA2ADIAHgAfACwAPAA+AD0APwBAADwAPQBCAEEAJAA7ACMAQwBFAEQALgApADAALQApAC4ARgA9AEUARwBJAEgAQgBLAEoARwBIAEsARgBDAEwARQBBAE0APABAAE4ATwBRAFAAUgA/ADwAPgBHAEIAPgBJAEcAQwBEAFMATABDAFMAVABWAFUAVQBYAFcARgBFAEMAUgA8AEYAQgBZAEEAQQBQAE0AWgBcAFsAPQA+AEIAPQBBAEUAPwBdAEAAQgBHAEsARgA8AD0ASQAlAEgAQQBPAFAAVQBWAFsAWwBeAFgAVgBfAFoAWQBPAEEAPABOAD4APgBOAEkARQBNAEQAUgBGAEwAQgBKAFkAYABVAGEAYQBVAFcAVABiAFYAYwBlAGQAZgBnAFwAaABkAGkAagBrAFoAZgBsAGcAYgBtAF8AawBcAFoAXgBoAFgAbgBgAGEAVwBYAG8AWABoAGkAbQBqAF8AVQBbAFgAXABnAHAAXABeAFsAYABUAFUAVgBaAFsAYgBfAFYAXgBjAGgAXwBqAFoAXABwAF4AaABjAGQAXgBwAGMAWABpAG8AcQABAHIAcwB0AHIAdQAvAHYAdwB5AHgAegBzAHgAewB9AHwAawBmAFwAAQB+AHIAdwB/AHkAdQB2AHcAgACBAHwAdABxAHIAggB4AH0AdgB/AHcAgACDAIEAhAB1AIIAcgCAAH0AcwByAHgAcgB+AIAAeQB6AHgAgAB+AIMAewCCAH0AfACGAIUAhwB7AIgAgwBuAIkAhACCAHsAdQB3AIIAfQCAAHwAggB3AHgAigCMAIsAjQCEAHsAjgCLAI8AkACPAJEAkgCUAJMAgQCVAIYAkQCLAJYAiAB8AIUAfACBAIYAgQCDAIkAgQCJAJUAjQB7AJcAlwB7AIcAeAByAH0AewB8AIgAmACaAJkAmwCRAJYAnACOAJ0AmQCeAIwAjACgAJ8AngCgAIwAoQCQAJEAnACiAI4AowCPAJAAnQCOAKQAlgClAJQAmQCaAJ4AogCmAIoAlgCfAKUAiwCMAJYAlgCMAJ8AigCZAIwAkgCWAJQAjwCLAJEAjgCKAIsApgCYAJkApwCQAKEAmwCWAJIAZQCpAKgApwCjAJAAZQCqAKkAowCkAI8AqwCtAKwApgCuAJgAqACpAK8AsACcAJ0AqgCrAKkApgCZAIoAqQCyALEAswCtAKsAtAC1ALIAsgC3ALYAuAC6ALkAjgCPAKQAuAC5ALcAogCKAI4AoQCRAJsArAC7ALQArwCpALEAqQCrALQAvAC9ALsAvgC/AKwAtQDAALgAwQDCAK0AswDBAK0ArQDDAKwAtQC4ALIAwACNALoAxADGAMUArQDCAMMAqgCzAKsAuwDHALUAvwDIALsAvwC7AKwAuADAALoAqQC0ALIAyAC8ALsAsQCyALYAswCTAMEAwwC+AKwAvQDHALsAtQDHAMAAsgC4ALcAqwCsALQAuwC1ALQAyQDGAMoAywDMAL0AxQDOAM0AxgDQAM8A0QDJANIAyQDTANIAyQDRAM4A1ADFANUA1gDQAMQA0wDMAMsAxQDJAM4A1QDXAK4A0gDTANgAxQDNANcAygDZAMwA2gDbANYA2ADTAMsA3ADQANYA1QDFANcA3QDWAMQA3gBzAHoAzwDgAN8A0ADiAOEA1ADEAMUAzwDjANkA3wAxAOMAUQDaAN0AygDPANkA5AB5AH8A0ADhAM8A0wDKAMwAxgDJAMUA3QDEANQAzwDfAOMA2gDWAN0ALwAwAHYAdgDkAH8AyQDKANMA5QDnAOYA4QDgAM8A0ADGAMQAxgDPAMoA3ADiANAA2wDcANYA6ADpAOcAeQDeAHoAMADkAHYANQDnAOQANQA6AOYA5ADnAHkA6QBzAN4A5QDmADsA6QBxAHQA5wDeAHkAFAAAAOkAGADlADgAOwDmADoAMAA0AOQA6AATAOkAOADlADkA5QA7ADkAAAABAHEA6QAAAHEAEwAUAOkANQDmAOcACADoAOUANAA1AOQA6QB0AHMA6gDrACsA7AAzAN8A5QDoAOcAHgAsAOsA6gDuAO0AEQAYADgA7AArADcA7gDhAOIA5wDpAN4A7gDiANwAGAAHAOUA6gArAOwA4ADsAN8A7QDuANwABwAIAOUA7wDqAPAAFwATAOgA4QDsAOAACAAXAOgA7AA3ADMA3wAzADEA6wAsACsA7wAoAB4ASwBIAO8A7QDbANoAWQDtAE8ASwDvAPAA7QDcANsA7wAeAOsA8ADqAO0AJgAoAO8AuQC6APEA4QDqAOwASAAlACYASgBLAPAA8ADtAFkATwDaAFEASgDwAFkASAAmAO8A7QDaAE8A7wDrAOoA8gD0APMA9QD2APQAugCNAJcA7gDqAOEAaQBkAPIA8QCHAIgAtwC5APEAhgCVAPYAhgD2APUA8gCvALEA8QCIAPQAqACvAPIAsQC2APcAZACoAPIAZABlAKgAtgC3APcAlwCHAPEAtwD0APcAtwDxAPQA9ACIAPUAiACFAPUAugCXAPEAhQCGAPUAaQDyAPMAiQBhAPYAlQCJAPYA+ADRANIA8gD3APQA9gDzAPQA0gD6APkAiQBuAGEA+gC8AMgAwwD7AL4A/AD5APsA0gDYAPoA2ADLAPoA9gBXAPMA+gDIAL8A+wC/AL4AzgDRAPgA/AD7AMMAYQBXAPYA+ADSAPkAywC9ALwAVwBvAPMAbwBpAPMA/QD5AP4A+gDLALwA8gCxAPcA+AD5AP0AkwCUAMEAzgD4AP0AlAD8AMEAmAD9AJoA+QC/APsA+QD6AL8A1wD9AJgA/AD+APkA/QD+AJ4AwQD8AMIApQCfAPwA/QCeAJoAnwD+APwArgDXAJgAlAClAPwAngD+AKAA/ADDAMIA1wDNAP0AzQDOAP0AnwCgAP4A1QCuAKYApgCiANUAogCcANUAnACwANUAsABTANUAUwDUANUAUwDdANQAUwBRAN0AUwBQAFEAUwBNAFAAUwBEAE0ABAAJAAYAFgAJAA8ALgAvAHUAdQCEAC4AhACNAC4AjQD/AC4AjQAAAf8A/wABAS4AAQECAS4AAgEDAS4AAwEEAS4ABAEFAS4ABQEGAS4ABgEHAS4ABwEtAC4ABwEIAS0ACAEJAS0ACQEKAS0ACgELAS0ACwEMAS0ADAENAS0ADQEOAS0ADgEyAC0ADgEPATIADwEQATIAEAERATIAEQESATIAEgETATIAEwEUATIAFAEVATIAFQEWATIAFgEXATIAFwEYATIAGAExADIAGAEZATEAGQEaATEAGgEbATEAGwEcATEAHAEdATEAHQEeATEAHgEfATEAjQDAACABIAEAAY0AwAAhASABwAAiASEBwAAjASIBwAAkASMBwAAlASQBwAAmASUBwAAnASYBwADHACcBxwAoAScBxwApASgBxwAqASkBxwArASoBxwAsASsBxwAtASwBxwAuAS0BxwC9AC4BvQAvAS4BLwEwAS4BvQAxAS8BvQAyATEBvQAzATIBvQA0ATMBvQA1ATQBvQA2ATUBvQA3ATYBvQA4ATcBvQA5ATgBvQA6ATkBvQA7AToBvQA8ATsBvQA9ATwBvQA+AT0BvQAfAT4BvQAxAB8BvQDjADEAvQDZAOMAvQDMANkABQALAAQAGgBtAGIAYgBUABoAVABgABoAYABuABoAbgCDABoAgwB+ABoAfgABABoAAQAOABoAAQANAA4AAQACAA0AkgCTALMAswCqAJIAqgBlAJIAZQBjAJIAYwCbAJIAYwBwAJsAcAChAJsAcABnAKEAZwCnAKEAZwBsAKcAagBtABoAGgAZAGoAGQBrAGoAGQAgAGsAIABmAGsAIAASAGYAEgBsAGYAEgAMAGwADAA/AWwAPwFAAWwAQAFBAWwAQQFCAWwAQgFDAWwAQwFEAWwARAGnAGwADABFAT8BRAFGAacARgFHAacARwFIAacASAFJAacASQFKAacASgFLAacASgFMAUsBSwFNAacATQFOAacATgFPAacATwFQAacAUAFRAacAUQFSAacAUgFTAacAUwFUAacAVAFVAacAVQFWAacAVgFXAacAVwFYAacAWAFZAacAWQFaAacAWgFbAacADABdAFwBXAFdAQwAXQFeAQwAXgFfAQwAXwFgAQwAYAFhAQwAYQFFAQwAXQBiAVwBXQBjAWIBXQBkAWMBXQBlAWQBXQBmAWUBXQBnAWYBZwFoAWYBXQBpAWcBXQBqAWkBXQBrAWoBXQBsAWsBXQBtAWwBXQBuAW0BXQBvAW4BXQBwAW8BXQBxAXABXQByAXEBXQBzAXIBXQB0AXMBXQB1AXQBXQB2AXUBXQBbAXYBXQCnAFsBXQCjAKcAXQA/AKMAPwCkAKMAPwBSAKQAUgCdAKQAUgBMAJ0ATACwAJ0ATABTALAAXAEGAQUBYgF4AXcBXQEFAQQBAQH/AGEBXgFdAQMBXwEBAWABYgFjAXgBeQEmAScBdwF6AQYBXQFcAQUBXQEEAQMBXwECAQEBegEHAQYBRQEAASABYgF3AQYBQwFCASQBQAEiAUEBQQEjAUIBRgFEASYBRwFGAXsBRgF8AXsBRAFDASUBPwEhAUABXgECAV8BXAFiAQYBfAEmAXkBRgEmAXwBYQH/AEUBPwEgASEBQgEjASQBQAEhASIBRQEgAT8BeQEnASgBKAEpAXkBKQEqAXkBKgErAXkBKwEsAXkBLAEtAXkBLQEuAXkBLgEwAXkBMAF9AXkBfQF8AXkBfQF+AXwBfgF7AXwBfgF/AXsBfwFHAXsBfwFMAUcBTAFIAUcBTAFJAUgBTAFKAUkBSwFMAX8BTQFLATEBQwEkASUB/wAAAUUBRAElASYBTwFOATMBQQEiASMBSwF/AX4BXgEDAQIBTgFNATIBYAEBAWEBSwF+AS8BVAFTATgBPQFZAVgBUgE1ATYBWwFaAT4BPAFYAVcBHQF1AXYBGwFzAXQBUAFPATQBPgFaAVkBVgE5AToBfQEwAS8BVQFUATkBOwFXAVYBUwE2ATcBfgF9AS8BUQE0ATUBZwGBAYABHgFbAR8BcQFyARkBbAFtARQBbwFwARcBawFsARMBaAFnAYABcAFxARgBGgFyAXMBagFrARIBZwFpARABggEQAQ8BgQEQAYIBaQFqAREBbQEWARUBHAF0AXUBbgEXARYBZwEQAYEBbQEVARQBcAEYARcBagESAREBTgEyATMBTQExATIBbgFvARcBVAE4ATkBPgFZAT0BHAF1AR0BawETARIBUwE3ATgBbAEUARMBaQERARABOwFWAToBbQFuARYBPAFXATsBHgF2AVsBSwEvATEBHwFbAT4BGwF0ARwBcQEZARgBGgFzARsBTwEzATQBUQFQATQBUgFRATUBPQFYATwBVgFVATkBHQF2AR4BcgEaARkBUwFSATYBggEPAQ4BDgENAYIBDQEMAYIBDAELAYIBCwEKAYIBCgEJAYIBCQEIAYIBCAEHAYIBBwF6AYIBegGBAYIBegF3AYEBdwGAAYEBdwF4AYABeAFoAYABeAFjAWgBYwFmAWgBYwFlAWYBYwFkAWUBEAARACcAJwAdABAAHQAbABAAGwAlABAAJQBJABAASQBOABAATgADABAATgBAAAMAQAAMAAMAQABdAAwA'],
+  wlever: ['YgBvAFQASwBvAGgAaQBvAEUASwBvAJn/aQBvALz/YgBvAK3/tf9vAJn/tf9vAGgAl/9vALz/l/9vAEUAnv9vAK3/nv9vAFQAtf/YALP/vP/WAKX/tf8FASgAtf/8AKn/tf8QASMAtf8SAZz/tf8uAQEAtf8jAZH/tf82AYL/tf9SAcr/tf9OAWb/tf9uAZD/tf9hAUL/tf9nATL/tf99AWX/tf9wAQ7/tf+NAQz/tf98AZj+tf+YAZz+tf9/ATv+tf+cAT7+tf+dAeT9tf+AAeH9tf+ZAYj9tf98AYb9tf+RASz9tf9zASz9tf+FAc/8tf9oAdT8tf95AZH8tf9bAZH8vP8JATYA0/8PAUkALQAPAUkARAAJATYA0/+aAYj8LQCaAYj8x/+OAX78OQCOAX788f98AW/8DwB8AW/8QgCHAYH8QgBIAYH8OQBAAX38DwBMAW/88f9MAW/8x/9AAX380/83AYj8LQA3AYj8vv9IAYH8vv+HAYH80/+mAcr8LQCmAcr8vP+TAc38vP+GAYL8vP9KAYL80/9GAdn8vP9ZAdb8vP+gASv9vP+oAYf9vP+sAeP9vP+rAT/+vP+nAZ3+vP+bAQ7/vP+LAWn/vP97AZX/vP9fAdH/vP85AQoAvP8ZAS8AvP/2AJv/vP8LAY//vP8bAYX/vP8sAXj/vP9CAV7/vP9TAT3/vP9ZAS3/vP9iAQv/vP9uAZf+vP9xATv+vP9xAeH9vP9tAYf9vP9lAS390//uAIn/0//SAJH/0/8BAX//0/8QAXX/0/8eAWr/0/8yAVP/0/9BATX/0/9GASj/0/9PAQj/0/9aAZX+0/9dATr+0/9eAeH90/9aAYj90/9SATD9RABKAYL8SwBbAZH8RABZAdb8SwBoAdT8RABlAS39SwBzASz9RABtAYf9SwB8AYb9RABxAeH9SwCAAeH9RABxATv+SwB/ATv+RABuAZf+SwB8AZj+RABiAQv/SwBwAQ7/RABZAS3/SwBnATL/RABTAT3/SwBhAUL/RABCAV7/SwBOAWb/RAAsAXj/SwA2AYL/RAAbAYX/SwAjAZH/RAALAY//SwASAZz/RAD2AJv/SwD8AKn/RADWAKX/SwDYALP/SwAFASgARAAZAS8ASwAQASMARAA5AQoASwAuAQEARABfAdH/SwBSAcr/RAB7AZX/SwBuAZD/RACLAWn/SwB9AWX/RACbAQ7/SwCNAQz/RACnAZ3+SwCYAZz+RACrAT/+SwCcAT7+RACsAeP9SwCdAeT9RACoAYf9SwCZAYj9RACgASv9SwCRASz9RACTAc38SwCFAc/8RACGAYL8SwB5AZH8LQAkAT8ALQBJARYALQBwAdr/LQCNAZ3/LQCeAW7/LQCuARH/LQC6AZ7+LQC+AT/+LQC/AeP9LQC7AYb9LQCzASj9LQBGAdn80/+zASj90/+7AYb90/+/AeP90/++AT/+0/+6AZ7+0/+uARH/0/+eAW7/0/+NAZ3/0/9wAdr/0/9JARYA0/8kAT8ALQDSAJH/LQDuAIn/LQABAX//LQAQAXX/LQAeAWr/LQAyAVP/LQBBATX/LQBGASj/LQBPAQj/LQBaAZX+LQBdATr+LQBeAeH9LQBaAYj9LQBSATD9IgBVAFAAQABVAEEAIgBvAFAAQABvAEEAVgBVACsAVgBvACsAYgBVAA8AYgBvAA8AYgBVAPL/YgBvAPL/VgBVANb/VgBvANb/QABVAMD/QABvAMD/IgBVALH/IgBvALH/AABVAKz/AABvAKz/3v9VALH/3v9vALH/wP9VAMD/wP9vAMD/qv9VANb/qv9vANb/n/9VAPL/n/9vAPL/n/9VAA8An/9vAA8Aqv9VACsAqv9vACsAwP9VAEEAwP9vAEEA3v9VAFAA3v9vAFAAAABVAFUAAABvAFUAlgBEAAH/ggBVAAX/lgBEAP8AggBVAPwAhwBEAB4BeABVABEBZABEACoBYABVABkBnP9EACoBoP9VABkBef9EAB4BiP9VABEBav9EAP8Afv9VAPwAav9EAAH/fv9VAAX/ef9EAOP+iP9VAPD+nP9EANf+oP9VAOj+ZABEANf+YABVAOj+hwBEAOP+eABVAPD+av8AAAH/ef8AAOP+nP8AANf+ZAAAANf+hwAAAOP+lgAAAAH/lgAAAP8AhwAAAB4BZAAAACoBnP8AACoBef8AAB4Bav8AAP8A',
+    'AAABAAIAAgABAAMABAADAAUABAACAAMAAwABAAYABgABAAcACAAHAAkACAAGAAcACAAKAAYABwALAAkACAAMAAoACgAMAA0ACAAJAAwADAAJAA4ADwAOABAAEQAQABIAEwASABQAEwARABIAEgAVABQAFAAVABYAFgAVABcAGAAXABkAGAAWABcAFwAaABkAGQAaABsAGwAaABwAHQAcAB4AHwAeACAAIQAfACAAIQAiAB8AIQAjACIAIgAjACQAJAAjACUAJgAlACcAKAAnACkAKgAoACkAKAAmACcAJgAkACUAHwAdAB4AHQAbABwAEQAPABAADwAMAA4ACwArAAkACQArAA4ABwAsAAsACwAsACsAAQAtAAcABwAtACwAAQAAAC0ALQAAAC4ALwAwADEAMQAwADIAMwAyADQAMwAxADIANQA2ADIAMgA2ADcANAA3ADgANAAyADcAOQA4ADoAOgA4ADcAOwA3ADwAOwA6ADcAMwA6ADEAMwA5ADoAOgA9ADEAMQA9AD4ALwA/ADAAMAA/AEAAPwAvAEEAQQAvADEAQgAxAD4AQgBBADEAPQBDAD4APgBDAEIAQwA9AEQARQBDAEQAOwBEADoAOgBEAD0ANAA4ADMAMwA4ADkAQwAqAEIAQgAqACkAQQBCACcAJwBCACkARgBBACUAJQBBACcARwBGACMAIwBGACUASABHACEAIQBHACMASAAhAEkASQAhACAASQAgAEoASgAgAB4ASgAeAEsASwAeABwASwAcAEwATAAcABoATAAaAE0ATQAaABcATQAXAE4ATgAXABUATgAVAE8ATwAVABIATwASAFAAUAASABAAUAAQACsAKwAQAA4AUQANAA8ADwANAAwAUgBRABEAEQBRAA8AUgARAFMAUwARABMAVABTABQAFABTABMAVAAUAFUAVQAUABYAVQAWAFYAVgAWABgAVgAYAFcAVwAYABkAVwAZAFgAWAAZABsAWAAbAFkAWQAbAB0AWQAdAFoAWgAdAB8AWgAfAFsAWwAfACIAXABbACQAJABbACIAXQBcACYAJgBcACQARQBdACgAKABdACYAQwBFACoAKgBFACgAUQBeAA0ADQBeAF8AUgBgAFEAUQBgAF4AUwBhAFIAUgBhAGAAVABiAFMAUwBiAGEAVQBjAFQAVABjAGIAVgBkAFUAVQBkAGMAVgBXAGQAZABXAGUAWABmAFcAVwBmAGUAWQBnAFgAWABnAGYAWgBoAFkAWQBoAGcAWwBpAFoAWgBpAGgAWwBcAGkAaQBcAGoAXABdAGoAagBdAGsAXQBFAGsAawBFAEQAbABtAG4AbgBtAG8AbgBvAHAAcABvAHEAcABxAHIAcgBxAHMAcgBzAHQAdABzAHUAdgB0AHcAdwB0AHUAeAB2AHkAeQB2AHcAegB4AHsAewB4AHkAfAB6AH0AfQB6AHsAfgB8AH8AfwB8AH0AgAB+AIEAgQB+AH8AggCAAIMAgwCAAIEAggCDAIQAhACDAIUAhgCEAIcAhwCEAIUAhgCHAIgAiACHAIkAiACJAIoAigCJAIsABAAFAIsAiwAFAIoAAAACAC4ALgACAIwAjQAuAI4AjgAuAIwAjwCNAJAAkACNAI4AkQCPAJIAkgCPAJAAkwCRAJQAlACRAJIAlQCTAJYAlgCTAJQAlwCVAJgAmACVAJYAmQCXAJoAmgCXAJgAmwCZAJwAnACZAJoAnQCbAJ4AngCbAJwAnQCeAJ8AnwCeAKAAnwCgAKEAoQCgAKIAoQCiAKMAowCiAKQAowCkAKUApQCkAKYAbAClAG0AbQClAKYALgCNAC0ALQCNAKcAjwCoAI0AjQCoAKcAjwCRAKgAqACRAKkAkQCTAKkAqQCTAKoAkwCVAKoAqgCVAKsAlQCXAKsAqwCXAKwAlwCZAKwArACZAK0AmQCbAK0ArQCbAK4AmwCdAK4ArgCdAK8AnwCwAJ0AnQCwAK8AoQCxAJ8AnwCxALAAowBAAKEAoQBAALEAMACjADIAMABAAKMAowClADIAMgClADUANgA1AGwAbAA1AKUAPAA3ALIAsgA3ADYAbACyADYAbABuALIABACLAAIAAgCLAIwAjACLAIkAjgCJAIcAkACHAIUAgwCQAIUAgwCSAJAAgwCBAJIAkgCBAJQAlACBAH8AfQCUAH8AfQCWAJQAfQB7AJYAlgB7AJgAmAB7AHkAmgB5AHcAnAB3AJ4AnACaAHcAdwB1AJ4AngB1AKAAoAB1AHMAogBzAHEApABxAG8ApgBvAG0ApgCkAG8ApACiAHEAogCgAHMAmgCYAHkAkACOAIcAjgCMAIkAQQBGAD8APwBGALMARgBHALMAswBHALQARwBIALQAtABIALUASQC2AEgASAC2ALUASgC3AEkASQC3ALYASwC4AEoASgC4ALcATAC5AEsASwC5ALgATQC6AEwATAC6ALkATgC7AE0ATQC7ALoATwC8AE4ATgC8ALsATwBQALwAvABQAL0AKwAsAFAAUAAsAL0ACgANAAYABgANAF8AXwBeAL4AvgBeAL8AXgBgAL8AvwBgAMAAYABhAMAAwABhAMEAYQBiAMEAwQBiAMIAYgBjAMIAwgBjAMMAYwBkAMMAwwBkAMQAZABlAMQAxABlAMUAZQBmAMUAxQBmAMYAZgBnAMYAxgBnAMcAZwBoAMcAxwBoAMgAaABpAMgAyABpAMkAaQBqAMkAyQBqAMoAagBrAMoAygBrAMsAawBEAMsAywBEALIAPACyADsAOwCyAEQAcADLAG4AbgDLALIAcgDKAHAAcADKAMsAdADJAHIAcgDJAMoAdAB2AMkAyQB2AMgAdgB4AMgAyAB4AMcAeAB6AMcAxwB6AMYAegB8AMYAxgB8AMUAfgDEAHwAfADEAMUAfgCAAMQAxACAAMMAgACCAMMAwwCCAMIAggCEAMIAwgCEAMEAhACGAMEAwQCGAMAAhgCIAMAAwACIAL8AiACKAL8AvwCKAL4ABQADAIoAigADAL4AvQAsAKcApwAsAC0AvAC9AKgAqAC9AKcAuwC8AKkAqQC8AKgAugC7AKoAqgC7AKkAuQC6AKsAqwC6AKoAuAC5AKwArAC5AKsAtwC4AK0ArQC4AKwAtgC3AK4ArgC3AK0AtQC2AK8ArwC2AK4AtAC1ALAAsAC1AK8AswC0ALEAsQC0ALAAPwCzAEAAQACzALEABgBfAAMAAwBfAL4AzADNAM4AzgDNAM8AzQDQAM8AzwDQANEA0ADSANEA0QDSANMA0gDUANMA0wDUANUA1ADWANUA1QDWANcA1gDYANcA1wDYANkA2ADaANkA2QDaANsA2gDcANsA2wDcAN0A3ADeAN0A3QDeAN8A3gDgAN8A3wDgAOEA4ADiAOEA4QDiAOMA4gDkAOMA4wDkAOUA5ADmAOUA5QDmAOcA5gDoAOcA5wDoAOkA6ADqAOkA6QDqAOsA6gDsAOsA6wDsAO0A7ADuAO0A7QDuAO8A7gDMAO8A7wDMAM4AzADsAM0AzADuAOwA7ADqAM0AzQDqANAA0ADqAOgA0gDoAOYA1ADmAOQA1gDkAOIA2ADiAOAA2gDgAN4A3ADaAN4A2gDYAOAA2ADWAOIA1gDUAOQA1ADSAOYA0gDQAOgA7wDOAO0A7QDOAOsA6wDOAM8A6QDPANEA5wDRANMA5QDTANUA4wDVANcA4QDXANkA3wDZANsA3QDfANsA3wDhANkA4QDjANcA4wDlANUA5QDnANMA5wDpANEA6QDrAM8A8ADxAPIA8gDxAPMA9ADyAPUA9QDyAPMA9gD0APcA9wD0APUA+AD2APkA+QD2APcA+AD5APoA+gD5APsA+gD7APwA/AD7AP0A/gD8AP8A/wD8AP0AAAH+AAEBAQH+AP8AAgEAAQMBAwEAAQEBBAECAQUBBQECAQMBBAEFAQYBBgEFAQcBBgEHAfAA8AAHAfEA/gAAAQgBCAEAAQkBAAECAQkBCQECAQoBAgEEAQoBCgEEAQsBBAEGAQsBCwEGAQwBBgHwAAwBDAHwAA0B8ADyAA0BDQHyAA4B8QAFAfMA8QAHAQUB8wAFAfcA9QDzAPcAAQH/AAMBAwH/AP0A+QD9APsA+QADAf0A+QD3AAMBAwH3AAUB8gD0AA4BDgH0AA8B9AD2AA8BDwH2ABAB9gD4ABABEAH4ABEB+AD6ABEBEQH6ABIB+gD8ABIBEgH8ABMB/gAIAfwA/AAIARMBDAENAQsBCwENAQ4BEAEOAQ8BEAELAQ4BEAERAQsBCwERAQoBCgERARMBCAEKARMBCAEJAQoBEQESARMB'],
+  whinge: ['1P8LAAUBLADa/wUB1P/a/wUBLAALAAUB4v8qAAUBHgAqAAUB9f80AAUBCwA0AAUB9f80ABIB4v8qABIB1P/a/xIB1P8LABIBLAALABIBLADa/xIBHgAqABIBCwA0ABIB1P8LAO7+LADa/+7+1P/a/+7+LAALAO7+4v8qAO7+HgAqAO7+9f80AO7+CwA0AO7+9f80APv+4v8qAPv+1P/a//v+1P8LAPv+LAALAPv+LADa//v+HgAqAPv+CwA0APv+yv/a/+7+NgDa//v+NgDa/+7+yv/a//v+yv/a/wUBNgDa/wUByv/a/xIBNgDa/xIBwf/B/5ABPgDB/3D+PgDB/5ABwf/B/3D+JgAxAPv+NgANAAUBNgANAPv+JgAxAAUByv8NAPv+yv8NAAUB2v8xAPv+2v8xAAUByv8LABIB2v8xAJAB2v8xABIByv8LAJAByv8LAHD+yv/a/3D+yv8LAO7+8v8+AAUB8v8+APv+DgA+APv+DgA+AAUBNgALABIBJgAxABIB8v8+ABIBDgA+ABIBDgA+AHD+JgAxAO7+JgAxAHD+DgA+AO7+2v8xAHD+8v8+AO7+8v8+AHD+2v8xAO7+NgALAHD+NgALAO7+wf/O/3D+PgDO/3D+NgDa/3D+PgDO/5ABNgDa/5ABJgAxAJABNgALAJABwf/O/5AByv/a/5AB8v8+AJABDgA+AJAB',
+    'AAABAAIAAAACAAAAAQAAAAMAAQADAAEAAwAAAAQAAwAEAAMAAwAEAAUAAwAFAAMABQAEAAYABQAGAAUABQAGAAcABQAHAAUABAAIAAYABAAGAAQACAAEAAkACAAJAAgACgAAAAIACgACAAoAAAAKAAsAAAALAAAADAAKAA0ADAANAAwACgAMAAsACgALAAoACwAMAAkACwAJAAsACQAMAA4ACQAOAAkACQAOAAgACQAIAAkACAAOAA8ACAAPAAgAAwANAAEAAwABAAMADQADAAwADQAMAA0ABQAMAAMABQADAAUADAAFAA4ADAAOAAwABwAOAAUABwAFAAcADgAHAA8ADgAPAA4ADQACAAEADQABAA0AAgANAAoAAgAKAAIACwAEAAAACwAAAAsABAALAAkABAAJAAQABgAPAAcABgAHAAYADwAGAAgADwAIAA8AEAARABIAEAASABAAEQAQABMAEQATABEAEwAQABQAEwAUABMAEwAUABUAEwAVABMAFQAUABYAFQAWABUAFQAWABcAFQAXABUAFAAYABYAFAAWABQAGAAUABkAGAAZABgAGgAQABIAGgASABoAEAAaABsAEAAbABAAHAAaAB0AHAAdABwAGgAcABsAGgAbABoAGwAcABkAGwAZABsAGQAcAB4AGQAeABkAGQAeABgAGQAYABkAGAAeAB8AGAAfABgAEwAdABEAEwARABMAHQATABwAHQAcAB0AFQAcABMAFQATABUAHAAVAB4AHAAeABwAFwAeABUAFwAVABcAHgAXAB8AHgAfAB4AHQASABEAHQARAB0AEgAdABoAEgAaABIAGwAUABAAGwAQABsAFAAbABkAFAAZABQAFgAfABcAFgAXABYAHwAWABgAHwAYAB8AIAAhACIAIQAgACMAIwAgACQAJQAmACcAJgAlACQAJgAkACAAKAApACoAKQAoACsALAAtAC4ALQAsAC8AJAAwACMAMAAkADEALgAlACEAJQAuAC0AMQAyADAAMgAxADMANAA1ADYANQA0ADcAIAA4ADkAOAAgADoAIwAlACEAJQAjACQAMgA7ADwAOwAyADMAPQAvACwALwA9AD4APAA+AD0APgA8ADsAMAAhACMAIQAwAC4ALgAwADIALgAyACwALAAyADwALAA8AD0ANAAnACYAJwA0AD8APwA0ADYAPwA2AEAAQAA2AEEAQABBAEIAQwBEAEUARABDAEYARwBIAEkASABHAEoASQBGAEMARgBJAEgARABLAEUASwBEAEwATAAgACIAIABMADoAOgBMAEoASgBMAEQASgBEAEgASABEAEYATQApACsAKQBNAE4ATgBNADkATgA5AE8ATwA5ADgATwA4AEsASwA4AEcASwBHAEUARQBHAEkARQBJAEMAOABKAEcASgA4ADoAIgBOAE8ATgAiAFAAUAAiACEAUAAhACUAUAAlACcAUAAnAFEAUAApAE4AKQBQACoAUgA/AEAAPwBSAFMAKgBUACgAVAAqAFAAVABQAFUAVQBQAFEAVQBRADcANwBRAFMANwBTAFIANwBSADUANQBSAFYAVgBSAFcAVQA0ACYANABVADcAVAA5AE0AOQBUACAAIABUACYAJgBUAFUAQgBSAEAAUgBCAFcAQQBXAEIAVwBBAFYANgBWAEEAVgA2ADUAKwBUAE0AVAArACgALQAkACUAJAAtADEAMQAtAC8AMQAvADMAMwAvADsAOwAvAD4A'],
+};
 
 // ═════════════════════════════════════════════════ KAPI / PENCERE: DUVARA OTURAN BOŞLUK ═════════════════════════════════════════════════
 /* Goker, 17 Aralık 2026 — "kapıyı duvara yerleştirdikten sonra kapının boşluğunu duvardan çıkarsın, sonradan taşınabilsin, ölçüsü
@@ -3138,6 +3271,7 @@ function openMat(m: OMat, col?: string): THREE.Material {
     : m === 'sill' ? std({ color: '#ddd3c2', roughness: 0.28 })
     : m === 'groove' ? std({ color: '#9f978b', roughness: 0.85 })
     : m === 'dark' ? std({ color: '#3f464b', roughness: 0.4, metalness: 0.3 })
+    : m === 'rubber' ? std({ color: '#262628', roughness: 0.75 })
     : m === 'slat' ? std({ color: '#a9aeb3', roughness: 0.5, metalness: 0.2 })
     : m === 'panel' ? std({ color: col ?? '#e9e2d3', roughness: 0.6 })
     : m === 'pvc' ? std({ color: '#fbfbf9', roughness: 0.32 })
@@ -3146,27 +3280,114 @@ function openMat(m: OMat, col?: string): THREE.Material {
   OMATS.set(key, x);
   return x;
 }
-/** Parçalar → malzeme başına tek geometri (x-z dış hattı y boyunca çekilir). */
-function openGeometry(ps: OPiece[]): { mat: THREE.Material; geo: THREE.BufferGeometry; lay: OLayer | 'wall' }[] {
-  const by = new Map<string, { m: OMat; c?: string; gs: THREE.BufferGeometry[] }>();
+/** Süpürme geometrisi (x, z, y düzeninde — çekme geometrisiyle aynı): profil her yol noktasında gönyeli halka; yumuşak profil köşelerinde
+ *  (yuvarlatma) ortak normal, keskin köşede ayrı. Açık yolun uçları kapatılır. */
+function sweepGeo({ path, closed, pr }: OSweep): THREE.BufferGeometry | null {
+  const V = miterOf(path, closed), n = V.length, np = pr.length;
+  if (n < 2 || np < 3) return null;
+  const segs = closed ? n : n - 1;
+  const at = (i: number, j: number) => { const v = V[i % n], q = pr[j % np]; return new THREE.Vector3(v.p[0] + v.m[0] * q[0] * v.k, v.p[1] + v.m[1] * q[0] * v.k, q[1]); };
+  const smooth = pr.map((p, j) => {
+    const a = pr[(j - 1 + np) % np], b = pr[(j + 1) % np], ux = p[0] - a[0], uy = p[1] - a[1], wx = b[0] - p[0], wy = b[1] - p[1];
+    const l = Math.hypot(ux, uy) * Math.hypot(wx, wy);
+    return l > 0 && (ux * wx + uy * wy) / l > Math.cos(0.62);
+  });
+  const pos: number[] = [], nor: number[] = [];
+  const put = (v: THREE.Vector3, nn: THREE.Vector3) => { pos.push(v.x, v.y, v.z); nor.push(nn.x, nn.y, nn.z); };
+  const e1 = new THREE.Vector3(), e2 = new THREE.Vector3();
+  let R0 = pr.map((_, j) => at(0, j));
+  for (let s = 0; s < segs; s++) {
+    const R1 = pr.map((_, j) => at(s + 1, j));
+    const F = pr.map((_, j) => { e1.subVectors(R1[j], R0[j]); e2.subVectors(R0[(j + 1) % np], R0[j]); const f = new THREE.Vector3().crossVectors(e1, e2); return f.lengthSq() > 1e-12 ? f.normalize() : f; });
+    const nv = (j: number, own: number) => (smooth[j] ? new THREE.Vector3().addVectors(F[(j - 1 + np) % np], F[j]).normalize() : F[own]);
+    for (let j = 0; j < np; j++) {
+      const j2 = (j + 1) % np;
+      if (F[j].lengthSq() < 0.5) continue;
+      const na = nv(j, j), nb = smooth[j2] ? new THREE.Vector3().addVectors(F[j], F[j2]).normalize() : F[j];
+      put(R0[j], na); put(R1[j], na); put(R1[j2], nb);
+      put(R0[j], na); put(R1[j2], nb); put(R0[j2], nb);
+    }
+    R0 = R1;
+  }
+  if (!closed) {   // uç kapakları
+    const tri = THREE.ShapeUtils.triangulateShape(pr.map(([x, y]) => new THREE.Vector2(x, y)), []);
+    for (const i of [0, n - 1]) {
+      const R = pr.map((_, j) => at(i, j));
+      for (const [a, b, c] of tri) {
+        const f = new THREE.Vector3().crossVectors(e1.subVectors(R[b], R[a]), e2.subVectors(R[c], R[a])).normalize();
+        put(R[a], f); put(R[b], f); put(R[c], f);
+      }
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  return g;
+}
+/** DWG ağı → geometri (x, z, y düzeninde). Normaller 40°'den keskin kenarda ayrılır (rozet kenarı keskin, kol gövdesi yumuşak). */
+function meshGeo(r: OMeshRef): THREE.BufferGeometry {
+  const { v, i } = omesh(r.id), cs = Math.cos(r.r ?? 0), sn = Math.sin(r.r ?? 0), nv = v.length / 3, nt = i.length / 3;
+  const P = new Float32Array(nv * 3);
+  for (let k = 0; k < nv; k++) {
+    const a = v[3 * k] / 10, b = v[3 * k + 1] / 10, c = v[3 * k + 2] / 10;
+    P[3 * k] = r.x + r.sx * (a * cs - c * sn); P[3 * k + 1] = r.z + a * sn + c * cs; P[3 * k + 2] = r.y + r.sy * b;
+  }
+  // (a, b, c) → (x, z, y) dönüşümü sx·sy > 0 iken yön çevirir: üçgen sırası düzeltilir (normaller dışa).
+  const flip = r.sx * r.sy > 0, I = new Uint32Array(nt * 3);
+  for (let t = 0; t < nt; t++) { I[3 * t] = i[3 * t]; I[3 * t + 1] = i[3 * t + (flip ? 2 : 1)]; I[3 * t + 2] = i[3 * t + (flip ? 1 : 2)]; }
+  const FN = new Float32Array(nt * 3), adj: number[][] = Array.from({ length: nv }, () => []);
+  const A = new THREE.Vector3(), B = new THREE.Vector3(), C = new THREE.Vector3();
+  for (let t = 0; t < nt; t++) {
+    A.fromArray(P, 3 * I[3 * t]); B.fromArray(P, 3 * I[3 * t + 1]); C.fromArray(P, 3 * I[3 * t + 2]);
+    B.sub(A); C.sub(A); B.cross(C).normalize(); B.toArray(FN, 3 * t);
+    for (let q = 0; q < 3; q++) adj[I[3 * t + q]].push(t);
+  }
+  const pos = new Float32Array(nt * 9), nor = new Float32Array(nt * 9), s = new THREE.Vector3(), f = new THREE.Vector3(), o = new THREE.Vector3();
+  for (let t = 0; t < nt; t++) {
+    f.fromArray(FN, 3 * t);
+    for (let q = 0; q < 3; q++) {
+      const vi = I[3 * t + q];
+      s.set(0, 0, 0);
+      for (const u of adj[vi]) { o.fromArray(FN, 3 * u); if (o.dot(f) > 0.76) s.add(o); }
+      if (s.lengthSq() < 1e-9) s.copy(f);
+      s.normalize();
+      pos.set(P.subarray(3 * vi, 3 * vi + 3), 9 * t + 3 * q); nor.set([s.x, s.y, s.z], 9 * t + 3 * q);
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  g.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+  return g;
+}
+/** Parçalar → malzeme başına tek geometri (çekme / süpürme / DWG ağı). ne (kontursuz) parçalar ayrı tutulur. */
+function openGeometry(ps: OPiece[]): { mat: THREE.Material; geo: THREE.BufferGeometry; lay: OLayer | 'wall'; ne: boolean }[] {
+  const by = new Map<string, { m: OMat; c?: string; ne: boolean; gs: THREE.BufferGeometry[] }>();
   for (const p of ps) {
-    if (p.y1 - p.y0 < 0.05 || p.o.length < 3) continue;
-    const sh = new THREE.Shape(p.o.map(([x, z]) => new THREE.Vector2(x, z)));
-    for (const h of p.h ?? []) sh.holes.push(new THREE.Path(h.map(([x, z]) => new THREE.Vector2(x, z))));
-    const g = new THREE.ExtrudeGeometry(sh, { depth: p.y1 - p.y0, bevelEnabled: false, curveSegments: 1 });
-    g.translate(0, 0, p.y0);
-    const c = p.m === 'leaf' || p.m === 'panel' || p.m === 'frame' ? p.c : undefined, k = p.m + (c ?? '');
-    const e = by.get(k) ?? { m: p.m, c, gs: [] };
+    let g: THREE.BufferGeometry | null;
+    if (p.sw) g = sweepGeo(p.sw);
+    else if (p.ms) g = meshGeo(p.ms);
+    else {
+      if (p.y1 - p.y0 < 0.05 || p.o.length < 3) continue;
+      const sh = new THREE.Shape(p.o.map(([x, z]) => new THREE.Vector2(x, z)));
+      for (const h of p.h ?? []) sh.holes.push(new THREE.Path(h.map(([x, z]) => new THREE.Vector2(x, z))));
+      g = new THREE.ExtrudeGeometry(sh, { depth: p.y1 - p.y0, bevelEnabled: false, curveSegments: 1 });
+      g.translate(0, 0, p.y0);
+      g.deleteAttribute('uv');
+      g.clearGroups();
+    }
+    if (!g) continue;
+    const c = p.m === 'leaf' || p.m === 'panel' || p.m === 'frame' ? p.c : undefined, ne = !!p.ne, k = p.m + (c ?? '') + (ne ? '|ne' : '');
+    const e = by.get(k) ?? { m: p.m, c, ne, gs: [] };
     e.gs.push(g); by.set(k, e);
   }
-  return [...by.values()].map(({ m, c, gs }) => {
+  return [...by.values()].map(({ m, c, ne, gs }) => {
     const geo = (gs.length > 1 ? mergeGeometries(gs, false) : gs[0]) ?? gs[0];
     if (geo !== gs[0] || gs.length > 1) for (const g of gs) if (g !== geo) g.dispose();
     if (m === 'wall') {   // duvar malzemesi köşe rengi ister (yükseklik gölgelemesi)
       const n = geo.getAttribute('position').count;
       geo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(n * 3).fill(0.96), 3));
     }
-    return { mat: openMat(m, c), geo, lay: layerOfMat(m) };
+    return { mat: openMat(m, c), geo, lay: layerOfMat(m), ne };
   });
 }
 /** Model (x sağa, z yukarı, y duvar içine) → dünya: konum / dönüş / ölçek (aynalı taban da olabilir → çift yüzlü malzeme). */
@@ -3193,7 +3414,7 @@ const OpeningMesh: React.FC<{ f: OFrame; look: WallLook; bad?: boolean; show: Re
   const edges = useMemo(() => {
     const solid: [number, number, number][] = [], glass: [number, number, number][] = [];
     for (const x of parts) {
-      if (x.lay === 'wall' || !show[x.lay]) continue;
+      if (x.lay === 'wall' || x.ne || !show[x.lay]) continue;
       const e = new THREE.EdgesGeometry(x.geo, 24), a = e.getAttribute('position'), out = x.lay === 'glass' ? glass : solid;
       for (let i = 0; i < a.count; i++) out.push([a.getX(i), a.getY(i), a.getZ(i)]);
       e.dispose();
@@ -4187,7 +4408,7 @@ export const SideTabs: React.FC = () => {
 /** Model önizlemesi (içeriden önden görünüş, sahnedeki modelle aynı üreticiden) — bir kez SVG veri adresi olarak üretilir. */
 const OART = new Map<string, string>();
 const OART_FILL: Record<OMat, string> = { frame: '#fbfaf7', pvc: '#fdfdfc', leaf: '#f5f2eb', glass: '#b7cddd', metal: '#26262a', chrome: '#9aa0a6', sill: '#ddd4c4', gold: '#a8893f',
-  groove: '#b6aea2', wall: '#e2ddd4', panel: '#eee8da', dark: '#4a5258', slat: '#a3a8ad' };
+  groove: '#b6aea2', wall: '#e2ddd4', panel: '#eee8da', dark: '#4a5258', slat: '#a3a8ad', rubber: '#2a2a2c' };
 function openArt(md: OModel): string {
   const hit = OART.get(md.id);
   if (hit) return hit;
