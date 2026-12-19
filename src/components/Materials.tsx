@@ -8,7 +8,7 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { useThree } from '@react-three/fiber';
-import { ChevronRight, Copy, Eraser, Paintbrush, Pencil, Pipette, Plus, RotateCw, Search, Trash2, Upload, X } from 'lucide-react';
+import { Check, ChevronRight, Copy, Eraser, ExternalLink, Loader2, Paintbrush, Pencil, Pipette, Plus, RotateCw, Search, Trash2, Upload, X } from 'lucide-react';
 import { useAppStore, useChrome, MAT_W, PANEL_SLIDE, playPanelEntrance, type SceneToolStatus } from '../store';
 import { useDraft, setMatOpen } from './Draft';
 import { P, PANEL_CSS } from './DraftView';
@@ -16,6 +16,7 @@ import { UI_FONT, MONO_FONT } from './Ui';
 import {
   FINISHES, type Grain, type MatCategory, type MatMode, type YMat, addCategory, addMat, addType, assignMat, deleteCategory, deleteMat, duplicateMat, finishKey, importImage,
   loadMaterials, matFlat, matThumb, matUseCount, patchMat, renameCategory, rotateMat, selectMat, setMatMode, setMatTool, setOpenCat, setPreview, targetOf, useMats, type MatTarget,
+  PH_CATS, phAdded, phAssets, phImport, phPage, type PhAsset,
 } from './MaterialService';
 
 // ═════════════════════════════════════════ STİL ═════════════════════════════════════════
@@ -180,6 +181,46 @@ const CSS = `
 .mt-addcat{display:flex;align-items:center;justify-content:center;gap:7px;margin:12px 12px 18px;width:calc(100% - 24px);height:34px;border:none;border-radius:10px;background:transparent;
   box-shadow:inset 0 0 0 1.5px #e4ddd3;color:var(--mute);font:600 11.5px ${UI_FONT};cursor:pointer;outline:none;transition:box-shadow .15s,color .15s,background .15s}
 .mt-addcat:hover{box-shadow:inset 0 0 0 1.5px var(--acc);color:var(--acc);background:#fffaf6}
+.mt-tabs{position:relative;display:grid;grid-template-columns:1fr 1fr;margin:0 12px 10px;padding:3px;border-radius:10px;background:#efebe4}
+.mt-tabs .pill{position:absolute;top:3px;bottom:3px;left:3px;width:calc((100% - 6px) / 2);border-radius:8px;background:#fff;box-shadow:0 1px 2px rgba(40,30,20,.12);transition:transform .38s ${EASE}}
+.mt-tabs button{position:relative;z-index:1;height:28px;border:none;background:transparent;cursor:pointer;outline:none;font:600 11.5px ${UI_FONT};color:var(--mute);transition:color .2s}
+.mt-tabs button.on{color:var(--ink)}
+.ph-chips{display:flex;gap:5px;overflow-x:auto;padding:0 12px 9px;scrollbar-width:none}
+.ph-chips::-webkit-scrollbar{display:none}
+.ph-chip{flex-shrink:0;height:26px;padding:0 11px;border:none;border-radius:99px;background:#fff;box-shadow:0 0 0 1px var(--line);font:600 11px ${UI_FONT};color:var(--mute);cursor:pointer;outline:none;
+  transition:background .15s,color .15s,box-shadow .15s}
+.ph-chip:hover{color:var(--ink);box-shadow:0 0 0 1px #d6cec3}
+.ph-chip.on{background:var(--ink);color:#fff;box-shadow:none}
+.ph-bar{display:grid;grid-template-columns:minmax(0,1fr) 104px;gap:6px;align-items:center;padding:0 12px 10px}
+.ph-bar .mt-search{margin:0;min-width:0;animation:none}
+.ph-bar .mt-selw{min-width:0}
+.ph-bar .mt-sel{height:32px;border-radius:9px;background:#fff;box-shadow:0 0 0 1px var(--line)}
+.ph-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;padding:0 12px 10px}
+@keyframes phIn{0%{opacity:0;transform:translateY(14px) scale(.96)}100%{opacity:1;transform:none}}
+.ph-tile{position:relative;display:flex;flex-direction:column;border:none;padding:0;background:#fff;border-radius:12px;box-shadow:0 0 0 1px var(--line);cursor:pointer;outline:none;text-align:left;
+  overflow:hidden;animation:phIn .5s ${EASE} backwards;transition:box-shadow .2s,transform .3s ${EASE}}
+.ph-tile:hover{box-shadow:0 0 0 1px #d6cec3,0 12px 22px -16px rgba(40,30,20,.5);transform:translateY(-2px)}
+.ph-tile .im{position:relative;aspect-ratio:1;background:#efebe4;overflow:hidden}
+.ph-tile .im img{width:100%;height:100%;object-fit:cover;display:block;transition:transform .6s ${EASE}}
+.ph-tile:hover .im img{transform:scale(1.06)}
+.ph-tile .tx{padding:7px 9px 8px;display:flex;flex-direction:column;gap:1px}
+.ph-tile .tx b{font:600 11px ${UI_FONT};color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ph-tile .tx small{font:500 10px ${MONO_FONT};color:var(--faint)}
+.ph-act{position:absolute;right:7px;bottom:7px;height:24px;padding:0 9px;border-radius:99px;display:flex;align-items:center;gap:4px;background:rgba(255,255,255,.94);
+  box-shadow:0 1px 4px rgba(40,30,20,.22);font:650 10.5px ${UI_FONT};color:var(--body);opacity:0;transform:translateY(4px);transition:opacity .2s,transform .25s ${EASE}}
+.ph-tile:hover .ph-act,.ph-act.busy,.ph-act.done{opacity:1;transform:none}
+.ph-act.done{background:#ecfdf5;color:#047857}
+.ph-act.busy svg{animation:phSpin .8s linear infinite}
+@keyframes phSpin{to{transform:rotate(360deg)}}
+.ph-more{display:block;margin:0 12px 12px;width:calc(100% - 24px);height:32px;border:none;border-radius:9px;background:#fff;box-shadow:0 0 0 1px var(--line);font:600 11px ${UI_FONT};
+  color:var(--mute);cursor:pointer;outline:none}
+.ph-more:hover{color:var(--ink);box-shadow:0 0 0 1px #d6cec3}
+.ph-err{margin:0 12px 10px;padding:9px 11px;border-radius:10px;background:#fef2f2;box-shadow:0 0 0 1px #fecaca;font:500 11px ${UI_FONT};color:#b91c1c;display:flex;flex-direction:column;gap:4px}
+.ph-err a{color:#b91c1c;font-weight:650}
+.ph-credit{padding:4px 16px 16px;font:500 10.5px ${UI_FONT};color:var(--faint);text-align:center}
+.ph-credit a{color:var(--mute);text-decoration:none;border-bottom:1px solid #ddd6cc}
+.mt-src{font:500 10.5px ${UI_FONT};color:var(--faint);text-decoration:none}
+.mt-src:hover{color:var(--acc)}
 .mt-empty{padding:28px 20px;text-align:center;font:500 11.5px ${UI_FONT};color:var(--faint)}
 `;
 
@@ -339,7 +380,7 @@ function MatCard({ m, cats }: { m: YMat; cats: MatCategory[] }) {
       </div>
 
       <div className="mt-foot">
-        <span>{used ? `Used ${used}×` : 'Not used yet'}</span>
+        <span>{used ? `Used ${used}×` : 'Not used yet'}{m.src === 'Poly Haven' && m.srcId && <> · <a className="mt-src" href={phPage(m.srcId)} target="_blank" rel="noreferrer" title="Source — CC0">Poly Haven</a></>}</span>
         <button className="mt-fb" onClick={() => duplicateMat(m.id)} title="Duplicate"><Copy size={12} strokeWidth={2} />Copy</button>
         <button className="mt-fb del" onClick={() => deleteMat(m.id)} title={used ? 'Delete — where it is used goes back to plain' : 'Delete'}><Trash2 size={12} strokeWidth={2} /></button>
       </div>
@@ -410,12 +451,85 @@ function useReveal(root: React.RefObject<HTMLDivElement>, dep: unknown): void {
   }, [root, dep]);
 }
 
+// ═════════════════════════════════════════ POLY HAVEN ═════════════════════════════════════════
+/** Poly Haven çevrimiçi kütüphanesi: kategori çipleri · arama · "Add to" · 2'li doku ızgarası. Tık → indirilir, kütüphaneye malzeme olur. */
+const PH_PAGE = 40;
+function PolyHavenView({ cats, onShow }: { cats: MatCategory[]; onShow: (id: string) => void }) {
+  const mats = useMats(s => s.mats);
+  const [cat, setCat] = useState('wood'), [q, setQ] = useState(''), [target, setTarget] = useState(''), [n, setN] = useState(PH_PAGE);
+  const [list, setList] = useState<PhAsset[] | null>(null), [err, setErr] = useState<{ text: string; id?: string } | null>(null);
+  const [busy, setBusy] = useState<Record<string, boolean>>({});
+  useEffect(() => {
+    let alive = true;
+    setList(null); setErr(null); setN(PH_PAGE);
+    phAssets(cat).then(l => { if (alive) setList(l); }).catch(e => { if (alive) setErr({ text: `Could not reach Poly Haven — ${(e as Error).message || 'network blocked'}.` }); });
+    return () => { alive = false; };
+  }, [cat]);
+  const ql = q.trim().toLowerCase();
+  const shown = (list ?? []).filter(a => !ql || a.name.toLowerCase().includes(ql) || a.tags.some(t => t.includes(ql)));
+  const add = async (a: PhAsset) => {
+    const have = phAdded(a.id, mats);
+    if (have) { onShow(have.id); return; }
+    if (busy[a.id]) return;
+    setBusy(b => ({ ...b, [a.id]: true })); setErr(null);
+    try { await phImport(a, cat, target || null); }
+    catch (e) { setErr({ text: `${a.name} could not be downloaded — ${(e as Error).message || 'network blocked'}.`, id: a.id }); }
+    finally { setBusy(b => { const c = { ...b }; delete c[a.id]; return c; }); }
+  };
+  const m = (v: number) => (v >= 1000 ? `${(v / 1000).toFixed(v % 1000 ? 1 : 0)} m` : `${Math.round(v)} mm`);
+  return (
+    <>
+      <div className="ph-chips">
+        {PH_CATS.map(c => <button key={c.k} className={`ph-chip${cat === c.k ? ' on' : ''}`} onClick={() => setCat(c.k)}>{c.label}</button>)}
+      </div>
+      <div className="ph-bar">
+        <label className="mt-search"><Search size={13} strokeWidth={2} />
+          <input value={q} onChange={e => { setQ(e.target.value); setN(PH_PAGE); }} placeholder="Oak, walnut, linen…" spellCheck={false}
+            onKeyDown={e => { if (e.key === 'Escape') { e.stopPropagation(); setQ(''); } }} />
+        </label>
+        <Sel value={target} title="Category the downloaded material goes to — Auto: by its kind (Veneer, Floor, Fabric, Metal, Wall)"
+          options={[['', 'Add to: Auto'], ...cats.map(c => [c.id, c.name] as [string, string])]} onChange={setTarget} />
+      </div>
+      {err && (
+        <div className="ph-err">{err.text}
+          {err.id && <a href={phPage(err.id)} target="_blank" rel="noreferrer">Open it on polyhaven.com — download the colour (Diffuse) JPG and drop it on a material <ExternalLink size={10} style={{ verticalAlign: -1 }} /></a>}
+        </div>
+      )}
+      {!list && !err ? <div className="mt-empty">Loading Poly Haven…</div> : (
+        <>
+          <div className="ph-grid">
+            {shown.slice(0, n).map((a, i) => {
+              const have = phAdded(a.id, mats), b = !!busy[a.id];
+              return (
+                <button key={a.id} className="ph-tile" style={{ animationDelay: `${Math.min(i % PH_PAGE, 12) * 30}ms` }} onClick={() => void add(a)} data-ph={a.id}
+                  title={have ? `${a.name} — in your library (click to show it)` : `${a.name} — click to add it to your materials (CC0)`}>
+                  <div className="im">
+                    <img src={a.thumb} alt="" loading="lazy" crossOrigin="anonymous" draggable={false} />
+                    <span className={`ph-act${b ? ' busy' : have ? ' done' : ''}`}>
+                      {b ? <><Loader2 size={11} strokeWidth={2.4} />Adding</> : have ? <><Check size={11} strokeWidth={2.6} />Added</> : <><Plus size={11} strokeWidth={2.6} />Add</>}
+                    </span>
+                  </div>
+                  <div className="tx"><b>{a.name}</b><small>{m(a.dims[0])} × {m(a.dims[1])}</small></div>
+                </button>
+              );
+            })}
+          </div>
+          {shown.length > n && <button className="ph-more" onClick={() => setN(n + PH_PAGE)}>Show more · {shown.length - n}</button>}
+          {list && !shown.length && <div className="mt-empty">Nothing matches “{q}”</div>}
+        </>
+      )}
+      <div className="ph-credit">Textures by <a href="https://polyhaven.com/textures" target="_blank" rel="noreferrer">Poly Haven</a> · CC0, free for any use</div>
+    </>
+  );
+}
+
 // ═════════════════════════════════════════ PANEL ═════════════════════════════════════════
 export const MaterialsPanel: React.FC = () => {
   const open = useDraft(s => s.matOpen), drawer = useAppStore(s => !!s.drawerEdit), chromeBottom = useChrome().bottom;
   const loaded = useMats(s => s.loaded), cats = useMats(s => s.cats), mats = useMats(s => s.mats), openCat = useMats(s => s.openCat);
   const selId = useMats(s => s.selId), brush = useMats(s => s.brush), tool = useMats(s => s.tool), mode = useMats(s => s.mode);
   const [q, setQ] = useState(''), [searching, setSearching] = useState(false), [renaming, setRenaming] = useState<string | null>(null);
+  const [view, setView] = useState<'lib' | 'ph'>('lib');
   const rootRef = useRef<HTMLDivElement>(null), scrollRef = useRef<HTMLDivElement>(null), was = useRef(open);
   useEffect(() => {
     if (open) {
@@ -439,7 +553,18 @@ export const MaterialsPanel: React.FC = () => {
     return () => window.removeEventListener('keydown', key, true);
   }, [open]);
   const ql = q.trim().toLowerCase();
-  useReveal(scrollRef, `${openCat}|${selId}|${ql}|${mats.length}|${loaded}|${open}`);
+  // Seçilen malzeme görünmüyorsa (Poly Haven'dan "Added" → kütüphanede göster, damlalık) liste ona kayar.
+  useEffect(() => {
+    if (view !== 'lib' || !selId) return;
+    const t = setTimeout(() => {
+      const root = scrollRef.current, el = root?.querySelector(`[data-mat="${selId}"]`) as HTMLElement | null;
+      if (!root || !el) return;
+      const r = el.getBoundingClientRect(), b = root.getBoundingClientRect();
+      if (r.top < b.top || r.bottom > b.bottom) el.scrollIntoView({ block: 'start', behavior: 'smooth' });
+    }, 120);
+    return () => clearTimeout(t);
+  }, [selId, view]);
+  useReveal(scrollRef, `${openCat}|${selId}|${ql}|${mats.length}|${loaded}|${open}|${view}`);
   if (drawer) return null;
 
   const catName = (id: string) => cats.find(c => c.id === id)?.name ?? '';
@@ -462,10 +587,16 @@ export const MaterialsPanel: React.FC = () => {
         <div className="mt-head">
           <b>Materials</b><i>{loaded ? mats.length : '…'}</i>
           <span style={{ flex: 1 }} />
-          <button className={`mt-ib${searching ? ' on' : ''}`} onClick={() => { setSearching(!searching); if (searching) setQ(''); }} title="Search" aria-pressed={searching}><Search size={15} strokeWidth={2} /></button>
+          {view === 'lib' && <button className={`mt-ib${searching ? ' on' : ''}`} onClick={() => { setSearching(!searching); if (searching) setQ(''); }} title="Search" aria-pressed={searching}><Search size={15} strokeWidth={2} /></button>}
           <button className="mt-ib" onClick={() => setMatOpen(false)} aria-label="Close" title="Close the panel"><X size={16} strokeWidth={2} /></button>
         </div>
-        {searching && (
+        <div className="mt-tabs" role="tablist">
+          <span className="pill" style={{ transform: `translateX(${view === 'ph' ? 100 : 0}%)` }} />
+          <button className={view === 'lib' ? 'on' : ''} onClick={() => setView('lib')} role="tab" aria-selected={view === 'lib'} data-mat-view="lib">My library</button>
+          <button className={view === 'ph' ? 'on' : ''} onClick={() => { setView('ph'); setSearching(false); setQ(''); }} role="tab" aria-selected={view === 'ph'} data-mat-view="ph"
+            title="Free CC0 textures from Poly Haven — click one to add it to your library">Poly Haven</button>
+        </div>
+        {view === 'lib' && searching && (
           <label className="mt-search">
             <Search size={13} strokeWidth={2} />
             <input autoFocus value={q} onChange={e => setQ(e.target.value)} placeholder="Name, type or category" spellCheck={false}
@@ -503,7 +634,7 @@ export const MaterialsPanel: React.FC = () => {
         </div>
 
         <div ref={scrollRef} className="mt-scroll dp-scroll">
-          {!loaded ? <div className="mt-empty">Loading…</div> : (
+          {view === 'ph' ? <PolyHavenView cats={sorted} onShow={id => { setView('lib'); selectMat(id); }} /> : !loaded ? <div className="mt-empty">Loading…</div> : (
             <>
               {sorted.map(c => {
                 const list = mats.filter(m => m.cat === c.id).filter(match);

@@ -47,12 +47,13 @@ export interface YMat {
   metal: boolean;
   /** 0..1 (cam) */ opacity: number;
   createdAt: number;
+  /** kaynak (indirilen kütüphane) — kartta atıf: "Poly Haven" + varlık kimliği */ src?: string; srcId?: string;
 }
 export const FINISHES: Array<{ key: string; label: string; v: number }> = [
   { key: 'matt', label: 'Matt', v: 0.85 }, { key: 'satin', label: 'Satin', v: 0.5 }, { key: 'gloss', label: 'Gloss', v: 0.2 }, { key: 'mirror', label: 'Mirror', v: 0.04 },
 ];
 export const finishKey = (v: number) => FINISHES.reduce((b, f) => (Math.abs(f.v - v) < Math.abs(b.v - v) ? f : b), FINISHES[0]).key;
-export const DEFAULT_TYPES = ['Board', 'Edge band', 'Veneer', 'Lacquer', 'Paint', 'Flooring', 'Stone', 'Metal', 'Glass'];
+export const DEFAULT_TYPES = ['Board', 'Edge band', 'Veneer', 'Lacquer', 'Paint', 'Flooring', 'Stone', 'Metal', 'Glass', 'Fabric', 'Leather'];
 
 // ═════════════════════════════════════════ DEPO ═════════════════════════════════════════
 /** UYGULAMA KİPİ (Goker, 19 Ara 2026): Nesneye ata (tıklanan tek nesne) · Modülün katmanına ata (o dolabın / kapı-pencerenin o katmandaki bütün
@@ -266,7 +267,7 @@ export function addType(t: string): void {
 }
 
 /** Görüntü yükle: en uzun kenar ≤ 2048 px'e küçültülür, desen yönü kestirilir (dikse 90° sanal dönüş), gerçek ölçü oranı görüntüden. */
-export async function importImage(id: string, file: File): Promise<void> {
+export async function importImage(id: string, file: File, opt?: { /** görüntünün gerçek ölçüsü (mm, görüntü yönünde) */ dims?: [number, number]; grain?: Grain }): Promise<void> {
   const bmp = await createImageBitmap(file);
   const k = Math.min(1, 2048 / Math.max(bmp.width, bmp.height)), w = Math.max(1, Math.round(bmp.width * k)), h = Math.max(1, Math.round(bmp.height * k));
   const c = document.createElement('canvas'); c.width = w; c.height = h;
@@ -281,9 +282,11 @@ export async function importImage(id: string, file: File): Promise<void> {
   const rot: Rot = grainIsVertical(c) ? 90 : 0;
   const [gw, gh] = rot === 90 ? [h, w] : [w, h];
   const old = get().mats.find(m => m.id === id);
-  const along = old?.surface === 'image' && old.img ? old.along : 1000;
+  // Gerçek ölçü bilinen görüntüde (Poly Haven) dönüşle yer değiştirir; bilinmiyorsa desen boyu korunur, eni görüntü oranından.
+  const d = opt?.dims, along = d ? Math.round(rot === 90 ? d[1] : d[0]) : old?.surface === 'image' && old.img ? old.along : 1000;
+  const across = d ? Math.round(rot === 90 ? d[0] : d[1]) : Math.round(along * gh / gw);
   // İlk görüntü (renkten dokuya geçiş): desen yönü "önemli" başlar — damarlı yüzeylerin çoğu yönlüdür; kullanıcı Free'ye çevirebilir.
-  patchMat(id, { surface: 'image', img: imgId, proc: undefined, rot, along, across: Math.round(along * gh / gw), color: '#ffffff', grain: old?.surface === 'image' ? old.grain : 'matters' });
+  patchMat(id, { surface: 'image', img: imgId, proc: undefined, rot, along, across, color: '#ffffff', grain: opt?.grain ?? (old?.surface === 'image' ? old.grain : 'matters') });
   if (old?.img && !get().mats.some(x => x.img === old.img)) void idbDel('imgs', old.img);
 }
 /** Desen yönü kestirimi: çizgiler yatay akıyorsa düşey gradyan baskındır. Küçük gri kopyada |dx| ↔ |dy| enerjisi. */
@@ -300,6 +303,74 @@ function grainIsVertical(src: HTMLCanvasElement): boolean {
 export function rotateMat(id: string): void {
   const m = get().mats.find(x => x.id === id); if (!m) return;
   patchMat(id, { rot: (((m.rot + 90) % 360) as Rot), along: m.across, across: m.along });
+}
+
+// ═════════════════════════════════════════ POLY HAVEN (çevrimiçi kütüphane) ═════════════════════════════════════════
+/* Goker (19 Ara 2026): "Poly Haven kütüphanesini kur". Katalog ve dosyalar YAGO'nun kendi tarayıcısından indirilir (api.polyhaven.com —
+   herkese, ticari kullanım dahil ücretsiz; varlıklar CC0). Dokuya tık → 1K renk haritası (Diffuse JPG) indirilir, gerçek ölçüsüyle seçilen
+   kategoriye malzeme olur; desen yönü kendiliğinden X'e yatırılır (importImage). Yalnız renk haritası alınır (uygulama onu kullanıyor;
+   kabartma / pürüzlülük haritaları bellek harcar). Ağ ya da CORS engelinde hata mesajı + polyhaven.com bağlantısı. */
+export interface PhAsset { id: string; name: string; dims: [number, number]; thumb: string; cats: string[]; tags: string[]; downloads: number }
+const PH_API = 'https://api.polyhaven.com';
+export const phPage = (id: string) => `https://polyhaven.com/a/${id}`;
+/** Paneldeki sekmeler: Poly Haven kategorisi → etiket. */
+export const PH_CATS: Array<{ k: string; label: string }> = [
+  { k: 'wood', label: 'Wood' }, { k: 'floor', label: 'Floor' }, { k: 'fabric', label: 'Fabric' }, { k: 'leather', label: 'Leather' }, { k: 'metal', label: 'Metal' },
+  { k: 'tiles', label: 'Tiles' }, { k: 'plaster', label: 'Plaster' }, { k: 'concrete', label: 'Concrete' }, { k: 'brick', label: 'Brick' },
+];
+const phLists = new Map<string, Promise<PhAsset[]>>();
+/** Kategorinin dokuları (en çok indirilen önce). Oturumda bir kez indirilir. */
+export function phAssets(cat: string): Promise<PhAsset[]> {
+  let p = phLists.get(cat);
+  if (!p) {
+    p = (async () => {
+      const r = await fetch(`${PH_API}/assets?t=textures&categories=${encodeURIComponent(cat)}`, { mode: 'cors' });
+      if (!r.ok) throw new Error(`Poly Haven answered ${r.status}`);
+      const j = await r.json() as Record<string, { name: string; dimensions?: number[]; thumbnail_url?: string; categories?: string[]; tags?: string[]; download_count?: number }>;
+      return Object.entries(j).map(([id, a]) => ({
+        id, name: a.name, dims: [a.dimensions?.[0] || 1000, a.dimensions?.[1] || a.dimensions?.[0] || 1000] as [number, number],
+        thumb: a.thumbnail_url || `https://cdn.polyhaven.com/asset_img/thumbs/${id}.png?width=256&height=256`, cats: a.categories ?? [], tags: a.tags ?? [], downloads: a.download_count ?? 0,
+      })).sort((a, b) => b.downloads - a.downloads);
+    })();
+    p.catch(() => phLists.delete(cat));
+    phLists.set(cat, p);
+  }
+  return p;
+}
+/** Poly Haven kategorisine göre YAGO kategorisi / tipi / bitişi / deseni. */
+function phDefaults(a: PhAsset, cat: string): { catName: string; type: string; finish: number; metal: boolean; grain: Grain } {
+  const has = (x: string) => a.cats.includes(x) || a.tags.includes(x);
+  if (cat === 'wood' && has('floor') || cat === 'floor' && has('wood')) return { catName: 'Floor', type: 'Flooring', finish: 0.6, metal: false, grain: 'matters' };
+  if (cat === 'wood') return has('veneer') || has('raw wood') ? { catName: 'Veneer', type: 'Veneer', finish: 0.55, metal: false, grain: 'matters' }
+    : { catName: 'Wood', type: 'Board', finish: 0.6, metal: false, grain: 'matters' };
+  if (cat === 'fabric') return { catName: 'Fabric', type: 'Fabric', finish: 0.95, metal: false, grain: 'free' };
+  if (cat === 'leather') return { catName: 'Fabric', type: 'Leather', finish: 0.6, metal: false, grain: 'free' };
+  if (cat === 'metal') return { catName: 'Metal', type: 'Metal', finish: 0.35, metal: true, grain: has('brushed') ? 'matters' : 'free' };
+  if (cat === 'floor' || cat === 'tiles') return { catName: 'Floor', type: 'Flooring', finish: 0.55, metal: false, grain: 'free' };
+  return { catName: 'Wall', type: 'Paint', finish: 0.9, metal: false, grain: 'free' };
+}
+/** İndirilmiş mi (kütüphanede bu kaynaktan malzeme var mı). */
+export const phAdded = (id: string, mats: YMat[] = get().mats): YMat | null => mats.find(m => m.srcId === id && m.src === 'Poly Haven') ?? null;
+/** Dokuyu indirip malzeme yapar. `catId` null = kategorisine göre otomatik (adıyla bulunur, yoksa oluşturulur). */
+export async function phImport(a: PhAsset, phCat: string, catId: string | null, res: '1k' | '2k' = '1k'): Promise<YMat> {
+  await loadMaterials();
+  const hit = phAdded(a.id); if (hit) return hit;
+  const r = await fetch(`${PH_API}/files/${a.id}`, { mode: 'cors' });
+  if (!r.ok) throw new Error(`Poly Haven answered ${r.status}`);
+  const files = await r.json() as { Diffuse?: Record<string, { jpg?: { url: string } }> };
+  const url = files.Diffuse?.[res]?.jpg?.url ?? files.Diffuse?.['1k']?.jpg?.url;
+  if (!url) throw new Error('This texture has no colour map');
+  const img = await fetch(url, { mode: 'cors' });
+  if (!img.ok) throw new Error(`Download failed (${img.status})`);
+  const file = new File([await img.blob()], `${a.id}.jpg`, { type: 'image/jpeg' });
+  const d = phDefaults(a, phCat);
+  const cat = catId && get().cats.some(c => c.id === catId) ? catId
+    : get().cats.find(c => c.name.trim().toLowerCase() === d.catName.toLowerCase())?.id ?? addCategory(d.catName).id;
+  if (!get().types.includes(d.type)) addType(d.type);
+  const m = addMat(cat, { name: a.name, type: d.type, finish: d.finish, metal: d.metal, grain: d.grain, src: 'Poly Haven', srcId: a.id, color: '#ffffff' });
+  try { await importImage(m.id, file, { dims: a.dims, grain: d.grain }); }
+  catch (e) { deleteMat(m.id); throw e; }
+  return get().mats.find(x => x.id === m.id) ?? m;
 }
 
 // ═════════════════════════════════════════ KALICILIK (IndexedDB) ═════════════════════════════════════════
