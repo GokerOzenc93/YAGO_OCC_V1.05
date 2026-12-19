@@ -51,6 +51,8 @@ import { DimLayer, DraftLayer } from './DraftView';
 import { SpaceLayer } from './Space';
 import { RenderLayer, RenderBadge } from './RenderMode';
 import { useDraft } from './Draft';
+import { OWN_OBC, ensurePanelUV, matTexture, panelMatKey, panelRtMat, setRawEdge, useMatFor, useMats } from './MaterialService';
+import { MaterialPaintLayer } from './Materials';
 
 // ═════════════════════════════════════════════════ 1. SAHNE NESNELERİ ═════════════════════════════════════════════════
 /* Sahne nesneleri — şekil başına çizilenler: PanelDrawing, FaceOverlays (yüz / VF / hacim / kapak seçimi), ShapeWithTransform.
@@ -473,20 +475,23 @@ function installRevealShader(mat: THREE.Material, fx: RevealFx): Record<string, 
     uRvSeed: { value: fx.seed }, uRvAxis: { value: fx.axis.clone() }, uRvOrigin: { value: fx.origin.clone() }, uRvGlow: { value: fx.glow.clone() },
     uRvU: { value: fx.u.clone() },
   };
+  const own = OWN_OBC.get(mat);   // malzemenin kendi kancası (dokulu panelin ham kenarı) zincirlenir
   mat.onBeforeCompile = (sh: any) => {
+    own?.obc(sh);
     Object.assign(sh.uniforms, u);
     sh.vertexShader = REVEAL_VERT_PARS + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n  vRvPos = transformed;');
     sh.fragmentShader = REVEAL_FRAG_PARS + sh.fragmentShader
       .replace('#include <clipping_planes_fragment>', '#include <clipping_planes_fragment>\n' + REVEAL_FRAG_MAIN)
       .replace('#include <opaque_fragment>', '#include <opaque_fragment>' + REVEAL_FRAG_TAIL);
   };
-  mat.customProgramCacheKey = () => 'yago-reveal-v1';
+  mat.customProgramCacheKey = () => `yago-reveal-v1${own ? `|${own.key}` : ''}`;
   mat.needsUpdate = true;
   return u;
 }
 function uninstallRevealShader(mat: THREE.Material) {
-  mat.onBeforeCompile = _defaultOnBeforeCompile;
-  mat.customProgramCacheKey = _defaultCacheKey;
+  const own = OWN_OBC.get(mat);
+  mat.onBeforeCompile = own ? (own.obc as typeof mat.onBeforeCompile) : _defaultOnBeforeCompile;
+  mat.customProgramCacheKey = own ? () => own.key : _defaultCacheKey;
   mat.needsUpdate = true;
 }
 
@@ -605,6 +610,7 @@ function usePanelEntryAnimation(ref: React.RefObject<THREE.Group>, meshRef: Reac
 }
 
 const NO_FACES: ReturnType<typeof getFacesAndGroups> = { faces: [], groups: [] };
+const NO_UD: Record<string, unknown> = {};
 /** Giriş animasyonunun gölgelendiricisini açılışta, boşta derletir: yoksa İLK animasyon başlarken program derlenir / bağlanır (ölçülen
  *  ~300–500 ms; yazılımsal GPU'da). Panel malzemesiyle aynı tür ve ayarlar (Lambert, iki yüz, gölge) → program önbelleğine aynı anahtar. */
 export function RevealShaderWarmup() {
@@ -673,7 +679,14 @@ export const PanelDrawing: React.FC<{ shape: any; isSelected: boolean }> = React
   const edgePoints = useMemo(() => safeEdgePoints(shape.geometry, EDGE_ANGLE_THRESHOLD), [shape.geometry]);
   // KENAR BANDI: bantsız kenar ham levha renginde, bantlı kenar yüzey renginde (köşe rengi). İmza komşu panel değişince de değişir (birleşim).
   const bandKey = useAppStore(st => panelBandKey(shape.id, st));
-  useMemo(() => paintPanelBands(shape.geometry, panelBanding(shape.id), shape.color || '#ffffff'), [shape.geometry, bandKey, shape.color]);   // eslint-disable-line react-hooks/exhaustive-deps
+  // MALZEME (Materials): atanmış (ya da fırçanın altında önizlenen) malzeme. Doku desen ekseni = panelin ok ekseni (ensurePanelUV).
+  const ym = useMatFor(virtualFaceId ? panelMatKey(virtualFaceId) : null);
+  useMats(st => (ym?.surface === 'image' ? st.texVer : 0));
+  const matTex = matTexture(ym);
+  useMemo(() => { if (matTex) ensurePanelUV(shape); }, [matTex, shape.geometry, params?.arrowRotated, params?.transformSteps]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const surfaceColor = ym ? ym.color : (shape.color || '#ffffff');
+  const rawEdgeRef = useCallback((mm: THREE.Material | null) => { if (mm) setRawEdge(mm, !!matTex); }, [!!matTex]);   // eslint-disable-line react-hooks/exhaustive-deps
+  useMemo(() => paintPanelBands(shape.geometry, panelBanding(shape.id), surfaceColor), [shape.geometry, bandKey, surfaceColor]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   // Ok modunda yüz seçilmez (oklar en dış yüzü büyütür) → yüz yakalama / vurgu kapalı, panel normal çizilir.
   const isFaceExtrudeTarget = S.faceExtrudeMode && shape.id === S.faceExtrudeTargetPanelId;
@@ -738,7 +751,7 @@ export const PanelDrawing: React.FC<{ shape: any; isSelected: boolean }> = React
   const edgeWidth = moveRefHighlight ? EDGE_LINE_WIDTH + 0.9 : isDoorBoundPanel ? EDGE_LINE_WIDTH + 1.1 : isSelected ? EDGE_LINE_WIDTH + 0.7
     : isPanelRowSelected ? EDGE_LINE_WIDTH + PANEL_SELECT.edgeExtra : EDGE_LINE_WIDTH;
   // Seçim tonu: tarama yok — dolgu harmanlanır; ref/taşıma vurgusu varken o rol önceliklidir.
-  const panelColor = isPanelRowSelected && !moveRefHighlight ? tintedPanelColor(shape.color) : (shape.color || '#ffffff');
+  const panelColor = isPanelRowSelected && !moveRefHighlight ? tintedPanelColor(surfaceColor) : surfaceColor;
   // Açılış işareti her kapakta görünür; kapaklar saydamlaştığı modlarda (kapak seçme/ref, X-ray hedef dışı) gizlenir.
   const showSwing = !!virtualFaceId && isDoorPanel(shape) && !isGhost && !isDraftTarget;
 
@@ -781,7 +794,8 @@ export const PanelDrawing: React.FC<{ shape: any; isSelected: boolean }> = React
   const emissive = isPanelRowSelected ? PANEL_SELECT.emissive : moveRefHighlight ? moveRefEmissive : isDoorBoundPanel ? DOOR_COLORS.boundEmissive : isXray ? '#000000' : '#2a2a2a';
   const emissiveIntensity = isPanelRowSelected ? 1 : moveRefHighlight ? (isMoveRefTargetPanel ? 1.0 : 0.8) : isDoorBoundPanel ? 0.55 : 1;
   const xrayOpacity = moveRefHighlight ? (isMoveRefTargetPanel ? 0.5 : 0.6) : XRAY_MODE_PANEL_OPACITY;
-  const opacity = isXray ? xrayOpacity : isMoveRefHovered ? 0.9 : isGhost ? XRAY_PANEL_OPACITY : isMoveRefTargetPanel ? 0.55 : 1;
+  const opacity = (isXray ? xrayOpacity : isMoveRefHovered ? 0.9 : isGhost ? XRAY_PANEL_OPACITY : isMoveRefTargetPanel ? 0.55 : 1) * (ym?.opacity ?? 1);
+  const matSeeThrough = !!ym && ym.opacity < 1;
   const edgeLine = (xray: boolean) => edgePoints && (
     <Line ref={edgeRef} points={edgePoints} segments color={edgeColor} lineWidth={xray ? edgeWidth + XRAY_EDGE.extra : edgeWidth}
       transparent={xray} opacity={1} depthTest={!xray} depthWrite={!xray}
@@ -794,8 +808,9 @@ export const PanelDrawing: React.FC<{ shape: any; isSelected: boolean }> = React
       <group ref={animRef}>
         {!isWireframe && (
           <mesh ref={meshRef} geometry={shape.geometry} castShadow={!isXray} receiveShadow={!isXray} {...meshEvents}>
-            <meshLambertMaterial color={panelColor} vertexColors emissive={emissive} emissiveIntensity={emissiveIntensity} side={THREE.DoubleSide}
-              transparent={isXray || isGhost || moveRefHighlight} opacity={opacity} depthWrite={!isXray && !isGhost && !isMoveRefTargetPanel}
+            <meshLambertMaterial key={matTex ? 'tx' : 'pl'} ref={rawEdgeRef} color={panelColor} map={matTex} vertexColors emissive={emissive} emissiveIntensity={emissiveIntensity} side={THREE.DoubleSide}
+              transparent={isXray || isGhost || moveRefHighlight || matSeeThrough} opacity={opacity} depthWrite={!isXray && !isGhost && !isMoveRefTargetPanel && !matSeeThrough}
+              userData={ym ? { rtBase: panelRtMat(ym, matTex) } : NO_UD}
               polygonOffset polygonOffsetFactor={MESH_OFFSET} polygonOffsetUnits={MESH_OFFSET} />
           </mesh>
         )}
@@ -5646,6 +5661,7 @@ const Scene: React.FC = () => {
         <DimLayer />
         {/* Mekân katmanı: duvarlar, zemin, plan taraması, duvar çizimi / tutamaklar (Space). */}
         <SpaceLayer />
+        <MaterialPaintLayer />
         {/* Realtime render kipi: ekranı path tracer çizer (RenderMode). */}
         <RenderLayer />
 

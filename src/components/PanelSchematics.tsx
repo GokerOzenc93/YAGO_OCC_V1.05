@@ -561,7 +561,7 @@ const arrowSize = (w: number) => Math.max(4, Math.min(6.5, w * 0.014));
 
 /* Tek WebGL bağlamı: ~16 bağlamı aşınca tarayıcı ana sahneyi öldürür → önizlemeler tek ekran-dışı renderer'ı paylaşır (drawImage). */
 let _sharedPreviewRenderer: THREE.WebGLRenderer | null = null;
-function getSharedPreviewRenderer(): THREE.WebGLRenderer | null {
+export function getSharedPreviewRenderer(): THREE.WebGLRenderer | null {
   const cur = _sharedPreviewRenderer;
   if (cur && !cur.getContext().isContextLost()) return cur;
   if (cur) { try { cur.dispose(); } catch { /* yok say */ } _sharedPreviewRenderer = null; }

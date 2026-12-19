@@ -1326,6 +1326,8 @@ export interface DraftState {
   panelOpen: boolean;
   /** Sağdaki Space (mekân) paneli açık mı — Sketch ile aynı yuvayı paylaşır: biri açılınca öteki kapanır. */
   spaceOpen: boolean;
+  /** Sol yuvadaki Materials (malzeme yöneticisi) paneli açık mı — Sketch / Space ile aynı yuva: biri açılınca öteki kapanır. */
+  matOpen: boolean;
   /** Yuvada en son açılan panel (kapanırken kayan gövde onunki). */
   dockLast: 'sketch' | 'space';
   /** Yüz seçiminde tıklanan ADAY yüz (vurgulanır; onaylanınca çizim düzlemi olur). */
@@ -1370,7 +1372,7 @@ export const useDraft = create<DraftState>(() => ({
     ortho: false, polar: true, polarStep: 45, osnap: true, dyn: true,
     snaps: { endpoint: true, midpoint: true, center: true, quadrant: true, intersection: true, perpendicular: true, tangent: false, nearest: false },
   },
-  lastCmd: null, recent: {}, typed: '', panelOpen: false, spaceOpen: false, dockLast: 'sketch',
+  lastCmd: null, recent: {}, typed: '', panelOpen: false, spaceOpen: false, matOpen: false, dockLast: 'sketch',
   planeCandidate: null, isolate: null, session: null, bodyPreview: null,
   apply: { op: 'cut', through: true, depth: 8, anchor: [0, 0], stretch: [false, false], mode: 'anchor', auto: true },
   psel: [], pseg: null, dimErr: null, dimTilt: false, dimCross: false, face: null, phover: null,
@@ -1394,8 +1396,9 @@ export const setPlaneConfirm = (f: (() => void) | null) => { planeConfirm = f; }
 let planeNeeded: (() => void) | null = null;
 export const setPlaneNeeded = (f: (() => void) | null) => { planeNeeded = f; };
 export const setTyped = (t: string) => { if (get().typed !== t) set({ typed: t }); };
-export const setPanelOpen = (b: boolean) => set(b ? { panelOpen: true, spaceOpen: false, dockLast: 'sketch' } : { panelOpen: false });
-export const setSpaceOpen = (b: boolean) => set(b ? { spaceOpen: true, panelOpen: false, dockLast: 'space' } : { spaceOpen: false });
+export const setPanelOpen = (b: boolean) => set(b ? { panelOpen: true, spaceOpen: false, matOpen: false, dockLast: 'sketch' } : { panelOpen: false });
+export const setSpaceOpen = (b: boolean) => set(b ? { spaceOpen: true, panelOpen: false, matOpen: false, dockLast: 'space' } : { spaceOpen: false });
+export const setMatOpen = (b: boolean) => set(b ? { matOpen: true, panelOpen: false, spaceOpen: false } : { matOpen: false });
 export const setPlaneCandidate = (c: DraftState['planeCandidate']) => set({ planeCandidate: c });
 export const setIsolate = (i: DraftIsolate | null) => set({ isolate: i });
 export const setSession = (x: DraftState['session']) => set({ session: x });

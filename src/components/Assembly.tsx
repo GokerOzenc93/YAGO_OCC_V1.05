@@ -65,6 +65,7 @@ import {
   bodySetPick, connEff, inheritedSetOf, lineSummary, setBodyConnectorSet, setBrandOf, setConnectors, setDefaultLayout, isAdjustableShelfType, pinRowOf, groupClearanceOf, typeClearanceOf,
 } from './ConnectorService';
 import { useDraft as useSketch } from './Draft';
+import { grainFrom, useMats, type Grain } from './MaterialService';
 import { beginFacePick, deleteSketch, editSketch, exitFace, sketchFeaturesOf } from './DraftView';
 import {
   type PlinthSet, type PlinthFacing, confirmPlinthPick, plinthRowKey, plinthSetsOf, quickPlinthSetOf, plinthSize, plinthName, setPlinthLegs, setPlinthHeight, plinthIsBound,
@@ -244,9 +245,9 @@ const ROW_TOOL_ART: Record<RowToolKind, React.ReactNode> = {
   </>,
   turn: <g className="ar"><path d="M10 13.2V3.4" /><path d="M6.4 7 10 3.2l3.6 3.8" /></g>,
 };
-function RowTool({ kind, checked, disabled, onToggle, title }: ToggleProps & { kind: RowToolKind; title: string }) {
+function RowTool({ kind, checked, disabled, onToggle, title, grain }: ToggleProps & { kind: RowToolKind; title: string; grain?: Grain }) {
   return (
-    <button type="button" role="checkbox" aria-checked={checked} disabled={disabled} data-row-tool={kind} onClick={e => { stop(e); if (!disabled) onToggle(); }} title={title} className="yago-tool">
+    <button type="button" role="checkbox" aria-checked={checked} disabled={disabled} data-row-tool={kind} data-grain={grain} onClick={e => { stop(e); if (!disabled) onToggle(); }} title={title} className="yago-tool">
       <svg viewBox="0 0 20 16" width="20" height="16" fill="none" stroke="currentColor" strokeWidth="1.45" strokeLinecap="round" strokeLinejoin="round" aria-hidden>{ROW_TOOL_ART[kind]}</svg>
     </button>
   );
@@ -271,8 +272,10 @@ export const BackRefToggle = (p: ToggleProps) => (
     ? 'Back panel reference: ON — the back panel is built from this panel\'s edges and can be split at it. Click to turn it off.' : 'Back panel reference: OFF — click to build the back panel from this panel\'s edges'} />
 );
 /** Panelin yönü (ok): açık = çevrilmiş. */
-export const TurnToggle = (p: ToggleProps) => (
-  <RowTool {...p} kind="turn" title={p.checked ? 'Turned — the panel is laid out the other way. Click to turn it back.' : 'Turn the panel — its length runs the other way'} />
+export const TurnToggle = ({ grain, ...p }: ToggleProps & { /** malzemenin deseni (Materials): free = yerleşimde ok önemsiz */ grain?: Grain | null }) => (
+  <RowTool {...p} kind="turn" grain={grain ?? undefined} title={`${p.checked ? 'Turned — the panel is laid out the other way. Click to turn it back.' : 'Turn the panel — its length runs the other way'}${
+    grain === 'matters' ? '\nGrain matters — the pattern runs along the arrow and the part is laid on the board along it.'
+      : grain === 'free' ? '\nGrain free — the arrow sets the listed size and how the pattern starts; the cutting layout may turn the part.' : ''}`} />
 );
 
 export function RowTypeBadge({ kind, active, count }: { kind: RowKind; active: boolean; count?: number }) {
@@ -616,6 +619,10 @@ export const LIST_CSS = `
 /* turn: ok 90° döner (kapalı = yatay) */
 .yago-tool .ar { transform-origin: 10px 8.2px; transform: rotate(90deg); stroke-width: 1.6; }
 .yago-tool[aria-checked="true"] .ar { transform: rotate(0deg); }
+/* desen (Materials): önemli = koyu turuncu dolu ok · önemsiz = kesik çizgili soluk ok (yerleşimde serbest) */
+.yago-tool[data-grain="matters"] { color: #c2410c; }
+.yago-tool[data-grain="matters"] .ar { stroke-width: 1.9; }
+.yago-tool[data-grain="free"] .ar { stroke-dasharray: 2 1.8; opacity: .6; }
 /* üzerine gelince bir kez kıpırdar */
 @keyframes yagoToolFit { 50% { transform: scaleX(.55); opacity: .55; } }
 @keyframes yagoToolFitOff { 50% { transform: translateX(-1.4px); } }
@@ -4291,6 +4298,9 @@ export function AssemblyPanel({ drawerStep: DrawerStep, hingeStep: HingeStep, ha
   // showOutlines yalnız KULLANICI TERCİHİDİR — burada yazılmaz; yerleştirmedeki geçici görünürlük ShapeWithTransform'da.
 
   const toggleArrow = (p: Shape | undefined) => { if (p) updateShape(p.id, { parameters: { ...p.parameters, arrowRotated: !p.parameters?.arrowRotated } }); };
+  // Malzeme deseni (Materials): ok sütunu desenin önemli / önemsiz olduğunu gösterir.
+  const matLib = useMats(st => st.mats), matAssign = useMats(st => st.assign);
+  const grainOfVf = (id: string) => grainFrom({ mats: matLib, assign: matAssign }, id);
   // fitFaceShape'i computeFreeRegionLocal yalnız regen'de okur → tam rebuild gerekir.
   const toggleFitShape = async (vf: VirtualFace) => {
     updateVirtualFace(vf.id, { fitFaceShape: !vf.fitFaceShape });
@@ -4659,7 +4669,7 @@ export function AssemblyPanel({ drawerStep: DrawerStep, hingeStep: HingeStep, ha
             : <DoorRefToggle checked={!!vf.doorBound} disabled={noPanel} onToggle={() => setVfDoorBound(vf.id, !vf.doorBound)} />}
           {slab ? <span className={ROW_TOOL_SPACER} />
             : <BackRefToggle checked={vfBackBound(vf)} disabled={noPanel} onToggle={() => setVfBackBound(vf.id, !vfBackBound(vf))} />}
-          <TurnToggle checked={!!ar} disabled={noPanel} onToggle={() => toggleArrow(vp)} />
+          <TurnToggle checked={!!ar} disabled={noPanel} grain={grainOfVf(vf.id)} onToggle={() => toggleArrow(vp)} />
           {member ? <span className={ROW_SPACER} /> : <RowDelBtn title="Delete panel" onClick={() => { void deletePanelAndFace(vf.id); }} />}
         </>,
         body: () => renderExpandedBody(vf, vp),

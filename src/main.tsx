@@ -11,6 +11,7 @@ import { AccessoriesPanel, DrawerDoorStep, BayStage, DrawerWorkshopBar } from '.
 import { HangerBackStep, HingeDoorStep } from './components/Hinges';
 import { DraftViewport, DrawingPanel } from './components/DraftView';
 import { SpacePanel, SideTabs } from './components/Space';
+import { MaterialsPanel } from './components/Materials';
 import { loadAccessoryLibrary } from './components/AccessoryService';
 import { seedConnectorSample } from './components/ConnectorService';
 // Yan etki: rebuild motoru store'a kaydolur (bkz. store.requestRebuild).
@@ -123,6 +124,7 @@ function App() {
         {/* Sol yuva: Edit (kenar çubuğu), Space (mekân) ve Sketch (çizim) — sol kenardaki sekme şeridinden açılır, aynı anda biri açık. */}
         <SpacePanel />
         <DrawingPanel />
+        <MaterialsPanel />
         <SideTabs />
       </div>
       <div className="relative">

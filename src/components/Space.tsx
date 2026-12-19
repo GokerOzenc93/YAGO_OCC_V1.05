@@ -4,12 +4,13 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { create } from 'zustand';
 import { Line, Html } from '@react-three/drei';
 import { useThree, useFrame } from '@react-three/fiber';
-import { useAppStore, OrthoMode, SnapType, RT_EDGE, kickFrames, useChrome, PANEL_W, SPACE_W, PANEL_SLIDE, playPanelEntrance, type SceneToolStatus } from '../store';
-import { useDraft, setSpaceOpen, setPanelOpen, setAids, cancelCommand, commandActive, SNAP_LABEL, type SnapKind } from './Draft';
+import { useAppStore, OrthoMode, SnapType, RT_EDGE, kickFrames, useChrome, PANEL_W, SPACE_W, MAT_W, PANEL_SLIDE, playPanelEntrance, type SceneToolStatus } from '../store';
+import { useDraft, setSpaceOpen, setPanelOpen, setMatOpen, setAids, cancelCommand, commandActive, SNAP_LABEL, type SnapKind } from './Draft';
 import { dimActive } from './Dim';
 import { SnapGlyph, PANEL_CSS, P, Section, TIP_BOX, tipField } from './DraftView';
 import { Icon, type IconName, useAutoDispose, useLiveFrames } from './Ui';
 import { newAccessoryLayer, saveAccessoryLayer } from './AccessoryService';
+import { useMats, useMatFor, useMatsTick, matForNow, skinMat, dressMat, ensureBoxUV } from './MaterialService';
 
 /* MEKÂN ÇİZİMİ (Space) — soldaki Space paneli (Sketch ile aynı yuva) ve sahne katmanı (SpaceLayer).
    Çalışanlar: DUVAR, KOLON, KİRİŞ; kapı / pencere / set / niş düğmeleri yerinde, sıradaki aşamalarda bağlanacak.
@@ -2584,7 +2585,7 @@ function backKey() {
 /** Başka bir araç (çizim komutu, ölçü, panel yerleştirme / taşıma …) sürerken duvar seçimi devreye girmez. */
 function otherBusy(): boolean {
   const d = useDraft.getState();
-  if (d.cmd || d.planePick || dimActive()) return true;
+  if (d.cmd || d.planePick || dimActive() || (d.matOpen && !!useMats.getState().tool)) return true;
   const a = useAppStore.getState();
   return !!(a.panelMoveMode || a.panelRotateMode || a.faceExtrudeMode || a.raycastMode || a.volumePickMode || a.doorPickMode || a.backPickMode
     || a.plinthPickMode || a.quickBodyMode || a.drawerEdit || a.drawerFit || a.hingeFit || a.liftFit || a.hangerFit);
@@ -3090,6 +3091,12 @@ const WallMesh: React.FC<WallProps> = React.memo(({ id, poly, pk, h, look, top, 
   useEffect(() => () => geo.dispose(), [geo]);
   useEffect(() => () => flat?.dispose(), [flat]);
   const m = spaceMats(), wallish = kind === 'wall';
+  // Malzeme yöneticisi: duvar / kolon / kirişe atanan malzeme (önizleme dahil) şablonun kopyasıyla — vurgu (hover / sel) aynı kalır.
+  const ov = useMatFor(`wall:${id}`);
+  useMats(s => (ov?.surface === 'image' ? s.texVer : 0));
+  const tpl = (wallish ? m.wall : m.col)[look];
+  const solid = ov && look !== 'temp' ? skinMat(tpl, ov, look, spaceLit) : tpl;
+  if (ov && look !== 'temp' && look !== 'base') solid.userData.rtBase = skinMat((wallish ? m.wall : m.col).base, ov, 'base', spaceLit);
   // Planda kiriş katısı yerine taranmış iz (kesikli dış hattıyla) — duvar / kolon taramasının üstünde, hangisinin üstünden geçerse geçsin görünür.
   if (top && kind === 'beam') return flat ? (
     <group rotation-x={-Math.PI / 2}>
@@ -3099,7 +3106,7 @@ const WallMesh: React.FC<WallProps> = React.memo(({ id, poly, pk, h, look, top, 
   return (
     // Plan (x, y) → dünya (x, z = −y); katı yerel +Z'ye (yukarı) çekilir.
     <group rotation-x={-Math.PI / 2}>
-      <mesh geometry={geo} position-z={z0} material={(wallish ? m.wall : m.col)[look]} receiveShadow userData={{ spaceWall: id }} renderOrder={look === 'temp' ? 3 : 0} />
+      <mesh geometry={geo} position-z={z0} material={solid} receiveShadow userData={{ spaceWall: id }} renderOrder={look === 'temp' ? 3 : 0} />
       {flat && <mesh geometry={flat} position-z={z0 + h + 1} material={(wallish ? m.hatch : m.colHatch)[look]} userData={{ spaceWall: id }} renderOrder={2} />}
       {edges && !top && (
         <group position-z={z0}>
@@ -3124,7 +3131,18 @@ const FloorMesh: React.FC<{ poly: P2[]; walls: P2[][] }> = React.memo(({ poly, w
   }, [k, wk]);   // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => geo.dispose(), [geo]);
   useEffect(() => () => { mat.aoMap?.dispose(); mat.dispose(); }, [mat]);
-  return <mesh geometry={geo} material={mat} rotation-x={-Math.PI / 2} receiveShadow userData={{ spaceFloor: true }} />;
+  // Malzeme yöneticisi: zemine atanan malzeme — kendi kopyası (AO haritası korunur), şablonun kabartma / pürüzlülük haritaları düşer.
+  const ov = useMatFor('floor');
+  useMats(s => (ov?.surface === 'image' ? s.texVer : 0));
+  const skin = useMemo(() => {
+    if (!ov) return null;
+    const x = spaceLit(mat.clone());
+    x.normalMap = null; x.roughnessMap = null; x.userData = { baseOpacity: 1 };
+    return x;
+  }, [mat, !!ov]);   // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => () => skin?.dispose(), [skin]);
+  if (skin && ov) dressMat(skin, ov);
+  return <mesh geometry={geo} material={skin ?? mat} rotation-x={-Math.PI / 2} receiveShadow userData={{ spaceFloor: true }} />;
 }, (a, b) => {
   // Eski sürümden kalan (walls'suz) props ile karşılaştırılırsa da çökmesin.
   const wa = a.walls ?? [], wb = b.walls ?? [];
@@ -3363,7 +3381,7 @@ function meshGeo(r: OMeshRef): THREE.BufferGeometry {
   return g;
 }
 /** Parçalar → malzeme başına tek geometri (çekme / süpürme / DWG ağı). ne (kontursuz) parçalar ayrı tutulur. */
-function openGeometry(ps: OPiece[]): { mat: THREE.Material; geo: THREE.BufferGeometry; lay: OLayer | 'wall'; ne: boolean }[] {
+function openGeometry(ps: OPiece[]): { mat: THREE.Material; geo: THREE.BufferGeometry; lay: OLayer | 'wall'; ne: boolean; m: OMat }[] {
   const by = new Map<string, { m: OMat; c?: string; ne: boolean; gs: THREE.BufferGeometry[] }>();
   for (const p of ps) {
     let g: THREE.BufferGeometry | null;
@@ -3390,7 +3408,7 @@ function openGeometry(ps: OPiece[]): { mat: THREE.Material; geo: THREE.BufferGeo
       const n = geo.getAttribute('position').count;
       geo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(n * 3).fill(0.96), 3));
     }
-    return { mat: openMat(m, c), geo, lay: layerOfMat(m), ne };
+    return { mat: openMat(m, c), geo, lay: layerOfMat(m), ne, m };
   });
 }
 /** Model (x sağa, z yukarı, y duvar içine) → dünya: konum / dönüş / ölçek (aynalı taban da olabilir → çift yüzlü malzeme). */
@@ -3408,6 +3426,7 @@ const toWorld = (pts: [number, number, number][], M: THREE.Matrix4): [number, nu
 };
 const OpeningMesh: React.FC<{ f: OFrame; look: WallLook; bad?: boolean; show: Record<OLayer, boolean> }> = ({ f, look, bad, show }) => {
   const { md, hw, hh, T } = f, sw = f.o.swing, hand = f.o.hand;
+  useMatsTick();
   const parts = useMemo(() => openGeometry(md.build({ hw, hh, T, swing: sw, hand })), [md, hw, hh, T, sw, hand]);
   useEffect(() => () => parts.forEach(p => p.geo.dispose()), [parts]);
   const { p, q, s, M } = openPose(f), mk = M.elements.map(x => x.toFixed(2)).join(',');
@@ -3438,7 +3457,14 @@ const OpeningMesh: React.FC<{ f: OFrame; look: WallLook; bad?: boolean; show: Re
   return (
     <>
       <group position={p} quaternion={q} scale={s}>
-        {shown.map((x, i) => <mesh key={i} geometry={x.geo} material={x.mat} userData={{ spaceWall: f.o.id }} renderOrder={x.mat.transparent ? 2 : 0} />)}
+        {shown.map((x, i) => {
+          // Malzeme yöneticisi: kapı / pencere PARÇASI (kasa, kanat, cam, kol…) kendi malzemesini alır; dokuda kutu izdüşümlü UV (mm).
+          const ov = x.lay === 'wall' ? null : matForNow(`open:${f.o.id}:${x.m}`);
+          if (ov && ov.surface === 'image') ensureBoxUV(x.geo);
+          const mat = ov && (x.mat as THREE.MeshStandardMaterial).isMeshStandardMaterial ? skinMat(x.mat as THREE.MeshStandardMaterial, ov, 'open') : x.mat;
+          return <mesh key={i} geometry={x.geo} material={mat} userData={x.lay === 'wall' ? { spaceWall: f.o.id }
+            : { spaceWall: f.o.id, oPart: x.m, oLabel: f.o.kind === 'door' ? 'Door' : 'Window' }} renderOrder={mat.transparent ? 2 : 0} />;
+        })}
       </group>
       {edges.solid.length > 0 && <Line points={edges.solid} segments color="#4a443d" lineWidth={1.05} transparent opacity={0.82} renderOrder={4} />}
       {edges.glass.length > 0 && <Line points={edges.glass} segments color="#5d7f95" lineWidth={0.8} transparent opacity={0.5} renderOrder={4} />}
@@ -4314,7 +4340,7 @@ const AngleGlyph: React.FC<{ corner: boolean }> = ({ corner }) => (
    Kenar çubuğunun yanına açılan paneller (çekmece · menteşe · kalkar · askı · iç çekmece sahnesi) açıkken sekmeler söner (o panellerin
    üstüne binmesin; yeri korunur — sahne kımıldamaz). Telefonda yuva ekranı kaplarsa sekmeler ekranın sağ kenarına yaslanır (aynada).
    İleride yeni yan panel eklemek = SIDE_TABS'a bir satır. Çekmece atölyesinde gizli (orada şerit atölyenin parçası). */
-type SideKey = 'edit' | 'space' | 'sketch';
+type SideKey = 'edit' | 'space' | 'sketch' | 'materials';
 const SIDE_TAB_W = 26;
 const SIDE_TABS: { key: SideKey; label: string; title: string; icon: React.ReactNode }[] = [
   { key: 'edit', label: 'Edit', title: 'Parameters, assembly and accessories',
@@ -4323,6 +4349,8 @@ const SIDE_TABS: { key: SideKey; label: string; title: string; icon: React.React
     icon: <><path d="M2.5 13.5v-11h11v11H9" /><path d="M2.5 8.2h4.2M9 13.5v-3.2" /></> },
   { key: 'sketch', label: 'Sketch', title: 'Sketch tools',
     icon: <><path d="M10.6 2.4l3 3-8.2 8.2H2.4v-3z" /><path d="M9 4l3 3" /></> },
+  { key: 'materials', label: 'Materials', title: 'Materials — pick one, then click parts, walls or the floor',
+    icon: <><circle cx="8" cy="8" r="5.6" /><path d="M3.2 10.6c2.6-1.9 6.9-1.9 9.6 0" /><path d="M5.2 4.4c1.4 1.2 4.2 1.2 5.6 0" /></> },
 ];
 const SIDE_CSS = `
   @keyframes sdTabIn{0%{opacity:0;transform:translateX(-22px) scale(.92)}60%{opacity:1}100%{opacity:1;transform:none}}
@@ -4338,7 +4366,7 @@ const SIDE_CSS = `
     box-shadow:inset 0 1px 0 #fff,inset -1px 0 0 rgba(255,255,255,0.7),3px 6px 16px -8px rgba(40,30,20,0.32),1px 1px 3px rgba(40,30,20,0.07);
     animation:sdTabIn .7s cubic-bezier(0.22,1,0.36,1) backwards;
     transition:transform .5s cubic-bezier(0.34,1.56,0.64,1),box-shadow .3s ease,background .3s ease,border-color .3s ease}
-  .sd-tab:nth-child(3){animation-delay:.08s}.sd-tab:nth-child(4){animation-delay:.16s}.sd-tab:nth-child(5){animation-delay:.24s}
+  .sd-tab:nth-child(3){animation-delay:.08s}.sd-tab:nth-child(4){animation-delay:.16s}.sd-tab:nth-child(5){animation-delay:.24s}.sd-tab:nth-child(6){animation-delay:.32s}
   .sd-tab svg{width:13px;height:13px;flex-shrink:0;fill:none;stroke:currentColor;stroke-width:1.35;stroke-linecap:round;stroke-linejoin:round;color:#a39b91;
     transition:color .25s ease,transform .5s cubic-bezier(0.34,1.56,0.64,1)}
   .sd-tab span{writing-mode:vertical-rl;transform:rotate(180deg);font:620 9.5px ${UI_FONT};letter-spacing:0.24em;text-transform:uppercase;color:#6f675f;
@@ -4364,38 +4392,39 @@ const SIDE_CSS = `
 export const SideTabs: React.FC = () => {
   const sb = useAppStore(s => s.sidebarInset), win = useAppStore(s => !!s.drawerEdit);
   const beside = useAppStore(s => !!s.drawerFit || !!s.hingeFit || !!s.liftFit || !!s.hangerFit || !!s.bayDraft);
-  const space = useDraft(s => s.spaceOpen), sketch = useDraft(s => s.panelOpen);
-  const sketchCmd = useDraft(s => !!s.cmd), spaceBusy = useSpace(s => !!s.tool || !!s.move);
+  const space = useDraft(s => s.spaceOpen), sketch = useDraft(s => s.panelOpen), mat = useDraft(s => s.matOpen);
+  const sketchCmd = useDraft(s => !!s.cmd), spaceBusy = useSpace(s => !!s.tool || !!s.move), matBusy = useMats(s => !!s.tool);
   const { bottom: chromeBottom, w: vw } = useChrome();
-  const open: SideKey | null = sb > 0 ? 'edit' : space ? 'space' : sketch ? 'sketch' : null;
-  // Tek yuva: Space / Sketch açılınca sola yaslı şerit kapanır; şerit açılınca (sekme, gövdeye çift tık) Space / Sketch kapanır.
+  const open: SideKey | null = sb > 0 ? 'edit' : space ? 'space' : sketch ? 'sketch' : mat ? 'materials' : null;
+  // Tek yuva: Space / Sketch / Materials açılınca sola yaslı şerit kapanır; şerit açılınca (sekme, gövdeye çift tık) onlar kapanır.
   // Çekmece atölyesinde dokunulmaz (Sketch orada atölyenin içinde, şerit atölyenin ayar sütunu).
-  const prev = useRef({ sb, space, sketch });
+  const prev = useRef({ sb, space, sketch, mat });
   useEffect(() => {
     const p = prev.current;
-    prev.current = { sb, space, sketch };
+    prev.current = { sb, space, sketch, mat };
     if (useAppStore.getState().drawerEdit) return;
-    if ((space && !p.space) || (sketch && !p.sketch)) { if (sb > 0) useAppStore.getState().requestSidebarClose(); return; }
-    if (sb > 0 && !(p.sb > 0)) { if (space) setSpaceOpen(false); if (sketch) setPanelOpen(false); }
-  }, [sb, space, sketch]);
+    if ((space && !p.space) || (sketch && !p.sketch) || (mat && !p.mat)) { if (sb > 0) useAppStore.getState().requestSidebarClose(); return; }
+    if (sb > 0 && !(p.sb > 0)) { if (space) setSpaceOpen(false); if (sketch) setPanelOpen(false); if (mat) setMatOpen(false); }
+  }, [sb, space, sketch, mat]);
   if (win) return null;
-  const left = open === 'edit' ? sb : open === 'space' ? SPACE_W : open ? PANEL_W : 0;
+  const left = open === 'edit' ? sb : open === 'space' ? SPACE_W : open === 'materials' ? MAT_W : open ? PANEL_W : 0;
   const cover = left + SIDE_TAB_W > vw;
+  const shut = (k: SideKey) => { if (k === 'space') setSpaceOpen(false); else if (k === 'sketch') setPanelOpen(false); else if (k === 'materials') setMatOpen(false); };
   const click = (k: SideKey) => {
     const st = useAppStore.getState();
     if (k === open) {
-      if (k === 'edit') st.requestSidebarClose(); else if (k === 'space') setSpaceOpen(false); else setPanelOpen(false);
+      if (k === 'edit') st.requestSidebarClose(); else shut(k);
       return;
     }
-    if (k === 'edit') { setSpaceOpen(false); setPanelOpen(false); st.requestSidebarOpen(); }
-    else { if (sb > 0) st.requestSidebarClose(); if (k === 'space') setSpaceOpen(true); else setPanelOpen(true); }
+    if (k === 'edit') { setSpaceOpen(false); setPanelOpen(false); setMatOpen(false); st.requestSidebarOpen(); }
+    else { if (sb > 0) st.requestSidebarClose(); if (k === 'space') setSpaceOpen(true); else if (k === 'sketch') setPanelOpen(true); else setMatOpen(true); }
   };
   return (
     <div data-side-tabs="" className={`sd-tabs${cover ? ' cover' : ''}${beside && open === 'edit' ? ' off' : ''}`}
       style={{ left: cover ? `calc(100% - ${SIDE_TAB_W}px)` : left, bottom: chromeBottom, zIndex: 45 }}>
       <style>{SIDE_CSS}</style>
       {SIDE_TABS.map(t => {
-        const on = t.key === open, busy = t.key === 'sketch' ? sketchCmd : t.key === 'space' ? spaceBusy : false;
+        const on = t.key === open, busy = t.key === 'sketch' ? sketchCmd : t.key === 'space' ? spaceBusy : t.key === 'materials' ? matBusy : false;
         return (
           <button key={t.key} type="button" className={`sd-tab ${on ? 'open' : 'shut'}`} onClick={() => click(t.key)} aria-expanded={on}
             title={on ? `Close — ${t.title}` : t.title}>
