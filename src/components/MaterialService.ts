@@ -487,6 +487,56 @@ export async function netImport(a: NetAsset, cat: string, catId: string | null):
   return get().mats.find(x => x.id === m.id) ?? m;
 }
 
+// ═════════════════════════════════════════ LAKE RENK KARTELALARI (RAL) ═════════════════════════════════════════
+/* Goker (20 Ara 2026): "piyasadaki renk kartelalarının lake renklerini — RAL ve RAL gibi kartelaları — Lacquer başlığı altına topla".
+   public/colour-cards.json (ilk açılışta yüklenir):
+   • RAL CLASSIC — 215 renk: kod | İngilizce ad | yaklaşık sRGB (Wikipedia "List of RAL colours"; 6031 / 6039 kamuflaj tonlarının değeri yok).
+   • RAL DESIGN SYSTEM plus — 1825 renk: kod = ton (CIELab açısı) · açıklık (L*) · kroma → sRGB koddan HESAPLANIR (D65), ad yoktur.
+   Ekran rengi yaklaşıktır; bağlayıcı renk RAL kartelasıdır. NCS / Pantone lisanslı veri ister — eklenmedi.
+   Karteladan renge tık → Lacquer başlığına malzeme olur (ad "RAL 9010 Pure white · Matt", tip Lacquer, düz renk, seçilen bitiş) ve fırça olur;
+   aynı kod + bitiş zaten varsa yalnız fırça olur. */
+export type CardId = 'ral' | 'rald';
+export interface CardColour { card: CardId; code: string; name: string; hex: string; group: string }
+export const COLOUR_CARDS: Record<CardId, { label: string; short: string }> = { ral: { label: 'RAL Classic', short: 'Classic' }, rald: { label: 'RAL Design', short: 'Design' } };
+const RAL_GROUPS = ['', 'Yellow & beige', 'Orange', 'Red', 'Violet', 'Blue', 'Green', 'Grey', 'Brown', 'White & black'];
+/** RAL Design ton açısına göre aileler (kartelanın renk çemberi sırası). */
+const ralDesignGroup = (h: number) => (h === 0 ? 'Neutral greys' : h <= 30 ? 'Reds' : h <= 60 ? 'Oranges' : h <= 95 ? 'Yellows' : h <= 140 ? 'Yellow greens'
+  : h <= 190 ? 'Greens' : h <= 250 ? 'Blues' : h <= 300 ? 'Violets' : 'Pinks & purples');
+let cardsP: Promise<Record<CardId, CardColour[]>> | null = null;
+export function colourCards(): Promise<Record<CardId, CardColour[]>> {
+  if (!cardsP) {
+    cardsP = fetch(`${import.meta.env.BASE_URL}colour-cards.json`).then(async r => {
+      if (!r.ok) throw new Error(`the colour card file is missing (${r.status})`);
+      const j = (await r.json()) as { ral?: string[]; rald?: string[] };
+      return {
+        ral: (j.ral ?? []).map(row => { const [code, name, hex] = row.split('|'); return { card: 'ral' as const, code, name, hex: `#${hex}`, group: RAL_GROUPS[+code[0]] ?? 'Other' }; }),
+        rald: (j.rald ?? []).map(row => { const [code, hex] = row.split('|'); return { card: 'rald' as const, code, name: '', hex: `#${hex}`, group: ralDesignGroup(+code.slice(0, 3)) }; }),
+      };
+    });
+    cardsP.catch(() => { cardsP = null; });
+  }
+  return cardsP;
+}
+/** Lake başlığı: kimliği c-lacquer ya da adı "Lacquer" olan kategori. */
+export const lacquerCat = (cats: MatCategory[] = get().cats): MatCategory | null =>
+  cats.find(c => c.id === 'c-lacquer') ?? cats.find(c => c.name.trim().toLowerCase() === 'lacquer') ?? null;
+const cardName = (c: CardColour, finish: number) =>
+  `RAL ${c.code}${c.name ? ` ${c.name}` : ''} · ${FINISHES.find(f => f.key === finishKey(finish))?.label ?? ''}`.trim();
+/** Bu kartela rengi + bitiş kütüphanede var mı. */
+export const cardMat = (c: CardColour, finish: number, mats: YMat[] = get().mats): YMat | null =>
+  mats.find(m => m.src === COLOUR_CARDS[c.card].label && m.srcId === c.code && finishKey(m.finish) === finishKey(finish)) ?? null;
+/** Kartela rengini lake malzemesi yapar (yoksa) ve fırça yapar. */
+export function applyCardColour(c: CardColour, finish: number): YMat {
+  const have = cardMat(c, finish), prevSel = get().selId;
+  if (have) { setBrush(have.id); return have; }
+  const cat = lacquerCat() ?? addCategory('Lacquer');
+  if (!get().types.includes('Lacquer')) addType('Lacquer');
+  const m = addMat(cat.id, { name: cardName(c, finish), type: 'Lacquer', surface: 'color', color: c.hex.toLowerCase(), finish, metal: false, grain: 'free', src: COLOUR_CARDS[c.card].label, srcId: c.code });
+  set({ selId: prevSel });   // ayar kartı açılmaz — tık = fırça (kutucuklarla aynı); ayarlar Edit ile
+  setBrush(m.id);
+  return m;
+}
+
 // ═════════════════════════════════════════ KALICILIK (IndexedDB) ═════════════════════════════════════════
 const DB = 'yago-materials', DB_V = 1, SEED_V = 1;
 let dbp: Promise<IDBDatabase | null> | null = null;

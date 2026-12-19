@@ -17,6 +17,7 @@ import {
   FINISHES, type Grain, type MatCategory, type MatMode, type YMat, addCategory, addMat, addType, assignMat, deleteCategory, deleteMat, duplicateMat, finishKey, importImage,
   loadMaterials, matFlat, matThumb, matUseCount, patchMat, renameCategory, rotateMat, selectMat, setBrush, setMatMode, setMatTool, setOpenCat, setPreview, targetOf, useMats, type MatTarget,
   NET_SRC, netAdded, netAssets, netImport, reliefOf, type NetAsset, type NetSrc,
+  COLOUR_CARDS, applyCardColour, cardMat, colourCards, lacquerCat, type CardColour, type CardId,
 } from './MaterialService';
 
 // ═════════════════════════════════════════ STİL ═════════════════════════════════════════
@@ -119,6 +120,34 @@ const CSS = `
   color:var(--faint);font:600 11px ${UI_FONT};transition:border-color .15s,color .15s,background .15s}
 .mt-new[data-in]:hover{box-shadow:none;transform:none}
 .mt-new:hover .mt-stage{border-color:var(--acc);color:var(--acc);background:#fffaf6}
+/* lake renk kartelaları (Lacquer başlığının altında) */
+.cc{grid-column:1 / -1;margin:2px 0 14px;border-radius:12px;background:#fff;box-shadow:0 0 0 1px var(--line)}
+.cc-h{height:42px;display:flex;align-items:center;gap:8px;padding:0 12px;cursor:pointer;user-select:none;border-radius:12px}
+.cc-h b{font:650 11.5px ${UI_FONT};color:var(--ink)}
+.cc-h small{flex:1;min-width:0;font:500 10.5px ${UI_FONT};color:var(--faint);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cc-h .mt-chev{color:var(--faint);transition:transform .25s ${EASE}}
+.cc.open .cc-h .mt-chev{transform:rotate(90deg)}
+.cc-dots{display:flex}
+.cc-dots i{width:13px;height:13px;border-radius:50%;margin-left:-4px;box-shadow:0 0 0 1.5px #fff}
+.cc-b{padding:0 10px 10px;display:flex;flex-direction:column;gap:8px}
+.cc-bar{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px;align-items:center}
+.cc-bar .mt-search{margin:0;min-width:0;animation:none;height:30px}
+.cc-bar .dp-seg button{padding:0 8px}
+.cc-g{content-visibility:auto;contain-intrinsic-size:auto 220px}
+.cc-gt{display:flex;align-items:baseline;gap:6px;margin:6px 2px 6px;font:650 9.5px ${UI_FONT};letter-spacing:.08em;text-transform:uppercase;color:var(--mute)}
+.cc-gt span{font:500 9.5px ${MONO_FONT};letter-spacing:0;color:var(--faint);text-transform:none}
+.cc-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px}
+.cc-sw{position:relative;display:flex;flex-direction:column;align-items:center;gap:3px;min-width:0;padding:6px 2px 5px;border:none;border-radius:9px;background:transparent;cursor:pointer;outline:none;
+  transition:background .15s}
+.cc-sw:hover{background:#f6f3ee}
+.cc-sw:focus-visible{box-shadow:0 0 0 2px rgba(234,88,12,.4)}
+.cc-sw.brush{background:#fff4ec;box-shadow:0 0 0 1.5px var(--acc)}
+.cc-ball{width:40px;height:40px;border-radius:50%;box-shadow:0 5px 8px -5px rgba(40,30,20,.55),inset 0 0 0 .5px rgba(0,0,0,.12);transition:transform .25s ${EASE}}
+.cc-sw:hover .cc-ball{transform:translateY(-2px) scale(1.06)}
+.cc-sw .cd{font:600 9.5px ${MONO_FONT};color:var(--body);white-space:nowrap}
+.cc-sw .nm{width:100%;font:500 9px ${UI_FONT};color:var(--faint);text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cc-sw .ok{position:absolute;top:4px;right:6px;width:13px;height:13px;border-radius:50%;background:var(--acc);color:#fff;display:flex;align-items:center;justify-content:center;box-shadow:0 0 0 1.5px #fff}
+.cc-note{font:500 10px ${UI_FONT};color:var(--faint);text-align:center;padding:2px 4px 0}
 /* ayar kartı */
 @keyframes mtCard{0%{opacity:0;transform:translateY(-8px) scale(.985)}100%{opacity:1;transform:none}}
 .mt-card{grid-column:1 / -1;position:relative;padding:12px;border-radius:14px;background:#fff;box-shadow:0 0 0 1px rgba(234,88,12,.22),0 14px 30px -22px rgba(40,30,20,.5);
@@ -401,10 +430,82 @@ function MatCard({ m, cats, x = '50%' }: { m: YMat; cats: MatCategory[]; x?: str
       </div>
 
       <div className="mt-foot">
-        <span>{used ? `Used ${used}×` : 'Not used yet'}{m.srcId && srcOf(m.src) && <> · <a className="mt-src" href={NET_SRC[srcOf(m.src)!].page(m.srcId)} target="_blank" rel="noreferrer" title="Source — CC0">{m.src}</a></>}</span>
+        <span>{used ? `Used ${used}×` : 'Not used yet'}{m.srcId && srcOf(m.src) && <> · <a className="mt-src" href={NET_SRC[srcOf(m.src)!].page(m.srcId)} target="_blank" rel="noreferrer" title="Source — CC0">{m.src}</a></>}{m.srcId && m.src && !srcOf(m.src) && <> · {m.src} {m.srcId}</>}</span>
         <button className="mt-fb" onClick={() => duplicateMat(m.id)} title="Duplicate"><Copy size={12} strokeWidth={2} />Copy</button>
         <button className="mt-fb del" onClick={() => deleteMat(m.id)} title={used ? 'Delete — where it is used goes back to plain' : 'Delete'}><Trash2 size={12} strokeWidth={2} /></button>
       </div>
+    </div>
+  );
+}
+
+// ═════════════════════════════════════════ LAKE RENK KARTELALARI ═════════════════════════════════════════
+/** Lake topu (CSS): renk + bitişe göre parlama — 2 000 rengi WebGL ile çizmeye gerek yok, kartelada hızlı ve hafif. */
+const lacquerBall = (hex: string, finish: number): React.CSSProperties => {
+  const gloss = 1 - finish;   // 0 = mat … 1 = ayna
+  return { background: `radial-gradient(circle at 34% 28%, rgba(255,255,255,${(0.18 + gloss * 0.62).toFixed(2)}) 0%, rgba(255,255,255,0) ${Math.round(48 - gloss * 26)}%),`
+    + ` radial-gradient(circle at 68% 78%, rgba(0,0,0,.34) 0%, rgba(0,0,0,0) 62%), ${hex}` };
+};
+/** Lacquer başlığının altında: RAL Classic / RAL Design kartelaları. Renge tık → lake malzemesi (seçilen bitişle) + fırça. */
+function ColourCards({ brush }: { brush: string | null }) {
+  const mats = useMats(s => s.mats);
+  const [open, setOpen] = useState(false), [card, setCard] = useState<CardId>('ral'), [q, setQ] = useState(''), [fin, setFin] = useState(FINISHES[0].v);
+  const [data, setData] = useState<Record<CardId, CardColour[]> | null>(null), [err, setErr] = useState<string | null>(null);
+  useEffect(() => { if (open && !data) colourCards().then(setData).catch(e => setErr((e as Error).message || 'could not load')); }, [open, data]);
+  const ql = q.trim().toLowerCase().replace(/^ral\s*/, '');
+  const list = (data?.[card] ?? []).filter(c => !ql || c.code.includes(ql) || c.code.replace(/\s/g, '').includes(ql.replace(/\s/g, '')) || c.name.toLowerCase().includes(ql));
+  const groups: Array<[string, CardColour[]]> = [];
+  for (const c of list) { const g = groups[groups.length - 1]; if (g && g[0] === c.group) g[1].push(c); else groups.push([c.group, [c]]); }
+  const dots = ['#F4F8F4', '#CBD0CC', '#373F43', '#0A0A0D', '#A02128'];
+  return (
+    <div className={`cc${open ? ' open' : ''}`} data-colour-cards>
+      <div className="cc-h" onClick={() => setOpen(!open)} title="RAL colour cards — click a colour to add it as a lacquer">
+        <b>Colour cards</b><small>RAL Classic · RAL Design</small>
+        {!open && <span className="cc-dots">{dots.map(d => <i key={d} style={lacquerBall(d, 0.5)} />)}</span>}
+        <Chev s={13} cls="mt-chev" />
+      </div>
+      {open && (
+        <div className="cc-b">
+          <div className="dp-seg" role="tablist">
+            {(Object.keys(COLOUR_CARDS) as CardId[]).map(k => (
+              <button key={k} className={card === k ? 'on' : ''} onClick={() => setCard(k)} data-card={k}>{COLOUR_CARDS[k].label}{data ? ` · ${data[k].length}` : ''}</button>
+            ))}
+          </div>
+          <div className="cc-bar">
+            <label className="mt-search"><Search size={13} strokeWidth={2} />
+              <input value={q} onChange={e => setQ(e.target.value)} placeholder={card === 'ral' ? '9010, ivory…' : '080 80 10…'} spellCheck={false}
+                onKeyDown={e => { if (e.key === 'Escape') { e.stopPropagation(); setQ(''); } }} />
+            </label>
+            <div className="dp-seg" title="Finish of the lacquer you add">
+              {FINISHES.slice(0, 3).map(f => <button key={f.key} className={finishKey(fin) === f.key ? 'on' : ''} onClick={() => setFin(f.v)}>{f.label}</button>)}
+            </div>
+          </div>
+          {err ? <div className="ph-err" style={{ margin: 0 }}>Colour cards could not be loaded — {err}.</div> : !data ? <div className="mt-empty">Loading…</div> : (
+            <>
+              {groups.map(([g, cs]) => (
+                <div key={g} className="cc-g">
+                  <div className="cc-gt">{g}<span>{cs.length}</span></div>
+                  <div className="cc-grid">
+                    {cs.map(c => {
+                      const have = cardMat(c, fin, mats);
+                      return (
+                        <button key={c.code} className={`cc-sw${have && have.id === brush ? ' brush' : ''}`} onClick={() => applyCardColour(c, fin)} data-ral={c.code}
+                          title={`RAL ${c.code}${c.name ? ` ${c.name}` : ''} · ${c.hex.toUpperCase()}${have ? ' — in your library (click to paint)' : ' — click to add it as a lacquer and paint'}`}>
+                          <span className="cc-ball" style={lacquerBall(c.hex, fin)} />
+                          {have && <span className="ok"><Check size={9} strokeWidth={3} /></span>}
+                          <span className="cd">{c.code}</span>
+                          {c.name && <span className="nm">{c.name}</span>}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              ))}
+              {!list.length && <div className="mt-empty">Nothing matches “{q}”</div>}
+              <div className="cc-note">Screen colours are approximate — check against an official RAL fan deck.</div>
+            </>
+          )}
+        </div>
+      )}
     </div>
   );
 }
@@ -461,7 +562,7 @@ function CategoryBlock({ c, mats, open, cats, selId, brush, forceOpen, renaming,
         </> : <span className="mt-minis">{mats.slice(0, 4).map(m => <Orb key={m.id} m={m} flat />)}</span>)}
         <Chev s={13} cls="mt-chev" />
       </div>
-      {shown && <div className="mt-grid">{tiles}</div>}
+      {shown && <div className="mt-grid">{tiles}{c.id === lacquerCat(cats)?.id && <ColourCards brush={brush} />}</div>}
     </div>
   );
 }
