@@ -1,5 +1,6 @@
 /* MATERIALS — malzeme yöneticisi arayüzü (çekirdek: MaterialService). Sol yuvanın dördüncü paneli (Edit · Space · Sketch · Materials).
-   2. tur (Goker, 19 Ara 2026): sade ve şık; kategoride her sırada İKİ malzeme, malzeme havada duran bir TOP (küre) üzerinde 3B görünür;
+   3. tur: üzerine gelince önizleme YOK — malzeme yalnız sol tıkla uygulanır.
+   2. tur (Goker, 19 Ara 2026): sade ve şık; kategoride TEK SÜTUN büyük kutucuk (3. tur: ikiliden teke), malzeme havada duran bir TOP (küre) üzerinde 3B görünür;
    aşağı kaydırınca kutucuklar efektle gelir. Uygulama kipi: NESNEYE ata (tıklanan tek nesne) · MODÜLÜN KATMANINA ata (o dolabın / kapı-
    pencerenin o katmandaki parçaları) · KATMANA ata (o katmandaki her şey, tek seferde). Sol tık = uygula (bırakışta; sürükleme = görünüm).
    Tek bakışta: üstte FIRÇA (seçili top + Paint / Pick / Remove) ve kip şeridi, altında kategoriler. Malzemeye tık → fırça olur, ayarları
@@ -80,7 +81,7 @@ const CSS = `
 .mt-hb:hover{background:rgba(60,50,40,.07);color:var(--ink)}
 .mt-hb.del:hover{background:#fef2f2;color:#dc2626}
 .mt-ch input{flex:1;min-width:0;height:28px;border:none;outline:none;border-radius:7px;padding:0 8px;background:#fff;box-shadow:0 0 0 1px rgba(234,88,12,.5);font:600 12.5px ${UI_FONT};color:var(--ink)}
-.mt-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;padding:2px 0 14px}
+.mt-grid{display:grid;grid-template-columns:1fr;gap:12px;padding:2px 0 16px}
 /* kutucuk: havada duran top */
 .mt-tile{position:relative;display:flex;flex-direction:column;align-items:stretch;min-width:0;border:none;padding:0;background:#fff;border-radius:14px;cursor:pointer;text-align:left;outline:none;
   box-shadow:0 0 0 1px var(--line);opacity:0;transform:translateY(22px) scale(.94);
@@ -89,32 +90,32 @@ const CSS = `
 .mt-tile:hover{box-shadow:0 0 0 1px #ddd5ca,0 14px 26px -18px rgba(40,30,20,.5)}
 .mt-tile:focus-visible{box-shadow:0 0 0 2px rgba(234,88,12,.45)}
 .mt-tile.sel{box-shadow:0 0 0 1.5px var(--acc),0 14px 28px -18px rgba(234,88,12,.55)}
-.mt-stage{position:relative;height:112px;border-radius:14px 14px 0 0;overflow:hidden;background:radial-gradient(120% 95% at 50% 18%,#ffffff 0%,#f6f3ee 62%,#ede8e0 100%)}
-.mt-stage::after{content:'';position:absolute;left:50%;bottom:13px;width:58px;height:10px;margin-left:-29px;border-radius:50%;
+.mt-stage{position:relative;height:178px;border-radius:14px 14px 0 0;overflow:hidden;background:radial-gradient(120% 95% at 50% 18%,#ffffff 0%,#f6f3ee 62%,#ede8e0 100%)}
+.mt-stage::after{content:'';position:absolute;left:50%;bottom:16px;width:96px;height:14px;margin-left:-48px;border-radius:50%;
   background:radial-gradient(closest-side,rgba(40,30,20,.32),rgba(40,30,20,0));transition:transform .6s ${EASE},opacity .6s ${EASE}}
-.mt-orb{position:absolute;left:50%;top:10px;width:84px;height:84px;margin-left:-42px;transition:transform .6s ${EASE}}
+.mt-orb{position:absolute;left:50%;top:14px;width:140px;height:140px;margin-left:-70px;transition:transform .6s ${EASE}}
 .mt-orb img{width:100%;height:100%;display:block;object-fit:contain;transition:transform .9s ${EASE}}
-.mt-orb .ld{position:absolute;inset:6px;border-radius:50%;background:linear-gradient(100deg,#ece7df 20%,#f8f6f2 50%,#ece7df 80%);background-size:220% 100%;animation:mtShim 1.2s linear infinite}
+.mt-orb .ld{position:absolute;inset:10px;border-radius:50%;background:linear-gradient(100deg,#ece7df 20%,#f8f6f2 50%,#ece7df 80%);background-size:220% 100%;animation:mtShim 1.2s linear infinite}
 @keyframes mtShim{0%{background-position:160% 0}100%{background-position:-60% 0}}
-.mt-tile:hover .mt-orb,.mt-tile.sel .mt-orb{transform:translateY(-6px)}
+.mt-tile:hover .mt-orb,.mt-tile.sel .mt-orb{transform:translateY(-7px)}
 .mt-tile:hover .mt-orb img{transform:rotate(-18deg)}
 .mt-tile:hover .mt-stage::after,.mt-tile.sel .mt-stage::after{transform:scale(.78);opacity:.7}
 .mt-tile.sel .mt-orb{animation:mtFloat 3.2s ease-in-out infinite}
-@keyframes mtFloat{0%,100%{transform:translateY(-6px)}50%{transform:translateY(-10px)}}
+@keyframes mtFloat{0%,100%{transform:translateY(-7px)}50%{transform:translateY(-13px)}}
 @supports (animation-timeline: view()){
   .mt-tile.in .mt-orb img{animation:mtPar linear both;animation-timeline:view();animation-range:entry 0% exit 100%}
-  @keyframes mtPar{0%{translate:0 7px;scale:.96}50%{translate:0 0;scale:1}100%{translate:0 -7px;scale:.98}}
+  @keyframes mtPar{0%{translate:0 16px;scale:.9;rotate:12deg}50%{translate:0 0;scale:1;rotate:0deg}100%{translate:0 -16px;scale:.94;rotate:-12deg}}
 }
-.mt-tile .tx{display:flex;flex-direction:column;gap:1px;padding:8px 11px 10px}
-.mt-tile .tx b{font:600 11.5px ${UI_FONT};color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.mt-tile .tx small{font:500 10px ${UI_FONT};color:var(--faint);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.mt-bdg{position:absolute;top:8px;height:18px;min-width:18px;padding:0 5px;border-radius:99px;display:flex;align-items:center;justify-content:center;gap:2px;
+.mt-tile .tx{display:flex;align-items:baseline;gap:8px;padding:10px 14px 12px}
+.mt-tile .tx b{flex:1;min-width:0;font:600 12.5px ${UI_FONT};color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mt-tile .tx small{flex-shrink:0;font:500 10.5px ${UI_FONT};color:var(--faint);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mt-bdg{position:absolute;top:10px;height:18px;min-width:18px;padding:0 5px;border-radius:99px;display:flex;align-items:center;justify-content:center;gap:2px;
   background:rgba(255,255,255,.92);box-shadow:0 0 0 1px rgba(60,50,40,.08);font:650 9.5px ${MONO_FONT};color:var(--body)}
-.mt-bdg.g{left:8px;color:#c2410c}
-.mt-bdg.u{right:8px}
+.mt-bdg.g{left:10px;color:#c2410c}
+.mt-bdg.u{right:10px}
 .mt-tile.brush .tx b::after{content:'';display:inline-block;width:6px;height:6px;margin-left:6px;border-radius:50%;background:var(--acc);vertical-align:1px;box-shadow:0 0 0 2px #fff4ec}
 .mt-new{background:transparent;box-shadow:none}
-.mt-new .mt-stage{background:transparent;border:1.5px dashed #dcd5ca;border-radius:14px;height:100%;min-height:150px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;
+.mt-new .mt-stage{background:transparent;border:1.5px dashed #dcd5ca;border-radius:14px;height:100%;min-height:64px;display:flex;flex-direction:row;align-items:center;justify-content:center;gap:7px;
   color:var(--faint);font:600 11px ${UI_FONT};transition:border-color .15s,color .15s,background .15s}
 .mt-new .mt-stage::after{display:none}
 .mt-new:hover{box-shadow:none}
@@ -243,7 +244,7 @@ function Num({ label, value, unit, min = 1, max = 100000, onCommit, title }: { l
 }
 
 // ═════════════════════════════════════════ AYAR KARTI ═════════════════════════════════════════
-function MatCard({ m, col, cats }: { m: YMat; col: number; cats: MatCategory[] }) {
+function MatCard({ m, cats }: { m: YMat; cats: MatCategory[] }) {
   const types = useMats(s => s.types), used = useMats(s => matUseCount(m.id, s));
   useMats(s => s.thumbVer);
   const [newType, setNewType] = useState<string | null>(null), [err, setErr] = useState<string | null>(null), [over, setOver] = useState(false), [wantTex, setWantTex] = useState(false);
@@ -259,7 +260,7 @@ function MatCard({ m, col, cats }: { m: YMat; col: number; cats: MatCategory[] }
   const drop = { onDragOver: (e: React.DragEvent) => { e.preventDefault(); setOver(true); }, onDragLeave: () => setOver(false), onDrop: (e: React.DragEvent) => { e.preventDefault(); setOver(false); void load(e.dataTransfer.files[0]); } };
   const fin = finishKey(m.finish);
   return (
-    <div className="mt-card" style={{ ['--x' as string]: col ? '75%' : '25%' }} data-mat-card={m.id} onClick={e => e.stopPropagation()}>
+    <div className="mt-card" style={{ ['--x' as string]: '50%' }} data-mat-card={m.id} onClick={e => e.stopPropagation()}>
       <div className="mt-ctop">
         <div className="orb"><Orb m={m} flat /></div>
         <div className="mt-fields">
@@ -360,7 +361,7 @@ function CategoryBlock({ c, mats, open, cats, selId, brush, forceOpen, renaming,
   // Ayar kartı seçili malzemenin SATIRININ (2'li) hemen altında açılır.
   const selIdx = mats.findIndex(m => m.id === selId);
   const tiles: React.ReactNode[] = mats.map((m, i) => (
-    <button key={m.id} className={`mt-tile${m.id === selId ? ' sel' : ''}${m.id === brush ? ' brush' : ''}`} style={{ ['--d' as string]: `${(i % 2) * 70}ms` }}
+    <button key={m.id} className={`mt-tile${m.id === selId ? ' sel' : ''}${m.id === brush ? ' brush' : ''}`} style={{ ['--d' as string]: `${Math.min(i, 3) * 40}ms` }}
       onClick={() => selectMat(m.id === selId ? null : m.id)} data-mat={m.id} title={`${m.name} · ${m.type}`}>
       <div className="mt-stage">
         <div className="mt-orb"><Orb m={m} /></div>
@@ -373,11 +374,11 @@ function CategoryBlock({ c, mats, open, cats, selId, brush, forceOpen, renaming,
     </button>
   ));
   tiles.push(
-    <button key="__new" className="mt-tile mt-new" style={{ ['--d' as string]: `${(mats.length % 2) * 70}ms` }} onClick={() => addMat(c.id)} title={`New material in ${catName}`}>
+    <button key="__new" className="mt-tile mt-new" onClick={() => addMat(c.id)} title={`New material in ${catName}`}>
       <div className="mt-stage"><Plus size={18} strokeWidth={2} />New</div>
     </button>,
   );
-  if (selIdx >= 0) tiles.splice(Math.min(tiles.length, Math.floor(selIdx / 2) * 2 + 2), 0, <MatCard key="__card" m={mats[selIdx]} col={selIdx % 2} cats={cats} />);
+  if (selIdx >= 0) tiles.splice(selIdx + 1, 0, <MatCard key="__card" m={mats[selIdx]} cats={cats} />);
   return (
     <div className={`mt-cat${shown ? ' open' : ''}`} data-mat-cat={c.id}>
       <div className="mt-ch" onClick={() => !renaming && setOpenCat(open ? null : c.id)} onDoubleClick={() => setRenaming(true)}>
@@ -522,7 +523,7 @@ export const MaterialsPanel: React.FC = () => {
 
 // ═════════════════════════════════════════ SAHNEDE BOYAMA ═════════════════════════════════════════
 /* Tuvalin üstünde (R3F içinde): araç açıkken imlecin altındaki nesne bulunur (önündeki katı engeller) ve kipe göre yazılacak anahtar
-   (nesne · modülün katmanı · katman) fırçanın malzemesiyle önizlenir. SOL TIK BIRAKILINCA uygulanır (5 px'ten çok sürüklenirse görünüm
+   (nesne · modülün katmanı · katman) durum çubuğunda yazılır (önizleme yok). SOL TIK BIRAKILINCA uygulanır (5 px'ten çok sürüklenirse görünüm
    döndürmedir, uygulanmaz); ardından gelen click yutulur → panel / gövde seçimi, çift tıkla düzenleme tetiklenmez. Alt + tık ya da Pick =
    nesnenin malzemesini al; Remove = kipteki anahtarı kaldır. */
 const shownChain = (o: THREE.Object3D | null) => { for (let x = o; x; x = x.parent) if (!x.visible) return false; return true; };
@@ -532,6 +533,11 @@ function solidHit(o: THREE.Object3D): boolean {
   const one = Array.isArray(a.material) ? a.material[0] : a.material;
   if (!one || !one.visible || one.colorWrite === false || one.type === 'ShadowMaterial') return false;
   return !(one.transparent && one.opacity < 0.08);
+}
+/** Arkasındakini gerçekten örten katı mı (opak ve derinlik yazan). */
+function occludes(o: THREE.Object3D): boolean {
+  const m = (o as THREE.Mesh).material, one = (Array.isArray(m) ? m[0] : m) as THREE.Material | undefined;
+  return !!one && one.depthWrite !== false && !(one.transparent && one.opacity < 0.6);
 }
 const MODE_IDX: Record<MatMode, 0 | 1 | 2> = { object: 0, module: 1, layer: 2 };
 /** Kipe göre yazılacak anahtar (katmanı olmayan nesnede nesnenin kendisi). */
@@ -550,7 +556,11 @@ export function MaterialPaintLayer(): null {
       rc.setFromCamera(ndc, live.current.camera);
       for (const h of rc.intersectObjects(live.current.scene.children, true)) {
         if (!solidHit(h.object)) continue;
-        return targetOf(h.object);   // ilk görünen katı: hedefse o, değilse (aksesuar, gövde…) önündekini engeller
+        const t = targetOf(h.object);
+        if (t) return t;
+        // Hedef değil: yalnız gerçekten ÖRTEN katı (opak, derinlik yazan — aksesuar, ayak…) arkasındakini engeller. Gövde kutusu (seçim /
+        // düzenleme sırasında yarı saydam çizilir, derinlik yazmaz) panelleri örtmez — eskiden ilk vuruş o olduğu için tık boşa gidiyordu.
+        if (occludes(h.object)) return null;
       }
       return null;
     };
@@ -574,8 +584,8 @@ export function MaterialPaintLayer(): null {
     const refresh = () => {
       const s = useMats.getState(), t = hover;
       el.style.cursor = t ? (s.tool === 'pick' ? 'copy' : 'pointer') : '';
-      if (!t || s.tool === 'pick') setPreview(null);
-      else setPreview({ keys: [keyFor(t, s.mode)], id: s.tool === 'erase' ? null : s.brush });
+      // Üzerine gelmek BOYAMAZ (Goker: "sol tıkla tıklandığında boyansın") — imleç + durum çubuğu neyin boyanacağını söyler.
+      setPreview(null);
       status();
     };
     const move = (e: PointerEvent) => {

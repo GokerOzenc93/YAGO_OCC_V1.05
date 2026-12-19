@@ -583,7 +583,7 @@ async function runThumbs(): Promise<void> {
     }
   } finally { thumbBusy = false; }
 }
-const TW = 240, TH = 240;
+const TW = 300, TH = 300;
 async function thumbCanvas(m: YMat): Promise<HTMLCanvasElement | null> {
   if (m.surface !== 'image') return null;
   if (m.img) { const src = await loadImg(m.img); return src ? rotated(src, m.rot, 384) : null; }
