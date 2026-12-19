@@ -65,7 +65,7 @@ import {
   bodySetPick, connEff, inheritedSetOf, lineSummary, setBodyConnectorSet, setBrandOf, setConnectors, setDefaultLayout, isAdjustableShelfType, pinRowOf, groupClearanceOf, typeClearanceOf,
 } from './ConnectorService';
 import { useDraft as useSketch } from './Draft';
-import { grainFrom, useMats, type Grain } from './MaterialService';
+import { grainFrom, panelLayerMap, useMats, usePanelLayer, type Grain } from './MaterialService';
 import { beginFacePick, deleteSketch, editSketch, exitFace, sketchFeaturesOf } from './DraftView';
 import {
   type PlinthSet, type PlinthFacing, confirmPlinthPick, plinthRowKey, plinthSetsOf, quickPlinthSetOf, plinthSize, plinthName, setPlinthLegs, setPlinthHeight, plinthIsBound,
@@ -826,6 +826,19 @@ export function QbSelect<T extends string>({ value, options, onChange, passive, 
       style={{ ...qbField(w, passive), paddingRight: 2 }}>
       {options.map(o => <option key={o.v} value={o.v}>{o.label}</option>)}
     </select>
+  );
+}
+/** KATMAN SEÇİCİ (paneller / gruplar / yerleştirme): renk noktası + Auto (rolüne göre ya da grubundan) ya da katman yöneticisindeki katmanlar. */
+export function LayerPick({ value, effective, onChange, title, autoText = 'Auto' }: {
+  value: string | null; /** şu an geçerli katman (Auto iken gösterilen) */ effective: string | null; onChange: (id: string | null) => void; title: string; autoText?: string;
+}) {
+  const layers = useAppStore(st => st.accessoryLayers), eff = layers.find(l => l.id === (value ?? effective));
+  return (
+    <span className="inline-flex items-center gap-1.5 min-w-0" title={title} onClick={stop} data-layer-pick>
+      <span className="shrink-0 w-[10px] h-[10px] rounded-full ring-1 ring-black/10" style={{ background: eff?.color ?? '#d6d0c6' }} />
+      <QbSelect value={value ?? ''} w={112} onChange={v => onChange(v || null)}
+        options={[{ v: '', label: `${autoText}${!value && eff ? ` · ${eff.name}` : ''}` }, ...layers.map(l => ({ v: l.id, label: l.name }))]} />
+    </span>
   );
 }
 export const ReadCell = ({ label, title, className = '', children }: Kids & { label: string; title?: string; className?: string }) => (
@@ -2409,8 +2422,46 @@ function PlacementDock({ icon, kind, sub, defaultName, showName = true, ready, s
         </div>
       )}
       {showName && roles && current && <PlacementConnectors type={current} shapeId={shapeId} />}
+      <PlacementLayer />
       {extra}
     </CommandPanel>
+  );
+}
+/** Panel satırının kartında KATMAN: elle seçilen panele yazılır; Auto = grubunun ya da rolünün katmanı. */
+function PanelLayerRow({ vf }: { vf: VirtualFace }) {
+  const own = useAppStore(st => st.objectLayers[`vf:${vf.id}`] ?? null), eff = usePanelLayer(vf.id);
+  const grp = vf.groupId ?? vf.doorGroupId ?? vf.backGroupId;
+  return (
+    <div data-panel-layer className="pt-1.5 flex items-center gap-2" onClick={stop}>
+      <span className={`shrink-0 pl-0.5 ${CELL_LABEL}`}>Layer</span>
+      <LayerPick value={own} effective={eff} autoText={grp ? 'Group' : 'Auto'} onChange={id => useAppStore.getState().setObjectLayer(`vf:${vf.id}`, id)}
+        title={`Layer of this panel — ${grp ? 'Group: the layer of its group' : 'Auto: doors and drawers → Door, the rest → Body'} (materials can be assigned per layer)`} />
+    </div>
+  );
+}
+/** Grup kartında KATMAN (raf / dikme · kapak · arkalık): bütün üyeler bu katmanda. */
+function GroupLayerRow({ id }: { id: string }) {
+  const own = useAppStore(st => st.objectLayers[`grp:${id}`] ?? null);
+  const eff = useAppStore(st => { const f = st.virtualFaces.find(v => v.groupId === id || v.doorGroupId === id || v.backGroupId === id); return f ? panelLayerMap(st).get(f.id) ?? null : null; });
+  return (
+    <div data-group-layer className="pb-1.5 flex items-center gap-2" onClick={stop}>
+      <span className={`shrink-0 pl-0.5 ${CELL_LABEL}`}>Layer</span>
+      <LayerPick value={own} effective={eff} onChange={l => useAppStore.getState().setObjectLayer(`grp:${id}`, l)}
+        title="Layer of every panel in this group — Auto: doors and drawers → Door, the rest → Body" />
+    </div>
+  );
+}
+/** YERLEŞTİRİRKEN KATMAN: yeni panel / grup bu katmana yerleşir (Auto = rolüne göre: kapak / çekmece → Door, diğerleri → Body). Seçim sonraki
+ *  yerleştirmelerde de kalır; malzeme "katmana ata" bu katmanla çalışır. */
+function PlacementLayer() {
+  const cur = useAppStore(st => st.placementLayerId), layers = useAppStore(st => st.accessoryLayers);
+  const ok = cur && layers.some(l => l.id === cur) ? cur : null;
+  return (
+    <div data-place-layer className="pt-1.5 flex items-center gap-2" onClick={stop}>
+      <span className={`shrink-0 pl-0.5 ${CELL_LABEL}`}>Layer</span>
+      <LayerPick value={ok} effective={null} autoText="Auto by role" onChange={id => useAppStore.getState().setPlacementLayerId(id)}
+        title="Layer of the panels you place — Auto: doors and drawers go to Door, the rest to Body (layers: Accessories › Layers)" />
+    </div>
   );
 }
 /** YERLEŞTİRİRKEN BAĞLAYICI: seçilen rolün bağlayıcılı kenar grupları için seçici (resimli liste). Seçim yerleşen panele / gruba yazılır ve
@@ -4368,6 +4419,7 @@ export function AssemblyPanel({ drawerStep: DrawerStep, hingeStep: HingeStep, ha
           { key: 'sketch', label: 'Sketch', Icon: PenLine, title: 'Draw on a face of this panel, then cut it out or give the panel that shape', disabled: dis },
         ]} />
         </section>
+        <PanelLayerRow vf={vf} />
         <CmdGroup title={panelTypeChoice(vf) ? 'Rules & preview' : 'Preview'}
           desc={`${panelTypeChoice(vf) ? 'its role decides edge bands and connectors — numbers: connectors on that edge · ' : ''}the panel as it will be cut — click an edge label to change that edge`}>
           {panelTypeChoice(vf) && <div className="mb-1.5"><PanelTypeStrip vf={vf} panel={vp} /></div>}
@@ -4710,6 +4762,7 @@ export function AssemblyPanel({ drawerStep: DrawerStep, hingeStep: HingeStep, ha
               const mi = members.findIndex(m => m.id === selVf);
               return mi >= 0 ? <NavLevel tab="assembly" depth={2} label={rowNavLabel(`${label}.${mi + 1}`, o.name || o.placeholder)} onBack={() => setSelectedPanelRow(null)} /> : null;
             })()}
+            <GroupLayerRow id={id} />
             {o.body()}
             <SectionHead label={o.section} count={members.length} hint="click one to change only that piece" />
             <div className="flex flex-col gap-[2px]">

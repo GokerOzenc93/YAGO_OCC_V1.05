@@ -286,6 +286,7 @@ async function readAccessoryLibrary(): Promise<void> {
     seededFlag(true);
   }
   useAppStore.getState().setAccessoryLibrary({ accessoryModels: meta.sort(by), legModels: legModels.sort(by), legPresets: legPresets.sort(by), accessoryLayers: layers.sort(by) });
+  ensureCabinetLayers();
   await loadLegLibrary();   // eski kayıtlar bugünkü biçime + örnek ayak + hazır (katalog) ayaklar + ilk dizilim
   useAppStore.getState().setConnectors(connectors.sort(by));
   const cfg = settings.find(x => x.id === PANEL_TYPE_CONFIG_ID);
@@ -901,6 +902,16 @@ export async function loadLegLibrary(): Promise<void> {
    Parça → katman bağı parçada (`layerId`); katman silinince bağ düşer. */
 export const LAYER_PALETTE = ['#8a8f99', '#3f3f46', '#b45309', '#0f766e', '#2563eb', '#be123c', '#4d7c0f', '#7c3aed', '#a16207', '#57534e'];
 const DEFAULT_LAYERS: Array<Pick<AccessoryLayer, 'name' | 'color'>> = [{ name: 'Metal', color: '#9aa0a8' }, { name: 'Plastic', color: '#56534f' }];
+/** DOLAP KATMANLARI (Goker, 19 Ara 2026): gövde panelleri "Body", kapaklar ve çekmeceler "Door" katmanında yerleşir. Katman yöneticisinde
+ *  yoksa adıyla oluşturulur (silinmişse yeniden) — malzeme "katmana ata" bu katmanlarla çalışır. */
+export const CABINET_LAYERS = [{ k: 'body', name: 'Body', color: '#c8b496' }, { k: 'door', name: 'Door', color: '#9b7754' }] as const;
+export function ensureCabinetLayers(): void {
+  const st = useAppStore.getState();
+  for (const L of CABINET_LAYERS) {
+    if (st.accessoryLayers.some(l => l.name.trim().toLowerCase() === L.k)) continue;
+    void saveAccessoryLayer({ id: genId('layer'), name: L.name, color: L.color, createdAt: Date.now() });
+  }
+}
 /** Katmansız parçanın rengi (eski kayıtlar / katman silinmiş). */
 export const LAYER_DEFAULT_COLOR = '#4a4542';
 /** Listede kullanılmayan ilk palet rengi (hepsi kullanıldıysa sıradaki). */

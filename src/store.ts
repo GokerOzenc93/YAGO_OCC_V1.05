@@ -1311,6 +1311,11 @@ export interface AppState {
   edgeBandConfig: EdgeBandConfig; setEdgeBandConfig: (c: EdgeBandConfig) => void;
   /** Yerleştirme şeridinde seçilen panel tipi (null = otomatik / yüzey varsayılanı); her mod açılışında sıfırlanır. */
   placementPanelType: PanelTypeId | null; setPlacementPanelType: (t: PanelTypeId | null) => void;
+  /** KATMANLAR (katman yöneticisi = accessoryLayers): nesneye elle verilen katman. Anahtar `vf:<id>` (panel) ya da `grp:<id>` (raf / dikme / kapak /
+   *  arkalık grubu — üyeler grubun katmanını alır). Yoksa panel rolüne göre: kapak / çekmece → Door, diğerleri → Body. */
+  objectLayers: Record<string, string>; setObjectLayer: (key: string, layerId: string | null) => void;
+  /** Yeni yerleşen panellerin katmanı (null = rolüne göre otomatik). */
+  placementLayerId: string | null; setPlacementLayerId: (id: string | null) => void;
   /** Yerleştirilecek panelin / raf-dikme grubunun BAĞLAYICISI (grup başına; şeritte seçilir, yoksa gövdenin / varsayılan). */
   placementConnectorSets: Partial<Record<ConnectorGroup, string | null>>; setPlacementConnectorSet: (g: ConnectorGroup, id: string | null | undefined) => void;
   /** Arkalık seçmede tip: 'outer' = arkadan çakma, 'inner' = kanallı. */
@@ -1873,6 +1878,8 @@ export const useAppStore = create<AppState>((set, get) => ({
   panelTypeConfig: { rules: {}, surfaces: {} }, setPanelTypeConfig: (c) => set({ panelTypeConfig: c }),
   edgeBandConfig: DEFAULT_EDGE_BANDS, setEdgeBandConfig: (c) => set({ edgeBandConfig: c }),
   placementPanelType: null, setPlacementPanelType: (t) => set({ placementPanelType: t }),
+  objectLayers: {}, setObjectLayer: (key, id) => set(st => { const o = { ...st.objectLayers }; if (id) o[key] = id; else delete o[key]; return { objectLayers: o }; }),
+  placementLayerId: null, setPlacementLayerId: (id) => set({ placementLayerId: id }),
   placementConnectorSets: {}, setPlacementConnectorSet: (g, id) => set(s => {
     const next = { ...s.placementConnectorSets }; if (id === undefined) delete next[g]; else next[g] = id;
     return { placementConnectorSets: next };

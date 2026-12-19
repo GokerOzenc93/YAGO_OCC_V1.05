@@ -1,167 +1,193 @@
 /* MATERIALS — malzeme yöneticisi arayüzü (çekirdek: MaterialService). Sol yuvanın dördüncü paneli (Edit · Space · Sketch · Materials).
-   Tek bakışta: üstte FIRÇA şeridi (seçili malzeme + Paint / Pick / Remove), altında arama, sonra KATEGORİ başlıkları (etiketler).
-   Başlığa tık → altındaki malzemeler gerçekçi örnek levhalar olarak (3 sütun) açılır. Malzemeye tık → fırça olur ve AYARLARI hemen altında
-   açılır (ad · kategori · type · yüzey: renk ya da doku · desen yönü · bitiş). Sahnede tık = uygula; Shift = bütün dolap / bütün duvarlar;
-   Alt = nesnenin malzemesini al; Esc = boyamayı bırak. Fırçanın altındaki nesne uygulanmadan önce o malzemeyle görünür (önizleme).
-   Ray / menteşe / ayak arayüzlerinin dili: kemik zemin, ince halkalar, turuncu seçim; açıklama metni yok — durum çubuğu yönlendirir. */
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+   2. tur (Goker, 19 Ara 2026): sade ve şık; kategoride her sırada İKİ malzeme, malzeme havada duran bir TOP (küre) üzerinde 3B görünür;
+   aşağı kaydırınca kutucuklar efektle gelir. Uygulama kipi: NESNEYE ata (tıklanan tek nesne) · MODÜLÜN KATMANINA ata (o dolabın / kapı-
+   pencerenin o katmandaki parçaları) · KATMANA ata (o katmandaki her şey, tek seferde). Sol tık = uygula (bırakışta; sürükleme = görünüm).
+   Tek bakışta: üstte FIRÇA (seçili top + Paint / Pick / Remove) ve kip şeridi, altında kategoriler. Malzemeye tık → fırça olur, ayarları
+   satırının altında açılır. Açıklama metni yok — durum çubuğu yönlendirir (imlecin altındaki nesne + katmanı). */
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { useThree } from '@react-three/fiber';
 import { ChevronRight, Copy, Eraser, Paintbrush, Pencil, Pipette, Plus, RotateCw, Search, Trash2, Upload, X } from 'lucide-react';
 import { useAppStore, useChrome, MAT_W, PANEL_SLIDE, playPanelEntrance, type SceneToolStatus } from '../store';
 import { useDraft, setMatOpen } from './Draft';
 import { P, PANEL_CSS } from './DraftView';
-import { useSpace } from './Space';
 import { UI_FONT, MONO_FONT } from './Ui';
 import {
-  FINISHES, type Grain, type MatCategory, type YMat, addCategory, addMat, addType, assignMat, deleteCategory, deleteMat, duplicateMat, finishKey, importImage,
-  loadMaterials, matFlat, matThumb, matUseCount, patchMat, renameCategory, rotateMat, selectMat, setMatTool, setOpenCat, setPreview, targetOf, useMats, type MatTarget,
+  FINISHES, type Grain, type MatCategory, type MatMode, type YMat, addCategory, addMat, addType, assignMat, deleteCategory, deleteMat, duplicateMat, finishKey, importImage,
+  loadMaterials, matFlat, matThumb, matUseCount, patchMat, renameCategory, rotateMat, selectMat, setMatMode, setMatTool, setOpenCat, setPreview, targetOf, useMats, type MatTarget,
 } from './MaterialService';
 
 // ═════════════════════════════════════════ STİL ═════════════════════════════════════════
+const EASE = 'cubic-bezier(.22,1,.36,1)', SPRING = 'cubic-bezier(.34,1.56,.64,1)';
 const CSS = `
-.mt-bar{display:flex;align-items:center;gap:8px;padding:8px 10px 8px 12px;border-bottom:1px solid ${P.soft};background:#fbfaf7;flex-shrink:0}
-.mt-brush{flex:1;min-width:0;display:flex;align-items:center;gap:9px}
-.mt-sw{width:46px;height:34px;flex-shrink:0;border-radius:8px;object-fit:cover;background:#efebe4;
-  box-shadow:0 0 0 1px rgba(60,50,40,.14),0 3px 7px -3px rgba(40,30,20,.35);transition:transform .25s cubic-bezier(.34,1.56,.64,1)}
-.mt-brush:hover .mt-sw{transform:scale(1.05) rotate(-2deg)}
-.mt-bn{min-width:0;display:flex;flex-direction:column;gap:1px}
-.mt-bn b{font:650 12px ${UI_FONT};color:${P.ink};white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.mt-bn small{font:500 10.5px ${UI_FONT};color:${P.faint};white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.mt-tools{display:flex;gap:1px;padding:2px;border-radius:9px;background:#efebe4;box-shadow:inset 0 0 0 1px rgba(60,50,40,.07);flex-shrink:0}
-.mt-tool{width:30px;height:28px;display:flex;align-items:center;justify-content:center;border:none;border-radius:7px;background:transparent;color:${P.mute};
-  cursor:pointer;outline:none;transition:background .15s,color .15s,box-shadow .15s}
-.mt-tool:hover:not(:disabled){color:${P.ink}}
-.mt-tool:disabled{opacity:.35;cursor:not-allowed}
-.mt-tool.on{background:#fff;color:${P.accent};box-shadow:0 1px 2px rgba(40,30,20,.14),0 0 0 1px rgba(234,88,12,.32)}
-.mt-search{display:flex;align-items:center;gap:7px;margin:8px 12px 4px;height:30px;padding:0 9px;border-radius:8px;background:#fff;box-shadow:0 0 0 1px #e3ddd4;color:${P.faint};
-  transition:box-shadow .15s}
-.mt-search:focus-within{box-shadow:0 0 0 1px rgba(234,88,12,.55),0 0 0 3px rgba(234,88,12,.10)}
-.mt-search input{flex:1;min-width:0;border:none;outline:none;background:transparent;font:500 12px ${UI_FONT};color:${P.ink}}
-.mt-search input::placeholder{color:#b5ada3}
-.mt-cat{border-bottom:1px solid ${P.soft}}
-.mt-ch{height:42px;display:flex;align-items:center;gap:8px;padding:0 10px 0 11px;cursor:pointer;user-select:none;transition:background .15s}
-.mt-ch:hover{background:rgba(60,50,40,.035)}
-.mt-ch > svg:first-child{color:#a8a097;transition:transform .25s cubic-bezier(.2,.8,.2,1),color .15s;flex-shrink:0}
-.mt-cat.open .mt-ch > svg:first-child{transform:rotate(90deg);color:${P.accent}}
-.mt-cn{font:650 12px ${UI_FONT};color:${P.body};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
-.mt-cat.open .mt-cn{color:${P.ink}}
-.mt-cc{font:500 10px ${MONO_FONT};color:${P.faint};padding:1px 6px;border-radius:99px;background:rgba(60,50,40,.06)}
+.mt{--ink:${P.ink};--body:${P.body};--mute:${P.mute};--faint:${P.faint};--acc:${P.accent};--line:#ebe6de}
+.mt-head{display:flex;align-items:center;gap:8px;height:44px;padding:0 8px 0 16px;flex-shrink:0}
+.mt-head b{font:650 13px ${UI_FONT};color:var(--ink);letter-spacing:.005em}
+.mt-head i{font:500 10.5px ${MONO_FONT};font-style:normal;color:var(--faint)}
+.mt-ib{width:30px;height:30px;display:flex;align-items:center;justify-content:center;border:none;border-radius:8px;background:transparent;color:var(--mute);cursor:pointer;outline:none;
+  transition:background .15s,color .15s}
+.mt-ib:hover{background:rgba(60,50,40,.06);color:var(--ink)}
+.mt-ib.on{background:#fff;color:var(--acc);box-shadow:0 0 0 1px rgba(234,88,12,.25)}
+.mt-search{display:flex;align-items:center;gap:7px;margin:0 14px 10px;height:32px;padding:0 10px;border-radius:9px;background:#fff;box-shadow:0 0 0 1px var(--line);color:var(--faint);
+  animation:mtDrop .28s ${EASE}}
+.mt-search:focus-within{box-shadow:0 0 0 1px rgba(234,88,12,.5),0 0 0 3px rgba(234,88,12,.08)}
+.mt-search input{flex:1;min-width:0;border:none;outline:none;background:transparent;font:500 12px ${UI_FONT};color:var(--ink)}
+@keyframes mtDrop{0%{opacity:0;transform:translateY(-6px)}100%{opacity:1;transform:none}}
+/* fırça + kip */
+.mt-brush{margin:0 12px 10px;padding:10px;border-radius:14px;background:#fff;box-shadow:0 0 0 1px var(--line),0 8px 22px -18px rgba(40,30,20,.45);display:flex;flex-direction:column;gap:10px}
+.mt-cur{display:flex;align-items:center;gap:10px;min-width:0}
+.mt-ball{width:42px;height:42px;flex-shrink:0;position:relative;cursor:pointer}
+.mt-ball img,.mt-ball i{width:100%;height:100%;display:block;border-radius:50%;object-fit:contain;transition:transform .45s ${SPRING}}
+.mt-ball:hover img{transform:rotate(-14deg) scale(1.06)}
+.mt-ball.none i{box-shadow:inset 0 0 0 1.5px #ddd6cc}
+.mt-ball.tool i{display:flex;align-items:center;justify-content:center;background:#faf7f3;box-shadow:inset 0 0 0 1px var(--line);color:var(--mute)}
+.mt-cur .t{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px}
+.mt-cur b{font:650 12.5px ${UI_FONT};color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mt-cur small{font:500 10.5px ${UI_FONT};color:var(--faint);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mt-tools{display:flex;gap:2px}
+.mt-tool{width:30px;height:30px;display:flex;align-items:center;justify-content:center;border:none;border-radius:9px;background:transparent;color:var(--faint);cursor:pointer;outline:none;
+  transition:background .15s,color .15s,box-shadow .15s}
+.mt-tool:hover:not(:disabled){color:var(--ink);background:#f6f3ee}
+.mt-tool:disabled{opacity:.3;cursor:not-allowed}
+.mt-tool.on{color:var(--acc);background:#fff4ec;box-shadow:inset 0 0 0 1px rgba(234,88,12,.28)}
+.mt-modes{position:relative;display:grid;grid-template-columns:repeat(3,1fr);padding:3px;border-radius:10px;background:#f4f1ec}
+.mt-modes .pill{position:absolute;top:3px;bottom:3px;left:3px;width:calc((100% - 6px) / 3);border-radius:8px;background:#fff;
+  box-shadow:0 1px 2px rgba(40,30,20,.12),0 0 0 1px rgba(60,50,40,.05);transition:transform .38s ${EASE}}
+.mt-modes button{position:relative;z-index:1;height:30px;display:flex;align-items:center;justify-content:center;gap:5px;border:none;background:transparent;cursor:pointer;outline:none;
+  font:600 11px ${UI_FONT};color:var(--mute);white-space:nowrap;transition:color .2s}
+.mt-modes button svg{flex-shrink:0;opacity:.75}
+.mt-modes button.on{color:var(--ink)}
+.mt-modes button.on svg{opacity:1;color:var(--acc)}
+/* liste */
+.mt-scroll{flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;scroll-behavior:smooth;overscroll-behavior:contain;
+  -webkit-mask-image:linear-gradient(to bottom,transparent 0,#000 14px,#000 calc(100% - 22px),transparent 100%);mask-image:linear-gradient(to bottom,transparent 0,#000 14px,#000 calc(100% - 22px),transparent 100%)}
+.mt-scroll::-webkit-scrollbar{width:6px}.mt-scroll::-webkit-scrollbar-thumb{background:rgba(60,50,40,.14);border-radius:3px}
+.mt-cat{margin:0 12px}
+.mt-cat + .mt-cat{border-top:1px solid var(--line)}
+.mt-ch{height:46px;display:flex;align-items:center;gap:10px;padding:0 4px 0 6px;cursor:pointer;user-select:none;border-radius:9px;transition:background .15s}
+.mt-ch:hover{background:rgba(60,50,40,.03)}
+.mt-cn{font:600 12.5px ${UI_FONT};color:var(--body);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.mt-cat.open .mt-cn{color:var(--ink)}
+.mt-cc{font:500 10.5px ${MONO_FONT};color:var(--faint)}
 .mt-minis{display:flex;margin-left:auto;padding-right:2px}
-.mt-minis img,.mt-minis i{width:20px;height:20px;border-radius:6px;margin-left:-6px;object-fit:cover;background:#ece7df;
-  box-shadow:0 0 0 1.5px ${P.bg},0 1px 3px rgba(40,30,20,.25);transition:margin .25s ease}
-.mt-ch:hover .mt-minis img{margin-left:-2px}
-.mt-hb{width:24px;height:24px;display:flex;align-items:center;justify-content:center;border:none;border-radius:6px;background:transparent;color:#a8a097;cursor:pointer;
-  outline:none;flex-shrink:0;transition:background .12s,color .12s}
-.mt-hb:hover{background:rgba(60,50,40,.07);color:${P.ink}}
+.mt-minis img,.mt-minis i{width:24px;height:24px;border-radius:50%;margin-left:-8px;object-fit:contain;filter:drop-shadow(0 2px 2px rgba(40,30,20,.18));transition:margin .3s ${EASE}}
+.mt-ch:hover .mt-minis img{margin-left:-3px}
+.mt-chev{color:#b8b0a5;transition:transform .3s ${EASE},color .15s;flex-shrink:0}
+.mt-cat.open .mt-chev{transform:rotate(90deg);color:var(--acc)}
+.mt-hb{width:26px;height:26px;display:flex;align-items:center;justify-content:center;border:none;border-radius:7px;background:transparent;color:#b0a89e;cursor:pointer;outline:none;flex-shrink:0;
+  opacity:0;transition:opacity .15s,background .12s,color .12s}
+.mt-ch:hover .mt-hb{opacity:1}
+.mt-hb:hover{background:rgba(60,50,40,.07);color:var(--ink)}
 .mt-hb.del:hover{background:#fef2f2;color:#dc2626}
-.mt-ch input{flex:1;min-width:0;height:26px;border:none;outline:none;border-radius:6px;padding:0 7px;background:#fff;box-shadow:0 0 0 1px rgba(234,88,12,.5);
-  font:650 12px ${UI_FONT};color:${P.ink}}
-.mt-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:11px 9px;padding:2px 12px 13px}
-@keyframes mtTile{0%{opacity:0;transform:translateY(8px) scale(.94)}100%{opacity:1;transform:none}}
-.mt-tile{position:relative;display:flex;flex-direction:column;gap:5px;min-width:0;border:none;background:none;padding:0;cursor:pointer;text-align:left;outline:none;
-  animation:mtTile .42s cubic-bezier(.22,1,.36,1) backwards}
-.mt-th{position:relative;aspect-ratio:4/3;border-radius:10px;overflow:hidden;
-  background:radial-gradient(130% 100% at 50% 15%,#ffffff 0%,#f1ede6 70%,#e9e3da 100%);box-shadow:0 0 0 1px rgba(60,50,40,.10);
-  transition:transform .25s cubic-bezier(.34,1.56,.64,1),box-shadow .2s}
-.mt-th img{width:100%;height:100%;object-fit:contain;display:block}
-.mt-th .ld{position:absolute;inset:28% 30%;border-radius:8px;background:linear-gradient(100deg,#ebe6de 20%,#f7f4ef 50%,#ebe6de 80%);background-size:200% 100%;
-  animation:mtShim 1.2s linear infinite}
-@keyframes mtShim{0%{background-position:150% 0}100%{background-position:-50% 0}}
-.mt-tile:hover .mt-th{transform:translateY(-2px);box-shadow:0 0 0 1px rgba(60,50,40,.18),0 10px 18px -12px rgba(40,30,20,.5)}
-.mt-tile:focus-visible .mt-th{box-shadow:0 0 0 2px rgba(234,88,12,.5)}
-.mt-tile.sel .mt-th{box-shadow:0 0 0 2px ${P.accent},0 10px 20px -12px rgba(234,88,12,.55)}
-.mt-nm{font:500 11px ${UI_FONT};color:${P.body};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding:0 2px}
-.mt-tile.sel .mt-nm{color:${P.ink};font-weight:650}
-.mt-bdg{position:absolute;bottom:5px;height:16px;min-width:16px;padding:0 4px;border-radius:99px;display:flex;align-items:center;justify-content:center;gap:2px;
-  background:rgba(255,255,255,.86);backdrop-filter:blur(4px);box-shadow:0 1px 2px rgba(40,30,20,.18);font:650 9px ${MONO_FONT};color:${P.body}}
-.mt-bdg.g{left:5px;color:#9a3412}
-.mt-bdg.u{right:5px}
-.mt-tile.brush .mt-th::after{content:'';position:absolute;top:5px;right:5px;width:7px;height:7px;border-radius:50%;background:${P.accent};
-  box-shadow:0 0 0 2.5px rgba(255,255,255,.9),0 0 8px rgba(249,115,22,.7)}
-.mt-new .mt-th{background:transparent;box-shadow:none;border:1.5px dashed #d3ccc1;display:flex;align-items:center;justify-content:center;color:#a8a097;
-  transition:border-color .15s,color .15s,background .15s,transform .25s cubic-bezier(.34,1.56,.64,1)}
-.mt-new:hover .mt-th{border-color:${P.accent};color:${P.accent};background:#fff8f3;box-shadow:none}
-.mt-new .mt-nm{color:${P.faint}}
-@keyframes mtCard{0%{opacity:0;transform:translateY(-6px)}100%{opacity:1;transform:none}}
-.mt-card{position:relative;margin:0 12px 13px;padding:11px 11px 10px;border-radius:12px;background:#fff;
-  box-shadow:0 0 0 1px rgba(234,88,12,.24),0 12px 26px -18px rgba(40,30,20,.45);animation:mtCard .3s cubic-bezier(.22,1,.36,1);display:flex;flex-direction:column;gap:11px}
-.mt-card::before{content:'';position:absolute;top:-6px;left:calc(var(--x) - 6px);width:11px;height:11px;background:#fff;transform:rotate(45deg);
-  box-shadow:-1px -1px 0 0 rgba(234,88,12,.24);transition:left .3s cubic-bezier(.22,1,.36,1)}
-.mt-head{display:flex;gap:10px;align-items:stretch}
-.mt-big{width:104px;height:78px;flex-shrink:0;border-radius:9px;object-fit:contain;
-  background:radial-gradient(130% 100% at 50% 15%,#ffffff 0%,#f1ede6 70%,#e9e3da 100%);box-shadow:0 0 0 1px rgba(60,50,40,.10)}
+.mt-ch input{flex:1;min-width:0;height:28px;border:none;outline:none;border-radius:7px;padding:0 8px;background:#fff;box-shadow:0 0 0 1px rgba(234,88,12,.5);font:600 12.5px ${UI_FONT};color:var(--ink)}
+.mt-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;padding:2px 0 14px}
+/* kutucuk: havada duran top */
+.mt-tile{position:relative;display:flex;flex-direction:column;align-items:stretch;min-width:0;border:none;padding:0;background:#fff;border-radius:14px;cursor:pointer;text-align:left;outline:none;
+  box-shadow:0 0 0 1px var(--line);opacity:0;transform:translateY(22px) scale(.94);
+  transition:opacity .55s ${EASE},transform .6s ${EASE},box-shadow .2s;transition-delay:var(--d,0ms)}
+.mt-tile.in{opacity:1;transform:none}
+.mt-tile:hover{box-shadow:0 0 0 1px #ddd5ca,0 14px 26px -18px rgba(40,30,20,.5)}
+.mt-tile:focus-visible{box-shadow:0 0 0 2px rgba(234,88,12,.45)}
+.mt-tile.sel{box-shadow:0 0 0 1.5px var(--acc),0 14px 28px -18px rgba(234,88,12,.55)}
+.mt-stage{position:relative;height:112px;border-radius:14px 14px 0 0;overflow:hidden;background:radial-gradient(120% 95% at 50% 18%,#ffffff 0%,#f6f3ee 62%,#ede8e0 100%)}
+.mt-stage::after{content:'';position:absolute;left:50%;bottom:13px;width:58px;height:10px;margin-left:-29px;border-radius:50%;
+  background:radial-gradient(closest-side,rgba(40,30,20,.32),rgba(40,30,20,0));transition:transform .6s ${EASE},opacity .6s ${EASE}}
+.mt-orb{position:absolute;left:50%;top:10px;width:84px;height:84px;margin-left:-42px;transition:transform .6s ${EASE}}
+.mt-orb img{width:100%;height:100%;display:block;object-fit:contain;transition:transform .9s ${EASE}}
+.mt-orb .ld{position:absolute;inset:6px;border-radius:50%;background:linear-gradient(100deg,#ece7df 20%,#f8f6f2 50%,#ece7df 80%);background-size:220% 100%;animation:mtShim 1.2s linear infinite}
+@keyframes mtShim{0%{background-position:160% 0}100%{background-position:-60% 0}}
+.mt-tile:hover .mt-orb,.mt-tile.sel .mt-orb{transform:translateY(-6px)}
+.mt-tile:hover .mt-orb img{transform:rotate(-18deg)}
+.mt-tile:hover .mt-stage::after,.mt-tile.sel .mt-stage::after{transform:scale(.78);opacity:.7}
+.mt-tile.sel .mt-orb{animation:mtFloat 3.2s ease-in-out infinite}
+@keyframes mtFloat{0%,100%{transform:translateY(-6px)}50%{transform:translateY(-10px)}}
+@supports (animation-timeline: view()){
+  .mt-tile.in .mt-orb img{animation:mtPar linear both;animation-timeline:view();animation-range:entry 0% exit 100%}
+  @keyframes mtPar{0%{translate:0 7px;scale:.96}50%{translate:0 0;scale:1}100%{translate:0 -7px;scale:.98}}
+}
+.mt-tile .tx{display:flex;flex-direction:column;gap:1px;padding:8px 11px 10px}
+.mt-tile .tx b{font:600 11.5px ${UI_FONT};color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mt-tile .tx small{font:500 10px ${UI_FONT};color:var(--faint);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mt-bdg{position:absolute;top:8px;height:18px;min-width:18px;padding:0 5px;border-radius:99px;display:flex;align-items:center;justify-content:center;gap:2px;
+  background:rgba(255,255,255,.92);box-shadow:0 0 0 1px rgba(60,50,40,.08);font:650 9.5px ${MONO_FONT};color:var(--body)}
+.mt-bdg.g{left:8px;color:#c2410c}
+.mt-bdg.u{right:8px}
+.mt-tile.brush .tx b::after{content:'';display:inline-block;width:6px;height:6px;margin-left:6px;border-radius:50%;background:var(--acc);vertical-align:1px;box-shadow:0 0 0 2px #fff4ec}
+.mt-new{background:transparent;box-shadow:none}
+.mt-new .mt-stage{background:transparent;border:1.5px dashed #dcd5ca;border-radius:14px;height:100%;min-height:150px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;
+  color:var(--faint);font:600 11px ${UI_FONT};transition:border-color .15s,color .15s,background .15s}
+.mt-new .mt-stage::after{display:none}
+.mt-new:hover{box-shadow:none}
+.mt-new:hover .mt-stage{border-color:var(--acc);color:var(--acc);background:#fffaf6}
+/* ayar kartı */
+@keyframes mtCard{0%{opacity:0;transform:translateY(-8px) scale(.985)}100%{opacity:1;transform:none}}
+.mt-card{grid-column:1 / -1;position:relative;padding:12px;border-radius:14px;background:#fff;box-shadow:0 0 0 1px rgba(234,88,12,.22),0 14px 30px -22px rgba(40,30,20,.5);
+  animation:mtCard .36s ${EASE};display:flex;flex-direction:column;gap:12px}
+.mt-card::before{content:'';position:absolute;top:-6px;left:calc(var(--x) - 6px);width:11px;height:11px;background:#fff;transform:rotate(45deg);box-shadow:-1px -1px 0 0 rgba(234,88,12,.22)}
+.mt-ctop{display:flex;gap:10px;align-items:center}
+.mt-ctop .orb{width:64px;height:64px;flex-shrink:0}
+.mt-ctop .orb img,.mt-ctop .orb i{width:100%;height:100%;display:block;border-radius:50%;object-fit:contain}
 .mt-fields{flex:1;min-width:0;display:flex;flex-direction:column;gap:5px}
-.mt-in{width:100%;height:28px;border:none;outline:none;border-radius:7px;padding:0 8px;background:#f7f5f1;box-shadow:0 0 0 1px #e6e1d9;font:650 12.5px ${UI_FONT};color:${P.ink};
-  transition:box-shadow .15s,background .15s}
-.mt-in:hover{box-shadow:0 0 0 1px #d2cabf}
-.mt-in:focus{background:#fff;box-shadow:0 0 0 1px rgba(234,88,12,.55),0 0 0 3px rgba(234,88,12,.10)}
+.mt-in{width:100%;height:30px;border:none;outline:none;border-radius:8px;padding:0 9px;background:#f7f5f1;box-shadow:0 0 0 1px #ebe6de;font:600 12.5px ${UI_FONT};color:var(--ink);transition:box-shadow .15s,background .15s}
+.mt-in:hover{box-shadow:0 0 0 1px #d6cec3}
+.mt-in:focus{background:#fff;box-shadow:0 0 0 1px rgba(234,88,12,.55),0 0 0 3px rgba(234,88,12,.08)}
+.mt-pair{display:flex;gap:6px;align-items:center}
 .mt-selw{position:relative;flex:1;min-width:0}
-.mt-sel{width:100%;height:24px;border:none;outline:none;border-radius:6px;padding:0 20px 0 7px;background:#f7f5f1;box-shadow:0 0 0 1px #e9e4dc;appearance:none;cursor:pointer;
-  font:550 11px ${UI_FONT};color:${P.body};transition:box-shadow .15s}
-.mt-sel:hover{box-shadow:0 0 0 1px #d2cabf}
-.mt-selw svg{position:absolute;right:6px;top:50%;transform:translateY(-50%) rotate(90deg);color:#a8a097;pointer-events:none}
-.mt-pair{display:flex;gap:5px}
-.mt-blk{display:flex;flex-direction:column;gap:5px}
-.mt-cap{font:650 9.5px ${UI_FONT};letter-spacing:.09em;text-transform:uppercase;color:${P.faint};padding-left:1px;display:flex;align-items:center;gap:6px}
-.mt-cap em{font-style:normal;font-weight:500;letter-spacing:0;text-transform:none;color:#b5ada3}
-.mt-color{display:flex;align-items:center;gap:7px}
-.mt-chip{position:relative;width:30px;height:28px;border-radius:7px;flex-shrink:0;cursor:pointer;box-shadow:inset 0 0 0 1px rgba(0,0,0,.12),0 1px 2px rgba(40,30,20,.12);overflow:hidden}
-.mt-chip.tint{width:22px;height:22px;border-radius:50%;align-self:center;box-shadow:0 0 0 1px rgba(0,0,0,.14),0 0 0 3px #fff,0 0 0 4px #e6e1d9}
+.mt-sel{width:100%;height:26px;border:none;outline:none;border-radius:7px;padding:0 22px 0 8px;background:#f7f5f1;box-shadow:0 0 0 1px #ede8e0;appearance:none;cursor:pointer;
+  font:550 11px ${UI_FONT};color:var(--body);transition:box-shadow .15s}
+.mt-sel:hover{box-shadow:0 0 0 1px #d6cec3}
+.mt-selw svg{position:absolute;right:7px;top:50%;transform:translateY(-50%) rotate(90deg);color:#b0a89e;pointer-events:none}
+.mt-blk{display:flex;flex-direction:column;gap:6px}
+.mt-cap{font:650 9.5px ${UI_FONT};letter-spacing:.1em;text-transform:uppercase;color:var(--faint);padding-left:1px}
+.mt-chip{position:relative;width:32px;height:30px;border-radius:8px;flex-shrink:0;cursor:pointer;box-shadow:inset 0 0 0 1px rgba(0,0,0,.12);overflow:hidden}
+.mt-chip.tint{width:22px;height:22px;border-radius:50%;box-shadow:0 0 0 1px rgba(0,0,0,.14),0 0 0 3px #fff,0 0 0 4px #e6e1d9}
 .mt-chip input{position:absolute;inset:0;opacity:0;cursor:pointer;width:100%;height:100%}
-.mt-tex{position:relative;height:78px;border-radius:9px;overflow:hidden;background-color:#efebe4;background-repeat:repeat-x;background-size:auto 100%;
-  box-shadow:inset 0 0 0 1px rgba(60,50,40,.14)}
-.mt-tex.over{box-shadow:inset 0 0 0 2px ${P.accent}}
-.mt-tex .ax{position:absolute;left:7px;bottom:7px;height:20px;padding:0 8px 0 6px;border-radius:99px;display:flex;align-items:center;gap:5px;
-  background:rgba(28,25,23,.72);backdrop-filter:blur(4px);color:#fff;font:650 9.5px ${UI_FONT};letter-spacing:.06em}
+.mt-tex{position:relative;height:76px;border-radius:10px;overflow:hidden;background-color:#efebe4;background-repeat:repeat-x;background-size:auto 100%;box-shadow:inset 0 0 0 1px rgba(60,50,40,.12)}
+.mt-tex.over{box-shadow:inset 0 0 0 2px var(--acc)}
+.mt-tex .ax{position:absolute;left:7px;bottom:7px;height:20px;padding:0 8px 0 6px;border-radius:99px;display:flex;align-items:center;gap:5px;background:rgba(28,25,23,.7);
+  backdrop-filter:blur(4px);color:#fff;font:650 9.5px ${UI_FONT};letter-spacing:.06em}
 .mt-tex .ax svg{color:#fdba74}
 .mt-tex .tb{position:absolute;top:6px;right:6px;display:flex;gap:4px}
-.mt-tex .tb button{height:24px;padding:0 8px;display:flex;align-items:center;gap:5px;border:none;border-radius:7px;background:rgba(255,255,255,.9);backdrop-filter:blur(4px);
-  box-shadow:0 1px 3px rgba(40,30,20,.22);font:600 10.5px ${UI_FONT};color:${P.body};cursor:pointer;outline:none;transition:background .12s,color .12s,transform .25s cubic-bezier(.34,1.56,.64,1)}
-.mt-tex .tb button:hover{background:#fff;color:${P.accent}}
+.mt-tex .tb button{height:24px;padding:0 8px;display:flex;align-items:center;gap:5px;border:none;border-radius:7px;background:rgba(255,255,255,.92);box-shadow:0 1px 3px rgba(40,30,20,.2);
+  font:600 10.5px ${UI_FONT};color:var(--body);cursor:pointer;outline:none;transition:color .12s}
+.mt-tex .tb button:hover{color:var(--acc)}
+.mt-tex .tb button svg{transition:transform .35s ${SPRING}}
 .mt-tex .tb button:active svg{transform:rotate(90deg)}
-.mt-tex .tb svg{transition:transform .3s cubic-bezier(.34,1.56,.64,1)}
-.mt-drop{height:78px;border-radius:9px;border:1.5px dashed #d3ccc1;display:flex;align-items:center;justify-content:center;gap:8px;color:${P.mute};
-  font:600 11.5px ${UI_FONT};cursor:pointer;transition:border-color .15s,color .15s,background .15s}
-.mt-drop:hover,.mt-drop.over{border-color:${P.accent};color:${P.accent};background:#fff8f3}
+.mt-drop{height:76px;border-radius:10px;border:1.5px dashed #d8d0c5;display:flex;align-items:center;justify-content:center;gap:8px;color:var(--mute);font:600 11.5px ${UI_FONT};cursor:pointer;
+  transition:border-color .15s,color .15s,background .15s}
+.mt-drop:hover,.mt-drop.over{border-color:var(--acc);color:var(--acc);background:#fffaf6}
 .mt-opts{display:grid;grid-template-columns:1fr 1fr;gap:6px}
-.mt-opt{display:flex;align-items:center;gap:9px;height:44px;padding:0 10px 0 8px;border:none;border-radius:9px;background:#f6f3ee;box-shadow:0 0 0 1px #e6e1d9;
-  color:${P.mute};font:600 11.5px ${UI_FONT};cursor:pointer;outline:none;text-align:left;transition:background .15s,box-shadow .15s,color .15s}
-.mt-opt:hover{box-shadow:0 0 0 1px #cfc7bc;color:${P.ink}}
-.mt-opt.on{background:#fff;color:${P.ink};box-shadow:0 0 0 1.5px rgba(234,88,12,.55),0 2px 6px -3px rgba(234,88,12,.35)}
-.mt-opt svg{flex-shrink:0;color:#a8a097;transition:color .15s}
-.mt-opt.on svg{color:${P.accent}}
-.mt-opt .wv{transition:transform .5s cubic-bezier(.34,1.56,.64,1);transform-origin:20px 13px}
+.mt-opt{display:flex;align-items:center;gap:9px;height:42px;padding:0 10px 0 8px;border:none;border-radius:10px;background:#f7f5f1;box-shadow:0 0 0 1px #ebe6de;color:var(--mute);
+  font:600 11.5px ${UI_FONT};cursor:pointer;outline:none;text-align:left;transition:background .15s,box-shadow .15s,color .15s}
+.mt-opt:hover{box-shadow:0 0 0 1px #d6cec3;color:var(--ink)}
+.mt-opt.on{background:#fff;color:var(--ink);box-shadow:0 0 0 1.5px rgba(234,88,12,.5)}
+.mt-opt svg{flex-shrink:0;color:#b0a89e;transition:color .15s}
+.mt-opt.on svg{color:var(--acc)}
+.mt-opt .wv{transition:transform .5s ${SPRING};transform-origin:20px 13px}
 .mt-opt:hover .wv.free{transform:rotate(90deg)}
-.mt-foot{display:flex;align-items:center;gap:6px;padding-top:9px;border-top:1px solid #f0ece6}
-.mt-foot span{flex:1;font:500 10.5px ${UI_FONT};color:${P.faint}}
-.mt-fb{height:26px;padding:0 9px;display:flex;align-items:center;gap:5px;border:none;border-radius:7px;background:#f6f3ee;box-shadow:0 0 0 1px #e6e1d9;color:${P.body};
+.mt-num{display:flex;align-items:center;gap:3px;flex:1;min-width:0;height:30px;padding:0 8px;border-radius:8px;background:#fff;box-shadow:0 0 0 1px #e8e2d9;transition:box-shadow .12s}
+.mt-num:focus-within{box-shadow:0 0 0 1px rgba(234,88,12,.55),0 0 0 3px rgba(234,88,12,.08)}
+.mt-num > label{font:600 9.5px ${UI_FONT};letter-spacing:.05em;text-transform:uppercase;color:var(--faint);white-space:nowrap}
+.mt-num input{flex:1;min-width:0;width:100%;border:none;outline:none;background:transparent;text-align:right;font:600 12px ${MONO_FONT};color:var(--ink)}
+.mt-num span{font:500 10px ${UI_FONT};color:var(--faint)}
+.mt-foot{display:flex;align-items:center;gap:6px;padding-top:10px;border-top:1px solid #f0ece6}
+.mt-foot span{flex:1;font:500 10.5px ${UI_FONT};color:var(--faint)}
+.mt-fb{height:28px;padding:0 10px;display:flex;align-items:center;gap:5px;border:none;border-radius:8px;background:#f7f5f1;box-shadow:0 0 0 1px #ebe6de;color:var(--body);
   font:600 11px ${UI_FONT};cursor:pointer;outline:none;transition:background .12s,color .12s,box-shadow .12s}
-.mt-fb:hover{background:#fff;box-shadow:0 0 0 1px #cfc7bc;color:${P.ink}}
+.mt-fb:hover{background:#fff;box-shadow:0 0 0 1px #d6cec3;color:var(--ink)}
 .mt-fb.del:hover{color:#dc2626;box-shadow:0 0 0 1px #fecaca;background:#fef2f2}
-.mt-addcat{display:flex;align-items:center;gap:7px;margin:10px 12px 14px;height:32px;padding:0 10px;border:none;border-radius:8px;background:transparent;
-  box-shadow:inset 0 0 0 1.5px #e2dcd2;color:${P.mute};font:600 11.5px ${UI_FONT};cursor:pointer;outline:none;transition:box-shadow .15s,color .15s,background .15s}
-.mt-addcat:hover{box-shadow:inset 0 0 0 1.5px ${P.accent};color:${P.accent};background:#fff8f3}
-.mt-num{display:flex;align-items:center;gap:3px;flex:1;min-width:0;height:28px;padding:0 7px;border-radius:7px;background:#fff;box-shadow:0 0 0 1px #e3ddd4;transition:box-shadow .12s}
-.mt-num:focus-within{box-shadow:0 0 0 1px rgba(234,88,12,.55),0 0 0 3px rgba(234,88,12,.10)}
-.mt-num label{font:600 9.5px ${UI_FONT};letter-spacing:.05em;text-transform:uppercase;color:${P.faint};white-space:nowrap}
-.mt-num input{flex:1;min-width:0;width:100%;border:none;outline:none;background:transparent;text-align:right;font:600 12px ${MONO_FONT};color:${P.ink}}
-.mt-num span{font:500 10px ${UI_FONT};color:${P.faint}}
-.mt-empty{padding:26px 20px;text-align:center;font:500 11.5px ${UI_FONT};color:${P.faint}}
+.mt-addcat{display:flex;align-items:center;justify-content:center;gap:7px;margin:12px 12px 18px;width:calc(100% - 24px);height:34px;border:none;border-radius:10px;background:transparent;
+  box-shadow:inset 0 0 0 1.5px #e4ddd3;color:var(--mute);font:600 11.5px ${UI_FONT};cursor:pointer;outline:none;transition:box-shadow .15s,color .15s,background .15s}
+.mt-addcat:hover{box-shadow:inset 0 0 0 1.5px var(--acc);color:var(--acc);background:#fffaf6}
+.mt-empty{padding:28px 20px;text-align:center;font:500 11.5px ${UI_FONT};color:var(--faint)}
 `;
 
 // ═════════════════════════════════════════ PARÇALAR ═════════════════════════════════════════
-/** Malzeme örneği (küçük resim). Hazır değilse ışıltılı yer tutucu. */
-function Thumb({ m, cls, alt = '' }: { m: YMat; cls?: string; alt?: string }) {
+/** Malzeme topu (küçük resim; hazır değilken ışıltı ya da düz renk). */
+function Orb({ m, flat }: { m: YMat; /** hazır değilken renkli daire (ışıltı yerine) */ flat?: boolean }) {
   useMats(s => s.thumbVer);
   const url = matThumb(m);
-  return url ? <img className={cls} src={url} alt={alt} draggable={false} /> : cls ? <i className={cls} style={{ background: m.color, display: 'block' }} /> : <span className="ld" />;
-}
-/** Başlıktaki küçük örnek: dokunun kendisi (düz) ya da renk — levha resmi bu boyda okunmaz. */
-function Mini({ m }: { m: YMat }) {
-  useMats(s => s.thumbVer);
-  const flat = matFlat(m);
-  return <i style={{ display: 'block', background: flat ? `url(${flat}) center / cover` : m.color }} />;
+  return url ? <img src={url} alt="" draggable={false} /> : flat ? <i style={{ background: m.surface === 'image' && m.proc ? m.proc.a : m.color }} /> : <span className="ld" />;
 }
 /** Desen yönü resmi: levha + damar çizgileri; Matters = yön oku, Free = dönme okları. */
 const GrainArt = ({ g }: { g: Grain }) => (
@@ -177,7 +203,18 @@ const GrainArt = ({ g }: { g: Grain }) => (
       : <><path d="M29 19.5a5 5 0 1 1-1.6-6" strokeWidth="1.5" /><path d="M27.6 10.6l-.3 3 3-.2" strokeWidth="1.5" /></>}
   </svg>
 );
-const Chev = ({ s = 12 }: { s?: number }) => <ChevronRight size={s} strokeWidth={2.2} />;
+/** Kip simgeleri: tek nesne · dolap içinde bir katman · katman yığını. */
+const MODE_ICON: Record<MatMode, React.ReactNode> = {
+  object: <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M8 1.8 13.5 5v6L8 14.2 2.5 11V5z" /><path d="M2.5 5 8 8.2 13.5 5M8 8.2v6" /></svg>,
+  module: <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round"><rect x="2.5" y="1.8" width="11" height="12.4" rx="1.2" /><rect x="4.6" y="3.9" width="6.8" height="3.6" rx=".6" fill="currentColor" stroke="none" opacity=".85" /><path d="M4.6 10h6.8M4.6 12h6.8" opacity=".55" /></svg>,
+  layer: <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round"><path d="M8 2 14 5.2 8 8.4 2 5.2z" /><path d="M2 8.2 8 11.4l6-3.2M2 11 8 14.2l6-3.2" opacity=".6" /></svg>,
+};
+const MODES: Array<{ k: MatMode; label: string; title: string }> = [
+  { k: 'object', label: 'Object', title: 'Assign to the object — only the part you click' },
+  { k: 'module', label: 'Module', title: "Assign to the module's layer — every part of that cabinet (or door / window) on the clicked part's layer" },
+  { k: 'layer', label: 'Layer', title: "Assign to the layer — everything on the clicked part's layer, in one go (Layers in Accessories)" },
+];
+const Chev = ({ s = 12, cls }: { s?: number; cls?: string }) => <ChevronRight size={s} strokeWidth={2.2} className={cls} />;
 function Sel({ value, options, onChange, title }: { value: string; options: Array<[string, string]>; onChange: (v: string) => void; title: string }) {
   return (
     <div className="mt-selw" title={title}>
@@ -219,19 +256,18 @@ function MatCard({ m, col, cats }: { m: YMat; col: number; cats: MatCategory[] }
     setErr(null);
     try { await importImage(m.id, f); } catch (e) { setErr((e as Error).message || 'The image could not be read'); }
   };
+  const drop = { onDragOver: (e: React.DragEvent) => { e.preventDefault(); setOver(true); }, onDragLeave: () => setOver(false), onDrop: (e: React.DragEvent) => { e.preventDefault(); setOver(false); void load(e.dataTransfer.files[0]); } };
   const fin = finishKey(m.finish);
   return (
-    <div className="mt-card" style={{ ['--x' as string]: `${((col + 0.5) / 3) * 100}%` }} data-mat-card={m.id} onClick={e => e.stopPropagation()}>
-      <div className="mt-head">
-        <Thumb m={m} cls="mt-big" />
+    <div className="mt-card" style={{ ['--x' as string]: col ? '75%' : '25%' }} data-mat-card={m.id} onClick={e => e.stopPropagation()}>
+      <div className="mt-ctop">
+        <div className="orb"><Orb m={m} flat /></div>
         <div className="mt-fields">
           <input className="mt-in" value={m.name} spellCheck={false} onChange={e => p({ name: e.target.value })} title="Name" aria-label="Material name" />
           <div className="mt-pair">
             <Sel value={m.cat} title="Category — the heading it is listed under" options={cats.map(c => [c.id, c.name] as [string, string])} onChange={v => { p({ cat: v }); setOpenCat(v); }} />
-          </div>
-          <div className="mt-pair">
             {newType != null ? (
-              <input className="mt-in" style={{ height: 24, fontSize: 11 }} autoFocus value={newType} placeholder="New type" onChange={e => setNewType(e.target.value)}
+              <input className="mt-in" style={{ height: 26, fontSize: 11, flex: 1 }} autoFocus value={newType} placeholder="New type" onChange={e => setNewType(e.target.value)}
                 onBlur={() => { if (newType.trim()) { addType(newType); p({ type: newType.trim() }); } setNewType(null); }}
                 onKeyDown={e => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); if (e.key === 'Escape') { e.stopPropagation(); setNewType(null); } }} />
             ) : (
@@ -245,34 +281,27 @@ function MatCard({ m, col, cats }: { m: YMat; col: number; cats: MatCategory[] }
       <div className="mt-blk">
         <div className="dp-seg" role="tablist">
           <button className={!image && !wantTex ? 'on' : ''} onClick={() => { setWantTex(false); if (image) p({ surface: 'color', grain: 'free' }); }} title="A plain colour">Colour</button>
-          <button className={image || wantTex ? 'on' : ''} onClick={() => { if (m.img || m.proc) p({ surface: 'image', color: '#ffffff' }); else setWantTex(true); }}
-            title="A texture image (JPEG / PNG)">Texture</button>
+          <button className={image || wantTex ? 'on' : ''} onClick={() => { if (m.img || m.proc) p({ surface: 'image', color: '#ffffff' }); else setWantTex(true); }} title="A texture image (JPEG / PNG)">Texture</button>
         </div>
         {!image && wantTex ? (
-          <div className={`mt-drop${over ? ' over' : ''}`} onClick={() => fileRef.current?.click()}
-            onDragOver={e => { e.preventDefault(); setOver(true); }} onDragLeave={() => setOver(false)} onDrop={e => { e.preventDefault(); setOver(false); void load(e.dataTransfer.files[0]); }}>
-            <Upload size={15} strokeWidth={2} />Drop an image or click
-          </div>
+          <div className={`mt-drop${over ? ' over' : ''}`} onClick={() => fileRef.current?.click()} {...drop}><Upload size={15} strokeWidth={2} />Drop an image or click</div>
         ) : !image ? (
-          <div className="mt-color">
+          <div className="mt-pair">
             <label className="mt-chip" style={{ background: m.color }} title="Pick a colour"><input type="color" value={m.color} onChange={e => p({ color: e.target.value })} /></label>
-            <input className="mt-in" style={{ fontFamily: MONO_FONT, fontSize: 12, fontWeight: 600, textTransform: 'uppercase' }} value={m.color}
+            <input className="mt-in" style={{ fontFamily: MONO_FONT, fontSize: 12, textTransform: 'uppercase' }} value={m.color}
               onChange={e => { const v = e.target.value.trim(); if (/^#[0-9a-f]{6}$/i.test(v)) p({ color: v }); }} title="Colour (hex)" spellCheck={false} />
           </div>
         ) : (
           <>
-            {m.img || m.proc ? (
-              <div className={`mt-tex${over ? ' over' : ''}`} style={flat ? { backgroundImage: `url(${flat})` } : undefined}
-                onDragOver={e => { e.preventDefault(); setOver(true); }} onDragLeave={() => setOver(false)} onDrop={e => { e.preventDefault(); setOver(false); void load(e.dataTransfer.files[0]); }}>
-                <span className="ax" title="The pattern runs along X — on a part it follows the part's arrow">
-                  <svg width="22" height="8" viewBox="0 0 22 8" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round"><path d="M1 4h19M17 1l3 3-3 3" /></svg>GRAIN · X
-                </span>
-                <div className="tb">
-                  <button onClick={() => rotateMat(m.id)} title="Turn the image 90° so the pattern lies along X (the image file is not changed)"><RotateCw size={12} strokeWidth={2.2} />90°</button>
-                  <button onClick={() => fileRef.current?.click()} title="Use another image"><Upload size={12} strokeWidth={2.2} /></button>
-                </div>
+            <div className={`mt-tex${over ? ' over' : ''}`} style={flat ? { backgroundImage: `url(${flat})` } : undefined} {...drop}>
+              <span className="ax" title="The pattern runs along X — on a part it follows the part's arrow">
+                <svg width="22" height="8" viewBox="0 0 22 8" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round"><path d="M1 4h19M17 1l3 3-3 3" /></svg>GRAIN · X
+              </span>
+              <div className="tb">
+                <button onClick={() => rotateMat(m.id)} title="Turn the image 90° so the pattern lies along X (the image file is not changed)"><RotateCw size={12} strokeWidth={2.2} />90°</button>
+                <button onClick={() => fileRef.current?.click()} title="Use another image"><Upload size={12} strokeWidth={2.2} /></button>
               </div>
-            ) : null}
+            </div>
             <div className="mt-pair">
               <Num label="Along" value={m.along} unit="mm" title="Real length of one image tile along the pattern (X)" onCommit={v => p({ along: v })} />
               <Num label="Across" value={m.across} unit="mm" title="Real width of one image tile across the pattern" onCommit={v => p({ across: v })} />
@@ -285,7 +314,7 @@ function MatCard({ m, col, cats }: { m: YMat; col: number; cats: MatCategory[] }
       </div>
 
       <div className="mt-blk">
-        <div className="mt-cap">Grain direction</div>
+        <div className="mt-cap">Grain</div>
         <div className="mt-opts">
           {(['matters', 'free'] as Grain[]).map(g => (
             <button key={g} className={`mt-opt${m.grain === g ? ' on' : ''}`} onClick={() => p({ grain: g })} aria-pressed={m.grain === g}
@@ -298,10 +327,8 @@ function MatCard({ m, col, cats }: { m: YMat; col: number; cats: MatCategory[] }
 
       <div className="mt-blk">
         <div className="mt-cap">Finish</div>
-        <div className="dp-seg">
-          {FINISHES.map(f => <button key={f.key} className={fin === f.key ? 'on' : ''} onClick={() => p({ finish: f.v })}>{f.label}</button>)}
-        </div>
-        <div className="mt-pair" style={{ alignItems: 'center' }}>
+        <div className="dp-seg">{FINISHES.map(f => <button key={f.key} className={fin === f.key ? 'on' : ''} onClick={() => p({ finish: f.v })}>{f.label}</button>)}</div>
+        <div className="mt-pair">
           <label className="mt-num" style={{ flex: '0 0 auto', gap: 8, cursor: 'pointer' }} title="Metallic surface (reflects like metal in Realtime render)">
             <label style={{ cursor: 'pointer' }}>Metal</label>
             <button className={`dp-switch${m.metal ? ' on' : ''}`} onClick={() => p({ metal: !m.metal })} aria-pressed={m.metal} />
@@ -311,76 +338,84 @@ function MatCard({ m, col, cats }: { m: YMat; col: number; cats: MatCategory[] }
       </div>
 
       <div className="mt-foot">
-        <span>{used ? `On ${used} object${used === 1 ? '' : 's'}` : 'Not used yet'}</span>
+        <span>{used ? `Used ${used}×` : 'Not used yet'}</span>
         <button className="mt-fb" onClick={() => duplicateMat(m.id)} title="Duplicate"><Copy size={12} strokeWidth={2} />Copy</button>
-        <button className="mt-fb del" onClick={() => deleteMat(m.id)} title={used ? `Delete — ${used} object${used === 1 ? '' : 's'} go back to plain` : 'Delete'}><Trash2 size={12} strokeWidth={2} /></button>
+        <button className="mt-fb del" onClick={() => deleteMat(m.id)} title={used ? 'Delete — where it is used goes back to plain' : 'Delete'}><Trash2 size={12} strokeWidth={2} /></button>
       </div>
     </div>
   );
 }
 
 // ═════════════════════════════════════════ KATEGORİ ═════════════════════════════════════════
-function CategoryBlock({ c, mats, open, cats, selId, brush, forceOpen, renaming, setRenaming }: {
+function CategoryBlock({ c, mats, open, cats, selId, brush, forceOpen, renaming, setRenaming, catName }: {
   c: MatCategory; mats: YMat[]; open: boolean; cats: MatCategory[]; selId: string | null; brush: string | null; forceOpen: boolean;
-  renaming: boolean; setRenaming: (b: boolean) => void;
+  renaming: boolean; setRenaming: (b: boolean) => void; catName: string;
 }) {
   const shown = open || forceOpen;
   const [name, setName] = useState(c.name);
   useEffect(() => setName(c.name), [c.name, renaming]);
   const assign = useMats(s => s.assign);
-  const usedOf = useMemo(() => { const u: Record<string, number> = {}; for (const v of Object.values(assign)) u[v] = (u[v] ?? 0) + 1; return u; }, [assign]);
-  // Ayar kartı seçili malzemenin SATIRININ altında açılır (3 sütun): kart, satırdaki son karodan sonra araya girer.
-  const selIdx = mats.findIndex(m => m.id === selId), cells: React.ReactNode[] = [];
-  const tiles = mats.map((m, i) => (
-    <button key={m.id} className={`mt-tile${m.id === selId ? ' sel' : ''}${m.id === brush ? ' brush' : ''}`} style={{ animationDelay: `${Math.min(i, 11) * 28}ms` }}
+  const usedOf: Record<string, number> = {};
+  for (const v of Object.values(assign)) usedOf[v] = (usedOf[v] ?? 0) + 1;
+  // Ayar kartı seçili malzemenin SATIRININ (2'li) hemen altında açılır.
+  const selIdx = mats.findIndex(m => m.id === selId);
+  const tiles: React.ReactNode[] = mats.map((m, i) => (
+    <button key={m.id} className={`mt-tile${m.id === selId ? ' sel' : ''}${m.id === brush ? ' brush' : ''}`} style={{ ['--d' as string]: `${(i % 2) * 70}ms` }}
       onClick={() => selectMat(m.id === selId ? null : m.id)} data-mat={m.id} title={`${m.name} · ${m.type}`}>
-      <div className="mt-th">
-        <Thumb m={m} />
+      <div className="mt-stage">
+        <div className="mt-orb"><Orb m={m} /></div>
         {m.surface === 'image' && m.grain === 'matters' && (
           <span className="mt-bdg g" title="Grain matters"><svg width="11" height="7" viewBox="0 0 11 7" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"><path d="M1 3.5h8.5M7 1l2.5 2.5L7 6" /></svg></span>
         )}
-        {usedOf[m.id] ? <span className="mt-bdg u" title={`On ${usedOf[m.id]} object${usedOf[m.id] === 1 ? '' : 's'}`}>{usedOf[m.id]}</span> : null}
+        {usedOf[m.id] ? <span className="mt-bdg u" title={`Used ${usedOf[m.id]}×`}>{usedOf[m.id]}</span> : null}
       </div>
-      <span className="mt-nm">{m.name}</span>
+      <div className="tx"><b>{m.name}</b><small>{m.type}</small></div>
     </button>
   ));
-  const newTile = (
-    <button key="__new" className="mt-tile mt-new" style={{ animationDelay: `${Math.min(mats.length, 11) * 28}ms` }} onClick={() => addMat(c.id)} title={`New material in ${c.name}`}>
-      <div className="mt-th"><Plus size={18} strokeWidth={2} /></div><span className="mt-nm">New</span>
-    </button>
+  tiles.push(
+    <button key="__new" className="mt-tile mt-new" style={{ ['--d' as string]: `${(mats.length % 2) * 70}ms` }} onClick={() => addMat(c.id)} title={`New material in ${catName}`}>
+      <div className="mt-stage"><Plus size={18} strokeWidth={2} />New</div>
+    </button>,
   );
-  const all = [...tiles, newTile], rowEnd = selIdx >= 0 ? Math.min(all.length - 1, Math.floor(selIdx / 3) * 3 + 2) : -1;
-  all.forEach((t, i) => { cells.push(t); if (i === rowEnd) cells.push(<div key="__card" style={{ gridColumn: '1 / -1', margin: '0 -12px' }}><MatCard m={mats[selIdx]} col={selIdx % 3} cats={cats} /></div>); });
+  if (selIdx >= 0) tiles.splice(Math.min(tiles.length, Math.floor(selIdx / 2) * 2 + 2), 0, <MatCard key="__card" m={mats[selIdx]} col={selIdx % 2} cats={cats} />);
   return (
     <div className={`mt-cat${shown ? ' open' : ''}`} data-mat-cat={c.id}>
       <div className="mt-ch" onClick={() => !renaming && setOpenCat(open ? null : c.id)} onDoubleClick={() => setRenaming(true)}>
-        <Chev />
         {renaming ? (
           <input autoFocus value={name} onChange={e => setName(e.target.value)} onClick={e => e.stopPropagation()}
             onBlur={() => { renameCategory(c.id, name); setRenaming(false); }}
             onKeyDown={e => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); if (e.key === 'Escape') { e.stopPropagation(); setRenaming(false); } }} />
-        ) : <span className="mt-cn">{c.name}</span>}
-        {!renaming && <span className="mt-cc">{mats.length}</span>}
-        {!shown && !renaming && <span className="mt-minis">{mats.slice(0, 4).map(m => <Mini key={m.id} m={m} />)}</span>}
-        {shown && !renaming && <>
+        ) : <><span className="mt-cn">{c.name}</span><span className="mt-cc">{mats.length}</span></>}
+        {!renaming && (shown ? <>
           <span style={{ flex: 1 }} />
           <button className="mt-hb" onClick={e => { e.stopPropagation(); setRenaming(true); }} title="Rename"><Pencil size={12} strokeWidth={2} /></button>
           {cats.length > 1 && <button className="mt-hb del" onClick={e => { e.stopPropagation(); deleteCategory(c.id); }}
-            title={mats.length ? `Delete the heading — its ${mats.length} material${mats.length === 1 ? '' : 's'} move to ${cats.find(x => x.id !== c.id)?.name}` : 'Delete the heading'}><Trash2 size={12} strokeWidth={2} /></button>}
-        </>}
+            title={mats.length ? `Delete the heading — its materials move to ${cats.find(x => x.id !== c.id)?.name}` : 'Delete the heading'}><Trash2 size={12} strokeWidth={2} /></button>}
+        </> : <span className="mt-minis">{mats.slice(0, 4).map(m => <Orb key={m.id} m={m} flat />)}</span>)}
+        <Chev s={13} cls="mt-chev" />
       </div>
-      {shown && <div className="mt-grid">{cells}</div>}
+      {shown && <div className="mt-grid">{tiles}</div>}
     </div>
   );
+}
+
+/** Kaydırınca efekt: görünüme giren kutucuk süzülerek gelir, çıkan geri çekilir (IntersectionObserver; kaydırma kabı kök). */
+function useReveal(root: React.RefObject<HTMLDivElement>, dep: unknown): void {
+  useLayoutEffect(() => {
+    const el = root.current; if (!el) return;
+    const io = new IntersectionObserver(es => { for (const e of es) e.target.classList.toggle('in', e.isIntersecting); }, { root: el, rootMargin: '0px 0px -18px 0px', threshold: 0.08 });
+    el.querySelectorAll('.mt-tile').forEach(t => io.observe(t));
+    return () => io.disconnect();
+  }, [root, dep]);
 }
 
 // ═════════════════════════════════════════ PANEL ═════════════════════════════════════════
 export const MaterialsPanel: React.FC = () => {
   const open = useDraft(s => s.matOpen), drawer = useAppStore(s => !!s.drawerEdit), chromeBottom = useChrome().bottom;
   const loaded = useMats(s => s.loaded), cats = useMats(s => s.cats), mats = useMats(s => s.mats), openCat = useMats(s => s.openCat);
-  const selId = useMats(s => s.selId), brush = useMats(s => s.brush), tool = useMats(s => s.tool);
-  const [q, setQ] = useState(''), [renaming, setRenaming] = useState<string | null>(null);
-  const rootRef = useRef<HTMLDivElement>(null), was = useRef(open);
+  const selId = useMats(s => s.selId), brush = useMats(s => s.brush), tool = useMats(s => s.tool), mode = useMats(s => s.mode);
+  const [q, setQ] = useState(''), [searching, setSearching] = useState(false), [renaming, setRenaming] = useState<string | null>(null);
+  const rootRef = useRef<HTMLDivElement>(null), scrollRef = useRef<HTMLDivElement>(null), was = useRef(open);
   useEffect(() => {
     if (open) {
       void loadMaterials();
@@ -402,16 +437,18 @@ export const MaterialsPanel: React.FC = () => {
     window.addEventListener('keydown', key, true);
     return () => window.removeEventListener('keydown', key, true);
   }, [open]);
+  const ql = q.trim().toLowerCase();
+  useReveal(scrollRef, `${openCat}|${selId}|${ql}|${mats.length}|${loaded}|${open}`);
   if (drawer) return null;
 
-  const byCat = (id: string) => mats.filter(m => m.cat === id);
-  const ql = q.trim().toLowerCase();
-  const match = (m: YMat) => !ql || m.name.toLowerCase().includes(ql) || m.type.toLowerCase().includes(ql) || (cats.find(c => c.id === m.cat)?.name.toLowerCase().includes(ql) ?? false);
+  const catName = (id: string) => cats.find(c => c.id === id)?.name ?? '';
+  const match = (m: YMat) => !ql || m.name.toLowerCase().includes(ql) || m.type.toLowerCase().includes(ql) || catName(m.cat).toLowerCase().includes(ql);
   const sorted = [...cats].sort((a, b) => a.order - b.order);
-  const bm = brush ? mats.find(m => m.id === brush) ?? null : null, bc = bm ? cats.find(c => c.id === bm.cat) : null;
+  const bm = brush ? mats.find(m => m.id === brush) ?? null : null;
+  const mi = MODES.findIndex(x => x.k === mode);
 
   return (
-    <div ref={rootRef} className="dp-root" data-materials-panel="" style={{
+    <div ref={rootRef} className="dp-root mt" data-materials-panel="" style={{
       position: 'absolute', top: 0, left: 0, bottom: chromeBottom, width: MAT_W, zIndex: open ? 37 : 34, pointerEvents: 'none',
       transform: open ? 'translateX(0)' : `translateX(-${MAT_W}px)`, transition: `transform ${PANEL_SLIDE}`,
     }}>
@@ -421,62 +458,60 @@ export const MaterialsPanel: React.FC = () => {
         boxShadow: open ? '4px 0 18px -8px rgba(40,30,20,0.12),1px 0 2px rgba(40,30,20,0.06)' : 'none', visibility: open ? 'visible' : 'hidden',
         transition: open ? undefined : 'visibility 0s linear 0.72s',
       }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, height: 40, padding: '0 6px 0 14px', background: P.head, borderBottom: `1px solid ${P.soft}`, flexShrink: 0 }}>
-          <svg width="19" height="19" viewBox="0 0 16 16" fill="none" stroke={P.accent} strokeWidth="1.35" strokeLinecap="round" aria-hidden>
-            <circle cx="8" cy="8" r="5.6" /><path d="M3.2 10.6c2.6-1.9 6.9-1.9 9.6 0" /><path d="M5.2 4.4c1.4 1.2 4.2 1.2 5.6 0" />
-          </svg>
-          <span style={{ fontSize: 12.5, fontWeight: 600, letterSpacing: '0.01em' }}>Materials</span>
-          <span style={{ fontSize: 10.5, fontWeight: 500, color: P.mute, background: 'rgba(60,50,40,0.06)', padding: '2px 7px', borderRadius: 99, whiteSpace: 'nowrap' }}>
-            {loaded ? `${mats.length}` : '…'}
-          </span>
-          <button className="dp-x" style={{ marginLeft: 'auto' }} onClick={() => setMatOpen(false)} aria-label="Close" title="Close the panel">
-            <X size={17} strokeWidth={1.9} />
-          </button>
+        <div className="mt-head">
+          <b>Materials</b><i>{loaded ? mats.length : '…'}</i>
+          <span style={{ flex: 1 }} />
+          <button className={`mt-ib${searching ? ' on' : ''}`} onClick={() => { setSearching(!searching); if (searching) setQ(''); }} title="Search" aria-pressed={searching}><Search size={15} strokeWidth={2} /></button>
+          <button className="mt-ib" onClick={() => setMatOpen(false)} aria-label="Close" title="Close the panel"><X size={16} strokeWidth={2} /></button>
         </div>
+        {searching && (
+          <label className="mt-search">
+            <Search size={13} strokeWidth={2} />
+            <input autoFocus value={q} onChange={e => setQ(e.target.value)} placeholder="Name, type or category" spellCheck={false}
+              onKeyDown={e => { if (e.key === 'Escape') { e.stopPropagation(); setQ(''); setSearching(false); } }} />
+          </label>
+        )}
 
-        {/* FIRÇA: seçili malzeme + araçlar */}
-        <div className="mt-bar">
-          <div className="mt-brush" onClick={() => bm && selectMat(bm.id)} style={{ cursor: bm ? 'pointer' : 'default' }} title={bm ? 'Show its settings' : undefined}>
-            {tool === 'erase' ? <span className="mt-sw" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', color: P.mute, background: '#fff' }}><Eraser size={18} strokeWidth={1.8} /></span>
-              : tool === 'pick' ? <span className="mt-sw" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', color: P.accent, background: '#fff' }}><Pipette size={18} strokeWidth={1.8} /></span>
-              : bm ? <Thumb m={bm} cls="mt-sw" /> : <span className="mt-sw" style={{ boxShadow: 'inset 0 0 0 1.5px #ddd6cc', background: 'transparent' }} />}
-            <div className="mt-bn">
+        {/* FIRÇA: seçili malzeme + araçlar · uygulama kipi */}
+        <div className="mt-brush">
+          <div className="mt-cur">
+            <div className={`mt-ball${tool === 'erase' || tool === 'pick' ? ' tool' : bm ? '' : ' none'}`} onClick={() => bm && selectMat(bm.id)} title={bm ? 'Show its settings' : undefined}>
+              {tool === 'erase' ? <i><Eraser size={17} strokeWidth={1.8} /></i> : tool === 'pick' ? <i style={{ color: P.accent }}><Pipette size={17} strokeWidth={1.8} /></i> : bm ? <Orb m={bm} flat /> : <i />}
+            </div>
+            <div className="t">
               <b>{tool === 'erase' ? 'Remove material' : tool === 'pick' ? 'Pick from the scene' : bm ? bm.name : 'No material'}</b>
-              <small>{tool === 'erase' ? 'Click to make plain' : tool === 'pick' ? 'Click an object' : bm ? `${bc?.name ?? ''} · ${bm.type}` : 'Choose one below'}</small>
+              <small>{tool === 'erase' ? 'Click to make plain' : tool === 'pick' ? 'Click an object' : bm ? `${catName(bm.cat)} · ${bm.type}` : 'Choose one below'}</small>
+            </div>
+            <div className="mt-tools">
+              <button className={`mt-tool${tool === 'paint' ? ' on' : ''}`} disabled={!bm} onClick={() => setMatTool(tool === 'paint' ? null : 'paint')} aria-pressed={tool === 'paint'}
+                title="Paint — left-click in the 3D view"><Paintbrush size={15} strokeWidth={1.9} /></button>
+              <button className={`mt-tool${tool === 'pick' ? ' on' : ''}`} onClick={() => setMatTool(tool === 'pick' ? (bm ? 'paint' : null) : 'pick')} aria-pressed={tool === 'pick'}
+                title="Pick — take the material of an object (Alt + click while painting)"><Pipette size={15} strokeWidth={1.9} /></button>
+              <button className={`mt-tool${tool === 'erase' ? ' on' : ''}`} onClick={() => setMatTool(tool === 'erase' ? (bm ? 'paint' : null) : 'erase')} aria-pressed={tool === 'erase'}
+                title="Remove — make it plain again (uses the same Object / Module / Layer choice)"><Eraser size={15} strokeWidth={1.9} /></button>
             </div>
           </div>
-          <div className="mt-tools">
-            <button className={`mt-tool${tool === 'paint' ? ' on' : ''}`} disabled={!bm} onClick={() => setMatTool(tool === 'paint' ? null : 'paint')} aria-pressed={tool === 'paint'}
-              title="Paint — click parts, walls or the floor (Shift: whole cabinet)"><Paintbrush size={15} strokeWidth={1.9} /></button>
-            <button className={`mt-tool${tool === 'pick' ? ' on' : ''}`} onClick={() => setMatTool(tool === 'pick' ? (bm ? 'paint' : null) : 'pick')} aria-pressed={tool === 'pick'}
-              title="Pick — take the material of an object (or Alt + click while painting)"><Pipette size={15} strokeWidth={1.9} /></button>
-            <button className={`mt-tool${tool === 'erase' ? ' on' : ''}`} onClick={() => setMatTool(tool === 'erase' ? (bm ? 'paint' : null) : 'erase')} aria-pressed={tool === 'erase'}
-              title="Remove — click an object to make it plain again"><Eraser size={15} strokeWidth={1.9} /></button>
+          <div className="mt-modes" role="radiogroup" aria-label="Assign to">
+            <span className="pill" style={{ transform: `translateX(${mi * 100}%)` }} />
+            {MODES.map(x => (
+              <button key={x.k} className={mode === x.k ? 'on' : ''} role="radio" aria-checked={mode === x.k} onClick={() => setMatMode(x.k)} title={x.title} data-mat-mode={x.k}>
+                {MODE_ICON[x.k]}{x.label}
+              </button>
+            ))}
           </div>
         </div>
 
-        <label className="mt-search">
-          <Search size={13} strokeWidth={2} />
-          <input value={q} onChange={e => setQ(e.target.value)} placeholder="Search" spellCheck={false}
-            onKeyDown={e => { if (e.key === 'Escape') { e.stopPropagation(); setQ(''); } }} />
-          {q && <button className="mt-hb" style={{ width: 18, height: 18 }} onClick={() => setQ('')} aria-label="Clear"><X size={11} strokeWidth={2.4} /></button>}
-        </label>
-
-        <div className="dp-scroll" style={{ flex: 1, minHeight: 0, overflowY: 'auto', overflowX: 'hidden' }}>
+        <div ref={scrollRef} className="mt-scroll dp-scroll">
           {!loaded ? <div className="mt-empty">Loading…</div> : (
             <>
               {sorted.map(c => {
-                const list = byCat(c.id).filter(match);
+                const list = mats.filter(m => m.cat === c.id).filter(match);
                 if (ql && !list.length) return null;
-                return <CategoryBlock key={c.id} c={c} mats={list} open={openCat === c.id} cats={sorted} selId={selId} brush={brush} forceOpen={!!ql}
+                return <CategoryBlock key={c.id} c={c} mats={list} open={openCat === c.id} cats={sorted} selId={selId} brush={brush} forceOpen={!!ql} catName={c.name}
                   renaming={renaming === c.id} setRenaming={b => setRenaming(b ? c.id : null)} />;
               })}
               {ql && !mats.some(match) && <div className="mt-empty">Nothing matches “{q}”</div>}
-              {!ql && (
-                <button className="mt-addcat" onClick={() => { const c = addCategory('New category'); setRenaming(c.id); }}>
-                  <Plus size={13} strokeWidth={2.2} />New category
-                </button>
-              )}
+              {!ql && <button className="mt-addcat" onClick={() => { const c = addCategory('New category'); setRenaming(c.id); }}><Plus size={13} strokeWidth={2.2} />New category</button>}
             </>
           )}
         </div>
@@ -486,101 +521,97 @@ export const MaterialsPanel: React.FC = () => {
 };
 
 // ═════════════════════════════════════════ SAHNEDE BOYAMA ═════════════════════════════════════════
-/* Tuvalin üstünde (R3F içinde): araç açıkken imlecin altındaki nesne bulunur (önündeki katı engeller), fırçanın malzemesiyle önizlenir;
-   tık = uygula (Shift: bütün dolap / bütün duvarlar), Alt + tık ya da Pick = malzemesini al, Remove = düz hâle döndür. Sürükleme (görünüm
-   döndürme) tık sayılmaz. Tık yakalama aşamasında yutulur → panel / gövde seçimi, çift tıkla düzenleme tetiklenmez. */
+/* Tuvalin üstünde (R3F içinde): araç açıkken imlecin altındaki nesne bulunur (önündeki katı engeller) ve kipe göre yazılacak anahtar
+   (nesne · modülün katmanı · katman) fırçanın malzemesiyle önizlenir. SOL TIK BIRAKILINCA uygulanır (5 px'ten çok sürüklenirse görünüm
+   döndürmedir, uygulanmaz); ardından gelen click yutulur → panel / gövde seçimi, çift tıkla düzenleme tetiklenmez. Alt + tık ya da Pick =
+   nesnenin malzemesini al; Remove = kipteki anahtarı kaldır. */
 const shownChain = (o: THREE.Object3D | null) => { for (let x = o; x; x = x.parent) if (!x.visible) return false; return true; };
 function solidHit(o: THREE.Object3D): boolean {
   const a = o as THREE.Object3D & { isMesh?: boolean; isLine2?: boolean; isLineSegments2?: boolean; material?: THREE.Material | THREE.Material[] };
   if (!a.isMesh || a.isLine2 || a.isLineSegments2 || !shownChain(o)) return false;
-  const m = a.material;
-  if (!m) return false;
-  const one = Array.isArray(m) ? m[0] : m;
+  const one = Array.isArray(a.material) ? a.material[0] : a.material;
   if (!one || !one.visible || one.colorWrite === false || one.type === 'ShadowMaterial') return false;
   return !(one.transparent && one.opacity < 0.08);
 }
+const MODE_IDX: Record<MatMode, 0 | 1 | 2> = { object: 0, module: 1, layer: 2 };
+/** Kipe göre yazılacak anahtar (katmanı olmayan nesnede nesnenin kendisi). */
+const keyFor = (t: MatTarget, mode: MatMode) => t.chain[MODE_IDX[mode]] ?? t.chain[0];
 export function MaterialPaintLayer(): null {
   const gl = useThree(s => s.gl), camera = useThree(s => s.camera), scene = useThree(s => s.scene);
-  const open = useDraft(s => s.matOpen), tool = useMats(s => s.tool), brush = useMats(s => s.brush);
+  const open = useDraft(s => s.matOpen), tool = useMats(s => s.tool), brush = useMats(s => s.brush), mode = useMats(s => s.mode);
   const live = useRef({ camera, scene }); live.current = { camera, scene };
   useEffect(() => {
     if (!open || !tool) { setPreview(null); return; }
     const el = gl.domElement, rc = new THREE.Raycaster(), ndc = new THREE.Vector2();
-    let raf = 0, last: PointerEvent | null = null, down: { x: number; y: number } | null = null, hover: MatTarget | null = null, shift = false;
-    const wallInfo = () => {
-      const s = useSpace.getState();
-      return { walls: s.walls.map(w => w.id), label: (id: string) => (s.walls.some(w => w.id === id) ? 'Wall' : s.cols.some(c => c.id === id) ? 'Column' : s.beams.some(b => b.id === id) ? 'Beam' : null) };
-    };
+    let raf = 0, last: PointerEvent | null = null, down: { x: number; y: number } | null = null, hover: MatTarget | null = null, eatClick = false;
     const hitAt = (e: { clientX: number; clientY: number }): MatTarget | null => {
       const r = el.getBoundingClientRect();
       ndc.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
       rc.setFromCamera(ndc, live.current.camera);
       for (const h of rc.intersectObjects(live.current.scene.children, true)) {
         if (!solidHit(h.object)) continue;
-        return targetOf(h.object, wallInfo);   // ilk görünen katı: hedefse o, değilse (aksesuar, gövde…) önündekini engeller
+        return targetOf(h.object);   // ilk görünen katı: hedefse o, değilse (aksesuar, gövde…) önündekini engeller
       }
       return null;
     };
+    const scopeText = (t: MatTarget | null) => {
+      if (!t) return null;
+      const m = useMats.getState().mode;
+      if (m === 'layer' && t.layer) return `${t.label} → layer ${t.layer}`;
+      if (m === 'module' && t.layer) return `${t.label} → ${t.module ?? 'module'} · ${t.layer}`;
+      return t.layer ? `${t.label} · ${t.layer}` : t.label;
+    };
     const status = () => {
-      const s = useMats.getState(), m = s.brush ? s.mats.find(x => x.id === s.brush) : null;
+      const s = useMats.getState(), m = s.brush ? s.mats.find(x => x.id === s.brush) : null, scope = MODES[MODE_IDX[s.mode]].label;
       const st: SceneToolStatus = s.tool === 'pick'
         ? { label: 'Pick material', type: null, text: 'Click an object to take its material', note: hover?.label ?? null, keys: [{ k: 'Esc', t: 'stop' }] }
         : s.tool === 'erase'
-        ? { label: 'Remove material', type: null, text: 'Click an object to make it plain again', note: hover?.label ?? null, keys: [{ k: 'Shift', t: 'whole cabinet' }, { k: 'Esc', t: 'stop' }] }
-        : { label: m?.name ?? 'Material', type: null, text: 'Click a part, wall or the floor to apply', note: hover?.label ?? null,
-          keys: [{ k: 'Click', t: 'apply' }, { k: 'Shift', t: 'whole cabinet' }, { k: 'Alt', t: 'pick' }, { k: 'Esc', t: 'stop' }] };
+        ? { label: `Remove · ${scope}`, type: null, text: 'Click to make it plain again', note: scopeText(hover), keys: [{ k: 'Esc', t: 'stop' }] }
+        : { label: `${m?.name ?? 'Material'} · ${scope}`, type: null, text: s.mode === 'layer' ? 'Click to paint the whole layer' : s.mode === 'module' ? "Click to paint this module's layer" : 'Click to paint the object',
+          note: scopeText(hover), keys: [{ k: 'Click', t: 'apply' }, { k: 'Alt', t: 'pick' }, { k: 'Esc', t: 'stop' }] };
       useAppStore.getState().setSceneExStatus(st);
     };
     const refresh = () => {
       const s = useMats.getState(), t = hover;
       el.style.cursor = t ? (s.tool === 'pick' ? 'copy' : 'pointer') : '';
       if (!t || s.tool === 'pick') setPreview(null);
-      else setPreview({ keys: shift ? t.group : [t.key], id: s.tool === 'erase' ? null : s.brush });
+      else setPreview({ keys: [keyFor(t, s.mode)], id: s.tool === 'erase' ? null : s.brush });
       status();
     };
     const move = (e: PointerEvent) => {
       if (e.target !== el) { if (hover) { hover = null; refresh(); } return; }
-      last = e; shift = e.shiftKey;
+      last = e;
       if (e.buttons) return;   // görünüm döndürülürken arama yok
       if (raf) return;
       raf = requestAnimationFrame(() => {
         raf = 0; if (!last) return;
         const t = hitAt(last);
-        if (t?.key !== hover?.key || last.shiftKey !== shift) { hover = t; shift = last.shiftKey; refresh(); }
-        else if (t && !hover) { hover = t; refresh(); }
+        if (t?.chain[0] !== hover?.chain[0]) { hover = t; refresh(); }
       });
     };
-    const key = (e: KeyboardEvent) => { if (e.key === 'Shift' && hover) { shift = e.type === 'keydown'; refresh(); } };
     const pdown = (e: PointerEvent) => { down = e.target === el && e.button === 0 ? { x: e.clientX, y: e.clientY } : null; };
-    const click = (e: MouseEvent) => {
-      if (e.target !== el || !down || Math.hypot(e.clientX - down.x, e.clientY - down.y) > 5) return;
+    const pup = (e: PointerEvent) => {
+      const d = down; down = null;
+      if (!d || e.button !== 0 || Math.hypot(e.clientX - d.x, e.clientY - d.y) > 5) return;
       const t = hitAt(e); if (!t) return;
-      e.stopPropagation(); e.preventDefault();
+      eatClick = true; setTimeout(() => { eatClick = false; }, 400);
       const s = useMats.getState();
-      if (e.altKey || s.tool === 'pick') { const id = s.assign[t.key]; if (id) selectMat(id); return; }
-      const keys = e.shiftKey ? t.group : [t.key];
-      assignMat(keys, s.tool === 'erase' ? null : s.brush);
+      if (e.altKey || s.tool === 'pick') { const m = t.chain.map(k => (k ? s.assign[k] : undefined)).find(Boolean); if (m) selectMat(m); return; }
+      assignMat([keyFor(t, s.mode)], s.tool === 'erase' ? null : s.brush);
     };
+    const click = (e: MouseEvent) => { if (eatClick && e.target === el) { eatClick = false; e.stopPropagation(); e.preventDefault(); } };
     const eat = (e: MouseEvent) => { if (e.target === el && hitAt(e)) { e.stopPropagation(); e.preventDefault(); } };
-    window.addEventListener('pointermove', move, true);
-    window.addEventListener('pointerdown', pdown, true);
-    window.addEventListener('click', click, true);
-    window.addEventListener('dblclick', eat, true);
-    window.addEventListener('keydown', key, true);
-    window.addEventListener('keyup', key, true);
-    status();
+    const L: Array<[string, EventListener]> = [['pointermove', move as EventListener], ['pointerdown', pdown as EventListener], ['pointerup', pup as EventListener],
+      ['click', click as EventListener], ['dblclick', eat as EventListener]];
+    for (const [n, f] of L) window.addEventListener(n, f, true);
+    hover = null; refresh();
     return () => {
-      window.removeEventListener('pointermove', move, true);
-      window.removeEventListener('pointerdown', pdown, true);
-      window.removeEventListener('click', click, true);
-      window.removeEventListener('dblclick', eat, true);
-      window.removeEventListener('keydown', key, true);
-      window.removeEventListener('keyup', key, true);
+      for (const [n, f] of L) window.removeEventListener(n, f, true);
       cancelAnimationFrame(raf);
       el.style.cursor = '';
       setPreview(null);
       useAppStore.getState().setSceneExStatus(null);
     };
-  }, [open, tool, brush, gl]);
+  }, [open, tool, brush, mode, gl]);
   return null;
 }

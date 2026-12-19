@@ -51,7 +51,7 @@ import { DimLayer, DraftLayer } from './DraftView';
 import { SpaceLayer } from './Space';
 import { RenderLayer, RenderBadge } from './RenderMode';
 import { useDraft } from './Draft';
-import { OWN_OBC, ensurePanelUV, matTexture, panelMatKey, panelRtMat, setRawEdge, useMatFor, useMats } from './MaterialService';
+import { OWN_OBC, ensurePanelUV, matTexture, panelRtMat, setRawEdge, useMatChain, useMats, usePanelChain } from './MaterialService';
 import { MaterialPaintLayer } from './Materials';
 
 // ═════════════════════════════════════════════════ 1. SAHNE NESNELERİ ═════════════════════════════════════════════════
@@ -680,7 +680,7 @@ export const PanelDrawing: React.FC<{ shape: any; isSelected: boolean }> = React
   // KENAR BANDI: bantsız kenar ham levha renginde, bantlı kenar yüzey renginde (köşe rengi). İmza komşu panel değişince de değişir (birleşim).
   const bandKey = useAppStore(st => panelBandKey(shape.id, st));
   // MALZEME (Materials): atanmış (ya da fırçanın altında önizlenen) malzeme. Doku desen ekseni = panelin ok ekseni (ensurePanelUV).
-  const ym = useMatFor(virtualFaceId ? panelMatKey(virtualFaceId) : null);
+  const ym = useMatChain(usePanelChain(virtualFaceId));   // nesne → dolabın katmanı → katman
   useMats(st => (ym?.surface === 'image' ? st.texVer : 0));
   const matTex = matTexture(ym);
   useMemo(() => { if (matTex) ensurePanelUV(shape); }, [matTex, shape.geometry, params?.arrowRotated, params?.transformSteps]);   // eslint-disable-line react-hooks/exhaustive-deps

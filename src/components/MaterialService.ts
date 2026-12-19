@@ -21,7 +21,6 @@
    köşe rengi ham olan yerlerde doku örneklenmez (RAW_EDGE_OBC). */
 import * as THREE from 'three';
 import { create } from 'zustand';
-import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { kickFrames, useAppStore, type Shape } from '../store';
 import { geoAxes, getSharedPreviewRenderer, panelFrameOf } from './PanelSchematics';
@@ -56,50 +55,83 @@ export const finishKey = (v: number) => FINISHES.reduce((b, f) => (Math.abs(f.v 
 export const DEFAULT_TYPES = ['Board', 'Edge band', 'Veneer', 'Lacquer', 'Paint', 'Flooring', 'Stone', 'Metal', 'Glass'];
 
 // ═════════════════════════════════════════ DEPO ═════════════════════════════════════════
+/** UYGULAMA KİPİ (Goker, 19 Ara 2026): Nesneye ata (tıklanan tek nesne) · Modülün katmanına ata (o dolabın / kapı-pencerenin o katmandaki bütün
+ *  parçaları) · Katmana ata (sahnede o katmandaki her şey — tek seferde). */
+export type MatMode = 'object' | 'module' | 'layer';
 interface MatState {
   loaded: boolean;
   cats: MatCategory[]; mats: YMat[]; types: string[];
-  /** nesne anahtarı → malzeme kimliği */ assign: Record<string, string>;
+  /** anahtar → malzeme kimliği. Anahtar: nesne (`vf:` `wall:` `floor` `open:`), modül katmanı (`mod:<modül>:<katman>`), katman (`layer:<id>`) */
+  assign: Record<string, string>;
   /** fırça: tıklanan nesneye uygulanacak malzeme */ brush: string | null;
   /** araç: boya (fırça) · damlalık (malzemeyi nesneden al) · silgi (malzemeyi kaldır) */ tool: 'paint' | 'pick' | 'erase' | null;
-  /** üzerine gelinen nesneler (Shift = bütün dolap) — fırçanın malzemesiyle önizlenir */ preview: { keys: string[]; id: string | null } | null;
+  mode: MatMode;
+  /** imlecin altındaki hedefin YAZILACAK anahtarı — o anahtarı zincirinde taşıyan her nesne fırçanın malzemesiyle önizlenir */
+  preview: { keys: string[]; id: string | null } | null;
   /** açık kategori ve ayarları açık malzeme */ openCat: string | null; selId: string | null;
   /** doku / küçük resim hazır oldu (yeniden çizim) */ texVer: number; thumbVer: number;
 }
+const MODE_KEY = 'yago.materials.mode';
+const savedMode = (): MatMode => { try { const v = localStorage.getItem(MODE_KEY); return v === 'module' || v === 'layer' ? v : 'object'; } catch { return 'object'; } };
 export const useMats = create<MatState>(() => ({
-  loaded: false, cats: [], mats: [], types: [...DEFAULT_TYPES], assign: {}, brush: null, tool: null, preview: null, openCat: null, selId: null, texVer: 0, thumbVer: 0,
+  loaded: false, cats: [], mats: [], types: [...DEFAULT_TYPES], assign: {}, brush: null, tool: null, mode: savedMode(), preview: null, openCat: null, selId: null, texVer: 0, thumbVer: 0,
 }));
 const get = useMats.getState, set = useMats.setState;
 const uid = (p: string) => `${p}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+export function setMatMode(m: MatMode): void { set({ mode: m, preview: null }); try { localStorage.setItem(MODE_KEY, m); } catch { /* özel kip */ } }
 
-/** Anahtarın malzemesi (önizleme dahil — fırçanın altındaki nesne fırçanın malzemesiyle görünür; silgide malzemesiz). */
-function resolve(s: MatState, key: string): YMat | null {
-  const pv = s.preview && s.preview.keys.includes(key) ? s.preview : null;
-  const id = pv ? pv.id : s.assign[key];
-  return id ? s.mats.find(m => m.id === id) ?? null : null;
+/** ZİNCİR: bir nesnenin anahtarları, öncelik sırasıyla [nesne, modül katmanı, katman] (katmanı yoksa null). İlk atanmış olan geçerli.
+ *  Önizlemede yazılacak anahtar zincirde varsa fırçanın malzemesi görünür (silgide düz). */
+export type MatChain = [string, string | null, string | null];
+/** Çizilen nesnelerin zincirleri (katmana / modüle atarken o kapsamdaki nesne atamaları temizlenir → sonuç önizlemeyle aynı). */
+const CHAINS = new Map<string, MatChain>();
+function resolveChain(s: MatState, c: MatChain): YMat | null {
+  const pv = s.preview;
+  if (pv && (pv.keys.includes(c[0]) || (c[1] && pv.keys.includes(c[1])) || (c[2] && pv.keys.includes(c[2])))) return pv.id ? s.mats.find(m => m.id === pv.id) ?? null : null;
+  for (const k of c) { const id = k ? s.assign[k] : undefined; const m = id ? s.mats.find(x => x.id === id) : undefined; if (m) return m; }
+  return null;
 }
-export const useMatFor = (key: string | null | undefined): YMat | null => useMats(s => (key ? resolve(s, key) : null));
-export const matForNow = (key: string): YMat | null => resolve(get(), key);
+const chainOf = (c: MatChain | string): MatChain => (typeof c === 'string' ? [c, null, null] : c);
+/** Zincirin malzemesi (canlı). Zincir kaydedilir. */
+export function useMatChain(c: MatChain | string | null | undefined): YMat | null {
+  const ch = c ? chainOf(c) : null;
+  if (ch) CHAINS.set(ch[0], ch);
+  const k = ch ? `${ch[0]}|${ch[1] ?? ''}|${ch[2] ?? ''}` : '';
+  return useMats(s => (k ? resolveChain(s, ch!) : null));
+}
+export const useMatFor = (key: string | null | undefined): YMat | null => useMatChain(key);
+export function matForChain(c: MatChain | string): YMat | null { const ch = chainOf(c); CHAINS.set(ch[0], ch); return resolveChain(get(), ch); }
+export const matForNow = (key: string): YMat | null => resolveChain(get(), CHAINS.get(key) ?? [key, null, null]);
 /** Atama / önizleme / kütüphane / doku değişince yeniden çizim (birden çok anahtarı birlikte okuyan bileşenler). */
 export function useMatsTick(): void { useMats(s => s.assign); useMats(s => s.preview); useMats(s => s.mats); useMats(s => s.texVer); }
 /** Panelin malzeme anahtarı. */
 export const panelMatKey = (vfId: string) => `vf:${vfId}`;
+const grainOfMat = (m: YMat | null | undefined): Grain | null => (m ? (m.surface === 'image' ? m.grain : 'free') : null);
 /** Panelin deseni: önemli / önemsiz (malzemesi yoksa null) — kesim yerleşimi bunu okuyacak. */
-export function panelGrain(vfId: string): Grain | null {
-  const m = matForNow(panelMatKey(vfId));
-  return m ? (m.surface === 'image' ? m.grain : 'free') : null;
+export function panelGrain(vfId: string): Grain | null { return grainOfMat(matForNow(panelMatKey(vfId))); }
+/** Liste: panelin deseni (zincirle: nesne → modül → katman). */
+export function grainFrom(s: Pick<MatState, 'assign' | 'mats'>, vfId: string): Grain | null {
+  const c = CHAINS.get(panelMatKey(vfId)) ?? [panelMatKey(vfId), null, null];
+  for (const k of c) { const id = k ? s.assign[k] : undefined; const m = id ? s.mats.find(x => x.id === id) : undefined; if (m) return grainOfMat(m); }
+  return null;
 }
-export const usePanelGrain = (vfId: string | null | undefined): Grain | null => useMats(s => {
-  if (!vfId) return null;
-  const id = s.assign[panelMatKey(vfId)], m = id ? s.mats.find(x => x.id === id) : null;
-  return m ? (m.surface === 'image' ? m.grain : 'free') : null;
-});
 export const matUseCount = (id: string, s: Pick<MatState, 'assign'> = get()) => Object.values(s.assign).reduce((n, v) => n + (v === id ? 1 : 0), 0);
 
 // ── atama ──
+/** Anahtara malzeme yazar (null = kaldırır). Modül / katman anahtarında o kapsamın altındaki nesne (ve modül) atamaları temizlenir: katmana
+ *  atanan malzeme o katmandaki her şeyde görünür, sonra tek tek nesneye atananlar yine öne geçer. */
 export function assignMat(keys: string[], id: string | null): void {
   const a = { ...get().assign };
-  for (const k of keys) { if (id) a[k] = id; else delete a[k]; }
+  for (const k of keys) {
+    if (id) a[k] = id; else delete a[k];
+    const lvl = k.startsWith('layer:') ? 2 : k.startsWith('mod:') ? 1 : 0;
+    if (!lvl) continue;
+    for (const [obj, c] of CHAINS) {
+      if (c[lvl] !== k) continue;
+      delete a[obj];
+      if (lvl === 2 && c[1]) delete a[c[1]];
+    }
+  }
   set({ assign: a });
   kickFrames(400);
 }
@@ -116,6 +148,67 @@ export function selectMat(id: string | null): void {
   set({ selId: id, ...(m ? { openCat: m.cat, brush: id, tool: 'paint' } : {}), preview: null });
 }
 export const setOpenCat = (id: string | null) => set({ openCat: id });
+
+// ═════════════════════════════════════════ KATMANLAR (panel) ═════════════════════════════════════════
+type AppSt = ReturnType<typeof useAppStore.getState>;
+let _plCache: { vfs: unknown; ol: unknown; bg: unknown; ly: unknown; map: Map<string, string | null> } | null = null;
+/** Panel → katman: elle verilen (`vf:`) → grubunki (`grp:` raf / dikme · kapak · arkalık) → rolüne göre (kapak / çekmece → Door, diğer → Body). */
+export function panelLayerMap(st: AppSt = useAppStore.getState()): Map<string, string | null> {
+  const c = _plCache;
+  if (c && c.vfs === st.virtualFaces && c.ol === st.objectLayers && c.bg === st.backGroups && c.ly === st.accessoryLayers) return c.map;
+  const byName = (n: string) => st.accessoryLayers.find(l => l.name.trim().toLowerCase() === n)?.id ?? null;
+  const body = byName('body'), door = byName('door'), ol = st.objectLayers;
+  const has = (id: string | undefined) => !!id && st.accessoryLayers.some(l => l.id === id);
+  const drawerBottoms = new Set(st.backGroups.filter(g => g.drawerBottom).map(g => g.id));
+  const map = new Map<string, string | null>();
+  for (const f of st.virtualFaces) {
+    const own = ol[`vf:${f.id}`], grp = [f.groupId, f.doorGroupId, f.backGroupId].map(g => (g ? ol[`grp:${g}`] : undefined)).find(has);
+    const auto = f.doorGroupId || f.drawerPart || (f.backGroupId && drawerBottoms.has(f.backGroupId)) ? door : body;
+    map.set(f.id, has(own) ? own! : grp ?? auto);
+  }
+  _plCache = { vfs: st.virtualFaces, ol: st.objectLayers, bg: st.backGroups, ly: st.accessoryLayers, map };
+  return map;
+}
+/** Panelin malzeme zinciri: [panel, dolabın o katmanı, katman]. */
+export function panelChain(vfId: string, st: AppSt = useAppStore.getState()): MatChain {
+  const L = panelLayerMap(st).get(vfId) ?? null, body = st.virtualFaces.find(f => f.id === vfId)?.shapeId;
+  return [panelMatKey(vfId), L && body ? `mod:${body}:${L}` : null, L ? `layer:${L}` : null];
+}
+/** Bileşen: panelin zinciri (dize olarak seçilir — yalnız değişince yeniden çizer). */
+export function usePanelChain(vfId: string | null | undefined): MatChain | null {
+  const k = useAppStore(st => (vfId ? panelChain(vfId, st).map(x => x ?? '').join('|') : ''));
+  if (!k) return null;
+  const [a, b, c] = k.split('|');
+  return [a, b || null, c || null];
+}
+/** Panelin katmanı (görüntülemek için). */
+export const usePanelLayer = (vfId: string | null | undefined): string | null => useAppStore(st => (vfId ? panelLayerMap(st).get(vfId) ?? null : null));
+/** Katman yöneticisi: bu katmandaki panel sayısı. */
+export function panelLayerCount(layerId: string, st: AppSt = useAppStore.getState()): number {
+  let n = 0;
+  const map = panelLayerMap(st);
+  for (const f of st.virtualFaces) if (f.hasPanel && map.get(f.id) === layerId) n++;
+  return n;
+}
+/* YERLEŞTİRİRKEN KATMAN: "Current layer" seçiliyse yeni gelen paneller (gövde paneli / hızlı gövde parçası) ve yeni gruplar (raf / dikme · kapak ·
+   arkalık) o katmana yazılır. Grup üyeleri grubun katmanını alır (yeniden üretimde üye kimliği değişse de katman grupta kalır). */
+const _seen = new Set<string>();
+let _seeded = false;
+const idsOf = (st: AppSt): string[] => [
+  ...st.virtualFaces.filter(f => !f.groupId && !f.doorGroupId && !f.backGroupId).map(f => `vf:${f.id}`),
+  ...st.panelGroups.map(g => `grp:${g.id}`), ...st.doorGroups.map(g => `grp:${g.id}`), ...st.backGroups.map(g => `grp:${g.id}`),
+];
+useAppStore.subscribe((st, prev) => {
+  if (_seeded && st.virtualFaces === prev.virtualFaces && st.panelGroups === prev.panelGroups && st.doorGroups === prev.doorGroups && st.backGroups === prev.backGroups) return;
+  const ids = idsOf(st), fresh = ids.filter(k => !_seen.has(k));
+  for (const k of fresh) _seen.add(k);
+  if (!_seeded) { _seeded = true; return; }
+  const L = st.placementLayerId;
+  if (!L || !fresh.length || !st.accessoryLayers.some(l => l.id === L)) return;
+  const o = { ...st.objectLayers };
+  for (const k of fresh) if (!o[k]) o[k] = L;
+  useAppStore.setState({ objectLayers: o });
+});
 
 // ── düzenleme ──
 export function patchMat(id: string, p: Partial<YMat>): void {
@@ -490,7 +583,7 @@ async function runThumbs(): Promise<void> {
     }
   } finally { thumbBusy = false; }
 }
-const TW = 176, TH = 132;
+const TW = 240, TH = 240;
 async function thumbCanvas(m: YMat): Promise<HTMLCanvasElement | null> {
   if (m.surface !== 'image') return null;
   if (m.img) { const src = await loadImg(m.img); return src ? rotated(src, m.rot, 384) : null; }
@@ -507,26 +600,28 @@ async function renderThumb(m: YMat): Promise<string | null> {
   const src = await thumbCanvas(m);
   const scene = new THREE.Scene();
   scene.environment = thumbEnv.env;
-  // Levha örneği 600 × 400 mm, 18 mm kalın (ölçekli: 1 birim = 600 mm); desen X boyunca.
-  const geo = new RoundedBoxGeometry(1, 0.05, 0.68, 3, 0.012);
+  // KÜRE (malzeme topu): 1 birim = 600 mm çap. UV u çevre boyunca (≈ 1885 mm), v yarım çevre (≈ 942 mm) → desen X'te yatay akar.
+  const geo = new THREE.SphereGeometry(0.5, 96, 64);
   let tex: THREE.CanvasTexture | null = null;
   if (src) {
     tex = new THREE.CanvasTexture(src);
     tex.colorSpace = THREE.SRGBColorSpace; tex.wrapS = tex.wrapT = THREE.RepeatWrapping; tex.anisotropy = 8;
-    tex.repeat.set(600 / Math.max(1, m.along), 408 / Math.max(1, m.across));
-    tex.offset.set(h2(m.createdAt | 0, 1, 3) * 0.5, h2(m.createdAt | 0, 2, 3) * 0.5);
+    tex.repeat.set(1885 / Math.max(1, m.along), 942 / Math.max(1, m.across));
   }
-  const mat = new THREE.MeshStandardMaterial({
-    color: m.color, map: tex, roughness: m.finish, metalness: m.metal ? 1 : 0, envMapIntensity: m.metal ? 1.15 : 0.9,
-    transparent: m.opacity < 1, opacity: m.opacity, side: THREE.DoubleSide,
+  const mat = new THREE.MeshPhysicalMaterial({
+    color: m.color, map: tex, roughness: m.finish, metalness: m.metal ? 1 : 0, envMapIntensity: m.metal ? 1.2 : 0.95,
+    clearcoat: !m.metal && m.finish < 0.3 ? 0.6 : 0, clearcoatRoughness: m.finish,
+    transparent: m.opacity < 1, opacity: m.opacity, side: THREE.FrontSide,
+    ...(m.opacity < 1 ? { transmission: 0, thickness: 0 } : {}),
   });
   const mesh = new THREE.Mesh(geo, mat);
-  mesh.rotation.y = -0.42;
+  mesh.rotation.set(0.32, -0.7, 0.08);
   scene.add(mesh);
-  const key = new THREE.DirectionalLight(0xffffff, 1.6); key.position.set(-1.2, 2.2, 1.4); scene.add(key);
-  scene.add(new THREE.AmbientLight(0xffffff, 0.25));
-  const cam = new THREE.PerspectiveCamera(26, TW / TH, 0.1, 20);
-  cam.position.set(0, 1.1, 1.48); cam.lookAt(0, -0.05, 0.03);
+  const key = new THREE.DirectionalLight(0xffffff, 1.7); key.position.set(-1.6, 2.2, 2.0); scene.add(key);
+  const rim = new THREE.DirectionalLight(0xfff1e0, 0.9); rim.position.set(2.0, 0.6, -1.4); scene.add(rim);
+  scene.add(new THREE.AmbientLight(0xffffff, 0.18));
+  const cam = new THREE.PerspectiveCamera(27, TW / TH, 0.1, 20);
+  cam.position.set(0, 0.08, 2.6); cam.lookAt(0, 0, 0);
   const prev = { tm: r.toneMapping, te: r.toneMappingExposure, pr: r.getPixelRatio() };
   r.toneMapping = THREE.ACESFilmicToneMapping; r.toneMappingExposure = 1.05;
   r.setPixelRatio(1); r.setSize(TW, TH, false);
@@ -620,12 +715,6 @@ export function setRawEdge(mat: THREE.Material, on: boolean): void {
   else { OWN_OBC.delete(mat); mat.onBeforeCompile = THREE.Material.prototype.onBeforeCompile; mat.customProgramCacheKey = THREE.Material.prototype.customProgramCacheKey; }
   mat.needsUpdate = true;
 }
-/** Liste / kesim: panelin deseni (atama + kütüphaneden; bileşen kendi aboneliğiyle çağırır). */
-export function grainFrom(s: Pick<MatState, 'assign' | 'mats'>, vfId: string): Grain | null {
-  const id = s.assign[panelMatKey(vfId)], m = id ? s.mats.find(x => x.id === id) : null;
-  return m ? (m.surface === 'image' ? m.grain : 'free') : null;
-}
-
 // ═════════════════════════════════════════ UV ═════════════════════════════════════════
 const _uvSig = new WeakMap<THREE.BufferGeometry, string>();
 /** Panel UV'si (mm): desen ekseni = panelin ok ekseni. Panel kimliğinden türeyen kaydırma → komşu paneller aynı deseni tekrarlamaz. */
@@ -668,31 +757,26 @@ export function ensureBoxUV(geo: THREE.BufferGeometry): void {
 }
 
 // ═════════════════════════════════════════ SAHNEDE HEDEF ═════════════════════════════════════════
-export interface MatTarget { key: string; label: string; group: string[] }
-/** Işının vurduğu nesnenin malzeme anahtarı. group = Shift ile birlikte boyananlar (bütün dolap / bütün duvarlar). */
-export function targetOf(obj: THREE.Object3D, wallIds: () => { walls: string[]; label: (id: string) => string | null }): MatTarget | null {
+export interface MatTarget { chain: MatChain; label: string; module: string | null; layer: string | null }
+/** Işının vurduğu nesnenin zinciri. Mekân nesneleri zincirini `userData.matChain` / `matLabel` / `matModule` ile taşır; paneller adından bulunur. */
+export function targetOf(obj: THREE.Object3D): MatTarget | null {
+  const st = useAppStore.getState(), lname = (k: string | null) => (k ? st.accessoryLayers.find(l => `layer:${l.id}` === k)?.name ?? null : null);
   let o: THREE.Object3D | null = obj;
   while (o) {
     const ud = o.userData as Record<string, unknown>;
-    if (ud?.spaceFloor) return { key: 'floor', label: 'Floor', group: ['floor'] };
-    if (typeof ud?.spaceWall === 'string') {
-      const id = ud.spaceWall as string;
-      if (typeof ud.oPart === 'string') return { key: `open:${id}:${ud.oPart}`, label: `${ud.oLabel ?? 'Opening'} · ${partLabel(ud.oPart as string)}`, group: [`open:${id}:${ud.oPart}`] };
-      const w = wallIds(), lbl = w.label(id) ?? 'Wall';
-      return { key: `wall:${id}`, label: lbl, group: lbl === 'Wall' ? w.walls.map(x => `wall:${x}`) : [`wall:${id}`] };
+    if (Array.isArray(ud?.matChain)) {
+      const c = ud.matChain as MatChain;
+      return { chain: c, label: String(ud.matLabel ?? 'Object'), module: c[1] ? String(ud.matModule ?? 'Room') : null, layer: lname(c[2]) };
     }
     if (o.name?.startsWith('shape-')) {
-      const st = useAppStore.getState(), sh = st.shapes.find(s => s.id === o!.name.slice(6));
-      const vfId = sh?.parameters?.virtualFaceId as string | undefined;
+      const sh = st.shapes.find(s => s.id === o!.name.slice(6)), vfId = sh?.parameters?.virtualFaceId as string | undefined;
       if (!sh || !vfId) return null;
-      const vf = st.virtualFaces.find(f => f.id === vfId), body = sh.parameters?.parentShapeId as string | undefined;
-      const all = st.virtualFaces.filter(f => f.shapeId === body && f.hasPanel).map(f => panelMatKey(f.id));
-      return { key: panelMatKey(vfId), label: vf?.description || 'Panel', group: all.length ? all : [panelMatKey(vfId)] };
+      const vf = st.virtualFaces.find(f => f.id === vfId), body = st.shapes.find(s => s.id === vf?.shapeId);
+      const c = panelChain(vfId, st);
+      CHAINS.set(c[0], c);
+      return { chain: c, label: vf?.description || 'Panel', module: c[1] ? String(body?.parameters?.name ?? 'Cabinet') : null, layer: lname(c[2]) };
     }
     o = o.parent;
   }
   return null;
 }
-const PART_LABEL: Record<string, string> = { frame: 'Frame', pvc: 'PVC', leaf: 'Leaf', glass: 'Glass', metal: 'Handle', chrome: 'Hinge', gold: 'Hardware', sill: 'Sill', panel: 'Panel',
-  groove: 'Groove', dark: 'Trim', rubber: 'Seal', slat: 'Slat' };
-const partLabel = (p: string) => PART_LABEL[p] ?? p;

@@ -10,7 +10,7 @@ import { dimActive } from './Dim';
 import { SnapGlyph, PANEL_CSS, P, Section, TIP_BOX, tipField } from './DraftView';
 import { Icon, type IconName, useAutoDispose, useLiveFrames } from './Ui';
 import { newAccessoryLayer, saveAccessoryLayer } from './AccessoryService';
-import { useMats, useMatFor, useMatsTick, matForNow, skinMat, dressMat, ensureBoxUV } from './MaterialService';
+import { useMats, useMatChain, useMatsTick, matForChain, skinMat, dressMat, ensureBoxUV, type MatChain } from './MaterialService';
 
 /* MEKÂN ÇİZİMİ (Space) — soldaki Space paneli (Sketch ile aynı yuva) ve sahne katmanı (SpaceLayer).
    Çalışanlar: DUVAR, KOLON, KİRİŞ; kapı / pencere / set / niş düğmeleri yerinde, sıradaki aşamalarda bağlanacak.
@@ -1359,8 +1359,11 @@ const openModel = (id: string): OModel => OPEN_MODELS.find(x => x.id === id) ?? 
  *  Glass, PVC doğrama → Plastic, ahşap kapı kasa / kanat / pervaz → Door, kol / menteşe → Metal, denizlik → Sill. Plastic ve Metal
  *  katman yöneticisinde zaten varsa (adıyla) onlar kullanılır; yoksa oluşturulur. Kemer köşe dolgusu duvardır. */
 type OLayer = 'glass' | 'pvc' | 'door' | 'hw' | 'sill';
+/** Malzeme yöneticisinde kapı / pencere parçasının adı. */
+const OPART_LABEL: Partial<Record<OMat, string>> = { frame: 'Frame', pvc: 'PVC', leaf: 'Leaf', glass: 'Glass', metal: 'Handle', chrome: 'Hinge', gold: 'Hardware', sill: 'Sill',
+  panel: 'Panel', groove: 'Groove', dark: 'Trim', rubber: 'Seal', slat: 'Slat' };
 const OPEN_LAYERS: { k: OLayer; name: string; color: string }[] = [
-  { k: 'glass', name: 'Glass', color: '#7fb3d5' }, { k: 'pvc', name: 'Plastic', color: '#c9c4bb' }, { k: 'door', name: 'Door', color: '#b08a5f' },
+  { k: 'glass', name: 'Glass', color: '#7fb3d5' }, { k: 'pvc', name: 'Plastic', color: '#c9c4bb' }, { k: 'door', name: 'Room door', color: '#b08a5f' },
   { k: 'hw', name: 'Metal', color: '#55595e' }, { k: 'sill', name: 'Sill', color: '#d9cdb8' },
 ];
 const layerOfMat = (m: OMat): OLayer | 'wall' =>
@@ -3092,8 +3095,12 @@ const WallMesh: React.FC<WallProps> = React.memo(({ id, poly, pk, h, look, top, 
   useEffect(() => () => flat?.dispose(), [flat]);
   const m = spaceMats(), wallish = kind === 'wall';
   // Malzeme yöneticisi: duvar / kolon / kirişe atanan malzeme (önizleme dahil) şablonun kopyasıyla — vurgu (hover / sel) aynı kalır.
-  const ov = useMatFor(`wall:${id}`);
+  // Zincir: duvar / kolon / kiriş → odanın o katmanı → katman (Wall / Structure).
+  const lay = useSpace(s => (wallish ? s.layers.wall : s.layers.struct));
+  const chain = useMemo((): MatChain => [`wall:${id}`, lay ? `mod:room:${lay}` : null, lay ? `layer:${lay}` : null], [id, lay]);
+  const ov = useMatChain(chain);
   useMats(s => (ov?.surface === 'image' ? s.texVer : 0));
+  const matUd = useMemo(() => ({ spaceWall: id, matChain: chain, matLabel: wallish ? 'Wall' : kind === 'beam' ? 'Beam' : 'Column', matModule: 'Room' }), [id, chain, wallish, kind]);
   const tpl = (wallish ? m.wall : m.col)[look];
   const solid = ov && look !== 'temp' ? skinMat(tpl, ov, look, spaceLit) : tpl;
   if (ov && look !== 'temp' && look !== 'base') solid.userData.rtBase = skinMat((wallish ? m.wall : m.col).base, ov, 'base', spaceLit);
@@ -3106,7 +3113,7 @@ const WallMesh: React.FC<WallProps> = React.memo(({ id, poly, pk, h, look, top, 
   return (
     // Plan (x, y) → dünya (x, z = −y); katı yerel +Z'ye (yukarı) çekilir.
     <group rotation-x={-Math.PI / 2}>
-      <mesh geometry={geo} position-z={z0} material={solid} receiveShadow userData={{ spaceWall: id }} renderOrder={look === 'temp' ? 3 : 0} />
+      <mesh geometry={geo} position-z={z0} material={solid} receiveShadow userData={matUd} renderOrder={look === 'temp' ? 3 : 0} />
       {flat && <mesh geometry={flat} position-z={z0 + h + 1} material={(wallish ? m.hatch : m.colHatch)[look]} userData={{ spaceWall: id }} renderOrder={2} />}
       {edges && !top && (
         <group position-z={z0}>
@@ -3132,7 +3139,8 @@ const FloorMesh: React.FC<{ poly: P2[]; walls: P2[][] }> = React.memo(({ poly, w
   useEffect(() => () => geo.dispose(), [geo]);
   useEffect(() => () => { mat.aoMap?.dispose(); mat.dispose(); }, [mat]);
   // Malzeme yöneticisi: zemine atanan malzeme — kendi kopyası (AO haritası korunur), şablonun kabartma / pürüzlülük haritaları düşer.
-  const ov = useMatFor('floor');
+  const flay = useSpace(s => s.layers.floor);
+  const ov = useMatChain(useMemo((): MatChain => ['floor', flay ? `mod:room:${flay}` : null, flay ? `layer:${flay}` : null], [flay]));
   useMats(s => (ov?.surface === 'image' ? s.texVer : 0));
   const skin = useMemo(() => {
     if (!ov) return null;
@@ -3142,7 +3150,8 @@ const FloorMesh: React.FC<{ poly: P2[]; walls: P2[][] }> = React.memo(({ poly, w
   }, [mat, !!ov]);   // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => skin?.dispose(), [skin]);
   if (skin && ov) dressMat(skin, ov);
-  return <mesh geometry={geo} material={skin ?? mat} rotation-x={-Math.PI / 2} receiveShadow userData={{ spaceFloor: true }} />;
+  return <mesh geometry={geo} material={skin ?? mat} rotation-x={-Math.PI / 2} receiveShadow
+    userData={{ spaceFloor: true, matChain: ['floor', flay ? `mod:room:${flay}` : null, flay ? `layer:${flay}` : null], matLabel: 'Floor', matModule: 'Room' }} />;
 }, (a, b) => {
   // Eski sürümden kalan (walls'suz) props ile karşılaştırılırsa da çökmesin.
   const wa = a.walls ?? [], wb = b.walls ?? [];
@@ -3427,6 +3436,7 @@ const toWorld = (pts: [number, number, number][], M: THREE.Matrix4): [number, nu
 const OpeningMesh: React.FC<{ f: OFrame; look: WallLook; bad?: boolean; show: Record<OLayer, boolean> }> = ({ f, look, bad, show }) => {
   const { md, hw, hh, T } = f, sw = f.o.swing, hand = f.o.hand;
   useMatsTick();
+  const spaceLayers = useSpace(st => st.layers);
   const parts = useMemo(() => openGeometry(md.build({ hw, hh, T, swing: sw, hand })), [md, hw, hh, T, sw, hand]);
   useEffect(() => () => parts.forEach(p => p.geo.dispose()), [parts]);
   const { p, q, s, M } = openPose(f), mk = M.elements.map(x => x.toFixed(2)).join(',');
@@ -3459,11 +3469,14 @@ const OpeningMesh: React.FC<{ f: OFrame; look: WallLook; bad?: boolean; show: Re
       <group position={p} quaternion={q} scale={s}>
         {shown.map((x, i) => {
           // Malzeme yöneticisi: kapı / pencere PARÇASI (kasa, kanat, cam, kol…) kendi malzemesini alır; dokuda kutu izdüşümlü UV (mm).
-          const ov = x.lay === 'wall' ? null : matForNow(`open:${f.o.id}:${x.m}`);
+          // Zincir: parça → bu kapının / pencerenin o katmanı → katman (Glass, Plastic, Room door, Metal, Sill).
+          const L = x.lay === 'wall' ? null : spaceLayers[x.lay] ?? null, what = f.o.kind === 'door' ? 'Door' : 'Window';
+          const chain: MatChain | null = x.lay === 'wall' ? null : [`open:${f.o.id}:${x.m}`, L ? `mod:${f.o.id}:${L}` : null, L ? `layer:${L}` : null];
+          const ov = chain ? matForChain(chain) : null;
           if (ov && ov.surface === 'image') ensureBoxUV(x.geo);
           const mat = ov && (x.mat as THREE.MeshStandardMaterial).isMeshStandardMaterial ? skinMat(x.mat as THREE.MeshStandardMaterial, ov, 'open') : x.mat;
-          return <mesh key={i} geometry={x.geo} material={mat} userData={x.lay === 'wall' ? { spaceWall: f.o.id }
-            : { spaceWall: f.o.id, oPart: x.m, oLabel: f.o.kind === 'door' ? 'Door' : 'Window' }} renderOrder={mat.transparent ? 2 : 0} />;
+          return <mesh key={i} geometry={x.geo} material={mat} userData={!chain ? { spaceWall: f.o.id }
+            : { spaceWall: f.o.id, matChain: chain, matLabel: `${what} · ${OPART_LABEL[x.m] ?? x.m}`, matModule: what }} renderOrder={mat.transparent ? 2 : 0} />;
         })}
       </group>
       {edges.solid.length > 0 && <Line points={edges.solid} segments color="#4a443d" lineWidth={1.05} transparent opacity={0.82} renderOrder={4} />}

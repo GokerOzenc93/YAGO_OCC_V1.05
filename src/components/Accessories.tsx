@@ -26,6 +26,7 @@ import {
   legCountText, presetLayout, pruneUnusedAccessoryModels, saveAccessoryLayer, saveLeg, saveLegPreset, setDefaultLeg, setDefaultLegPreset, updateAccessoryModel,
 } from './AccessoryService';
 import { spaceLayerUse, useSpace } from './Space';
+import { panelLayerCount } from './MaterialService';
 import {
   CARD_BODY, CARD_BODY_STYLE, CardAction, FIELD_INPUT, LegLayoutDiagram, QB_CELL_ROW, QbNum, QbSection, QbSelect,
   FieldBox, QbSwitch, ROW_SEL_BAR, ROW_SEL_HEAD, RowCells, RowChevron, SECTION_LABEL, type SegItem, Segmented, SelectBox, rectLegPoints, rowCardClass,
@@ -252,14 +253,18 @@ function LayerRow({ layer, uses, extra }: { layer: AccessoryLayer; uses: number;
 }
 function LayersPanel() {
   const { accessoryLayers, legModels, connectors } = useStoreFields('accessoryLayers', 'legModels', 'connectors');
+  useAppStore(st => st.virtualFaces); useAppStore(st => st.objectLayers);   // panel sayıları (Body / Door / elle verilen katmanlar)
   useSpace(st => st.walls); useSpace(st => st.layers); useSpace(st => st.floor); useSpace(st => st.cols); useSpace(st => st.beams);   // mekân (duvar / zemin / kolon / kiriş) sayıları güncel kalsın
   return (
     <div className="px-1.5 pt-1.5 pb-2 flex flex-col gap-1.5" style={{ fontFamily: UI_FONT }}>
-      <QbSection title="Layers" sub="shared by accessory parts, walls and floors"
+      <QbSection title="Layers" sub="shared by panels, accessory parts, walls and floors"
         trailing={<CardAction compact icon={Plus} label="New" title="New layer" onClick={() => void saveAccessoryLayer(newAccessoryLayer(`Layer ${accessoryLayers.length + 1}`))} />}>
         {!accessoryLayers.length ? <Empty /> : (
           <div className="flex flex-col gap-1">
-            {accessoryLayers.map(l => <LayerRow key={l.id} layer={l} uses={layerUseCount(l.id, legModels, connectors)} extra={spaceLayerUse(l.id)} />)}
+            {accessoryLayers.map(l => {
+              const np = panelLayerCount(l.id), extra = [np ? `${np} panel${np === 1 ? '' : 's'}` : '', spaceLayerUse(l.id) ?? ''].filter(Boolean).join(' · ');
+              return <LayerRow key={l.id} layer={l} uses={layerUseCount(l.id, legModels, connectors)} extra={extra || null} />;
+            })}
           </div>
         )}
       </QbSection>
