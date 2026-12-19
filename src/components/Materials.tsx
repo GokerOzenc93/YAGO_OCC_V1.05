@@ -15,7 +15,7 @@ import { P, PANEL_CSS } from './DraftView';
 import { UI_FONT, MONO_FONT } from './Ui';
 import {
   FINISHES, type Grain, type MatCategory, type MatMode, type YMat, addCategory, addMat, addType, assignMat, deleteCategory, deleteMat, duplicateMat, finishKey, importImage,
-  loadMaterials, matFlat, matThumb, matUseCount, patchMat, renameCategory, rotateMat, selectMat, setMatMode, setMatTool, setOpenCat, setPreview, targetOf, useMats, type MatTarget,
+  loadMaterials, matFlat, matThumb, matUseCount, patchMat, renameCategory, rotateMat, selectMat, setBrush, setMatMode, setMatTool, setOpenCat, setPreview, targetOf, useMats, type MatTarget,
   NET_SRC, netAdded, netAssets, netImport, reliefOf, type NetAsset, type NetSrc,
 } from './MaterialService';
 
@@ -83,44 +83,41 @@ const CSS = `
 .mt-hb.del:hover{background:#fef2f2;color:#dc2626}
 .mt-ch input{flex:1;min-width:0;height:28px;border:none;outline:none;border-radius:7px;padding:0 8px;background:#fff;box-shadow:0 0 0 1px rgba(234,88,12,.5);font:600 12.5px ${UI_FONT};color:var(--ink)}
 .mt-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;padding:2px 0 14px}
-/* kutucuk: havada duran top */
+/* kutucuk: Poly Haven / ambientCG ızgarasıyla aynı görünüm (Goker, 20 Ara 2026: "benim toplarım da onlar gibi olsun") —
+   kare önizleme alanı, top alanı doldurur; altında ad + tip · ölçü. Tık = fırça (boya), Edit = ayarlar altta açılır. */
 .mt-tile{position:relative;display:flex;flex-direction:column;align-items:stretch;min-width:0;border:none;padding:0;background:#fff;border-radius:12px;cursor:pointer;text-align:left;outline:none;
-  box-shadow:0 0 0 1px var(--line);opacity:0;transform:translateY(22px) scale(.94);
-  transition:opacity .55s ${EASE},transform .6s ${EASE},box-shadow .2s;transition-delay:var(--d,0ms)}
-.mt-tile.in{opacity:1;transform:none}
-.mt-tile:hover{box-shadow:0 0 0 1px #ddd5ca,0 14px 26px -18px rgba(40,30,20,.5)}
+  overflow:hidden;box-shadow:0 0 0 1px var(--line);opacity:0;transform:translateY(14px) scale(.96);
+  transition:opacity .5s ${EASE},transform .5s ${EASE},box-shadow .2s;transition-delay:var(--d,0ms)}
+.mt-tile[data-in]{opacity:1;transform:none}
+.mt-tile[data-in]:hover{box-shadow:0 0 0 1px #d6cec3,0 12px 22px -16px rgba(40,30,20,.5);transform:translateY(-2px);transition-delay:0ms}
 .mt-tile:focus-visible{box-shadow:0 0 0 2px rgba(234,88,12,.45)}
-.mt-tile.sel{box-shadow:0 0 0 1.5px var(--acc),0 14px 28px -18px rgba(234,88,12,.55)}
-.mt-stage{position:relative;aspect-ratio:1;border-radius:12px 12px 0 0;overflow:hidden;background:radial-gradient(120% 95% at 50% 18%,#ffffff 0%,#f6f3ee 62%,#ede8e0 100%)}
-.mt-stage::after{content:'';position:absolute;left:50%;bottom:8%;width:56%;height:9%;margin-left:-28%;border-radius:50%;
-  background:radial-gradient(closest-side,rgba(40,30,20,.32),rgba(40,30,20,0));transition:transform .6s ${EASE},opacity .6s ${EASE}}
-.mt-orb{position:absolute;left:11%;top:6%;width:78%;height:78%;transition:transform .6s ${EASE}}
-.mt-orb img{width:100%;height:100%;display:block;object-fit:contain;transition:transform .9s ${EASE}}
-.mt-orb .ld{position:absolute;inset:10px;border-radius:50%;background:linear-gradient(100deg,#ece7df 20%,#f8f6f2 50%,#ece7df 80%);background-size:220% 100%;animation:mtShim 1.2s linear infinite}
+.mt-tile.brush{box-shadow:0 0 0 1.5px var(--acc),0 12px 24px -18px rgba(234,88,12,.55)}
+.mt-tile.sel{box-shadow:0 0 0 2px var(--acc),0 12px 24px -16px rgba(234,88,12,.6)}
+.mt-stage{position:relative;aspect-ratio:1;background:#efebe4;overflow:hidden}
+.mt-orb{position:absolute;inset:0}
+.mt-orb img{width:100%;height:100%;display:block;object-fit:contain;transition:transform .6s ${EASE}}
+.mt-orb .ld{position:absolute;inset:5%;border-radius:50%;background:linear-gradient(100deg,#e4ded5 20%,#f3f0ea 50%,#e4ded5 80%);background-size:220% 100%;animation:mtShim 1.2s linear infinite}
 @keyframes mtShim{0%{background-position:160% 0}100%{background-position:-60% 0}}
-.mt-tile:hover .mt-orb,.mt-tile.sel .mt-orb{transform:translateY(-7px)}
-.mt-tile:hover .mt-orb img{transform:rotate(-18deg)}
-.mt-tile:hover .mt-stage::after,.mt-tile.sel .mt-stage::after{transform:scale(.78);opacity:.7}
-.mt-tile.sel .mt-orb{animation:mtFloat 3.2s ease-in-out infinite}
-@keyframes mtFloat{0%,100%{transform:translateY(-6px)}50%{transform:translateY(-11px)}}
-@supports (animation-timeline: view()){
-  .mt-tile.in .mt-orb img{animation:mtPar linear both;animation-timeline:view();animation-range:entry 0% exit 100%}
-  @keyframes mtPar{0%{translate:0 10px;scale:.92;rotate:12deg}50%{translate:0 0;scale:1;rotate:0deg}100%{translate:0 -10px;scale:.95;rotate:-12deg}}
-}
+.mt-tile:hover .mt-orb img{transform:scale(1.06)}
 .mt-tile .tx{display:flex;flex-direction:column;gap:1px;padding:7px 9px 8px}
 .mt-tile .tx b{min-width:0;font:600 11px ${UI_FONT};color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.mt-tile .tx small{font:500 10px ${UI_FONT};color:var(--faint);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mt-tile .tx small{font:500 10px ${MONO_FONT};color:var(--faint);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .mt-bdg{position:absolute;top:7px;height:18px;min-width:18px;padding:0 5px;border-radius:99px;display:flex;align-items:center;justify-content:center;gap:2px;
   background:rgba(255,255,255,.92);box-shadow:0 0 0 1px rgba(60,50,40,.08);font:650 9.5px ${MONO_FONT};color:var(--body)}
 .mt-bdg.g{left:7px;color:#c2410c}
 .mt-bdg.u{right:7px}
-.mt-bdg.r{left:auto;right:7px;top:auto;bottom:7px;color:var(--mute)}
-.mt-tile.brush .tx b::after{content:'';display:inline-block;width:6px;height:6px;margin-left:6px;border-radius:50%;background:var(--acc);vertical-align:1px;box-shadow:0 0 0 2px #fff4ec}
+.mt-bdg.r{right:auto;left:7px;top:auto;bottom:7px;color:var(--mute)}
+/* Edit: önizlemenin sağ altında (çevrimiçi ızgaradaki Add düğmesinin yerinde); fırça / açık kartta hep görünür */
+.mt-edit{position:absolute;right:7px;bottom:7px;height:24px;padding:0 9px;border:none;border-radius:99px;display:flex;align-items:center;gap:4px;cursor:pointer;outline:none;
+  background:rgba(255,255,255,.94);box-shadow:0 1px 3px rgba(40,30,20,.18);font:650 10.5px ${UI_FONT};color:var(--body);
+  opacity:0;transform:translateY(4px);transition:opacity .18s,transform .25s ${EASE},background .15s,color .15s}
+.mt-tile:hover .mt-edit,.mt-tile.brush .mt-edit,.mt-tile.sel .mt-edit,.mt-edit:focus-visible{opacity:1;transform:none}
+.mt-edit:hover{color:var(--ink);background:#fff}
+.mt-tile.sel .mt-edit{background:var(--ink);color:#fff}
 .mt-new{background:transparent;box-shadow:none}
-.mt-new .mt-stage{background:transparent;border:1.5px dashed #dcd5ca;border-radius:14px;height:100%;min-height:64px;display:flex;flex-direction:row;align-items:center;justify-content:center;gap:7px;
+.mt-new .mt-stage{background:transparent;border:1.5px dashed #dcd5ca;border-radius:12px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px;
   color:var(--faint);font:600 11px ${UI_FONT};transition:border-color .15s,color .15s,background .15s}
-.mt-new .mt-stage::after{display:none}
-.mt-new:hover{box-shadow:none}
+.mt-new[data-in]:hover{box-shadow:none;transform:none}
 .mt-new:hover .mt-stage{border-color:var(--acc);color:var(--acc);background:#fffaf6}
 /* ayar kartı */
 @keyframes mtCard{0%{opacity:0;transform:translateY(-8px) scale(.985)}100%{opacity:1;transform:none}}
@@ -294,6 +291,8 @@ function Num({ label, value, unit, min = 1, max = 100000, onCommit, title }: { l
 }
 
 // ═════════════════════════════════════════ AYAR KARTI ═════════════════════════════════════════
+/** Kutucuğa tık: malzeme fırça olur (boya aracı açılır). Ayar kartı yalnız Edit ile açılır; başka bir malzemenin kartı açıksa kart bu malzemeye geçer. */
+const pickMat = (id: string, selId: string | null) => { if (selId && selId !== id) selectMat(id); else setBrush(id); };
 const dimTxt = (v: number) => (v >= 1000 ? `${(v / 1000).toFixed(v % 1000 ? 1 : 0)} m` : `${Math.round(v)} mm`);
 const srcOf = (label?: string): NetSrc | null => (Object.keys(NET_SRC) as NetSrc[]).find(k => NET_SRC[k].label === label) ?? null;
 function MatCard({ m, cats, x = '50%' }: { m: YMat; cats: MatCategory[]; x?: string }) {
@@ -424,8 +423,9 @@ function CategoryBlock({ c, mats, open, cats, selId, brush, forceOpen, renaming,
   // Ayar kartı seçili malzemenin SATIRININ (2'li) hemen altında, iki sütunu kaplayarak açılır; çentik seçili topun altında (%25 / %75).
   const selIdx = mats.findIndex(m => m.id === selId);
   const tiles: React.ReactNode[] = mats.map((m, i) => (
-    <button key={m.id} className={`mt-tile${m.id === selId ? ' sel' : ''}${m.id === brush ? ' brush' : ''}`} style={{ ['--d' as string]: `${Math.min(i, 3) * 40}ms` }}
-      onClick={() => selectMat(m.id === selId ? null : m.id)} data-mat={m.id} title={`${m.name} · ${m.type}`}>
+    <div key={m.id} role="button" tabIndex={0} className={`mt-tile${m.id === selId ? ' sel' : ''}${m.id === brush ? ' brush' : ''}`} style={{ ['--d' as string]: `${(i % 2) * 40 + Math.min(i >> 1, 3) * 30}ms` }}
+      onClick={() => pickMat(m.id, selId)} onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pickMat(m.id, selId); } }}
+      data-mat={m.id} title={`${m.name} · ${m.type} — click to paint with it`}>
       <div className="mt-stage">
         <div className="mt-orb"><Orb m={m} /></div>
         {m.surface === 'image' && m.grain === 'matters' && (
@@ -433,13 +433,15 @@ function CategoryBlock({ c, mats, open, cats, selId, brush, forceOpen, renaming,
         )}
         {usedOf[m.id] ? <span className="mt-bdg u" title={`Used ${usedOf[m.id]}×`}>{usedOf[m.id]}</span> : null}
         {m.maps?.normal && <span className="mt-bdg r" title="PBR — colour, normal, roughness and AO maps">PBR</span>}
+        <button className="mt-edit" onClick={e => { e.stopPropagation(); selectMat(m.id === selId ? null : m.id); }} aria-pressed={m.id === selId} data-mat-edit={m.id}
+          title={m.id === selId ? 'Close the settings' : 'Edit — settings open below'}><Pencil size={11} strokeWidth={2.2} />{m.id === selId ? 'Close' : 'Edit'}</button>
       </div>
       <div className="tx"><b>{m.name}</b><small>{m.surface === 'image' ? `${m.type} · ${dimTxt(m.along)} × ${dimTxt(m.across)}` : m.type}</small></div>
-    </button>
+    </div>
   ));
   tiles.push(
     <button key="__new" className="mt-tile mt-new" onClick={() => addMat(c.id)} title={`New material in ${catName}`}>
-      <div className="mt-stage"><Plus size={18} strokeWidth={2} />New</div>
+      <div className="mt-stage"><Plus size={20} strokeWidth={1.8} />New</div>
     </button>,
   );
   if (selIdx >= 0) tiles.splice(Math.min(tiles.length, selIdx - (selIdx % 2) + 2), 0, <MatCard key="__card" m={mats[selIdx]} cats={cats} x={selIdx % 2 ? '75%' : '25%'} />);
@@ -468,7 +470,8 @@ function CategoryBlock({ c, mats, open, cats, selId, brush, forceOpen, renaming,
 function useReveal(root: React.RefObject<HTMLDivElement>, dep: unknown): void {
   useLayoutEffect(() => {
     const el = root.current; if (!el) return;
-    const io = new IntersectionObserver(es => { for (const e of es) e.target.classList.toggle('in', e.isIntersecting); }, { root: el, rootMargin: '0px 0px -18px 0px', threshold: 0.08 });
+    const io = new IntersectionObserver(es => { for (const e of es) e.target.toggleAttribute('data-in', e.isIntersecting); }, { root: el, rootMargin: '0px 0px -18px 0px', threshold: 0.08 });
+    // görünürlük ÖZNİTELİKLE işaretlenir: React className'i yeniden yazınca (fırça / seçim değişince) kaybolmaz, kutucuk yanıp sönmez
     el.querySelectorAll('.mt-tile').forEach(t => io.observe(t));
     return () => io.disconnect();
   }, [root, dep]);
@@ -588,7 +591,7 @@ export const MaterialsPanel: React.FC = () => {
     }, 120);
     return () => clearTimeout(t);
   }, [selId, view]);
-  useReveal(scrollRef, `${openCat}|${selId}|${ql}|${mats.length}|${loaded}|${open}|${view}`);
+  useReveal(scrollRef, `${openCat}|${selId}|${brush}|${ql}|${mats.length}|${loaded}|${open}|${view}`);
   if (drawer) return null;
 
   const catName = (id: string) => cats.find(c => c.id === id)?.name ?? '';

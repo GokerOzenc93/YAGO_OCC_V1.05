@@ -874,7 +874,8 @@ async function renderThumb(m: YMat): Promise<string | null> {
   const rim = new THREE.DirectionalLight(0xfff1e0, 0.9); rim.position.set(2.0, 0.6, -1.4); scene.add(rim);
   scene.add(new THREE.AmbientLight(0xffffff, 0.18));
   const cam = new THREE.PerspectiveCamera(27, TW / TH, 0.1, 20);
-  cam.position.set(0, 0.08, 2.6); cam.lookAt(0, 0, 0);
+  // Top kareyi ~%92 doldurur — çevrimiçi kütüphanelerin (Poly Haven / ambientCG) önizlemeleriyle aynı ölçek (Goker, 20 Ara 2026).
+  cam.position.set(0, 0.06, 2.25); cam.lookAt(0, 0, 0);
   const prev = { tm: r.toneMapping, te: r.toneMappingExposure, pr: r.getPixelRatio() };
   r.toneMapping = THREE.ACESFilmicToneMapping; r.toneMappingExposure = 1.05;
   r.setPixelRatio(1); r.setSize(TW, TH, false);
