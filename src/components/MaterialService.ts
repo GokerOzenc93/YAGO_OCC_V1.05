@@ -47,7 +47,9 @@ export interface YMat {
   metal: boolean;
   /** 0..1 (cam) */ opacity: number;
   createdAt: number;
-  /** kaynak (indirilen kütüphane) — kartta atıf: "Poly Haven" + varlık kimliği */ src?: string; srcId?: string;
+  /** kaynak (indirilen kütüphane) — kartta atıf: "Poly Haven" / "ambientCG" + varlık kimliği */ src?: string; srcId?: string;
+  /** PBR haritaları (imgs deposundaki görüntüler; renkle aynı yönde, sanal dönüş uygulanmadan saklanır) */ maps?: { normal?: string; rough?: string; ao?: string };
+  /** kabartma şiddeti 0 – 2 (yoksa: gerçek normal 1, renkten türetilen 0.5) */ relief?: number;
 }
 export const FINISHES: Array<{ key: string; label: string; v: number }> = [
   { key: 'matt', label: 'Matt', v: 0.85 }, { key: 'satin', label: 'Satin', v: 0.5 }, { key: 'gloss', label: 'Gloss', v: 0.2 }, { key: 'mirror', label: 'Mirror', v: 0.04 },
@@ -241,6 +243,7 @@ export function deleteMat(id: string): void {
   set({ mats: s.mats.filter(x => x.id !== id), assign, selId: s.selId === id ? null : s.selId, brush: s.brush === id ? null : s.brush, tool: s.brush === id ? null : s.tool });
   dropRuntime(id);
   if (m?.img && !get().mats.some(x => x.img === m.img)) void idbDel('imgs', m.img);
+  for (const k of Object.values(m?.maps ?? {})) if (k && !get().mats.some(x => Object.values(x.maps ?? {}).includes(k))) void idbDel('imgs', k);
   kickFrames(400);
   saveSoon();
 }
@@ -305,71 +308,140 @@ export function rotateMat(id: string): void {
   patchMat(id, { rot: (((m.rot + 90) % 360) as Rot), along: m.across, across: m.along });
 }
 
-// ═════════════════════════════════════════ POLY HAVEN (çevrimiçi kütüphane) ═════════════════════════════════════════
-/* Goker (19 Ara 2026): "Poly Haven kütüphanesini kur". Katalog ve dosyalar YAGO'nun kendi tarayıcısından indirilir (api.polyhaven.com —
-   herkese, ticari kullanım dahil ücretsiz; varlıklar CC0). Dokuya tık → 1K renk haritası (Diffuse JPG) indirilir, gerçek ölçüsüyle seçilen
-   kategoriye malzeme olur; desen yönü kendiliğinden X'e yatırılır (importImage). Yalnız renk haritası alınır (uygulama onu kullanıyor;
-   kabartma / pürüzlülük haritaları bellek harcar). Ağ ya da CORS engelinde hata mesajı + polyhaven.com bağlantısı. */
-export interface PhAsset { id: string; name: string; dims: [number, number]; thumb: string; cats: string[]; tags: string[]; downloads: number }
-const PH_API = 'https://api.polyhaven.com';
-export const phPage = (id: string) => `https://polyhaven.com/a/${id}`;
-/** Paneldeki sekmeler: Poly Haven kategorisi → etiket. */
-export const PH_CATS: Array<{ k: string; label: string }> = [
-  { k: 'wood', label: 'Wood' }, { k: 'floor', label: 'Floor' }, { k: 'fabric', label: 'Fabric' }, { k: 'leather', label: 'Leather' }, { k: 'metal', label: 'Metal' },
-  { k: 'tiles', label: 'Tiles' }, { k: 'plaster', label: 'Plaster' }, { k: 'concrete', label: 'Concrete' }, { k: 'brick', label: 'Brick' },
-];
-const phLists = new Map<string, Promise<PhAsset[]>>();
+// ═════════════════════════════════════════ ÇEVRİMİÇİ KÜTÜPHANELER (Poly Haven · ambientCG) ═════════════════════════════════════════
+/* Goker (19–20 Ara 2026): "Poly Haven kütüphanesini kur" → "Poly Haven gibi başka ne kullanabiliyorsam API yöntemiyle ekleyelim". Anahtarsız,
+   herkese açık API'si olan iki CC0 kaynak: Poly Haven (api.polyhaven.com) ve ambientCG (ambientcg.com/api/v3). Katalog ve dosyalar YAGO'nun
+   kendi tarayıcısından indirilir. Dokuya tık → 1K renk + normal + pürüzlülük + AO haritaları indirilir, gerçek ölçüsüyle seçilen kategoriye
+   malzeme olur; desen yönü kendiliğinden X'e yatırılır. ambientCG haritaları tek ZIP'te gelir (tarayıcının DecompressionStream'i ile açılır —
+   ek kütüphane yok). Ağ ya da CORS engelinde hata mesajı + kaynağın sayfası. */
+export type NetSrc = 'ph' | 'acg';
+export interface NetAsset { src: NetSrc; id: string; name: string; dims: [number, number] | null; thumb: string; cats: string[]; tags: string[]; downloads: number; zip?: string }
+export const NET_SRC: Record<NetSrc, { label: string; page: (id: string) => string; home: string; cats: Array<{ k: string; label: string; q?: string }> }> = {
+  ph: {
+    label: 'Poly Haven', page: id => `https://polyhaven.com/a/${id}`, home: 'https://polyhaven.com/textures',
+    cats: [{ k: 'wood', label: 'Wood' }, { k: 'floor', label: 'Floor' }, { k: 'fabric', label: 'Fabric' }, { k: 'leather', label: 'Leather' }, { k: 'metal', label: 'Metal' },
+      { k: 'tiles', label: 'Tiles' }, { k: 'plaster', label: 'Plaster' }, { k: 'concrete', label: 'Concrete' }, { k: 'brick', label: 'Brick' }],
+  },
+  acg: {
+    label: 'ambientCG', page: id => `https://ambientcg.com/view?id=${id}`, home: 'https://ambientcg.com/list?type=material',
+    cats: [{ k: 'wood', label: 'Wood', q: 'wood' }, { k: 'floor', label: 'Floor', q: 'wood floor' }, { k: 'fabric', label: 'Fabric', q: 'fabric' }, { k: 'leather', label: 'Leather', q: 'leather' },
+      { k: 'metal', label: 'Metal', q: 'metal' }, { k: 'tiles', label: 'Tiles', q: 'tiles' }, { k: 'marble', label: 'Marble', q: 'marble' }, { k: 'plaster', label: 'Plaster', q: 'plaster' },
+      { k: 'concrete', label: 'Concrete', q: 'concrete' }],
+  },
+};
+const PH_API = 'https://api.polyhaven.com', ACG_API = 'https://ambientcg.com/api/v3/assets';
+const getJson = async <T,>(url: string): Promise<T> => {
+  const r = await fetch(url, { mode: 'cors' });
+  if (!r.ok) throw new Error(`the server answered ${r.status}`);
+  return r.json() as Promise<T>;
+};
+const getBlob = async (url: string): Promise<Blob> => {
+  const r = await fetch(url, { mode: 'cors' });
+  if (!r.ok) throw new Error(`download failed (${r.status})`);
+  return r.blob();
+};
+const netLists = new Map<string, Promise<NetAsset[]>>();
 /** Kategorinin dokuları (en çok indirilen önce). Oturumda bir kez indirilir. */
-export function phAssets(cat: string): Promise<PhAsset[]> {
-  let p = phLists.get(cat);
+export function netAssets(src: NetSrc, cat: string): Promise<NetAsset[]> {
+  const key = `${src}:${cat}`;
+  let p = netLists.get(key);
   if (!p) {
-    p = (async () => {
-      const r = await fetch(`${PH_API}/assets?t=textures&categories=${encodeURIComponent(cat)}`, { mode: 'cors' });
-      if (!r.ok) throw new Error(`Poly Haven answered ${r.status}`);
-      const j = await r.json() as Record<string, { name: string; dimensions?: number[]; thumbnail_url?: string; categories?: string[]; tags?: string[]; download_count?: number }>;
-      return Object.entries(j).map(([id, a]) => ({
-        id, name: a.name, dims: [a.dimensions?.[0] || 1000, a.dimensions?.[1] || a.dimensions?.[0] || 1000] as [number, number],
+    p = src === 'ph' ? (async () => {
+      const j = await getJson<Record<string, { name: string; dimensions?: number[]; thumbnail_url?: string; categories?: string[]; tags?: string[]; download_count?: number }>>(
+        `${PH_API}/assets?t=textures&categories=${encodeURIComponent(cat)}`);
+      return Object.entries(j).map(([id, a]): NetAsset => ({
+        src, id, name: a.name, dims: a.dimensions?.[0] ? [a.dimensions[0], a.dimensions[1] || a.dimensions[0]] : null,
         thumb: a.thumbnail_url || `https://cdn.polyhaven.com/asset_img/thumbs/${id}.png?width=256&height=256`, cats: a.categories ?? [], tags: a.tags ?? [], downloads: a.download_count ?? 0,
       })).sort((a, b) => b.downloads - a.downloads);
+    })() : (async () => {
+      const q = NET_SRC.acg.cats.find(c => c.k === cat)?.q ?? cat;
+      type A = { id: string; title?: string; tags?: string[]; dimensions?: { width?: number; height?: number }; thumbnails?: Record<string, string>; downloads?: Array<{ attributes: string; url: string }> };
+      const j = await getJson<{ assets?: A[] }>(`${ACG_API}?type=material&q=${encodeURIComponent(q)}&sort=popular&limit=200&include=title,tags,dimensions,thumbnails,downloads`);
+      return (j.assets ?? []).map((a, i): NetAsset => {
+        const th = a.thumbnails ?? {}, w = a.dimensions?.width ?? 0, h = a.dimensions?.height ?? 0;
+        return {
+          src, id: a.id, name: a.title || a.id, dims: w > 0 ? [w * 1, (h || w) * 1] : null, cats: [cat], tags: (a.tags ?? []).map(t => t.toLowerCase()), downloads: 10000 - i,
+          thumb: th['256-JPG-FFFFFF'] ?? th['256-PNG'] ?? th['256-JPG'] ?? Object.values(th)[0] ?? '',
+          zip: a.downloads?.find(d => d.attributes === '1K-JPG')?.url ?? `https://ambientcg.com/get?file=${a.id}_1K-JPG.zip`,
+        };
+      });
     })();
-    p.catch(() => phLists.delete(cat));
-    phLists.set(cat, p);
+    p.catch(() => netLists.delete(key));
+    netLists.set(key, p);
   }
   return p;
 }
-/** Poly Haven kategorisine göre YAGO kategorisi / tipi / bitişi / deseni. */
-function phDefaults(a: PhAsset, cat: string): { catName: string; type: string; finish: number; metal: boolean; grain: Grain } {
+/** Kaynak kategorisine göre YAGO kategorisi / tipi / bitişi / deseni. */
+function netDefaults(a: NetAsset, cat: string): { catName: string; type: string; finish: number; metal: boolean; grain: Grain; along: number } {
   const has = (x: string) => a.cats.includes(x) || a.tags.includes(x);
-  if (cat === 'wood' && has('floor') || cat === 'floor' && has('wood')) return { catName: 'Floor', type: 'Flooring', finish: 0.6, metal: false, grain: 'matters' };
-  if (cat === 'wood') return has('veneer') || has('raw wood') ? { catName: 'Veneer', type: 'Veneer', finish: 0.55, metal: false, grain: 'matters' }
-    : { catName: 'Wood', type: 'Board', finish: 0.6, metal: false, grain: 'matters' };
-  if (cat === 'fabric') return { catName: 'Fabric', type: 'Fabric', finish: 0.95, metal: false, grain: 'free' };
-  if (cat === 'leather') return { catName: 'Fabric', type: 'Leather', finish: 0.6, metal: false, grain: 'free' };
-  if (cat === 'metal') return { catName: 'Metal', type: 'Metal', finish: 0.35, metal: true, grain: has('brushed') ? 'matters' : 'free' };
-  if (cat === 'floor' || cat === 'tiles') return { catName: 'Floor', type: 'Flooring', finish: 0.55, metal: false, grain: 'free' };
-  return { catName: 'Wall', type: 'Paint', finish: 0.9, metal: false, grain: 'free' };
+  if ((cat === 'wood' && has('floor')) || (cat === 'floor' && has('wood')) || (cat === 'floor' && a.src === 'acg')) return { catName: 'Floor', type: 'Flooring', finish: 0.6, metal: false, grain: 'matters', along: 2000 };
+  if (cat === 'wood') return has('veneer') || has('raw wood') ? { catName: 'Veneer', type: 'Veneer', finish: 0.55, metal: false, grain: 'matters', along: 1000 }
+    : { catName: 'Wood', type: 'Board', finish: 0.6, metal: false, grain: 'matters', along: 1000 };
+  if (cat === 'fabric') return { catName: 'Fabric', type: 'Fabric', finish: 0.95, metal: false, grain: 'free', along: 500 };
+  if (cat === 'leather') return { catName: 'Fabric', type: 'Leather', finish: 0.6, metal: false, grain: 'free', along: 600 };
+  if (cat === 'metal') return { catName: 'Metal', type: 'Metal', finish: 0.35, metal: true, grain: has('brushed') ? 'matters' : 'free', along: 1000 };
+  if (cat === 'marble') return { catName: 'Stone', type: 'Stone', finish: 0.15, metal: false, grain: 'free', along: 1500 };
+  if (cat === 'floor' || cat === 'tiles') return { catName: 'Floor', type: 'Flooring', finish: 0.55, metal: false, grain: 'free', along: 1500 };
+  return { catName: 'Wall', type: 'Paint', finish: 0.9, metal: false, grain: 'free', along: 1500 };
 }
 /** İndirilmiş mi (kütüphanede bu kaynaktan malzeme var mı). */
-export const phAdded = (id: string, mats: YMat[] = get().mats): YMat | null => mats.find(m => m.srcId === id && m.src === 'Poly Haven') ?? null;
-/** Dokuyu indirip malzeme yapar. `catId` null = kategorisine göre otomatik (adıyla bulunur, yoksa oluşturulur). */
-export async function phImport(a: PhAsset, phCat: string, catId: string | null, res: '1k' | '2k' = '1k'): Promise<YMat> {
+export const netAdded = (a: Pick<NetAsset, 'src' | 'id'>, mats: YMat[] = get().mats): YMat | null =>
+  mats.find(m => m.srcId === a.id && m.src === NET_SRC[a.src].label) ?? null;
+/** ZIP'ten istenen dosyaları çıkarır (merkez dizin; "stored" ya da "deflate"). */
+async function unzip(buf: ArrayBuffer, want: (name: string) => boolean): Promise<Map<string, Blob>> {
+  const v = new DataView(buf), u8 = new Uint8Array(buf), out = new Map<string, Blob>();
+  let e = buf.byteLength - 22;
+  while (e >= 0 && v.getUint32(e, true) !== 0x06054b50) e--;
+  if (e < 0) throw new Error('the download is not a ZIP file');
+  const n = v.getUint16(e + 10, true);
+  let p = v.getUint32(e + 16, true);
+  for (let i = 0; i < n && v.getUint32(p, true) === 0x02014b50; i++) {
+    const method = v.getUint16(p + 10, true), size = v.getUint32(p + 20, true), nl = v.getUint16(p + 28, true), xl = v.getUint16(p + 30, true), cl = v.getUint16(p + 32, true);
+    const lh = v.getUint32(p + 42, true), name = new TextDecoder().decode(u8.subarray(p + 46, p + 46 + nl));
+    p += 46 + nl + xl + cl;
+    if (!want(name)) continue;
+    const at = lh + 30 + v.getUint16(lh + 26, true) + v.getUint16(lh + 28, true), data = u8.slice(at, at + size);
+    if (method === 0) out.set(name, new Blob([data]));
+    else if (method === 8) out.set(name, await new Response(new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw' as CompressionFormat))).blob());
+  }
+  return out;
+}
+/** Haritaları indirir: renk zorunlu, normal / pürüzlülük / AO varsa. */
+async function netFiles(a: NetAsset): Promise<{ color: Blob; normal?: Blob; rough?: Blob; ao?: Blob }> {
+  if (a.src === 'ph') {
+    type F = Record<string, Record<string, { jpg?: { url: string } }>>;
+    const f = await getJson<F>(`${PH_API}/files/${a.id}`), url = (k: string) => f[k]?.['1k']?.jpg?.url;
+    const color = url('Diffuse');
+    if (!color) throw new Error('this texture has no colour map');
+    const opt = async (k: string) => { const u = url(k); if (!u) return undefined; try { return await getBlob(u); } catch { return undefined; } };
+    const [c, normal, rough, ao] = await Promise.all([getBlob(color), opt('nor_gl'), opt('Rough'), opt('AO')]);
+    return { color: c, normal, rough, ao };
+  }
+  const r = await fetch(a.zip!, { mode: 'cors' });
+  if (!r.ok) throw new Error(`download failed (${r.status})`);
+  const files = await unzip(await r.arrayBuffer(), nm => /_(Color|NormalGL|Roughness|AmbientOcclusion)\.(jpe?g|png)$/i.test(nm));
+  const pick = (k: string) => [...files.entries()].find(([nm]) => new RegExp(`_${k}\\.(jpe?g|png)$`, 'i').test(nm))?.[1];
+  const color = pick('Color');
+  if (!color) throw new Error('the ZIP has no colour map');
+  return { color, normal: pick('NormalGL'), rough: pick('Roughness'), ao: pick('AmbientOcclusion') };
+}
+const storeBlob = async (b: Blob): Promise<string> => { const id = uid('img'); await idbPut('imgs', { id, blob: b }); return id; };
+/** Dokuyu indirip malzeme yapar. `catId` null = türüne göre otomatik (adıyla bulunur, yoksa oluşturulur). */
+export async function netImport(a: NetAsset, cat: string, catId: string | null): Promise<YMat> {
   await loadMaterials();
-  const hit = phAdded(a.id); if (hit) return hit;
-  const r = await fetch(`${PH_API}/files/${a.id}`, { mode: 'cors' });
-  if (!r.ok) throw new Error(`Poly Haven answered ${r.status}`);
-  const files = await r.json() as { Diffuse?: Record<string, { jpg?: { url: string } }> };
-  const url = files.Diffuse?.[res]?.jpg?.url ?? files.Diffuse?.['1k']?.jpg?.url;
-  if (!url) throw new Error('This texture has no colour map');
-  const img = await fetch(url, { mode: 'cors' });
-  if (!img.ok) throw new Error(`Download failed (${img.status})`);
-  const file = new File([await img.blob()], `${a.id}.jpg`, { type: 'image/jpeg' });
-  const d = phDefaults(a, phCat);
-  const cat = catId && get().cats.some(c => c.id === catId) ? catId
+  const hit = netAdded(a); if (hit) return hit;
+  const f = await netFiles(a);
+  const d = netDefaults(a, cat), dims: [number, number] = a.dims ?? [d.along, d.along];
+  const target = catId && get().cats.some(c => c.id === catId) ? catId
     : get().cats.find(c => c.name.trim().toLowerCase() === d.catName.toLowerCase())?.id ?? addCategory(d.catName).id;
   if (!get().types.includes(d.type)) addType(d.type);
-  const m = addMat(cat, { name: a.name, type: d.type, finish: d.finish, metal: d.metal, grain: d.grain, src: 'Poly Haven', srcId: a.id, color: '#ffffff' });
-  try { await importImage(m.id, file, { dims: a.dims, grain: d.grain }); }
-  catch (e) { deleteMat(m.id); throw e; }
+  const m = addMat(target, { name: a.name, type: d.type, finish: d.finish, metal: d.metal, grain: d.grain, src: NET_SRC[a.src].label, srcId: a.id, color: '#ffffff' });
+  try {
+    const [normal, rough, ao] = await Promise.all([f.normal && storeBlob(f.normal), f.rough && storeBlob(f.rough), f.ao && storeBlob(f.ao)]);
+    const maps = { ...(normal ? { normal } : {}), ...(rough ? { rough } : {}), ...(ao ? { ao } : {}) };
+    if (Object.keys(maps).length) patchMat(m.id, { maps, relief: normal ? 1 : undefined });
+    await importImage(m.id, new File([f.color], `${a.id}.jpg`, { type: f.color.type || 'image/jpeg' }), { dims, grain: d.grain });
+  } catch (e) { deleteMat(m.id); throw e; }
   return get().mats.find(x => x.id === m.id) ?? m;
 }
 
@@ -577,21 +649,71 @@ function rotated(src: HTMLCanvasElement, rot: Rot, max: number): HTMLCanvasEleme
 }
 /** Malzemenin doku kaynağının imzası (değişince doku yeniden kurulur). */
 const texSig = (m: YMat) => (m.surface !== 'image' ? '' : m.img ? `i:${m.img}:${m.rot}` : m.proc ? `p:${JSON.stringify(m.proc)}:${m.rot}:${Math.round(m.along / m.across * 100)}` : '');
-type Rt = { sig: string; tex: THREE.CanvasTexture | null; busy: boolean };
+/* PBR HARİTALARI (Goker, 20 Ara 2026: "uygulanan dokuların derinlikleri de olsun — bump haritası ya da başka detaylar, en profesyonel nasılsa"):
+   renk + NORMAL (kabartma / derinlik) + PÜRÜZLÜLÜK + AO (gölgelenme). İndirilen dokuda (Poly Haven / ambientCG) gerçek haritalar gelir; yalnız
+   renk görüntüsü olan malzemede (yüklenen JPEG, üretilen desen) normal haritası renkten türetilir (parlaklık = yükseklik, Sobel). Bütün haritalar
+   aynı sanal dönüşle çevrilir; normal haritasında dönüşle birlikte X / Y bileşenleri de döndürülür (yoksa ışık ters yönden vururmuş gibi olur).
+   Kabartma şiddeti malzemede (Relief, 0 – 2). Dokular mm UV'li yüzeylerde tekrar = 1 / gerçek ölçü — bütün haritalarda aynı. */
+export type PbrSet = { color: THREE.CanvasTexture | null; normal: THREE.CanvasTexture | null; rough: THREE.CanvasTexture | null; ao: THREE.CanvasTexture | null };
+type PbrCanvas = { color: HTMLCanvasElement | null; normal: HTMLCanvasElement | null; rough: HTMLCanvasElement | null; ao: HTMLCanvasElement | null };
+/** Kabartma şiddeti (varsayılan: gerçek normal haritası 1, renkten türetilen 0.5, düz renk 0). */
+const PROC_RELIEF: Record<string, number> = { wood: 0.45, planks: 0.7, tile: 0.9, concrete: 0.6, brushed: 0.35, marble: 0.15 };
+export const reliefOf = (m: YMat): number => (m.surface !== 'image' ? 0 : m.relief ?? (m.maps?.normal ? 1 : m.proc ? PROC_RELIEF[m.proc.k] ?? 0.5 : 0.5));
+const mapsSig = (m: YMat) => (m.surface !== 'image' ? '' : `${texSig(m)}|n:${m.maps?.normal ?? 'auto'}|r:${m.maps?.rough ?? ''}|a:${m.maps?.ao ?? ''}`);
+type Rt = { sig: string; tex: PbrSet | null; canv: PbrCanvas | null; ready: Promise<void> };
 const RT = new Map<string, Rt>();
-/** Sahne dokusu (mm UV'li yüzeyler için tekrar = 1 / gerçek ölçü). Hazır değilse kurulmaya başlanır, null döner (hazır olunca texVer artar). */
-export function matTexture(m: YMat | null): THREE.Texture | null {
-  if (!m || m.surface !== 'image') return null;
-  const sig = texSig(m); if (!sig) return null;
+function ensureRt(m: YMat): Rt | null {
+  if (m.surface !== 'image') return null;
+  const sig = mapsSig(m); if (!texSig(m)) return null;
   let r = RT.get(m.id);
-  if (r && r.sig !== sig) { r.tex?.dispose(); r = undefined; RT.delete(m.id); }
+  if (r && r.sig !== sig) { disposePbr(r.tex); RT.delete(m.id); r = undefined; }
   if (!r) {
-    r = { sig, tex: null, busy: true };
-    RT.set(m.id, r);
-    void buildTex(m, r);
+    const nr: Rt = { sig, tex: null, canv: null, ready: Promise.resolve() };
+    nr.ready = buildTex(m, nr);
+    RT.set(m.id, nr);
+    r = nr;
   }
-  if (r.tex) r.tex.repeat.set(1 / Math.max(1, m.along), 1 / Math.max(1, m.across));
-  return r.tex;
+  if (r.tex) for (const t of [r.tex.color, r.tex.normal, r.tex.rough, r.tex.ao]) t?.repeat.set(1 / Math.max(1, m.along), 1 / Math.max(1, m.across));
+  return r;
+}
+const disposePbr = (t: PbrSet | null) => { if (t) for (const x of [t.color, t.normal, t.rough, t.ao]) x?.dispose(); };
+/** Sahne dokusu (renk). Hazır değilse kurulmaya başlanır, null döner (hazır olunca texVer artar). */
+export function matTexture(m: YMat | null): THREE.Texture | null { return (m && ensureRt(m)?.tex?.color) || null; }
+/** Bütün haritalar (renk · normal · pürüzlülük · AO). */
+export function matMaps(m: YMat | null): PbrSet | null { return (m && ensureRt(m)?.tex) || null; }
+/** Normal haritasını döndürür: görüntü saat yönünde 90° dönünce (x, y) → (y, −x). */
+function rotatedNormal(src: HTMLCanvasElement, rot: Rot, max: number): HTMLCanvasElement {
+  const c = rotated(src, rot, max);
+  if (!rot) return c;
+  const out = c === src ? (() => { const k = document.createElement('canvas'); k.width = c.width; k.height = c.height; k.getContext('2d')!.drawImage(c, 0, 0); return k; })() : c;
+  const g = out.getContext('2d', { willReadFrequently: true })!, img = g.getImageData(0, 0, out.width, out.height), d = img.data;
+  for (let i = 0; i < d.length; i += 4) {
+    const x = d[i] - 127.5, y = d[i + 1] - 127.5;
+    const [nx, ny] = rot === 90 ? [y, -x] : rot === 180 ? [-x, -y] : [-y, x];
+    d[i] = nx + 127.5; d[i + 1] = ny + 127.5;
+  }
+  g.putImageData(img, 0, 0);
+  return out;
+}
+/** Renkten normal haritası (parlaklık = yükseklik; karo sınırında sarar → dikişsiz). */
+function normalFromColor(src: HTMLCanvasElement, max = 1024, strength = 3): HTMLCanvasElement {
+  const k = Math.min(1, max / Math.max(src.width, src.height)), W = Math.max(8, Math.round(src.width * k)), H = Math.max(8, Math.round(src.height * k));
+  const c = document.createElement('canvas'); c.width = W; c.height = H;
+  const g = c.getContext('2d', { willReadFrequently: true })!;
+  g.drawImage(src, 0, 0, W, H);
+  const img = g.getImageData(0, 0, W, H), d = img.data, L = new Float32Array(W * H);
+  for (let i = 0, j = 0; j < L.length; i += 4, j++) L[j] = (d[i] * 0.299 + d[i + 1] * 0.587 + d[i + 2] * 0.114) / 255;
+  const at = (x: number, y: number) => L[((y + H) % H) * W + ((x + W) % W)];
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const dx = (at(x + 1, y - 1) + 2 * at(x + 1, y) + at(x + 1, y + 1)) - (at(x - 1, y - 1) + 2 * at(x - 1, y) + at(x - 1, y + 1));
+    const dy = (at(x - 1, y + 1) + 2 * at(x, y + 1) + at(x + 1, y + 1)) - (at(x - 1, y - 1) + 2 * at(x, y - 1) + at(x + 1, y - 1));
+    let nx = -dx * strength, ny = dy * strength, nz = 1;
+    const l = Math.hypot(nx, ny, nz); nx /= l; ny /= l; nz /= l;
+    const i = (y * W + x) * 4;
+    d[i] = (nx * 0.5 + 0.5) * 255; d[i + 1] = (ny * 0.5 + 0.5) * 255; d[i + 2] = (nz * 0.5 + 0.5) * 255; d[i + 3] = 255;
+  }
+  g.putImageData(img, 0, 0);
+  return c;
 }
 async function buildTex(m: YMat, r: Rt): Promise<void> {
   try {
@@ -602,25 +724,34 @@ async function buildTex(m: YMat, r: Rt): Promise<void> {
       c = await drawProc(m.proc, Math.max(64, W), Math.max(64, H), true);
     }
     if (RT.get(m.id) !== r || !c) return;
-    const t = new THREE.CanvasTexture(c);
-    t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8;
-    t.repeat.set(1 / Math.max(1, m.along), 1 / Math.max(1, m.across));
-    r.tex = t; r.busy = false;
+    const load = async (id: string | undefined, normal = false) => { if (!id) return null; const src = await loadImg(id); return src ? (normal ? rotatedNormal(src, m.rot, 1024) : rotated(src, m.rot, 1024)) : null; };
+    const [nm, rough, ao] = await Promise.all([load(m.maps?.normal, true), load(m.maps?.rough), load(m.maps?.ao)]);
+    const normal = nm ?? normalFromColor(c);
+    if (RT.get(m.id) !== r) return;
+    const mk = (cv: HTMLCanvasElement | null, srgb = false) => {
+      if (!cv) return null;
+      const t = new THREE.CanvasTexture(cv);
+      t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 8; t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+      t.repeat.set(1 / Math.max(1, m.along), 1 / Math.max(1, m.across));
+      return t;
+    };
+    r.canv = { color: c, normal, rough, ao };
+    r.tex = { color: mk(c, true), normal: mk(normal), rough: mk(rough), ao: mk(ao) };
     set({ texVer: get().texVer + 1 });
     kickFrames();
-  } catch (e) { console.warn('[YAGO] materials: texture failed', e); r.busy = false; }
+  } catch (e) { console.warn('[YAGO] materials: texture failed', e); }
 }
 /** Ayar değişince: doku kaynağı değiştiyse yeniden kurulur; küçük resim yenilenir; sahne kopyaları güncellenir. */
 function refreshRuntime(m: YMat): void {
   const r = RT.get(m.id);
-  if (r && r.sig !== texSig(m)) matTexture(m);
+  if (r && r.sig !== mapsSig(m)) ensureRt(m);
   for (const [k, x] of SKINS) if (k.startsWith(`${m.id}|`)) syncSkin(x, m);
-  const rt = RTW.get(m.id); if (rt) syncRt(rt, m, matTexture(m));
+  const rt = RTW.get(m.id); if (rt) syncRt(rt, m);
   set({ texVer: get().texVer + 1 });
   kickFrames(400);
 }
 function dropRuntime(id: string): void {
-  const r = RT.get(id); r?.tex?.dispose(); RT.delete(id);
+  const r = RT.get(id); disposePbr(r?.tex ?? null); RT.delete(id);
   for (const [k, x] of SKINS) if (k.startsWith(`${id}|`)) { x.dispose(); SKINS.delete(k); }
   RTW.get(id)?.dispose(); RTW.delete(id);
   THUMBS.delete(id); FLATS.delete(id);
@@ -628,7 +759,7 @@ function dropRuntime(id: string): void {
 
 // ── küçük resim: bir levha örneği (yuvarlatılmış kenarlı, 3/4 üstten), stüdyo ortamında — parlaklık / metal / cam görünür ──
 const THUMBS = new Map<string, { sig: string; url: string | null }>();
-const thumbSig = (m: YMat) => `${texSig(m)}|${m.color}|${m.finish}|${m.metal}|${m.opacity}|${m.along}|${m.across}|${m.surface}`;
+const thumbSig = (m: YMat) => `${mapsSig(m)}|${m.color}|${m.finish}|${m.metal}|${m.opacity}|${m.along}|${m.across}|${m.surface}|${reliefOf(m)}`;
 const thumbQ: string[] = [];
 let thumbBusy = false;
 /** Malzemenin küçük resmi (data URL); yoksa sıraya girer — hazır olunca thumbVer artar. */
@@ -668,22 +799,31 @@ async function renderThumb(m: YMat): Promise<string | null> {
     thumbEnv = { r, env: pm.fromScene(new RoomEnvironment(), 0.04).texture };
     pm.dispose();
   }
-  const src = await thumbCanvas(m);
+  // Küçük resim sahnenin haritalarının KÜÇÜK kopyalarıyla çizilir (önizleme bağlamına 1K–2K dokular yüklenmez).
+  const rt = ensureRt(m);
+  if (rt) await rt.ready;
+  const cv = rt?.canv;
   const scene = new THREE.Scene();
   scene.environment = thumbEnv.env;
   // KÜRE (malzeme topu): 1 birim = 600 mm çap. UV u çevre boyunca (≈ 1885 mm), v yarım çevre (≈ 942 mm) → desen X'te yatay akar.
-  const geo = new THREE.SphereGeometry(0.5, 96, 64);
-  let tex: THREE.CanvasTexture | null = null;
-  if (src) {
-    tex = new THREE.CanvasTexture(src);
-    tex.colorSpace = THREE.SRGBColorSpace; tex.wrapS = tex.wrapT = THREE.RepeatWrapping; tex.anisotropy = 8;
-    tex.repeat.set(1885 / Math.max(1, m.along), 942 / Math.max(1, m.across));
-  }
+  const geo = new THREE.SphereGeometry(0.5, 128, 96);
+  const small = (c: HTMLCanvasElement | null | undefined, max: number, srgb: boolean) => {
+    if (!c) return null;
+    const k = Math.min(1, max / Math.max(c.width, c.height)), x = document.createElement('canvas');
+    x.width = Math.max(4, Math.round(c.width * k)); x.height = Math.max(4, Math.round(c.height * k));
+    x.getContext('2d')!.drawImage(c, 0, 0, x.width, x.height);
+    const t = new THREE.CanvasTexture(x);
+    t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace; t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 8;
+    t.repeat.set(1885 / Math.max(1, m.along), 942 / Math.max(1, m.across));
+    return t;
+  };
+  const tex = small(cv?.color, 512, true), nrm = small(cv?.normal, 512, false), rgh = small(cv?.rough, 256, false), ao = small(cv?.ao, 256, false);
+  const rel = reliefOf(m) * 1.6;   // küre küçük görünür: kabartma biraz abartılır, derinlik okunsun
   const mat = new THREE.MeshPhysicalMaterial({
-    color: m.color, map: tex, roughness: m.finish, metalness: m.metal ? 1 : 0, envMapIntensity: m.metal ? 1.2 : 0.95,
+    color: m.color, map: tex, roughness: rgh ? Math.min(1, m.finish * 1.5) : m.finish, roughnessMap: rgh, metalness: m.metal ? 1 : 0, envMapIntensity: m.metal ? 1.2 : 0.95,
+    normalMap: nrm && rel > 0 ? nrm : null, normalScale: new THREE.Vector2(rel, rel), aoMap: ao, aoMapIntensity: 0.9,
     clearcoat: !m.metal && m.finish < 0.3 ? 0.6 : 0, clearcoatRoughness: m.finish,
     transparent: m.opacity < 1, opacity: m.opacity, side: THREE.FrontSide,
-    ...(m.opacity < 1 ? { transmission: 0, thickness: 0 } : {}),
   });
   const mesh = new THREE.Mesh(geo, mat);
   mesh.rotation.set(0.32, -0.7, 0.08);
@@ -701,7 +841,7 @@ async function renderThumb(m: YMat): Promise<string | null> {
   const url = r.domElement.toDataURL('image/png');
   r.toneMapping = prev.tm; r.toneMappingExposure = prev.te; r.setPixelRatio(prev.pr);
   r.renderLists.dispose();
-  geo.dispose(); mat.dispose(); tex?.dispose();
+  geo.dispose(); mat.dispose(); for (const t of [tex, nrm, rgh, ao]) t?.dispose();
   return url;
 }
 
@@ -724,11 +864,20 @@ export function matFlat(m: YMat): string | null {
 const SKINS = new Map<string, THREE.MeshStandardMaterial>();
 /** Kopyayı malzemeye giydirir (renk / doku / bitiş / saydamlık). */
 export function dressMat(x: THREE.MeshStandardMaterial, m: YMat): void { syncSkin(x, m); }
+/** PBR haritalarını standart malzemeye yazar (harita var / yok değişince yeniden derlenir). Pürüzlülük haritası bitişle çarpılır. */
+function applyPbr(x: THREE.MeshStandardMaterial, m: YMat, ao: boolean): void {
+  const p = matMaps(m), rel = reliefOf(m);
+  const want = { map: p?.color ?? null, normalMap: rel > 0 ? p?.normal ?? null : null, roughnessMap: p?.rough ?? null, aoMap: ao ? p?.ao ?? null : null };
+  let dirty = false;
+  for (const k of Object.keys(want) as Array<keyof typeof want>) if ((x[k] ?? null) !== want[k]) { if (!x[k] !== !want[k]) dirty = true; x[k] = want[k]; }
+  if (dirty) x.needsUpdate = true;
+  x.normalScale.set(rel, rel);
+  x.roughness = want.roughnessMap ? Math.min(1, m.finish * 1.5) : m.finish;
+}
 function syncSkin(x: THREE.MeshStandardMaterial, m: YMat): void {
-  const tex = matTexture(m);
-  if ((x.map ?? null) !== tex) { x.map = tex; x.needsUpdate = true; }
+  applyPbr(x, m, false);
   x.color.set(m.color);
-  x.roughness = m.finish; x.metalness = m.metal ? 1 : 0;
+  x.metalness = m.metal ? 1 : 0;
   const tr = m.opacity < 1 || !!x.userData.baseTransparent;
   if (x.transparent !== tr) { x.transparent = tr; x.needsUpdate = true; }
   x.opacity = Math.min(m.opacity, x.userData.baseOpacity ?? 1);
@@ -752,16 +901,16 @@ export function skinMat(template: THREE.MeshStandardMaterial, m: YMat, tag: stri
 
 // ── panel: Realtime render eşi (Lambert → standart; bitiş / metal izde görünsün) ──
 const RTW = new Map<string, THREE.MeshStandardMaterial>();
-function syncRt(x: THREE.MeshStandardMaterial, m: YMat, tex: THREE.Texture | null): void {
-  if ((x.map ?? null) !== tex) { x.map = tex; x.needsUpdate = true; }
+function syncRt(x: THREE.MeshStandardMaterial, m: YMat): void {
+  applyPbr(x, m, true);
   x.color.set(m.color);
-  x.roughness = m.finish; x.metalness = m.metal ? 1 : 0;
+  x.metalness = m.metal ? 1 : 0;
   x.transparent = m.opacity < 1; x.opacity = m.opacity;
 }
-export function panelRtMat(m: YMat, tex: THREE.Texture | null): THREE.MeshStandardMaterial {
+export function panelRtMat(m: YMat): THREE.MeshStandardMaterial {
   let x = RTW.get(m.id);
   if (!x) { x = new THREE.MeshStandardMaterial({ side: THREE.DoubleSide, vertexColors: true }); RTW.set(m.id, x); }
-  syncRt(x, m, tex);
+  syncRt(x, m);
   return x;
 }
 

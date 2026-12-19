@@ -51,7 +51,7 @@ import { DimLayer, DraftLayer } from './DraftView';
 import { SpaceLayer } from './Space';
 import { RenderLayer, RenderBadge } from './RenderMode';
 import { useDraft } from './Draft';
-import { OWN_OBC, ensurePanelUV, matTexture, panelRtMat, setRawEdge, useMatChain, useMats, usePanelChain } from './MaterialService';
+import { OWN_OBC, ensurePanelUV, matMaps, matTexture, panelRtMat, reliefOf, setRawEdge, useMatChain, useMats, usePanelChain } from './MaterialService';
 import { MaterialPaintLayer } from './Materials';
 
 // ═════════════════════════════════════════════════ 1. SAHNE NESNELERİ ═════════════════════════════════════════════════
@@ -682,7 +682,9 @@ export const PanelDrawing: React.FC<{ shape: any; isSelected: boolean }> = React
   // MALZEME (Materials): atanmış (ya da fırçanın altında önizlenen) malzeme. Doku desen ekseni = panelin ok ekseni (ensurePanelUV).
   const ym = useMatChain(usePanelChain(virtualFaceId));   // nesne → dolabın katmanı → katman
   useMats(st => (ym?.surface === 'image' ? st.texVer : 0));
-  const matTex = matTexture(ym);
+  const matTex = matTexture(ym), pbr = matMaps(ym), relief = ym ? reliefOf(ym) : 0;
+  const matNrm = relief > 0 ? pbr?.normal ?? null : null;   // kabartma (normal haritası): Lambert de destekler — ışıkla derinlik okunur
+  const nrmScale = useMemo(() => new THREE.Vector2(relief, relief), [relief]);
   useMemo(() => { if (matTex) ensurePanelUV(shape); }, [matTex, shape.geometry, params?.arrowRotated, params?.transformSteps]);   // eslint-disable-line react-hooks/exhaustive-deps
   const surfaceColor = ym ? ym.color : (shape.color || '#ffffff');
   const rawEdgeRef = useCallback((mm: THREE.Material | null) => { if (mm) setRawEdge(mm, !!matTex); }, [!!matTex]);   // eslint-disable-line react-hooks/exhaustive-deps
@@ -808,9 +810,9 @@ export const PanelDrawing: React.FC<{ shape: any; isSelected: boolean }> = React
       <group ref={animRef}>
         {!isWireframe && (
           <mesh ref={meshRef} geometry={shape.geometry} castShadow={!isXray} receiveShadow={!isXray} {...meshEvents}>
-            <meshLambertMaterial key={matTex ? 'tx' : 'pl'} ref={rawEdgeRef} color={panelColor} map={matTex} vertexColors emissive={emissive} emissiveIntensity={emissiveIntensity} side={THREE.DoubleSide}
+            <meshLambertMaterial key={`${matTex ? 'tx' : 'pl'}${matNrm ? 'n' : ''}`} ref={rawEdgeRef} color={panelColor} map={matTex} normalMap={matNrm} normalScale={nrmScale} vertexColors emissive={emissive} emissiveIntensity={emissiveIntensity} side={THREE.DoubleSide}
               transparent={isXray || isGhost || moveRefHighlight || matSeeThrough} opacity={opacity} depthWrite={!isXray && !isGhost && !isMoveRefTargetPanel && !matSeeThrough}
-              userData={ym ? { rtBase: panelRtMat(ym, matTex) } : NO_UD}
+              userData={ym ? { rtBase: panelRtMat(ym) } : NO_UD}
               polygonOffset polygonOffsetFactor={MESH_OFFSET} polygonOffsetUnits={MESH_OFFSET} />
           </mesh>
         )}

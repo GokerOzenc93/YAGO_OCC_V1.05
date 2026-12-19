@@ -16,7 +16,7 @@ import { UI_FONT, MONO_FONT } from './Ui';
 import {
   FINISHES, type Grain, type MatCategory, type MatMode, type YMat, addCategory, addMat, addType, assignMat, deleteCategory, deleteMat, duplicateMat, finishKey, importImage,
   loadMaterials, matFlat, matThumb, matUseCount, patchMat, renameCategory, rotateMat, selectMat, setMatMode, setMatTool, setOpenCat, setPreview, targetOf, useMats, type MatTarget,
-  PH_CATS, phAdded, phAssets, phImport, phPage, type PhAsset,
+  NET_SRC, netAdded, netAssets, netImport, reliefOf, type NetAsset, type NetSrc,
 } from './MaterialService';
 
 // ═════════════════════════════════════════ STİL ═════════════════════════════════════════
@@ -82,19 +82,19 @@ const CSS = `
 .mt-hb:hover{background:rgba(60,50,40,.07);color:var(--ink)}
 .mt-hb.del:hover{background:#fef2f2;color:#dc2626}
 .mt-ch input{flex:1;min-width:0;height:28px;border:none;outline:none;border-radius:7px;padding:0 8px;background:#fff;box-shadow:0 0 0 1px rgba(234,88,12,.5);font:600 12.5px ${UI_FONT};color:var(--ink)}
-.mt-grid{display:grid;grid-template-columns:1fr;gap:12px;padding:2px 0 16px}
+.mt-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;padding:2px 0 14px}
 /* kutucuk: havada duran top */
-.mt-tile{position:relative;display:flex;flex-direction:column;align-items:stretch;min-width:0;border:none;padding:0;background:#fff;border-radius:14px;cursor:pointer;text-align:left;outline:none;
+.mt-tile{position:relative;display:flex;flex-direction:column;align-items:stretch;min-width:0;border:none;padding:0;background:#fff;border-radius:12px;cursor:pointer;text-align:left;outline:none;
   box-shadow:0 0 0 1px var(--line);opacity:0;transform:translateY(22px) scale(.94);
   transition:opacity .55s ${EASE},transform .6s ${EASE},box-shadow .2s;transition-delay:var(--d,0ms)}
 .mt-tile.in{opacity:1;transform:none}
 .mt-tile:hover{box-shadow:0 0 0 1px #ddd5ca,0 14px 26px -18px rgba(40,30,20,.5)}
 .mt-tile:focus-visible{box-shadow:0 0 0 2px rgba(234,88,12,.45)}
 .mt-tile.sel{box-shadow:0 0 0 1.5px var(--acc),0 14px 28px -18px rgba(234,88,12,.55)}
-.mt-stage{position:relative;height:178px;border-radius:14px 14px 0 0;overflow:hidden;background:radial-gradient(120% 95% at 50% 18%,#ffffff 0%,#f6f3ee 62%,#ede8e0 100%)}
-.mt-stage::after{content:'';position:absolute;left:50%;bottom:16px;width:96px;height:14px;margin-left:-48px;border-radius:50%;
+.mt-stage{position:relative;aspect-ratio:1;border-radius:12px 12px 0 0;overflow:hidden;background:radial-gradient(120% 95% at 50% 18%,#ffffff 0%,#f6f3ee 62%,#ede8e0 100%)}
+.mt-stage::after{content:'';position:absolute;left:50%;bottom:8%;width:56%;height:9%;margin-left:-28%;border-radius:50%;
   background:radial-gradient(closest-side,rgba(40,30,20,.32),rgba(40,30,20,0));transition:transform .6s ${EASE},opacity .6s ${EASE}}
-.mt-orb{position:absolute;left:50%;top:14px;width:140px;height:140px;margin-left:-70px;transition:transform .6s ${EASE}}
+.mt-orb{position:absolute;left:11%;top:6%;width:78%;height:78%;transition:transform .6s ${EASE}}
 .mt-orb img{width:100%;height:100%;display:block;object-fit:contain;transition:transform .9s ${EASE}}
 .mt-orb .ld{position:absolute;inset:10px;border-radius:50%;background:linear-gradient(100deg,#ece7df 20%,#f8f6f2 50%,#ece7df 80%);background-size:220% 100%;animation:mtShim 1.2s linear infinite}
 @keyframes mtShim{0%{background-position:160% 0}100%{background-position:-60% 0}}
@@ -102,18 +102,19 @@ const CSS = `
 .mt-tile:hover .mt-orb img{transform:rotate(-18deg)}
 .mt-tile:hover .mt-stage::after,.mt-tile.sel .mt-stage::after{transform:scale(.78);opacity:.7}
 .mt-tile.sel .mt-orb{animation:mtFloat 3.2s ease-in-out infinite}
-@keyframes mtFloat{0%,100%{transform:translateY(-7px)}50%{transform:translateY(-13px)}}
+@keyframes mtFloat{0%,100%{transform:translateY(-6px)}50%{transform:translateY(-11px)}}
 @supports (animation-timeline: view()){
   .mt-tile.in .mt-orb img{animation:mtPar linear both;animation-timeline:view();animation-range:entry 0% exit 100%}
-  @keyframes mtPar{0%{translate:0 16px;scale:.9;rotate:12deg}50%{translate:0 0;scale:1;rotate:0deg}100%{translate:0 -16px;scale:.94;rotate:-12deg}}
+  @keyframes mtPar{0%{translate:0 10px;scale:.92;rotate:12deg}50%{translate:0 0;scale:1;rotate:0deg}100%{translate:0 -10px;scale:.95;rotate:-12deg}}
 }
-.mt-tile .tx{display:flex;align-items:baseline;gap:8px;padding:10px 14px 12px}
-.mt-tile .tx b{flex:1;min-width:0;font:600 12.5px ${UI_FONT};color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.mt-tile .tx small{flex-shrink:0;font:500 10.5px ${UI_FONT};color:var(--faint);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.mt-bdg{position:absolute;top:10px;height:18px;min-width:18px;padding:0 5px;border-radius:99px;display:flex;align-items:center;justify-content:center;gap:2px;
+.mt-tile .tx{display:flex;flex-direction:column;gap:1px;padding:7px 9px 8px}
+.mt-tile .tx b{min-width:0;font:600 11px ${UI_FONT};color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mt-tile .tx small{font:500 10px ${UI_FONT};color:var(--faint);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mt-bdg{position:absolute;top:7px;height:18px;min-width:18px;padding:0 5px;border-radius:99px;display:flex;align-items:center;justify-content:center;gap:2px;
   background:rgba(255,255,255,.92);box-shadow:0 0 0 1px rgba(60,50,40,.08);font:650 9.5px ${MONO_FONT};color:var(--body)}
-.mt-bdg.g{left:10px;color:#c2410c}
-.mt-bdg.u{right:10px}
+.mt-bdg.g{left:7px;color:#c2410c}
+.mt-bdg.u{right:7px}
+.mt-bdg.r{left:auto;right:7px;top:auto;bottom:7px;color:var(--mute)}
 .mt-tile.brush .tx b::after{content:'';display:inline-block;width:6px;height:6px;margin-left:6px;border-radius:50%;background:var(--acc);vertical-align:1px;box-shadow:0 0 0 2px #fff4ec}
 .mt-new{background:transparent;box-shadow:none}
 .mt-new .mt-stage{background:transparent;border:1.5px dashed #dcd5ca;border-radius:14px;height:100%;min-height:64px;display:flex;flex-direction:row;align-items:center;justify-content:center;gap:7px;
@@ -181,8 +182,8 @@ const CSS = `
 .mt-addcat{display:flex;align-items:center;justify-content:center;gap:7px;margin:12px 12px 18px;width:calc(100% - 24px);height:34px;border:none;border-radius:10px;background:transparent;
   box-shadow:inset 0 0 0 1.5px #e4ddd3;color:var(--mute);font:600 11.5px ${UI_FONT};cursor:pointer;outline:none;transition:box-shadow .15s,color .15s,background .15s}
 .mt-addcat:hover{box-shadow:inset 0 0 0 1.5px var(--acc);color:var(--acc);background:#fffaf6}
-.mt-tabs{position:relative;display:grid;grid-template-columns:1fr 1fr;margin:0 12px 10px;padding:3px;border-radius:10px;background:#efebe4}
-.mt-tabs .pill{position:absolute;top:3px;bottom:3px;left:3px;width:calc((100% - 6px) / 2);border-radius:8px;background:#fff;box-shadow:0 1px 2px rgba(40,30,20,.12);transition:transform .38s ${EASE}}
+.mt-tabs{position:relative;display:grid;grid-template-columns:1fr 1fr 1fr;margin:0 12px 10px;padding:3px;border-radius:10px;background:#efebe4}
+.mt-tabs .pill{position:absolute;top:3px;bottom:3px;left:3px;width:calc((100% - 6px) / 3);border-radius:8px;background:#fff;box-shadow:0 1px 2px rgba(40,30,20,.12);transition:transform .38s ${EASE}}
 .mt-tabs button{position:relative;z-index:1;height:28px;border:none;background:transparent;cursor:pointer;outline:none;font:600 11.5px ${UI_FONT};color:var(--mute);transition:color .2s}
 .mt-tabs button.on{color:var(--ink)}
 .ph-chips{display:flex;gap:5px;overflow-x:auto;padding:0 12px 9px;scrollbar-width:none}
@@ -221,6 +222,14 @@ const CSS = `
 .ph-credit a{color:var(--mute);text-decoration:none;border-bottom:1px solid #ddd6cc}
 .mt-src{font:500 10.5px ${UI_FONT};color:var(--faint);text-decoration:none}
 .mt-src:hover{color:var(--acc)}
+/* kabartma (normal haritası) satırı */
+.mt-rel{display:flex;align-items:center;gap:9px}
+.mt-rel label{font:600 10.5px ${UI_FONT};color:var(--mute);flex-shrink:0;width:42px}
+.mt-rel input[type=range]{flex:1;min-width:0;accent-color:var(--acc);height:16px}
+.mt-rel output{width:34px;text-align:right;font:600 10.5px ${MONO_FONT};color:var(--body)}
+.mt-maps{display:flex;gap:4px;flex-wrap:wrap}
+.mt-maps span{height:18px;padding:0 6px;border-radius:5px;display:flex;align-items:center;background:#f4f1ec;font:600 9.5px ${MONO_FONT};color:var(--faint);letter-spacing:.02em}
+.mt-maps span.on{background:#fff4ec;color:#c2410c;box-shadow:0 0 0 1px rgba(234,88,12,.2)}
 .mt-empty{padding:28px 20px;text-align:center;font:500 11.5px ${UI_FONT};color:var(--faint)}
 `;
 
@@ -285,7 +294,9 @@ function Num({ label, value, unit, min = 1, max = 100000, onCommit, title }: { l
 }
 
 // ═════════════════════════════════════════ AYAR KARTI ═════════════════════════════════════════
-function MatCard({ m, cats }: { m: YMat; cats: MatCategory[] }) {
+const dimTxt = (v: number) => (v >= 1000 ? `${(v / 1000).toFixed(v % 1000 ? 1 : 0)} m` : `${Math.round(v)} mm`);
+const srcOf = (label?: string): NetSrc | null => (Object.keys(NET_SRC) as NetSrc[]).find(k => NET_SRC[k].label === label) ?? null;
+function MatCard({ m, cats, x = '50%' }: { m: YMat; cats: MatCategory[]; x?: string }) {
   const types = useMats(s => s.types), used = useMats(s => matUseCount(m.id, s));
   useMats(s => s.thumbVer);
   const [newType, setNewType] = useState<string | null>(null), [err, setErr] = useState<string | null>(null), [over, setOver] = useState(false), [wantTex, setWantTex] = useState(false);
@@ -301,7 +312,7 @@ function MatCard({ m, cats }: { m: YMat; cats: MatCategory[] }) {
   const drop = { onDragOver: (e: React.DragEvent) => { e.preventDefault(); setOver(true); }, onDragLeave: () => setOver(false), onDrop: (e: React.DragEvent) => { e.preventDefault(); setOver(false); void load(e.dataTransfer.files[0]); } };
   const fin = finishKey(m.finish);
   return (
-    <div className="mt-card" style={{ ['--x' as string]: '50%' }} data-mat-card={m.id} onClick={e => e.stopPropagation()}>
+    <div className="mt-card" style={{ ['--x' as string]: x }} data-mat-card={m.id} onClick={e => e.stopPropagation()}>
       <div className="mt-ctop">
         <div className="orb"><Orb m={m} flat /></div>
         <div className="mt-fields">
@@ -349,6 +360,17 @@ function MatCard({ m, cats }: { m: YMat; cats: MatCategory[] }) {
               <Num label="Across" value={m.across} unit="mm" title="Real width of one image tile across the pattern" onCommit={v => p({ across: v })} />
               <label className="mt-chip tint" style={{ background: m.color }} title="Tint — white shows the image as it is"><input type="color" value={m.color} onChange={e => p({ color: e.target.value })} /></label>
             </div>
+            <div className="mt-rel" title="Relief — surface depth from the normal map (pores, weave, joints). 0 = flat">
+              <label>Relief</label>
+              <input type="range" min={0} max={2} step={0.05} value={reliefOf(m)} onChange={e => p({ relief: +e.target.value })} aria-label="Relief" />
+              <output>{reliefOf(m).toFixed(2)}</output>
+            </div>
+            <div className="mt-maps" title="Maps in use — downloaded textures bring their own; for your own image the relief is made from the picture">
+              <span className="on">COLOR</span>
+              <span className="on" title={m.maps?.normal ? 'Normal map' : 'Normal map — made from the picture'}>{m.maps?.normal ? 'NORMAL' : 'NORMAL · AUTO'}</span>
+              <span className={m.maps?.rough ? 'on' : ''}>ROUGH</span>
+              <span className={m.maps?.ao ? 'on' : ''}>AO</span>
+            </div>
           </>
         )}
         {err && <div style={{ font: `500 11px ${UI_FONT}`, color: '#dc2626' }}>{err}</div>}
@@ -380,7 +402,7 @@ function MatCard({ m, cats }: { m: YMat; cats: MatCategory[] }) {
       </div>
 
       <div className="mt-foot">
-        <span>{used ? `Used ${used}×` : 'Not used yet'}{m.src === 'Poly Haven' && m.srcId && <> · <a className="mt-src" href={phPage(m.srcId)} target="_blank" rel="noreferrer" title="Source — CC0">Poly Haven</a></>}</span>
+        <span>{used ? `Used ${used}×` : 'Not used yet'}{m.srcId && srcOf(m.src) && <> · <a className="mt-src" href={NET_SRC[srcOf(m.src)!].page(m.srcId)} target="_blank" rel="noreferrer" title="Source — CC0">{m.src}</a></>}</span>
         <button className="mt-fb" onClick={() => duplicateMat(m.id)} title="Duplicate"><Copy size={12} strokeWidth={2} />Copy</button>
         <button className="mt-fb del" onClick={() => deleteMat(m.id)} title={used ? 'Delete — where it is used goes back to plain' : 'Delete'}><Trash2 size={12} strokeWidth={2} /></button>
       </div>
@@ -399,7 +421,7 @@ function CategoryBlock({ c, mats, open, cats, selId, brush, forceOpen, renaming,
   const assign = useMats(s => s.assign);
   const usedOf: Record<string, number> = {};
   for (const v of Object.values(assign)) usedOf[v] = (usedOf[v] ?? 0) + 1;
-  // Ayar kartı seçili malzemenin SATIRININ (2'li) hemen altında açılır.
+  // Ayar kartı seçili malzemenin SATIRININ (2'li) hemen altında, iki sütunu kaplayarak açılır; çentik seçili topun altında (%25 / %75).
   const selIdx = mats.findIndex(m => m.id === selId);
   const tiles: React.ReactNode[] = mats.map((m, i) => (
     <button key={m.id} className={`mt-tile${m.id === selId ? ' sel' : ''}${m.id === brush ? ' brush' : ''}`} style={{ ['--d' as string]: `${Math.min(i, 3) * 40}ms` }}
@@ -410,8 +432,9 @@ function CategoryBlock({ c, mats, open, cats, selId, brush, forceOpen, renaming,
           <span className="mt-bdg g" title="Grain matters"><svg width="11" height="7" viewBox="0 0 11 7" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"><path d="M1 3.5h8.5M7 1l2.5 2.5L7 6" /></svg></span>
         )}
         {usedOf[m.id] ? <span className="mt-bdg u" title={`Used ${usedOf[m.id]}×`}>{usedOf[m.id]}</span> : null}
+        {m.maps?.normal && <span className="mt-bdg r" title="PBR — colour, normal, roughness and AO maps">PBR</span>}
       </div>
-      <div className="tx"><b>{m.name}</b><small>{m.type}</small></div>
+      <div className="tx"><b>{m.name}</b><small>{m.surface === 'image' ? `${m.type} · ${dimTxt(m.along)} × ${dimTxt(m.across)}` : m.type}</small></div>
     </button>
   ));
   tiles.push(
@@ -419,7 +442,7 @@ function CategoryBlock({ c, mats, open, cats, selId, brush, forceOpen, renaming,
       <div className="mt-stage"><Plus size={18} strokeWidth={2} />New</div>
     </button>,
   );
-  if (selIdx >= 0) tiles.splice(selIdx + 1, 0, <MatCard key="__card" m={mats[selIdx]} cats={cats} />);
+  if (selIdx >= 0) tiles.splice(Math.min(tiles.length, selIdx - (selIdx % 2) + 2), 0, <MatCard key="__card" m={mats[selIdx]} cats={cats} x={selIdx % 2 ? '75%' : '25%'} />);
   return (
     <div className={`mt-cat${shown ? ' open' : ''}`} data-mat-cat={c.id}>
       <div className="mt-ch" onClick={() => !renaming && setOpenCat(open ? null : c.id)} onDoubleClick={() => setRenaming(true)}>
@@ -451,36 +474,37 @@ function useReveal(root: React.RefObject<HTMLDivElement>, dep: unknown): void {
   }, [root, dep]);
 }
 
-// ═════════════════════════════════════════ POLY HAVEN ═════════════════════════════════════════
-/** Poly Haven çevrimiçi kütüphanesi: kategori çipleri · arama · "Add to" · 2'li doku ızgarası. Tık → indirilir, kütüphaneye malzeme olur. */
+// ═════════════════════════════════════════ ÇEVRİMİÇİ KÜTÜPHANE (Poly Haven · ambientCG) ═════════════════════════════════════════
+/** Çevrimiçi kütüphane: kategori çipleri · arama · "Add to" · 2'li doku ızgarası. Tık → renk + normal + pürüzlülük + AO indirilir, kütüphaneye malzeme olur. */
 const PH_PAGE = 40;
-function PolyHavenView({ cats, onShow }: { cats: MatCategory[]; onShow: (id: string) => void }) {
+function OnlineView({ src, cats, onShow }: { src: NetSrc; cats: MatCategory[]; onShow: (id: string) => void }) {
+  const S = NET_SRC[src];
   const mats = useMats(s => s.mats);
   const [cat, setCat] = useState('wood'), [q, setQ] = useState(''), [target, setTarget] = useState(''), [n, setN] = useState(PH_PAGE);
-  const [list, setList] = useState<PhAsset[] | null>(null), [err, setErr] = useState<{ text: string; id?: string } | null>(null);
+  const [list, setList] = useState<NetAsset[] | null>(null), [err, setErr] = useState<{ text: string; id?: string } | null>(null);
   const [busy, setBusy] = useState<Record<string, boolean>>({});
   useEffect(() => {
     let alive = true;
     setList(null); setErr(null); setN(PH_PAGE);
-    phAssets(cat).then(l => { if (alive) setList(l); }).catch(e => { if (alive) setErr({ text: `Could not reach Poly Haven — ${(e as Error).message || 'network blocked'}.` }); });
+    netAssets(src, cat).then(l => { if (alive) setList(l); }).catch(e => { if (alive) setErr({ text: `Could not reach ${S.label} — ${(e as Error).message || 'network blocked'}.` }); });
     return () => { alive = false; };
-  }, [cat]);
+  }, [src, cat, S.label]);
   const ql = q.trim().toLowerCase();
   const shown = (list ?? []).filter(a => !ql || a.name.toLowerCase().includes(ql) || a.tags.some(t => t.includes(ql)));
-  const add = async (a: PhAsset) => {
-    const have = phAdded(a.id, mats);
+  const add = async (a: NetAsset) => {
+    const have = netAdded(a, mats);
     if (have) { onShow(have.id); return; }
     if (busy[a.id]) return;
     setBusy(b => ({ ...b, [a.id]: true })); setErr(null);
-    try { await phImport(a, cat, target || null); }
+    try { await netImport(a, cat, target || null); }
     catch (e) { setErr({ text: `${a.name} could not be downloaded — ${(e as Error).message || 'network blocked'}.`, id: a.id }); }
     finally { setBusy(b => { const c = { ...b }; delete c[a.id]; return c; }); }
   };
-  const m = (v: number) => (v >= 1000 ? `${(v / 1000).toFixed(v % 1000 ? 1 : 0)} m` : `${Math.round(v)} mm`);
+  const m = dimTxt;
   return (
     <>
       <div className="ph-chips">
-        {PH_CATS.map(c => <button key={c.k} className={`ph-chip${cat === c.k ? ' on' : ''}`} onClick={() => setCat(c.k)}>{c.label}</button>)}
+        {S.cats.map(c => <button key={c.k} className={`ph-chip${cat === c.k ? ' on' : ''}`} onClick={() => setCat(c.k)}>{c.label}</button>)}
       </div>
       <div className="ph-bar">
         <label className="mt-search"><Search size={13} strokeWidth={2} />
@@ -492,16 +516,16 @@ function PolyHavenView({ cats, onShow }: { cats: MatCategory[]; onShow: (id: str
       </div>
       {err && (
         <div className="ph-err">{err.text}
-          {err.id && <a href={phPage(err.id)} target="_blank" rel="noreferrer">Open it on polyhaven.com — download the colour (Diffuse) JPG and drop it on a material <ExternalLink size={10} style={{ verticalAlign: -1 }} /></a>}
+          {err.id && <a href={S.page(err.id)} target="_blank" rel="noreferrer">Open it on {S.label} — download the colour JPG and drop it on a material <ExternalLink size={10} style={{ verticalAlign: -1 }} /></a>}
         </div>
       )}
-      {!list && !err ? <div className="mt-empty">Loading Poly Haven…</div> : (
+      {!list && !err ? <div className="mt-empty">Loading {S.label}…</div> : (
         <>
           <div className="ph-grid">
             {shown.slice(0, n).map((a, i) => {
-              const have = phAdded(a.id, mats), b = !!busy[a.id];
+              const have = netAdded(a, mats), b = !!busy[a.id];
               return (
-                <button key={a.id} className="ph-tile" style={{ animationDelay: `${Math.min(i % PH_PAGE, 12) * 30}ms` }} onClick={() => void add(a)} data-ph={a.id}
+                <button key={a.id} className="ph-tile" style={{ animationDelay: `${Math.min(i % PH_PAGE, 12) * 30}ms` }} onClick={() => void add(a)} data-ph={a.id} data-src={src}
                   title={have ? `${a.name} — in your library (click to show it)` : `${a.name} — click to add it to your materials (CC0)`}>
                   <div className="im">
                     <img src={a.thumb} alt="" loading="lazy" crossOrigin="anonymous" draggable={false} />
@@ -509,7 +533,7 @@ function PolyHavenView({ cats, onShow }: { cats: MatCategory[]; onShow: (id: str
                       {b ? <><Loader2 size={11} strokeWidth={2.4} />Adding</> : have ? <><Check size={11} strokeWidth={2.6} />Added</> : <><Plus size={11} strokeWidth={2.6} />Add</>}
                     </span>
                   </div>
-                  <div className="tx"><b>{a.name}</b><small>{m(a.dims[0])} × {m(a.dims[1])}</small></div>
+                  <div className="tx"><b>{a.name}</b><small>{a.dims ? `${m(a.dims[0])} × ${m(a.dims[1])}` : 'PBR · 1K'}</small></div>
                 </button>
               );
             })}
@@ -518,7 +542,7 @@ function PolyHavenView({ cats, onShow }: { cats: MatCategory[]; onShow: (id: str
           {list && !shown.length && <div className="mt-empty">Nothing matches “{q}”</div>}
         </>
       )}
-      <div className="ph-credit">Textures by <a href="https://polyhaven.com/textures" target="_blank" rel="noreferrer">Poly Haven</a> · CC0, free for any use</div>
+      <div className="ph-credit">Textures by <a href={S.home} target="_blank" rel="noreferrer">{S.label}</a> · CC0, free for any use</div>
     </>
   );
 }
@@ -529,7 +553,7 @@ export const MaterialsPanel: React.FC = () => {
   const loaded = useMats(s => s.loaded), cats = useMats(s => s.cats), mats = useMats(s => s.mats), openCat = useMats(s => s.openCat);
   const selId = useMats(s => s.selId), brush = useMats(s => s.brush), tool = useMats(s => s.tool), mode = useMats(s => s.mode);
   const [q, setQ] = useState(''), [searching, setSearching] = useState(false), [renaming, setRenaming] = useState<string | null>(null);
-  const [view, setView] = useState<'lib' | 'ph'>('lib');
+  const [view, setView] = useState<'lib' | NetSrc>('lib');
   const rootRef = useRef<HTMLDivElement>(null), scrollRef = useRef<HTMLDivElement>(null), was = useRef(open);
   useEffect(() => {
     if (open) {
@@ -591,10 +615,12 @@ export const MaterialsPanel: React.FC = () => {
           <button className="mt-ib" onClick={() => setMatOpen(false)} aria-label="Close" title="Close the panel"><X size={16} strokeWidth={2} /></button>
         </div>
         <div className="mt-tabs" role="tablist">
-          <span className="pill" style={{ transform: `translateX(${view === 'ph' ? 100 : 0}%)` }} />
+          <span className="pill" style={{ transform: `translateX(${view === 'ph' ? 100 : view === 'acg' ? 200 : 0}%)` }} />
           <button className={view === 'lib' ? 'on' : ''} onClick={() => setView('lib')} role="tab" aria-selected={view === 'lib'} data-mat-view="lib">My library</button>
-          <button className={view === 'ph' ? 'on' : ''} onClick={() => { setView('ph'); setSearching(false); setQ(''); }} role="tab" aria-selected={view === 'ph'} data-mat-view="ph"
-            title="Free CC0 textures from Poly Haven — click one to add it to your library">Poly Haven</button>
+          {(['ph', 'acg'] as NetSrc[]).map(k => (
+            <button key={k} className={view === k ? 'on' : ''} onClick={() => { setView(k); setSearching(false); setQ(''); }} role="tab" aria-selected={view === k} data-mat-view={k}
+              title={`Free CC0 textures from ${NET_SRC[k].label} — colour, normal, roughness and AO; click one to add it to your library`}>{NET_SRC[k].label}</button>
+          ))}
         </div>
         {view === 'lib' && searching && (
           <label className="mt-search">
@@ -634,7 +660,7 @@ export const MaterialsPanel: React.FC = () => {
         </div>
 
         <div ref={scrollRef} className="mt-scroll dp-scroll">
-          {view === 'ph' ? <PolyHavenView cats={sorted} onShow={id => { setView('lib'); selectMat(id); }} /> : !loaded ? <div className="mt-empty">Loading…</div> : (
+          {view !== 'lib' ? <OnlineView key={view} src={view} cats={sorted} onShow={id => { setView('lib'); selectMat(id); }} /> : !loaded ? <div className="mt-empty">Loading…</div> : (
             <>
               {sorted.map(c => {
                 const list = mats.filter(m => m.cat === c.id).filter(match);
