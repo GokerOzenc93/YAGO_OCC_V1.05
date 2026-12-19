@@ -35,27 +35,10 @@ export default defineConfig({
       }
     }
   },
-  // `vite preview` de aynı aktarımı kullanır.
-  preview: {
-    proxy: {
-      '/acg-api': { target: 'https://ambientcg.com', changeOrigin: true, followRedirects: true, rewrite: p => p.replace(/^\/acg-api/, '') }
-    }
-  },
   assetsInclude: ['**/*.wasm'],
   // Kesim işçisi (src/components/CutWorker.ts) ES modülü olarak paketlenir: OCC paketini içe aktarır.
   worker: { format: 'es' },
   server: {
-    // ambientCG (Materials › ambientCG): API'si ve indirme adresi tarayıcıya CORS izni vermiyor → istekler geliştirme sunucusu üzerinden
-    // aktarılır. /acg-api/api/v3/assets?... → https://ambientcg.com/api/v3/assets?... ; /acg-api/get?file=... → ZIP (CDN yönlendirmesini sunucu izler).
-    proxy: {
-      '/acg-api': {
-        target: 'https://ambientcg.com',
-        changeOrigin: true,
-        followRedirects: true,
-        rewrite: p => p.replace(/^\/acg-api/, ''),
-        headers: { 'User-Agent': 'YAGO materials (Vite dev proxy)' }
-      }
-    },
     headers: {
       'Cross-Origin-Opener-Policy': 'same-origin',
       'Cross-Origin-Embedder-Policy': 'require-corp'

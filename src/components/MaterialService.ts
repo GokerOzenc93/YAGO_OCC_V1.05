@@ -316,7 +316,7 @@ export function rotateMat(id: string): void {
    ek kütüphane yok). Ağ ya da CORS engelinde hata mesajı + kaynağın sayfası. */
 export type NetSrc = 'ph' | 'acg';
 export interface NetAsset { src: NetSrc; id: string; name: string; dims: [number, number] | null; thumb: string; cats: string[]; tags: string[]; downloads: number; zip?: string }
-export const NET_SRC: Record<NetSrc, { label: string; page: (id: string) => string; home: string; cats: Array<{ k: string; label: string; q?: string }> }> = {
+export const NET_SRC: Record<NetSrc, { label: string; page: (id: string) => string; home: string; cats: Array<{ k: string; label: string }> }> = {
   ph: {
     label: 'Poly Haven', page: id => `https://polyhaven.com/a/${id}`, home: 'https://polyhaven.com/textures',
     cats: [{ k: 'wood', label: 'Wood' }, { k: 'floor', label: 'Floor' }, { k: 'fabric', label: 'Fabric' }, { k: 'leather', label: 'Leather' }, { k: 'metal', label: 'Metal' },
@@ -324,32 +324,31 @@ export const NET_SRC: Record<NetSrc, { label: string; page: (id: string) => stri
   },
   acg: {
     label: 'ambientCG', page: id => `https://ambientcg.com/view?id=${id}`, home: 'https://ambientcg.com/list?type=material',
-    cats: [{ k: 'wood', label: 'Wood', q: 'wood' }, { k: 'floor', label: 'Floor', q: 'wood floor' }, { k: 'fabric', label: 'Fabric', q: 'fabric' }, { k: 'leather', label: 'Leather', q: 'leather' },
-      { k: 'metal', label: 'Metal', q: 'metal' }, { k: 'tiles', label: 'Tiles', q: 'tiles' }, { k: 'marble', label: 'Marble', q: 'marble' }, { k: 'plaster', label: 'Plaster', q: 'plaster' },
-      { k: 'concrete', label: 'Concrete', q: 'concrete' }],
+    cats: [{ k: 'wood', label: 'Wood' }, { k: 'floor', label: 'Floor' }, { k: 'fabric', label: 'Fabric' }, { k: 'leather', label: 'Leather' },
+      { k: 'metal', label: 'Metal' }, { k: 'tiles', label: 'Tiles' }, { k: 'marble', label: 'Marble' }, { k: 'plaster', label: 'Plaster' }, { k: 'concrete', label: 'Concrete' }],
   },
 };
-const PH_API = 'https://api.polyhaven.com', ACG_HOST = 'https://ambientcg.com';
-/* ambientCG'nin API'si (ambientcg.com/api) ve indirme adresi (ambientcg.com/get) tarayıcıya CORS izni vermiyor ("MissingAllowOriginHeader",
-   Goker'in Chrome'unda 20 Ara 2026'da denendi) — doğrudan istek "Failed to fetch" ile düşer. Küçük resimler (acg-media…) ve indirmenin
-   yönlendirdiği CDN (acg-download…) izin veriyor. Çözüm: Vite geliştirme sunucusu (StackBlitz dahil) /acg-api/* isteklerini ambientcg.com'a
-   aktarır (vite.config.ts → server.proxy, yönlendirmeyi sunucu izler). Önce bu yol, olmazsa doğrudan adres (ileride CORS açılırsa). */
-const ACG_PROXY = '/acg-api';
-async function acgFetch(pathAndQuery: string): Promise<Response> {
-  let last: unknown = null;
-  for (const base of [ACG_PROXY, ACG_HOST]) {
-    try {
-      const r = await fetch(base + pathAndQuery, base === ACG_HOST ? { mode: 'cors' } : undefined);
-      // Vite proxy yoksa (statik yayın) /acg-api isteği uygulamanın index.html'ine düşer → JSON / ZIP değil; sonraki yolu dene.
-      const ct = r.headers.get('content-type') ?? '';
-      if (r.ok && !ct.includes('text/html')) return r;
-      last = new Error(r.ok ? 'the dev-server relay is missing (vite.config.ts → restart the dev server)' : `the server answered ${r.status}`);
-    } catch (e) { last = e; }
+const PH_API = 'https://api.polyhaven.com';
+/* ambientCG: ambientcg.com (API ve /get indirme adresi) tarayıcıya CORS izni VERMİYOR ("MissingAllowOriginHeader" — Goker'in Chrome'unda
+   20 Ara 2026'da denendi). StackBlitz'te Vite proxy de işe yaramaz: WebContainer'ın sunucu istekleri de tarayıcının fetch'inden geçer.
+   İzin veren yalnız CDN'ler: küçük resimler acg-media…, ZIP'ler acg-download… (/get bunlara yönlendirir; klasör adı = <id>_<anahtar>).
+   Bu yüzden katalog uygulamayla gelir: public/ambientcg.json (popüler sırada 311 doku, Chrome'da ambientCG sayfasından derlendi) — ızgara ve
+   indirme ambientcg.com'a hiç gitmeden CDN'den çalışır. Satır: id | indirme anahtarı | YAGO çipleri | etiketler | gerçek genişlik (cm, 0 = yok). */
+const ACG_MEDIA = 'https://acg-media.struffelproductions.com/file/ambientCG-Web/media/thumbnail/256-PNG/';
+const ACG_DL = 'https://acg-download.struffelproductions.com/file/ambientCG-Web/download/';
+let acgRows: Promise<string[]> | null = null;
+const acgCatalog = (): Promise<string[]> => {
+  if (!acgRows) {
+    acgRows = fetch(`${import.meta.env.BASE_URL}ambientcg.json`).then(async r => {
+      if (!r.ok) throw new Error(`the catalogue file is missing (${r.status})`);
+      return ((await r.json()) as { rows?: string[] }).rows ?? [];
+    });
+    acgRows.catch(() => { acgRows = null; });
   }
-  throw last instanceof Error ? last : new Error('network blocked');
-}
-/** ambientCG tam adresini (https://ambientcg.com/get?file=…) yol + sorguya çevirir. */
-const acgPath = (url: string): string => { try { const u = new URL(url, ACG_HOST); return u.pathname + u.search; } catch { return url; } };
+  return acgRows;
+};
+/** "WoodFloor051" → "Wood Floor 051", "PaintedWood008C" → "Painted Wood 008C". */
+const acgTitle = (id: string) => id.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/([A-Za-z])(\d)/, '$1 $2');
 const getJson = async <T,>(url: string): Promise<T> => {
   const r = await fetch(url, { mode: 'cors' });
   if (!r.ok) throw new Error(`the server answered ${r.status}`);
@@ -373,19 +372,15 @@ export function netAssets(src: NetSrc, cat: string): Promise<NetAsset[]> {
         src, id, name: a.name, dims: a.dimensions?.[0] ? [a.dimensions[0], a.dimensions[1] || a.dimensions[0]] : null,
         thumb: a.thumbnail_url || `https://cdn.polyhaven.com/asset_img/thumbs/${id}.png?width=256&height=256`, cats: a.categories ?? [], tags: a.tags ?? [], downloads: a.download_count ?? 0,
       })).sort((a, b) => b.downloads - a.downloads);
-    })() : (async () => {
-      const q = NET_SRC.acg.cats.find(c => c.k === cat)?.q ?? cat;
-      type A = { id: string; title?: string; tags?: string[]; dimensions?: { width?: number; height?: number }; thumbnails?: Record<string, string>; downloads?: Array<{ attributes: string; url: string }> };
-      const j = await (await acgFetch(`/api/v3/assets?type=material&q=${encodeURIComponent(q)}&sort=popular&limit=200&include=title,tags,dimensions,thumbnails,downloads`)).json() as { assets?: A[] };
-      return (j.assets ?? []).map((a, i): NetAsset => {
-        const th = a.thumbnails ?? {}, w = a.dimensions?.width ?? 0, h = a.dimensions?.height ?? 0;
-        return {
-          src, id: a.id, name: a.title || a.id, dims: w > 0 ? [w * 1, (h || w) * 1] : null, cats: [cat], tags: (a.tags ?? []).map(t => t.toLowerCase()), downloads: 10000 - i,
-          thumb: th['256-PNG'] ?? th['256-JPG-FFFFFF'] ?? th['256-JPG'] ?? th['128-PNG'] ?? Object.values(th)[0] ?? '',
-          zip: a.downloads?.find(d => d.attributes === '1K-JPG')?.url ?? `https://ambientcg.com/get?file=${a.id}_1K-JPG.zip`,
-        };
-      });
-    })();
+    })() : (async () => (await acgCatalog()).flatMap((row, i): NetAsset[] => {
+      const [id, key, chips, tags, w] = row.split('|');
+      if (!id || !key || !chips.split(',').includes(cat)) return [];
+      const cm = Number(w) || 0;
+      return [{
+        src, id, name: acgTitle(id), dims: cm > 0 ? [cm * 10, cm * 10] : null, cats: chips.split(','), tags: tags ? tags.split(',') : [], downloads: 10000 - i,
+        thumb: `${ACG_MEDIA}${id}.png`, zip: `${ACG_DL}${id}_${key}/${id}_1K-JPG.zip`,
+      }];
+    }))();
     p.catch(() => netLists.delete(key));
     netLists.set(key, p);
   }
@@ -407,23 +402,52 @@ function netDefaults(a: NetAsset, cat: string): { catName: string; type: string;
 /** İndirilmiş mi (kütüphanede bu kaynaktan malzeme var mı). */
 export const netAdded = (a: Pick<NetAsset, 'src' | 'id'>, mats: YMat[] = get().mats): YMat | null =>
   mats.find(m => m.srcId === a.id && m.src === NET_SRC[a.src].label) ?? null;
-/** ZIP'ten istenen dosyaları çıkarır (merkez dizin; "stored" ya da "deflate"). */
-async function unzip(buf: ArrayBuffer, want: (name: string) => boolean): Promise<Map<string, Blob>> {
-  const v = new DataView(buf), u8 = new Uint8Array(buf), out = new Map<string, Blob>();
-  let e = buf.byteLength - 22;
-  while (e >= 0 && v.getUint32(e, true) !== 0x06054b50) e--;
+/** ZIP'ten istenen dosyaları çıkarır (merkez dizin; "stored" ya da "deflate"). Sunucu Range destekliyorsa (ambientCG CDN'i destekler)
+    yalnız dizin ve istenen dosyalar indirilir — 1K paketi 7–10 MB'tır (blend / usdc / displacement da içinde), gereken haritalar ~1–2 MB. */
+async function unzipUrl(url: string, want: (name: string) => boolean): Promise<Map<string, Blob>> {
+  let size = 0;
+  try { const h = await fetch(url, { method: 'HEAD', mode: 'cors' }); if (h.ok) size = Number(h.headers.get('content-length')) || 0; } catch { /* tam indirmeye düş */ }
+  let whole: Uint8Array | null = null;
+  const read = async (a: number, b: number): Promise<Uint8Array> => {   // [a, b) aralığı
+    if (whole) return whole.subarray(a, b);
+    const r = await fetch(url, { mode: 'cors', headers: { Range: `bytes=${a}-${b - 1}` } });
+    if (r.status === 206) return new Uint8Array(await r.arrayBuffer());
+    if (!r.ok) throw new Error(`download failed (${r.status})`);
+    whole = new Uint8Array(await r.arrayBuffer()); size = whole.byteLength;   // Range yok → bütün dosya geldi
+    return whole.subarray(a, b);
+  };
+  if (!size) {
+    const r = await fetch(url, { mode: 'cors' });
+    if (!r.ok) throw new Error(`download failed (${r.status})`);
+    whole = new Uint8Array(await r.arrayBuffer()); size = whole.byteLength;
+  }
+  const tailStart = Math.max(0, size - 65558);
+  const tail = await read(tailStart, size), tv = new DataView(tail.buffer, tail.byteOffset, tail.byteLength);
+  let e = tail.byteLength - 22;
+  while (e >= 0 && tv.getUint32(e, true) !== 0x06054b50) e--;
   if (e < 0) throw new Error('the download is not a ZIP file');
-  const n = v.getUint16(e + 10, true);
-  let p = v.getUint32(e + 16, true);
-  for (let i = 0; i < n && v.getUint32(p, true) === 0x02014b50; i++) {
-    const method = v.getUint16(p + 10, true), size = v.getUint32(p + 20, true), nl = v.getUint16(p + 28, true), xl = v.getUint16(p + 30, true), cl = v.getUint16(p + 32, true);
-    const lh = v.getUint32(p + 42, true), name = new TextDecoder().decode(u8.subarray(p + 46, p + 46 + nl));
+  const n = tv.getUint16(e + 10, true), cdSize = tv.getUint32(e + 12, true), cdOff = tv.getUint32(e + 16, true);
+  let cd: Uint8Array;
+  if (cdOff >= tailStart) cd = tail.subarray(cdOff - tailStart, cdOff - tailStart + cdSize);
+  else cd = await read(cdOff, cdOff + cdSize);
+  const v = new DataView(cd.buffer, cd.byteOffset, cd.byteLength), out = new Map<string, Blob>();
+  const jobs: Array<Promise<void>> = [];
+  for (let i = 0, p = 0; i < n && p + 46 <= cd.byteLength && v.getUint32(p, true) === 0x02014b50; i++) {
+    const method = v.getUint16(p + 10, true), csize = v.getUint32(p + 20, true), nl = v.getUint16(p + 28, true), xl = v.getUint16(p + 30, true), cl = v.getUint16(p + 32, true);
+    const lh = v.getUint32(p + 42, true), name = new TextDecoder().decode(cd.subarray(p + 46, p + 46 + nl));
     p += 46 + nl + xl + cl;
     if (!want(name)) continue;
-    const at = lh + 30 + v.getUint16(lh + 26, true) + v.getUint16(lh + 28, true), data = u8.slice(at, at + size);
-    if (method === 0) out.set(name, new Blob([data]));
-    else if (method === 8) out.set(name, await new Response(new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw' as CompressionFormat))).blob());
+    jobs.push((async () => {
+      let chunk = await read(lh, Math.min(size, lh + 30 + nl + 512 + csize));
+      const lv = new DataView(chunk.buffer, chunk.byteOffset, chunk.byteLength);
+      const at = 30 + lv.getUint16(26, true) + lv.getUint16(28, true);
+      if (at + csize > chunk.byteLength) chunk = await read(lh, lh + at + csize);
+      const data = chunk.slice(at, at + csize);
+      if (method === 0) out.set(name, new Blob([data]));
+      else if (method === 8) out.set(name, await new Response(new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw' as CompressionFormat))).blob());
+    })());
   }
+  await Promise.all(jobs);
   return out;
 }
 /** Haritaları indirir: renk zorunlu, normal / pürüzlülük / AO varsa. */
@@ -437,8 +461,7 @@ async function netFiles(a: NetAsset): Promise<{ color: Blob; normal?: Blob; roug
     const [c, normal, rough, ao] = await Promise.all([getBlob(color), opt('nor_gl'), opt('Rough'), opt('AO')]);
     return { color: c, normal, rough, ao };
   }
-  const r = await acgFetch(acgPath(a.zip!));
-  const files = await unzip(await r.arrayBuffer(), nm => /_(Color|NormalGL|Roughness|AmbientOcclusion)\.(jpe?g|png)$/i.test(nm));
+  const files = await unzipUrl(a.zip!, nm => /_(Color|NormalGL|Roughness|AmbientOcclusion)\.(jpe?g|png)$/i.test(nm));
   const pick = (k: string) => [...files.entries()].find(([nm]) => new RegExp(`_${k}\\.(jpe?g|png)$`, 'i').test(nm))?.[1];
   const color = pick('Color');
   if (!color) throw new Error('the ZIP has no colour map');
