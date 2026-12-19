@@ -329,7 +329,27 @@ export const NET_SRC: Record<NetSrc, { label: string; page: (id: string) => stri
       { k: 'concrete', label: 'Concrete', q: 'concrete' }],
   },
 };
-const PH_API = 'https://api.polyhaven.com', ACG_API = 'https://ambientcg.com/api/v3/assets';
+const PH_API = 'https://api.polyhaven.com', ACG_HOST = 'https://ambientcg.com';
+/* ambientCG'nin API'si (ambientcg.com/api) ve indirme adresi (ambientcg.com/get) tarayıcıya CORS izni vermiyor ("MissingAllowOriginHeader",
+   Goker'in Chrome'unda 20 Ara 2026'da denendi) — doğrudan istek "Failed to fetch" ile düşer. Küçük resimler (acg-media…) ve indirmenin
+   yönlendirdiği CDN (acg-download…) izin veriyor. Çözüm: Vite geliştirme sunucusu (StackBlitz dahil) /acg-api/* isteklerini ambientcg.com'a
+   aktarır (vite.config.ts → server.proxy, yönlendirmeyi sunucu izler). Önce bu yol, olmazsa doğrudan adres (ileride CORS açılırsa). */
+const ACG_PROXY = '/acg-api';
+async function acgFetch(pathAndQuery: string): Promise<Response> {
+  let last: unknown = null;
+  for (const base of [ACG_PROXY, ACG_HOST]) {
+    try {
+      const r = await fetch(base + pathAndQuery, base === ACG_HOST ? { mode: 'cors' } : undefined);
+      // Vite proxy yoksa (statik yayın) /acg-api isteği uygulamanın index.html'ine düşer → JSON / ZIP değil; sonraki yolu dene.
+      const ct = r.headers.get('content-type') ?? '';
+      if (r.ok && !ct.includes('text/html')) return r;
+      last = new Error(r.ok ? 'the dev-server relay is missing (vite.config.ts → restart the dev server)' : `the server answered ${r.status}`);
+    } catch (e) { last = e; }
+  }
+  throw last instanceof Error ? last : new Error('network blocked');
+}
+/** ambientCG tam adresini (https://ambientcg.com/get?file=…) yol + sorguya çevirir. */
+const acgPath = (url: string): string => { try { const u = new URL(url, ACG_HOST); return u.pathname + u.search; } catch { return url; } };
 const getJson = async <T,>(url: string): Promise<T> => {
   const r = await fetch(url, { mode: 'cors' });
   if (!r.ok) throw new Error(`the server answered ${r.status}`);
@@ -356,12 +376,12 @@ export function netAssets(src: NetSrc, cat: string): Promise<NetAsset[]> {
     })() : (async () => {
       const q = NET_SRC.acg.cats.find(c => c.k === cat)?.q ?? cat;
       type A = { id: string; title?: string; tags?: string[]; dimensions?: { width?: number; height?: number }; thumbnails?: Record<string, string>; downloads?: Array<{ attributes: string; url: string }> };
-      const j = await getJson<{ assets?: A[] }>(`${ACG_API}?type=material&q=${encodeURIComponent(q)}&sort=popular&limit=200&include=title,tags,dimensions,thumbnails,downloads`);
+      const j = await (await acgFetch(`/api/v3/assets?type=material&q=${encodeURIComponent(q)}&sort=popular&limit=200&include=title,tags,dimensions,thumbnails,downloads`)).json() as { assets?: A[] };
       return (j.assets ?? []).map((a, i): NetAsset => {
         const th = a.thumbnails ?? {}, w = a.dimensions?.width ?? 0, h = a.dimensions?.height ?? 0;
         return {
           src, id: a.id, name: a.title || a.id, dims: w > 0 ? [w * 1, (h || w) * 1] : null, cats: [cat], tags: (a.tags ?? []).map(t => t.toLowerCase()), downloads: 10000 - i,
-          thumb: th['256-JPG-FFFFFF'] ?? th['256-PNG'] ?? th['256-JPG'] ?? Object.values(th)[0] ?? '',
+          thumb: th['256-PNG'] ?? th['256-JPG-FFFFFF'] ?? th['256-JPG'] ?? th['128-PNG'] ?? Object.values(th)[0] ?? '',
           zip: a.downloads?.find(d => d.attributes === '1K-JPG')?.url ?? `https://ambientcg.com/get?file=${a.id}_1K-JPG.zip`,
         };
       });
@@ -417,8 +437,7 @@ async function netFiles(a: NetAsset): Promise<{ color: Blob; normal?: Blob; roug
     const [c, normal, rough, ao] = await Promise.all([getBlob(color), opt('nor_gl'), opt('Rough'), opt('AO')]);
     return { color: c, normal, rough, ao };
   }
-  const r = await fetch(a.zip!, { mode: 'cors' });
-  if (!r.ok) throw new Error(`download failed (${r.status})`);
+  const r = await acgFetch(acgPath(a.zip!));
   const files = await unzip(await r.arrayBuffer(), nm => /_(Color|NormalGL|Roughness|AmbientOcclusion)\.(jpe?g|png)$/i.test(nm));
   const pick = (k: string) => [...files.entries()].find(([nm]) => new RegExp(`_${k}\\.(jpe?g|png)$`, 'i').test(nm))?.[1];
   const color = pick('Color');
