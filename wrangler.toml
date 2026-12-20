@@ -1,4 +1,6 @@
 # YAGO bulut servisi — Cloudflare Worker (API + uygulamanın statik dosyaları)
+# Yayın: Cloudflare › Workers › yago › Settings › Builds bu depoya bağlıdır — main'e her gönderim yayınlanır
+#        (build: `npm run build` · deploy: `npx wrangler deploy`); diğer dallar önizleme olarak derlenir.
 name = "yago"
 main = "server/worker.js"
 compatibility_date = "2026-06-01"
