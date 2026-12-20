@@ -4,6 +4,8 @@
 name = "yago"
 main = "server/worker.js"
 compatibility_date = "2026-06-01"
+# Önizleme adresleri: https://<dal>-yago.gokeroznc.workers.dev (main dışındaki dallar)
+preview_urls = true
 
 # Uygulamanın kendisi: `npm run build` çıktısı. Dosyası olan adresler doğrudan verilir; /api/* ve eşleşmeyen her istek Worker'a düşer
 # (Worker: API · bölünmüş büyük dosyalar · gerisine index.html).
