@@ -14,7 +14,7 @@ run_worker_first = ["/api/*"]
 [[d1_databases]]
 binding = "DB"
 database_name = "yago"
-database_id = "REPLACE_WITH_D1_ID"
+database_id = "d95d7537-93c6-4342-922f-51167dc3576f"
 
 # Dosya depolama (R2 etkinleştirilince açın; kapalıyken dosyalar D1'de parçalı durur)
 # [[r2_buckets]]
