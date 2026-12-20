@@ -5,11 +5,11 @@ name = "yago"
 main = "server/worker.js"
 compatibility_date = "2026-06-01"
 
-# Uygulamanın kendisi: `npm run build` çıktısı. /api/* istekleri Worker'a, gerisi statik dosyalara gider.
+# Uygulamanın kendisi: `npm run build` çıktısı. Dosyası olan adresler doğrudan verilir; /api/* ve eşleşmeyen her istek Worker'a düşer
+# (Worker: API · bölünmüş büyük dosyalar · gerisine index.html).
 [assets]
 directory = "./dist"
 binding = "ASSETS"
-not_found_handling = "single-page-application"
 run_worker_first = ["/api/*"]
 
 # Veritabanı (firmalar, kullanıcılar, müşteri / proje / iş kayıtları, dosya dizini)

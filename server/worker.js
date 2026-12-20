@@ -5,7 +5,7 @@
      DB      D1 veritabanı  (zorunlu)   — firmalar, kullanıcılar, oturumlar, müşteri / proje / iş kayıtları, dosya dizini
      BUCKET  R2 kovası      (isteğe bağlı) — dosya içerikleri. Bağlı değilse içerik D1'de parçalar halinde durur (başlangıç kipi);
                                              R2 bağlandıktan sonra Admin › Depolama'dan tek tuşla R2'ye taşınır.
-     ASSETS  statik dosyalar (isteğe bağlı) — uygulamanın kendisi (vite build çıktısı).
+     ASSETS  statik dosyalar (isteğe bağlı) — uygulamanın kendisi (vite build çıktısı); 25 MiB'ı aşan dosyalar parçalı (bkz. serveApp).
 
    Klasör düzeni (R2 anahtarı = klasör + '/' + yol):
      varsayilan/…                 Yago (admin firma) klasörü = programın varsayılan verileri; her firma OKUR, yalnız Yago yazar
@@ -617,14 +617,47 @@ async function route(req, env) {
   fail(404, 'Bulunamadı.');
 }
 
+/* ───────────────────────────── uygulamanın statik dosyaları ─────────────────────────────
+   Dosyası olan adresleri Cloudflare doğrudan verir; buraya yalnız EŞLEŞMEYEN istekler düşer:
+     · bölünmüş büyük dosya (vite.config.ts › splitBigAssets: 25 MiB sınırını aşan OpenCascade wasm) → parçaları sırayla akıtılır
+     · gerisi → uygulamanın kendisi (index.html) */
+const ISOLATION = { 'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Embedder-Policy': 'require-corp' };
+const MIME = { wasm: 'application/wasm', js: 'text/javascript', json: 'application/json', pack: 'application/octet-stream' };
+let bigAssets = null;
+async function serveApp(req, env, ctx, url) {
+  if (!env.ASSETS) return new Response('YAGO bulut servisi çalışıyor. API: /api/health', { headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
+  bigAssets ??= env.ASSETS.fetch(new URL('/_big-assets.json', url)).then(r => (r.ok ? r.json() : {})).catch(() => ({}));
+  const big = (await bigAssets)[url.pathname];
+  if (big && (req.method === 'GET' || req.method === 'HEAD')) {
+    const headers = { 'Content-Type': MIME[url.pathname.split('.').pop()] || 'application/octet-stream', 'Content-Length': String(big.size),
+      'Cache-Control': 'public, max-age=31536000, immutable', 'Cross-Origin-Resource-Policy': 'same-origin' };
+    if (req.method === 'HEAD') return new Response(null, { headers });
+    const { readable, writable } = new FixedLengthStream(big.size);
+    ctx.waitUntil((async () => {
+      try {
+        for (let i = 0; i < big.parts; i++) {
+          const part = await env.ASSETS.fetch(new URL(`${url.pathname}.part${i}`, url));
+          if (!part.ok || !part.body) throw new Error(`parça ${i} okunamadı (${part.status})`);
+          await part.body.pipeTo(writable, { preventClose: true });
+        }
+        await writable.close();
+      } catch (e) { console.error('[YAGO] büyük dosya akıtılamadı:', url.pathname, e); await writable.abort(e).catch(() => undefined); }
+    })());
+    return new Response(readable, { headers });
+  }
+  // Dosya uzantılı ama bulunmayan adres (eski sürümün parçası vb.) sayfa değil 404 alır.
+  if (/\.[a-z0-9]{2,5}$/i.test(url.pathname)) return new Response('Bulunamadı', { status: 404 });
+  const page = await env.ASSETS.fetch(new Request(new URL('/', url), { method: 'GET', headers: req.headers }));
+  const out = new Response(page.body, page);
+  for (const [k, v] of Object.entries(ISOLATION)) out.headers.set(k, v);
+  out.headers.set('Cache-Control', 'no-cache');
+  return out;
+}
+
 export default {
-  async fetch(req, env) {
+  async fetch(req, env, ctx) {
     const url = new URL(req.url);
-    if (!url.pathname.startsWith('/api/') && url.pathname !== '/api') {
-      // Uygulamanın kendisi (statik dosyalar) — yalnız ASSETS bağlıysa.
-      if (env.ASSETS) return env.ASSETS.fetch(req);
-      return new Response('YAGO bulut servisi çalışıyor. API: /api/health', { headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
-    }
+    if (!url.pathname.startsWith('/api/') && url.pathname !== '/api') return serveApp(req, env, ctx, url);
     if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS });
     try {
       if (!env.DB) fail(503, 'Veritabanı (D1) bağlı değil: Worker ayarlarından DB bağlamasını ekleyin.');
