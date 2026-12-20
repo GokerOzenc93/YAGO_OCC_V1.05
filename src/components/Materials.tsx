@@ -8,7 +8,7 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { useThree } from '@react-three/fiber';
-import { Check, ChevronRight, Copy, Eraser, ExternalLink, Loader2, Paintbrush, Pencil, Pipette, Plus, RotateCw, Search, Trash2, Upload, X } from 'lucide-react';
+import { AlertCircle, Check, ChevronRight, DownloadCloud, Copy, Eraser, ExternalLink, Loader2, Paintbrush, Pencil, Pipette, Plus, RotateCw, Search, Trash2, Upload, X } from 'lucide-react';
 import { useAppStore, useChrome, MAT_W, PANEL_SLIDE, playPanelEntrance, type SceneToolStatus } from '../store';
 import { useDraft, setMatOpen } from './Draft';
 import { P, PANEL_CSS } from './DraftView';
@@ -16,8 +16,8 @@ import { UI_FONT, MONO_FONT } from './Ui';
 import {
   FINISHES, type Grain, type MatCategory, type MatMode, type YMat, addCategory, addMat, addType, assignMat, deleteCategory, deleteMat, duplicateMat, finishKey, importImage,
   loadMaterials, matFlat, matThumb, matUseCount, patchMat, renameCategory, rotateMat, selectMat, setBrush, setMatMode, setMatTool, setOpenCat, setPreview, targetOf, useMats, type MatTarget,
-  NET_SRC, netAdded, netAssets, netImport, reliefOf, type NetAsset, type NetSrc,
-  COLOUR_CARDS, applyCardColour, cardMat, colourCards, lacquerCat, type CardColour, type CardId,
+  NET_SRC, netAdded, netForCat, netImport, netThumb, reliefOf, type NetAsset, type NetSrc,
+  type MatGroup, addGroup, catNet, deleteGroup, fetchNetMat, groupOf, moveCategory, renameGroup, setNetTone, sortedGroups,
 } from './MaterialService';
 
 // ═════════════════════════════════════════ STİL ═════════════════════════════════════════
@@ -120,34 +120,6 @@ const CSS = `
   color:var(--faint);font:600 11px ${UI_FONT};transition:border-color .15s,color .15s,background .15s}
 .mt-new[data-in]:hover{box-shadow:none;transform:none}
 .mt-new:hover .mt-stage{border-color:var(--acc);color:var(--acc);background:#fffaf6}
-/* lake renk kartelaları (Lacquer başlığının altında) */
-.cc{grid-column:1 / -1;margin:2px 0 14px;border-radius:12px;background:#fff;box-shadow:0 0 0 1px var(--line)}
-.cc-h{height:42px;display:flex;align-items:center;gap:8px;padding:0 12px;cursor:pointer;user-select:none;border-radius:12px}
-.cc-h b{font:650 11.5px ${UI_FONT};color:var(--ink)}
-.cc-h small{flex:1;min-width:0;font:500 10.5px ${UI_FONT};color:var(--faint);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.cc-h .mt-chev{color:var(--faint);transition:transform .25s ${EASE}}
-.cc.open .cc-h .mt-chev{transform:rotate(90deg)}
-.cc-dots{display:flex}
-.cc-dots i{width:13px;height:13px;border-radius:50%;margin-left:-4px;box-shadow:0 0 0 1.5px #fff}
-.cc-b{padding:0 10px 10px;display:flex;flex-direction:column;gap:8px}
-.cc-bar{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px;align-items:center}
-.cc-bar .mt-search{margin:0;min-width:0;animation:none;height:30px}
-.cc-bar .dp-seg button{padding:0 8px}
-.cc-g{content-visibility:auto;contain-intrinsic-size:auto 220px}
-.cc-gt{display:flex;align-items:baseline;gap:6px;margin:6px 2px 6px;font:650 9.5px ${UI_FONT};letter-spacing:.08em;text-transform:uppercase;color:var(--mute)}
-.cc-gt span{font:500 9.5px ${MONO_FONT};letter-spacing:0;color:var(--faint);text-transform:none}
-.cc-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px}
-.cc-sw{position:relative;display:flex;flex-direction:column;align-items:center;gap:3px;min-width:0;padding:6px 2px 5px;border:none;border-radius:9px;background:transparent;cursor:pointer;outline:none;
-  transition:background .15s}
-.cc-sw:hover{background:#f6f3ee}
-.cc-sw:focus-visible{box-shadow:0 0 0 2px rgba(234,88,12,.4)}
-.cc-sw.brush{background:#fff4ec;box-shadow:0 0 0 1.5px var(--acc)}
-.cc-ball{width:40px;height:40px;border-radius:50%;box-shadow:0 5px 8px -5px rgba(40,30,20,.55),inset 0 0 0 .5px rgba(0,0,0,.12);transition:transform .25s ${EASE}}
-.cc-sw:hover .cc-ball{transform:translateY(-2px) scale(1.06)}
-.cc-sw .cd{font:600 9.5px ${MONO_FONT};color:var(--body);white-space:nowrap}
-.cc-sw .nm{width:100%;font:500 9px ${UI_FONT};color:var(--faint);text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.cc-sw .ok{position:absolute;top:4px;right:6px;width:13px;height:13px;border-radius:50%;background:var(--acc);color:#fff;display:flex;align-items:center;justify-content:center;box-shadow:0 0 0 1.5px #fff}
-.cc-note{font:500 10px ${UI_FONT};color:var(--faint);text-align:center;padding:2px 4px 0}
 /* ayar kartı */
 @keyframes mtCard{0%{opacity:0;transform:translateY(-8px) scale(.985)}100%{opacity:1;transform:none}}
 .mt-card{grid-column:1 / -1;position:relative;padding:12px;border-radius:14px;background:#fff;box-shadow:0 0 0 1px rgba(234,88,12,.22),0 14px 30px -22px rgba(40,30,20,.5);
@@ -257,14 +229,87 @@ const CSS = `
 .mt-maps span{height:18px;padding:0 6px;border-radius:5px;display:flex;align-items:center;background:#f4f1ec;font:600 9.5px ${MONO_FONT};color:var(--faint);letter-spacing:.02em}
 .mt-maps span.on{background:#fff4ec;color:#c2410c;box-shadow:0 0 0 1px rgba(234,88,12,.2)}
 .mt-empty{padding:28px 20px;text-align:center;font:500 11.5px ${UI_FONT};color:var(--faint)}
+/* üst başlık (grup): küçük büyük harf etiket; başlıklar altında. Kategori başlığı sürüklenip gruba / başka başlığın önüne bırakılır. */
+.mt-grp{margin:0 0 4px}
+.mt-gh{height:36px;display:flex;align-items:center;gap:7px;margin:6px 12px 0;padding:0 4px 0 6px;border-radius:9px;cursor:pointer;user-select:none;transition:background .15s,box-shadow .15s}
+.mt-gh:hover{background:rgba(60,50,40,.035)}
+.mt-gh .mt-gn{font:700 10.5px ${UI_FONT};letter-spacing:.11em;text-transform:uppercase;color:var(--mute);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.mt-gh .mt-gc{font:500 10px ${MONO_FONT};color:var(--faint)}
+.mt-gh .mt-gchev{color:#c0b8ad;transition:transform .3s ${EASE};flex-shrink:0}
+.mt-grp.open > .mt-gh .mt-gchev{transform:rotate(90deg)}
+.mt-gh:hover .mt-hb{opacity:1}
+.mt-gh input{flex:1;min-width:0;height:26px;border:none;outline:none;border-radius:7px;padding:0 8px;background:#fff;box-shadow:0 0 0 1px rgba(234,88,12,.5);
+  font:700 10.5px ${UI_FONT};letter-spacing:.08em;text-transform:uppercase;color:var(--ink)}
+.mt-gh.drop{background:#fff4ec;box-shadow:inset 0 0 0 1.5px rgba(234,88,12,.45)}
+.mt-gbody{padding-left:2px}
+.mt-gbody .mt-cat{margin-left:14px}
+.mt-gbody .mt-cat:first-child{border-top:none}
+.mt-gempty{margin:0 12px 0 20px;padding:8px 6px 10px;font:500 10.5px ${UI_FONT};color:var(--faint)}
+.mt-ch[draggable=true]{cursor:grab}
+.mt-ch.dragging{opacity:.4}
+.mt-cat.drop{box-shadow:0 -2px 0 0 var(--acc)}
+.mt-addgrp{display:flex;align-items:center;justify-content:center;gap:7px;margin:14px 12px 18px;width:calc(100% - 24px);height:34px;border:none;border-radius:10px;background:transparent;
+  box-shadow:inset 0 0 0 1.5px #e4ddd3;color:var(--mute);font:600 11.5px ${UI_FONT};cursor:pointer;outline:none;transition:box-shadow .15s,color .15s,background .15s}
+.mt-addgrp:hover{box-shadow:inset 0 0 0 1.5px var(--acc);color:var(--acc);background:#fffaf6}
+/* çevrimiçi bağlı (henüz inmemiş) doku: kaynağın önizlemesi daire içinde — ambientCG zaten top; Poly Haven karesine ışık / gölge */
+.mt-neto{position:relative;display:block;width:100%;height:100%;border-radius:50%;overflow:hidden;background:#e6e1d9}
+.mt .mt-neto img{width:100%;height:100%;margin:0;display:block;object-fit:cover;border-radius:0;filter:none;transform:scale(1.04)}
+.mt-neto.ph::after{content:'';position:absolute;inset:0;border-radius:50%;
+  background:radial-gradient(circle at 34% 28%,rgba(255,255,255,.4),rgba(255,255,255,0) 44%),radial-gradient(circle at 68% 80%,rgba(0,0,0,.42),rgba(0,0,0,0) 66%)}
+.mt-orb .mt-neto{position:absolute;inset:4%;width:auto;height:auto;transition:transform .6s ${EASE}}
+.mt-tile:hover .mt-orb .mt-neto{transform:scale(1.06)}
+.mt-minis .mt-neto{width:24px;height:24px;margin-left:-8px;flex-shrink:0;filter:drop-shadow(0 2px 2px rgba(40,30,20,.18));transition:margin .3s ${EASE}}
+.mt-ch:hover .mt-minis .mt-neto{margin-left:-3px}
+.mt-bdg.dl{color:var(--mute)}
+.mt-bdg.dl.busy svg{animation:phSpin .8s linear infinite;color:var(--acc)}
+.mt-bdg.dl.err{color:#dc2626;background:#fef2f2}
+.mt-netbox{display:flex;align-items:center;gap:10px;padding:8px;border-radius:10px;background:#f7f5f1;box-shadow:0 0 0 1px #ebe6de}
+.mt-netbox .mt-neto{width:44px;height:44px;flex-shrink:0}
+.mt-netbox .t{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.mt-netbox b{font:650 11.5px ${UI_FONT};color:var(--ink)}
+.mt-netbox small{font:500 10.5px ${UI_FONT};color:var(--faint);line-height:1.35}
+.mt-netbox small.err{color:#dc2626}
+.mt-netbox .spin{animation:phSpin .8s linear infinite;color:var(--acc);flex-shrink:0}
+/* çevrimiçi sekme: üst başlık sekmeleri (My library ile aynı) */
+.ph-gt{display:flex;gap:14px;overflow-x:auto;padding:0 16px;margin-bottom:8px;scrollbar-width:none;border-bottom:1px solid var(--line)}
+.ph-gt::-webkit-scrollbar{display:none}
+.ph-gt button{flex-shrink:0;height:30px;border:none;background:transparent;padding:0 1px;cursor:pointer;outline:none;font:700 10.5px ${UI_FONT};letter-spacing:.1em;text-transform:uppercase;
+  color:var(--faint);box-shadow:inset 0 -2px 0 0 transparent;transition:color .15s,box-shadow .2s}
+.ph-gt button:hover{color:var(--body)}
+.ph-gt button.on{color:var(--ink);box-shadow:inset 0 -2px 0 0 var(--acc)}
 `;
 
 // ═════════════════════════════════════════ PARÇALAR ═════════════════════════════════════════
-/** Malzeme topu (küçük resim; hazır değilken ışıltı ya da düz renk). */
+/** Malzeme topu (küçük resim; hazır değilken ışıltı ya da düz renk). Çevrimiçi bağlı malzemede kaynağın önizlemesi. */
 function Orb({ m, flat }: { m: YMat; /** hazır değilken renkli daire (ışıltı yerine) */ flat?: boolean }) {
   useMats(s => s.thumbVer);
+  if (m.net) return <NetOrb m={m} />;
   const url = matThumb(m);
   return url ? <img src={url} alt="" draggable={false} /> : flat ? <i style={{ background: m.surface === 'image' && m.proc ? m.proc.a : m.color }} /> : <span className="ld" />;
+}
+/** Henüz inmemiş dokunun topu: kaynağın önizlemesi. Yüklenince ortalama rengi malzemenin yüzey rengi olur (doku inene dek panelde o görünür). */
+function NetOrb({ m }: { m: YMat }) {
+  const n = m.net!;
+  return (
+    <span className={`mt-neto ${n.src}`}>
+      <img crossOrigin="anonymous" src={netThumb(n)} alt="" loading="lazy" draggable={false} onLoad={e => { if (!n.tone) toneFrom(m.id, e.currentTarget); }} />
+    </span>
+  );
+}
+/** Önizlemenin ortasındaki dairenin ortalama rengi. */
+function toneFrom(id: string, img: HTMLImageElement): void {
+  try {
+    const S = 24, c = document.createElement('canvas'); c.width = c.height = S;
+    const g = c.getContext('2d', { willReadFrequently: true })!;
+    g.drawImage(img, 0, 0, S, S);
+    const d = g.getImageData(0, 0, S, S).data, sum = [0, 0, 0];
+    let k = 0;
+    for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+      if ((x - 11.5) ** 2 + (y - 11.5) ** 2 > 64) continue;
+      const i = (y * S + x) * 4; sum[0] += d[i]; sum[1] += d[i + 1]; sum[2] += d[i + 2]; k++;
+    }
+    if (k) setNetTone(id, `#${sum.map(v => Math.round(v / k).toString(16).padStart(2, '0')).join('')}`);
+  } catch { /* önizleme CORS'suz geldiyse tahmini ton kalır */ }
 }
 /** Desen yönü resmi: levha + damar çizgileri; Matters = yön oku, Free = dönme okları. */
 const GrainArt = ({ g }: { g: Grain }) => (
@@ -326,6 +371,7 @@ const dimTxt = (v: number) => (v >= 1000 ? `${(v / 1000).toFixed(v % 1000 ? 1 : 
 const srcOf = (label?: string): NetSrc | null => (Object.keys(NET_SRC) as NetSrc[]).find(k => NET_SRC[k].label === label) ?? null;
 function MatCard({ m, cats, x = '50%' }: { m: YMat; cats: MatCategory[]; x?: string }) {
   const types = useMats(s => s.types), used = useMats(s => matUseCount(m.id, s));
+  const busy = useMats(s => !!s.netBusy[m.id]), netErr = useMats(s => s.netErr[m.id] ?? null);
   useMats(s => s.thumbVer);
   const [newType, setNewType] = useState<string | null>(null), [err, setErr] = useState<string | null>(null), [over, setOver] = useState(false), [wantTex, setWantTex] = useState(false);
   useEffect(() => setWantTex(false), [m.id]);
@@ -359,6 +405,18 @@ function MatCard({ m, cats, x = '50%' }: { m: YMat; cats: MatCategory[]; x?: str
         </div>
       </div>
 
+      {m.net ? (
+        <div className="mt-netbox" data-net-box={m.id}>
+          <NetOrb m={m} />
+          <div className="t">
+            <b>{NET_SRC[m.net.src].label} · CC0</b>
+            {netErr ? <small className="err">Could not download — {netErr}</small>
+              : <small>{busy ? 'Downloading colour, normal, roughness and AO…' : 'Its maps download the first time you use it'}</small>}
+          </div>
+          {busy ? <Loader2 size={16} strokeWidth={2.2} className="spin" />
+            : <button className="mt-fb" onClick={() => void fetchNetMat(m.id)}>{netErr ? 'Retry' : 'Download'}</button>}
+        </div>
+      ) : (
       <div className="mt-blk">
         <div className="dp-seg" role="tablist">
           <button className={!image && !wantTex ? 'on' : ''} onClick={() => { setWantTex(false); if (image) p({ surface: 'color', grain: 'free' }); }} title="A plain colour">Colour</button>
@@ -404,6 +462,7 @@ function MatCard({ m, cats, x = '50%' }: { m: YMat; cats: MatCategory[]; x?: str
         {err && <div style={{ font: `500 11px ${UI_FONT}`, color: '#dc2626' }}>{err}</div>}
         <input ref={fileRef} type="file" accept="image/jpeg,image/png,image/webp" hidden onChange={e => { void load(e.target.files?.[0]); e.target.value = ''; }} />
       </div>
+      )}
 
       <div className="mt-blk">
         <div className="mt-cap">Grain</div>
@@ -429,8 +488,18 @@ function MatCard({ m, cats, x = '50%' }: { m: YMat; cats: MatCategory[]; x?: str
         </div>
       </div>
 
+      {m.type === 'Lacquer' && (
+        <div className="mt-blk">
+          <div className="mt-cap">Lacquered faces</div>
+          <div className="dp-seg" data-mat-sides>
+            <button className={m.sides !== 2 ? 'on' : ''} onClick={() => p({ sides: 1 })} title="Single-sided — only the front face is lacquered">Single side</button>
+            <button className={m.sides === 2 ? 'on' : ''} onClick={() => p({ sides: 2 })} title="Double-sided — both faces are lacquered">Both sides</button>
+          </div>
+        </div>
+      )}
+
       <div className="mt-foot">
-        <span>{used ? `Used ${used}×` : 'Not used yet'}{m.srcId && srcOf(m.src) && <> · <a className="mt-src" href={NET_SRC[srcOf(m.src)!].page(m.srcId)} target="_blank" rel="noreferrer" title="Source — CC0">{m.src}</a></>}{m.srcId && m.src && !srcOf(m.src) && <> · {m.src} {m.srcId}</>}</span>
+        <span>{used ? `Used ${used}×` : 'Not used yet'}{m.net && <> · <a className="mt-src" href={NET_SRC[m.net.src].page(m.net.id)} target="_blank" rel="noreferrer" title="Source — CC0">{NET_SRC[m.net.src].label}</a></>}{m.srcId && srcOf(m.src) && <> · <a className="mt-src" href={NET_SRC[srcOf(m.src)!].page(m.srcId)} target="_blank" rel="noreferrer" title="Source — CC0">{m.src}</a></>}{m.srcId && m.src && !srcOf(m.src) && <> · {m.src} {m.srcId}</>}</span>
         <button className="mt-fb" onClick={() => duplicateMat(m.id)} title="Duplicate"><Copy size={12} strokeWidth={2} />Copy</button>
         <button className="mt-fb del" onClick={() => deleteMat(m.id)} title={used ? 'Delete — where it is used goes back to plain' : 'Delete'}><Trash2 size={12} strokeWidth={2} /></button>
       </div>
@@ -438,87 +507,21 @@ function MatCard({ m, cats, x = '50%' }: { m: YMat; cats: MatCategory[]; x?: str
   );
 }
 
-// ═════════════════════════════════════════ LAKE RENK KARTELALARI ═════════════════════════════════════════
-/** Lake topu (CSS): renk + bitişe göre parlama — 2 000 rengi WebGL ile çizmeye gerek yok, kartelada hızlı ve hafif. */
-const lacquerBall = (hex: string, finish: number): React.CSSProperties => {
-  const gloss = 1 - finish;   // 0 = mat … 1 = ayna
-  return { background: `radial-gradient(circle at 34% 28%, rgba(255,255,255,${(0.18 + gloss * 0.62).toFixed(2)}) 0%, rgba(255,255,255,0) ${Math.round(48 - gloss * 26)}%),`
-    + ` radial-gradient(circle at 68% 78%, rgba(0,0,0,.34) 0%, rgba(0,0,0,0) 62%), ${hex}` };
-};
-/** Lacquer başlığının altında: RAL Classic / RAL Design kartelaları. Renge tık → lake malzemesi (seçilen bitişle) + fırça. */
-function ColourCards({ brush }: { brush: string | null }) {
-  const mats = useMats(s => s.mats);
-  const [open, setOpen] = useState(false), [card, setCard] = useState<CardId>('ral'), [q, setQ] = useState(''), [fin, setFin] = useState(FINISHES[0].v);
-  const [data, setData] = useState<Record<CardId, CardColour[]> | null>(null), [err, setErr] = useState<string | null>(null);
-  useEffect(() => { if (open && !data) colourCards().then(setData).catch(e => setErr((e as Error).message || 'could not load')); }, [open, data]);
-  const ql = q.trim().toLowerCase().replace(/^ral\s*/, '');
-  const list = (data?.[card] ?? []).filter(c => !ql || c.code.includes(ql) || c.code.replace(/\s/g, '').includes(ql.replace(/\s/g, '')) || c.name.toLowerCase().includes(ql));
-  const groups: Array<[string, CardColour[]]> = [];
-  for (const c of list) { const g = groups[groups.length - 1]; if (g && g[0] === c.group) g[1].push(c); else groups.push([c.group, [c]]); }
-  const dots = ['#F4F8F4', '#CBD0CC', '#373F43', '#0A0A0D', '#A02128'];
-  return (
-    <div className={`cc${open ? ' open' : ''}`} data-colour-cards>
-      <div className="cc-h" onClick={() => setOpen(!open)} title="RAL colour cards — click a colour to add it as a lacquer">
-        <b>Colour cards</b><small>RAL Classic · RAL Design</small>
-        {!open && <span className="cc-dots">{dots.map(d => <i key={d} style={lacquerBall(d, 0.5)} />)}</span>}
-        <Chev s={13} cls="mt-chev" />
-      </div>
-      {open && (
-        <div className="cc-b">
-          <div className="dp-seg" role="tablist">
-            {(Object.keys(COLOUR_CARDS) as CardId[]).map(k => (
-              <button key={k} className={card === k ? 'on' : ''} onClick={() => setCard(k)} data-card={k}>{COLOUR_CARDS[k].label}{data ? ` · ${data[k].length}` : ''}</button>
-            ))}
-          </div>
-          <div className="cc-bar">
-            <label className="mt-search"><Search size={13} strokeWidth={2} />
-              <input value={q} onChange={e => setQ(e.target.value)} placeholder={card === 'ral' ? '9010, ivory…' : '080 80 10…'} spellCheck={false}
-                onKeyDown={e => { if (e.key === 'Escape') { e.stopPropagation(); setQ(''); } }} />
-            </label>
-            <div className="dp-seg" title="Finish of the lacquer you add">
-              {FINISHES.slice(0, 3).map(f => <button key={f.key} className={finishKey(fin) === f.key ? 'on' : ''} onClick={() => setFin(f.v)}>{f.label}</button>)}
-            </div>
-          </div>
-          {err ? <div className="ph-err" style={{ margin: 0 }}>Colour cards could not be loaded — {err}.</div> : !data ? <div className="mt-empty">Loading…</div> : (
-            <>
-              {groups.map(([g, cs]) => (
-                <div key={g} className="cc-g">
-                  <div className="cc-gt">{g}<span>{cs.length}</span></div>
-                  <div className="cc-grid">
-                    {cs.map(c => {
-                      const have = cardMat(c, fin, mats);
-                      return (
-                        <button key={c.code} className={`cc-sw${have && have.id === brush ? ' brush' : ''}`} onClick={() => applyCardColour(c, fin)} data-ral={c.code}
-                          title={`RAL ${c.code}${c.name ? ` ${c.name}` : ''} · ${c.hex.toUpperCase()}${have ? ' — in your library (click to paint)' : ' — click to add it as a lacquer and paint'}`}>
-                          <span className="cc-ball" style={lacquerBall(c.hex, fin)} />
-                          {have && <span className="ok"><Check size={9} strokeWidth={3} /></span>}
-                          <span className="cd">{c.code}</span>
-                          {c.name && <span className="nm">{c.name}</span>}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              ))}
-              {!list.length && <div className="mt-empty">Nothing matches “{q}”</div>}
-              <div className="cc-note">Screen colours are approximate — check against an official RAL fan deck.</div>
-            </>
-          )}
-        </div>
-      )}
-    </div>
-  );
-}
-
 // ═════════════════════════════════════════ KATEGORİ ═════════════════════════════════════════
-function CategoryBlock({ c, mats, open, cats, selId, brush, forceOpen, renaming, setRenaming, catName }: {
-  c: MatCategory; mats: YMat[]; open: boolean; cats: MatCategory[]; selId: string | null; brush: string | null; forceOpen: boolean;
-  renaming: boolean; setRenaming: (b: boolean) => void; catName: string;
+/** Sürüklenen başlık (dataTransfer'in içeriği dragover'da okunamaz — modül düzeyinde tutulur). */
+let dragCat: string | null = null;
+type Dnd = { over: string | null; setOver: (k: string | null) => void };
+const subOf = (m: YMat) => (m.net ? `${m.type}${m.net.dims ? ` · ${dimTxt(m.net.dims[0])}` : ''}`
+  : m.surface === 'image' ? `${m.type} · ${dimTxt(m.along)} × ${dimTxt(m.across)}`
+  : m.type === 'Lacquer' && m.sides ? `Lacquer · ${m.sides === 2 ? 'both sides' : 'single side'}` : m.type);
+function CategoryBlock({ c, gid, mats, open, cats, selId, brush, forceOpen, renaming, setRenaming, dnd }: {
+  c: MatCategory; gid: string; mats: YMat[]; open: boolean; cats: MatCategory[]; selId: string | null; brush: string | null; forceOpen: boolean;
+  renaming: boolean; setRenaming: (b: boolean) => void; dnd: Dnd;
 }) {
   const shown = open || forceOpen;
   const [name, setName] = useState(c.name);
   useEffect(() => setName(c.name), [c.name, renaming]);
-  const assign = useMats(s => s.assign);
+  const assign = useMats(s => s.assign), busy = useMats(s => s.netBusy), errs = useMats(s => s.netErr);
   const usedOf: Record<string, number> = {};
   for (const v of Object.values(assign)) usedOf[v] = (usedOf[v] ?? 0) + 1;
   // Ayar kartı seçili malzemenin SATIRININ (2'li) hemen altında, iki sütunu kaplayarak açılır; çentik seçili topun altında (%25 / %75).
@@ -533,24 +536,37 @@ function CategoryBlock({ c, mats, open, cats, selId, brush, forceOpen, renaming,
           <span className="mt-bdg g" title="Grain matters"><svg width="11" height="7" viewBox="0 0 11 7" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"><path d="M1 3.5h8.5M7 1l2.5 2.5L7 6" /></svg></span>
         )}
         {usedOf[m.id] ? <span className="mt-bdg u" title={`Used ${usedOf[m.id]}×`}>{usedOf[m.id]}</span> : null}
-        {m.maps?.normal && <span className="mt-bdg r" title="PBR — colour, normal, roughness and AO maps">PBR</span>}
+        {m.net ? (
+          <span className={`mt-bdg r dl${busy[m.id] ? ' busy' : errs[m.id] ? ' err' : ''}`} data-net={m.net.src}
+            title={busy[m.id] ? 'Downloading its maps…' : errs[m.id] ? `Could not download — ${errs[m.id]}` : `${NET_SRC[m.net.src].label} — its maps download the first time you use it`}>
+            {busy[m.id] ? <Loader2 size={10} strokeWidth={2.6} /> : errs[m.id] ? <AlertCircle size={10} strokeWidth={2.6} /> : <DownloadCloud size={10} strokeWidth={2.4} />}
+          </span>
+        ) : m.maps?.normal && <span className="mt-bdg r" title="PBR — colour, normal, roughness and AO maps">PBR</span>}
         <button className="mt-edit" onClick={e => { e.stopPropagation(); selectMat(m.id === selId ? null : m.id); }} aria-pressed={m.id === selId} data-mat-edit={m.id}
           title={m.id === selId ? 'Close the settings' : 'Edit — settings open below'}><Pencil size={11} strokeWidth={2.2} />{m.id === selId ? 'Close' : 'Edit'}</button>
       </div>
-      <div className="tx"><b>{m.name}</b><small>{m.surface === 'image' ? `${m.type} · ${dimTxt(m.along)} × ${dimTxt(m.across)}` : m.type}</small></div>
+      <div className="tx"><b>{m.name}</b><small>{subOf(m)}</small></div>
     </div>
   ));
   tiles.push(
-    <button key="__new" className="mt-tile mt-new" onClick={() => addMat(c.id)} title={`New material in ${catName}`}>
+    <button key="__new" className="mt-tile mt-new" onClick={() => addMat(c.id)} title={`New material in ${c.name}`}>
       <div className="mt-stage"><Plus size={20} strokeWidth={1.8} />New</div>
     </button>,
   );
   if (selIdx >= 0) tiles.splice(Math.min(tiles.length, selIdx - (selIdx % 2) + 2), 0, <MatCard key="__card" m={mats[selIdx]} cats={cats} x={selIdx % 2 ? '75%' : '25%'} />);
+  // Başlık sürüklenir: bir grubun başlığına bırakılınca o grubun sonuna, başka bir başlığa bırakılınca onun önüne geçer.
+  const drag = renaming ? {} : {
+    draggable: true,
+    onDragStart: (e: React.DragEvent<HTMLDivElement>) => { dragCat = c.id; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', c.name); e.currentTarget.classList.add('dragging'); },
+    onDragEnd: (e: React.DragEvent<HTMLDivElement>) => { dragCat = null; e.currentTarget.classList.remove('dragging'); dnd.setOver(null); },
+  };
   return (
-    <div className={`mt-cat${shown ? ' open' : ''}`} data-mat-cat={c.id}>
-      <div className="mt-ch" onClick={() => !renaming && setOpenCat(open ? null : c.id)} onDoubleClick={() => setRenaming(true)}>
+    <div className={`mt-cat${shown ? ' open' : ''}${dnd.over === `c:${c.id}` ? ' drop' : ''}`} data-mat-cat={c.id}
+      onDragOver={e => { if (!dragCat || dragCat === c.id) return; e.preventDefault(); e.dataTransfer.dropEffect = 'move'; if (dnd.over !== `c:${c.id}`) dnd.setOver(`c:${c.id}`); }}
+      onDrop={e => { const id = dragCat; if (!id) return; e.preventDefault(); dnd.setOver(null); if (id !== c.id) moveCategory(id, gid, c.id); }}>
+      <div className="mt-ch" {...drag} onClick={() => !renaming && setOpenCat(open ? null : c.id)} onDoubleClick={() => setRenaming(true)}>
         {renaming ? (
-          <input autoFocus value={name} onChange={e => setName(e.target.value)} onClick={e => e.stopPropagation()}
+          <input autoFocus value={name} onChange={e => setName(e.target.value)} onClick={e => e.stopPropagation()} onFocus={e => e.target.select()}
             onBlur={() => { renameCategory(c.id, name); setRenaming(false); }}
             onKeyDown={e => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); if (e.key === 'Escape') { e.stopPropagation(); setRenaming(false); } }} />
         ) : <><span className="mt-cn">{c.name}</span><span className="mt-cc">{mats.length}</span></>}
@@ -558,11 +574,43 @@ function CategoryBlock({ c, mats, open, cats, selId, brush, forceOpen, renaming,
           <span style={{ flex: 1 }} />
           <button className="mt-hb" onClick={e => { e.stopPropagation(); setRenaming(true); }} title="Rename"><Pencil size={12} strokeWidth={2} /></button>
           {cats.length > 1 && <button className="mt-hb del" onClick={e => { e.stopPropagation(); deleteCategory(c.id); }}
-            title={mats.length ? `Delete the heading — its materials move to ${cats.find(x => x.id !== c.id)?.name}` : 'Delete the heading'}><Trash2 size={12} strokeWidth={2} /></button>}
+            title={mats.length ? 'Delete the heading — its materials move to the first heading of the group' : 'Delete the heading'}><Trash2 size={12} strokeWidth={2} /></button>}
         </> : <span className="mt-minis">{mats.slice(0, 4).map(m => <Orb key={m.id} m={m} flat />)}</span>)}
         <Chev s={13} cls="mt-chev" />
       </div>
-      {shown && <div className="mt-grid">{tiles}{c.id === lacquerCat(cats)?.id && <ColourCards brush={brush} />}</div>}
+      {shown && <div className="mt-grid">{tiles}</div>}
+    </div>
+  );
+}
+
+// ═════════════════════════════════════════ ÜST BAŞLIK (grup) ═════════════════════════════════════════
+/** Grup: büyük harfli etiket + başlıkları. + = bu gruba yeni başlık; başlık sürüklenip etiketin üstüne bırakılınca bu gruba geçer. */
+function GroupBlock({ g, count, open, onToggle, onAdd, canDelete, renaming, setRenaming, dnd, children }: {
+  g: MatGroup; count: number; open: boolean; onToggle: () => void; onAdd: () => void; canDelete: boolean; renaming: boolean; setRenaming: (b: boolean) => void; dnd: Dnd;
+  children: React.ReactNode;
+}) {
+  const [name, setName] = useState(g.name);
+  useEffect(() => setName(g.name), [g.name, renaming]);
+  return (
+    <div className={`mt-grp${open ? ' open' : ''}`} data-mat-group={g.id}>
+      <div className={`mt-gh${dnd.over === `g:${g.id}` ? ' drop' : ''}`} onClick={() => !renaming && onToggle()} onDoubleClick={() => setRenaming(true)}
+        onDragOver={e => { if (!dragCat) return; e.preventDefault(); e.dataTransfer.dropEffect = 'move'; if (dnd.over !== `g:${g.id}`) dnd.setOver(`g:${g.id}`); }}
+        onDrop={e => { const id = dragCat; if (!id) return; e.preventDefault(); dnd.setOver(null); moveCategory(id, g.id); }}>
+        <Chev s={12} cls="mt-gchev" />
+        {renaming ? (
+          <input autoFocus value={name} onChange={e => setName(e.target.value)} onClick={e => e.stopPropagation()} onFocus={e => e.target.select()}
+            onBlur={() => { renameGroup(g.id, name); setRenaming(false); }}
+            onKeyDown={e => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); if (e.key === 'Escape') { e.stopPropagation(); setRenaming(false); } }} />
+        ) : <><span className="mt-gn">{g.name}</span><span className="mt-gc">{count}</span></>}
+        <span style={{ flex: 1 }} />
+        {!renaming && <>
+          <button className="mt-hb" onClick={e => { e.stopPropagation(); onAdd(); }} title={`New heading in ${g.name}`} data-group-add={g.id}><Plus size={13} strokeWidth={2.2} /></button>
+          <button className="mt-hb" onClick={e => { e.stopPropagation(); setRenaming(true); }} title="Rename the group"><Pencil size={12} strokeWidth={2} /></button>
+          {canDelete && <button className="mt-hb del" onClick={e => { e.stopPropagation(); deleteGroup(g.id); }}
+            title={count ? 'Delete the group — its headings move to the group above' : 'Delete the group'}><Trash2 size={12} strokeWidth={2} /></button>}
+        </>}
+      </div>
+      {open && <div className="mt-gbody">{children}</div>}
     </div>
   );
 }
@@ -579,44 +627,55 @@ function useReveal(root: React.RefObject<HTMLDivElement>, dep: unknown): void {
 }
 
 // ═════════════════════════════════════════ ÇEVRİMİÇİ KÜTÜPHANE (Poly Haven · ambientCG) ═════════════════════════════════════════
-/** Çevrimiçi kütüphane: kategori çipleri · arama · "Add to" · 2'li doku ızgarası. Tık → renk + normal + pürüzlülük + AO indirilir, kütüphaneye malzeme olur. */
+/** Çevrimiçi kütüphane — My library'nin üst başlık / başlıklarıyla (Goker, 20 Ara 2026: "API ile bağladığım başlıklar my lib başlıklarıyla aynı
+ *  olsun"). Üstte grup sekmeleri, altında o grubun başlık çipleri; çevrimiçi karşılığı olmayan başlık (lake, cam) gösterilmez. Tık → renk +
+ *  normal + pürüzlülük + AO indirilir, seçili başlığa malzeme olur. */
 const PH_PAGE = 40;
-function OnlineView({ src, cats, onShow }: { src: NetSrc; cats: MatCategory[]; onShow: (id: string) => void }) {
+function OnlineView({ src, start, onShow }: { src: NetSrc; start: string | null; onShow: (id: string) => void }) {
   const S = NET_SRC[src];
-  const mats = useMats(s => s.mats);
-  const [cat, setCat] = useState('wood'), [q, setQ] = useState(''), [target, setTarget] = useState(''), [n, setN] = useState(PH_PAGE);
+  const mats = useMats(s => s.mats), groups = useMats(s => s.groups), cats = useMats(s => s.cats);
+  const sorted = [...cats].sort((a, b) => a.order - b.order);
+  const inGroup = (gid: string) => sorted.filter(c => groupOf(c, groups) === gid && !!catNet(c)?.[src]);
+  const gs = sortedGroups(groups).filter(g => inGroup(g.id).length);
+  const first = sorted.find(c => c.id === start && !!catNet(c)?.[src]) ?? null;
+  const [gid, setGid] = useState<string | null>(first ? groupOf(first, groups) : null), [cid, setCid] = useState<string | null>(first?.id ?? null);
+  const g = gs.find(x => x.id === gid) ?? gs[0] ?? null, cl = g ? inGroup(g.id) : [], c = cl.find(x => x.id === cid) ?? cl[0] ?? null;
+  const [q, setQ] = useState(''), [n, setN] = useState(PH_PAGE);
   const [list, setList] = useState<NetAsset[] | null>(null), [err, setErr] = useState<{ text: string; id?: string } | null>(null);
   const [busy, setBusy] = useState<Record<string, boolean>>({});
+  const cKey = c ? `${c.id}|${c.name}` : '';
   useEffect(() => {
+    if (!c) { setList([]); return; }
     let alive = true;
     setList(null); setErr(null); setN(PH_PAGE);
-    netAssets(src, cat).then(l => { if (alive) setList(l); }).catch(e => { if (alive) setErr({ text: `Could not reach ${S.label} — ${(e as Error).message || 'network blocked'}.` }); });
+    netForCat(src, c).then(l => { if (alive) setList(l); }).catch(e => { if (alive) setErr({ text: `Could not reach ${S.label} — ${(e as Error).message || 'network blocked'}.` }); });
     return () => { alive = false; };
-  }, [src, cat, S.label]);
+  }, [src, cKey, S.label]);   // eslint-disable-line react-hooks/exhaustive-deps
   const ql = q.trim().toLowerCase();
   const shown = (list ?? []).filter(a => !ql || a.name.toLowerCase().includes(ql) || a.tags.some(t => t.includes(ql)));
   const add = async (a: NetAsset) => {
     const have = netAdded(a, mats);
     if (have) { onShow(have.id); return; }
-    if (busy[a.id]) return;
+    if (busy[a.id] || !c) return;
     setBusy(b => ({ ...b, [a.id]: true })); setErr(null);
-    try { await netImport(a, cat, target || null); }
+    try { await netImport(a, c.id); }
     catch (e) { setErr({ text: `${a.name} could not be downloaded — ${(e as Error).message || 'network blocked'}.`, id: a.id }); }
-    finally { setBusy(b => { const c = { ...b }; delete c[a.id]; return c; }); }
+    finally { setBusy(b => { const x = { ...b }; delete x[a.id]; return x; }); }
   };
-  const m = dimTxt;
+  if (!g || !c) return <div className="mt-empty">No heading of your library has {S.label} textures</div>;
   return (
     <>
-      <div className="ph-chips">
-        {S.cats.map(c => <button key={c.k} className={`ph-chip${cat === c.k ? ' on' : ''}`} onClick={() => setCat(c.k)}>{c.label}</button>)}
+      <div className="ph-gt" role="tablist">
+        {gs.map(x => <button key={x.id} className={x.id === g.id ? 'on' : ''} onClick={() => { setGid(x.id); setCid(null); }} data-net-group={x.id}>{x.name}</button>)}
       </div>
-      <div className="ph-bar">
+      <div className="ph-chips">
+        {cl.map(x => <button key={x.id} className={`ph-chip${x.id === c.id ? ' on' : ''}`} onClick={() => setCid(x.id)} data-net-cat={x.id}>{x.name}</button>)}
+      </div>
+      <div className="ph-bar" style={{ gridTemplateColumns: 'minmax(0,1fr)' }}>
         <label className="mt-search"><Search size={13} strokeWidth={2} />
-          <input value={q} onChange={e => { setQ(e.target.value); setN(PH_PAGE); }} placeholder="Oak, walnut, linen…" spellCheck={false}
+          <input value={q} onChange={e => { setQ(e.target.value); setN(PH_PAGE); }} placeholder={`Search ${c.name.toLowerCase()}…`} spellCheck={false}
             onKeyDown={e => { if (e.key === 'Escape') { e.stopPropagation(); setQ(''); } }} />
         </label>
-        <Sel value={target} title="Category the downloaded material goes to — Auto: by its kind (Veneer, Floor, Fabric, Metal, Wall)"
-          options={[['', 'Add to: Auto'], ...cats.map(c => [c.id, c.name] as [string, string])]} onChange={setTarget} />
       </div>
       {err && (
         <div className="ph-err">{err.text}
@@ -630,20 +689,20 @@ function OnlineView({ src, cats, onShow }: { src: NetSrc; cats: MatCategory[]; o
               const have = netAdded(a, mats), b = !!busy[a.id];
               return (
                 <button key={a.id} className="ph-tile" style={{ animationDelay: `${Math.min(i % PH_PAGE, 12) * 30}ms` }} onClick={() => void add(a)} data-ph={a.id} data-src={src}
-                  title={have ? `${a.name} — in your library (click to show it)` : `${a.name} — click to add it to your materials (CC0)`}>
+                  title={have ? `${a.name} — in your library (click to show it)` : `${a.name} — click to add it to ${c.name} (CC0)`}>
                   <div className="im">
-                    <img src={a.thumb} alt="" loading="lazy" crossOrigin="anonymous" draggable={false} />
+                    <img crossOrigin="anonymous" src={a.thumb} alt="" loading="lazy" draggable={false} />
                     <span className={`ph-act${b ? ' busy' : have ? ' done' : ''}`}>
                       {b ? <><Loader2 size={11} strokeWidth={2.4} />Adding</> : have ? <><Check size={11} strokeWidth={2.6} />Added</> : <><Plus size={11} strokeWidth={2.6} />Add</>}
                     </span>
                   </div>
-                  <div className="tx"><b>{a.name}</b><small>{a.dims ? `${m(a.dims[0])} × ${m(a.dims[1])}` : 'PBR · 1K'}</small></div>
+                  <div className="tx"><b>{a.name}</b><small>{a.dims ? `${dimTxt(a.dims[0])} × ${dimTxt(a.dims[1])}` : 'PBR · 1K'}</small></div>
                 </button>
               );
             })}
           </div>
           {shown.length > n && <button className="ph-more" onClick={() => setN(n + PH_PAGE)}>Show more · {shown.length - n}</button>}
-          {list && !shown.length && <div className="mt-empty">Nothing matches “{q}”</div>}
+          {list && !shown.length && <div className="mt-empty">{ql ? `Nothing matches “${q}”` : `No ${S.label} textures for ${c.name}`}</div>}
         </>
       )}
       <div className="ph-credit">Textures by <a href={S.home} target="_blank" rel="noreferrer">{S.label}</a> · CC0, free for any use</div>
@@ -652,12 +711,17 @@ function OnlineView({ src, cats, onShow }: { src: NetSrc; cats: MatCategory[]; o
 }
 
 // ═════════════════════════════════════════ PANEL ═════════════════════════════════════════
+const CLOSED_KEY = 'yago.materials.closedGroups';
+const savedClosed = (): string[] => { try { const v = JSON.parse(localStorage.getItem(CLOSED_KEY) ?? '[]'); return Array.isArray(v) ? v : []; } catch { return []; } };
 export const MaterialsPanel: React.FC = () => {
   const open = useDraft(s => s.matOpen), drawer = useAppStore(s => !!s.drawerEdit), chromeBottom = useChrome().bottom;
-  const loaded = useMats(s => s.loaded), cats = useMats(s => s.cats), mats = useMats(s => s.mats), openCat = useMats(s => s.openCat);
+  const loaded = useMats(s => s.loaded), groups = useMats(s => s.groups), cats = useMats(s => s.cats), mats = useMats(s => s.mats), openCat = useMats(s => s.openCat);
   const selId = useMats(s => s.selId), brush = useMats(s => s.brush), tool = useMats(s => s.tool), mode = useMats(s => s.mode);
-  const [q, setQ] = useState(''), [searching, setSearching] = useState(false), [renaming, setRenaming] = useState<string | null>(null);
-  const [view, setView] = useState<'lib' | NetSrc>('lib');
+  const brushBusy = useMats(s => (s.brush ? !!s.netBusy[s.brush] : false)), brushErr = useMats(s => (s.brush ? s.netErr[s.brush] ?? null : null));
+  const [q, setQ] = useState(''), [searching, setSearching] = useState(false), [renaming, setRenaming] = useState<string | null>(null), [renGroup, setRenGroup] = useState<string | null>(null);
+  const [view, setView] = useState<'lib' | NetSrc>('lib'), [closed, setClosedRaw] = useState<string[]>(savedClosed), [over, setOver] = useState<string | null>(null);
+  const setClosed = (v: string[]) => { setClosedRaw(v); try { localStorage.setItem(CLOSED_KEY, JSON.stringify(v)); } catch { /* özel kip */ } };
+  const openGroup = (gid: string | null) => { if (gid && closed.includes(gid)) setClosed(closed.filter(x => x !== gid)); };
   const rootRef = useRef<HTMLDivElement>(null), scrollRef = useRef<HTMLDivElement>(null), was = useRef(open);
   useEffect(() => {
     if (open) {
@@ -681,9 +745,11 @@ export const MaterialsPanel: React.FC = () => {
     return () => window.removeEventListener('keydown', key, true);
   }, [open]);
   const ql = q.trim().toLowerCase();
-  // Seçilen malzeme görünmüyorsa (Poly Haven'dan "Added" → kütüphanede göster, damlalık) liste ona kayar.
+  // Seçilen malzeme görünmüyorsa (çevrimiçi sekmeden "Added" → kütüphanede göster, damlalık) grubu açılır, liste ona kayar.
   useEffect(() => {
     if (view !== 'lib' || !selId) return;
+    const m = useMats.getState().mats.find(x => x.id === selId), c = m ? useMats.getState().cats.find(x => x.id === m.cat) : null;
+    if (c) openGroup(groupOf(c));
     const t = setTimeout(() => {
       const root = scrollRef.current, el = root?.querySelector(`[data-mat="${selId}"]`) as HTMLElement | null;
       if (!root || !el) return;
@@ -691,15 +757,16 @@ export const MaterialsPanel: React.FC = () => {
       if (r.top < b.top || r.bottom > b.bottom) el.scrollIntoView({ block: 'start', behavior: 'smooth' });
     }, 120);
     return () => clearTimeout(t);
-  }, [selId, view]);
-  useReveal(scrollRef, `${openCat}|${selId}|${brush}|${ql}|${mats.length}|${loaded}|${open}|${view}`);
+  }, [selId, view]);   // eslint-disable-line react-hooks/exhaustive-deps
+  useReveal(scrollRef, `${openCat}|${selId}|${brush}|${ql}|${mats.length}|${loaded}|${open}|${view}|${closed.join()}|${cats.length}`);
   if (drawer) return null;
 
   const catName = (id: string) => cats.find(c => c.id === id)?.name ?? '';
   const match = (m: YMat) => !ql || m.name.toLowerCase().includes(ql) || m.type.toLowerCase().includes(ql) || catName(m.cat).toLowerCase().includes(ql);
-  const sorted = [...cats].sort((a, b) => a.order - b.order);
+  const sorted = [...cats].sort((a, b) => a.order - b.order), sg = sortedGroups(groups);
   const bm = brush ? mats.find(m => m.id === brush) ?? null : null;
   const mi = MODES.findIndex(x => x.k === mode);
+  const dnd: Dnd = { over, setOver };
 
   return (
     <div ref={rootRef} className="dp-root mt" data-materials-panel="" style={{
@@ -723,13 +790,13 @@ export const MaterialsPanel: React.FC = () => {
           <button className={view === 'lib' ? 'on' : ''} onClick={() => setView('lib')} role="tab" aria-selected={view === 'lib'} data-mat-view="lib">My library</button>
           {(['ph', 'acg'] as NetSrc[]).map(k => (
             <button key={k} className={view === k ? 'on' : ''} onClick={() => { setView(k); setSearching(false); setQ(''); }} role="tab" aria-selected={view === k} data-mat-view={k}
-              title={`Free CC0 textures from ${NET_SRC[k].label} — colour, normal, roughness and AO; click one to add it to your library`}>{NET_SRC[k].label}</button>
+              title={`Free CC0 textures from ${NET_SRC[k].label}, under the same headings as your library — click one to add it`}>{NET_SRC[k].label}</button>
           ))}
         </div>
         {view === 'lib' && searching && (
           <label className="mt-search">
             <Search size={13} strokeWidth={2} />
-            <input autoFocus value={q} onChange={e => setQ(e.target.value)} placeholder="Name, type or category" spellCheck={false}
+            <input autoFocus value={q} onChange={e => setQ(e.target.value)} placeholder="Name, type or heading" spellCheck={false}
               onKeyDown={e => { if (e.key === 'Escape') { e.stopPropagation(); setQ(''); setSearching(false); } }} />
           </label>
         )}
@@ -742,7 +809,8 @@ export const MaterialsPanel: React.FC = () => {
             </div>
             <div className="t">
               <b>{tool === 'erase' ? 'Remove material' : tool === 'pick' ? 'Pick from the scene' : bm ? bm.name : 'No material'}</b>
-              <small>{tool === 'erase' ? 'Click to make plain' : tool === 'pick' ? 'Click an object' : bm ? `${catName(bm.cat)} · ${bm.type}` : 'Choose one below'}</small>
+              <small style={brushErr && tool === 'paint' ? { color: '#dc2626' } : undefined}>{tool === 'erase' ? 'Click to make plain' : tool === 'pick' ? 'Click an object'
+                : bm ? (brushBusy ? 'Downloading textures…' : brushErr ? 'Download failed — Edit to retry' : `${catName(bm.cat)} · ${bm.type}`) : 'Choose one below'}</small>
             </div>
             <div className="mt-tools">
               <button className={`mt-tool${tool === 'paint' ? ' on' : ''}`} disabled={!bm} onClick={() => setMatTool(tool === 'paint' ? null : 'paint')} aria-pressed={tool === 'paint'}
@@ -763,17 +831,29 @@ export const MaterialsPanel: React.FC = () => {
           </div>
         </div>
 
-        <div ref={scrollRef} className="mt-scroll dp-scroll">
-          {view !== 'lib' ? <OnlineView key={view} src={view} cats={sorted} onShow={id => { setView('lib'); selectMat(id); }} /> : !loaded ? <div className="mt-empty">Loading…</div> : (
+        <div ref={scrollRef} className="mt-scroll dp-scroll" onDragLeave={e => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setOver(null); }}>
+          {view !== 'lib' ? <OnlineView key={view} src={view} start={openCat} onShow={id => { setView('lib'); selectMat(id); }} /> : !loaded ? <div className="mt-empty">Loading…</div> : (
             <>
-              {sorted.map(c => {
-                const list = mats.filter(m => m.cat === c.id).filter(match);
-                if (ql && !list.length) return null;
-                return <CategoryBlock key={c.id} c={c} mats={list} open={openCat === c.id} cats={sorted} selId={selId} brush={brush} forceOpen={!!ql} catName={c.name}
-                  renaming={renaming === c.id} setRenaming={b => setRenaming(b ? c.id : null)} />;
+              {sg.map(g => {
+                const gc = sorted.filter(c => groupOf(c, groups) === g.id);
+                const blocks = gc.flatMap(c => {
+                  const list = mats.filter(m => m.cat === c.id).filter(match);
+                  if (ql && !list.length) return [];
+                  return [<CategoryBlock key={c.id} c={c} gid={g.id} mats={list} open={openCat === c.id} cats={sorted} selId={selId} brush={brush} forceOpen={!!ql}
+                    renaming={renaming === c.id} setRenaming={b => setRenaming(b ? c.id : null)} dnd={dnd} />];
+                });
+                if (ql && !blocks.length) return null;
+                return (
+                  <GroupBlock key={g.id} g={g} count={gc.length} open={!!ql || !closed.includes(g.id)} canDelete={sg.length > 1} dnd={dnd}
+                    onToggle={() => setClosed(closed.includes(g.id) ? closed.filter(x => x !== g.id) : [...closed, g.id])}
+                    onAdd={() => { openGroup(g.id); const c = addCategory('New heading', g.id); setRenaming(c.id); }}
+                    renaming={renGroup === g.id} setRenaming={b => setRenGroup(b ? g.id : null)}>
+                    {blocks.length ? blocks : <div className="mt-gempty">Drop a heading here, or add one with +</div>}
+                  </GroupBlock>
+                );
               })}
               {ql && !mats.some(match) && <div className="mt-empty">Nothing matches “{q}”</div>}
-              {!ql && <button className="mt-addcat" onClick={() => { const c = addCategory('New category'); setRenaming(c.id); }}><Plus size={13} strokeWidth={2.2} />New category</button>}
+              {!ql && <button className="mt-addgrp" onClick={() => { const g = addGroup('New group'); setRenGroup(g.id); }}><Plus size={13} strokeWidth={2.2} />New group</button>}
             </>
           )}
         </div>
