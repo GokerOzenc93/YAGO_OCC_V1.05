@@ -1,9 +1,9 @@
 import { create } from 'zustand';
 import { useShallow } from 'zustand/react/shallow';
 import * as THREE from 'three';
-import { type AxisDir, type Vec3, type LegRule, type LegFifth } from './components/Geometry';
-import type { PlinthSet, PlinthPick } from './components/PlinthService';
-import { useDraft, type PtBind, type Shape2 } from './components/Draft';
+import { type AxisDir, type Vec3, type LegRule, type LegFifth } from './Geometry';
+import type { PlinthSet, PlinthPick } from './PlinthService';
+import { useDraft, type PtBind, type Shape2 } from './Draft';
 
 export interface FaceDescriptor {
   normal: [number, number, number];
@@ -1581,7 +1581,7 @@ export function sidebarNavBack(): boolean {
 /** Motoru tembel yükleyip gövdenin panellerini yeniden üretir (tek rebuild giriş noktası). `connectorsOnly` = yalnız bağlayıcı kesicisi
  *  değişen paneller yeniden üretilir (kural / bağlayıcı / tip değişimi); hiçbiri değişmediyse iş yapılmaz. */
 export const requestRebuild = (parentId: string, opts?: { changedPanelId?: string; orderChanged?: boolean; connectorsOnly?: boolean }): Promise<void> =>
-  import('./components/PanelEngine').then(({ rebuildPanelsForParent }) => rebuildPanelsForParent(parentId, opts));
+  import('./PanelEngine').then(({ rebuildPanelsForParent }) => rebuildPanelsForParent(parentId, opts));
 
 type Xform = Pick<Shape, 'position' | 'rotation' | 'scale'>;
 /** Dönüşüm farkı: konum/dönüş eklenir, ölçek çarpılır (grup üyeleri ve sürüklenen gövdenin panelleri). */

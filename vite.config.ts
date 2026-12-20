@@ -36,7 +36,7 @@ export default defineConfig({
     }
   },
   assetsInclude: ['**/*.wasm'],
-  // Kesim işçisi (src/components/CutWorker.ts) ES modülü olarak paketlenir: OCC paketini içe aktarır.
+  // Kesim işçisi (src/cad/CutWorker.ts) ES modülü olarak paketlenir: OCC paketini içe aktarır.
   worker: { format: 'es' },
   server: {
     headers: {

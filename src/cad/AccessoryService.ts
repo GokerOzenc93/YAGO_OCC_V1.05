@@ -5,11 +5,12 @@
       Hazır ayaklar üretici föylerinden (LEG_CATALOG). 4) AYAK DİZİLİMİ (Accessories › Leg layout; LegPreset) ayaktan bağımsızdır → `legsFromPreset`.
    5) Katmanlar: parça rengi. 6) Delik kesicileri (`holeCutterOf`): ayak · ray · menteşe · askı ortak kullanır. */
 import * as THREE from 'three';
+import { LIB_DBS, cloudLib, libDbName } from '../Cloud';
 import { mergeGeometries, toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import {
   type AccessoryLayer, type AccessoryModel, type AccessoryUnit, type CavityBox, type Connector, type HoleSpec, type LegHole, type LegKind, type LegModel, type LegModelPart, type LegRep,
   type ConnectorLayoutSet, type DrawerBox, type DrawerRail, type Hanger, type Hinge, type HingeSet, type Lift, type LegPartRole, type LegPreset, type PanelHole, type PanelTypeConfig, type EdgeBandConfig, normalizeEdgeBandConfig, normalizePanelTypeConfig, useAppStore,
-} from '../store';
+} from './store';
 import { type AxisDir, type Vec3, convertReplicadToThreeGeometry, genId, initReplicad, round1, type LegFifth, type LegRule, standardLegRules, standardOf } from './Geometry';
 
 /* ───────────────────────────── Biçimler ───────────────────────────── */
@@ -198,8 +199,10 @@ function dwgNote(rep: DwgReport, unit: AccessoryUnit): string {
 }
 
 /* ───────────────────────────── Kalıcılık (IndexedDB) ───────────────────────────── */
-const DB_NAME = 'yago-accessories', DB_VERSION = 3;   // v2: `layers` · v3: `connectors` + `settings` (panel tipi kuralları)
-const STORES = ['models', 'legModels', 'legPresets', 'layers', 'connectors', 'settings'] as const;
+/* Veritabanı adı / sürümü / depoları Cloud.LIB_DBS'te (bulut eşitlemesi aynı veritabanına yazar): v2 `layers` · v3 `connectors` + `settings`.
+   Ad firmaya özeldir (libDbName); her yazma / silme buluta da gider (cloudLib) → firma klasörü / kutuphane / aksesuar / <depo> / <kayıt>. */
+const DB_VERSION = LIB_DBS.aksesuar.version;
+const STORES = LIB_DBS.aksesuar.stores;
 type StoreName = typeof STORES[number];
 type ModelRecord = AccessoryModel & { bytes: ArrayBuffer };
 let dbPromise: Promise<IDBDatabase | null> | null = null;
@@ -208,7 +211,7 @@ function openDb(): Promise<IDBDatabase | null> {
   dbPromise = new Promise(resolve => {
     try {
       if (typeof indexedDB === 'undefined') { resolve(null); return; }
-      const req = indexedDB.open(DB_NAME, DB_VERSION);
+      const req = indexedDB.open(libDbName('aksesuar'), DB_VERSION);
       req.onupgradeneeded = () => { const db = req.result; for (const s of STORES) if (!db.objectStoreNames.contains(s)) db.createObjectStore(s, { keyPath: 'id' }); };
       req.onsuccess = () => resolve(req.result);
       req.onerror = () => { console.warn('[YAGO] accessories: IndexedDB unavailable', req.error); resolve(null); };
@@ -226,10 +229,12 @@ async function idbGetAll<T>(store: StoreName): Promise<T[]> {
 async function idbPut(store: StoreName, value: unknown): Promise<void> {
   const db = await openDb(); if (!db) return;
   await new Promise<void>(resolve => { const tx = db.transaction(store, 'readwrite'); tx.objectStore(store).put(value); tx.oncomplete = () => resolve(); tx.onerror = () => resolve(); });
+  cloudLib.put('aksesuar', store, value);
 }
 async function idbDelete(store: StoreName, id: string): Promise<void> {
   const db = await openDb(); if (!db) return;
   await new Promise<void>(resolve => { const tx = db.transaction(store, 'readwrite'); tx.objectStore(store).delete(id); tx.oncomplete = () => resolve(); tx.onerror = () => resolve(); });
+  cloudLib.del('aksesuar', store, id);
 }
 
 /** Kütüphane kaydı yaz / sil (ConnectorService: bağlayıcılar + panel tipi ayarı aynı veritabanını kullanır). */

@@ -8,7 +8,7 @@ import {
   requestRebuild, sceneSwap, shapeById, useAppStore,
   type BayDraft, type BayDrawerPlan, type CavityPick, type CornerKey, type DoorPick, type DrawerBayConfig, type GapSpec, type JoinPass, type PanelTypeId, type QuickBodyConfig, type QuickBodyRails,
   type RailSpec, type BayFillerShape, BAY_DEFAULTS, DEFAULT_QUICK_BODY, rememberBay,
-} from '../store';
+} from './store';
 import { type ExtrudeStep, type Vec3, applyShapeChanges, dominantAxisLabel, genId, getFacesAndGroups, getShapeMatrix, localBboxOf, rebuildBodySolid } from './Geometry';
 import {
   type FaceCtx, bodyLocalBox, panelLocalBox, panelShape, planeAxes, slabOf, vfOnFace,

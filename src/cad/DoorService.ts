@@ -2,7 +2,7 @@ import {
   type CavityBox, type DoorAlign, type DoorBond, type DoorBoundRef, type DoorBounds, type DoorEdgeGaps, type DoorGroup, type DoorJointRef,
   type DoorLeafSplit, type DoorNode, type DoorPick, type DoorRect, type DoorType, type GapSpec, type PanelGroup, type Shape, type VirtualFace,
   panelOfVf, requestRebuild, shapeById, useAppStore,
-} from '../store';
+} from './store';
 import { type Vec3, genId, round1 } from './Geometry';
 import { clipHalfPlane, panelHasRotation, polyArea } from './Geometry';
 // DİKKAT: DoorService ↔ PanelGroupService döngüsel import — üst düzeyde PanelGroupService bağlarını okuma (TDZ); yalnız fonksiyon içinde.

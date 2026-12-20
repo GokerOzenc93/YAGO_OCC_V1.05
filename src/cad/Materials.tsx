@@ -9,7 +9,7 @@ import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { useThree } from '@react-three/fiber';
 import { AlertCircle, Check, ChevronRight, DownloadCloud, Copy, Eraser, ExternalLink, Loader2, Paintbrush, Pencil, Pipette, Plus, RotateCw, Search, Trash2, Upload, X } from 'lucide-react';
-import { useAppStore, useChrome, MAT_W, PANEL_SLIDE, playPanelEntrance, type SceneToolStatus } from '../store';
+import { useAppStore, useChrome, MAT_W, PANEL_SLIDE, playPanelEntrance, type SceneToolStatus } from './store';
 import { useDraft, setMatOpen } from './Draft';
 import { P, PANEL_CSS } from './DraftView';
 import { UI_FONT, MONO_FONT } from './Ui';

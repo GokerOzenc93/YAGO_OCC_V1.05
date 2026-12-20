@@ -2,14 +2,13 @@ import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react'
 import { Plus, ChevronRight, ChevronLeft, Trash2, X, Check } from 'lucide-react';
 import { createPortal } from 'react-dom';
 import { create as createStore } from 'zustand';
-import { createClient } from '@supabase/supabase-js';
 import * as THREE from 'three';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { PerspectiveCamera, OrbitControls } from '@react-three/drei';
 import {
   useStoreFields, shapeById, ViewMode, type Shape, Tool, useAppStore, requestRebuild, type SceneToolStatus, type NavEntry, useSidebarNav, navLevelsOf,
   sidebarNavBack, escapeOwners, CHROME_H, useChrome, PANEL_SLIDE, playPanelEntrance, frameStats, liveFrames, frameKicks, canvasSnapshot, entryGate,
-} from '../store';
+} from './store';
 import {
   createReplicadBox, convertReplicadToThreeGeometry, evaluateExpression,
   applyShapeChanges, FACE_KINDS, FACE_KIND_LABEL, FACE_ROLES, FACE_ROLE_LABEL, type FaceKind, type FaceRole, faceRoleText, listen,
@@ -23,6 +22,8 @@ import { DraftStatus, SnapGlyph, exitFace, sessionDirty } from './DraftView';
 import {
   useDim, dimActive, dimRoute, dimEscape, dimDelete, dimUndo, dimTextEntry, dimWantsEnter, isDimCommand, startDim, cancelDim, useDimCommandStatus, useDimIdleStatus,
 } from './Dim';
+import { type CatalogItem, catalogService, saveProject, useDoc } from './ProjectFile';
+import { isAdmin, useSession } from '../Cloud';
 
 /* Uygulama kabuğu: tasarım jetonları, ErrorBoundary, ikonlar, durum çubuğu (komut yankısı + FPS + nesne yakalama), üst araç çubuğu ve sol kenar çubuğu. */
 
@@ -701,7 +702,7 @@ export const SidebarRail: React.FC<{ activeTab: SidebarTab; hasShape: boolean }>
 };
 
 /* ───────── İKONLAR ─────────
-   Tüm düğme ikonları src/icons/<ad>.svg dosyalarıdır (24 birimlik ızgara, stroke="currentColor"); derlemede metin olarak gömülür —
+   Tüm düğme ikonları src/cad/icons/<ad>.svg dosyalarıdır (24 birimlik ızgara, stroke="currentColor"); derlemede metin olarak gömülür —
    ağ isteği yok, eksik dosyada boş düğme yok. Çizgi kalınlığı ekran pikseline göre (--sw) hesaplanır: her boyutta aynı ince/kalın denge.
    SVG içi sınıflar: b = kalın, t = ince, r = kırmızı (kritik / yıkıcı), o = turuncu (ekleme); .mute (pasif düğme) renkleri siyaha indirir. */
 export type IconName =
@@ -721,7 +722,7 @@ export type IconName =
   | 'snap-midpoint' | 'snap-nearest' | 'snap-perpendicular' | 'snap-quadrant' | 'snap-tangent' | 'undo' | 'unpin'
   | 'space' | 'space-wall' | 'space-column' | 'space-beam' | 'space-door' | 'space-window' | 'space-ledge' | 'space-niche' | 'space-split'
   | 'view-solid' | 'view-wireframe' | 'view-xray' | 'view-render' | 'window';
-const ICON_FILES = import.meta.glob('../icons/*.svg', { query: '?raw', import: 'default', eager: true }) as Record<string, string>;
+const ICON_FILES = import.meta.glob('./icons/*.svg', { query: '?raw', import: 'default', eager: true }) as Record<string, string>;
 const ICON_SRC: Record<string, { svg: string; vb: number }> = {};
 for (const [path, svg] of Object.entries(ICON_FILES)) {
   ICON_SRC[path.slice(path.lastIndexOf('/') + 1, -4)] = { svg, vb: Number(/viewBox="0 0 ([\d.]+)/.exec(svg)?.[1] ?? 24) };
@@ -1581,7 +1582,14 @@ export const Toolbar: React.FC<{ onOpenCatalog: () => void }> = ({ onOpenCatalog
   );
   const noSel = !selectedShapeId;
   const { phone } = useChrome();
-  const runMenu = (label: string) => { const vm = MENU_ACTIONS[label], dc = MENU_COMMANDS[label]; if (vm) s.setViewMode(vm); if (dc) dimRoute(dc); };
+  const runMenu = (label: string) => {
+    const vm = MENU_ACTIONS[label], dc = MENU_COMMANDS[label]; if (vm) s.setViewMode(vm); if (dc) dimRoute(dc);
+    if (label === 'Save') void saveProject();
+  };
+  // Açık çizim (ERP'deki ana liste satırı) ve firma — başlıktaki yol + kayıt durumu.
+  const companyName = useSession(x => x.company?.name) ?? '—';
+  const doc = useDoc();
+  const docTitle = doc.job ? `#${doc.job.no} · ${doc.job.name}` : 'Untitled';
 
   return (
     <CapHideCtx.Provider value={phone}>
@@ -1591,9 +1599,17 @@ export const Toolbar: React.FC<{ onOpenCatalog: () => void }> = ({ onOpenCatalog
           <img src="/yago_logo.png" alt="YAGO" style={{ height: phone ? '20px' : '26px', width: 'auto', objectFit: 'contain', flexShrink: 0 }} />
           {phone ? <PhoneMenu run={runMenu} /> : <>
             <VLine h={20} m="0" o={0.18} />
-            <Breadcrumb label="Company" value="Göker İnşaat" color="#d9540a" />
+            <Breadcrumb label="Company" value={companyName} color="#d9540a" />
+            {doc.job?.customer_name && <><VLine h={20} m="0" o={0.18} /><Breadcrumb label="Customer" value={doc.job.project_name ? `${doc.job.customer_name} · ${doc.job.project_name}` : doc.job.customer_name} color={T.textBody} /></>}
             <VLine h={20} m="0" o={0.18} />
-            <Breadcrumb label="Project" value="Drawing1" color={T.textStrong} />
+            <Breadcrumb label="Job" value={docTitle} color={T.textStrong} />
+            {/* Kayıt durumu: kaydediliyor · kaydedilmemiş değişiklik · son işlem notu. */}
+            <span title={doc.savedAt ? `Last saved ${new Date(doc.savedAt).toLocaleString()}` : 'Not saved yet'}
+              style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: '11.5px', letterSpacing: TS.ls, whiteSpace: 'nowrap',
+                color: doc.note?.tone === 'err' ? '#b91c1c' : doc.saving ? T.textMute : doc.note ? '#15803d' : doc.dirty ? '#c2410c' : T.textFaint }}>
+              {(doc.saving || doc.dirty || doc.note) && <span style={{ width: 6, height: 6, borderRadius: 99, background: 'currentColor', opacity: doc.saving ? 0.5 : 0.9 }} />}
+              {doc.saving ? 'Saving…' : doc.note ? doc.note.text : doc.dirty ? 'Unsaved changes' : doc.savedAt ? 'Saved' : ''}
+            </span>
           </>}
           <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0 }}>
             {!phone && <div style={{ position: 'relative', display: 'flex', alignItems: 'center', marginBottom: '13px' }}>
@@ -1622,7 +1638,7 @@ export const Toolbar: React.FC<{ onOpenCatalog: () => void }> = ({ onOpenCatalog
               <IconButton icon="settings" title="Settings" />
               <IconButton icon="help" title="Help" />
               <GroupSep />
-              <IconButton icon="exit" title="Exit" tone="exit" />
+              <IconButton icon="exit" title="Back to the panel" tone="exit" onClick={() => doc.exit?.()} />
             </CapGroup>
           </div>
         </div>
@@ -1666,7 +1682,7 @@ export const Toolbar: React.FC<{ onOpenCatalog: () => void }> = ({ onOpenCatalog
         </div>}
 
         <div className={phone ? 'tb-scroll' : undefined} style={phone ? { ...TOOL_ROW, height: `${PH_TOOL_H}px`, padding: '0 8px' } : TOOL_ROW}>
-          <CapGroup label="File"><TBtn icon="file-new" label="New (Ctrl+N)" /><TBtn icon="save" label="Save (Ctrl+S)" /><TBtn icon="save-as" label="Save As" /></CapGroup>
+          <CapGroup label="File"><TBtn icon="file-new" label="New (Ctrl+N)" /><TBtn icon="save" label={doc.saving ? 'Saving…' : 'Save to the cloud (Ctrl+S)'} active={doc.dirty} disabled={doc.saving || !doc.job} onClick={() => void saveProject()} /><TBtn icon="save-as" label="Save As" /></CapGroup>
           <CapSep />
           <CapGroup label="History"><TBtn icon="undo" label="Undo (Ctrl+Z)" /><TBtn icon="redo" label="Redo (Ctrl+Y)" /></CapGroup>
           <CapSep />
@@ -2579,32 +2595,7 @@ export const Sidebar: React.FC<{ parametersContent: React.ReactNode; assemblyCon
 };
 
 // ═════════════════════════════════════════════ KATALOG + PARAMETRE PANELİ ═════════════════════════════════════════════
-/* Supabase katalog paneli ve parametre paneli (uygulama kökü main.tsx'te). */
-
-const supabaseUrl = import.meta.env.VITE_SUPABASE_URL;
-const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY;
-export const supabase = supabaseUrl && supabaseAnonKey ? createClient(supabaseUrl, supabaseAnonKey) : null;
-
-export interface CatalogItem {
-  id: string; code: string; description: string; tags: string[];
-  geometry_data: any; shape_parameters?: any;
-  preview_image?: string; created_at: string; updated_at: string;
-}
-// Supabase yapılandırılmamışsa yerel kip: katalog boş, silme yapılmaz.
-export const catalogService = {
-  async getAll(): Promise<CatalogItem[]> {
-    if (!supabase) return [];
-    const { data, error } = await supabase.from('geometry_catalog').select('*').order('created_at', { ascending: false });
-    if (error) { console.error('Error fetching catalog items:', error); return []; }
-    return data || [];
-  },
-  async delete(id: string): Promise<boolean> {
-    if (!supabase) return false;
-    const { error } = await supabase.from('geometry_catalog').delete().eq('id', id);
-    if (error) { console.error('Error deleting catalog item:', error); return false; }
-    return true;
-  },
-};
+/* Dolap kataloğu (bulut: ProjectFile.catalogService) ve parametre paneli. */
 
 const PREVIEW_BOX = 'w-full aspect-square rounded-lg overflow-hidden bg-gradient-to-br from-slate-100 to-slate-200';
 const createGeometryFromType = (type: string, p: any = {}): THREE.BufferGeometry => {
@@ -2640,8 +2631,19 @@ const ACTION_BTN = 'px-3 py-1.5 text-xs font-medium rounded transition-all flex 
 const TAG_BTN = 'w-full text-left px-3 py-2 text-xs font-medium rounded transition-colors flex items-center justify-between';
 type CatalogPanelProps = {
   isOpen: boolean; onClose: () => void; onLoad: (item: CatalogItem) => void | Promise<void>; onDelete: (id: string) => void; items: CatalogItem[];
+  /** kataloğa kayıt eklendi (liste yenilensin) */ onSaved?: () => void | Promise<void>;
 };
-export const CatalogPanel: React.FC<CatalogPanelProps> = ({ isOpen, onClose, onLoad, onDelete, items }) => {
+const CAT_INPUT = 'h-8 px-2.5 text-xs rounded-md border border-stone-300 bg-white text-slate-800 outline-none focus:border-orange-500 focus:ring-2 focus:ring-orange-200';
+export const CatalogPanel: React.FC<CatalogPanelProps> = ({ isOpen, onClose, onLoad, onDelete, items, onSaved }) => {
+  // KATALOĞA EKLE: sahnede seçili gövde (panelleri, kapakları, çekmeceleriyle) firmanın bulut kataloğuna yazılır.
+  const selectedBody = useAppStore(st => { const b = shapeById(st.selectedShapeId, st.shapes); return b && b.type !== 'panel' && !b.parameters?.drawerUnitId ? b : null; });
+  const [add, setAdd] = useState<{ code: string; description: string; tags: string; busy: boolean; err: string | null } | null>(null);
+  const saveToCatalog = async () => {
+    if (!add || !selectedBody || add.busy) return;
+    setAdd({ ...add, busy: true, err: null });
+    try { await catalogService.saveBody(selectedBody.id, { code: add.code, description: add.description, tags: add.tags.split(',') }); setAdd(null); await onSaved?.(); }
+    catch (e) { setAdd(a => (a ? { ...a, busy: false, err: (e as Error).message } : a)); }
+  };
   const [selectedTag, setSelectedTag] = useState<string | null>(null);
   const [selectedItem, setSelectedItem] = useState<CatalogItem | null>(null);
   const [position, setPosition] = useState({ x: 0, y: 0 });
@@ -2659,8 +2661,10 @@ export const CatalogPanel: React.FC<CatalogPanelProps> = ({ isOpen, onClose, onL
   if (!isOpen) return null;
 
   const insertSelected = () => { if (selectedItem) { onLoad(selectedItem); setSelectedItem(null); } };
+  // Yago'nun varsayılan kataloğundaki kayıt firmaca silinemez (yalnız Yago girişi siler).
+  const canDelete = !!selectedItem && (selectedItem.scope !== 'default' || isAdmin());
   const deleteSelected = () => {
-    if (selectedItem && confirm(`Delete "${selectedItem.code}"?`)) { onDelete(selectedItem.id); setSelectedItem(null); }
+    if (selectedItem && canDelete && confirm(`Delete "${selectedItem.code}"?`)) { onDelete(selectedItem.id); setSelectedItem(null); }
   };
   const actionBtn = (enabled: boolean, cls: string, onClick: () => void, icon: React.ReactNode, label: string) => (
     <button onClick={onClick} disabled={!enabled}
@@ -2682,13 +2686,28 @@ export const CatalogPanel: React.FC<CatalogPanelProps> = ({ isOpen, onClose, onL
         <div className="drag-handle flex items-center justify-between px-5 py-4 cursor-grab active:cursor-grabbing">
           <h1 className="text-xl font-bold text-slate-900">Geometry Catalog</h1>
           <div className="flex items-center gap-2">
+            {actionBtn(!!selectedBody, 'bg-white text-orange-700 border border-orange-300 hover:bg-orange-50',
+              () => setAdd(add ? null : { code: '', description: '', tags: '', busy: false, err: null }), <Check size={14} strokeWidth={2} />, 'Add selected body')}
             {actionBtn(!!selectedItem, 'bg-orange-600 text-white hover:bg-orange-700', insertSelected, <Plus size={14} strokeWidth={2} />, 'Insert')}
-            {actionBtn(!!selectedItem, 'bg-orange-400 text-white hover:bg-orange-500', deleteSelected, <Trash2 size={14} strokeWidth={2} />, 'Delete')}
+            {actionBtn(canDelete, 'bg-orange-400 text-white hover:bg-orange-500', deleteSelected, <Trash2 size={14} strokeWidth={2} />, 'Delete')}
             <button onClick={onClose} className="p-1.5 rounded hover:bg-stone-200 transition-colors ml-1"><X size={16} className="text-slate-700" /></button>
           </div>
         </div>
+        {add && selectedBody && (
+          <div className="mx-5 mb-4 p-3 rounded-lg border border-orange-200 bg-orange-50/60 flex flex-wrap items-center gap-2">
+            <span className="text-xs font-semibold text-slate-700 mr-1">Save “{selectedBody.parameters?.name || selectedBody.id}” to the catalog</span>
+            <input className={`${CAT_INPUT} w-32`} placeholder="Code (e.g. ALT-60)" value={add.code} autoFocus onChange={e => setAdd({ ...add, code: e.target.value })} />
+            <input className={`${CAT_INPUT} flex-1 min-w-[160px]`} placeholder="Description" value={add.description} onChange={e => setAdd({ ...add, description: e.target.value })}
+              onKeyDown={e => { if (e.key === 'Enter') void saveToCatalog(); }} />
+            <input className={`${CAT_INPUT} w-44`} placeholder="Categories, comma separated" value={add.tags} onChange={e => setAdd({ ...add, tags: e.target.value })} />
+            {actionBtn(!add.busy && !!add.code.trim(), 'bg-orange-600 text-white hover:bg-orange-700', () => void saveToCatalog(), <Check size={14} strokeWidth={2} />, add.busy ? 'Saving…' : 'Save')}
+            {add.err && <span className="w-full text-xs text-red-700">{add.err}</span>}
+          </div>
+        )}
         <div className="flex-1 flex overflow-hidden">
           <div className="flex-1 overflow-x-auto px-5 pb-5">
+            {!filteredItems.length && <div className="h-40 flex items-center justify-center text-xs text-slate-500 text-center leading-relaxed">
+              The catalog is empty.<br />Select a body in the scene and use “Add selected body” to save it here.</div>}
             <div className="flex gap-3">
               {filteredItems.map(item => (
                 <div key={item.id} onClick={() => setSelectedItem(item)}
@@ -2699,6 +2718,7 @@ export const CatalogPanel: React.FC<CatalogPanelProps> = ({ isOpen, onClose, onL
                     : <GeometryPreview geometryData={item.geometry_data} />}
                   <div className="mt-2">
                     <h3 className="font-semibold text-slate-900 text-xs leading-tight">{item.code} / {item.description || 'No description'}</h3>
+                    {item.scope === 'default' && <span className="inline-block mt-1 text-[9px] font-semibold uppercase tracking-wider text-stone-500">Yago catalog</span>}
                   </div>
                 </div>
               ))}

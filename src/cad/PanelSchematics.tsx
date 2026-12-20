@@ -10,7 +10,7 @@ import {
 import { UI_FONT } from './Ui';
 import {
   type DoorType, type BackPlacement, type Shape, type CavityBox, type PanelGroup, type DoorAlign, type DoorGroup, type BackGroup, type BackEdgeRel,
-} from '../store';
+} from './store';
 import {
   passiveGapIndex, memberThicknessesOf, groupFacing, panelStarts, traceMaskLoops, boxSpan, gapMode, type EdgeKey, type SolvedNode, treeLeaves,
   type SplitOf, findParent,

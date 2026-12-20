@@ -5,7 +5,7 @@ import { type BrepTriInfo, cutShape, geometryFromMeshData, meshDataOf } from './
 import {
   type VirtualFace, type FaceDescriptor, type Shape, shapeById, requestRebuild, vfOfPanel, type RefFacePick,
   type RailStripSpec, type RailExt, type RailExtTarget, type QuickBand, type QuickEdge, type SketchFeature, useAppStore,
-} from '../store';
+} from './store';
 import {
   type Shape2, profileLoops, scaleShapeXY, moveShape, resolveParam, solveDimsX, hasDims, bindsOf, prefsOf, tessellate, useDraft, pointInPoly, signedArea,
 } from './Draft';

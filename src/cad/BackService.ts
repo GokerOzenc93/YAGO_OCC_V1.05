@@ -2,7 +2,7 @@ import {
   type BackAlign, type BackBoundRef, type BackBounds, type BackEdgeGaps, type BackEdgeRel, type BackGroup, type BackJointRef, type BackNode,
   type BackPick, type BackPlacement, type BackRect, type CavityBox, type GapSpec, type PanelGroup, type Shape, type VirtualFace,
   panelOfVf, requestRebuild, shapeById, useAppStore,
-} from '../store';
+} from './store';
 import * as THREE from 'three';
 import { type Vec3, genId, round1 } from './Geometry';
 import { clipHalfPlane, footprintGeometry, localBboxOf, panelHasRotation, polyArea } from './Geometry';

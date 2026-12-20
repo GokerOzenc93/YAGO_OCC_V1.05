@@ -8,7 +8,7 @@ import type { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js
 import type { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js';
 import type { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import type { FullScreenQuad } from 'three/examples/jsm/postprocessing/Pass.js';
-import { useAppStore, ViewMode } from '../store';
+import { useAppStore, ViewMode } from './store';
 import { UI_FONT, MONO_FONT } from './Ui';
 import { wallCollisionSegments } from './Space';
 

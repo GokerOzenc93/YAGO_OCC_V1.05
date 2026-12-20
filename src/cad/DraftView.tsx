@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Line, Html } from '@react-three/drei';
 import { useThree, useFrame } from '@react-three/fiber';
-import { useAppStore, OrthoMode, SnapType, type Shape, type SketchFeature, childPanelsOf, requestRebuild, shapeById, vfOfPanel } from '../store';
+import { useAppStore, OrthoMode, SnapType, type Shape, type SketchFeature, childPanelsOf, requestRebuild, shapeById, vfOfPanel } from './store';
 import {
   createFaceHighlightGeometry, sketchFrameGeometry, genId, getFacesAndGroups, getShapeMatrix, groupIndexOfFace, placeSketchShapes,
   rebuildBodySolid, setSketchSuppressed, sketchFrameOf, sketchVarsOf, SKETCH_HIDDEN_VARS, fitDrivenBody, shiftBodyLocal, type SketchFrame, toVector3, listen,
@@ -23,7 +23,7 @@ import {
   dimPointerClick, dimPointerLeave, dimPointerMove, dragDimTo, drawDim, endDimDrag, rctx, selectDim, setDimStyle, setStyleOpen, useDim, wppAt,
 } from './Dim';
 import { Icon, type IconName } from './Ui';
-import { useChrome, PANEL_W, PANEL_SLIDE, useLeftInset, leftInsetNow, leftVisualInset, playPanelEntrance } from '../store';
+import { useChrome, PANEL_W, PANEL_SLIDE, useLeftInset, leftInsetNow, leftVisualInset, playPanelEntrance } from './store';
 
 /* 2B ÇİZİM GÖRÜNÜMÜ — Draft.ts çekirdeğinin sahne katmanı (DraftLayer) ve sağdaki Sketch paneli. Dosyanın sonunda 3B ölçülendirme görünümü (DimLayer).
    Fare (komut etkinken): sol tık nokta / nesne, sağ tık (sürüklemeden) Enter, sağ sürükle kaydır, tekerlek yakınlaş. */
@@ -295,7 +295,7 @@ const UcsIcon: React.FC<{ matrix: THREE.Matrix4 }> = ({ matrix }) => {
     </group>
   );
 };
-/** Nesne yakalama işareti — standart CAD şekilleri, src/icons/snap-*.svg (20 birim). */
+/** Nesne yakalama işareti — standart CAD şekilleri, src/cad/icons/snap-*.svg (20 birim). */
 export const SnapGlyph: React.FC<{ kind: SnapKind; size?: number; color?: string }> = ({ kind, size = 20, color = COL.hi }) => (
   <Icon name={`snap-${kind}` as IconName} size={size} color={color} stroke={(1.9 * size) / 20} />
 );
@@ -1332,7 +1332,7 @@ export const DraftLayer: React.FC = () => {
 };
 
 // ═════════════════════════════════════════════════ 3. DRAWING PANELİ ══════════════════════════════════════════════════
-/** Panel ikonları src/icons/draw-*.svg dosyalarıdır (Ui.tsx'teki Icon): komut kimliği → dosya adı (LINE → draw-line, ARC_SCE → draw-arc-sce). */
+/** Panel ikonları src/cad/icons/draw-*.svg dosyalarıdır (Ui.tsx'teki Icon): komut kimliği → dosya adı (LINE → draw-line, ARC_SCE → draw-arc-sce). */
 const DICON_ALIAS: Record<string, IconName> = { look: 'eye', check: 'check', close: 'close', caret: 'caret', ortho: 'ortho', polar: 'polar' };
 const DIcon: React.FC<{ name: string; size?: number }> = ({ name, size = 26 }) => (
   <Icon name={DICON_ALIAS[name] ?? (`draw-${name.toLowerCase().replace(/_/g, '-')}` as IconName)} size={size} />
