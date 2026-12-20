@@ -3285,28 +3285,42 @@ function setOpenEnv(env: THREE.Texture) {
   for (const x of OMATS.values()) if (x.envMap !== env) { x.envMap = env; x.needsUpdate = true; }
 }
 /** Kapı / pencere malzemeleri (kanat / panel rengi modele göre). Tonlar bilerek ayrık: kasa / pervaz, kanat, PVC, çıta / oluk birbirinden
- *  ve duvardan ayrılsın. Kemer köşesi dolgusu duvar malzemesini kullanır. */
+ *  ve duvardan ayrılsın. Kemer köşesi dolgusu duvar malzemesini kullanır.
+ *  Goker (20 Ara 2026): "pencere ve kapılar renderlı görünümde duvarlar ve paneller kadar net çıkmıyor; plastik, cam ve kulplara güzel,
+ *  kaliteli malzeme ata". Hepsi fiziksel malzeme (MeshPhysical): PVC = saten plastik + ince vernik tabakası (clearcoat) — ışığı yumuşak
+ *  toplar, saf beyaz değil (render'da güneşte kireç gibi patlamasın, profil hatları okunsun); kanat / pervaz = saten boya; kollar = gerçek
+ *  metal (krom ayna gibi, siyah saten eloksal, fırçalı pirinç). Cam: görünüşte saydam ince levha; RENDER EŞİ (`userData.rtBase`) gerçek
+ *  cam — ışık geçirgen (transmission), kırılma indisi 1,52, kenarda hafif yeşil — ışın izlemede yansıma + kırılma, rasterde de geçirgen. */
 function openMat(m: OMat, col?: string): THREE.Material {
   if (m === 'wall') return spaceMats().wall.base;
   const key = m + (col ?? '');
   const hit = OMATS.get(key);
   if (hit) return hit;
   // Yüzler derinlikte hafif geri itilir (duvar malzemesi gibi): kontur çizgileri yüzle aynı derinlikte kavga edip kaybolmasın.
-  const std = (p: THREE.MeshStandardMaterialParameters) => new THREE.MeshStandardMaterial({
+  const phys = (p: THREE.MeshPhysicalMaterialParameters) => new THREE.MeshPhysicalMaterial({
     side: THREE.DoubleSide, envMap: OENV, envMapIntensity: 0.9, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1, ...p });
-  const x = m === 'glass' ? std({ color: '#a9c6d8', roughness: 0.03, metalness: 0.2, transparent: true, opacity: 0.42, depthWrite: false, envMapIntensity: 1.6 })
-    : m === 'metal' ? std({ color: '#1b1b1d', roughness: 0.3, metalness: 0.7 })
-    : m === 'chrome' ? std({ color: '#c9ccd1', roughness: 0.2, metalness: 0.9 })
-    : m === 'gold' ? std({ color: '#b48f45', roughness: 0.3, metalness: 0.85 })
-    : m === 'sill' ? std({ color: '#ddd3c2', roughness: 0.28 })
-    : m === 'groove' ? std({ color: '#9f978b', roughness: 0.85 })
-    : m === 'dark' ? std({ color: '#3f464b', roughness: 0.4, metalness: 0.3 })
-    : m === 'rubber' ? std({ color: '#262628', roughness: 0.75 })
-    : m === 'slat' ? std({ color: '#a9aeb3', roughness: 0.5, metalness: 0.2 })
-    : m === 'panel' ? std({ color: col ?? '#e9e2d3', roughness: 0.6 })
-    : m === 'pvc' ? std({ color: '#fbfbf9', roughness: 0.32 })
-    : m === 'leaf' ? std({ color: col ?? '#ece7de', roughness: 0.55 })
-    : std({ color: col ?? '#f4f1eb', roughness: 0.45 });
+  const plastic = (color: string, roughness: number) => phys({ color, roughness, metalness: 0, specularIntensity: 0.7, clearcoat: 0.55, clearcoatRoughness: 0.3 });
+  const paint = (color: string) => phys({ color, roughness: 0.5, metalness: 0, specularIntensity: 0.6, clearcoat: 0.28, clearcoatRoughness: 0.42 });
+  const x = m === 'glass' ? phys({ color: '#b6ccd6', roughness: 0.02, metalness: 0, transparent: true, opacity: 0.34, depthWrite: false, envMapIntensity: 1.8,
+      specularIntensity: 1, clearcoat: 1, clearcoatRoughness: 0.02 })
+    : m === 'metal' ? phys({ color: '#232326', roughness: 0.34, metalness: 0.9, clearcoat: 0.35, clearcoatRoughness: 0.18 })   // siyah saten eloksal kol
+    : m === 'chrome' ? phys({ color: '#e4e7ea', roughness: 0.08, metalness: 1, envMapIntensity: 1.25 })                       // parlak krom kol / menteşe
+    : m === 'gold' ? phys({ color: '#c9a45e', roughness: 0.22, metalness: 1, envMapIntensity: 1.1 })                         // fırçalı pirinç
+    : m === 'sill' ? phys({ color: '#ddd4c4', roughness: 0.3, specularIntensity: 0.8, clearcoat: 0.5, clearcoatRoughness: 0.14 })   // cilalı taş denizlik
+    : m === 'groove' ? phys({ color: '#9f978b', roughness: 0.85 })
+    : m === 'dark' ? phys({ color: '#3f464b', roughness: 0.4, metalness: 0.3, clearcoat: 0.3, clearcoatRoughness: 0.25 })
+    : m === 'rubber' ? phys({ color: '#232325', roughness: 0.82, specularIntensity: 0.3 })                                  // conta
+    : m === 'slat' ? phys({ color: '#aeb2b6', roughness: 0.42, metalness: 0.35, clearcoat: 0.3, clearcoatRoughness: 0.25 })
+    : m === 'panel' ? plastic(col ?? '#e9e2d3', 0.48)
+    : m === 'pvc' ? plastic('#f2f1ec', 0.36)
+    : m === 'leaf' ? paint(col ?? '#ece7de')
+    : paint(col ?? '#f4f1eb');
+  if (m === 'glass') {
+    x.userData.rtBase = new THREE.MeshPhysicalMaterial({
+      color: '#ffffff', roughness: 0, metalness: 0, transmission: 1, thickness: 5, ior: 1.52, attenuationColor: new THREE.Color('#cfe6e0'), attenuationDistance: 240,
+      specularIntensity: 1, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1,
+    });
+  }
   OMATS.set(key, x);
   return x;
 }
@@ -3479,7 +3493,8 @@ const OpeningMesh: React.FC<{ f: OFrame; look: WallLook; bad?: boolean; show: Re
             : { spaceWall: f.o.id, matChain: chain, matLabel: `${what} · ${OPART_LABEL[x.m] ?? x.m}`, matModule: what }} renderOrder={mat.transparent ? 2 : 0} />;
         })}
       </group>
-      {edges.solid.length > 0 && <Line points={edges.solid} segments color="#4a443d" lineWidth={1.05} transparent opacity={0.82} renderOrder={4} />}
+      {/* RT_EDGE: render kipinin kontur katmanı bu çizgileri de basar (duvar / panel gibi) — yoksa kapı / pencere render'da hatsız, silik kalır */}
+      {edges.solid.length > 0 && <Line points={edges.solid} segments color="#4a443d" lineWidth={1.05} transparent opacity={0.82} renderOrder={4} userData={RT_EDGE} />}
       {edges.glass.length > 0 && <Line points={edges.glass} segments color="#5d7f95" lineWidth={0.8} transparent opacity={0.5} renderOrder={4} />}
       {box && <Line points={box} segments color={bad ? '#dc2626' : COL.accent} lineWidth={look === 'sel' || bad ? 2 : 1.2} transparent opacity={look === 'hover' ? 0.7 : 1}
         depthTest={false} renderOrder={1050} />}
