@@ -64,7 +64,7 @@ type AnyMat = THREE.Material & {
 const CONVERTED = new WeakMap<THREE.Material, THREE.MeshStandardMaterial>(), TWINS = new WeakMap<THREE.MeshStandardMaterial, THREE.MeshStandardMaterial>();
 const HIDDEN = new THREE.MeshStandardMaterial({ transparent: true, opacity: 0 });
 /** null → bu malzemeli ağ izlenmez (yardımcı / kaplama / neredeyse saydam). */
-function rtMaterial(src: THREE.Material): THREE.Material | null {
+export function rtMaterial(src: THREE.Material): THREE.Material | null {
   const base = src.userData?.rtBase as THREE.Material | undefined;   // vurgu kopyası → temel malzeme (ör. seçili duvar)
   if (base) return rtMaterial(base);
   const m = src as AnyMat;

@@ -1380,6 +1380,19 @@ export interface AppState {
 
 export const shapeById = (id: string | null | undefined, shapes: Shape[] = useAppStore.getState().shapes): Shape | undefined =>
   id ? shapes.find(s => s.id === id) : undefined;
+/** MODÜLÜN YERLEŞİM TİPİ (Goker, 20 Ara 2026: "kaydedilecek modülün yerleşim tipi olsun; şu anda alt / üst dolap"): gövdenin
+ *  `parameters.placement` alanı. Katalogdan yerleştirirken alt dolap zemine oturur, üst dolap askı yüksekliğine çıkar (CatalogService). */
+export type Placement = 'base' | 'wall';
+export const PLACEMENTS: Array<{ k: Placement; label: string; short: string; title: string }> = [
+  { k: 'base', label: 'Base cabinet', short: 'Base', title: 'Stands on the floor' },
+  { k: 'wall', label: 'Wall cabinet', short: 'Wall', title: 'Hangs on the wall, at the mounting height' },
+];
+export const placementOf = (s: { parameters?: Record<string, unknown> } | null | undefined): Placement => (s?.parameters?.placement === 'wall' ? 'wall' : 'base');
+/** Yalnız kayıt: geometri değişmez, yeniden üretim yok. */
+export function setBodyPlacement(shapeId: string, p: Placement): void {
+  const st = useAppStore.getState(), cur = shapeById(shapeId, st.shapes);
+  if (cur && placementOf(cur) !== p) st.updateShape(shapeId, { parameters: { ...cur.parameters, placement: p } });
+}
 const OUTLINE_PREF_KEY = 'yago.showOutlines';
 function readOutlinePref(): boolean {
   try { const v = localStorage.getItem(OUTLINE_PREF_KEY); return v === null ? true : v === '1'; } catch { return true; }
@@ -1455,15 +1468,17 @@ export const PANEL_W = 268;
 export const SPACE_W = 340;
 /** Materials (malzeme yöneticisi) paneli: kategori başlıkları + 3 sütun malzeme örneği. */
 export const MAT_W = 328;
+/** Sol yuvadaki Catalog (modül kataloğu) panelinin genişliği — Materials ile aynı (satırda iki kutucuk). */
+export const CAT_W = 328;
 export const PANEL_SLIDE_MS = 720;
 export const PANEL_SLIDE = `${PANEL_SLIDE_MS}ms cubic-bezier(0.22,1,0.36,1)`;
-const leftInsetOf = (sb: number, spaceOpen: boolean, panelOpen: boolean, matOpen = false) => Math.max(sb, spaceOpen ? SPACE_W : panelOpen ? PANEL_W : matOpen ? MAT_W : 0);
+const leftInsetOf = (sb: number, spaceOpen: boolean, panelOpen: boolean, matOpen = false, catOpen = false) => Math.max(sb, spaceOpen ? SPACE_W : panelOpen ? PANEL_W : matOpen ? MAT_W : catOpen ? CAT_W : 0);
 /** Sol yuvanın sahneden aldığı HEDEF genişlik: açık panel (Edit şeridi · Space · Sketch). Sekmeler sahnenin üstünde durur. */
 export function useLeftInset(): number {
-  const sb = useAppStore(st => st.sidebarInset), space = useDraft(s => s.spaceOpen), sketch = useDraft(s => s.panelOpen), mat = useDraft(s => s.matOpen);
-  return leftInsetOf(sb, space, sketch, mat);
+  const sb = useAppStore(st => st.sidebarInset), space = useDraft(s => s.spaceOpen), sketch = useDraft(s => s.panelOpen), mat = useDraft(s => s.matOpen), cat = useDraft(s => s.catOpen);
+  return leftInsetOf(sb, space, sketch, mat, cat);
 }
-export const leftInsetNow = (): number => { const d = useDraft.getState(); return leftInsetOf(useAppStore.getState().sidebarInset, d.spaceOpen, d.panelOpen, d.matOpen); };
+export const leftInsetNow = (): number => { const d = useDraft.getState(); return leftInsetOf(useAppStore.getState().sidebarInset, d.spaceOpen, d.panelOpen, d.matOpen, d.catOpen); };
 /** Sol yuvanın sahneyi O AN örttüğü genişlik (kayarken ara değer; görünüm kabının soluna göre): kenar çubuğunun sağ kenarı ya da sekmelerin
  *  sol kenarı (sekmeler açık panelin kenarına yapışık kayar — onların solu Space / Sketch'in de kenarıdır). Hiçbiri yoksa null. */
 export function leftVisualInset(parentRect: DOMRect): number | null {

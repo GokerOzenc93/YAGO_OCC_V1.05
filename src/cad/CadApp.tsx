@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react';
 import { type Shape, useStoreFields, useAppStore, requestRebuild, sceneSwap } from './store';
-import { Toolbar, Sidebar, ParametersPanel, CommandKeys, StatusBar, CatalogPanel, ErrorBoundary } from './Ui';
-import { initReplicad, rebuildBodySolid, listen } from './Geometry';
+import { Toolbar, Sidebar, ParametersPanel, CommandKeys, StatusBar, ErrorBoundary } from './Ui';
+import { initReplicad, listen } from './Geometry';
 import Scene from './Scene';
 import { AssemblyPanel } from './Assembly';
 import { AccessoriesPanel, DrawerDoorStep, BayStage, DrawerWorkshopBar } from './Accessories';
@@ -9,9 +9,11 @@ import { HangerBackStep, HingeDoorStep } from './Hinges';
 import { DraftViewport, DrawingPanel } from './DraftView';
 import { SpacePanel, SideTabs } from './Space';
 import { MaterialsPanel } from './Materials';
+import { CatalogDock } from './Catalog';
+import { setCatOpen, useDraft } from './Draft';
 import { loadAccessoryLibrary } from './AccessoryService';
 import { seedConnectorSample } from './ConnectorService';
-import { type CatalogItem, type DocJob, catalogService, closeDrawing, openJobDrawing, saveProject, useDoc } from './ProjectFile';
+import { type DocJob, closeDrawing, openJobDrawing, saveProject, useDoc } from './ProjectFile';
 import { cloudLib, useLibSync } from '../Cloud';
 // Yan etki: rebuild motoru store'a kaydolur (bkz. store.requestRebuild).
 import './PanelEngine';
@@ -45,9 +47,7 @@ function cadReady(): Promise<void> {
 
 /** CAD ekranı. `job` = ERP'deki ana liste satırı: çizim ona açılır ve ona kaydedilir; `onExit` panele döner. */
 export default function CadApp({ job, onExit }: { job: DocJob; onExit: () => void }) {
-  const { opencascadeLoading, addShape } = useStoreFields('opencascadeLoading', 'addShape');
-  const [catalogOpen, setCatalogOpen] = useState(false);
-  const [catalogItems, setCatalogItems] = useState<CatalogItem[]>([]);
+  const { opencascadeLoading } = useStoreFields('opencascadeLoading');
   const [askExit, setAskExit] = useState(false);
   const docLoading = useDoc(s => s.loading), saving = useDoc(s => s.saving), pulling = useLibSync(s => s.pulling);
 
@@ -99,42 +99,6 @@ export default function CadApp({ job, onExit }: { job: DocJob; onExit: () => voi
     return listen(window, { error: onError, unhandledrejection: onUnhandledRejection });
   }, []);
 
-  const loadCatalogItems = async () => {
-    try { const items = await catalogService.getAll(); setCatalogItems(items); }
-    catch (error) { console.error('Failed to load catalog items:', error); }
-  };
-  const handleOpenCatalog = async () => { setCatalogOpen(true); await loadCatalogItems(); };
-
-  // Katalogdan yükle: dökümü olan kayıt tam dolap olarak (paneller, kapaklar, çekmeceler) gelir; eski kayıt kayıtlı ölçülerde kutu.
-  const handleLoadFromCatalog = async (item: CatalogItem) => {
-    if (useAppStore.getState().drawerEdit) return;   // atölyede sahneye başka gövde eklenmez
-    try {
-      setCatalogOpen(false);
-      if (await catalogService.insert(item)) return;
-      const geometryData = item.geometry_data, shapeParams = item.shape_parameters || {};
-      const size = {
-        width: Number(shapeParams.width) || geometryData.parameters?.width || 600,
-        height: Number(shapeParams.height) || geometryData.parameters?.height || 600,
-        depth: Number(shapeParams.depth) || geometryData.parameters?.depth || 600,
-      };
-      const r = await rebuildBodySolid({ parameters: size }, size);
-      addShape({
-        id: `${geometryData.type || 'box'}-${Date.now()}`, type: geometryData.type || 'box',
-        geometry: r.geometry, replicadShape: r.replicadShape,
-        position: [0, 0, 0], rotation: geometryData.rotation || [0, 0, 0], scale: geometryData.scale || [1, 1, 1],
-        color: String(shapeParams.color || geometryData.color || '#2563eb'),
-        parameters: { ...size },
-      });
-    } catch (error) {
-      console.error('Failed to load shape from catalog:', error);
-      alert('Failed to load shape from catalog. Please try again.');
-    }
-  };
-  const handleDeleteFromCatalog = async (id: string) => {
-    try { await catalogService.delete(id); await loadCatalogItems(); }
-    catch (error) { console.error('Failed to delete from catalog:', error); }
-  };
-
   const wait = opencascadeLoading
     ? { title: pulling && pulling.total ? `Syncing library… ${pulling.done} / ${pulling.total}` : 'Loading OpenCascade...', sub: 'Please wait a moment' }
     : docLoading ? { title: docLoading, sub: job.name } : null;
@@ -150,25 +114,25 @@ export default function CadApp({ job, onExit }: { job: DocJob; onExit: () => voi
             </div>
           </div>
         )}
-        <Toolbar onOpenCatalog={handleOpenCatalog} />
+        {/* Katalog: sol yuvadaki panel (araç çubuğundaki düğme ve soldaki sekme aynı paneli açar / kapatır). */}
+        <Toolbar onOpenCatalog={() => setCatOpen(!useDraft.getState().catOpen)} />
         <div className="flex-1 overflow-hidden relative" style={{ background: '#fdfcfa' }}>
           {/* Soldaki Space / Sketch paneli ya da kenar çubuğu açıkken 3B görünüm soldan daralır (DraftView). */}
           <DraftViewport><Scene /></DraftViewport>
           {/* Çekmece kasası atölyesi açıkken: sahnenin üstünde "neredeyim / nasıl dönerim" şeridi. */}
           <DrawerWorkshopBar />
           <Sidebar parametersContent={<ParametersPanel />} assemblyContent={<AssemblyPanel drawerStep={DrawerDoorStep} hingeStep={HingeDoorStep} hangerStep={HangerBackStep} bayStage={BayStage} />} accessoriesContent={<AccessoriesPanel />} />
-          {/* Sol yuva: Edit (kenar çubuğu), Space (mekân) ve Sketch (çizim) — sol kenardaki sekme şeridinden açılır, aynı anda biri açık. */}
+          {/* Sol yuva: Edit (kenar çubuğu), Space (mekân), Sketch (çizim), Materials (malzeme) ve Catalog (modül kataloğu) — sol kenardaki sekme şeridinden açılır, aynı anda biri açık. */}
           <SpacePanel />
           <DrawingPanel />
           <MaterialsPanel />
+          <CatalogDock />
           <SideTabs />
         </div>
         <div className="relative">
           <CommandKeys />
           <StatusBar />
         </div>
-        <CatalogPanel isOpen={catalogOpen} onClose={() => setCatalogOpen(false)} onLoad={handleLoadFromCatalog}
-          onDelete={handleDeleteFromCatalog} items={catalogItems} onSaved={loadCatalogItems} />
         {askExit && (
           <div className="fixed inset-0 z-[60] flex items-center justify-center" style={{ background: 'rgba(28,25,23,0.38)' }}>
             <div className="bg-[#fdfcfa] rounded-xl shadow-2xl border border-stone-200 p-5 w-[380px]" style={{ fontFamily: "'Inter',system-ui,sans-serif" }}>

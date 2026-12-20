@@ -1,13 +1,12 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
-import { Plus, ChevronRight, ChevronLeft, Trash2, X, Check } from 'lucide-react';
+import { ChevronRight, ChevronLeft, Trash2, X, Check } from 'lucide-react';
 import { createPortal } from 'react-dom';
 import { create as createStore } from 'zustand';
 import * as THREE from 'three';
-import { Canvas, useFrame, useThree } from '@react-three/fiber';
-import { PerspectiveCamera, OrbitControls } from '@react-three/drei';
+import { useFrame, useThree } from '@react-three/fiber';
 import {
   useStoreFields, shapeById, ViewMode, type Shape, Tool, useAppStore, requestRebuild, type SceneToolStatus, type NavEntry, useSidebarNav, navLevelsOf,
-  sidebarNavBack, escapeOwners, CHROME_H, useChrome, PANEL_SLIDE, playPanelEntrance, frameStats, liveFrames, frameKicks, canvasSnapshot, entryGate,
+  sidebarNavBack, escapeOwners, CHROME_H, useChrome, PANEL_SLIDE, playPanelEntrance, frameStats, liveFrames, frameKicks, canvasSnapshot, entryGate, PLACEMENTS, placementOf, setBodyPlacement,
 } from './store';
 import {
   createReplicadBox, convertReplicadToThreeGeometry, evaluateExpression,
@@ -22,8 +21,8 @@ import { DraftStatus, SnapGlyph, exitFace, sessionDirty } from './DraftView';
 import {
   useDim, dimActive, dimRoute, dimEscape, dimDelete, dimUndo, dimTextEntry, dimWantsEnter, isDimCommand, startDim, cancelDim, useDimCommandStatus, useDimIdleStatus,
 } from './Dim';
-import { type CatalogItem, catalogService, saveProject, useDoc } from './ProjectFile';
-import { isAdmin, useSession } from '../Cloud';
+import { saveProject, useDoc } from './ProjectFile';
+import { useSession } from '../Cloud';
 
 /* Uygulama kabuğu: tasarım jetonları, ErrorBoundary, ikonlar, durum çubuğu (komut yankısı + FPS + nesne yakalama), üst araç çubuğu ve sol kenar çubuğu. */
 
@@ -2597,148 +2596,6 @@ export const Sidebar: React.FC<{ parametersContent: React.ReactNode; assemblyCon
 // ═════════════════════════════════════════════ KATALOG + PARAMETRE PANELİ ═════════════════════════════════════════════
 /* Dolap kataloğu (bulut: ProjectFile.catalogService) ve parametre paneli. */
 
-const PREVIEW_BOX = 'w-full aspect-square rounded-lg overflow-hidden bg-gradient-to-br from-slate-100 to-slate-200';
-const createGeometryFromType = (type: string, p: any = {}): THREE.BufferGeometry => {
-  switch (type) {
-    case 'cylinder': return new THREE.CylinderGeometry(p.radius || 50, p.radius || 50, p.height || 100, p.segments || 32);
-    case 'sphere': return new THREE.SphereGeometry(p.radius || 50, p.widthSegments || 32, p.heightSegments || 32);
-    default: return new THREE.BoxGeometry(p.width || 100, p.height || 100, p.depth || 100);
-  }
-};
-const GeometryPreview: React.FC<{ geometryData: any }> = ({ geometryData }) => {
-  const geometry = useMemo(() => createGeometryFromType(geometryData.type, geometryData.parameters), [geometryData]);
-  const cameraDistance = useMemo(() => {
-    const size = new THREE.Box3().setFromObject(new THREE.Mesh(geometry)).getSize(new THREE.Vector3());
-    return Math.max(size.x, size.y, size.z) * 2.2;
-  }, [geometry]);
-  return (
-    <div className={PREVIEW_BOX}>
-      <Canvas frameloop="demand" dpr={[1, 2]} gl={{ alpha: false, antialias: true }}>
-        <FrameDriver />
-        <color attach="background" args={['#f8fafc']} />
-        <PerspectiveCamera makeDefault position={[cameraDistance, cameraDistance * 0.7, cameraDistance * 0.8]} fov={40} />
-        <OrbitControls enableZoom enablePan={false} target={[0, 0, 0]} />
-        <ambientLight intensity={1.2} />
-        <directionalLight position={[5, 10, 5]} intensity={1.4} />
-        <directionalLight position={[-5, -5, -5]} intensity={0.5} />
-        <mesh geometry={geometry}><meshStandardMaterial color={geometryData.color || '#2563eb'} metalness={0.3} roughness={0.4} /></mesh>
-      </Canvas>
-    </div>
-  );
-};
-
-const ACTION_BTN = 'px-3 py-1.5 text-xs font-medium rounded transition-all flex items-center gap-1';
-const TAG_BTN = 'w-full text-left px-3 py-2 text-xs font-medium rounded transition-colors flex items-center justify-between';
-type CatalogPanelProps = {
-  isOpen: boolean; onClose: () => void; onLoad: (item: CatalogItem) => void | Promise<void>; onDelete: (id: string) => void; items: CatalogItem[];
-  /** kataloğa kayıt eklendi (liste yenilensin) */ onSaved?: () => void | Promise<void>;
-};
-const CAT_INPUT = 'h-8 px-2.5 text-xs rounded-md border border-stone-300 bg-white text-slate-800 outline-none focus:border-orange-500 focus:ring-2 focus:ring-orange-200';
-export const CatalogPanel: React.FC<CatalogPanelProps> = ({ isOpen, onClose, onLoad, onDelete, items, onSaved }) => {
-  // KATALOĞA EKLE: sahnede seçili gövde (panelleri, kapakları, çekmeceleriyle) firmanın bulut kataloğuna yazılır.
-  const selectedBody = useAppStore(st => { const b = shapeById(st.selectedShapeId, st.shapes); return b && b.type !== 'panel' && !b.parameters?.drawerUnitId ? b : null; });
-  const [add, setAdd] = useState<{ code: string; description: string; tags: string; busy: boolean; err: string | null } | null>(null);
-  const saveToCatalog = async () => {
-    if (!add || !selectedBody || add.busy) return;
-    setAdd({ ...add, busy: true, err: null });
-    try { await catalogService.saveBody(selectedBody.id, { code: add.code, description: add.description, tags: add.tags.split(',') }); setAdd(null); await onSaved?.(); }
-    catch (e) { setAdd(a => (a ? { ...a, busy: false, err: (e as Error).message } : a)); }
-  };
-  const [selectedTag, setSelectedTag] = useState<string | null>(null);
-  const [selectedItem, setSelectedItem] = useState<CatalogItem | null>(null);
-  const [position, setPosition] = useState({ x: 0, y: 0 });
-  const [drag, setDrag] = useState<{ x: number; y: number } | null>(null);
-  const allTags = Array.from(new Set(items.flatMap(item => item.tags)));
-  const filteredItems = items.filter(item => !selectedTag || item.tags.includes(selectedTag));
-
-  useEffect(() => { if (isOpen) setPosition({ x: window.innerWidth / 2 - 400, y: window.innerHeight / 2 - 350 }); }, [isOpen]);
-  useEffect(() => {
-    if (!drag) return;
-    const onMove = (e: MouseEvent) => setPosition({ x: e.clientX - drag.x, y: e.clientY - drag.y });
-    const onUp = () => setDrag(null);
-    return listen(document, { mousemove: onMove, mouseup: onUp });
-  }, [drag]);
-  if (!isOpen) return null;
-
-  const insertSelected = () => { if (selectedItem) { onLoad(selectedItem); setSelectedItem(null); } };
-  // Yago'nun varsayılan kataloğundaki kayıt firmaca silinemez (yalnız Yago girişi siler).
-  const canDelete = !!selectedItem && (selectedItem.scope !== 'default' || isAdmin());
-  const deleteSelected = () => {
-    if (selectedItem && canDelete && confirm(`Delete "${selectedItem.code}"?`)) { onDelete(selectedItem.id); setSelectedItem(null); }
-  };
-  const actionBtn = (enabled: boolean, cls: string, onClick: () => void, icon: React.ReactNode, label: string) => (
-    <button onClick={onClick} disabled={!enabled}
-      className={`${ACTION_BTN} ${enabled ? cls : 'bg-stone-300 text-stone-500 cursor-not-allowed'}`}>
-      {icon}{label}
-    </button>
-  );
-  const tagBtn = (tag: string | null, label: string, count: number) => (
-    <button key={tag ?? '__all'} onClick={() => setSelectedTag(tag)}
-      className={`${TAG_BTN} ${tag ? 'uppercase' : ''} ${selectedTag === tag ? 'bg-orange-600 text-white' : 'bg-white text-slate-700 hover:bg-stone-200'}`}>
-      <span>{label}</span><span className="text-xs">{count}</span>
-    </button>
-  );
-  return (
-    <div className="fixed inset-0 z-50 pointer-events-none">
-      <div className="absolute bg-stone-50 rounded-2xl shadow-2xl w-full max-w-3xl h-[700px] border border-stone-300 flex flex-col pointer-events-auto"
-        style={{ left: `${position.x}px`, top: `${position.y}px`, cursor: drag ? 'grabbing' : 'default' }}
-        onMouseDown={e => { if ((e.target as HTMLElement).closest('.drag-handle')) setDrag({ x: e.clientX - position.x, y: e.clientY - position.y }); }}>
-        <div className="drag-handle flex items-center justify-between px-5 py-4 cursor-grab active:cursor-grabbing">
-          <h1 className="text-xl font-bold text-slate-900">Geometry Catalog</h1>
-          <div className="flex items-center gap-2">
-            {actionBtn(!!selectedBody, 'bg-white text-orange-700 border border-orange-300 hover:bg-orange-50',
-              () => setAdd(add ? null : { code: '', description: '', tags: '', busy: false, err: null }), <Check size={14} strokeWidth={2} />, 'Add selected body')}
-            {actionBtn(!!selectedItem, 'bg-orange-600 text-white hover:bg-orange-700', insertSelected, <Plus size={14} strokeWidth={2} />, 'Insert')}
-            {actionBtn(canDelete, 'bg-orange-400 text-white hover:bg-orange-500', deleteSelected, <Trash2 size={14} strokeWidth={2} />, 'Delete')}
-            <button onClick={onClose} className="p-1.5 rounded hover:bg-stone-200 transition-colors ml-1"><X size={16} className="text-slate-700" /></button>
-          </div>
-        </div>
-        {add && selectedBody && (
-          <div className="mx-5 mb-4 p-3 rounded-lg border border-orange-200 bg-orange-50/60 flex flex-wrap items-center gap-2">
-            <span className="text-xs font-semibold text-slate-700 mr-1">Save “{selectedBody.parameters?.name || selectedBody.id}” to the catalog</span>
-            <input className={`${CAT_INPUT} w-32`} placeholder="Code (e.g. ALT-60)" value={add.code} autoFocus onChange={e => setAdd({ ...add, code: e.target.value })} />
-            <input className={`${CAT_INPUT} flex-1 min-w-[160px]`} placeholder="Description" value={add.description} onChange={e => setAdd({ ...add, description: e.target.value })}
-              onKeyDown={e => { if (e.key === 'Enter') void saveToCatalog(); }} />
-            <input className={`${CAT_INPUT} w-44`} placeholder="Categories, comma separated" value={add.tags} onChange={e => setAdd({ ...add, tags: e.target.value })} />
-            {actionBtn(!add.busy && !!add.code.trim(), 'bg-orange-600 text-white hover:bg-orange-700', () => void saveToCatalog(), <Check size={14} strokeWidth={2} />, add.busy ? 'Saving…' : 'Save')}
-            {add.err && <span className="w-full text-xs text-red-700">{add.err}</span>}
-          </div>
-        )}
-        <div className="flex-1 flex overflow-hidden">
-          <div className="flex-1 overflow-x-auto px-5 pb-5">
-            {!filteredItems.length && <div className="h-40 flex items-center justify-center text-xs text-slate-500 text-center leading-relaxed">
-              The catalog is empty.<br />Select a body in the scene and use “Add selected body” to save it here.</div>}
-            <div className="flex gap-3">
-              {filteredItems.map(item => (
-                <div key={item.id} onClick={() => setSelectedItem(item)}
-                  className={`flex-shrink-0 w-44 rounded-lg p-3 transition-all cursor-pointer border-2 ${selectedItem?.id === item.id
-                    ? 'border-orange-500 bg-white shadow-lg' : 'border-orange-300 bg-orange-50 hover:border-orange-400 hover:shadow-md'}`}>
-                  {item.preview_image
-                    ? <div className={PREVIEW_BOX}><img src={item.preview_image} alt={item.code} className="w-full h-full object-contain" /></div>
-                    : <GeometryPreview geometryData={item.geometry_data} />}
-                  <div className="mt-2">
-                    <h3 className="font-semibold text-slate-900 text-xs leading-tight">{item.code} / {item.description || 'No description'}</h3>
-                    {item.scope === 'default' && <span className="inline-block mt-1 text-[9px] font-semibold uppercase tracking-wider text-stone-500">Yago catalog</span>}
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-          <div className="w-48 bg-stone-100 flex flex-col">
-            <div className="p-4">
-              <h3 className="text-[10px] font-semibold text-slate-600 mb-3 uppercase tracking-wide">Categories</h3>
-              <div className="space-y-1.5">
-                {tagBtn(null, 'All Items', items.length)}
-                {allTags.map(tag => tagBtn(tag, tag, items.filter(item => item.tags.includes(tag)).length))}
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
-    </div>
-  );
-};
-
 interface CustomParameter { id: string; name: string; expression: string; result: number; description: string }
 const RAD2DEG = 180 / Math.PI;
 /* Parametre satırı: [kod] Etiket …… [değer] birim; üzerine gelince kenar koyulaşır, odakta turuncu halka (yago-cell). */
@@ -2917,6 +2774,24 @@ export function ParametersPanel() {
             onCommit={v => { const n = [...rot] as [number, number, number]; n[i] = v; void apply({ rot: n }); }} />
         ))}
       </ParamSection>
+      {selectedShape.type !== 'panel' && !selectedShape.parameters?.drawerUnitId && (
+        <ParamSection title="Placement" hint="how the module is placed from the catalog">
+          <div className={P_ROW} title="Placement type of the module — saved with it in the catalog. A base cabinet stands on the floor; a wall cabinet hangs at the mounting height. Both snap to walls and to the modules next to them.">
+            <span className={P_CODE}>PL</span>
+            <span className={P_DESC}>Placement type</span>
+            <div className="shrink-0 flex items-center gap-[3px] p-[2px] rounded-[7px] bg-[#f1ede6]" role="radiogroup" aria-label="Placement type" data-param-placement="">
+              {PLACEMENTS.map(p => {
+                const on = placementOf(selectedShape) === p.k;
+                return (
+                  <button key={p.k} type="button" role="radio" aria-checked={on} title={p.title} data-placement={p.k} onClick={() => setBodyPlacement(selectedShape.id, p.k)}
+                    className={`h-[20px] px-2 rounded-[5px] text-[10.5px] font-semibold transition-colors ${on ? 'bg-white text-[#c2410c] shadow-[0_0_0_1px_rgba(234,88,12,0.35)]' : 'text-stone-500 hover:text-stone-800'}`}
+                    style={{ fontFamily: UI_FONT }}>{p.label}</button>
+                );
+              })}
+            </div>
+          </div>
+        </ParamSection>
+      )}
       {selectedShape.type !== 'panel' && <FacesSection shape={selectedShape} />}
       {custom.length > 0 && (
         <ParamSection title="Parameters" count={custom.length} hint="named values for formulas (W, H, D and earlier ones)">

@@ -1,18 +1,18 @@
 /* ═══════════════════════════════════════════════════════════════════════════════════════════════════════════════
-   ÇİZİM DOSYASI + DOLAP KATALOĞU — CAD'in bulut kaydı (bkz. ../Cloud.ts, server/worker.js)
+   ÇİZİM DOSYASI — CAD'in bulut kaydı (bkz. ../Cloud.ts, server/worker.js)
    ───────────────────────────────────────────────────────────────────────────────────────────────────────────────
    ÇİZİM (.yago)  Sahnenin saf veri dökümü: gövdeler (DrawerService.BodySnapshot — geometri yazılmaz, açılışta paneller VF'den kurulur ve
                   motor üretir), yerleşmiş çekmeceler, katmanlar, malzeme atamaları, mekân (Space), 2B çizim (Draft) ve ölçüler (Dim).
                   Çizim ERP'deki ANA LİSTE satırına (iş) bağlıdır: firma klasörü / cizimler / <iş> / cizim.yago  (gzip'li JSON).
-   KATALOG        Seçili dolap tek kayıt olarak kataloğa eklenir: firma klasörü / katalog / <kayıt>.json. Listede Yago'nun varsayılan
-                  kataloğu + firmanın kendi kayıtları birlikte görünür.
+   KATALOG        Modül kataloğu ayrı dosyada (CatalogService.ts): seçili gövde buradaki `packBody` dökümüyle kataloğa yazılır, katalogdan
+                  gelen döküm `placePack` ile sahneye kurulur.
    Çekmece kasaları dökülmez: yerleşmiş çekmecenin kaydı (ray + kasa kimliği) yazılır, kasa gövdesi açılışta kütüphaneden yeniden kurulur
    (PanelEngine her üretimin sonunda DrawerService.syncDrawerUnits'i çağırır).
    ═══════════════════════════════════════════════════════════════════════════════════════════════════════════════ */
 import { create } from 'zustand';
 import { type DrawerUnit, type Shape, canvasSnapshot, engineLoad, sceneSwap, shapeById, useAppStore } from './store';
 import { type BodySnapshot, closeDrawerWorkshop, isBodySnapshot, restoreBody, snapshotBody } from './DrawerService';
-import { type Vec3, genId } from './Geometry';
+import { type Vec3 } from './Geometry';
 import { GROUND_PLANE, cancelCommand, useDraft } from './Draft';
 import { cancelDim, useDim } from './Dim';
 import { useSpace } from './Space';
@@ -36,13 +36,14 @@ export interface ProjectDoc {
   space: Record<string, unknown>; draft: Record<string, unknown>; dims: Record<string, unknown>;
 }
 const SPACE_KEYS = ['nodes', 'walls', 'cols', 'beams', 'opens', 'floor', 'show', 'layers', 'cfg', 'ccfg', 'bcfg', 'ocfg'] as const;
-const clone = <T,>(x: T): T => JSON.parse(JSON.stringify(x)) as T;
+export const cloneJson = <T,>(x: T): T => JSON.parse(JSON.stringify(x)) as T;
+const clone = cloneJson;
 const isBody = (s: Shape): boolean => s.type !== 'panel' && !s.parameters?.drawerUnitId;
 
 /** Gövdenin kimlikleri (gövde, VF, panel, gruplar) — atama anahtarlarını (`vf:<id>`, `grp:<id>`, `mod:<gövde>:…`) gövdeye bağlamak için. */
-function idsOf(snap: BodySnapshot): string[] {
+export function packIds(snap: BodySnapshot, minLen = 6): string[] {
   return [snap.body.id, ...snap.vfs.map(v => v.id), ...snap.panels.map(p => p.id), ...snap.panelGroups.map(g => g.id), ...snap.doorGroups.map(g => g.id),
-    ...snap.backGroups.map(g => g.id), ...snap.plinthSets.map(g => g.id)].filter(x => typeof x === 'string' && x.length >= 6);
+    ...snap.backGroups.map(g => g.id), ...snap.plinthSets.map(g => g.id)].filter(x => typeof x === 'string' && x.length >= minLen);
 }
 const keysOf = (map: Record<string, string>, ids: Set<string>): Record<string, string> =>
   Object.fromEntries(Object.entries(map).filter(([k]) => k.split(':').slice(1).some(part => ids.has(part))));
@@ -50,7 +51,7 @@ export function packBody(shapeId: string): BodyPack | null {
   const st = useAppStore.getState(), body = shapeById(shapeId, st.shapes), snap = body ? snapshotBody(shapeId) : null;
   if (!body || !snap) return null;
   // Çalışma sırasında yazılan geçici alanlar dökülmez.
-  const ids = new Set(idsOf(snap));
+  const ids = new Set(packIds(snap));
   return clone({
     snap, at: { position: body.position, rotation: body.rotation, scale: body.scale },
     units: st.drawerUnits.filter(u => u.shapeId === shapeId).map(u => ({ ...u, bodyId: null })),
@@ -101,7 +102,7 @@ export async function clearScene(): Promise<void> {
   useMats.setState({ assign: {}, preview: null });
 }
 /** Gövde paketini sahneye kurar (kimlikler paketteki gibi). Çekmece kayıtları ve atamalar üretimden ÖNCE yazılır: motor üretimin sonunda kasaları kurar. */
-async function placePack(pack: BodyPack, title: string): Promise<string | null> {
+export async function placePack(pack: BodyPack, title: string): Promise<string | null> {
   if (!isBodySnapshot(pack.snap)) return null;
   if (shapeById(pack.snap.body.id)) return null;   // aynı kimlik sahnede: iki kez kurulmaz
   useAppStore.setState(s => ({ drawerUnits: [...s.drawerUnits, ...(pack.units ?? []).map(u => ({ ...u, bodyId: null }))], objectLayers: { ...s.objectLayers, ...(pack.layers ?? {}) } }));
@@ -246,54 +247,3 @@ export async function saveProject(): Promise<boolean> {
 }
 /** Panele dön. Kaydedilmemiş değişiklik varsa sorar (Kaydet / Kaydetme / Vazgeç — çağıran gösterir). */
 export function closeDrawing(): void { dset({ job: null, dirty: false, savedAt: null, note: null }); baseSig = null; rebase = true; }
-
-/* ───────────────────────────── DOLAP KATALOĞU ───────────────────────────── */
-export interface CatalogItem {
-  id: string; code: string; description: string; tags: string[];
-  /** önizleme küpü + eski kayıt uyumu */ geometry_data: { type: string; parameters?: Record<string, number>; color?: string; rotation?: Vec3; scale?: Vec3 };
-  shape_parameters?: Record<string, number | string>;
-  preview_image?: string; created_at: string; updated_at: string;
-  /** gövdenin tam dökümü (paneller, kapaklar, çekmeceler …). Yoksa (eski kayıt) kayıtlı ölçülerde boş kutu eklenir. */ pack?: BodyPack;
-  /** Yago'nun varsayılan kataloğundan mı (firma silemez) */ scope?: 'company' | 'default';
-}
-const catalogPath = (id: string) => `${FOLDERS.catalog}/${encodeURIComponent(id)}.json`;
-export const catalogService = {
-  async getAll(): Promise<CatalogItem[]> {
-    if (useSession.getState().phase !== 'in') return [];
-    const list = await files.list(`${FOLDERS.catalog}/`, 'all'), out: CatalogItem[] = [];
-    for (let i = 0; i < list.length; i += 6) {
-      const part = await Promise.all(list.slice(i, i + 6).map(f => files.getJson<CatalogItem>(f.path, f.scope).then(x => (x ? { ...x, scope: f.scope } : null)).catch(() => null)));
-      for (const x of part) if (x && x.id) out.push(x);
-    }
-    return out.sort((a, b) => (a.created_at < b.created_at ? 1 : -1));
-  },
-  /** Seçili gövdeyi kataloğa yazar. */
-  async saveBody(shapeId: string, meta: { code: string; description: string; tags: string[] }): Promise<CatalogItem> {
-    const pack = packBody(shapeId), body = shapeById(shapeId);
-    if (!pack || !body) throw new Error('Select a body first.');
-    const p = body.parameters ?? {}, t = new Date().toISOString(), th = await sceneThumb(360, 0.8);
-    const item: CatalogItem = {
-      id: genId('cat'), code: meta.code.trim() || 'CABINET', description: meta.description.trim(), tags: meta.tags.map(x => x.trim()).filter(Boolean),
-      geometry_data: { type: body.type || 'box', parameters: { width: Number(p.width) || 600, height: Number(p.height) || 600, depth: Number(p.depth) || 600 }, color: body.color },
-      shape_parameters: { width: Number(p.width) || 600, height: Number(p.height) || 600, depth: Number(p.depth) || 600 },
-      preview_image: th?.dataUrl, created_at: t, updated_at: t, pack,
-    };
-    await files.putJson(catalogPath(item.id), item);
-    return item;
-  },
-  async delete(id: string): Promise<boolean> {
-    try { await files.remove(catalogPath(id)); return true; } catch (e) { console.error('Error deleting catalog item:', e); return false; }
-  },
-  /** Katalog kaydını sahneye ekler: kimlikler yenilenir (aynı dolap birden çok kez eklenebilsin). Dökümü olmayan eski kayıt için false döner. */
-  async insert(item: CatalogItem): Promise<boolean> {
-    if (!item.pack || !isBodySnapshot(item.pack.snap)) return false;
-    const tag = (Date.now().toString(36).slice(-4) + Math.random().toString(36).slice(2, 7)).padEnd(9, '0');
-    const ids = [...new Set(idsOf(item.pack.snap))].sort((a, b) => b.length - a.length).map(x => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
-    const pack = (ids.length ? JSON.parse(JSON.stringify(item.pack).replace(new RegExp(ids.join('|'), 'g'), m => `${m}_${tag}`)) : clone(item.pack)) as BodyPack;
-    pack.units = (pack.units ?? []).map(u => ({ ...u, id: genId('dunit'), bodyId: null }));
-    pack.at = { position: [0, 0, 0], rotation: pack.at?.rotation ?? [0, 0, 0], scale: [1, 1, 1] };
-    const id = await placePack(pack, 'Inserting from catalog');
-    if (id) useAppStore.getState().selectShape(id);
-    return !!id;
-  },
-};
