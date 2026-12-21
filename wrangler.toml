@@ -20,13 +20,18 @@ binding = "DB"
 database_name = "yago"
 database_id = "d95d7537-93c6-4342-922f-51167dc3576f"
 
-# Dosya depolama (R2 etkinleştirilince açın; kapalıyken dosyalar D1'de parçalı durur)
-# [[r2_buckets]]
-# binding = "BUCKET"
-# bucket_name = "yago"
+# Dosya depolama: R2 deposu "yago" (çizimler, katalog, görseller, kütüphane dosyaları). Bağlı değilken dosyalar D1'de parçalı durur;
+# D1'de kalmış eski dosyalar yönetim panelinden taşınır (Yönetim › Varsayılan Veriler › D1 → R2).
+[[r2_buckets]]
+binding = "BUCKET"
+bucket_name = "yago"
 
-# Önizleme (main dışındaki dallar): `wrangler preview` kendi bağlamalarını ister. Şimdilik AYNI veritabanını kullanır —
-# gerçek müşteri verisi oluşunca önizlemeler için ayrı bir D1 açıp kimliğini buraya yazın.
+# Önizleme (main dışındaki dallar): `wrangler preview` kendi bağlamalarını ister. Şimdilik AYNI veritabanını ve AYNI depoyu kullanır —
+# gerçek müşteri verisi oluşunca önizlemeler için ayrı bir D1 ve ayrı bir R2 deposu açıp buraya yazın.
 [[previews.d1_databases]]
 binding = "DB"
 database_id = "d95d7537-93c6-4342-922f-51167dc3576f"
+
+[[previews.r2_buckets]]
+binding = "BUCKET"
+bucket_name = "yago"
