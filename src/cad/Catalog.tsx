@@ -3,8 +3,9 @@
    Veri, bulut kaydı, önizleme çizimi ve yapışma hesabı: CatalogService.ts.
    ───────────────────────────────────────────────────────────────────────────────────────
    PANEL   Malzeme yöneticisinin düzeni ve görünümü (aynı stil sınıfları): üst başlıklar (grup) → başlıklar → satırda İKİ modül kutucuğu.
-           Üstteki kart: sahnede seçili modül → yerleşim tipi (alt / üst dolap) + "Save to catalog". Kutucuğa tek tık = ayar kartı
-           (büyük önizleme, ad, başlık, yerleşim tipi, Update / Delete); ÇİFT TIK = yerleştir.
+           Sade (Goker, 21 Ara 2026: "daha minimal, daha profesyonel"): kutucukta yalnız görsel + ad + ölçü; rozet / düğme yok. Üstte, sahnede
+           modül seçiliyken tek satırlık kart → "Save" (ad · başlık · yerleşim tipi). Kutucuğa tek tık = ayar kartı (büyük önizleme, ad,
+           başlık, yerleşim tipi, Update / Delete / Place); ÇİFT TIK = yerleştir.
    SAHNE   Çift tıklanan modülün silüeti (kayıttaki parça kutuları) imlece gelir; sol tık yerleştirir. İmleç duvarın üstünde ya da modülün
            arkası duvara yakınsa silüet duvara yapışıp duvar boyunca gezer, açılınca kopar; aynı yükseklikteki bir modülün yanına gelince
            yan yüzüne (serbestken arkaları da hizalanarak) yapışır. R = 90° döndür · Shift + tık = art arda yerleştir · Esc = vazgeç.
@@ -12,7 +13,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { useThree } from '@react-three/fiber';
-import { AlertCircle, Check, ChevronRight, Loader2, MousePointerClick, PackagePlus, Pencil, Plus, RefreshCw, RotateCw, Search, Trash2, X } from 'lucide-react';
+import { AlertCircle, Check, ChevronRight, Loader2, MousePointerClick, Pencil, Plus, RefreshCw, RotateCw, Search, Trash2, X } from 'lucide-react';
 import { CAT_W, PANEL_SLIDE, type SceneToolStatus, type Shape, playPanelEntrance, shapeById, useAppStore, useChrome } from './store';
 import { setCatOpen, useDraft } from './Draft';
 import { P, PANEL_CSS } from './DraftView';
@@ -25,12 +26,11 @@ import {
   placementOf, previewUrl, renameCategory, renameGroup, rotatePlacing, saveModule, sceneModBoxes, selectModule, setBodyPlacement, setOpenCat, setWallBase, solvePose,
   sortedCats, sortedGroups, startPlacing, treeLocked, useCatalog,
 } from './CatalogService';
-import { errText, isAdmin } from '../Cloud';
+import { errText } from '../Cloud';
 
 const EASE = 'cubic-bezier(.22,1,.36,1)';
 const CSS = `
-.ct-stage img{position:absolute;inset:0;width:100%;height:100%;display:block;object-fit:cover;transition:transform .6s ${EASE}}
-.mt-tile:hover .ct-stage img{transform:scale(1.05)}
+.ct-stage img{position:absolute;inset:0;width:100%;height:100%;display:block;object-fit:cover}
 .ct-stage svg{position:absolute;inset:12%;width:76%;height:76%}
 .ct-ld{position:absolute;inset:0;background:linear-gradient(100deg,#e9e4dc 20%,#f4f1eb 50%,#e9e4dc 80%);background-size:220% 100%;animation:mtShim 1.2s linear infinite}
 .ct-tile[draggable=true]{-webkit-user-drag:element}
@@ -45,9 +45,11 @@ const CSS = `
 .ct-seg button.on svg{opacity:1;color:var(--acc)}
 .ct-seg button:disabled{cursor:default}
 .ct-seg.off{opacity:.55}
-.ct-ico{width:42px;height:42px;flex-shrink:0;border-radius:12px;display:flex;align-items:center;justify-content:center;background:#faf7f3;box-shadow:inset 0 0 0 1px var(--line);color:var(--mute)}
-.ct-ico.on{background:#fff4ec;box-shadow:inset 0 0 0 1px rgba(234,88,12,.28);color:var(--acc)}
-.ct-ico.spin svg{animation:phSpin .8s linear infinite}
+.ct-tip{margin:0 16px 12px;font:500 10.5px ${UI_FONT};color:var(--faint);line-height:1.5}
+.ct-tile .tx .row{display:flex;align-items:baseline;gap:6px;min-width:0}
+.ct-tile .tx .row small{flex:1;min-width:0}
+.ct-tag{flex-shrink:0;font:650 8.5px ${UI_FONT};letter-spacing:.09em;text-transform:uppercase;color:var(--faint)}
+.ct-none{grid-column:1 / -1;padding:10px 2px 4px;font:500 10.5px ${UI_FONT};color:var(--faint)}
 .ct-go{height:30px;padding:0 12px;display:flex;align-items:center;gap:6px;border:none;border-radius:9px;background:var(--ink);color:#fff;font:650 11.5px ${UI_FONT};cursor:pointer;outline:none;
   white-space:nowrap;transition:background .15s,transform .2s ${EASE},opacity .15s}
 .ct-go:hover:not(:disabled){background:#000;transform:translateY(-1px)}
@@ -58,8 +60,6 @@ const CSS = `
 .ct-row{display:flex;align-items:center;gap:6px}
 .ct-row > .ct-lab{width:58px;flex-shrink:0;font:600 9.5px ${UI_FONT};letter-spacing:.08em;text-transform:uppercase;color:var(--faint)}
 .ct-row .mt-sel{height:30px;border-radius:8px;font-size:11.5px}
-.ct-hint{font:500 10.5px ${UI_FONT};color:var(--faint);line-height:1.45}
-.ct-hint kbd{font:600 9.5px ${MONO_FONT};color:var(--body);background:#f4f1ec;border-radius:4px;padding:1px 5px;margin:0 1px;box-shadow:inset 0 0 0 1px #e6e0d6}
 .ct-big{position:relative;aspect-ratio:1;border-radius:10px;overflow:hidden;background:#efebe4;box-shadow:inset 0 0 0 1px rgba(60,50,40,.08)}
 .ct-big img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:block}
 .ct-big svg{position:absolute;inset:10%;width:80%;height:80%}
@@ -92,15 +92,15 @@ function Silhouette({ m }: { m: CatModule }) {
   );
 }
 /** Modülün stüdyo önizlemesi (buluttan; inene kadar ışıltı, yoksa silüet). */
-function ModImg({ m }: { m: CatModule }) {
+function ModImg({ m, small }: { m: CatModule; small?: boolean }) {
   const [url, setUrl] = useState<string | null | undefined>(undefined);
   useEffect(() => {
     let live = true;
     setUrl(undefined);
-    void previewUrl(m).then(u => { if (live) setUrl(u); });
+    void previewUrl(m, small).then(u => { if (live) setUrl(u); });
     return () => { live = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [m.id, m.preview, m.pv]);
+  }, [m.id, m.preview, m.thumb, m.pv, small]);
   if (url === undefined) return <span className="ct-ld" />;
   return url ? <img src={url} alt="" draggable={false} /> : <Silhouette m={m} />;
 }
@@ -142,6 +142,7 @@ function useSelectedModule(): Shape | null {
 
 // ═════════════════════════════════════════ ÜST KART (seçili modül · kaydet · yerleştirme) ═════════════════════════════════════════
 type SaveForm = { name: string; cat: string };
+/** Üst alan — sade: seçim yokken tek satır ipucu; modül seçiliyken tek satırlık kart (Save → ad · başlık · yerleşim tipi); yerleştirirken durum. */
 function TopCard({ form, setForm }: { form: SaveForm | null; setForm: (f: SaveForm | null) => void }) {
   const body = useSelectedModule(), placing = useCatalog(s => s.placing), busy = useCatalog(s => s.busy), wallBase = useCatalog(s => s.wallBase);
   const groups = useCatalog(s => s.groups), cats = useCatalog(s => s.cats), openCat = useCatalog(s => s.openCat), loaded = useCatalog(s => s.loaded);
@@ -153,12 +154,12 @@ function TopCard({ form, setForm }: { form: SaveForm | null; setForm: (f: SaveFo
     return (
       <div className="mt-brush" data-cat-top="placing">
         <div className="mt-cur">
-          <div className={`ct-ico on${placing.busy ? ' spin' : ''}`}>{placing.busy ? <Loader2 size={18} strokeWidth={2} /> : <MousePointerClick size={18} strokeWidth={1.8} />}</div>
           <div className="t">
             <b>{placing.busy ? 'Placing…' : m.name}</b>
-            <small>{placing.busy ? 'Building the module' : placing.snap === 'both' ? 'On the wall, next to a module' : placing.snap === 'wall' ? 'Snapped to the wall' : placing.snap === 'module' ? 'Snapped to a module'
-              : 'Click in the scene to place it'}</small>
+            <small>{placing.busy ? 'Building the module' : placing.clash ? 'Overlaps another module' : placing.snap === 'both' ? 'On the wall, next to a module' : placing.snap === 'wall' ? 'Snapped to the wall'
+              : placing.snap === 'module' ? 'Snapped to a module' : 'Click in the scene to place it'}</small>
           </div>
+          {placing.busy && <Loader2 size={15} strokeWidth={2.2} className="ct-spin" style={{ color: 'var(--acc)', flexShrink: 0 }} />}
           <button className="mt-fb" onClick={cancelPlacing} title="Stop placing (Esc)" data-cat-cancel=""><X size={13} strokeWidth={2.2} />Cancel</button>
         </div>
         <div className="ct-row">
@@ -173,21 +174,10 @@ function TopCard({ form, setForm }: { form: SaveForm | null; setForm: (f: SaveFo
           <button className="mt-fb" onClick={rotatePlacing} disabled={placing.busy} title="Turn the module 90° — when it is not on a wall (R)" style={wall ? undefined : { flex: 1, justifyContent: 'center' }}>
             <RotateCw size={12} strokeWidth={2.2} />Rotate 90°</button>
         </div>
-        <div className="ct-hint"><kbd>Click</kbd> place · <kbd>Shift</kbd>+<kbd>Click</kbd> place more · <kbd>R</kbd> rotate · <kbd>Esc</kbd> cancel</div>
       </div>
     );
   }
-  if (!body) {
-    return (
-      <div className="mt-brush" data-cat-top="idle">
-        <div className="mt-cur">
-          <div className="ct-ico"><PackagePlus size={18} strokeWidth={1.7} /></div>
-          <div className="t"><b>No module selected</b><small>Click a module in the scene to save it</small></div>
-        </div>
-        <div className="ct-hint">Double-click a module below, then click in the scene to place it.</div>
-      </div>
-    );
-  }
+  if (!body) return <div className="ct-tip" data-cat-top="idle">Double-click a module to place it. To add one, select it in the scene.</div>;
   const bp = body.parameters ?? {}, pl = placementOf(body), dims = [bp.width, bp.height, bp.depth].map(v => fmt(Number(v) || 0)).join(' × ');
   const open = () => {
     const first = sortedCats(cats)[0]?.id ?? '', cat = cats.some(c => c.id === openCat) ? openCat! : first;
@@ -200,22 +190,22 @@ function TopCard({ form, setForm }: { form: SaveForm | null; setForm: (f: SaveFo
   return (
     <div className="mt-brush" data-cat-top="selected">
       <div className="mt-cur">
-        <div className={`ct-ico on${busy ? ' spin' : ''}`}>{busy ? <Loader2 size={18} strokeWidth={2} /> : <PackagePlus size={18} strokeWidth={1.7} />}</div>
-        <div className="t"><b>{busy ?? 'Selected module'}</b><small>{dims} mm</small></div>
-        {!form && <button className="ct-go" onClick={open} disabled={!loaded || !cats.length || !!busy} title="Save this module — with all its panels, doors, drawers and materials — to the catalog" data-cat-save="">
+        <div className="t"><b>{busy ?? 'Selected module'}</b><small>{dims} mm · {pl === 'wall' ? 'Wall' : 'Base'} cabinet</small></div>
+        {busy && <Loader2 size={15} strokeWidth={2.2} className="ct-spin" style={{ color: 'var(--acc)', flexShrink: 0 }} />}
+        {!form && !busy && <button className="ct-go" onClick={open} disabled={!loaded || !cats.length} title="Save this module — with all its panels, doors, drawers and materials — to the catalog" data-cat-save="">
           <Plus size={13} strokeWidth={2.4} />Save</button>}
       </div>
-      <PlacementSeg id="selected" value={pl} disabled={!!busy} onChange={p => setBodyPlacement(body.id, p)} />
       {form && (
         <div className="ct-form">
           <div className="ct-row"><span className="ct-lab">Name</span>
             <input className="mt-in" autoFocus value={form.name} maxLength={60} spellCheck={false} disabled={!!busy} data-cat-name="" onFocus={e => e.target.select()}
               onChange={e => setForm({ ...form, name: e.target.value })} onKeyDown={e => { if (e.key === 'Enter') void save(); if (e.key === 'Escape') { e.stopPropagation(); setForm(null); } }} /></div>
           <div className="ct-row"><span className="ct-lab">Heading</span><CatSelect value={form.cat} groups={groups} cats={cats} disabled={!!busy} onChange={cat => setForm({ ...form, cat })} /></div>
+          <PlacementSeg id="selected" value={pl} disabled={!!busy} onChange={p => setBodyPlacement(body.id, p)} />
           <div className="ct-row" style={{ justifyContent: 'flex-end', paddingTop: 2 }}>
             <button className="mt-fb" onClick={() => setForm(null)} disabled={!!busy}>Cancel</button>
             <button className="ct-go acc" onClick={() => void save()} disabled={!!busy || !form.name.trim() || !form.cat} data-cat-save-ok="">
-              {busy ? <Loader2 size={13} strokeWidth={2.4} className="ct-spin" /> : <Check size={13} strokeWidth={2.6} />}{busy ? 'Saving…' : 'Save to catalog'}</button>
+              <Check size={13} strokeWidth={2.6} />Save to catalog</button>
           </div>
         </div>
       )}
@@ -238,7 +228,7 @@ function ModCard({ m, x }: { m: CatModule; x: string }) {
       <div className="ct-row"><span className="ct-lab">Heading</span><CatSelect value={catOf(m, cats)} groups={groups} cats={cats} disabled={locked} onChange={cat => void patchModule(m.id, { cat })} /></div>
       <PlacementSeg id={m.id} value={m.placement} disabled={locked} onChange={placement => void patchModule(m.id, { placement })} />
       <div className="mt-foot">
-        <span>{locked ? 'Yago catalog' : m.scope === 'default' ? 'Shared with every company' : ''}</span>
+        <span>{locked ? 'Yago catalog' : ''}</span>
         {!locked && <button className="mt-fb" disabled={!body || !!busy} onClick={() => body && void saveModule(body.id, { name: m.name, cat: catOf(m, cats), replace: m.id })}
           title={body ? 'Replace this entry with the module selected in the scene (new preview)' : 'Select a module in the scene to replace this entry with it'} style={!body ? { opacity: 0.45, cursor: 'not-allowed' } : undefined} data-cat-update={m.id}>
           <RefreshCw size={12} strokeWidth={2.2} />Update</button>}
@@ -253,11 +243,10 @@ function ModCard({ m, x }: { m: CatModule; x: string }) {
 // ═════════════════════════════════════════ BAŞLIK (kategori) + ÜST BAŞLIK (grup) ═════════════════════════════════════════
 type Dnd = { over: string | null; setOver: (k: string | null) => void };
 let dragCat: string | null = null, dragMod: string | null = null;
-function CategoryBlock({ c, gid, mods, open, forceOpen, selId, renaming, setRenaming, dnd, canSave, onSaveHere }: {
+function CategoryBlock({ c, gid, mods, open, forceOpen, selId, renaming, setRenaming, dnd }: {
   c: CatCategory; gid: string; mods: CatModule[]; open: boolean; forceOpen: boolean; selId: string | null; renaming: boolean; setRenaming: (b: boolean) => void; dnd: Dnd;
-  canSave: boolean; onSaveHere: () => void;
 }) {
-  const shown = open || forceOpen, locked = treeLocked(c.id), admin = isAdmin();
+  const shown = open || forceOpen, locked = treeLocked(c.id);
   const [name, setName] = useState(c.name);
   useEffect(() => setName(c.name), [c.name, renaming]);
   // Tek tık = ayar kartı; çift tık = yerleştir. Tek tık kısa bir gecikmeyle uygulanır: çift tıkta kart açılıp kapanmasın.
@@ -273,22 +262,11 @@ function CategoryBlock({ c, gid, mods, open, forceOpen, selId, renaming, setRena
       onClick={() => click(m.id)} onDoubleClick={() => dbl(m.id)}
       onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); dbl(m.id); } else if (e.key === ' ') { e.preventDefault(); selectModule(m.id === selId ? null : m.id); } }}
       title={`${m.name} · ${sizeTxt(m)} mm — double-click to place it`}>
-      <div className="mt-stage ct-stage">
-        <ModImg m={m} />
-        {m.scope === 'default' && !admin && <span className="mt-bdg g" title="From the Yago catalog">Yago</span>}
-        <span className="mt-bdg r" title={PLACEMENTS.find(p => p.k === m.placement)?.title}>{m.placement === 'wall' ? 'Wall' : 'Base'}</span>
-        <button className="mt-edit" onClick={e => { e.stopPropagation(); dbl(m.id); }} onDoubleClick={e => e.stopPropagation()} title="Place it in the scene" data-mod-place={m.id}>
-          <MousePointerClick size={11} strokeWidth={2.2} />Place</button>
-      </div>
-      <div className="tx"><b>{m.name}</b><small>{sizeTxt(m)}</small></div>
+      <div className="mt-stage ct-stage"><ModImg m={m} small /></div>
+      <div className="tx"><b>{m.name}</b><div className="row"><small>{sizeTxt(m).replace(/ × /g, '×')}</small><span className="ct-tag" title={PLACEMENTS.find(p => p.k === m.placement)?.title}>{m.placement === 'wall' ? 'Wall' : 'Base'}</span></div></div>
     </div>
   ));
-  tiles.push(
-    <button key="__new" className="mt-tile mt-new" onClick={onSaveHere} disabled={!canSave} style={canSave ? undefined : { cursor: 'default' }}
-      title={canSave ? `Save the selected module in ${c.name}` : 'Select a module in the scene, then save it here'} data-cat-new={c.id}>
-      <div className="mt-stage" style={canSave ? undefined : { opacity: 0.6 }}><Plus size={20} strokeWidth={1.8} />{canSave ? 'Save here' : 'Select a module'}</div>
-    </button>,
-  );
+  if (!mods.length) tiles.push(<div key="__none" className="ct-none">No modules here yet.</div>);
   if (selIdx >= 0) tiles.splice(Math.min(tiles.length, selIdx - (selIdx % 2) + 2), 0, <ModCard key="__card" m={mods[selIdx]} x={selIdx % 2 ? '75%' : '25%'} />);
   const drag = renaming ? {} : {
     draggable: true,
@@ -361,7 +339,7 @@ export const CatalogDock: React.FC = () => {
   const open = useDraft(s => s.catOpen), drawer = useAppStore(s => !!s.drawerEdit), chromeBottom = useChrome().bottom;
   const loaded = useCatalog(s => s.loaded), loading = useCatalog(s => s.loading), err = useCatalog(s => s.err);
   const groups = useCatalog(s => s.groups), cats = useCatalog(s => s.cats), items = useCatalog(s => s.items), openCat = useCatalog(s => s.openCat), selId = useCatalog(s => s.selId);
-  const placing = useCatalog(s => !!s.placing), body = useSelectedModule();
+  const placing = useCatalog(s => !!s.placing);
   const [q, setQ] = useState(''), [searching, setSearching] = useState(false), [renaming, setRenaming] = useState<string | null>(null), [renGroup, setRenGroup] = useState<string | null>(null);
   const [closed, setClosedRaw] = useState<string[]>(savedClosed), [over, setOver] = useState<string | null>(null), [form, setForm] = useState<SaveForm | null>(null);
   const setClosed = (v: string[]) => { setClosedRaw(v); try { localStorage.setItem(CLOSED_KEY, JSON.stringify(v)); } catch { /* özel kip */ } };
@@ -392,12 +370,6 @@ export const CatalogDock: React.FC = () => {
   const catName = (id: string) => cats.find(c => c.id === id)?.name ?? '';
   const match = (m: CatModule) => !ql || m.name.toLowerCase().includes(ql) || catName(catOf(m, cats)).toLowerCase().includes(ql) || (m.placement === 'wall' ? 'wall' : 'base').includes(ql);
   const openGroup = (gid: string) => { if (closed.includes(gid)) setClosed(closed.filter(x => x !== gid)); };
-  const saveHere = (c: CatCategory) => {
-    if (!body) return;
-    const bp = body.parameters ?? {};
-    setForm({ name: `${placementOf(body) === 'wall' ? 'Wall' : 'Base'} cabinet ${fmt(Number(bp.width) || 0)}`, cat: c.id });
-    scrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
-  };
   return (
     <div ref={rootRef} className="dp-root mt" data-catalog-panel="" style={{
       position: 'absolute', top: 0, left: 0, bottom: chromeBottom, width: CAT_W, zIndex: open ? 37 : 34, pointerEvents: 'none',
@@ -436,7 +408,7 @@ export const CatalogDock: React.FC = () => {
                   const list = items.filter(m => catOf(m, cats) === c.id).filter(match);
                   if (ql && !list.length) return [];
                   return [<CategoryBlock key={c.id} c={c} gid={g.id} mods={list} open={openCat === c.id} forceOpen={!!ql} selId={selId} dnd={dnd}
-                    renaming={renaming === c.id} setRenaming={b => setRenaming(b ? c.id : null)} canSave={!!body} onSaveHere={() => saveHere(c)} />];
+                    renaming={renaming === c.id} setRenaming={b => setRenaming(b ? c.id : null)} />];
                 });
                 if (ql && !blocks.length) return null;
                 return (

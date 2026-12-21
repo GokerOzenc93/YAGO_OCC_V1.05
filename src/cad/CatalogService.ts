@@ -39,7 +39,7 @@ export interface CatModule {
   /** kanonik çerçevede her şeyi (kapak, kulp, ayak) saran kutu: [x0, y0, z0, x1, y1, z1] */ box: number[];
   /** kayıt anında önün dünyadaki açısı (rad) */ yaw: number;
   /** silüet: parçaların kanonik kutuları */ parts: number[][];
-  /** önizleme dosyasının yolu + sürümü (yenilenince tarayıcı önbelleği aşılır) */ preview: string | null; pv: number;
+  /** önizleme dosyalarının yolu (büyük · kutucuk) + sürümü (yenilenince tarayıcı önbelleği aşılır) */ preview: string | null; thumb?: string | null; pv: number;
   created_at: string; updated_at: string;
   /** Yago'nun varsayılan kataloğundan mı (firma değiştiremez) */ scope?: 'company' | 'default';
   /** eski biçim (v1) kayıt: döküm ve görsel kartın içinde */ legacy?: { pack?: BodyPack; img?: string };
@@ -180,7 +180,7 @@ export function moveCategory(id: string, group: string, before?: string): void {
 // ═════════════════════════════════════════ KAYITLAR (bulut) ═════════════════════════════════════════
 const metaPath = (id: string) => `${FOLDERS.catalog}/${encodeURIComponent(id)}.json`;
 const packPath = (id: string) => `${FOLDERS.catalog}/paket/${encodeURIComponent(id)}.json`;
-const prevPath = (id: string, ext: string) => `${FOLDERS.catalog}/onizleme/${encodeURIComponent(id)}.${ext}`;
+const prevPath = (id: string, ext: string, small = false) => `${FOLDERS.catalog}/onizleme/${encodeURIComponent(id)}${small ? '.k' : ''}.${ext}`;
 const META_RE = new RegExp(`^${FOLDERS.catalog}/[^/]+\\.json$`);
 type V1 = { id: string; code?: string; shape_parameters?: Record<string, number | string>; preview_image?: string; created_at?: string; updated_at?: string; pack?: BodyPack };
 /** Eski (v1) kayıt → kart. Kutusu gövdenin kendi kutusudur (kapak / ayak payı bilinmez). */
@@ -251,7 +251,7 @@ export async function deleteModule(id: string): Promise<boolean> {
   if (!cur || moduleLocked(cur)) return false;
   try {
     await files.remove(metaPath(id));
-    await Promise.all([files.remove(packPath(id)).catch(() => undefined), cur.preview ? files.remove(cur.preview).catch(() => undefined) : undefined]);
+    await Promise.all([files.remove(packPath(id)).catch(() => undefined), ...[cur.preview, cur.thumb].map(p => (p ? files.remove(p).catch(() => undefined) : undefined))]);
     packs.delete(id);
     cset(s => ({ items: s.items.filter(m => m.id !== id), selId: s.selId === id ? null : s.selId, err: null }));
     return true;
@@ -268,8 +268,9 @@ export async function loadPack(m: CatModule): Promise<BodyPack | null> {
   return p;
 }
 /** Önizlemenin <img> adresi (oturum başlığı gerektiğinden geçici adres). */
-export function previewUrl(m: CatModule): Promise<string | null> {
-  if (m.preview) return fileUrl(m.preview, m.pv);
+export function previewUrl(m: CatModule, small = false): Promise<string | null> {
+  const path = (small && m.thumb) || m.preview;
+  if (path) return fileUrl(path, m.pv);
   return Promise.resolve(m.legacy?.img ?? (m as CatModule & { legacyImg?: string }).legacyImg ?? null);
 }
 
@@ -289,18 +290,18 @@ export async function saveModule(shapeId: string, opts: { name: string; cat: str
     const img = await renderPreview(cap).catch(e => { console.warn('[YAGO][KATALOG] önizleme çizilemedi:', e); return null; });
     cset({ busy: 'Saving to the catalog…' });
     const id = old?.id ?? genId('mod'), t = new Date().toISOString(), p = body.parameters ?? {};
-    let preview: string | null = old?.preview ?? null;
+    let preview: string | null = old?.preview ?? null, thumb: string | null = old?.thumb ?? null;
     if (img) {
-      const path = prevPath(id, img.type === 'image/webp' ? 'webp' : 'jpg');
-      await files.put(path, img, img.type);
-      if (preview && preview !== path) void files.remove(preview).catch(() => undefined);
-      preview = path;
+      const ext = (b: Blob) => (b.type === 'image/webp' ? 'webp' : 'jpg'), pf = prevPath(id, ext(img.full)), pt = prevPath(id, ext(img.thumb), true);
+      await Promise.all([files.put(pf, img.full, img.full.type), files.put(pt, img.thumb, img.thumb.type)]);
+      for (const [was, now] of [[preview, pf], [thumb, pt]]) if (was && was !== now) void files.remove(was).catch(() => undefined);
+      preview = pf; thumb = pt;
     }
     await files.putJson(packPath(id), pack);
     const meta: CatModule = {
       v: 2, id, name: cleanName(opts.name, old?.name ?? 'Module'), cat: opts.cat, placement: placementOf(body),
       size: [Number(p.width) || 0, Number(p.height) || 0, Number(p.depth) || 0], box: cap.box, yaw: cap.yaw, parts: cap.parts,
-      preview, pv: Date.now(), created_at: old?.created_at ?? t, updated_at: t,
+      preview, thumb, pv: Date.now(), created_at: old?.created_at ?? t, updated_at: t,
     };
     await files.putJson(metaPath(id), meta);
     packs.set(id, pack);
@@ -416,7 +417,8 @@ export function sceneModBoxes(): ModBox[] {
    yumuşak gölgeli ana ışık, zeminde gölge, temas gölgesi (GTAO) ve 2× üst örnekleme. Kendi çizicisi vardır (ana tuvale dokunmaz) ve
    bir kez kurulur — kapatılmaz (bkz. RenderMode › TEK MOTOR: çizici silmek bazı sürücülerde GPU sürecini kilitliyor). */
 const STAGE_BG = '#efebe4';   // katalog kutucuğunun zemini (Materials ile aynı) — görsel kutucuğa kenarsız oturur
-export const PREVIEW_PX = 1024;
+/** Büyük önizleme (ayar kartı) ve kutucuk görseli (panelde ~147 px; 1× – 2× ekranlarda en az 1,5 kat küçültülerek gösterilir). */
+export const PREVIEW_PX = 1024, THUMB_PX = 448;
 type PostLibs = {
   EffectComposer: typeof import('three/examples/jsm/postprocessing/EffectComposer.js').EffectComposer;
   RenderPass: typeof import('three/examples/jsm/postprocessing/RenderPass.js').RenderPass;
@@ -429,10 +431,10 @@ const STUDIO = {
   /** oda (ortam) parlaklığı: zemin · ufuk · tavan */ room: [0.2, 0.3, 0.4] as [number, number, number],
   /** ışık kutuları: tavan · ana (sol ön üst) · dolgu (sağ) · arka kenar */ boxes: [0.42, 2.4, 1.2, 0.5] as [number, number, number, number],
   /** ana ışık (gölgeli) · dolgu ışığı */ key: 0.9, fill: 0.28,
-  /** zemindeki gölgenin koyuluğu · yumuşaklığı (VSM yarıçapı, gölge haritası ölçüsünde) · gölge haritası */ shadow: 0.24, soft: 26, smap: 2048,
-  /** kenarlara doğru hafif kararma (0 = yok) */ vignette: 0.09,
+  /** zemindeki gölgenin koyuluğu · yumuşaklığı (VSM yarıçapı, gölge haritası ölçüsünde) · gölge haritası */ shadow: 0.14, soft: 26, smap: 2048,
+  /** panel kenar çizgisi: renk · büyük görselde / kutucuk görselinde saydamlık */ line: '#3b352e', lineFull: 0.5, lineThumb: 0.72,
   /** temas gölgesi (GTAO) şiddeti */ ao: 1.15,
-  /** malzemesi atanmamış panelin nötr yüzeyi */ neutral: '#f3f0ea', rough: 0.5,
+  /** malzemesi atanmamış panelin nötr yüzeyi */ neutral: '#f6f4f0', rough: 0.5,
 };
 type Studio = typeof STUDIO;
 let studio: Promise<{ gl: THREE.WebGLRenderer; L: PostLibs }> | null = null;
@@ -483,8 +485,8 @@ function getStudio() {
   }).catch(e => { studio = null; throw e; }));
 }
 /** Kamera: önün sağından, hafif yukarıdan; uzun odak (ürün fotoğrafı). Kutu kadraja `fill` oranında sığar ve ortalanır. */
-function frameCamera(box: THREE.Box3, fill = 0.8): THREE.PerspectiveCamera {
-  const cam = new THREE.PerspectiveCamera(24, 1, 10, 100000), c = box.getCenter(new THREE.Vector3()), r = box.getSize(new THREE.Vector3()).length() / 2;
+function frameCamera(box: THREE.Box3, fill = 0.84): THREE.PerspectiveCamera {
+  const cam = new THREE.PerspectiveCamera(22, 1, 10, 100000), c = box.getCenter(new THREE.Vector3()), r = box.getSize(new THREE.Vector3()).length() / 2;
   const az = 31 * Math.PI / 180, el = 15 * Math.PI / 180, dir = new THREE.Vector3(Math.sin(az) * Math.cos(el), Math.sin(el), Math.cos(az) * Math.cos(el));
   const corners = [0, 1, 2, 3, 4, 5, 6, 7].map(i => new THREE.Vector3(i & 1 ? box.max.x : box.min.x, i & 2 ? box.max.y : box.min.y, i & 4 ? box.max.z : box.min.z));
   let dist = r / Math.sin((cam.fov / 2) * Math.PI / 180);
@@ -504,8 +506,11 @@ function frameCamera(box: THREE.Box3, fill = 0.8): THREE.PerspectiveCamera {
   cam.updateMatrixWorld(); cam.updateProjectionMatrix();
   return cam;
 }
-/** Modülün stüdyo önizlemesi (WebP; desteklenmiyorsa JPEG). */
-export async function renderPreview(cap: Capture, px = PREVIEW_PX): Promise<Blob | null> {
+/** Modülün stüdyo önizlemesi — iki boy: kart için büyük, kutucuk için küçük (WebP; desteklenmiyorsa JPEG).
+ *  NETLİK (Goker, 21 Ara 2026: "dolaplar daha net görünsün, arka planı düzgün olsun"): zemin DÜZ (kutucuğun rengi, kararma yok); panellerin
+ *  kenarları ince koyu çizgiyle çizilir (beyaz levha açık zeminde kaybolmaz); her boy KENDİ çözünürlüğünde çizilir (çizgi 1 piksel kalır,
+ *  küçültmeyle bulanmaz) — kenar yumuşatma çoklu örneklemeyle. */
+export async function renderPreview(cap: Capture): Promise<{ full: Blob; thumb: Blob } | null> {
   if (!cap.pieces.length) return null;
   const { gl, L } = await getStudio(), T = STUDIO, env = studioEnv(T);
   if (gl.getContext().isContextLost()) { studio = null; return null; }
@@ -515,13 +520,23 @@ export async function renderPreview(cap: Capture, px = PREVIEW_PX): Promise<Blob
   // Malzemeler render kipindeki fiziksel karşılıklarına çevrilir (Lambert → Standard, vurgu / seçim tonu yok).
   const { rtMaterial } = await import('./RenderMode');
   // Malzemesi atanmamış panel sahnede ROL rengiyle çizilir (kapak mavimsi …) → önizlemede nötr beyaz levha; ham kenar tonu (köşe rengi) kalır.
-  const neutral = new THREE.MeshStandardMaterial({ color: T.neutral, roughness: T.rough, metalness: 0, vertexColors: true, side: THREE.DoubleSide });
-  const pbr = (x: THREE.Material, panel: boolean) => (x === FALLBACK_MAT ? x : panel && !x.userData?.rtBase ? neutral : rtMaterial(x) ?? HIDDEN);
+  // Levha yüzeyleri derinlikte azıcık geri itilir (polygonOffset): üstlerindeki kenar çizgileri titremeden görünür. Paylaşılan malzemeye
+  // dokunulmaz — kopyası kullanılır.
+  const neutral = new THREE.MeshStandardMaterial({ color: T.neutral, roughness: T.rough, metalness: 0, vertexColors: true, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
+  const pushed = new Map<THREE.Material, THREE.Material>(), edges = new Map<THREE.BufferGeometry, THREE.EdgesGeometry>();
+  const push = (m: THREE.Material) => { let c = pushed.get(m); if (!c) { c = m.clone(); c.polygonOffset = true; c.polygonOffsetFactor = 1; c.polygonOffsetUnits = 1; pushed.set(m, c); } return c; };
+  const line = new THREE.LineBasicMaterial({ color: T.line, transparent: true, opacity: 1, depthWrite: false });
   for (const p of cap.pieces) {
-    const hasCol = !!p.geo.getAttribute('color');
-    const mesh = new THREE.Mesh(p.geo, Array.isArray(p.mat) ? p.mat.map(x => pbr(x, p.panel && hasCol)) : pbr(p.mat, p.panel && hasCol));
+    const slab = (p.panel && !!p.geo.getAttribute('color')) || p.mat === FALLBACK_MAT;
+    const pbr = (x: THREE.Material) => (slab && !x.userData?.rtBase ? neutral : slab ? push(rtMaterial(x) ?? HIDDEN) : rtMaterial(x) ?? HIDDEN);
+    const mesh = new THREE.Mesh(p.geo, Array.isArray(p.mat) ? p.mat.map(pbr) : pbr(p.mat));
     mesh.matrixAutoUpdate = false; mesh.matrix.copy(p.m); mesh.castShadow = mesh.receiveShadow = true;
     root.add(mesh);
+    if (slab) {
+      let eg = edges.get(p.geo); if (!eg) { eg = new THREE.EdgesGeometry(p.geo, 28); edges.set(p.geo, eg); }
+      const ls = new THREE.LineSegments(eg, line); ls.matrixAutoUpdate = false; ls.matrix.copy(p.m); ls.renderOrder = 5;
+      root.add(ls);
+    }
     if (p.geo.boundingBox) box.union(new THREE.Box3().copy(p.geo.boundingBox).applyMatrix4(p.m));
   }
   const c = box.getCenter(new THREE.Vector3()), size = box.getSize(new THREE.Vector3()), R = Math.max(200, size.length() / 2);
@@ -529,7 +544,9 @@ export async function renderPreview(cap: Capture, px = PREVIEW_PX): Promise<Blob
   const ground = new THREE.Mesh(new THREE.PlaneGeometry(R * 60, R * 60), new THREE.ShadowMaterial({ opacity: T.shadow, color: '#3a2f25' }));
   ground.rotation.x = -Math.PI / 2; ground.position.set(c.x, box.min.y - 0.5, c.z); ground.receiveShadow = true;
   scene.add(ground);
-  const key = new THREE.DirectionalLight('#fff3e4', T.key), kd = new THREE.Vector3(-0.34, 1.6, 0.86).normalize();   // yüksekten ve önden: zemindeki gölge kısa kalır, modülün arkasına düşer
+  // Ana ışık kameranın tarafından (sağ ön, yüksek): üst yüz en açık, ön yüz orta, yan yüz koyu okunur; zemindeki gölge modülün ARKASINA düşer
+  // (görünmez) — zemin düz kalır, modülü yere yalnız temas gölgesi bağlar.
+  const key = new THREE.DirectionalLight('#fffaf2', T.key), kd = new THREE.Vector3(0.5, 1.7, 0.86).normalize();
   key.position.copy(c).addScaledVector(kd, R * 4); key.target.position.copy(c);
   key.castShadow = true;
   const ms = Math.min(T.smap, gl.capabilities.maxTextureSize);
@@ -539,33 +556,34 @@ export async function renderPreview(cap: Capture, px = PREVIEW_PX): Promise<Blob
   fill.position.copy(c).add(new THREE.Vector3(R * 3, R * 0.9, R * 1.6)); fill.target.position.copy(c);
   scene.add(key, key.target, fill, fill.target);
   scene.updateMatrixWorld(true);
-  const cam = frameCamera(box), S = px * 2;
-  gl.setSize(S, S, false);
-  const rt = new THREE.WebGLRenderTarget(S, S, { type: THREE.HalfFloatType, samples: 4 }), composer = new L.EffectComposer(gl, rt);
-  composer.setPixelRatio(1); composer.setSize(S, S);
-  const gtao = new L.GTAOPass(scene, cam, S, S);
-  // ölçüler mm: yarıçap ≈ panel aralığı / raf derinliği ölçeğinde
-  gtao.updateGtaoMaterial({ radius: Math.max(60, R * 0.16), distanceExponent: 1.4, thickness: Math.max(30, R * 0.08), distanceFallOff: 1, scale: 1.25, samples: 16 });
-  gtao.updatePdMaterial({ lumaPhi: 10, depthPhi: Math.max(40, R * 0.12), normalPhi: 3, radius: 5, rings: 2, samples: 16 });
-  gtao.blendIntensity = T.ao;
-  composer.addPass(new L.RenderPass(scene, cam)); composer.addPass(gtao); composer.addPass(new L.OutputPass());
+  const cam = frameCamera(box), samples = Math.min(8, gl.capabilities.maxSamples || 4);
+  const shoot = async (px: number, lineOpacity: number): Promise<Blob | null> => {
+    line.opacity = lineOpacity;
+    gl.setSize(px, px, false);
+    const rt = new THREE.WebGLRenderTarget(px, px, { type: THREE.HalfFloatType, samples }), composer = new L.EffectComposer(gl, rt);
+    composer.setPixelRatio(1); composer.setSize(px, px);
+    const gtao = new L.GTAOPass(scene, cam, px, px);
+    // ölçüler mm: yarıçap ≈ panel aralığı / raf derinliği ölçeğinde
+    gtao.updateGtaoMaterial({ radius: Math.max(60, R * 0.16), distanceExponent: 1.4, thickness: Math.max(30, R * 0.08), distanceFallOff: 1, scale: 1.25, samples: 16 });
+    gtao.updatePdMaterial({ lumaPhi: 10, depthPhi: Math.max(40, R * 0.12), normalPhi: 3, radius: 5, rings: 2, samples: 16 });
+    gtao.blendIntensity = T.ao;
+    composer.addPass(new L.RenderPass(scene, cam)); composer.addPass(gtao); composer.addPass(new L.OutputPass());
+    try {
+      composer.render();
+      const out = document.createElement('canvas'); out.width = out.height = px;
+      out.getContext('2d')!.drawImage(gl.domElement, 0, 0);
+      const webp = await new Promise<Blob | null>(res => out.toBlob(res, 'image/webp', 0.95));
+      if (webp && webp.type === 'image/webp') return webp;
+      return await new Promise<Blob | null>(res => out.toBlob(res, 'image/jpeg', 0.95));
+    } finally { composer.dispose(); rt.dispose(); gtao.dispose(); }
+  };
   try {
-    composer.render();
-    const out = document.createElement('canvas'); out.width = out.height = px;
-    const ctx = out.getContext('2d')!;
-    ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
-    ctx.drawImage(gl.domElement, 0, 0, S, S, 0, 0, px, px);
-    if (T.vignette > 0) {   // stüdyo fonu: ortası aydınlık, kenarlara doğru hafifçe kararır (derinlik hissi)
-      const g = ctx.createRadialGradient(px / 2, px * 0.46, px * 0.3, px / 2, px / 2, px * 0.78);
-      g.addColorStop(0, 'rgba(60,48,36,0)'); g.addColorStop(1, `rgba(60,48,36,${T.vignette})`);
-      ctx.globalCompositeOperation = 'multiply'; ctx.fillStyle = g; ctx.fillRect(0, 0, px, px); ctx.globalCompositeOperation = 'source-over';
-    }
-    const webp = await new Promise<Blob | null>(res => out.toBlob(res, 'image/webp', 0.93));
-    if (webp && webp.type === 'image/webp') return webp;
-    return await new Promise<Blob | null>(res => out.toBlob(res, 'image/jpeg', 0.93));
+    const full = await shoot(PREVIEW_PX, T.lineFull), thumb = await shoot(THUMB_PX, T.lineThumb);
+    return full && thumb ? { full, thumb } : null;
   } finally {
     // Sahneye özel kaynaklar bırakılır; paylaşılan geometri / malzemelere (ana sahnenin) dokunulmaz.
-    composer.dispose(); rt.dispose(); gtao.dispose(); neutral.dispose(); ground.geometry.dispose(); (ground.material as THREE.Material).dispose(); key.shadow.map?.dispose(); key.dispose(); fill.dispose();
+    neutral.dispose(); line.dispose(); for (const m of pushed.values()) m.dispose(); for (const e of edges.values()) e.dispose();
+    ground.geometry.dispose(); (ground.material as THREE.Material).dispose(); key.shadow.map?.dispose(); key.dispose(); fill.dispose();
   }
 }
 
