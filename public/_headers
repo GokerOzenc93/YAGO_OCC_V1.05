@@ -1,0 +1,4 @@
+# Yayın (Cloudflare): OpenCascade için çapraz kaynak yalıtımı — vite.config.ts'teki geliştirme sunucusu başlıklarıyla aynı.
+/*
+  Cross-Origin-Opener-Policy: same-origin
+  Cross-Origin-Embedder-Policy: require-corp

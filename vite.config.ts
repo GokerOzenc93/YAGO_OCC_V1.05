@@ -1,9 +1,38 @@
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
+import { readdirSync, statSync, readFileSync, writeFileSync, unlinkSync } from 'node:fs';
+import { join, relative, sep } from 'node:path';
+
+/* YAYIN: Cloudflare tek statik dosyada 25 MiB'a izin verir; OpenCascade (opencascade.full.wasm) ~48 MiB. Derlemenin sonunda sınırı aşan her dosya
+   parçalara bölünür (<ad>.part0, .part1 …) ve dist/_big-assets.json'a yazılır; sunucu (server/worker.js) istek gelince parçaları sırayla
+   akıtarak dosyayı aynı adresten tek parça olarak verir. Geliştirme sunucusunu (StackBlitz) etkilemez. */
+const BIG_PART = 20 * 1024 * 1024;
+function splitBigAssets() {
+  return {
+    name: 'yago-split-big-assets', apply: 'build' as const,
+    closeBundle() {
+      const root = join(process.cwd(), 'dist'), manifest: Record<string, { parts: number; size: number }> = {};
+      const walk = (dir: string) => {
+        for (const name of readdirSync(dir)) {
+          const file = join(dir, name), st = statSync(file);
+          if (st.isDirectory()) { walk(file); continue; }
+          if (st.size <= 24 * 1024 * 1024 || /\.part\d+$/.test(name)) continue;
+          const buf = readFileSync(file), parts = Math.ceil(buf.length / BIG_PART);
+          for (let i = 0; i < parts; i++) writeFileSync(`${file}.part${i}`, buf.subarray(i * BIG_PART, (i + 1) * BIG_PART));
+          unlinkSync(file);
+          manifest[`/${relative(root, file).split(sep).join('/')}`] = { parts, size: buf.length };
+        }
+      };
+      try { walk(root); writeFileSync(join(root, '_big-assets.json'), JSON.stringify(manifest)); }
+      catch (e) { console.warn('[YAGO] büyük dosyalar bölünemedi:', e); }
+    },
+  };
+}
 
 export default defineConfig({
   plugins: [
     react(),
+    splitBigAssets(),
     {
       name: 'wasm-loader',
       load(id) {
@@ -36,7 +65,7 @@ export default defineConfig({
     }
   },
   assetsInclude: ['**/*.wasm'],
-  // Kesim işçisi (src/components/CutWorker.ts) ES modülü olarak paketlenir: OCC paketini içe aktarır.
+  // Kesim işçisi (src/cad/CutWorker.ts) ES modülü olarak paketlenir: OCC paketini içe aktarır.
   worker: { format: 'es' },
   server: {
     headers: {

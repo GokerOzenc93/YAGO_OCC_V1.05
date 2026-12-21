@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { create } from 'zustand';
-import { useAppStore, ViewMode, type Shape, type SceneToolStatus } from '../store';
+import { useAppStore, ViewMode, type Shape, type SceneToolStatus } from './store';
 import { getFacesAndGroups, getShapeMatrix, groupIndexOfFace } from './Geometry';
 import { useDraft, cancelCommand as cancelDraftCommand, fmt, matchOpt, SNAP_LABEL, type CmdView, type Opt, type SnapKind } from './Draft';
 import { panelStepMatrix } from './PanelEngine';

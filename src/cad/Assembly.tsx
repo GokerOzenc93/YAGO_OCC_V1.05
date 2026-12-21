@@ -17,7 +17,7 @@ import {
   type QuickBackRefKey, type ConnectorGroup, type Connector, type ConnectorLayoutSet,
   type PinRow, type ShelfClearance,
   type BayDraft, type BayFillerShape, type BayFront, type BayMode, type BaySides, type DrawerBayConfig, type BayDrawerPlan, railBoxType, useSidebarNav,
-} from '../store';
+} from './store';
 import {
   BACK_TYPE_TITLE, BACK_TYPE_LABEL, vfBackBound, isBackVf, confirmBackPick, backLeaves, backPieceOf, backLeafOfMember, backGroupName, setVfBackBound, backPlaneAxes,
   backMemberCount, renameBackGroup, deleteBackGroupWithMembers, solveBackGroup, backFallbackSolution, findSolvedBackNode, setBackNodeSplit,

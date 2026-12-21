@@ -8,7 +8,7 @@ import type { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js
 import type { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js';
 import type { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import type { FullScreenQuad } from 'three/examples/jsm/postprocessing/Pass.js';
-import { useAppStore, ViewMode } from '../store';
+import { useAppStore, ViewMode } from './store';
 import { UI_FONT, MONO_FONT } from './Ui';
 import { wallCollisionSegments } from './Space';
 
@@ -64,7 +64,7 @@ type AnyMat = THREE.Material & {
 const CONVERTED = new WeakMap<THREE.Material, THREE.MeshStandardMaterial>(), TWINS = new WeakMap<THREE.MeshStandardMaterial, THREE.MeshStandardMaterial>();
 const HIDDEN = new THREE.MeshStandardMaterial({ transparent: true, opacity: 0 });
 /** null → bu malzemeli ağ izlenmez (yardımcı / kaplama / neredeyse saydam). */
-function rtMaterial(src: THREE.Material): THREE.Material | null {
+export function rtMaterial(src: THREE.Material): THREE.Material | null {
   const base = src.userData?.rtBase as THREE.Material | undefined;   // vurgu kopyası → temel malzeme (ör. seçili duvar)
   if (base) return rtMaterial(base);
   const m = src as AnyMat;

@@ -1,0 +1,709 @@
+/* ═══════════════════════════════════════════════════════════════════════════════════════
+   MODÜL KATALOĞU — veri, bulut kaydı, önizleme çizimi ve yerleştirme hesabı.  (Panel + sahne katmanı: Catalog.tsx)
+   ───────────────────────────────────────────────────────────────────────────────────────
+   Goker, 20 Ara 2026: "malzeme yöneticisi gibi kategorilerim, üst kategorilerim olsun; bir sırada 2 modül; kaydettiğim modül tüm
+   değişiklikleriyle eksiksiz kataloğa yazılsın; önizleme çok kaliteli, ultra gerçekçi olsun; çift tıkla silüet imlece gelsin, tıkla yerleşsin;
+   duvara yakınsa duvara yapışarak gezsin, biraz açınca kopsun; başka dolabın yanına gelirse değdiği yere göre yapışsın; modülün yerleşim tipi
+   (alt / üst dolap) Parameters'ta olsun, kayıtla birlikte saklansın."
+
+   BULUTTA (firma klasörü / katalog — Yago girişinde varsayılanlar klasörü):
+     katalog/_agac.json            üst başlıklar (grup) + başlıklar (kategori)
+     katalog/<kayıt>.json          modül kartı: ad, başlık, yerleşim tipi, ölçü, kutu, silüet parçaları   (küçük — liste yalnız bunları okur)
+     katalog/paket/<kayıt>.json    gövdenin TAM dökümü (ProjectFile.BodyPack: paneller, kapaklar, arkalıklar, bazalar, çekmeceler, delikler,
+                                   katman ve malzeme atamaları) — yalnız yerleştirirken okunur
+     katalog/onizleme/<kayıt>.webp stüdyo ışığında çizilmiş önizleme
+   Listede Yago'nun varsayılan kataloğu + firmanın kendi kayıtları birlikte görünür; varsayılanları yalnız Yago değiştirir.
+
+   KANONİK ÇERÇEVE: modülün kutusu ve silüeti, başlangıcı gövdenin konumunda olan ve ÖNÜ +Z'ye bakan çerçevede saklanır (`yaw` = kayıt anında
+   önün dünyadaki açısı). Yerleştirirken poz = { o: çerçevenin dünyadaki başlangıcı, a: önün baktığı açı } → gövdenin dönüşü Ry(a − yaw) · R₀.
+   ═══════════════════════════════════════════════════════════════════════════════════════ */
+import * as THREE from 'three';
+import { create } from 'zustand';
+import { type Placement, type Shape, PLACEMENTS, ViewMode, kickFrames, placementOf, setBodyPlacement, shapeById, useAppStore } from './store';
+import { useDraft } from './Draft';
+import { type Vec3, genId } from './Geometry';
+import { isBodySnapshot } from './DrawerService';
+import { bodyFrontAxis } from './PlinthService';
+import { type BodyPack, cloneJson, packBody, packIds, placePack } from './ProjectFile';
+import type { WallFace } from './Space';
+import { FOLDERS, errText, fileUrl, files, isAdmin, useSession } from '../Cloud';
+
+// ═════════════════════════════════════════ TİPLER ═════════════════════════════════════════
+export { PLACEMENTS, placementOf, setBodyPlacement, type Placement };
+export interface CatGroup { id: string; name: string; order: number }
+export interface CatCategory { id: string; name: string; group: string; order: number }
+interface Tree { v: 1; groups: CatGroup[]; cats: CatCategory[] }
+export interface CatModule {
+  v: 2; id: string; name: string; cat: string; placement: Placement;
+  /** gövdenin W × H × D'si (mm) */ size: Vec3;
+  /** kanonik çerçevede her şeyi (kapak, kulp, ayak) saran kutu: [x0, y0, z0, x1, y1, z1] */ box: number[];
+  /** kayıt anında önün dünyadaki açısı (rad) */ yaw: number;
+  /** silüet: parçaların kanonik kutuları */ parts: number[][];
+  /** önizleme dosyalarının yolu (büyük · kutucuk) + sürümü (yenilenince tarayıcı önbelleği aşılır) */ preview: string | null; thumb?: string | null; pv: number;
+  created_at: string; updated_at: string;
+  /** Yago'nun varsayılan kataloğundan mı (firma değiştiremez) */ scope?: 'company' | 'default';
+  /** eski biçim (v1) kayıt: döküm ve görsel kartın içinde */ legacy?: { pack?: BodyPack; img?: string };
+}
+/** Yerleştirme pozu. `wall` / `mod` = yapıştığı duvar yüzü / komşu modül (yoksa null). */
+export interface Pose { o: Vec3; a: number; wall: string | null; mod: string | null; clash: boolean }
+export interface ModBox { id: string; o: Vec3; a: number; box: number[] }
+export interface Placing { item: CatModule; busy: boolean; snap: 'wall' | 'module' | 'both' | null; clash: boolean }
+
+interface CatalogState {
+  loaded: boolean; loading: boolean; err: string | null;
+  groups: CatGroup[]; cats: CatCategory[];
+  /** varsayılan (Yago) ağacından gelen kimlikler — firma bunları silemez */ locked: string[];
+  items: CatModule[]; openCat: string | null; selId: string | null;
+  /** süren iş: "Rendering preview…" */ busy: string | null;
+  placing: Placing | null;
+  /** üst dolabın altının yerden yüksekliği (mm) */ wallBase: number;
+  /** serbest (duvara / dolaba yapışmamış) silüetin baktığı açı */ alpha: number;
+}
+const WALL_BASE_KEY = 'yago.catalog.wallBase';
+const savedWallBase = (): number => { try { const v = Number(localStorage.getItem(WALL_BASE_KEY)); return v >= 0 && v < 4000 && localStorage.getItem(WALL_BASE_KEY) != null ? v : 1450; } catch { return 1450; } };
+export const useCatalog = create<CatalogState>(() => ({
+  loaded: false, loading: false, err: null, groups: [], cats: [], locked: [], items: [], openCat: null, selId: null, busy: null, placing: null,
+  wallBase: savedWallBase(), alpha: 0,
+}));
+const cset = useCatalog.setState, cget = useCatalog.getState;
+// Yerleştirme sürerken diğer sahne araçları (duvar seçimi …) beklesin: bayrak ortak çizim deposunda (Space oradan okur).
+useCatalog.subscribe(s => { const on = !!s.placing; if (useDraft.getState().catPlacing !== on) useDraft.setState({ catPlacing: on }); });
+export function setWallBase(v: number): void {
+  const n = Math.max(0, Math.min(3500, Math.round(v)));
+  cset({ wallBase: n });
+  try { localStorage.setItem(WALL_BASE_KEY, String(n)); } catch { /* özel kip */ }
+}
+export const setOpenCat = (id: string | null) => cset({ openCat: id });
+export const selectModule = (id: string | null) => cset({ selId: id });
+export const moduleLocked = (m: CatModule): boolean => m.scope === 'default' && !isAdmin();
+export const treeLocked = (id: string): boolean => !isAdmin() && cget().locked.includes(id);
+export const sortedGroups = (gs: CatGroup[]) => [...gs].sort((a, b) => a.order - b.order);
+export const sortedCats = (cs: CatCategory[]) => [...cs].sort((a, b) => a.order - b.order);
+/** Modülün göründüğü başlık: kendi başlığı yoksa (silinmiş / eski kayıt) ilk başlık. */
+export function catOf(m: CatModule, cats = cget().cats): string {
+  return cats.some(c => c.id === m.cat) ? m.cat : (sortedCats(cats)[0]?.id ?? '');
+}
+
+// ═════════════════════════════════════════ AĞAÇ (üst başlık + başlık) ═════════════════════════════════════════
+const TREE_PATH = `${FOLDERS.catalog}/_agac.json`;
+const SEED: Tree = {
+  v: 1,
+  groups: [{ id: 'g-kitchen', name: 'Kitchen', order: 0 }, { id: 'g-wardrobe', name: 'Wardrobe', order: 1 }, { id: 'g-bathroom', name: 'Bathroom', order: 2 }],
+  cats: [
+    { id: 'c-kitchen-base', name: 'Base cabinets', group: 'g-kitchen', order: 0 }, { id: 'c-kitchen-wall', name: 'Wall cabinets', group: 'g-kitchen', order: 1 },
+    { id: 'c-kitchen-tall', name: 'Tall units', group: 'g-kitchen', order: 2 }, { id: 'c-wardrobe-mod', name: 'Wardrobe modules', group: 'g-wardrobe', order: 3 },
+    { id: 'c-bathroom-vanity', name: 'Vanity units', group: 'g-bathroom', order: 4 },
+  ],
+};
+const okTree = (t: unknown): t is Tree => !!t && Array.isArray((t as Tree).groups) && Array.isArray((t as Tree).cats);
+/** Yago'nun ağacı (firma için kilitli taban). Yago girişinde null: kendi ağacı zaten odur. */
+let baseTree: Tree | null = null;
+const same = (a: object, b: object) => JSON.stringify(a) === JSON.stringify(b);
+function mergeTree(base: Tree, own: Tree | null): Tree {
+  if (!own) return cloneJson(base);
+  const by = <T extends { id: string }>(a: T[], b: T[]) => { const m = new Map(a.map(x => [x.id, x])); for (const x of b) m.set(x.id, x); return [...m.values()]; };
+  return { v: 1, groups: by(base.groups, own.groups), cats: by(base.cats, own.cats) };
+}
+async function loadTree(): Promise<void> {
+  if (isAdmin()) {
+    const own = await files.getJson<Tree>(TREE_PATH, 'company').catch(() => null), t = okTree(own) ? own : cloneJson(SEED);
+    baseTree = null; cset({ groups: t.groups, cats: t.cats, locked: [] });
+    return;
+  }
+  const [def, own] = await Promise.all([files.getJson<Tree>(TREE_PATH, 'default').catch(() => null), files.getJson<Tree>(TREE_PATH, 'company').catch(() => null)]);
+  baseTree = okTree(def) ? def : cloneJson(SEED);
+  const t = mergeTree(baseTree, okTree(own) ? own : null);
+  cset({ groups: t.groups, cats: t.cats, locked: [...baseTree.groups.map(g => g.id), ...baseTree.cats.map(c => c.id)] });
+}
+let treeTimer: ReturnType<typeof setTimeout> | 0 = 0, treeJob: Promise<void> = Promise.resolve();
+/** Ağacı buluta yazar (kısa gecikmeyle: ad yazarken her tuşta gitmesin). Firma yalnız kendi eklediklerini / değiştirdiklerini yazar. */
+function saveTree(): void {
+  if (treeTimer) clearTimeout(treeTimer);
+  treeTimer = setTimeout(() => { treeTimer = 0; treeJob = treeJob.then(writeTree); }, 500);
+}
+async function writeTree(): Promise<void> {
+  const s = cget(), b = baseTree;
+  const t: Tree = b
+    ? { v: 1, groups: s.groups.filter(g => !b.groups.some(x => same(x, g))), cats: s.cats.filter(c => !b.cats.some(x => same(x, c))) }
+    : { v: 1, groups: s.groups, cats: s.cats };
+  try { await files.putJson(TREE_PATH, t); cset({ err: null }); }
+  catch (e) { cset({ err: `The headings could not be saved — ${errText(e)}` }); }
+}
+/** Bekleyen ağaç yazımı bitene kadar bekler (modül kaydından önce: kart başlığından önce ağaç yazılmış olsun). */
+export async function flushTree(): Promise<void> {
+  if (treeTimer) { clearTimeout(treeTimer); treeTimer = 0; treeJob = treeJob.then(writeTree); }
+  await treeJob;
+}
+const nextOrder = (a: Array<{ order: number }>) => a.reduce((m, x) => Math.max(m, x.order), -1) + 1;
+const cleanName = (s: string, fallback: string) => s.replace(/\s+/g, ' ').trim().slice(0, 60) || fallback;
+export function addGroup(name: string): CatGroup {
+  const g: CatGroup = { id: genId('cg'), name: cleanName(name, 'New group'), order: nextOrder(cget().groups) };
+  cset(s => ({ groups: [...s.groups, g] })); saveTree();
+  return g;
+}
+export function renameGroup(id: string, name: string): void {
+  cset(s => ({ groups: s.groups.map(g => (g.id === id ? { ...g, name: cleanName(name, g.name) } : g)) })); saveTree();
+}
+/** Yalnız boş grup silinir (başlıkları varsa önce onlar taşınır / silinir). */
+export function deleteGroup(id: string): boolean {
+  const s = cget();
+  if (treeLocked(id) || s.cats.some(c => c.group === id) || s.groups.length < 2) return false;
+  cset({ groups: s.groups.filter(g => g.id !== id) }); saveTree();
+  return true;
+}
+export function addCategory(name: string, group: string): CatCategory {
+  const c: CatCategory = { id: genId('cc'), name: cleanName(name, 'New heading'), group, order: nextOrder(cget().cats) };
+  cset(s => ({ cats: [...s.cats, c], openCat: c.id })); saveTree();
+  return c;
+}
+export function renameCategory(id: string, name: string): void {
+  cset(s => ({ cats: s.cats.map(c => (c.id === id ? { ...c, name: cleanName(name, c.name) } : c)) })); saveTree();
+}
+/** Yalnız boş başlık silinir (içinde modül varsa önce onlar taşınır / silinir). */
+export function deleteCategory(id: string): boolean {
+  const s = cget();
+  if (treeLocked(id) || s.cats.length < 2 || s.items.some(m => catOf(m, s.cats) === id)) return false;
+  cset({ cats: s.cats.filter(c => c.id !== id), openCat: s.openCat === id ? null : s.openCat }); saveTree();
+  return true;
+}
+/** Başlığı başka gruba / başka bir başlığın önüne taşır (sürükle-bırak). */
+export function moveCategory(id: string, group: string, before?: string): void {
+  const s = cget(), list = sortedCats(s.cats), me = list.find(c => c.id === id);
+  if (!me) return;
+  const rest = list.filter(c => c.id !== id), at = before ? rest.findIndex(c => c.id === before) : -1;
+  const moved = { ...me, group };
+  if (at >= 0) rest.splice(at, 0, moved);
+  else { let last = -1; rest.forEach((c, i) => { if (c.group === group) last = i; }); rest.splice(last + 1, 0, moved); }
+  cset({ cats: rest.map((c, i) => (c.order === i ? c : { ...c, order: i })) }); saveTree();
+}
+
+// ═════════════════════════════════════════ KAYITLAR (bulut) ═════════════════════════════════════════
+const metaPath = (id: string) => `${FOLDERS.catalog}/${encodeURIComponent(id)}.json`;
+const packPath = (id: string) => `${FOLDERS.catalog}/paket/${encodeURIComponent(id)}.json`;
+const prevPath = (id: string, ext: string, small = false) => `${FOLDERS.catalog}/onizleme/${encodeURIComponent(id)}${small ? '.k' : ''}.${ext}`;
+const META_RE = new RegExp(`^${FOLDERS.catalog}/[^/]+\\.json$`);
+type V1 = { id: string; code?: string; shape_parameters?: Record<string, number | string>; preview_image?: string; created_at?: string; updated_at?: string; pack?: BodyPack };
+/** Eski (v1) kayıt → kart. Kutusu gövdenin kendi kutusudur (kapak / ayak payı bilinmez). */
+function fromV1(x: V1): CatModule {
+  const p = x.shape_parameters ?? {}, w = Number(p.width) || 600, h = Number(p.height) || 600, d = Number(p.depth) || 600, t = x.created_at ?? new Date().toISOString();
+  const bp = x.pack?.snap?.body?.parameters as Record<string, unknown> | undefined;
+  return {
+    v: 2, id: x.id, name: x.code || 'Module', cat: '', placement: bp?.placement === 'wall' ? 'wall' : 'base', size: [w, h, d], box: [0, 0, 0, w, h, d], yaw: 0, parts: [],
+    preview: null, pv: 0, created_at: t, updated_at: x.updated_at ?? t, legacy: { pack: x.pack, img: x.preview_image },
+  };
+}
+const okMeta = (x: unknown): x is CatModule => !!x && (x as CatModule).v === 2 && typeof (x as CatModule).id === 'string' && Array.isArray((x as CatModule).box);
+const metaCache = new Map<string, { tag: string; meta: CatModule }>();
+let loadJob: Promise<void> | null = null, loadedFor: string | null = null;
+/** Kataloğu buluttan okur (kartlar + ağaç). Değişmeyen kart yeniden indirilmez. */
+export function loadCatalog(force = false): Promise<void> {
+  const who = useSession.getState().company?.id ?? null;
+  if (useSession.getState().phase !== 'in' || !who) return Promise.resolve();
+  if (loadedFor !== who) { metaCache.clear(); packs.clear(); loadedFor = who; cset({ loaded: false, items: [], groups: [], cats: [], selId: null, openCat: null }); }
+  else if (cget().loaded && !force) return Promise.resolve();
+  if (loadJob) return loadJob;
+  cset({ loading: true, err: null });
+  loadJob = (async () => {
+    try {
+      const [list] = await Promise.all([files.list(`${FOLDERS.catalog}/`, 'all'), loadTree()]);
+      const metas = list.filter(f => META_RE.test(f.path) && f.path !== TREE_PATH), out: CatModule[] = [], seen = new Set<string>();
+      for (let i = 0; i < metas.length; i += 6) {
+        await Promise.all(metas.slice(i, i + 6).map(async f => {
+          const key = `${f.scope}|${f.path}`, tag = `${f.etag ?? ''}|${f.updated_at}|${f.size}`, hit = metaCache.get(key);
+          seen.add(key);
+          if (hit && hit.tag === tag) { out.push(hit.meta); return; }
+          const raw = await files.getJson<CatModule | V1>(f.path, f.scope).catch(() => null);
+          if (!raw || !raw.id) return;
+          const meta: CatModule = { ...(okMeta(raw) ? raw : fromV1(raw as V1)), scope: f.scope };
+          metaCache.set(key, { tag, meta }); out.push(meta);
+        }));
+      }
+      for (const k of [...metaCache.keys()]) if (!seen.has(k)) metaCache.delete(k);
+      out.sort((a, b) => (a.created_at < b.created_at ? -1 : a.created_at > b.created_at ? 1 : 0));
+      const s = cget(), cats = sortedCats(s.cats);
+      const openCat = s.openCat && cats.some(c => c.id === s.openCat) ? s.openCat : (cats.find(c => out.some(m => catOf(m, cats) === c.id))?.id ?? cats[0]?.id ?? null);
+      cset({ items: out, loaded: true, loading: false, openCat, selId: out.some(m => m.id === s.selId) ? s.selId : null });
+    } catch (e) { cset({ loading: false, loaded: true, err: `The catalog could not be loaded — ${errText(e)}` }); }
+    finally { loadJob = null; }
+  })();
+  return loadJob;
+}
+/** Kartı (döküm / görsel olmadan) buluta yazar ve listede günceller. */
+async function writeMeta(m: CatModule): Promise<void> {
+  const { legacy, ...rest } = m;
+  delete rest.scope;   // kapsam dosyanın durduğu klasörden okunur, karta yazılmaz
+  // Eski kayıt düzenlenince yeni biçime geçer: dökümü ayrı dosyaya yazılır.
+  if (legacy?.pack) { await files.putJson(packPath(m.id), legacy.pack); packs.set(m.id, legacy.pack); }
+  await files.putJson(metaPath(m.id), legacy?.img ? { ...rest, legacyImg: legacy.img } : rest);
+}
+const putItem = (m: CatModule) => cset(s => ({ items: s.items.some(x => x.id === m.id) ? s.items.map(x => (x.id === m.id ? m : x)) : [...s.items, m] }));
+/** Ad · başlık · yerleşim tipi değişikliği. */
+export async function patchModule(id: string, patch: Partial<Pick<CatModule, 'name' | 'cat' | 'placement'>>): Promise<boolean> {
+  const cur = cget().items.find(m => m.id === id);
+  if (!cur || moduleLocked(cur)) return false;
+  const next: CatModule = { ...cur, ...patch, name: patch.name != null ? cleanName(patch.name, cur.name) : cur.name, updated_at: new Date().toISOString() };
+  putItem(next);
+  try { await writeMeta(next); if (next.legacy) putItem({ ...next, legacy: { img: next.legacy.img } }); cset({ err: null }); return true; }
+  catch (e) { putItem(cur); cset({ err: `The change could not be saved — ${errText(e)}` }); return false; }
+}
+export async function deleteModule(id: string): Promise<boolean> {
+  const cur = cget().items.find(m => m.id === id);
+  if (!cur || moduleLocked(cur)) return false;
+  try {
+    await files.remove(metaPath(id));
+    await Promise.all([files.remove(packPath(id)).catch(() => undefined), ...[cur.preview, cur.thumb].map(p => (p ? files.remove(p).catch(() => undefined) : undefined))]);
+    packs.delete(id);
+    cset(s => ({ items: s.items.filter(m => m.id !== id), selId: s.selId === id ? null : s.selId, err: null }));
+    return true;
+  } catch (e) { cset({ err: `The module could not be deleted — ${errText(e)}` }); return false; }
+}
+/** Modülün tam dökümü (yerleştirirken; bir kez iner). */
+const packs = new Map<string, BodyPack>();
+export async function loadPack(m: CatModule): Promise<BodyPack | null> {
+  const hit = packs.get(m.id) ?? m.legacy?.pack;
+  if (hit) return hit;
+  const p = await files.getJson<BodyPack>(packPath(m.id), 'all');
+  if (!p || !isBodySnapshot(p.snap)) return null;
+  packs.set(m.id, p);
+  return p;
+}
+/** Önizlemenin <img> adresi (oturum başlığı gerektiğinden geçici adres). */
+export function previewUrl(m: CatModule, small = false): Promise<string | null> {
+  const path = (small && m.thumb) || m.preview;
+  if (path) return fileUrl(path, m.pv);
+  return Promise.resolve(m.legacy?.img ?? (m as CatModule & { legacyImg?: string }).legacyImg ?? null);
+}
+
+/** SEÇİLİ GÖVDEYİ KATALOĞA YAZAR — tam döküm + stüdyo önizlemesi + kart. `replace`: var olan kaydın üstüne (adı / başlığı korunur). */
+export async function saveModule(shapeId: string, opts: { name: string; cat: string; replace?: string }): Promise<CatModule | null> {
+  const body = shapeById(shapeId);
+  if (!body) { cset({ err: 'Select a module in the scene first.' }); return null; }
+  const old = opts.replace ? cget().items.find(m => m.id === opts.replace) ?? null : null;
+  if (old && moduleLocked(old)) return null;
+  cset({ busy: 'Rendering the preview…', err: null });
+  try {
+    await flushTree();
+    const pack = packBody(shapeId);
+    if (!pack) throw new Error('The module could not be read.');
+    const cap = await captureForSave(shapeId);
+    if (!cap) throw new Error('The module is not in the scene.');
+    const img = await renderPreview(cap).catch(e => { console.warn('[YAGO][KATALOG] önizleme çizilemedi:', e); return null; });
+    cset({ busy: 'Saving to the catalog…' });
+    const id = old?.id ?? genId('mod'), t = new Date().toISOString(), p = body.parameters ?? {};
+    let preview: string | null = old?.preview ?? null, thumb: string | null = old?.thumb ?? null;
+    if (img) {
+      const ext = (b: Blob) => (b.type === 'image/webp' ? 'webp' : 'jpg'), pf = prevPath(id, ext(img.full)), pt = prevPath(id, ext(img.thumb), true);
+      await Promise.all([files.put(pf, img.full, img.full.type), files.put(pt, img.thumb, img.thumb.type)]);
+      for (const [was, now] of [[preview, pf], [thumb, pt]]) if (was && was !== now) void files.remove(was).catch(() => undefined);
+      preview = pf; thumb = pt;
+    }
+    await files.putJson(packPath(id), pack);
+    const meta: CatModule = {
+      v: 2, id, name: cleanName(opts.name, old?.name ?? 'Module'), cat: opts.cat, placement: placementOf(body),
+      size: [Number(p.width) || 0, Number(p.height) || 0, Number(p.depth) || 0], box: cap.box, yaw: cap.yaw, parts: cap.parts,
+      preview, thumb, pv: Date.now(), created_at: old?.created_at ?? t, updated_at: t,
+    };
+    await files.putJson(metaPath(id), meta);
+    packs.set(id, pack);
+    putItem({ ...meta, scope: isAdmin() ? 'default' : 'company' });
+    cset({ busy: null, openCat: opts.cat, selId: null });
+    return meta;
+  } catch (e) {
+    cset({ busy: null, err: `The module could not be saved — ${errText(e)}` });
+    return null;
+  }
+}
+
+// ═════════════════════════════════════════ SAHNEDEN OKUMA (kutu · silüet · ağlar) ═════════════════════════════════════════
+/** Ana tuvalin sahnesi (Catalog.CatalogSceneLayer kurar). */
+export const catScene: { scene: THREE.Scene | null } = { scene: null };
+const AX: Record<string, Vec3> = { 'x+': [1, 0, 0], 'x-': [-1, 0, 0], 'y+': [0, 1, 0], 'y-': [0, -1, 0], 'z+': [0, 0, 1], 'z-': [0, 0, -1] };
+/** Gövdenin önünün dünyadaki açısı (Y ekseni etrafında; +Z = 0). Önü yukarı / aşağı bakan gövdede 0. */
+export function frontYaw(body: Shape): number {
+  const f = new THREE.Vector3(...(AX[bodyFrontAxis(body).facing] ?? AX['z+'])).applyEuler(new THREE.Euler(...body.rotation));
+  return Math.hypot(f.x, f.z) < 1e-3 ? 0 : Math.atan2(f.x, f.z);
+}
+/** Modülün sahnedeki şekilleri: gövde, panelleri, yerleşmiş çekmece kasaları ve onların panelleri. */
+function moduleShapeIds(shapeId: string, shapes: Shape[]): string[] {
+  const hosts = new Set([shapeId, ...shapes.filter(s => s.parameters?.drawerHost === shapeId).map(s => s.id)]);
+  return [...hosts, ...shapes.filter(s => s.type === 'panel' && hosts.has(String(s.parameters?.parentShapeId ?? ''))).map(s => s.id)];
+}
+type Piece = { geo: THREE.BufferGeometry; mat: THREE.Material | THREE.Material[]; m: THREE.Matrix4; /** panel ağı (malzemesi atanmamışsa önizlemede nötr yüzey alır) */ panel: boolean };
+interface Capture { yaw: number; box: number[]; parts: number[][]; pieces: Piece[] }
+const r1 = (v: number) => Math.round(v * 10) / 10;
+const boxArr = (b: THREE.Box3) => [b.min.x, b.min.y, b.min.z, b.max.x, b.max.y, b.max.z].map(r1);
+const FALLBACK_MAT = new THREE.MeshStandardMaterial({ color: '#f4f1ea', roughness: 0.7, metalness: 0 });
+const HIDDEN = new THREE.MeshStandardMaterial({ transparent: true, opacity: 0, depthWrite: false });
+/** Gerçek (fiziksel) yüzey mi — RenderMode.rtMaterial'in kuralı: yardımcı çizimler (Basic / Shader / Shadow malzeme, derinlik sınamasız
+ *  kaplama, neredeyse saydam gövde kutusu) modülün parçası sayılmaz. */
+function realMat(src: THREE.Material): boolean {
+  const base = src.userData?.rtBase as THREE.Material | undefined;
+  if (base) return realMat(base);
+  const m = src as THREE.Material & { isMeshStandardMaterial?: boolean; isMeshLambertMaterial?: boolean; isMeshPhongMaterial?: boolean; isMeshToonMaterial?: boolean };
+  if (!m.visible || m.colorWrite === false || m.depthTest === false || (m.transparent && m.opacity < 0.3)) return false;
+  return !!(m.isMeshStandardMaterial || m.isMeshLambertMaterial || m.isMeshPhongMaterial || m.isMeshToonMaterial);
+}
+/** Modülü kanonik çerçevede okur: kutu, silüet parçaları ve (önizleme için) gerçek ağlar. Yardımcı çizimler (çizgi, kaplama, saydam gövde
+ *  kutusu) `realMat` ile ayıklanır — render kipiyle aynı kural. */
+export function captureModule(shapeId: string, withPieces = false): Capture | null {
+  const st = useAppStore.getState(), body = shapeById(shapeId, st.shapes), scene = catScene.scene;
+  if (!body) return null;
+  const yaw = frontYaw(body), inv = new THREE.Matrix4().makeRotationY(yaw).setPosition(...body.position).invert();
+  const box = new THREE.Box3(), parts: Array<{ b: number[]; v: number }> = [], pieces: Piece[] = [], tmp = new THREE.Box3(), im = new THREE.Matrix4();
+  let panel = false;
+  const take = (geo: THREE.BufferGeometry, mat: THREE.Material | THREE.Material[], world: THREE.Matrix4, part: boolean) => {
+    if (!geo.boundingBox) geo.computeBoundingBox();
+    if (!geo.boundingBox || geo.boundingBox.isEmpty()) return;
+    const m = new THREE.Matrix4().multiplyMatrices(inv, world);
+    tmp.copy(geo.boundingBox).applyMatrix4(m);
+    box.union(tmp);
+    const sz = tmp.getSize(new THREE.Vector3());
+    if (part && Math.max(sz.x, sz.y, sz.z) >= 40) parts.push({ b: boxArr(tmp), v: Math.max(sz.x, 1) * Math.max(sz.y, 1) * Math.max(sz.z, 1) });
+    if (withPieces) pieces.push({ geo, mat, m, panel });
+  };
+  if (scene) {
+    scene.updateMatrixWorld(true);
+    const visit = (o: THREE.Object3D) => {
+      if (!o.visible) return;
+      const mesh = o as THREE.Mesh & { isLine2?: boolean; isLineSegments2?: boolean };
+      if (mesh.isMesh && !mesh.isLine2 && !mesh.isLineSegments2) {
+        const geo = mesh.geometry as THREE.BufferGeometry & { isInstancedBufferGeometry?: boolean }, pos = geo?.getAttribute?.('position');
+        if (pos && pos.count >= 3 && !geo.isInstancedBufferGeometry) {
+          const src = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+          if (src.some(realMat)) {
+            const mat = mesh.material;
+            const inst = mesh as unknown as THREE.InstancedMesh;
+            if (inst.isInstancedMesh) for (let i = 0; i < Math.min(inst.count, 600); i++) { inst.getMatrixAt(i, im); take(geo, mat, new THREE.Matrix4().multiplyMatrices(mesh.matrixWorld, im), false); }
+            else take(geo, mat, mesh.matrixWorld, true);
+          }
+        }
+      }
+      for (const c of o.children) visit(c);
+    };
+    for (const id of moduleShapeIds(shapeId, st.shapes)) { const root = scene.getObjectByName(`shape-${id}`); panel = shapeById(id, st.shapes)?.type === 'panel'; if (root) visit(root); }
+    panel = false;
+  }
+  // Sahnede gerçek ağ yok (panelsiz gövde: kutusu yalnız çerçeve olarak çizilir) → gövdenin kendi katısı.
+  if (box.isEmpty()) {
+    const world = new THREE.Matrix4().compose(new THREE.Vector3(...body.position), new THREE.Quaternion().setFromEuler(new THREE.Euler(...body.rotation)), new THREE.Vector3(...body.scale));
+    take(body.geometry, FALLBACK_MAT, world, true);
+  }
+  if (box.isEmpty()) return null;
+  parts.sort((a, b) => b.v - a.v);
+  return { yaw: Math.round(yaw * 1e5) / 1e5, box: boxArr(box), parts: parts.slice(0, 96).map(p => p.b), pieces };
+}
+const nextFrames = (n: number) => new Promise<void>(res => { let k = n; const step = () => (--k <= 0 ? res() : requestAnimationFrame(step)); kickFrames(400); requestAnimationFrame(step); });
+/** Kayıt için okuma: tel kafes / röntgen görünüşünde paneller ağ olarak çizilmez → okuma süresince dolu görünüşe geçilir. */
+async function captureForSave(shapeId: string): Promise<Capture | null> {
+  const st = useAppStore.getState(), was = st.viewMode;
+  if (was === ViewMode.SOLID || was === ViewMode.RENDER) return captureModule(shapeId, true);
+  st.setViewMode(ViewMode.SOLID);
+  try { await nextFrames(3); return captureModule(shapeId, true); }
+  finally { useAppStore.getState().setViewMode(was); }
+}
+/** Sahnedeki modüllerin kanonik kutuları (yerleştirirken komşuya yapışma için). */
+export function sceneModBoxes(): ModBox[] {
+  const st = useAppStore.getState(), out: ModBox[] = [];
+  for (const s of st.shapes) {
+    if (s.type === 'panel' || s.parameters?.drawerUnitId || s.parameters?.drawerHost) continue;
+    const c = captureModule(s.id);
+    if (c) out.push({ id: s.id, o: [...s.position] as Vec3, a: c.yaw, box: c.box });
+  }
+  return out;
+}
+
+// ═════════════════════════════════════════ ÖNİZLEME (stüdyo çekimi) ═════════════════════════════════════════
+/* Modül sahneden ayrı, kendi stüdyosunda çizilir: yumuşak ışık kutularından oluşan ortam ışığı (yansımalar gerçek: kulp, ayak, lake),
+   yumuşak gölgeli ana ışık, zeminde gölge, temas gölgesi (GTAO) ve 2× üst örnekleme. Kendi çizicisi vardır (ana tuvale dokunmaz) ve
+   bir kez kurulur — kapatılmaz (bkz. RenderMode › TEK MOTOR: çizici silmek bazı sürücülerde GPU sürecini kilitliyor). */
+const STAGE_BG = '#efebe4';   // katalog kutucuğunun zemini (Materials ile aynı) — görsel kutucuğa kenarsız oturur
+/** Büyük önizleme (ayar kartı) ve kutucuk görseli (panelde ~147 px; 1× – 2× ekranlarda en az 1,5 kat küçültülerek gösterilir). */
+export const PREVIEW_PX = 1024, THUMB_PX = 448;
+type PostLibs = {
+  EffectComposer: typeof import('three/examples/jsm/postprocessing/EffectComposer.js').EffectComposer;
+  RenderPass: typeof import('three/examples/jsm/postprocessing/RenderPass.js').RenderPass;
+  GTAOPass: typeof import('three/examples/jsm/postprocessing/GTAOPass.js').GTAOPass;
+  OutputPass: typeof import('three/examples/jsm/postprocessing/OutputPass.js').OutputPass;
+};
+/* Işık ayarı. Ton eşleme YOK (doğrusal → sRGB): arka plan kutucuğun rengiyle birebir çıkar, beyaz yüzeyler kırpılmadan ton farkıyla okunur
+   (üst yüz en açık, ön yüz orta, yan yüz gölgede). Değerler beyaz levhayı ~%90 parlaklığa getirecek biçimde dengelidir. */
+const STUDIO = {
+  /** oda (ortam) parlaklığı: zemin · ufuk · tavan */ room: [0.2, 0.3, 0.4] as [number, number, number],
+  /** ışık kutuları: tavan · ana (sol ön üst) · dolgu (sağ) · arka kenar */ boxes: [0.42, 2.4, 1.2, 0.5] as [number, number, number, number],
+  /** ana ışık (gölgeli) · dolgu ışığı */ key: 0.9, fill: 0.28,
+  /** zemindeki gölgenin koyuluğu · yumuşaklığı (VSM yarıçapı, gölge haritası ölçüsünde) · gölge haritası */ shadow: 0.14, soft: 26, smap: 2048,
+  /** panel kenar çizgisi: renk · büyük görselde / kutucuk görselinde saydamlık */ line: '#3b352e', lineFull: 0.5, lineThumb: 0.72,
+  /** temas gölgesi (GTAO) şiddeti */ ao: 1.15,
+  /** malzemesi atanmamış panelin nötr yüzeyi */ neutral: '#f6f4f0', rough: 0.5,
+};
+type Studio = typeof STUDIO;
+let studio: Promise<{ gl: THREE.WebGLRenderer; L: PostLibs }> | null = null;
+let envHit: { key: string; tex: THREE.DataTexture } | null = null;
+/** Stüdyo ortamı (eş dikdörtgen, HDR): nötr oda + tavanda büyük ışık kutusu + sol önde ana kutu + sağda dolgu kutusu + arkada kenar ışığı. */
+function studioEnv(T: Studio): THREE.DataTexture {
+  const key = JSON.stringify([T.room, T.boxes]);
+  if (envHit?.key === key) return envHit.tex;
+  envHit?.tex.dispose();
+  const W = 512, H = 256, data = new Float32Array(W * H * 4), dir = new THREE.Vector3(), [lo, hor, zen] = T.room, B = T.boxes;
+  const boxes: Array<{ d: THREE.Vector3; cos0: number; cos1: number; c: [number, number, number] }> = [
+    { d: new THREE.Vector3(0.05, 1, 0.2).normalize(), cos0: Math.cos(0.72), cos1: Math.cos(0.5), c: [B[0], B[0] * 0.985, B[0] * 0.955] },
+    { d: new THREE.Vector3(-0.62, 0.5, 0.6).normalize(), cos0: Math.cos(0.5), cos1: Math.cos(0.34), c: [B[1], B[1] * 0.96, B[1] * 0.9] },
+    { d: new THREE.Vector3(0.85, 0.22, 0.45).normalize(), cos0: Math.cos(0.52), cos1: Math.cos(0.36), c: [B[2] * 0.9, B[2] * 0.95, B[2]] },
+    { d: new THREE.Vector3(0.1, 0.25, -1).normalize(), cos0: Math.cos(0.6), cos1: Math.cos(0.42), c: [B[3], B[3], B[3] * 1.04] },
+  ];
+  for (let y = 0; y < H; y++) {
+    const lat = ((y + 0.5) / H - 0.5) * Math.PI, up = Math.sin(lat), cl = Math.cos(lat);   // satır 0 = alt (v = 0)
+    for (let x = 0; x < W; x++) {
+      const lon = ((x + 0.5) / W - 0.5) * Math.PI * 2;
+      dir.set(cl * Math.cos(lon), up, cl * Math.sin(lon));   // three'nin eş dikdörtgen eşlemesi: u = atan2(z, x) / 2π + 0.5, v = asin(y) / π + 0.5
+      const k = up >= 0 ? hor + (zen - hor) * up : hor + (lo - hor) * -up;
+      let r = k, g = k * 0.985, b = k * 0.96;
+      for (const s of boxes) {
+        const c = dir.dot(s.d), t = THREE.MathUtils.smoothstep(c, s.cos0, s.cos1);
+        if (t > 0) { r += s.c[0] * t; g += s.c[1] * t; b += s.c[2] * t; }
+      }
+      const i = (y * W + x) * 4;
+      data[i] = r; data[i + 1] = g; data[i + 2] = b; data[i + 3] = 1;
+    }
+  }
+  const tex = new THREE.DataTexture(data, W, H, THREE.RGBAFormat, THREE.FloatType);
+  tex.mapping = THREE.EquirectangularReflectionMapping; tex.colorSpace = THREE.LinearSRGBColorSpace;
+  tex.minFilter = tex.magFilter = THREE.LinearFilter; tex.wrapS = THREE.RepeatWrapping; tex.needsUpdate = true;
+  envHit = { key, tex };
+  return tex;
+}
+function getStudio() {
+  return (studio ??= Promise.all([
+    import('three/examples/jsm/postprocessing/EffectComposer.js'), import('three/examples/jsm/postprocessing/RenderPass.js'),
+    import('three/examples/jsm/postprocessing/GTAOPass.js'), import('three/examples/jsm/postprocessing/OutputPass.js'),
+  ]).then(([a, b, c, d]) => {
+    const gl = new THREE.WebGLRenderer({ canvas: document.createElement('canvas'), antialias: false, alpha: false, preserveDrawingBuffer: true, powerPreference: 'high-performance' });
+    gl.setPixelRatio(1);
+    gl.toneMapping = THREE.NoToneMapping; gl.outputColorSpace = THREE.SRGBColorSpace;
+    gl.shadowMap.enabled = true; gl.shadowMap.type = THREE.VSMShadowMap;
+    return { gl, L: { EffectComposer: a.EffectComposer, RenderPass: b.RenderPass, GTAOPass: c.GTAOPass, OutputPass: d.OutputPass } };
+  }).catch(e => { studio = null; throw e; }));
+}
+/** Kamera: önün sağından, hafif yukarıdan; uzun odak (ürün fotoğrafı). Kutu kadraja `fill` oranında sığar ve ortalanır. */
+function frameCamera(box: THREE.Box3, fill = 0.84): THREE.PerspectiveCamera {
+  const cam = new THREE.PerspectiveCamera(22, 1, 10, 100000), c = box.getCenter(new THREE.Vector3()), r = box.getSize(new THREE.Vector3()).length() / 2;
+  const az = 31 * Math.PI / 180, el = 15 * Math.PI / 180, dir = new THREE.Vector3(Math.sin(az) * Math.cos(el), Math.sin(el), Math.cos(az) * Math.cos(el));
+  const corners = [0, 1, 2, 3, 4, 5, 6, 7].map(i => new THREE.Vector3(i & 1 ? box.max.x : box.min.x, i & 2 ? box.max.y : box.min.y, i & 4 ? box.max.z : box.min.z));
+  let dist = r / Math.sin((cam.fov / 2) * Math.PI / 180);
+  const target = c.clone();
+  for (let pass = 0; pass < 4; pass++) {
+    cam.position.copy(target).addScaledVector(dir, dist); cam.lookAt(target); cam.updateMatrixWorld(); cam.updateProjectionMatrix();
+    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+    for (const p of corners) { const q = p.clone().project(cam); x0 = Math.min(x0, q.x); x1 = Math.max(x1, q.x); y0 = Math.min(y0, q.y); y1 = Math.max(y1, q.y); }
+    // kadrajın ortasına kaydır (ekran düzleminde), sonra doldurma oranına göre yaklaş / uzaklaş
+    const half = Math.tan((cam.fov / 2) * Math.PI / 180) * dist;
+    const right = new THREE.Vector3().setFromMatrixColumn(cam.matrixWorld, 0), up = new THREE.Vector3().setFromMatrixColumn(cam.matrixWorld, 1);
+    target.addScaledVector(right, ((x0 + x1) / 2) * half).addScaledVector(up, ((y0 + y1) / 2) * half);
+    dist *= Math.max(x1 - x0, y1 - y0) / 2 / fill;
+  }
+  cam.position.copy(target).addScaledVector(dir, dist); cam.lookAt(target);
+  cam.near = Math.max(10, dist - r * 2.2); cam.far = dist + r * 6;
+  cam.updateMatrixWorld(); cam.updateProjectionMatrix();
+  return cam;
+}
+/** Modülün stüdyo önizlemesi — iki boy: kart için büyük, kutucuk için küçük (WebP; desteklenmiyorsa JPEG).
+ *  NETLİK (Goker, 21 Ara 2026: "dolaplar daha net görünsün, arka planı düzgün olsun"): zemin DÜZ (kutucuğun rengi, kararma yok); panellerin
+ *  kenarları ince koyu çizgiyle çizilir (beyaz levha açık zeminde kaybolmaz); her boy KENDİ çözünürlüğünde çizilir (çizgi 1 piksel kalır,
+ *  küçültmeyle bulanmaz) — kenar yumuşatma çoklu örneklemeyle. */
+export async function renderPreview(cap: Capture): Promise<{ full: Blob; thumb: Blob } | null> {
+  if (!cap.pieces.length) return null;
+  const { gl, L } = await getStudio(), T = STUDIO, env = studioEnv(T);
+  if (gl.getContext().isContextLost()) { studio = null; return null; }
+  const scene = new THREE.Scene(), box = new THREE.Box3();
+  scene.background = new THREE.Color(STAGE_BG); scene.environment = env;
+  const root = new THREE.Group(); scene.add(root);
+  // Malzemeler render kipindeki fiziksel karşılıklarına çevrilir (Lambert → Standard, vurgu / seçim tonu yok).
+  const { rtMaterial } = await import('./RenderMode');
+  // Malzemesi atanmamış panel sahnede ROL rengiyle çizilir (kapak mavimsi …) → önizlemede nötr beyaz levha; ham kenar tonu (köşe rengi) kalır.
+  // Levha yüzeyleri derinlikte azıcık geri itilir (polygonOffset): üstlerindeki kenar çizgileri titremeden görünür. Paylaşılan malzemeye
+  // dokunulmaz — kopyası kullanılır.
+  const neutral = new THREE.MeshStandardMaterial({ color: T.neutral, roughness: T.rough, metalness: 0, vertexColors: true, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
+  const pushed = new Map<THREE.Material, THREE.Material>(), edges = new Map<THREE.BufferGeometry, THREE.EdgesGeometry>();
+  const push = (m: THREE.Material) => { let c = pushed.get(m); if (!c) { c = m.clone(); c.polygonOffset = true; c.polygonOffsetFactor = 1; c.polygonOffsetUnits = 1; pushed.set(m, c); } return c; };
+  const line = new THREE.LineBasicMaterial({ color: T.line, transparent: true, opacity: 1, depthWrite: false });
+  for (const p of cap.pieces) {
+    const slab = (p.panel && !!p.geo.getAttribute('color')) || p.mat === FALLBACK_MAT;
+    const pbr = (x: THREE.Material) => (slab && !x.userData?.rtBase ? neutral : slab ? push(rtMaterial(x) ?? HIDDEN) : rtMaterial(x) ?? HIDDEN);
+    const mesh = new THREE.Mesh(p.geo, Array.isArray(p.mat) ? p.mat.map(pbr) : pbr(p.mat));
+    mesh.matrixAutoUpdate = false; mesh.matrix.copy(p.m); mesh.castShadow = mesh.receiveShadow = true;
+    root.add(mesh);
+    if (slab) {
+      let eg = edges.get(p.geo); if (!eg) { eg = new THREE.EdgesGeometry(p.geo, 28); edges.set(p.geo, eg); }
+      const ls = new THREE.LineSegments(eg, line); ls.matrixAutoUpdate = false; ls.matrix.copy(p.m); ls.renderOrder = 5;
+      root.add(ls);
+    }
+    if (p.geo.boundingBox) box.union(new THREE.Box3().copy(p.geo.boundingBox).applyMatrix4(p.m));
+  }
+  const c = box.getCenter(new THREE.Vector3()), size = box.getSize(new THREE.Vector3()), R = Math.max(200, size.length() / 2);
+  // Zemin: yalnız gölge tutar (zemin rengi = arka plan). Temas gölgesi için derinlikte de yer alır.
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(R * 60, R * 60), new THREE.ShadowMaterial({ opacity: T.shadow, color: '#3a2f25' }));
+  ground.rotation.x = -Math.PI / 2; ground.position.set(c.x, box.min.y - 0.5, c.z); ground.receiveShadow = true;
+  scene.add(ground);
+  // Ana ışık kameranın tarafından (sağ ön, yüksek): üst yüz en açık, ön yüz orta, yan yüz koyu okunur; zemindeki gölge modülün ARKASINA düşer
+  // (görünmez) — zemin düz kalır, modülü yere yalnız temas gölgesi bağlar.
+  const key = new THREE.DirectionalLight('#fffaf2', T.key), kd = new THREE.Vector3(0.5, 1.7, 0.86).normalize();
+  key.position.copy(c).addScaledVector(kd, R * 4); key.target.position.copy(c);
+  key.castShadow = true;
+  const ms = Math.min(T.smap, gl.capabilities.maxTextureSize);
+  key.shadow.mapSize.set(ms, ms); key.shadow.bias = -0.0003; key.shadow.normalBias = 1.5; key.shadow.radius = T.soft; key.shadow.blurSamples = 25;
+  const sc = key.shadow.camera; sc.left = -R * 1.5; sc.right = R * 1.5; sc.top = R * 1.5; sc.bottom = -R * 1.5; sc.near = R * 2; sc.far = R * 6.5; sc.updateProjectionMatrix();
+  const fill = new THREE.DirectionalLight('#e9efff', T.fill);
+  fill.position.copy(c).add(new THREE.Vector3(R * 3, R * 0.9, R * 1.6)); fill.target.position.copy(c);
+  scene.add(key, key.target, fill, fill.target);
+  scene.updateMatrixWorld(true);
+  const cam = frameCamera(box), samples = Math.min(8, gl.capabilities.maxSamples || 4);
+  const shoot = async (px: number, lineOpacity: number): Promise<Blob | null> => {
+    line.opacity = lineOpacity;
+    gl.setSize(px, px, false);
+    const rt = new THREE.WebGLRenderTarget(px, px, { type: THREE.HalfFloatType, samples }), composer = new L.EffectComposer(gl, rt);
+    composer.setPixelRatio(1); composer.setSize(px, px);
+    const gtao = new L.GTAOPass(scene, cam, px, px);
+    // ölçüler mm: yarıçap ≈ panel aralığı / raf derinliği ölçeğinde
+    gtao.updateGtaoMaterial({ radius: Math.max(60, R * 0.16), distanceExponent: 1.4, thickness: Math.max(30, R * 0.08), distanceFallOff: 1, scale: 1.25, samples: 16 });
+    gtao.updatePdMaterial({ lumaPhi: 10, depthPhi: Math.max(40, R * 0.12), normalPhi: 3, radius: 5, rings: 2, samples: 16 });
+    gtao.blendIntensity = T.ao;
+    composer.addPass(new L.RenderPass(scene, cam)); composer.addPass(gtao); composer.addPass(new L.OutputPass());
+    try {
+      composer.render();
+      const out = document.createElement('canvas'); out.width = out.height = px;
+      out.getContext('2d')!.drawImage(gl.domElement, 0, 0);
+      const webp = await new Promise<Blob | null>(res => out.toBlob(res, 'image/webp', 0.95));
+      if (webp && webp.type === 'image/webp') return webp;
+      return await new Promise<Blob | null>(res => out.toBlob(res, 'image/jpeg', 0.95));
+    } finally { composer.dispose(); rt.dispose(); gtao.dispose(); }
+  };
+  try {
+    const full = await shoot(PREVIEW_PX, T.lineFull), thumb = await shoot(THUMB_PX, T.lineThumb);
+    return full && thumb ? { full, thumb } : null;
+  } finally {
+    // Sahneye özel kaynaklar bırakılır; paylaşılan geometri / malzemelere (ana sahnenin) dokunulmaz.
+    neutral.dispose(); line.dispose(); for (const m of pushed.values()) m.dispose(); for (const e of edges.values()) e.dispose();
+    ground.geometry.dispose(); (ground.material as THREE.Material).dispose(); key.shadow.map?.dispose(); key.dispose(); fill.dispose();
+  }
+}
+
+// ═════════════════════════════════════════ YERLEŞTİRME HESABI (duvara / dolaba yapışma) ═════════════════════════════════════════
+/** Duvara yapışma: modülün arkası duvara bu kadar yaklaşınca yapışır, bu kadar açılınca kopar (mm). */
+export const WALL_STICK = 220, WALL_RELEASE = 420;
+/** Komşu dolaba yapışma: yan yüzler arası boşluk (mm) ve ön-arka hizada hoşgörü. */
+export const MOD_SNAP = 160, MOD_REACH = 140;
+/** Kanonik (x, z) → dünya, önü `a` açısına bakan çerçevede (three'nin Ry'siyle aynı). */
+export const rotXZ = (a: number, x: number, z: number): [number, number] => { const c = Math.cos(a), s = Math.sin(a); return [x * c + z * s, -x * s + z * c]; };
+const angDiff = (a: number, b: number) => { let d = (a - b) % (Math.PI * 2); if (d > Math.PI) d -= Math.PI * 2; if (d < -Math.PI) d += Math.PI * 2; return Math.abs(d); };
+export const faceKey = (f: WallFace) => `${f.id}:${Math.round(f.a[0])},${Math.round(f.a[1])}`;
+export interface PoseInput {
+  box: number[]; placement: Placement; wallBase: number; alpha: number;
+  /** imleçten sahneye ışın */ ro: Vec3; rd: Vec3;
+  faces: WallFace[]; mods: ModBox[];
+  /** şu an yapışık olduğu duvar yüzü (kopma eşiği daha geniştir) */ stuck: string | null;
+}
+/** İmleç ışınından pozu çözer. Sıra: (1) imleç bir duvar yüzünün üstündeyse o yüz, (2) değilse zemindeki noktaya yakın duvar yüzü,
+ *  (3) aynı yükseklikteki komşu modülün yanı. Zemine de duvara da değmeyen ışında null (son poz kalır). */
+export function solvePose(inp: PoseInput): Pose | null {
+  const [x0, y0, z0, x1, , z1] = inp.box, h = inp.box[4] - y0, w = x1 - x0, d = z1 - z0, cx = (x0 + x1) / 2, cz = (z0 + z1) / 2;
+  const Y0 = inp.placement === 'wall' ? inp.wallBase : 0, [ox, oy, oz] = inp.ro, [dx, dy, dz] = inp.rd;
+  const tG = dy < -1e-6 ? -oy / dy : Infinity, G: [number, number] | null = Number.isFinite(tG) && tG > 0 ? [ox + dx * tG, oz + dz * tG] : null;
+  // (1) ışın duvar yüzüne zeminden önce değiyor mu
+  let wall: { f: WallFace; along: number; L: number; u: [number, number] } | null = null, best = tG;
+  const faces = inp.faces.map(f => { const L = Math.hypot(f.b[0] - f.a[0], f.b[1] - f.a[1]); return { f, L, u: [(f.b[0] - f.a[0]) / (L || 1), (f.b[1] - f.a[1]) / (L || 1)] as [number, number] }; });
+  for (const { f, L, u } of faces) {
+    const den = dx * f.n[0] + dz * f.n[1];
+    if (den > -1e-6) continue;   // yüzün arkasından bakılıyor
+    const t = ((f.a[0] - ox) * f.n[0] + (f.a[1] - oz) * f.n[1]) / den;
+    if (!(t > 0) || t >= best) continue;
+    const px = ox + dx * t, py = oy + dy * t, pz = oz + dz * t, along = (px - f.a[0]) * u[0] + (pz - f.a[1]) * u[1];
+    if (py < 0 || py > f.h || along < 0 || along > L) continue;
+    best = t; wall = { f, along, L, u };
+  }
+  // (2) zemindeki nokta bir duvar yüzüne yakın mı (arka yüz duvara `WALL_STICK` kadar yaklaşınca; yapışıksa `WALL_RELEASE`'e kadar)
+  if (!wall && G) {
+    let bs = Infinity;
+    for (const { f, L, u } of faces) {
+      const s = (G[0] - f.a[0]) * f.n[0] + (G[1] - f.a[1]) * f.n[1], along = (G[0] - f.a[0]) * u[0] + (G[1] - f.a[1]) * u[1];
+      const lim = (inp.stuck === faceKey(f) ? WALL_RELEASE : WALL_STICK) + d / 2;
+      if (s < -40 || s > lim || along < -w / 2 || along > L + w / 2 || s >= bs) continue;
+      bs = s; wall = { f, along, L, u };
+    }
+  }
+  if (!wall && !G) return null;
+  let a = inp.alpha, C: [number, number] = G ?? [0, 0];
+  if (wall) {
+    const { f, L, u } = wall, t = L >= w ? Math.min(L - w / 2, Math.max(w / 2, wall.along)) : L / 2;
+    a = Math.atan2(f.n[0], f.n[1]);
+    C = [f.a[0] + u[0] * t + f.n[0] * d / 2, f.a[1] + u[1] * t + f.n[1] * d / 2];
+  }
+  // (3) komşu modül: aynı yükseklik aralığında, aynı yöne bakan (serbestken ±45° içinde: onun yönü alınır) modülün sağına / soluna
+  let mod: string | null = null, bestShift = Infinity, snapC = C, snapA = a;
+  for (const N of inp.mods) {
+    const [nx0, ny0, nz0, nx1, ny1, nz1] = N.box;
+    if (Math.min(Y0 + h, N.o[1] + ny1) - Math.max(Y0, N.o[1] + ny0) < 1) continue;
+    if (angDiff(a, N.a) > (wall ? 0.035 : Math.PI / 4)) continue;
+    const [gx, gz] = rotXZ(-N.a, C[0] - N.o[0], C[1] - N.o[2]);
+    if (Math.max(nz0 - (gz + d / 2), gz - d / 2 - nz1) > MOD_REACH) continue;
+    const right = gx >= (nx0 + nx1) / 2, gap = right ? gx - w / 2 - nx1 : nx0 - (gx + w / 2);
+    if (gap > MOD_SNAP) continue;
+    const tx = right ? nx1 + w / 2 : nx0 - w / 2, tz = wall ? gz : nz0 + d / 2, shift = Math.abs(tx - gx);
+    if (shift >= bestShift) continue;
+    const [sx, sz] = rotXZ(N.a, tx, tz), c2: [number, number] = [N.o[0] + sx, N.o[2] + sz];
+    if (wall && wall.L >= w) {   // duvarın ucundan taşıyorsa bu komşuya yapışılmaz
+      const al = (c2[0] - wall.f.a[0]) * wall.u[0] + (c2[1] - wall.f.a[1]) * wall.u[1];
+      if (al < w / 2 - 1 || al > wall.L - w / 2 + 1) continue;
+    }
+    bestShift = shift; mod = N.id; snapC = c2; snapA = wall ? a : N.a;
+  }
+  C = snapC; a = snapA;
+  const [rx, rz] = rotXZ(a, cx, cz), o: Vec3 = [C[0] - rx, Y0 - y0, C[1] - rz];
+  // çakışma: silüetin tabanı bir komşunun tabanıyla (onun çerçevesinde eksenlere hizalı kutu olarak) 2 mm'den çok örtüşüyor mu
+  let clash = false;
+  for (const N of inp.mods) {
+    const [nx0, ny0, nz0, nx1, ny1, nz1] = N.box;
+    if (Math.min(Y0 + h, N.o[1] + ny1) - Math.max(Y0, N.o[1] + ny0) < 2) continue;
+    let gx0 = Infinity, gx1 = -Infinity, gz0 = Infinity, gz1 = -Infinity;
+    for (const [px, pz] of [[-w / 2, -d / 2], [w / 2, -d / 2], [w / 2, d / 2], [-w / 2, d / 2]]) {
+      const [wx, wz] = rotXZ(a, px, pz), [lx, lz] = rotXZ(-N.a, C[0] + wx - N.o[0], C[1] + wz - N.o[2]);
+      gx0 = Math.min(gx0, lx); gx1 = Math.max(gx1, lx); gz0 = Math.min(gz0, lz); gz1 = Math.max(gz1, lz);
+    }
+    if (Math.min(gx1, nx1) - Math.max(gx0, nx0) > 2 && Math.min(gz1, nz1) - Math.max(gz0, nz0) > 2) { clash = true; break; }
+  }
+  return { o: o.map(r1) as Vec3, a, wall: wall ? faceKey(wall.f) : null, mod, clash };
+}
+const wrapPi = (a: number) => { let x = a % (Math.PI * 2); if (x > Math.PI) x -= Math.PI * 2; if (x <= -Math.PI) x += Math.PI * 2; return Math.abs(x) < 1e-9 ? 0 : x; };
+/** Poz → gövdenin konumu ve dönüşü. Kayıtlı dönüş yalnız Y etrafındaysa değer yalın kalır (Parameters › Rotation okunaklı olsun). */
+export function bodyTransform(pose: Pose, m: CatModule, at: BodyPack['at'] | undefined): { position: Vec3; rotation: Vec3 } {
+  const r0 = at?.rotation ?? [0, 0, 0], turn = pose.a - m.yaw;
+  if (Math.abs(r0[0]) < 1e-9 && Math.abs(r0[2]) < 1e-9) return { position: [...pose.o] as Vec3, rotation: [0, wrapPi(r0[1] + turn), 0] };
+  const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), turn).multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(...r0)));
+  const e = new THREE.Euler().setFromQuaternion(q, 'XYZ');
+  return { position: [...pose.o] as Vec3, rotation: [e.x, e.y, e.z] };
+}
+
+// ═════════════════════════════════════════ YERLEŞTİRME (akış) ═════════════════════════════════════════
+/** Çift tık: modülün silüeti imlece gelir (Catalog.CatalogSceneLayer çizer ve tıklamayı bekler). Döküm arka planda iner. */
+export function startPlacing(id: string): void {
+  const m = cget().items.find(x => x.id === id);
+  if (!m || useAppStore.getState().drawerEdit) return;
+  cset({ placing: { item: m, busy: false, snap: null, clash: false }, selId: null, err: null });
+  void loadPack(m).catch(() => null);
+}
+export function cancelPlacing(): void { if (cget().placing) cset({ placing: null }); }
+export const rotatePlacing = () => cset(s => ({ alpha: wrapPi(s.alpha + Math.PI / 2) }));
+/** Modülü pozda sahneye kurar: kimlikler yenilenir (aynı modül birden çok kez yerleşebilsin). Dönen: yeni gövdenin kimliği. */
+export async function insertModule(m: CatModule, pose: Pose): Promise<string | null> {
+  const src = await loadPack(m);
+  if (!src || !isBodySnapshot(src.snap)) throw new Error('The saved module could not be read from the cloud.');
+  const tag = (Date.now().toString(36).slice(-4) + Math.random().toString(36).slice(2, 7)).padEnd(9, '0');
+  // Kimlikler dökümün her yerinde (alanlar, `vf:<id>` / `mod:<gövde>:…` atama anahtarları) BÜTÜN SÖZCÜK olarak değişir: kısa bir kimlik
+  // (ör. "box-a") başka bir metnin parçasıyla karışmaz, gövdenin kimliği de mutlaka yenilenir.
+  const ids = [...new Set(packIds(src.snap, 1))].sort((a, b) => b.length - a.length).map(x => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  const re = new RegExp(`(?<![A-Za-z0-9_-])(?:${ids.join('|')})(?![A-Za-z0-9_-])`, 'g');
+  const pack = (ids.length ? JSON.parse(JSON.stringify(src).replace(re, x => `${x}_${tag}`)) : cloneJson(src)) as BodyPack;
+  pack.units = (pack.units ?? []).map(u => ({ ...u, id: genId('dunit'), bodyId: null }));
+  pack.at = { ...bodyTransform(pose, m, src.at), scale: [1, 1, 1] };
+  pack.snap.body.parameters = { ...pack.snap.body.parameters, placement: m.placement };
+  return placePack(pack, `Placing ${m.name}`);
+}

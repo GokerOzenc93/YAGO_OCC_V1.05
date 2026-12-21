@@ -8,7 +8,7 @@ import {
   type DoorGroup, engineLoad, entryGate, sceneSwap, useAppStore, shapeById, useStoreFields, ViewMode, type VirtualFace, childPanelsOf, vfOfPanel, type CavityPick,
   type XformDelta, applyXformDelta, hostedDrawerShapeIds, rigidXformMap, Tool, type Shape, CameraType, type SceneToolStatus, type GuideKey, type PanelGroup, type DrawerRail, type RailSize,
   sidebarNavBack, useLeftInset, leftVisualInset, RT_EDGE,
-} from '../store';
+} from './store';
 import {
   type DoorMemberRect, doorMembersOf, doorPlaneAxes, isDoorPanel, splitDoorAtPanel, collectDoorCuts, DOOR_THICKNESS, confirmDoorPick, doorSlabPolygon,
   DOOR_GAP, pickRectFor, rayDoorEntry, doorCandidatesAt,
@@ -53,6 +53,7 @@ import { RenderLayer, RenderBadge } from './RenderMode';
 import { useDraft } from './Draft';
 import { OWN_OBC, ensurePanelUV, matMaps, matTexture, panelRtMat, reliefOf, setRawEdge, useMatChain, useMats, usePanelChain } from './MaterialService';
 import { MaterialPaintLayer } from './Materials';
+import { CatalogSceneLayer } from './Catalog';
 
 // ═════════════════════════════════════════════════ 1. SAHNE NESNELERİ ═════════════════════════════════════════════════
 /* Sahne nesneleri — şekil başına çizilenler: PanelDrawing, FaceOverlays (yüz / VF / hacim / kapak seçimi), ShapeWithTransform.
@@ -5664,6 +5665,8 @@ const Scene: React.FC = () => {
         {/* Mekân katmanı: duvarlar, zemin, plan taraması, duvar çizimi / tutamaklar (Space). */}
         <SpaceLayer />
         <MaterialPaintLayer />
+        {/* Modül kataloğu: yerleştirilen modülün silüeti, duvara / dolaba yapışma (Catalog). */}
+        <CatalogSceneLayer />
         {/* Realtime render kipi: ekranı path tracer çizer (RenderMode). */}
         <RenderLayer />
 

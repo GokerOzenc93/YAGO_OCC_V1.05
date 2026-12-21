@@ -1,15 +1,13 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
-import { Plus, ChevronRight, ChevronLeft, Trash2, X, Check } from 'lucide-react';
+import { ChevronRight, ChevronLeft, Trash2, X, Check } from 'lucide-react';
 import { createPortal } from 'react-dom';
 import { create as createStore } from 'zustand';
-import { createClient } from '@supabase/supabase-js';
 import * as THREE from 'three';
-import { Canvas, useFrame, useThree } from '@react-three/fiber';
-import { PerspectiveCamera, OrbitControls } from '@react-three/drei';
+import { useFrame, useThree } from '@react-three/fiber';
 import {
   useStoreFields, shapeById, ViewMode, type Shape, Tool, useAppStore, requestRebuild, type SceneToolStatus, type NavEntry, useSidebarNav, navLevelsOf,
-  sidebarNavBack, escapeOwners, CHROME_H, useChrome, PANEL_SLIDE, playPanelEntrance, frameStats, liveFrames, frameKicks, canvasSnapshot, entryGate,
-} from '../store';
+  sidebarNavBack, escapeOwners, CHROME_H, useChrome, PANEL_SLIDE, playPanelEntrance, frameStats, liveFrames, frameKicks, canvasSnapshot, entryGate, PLACEMENTS, placementOf, setBodyPlacement,
+} from './store';
 import {
   createReplicadBox, convertReplicadToThreeGeometry, evaluateExpression,
   applyShapeChanges, FACE_KINDS, FACE_KIND_LABEL, FACE_ROLES, FACE_ROLE_LABEL, type FaceKind, type FaceRole, faceRoleText, listen,
@@ -23,6 +21,8 @@ import { DraftStatus, SnapGlyph, exitFace, sessionDirty } from './DraftView';
 import {
   useDim, dimActive, dimRoute, dimEscape, dimDelete, dimUndo, dimTextEntry, dimWantsEnter, isDimCommand, startDim, cancelDim, useDimCommandStatus, useDimIdleStatus,
 } from './Dim';
+import { saveProject, useDoc } from './ProjectFile';
+import { useSession } from '../Cloud';
 
 /* Uygulama kabuğu: tasarım jetonları, ErrorBoundary, ikonlar, durum çubuğu (komut yankısı + FPS + nesne yakalama), üst araç çubuğu ve sol kenar çubuğu. */
 
@@ -701,7 +701,7 @@ export const SidebarRail: React.FC<{ activeTab: SidebarTab; hasShape: boolean }>
 };
 
 /* ───────── İKONLAR ─────────
-   Tüm düğme ikonları src/icons/<ad>.svg dosyalarıdır (24 birimlik ızgara, stroke="currentColor"); derlemede metin olarak gömülür —
+   Tüm düğme ikonları src/cad/icons/<ad>.svg dosyalarıdır (24 birimlik ızgara, stroke="currentColor"); derlemede metin olarak gömülür —
    ağ isteği yok, eksik dosyada boş düğme yok. Çizgi kalınlığı ekran pikseline göre (--sw) hesaplanır: her boyutta aynı ince/kalın denge.
    SVG içi sınıflar: b = kalın, t = ince, r = kırmızı (kritik / yıkıcı), o = turuncu (ekleme); .mute (pasif düğme) renkleri siyaha indirir. */
 export type IconName =
@@ -721,7 +721,7 @@ export type IconName =
   | 'snap-midpoint' | 'snap-nearest' | 'snap-perpendicular' | 'snap-quadrant' | 'snap-tangent' | 'undo' | 'unpin'
   | 'space' | 'space-wall' | 'space-column' | 'space-beam' | 'space-door' | 'space-window' | 'space-ledge' | 'space-niche' | 'space-split'
   | 'view-solid' | 'view-wireframe' | 'view-xray' | 'view-render' | 'window';
-const ICON_FILES = import.meta.glob('../icons/*.svg', { query: '?raw', import: 'default', eager: true }) as Record<string, string>;
+const ICON_FILES = import.meta.glob('./icons/*.svg', { query: '?raw', import: 'default', eager: true }) as Record<string, string>;
 const ICON_SRC: Record<string, { svg: string; vb: number }> = {};
 for (const [path, svg] of Object.entries(ICON_FILES)) {
   ICON_SRC[path.slice(path.lastIndexOf('/') + 1, -4)] = { svg, vb: Number(/viewBox="0 0 ([\d.]+)/.exec(svg)?.[1] ?? 24) };
@@ -1581,7 +1581,14 @@ export const Toolbar: React.FC<{ onOpenCatalog: () => void }> = ({ onOpenCatalog
   );
   const noSel = !selectedShapeId;
   const { phone } = useChrome();
-  const runMenu = (label: string) => { const vm = MENU_ACTIONS[label], dc = MENU_COMMANDS[label]; if (vm) s.setViewMode(vm); if (dc) dimRoute(dc); };
+  const runMenu = (label: string) => {
+    const vm = MENU_ACTIONS[label], dc = MENU_COMMANDS[label]; if (vm) s.setViewMode(vm); if (dc) dimRoute(dc);
+    if (label === 'Save') void saveProject();
+  };
+  // Açık çizim (ERP'deki ana liste satırı) ve firma — başlıktaki yol + kayıt durumu.
+  const companyName = useSession(x => x.company?.name) ?? '—';
+  const doc = useDoc();
+  const docTitle = doc.job ? `#${doc.job.no} · ${doc.job.name}` : 'Untitled';
 
   return (
     <CapHideCtx.Provider value={phone}>
@@ -1591,9 +1598,17 @@ export const Toolbar: React.FC<{ onOpenCatalog: () => void }> = ({ onOpenCatalog
           <img src="/yago_logo.png" alt="YAGO" style={{ height: phone ? '20px' : '26px', width: 'auto', objectFit: 'contain', flexShrink: 0 }} />
           {phone ? <PhoneMenu run={runMenu} /> : <>
             <VLine h={20} m="0" o={0.18} />
-            <Breadcrumb label="Company" value="Göker İnşaat" color="#d9540a" />
+            <Breadcrumb label="Company" value={companyName} color="#d9540a" />
+            {doc.job?.customer_name && <><VLine h={20} m="0" o={0.18} /><Breadcrumb label="Customer" value={doc.job.project_name ? `${doc.job.customer_name} · ${doc.job.project_name}` : doc.job.customer_name} color={T.textBody} /></>}
             <VLine h={20} m="0" o={0.18} />
-            <Breadcrumb label="Project" value="Drawing1" color={T.textStrong} />
+            <Breadcrumb label="Job" value={docTitle} color={T.textStrong} />
+            {/* Kayıt durumu: kaydediliyor · kaydedilmemiş değişiklik · son işlem notu. */}
+            <span title={doc.savedAt ? `Last saved ${new Date(doc.savedAt).toLocaleString()}` : 'Not saved yet'}
+              style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: '11.5px', letterSpacing: TS.ls, whiteSpace: 'nowrap',
+                color: doc.note?.tone === 'err' ? '#b91c1c' : doc.saving ? T.textMute : doc.note ? '#15803d' : doc.dirty ? '#c2410c' : T.textFaint }}>
+              {(doc.saving || doc.dirty || doc.note) && <span style={{ width: 6, height: 6, borderRadius: 99, background: 'currentColor', opacity: doc.saving ? 0.5 : 0.9 }} />}
+              {doc.saving ? 'Saving…' : doc.note ? doc.note.text : doc.dirty ? 'Unsaved changes' : doc.savedAt ? 'Saved' : ''}
+            </span>
           </>}
           <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0 }}>
             {!phone && <div style={{ position: 'relative', display: 'flex', alignItems: 'center', marginBottom: '13px' }}>
@@ -1622,7 +1637,7 @@ export const Toolbar: React.FC<{ onOpenCatalog: () => void }> = ({ onOpenCatalog
               <IconButton icon="settings" title="Settings" />
               <IconButton icon="help" title="Help" />
               <GroupSep />
-              <IconButton icon="exit" title="Exit" tone="exit" />
+              <IconButton icon="exit" title="Back to the panel" tone="exit" onClick={() => doc.exit?.()} />
             </CapGroup>
           </div>
         </div>
@@ -1666,7 +1681,7 @@ export const Toolbar: React.FC<{ onOpenCatalog: () => void }> = ({ onOpenCatalog
         </div>}
 
         <div className={phone ? 'tb-scroll' : undefined} style={phone ? { ...TOOL_ROW, height: `${PH_TOOL_H}px`, padding: '0 8px' } : TOOL_ROW}>
-          <CapGroup label="File"><TBtn icon="file-new" label="New (Ctrl+N)" /><TBtn icon="save" label="Save (Ctrl+S)" /><TBtn icon="save-as" label="Save As" /></CapGroup>
+          <CapGroup label="File"><TBtn icon="file-new" label="New (Ctrl+N)" /><TBtn icon="save" label={doc.saving ? 'Saving…' : 'Save to the cloud (Ctrl+S)'} active={doc.dirty} disabled={doc.saving || !doc.job} onClick={() => void saveProject()} /><TBtn icon="save-as" label="Save As" /></CapGroup>
           <CapSep />
           <CapGroup label="History"><TBtn icon="undo" label="Undo (Ctrl+Z)" /><TBtn icon="redo" label="Redo (Ctrl+Y)" /></CapGroup>
           <CapSep />
@@ -2579,145 +2594,7 @@ export const Sidebar: React.FC<{ parametersContent: React.ReactNode; assemblyCon
 };
 
 // ═════════════════════════════════════════════ KATALOG + PARAMETRE PANELİ ═════════════════════════════════════════════
-/* Supabase katalog paneli ve parametre paneli (uygulama kökü main.tsx'te). */
-
-const supabaseUrl = import.meta.env.VITE_SUPABASE_URL;
-const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY;
-export const supabase = supabaseUrl && supabaseAnonKey ? createClient(supabaseUrl, supabaseAnonKey) : null;
-
-export interface CatalogItem {
-  id: string; code: string; description: string; tags: string[];
-  geometry_data: any; shape_parameters?: any;
-  preview_image?: string; created_at: string; updated_at: string;
-}
-// Supabase yapılandırılmamışsa yerel kip: katalog boş, silme yapılmaz.
-export const catalogService = {
-  async getAll(): Promise<CatalogItem[]> {
-    if (!supabase) return [];
-    const { data, error } = await supabase.from('geometry_catalog').select('*').order('created_at', { ascending: false });
-    if (error) { console.error('Error fetching catalog items:', error); return []; }
-    return data || [];
-  },
-  async delete(id: string): Promise<boolean> {
-    if (!supabase) return false;
-    const { error } = await supabase.from('geometry_catalog').delete().eq('id', id);
-    if (error) { console.error('Error deleting catalog item:', error); return false; }
-    return true;
-  },
-};
-
-const PREVIEW_BOX = 'w-full aspect-square rounded-lg overflow-hidden bg-gradient-to-br from-slate-100 to-slate-200';
-const createGeometryFromType = (type: string, p: any = {}): THREE.BufferGeometry => {
-  switch (type) {
-    case 'cylinder': return new THREE.CylinderGeometry(p.radius || 50, p.radius || 50, p.height || 100, p.segments || 32);
-    case 'sphere': return new THREE.SphereGeometry(p.radius || 50, p.widthSegments || 32, p.heightSegments || 32);
-    default: return new THREE.BoxGeometry(p.width || 100, p.height || 100, p.depth || 100);
-  }
-};
-const GeometryPreview: React.FC<{ geometryData: any }> = ({ geometryData }) => {
-  const geometry = useMemo(() => createGeometryFromType(geometryData.type, geometryData.parameters), [geometryData]);
-  const cameraDistance = useMemo(() => {
-    const size = new THREE.Box3().setFromObject(new THREE.Mesh(geometry)).getSize(new THREE.Vector3());
-    return Math.max(size.x, size.y, size.z) * 2.2;
-  }, [geometry]);
-  return (
-    <div className={PREVIEW_BOX}>
-      <Canvas frameloop="demand" dpr={[1, 2]} gl={{ alpha: false, antialias: true }}>
-        <FrameDriver />
-        <color attach="background" args={['#f8fafc']} />
-        <PerspectiveCamera makeDefault position={[cameraDistance, cameraDistance * 0.7, cameraDistance * 0.8]} fov={40} />
-        <OrbitControls enableZoom enablePan={false} target={[0, 0, 0]} />
-        <ambientLight intensity={1.2} />
-        <directionalLight position={[5, 10, 5]} intensity={1.4} />
-        <directionalLight position={[-5, -5, -5]} intensity={0.5} />
-        <mesh geometry={geometry}><meshStandardMaterial color={geometryData.color || '#2563eb'} metalness={0.3} roughness={0.4} /></mesh>
-      </Canvas>
-    </div>
-  );
-};
-
-const ACTION_BTN = 'px-3 py-1.5 text-xs font-medium rounded transition-all flex items-center gap-1';
-const TAG_BTN = 'w-full text-left px-3 py-2 text-xs font-medium rounded transition-colors flex items-center justify-between';
-type CatalogPanelProps = {
-  isOpen: boolean; onClose: () => void; onLoad: (item: CatalogItem) => void | Promise<void>; onDelete: (id: string) => void; items: CatalogItem[];
-};
-export const CatalogPanel: React.FC<CatalogPanelProps> = ({ isOpen, onClose, onLoad, onDelete, items }) => {
-  const [selectedTag, setSelectedTag] = useState<string | null>(null);
-  const [selectedItem, setSelectedItem] = useState<CatalogItem | null>(null);
-  const [position, setPosition] = useState({ x: 0, y: 0 });
-  const [drag, setDrag] = useState<{ x: number; y: number } | null>(null);
-  const allTags = Array.from(new Set(items.flatMap(item => item.tags)));
-  const filteredItems = items.filter(item => !selectedTag || item.tags.includes(selectedTag));
-
-  useEffect(() => { if (isOpen) setPosition({ x: window.innerWidth / 2 - 400, y: window.innerHeight / 2 - 350 }); }, [isOpen]);
-  useEffect(() => {
-    if (!drag) return;
-    const onMove = (e: MouseEvent) => setPosition({ x: e.clientX - drag.x, y: e.clientY - drag.y });
-    const onUp = () => setDrag(null);
-    return listen(document, { mousemove: onMove, mouseup: onUp });
-  }, [drag]);
-  if (!isOpen) return null;
-
-  const insertSelected = () => { if (selectedItem) { onLoad(selectedItem); setSelectedItem(null); } };
-  const deleteSelected = () => {
-    if (selectedItem && confirm(`Delete "${selectedItem.code}"?`)) { onDelete(selectedItem.id); setSelectedItem(null); }
-  };
-  const actionBtn = (enabled: boolean, cls: string, onClick: () => void, icon: React.ReactNode, label: string) => (
-    <button onClick={onClick} disabled={!enabled}
-      className={`${ACTION_BTN} ${enabled ? cls : 'bg-stone-300 text-stone-500 cursor-not-allowed'}`}>
-      {icon}{label}
-    </button>
-  );
-  const tagBtn = (tag: string | null, label: string, count: number) => (
-    <button key={tag ?? '__all'} onClick={() => setSelectedTag(tag)}
-      className={`${TAG_BTN} ${tag ? 'uppercase' : ''} ${selectedTag === tag ? 'bg-orange-600 text-white' : 'bg-white text-slate-700 hover:bg-stone-200'}`}>
-      <span>{label}</span><span className="text-xs">{count}</span>
-    </button>
-  );
-  return (
-    <div className="fixed inset-0 z-50 pointer-events-none">
-      <div className="absolute bg-stone-50 rounded-2xl shadow-2xl w-full max-w-3xl h-[700px] border border-stone-300 flex flex-col pointer-events-auto"
-        style={{ left: `${position.x}px`, top: `${position.y}px`, cursor: drag ? 'grabbing' : 'default' }}
-        onMouseDown={e => { if ((e.target as HTMLElement).closest('.drag-handle')) setDrag({ x: e.clientX - position.x, y: e.clientY - position.y }); }}>
-        <div className="drag-handle flex items-center justify-between px-5 py-4 cursor-grab active:cursor-grabbing">
-          <h1 className="text-xl font-bold text-slate-900">Geometry Catalog</h1>
-          <div className="flex items-center gap-2">
-            {actionBtn(!!selectedItem, 'bg-orange-600 text-white hover:bg-orange-700', insertSelected, <Plus size={14} strokeWidth={2} />, 'Insert')}
-            {actionBtn(!!selectedItem, 'bg-orange-400 text-white hover:bg-orange-500', deleteSelected, <Trash2 size={14} strokeWidth={2} />, 'Delete')}
-            <button onClick={onClose} className="p-1.5 rounded hover:bg-stone-200 transition-colors ml-1"><X size={16} className="text-slate-700" /></button>
-          </div>
-        </div>
-        <div className="flex-1 flex overflow-hidden">
-          <div className="flex-1 overflow-x-auto px-5 pb-5">
-            <div className="flex gap-3">
-              {filteredItems.map(item => (
-                <div key={item.id} onClick={() => setSelectedItem(item)}
-                  className={`flex-shrink-0 w-44 rounded-lg p-3 transition-all cursor-pointer border-2 ${selectedItem?.id === item.id
-                    ? 'border-orange-500 bg-white shadow-lg' : 'border-orange-300 bg-orange-50 hover:border-orange-400 hover:shadow-md'}`}>
-                  {item.preview_image
-                    ? <div className={PREVIEW_BOX}><img src={item.preview_image} alt={item.code} className="w-full h-full object-contain" /></div>
-                    : <GeometryPreview geometryData={item.geometry_data} />}
-                  <div className="mt-2">
-                    <h3 className="font-semibold text-slate-900 text-xs leading-tight">{item.code} / {item.description || 'No description'}</h3>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-          <div className="w-48 bg-stone-100 flex flex-col">
-            <div className="p-4">
-              <h3 className="text-[10px] font-semibold text-slate-600 mb-3 uppercase tracking-wide">Categories</h3>
-              <div className="space-y-1.5">
-                {tagBtn(null, 'All Items', items.length)}
-                {allTags.map(tag => tagBtn(tag, tag, items.filter(item => item.tags.includes(tag)).length))}
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
-    </div>
-  );
-};
+/* Dolap kataloğu (bulut: ProjectFile.catalogService) ve parametre paneli. */
 
 interface CustomParameter { id: string; name: string; expression: string; result: number; description: string }
 const RAD2DEG = 180 / Math.PI;
@@ -2897,6 +2774,24 @@ export function ParametersPanel() {
             onCommit={v => { const n = [...rot] as [number, number, number]; n[i] = v; void apply({ rot: n }); }} />
         ))}
       </ParamSection>
+      {selectedShape.type !== 'panel' && !selectedShape.parameters?.drawerUnitId && (
+        <ParamSection title="Placement" hint="how the module is placed from the catalog">
+          <div className={P_ROW} title="Placement type of the module — saved with it in the catalog. A base cabinet stands on the floor; a wall cabinet hangs at the mounting height. Both snap to walls and to the modules next to them.">
+            <span className={P_CODE}>PL</span>
+            <span className={P_DESC}>Placement type</span>
+            <div className="shrink-0 flex items-center gap-[3px] p-[2px] rounded-[7px] bg-[#f1ede6]" role="radiogroup" aria-label="Placement type" data-param-placement="">
+              {PLACEMENTS.map(p => {
+                const on = placementOf(selectedShape) === p.k;
+                return (
+                  <button key={p.k} type="button" role="radio" aria-checked={on} title={p.title} data-placement={p.k} onClick={() => setBodyPlacement(selectedShape.id, p.k)}
+                    className={`h-[20px] px-2 rounded-[5px] text-[10.5px] font-semibold transition-colors ${on ? 'bg-white text-[#c2410c] shadow-[0_0_0_1px_rgba(234,88,12,0.35)]' : 'text-stone-500 hover:text-stone-800'}`}
+                    style={{ fontFamily: UI_FONT }}>{p.label}</button>
+                );
+              })}
+            </div>
+          </div>
+        </ParamSection>
+      )}
       {selectedShape.type !== 'panel' && <FacesSection shape={selectedShape} />}
       {custom.length > 0 && (
         <ParamSection title="Parameters" count={custom.length} hint="named values for formulas (W, H, D and earlier ones)">

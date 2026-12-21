@@ -1,0 +1,37 @@
+# YAGO bulut servisi — Cloudflare Worker (API + uygulamanın statik dosyaları)
+# Yayın: Cloudflare › Workers › yago › Settings › Builds bu depoya bağlıdır — main'e her gönderim yayınlanır
+#        (build: `npm run build` · deploy: `npx wrangler deploy`); diğer dallar önizleme olarak derlenir.
+name = "yago"
+main = "server/worker.js"
+compatibility_date = "2026-06-01"
+# Önizleme adresleri: https://<dal>-yago.gokeroznc.workers.dev (main dışındaki dallar)
+preview_urls = true
+
+# Uygulamanın kendisi: `npm run build` çıktısı. Dosyası olan adresler doğrudan verilir; /api/* ve eşleşmeyen her istek Worker'a düşer
+# (Worker: API · bölünmüş büyük dosyalar · gerisine index.html).
+[assets]
+directory = "./dist"
+binding = "ASSETS"
+run_worker_first = ["/api/*"]
+
+# Veritabanı (firmalar, kullanıcılar, müşteri / proje / iş kayıtları, dosya dizini)
+[[d1_databases]]
+binding = "DB"
+database_name = "yago"
+database_id = "d95d7537-93c6-4342-922f-51167dc3576f"
+
+# Dosya depolama: R2 deposu "yago" (çizimler, katalog, görseller, kütüphane dosyaları). Bağlı değilken dosyalar D1'de parçalı durur;
+# D1'de kalmış eski dosyalar yönetim panelinden taşınır (Yönetim › Varsayılan Veriler › D1 → R2).
+[[r2_buckets]]
+binding = "BUCKET"
+bucket_name = "yago"
+
+# Önizleme (main dışındaki dallar): `wrangler preview` kendi bağlamalarını ister. Şimdilik AYNI veritabanını ve AYNI depoyu kullanır —
+# gerçek müşteri verisi oluşunca önizlemeler için ayrı bir D1 ve ayrı bir R2 deposu açıp buraya yazın.
+[[previews.d1_databases]]
+binding = "DB"
+database_id = "d95d7537-93c6-4342-922f-51167dc3576f"
+
+[[previews.r2_buckets]]
+binding = "BUCKET"
+bucket_name = "yago"

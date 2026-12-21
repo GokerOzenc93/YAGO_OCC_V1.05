@@ -18,7 +18,7 @@ import { toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.j
 import {
   type BackGroup, type BackHangerSpec, type CavityBox, type Hanger, type HangerBackHole, type HangerCut, type HangerHole, type HangerKind,
   childPanelsOf, panelOfVf, requestRebuild, shapeById, useAppStore,
-} from '../store';
+} from './store';
 import { type Vec3, genId, round1 } from './Geometry';
 import { panelLocalBox, planeAxes } from './PanelGroupService';
 import { isDoorPanel } from './DoorService';

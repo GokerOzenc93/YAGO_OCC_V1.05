@@ -5,7 +5,7 @@
    Ayak düzeni her zaman otomatik köşe düzeni (Geometry.autoLegPoints); Custom = üstüne ayak başına Δ. Set henüz paneli itmez / kesmez. */
 import {
   type CavityBox, type FaceDescriptor, type Shape, type VirtualFace, useAppStore, shapeById, childPanelsOf, vfOfPanel, panelOfVf, requestRebuild,
-} from '../store';
+} from './store';
 import {
   type AxisDir, type FaceData, type Vec3, axisDirToVec, computeFaceComponentContour, createFaceDescriptor, genId, getFacesAndGroups, localBboxOf,
   round1, type EdgeRole, type FaceKind, type FaceRole, type LegFifth, type LegRule, type Pt, isFaceKind, autoLegPoints, clampInsidePoly, cleanPoly, clipPolyToRect, edgeRoles,

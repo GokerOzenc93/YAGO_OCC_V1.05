@@ -32,7 +32,8 @@
 import * as THREE from 'three';
 import { create } from 'zustand';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
-import { kickFrames, useAppStore, type Shape } from '../store';
+import { kickFrames, useAppStore, type Shape } from './store';
+import { LIB_DBS, cloudLib, libDbName } from '../Cloud';
 import { geoAxes, getSharedPreviewRenderer, panelFrameOf } from './PanelSchematics';
 
 // ═════════════════════════════════════════ TÜRLER ═════════════════════════════════════════
@@ -666,13 +667,14 @@ const LACQUER_RAL: Array<[string, string, string]> = [
 ];
 
 // ═════════════════════════════════════════ KALICILIK (IndexedDB) ═════════════════════════════════════════
-const DB = 'yago-materials', DB_V = 1, SEED_V = 2;
+/* Veritabanı adı / sürümü Cloud.LIB_DBS'te; ad firmaya özeldir, her yazma / silme buluta da gider → firma klasörü / kutuphane / malzeme / … */
+const DB_V = LIB_DBS.malzeme.version, SEED_V = 2;
 let dbp: Promise<IDBDatabase | null> | null = null;
 function db(): Promise<IDBDatabase | null> {
   return (dbp ??= new Promise(resolve => {
     try {
       if (typeof indexedDB === 'undefined') { resolve(null); return; }
-      const r = indexedDB.open(DB, DB_V);
+      const r = indexedDB.open(libDbName('malzeme'), DB_V);
       r.onupgradeneeded = () => { for (const s of ['lib', 'imgs']) if (!r.result.objectStoreNames.contains(s)) r.result.createObjectStore(s, { keyPath: 'id' }); };
       r.onsuccess = () => resolve(r.result);
       r.onerror = () => { console.warn('[YAGO] materials: IndexedDB unavailable', r.error); resolve(null); };
@@ -686,10 +688,12 @@ async function idbGet<T>(store: 'lib' | 'imgs', id: string): Promise<T | null> {
 async function idbPut(store: 'lib' | 'imgs', v: unknown): Promise<void> {
   const d = await db(); if (!d) return;
   await new Promise<void>(r => { const t = d.transaction(store, 'readwrite'); t.objectStore(store).put(v); t.oncomplete = () => r(); t.onerror = () => r(); });
+  cloudLib.put('malzeme', store, v);
 }
 async function idbDel(store: 'lib' | 'imgs', id: string): Promise<void> {
   const d = await db(); if (!d) return;
   await new Promise<void>(r => { const t = d.transaction(store, 'readwrite'); t.objectStore(store).delete(id); t.oncomplete = () => r(); t.onerror = () => r(); });
+  cloudLib.del('malzeme', store, id);
 }
 interface LibRec { id: 'library'; v?: number; groups?: MatGroup[]; cats: MatCategory[]; mats: YMat[]; types?: string[]; seeded?: string[] }
 /** Bugüne dek sunulmuş hazır kimlikler (başlık + malzeme) — kullanıcının sildiği hazır öğe yükseltmede geri gelmez. */
@@ -707,7 +711,7 @@ function saveSoon(): void {
 let loading: Promise<void> | null = null;
 /** Kütüphaneyi yükler (ilk kez: hazır kütüphane; eski kayıt: yükseltilir). Panel ilk açıldığında ya da ilk atamada çağrılır. */
 export function loadMaterials(): Promise<void> {
-  return (loading ??= (async () => {
+  return (loading ??= cloudLib.quiet(async () => {
     const rec = await idbGet<LibRec>('lib', 'library');
     if (rec && Array.isArray(rec.mats) && Array.isArray(rec.cats)) {
       const { lib, changed } = upgrade(rec);
@@ -719,7 +723,7 @@ export function loadMaterials(): Promise<void> {
       set({ groups: s.groups, cats: s.cats, mats: s.mats, types: [...DEFAULT_TYPES], loaded: true });
       saveSoon();
     }
-  })());
+  }));
 }
 const normalize = (m: YMat): YMat => ({
   ...m, type: m.type || 'Board', surface: m.surface === 'image' ? 'image' : 'color', color: m.color || '#ffffff', rot: ([0, 90, 180, 270].includes(m.rot) ? m.rot : 0) as Rot,

@@ -9,7 +9,7 @@ import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { useThree } from '@react-three/fiber';
 import { AlertCircle, Check, ChevronRight, DownloadCloud, Copy, Eraser, ExternalLink, Loader2, Paintbrush, Pencil, Pipette, Plus, RotateCw, Search, Trash2, Upload, X } from 'lucide-react';
-import { useAppStore, useChrome, MAT_W, PANEL_SLIDE, playPanelEntrance, type SceneToolStatus } from '../store';
+import { useAppStore, useChrome, MAT_W, PANEL_SLIDE, playPanelEntrance, type SceneToolStatus } from './store';
 import { useDraft, setMatOpen } from './Draft';
 import { P, PANEL_CSS } from './DraftView';
 import { UI_FONT, MONO_FONT } from './Ui';
@@ -22,7 +22,7 @@ import {
 
 // ═════════════════════════════════════════ STİL ═════════════════════════════════════════
 const EASE = 'cubic-bezier(.22,1,.36,1)', SPRING = 'cubic-bezier(.34,1.56,.64,1)';
-const CSS = `
+export const MAT_CSS = `
 .mt{--ink:${P.ink};--body:${P.body};--mute:${P.mute};--faint:${P.faint};--acc:${P.accent};--line:#ebe6de}
 .mt-head{display:flex;align-items:center;gap:8px;height:44px;padding:0 8px 0 16px;flex-shrink:0}
 .mt-head b{font:650 13px ${UI_FONT};color:var(--ink);letter-spacing:.005em}
@@ -616,7 +616,7 @@ function GroupBlock({ g, count, open, onToggle, onAdd, canDelete, renaming, setR
 }
 
 /** Kaydırınca efekt: görünüme giren kutucuk süzülerek gelir, çıkan geri çekilir (IntersectionObserver; kaydırma kabı kök). */
-function useReveal(root: React.RefObject<HTMLDivElement>, dep: unknown): void {
+export function useReveal(root: React.RefObject<HTMLDivElement>, dep: unknown): void {
   useLayoutEffect(() => {
     const el = root.current; if (!el) return;
     const io = new IntersectionObserver(es => { for (const e of es) e.target.toggleAttribute('data-in', e.isIntersecting); }, { root: el, rootMargin: '0px 0px -18px 0px', threshold: 0.08 });
@@ -773,7 +773,7 @@ export const MaterialsPanel: React.FC = () => {
       position: 'absolute', top: 0, left: 0, bottom: chromeBottom, width: MAT_W, zIndex: open ? 37 : 34, pointerEvents: 'none',
       transform: open ? 'translateX(0)' : `translateX(-${MAT_W}px)`, transition: `transform ${PANEL_SLIDE}`,
     }}>
-      <style>{PANEL_CSS}{CSS}</style>
+      <style>{PANEL_CSS}{MAT_CSS}</style>
       <div style={{
         display: 'flex', flexDirection: 'column', height: '100%', background: P.bg, borderRight: `1px solid ${P.border}`, pointerEvents: 'auto',
         boxShadow: open ? '4px 0 18px -8px rgba(40,30,20,0.12),1px 0 2px rgba(40,30,20,0.06)' : 'none', visibility: open ? 'visible' : 'hidden',
