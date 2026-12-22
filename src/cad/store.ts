@@ -1176,6 +1176,8 @@ export interface AppState {
   snapSettings: Record<SnapType, boolean>; toggleSnapSetting: (t: SnapType) => void;
   opencascadeLoading: boolean; setOpenCascadeLoading: (l: boolean) => void;
 
+  /** Gövdenin (referans küpün) çerçeve çizgileri. false = OTOMATİK: paneli olan gövdede çizilmez, panelsiz gövdede çizilir. true = kullanıcı
+   *  özellikle açtı: kapatana dek her gövdede çizilir (tercih saklanır). */
   showOutlines: boolean; setShowOutlines: (b: boolean) => void;
   selectedPanelRow: number | string | null;
   selectedPanelRowParentId: string | null;
@@ -1185,6 +1187,8 @@ export interface AppState {
   focusId: string | null; setFocus: (id: string | null) => void;
   /** Odakta sahnenin gerisi: true = kamera odağı dışında (flu + loş), false = olduğu gibi net. Düzenleme ikisinde de açık kalır; tercih saklanır. */
   focusBlur: boolean; setFocusBlur: (b: boolean) => void;
+  /** Odak vurgusunun gücü, 1…100 (arka planın flulaşma / geri çekilme oranı). Son ayarlanan değer saklanır; 0 verilirse vurgu kapanır, değer kalır. */
+  focusLevel: number; setFocusLevel: (n: number) => void;
   /** Katalogdan "Edit module" ile sahnede GEÇİCİ açılan gövde: çizim dosyasına yazılmaz, silinmez, taşınmaz (CatalogService › DÜZENLEME). */
   tempBodyId: string | null;
   /** Sol kenar çubuğu ↔ sahne: `sidebarOpenTick` artınca şerit açılır (gövdeye çift tık); `sidebarInset` = sabitli açık şeridin genişliği —
@@ -1399,15 +1403,18 @@ export function setBodyPlacement(shapeId: string, p: Placement): void {
   const st = useAppStore.getState(), cur = shapeById(shapeId, st.shapes);
   if (cur && placementOf(cur) !== p) st.updateShape(shapeId, { parameters: { ...cur.parameters, placement: p } });
 }
-const OUTLINE_PREF_KEY = 'yago.showOutlines';
+// Yeni anahtar: eski 'yago.showOutlines' kaydı "hep açık" varsayılanından kalmaydı — otomatik kapalıya o kayıtla başlanmaz.
+const OUTLINE_PREF_KEY = 'yago.bodyOutline';
 function readOutlinePref(): boolean {
-  try { const v = localStorage.getItem(OUTLINE_PREF_KEY); return v === null ? true : v === '1'; } catch { return true; }
+  try { return localStorage.getItem(OUTLINE_PREF_KEY) === '1'; } catch { return false; }
 }
 function writeOutlinePref(b: boolean): void {
   try { localStorage.setItem(OUTLINE_PREF_KEY, b ? '1' : '0'); } catch { /* depolama yok: yalnız oturum içi */ }
 }
 const FOCUS_PREF_KEY = 'yago.focusBlur';
 function readFocusPref(): boolean { try { return localStorage.getItem(FOCUS_PREF_KEY) !== '0'; } catch { return true; } }
+const FOCUS_LEVEL_KEY = 'yago.focusLevel', FOCUS_LEVEL_DEFAULT = 55;
+function readFocusLevel(): number { try { const v = Math.round(Number(localStorage.getItem(FOCUS_LEVEL_KEY))); return v >= 1 && v <= 100 ? v : FOCUS_LEVEL_DEFAULT; } catch { return FOCUS_LEVEL_DEFAULT; } }
 /** Odaktaki modülün dışı şu an flu mu. Katalogdan açılan geçici modül sahnenin parçası değildir: onda hep flu. */
 export const focusBlurred = (s: { focusId: string | null; focusBlur: boolean; tempBodyId: string | null; drawerEdit: unknown }): boolean =>
   !!s.focusId && !s.drawerEdit && (s.focusBlur || !!s.tempBodyId);
@@ -1773,6 +1780,12 @@ export const useAppStore = create<AppState>((set, get) => ({
   // Modül kipine dönmek odağı da bırakır (katalogdaki modül düzenlenirken odak kalır: sahnede ondan başka iş yok).
   setPanelSelectMode: (b) => set((s) => ({ ...NO_GROUP_SEL, panelSelectMode: b, selectedPanelRowParentId: null, focusId: b || s.tempBodyId ? s.focusId : null })),
   focusId: null, setFocus: (id) => set((s) => (s.focusId === id ? s : { focusId: id })),
+  focusLevel: readFocusLevel(), setFocusLevel: (n) => {
+    const v = Math.max(0, Math.min(100, Math.round(Number.isFinite(n) ? n : 0)));
+    if (v === 0) { get().setFocusBlur(false); return; }
+    try { localStorage.setItem(FOCUS_LEVEL_KEY, String(v)); } catch { /* depolama yok: yalnız oturum içi */ }
+    set({ focusLevel: v }); if (!get().focusBlur) get().setFocusBlur(true);
+  },
   focusBlur: readFocusPref(), setFocusBlur: (b) => { try { localStorage.setItem(FOCUS_PREF_KEY, b ? '1' : '0'); } catch { /* depolama yok: yalnız oturum içi */ } set({ focusBlur: b }); },
   tempBodyId: null,
   sidebarOpenTick: 0, requestSidebarOpen: () => set((s) => ({ sidebarOpenTick: s.sidebarOpenTick + 1 })),

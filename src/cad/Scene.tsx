@@ -2000,7 +2000,9 @@ export const ShapeWithTransform: React.FC<{ shape: any; isSelected: boolean; orb
     onPointerOut: () => { if (moveRefHover) setMoveRefHover(false); },
   } : {};
   // Çekmece kasasının örnek küpü: hacmin çerçeve çizgileri çizilmez (kasa parçalarıyla görünür).
-  const outlinesVisible = !unitHost && S.drawerEdit?.shapeId !== shape.id && (S.showOutlines || S.raycastMode || !!S.volumePickMode || S.doorPickMode || S.backPickMode || S.plinthPickMode || isoBody);
+  // Çerçeve OTOMATİK (Goker, 22 Ara 2026: "bir panel varsa referans kübün outline çizgileri otomatik iptal olsun … açılırsa özellikle açık tutalım kapatana
+  // kadar"): gövdenin paneli olunca küpün çizgileri kalkar; araç çubuğundaki düğme açıksa (showOutlines) hep çizilir.
+  const outlinesVisible = !unitHost && S.drawerEdit?.shapeId !== shape.id && (S.showOutlines || !hasPanels || S.raycastMode || !!S.volumePickMode || S.doorPickMode || S.backPickMode || S.plinthPickMode || isoBody);
   const outline = (color: string, width: number, depthWrite: boolean, onTop = false) => outlinesVisible && edgePoints && (
     <Line points={edgePoints} segments color={color} lineWidth={width} transparent={onTop} depthTest={!onTop} depthWrite={depthWrite && !onTop}
       renderOrder={onTop ? XRAY_EDGE.order : 1} raycast={noRaycast} />
@@ -5585,13 +5587,19 @@ function SceneShapes({ controlsRef }: { controlsRef: React.ComponentProps<typeof
                 2 bulanık resim ekrana, üstüne yalnız odaktaki modül (ve onun araçları) tam keskinlikte — önünde duran şeyler onu ÖRTMEZ.
                 Her şey bir kez çizilir: çizim yükü odaksız sahneyle aynı.
      GEÇİŞ      ~0,5 sn, yalnız o sürede sahnenin olağan hali de çizilir ve odaklı görüntüyle çapraz karışır (modül ikisinde de aynı yerde → kımıldamaz).
-   MERCEK (Goker, 22 Ara 2026: "sanki kamera arka planı fokuslayamamış gibi, biraz karanlık"): buğulu cam gibi yayılan Gauss yerine objektifin
-   daire biçimli dağılımı; ışık doğrusal uzayda toplanır, modülün odak düzleminden uzaklaştıkça daire büyür. Kenarlara doğru hafif kararma.
-   TAM SAHNE  F9 / görünümdeki düğme (`focusBlur`): modül düzenlemesi açık kalır, sahnenin gerisi yerinde ve net çizilir; tıklama yine yalnız modülde.
+   MERCEK (Goker, 22 Ara 2026: "sanki kamera arka planı fokuslayamamış gibi"): buğulu cam gibi yayılan Gauss yerine objektifin daire biçimli
+   dağılımı; ışık doğrusal uzayda toplanır, modülün odak düzleminden uzaklaştıkça daire büyür.
+   VURGU (Goker, 22 Ara 2026: "bembeyaz dolap parlıyor, onu istemiyorum; seçili modülü farklı şekilde vurgula … yoğunluğunu bir slider ve içindeki
+   değer kutucuğu ile revize et, en son değerde kalsın"): modül karanlık zeminde parlatılarak DEĞİL, arka plan geri çekilerek ayrılır — flu, soluk,
+   yalnız hafifçe loş; modülün çevresine yumuşak bir ayrılma gölgesi düşer (modülün silüeti küçük bir maskeye çizilip yumuşatılır). Hepsinin gücü
+   tek değerdir: `focusLevel` 1…100 (FocusControl: kaydırıcı + değer kutusu; saklanır).
+   TAM SAHNE  F9 / düğme (`focusBlur`) ya da kaydırıcı 0: modül düzenlemesi açık kalır, sahnenin gerisi yerinde ve net çizilir; tıklama yine yalnız modülde.
    Dokular yalnız odaktayken vardır; çıkınca bırakılır. Tıklama: odakta arka plandaki nesneler olay almaz (R3F `events.filter`). */
-const FOCUS = { ms: 520, camMs: 720, /** odaktaki modülün ekranda bırakacağı pay */ pad: 1.24, /** en büyük dağılma dairesi (yarıçap / tuval yüksekliği) */ blur: 0.0125, /** modülle aynı uzaklıktaki komşunun payı (0…1) */ near: 0.6,
-  /** arka planın kalan ışığı ve rengi */ light: [0.66, 0.65, 0.635], sat: 0.8, /** köşelerde ek kararma */ vignette: 0.16 } as const;
-interface FocusTargets { full: THREE.WebGLRenderTarget | null; bg: THREE.WebGLRenderTarget; a: THREE.WebGLRenderTarget; b: THREE.WebGLRenderTarget; tiny: THREE.WebGLRenderTarget }
+const FOCUS = { ms: 520, camMs: 720, /** odaktaki modülün ekranda bırakacağı pay */ pad: 1.24, /** modülle aynı uzaklıktaki komşunun payı (0…1) */ near: 0.6,
+  // Aşağıdakiler vurgu 100 iken; `focusLevel` ile doğrusal ölçeklenir.
+  /** dağılma dairesi (yarıçap / tuval yüksekliği) */ blur: 0.021, /** arka planın kalan ışığı */ light: [0.74, 0.735, 0.72], /** renk solması */ fade: 0.4,
+  /** köşelerde ek kararma */ vignette: 0.12, /** ayrılma gölgesi: koyuluk · yarıçap ve aşağı kayma (tuval yüksekliğine oran) */ halo: 0.44, haloR: 0.02, haloDrop: 0.006 } as const;
+interface FocusTargets { full: THREE.WebGLRenderTarget | null; bg: THREE.WebGLRenderTarget; a: THREE.WebGLRenderTarget; b: THREE.WebGLRenderTarget; m: THREE.WebGLRenderTarget; tiny: THREE.WebGLRenderTarget }
 const focusFx = { id: null as string | null, k: 0, t: 0, bg: new Set<THREE.Object3D>(), mod: [] as THREE.Object3D[] };
 /** Doku tuvalle AYNI görüntüyü tutsun: three, "XR hedefi" işaretli dokuya tuvaldeki gibi ton eşlemeli + sRGB yazar (yoksa renkler kayardı).
  *  Aynı gölgelendirici programları kullanılır → odağa girerken derleme beklemesi yok. */
@@ -5602,15 +5610,17 @@ function screenTarget(w: number, h: number, samples: number): THREE.WebGLRenderT
   return t;
 }
 const plainTarget = (w: number, h: number) => new THREE.WebGLRenderTarget(w, h, { depthBuffer: false, generateMipmaps: false });
-/** Arka plan dokusu: derinliği de okunur (odak düzlemine uzaklık). */
+/** Arka plan dokusu: derinliği de okunur (odak düzlemine uzaklık). Kenar yumuşatmalı: az flu kalan yakın komşuda (ve düşük vurguda) küçük
+ *  dokunun pikselleri basamak basamak görünmesin. */
 function depthTarget(w: number, h: number): THREE.WebGLRenderTarget {
-  const t = screenTarget(w, h, 0);
+  const t = screenTarget(w, h, 4);
   t.depthTexture = new THREE.DepthTexture(w, h, THREE.UnsignedIntType);
   return t;
 }
-/** Tam ekran geçişler: mercek (daire biçimli dağılma; a = daire boyu) · dolgu (örnek aralarını kapatır) · karışım (loşlaştırıp ya da saydam basma). */
+/** Tam ekran geçişler: mercek (daire biçimli dağılma; a = daire boyu) · dolgu (örnek aralarını kapatır) · yumuşatma (silüet maskesi → ayrılma gölgesi) ·
+ *  karışım (arka planı geri çekip ya da saydam basma). */
 const focusQuad = (() => {
-  let made: { scene: THREE.Scene; cam: THREE.OrthographicCamera; mesh: THREE.Mesh; lens: THREE.ShaderMaterial; fill: THREE.ShaderMaterial; mix: THREE.ShaderMaterial } | null = null;
+  let made: { scene: THREE.Scene; cam: THREE.OrthographicCamera; mesh: THREE.Mesh; lens: THREE.ShaderMaterial; fill: THREE.ShaderMaterial; soft: THREE.ShaderMaterial; mix: THREE.ShaderMaterial } | null = null;
   return () => {
     if (made) return made;
     const vs = 'varying vec2 v; void main(){ v = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }', flags = { depthTest: false, depthWrite: false, toneMapped: false };
@@ -5636,18 +5646,29 @@ const focusQuad = (() => {
           q *= 0.7071;
           s += texture2D(t, v + q).rgb + texture2D(t, v - q).rgb + texture2D(t, v + vec2(q.x, -q.y)).rgb + texture2D(t, v + vec2(-q.x, q.y)).rgb;
           gl_FragColor = vec4(s / 10.0, 1.0); }` });
-    const mix = new THREE.ShaderMaterial({ ...flags, transparent: true, uniforms: { t: { value: null }, o: { value: 1 }, k: { value: 0 }, w: { value: new THREE.Vector3(...FOCUS.light) }, g: { value: new THREE.Vector2(FOCUS.sat, FOCUS.vignette) } }, vertexShader: vs,
-      fragmentShader: `uniform sampler2D t; uniform float o, k; uniform vec3 w; uniform vec2 g; varying vec2 v;
+    const soft = new THREE.ShaderMaterial({ ...flags, uniforms: { t: { value: null }, d: { value: new THREE.Vector2() } }, vertexShader: vs,
+      fragmentShader: `uniform sampler2D t; uniform vec2 d; varying vec2 v;
+        void main(){ float a = texture2D(t, v).a * 0.2042;
+          a += (texture2D(t, v + d * 0.25).a + texture2D(t, v - d * 0.25).a) * 0.1802;
+          a += (texture2D(t, v + d * 0.5).a + texture2D(t, v - d * 0.5).a) * 0.1238;
+          a += (texture2D(t, v + d * 0.75).a + texture2D(t, v - d * 0.75).a) * 0.0663;
+          a += (texture2D(t, v + d).a + texture2D(t, v - d).a) * 0.0276;
+          gl_FragColor = vec4(a); }` });
+    // w = kalan ışık · g = (renk doygunluğu, köşe kararması, gölge koyuluğu) · h = yumuşatılmış silüet (alfa), ho = gölgenin kayması
+    const mix = new THREE.ShaderMaterial({ ...flags, transparent: true, vertexShader: vs,
+      uniforms: { t: { value: null }, h: { value: null }, o: { value: 1 }, k: { value: 0 }, w: { value: new THREE.Vector3(1, 1, 1) }, g: { value: new THREE.Vector3(1, 0, 0) }, ho: { value: new THREE.Vector2() } },
+      fragmentShader: `uniform sampler2D t, h; uniform float o, k; uniform vec3 w, g; uniform vec2 ho; varying vec2 v;
         float n(vec2 p){ return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
         void main(){ vec3 c = texture2D(t, v).rgb, d = mix(vec3(dot(c, vec3(0.299, 0.587, 0.114))), c, g.x) * w;
           d *= 1.0 - g.y * smoothstep(0.25, 0.75, length(v - 0.5));
+          if (g.z > 0.0) d *= 1.0 - g.z * smoothstep(0.0, 0.85, texture2D(h, v + ho).a);
           gl_FragColor = vec4(mix(c, d, k) + (n(gl_FragCoord.xy) - 0.5) / 255.0, o); }` });   // taneleme: yumuşak geçişte bant izi kalmasın
     const tri = new THREE.BufferGeometry();
     tri.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 3, -1, 0, -1, 3, 0]), 3));
     tri.setAttribute('uv', new THREE.BufferAttribute(new Float32Array([0, 0, 2, 0, 0, 2]), 2));
     const mesh = new THREE.Mesh(tri, mix), scene = new THREE.Scene();
     mesh.frustumCulled = false; scene.add(mesh);
-    made = { scene, cam: new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1), mesh, lens, fill, mix };
+    made = { scene, cam: new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1), mesh, lens, fill, soft, mix };
     return made;
   };
 })();
@@ -5698,7 +5719,7 @@ function MainPass() {
       const sel = st.selectedShapeId;
       if (!st.shapes.some(x => x.id === id) || !sel || (sel !== id && !moduleIds(id, st.shapes).has(sel)) || d.spaceOpen || d.catOpen || d.catPlacing || st.viewMode === ViewMode.RENDER) st.setFocus(null);
     };
-    const u1 = useAppStore.subscribe((s, p) => { if (s.focusId !== p.focusId || s.focusBlur !== p.focusBlur) invalidate(); if (s.focusId && (s.shapes !== p.shapes || s.selectedShapeId !== p.selectedShapeId || s.viewMode !== p.viewMode)) check(); });
+    const u1 = useAppStore.subscribe((s, p) => { if (s.focusId !== p.focusId || s.focusBlur !== p.focusBlur || s.focusLevel !== p.focusLevel) invalidate(); if (s.focusId && (s.shapes !== p.shapes || s.selectedShapeId !== p.selectedShapeId || s.viewMode !== p.viewMode)) check(); });
     const u2 = useDraft.subscribe((s, p) => { if (s.spaceOpen !== p.spaceOpen || s.catOpen !== p.catOpen || s.catPlacing !== p.catPlacing) check(); });
     focusFx.t = performance.now(); focusFx.k = 0;
     return () => { u1(); u2(); gl.domElement.removeEventListener('dblclick', dbl); setEvents({ filter: undefined }); focusFx.k = 0; focusFx.bg.clear(); focusFx.mod = []; drop(); };
@@ -5726,9 +5747,10 @@ function MainPass() {
     splitFocus(scene, focusFx.id);
     // Hedef dokular (tuval ölçüsü değişince yeniden boyutlanır).
     const sz = gl.getDrawingBufferSize(new THREE.Vector2()), W = Math.max(1, sz.x), H = Math.max(1, sz.y), half = (v: number, n: number) => Math.max(1, Math.round(v / n));
-    const n = Math.max(2, H / 1000), bw = half(W, n), bh = half(H, n);   // flu görüntüye ~1000 satır yeter: 4K'da da yük aynı
-    const T = targets.current ??= { full: null, bg: depthTarget(bw, bh), a: plainTarget(bw, bh), b: plainTarget(bw, bh), tiny: screenTarget(1, 1, 0) };
-    if (T.bg.width !== bw || T.bg.height !== bh) for (const x of [T.bg, T.a, T.b]) x.setSize(bw, bh);
+    const n = Math.max(2, H / 760), bw = half(W, n), bh = half(H, n);   // flu görüntüye ~760 satır yeter: 4K'da da yük aynı, mercek örnekleri sık kalır
+    const T = targets.current ??= { full: null, bg: depthTarget(bw, bh), a: plainTarget(bw, bh), b: plainTarget(bw, bh), m: screenTarget(bw, bh, 0), tiny: screenTarget(1, 1, 0) };
+    if (T.bg.width !== bw || T.bg.height !== bh) for (const x of [T.bg, T.a, T.b, T.m]) x.setSize(bw, bh);
+    const lv = Math.max(1, Math.min(100, st.focusLevel)) / 100;   // vurgunun gücü
     const e = focusFx.k * focusFx.k * (3 - 2 * focusFx.k), moving = e < 1;
     if (moving) { T.full ??= screenTarget(W, H, 4); if (T.full.width !== W || T.full.height !== H) T.full.setSize(W, H); }
     else if (T.full) { T.full.dispose(); T.full = null; }
@@ -5752,19 +5774,29 @@ function MainPass() {
       const body = shapeById(focusFx.id), at = new THREE.Vector3(), cam = camera as THREE.PerspectiveCamera | THREE.OrthographicCamera, L = Q.lens.uniforms;
       let rad = 600;
       if (body?.geometry) { if (!body.geometry.boundingSphere) body.geometry.computeBoundingSphere(); const bs = body.geometry.boundingSphere!; at.copy(bs.center).applyMatrix4(getShapeMatrix(body)); rad = Math.max(100, bs.radius); }
-      const r = FOCUS.blur * bh * (0.25 + 0.75 * e);
+      const r = Math.max(0.6, FOCUS.blur * lv * bh * (0.25 + 0.75 * e));
       L.t.value = T.bg.texture; L.z.value = T.bg.depthTexture; L.px.value.set(1 / bw, 1 / bh); L.r.value = r; L.nf.value.set(cam.near, cam.far);
       L.ortho.value = cam instanceof THREE.OrthographicCamera ? 1 : 0; L.focus.value.set(-at.applyMatrix4(camera.matrixWorldInverse).z, rad);
       quad(Q.lens, T.a);
       Q.fill.uniforms.t.value = T.a.texture; Q.fill.uniforms.px.value.set(1 / bw, 1 / bh); Q.fill.uniforms.r.value = r; quad(Q.fill, T.b);
       // Ekran: odak dışı arka plan + keskin modül
+      // Modülün silüeti → yumuşak ayrılma gölgesi (maskenin alfası; saydam gövde kutusu iz bırakmaz)
+      const clr = gl.getClearColor(new THREE.Color()), clrA = gl.getClearAlpha(), hr = FOCUS.haloR * bh;
+      only(o => focusFx.mod.includes(o));
+      scene.background = null; gl.setClearColor(0x000000, 0);
+      gl.setRenderTarget(T.m); gl.render(scene, camera);
+      gl.setClearColor(clr, clrA);
+      Q.soft.uniforms.t.value = T.m.texture; Q.soft.uniforms.d.value.set(hr / bw, 0); quad(Q.soft, T.a);
+      Q.soft.uniforms.t.value = T.a.texture; Q.soft.uniforms.d.value.set(0, hr / bh); quad(Q.soft, T.m);
       const u = Q.mix.uniforms;
-      u.t.value = T.b.texture; u.o.value = 1; u.k.value = e;
+      u.t.value = T.b.texture; u.h.value = T.m.texture; u.o.value = 1; u.k.value = e; u.ho.value.set(0, FOCUS.haloDrop);
+      u.w.value.set(1 - lv * (1 - FOCUS.light[0]), 1 - lv * (1 - FOCUS.light[1]), 1 - lv * (1 - FOCUS.light[2]));
+      u.g.value.set(1 - lv * FOCUS.fade, lv * FOCUS.vignette, lv * FOCUS.halo);
       quad(Q.mix, null);
       gl.autoClear = false; scene.background = null;
       only(o => !focusFx.bg.has(o));
       gl.render(scene, camera);
-      if (moving && T.full) { u.t.value = T.full.texture; u.o.value = 1 - e; u.k.value = 0; quad(Q.mix, null); }
+      if (moving && T.full) { u.t.value = T.full.texture; u.o.value = 1 - e; u.k.value = 0; u.g.value.z = 0; quad(Q.mix, null); }
     } finally {
       kids.forEach((o, i) => { o.visible = was[i]; });
       scene.background = back; scene.onBeforeRender = before; scene.matrixWorldAutoUpdate = mwa; gl.autoClear = auto; gl.setRenderTarget(null);
@@ -5849,21 +5881,45 @@ function FocusCamera() {
   useEffect(() => { refit.current?.(); }, [inset, size]);
   return null;
 }
-/** Odaktayken görünümün altında: arka plan odak dışı ↔ tam sahne (F9). Katalogdan açılan geçici modülde yok (sahnenin parçası değil). */
-function FocusSwitch() {
-  const on = useAppStore(s => !!s.focusId && !s.tempBodyId && !s.drawerEdit && s.viewMode !== ViewMode.RENDER), blur = useAppStore(s => s.focusBlur), set = useAppStore(s => s.setFocusBlur);
+/** Odaktayken görünümün altında — vurgunun gücü: düğme (F9: aç / kapat) + içinde değer kutusu olan kaydırıcı. 0 = tam sahne (arka plan net).
+ *  Son ayarlanan değer saklanır. Kaydırıcı klavye odağı almaz (Esc / Delete sahnede kalır). Katalogdan açılan geçici modülde yok. */
+function FocusControl() {
+  const on = useAppStore(s => !!s.focusId && !s.tempBodyId && !s.drawerEdit && s.viewMode !== ViewMode.RENDER);
+  const active = useAppStore(s => s.focusBlur), level = useAppStore(s => s.focusLevel), setLevel = useAppStore(s => s.setFocusLevel), setActive = useAppStore(s => s.setFocusBlur);
+  const [draft, setDraft] = useState<string | null>(null), track = useRef<HTMLDivElement>(null), from = useRef(0);
   if (!on) return null;
-  const opt = (v: boolean, Ico: typeof Aperture, label: string, tip: string) => (
-    <button type="button" aria-pressed={blur === v} title={`${tip} (F9)`} onMouseDown={e => e.preventDefault()} onClick={() => set(v)} data-focus-view={v ? 'focus' : 'scene'}
-      className={`h-[26px] px-2.5 rounded-[7px] flex items-center gap-1.5 text-[11.5px] font-medium transition-colors ${blur === v ? 'bg-white text-[#c2410c] shadow-[0_0_0_1px_#e3ddd4,0_1px_2px_rgba(40,30,20,0.1)]' : 'text-stone-500 hover:text-stone-800'}`}>
-      <Ico size={13} strokeWidth={2} />{label}
-    </button>
-  );
+  const shown = active ? level : 0;
+  // Sıfıra çekilirken aradan geçilen küçük değerler saklanmaz: vurgu kapanır, sürüklemeye başlanan değer kalır (F9 ona döner).
+  const drag = (e: React.PointerEvent) => {
+    const r = track.current?.getBoundingClientRect(); if (!r) return;
+    const v = Math.round(((e.clientX - r.left - 5) / Math.max(1, r.width - 10)) * 100);
+    if (v > 0) setLevel(v); else { if (from.current > 0) setLevel(from.current); setActive(false); }
+  };
+  const commit = () => { if (draft !== null && draft.trim() !== '') setLevel(Number(draft.replace(',', '.'))); setDraft(null); };
   return (
-    <div role="group" aria-label="Background while editing" className="absolute left-1/2 bottom-3 -translate-x-1/2 z-30 flex items-center gap-[2px] p-[3px] rounded-[10px] whitespace-nowrap"
+    <div role="group" aria-label="Focus emphasis" data-focus-control="" className="absolute left-1/2 bottom-3 -translate-x-1/2 z-30 flex items-center gap-[5px] p-[3px] rounded-[10px] whitespace-nowrap select-none"
       style={{ fontFamily: UI_FONT, background: '#f4f1eb', boxShadow: '0 0 0 1px rgba(60,50,40,0.14),0 6px 18px -8px rgba(40,30,20,0.35)' }}>
-      {opt(true, Aperture, 'Focus', 'Only this module in focus')}
-      {opt(false, Eye, 'Full scene', 'Keep editing with the rest of the scene in full view')}
+      <button type="button" aria-pressed={active} data-focus-toggle="" title={active ? 'Emphasis on — click to see the whole scene sharp (F9)' : 'Emphasis off — click to set this module apart again (F9)'}
+        onMouseDown={e => e.preventDefault()} onClick={() => setActive(!active)}
+        className={`h-[26px] px-2.5 rounded-[7px] flex items-center gap-1.5 text-[11.5px] font-medium transition-colors ${active ? 'bg-white text-[#c2410c] shadow-[0_0_0_1px_#e3ddd4,0_1px_2px_rgba(40,30,20,0.1)]' : 'text-stone-500 hover:text-stone-800'}`}>
+        {active ? <Aperture size={13} strokeWidth={2} /> : <Eye size={13} strokeWidth={2} />}Focus
+      </button>
+      <div className="relative h-[26px] w-[178px] rounded-[7px] bg-white overflow-hidden flex" style={{ boxShadow: '0 0 0 1px #e3ddd4' }}>
+        <div ref={track} role="slider" aria-label="Emphasis strength" aria-valuemin={0} aria-valuemax={100} aria-valuenow={shown} data-focus-slider="" title="Emphasis strength — drag; 0 shows the whole scene sharp"
+          className="relative flex-1 cursor-ew-resize" style={{ touchAction: 'none' }}
+          onPointerDown={e => { if (e.button !== 0) return; e.preventDefault(); e.currentTarget.setPointerCapture(e.pointerId); from.current = level; drag(e); }}
+          onPointerMove={e => { if (e.currentTarget.hasPointerCapture(e.pointerId)) drag(e); }}>
+          <div className="absolute inset-y-0 left-0" style={{ width: `calc(5px + (100% - 10px) * ${shown / 100})`, background: 'linear-gradient(180deg,#efe7dc 0%,#e8dfd2 100%)' }} />
+          <div className="absolute top-[5px] bottom-[5px] w-[2px] rounded-full" style={{ left: `calc(4px + (100% - 10px) * ${shown / 100})`, background: active ? '#c2410c' : '#a8a29e' }} />
+        </div>
+        <label className="flex items-center pr-[7px] pl-[5px]" style={{ borderLeft: '1px solid #ece7df', fontFamily: MONO_FONT }}>
+          <input type="text" inputMode="numeric" aria-label="Emphasis strength, percent" data-focus-value="" value={draft ?? String(shown)}
+            onFocus={e => e.currentTarget.select()} onChange={e => setDraft(e.target.value.replace(/[^0-9.,]/g, '').slice(0, 3))} onBlur={commit}
+            onKeyDown={e => { e.stopPropagation(); if (e.key === 'Enter') { commit(); e.currentTarget.blur(); } else if (e.key === 'Escape') { setDraft(null); const el = e.currentTarget; setTimeout(() => el.blur()); } }}
+            className="w-[24px] h-[20px] p-0 border-0 bg-transparent text-right text-[11.5px] font-semibold text-stone-800 outline-none" />
+          <span className="text-[10px] text-stone-400 ml-[1px]">%</span>
+        </label>
+      </div>
     </div>
   );
 }
@@ -6031,7 +6087,7 @@ const Scene: React.FC = () => {
           </group>
         </GizmoHelper>
       </Canvas>
-      <FocusSwitch />
+      <FocusControl />
       <RenderBadge />
     </ErrorBoundary>
   );

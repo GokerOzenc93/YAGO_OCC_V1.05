@@ -1636,7 +1636,7 @@ export const Toolbar: React.FC<{ onOpenCatalog: () => void }> = ({ onOpenCatalog
             <CapGroup label="View">
               <ViewModeMenu mode={s.viewMode} onPick={s.setViewMode} />
               <ToggleIconButton active={s.showOutlines} onClick={() => s.setShowOutlines(!s.showOutlines)}
-                title={s.showOutlines ? 'Panel outlines: on' : 'Panel outlines: off'} icon="outlines" />
+                title={s.showOutlines ? 'Body outline: always on — click for automatic' : 'Body outline: automatic — hidden once a body has panels. Click to keep it on'} icon="outlines" />
             </CapGroup>
             {/* Perspektif ↔ ortografik geçişi otomatik (CameraController / __cameraAuto); Ortho (F8) çizim panelinin Drafting aids bölümünde. */}
             <CapSep m="0 4px" />
