@@ -4,7 +4,7 @@
                src/Cloud.ts  ikisinin ortak kayıt mekanizması (oturum, bulut dosyaları, kütüphane eşitleme) — sunucu: server/worker.js
 
    ÇİZİM EKRANININ AÇILIŞI (Goker, 22 Ara 2026: "bazen çizim açılmıyor, önizlemeyi yeniden yükleyince açılıyor; açılma süresini kısaltalım"):
-   · ÖN YÜKLEME   Giriş yapılınca, tarayıcı boşa düştüğünde çizim programının kodu ve OpenCascade çekirdeği ARKA PLANDA yüklenir; "Çizimi aç"a
+   · ÖN YÜKLEME   Giriş yapılınca hemen çizim programının kodu ve OpenCascade çekirdeği ARKA PLANDA yüklenir; "Çizimi aç"a
                   basıldığında hazırdır.
    · DAYANIKLILIK Kod indirilemezse (geliştirme sunucusu o an paketleri yeniliyor, bağlantı koptu …) birkaç kez yeniden denenir; yine olmazsa sayfa
                   bir kez kendiliğinden yenilenir, o da olmazsa boş ekran yerine "Yeniden dene / Panele dön" çıkar.
@@ -12,7 +12,7 @@
                   sunucudan taze okunur (son kaydın yolu orada). */
 import { useCallback, useEffect, useState, type ComponentType } from 'react';
 import { createRoot } from 'react-dom/client';
-import { api, bootSession, useSession } from './Cloud';
+import { api, bootSession, useLibSync, useSession } from './Cloud';
 import { ErpShell, Login, type Job } from './erp/Erp';
 import './index.css';
 
@@ -36,8 +36,7 @@ function warmCad(): void {
   if (warmed) return;
   warmed = true;
   const run = () => { void loadCad().then(() => import('./cad/CadBoot')).then(m => m.cadReady()).catch(() => { warmed = false; }); };
-  const idle = (window as Window & { requestIdleCallback?: (cb: () => void, o?: { timeout: number }) => number }).requestIdleCallback;
-  if (idle) idle(run, { timeout: 2500 }); else setTimeout(run, 1200);
+  setTimeout(run, 150);   // panel ilk kez çizilsin, sonra hemen başlasın
 }
 
 // Açık iş (sekme ömrünce) ve kendiliğinden yenilemenin tek seferlik işareti.
@@ -60,11 +59,13 @@ const Splash = ({ text, action, second }: { text: string; action?: { label: stri
 
 /** Çizim ekranı: kodu yüklenene dek bekleme ekranı; yüklenemezse bir kez kendiliğinden yenileme, sonra "Yeniden dene / Panele dön". */
 function CadScreen({ job, onExit }: CadProps) {
+  const pulling = useLibSync(s => s.pulling);
   const [Cad, setCad] = useState<ComponentType<CadProps> | null>(null), [failed, setFailed] = useState(false), [turn, setTurn] = useState(0);
   useEffect(() => {
     let live = true;
     setFailed(false);
-    loadCad().then(C => { if (!live) return; ss.set(RELOAD_KEY, null); setCad(() => C); }).catch(() => {
+    // Çekirdek + kütüphane hazır olmadan 3B sahne kurulmaz: arkada çizilen sahne hazırlığın her adımını bir kare bekletip uzatıyordu.
+    loadCad().then(async C => { await (await import('./cad/CadBoot')).cadReady(); return C; }).then(C => { if (!live) return; ss.set(RELOAD_KEY, null); setCad(() => C); }).catch(() => {
       if (!live) return;
       // Açık iş saklı: yenilenince aynı çizim açılır. İşaret, art arda yenilemeyi önler.
       if (!ss.get(RELOAD_KEY)) { ss.set(RELOAD_KEY, '1'); window.location.reload(); return; }
@@ -74,7 +75,7 @@ function CadScreen({ job, onExit }: CadProps) {
   }, [turn]);
   if (Cad) return <Cad job={job} onExit={onExit} />;
   if (failed) return <Splash text="Çizim ekranı yüklenemedi. Bağlantınızı denetleyip yeniden deneyin." action={{ label: 'Yeniden dene', run: () => setTurn(n => n + 1) }} second={{ label: 'Panele dön', run: onExit }} />;
-  return <Splash text="Çizim ekranı açılıyor…" />;
+  return <Splash text={pulling?.total ? `Kütüphane indiriliyor… ${pulling.done} / ${pulling.total}` : 'Çizim ekranı açılıyor…'} />;
 }
 
 function Root() {
@@ -103,4 +104,6 @@ function Root() {
   return <ErpShell onOpenJob={openJob} />;
 }
 
+// Açılış bekçisine haber (index.html): uygulama başladı, sayfa yenilenmesin.
+(window as Window & { __yagoUp?: () => void }).__yagoUp?.();
 createRoot(document.getElementById('root')!).render(<Root />);

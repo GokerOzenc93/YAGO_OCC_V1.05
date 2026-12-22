@@ -1,3 +1,4 @@
+import iconFiles from 'virtual:yago-icons';
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { ChevronRight, ChevronLeft, Trash2, X, Check } from 'lucide-react';
 import { createPortal } from 'react-dom';
@@ -721,7 +722,8 @@ export type IconName =
   | 'snap-midpoint' | 'snap-nearest' | 'snap-perpendicular' | 'snap-quadrant' | 'snap-tangent' | 'undo' | 'unpin'
   | 'space' | 'space-wall' | 'space-column' | 'space-beam' | 'space-door' | 'space-window' | 'space-ledge' | 'space-niche' | 'space-split'
   | 'view-solid' | 'view-wireframe' | 'view-xray' | 'view-render' | 'window';
-const ICON_FILES = import.meta.glob('./icons/*.svg', { query: '?raw', import: 'default', eager: true }) as Record<string, string>;
+// Tek modül olarak gelir (vite.config.ts › yago-icons): her ikon ayrı dosya isteği olsaydı geliştirme sunucusunda açılışa 160'tan çok istek eklerdi.
+const ICON_FILES: Record<string, string> = iconFiles;
 const ICON_SRC: Record<string, { svg: string; vb: number }> = {};
 for (const [path, svg] of Object.entries(ICON_FILES)) {
   ICON_SRC[path.slice(path.lastIndexOf('/') + 1, -4)] = { svg, vb: Number(/viewBox="0 0 ([\d.]+)/.exec(svg)?.[1] ?? 24) };

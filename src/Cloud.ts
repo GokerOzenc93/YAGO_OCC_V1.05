@@ -254,6 +254,8 @@ const track = <T>(p: Promise<T>): Promise<T> => {
   void p.catch(() => undefined).finally(() => { _uploads.delete(p); useLibSync.setState({ busy: _uploads.size + _pending.size }); });
   return p;
 };
+/** Kütüphane çekilirken aynı anda inen kayıt sayısı. */
+const PULL_AT_ONCE = 12;
 export const cloudLib = {
   /** Bu iş sürerken yazılan kütüphane kayıtları buluta gönderilmez (açılıştaki hazır kayıt ekleme / sürüm yükseltme yazıları). Yago'da hep gönderilir. */
   async quiet<T>(work: Promise<T> | (() => Promise<T>), graceMs = 900): Promise<T> {
@@ -304,9 +306,9 @@ export const cloudLib = {
     let done = 0;
     useLibSync.setState({ pulling: { done: 0, total: changed.length } });
     try {
-      // Sıralı ve küçük gruplar halinde: büyük modeller belleği şişirmesin.
-      for (let i = 0; i < changed.length; i += 4) {
-        await Promise.all(changed.slice(i, i + 4).map(async f => {
+      // Gruplar halinde (hepsi birden değil): büyük modeller belleği şişirmesin.
+      for (let i = 0; i < changed.length; i += PULL_AT_ONCE) {
+        await Promise.all(changed.slice(i, i + PULL_AT_ONCE).map(async f => {
           const { store } = parse(f.path); if (!stores.has(store)) return;
           try {
             const buf = await files.get(f.path, 'all'); if (!buf) return;

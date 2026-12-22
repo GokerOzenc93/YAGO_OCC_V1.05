@@ -3,15 +3,31 @@
   <head>
     <meta charset="UTF-8" />
     <link rel="icon" type="image/png" href="/yago_logo.png" />
+    <!-- Yazı tipi açılışı bekletmez: arkadan iner, gelince uygulanır. -->
     <link
       href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap"
       rel="stylesheet"
+      media="print"
+      onload="this.media='all'"
     />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>FurniCAD - Furniture Design Application</title>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root"><div style="height:100vh;display:flex;align-items:center;justify-content:center;background:#f4f1eb;color:#78716c;font:13px system-ui,sans-serif">Yükleniyor…</div></div>
+    <!-- AÇILIŞ BEKÇİSİ: uygulamanın kodu 15 sn içinde başlamazsa (StackBlitz önizlemesi ilk yüklemede takılabiliyor) sayfa kendiliğinden yenilenir, en çok 2 kez. -->
+    <script>
+      (function () {
+        var K = 'yago.bootRetry', n = 0;
+        try { n = +(sessionStorage.getItem(K) || 0); } catch (e) { n = 2; }
+        var t = setTimeout(function () {
+          if (n >= 2) return;
+          try { sessionStorage.setItem(K, String(n + 1)); } catch (e) { return; }
+          location.reload();
+        }, 15000);
+        window.__yagoUp = function () { clearTimeout(t); try { sessionStorage.removeItem(K); } catch (e) { /* özel kip */ } };
+      })();
+    </script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
