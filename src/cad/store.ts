@@ -1464,12 +1464,12 @@ export function useChrome(): { phone: boolean; top: number; bottom: number; w: n
    Paneller ve sekmeler aynı süre ve eğriyle kayar: kenarları birlikte akar, sahne bu kenarı izleyerek daralır (Scene.CameraController).
    Açılışta panelin yazıları / bileşenleri rastgele bir gösteriyle gelir (playPanelEntrance). */
 export const PANEL_W = 268;
-/** Space paneli: solda araç rayı + yanında seçili aracın ayarları — Sketch'ten biraz geniş. */
-export const SPACE_W = 340;
+/** Space paneli: solda araç rayı + yanında seçili aracın ayarları — Sketch'ten biraz geniş (iki sütun "ETİKET değer mm" hücresi sığar). */
+export const SPACE_W = 360;
 /** Materials (malzeme yöneticisi) paneli: kategori başlıkları + 3 sütun malzeme örneği. */
 export const MAT_W = 328;
-/** Sol yuvadaki Catalog (modül kataloğu) panelinin genişliği — Materials ile aynı (satırda iki kutucuk). */
-export const CAT_W = 328;
+/** Sol yuvadaki Catalog (modül kataloğu) panelinin genişliği — Materials'tan biraz geniş: satırda BEŞ küçük kutucuk (Goker, 22 Ara 2026). */
+export const CAT_W = 372;
 export const PANEL_SLIDE_MS = 720;
 export const PANEL_SLIDE = `${PANEL_SLIDE_MS}ms cubic-bezier(0.22,1,0.36,1)`;
 const leftInsetOf = (sb: number, spaceOpen: boolean, panelOpen: boolean, matOpen = false, catOpen = false) => Math.max(sb, spaceOpen ? SPACE_W : panelOpen ? PANEL_W : matOpen ? MAT_W : catOpen ? CAT_W : 0);

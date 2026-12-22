@@ -7,7 +7,7 @@ import { useThree, useFrame } from '@react-three/fiber';
 import { useAppStore, OrthoMode, SnapType, RT_EDGE, kickFrames, useChrome, PANEL_W, SPACE_W, MAT_W, CAT_W, PANEL_SLIDE, playPanelEntrance, type SceneToolStatus } from './store';
 import { useDraft, setSpaceOpen, setPanelOpen, setMatOpen, setCatOpen, setAids, cancelCommand, commandActive, SNAP_LABEL, type SnapKind } from './Draft';
 import { dimActive } from './Dim';
-import { SnapGlyph, PANEL_CSS, P, Section, TIP_BOX, tipField } from './DraftView';
+import { SnapGlyph, PANEL_CSS, P, Section, DockBar, TIP_BOX, tipField } from './DraftView';
 import { Icon, type IconName, useAutoDispose, useLiveFrames } from './Ui';
 import { newAccessoryLayer, saveAccessoryLayer } from './AccessoryService';
 import { useMats, useMatChain, useMatsTick, matForChain, skinMat, dressMat, ensureBoxUV, type MatChain } from './MaterialService';
@@ -1592,10 +1592,10 @@ function confirmOpen() {
   ensureLayers(); ensureOpenLayers();
   const o: SpaceOpening = { ...g.o, id: uid('o') };
   set({
-    opens: [...s.opens, o], oghost: null, opend: false, otyped: '', oflip: false,
+    opens: [...s.opens, o], oghost: null, opend: false, otyped: '', oflip: false, sel: o.id, hover: null,
     ocfg: { ...s.ocfg, [o.kind]: { ...s.ocfg[o.kind], swing: o.swing, hand: o.hand, sill: o.sill } },
   });
-  refreshCursor();
+  exitSpaceTool();   // tek seferlik: kapı / pencere yerleşince komut biter (yerleşen seçili kalır)
 }
 function cancelOpenPending() { set({ opend: false }); refreshCursor(); }
 /** Onay kartındaki seçimler adayı canlı değiştirir. */
@@ -1651,6 +1651,10 @@ function setOpenGap(id: string, side: -1 | 1, v: number) {
 }
 
 // ── Araç ──
+/* TEK SEFERLİK KOMUT (Goker, 22 Ara 2026: "işlem yapıldıktan sonra komuttan çık — her seferinde araçta kalmasın"): duvar dizisi bitince (oda
+   kapandı · Enter / sağ tık · başka duvarın ucuna bağlandı), kolon / kiriş yerleşince, kapı / pencere onaylanınca araç kendiliğinden kapanır;
+   yenisi için raydaki düğmeye yeniden basılır. İstisna: Split bir KİPtir (bölücüler ve köşe kotları yalnız o açıkken görünür) — açık kalır.
+   Malzeme fırçası da açık kalır (Materials). */
 /** Mekân aracını başlatır (duvar / kolon / kiriş): çizim komutu ve taşımalar biter, görünüş plana (üstten) döner. */
 export function startSpaceTool(t: Tool) {
   if (commandActive()) cancelCommand();
@@ -1712,6 +1716,7 @@ function addPoint(p: P2, snap: Snap | null) {
     const d = chainD(s.nodes, ch, ch.pts, s.cfg.t);
     placeChain(nodes, { ...ch, d }, true);
     set({ nodes, walls: markInner(walls, ch.ids, d), chain: null, dyn: DYN0 });
+    exitSpaceTool();   // oda kapandı: duvar komutu biter
     return;
   }
   pushUndo();
@@ -1724,7 +1729,7 @@ function addPoint(p: P2, snap: Snap | null) {
   const marked = markInner(walls, next.ids, next.d);
   joinChain(nodes, marked, next);
   // Bitiş başka bir duvarın serbest ucunda: onunla birleşir ve dizi biter.
-  if (jn && !next.ids.includes(jn.node) && mergeEnds(nodes, marked, jn.node, id)) { set({ nodes, walls: marked, chain: null, dyn: DYN0 }); return; }
+  if (jn && !next.ids.includes(jn.node) && mergeEnds(nodes, marked, jn.node, id)) { set({ nodes, walls: marked, chain: null, dyn: DYN0 }); exitSpaceTool(); return; }
   set({ nodes, walls: marked, chain: next, dyn: DYN0 });
 }
 /** Dizi bir duvar ucundan başladıysa ilk parça çizilince (ya da önizlemede) o uçla birleşir: dizinin ilk düğümü o duvarın düğümü olur. */
@@ -2001,6 +2006,7 @@ function placeColumn() {
   ensureLayers(true);
   const col: SpaceColumn = { ...g.col, id: uid('c') };
   set({ cols: [...s.cols, col], sel: col.id, hover: null });
+  exitSpaceTool();   // tek seferlik: kolon yerleşti, komut biter (kolon seçili kalır)
 }
 export function patchColumn(id: string, p: Partial<Omit<SpaceColumn, 'id'>>) {
   const s = get();
@@ -2181,6 +2187,7 @@ function placeBeam() {
   ensureLayers(true);
   const b: SpaceBeam = { ...g.beam, id: uid('b') };
   set({ beams: [...s.beams, b], sel: b.id, hover: null });
+  exitSpaceTool();   // tek seferlik: kiriş yerleşti, komut biter (kiriş seçili kalır)
 }
 export function patchBeam(id: string, p: Partial<Omit<SpaceBeam, 'id'>>) {
   const s = get();
@@ -2583,7 +2590,7 @@ function enterKey() {
   if (s.dyn.len !== null || s.dyn.ang !== null) { placeCurrent(); return; }
   if (s.move) commitMove();
   else if (s.grab) commitGrab();
-  else if (s.chain) finishChain();
+  else if (s.chain) exitSpaceTool();   // dizi biter → duvar komutu da biter
 }
 function tabKey() {
   const f = get().dyn.field;
@@ -2596,8 +2603,7 @@ function escKey() {
   if (s.dyn.typed || s.dyn.len !== null || s.dyn.ang !== null) { set({ dyn: DYN0 }); refreshCursor(); return; }
   if (s.move) { cancelMove(); return; }
   if (s.grab) { cancelGrab(); return; }
-  if (s.chain) { finishChain(); return; }
-  exitSpaceTool();
+  exitSpaceTool();   // süren dizi varsa çizilen duvarlar kalır, komut biter
 }
 function backKey() {
   const s = get();
@@ -2737,19 +2743,19 @@ function syncGuide() {
       keys: [gk('Click', 'place'), gk('Tab', 'length ↔ angle'), gk('F8', 'ortho'), gk('Esc', 'cancel')] }
     : s.tool === 'column' ? { label: 'Column', type: null, steps: ['Place'], step: 0,
       text: 'Click to place — near a wall it turns and sits against the face, into corners and next to other columns',
-      keys: [gk('R', 'turn 90°'), gk('Shift', 'free'), gk('F3', 'snap'), gk('Esc', 'exit')] }
+      keys: [gk('Click', 'place'), gk('R', 'turn 90°'), gk('Shift', 'free'), gk('Esc', 'cancel')] }
     : s.grab?.kind === 'beamMove' ? { label: 'Beam', type: null, steps: ['Grip', 'Place'], step: 1, text: 'Move the beam — it spans between the supports under the cursor',
       keys: [gk('Click', 'place'), gk('Shift', 'free'), gk('Esc', 'cancel')] }
     : s.tool === 'beam' ? { label: 'Beam', type: null, steps: ['Place'], step: 0,
       text: 'Point between two walls / columns — the beam finds its length; click to place',
-      keys: [gk('R', 'other direction'), gk('Shift', 'free'), gk('F3', 'snap'), gk('Esc', 'exit')] }
+      keys: [gk('Click', 'place'), gk('R', 'other direction'), gk('Shift', 'free'), gk('Esc', 'cancel')] }
     : s.grab?.kind === 'open' ? { label: s.grab.orig.kind === 'door' ? 'Door' : 'Window', type: null, steps: ['Grip', 'Place'], step: 1,
       text: 'Move it along the wall — or onto another wall. Click to place', keys: [gk('Click', 'place'), gk('Shift', '1 mm'), gk('Esc', 'cancel')] }
     : isOpenTool(s.tool) ? { label: s.tool === 'door' ? 'Door' : 'Window', type: null, steps: ['Wall', 'Confirm'], step: s.opend ? 1 : 0,
       text: s.opend ? (s.tool === 'door' ? 'Opens inward or outward? Then Place' : 'Height from the floor? Then Place')
         : `Point at a wall — click to put the ${s.tool} there, or type the side distance`,
       keys: s.opend ? [gk('Enter', 'place'), ...(s.tool === 'door' ? [gk('I / O', 'in / out'), gk('L / R', 'hinge')] : []), gk('Esc', 'back')]
-        : [gk('Tab', 'measure from other end'), gk('Enter', 'place'), gk('Shift', '1 mm'), gk('Esc', 'exit')] }
+        : [gk('Tab', 'measure from other end'), gk('Enter', 'place'), gk('Shift', '1 mm'), gk('Esc', 'cancel')] }
     : s.tool === 'split' ? { label: 'Split', type: null, steps: ['Point', 'Split'], step: 0,
       text: 'Click a wall to split it — or type the distance, Enter. Click a ↕ height to slope the wall',
       keys: [gk('Tab', 'measure from other end'), gk('Enter', 'split'), gk('Shift', '1 mm'), gk('Esc', 'exit')] }
@@ -2757,10 +2763,10 @@ function syncGuide() {
     ? { label: 'Wall node', type: null, steps: ['Grip', 'Place'], step: 1, text: 'Move the node — click to place, or type a length (Tab: angle) and press Enter',
       keys: [gk('Click', 'place'), gk('Tab', 'length ↔ angle'), gk('F8', 'ortho'), gk('Esc', 'cancel')] }
     : !n ? { label: 'Wall', type: null, steps: ['Start', 'Next point', 'Finish'], step: 0, text: 'Click the start point of the wall',
-      keys: [gk('F8', 'ortho'), gk('F3', 'snap'), gk('Esc', 'exit')] }
+      keys: [gk('F8', 'ortho'), gk('F3', 'snap'), gk('Esc', 'cancel')] }
     : { label: 'Wall', type: null, steps: ['Start', 'Next point', 'Finish'], step: 1,
       text: `Next point — type a length, Tab for the angle${n >= 3 ? ' · C closes the room' : ''}`,
-      keys: [gk('Enter', 'finish'), gk('Tab', 'length ↔ angle'), gk('Backspace', 'undo point'), ...(n >= 3 ? [gk('C', 'close')] : []), gk('Esc', 'end')] };
+      keys: [gk('Enter', 'finish'), gk('Tab', 'length ↔ angle'), gk('Backspace', 'undo point'), ...(n >= 3 ? [gk('C', 'close')] : []), gk('Esc', 'finish')] };
   guideOn = true;
   app.setSceneExStatus(g);
 }
@@ -3757,7 +3763,7 @@ export const SpaceLayer: React.FC = () => {
           const still = Math.hypot(e.clientX - rightDown.x, e.clientY - rightDown.y) < 5;
           rightDown = null;
           // sağ tık (sürüklemeden) = Enter
-          if (still) { if (s.move) commitMove(); else if (s.grab) commitGrab(); else if (s.tool && s.chain) finishChain(); }
+          if (still) { if (s.move) commitMove(); else if (s.grab) commitGrab(); else if (s.tool && s.chain) exitSpaceTool(); }
         }
         if (e.button === 0 && s.move?.drag) { commitMove(); swallow = true; }   // tutamak sürüklenip bırakıldı
         if (e.button === 0 && s.grab?.drag) { commitGrab(); swallow = true; }
@@ -4146,19 +4152,6 @@ const SPACE_CSS = `
   .sp-rbtn.live::after{content:'';position:absolute;top:5px;right:6px;width:6px;height:6px;border-radius:50%;background:#ea580c;animation:sp-pulse 1.4s ease-in-out infinite}
   .sp-rbtn.soon{opacity:.34;cursor:default}
   .sp-rbtn.soon:hover{background:transparent;box-shadow:none}
-  .sp-page{padding:14px 14px 12px;border-bottom:1px solid #ece7df}
-  .sp-ptitle{display:flex;align-items:center;gap:8px;font:600 15px ${UI_FONT};color:#1c1917;letter-spacing:0.005em}
-  .sp-ptitle .yi{color:#ea580c}
-  .sp-pline{margin:6px 0 0;font:400 12px/17px ${UI_FONT};color:#57534e}
-  .sp-go{margin-top:12px;width:100%;height:40px;display:flex;align-items:center;justify-content:center;gap:8px;border:none;border-radius:9px;outline:none;
-    background:#ea580c;color:#fff;font:600 13px ${UI_FONT};cursor:pointer;box-shadow:0 1px 2px rgba(120,40,0,0.25),0 4px 12px -4px rgba(234,88,12,0.55);
-    transition:background .12s,transform .1s,box-shadow .12s}
-  .sp-go:hover{background:#dc5208}
-  .sp-go:active{transform:scale(0.98)}
-  .sp-go.on{background:#fff7ed;color:#c2410c;box-shadow:0 0 0 1px rgba(234,88,12,0.45);justify-content:flex-start;padding:0 12px}
-  .sp-go.on i{width:8px;height:8px;border-radius:50%;background:#ea580c;animation:sp-pulse 1.4s ease-in-out infinite}
-  .sp-go.on span{margin-left:auto;font:500 11px ${UI_FONT};color:#9a3412;padding:3px 8px;border-radius:6px;background:#fff;box-shadow:0 0 0 1px rgba(234,88,12,0.3)}
-  .sp-go.on:hover span{background:#ea580c;color:#fff}
   .sp-how{margin:10px 0 0;padding:0 0 0 18px;display:grid;gap:5px;font:400 11.5px/15px ${UI_FONT};color:#57534e}
   .sp-how b{font-weight:600;color:#1c1917}
   .sp-note{flex:1;font:400 11px/14px ${UI_FONT};color:#9c9590}
@@ -4173,8 +4166,7 @@ const SPACE_CSS = `
   .sp-tool.soon:hover{background:rgba(0,0,0,0.03);color:#78716c;transform:none}
   .sp-tool.soon span.yi{opacity:.6}
   @keyframes sp-pulse{0%,100%{box-shadow:0 0 0 0 rgba(234,88,12,0.45)}50%{box-shadow:0 0 0 4px rgba(234,88,12,0)}}
-  .sp-field{display:flex;flex-direction:column;gap:4px;min-width:0}
-  .sp-field .dp-num{width:100%;box-sizing:border-box}
+  .sp-grid .yd-cell.wide{grid-column:1 / -1}
   .sp-art{display:block;width:100%;border-radius:8px;background:#fbfaf7;box-shadow:0 0 0 1px #e9e4dc}
   .sp-art .zone{cursor:pointer}
   .sp-art .zone:hover rect{fill:rgba(234,88,12,0.06)}
@@ -4228,9 +4220,9 @@ const SPACE_CSS = `
   .sp-oc-num span{font:500 11px ${UI_FONT};color:#a8a29e}
   .sp-oc-back{height:34px;padding:0 12px;border:none;border-radius:8px;background:transparent;color:#78716c;font:500 12px ${UI_FONT};cursor:pointer}
   .sp-oc-back:hover{background:#f3f0ea;color:#1c1917}
-  .sp-oc-go{flex:1;display:flex;align-items:center;justify-content:center;gap:8px;height:34px;border:none;border-radius:8px;background:#ea580c;color:#fff;
-    font:600 13px ${UI_FONT};cursor:pointer;box-shadow:0 1px 2px rgba(120,40,0,0.25),0 4px 12px -4px rgba(234,88,12,0.55)}
-  .sp-oc-go:hover{background:#dc4f08}
+  .sp-oc-go{flex:1;display:flex;align-items:center;justify-content:center;gap:8px;height:34px;border:none;border-radius:8px;background:#6b6258;color:#fff;
+    font:600 12.5px ${UI_FONT};cursor:pointer;box-shadow:0 1px 2px rgba(40,30,20,0.14)}
+  .sp-oc-go:hover{background:#5c544b}
   .sp-oc-go kbd{font:500 10px ${MONO_FONT};padding:1px 5px;border-radius:4px;background:rgba(255,255,255,0.22)}
   .sp-dim{border:none;padding:1px 6px;border-radius:5px;font:600 11px ${MONO_FONT};white-space:nowrap;background:rgba(253,252,250,0.95);
     box-shadow:0 0 0 1px rgba(60,50,40,0.16),0 2px 6px -2px rgba(40,30,20,0.25);color:#44403c;outline:none}
@@ -4254,8 +4246,11 @@ if (typeof document !== 'undefined') {
 
 /* Space paneli = Edit kenar çubuğu düzeni (Goker, 17 Aralık 2026 — "düğmeleri edit moddaki gibi ayrı tut, seçili düğmenin ayarları yanında
    gelsin; kullanıcılar ekrandakini okumaya üşenir, ilk bakışta anlaşılsın"): solda dikey ray (ikon + kısa ad, gruplu), sağda YALNIZ seçili
-   düğmenin sayfası — büyük başlık, tek cümle ne yapılacağı, büyük başlat / durdur düğmesi, sonra birkaç alan. Çizim araçları rayda seçilince
-   hemen başlar; Floor / Layers / Aids yalnız sayfa açar. Sahnede bir duvar / kolon / kiriş seçilince ray o sayfaya geçer. */
+   düğmenin sayfası. Çizim araçları rayda seçilince hemen başlar (çalışan düğmede nabız atan nokta; yönerge durum çubuğunda), işlem bitince
+   kendiliğinden kapanır; Floor / Layers / Aids yalnız sayfa açar. Sahnede bir duvar / kolon / kiriş seçilince ray o sayfaya geçer.
+   GÖRÜNÜM (Goker, 22 Ara 2026: "duvar çizdiğini gösteren kocaman düğmeleri kaldır, hiç tarzım değil; başlıklar hızlı gövde / aksesuar
+   arayüzleri gibi olsun"): büyük başlık + cümle + turuncu başlat / durdur düğmesi YOK. En üstte eylem çubuğu (seçili düğmenin simgesi +
+   BÜYÜK HARF adı — DraftView.DockBar), altında başlık bantları (Section) ve etiket solda / değer sağda hücreler; cümle başlığın ipucunda. */
 type Page = 'wall' | 'column' | 'beam' | 'split' | 'door' | 'window' | 'floor' | 'layers' | 'aids';
 type RailItem = { id: Page | 'door' | 'window' | 'ledge' | 'niche'; icon: IconName; label: string; desc: string; soon?: boolean };
 const SP_RAIL: { cap: string; items: RailItem[] }[] = [
@@ -4275,13 +4270,13 @@ const SP_RAIL: { cap: string; items: RailItem[] }[] = [
     { id: 'layers', icon: 'layers', label: 'Layers', desc: 'Show / hide walls, columns, floor' },
     { id: 'aids', icon: 'snap', label: 'Aids', desc: 'Ortho, polar, snaps' }] },
 ];
-const PAGE_INFO: Record<Page, { icon: IconName; title: string; line: string; tool?: Tool; go?: string; busy?: string }> = {
-  wall: { icon: 'space-wall', title: 'Wall', line: 'Click the inside corners of the room. The thickness goes outward.', tool: 'wall', go: 'Draw walls', busy: 'Drawing walls' },
-  column: { icon: 'space-column', title: 'Column', line: 'Click to place. Near a wall it turns and sits against it.', tool: 'column', go: 'Place columns', busy: 'Placing columns' },
-  beam: { icon: 'space-beam', title: 'Beam', line: 'Point between two walls or columns. The length is found by itself.', tool: 'beam', go: 'Place beams', busy: 'Placing beams' },
-  split: { icon: 'space-split', title: 'Split & slope', line: 'Click a wall to split it. Then click a ↕ height and type — the wall slopes.', tool: 'split', go: 'Split walls', busy: 'Splitting walls' },
-  door: { icon: 'space-door', title: 'Door', line: 'Pick a model, click a wall. Choose inward or outward, then Place.', tool: 'door', go: 'Place doors', busy: 'Placing doors' },
-  window: { icon: 'space-window', title: 'Window', line: 'Pick a model, click a wall. Give the height from the floor, then Place.', tool: 'window', go: 'Place windows', busy: 'Placing windows' },
+const PAGE_INFO: Record<Page, { icon: IconName; title: string; line: string; tool?: Tool }> = {
+  wall: { icon: 'space-wall', title: 'Wall', line: 'Click the inside corners of the room. The thickness goes outward.', tool: 'wall' },
+  column: { icon: 'space-column', title: 'Column', line: 'Click to place. Near a wall it turns and sits against it.', tool: 'column' },
+  beam: { icon: 'space-beam', title: 'Beam', line: 'Point between two walls or columns. The length is found by itself.', tool: 'beam' },
+  split: { icon: 'space-split', title: 'Split & slope', line: 'Click a wall to split it. Then click a ↕ height and type — the wall slopes.', tool: 'split' },
+  door: { icon: 'space-door', title: 'Door', line: 'Pick a model, click a wall. Choose inward or outward, then Place.', tool: 'door' },
+  window: { icon: 'space-window', title: 'Window', line: 'Pick a model, click a wall. Give the height from the floor, then Place.', tool: 'window' },
   floor: { icon: 'grid', title: 'Floor', line: 'Made by itself under the walls.' },
   layers: { icon: 'layers', title: 'Layers', line: 'Show or hide parts of the room.' },
   aids: { icon: 'snap', title: 'Drafting aids', line: 'Helpers while drawing.' },
@@ -4289,38 +4284,36 @@ const PAGE_INFO: Record<Page, { icon: IconName; title: string; line: string; too
 type Hint = { title: string; key?: string } | null;
 type TipFn = (title: string, key?: string) => { onMouseEnter: () => void; onMouseLeave: () => void };
 
-/** Sayı kutusu: başlık üstte, birim sağda; Enter / odak kaybı onaylar. */
-const NumField: React.FC<{ cap: string; value: number; unit: string; onCommit: (v: number) => void; min?: number; tip?: ReturnType<TipFn>; deg?: boolean }> =
-  ({ cap, value, unit, onCommit, min = 0, tip, deg }) => {
+/** Sayı hücresi (Edit kenar çubuğundaki hücrelerle aynı): etiket solda, değer + birim sağda; Enter / odak kaybı onaylar. */
+const NumField: React.FC<{ cap: string; value: number; unit: string; onCommit: (v: number) => void; min?: number; tip?: ReturnType<TipFn>; deg?: boolean; wide?: boolean }> =
+  ({ cap, value, unit, onCommit, min = 0, tip, deg, wide }) => {
     const shown = deg ? String(Math.round(value * 10) / 10) : fmtMm(value);
     const [txt, setTxt] = useState(shown);
     useEffect(() => setTxt(shown), [shown]);
     const commit = () => { const v = parseTyped(txt); if (v !== null && (deg || v > min) && v !== value) onCommit(v); else setTxt(shown); };
     return (
-      <div className="sp-field" {...tip}>
-        <span className="dp-cap">{cap}</span>
-        <label className="dp-num">
-          <input value={txt} onChange={e => setTxt(e.target.value)} onBlur={commit} onFocus={e => e.target.select()}
-            onKeyDown={e => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); if (e.key === 'Escape') { setTxt(shown); (e.target as HTMLInputElement).blur(); } }} />
-          <span>{unit}</span>
-        </label>
-      </div>
+      <label className={`yd-cell${wide ? ' wide' : ''}`} {...tip}>
+        <span className="yd-lab">{cap}</span>
+        <input value={txt} onChange={e => setTxt(e.target.value)} onBlur={commit} onFocus={e => e.target.select()} inputMode="decimal" spellCheck={false}
+          style={{ width: `${Math.max(3, txt.length) + 0.6}ch` }}
+          onKeyDown={e => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); if (e.key === 'Escape') { setTxt(shown); (e.target as HTMLInputElement).blur(); } }} />
+        <span className="yd-unit">{unit}</span>
+      </label>
     );
   };
 
-/** Kayma alanı: yazılan değer kadar uygular (+ içeri, − dışarı) ve boşalır — kalıcı bir değeri yoktur. */
+/** Kayma hücresi: yazılan değer kadar uygular (+ içeri, − dışarı) ve boşalır — kalıcı bir değeri yoktur. */
 const MoveField: React.FC<{ cap: string; onCommit: (v: number) => void; tip?: ReturnType<TipFn> }> = ({ cap, onCommit, tip }) => {
   const [txt, setTxt] = useState('');
   const commit = () => { const v = parseTyped(txt); if (v !== null && v !== 0) onCommit(v); setTxt(''); };
   return (
-    <div className="sp-field" {...tip}>
-      <span className="dp-cap">{cap}</span>
-      <label className="dp-num">
-        <input value={txt} placeholder="0" onChange={e => setTxt(e.target.value)} onBlur={commit}
-          onKeyDown={e => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); if (e.key === 'Escape') { setTxt(''); (e.target as HTMLInputElement).blur(); } }} />
-        <span>mm</span>
-      </label>
-    </div>
+    <label className="yd-cell" {...tip}>
+      <span className="yd-lab">{cap}</span>
+      <input value={txt} placeholder="0" onChange={e => setTxt(e.target.value)} onBlur={commit} inputMode="decimal" spellCheck={false}
+        style={{ width: `${Math.max(4, txt.length) + 0.6}ch` }}
+        onKeyDown={e => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); if (e.key === 'Escape') { setTxt(''); (e.target as HTMLInputElement).blur(); } }} />
+      <span className="yd-unit">mm</span>
+    </label>
   );
 };
 /** Kiriş önizlemesi — plan: iki kolon arasında açıklığı kendiliğinden kaplayan kiriş (kesikli), oklu "auto" boy; R ile dik yön. */
@@ -4531,7 +4524,7 @@ const OpenPage: React.FC<{ kind: OpenKind; tip: TipFn }> = ({ kind, tip }) => {
     <div className="sp-grid" style={{ gridTemplateColumns: '1fr 1fr' }}>
       <NumField cap="Width" value={cur.w} unit="mm" min={2 * md.ov + 299} onCommit={v => apply({ w: v })} tip={tip('Outer width — handles and frames keep their size')} />
       <NumField cap="Height" value={cur.h} unit="mm" min={md.ovT + 299} onCommit={v => apply({ h: v })} />
-      {kind === 'window' && <NumField cap="From floor" value={cur.sill} unit="mm" min={-1} onCommit={v => apply({ sill: v })} tip={tip('Height of the window bottom from the floor')} />}
+      {kind === 'window' && <NumField wide cap="From floor" value={cur.sill} unit="mm" min={-1} onCommit={v => apply({ sill: v })} tip={tip('Height of the window bottom from the floor')} />}
     </div>
   );
   const swingFields = kind === 'door' && md.swing && (
@@ -4549,8 +4542,7 @@ const OpenPage: React.FC<{ kind: OpenKind; tip: TipFn }> = ({ kind, tip }) => {
           {kind === 'window' && <div className="sp-grid" style={{ gridTemplateColumns: '1fr', marginTop: 8 }}>
             <div><span className="dp-cap">Hinge (from inside)</span>{seg(cur.hand, [['l', 'As drawn'], ['r', 'Mirrored']], v => apply({ hand: v }))}</div></div>}
           {note && <p className="sp-note" style={{ color: '#b91c1c', marginTop: 8 }}>{note}</p>}
-          <div className="sp-row" style={{ marginTop: 10 }}>
-            <span className="sp-note">Drag the orange dot to move it · click a measure to type</span>
+          <div className="sp-row" style={{ marginTop: 10, justifyContent: 'flex-end' }}>
             <button className="sp-del" onClick={() => deleteItem(so.id)} {...tip(`Delete the ${what}`, 'Del')}><Icon name="delete" size={16} />Delete</button>
           </div>
         </Section>
@@ -4559,7 +4551,6 @@ const OpenPage: React.FC<{ kind: OpenKind; tip: TipFn }> = ({ kind, tip }) => {
         <Section title={`New ${what}s`}>
           {sizeFields}
           {swingFields}
-          {kind === 'door' && md.swing && <p className="sp-note" style={{ marginTop: 8 }}>You can still change it when you place the door.</p>}
         </Section>
       )}
       <Section title="Model">
@@ -4632,7 +4623,7 @@ export const SpacePanel: React.FC = () => {
     setPage(pg);
     if (t) { if (tool === t) exitSpaceTool(); else startSpaceTool(t); }
   };
-  const info = PAGE_INFO[page], running = !!info.tool && tool === info.tool;
+  const info = PAGE_INFO[page];
   const prompt = move ? 'Move the node — click to place · type a length, Tab for the angle'
     : grab?.kind === 'open' ? 'Move it along the wall — or onto another wall. Click to place'
     : grab ? (grab.kind === 'wall' ? (grab.gap0 !== null ? 'Move the wall — click to place · or type the distance to the opposite wall, Enter' : 'Move the wall — click to place · or type a distance (− outward), Enter')
@@ -4674,14 +4665,8 @@ export const SpacePanel: React.FC = () => {
         display: 'flex', flexDirection: 'column', height: '100%', background: P.bg, borderRight: `1px solid ${P.border}`, visibility: shown ? 'visible' : 'hidden',
         pointerEvents: 'auto', boxShadow: open ? '4px 0 18px -8px rgba(40,30,20,0.12),1px 0 2px rgba(40,30,20,0.06)' : 'none',
       }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, height: 40, padding: '0 6px 0 14px', background: P.head, borderBottom: `1px solid ${P.soft}`, flexShrink: 0 }}>
-          <span style={{ color: P.accent, display: 'flex' }}><Icon name="space" size={20} /></span>
-          <span style={{ fontSize: 12.5, fontWeight: 600, letterSpacing: '0.01em' }}>Space</span>
-          <span style={{ fontSize: 10.5, fontWeight: 500, color: P.mute, background: 'rgba(60,50,40,0.06)', padding: '2px 7px', borderRadius: 99, whiteSpace: 'nowrap' }}>
-            {walls.length + cols.length + beams.length ? `${walls.length + cols.length + beams.length} item${walls.length + cols.length + beams.length === 1 ? '' : 's'}` : 'Empty'}
-          </span>
-          <button className="dp-x" style={{ marginLeft: 'auto' }} onClick={() => setSpaceOpen(false)} aria-label="Close" {...tip('Close the panel')}><Icon name="close" size={20} /></button>
-        </div>
+        {/* Eylem çubuğu: raydaki seçili düğmenin simgesi + adı (ne yapılacağı ipucunda; adımlar durum çubuğunda). */}
+        <DockBar icon={<Icon name={info.icon} size={18} />} name={info.title} title={info.line} onClose={() => setSpaceOpen(false)} />
         <div style={{ flex: 1, minHeight: 0, display: 'flex' }}>
           {/* Ray: düğmeler ayrı; seçilenin ayarları yanda. */}
           <div className="sp-rail">
@@ -4701,18 +4686,6 @@ export const SpacePanel: React.FC = () => {
             ))}
           </div>
           <div className="dp-scroll" style={{ flex: 1, minWidth: 0, overflowY: 'auto', overflowX: 'hidden' }}>
-            {/* Sayfa başlığı: ne · tek cümle ne yapılır · (araçsa) büyük başlat / durdur. */}
-            <div className="sp-page">
-              <div className="sp-ptitle"><Icon name={info.icon} size={22} />{info.title}</div>
-              <p className="sp-pline">{info.line}</p>
-              {info.tool && (
-                <button className={`sp-go${running ? ' on' : ''}`} onClick={() => (running ? exitSpaceTool() : startSpaceTool(info.tool!))}
-                  {...tip(running ? 'Stop' : info.go!, running ? 'Esc' : undefined)}>
-                  {running ? <><i />{info.busy}<span>Stop · Esc</span></> : <><Icon name={info.icon} size={20} />{info.go}</>}
-                </button>
-              )}
-            </div>
-
             {page === 'wall' && selWall && (
               <Section title="Selected wall" right={close}>
                 <div className="sp-grid" style={{ gridTemplateColumns: '1fr 1fr' }}>
@@ -4720,9 +4693,9 @@ export const SpacePanel: React.FC = () => {
                   <NumField cap="Angle" value={selAng} unit="°" deg onCommit={v => setWallAngle(selWall.id, v)} tip={tip('From the X axis, counter-clockwise')} />
                   <NumField cap="Height" value={selWall.h} unit="mm" onCommit={v => patchWall(selWall.id, { h: v })} />
                   <NumField cap="Thickness" value={selWall.t} unit="mm" min={10} onCommit={v => patchWall(selWall.id, { t: v })} />
-                  <MoveField cap="Move in / out" onCommit={v => shiftWall(selWall.id, v)}
+                  <MoveField cap="Move in" onCommit={v => shiftWall(selWall.id, v)}
                     tip={tip('Move the whole wall: + into the room, − outward. Joined walls, columns and beams follow — or drag the orange arrow')} />
-                  {selGap && <NumField cap="To opposite" value={selGap.t} unit="mm" min={-1} onCommit={v => setWallGap(selWall.id, selGap, v)}
+                  {selGap && <NumField cap="Opposite" value={selGap.t} unit="mm" min={-1} onCommit={v => setWallGap(selWall.id, selGap, v)}
                     tip={tip('Inside distance to the opposite wall (the orange measure) — type it and the wall moves')} />}
                 </div>
                 {selWall.ha !== undefined && selWall.hb !== undefined && (
@@ -4770,7 +4743,6 @@ export const SpacePanel: React.FC = () => {
                   <li><b>Slope</b> — click a ↕ height and type the new one</li>
                   <li><b>Undo a split</b> — click the divider again</li>
                 </ol>
-                <p className="sp-note" style={{ marginTop: 8 }}>Dividers show only here. The parts still move as one wall.</p>
               </Section>
             )}
 
@@ -4782,8 +4754,7 @@ export const SpacePanel: React.FC = () => {
                   <NumField cap="Height" value={selCol.h} unit="mm" min={10} onCommit={v => patchColumn(selCol.id, { h: v })} />
                   <NumField cap="Angle" value={selCol.rot} unit="°" deg onCommit={v => patchColumn(selCol.id, { rot: normDeg(v) })} />
                 </div>
-                <div className="sp-row" style={{ marginTop: 10 }}>
-                  <span className="sp-note">Click an orange distance to move it</span>
+                <div className="sp-row" style={{ marginTop: 10, justifyContent: 'flex-end' }}>
                   <button className="sp-del" onClick={() => deleteItem(selCol.id)} {...tip('Delete the column', 'Del')}><Icon name="delete" size={16} />Delete</button>
                 </div>
               </Section>
@@ -4796,10 +4767,10 @@ export const SpacePanel: React.FC = () => {
                     <button key={`${w}x${d}`} className={`dp-step${ccfg.w === w && ccfg.d === d ? ' on' : ''}`} onClick={() => setColumnCfg({ w, d })} {...tip(`${w} × ${d} mm`)}>{w}×{d}</button>
                   ))}
                 </div>
-                <div className="sp-grid" style={{ gridTemplateColumns: '1fr 1fr 1fr', marginTop: 8 }}>
+                <div className="sp-grid" style={{ gridTemplateColumns: '1fr 1fr', marginTop: 8 }}>
                   <NumField cap="Width" value={ccfg.w} unit="mm" min={10} onCommit={v => setColumnCfg({ w: v })} />
                   <NumField cap="Depth" value={ccfg.d} unit="mm" min={10} onCommit={v => setColumnCfg({ d: v })} />
-                  <NumField cap="Height" value={ccfg.h} unit="mm" min={10} onCommit={v => setColumnCfg({ h: v })} />
+                  <NumField wide cap="Height" value={ccfg.h} unit="mm" min={10} onCommit={v => setColumnCfg({ h: v })} />
                 </div>
                 <div className="sp-row" style={{ marginTop: 8 }}>
                   <button className="dp-chip" onClick={() => setColumnCfg({ rot: ccfg.rot ? 0 : 90 })} {...tip('Turn 90° — width and depth swap', 'R')}>
@@ -4816,10 +4787,9 @@ export const SpacePanel: React.FC = () => {
                   <NumField cap="Length" value={dist(selBeam.a, selBeam.b)} unit="mm" onCommit={v => setBeamLength(selBeam.id, v)} />
                   <NumField cap="Width" value={selBeam.w} unit="mm" min={10} onCommit={v => patchBeam(selBeam.id, { w: v })} />
                   <NumField cap="Depth" value={selBeam.d} unit="mm" min={10} onCommit={v => patchBeam(selBeam.id, { d: v })} tip={tip('How far it hangs down')} />
-                  <NumField cap="Top level" value={selBeam.top} unit="mm" min={10} onCommit={v => patchBeam(selBeam.id, { top: v })} tip={tip('Top of the beam from the floor')} />
+                  <NumField cap="Top" value={selBeam.top} unit="mm" min={10} onCommit={v => patchBeam(selBeam.id, { top: v })} tip={tip('Top of the beam from the floor')} />
                 </div>
-                <div className="sp-row" style={{ marginTop: 10 }}>
-                  <span className="sp-note">Click an orange distance to move it</span>
+                <div className="sp-row" style={{ marginTop: 10, justifyContent: 'flex-end' }}>
                   <button className="sp-del" onClick={() => deleteItem(selBeam.id)} {...tip('Delete the beam', 'Del')}><Icon name="delete" size={16} />Delete</button>
                 </div>
               </Section>
@@ -4832,10 +4802,10 @@ export const SpacePanel: React.FC = () => {
                     <button key={`${w}x${d}`} className={`dp-step${bcfg.w === w && bcfg.d === d ? ' on' : ''}`} onClick={() => setBeamCfg({ w, d })} {...tip(`${w} wide, ${d} deep`)}>{w}×{d}</button>
                   ))}
                 </div>
-                <div className="sp-grid" style={{ gridTemplateColumns: '1fr 1fr 1fr', marginTop: 8 }}>
+                <div className="sp-grid" style={{ gridTemplateColumns: '1fr 1fr', marginTop: 8 }}>
                   <NumField cap="Width" value={bcfg.w} unit="mm" min={10} onCommit={v => setBeamCfg({ w: v })} />
                   <NumField cap="Depth" value={bcfg.d} unit="mm" min={10} onCommit={v => setBeamCfg({ d: v })} tip={tip('How far it hangs down')} />
-                  <NumField cap="Top" value={bcfg.top} unit="mm" min={10} onCommit={v => setBeamCfg({ top: v })} tip={tip('Top of the beam from the floor')} />
+                  <NumField wide cap="Top" value={bcfg.top} unit="mm" min={10} onCommit={v => setBeamCfg({ top: v })} tip={tip('Top of the beam from the floor')} />
                 </div>
                 <div className="sp-row" style={{ marginTop: 8 }}>
                   <button className={`dp-chip${bcfg.rot ? ' on' : ''}`} onClick={() => setBeamCfg({ rot: bcfg.rot ? 0 : 90 })} {...tip('Span the other way', 'R')}>

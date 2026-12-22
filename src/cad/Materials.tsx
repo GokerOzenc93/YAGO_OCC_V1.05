@@ -8,10 +8,10 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { useThree } from '@react-three/fiber';
-import { AlertCircle, Check, ChevronRight, DownloadCloud, Copy, Eraser, ExternalLink, Loader2, Paintbrush, Pencil, Pipette, Plus, RotateCw, Search, Trash2, Upload, X } from 'lucide-react';
+import { AlertCircle, Check, ChevronRight, DownloadCloud, Copy, Eraser, ExternalLink, Loader2, Paintbrush, Pencil, Pipette, Plus, RotateCw, Search, Trash2, Upload } from 'lucide-react';
 import { useAppStore, useChrome, MAT_W, PANEL_SLIDE, playPanelEntrance, type SceneToolStatus } from './store';
 import { useDraft, setMatOpen } from './Draft';
-import { P, PANEL_CSS } from './DraftView';
+import { DockBar, P, PANEL_CSS } from './DraftView';
 import { UI_FONT, MONO_FONT } from './Ui';
 import {
   FINISHES, type Grain, type MatCategory, type MatMode, type YMat, addCategory, addMat, addType, assignMat, deleteCategory, deleteMat, duplicateMat, finishKey, importImage,
@@ -24,20 +24,13 @@ import {
 const EASE = 'cubic-bezier(.22,1,.36,1)', SPRING = 'cubic-bezier(.34,1.56,.64,1)';
 export const MAT_CSS = `
 .mt{--ink:${P.ink};--body:${P.body};--mute:${P.mute};--faint:${P.faint};--acc:${P.accent};--line:#ebe6de}
-.mt-head{display:flex;align-items:center;gap:8px;height:44px;padding:0 8px 0 16px;flex-shrink:0}
-.mt-head b{font:650 13px ${UI_FONT};color:var(--ink);letter-spacing:.005em}
-.mt-head i{font:500 10.5px ${MONO_FONT};font-style:normal;color:var(--faint)}
-.mt-ib{width:30px;height:30px;display:flex;align-items:center;justify-content:center;border:none;border-radius:8px;background:transparent;color:var(--mute);cursor:pointer;outline:none;
-  transition:background .15s,color .15s}
-.mt-ib:hover{background:rgba(60,50,40,.06);color:var(--ink)}
-.mt-ib.on{background:#fff;color:var(--acc);box-shadow:0 0 0 1px rgba(234,88,12,.25)}
-.mt-search{display:flex;align-items:center;gap:7px;margin:0 14px 10px;height:32px;padding:0 10px;border-radius:9px;background:#fff;box-shadow:0 0 0 1px var(--line);color:var(--faint);
+.mt-search{display:flex;align-items:center;gap:7px;margin:0 10px 10px;height:32px;padding:0 10px;border-radius:9px;background:#fff;box-shadow:0 0 0 1px var(--line);color:var(--faint);
   animation:mtDrop .28s ${EASE}}
 .mt-search:focus-within{box-shadow:0 0 0 1px rgba(234,88,12,.5),0 0 0 3px rgba(234,88,12,.08)}
 .mt-search input{flex:1;min-width:0;border:none;outline:none;background:transparent;font:500 12px ${UI_FONT};color:var(--ink)}
 @keyframes mtDrop{0%{opacity:0;transform:translateY(-6px)}100%{opacity:1;transform:none}}
 /* fırça + kip */
-.mt-brush{margin:0 12px 10px;padding:10px;border-radius:14px;background:#fff;box-shadow:0 0 0 1px var(--line),0 8px 22px -18px rgba(40,30,20,.45);display:flex;flex-direction:column;gap:10px}
+.mt-brush{margin:0 10px 4px;padding:10px;border-radius:14px;background:#fff;box-shadow:0 0 0 1px var(--line),0 8px 22px -18px rgba(40,30,20,.45);display:flex;flex-direction:column;gap:10px}
 .mt-cur{display:flex;align-items:center;gap:10px;min-width:0}
 .mt-ball{width:42px;height:42px;flex-shrink:0;position:relative;cursor:pointer}
 .mt-ball img,.mt-ball i{width:100%;height:100%;display:block;border-radius:50%;object-fit:contain;transition:transform .45s ${SPRING}}
@@ -54,13 +47,13 @@ export const MAT_CSS = `
 .mt-tool:disabled{opacity:.3;cursor:not-allowed}
 .mt-tool.on{color:var(--acc);background:#fff4ec;box-shadow:inset 0 0 0 1px rgba(234,88,12,.28)}
 .mt-modes{position:relative;display:grid;grid-template-columns:repeat(3,1fr);padding:3px;border-radius:10px;background:#f4f1ec}
-.mt-modes .pill{position:absolute;top:3px;bottom:3px;left:3px;width:calc((100% - 6px) / 3);border-radius:8px;background:#fff;
-  box-shadow:0 1px 2px rgba(40,30,20,.12),0 0 0 1px rgba(60,50,40,.05);transition:transform .38s ${EASE}}
+.mt-modes .pill{position:absolute;top:3px;bottom:3px;left:3px;width:calc((100% - 6px) / 3);border-radius:8px;background:#fff4ec;
+  box-shadow:0 0 0 1.5px #ef8f50,0 1px 3px rgba(194,65,12,.18);transition:transform .38s ${EASE}}
 .mt-modes button{position:relative;z-index:1;height:30px;display:flex;align-items:center;justify-content:center;gap:5px;border:none;background:transparent;cursor:pointer;outline:none;
   font:600 11px ${UI_FONT};color:var(--mute);white-space:nowrap;transition:color .2s}
 .mt-modes button svg{flex-shrink:0;opacity:.75}
-.mt-modes button.on{color:var(--ink)}
-.mt-modes button.on svg{opacity:1;color:var(--acc)}
+.mt-modes button.on{color:#c2410c;font-weight:700}
+.mt-modes button.on svg{opacity:1;color:#c2410c}
 /* liste */
 .mt-scroll{flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;scroll-behavior:smooth;overscroll-behavior:contain;
   -webkit-mask-image:linear-gradient(to bottom,transparent 0,#000 14px,#000 calc(100% - 22px),transparent 100%);mask-image:linear-gradient(to bottom,transparent 0,#000 14px,#000 calc(100% - 22px),transparent 100%)}
@@ -114,7 +107,7 @@ export const MAT_CSS = `
   opacity:0;transform:translateY(4px);transition:opacity .18s,transform .25s ${EASE},background .15s,color .15s}
 .mt-tile:hover .mt-edit,.mt-tile.brush .mt-edit,.mt-tile.sel .mt-edit,.mt-edit:focus-visible{opacity:1;transform:none}
 .mt-edit:hover{color:var(--ink);background:#fff}
-.mt-tile.sel .mt-edit{background:var(--ink);color:#fff}
+.mt-tile.sel .mt-edit{background:#6b6258;color:#fff}
 .mt-new{background:transparent;box-shadow:none}
 .mt-new .mt-stage{background:transparent;border:1.5px dashed #dcd5ca;border-radius:12px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px;
   color:var(--faint);font:600 11px ${UI_FONT};transition:border-color .15s,color .15s,background .15s}
@@ -180,16 +173,17 @@ export const MAT_CSS = `
 .mt-addcat{display:flex;align-items:center;justify-content:center;gap:7px;margin:12px 12px 18px;width:calc(100% - 24px);height:34px;border:none;border-radius:10px;background:transparent;
   box-shadow:inset 0 0 0 1.5px #e4ddd3;color:var(--mute);font:600 11.5px ${UI_FONT};cursor:pointer;outline:none;transition:box-shadow .15s,color .15s,background .15s}
 .mt-addcat:hover{box-shadow:inset 0 0 0 1.5px var(--acc);color:var(--acc);background:#fffaf6}
-.mt-tabs{position:relative;display:grid;grid-template-columns:1fr 1fr 1fr;margin:0 12px 10px;padding:3px;border-radius:10px;background:#efebe4}
-.mt-tabs .pill{position:absolute;top:3px;bottom:3px;left:3px;width:calc((100% - 6px) / 3);border-radius:8px;background:#fff;box-shadow:0 1px 2px rgba(40,30,20,.12);transition:transform .38s ${EASE}}
+.mt-tabs{position:relative;display:grid;grid-template-columns:1fr 1fr 1fr;margin:10px 10px 10px;padding:3px;border-radius:10px;background:#efebe4}
+.mt-tabs .pill{position:absolute;top:3px;bottom:3px;left:3px;width:calc((100% - 6px) / 3);border-radius:8px;background:#fff4ec;box-shadow:0 0 0 1.5px #ef8f50,0 1px 3px rgba(194,65,12,.18);
+  transition:transform .38s ${EASE}}
 .mt-tabs button{position:relative;z-index:1;height:28px;border:none;background:transparent;cursor:pointer;outline:none;font:600 11.5px ${UI_FONT};color:var(--mute);transition:color .2s}
-.mt-tabs button.on{color:var(--ink)}
+.mt-tabs button.on{color:#c2410c;font-weight:700}
 .ph-chips{display:flex;gap:5px;overflow-x:auto;padding:0 12px 9px;scrollbar-width:none}
 .ph-chips::-webkit-scrollbar{display:none}
 .ph-chip{flex-shrink:0;height:26px;padding:0 11px;border:none;border-radius:99px;background:#fff;box-shadow:0 0 0 1px var(--line);font:600 11px ${UI_FONT};color:var(--mute);cursor:pointer;outline:none;
   transition:background .15s,color .15s,box-shadow .15s}
 .ph-chip:hover{color:var(--ink);box-shadow:0 0 0 1px #d6cec3}
-.ph-chip.on{background:var(--ink);color:#fff;box-shadow:none}
+.ph-chip.on{background:#ffeddf;color:#c2410c;box-shadow:0 0 0 1.5px #ef8f50}
 .ph-bar{display:grid;grid-template-columns:minmax(0,1fr) 104px;gap:6px;align-items:center;padding:0 12px 10px}
 .ph-bar .mt-search{margin:0;min-width:0;animation:none}
 .ph-bar .mt-selw{min-width:0}
@@ -229,26 +223,30 @@ export const MAT_CSS = `
 .mt-maps span{height:18px;padding:0 6px;border-radius:5px;display:flex;align-items:center;background:#f4f1ec;font:600 9.5px ${MONO_FONT};color:var(--faint);letter-spacing:.02em}
 .mt-maps span.on{background:#fff4ec;color:#c2410c;box-shadow:0 0 0 1px rgba(234,88,12,.2)}
 .mt-empty{padding:28px 20px;text-align:center;font:500 11.5px ${UI_FONT};color:var(--faint)}
-/* üst başlık (grup): küçük büyük harf etiket; başlıklar altında. Kategori başlığı sürüklenip gruba / başka başlığın önüne bırakılır. */
-.mt-grp{margin:0 0 4px}
-.mt-gh{height:36px;display:flex;align-items:center;gap:7px;margin:6px 12px 0;padding:0 4px 0 6px;border-radius:9px;cursor:pointer;user-select:none;transition:background .15s,box-shadow .15s}
-.mt-gh:hover{background:rgba(60,50,40,.035)}
-.mt-gh .mt-gn{font:700 10.5px ${UI_FONT};letter-spacing:.11em;text-transform:uppercase;color:var(--mute);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
-.mt-gh .mt-gc{font:500 10px ${MONO_FONT};color:var(--faint)}
-.mt-gh .mt-gchev{color:#c0b8ad;transition:transform .3s ${EASE};flex-shrink:0}
+/* üst başlık (grup) = BAŞLIK BANDI (yuva standardı — DraftView .yd-band ile aynı ton: orta bant, solda çizgi, koyu büyük harf); başlıklar bandın
+   altında satır satır. Kategori başlığı sürüklenip banda / başka başlığın önüne bırakılır. */
+.mt-grp{margin:0 0 2px}
+.mt-gh{min-height:26px;display:flex;align-items:center;gap:7px;margin:12px 10px 0;padding:2px 4px 2px 10px;border-radius:6px;cursor:pointer;user-select:none;
+  background:#e3dacd;box-shadow:inset 3px 0 0 #8f8578;transition:background .15s,box-shadow .15s}
+.mt-gh:hover{background:#ddd3c4}
+.mt-gh .mt-gn{font:700 10.5px ${UI_FONT};letter-spacing:.1em;text-transform:uppercase;color:#3a342e;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.mt-gh .mt-gc{font:500 10px ${MONO_FONT};color:#7a7065}
+.mt-gh .mt-gchev{order:9;margin:0 3px 0 1px;color:#8f8578;transition:transform .3s ${EASE};flex-shrink:0}
 .mt-grp.open > .mt-gh .mt-gchev{transform:rotate(90deg)}
+.mt-gh .mt-hb{width:22px;height:22px;border-radius:5px;color:#6b6258}
 .mt-gh:hover .mt-hb{opacity:1}
-.mt-gh input{flex:1;min-width:0;height:26px;border:none;outline:none;border-radius:7px;padding:0 8px;background:#fff;box-shadow:0 0 0 1px rgba(234,88,12,.5);
+.mt-gh .mt-hb:hover{background:rgba(255,255,255,.75);color:#1c1917}
+.mt-gh input{flex:1;min-width:0;height:22px;border:none;outline:none;border-radius:5px;padding:0 7px;background:#fff;box-shadow:0 0 0 1px rgba(234,88,12,.5);
   font:700 10.5px ${UI_FONT};letter-spacing:.08em;text-transform:uppercase;color:var(--ink)}
-.mt-gh.drop{background:#fff4ec;box-shadow:inset 0 0 0 1.5px rgba(234,88,12,.45)}
-.mt-gbody{padding-left:2px}
-.mt-gbody .mt-cat{margin-left:14px}
+.mt-gh.drop{background:#ffe1cc;box-shadow:inset 3px 0 0 #ea580c,inset 0 0 0 1.5px rgba(234,88,12,.45)}
+.mt-gbody{padding:1px 0 0}
+.mt-gbody .mt-cat{margin:0 10px 0 13px}
 .mt-gbody .mt-cat:first-child{border-top:none}
 .mt-gempty{margin:0 12px 0 20px;padding:8px 6px 10px;font:500 10.5px ${UI_FONT};color:var(--faint)}
 .mt-ch[draggable=true]{cursor:grab}
 .mt-ch.dragging{opacity:.4}
 .mt-cat.drop{box-shadow:0 -2px 0 0 var(--acc)}
-.mt-addgrp{display:flex;align-items:center;justify-content:center;gap:7px;margin:14px 12px 18px;width:calc(100% - 24px);height:34px;border:none;border-radius:10px;background:transparent;
+.mt-addgrp{display:flex;align-items:center;justify-content:center;gap:7px;margin:14px 10px 18px;width:calc(100% - 20px);height:34px;border:none;border-radius:10px;background:transparent;
   box-shadow:inset 0 0 0 1.5px #e4ddd3;color:var(--mute);font:600 11.5px ${UI_FONT};cursor:pointer;outline:none;transition:box-shadow .15s,color .15s,background .15s}
 .mt-addgrp:hover{box-shadow:inset 0 0 0 1.5px var(--acc);color:var(--acc);background:#fffaf6}
 /* çevrimiçi bağlı (henüz inmemiş) doku: kaynağın önizlemesi daire içinde — ambientCG zaten top; Poly Haven karesine ışık / gölge */
@@ -711,6 +709,11 @@ function OnlineView({ src, start, onShow }: { src: NetSrc; start: string | null;
 }
 
 // ═════════════════════════════════════════ PANEL ═════════════════════════════════════════
+const MAT_ICON = (
+  <svg width="17" height="17" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+    <circle cx="8" cy="8" r="5.6" /><path d="M3.2 10.6c2.6-1.9 6.9-1.9 9.6 0" /><path d="M5.2 4.4c1.4 1.2 4.2 1.2 5.6 0" />
+  </svg>
+);
 const CLOSED_KEY = 'yago.materials.closedGroups';
 const savedClosed = (): string[] => { try { const v = JSON.parse(localStorage.getItem(CLOSED_KEY) ?? '[]'); return Array.isArray(v) ? v : []; } catch { return []; } };
 export const MaterialsPanel: React.FC = () => {
@@ -779,12 +782,10 @@ export const MaterialsPanel: React.FC = () => {
         boxShadow: open ? '4px 0 18px -8px rgba(40,30,20,0.12),1px 0 2px rgba(40,30,20,0.06)' : 'none', visibility: open ? 'visible' : 'hidden',
         transition: open ? undefined : 'visibility 0s linear 0.72s',
       }}>
-        <div className="mt-head">
-          <b>Materials</b><i>{loaded ? mats.length : '…'}</i>
-          <span style={{ flex: 1 }} />
-          {view === 'lib' && <button className={`mt-ib${searching ? ' on' : ''}`} onClick={() => { setSearching(!searching); if (searching) setQ(''); }} title="Search" aria-pressed={searching}><Search size={15} strokeWidth={2} /></button>}
-          <button className="mt-ib" onClick={() => setMatOpen(false)} aria-label="Close" title="Close the panel"><X size={16} strokeWidth={2} /></button>
-        </div>
+        {/* Eylem çubuğu (yuva standardı): simge + MATERIALS + kayıt sayısı; sağda arama ve kapat. */}
+        <DockBar icon={MAT_ICON} name="Materials" note={loaded ? mats.length : '…'} title="Pick a material, then click parts, walls or the floor" onClose={() => setMatOpen(false)}>
+          {view === 'lib' && <button className={`yd-ib${searching ? ' on' : ''}`} onClick={() => { setSearching(!searching); if (searching) setQ(''); }} title="Search" aria-pressed={searching}><Search size={15} strokeWidth={2} /></button>}
+        </DockBar>
         <div className="mt-tabs" role="tablist">
           <span className="pill" style={{ transform: `translateX(${view === 'ph' ? 100 : view === 'acg' ? 200 : 0}%)` }} />
           <button className={view === 'lib' ? 'on' : ''} onClick={() => setView('lib')} role="tab" aria-selected={view === 'lib'} data-mat-view="lib">My library</button>

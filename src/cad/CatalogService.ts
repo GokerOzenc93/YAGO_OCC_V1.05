@@ -14,16 +14,27 @@
      katalog/onizleme/<kayıt>.webp stüdyo ışığında çizilmiş önizleme
    Listede Yago'nun varsayılan kataloğu + firmanın kendi kayıtları birlikte görünür; varsayılanları yalnız Yago değiştirir.
 
+   KOD + ÇİZGİSEL GÖRSEL (Goker, 22 Ara 2026: "küçük görsellerin altında kodları yazsın, üzerine gelince açıklaması; küçük görseller atanmış
+   malzemeye göre değil KAPAK ve GÖVDE katmanına göre, çizgileri çok net; altta dolabı büyük görüp çevirebileyim"): kartta kısa `code` +
+   açıklama (`name`) ve her silüet parçasının katmanı (`kinds`) durur. Kutucuk görseli ve alttaki döndürülebilir önizleme bu parça kutularından
+   ÇİZİLİR (bkz. ÇİZGİSEL MODEL) — buluttan görsel inmez, katman renkleri katman yöneticisinden gelir. Stüdyo fotoğrafı (onizleme) yine kaydedilir.
+
    KANONİK ÇERÇEVE: modülün kutusu ve silüeti, başlangıcı gövdenin konumunda olan ve ÖNÜ +Z'ye bakan çerçevede saklanır (`yaw` = kayıt anında
    önün dünyadaki açısı). Yerleştirirken poz = { o: çerçevenin dünyadaki başlangıcı, a: önün baktığı açı } → gövdenin dönüşü Ry(a − yaw) · R₀.
    ═══════════════════════════════════════════════════════════════════════════════════════ */
 import * as THREE from 'three';
 import { create } from 'zustand';
-import { type Placement, type Shape, PLACEMENTS, ViewMode, kickFrames, placementOf, setBodyPlacement, shapeById, useAppStore } from './store';
+import { LineSegmentsGeometry } from 'three/examples/jsm/lines/LineSegmentsGeometry.js';
+import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js';
+import { LineSegments2 } from 'three/examples/jsm/lines/LineSegments2.js';
+import { type Placement, type Shape, PLACEMENTS, ViewMode, kickFrames, placementOf, setBodyPlacement, shapeById, useAppStore, vfOfPanel } from './store';
 import { useDraft } from './Draft';
 import { type Vec3, genId } from './Geometry';
 import { isBodySnapshot } from './DrawerService';
 import { bodyFrontAxis } from './PlinthService';
+import { CABINET_LAYERS } from './AccessoryService';
+import { panelLayerMap } from './MaterialService';
+import { getSharedPreviewRenderer } from './PanelSchematics';
 import { type BodyPack, cloneJson, packBody, packIds, placePack } from './ProjectFile';
 import type { WallFace } from './Space';
 import { FOLDERS, errText, fileUrl, files, isAdmin, useSession } from '../Cloud';
@@ -33,12 +44,16 @@ export { PLACEMENTS, placementOf, setBodyPlacement, type Placement };
 export interface CatGroup { id: string; name: string; order: number }
 export interface CatCategory { id: string; name: string; group: string; order: number }
 interface Tree { v: 1; groups: CatGroup[]; cats: CatCategory[] }
+/** Silüet parçasının katmanı: b gövde (Body) · d kapak / çekmece (Door) · g cam · h donanım (ayak, kulp — panel olmayan parça). */
+export type PartKind = 'b' | 'd' | 'g' | 'h';
 export interface CatModule {
-  v: 2; id: string; name: string; cat: string; placement: Placement;
+  v: 2; id: string; /** açıklama (üzerine gelince / önizlemenin altında) */ name: string; cat: string; placement: Placement;
+  /** kısa kod (kutucuğun altında): "B60", "W80-2D" … — eski kayıtta yok, `codeOf` ölçüden türetir */ code?: string;
   /** gövdenin W × H × D'si (mm) */ size: Vec3;
   /** kanonik çerçevede her şeyi (kapak, kulp, ayak) saran kutu: [x0, y0, z0, x1, y1, z1] */ box: number[];
   /** kayıt anında önün dünyadaki açısı (rad) */ yaw: number;
   /** silüet: parçaların kanonik kutuları */ parts: number[][];
+  /** parçaların katmanı — `parts` ile aynı sırada, parça başına bir harf (PartKind). Eski kayıtta yok: `kindsOf` konumdan tahmin eder. */ kinds?: string;
   /** önizleme dosyalarının yolu (büyük · kutucuk) + sürümü (yenilenince tarayıcı önbelleği aşılır) */ preview: string | null; thumb?: string | null; pv: number;
   created_at: string; updated_at: string;
   /** Yago'nun varsayılan kataloğundan mı (firma değiştiremez) */ scope?: 'company' | 'default';
@@ -82,6 +97,22 @@ export const sortedCats = (cs: CatCategory[]) => [...cs].sort((a, b) => a.order 
 /** Modülün göründüğü başlık: kendi başlığı yoksa (silinmiş / eski kayıt) ilk başlık. */
 export function catOf(m: CatModule, cats = cget().cats): string {
   return cats.some(c => c.id === m.cat) ? m.cat : (sortedCats(cats)[0]?.id ?? '');
+}
+
+/** Ölçüden türetilen kod: B = alt dolap · W = üst dolap · T = boy dolabı (alt, 1500 mm'den yüksek) + genişlik (cm) → "B60". */
+export function autoCode(placement: Placement, size: ArrayLike<number>): string {
+  const w = Math.round((Number(size[0]) || 0) / 10), h = Number(size[1]) || 0;
+  return `${placement === 'wall' ? 'W' : h >= 1500 ? 'T' : 'B'}${w || ''}`;
+}
+const cleanCode = (s: string) => s.replace(/\s+/g, ' ').trim().slice(0, 14);
+/** Kutucuğun altında görünen kod (kayıtlı kod yoksa ölçüden). */
+export const codeOf = (m: CatModule): string => (m.code && m.code.trim()) || autoCode(m.placement, m.size.some(v => v > 0) ? m.size : [m.box[3] - m.box[0], m.box[4] - m.box[1], m.box[5] - m.box[2]]);
+/** Yeni kayıt için boş kod: aynı kod katalogda varsa sonuna -2, -3 … eklenir. */
+export function freeCode(base: string, skipId?: string): string {
+  const used = new Set(cget().items.filter(m => m.id !== skipId).map(m => codeOf(m).toLowerCase()));
+  if (!used.has(base.toLowerCase())) return base;
+  for (let i = 2; i < 500; i++) if (!used.has(`${base}-${i}`.toLowerCase())) return `${base}-${i}`;
+  return base;
 }
 
 // ═════════════════════════════════════════ AĞAÇ (üst başlık + başlık) ═════════════════════════════════════════
@@ -237,11 +268,12 @@ async function writeMeta(m: CatModule): Promise<void> {
   await files.putJson(metaPath(m.id), legacy?.img ? { ...rest, legacyImg: legacy.img } : rest);
 }
 const putItem = (m: CatModule) => cset(s => ({ items: s.items.some(x => x.id === m.id) ? s.items.map(x => (x.id === m.id ? m : x)) : [...s.items, m] }));
-/** Ad · başlık · yerleşim tipi değişikliği. */
-export async function patchModule(id: string, patch: Partial<Pick<CatModule, 'name' | 'cat' | 'placement'>>): Promise<boolean> {
+/** Kod · açıklama · başlık · yerleşim tipi değişikliği. */
+export async function patchModule(id: string, patch: Partial<Pick<CatModule, 'name' | 'code' | 'cat' | 'placement'>>): Promise<boolean> {
   const cur = cget().items.find(m => m.id === id);
   if (!cur || moduleLocked(cur)) return false;
   const next: CatModule = { ...cur, ...patch, name: patch.name != null ? cleanName(patch.name, cur.name) : cur.name, updated_at: new Date().toISOString() };
+  if (patch.code != null) { const c = cleanCode(patch.code); if (c) next.code = c; else delete next.code; }
   putItem(next);
   try { await writeMeta(next); if (next.legacy) putItem({ ...next, legacy: { img: next.legacy.img } }); cset({ err: null }); return true; }
   catch (e) { putItem(cur); cset({ err: `The change could not be saved — ${errText(e)}` }); return false; }
@@ -275,7 +307,7 @@ export function previewUrl(m: CatModule, small = false): Promise<string | null> 
 }
 
 /** SEÇİLİ GÖVDEYİ KATALOĞA YAZAR — tam döküm + stüdyo önizlemesi + kart. `replace`: var olan kaydın üstüne (adı / başlığı korunur). */
-export async function saveModule(shapeId: string, opts: { name: string; cat: string; replace?: string }): Promise<CatModule | null> {
+export async function saveModule(shapeId: string, opts: { name: string; code?: string; cat: string; replace?: string }): Promise<CatModule | null> {
   const body = shapeById(shapeId);
   if (!body) { cset({ err: 'Select a module in the scene first.' }); return null; }
   const old = opts.replace ? cget().items.find(m => m.id === opts.replace) ?? null : null;
@@ -300,13 +332,14 @@ export async function saveModule(shapeId: string, opts: { name: string; cat: str
     await files.putJson(packPath(id), pack);
     const meta: CatModule = {
       v: 2, id, name: cleanName(opts.name, old?.name ?? 'Module'), cat: opts.cat, placement: placementOf(body),
-      size: [Number(p.width) || 0, Number(p.height) || 0, Number(p.depth) || 0], box: cap.box, yaw: cap.yaw, parts: cap.parts,
+      ...(cleanCode(opts.code ?? old?.code ?? '') ? { code: cleanCode(opts.code ?? old?.code ?? '') } : {}),
+      size: [Number(p.width) || 0, Number(p.height) || 0, Number(p.depth) || 0], box: cap.box, yaw: cap.yaw, parts: cap.parts, kinds: cap.kinds,
       preview, thumb, pv: Date.now(), created_at: old?.created_at ?? t, updated_at: t,
     };
     await files.putJson(metaPath(id), meta);
     packs.set(id, pack);
     putItem({ ...meta, scope: isAdmin() ? 'default' : 'company' });
-    cset({ busy: null, openCat: opts.cat, selId: null });
+    cset({ busy: null, openCat: opts.cat, selId: id });
     return meta;
   } catch (e) {
     cset({ busy: null, err: `The module could not be saved — ${errText(e)}` });
@@ -329,7 +362,7 @@ function moduleShapeIds(shapeId: string, shapes: Shape[]): string[] {
   return [...hosts, ...shapes.filter(s => s.type === 'panel' && hosts.has(String(s.parameters?.parentShapeId ?? ''))).map(s => s.id)];
 }
 type Piece = { geo: THREE.BufferGeometry; mat: THREE.Material | THREE.Material[]; m: THREE.Matrix4; /** panel ağı (malzemesi atanmamışsa önizlemede nötr yüzey alır) */ panel: boolean };
-interface Capture { yaw: number; box: number[]; parts: number[][]; pieces: Piece[] }
+interface Capture { yaw: number; box: number[]; parts: number[][]; /** parçaların katmanı (parts ile aynı sırada) */ kinds: string; pieces: Piece[] }
 const r1 = (v: number) => Math.round(v * 10) / 10;
 const boxArr = (b: THREE.Box3) => [b.min.x, b.min.y, b.min.z, b.max.x, b.max.y, b.max.z].map(r1);
 const FALLBACK_MAT = new THREE.MeshStandardMaterial({ color: '#f4f1ea', roughness: 0.7, metalness: 0 });
@@ -349,8 +382,16 @@ export function captureModule(shapeId: string, withPieces = false): Capture | nu
   const st = useAppStore.getState(), body = shapeById(shapeId, st.shapes), scene = catScene.scene;
   if (!body) return null;
   const yaw = frontYaw(body), inv = new THREE.Matrix4().makeRotationY(yaw).setPosition(...body.position).invert();
-  const box = new THREE.Box3(), parts: Array<{ b: number[]; v: number }> = [], pieces: Piece[] = [], tmp = new THREE.Box3(), im = new THREE.Matrix4();
-  let panel = false;
+  const box = new THREE.Box3(), parts: Array<{ b: number[]; v: number; k: PartKind }> = [], pieces: Piece[] = [], tmp = new THREE.Box3(), im = new THREE.Matrix4();
+  let panel = false, kind: PartKind = 'b';
+  // Parçanın katmanı: panelin kendi ağı (köşe rengi taşır) katman yöneticisindeki katmanına göre — Door → kapak, Glass → cam, diğerleri gövde;
+  // panel olmayan her şey (ayak, kulp, askı …) donanım.
+  const layers = panelLayerMap(st), layerId = (n: string) => st.accessoryLayers.find(l => l.name.trim().toLowerCase() === n)?.id ?? null;
+  const doorL = layerId('door'), glassL = layerId('glass');
+  const kindOfPanel = (s: Shape | undefined): PartKind => {
+    const vf = vfOfPanel(s, st.virtualFaces), L = vf ? layers.get(vf.id) ?? null : null;
+    return L && L === doorL ? 'd' : L && L === glassL ? 'g' : 'b';
+  };
   const take = (geo: THREE.BufferGeometry, mat: THREE.Material | THREE.Material[], world: THREE.Matrix4, part: boolean) => {
     if (!geo.boundingBox) geo.computeBoundingBox();
     if (!geo.boundingBox || geo.boundingBox.isEmpty()) return;
@@ -358,7 +399,7 @@ export function captureModule(shapeId: string, withPieces = false): Capture | nu
     tmp.copy(geo.boundingBox).applyMatrix4(m);
     box.union(tmp);
     const sz = tmp.getSize(new THREE.Vector3());
-    if (part && Math.max(sz.x, sz.y, sz.z) >= 40) parts.push({ b: boxArr(tmp), v: Math.max(sz.x, 1) * Math.max(sz.y, 1) * Math.max(sz.z, 1) });
+    if (part && Math.max(sz.x, sz.y, sz.z) >= 40) parts.push({ b: boxArr(tmp), v: Math.max(sz.x, 1) * Math.max(sz.y, 1) * Math.max(sz.z, 1), k: panel && geo.getAttribute('color') ? kind : mat === FALLBACK_MAT ? 'b' : 'h' });
     if (withPieces) pieces.push({ geo, mat, m, panel });
   };
   if (scene) {
@@ -380,7 +421,11 @@ export function captureModule(shapeId: string, withPieces = false): Capture | nu
       }
       for (const c of o.children) visit(c);
     };
-    for (const id of moduleShapeIds(shapeId, st.shapes)) { const root = scene.getObjectByName(`shape-${id}`); panel = shapeById(id, st.shapes)?.type === 'panel'; if (root) visit(root); }
+    for (const id of moduleShapeIds(shapeId, st.shapes)) {
+      const root = scene.getObjectByName(`shape-${id}`), sh = shapeById(id, st.shapes);
+      panel = sh?.type === 'panel'; kind = panel ? kindOfPanel(sh) : 'h';
+      if (root) visit(root);
+    }
     panel = false;
   }
   // Sahnede gerçek ağ yok (panelsiz gövde: kutusu yalnız çerçeve olarak çizilir) → gövdenin kendi katısı.
@@ -390,7 +435,8 @@ export function captureModule(shapeId: string, withPieces = false): Capture | nu
   }
   if (box.isEmpty()) return null;
   parts.sort((a, b) => b.v - a.v);
-  return { yaw: Math.round(yaw * 1e5) / 1e5, box: boxArr(box), parts: parts.slice(0, 96).map(p => p.b), pieces };
+  const kept = parts.slice(0, 96);
+  return { yaw: Math.round(yaw * 1e5) / 1e5, box: boxArr(box), parts: kept.map(p => p.b), kinds: kept.map(p => p.k).join(''), pieces };
 }
 const nextFrames = (n: number) => new Promise<void>(res => { let k = n; const step = () => (--k <= 0 ? res() : requestAnimationFrame(step)); kickFrames(400); requestAnimationFrame(step); });
 /** Kayıt için okuma: tel kafes / röntgen görünüşünde paneller ağ olarak çizilmez → okuma süresince dolu görünüşe geçilir. */
@@ -587,6 +633,162 @@ export async function renderPreview(cap: Capture): Promise<{ full: Blob; thumb: 
   }
 }
 
+// ═════════════════════════════════════════ ÇİZGİSEL MODEL (kutucuk görseli · döndürülebilir önizleme) ═════════════════════════════════════════
+/* Katalog kutucuğu küçüktür (~65 px): fotoğraf orada okunmaz. Profesyonel mobilya / CAD kataloglarındaki gibi ÇİZGİSEL görünüş kullanılır —
+   modül, kayıttaki parça kutularından (silüet) kurulur: yüzeyler KATMAN rengiyle düz boyanır (gövde açık, kapak / çekmece belirgin koyu ton,
+   donanım koyu gri; üst · ön · yan yüz üç ayrı tonda), kenarlar koyu ve piksel eninde kalın çizgiyle (Line2) çizilir; gizli kenarlar derinlik
+   sınamasıyla düşer. Atanmış malzemeye bakılmaz. Aynı model alttaki büyük önizlemede fareyle döndürülür.
+   Çizim ekran-dışı tek çizicide (PanelSchematics.getSharedPreviewRenderer) yapılır ve 2B tuvale / veri adresine aktarılır — yeni WebGL bağlamı yok. */
+/** Eski kayıtta (katmanı yazılmamış) parçanın katmanı konumdan tahmin edilir: önde duran, önden bakınca geniş, ince levha = kapak / çekmece
+ *  önü; küçük ve levha olmayan parça = donanım; kalanı gövde. Yeni kayıtta katman sahneden okunur (captureModule). */
+function guessKinds(m: CatModule): string {
+  const P = m.parts;
+  if (!P.length) return 'b';
+  const sz = (b: number[]) => [b[3] - b[0], b[4] - b[1], b[5] - b[2]];
+  // gövdenin önü: yan / üst / alt levhaların (X ya da Y'de ince, derinliği olan) en öndeki yüzü
+  let front = -Infinity;
+  for (const b of P) { const [sx, sy, szz] = sz(b); if ((sx <= 45 || sy <= 45) && szz >= 100) front = Math.max(front, b[5]); }
+  return P.map(b => {
+    const [sx, sy, szz] = sz(b), thin = Math.min(sx, sy, szz), big = Math.max(sx, sy, szz);
+    if (thin > 60 || big < 160) return big < 400 ? 'h' : 'b';
+    if (szz <= 45 && sx >= 80 && sy >= 60 && Number.isFinite(front)) {
+      if (b[2] >= front - 3) return 'd';                              // gövdenin önüne binen kapak
+      if (Math.abs(b[5] - front) <= 5 && sy >= 160) return 'd';        // gövdenin içine gömme kapak
+    }
+    return 'b';
+  }).join('');
+}
+export function kindsOf(m: CatModule): string {
+  const n = m.parts.length || 1;
+  return m.kinds && m.kinds.length === n ? m.kinds : guessKinds(m);
+}
+export interface LineColours { b: string; d: string; g: string; h: string; line: string }
+const mixHex = (hex: string, k: number): string => { const c = new THREE.Color(hex), w = new THREE.Color('#ffffff'); return `#${c.lerp(w, k).getHexString()}`; };
+/** Katman renkleri: katman yöneticisindeki Body / Door (/ Glass) katmanlarının rengi, çizgiler okunaklı kalsın diye beyaza doğru açılır
+ *  (gövde çok açık, kapak belirgin). Katman yoksa hazır dolap katmanı renkleri. */
+export function lineColours(): LineColours {
+  const ls = useAppStore.getState().accessoryLayers, of = (n: string, d: string) => ls.find(l => l.name.trim().toLowerCase() === n)?.color ?? d;
+  const body = of('body', CABINET_LAYERS[0].color), door = of('door', CABINET_LAYERS[1].color), glass = of('glass', '#7fa6bd');
+  return { b: mixHex(body, 0.78), d: mixHex(door, 0.34), g: mixHex(glass, 0.5), h: '#6f675f', line: '#2b2622' };
+}
+/** Yüz tonları (üst en açık, ön orta, yan gölgede): +X · −X · +Y · −Y · +Z (ön) · −Z. */
+const FACE_SHADE = [0.8, 0.86, 1, 0.62, 0.93, 0.74];
+const FACE_V = [[1, 2, 6, 5], [0, 4, 7, 3], [3, 7, 6, 2], [0, 1, 5, 4], [4, 5, 6, 7], [0, 3, 2, 1]];
+const BOX_E = [0, 1, 1, 2, 2, 3, 3, 0, 4, 5, 5, 6, 6, 7, 7, 4, 0, 4, 1, 5, 2, 6, 3, 7];
+interface LineModel { key: string; root: THREE.Group; box: THREE.Box3; edges: LineSegments2; lines: LineMaterial; dispose: () => void }
+/** Kenar çizgileri kameraya doğru bu kadar (mm) öne alınır: kendi yüzeyleriyle titreşmez, ama en ince levhanın (arkalık, cam) kalınlığından
+ *  küçük olduğu için levhanın ARKASINDAKİ kenarlar öne geçmez (küçük kutucukta eğime bağlı polygonOffset arkadaki çizgileri sızdırıyordu).
+ *  Görünüş ortografik olduğundan bakış yönünde kaydırmak ekrandaki yeri değiştirmez. */
+const LINE_LIFT = 2.5;
+function buildLineModel(m: CatModule, col: LineColours, key: string): LineModel {
+  const boxes = m.parts.length ? m.parts : [m.box], kinds = kindsOf(m), pos: number[] = [], rgb: number[] = [], idx: number[] = [], seg: number[] = [];
+  const box = new THREE.Box3(), c = new THREE.Color();
+  boxes.forEach((b, bi) => {
+    // köşeler: alt yüz 0-3 (z0: 0,1 · z1: 3,2 …) — x0y0z0, x1y0z0, x1y1z0, x0y1z0, sonra aynı sırayla z1
+    const V = [[b[0], b[1], b[2]], [b[3], b[1], b[2]], [b[3], b[4], b[2]], [b[0], b[4], b[2]], [b[0], b[1], b[5]], [b[3], b[1], b[5]], [b[3], b[4], b[5]], [b[0], b[4], b[5]]];
+    const hex = col[(kinds[bi] as PartKind) in col ? (kinds[bi] as PartKind) : 'b'];
+    FACE_V.forEach((f, fi) => {
+      const base = pos.length / 3;
+      c.set(hex).multiplyScalar(FACE_SHADE[fi]);
+      for (const vi of f) { pos.push(V[vi][0], V[vi][1], V[vi][2]); rgb.push(c.r, c.g, c.b); }
+      idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
+    });
+    for (const e of BOX_E) seg.push(V[e][0], V[e][1], V[e][2]);
+    box.expandByPoint(new THREE.Vector3(b[0], b[1], b[2])); box.expandByPoint(new THREE.Vector3(b[3], b[4], b[5]));
+  });
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); geo.setAttribute('color', new THREE.Float32BufferAttribute(rgb, 3)); geo.setIndex(idx);
+  const fill = new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide, toneMapped: false });
+  const lg = new LineSegmentsGeometry().setPositions(seg);
+  const lines = new LineMaterial({ color: new THREE.Color(col.line).getHex(), linewidth: 1, worldUnits: false, alphaToCoverage: true, toneMapped: false });
+  const root = new THREE.Group(), edges = new LineSegments2(lg, lines);
+  edges.renderOrder = 2;
+  root.add(new THREE.Mesh(geo, fill), edges);
+  return { key, root, box, edges, lines, dispose: () => { geo.dispose(); fill.dispose(); lg.dispose(); lines.dispose(); } };
+}
+/** Görünüş açısı (derece): önün sağından, hafif yukarıdan — katalog simgesinin alışılmış duruşu. */
+export const LINE_VIEW = { az: 32, el: 22 };
+const _cam = new THREE.OrthographicCamera(-1, 1, 1, -1, 1, 10), _scene = new THREE.Scene();
+/** Modeli ekran-dışı çizicide çizer (w × h AYGIT pikseli). `tight`: görünüşe tam sığdır (kutucuk); değilse saran küreye göre — döndürürken
+ *  ölçek oynamaz (büyük önizleme). Döner: çizicinin tuvali (hemen kopyalanmalı) ya da null (WebGL yok). */
+function drawLine(model: LineModel, w: number, h: number, o: { az: number; el: number; linePx: number; tight: boolean; zoom?: number }): HTMLCanvasElement | null {
+  const gl = getSharedPreviewRenderer();
+  if (!gl || w < 2 || h < 2) return null;
+  const pr = gl.getPixelRatio();   // çizici paylaşılır (panel şemaları, malzeme topları): piksel oranı çizimden sonra geri konur
+  gl.setPixelRatio(1); gl.setSize(w, h, false);
+  const az = o.az * Math.PI / 180, el = o.el * Math.PI / 180, c = model.box.getCenter(new THREE.Vector3()), R = Math.max(1, model.box.getSize(new THREE.Vector3()).length() / 2);
+  const dx = Math.sin(az) * Math.cos(el), dy = Math.sin(el), dz = Math.cos(az) * Math.cos(el);   // hedeften kameraya
+  _cam.position.set(c.x + dx * R * 4, c.y + dy * R * 4, c.z + dz * R * 4);
+  _cam.up.set(0, 1, 0); _cam.lookAt(c); _cam.updateMatrixWorld();
+  model.edges.position.set(dx * LINE_LIFT, dy * LINE_LIFT, dz * LINE_LIFT);
+  let hx = R, hy = R, cx = 0, cy = 0;
+  if (o.tight) {
+    const inv = _cam.matrixWorldInverse, b = model.box, v = new THREE.Vector3();
+    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+    for (let i = 0; i < 8; i++) { v.set(i & 1 ? b.max.x : b.min.x, i & 2 ? b.max.y : b.min.y, i & 4 ? b.max.z : b.min.z).applyMatrix4(inv); x0 = Math.min(x0, v.x); x1 = Math.max(x1, v.x); y0 = Math.min(y0, v.y); y1 = Math.max(y1, v.y); }
+    hx = (x1 - x0) / 2; hy = (y1 - y0) / 2; cx = (x0 + x1) / 2; cy = (y0 + y1) / 2;
+  }
+  // kenarda çizgi kalınlığı kadar pay; görünüş oranı tuvalinkine eşitlenir
+  const pad = (o.tight ? 1.5 : 4) + o.linePx, kx = hx / Math.max(1, w / 2 - pad), ky = hy / Math.max(1, h / 2 - pad), k = Math.max(kx, ky) / (o.zoom ?? 1);
+  _cam.left = cx - k * w / 2; _cam.right = cx + k * w / 2; _cam.top = cy + k * h / 2; _cam.bottom = cy - k * h / 2; _cam.near = R; _cam.far = R * 7;
+  _cam.updateProjectionMatrix();
+  model.lines.linewidth = o.linePx; model.lines.resolution.set(w, h);
+  _scene.add(model.root);
+  try { gl.setRenderTarget(null); gl.setClearColor(0x000000, 0); gl.clear(); gl.render(_scene, _cam); }
+  finally { _scene.remove(model.root); gl.setPixelRatio(pr); }
+  return gl.domElement;
+}
+const dprNow = () => Math.min(3, Math.max(1, typeof window === 'undefined' ? 1 : window.devicePixelRatio || 1));
+const modelKey = (m: CatModule, col: LineColours) => `${m.id}|${m.pv}|${m.updated_at}|${m.parts.length}|${m.kinds ?? ''}|${col.b}${col.d}${col.g}`;
+/* Kutucuk görselleri: istenince sıraya girer, kare başına birkaçı çizilir (uzun başlıkta arayüz takılmaz), veri adresi olarak saklanır. */
+const thumbs = new Map<string, string | null>(), thumbWait = new Map<string, { m: CatModule; px: number; col: LineColours; cbs: Array<(u: string | null) => void> }>();
+let thumbRaf = 0;
+function thumbStep(): void {
+  thumbRaf = 0;
+  const t0 = performance.now();
+  for (const [key, job] of thumbWait) {
+    thumbWait.delete(key);
+    let url: string | null = null;
+    try {
+      const d = dprNow(), px = Math.round(job.px * d), model = buildLineModel(job.m, job.col, key);
+      try {
+        const src = drawLine(model, px, px, { ...LINE_VIEW, linePx: Math.max(1, 1.15 * d), tight: true });
+        if (src) { const cv = document.createElement('canvas'); cv.width = cv.height = px; cv.getContext('2d')!.drawImage(src, 0, 0); url = cv.toDataURL('image/png'); }
+      } finally { model.dispose(); }
+    } catch (e) { console.warn('[YAGO][KATALOG] kutucuk görseli çizilemedi:', e); }
+    thumbs.set(key, url);
+    if (thumbs.size > 1500) thumbs.delete(thumbs.keys().next().value as string);
+    for (const cb of job.cbs) cb(url);
+    if (performance.now() - t0 > 9) break;
+  }
+  if (thumbWait.size) thumbRaf = requestAnimationFrame(thumbStep);
+}
+/** Kutucuğun çizgisel görseli (px = ekrandaki kenar, CSS pikseli). Hazırsa hemen `cb(url)`; değilse sıraya girer. Döner: vazgeçme işlevi. */
+export function lineThumb(m: CatModule, px: number, cb: (url: string | null) => void): () => void {
+  const col = lineColours(), key = `${modelKey(m, col)}|${px}|${dprNow()}`;
+  if (thumbs.has(key)) { cb(thumbs.get(key) ?? null); return () => undefined; }
+  const job = thumbWait.get(key) ?? { m, px, col, cbs: [] };
+  job.cbs.push(cb); thumbWait.set(key, job);
+  if (!thumbRaf) thumbRaf = requestAnimationFrame(thumbStep);
+  return () => { const j = thumbWait.get(key); if (!j) return; j.cbs = j.cbs.filter(x => x !== cb); if (!j.cbs.length) thumbWait.delete(key); };
+}
+/** Alttaki büyük önizleme: modeli verilen açıda `canvas`a çizer (tuval ölçüsü = CSS ölçüsü × ekran oranı). Son model saklanır — döndürürken
+ *  yalnız kamera değişir. Döner: çizildi mi. */
+let stageModel: LineModel | null = null;
+export function drawModuleView(canvas: HTMLCanvasElement, m: CatModule, view: { az: number; el: number; zoom?: number }): boolean {
+  const d = dprNow(), w = Math.round(canvas.clientWidth * d), h = Math.round(canvas.clientHeight * d);
+  if (w < 2 || h < 2) return false;
+  const col = lineColours(), key = modelKey(m, col);
+  if (stageModel?.key !== key) { stageModel?.dispose(); stageModel = buildLineModel(m, col, key); }
+  if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+  const ctx = canvas.getContext('2d'), src = drawLine(stageModel, w, h, { az: view.az, el: view.el, zoom: view.zoom, linePx: Math.max(1, 1.35 * d), tight: false });
+  if (!ctx || !src) return false;
+  ctx.clearRect(0, 0, w, h); ctx.drawImage(src, 0, 0);
+  return true;
+}
+/** Panel kapanınca büyük önizlemenin modeli bırakılır. */
+export function releaseModuleView(): void { stageModel?.dispose(); stageModel = null; }
+
 // ═════════════════════════════════════════ YERLEŞTİRME HESABI (duvara / dolaba yapışma) ═════════════════════════════════════════
 /** Duvara yapışma: modülün arkası duvara bu kadar yaklaşınca yapışır, bu kadar açılınca kopar (mm). */
 export const WALL_STICK = 220, WALL_RELEASE = 420;
@@ -687,7 +889,7 @@ export function bodyTransform(pose: Pose, m: CatModule, at: BodyPack['at'] | und
 export function startPlacing(id: string): void {
   const m = cget().items.find(x => x.id === id);
   if (!m || useAppStore.getState().drawerEdit) return;
-  cset({ placing: { item: m, busy: false, snap: null, clash: false }, selId: null, err: null });
+  cset({ placing: { item: m, busy: false, snap: null, clash: false }, selId: id, err: null });
   void loadPack(m).catch(() => null);
 }
 export function cancelPlacing(): void { if (cget().placing) cset({ placing: null }); }

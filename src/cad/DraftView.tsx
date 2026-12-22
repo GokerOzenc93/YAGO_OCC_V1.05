@@ -1348,14 +1348,62 @@ export const PANEL_CSS = `
   .dp-root{font-family:${UI_FONT};color:${P.ink};user-select:none}
   .dp-scroll::-webkit-scrollbar{width:10px}
   .dp-scroll::-webkit-scrollbar-thumb{background:rgba(60,50,40,0.18);border-radius:99px;border:2.5px solid transparent;background-clip:padding-box}
-  .dp-sec{border-bottom:1px solid ${P.soft}}
-  .dp-sec-h{display:flex;align-items:center;gap:6px;height:34px;padding:0 12px 0 10px}
-  .dp-sec-t{display:flex;align-items:center;gap:6px;flex:1;height:100%;border:none;background:transparent;padding:0;cursor:pointer;outline:none;
-    font:600 10px ${UI_FONT};letter-spacing:0.09em;text-transform:uppercase;color:${P.mute}}
-  .dp-sec-t:hover{color:${P.ink}}
-  .dp-sec-t svg{transition:transform .18s}
-  .dp-sec-t.shut svg{transform:rotate(-90deg)}
-  .dp-sec-b{padding:2px 14px 14px}
+  /* YUVA STANDARDI (Goker, 22 Ara 2026: "duvar çizmek, malzeme yöneticisi gibi yeni arayüzlerde başlıklar hızlı gövde / aksesuar arayüzleri
+     gibi olsun"): sol yuvadaki paneller (Space · Sketch · Materials · Catalog) Edit kenar çubuğunun diliyle konuşur — üstte EYLEM ÇUBUĞU
+     (şeftali kutuda simge + BÜYÜK HARF ad, sağda düğmeler), altında BAŞLIK BANTLARI (orta ton bant, solda çizgi), bantların altında yumuşak
+     hücreler. Değerler Ui.tsx'teki .yago-actbar / .yago-cmd-group-head / .yago-cell ile aynıdır. */
+  .yd-bar{display:flex;align-items:center;gap:6px;min-height:44px;padding:6px 6px 6px 10px;box-sizing:border-box;background:#fbfaf7;
+    border-bottom:1px solid rgba(60,50,40,0.10);flex-shrink:0;position:relative;z-index:3}
+  .yd-title{flex:1;min-width:0;display:flex;align-items:center;gap:8px;animation:ydTitleIn .32s cubic-bezier(.2,.75,.25,1) backwards}
+  .yd-ico{width:28px;height:28px;flex-shrink:0;border-radius:8px;display:flex;align-items:center;justify-content:center;background:#fff4ec;color:#c2410c;
+    box-shadow:inset 0 0 0 1px rgba(234,88,12,.2)}
+  .yd-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:700 11.5px ${UI_FONT};letter-spacing:.09em;text-transform:uppercase;color:#1c1917}
+  .yd-note{flex-shrink:0;font:500 10.5px ${MONO_FONT};color:#a39b91;white-space:nowrap}
+  .yd-acts{display:flex;align-items:center;gap:4px;flex-shrink:0;animation:ydActsIn .32s .06s cubic-bezier(.2,.75,.25,1) backwards}
+  @keyframes ydTitleIn{from{opacity:0;transform:translateX(-10px)}to{opacity:1;transform:none}}
+  @keyframes ydActsIn{from{opacity:0;transform:translateX(8px)}to{opacity:1;transform:none}}
+  .yd-ib{width:30px;height:30px;flex-shrink:0;display:flex;align-items:center;justify-content:center;border:none;border-radius:7px;background:transparent;color:${P.mute};
+    cursor:pointer;outline:none;padding:0;transition:background .12s,color .12s,box-shadow .12s}
+  .yd-ib:hover:not(:disabled){background:#fff;box-shadow:0 0 0 1px #e3ddd4,0 1px 2px rgba(40,30,20,.08);color:${P.ink}}
+  .yd-ib.on{background:#ffeddf;color:#c2410c;box-shadow:0 0 0 1.5px #ef8f50}
+  .yd-ib:disabled{opacity:.4;cursor:default}
+  .yd-btn{height:30px;padding:0 13px;border-radius:7px;border:none;outline:none;display:inline-flex;align-items:center;justify-content:center;gap:5px;
+    font:600 11.5px ${UI_FONT};letter-spacing:.01em;white-space:nowrap;flex-shrink:0;cursor:pointer;transition:background .12s,color .12s,box-shadow .12s}
+  .yd-btn:active:not(:disabled){transform:scale(.97)}
+  .yd-btn.pri{background:#6b6258;color:#fff;box-shadow:0 1px 2px rgba(40,30,20,.14)}
+  .yd-btn.pri:hover:not(:disabled){background:#5c544b}
+  .yd-btn.pri:disabled{background:#ebe6df;color:#aaa298;box-shadow:none;cursor:not-allowed}
+  .yd-btn.sec{padding:0 10px;background:#fff;color:#57534e;box-shadow:0 0 0 1px #e3ddd4}
+  .yd-btn.sec:hover:not(:disabled){background:#faf8f5;color:#1c1917;box-shadow:0 0 0 1px #c9c1b5}
+  .yd-btn.sec:disabled{opacity:.5;cursor:not-allowed}
+  .yd-btn.del:hover:not(:disabled){color:#b91c1c;background:#fef4f2;box-shadow:0 0 0 1px #f1c7bd}
+  .yd-grp{padding:12px 10px 0}
+  .yd-grp:last-child{padding-bottom:14px}
+  .yd-band{display:flex;align-items:center;gap:8px;min-width:0;min-height:26px;padding:2px 4px 2px 10px;border-radius:6px;background:#e3dacd;box-shadow:inset 3px 0 0 #8f8578;
+    user-select:none}
+  .yd-band-t{min-width:0;display:flex;align-items:center;gap:6px;border:none;background:transparent;padding:0;outline:none;cursor:default;
+    font:700 10.5px ${UI_FONT};letter-spacing:.1em;text-transform:uppercase;color:#3a342e;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  button.yd-band-t{cursor:pointer;height:22px}
+  .yd-band-n{flex-shrink:0;font:500 10px ${MONO_FONT};color:#7a7065}
+  .yd-band-c{flex-shrink:0;display:flex;color:#8f8578;transition:transform .18s}
+  .yd-band-c.shut{transform:rotate(-90deg)}
+  .yd-band .yd-ib{width:22px;height:22px;border-radius:5px;color:#6b6258}
+  .yd-band .yd-ib:hover:not(:disabled){background:rgba(255,255,255,.75);box-shadow:none;color:#1c1917}
+  .yd-body{padding:7px 0 2px}
+  .yd-cell{display:flex;align-items:center;gap:5px;min-width:0;height:30px;padding:0 7px 0 8px;box-sizing:border-box;border-radius:7px;background:#fdfcfa;box-shadow:0 0 0 1px #ebe5dc;
+    transition:box-shadow .14s,background .14s}
+  .yd-cell:hover{background:#fff;box-shadow:0 0 0 1px #d9d1c5}
+  .yd-cell:focus-within{background:#fff;box-shadow:0 0 0 1px rgba(234,88,12,.55),0 0 0 3px rgba(234,88,12,.10)}
+  .yd-lab{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:500 10.5px ${UI_FONT};letter-spacing:.04em;text-transform:uppercase;color:#8a8279}
+  /* Sayı girişi değerinin eni kadar yer tutar (genişlik bileşenden gelir); etiket kalan yeri alır, sığmazsa o kısalır — değer hep tam görünür. */
+  .yd-cell input,.yd-cell select{flex:0 0 auto;min-width:0;width:5ch;border:none;outline:none;background:transparent;padding:0;text-align:right;font:600 12px ${MONO_FONT};color:#3a352f}
+  .yd-cell input.txt,.yd-cell select{flex:1 1 0;width:0;font:600 12px ${UI_FONT};text-align:left}
+  .yd-cell.txt .yd-lab{flex:0 0 auto}
+  .yd-band .dp-x{width:22px;height:22px;border-radius:5px;color:#6b6258}
+  .yd-band .dp-x:hover{background:rgba(255,255,255,.75);color:#1c1917}
+  .yd-cell select{appearance:none;cursor:pointer;text-overflow:ellipsis}
+  .yd-unit{flex-shrink:0;font:500 10.5px ${UI_FONT};color:#a39b91}
+  @media (prefers-reduced-motion: reduce){.yd-title,.yd-acts{animation:none}}
   .dp-flow{display:flex;flex-wrap:wrap;gap:12px 8px}
   .dp-blk{display:flex;flex-direction:column;gap:5px}
   .dp-cap{font:600 9.5px ${UI_FONT};letter-spacing:0.08em;text-transform:uppercase;color:${P.faint};padding-left:2px}
@@ -1378,8 +1426,8 @@ export const PANEL_CSS = `
     transition:box-shadow .12s,background .12s,color .12s,opacity .12s}
   .dp-chip:hover{box-shadow:0 0 0 1px #cfc7bc;color:${P.ink}}
   .dp-chip svg{color:#57534e}
-  .dp-chip.on{background:#fff;color:${P.ink};box-shadow:0 0 0 1px rgba(234,88,12,0.38),0 1px 2px rgba(40,30,20,0.06)}
-  .dp-chip.on svg{color:${P.accent}}
+  .dp-chip.on{background:#ffeddf;color:#c2410c;font-weight:600;box-shadow:0 0 0 1.5px #ef8f50}
+  .dp-chip.on svg{color:#c2410c}
   .dp-chip.dim{opacity:0.45}
   .dp-chip.wide{grid-column:span 2}
   .dp-chip kbd{margin-left:auto;font:500 9.5px ${MONO_FONT};color:${P.faint};background:rgba(60,50,40,0.06);padding:1px 4px;border-radius:3px}
@@ -1388,7 +1436,7 @@ export const PANEL_CSS = `
   .dp-step{flex:1;min-width:0;height:24px;padding:0;border:none;border-radius:5px;background:#f3f0ea;box-shadow:0 0 0 1px #e6e1d9;font:500 10.5px ${MONO_FONT};color:${P.mute};
     cursor:pointer;outline:none;transition:box-shadow .12s,background .12s,color .12s}
   .dp-step:hover{box-shadow:0 0 0 1px #cfc7bc;color:${P.ink}}
-  .dp-step.on{background:#fff;color:#c2410c;box-shadow:0 0 0 1px rgba(234,88,12,0.38),0 1px 2px rgba(40,30,20,0.06)}
+  .dp-step.on{background:#ffeddf;color:#c2410c;font-weight:600;box-shadow:0 0 0 1.5px #ef8f50}
   .dp-switch{position:relative;width:30px;height:17px;border:none;border-radius:99px;background:#d6d1c8;cursor:pointer;outline:none;flex-shrink:0;
     transition:background .15s;box-shadow:inset 0 1px 2px rgba(40,30,20,0.12)}
   .dp-switch::after{content:'';position:absolute;top:2px;left:2px;width:13px;height:13px;border-radius:50%;background:#fff;
@@ -1401,8 +1449,8 @@ export const PANEL_CSS = `
   .dp-seg button{flex:1;display:flex;align-items:center;justify-content:center;gap:6px;height:26px;border:none;border-radius:6px;background:transparent;color:${P.mute};
     font:500 11.5px ${UI_FONT};cursor:pointer;outline:none;white-space:nowrap;transition:background .12s,color .12s,box-shadow .12s}
   .dp-seg button:hover{color:${P.ink}}
-  .dp-seg button.on{background:#fff;color:${P.ink};font-weight:600;box-shadow:0 1px 2px rgba(40,30,20,0.12),0 0 0 0.5px rgba(60,50,40,0.10)}
-  .dp-seg button.on svg{color:${P.accent}}
+  .dp-seg button.on{background:#fff4ec;color:#c2410c;font-weight:700;box-shadow:0 0 0 1.5px #ef8f50,0 1px 3px rgba(194,65,12,0.18)}
+  .dp-seg button.on svg{color:#c2410c}
   .dp-num{display:flex;align-items:center;gap:3px;width:76px;height:30px;padding:0 7px;border-radius:7px;background:#fff;box-shadow:0 0 0 1px #e3ddd4;
     transition:box-shadow .12s}
   .dp-num:focus-within{box-shadow:0 0 0 1px rgba(234,88,12,0.55),0 0 0 3px rgba(234,88,12,0.10)}
@@ -1462,18 +1510,37 @@ const aliasOf = (id: string) => commandById(id)?.aliases[0] ?? id;
 const POLAR_STEPS = [90, 45, 30, 22.5, 15, 10, 5];
 type Hint = { title: string; key?: string } | null;
 
-export const Section: React.FC<{ title: string; right?: React.ReactNode; closed?: boolean; children: React.ReactNode }> = ({ title, right, closed, children }) => {
+/** BAŞLIK BANDI + altındaki seçenekler (Edit kenar çubuğundaki CmdGroup'un yuva karşılığı). Banda tıklamak bölümü katlar / açar; `count` adın
+ *  yanında küçük sayı, `right` bandın sağ ucundaki küçük düğmeler. */
+export const Section: React.FC<{ title: string; right?: React.ReactNode; closed?: boolean; count?: React.ReactNode; children: React.ReactNode }> = ({ title, right, closed, count, children }) => {
   const [open, setOpen] = useState(!closed);
   return (
-    <div className="dp-sec">
-      <div className="dp-sec-h">
-        <button className={`dp-sec-t${open ? '' : ' shut'}`} onClick={() => setOpen(!open)} aria-expanded={open}><DIcon name="caret" size={14} />{title}</button>
+    <section className="yd-grp" data-dock-group={title}>
+      <div className="yd-band">
+        <button type="button" className="yd-band-t" onClick={() => setOpen(!open)} aria-expanded={open}>{title}</button>
+        {count != null && <span className="yd-band-n">{count}</span>}
+        <span style={{ flex: 1, alignSelf: 'stretch', cursor: 'pointer' }} onClick={() => setOpen(!open)} />
         {right}
+        {!open && <span className="yd-band-c shut" aria-hidden><DIcon name="caret" size={14} /></span>}
       </div>
-      {open && <div className="dp-sec-b">{children}</div>}
-    </div>
+      {open && <div className="yd-body">{children}</div>}
+    </section>
   );
 };
+/** EYLEM ÇUBUĞU: yuva panelinin en üstü — etkin aracın simgesi + adı (BÜYÜK HARF), sağda varsa düğmeler ve paneli kapatan ✕.
+ *  Ad değişince (başka araç) başlık soldan kayarak gelir. */
+export const DockBar: React.FC<{ icon: React.ReactNode; name: string; note?: React.ReactNode; title?: string; onClose?: () => void; children?: React.ReactNode }> =
+  ({ icon, name, note, title, onClose, children }) => (
+    <div className="yd-bar" data-dock-bar={name}>
+      <span key={name} className="yd-title" title={title}>
+        <span className="yd-ico">{icon}</span><span className="yd-name">{name}</span>{note != null && note !== '' && <span className="yd-note">{note}</span>}
+      </span>
+      <span className="yd-acts">
+        {children}
+        {onClose && <button type="button" className="yd-ib" onClick={onClose} aria-label="Close" title="Close the panel"><Icon name="close" size={18} /></button>}
+      </span>
+    </div>
+  );
 
 /** Çapa ızgarası: üst sıra önce (yüzde Y yukarı). */
 const ANCHORS: [number, number][] = [[0, 1], [0.5, 1], [1, 1], [0, 0.5], [0.5, 0.5], [1, 0.5], [0, 0], [0.5, 0], [1, 0]];
@@ -1764,14 +1831,7 @@ export const DrawingPanel: React.FC = () => {
         visibility: stage || shown ? 'visible' : 'hidden', pointerEvents: 'auto',
         boxShadow: open && !stage ? '4px 0 18px -8px rgba(40,30,20,0.12),1px 0 2px rgba(40,30,20,0.06)' : 'none',
       }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, height: 40, padding: '0 6px 0 14px', background: P.head, borderBottom: `1px solid ${P.soft}`, flexShrink: 0 }}>
-          <span style={{ color: P.accent, display: 'flex' }}><DIcon name="drawing" size={20} /></span>
-          <span style={{ fontSize: 12.5, fontWeight: 600, letterSpacing: '0.01em' }}>Sketch</span>
-          <span style={{ fontSize: 10.5, fontWeight: 500, color: P.mute, background: 'rgba(60,50,40,0.06)', padding: '2px 7px', borderRadius: 99, whiteSpace: 'nowrap' }}>
-            {planeLabel}
-          </span>
-          <button className="dp-x" style={{ marginLeft: 'auto' }} onClick={() => setPanelOpen(false)} aria-label="Close" {...tip('Close the panel')}><DIcon name="close" size={20} /></button>
-        </div>
+        <DockBar icon={<DIcon name="drawing" size={18} />} name="Sketch" note={planeLabel} onClose={() => setPanelOpen(false)} />
         <div className="dp-scroll" style={{ flex: 1, minHeight: 0, overflowY: 'auto', overflowX: 'hidden' }}>
           {/* Çizim yalnız seçilen yüzde: panel açılınca yüz seçimi başlar; aday vurgulanır, ONAYLANINCA düzlem olur (sağ tık / Enter da onaylar). */}
           <Section title="Face">
