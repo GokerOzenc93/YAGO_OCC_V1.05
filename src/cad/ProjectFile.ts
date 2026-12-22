@@ -12,12 +12,12 @@
 import { create } from 'zustand';
 import { type DrawerUnit, type Shape, canvasSnapshot, engineLoad, sceneSwap, shapeById, useAppStore } from './store';
 import { type BodySnapshot, closeDrawerWorkshop, isBodySnapshot, restoreBody, snapshotBody } from './DrawerService';
-import { type Vec3 } from './Geometry';
+import { type CustomParameter, type Vec3, applyBodyParams } from './Geometry';
 import { GROUND_PLANE, cancelCommand, useDraft } from './Draft';
 import { cancelDim, useDim } from './Dim';
 import { useSpace } from './Space';
 import { loadMaterials, useMats } from './MaterialService';
-import { whenRebuildIdle } from './PanelEngine';
+import { whenBodySettled, whenRebuildIdle, withEngineSession } from './PanelEngine';
 import { CloudError, FOLDERS, api, errText, files, useSession } from '../Cloud';
 
 /* ───────────────────────────── döküm biçimi ───────────────────────────── */
@@ -102,12 +102,14 @@ export async function clearScene(): Promise<void> {
   useMats.setState({ assign: {}, preview: null });
 }
 /** Gövde paketini sahneye kurar (kimlikler paketteki gibi). Çekmece kayıtları ve atamalar üretimden ÖNCE yazılır: motor üretimin sonunda kasaları kurar. */
-export async function placePack(pack: BodyPack, title: string): Promise<string | null> {
+/** `resize`: modül kayıttan farklı ölçü / parametreyle kurulur (katalog) — gövde ham kurulur, ölçü uygulanır, üretim BİR KEZ yapılır. */
+export async function placePack(pack: BodyPack, title: string, resize?: { W: number; H: number; D: number; custom: CustomParameter[] }): Promise<string | null> {
   if (!isBodySnapshot(pack.snap)) return null;
   if (shapeById(pack.snap.body.id)) return null;   // aynı kimlik sahnede: iki kez kurulmaz
   useAppStore.setState(s => ({ drawerUnits: [...s.drawerUnits, ...(pack.units ?? []).map(u => ({ ...u, bodyId: null }))], objectLayers: { ...s.objectLayers, ...(pack.layers ?? {}) } }));
   if (pack.mats && Object.keys(pack.mats).length) useMats.setState(s => ({ assign: { ...s.assign, ...pack.mats } }));
-  const id = await restoreBody(pack.snap, { position: pack.at.position, rotation: pack.at.rotation }, title, true);
+  const id = await restoreBody(pack.snap, { position: pack.at.position, rotation: pack.at.rotation }, title, !resize);
+  if (id && resize) await withEngineSession(title, async () => { await applyBodyParams(id, resize); await whenBodySettled(id); });
   if (id && pack.at.scale?.some(v => Math.abs(v - 1) > 1e-9)) useAppStore.getState().updateShape(id, { scale: pack.at.scale });
   return id;
 }

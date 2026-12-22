@@ -29,7 +29,7 @@ import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js';
 import { LineSegments2 } from 'three/examples/jsm/lines/LineSegments2.js';
 import { type Placement, type Shape, PLACEMENTS, ViewMode, kickFrames, placementOf, setBodyPlacement, shapeById, useAppStore, vfOfPanel } from './store';
 import { useDraft } from './Draft';
-import { type Vec3, genId } from './Geometry';
+import { type CustomParameter, type ModParam, type ParamRule, type Vec3, DIM_DESC, DIM_KEYS, FREE_RULE, bodyParamList, customParamsOf, genId, isDimKey, plainNum, ruleValue, solveCustomParams } from './Geometry';
 import { isBodySnapshot } from './DrawerService';
 import { bodyFrontAxis } from './PlinthService';
 import { CABINET_LAYERS } from './AccessoryService';
@@ -50,6 +50,8 @@ export interface CatModule {
   v: 2; id: string; /** açıklama (üzerine gelince / önizlemenin altında) */ name: string; cat: string; placement: Placement;
   /** kısa kod (kutucuğun altında): "B60", "W80-2D" … — eski kayıtta yok, `codeOf` ölçüden türetir */ code?: string;
   /** gövdenin W × H × D'si (mm) */ size: Vec3;
+  /** modülün parametreleri (W · H · D + özel): açıklama, kayıttaki değer ve TİP (serbest · max-min · liste · sabit). Eski kayıtta yok: üç ölçü serbest. */ params?: ModParam[];
+  /** W, H, D'nin kanonik çerçevedeki ekseni ve yönü: ±1 = x, ±2 = y, ±3 = z (ölçü değişince silüet doğru yönde uzasın). Eski kayıtta yok: tahmin edilir. */ axes?: Vec3;
   /** kanonik çerçevede her şeyi (kapak, kulp, ayak) saran kutu: [x0, y0, z0, x1, y1, z1] */ box: number[];
   /** kayıt anında önün dünyadaki açısı (rad) */ yaw: number;
   /** silüet: parçaların kanonik kutuları */ parts: number[][];
@@ -62,7 +64,7 @@ export interface CatModule {
 /** Yerleştirme pozu. `wall` / `mod` = yapıştığı duvar yüzü / komşu modül (yoksa null). */
 export interface Pose { o: Vec3; a: number; wall: string | null; mod: string | null; clash: boolean }
 export interface ModBox { id: string; o: Vec3; a: number; box: number[] }
-export interface Placing { item: CatModule; busy: boolean; snap: 'wall' | 'module' | 'both' | null; clash: boolean }
+export interface Placing { /** silüeti gezen modül — girilen ölçüye göre boyutlanmış */ item: CatModule; busy: boolean; snap: 'wall' | 'module' | 'both' | null; clash: boolean }
 
 interface CatalogState {
   loaded: boolean; loading: boolean; err: string | null;
@@ -71,13 +73,14 @@ interface CatalogState {
   items: CatModule[]; openCat: string | null; selId: string | null;
   /** süren iş: "Rendering preview…" */ busy: string | null;
   placing: Placing | null;
+  /** seçili modüle yerleştirmeden önce (ya da yerleştirirken) girilen değerler: parametre anahtarı → yazılan. Kayıt değişmez. */ draft: { id: string; vals: Record<string, string> } | null;
   /** üst dolabın altının yerden yüksekliği (mm) */ wallBase: number;
   /** serbest (duvara / dolaba yapışmamış) silüetin baktığı açı */ alpha: number;
 }
 const WALL_BASE_KEY = 'yago.catalog.wallBase';
 const savedWallBase = (): number => { try { const v = Number(localStorage.getItem(WALL_BASE_KEY)); return v >= 0 && v < 4000 && localStorage.getItem(WALL_BASE_KEY) != null ? v : 1450; } catch { return 1450; } };
 export const useCatalog = create<CatalogState>(() => ({
-  loaded: false, loading: false, err: null, groups: [], cats: [], locked: [], items: [], openCat: null, selId: null, busy: null, placing: null,
+  loaded: false, loading: false, err: null, groups: [], cats: [], locked: [], items: [], openCat: null, selId: null, busy: null, placing: null, draft: null,
   wallBase: savedWallBase(), alpha: 0,
 }));
 const cset = useCatalog.setState, cget = useCatalog.getState;
@@ -89,7 +92,7 @@ export function setWallBase(v: number): void {
   try { localStorage.setItem(WALL_BASE_KEY, String(n)); } catch { /* özel kip */ }
 }
 export const setOpenCat = (id: string | null) => cset({ openCat: id });
-export const selectModule = (id: string | null) => cset({ selId: id });
+export const selectModule = (id: string | null) => cset(s => ({ selId: id, draft: s.draft?.id === id ? s.draft : null }));
 export const moduleLocked = (m: CatModule): boolean => m.scope === 'default' && !isAdmin();
 export const treeLocked = (id: string): boolean => !isAdmin() && cget().locked.includes(id);
 export const sortedGroups = (gs: CatGroup[]) => [...gs].sort((a, b) => a.order - b.order);
@@ -166,7 +169,9 @@ export async function flushTree(): Promise<void> {
   await treeJob;
 }
 const nextOrder = (a: Array<{ order: number }>) => a.reduce((m, x) => Math.max(m, x.order), -1) + 1;
-const cleanName = (s: string, fallback: string) => s.replace(/\s+/g, ' ').trim().slice(0, 60) || fallback;
+const cleanName = (s: string, fallback: string, max = 60) => s.replace(/\s+/g, ' ').trim().slice(0, max) || fallback;
+/** Modül açıklamasının en uzun boyu. */
+export const DESC_MAX = 240;
 export function addGroup(name: string): CatGroup {
   const g: CatGroup = { id: genId('cg'), name: cleanName(name, 'New group'), order: nextOrder(cget().groups) };
   cset(s => ({ groups: [...s.groups, g] })); saveTree();
@@ -268,11 +273,11 @@ async function writeMeta(m: CatModule): Promise<void> {
   await files.putJson(metaPath(m.id), legacy?.img ? { ...rest, legacyImg: legacy.img } : rest);
 }
 const putItem = (m: CatModule) => cset(s => ({ items: s.items.some(x => x.id === m.id) ? s.items.map(x => (x.id === m.id ? m : x)) : [...s.items, m] }));
-/** Kod · açıklama · başlık · yerleşim tipi değişikliği. */
-export async function patchModule(id: string, patch: Partial<Pick<CatModule, 'name' | 'code' | 'cat' | 'placement'>>): Promise<boolean> {
+/** Kod · açıklama · başlık · yerleşim tipi · parametre (tip / açıklama) değişikliği. */
+export async function patchModule(id: string, patch: Partial<Pick<CatModule, 'name' | 'code' | 'cat' | 'placement' | 'params'>>): Promise<boolean> {
   const cur = cget().items.find(m => m.id === id);
   if (!cur || moduleLocked(cur)) return false;
-  const next: CatModule = { ...cur, ...patch, name: patch.name != null ? cleanName(patch.name, cur.name) : cur.name, updated_at: new Date().toISOString() };
+  const next: CatModule = { ...cur, ...patch, name: patch.name != null ? cleanName(patch.name, cur.name, DESC_MAX) : cur.name, updated_at: new Date().toISOString() };
   if (patch.code != null) { const c = cleanCode(patch.code); if (c) next.code = c; else delete next.code; }
   putItem(next);
   try { await writeMeta(next); if (next.legacy) putItem({ ...next, legacy: { img: next.legacy.img } }); cset({ err: null }); return true; }
@@ -331,9 +336,10 @@ export async function saveModule(shapeId: string, opts: { name: string; code?: s
     }
     await files.putJson(packPath(id), pack);
     const meta: CatModule = {
-      v: 2, id, name: cleanName(opts.name, old?.name ?? 'Module'), cat: opts.cat, placement: placementOf(body),
+      v: 2, id, name: cleanName(opts.name, old?.name ?? 'Module', DESC_MAX), cat: opts.cat, placement: placementOf(body),
       ...(cleanCode(opts.code ?? old?.code ?? '') ? { code: cleanCode(opts.code ?? old?.code ?? '') } : {}),
-      size: [Number(p.width) || 0, Number(p.height) || 0, Number(p.depth) || 0], box: cap.box, yaw: cap.yaw, parts: cap.parts, kinds: cap.kinds,
+      size: [Number(p.width) || 0, Number(p.height) || 0, Number(p.depth) || 0], params: bodyParamList(p), axes: canonAxes(body, cap.yaw),
+      box: cap.box, yaw: cap.yaw, parts: cap.parts, kinds: cap.kinds,
       preview, thumb, pv: Date.now(), created_at: old?.created_at ?? t, updated_at: t,
     };
     await files.putJson(metaPath(id), meta);
@@ -355,6 +361,14 @@ const AX: Record<string, Vec3> = { 'x+': [1, 0, 0], 'x-': [-1, 0, 0], 'y+': [0, 
 export function frontYaw(body: Shape): number {
   const f = new THREE.Vector3(...(AX[bodyFrontAxis(body).facing] ?? AX['z+'])).applyEuler(new THREE.Euler(...body.rotation));
   return Math.hypot(f.x, f.z) < 1e-3 ? 0 : Math.atan2(f.x, f.z);
+}
+/** Gövdenin W / H / D eksenlerinin kanonik çerçevedeki karşılığı (±1 x · ±2 y · ±3 z). */
+function canonAxes(body: Shape, yaw: number): Vec3 {
+  const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), -yaw).multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(...body.rotation)));
+  return [0, 1, 2].map(i => {
+    const v = new THREE.Vector3().setComponent(i, 1).applyQuaternion(q).toArray(), k = v.reduce((m, x, j) => (Math.abs(x) > Math.abs(v[m]) ? j : m), 0);
+    return (v[k] < 0 ? -1 : 1) * (k + 1);
+  }) as Vec3;
 }
 /** Modülün sahnedeki şekilleri: gövde, panelleri, yerleşmiş çekmece kasaları ve onların panelleri. */
 function moduleShapeIds(shapeId: string, shapes: Shape[]): string[] {
@@ -633,6 +647,80 @@ export async function renderPreview(cap: Capture): Promise<{ full: Blob; thumb: 
   }
 }
 
+// ═════════════════════════════════════════ MODÜLÜN PARAMETRELERİ + ÖLÇÜYE GÖRE SİLÜET ═════════════════════════════════════════
+/* Goker, 22 Ara 2026: "modül ölçüsünü sahneye yerleştirmeden büyüteyim; yerleştirirken de ölçüsünü gireyim; dolabın muhtemel alabileceği
+   genişlikleri de girmiş olayım." Girilen değerler `draft`ta durur (kayıt değişmez); önizleme, imleçteki silüet ve kurulan gövde aynı değerleri
+   kullanır. Kuralı KART belirler: katalogdan sonradan değiştirilen tip / seçenek de yerleşen gövdeye yazılır. */
+export function moduleParams(m: CatModule): ModParam[] {
+  return m.params?.length ? m.params : DIM_KEYS.map((k, i) => ({ key: k, name: k, desc: DIM_DESC[k], expr: String(m.size[i]), value: m.size[i], rule: FREE_RULE }));
+}
+/** Parametreler girilen değerlerle: ölçüler kurala uydurulur, özel parametreler onlarla yeniden hesaplanır. */
+export function liveParams(m: CatModule, vals: Record<string, string> | undefined): ModParam[] {
+  const list = moduleParams(m).map(p => {
+    if (!isDimKey(p.key)) return vals?.[p.key] !== undefined ? { ...p, expr: vals[p.key] } : p;
+    const v = vals?.[p.key] !== undefined ? Number(vals[p.key]) : p.value;
+    return { ...p, value: p.rule.type === 'fixed' ? p.value : ruleValue(p.rule, v > 0 ? v : p.value) };
+  });
+  const [W, H, D] = DIM_KEYS.map(k => list.find(p => p.key === k)?.value ?? 0), solved = solveCustomParams(toCustom(list), { W, H, D });
+  return list.map(p => (isDimKey(p.key) ? p : { ...p, value: solved.find(q => q.id === p.key)?.result ?? p.value }));
+}
+const toCustom = (list: ModParam[]): CustomParameter[] =>
+  list.filter(p => !isDimKey(p.key)).map(p => ({ id: p.key, name: p.name, expression: p.expr, result: p.value, description: p.desc, rule: p.rule }));
+const sizeOf = (list: ModParam[]): Vec3 => DIM_KEYS.map(k => list.find(p => p.key === k)?.value ?? 0) as Vec3;
+/** Eski kayıtta eksenler: gövdenin [0, ölçü] aralığı kutunun hangi eksenine, hangi yönde oturuyor (önü çevrilmemiş duruş öncelikli). */
+function guessAxes(m: CatModule): Vec3 {
+  const [W, , D] = m.size, b = m.box;
+  const fit = (lo: number, hi: number, v: number): [number, number] => { const p = Math.abs(lo) + Math.abs(hi - v), n = Math.abs(lo + v) + Math.abs(hi); return n < p ? [n, -1] : [p, 1]; };
+  const xw = fit(b[0], b[3], W), zd = fit(b[2], b[5], D), xd = fit(b[0], b[3], D), zw = fit(b[2], b[5], W);
+  return xd[0] + zw[0] + 100 < xw[0] + zd[0] ? [zw[1] * 3, 2, xd[1]] as Vec3 : [xw[1], 2, zd[1] * 3] as Vec3;
+}
+/** Silüeti yeni ölçüye taşır (motor çalışmadan): iki uçtaki kenarlar yerinde kalır, arası orantılı uzar; levha ve donanım kalınlığını korur. */
+export function resizeModule(m: CatModule, size: Vec3): CatModule {
+  if (size.every((v, i) => Math.abs(v - m.size[i]) < 1e-6) || !m.size.every(v => v > 0) || !size.every(v => v > 0)) return m;
+  const axes = m.axes ?? guessAxes(m), kinds = kindsOf(m);
+  const maps = [0, 1, 2].map(ax => {
+    const i = axes.findIndex(a => Math.abs(a) === ax + 1), s0 = i < 0 ? 1 : m.size[i], s1 = i < 0 ? 1 : size[i], neg = i >= 0 && axes[i] < 0;
+    const lo = neg ? -s0 : 0, hi = neg ? 0 : s0, dl = neg ? s0 - s1 : 0, dh = neg ? 0 : s1 - s0, M = Math.min(120, s0 * 0.2, s1 * 0.4);
+    return (v: number) => (s0 === s1 ? v : v <= lo + M ? v + dl : v >= hi - M ? v + dh : lo + M + dl + ((v - lo - M) / (hi - lo - 2 * M)) * (hi - lo - 2 * M + dh - dl));
+  });
+  const box = (b: number[], rigid: boolean) => {
+    const o = [...b];
+    for (let a = 0; a < 3; a++) {
+      const w = b[a + 3] - b[a], c = (b[a] + b[a + 3]) / 2;
+      if (rigid || w <= 60) { const n = maps[a](c); o[a] = n - w / 2; o[a + 3] = n + w / 2; } else { o[a] = maps[a](b[a]); o[a + 3] = maps[a](b[a + 3]); }
+    }
+    return o.map(r1);
+  };
+  const long = (b: number[]) => Math.max(b[3] - b[0], b[4] - b[1], b[5] - b[2]) > 260;   // boy kulp / ray: uzar
+  return { ...m, size, box: box(m.box, false), parts: m.parts.map((b, i) => box(b, kinds[i] === 'h' && !long(b))), kinds };
+}
+/** Modül + girilen değerler → silüeti / önizlemesi çizilecek hâli. */
+export const liveModule = (m: CatModule, vals: Record<string, string> | undefined): CatModule => resizeModule(m, sizeOf(liveParams(m, vals)));
+/** Bir parametreye değer girer (önizlemede ya da yerleştirirken). Kayıttaki değere dönen giriş silinir. */
+export function setModuleValue(m: CatModule, key: string, text: string): void {
+  const s = cget(), p = moduleParams(m).find(x => x.key === key);
+  if (!p || p.rule.type === 'fixed' || s.placing?.busy) return;
+  const vals = { ...(s.draft?.id === m.id ? s.draft.vals : {}) };
+  if (isDimKey(key)) {
+    const v = parseFloat(plainNum(text));
+    if (!(v > 0)) return;
+    vals[key] = String(ruleValue(p.rule, v));
+  } else vals[key] = plainNum(text);
+  if (vals[key] === p.expr) delete vals[key];
+  setDraft(m, vals);
+}
+export const resetModuleValues = (m: CatModule) => setDraft(m, {});
+function setDraft(m: CatModule, vals: Record<string, string>): void {
+  cset(s => ({
+    draft: Object.keys(vals).length ? { id: m.id, vals } : null,
+    placing: s.placing && s.placing.item.id === m.id && !s.placing.busy ? { ...s.placing, item: liveModule(m, vals) } : s.placing,
+  }));
+}
+/** Kartta parametrenin tipini / açıklamasını değiştirir (kaydedilen modülün kendisi; yerleşen gövdeye de geçer). */
+export function patchModuleParam(m: CatModule, key: string, patch: { rule?: ParamRule; desc?: string }): Promise<boolean> {
+  return patchModule(m.id, { params: moduleParams(m).map(p => (p.key !== key ? p : { ...p, ...patch, ...(patch.desc !== undefined ? { desc: patch.desc.trim() || (isDimKey(key) ? DIM_DESC[key] : '') } : {}) })) });
+}
+
 // ═════════════════════════════════════════ ÇİZGİSEL MODEL (kutucuk görseli · döndürülebilir önizleme) ═════════════════════════════════════════
 /* Katalog kutucuğu küçüktür (~65 px): fotoğraf orada okunmaz. Profesyonel mobilya / CAD kataloglarındaki gibi ÇİZGİSEL görünüş kullanılır —
    modül, kayıttaki parça kutularından (silüet) kurulur: yüzeyler KATMAN rengiyle düz boyanır (gövde açık, kapak / çekmece belirgin koyu ton,
@@ -739,7 +827,7 @@ function drawLine(model: LineModel, w: number, h: number, o: { az: number; el: n
   return gl.domElement;
 }
 const dprNow = () => Math.min(3, Math.max(1, typeof window === 'undefined' ? 1 : window.devicePixelRatio || 1));
-const modelKey = (m: CatModule, col: LineColours) => `${m.id}|${m.pv}|${m.updated_at}|${m.parts.length}|${m.kinds ?? ''}|${col.b}${col.d}${col.g}`;
+const modelKey = (m: CatModule, col: LineColours) => `${m.id}|${m.size.join('x')}|${m.pv}|${m.updated_at}|${m.parts.length}|${m.kinds ?? ''}|${col.b}${col.d}${col.g}`;
 /* Kutucuk görselleri: istenince sıraya girer, kare başına birkaçı çizilir (uzun başlıkta arayüz takılmaz), veri adresi olarak saklanır. */
 const thumbs = new Map<string, string | null>(), thumbWait = new Map<string, { m: CatModule; px: number; col: LineColours; cbs: Array<(u: string | null) => void> }>();
 let thumbRaf = 0;
@@ -889,13 +977,17 @@ export function bodyTransform(pose: Pose, m: CatModule, at: BodyPack['at'] | und
 export function startPlacing(id: string): void {
   const m = cget().items.find(x => x.id === id);
   if (!m || useAppStore.getState().drawerEdit) return;
-  cset({ placing: { item: m, busy: false, snap: null, clash: false }, selId: id, err: null });
+  cset(s => {
+    const draft = s.draft?.id === id ? s.draft : null;
+    return { placing: { item: liveModule(m, draft?.vals), busy: false, snap: null, clash: false }, selId: id, draft, err: null };
+  });
   void loadPack(m).catch(() => null);
 }
 export function cancelPlacing(): void { if (cget().placing) cset({ placing: null }); }
 export const rotatePlacing = () => cset(s => ({ alpha: wrapPi(s.alpha + Math.PI / 2) }));
 /** Modülü pozda sahneye kurar: kimlikler yenilenir (aynı modül birden çok kez yerleşebilsin). Dönen: yeni gövdenin kimliği. */
-export async function insertModule(m: CatModule, pose: Pose): Promise<string | null> {
+export async function insertModule(live: CatModule, pose: Pose): Promise<string | null> {
+  const m = cget().items.find(x => x.id === live.id) ?? live, d = cget().draft, params = liveParams(m, d?.id === m.id ? d.vals : undefined), [W, H, D] = sizeOf(params);
   const src = await loadPack(m);
   if (!src || !isBodySnapshot(src.snap)) throw new Error('The saved module could not be read from the cloud.');
   const tag = (Date.now().toString(36).slice(-4) + Math.random().toString(36).slice(2, 7)).padEnd(9, '0');
@@ -906,6 +998,12 @@ export async function insertModule(m: CatModule, pose: Pose): Promise<string | n
   const pack = (ids.length ? JSON.parse(JSON.stringify(src).replace(re, x => `${x}_${tag}`)) : cloneJson(src)) as BodyPack;
   pack.units = (pack.units ?? []).map(u => ({ ...u, id: genId('dunit'), bodyId: null }));
   pack.at = { ...bodyTransform(pose, m, src.at), scale: [1, 1, 1] };
-  pack.snap.body.parameters = { ...pack.snap.body.parameters, placement: m.placement };
-  return placePack(pack, `Placing ${m.name}`);
+  // Parametreler KARTTAN gelir (tip, seçenek, açıklama); girilen ölçü kayıttakinden farklıysa gövde o ölçüyle üretilir.
+  const bp = pack.snap.body.parameters, custom = m.params ? toCustom(params) : customParamsOf(bp);
+  const rules = Object.fromEntries(params.filter(p => isDimKey(p.key)).map(p => [p.key, { ...p.rule, ...(p.desc && p.desc !== DIM_DESC[p.key as 'W'] ? { desc: p.desc } : {}) }]));
+  const same = Math.abs(Number(bp.width) - W) < 1e-6 && Math.abs(Number(bp.height) - H) < 1e-6 && Math.abs(Number(bp.depth) - D) < 1e-6
+    && JSON.stringify(custom.map(q => [q.name, q.result])) === JSON.stringify(customParamsOf(bp).map(q => [q.name, q.result]));
+  // Kurallar ölçü uygulandıktan sonra da geçerli kalsın diye gövdeye baştan yazılır; sabit ölçü kayıttaki değerdir, kurala takılmaz.
+  pack.snap.body.parameters = { ...bp, placement: m.placement, ...(m.params ? { paramRules: rules, customParameters: custom } : {}) };
+  return placePack(pack, `Placing ${codeOf(m)}`, same ? undefined : { W, H, D, custom });
 }

@@ -908,6 +908,89 @@ export function evaluateExpression(expression: string, context: Record<string, n
   } catch { return fallback; }
 }
 
+// ── GÖVDE PARAMETRELERİ (tip · sınır · seçenek) ──
+/* Goker, 22 Ara 2026: "parametrenin bir tipi olsun — serbest, max-min, açılır liste ve sabit; bu tip modülün parametresi olarak da kaydolsun."
+   W / H / D'nin kuralı `parameters.paramRules`ta, özel parametrenin kuralı kendi kaydında (`rule`) durur; kataloğa modülle birlikte yazılır.
+   Kural TEK yerde uygulanır (applyShapeChanges): Parameters sayfası, katalog önizlemesi ve yerleştirme aynı sonucu verir. */
+export type ParamType = 'free' | 'range' | 'list' | 'fixed';
+export interface ParamRule { type: ParamType; min?: number; max?: number; /** açılır listenin değerleri (küçükten büyüğe) */ options?: number[]; /** W / H / D açıklaması (özel parametreninki kendi `description`ı) */ desc?: string }
+export interface CustomParameter { id: string; name: string; expression: string; result: number; description: string; rule?: ParamRule }
+export type DimKey = 'W' | 'H' | 'D';
+export const DIM_KEYS: DimKey[] = ['W', 'H', 'D'];
+export const DIM_FIELD: Record<DimKey, 'width' | 'height' | 'depth'> = { W: 'width', H: 'height', D: 'depth' };
+export const DIM_DESC: Record<DimKey, string> = { W: 'Width', H: 'Height', D: 'Depth' };
+export const FREE_RULE: ParamRule = { type: 'free' };
+/** Arayüzde (Parameters · katalog kaydı · katalog kartı) tek satır parametre. `key`: W / H / D ya da özel parametrenin kimliği. */
+export interface ModParam { key: string; name: string; desc: string; expr: string; value: number; rule: ParamRule }
+export const isDimKey = (k: string): k is DimKey => k === 'W' || k === 'H' || k === 'D';
+/** Değeri kurala uydurur: max-min → sınıra çekilir · liste → en yakın seçenek · serbest / sabit → olduğu gibi. */
+export function ruleValue(rule: ParamRule | undefined, v: number): number {
+  if (rule?.type === 'range') return Math.max(rule.min ?? -Infinity, Math.min(rule.max ?? Infinity, v));
+  if (rule?.type === 'list' && rule.options?.length) return rule.options.reduce((a, b) => (Math.abs(b - v) < Math.abs(a - v) ? b : a));
+  return v;
+}
+/** Özel parametreler sırayla hesaplanır (bir parametre W / H / D'yi ve öncekileri kullanabilir); sonuç kendi kuralına uyar. */
+export function solveCustomParams(list: CustomParameter[], dims: Record<DimKey, number>): CustomParameter[] {
+  const ctx: Record<string, number> = { ...dims };
+  return list.map(q => { const result = ruleValue(q.rule, evaluateExpression(q.expression, ctx)); if (q.name) ctx[q.name] = result; return q.result === result ? q : { ...q, result }; });
+}
+export const customParamsOf = (p: Record<string, unknown> | undefined | null): CustomParameter[] => (Array.isArray(p?.customParameters) ? p!.customParameters as CustomParameter[] : []);
+export const dimRulesOf = (p: Record<string, unknown> | undefined | null): Partial<Record<DimKey, ParamRule>> => (p?.paramRules as Partial<Record<DimKey, ParamRule>> | undefined) ?? {};
+/** "12,5" → "12.5" (ondalık virgül); ifadeye dokunmaz. */
+export const plainNum = (t: string): string => (/^\s*-?\d+,\d+\s*$/.test(t) ? t.replace(',', '.').trim() : t.trim());
+/** Gövdenin bütün parametreleri: W · H · D, sonra özel parametreler. */
+export function bodyParamList(p: Record<string, unknown> | undefined | null): ModParam[] {
+  const rules = dimRulesOf(p);
+  return [
+    ...DIM_KEYS.map(k => { const v = Number(p?.[DIM_FIELD[k]]) || 0; return { key: k, name: k, desc: rules[k]?.desc || DIM_DESC[k], expr: String(v), value: v, rule: rules[k] ?? FREE_RULE }; }),
+    ...customParamsOf(p).map(q => ({ key: q.id, name: q.name, desc: q.description ?? '', expr: q.expression, value: q.result, rule: q.rule ?? FREE_RULE })),
+  ];
+}
+/** Gövdeye parametre değişikliği uygular (kurallar applyShapeChanges'te) ve panelleri yeniden üretir. */
+export async function applyBodyParams(id: string, p: { W?: number; H?: number; D?: number; rot?: Vec3; custom?: CustomParameter[] }): Promise<void> {
+  const cur = shapeById(id);
+  if (!cur) return;
+  const cp = cur.parameters ?? {}, r = p.rot ?? ([0, 1, 2].map(i => (cur.rotation?.[i] || 0) * (180 / Math.PI)) as Vec3);
+  await applyShapeChanges({
+    selectedShape: { ...cur, position: [...cur.position] as Vec3 }, width: p.W ?? cp.width ?? 0, height: p.H ?? cp.height ?? 0, depth: p.D ?? cp.depth ?? 0,
+    rotX: r[0], rotY: r[1], rotZ: r[2], customParameters: p.custom ?? cp.customParameters ?? [], updateShape: useAppStore.getState().updateShape,
+  });
+  await requestRebuild(id);
+}
+/** Parametrenin kuralını / açıklamasını / adını / ifadesini değiştirir. O anki değer yeni kurala uymuyorsa gövde uyan değere geçer. */
+export async function setBodyParam(id: string, key: string, patch: { rule?: ParamRule; desc?: string; name?: string; expr?: string }): Promise<void> {
+  const cur = shapeById(id);
+  if (!cur) return;
+  const P = cur.parameters ?? {}, dims: Record<DimKey, number> = { W: P.width || 0, H: P.height || 0, D: P.depth || 0 };
+  const write = (x: Record<string, unknown>) => useAppStore.getState().updateShape(id, { parameters: { ...P, ...x } });
+  if (isDimKey(key)) {
+    const old = dimRulesOf(P)[key], desc = patch.desc !== undefined ? patch.desc.trim() : old?.desc;
+    const rule: ParamRule = { ...(patch.rule ?? old ?? FREE_RULE) };
+    if (desc && desc !== DIM_DESC[key]) rule.desc = desc; else delete rule.desc;
+    write({ paramRules: { ...dimRulesOf(P), [key]: rule } });
+    const want = patch.expr !== undefined ? parseFloat(patch.expr.replace(',', '.')) : dims[key];
+    if (Number.isFinite(want) && want > 0 && Math.abs(ruleValue(rule, want) - dims[key]) > 1e-9) await applyBodyParams(id, { [key]: want });
+    return;
+  }
+  const was = customParamsOf(P), next = solveCustomParams(was.map(q => (q.id !== key ? q : {
+    ...q, ...(patch.rule ? { rule: patch.rule } : {}), ...(patch.desc !== undefined ? { description: patch.desc } : {}),
+    ...(patch.name?.trim() ? { name: patch.name.trim() } : {}), ...(patch.expr !== undefined ? { expression: plainNum(patch.expr) } : {}),
+  })), dims);
+  // Yalnız açıklama / tip değiştiyse üretim yok; ad, ifade ya da sonuç değişince gövde uygulanır (çizim adımları onları okur).
+  if (next.some((q, i) => q.name !== was[i].name || q.result !== was[i].result || q.expression !== was[i].expression)) await applyBodyParams(id, { custom: next });
+  else write({ customParameters: next });
+}
+export function addBodyParam(id: string): void {
+  const cur = shapeById(id), list = customParamsOf(cur?.parameters);
+  if (!cur) return;
+  let n = list.length + 1; while (list.some(q => q.name === `P${n}`)) n++;
+  useAppStore.getState().updateShape(id, { parameters: { ...cur.parameters, customParameters: [...list, { id: `param-${Date.now()}`, name: `P${n}`, expression: '0', result: 0, description: '' }] } });
+}
+export function removeBodyParam(id: string, key: string): void {
+  const P = shapeById(id)?.parameters;
+  if (P) useAppStore.getState().updateShape(id, { parameters: { ...P, customParameters: solveCustomParams(customParamsOf(P).filter(q => q.id !== key), { W: P.width || 0, H: P.height || 0, D: P.depth || 0 }) } });
+}
+
 export interface RebuiltBody {
   replicadShape: any; geometry: THREE.BufferGeometry;
   /** Çizim adımı olan gövdede: adımlar uygulanmadan ÖNCEKİ mesh (yüz çerçevesinin okunduğu) ve uygulanamayan adımlar. */
@@ -956,9 +1039,16 @@ export function shiftBodyLocal(id: string, shift: Vec3) {
 }
 
 export async function applyShapeChanges(params: ApplyShapeChangesParams) {
-  const { selectedShape, rotX, rotY, rotZ, customParameters, updateShape } = params;
-  let { width, height, depth } = params;
+  const { selectedShape, rotX, rotY, rotZ, updateShape } = params;
+  let { width, height, depth, customParameters } = params;
   if (!selectedShape) return;
+  // Parametre kuralları: sabit ölçü değişmez, sınırlı / listeli ölçü kurala uyar; özel parametreler yeni W / H / D ile yeniden hesaplanır.
+  const rules = dimRulesOf(selectedShape.parameters), obey = (k: DimKey, v: number) => {
+    const was = selectedShape.parameters?.[DIM_FIELD[k]];
+    return rules[k]?.type === 'fixed' && was > 0 ? was : ruleValue(rules[k], v);
+  };
+  width = obey('W', width); height = obey('H', height); depth = obey('D', depth);
+  if (customParameters?.length) customParameters = solveCustomParams(customParameters, { W: width, H: height, D: depth });
   try {
     // Ölçülü profil gövdeyi sürüyorsa (fit): profil yeni parametre değerleriyle çözülür, gövdenin o yüzdeki iki ölçüsü profilden gelir
     // (o eksenlere elle yazılan ölçü geçersizdir), adım yeni kutuya göre yeniden tabanlanır.

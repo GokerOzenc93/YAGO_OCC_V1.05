@@ -1567,7 +1567,7 @@ function openCursor(raw: P2, tol: number, shift: boolean) {
   const fr = openFrame(g, { ...base, wall: w.id, c: add(A, mul(d, u)) }, ol);
   if (!fr) return;
   const o: SpaceOpening = { ...base, wall: w.id, c: add(A, mul(d, fr.u)) };
-  // Uzun pencere duvara sığmıyorsa alt kot sığacak kadar iner (onay kartında görünür, değiştirilebilir).
+  // Uzun pencere duvara sığmıyorsa alt kot sığacak kadar iner (panelde görünür, değiştirilebilir).
   if (o.kind === 'window' && !mv) {
     const room = Math.min(topAtU(w, fr.u - fr.hw / 2, fr.L), topAtU(w, fr.u + fr.hw / 2, fr.L)) - 20 - fr.hh;
     if (o.sill > room) o.sill = Math.max(0, Math.floor(room / 10) * 10);
@@ -1576,12 +1576,19 @@ function openCursor(raw: P2, tol: number, shift: boolean) {
   if (mv) { if (ok) set({ opens: s.opens.map(x => (x.id === mv.id ? o : x)) }); return; }
   set({ oghost: { o, ok, from } });
 }
-/** Tıklama: yer uygunsa aday donar ve onay kartı açılır (kapı: içeri / dışarı + menteşe, pencere: alttan yükseklik). */
+/** Tıklama: yer uygunsa aday donar; seçimler ve onay (✕ Back · ✓ Place) SOL PANELDE — sahnede kart / düğme yok (Goker, 22 Ara 2026).
+ *  Panel kapalıysa açılır (kapı: içeri / dışarı + menteşe, pencere: alttan yükseklik). */
 function placeOpen() {
   const s = get();
   if (!isOpenTool(s.tool) || !s.oghost?.ok) return;
-  if (s.opend) { confirmOpen(); return; }
+  if (s.opend) return;   // onay yalnız panelden (ya da Enter): sahneye ikinci tık yanlışlıkla yerleştirmesin
   set({ opend: true });
+  if (!useDraft.getState().spaceOpen) setSpaceOpen(true);
+}
+/** Onay bekleyen aday (panelden ölçüsü / kotu değişmiş olabilir) yerine sığıyor mu. */
+function pendingFits(s: SpaceState): boolean {
+  const fr = s.oghost ? framesOf(s, [s.oghost.o])[0] : null;
+  return !!fr && openFits(s, fr);
 }
 function confirmOpen() {
   const s = get(), g = s.oghost;
@@ -1598,13 +1605,13 @@ function confirmOpen() {
   exitSpaceTool();   // tek seferlik: kapı / pencere yerleşince komut biter (yerleşen seçili kalır)
 }
 function cancelOpenPending() { set({ opend: false }); refreshCursor(); }
-/** Onay kartındaki seçimler adayı canlı değiştirir. */
+/** Paneldeki seçimler onay bekleyen adayı canlı değiştirir. */
 function setPending(p: Partial<SpaceOpening>) { const g = get().oghost; if (g) set({ oghost: { ...g, o: { ...g.o, ...p } } }); }
 /** Yeni kapı / pencere ayarı (model seçilince DWG ölçüleri gelir). */
 function setOpenCfg(kind: OpenKind, p: Partial<OCfg>) {
   const s = get(), cur = s.ocfg[kind], md = p.model && p.model !== cur.model ? openModel(p.model) : null;
   const next = { ...cur, ...p, ...(md ? { w: md.W, h: md.H } : {}) };
-  set({ ocfg: { ...s.ocfg, [kind]: next }, ...(s.oghost && s.oghost.o.kind === kind ? { oghost: { ...s.oghost, o: { ...s.oghost.o, ...next } } } : {}) });
+  set({ ocfg: { ...s.ocfg, [kind]: next }, ...(s.oghost && s.oghost.o.kind === kind ? { oghost: { ...s.oghost, o: { ...s.oghost.o, ...p, ...(md ? { w: md.W, h: md.H } : {}) } } } : {}) });
   refreshCursor();
 }
 /** Yerleşmiş kapı / pencereyi değiştirir (ölçü, model, kot, açılış). Sığmayan ölçü uygulanmaz. */
@@ -2194,6 +2201,14 @@ export function patchBeam(id: string, p: Partial<Omit<SpaceBeam, 'id'>>) {
   if (!s.beams.some(b => b.id === id)) return;
   pushUndo();
   set({ beams: s.beams.map(b => (b.id === id ? { ...b, ...p } : b)) });
+}
+/** Kiriş genişliği: duvara (ya da başka kütleye) yaslı / yakın yan yüz yerinde kalır, öteki yana genişler — kiriş duvarın içine taşmaz. */
+export function setBeamWidth(id: string, v: number) {
+  const s = get(), b = s.beams.find(x => x.id === id);
+  if (!b || !(v > 1)) return;
+  const gp = gapsOf(s, id), t = (k: string) => gp.find(g => g.key === k)?.t ?? Infinity, p = t('+n'), q = t('-n'), n = leftN(unit(sub(b.b, b.a)));
+  const mv = mul(n, p === q ? 0 : (p < q ? -1 : 1) * (v - b.w) / 2);
+  patchBeam(id, { w: v, a: add(b.a, mv), b: add(b.b, mv) });
 }
 /** Kiriş boyu: duvara / kolona yaslı (ya da gömülü) uç yerinde kalır, öteki uç uzar. */
 export function setBeamLength(id: string, L: number) {
@@ -3228,6 +3243,20 @@ const DimRun: React.FC<{ a: P2; b: P2; side: number; gap: number; y: number; wpp
     </>
   );
 };
+/** DİKEY ölçü (yükseklik / sarkma / üst kot): p'den `out` yönünde açılan düşey ölçü çizgisi, ortasında etiket. Planda (üstten) çizgi noktaya
+ *  düşeceği için yalnız işaretli etiket kalır — değer iki görünüşte de sahneden yazılır. */
+const DimVert: React.FC<{ p: P2; out: P2; z0: number; z1: number; wpp: number; plan: boolean; text: string; pre: string; title?: string; onCommit?: (v: number) => void; off?: number }> =
+  ({ p, out, z0, z1, wpp, plan, text, pre, title, onCommit, off = 24 }) => {
+    const n = unit(out), at = (d: number) => add(p, mul(n, d * wpp)), l = at(off), k = 4.5 * wpp;
+    const tick = (z: number) => [a3(sub(l, mul(n, k)), z - k), a3(add(l, mul(n, k)), z + k)];
+    return (
+      <>
+        {!plan && <Line points={[a3(at(3), z0), a3(at(off + 6), z0), a3(at(3), z1), a3(at(off + 6), z1), a3(l, z0), a3(l, z1), ...tick(z0), ...tick(z1)]} segments
+          color={COL.accent} lineWidth={1} depthTest={false} renderOrder={1100} transparent />}
+        <DimLabel at={w3(l, plan ? z1 + 3 : (z0 + z1) / 2)} pre={pre} text={text} tone="accent" title={title} onCommit={onCommit} />
+      </>
+    );
+  };
 /** Açıklık ölçüsü (oklu): a → b, iki ucunda ok, ortada etiket — tıklanıp yazılınca nesne o yönde açılır / yaklaşır (0 = yaslanır). */
 const DimArrow: React.FC<{ a: P2; b: P2; y: number; wpp: number; color: string; text: string; tone: 'ink' | 'accent'; onCommit?: (v: number) => void; title?: string;
   onPick?: () => void; dashed?: boolean }> =
@@ -3538,51 +3567,6 @@ function swingLines(f: OFrame): [number, number, number][] {
   }
   return out;
 }
-/** Onay kartı: kapı → içeri / dışarı + menteşe; pencere → alttan yükseklik. Sonra "Place". */
-const OpenConfirm: React.FC<{ o: SpaceOpening; md: OModel }> = ({ o, md }) => {
-  const [sill, setSill] = useState(String(o.sill));
-  useEffect(() => setSill(String(o.sill)), [o.sill]);
-  const stop = (e: React.SyntheticEvent) => e.stopPropagation();
-  const seg = (on: boolean, label: string, act: () => void, icon?: React.ReactNode) => (
-    <button type="button" className={`sp-oc-seg${on ? ' on' : ''}`} onClick={act}>{icon}{label}</button>
-  );
-  const commitSill = () => { const v = parseTyped(sill); if (v !== null && v >= 0) setPending({ sill: Math.round(v) }); };
-  return (
-    <div className="sp-oc" onPointerDown={stop} onPointerUp={stop} onClick={stop} onWheel={stop}>
-      <div className="sp-oc-t">{o.kind === 'door' ? 'Place the door' : 'Place the window'}<span>{md.name}</span></div>
-      {o.kind === 'door' && md.swing && (
-        <>
-          <div className="sp-oc-cap">Opens</div>
-          <div className="sp-oc-row">
-            {seg(o.swing === 'in', 'Inward', () => setPending({ swing: 'in' }), <svg viewBox="0 0 24 24"><path d="M3 18h7M14 18h7M10 18a9 9 0 0 1 9-9" /><path d="M10 18V9" /></svg>)}
-            {seg(o.swing === 'out', 'Outward', () => setPending({ swing: 'out' }), <svg viewBox="0 0 24 24"><path d="M3 6h7M14 6h7M10 6a9 9 0 0 0 9 9" /><path d="M10 6v9" /></svg>)}
-          </div>
-          <div className="sp-oc-cap">Hinge side (from inside)</div>
-          <div className="sp-oc-row">
-            {seg(o.hand === 'l', 'Left', () => setPending({ hand: 'l' }))}
-            {seg(o.hand === 'r', 'Right', () => setPending({ hand: 'r' }))}
-          </div>
-        </>
-      )}
-      {o.kind === 'door' && !md.swing && <div className="sp-oc-note">{/^0?2(PVC|D7|D9C)/.test(md.id) ? 'Sliding — nothing to choose' : 'No leaf — nothing to choose'}</div>}
-      {o.kind === 'window' && (
-        <>
-          <div className="sp-oc-cap">Height from the floor</div>
-          <label className="sp-oc-num">
-            <input autoFocus value={sill} onChange={e => setSill(e.target.value)} onFocus={e => e.currentTarget.select()} onBlur={commitSill}
-              onKeyDown={e => { e.stopPropagation(); if (e.key === 'Enter') { commitSill(); setTimeout(confirmOpen, 0); } if (e.key === 'Escape') cancelOpenPending(); }} />
-            <span>mm</span>
-          </label>
-        </>
-      )}
-      <div className="sp-oc-row" style={{ marginTop: 10 }}>
-        <button type="button" className="sp-oc-back" onClick={cancelOpenPending}>Back</button>
-        <button type="button" className="sp-oc-go" onClick={() => { if (o.kind === 'window') commitSill(); setTimeout(confirmOpen, 0); }}>Place<kbd>Enter</kbd></button>
-      </div>
-    </div>
-  );
-};
-
 export const SpaceLayer: React.FC = () => {
   const camera = useThree(s => s.camera), gl = useThree(s => s.gl), scene = useThree(s => s.scene), size = useThree(s => s.size);
   const controls = useThree(s => s.controls) as unknown as { target?: THREE.Vector3 } | null;
@@ -3591,7 +3575,7 @@ export const SpaceLayer: React.FC = () => {
   const sel = useSpace(s => s.sel), hover = useSpace(s => s.hover), move = useSpace(s => s.move);
   const cols = useSpace(s => s.cols), beams = useSpace(s => s.beams), ghost = useSpace(s => s.ghost), bghost = useSpace(s => s.bghost);
   const grab = useSpace(s => s.grab);
-  const opens = useSpace(s => s.opens), oghost = useSpace(s => s.oghost), opend = useSpace(s => s.opend), otyped = useSpace(s => s.otyped);
+  const opens = useSpace(s => s.opens), oghost = useSpace(s => s.oghost), otyped = useSpace(s => s.otyped);
   const [wpp, setWpp] = useState(1);
   const [top, setTop] = useState(false);
   const group = useRef<THREE.Group>(null);
@@ -3866,6 +3850,8 @@ export const SpaceLayer: React.FC = () => {
           text={fmtMm(c.w)} tone="accent" title="Column width — click to type" onCommit={editable ? v => setColumnSize(c.id, 'w', v) : undefined} />
         <DimRun a={add(sub(c.c, Y), mul(X, sx))} b={add(add(c.c, Y), mul(X, sx))} side={-sx * 22 * wpp} gap={3 * wpp} y={y} wpp={wpp} color={COL.accent}
           text={fmtMm(c.d)} tone="accent" title="Column depth — click to type" onCommit={editable ? v => setColumnSize(c.id, 'd', v) : undefined} />
+        <DimVert p={add(add(c.c, mul(X, sx)), mul(Y, sy))} out={add(mul(ux, sx), mul(uy, sy))} z0={0} z1={c.h} wpp={wpp} plan={top} pre="H" text={fmtMm(c.h)}
+          title="Column height — click to type" onCommit={editable ? v => patchColumn(c.id, { h: v }) : undefined} off={34} />
       </>
     );
   };
@@ -3875,6 +3861,23 @@ export const SpaceLayer: React.FC = () => {
     return (
       <DimRun a={b.a} b={b.b} side={s * (b.w / 2 + 24 * wpp)} gap={b.w / 2 + 3 * wpp} y={b.top + 3} wpp={wpp} color={COL.accent} text={fmtMm(dist(b.a, b.b))} tone="accent"
         title={editable ? 'Beam length — click to type (the end resting on a wall or column stays)' : undefined} onCommit={editable ? v => setBeamLength(b.id, v) : undefined} />
+    );
+  };
+  /** Seçili kirişin kesiti: genişlik (üstünde), sarkma ve üst kotu (açıklığı küçük yanda — boy ölçüsünün karşısı). Hepsi tıklanıp yazılır. */
+  const beamSizeDims = (b: SpaceBeam, editable: boolean) => {
+    const L = dist(b.a, b.b);
+    if (L < 1) return null;
+    const gp = gapsOf({ nodes, walls, cols, beams }, b.id), room = (k: string) => gp.find(g => g.key === k)?.t ?? Infinity;
+    const d = unit(sub(b.b, b.a)), n = mul(leftN(d), room('+n') >= room('-n') ? -1 : 1), at = (t: number, k: number) => add(add(b.a, mul(d, L * t)), mul(n, (b.w / 2) * k));
+    return (
+      <>
+        <DimRun a={at(0.14, -1)} b={at(0.14, 1)} side={0} gap={0} y={b.top + 3} wpp={wpp} color={COL.accent} text={fmtMm(b.w)} tone="accent"
+          title="Beam width — click to type" onCommit={editable ? v => setBeamWidth(b.id, v) : undefined} />
+        <DimVert p={at(0.34, 1)} out={n} z0={b.top - b.d} z1={b.top} wpp={wpp} plan={top} pre="D" text={fmtMm(b.d)}
+          title="Beam depth (how far it hangs) — click to type" onCommit={editable ? v => patchBeam(b.id, { d: v }) : undefined} />
+        <DimVert p={at(0.7, 1)} out={n} z0={0} z1={b.top} wpp={wpp} plan={top} pre="↑" text={fmtMm(b.top)}
+          title="Top of the beam from the floor — click to type" onCommit={editable ? v => patchBeam(b.id, { top: v }) : undefined} />
+      </>
     );
   };
   const grabbing = (e: React.PointerEvent) => { e.stopPropagation(); e.preventDefault(); if (get().grab) { commitGrab(); return true; } return false; };
@@ -4029,7 +4032,7 @@ export const SpaceLayer: React.FC = () => {
           </>
         );
       })()}
-      {/* Kapı / pencere: planda açılış yayı; seçiliyken ölçüler + taşıma tutamağı; araçta adayın ölçüleri ve onay kartı. */}
+      {/* Kapı / pencere: planda açılış yayı; seçiliyken ölçüler + taşıma tutamağı; araçta adayın ölçüleri (onay sol panelde). */}
       {swings.length > 0 && <Line points={swings} segments color={COL.ink} lineWidth={1} renderOrder={5} transparent opacity={0.85} />}
       {selOF && !tool && !move && (!grab || grab.id === selOF.o.id) && (
         <>
@@ -4039,12 +4042,7 @@ export const SpaceLayer: React.FC = () => {
             onDown={e => { if (!grabbing(e)) beginGrab({ kind: 'open', id: selOF.o.id }, { x: e.clientX, y: e.clientY }); }} />
         </>
       )}
-      {ghostOF && !opend && openDims(ghostOF, false, { from: oghost!.from, typed: otyped })}
-      {ghostOF && opend && (
-        <Html position={w3(oAt(ghostOF, ghostOF.hw / 2, -Math.max(420, 140 * wpp)), ghostOF.o.sill + ghostOF.hh / 2)} center zIndexRange={[60, 0]}>
-          <OpenConfirm o={oghost!.o} md={ghostOF.md} />
-        </Html>
-      )}
+      {ghostOF && openDims(ghostOF, false, { from: oghost!.from, typed: otyped })}
       {/* Karşıda bir şey yoksa: eski yerden yeni yere kayma ölçüsü. */}
       {grab?.kind === 'wall' && grab.gap0 === null && Math.abs(grab.d) > 0.5 && (() => {
         const w = walls.find(x => x.id === grab.id), to = add(grab.from, mul(grab.n, grab.d));
@@ -4064,6 +4062,7 @@ export const SpaceLayer: React.FC = () => {
       )}
       {/* Seçili kiriş: boy ölçüsü + iki yanından açıklık okları + uç tutamakları. */}
       {show.struct && selBeam && !grab && beamLenDim(selBeam, !tool)}
+      {show.struct && selBeam && !grab && beamSizeDims(selBeam, !tool)}
       {show.struct && selBeam && !grab && gapDims(selBeam.id, { nodes, walls, cols, beams }, selBeam.top + 3, !tool, COL.accent)}
       {show.struct && selBeam && !move && !tool && (['a', 'b'] as const).map(k => (
         <Grip key={`gb${k}`} at={w3(selBeam[k], selBeam.top + 3)} live={!grab} title="Move this beam end to shorten / lengthen — drag, or click then click"
@@ -4203,27 +4202,6 @@ const SPACE_CSS = `
   .sp-om img{height:60px;max-width:100%;object-fit:contain}
   .sp-om:hover{box-shadow:0 0 0 1px #cfc7bc;background:#fdfcfa}
   .sp-om.on{box-shadow:0 0 0 1.5px #ea580c,0 2px 8px -3px rgba(234,88,12,0.4);color:#c2410c;background:#fffaf5}
-  .sp-oc{width:224px;padding:12px;border-radius:12px;background:rgba(253,252,250,0.98);box-shadow:0 0 0 1px rgba(60,50,40,0.12),0 12px 32px -10px rgba(40,30,20,0.35);
-    font:400 12px ${UI_FONT};color:#292524;user-select:none}
-  .sp-oc-t{display:flex;flex-direction:column;gap:1px;font:600 13.5px ${UI_FONT};color:#1c1917}
-  .sp-oc-t span{font:500 11px ${UI_FONT};color:#78716c}
-  .sp-oc-cap{margin:10px 0 5px;font:600 9.5px ${UI_FONT};letter-spacing:0.08em;text-transform:uppercase;color:#a8a29e}
-  .sp-oc-row{display:flex;gap:6px}
-  .sp-oc-seg{flex:1;display:flex;align-items:center;justify-content:center;gap:6px;height:34px;border:none;border-radius:8px;background:#f3f0ea;cursor:pointer;
-    box-shadow:0 0 0 1px #e6e1d9;font:600 12px ${UI_FONT};color:#57534e}
-  .sp-oc-seg svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round}
-  .sp-oc-seg:hover{box-shadow:0 0 0 1px #cfc7bc;color:#1c1917}
-  .sp-oc-seg.on{background:#fff7ed;color:#c2410c;box-shadow:0 0 0 1.5px #ea580c}
-  .sp-oc-note{margin-top:8px;font:400 11.5px/15px ${UI_FONT};color:#78716c}
-  .sp-oc-num{display:flex;align-items:center;gap:6px;height:36px;padding:0 10px;border-radius:8px;background:#fff;box-shadow:0 0 0 1.5px #ea580c}
-  .sp-oc-num input{flex:1;min-width:0;border:none;outline:none;background:transparent;font:600 15px ${MONO_FONT};color:#1c1917;text-align:right}
-  .sp-oc-num span{font:500 11px ${UI_FONT};color:#a8a29e}
-  .sp-oc-back{height:34px;padding:0 12px;border:none;border-radius:8px;background:transparent;color:#78716c;font:500 12px ${UI_FONT};cursor:pointer}
-  .sp-oc-back:hover{background:#f3f0ea;color:#1c1917}
-  .sp-oc-go{flex:1;display:flex;align-items:center;justify-content:center;gap:8px;height:34px;border:none;border-radius:8px;background:#6b6258;color:#fff;
-    font:600 12.5px ${UI_FONT};cursor:pointer;box-shadow:0 1px 2px rgba(40,30,20,0.14)}
-  .sp-oc-go:hover{background:#5c544b}
-  .sp-oc-go kbd{font:500 10px ${MONO_FONT};padding:1px 5px;border-radius:4px;background:rgba(255,255,255,0.22)}
   .sp-dim{border:none;padding:1px 6px;border-radius:5px;font:600 11px ${MONO_FONT};white-space:nowrap;background:rgba(253,252,250,0.95);
     box-shadow:0 0 0 1px rgba(60,50,40,0.16),0 2px 6px -2px rgba(40,30,20,0.25);color:#44403c;outline:none}
   .sp-dim.accent{color:#c2410c;box-shadow:0 0 0 1px rgba(234,88,12,0.45),0 2px 6px -2px rgba(234,88,12,0.3)}
@@ -4505,9 +4483,26 @@ const OPEN_GROUPS = (kind: OpenKind) => {
   return [...g.entries()];
 };
 const cmOf = (md: OModel) => `${md.W / 10} × ${md.H / 10} × ${md.D / 10} cm`;
-/** Kapı / pencere sayfası: seçili olanın ayarları (yoksa yenilerin), model kartı ve model ızgarası. */
+/** Onay bekleyen pencerenin yerden yüksekliği: odak hazır gelir; yazarken aday canlı kayar, Enter yerleştirir, Esc onaydan döner. */
+const SillField: React.FC<{ value: number }> = ({ value }) => {
+  const [txt, setTxt] = useState(fmtMm(value)), ref = useRef<HTMLInputElement>(null);
+  // Odak, sahnedeki tıklama bittikten sonra verilir (tıklamanın kendisi odağı tuvale geri alıyor).
+  useEffect(() => { const t = setTimeout(() => ref.current?.focus(), 60); return () => clearTimeout(t); }, []);
+  const type = (t: string) => { setTxt(t); const v = parseTyped(t); if (v !== null && v >= 0) setPending({ sill: Math.round(v) }); };
+  return (
+    <label className="yd-cell" title="Height of the window bottom from the floor">
+      <span className="yd-lab">From floor</span>
+      <input ref={ref} value={txt} inputMode="decimal" spellCheck={false} data-open-sill="" style={{ width: `${Math.max(4, txt.length) + 0.6}ch` }}
+        onChange={e => type(e.target.value)} onFocus={e => e.target.select()} onBlur={() => setTxt(fmtMm(get().oghost?.o.sill ?? value))}
+        onKeyDown={e => { e.stopPropagation(); if (e.key === 'Enter') confirmOpen(); if (e.key === 'Escape') cancelOpenPending(); }} />
+      <span className="yd-unit">mm</span>
+    </label>
+  );
+};
+/** Kapı / pencere sayfası: onay bekleyen aday ya da seçili olanın ayarları (yoksa yenilerin), model kartı ve model ızgarası. */
 const OpenPage: React.FC<{ kind: OpenKind; tip: TipFn }> = ({ kind, tip }) => {
   const sel = useSpace(s => s.sel), opens = useSpace(s => s.opens), cfg = useSpace(s => s.ocfg[kind]), pend = useSpace(s => (s.opend ? s.oghost?.o ?? null : null));
+  const fits = useSpace(s => !s.opend || pendingFits(s));
   const so = opens.find(o => o.id === sel && o.kind === kind) ?? null;
   const cur = so ?? cfg, md = openModel(cur.model), groups = useMemo(() => OPEN_GROUPS(kind), [kind]);
   const [note, setNote] = useState<string | null>(null);
@@ -4527,12 +4522,13 @@ const OpenPage: React.FC<{ kind: OpenKind; tip: TipFn }> = ({ kind, tip }) => {
       {kind === 'window' && <NumField wide cap="From floor" value={cur.sill} unit="mm" min={-1} onCommit={v => apply({ sill: v })} tip={tip('Height of the window bottom from the floor')} />}
     </div>
   );
-  const swingFields = kind === 'door' && md.swing && (
+  const swingOf = (o: { swing: SpaceOpening['swing']; hand: SpaceOpening['hand'] }, set: (p: Partial<SpaceOpening>) => void) => kind === 'door' && md.swing && (
     <div className="sp-grid" style={{ gridTemplateColumns: '1fr', marginTop: 8 }}>
-      <div><span className="dp-cap">Opens</span>{seg(cur.swing, [['in', 'Inward'], ['out', 'Outward']], v => apply({ swing: v }))}</div>
-      <div><span className="dp-cap">Hinge (from inside)</span>{seg(cur.hand, [['l', 'Left'], ['r', 'Right']], v => apply({ hand: v }))}</div>
+      <div><span className="dp-cap">Opens</span>{seg(o.swing, [['in', 'Inward'], ['out', 'Outward']], v => set({ swing: v }))}</div>
+      <div><span className="dp-cap">Hinge (from inside)</span>{seg(o.hand, [['l', 'Left'], ['r', 'Right']], v => set({ hand: v }))}</div>
     </div>
   );
+  const swingFields = swingOf(cur, apply);
   return (
     <>
       {so && (
@@ -4545,6 +4541,17 @@ const OpenPage: React.FC<{ kind: OpenKind; tip: TipFn }> = ({ kind, tip }) => {
           <div className="sp-row" style={{ marginTop: 10, justifyContent: 'flex-end' }}>
             <button className="sp-del" onClick={() => deleteItem(so.id)} {...tip(`Delete the ${what}`, 'Del')}><Icon name="delete" size={16} />Delete</button>
           </div>
+        </Section>
+      )}
+      {pend && (
+        <Section title={`Place the ${what}`}>
+          {kind === 'window' && <div style={{ marginBottom: 7 }}><SillField value={pend.sill} /></div>}
+          <div className="sp-grid" style={{ gridTemplateColumns: '1fr 1fr' }}>
+            <NumField cap="Width" value={pend.w} unit="mm" min={2 * md.ov + 299} onCommit={v => apply({ w: v })} tip={tip('Outer width — handles and frames keep their size')} />
+            <NumField cap="Height" value={pend.h} unit="mm" min={md.ovT + 299} onCommit={v => apply({ h: v })} />
+          </div>
+          {swingOf(pend, setPending)}
+          {!fits && <p className="sp-note" style={{ color: '#b91c1c', marginTop: 8 }}>That doesn't fit here — it would overlap or leave the wall.</p>}
         </Section>
       )}
       {!so && !pend && (
@@ -4583,7 +4590,7 @@ export const SpacePanel: React.FC = () => {
   const cols = useSpace(s => s.cols), beams = useSpace(s => s.beams), ccfg = useSpace(s => s.ccfg), bcfg = useSpace(s => s.bcfg);
   const grab = useSpace(s => s.grab), bghost = useSpace(s => !!s.bghost), wref = useSpace(s => s.wref);
   const splitRm = useSpace(s => !!s.sghost?.rm), splitOn = useSpace(s => !!s.sghost), styped = useSpace(s => s.styped);
-  const opend = useSpace(s => s.opend), ghostOn = useSpace(s => !!s.oghost), opensAll = useSpace(s => s.opens), opensN = opensAll.length;
+  const opend = useSpace(s => s.opend), openFit = useSpace(s => s.opend && pendingFits(s)), ghostOn = useSpace(s => !!s.oghost), opensAll = useSpace(s => s.opens), opensN = opensAll.length;
   const accessoryLayers = useAppStore(s => s.accessoryLayers);
   const ortho = useAppStore(s => s.orthoMode) === OrthoMode.ON, toggleOrtho = useAppStore(s => s.toggleOrthoMode);
   const snapOn = useAppStore(s => s.snapEnabled), setSnapOn = useAppStore(s => s.setSnapEnabled);
@@ -4666,7 +4673,12 @@ export const SpacePanel: React.FC = () => {
         pointerEvents: 'auto', boxShadow: open ? '4px 0 18px -8px rgba(40,30,20,0.12),1px 0 2px rgba(40,30,20,0.06)' : 'none',
       }}>
         {/* Eylem çubuğu: raydaki seçili düğmenin simgesi + adı (ne yapılacağı ipucunda; adımlar durum çubuğunda). */}
-        <DockBar icon={<Icon name={info.icon} size={18} />} name={info.title} title={info.line} onClose={() => setSpaceOpen(false)} />
+        <DockBar icon={<Icon name={info.icon} size={18} />} name={info.title} title={info.line} onClose={opend ? undefined : () => setSpaceOpen(false)}>
+          {opend && <>
+            <button className="yd-btn sec" onClick={cancelOpenPending} title="Pick another place (Esc)" data-open-back=""><Icon name="close" size={14} />Back</button>
+            <button className="yd-btn pri" onClick={confirmOpen} disabled={!openFit} title="Place it here (Enter)" data-open-place=""><Icon name="check" size={14} />Place</button>
+          </>}
+        </DockBar>
         <div style={{ flex: 1, minHeight: 0, display: 'flex' }}>
           {/* Ray: düğmeler ayrı; seçilenin ayarları yanda. */}
           <div className="sp-rail">
@@ -4785,7 +4797,7 @@ export const SpacePanel: React.FC = () => {
               <Section title="Selected beam" right={close}>
                 <div className="sp-grid" style={{ gridTemplateColumns: '1fr 1fr' }}>
                   <NumField cap="Length" value={dist(selBeam.a, selBeam.b)} unit="mm" onCommit={v => setBeamLength(selBeam.id, v)} />
-                  <NumField cap="Width" value={selBeam.w} unit="mm" min={10} onCommit={v => patchBeam(selBeam.id, { w: v })} />
+                  <NumField cap="Width" value={selBeam.w} unit="mm" min={10} onCommit={v => setBeamWidth(selBeam.id, v)} />
                   <NumField cap="Depth" value={selBeam.d} unit="mm" min={10} onCommit={v => patchBeam(selBeam.id, { d: v })} tip={tip('How far it hangs down')} />
                   <NumField cap="Top" value={selBeam.top} unit="mm" min={10} onCommit={v => patchBeam(selBeam.id, { top: v })} tip={tip('Top of the beam from the floor')} />
                 </div>

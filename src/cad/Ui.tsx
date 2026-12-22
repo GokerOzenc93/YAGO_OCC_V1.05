@@ -5,12 +5,12 @@ import { create as createStore } from 'zustand';
 import * as THREE from 'three';
 import { useFrame, useThree } from '@react-three/fiber';
 import {
-  useStoreFields, shapeById, ViewMode, type Shape, Tool, useAppStore, requestRebuild, type SceneToolStatus, type NavEntry, useSidebarNav, navLevelsOf,
+  useStoreFields, shapeById, ViewMode, type Shape, Tool, useAppStore, type SceneToolStatus, type NavEntry, useSidebarNav, navLevelsOf,
   sidebarNavBack, escapeOwners, CHROME_H, useChrome, PANEL_SLIDE, playPanelEntrance, frameStats, liveFrames, frameKicks, canvasSnapshot, entryGate, PLACEMENTS, placementOf, setBodyPlacement,
 } from './store';
 import {
-  createReplicadBox, convertReplicadToThreeGeometry, evaluateExpression,
-  applyShapeChanges, FACE_KINDS, FACE_KIND_LABEL, FACE_ROLES, FACE_ROLE_LABEL, type FaceKind, type FaceRole, faceRoleText, listen,
+  createReplicadBox, convertReplicadToThreeGeometry, type ModParam, type ParamRule, type ParamType,
+  addBodyParam, applyBodyParams, bodyParamList, isDimKey, removeBodyParam, setBodyParam, FACE_KINDS, FACE_KIND_LABEL, FACE_ROLES, FACE_ROLE_LABEL, type FaceKind, type FaceRole, faceRoleText, listen,
 } from './Geometry';
 import { PLINTH_FACINGS, PLINTH_FACING_LABEL, type PlinthFacing, bodyFaces, bodyFrontAxis, setBodyFaceRole, setBodyFrontAxis } from './PlinthService';
 import {
@@ -1285,6 +1285,7 @@ export const CommandKeys: React.FC = () => {
       if (e.key === 'F10') { e.preventDefault(); setAids({ polar: !st.aids.polar }); return; }
       if (e.key === 'F3') { e.preventDefault(); const a = useAppStore.getState(); a.setSnapEnabled(!a.snapEnabled); return; }
       if (inField) return;
+      if (st.catPlacing && e.key.length === 1) return;   // katalogdan yerleştirirken W / H / D / R kısayoldur, komut satırına yazılmaz
       if (e.key === 'Escape') {
         // Yazılmış metin silinir; Esc ayrıca (eski komut satırındaki gibi) komutu / seçimi de kapatır.
         if (text) setCmdText('');
@@ -2596,7 +2597,6 @@ export const Sidebar: React.FC<{ parametersContent: React.ReactNode; assemblyCon
 // ═════════════════════════════════════════════ KATALOG + PARAMETRE PANELİ ═════════════════════════════════════════════
 /* Dolap kataloğu (bulut: ProjectFile.catalogService) ve parametre paneli. */
 
-interface CustomParameter { id: string; name: string; expression: string; result: number; description: string }
 const RAD2DEG = 180 / Math.PI;
 /* Parametre satırı: [kod] Etiket …… [değer] birim; üzerine gelince kenar koyulaşır, odakta turuncu halka (yago-cell). */
 const P_ROW = 'group/prow yago-cell flex items-center gap-1.5 h-[30px] pl-2 pr-1';
@@ -2605,9 +2605,7 @@ const P_CODE = 'shrink-0 w-[22px] text-[10px] font-semibold tracking-[0.04em] ta
 const P_BARE = 'bg-transparent border border-transparent';
 const P_FX = 'outline-none placeholder:text-stone-300 transition-colors';
 const P_INPUT = `yago-param-input shrink-0 w-[84px] h-[22px] px-1.5 text-right ${P_BARE} rounded-[6px] ${P_FX}`;
-const P_RESULT = 'shrink-0 w-[56px] text-right text-[11px] tabular-nums text-stone-400 select-none';
 const P_DESC = 'flex-1 min-w-0 truncate text-[12px] font-medium text-[#44403c] select-none';
-const P_NOTE = `yago-row-note flex-1 min-w-0 h-[22px] px-[5px] text-[11.5px] text-stone-600 ${P_BARE} rounded-[5px] ${P_FX}`;
 const P_ICON_BTN = 'shrink-0 w-5 h-5 rounded-md flex items-center justify-center text-stone-400 hover:bg-[#f3efe8] hover:text-stone-700 transition-colors duration-150';
 const P_DEL_BTN = `${P_ICON_BTN} opacity-0 group-hover/prow:opacity-100 focus-visible:opacity-100 hover:!bg-red-50 hover:!text-red-500`;
 type ParamSectionProps = { title: string; count?: number; accent?: string; hint?: string; right?: React.ReactNode; children: React.ReactNode };
@@ -2649,14 +2647,164 @@ const ParameterRow: React.FC<{ label: string; value: number; onCommit: (v: numbe
       </label>
     );
   };
-/** Taslaklı metin (özel parametre adı / ifadesi / notu): Enter / dışarı tıkta uygulanır, Esc geri alır. */
-function ParamText({ value, onCommit, className, placeholder, commit = true }: { value: string; onCommit: (v: string) => void; className: string; placeholder?: string; commit?: boolean }) {
-  const [draft, setDraft] = useState<string | null>(null);
+// ── PARAMETRE SATIRI (Parameters sayfası · katalog kaydı · katalog kartı) ──
+/* [ad] açıklama …… [değer] mm [tip]  — tip düğmesi satırın altında kuralı açar: Free · Min–max · List · Fixed.
+   Değer kutusu tipe göre biçim alır: serbest / max-min = yazılır · liste = açılır liste · sabit = kilitli. */
+const PARAM_TYPES: Array<{ k: ParamType; label: string; title: string }> = [
+  { k: 'free', label: 'Free', title: 'Any value can be typed' }, { k: 'range', label: 'Min–max', title: 'Any value between a lowest and a highest one' },
+  { k: 'list', label: 'List', title: 'Only the values in a drop-down list' }, { k: 'fixed', label: 'Fixed', title: 'The value cannot be changed' },
+];
+const ParamTypeIcon = ({ k }: { k: ParamType }) => (
+  <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+    {k === 'free' ? <><path d="M2.5 12.5h11" /><path d="M5 9.8l.5-2.3 5-5 1.8 1.8-5 5z" /></>
+      : k === 'range' ? <><path d="M2.5 3.5v9M13.5 3.5v9" /><path d="M4.8 8h6.4M6.6 6.2L4.8 8l1.8 1.8M9.4 6.2L11.2 8 9.4 9.8" /></>
+        : k === 'list' ? <><path d="M2.5 4h11M2.5 8h6M2.5 12h4" /><path d="M10 10l1.8 2 1.8-2" /></>
+          : <><rect x="3.5" y="7" width="9" height="6.5" rx="1.4" /><path d="M5.5 7V5a2.5 2.5 0 015 0v2" /></>}
+  </svg>
+);
+export const PARAM_CSS = `
+.pr-row{display:flex;align-items:center;gap:5px;min-width:0;height:30px;padding:0 3px 0 8px;box-sizing:border-box;border-radius:7px;background:#fdfcfa;box-shadow:0 0 0 1px #ebe5dc;transition:box-shadow .14s,background .14s}
+.pr-row:hover{background:#fff;box-shadow:0 0 0 1px #d9d1c5}
+.pr-row:focus-within{background:#fff;box-shadow:0 0 0 1px rgba(234,88,12,.55),0 0 0 3px rgba(234,88,12,.10)}
+.pr-row.open{background:#fff;border-radius:7px 7px 0 0;box-shadow:0 0 0 1px #d9d1c5}
+.pr-root input.pr-in,.pr-root select.pr-in{min-width:0;height:22px;padding:0 5px!important;box-sizing:border-box;border:none!important;outline:none;border-radius:5px!important;background:transparent!important;box-shadow:none!important;
+  font:600 12px ${MONO_FONT}!important;color:#3a352f;transition:background .12s}
+.pr-root input.pr-in:hover:not(:disabled),.pr-root select.pr-in:hover:not(:disabled){background:#f3efe8!important}
+.pr-root input.pr-in:focus{background:#fff4ec!important}
+.pr-root input.pr-in.name{width:38px;padding:0 2px!important;font-weight:700!important;font-size:11px!important;color:#78716c}
+.pr-root input.pr-in.desc{flex:1;font:500 12px ${UI_FONT}!important;color:#44403c;text-overflow:ellipsis}
+.pr-root input.pr-in::placeholder{color:#c9c2b8;font-weight:500}
+.pr-root .pr-in.val{flex-shrink:0;text-align:right}
+.pr-root select.pr-in.val{appearance:none;cursor:pointer;width:auto;padding-right:15px!important;text-align-last:right;
+  background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='8' height='8' fill='none' stroke='%23c2410c' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M1.5 2.8L4 5.3l2.5-2.5'/%3E%3C/svg%3E") no-repeat right 4px center!important}
+.pr-code{flex-shrink:0;width:18px;font:700 11px ${MONO_FONT};color:#a39b91}
+.pr-hint{flex-shrink:0;font:500 10px ${MONO_FONT};color:#a39b91;white-space:nowrap}
+.pr-lockv{flex-shrink:0;padding:0 5px;font:600 12px ${MONO_FONT};color:#8a8279}
+.pr-unit{flex-shrink:0;font:500 10.5px ${UI_FONT};color:#a39b91}
+.pr-b{flex-shrink:0;width:24px;height:24px;display:flex;align-items:center;justify-content:center;padding:0;border:none;border-radius:6px;background:transparent;color:#a39b91;outline:none;cursor:pointer;transition:background .12s,color .12s,box-shadow .12s}
+.pr-b:hover{background:#f3efe8;color:#1c1917}
+.pr-b.set{color:#c2410c}
+.pr-b.on{background:#ffeddf;color:#c2410c;box-shadow:0 0 0 1.5px #ef8f50}
+.pr-b.del:hover{background:#fef4f2;color:#b91c1c}
+.pr-ed{margin-bottom:3px;padding:7px 8px 8px;border-radius:0 0 7px 7px;background:#faf7f2;box-shadow:0 0 0 1px #d9d1c5;display:flex;flex-direction:column;gap:7px;animation:prOpen .2s ease-out}
+@keyframes prOpen{from{opacity:0;transform:translateY(-4px)}to{opacity:1;transform:none}}
+.pr-seg{display:grid;grid-template-columns:repeat(4,1fr);gap:3px;padding:3px;border-radius:8px;background:#efebe4}
+.pr-seg button{height:24px;display:flex;align-items:center;justify-content:center;gap:4px;border:none;border-radius:6px;background:transparent;outline:none;cursor:pointer;font:600 10.5px ${UI_FONT};color:#78716c;white-space:nowrap;transition:background .14s,color .14s}
+.pr-seg button:hover{color:#1c1917}
+.pr-seg button.on{background:#fff4ec;color:#c2410c;font-weight:700;box-shadow:0 0 0 1.5px #ef8f50,0 1px 3px rgba(194,65,12,.18)}
+.pr-mm{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:6px}
+.pr-mm label{min-width:0;display:flex;align-items:center;gap:5px;height:28px;padding:0 7px 0 9px;border-radius:7px;background:#fff;box-shadow:0 0 0 1px #ebe5dc;font:500 10.5px ${UI_FONT};letter-spacing:.04em;text-transform:uppercase;color:#8a8279}
+.pr-mm label:focus-within{box-shadow:0 0 0 1px rgba(234,88,12,.55)}
+.pr-root .pr-mm input.pr-in{flex:1 1 0;width:0;text-align:right}
+.pr-opts{display:flex;flex-wrap:wrap;gap:4px}
+.pr-opt{height:24px;padding:0 4px 0 9px;display:inline-flex;align-items:center;gap:3px;border-radius:99px;background:#fff;box-shadow:0 0 0 1px #ebe5dc;font:600 11.5px ${MONO_FONT};color:#3a352f}
+.pr-opt.cur{background:#ffeddf;color:#c2410c;box-shadow:0 0 0 1.5px #ef8f50}
+.pr-opt button{width:16px;height:16px;display:flex;align-items:center;justify-content:center;border:none;border-radius:99px;background:transparent;color:inherit;opacity:.5;cursor:pointer;padding:0}
+.pr-opt button:hover{opacity:1;background:rgba(60,50,40,.08)}
+.pr-root input.pr-in.add{flex:1;min-width:86px;height:24px;border-radius:99px!important;padding:0 10px!important;box-shadow:inset 0 0 0 1px #d9d1c5!important}
+@media (prefers-reduced-motion: reduce){.pr-ed{animation:none}}
+`;
+/** Taslaklı kutu: Enter / dışarı tık uygular, Esc geri alır. */
+function PIn({ value, onCommit, className, commit, ...rest }: { value: string; onCommit: (v: string) => void; className: string; commit?: boolean } & Omit<React.InputHTMLAttributes<HTMLInputElement>, 'value' | 'onChange'>) {
+  const [draft, setDraft] = useState<string | null>(null), drop = useRef(false);
   useEffect(() => { setDraft(null); }, [value]);
-  const done = () => { if (draft == null) return; const v = draft; setDraft(null); if (v !== value) onCommit(v); };
+  const done = () => { if (draft == null) return; const v = draft; setDraft(null); if (!drop.current && v !== value) onCommit(v); };
+  // Kenar çubuğunda (commit) odak kalır — onay ışığı girişte yanar; katalogda Enter / Esc odağı bırakır, tuşlar sahneye döner.
   return (
-    <input type="text" value={draft ?? value} placeholder={placeholder} data-commit={commit ? '' : undefined} spellCheck={false} onChange={e => setDraft(e.target.value)}
-      onBlur={done} onKeyDown={e => { if (e.key === 'Enter') done(); if (e.key === 'Escape') setDraft(null); }} className={className} />
+    <input type="text" spellCheck={false} {...rest} value={draft ?? value} data-commit={commit ? '' : undefined} className={`pr-in ${className}`} onChange={e => setDraft(e.target.value)} onFocus={e => e.target.select()}
+      onBlur={done} onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); if (commit) done(); else e.currentTarget.blur(); }
+        if (e.key === 'Escape') { if (draft != null || !commit) e.stopPropagation(); if (commit) setDraft(null); else { drop.current = true; e.currentTarget.blur(); drop.current = false; } } }} />
+  );
+}
+const parseNum = (t: string): number | null => { const v = parseFloat(t.trim().replace(',', '.')); return Number.isFinite(v) ? v : null; };
+/** "300, 400 450;600" → [300, 400, 450, 600] (virgül ayraçtır; ondalık için nokta). */
+const numsOf = (t: string): number[] => t.split(/[\s,;/]+/).map(x => parseFloat(x)).filter(v => Number.isFinite(v));
+export const ruleHint = (r: ParamRule): string => (r.type !== 'range' ? '' : r.min != null && r.max != null ? `${r.min}–${r.max}` : r.min != null ? `≥ ${r.min}` : r.max != null ? `≤ ${r.max}` : '');
+function RuleEditor({ p, onRule }: { p: ModParam; onRule: (r: ParamRule) => void }) {
+  const r = p.rule, opts = r.options ?? [], [txt, setTxt] = useState('');
+  // Tip değişince öteki tipin sınırları / listesi saklı kalır (geri dönünce kaybolmaz); liste ilk açılışta o anki değerle başlar.
+  const type = (k: ParamType) => k !== r.type && onRule({ ...r, type: k, ...(k === 'list' && !opts.length ? { options: [Math.round(p.value * 100) / 100] } : {}) });
+  const setOpts = (a: number[]) => onRule({ ...r, options: [...new Set(a)].sort((x, y) => x - y) });
+  const add = () => { const n = numsOf(txt).filter(v => !isDimKey(p.key) || v > 0); setTxt(''); if (n.length) setOpts([...opts, ...n]); };
+  const lim = (k: 'min' | 'max') => (v: string) => {
+    const n = v.trim() ? parseNum(v) : undefined; if (n === null) return;
+    const x = { ...r, [k]: n };
+    if (n === undefined) delete x[k];
+    if (x.min != null && x.max != null && x.min > x.max) { const t = x.min; x.min = x.max; x.max = t; }
+    onRule(x);
+  };
+  return (
+    <div className="pr-ed" data-param-rule={p.name}>
+      <div className="pr-seg" role="radiogroup" aria-label="Type of the parameter">
+        {PARAM_TYPES.map(t => <button key={t.k} type="button" role="radio" aria-checked={r.type === t.k} className={r.type === t.k ? 'on' : ''} title={t.title} data-param-type={t.k} onClick={() => type(t.k)}><ParamTypeIcon k={t.k} />{t.label}</button>)}
+      </div>
+      {r.type === 'range' && (
+        <div className="pr-mm">
+          <label>Min<PIn className="" value={r.min == null ? '' : String(r.min)} placeholder="none" inputMode="decimal" data-param-min="" onCommit={lim('min')} /></label>
+          <label>Max<PIn className="" value={r.max == null ? '' : String(r.max)} placeholder="none" inputMode="decimal" data-param-max="" onCommit={lim('max')} /></label>
+        </div>
+      )}
+      {r.type === 'list' && (
+        <div className="pr-opts">
+          {opts.map(o => (
+            <span key={o} className={`pr-opt${Math.abs(o - p.value) < 1e-6 ? ' cur' : ''}`}>{o}
+              {opts.length > 1 && <button type="button" onClick={() => setOpts(opts.filter(x => x !== o))} aria-label={`Remove ${o}`} title={`Remove ${o}`}><X size={10} strokeWidth={2.6} /></button>}</span>
+          ))}
+          <input type="text" className="pr-in add" value={txt} placeholder="+ 400 450 600" spellCheck={false} data-param-add="" title="Type one or more values, then Enter"
+            onChange={e => setTxt(e.target.value)} onBlur={add} onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); add(); } if (e.key === 'Escape' && txt) { e.stopPropagation(); setTxt(''); } }} />
+        </div>
+      )}
+    </div>
+  );
+}
+/** Özel parametrenin ifadesi düz sayı değil mi (ör. "W/2"). */
+const isFormula = (p: Pick<ModParam, 'key' | 'expr'>) => !isDimKey(p.key) && !/^\s*-?[\d.,]*\s*$/.test(p.expr);
+/** Değer kutusu (tipe göre): liste → açılır liste, sabit → kilitli yazı, diğerleri → giriş. `expr`: özel parametrenin ifadesi olabilir. */
+export function ParamValue({ p, onValue, width = 66, commit, disabled, computed }: { p: Pick<ModParam, 'key' | 'name' | 'expr' | 'value' | 'rule'>; onValue: (v: string) => void; width?: number | string; commit?: boolean; disabled?: boolean; /** formül yazılmaz, sonucu gösterilir (katalogda ölçü girerken) */ computed?: boolean }) {
+  const shown = fmtParam(p.value), formula = isFormula(p);
+  if (computed && formula) return <span className="pr-lockv" title={`${p.name} = ${p.expr}`}>{shown}</span>;
+  if (p.rule.type === 'fixed') return <span className="pr-lockv" title="Fixed value">{shown}</span>;
+  if (p.rule.type === 'list' && p.rule.options?.length) return (
+    <select className="pr-in val" value={shown} disabled={disabled} data-param-value={p.name} title={`${p.name} — pick a value`} onChange={e => onValue(e.target.value)}>
+      {!p.rule.options.some(o => fmtParam(o) === shown) && <option value={shown}>{shown}</option>}
+      {p.rule.options.map(o => <option key={o} value={fmtParam(o)}>{fmtParam(o)}</option>)}
+    </select>
+  );
+  const hint = ruleHint(p.rule);
+  return <PIn className="val" commit={commit} disabled={disabled} value={formula ? p.expr : shown} onCommit={onValue} inputMode={isDimKey(p.key) ? 'decimal' : undefined} style={{ width }}
+    data-param-value={p.name} title={formula ? `= ${shown}` : hint ? `${hint} mm` : undefined} />;
+}
+/** Parametre listesi. `onValue` yoksa değer yalnız gösterilir (katalog kartı: varsayılan değer sahneden Update ile değişir). */
+export function ParamList({ items, onRule, onDesc, onValue, onName, onDelete, commit, disabled }: {
+  items: ModParam[]; onRule?: (key: string, r: ParamRule) => void; onDesc?: (key: string, d: string) => void; onValue?: (key: string, v: string) => void;
+  onName?: (key: string, n: string) => void; onDelete?: (key: string) => void; commit?: boolean; disabled?: boolean;
+}) {
+  const [open, setOpen] = useState<string | null>(null);
+  return (
+    <div className="pr-root" style={{ display: 'flex', flexDirection: 'column', gap: 4 }} data-param-list="">
+      <style>{PARAM_CSS}</style>
+      {items.map(p => {
+        const dim = isDimKey(p.key), on = open === p.key && !!onRule, t = PARAM_TYPES.find(x => x.k === p.rule.type) ?? PARAM_TYPES[0], hint = ruleHint(p.rule);
+        const formula = isFormula(p);
+        return (
+          <div key={p.key} data-param={p.name}>
+            <div className={`pr-row${on ? ' open' : ''}`}>
+              {dim || !onName ? <span className="pr-code" style={dim ? undefined : { width: 'auto', minWidth: 18 }}>{p.name}</span>
+                : <PIn className="name" value={p.name} onCommit={v => onName(p.key, v)} title="Name used in formulas" disabled={disabled} />}
+              <PIn className="desc" value={p.desc} placeholder="Description" onCommit={v => onDesc?.(p.key, v)} disabled={disabled || !onDesc} data-param-desc={p.name} maxLength={80} />
+              {hint && <span className="pr-hint">{hint}</span>}
+              {onValue ? <ParamValue p={p} onValue={v => onValue(p.key, v)} commit={commit} disabled={disabled} /> : <span className="pr-lockv" title="Saved value">{fmtParam(p.value)}</span>}
+              {formula && onValue && <span className="pr-hint" title="Result of the formula">= {fmtParam(p.value)}</span>}
+              {dim && <span className="pr-unit">mm</span>}
+              {onDelete && !dim && <button type="button" className="pr-b del" onClick={() => onDelete(p.key)} title="Delete this parameter"><Trash2 size={12} strokeWidth={1.9} /></button>}
+              {onRule && <button type="button" className={`pr-b${on ? ' on' : p.rule.type !== 'free' ? ' set' : ''}`} onClick={() => setOpen(on ? null : p.key)} aria-expanded={on} disabled={disabled}
+                title={`Type: ${t.label} — ${t.title.toLowerCase()}`} data-param-typebtn={p.name}><ParamTypeIcon k={p.rule.type} /></button>}
+            </div>
+            {on && <RuleEditor p={p} onRule={r => onRule!(p.key, r)} />}
+          </div>
+        );
+      })}
+    </div>
   );
 }
 /* Yüz rolleri: gövdenin ön yönü (Auto = kapak yüzü, yoksa +Z) + her düz yüzün rolü (otomatik, satırdan üstüne yazılır → `faceRoles`).
@@ -2721,40 +2869,18 @@ function FacesSection({ shape }: { shape: Shape }) {
 }
 
 export function ParametersPanel() {
-  const { selectedShapeId, shapes, updateShape } = useStoreFields('selectedShapeId', 'shapes', 'updateShape');
+  const { selectedShapeId, shapes } = useStoreFields('selectedShapeId', 'shapes');
   const selectedShape = shapeById(selectedShapeId, shapes);
-  const P = selectedShape?.parameters ?? {};
+  const P = selectedShape?.parameters ?? {}, sid = selectedShape?.id ?? '';
   const rot = [0, 1, 2].map(i => (selectedShape?.rotation?.[i] || 0) * RAD2DEG) as [number, number, number];
-  const custom: CustomParameter[] = P.customParameters || [];
   /* HER DEĞER KENDİ BAŞINA UYGULANIR (Enter / dışarı tık) — ayrı "Apply" yok; Assembly'deki alanlarla aynı kural. */
-  const apply = async (p: { width?: number; height?: number; depth?: number; rot?: [number, number, number]; custom?: CustomParameter[] }) => {
-    const cur = shapeById(useAppStore.getState().selectedShapeId);
-    if (!cur) return;
-    const cp = cur.parameters ?? {}, r = p.rot ?? ([0, 1, 2].map(i => (cur.rotation?.[i] || 0) * RAD2DEG) as [number, number, number]);
-    await applyShapeChanges({
-      selectedShape: { ...cur, position: [...cur.position] as [number, number, number] },
-      width: p.width ?? cp.width ?? 0, height: p.height ?? cp.height ?? 0, depth: p.depth ?? cp.depth ?? 0, rotX: r[0], rotY: r[1], rotZ: r[2],
-      customParameters: p.custom ?? cp.customParameters ?? [], updateShape,
-    });
-    await requestRebuild(cur.id);
+  const params = bodyParamList(P), custom = params.filter(q => !isDimKey(q.key));
+  const typed = !!selectedShape && selectedShape.type !== 'panel' && !P.drawerUnitId;   // panelde / çekmece kasasında tip yok
+  const addCustomParameter = () => { if (selectedShape) addBodyParam(sid); };
+  const listProps = {
+    commit: true, onRule: typed ? (k: string, rule: ParamRule) => void setBodyParam(sid, k, { rule }) : undefined, onDesc: typed ? (k: string, desc: string) => void setBodyParam(sid, k, { desc }) : undefined,
+    onValue: (k: string, expr: string) => void setBodyParam(sid, k, { expr }),
   };
-  /** Özel parametre değişince sonuçlar yeniden hesaplanır (bir parametre öncekileri kullanabilir). */
-  const solveCustom = (list: CustomParameter[]) => {
-    const ctx: Record<string, number> = { W: P.width || 0, H: P.height || 0, D: P.depth || 0 };
-    return list.map(q => { const result = evaluateExpression(q.expression, ctx); if (q.name) ctx[q.name] = result; return { ...q, result }; });
-  };
-  /** Yalnız kayıt (yeniden üretim yok): not, ekleme / silme — eskisi gibi. Ad ve formül değişince gövde uygulanır (çizim adımları onları okur). */
-  const persist = (list: CustomParameter[]) => {
-    const cur = shapeById(useAppStore.getState().selectedShapeId);
-    if (cur) updateShape(cur.id, { parameters: { ...cur.parameters, customParameters: list } });
-  };
-  const setCustom = (id: string, patch: Partial<CustomParameter>) => {
-    const next = solveCustom(custom.map(q => (q.id === id ? { ...q, ...patch } : q)));
-    if ('name' in patch || 'expression' in patch) void apply({ custom: next }); else persist(next);
-  };
-  const addCustomParameter = () => persist([...custom, {
-    id: `param-${Date.now()}`, name: `P${custom.length + 1}`, expression: '0', result: 0, description: 'Custom Parameter',
-  }]);
 
   // Araç düğmeleri kenar çubuğu kabuğundaki dikey rayda (Ui.tsx SidebarRail); özel parametre ekleme oraya kaydolur.
   useEffect(() => { railActions.addCustomParameter = addCustomParameter; return () => { railActions.addCustomParameter = null; }; });
@@ -2764,14 +2890,12 @@ export function ParametersPanel() {
     <div>
       <NavLevel tab="parameters" depth={0} label={`Body ${size}`} />
       <ParamSection title="Dimensions" hint="outer size of the body — type, then Enter">
-        <ParameterRow label="W" value={P.width || 0} onCommit={v => void apply({ width: v })} unit="mm" description="Width" title="Width of the body (mm) — Enter or clicking away applies it" />
-        <ParameterRow label="H" value={P.height || 0} onCommit={v => void apply({ height: v })} unit="mm" description="Height" title="Height of the body (mm) — Enter or clicking away applies it" />
-        <ParameterRow label="D" value={P.depth || 0} onCommit={v => void apply({ depth: v })} unit="mm" description="Depth" title="Depth of the body (mm) — Enter or clicking away applies it" />
+        <ParamList items={params.filter(q => isDimKey(q.key))} {...listProps} />
       </ParamSection>
       <ParamSection title="Rotation" hint="turn the body around each axis, in degrees">
         {(['X', 'Y', 'Z'] as const).map((ax, i) => (
           <ParameterRow key={ax} label={`R${ax}`} value={rot[i]} unit="°" description={`${ax} axis`} title={`Rotation around the ${ax} axis (degrees)`}
-            onCommit={v => { const n = [...rot] as [number, number, number]; n[i] = v; void apply({ rot: n }); }} />
+            onCommit={v => { const n = [...rot] as [number, number, number]; n[i] = v; void applyBodyParams(sid, { rot: n }); }} />
         ))}
       </ParamSection>
       {selectedShape.type !== 'panel' && !selectedShape.parameters?.drawerUnitId && (
@@ -2795,15 +2919,7 @@ export function ParametersPanel() {
       {selectedShape.type !== 'panel' && <FacesSection shape={selectedShape} />}
       {custom.length > 0 && (
         <ParamSection title="Parameters" count={custom.length} hint="named values for formulas (W, H, D and earlier ones)">
-          {custom.map(param => (
-            <div key={param.id} className={P_ROW}>
-              <ParamText value={param.name} onCommit={v => setCustom(param.id, { name: v.trim() || param.name })} className={`${P_INPUT} !w-[40px] text-center !font-semibold`} />
-              <ParamText value={param.expression} onCommit={v => setCustom(param.id, { expression: v })} className={`${P_INPUT} !w-[74px]`} placeholder="formula" />
-              <span className={P_RESULT} title="Result of the formula">= {param.result.toFixed(2)}</span>
-              <ParamText value={param.description} onCommit={v => setCustom(param.id, { description: v })} className={P_NOTE} placeholder="note…" commit={false} />
-              <DelBtn title="Delete this parameter" onClick={() => persist(solveCustom(custom.filter(p => p.id !== param.id)))} />
-            </div>
-          ))}
+          <ParamList items={custom} {...listProps} onDesc={(k, desc) => void setBodyParam(sid, k, { desc })} onName={(k, name) => void setBodyParam(sid, k, { name })} onDelete={k => removeBodyParam(sid, k)} />
         </ParamSection>
       )}
     </div>
