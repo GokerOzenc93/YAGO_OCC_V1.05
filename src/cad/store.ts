@@ -1187,6 +1187,9 @@ export interface AppState {
   focusId: string | null; setFocus: (id: string | null) => void;
   /** Odakta sahnenin gerisi: true = kamera odağı dışında (flu + loş), false = olduğu gibi net. Düzenleme ikisinde de açık kalır; tercih saklanır. */
   focusBlur: boolean; setFocusBlur: (b: boolean) => void;
+  /** İZOLE: odaktayken sahnede yalnız düzenlenen modül kalır (öteki modüller, mekân, zemin gölgesi çizilmez). Kapatana dek (oturum boyunca) açık kalır;
+   *  Focus düğmesi / kaydırıcısı kullanılınca kapanır. */
+  focusSolo: boolean; setFocusSolo: (b: boolean) => void;
   /** Odak vurgusunun gücü, 1…100 (arka planın flulaşma / geri çekilme oranı). Son ayarlanan değer saklanır; 0 verilirse vurgu kapanır, değer kalır. */
   focusLevel: number; setFocusLevel: (n: number) => void;
   /** Katalogdan "Edit module" ile sahnede GEÇİCİ açılan gövde: çizim dosyasına yazılmaz, silinmez, taşınmaz (CatalogService › DÜZENLEME). */
@@ -1418,6 +1421,9 @@ function readFocusLevel(): number { try { const v = Math.round(Number(localStora
 /** Odaktaki modülün dışı şu an flu mu. Katalogdan açılan geçici modül sahnenin parçası değildir: onda hep flu. */
 export const focusBlurred = (s: { focusId: string | null; focusBlur: boolean; tempBodyId: string | null; drawerEdit: unknown }): boolean =>
   !!s.focusId && !s.drawerEdit && (s.focusBlur || !!s.tempBodyId);
+/** Odaktaki modül sahnede tek başına mı (izole). */
+export const focusSoloed = (s: { focusId: string | null; focusSolo: boolean; tempBodyId: string | null; drawerEdit: unknown }): boolean =>
+  !!s.focusId && !s.drawerEdit && s.focusSolo && !s.tempBodyId;
 
 export const childPanelsOf = (parentId: string, shapes: Shape[] = useAppStore.getState().shapes): Shape[] =>
   shapes.filter(s => s.type === 'panel' && s.parameters?.parentShapeId === parentId);
@@ -1784,9 +1790,10 @@ export const useAppStore = create<AppState>((set, get) => ({
     const v = Math.max(0, Math.min(100, Math.round(Number.isFinite(n) ? n : 0)));
     if (v === 0) { get().setFocusBlur(false); return; }
     try { localStorage.setItem(FOCUS_LEVEL_KEY, String(v)); } catch { /* depolama yok: yalnız oturum içi */ }
-    set({ focusLevel: v }); if (!get().focusBlur) get().setFocusBlur(true);
+    set({ focusLevel: v, focusSolo: false }); if (!get().focusBlur) get().setFocusBlur(true);
   },
-  focusBlur: readFocusPref(), setFocusBlur: (b) => { try { localStorage.setItem(FOCUS_PREF_KEY, b ? '1' : '0'); } catch { /* depolama yok: yalnız oturum içi */ } set({ focusBlur: b }); },
+  focusBlur: readFocusPref(), setFocusBlur: (b) => { try { localStorage.setItem(FOCUS_PREF_KEY, b ? '1' : '0'); } catch { /* depolama yok: yalnız oturum içi */ } set({ focusBlur: b, focusSolo: false }); },
+  focusSolo: false, setFocusSolo: (b) => set({ focusSolo: b }),
   tempBodyId: null,
   sidebarOpenTick: 0, requestSidebarOpen: () => set((s) => ({ sidebarOpenTick: s.sidebarOpenTick + 1 })),
   sidebarCloseTick: 0, requestSidebarClose: () => set((s) => ({ sidebarCloseTick: s.sidebarCloseTick + 1 })),

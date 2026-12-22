@@ -9,11 +9,11 @@ import { OrbitControls } from '@react-three/drei/core/OrbitControls';
 import { GizmoHelper } from '@react-three/drei/core/GizmoHelper';
 import { useThree, useFrame, Canvas, type ThreeElements } from '@react-three/fiber';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { RefreshCw, MoveVertical, Move, PenLine, Trash2, ArrowLeftRight, Aperture, Eye } from 'lucide-react';
+import { RefreshCw, MoveVertical, Move, PenLine, Trash2, ArrowLeftRight, Aperture, Eye, Box } from 'lucide-react';
 import {
   type DoorGroup, engineLoad, entryGate, sceneSwap, useAppStore, shapeById, useStoreFields, ViewMode, type VirtualFace, childPanelsOf, vfOfPanel, type CavityPick,
   type XformDelta, applyXformDelta, hostedDrawerShapeIds, rigidXformMap, Tool, type Shape, CameraType, type SceneToolStatus, type GuideKey, type PanelGroup, type DrawerRail, type RailSize,
-  sidebarNavBack, useLeftInset, leftInsetNow, leftVisualInset, RT_EDGE, leaveFocus, moduleIds, focusBlurred,
+  sidebarNavBack, useLeftInset, leftInsetNow, leftVisualInset, RT_EDGE, leaveFocus, moduleIds, focusBlurred, focusSoloed,
 } from './store';
 import {
   type DoorMemberRect, doorMembersOf, doorPlaneAxes, isDoorPanel, splitDoorAtPanel, collectDoorCuts, DOOR_THICKNESS, confirmDoorPick, doorSlabPolygon,
@@ -3319,7 +3319,7 @@ function MoveRefPanelPicker({ shapes }: { shapes: any[] }) {
     if (!active) return;
     const canvas = gl.domElement;
     const handler = (ev: MouseEvent) => {
-      if (ev.button !== 0) return;
+      if (ev.button !== 0 || PRESS.turned) return;
       if (_hoveredDot?.visible && _hoveredDot.parent) return;   // hedef KÖŞE tıklandı: hedef panel değişmesin (köşe eski panelin, panel öndeki olurdu)
       const rect = canvas.getBoundingClientRect();
       const ndcX = ((ev.clientX - rect.left) / rect.width) * 2 - 1;
@@ -5600,13 +5600,38 @@ function SceneShapes({ controlsRef }: { controlsRef: React.ComponentProps<typeof
    yalnız hafifçe loş; modülün çevresine yumuşak bir ayrılma gölgesi düşer (modülün silüeti küçük bir maskeye çizilip yumuşatılır). Hepsinin gücü
    tek değerdir: `focusLevel` 1…100 (FocusControl: kaydırıcı + değer kutusu; saklanır).
    TAM SAHNE  F9 / düğme (`focusBlur`) ya da kaydırıcı 0: modül düzenlemesi açık kalır, sahnenin gerisi yerinde ve net çizilir; tıklama yine yalnız modülde.
+   İZOLE  Shift+F9 / düğme (`focusSolo`, Goker, 22 Ara 2026: "focus yanına bir düğme koy her şeyi izole etsin sadece seçili olan kalsın"): arka plan sahnenin
+              boş rengine yumuşakça erir; geçiş bitince yalnız modül, tek geçişte çizilir (öteki modüllerin gölgesi de kalkar).
    Dokular yalnız odaktayken vardır; çıkınca bırakılır. Tıklama: odakta arka plandaki nesneler olay almaz (R3F `events.filter`). */
 const FOCUS = { ms: 520, camMs: 720, /** odaktaki modülün ekranda bırakacağı pay */ pad: 1.24, /** modülle aynı uzaklıktaki komşunun payı (0…1) */ near: 0.6,
   // Aşağıdakiler vurgu 100 iken; `focusLevel` ile doğrusal ölçeklenir.
   /** dağılma dairesi (yarıçap / tuval yüksekliği) */ blur: 0.021, /** arka planın kalan ışığı */ light: [0.74, 0.735, 0.72], /** renk solması */ fade: 0.4,
   /** köşelerde ek kararma */ vignette: 0.12, /** ayrılma gölgesi: koyuluk · yarıçap ve aşağı kayma (tuval yüksekliğine oran) */ halo: 0.44, haloR: 0.02, haloDrop: 0.006 } as const;
 interface FocusTargets { full: THREE.WebGLRenderTarget | null; bg: THREE.WebGLRenderTarget; a: THREE.WebGLRenderTarget; b: THREE.WebGLRenderTarget; m: THREE.WebGLRenderTarget; tiny: THREE.WebGLRenderTarget }
-const focusFx = { id: null as string | null, k: 0, t: 0, bg: new Set<THREE.Object3D>(), mod: [] as THREE.Object3D[] };
+const focusFx = { id: null as string | null, k: 0, /** izole oranı (0…1) */ s: 0, /** gölge haritası yalnız modülle çizildi */ alone: false, t: 0, bg: new Set<THREE.Object3D>(), mod: [] as THREE.Object3D[] };
+/* DÖNDÜRME ≠ TIKLAMA (Goker, 22 Ara 2026: "panel moduna geçince … basılı tutuyorsam farenin sol tıkıyla paneli seçme, döndürme hareketi yaptığını
+   ayrıştır"). Tarayıcı, sürükleyip bıraktıktan sonra da `click` yollar → döndürme biterken imlecin altındaki panel seçiliyordu. Tuvalde basılan fare
+   birkaç pikselden fazla oynarsa ya da (Panel kipinde) uzun basılırsa bu bir kamera hareketidir: bırakılana dek sahne nesneleri olay almaz (ne seçim ne
+   üzerine gelme vurgusu). Tutamaklar / kendi sürüklemesini yapan araçlar işaretçiyi yakalar ya da pencereyi dinler: etkilenmez. */
+const PRESS = { on: false, turned: false, x: 0, y: 0, t: 0, slop: 4 };
+const PRESS_SLOP = 4, PRESS_SLOP_TOUCH = 10, PRESS_HOLD_MS = 450;
+function watchPress(canvas: HTMLCanvasElement): () => void {
+  let clear = 0;
+  return listen(window, {
+    pointerdown: (e: PointerEvent) => {
+      clearTimeout(clear);
+      Object.assign(PRESS, { on: e.target === canvas, turned: false, x: e.clientX, y: e.clientY, t: e.timeStamp, slop: e.pointerType === 'touch' ? PRESS_SLOP_TOUCH : PRESS_SLOP });
+    },
+    pointermove: (e: PointerEvent) => { if (PRESS.on && !PRESS.turned && Math.hypot(e.clientX - PRESS.x, e.clientY - PRESS.y) > PRESS.slop) PRESS.turned = true; },
+    pointerup: (e: PointerEvent) => {
+      if (!PRESS.on) return;
+      PRESS.on = false;
+      if (useAppStore.getState().panelSelectMode && e.timeStamp - PRESS.t > PRESS_HOLD_MS) PRESS.turned = true;
+      clear = window.setTimeout(() => { PRESS.turned = false; }, 60);   // `click` bırakmanın hemen ardından gelir; sonra üzerine gelme yine çalışsın
+    },
+    pointercancel: () => { PRESS.on = false; PRESS.turned = false; },
+  }, true);
+}
 /** Doku tuvalle AYNI görüntüyü tutsun: three, "XR hedefi" işaretli dokuya tuvaldeki gibi ton eşlemeli + sRGB yazar (yoksa renkler kayardı).
  *  Aynı gölgelendirici programları kullanılır → odağa girerken derleme beklemesi yok. */
 function screenTarget(w: number, h: number, samples: number): THREE.WebGLRenderTarget {
@@ -5662,12 +5687,13 @@ const focusQuad = (() => {
           gl_FragColor = vec4(a); }` });
     // w = kalan ışık · g = (renk doygunluğu, köşe kararması, gölge koyuluğu) · h = yumuşatılmış silüet (alfa), ho = gölgenin kayması
     const mix = new THREE.ShaderMaterial({ ...flags, transparent: true, vertexShader: vs,
-      uniforms: { t: { value: null }, h: { value: null }, o: { value: 1 }, k: { value: 0 }, w: { value: new THREE.Vector3(1, 1, 1) }, g: { value: new THREE.Vector3(1, 0, 0) }, ho: { value: new THREE.Vector2() } },
-      fragmentShader: `uniform sampler2D t, h; uniform float o, k; uniform vec3 w, g; uniform vec2 ho; varying vec2 v;
+      uniforms: { s: { value: 0 }, c0: { value: new THREE.Vector3(1, 1, 1) }, t: { value: null }, h: { value: null }, o: { value: 1 }, k: { value: 0 }, w: { value: new THREE.Vector3(1, 1, 1) }, g: { value: new THREE.Vector3(1, 0, 0) }, ho: { value: new THREE.Vector2() } },
+      fragmentShader: `uniform sampler2D t, h; uniform float o, k, s; uniform vec3 w, g, c0; uniform vec2 ho; varying vec2 v;
         float n(vec2 p){ return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
         void main(){ vec3 c = texture2D(t, v).rgb, d = mix(vec3(dot(c, vec3(0.299, 0.587, 0.114))), c, g.x) * w;
           d *= 1.0 - g.y * smoothstep(0.25, 0.75, length(v - 0.5));
           if (g.z > 0.0) d *= 1.0 - g.z * smoothstep(0.0, 0.85, texture2D(h, v + ho).a);
+          d = mix(d, c0, s);
           gl_FragColor = vec4(mix(c, d, k) + (n(gl_FragCoord.xy) - 0.5) / 255.0, o); }` });   // taneleme: yumuşak geçişte bant izi kalmasın
     const tri = new THREE.BufferGeometry();
     tri.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 3, -1, 0, -1, 3, 0]), 3));
@@ -5701,11 +5727,13 @@ function MainPass() {
   const drop = useCallback(() => { const t = targets.current; targets.current = null; if (t) for (const x of Object.values(t)) x?.dispose(); }, []);
   useEffect(() => {
     const top = (o: THREE.Object3D): THREE.Object3D => { let x = o; while (x.parent && x.parent !== scene) x = x.parent; return x; };
+    const unpress = watchPress(gl.domElement);
     setEvents({ filter: hits => {
+      if (PRESS.turned) return [];   // kamera döndürülüyor / kaydırılıyor
       const st = useAppStore.getState();
       if (!st.focusId || !focusFx.bg.size) return hits;
       // Tam sahne: modülün önünde duran net bir komşuya tıklamak arkasındaki paneli seçmesin.
-      if (!focusBlurred(st) && hits[0]) { const o = top(hits[0].object); if (focusFx.bg.has(o) && rootShape(o) !== null) return []; }
+      if (!focusBlurred(st) && !focusSoloed(st) && hits[0]) { const o = top(hits[0].object); if (focusFx.bg.has(o) && rootShape(o) !== null) return []; }
       return hits.filter(h => !focusFx.bg.has(top(h.object)));
     } });
     // Boşluğa (flu arka plana) çift tık: odaktan çıkar. Katalogdan düzenlenen modülde çıkış yalnız Save / Cancel ile.
@@ -5725,19 +5753,34 @@ function MainPass() {
       const sel = st.selectedShapeId;
       if (!st.shapes.some(x => x.id === id) || !sel || (sel !== id && !moduleIds(id, st.shapes).has(sel)) || d.spaceOpen || d.catOpen || d.catPlacing || st.viewMode === ViewMode.RENDER) st.setFocus(null);
     };
-    const u1 = useAppStore.subscribe((s, p) => { if (s.focusId !== p.focusId || s.focusBlur !== p.focusBlur || s.focusLevel !== p.focusLevel) invalidate(); if (s.focusId && (s.shapes !== p.shapes || s.selectedShapeId !== p.selectedShapeId || s.viewMode !== p.viewMode)) check(); });
+    const u1 = useAppStore.subscribe((s, p) => { if (s.focusId !== p.focusId || s.focusBlur !== p.focusBlur || s.focusLevel !== p.focusLevel || s.focusSolo !== p.focusSolo) invalidate(); if (s.focusId && (s.shapes !== p.shapes || s.selectedShapeId !== p.selectedShapeId || s.viewMode !== p.viewMode)) check(); });
     const u2 = useDraft.subscribe((s, p) => { if (s.spaceOpen !== p.spaceOpen || s.catOpen !== p.catOpen || s.catPlacing !== p.catPlacing) check(); });
     focusFx.t = performance.now(); focusFx.k = 0;
-    return () => { u1(); u2(); gl.domElement.removeEventListener('dblclick', dbl); setEvents({ filter: undefined }); focusFx.k = 0; focusFx.bg.clear(); focusFx.mod = []; drop(); };
+    return () => { u1(); u2(); unpress(); gl.domElement.removeEventListener('dblclick', dbl); setEvents({ filter: undefined }); focusFx.k = 0; focusFx.s = 0; focusFx.bg.clear(); focusFx.mod = []; drop(); };
   }, [gl, scene, get, setEvents, invalidate, drop]);
   useFrame(({ camera }) => {
-    const st = useAppStore.getState(), want = focusBlurred(st) ? 1 : 0, now = performance.now(), dt = Math.min(50, now - focusFx.t);
+    const st = useAppStore.getState(), solo = focusSoloed(st) ? 1 : 0, want = solo || focusBlurred(st) ? 1 : 0, now = performance.now(), dt = Math.min(50, now - focusFx.t);
     focusFx.t = now;
     if (st.focusId && !st.drawerEdit) focusFx.id = st.focusId;
-    if (focusFx.k !== want) {
+    if (focusFx.k !== want || focusFx.s !== solo) {
       const calm = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-      focusFx.k = calm ? want : want ? Math.min(1, focusFx.k + dt / FOCUS.ms) : Math.max(0, focusFx.k - dt / FOCUS.ms);
+      const go = (v: number, to: number) => (calm ? to : to > v ? Math.min(to, v + dt / FOCUS.ms) : Math.max(to, v - dt / FOCUS.ms));
+      // Tam sahneden izoleye: karışacak odaklı görüntü baştan boş zemindir; tam sahneye dönerken de öyle kalır (arada flu görünüm belirmez).
+      if (solo && focusFx.k <= 0) focusFx.s = 1;
+      focusFx.k = go(focusFx.k, want);
+      if (want || focusFx.k <= 0) focusFx.s = go(focusFx.s, solo);
       invalidate();
+    }
+    // İZOLE (geçiş bitti): yalnız modül, tek geçişte. Gölge haritası da yalnız onunla; çıkınca bütün sahneyle yenilenir.
+    const alone = !!solo && focusFx.k >= 1 && focusFx.s >= 1 && !!focusFx.id;
+    if (alone !== focusFx.alone) { focusFx.alone = alone; gl.shadowMap.needsUpdate = true; }
+    if (alone) {
+      if (targets.current) drop();
+      splitFocus(scene, focusFx.id!);
+      const hid = [...focusFx.bg].filter(o => o.visible), auto = gl.autoClear;
+      hid.forEach(o => { o.visible = false; });
+      try { gl.autoClear = true; gl.render(scene, camera); } finally { gl.autoClear = auto; hid.forEach(o => { o.visible = true; }); }
+      return;
     }
     if (focusFx.k <= 0 || !focusFx.id) {
       if (targets.current) drop();
@@ -5795,7 +5838,9 @@ function MainPass() {
       Q.soft.uniforms.t.value = T.m.texture; Q.soft.uniforms.d.value.set(hr / bw, 0); quad(Q.soft, T.a);
       Q.soft.uniforms.t.value = T.a.texture; Q.soft.uniforms.d.value.set(0, hr / bh); quad(Q.soft, T.m);
       const u = Q.mix.uniforms;
-      u.t.value = T.b.texture; u.h.value = T.m.texture; u.o.value = 1; u.k.value = e; u.ho.value.set(0, FOCUS.haloDrop);
+      u.t.value = T.b.texture; u.h.value = T.m.texture; u.o.value = 1; u.k.value = e; u.s.value = focusFx.s * focusFx.s * (3 - 2 * focusFx.s);
+      if (back instanceof THREE.Color) { const c0 = back.getRGB({ r: 0, g: 0, b: 0 }, THREE.SRGBColorSpace); u.c0.value.set(c0.r, c0.g, c0.b); }
+      u.ho.value.set(0, FOCUS.haloDrop);
       u.w.value.set(1 - lv * (1 - FOCUS.light[0]), 1 - lv * (1 - FOCUS.light[1]), 1 - lv * (1 - FOCUS.light[2]));
       u.g.value.set(1 - lv * FOCUS.fade, lv * FOCUS.vignette, lv * FOCUS.halo);
       quad(Q.mix, null);
@@ -5891,7 +5936,8 @@ function FocusCamera() {
  *  Son ayarlanan değer saklanır. Kaydırıcı klavye odağı almaz (Esc / Delete sahnede kalır). Katalogdan açılan geçici modülde yok. */
 function FocusControl() {
   const on = useAppStore(s => !!s.focusId && !s.tempBodyId && !s.drawerEdit && s.viewMode !== ViewMode.RENDER);
-  const active = useAppStore(s => s.focusBlur), level = useAppStore(s => s.focusLevel), setLevel = useAppStore(s => s.setFocusLevel), setActive = useAppStore(s => s.setFocusBlur);
+  const solo = useAppStore(s => s.focusSolo), setSolo = useAppStore(s => s.setFocusSolo);
+  const active = useAppStore(s => s.focusBlur && !s.focusSolo), level = useAppStore(s => s.focusLevel), setLevel = useAppStore(s => s.setFocusLevel), setActive = useAppStore(s => s.setFocusBlur);
   const [draft, setDraft] = useState<string | null>(null), track = useRef<HTMLDivElement>(null), from = useRef(0);
   if (!on) return null;
   const shown = active ? level : 0;
@@ -5909,6 +5955,11 @@ function FocusControl() {
         onMouseDown={e => e.preventDefault()} onClick={() => setActive(!active)}
         className={`h-[26px] px-2.5 rounded-[7px] flex items-center gap-1.5 text-[11.5px] font-medium transition-colors ${active ? 'bg-white text-[#c2410c] shadow-[0_0_0_1px_#e3ddd4,0_1px_2px_rgba(40,30,20,0.1)]' : 'text-stone-500 hover:text-stone-800'}`}>
         {active ? <Aperture size={13} strokeWidth={2} /> : <Eye size={13} strokeWidth={2} />}Focus
+      </button>
+      <button type="button" aria-pressed={solo} data-focus-solo="" title={solo ? 'Isolated — click to bring the rest of the scene back (Shift+F9)' : 'Isolate — show only this module, hide everything else (Shift+F9)'}
+        onMouseDown={e => e.preventDefault()} onClick={() => setSolo(!solo)}
+        className={`h-[26px] px-2.5 rounded-[7px] flex items-center gap-1.5 text-[11.5px] font-medium transition-colors ${solo ? 'bg-white text-[#c2410c] shadow-[0_0_0_1px_#e3ddd4,0_1px_2px_rgba(40,30,20,0.1)]' : 'text-stone-500 hover:text-stone-800'}`}>
+        <Box size={13} strokeWidth={2} />Isolate
       </button>
       <div className="relative h-[26px] w-[178px] rounded-[7px] bg-white overflow-hidden flex" style={{ boxShadow: '0 0 0 1px #e3ddd4' }}>
         <div ref={track} role="slider" aria-label="Emphasis strength" aria-valuemin={0} aria-valuemax={100} aria-valuenow={shown} data-focus-slider="" title="Emphasis strength — drag; 0 shows the whole scene sharp"

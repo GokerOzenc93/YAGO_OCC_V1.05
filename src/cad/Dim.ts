@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { create } from 'zustand';
-import { moduleIds, focusBlurred, useAppStore, ViewMode, type Shape, type SceneToolStatus } from './store';
+import { moduleIds, focusBlurred, focusSoloed, useAppStore, ViewMode, type Shape, type SceneToolStatus } from './store';
 import { getFacesAndGroups, getShapeMatrix, groupIndexOfFace } from './Geometry';
 import { useDraft, cancelCommand as cancelDraftCommand, fmt, matchOpt, SNAP_LABEL, type CmdView, type Opt, type SnapKind } from './Draft';
 import { panelStepMatrix } from './PanelEngine';
@@ -238,7 +238,7 @@ let _rctx: RCtx | null = null, _rctxIso: unknown = null, _rctxFocus: string | nu
 /** Çözüm bağlamı: şekil başına matris / geometri (panel geometrisi üst gövdenin yerelindedir → dünyası gövdenin matrisi). */
 export function rctx(shapes: Shape[] = useAppStore.getState().shapes): RCtx {
   const ds = useDraft.getState(), iso = ds.isolate, pv = ds.bodyPreview;
-  const app = useAppStore.getState(), focus = focusBlurred(app) ? app.focusId : null;   // tam sahne görünümünde komşu modüllere de ölçü alınır
+  const app = useAppStore.getState(), focus = focusBlurred(app) || focusSoloed(app) ? app.focusId : null;   // tam sahne görünümünde komşu modüllere de ölçü alınır
   if (_rctx && _rctx.shapes === shapes && _rctxIso === iso && _rctxFocus === focus) return _rctx;
   const own = focus ? moduleIds(focus, shapes) : null;   // odakta yalnız o modülün kenarları yakalanır
   const byId = new Map(shapes.map(s => [s.id, s])), all = new Map<string, Src>(), srcs: Src[] = [];
