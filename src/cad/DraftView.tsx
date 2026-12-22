@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Line, Html } from '@react-three/drei';
+import { Line } from '@react-three/drei/core/Line';
+import { Html } from '@react-three/drei/web/Html';
 import { useThree, useFrame } from '@react-three/fiber';
 import { useAppStore, OrthoMode, SnapType, type Shape, type SketchFeature, childPanelsOf, moduleIds, focusBlurred, requestRebuild, shapeById, vfOfPanel } from './store';
 import {

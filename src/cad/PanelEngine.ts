@@ -6,7 +6,7 @@ import {
 } from './store';
 import {
   type AxisLetter, type ExtrudeStep, type RotateTransformStep, type TransformStep, applyExtrudeSteps, mapAxisToVfLocal, applyTransformSteps, getUnifiedSteps, matchReferenceFace, resolveReferenceFacePlane, stepRefTargets,
-  applySketchFeatures, liveSketchFeatures, postExtrudeStepsOf, sketchFeaturesKey, sketchVarsOf, maxAxis,
+  applySketchFeatures, liveSketchFeatures, postExtrudeStepsOf, sketchFeaturesKey, sketchVarsOf, maxAxis, shapeMaxTolerance,
 } from './Geometry';
 import {
   type RotOp, applyRailExt, applyQuickBand, applyQuickEdges, seedIntoBand, clipRegionToRailStrip, railLandingOnBody, computeFaceComponentContour, computeFreeRegionLocal, convexHull2D,
@@ -320,11 +320,7 @@ const volOf = (measureVolume: (s: any) => number, x: any): number => { try { ret
 /** Katının "kiri": en büyük köşe / kenar / yüz toleransı (mm); sıfır alanlı (dejenere) yüzü varsa 1000 eklenir. ≤ CLEAN_TOL → temiz. */
 const CLEAN_TOL = 0.05;
 function shapeDirt(x: any, measureArea: (f: any) => number): number {
-  const oc = (window as any).__ocInstance;
-  let a: any = null, tol = 0;
-  try { a = new oc.ShapeAnalysis_ShapeTolerance(); tol = a.Tolerance(x.wrapped, 1, oc.TopAbs_ShapeEnum.TopAbs_SHAPE) as number; }
-  catch { tol = 0; }
-  finally { try { a?.delete(); } catch { /* bırakılmış */ } }
+  const tol = shapeMaxTolerance(x);
   let degenerate = false;
   try { for (const f of x.faces as any[]) if (!(measureArea(f) > 0.01)) { degenerate = true; break; } } catch { degenerate = true; }
   return tol + (degenerate ? 1000 : 0);

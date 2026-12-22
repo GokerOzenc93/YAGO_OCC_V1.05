@@ -7,11 +7,11 @@
    · İŞÇİ — dosyanın sonundaki önyükleme (yalnız işçi kapsamında çalışır).
    Çekirdek store'a / pencereye dokunmaz; OCC örneği parametre olarak gelir. Katı, iş parçacıkları arasında BinTools ikili biçimiyle taşınır. */
 import * as THREE from 'three';
-import initOpenCascade from 'opencascade.js';
+import initOpenCascade from './Occ';
 import { Plane, cast, draw, makeCylinder, setOC } from 'replicad';
 
 export type V3 = [number, number, number];
-/** OCC (opencascade.js) örneği ve replicad katısı tipsizdir (paket tipleri bu sürümde kullanılmıyor): tek yerde adlandırılır. */
+/** OCC (Occ.ts) örneği ve replicad katısı tipsizdir (paket tipleri bu sürümde kullanılmıyor): tek yerde adlandırılır. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export type Occ = any;
 // eslint-disable-next-line @typescript-eslint/no-explicit-any

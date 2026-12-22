@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react';
 import { type Shape, useStoreFields, useAppStore, requestRebuild, sceneSwap } from './store';
 import { Toolbar, Sidebar, ParametersPanel, CommandKeys, StatusBar, ErrorBoundary } from './Ui';
-import { initReplicad, listen } from './Geometry';
+import { listen } from './Geometry';
 import Scene from './Scene';
 import { AssemblyPanel } from './Assembly';
 import { AccessoriesPanel, DrawerDoorStep, BayStage, DrawerWorkshopBar } from './Accessories';
@@ -11,10 +11,9 @@ import { SpacePanel, SideTabs } from './Space';
 import { MaterialsPanel } from './Materials';
 import { CatalogDock, ModuleEditBar } from './Catalog';
 import { setCatOpen, useDraft } from './Draft';
-import { loadAccessoryLibrary } from './AccessoryService';
-import { seedConnectorSample } from './ConnectorService';
 import { type DocJob, closeDrawing, openJobDrawing, saveProject, useDoc } from './ProjectFile';
-import { cloudLib, useLibSync } from '../Cloud';
+import { useLibSync } from '../Cloud';
+import { cadReady } from './CadBoot';
 // Yan etki: rebuild motoru store'a kaydolur (bkz. store.requestRebuild).
 import './PanelEngine';
 
@@ -26,24 +25,6 @@ const panelSetsByParent = (shapes: Shape[]) => {
   }
   return m;
 };
-
-/* AÇILIŞ (uygulama ömründe bir kez): OpenCascade + kütüphaneler. Kütüphaneler önce BULUTTAN çekilir (varsayılanlar + firmanın kayıtları yerel
-   IndexedDB'ye iner), sonra her zamanki gibi yüklenir. Hazır (koddan gelen) kayıtların eklenmesi sırasında yazılanlar buluta gönderilmez. */
-let _ready: Promise<void> | null = null;
-function cadReady(): Promise<void> {
-  return (_ready ??= (async () => {
-    const st = useAppStore.getState();
-    st.setOpenCascadeLoading(true);
-    const occ = initReplicad().catch(err => console.error('Failed to preload OpenCascade:', err));
-    const lib = (async () => {
-      await cloudLib.pull('aksesuar'); await cloudLib.pull('malzeme');
-      // Kütüphane yüklenince ilk açılışa özel örnek bağlayıcı ("Connector 1") eklenir.
-      await cloudLib.quiet(() => loadAccessoryLibrary().then(seedConnectorSample));
-    })().catch(err => console.error('Failed to load the accessory library:', err));
-    await Promise.all([occ, lib]);
-    st.setOpenCascadeLoading(false);
-  })());
-}
 
 /** CAD ekranı. `job` = ERP'deki ana liste satırı: çizim ona açılır ve ona kaydedilir; `onExit` panele döner. */
 export default function CadApp({ job, onExit }: { job: DocJob; onExit: () => void }) {

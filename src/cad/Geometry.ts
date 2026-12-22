@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import initOpenCascade from 'opencascade.js';
+import initOpenCascade from './Occ';
 import { Plane, type Shape3D, cast, draw, iterTopo, makePolygon, makeSolid, measureVolume, setOC } from 'replicad';
 import { type BrepTriInfo, cutShape, geometryFromMeshData, meshDataOf } from './CutWorker';
 import {
@@ -588,17 +588,41 @@ export const createReplicadBoxAt = async (min: ArrayLike<number>, max: ArrayLike
 /** DERİN kopya (yeni TShape). replicad `clone()` yüzeyseldir (aynı TShape'i paylaşır) ve OCC boolean'ı girdilerinin köşe / kenar
  *  toleransını YERİNDE büyütebilir: teğete yakın tek bir kesişim gövde katısının toleransını 0 → 7,4 mm yapıyordu (ölçüldü); o andan sonra
  *  gövdeyle ve ondan türeyen panellerle yapılan kesimler 7 mm içindeki her şeyi "çakışık" sayıp sessizce boş dönüyordu. Uzun ömürlü katı
- *  (gövde, kardeş panel, önbellekteki katı) boolean'a bu kopyayla girer. Kopyalanamazsa katı aynen döner. */
+ *  (gövde, kardeş panel, önbellekteki katı) boolean'a bu kopyayla girer. Kopyalanamazsa katı aynen döner.
+ *  Kopya birim dönüşümle (BRepBuilderAPI_Transform, Copy = true) alınır: geometri ve bütün alt şekiller yeniden kurulur, toleranslar aynen taşınır
+ *  (BRepBuilderAPI_Copy ile aynı sonuç; o sınıf replicad'in OCC derlemesinde yok — Occ.ts). */
 export function deepCopyShape<T>(shape: T): T {
   const oc = window.__ocInstance, w = (shape as any)?.wrapped;
   if (!oc || !w) return shape;
-  let cp: any = null;
+  let cp: any = null, unit: any = null;
   try {
-    cp = new oc.BRepBuilderAPI_Copy_2(w, true, false);
+    unit = new oc.gp_Trsf_1();
+    cp = new oc.BRepBuilderAPI_Transform_2(w, unit, true);
     const out = cast(cp.Shape()) as any;
     return out?.wrapped && out.constructor === (shape as any).constructor ? out : shape;
   } catch { return shape; }
-  finally { try { cp?.delete(); } catch { /* sarmalayıcı zaten bırakılmış */ } }
+  finally {
+    try { cp?.delete(); } catch { /* sarmalayıcı zaten bırakılmış */ }
+    try { unit?.delete(); } catch { /* bırakılmış */ }
+  }
+}
+/** Katının en büyük toleransı (mm): bütün köşe, kenar ve yüzlerinin toleranslarının en büyüğü (ShapeAnalysis_ShapeTolerance'ın "en büyük" kipiyle
+ *  aynı değer; o sınıf replicad'in OCC derlemesinde yok — Occ.ts). Okunamazsa 0. */
+export function shapeMaxTolerance(shape: unknown): number {
+  const oc = window.__ocInstance, w = (shape as any)?.wrapped;
+  if (!oc || !w) return 0;
+  const E = oc.TopAbs_ShapeEnum;
+  let tol = 0;
+  const scan = (kind: unknown, read: (s: any) => number) => {
+    const it = new oc.TopExp_Explorer_2(w, kind, E.TopAbs_SHAPE);
+    try { for (; it.More(); it.Next()) { const t = read(it.Current()); if (t > tol) tol = t; } } finally { it.delete(); }
+  };
+  try {
+    scan(E.TopAbs_VERTEX, x => oc.BRep_Tool.Tolerance_3(oc.TopoDS.Vertex_1(x)));
+    scan(E.TopAbs_EDGE, x => oc.BRep_Tool.Tolerance_2(oc.TopoDS.Edge_1(x)));
+    scan(E.TopAbs_FACE, x => oc.BRep_Tool.Tolerance_1(oc.TopoDS.Face_1(x)));
+  } catch { /* okunamayan alt şekil: o ana dek bulunan değer */ }
+  return tol;
 }
 /** Çok araçlı tek boolean: base − (tüm araçlar) tek BRepAlgoAPI_Cut (SetTools). 16 delikte ardışık cut 958 ms → 119 ms.
  *  Glue (commonFace) kesimi atlıyor → kullanılmaz. `simplify` = eş-düzlem yüzleri birleştir. 3B katı değilse fırlatır. */

@@ -1,6 +1,12 @@
 import * as THREE from 'three';
 import React, { useMemo, useRef, useEffect, useState, useCallback, useLayoutEffect } from 'react';
-import { Line, TransformControls, PerspectiveCamera, OrthographicCamera, Html, OrbitControls, GizmoHelper } from '@react-three/drei';
+import { Line } from '@react-three/drei/core/Line';
+import { TransformControls } from '@react-three/drei/core/TransformControls';
+import { PerspectiveCamera } from '@react-three/drei/core/PerspectiveCamera';
+import { OrthographicCamera } from '@react-three/drei/core/OrthographicCamera';
+import { Html } from '@react-three/drei/web/Html';
+import { OrbitControls } from '@react-three/drei/core/OrbitControls';
+import { GizmoHelper } from '@react-three/drei/core/GizmoHelper';
 import { useThree, useFrame, Canvas, type ThreeElements } from '@react-three/fiber';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { RefreshCw, MoveVertical, Move, PenLine, Trash2, ArrowLeftRight, Aperture, Eye } from 'lucide-react';
