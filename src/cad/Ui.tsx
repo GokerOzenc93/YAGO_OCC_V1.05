@@ -6,7 +6,7 @@ import * as THREE from 'three';
 import { useFrame, useThree } from '@react-three/fiber';
 import {
   useStoreFields, shapeById, ViewMode, type Shape, Tool, useAppStore, type SceneToolStatus, type NavEntry, useSidebarNav, navLevelsOf,
-  sidebarNavBack, escapeOwners, CHROME_H, useChrome, PANEL_SLIDE, playPanelEntrance, frameStats, liveFrames, frameKicks, canvasSnapshot, entryGate, PLACEMENTS, placementOf, setBodyPlacement,
+  sidebarNavBack, escapeOwners, CHROME_H, useChrome, PANEL_SLIDE, playPanelEntrance, frameStats, liveFrames, frameKicks, canvasSnapshot, leaveFocus, moduleIds, entryGate, PLACEMENTS, placementOf, setBodyPlacement,
 } from './store';
 import {
   createReplicadBox, convertReplicadToThreeGeometry, type ModParam, type ParamRule, type ParamType,
@@ -1006,13 +1006,13 @@ function useModeGuide(): SceneToolStatus | null {
 
 /** Araç yokken: seçime göre bir sonraki doğal adım (soluk, tek satır). Çizim yüzündeyken yok (çizimin kendi satırı var). */
 function useIdleHint(): string | null {
-  const s = useStoreFields('shapes', 'selectedShapeId', 'panelSelectMode', 'selectedPanelRow');
+  const s = useStoreFields('shapes', 'selectedShapeId', 'panelSelectMode', 'selectedPanelRow', 'focusId', 'tempBodyId');
   const sketching = useDraft(d => d.activePlane !== 'ground' || !!d.session);
   if (sketching) return null;
   if (!s.shapes.length) return 'Add a body from the toolbar to start';
-  if (!s.selectedShapeId) return 'Click a body';
-  if (!s.panelSelectMode) return 'Double-click to edit panels';
-  if (!s.selectedPanelRow) return 'Click a panel to work on it';
+  if (!s.selectedShapeId) return s.panelSelectMode ? 'Click a panel' : 'Click a module';
+  if (!s.panelSelectMode) return 'Module selected · double-click it to edit its panels';
+  if (!s.selectedPanelRow) return s.tempBodyId ? 'Click a panel to work on it · Save or Cancel in the panel' : s.focusId ? 'Click a panel to work on it · Esc to leave' : 'Click a panel to work on it';
   if (typeof s.selectedPanelRow === 'string' && s.selectedPanelRow.startsWith('vf-')) return null;
   return null;
 }
@@ -1166,7 +1166,14 @@ export const FrameDriver: React.FC<{ main?: boolean }> = ({ main = false }) => {
         const h = shadowSig(scene);
         if (h !== s.shadowH) { s.shadowH = h; gl.shadowMap.needsUpdate = true; }
       };
-      canvasSnapshot.fn = (type, q) => { const r = get(); r.gl.render(r.scene, r.camera); return r.gl.domElement.toDataURL(type, q); };
+      canvasSnapshot.fn = (type, q) => {
+        // Katalogdan düzenlenen geçici modül çizimin görüntüsüne girmez.
+        const r = get(), temp = useAppStore.getState().tempBodyId, own = temp ? moduleIds(temp) : null, hid = own ? r.scene.children.filter(o => o.visible && o.name.startsWith('shape-') && own.has(o.name.slice(6))) : [];
+        hid.forEach(o => { o.visible = false; });
+        r.gl.render(r.scene, r.camera); const url = r.gl.domElement.toDataURL(type, q);
+        hid.forEach(o => { o.visible = true; });
+        return url;
+      };
       if (import.meta.env.DEV) (window as unknown as { __yago3?: typeof get }).__yago3 = get;   // geliştirme: konsoldan sahne / çizici incelemesi
     }
     return () => {
@@ -1564,7 +1571,7 @@ export const Toolbar: React.FC<{ onOpenCatalog: () => void }> = ({ onOpenCatalog
 
   const handleAddBox = async (e?: React.MouseEvent) => {
     e?.preventDefault(); e?.stopPropagation();
-    if (useAppStore.getState().drawerEdit) return;   // çekmece atölyesinde sahneye başka gövde eklenmez
+    if (useAppStore.getState().drawerEdit || useAppStore.getState().tempBodyId) return;   // çekmece atölyesinde / katalog modülü düzenlenirken sahneye başka gövde eklenmez
     try {
       const w = 600, h = 600, d = 600;
       const rs = await createReplicadBox({ width: w, height: h, depth: d });
@@ -1623,12 +1630,10 @@ export const Toolbar: React.FC<{ onOpenCatalog: () => void }> = ({ onOpenCatalog
                 onBlur={e => paint(e.currentTarget, { borderColor: T.groupBorder, boxShadow: 'inset 0 1px 2px rgba(0,0,0,0.04)', background: '#f7f6f3' })} />
             </div>}
             {!phone && <CapSep m="0 6px" />}
+            <CapGroup label="Select"><SelectModeSeg panel={panelSelectMode} compact={phone} onPick={s.setPanelSelectMode} /></CapGroup>
+            <CapSep m="0 4px" />
             <CapGroup label="View">
               <ViewModeMenu mode={s.viewMode} onPick={s.setViewMode} />
-              {/* Seçim kipi Body ↔ Panel ve panel çizgileri — tel görünüş düğmesinin yanında. */}
-              <ToggleIconButton active={panelSelectMode} onClick={() => s.setPanelSelectMode(!panelSelectMode)}
-                title={panelSelectMode ? 'Selection: Panel — click to select whole bodies' : 'Selection: Body — click to select individual panels'}
-                icon={panelSelectMode ? 'select-panel' : 'select-body'} />
               <ToggleIconButton active={s.showOutlines} onClick={() => s.setShowOutlines(!s.showOutlines)}
                 title={s.showOutlines ? 'Panel outlines: on' : 'Panel outlines: off'} icon="outlines" />
             </CapGroup>
@@ -1713,6 +1718,29 @@ export const Toolbar: React.FC<{ onOpenCatalog: () => void }> = ({ onOpenCatalog
     </CapHideCtx.Provider>
   );
 };
+/** SEÇİM KİPİ (Goker, 22 Ara 2026: "panel seçim ve modül seçim modunun düğmesini daha anlaşılır hale getir"): iki kip yan yana, adlarıyla. Etkin olan
+ *  sahnedeki seçim rengini taşır — Module turuncu (bütün blok), Panel çelik mavisi (tek panel). Resim: aynı küp; bütünü dolu / yalnız bir yüzü dolu. */
+const SelectModeSeg: React.FC<{ panel: boolean; compact: boolean; onPick: (panel: boolean) => void }> = ({ panel, compact, onPick }) => (
+  <div role="radiogroup" aria-label="What a click selects" style={{ display: 'flex', gap: 2 }}>
+    {([[false, 'Module', '#c2410c', '#fff1e6', 'rgba(234,88,12,0.30)', 'Click selects the whole module · double-click it to edit its panels'],
+      [true, 'Panel', '#24506e', '#e6eff6', 'rgba(58,124,165,0.36)', 'Click selects a single panel']] as const).map(([v, label, ink, bg, ring, tip]) => {
+      const on = panel === v;
+      return (
+        <button key={label} type="button" role="radio" aria-checked={on} title={tip} data-select-mode={label.toLowerCase()} onClick={() => { if (!on) onPick(v); }}
+          className={`${ICON_BTN} cursor-pointer ${on ? '' : 'hover:bg-stone-100'}`}
+          style={{ height: 30, padding: compact ? '0 6px' : '0 10px 0 7px', gap: 6, fontFamily: UI_FONT, fontSize: 12, fontWeight: on ? 640 : 500, letterSpacing: TS.ls, whiteSpace: 'nowrap',
+            color: on ? ink : '#57534e', background: on ? bg : undefined, boxShadow: on ? `inset 0 0 0 1px ${ring}` : undefined }}>
+          <svg width={18} height={18} viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth={1.25} strokeLinejoin="round" aria-hidden>
+            <path d="M9 1.8 15.4 5v8L9 16.2 2.6 13V5z" fill="currentColor" fillOpacity={v ? 0 : 0.26} strokeOpacity={v ? 0.55 : 1} />
+            <path d="M2.6 5 9 8.2 15.4 5M9 8.2v8" strokeOpacity={v ? 0.55 : 1} />
+            {v && <path d="M2.6 5 9 8.2v8L2.6 13z" fill="currentColor" fillOpacity={0.7} />}
+          </svg>
+          {!compact && label}
+        </button>
+      );
+    })}
+  </div>
+);
 /** GÖRÜNÜM KİPİ MENÜSÜ: düğme etkin kipin ikonunu gösterir; basınca aşağı doğru dört kip açılır (dolu · tel · X-ray · gerçek zamanlı render). */
 const VIEW_MODES: [ViewMode, IconName, string, string][] = [
   [ViewMode.SOLID, 'view-solid', 'Solid', 'Shaded panels with edges'],
@@ -2253,8 +2281,8 @@ const EDGE_GLOW: React.CSSProperties = {
 const RESIZE_GRIP_BG = 'linear-gradient(135deg,transparent 50%,rgba(60,50,40,0.22) 50%,rgba(60,50,40,0.22) 58%,transparent 58%,'
   + 'transparent 72%,rgba(60,50,40,0.22) 72%,rgba(60,50,40,0.22) 80%,transparent 80%)';
 
-export const Sidebar: React.FC<{ parametersContent: React.ReactNode; assemblyContent: React.ReactNode; accessoriesContent?: React.ReactNode }> =
-  ({ parametersContent, assemblyContent, accessoriesContent }) => {
+export const Sidebar: React.FC<{ parametersContent: React.ReactNode; assemblyContent: React.ReactNode; accessoriesContent?: React.ReactNode; /** başlığın altında, gezinti çubuğunun üstünde (katalogdan düzenlenen modülün Cancel / Save çubuğu) */ topBar?: React.ReactNode }> =
+  ({ parametersContent, assemblyContent, accessoriesContent, topBar }) => {
   const { selectedShapeId, sidebarOpenTick, sidebarCloseTick } = useStoreFields('selectedShapeId', 'sidebarOpenTick', 'sidebarCloseTick');
   const [initial] = useState(readSidebarLayout);
   // Açılışta her zaman sola yaslı ve KAPALI başlar; kaydedilen kip yalnız yüzen panelin konum/boyutu için okunur.
@@ -2347,6 +2375,7 @@ export const Sidebar: React.FC<{ parametersContent: React.ReactNode; assemblyCon
       // Açık bir alt seviye (satır kartı, düzenleyici …) varsa Esc bir üst seviyeye döner; şerit ancak en üstteyken kapanır.
       // preventDefault: aynı basışta sahnenin Esc'i (gövde seçimini bırakma) çalışmasın.
       if (sidebarNavBack()) { e.preventDefault(); return; }
+      if (leaveFocus()) { e.preventDefault(); return; }   // odaktaki modül: önce odaktan çıkılır, şerit açık kalır
       setIsOpen(false); setIsPinned(false);
     };
     return listen(window, { keydown: onKey });
@@ -2404,6 +2433,7 @@ export const Sidebar: React.FC<{ parametersContent: React.ReactNode; assemblyCon
   // ÇEKMECE KASASI (atölye): şerit çekmece arayüzünün kendisi olur — sola yaslı, sabit, Accessories açık, GENİŞ (içinde kasanın sahnesi var:
   // 3B tuval ana ekrandan alınıp arayüzdeki sahne yuvasına oturur); sekme şeridi ve araç rayı gizli (her iş çekmece arayüzünden yapılır).
   const drawerWin = useAppStore(st => !!st.drawerEdit);
+  const opening = useAppStore(st => !!st.tempBodyId && !st.selectedShapeId);   // katalog modülü sahneye kuruluyor
   useEffect(() => { if (drawerWin) { dockSidebar(); setActiveTab('accessories'); } }, [drawerWin, dockSidebar]);
   const railWin = useAppStore(st => st.railEditOpen);
   const baseW = drawerWin ? Math.max(SIDEBAR_WIDTH, Math.min(DRAWER_DOCK_W, winW))
@@ -2522,12 +2552,13 @@ export const Sidebar: React.FC<{ parametersContent: React.ReactNode; assemblyCon
         {!railOff && <SidebarRail activeTab={activeTab} hasShape={!!selectedShapeId} />}
         <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column' }}>
           {/* NEREDEYİM: sekme › seviyeler; ‹ ve Esc bir üst seviyeye (KENAR ÇUBUĞU STANDARDI) */}
+          {topBar}
           {!drawerWin && <ContextBar />}
           <div className="custom-scrollbar bone-skin" style={SIDEBAR_SCROLL}>
             {tabPane('parameters', parametersContent,
               <EmptyState icon={<Icon name="params" size={30} />} title="No shape selected" description="Click a body in the 3D view" />)}
             {tabPane('assembly', assemblyContent,
-              <EmptyState icon={<Icon name="assembly" size={30} />} title="No body selected" description="Click a body in the 3D view" />)}
+              <EmptyState icon={<Icon name="assembly" size={30} />} title={opening ? 'Opening the module…' : 'No body selected'} description={opening ? 'Building its panels' : 'Click a body in the 3D view'} />)}
             {accessoriesContent && tabPane('accessories', accessoriesContent, null, false)}
           </div>
         </div>

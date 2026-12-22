@@ -7,7 +7,7 @@ import { RefreshCw, MoveVertical, Move, PenLine, Trash2, ArrowLeftRight } from '
 import {
   type DoorGroup, engineLoad, entryGate, sceneSwap, useAppStore, shapeById, useStoreFields, ViewMode, type VirtualFace, childPanelsOf, vfOfPanel, type CavityPick,
   type XformDelta, applyXformDelta, hostedDrawerShapeIds, rigidXformMap, Tool, type Shape, CameraType, type SceneToolStatus, type GuideKey, type PanelGroup, type DrawerRail, type RailSize,
-  sidebarNavBack, useLeftInset, leftVisualInset, RT_EDGE,
+  sidebarNavBack, useLeftInset, leftInsetNow, leftVisualInset, RT_EDGE, leaveFocus, moduleIds,
 } from './store';
 import {
   type DoorMemberRect, doorMembersOf, doorPlaneAxes, isDoorPanel, splitDoorAtPanel, collectDoorCuts, DOOR_THICKNESS, confirmDoorPick, doorSlabPolygon,
@@ -29,7 +29,7 @@ import {
   plinthRowKey, plinthSetsOf, isPlinthRow, finishPlinthEdit, plinthRegionOf, prismGeometry, bodyFrontAxis, bodyFaces, setBodyFaceRole, bodyFacesByRole,
   plinthLegsOf, applyPlinthFace,
 } from './PlinthService';
-import { LAYER_DEFAULT_COLOR, type LegAssemblyPart, type LegTone, accessoryGeometryNow, legAssembly, legKindOf, legRepParts, onAccessoryGeometry } from './AccessoryService';
+import { CABINET_LAYERS, LAYER_DEFAULT_COLOR, type LegAssemblyPart, type LegTone, accessoryGeometryNow, legAssembly, legKindOf, legRepParts, onAccessoryGeometry } from './AccessoryService';
 import {
   boxCenter, executeCavityExtrudeAt, executeCavityExtrudeToReference, groupBoundsPanelPredicate, isInteriorPanel, repickObstacles, collectObstacles,
   gridForObstacles, boxesSurface, rayCavityCandidates, GROUP_PANEL_THICKNESS, confirmVolumePick,
@@ -50,10 +50,11 @@ import { ErrorBoundary, FrameDriver, MONO_FONT, UI_FONT, useAutoDispose, useLive
 import { DimLayer, DraftLayer } from './DraftView';
 import { SpaceLayer } from './Space';
 import { RenderLayer, RenderBadge } from './RenderMode';
-import { useDraft } from './Draft';
-import { OWN_OBC, ensurePanelUV, matMaps, matTexture, panelRtMat, reliefOf, setRawEdge, useMatChain, useMats, usePanelChain } from './MaterialService';
+import { setCatOpen, setSpaceOpen, useDraft } from './Draft';
+import { OWN_OBC, ensurePanelUV, matMaps, matTexture, panelRtMat, reliefOf, setRawEdge, useMatChain, useMats, usePanelChain, usePanelLayer } from './MaterialService';
 import { MaterialPaintLayer } from './Materials';
 import { CatalogSceneLayer } from './Catalog';
+import { frontYaw } from './CatalogService';
 
 // ═════════════════════════════════════════════════ 1. SAHNE NESNELERİ ═════════════════════════════════════════════════
 /* Sahne nesneleri — şekil başına çizilenler: PanelDrawing, FaceOverlays (yüz / VF / hacim / kapak seçimi), ShapeWithTransform.
@@ -69,12 +70,18 @@ const PANEL_SELECT = {
   tint: '#4a7fae', mix: 0.7, emissive: '#141c24',
   edge: '#24506e', edgeExtra: 0.8,
 } as const;
+/** SEÇİLİ MODÜL (Modül kipi): bloğun tamamı marka turuncusuna çalar, dış hattı kalın turuncu — seçili PANELİN çelik mavisinden bir bakışta ayrılır. */
+const MODULE_SELECT = { tint: '#dd6420', mix: 0.74, emissive: '#000000', edge: '#b4460f', outline: '#ea580c', width: 2.6, fill: 0.13 } as const;
+/** Panel kipinde imlecin altındaki (henüz seçilmemiş) panel: seçim renginin çok açığı. */
+const PANEL_HOVER = { mix: 0.2, edge: '#4a7fae' } as const;
 const DOOR_SWING = {
   idle: '#9a9389', idleWidth: 0.75,
   active: '#24506e', activeWidth: 1.0,
 } as const;
 const SELECT_TINT = new THREE.Color(PANEL_SELECT.tint);
-const tintedPanelColor = (base: string | undefined) => `#${new THREE.Color(base || '#ffffff').lerp(SELECT_TINT, PANEL_SELECT.mix).getHexString()}`;
+const tintedPanelColor = (base: string | undefined, mix: number = PANEL_SELECT.mix) => `#${new THREE.Color(base || '#ffffff').lerp(SELECT_TINT, mix).getHexString()}`;
+const MODULE_TINT = new THREE.Color(MODULE_SELECT.tint);
+const moduleTinted = (base: string | undefined) => `#${new THREE.Color(base || '#ffffff').lerp(MODULE_TINT, MODULE_SELECT.mix).getHexString()}`;
 
 /** Tek seçim paleti (petrol mavisi); extrude* yalnız yüz-extrude için. Hacimler düşük opaklıkta. REF_COLORS (sarı) ayrı rol. */
 const SEL_COLORS = {
@@ -92,9 +99,24 @@ const DOOR_COLORS = { boundEdge: '#d97706', boundEmissive: '#6b4a10' } as const;
 
 /** Yüz-extrude'da hedef dışı paneller: X-ray opaklığı; kenarlar derinlik testli — arkadakiler öndekini delmez. */
 const XRAY_PANEL_OPACITY = 0.35;
-/** X-ray kipinde panel dolgusu: profesyonel CAD'lerin "see-through" görünüşü gibi çok ince bir perde — dolapta üst üste binen yüzler
- *  (bir bakışta 6–8 yüz) birikip duvar gibi koyulaşmasın; biçimi kenarlar anlatır, donanım (menteşe, ray) katı ve metal görünür. */
-const XRAY_MODE_PANEL_OPACITY = 0.075;
+/** X-ray kipinde panel dolgusu: KATMAN rengiyle koyu perde (Goker, 22 Ara 2026: "dolaplar daha koyu xray olsun, panellerin rengi katmanına göre
+ *  ayrı olsun"). Üst üste binen yüzler (bir bakışta 6–8 yüz) koyulaşır ama donanım (menteşe, ray) arkada seçilir kalır. Duvarlar X-ray olmaz. */
+const XRAY_MODE_PANEL_OPACITY = 0.27;
+/** Katmanın X-ray tonu. Body / Door'un hazır renkleri birbirine çok yakın iki kahverengi → saydamken ayrılmazlar: hazır renkte duran katman
+ *  buradaki koyu tonu alır; katman yöneticisinde rengi DEĞİŞTİRİLMİŞ katman kendi renginin koyusunu. */
+const XRAY_LAYER: Record<string, string> = { body: '#3b5673', door: '#b3491d', glass: '#127a8a' };
+const _xt = new Map<string, { fill: string; edge: string }>();
+function xrayTone(name: string, color: string): { fill: string; edge: string } {
+  const key = `${name}|${color}`, hit = _xt.get(key);
+  if (hit) return hit;
+  const n = name.trim().toLowerCase(), stock = CABINET_LAYERS.find(l => l.k === n), own = !XRAY_LAYER[n] || (!!stock && stock.color.toLowerCase() !== color.toLowerCase());
+  const c = new THREE.Color(own ? color || '#64748b' : XRAY_LAYER[n]), h = { h: 0, s: 0, l: 0 };
+  if (own) { c.getHSL(h, THREE.SRGBColorSpace); c.setHSL(h.h, Math.min(1, h.s < 0.06 ? h.s : Math.max(0.42, h.s)), Math.min(0.42, h.l), THREE.SRGBColorSpace); }
+  const e = c.clone(); e.getHSL(h, THREE.SRGBColorSpace); e.setHSL(h.h, h.s, h.l * 0.62, THREE.SRGBColorSpace);
+  const out = { fill: `#${c.getHexString()}`, edge: `#${e.getHexString()}` };
+  _xt.set(key, out);
+  return out;
+}
 const EXTRUDE_XRAY_EDGE = '#6b7280';
 
 /* Kapak açılış işareti (3B) — şemadaki DIN/AWI sözleşmesinin aynısı (aynalama ve double / fold kanatları dahil). */
@@ -211,6 +233,8 @@ function enterBodyEdit(bodyId: string) {
   if (d.isolate || d.bodyPreview || d.planePick) return;
   if (st.selectedShapeId !== bodyId) st.selectShape(bodyId);
   if (!st.panelSelectMode) st.setPanelSelectMode(true);
+  // ODAK: modül yalnız kalır, sahnenin gerisi yumuşakça flulaşır (MainPass). Çekmece atölyesinde ve render kipinde yok.
+  if (!st.drawerEdit && st.viewMode !== ViewMode.RENDER) { setSpaceOpen(false); setCatOpen(false); st.setFocus(bodyId); }
   st.requestSidebarOpen();
 }
 /** Olay noktası şeklin yerel uzayında. */
@@ -654,6 +678,11 @@ export const PanelDrawing: React.FC<{ shape: any; isSelected: boolean }> = React
   const [moveRefHover, setMoveRefHover] = useState(false);
   const draftIso = useDraft(st => st.isolate);
   const rp = useRefPick();
+  const [panelHover, setPanelHover] = useState(false);
+  const layerId = usePanelLayer(shape.parameters?.virtualFaceId);
+  // Katmanın X-ray tonu yalnız o kipte okunur ("ad|renk"): katman rengi değişince panel yenilenir.
+  const xrayKey = useAppStore(st => { if (st.viewMode !== ViewMode.XRAY) return ''; const L = st.accessoryLayers.find(l => l.id === layerId); return `${L?.name ?? 'body'}|${L?.color ?? CABINET_LAYERS[0].color}`; });
+  const matOpen = useDraft(st => st.matOpen);
   const draftBodyEdit = useDraft(st => st.bodyPreview?.shapeId ?? null);
 
   const params = shape.parameters;
@@ -747,14 +776,22 @@ export const PanelDrawing: React.FC<{ shape: any; isSelected: boolean }> = React
   const isWireframe = S.viewMode === ViewMode.WIREFRAME || isDraftTarget;
   const isXray = S.viewMode === ViewMode.XRAY && !isDraftTarget;
   const moveRefCss = isMoveRefTargetPanel ? '#15803d' : REF_COLORS.selectedCss;
+  // MODÜL SEÇİLİ (Modül kipi, araç yok, parça seçili değil): dolabın bütün panelleri blok olarak boyanır. Malzeme paneli açıkken renkler bozulmasın diye yok.
+  const toolOn = S.faceExtrudeMode || S.panelMoveMode || S.panelRotateMode || anyPick || S.plinthPickMode || !!rp;
+  const hostSelected = isParentSelected || (!!S.selectedShapeId && !!parentShapeId && drawerUnitHost(shapeById(parentShapeId)) === S.selectedShapeId);
+  const isBlockSel = hostSelected && !S.panelSelectMode && !toolOn && !matOpen && S.viewMode !== ViewMode.RENDER && S.selectedPanelRow === null
+    && !S.selectedPanelGroupId && !S.selectedDoorGroupId && !S.selectedBackGroupId;
+  const isHoverPanel = panelHover && S.panelSelectMode && !toolOn && !isPanelRowSelected && S.viewMode !== ViewMode.RENDER;
+  const tone = isXray ? xrayTone(xrayKey.slice(0, xrayKey.lastIndexOf('|')), xrayKey.slice(xrayKey.lastIndexOf('|') + 1)) : null;
   const edgeColorRaw = moveRefHighlight ? moveRefCss : isDoorBoundPanel ? DOOR_COLORS.boundEdge : isSelected ? PANEL_COLORS.selected.shapeEdge
-    : isPanelRowSelected ? PANEL_SELECT.edge : isGhost ? EXTRUDE_XRAY_EDGE : PANEL_COLORS.edge.default;
-  // Wireframe: tek renk; X-ray: varsayılan kenar koyulaşır (vurgular kendi rengini korur).
-  const edgeColor = isDraftTarget ? PANEL_COLORS.edge.default : isWireframe ? WIRE_COLOR : isXray && edgeColorRaw === PANEL_COLORS.edge.default ? XRAY_EDGE.color : edgeColorRaw;
+    : isPanelRowSelected ? PANEL_SELECT.edge : isGhost ? EXTRUDE_XRAY_EDGE : isBlockSel ? MODULE_SELECT.edge : isHoverPanel ? PANEL_HOVER.edge : PANEL_COLORS.edge.default;
+  // Wireframe: tek renk; X-ray: katmanın koyu tonu — ikisinde de seçim / vurgu kendi rengini korur.
+  const edgeColor = isDraftTarget ? PANEL_COLORS.edge.default : edgeColorRaw !== PANEL_COLORS.edge.default ? edgeColorRaw : isWireframe ? WIRE_COLOR : tone ? tone.edge : edgeColorRaw;
   const edgeWidth = moveRefHighlight ? EDGE_LINE_WIDTH + 0.9 : isDoorBoundPanel ? EDGE_LINE_WIDTH + 1.1 : isSelected ? EDGE_LINE_WIDTH + 0.7
     : isPanelRowSelected ? EDGE_LINE_WIDTH + PANEL_SELECT.edgeExtra : EDGE_LINE_WIDTH;
   // Seçim tonu: tarama yok — dolgu harmanlanır; ref/taşıma vurgusu varken o rol önceliklidir.
-  const panelColor = isPanelRowSelected && !moveRefHighlight ? tintedPanelColor(surfaceColor) : surfaceColor;
+  const baseColor = tone ? tone.fill : surfaceColor;
+  const panelColor = moveRefHighlight ? baseColor : isPanelRowSelected ? tintedPanelColor(baseColor) : isBlockSel ? moduleTinted(baseColor) : isHoverPanel ? tintedPanelColor(baseColor, PANEL_HOVER.mix) : baseColor;
   // Açılış işareti her kapakta görünür; kapaklar saydamlaştığı modlarda (kapak seçme/ref, X-ray hedef dışı) gizlenir.
   const showSwing = !!virtualFaceId && isDoorPanel(shape) && !isGhost && !isDraftTarget;
 
@@ -789,15 +826,18 @@ export const PanelDrawing: React.FC<{ shape: any; isSelected: boolean }> = React
   const meshEvents = {
     onClick: handleClick,
     onDoubleClick: (e: any) => { e.stopPropagation(); if (parentShapeId) enterBodyEdit(drawerUnitHost(shapeById(parentShapeId)) ?? parentShapeId); },
-    onPointerOver: (e: any) => { if (isMoveRefPickMode) { e.stopPropagation(); setMoveRefHover(true); } },
-    onPointerOut: () => { if (moveRefHover) setMoveRefHover(false); },
+    onPointerOver: (e: any) => {
+      if (isMoveRefPickMode) { e.stopPropagation(); setMoveRefHover(true); }
+      else if (S.panelSelectMode && !toolOn && e.pointerType !== 'touch') { e.stopPropagation(); setPanelHover(true); }   // Panel kipi: tıklanınca seçilecek panel önceden belli olur
+    },
+    onPointerOut: () => { if (moveRefHover) setMoveRefHover(false); if (panelHover) setPanelHover(false); },
     onContextMenu: (e: any) => { if (isMoveRefPickMode || isMoveRefTargetPanel) e.stopPropagation(); },
   };
   const moveRefEmissive = isMoveRefTargetPanel ? '#22c55e' : REF_COLORS.hoverCss;
-  const emissive = isPanelRowSelected ? PANEL_SELECT.emissive : moveRefHighlight ? moveRefEmissive : isDoorBoundPanel ? DOOR_COLORS.boundEmissive : isXray ? '#000000' : '#2a2a2a';
+  const emissive = isPanelRowSelected ? PANEL_SELECT.emissive : moveRefHighlight ? moveRefEmissive : isDoorBoundPanel ? DOOR_COLORS.boundEmissive : isXray ? '#000000' : isBlockSel ? MODULE_SELECT.emissive : '#2a2a2a';
   const emissiveIntensity = isPanelRowSelected ? 1 : moveRefHighlight ? (isMoveRefTargetPanel ? 1.0 : 0.8) : isDoorBoundPanel ? 0.55 : 1;
-  const xrayOpacity = moveRefHighlight ? (isMoveRefTargetPanel ? 0.5 : 0.6) : XRAY_MODE_PANEL_OPACITY;
-  const opacity = (isXray ? xrayOpacity : isMoveRefHovered ? 0.9 : isGhost ? XRAY_PANEL_OPACITY : isMoveRefTargetPanel ? 0.55 : 1) * (ym?.opacity ?? 1);
+  const xrayOpacity = moveRefHighlight ? (isMoveRefTargetPanel ? 0.5 : 0.6) : isPanelRowSelected ? 0.5 : XRAY_MODE_PANEL_OPACITY;
+  const opacity = (isXray ? xrayOpacity : isMoveRefHovered ? 0.9 : isGhost ? XRAY_PANEL_OPACITY : isMoveRefTargetPanel ? 0.55 : 1) * (isXray ? 1 : ym?.opacity ?? 1);
   const matSeeThrough = !!ym && ym.opacity < 1;
   const edgeLine = (xray: boolean) => edgePoints && (
     <Line ref={edgeRef} points={edgePoints} segments color={edgeColor} lineWidth={xray ? edgeWidth + XRAY_EDGE.extra : edgeWidth}
@@ -811,14 +851,14 @@ export const PanelDrawing: React.FC<{ shape: any; isSelected: boolean }> = React
       <group ref={animRef}>
         {!isWireframe && (
           <mesh ref={meshRef} geometry={shape.geometry} castShadow={!isXray} receiveShadow={!isXray} {...meshEvents}>
-            <meshLambertMaterial key={`${matTex ? 'tx' : 'pl'}${matNrm ? 'n' : ''}`} ref={rawEdgeRef} color={panelColor} map={matTex} normalMap={matNrm} normalScale={nrmScale} vertexColors emissive={emissive} emissiveIntensity={emissiveIntensity} side={THREE.DoubleSide}
+            <meshLambertMaterial key={`${matTex && !tone ? 'tx' : 'pl'}${matNrm && !tone ? 'n' : ''}`} ref={rawEdgeRef} color={panelColor} map={tone ? null : matTex} normalMap={tone ? null : matNrm} normalScale={nrmScale} vertexColors emissive={emissive} emissiveIntensity={emissiveIntensity} side={THREE.DoubleSide}
               transparent={isXray || isGhost || moveRefHighlight || matSeeThrough} opacity={opacity} depthWrite={!isXray && !isGhost && !isMoveRefTargetPanel && !matSeeThrough}
               userData={ym ? { rtBase: panelRtMat(ym) } : NO_UD}
               polygonOffset polygonOffsetFactor={MESH_OFFSET} polygonOffsetUnits={MESH_OFFSET} />
           </mesh>
         )}
         {edgeLine(isXray)}
-        {showSwing && <DoorSwingMark geometry={shape.geometry} vfId={virtualFaceId} active={isPanelRowSelected} mono={isWireframe ? WIRE_COLOR : isXray ? XRAY_EDGE.color : undefined} />}
+        {showSwing && <DoorSwingMark geometry={shape.geometry} vfId={virtualFaceId} active={isPanelRowSelected} mono={isWireframe ? WIRE_COLOR : tone ? tone.edge : undefined} />}
 
         {isFaceExtrudeTarget && (
           <>
@@ -1821,7 +1861,7 @@ export const ShapeWithTransform: React.FC<{ shape: any; isSelected: boolean; orb
     'faceExtrudeValueMode', 'faceExtrudeTargetPanelId', 'faceExtrudeSelectedFace', 'faceExtrudeRefCandidate', 'setFaceExtrudeRefCandidate',
     'panelMoveMode', 'panelMoveValueMode', 'panelMoveRefSourceVertex', 'panelMoveRefTargetPanelId', 'panelRotateMode', 'volumePickMode',
     'faceExtrudeCavityGroupId', 'doorPickMode', 'backPickMode', 'plinthPickMode', 'faceExtrudePlinthId', 'faceRoleHover', 'showFaceRoles',
-    'selectedPanelRow', 'selectedPanelGroupId', 'selectedDoorGroupId', 'selectedBackGroupId', 'drawerEdit');
+    'selectedPanelRow', 'selectedPanelGroupId', 'selectedDoorGroupId', 'selectedBackGroupId', 'drawerEdit', 'tempBodyId');
   const { scene } = useThree();
   const meshRef = useRef<THREE.Mesh>(null);
   const groupRef = useRef<THREE.Group>(null);
@@ -1965,7 +2005,9 @@ export const ShapeWithTransform: React.FC<{ shape: any; isSelected: boolean; orb
     <Line points={edgePoints} segments color={color} lineWidth={width} transparent={onTop} depthTest={!onTop} depthWrite={depthWrite && !onTop}
       renderOrder={onTop ? XRAY_EDGE.order : 1} raycast={noRaycast} />
   );
-  const accented = isSelected || shouldShowAsReference;
+  // MODÜL SEÇİLİ: blok — gövdenin dış hattı kalın turuncu, arkada / kapağın içinde kalan kenarlar soluk; panelsiz gövdenin içi de boyanır.
+  const block = isSelected && !shouldShowAsReference && !S.panelSelectMode && !partSelected && !S.raycastMode && !isVolumePickOnThis && !rp && !draftIso && !draftPreview && !unitHost && S.viewMode !== ViewMode.RENDER;
+  const accented = shouldShowAsReference;
   const geoUuid = shape.geometry?.uuid || '';
   const bodyEmissive = moveRefBodyHighlight ? REF_COLORS.hoverCss : '#000000';
   const bodyOpacity = isRefIsoBody ? 0.72 : isoBody ? 0.14 : hasPanels ? (moveRefBodyHighlight ? 0.35 : 0) : (moveRefBodyHighlight ? 0.5 : 0.06);
@@ -1999,13 +2041,13 @@ export const ShapeWithTransform: React.FC<{ shape: any; isSelected: boolean; orb
                 metalness={0} roughness={1.0} transparent opacity={bodyOpacity}
                 side={THREE.DoubleSide} depthWrite={false} flatShading={false} polygonOffset polygonOffsetFactor={4} polygonOffsetUnits={8} />
             </mesh>
-            {outline(EDGE_COLOR, isSelected ? EDGE_LINE_WIDTH + 0.5 : EDGE_LINE_WIDTH, false)}
+            {!block && outline(EDGE_COLOR, EDGE_LINE_WIDTH, false)}
           </>
         )}
         {isWireframe && (
           <>
             <mesh ref={meshRef} geometry={drawGeometry} visible={false} {...raycastProps} />
-            {outline(WIRE_COLOR, accented ? EDGE_LINE_WIDTH + 0.75 : EDGE_LINE_WIDTH + 0.25, true)}
+            {!block && outline(WIRE_COLOR, accented ? EDGE_LINE_WIDTH + 0.75 : EDGE_LINE_WIDTH + 0.25, true)}
           </>
         )}
         {(isXray || shouldShowAsReference) && (
@@ -2014,10 +2056,17 @@ export const ShapeWithTransform: React.FC<{ shape: any; isSelected: boolean; orb
               <meshStandardMaterial color={shouldShowAsReference ? '#ef4444' : '#c8c8c8'} emissive="#000000" emissiveIntensity={0} metalness={0} roughness={1.0}
                 transparent opacity={hasPanels ? 0 : shouldShowAsReference ? 0.2 : 0.06} side={THREE.DoubleSide} depthWrite={false} flatShading={false} />
             </mesh>
-            {outline(isSelected ? '#1e40af' : shouldShowAsReference ? '#991b1b' : XRAY_EDGE.color, (accented ? EDGE_LINE_WIDTH + 0.5 : EDGE_LINE_WIDTH) + XRAY_EDGE.extra, false, isXray)}
+            {!block && outline(shouldShowAsReference ? '#991b1b' : XRAY_EDGE.color, (accented ? EDGE_LINE_WIDTH + 0.5 : EDGE_LINE_WIDTH) + XRAY_EDGE.extra, false, isXray)}
           </>
         )}
 
+        {block && edgePoints && <>
+          <Line points={edgePoints} segments color={MODULE_SELECT.outline} lineWidth={MODULE_SELECT.width} renderOrder={5} raycast={noRaycast} />
+          <Line points={edgePoints} segments color={MODULE_SELECT.outline} lineWidth={1.3} transparent opacity={0.42} depthTest={false} depthWrite={false} renderOrder={XRAY_EDGE.order + 1} raycast={noRaycast} />
+          {!hasPanels && <mesh geometry={drawGeometry} raycast={noRaycast} renderOrder={4}>
+            <meshBasicMaterial color={MODULE_SELECT.outline} transparent opacity={MODULE_SELECT.fill} depthWrite={false} side={THREE.DoubleSide} toneMapped={false} />
+          </mesh>}
+        </>}
         {isSelected && S.raycastMode && <FaceRaycastOverlay key={`raycast-${shape.id}-${geoUuid}`} shape={shape} allShapes={S.shapes} />}
         {isSelected && S.volumePickMode && <VolumePickOverlay shape={shape} allShapes={S.shapes} />}
         {isSelected && S.doorPickMode && <DoorPickOverlay shape={shape} />}
@@ -2037,7 +2086,7 @@ export const ShapeWithTransform: React.FC<{ shape: any; isSelected: boolean; orb
       </group>
 
       {/* Gövdenin taşıma okları: bir panel / grup satırı seçiliyken ya da panel aracı açıkken çizilmez (sahnede yalnız o işin okları kalsın). */}
-      {isSelected && S.activeTool !== Tool.SELECT && groupRef.current && !shape.isReferenceBox && !S.panelSelectMode && !partSelected && (
+      {isSelected && S.activeTool !== Tool.SELECT && groupRef.current && !shape.isReferenceBox && !S.panelSelectMode && !partSelected && S.tempBodyId !== shape.id && (
         <TransformControls key={geometryKey} ref={transformRefCallback} object={groupRef.current}
           mode={S.activeTool === Tool.ROTATE ? 'rotate' : S.activeTool === Tool.SCALE ? 'scale' : 'translate'} size={0.8} />
       )}
@@ -3175,13 +3224,15 @@ const CameraController: React.FC<{ controlsRef: React.RefObject<any>; cameraType
     if (from0 === sbInset) return;
     // Çekmece atölyesinde tuval ana ekranda değil (sahne yuvası): kayma yok.
     if (useAppStore.getState().drawerEdit) { glide.current = null; return; }
+    const focused = !!useAppStore.getState().focusId;   // odakta kamerayı FocusCamera sığdırır: burada ne pay verilir ne geri alınır
+    if (focused) pulled.current = { persp: 0, ortho: 0 };
     const cv = document.querySelector('[data-yago-viewport] canvas') as HTMLCanvasElement | null;
     const vp = cv?.closest('[data-yago-viewport]') as HTMLElement | null, par = vp?.parentElement;
     const from = par ? leftVisualInset(par.getBoundingClientRect()) ?? from0 : from0;
     let pull = { persp: 0, ortho: 0 };
     const cam = cameraRef.current, controls = controlsRef.current;
     if (sbInset < from) pull = { persp: -pulled.current.persp, ortho: -pulled.current.ortho };   // açılıyor değil → verilen pay geri
-    else if (vp && par && cam && controls?.target && !busyRef.current) {
+    else if (vp && par && cam && controls?.target && !busyRef.current && !focused) {
       const right = vp.getBoundingClientRect().right, left = par.getBoundingClientRect().left;
       pull = sidebarFitPull(cam, controls, right - (left + from), right - (left + sbInset), size.height || 1);
     }
@@ -5526,6 +5577,242 @@ function SceneShapes({ controlsRef }: { controlsRef: React.ComponentProps<typeof
   return <>{items}</>;
 }
 
+// ═════════════════════════════════════════════════ ODAK (tek modül + flu sahne) ═════════════════════════
+/* Goker, 22 Ara 2026: "çift tık yapınca … diğer sahnedeki diğer şeyleri izole et ama efektli, soft bir geçişi olsun, arka planı da flu olsun, tam
+   dolaba odaklanayım". Ana tuvali her zaman MainPass çizer (öncelik 1; görünüş küpü 2'de üstüne basar, render kipinde yerini RenderLayer alır).
+     ODAK YOK   tek geçiş, eskisiyle aynı.
+     ODAK       1 arka plan (öteki modüller, mekân, zemin gölgesi) yarı çözünürlükte dokuya → çeyrek çözünürlükte bulanıklaştırılıp hafif aydınlatılır
+                2 bulanık resim ekrana, üstüne yalnız odaktaki modül (ve onun araçları) tam keskinlikte — önünde duran şeyler onu ÖRTMEZ.
+                Her şey bir kez çizilir: çizim yükü odaksız sahneyle aynı.
+     GEÇİŞ      ~0,5 sn, yalnız o sürede sahnenin olağan hali de çizilir ve odaklı görüntüyle çapraz karışır (modül ikisinde de aynı yerde → kımıldamaz).
+   Dokular yalnız odaktayken vardır; çıkınca bırakılır. Tıklama: odakta arka plandaki nesneler olay almaz (R3F `events.filter`). */
+const FOCUS = { ms: 520, camMs: 720, /** odaktaki modülün ekranda bırakacağı pay */ pad: 1.24, /** arka planın fildişine çalma oranı */ veil: 0.3 } as const;
+const FOCUS_VEIL = new THREE.Color('#f7f4ee');
+interface FocusTargets { full: THREE.WebGLRenderTarget | null; bg: THREE.WebGLRenderTarget; a: THREE.WebGLRenderTarget; b: THREE.WebGLRenderTarget; tiny: THREE.WebGLRenderTarget }
+const focusFx = { id: null as string | null, k: 0, t: 0, bg: new Set<THREE.Object3D>(), mod: [] as THREE.Object3D[] };
+/** Doku tuvalle AYNI görüntüyü tutsun: three, "XR hedefi" işaretli dokuya tuvaldeki gibi ton eşlemeli + sRGB yazar (yoksa renkler kayardı).
+ *  Aynı gölgelendirici programları kullanılır → odağa girerken derleme beklemesi yok. */
+function screenTarget(w: number, h: number, samples: number): THREE.WebGLRenderTarget {
+  const t = new THREE.WebGLRenderTarget(w, h, { samples, colorSpace: THREE.SRGBColorSpace, generateMipmaps: false });
+  t.texture.internalFormat = 'RGBA8';
+  (t as THREE.WebGLRenderTarget & { isXRRenderTarget?: boolean }).isXRRenderTarget = true;
+  return t;
+}
+const plainTarget = (w: number, h: number) => new THREE.WebGLRenderTarget(w, h, { depthBuffer: false, generateMipmaps: false });
+/** Tam ekran geçişler: bulanıklaştırma (tek yön) · karışım (dokuyu aydınlatıp ya da saydam basma). */
+const focusQuad = (() => {
+  let made: { scene: THREE.Scene; cam: THREE.OrthographicCamera; mesh: THREE.Mesh; blur: THREE.ShaderMaterial; mix: THREE.ShaderMaterial } | null = null;
+  return () => {
+    if (made) return made;
+    const vs = 'varying vec2 v; void main(){ v = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }', flags = { depthTest: false, depthWrite: false, toneMapped: false };
+    const blur = new THREE.ShaderMaterial({ ...flags, uniforms: { t: { value: null }, d: { value: new THREE.Vector2() } }, vertexShader: vs,
+      fragmentShader: `uniform sampler2D t; uniform vec2 d; varying vec2 v;
+        void main(){ vec3 c = texture2D(t, v).rgb * 0.1633;
+          c += (texture2D(t, v + d * 1.4584).rgb + texture2D(t, v - d * 1.4584).rgb) * 0.2805;
+          c += (texture2D(t, v + d * 3.4040).rgb + texture2D(t, v - d * 3.4040).rgb) * 0.1115;
+          c += (texture2D(t, v + d * 5.3518).rgb + texture2D(t, v - d * 5.3518).rgb) * 0.0263;
+          gl_FragColor = vec4(c, 1.0); }` });
+    const mix = new THREE.ShaderMaterial({ ...flags, transparent: true, uniforms: { t: { value: null }, o: { value: 1 }, k: { value: 0 }, w: { value: new THREE.Vector3() } }, vertexShader: vs,
+      fragmentShader: `uniform sampler2D t; uniform float o, k; uniform vec3 w; varying vec2 v;
+        float n(vec2 p){ return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
+        void main(){ vec3 c = mix(texture2D(t, v).rgb, w, k); gl_FragColor = vec4(c + (n(gl_FragCoord.xy) - 0.5) / 255.0, o); }` });   // taneleme: yumuşak geçişte bant izi kalmasın
+    const tri = new THREE.BufferGeometry();
+    tri.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 3, -1, 0, -1, 3, 0]), 3));
+    tri.setAttribute('uv', new THREE.BufferAttribute(new Float32Array([0, 0, 2, 0, 0, 2]), 2));
+    const mesh = new THREE.Mesh(tri, mix), scene = new THREE.Scene();
+    mesh.frustumCulled = false; scene.add(mesh);
+    made = { scene, cam: new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1), mesh, blur, mix };
+    return made;
+  };
+})();
+/** Renk → dokuya / tuvale yazılacak sRGB sayıları (doğrusal bileşen olarak): "XR hedefi"nde arka plan rengi dönüştürülmeden basılır. */
+const encoded = (c: THREE.Color): THREE.Color => { const v = c.getRGB({ r: 0, g: 0, b: 0 }, THREE.SRGBColorSpace); return new THREE.Color().setRGB(v.r, v.g, v.b, THREE.LinearSRGBColorSpace); };
+/** Sahnenin en üst düğümü hangi şeklin (`shape-<id>`; çekmece kasası bir sarmalayıcının içinde). */
+const rootShape = (o: THREE.Object3D): string | null => {
+  const n = o.name.startsWith('shape-') ? o.name : o.children.find(c => c.name.startsWith('shape-'))?.name;
+  return n ? n.slice(6) : null;
+};
+/** Üst düzey düğümleri ayırır: modülün kendisi · arka plan · (geri kalanı araçlar ve ışıklar — modülle birlikte keskin çizilir). */
+function splitFocus(scene: THREE.Scene, id: string): void {
+  const own = moduleIds(id), d = useDraft.getState(), ground = d.activePlane === 'ground' && !d.cmd;
+  focusFx.bg.clear(); focusFx.mod = [];
+  for (const o of scene.children) {
+    const s = rootShape(o);
+    if (s !== null) { if (own.has(s)) focusFx.mod.push(o); else focusFx.bg.add(o); }
+    else if (o.name === 'bg-space' || o.name === 'bg-floor' || (o.name === 'bg-draft' && ground)) focusFx.bg.add(o);
+  }
+}
+function MainPass() {
+  const gl = useThree(s => s.gl), scene = useThree(s => s.scene), get = useThree(s => s.get), setEvents = useThree(s => s.setEvents), invalidate = useThree(s => s.invalidate);
+  const targets = useRef<FocusTargets | null>(null);
+  const drop = useCallback(() => { const t = targets.current; targets.current = null; if (t) for (const x of Object.values(t)) x?.dispose(); }, []);
+  useEffect(() => {
+    const top = (o: THREE.Object3D): THREE.Object3D => { let x = o; while (x.parent && x.parent !== scene) x = x.parent; return x; };
+    setEvents({ filter: hits => (useAppStore.getState().focusId && focusFx.bg.size ? hits.filter(h => !focusFx.bg.has(top(h.object))) : hits) });
+    // Boşluğa (flu arka plana) çift tık: odaktan çıkar. Katalogdan düzenlenen modülde çıkış yalnız Save / Cancel ile.
+    const rc = new THREE.Raycaster(), ndc = new THREE.Vector2();
+    const dbl = (e: MouseEvent) => {
+      if (!useAppStore.getState().focusId) return;
+      const r = gl.domElement.getBoundingClientRect();
+      ndc.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
+      rc.setFromCamera(ndc, get().camera);
+      if (!focusFx.mod.some(o => rc.intersectObject(o, true).length > 0)) leaveFocus();
+    };
+    gl.domElement.addEventListener('dblclick', dbl);
+    // Odak kendiliğinden biter: modül silindi · sahnede / listede başka bir şey seçildi · seçim bırakıldı · mekân ya da katalog açıldı.
+    const check = () => {
+      const st = useAppStore.getState(), d = useDraft.getState(), id = st.focusId;
+      if (!id || st.tempBodyId || st.drawerEdit) return;
+      const sel = st.selectedShapeId;
+      if (!st.shapes.some(x => x.id === id) || !sel || (sel !== id && !moduleIds(id, st.shapes).has(sel)) || d.spaceOpen || d.catOpen || d.catPlacing || st.viewMode === ViewMode.RENDER) st.setFocus(null);
+    };
+    const u1 = useAppStore.subscribe((s, p) => { if (s.focusId !== p.focusId) invalidate(); if (s.focusId && (s.shapes !== p.shapes || s.selectedShapeId !== p.selectedShapeId || s.viewMode !== p.viewMode)) check(); });
+    const u2 = useDraft.subscribe((s, p) => { if (s.spaceOpen !== p.spaceOpen || s.catOpen !== p.catOpen || s.catPlacing !== p.catPlacing) check(); });
+    focusFx.t = performance.now(); focusFx.k = 0;
+    return () => { u1(); u2(); gl.domElement.removeEventListener('dblclick', dbl); setEvents({ filter: undefined }); focusFx.k = 0; focusFx.bg.clear(); focusFx.mod = []; drop(); };
+  }, [gl, scene, get, setEvents, invalidate, drop]);
+  useFrame(({ camera }) => {
+    const st = useAppStore.getState(), want = st.focusId && !st.drawerEdit ? 1 : 0, now = performance.now(), dt = Math.min(50, now - focusFx.t);
+    focusFx.t = now;
+    if (want) focusFx.id = st.focusId;
+    if (focusFx.k !== want) {
+      const calm = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+      focusFx.k = calm ? want : want ? Math.min(1, focusFx.k + dt / FOCUS.ms) : Math.max(0, focusFx.k - dt / FOCUS.ms);
+      invalidate();
+    }
+    if (focusFx.k <= 0 || !focusFx.id) {
+      if (targets.current) { drop(); focusFx.bg.clear(); focusFx.mod = []; }
+      // Kapanan katalog düzenlemesinin gövdesi silinene dek (birkaç kare) olağan sahnede görünmez.
+      const own = st.tempBodyId ? moduleIds(st.tempBodyId) : null, hid = own ? scene.children.filter(o => o.visible && own.has(rootShape(o) ?? '')) : [];
+      hid.forEach(o => { o.visible = false; });
+      const auto = gl.autoClear; gl.autoClear = true; gl.render(scene, camera); gl.autoClear = auto;
+      hid.forEach(o => { o.visible = true; });
+      return;
+    }
+    splitFocus(scene, focusFx.id);
+    // Hedef dokular (tuval ölçüsü değişince yeniden boyutlanır).
+    const sz = gl.getDrawingBufferSize(new THREE.Vector2()), W = Math.max(1, sz.x), H = Math.max(1, sz.y), half = (v: number, n: number) => Math.max(1, Math.round(v / n));
+    const T = targets.current ??= { full: null, bg: screenTarget(half(W, 2), half(H, 2), 0), a: plainTarget(half(W, 4), half(H, 4)), b: plainTarget(half(W, 4), half(H, 4)), tiny: screenTarget(1, 1, 0) };
+    if (T.bg.width !== half(W, 2) || T.bg.height !== half(H, 2)) { T.bg.setSize(half(W, 2), half(H, 2)); T.a.setSize(half(W, 4), half(H, 4)); T.b.setSize(half(W, 4), half(H, 4)); }
+    const e = focusFx.k * focusFx.k * (3 - 2 * focusFx.k), moving = e < 1;
+    if (moving) { T.full ??= screenTarget(W, H, 4); if (T.full.width !== W || T.full.height !== H) T.full.setSize(W, H); }
+    else if (T.full) { T.full.dispose(); T.full = null; }
+
+    const kids = scene.children, was = kids.map(o => o.visible), back = scene.background, auto = gl.autoClear, before = scene.onBeforeRender, mwa = scene.matrixWorldAutoUpdate;
+    const isLight = (o: THREE.Object3D) => !!(o as THREE.Light).isLight, only = (f: (o: THREE.Object3D) => boolean) => kids.forEach((o, i) => { o.visible = was[i] && f(o); });
+    const Q = focusQuad(), quad = (mat: THREE.ShaderMaterial, to: THREE.WebGLRenderTarget | null) => { Q.mesh.material = mat; gl.setRenderTarget(to); gl.render(Q.scene, Q.cam); };
+    const temp = st.tempBodyId === focusFx.id ? new Set(focusFx.mod) : null;   // katalogdan düzenlenen geçici modül olağan sahnede görünmez: belirerek gelir, eriyerek gider
+    try {
+      // Gölge haritası bütün sahneyle, yalnız değiştiyse bir kez: gizli nesnelerle çizilen geçişler onu bozmasın (imza Ui.FrameDriver'ın).
+      scene.updateMatrixWorld(); scene.matrixWorldAutoUpdate = false;
+      before.call(scene, gl, scene, camera, null as never, null as never, null as never);
+      scene.onBeforeRender = () => {};
+      scene.background = back instanceof THREE.Color ? encoded(back) : back;
+      gl.autoClear = true;
+      if (gl.shadowMap.enabled && gl.shadowMap.needsUpdate) { gl.setRenderTarget(T.tiny); gl.render(scene, camera); }
+      if (moving && T.full) { if (temp) only(o => !temp.has(o)); gl.setRenderTarget(T.full); gl.render(scene, camera); }
+      // Arka plan → bulanık
+      only(o => focusFx.bg.has(o) || isLight(o));
+      gl.setRenderTarget(T.bg); gl.render(scene, camera);
+      const r = (H / 900) * (0.3 + 0.7 * e) * (4 / Math.max(1, H / T.a.height)), step = (src: THREE.WebGLRenderTarget, dst: THREE.WebGLRenderTarget, x: number, y: number) => {
+        Q.blur.uniforms.t.value = src.texture; Q.blur.uniforms.d.value.set(x / T.a.width, y / T.a.height); quad(Q.blur, dst);
+      };
+      [0.6, 1, 1.4, 1.2].forEach((q, i) => { step(i ? T.b : T.bg, T.a, q * r, 0); step(T.a, T.b, 0, q * r); });   // küçük adımla başlar: seyrek örnekleme şerit izi bırakmasın
+      // Ekran: bulanık arka plan + keskin modül
+      const u = Q.mix.uniforms, veil = FOCUS_VEIL.getRGB({ r: 0, g: 0, b: 0 }, THREE.SRGBColorSpace);
+      u.w.value.set(veil.r, veil.g, veil.b); u.t.value = T.b.texture; u.o.value = 1; u.k.value = FOCUS.veil * e;
+      quad(Q.mix, null);
+      gl.autoClear = false; scene.background = null;
+      only(o => !focusFx.bg.has(o));
+      gl.render(scene, camera);
+      if (moving && T.full) { u.t.value = T.full.texture; u.o.value = 1 - e; u.k.value = 0; quad(Q.mix, null); }
+    } finally {
+      kids.forEach((o, i) => { o.visible = was[i]; });
+      scene.background = back; scene.onBeforeRender = before; scene.matrixWorldAutoUpdate = mwa; gl.autoClear = auto; gl.setRenderTarget(null);
+    }
+  }, 1);
+  return null;
+}
+/** Odak kamerası: modül görünen alanın ortasına ve ekrana sığacak uzaklığa yumuşakça gelir (bakış yönü korunur; katalogdan açılan modülde önden
+ *  üç çeyrek bakış). Odaktan çıkınca kullanıcı kamerayı ellemediyse eski yerine döner. Kullanıcı kamerayı tutarsa uçuş bırakılır. */
+function FocusCamera() {
+  const id = useAppStore(s => (s.drawerEdit ? null : s.focusId)), get = useThree(s => s.get), invalidate = useThree(s => s.invalidate);
+  // Odaktayken sol yuva ya da modülün ölçüsü değişince (kullanıcı kamerayı ellemediyse) yeniden sığdırılır.
+  const inset = useLeftInset(), size = useAppStore(s => { const p = id ? shapeById(id, s.shapes)?.parameters : null; return p ? `${p.width}|${p.height}|${p.depth}` : ''; }), refit = useRef<(() => void) | null>(null);
+  const saved = useRef<{ pos: THREE.Vector3; target: THREE.Vector3; zoom: number; at: THREE.Vector3 | null; land: THREE.Vector3 | null } | null>(null), gen = useRef(0), flying = useRef(0);
+  type Ctl = { target: THREE.Vector3; enableDamping: boolean; update: () => void } | null;
+  const fly = useCallback((to: { target: THREE.Vector3; pos: THREE.Vector3; zoom: number }) => {
+    const s0 = get(), c0 = s0.controls as unknown as Ctl; if (!c0?.target) return;
+    const g = ++gen.current, t0 = performance.now(), T0 = c0.target.clone(), off = s0.camera.position.clone().sub(T0), L0 = off.length() || 1, d0 = off.normalize(), z0 = s0.camera.zoom;
+    const o1 = to.pos.clone().sub(to.target), L1 = o1.length() || 1, rot = new THREE.Quaternion().setFromUnitVectors(d0, o1.normalize()), q = new THREE.Quaternion();
+    c0.enableDamping = false; flying.current = g;
+    const el = s0.gl.domElement, stop = () => { if (gen.current === g) gen.current++; };
+    const off1 = listen(el, { pointerdown: stop, wheel: stop }, { capture: true, passive: true });
+    const end = () => { off1(); if (flying.current !== g) return; flying.current = 0; const c = get().controls as unknown as Ctl; if (c) c.enableDamping = true; };
+    const tick = () => {
+      const s = get(), cam = s.camera, c = s.controls as unknown as Ctl;
+      if (g !== gen.current || !c?.target) { end(); return; }
+      const raw = Math.min(1, (performance.now() - t0) / FOCUS.camMs), e = raw < 0.5 ? 4 * raw ** 3 : 1 - Math.pow(-2 * raw + 2, 3) / 2;
+      c.target.copy(T0).lerp(to.target, e);
+      cam.position.copy(c.target).addScaledVector(d0.clone().applyQuaternion(q.identity().slerp(rot, e)), L0 * Math.pow(L1 / L0, e));
+      if (cam instanceof THREE.OrthographicCamera) { cam.zoom = z0 * Math.pow(to.zoom / z0, e); cam.updateProjectionMatrix(); }
+      c.update(); invalidate();
+      if (raw < 1) requestAnimationFrame(tick); else end();
+    };
+    tick();
+  }, [get, invalidate]);
+  /** Kamera odağın bıraktığı yerde mi (uçuş sürüyorsa varacağı yerde sayılır). */
+  const untouched = useCallback((s: typeof saved.current): boolean => {
+    const st = get(), c = st.controls as unknown as Ctl;
+    if (!s?.at || !s.land || !c?.target) return false;
+    if (flying.current) return true;
+    const tol = Math.max(2, s.land.distanceTo(s.at) * 0.01);
+    return c.target.distanceTo(s.at) < tol && st.camera.position.distanceTo(s.land) < tol;
+  }, [get]);
+  useEffect(() => {
+    if (!id) {
+      const s = saved.current; saved.current = null;
+      const st = get(), c = st.controls as unknown as Ctl;
+      if (!s?.at || !s.land || !c?.target) return;
+      if (untouched(s)) fly({ target: s.target, pos: s.pos, zoom: s.zoom });
+      return;
+    }
+    let alive = true, unsub: (() => void) | null = null;
+    const go = (again = false) => {
+      const st = useAppStore.getState(), body = shapeById(id, st.shapes);
+      if (!body?.geometry) return false;
+      unsub?.(); unsub = null;
+      // Sol yuva açılıyorsa hedef genişliği depoya bir an sonra yazılır: görünen alan ona göre.
+      setTimeout(() => {
+        const s = get(), cam = s.camera, c = s.controls as unknown as Ctl; if (!alive || !c?.target || (again && !untouched(saved.current))) return;
+        const box = new THREE.Box3();
+        for (const sid of moduleIds(id)) { const x = shapeById(sid); if (!x?.geometry) continue; if (!x.geometry.boundingBox) x.geometry.computeBoundingBox(); box.union(x.geometry.boundingBox!.clone().applyMatrix4(getShapeMatrix(x.type === 'panel' ? body : x))); }
+        if (box.isEmpty()) return;
+        saved.current ??= { pos: cam.position.clone(), target: c.target.clone(), zoom: cam.zoom, at: null, land: null };
+        const mid = box.getCenter(new THREE.Vector3()), ext = box.getSize(new THREE.Vector3()).multiplyScalar(0.5);
+        const persp = cam instanceof THREE.PerspectiveCamera, temp = useAppStore.getState().tempBodyId === id;
+        const dir = temp && persp && !again ? new THREE.Vector3(Math.sin(FOCUS_AZ), Math.tan(FOCUS_EL), Math.cos(FOCUS_AZ)).applyAxisAngle(Y_UP, frontYaw(body)).normalize() : cam.position.clone().sub(c.target).normalize();
+        const right = new THREE.Vector3().crossVectors(Math.abs(dir.y) > 0.999 ? new THREE.Vector3(0, 0, -1) : Y_UP, dir).normalize(), up = new THREE.Vector3().crossVectors(dir, right);
+        const span = (a: THREE.Vector3) => Math.abs(a.x) * ext.x + Math.abs(a.y) * ext.y + Math.abs(a.z) * ext.z, hx = span(right), hy = span(up), hz = span(dir);
+        const vp = s.gl.domElement.closest('[data-yago-viewport]'), par = vp?.parentElement, vh = s.size.height || 1;
+        const vw = vp && par ? Math.max(160, vp.getBoundingClientRect().right - (par.getBoundingClientRect().left + leftInsetNow())) : s.size.width;
+        const tan = persp ? Math.tan((cam.fov * Math.PI) / 360) : 1, dist = persp ? Math.max(hy / tan, hx / (tan * (vw / vh))) * FOCUS.pad + hz : cam.position.distanceTo(c.target);
+        const zoom = persp ? cam.zoom : Math.min(vh / (2 * hy), vw / (2 * hx)) / FOCUS.pad, pos = mid.clone().addScaledVector(dir, dist);
+        saved.current.at = mid; saved.current.land = pos;
+        fly({ target: mid, pos, zoom });
+      }, 90);
+      return true;
+    };
+    if (!go()) unsub = useAppStore.subscribe((s, p) => { if (s.shapes !== p.shapes) go(); });
+    refit.current = () => { if (saved.current?.land) go(true); };
+    return () => { alive = false; unsub?.(); refit.current = null; };
+  }, [id, get, fly, untouched]);
+  useEffect(() => { refit.current?.(); }, [inset, size]);
+  return null;
+}
+/** Katalogdan açılan modüle bakış: önünden 30° yana, 18° yukarıdan. */
+const FOCUS_AZ = Math.PI / 6, FOCUS_EL = Math.PI / 10;
+
 const Scene: React.FC = () => {
   const controlsRef = useRef<any>(null);
   const upFixRef = useRef<THREE.Vector3 | null>(null);   // hareketin başındaki bakış yönü; yalnız yön değişirse (döndürme) up düzeltilir
@@ -5540,7 +5827,7 @@ const Scene: React.FC = () => {
       // Tab: referans paneli yalnız bırakılmışken aynı tıklamanın arkasındaki panele geçer.
       if (e.key === 'Tab' && cycleRefPanel()) { e.preventDefault(); return; }
       // Çekmece atölyesi: kasanın geçici gövdesi silinmez (atölye "Discard" ile kapanır).
-      if (e.key === 'Delete' && selectedShapeId) { if (!useAppStore.getState().drawerEdit) deleteShape(selectedShapeId); }
+      if (e.key === 'Delete' && selectedShapeId) { const st = useAppStore.getState(); if (!st.drawerEdit && st.tempBodyId !== selectedShapeId) deleteShape(selectedShapeId); }
       else if (e.key === 'Escape') {
         // Başka bir dinleyici bu basışı zaten kullandıysa (kenar çubuğunda bir üst seviyeye dönüş, çizim komutu …) sahne dokunmaz.
         if (e.defaultPrevented) return;
@@ -5596,6 +5883,8 @@ const Scene: React.FC = () => {
         if (st.drawerEdit) { e.preventDefault(); st.setSelectedPanelRow(null); return; }
         // Kenar çubuğunda açık bir alt seviye (satır kartı, kütüphane düzenleyicisi …): Esc önce bir üst seviyeye döner — gövde seçili kalır.
         if (sidebarNavBack()) { e.preventDefault(); return; }
+        // Odak: Esc önce odaktan çıkar (modül seçili kalır); katalogdan düzenlenen modülde yalnız seçili parçayı bırakır (Save / Cancel panelde).
+        if (leaveFocus()) { e.preventDefault(); return; }
         selectShape(null); exitIsolation();
       } else if ((e.ctrlKey || e.metaKey) && e.key === 'g') {
         e.preventDefault();
@@ -5650,6 +5939,9 @@ const Scene: React.FC = () => {
         <RevealShaderWarmup />
 
         <SceneShapes controlsRef={controlsRef} />
+        {/* Ana çizim (odak: tek modül + flu sahne) ve odak kamerası. `bg-…` adlı gruplar odakta arka plandır. */}
+        {!rendering && <MainPass />}
+        <FocusCamera />
 
         <MoveRefPanelPicker shapes={shapes} />
         <MoveRefConfirmOnRightClick />
@@ -5659,24 +5951,24 @@ const Scene: React.FC = () => {
         <DrawerWorkshopLayer />
         <DrawerFitLayer />
         {/* 2B çizim katmanı: çizim düzlemi, nesneler, önizleme, yakalama işareti (DraftView). */}
-        <DraftLayer />
+        <group name="bg-draft"><DraftLayer /></group>
         {/* 3B ölçülendirme katmanı: ölçüler, önizleme, yakalama işareti (DraftView › DimLayer). */}
         <DimLayer />
         {/* Mekân katmanı: duvarlar, zemin, plan taraması, duvar çizimi / tutamaklar (Space). */}
-        <SpaceLayer />
+        <group name="bg-space"><SpaceLayer /></group>
         <MaterialPaintLayer />
         {/* Modül kataloğu: yerleştirilen modülün silüeti, duvara / dolaba yapışma (Catalog). */}
         <CatalogSceneLayer />
         {/* Realtime render kipi: ekranı path tracer çizer (RenderMode). */}
         <RenderLayer />
 
-        <mesh position={[0, -1, 0]} rotation={[-Math.PI / 2, 0, 0]} receiveShadow>
+        <mesh name="bg-floor" position={[0, -1, 0]} rotation={[-Math.PI / 2, 0, 0]} receiveShadow>
           <planeGeometry args={[30000, 30000]} />
           <shadowMaterial opacity={0.12} />
         </mesh>
 
-        {/* Render kipinde sahneyi RenderLayer çizer (öncelik 1); küp yalnız kendi HUD'unu üstüne basar (öncelik 2). */}
-        <GizmoHelper key={rendering ? 'rt' : 'raster'} alignment="bottom-right" margin={GZ_MARGIN} renderPriority={rendering ? 2 : 1}>
+        {/* Sahneyi MainPass (render kipinde RenderLayer) çizer (öncelik 1); küp yalnız kendi HUD'unu üstüne basar (öncelik 2). */}
+        <GizmoHelper alignment="bottom-right" margin={GZ_MARGIN} renderPriority={2}>
           <group scale={42}>
             <ViewCube fit={GZ_MARGIN} />
           </group>

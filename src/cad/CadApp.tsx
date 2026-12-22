@@ -9,7 +9,7 @@ import { HangerBackStep, HingeDoorStep } from './Hinges';
 import { DraftViewport, DrawingPanel } from './DraftView';
 import { SpacePanel, SideTabs } from './Space';
 import { MaterialsPanel } from './Materials';
-import { CatalogDock } from './Catalog';
+import { CatalogDock, ModuleEditBar } from './Catalog';
 import { setCatOpen, useDraft } from './Draft';
 import { loadAccessoryLibrary } from './AccessoryService';
 import { seedConnectorSample } from './ConnectorService';
@@ -121,7 +121,7 @@ export default function CadApp({ job, onExit }: { job: DocJob; onExit: () => voi
           <DraftViewport><Scene /></DraftViewport>
           {/* Çekmece kasası atölyesi açıkken: sahnenin üstünde "neredeyim / nasıl dönerim" şeridi. */}
           <DrawerWorkshopBar />
-          <Sidebar parametersContent={<ParametersPanel />} assemblyContent={<AssemblyPanel drawerStep={DrawerDoorStep} hingeStep={HingeDoorStep} hangerStep={HangerBackStep} bayStage={BayStage} />} accessoriesContent={<AccessoriesPanel />} />
+          <Sidebar parametersContent={<ParametersPanel />} assemblyContent={<AssemblyPanel drawerStep={DrawerDoorStep} hingeStep={HingeDoorStep} hangerStep={HangerBackStep} bayStage={BayStage} />} accessoriesContent={<AccessoriesPanel />} topBar={<ModuleEditBar />} />
           {/* Sol yuva: Edit (kenar çubuğu), Space (mekân), Sketch (çizim), Materials (malzeme) ve Catalog (modül kataloğu) — sol kenardaki sekme şeridinden açılır, aynı anda biri açık. */}
           <SpacePanel />
           <DrawingPanel />

@@ -26,7 +26,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { useThree } from '@react-three/fiber';
-import { AlertCircle, Box, Check, Image as ImageIcon, Loader2, Pencil, Plus, RefreshCw, RotateCcw, RotateCw, Search, Trash2, X } from 'lucide-react';
+import { AlertCircle, Box, Check, Image as ImageIcon, Loader2, Pencil, Plus, RefreshCw, SlidersHorizontal, RotateCcw, RotateCw, Search, Trash2, X } from 'lucide-react';
 import { CAT_W, PANEL_SLIDE, type SceneToolStatus, type Shape, playPanelEntrance, shapeById, useAppStore, useChrome } from './store';
 import { setCatOpen, useDraft } from './Draft';
 import { DockBar, P, PANEL_CSS, Section } from './DraftView';
@@ -35,8 +35,8 @@ import { type ModParam, addBodyParam, bodyParamList, isDimKey, removeBodyParam, 
 import { wallSnapFaces } from './Space';
 import {
   type CatCategory, type CatGroup, type CatModule, type ModBox, type Placement, type Pose, DESC_MAX, LINE_VIEW, PLACEMENTS,
-  addCategory, addGroup, autoCode, cancelPlacing, catOf, catScene, codeOf, deleteCategory, deleteGroup, deleteModule, drawModuleView, freeCode, insertModule, lineThumb, liveModule, liveParams, loadCatalog,
-  moduleLocked, moduleParams, moveCategory, patchModule, patchModuleParam, placementOf, previewUrl, releaseModuleView, renameCategory, renameGroup, resetModuleValues, rotatePlacing, saveModule, sceneModBoxes, selectModule,
+  addCategory, addGroup, autoCode, cancelPlacing, catOf, catScene, closeModuleEdit, codeOf, deleteCategory, deleteGroup, deleteModule, drawModuleView, freeCode, insertModule, lineThumb, liveModule, liveParams, loadCatalog,
+  moduleEditDirty, moduleLocked, moduleParams, moveCategory, openModuleEdit, patchModule, patchModuleParam, placementOf, previewUrl, releaseModuleView, renameCategory, renameGroup, resetModuleValues, rotatePlacing, saveModule, sceneModBoxes, selectModule,
   setBodyPlacement, setModuleValue, setOpenCat, setWallBase, solvePose, sortedCats, sortedGroups, startPlacing, treeLocked, useCatalog,
 } from './CatalogService';
 import { errText } from '../Cloud';
@@ -411,11 +411,11 @@ function Preview({ m, off, onEdit, slim }: { m: CatModule | null; off: boolean; 
   return (
     <div className="ct-prev" data-cat-preview={m?.id ?? ''} style={off ? { opacity: 0.55, pointerEvents: 'none' } : undefined}>
       <div className="yd-band">
-        {m ? <><span className="yd-band-t">{codeOf(m)}</span><small className={can ? 'ed' : undefined} title={can ? `${m.name} — click to edit` : m.name} onClick={can ? () => onEdit(true) : undefined} data-cat-descline="">{m.name}</small></>
+        {m ? <><span className="yd-band-t">{codeOf(m)}</span><small className={can ? 'ed' : undefined} title={can ? `${m.name} — click to edit the details` : m.name} onClick={can ? () => onEdit(true) : undefined} data-cat-descline="">{m.name}</small></>
           : <span className="yd-band-t" style={{ fontFamily: UI_FONT, letterSpacing: '.1em' }}>Preview</span>}
         <span style={{ flex: 1 }} />
         {m && vals && <button className="yd-ib" onClick={() => resetModuleValues(m)} title="Back to the saved size" data-cat-reset=""><RotateCcw size={12} strokeWidth={2.2} /></button>}
-        {can && m && <button className="yd-ib" onClick={() => onEdit(false)} title="Edit — code, description, heading, parameters" data-cat-edit={m.id}><Pencil size={12} strokeWidth={2} /></button>}
+        {can && m && <button className="yd-btn sec" style={{ height: 22, padding: '0 8px', fontSize: 11 }} onClick={() => onEdit(false)} disabled={off} title="Open it in the scene and edit its panels, doors, drawers and parameters" data-cat-edit={m.id}><Pencil size={11} strokeWidth={2.2} />Edit module</button>}
       </div>
       <div className="ct-stage" style={slim ? { height: 132 } : undefined}>
         {!live || !m ? <span className="msg">Select a module</span> : photo ? <Photo m={m} /> : <ModelStage key={reset} m={live} onTurned={setTurned} />}
@@ -436,10 +436,11 @@ function Preview({ m, off, onEdit, slim }: { m: CatModule | null; off: boolean; 
   );
 }
 /** DÜZENLE sayfası: kayıtlı modülün kodu, başlığı, açıklaması, yerleşim tipi ve parametreleri. Her değişiklik kendi başına kaydolur. */
-function EditPage({ m, groups, cats, body, focusDesc }: { m: CatModule; groups: CatGroup[]; cats: CatCategory[]; body: Shape | null; focusDesc: boolean }) {
+/** `live`: modül sahnede düzenleniyor → parametreler ve yerleşim tipi açık gövdeye yazılır, kayda Save ile geçer. */
+function EditPage({ m, groups, cats, body, live, focusDesc }: { m: CatModule; groups: CatGroup[]; cats: CatCategory[]; body: Shape | null; live: Shape | null; focusDesc: boolean }) {
   const busy = useCatalog(s => s.busy), [sure, setSure] = useState(false);
   useEffect(() => { if (!sure) return; const t = setTimeout(() => setSure(false), 3200); return () => clearTimeout(t); }, [sure]);
-  const params = moduleParams(m);
+  const params = live ? bodyParamList(live.parameters) : moduleParams(m), bid = live?.id ?? '';
   return (
     <div className="ct-page dp-scroll" data-cat-card={m.id}>
       <Section title="Module">
@@ -447,18 +448,20 @@ function EditPage({ m, groups, cats, body, focusDesc }: { m: CatModule; groups: 
           <TextCell label="Code" mono max={14} value={m.code ?? ''} data="code" title={`Short code under the picture — empty: ${autoCode(m.placement, m.size)}`} onCommit={code => void patchModule(m.id, { code })} />
           <CatSelect value={catOf(m, cats)} groups={groups} cats={cats} onChange={cat => void patchModule(m.id, { cat })} />
           <DescCell value={m.name} focus={focusDesc} onCommit={name => void patchModule(m.id, { name })} />
-          <PlacementSeg id={m.id} value={m.placement} onChange={placement => void patchModule(m.id, { placement })} />
+          <PlacementSeg id={m.id} value={live ? placementOf(live) : m.placement} onChange={placement => { if (live) setBodyPlacement(bid, placement); else void patchModule(m.id, { placement }); }} />
         </div>
       </Section>
-      <Section title="Parameters" count={params.length}>
-        <ParamList items={params} disabled={!!busy} onRule={(k, rule) => void patchModuleParam(m, k, { rule })} onDesc={(k, desc) => void patchModuleParam(m, k, { desc })} />
+      <Section title="Parameters" count={params.length} right={live ? <button className="yd-ib" onClick={() => addBodyParam(bid)} disabled={!!busy} title="Add a parameter to the module" data-cat-addparam=""><Plus size={13} strokeWidth={2.4} /></button> : undefined}>
+        {live ? <ParamList items={params} disabled={!!busy} onRule={(k, rule) => void setBodyParam(bid, k, { rule })} onDesc={(k, desc) => void setBodyParam(bid, k, { desc })}
+          onValue={(k, expr) => void setBodyParam(bid, k, { expr })} onName={(k, name) => void setBodyParam(bid, k, { name })} onDelete={params.some(p => !isDimKey(p.key)) ? k => removeBodyParam(bid, k) : undefined} />
+          : <ParamList items={params} disabled={!!busy} onRule={(k, rule) => void patchModuleParam(m, k, { rule })} onDesc={(k, desc) => void patchModuleParam(m, k, { desc })} />}
       </Section>
-      <div className="ct-row" style={{ justifyContent: 'flex-end', padding: `12px ${PAD}px 0` }}>
+      {!live && <div className="ct-row" style={{ justifyContent: 'flex-end', padding: `12px ${PAD}px 0` }}>
         <button className="yd-btn sec" disabled={!body || !!busy} onClick={() => body && void saveModule(body.id, { name: m.name, code: m.code, cat: catOf(m, cats), replace: m.id })}
           title={body ? 'Replace this entry with the module selected in the scene (its parameters too)' : 'Select a module in the scene to replace this entry with it'} data-cat-update={m.id}><RefreshCw size={12} strokeWidth={2.2} />Update</button>
         <button className="yd-btn sec del" onClick={() => (sure ? void deleteModule(m.id) : setSure(true))} title="Delete from the catalog" data-cat-delete={m.id}
           style={sure ? { color: '#b91c1c', background: '#fef4f2', boxShadow: '0 0 0 1px #f1c7bd' } : undefined}><Trash2 size={12} strokeWidth={2.2} />{sure ? 'Sure?' : 'Delete'}</button>
-      </div>
+      </div>}
     </div>
   );
 }
@@ -488,13 +491,42 @@ function SavePage({ body, form, setForm, groups, cats, busy, onSave }: {
 }
 
 // ═════════════════════════════════════════ PANEL ═════════════════════════════════════════
+/** SAHNEDE DÜZENLEME çubuğu ("Edit module"): Cancel · Save. Değişiklik varken Cancel bir kez sorar. Edit şeridinin ve katalog sayfasının başında aynı. */
+function ModuleEditActions() {
+  const e = useCatalog(s => s.editing), busy = useCatalog(s => s.busy), building = useAppStore(s => s.engineBusy), [sure, setSure] = useState(false);
+  useEffect(() => { if (!sure) return; const t = setTimeout(() => setSure(false), 3200); return () => clearTimeout(t); }, [sure]);
+  if (!e) return null;
+  const off = e.phase !== 'ready' || !!busy;
+  return <>
+    {off && <Loader2 size={15} strokeWidth={2.2} className="ct-spin" style={{ color: P.accent, margin: '0 4px' }} />}
+    <button className="yd-btn sec" disabled={off} onClick={() => { if (!sure && moduleEditDirty()) setSure(true); else void closeModuleEdit(false); }} title="Close without saving to the catalog" data-cat-editcancel=""
+      style={sure ? { color: '#b91c1c', background: '#fef4f2', boxShadow: '0 0 0 1px #f1c7bd' } : undefined}><X size={13} strokeWidth={2.4} />{sure ? 'Discard?' : 'Cancel'}</button>
+    <button className="yd-btn pri" disabled={off || !!building} onClick={() => void closeModuleEdit(true)} title={busy ?? 'Save the changes to the catalog'} data-cat-editsave=""><Check size={14} strokeWidth={2.6} />Save</button>
+  </>;
+}
+/** Edit şeridinin en üstünde: katalogdan açılan modülün adı ve düğmeleri (yalnız oturum sürerken). */
+export function ModuleEditBar(): JSX.Element | null {
+  const e = useCatalog(s => s.editing), m = useCatalog(s => (s.editing ? s.items.find(x => x.id === s.editing!.id) ?? null : null)), err = useCatalog(s => (s.editing ? s.err : null));
+  if (!e || !m) return null;
+  return (
+    <div className="dp-root" data-cat-editbar={e.phase} style={{ flexShrink: 0 }}>
+      <style>{PANEL_CSS}{CSS}</style>
+      <DockBar icon={CAT_ICON} name="Edit module" note={codeOf(m)} title={m.name}>
+        <button className="yd-ib" onClick={() => setCatOpen(true)} disabled={e.phase !== 'ready'} title="Details — code, description, heading, parameters" data-cat-details=""><SlidersHorizontal size={14} strokeWidth={2} /></button>
+        <ModuleEditActions />
+      </DockBar>
+      {err && <div className="ct-err" role="alert"><AlertCircle size={13} strokeWidth={2.2} /><span>{err}</span><button onClick={() => useCatalog.setState({ err: null })} aria-label="Dismiss"><X size={13} strokeWidth={2.2} /></button></div>}
+    </div>
+  );
+}
 type SaveForm = { code: string; name: string; cat: string };
 type Tip = { id: string; left?: number; right?: number; center?: number; bottom?: number; top?: number };
 export const CatalogDock: React.FC = () => {
   const open = useDraft(s => s.catOpen), drawer = useAppStore(s => !!s.drawerEdit), chromeBottom = useChrome().bottom;
   const loaded = useCatalog(s => s.loaded), loading = useCatalog(s => s.loading), err = useCatalog(s => s.err), busy = useCatalog(s => s.busy);
   const groups = useCatalog(s => s.groups), cats = useCatalog(s => s.cats), items = useCatalog(s => s.items), openCat = useCatalog(s => s.openCat), selId = useCatalog(s => s.selId);
-  const placing = useCatalog(s => s.placing), wallBase = useCatalog(s => s.wallBase), body = useSelectedModule();
+  const placing = useCatalog(s => s.placing), wallBase = useCatalog(s => s.wallBase), body = useSelectedModule(), session = useCatalog(s => s.editing);
+  const liveBody = useAppStore(s => (session?.shapeId ? shapeById(session.shapeId, s.shapes) ?? null : null));
   const [q, setQ] = useState(''), [searching, setSearching] = useState(false), [renCat, setRenCat] = useState<string | null>(null);
   const [over, setOver] = useState<string | null>(null), [form, setForm] = useState<SaveForm | null>(null), [edit, setEdit] = useState<{ id: string; desc: boolean } | null>(null), [tip, setTip] = useState<Tip | null>(null), [wb, setWb] = useState<string | null>(null);
   const rootRef = useRef<HTMLDivElement>(null), was = useRef(open);
@@ -553,7 +585,9 @@ export const CatalogDock: React.FC = () => {
   };
   const tipMod = tip ? items.find(m => m.id === tip.id) ?? null : null;
   const pm = placing?.item ?? null, pmBase = pm ? items.find(m => m.id === pm.id) ?? pm : null;
-  const editing = !pm && !form && edit ? items.find(m => m.id === edit.id && !moduleLocked(m)) ?? null : null;
+  // Sahnede düzenleme sürüyorsa panel yalnız o modülün Details sayfasını gösterir (kataloğa Save / Cancel ile dönülür).
+  const editId = session?.id ?? edit?.id ?? null, editing = !pm && !form && editId ? items.find(m => m.id === editId && !moduleLocked(m)) ?? null : null;
+  const openEdit = (id: string, desc: boolean) => { if (desc) setEdit({ id, desc }); else void openModuleEdit(id).then(ok => { if (!ok && !useCatalog.getState().editing) setEdit({ id, desc: false }); }); };
   const barName = pm ? 'Place' : form ? 'Save module' : editing ? 'Edit module' : 'Catalog';
 
   return (
@@ -575,7 +609,7 @@ export const CatalogDock: React.FC = () => {
             : form ? <>
               <button className="yd-btn sec" onClick={() => setForm(null)} disabled={!!busy} title="Close without saving (Esc)"><X size={13} strokeWidth={2.4} />Cancel</button>
               <button className="yd-btn pri" onClick={() => void save()} disabled={!!busy || !form.name.trim() || !form.cat} title={busy ?? 'Save the selected module to the catalog'} data-cat-save-ok=""><Check size={14} strokeWidth={2.6} />Save</button>
-            </> : editing ? <button className="yd-btn pri" onClick={() => setEdit(null)} title="Back to the catalog (Esc)" data-cat-done=""><Check size={14} strokeWidth={2.6} />Done</button> : <>
+            </> : session ? <ModuleEditActions /> : editing ? <button className="yd-btn pri" onClick={() => setEdit(null)} title="Back to the catalog (Esc)" data-cat-done=""><Check size={14} strokeWidth={2.6} />Done</button> : <>
               {body && <button className="yd-btn sec" onClick={openForm} disabled={!loaded || !cats.length || !!busy} data-cat-save=""
                 title="Save the module selected in the scene — with all its panels, doors, drawers and materials"><Plus size={13} strokeWidth={2.4} />Save</button>}
               <button className={`yd-ib${searching ? ' on' : ''}`} onClick={() => { setSearching(!searching); if (searching) setQ(''); }} title="Search" aria-pressed={searching}><Search size={15} strokeWidth={2} /></button>
@@ -608,7 +642,7 @@ export const CatalogDock: React.FC = () => {
 
         {!loaded ? <div className="ct-empty" style={{ flex: 1 }}>Loading…</div>
           : form && body && !pm ? <SavePage body={body} form={form} setForm={setForm} groups={groups} cats={cats} busy={!!busy} onSave={() => void save()} />
-          : editing ? <><EditPage key={editing.id} m={editing} groups={groups} cats={cats} body={body} focusDesc={!!edit?.desc} /><Preview m={editing} off={false} slim /></> : (
+          : editing ? <><EditPage key={editing.id} m={editing} groups={groups} cats={cats} body={body} live={session ? liveBody : null} focusDesc={!session && !!edit?.desc} />{!session && <Preview m={editing} off={false} slim />}</> : (
           <>
             <Headings groups={groups} cats={cats} counts={counts} openCat={openCat} search={!!ql} renCat={renCat} setRenCat={setRenCat} dnd={dnd} off={!!pm} />
             <div className={`ct-cap${pm ? ' off' : ''}`}>
@@ -637,7 +671,7 @@ export const CatalogDock: React.FC = () => {
                 </div>
               ) : <div className="ct-empty">{ql ? `Nothing matches “${q}”` : 'No modules here yet'}</div>}
             </div>
-            <Preview m={sel} off={!!pm} onEdit={desc => sel && setEdit({ id: sel.id, desc })} />
+            <Preview m={sel} off={!!pm} onEdit={desc => sel && openEdit(sel.id, desc)} />
           </>
         )}
         {tip && tipMod && !pm && !form && !editing && (
@@ -680,7 +714,15 @@ const noRaycast = () => null;
 export function CatalogSceneLayer(): JSX.Element | null {
   const gl = useThree(s => s.gl), camera = useThree(s => s.camera), scene = useThree(s => s.scene), invalidate = useThree(s => s.invalidate);
   const live = useRef({ camera }); live.current = { camera };
-  useEffect(() => { catScene.scene = scene; return () => { if (catScene.scene === scene) catScene.scene = null; }; }, [scene]);
+  const three = useThree(s => s.get);
+  useEffect(() => {
+    catScene.scene = scene;
+    catScene.view = () => {
+      const s = three(), t = (s.controls as unknown as { target?: THREE.Vector3 } | null)?.target; if (!t) return null;
+      return { at: t.toArray() as [number, number, number], az: Math.atan2(s.camera.position.x - t.x, s.camera.position.z - t.z) };
+    };
+    return () => { if (catScene.scene === scene) { catScene.scene = null; catScene.view = null; } };
+  }, [scene, three]);
   const item = useCatalog(s => s.placing?.item ?? null);
   const geo = useMemo(() => (item ? ghostGeometry(item) : null), [item]);
   useEffect(() => () => { geo?.fill.dispose(); geo?.edges.dispose(); }, [geo]);

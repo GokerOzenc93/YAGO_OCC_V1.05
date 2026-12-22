@@ -9,7 +9,7 @@ import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { useThree } from '@react-three/fiber';
 import { AlertCircle, Check, ChevronRight, DownloadCloud, Copy, Eraser, ExternalLink, Loader2, Paintbrush, Pencil, Pipette, Plus, RotateCw, Search, Trash2, Upload } from 'lucide-react';
-import { useAppStore, useChrome, MAT_W, PANEL_SLIDE, playPanelEntrance, type SceneToolStatus } from './store';
+import { useAppStore, useChrome, MAT_W, PANEL_SLIDE, playPanelEntrance, inFocus, type SceneToolStatus } from './store';
 import { useDraft, setMatOpen } from './Draft';
 import { DockBar, P, PANEL_CSS } from './DraftView';
 import { UI_FONT, MONO_FONT } from './Ui';
@@ -897,7 +897,7 @@ export function MaterialPaintLayer(): null {
       ndc.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
       rc.setFromCamera(ndc, live.current.camera);
       for (const h of rc.intersectObjects(live.current.scene.children, true)) {
-        if (!solidHit(h.object)) continue;
+        if (!solidHit(h.object) || !inFocus(h.object)) continue;
         const t = targetOf(h.object);
         if (t) return t;
         // Hedef değil: yalnız gerçekten ÖRTEN katı (opak, derinlik yazan — aksesuar, ayak…) arkasındakini engeller. Gövde kutusu (seçim /

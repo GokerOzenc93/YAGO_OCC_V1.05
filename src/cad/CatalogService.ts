@@ -27,15 +27,17 @@ import { create } from 'zustand';
 import { LineSegmentsGeometry } from 'three/examples/jsm/lines/LineSegmentsGeometry.js';
 import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js';
 import { LineSegments2 } from 'three/examples/jsm/lines/LineSegments2.js';
-import { type Placement, type Shape, PLACEMENTS, ViewMode, kickFrames, placementOf, setBodyPlacement, shapeById, useAppStore, vfOfPanel } from './store';
-import { useDraft } from './Draft';
+import { type Placement, type Shape, PLACEMENTS, ViewMode, kickFrames, moduleIds, placementOf, setBodyPlacement, shapeById, useAppStore, vfOfPanel } from './store';
+import { setCatOpen, useDraft } from './Draft';
 import { type CustomParameter, type ModParam, type ParamRule, type Vec3, DIM_DESC, DIM_KEYS, FREE_RULE, bodyParamList, customParamsOf, genId, isDimKey, plainNum, ruleValue, solveCustomParams } from './Geometry';
 import { isBodySnapshot } from './DrawerService';
 import { bodyFrontAxis } from './PlinthService';
 import { CABINET_LAYERS } from './AccessoryService';
-import { panelLayerMap } from './MaterialService';
+import { panelLayerMap, useMats } from './MaterialService';
 import { getSharedPreviewRenderer } from './PanelSchematics';
-import { type BodyPack, cloneJson, packBody, packIds, placePack } from './ProjectFile';
+import { type BodyPack, cloneJson, packBody, packIds, placePack, quiesce } from './ProjectFile';
+import { dimOutside, useDim } from './Dim';
+import { whenBodySettled } from './PanelEngine';
 import type { WallFace } from './Space';
 import { FOLDERS, errText, fileUrl, files, isAdmin, useSession } from '../Cloud';
 
@@ -66,6 +68,8 @@ export interface Pose { o: Vec3; a: number; wall: string | null; mod: string | n
 export interface ModBox { id: string; o: Vec3; a: number; box: number[] }
 export interface Placing { /** silüeti gezen modül — girilen ölçüye göre boyutlanmış */ item: CatModule; busy: boolean; snap: 'wall' | 'module' | 'both' | null; clash: boolean }
 
+/** `shapeId`: sahnedeki geçici gövde (kurulurken null) · `sig`: açılıştaki dökümü (değişti mi diye). */
+export interface ModuleEdit { id: string; shapeId: string | null; phase: 'open' | 'ready' | 'close'; sig: string }
 interface CatalogState {
   loaded: boolean; loading: boolean; err: string | null;
   groups: CatGroup[]; cats: CatCategory[];
@@ -73,6 +77,7 @@ interface CatalogState {
   items: CatModule[]; openCat: string | null; selId: string | null;
   /** süren iş: "Rendering preview…" */ busy: string | null;
   placing: Placing | null;
+  /** katalogdan sahnede düzenlenen modül ("Edit module") — bkz. SAHNEDE DÜZENLEME */ editing: ModuleEdit | null;
   /** seçili modüle yerleştirmeden önce (ya da yerleştirirken) girilen değerler: parametre anahtarı → yazılan. Kayıt değişmez. */ draft: { id: string; vals: Record<string, string> } | null;
   /** üst dolabın altının yerden yüksekliği (mm) */ wallBase: number;
   /** serbest (duvara / dolaba yapışmamış) silüetin baktığı açı */ alpha: number;
@@ -80,7 +85,7 @@ interface CatalogState {
 const WALL_BASE_KEY = 'yago.catalog.wallBase';
 const savedWallBase = (): number => { try { const v = Number(localStorage.getItem(WALL_BASE_KEY)); return v >= 0 && v < 4000 && localStorage.getItem(WALL_BASE_KEY) != null ? v : 1450; } catch { return 1450; } };
 export const useCatalog = create<CatalogState>(() => ({
-  loaded: false, loading: false, err: null, groups: [], cats: [], locked: [], items: [], openCat: null, selId: null, busy: null, placing: null, draft: null,
+  loaded: false, loading: false, err: null, groups: [], cats: [], locked: [], items: [], openCat: null, selId: null, busy: null, placing: null, editing: null, draft: null,
   wallBase: savedWallBase(), alpha: 0,
 }));
 const cset = useCatalog.setState, cget = useCatalog.getState;
@@ -355,7 +360,7 @@ export async function saveModule(shapeId: string, opts: { name: string; code?: s
 
 // ═════════════════════════════════════════ SAHNEDEN OKUMA (kutu · silüet · ağlar) ═════════════════════════════════════════
 /** Ana tuvalin sahnesi (Catalog.CatalogSceneLayer kurar). */
-export const catScene: { scene: THREE.Scene | null } = { scene: null };
+export const catScene: { scene: THREE.Scene | null; /** bakılan nokta ve kameranın yatay açısı */ view: (() => { at: Vec3; az: number } | null) | null } = { scene: null, view: null };
 const AX: Record<string, Vec3> = { 'x+': [1, 0, 0], 'x-': [-1, 0, 0], 'y+': [0, 1, 0], 'y-': [0, -1, 0], 'z+': [0, 0, 1], 'z-': [0, 0, -1] };
 /** Gövdenin önünün dünyadaki açısı (Y ekseni etrafında; +Z = 0). Önü yukarı / aşağı bakan gövdede 0. */
 export function frontYaw(body: Shape): number {
@@ -369,11 +374,6 @@ function canonAxes(body: Shape, yaw: number): Vec3 {
     const v = new THREE.Vector3().setComponent(i, 1).applyQuaternion(q).toArray(), k = v.reduce((m, x, j) => (Math.abs(x) > Math.abs(v[m]) ? j : m), 0);
     return (v[k] < 0 ? -1 : 1) * (k + 1);
   }) as Vec3;
-}
-/** Modülün sahnedeki şekilleri: gövde, panelleri, yerleşmiş çekmece kasaları ve onların panelleri. */
-function moduleShapeIds(shapeId: string, shapes: Shape[]): string[] {
-  const hosts = new Set([shapeId, ...shapes.filter(s => s.parameters?.drawerHost === shapeId).map(s => s.id)]);
-  return [...hosts, ...shapes.filter(s => s.type === 'panel' && hosts.has(String(s.parameters?.parentShapeId ?? ''))).map(s => s.id)];
 }
 type Piece = { geo: THREE.BufferGeometry; mat: THREE.Material | THREE.Material[]; m: THREE.Matrix4; /** panel ağı (malzemesi atanmamışsa önizlemede nötr yüzey alır) */ panel: boolean };
 interface Capture { yaw: number; box: number[]; parts: number[][]; /** parçaların katmanı (parts ile aynı sırada) */ kinds: string; pieces: Piece[] }
@@ -435,7 +435,7 @@ export function captureModule(shapeId: string, withPieces = false): Capture | nu
       }
       for (const c of o.children) visit(c);
     };
-    for (const id of moduleShapeIds(shapeId, st.shapes)) {
+    for (const id of moduleIds(shapeId, st.shapes)) {
       const root = scene.getObjectByName(`shape-${id}`), sh = shapeById(id, st.shapes);
       panel = sh?.type === 'panel'; kind = panel ? kindOfPanel(sh) : 'h';
       if (root) visit(root);
@@ -976,7 +976,7 @@ export function bodyTransform(pose: Pose, m: CatModule, at: BodyPack['at'] | und
 /** Çift tık: modülün silüeti imlece gelir (Catalog.CatalogSceneLayer çizer ve tıklamayı bekler). Döküm arka planda iner. */
 export function startPlacing(id: string): void {
   const m = cget().items.find(x => x.id === id);
-  if (!m || useAppStore.getState().drawerEdit) return;
+  if (!m || useAppStore.getState().drawerEdit || cget().editing) return;
   cset(s => {
     const draft = s.draft?.id === id ? s.draft : null;
     return { placing: { item: liveModule(m, draft?.vals), busy: false, snap: null, clash: false }, selId: id, draft, err: null };
@@ -986,7 +986,8 @@ export function startPlacing(id: string): void {
 export function cancelPlacing(): void { if (cget().placing) cset({ placing: null }); }
 export const rotatePlacing = () => cset(s => ({ alpha: wrapPi(s.alpha + Math.PI / 2) }));
 /** Modülü pozda sahneye kurar: kimlikler yenilenir (aynı modül birden çok kez yerleşebilsin). Dönen: yeni gövdenin kimliği. */
-export async function insertModule(live: CatModule, pose: Pose): Promise<string | null> {
+/** `onId`: gövde kurulmadan önce kimliğini alır (düzenleme oturumu sahneyi ona göre hazırlar). */
+export async function insertModule(live: CatModule, pose: Pose, onId?: (id: string) => void): Promise<string | null> {
   const m = cget().items.find(x => x.id === live.id) ?? live, d = cget().draft, params = liveParams(m, d?.id === m.id ? d.vals : undefined), [W, H, D] = sizeOf(params);
   const src = await loadPack(m);
   if (!src || !isBodySnapshot(src.snap)) throw new Error('The saved module could not be read from the cloud.');
@@ -1005,5 +1006,83 @@ export async function insertModule(live: CatModule, pose: Pose): Promise<string 
     && JSON.stringify(custom.map(q => [q.name, q.result])) === JSON.stringify(customParamsOf(bp).map(q => [q.name, q.result]));
   // Kurallar ölçü uygulandıktan sonra da geçerli kalsın diye gövdeye baştan yazılır; sabit ölçü kayıttaki değerdir, kurala takılmaz.
   pack.snap.body.parameters = { ...bp, placement: m.placement, ...(m.params ? { paramRules: rules, customParameters: custom } : {}) };
-  return placePack(pack, `Placing ${codeOf(m)}`, same ? undefined : { W, H, D, custom });
+  onId?.(pack.snap.body.id);
+  return placePack(pack, `${onId ? 'Opening' : 'Placing'} ${codeOf(m)}`, same ? undefined : { W, H, D, custom });
 }
+
+// ═════════════════════════════════════════ SAHNEDE DÜZENLEME ("Edit module") ═════════════════════════════════════════
+/* Goker, 22 Ara 2026: "modül önizlemesinde dolabı yerleştirmeden de edit modül dediğimde sanki sahnede düzenleme yapıyormuşum gibi görünsün".
+   Kayıtlı modül, bakılan yere GEÇİCİ bir gövde olarak kurulur ve odak görünüşünde (sahnenin gerisi flu — Scene.MainPass) panel kipiyle açılır:
+   sahnedeki dolapla aynı araçlar, aynı Edit şeridi. Şeridin başındaki çubuk: Details (kod · başlık · açıklama) · Cancel · Save.
+     Save    modülün kaydını (paneller, parametreler, önizleme) günceller · Cancel  hiçbir şey yazmadan kapatır.
+   Gövde çizimin parçası DEĞİLDİR: `store.tempBodyId` → çizim dosyasına yazılmaz (ProjectFile), silinmez / taşınmaz (Scene), çıkışta bütün izleriyle
+   (yüzler, gruplar, katman / malzeme atamaları, ölçüler) kalkar. */
+const sigOf = (id: string): string => { const p = packBody(id); return p ? JSON.stringify(p) : ''; };
+/** Oturumda kaydedilmemiş değişiklik var mı. */
+export const moduleEditDirty = (): boolean => { const e = cget().editing; return !!e?.shapeId && e.phase === 'ready' && sigOf(e.shapeId) !== e.sig; };
+const waitMs = (ms: number) => new Promise<void>(r => setTimeout(r, ms));
+/** Modülü sahnede düzenlemeye açar. Kaydı okunamazsa / kurulamazsa false (hata çubukta yazar). */
+export async function openModuleEdit(id: string): Promise<boolean> {
+  const m = cget().items.find(x => x.id === id), app = useAppStore.getState();
+  if (!m || moduleLocked(m) || app.drawerEdit || cget().editing || cget().busy) return false;
+  cancelPlacing();
+  cset({ editing: { id, shapeId: null, phase: 'open', sig: '' }, err: null, draft: null, selId: id });
+  try {
+    const src = await loadPack(m);
+    if (!src || !isBodySnapshot(src.snap)) throw new Error('its saved panels could not be read from the cloud.');
+    await quiesce();
+    const v = catScene.view?.() ?? { at: [0, 0, 0] as Vec3, az: 0 }, quarter = Math.PI / 2;
+    const pose: Pose = { o: [Math.round(v.at[0]), m.placement === 'wall' ? cget().wallBase : 0, Math.round(v.at[2])], a: Math.round(v.az / quarter) * quarter, wall: null, mod: null, clash: false };
+    const shapeId = await insertModule(m, pose, bid => {
+      useAppStore.setState({ tempBodyId: bid, focusId: bid });   // sahne flulaşmaya başlar; dolap kurulunca belirir
+      useAppStore.getState().requestSidebarOpen(); setCatOpen(false);
+    });
+    if (!shapeId) throw new Error('it could not be built.');
+    useAppStore.setState({ selectedShapeId: shapeId, panelSelectMode: true, selectedPanelRow: null });
+    cset({ editing: { id, shapeId, phase: 'open', sig: '' } });
+    await whenBodySettled(shapeId);
+    if (cget().editing?.shapeId !== shapeId) return false;   // bu arada başka çizim açıldı
+    cset({ editing: { id, shapeId, phase: 'ready', sig: sigOf(shapeId) } });
+    return true;
+  } catch (e) {
+    console.warn('[YAGO][KATALOG] modül düzenlemeye açılamadı:', e);
+    await dropTempBody();
+    cset({ editing: null, err: `The module could not be opened — ${errText(e)}` });
+    setCatOpen(true);
+    return false;
+  }
+}
+/** Geçici gövdeyi bütün izleriyle sahneden kaldırır (önce odak geçişi: dolap eriyerek gider). */
+async function dropTempBody(): Promise<void> {
+  const id = useAppStore.getState().tempBodyId; if (!id) return;
+  await quiesce();
+  const pack = packBody(id), own = moduleIds(id), keys = new Set([...Object.keys(pack?.layers ?? {}), ...Object.keys(pack?.mats ?? {})]);
+  useAppStore.getState().setFocus(null); kickFrames(900);
+  await waitMs(620);
+  const st = useAppStore.getState(), rest = (map: Record<string, string>) => Object.fromEntries(Object.entries(map).filter(([k]) => !keys.has(k)));
+  st.deleteShape(id);
+  useAppStore.setState(s => ({
+    tempBodyId: null, panelSelectMode: false, selectedPanelRow: null, virtualFaces: s.virtualFaces.filter(f => !own.has(f.shapeId)), objectLayers: rest(s.objectLayers),
+  }));
+  useMats.setState(s => ({ assign: rest(s.assign) }));
+  useDim.setState(s => ({ dims: s.dims.filter(d => dimOutside(d, own)) }));
+}
+/** Oturumu kapatır: `save` → önce modülün kaydı güncellenir (yazılamazsa oturum açık kalır, hata çubukta). Sonra kataloğa dönülür. */
+export async function closeModuleEdit(save: boolean): Promise<boolean> {
+  const e = cget().editing; if (!e?.shapeId || e.phase !== 'ready') return false;
+  cset({ editing: { ...e, phase: 'close' }, err: null });
+  if (save) {
+    await whenBodySettled(e.shapeId);
+    const m = cget().items.find(x => x.id === e.id);
+    if (!m || !(await saveModule(e.shapeId, { name: m.name, code: m.code, cat: catOf(m), replace: m.id }))) {
+      cset(s => ({ editing: s.editing ? { ...s.editing, phase: 'ready' } : null, err: s.err ?? 'The module could not be saved.' }));
+      return false;
+    }
+  }
+  await dropTempBody();
+  cset({ editing: null });
+  useAppStore.getState().requestSidebarClose(); setCatOpen(true);
+  return true;
+}
+// Oturum sürerken başka çizim açılırsa sahne boşalır → oturum da düşer.
+useAppStore.subscribe((s, p) => { if (p.tempBodyId && !s.tempBodyId && cget().editing?.phase !== 'close') cset({ editing: null }); });

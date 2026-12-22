@@ -10,11 +10,11 @@
    (PanelEngine her üretimin sonunda DrawerService.syncDrawerUnits'i çağırır).
    ═══════════════════════════════════════════════════════════════════════════════════════════════════════════════ */
 import { create } from 'zustand';
-import { type DrawerUnit, type Shape, canvasSnapshot, engineLoad, sceneSwap, shapeById, useAppStore } from './store';
+import { type DrawerUnit, type Shape, canvasSnapshot, engineLoad, moduleIds, sceneSwap, shapeById, useAppStore } from './store';
 import { type BodySnapshot, closeDrawerWorkshop, isBodySnapshot, restoreBody, snapshotBody } from './DrawerService';
 import { type CustomParameter, type Vec3, applyBodyParams } from './Geometry';
 import { GROUND_PLANE, cancelCommand, useDraft } from './Draft';
-import { cancelDim, useDim } from './Dim';
+import { cancelDim, dimOutside, useDim } from './Dim';
 import { useSpace } from './Space';
 import { loadMaterials, useMats } from './MaterialService';
 import { whenBodySettled, whenRebuildIdle, withEngineSession } from './PanelEngine';
@@ -60,21 +60,23 @@ export function packBody(shapeId: string): BodyPack | null {
 }
 export function serializeProject(): ProjectDoc {
   const st = useAppStore.getState(), sp = useSpace.getState() as unknown as Record<string, unknown>, d = useDraft.getState(), dm = useDim.getState();
-  const bodies = st.shapes.filter(isBody).map(b => packBody(b.id)).filter((p): p is BodyPack => !!p);
-  const owned = new Set(bodies.flatMap(b => [...Object.keys(b.layers), ...Object.keys(b.mats)]));
+  // Katalogdan "Edit module" ile açılan geçici gövde çizimin parçası değildir: ne kendisi ne de katman / malzeme / ölçü kayıtları yazılır.
+  const temp = st.tempBodyId, tp = temp ? packBody(temp) : null, tempIds = temp ? moduleIds(temp, st.shapes) : null;
+  const bodies = st.shapes.filter(b => isBody(b) && b.id !== temp).map(b => packBody(b.id)).filter((p): p is BodyPack => !!p);
+  const owned = new Set([...bodies, ...(tp ? [tp] : [])].flatMap(b => [...Object.keys(b.layers), ...Object.keys(b.mats)]));
   const rest = (map: Record<string, string>) => Object.fromEntries(Object.entries(map).filter(([k]) => !owned.has(k)));
   return clone({
     app: 'yago-cad', v: 1, savedAt: Date.now(), bodies,
     layers: rest(st.objectLayers), mats: rest(useMats.getState().assign),
     space: Object.fromEntries(SPACE_KEYS.map(k => [k, sp[k]])),
     draft: { planes: d.planes, entities: d.entities },
-    dims: { dims: dm.dims, style: dm.style, visible: dm.visible },
+    dims: { dims: tempIds ? dm.dims.filter(x => dimOutside(x, tempIds)) : dm.dims, style: dm.style, visible: dm.visible },
   }) as ProjectDoc;
 }
 
 /* ───────────────────────────── sahneyi boşalt / kur ───────────────────────────── */
 /** Açık araçlar (seçme kipleri, sahne okları, komutlar) kapanır ve motor durana dek beklenir. */
-async function quiesce(): Promise<void> {
+export async function quiesce(): Promise<void> {
   cancelCommand(); cancelDim();
   const d = useDraft.getState();
   if (d.isolate || d.session || d.planePick || d.activePlane !== GROUND_PLANE.id) { const { exitFace } = await import('./DraftView'); await exitFace(); }
@@ -94,7 +96,7 @@ async function quiesce(): Promise<void> {
 export async function clearScene(): Promise<void> {
   await quiesce();
   sceneSwap.muted = true;
-  try { useAppStore.setState({ shapes: [], virtualFaces: [], panelGroups: [], doorGroups: [], backGroups: [], plinthSets: [], drawerUnits: [], objectLayers: {} }); }
+  try { useAppStore.setState({ shapes: [], virtualFaces: [], panelGroups: [], doorGroups: [], backGroups: [], plinthSets: [], drawerUnits: [], objectLayers: {}, focusId: null, tempBodyId: null }); }
   finally { sceneSwap.muted = false; }
   useDraft.setState({ planes: [GROUND_PLANE], activePlane: GROUND_PLANE.id, entities: [], selection: [], undoStack: [], redoStack: [] });
   useDim.setState({ dims: [], selection: [], undo: [], result: null, preview: null });

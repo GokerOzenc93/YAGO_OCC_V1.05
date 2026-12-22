@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { create } from 'zustand';
-import { useAppStore, ViewMode, type Shape, type SceneToolStatus } from './store';
+import { moduleIds, useAppStore, ViewMode, type Shape, type SceneToolStatus } from './store';
 import { getFacesAndGroups, getShapeMatrix, groupIndexOfFace } from './Geometry';
 import { useDraft, cancelCommand as cancelDraftCommand, fmt, matchOpt, SNAP_LABEL, type CmdView, type Opt, type SnapKind } from './Draft';
 import { panelStepMatrix } from './PanelEngine';
@@ -234,11 +234,13 @@ function seatOnGeo(p: V, k: Anchor['k'], geo: THREE.BufferGeometry): V {
   }
   return m ?? p;
 }
-let _rctx: RCtx | null = null, _rctxIso: unknown = null;
+let _rctx: RCtx | null = null, _rctxIso: unknown = null, _rctxFocus: string | null = null;
 /** Çözüm bağlamı: şekil başına matris / geometri (panel geometrisi üst gövdenin yerelindedir → dünyası gövdenin matrisi). */
 export function rctx(shapes: Shape[] = useAppStore.getState().shapes): RCtx {
   const ds = useDraft.getState(), iso = ds.isolate, pv = ds.bodyPreview;
-  if (_rctx && _rctx.shapes === shapes && _rctxIso === iso) return _rctx;
+  const focus = useAppStore.getState().focusId;
+  if (_rctx && _rctx.shapes === shapes && _rctxIso === iso && _rctxFocus === focus) return _rctx;
+  const own = focus ? moduleIds(focus, shapes) : null;   // odakta yalnız o modülün kenarları yakalanır
   const byId = new Map(shapes.map(s => [s.id, s])), all = new Map<string, Src>(), srcs: Src[] = [];
   for (const shape of shapes) {
     const panel = shape.type === 'panel', geo = panel ? shape.geometry : shape.geometry;
@@ -249,15 +251,20 @@ export function rctx(shapes: Shape[] = useAppStore.getState().shapes): RCtx {
     if (!geo.boundingSphere) geo.computeBoundingSphere();
     let mesh = meshCache.get(geo);
     if (!mesh) { mesh = new THREE.Mesh(geo, RAY_MAT); mesh.matrixAutoUpdate = false; meshCache.set(geo, mesh); }
-    const visible = host.isolated !== false && shape.isolated !== false && (!iso || iso.targetId === shape.id)
+    const visible = host.isolated !== false && shape.isolated !== false && (!iso || iso.targetId === shape.id) && (!own || own.has(shape.id))
       && !(pv && panel && shape.parameters?.parentShapeId === pv.shapeId);
     const S = panel ? stepMatrixOf(shape, geo) : null;
     const src: Src = { shape, panel, geo, m, inv, q, mesh, sphere: geo.boundingSphere!.clone().applyMatrix4(m), visible, S, Si: S ? S.clone().invert() : null };
     all.set(shape.id, src);
     if (visible) srcs.push(src);
   }
-  _rctx = { shapes, all, srcs }; _rctxIso = iso;
+  _rctx = { shapes, all, srcs }; _rctxIso = iso; _rctxFocus = focus;
   return _rctx;
+}
+/** Odaktaki modüle ait olmayan ölçü (flu arka planın üstünde keskin durmasın): bağlı olduğu şekillerin hiçbiri modülde değil. */
+export function dimOutside(d: Dim, own: Set<string>): boolean {
+  const ids = [...JSON.stringify(d).matchAll(/"sid":"([^"]+)"/g)].map(m => m[1]);
+  return !ids.some(x => own.has(x));
 }
 const _p = new THREE.Vector3();
 type P2 = { x: number; y: number };

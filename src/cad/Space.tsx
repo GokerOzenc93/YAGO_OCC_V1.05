@@ -4,7 +4,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { create } from 'zustand';
 import { Line, Html } from '@react-three/drei';
 import { useThree, useFrame } from '@react-three/fiber';
-import { useAppStore, OrthoMode, SnapType, RT_EDGE, kickFrames, useChrome, PANEL_W, SPACE_W, MAT_W, CAT_W, PANEL_SLIDE, playPanelEntrance, type SceneToolStatus } from './store';
+import { useAppStore, ViewMode, OrthoMode, SnapType, RT_EDGE, kickFrames, useChrome, PANEL_W, SPACE_W, MAT_W, CAT_W, PANEL_SLIDE, playPanelEntrance, type SceneToolStatus } from './store';
 import { useDraft, setSpaceOpen, setPanelOpen, setMatOpen, setCatOpen, setAids, cancelCommand, commandActive, SNAP_LABEL, type SnapKind } from './Draft';
 import { dimActive } from './Dim';
 import { SnapGlyph, PANEL_CSS, P, Section, DockBar, TIP_BOX, tipField } from './DraftView';
@@ -2631,7 +2631,7 @@ function otherBusy(): boolean {
   if (d.cmd || d.planePick || dimActive() || (d.matOpen && !!useMats.getState().tool) || d.catPlacing) return true;
   const a = useAppStore.getState();
   return !!(a.panelMoveMode || a.panelRotateMode || a.faceExtrudeMode || a.raycastMode || a.volumePickMode || a.doorPickMode || a.backPickMode
-    || a.plinthPickMode || a.quickBodyMode || a.drawerEdit || a.drawerFit || a.hingeFit || a.liftFit || a.hangerFit);
+    || a.plinthPickMode || a.quickBodyMode || a.drawerEdit || a.focusId || a.drawerFit || a.hingeFit || a.liftFit || a.hangerFit);
 }
 /* Klavye: modül yüklenirken pencereye YAKALAMA aşamasında bağlanır → komut satırının (Terminal) ve sahnenin dinleyicilerinden önce çalışır.
    Araç sürerken rakamlar dinamik girişe, Enter / Boşluk / Tab / Esc / C araca gider; F8 / F3 / F10 Terminal'de kalır (imleç kendini tazeler). */
@@ -3116,6 +3116,10 @@ function wallGeometry(poly: P2[], h: number, z0 = 0, H = h + z0, vz?: number[]) 
   g.setAttribute('color', new THREE.BufferAttribute(col, 3));
   return g;
 }
+/** TEL GÖRÜNÜŞ: duvar, kolon, kiriş, zemin, kapı ve pencere de dolaplar gibi yalnız kenarlarıyla çizilir (Goker, 22 Ara 2026). Ağlar gizlenir ama
+ *  sahnede kalır → tıklama / üzerine gelme aynen çalışır (ışın görünürlüğe bakmaz). X-ray'de mekân dolu kalır. */
+const useWire = (): boolean => useAppStore(s => s.viewMode === ViewMode.WIREFRAME);
+const WIRE_INK = '#3f4650';
 const WallMesh: React.FC<WallProps> = React.memo(({ id, poly, pk, h, look, top, z0 = 0, H, kind = 'wall', vz, ring: ringOn = true }) => {
   const vk = vz ? vz.join(',') : '';
   const geo = useMemo(() => wallGeometry(poly, h, z0, H, vz), [pk, h, z0, H, vk]);   // eslint-disable-line react-hooks/exhaustive-deps
@@ -3133,7 +3137,7 @@ const WallMesh: React.FC<WallProps> = React.memo(({ id, poly, pk, h, look, top, 
   }, [geo, ring]);
   useEffect(() => () => geo.dispose(), [geo]);
   useEffect(() => () => flat?.dispose(), [flat]);
-  const m = spaceMats(), wallish = kind === 'wall';
+  const m = spaceMats(), wallish = kind === 'wall', fill = !useWire() || look === 'temp';
   // Malzeme yöneticisi: duvar / kolon / kirişe atanan malzeme (önizleme dahil) şablonun kopyasıyla — vurgu (hover / sel) aynı kalır.
   // Zincir: duvar / kolon / kiriş → odanın o katmanı → katman (Wall / Structure).
   const lay = useSpace(s => (wallish ? s.layers.wall : s.layers.struct));
@@ -3147,14 +3151,14 @@ const WallMesh: React.FC<WallProps> = React.memo(({ id, poly, pk, h, look, top, 
   // Planda kiriş katısı yerine taranmış iz (kesikli dış hattıyla) — duvar / kolon taramasının üstünde, hangisinin üstünden geçerse geçsin görünür.
   if (top && kind === 'beam') return flat ? (
     <group rotation-x={-Math.PI / 2}>
-      <mesh geometry={flat} position-z={z0 + h + 1.2} material={m.beamHatch[look]} userData={{ spaceWall: id }} renderOrder={3} />
+      <mesh geometry={flat} position-z={z0 + h + 1.2} material={m.beamHatch[look]} visible={fill} userData={{ spaceWall: id }} renderOrder={3} />
     </group>
   ) : null;
   return (
     // Plan (x, y) → dünya (x, z = −y); katı yerel +Z'ye (yukarı) çekilir.
     <group rotation-x={-Math.PI / 2}>
-      <mesh geometry={geo} position-z={z0} material={solid} receiveShadow userData={matUd} renderOrder={look === 'temp' ? 3 : 0} />
-      {flat && <mesh geometry={flat} position-z={z0 + h + 1} material={(wallish ? m.hatch : m.colHatch)[look]} userData={{ spaceWall: id }} renderOrder={2} />}
+      <mesh geometry={geo} position-z={z0} material={solid} visible={fill} receiveShadow userData={matUd} renderOrder={look === 'temp' ? 3 : 0} />
+      {flat && <mesh geometry={flat} position-z={z0 + h + 1} material={(wallish ? m.hatch : m.colHatch)[look]} visible={fill} userData={{ spaceWall: id }} renderOrder={2} />}
       {edges && !top && (
         <group position-z={z0}>
           <Line points={edges} segments color={COL.accent} lineWidth={look === 'sel' ? 2.6 : 1.5} renderOrder={6} transparent opacity={look === 'sel' ? 1 : 0.7} />
@@ -3168,7 +3172,7 @@ const WallMesh: React.FC<WallProps> = React.memo(({ id, poly, pk, h, look, top, 
   && (a.vz ? a.vz.join(',') : '') === (b.vz ? b.vz.join(',') : '') && a.ring === b.ring);
 /** Zemin: kendi AO haritalı malzeme kopyası (duvar diplerinde yumuşak gölgelenme). */
 const FloorMesh: React.FC<{ poly: P2[]; walls: P2[][] }> = React.memo(({ poly, walls = [] }) => {
-  const k = keyOf(poly), wk = walls.map(keyOf).join('|');
+  const k = keyOf(poly), wk = walls.map(keyOf).join('|'), wire = useWire();
   const geo = useMemo(() => new THREE.ShapeGeometry(shapeOf(poly)), [k]);   // eslint-disable-line react-hooks/exhaustive-deps
   useAutoDispose(geo);
   const mat = useMemo(() => {
@@ -3190,7 +3194,7 @@ const FloorMesh: React.FC<{ poly: P2[]; walls: P2[][] }> = React.memo(({ poly, w
   }, [mat, !!ov]);   // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => skin?.dispose(), [skin]);
   if (skin && ov) dressMat(skin, ov);
-  return <mesh geometry={geo} material={skin ?? mat} rotation-x={-Math.PI / 2} receiveShadow
+  return <mesh geometry={geo} material={skin ?? mat} visible={!wire} rotation-x={-Math.PI / 2} receiveShadow
     userData={{ spaceFloor: true, matChain: ['floor', flay ? `mod:room:${flay}` : null, flay ? `layer:${flay}` : null], matLabel: 'Floor', matModule: 'Room' }} />;
 }, (a, b) => {
   // Eski sürümden kalan (walls'suz) props ile karşılaştırılırsa da çökmesin.
@@ -3502,7 +3506,7 @@ const toWorld = (pts: [number, number, number][], M: THREE.Matrix4): [number, nu
   return pts.map(([x, y, z]) => { v.set(x, y, z).applyMatrix4(M); return [v.x, v.y, v.z]; });
 };
 const OpeningMesh: React.FC<{ f: OFrame; look: WallLook; bad?: boolean; show: Record<OLayer, boolean> }> = ({ f, look, bad, show }) => {
-  const { md, hw, hh, T } = f, sw = f.o.swing, hand = f.o.hand;
+  const { md, hw, hh, T } = f, sw = f.o.swing, hand = f.o.hand, wire = useWire();
   useMatsTick();
   const spaceLayers = useSpace(st => st.layers);
   const parts = useMemo(() => openGeometry(md.build({ hw, hh, T, swing: sw, hand })), [md, hw, hh, T, sw, hand]);
@@ -3543,13 +3547,13 @@ const OpeningMesh: React.FC<{ f: OFrame; look: WallLook; bad?: boolean; show: Re
           const ov = chain ? matForChain(chain) : null;
           if (ov && ov.surface === 'image') ensureBoxUV(x.geo);
           const mat = ov && (x.mat as THREE.MeshStandardMaterial).isMeshStandardMaterial ? skinMat(x.mat as THREE.MeshStandardMaterial, ov, 'open') : x.mat;
-          return <mesh key={i} geometry={x.geo} material={mat} userData={!chain ? { spaceWall: f.o.id }
+          return <mesh key={i} geometry={x.geo} material={mat} visible={!wire} userData={!chain ? { spaceWall: f.o.id }
             : { spaceWall: f.o.id, matChain: chain, matLabel: `${what} · ${OPART_LABEL[x.m] ?? x.m}`, matModule: what }} renderOrder={mat.transparent ? 2 : 0} />;
         })}
       </group>
       {/* RT_EDGE: render kipinin kontur katmanı bu çizgileri de basar (duvar / panel gibi) — yoksa kapı / pencere render'da hatsız, silik kalır */}
-      {edges.solid.length > 0 && <Line points={edges.solid} segments color="#4a443d" lineWidth={1.05} transparent opacity={0.82} renderOrder={4} userData={RT_EDGE} />}
-      {edges.glass.length > 0 && <Line points={edges.glass} segments color="#5d7f95" lineWidth={0.8} transparent opacity={0.5} renderOrder={4} />}
+      {edges.solid.length > 0 && <Line points={edges.solid} segments color={wire ? WIRE_INK : '#4a443d'} lineWidth={1.05} transparent opacity={wire ? 1 : 0.82} renderOrder={4} userData={RT_EDGE} />}
+      {edges.glass.length > 0 && <Line points={edges.glass} segments color={wire ? WIRE_INK : '#5d7f95'} lineWidth={0.8} transparent opacity={wire ? 0.8 : 0.5} renderOrder={4} />}
       {box && <Line points={box} segments color={bad ? '#dc2626' : COL.accent} lineWidth={look === 'sel' || bad ? 2 : 1.2} transparent opacity={look === 'hover' ? 0.7 : 1}
         depthTest={false} renderOrder={1050} />}
     </>
@@ -3576,6 +3580,7 @@ export const SpaceLayer: React.FC = () => {
   const cols = useSpace(s => s.cols), beams = useSpace(s => s.beams), ghost = useSpace(s => s.ghost), bghost = useSpace(s => s.bghost);
   const grab = useSpace(s => s.grab);
   const opens = useSpace(s => s.opens), oghost = useSpace(s => s.oghost), otyped = useSpace(s => s.otyped);
+  const wire = useWire();
   const [wpp, setWpp] = useState(1);
   const [top, setTop] = useState(false);
   const group = useRef<THREE.Group>(null);
@@ -3698,7 +3703,7 @@ export const SpaceLayer: React.FC = () => {
       rc.camera = L.camera;
       const h0 = rc.intersectObject(grp, true).find(h => h.object.userData.spaceWall && !String(h.object.userData.spaceWall).startsWith('__'));
       if (!h0) return null;
-      const occ = rc.intersectObjects(L.scene.children.filter(o => o !== grp), true).find(h => solid(h.object));
+      const occ = rc.intersectObjects(L.scene.children.flatMap(o => (o.name === 'bg-space' ? o.children : [o])).filter(o => o !== grp), true).find(h => solid(h.object));
       return occ && occ.distance < h0.distance - 1 ? null : (h0.object.userData.spaceWall as string);
     };
     const anyItem = (s: SpaceState) => (s.show.wall && s.walls.length > 0) || (s.show.struct && s.cols.length + s.beams.length > 0);
@@ -3956,7 +3961,7 @@ export const SpaceLayer: React.FC = () => {
         {tempBeam && massMesh(mass(tempBeam.id, 'beam', beamPoly(tempBeam), Math.max(0, tempBeam.top - tempBeam.d), tempBeam.top), tempBeam.top)}
         {ghostCol && massMesh(mass('__ghost', 'col', colPoly(ghostCol), 0, ghostCol.h))}
       </group>
-      {outline3d && outline3d.length > 0 && <Line points={outline3d} segments color={COL.edge} lineWidth={1} renderOrder={4} transparent opacity={0.82} userData={RT_EDGE} />}
+      {outline3d && outline3d.length > 0 && <Line points={outline3d} segments color={wire ? WIRE_INK : COL.edge} lineWidth={wire ? 1.15 : 1} renderOrder={4} transparent opacity={wire ? 1 : 0.82} userData={RT_EDGE} />}
       {!top && [sel, hover].filter((id, i, a): id is string => !!id && cutIds.has(id) && a.indexOf(id) === i).map(id => {
         const fl = featureLines(vmasses.filter(m => m.id === id)), pts: [number, number, number][] = [], on = id === sel || id === move?.wallId || id === grab?.id;
         for (const [a, b, za, zb] of fl.h) pts.push(a3(a, za), a3(b, zb));
@@ -4410,7 +4415,7 @@ const SIDE_CSS = `
   .sd-tabs.cover .sd-tab.open::before{left:auto;right:0;border-radius:3px 0 0 3px}
 `;
 export const SideTabs: React.FC = () => {
-  const sb = useAppStore(s => s.sidebarInset), win = useAppStore(s => !!s.drawerEdit);
+  const sb = useAppStore(s => s.sidebarInset), win = useAppStore(s => !!s.drawerEdit), temp = useAppStore(s => !!s.tempBodyId);   // katalog modülü sahnede düzenleniyor: mekân aracı kapalı
   const beside = useAppStore(s => !!s.drawerFit || !!s.hingeFit || !!s.liftFit || !!s.hangerFit || !!s.bayDraft);
   const space = useDraft(s => s.spaceOpen), sketch = useDraft(s => s.panelOpen), mat = useDraft(s => s.matOpen), cat = useDraft(s => s.catOpen);
   const sketchCmd = useDraft(s => !!s.cmd), spaceBusy = useSpace(s => !!s.tool || !!s.move), matBusy = useMats(s => !!s.tool), catBusy = useDraft(s => s.catPlacing);
@@ -4446,8 +4451,8 @@ export const SideTabs: React.FC = () => {
       {SIDE_TABS.map(t => {
         const on = t.key === open, busy = t.key === 'sketch' ? sketchCmd : t.key === 'space' ? spaceBusy : t.key === 'materials' ? matBusy : t.key === 'catalog' ? catBusy : false;
         return (
-          <button key={t.key} type="button" className={`sd-tab ${on ? 'open' : 'shut'}`} onClick={() => click(t.key)} aria-expanded={on}
-            title={on ? `Close — ${t.title}` : t.title}>
+          <button key={t.key} type="button" className={`sd-tab ${on ? 'open' : 'shut'}`} onClick={() => click(t.key)} aria-expanded={on} disabled={temp && t.key === 'space'}
+            title={temp && t.key === 'space' ? 'Save or cancel the module first' : on ? `Close — ${t.title}` : t.title}>
             <svg viewBox="0 0 16 16" aria-hidden>{t.icon}</svg>
             <span>{t.label}</span>
             {busy && <i />}

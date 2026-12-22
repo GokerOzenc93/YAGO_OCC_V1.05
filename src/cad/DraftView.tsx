@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Line, Html } from '@react-three/drei';
 import { useThree, useFrame } from '@react-three/fiber';
-import { useAppStore, OrthoMode, SnapType, type Shape, type SketchFeature, childPanelsOf, requestRebuild, shapeById, vfOfPanel } from './store';
+import { useAppStore, OrthoMode, SnapType, type Shape, type SketchFeature, childPanelsOf, moduleIds, requestRebuild, shapeById, vfOfPanel } from './store';
 import {
   createFaceHighlightGeometry, sketchFrameGeometry, genId, getFacesAndGroups, getShapeMatrix, groupIndexOfFace, placeSketchShapes,
   rebuildBodySolid, setSketchSuppressed, sketchFrameOf, sketchVarsOf, SKETCH_HIDDEN_VARS, fitDrivenBody, shiftBodyLocal, type SketchFrame, toVector3, listen,
@@ -19,7 +19,7 @@ import {
   pinKey, resolveDims, segMid, segValue, segsOf, setPin, setSegDim, solveDimsX, splitSegKey,
 } from './Draft';
 import {
-  type ArrowKind, type Cursor, type Dim, type DimStyle, type Preview, type RCtx, beginDimDrag, dimActive, dimCenter, dimDelete, dimEnter, dimHover,
+  type ArrowKind, type Cursor, type Dim, type DimStyle, type Preview, type RCtx, beginDimDrag, dimActive, dimCenter, dimDelete, dimEnter, dimHover, dimOutside,
   dimPointerClick, dimPointerLeave, dimPointerMove, dragDimTo, drawDim, endDimDrag, rctx, selectDim, setDimStyle, setStyleOpen, useDim, wppAt,
 } from './Dim';
 import { Icon, type IconName } from './Ui';
@@ -2100,8 +2100,9 @@ export const DimLayer: React.FC = () => {
   const dims = useDim(s => s.dims), selection = useDim(s => s.selection), visible = useDim(s => s.visible), st = useDim(s => s.style);
   const cmd = useDim(s => s.cmd), cursor = useDim(s => s.cursor), preview = useDim(s => s.preview), result = useDim(s => s.result);
   const hoverId = useDim(s => s.hoverId), styleOpen = useDim(s => s.styleOpen);
+  const focus = useAppStore(s => s.focusId), own = useMemo(() => (focus ? moduleIds(focus, shapes) : null), [focus, shapes]);
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  const R = useMemo(() => rctx(shapes), [shapes, iso]);
+  const R = useMemo(() => rctx(shapes), [shapes, iso, focus]);
   const active = !!cmd, kind = cmd?.kind ?? null;
   const live = useRef({ camera });
   live.current = { camera };
@@ -2174,6 +2175,7 @@ export const DimLayer: React.FC = () => {
   return (
     <>
       {visible && dims.map(d => {
+        if (own && dimOutside(d, own)) return null;   // odakta yalnız o modülün ölçüleri
         const sel = selSet.has(d.id), hov = !active && hoverId === d.id;
         return <DimItem key={d.id} d={d} R={R} st={st} color={sel ? COL.sel : hov ? COL.hover : st.color} width={sel || hov ? 1.7 : 1} selected={sel && !active} />;
       })}

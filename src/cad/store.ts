@@ -1181,6 +1181,10 @@ export interface AppState {
   selectedPanelRowParentId: string | null;
   setSelectedPanelRow: (i: number | string | null, parentId?: string | null) => void;
   panelSelectMode: boolean; setPanelSelectMode: (b: boolean) => void;
+  /** ODAK: çift tıklanan modül sahnede yalnız kalır (ötekiler flulaşır — Scene.MainPass). `null` = odak yok. */
+  focusId: string | null; setFocus: (id: string | null) => void;
+  /** Katalogdan "Edit module" ile sahnede GEÇİCİ açılan gövde: çizim dosyasına yazılmaz, silinmez, taşınmaz (CatalogService › DÜZENLEME). */
+  tempBodyId: string | null;
   /** Sol kenar çubuğu ↔ sahne: `sidebarOpenTick` artınca şerit açılır (gövdeye çift tık); `sidebarInset` = sabitli açık şeridin genişliği —
    *  3B görünüm soldan o kadar daralır (yüzen / kapalı panelde 0). */
   sidebarOpenTick: number; requestSidebarOpen: () => void;
@@ -1403,6 +1407,26 @@ function writeOutlinePref(b: boolean): void {
 
 export const childPanelsOf = (parentId: string, shapes: Shape[] = useAppStore.getState().shapes): Shape[] =>
   shapes.filter(s => s.type === 'panel' && s.parameters?.parentShapeId === parentId);
+/** Modülün sahnedeki şekilleri: gövde, panelleri, yerleşmiş çekmece kasaları ve onların panelleri (sahnede her biri `shape-<id>` grubu). */
+export function moduleIds(bodyId: string, shapes: Shape[] = useAppStore.getState().shapes): Set<string> {
+  const hosts = new Set([bodyId, ...shapes.filter(s => s.parameters?.drawerHost === bodyId).map(s => s.id)]);
+  return new Set([...hosts, ...shapes.filter(s => s.type === 'panel' && hosts.has(String(s.parameters?.parentShapeId ?? ''))).map(s => s.id)]);
+}
+/** Sahne nesnesi odakta tıklanabilir mi: odak yoksa hepsi, varsa yalnız odaktaki modülün parçaları (flu arka plan değil). */
+export function inFocus(o: { name: string; parent: unknown }): boolean {
+  const id = useAppStore.getState().focusId; if (!id) return true;
+  const own = moduleIds(id);
+  for (let x: { name: string; parent: unknown } | null = o; x; x = x.parent as typeof x) if (x.name.startsWith('shape-')) return own.has(x.name.slice(6));
+  return false;
+}
+/** Odaktan çık (Esc · boşluğa çift tık): Modül kipine dönülür, modül seçili kalır. Katalogdan düzenlenen (geçici) modülde odak bırakılmaz, yalnız
+ *  seçili parça bırakılır — çıkış paneldeki Save / Cancel ile. Döner: odak var mıydı. */
+export function leaveFocus(): boolean {
+  const st = useAppStore.getState();
+  if (!st.focusId) return false;
+  if (st.tempBodyId) useAppStore.setState({ ...NO_GROUP_SEL, selectedPanelRowParentId: null }); else st.setPanelSelectMode(false);
+  return true;
+}
 export const panelOfVf = (vfId: string | undefined, shapes: Shape[] = useAppStore.getState().shapes): Shape | undefined =>
   vfId ? shapes.find(s => s.type === 'panel' && s.parameters?.virtualFaceId === vfId) : undefined;
 export const vfOfPanel = (panel: Shape | undefined, vfs: VirtualFace[] = useAppStore.getState().virtualFaces): VirtualFace | undefined =>
@@ -1739,7 +1763,10 @@ export const useAppStore = create<AppState>((set, get) => ({
   // Tek panel seçimi grup seçimini düşürür (ikisi aynı anda olmaz).
   setSelectedPanelRow: (i, parentId) => set({ ...(i !== null ? NO_GROUP_SEL : {}), selectedPanelRow: i, selectedPanelRowParentId: parentId || null }),
   panelSelectMode: false,
-  setPanelSelectMode: (b) => set({ ...NO_GROUP_SEL, panelSelectMode: b, selectedPanelRowParentId: null }),
+  // Modül kipine dönmek odağı da bırakır (katalogdaki modül düzenlenirken odak kalır: sahnede ondan başka iş yok).
+  setPanelSelectMode: (b) => set((s) => ({ ...NO_GROUP_SEL, panelSelectMode: b, selectedPanelRowParentId: null, focusId: b || s.tempBodyId ? s.focusId : null })),
+  focusId: null, setFocus: (id) => set((s) => (s.focusId === id ? s : { focusId: id })),
+  tempBodyId: null,
   sidebarOpenTick: 0, requestSidebarOpen: () => set((s) => ({ sidebarOpenTick: s.sidebarOpenTick + 1 })),
   sidebarCloseTick: 0, requestSidebarClose: () => set((s) => ({ sidebarCloseTick: s.sidebarCloseTick + 1 })),
   sidebarInset: 0, setSidebarInset: (px) => { if (get().sidebarInset !== px) set({ sidebarInset: px }); },
