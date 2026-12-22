@@ -3,11 +3,11 @@ import React, { useMemo, useRef, useEffect, useState, useCallback, useLayoutEffe
 import { Line, TransformControls, PerspectiveCamera, OrthographicCamera, Html, OrbitControls, GizmoHelper } from '@react-three/drei';
 import { useThree, useFrame, Canvas, type ThreeElements } from '@react-three/fiber';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { RefreshCw, MoveVertical, Move, PenLine, Trash2, ArrowLeftRight } from 'lucide-react';
+import { RefreshCw, MoveVertical, Move, PenLine, Trash2, ArrowLeftRight, Aperture, Eye } from 'lucide-react';
 import {
   type DoorGroup, engineLoad, entryGate, sceneSwap, useAppStore, shapeById, useStoreFields, ViewMode, type VirtualFace, childPanelsOf, vfOfPanel, type CavityPick,
   type XformDelta, applyXformDelta, hostedDrawerShapeIds, rigidXformMap, Tool, type Shape, CameraType, type SceneToolStatus, type GuideKey, type PanelGroup, type DrawerRail, type RailSize,
-  sidebarNavBack, useLeftInset, leftInsetNow, leftVisualInset, RT_EDGE, leaveFocus, moduleIds,
+  sidebarNavBack, useLeftInset, leftInsetNow, leftVisualInset, RT_EDGE, leaveFocus, moduleIds, focusBlurred,
 } from './store';
 import {
   type DoorMemberRect, doorMembersOf, doorPlaneAxes, isDoorPanel, splitDoorAtPanel, collectDoorCuts, DOOR_THICKNESS, confirmDoorPick, doorSlabPolygon,
@@ -5581,13 +5581,16 @@ function SceneShapes({ controlsRef }: { controlsRef: React.ComponentProps<typeof
 /* Goker, 22 Ara 2026: "çift tık yapınca … diğer sahnedeki diğer şeyleri izole et ama efektli, soft bir geçişi olsun, arka planı da flu olsun, tam
    dolaba odaklanayım". Ana tuvali her zaman MainPass çizer (öncelik 1; görünüş küpü 2'de üstüne basar, render kipinde yerini RenderLayer alır).
      ODAK YOK   tek geçiş, eskisiyle aynı.
-     ODAK       1 arka plan (öteki modüller, mekân, zemin gölgesi) yarı çözünürlükte dokuya → çeyrek çözünürlükte bulanıklaştırılıp hafif aydınlatılır
+     ODAK       1 arka plan (öteki modüller, mekân, zemin gölgesi) küçük bir dokuya, derinliğiyle birlikte çizilir → MERCEK bulanıklığı + loş ışık
                 2 bulanık resim ekrana, üstüne yalnız odaktaki modül (ve onun araçları) tam keskinlikte — önünde duran şeyler onu ÖRTMEZ.
                 Her şey bir kez çizilir: çizim yükü odaksız sahneyle aynı.
      GEÇİŞ      ~0,5 sn, yalnız o sürede sahnenin olağan hali de çizilir ve odaklı görüntüyle çapraz karışır (modül ikisinde de aynı yerde → kımıldamaz).
+   MERCEK (Goker, 22 Ara 2026: "sanki kamera arka planı fokuslayamamış gibi, biraz karanlık"): buğulu cam gibi yayılan Gauss yerine objektifin
+   daire biçimli dağılımı; ışık doğrusal uzayda toplanır, modülün odak düzleminden uzaklaştıkça daire büyür. Kenarlara doğru hafif kararma.
+   TAM SAHNE  F9 / görünümdeki düğme (`focusBlur`): modül düzenlemesi açık kalır, sahnenin gerisi yerinde ve net çizilir; tıklama yine yalnız modülde.
    Dokular yalnız odaktayken vardır; çıkınca bırakılır. Tıklama: odakta arka plandaki nesneler olay almaz (R3F `events.filter`). */
-const FOCUS = { ms: 520, camMs: 720, /** odaktaki modülün ekranda bırakacağı pay */ pad: 1.24, /** arka planın fildişine çalma oranı */ veil: 0.3 } as const;
-const FOCUS_VEIL = new THREE.Color('#f7f4ee');
+const FOCUS = { ms: 520, camMs: 720, /** odaktaki modülün ekranda bırakacağı pay */ pad: 1.24, /** en büyük dağılma dairesi (yarıçap / tuval yüksekliği) */ blur: 0.0125, /** modülle aynı uzaklıktaki komşunun payı (0…1) */ near: 0.6,
+  /** arka planın kalan ışığı ve rengi */ light: [0.66, 0.65, 0.635], sat: 0.8, /** köşelerde ek kararma */ vignette: 0.16 } as const;
 interface FocusTargets { full: THREE.WebGLRenderTarget | null; bg: THREE.WebGLRenderTarget; a: THREE.WebGLRenderTarget; b: THREE.WebGLRenderTarget; tiny: THREE.WebGLRenderTarget }
 const focusFx = { id: null as string | null, k: 0, t: 0, bg: new Set<THREE.Object3D>(), mod: [] as THREE.Object3D[] };
 /** Doku tuvalle AYNI görüntüyü tutsun: three, "XR hedefi" işaretli dokuya tuvaldeki gibi ton eşlemeli + sRGB yazar (yoksa renkler kayardı).
@@ -5599,29 +5602,52 @@ function screenTarget(w: number, h: number, samples: number): THREE.WebGLRenderT
   return t;
 }
 const plainTarget = (w: number, h: number) => new THREE.WebGLRenderTarget(w, h, { depthBuffer: false, generateMipmaps: false });
-/** Tam ekran geçişler: bulanıklaştırma (tek yön) · karışım (dokuyu aydınlatıp ya da saydam basma). */
+/** Arka plan dokusu: derinliği de okunur (odak düzlemine uzaklık). */
+function depthTarget(w: number, h: number): THREE.WebGLRenderTarget {
+  const t = screenTarget(w, h, 0);
+  t.depthTexture = new THREE.DepthTexture(w, h, THREE.UnsignedIntType);
+  return t;
+}
+/** Tam ekran geçişler: mercek (daire biçimli dağılma; a = daire boyu) · dolgu (örnek aralarını kapatır) · karışım (loşlaştırıp ya da saydam basma). */
 const focusQuad = (() => {
-  let made: { scene: THREE.Scene; cam: THREE.OrthographicCamera; mesh: THREE.Mesh; blur: THREE.ShaderMaterial; mix: THREE.ShaderMaterial } | null = null;
+  let made: { scene: THREE.Scene; cam: THREE.OrthographicCamera; mesh: THREE.Mesh; lens: THREE.ShaderMaterial; fill: THREE.ShaderMaterial; mix: THREE.ShaderMaterial } | null = null;
   return () => {
     if (made) return made;
     const vs = 'varying vec2 v; void main(){ v = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }', flags = { depthTest: false, depthWrite: false, toneMapped: false };
-    const blur = new THREE.ShaderMaterial({ ...flags, uniforms: { t: { value: null }, d: { value: new THREE.Vector2() } }, vertexShader: vs,
-      fragmentShader: `uniform sampler2D t; uniform vec2 d; varying vec2 v;
-        void main(){ vec3 c = texture2D(t, v).rgb * 0.1633;
-          c += (texture2D(t, v + d * 1.4584).rgb + texture2D(t, v - d * 1.4584).rgb) * 0.2805;
-          c += (texture2D(t, v + d * 3.4040).rgb + texture2D(t, v - d * 3.4040).rgb) * 0.1115;
-          c += (texture2D(t, v + d * 5.3518).rgb + texture2D(t, v - d * 5.3518).rgb) * 0.0263;
-          gl_FragColor = vec4(c, 1.0); }` });
-    const mix = new THREE.ShaderMaterial({ ...flags, transparent: true, uniforms: { t: { value: null }, o: { value: 1 }, k: { value: 0 }, w: { value: new THREE.Vector3() } }, vertexShader: vs,
-      fragmentShader: `uniform sampler2D t; uniform float o, k; uniform vec3 w; varying vec2 v;
+    const lens = new THREE.ShaderMaterial({ ...flags, vertexShader: vs,
+      uniforms: { t: { value: null }, z: { value: null }, px: { value: new THREE.Vector2() }, r: { value: 0 }, nf: { value: new THREE.Vector2() }, ortho: { value: 0 }, focus: { value: new THREE.Vector2() }, near: { value: FOCUS.near } },
+      fragmentShader: `uniform sampler2D t; uniform highp sampler2D z; uniform vec2 px, nf, focus; uniform float r, ortho, near; varying vec2 v;
+        float dist(vec2 p){ float d = texture2D(z, p).r; return ortho > 0.5 ? mix(nf.x, nf.y, d) : nf.x * nf.y / (nf.y - d * (nf.y - nf.x)); }
+        float coc(float d){ return r * mix(near, 1.0, smoothstep(0.0, 1.0, (abs(d - focus.x) - focus.y * 0.5) / (focus.y * 3.0))); }
+        void main(){
+          float d0 = dist(v), c0 = coc(d0), w = 1.0, a = 0.0; vec3 s = pow(texture2D(t, v).rgb, vec3(2.2));
+          for (int i = 1; i < 56; i++) {
+            float q = sqrt(float(i) / 55.0) * r; a += 2.39996323;
+            vec2 p = v + vec2(cos(a), sin(a)) * q * px;
+            float d = dist(p), c = coc(d); if (d > d0) c = min(c, c0);   // arkadaki, öndekinin üstüne taşmaz
+            float k = smoothstep(q - 0.75, q + 0.75, c);
+            s += pow(texture2D(t, p).rgb, vec3(2.2)) * k; w += k;
+          }
+          gl_FragColor = vec4(pow(s / w, vec3(1.0 / 2.2)), c0 / max(r, 0.001)); }` });
+    const fill = new THREE.ShaderMaterial({ ...flags, uniforms: { t: { value: null }, px: { value: new THREE.Vector2() }, r: { value: 0 } }, vertexShader: vs,
+      fragmentShader: `uniform sampler2D t; uniform vec2 px; uniform float r; varying vec2 v;
+        void main(){ vec4 c = texture2D(t, v); vec2 q = px * r * c.a * 0.2; vec3 s = c.rgb * 2.0;
+          s += texture2D(t, v + vec2(q.x, 0.0)).rgb + texture2D(t, v - vec2(q.x, 0.0)).rgb + texture2D(t, v + vec2(0.0, q.y)).rgb + texture2D(t, v - vec2(0.0, q.y)).rgb;
+          q *= 0.7071;
+          s += texture2D(t, v + q).rgb + texture2D(t, v - q).rgb + texture2D(t, v + vec2(q.x, -q.y)).rgb + texture2D(t, v + vec2(-q.x, q.y)).rgb;
+          gl_FragColor = vec4(s / 10.0, 1.0); }` });
+    const mix = new THREE.ShaderMaterial({ ...flags, transparent: true, uniforms: { t: { value: null }, o: { value: 1 }, k: { value: 0 }, w: { value: new THREE.Vector3(...FOCUS.light) }, g: { value: new THREE.Vector2(FOCUS.sat, FOCUS.vignette) } }, vertexShader: vs,
+      fragmentShader: `uniform sampler2D t; uniform float o, k; uniform vec3 w; uniform vec2 g; varying vec2 v;
         float n(vec2 p){ return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
-        void main(){ vec3 c = mix(texture2D(t, v).rgb, w, k); gl_FragColor = vec4(c + (n(gl_FragCoord.xy) - 0.5) / 255.0, o); }` });   // taneleme: yumuşak geçişte bant izi kalmasın
+        void main(){ vec3 c = texture2D(t, v).rgb, d = mix(vec3(dot(c, vec3(0.299, 0.587, 0.114))), c, g.x) * w;
+          d *= 1.0 - g.y * smoothstep(0.25, 0.75, length(v - 0.5));
+          gl_FragColor = vec4(mix(c, d, k) + (n(gl_FragCoord.xy) - 0.5) / 255.0, o); }` });   // taneleme: yumuşak geçişte bant izi kalmasın
     const tri = new THREE.BufferGeometry();
     tri.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 3, -1, 0, -1, 3, 0]), 3));
     tri.setAttribute('uv', new THREE.BufferAttribute(new Float32Array([0, 0, 2, 0, 0, 2]), 2));
     const mesh = new THREE.Mesh(tri, mix), scene = new THREE.Scene();
     mesh.frustumCulled = false; scene.add(mesh);
-    made = { scene, cam: new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1), mesh, blur, mix };
+    made = { scene, cam: new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1), mesh, lens, fill, mix };
     return made;
   };
 })();
@@ -5648,7 +5674,13 @@ function MainPass() {
   const drop = useCallback(() => { const t = targets.current; targets.current = null; if (t) for (const x of Object.values(t)) x?.dispose(); }, []);
   useEffect(() => {
     const top = (o: THREE.Object3D): THREE.Object3D => { let x = o; while (x.parent && x.parent !== scene) x = x.parent; return x; };
-    setEvents({ filter: hits => (useAppStore.getState().focusId && focusFx.bg.size ? hits.filter(h => !focusFx.bg.has(top(h.object))) : hits) });
+    setEvents({ filter: hits => {
+      const st = useAppStore.getState();
+      if (!st.focusId || !focusFx.bg.size) return hits;
+      // Tam sahne: modülün önünde duran net bir komşuya tıklamak arkasındaki paneli seçmesin.
+      if (!focusBlurred(st) && hits[0]) { const o = top(hits[0].object); if (focusFx.bg.has(o) && rootShape(o) !== null) return []; }
+      return hits.filter(h => !focusFx.bg.has(top(h.object)));
+    } });
     // Boşluğa (flu arka plana) çift tık: odaktan çıkar. Katalogdan düzenlenen modülde çıkış yalnız Save / Cancel ile.
     const rc = new THREE.Raycaster(), ndc = new THREE.Vector2();
     const dbl = (e: MouseEvent) => {
@@ -5666,22 +5698,24 @@ function MainPass() {
       const sel = st.selectedShapeId;
       if (!st.shapes.some(x => x.id === id) || !sel || (sel !== id && !moduleIds(id, st.shapes).has(sel)) || d.spaceOpen || d.catOpen || d.catPlacing || st.viewMode === ViewMode.RENDER) st.setFocus(null);
     };
-    const u1 = useAppStore.subscribe((s, p) => { if (s.focusId !== p.focusId) invalidate(); if (s.focusId && (s.shapes !== p.shapes || s.selectedShapeId !== p.selectedShapeId || s.viewMode !== p.viewMode)) check(); });
+    const u1 = useAppStore.subscribe((s, p) => { if (s.focusId !== p.focusId || s.focusBlur !== p.focusBlur) invalidate(); if (s.focusId && (s.shapes !== p.shapes || s.selectedShapeId !== p.selectedShapeId || s.viewMode !== p.viewMode)) check(); });
     const u2 = useDraft.subscribe((s, p) => { if (s.spaceOpen !== p.spaceOpen || s.catOpen !== p.catOpen || s.catPlacing !== p.catPlacing) check(); });
     focusFx.t = performance.now(); focusFx.k = 0;
     return () => { u1(); u2(); gl.domElement.removeEventListener('dblclick', dbl); setEvents({ filter: undefined }); focusFx.k = 0; focusFx.bg.clear(); focusFx.mod = []; drop(); };
   }, [gl, scene, get, setEvents, invalidate, drop]);
   useFrame(({ camera }) => {
-    const st = useAppStore.getState(), want = st.focusId && !st.drawerEdit ? 1 : 0, now = performance.now(), dt = Math.min(50, now - focusFx.t);
+    const st = useAppStore.getState(), want = focusBlurred(st) ? 1 : 0, now = performance.now(), dt = Math.min(50, now - focusFx.t);
     focusFx.t = now;
-    if (want) focusFx.id = st.focusId;
+    if (st.focusId && !st.drawerEdit) focusFx.id = st.focusId;
     if (focusFx.k !== want) {
       const calm = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
       focusFx.k = calm ? want : want ? Math.min(1, focusFx.k + dt / FOCUS.ms) : Math.max(0, focusFx.k - dt / FOCUS.ms);
       invalidate();
     }
     if (focusFx.k <= 0 || !focusFx.id) {
-      if (targets.current) { drop(); focusFx.bg.clear(); focusFx.mod = []; }
+      if (targets.current) drop();
+      if (st.focusId && !st.drawerEdit) splitFocus(scene, st.focusId);   // tam sahne: düzenleme sürüyor, tıklama ayrımı geçerli
+      else if (focusFx.mod.length || focusFx.bg.size) { focusFx.bg.clear(); focusFx.mod = []; }
       // Kapanan katalog düzenlemesinin gövdesi silinene dek (birkaç kare) olağan sahnede görünmez.
       const own = st.tempBodyId ? moduleIds(st.tempBodyId) : null, hid = own ? scene.children.filter(o => o.visible && own.has(rootShape(o) ?? '')) : [];
       hid.forEach(o => { o.visible = false; });
@@ -5692,8 +5726,9 @@ function MainPass() {
     splitFocus(scene, focusFx.id);
     // Hedef dokular (tuval ölçüsü değişince yeniden boyutlanır).
     const sz = gl.getDrawingBufferSize(new THREE.Vector2()), W = Math.max(1, sz.x), H = Math.max(1, sz.y), half = (v: number, n: number) => Math.max(1, Math.round(v / n));
-    const T = targets.current ??= { full: null, bg: screenTarget(half(W, 2), half(H, 2), 0), a: plainTarget(half(W, 4), half(H, 4)), b: plainTarget(half(W, 4), half(H, 4)), tiny: screenTarget(1, 1, 0) };
-    if (T.bg.width !== half(W, 2) || T.bg.height !== half(H, 2)) { T.bg.setSize(half(W, 2), half(H, 2)); T.a.setSize(half(W, 4), half(H, 4)); T.b.setSize(half(W, 4), half(H, 4)); }
+    const n = Math.max(2, H / 1000), bw = half(W, n), bh = half(H, n);   // flu görüntüye ~1000 satır yeter: 4K'da da yük aynı
+    const T = targets.current ??= { full: null, bg: depthTarget(bw, bh), a: plainTarget(bw, bh), b: plainTarget(bw, bh), tiny: screenTarget(1, 1, 0) };
+    if (T.bg.width !== bw || T.bg.height !== bh) for (const x of [T.bg, T.a, T.b]) x.setSize(bw, bh);
     const e = focusFx.k * focusFx.k * (3 - 2 * focusFx.k), moving = e < 1;
     if (moving) { T.full ??= screenTarget(W, H, 4); if (T.full.width !== W || T.full.height !== H) T.full.setSize(W, H); }
     else if (T.full) { T.full.dispose(); T.full = null; }
@@ -5711,16 +5746,20 @@ function MainPass() {
       gl.autoClear = true;
       if (gl.shadowMap.enabled && gl.shadowMap.needsUpdate) { gl.setRenderTarget(T.tiny); gl.render(scene, camera); }
       if (moving && T.full) { if (temp) only(o => !temp.has(o)); gl.setRenderTarget(T.full); gl.render(scene, camera); }
-      // Arka plan → bulanık
+      // Arka plan → odak dışı
       only(o => focusFx.bg.has(o) || isLight(o));
       gl.setRenderTarget(T.bg); gl.render(scene, camera);
-      const r = (H / 900) * (0.3 + 0.7 * e) * (4 / Math.max(1, H / T.a.height)), step = (src: THREE.WebGLRenderTarget, dst: THREE.WebGLRenderTarget, x: number, y: number) => {
-        Q.blur.uniforms.t.value = src.texture; Q.blur.uniforms.d.value.set(x / T.a.width, y / T.a.height); quad(Q.blur, dst);
-      };
-      [0.6, 1, 1.4, 1.2].forEach((q, i) => { step(i ? T.b : T.bg, T.a, q * r, 0); step(T.a, T.b, 0, q * r); });   // küçük adımla başlar: seyrek örnekleme şerit izi bırakmasın
-      // Ekran: bulanık arka plan + keskin modül
-      const u = Q.mix.uniforms, veil = FOCUS_VEIL.getRGB({ r: 0, g: 0, b: 0 }, THREE.SRGBColorSpace);
-      u.w.value.set(veil.r, veil.g, veil.b); u.t.value = T.b.texture; u.o.value = 1; u.k.value = FOCUS.veil * e;
+      const body = shapeById(focusFx.id), at = new THREE.Vector3(), cam = camera as THREE.PerspectiveCamera | THREE.OrthographicCamera, L = Q.lens.uniforms;
+      let rad = 600;
+      if (body?.geometry) { if (!body.geometry.boundingSphere) body.geometry.computeBoundingSphere(); const bs = body.geometry.boundingSphere!; at.copy(bs.center).applyMatrix4(getShapeMatrix(body)); rad = Math.max(100, bs.radius); }
+      const r = FOCUS.blur * bh * (0.25 + 0.75 * e);
+      L.t.value = T.bg.texture; L.z.value = T.bg.depthTexture; L.px.value.set(1 / bw, 1 / bh); L.r.value = r; L.nf.value.set(cam.near, cam.far);
+      L.ortho.value = cam instanceof THREE.OrthographicCamera ? 1 : 0; L.focus.value.set(-at.applyMatrix4(camera.matrixWorldInverse).z, rad);
+      quad(Q.lens, T.a);
+      Q.fill.uniforms.t.value = T.a.texture; Q.fill.uniforms.px.value.set(1 / bw, 1 / bh); Q.fill.uniforms.r.value = r; quad(Q.fill, T.b);
+      // Ekran: odak dışı arka plan + keskin modül
+      const u = Q.mix.uniforms;
+      u.t.value = T.b.texture; u.o.value = 1; u.k.value = e;
       quad(Q.mix, null);
       gl.autoClear = false; scene.background = null;
       only(o => !focusFx.bg.has(o));
@@ -5809,6 +5848,24 @@ function FocusCamera() {
   }, [id, get, fly, untouched]);
   useEffect(() => { refit.current?.(); }, [inset, size]);
   return null;
+}
+/** Odaktayken görünümün altında: arka plan odak dışı ↔ tam sahne (F9). Katalogdan açılan geçici modülde yok (sahnenin parçası değil). */
+function FocusSwitch() {
+  const on = useAppStore(s => !!s.focusId && !s.tempBodyId && !s.drawerEdit && s.viewMode !== ViewMode.RENDER), blur = useAppStore(s => s.focusBlur), set = useAppStore(s => s.setFocusBlur);
+  if (!on) return null;
+  const opt = (v: boolean, Ico: typeof Aperture, label: string, tip: string) => (
+    <button type="button" aria-pressed={blur === v} title={`${tip} (F9)`} onMouseDown={e => e.preventDefault()} onClick={() => set(v)} data-focus-view={v ? 'focus' : 'scene'}
+      className={`h-[26px] px-2.5 rounded-[7px] flex items-center gap-1.5 text-[11.5px] font-medium transition-colors ${blur === v ? 'bg-white text-[#c2410c] shadow-[0_0_0_1px_#e3ddd4,0_1px_2px_rgba(40,30,20,0.1)]' : 'text-stone-500 hover:text-stone-800'}`}>
+      <Ico size={13} strokeWidth={2} />{label}
+    </button>
+  );
+  return (
+    <div role="group" aria-label="Background while editing" className="absolute left-1/2 bottom-3 -translate-x-1/2 z-30 flex items-center gap-[2px] p-[3px] rounded-[10px] whitespace-nowrap"
+      style={{ fontFamily: UI_FONT, background: '#f4f1eb', boxShadow: '0 0 0 1px rgba(60,50,40,0.14),0 6px 18px -8px rgba(40,30,20,0.35)' }}>
+      {opt(true, Aperture, 'Focus', 'Only this module in focus')}
+      {opt(false, Eye, 'Full scene', 'Keep editing with the rest of the scene in full view')}
+    </div>
+  );
 }
 /** Katalogdan açılan modüle bakış: önünden 30° yana, 18° yukarıdan. */
 const FOCUS_AZ = Math.PI / 6, FOCUS_EL = Math.PI / 10;
@@ -5974,6 +6031,7 @@ const Scene: React.FC = () => {
           </group>
         </GizmoHelper>
       </Canvas>
+      <FocusSwitch />
       <RenderBadge />
     </ErrorBoundary>
   );

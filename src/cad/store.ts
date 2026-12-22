@@ -1183,6 +1183,8 @@ export interface AppState {
   panelSelectMode: boolean; setPanelSelectMode: (b: boolean) => void;
   /** ODAK: çift tıklanan modül sahnede yalnız kalır (ötekiler flulaşır — Scene.MainPass). `null` = odak yok. */
   focusId: string | null; setFocus: (id: string | null) => void;
+  /** Odakta sahnenin gerisi: true = kamera odağı dışında (flu + loş), false = olduğu gibi net. Düzenleme ikisinde de açık kalır; tercih saklanır. */
+  focusBlur: boolean; setFocusBlur: (b: boolean) => void;
   /** Katalogdan "Edit module" ile sahnede GEÇİCİ açılan gövde: çizim dosyasına yazılmaz, silinmez, taşınmaz (CatalogService › DÜZENLEME). */
   tempBodyId: string | null;
   /** Sol kenar çubuğu ↔ sahne: `sidebarOpenTick` artınca şerit açılır (gövdeye çift tık); `sidebarInset` = sabitli açık şeridin genişliği —
@@ -1404,6 +1406,11 @@ function readOutlinePref(): boolean {
 function writeOutlinePref(b: boolean): void {
   try { localStorage.setItem(OUTLINE_PREF_KEY, b ? '1' : '0'); } catch { /* depolama yok: yalnız oturum içi */ }
 }
+const FOCUS_PREF_KEY = 'yago.focusBlur';
+function readFocusPref(): boolean { try { return localStorage.getItem(FOCUS_PREF_KEY) !== '0'; } catch { return true; } }
+/** Odaktaki modülün dışı şu an flu mu. Katalogdan açılan geçici modül sahnenin parçası değildir: onda hep flu. */
+export const focusBlurred = (s: { focusId: string | null; focusBlur: boolean; tempBodyId: string | null; drawerEdit: unknown }): boolean =>
+  !!s.focusId && !s.drawerEdit && (s.focusBlur || !!s.tempBodyId);
 
 export const childPanelsOf = (parentId: string, shapes: Shape[] = useAppStore.getState().shapes): Shape[] =>
   shapes.filter(s => s.type === 'panel' && s.parameters?.parentShapeId === parentId);
@@ -1766,6 +1773,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   // Modül kipine dönmek odağı da bırakır (katalogdaki modül düzenlenirken odak kalır: sahnede ondan başka iş yok).
   setPanelSelectMode: (b) => set((s) => ({ ...NO_GROUP_SEL, panelSelectMode: b, selectedPanelRowParentId: null, focusId: b || s.tempBodyId ? s.focusId : null })),
   focusId: null, setFocus: (id) => set((s) => (s.focusId === id ? s : { focusId: id })),
+  focusBlur: readFocusPref(), setFocusBlur: (b) => { try { localStorage.setItem(FOCUS_PREF_KEY, b ? '1' : '0'); } catch { /* depolama yok: yalnız oturum içi */ } set({ focusBlur: b }); },
   tempBodyId: null,
   sidebarOpenTick: 0, requestSidebarOpen: () => set((s) => ({ sidebarOpenTick: s.sidebarOpenTick + 1 })),
   sidebarCloseTick: 0, requestSidebarClose: () => set((s) => ({ sidebarCloseTick: s.sidebarCloseTick + 1 })),

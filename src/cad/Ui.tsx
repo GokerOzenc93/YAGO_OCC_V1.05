@@ -1291,6 +1291,7 @@ export const CommandKeys: React.FC = () => {
       if (e.key === 'F8') { e.preventDefault(); useAppStore.getState().toggleOrthoMode(); return; }
       if (e.key === 'F10') { e.preventDefault(); setAids({ polar: !st.aids.polar }); return; }
       if (e.key === 'F3') { e.preventDefault(); const a = useAppStore.getState(); a.setSnapEnabled(!a.snapEnabled); return; }
+      if (e.key === 'F9') { const a = useAppStore.getState(); if (a.focusId && !a.tempBodyId && !a.drawerEdit) { e.preventDefault(); a.setFocusBlur(!a.focusBlur); } return; }
       if (inField) return;
       if (st.catPlacing && e.key.length === 1) return;   // katalogdan yerleştirirken W / H / D / R kısayoldur, komut satırına yazılmaz
       if (e.key === 'Escape') {
