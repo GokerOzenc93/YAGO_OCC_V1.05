@@ -30,27 +30,9 @@ function splitBigAssets() {
   };
 }
 
-/** İkonlar (src/cad/icons/*.svg) tek modülde: 'virtual:yago-icons' → { './icons/<ad>.svg': svg metni }. İkon değişince sayfa yenilenir. */
-function iconModule() {
-  const id = '\0yago-icons', dir = join(process.cwd(), 'src/cad/icons');
-  return {
-    name: 'yago-icons',
-    resolveId(s: string) { return s === 'virtual:yago-icons' ? id : null; },
-    load(this: { addWatchFile: (f: string) => void }, s: string) {
-      if (s !== id) return null;
-      const out: Record<string, string> = {};
-      for (const f of readdirSync(dir).filter(n => n.endsWith('.svg')).sort()) { const p = join(dir, f); this.addWatchFile(p); out[`./icons/${f}`] = readFileSync(p, 'utf8'); }
-      return `export default ${JSON.stringify(out)}`;
-    },
-  };
-}
-
 export default defineConfig({
   plugins: [
-    // Büyük ekran dosyaları (200–600 KB) Babel'den geçmez: JSX'i esbuild çevirir, hazırlık ~10 kat kısalır. Karşılığı: bu dosyalar değişince
-    // bileşen yerinde tazelenmez, sayfa yenilenir (açık çizim kaldığı yerden, son kayıttan açılır — main.tsx).
-    react({ exclude: [/\/src\/(cad|erp)\//, /\/node_modules\//] }),
-    iconModule(),
+    react(),
     splitBigAssets(),
     {
       name: 'wasm-loader',
@@ -101,8 +83,6 @@ export default defineConfig({
   // Kesim işçisi (src/cad/CutWorker.ts) ES modülü olarak paketlenir: OCC paketini içe aktarır.
   worker: { format: 'es' },
   server: {
-    // Çizim ekranının dosyaları sunucu açılınca, kullanıcı giriş yaparken hazırlanır.
-    warmup: { clientFiles: ['./src/main.tsx', './src/erp/*.tsx', './src/cad/*.ts', './src/cad/*.tsx'] },
     headers: {
       'Cross-Origin-Opener-Policy': 'same-origin',
       'Cross-Origin-Embedder-Policy': 'require-corp'
