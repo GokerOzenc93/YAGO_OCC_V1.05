@@ -2759,7 +2759,9 @@ async function fitUnitBody(unit: DrawerUnit, s: DrawerSolve, rail: DrawerRail, b
   }
   if (await resizeDrawerBody(bodyId, { w: s.box.w, h: s.box.h, d: s.box.d })) regen = true;
   await whenRebuildIdle(bodyId);
-  const at = bodyWorldAt(parent, s), now = shapeById(bodyId); if (!now) return;
+  // Dolap, kasa ayarlanırken (yukarıdaki beklemeler sürerken) taşınmış / dönmüş olabilir: yer dolabın ŞİMDİKİ dönüşümünden hesaplanır
+  // (baştaki `parent` o anın kopyasıdır — onunla hesaplanınca kasa dolabın eski yerine yazılıyordu).
+  const at = bodyWorldAt(shapeById(unit.shapeId) ?? parent, s), now = shapeById(bodyId); if (!now) return;
   const near = (a: readonly number[], b: readonly number[], e: number) => a.every((x, i) => Math.abs(x - b[i]) < e);
   if (!near(now.position, at.position, 0.005) || !near(now.rotation, at.rotation, 1e-6)) useAppStore.getState().updateShape(bodyId, { position: at.position, rotation: at.rotation });
   // Ham levhası kalan panel varsa (ayar da ölçü de değişmedi) üretim burada bir kez. Gövde bu çağrıda zaten üretildiyse kanca / kasa yanı

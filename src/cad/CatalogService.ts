@@ -66,7 +66,11 @@ export interface CatModule {
 /** Yerleştirme pozu. `wall` / `mod` = yapıştığı duvar yüzü / komşu modül (yoksa null). */
 export interface Pose { o: Vec3; a: number; wall: string | null; mod: string | null; clash: boolean }
 export interface ModBox { id: string; o: Vec3; a: number; box: number[] }
-export interface Placing { /** silüeti gezen modül — girilen ölçüye göre boyutlanmış */ item: CatModule; busy: boolean; snap: 'wall' | 'module' | 'both' | null; clash: boolean }
+export interface Placing {
+  /** silüeti gezen modül — girilen ölçüye göre boyutlanmış */ item: CatModule; busy: boolean; snap: 'wall' | 'module' | 'both' | null; clash: boolean;
+  /** KOPYA: sahnedeki bu modülün kopyası yerleşiyor (katalog kaydı değil — bkz. startCopyPlacing) */ copyOf?: string;
+  /** kopyada kutunun altının yerden yüksekliği (kaynağınki); katalogda yok: alt dolap zeminde, üst dolap `wallBase`te */ base?: number;
+}
 
 /** `shapeId`: sahnedeki geçici gövde (kurulurken null) · `sig`: açılıştaki dökümü (değişti mi diye). */
 export interface ModuleEdit { id: string; shapeId: string | null; phase: 'open' | 'ready' | 'close'; sig: string }
@@ -90,7 +94,10 @@ export const useCatalog = create<CatalogState>(() => ({
 }));
 const cset = useCatalog.setState, cget = useCatalog.getState;
 // Yerleştirme sürerken diğer sahne araçları (duvar seçimi …) beklesin: bayrak ortak çizim deposunda (Space oradan okur).
-useCatalog.subscribe(s => { const on = !!s.placing; if (useDraft.getState().catPlacing !== on) useDraft.setState({ catPlacing: on }); });
+useCatalog.subscribe((s, o) => {
+  const on = !!s.placing; if (useDraft.getState().catPlacing !== on) useDraft.setState({ catPlacing: on });
+  if (o.placing?.copyOf && s.placing?.item.id !== o.placing.item.id) packs.delete(o.placing.item.id);   // kopyanın dökümü yerleştirme bitince bırakılır
+});
 export function setWallBase(v: number): void {
   const n = Math.max(0, Math.min(3500, Math.round(v)));
   cset({ wallBase: n });
@@ -964,7 +971,7 @@ export function solvePose(inp: PoseInput): Pose | null {
 }
 const wrapPi = (a: number) => { let x = a % (Math.PI * 2); if (x > Math.PI) x -= Math.PI * 2; if (x <= -Math.PI) x += Math.PI * 2; return Math.abs(x) < 1e-9 ? 0 : x; };
 /** Poz → gövdenin konumu ve dönüşü. Kayıtlı dönüş yalnız Y etrafındaysa değer yalın kalır (Parameters › Rotation okunaklı olsun). */
-export function bodyTransform(pose: Pose, m: CatModule, at: BodyPack['at'] | undefined): { position: Vec3; rotation: Vec3 } {
+export function bodyTransform(pose: Pose, m: Pick<CatModule, 'yaw'>, at: Pick<BodyPack['at'], 'rotation'> | undefined): { position: Vec3; rotation: Vec3 } {
   const r0 = at?.rotation ?? [0, 0, 0], turn = pose.a - m.yaw;
   if (Math.abs(r0[0]) < 1e-9 && Math.abs(r0[2]) < 1e-9) return { position: [...pose.o] as Vec3, rotation: [0, wrapPi(r0[1] + turn), 0] };
   const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), turn).multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(...r0)));
@@ -984,6 +991,24 @@ export function startPlacing(id: string): void {
   void loadPack(m).catch(() => null);
 }
 export function cancelPlacing(): void { if (cget().placing) cset({ placing: null }); }
+/** KOPYALA (Goker, 22 Ara 2026: "copy … sağ tık menüsüne"): sahnedeki modülün kopyasının silüeti imlece gelir — katalogdan yerleştirmeyle aynı akış
+ *  (duvara / dolaba yapışır, tık yerleştirir, Shift = birkaç tane, R = çevir). Döküm o anki gövdeden alınır (paneller, kapaklar, arkalık, baza,
+ *  çekmeceler, katman / malzeme atamaları); kimlikler yerleşirken yenilenir, kaynak değişmez. Kopya kaynağın yerden yüksekliğinde gezer. */
+const COPY_ID = 'copy:';
+export function startCopyPlacing(shapeId: string): boolean {
+  const st = useAppStore.getState(), body = shapeById(shapeId, st.shapes);
+  if (!body || body.type === 'panel' || st.drawerEdit || st.tempBodyId || cget().editing) return false;
+  const cap = captureModule(shapeId), pack = packBody(shapeId);
+  if (!cap || !pack) return false;
+  const bp = body.parameters ?? {}, id = `${COPY_ID}${shapeId}`, now = new Date().toISOString();
+  packs.set(id, pack);
+  const item: CatModule = {
+    v: 2, id, name: 'Copy', code: 'Copy', cat: '', placement: placementOf(body), size: [Number(bp.width) || 0, Number(bp.height) || 0, Number(bp.depth) || 0],
+    box: cap.box, yaw: cap.yaw, parts: cap.parts, kinds: cap.kinds, preview: null, pv: 0, created_at: now, updated_at: now,
+  };
+  cset({ placing: { item, busy: false, snap: null, clash: false, copyOf: shapeId, base: r1(body.position[1] + cap.box[1]) }, alpha: cap.yaw, err: null });
+  return true;
+}
 export const rotatePlacing = () => cset(s => ({ alpha: wrapPi(s.alpha + Math.PI / 2) }));
 /** Modülü pozda sahneye kurar: kimlikler yenilenir (aynı modül birden çok kez yerleşebilsin). Dönen: yeni gövdenin kimliği. */
 /** `onId`: gövde kurulmadan önce kimliğini alır (düzenleme oturumu sahneyi ona göre hazırlar). */

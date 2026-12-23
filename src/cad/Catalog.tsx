@@ -584,7 +584,8 @@ export const CatalogDock: React.FC = () => {
     setTip({ id, ...(col < 2 ? { left: r.left - b.left } : col > 2 ? { right: b.right - r.right } : { center: r.left + r.width / 2 - b.left }), ...(above ? { bottom: b.bottom - r.top + 5 } : { top: r.bottom - b.top + 3 }) });
   };
   const tipMod = tip ? items.find(m => m.id === tip.id) ?? null : null;
-  const pm = placing?.item ?? null, pmBase = pm ? items.find(m => m.id === pm.id) ?? pm : null;
+  // Kopya yerleşirken (sahnedeki modülden — katalog kaydı değil) panelde ölçü şeridi / yerleştirme satırı açılmaz.
+  const pm = placing && !placing.copyOf ? placing.item : null, pmBase = pm ? items.find(m => m.id === pm.id) ?? pm : null;
   // Sahnede düzenleme sürüyorsa panel yalnız o modülün Details sayfasını gösterir (kataloğa Save / Cancel ile dönülür).
   const editId = session?.id ?? edit?.id ?? null, editing = !pm && !form && editId ? items.find(m => m.id === editId && !moduleLocked(m)) ?? null : null;
   const openEdit = (id: string, desc: boolean) => { if (desc) setEdit({ id, desc }); else void openModuleEdit(id).then(ok => { if (!ok && !useCatalog.getState().editing) setEdit({ id, desc: false }); }); };
@@ -738,13 +739,13 @@ export function CatalogSceneLayer(): JSX.Element | null {
     let raf = 0, down: { x: number; y: number } | null = null, eatClick = false, alive = true;
     const status = () => {
       const s = useCatalog.getState(), p = s.placing; if (!p) return;
-      const wall = item.placement === 'wall';
+      const wall = item.placement === 'wall', copy = !!p.copyOf;
       const st: SceneToolStatus = {
-        label: `Place · ${codeOf(item)}`, type: null,
+        label: copy ? 'Copy' : `Place · ${codeOf(item)}`, type: null,
         text: p.busy ? 'Building the module…' : pose?.clash ? 'It overlaps another module here' : pose?.wall && pose.mod ? 'On the wall, next to a module' : pose?.wall ? 'Snapped to the wall — slide along it'
-          : pose?.mod ? 'Snapped to the side of a module' : wall ? `Wall cabinet · ${s.wallBase} mm above the floor` : 'Base cabinet · click to place it',
+          : pose?.mod ? 'Snapped to the side of a module' : copy ? 'Click where the copy goes · near a wall or a module it snaps' : wall ? `Wall cabinet · ${s.wallBase} mm above the floor` : 'Base cabinet · click to place it',
         note: sizeTxt(item),
-        keys: [{ k: 'Click', t: 'place' }, { k: 'Shift', t: 'place more' }, { k: 'W H D', t: 'size' }, { k: 'R', t: 'rotate' }, { k: 'Esc', t: 'cancel' }],
+        keys: [{ k: 'Click', t: 'place' }, { k: 'Shift', t: 'place more' }, ...(copy ? [] : [{ k: 'W H D', t: 'size' }]), { k: 'R', t: 'rotate' }, { k: 'Esc', t: 'cancel' }],
       };
       useAppStore.getState().setSceneExStatus(st);
     };
@@ -762,7 +763,8 @@ export function CatalogSceneLayer(): JSX.Element | null {
       ndc.set(((lastEv.clientX - r.left) / r.width) * 2 - 1, -((lastEv.clientY - r.top) / r.height) * 2 + 1);
       rc.setFromCamera(ndc, live.current.camera);
       const next = solvePose({
-        box: item.box, placement: item.placement, wallBase: s.wallBase, alpha: s.alpha, faces, mods, stuck: pose?.wall ?? null,
+        // Kopya kaynağının yerden yüksekliğinde gezer (askıdaki dolabın kopyası aynı hizada kalır).
+        box: item.box, placement: p.base != null ? 'wall' : item.placement, wallBase: p.base ?? s.wallBase, alpha: s.alpha, faces, mods, stuck: pose?.wall ?? null,
         ro: rc.ray.origin.toArray() as [number, number, number], rd: rc.ray.direction.toArray() as [number, number, number],
       });
       if (!next) return;
@@ -810,7 +812,7 @@ export function CatalogSceneLayer(): JSX.Element | null {
       if (t && (t.tagName === 'INPUT' || t.tagName === 'SELECT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
       if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); cancelPlacing(); }
       else if ((e.key === 'r' || e.key === 'R') && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); e.stopImmediatePropagation(); rotatePlacing(); }
-      else if (/^[whd]$/i.test(e.key) && !e.ctrlKey && !e.metaKey && !e.altKey) {   // ölçü hücresine geç: yaz, Enter → silüet yeni boyda
+      else if (/^[whd]$/i.test(e.key) && !e.ctrlKey && !e.metaKey && !e.altKey && !useCatalog.getState().placing?.copyOf) {   // ölçü hücresine geç: yaz, Enter → silüet yeni boyda
         e.preventDefault(); e.stopImmediatePropagation();
         document.querySelector<HTMLElement>(`[data-catalog-panel] [data-cat-value="${e.key.toUpperCase()}"] .pr-in`)?.focus();
       }

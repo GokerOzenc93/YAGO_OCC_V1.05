@@ -1,0 +1,844 @@
+/* ═══════════════════════════════════════════════════════════════════════════════════════════════════════════════
+   MODÜL ARAÇLARI — sahnedeki dolabın (modülün) taşıma · döndürme · noktadan noktaya · kopyalama araçları ve sağ tık menüsü.
+   ───────────────────────────────────────────────────────────────────────────────────────────────────────────────
+   Goker, 22 Ara 2026: "dolabın taşıma modunda okların ucuna tıklayınca aynı panelde olduğu gibi gideceği yeri efektle göster; rotate edince de;
+   gizmo ile move ettiğimde yöne tıklayıp değer gireyim; sol tık ile basılı tutarsam taşıdığım eksen yönünde snap etsin; tam ortasına bir düğme
+   daha koy — ona basılı tutarsam baştan modül yerleşiyormuş gibi snap modu aktif olsun; copy, move, point to point, dimensions gibi düğmeleri
+   sağ tık menüsüne çıkar; menü yuvarlak, dağılan düğmeler olsun."
+
+   TAŞIMA (Move)        altı ok (modülün kendi eksenlerinde). OKA TIK → mesafe yazılır, gideceği yer akan hayalet çizgilerle görünür, Enter uygular.
+                        OKU SÜRÜKLE → modül o eksende kayar; komşu modülün yüzüne / hizasına, duvara, zemine yakalanır.
+                        ORTADAKİ DÜĞMEYİ SÜRÜKLE → katalogdan yerleşir gibi: imleci izler, duvara ve komşu dolaba yapışır (CatalogService.solvePose).
+   DÖNDÜRME (Rotate)    eksen noktası (orta / köşe) → halka → açı; döneceği yer hayaletle ve açı dilimiyle görünür.
+   NOKTADAN NOKTAYA     modülün bir noktası → gideceği nokta (nesne yakalama: Dim.scan); hayalet imleci izler, tık taşır.
+   KOPYA                CatalogService.startCopyPlacing: kopyanın silüeti imlece gelir, tık yerleştirir.
+   SAĞ TIK MENÜSÜ       sürüklemeden sağ tık: imlecin çevresine dağılan yuvarlak düğmeler (ModuleRadialMenu — CadApp'te, tuvalin dışında).
+
+   TEK YAZIM: modülün yeri / dönüşü yalnız `placeModule` → store.updateShape ile değişir (gövde + panelleri + yerleşmiş çekmece kasaları + grup
+   üyeleri AYNI yazımda). Sürükleme sırasında sahne grupları canlı oynatılır (LiveMove); bırakınca da vazgeçince de gruplar depodaki dönüşüme
+   geri alınır — yarım hareket sahnede kalmaz (eski TransformControls taşımasında sürükleme yarıda kesilince küp ve aksesuarları bir yerde,
+   paneller başka yerde kalıyordu; bkz. Scene.ShapeWithTransform › KÖK NEDEN).
+   ═══════════════════════════════════════════════════════════════════════════════════════════════════════════════ */
+import * as THREE from 'three';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { create } from 'zustand';
+import { type RootState, useFrame, useThree } from '@react-three/fiber';
+import { Html } from '@react-three/drei/web/Html';
+import { type AppState, type SceneToolStatus, type Shape, Tool, ViewMode, childPanelsOf, moduleIds, rigidXformMap, shapeById, useAppStore } from './store';
+import { type AxisDir, type AxisLetter, type Vec3, axisDirToVec, getShapeMatrix, listen, outlineGeometry } from './Geometry';
+import {
+  AXIS_DISPLAY, AXIS_RGB, EDGE_ANGLE_THRESHOLD, EX_TEXT, EdgeLines, GizmoDot, SCENE_EX, SceneAngleSector, SceneExArrow, SceneNumInput, ScenePanelGhost, SceneRotateRing,
+  enterBodyEdit, gk, numOf, parseNonZero, safeEdgePoints, worldPerPixel,
+} from './Scene';
+import { Icon, type IconName, MONO_FONT, UI_FONT } from './Ui';
+import { SnapGlyph } from './DraftView';
+import { SNAP_LABEL, type SnapKind, setCatOpen, useDraft } from './Draft';
+import { type Cursor, dimActive, rctx, scan, startDim, useDim } from './Dim';
+import { type WallFace, useSpace, wallSnapFaces } from './Space';
+import { useMats } from './MaterialService';
+import { type ModBox, type Pose, bodyTransform, captureModule, rotXZ, sceneModBoxes, solvePose, startCopyPlacing, useCatalog } from './CatalogService';
+
+// ═════════════════════════════════════════════════ 1. DURUM · HESAP ═════════════════════════════════════════════════
+type V = THREE.Vector3;
+const V3 = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
+const t3 = (v: V): Vec3 => [v.x, v.y, v.z];
+const clean = (n: number) => { const r = Math.round(n * 1e4) / 1e4; return Object.is(r, -0) ? 0 : r; };
+const fmtMm = (v: number) => String(Math.round(v * 10) / 10);
+const MOVE_DIRS: AxisDir[] = ['x+', 'x-', 'y+', 'y-', 'z+', 'z-'];
+const ROT_LETTERS: AxisLetter[] = ['x', 'y', 'z'];
+/** Süren sürükleme: eksen boyunca kaydırma ya da serbest (katalogdan yerleşir gibi) taşıma. */
+export interface ModDrag {
+  kind: 'axis' | 'free'; axis: AxisDir | null; /** eksen boyunca gidilen yol (mm) */ dist: number;
+  /** yakalandığı yer, cümle parçası olarak: "against a module", "on a wall" (durum çubuğu) */ snap: string | null; clash: boolean;
+  /** serbest taşımada modülün o anki kutusu (kanonik çerçevede; bkz. CatalogService) */ pose: { o: Vec3; a: number; box: number[] } | null;
+}
+export interface ModMenu { x: number; y: number; /** imlecin altındaki modül (yoksa boş sahne menüsü) */ shapeId: string | null }
+interface ModToolState {
+  /** taşıma: mesafe bekleyen ok */ axis: AxisDir | null;
+  /** döndürme: açı bekleyen halka · eksen noktası (dünya; null = modülün ortası) */ rotAxis: AxisLetter | null; pivot: Vec3 | null;
+  drag: ModDrag | null;
+  /** noktadan noktaya: alınan ilk nokta · imlecin altındaki nokta */ p2pFrom: Vec3 | null; p2pAt: { p: Vec3; kind: SnapKind | null } | null;
+  menu: ModMenu | null;
+}
+export const useModTool = create<ModToolState>(() => ({ axis: null, rotAxis: null, pivot: null, drag: null, p2pFrom: null, p2pAt: null, menu: null }));
+const mset = useModTool.setState, mget = useModTool.getState;
+export const closeModMenu = () => { if (mget().menu) mset({ menu: null }); };
+
+/** Depo başka bir sahne işindeyken (panel / raf / kapak yerleşimi, panel araçları, çekmece atölyesi …) modül araçları ve sağ tık menüsü beklemede. */
+const appBusy = (a: AppState): boolean => !!(a.raycastMode || a.volumePickMode || a.doorPickMode || a.backPickMode || a.plinthPickMode || a.quickBodyMode || a.drawerEdit
+  || a.drawerFit || a.hingeFit || a.liftFit || a.hangerFit || a.bayDraft || a.faceExtrudeMode || a.panelMoveMode || a.panelRotateMode || a.sceneExtrudePanelId
+  || a.refIsolateId || a.doorRefPickGroupId || a.backRefPickGroupId || a.viewMode === ViewMode.RENDER);
+type DraftBusy = Pick<ReturnType<typeof useDraft.getState>, 'cmd' | 'planePick' | 'isolate' | 'session' | 'bodyPreview' | 'catPlacing' | 'activePlane'>;
+const draftBusy = (d: DraftBusy): boolean => !!(d.cmd || d.planePick || d.isolate || d.session || d.bodyPreview || d.catPlacing || d.activePlane !== 'ground');
+const spaceBusy = (s: ReturnType<typeof useSpace.getState>): boolean => !!(s.tool || s.move || s.grab);
+/** Sahne şu an başka bir komutta mı (olay işleyicilerinden: anlık okuma). */
+function sceneBusyNow(): boolean {
+  const d = useDraft.getState();
+  return appBusy(useAppStore.getState()) || draftBusy(d) || dimActive() || (d.matOpen && !!useMats.getState().tool) || spaceBusy(useSpace.getState());
+}
+/** Aynısı bileşenler için (depolar değişince yeniden çizilir). */
+function useSceneBusy(): boolean {
+  const a = useAppStore(appBusy), d = useDraft(draftBusy), dim = useDim(s => !!s.cmd), mat = useDraft(s => s.matOpen), brush = useMats(s => !!s.tool), sp = useSpace(spaceBusy);
+  return a || d || dim || (mat && brush) || sp;
+}
+/** Taşınabilir modül mü: gövde (panel değil), kasa gövdesi değil, katalogdan geçici açılmış değil, grubun referans kutusu değil. */
+const isModule = (s: Shape | undefined | null, a: Pick<AppState, 'tempBodyId'>): s is Shape =>
+  !!s && s.type !== 'panel' && !s.parameters?.drawerUnitId && !s.parameters?.drawerHost && !s.isReferenceBox && s.id !== a.tempBodyId && s.isolated !== false;
+const partSelected = (a: AppState): boolean => a.selectedPanelRow !== null || !!a.selectedPanelGroupId || !!a.selectedDoorGroupId || !!a.selectedBackGroupId;
+/** Araçların üzerinde çalıştığı modül: Modül kipinde seçili gövde (bir parçası seçili değilken). */
+const toolModule = (a: AppState): Shape | null => {
+  const s = a.selectedShapeId ? shapeById(a.selectedShapeId, a.shapes) : undefined;
+  return isModule(s, a) && !a.panelSelectMode && !partSelected(a) ? s : null;
+};
+
+/* ───────── modülün kutusu · kenarları (depodan; sahne taranmaz) ───────── */
+function geoBox(geo: THREE.BufferGeometry | undefined | null): THREE.Box3 | null {
+  if (!geo?.getAttribute?.('position')) return null;
+  if (!geo.boundingBox) geo.computeBoundingBox();
+  return geo.boundingBox && !geo.boundingBox.isEmpty() ? geo.boundingBox : null;
+}
+/** Modülün GÖVDE-YEREL kutusu: gövdenin katısı + panelleri (panel geometrisi gövde-yereldir: kapaklar, taşmış paneller dahil). */
+export function moduleLocalBox(body: Shape, shapes: Shape[]): THREE.Box3 {
+  const out = new THREE.Box3(), b = geoBox(body.geometry);
+  if (b) out.union(b);
+  for (const p of childPanelsOf(body.id, shapes)) { const pb = geoBox(p.geometry); if (pb) out.union(pb); }
+  if (out.isEmpty()) out.set(V3(), V3(1, 1, 1));
+  return out;
+}
+/** Kutunun 12 kenarı (`boxCorners` sırasındaki köşe çiftleri). */
+const BOX_E = [0, 1, 2, 3, 4, 5, 6, 7, 0, 2, 1, 3, 4, 6, 5, 7, 0, 4, 1, 5, 2, 6, 3, 7];
+const boxCorners = (b: THREE.Box3, m: THREE.Matrix4): V[] =>
+  Array.from({ length: 8 }, (_, i) => V3(i & 1 ? b.max.x : b.min.x, i & 2 ? b.max.y : b.min.y, i & 4 ? b.max.z : b.min.z).applyMatrix4(m));
+const _edges = new WeakMap<THREE.BufferGeometry, Vec3[]>();
+const edgesOf = (geo: THREE.BufferGeometry | undefined | null): Vec3[] => {
+  if (!geo) return [];
+  let e = _edges.get(geo);
+  if (!e) { e = safeEdgePoints(geo, EDGE_ANGLE_THRESHOLD) ?? []; _edges.set(geo, e); }
+  return e;
+};
+/** Hayaletin çizgileri (gövde-yerel): gövde + panellerin BİÇİM kenarları (delik / kanal / bağlayıcı kesimleri çizilmez: hayalet sade kalsın).
+ *  Çok kalabalık modülde yalnız gövde ve panel kutuları. */
+function moduleEdges(body: Shape, shapes: Shape[]): Vec3[] {
+  const panels = childPanelsOf(body.id, shapes), out: Vec3[] = [...edgesOf(body.geometry)];
+  for (const p of panels) for (const q of edgesOf(outlineGeometry(p) ?? p.geometry)) out.push(q);
+  if (out.length <= 9000) return out;
+  const lite: Vec3[] = [...edgesOf(body.geometry)];
+  const I = new THREE.Matrix4();
+  for (const p of panels) { const b = geoBox(p.geometry); if (!b) continue; const c = boxCorners(b, I); for (const i of BOX_E) lite.push(t3(c[i])); }
+  return lite;
+}
+interface ModFrame {
+  M: THREE.Matrix4; inv: THREE.Matrix4; box: THREE.Box3; center: Vec3; size: V; base: number;
+  /** yerel eksenlerin dünyadaki yönü */ axes: Record<AxisLetter, V>;
+  arrows: Array<{ axis: AxisDir; origin: Vec3; normal: V; local: V }>; corners: V[];
+}
+function modFrame(body: Shape, shapes: Shape[]): ModFrame {
+  const M = getShapeMatrix(body), box = moduleLocalBox(body, shapes), c = box.getCenter(V3()), sz = box.getSize(V3());
+  const arrows = MOVE_DIRS.map(axis => {
+    const local = axisDirToVec(axis), ext = Math.abs(local.x) * sz.x / 2 + Math.abs(local.y) * sz.y / 2 + Math.abs(local.z) * sz.z / 2;
+    return { axis, local, origin: t3(c.clone().addScaledVector(local, ext).applyMatrix4(M)), normal: local.clone().transformDirection(M) };
+  });
+  const axes = Object.fromEntries(ROT_LETTERS.map(l => [l, axisDirToVec(`${l}+`).transformDirection(M)])) as Record<AxisLetter, V>;
+  return { M, inv: M.clone().invert(), box, center: t3(c.clone().applyMatrix4(M)), size: sz, base: THREE.MathUtils.clamp(Math.max(sz.x, sz.y, sz.z) * 0.1, 40, 96), axes, arrows, corners: boxCorners(box, M) };
+}
+
+/* ───────── TEK YAZIM: modülün yeri / dönüşü ───────── */
+const wrapPi = (a: number) => { let x = a % (Math.PI * 2); if (x > Math.PI) x -= Math.PI * 2; if (x <= -Math.PI) x += Math.PI * 2; return Math.abs(x) < 1e-9 ? 0 : x; };
+/** Modülü yeni yerine / dönüşüne alır: gövde, panelleri, yerleşmiş çekmece kasaları ve grup üyeleri aynı depo yazımında (store.updateShape). */
+export function placeModule(id: string, to: { position: Vec3; rotation?: Vec3 }): boolean {
+  const st = useAppStore.getState(), body = shapeById(id, st.shapes);
+  if (!isModule(body, st)) return false;
+  const position = to.position.map(clean) as Vec3, rotation = (to.rotation ?? body.rotation).map(clean) as Vec3;
+  const same = (a: readonly number[], b: readonly number[]) => a.every((v, i) => Math.abs(v - b[i]) < 1e-6);
+  if (same(position, body.position) && same(rotation, body.rotation)) return false;
+  st.updateShape(id, { position, rotation });
+  return true;
+}
+export function moveModuleBy(id: string, d: V): boolean {
+  const body = shapeById(id);
+  return !!body && placeModule(id, { position: [body.position[0] + d.x, body.position[1] + d.y, body.position[2] + d.z] });
+}
+/** Modülü dünyadaki bir eksen (nokta + yön) etrafında döndürür. Yalnız düşey eksende dönen gövdenin dönüşü yalın kalır ([0, açı, 0]). */
+export function rotateModuleAbout(id: string, pivot: V, axis: V, deg: number): boolean {
+  const body = shapeById(id);
+  if (!body) return false;
+  const q = new THREE.Quaternion().setFromAxisAngle(axis.clone().normalize(), THREE.MathUtils.degToRad(deg));
+  const pos = V3(...body.position).sub(pivot).applyQuaternion(q).add(pivot);
+  const r0 = body.rotation;
+  if (Math.abs(Math.abs(axis.y) - 1) < 1e-6 && Math.abs(r0[0]) < 1e-9 && Math.abs(r0[2]) < 1e-9)
+    return placeModule(id, { position: t3(pos), rotation: [0, wrapPi(r0[1] + Math.sign(axis.y) * THREE.MathUtils.degToRad(deg)), 0] });
+  const e = new THREE.Euler().setFromQuaternion(q.multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(r0[0], r0[1], r0[2], 'XYZ'))), 'XYZ');
+  return placeModule(id, { position: t3(pos), rotation: [e.x, e.y, e.z] });
+}
+
+/* ───────── CANLI TAŞIMA: sürüklerken sahne grupları oynar, depo bırakınca yazılır ───────── */
+type Xf = { position: Vec3; rotation: Vec3; scale: Vec3 };
+class LiveMove {
+  /** `mate`: aynı gruptaki (Ctrl+G) başka gövdenin şekli — depo ona farkı EKLER (store.updateShape), canlı gösterim de öyle. */
+  private items: Array<{ id: string; init: Xf; obj: THREE.Object3D | null; mate: boolean }> = [];
+  private from: Xf;
+  private ids: string[];
+  constructor(private scene: THREE.Scene, bodyId: string) {
+    const st = useAppStore.getState(), body = shapeById(bodyId, st.shapes)!;
+    this.from = { position: [...body.position] as Vec3, rotation: [...body.rotation] as Vec3, scale: [...body.scale] as Vec3 };
+    const own = moduleIds(bodyId, st.shapes), mates = body.groupId ? st.shapes.filter(s => s.groupId === body.groupId && s.id !== bodyId).flatMap(s => [...moduleIds(s.id, st.shapes)]) : [];
+    this.ids = [...own, ...mates.filter(id => !own.has(id))];
+    for (const id of this.ids) {
+      const host = this.hostOf(id);
+      if (host) this.items.push({ id, init: { position: [...host.position] as Vec3, rotation: [...host.rotation] as Vec3, scale: [...host.scale] as Vec3 }, obj: null, mate: !own.has(id) });
+    }
+  }
+  /** Şeklin çizildiği dönüşüm: panel üst gövdesininkiyle çizilir. */
+  private hostOf(id: string): Shape | undefined {
+    const st = useAppStore.getState(), s = shapeById(id, st.shapes);
+    return s?.type === 'panel' ? shapeById(String(s.parameters?.parentShapeId ?? ''), st.shapes) ?? s : s;
+  }
+  private objOf(it: { id: string; obj: THREE.Object3D | null }): THREE.Object3D | null {
+    if (!it.obj || !it.obj.parent) it.obj = this.scene.getObjectByName(`shape-${it.id}`) ?? null;   // yeniden kurulan panelin grubu değişir
+    return it.obj;
+  }
+  apply(to: { position: Vec3; rotation: Vec3 }): void {
+    const carry = rigidXformMap(this.from, to), add = (a: Vec3, k: 'position' | 'rotation'): Vec3 => [a[0] + to[k][0] - this.from[k][0], a[1] + to[k][1] - this.from[k][1], a[2] + to[k][2] - this.from[k][2]];
+    for (const it of this.items) {
+      const g = this.objOf(it); if (!g) continue;
+      const x = it.mate ? { position: add(it.init.position, 'position'), rotation: add(it.init.rotation, 'rotation') } : carry(it.init);
+      g.position.set(...x.position); g.rotation.set(...x.rotation);
+    }
+  }
+  /** Gruplar depodaki dönüşüme: bırakınca (yazımdan sonra) da vazgeçince de çağrılır — sahne her durumda depoyla aynı kalır. */
+  sync(): void {
+    for (const id of this.ids) {
+      const host = this.hostOf(id), g = this.scene.getObjectByName(`shape-${id}`);
+      if (!host || !g) continue;
+      g.position.set(...host.position); g.rotation.set(...host.rotation); g.scale.set(...host.scale);
+    }
+  }
+}
+
+/* ───────── EKSEN BOYUNCA YAKALAMA ───────── */
+/** Komşu dolaba yaslanma / hizalanma için yan uzaklık sınırı (mm). */
+const ALIGN_REACH = 700;
+interface SnapCand { t: number; label: string }
+/** Modül `u` ekseninde kayarken yakalanacağı yerler (başlangıçtan mesafe): komşu modüle yaslanma, yüz hizası, duvar, zemin, başladığı yer. */
+function axisSnapCands(body: Shape, f: ModFrame, u: V, shapes: Shape[]): SnapCand[] {
+  const out: SnapCand[] = [{ t: 0, label: 'back where it started' }], st = useAppStore.getState();
+  const helper = Math.abs(u.y) < 0.9 ? V3(0, 1, 0) : V3(1, 0, 0), v = V3().crossVectors(u, helper).normalize(), w = V3().crossVectors(u, v).normalize();
+  const span = (pts: V[], d: V): [number, number] => { let a = Infinity, b = -Infinity; for (const p of pts) { const k = p.dot(d); if (k < a) a = k; if (k > b) b = k; } return [a, b]; };
+  const [m0, m1] = span(f.corners, u), [v0, v1] = span(f.corners, v), [w0, w1] = span(f.corners, w);
+  for (const s of shapes) {
+    if (s.id === body.id || !isModule(s, st)) continue;
+    const pts = boxCorners(moduleLocalBox(s, shapes), getShapeMatrix(s)), [o0, o1] = span(pts, u), [ov0, ov1] = span(pts, v), [ow0, ow1] = span(pts, w);
+    const gv = Math.max(ov0 - v1, v0 - ov1), gw = Math.max(ow0 - w1, w0 - ow1);
+    if (gv > ALIGN_REACH || gw > ALIGN_REACH) continue;
+    if (gv < -1 && gw < -1) { out.push({ t: o0 - m1, label: 'against a module' }, { t: o1 - m0, label: 'against a module' }); }
+    out.push({ t: o0 - m0, label: 'flush with a module' }, { t: o1 - m1, label: 'flush with a module' });
+    if (gv >= -1 || gw >= -1) out.push({ t: o0 - m1, label: 'in line with a module' }, { t: o1 - m0, label: 'in line with a module' });
+  }
+  let minY = Infinity; for (const p of f.corners) if (p.y < minY) minY = p.y;
+  if (Math.abs(u.y) > 0.9) {
+    out.push({ t: -minY / u.y, label: 'on the floor' });
+    const wb = useCatalog.getState().wallBase; if (wb > 0) out.push({ t: (wb - minY) / u.y, label: `at wall-cabinet height ${wb}` });
+  } else {
+    let faces: WallFace[] = []; try { faces = wallSnapFaces(); } catch { faces = []; }
+    for (const face of faces) {
+      const k = u.x * face.n[0] + u.z * face.n[1];
+      if (Math.abs(k) < 0.35 || minY > face.h) continue;
+      let smin = Infinity; for (const p of f.corners) smin = Math.min(smin, (p.x - face.a[0]) * face.n[0] + (p.z - face.a[1]) * face.n[1]);
+      const t = -smin / k, L = Math.hypot(face.b[0] - face.a[0], face.b[1] - face.a[1]) || 1, dx = (face.b[0] - face.a[0]) / L, dz = (face.b[1] - face.a[1]) / L;
+      let a0 = Infinity, a1 = -Infinity;
+      for (const p of f.corners) { const al = (p.x + u.x * t - face.a[0]) * dx + (p.z + u.z * t - face.a[1]) * dz; if (al < a0) a0 = al; if (al > a1) a1 = al; }
+      if (Math.min(a1, L) - Math.max(a0, 0) > 1) out.push({ t, label: 'against a wall' });
+    }
+  }
+  return out;
+}
+/** Ham mesafe → yakalanmış mesafe. Yakalama yoksa tam milimetreye yuvarlanır. */
+function snapAlong(raw: number, cands: SnapCand[], tol: number): { t: number; label: string | null } {
+  let best: SnapCand | null = null, bd = tol;
+  for (const c of cands) { const d = Math.abs(c.t - raw); if (d < bd) { bd = d; best = c; } }
+  return best ? { t: best.t, label: best.label } : { t: Math.round(raw), label: null };
+}
+/** İmleç ışınına en yakın eksen noktası (eksen: `p` noktasından `u` yönünde): eksen parametresi. Eksen bakışa paralelse null. */
+function axisParam(ray: THREE.Ray, p: V, u: V): number | null {
+  const w0 = p.clone().sub(ray.origin), b = u.dot(ray.direction), d = u.dot(w0), e = ray.direction.dot(w0), den = 1 - b * b;
+  return den < 0.015 ? null : (b * e - d) / den;
+}
+
+// ═════════════════════════════════════════════════ 2. SAHNE KATMANI ═════════════════════════════════════════════════
+/** Durum çubuğu yönergesi. Boşken dokunmaz (başka aracın satırını silmez); satırı başka biri silerse (sağ tık menüsü kapandı) yeniden yazar. */
+function useGuide(guide: SceneToolStatus | null) {
+  const key = guide ? JSON.stringify(guide) : '', mine = useRef<SceneToolStatus | null>(null), empty = useAppStore(a => a.sceneExStatus === null);
+  const drop = () => { const st = useAppStore.getState(); if (mine.current && st.sceneExStatus === mine.current) st.setSceneExStatus(null); mine.current = null; };
+  useEffect(() => {
+    if (!guide) { drop(); return; }
+    if (mine.current && JSON.stringify(mine.current) === key && !empty) return;
+    mine.current = guide; useAppStore.getState().setSceneExStatus(guide);
+  }, [key, empty]);   // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => drop, []);
+}
+type Three = RootState;
+type OrbitLike = { enabled: boolean; mouseButtons?: { MIDDLE?: number } } | null;
+const rayAt = (three: Three, x: number, y: number, rc: THREE.Raycaster): THREE.Ray => {
+  const r = three.gl.domElement.getBoundingClientRect();
+  rc.setFromCamera(new THREE.Vector2(((x - r.left) / r.width) * 2 - 1, -((y - r.top) / r.height) * 2 + 1), three.camera);
+  return rc.ray;
+};
+let _dragEndAt = 0;
+/** Sürükleme bıraktıktan hemen sonra gelen `click` ok seçimi sayılmasın. */
+const justDragged = () => performance.now() - _dragEndAt < 320;
+
+/** Sürüklemenin ortak iskeleti: 4 pikselden sonra başlar; her karede `step`; bırakınca yazılır, Esc / iptal eski yerine döndürür. Kamera
+ *  denetimi basıldığı an kapanır (ok tutulurken görünüm dönmesin), bırakınca açılır. */
+function runDrag(o: {
+  get: () => Three; bodyId: string; x: number; y: number; root: THREE.Group | null;
+  begin: () => boolean; step: (ray: THREE.Ray) => { to: { position: Vec3; rotation: Vec3 }; drag: ModDrag } | null;
+}): void {
+  const three = o.get(), controls = three.controls as unknown as OrbitLike, rc = new THREE.Raycaster();
+  const body0 = shapeById(o.bodyId); if (!body0) return;
+  const from = { position: [...body0.position] as Vec3, rotation: [...body0.rotation] as Vec3 };
+  if (controls) controls.enabled = false;
+  let started = false, raf = 0, last: { x: number; y: number } | null = null, live: LiveMove | null = null, to: { position: Vec3; rotation: Vec3 } | null = null, done = false;
+  const frame = () => {
+    raf = 0;
+    if (!last || done || !live) return;
+    const r = o.step(rayAt(o.get(), last.x, last.y, rc));
+    if (!r) return;
+    to = r.to;
+    live.apply(to);
+    // Oklar / orta düğme modülle birlikte gider (depo bırakınca yazılır: çerçeve başlangıçtaki yerde hesaplı).
+    if (o.root) { o.root.matrix.copy(getShapeMatrix({ ...to, scale: [1, 1, 1] })).multiply(getShapeMatrix({ ...from, scale: [1, 1, 1] }).invert()); o.root.matrixWorldNeedsUpdate = true; }
+    mset({ drag: r.drag });
+    o.get().invalidate();
+  };
+  const end = (commit: boolean) => {
+    if (done) return; done = true;
+    off(); cancelAnimationFrame(raf);
+    if (controls) controls.enabled = true;
+    if (o.root) { o.root.matrix.identity(); o.root.matrixWorldNeedsUpdate = true; }
+    if (started) {
+      _dragEndAt = performance.now();
+      if (commit && to) placeModule(o.bodyId, to);
+      live?.sync();
+      mset({ drag: null });
+      o.get().invalidate();
+    }
+  };
+  const off = listen(window, {
+    pointermove: (e: PointerEvent) => {
+      if (!started) {
+        if (Math.hypot(e.clientX - o.x, e.clientY - o.y) < 4) return;
+        if (!shapeById(o.bodyId) || !o.begin()) { end(false); return; }
+        started = true; live = new LiveMove(o.get().scene, o.bodyId); mset({ axis: null });
+      }
+      last = { x: e.clientX, y: e.clientY };
+      if (!raf) raf = requestAnimationFrame(frame);
+    },
+    pointerup: () => { if (raf) { cancelAnimationFrame(raf); frame(); } end(true); },
+    pointercancel: () => end(false),
+    blur: () => end(false),
+    keydown: (e: KeyboardEvent) => { if (e.key === 'Escape' && started) { e.preventDefault(); e.stopImmediatePropagation(); end(false); } },
+  }, true);
+}
+
+/** Akan hayalet + hedef çizgisi için modülün çerçevesi ve kenarları. */
+interface GizmoProps { body: Shape; f: ModFrame; edges: () => Vec3[] }
+/** MODÜLÜN GİDECEĞİ YER (paneldeki hayaletin modül hali): şimdiki yerden hedefe AKAN yankılar modülün yalnız kutusudur (bütün panellerin
+ *  kenarları akınca sahne karışıyordu); hedefte modülün bütün kenarları net çizilir. `demo`: değer yokken yalnız yön gösterimi (hedef yok). */
+function ModuleGhost({ f, edges, demo, color, pose }: { f: ModFrame; edges: Vec3[]; demo: boolean; color: string; pose: (e: number, o: THREE.Object3D) => void }) {
+  const target = useRef<THREE.Group>(null);
+  const cube = useMemo(() => { const c = boxCorners(f.box, new THREE.Matrix4()); return BOX_E.map(i => t3(c[i])); }, [f]);
+  useFrame(() => { if (target.current) pose(1, target.current); });
+  return (
+    <>
+      <ScenePanelGhost matrix={f.M} edges={cube} demo color={color} pose={pose} />
+      {!demo && edges.length > 1 && <group matrix={f.M} matrixAutoUpdate={false}><group ref={target}><EdgeLines points={edges} color={color} width={1.9} order={16} /></group></group>}
+    </>
+  );
+}
+
+/* ───────── TAŞIMA: oklar · mesafe girişi · eksen sürükleme · ortadaki serbest taşıma düğmesi ───────── */
+function ModuleMoveGizmo({ body, f, edges }: GizmoProps) {
+  const axis = useModTool(s => s.axis), drag = useModTool(s => s.drag);
+  const get = useThree(s => s.get), root = useRef<THREE.Group>(null);
+  const [hover, setHover] = useState<AxisDir | 'centre' | null>(null);
+  const [entry, setEntry] = useState<{ key: string; text: string } | null>(null);
+  const value = entry && entry.key === axis ? numOf(entry.text) : null, moving = value !== null && Math.abs(value) > 0.001;
+  const lit = drag ? null : axis ?? (hover !== 'centre' ? hover : null), litArrow = lit ? f.arrows.find(a => a.axis === lit) ?? null : null;
+  const ghostEdges = useMemo(() => (litArrow ? edges() : []), [litArrow, edges]);   // yalnız gerekince (ok vurgulu / seçili)
+  // Önizleme: gövde-yerel öteleme. Değer yokken yalnız yön gösterimi.
+  const shift = litArrow ? (axis && moving ? { d: litArrow.local.clone().multiplyScalar(value!), demo: false } : { d: litArrow.local.clone().multiplyScalar(f.base * 1.2), demo: true }) : null;
+
+  const apply = (v: number) => {
+    const a = f.arrows.find(x => x.axis === axis); if (!a) return;
+    moveModuleBy(body.id, a.normal.clone().multiplyScalar(v));
+    mset({ axis: null });
+  };
+  // OKU SÜRÜKLE: eksen boyunca, yakalayarak.
+  const grabArrow = (a: ModFrame['arrows'][number], e: { nativeEvent: PointerEvent }) => {
+    const three = get(), p = V3(...a.origin), u = a.normal.clone(), rc = new THREE.Raycaster();
+    const s0 = axisParam(rayAt(three, e.nativeEvent.clientX, e.nativeEvent.clientY, rc), p, u);
+    let cands: SnapCand[] = [];
+    runDrag({
+      get, bodyId: body.id, x: e.nativeEvent.clientX, y: e.nativeEvent.clientY, root: root.current,
+      begin: () => { if (s0 === null) return false; cands = axisSnapCands(body, f, u, useAppStore.getState().shapes); return true; },
+      step: ray => {
+        const s = axisParam(ray, p, u); if (s === null || s0 === null) return null;
+        const t3d = get(), tol = THREE.MathUtils.clamp(12 * worldPerPixel(t3d.camera, t3d.size.height, V3(...f.center)), 4, 80);
+        const sn = snapAlong(s - s0, cands, tol);
+        return {
+          to: { position: [body.position[0] + u.x * sn.t, body.position[1] + u.y * sn.t, body.position[2] + u.z * sn.t], rotation: body.rotation },
+          drag: { kind: 'axis', axis: a.axis, dist: sn.t, snap: sn.label, clash: false, pose: null },
+        };
+      },
+    });
+  };
+  // ORTADAKİ DÜĞMEYİ SÜRÜKLE: katalogdan yerleşir gibi — zeminde imleci izler, duvara / komşu dolaba yapışır.
+  const grabCentre = (e: React.PointerEvent) => {
+    if (e.button !== 0) return;
+    e.preventDefault(); e.stopPropagation();
+    let ctx: { cap: NonNullable<ReturnType<typeof captureModule>>; mods: ModBox[]; faces: WallFace[]; base: number; off: [number, number]; pose: Pose | null } | null = null;
+    const x0 = e.clientX, y0 = e.clientY;
+    runDrag({
+      get, bodyId: body.id, x: x0, y: y0, root: root.current,
+      begin: () => {
+        const cap = captureModule(body.id); if (!cap) return false;
+        const [bx0, , bz0, bx1, , bz1] = cap.box, [rx, rz] = rotXZ(cap.yaw, (bx0 + bx1) / 2, (bz0 + bz1) / 2), C: [number, number] = [body.position[0] + rx, body.position[2] + rz];
+        // Düğme modülün ortasında, zemindeki izdüşümü ayak izinin ortası değil: ilk ışının zemindeki yeri ile ayak izi ortası arasındaki fark korunur (modül zıplamaz).
+        const r0 = rayAt(get(), x0, y0, new THREE.Raycaster()), tG = r0.direction.y < -1e-6 ? -r0.origin.y / r0.direction.y : NaN;
+        const G: [number, number] = Number.isFinite(tG) && tG > 0 ? [r0.origin.x + r0.direction.x * tG, r0.origin.z + r0.direction.z * tG] : C;
+        let faces: WallFace[] = []; try { faces = wallSnapFaces(); } catch { faces = []; }
+        ctx = { cap, mods: sceneModBoxes().filter(m => m.id !== body.id), faces, base: body.position[1] + cap.box[1], off: [C[0] - G[0], C[1] - G[1]], pose: null };
+        return true;
+      },
+      step: ray => {
+        if (!ctx) return null;
+        const pose = solvePose({
+          box: ctx.cap.box, placement: 'wall', wallBase: ctx.base, alpha: ctx.cap.yaw, faces: ctx.faces, mods: ctx.mods, stuck: ctx.pose?.wall ?? null,
+          ro: [ray.origin.x + ctx.off[0], ray.origin.y, ray.origin.z + ctx.off[1]], rd: t3(ray.direction),
+        });
+        if (!pose) return null;
+        ctx.pose = pose;
+        const to = bodyTransform(pose, { yaw: ctx.cap.yaw }, { rotation: body.rotation });
+        return {
+          to, drag: { kind: 'free', axis: null, dist: Math.hypot(to.position[0] - body.position[0], to.position[2] - body.position[2]),
+            snap: pose.wall && pose.mod ? 'on a wall, next to a module' : pose.wall ? 'on a wall' : pose.mod ? 'next to a module' : null, clash: pose.clash, pose: { o: pose.o, a: pose.a, box: ctx.cap.box } },
+        };
+      },
+    });
+  };
+
+  const hovAxis = hover && hover !== 'centre' ? hover : null;
+  useGuide(drag ? {
+    label: 'Move', type: null, steps: ['Drag', 'Release'], step: 0,
+    text: `${drag.dist >= 0 ? '+' : '−'}${fmtMm(Math.abs(drag.dist))} mm · ` + (drag.clash ? 'it overlaps another module here' : drag.snap ? `snapped ${drag.snap}`
+      : drag.kind === 'axis' ? `sliding along ${AXIS_DISPLAY[drag.axis ?? 'x+']} — it snaps to modules, walls and the floor` : 'following the pointer — near a wall or a module it snaps, as when it is placed'),
+    keys: [gk('Release', 'place'), gk('Esc', 'cancel')],
+  } : axis ? {
+    label: 'Move', type: null, steps: ['Arrow', 'Distance'], step: 1, text: `Type the distance along ${AXIS_DISPLAY[axis]} · negative moves the other way`,
+    keys: [gk('Enter', 'apply'), gk('Esc', 'back')],
+  } : hover === 'centre' ? {
+    label: 'Move', type: null, text: 'Hold and drag — the module follows the pointer and snaps to walls and modules, as when it is placed', calm: true, keys: [gk('Hold + drag', 'place again')],
+  } : hovAxis ? {
+    label: 'Move', type: null, text: `Move along ${AXIS_DISPLAY[hovAxis]} — click to type a distance · hold and drag to slide it with snapping`, calm: true,
+    keys: [gk('Click', 'distance'), gk('Hold + drag', 'slide')],
+  } : null);
+
+  const free = drag?.kind === 'free' ? drag : null;
+  return (
+    <>
+      <group ref={root} matrixAutoUpdate={false}>
+        {!free && f.arrows.map((a, i) => {
+          const isActive = a.axis === axis, dragged = drag?.kind === 'axis' && drag.axis === a.axis, letter = a.axis[0] as AxisLetter;
+          if (drag && !dragged) return null;
+          return (
+            <SceneExArrow key={a.axis} origin={a.origin} normal={a.normal} rail={null} sign={isActive && value !== null && value < 0 ? -1 : 1} base={f.base}
+              color={AXIS_RGB[letter].main} litColor={AXIS_RGB[letter].hover} lit={isActive || dragged || hover === a.axis} active={isActive || dragged} compact={false} calm phase={i * 1.1}
+              tip={hover === a.axis && !isActive && !drag ? AXIS_DISPLAY[a.axis] : null}
+              onPick={() => { if (!justDragged()) mset({ axis: isActive ? null : a.axis }); }} onGrab={e => grabArrow(a, e)}
+              onHover={h => setHover(cur => (h ? a.axis : cur === a.axis ? null : cur))}>
+              {dragged ? (
+                <span style={{ ...EX_TEXT, fontSize: 13 }}>{drag!.dist >= 0 ? '+' : '−'}{fmtMm(Math.abs(drag!.dist))}<span style={{ fontSize: 10, fontWeight: 600, color: '#6b645c' }}> mm</span>
+                  {drag!.snap && <span style={{ fontFamily: UI_FONT, fontSize: 10.5, fontWeight: 650, color: SCENE_EX.dyn.main }}> · snap</span>}</span>
+              ) : isActive ? (
+                <SceneNumInput key={a.axis} initial="" placeholder="0" unit="mm" color={AXIS_RGB[letter].main}
+                  title={`Distance along ${AXIS_DISPLAY[a.axis]} (mm) — Enter applies, Esc cancels`} parse={parseNonZero}
+                  onText={t => setEntry({ key: a.axis, text: t })} onApply={apply} onCancel={() => mset({ axis: null })} />
+              ) : null}
+            </SceneExArrow>
+          );
+        })}
+        {(!drag || free) && (
+          <Html position={f.center} center zIndexRange={[66, 56]} style={{ pointerEvents: 'none' }}>
+            <button type="button" aria-label="Hold and drag to place the module again" data-mod-centre onPointerDown={grabCentre} onContextMenu={e => e.preventDefault()}
+              onDoubleClick={() => enterBodyEdit(body.id)}
+              onMouseEnter={() => setHover('centre')} onMouseLeave={() => setHover(cur => (cur === 'centre' ? null : cur))}
+              style={{
+                pointerEvents: 'auto', width: 28, height: 28, borderRadius: 14, padding: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', outline: 'none',
+                cursor: free ? 'grabbing' : 'grab', touchAction: 'none', color: hover === 'centre' || free ? '#c2410c' : '#44403c',
+                background: hover === 'centre' || free ? '#ffffff' : 'rgba(255,253,249,0.94)', border: `1px solid ${hover === 'centre' || free ? '#ea580c' : 'rgba(60,50,40,0.2)'}`,
+                boxShadow: hover === 'centre' || free ? '0 0 0 4px rgba(234,88,12,0.14),0 3px 9px -3px rgba(40,30,20,0.4)' : '0 1px 4px rgba(40,30,20,0.22),inset 0 1px 0 #fff',
+                transform: `scale(${hover === 'centre' && !free ? 1.1 : 1})`, transition: 'transform .15s,border-color .15s,box-shadow .15s,background .15s,color .15s',
+              }}>
+              <Icon name="move" size={18} />
+            </button>
+          </Html>
+        )}
+      </group>
+      {shift && <ModuleGhost f={f} edges={ghostEdges} demo={shift.demo} color={SCENE_EX.dyn.lit} pose={(e, o) => { o.position.copy(shift.d).multiplyScalar(e); }} />}
+      {drag && <StartOutline f={f} />}
+      {free?.pose && <PoseOutline pose={free.pose} tone={free.clash ? 'clash' : free.snap ? 'snap' : 'free'} />}
+    </>
+  );
+}
+/** Sürüklerken modülün BAŞLADIĞI yer: ince, soluk kutu (nereden geldiği kaybolmasın). */
+function StartOutline({ f }: { f: ModFrame }) {
+  const pts = useMemo(() => BOX_E.map(i => t3(f.corners[i])), [f]);
+  return <EdgeLines points={pts} color="#a8a29e" width={1} order={14} />;
+}
+const POSE_TONE = { free: '#57534e', snap: '#ea580c', clash: '#dc2626' } as const;
+/** Serbest taşımada modülün o anki kutusu — katalog silüetinin renkleri: serbest gri, yapışık turuncu, çakışma kırmızı. */
+function PoseOutline({ pose, tone }: { pose: NonNullable<ModDrag['pose']>; tone: keyof typeof POSE_TONE }) {
+  const pts = useMemo(() => {
+    const b = pose.box, c = (i: number): Vec3 => [i & 1 ? b[3] : b[0], i & 2 ? b[4] : b[1], i & 4 ? b[5] : b[2]];
+    return BOX_E.map(c);
+  }, [pose.box]);
+  return <group position={pose.o} rotation={[0, pose.a, 0]}><EdgeLines points={pts} color={POSE_TONE[tone]} width={tone === 'free' ? 1.3 : 2.2} order={16} /></group>;
+}
+
+/* ───────── DÖNDÜRME: eksen noktası → halka → açı ───────── */
+function ModuleRotateGizmo({ body, f, edges }: GizmoProps) {
+  const rotAxis = useModTool(s => s.rotAxis), pivotSel = useModTool(s => s.pivot);
+  const pivot = pivotSel ?? f.center;
+  const pivots = useMemo<Vec3[]>(() => [f.center, ...f.corners.map(t3)], [f]);
+  const [hover, setHover] = useState<AxisLetter | null>(null);
+  const [entry, setEntry] = useState<{ key: string; text: string } | null>(null);
+  const entryKey = rotAxis ? `${rotAxis}|${pivot.join(',')}` : '';
+  const value = entry && entry.key === entryKey ? numOf(entry.text) : null, turning = value !== null && Math.abs(value) > 0.001;
+  const radius = THREE.MathUtils.clamp(Math.max(f.size.x, f.size.y, f.size.z) * 0.36, 90, 520);
+  // Seçili nokta artık modülün bir noktası değilse (modül taşındı / ölçüsü değişti) ortaya dönülür.
+  useEffect(() => {
+    const p = mget().pivot;
+    if (p && !pivots.some(q => Math.abs(q[0] - p[0]) < 0.5 && Math.abs(q[1] - p[1]) < 0.5 && Math.abs(q[2] - p[2]) < 0.5)) mset({ pivot: null, rotAxis: null });
+  }, [pivots]);
+  const litAxis = rotAxis ?? hover;
+  const ghostEdges = useMemo(() => (litAxis ? edges() : []), [litAxis, edges]);
+  const turn = litAxis ? (rotAxis && turning ? { deg: value!, demo: false, letter: rotAxis } : { deg: 24, demo: true, letter: litAxis }) : null;
+  const pivotLocal = useMemo(() => V3(...pivot).applyMatrix4(f.inv), [pivot, f]);
+  const tmpQ = useRef(new THREE.Quaternion()), tmpV = useRef(V3());
+  const apply = (v: number) => { if (!rotAxis) return; rotateModuleAbout(body.id, V3(...pivot), f.axes[rotAxis], v); mset({ rotAxis: null, pivot: null }); };
+  const same = (a: Vec3, b: Vec3) => Math.abs(a[0] - b[0]) < 0.5 && Math.abs(a[1] - b[1]) < 0.5 && Math.abs(a[2] - b[2]) < 0.5;
+  useGuide({
+    label: 'Rotate', type: null, steps: ['Pivot', 'Axis', 'Angle'], step: rotAxis ? 2 : 1,
+    text: rotAxis ? `Type the angle around ${rotAxis.toUpperCase()} in degrees · negative turns the other way`
+      : 'Click a ring — the axis to turn around · click a corner to turn around it instead of the centre',
+    note: !rotAxis && hover ? `Turn around ${hover.toUpperCase()}` : null,
+    keys: rotAxis ? [gk('Enter', 'apply'), gk('Esc', 'back')] : [gk('Esc', 'close')], calm: !rotAxis,
+  });
+  return (
+    <group>
+      {pivots.map((p, i) => (
+        <GizmoDot key={i} position={p} isSelected={same(p, pivot)} accent={i === 0 ? '#ea580c' : '#44403c'} onClick={() => mset({ pivot: i === 0 ? null : p, rotAxis: null })} />
+      ))}
+      {ROT_LETTERS.map((l, i) => (
+        <SceneRotateRing key={l} center={pivot} normal={f.axes[l]} labelDir={f.axes[ROT_LETTERS[(i + 1) % 3]]} radius={radius} letter={l.toUpperCase()}
+          color={AXIS_RGB[l].main} selected={rotAxis === l} dimmed={rotAxis !== null && rotAxis !== l} onPick={() => mset({ rotAxis: rotAxis === l ? null : l })}
+          onHover={h => setHover(cur => (h ? l : cur === l ? null : cur))}>
+          {rotAxis === l ? (
+            <SceneNumInput key={entryKey} initial="" placeholder="90" unit="°" color={AXIS_RGB[l].main} title={`Angle around ${l.toUpperCase()} (degrees) — Enter applies, Esc cancels`}
+              parse={parseNonZero} onText={t => setEntry({ key: entryKey, text: t })} onApply={apply} onCancel={() => mset({ rotAxis: null })} />
+          ) : null}
+        </SceneRotateRing>
+      ))}
+      {turn && (
+        <>
+          {!turn.demo && (
+            <SceneAngleSector center={pivot} normal={f.axes[turn.letter]} radius={radius} deg={turn.deg} color={SCENE_EX.dyn.lit}
+              toward={f.axes[ROT_LETTERS[(ROT_LETTERS.indexOf(turn.letter) + 1) % 3]]} fallback={f.axes[ROT_LETTERS[(ROT_LETTERS.indexOf(turn.letter) + 2) % 3]]} />
+          )}
+          <ModuleGhost f={f} edges={ghostEdges} demo={turn.demo} color={SCENE_EX.dyn.lit}
+            pose={(e, o) => {
+              const q = tmpQ.current.setFromAxisAngle(axisDirToVec(`${turn.letter}+`), (turn.deg * e * Math.PI) / 180);
+              o.quaternion.copy(q);
+              o.position.copy(pivotLocal).sub(tmpV.current.copy(pivotLocal).applyQuaternion(q));
+            }} />
+        </>
+      )}
+    </group>
+  );
+}
+
+/* ───────── NOKTADAN NOKTAYA: modülün bir noktası → gideceği nokta ───────── */
+const P2P_SNAPS: Record<SnapKind, boolean> = { endpoint: true, midpoint: true, center: true, quadrant: true, intersection: true, perpendicular: false, tangent: false, nearest: false };
+function ModuleP2P({ body, f, edges }: GizmoProps) {
+  const from = useModTool(s => s.p2pFrom), at = useModTool(s => s.p2pAt);
+  const get = useThree(s => s.get), gl = useThree(s => s.gl), controls = useThree(s => s.controls) as unknown as OrbitLike;
+  const live = useRef({ body }); live.current = { body };
+  useEffect(() => { mset({ p2pFrom: null, p2pAt: null }); return () => mset({ p2pFrom: null, p2pAt: null }); }, [body.id]);
+  // Sol tık nokta seçer; görünüm orta tuşla döner (ölçü komutlarındaki gibi).
+  useEffect(() => {
+    const mb = controls?.mouseButtons; if (!mb) return;
+    const prev = mb.MIDDLE; mb.MIDDLE = THREE.MOUSE.ROTATE;
+    return () => { mb.MIDDLE = prev; };
+  }, [controls]);
+  useEffect(() => {
+    const el = gl.domElement, rc = new THREE.Raycaster();
+    let raf = 0, lastEv: { x: number; y: number } | null = null, rightDown: { x: number; y: number } | null = null, swallow = false;
+    const prevCursor = el.style.cursor; el.style.cursor = 'crosshair';
+    const solve = (x: number, y: number): { p: Vec3; kind: SnapKind | null } | null => {
+      const three = get(), r = el.getBoundingClientRect(), ray = rayAt(three, x, y, rc).clone();
+      const cur: Cursor = { x: x - r.left, y: y - r.top, ray, view: { cam: three.camera, w: r.width, h: r.height } };
+      const st = useAppStore.getState(), R = rctx(st.shapes), own = moduleIds(live.current.body.id, st.shapes), src = mget().p2pFrom;
+      const on = st.snapEnabled ? { ...(st.snapSettings as unknown as Record<SnapKind, boolean>), endpoint: true, midpoint: true } : P2P_SNAPS;
+      // 1. nokta modülün kendi üstünden; 2. nokta modülün DIŞINDAN (modül taşınacağı için kendi noktaları hedef olamaz, önünü de kapatmaz).
+      const sc = scan(cur, { ...R, srcs: R.srcs.filter(s => own.has(s.shape.id) === !src) }, on, src ? V3(...src) : null, null);
+      if (sc.snap) return { p: t3(sc.snap.p), kind: sc.snap.kind };
+      if (!src) return null;
+      // Yakalanacak nokta yok: ilk noktanın yüksekliğindeki yatay düzlemde serbest nokta.
+      const tt = Math.abs(ray.direction.y) > 1e-6 ? (src[1] - ray.origin.y) / ray.direction.y : NaN;
+      return Number.isFinite(tt) && tt > 0 ? { p: t3(ray.origin.clone().addScaledVector(ray.direction, tt)), kind: null } : null;
+    };
+    const off = listen(window, {
+      pointermove: (e: PointerEvent) => {
+        if (e.target !== el) { if (mget().p2pAt) mset({ p2pAt: null }); return; }
+        lastEv = { x: e.clientX, y: e.clientY };
+        if (!raf) raf = requestAnimationFrame(() => { raf = 0; if (lastEv) mset({ p2pAt: solve(lastEv.x, lastEv.y) }); });
+        if (e.buttons === 0) e.stopPropagation();   // gövde / panel vurguları tetiklenmesin
+      },
+      pointerdown: (e: PointerEvent) => {
+        swallow = false;
+        if (e.target !== el) return;
+        if (e.button === 2) { rightDown = { x: e.clientX, y: e.clientY }; return; }
+        if (e.button !== 0) return;
+        swallow = true; e.stopPropagation();
+        const hit = solve(e.clientX, e.clientY), src = mget().p2pFrom;
+        if (!hit) return;
+        if (!src) { mset({ p2pFrom: hit.p }); return; }
+        moveModuleBy(live.current.body.id, V3(...hit.p).sub(V3(...src)));
+        mset({ p2pFrom: null, p2pAt: null });
+        useAppStore.getState().setActiveTool(Tool.MOVE);
+      },
+      pointerup: (e: PointerEvent) => {
+        if (e.button === 2 && rightDown) {   // sağ tık (sürüklemeden) = bir adım geri
+          const still = Math.hypot(e.clientX - rightDown.x, e.clientY - rightDown.y) < 5; rightDown = null;
+          if (still) { if (mget().p2pFrom) mset({ p2pFrom: null }); else useAppStore.getState().setActiveTool(Tool.MOVE); }
+        }
+        if (swallow && e.button === 0) e.stopPropagation();
+      },
+      click: (e: MouseEvent) => { if (swallow) { e.stopPropagation(); swallow = false; } },
+    }, true);
+    return () => { off(); cancelAnimationFrame(raf); el.style.cursor = prevCursor; };
+  }, [gl, get]);
+
+  const d = from && at ? V3(...at.p).sub(V3(...from)) : null;
+  const ghostEdges = useMemo(() => (from ? edges() : []), [from, edges]);
+  const local = useMemo(() => (d ? d.clone().transformDirection(f.inv).multiplyScalar(d.length()) : null), [d?.x, d?.y, d?.z, f]);   // eslint-disable-line react-hooks/exhaustive-deps
+  useGuide({
+    label: 'Point to point', type: null, steps: ['Point on the module', 'Target point'], step: from ? 1 : 0,
+    text: !from ? (at?.kind ? `Click this ${SNAP_LABEL[at.kind].toLowerCase()} point of the module — it is the point that will be carried` : 'Click a point of the module — corners and edge middles are caught')
+      : `${d ? `${fmtMm(d.length())} mm · ` : ''}${at?.kind ? `click this ${SNAP_LABEL[at.kind].toLowerCase()} point — the two points meet` : 'click where that point should go'}`,
+    keys: [gk('Middle-drag', 'turn the view'), gk(from ? 'Right-click' : 'Esc', from ? 'back' : 'close')],
+  });
+  return (
+    <>
+      {from && <GizmoDot position={from} isSelected accent={SCENE_EX.ref.main} onClick={() => mset({ p2pFrom: null })} />}
+      {at && (
+        <Html position={at.p} center zIndexRange={[45, 0]} style={{ pointerEvents: 'none' }}>
+          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 2, transform: 'translateY(9px)' }}>
+            {at.kind ? <SnapGlyph kind={at.kind} /> : <span style={{ width: 7, height: 7, borderRadius: 4, background: SCENE_EX.ref.main, boxShadow: '0 0 0 2px #fffdf9' }} />}
+            {at.kind && <span style={{ ...EX_TEXT, fontFamily: UI_FONT, fontSize: 9.5, fontWeight: 600 }}>{SNAP_LABEL[at.kind]}</span>}
+          </div>
+        </Html>
+      )}
+      {from && at && d && d.lengthSq() > 0.01 && (
+        <>
+          <EdgeLines points={[from, at.p]} color={SCENE_EX.ref.main} width={1.6} order={17} />
+          <Html position={[(from[0] + at.p[0]) / 2, (from[1] + at.p[1]) / 2, (from[2] + at.p[2]) / 2]} center zIndexRange={[46, 0]} style={{ pointerEvents: 'none' }}>
+            <span style={{ ...EX_TEXT, fontSize: 12, fontFamily: MONO_FONT, transform: 'translateY(-12px)', display: 'block' }}>{fmtMm(d.length())}</span>
+          </Html>
+          {local && <ModuleGhost f={f} edges={ghostEdges} demo={false} color={SCENE_EX.ref.lit} pose={(e, o) => { o.position.copy(local).multiplyScalar(e); }} />}
+        </>
+      )}
+    </>
+  );
+}
+
+/** İmlecin altındaki modül (sağ tık menüsü): ilk vurulan şeklin gövdesi — panel üst gövdesine, çekmece kasası dolabına çıkar. */
+function moduleUnder(three: Three, x: number, y: number): string | null {
+  const rc = new THREE.Raycaster(); rc.camera = three.camera;
+  rc.ray.copy(rayAt(three, x, y, rc));
+  const st = useAppStore.getState();
+  for (const h of rc.intersectObjects(three.scene.children, true)) {
+    let id: string | null = null;
+    for (let o: THREE.Object3D | null = h.object; o; o = o.parent) { if (!o.visible) { id = null; break; } if (!id && o.name.startsWith('shape-')) id = o.name.slice(6); }
+    if (!id) continue;
+    let s = shapeById(id, st.shapes);
+    if (s?.type === 'panel') s = shapeById(String(s.parameters?.parentShapeId ?? ''), st.shapes);
+    const host = s?.parameters?.drawerHost as string | undefined;
+    if (host) s = shapeById(host, st.shapes);
+    return isModule(s, st) ? s.id : null;
+  }
+  return null;
+}
+
+/** Tuvalin içindeki katman (CadApp → <Scene>): seçili modülün aracı + sağ tık menüsünün açılışı + Esc. */
+export function ModuleToolsLayer(): JSX.Element | null {
+  const get = useThree(s => s.get), gl = useThree(s => s.gl);
+  const body = useAppStore(toolModule);
+  const tool = useAppStore(a => a.activeTool), shapes = useAppStore(a => a.shapes), busy = useSceneBusy();
+  const on = !!body && !busy && (tool === Tool.MOVE || tool === Tool.ROTATE || tool === Tool.POINT_TO_POINT_MOVE);
+  // Panellerin geometri kimlikleri: kutu ve hayalet çizgileri yalnız paneller değişince yeniden hesaplanır.
+  const stamp = body ? childPanelsOf(body.id, shapes).map(p => p.geometry?.uuid ?? '').join(',') + (body.geometry?.uuid ?? '') : '';
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const f = useMemo(() => (body ? modFrame(body, useAppStore.getState().shapes) : null), [body?.id, body?.position, body?.rotation, body?.scale, stamp]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const edges = useMemo(() => { let c: Vec3[] | null = null; return () => (c ??= body ? moduleEdges(body, useAppStore.getState().shapes) : []); }, [body?.id, stamp]);
+  // Araç / modül değişince yarım kalan giriş bırakılır.
+  useEffect(() => { mset({ axis: null, rotAxis: null, pivot: null }); }, [body?.id, tool, on]);
+
+  // Sağ tık (sürüklemeden) → menü. Sürükleme kaydırmadır (OrbitControls); başka bir komut sürerken sağ tık onundur.
+  useEffect(() => {
+    const el = gl.domElement;
+    let down: { x: number; y: number } | null = null;
+    return listen(window, {
+      pointerdown: (e: PointerEvent) => {
+        if (mget().menu && !(e.target as HTMLElement | null)?.closest?.('[data-mod-menu]')) closeModMenu();
+        down = e.button === 2 && e.target === el ? { x: e.clientX, y: e.clientY } : null;
+      },
+      pointerup: (e: PointerEvent) => {
+        const d = down; down = null;
+        if (!d || e.button !== 2 || Math.hypot(e.clientX - d.x, e.clientY - d.y) > 4) return;
+        const st = useAppStore.getState();
+        // Noktadan noktaya sürerken sağ tık o aracın "geri"sidir.
+        if (sceneBusyNow() || mget().drag || (st.activeTool === Tool.POINT_TO_POINT_MOVE && toolModule(st))) return;
+        const id = moduleUnder(get(), e.clientX, e.clientY);
+        // Modül kipinde menünün hedefi seçilir (hangi dolap olduğu sahnede görünsün).
+        if (id && !st.panelSelectMode && st.selectedShapeId !== id) { st.selectShape(id); st.selectSecondaryShape(null); }
+        mset({ menu: { x: e.clientX, y: e.clientY, shapeId: id }, axis: null, rotAxis: null });
+      },
+      wheel: () => closeModMenu(),
+    }, true);
+  }, [gl, get]);
+
+  // Esc: menü → yarım giriş (ok / halka / ilk nokta) → döndürme ve noktadan noktaya aracından taşımaya dönüş. Sonrası sahnenin (seçimi bırakır).
+  useEffect(() => listen(window, {
+    keydown: (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented) return;
+      const m = mget(), st = useAppStore.getState(), eat = () => { e.preventDefault(); e.stopPropagation(); };
+      if (m.menu) { eat(); closeModMenu(); return; }
+      if (!on) return;
+      if (m.axis || m.rotAxis) { eat(); mset({ axis: null, rotAxis: null }); return; }
+      if (m.p2pFrom) { eat(); mset({ p2pFrom: null }); return; }
+      if (m.pivot) { eat(); mset({ pivot: null }); return; }
+      if (st.activeTool === Tool.ROTATE || st.activeTool === Tool.POINT_TO_POINT_MOVE) { eat(); st.setActiveTool(Tool.MOVE); }
+    },
+  }, true), [on]);
+
+  if (!on || !body || !f) return null;
+  const props: GizmoProps = { body, f, edges };
+  return tool === Tool.ROTATE ? <ModuleRotateGizmo key={body.id} {...props} /> : tool === Tool.POINT_TO_POINT_MOVE ? <ModuleP2P key={body.id} {...props} /> : <ModuleMoveGizmo key={body.id} {...props} />;
+}
+
+// ═════════════════════════════════════════════════ 3. SAĞ TIK MENÜSÜ ═════════════════════════════════════════════════
+/* İmlecin çevresine DAĞILAN yuvarlak düğmeler (Goker: "yuvarlak gibi dağınık düğmeler, alphacam sağ tık menüsü gibi"). Düğmeler tıklanan
+   noktadan sırayla fırlar; adı düğmenin dış yanında durur (ikon tek başına anlaşılmıyor), üzerine gelinince açıklaması durum çubuğunda.
+   Modülün üstünde: Move · Rotate · Turn 90° · Copy · Point to point · Dimension · Distance · Edit · Delete. Boş yerde: ölçü araçları, katalog, seçim kipi. */
+interface MenuItem { id: string; label: string; icon: IconName; hint: string; tone?: 'danger'; /** iki basışta çalışır (geri alınamayan iş) */ confirm?: boolean; run: () => void }
+function toModule(id: string, tool: Tool): void {
+  const st = useAppStore.getState();
+  if (st.panelSelectMode) st.setPanelSelectMode(false);
+  if (useAppStore.getState().selectedShapeId !== id) st.selectShape(id);
+  useAppStore.getState().setActiveTool(tool);
+}
+function menuItems(id: string | null): MenuItem[] {
+  const st = useAppStore.getState();
+  const dim: MenuItem[] = [
+    { id: 'dim', label: 'Dimension', icon: 'dim-linear', hint: 'Dimension — click an edge or two points', run: () => { startDim('DIM'); } },
+    { id: 'dist', label: 'Distance', icon: 'dim-distance', hint: 'Measure a distance — leaves nothing on the model', run: () => { startDim('DIST'); } },
+  ];
+  if (!id) return [
+    ...dim,
+    { id: 'ang', label: 'Angle', icon: 'dim-angular', hint: 'Angle between two edges', run: () => { startDim('DIMANGULAR'); } },
+    { id: 'hole', label: 'Hole', icon: 'dim-hole', hint: 'Hole — diameter and depth, click its round edge', run: () => { startDim('HOLE'); } },
+    { id: 'cat', label: 'Catalog', icon: 'catalog', hint: 'Open the module catalog — double-click a module to place it', run: () => setCatOpen(true) },
+    st.panelSelectMode
+      ? { id: 'mode', label: 'Modules', icon: 'select-body', hint: 'Click selects the whole module', run: () => st.setPanelSelectMode(false) }
+      : { id: 'mode', label: 'Panels', icon: 'select-panel', hint: 'Click selects a single panel', run: () => st.setPanelSelectMode(true) },
+  ];
+  return [
+    { id: 'move', label: 'Move', icon: 'move', hint: 'Move — click an arrow and type a distance, drag an arrow to slide, drag the centre to place it again', run: () => toModule(id, Tool.MOVE) },
+    { id: 'rot', label: 'Rotate', icon: 'rotate', hint: 'Rotate — click a ring and type the angle', run: () => toModule(id, Tool.ROTATE) },
+    { id: 'turn', label: 'Turn 90°', icon: 'draw-rotate', hint: 'Turn the module 90° around its own centre', run: () => {
+      toModule(id, Tool.MOVE);
+      const b = shapeById(id); if (b) rotateModuleAbout(id, V3(...modFrame(b, useAppStore.getState().shapes).center), V3(0, 1, 0), 90);
+    } },
+    { id: 'copy', label: 'Copy', icon: 'copy', hint: 'Copy — the copy follows the pointer, click to place it · Shift places more', run: () => { toModule(id, Tool.MOVE); startCopyPlacing(id); } },
+    { id: 'p2p', label: 'Point to point', icon: 'move-p2p', hint: 'Point to point — click a point of the module, then the point it should go to', run: () => toModule(id, Tool.POINT_TO_POINT_MOVE) },
+    ...dim,
+    { id: 'edit', label: 'Edit', icon: 'assembly', hint: 'Edit the panels of this module', run: () => enterBodyEdit(id) },
+    { id: 'del', label: 'Delete', icon: 'delete', hint: 'Delete this module with everything in it — click twice', tone: 'danger', confirm: true, run: () => useAppStore.getState().deleteShape(id) },
+  ];
+}
+const MENU_CSS = `
+.mm-root{position:fixed;left:0;top:0;width:0;height:0;z-index:70;font-family:${UI_FONT};user-select:none}
+.mm-hub{position:absolute;left:-5px;top:-5px;width:10px;height:10px;border-radius:50%;background:#ea580c;box-shadow:0 0 0 3px rgba(255,253,249,.95),0 0 0 4px rgba(234,88,12,.35);animation:mm-hub .32s cubic-bezier(.22,1,.36,1) both}
+.mm-ring{position:absolute;border-radius:50%;border:1px solid rgba(120,100,80,.16);background:radial-gradient(closest-side,rgba(253,252,250,0) 62%,rgba(253,252,250,.55) 100%);pointer-events:none;animation:mm-ring .42s cubic-bezier(.22,1,.36,1) both}
+.mm-it{position:absolute;left:0;top:0;width:0;height:0;animation:mm-pop .34s cubic-bezier(.2,1.25,.4,1) both;animation-delay:var(--d)}
+.mm-btn{position:absolute;left:-22px;top:-22px;width:44px;height:44px;border-radius:50%;padding:0;display:flex;align-items:center;justify-content:center;cursor:pointer;outline:none;
+  color:#292524;background:linear-gradient(180deg,#fffefb 0%,#f3efe8 100%);border:1px solid rgba(90,75,60,.22);
+  box-shadow:0 6px 16px -6px rgba(40,30,20,.34),0 1px 2px rgba(40,30,20,.12),inset 0 1px 0 #fff;transition:transform .16s cubic-bezier(.2,1.3,.4,1),box-shadow .16s,border-color .16s,color .16s,background .16s}
+.mm-btn:hover,.mm-btn:focus-visible{transform:scale(1.13);color:#c2410c;border-color:#ea580c;background:#fff;box-shadow:0 0 0 4px rgba(234,88,12,.14),0 8px 18px -6px rgba(40,30,20,.4),inset 0 1px 0 #fff}
+.mm-btn:active{transform:scale(.96)}
+.mm-btn.danger:hover,.mm-btn.danger:focus-visible{color:#b91c1c;border-color:#dc2626;box-shadow:0 0 0 4px rgba(220,38,38,.13),0 8px 18px -6px rgba(40,30,20,.4),inset 0 1px 0 #fff}
+.mm-btn.armed,.mm-btn.armed:hover{color:#b91c1c;background:#fff1f1;border-color:#dc2626;box-shadow:0 0 0 5px rgba(220,38,38,.2),0 8px 18px -6px rgba(120,20,20,.45);animation:mm-arm 1s ease-in-out infinite}
+.mm-lb{position:absolute;white-space:nowrap;font-size:10.5px;font-weight:620;letter-spacing:.045em;text-transform:uppercase;color:#44403c;pointer-events:none;
+  text-shadow:0 0 3px #fdfcfa,0 0 3px #fdfcfa,0 0 6px #fdfcfa,0 0 9px #fdfcfa;transition:color .16s}
+.mm-it:hover .mm-lb{color:#c2410c}
+.mm-it.danger:hover .mm-lb,.mm-it.armed .mm-lb{color:#b91c1c}
+@keyframes mm-pop{from{transform:translate(0,0) scale(.25);opacity:0}to{transform:translate(var(--x),var(--y)) scale(1);opacity:1}}
+@keyframes mm-hub{from{transform:scale(0)}to{transform:scale(1)}}
+@keyframes mm-ring{from{transform:scale(.3);opacity:0}to{transform:scale(1);opacity:1}}
+@keyframes mm-arm{0%,100%{box-shadow:0 0 0 4px rgba(220,38,38,.22),0 8px 18px -6px rgba(120,20,20,.45)}50%{box-shadow:0 0 0 8px rgba(220,38,38,.1),0 8px 18px -6px rgba(120,20,20,.45)}}
+@media (prefers-reduced-motion:reduce){.mm-it,.mm-hub,.mm-ring{animation-duration:.01s;animation-delay:0s}.mm-btn.armed{animation:none}}
+`;
+/** Sağ tık menüsü — tuvalin dışında, pencereye sabit (CadApp). */
+export function ModuleRadialMenu(): JSX.Element | null {
+  const menu = useModTool(s => s.menu);
+  const [armed, setArmed] = useState<string | null>(null), [hint, setHint] = useState<string | null>(null);
+  useEffect(() => { setArmed(null); setHint(null); }, [menu]);
+  // Açıklama durum çubuğunda (sakin satır: komut rengi yok).
+  useGuide(menu ? { label: menu.shapeId ? 'Module' : 'Scene', type: null, text: hint ?? 'Choose what to do', calm: true, keys: [gk('Esc', 'close')] } : null);
+  useEffect(() => { if (!menu) return; return listen(window, { resize: closeModMenu, blur: closeModMenu }); }, [menu]);
+  const items = useMemo(() => (menu ? menuItems(menu.shapeId) : []), [menu]);
+  if (!menu || !items.length) return null;
+  const n = items.length, R = n > 7 ? 92 : n > 5 ? 82 : 74, pad = R + 96;
+  // Kenara yakın tıklamada menü içeri kayar (bütün düğmeler ekranda kalsın).
+  const cx = Math.min(Math.max(menu.x, pad), Math.max(pad, window.innerWidth - pad)), cy = Math.min(Math.max(menu.y, R + 56), Math.max(R + 56, window.innerHeight - R - 84));
+  const run = (it: MenuItem) => {
+    if (it.confirm && armed !== it.id) { setArmed(it.id); setHint('Click again to delete — this cannot be undone'); return; }
+    closeModMenu();
+    it.run();
+  };
+  return (
+    <div className="mm-root" data-mod-menu style={{ transform: `translate(${cx}px, ${cy}px)` }} onContextMenu={e => e.preventDefault()}>
+      <style>{MENU_CSS}</style>
+      <div className="mm-ring" style={{ left: -R, top: -R, width: R * 2, height: R * 2 }} />
+      <div className="mm-hub" />
+      {items.map((it, i) => {
+        const a = -Math.PI / 2 + (i / n) * Math.PI * 2, c = Math.cos(a), s = Math.sin(a), x = c * R, y = s * R;
+        // Ad düğmenin DIŞ yanında: sağdakilerde sağa, soldakilerde sola, üst / alttakilerde üstte / altta ortalı.
+        const side = c > 0.34 ? 'r' : c < -0.34 ? 'l' : s < 0 ? 't' : 'b';
+        const lb: React.CSSProperties = side === 'r' ? { left: 29, top: -7 } : side === 'l' ? { right: 29, top: -7 } : side === 't' ? { left: 0, bottom: 28, transform: 'translateX(-50%)' } : { left: 0, top: 28, transform: 'translateX(-50%)' };
+        const on = armed === it.id;
+        return (
+          <div key={it.id} className={`mm-it${it.tone === 'danger' ? ' danger' : ''}${on ? ' armed' : ''}`} style={{ ['--x' as string]: `${x.toFixed(1)}px`, ['--y' as string]: `${y.toFixed(1)}px`, ['--d' as string]: `${i * 24}ms` }}>
+            <button type="button" className={`mm-btn${it.tone === 'danger' ? ' danger' : ''}${on ? ' armed' : ''}`} data-mod-item={it.id} aria-label={it.label} onClick={() => run(it)}
+              onMouseEnter={() => setHint(on ? 'Click again to delete — this cannot be undone' : it.hint)} onMouseLeave={() => setHint(null)}>
+              <Icon name={it.icon} size={24} color="currentColor" />
+            </button>
+            <span className="mm-lb" style={lb}>{on ? 'Sure?' : it.label}</span>
+          </div>
+        );
+      })}
+    </div>
+  );
+}

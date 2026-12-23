@@ -7,7 +7,7 @@ import { OrthographicCamera } from '@react-three/drei/core/OrthographicCamera';
 import { Html } from '@react-three/drei/web/Html';
 import { OrbitControls } from '@react-three/drei/core/OrbitControls';
 import { GizmoHelper } from '@react-three/drei/core/GizmoHelper';
-import { useThree, useFrame, Canvas, type ThreeElements } from '@react-three/fiber';
+import { useThree, useFrame, Canvas, type ThreeElements, type ThreeEvent } from '@react-three/fiber';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { RefreshCw, MoveVertical, Move, PenLine, Trash2, ArrowLeftRight, Aperture, Eye, Box } from 'lucide-react';
 import {
@@ -207,7 +207,7 @@ const OverlayMesh = ({ geometry, color, opacity, order }: { geometry: THREE.Buff
   <mesh geometry={geometry} renderOrder={order} raycast={noRaycast}><OverlayMat color={color} opacity={opacity} /></mesh>
 );
 /** Tıklanmaz, derinlik testsiz kenar çizgileri (segment çiftleri). */
-const EdgeLines = ({ points, color, width, order }: { points: Vec3[]; color: string; width: number; order: number }) => (
+export const EdgeLines = ({ points, color, width, order }: { points: Vec3[]; color: string; width: number; order: number }) => (
   <Line points={points} segments color={color} lineWidth={width} transparent={false} depthTest={false} depthWrite={false} renderOrder={order} raycast={noRaycast} />
 );
 const FaceOutline: React.FC<{ geometry: THREE.BufferGeometry; color: string; width: number }> = ({ geometry, color, width }) => {
@@ -231,7 +231,7 @@ const planarGroupOfFace = (groups: CoplanarFaceGroup[], faceIndex: number | unde
 };
 /** Gövdeye (ya da panellerinden birine) çift tık: gövdenin düzenlemesine girilir — gövde seçilir, panel seçim kipi açılır (paneller tek tek
  *  tıklanır, gövdenin taşıma okları kalkar) ve sol kenar çubuğu açılır. Aktif araç / yerleştirme sürerken çift tık yok sayılır. */
-function enterBodyEdit(bodyId: string) {
+export function enterBodyEdit(bodyId: string) {
   const st = useAppStore.getState();
   if (st.faceExtrudeMode || st.panelMoveMode || st.panelRotateMode || st.raycastMode || st.volumePickMode || st.doorPickMode || st.backPickMode
     || st.plinthPickMode || st.quickBodyMode) return;
@@ -250,7 +250,7 @@ const localPointOf = (e: any, shape: any): Vec3 | null => {
   return [l.x, l.y, l.z];
 };
 /** Kenar noktaları (açı eşiğiyle); geometri yok / hata → null. */
-const safeEdgePoints = (geo: THREE.BufferGeometry | undefined, angle: number): Vec3[] | null => {
+export const safeEdgePoints = (geo: THREE.BufferGeometry | undefined, angle: number): Vec3[] | null => {
   try { const p = geo ? edgePointsOf(geo, angle) : []; return p.length ? p : null; } catch { return null; }
 };
 
@@ -1868,11 +1868,11 @@ export const ShapeWithTransform: React.FC<{ shape: any; isSelected: boolean; orb
     'panelMoveMode', 'panelMoveValueMode', 'panelMoveRefSourceVertex', 'panelMoveRefTargetPanelId', 'panelRotateMode', 'volumePickMode',
     'faceExtrudeCavityGroupId', 'doorPickMode', 'backPickMode', 'plinthPickMode', 'faceExtrudePlinthId', 'faceRoleHover', 'showFaceRoles',
     'selectedPanelRow', 'selectedPanelGroupId', 'selectedDoorGroupId', 'selectedBackGroupId', 'drawerEdit', 'tempBodyId');
-  const { scene } = useThree();
+  const { scene, invalidate } = useThree();
   const meshRef = useRef<THREE.Mesh>(null);
   const groupRef = useRef<THREE.Group>(null);
-  const isUpdatingRef = useRef(false);
   const cleanupListenersRef = useRef<(() => void) | null>(null);
+  /** Süren ÖLÇEK sürüklemesinin başlangıcı (yoksa null). Taşıma / döndürme TransformControls ile yapılmaz (ModuleTools: tek, atomik depo yazımı). */
   const initialRef = useRef<{ self: Xform; childPanels: Map<string, Xform>; hosted: Map<string, Xform> } | null>(null);
   const [localGeometry, setLocalGeometry] = useState(shape.geometry);
   const [geometryKey, setGeometryKey] = useState(0);
@@ -1898,17 +1898,32 @@ export const ShapeWithTransform: React.FC<{ shape: any; isSelected: boolean; orb
   }, [shape.parameters?.width, shape.parameters?.height, shape.parameters?.depth, shape.parameters?.modified, shape.geometry, shape.id]);
   useEffect(() => () => { ownGeo.current?.dispose(); ownGeo.current = null; }, []);
 
-  useEffect(() => { isUpdatingRef.current = false; initialRef.current = null; }, [S.panelSelectMode]);
-
+  // Gövde grubu HER ZAMAN depodaki dönüşümde durur; tek istisna süren ölçek sürüklemesi (nesneyi TransformControls oynatır).
+  // KÖK NEDEN (Goker, 22 Ara 2026: "dolabı taşıdığımda aksesuarlar yerinde kalabiliyor; bir keresinde paneller başka yerde küp başka yerde"):
+  // eski taşıma (TransformControls) sahne gruplarını elle oynatıp depoya BIRAKINCA yazıyordu; "güncelleniyor" bayrağı açıkken bu eşitleme
+  // atlanıyordu. Sürükleme yarıda kesilince (sürüklerken Esc / seçim ya da araç değişimi → gizmo kalkar, "bırakıldı" olayı hiç gelmez) bayrak açık
+  // kalıyordu: küp ve İÇİNE çizilen aksesuarlar (ayak, menteşe, ray, bağlayıcı) sürüklenen yerde donuyor, yerini depodan okuyan paneller ise
+  // depoyla birlikte başka yere gidiyordu. Artık bayrak yok: eşitleme yalnız SÜREN ölçek sürüklemesinde bekler, o da kesilirse sahne depoya döner.
   useEffect(() => {
-    if (!groupRef.current || (isUpdatingRef.current && shape.id === useAppStore.getState().selectedShapeId)) return;
+    if (!groupRef.current || initialRef.current) return;
     groupRef.current.position.set(...(shape.position as Vec3));
     groupRef.current.rotation.set(...(shape.rotation as Vec3));
     groupRef.current.scale.set(...(shape.scale as Vec3));
   }, [shape.position, shape.rotation, shape.scale, shape.id]);
+  /** Modülün sahne gruplarını (gövde, panelleri, yerleşmiş kasalar) depodaki dönüşüme geri alır: yarıda kalan sürüklemeden iz kalmaz. */
+  const resyncModule = useCallback(() => {
+    const st = useAppStore.getState();
+    for (const id of moduleIds(shape.id, st.shapes)) {
+      const sh = shapeById(id, st.shapes), host = sh?.type === 'panel' ? shapeById(String(sh.parameters?.parentShapeId ?? ''), st.shapes) ?? sh : sh;
+      const g = id === shape.id ? groupRef.current : scene.getObjectByName(`shape-${id}`);
+      if (!host || !g) continue;
+      g.position.set(...(host.position as Vec3)); g.rotation.set(...(host.rotation as Vec3)); g.scale.set(...(host.scale as Vec3));
+    }
+    invalidate();
+  }, [shape.id, scene, invalidate]);
   useEffect(() => () => { cleanupListenersRef.current?.(); cleanupListenersRef.current = null; }, []);
 
-  // Sürüklerken çocuk paneller canlı taşınır; bırakınca store'a yazılır (grup üyeleri dahil).
+  // ÖLÇEK: sürüklerken çocuk paneller canlı ölçeklenir; bırakınca depoya yazılır (grup üyeleri dahil).
   const transformRefCallback = useCallback((controls: any) => {
     cleanupListenersRef.current?.(); cleanupListenersRef.current = null;
     if (!controls || !groupRef.current) return;
@@ -1918,7 +1933,6 @@ export const ShapeWithTransform: React.FC<{ shape: any; isSelected: boolean; orb
       if (orbitControlsRef.current) orbitControlsRef.current.enabled = !event.value;
       if (event.value && groupRef.current) {
         const snapshot = (p: Xform): Xform => ({ position: [...p.position] as Vec3, rotation: [...p.rotation] as Vec3, scale: [...p.scale] as Vec3 });
-        // Dolabın panelleri + arkasına yerleşmiş çekmece kasaları (ayrı gövdeler, panelleriyle): hepsi sürüklerken canlı, bırakınca aynı yazımda.
         const st = useAppStore.getState(), hosted = hostedDrawerShapeIds(st, shape.id);
         initialRef.current = {
           self: readXform(groupRef.current), childPanels: new Map(childPanelsOf(shape.id).map(p => [p.id, snapshot(p)])),
@@ -1931,7 +1945,6 @@ export const ShapeWithTransform: React.FC<{ shape: any; isSelected: boolean; orb
         const captured = initialRef.current.childPanels, hostedInit = initialRef.current.hosted;
         const carry = hostedInit.size ? rigidXformMap(initialRef.current.self, final) : null;
         initialRef.current = null;
-        isUpdatingRef.current = true;
         useAppStore.setState((state) => {
           const sh = state.shapes.find(s => s.id === shape.id);
           if (!sh) return state;
@@ -1940,16 +1953,17 @@ export const ShapeWithTransform: React.FC<{ shape: any; isSelected: boolean; orb
             if (sh.groupId && s.groupId === sh.groupId) return { ...s, ...applyXformDelta(s, d) };
             const init = captured.get(s.id);
             if (init) return { ...s, ...applyXformDelta(init, d) };
+            // Sürükleme sırasında doğan panel başlangıç dökümünde yoktur: gövdenin dönüşümünü alır.
+            if (s.type === 'panel' && s.parameters?.parentShapeId === shape.id) return { ...s, ...final };
             const h = carry ? hostedInit.get(s.id) : undefined;
             return h ? { ...s, ...carry!(h) } : s;
           }) };
         });
-        requestAnimationFrame(() => { isUpdatingRef.current = false; });
+        resyncModule();
       }
     };
     const onChange = () => {
       if (!groupRef.current || !isDragging || !initialRef.current) return;
-      isUpdatingRef.current = true;
       const d = deltaOf(initialRef.current.self, readXform(groupRef.current));
       initialRef.current.childPanels.forEach((init, panelId) => {
         const g = scene.getObjectByName(`shape-${panelId}`);
@@ -1957,22 +1971,15 @@ export const ShapeWithTransform: React.FC<{ shape: any; isSelected: boolean; orb
         const x = applyXformDelta(init, d);
         g.position.set(...x.position); g.rotation.set(...x.rotation); g.scale.set(...x.scale);
       });
-      if (initialRef.current.hosted.size) {
-        const carry = rigidXformMap(initialRef.current.self, readXform(groupRef.current));
-        initialRef.current.hosted.forEach((init, id) => {
-          const g = scene.getObjectByName(`shape-${id}`);
-          if (!g) return;
-          const x = carry(init);
-          g.position.set(...x.position); g.rotation.set(...x.rotation);
-        });
-      }
     };
     controls.addEventListener('dragging-changed', onDraggingChanged);
     controls.addEventListener('change', onChange);
     cleanupListenersRef.current = () => {
       controls.removeEventListener('dragging-changed', onDraggingChanged); controls.removeEventListener('change', onChange);
+      // Gizmo sürükleme bitmeden kalktı (araç / seçim değişti): yarım hareket bırakılmaz, sahne depoya döner.
+      if (initialRef.current) { initialRef.current = null; if (orbitControlsRef.current) orbitControlsRef.current.enabled = true; resyncModule(); }
     };
-  }, [shape.id, orbitControlsRef, scene]);
+  }, [shape.id, orbitControlsRef, scene, resyncModule]);
 
   const isWireframe = S.viewMode === ViewMode.WIREFRAME;
   const isXray = S.viewMode === ViewMode.XRAY;
@@ -2093,10 +2100,9 @@ export const ShapeWithTransform: React.FC<{ shape: any; isSelected: boolean; orb
         {S.faceRoleHover && S.faceRoleHover.shapeId === shape.id && <FaceRoleHighlight shape={shape} faces={refFaces} groups={refFaceGroups} gi={S.faceRoleHover.gi} />}
       </group>
 
-      {/* Gövdenin taşıma okları: bir panel / grup satırı seçiliyken ya da panel aracı açıkken çizilmez (sahnede yalnız o işin okları kalsın). */}
-      {isSelected && S.activeTool !== Tool.SELECT && groupRef.current && !shape.isReferenceBox && !S.panelSelectMode && !partSelected && S.tempBodyId !== shape.id && (
-        <TransformControls key={geometryKey} ref={transformRefCallback} object={groupRef.current}
-          mode={S.activeTool === Tool.ROTATE ? 'rotate' : S.activeTool === Tool.SCALE ? 'scale' : 'translate'} size={0.8} />
+      {/* Ölçek tutamakları (kutu dışındaki gövdeler). Taşıma / döndürme / noktadan noktaya: ModuleTools (oklar, halkalar, önizleme, yakalama). */}
+      {isSelected && S.activeTool === Tool.SCALE && groupRef.current && !shape.isReferenceBox && !S.panelSelectMode && !partSelected && S.tempBodyId !== shape.id && (
+        <TransformControls key={geometryKey} ref={transformRefCallback} object={groupRef.current} mode="scale" size={0.8} />
       )}
     </>
   );
@@ -2111,7 +2117,7 @@ export const DOT_RENDER_ORDER = 1009;
 const DOT_UNIT = new THREE.CircleGeometry(1, 32);
 const DOT_IVORY = '#fffdf9';
 const FONT = '"Inter", "SF Pro Display", system-ui, sans-serif';
-const AXIS_RGB: Record<AxisLetter, { main: string; hover: string }> = {
+export const AXIS_RGB: Record<AxisLetter, { main: string; hover: string }> = {
   x: { main: '#ef4444', hover: '#f87171' }, y: { main: '#22c55e', hover: '#4ade80' }, z: { main: '#3b82f6', hover: '#60a5fa' },
 };
 const vertEq = (a: Vec3 | null, b: Vec3, tol = 0.5) =>
@@ -2272,7 +2278,7 @@ function useScreenLockedScale(ref: React.RefObject<THREE.Group | THREE.Mesh>, ba
   });
 }
 
-const AXIS_DISPLAY: Record<string, string> = { 'x+': '+X', 'x-': '−X', 'y+': '+Y', 'y-': '−Y', 'z+': '+Z', 'z-': '−Z' };
+export const AXIS_DISPLAY: Record<string, string> = { 'x+': '+X', 'x-': '−X', 'y+': '+Y', 'y-': '−Y', 'z+': '+Z', 'z-': '−Z' };
 
 /* BAZA AYAĞI SETİ (PlinthService) — seçme kaplaması, çizim ve ok gizmosu. */
 /** Seçme: gövde + altındaki varsayılan yükseklik tıklanır; adaylar (alt panelin altı · gövdenin altı) raf/dikme gibi döner, sağ tık yerleştirir. */
@@ -3605,7 +3611,7 @@ const SCENE_EX_ORDER: SceneExMode[] = ['dyn', 'fixed', 'ref'];
 const SCENE_EX_LABEL: Record<SceneExMode, string> = { fixed: 'Fixed', dyn: 'Dyn', ref: 'Ref' };
 /** Okların tipi panel başına, oturum boyunca hatırlanır (anahtar: yüzün kalıcı adı — `SceneFace.key`). Kayda yazılmaz. */
 const _exTypes = new Map<string, Record<string, SceneExMode>>();
-const SCENE_EX = {
+export const SCENE_EX = {
   fixed: { main: '#1f5578', lit: '#2f7fb3' }, dyn: { main: '#d9540a', lit: '#f97316' }, ref: { main: '#a16207', lit: '#ca8a04' },
   rim: '#fffdf9', shrink: '#d9480f', grow: '#2f7fb3', ink: '#292524',
 } as const;
@@ -3823,7 +3829,7 @@ function useStatusGuide(guide: SceneToolStatus) {
   useEffect(() => { useAppStore.getState().setSceneExStatus(guide); }, [key]);   // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => useAppStore.getState().setSceneExStatus(null), []);
 }
-const gk = (k: string, t: string): GuideKey => ({ k, t });
+export const gk = (k: string, t: string): GuideKey => ({ k, t });
 function stopSceneExtrude() {
   const st = useAppStore.getState();
   st.setFaceExtrudeSelectedFace(null); st.setFaceExtrudeRefCandidate(null); st.setFaceExtrudeMode(false);
@@ -3880,7 +3886,7 @@ const exPush = (t: number) => { const p = (t % 1.15) / 1.15; return p < 0.55 ? 1
 const fmtEx = (v: number) => String(round1(v));
 /** Kutusuz sahne yazısı: fildişi hale ile panelin / çizgilerin üstünde okunur. */
 const EX_HALO = '0 0 2px #fffdf9,0 0 2px #fffdf9,0 0 4px #fffdf9,0 0 6px #fffdf9,0 1px 1px rgba(255,253,249,0.9)';
-const EX_TEXT: React.CSSProperties = { fontFamily: MONO_FONT, fontWeight: 650, color: SCENE_EX.ink, textShadow: EX_HALO, userSelect: 'none', whiteSpace: 'nowrap' };
+export const EX_TEXT: React.CSSProperties = { fontFamily: MONO_FONT, fontWeight: 650, color: SCENE_EX.ink, textShadow: EX_HALO, userSelect: 'none', whiteSpace: 'nowrap' };
 
 /** Okun yanındaki DEĞİŞTİR düğmesi: yalnız döngü simgesi (yazı yok — okun kendisi tipi gösterir, açıklama durum çubuğunda). Basınca o okun
  *  tipi Fixed → Dyn → Ref çevrilir; simge her basışta yarım tur döner, üzerine gelince hafifçe döner ve tipin renginde kenar alır. */
@@ -3915,17 +3921,19 @@ type SceneExArrowProps = {
   origin: Vec3; normal: THREE.Vector3; rail: [THREE.Vector3, THREE.Vector3] | null; /** +1 dışarı · −1 içeri */ sign: 1 | -1; base: number;
   color: string; litColor: string; lit: boolean; active: boolean; compact: boolean; phase: number; tip?: string | null; onPick: () => void; onHover: (h: boolean) => void;
   /** okun YANINDA duran tip düğmesi */ side?: React.ReactNode; children?: React.ReactNode;
+  /** oka BASILDI (sol tuş): sürükleyerek taşıyan araçlar buradan başlar; tıklama yine `onPick`e gelir */ onGrab?: (e: ThreeEvent<PointerEvent>) => void;
+  /** boşta salınmaz, yalnız vurguluyken canlı kare ister (seçili modülün okları hep sahnededir: boştayken GPU çalışmasın) */ calm?: boolean;
 };
 /** Kenar oku: yüzün hemen dışında durur, hareket yönüne DÖNEREK geçer (mod değişimi / değer işareti), boşta hafifçe nefes alır, vurguda iter.
  *  Kameraya arkası dönük yüzün oku soluklaşır. `compact`: büyük yüzde küçük nokta — üzerine gelince ok olur. */
-function SceneExArrow({ origin, normal, rail, sign, base, color, litColor, lit, active, compact, phase, tip, onPick, onHover, side, children }: SceneExArrowProps) {
+export function SceneExArrow({ origin, normal, rail, sign, base, color, litColor, lit, active, compact, phase, tip, onPick, onHover, onGrab, calm, side, children }: SceneExArrowProps) {
   const root = useRef<THREE.Group>(null), spin = useRef<THREE.Group>(null), slide = useRef<THREE.Group>(null), dot = useRef<THREE.Group>(null);
   const bodyMat = useRef<THREE.MeshBasicMaterial>(null), rimMat = useRef<THREE.MeshBasicMaterial>(null);
   const knobMat = useRef<THREE.MeshBasicMaterial>(null), knobRimMat = useRef<THREE.MeshBasicMaterial>(null);
   const tag = useRef<HTMLDivElement>(null), sideTag = useRef<HTMLDivElement>(null), tagA = useRef(new THREE.Vector3()), tagB = useRef(new THREE.Vector3());
   const settled = useRef<THREE.Group | null>(null);
   useScreenLockedScale(root, base);
-  useLiveFrames();   // ok hafifçe salınır: her kare
+  useLiveFrames(!calm || lit);   // ok hafifçe salınır: her kare
   const target = useMemo(() => new THREE.Quaternion().setFromUnitVectors(EX_Y, normal.clone().multiplyScalar(sign)), [normal, sign]);
   const tmp = useRef(new THREE.Vector3());
   const showArrow = !compact || lit;
@@ -3938,7 +3946,7 @@ function SceneExArrow({ origin, normal, rail, sign, base, color, litColor, lit, 
       else if (g.quaternion.angleTo(target) > 1e-3) g.quaternion.slerp(target, 1 - Math.exp(-dt * 15));
     }
     const t = clock.elapsedTime;
-    if (slide.current) slide.current.position.y = (lit ? exPush(t) * 0.17 - 0.04 : Math.sin(t * 1.7 + phase) * 0.028) * base;
+    if (slide.current) slide.current.position.y = (lit ? exPush(t) * 0.17 - 0.04 : calm ? 0 : Math.sin(t * 1.7 + phase) * 0.028) * base;
     // Arkası dönük yüz: kamera yüzün arka yarı-uzayında.
     const back = tmp.current.copy(camera.position).sub(r.position).dot(normal) < 0 && !lit;
     // Büyük yüzün arkası dönük olanı çizilmez: ince panelde iki yüzün noktası üst üste biner.
@@ -4008,7 +4016,7 @@ function SceneExArrow({ origin, normal, rail, sign, base, color, litColor, lit, 
       )}
       {/* Vuruş alanı: yüzden ok ucuna kadar görünmez kapsül (ince sap zor hedef). */}
       <mesh name="sx-arrow" position={off((EX_GAP + 1) * base * 0.5)} quaternion={hitQ} raycast={frontHitRaycast}
-        onClick={e => { e.stopPropagation(); onPick(); }} onPointerDown={stopEvent}
+        onClick={e => { e.stopPropagation(); onPick(); }} onPointerDown={e => { e.stopPropagation(); if (e.button === 0) onGrab?.(e); }}
         onPointerOver={e => { e.stopPropagation(); hover(true); }} onPointerOut={() => hover(false)}>
         <cylinderGeometry args={[base * 0.19, base * 0.19, (EX_GAP + 1.05) * base, 10]} />
         <meshBasicMaterial transparent opacity={0} depthTest={false} depthWrite={false} />
@@ -4179,7 +4187,7 @@ function exEntry(mode: 'fixed' | 'dyn', span: number, text: string) {
 /** Sahnedeki değer girişi: KUTUSUZ — yalnız rakam, renkli ince alt çizgi ve birim. Enter uygular, Esc bırakır.
  *  Metin durumu BURADA (Html'in kendi DOM kökünde) tutulur: sahne kökündeki durumla denetlenen giriş, tuş aralarında eski değere dönüp
  *  imleci kaydırıyordu. Üst bileşene yalnız önizleme için haber verilir. */
-function SceneNumInput({ initial, placeholder, unit, color, title, parse, onText, onApply, onCancel }: {
+export function SceneNumInput({ initial, placeholder, unit, color, title, parse, onText, onApply, onCancel }: {
   initial: string; placeholder: string; unit: string; color: string; title: string; parse: (t: string) => { value: number | null; valid: boolean };
   onText: (t: string) => void; onApply: (v: number) => void; onCancel: () => void;
 }) {
@@ -4476,9 +4484,9 @@ function PlinthSceneExtrude({ set, parent, shapes }: { set: PlinthSet; parent: S
              hedef köşe → sağ tık). Dyn ve Fixed aynı kadar taşır; fark gövde boyutlanınca: Dyn oranla ölçeklenir, Fixed mm olarak sabit kalır.
    DÖNDÜRME — Dyn: eksen noktası → halka (X / Y / Z) → açı. Ref: eksen noktası → nişan noktası → halka → referans yüz → sağ tık. */
 
-const numOf = (t: string): number | null => { const p = parseFloat(t.replace(',', '.')); return Number.isFinite(p) ? p : null; };
+export const numOf = (t: string): number | null => { const p = parseFloat(t.replace(',', '.')); return Number.isFinite(p) ? p : null; };
 /** Sahne değer girişi: sıfırdan farklı sayı geçerli. */
-const parseNonZero = (t: string) => { const v = numOf(t); return { value: v, valid: v !== null && Math.abs(v) > 0.001 }; };
+export const parseNonZero = (t: string) => { const v = numOf(t); return { value: v, valid: v !== null && Math.abs(v) > 0.001 }; };
 /** Taşıma / döndürme gizmosunun ortak çerçevesi: dünya matrisi · birikmiş dönüş · kenar çizgileri. */
 function usePanelFrame(panel: Shape, vfs: VirtualFace[]) {
   const matrix = useMemo(() => getShapeMatrix(panel), [panel.position, panel.rotation, panel.scale]);   // eslint-disable-line react-hooks/exhaustive-deps
@@ -4490,7 +4498,7 @@ const nextOf = <T,>(order: T[], cur: T): T => order[(order.indexOf(cur) + 1) % o
 
 /** Panelin TAMAMININ gideceği yer: hedefte net çizgi + şimdiki yerden hedefe akan hayalet çizgiler. `pose(e, o)`: 0..1 ilerlemede panelin duruşunu
  *  (panel-yerel) `o`ya yazar. `demo`: değer yokken yalnız yön gösterimi (hedef çizgisi yok). */
-function ScenePanelGhost({ matrix, edges, color, demo, pose }: {
+export function ScenePanelGhost({ matrix, edges, color, demo, pose }: {
   matrix: THREE.Matrix4; edges: Vec3[]; color: string; demo: boolean; pose: (e: number, o: THREE.Object3D) => void;
 }) {
   const echoes = useRef<Array<THREE.Group | null>>([]), target = useRef<THREE.Group>(null);
@@ -4660,7 +4668,7 @@ export function PanelMoveGizmo({ panelShape }: { panelShape: Shape }) {
 }
 
 /** Dönüş halkası: eksene dik çember (çizgi + görünmez simit vuruş alanı) ve üzerinde eksen harfi (kutusuz). Açı girişi harfin üstünde açılır. */
-function SceneRotateRing({ center, normal, labelDir, radius, letter, color, selected, dimmed, disabled, onPick, onHover, children }: {
+export function SceneRotateRing({ center, normal, labelDir, radius, letter, color, selected, dimmed, disabled, onPick, onHover, children }: {
   center: Vec3; normal: THREE.Vector3; /** çember üstünde harfin duracağı yön (eksene dik, dünya) */ labelDir: THREE.Vector3; radius: number; letter: string;
   color: string; selected: boolean; dimmed: boolean; /** seçilemez (soluk, tıklanmaz) */ disabled?: boolean; onPick: () => void; onHover: (h: boolean) => void;
   children?: React.ReactNode;
@@ -4706,7 +4714,7 @@ function SceneRotateRing({ center, normal, labelDir, radius, letter, color, sele
 }
 
 /** Dönüş açısı dilimi: eksen noktasında, halka düzleminde 0 → açı (dünya koordinatları). */
-function SceneAngleSector({ center, normal, toward, fallback, radius, deg, color }: {
+export function SceneAngleSector({ center, normal, toward, fallback, radius, deg, color }: {
   center: Vec3; normal: THREE.Vector3; /** dilimin başladığı yön (düzleme izdüşer); eksene paralelse `fallback` */ toward: THREE.Vector3; fallback: THREE.Vector3;
   radius: number; deg: number; color: string;
 }) {
@@ -5983,7 +5991,7 @@ function FocusControl() {
 /** Katalogdan açılan modüle bakış: önünden 30° yana, 18° yukarıdan. */
 const FOCUS_AZ = Math.PI / 6, FOCUS_EL = Math.PI / 10;
 
-const Scene: React.FC = () => {
+const Scene: React.FC<{ /** tuvalin içine çizilecek ek katmanlar (CadApp verir: modül araçları) */ children?: React.ReactNode }> = ({ children }) => {
   const controlsRef = useRef<any>(null);
   const upFixRef = useRef<THREE.Vector3 | null>(null);   // hareketin başındaki bakış yönü; yalnız yön değişirse (döndürme) up düzeltilir
   const { shapes, cameraType, selectedShapeId, secondarySelectedShapeId, selectShape, deleteShape, exitIsolation } =
@@ -6129,6 +6137,7 @@ const Scene: React.FC = () => {
         <MaterialPaintLayer />
         {/* Modül kataloğu: yerleştirilen modülün silüeti, duvara / dolaba yapışma (Catalog). */}
         <CatalogSceneLayer />
+        {children}
         {/* Realtime render kipi: ekranı path tracer çizer (RenderMode). */}
         <RenderLayer />
 

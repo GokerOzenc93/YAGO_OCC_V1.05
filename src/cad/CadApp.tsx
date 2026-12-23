@@ -10,6 +10,7 @@ import { DraftViewport, DrawingPanel } from './DraftView';
 import { SpacePanel, SideTabs } from './Space';
 import { MaterialsPanel } from './Materials';
 import { CatalogDock, ModuleEditBar } from './Catalog';
+import { ModuleRadialMenu, ModuleToolsLayer } from './ModuleTools';
 import { setCatOpen, useDraft } from './Draft';
 import { type DocJob, closeDrawing, openJobDrawing, saveProject, useDoc } from './ProjectFile';
 import { useLibSync } from '../Cloud';
@@ -99,7 +100,7 @@ export default function CadApp({ job, onExit }: { job: DocJob; onExit: () => voi
         <Toolbar onOpenCatalog={() => setCatOpen(!useDraft.getState().catOpen)} />
         <div className="flex-1 overflow-hidden relative" style={{ background: '#fdfcfa' }}>
           {/* Soldaki Space / Sketch paneli ya da kenar çubuğu açıkken 3B görünüm soldan daralır (DraftView). */}
-          <DraftViewport><Scene /></DraftViewport>
+          <DraftViewport><Scene><ModuleToolsLayer /></Scene></DraftViewport>
           {/* Çekmece kasası atölyesi açıkken: sahnenin üstünde "neredeyim / nasıl dönerim" şeridi. */}
           <DrawerWorkshopBar />
           <Sidebar parametersContent={<ParametersPanel />} assemblyContent={<AssemblyPanel drawerStep={DrawerDoorStep} hingeStep={HingeDoorStep} hangerStep={HangerBackStep} bayStage={BayStage} />} accessoriesContent={<AccessoriesPanel />} topBar={<ModuleEditBar />} />
@@ -109,6 +110,8 @@ export default function CadApp({ job, onExit }: { job: DocJob; onExit: () => voi
           <MaterialsPanel />
           <CatalogDock />
           <SideTabs />
+          {/* Sağ tık menüsü: imlecin çevresine dağılan yuvarlak düğmeler (modül: taşı · döndür · kopyala · noktadan noktaya · ölçü …). */}
+          <ModuleRadialMenu />
         </div>
         <div className="relative">
           <CommandKeys />

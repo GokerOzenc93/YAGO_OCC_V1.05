@@ -1008,12 +1008,14 @@ function useModeGuide(): SceneToolStatus | null {
 
 /** Araç yokken: seçime göre bir sonraki doğal adım (soluk, tek satır). Çizim yüzündeyken yok (çizimin kendi satırı var). */
 function useIdleHint(): string | null {
-  const s = useStoreFields('shapes', 'selectedShapeId', 'panelSelectMode', 'selectedPanelRow', 'focusId', 'tempBodyId');
+  const s = useStoreFields('shapes', 'selectedShapeId', 'panelSelectMode', 'selectedPanelRow', 'focusId', 'tempBodyId', 'activeTool');
   const sketching = useDraft(d => d.activePlane !== 'ground' || !!d.session);
   if (sketching) return null;
   if (!s.shapes.length) return 'Add a body from the toolbar to start';
   if (!s.selectedShapeId) return s.panelSelectMode ? 'Click a panel' : 'Click a module';
-  if (!s.panelSelectMode) return 'Module selected · double-click it to edit its panels';
+  // Modül seçili: taşıma okları sahnedeyse onları anlatır (ModuleTools); değilse araçların yerini (sağ tık menüsü).
+  if (!s.panelSelectMode) return s.activeTool === Tool.MOVE && s.tempBodyId !== s.selectedShapeId ? 'Click or drag an arrow to move it · right-click for more · double-click to edit its panels'
+    : 'Module selected · right-click for move, copy and more · double-click to edit its panels';
   if (!s.selectedPanelRow) return s.tempBodyId ? 'Click a panel to work on it · Save or Cancel in the panel' : s.focusId ? 'Click a panel to work on it · Esc to leave' : 'Click a panel to work on it';
   if (typeof s.selectedPanelRow === 'string' && s.selectedPanelRow.startsWith('vf-')) return null;
   return null;
