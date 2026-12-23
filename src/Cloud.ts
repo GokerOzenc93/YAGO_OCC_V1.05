@@ -171,6 +171,10 @@ export function fileUrl(path: string, version: number | string = ''): Promise<st
   }
   return p;
 }
+/** Silinen / yenilenen görselin tarayıcıda tuttuğu bellek bırakılır. */
+export function dropFileUrl(path: string): void {
+  for (const [k, p] of _urls) if (k.split('|')[1] === path) { _urls.delete(k); void p.then(u => u && URL.revokeObjectURL(u)); }
+}
 export function fmtBytes(n: number): string {
   if (!Number.isFinite(n) || n <= 0) return '0 B';
   const u = ['B', 'KB', 'MB', 'GB', 'TB'], i = Math.min(u.length - 1, Math.floor(Math.log(n) / Math.log(1024))), v = n / 1024 ** i;
@@ -180,6 +184,51 @@ export function fmtBytes(n: number): string {
 export const safeName = (s: string, fallback = 'adsiz'): string =>
   // eslint-disable-next-line no-control-regex
   (String(s ?? '').replace(/[\u0000-\u001f\\/:*?"<>|#%]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80) || fallback);
+
+/* ───────────────────────────── AÇILIŞ ÖNBELLEĞİ (yalnız bu tarayıcı) ─────────────────────────────
+   Çizim dosyası küçük kalsın diye geometri YAZILMAZ; açılışta motor üretir. Üretilmiş sahne ayrıca bu tarayıcıda (IndexedDB) saklanır: aynı dosya
+   yeniden açılınca motor hiç çalışmaz. `sig` tutmazsa (dosya, kütüphane ya da program sürümü değişti) kullanılmaz. En son açılan çizimler durur. */
+const OPEN_DB = 'yago-open', OPEN_KEEP = 14, OPEN_MAX = 160 * 1024 * 1024;
+type OpenMeta = { id: string; sig: string; size: number; at: number };
+const openDb = (): Promise<IDBDatabase | null> => new Promise(res => {
+  try {
+    const r = indexedDB.open(OPEN_DB, 1);
+    r.onupgradeneeded = () => { r.result.createObjectStore('meta', { keyPath: 'id' }); r.result.createObjectStore('data', { keyPath: 'id' }); };
+    r.onsuccess = () => res(r.result); r.onerror = () => res(null); r.onblocked = () => res(null);
+  } catch { res(null); }
+});
+export const openCache = {
+  async get<T>(id: string, sig: string): Promise<T | null> {
+    const db = await openDb(); if (!db) return null;
+    try {
+      const m = await idbReq<OpenMeta | undefined>(db.transaction('meta').objectStore('meta').get(id));
+      if (!m || m.sig !== sig) return null;
+      const d = await idbReq<{ data: T } | undefined>(db.transaction('data').objectStore('data').get(id));
+      if (!d) return null;
+      const tx = db.transaction('meta', 'readwrite'); tx.objectStore('meta').put({ ...m, at: Date.now() }); await idbDone(tx);
+      return d.data;
+    } finally { db.close(); }
+  },
+  async put(id: string, sig: string, data: unknown, size: number): Promise<void> {
+    const db = await openDb(); if (!db) return;
+    try {
+      if (size > OPEN_MAX / 2) return;
+      const tx = db.transaction(['meta', 'data'], 'readwrite'); tx.objectStore('data').put({ id, data }); tx.objectStore('meta').put({ id, sig, size, at: Date.now() } satisfies OpenMeta); await idbDone(tx);
+      const all = ((await idbReq<OpenMeta[]>(db.transaction('meta').objectStore('meta').getAll())) ?? []).sort((a, b) => b.at - a.at);
+      let sum = 0; await dropOpen(db, all.filter((m, i) => { sum += m.size; return i >= OPEN_KEEP || (i > 0 && sum > OPEN_MAX); }).map(m => m.id));
+    } finally { db.close(); }
+  },
+  /** Silinmiş işlerin önbelleği kalkar (`keep` = duran işler); `drop` = tek iş. */
+  async keepOnly(keep: string[]): Promise<void> {
+    const db = await openDb(); if (!db) return;
+    try { const live = new Set(keep); await dropOpen(db, ((await idbReq(db.transaction('meta').objectStore('meta').getAllKeys())) ?? []).map(String).filter(id => !live.has(id))); } finally { db.close(); }
+  },
+  async drop(id: string): Promise<void> { const db = await openDb(); if (db) try { await dropOpen(db, [id]); } finally { db.close(); } },
+};
+async function dropOpen(db: IDBDatabase, ids: string[]): Promise<void> {
+  if (!ids.length) return;
+  const tx = db.transaction(['meta', 'data'], 'readwrite'); for (const id of ids) { tx.objectStore('meta').delete(id); tx.objectStore('data').delete(id); } await idbDone(tx);
+}
 
 /* ───────────────────────────── 4. KÜTÜPHANE EŞİTLEME (IndexedDB ↔ bulut) ─────────────────────────────
    CAD'in kütüphaneleri (aksesuar modelleri, ayaklar, bağlayıcılar, raylar, menteşeler, malzemeler …) tarayıcıda IndexedDB'de durur; bulut asıl

@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import type { Shape3D } from 'replicad';
 import {
   type CavityBox, type PanelGroup, type PanelHole, type RailExt, type RailExtTarget, type Shape, type VirtualFace, childPanelsOf, panelOfVf,
-  engineLoad, entryGate, shapeById, useAppStore, vfOfPanel,
+  engineLoad, entryGate, kickFrames, onSceneRest, sceneAtRest, sceneCaches, sceneRestCheck, shapeById, useAppStore, vfOfPanel,
 } from './store';
 import {
   type AxisLetter, type ExtrudeStep, type RotateTransformStep, type TransformStep, applyExtrudeSteps, mapAxisToVfLocal, applyTransformSteps, getUnifiedSteps, matchReferenceFace, resolveReferenceFacePlane, stepRefTargets,
@@ -15,12 +15,12 @@ import {
 import {
   type BrepTriInfo, type CoplanarFaceGroup, type FaceData, type Vec3, initReplicad, isShapedBody, matchCurvedFaceGroup, overlapVolumeByCut, surfaceKeyOf,
   angleToTouchPlane, assertBounds, axisDirToVec, axisIndexOf, boundsOverlapBox, convertReplicadToThreeGeometry,
-  createPanelFromVirtualFace, createReplicadBox, createReplicadBoxAt, cutWithTools, deepCopyShape, dot3, errMsg, findFaceByDescriptor,
+  createPanelFromVirtualFace, createReplicadBox, createReplicadBoxAt, cutWithTools, deepCopyShape, dot3, errMsg, findFaceByDescriptor, genId,
   fromPlaneUV, getFacePlaneAxes, getFacesAndGroups, getShapeMatrix, halfSpaceSlab, isFlatNormal, localBboxOf, normDeg, panelThickness,
   pointFromFracBox, projRange, resolveVfFracPoint, rotateAboutAxis, round1, round3, spanAlong, toVector3, uniqueMeshPoints, uniquePoints, vec3,
   vfRawMinAlong, worldBboxOf, keepMainSolid, setSketchPockets, solidsOf, shadowPieces, outlineGeometry, setSketchFrameGeometry, solidFingerprint, SolidMemo,
 } from './Geometry';
-import { isInteriorPanel, isInteriorVf, makeInsideMeshTest, mergeRegionBoxes, recalculateInteriorVfs, syncPanelGroups } from './PanelGroupService';
+import { isInteriorPanel, isInteriorVf, makeInsideMeshTest, memberThicknessesOf, mergeRegionBoxes, recalculateInteriorVfs, syncPanelGroups } from './PanelGroupService';
 import { edgeGapsOf, isDoorPanel, isDoorVf, recalculateDoorVfs, syncDoorGroups } from './DoorService';
 import { backGrooveCuttersFor, backNailStampFor, backStackAt, isBackPanel, isBackVf, recalculateBackVfs, syncBackGroups } from './BackService';
 import { isPlinthVf, plinthBoxOf, plinthHoleCuttersFor, plinthLegBoxes, plinthSetsOf } from './PlinthService';
@@ -30,7 +30,7 @@ import { hangerBoxCuttersFor, hangerBoxSig, hangerHoleCuttersFor } from './Hange
 import { type HoleCutter, holeCutterBox, panelHoleRecord } from './AccessoryService';
 import { type ConnSolidCut, type ConnUnitCut, connectorCutSig, connectorCutsFor, holeSpec, panelNameOf, unitSpec } from './ConnectorService';
 import {
-  type CutBox, type OccShape, type ToolSpec, type UnitCache, cutBySpecs, cutInWorker, cutWorkerReady, geometryFromMeshData, shapeFromBytes, shapeToBytes,
+  type CutBox, type CutReply, type OccShape, type ToolSpec, type UnitCache, cutBySpecs, cutInWorker, cutWorkerReady, geometryFromMeshData, shapeFromBytes, shapeToBytes, startCutWorker,
 } from './CutWorker';
 
 // Kapak / arkalık levhaları köşe birleşimine girmez, gövdeyle kesilmez, damgalamaz — istisna: arkalığın iç parçası çakma kenarındaki
@@ -1911,14 +1911,14 @@ const pending = new Map<string, RebuildOpts | undefined>();
 
 /* ───────── İŞ TAKİBİ: durum çubuğundaki ilerleme + animasyonla iç içe üretim ─────────
    Motor ana iş parçacığında çalışır (OCC eşzamanlı). İki şey yapılır:
-   1) KARE PAYI — panel giriş animasyonu oynuyorsa (ya da başlamayı bekliyorsa) motor adım aralarında tarayıcıya bir kare çizdirir: üretim
+   1) KARE PAYI — giriş animasyonları motorun işi bitince başlar (entryGate.busy); uzun işte önceden başlamış animasyon oynuyorsa motor adım aralarında tarayıcıya bir kare çizdirir: üretim
       sürerken animasyon akar. Kare payı varken giriş kilitlenir (adım aralarında tıklama sahneyi değiştirmesin; bırakma olayları geçer).
    2) İLERLEME — iş 280 ms'yi geçer ya da kalan tahmin 450 ms'den uzunsa durum çubuğu ilerleme çubuğuna döner (store.engineBusy).
       Süreye göre: her adımın (panel × geçiş) ve işçideki her delik işinin süresi önceki üretimden hatırlanır.
    Motor oturumu (`engineLoad.active`) zincirleme üretimleri kapsar (160 ms ara); ilerleme işçideki delik işleri de bitince kapanır. */
 const BUSY = { SHOW_AFTER: 280, SHOW_IF_LEFT: 450, PAINT_ANIM: 12, PAINT_BAR: 100, GRACE: 160, MIN_VISIBLE: 450 } as const;
 interface BusyJob {
-  t0: number; shown: boolean; shownAt: number; lastPaint: number; title: string; label: string; tick: number;
+  t0: number; shown: boolean; shownAt: number; lastPaint: number; title: string; label: string;
   /** Tahmini toplam / biten süre (ms) ve adım sayacı (motor adımları + işçideki delik işleri). */
   totalMs: number; doneMs: number; n: number; i: number;
   /** Gösterilen oran GERİ GİTMEZ: iş büyüyünce (zincirleme üretim) o anki oran taban olur, kalan yol yeni toplama göre dolar. */
@@ -2009,13 +2009,13 @@ function maybeShow(j: BusyJob, now: number): void {
   if (!j.shown && (now - j.t0 > BUSY.SHOW_AFTER || j.totalMs - j.doneMs > BUSY.SHOW_IF_LEFT)) { j.shown = true; j.shownAt = now; publishBusy(); }
 }
 function jobEnter(): void {
-  engineLoad.active = true;
+  engineLoad.active = true; entryGate.busy = true;
   if (_job) {
     if (_job.engineEnd) { clearTimeout(_job.engineEnd); _job.engineEnd = null; }
     if (_job.endTimer) { clearTimeout(_job.endTimer); _job.endTimer = null; }
     return;
   }
-  _job = { t0: performance.now(), shown: false, shownAt: 0, lastPaint: 0, title: 'Building panels', label: '', tick: entryGate.readyTick, totalMs: 0, doneMs: 0, n: 0, i: 0,
+  _job = { t0: performance.now(), shown: false, shownAt: 0, lastPaint: 0, title: 'Building panels', label: '', totalMs: 0, doneMs: 0, n: 0, i: 0,
     shownFrac: 0, floor: 0, floorDone: 0, seenTotal: 0, expect: 0, wallExpect: 0, kind: '', planQ: [],
     cur: null, decor: new Map(), engineEnd: null, endTimer: null };
 }
@@ -2046,10 +2046,9 @@ async function jobStep(panel: Shape, final: boolean, name: string): Promise<void
   j.cur = { key: stepKey(panel, final), pred, t: now }; j.i++;
   j.label = `${name} · ${Math.min(j.i, j.n)} of ${j.n}`;
   maybeShow(j, now);
-  // Animasyon oynuyor ya da bekleyen panel az önce hazır oldu → kısa aralıkla kare; yalnız çubuk açıksa seyrek.
-  const fresh = entryGate.waiting > 0 && entryGate.readyTick !== j.tick, anim = entryGate.playing > 0 || fresh;
-  if ((anim || j.shown) && (fresh || !j.lastPaint || now - j.lastPaint > (anim ? BUSY.PAINT_ANIM : BUSY.PAINT_BAR))) {
-    j.tick = entryGate.readyTick;
+  // Animasyon oynuyorsa kısa aralıkla, yalnız çubuk açıksa seyrek kare. Başlamayı bekleyen panel için kare verilmez: motor önce bitsin.
+  const anim = entryGate.playing > 0;
+  if ((anim || j.shown) && (!j.lastPaint || now - j.lastPaint > (anim ? BUSY.PAINT_ANIM : BUSY.PAINT_BAR))) {
     lockInput(true);
     publishBusy();
     await nextPaint();
@@ -2116,6 +2115,8 @@ function jobLeave(): void {
   // Motor adımı yok, işçide kesim sürüyor: etiket onu söylesin.
   if (j.decor.size) { j.label = `Cutting grooves and holes · ${j.decor.size} left`; publishBusy(); }
   if (_holds) return;
+  // Ana iş parçacığındaki iş bitti: bekleyen giriş animasyonları başlar (zincirleme üretime çok kısa pay).
+  if (entryGate.busy) setTimeout(() => { if (!inFlight.size && !pending.size && !_holds) { entryGate.busy = false; sceneRestCheck(); kickFrames(400); } }, 30);
   if (engineLoad.active && !j.engineEnd) {
     j.engineEnd = setTimeout(() => {
       j.engineEnd = null;
@@ -2164,23 +2165,82 @@ export async function whenRebuildIdle(parentShapeId: string, timeoutMs = 60000):
   while ((inFlight.has(parentShapeId) || pending.has(parentShapeId)) && Date.now() - t0 < timeoutMs) await new Promise(r => setTimeout(r, 40));
 }
 
-/** Gövde "oturdu" mu: motor `quietMs` boyunca hiç üretim yapmadı VE gövdede paneli henüz üretilmemiş VF yok. Başka bir işin SONRADAN
- *  tetiklediği üretimleri de yakalar (ör. arkalık VF'sinin paneli Assembly'de React efektiyle, addShape → tam üretim). Panelsiz VF
- *  ilerlemeden 3 sn kalırsa (onu üretecek arayüz açık değil) beklemez. En çok `timeoutMs`. */
-export async function whenBodySettled(parentShapeId: string, quietMs = 450, timeoutMs = 30000): Promise<void> {
+/** Gövde "oturdu" mu: motor `quietMs` boyunca hiç üretim yapmadı VE gövdede paneli henüz üretilmemiş VF yok (`createPendingPanels`).
+ *  Panelsiz VF ilerlemeden 1 sn kalırsa beklenmez. En çok `timeoutMs`. */
+export async function whenBodySettled(parentShapeId: string, quietMs = 60, timeoutMs = 30000): Promise<void> {
   const t0 = Date.now();
-  // Sessizlik hem SÜREYLE hem ART ARDA GÖZLEMLE ölçülür: ana iş parçacığı uzun bir görevle (yeni panelin yerleşmesi) bloke kalınca gecikmiş
-  // zamanlayıcı, kuyruktaki üretim isteğinden önce çalışıp "sessiz" diyordu; blok tek gözlem sayılır, bekleyen işlere sıra gelir.
+  // Sessizlik hem SÜREYLE hem ART ARDA GÖZLEMLE ölçülür: ana iş parçacığı uzun bir görevle bloke kalınca gecikmiş zamanlayıcı, kuyruktaki
+  // üretim isteğinden önce çalışıp "sessiz" diyordu; blok tek gözlem sayılır, bekleyen işlere sıra gelir.
   let quietSince = Date.now(), quietPolls = 0, lastMissing = -1, missingSince = Date.now();
   while (Date.now() - t0 < timeoutMs) {
     if (inFlight.has(parentShapeId) || pending.has(parentShapeId)) { await whenRebuildIdle(parentShapeId, timeoutMs); quietSince = Date.now(); quietPolls = 0; continue; }
-    const missing = useAppStore.getState().virtualFaces.filter(f => f.shapeId === parentShapeId && !f.hasPanel && !f.plinthId).length;
+    const missing = useAppStore.getState().virtualFaces.filter(f => f.shapeId === parentShapeId && !f.hasPanel && !f.plinthId && !_noPanelVf.has(f)).length;
     if (missing !== lastMissing) { lastMissing = missing; missingSince = Date.now(); }
-    if (missing && Date.now() - missingSince < 3000) { quietSince = Date.now(); quietPolls = 0; await new Promise(r => setTimeout(r, 60)); continue; }
-    if (++quietPolls >= 8 && Date.now() - quietSince >= quietMs) return;
-    await new Promise(r => setTimeout(r, 40));
+    if (missing && Date.now() - missingSince < 1000) { quietSince = Date.now(); quietPolls = 0; await new Promise(r => setTimeout(r, 8)); continue; }
+    if (++quietPolls >= 4 && Date.now() - quietSince >= quietMs) return;
+    await new Promise(r => setTimeout(r, 12));
   }
 }
+
+/* ───────── PANELİ OLMAYAN VF'LER ─────────
+   Arkalık, raf / dikme, kapak … yalnız VF yazar; paneli burada kurulur (hepsi TEK yazımda → tek üretim). Eskiden Assembly bileşeninin React
+   efektiydi: kenar çubuğu kapalıyken hiç çalışmıyordu (açılan çizimde / hızlı gövdede arkalık gelmiyor, motor gövde başına 3 sn boşuna bekliyordu). */
+const PANEL_THICKNESS = 18;
+/** Paneli kurulmakta olan · kurulamayan (köşeleri bozuk) VF'ler. */
+const _makingPanel = new Set<string>(), _noPanelVf = new WeakSet<VirtualFace>();   // kayıt değişince (yeni köşeler) yeniden denenir
+let _pendingT: ReturnType<typeof setTimeout> | 0 = 0;
+async function createPendingPanels(): Promise<void> {
+  const st0 = useAppStore.getState(), have = new Set(st0.shapes.filter(s => s.type === 'panel').map(s => s.parameters?.virtualFaceId as string));
+  const todo = st0.virtualFaces.filter(vf => !vf.hasPanel && !vf.plinthId && !_makingPanel.has(vf.id) && !_noPanelVf.has(vf) && !have.has(vf.id));
+  if (!todo.length) return;
+  for (const vf of todo) _makingPanel.add(vf.id);
+  const made: Shape[] = [];
+  try {
+    for (const vf of todo) {
+      const st = useAppStore.getState(), body = shapeById(vf.shapeId, st.shapes);
+      if (!body) continue;
+      try {
+        const grp = vf.groupId ? st.panelGroups.find(g => g.id === vf.groupId) : undefined;
+        const dgrp = vf.doorGroupId ? st.doorGroups.find(g => g.id === vf.doorGroupId) : undefined;
+        const bgrp = vf.backGroupId ? st.backGroups.find(g => g.id === vf.backGroupId) : undefined;
+        const th = grp ? memberThicknessesOf(grp)[vf.groupIndex ?? grp.memberVfIds.indexOf(vf.id)] || grp.thickness : dgrp?.thickness ?? bgrp?.thickness ?? PANEL_THICKNESS;
+        const rp = await createPanelFromVirtualFace(vf.vertices, vf.normal, th);
+        if (!rp) { _noPanelVf.add(vf); continue; }
+        const geometry = convertReplicadToThreeGeometry(rp), size = localBboxOf(geometry)?.getSize(new THREE.Vector3()).toArray();
+        if (!size) { _noPanelVf.add(vf); continue; }
+        // Kayıtlı en / boy: en ince eksen dışındaki iki eksen, dünya sırasıyla.
+        const thin = size.indexOf(Math.min(...size)), [a, b] = [0, 1, 2].filter(k => k !== thin);
+        const nth = st.virtualFaces.filter(f => f.shapeId === vf.shapeId).findIndex(f => f.id === vf.id);
+        made.push({
+          id: genId('panel-vf'), type: 'panel', position: [...body.position], rotation: body.rotation, scale: [...body.scale], color: '#ffffff', geometry, replicadShape: rp,
+          parameters: {
+            width: size[a], height: size[b], depth: th, parentShapeId: body.id, faceIndex: -(nth + 1), virtualFaceId: vf.id, arrowRotated: false,
+            // Grup kimliği + kalınlık panele de yazılır: motor (damga / engel / kesim sınıfı) bunu okur.
+            ...(vf.groupId ? { panelGroupId: vf.groupId, panelThickness: th } : {}), ...(vf.doorGroupId ? { doorGroupId: vf.doorGroupId, panelThickness: th } : {}),
+            ...(vf.backGroupId ? { backGroupId: vf.backGroupId, panelThickness: th } : {}),
+            // Eğri yüz paneli: motor katıyı gövdenin eğri yüzünden kurar (ilk ağ köşe dörtgeninden geçici levhadır).
+            ...(vf.curved ? { curved: true } : {}),
+          },
+        });
+      } catch (e) { _noPanelVf.add(vf); console.error('[YAGO][MOTOR] panel kurulamadı:', vf.id, errMsg(e)); }
+    }
+    // Üretimi CadApp'taki panel kümesi izleyicisi ister. O arada silinen VF / gövde ya da paneli başka yoldan gelen VF atlanır.
+    if (made.length) useAppStore.setState(s => {
+      const now = new Set(s.shapes.filter(x => x.type === 'panel').map(x => x.parameters?.virtualFaceId as string));
+      const add = made.filter(p => s.virtualFaces.some(f => f.id === p.parameters.virtualFaceId) && s.shapes.some(b => b.id === p.parameters.parentShapeId) && !now.has(p.parameters.virtualFaceId));
+      const got = new Set(add.map(p => p.parameters.virtualFaceId as string));
+      return add.length ? { shapes: [...s.shapes, ...add], virtualFaces: s.virtualFaces.map(f => (got.has(f.id) ? { ...f, hasPanel: true } : f)) } : {};
+    });
+  } finally { for (const vf of todo) _makingPanel.delete(vf.id); }
+}
+useAppStore.subscribe((s, p) => {
+  if (_decorHeld.size && s.shapes !== p.shapes) sceneRestCheck(60);   // kenardaki sahne geri geldi
+  // Yerleştirme aracı açıldı: kesim işçisi önden yüklensin (ilk paneller yerleşirken hazır olur).
+  if ((s.raycastMode && !p.raycastMode) || (s.quickBodyMode && !p.quickBodyMode) || (s.volumePickMode && !p.volumePickMode) || (s.doorPickMode && !p.doorPickMode)
+    || (s.backPickMode && !p.backPickMode) || (s.drawerFit && !p.drawerFit)) startCutWorker();
+  if (s.virtualFaces === p.virtualFaces || _pendingT || !s.virtualFaces.some(f => !f.hasPanel && !f.plinthId && !_noPanelVf.has(f))) return;
+  _pendingT = setTimeout(() => { _pendingT = 0; void createPendingPanels(); }, 0);
+});
 function mergeResolved<T extends { id: string; resolvedValue?: number }>(steps: T[], resolved: Array<{ id: string; value: number }>): T[] | null {
   if (!resolved.length) return null;
   const byId = new Map(resolved.map(r => [r.id, r.value]));
@@ -2325,8 +2385,14 @@ async function rebuildOnce(parentShapeId: string, opts?: RebuildOpts): Promise<v
       const grow = isRotated && !isCurved && !vf.stackBaseVfId && !edgeFit && !rotatesInPlaneOnly(steps, vf) ? growForRotated : 0;
       let rp = isCurved ? await curvedPanelSolid(parentFresh, vf, thickness, earlierCurvedSids(), neighbourSids()) : null;
       const curvedFitted = !!rp && !hasXform;
+      // SADE LEVHA (adımı, dönüşü, gövde kesimi olmayan panel — panellerin çoğu): iki geçişte ve değişmeyen üretimlerde aynı katı nesnesi kullanılır;
+      // ağı da saklı olduğundan (`meshOf`) değişmeyen panel yeniden kurulmaz / ağlanmaz, geometri nesnesi de aynı kalır.
+      const plainKey = !rp && !grow && !isRotated && !needsBodyClip && !edgeFit && !hasXform && !steps.length && !bodyIsShaped(parentFresh) && !(panel.parameters as { extrudeSteps?: unknown[] }).extrudeSteps?.length ? `${thickness}|${vf.normal.join(',')}|${genVerts.map(q => q.join(',')).join(';')}` : null;
+      const kept = plainKey ? _plainSlab.get(panel.id) : undefined;
+      if (kept && kept.key === plainKey) rp = kept.rp;
       if (!rp) {
         try { rp = await createPanelFromVirtualFace(genVerts, vf.normal, thickness, grow); } catch { rp = null; }
+        if (rp && plainKey) { if (_plainSlab.size > 600) _plainSlab.clear(); _plainSlab.set(panel.id, { key: plainKey, rp }); }
         // Uzatılmış çokgen kurulamadıysa (kendini kesen dar çentik) özgün köşeler.
         if (!rp && edgeFit) rp = await createPanelFromVirtualFace(buildVerts, vf.normal, thickness, 0);
       }
@@ -2352,7 +2418,7 @@ async function rebuildOnce(parentShapeId: string, opts?: RebuildOpts): Promise<v
           movedBy.add(op.d);
         } else if (op.kind === 'refTranslate') {
           let rpWorldBox: THREE.Box3;
-          try { rpWorldBox = localBboxOf(convertReplicadToThreeGeometry(rp))!.translate(new THREE.Vector3(...parentPos)); }
+          try { rpWorldBox = localBboxOf(meshOf(rp))!.translate(new THREE.Vector3(...parentPos)); }
           catch { rpWorldBox = new THREE.Box3(new THREE.Vector3(), new THREE.Vector3()); }
           // KAYNAK NOKTA İLK ÇÖZÜMDE burada orana çevrilir: çözümün kullandığı kutunun (bu adımdan önceki levha) kendisine. Nokta levhanın
           // içinde de olabilir (çizimle kısalmış köşe) → oran kırpılmaz. Adıma yazılır; sonraki üretimler oranı okur.
@@ -2526,7 +2592,7 @@ async function rebuildOnce(parentShapeId: string, opts?: RebuildOpts): Promise<v
         if (grown !== rp) {
           fitBase = { min: b0[0].map(round1) as Vec3, max: b0[1].map(round1) as Vec3 };
           // Panelin kendi çizim adımları uzantı ÖNCESİ levhanın çerçevesine bağlı kalır (dil / sütun çapa kutusunu büyütmesin).
-          if (liveSketchFeatures(panel).length) fitFrameGeo = meshed && meshed.shape === rp ? meshed.geometry : convertReplicadToThreeGeometry(rp);
+          if (liveSketchFeatures(panel).length) fitFrameGeo = meshed && meshed.shape === rp ? meshed.geometry : meshOf(rp);
           rp = grown;
         }
       }
@@ -2554,7 +2620,7 @@ async function rebuildOnce(parentShapeId: string, opts?: RebuildOpts): Promise<v
       const sketchFirst = feats.length > 0 && !postSteps.length;
       let bareGeo: THREE.BufferGeometry | null = null, bareRp: Shape3D | null = null;
       if (sketchFirst) {
-        bareGeo = meshed && meshed.shape === rp ? meshed.geometry : convertReplicadToThreeGeometry(rp);
+        bareGeo = meshed && meshed.shape === rp ? meshed.geometry : meshOf(rp);
         bareRp = rp;
         // Çerçeve ağı: kesilmemiş mesh; komşunun boşluğundan geçmiş panelde uzantı öncesi levha.
         const baseGeo = fitFrameGeo ?? bareGeo;
@@ -2589,7 +2655,7 @@ async function rebuildOnce(parentShapeId: string, opts?: RebuildOpts): Promise<v
         if (!plinthHoles.length) _accSig.set(panel.id, { sig: boxSig, pb: null });
         if (boxes.length || holes.length || conn.solids.length) {
           // Kesici seçimi ve delik kayıtları ÇİZİM ÖNCESİ levhanın kutusuna göre (çizim önce uygulansa da aynı kesiciler, aynı kayıtlar).
-          const base = bareGeo ?? (meshed && meshed.shape === rp ? meshed.geometry : convertReplicadToThreeGeometry(rp));
+          const base = bareGeo ?? (meshed && meshed.shape === rp ? meshed.geometry : meshOf(rp));
           const pb = localBboxOf(base);
           _accSig.set(panel.id, { sig: accSigOf(plinthHoles, pb) + boxSig, pb });
           const liveBoxes = pb ? boxes.filter(c => boxTouches(c, pb)) : [];
@@ -2624,8 +2690,7 @@ async function rebuildOnce(parentShapeId: string, opts?: RebuildOpts): Promise<v
                 const cut = await cutByTools(rp, liveBoxes, tool.holes, pbox, tool.solids, tool.units);
                 if (cut) {
                   ungrooved = base; grooved = { rp: cut, geometry: convertReplicadToThreeGeometry(cut), holes: holeRecords };
-                  if (_grooveCache.size > 200) _grooveCache.clear();
-                  _grooveCache.set(panel.id, { sig, rp: cut, geometry: grooved.geometry, holes: holeRecords });
+                  keepGroove(panel.id, { sig, rp: cut, geometry: grooved.geometry, holes: holeRecords });
                 }
               }
             }
@@ -2639,7 +2704,7 @@ async function rebuildOnce(parentShapeId: string, opts?: RebuildOpts): Promise<v
 
       // Çizim sonrası extrude'u olan panel eski sırada kalır: kanal / delik → çizim → extrude (extrude deliklere göre sıraya duyarlı).
       if (feats.length && !sketchFirst) {
-        preGeo = grooved ? grooved.geometry : meshed && meshed.shape === rp ? meshed.geometry : convertReplicadToThreeGeometry(rp);
+        preGeo = grooved ? grooved.geometry : meshed && meshed.shape === rp ? meshed.geometry : meshOf(rp);
         // Çerçeve ağı: kesilmemiş mesh; komşunun boşluğundan geçmiş panelde uzantı öncesi levha.
         const baseGeo = fitFrameGeo ?? ungrooved ?? preGeo;
         // Parametric adımların formül değişkenleri üst gövdeden okunur (ölçüler + özel parametreler); değerleri önbellek anahtarına girer.
@@ -2663,7 +2728,7 @@ async function rebuildOnce(parentShapeId: string, opts?: RebuildOpts): Promise<v
       let resolvedPostUpdate: ExtrudeStep[] | null = null;
       if (postSteps.length) {
         try {
-          const before = sketched ? sketched.geometry : preGeo ?? (grooved ? grooved.geometry : meshed && meshed.shape === rp ? meshed.geometry : convertReplicadToThreeGeometry(rp));
+          const before = sketched ? sketched.geometry : preGeo ?? (grooved ? grooved.geometry : meshed && meshed.shape === rp ? meshed.geometry : meshOf(rp));
           const ext = await applyExtrudeSteps(rp, postSteps, useAppStore.getState().shapes);
           if (ext) {
             if (ext.shape !== rp) { if (!ungrooved) ungrooved = before; rp = ext.shape; posted = ext.geometry; }
@@ -2676,7 +2741,7 @@ async function rebuildOnce(parentShapeId: string, opts?: RebuildOpts): Promise<v
 
       // Katı extrude'dan sonra değişmediyse mevcut mesh yeniden kullanılır (aynı tessellation).
       const geometry = sketchFirst ? (grooved ? grooved.geometry : sketched ? sketched.geometry : bareGeo!)
-        : posted ?? (sketched ? sketched.geometry : preGeo ?? (grooved ? grooved.geometry : meshed && meshed.shape === rp ? meshed.geometry : convertReplicadToThreeGeometry(rp)));
+        : posted ?? (sketched ? sketched.geometry : preGeo ?? (grooved ? grooved.geometry : meshed && meshed.shape === rp ? meshed.geometry : meshOf(rp)));
       if (ungrooved) ungrooved.userData.groovedUuid = geometry.uuid;
       if (fitFrameGeo) { setSketchFrameGeometry(geometry, fitFrameGeo); if (ungrooved) setSketchFrameGeometry(ungrooved, fitFrameGeo); }
       // BİÇİM AĞI (`shapedGeometry`, bkz. Geometry.outlineGeometry): çizim / çizim sonrası extrude uygulanmış, kanal / delik / bağlayıcı
@@ -2752,10 +2817,10 @@ async function rebuildOnce(parentShapeId: string, opts?: RebuildOpts): Promise<v
       } as any);
       if (groove) {
         // Delikler işçide → beklenen sonuç kaydedilir; yoksa eski bekleyen iş geçersizdir (sonucu yazılmaz).
-        if (decor) scheduleDecor(panel.id, decor.plan, decor.bytes, geometry.uuid);
-        else { _decorWant.delete(panel.id); entryGate.decor.delete(panel.id); }
+        if (decor) scheduleDecor(panel.id, decor.plan, decor.bytes, geometry);
+        else _decorWant.delete(panel.id);
         // Giriş animasyonu bu panelin son geçiş geometrisini bekliyordu.
-        entryGate.ready.add(panel.id); entryGate.readyTick++;
+        entryGate.ready.add(panel.id);
       }
     } catch (err) {
       console.error('[YAGO][MOTOR] panel üretim hatası:', panel.id, errMsg(err));
@@ -2839,6 +2904,14 @@ const _grooveCache = new Map<string, { sig: string; rp: any; geometry: THREE.Buf
 /** Çizim adımı sonucu önbelleği: panel id → (adım öncesi katı + adımlar) imzası. rp null = hiçbir adım uygulanamadı. */
 /** Panelin son üretimde kullandığı bağlayıcı kesici imzası ('' = yok): üretim sonunda güncel imzayla karşılaştırılır (connectorFixup). */
 const _connSig = new Map<string, string>();
+/** Sade levhanın saklı katısı (panel → köşe imzası) ve katı → görüntü ağı (bkz. buildPanel `plainKey`). Saklı katıya boolean dokunmaz. */
+const _plainSlab = new Map<string, { key: string; rp: OccShape }>();
+const _meshOf = new WeakMap<object, THREE.BufferGeometry>();
+function meshOf(rp: OccShape): THREE.BufferGeometry {
+  let g = _meshOf.get(rp);
+  if (!g) { g = convertReplicadToThreeGeometry(rp); _meshOf.set(rp, g); }
+  return g;
+}
 /** AKSESUAR DELİKLERİ (ayak + çekmece rayı) — panelin son üretiminde ona DEĞEN deliklerin imzası ve o üretimdeki panel kutusu. `connectorsOnly`
  *  üretimde yalnız bu kümesi değişen panel yenilenir: çekmece yerleşince / kayınca bütün dolap değil, deliği değişen iki yan panel. */
 const _accSig = new Map<string, { sig: string; pb: THREE.Box3 | null }>();
@@ -2867,71 +2940,121 @@ async function cutByTools(rp: any, boxes: CavityBox[], holes: HoleCutter[], pb: 
 
 /* ───────── SON GEÇİŞ KESİMİ İŞÇİDE: arkalık kanalı + ayak / bağlayıcı delikleri ─────────
    Panelin son geçişi KESİLMEMİŞ katıyla biter ve hemen yazılır; aynı tek boolean (eski yolla birebir: araçlar, sıra, `simplify`) kesim
-   işçisinde yapılır, sonuç gelince aynı panele yazılır. Ana iş parçacığı kesimi beklemez → panel giriş animasyonu akar, kanal ve delikler
-   animasyon sırasında belirir (animasyon iş bitene dek sonunda yavaşlar).
+   işçisinde yapılır. Ana iş parçacığı kesimi beklemez → panel giriş animasyonu akar; gelen sonuçlar animasyonlar bitince TEK yazımla
+   yerine konur (`flushDecor`) — kesimin süresi animasyonun içinde geçer, oynarken sahneye yazım girmez.
    Neden güvenli: ayak izi / damga zaten kesilmemiş ağdan okunur (`ungroovedGeometry`); kardeş kesiminde (`cutByEarlierOverlaps`) kanalın
    hacmine giren tek parça arkalıktır ve arkalık / kapak bu kesime hiç girmez; delikler panelin kendi hacminde.
    Yalnız kesimden SONRA katıya bir şey uygulanmayan panelde (çizim adımı / çizim sonrası extrude yok) ve işçi hazırken; aksi halde eski yol. */
 interface DecorPlan { sig: string; base: OccShape; specs: ToolSpec[]; pb: CutBox; holes: PanelHole[]; simplify: boolean }
 /** Panel başına beklenen süsleme: imza + yazıldığında GÖSTERİLEN geometri. Sonuç ancak ikisi hâlâ tutuyorsa yazılır (o arada yeniden
  *  üretilen panelde yeni iş yoldadır; eski sonuç atılır). */
-const _decorWant = new Map<string, { sig: string; geoUuid: string }>();
+const _decorWant = new Map<string, { sig: string; geoUuid: string; shown: string }>();
 /** Yoldaki işler: `panelId|imza`. */
 const _decorInFlight = new Set<string>();
 /** Panel kesilmemiş yazıldı, kesim işçide: işi kuyruğa koyar (aynı imzalı iş yoldaysa yalnız beklenen geometri güncellenir). */
-function scheduleDecor(panelId: string, plan: DecorPlan, bytes: Uint8Array, shownUuid: string): void {
-  _decorWant.set(panelId, { sig: plan.sig, geoUuid: shownUuid });
-  entryGate.decor.add(panelId);
+function scheduleDecor(panelId: string, plan: DecorPlan, bytes: Uint8Array, shown: THREE.BufferGeometry): void {
+  _decorWant.set(panelId, { sig: plan.sig, geoUuid: shown.uuid, shown: meshSignature(shown) });
   const key = `${panelId}|${plan.sig}`;
   if (_decorInFlight.has(key)) return;
   _decorInFlight.add(key);
   jobDecorAdd(panelId);
   void cutInWorker(panelId, bytes, plan.specs, plan.pb, plan.simplify).then(r => {
-    _decorInFlight.delete(key);
     if (r.type === 'done' && r.ok) jobDecorDone(panelId, r.ms); else jobDecorDone(panelId, null);
-    if (r.type !== 'done') return;
-    if (!r.ok) {
-      if (r.msg !== 'superseded' && _decorWant.get(panelId)?.sig === plan.sig) void decorOnMain(panelId, plan);
+    if (r.type !== 'done' || !r.ok) {
+      _decorInFlight.delete(key);
+      if (r.type === 'done' && r.msg !== 'superseded' && _decorWant.get(panelId)?.sig === plan.sig) void decorOnMain(panelId, plan);
       return;
     }
-    let rp: OccShape, geometry: THREE.BufferGeometry;
-    try { rp = shapeFromBytes(window.__ocInstance, r.bytes); geometry = geometryFromMeshData(r.mesh); }
-    catch (err) { console.warn('[YAGO][KESİM] işçi sonucu okunamadı, delikler ana iş parçacığında kesilecek:', errMsg(err)); void decorOnMain(panelId, plan); return; }
-    if (_grooveCache.size > 200) _grooveCache.clear();
-    _grooveCache.set(panelId, { sig: plan.sig, rp, geometry, holes: plan.holes });
-    writeDecor(panelId, plan.sig, rp, geometry, plan.holes);
+    _decorHeld.set(key, { panelId, plan, r, at: Date.now() });
+    if (decorMayLand()) flushDecor();
+    else _decorHoldT ??= setTimeout(flushDecor, 5000);   // sahne çizilmiyorsa (gizli sekme) sonsuza dek bekletme
   });
 }
+/** İşçiden gelmiş, animasyonların bitmesini bekleyen sonuçlar. */
+const _decorHeld = new Map<string, { panelId: string; plan: DecorPlan; r: Extract<CutReply, { ok: true }>; at: number }>();
+let _decorHoldT: ReturnType<typeof setTimeout> | null = null, _decorWaiters = 0;
+/** Sonuç hemen yazılabilir mi: sahne durgun, gizli (çizim açılıyor) ya da motorun kendisi onu bekliyor (kasa kopyalanacak) ve oynayan animasyon yok. */
+const decorMayLand = (): boolean => sceneAtRest() || (!entryGate.playing && (_decorWaiters > 0 || useAppStore.getState().sceneHidden));
+/** Bekleyen kesim sonuçlarını sahneye yazar: hepsi tek yazımda; çok panelde ~30 ms'lik dilimlerle. */
+function flushDecor(): void {
+  if (_decorHoldT) { clearTimeout(_decorHoldT); _decorHoldT = null; }
+  if (!_decorHeld.size) return;
+  const t0 = performance.now(), done: DecorResult[] = [], shapes = useAppStore.getState().shapes;
+  let more = false;
+  for (const [key, { panelId, plan, r, at }] of _decorHeld) {
+    _decorInFlight.delete(key);
+    // Paneli şu an sahnede yok: çekmece atölyesi / örnek kasa kurulurken asıl sahne kenardadır — geri gelince yazılır; silinmişse bir süre sonra düşer.
+    if (!shapeById(panelId, shapes)) { if (Date.now() - at > 180_000) { _decorHeld.delete(key); _decorWant.delete(panelId); } continue; }
+    if (performance.now() - t0 > 30) { more = true; break; }
+    _decorHeld.delete(key);
+    try {
+      const rp = shapeFromBytes(window.__ocInstance, r.bytes), geometry = geometryFromMeshData(r.mesh);
+      keepGroove(panelId, { sig: plan.sig, rp, geometry, holes: plan.holes });
+      done.push({ panelId, sig: plan.sig, rp, geometry, holes: plan.holes });
+    } catch (err) { console.warn('[YAGO][KESİM] işçi sonucu okunamadı, delikler ana iş parçacığında kesilecek:', errMsg(err)); void decorOnMain(panelId, plan); }
+  }
+  writeDecor(done);
+  if (more) _decorHoldT = setTimeout(flushDecor, 0);
+}
+onSceneRest(flushDecor);
+const keepGroove = (panelId: string, v: { sig: string; rp: OccShape; geometry: THREE.BufferGeometry; holes: PanelHole[] }): void => {
+  if (_grooveCache.size > 600) _grooveCache.clear();
+  _grooveCache.set(panelId, v);
+};
 /** İşçi kesemedi / sonucu okunamadı: eski yol (ana iş parçacığı). */
 async function decorOnMain(panelId: string, plan: DecorPlan): Promise<void> {
   try {
     const cut = await cutBySpecs(await initReplicad(), plan.base, plan.specs, plan.pb, plan.simplify, _unitTools);
     if (!cut) return;
     const geometry = convertReplicadToThreeGeometry(cut);
-    _grooveCache.set(panelId, { sig: plan.sig, rp: cut, geometry, holes: plan.holes });
-    writeDecor(panelId, plan.sig, cut, geometry, plan.holes);
+    keepGroove(panelId, { sig: plan.sig, rp: cut, geometry, holes: plan.holes });
+    writeDecor([{ panelId, sig: plan.sig, rp: cut, geometry, holes: plan.holes }]);
   } catch (err) { console.warn('[YAGO][KESİM] delikler kesilemedi:', panelId, errMsg(err)); }
 }
-function writeDecor(panelId: string, sig: string, rp: OccShape, geometry: THREE.BufferGeometry, holes: PanelHole[]): void {
-  const want = _decorWant.get(panelId);
-  if (!want || want.sig !== sig) return;
-  const st = useAppStore.getState(), cur = shapeById(panelId, st.shapes);
-  if (!cur || cur.geometry?.uuid !== want.geoUuid) return;
-  // Ayak izi kesilmemiş mesh'ten okunmaya devam eder: etiket yeni (delikli) geometriye taşınır.
-  const ug = (cur as any).ungroovedGeometry as THREE.BufferGeometry | undefined;
-  if (ug) ug.userData.groovedUuid = geometry.uuid;
-  // Çizimli panel: biçim ağı (çizimli, deliksiz — o ana kadar görüntülenen ağın kendisi) ve çizim cebi kaydı yeni geometriye taşınır.
-  const sg = (cur as Shape & { shapedGeometry?: THREE.BufferGeometry }).shapedGeometry;
-  if (sg && sg !== geometry) sg.userData.shapedFor = geometry.uuid;
-  const pk = _sketchPockets.get(panelId);
-  if (pk && pk.uuid === want.geoUuid) { pk.uuid = geometry.uuid; setSketchPockets(geometry, pk.pieces); }
-  _decorWant.delete(panelId);
-  entryGate.decor.delete(panelId);
-  st.updateShape(panelId, { geometry, replicadShape: rp, holes: holes.length ? holes : undefined } as any);
+interface DecorResult { panelId: string; sig: string; rp: OccShape; geometry: THREE.BufferGeometry; holes: PanelHole[] }
+function writeDecor(list: DecorResult[]): void {
+  const st = useAppStore.getState(), out = new Map<string, Partial<Shape>>();
+  for (const { panelId, sig, rp, geometry, holes } of list) {
+    const want = _decorWant.get(panelId), cur = shapeById(panelId, st.shapes);
+    // Beklenen imza ve görüntülenen ağ tutmalı (aynı köşeli yeni ağ nesnesi de olur).
+    if (!want || !cur || want.sig !== sig || (cur.geometry?.uuid !== want.geoUuid && meshSignature(cur.geometry) !== want.shown)) continue;
+    // Ayak izi kesilmemiş mesh'ten okunmaya devam eder: etiket yeni (delikli) geometriye taşınır.
+    if (cur.ungroovedGeometry) cur.ungroovedGeometry.userData.groovedUuid = geometry.uuid;
+    // Çizimli panel: biçim ağı (çizimli, deliksiz — o ana kadar görüntülenen ağın kendisi) ve çizim cebi kaydı yeni geometriye taşınır.
+    const sg = (cur as Shape & { shapedGeometry?: THREE.BufferGeometry }).shapedGeometry;
+    if (sg && sg !== geometry) sg.userData.shapedFor = geometry.uuid;
+    const pk = _sketchPockets.get(panelId);
+    if (pk && pk.uuid === want.geoUuid) { pk.uuid = geometry.uuid; setSketchPockets(geometry, pk.pieces); }
+    _decorWant.delete(panelId);
+    out.set(panelId, { geometry, replicadShape: rp, holes: holes.length ? holes : undefined });
+  }
+  if (out.size) useAppStore.setState(s => ({ shapes: s.shapes.map(x => (out.has(x.id) ? { ...x, ...out.get(x.id) } : x)) }));
 }
+for (const c of [_cutMemo, _curvedCutCache, _sketchPockets, _fillMemo, _overlapMemo, _grooveCache, _connSig, _accSig, _plainSlab, _sketchCache, _shapedCache, _decorWant, _decorHeld, _stepMs]) sceneCaches.add(c);
+/* ───────── AÇILIŞ ÖNBELLEĞİ (ProjectFile) ─────────
+   Üretilmiş panel sahneye motor çalışmadan geri konunca motorun "bu panelde hangi kesiciler var" işaretleri de geri konur; yoksa ilk düzenlemede
+   hiç değişmemiş paneller yeniden kesilirdi. */
+export interface EngineMark { conn?: string; acc?: { sig: string; pb: [number[], number[]] | null }; groove?: string }
+export function engineMarkOf(p: Shape): EngineMark {
+  const a = _accSig.get(p.id), g = _grooveCache.get(p.id);
+  return { conn: _connSig.get(p.id), acc: a && { sig: a.sig, pb: a.pb ? [a.pb.min.toArray(), a.pb.max.toArray()] : null }, groove: g && g.geometry === p.geometry ? g.sig : undefined };
+}
+export function setEngineMark(p: Shape, m: EngineMark): void {
+  if (m.conn !== undefined) _connSig.set(p.id, m.conn);
+  if (m.acc) _accSig.set(p.id, { sig: m.acc.sig, pb: m.acc.pb ? new THREE.Box3(new THREE.Vector3(...m.acc.pb[0]), new THREE.Vector3(...m.acc.pb[1])) : null });
+  if (m.groove !== undefined) keepGroove(p.id, { sig: m.groove, rp: p.replicadShape, geometry: p.geometry, holes: p.holes ?? [] });
+}
+/** Kesilmekte / yazılmayı beklemekte olan delik işi sayısı. */
+export const decorPending = (): number => _decorInFlight.size;
 /** Testler / dışa aktarma için: işçideki bütün delik işleri bitene (ve yazılana) kadar bekler. */
 export async function whenDecorIdle(): Promise<void> {
-  for (let i = 0; i < 2400 && (_decorInFlight.size || inFlight.size || pending.size); i++) await new Promise(r => setTimeout(r, 25));
+  _decorWaiters++;
+  try {
+    for (let i = 0; i < 6000 && (_decorInFlight.size || inFlight.size || pending.size); i++) {
+      if (_decorHeld.size && decorMayLand()) flushDecor();
+      await new Promise(r => setTimeout(r, 10));
+    }
+  } finally { _decorWaiters--; }
 }
 function meshSignature(g: THREE.BufferGeometry): string {
   const pos = g.getAttribute('position') as THREE.BufferAttribute | undefined;

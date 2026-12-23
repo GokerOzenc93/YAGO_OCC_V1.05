@@ -11,7 +11,7 @@ import {
   requestRebuild, type PinRow, DEFAULT_PIN_ROW, type ShelfClearance, DEFAULT_SHELF_CLEARANCE, type RefFacePick, type CornerKey, type QuickBodyConfig, type JoinPass, type BodyLegs, childPanelsOf, type QuickBodyPart, type QuickBodyPartBase,
   type QuickBodyRails, type RailSpec, type RailBackRel, railsOf, type PanelEdgeDir, PANEL_EDGE_DIRS, panelEdgeOf, type QuickBackRefKey, type BackGroup,
   type RailStripSpec, type RailExt, type RailExtTarget, type QuickBand, type QuickEdge, type PanelTypeId, DEFAULT_QUICK_BODY, DEFAULT_RAILS, cornerOf,
-  BAY_DEFAULTS, bayLast,
+  BAY_DEFAULTS, bayLast, sceneCaches,
 } from './store';
 import {
   backObstacleFor, backMemberCutFor, isBackPanel, backPreviewStamp, backCandidatesAt, BACK_AXIS, BACK_SIDE, createBackGroupFromPick, setBackDefaults,
@@ -1082,6 +1082,7 @@ export function makeInsideMeshTest(geo: THREE.BufferGeometry): (p: Vec3) => bool
 }
 
 const _gridCache = new Map<string, CavityGrid>();
+for (const c of [_gridCache]) sceneCaches.add(c);
 const boxesKey = (bs: CavityBox[]) => bs.map(b => [...b.min, ...b.max].map(n => Math.round(n * 10)).join(',')).sort().join(';');
 
 /** Hacim adımlarının hedef düzlemleri ızgaraya eklenir ki kesim tam hücre sınırına düşsün. */

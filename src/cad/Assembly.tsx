@@ -8,7 +8,7 @@ import {
 import { type Box3, Vector3 } from 'three';
 import { UI_FONT, INK, TYPE, CommandPanel, CmdGroup, OptionNest, NavLevel, Icon, type IconName } from './Ui';
 import {
-  stop, parseNum, DoorTypeIcon, DoorTypeArt, SplitArt, BetweenArt, BayModeArt, type Kids, fmt1, panelDims, geoAxes, PREVIEW_FRAME, PREVIEW_HEIGHT, PREVIEW_BG, PanelPreview2D, BackTypeIcon,
+  stop, parseNum, DoorTypeIcon, DoorTypeArt, SplitArt, BetweenArt, BayModeArt, type Kids, fmt1, panelDims, PREVIEW_FRAME, PREVIEW_HEIGHT, PREVIEW_BG, PanelPreview2D, BackTypeIcon,
   GroupSchematic, DoorSchematic, BackSchematic, panelFrameOf,
 } from './PanelSchematics';
 import {
@@ -42,11 +42,11 @@ import {
 import { doorHingeMarks } from './HingeService';
 import {
   round1, localBboxOf, type ExtrudeStep, type TransformStep, updateExtrudeStep, updateTransformStep, deleteExtrudeStep, deleteTransformStep,
-  createPanelFromVirtualFace, convertReplicadToThreeGeometry, genId, type Pt, type LegFifth, autoLegPoints, edgeRoles, polyExtent, rectPoly, toFacing, vmid, listen,
+  type Pt, type LegFifth, autoLegPoints, edgeRoles, polyExtent, rectPoly, toFacing, vmid, listen,
 } from './Geometry';
 import {
   effectiveJoins, panelOrderFor, baseLiftOf, updateCavityStep, deleteCavityStep, groupName,
-  confirmVolumePick, type TreeNode, findNode, treeLeaves, memberThicknessesOf, boxSpan, customGroupName, groupPanelType,
+  confirmVolumePick, type TreeNode, findNode, treeLeaves, boxSpan, customGroupName, groupPanelType,
   renamePanelGroup, deletePanelGroupWithMembers, setGroupCount, startCavityEdit, startGroupRepick, setGroupTargetGap, equalizeGroupGaps,
   previewGroupGap, editGroupGap, toggleGroupGapLock, groupLayoutSnapshot, restoreGroupLayout, type GroupLayoutSnap, previewGroupMemberThickness,
   setGroupMemberThickness, applyQuickBody, syncQuickBodyJoins, rearCornerOf, quickBodyOf, quickBodyVfsOf, removeQuickBody, quickLegsOf, lockedCorners, railCountOf, railBackRelOf, facePartCountOf, railPassesPanel,
@@ -4029,9 +4029,6 @@ const partRowCount = (shape: Shape, vfs: VirtualFace[]) => {
 /** Odaklanan satırın kırıntı adı ("3 · Left side"). */
 const rowNavLabel = (num: string, name: string) => `${num} · ${name}`;
 
-const PANEL_THICKNESS = 18;
-/** Paneli üretilmekte olan VF id'leri (yarış koruması, bkz. otomatik panel efekti). */
-const _creatingPanelForVf = new Set<string>();
 /* Sıralama tutamacı imleci: tarayıcının beyaz grab eli kemik zeminde kayboluyor → koyu dolgulu özel imleç. */
 const GRIP_CURSOR = `url("data:image/svg+xml,${encodeURIComponent(
   "<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'>" +
@@ -4271,51 +4268,6 @@ export function AssemblyPanel({ drawerStep: DrawerStep, hingeStep: HingeStep, ha
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') { setDoorRefPickGroupId(null); setDoorAddPick(null); setBackRefPickGroupId(null); } };
     return listen(window, { keydown: onKey });
   }, [doorRefPickGroupId, doorAddPick, backRefPickGroupId]);
-
-  useEffect(() => {
-    // Yarış koruması: üretimi süren VF'ler modül düzeyinde işaretlenir (yoksa aynı VF için ikinci panel doğar).
-    // Baza seti yer tutucusunun paneli yoktur — otomatik üretime girmez.
-    const pending = virtualFaces.filter(vf => !vf.hasPanel && !vf.plinthId && !_creatingPanelForVf.has(vf.id) && !panelOfVf(vf.id, useAppStore.getState().shapes));
-    if (!pending.length) return;
-    for (const vf of pending) _creatingPanelForVf.add(vf.id);
-    (async () => {
-      for (const vf of pending) {
-        const parentShape = shapeById(vf.shapeId);
-        const st = useAppStore.getState();
-        if (!parentShape || !st.virtualFaces.some(f => f.id === vf.id)) { _creatingPanelForVf.delete(vf.id); continue; }
-        try {
-          const grp = vf.groupId ? st.panelGroups.find(pg => pg.id === vf.groupId) : undefined;
-          const dgrp = vf.doorGroupId ? st.doorGroups.find(dg => dg.id === vf.doorGroupId) : undefined;
-          const bgrp = vf.backGroupId ? st.backGroups.find(bg => bg.id === vf.backGroupId) : undefined;
-          const th = grp ? memberThicknessesOf(grp)[vf.groupIndex ?? grp.memberVfIds.indexOf(vf.id)] || grp.thickness
-            : dgrp ? dgrp.thickness : bgrp ? bgrp.thickness : PANEL_THICKNESS;
-          const rp = await createPanelFromVirtualFace(vf.vertices, vf.normal, th);
-          if (!rp) continue;
-          const g = convertReplicadToThreeGeometry(rp);
-          const r = geoAxes(g); if (!r) continue;
-          const [def, alt] = r.axes.slice(1).map(a => a.i).sort((a, b) => a - b);
-          const s = [r.size.x, r.size.y, r.size.z];
-          const vi = virtualFaces.filter(f => f.shapeId === vf.shapeId).findIndex(f => f.id === vf.id);
-          useAppStore.getState().addShape({
-            id: genId('panel-vf'), type: 'panel', position: [...parentShape.position], rotation: parentShape.rotation, scale: [...parentShape.scale],
-            color: '#ffffff', geometry: g, replicadShape: rp,
-            parameters: {
-              width: s[def], height: s[alt], depth: th, parentShapeId: parentShape.id, faceIndex: -(vi + 1), virtualFaceId: vf.id, arrowRotated: false,
-              // Grup kimliği + kalınlık panele de yazılır: motor (damga/engel/kesim sınıfı) bunu okur.
-              ...(vf.groupId ? { panelGroupId: vf.groupId, panelThickness: th } : {}),
-              ...(vf.doorGroupId ? { doorGroupId: vf.doorGroupId, panelThickness: th } : {}),
-              ...(vf.backGroupId ? { backGroupId: vf.backGroupId, panelThickness: th } : {}),
-              // Eğri yüz paneli: motor katıyı gövdenin eğri yüzünden kurar (ilk mesh köşe dörtgeninden geçici levhadır).
-              ...(vf.curved ? { curved: true } : {}),
-            },
-          } as Shape);
-          updateVirtualFace(vf.id, { hasPanel: true });
-        } catch (e) { console.error('Auto panel creation failed:', e); }
-        finally { _creatingPanelForVf.delete(vf.id); }
-      }
-      // Rebuild'i App'teki panel-kümesi izleyicisi (addShape) tetikler — burada ikinci kez çağrılmaz.
-    })();
-  }, [virtualFaces]);
 
   useEffect(() => {
     if (!faceExtrudeMode || faceExtrudeCavityGroupId || !activePanelId || activePanelId === faceExtrudeTargetPanelId) return;

@@ -17,7 +17,7 @@ import * as THREE from 'three';
 import {
   type CavityBox, type ConnFlange, type ConnHole, type ConnOp, type ConnOpType, type ConnPart, type ConnShape, type ConnSurface, type Connector, type ConnectorGroup, type ConnectorLayoutSet,
   type EdgeConnectorRule, type NotchEdgeRule, type LayoutKind, type LayoutLine, type LayoutPoint, type LegacyEdgeRule, type LegacyLayout, type PanelEdgeDir, type PanelGroup, type PanelSurface,
-  type PanelSurfaceRule, type PanelTypeConfig, type PanelTypeId, type PanelTypeRule, type Shape, type VirtualFace, panelOfVf, requestRebuild, shapeById, useAppStore,
+  type PanelSurfaceRule, type PanelTypeConfig, type PanelTypeId, type PanelTypeRule, type Shape, type VirtualFace, panelOfVf, requestRebuild, sceneCaches, shapeById, useAppStore,
   type BasePanelTypeId, type PanelTypeCopy, type PinRow,
   vfOfPanel, type BandTypeId, type EdgeBandConfig, type EdgeBandRule, DEFAULT_EDGE_BANDS, DEFAULT_PIN_ROW, type ShelfClearance, DEFAULT_SHELF_CLEARANCE,
 } from './store';
@@ -2313,6 +2313,7 @@ const _bandBody = new Map<string, { sig: string; list: PanelBanding[] }>();
 /** Panel başına bellek: panelin kendi girdileri + gövde ayarları + yalnız ona DEĞEBİLECEK komşu levhalar aynıysa sonuç aynıdır
  *  (başka bir panel değişince bütün gövde yeniden örneklenmez). Levha ağı da geometri başına saklanır. */
 const _bandPanel = new Map<string, { k: string; b: PanelBanding }>();
+for (const c of [_jointCache, _bandBody, _bandPanel]) sceneCaches.add(c);
 const _bandSlab = new WeakMap<THREE.BufferGeometry, { k: string; slab: BandSlab | null }>();
 const bandVecKey = (v: THREE.Vector3 | null): string => (v ? `${v.x.toFixed(5)},${v.y.toFixed(5)},${v.z.toFixed(5)}` : '-');
 /** Gövdenin bütün panellerinin kenar bandı durumu. Sonuç panel geometrileri / tipler / kurallar / elle kayıtlar değişene kadar saklanır. */

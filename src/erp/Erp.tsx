@@ -14,7 +14,7 @@ import {
   RefreshCw, Ruler, Search, ShieldCheck, Trash2, UserPlus, Users, X,
 } from 'lucide-react';
 import {
-  type CloudFile, type StorageInfo, FOLDER_LABEL, api, cloudLib, errText, files, fileUrl, fmtBytes, isAdmin, lastLogin, login, logout, setupAdmin, useSession,
+  type CloudFile, type StorageInfo, FOLDER_LABEL, api, cloudLib, dropFileUrl, errText, files, fileUrl, openCache, fmtBytes, isAdmin, lastLogin, login, logout, setupAdmin, useSession,
 } from '../Cloud';
 
 /* ───────────────────────────── tasarım jetonları (CAD başlığıyla aynı aile: kemik / fildişi, ölçülü turuncu) ───────────────────────────── */
@@ -651,6 +651,8 @@ const JobDetail: React.FC<{ jobId: string; onClose: () => void; onOpen: (j: Job)
 const MainList: React.FC<{ autoNew?: boolean; onOpenJob: (j: Job) => void }> = ({ autoNew, onOpenJob }) => {
   const go = useErp(s => s.go);
   const { data, loading, error, reload } = useLoad(() => api<{ jobs: Job[] }>('/jobs'));
+  // Başka bilgisayardan silinmiş işlerin bu tarayıcıdaki hazır sahneleri de kalkar.
+  useEffect(() => { if (data) void openCache.keepOnly(data.jobs.map(j => j.id)); }, [data]);
   const [q, setQ] = useState(''), [filter, setFilter] = useState<string>('aktif'), [edit, setEdit] = useState<Job | 'new' | null>(autoNew ? 'new' : null), [detail, setDetail] = useState<string | null>(null), [del, setDel] = useState<Job | null>(null);
   const [local, setLocal] = useState<Record<string, string>>({});   // sunucu yanıtı gelene dek süreç değişikliği hemen görünür
   const jobs = useMemo(() => (data?.jobs ?? []).map(j => (local[j.id] ? { ...j, status: local[j.id] } : j)), [data, local]);
@@ -714,7 +716,14 @@ const MainList: React.FC<{ autoNew?: boolean; onOpenJob: (j: Job) => void }> = (
     {edit && <JobForm job={edit === 'new' ? null : edit} onClose={closeForm} onSaved={reload} />}
     {detail && !edit && <JobDetail jobId={detail} onClose={() => setDetail(null)} onOpen={onOpenJob} onEdit={j => { setDetail(null); setEdit(j); }} />}
     {del && <Confirm title="İş silinsin mi?" danger yes="İşi ve çizimini sil" text={<><b>#{del.no} · {del.name}</b> ana listeden silinecek.{del.drawing_path && <> Bu işe kayıtlı <b>çizim de silinir</b> ve geri getirilemez.</>}</>}
-      onYes={async () => { await api(`/jobs/${del.id}`, { method: 'DELETE' }); toast('İş silindi'); reload(); void files.usage().catch(() => undefined); }} onClose={() => setDel(null)} />}
+      onYes={async () => {
+        const before = await files.usage().catch(() => null);
+        await api(`/jobs/${del.id}`, { method: 'DELETE' });
+        // Sunucuda çizim + önizleme silindi; bu tarayıcıdaki hazır sahne ve görsel de bırakılır.
+        void openCache.drop(del.id); if (del.thumb_path) dropFileUrl(del.thumb_path);
+        const after = await files.usage().catch(() => null), freed = before && after ? before.used_bytes - after.used_bytes : 0;
+        toast(freed > 0 ? `İş silindi · ${fmtBytes(freed)} yer açıldı` : 'İş silindi'); reload();
+      }} onClose={() => setDel(null)} />}
   </>;
 };
 

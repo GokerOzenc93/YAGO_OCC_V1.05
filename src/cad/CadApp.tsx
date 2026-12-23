@@ -12,7 +12,7 @@ import { MaterialsPanel } from './Materials';
 import { CatalogDock, ModuleEditBar } from './Catalog';
 import { ModuleRadialMenu, ModuleToolsLayer, PanelPickStrip, PanelPickWatch } from './ModuleTools';
 import { setCatOpen, useDraft } from './Draft';
-import { type DocJob, closeDrawing, openJobDrawing, saveProject, useDoc } from './ProjectFile';
+import { type DocJob, closeDrawing, openJobDrawing, releaseDrawing, saveProject, useDoc } from './ProjectFile';
 import { useLibSync } from '../Cloud';
 import { cadReady } from './CadBoot';
 // Yan etki: rebuild motoru store'a kaydolur (bkz. store.requestRebuild).
@@ -44,7 +44,7 @@ export default function CadApp({ job, onExit }: { job: DocJob; onExit: () => voi
 
   // Panele dönüş: kaydedilmemiş değişiklik varsa sorulur.
   useEffect(() => {
-    const leave = () => { closeDrawing(); onExit(); };
+    const leave = () => { closeDrawing(); onExit(); setTimeout(() => { void releaseDrawing(); }, 80); };
     useDoc.setState({ exit: () => { if (useDoc.getState().dirty) setAskExit(true); else leave(); } });
     return () => useDoc.setState({ exit: null });
   }, [onExit]);

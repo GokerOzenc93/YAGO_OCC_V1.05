@@ -5,7 +5,7 @@ import {
   type DoorType, type DrawerCornerKey, type DrawerFit, type DrawerFrontFix, type DrawerPlan, type DrawerNotch, type DrawerPartKey, type DrawerRail, type DrawerRailType, type DrawerSlot, type DrawerUnit,
   type DrawerWallKey, canvasSnapshot, type PanelGroup, type RailHole, type RailHook, type RailSize, type Shape, type VirtualFace, DRAWER_BOX_DEFAULTS, DRAWER_FRONT_FIX_DEFAULT, DRAWER_RAIL_DEFAULTS, RAIL_LENGTHS,
   DRAWER_NOTCH_DEFAULT, childPanelsOf, panelOfVf, railBoxType,
-  requestRebuild, sceneSwap, shapeById, useAppStore,
+  requestRebuild, sceneCaches, sceneSwap, shapeById, useAppStore,
   type BayDraft, type BayDrawerPlan, type CavityPick, type CornerKey, type DoorPick, type DrawerBayConfig, type GapSpec, type JoinPass, type PanelTypeId, type QuickBodyConfig, type QuickBodyRails,
   type RailSpec, type BayFillerShape, BAY_DEFAULTS, DEFAULT_QUICK_BODY, rememberBay,
 } from './store';
@@ -2772,7 +2772,7 @@ async function fitUnitBody(unit: DrawerUnit, s: DrawerSolve, rail: DrawerRail, b
   const done = shapeById(bodyId);
   if (done) useAppStore.getState().updateShape(bodyId, { parameters: { ...done.parameters, drawerFitSig: fitSigOf(unit, s, rail, box, at) } });
 }
-/** Kasa gövdesi hazır mı: üretim kuyruğu boş ve paneli eksik parça yok. `whenBodySettled`'in sessizlik penceresi (≥ 450 ms boş bekleme) burada
+/** Kasa gövdesi hazır mı: üretim kuyruğu boş ve paneli eksik parça yok. `whenBodySettled`'in sessizlik penceresi burada
  *  gereksiz: kasanın bütün üretimleri bu kodun kendi istekleri ve hepsi beklendi; eksik panel varsa (başka bir iş üretecekse) uzun yola düşülür. */
 async function bodyReady(bodyId: string): Promise<void> {
   await whenRebuildIdle(bodyId);
@@ -2790,6 +2790,7 @@ async function bodyReady(bodyId: string): Promise<void> {
 type LiveSnap = BodySnapshot & { holes?: Record<string, unknown> };
 const _fitLive = new Map<string, { snap: LiveSnap; shapes: Map<string, Shape> }>();
 const _cfgSnaps = new Map<string, BodySnapshot>();
+for (const c of [_fitLive, _cfgSnaps]) sceneCaches.add(c);
 const cfgSnapKey = (box: DrawerBox, rail: DrawerRail): string =>
   JSON.stringify([box.id, box.updatedAt ?? box.createdAt, rail.type, rail.panelT, rail.bottomT, rail.type === 'wood' ? rail.grooveStart : null]);
 /** Ayarı biten gövdeyi kopyalanabilir olarak saklar. Kanal / delikler işçide kesilir: yazılmaları beklenir (kopya son haliyle çoğalsın). */
@@ -3033,6 +3034,8 @@ export function discardDrawerFit(): void {
 
 // ───────── EŞİTLEME: dolap her üretildiğinde çekmeceleri yeniden çözer; değişen kasa gövdesini ayarlar ─────────
 const _syncBusy = new Set<string>(), _syncAgain = new Set<string>();
+/** Süren çekmece eşitlemeleri (çizim açılırken) bitsin. */
+export async function whenUnitsSynced(timeoutMs = 60000): Promise<void> { for (const t0 = Date.now(); _syncBusy.size && Date.now() - t0 < timeoutMs;) await new Promise(r => setTimeout(r, 25)); }
 /** PanelEngine her gövde üretiminin sonunda çağırır. Kapağı / rayı / kasası kalkan çekmece silinir; ölçüsü ya da yeri değişen kasa
  *  gövdesi yeniden ayarlanır (iş arka planda; dolabın üretimini bekletmez). */
 export function syncDrawerUnits(parentId: string): void {
@@ -3347,8 +3350,7 @@ function bayCavity(shapeId: string, p: Vec3, axis: 0 | 1 | 2, sign: 1 | -1, kind
   return cands.slice().sort((a, b) => boxDist(a.bbox, target) - boxDist(b.bbox, target))[0] ?? null;
 }
 /** Adımlar arası bekleme: motor bu kadar süre sessiz kalınca sıradaki parçaya geçilir (varsayılan 450 ms yerine — bölme 8–12 adımdır). */
-const BAY_QUIET = 200;
-const settleBay = async (shapeId: string): Promise<void> => { await requestRebuild(shapeId); await whenBodySettled(shapeId, BAY_QUIET); };
+const settleBay = async (shapeId: string): Promise<void> => { await requestRebuild(shapeId); await whenBodySettled(shapeId); };
 const lockGap = (value: number): GapSpec => ({ value: Math.max(0, r1(value)), locked: true, edited: true });
 const openGap = (value: number): GapSpec => ({ value: Math.max(0, r1(value)), locked: false });
 /* ───────── TOPLU KURULUM / YERİNDE REVİZYON (Goker, 13 Ara 2026: "paneller tek tek çok yavaş yerleşiyor · quick body gibi sonradan değiştireyim,

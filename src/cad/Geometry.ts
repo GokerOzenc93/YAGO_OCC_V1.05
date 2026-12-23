@@ -3,7 +3,7 @@ import initOpenCascade from './Occ';
 import { Plane, type Shape3D, cast, draw, iterTopo, makePolygon, makeSolid, measureVolume, setOC } from 'replicad';
 import { type BrepTriInfo, cutShape, geometryFromMeshData, meshDataOf } from './CutWorker';
 import {
-  type VirtualFace, type FaceDescriptor, type Shape, shapeById, requestRebuild, vfOfPanel, type RefFacePick,
+  type VirtualFace, type FaceDescriptor, type Shape, shapeById, requestRebuild, sceneCaches, vfOfPanel, type RefFacePick,
   type RailStripSpec, type RailExt, type RailExtTarget, type QuickBand, type QuickEdge, type SketchFeature, useAppStore,
 } from './store';
 import {
@@ -2228,6 +2228,7 @@ interface FreeRegionInput {
 
 // Çözüm girdilerin saf fonksiyonudur; rebuild her panelden sonra tüm VF'leri yeniden hesapladığı için önbelleklenir.
 const _regionMemo = new Map<string, FreeRegionResult>();
+for (const c of [_regionMemo]) sceneCaches.add(c);
 const REGION_MEMO_MAX = 400;
 function regionKey(q: FreeRegionInput): string {
   const P = (pts: Point2D[]) => pts.map(p => `${p.x},${p.y}`).join(';');
@@ -3117,6 +3118,21 @@ export function planeSpanOf(geometry: THREE.BufferGeometry, n: THREE.Vector3, on
   return Number.isFinite(min) ? onFace.dot(n) - min : 0;
 }
 
+/** Katı eksen-hizalı düz bir kutuysa kesin (çift duyarlıklı) sınırları; değilse null. */
+function exactBoxOf(shape: any): THREE.Box3 | null {
+  try {
+    const edges = shape.edges;
+    if (edges.length !== 12 || shape.faces.length !== 6) return null;
+    const pts: THREE.Vector3[] = [], b = new THREE.Box3();
+    for (const e of edges) {
+      if (e.geomType !== 'LINE') return null;
+      for (const p of [e.startPoint, e.endPoint]) { const v = new THREE.Vector3(p.x, p.y, p.z); pts.push(v); b.expandByPoint(v); }
+    }
+    const at = (v: number, lo: number, hi: number): boolean => Math.abs(v - lo) < 1e-6 || Math.abs(v - hi) < 1e-6;
+    return pts.every(v => at(v.x, b.min.x, b.max.x) && at(v.y, b.min.y, b.max.y) && at(v.z, b.min.z, b.max.z)) ? b : null;
+  } catch { return null; }
+}
+
 type ExtrudeResult = { replicadShape: any; geometry: THREE.BufferGeometry; amount: number };
 /** Adım uygulanabilir ama miktar ≈ 0 (ör. referans düzlemi yüzle çakışık): katı değişmez, çözülen değer yine kaydedilir. */
 type ExtrudeNoop = { noop: true; amount: number };
@@ -3205,6 +3221,20 @@ async function applyOneExtrudeStep(currentShape: any, step: ExtrudeStep, geometr
   }
   if (!bevel && !curve && Math.abs(extrudeAmount) < 0.01) return { noop: true, amount: 0 };
 
+  // DÜZ LEVHA (en sık durum): bir yanı uzayan / kısalan kutu yine kutudur — yüz aranmaz, birleştirme (boolean) yapılmaz, yeni kutu kurulur.
+  if (!bevel && !curve && isFlatNormal(faceNormal)) {
+    const b = exactBoxOf(currentShape), k = dominantAxis(faceNormal);
+    if (b) {
+      const side = faceNormal[k] > 0 ? b.max : b.min;
+      if (Math.abs(faceCenter[k] - side[k]) < 0.01) {
+        side[k] += Math.sign(faceNormal[k]) * extrudeAmount;
+        if (b.max[k] - b.min[k] > 0.01) {
+          const moved = await createReplicadBoxAt(b.min.toArray(), b.max.toArray());
+          return { replicadShape: moved, geometry: convertReplicadToThreeGeometry(moved), amount: extrudeAmount };
+        }
+      }
+    }
+  }
   const samplePt = step.samplePoint ? new THREE.Vector3(...step.samplePoint) : undefined;
   const matchingFace = findMatchingReplicadFace(currentShape, faceNormal, faceCenter, samplePt);
   if (!matchingFace) return null;

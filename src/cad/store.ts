@@ -1297,6 +1297,7 @@ export interface AppState {
   /* ÇEKMECE KASALARI (DrawerService): kütüphane (IndexedDB `settings`) + açık atölye. Atölyede sahne yalnız kasanın geçici gövdesini taşır;
      asıl sahne DrawerService'te bekler, atölye kapanınca geri gelir. */
   drawerBoxes: DrawerBox[]; setDrawerBoxes: (list: DrawerBox[]) => void;
+  /** Çizim açılıyor: gövdeler hepsi hazır olunca BİRLİKTE görünür (yerleşiyormuş gibi tek tek belirmez). */ sceneHidden: boolean;
   drawerEdit: DrawerEdit | null; setDrawerEdit: (e: DrawerEdit | null) => void;
   /** Atölyede üzerine gelinen / sahnede vurgulanan yuva (arayüz ↔ sahne ortak). */
   drawerHover: DrawerSlot | null; setDrawerHover: (k: DrawerSlot | null) => void;
@@ -1471,12 +1472,23 @@ export interface EngineBusy {
 }
 /** Motor oturumu sürüyor mu (tepkisiz bayrak — her karede okunur; zincirleme üretimleri kapsar). */
 export const engineLoad = { active: false };
-/** Panel giriş animasyonu ↔ motor (tepkisiz, her karede okunur):
- *  `ready`   — motorun son geçişte ürettiği paneller: animasyon panelin SON geometrisini bekler (ara geçişte biçim değiştirmesin).
- *  `decor`   — delikleri kesim işçisinde olan paneller: animasyon sonuna doğru yavaşlar, delikler gelince tamamlanır.
- *  `playing` / `waiting` — süren / başlamayı bekleyen animasyon sayısı: animasyon oynarken (ya da bekleyen panel hazır olduğunda,
- *  `readyTick`) motor adım aralarında kare çizdirir. */
-export const entryGate = { ready: new Set<string>(), decor: new Set<string>(), playing: 0, waiting: 0, readyTick: 0 };
+/** Panel giriş animasyonu ↔ motor (tepkisiz, her karede okunur). HESAP ÖNCE, ANİMASYON SONRA (Goker, 23 Ara 2026: "takılarak yerleşiyormuş
+ *  izlenimi vermesin"): animasyon motorun ana iş parçacığındaki işi bitince başlar, oynarken sahneye hiçbir ağır yazım girmez → kare düşmez.
+ *  Bağlayıcı / kanal kesimleri animasyon SÜRERKEN kesim işçisinde yapılır; sonuçları animasyonlar bitince tek yazımla yerine konur.
+ *  `ready`   — motorun son geçişte ürettiği paneller (animasyon panelin SON geometrisini bekler).
+ *  `busy`    — motorun ana iş parçacığındaki işi sürüyor (açık oturum dahil).
+ *  `playing` / `waiting` — süren / başlamayı bekleyen animasyon sayısı. */
+export const entryGate = { ready: new Set<string>(), busy: false, playing: 0, waiting: 0 };
+/** Sahne DURGUN mu: motor işi yok, giriş animasyonu yok. Durulunca `onSceneRest` dinleyicileri çağrılır (delik yazımı, bağlayıcı modelleri). */
+export const sceneAtRest = (): boolean => !entryGate.busy && !entryGate.playing && !entryGate.waiting;
+const _restSubs = new Set<() => void>();
+export const onSceneRest = (fn: () => void): (() => void) => { _restSubs.add(fn); return () => { _restSubs.delete(fn); }; };
+let _restT: ReturnType<typeof setTimeout> | 0 = 0;
+/** Durgunluğu etkileyen bir şey değişti: çağıranın işi (kare, motor adımı) bittikten sonra bakılır. */
+export function sceneRestCheck(ms = 0): void {
+  if (_restT) return;
+  _restT = setTimeout(() => { _restT = 0; if (sceneAtRest()) for (const fn of [..._restSubs]) fn(); }, ms);
+}
 /** SAHNE DEĞİŞİMİ (çekmece atölyesi): `muted` iken panel kümesi değişimi yeniden üretim İSTEMEZ (asıl sahne olduğu gibi geri konur);
  *  `still` = geri konan paneller — giriş animasyonu oynamaz (yeni doğmadılar). */
 /* ───── KARE SÜRÜCÜSÜ (Ui.FrameDriver) ─────
@@ -1497,6 +1509,8 @@ export const canvasSnapshot: { fn: ((type: string, quality?: number) => string) 
 /** Render kipinin konturuna giren GERÇEK kenar çizgisi (Line2 `userData`; RenderMode.syncEdgeLines): panel kenarı, duvar hattı. */
 export const RT_EDGE = { rtEdge: true } as const;
 export const sceneSwap = { muted: false, still: new Set<string>() };
+/** Çizimden çizime geçerken boşaltılacak önbellekler (OCC katıları, ağlar): modüller kendininkini ekler, ProjectFile.wipeScene boşaltır. */
+export const sceneCaches = new Set<{ clear: () => void }>();
 
 /* ───── KENAR ÇUBUĞU GEZİNTİSİ ─────
    İçeriğin üstündeki tek şerit (Ui.ContextBar): Sekme › seviye › seviye. Bileşenler seviyelerini `Ui.NavLevel` ile bildirir; ‹, Esc ve
@@ -1928,6 +1942,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   removeLegPreset: (id) => set((s) => ({ legPresets: s.legPresets.filter(x => x.id !== id) })),
   accessoryCategory: 'legs', setAccessoryCategory: (c) => set({ accessoryCategory: c }),
   drawerBoxes: [], setDrawerBoxes: (list) => set({ drawerBoxes: list }),
+  sceneHidden: false,
   drawerEdit: null, setDrawerEdit: (e) => set({ drawerEdit: e, drawerHover: null }),
   drawerHover: null, setDrawerHover: (k) => set((s) => (s.drawerHover === k ? s : { drawerHover: k })),
   drawerDoorShown: false, setDrawerDoorShown: (v) => set({ drawerDoorShown: v }),

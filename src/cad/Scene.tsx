@@ -11,7 +11,7 @@ import { useThree, useFrame, Canvas, type ThreeElements, type ThreeEvent } from 
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { RefreshCw, MoveVertical, Move, PenLine, Trash2, ArrowLeftRight, Aperture, Eye, Box } from 'lucide-react';
 import {
-  type DoorGroup, engineLoad, entryGate, sceneSwap, useAppStore, shapeById, useStoreFields, ViewMode, type VirtualFace, childPanelsOf, vfOfPanel, type CavityPick,
+  type DoorGroup, engineLoad, entryGate, sceneSwap, onSceneRest, sceneAtRest, sceneRestCheck, useAppStore, shapeById, useStoreFields, ViewMode, type VirtualFace, childPanelsOf, vfOfPanel, type CavityPick,
   type XformDelta, applyXformDelta, hostedDrawerShapeIds, rigidXformMap, Tool, type Shape, CameraType, type SceneToolStatus, type GuideKey, type PanelGroup, type DrawerRail, type RailSize,
   sidebarNavBack, useLeftInset, leftInsetNow, leftVisualInset, RT_EDGE, leaveFocus, moduleIds, focusBlurred, focusSoloed,
 } from './store';
@@ -29,7 +29,7 @@ import {
   executePanelMoveFixed, executePanelRotate, FACE_KINDS, FACE_KIND_LABEL, FACE_ROLES, FACE_ROLE_LABEL, type FaceKind, type FaceRole, faceRoleText,
   matchReferenceFace, groupTriangles, lineToTriangles, vmid, easeInOutCubic, listen,
 } from './Geometry';
-import { connectorPartInstances, paintPanelBands, panelBandKey, panelBanding, placementTypeFor, namedFreeRole, panelTypeChoice, edgeKeyRole } from './ConnectorService';
+import { connectorPartInstances, type ConnPartInstance, paintPanelBands, panelBandKey, panelBanding, placementTypeFor, namedFreeRole, panelTypeChoice, edgeKeyRole } from './ConnectorService';
 import {
   type PlinthPick, type PlinthRegion, type PlinthSet, type PlinthLegFrame, confirmPlinthPick, plinthBoxOf, plinthBoxesOf, plinthCandidates, plinthLegFrames, plinthPickBox,
   plinthRowKey, plinthSetsOf, isPlinthRow, finishPlinthEdit, plinthRegionOf, prismGeometry, bodyFrontAxis, bodyFaces, setBodyFaceRole, bodyFacesByRole,
@@ -570,21 +570,24 @@ function entryCtxOf(shape: any): EntryCtx | null {
   const far = Math.max(psize.x, psize.y, psize.z) * 0.6 + 250;
   return { center, size, min: bb.min.clone(), max: bb.max.clone(), normal, side, long, short, far };
 }
+/** Hazır panelin, motorun kalan işini en çok bekleyeceği süre (ms). */
+const HOLD_MAX = 1100;
 function usePanelEntryAnimation(ref: React.RefObject<THREE.Group>, meshRef: React.RefObject<THREE.Mesh>, lineRef: React.MutableRefObject<any>, shape: any) {
   const gl = useThree(st => st.gl);
   const anim = useRef<{
     started: boolean; ctx: EntryCtx | null; fx: AnyEntryFx | null; done: boolean; mat: THREE.Material | null; u: Record<string, { value: any }> | null; shadow: boolean;
-    /** Yerel animasyon saati (ms; gecikme süresince negatif) ve başlamadan önce beklenen süre (ms). */
-    t: number; waited: number;
+    /** Yerel animasyon saati (ms; gecikme süresince negatif) · başlamadan önce beklenen süre · hazırken motorun bitmesi beklenen süre (ms). */
+    t: number; waited: number; held: number;
     /** Sayaçtaki yeri (entryGate.waiting / playing). */
     slot: 'none' | 'waiting' | 'playing';
-  }>({ started: false, ctx: null, fx: null, done: false, mat: null, u: null, shadow: true, t: 0, waited: 0, slot: 'none' });
+  }>({ started: false, ctx: null, fx: null, done: false, mat: null, u: null, shadow: true, t: 0, waited: 0, held: 0, slot: 'none' });
   const setSlot = (to: 'none' | 'waiting' | 'playing') => {
     const a = anim.current;
     if (a.slot === to) return;
     if (a.slot === 'waiting') entryGate.waiting--; else if (a.slot === 'playing') entryGate.playing--;
     if (to === 'waiting') entryGate.waiting++; else if (to === 'playing') entryGate.playing++;
     a.slot = to;
+    if (to === 'none') sceneRestCheck();
   };
   const finishReveal = () => {
     const a = anim.current;
@@ -601,9 +604,11 @@ function usePanelEntryAnimation(ref: React.RefObject<THREE.Group>, meshRef: Reac
     // Atölyeden dönüşte geri konan panel: yeni doğmadı → efekt yok.
     if (!a.started && sceneSwap.still.has(shape.id)) { a.done = true; g.visible = true; return; }
     if (!a.started) {
-      // Motorun ürettiği panel SON geçiş geometrisini bekler (ara geçişte biçim değiştirip zıplamasın). Motor dışında doğan panel, motor boşsa
-      // kısa bir beklemeden sonra başlar; en çok 20 sn beklenir (kapı hiç açılmazsa panel görünmez kalmasın).
-      const ready = entryGate.ready.has(shape.id) || (!engineLoad.active && a.waited > 120) || a.waited > 20000;
+      // Panel SON geçiş geometrisini ve motorun işini bitirmesini bekler (hesap önce, animasyon sonra — kare düşmesin). Uzun işte (HOLD_MAX) motoru
+      // beklemeden başlar: motor adım aralarında kare verir. Motor dışında doğan panel, motor boşsa kısa bir beklemeden sonra başlar; en çok 20 sn.
+      const built = entryGate.ready.has(shape.id);
+      if (built && entryGate.busy) a.held += delta * 1000;
+      const ready = (built && (!entryGate.busy || a.held > HOLD_MAX)) || (!engineLoad.active && a.waited > 120) || a.waited > 20000;
       if (!ready) { a.waited += delta * 1000; g.visible = false; setSlot('waiting'); return; }
       g.visible = true;
       a.started = true;
@@ -624,11 +629,9 @@ function usePanelEntryAnimation(ref: React.RefObject<THREE.Group>, meshRef: Reac
       }
     }
     const fx = a.fx!;
-    // YEREL SAAT: kare aralığı 1/30 sn ile sınırlı — ana iş parçacığı dolu kaldığında animasyon zıplamaz, durduğu yerden sürer.
-    // Delikleri kesim işçisindeyken sona doğru yavaşlar (≈ %93'e asimptotik yaklaşır); delikler gelince normal hızla tamamlanır.
-    const t0 = a.t / fx.dur;
-    const speed = entryGate.decor.has(shape.id) && t0 > 0.5 ? Math.max(0.025, Math.min(1, (0.93 - t0) / 0.43)) : 1;
-    a.t += Math.min(delta, 1 / 30) * 1000 * speed;
+    // YEREL SAAT: kare aralığı 1/30 sn ile sınırlı — ana iş parçacığı dolu kaldığında animasyon zıplamaz, durduğu yerden sürer. Kesim işçisini
+    // BEKLEMEZ, yavaşlamaz (takılıyor izlenimi veriyordu): delikler gelince, animasyonlar bittiğinde yazılır.
+    a.t += Math.min(delta, 1 / 30) * 1000;
     const t = Math.min(1, Math.max(0, a.t / fx.dur));
     if (fx.kind === 'motion') applyEntryFx(fx, t, a.ctx!, g);
     else {
@@ -2502,8 +2505,14 @@ function ConnectorParts({ shape, xray }: { shape: { id: string }; xray: boolean 
     useStoreFields('shapes', 'virtualFaces', 'panelGroups', 'connectors', 'panelTypeConfig', 'accessoryLayers');
   const [tick, setTick] = useState(0);
   useEffect(() => onAccessoryGeometry(() => setTick(t => t + 1)), []);
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  const items = useMemo(() => connectorPartInstances(shape.id), [shape.id, shapes, virtualFaces, panelGroups, connectors, panelTypeConfig]);
+  // Birleşimler sahne DURUNCA okunur: motorun her panel yazımında yeniden hesaplanmaz, paneller uçuşurken bağlayıcılar havada durmaz.
+  const [items, setItems] = useState<ConnPartInstance[]>([]);
+  useEffect(() => {
+    const read = () => setItems(old => { const next = connectorPartInstances(shape.id); return next.length || old.length ? next : old; });
+    if (sceneAtRest()) { read(); return; }
+    const off = onSceneRest(() => { off(); read(); });
+    return off;
+  }, [shape.id, shapes, virtualFaces, panelGroups, connectors, panelTypeConfig]);
   const batches = useMemo(() => {
     const by = new Map<string, ConnBatch>(), q = new THREE.Quaternion(), p = new THREE.Vector3(), sc = new THREE.Vector3();
     for (const it of items) {
@@ -5611,6 +5620,8 @@ function SceneShapes({ controlsRef }: { controlsRef: React.ComponentProps<typeof
   const wrap = (id: string, m: THREE.Matrix4 | null | undefined, el: React.ReactNode) => (
     <group key={id} matrix={m ?? IDENTITY_M4} matrixAutoUpdate={false}>{el}</group>
   );
+  const hiddenAll = useAppStore(s => s.sceneHidden);   // çizim açılıyor
+  if (hiddenAll) return null;
   const items: React.ReactNode[] = shapes.map(shape => {
     const isSel = selectedShapeId === shape.id;
     if (shape.type === 'panel' && hiddenDoorVf && shape.parameters?.virtualFaceId === hiddenDoorVf) return null;   // çekmece atölyesi: kapak gizli

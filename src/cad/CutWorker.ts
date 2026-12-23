@@ -1,7 +1,7 @@
 /* KESİM İŞÇİSİ + PAYLAŞILAN OCC ÇEKİRDEĞİ
    Panel deliklerini (bağlayıcı + ayak delikleri, pocket / line) ana iş parçacığının DIŞINDA keser: OCC boolean'ı eşzamanlıdır, ana
    iş parçacığında 100–200 ms'lik bir kesim o sürece hiçbir kare çizdirmez (panel giriş animasyonu takılır). İşçi ikinci bir OCC örneği
-   yükler (ilk kez ~5 sn, arka planda); hazır olana dek kesim ana iş parçacığında yapılır (eski yol).
+   yükler (ilk kez birkaç sn, arka planda); o sürede kesimler kuyrukta bekler. Ana iş parçacığında ancak işçi hiç çalışmıyorsa kesilir.
    Dosya iki yerde çalışır:
    · ANA İŞ PARÇACIĞI — çekirdek işlevleri (Geometry ve PanelEngine kullanır) + işçi istemcisi (`cutInWorker`).
    · İŞÇİ — dosyanın sonundaki önyükleme (yalnız işçi kapsamında çalışır).
@@ -284,28 +284,34 @@ type Waiter = { job: CutJob; key: string; resolve: (r: CutReply) => void };
 let _worker: Worker | null = null, _ready = false, _broken = false, _busy: Waiter | null = null;
 const _queue: Waiter[] = [];
 let _seq = 0;
-/* BELLEK (Goker, 18 Ara 2026: "program çok bellek harcıyor"). İşçinin kendi OCC örneği ~200 MB tutar (ölçüm: ana pencere ~205 MB, işçi ~202 MB).
-   Artık açılışta kendiliğinden yüklenmez: İLK kesim isteğinde başlar (o kesim — eskiden olduğu gibi işçi hazır olana dek — ana iş parçacığında
-   yapılır) ve IDLE_MS boyunca iş gelmezse kapatılır (bellek tarayıcıya geri döner); sonraki kesim onu yeniden başlatır. Böylece boş / bitmiş
-   sahnede ikinci OCC örneği bellekte durmaz, düzenleme sürerken kesimler yine ana iş parçacığının dışındadır. */
+/* BELLEK (Goker, 18 Ara 2026: "program çok bellek harcıyor"). İşçinin kendi OCC örneği ~200 MB tutar: açılışta yüklenmez, IDLE_MS boyunca iş
+   gelmezse kapanır. HIZ (23 Ara 2026: "bağlayıcılar yerleşirken takılıyor"): işçi kapalıyken ilk kesimler ana iş parçacığında yapılıyordu
+   (ölçüm: tek seferde ~1 sn donma — her 90 sn'lik aradan sonra yeniden). Artık bir yerleştirme aracı açılınca işçi önden başlar (PanelEngine)
+   ve kesim, işçi hazır olana dek kuyrukta bekler: delikler biraz geç gelir, ekran donmaz. */
 const IDLE_MS = 90_000;
 let _idle: ReturnType<typeof setTimeout> | 0 = 0;
 const armIdle = () => {
   if (_idle) clearTimeout(_idle);
   _idle = setTimeout(() => {
-    _idle = 0;
-    if (!_worker || _busy || _queue.length) return;
-    try { _worker.terminate(); } catch { /* zaten kapalı */ }
-    _worker = null; _ready = false;
+    _idle = 0; stopCutWorker();
   }, IDLE_MS);
 };
-/** İşçi kullanılabilir mi (OCC yüklendi, çökmedi). Hazır değilken kesim ana iş parçacığında yapılır; işçi kapalıysa burada başlatılır. */
+/** Kesim işçiye verilebilir mi (kapalıysa başlatılır; açılırken gelen iş kuyrukta bekler). Tarayıcı desteklemiyorsa / çöktüyse false. */
 export const cutWorkerReady = (): boolean => {
   if (!_worker && !_broken) startCutWorker();
-  if (_ready && !_broken) armIdle();
-  return _ready && !_broken;
+  if (_ready) armIdle();
+  return !!_worker && !_broken;
 };
-/** İşçiyi başlatır (kapalıysa). İlk kesim isteğinde çağrılır (cutWorkerReady). */
+/** İşçinin OCC'si yüklendi mi. */
+export const cutWorkerUp = (): boolean => _ready && !_broken;
+/** İşçiyi kapatır (çizim kapanınca belleği hemen bırakmak için). İş sürüyorsa boşta kalınca kendisi kapanır. */
+export function stopCutWorker(): void {
+  if (!_worker || _busy || _queue.length) return;
+  if (_idle) { clearTimeout(_idle); _idle = 0; }
+  try { _worker.terminate(); } catch { /* zaten kapalı */ }
+  _worker = null; _ready = false;
+}
+/** İşçiyi başlatır (kapalıysa): yerleştirme aracı açılınca ya da ilk kesim isteğinde. */
 export function startCutWorker(): void {
   if (_worker || _broken || typeof Worker === 'undefined') return;
   try {
