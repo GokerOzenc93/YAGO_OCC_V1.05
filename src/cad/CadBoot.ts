@@ -3,6 +3,7 @@
    Ayrı dosya: kök bileşen (main.tsx) bu hazırlığı kullanıcı daha paneldeyken ARKA PLANDA başlatır — çizim açılınca çekirdek hazırdır. */
 import { useAppStore } from './store';
 import { initReplicad } from './Geometry';
+import { initMeshCut } from './CutWorker';
 import { loadAccessoryLibrary } from './AccessoryService';
 import { seedConnectorSample } from './ConnectorService';
 import { cloudLib } from '../Cloud';
@@ -13,6 +14,7 @@ export function cadReady(): Promise<void> {
     const st = useAppStore.getState();
     st.setOpenCascadeLoading(true);
     const occ = initReplicad().catch(err => console.error('Failed to preload OpenCascade:', err));
+    void initMeshCut();   // ağ çekirdeği (delikler panelle aynı anda): açılışı bekletmez; yüklenene dek / yüklenemezse delikler eski yoldan gelir
     const lib = (async () => {
       await cloudLib.pull('aksesuar'); await cloudLib.pull('malzeme');
       // Kütüphane yüklenince ilk açılışa özel örnek bağlayıcı ("Connector 1") eklenir.

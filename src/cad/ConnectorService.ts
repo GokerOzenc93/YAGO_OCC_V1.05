@@ -1441,7 +1441,11 @@ export function connectorCutSig(panel: Shape, st: St = useAppStore.getState()): 
   const c = connectorCutsFor(panel, st);
   return c.holes.length || c.solids.length ? `${c.holes.map(h => h.key).join(';')}~${c.solids.map(s => s.key).join(';')}` : '';
 }
-export interface ConnPartInstance { key: string; modelId: string; layerId?: string | null; pos: Vec3; quat: [number, number, number, number]; /** aynalı (ConnPart.toStart) */ scale?: Vec3 }
+export interface ConnPartInstance {
+  key: string; modelId: string; layerId?: string | null; pos: Vec3; quat: [number, number, number, number]; /** aynalı (ConnPart.toStart) */ scale?: Vec3;
+  /** Parçanın takıldığı panel ve birleşimin öteki paneli: model, yeni yerleşen panelin giriş animasyonuyla birlikte gelir (Scene.ConnInstances). */
+  owner: string; mate: string;
+}
 /** Gövdedeki bağlayıcı modelleri (sahne çizimi): her birleşim noktasında bağlayıcının modelleri, editördeki duruşuyla. */
 export function connectorPartInstances(bodyId: string, st: St = useAppStore.getState()): ConnPartInstance[] {
   const out: ConnPartInstance[] = [], up = new THREE.Vector3(0, 1, 0);
@@ -1458,7 +1462,9 @@ export function connectorPartInstances(bodyId: string, st: St = useAppStore.getS
       const p = new THREE.Vector3(...sp.pos).addScaledVector(n, -part.inset);
       // Önden kavrayan parça: yerel +Z birleşimin SONUNA bakmalı (−Z ucu öne); ters dönen çerçevede Z aynalanır.
       const mirror = !!part.toStart && new THREE.Vector3(0, 0, 1).applyQuaternion(q).dot(new THREE.Vector3(...j.along)) < 0;
-      out.push({ key: `${j.key}#${k}:${part.id}`, modelId: part.modelId, layerId: part.layerId, pos: [p.x, p.y, p.z], quat: [q.x, q.y, q.z, q.w], ...(mirror ? { scale: [1, 1, -1] as Vec3 } : {}) });
+      const onA = part.surface === 'aFace';
+      out.push({ key: `${j.key}#${k}:${part.id}`, modelId: part.modelId, layerId: part.layerId, pos: [p.x, p.y, p.z], quat: [q.x, q.y, q.z, q.w], ...(mirror ? { scale: [1, 1, -1] as Vec3 } : {}),
+        owner: onA ? j.aId : j.bId, mate: onA ? j.bId : j.aId });
     }));
   }
   return out;

@@ -1489,6 +1489,11 @@ export const entryGate = { ready: new Set<string>(), busy: false, playing: 0, wa
 export const sceneAtRest = (): boolean => !entryGate.busy && !entryGate.playing && !entryGate.waiting;
 const _restSubs = new Set<() => void>();
 export const onSceneRest = (fn: () => void): (() => void) => { _restSubs.add(fn); return () => { _restSubs.delete(fn); }; };
+/** Motorun kuyruğu boşaldı (oturum açık, animasyonlar sürüyor olabilir) ya da ana iş parçacığındaki işi bitti: gövdelerin birleşimleri kesin →
+ *  bağlayıcı modelleri okunur, panelin giriş animasyonuyla birlikte gelir (Scene.ConnectorParts). */
+const _idleSubs = new Set<() => void>();
+export const onEngineIdle = (fn: () => void): (() => void) => { _idleSubs.add(fn); return () => { _idleSubs.delete(fn); }; };
+export function engineIdleNotify(): void { for (const fn of [..._idleSubs]) fn(); }
 let _restT: ReturnType<typeof setTimeout> | 0 = 0;
 /** Durgunluğu etkileyen bir şey değişti: çağıranın işi (kare, motor adımı) bittikten sonra bakılır. */
 export function sceneRestCheck(ms = 0): void {
@@ -1668,10 +1673,14 @@ export function sidebarNavBack(): boolean {
   last.back();
   return true;
 }
+/* Motor modülü ilk çağrıda yüklenir, sonra saklanır: geliştirme sunucusunda (StackBlitz) her `import()` yüklü modül için bile ayrı bir GÖREV bekler
+   (çizim / kare sırasının arkasında ölçülen 100–200 ms) → yeni panel sahneye girdikten sonra motor geç başlıyor, panelin giriş animasyonu motoru
+   beklemeden (yer tutucu geometriyle) oynamaya başlıyordu. Saklı modülle üretim aynı görevin sonunda (mikro görev) başlar. */
+let _engine: typeof import('./PanelEngine') | null = null;
 /** Motoru tembel yükleyip gövdenin panellerini yeniden üretir (tek rebuild giriş noktası). `connectorsOnly` = yalnız bağlayıcı kesicisi
  *  değişen paneller yeniden üretilir (kural / bağlayıcı / tip değişimi); hiçbiri değişmediyse iş yapılmaz. */
 export const requestRebuild = (parentId: string, opts?: { changedPanelId?: string; orderChanged?: boolean; connectorsOnly?: boolean }): Promise<void> =>
-  import('./PanelEngine').then(({ rebuildPanelsForParent }) => rebuildPanelsForParent(parentId, opts));
+  (_engine ? Promise.resolve(_engine) : import('./PanelEngine').then(m => (_engine = m))).then(({ rebuildPanelsForParent }) => rebuildPanelsForParent(parentId, opts));
 
 type Xform = Pick<Shape, 'position' | 'rotation' | 'scale'>;
 /** Dönüşüm farkı: konum/dönüş eklenir, ölçek çarpılır (grup üyeleri ve sürüklenen gövdenin panelleri). */

@@ -11,7 +11,7 @@ import { useThree, useFrame, Canvas, type ThreeElements, type ThreeEvent } from 
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { RefreshCw, MoveVertical, Move, PenLine, Trash2, ArrowLeftRight, Aperture, Eye, Box } from 'lucide-react';
 import {
-  type DoorGroup, engineLoad, entryGate, sceneSwap, onSceneRest, sceneAtRest, sceneRestCheck, useAppStore, shapeById, useStoreFields, ViewMode, type VirtualFace, childPanelsOf, vfOfPanel, type CavityPick,
+  type DoorGroup, engineLoad, entryGate, sceneSwap, onSceneRest, onEngineIdle, sceneRestCheck, useAppStore, shapeById, useStoreFields, ViewMode, type VirtualFace, childPanelsOf, vfOfPanel, type CavityPick,
   type XformDelta, applyXformDelta, hostedDrawerShapeIds, rigidXformMap, Tool, type Shape, CameraType, type SceneToolStatus, type GuideKey, type PanelGroup, type DrawerRail, type RailSize,
   sidebarNavBack, useLeftInset, leftInsetNow, leftVisualInset, RT_EDGE, leaveFocus, moduleIds, focusBlurred, focusSoloed,
 } from './store';
@@ -572,6 +572,23 @@ function entryCtxOf(shape: any): EntryCtx | null {
 }
 /** Hazır panelin, motorun kalan işini en çok bekleyeceği süre (ms). */
 const HOLD_MAX = 1100;
+/* BAĞLAYICI PANELLE BİRLİKTE GELİR (Goker, 23 Ara 2026: "bağlayıcı panelle beraber, hissedilmeyecek şekilde yerleşsin"). Bağlayıcı modelleri eskiden
+   bütün giriş animasyonları bitince (sahne durulunca) beliriyordu: panel yerine oturur, bağlayıcısı sonradan "düşerdi". Artık giriş animasyonu
+   süren panel burada kayıtlıdır; o panele (ya da birleşimin öteki paneline) ait bağlayıcı örnekleri izleyici olarak eklenir ve panel her karede
+   kendi durumunu onlara verir: uçarak gelen panelde bağlayıcı da onunla uçar; yerinde oluşan panelde oluşma cephesi bağlayıcının yerinden
+   geçerken (silme / perde) ya da kenar çizgileriyle birlikte (öteki oluşma türleri) belirir.
+   Kayıt = panelin o anki animasyon dönüşümü `m`, belirme oranı `k` (0..1), oluşma cephesi `cut` (gövde-yerel eksen üzerinde görünen aralık).
+   Son durum kayıtta durur: animasyonun ortasında eklenen izleyici (bağlayıcılar yeniden okundu) bir kare gizli kalmadan oradan başlar;
+   `shown` = panel görünür oldu (animasyonu başladı). İzleyiciye null = panel yerleşti. */
+interface EntryRec { fol: Set<(r: EntryRec | null) => void>; m: THREE.Matrix4; k: number; cut: { axis: THREE.Vector3; lo: number; hi: number } | null; shown: boolean }
+const entering = new Map<string, EntryRec>();
+function finishEntering(id: string): void {
+  const rec = entering.get(id); if (!rec) return;
+  entering.delete(id);
+  for (const f of rec.fol) f(null);
+}
+// Sahne durgunsa giren panel yoktur: kayıtta kalan (hiç çizilmemiş panel) varsa bağlayıcısı gizli kalmasın.
+onSceneRest(() => { for (const id of [...entering.keys()]) finishEntering(id); });
 function usePanelEntryAnimation(ref: React.RefObject<THREE.Group>, meshRef: React.RefObject<THREE.Mesh>, lineRef: React.MutableRefObject<any>, shape: any) {
   const gl = useThree(st => st.gl);
   const anim = useRef<{
@@ -598,11 +615,17 @@ function usePanelEntryAnimation(ref: React.RefObject<THREE.Group>, meshRef: Reac
     if (lm) { lm.clippingPlanes = null; lm.transparent = false; lm.opacity = 1; lm.needsUpdate = true; }
   };
   useEffect(() => () => { if (anim.current.mat) uninstallRevealShader(anim.current.mat); setSlot('none'); }, []);
+  // Girişi süren panel: bağlayıcı modelleri onu izler (bkz. `entering`).
+  useLayoutEffect(() => {
+    const id = shape.id as string;
+    if (!anim.current.done && !entering.has(id)) entering.set(id, { fol: new Set(), m: new THREE.Matrix4(), k: 0, cut: null, shown: false });
+    return () => finishEntering(id);
+  }, [shape.id]);
   useFrame((_, delta) => {
     const a = anim.current, g = ref.current;
     if (a.done || !g || !shape.geometry) return;
     // Atölyeden dönüşte geri konan panel: yeni doğmadı → efekt yok.
-    if (!a.started && sceneSwap.still.has(shape.id)) { a.done = true; g.visible = true; return; }
+    if (!a.started && sceneSwap.still.has(shape.id)) { a.done = true; g.visible = true; finishEntering(shape.id); return; }
     if (!a.started) {
       // Panel SON geçiş geometrisini ve motorun işini bitirmesini bekler (hesap önce, animasyon sonra — kare düşmesin). Uzun işte (HOLD_MAX) motoru
       // beklemeden başlar: motor adım aralarında kare verir. Motor dışında doğan panel, motor boşsa kısa bir beklemeden sonra başlar; en çok 20 sn.
@@ -613,7 +636,7 @@ function usePanelEntryAnimation(ref: React.RefObject<THREE.Group>, meshRef: Reac
       g.visible = true;
       a.started = true;
       a.ctx = entryCtxOf(shape);
-      if (!a.ctx) { a.done = true; setSlot('none'); return; }
+      if (!a.ctx) { a.done = true; setSlot('none'); finishEntering(shape.id); return; }
       setSlot('playing');
       a.fx = Math.random() < 0.45 ? buildRevealFx(a.ctx) : buildEntryFx(a.ctx);
       a.t = -a.fx.delay;
@@ -662,6 +685,19 @@ function usePanelEntryAnimation(ref: React.RefObject<THREE.Group>, meshRef: Reac
       setSlot('none');
       g.position.set(0, 0, 0); g.quaternion.identity(); g.scale.setScalar(1);
       if (fx.kind === 'reveal') finishReveal();
+      finishEntering(shape.id);
+    } else {
+      const rec = entering.get(shape.id);
+      if (rec) {
+        g.updateMatrix();
+        rec.m.copy(g.matrix); rec.shown = true;
+        // Kenar çizgileriyle aynı kural: cepheli oluşmada cephenin geçtiği yer, ötekilerde sona doğru belirme.
+        if (fx.kind === 'reveal' && fx.clip) {
+          const c0 = fx.origin.dot(fx.axis), reach = Math.min(1, easeInOutCubic(t) * 1.04) * fx.len;
+          rec.cut = { axis: fx.axis, lo: fx.clip === 'wipe' ? -Infinity : c0 - reach, hi: c0 + reach }; rec.k = 1;
+        } else { rec.cut = null; rec.k = fx.kind === 'reveal' ? THREE.MathUtils.smoothstep(t, 0.45, 1) : 1; }
+        for (const f of rec.fol) f(rec);
+      }
     }
   });
 }
@@ -671,9 +707,12 @@ const NO_UD: Record<string, unknown> = {};
 /** Seçili parçanın öndekilerin üstüne çizilen katmanı (aday resimlerine girmez; bkz. ModuleTools › PieceShots). */
 const PICK_THROUGH = { ...RT_EDGE, pickThrough: true } as const;
 /** Giriş animasyonunun gölgelendiricisini açılışta, boşta derletir: yoksa İLK animasyon başlarken program derlenir / bağlanır (ölçülen
- *  ~300–500 ms; yazılımsal GPU'da). Panel malzemesiyle aynı tür ve ayarlar (Lambert, iki yüz, gölge) → program önbelleğine aynı anahtar. */
+ *  ~300–500 ms; yazılımsal GPU'da). Panel malzemesiyle aynı tür ve ayarlar (Lambert, iki yüz, gölge) → program önbelleğine aynı anahtar.
+ *  Bağlayıcı modellerinin (örneklemeli çelik + plastik — ConnInstances) programları da burada derlenir: modeller panelle birlikte, animasyon
+ *  sürerken sahneye girer; ilk dolapta derleme o ana denk gelip yerleşmeyi bekletmesin. */
 export function RevealShaderWarmup() {
   const gl = useThree(st => st.gl), scene = useThree(st => st.scene), camera = useThree(st => st.camera);
+  const env = useMetalEnv();
   useEffect(() => {
     let cancelled = false;
     const run = () => {
@@ -682,17 +721,23 @@ export function RevealShaderWarmup() {
       const fx = { shaderId: 1, len: 1, cell: 1, band: 0.05, seed: 0, axis: new THREE.Vector3(0, 1, 0), origin: new THREE.Vector3(), glow: new THREE.Color('#fff'), u: new THREE.Vector3(1, 0, 0) };
       installRevealShader(mat, fx as unknown as RevealFx);
       const mesh = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), mat);
-      mesh.castShadow = true; mesh.receiveShadow = true; mesh.frustumCulled = false; mesh.scale.setScalar(1e-6);
-      scene.add(mesh);
-      const done = () => { scene.remove(mesh); mesh.geometry.dispose(); mat.dispose(); };
-      // Yalnız bu mesh derlenir (ışıklar sahneden): bütün sahne verilirse three, derleme sürerken silinen başka bir malzemede
+      mesh.castShadow = true; mesh.receiveShadow = true; mesh.frustumCulled = false;
+      const s = METAL.satin, conn = [
+        new THREE.MeshStandardMaterial({ color: s.color, roughness: s.roughness, metalness: s.metalness, envMap: env, envMapIntensity: s.env }),
+        new THREE.MeshStandardMaterial({ color: LAYER_DEFAULT_COLOR, metalness: 0.05, roughness: 0.62 }),
+      ].map(m => { const im = new THREE.InstancedMesh(mesh.geometry, m, 1); im.setMatrixAt(0, new THREE.Matrix4()); im.castShadow = true; im.frustumCulled = false; return im; });
+      const warm = new THREE.Group().add(mesh, ...conn);
+      warm.scale.setScalar(1e-6);
+      scene.add(warm);
+      const done = () => { scene.remove(warm); mesh.geometry.dispose(); mat.dispose(); for (const im of conn) { (im.material as THREE.Material).dispose(); im.dispose(); } };
+      // Yalnız bu grup derlenir (ışıklar sahneden): bütün sahne verilirse three, derleme sürerken silinen başka bir malzemede
       // "reading 'isReady'" hatası fırlatıp hiç bitmiyordu (ısınma mesh'i sahnede kalıyordu).
-      try { void gl.compileAsync(mesh, camera, scene).then(done, done); } catch { done(); }
+      try { void gl.compileAsync(warm, camera, scene).then(done, done); } catch { done(); }
     };
     const w = window as Window & { requestIdleCallback?: (cb: () => void, o?: { timeout: number }) => number };
     const t = setTimeout(() => (w.requestIdleCallback ? w.requestIdleCallback(run, { timeout: 4000 }) : run()), 2500);
     return () => { cancelled = true; clearTimeout(t); };
-  }, [gl, scene, camera]);
+  }, [gl, scene, camera, env]);
   return null;
 }
 
@@ -2499,18 +2544,20 @@ const IMPORTED_FOOT_COLORS: Record<string, string> = { base: FOOT_COLORS.plastic
 /** BAĞLAYICI MODELLERİ: gövdenin birleşim noktalarında (gövde-yerel), bağlayıcı editöründeki duruşuyla. Tıklanmaz; rengi katmanından.
  *  ÖRNEKLEMELİ ÇİZİM (Goker, 18 Ara 2026 — performans): aynı model + aynı malzemedeki bütün parçalar TEK InstancedMesh, tek çizim çağrısı
  *  ve ortak malzeme. Eskiden her parça ayrı ağ + ayrı malzeme idi (4 dolapta 100 ağ, 100 malzeme → gölge geçişiyle kare başına ~200 çağrı). */
-type ConnBatch = { key: string; geo: THREE.BufferGeometry; metal: boolean; color: string; mats: THREE.Matrix4[] };
+type ConnBatch = { key: string; geo: THREE.BufferGeometry; metal: boolean; color: string; mats: THREE.Matrix4[]; /** örnek başına: takıldığı panel · birleşimin öteki paneli */ owners: string[]; mates: string[] };
+const CONN_HIDDEN = new THREE.Matrix4().makeScale(0, 0, 0), _connM = new THREE.Matrix4(), _connS = new THREE.Matrix4();
 function ConnectorParts({ shape, xray }: { shape: { id: string }; xray: boolean }) {
   const { shapes, virtualFaces, panelGroups, connectors, panelTypeConfig, accessoryLayers } =
     useStoreFields('shapes', 'virtualFaces', 'panelGroups', 'connectors', 'panelTypeConfig', 'accessoryLayers');
   const [tick, setTick] = useState(0);
   useEffect(() => onAccessoryGeometry(() => setTick(t => t + 1)), []);
-  // Birleşimler sahne DURUNCA okunur: motorun her panel yazımında yeniden hesaplanmaz, paneller uçuşurken bağlayıcılar havada durmaz.
+  // Birleşimler motorun işi BİTİNCE okunur (her panel yazımında yeniden hesaplanmaz). Sahnenin durulması beklenmez: yeni yerleşen panelin
+  // bağlayıcıları onun giriş animasyonuyla birlikte gelir (ConnInstances ↔ `entering`), havada durmaz.
   const [items, setItems] = useState<ConnPartInstance[]>([]);
   useEffect(() => {
     const read = () => setItems(old => { const next = connectorPartInstances(shape.id); return next.length || old.length ? next : old; });
-    if (sceneAtRest()) { read(); return; }
-    const off = onSceneRest(() => { off(); read(); });
+    if (!entryGate.busy) { read(); return; }
+    const off = onEngineIdle(() => { off(); read(); });
     return off;
   }, [shape.id, shapes, virtualFaces, panelGroups, connectors, panelTypeConfig]);
   const batches = useMemo(() => {
@@ -2523,8 +2570,9 @@ function ConnectorParts({ shape, xray }: { shape: { id: string }; xray: boolean 
       const metal = !!layer && /metal|steel|zinc|nickel/i.test(layer.name), color = layer?.color ?? LAYER_DEFAULT_COLOR;
       const key = `${it.modelId}|${metal ? 'metal' : color}`;
       let b = by.get(key);
-      if (!b) { b = { key, geo: g.geo, metal, color, mats: [] }; by.set(key, b); }
+      if (!b) { b = { key, geo: g.geo, metal, color, mats: [], owners: [], mates: [] }; by.set(key, b); }
       b.mats.push(new THREE.Matrix4().compose(p.set(...it.pos), q.set(...it.quat), sc.set(...(it.scale ?? [1, 1, 1]))));
+      b.owners.push(it.owner); b.mates.push(it.mate);
     }
     return [...by.values()];
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -2536,8 +2584,28 @@ function ConnInstances({ b, xray }: { b: ConnBatch; xray: boolean }) {
   const ref = useRef<THREE.InstancedMesh>(null);
   useLayoutEffect(() => {
     const m = ref.current; if (!m) return;
-    b.mats.forEach((x, i) => m.setMatrixAt(i, x));
+    const offs: Array<() => void> = [];
+    b.mats.forEach((x, i) => {
+      // Paneli (yoksa birleşimin öteki paneli) hâlâ giriyorsa: görünene dek gizli, sonra onun dönüşümüyle; yerleşince kendi yerinde.
+      const rec = entering.get(b.owners[i]) ?? entering.get(b.mates[i]);
+      if (!rec) { m.setMatrixAt(i, x); return; }
+      const e = x.elements, f = (r: EntryRec | null) => {
+        if (!r) m.setMatrixAt(i, x);
+        else {
+          // Oluşma cephesi parçanın yerinden geçerken 12 mm'lik bantta büyüyerek belirir.
+          const d = r.cut ? e[12] * r.cut.axis.x + e[13] * r.cut.axis.y + e[14] * r.cut.axis.z : 0;
+          const k = r.cut ? Math.min(1, Math.max(0, Math.min(r.cut.hi - d, d - r.cut.lo) / 12)) : r.k;
+          _connM.multiplyMatrices(r.m, x);
+          if (k < 1) _connM.multiply(_connS.makeScale(k, k, k));
+          m.setMatrixAt(i, _connM);
+        }
+        m.instanceMatrix.needsUpdate = true;
+      };
+      if (rec.shown) f(rec); else m.setMatrixAt(i, CONN_HIDDEN);
+      rec.fol.add(f); offs.push(() => rec.fol.delete(f));
+    });
     m.count = b.mats.length; m.instanceMatrix.needsUpdate = true; m.computeBoundingSphere();
+    return () => { for (const off of offs) off(); };
   }, [b]);
   return (
     <instancedMesh ref={ref} args={[b.geo, undefined, b.mats.length]} raycast={noRaycast} castShadow={!xray} frustumCulled={false}>

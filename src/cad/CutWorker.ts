@@ -31,6 +31,14 @@ export type CutBox = { min: V3; max: V3 };
 export interface BrepTriInfo { tri: Int32Array; curved: Uint8Array; keys: string[]; /** köşe başına GERÇEK yüzey normali (OCC) — eğri yüzde fasetanınki değil */ normals?: Float32Array }
 
 // ───────── B-Rep yüz eşlemesi ─────────
+/** Silindir yüzeyinin anahtarı: eksen yönü işaretsiz, eksen noktası eksen üzerinde orijine en yakın nokta → aynı silindir aynı anahtarı verir.
+ *  (`d`, `o` yerinde değiştirilir.) */
+function cylinderKey(r: number, d: THREE.Vector3, o: THREE.Vector3): string {
+  if (d.x < -1e-6 || (Math.abs(d.x) <= 1e-6 && (d.y < -1e-6 || (Math.abs(d.y) <= 1e-6 && d.z < 0)))) d.negate();
+  o.addScaledVector(d, -o.dot(d));
+  const q = (x: number) => (Math.round(x * 100) / 100 || 0).toFixed(2);
+  return `c${q(r)}|${q(d.x)},${q(d.y)},${q(d.z)}|${q(o.x)},${q(o.y)},${q(o.z)}`;
+}
 /** Eğri yüzeyin kimliği: silindirde eksen + yarıçap (dikişle / kesimle ikiye bölünen aynı silindir tek yüz sayılır); ötekilerde yüzün kendisi. */
 export function surfaceKeyOf(oc: Occ, face: OccShape, type: string, index: number): string {
   if (type !== 'CYLINDRE') return `f${index}`;
@@ -38,13 +46,7 @@ export function surfaceKeyOf(oc: Occ, face: OccShape, type: string, index: numbe
   try {
     ad = new oc.BRepAdaptor_Surface_2(face.wrapped, true);
     const cyl = ad.Cylinder(), ax = cyl.Axis(), loc = ax.Location(), dir = ax.Direction(), r = cyl.Radius();
-    let d = new THREE.Vector3(dir.X(), dir.Y(), dir.Z());
-    const o = new THREE.Vector3(loc.X(), loc.Y(), loc.Z());
-    // Eksen yönü işaretsiz, eksen noktası eksen üzerinde orijine en yakın nokta → aynı silindir aynı anahtarı verir.
-    if (d.x < -1e-6 || (Math.abs(d.x) <= 1e-6 && (d.y < -1e-6 || (Math.abs(d.y) <= 1e-6 && d.z < 0)))) d = d.negate();
-    o.addScaledVector(d, -o.dot(d));
-    const q = (x: number) => (Math.round(x * 100) / 100 || 0).toFixed(2);
-    return `c${q(r)}|${q(d.x)},${q(d.y)},${q(d.z)}|${q(o.x)},${q(o.y)},${q(o.z)}`;
+    return cylinderKey(r, new THREE.Vector3(dir.X(), dir.Y(), dir.Z()), new THREE.Vector3(loc.X(), loc.Y(), loc.Z()));
   } catch { return `f${index}`; }
   finally { try { ad?.delete(); } catch { /* sarmalayıcı zaten bırakılmış */ } }
 }
@@ -268,6 +270,190 @@ export function cutBySpecs(oc: Occ, rp: OccShape, specs: ToolSpec[], pb: CutBox,
   let cut = rp, n = 0;
   for (const t of tools) { try { const c = cut.cut(t); if (sane(c)) { cut = c; n++; } } catch { /* kesilemeyen araç atlanır */ } }
   return n ? cut : null;
+}
+
+// ───────── HIZLI AĞ KESİMİ (yalnız ana iş parçacığı; çekirdek: MeshKernel) ─────────
+/* DELİKLER PANELLE AYNI ANDA (Goker, 23 Ara 2026: "delik yerlerini oluşturacağım diye bağlayıcılar ve paneller epey yavaş yerleşiyor; bağlayıcı
+   panelle beraber, yavaş olduğunu anlamayacağım şekilde yerleşsin"). OCC boolean'ı panel başına 100–300 ms sürer: işçide de olsa delikler
+   panelden 1–3 sn SONRA beliriyordu. Burada AYNI kesiciler panelin GÖRÜNTÜ AĞINDAN kesilir (üçgen ağ boolean'ı; ölçülen: panel başına 2–8 ms,
+   80 delikli panel 36 ms — OCC'de 500 ms) → panel sahneye ilk yazımda delikleriyle girer. KESİN KATI (B-Rep) yolu değişmedi: aynı tek boolean arka planda işçide yapılır, sahne
+   durulunca yerine konur — son durum eskisiyle birebir aynıdır.
+   Görüntü farkı olmasın diye: çember bölüntüsü OCC'nin ağıyla aynı sayıda ve aynı başlangıç yönünde (`circleSegs`, `ax2X`); köşeler yüz
+   yüz ayrılır (düz yüz keskin, silindir duvarı yumuşak — OCC ağındaki gibi); üçgen → yüzey eşlemesi (`BrepTriInfo`) de yazılır.
+   Kesici yüzleri çekirdeğe yüz kimliğiyle verilir; çıkan her üçgenin hangi yüzden geldiği bu kimlikten okunur (geometriyle tahmin yok).
+   null döner (panel eskisi gibi deliksiz yazılır, delikler işçiden gelir): çekirdek yüklenmedi · ağ kapalı değil · sonuç panel kutusundan saptı. */
+type MeshKernelApi = import('./MeshKernel').MeshKernel;
+let _mk: MeshKernelApi | null = null, _mkLoad: Promise<boolean> | null = null;
+/** Ağ çekirdeğini yükler (açılışta bir kez; 0,6 MB). Yüklenemezse false — program eski yolla çalışır. */
+export function initMeshCut(): Promise<boolean> {
+  return (_mkLoad ??= import('./MeshKernel').then(m => m.default()).then(k => {
+    _mk = k;
+    // Isınma: ilk kesim derlenmemiş kodla ~25 ms sürer; küçük bir deneme kesimi açılışta, arka planda yapılır.
+    cutMeshBySpecs(new THREE.BoxGeometry(20, 20, 20).translate(10, 10, 10), [{ k: 'cyl', start: [10, -1, 10], dir: [0, 1, 0], r: 3, len: 10 }], { min: [0, 0, 0], max: [20, 20, 20] })?.dispose();
+    return true;
+  })
+    .catch(err => { console.warn('[YAGO][KESİM] ağ çekirdeği yüklenemedi, delikler işçiden gelecek:', (err as Error)?.message ?? err); return false; }));
+}
+export const meshCutReady = (): boolean => !!_mk;
+/** Çemberin kenar sayısı: OCC ağının bölüntüsü (ölçüldü: Ø5 → 16, Ø8 → 20, Ø15 → 28 = sehim 0,05 mm). */
+const circleSegs = (r: number): number => Math.max(8, Math.ceil(Math.PI / Math.acos(1 - Math.min(0.5, 0.05 / r))));
+/** OCC'nin eksenden X yönü seçimi (gp_Ax2): çemberin ilk köşesi bu yönde → ağ çekirdeğinin çemberi OCC'ninkiyle aynı köşelere düşer. */
+function ax2X(v: THREE.Vector3): THREE.Vector3 {
+  const A = v.x, B = v.y, C = v.z, a = Math.abs(A), b = Math.abs(B), c = Math.abs(C);
+  const d = b <= a && b <= c ? (a > c ? new THREE.Vector3(-C, 0, A) : new THREE.Vector3(C, 0, -A))
+    : a <= b && a <= c ? (b > c ? new THREE.Vector3(0, -C, B) : new THREE.Vector3(0, C, -B))
+      : a > b ? new THREE.Vector3(-B, A, 0) : new THREE.Vector3(B, -A, 0);
+  return d.normalize();
+}
+/** Kesicinin kapalı ağı + yüz kimlikleri (`face[t]` = `info` dizisindeki sıra). Köşeler paylaşımlı (kapalı ağ).
+ *  `core` = halkanın iç dolgusu: kendinden önceki kesiciden ÇIKARILIR (panelde kalır). */
+interface ToolMesh { v: number[]; t: number[]; face: number[]; core?: boolean }
+type FaceInfo = { key: string; curved: 0 | 1 };
+const _q2 = (x: number) => (Math.round(x * 100) / 100 || 0).toFixed(2);
+/** Tariften kesici ağları (birim → kanonik parçalar + `m` dönüşümü, OCC yoluyla aynı). `M` = uygulanacak katı dönüşüm (yoksa birim). */
+function toolMeshes(spec: ToolSpec, info: FaceInfo[], out: ToolMesh[], M: THREE.Matrix4 | null = null): void {
+  const P = (x: number, y: number, z: number): THREE.Vector3 => { const p = new THREE.Vector3(x, y, z); return M ? p.applyMatrix4(M) : p; };
+  const D = (d: THREE.Vector3): THREE.Vector3 => (M ? d.transformDirection(M) : d);
+  const flat = (tag: string): number => info.push({ key: `t${info.length}${tag}`, curved: 0 }) - 1;
+  /** Silindir (start'tan dir boyunca len): duvar tek yüz, iki kapak. */
+  const cylinder = (start: V3, dir: V3, r: number, len: number): ToolMesh => {
+    const z = new THREE.Vector3(...dir).normalize(), x = ax2X(z), y = new THREE.Vector3().crossVectors(z, x), n = circleSegs(r);
+    const tm: ToolMesh = { v: [], t: [], face: [] };
+    for (const h of [0, len]) for (let i = 0; i < n; i++) {
+      const a = (2 * Math.PI * i) / n, c = Math.cos(a) * r, s = Math.sin(a) * r;
+      const p = P(start[0] + x.x * c + y.x * s + z.x * h, start[1] + x.y * c + y.y * s + z.y * h, start[2] + x.z * c + y.z * s + z.z * h);
+      tm.v.push(p.x, p.y, p.z);
+    }
+    const o = P(start[0], start[1], start[2]), dW = D(z.clone());
+    const wall = info.push({ key: cylinderKey(r, dW.clone(), o.clone()), curved: 1 }) - 1, capA = flat('a'), capB = flat('b');
+    for (let i = 0; i < n; i++) {
+      const j = (i + 1) % n;
+      tm.t.push(i, j, n + j, i, n + j, n + i); tm.face.push(wall, wall);
+      if (i > 0 && i < n - 1) { tm.t.push(0, j, i, n, n + i, n + j); tm.face.push(capA, capB); }
+    }
+    return tm;
+  };
+  switch (spec.k) {
+    case 'cyl': out.push(cylinder(spec.start, spec.dir, spec.r, spec.len)); return;
+    case 'ring': {
+      out.push(cylinder(spec.start, spec.dir, spec.rOut, spec.len));
+      if (spec.rIn > 0.05) out.push({ ...cylinder(spec.start, spec.dir, spec.rIn, spec.len), core: true });
+      return;
+    }
+    case 'box': {
+      const [x0, y0, z0] = spec.min, [x1, y1, z1] = spec.max, tm: ToolMesh = { v: [], t: [], face: [] };
+      for (const [x, y, z] of [[x0, y0, z0], [x1, y0, z0], [x1, y1, z0], [x0, y1, z0], [x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1]]) { const p = P(x, y, z); tm.v.push(p.x, p.y, p.z); }
+      for (const [a, b, c, d] of [[0, 3, 2, 1], [4, 5, 6, 7], [0, 1, 5, 4], [2, 3, 7, 6], [1, 2, 6, 5], [3, 0, 4, 7]]) { const f = flat('q'); tm.t.push(a, b, c, a, c, d); tm.face.push(f, f); }
+      out.push(tm); return;
+    }
+    case 'prism': {
+      // prismTool ile aynı kurulum: çokgen yüzeyin `lift` dışından başlar, malzemeye doğru `len` iner.
+      const n = new THREE.Vector3(...spec.nOut).normalize(), Q = spec.pts.map(p => new THREE.Vector3(...p));
+      const clean = Q.filter((p, i) => p.distanceTo(Q[(i + Q.length - 1) % Q.length]) > 1e-4);
+      if (clean.length < 3) return;
+      const u = clean[1].clone().sub(clean[0]).projectOnPlane(n).normalize(), w = new THREE.Vector3().crossVectors(n, u);
+      let uv = clean.map(p => { const d = p.clone().sub(clean[0]); return new THREE.Vector2(d.dot(u), d.dot(w)); });
+      let ring = clean;
+      if (THREE.ShapeUtils.area(uv) < 0) { uv = [...uv].reverse(); ring = [...clean].reverse(); }   // (u, w) düzleminde saat yönünün tersi = dış normal +n
+      const m = ring.length, tm: ToolMesh = { v: [], t: [], face: [] };
+      for (const h of [spec.lift, -spec.len]) for (const p of ring) { const q = P(p.x + n.x * h, p.y + n.y * h, p.z + n.z * h); tm.v.push(q.x, q.y, q.z); }
+      const top = flat('a'), bot = flat('b');
+      for (const [a, b0, c0] of THREE.ShapeUtils.triangulateShape(uv, [])) {
+        // Üst kapak +n'ye bakar: üçgen (u, w) düzleminde saat yönünün tersine çevrilir.
+        const ccw = (uv[b0].x - uv[a].x) * (uv[c0].y - uv[a].y) - (uv[b0].y - uv[a].y) * (uv[c0].x - uv[a].x) > 0, b = ccw ? b0 : c0, c = ccw ? c0 : b0;
+        tm.t.push(a, b, c, m + a, m + c, m + b); tm.face.push(top, bot);
+      }
+      for (let i = 0; i < m; i++) { const j = (i + 1) % m, f = flat('s'); tm.t.push(i, m + i, m + j, i, m + j, j); tm.face.push(f, f); }
+      out.push(tm); return;
+    }
+    case 'unit': {
+      const m = spec.m, U = new THREE.Matrix4().set(m[0], m[1], m[2], m[3], m[4], m[5], m[6], m[7], m[8], m[9], m[10], m[11], 0, 0, 0, 1);
+      for (const p of spec.parts) toolMeshes(p, info, out, M ? M.clone().multiply(U) : U);
+      return;
+    }
+  }
+}
+/** Panelin görüntü ağından kesicileri çıkarır (ağ boolean'ı). Sonuç: delikli görüntü ağı (konum + normal + indeks + yüzey eşlemesi) ya da null. */
+export function cutMeshBySpecs(geo: THREE.BufferGeometry, specs: ToolSpec[], pb: CutBox): THREE.BufferGeometry | null {
+  const mk = _mk, pos = geo.getAttribute('position') as THREE.BufferAttribute | undefined, index = geo.getIndex();
+  if (!mk || !pos || !index || !specs.length) return null;
+  const trash: Array<{ delete: () => void }> = [];
+  const keep = <T extends { delete: () => void }>(x: T): T => { trash.push(x); return x; };
+  try {
+    const nTri = index.count / 3, brep = geo.userData?.brep as BrepTriInfo | undefined, info: FaceInfo[] = [];
+    // Taban yüzleri: B-Rep eşlemesi varsa o (düz / eğri ayrımı korunur), yoksa üçgenin düzlemi.
+    const faceID = new Uint32Array(nTri);
+    if (brep && brep.tri.length === nTri) { brep.keys.forEach((key, i) => info.push({ key, curved: brep.curved[i] ? 1 : 0 })); faceID.set(brep.tri); }
+    else {
+      const ids = new Map<string, number>(), a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3(), nrm = new THREE.Vector3();
+      for (let t = 0; t < nTri; t++) {
+        a.fromBufferAttribute(pos, index.getX(t * 3)); b.fromBufferAttribute(pos, index.getX(t * 3 + 1)); c.fromBufferAttribute(pos, index.getX(t * 3 + 2));
+        nrm.crossVectors(b.sub(a), c.sub(a)).normalize();
+        const key = `p${_q2(nrm.x)},${_q2(nrm.y)},${_q2(nrm.z)}|${(Math.round(nrm.dot(a) * 10) / 10 || 0).toFixed(1)}`;
+        let id = ids.get(key);
+        if (id === undefined) { id = info.push({ key, curved: 0 }) - 1; ids.set(key, id); }
+        faceID[t] = id;
+      }
+    }
+    const solidOf = (v: ArrayLike<number>, t: ArrayLike<number>, face: ArrayLike<number>, merge: boolean) => {
+      const mesh = new mk.Mesh({ numProp: 3, vertProperties: Float32Array.from(v), triVerts: Uint32Array.from(t), faceID: Uint32Array.from(face) });
+      return keep(new mk.Manifold(merge ? mesh.merge() : mesh));
+    };
+    // OCC ağında her yüzün kendi köşeleri vardır: çakışan köşeler birleştirilerek kapalı ağ kurulur (kapalı değilse hata → null).
+    const base = solidOf(pos.array as ArrayLike<number>, index.array, faceID, true);
+    if (!(base.volume() > 0)) return null;
+    const tools: ToolMesh[] = [];
+    for (const s of specs) { try { toolMeshes(s, info, tools); } catch { /* bozuk kesici atlanır (OCC yolundaki gibi) */ } }
+    if (!tools.length) return null;
+    // TEK işlem: taban − (bütün kesiciler). Kesiciler tek tek, ara sonuçlar elde tutularak çıkarılırsa çekirdek zinciri birleştiremez, her adımda
+    // büyüyen ağı yeniden keser (ölçüldü: 80 delik 250 ms; tek işlemde 30 ms).
+    const solids = [base];
+    for (let i = 0; i < tools.length; i++) {
+      let tool = solidOf(tools[i].v, tools[i].t, tools[i].face, false);
+      // Halka: dış silindirden iç silindir çıkarılır, kalan kesilir (iç dolgu panelde kalır).
+      const next = tools[i + 1];
+      if (next?.core) { tool = keep(tool.subtract(solidOf(next.v, next.t, next.face, false))); i++; }
+      solids.push(tool);
+    }
+    const m = keep(mk.Manifold.difference(solids)).getMesh(), V = m.vertProperties, T = m.triVerts, F = m.faceID, np = m.numProp, outTri = T.length / 3;
+    if (!outTri || F.length !== outTri) return null;
+    // Köşeler yüz yüz ayrılır (aynı anahtarlı yüzler — aynı eksenli silindir parçaları — tek yüz): düz yüz keskin, eğri yüz yumuşak gölgelenir.
+    const groupOf = new Map<string, number>(), keys: string[] = [], curved: number[] = [], byFace = new Int32Array(info.length).fill(-1);
+    const tri = new Int32Array(outTri), vertAt = new Map<number, number>(), P: number[] = [], I = new Uint32Array(T.length);
+    const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+    for (let t = 0; t < outTri; t++) {
+      const f = F[t]; if (f >= info.length) return null;
+      let g = byFace[f];
+      if (g < 0) {
+        const fi = info[f]; g = groupOf.get(fi.key) ?? -1;
+        if (g < 0) { g = keys.push(fi.key) - 1; curved.push(fi.curved); groupOf.set(fi.key, g); }
+        byFace[f] = g;
+      }
+      tri[t] = g;
+      for (let c = 0; c < 3; c++) {
+        const v = T[t * 3 + c], k = v * 65536 + g;
+        let at = vertAt.get(k);
+        if (at === undefined) {
+          at = P.length / 3; vertAt.set(k, at);
+          for (let x = 0; x < 3; x++) { const val = V[v * np + x]; P.push(val); if (val < lo[x]) lo[x] = val; if (val > hi[x]) hi[x] = val; }
+        }
+        I[t * 3 + c] = at;
+      }
+    }
+    // Sonuç panelin kutusunda kalmalı (OCC yolundaki `sane` denetimi).
+    if (![0, 1, 2].every(x => Math.abs(lo[x] - pb.min[x]) < 1 && Math.abs(hi[x] - pb.max[x]) < 1)) return null;
+    const out = new THREE.BufferGeometry();
+    out.setAttribute('position', new THREE.BufferAttribute(Float32Array.from(P), 3));
+    out.setIndex(new THREE.BufferAttribute(P.length / 3 >= 65535 ? I : Uint16Array.from(I), 1));
+    out.userData.brep = { tri, curved: Uint8Array.from(curved), keys } satisfies BrepTriInfo;
+    out.computeVertexNormals();
+    out.computeBoundingBox();
+    out.computeBoundingSphere();
+    return out;
+  } catch (err) {
+    console.warn('[YAGO][KESİM] hızlı ağ kesimi yapılamadı, delikler işçiden gelecek:', (err as Error)?.message ?? err);
+    return null;
+  } finally { for (const x of trash) { try { x.delete(); } catch { /* bırakılmış */ } } }
 }
 
 // ───────── İşçi iletisi ─────────

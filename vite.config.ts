@@ -69,6 +69,8 @@ export default defineConfig({
        da yazılır. drei'den yalnız kullanılan bileşenlerin kendi dosyaları alınır: bütün paket (video, yüz izleme, istatistik …) paketlenmez. */
     include: [
       'react', 'react/jsx-runtime', 'react/jsx-dev-runtime', 'react-dom', 'react-dom/client', 'zustand', 'zustand/react/shallow', 'lucide-react',
+      // Ağ çekirdeği (delikleri görüntü ağından keser — src/cad/MeshKernel.ts): çizim açılırken yüklenir.
+      'manifold-3d',
       'three', '@react-three/fiber',
       '@react-three/drei/core/Line', '@react-three/drei/web/Html', '@react-three/drei/core/OrbitControls', '@react-three/drei/core/GizmoHelper',
       '@react-three/drei/core/TransformControls', '@react-three/drei/core/PerspectiveCamera', '@react-three/drei/core/OrthographicCamera',
