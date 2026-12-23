@@ -1008,7 +1008,7 @@ function useModeGuide(): SceneToolStatus | null {
 
 /** Araç yokken: seçime göre bir sonraki doğal adım (soluk, tek satır). Çizim yüzündeyken yok (çizimin kendi satırı var). */
 function useIdleHint(): string | null {
-  const s = useStoreFields('shapes', 'selectedShapeId', 'panelSelectMode', 'selectedPanelRow', 'focusId', 'tempBodyId', 'activeTool');
+  const s = useStoreFields('shapes', 'selectedShapeId', 'panelSelectMode', 'selectedPanelRow', 'focusId', 'tempBodyId', 'activeTool', 'panelPick');
   const sketching = useDraft(d => d.activePlane !== 'ground' || !!d.session);
   if (sketching) return null;
   if (!s.shapes.length) return 'Add a body from the toolbar to start';
@@ -1017,7 +1017,7 @@ function useIdleHint(): string | null {
   if (!s.panelSelectMode) return s.activeTool === Tool.MOVE && s.tempBodyId !== s.selectedShapeId ? 'Click or drag an arrow to move it · right-click for more · double-click to edit its panels'
     : 'Module selected · right-click for move, copy and more · double-click to edit its panels';
   if (!s.selectedPanelRow) return s.tempBodyId ? 'Click a panel to work on it · Save or Cancel in the panel' : s.focusId ? 'Click a panel to work on it · Esc to leave' : 'Click a panel to work on it';
-  if (typeof s.selectedPanelRow === 'string' && s.selectedPanelRow.startsWith('vf-')) return null;
+  if (s.panelPick) return s.panelPick.ids.length > 1 ? 'Click again for the piece behind · click a picture to choose it' : 'Click its picture to open it';
   return null;
 }
 
@@ -1728,7 +1728,7 @@ export const Toolbar: React.FC<{ onOpenCatalog: () => void }> = ({ onOpenCatalog
 const SelectModeSeg: React.FC<{ panel: boolean; compact: boolean; onPick: (panel: boolean) => void }> = ({ panel, compact, onPick }) => (
   <div role="radiogroup" aria-label="What a click selects" style={{ display: 'flex', gap: 2 }}>
     {([[false, 'Module', '#c2410c', '#fff1e6', 'rgba(234,88,12,0.30)', 'Click selects the whole module · double-click it to edit its panels'],
-      [true, 'Panel', '#24506e', '#e6eff6', 'rgba(58,124,165,0.36)', 'Click selects a single panel']] as const).map(([v, label, ink, bg, ring, tip]) => {
+      [true, 'Panel', '#c2410c', '#fff1e6', 'rgba(234,88,12,0.30)', 'Click selects a single panel · click again for the one behind it']] as const).map(([v, label, ink, bg, ring, tip]) => {
       const on = panel === v;
       return (
         <button key={label} type="button" role="radio" aria-checked={on} title={tip} data-select-mode={label.toLowerCase()} onClick={() => { if (!on) onPick(v); }}

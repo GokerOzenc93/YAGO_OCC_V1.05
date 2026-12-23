@@ -1157,6 +1157,12 @@ export type SceneToolStatus = {
 };
 export type RefFacePick = { panelId: string; faceGroupIndex: number; normalWorld: Vec3; pointWorld: Vec3; /** eğri (bombeli) yüz: yalnız panel Extrude / Dimensions edit referansı */ curved?: boolean };
 
+export interface PanelPick {
+  shapeId: string; /** panel yüzleri (VF kimliği), ışın sırasıyla */ ids: string[]; /** seçili olan */ at: number;
+  /** tıklanan nokta (dünya) */ p: [number, number, number];
+  /** dolabın yanındaki resim şeridi görünüyor (boşluğa tıkta kapanır; listedeki çerçeveler kalır) */ open: boolean;
+}
+
 export interface AppState {
   shapes: Shape[];
   addShape: (shape: Shape) => void;
@@ -1183,6 +1189,11 @@ export interface AppState {
   selectedPanelRowParentId: string | null;
   setSelectedPanelRow: (i: number | string | null, parentId?: string | null) => void;
   panelSelectMode: boolean; setPanelSelectMode: (b: boolean) => void;
+  /** Panel kipinde tıklanan noktanın ALTINDAKİ bütün parçalar (önden arkaya). Doluyken liste açık kalır (kart açılmaz), adaylar çerçevelenir;
+   *  başka her seçim bunu düşürür (NO_GROUP_SEL). */
+  panelPick: PanelPick | null; pickPanel: (p: PanelPick) => void; hidePanelPick: () => void;
+  /** Aday resmin üzerine gelindi: o parça sahnede önizlenir. */
+  panelPickHover: string | null; setPanelPickHover: (vfId: string | null) => void;
   /** ODAK: çift tıklanan modül sahnede yalnız kalır (ötekiler flulaşır — Scene.MainPass). `null` = odak yok. */
   focusId: string | null; setFocus: (id: string | null) => void;
   /** Odakta sahnenin gerisi: true = kamera odağı dışında (flu + loş), false = olduğu gibi net. Düzenleme ikisinde de açık kalır; tercih saklanır. */
@@ -1685,7 +1696,7 @@ const pickModesOff = () => ({
 const upsertById = <T extends { id: string }>(list: T[], item: T): T[] =>
   list.some(x => x.id === item.id) ? list.map(x => (x.id === item.id ? item : x)) : [...list, item];
 /** Panel satırı / raf / kapak / arkalık seçimi karşılıklı dışlayıcı. */
-const NO_GROUP_SEL = { selectedPanelRow: null, selectedPanelGroupId: null, selectedDoorGroupId: null, selectedBackGroupId: null };
+const NO_GROUP_SEL = { selectedPanelRow: null, selectedPanelGroupId: null, selectedDoorGroupId: null, selectedBackGroupId: null, panelPick: null, panelPickHover: null };
 
 export const useAppStore = create<AppState>((set, get) => ({
   shapes: [],
@@ -1781,7 +1792,11 @@ export const useAppStore = create<AppState>((set, get) => ({
   showOutlines: readOutlinePref(), setShowOutlines: (b) => { writeOutlinePref(b); set({ showOutlines: b }); },
   selectedPanelRow: null, selectedPanelRowParentId: null,
   // Tek panel seçimi grup seçimini düşürür (ikisi aynı anda olmaz).
-  setSelectedPanelRow: (i, parentId) => set({ ...(i !== null ? NO_GROUP_SEL : {}), selectedPanelRow: i, selectedPanelRowParentId: parentId || null }),
+  setSelectedPanelRow: (i, parentId) => set({ ...(i !== null ? NO_GROUP_SEL : { panelPick: null, panelPickHover: null }), selectedPanelRow: i, selectedPanelRowParentId: parentId || null }),
+  panelPick: null, panelPickHover: null,
+  pickPanel: (p) => set({ ...NO_GROUP_SEL, panelPick: p, selectedPanelRow: `vf-${p.ids[p.at]}`, selectedPanelRowParentId: p.shapeId }),
+  hidePanelPick: () => set((s) => (s.panelPick?.open ? { panelPick: { ...s.panelPick, open: false }, panelPickHover: null } : s)),
+  setPanelPickHover: (id) => set((s) => (s.panelPickHover === id ? s : { panelPickHover: id })),
   panelSelectMode: false,
   // Modül kipine dönmek odağı da bırakır (katalogdaki modül düzenlenirken odak kalır: sahnede ondan başka iş yok).
   setPanelSelectMode: (b) => set((s) => ({ ...NO_GROUP_SEL, panelSelectMode: b, selectedPanelRowParentId: null, focusId: b || s.tempBodyId ? s.focusId : null })),

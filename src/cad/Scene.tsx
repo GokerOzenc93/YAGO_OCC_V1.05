@@ -71,18 +71,19 @@ const PANEL_COLORS = {
   edge: { default: '#5b6470' },
 } as const;
 
-/** Seçim tonu: çelik mavisi panel rengiyle `mix` oranında; seçili panelin emissive'i koyulaşır (beyaza yıkanmasın). Açılış işareti nötr gri. */
+/** SEÇİLİ PANEL modülle AYNI turuncu (Goker, 23 Ara 2026: "panel seçimi de modül seçimi gibi turuncu olsun"). Açılış işareti nötr gri.
+ *  `through`: tıklanan yerin altındakiler gezilirken seçili parça önündekilerin ARKASINDAN da görünür (dolgu + kenar, derinlik testsiz). */
 const PANEL_SELECT = {
-  tint: '#4a7fae', mix: 0.7, emissive: '#141c24',
-  edge: '#24506e', edgeExtra: 0.8,
+  tint: '#dd6420', mix: 0.74, emissive: '#000000',
+  edge: '#b4460f', edgeExtra: 0.8, through: { fill: 0.3, hoverFill: 0.2, line: '#ea580c', width: 2.2 },
 } as const;
-/** SEÇİLİ MODÜL (Modül kipi): bloğun tamamı marka turuncusuna çalar, dış hattı kalın turuncu — seçili PANELİN çelik mavisinden bir bakışta ayrılır. */
+/** SEÇİLİ MODÜL (Modül kipi): bloğun tamamı marka turuncusuna çalar, dış hattı kalın turuncu. */
 const MODULE_SELECT = { tint: '#dd6420', mix: 0.74, emissive: '#000000', edge: '#b4460f', outline: '#ea580c', width: 2.6, fill: 0.13 } as const;
 /** Panel kipinde imlecin altındaki (henüz seçilmemiş) panel: seçim renginin çok açığı. */
-const PANEL_HOVER = { mix: 0.2, edge: '#4a7fae' } as const;
+const PANEL_HOVER = { mix: 0.2, edge: '#ea580c' } as const;
 const DOOR_SWING = {
   idle: '#9a9389', idleWidth: 0.75,
-  active: '#24506e', activeWidth: 1.0,
+  active: '#b4460f', activeWidth: 1.0,
 } as const;
 const SELECT_TINT = new THREE.Color(PANEL_SELECT.tint);
 const tintedPanelColor = (base: string | undefined, mix: number = PANEL_SELECT.mix) => `#${new THREE.Color(base || '#ffffff').lerp(SELECT_TINT, mix).getHexString()}`;
@@ -243,6 +244,28 @@ export function enterBodyEdit(bodyId: string) {
   if (!st.drawerEdit && st.viewMode !== ViewMode.RENDER) { setSpaceOpen(false); setCatOpen(false); st.setFocus(bodyId); }
   st.requestSidebarOpen();
 }
+/** TIKLANAN YERİN ALTINDAKİ PARÇALAR (Goker, 23 Ara 2026): ışının geçtiği, aynı modüle ait bütün paneller önden arkaya sıralanır. İlk tık en öndekini
+ *  seçer; aynı yere tıklamaya devam ettikçe bir arkadakine geçilir, sondan başa döner. Resimleri dolabın yanında (ModuleTools.PanelPickStrip),
+ *  çerçeveleri parça listesinde (Assembly). */
+export const pickPos = { /** tıklanan noktanın ekrandaki şimdiki yeri (PanelPickWatch günceller) */ x: 0, y: 0 };
+const PICK_SAME_PX = 22;
+function pickPanelsAt(e: ThreeEvent<MouseEvent>, bodyId: string, frontVf: string): void {
+  const st = useAppStore.getState(), known = new Set(st.virtualFaces.filter(f => f.shapeId === bodyId).map(f => f.id)), ids = known.has(frontVf) ? [frontVf] : [];
+  for (const h of e.intersections) {
+    let o: THREE.Object3D | null = h.object;
+    while (o && !o.name.startsWith('shape-')) o = o.parent;
+    const s = o ? shapeById(o.name.slice(6), st.shapes) : undefined, vf = s?.type === 'panel' && s.parameters?.parentShapeId === bodyId ? s.parameters.virtualFaceId as string | undefined : undefined;
+    if (vf && known.has(vf) && !ids.includes(vf)) ids.push(vf);   // listede satırı olmayan parça aday değildir
+  }
+  if (!ids.length) return;
+  const { clientX: x, clientY: y } = e.nativeEvent, k = st.panelPick;
+  const again = !!k && k.open && k.shapeId === bodyId && k.ids.length === ids.length && ids.every(id => k.ids.includes(id)) && Math.hypot(x - pickPos.x, y - pickPos.y) <= PICK_SAME_PX;
+  if (again) { st.pickPanel({ ...k, at: (k.at + 1) % ids.length }); return; }
+  pickPos.x = x; pickPos.y = y;
+  st.pickPanel({ shapeId: bodyId, ids, at: 0, p: e.point.toArray() as Vec3, open: true });
+}
+/** Panel kipinde art arda tıklama parçaları gezer: ikinci tık "çift tık" sayılıp odağa girilmesin (kamera kıpırdar, sıra bozulurdu). */
+const pickingPanels = (): boolean => { const st = useAppStore.getState(); return st.panelSelectMode && !!st.panelPick; };
 /** Olay noktası şeklin yerel uzayında. */
 const localPointOf = (e: any, shape: any): Vec3 | null => {
   if (!e.point) return null;
@@ -642,6 +665,8 @@ function usePanelEntryAnimation(ref: React.RefObject<THREE.Group>, meshRef: Reac
 
 const NO_FACES: ReturnType<typeof getFacesAndGroups> = { faces: [], groups: [] };
 const NO_UD: Record<string, unknown> = {};
+/** Seçili parçanın öndekilerin üstüne çizilen katmanı (aday resimlerine girmez; bkz. ModuleTools › PieceShots). */
+const PICK_THROUGH = { ...RT_EDGE, pickThrough: true } as const;
 /** Giriş animasyonunun gölgelendiricisini açılışta, boşta derletir: yoksa İLK animasyon başlarken program derlenir / bağlanır (ölçülen
  *  ~300–500 ms; yazılımsal GPU'da). Panel malzemesiyle aynı tür ve ayarlar (Lambert, iki yüz, gölge) → program önbelleğine aynı anahtar. */
 export function RevealShaderWarmup() {
@@ -689,6 +714,8 @@ export const PanelDrawing: React.FC<{ shape: any; isSelected: boolean }> = React
   // Katmanın X-ray tonu yalnız o kipte okunur ("ad|renk"): katman rengi değişince panel yenilenir.
   const xrayKey = useAppStore(st => { if (st.viewMode !== ViewMode.XRAY) return ''; const L = st.accessoryLayers.find(l => l.id === layerId); return `${L?.name ?? 'body'}|${L?.color ?? CABINET_LAYERS[0].color}`; });
   const matOpen = useDraft(st => st.matOpen);
+  // Tıklanan yerin altındakiler gezilirken: seçili / resminin üzerine gelinen parça öndekilerin arkasından görünür.
+  const through = useAppStore(st => { const k = st.panelPick, id = shape.parameters?.virtualFaceId; return !k || !id ? null : st.panelPickHover === id ? 'hover' : k.ids[k.at] === id && !st.panelPickHover ? 'on' : null; });
   const draftBodyEdit = useDraft(st => st.bodyPreview?.shapeId ?? null);
 
   const params = shape.parameters;
@@ -787,7 +814,7 @@ export const PanelDrawing: React.FC<{ shape: any; isSelected: boolean }> = React
   const hostSelected = isParentSelected || (!!S.selectedShapeId && !!parentShapeId && drawerUnitHost(shapeById(parentShapeId)) === S.selectedShapeId);
   const isBlockSel = hostSelected && !S.panelSelectMode && !toolOn && !matOpen && S.viewMode !== ViewMode.RENDER && S.selectedPanelRow === null
     && !S.selectedPanelGroupId && !S.selectedDoorGroupId && !S.selectedBackGroupId;
-  const isHoverPanel = panelHover && S.panelSelectMode && !toolOn && !isPanelRowSelected && S.viewMode !== ViewMode.RENDER;
+  const isHoverPanel = (panelHover || through === 'hover') && S.panelSelectMode && !toolOn && !isPanelRowSelected && S.viewMode !== ViewMode.RENDER;
   const tone = isXray ? xrayTone(xrayKey.slice(0, xrayKey.lastIndexOf('|')), xrayKey.slice(xrayKey.lastIndexOf('|') + 1)) : null;
   const edgeColorRaw = moveRefHighlight ? moveRefCss : isDoorBoundPanel ? DOOR_COLORS.boundEdge : isSelected ? PANEL_COLORS.selected.shapeEdge
     : isPanelRowSelected ? PANEL_SELECT.edge : isGhost ? EXTRUDE_XRAY_EDGE : isBlockSel ? MODULE_SELECT.edge : isHoverPanel ? PANEL_HOVER.edge : PANEL_COLORS.edge.default;
@@ -824,14 +851,16 @@ export const PanelDrawing: React.FC<{ shape: any; isSelected: boolean }> = React
     if (host) { if (S.selectedShapeId !== host) S.selectShape(host); S.selectSecondaryShape(null); return; }
     const targetId = parentShapeId ? parentShapeId : shape.id;
     if (S.selectedShapeId !== targetId) S.selectShape(targetId);
-    if (S.panelSelectMode && parentShapeId) S.setSelectedPanelRow(virtualFaceId ? `vf-${virtualFaceId}` : null, parentShapeId);
+    // Çekmece atölyesinin kendi parça listesi var: orada tıklama eskisi gibi yalnız o paneli seçer.
+    if (S.panelSelectMode && parentShapeId && virtualFaceId && !useAppStore.getState().drawerEdit) pickPanelsAt(e, parentShapeId, virtualFaceId);
+    else if (S.panelSelectMode && parentShapeId) S.setSelectedPanelRow(virtualFaceId ? `vf-${virtualFaceId}` : null, parentShapeId);
     else if (parentShapeId) S.setSelectedPanelRow(null);
     S.selectSecondaryShape(null);
   };
 
   const meshEvents = {
     onClick: handleClick,
-    onDoubleClick: (e: any) => { e.stopPropagation(); if (parentShapeId) enterBodyEdit(drawerUnitHost(shapeById(parentShapeId)) ?? parentShapeId); },
+    onDoubleClick: (e: any) => { e.stopPropagation(); if (parentShapeId && !pickingPanels()) enterBodyEdit(drawerUnitHost(shapeById(parentShapeId)) ?? parentShapeId); },
     onPointerOver: (e: any) => {
       if (isMoveRefPickMode) { e.stopPropagation(); setMoveRefHover(true); }
       else if (S.panelSelectMode && !toolOn && e.pointerType !== 'touch') { e.stopPropagation(); setPanelHover(true); }   // Panel kipi: tıklanınca seçilecek panel önceden belli olur
@@ -845,18 +874,21 @@ export const PanelDrawing: React.FC<{ shape: any; isSelected: boolean }> = React
   const xrayOpacity = moveRefHighlight ? (isMoveRefTargetPanel ? 0.5 : 0.6) : isPanelRowSelected ? 0.5 : XRAY_MODE_PANEL_OPACITY;
   const opacity = (isXray ? xrayOpacity : isMoveRefHovered ? 0.9 : isGhost ? XRAY_PANEL_OPACITY : isMoveRefTargetPanel ? 0.55 : 1) * (isXray ? 1 : ym?.opacity ?? 1);
   const matSeeThrough = !!ym && ym.opacity < 1;
+  // Seçim / vurgu tonu olmadan görünüşü: aday resimleri paneli gerçek rengiyle çizer (ModuleTools › PieceShots).
+  const plainMesh = { plain: { color: baseColor, emissive: isXray ? '#000000' : '#2a2a2a', opacity: isXray ? XRAY_MODE_PANEL_OPACITY : ym?.opacity ?? 1 } };
+  const plainEdge = { ...RT_EDGE, plain: { color: isWireframe ? WIRE_COLOR : tone ? tone.edge : PANEL_COLORS.edge.default } };
   const edgeLine = (xray: boolean) => edgePoints && (
     <Line ref={edgeRef} points={edgePoints} segments color={edgeColor} lineWidth={xray ? edgeWidth + XRAY_EDGE.extra : edgeWidth}
       transparent={xray} opacity={1} depthTest={!xray} depthWrite={!xray}
       {...(!xray && !isWireframe ? { polygonOffset: true, polygonOffsetFactor: EDGE_OFFSET_FACTOR, polygonOffsetUnits: EDGE_OFFSET_UNITS } : {})}
-      renderOrder={xray ? XRAY_EDGE.order : EDGE_RENDER_ORDER} raycast={noRaycast} userData={RT_EDGE} />
+      renderOrder={xray ? XRAY_EDGE.order : EDGE_RENDER_ORDER} raycast={noRaycast} userData={plainEdge} />
   );
 
   return (
     <group name={`shape-${shape.id}`} position={parentPos ?? shape.position} rotation={parentRot ?? shape.rotation} scale={parentScale ?? shape.scale}>
       <group ref={animRef}>
         {!isWireframe && (
-          <mesh ref={meshRef} geometry={shape.geometry} castShadow={!isXray} receiveShadow={!isXray} {...meshEvents}>
+          <mesh ref={meshRef} geometry={shape.geometry} castShadow={!isXray} receiveShadow={!isXray} userData={plainMesh} {...meshEvents}>
             <meshLambertMaterial key={`${matTex && !tone ? 'tx' : 'pl'}${matNrm && !tone ? 'n' : ''}`} ref={rawEdgeRef} color={panelColor} map={tone ? null : matTex} normalMap={tone ? null : matNrm} normalScale={nrmScale} vertexColors emissive={emissive} emissiveIntensity={emissiveIntensity} side={THREE.DoubleSide}
               transparent={isXray || isGhost || moveRefHighlight || matSeeThrough} opacity={opacity} depthWrite={!isXray && !isGhost && !isMoveRefTargetPanel && !matSeeThrough}
               userData={ym ? { rtBase: panelRtMat(ym) } : NO_UD}
@@ -864,6 +896,12 @@ export const PanelDrawing: React.FC<{ shape: any; isSelected: boolean }> = React
           </mesh>
         )}
         {edgeLine(isXray)}
+        {through && !toolOn && S.viewMode !== ViewMode.RENDER && <>
+          <mesh geometry={shape.geometry} raycast={noRaycast} renderOrder={XRAY_EDGE.order + 2} userData={PICK_THROUGH}>
+            <meshBasicMaterial color={PANEL_SELECT.through.line} transparent opacity={through === 'on' ? PANEL_SELECT.through.fill : PANEL_SELECT.through.hoverFill} depthTest={false} depthWrite={false} toneMapped={false} />
+          </mesh>
+          {edgePoints && <Line points={edgePoints} segments color={PANEL_SELECT.through.line} lineWidth={PANEL_SELECT.through.width} transparent depthTest={false} depthWrite={false} renderOrder={XRAY_EDGE.order + 3} raycast={noRaycast} userData={PICK_THROUGH} />}
+        </>}
         {showSwing && <DoorSwingMark geometry={shape.geometry} vfId={virtualFaceId} active={isPanelRowSelected} mono={isWireframe ? WIRE_COLOR : tone ? tone.edge : undefined} />}
 
         {isFaceExtrudeTarget && (
@@ -2046,7 +2084,7 @@ export const ShapeWithTransform: React.FC<{ shape: any; isSelected: boolean; orb
             if (S.panelSelectMode || hasPanels) S.setSelectedPanelRow(null);
           }
         }}
-        onDoubleClick={(e) => { e.stopPropagation(); enterBodyEdit(shape.id); }}
+        onDoubleClick={(e) => { e.stopPropagation(); if (!pickingPanels()) enterBodyEdit(shape.id); }}
         onContextMenu={(e: any) => { if (isMoveRefPickActive) e.stopPropagation(); }}>
         {!isWireframe && !isXray && !shouldShowAsReference && (
           <>
@@ -6057,6 +6095,8 @@ const Scene: React.FC<{ /** tuvalin içine çizilecek ek katmanlar (CadApp verir
           else st.setPanelRotateMode(false);
           return;
         }
+        // Tıklanan yerin altındaki parçalar gezilirken: Esc seçimi bırakır, liste ve odak kalır.
+        if (st.panelPick) { e.preventDefault(); st.setSelectedPanelRow(null); return; }
         // Çekmece atölyesi: gövde seçili kalır (sahnede başka bir şey yok); Esc yalnız seçili parçayı bırakır.
         if (st.drawerEdit) { e.preventDefault(); st.setSelectedPanelRow(null); return; }
         // Kenar çubuğunda açık bir alt seviye (satır kartı, kütüphane düzenleyicisi …): Esc önce bir üst seviyeye döner — gövde seçili kalır.

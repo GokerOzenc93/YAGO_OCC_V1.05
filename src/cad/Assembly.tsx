@@ -603,6 +603,12 @@ export const LIST_CSS = `
 .yago-tool[aria-checked="true"] .t { opacity: .9; transform: scaleX(1); }
 .yago-tool[aria-checked="true"] .g { opacity: 0; }
 .yago-tool[data-row-tool="fit"][aria-checked="true"] .p { fill: #ffd9bf; }
+/* Sahnede tıklanan yerin altındaki parçalar: turuncu çerçeve; o an seçili olan dolu turuncu tonda. */
+.yago-row[data-row-pick] { box-shadow: 0 0 0 2px #f59b5f !important; margin-top: 5px; margin-bottom: 5px; }
+.yago-row[data-row-pick="on"] { box-shadow: 0 0 0 2.5px #ea580c, 0 6px 16px -6px rgba(234,88,12,.5) !important; }
+.yago-row[data-row-pick="under"] .yago-row-top { background: #fff8f2; }
+.yago-row[data-row-pick="on"] .yago-row-top { background: #ffdfc6; }
+.yago-row[data-row-pick="on"] .yago-row-main:hover { background: #ffd4b3; }
 /* door: yaprak menteşesinden (sol kenar) aralanır; kasa = başvuru kenarı */
 .yago-tool .f { opacity: 0; }
 .yago-tool .l { transform-origin: 3px 8px; }
@@ -4065,13 +4071,13 @@ export function AssemblyPanel({ drawerStep: DrawerStep, hingeStep: HingeStep, ha
   bayStage?: BayStageComponent;
 } = {}) {
   const {
-    selectedShapeId, shapes, selectedPanelRow, virtualFaces, panelGroups, selectedPanelGroupId, volumePickMode, volumePickGroupId,
+    selectedShapeId, shapes, selectedPanelRow, panelPick, virtualFaces, panelGroups, selectedPanelGroupId, volumePickMode, volumePickGroupId,
     faceExtrudeMode, faceExtrudeTargetPanelId, faceExtrudeCavityGroupId,
     panelMoveMode, panelMoveTargetPanelId, panelRotateMode, panelRotateTargetPanelId,
     doorGroups, selectedDoorGroupId, doorRefPickGroupId, backGroups, selectedBackGroupId, backRefPickGroupId, quickBodyMode, quickBodyConfig, quickBodyBusy,
     plinthSets, faceExtrudePlinthId, raycastMode, doorPickMode, backPickMode, plinthPickMode, sceneExtrudePanelId, sceneExtrudePlane,
   } = useStoreFields(
-    'selectedShapeId', 'shapes', 'selectedPanelRow', 'virtualFaces', 'panelGroups', 'selectedPanelGroupId', 'volumePickMode', 'volumePickGroupId',
+    'selectedShapeId', 'shapes', 'selectedPanelRow', 'panelPick', 'virtualFaces', 'panelGroups', 'selectedPanelGroupId', 'volumePickMode', 'volumePickGroupId',
     'faceExtrudeMode', 'faceExtrudeTargetPanelId', 'faceExtrudeCavityGroupId',
     'panelMoveMode', 'panelMoveTargetPanelId', 'panelRotateMode', 'panelRotateTargetPanelId',
     'doorGroups', 'selectedDoorGroupId', 'doorRefPickGroupId', 'backGroups', 'selectedBackGroupId', 'backRefPickGroupId', 'quickBodyMode', 'quickBodyConfig',
@@ -4185,10 +4191,11 @@ export function AssemblyPanel({ drawerStep: DrawerStep, hingeStep: HingeStep, ha
 
   useEffect(() => {
     // Seçimin kartı açılır (akordeon); grup dışı bir satır (gövde paneli · Body · baza seti) seçilince grup kartları kapanır.
+    if (panelPick) { setOpenCardId(null); return; }   // sahnede parçalar geziliyor: liste açık kalır
     const gid = groupOf(vfById(selVf)) || selectedPanelGroupId || selectedDoorGroupId || selectedBackGroupId || null;
     if (gid) setOpenCardId(gid);
     else if (selectedPanelRow !== null) setOpenCardId(null);
-  }, [selectedPanelRow, selectedPanelGroupId, selectedDoorGroupId, selectedBackGroupId, virtualFaces]);
+  }, [selectedPanelRow, selectedPanelGroupId, selectedDoorGroupId, selectedBackGroupId, virtualFaces, !panelPick]);   // eslint-disable-line react-hooks/exhaustive-deps
   // Kapak / arkalık kartından TÜMDEN çıkılınca (kart kapandı, başka satır / araç açıldı) şemadaki parça seçimi düşer; kart açıkken kalır.
   // Yoksa seçim gizlice saklanır, kart yeniden açılınca eski parça seçili gelirdi.
   const selVfGroup = groupOf(vfById(selVf)) || null;
@@ -4344,6 +4351,9 @@ export function AssemblyPanel({ drawerStep: DrawerStep, hingeStep: HingeStep, ha
 
 
   useScrollIntoView(rowRefs, selectedPanelRow);
+  // Sahnede gezilen parça grup üyesiyse satırı grubun kartıdır.
+  const pickGroup = panelPick ? groupOf(vfById(panelPick.ids[panelPick.at])) : null;
+  useScrollIntoView(rowRefs, pickGroup ? `grp-${pickGroup}` : null);
   useScrollIntoView(rowRefs, selectedPanelGroupId ? `grp-${selectedPanelGroupId}` : null);
 
   // showOutlines yalnız KULLANICI TERCİHİDİR — burada yazılmaz; yerleştirmedeki geçici görünürlük ShapeWithTransform'da.
@@ -4486,6 +4496,7 @@ export function AssemblyPanel({ drawerStep: DrawerStep, hingeStep: HingeStep, ha
     const clearDrag = () => { setDragIndex(null); setDropIndex(null); };
     // ODAK ANAHTARI: açık olan tek satır (aşağıda ODAK GÖRÜNÜMÜ) — tutamaç odakta çizilmez (sıralama yalnız listede).
     const focusKey = (() => {
+      if (panelPick) return null;   // sahnede tıklanan yerin altındakiler geziliyor: bütün liste görünür, adaylar çerçeveli
       if (selectedPanelRow !== null) {
         const r = String(selectedPanelRow);
         if (r.startsWith('quick-') || r.startsWith('plinth-')) return r;
@@ -4550,7 +4561,7 @@ export function AssemblyPanel({ drawerStep: DrawerStep, hingeStep: HingeStep, ha
     };
     // Satır başlığı / ok: kapalı → aç + seç (tek açık); açık → kapat (seçim düşer).
     const rowToggle = (key: string, sel: boolean, inCard?: string) => (e: React.MouseEvent) => {
-      stop(e); if (sel) setSelectedPanelRow(null); else soloRow(key, inCard);
+      stop(e); if (sel && !panelPick) setSelectedPanelRow(null); else soloRow(key, inCard);
     };
     const selIdx = (ids: string[]) => ids.findIndex(id => id === selVf);
 
@@ -4561,10 +4572,13 @@ export function AssemblyPanel({ drawerStep: DrawerStep, hingeStep: HingeStep, ha
       name: React.ReactNode; dims: React.ReactNode; trail: React.ReactNode; trailW?: number; body: () => React.ReactNode;
       /** GRUP BAŞLIĞI (Body · Inner drawer box): başlık şeridi ayrı, hafif koyu kemik tonda — altındaki parçalar aynı çerçevenin içinde */ head?: boolean;
       /** satırda araç anahtarları (Fit · Door · Back · Turn) var: sağ alan sütun eninde kalır; yoksa dar çubukta yalnız sil + ok kadar yer tutar */ tools?: boolean;
-    }) => (
-      <div key={o.key} ref={o.refKey ? rowRef(o.refKey) : undefined} data-row-card={o.key} data-row-head={o.head ? '' : undefined}
+      /** satırın parçaları (VF kimlikleri): sahnede tıklanan yerin altındaysa satır turuncu çerçevelenir */ ids?: string[];
+    }) => {
+      const pick = !panelPick || !o.ids ? null : o.ids.includes(panelPick.ids[panelPick.at]) ? 'on' : panelPick.ids.some(id => o.ids!.includes(id)) ? 'under' : null;
+      return (
+      <div key={o.key} ref={o.refKey ? rowRef(o.refKey) : undefined} data-row-card={o.key} data-row-head={o.head ? '' : undefined} data-row-pick={pick ?? undefined}
         className={`${rowCardClass(o.open, !!o.dragging, !!o.armed)} ${o.head ? '!ring-[#d3c9ba]' : ''}`}>
-        <div className={`relative flex items-stretch ${o.head ? ROW_HEAD_TONE : o.sel ? ROW_SEL_HEAD : ''}`}>
+        <div className={`yago-row-top relative flex items-stretch ${o.head ? ROW_HEAD_TONE : o.sel ? ROW_SEL_HEAD : ''}`}>
           {o.sel && <span className={ROW_SEL_BAR} />}
           {o.lead}
           <div onClick={o.onToggle} className={`yago-row-main flex-1 min-w-0 relative flex items-center gap-1 pl-0 pr-0.5 py-[4px] cursor-pointer transition-colors duration-150 ${o.head ? 'hover:bg-[#e2d9cb]' : 'hover:bg-[#f7f5f1]'}`} title={o.title}>
@@ -4580,7 +4594,8 @@ export function AssemblyPanel({ drawerStep: DrawerStep, hingeStep: HingeStep, ha
         </div>
         {o.open && o.body()}
       </div>
-    );
+      );
+    };
 
     /* Baza ayağı seti satırı: VF değil, bağımsız set ("P"); seçilince 3D'de set okları. Kart: ayak düzeni + yükseklik + ok değeri / modu. */
     const plinthRow = (set: PlinthSet, rowIdx: number, label: string) => {
@@ -4680,7 +4695,7 @@ export function AssemblyPanel({ drawerStep: DrawerStep, hingeStep: HingeStep, ha
           + ' — name comes from the group (edit it on the group row)'
         : 'Name comes from the group (edit it on the group row)';
       return rowShell({
-        key: vf.id, refKey: `vf-${vf.id}`, open: sel, sel, dragging: !member && dragIndex === rowIdx, armed: armedRowKey === vf.id,
+        key: vf.id, refKey: `vf-${vf.id}`, ids: [vf.id], open: sel && !panelPick, sel, dragging: !member && dragIndex === rowIdx, armed: armedRowKey === vf.id,
         lead: member ? <span className="shrink-0 w-[6px] ml-[2px] self-stretch" /> : grip(vf.id, rowIdx, 'Drag to reorder'),
         onToggle: rowToggle(`vf-${vf.id}`, sel, member ? (group ?? door ?? back)?.id : undefined), num: label, small: member,
         kind: group ? group.kind : door ? 'door' : back ? 'back' : 'body',
@@ -4735,10 +4750,13 @@ export function AssemblyPanel({ drawerStep: DrawerStep, hingeStep: HingeStep, ha
       rename: (v: string) => void; remove: () => void; dims: React.ReactNode; section: string; member: VfOpts; body: () => React.ReactNode;
     }) => {
       const rowKey = `grp-${id}`, selAll = o.selected === id;
-      const open = openCardId === id || selAll || members.some(m => m.id === selVf);
+      const open = !panelPick && (openCardId === id || selAll || members.some(m => m.id === selVf));
       const toggle = (e: React.MouseEvent) => {
         stop(e);
         if (open) { closeCard(id, members.map(m => m.id)); return; }
+        // Çerçeveli grup satırı: sahnede gösterilen üyesiyle açılır.
+        const hit = panelPick && (members.find(m => m.id === selVf) ?? members.find(m => panelPick.ids.includes(m.id)));
+        if (hit) { soloRow(`vf-${hit.id}`, id); return; }
         // Tek açık: başka satırın seçimi / öteki kartlar / Body taslağı kapanır.
         const row = useAppStore.getState().selectedPanelRow;
         if (row !== null && !members.some(m => `vf-${m.id}` === row)) setSelectedPanelRow(null);
@@ -4746,7 +4764,7 @@ export function AssemblyPanel({ drawerStep: DrawerStep, hingeStep: HingeStep, ha
         o.select(id); openCard(id);
       };
       return rowShell({
-        key: rowKey, refKey: rowKey, open, sel: selAll, dragging: dragIndex === rowIdx, armed: armedRowKey === rowKey,
+        key: rowKey, refKey: rowKey, ids: members.map(m => m.id), open, sel: selAll, dragging: dragIndex === rowIdx, armed: armedRowKey === rowKey,
         lead: grip(rowKey, rowIdx, 'Drag to reorder (whole group)'), onToggle: toggle,
         title: open ? 'Collapse' : `Expand — selects all ${o.plural} in this group`, num: label, kind: o.kind, count: o.count, dims: o.dims,
         name: o.roles

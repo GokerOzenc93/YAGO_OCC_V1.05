@@ -20,7 +20,7 @@
    paneller başka yerde kalıyordu; bkz. Scene.ShapeWithTransform › KÖK NEDEN).
    ═══════════════════════════════════════════════════════════════════════════════════════════════════════════════ */
 import * as THREE from 'three';
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { create } from 'zustand';
 import { type RootState, useFrame, useThree } from '@react-three/fiber';
 import { Html } from '@react-three/drei/web/Html';
@@ -28,10 +28,14 @@ import { type AppState, type SceneToolStatus, type Shape, Tool, ViewMode, childP
 import { type AxisDir, type AxisLetter, type Vec3, axisDirToVec, getShapeMatrix, listen, outlineGeometry } from './Geometry';
 import {
   AXIS_DISPLAY, AXIS_RGB, EDGE_ANGLE_THRESHOLD, EX_TEXT, EdgeLines, GizmoDot, SCENE_EX, SceneAngleSector, SceneExArrow, SceneNumInput, ScenePanelGhost, SceneRotateRing,
-  enterBodyEdit, gk, numOf, parseNonZero, safeEdgePoints, worldPerPixel,
+  enterBodyEdit, gk, numOf, parseNonZero, pickPos, safeEdgePoints, worldPerPixel,
 } from './Scene';
 import { Icon, type IconName, MONO_FONT, UI_FONT } from './Ui';
 import { SnapGlyph } from './DraftView';
+import { panelNameOf } from './ConnectorService';
+import { leftInsetNow } from './store';
+import { doorGroupName } from './DoorService';
+import { backGroupName } from './BackService';
 import { SNAP_LABEL, type SnapKind, setCatOpen, useDraft } from './Draft';
 import { type Cursor, dimActive, rctx, scan, startDim, useDim } from './Dim';
 import { type WallFace, useSpace, wallSnapFaces } from './Space';
@@ -839,6 +843,265 @@ export function ModuleRadialMenu(): JSX.Element | null {
           </div>
         );
       })}
+    </div>
+  );
+}
+
+// ═════════════════════════════════════════════════ 4. TIKLANAN YERİN ALTINDAKİLER ═════════════════════════════════════════════════
+/* Goker, 23 Ara 2026: "sol tıkla tıklamaya devam ettiğimde alternatif panelleri gezsin; seçenekler kullanıcı dostu olsun — kullanıcılarım
+   ekrandakileri okumayan, bilgisayar bilgisi zayıf insanlar." · "gerçek dolabın dinamik görüntüsü üzerinden olsun, dolabın üzerinde değil kenara
+   doğru kaçsın, fare düğmesi koymaya gerek yok."
+   Her aday DOLABIN GERÇEK GÖRÜNTÜSÜDÜR: sahnedeki geometri ve malzemeyle, o anki bakıştan çizilir (PieceShots), yalnız o parça turuncu; görünüm
+   çevrildikçe resimler de döner. Önden arkaya dizilir, seçili olan turuncu çerçeveli. Şerit dolabın YANINDA durur (yer yoksa kenara yaslanır).
+   Resme tık doğrudan seçer; seçilinin kalemi (ya da ona tık) kartını açar. */
+const SHOT = { w: 124, h: 100, wS: 92, hS: 76, pad: 7, bg: '#f7f4ee', fill: '#d9430b', edge: '#8f340a', veil: 0.2, ms: 90 } as const;
+type Rect4 = [number, number, number, number];
+/** Şerit ↔ tuval: resimlerin çizileceği 2B tuvaller, dolabın ekrandaki sınırı, yerleştirme çağrısı. */
+const strip: { cv: Map<string, HTMLCanvasElement>; dirty: boolean; kick: (() => void) | null; place: (() => void) | null; body: Rect4 | null; view: Rect4 | null } =
+  { cv: new Map(), dirty: false, kick: null, place: null, body: null, view: null };
+
+/** Dolabın ayrı küçük sahnesi: sahnedeki nesnelerin kopyaları (geometri / doku ORTAK, malzeme kopya) — asıl sahneye, gölgesine, seçim rengine dokunulmaz. */
+interface Shots { key: unknown[]; base: THREE.Scene; hi: THREE.Scene; piece: Map<string, THREE.Object3D[]>; mats: THREE.Material[]; lines: Array<{ resolution: { value: THREE.Vector2 } }>; pts: V[]; keep: HTMLCanvasElement }
+function buildShots(scene: THREE.Scene, bodyId: string, key: unknown[]): Shots {
+  const base = new THREE.Scene(), hi = new THREE.Scene(), out: Shots = { key, base, hi, piece: new Map(), mats: [], lines: [], pts: [], keep: document.createElement('canvas') };
+  base.background = new THREE.Color(SHOT.bg);
+  const shapes = useAppStore.getState().shapes, own = moduleIds(bodyId, shapes), seen = new Map<THREE.Material, THREE.Material>();
+  const matOf = (m: THREE.Material, plain?: { color: string; emissive?: string; opacity?: number }) => {
+    const had = plain ? undefined : seen.get(m); if (had) return had;
+    const c = m.clone(); c.onBeforeCompile = m.onBeforeCompile; c.customProgramCacheKey = m.customProgramCacheKey;
+    if (plain) {
+      const k = c as THREE.MeshLambertMaterial;
+      k.color?.set(plain.color);
+      if (plain.emissive && k.emissive) { k.emissive.set(plain.emissive); k.emissiveIntensity = 1; }
+      if (plain.opacity !== undefined) { k.opacity = plain.opacity; k.transparent = plain.opacity < 1; k.depthWrite = plain.opacity >= 1; }
+    } else seen.set(m, c);
+    out.mats.push(c); fat(c);
+    return c;
+  };
+  const fat = (m: THREE.Material) => { const u = (m as THREE.ShaderMaterial).uniforms; if (u?.resolution) out.lines.push(u as Shots['lines'][number]); };
+  const put = (to: THREE.Scene, o: THREE.Object3D, mat: THREE.Material | THREE.Material[]) => {
+    const c = o.clone(false) as THREE.Mesh;
+    c.material = mat; c.castShadow = c.receiveShadow = false; c.userData = {}; c.matrixAutoUpdate = false; c.matrix.copy(o.matrixWorld); c.matrixWorld.copy(o.matrixWorld);
+    to.add(c);
+    return c;
+  };
+  scene.updateMatrixWorld();
+  scene.traverse(o => {
+    if (!(o as THREE.Light).isLight) return;
+    for (const to of [base, hi]) { const l = o.clone(false) as THREE.Light; l.castShadow = false; l.matrixAutoUpdate = false; l.matrix.copy(o.matrixWorld); to.add(l); }
+  });
+  const orange = new THREE.MeshLambertMaterial({ color: SHOT.fill, emissive: '#1c0700', side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }); out.mats.push(orange);
+  for (const id of own) {
+    const root = scene.getObjectByName(`shape-${id}`); if (!root) continue;
+    const s = shapeById(id, shapes), vf = s?.type === 'panel' && s.parameters?.parentShapeId === bodyId ? s.parameters.virtualFaceId as string | undefined : undefined;
+    const walk = (o: THREE.Object3D) => {
+      if (!o.visible || o.userData.pickThrough || (o !== root && o.name.startsWith('shape-'))) return;
+      const m = o as THREE.Mesh, fatLine = !!(o as unknown as { isLineSegments2?: boolean }).isLineSegments2;
+      if ((m.isMesh || (o as THREE.Line).isLine) && m.geometry && m.material) {
+        const list = Array.isArray(m.material) ? m.material : [m.material];
+        if (list.some(x => x.visible && x.colorWrite && !(x.transparent && x.opacity <= 0.02))) {
+          put(base, o, Array.isArray(m.material) ? list.map(x => matOf(x)) : matOf(m.material, o.userData.plain));
+          const b = m.isMesh && !fatLine ? geoBox(m.geometry) : null;
+          if (b) for (const c of boxCorners(b, o.matrixWorld)) out.pts.push(c);
+          // Turuncu parça: aynı geometri ve kenarları; resminde dolabın ÜSTÜNE çizilir (arkada kalsa da görünür).
+          if (vf && o.userData.plain) {
+            const h = put(hi, o, fatLine ? matOf(m.material as THREE.Material, { color: SHOT.edge }) : orange);
+            h.visible = false; out.piece.set(vf, [...(out.piece.get(vf) ?? []), h]);
+          }
+        }
+      }
+      o.children.forEach(walk);
+    };
+    walk(root);
+  }
+  return out;
+}
+const dropShots = (s: Shots | null) => s?.mats.forEach(m => m.dispose());
+
+/** Tuvalin içinde: tıklanan noktanın ve dolabın ekrandaki yerini izler, aday resimlerini çizer; boşluğa tıkta şerit kapanır. */
+export function PanelPickWatch(): null {
+  const gl = useThree(s => s.gl), invalidate = useThree(s => s.invalidate), open = useAppStore(s => !!s.panelPick?.open);
+  const R = useRef<{ shots: Shots | null; cam: THREE.Camera; last: number; cost: number; seen: number[]; rest: number }>(null!);
+  if (!R.current) { const cam = new THREE.Camera(); cam.matrixAutoUpdate = cam.matrixWorldAutoUpdate = false; R.current = { shots: null, cam, last: 0, cost: 0, seen: [], rest: 0 }; }
+  useFrame(({ scene, camera }) => {
+    const st = useAppStore.getState(), k = st.panelPick, r = R.current; if (!k?.open || !strip.cv.size) return;
+    const key = [k.shapeId, st.shapes, st.viewMode, k.ids.join()];
+    if (!r.shots || key.some((v, i) => v !== r.shots!.key[i])) { dropShots(r.shots); r.shots = buildShots(scene, k.shapeId, key); r.seen = []; }
+    const S = r.shots, rc = gl.domElement.getBoundingClientRect(), now = [...camera.matrixWorld.elements, ...camera.projectionMatrix.elements, rc.left, rc.top, rc.width, rc.height];
+    const fresh = !r.seen.length, moved = now.some((v, i) => Math.abs(v - (r.seen[i] ?? 1e9)) > 1e-5);
+    if (moved || strip.dirty) {
+      r.seen = now;
+      const px = (n: V): P2 => [rc.left + (n.x + 1) / 2 * rc.width, rc.top + (1 - n.y) / 2 * rc.height], v = V3();
+      [pickPos.x, pickPos.y] = px(v.fromArray(k.p).project(camera));
+      let near = false; const b: Rect4 = [Infinity, Infinity, -Infinity, -Infinity];
+      for (const p of S.pts) {
+        if (v.copy(p).applyMatrix4(camera.matrixWorldInverse).z > -1 && !(camera as THREE.OrthographicCamera).isOrthographicCamera) { near = true; break; }
+        const [x, y] = px(v.applyMatrix4(camera.projectionMatrix)); b[0] = Math.min(b[0], x); b[1] = Math.min(b[1], y); b[2] = Math.max(b[2], x); b[3] = Math.max(b[3], y);
+      }
+      strip.view = [rc.left, rc.top, rc.right, rc.bottom]; strip.body = near ? strip.view : b;
+      strip.dirty = true;
+      // Şerit görünüm durunca yer değiştirir (çevirirken resimler oynar, şerit peşinden koşmaz).
+      if (moved) { clearTimeout(r.rest); if (fresh) strip.place?.(); else r.rest = window.setTimeout(() => strip.place?.(), 170); }
+    }
+    if (!strip.dirty || !S.pts.length) return;
+    const t = performance.now();
+    if (t - r.last < Math.max(SHOT.ms, r.cost * 5)) { invalidate(); return; }
+    strip.dirty = false; r.last = t;
+    drawShots(gl, S, camera, r.cam);
+    r.cost = performance.now() - t;
+  });
+  useEffect(() => {
+    if (!open) return;
+    const el = gl.domElement, r = R.current;
+    let before = useAppStore.getState().panelPick, x = 0, y = 0;
+    strip.kick = invalidate; r.seen = [];
+    const off = listen(el, {
+      // Boşluğa tık: basıştan sonra seçim değişmediyse şerit kapanır (sahne olayı aynı `click` içinde işlenir → bir an sonra bakılır). Sürükleme tık değildir.
+      pointerdown: (e: PointerEvent) => { before = useAppStore.getState().panelPick; x = e.clientX; y = e.clientY; },
+      click: (e: MouseEvent) => {
+        if (Math.hypot(e.clientX - x, e.clientY - y) > 5) return;
+        window.setTimeout(() => { if (before && useAppStore.getState().panelPick === before) useAppStore.getState().hidePanelPick(); }, 0);
+      },
+    });
+    return () => { off(); clearTimeout(r.rest); dropShots(r.shots); r.shots = null; strip.kick = null; strip.body = null; };
+  }, [open, gl, invalidate]);
+  return null;
+}
+type P2 = [number, number];
+/** Aday resimleri: aynı kamera, görüntü dolaba kırpılmış. Ana tuvalin arka tamponuna çizilip 2B tuvallere kopyalanır; hemen ardından asıl sahne
+ *  onun üstüne çizilir (aynı kare) → ekranda görünmez, renk ve kenar yumuşatma sahneninkiyle bire bir. */
+function drawShots(gl: THREE.WebGLRenderer, S: Shots, camera: THREE.Camera, cam: THREE.Camera): void {
+  const first = strip.cv.values().next().value; if (!first) return;
+  const el = gl.domElement, w = first.clientWidth || SHOT.w, h = first.clientHeight || SHOT.h, q = Math.min(2, Math.max(1.5, window.devicePixelRatio || 1)), W = Math.round(w * q), H = Math.round(h * q);
+  if (el.width < W || el.height < H) return;
+  // Kırpma: dolabın ekran sınırı resme oturur (izdüşümün x / y'si ölçeklenip kaydırılır → perspektif sahnedekiyle aynı kalır).
+  let P = camera.projectionMatrix, V = camera.matrixWorldInverse, world = camera.matrixWorld;
+  const v = V3(), b: Rect4 = [Infinity, Infinity, -Infinity, -Infinity], asp = el.width / el.height;
+  const span2 = () => { b[0] = b[1] = Infinity; b[2] = b[3] = -Infinity; for (const p of S.pts) { v.copy(p).applyMatrix4(V).applyMatrix4(P); b[0] = Math.min(b[0], v.x * asp); b[2] = Math.max(b[2], v.x * asp); b[1] = Math.min(b[1], v.y); b[3] = Math.max(b[3], v.y); } };
+  if (!(camera as THREE.OrthographicCamera).isOrthographicCamera && S.pts.some(p => v.copy(p).applyMatrix4(V).z > -1)) {
+    // Kamera dolabın içinde / dibinde: aynı yönden, uzaktan paralel görünüş.
+    const bs = new THREE.Box3().setFromPoints(S.pts).getBoundingSphere(new THREE.Sphere()), o = new THREE.OrthographicCamera(-bs.radius * asp, bs.radius * asp, bs.radius, -bs.radius, 1, bs.radius * 4);
+    o.quaternion.setFromRotationMatrix(world); o.position.copy(bs.center).addScaledVector(V3(0, 0, 1).applyQuaternion(o.quaternion), bs.radius * 2); o.updateMatrixWorld();
+    P = o.projectionMatrix; V = o.matrixWorldInverse; world = o.matrixWorld;
+  }
+  span2();
+  const bw = Math.max(1e-6, b[2] - b[0]), bh = Math.max(1e-6, b[3] - b[1]), k = Math.min((w - SHOT.pad * 2) / bw, (h - SHOT.pad * 2) / bh) * 2;
+  const sx = k * asp / w, sy = k / h, tx = -(b[0] + b[2]) / 2 * k / w, ty = -(b[1] + b[3]) / 2 * k / h;
+  cam.matrixWorld.copy(world); cam.matrixWorldInverse.copy(V);
+  cam.projectionMatrix.set(sx, 0, 0, tx, 0, sy, 0, ty, 0, 0, 1, 0, 0, 0, 0, 1).multiply(P); cam.projectionMatrixInverse.copy(cam.projectionMatrix).invert();
+  for (const u of S.lines) u.resolution.value.set(w, h);
+  const pr = gl.getPixelRatio(), vp = gl.getViewport(new THREE.Vector4()), sc = gl.getScissor(new THREE.Vector4()), scOn = gl.getScissorTest(), auto = gl.autoClear, dirtyShadow = gl.shadowMap.needsUpdate, to = gl.getRenderTarget();
+  const copy = (c: HTMLCanvasElement, alpha = 1) => { const g = c.getContext('2d')!; g.globalAlpha = alpha; g.drawImage(el, 0, el.height - H, W, H, 0, 0, W, H); g.globalAlpha = 1; };
+  const fit = (c: HTMLCanvasElement) => { if (c.width !== W || c.height !== H) { c.width = W; c.height = H; } };
+  try {
+    gl.shadowMap.needsUpdate = false; gl.setRenderTarget(null);
+    gl.setViewport(0, 0, W / pr, H / pr); gl.setScissor(0, 0, W / pr, H / pr); gl.setScissorTest(true);
+    let kept = false;
+    for (const [id, c] of strip.cv) {
+      fit(c);
+      gl.autoClear = true; gl.render(S.base, cam);
+      if (!kept) { fit(S.keep); copy(S.keep); kept = true; }
+      const mine = S.piece.get(id) ?? [];
+      mine.forEach(o => { o.visible = true; });
+      gl.autoClear = false; gl.clearDepth(); gl.render(S.hi, cam);
+      mine.forEach(o => { o.visible = false; });
+      copy(c);
+      // Öndekilerin ince izi turuncunun üstünde kalır: parçanın içeride mi önde mi olduğu anlaşılır.
+      const g = c.getContext('2d')!; g.globalAlpha = SHOT.veil; g.drawImage(S.keep, 0, 0); g.globalAlpha = 1;
+    }
+  } finally {
+    gl.autoClear = auto; gl.shadowMap.needsUpdate = dirtyShadow; gl.setRenderTarget(to); gl.setViewport(vp); gl.setScissor(sc); gl.setScissorTest(scOn);
+  }
+}
+/** Parçanın listedeki adı (kapak / arkalık üyesi grubunun adını taşır). */
+function pieceName(vfId: string): string {
+  const st = useAppStore.getState(), vf = st.virtualFaces.find(f => f.id === vfId);
+  const door = vf?.doorGroupId ? st.doorGroups.find(g => g.id === vf.doorGroupId) : undefined, back = vf?.backGroupId ? st.backGroups.find(g => g.id === vf.backGroupId) : undefined;
+  return door ? doorGroupName(door) || 'Door' : back ? backGroupName(back) || 'Back' : panelNameOf(vf);
+}
+const STRIP_CSS = `
+.pp-root{position:fixed;left:0;top:0;z-index:68;font-family:${UI_FONT};user-select:none;border-radius:18px;
+  background:rgba(253,252,250,.97);border:1px solid rgba(90,75,60,.18);box-shadow:0 14px 34px -14px rgba(40,30,20,.45),0 2px 6px rgba(40,30,20,.1);animation:pp-in .2s cubic-bezier(.22,1,.36,1)}
+.pp-root.go{transition:left .24s cubic-bezier(.22,1,.36,1),top .24s cubic-bezier(.22,1,.36,1)}
+.pp-tiles{display:grid;gap:8px;overflow:auto;padding:9px}
+.pp-tile{position:relative;padding:4px 4px 5px;border-radius:12px;border:1.5px solid #e3dcd1;background:${SHOT.bg};cursor:pointer;display:flex;flex-direction:column;align-items:center;gap:3px;outline:none;transition:border-color .14s,box-shadow .14s}
+.pp-tile canvas{display:block;border-radius:8px}
+.pp-tile:hover,.pp-tile:focus-visible{border-color:#f59b5f}
+.pp-tile.on{border-color:#ea580c;box-shadow:0 0 0 1.5px #ea580c}
+.pp-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11.5px;line-height:15px;height:15px;font-weight:600;color:#57534e}
+.pp-tile.on .pp-name{color:#9a3412}
+.pp-pen{position:absolute;right:-6px;top:-6px;width:24px;height:24px;border-radius:50%;background:#ea580c;color:#fff;display:flex;align-items:center;justify-content:center;box-shadow:0 0 0 2px #fff,0 2px 5px rgba(120,50,10,.4)}
+@keyframes pp-in{from{opacity:0;scale:.94}to{opacity:1;scale:1}}
+@media (prefers-reduced-motion:reduce){.pp-root{animation:none}.pp-root.go{transition:none}}
+`;
+interface StripFit { x: number; y: number; cols: number; small: boolean; maxH: number; /** yer değiştirdi (kayarak gider; ilk belirişte kaymaz) */ go?: boolean }
+/** Şeridin yeri: dolabın sağı → solu → üstü → altı; hiçbirine sığmazsa 3B alanın dolabı en az örten kenarı. Tıklanan noktayı örtmez; şimdiki yeri
+ *  hâlâ uygunsa kıpırdamaz. */
+function fitStrip(n: number, was: StripFit | null): StripFit | null {
+  const V = strip.view, B = strip.body; if (!V || !B) return null;
+  const L = Math.max(V[0], leftInsetNow() + 34) + 10, T = V[1] + 10, Rt = Math.min(V[2], window.innerWidth) - 10, Bt = Math.min(V[3], window.innerHeight) - 52, GAP = 26, GZ = 158;   // altta görünüm çubuğu, sağ altta gizmo
+  const size = (cols: number, small: boolean): P2 => { const tw = (small ? SHOT.wS : SHOT.w) + 11, th = (small ? SHOT.hS : SHOT.h) + 30, rows = Math.ceil(n / cols); return [cols * tw + (cols - 1) * 8 + 20, rows * th + (rows - 1) * 8 + 20]; };
+  const mid = (a: number, b: number, s: number, lo: number, hi: number) => Math.max(lo, Math.min((a + b) / 2 - s / 2, hi - s));
+  const floor = (x: number, w: number) => (x + w > Rt - GZ ? Bt + 42 - GZ : Bt);
+  const over = (x: number, y: number, w: number, h: number) => Math.max(0, Math.min(x + w, B[2]) - Math.max(x, B[0])) * Math.max(0, Math.min(y + h, B[3]) - Math.max(y, B[1]));
+  const inside = (x: number, y: number, w: number, h: number) => x >= L - 1 && y >= T - 1 && x + w <= Rt + 1 && y + h <= floor(x, w) + 1;
+  if (was && was.maxH === 0) { const [w, h] = size(was.cols, was.small); if (Math.ceil(n / was.cols) * was.cols - n < was.cols && was.cols <= n && inside(was.x, was.y, w, h) && over(was.x - 8, was.y - 8, w + 16, h + 16) === 0) return was; }
+  for (const small of [false, true]) {
+    for (const side of ['right', 'left', 'top', 'bottom'] as const) {
+      const vert = side === 'right' || side === 'left';
+      for (let i = 1; i <= n; i++) {
+        const cols = vert ? i : n + 1 - i, [w, h] = size(cols, small);
+        const x = side === 'right' ? B[2] + GAP : side === 'left' ? B[0] - GAP - w : mid(B[0], B[2], w, L, Rt), y = side === 'top' ? B[1] - GAP - h : side === 'bottom' ? B[3] + GAP : mid(B[1], B[3], h, T, floor(x, w));
+        if (inside(x, y, w, h)) return { x, y, cols, small, maxH: 0 };
+      }
+    }
+  }
+  // Dolap 3B alanı dolduruyor: kenara yaslan.
+  const all: Array<StripFit & { cost: number }> = [];
+  for (let cols = 1; cols <= n; cols++) {
+    const [w, h0] = size(cols, true); if (w > Rt - L && cols > 1) continue;
+    for (const right of [true, false]) for (const top of [true, false]) {
+      const x = right ? Rt - w : L, lim = floor(x, w) - T, h = Math.min(h0, lim), y = top ? T : floor(x, w) - h;
+      const hit = pickPos.x > x - 14 && pickPos.x < x + w + 14 && pickPos.y > y - 14 && pickPos.y < y + h + 14;
+      all.push({ x, y, cols, small: true, maxH: h0 > lim ? lim : 0, cost: over(x, y, w, h) + (hit ? 1e9 : 0) + (h0 > lim ? 1e6 : 0) });
+    }
+  }
+  return all.sort((a, b) => a.cost - b.cost)[0] ?? null;
+}
+/** Dolabın yanındaki resim şeridi — tuvalin dışında, pencereye sabit (CadApp). */
+export function PanelPickStrip(): JSX.Element | null {
+  const pick = useAppStore(s => (s.panelPick?.open && s.panelSelectMode ? s.panelPick : null)), busy = useSceneBusy();
+  const [fit, setFit] = useState<StripFit | null>(null), last = useRef<{ key: string; fit: StripFit | null }>({ key: '', fit: null });
+  const on = !!pick && !busy, n = pick?.ids.length ?? 0, key = on ? `${pick!.shapeId}|${n}` : '';
+  useLayoutEffect(() => {
+    if (!key) { last.current = { key: '', fit: null }; setFit(null); return; }
+    const place = () => { const l = last.current, f = fitStrip(n, l.key === key ? l.fit : null); if (!f) return; last.current = { key, fit: f }; setFit(f === l.fit ? f : { ...f, go: !!l.fit }); };
+    place(); strip.place = place;
+    const off = listen(window, { resize: place });
+    return () => { off(); strip.place = null; };
+  }, [key, n]);
+  // Resimler yeni tuvallere (yeni adaylar / boy değişimi) hemen çizilsin.
+  const ids = pick?.ids.join() ?? '';
+  useLayoutEffect(() => { if (on) { strip.dirty = true; strip.kick?.(); } }, [on, ids, fit?.small]);
+  if (!on || !pick) return null;
+  const st = useAppStore.getState(), w = fit?.small ? SHOT.wS : SHOT.w, h = fit?.small ? SHOT.hS : SHOT.h;
+  return (
+    <div className={`pp-root${fit?.go ? ' go' : ''}`} data-panel-pick style={fit ? { left: fit.x, top: fit.y } : { visibility: 'hidden', animation: 'none' }} onContextMenu={e => e.preventDefault()} onMouseLeave={() => st.setPanelPickHover(null)}>
+      <style>{STRIP_CSS}</style>
+      <div className="pp-tiles" style={{ gridTemplateColumns: `repeat(${Math.min(n, fit?.cols ?? 1)}, auto)`, maxHeight: fit?.maxH || undefined }}>
+        {pick.ids.map((id, i) => {
+          const sel = i === pick.at, name = pieceName(id);
+          return (
+            <button key={id} type="button" className={`pp-tile${sel ? ' on' : ''}`} data-pick-tile={id} aria-pressed={sel} aria-label={sel ? `Open ${name}` : name}
+              onMouseEnter={() => st.setPanelPickHover(sel ? null : id)}
+              onClick={() => { if (sel) { st.setSelectedPanelRow(`vf-${id}`, pick.shapeId); st.requestSidebarOpen(); } else st.pickPanel({ ...pick, at: i }); }}>
+              <canvas ref={c => { if (c) strip.cv.set(id, c); else strip.cv.delete(id); }} style={{ width: w, height: h }} />
+              <span className="pp-name" style={{ maxWidth: w }}>{name}</span>
+              {sel && <span className="pp-pen" aria-hidden><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round"><path d="M4 20l1-5L16.5 3.5a2.1 2.1 0 0 1 3 0l1 1a2.1 2.1 0 0 1 0 3L9 19z" /></svg></span>}
+            </button>
+          );
+        })}
+      </div>
     </div>
   );
 }
