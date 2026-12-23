@@ -48,6 +48,8 @@ export interface PlinthSet {
   vfId: string;
   /** Gövde-yerel KAPSAM kutusu: x/z = setin istendiği alan; y = [zemin, zemin + yükseklik] (taban okunurken zemine demirlenir). */
   box: CavityBox;
+  /** Kutu yazıldığındaki gövde sınırı (x / z): kutunun her yanı kendi gövde yüzüne olan mesafesini korur → set gövdeyle büyür, küçülür. */
+  host?: { min: [number, number]; max: [number, number] };
   legs: PlinthLegs;
   /** Bağlı alt panel: setin üst yüzü o panelin alt yüzünden canlı okunur (yükseklik oklarla değişmez). */
   bottomVfId?: string;
@@ -218,11 +220,14 @@ export const bodyFaceRoleAt = (body: Shape | undefined | null, p: Vec3, n: Pt, s
   bodyFaceAt(body, p, n, st)?.role ?? null;
 
 /* ───────── ETKİN HACİM: bölge ───────── */
-/** Gövdenin zemini (yerel alt düzlem). */
-const floorOf = (body: Shape | undefined): number | null => {
-  const bb = body ? localBboxOf(body.geometry) : null;
-  return bb ? bb.min.y : null;
-};
+type PlinthHost = NonNullable<PlinthSet['host']>;
+const hostOf = (bb: { min: THREE.Vector3; max: THREE.Vector3 }): PlinthHost => ({ min: [bb.min.x, bb.min.z], max: [bb.max.x, bb.max.z] });
+/** Eski kayıt (`host` yok): hızlı gövdenin seti hep gövdenin tamamıdır; ötekiler gövdenin tamamıyla doğar — o sınır sıralama VF'sinde durur. */
+function legacyHost(s: PlinthSet): PlinthHost {
+  const own: PlinthHost = { min: [s.box.min[0], s.box.min[2]], max: [s.box.max[0], s.box.max[2]] };
+  const v = s.quickBody ? undefined : useAppStore.getState().virtualFaces.find(f => f.id === s.vfId)?.vertices;
+  return v?.length ? { min: [Math.min(...v.map(p => p[0])), Math.min(...v.map(p => p[2]))], max: [Math.max(...v.map(p => p[0])), Math.max(...v.map(p => p[2]))] } : own;
+}
 /** Bağlı alt panelin alt yüzü (gövde-yerel y); panel yoksa null. */
 const boundTopOf = (s: PlinthSet, shapes: Shape[]): number | null => {
   if (!s.bottomVfId) return null;
@@ -230,14 +235,21 @@ const boundTopOf = (s: PlinthSet, shapes: Shape[]): number | null => {
   const bb = p?.geometry ? localBboxOf(p.geometry) : null;
   return bb ? bb.min.y : null;
 };
-/** DEMİRLİ KAPSAM: taban = gövde zemini (ayak her zaman zemine basar), üst = bağlı panelin altı ya da zemin + saklı yükseklik. */
+/** DEMİRLİ KAPSAM: yanlar gövdenin şimdiki yüzlerine göre (saklı mesafe), taban = gövde zemini (ayak her zaman zemine basar), üst = bağlı
+ *  panelin altı ya da zemin + saklı yükseklik. */
 function anchoredBox(s: PlinthSet, body: Shape | undefined, shapes: Shape[]): CavityBox {
-  const floor = floorOf(body);
+  const bb = body ? localBboxOf(body.geometry) : null;
   const h = Math.max(1, s.box.max[1] - s.box.min[1]);
-  const y0 = floor ?? s.box.min[1];
+  const y0 = bb ? bb.min.y : s.box.min[1];
   const bound = boundTopOf(s, shapes);
   const y1 = bound != null && bound - y0 > 0.5 ? bound : y0 + h;
-  return { min: [s.box.min[0], y0, s.box.min[2]], max: [s.box.max[0], y1, s.box.max[2]] };
+  const at = s.host ?? legacyHost(s), now = bb ? hostOf(bb) : at;
+  const span = (k: 0 | 1, a: 0 | 2): [number, number] => {
+    const lo = round1(now.min[k] + s.box.min[a] - at.min[k]), hi = round1(now.max[k] + s.box.max[a] - at.max[k]);
+    return hi - lo >= 1 ? [lo, hi] : [now.min[k], now.max[k]];   // gövde iki mesafenin toplamından dar: tamamı
+  };
+  const [x0, x1] = span(0, 0), [z0, z1] = span(1, 2);
+  return { min: [x0, y0, z0], max: [x1, y1, z1] };
 }
 /** Basılan set: sırada önce gelen, y aralığıyla kesişen düşey gövde levhaları bölgeyi sınırlar; sonra gelenler sette basılır. */
 function earlierSlabs(myIdx: number, box: CavityBox, body: Shape, shapes: Shape[], vfs: VirtualFace[]): CavityBox[] {
@@ -557,6 +569,9 @@ export function applyPlinthFace(id: string, normal: Vec3, value: number, mode: A
   return axis ? applyPlinthArrow(id, axis, value, mode) : false;
 }
 
+/** Kutu yazılırken gövdenin o anki sınırı (bkz. PlinthSet.host). */
+const hostNow = (shapeId: string): Pick<PlinthSet, 'host'> => { const bb = localBboxOf(shapeById(shapeId)?.geometry); return bb ? { host: hostOf(bb) } : {}; };
+
 /** Set kurar (yerleştirme ve hızlı gövde ortak). */
 export function createPlinthSet(shapeId: string, box: CavityBox, legs: PlinthLegs, opts: { name?: string; bottomVfId?: string; quickBody?: boolean; facing?: PlinthFacing } = {}): PlinthSet {
   const st = useAppStore.getState();
@@ -565,7 +580,7 @@ export function createPlinthSet(shapeId: string, box: CavityBox, legs: PlinthLeg
   const name = (opts.name || '').trim() || (n > 1 ? `Plinth ${n}` : 'Plinth');
   const set: PlinthSet = {
     id, shapeId, name, vfId,
-    box: { min: [...box.min] as Vec3, max: [...box.max] as Vec3 }, legs: { ...legs }, createdAt: Date.now(),
+    box: { min: [...box.min] as Vec3, max: [...box.max] as Vec3 }, ...hostNow(shapeId), legs: { ...legs }, createdAt: Date.now(),
     ...(opts.bottomVfId ? { bottomVfId: opts.bottomVfId } : {}), ...(opts.quickBody ? { quickBody: true } : {}),
   };
   // Ön yön gövdenin parametresidir: adayın yönü gövdenin yönünden farklıysa gövdeye yazılır (sete değil).
@@ -607,7 +622,7 @@ export function syncQuickBodyPlinth(shapeId: string, legs: PlinthLegs | null, bo
   const box: CavityBox = { min: [bb.min.x, bb.min.y, bb.min.z], max: [bb.max.x, bb.min.y + Math.max(1, lift), bb.max.z] };
   const set = existing ?? createPlinthSet(shapeId, box, legs, { name: 'Legs', bottomVfId, quickBody: true });
   // Yeniden kurulumda setin ayak listesi (Auto / Custom + Δ) korunur — hızlı gövde yalnız düzeni / modeli yazar.
-  if (existing) st.updatePlinthSet(existing.id, { box, legs: { ...legs, custom: existing.legs.custom, adjust: existing.legs.adjust }, bottomVfId });
+  if (existing) st.updatePlinthSet(existing.id, { box, host: hostOf(bb), legs: { ...legs, custom: existing.legs.custom, adjust: existing.legs.adjust }, bottomVfId });
   placeBeforeQuickBody(shapeId, set.vfId);
 }
 /** Sıra: hızlı gövde ayak setinin VF'si gövdenin ilk hızlı gövde parçasının hemen önüne alınır (set basan taraftır). */
@@ -708,7 +723,7 @@ export function applyPlinthArrow(id: string, axis: AxisDir, value: number, mode:
     if (Math.abs(h - (cur.max[1] - cur.min[1])) < 0.05) return false;
     next = { min: next.min, max: [next.max[0], round1(next.min[1] + h), next.max[2]] };
   }
-  st.updatePlinthSet(id, { box: next });
+  st.updatePlinthSet(id, { box: next, ...hostNow(s.shapeId) });
   syncAfterPlinthChange(s.shapeId);
   return true;
 }
