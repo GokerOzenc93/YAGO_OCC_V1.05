@@ -699,21 +699,22 @@ export function ModuleToolsLayer(): JSX.Element | null {
   // Araç / modül değişince yarım kalan giriş bırakılır.
   useEffect(() => { mset({ axis: null, rotAxis: null, pivot: null }); }, [body?.id, tool, on]);
 
-  // Sağ tık (sürüklemeden) → menü. Sürükleme kaydırmadır (OrbitControls); başka bir komut sürerken sağ tık onundur.
+  // Sağ tık (sürüklemeden) → menü. Sürükleme kaydırmadır (OrbitControls); başka bir komut sürerken sağ tık onundur — BASILDIĞI anda bakılır:
+  // panel / raf / kapak yerleşimi sağ tuşa basınca onaylanıp kipten çıkar, bırakıldığında sahne artık boşta görünür (menü de açılıyordu).
   useEffect(() => {
     const el = gl.domElement;
     let down: { x: number; y: number } | null = null;
+    // Noktadan noktaya sürerken sağ tık o aracın "geri"sidir.
+    const taken = () => { const st = useAppStore.getState(); return sceneBusyNow() || !!mget().drag || (st.activeTool === Tool.POINT_TO_POINT_MOVE && !!toolModule(st)); };
     return listen(window, {
       pointerdown: (e: PointerEvent) => {
         if (mget().menu && !(e.target as HTMLElement | null)?.closest?.('[data-mod-menu]')) closeModMenu();
-        down = e.button === 2 && e.target === el ? { x: e.clientX, y: e.clientY } : null;
+        down = e.button === 2 && e.target === el && !taken() ? { x: e.clientX, y: e.clientY } : null;
       },
       pointerup: (e: PointerEvent) => {
         const d = down; down = null;
-        if (!d || e.button !== 2 || Math.hypot(e.clientX - d.x, e.clientY - d.y) > 4) return;
+        if (!d || e.button !== 2 || Math.hypot(e.clientX - d.x, e.clientY - d.y) > 4 || taken()) return;
         const st = useAppStore.getState();
-        // Noktadan noktaya sürerken sağ tık o aracın "geri"sidir.
-        if (sceneBusyNow() || mget().drag || (st.activeTool === Tool.POINT_TO_POINT_MOVE && toolModule(st))) return;
         const id = moduleUnder(get(), e.clientX, e.clientY);
         // Modül kipinde menünün hedefi seçilir (hangi dolap olduğu sahnede görünsün).
         if (id && !st.panelSelectMode && st.selectedShapeId !== id) { st.selectShape(id); st.selectSecondaryShape(null); }
