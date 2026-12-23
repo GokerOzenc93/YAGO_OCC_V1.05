@@ -267,9 +267,20 @@ function drawerTypeOf(vf: VirtualFace, st: St): PanelTypeId | null {
   if (vf.drawerPart) return DRAWER_PART_TYPE[vf.drawerPart];
   return vf.backGroupId && st.backGroups.some(g => g.id === vf.backGroupId && g.drawerBottom) ? 'drawerBottom' : null;
 }
+/** KERTİK PANELİ → rol: yatay yüz = kiriş yatayı · cepheye paralel düşey yüz = kolon / kiriş önü · öteki düşey yüz = kolon yanı. */
+function notchTypeOf(vf: VirtualFace, st: St): PanelTypeId | null {
+  if (!vf.notch) return null;
+  if (Math.abs(vf.normal[1]) > 0.7) return 'beamHoriz';
+  const body = st.shapes.find(s => s.id === vf.shapeId), front = (body?.parameters?.faceRoles as { frontAxis?: string } | undefined)?.frontAxis ?? 'z+';
+  if (Math.abs(vf.normal[front[0] === 'x' ? 0 : 2]) < 0.7) return 'columnSide';
+  return notchVoidKind(body?.parameters, vf.notch.id) === 'beam' ? 'beamFront' : 'columnFront';
+}
+const notchVoidKind = (p: Record<string, unknown> | undefined, id: string): string | undefined =>
+  (p?.notch as { voids?: Array<{ id: string; kind: string }> } | undefined)?.voids?.find(v => v.id === id)?.kind;
 /** KONUMDAN otomatik tip (elle seçim yok sayılır). Yerleşmemiş (önizleme) VF'de de çalışır. */
 function autoPanelType(vf: VirtualFace, st: St = useAppStore.getState()): PanelTypeId | null {
   const drawer = drawerTypeOf(vf, st); if (drawer) return drawer;
+  const notch = notchTypeOf(vf, st); if (notch) return notch;
   const surface = surfaceOfVf(vf, st); if (!surface) return null;
   // Yüze elle kolon / kiriş görevi verilmişse o kazanır (hızlı gövde parçasında da).
   if (vf.quickBody && !isFaceKind(surface)) { const q = quickBodyType(vf); if (q) return q; }

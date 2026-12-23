@@ -1021,7 +1021,59 @@ export interface RebuiltBody {
   sketchBase?: THREE.BufferGeometry; sketchErrors?: Record<string, string>;
 }
 
-/** Gövde katısı = kutu + çizim adımları (Drawing kipi: Shape / Cut) sırayla. withSketch=false → yalnız kutu. */
+/* ───────── KERTİK (kolon / kiriş) — gövdedeki kayıt ve etkin boşluk ─────────
+   Mekândaki kolon / kiriş dolabın içine giriyorsa gövde katısından o hacim (+ boşluk payı) çıkarılır (NotchService eşitler, panelleri örer).
+   Kayıt gövdenin parametresidir (`parameters.notch`): `voids` = engelin gövde-yerel HAM kutusu (pay eklenmemiş), `opts` = engel başına seçimler
+   (engel uzaklaşıp geri gelince de korunur). Etkin boşluk her okumada ham kutudan hesaplanır → pay / gövde ölçüsü değişince aynı kayıt yeter. */
+export type NotchSrc = 'col' | 'beam';
+/** Boşluğun yüzü: eksen + yön (boşluktan DIŞARI). Gövdenin o yüzdeki dış normali bunun tersidir. */
+export type NotchFaceKey = 'x-' | 'x+' | 'y-' | 'y+' | 'z-' | 'z+';
+export const NOTCH_FACE_KEYS: NotchFaceKey[] = ['x-', 'x+', 'y-', 'y+', 'z-', 'z+'];
+export interface NotchVoid { id: string; kind: NotchSrc; min: Vec3; max: Vec3 }
+export interface NotchOpts {
+  /** kolon / kiriş ile kertik paneli arasındaki pay (mm); yoksa NOTCH_GAP */ gap?: number;
+  /** köşede ÖN (cepheye paralel) panel geçer; yoksa yan / yatay panel geçer */ frontPasses?: boolean;
+  /** kertik panelleri gövde panellerini GEÇER (boydan boya); yoksa aralarında kalır */ over?: boolean;
+  /** yüz başına: 'back' = panel yerine arkalık */ parts?: Partial<Record<NotchFaceKey, 'panel' | 'back'>>;
+}
+export interface NotchState { voids: NotchVoid[]; opts?: Record<string, NotchOpts> }
+export const NOTCH_GAP = 10;
+/** Boşluk gövde kenarına bundan yakın biterse kenara kadar açılır (arada panel sığmayan ince dilim kalmasın). */
+export const NOTCH_KEEP = 40;
+export const notchStateOf = (p: Record<string, unknown> | undefined | null): NotchState => {
+  const n = p?.notch as NotchState | undefined;
+  return n && Array.isArray(n.voids) ? n : { voids: [] };
+};
+export const notchOptsOf = (st: NotchState, id: string): NotchOpts => st.opts?.[id] ?? {};
+export const notchGapOf = (o: NotchOpts | undefined): number => (Number.isFinite(o?.gap) ? Math.max(0, o!.gap!) : NOTCH_GAP);
+/** ETKİN BOŞLUK (gövde-yerel, gövde kutusuna kırpılmış): ham kutu her yöne pay kadar büyür; gövde kenarına NOTCH_KEEP'ten yakın biten yan
+ *  kenara kadar açılır. Ham kutu gövdeyle kesişmiyorsa, boşluk gövdenin tamamını yutuyor ya da gövdeyi ikiye bölüyorsa null. */
+export function notchBoxOf(v: Pick<NotchVoid, 'min' | 'max'>, gap: number, size: BoxSize): { min: Vec3; max: Vec3 } | null {
+  const B = [size.width, size.height, size.depth], min: Vec3 = [0, 0, 0], max: Vec3 = [0, 0, 0];
+  for (let a = 0; a < 3; a++) {
+    if (Math.min(B[a], v.max[a]) - Math.max(0, v.min[a]) < 0.5) return null;
+    const lo = v.min[a] - gap, hi = v.max[a] + gap;
+    min[a] = lo < NOTCH_KEEP ? 0 : round1(lo); max[a] = hi > B[a] - NOTCH_KEEP ? B[a] : round1(hi);
+  }
+  const full = [0, 1, 2].filter(a => min[a] <= 0 && max[a] >= B[a]);
+  if (full.length === 3) return null;
+  if (full.length === 2) { const a = [0, 1, 2].find(i => !full.includes(i))!; if (min[a] > 0 && max[a] < B[a]) return null; }
+  return { min, max };
+}
+/** Gövdenin etkin boşlukları (kayıt sırasıyla; etkisiz kayıt atlanır). */
+export function notchBoxesOf(parameters: Record<string, unknown> | undefined | null, size?: BoxSize): Array<{ id: string; kind: NotchSrc; min: Vec3; max: Vec3 }> {
+  const st = notchStateOf(parameters); if (!st.voids.length) return [];
+  const P = parameters as { width?: number; height?: number; depth?: number };
+  const sz = size ?? { width: P.width || 1, height: P.height || 1, depth: P.depth || 1 };
+  return st.voids.flatMap(v => { const b = notchBoxOf(v, notchGapOf(notchOptsOf(st, v.id)), sz); return b ? [{ id: v.id, kind: v.kind, ...b }] : []; });
+}
+/** Boşluğun gövde İÇİNDE kalan yüzleri (kertik yüzleri): o yanda gövde devam ediyor. */
+export const notchInnerFaces = (b: { min: Vec3; max: Vec3 }, size: BoxSize): NotchFaceKey[] => {
+  const B = [size.width, size.height, size.depth];
+  return NOTCH_FACE_KEYS.filter(k => { const a = axisIndexOf(k); return k[1] === '-' ? b.min[a] > 0.01 : b.max[a] < B[a] - 0.01; });
+};
+
+/** Gövde katısı = kutu + çizim adımları (Drawing kipi: Shape / Cut) sırayla + kolon / kiriş kertikleri. withSketch=false → yalnız kutu. */
 export async function rebuildBodySolid(body: { parameters?: any }, size?: BoxSize, withSketch = true): Promise<RebuiltBody> {
   const sz: BoxSize = size || { width: body.parameters?.width || 1, height: body.parameters?.height || 1, depth: body.parameters?.depth || 1 };
   let shape = await createReplicadBox(sz);
@@ -1032,6 +1084,15 @@ export async function rebuildBodySolid(body: { parameters?: any }, size?: BoxSiz
     const res = await applySketchFeatures(shape, sketchBase, feats, null, sketchVarsOf(body.parameters, sz));
     shape = res.shape;
     if (Object.keys(res.errors).length) sketchErrors = res.errors;
+  }
+  // Kertikler en son: açık yanlarda kesici gövdenin 1 mm dışına taşar (eş-düzlem yüz kalmasın).
+  const cuts = withSketch ? notchBoxesOf(body.parameters, sz) : [];
+  if (cuts.length) {
+    const B = [sz.width, sz.height, sz.depth];
+    try {
+      shape = await cutWithTools(shape, await Promise.all(cuts.map(c => createReplicadBoxAt(
+        c.min.map(q => (q <= 0 ? -1 : q)), c.max.map((q, a) => (q >= B[a] ? B[a] + 1 : q))))), true);
+    } catch (e) { console.warn('[YAGO][KERTİK] gövde kesilemedi:', errMsg(e)); }
   }
   return { replicadShape: shape, geometry: convertReplicadToThreeGeometry(shape), sketchBase, sketchErrors };
 }
@@ -1333,6 +1394,24 @@ export function applyQuickBand(verts: THREE.Vector3[], contour: THREE.Vector3[],
   if (band.size != null && Number.isFinite(band.size)) {
     const lo = hi - Math.max(0.5, band.size);
     if (Math.min(...out.map(p => p.dot(n))) < lo - 0.01 && Math.max(...out.map(p => p.dot(n))) > lo + 0.5) out = setPolygonEndAlong(out, back, -lo);
+  }
+  return out;
+}
+/** Bölgeyi eksen-hizalı kutuya kırpar (VirtualFace.regionClip — kertik paneli kendi kertiğinin yüzünde kalır: kolonun önü ile kirişin önü aynı
+ *  düzlemde birleşince yüz tek L olur, iki panel onu paylaşır). Kırpma bölgeyi yok edecekse dokunmaz. */
+export function applyRegionClip(verts: THREE.Vector3[], box: { min: Vec3; max: Vec3 } | undefined): THREE.Vector3[] {
+  if (!box || verts.length < 3) return verts;
+  let out = verts;
+  for (let a = 0; a < 3; a++) for (const [lim, s] of [[box.min[a], 1], [box.max[a], -1]] as Array<[number, number]>) {
+    if (!Number.isFinite(lim)) continue;
+    const d = (p: THREE.Vector3) => s * (p.getComponent(a) - lim), next: THREE.Vector3[] = [];
+    for (let i = 0; i < out.length; i++) {
+      const p = out[i], q = out[(i + 1) % out.length], dp = d(p), dq = d(q);
+      if (dp >= -1e-6) next.push(p);
+      if ((dp < -1e-6 && dq > 1e-6) || (dp > 1e-6 && dq < -1e-6)) next.push(p.clone().lerp(q, dp / (dp - dq)));
+    }
+    if (next.length < 3) return verts;
+    out = next;
   }
   return out;
 }

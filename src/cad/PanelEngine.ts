@@ -9,7 +9,7 @@ import {
   applySketchFeatures, liveSketchFeatures, postExtrudeStepsOf, sketchFeaturesKey, sketchVarsOf, maxAxis, shapeMaxTolerance,
 } from './Geometry';
 import {
-  type RotOp, applyRailExt, applyQuickBand, applyQuickEdges, seedIntoBand, clipRegionToRailStrip, railLandingOnBody, computeFaceComponentContour, computeFreeRegionLocal, convexHull2D,
+  type RotOp, applyRailExt, applyQuickBand, applyQuickEdges, applyRegionClip, seedIntoBand, clipRegionToRailStrip, railLandingOnBody, computeFaceComponentContour, computeFreeRegionLocal, convexHull2D,
   footprintGeometry, panelBehindStackPlane, largestFaceNormal, panelHasRotation, panelInnerBigFace, panelIsTiltedSlab, toUV,
 } from './Geometry';
 import {
@@ -3812,6 +3812,7 @@ function regenerateParentFaceShapeVF(
   if (vf.railExt?.length) cornersOut = applyRailExt(cornersOut, contour.corners, localNormal, vf.railExt, land);
   // HIZLI GÖVDE DOĞAL KURALLARI (adım yerine): bant (ayak payı / baza ve dikey kayıt yüksekliği) ve uç ayarları çözülen bölgeye uygulanır.
   if (vf.quickBand) { cornersOut = applyQuickBand(cornersOut, contour.corners, vf.quickBand); centerOut = seedIntoBand(centerOut, cornersOut, vf.quickBand); }
+  if (vf.regionClip) cornersOut = applyRegionClip(cornersOut, vf.regionClip);   // kertik paneli: kendi kertiğinin yüzü
   if (vf.quickEdges?.length) cornersOut = applyQuickEdges(cornersOut, vf.quickEdges);
 
   const out: any = { ...vf, normal: vec3(localNormal), vertices: cornersOut.map(vec3), center: vec3(centerOut) };

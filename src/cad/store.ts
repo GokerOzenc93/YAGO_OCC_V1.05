@@ -81,6 +81,9 @@ export interface VirtualFace {
   /** ÇEKMECE KASASI parçası (DrawerService): sol / sağ yan · ön · arka. Ayarlar gövdede (`parameters.drawerBox`); yeniden kurulumda aynı VF
    *  güncellenir, rolü (Drawer left side …) buradan gelir. Taban arkalık grubudur (BackGroup.drawerBottom). */
   drawerPart?: DrawerPartKey;
+  /** KERTİK PANELİ (NotchService): kolonu / kirişi dönen panel. `id` = mekândaki engel, `face` = boşluğun yüzü (eksen + yön). Engel taşınınca /
+   *  seçenek değişince aynı VF yerinde güncellenir; rolü (Column side · Column front · Beam front · Beam horizontal) buradan gelir. */
+  notch?: { id: string; face: 'x-' | 'x+' | 'y-' | 'y+' | 'z-' | 'z+' };
   /** Baza ayağı seti yer tutucusu: paneli yok; sıradaki yeri basan / basılan ilişkisini belirler. */
   plinthId?: string;
   /** AYAĞIN ÜSTÜ: `stackDepth` her regen'de setin üst yüzünden yeniden okunur (set yükselince panel onunla gider). */
@@ -97,6 +100,9 @@ export interface VirtualFace {
   /** HIZLI GÖVDE DOĞAL KURALI — UÇLAR: panel uç değerleri (cfg.ext) ve paneli geçen kaydın köşe payı; çözülen bölgenin o ucu `amount`
    *  kadar uzar (+) / kısalır (−) (Geometry.applyQuickEdges). */
   quickEdges?: QuickEdge[];
+  /** BÖLGE KUTUSU (kertik paneli): çözülen bölge her regen'de bu gövde-yerel kutuya kırpılır (Geometry.applyRegionClip), uç kurallarından önce.
+   *  Sınırsız eksen ±Infinity yerine büyük sayıyla yazılır (JSON). */
+  regionClip?: { min: [number, number, number]; max: [number, number, number] };
   /** PANEL TİPİ (elle seçilmiş); yoksa konumdan otomatik bulunur (ConnectorService.panelTypeOf). */
   panelType?: PanelTypeId;
   /** BAĞLAYICI SETİ (elle seçilmiş, grup başına): set kimliği · null = bu panelde o grubun bağlayıcısı yok. Yoksa raf / dikme grubunun seçimi,
@@ -354,6 +360,8 @@ export interface BackGroup {
   createdAt: number;
   /** Hızlı gövdenin kurduğu arkalık: ayarlar yeniden uygulanınca bu grup yerinde güncellenir. */
   quickBody?: boolean;
+  /** KERTİK YÜZÜNDEKİ arkalık ("panel yerine arkalık" — NotchService): anahtar = engel kimliği : boşluk yüzü. */
+  notchKey?: string;
   /** ÇEKMECE TABANI: kasanın alt yüzündeki (−Y) "arkalık" — çakma / kanallı, kanal başlangıcı (setback), kanala giriş ve kanal payı arkalıkla
    *  aynı alanlar. Rolü "Drawer bottom"; kasa ayarı değişince yerinde güncellenir (DrawerService). */
   drawerBottom?: boolean;
@@ -1519,7 +1527,8 @@ export function kickFrames(ms = 900): void { for (const k of frameKicks) k(ms); 
 export const canvasSnapshot: { fn: ((type: string, quality?: number) => string) | null } = { fn: null };
 /** Render kipinin konturuna giren GERÇEK kenar çizgisi (Line2 `userData`; RenderMode.syncEdgeLines): panel kenarı, duvar hattı. */
 export const RT_EDGE = { rtEdge: true } as const;
-export const sceneSwap = { muted: false, still: new Set<string>() };
+/** `quiet` > 0: o sırada doğan paneller giriş animasyonu OYNAMAZ, yerinde belirir (kertik: kolon / kiriş taşınırken paneller akıcı güncellensin). */
+export const sceneSwap = { muted: false, still: new Set<string>(), quiet: 0 };
 /** Çizimden çizime geçerken boşaltılacak önbellekler (OCC katıları, ağlar): modüller kendininkini ekler, ProjectFile.wipeScene boşaltır. */
 export const sceneCaches = new Set<{ clear: () => void }>();
 

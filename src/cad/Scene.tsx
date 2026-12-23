@@ -624,8 +624,8 @@ function usePanelEntryAnimation(ref: React.RefObject<THREE.Group>, meshRef: Reac
   useFrame((_, delta) => {
     const a = anim.current, g = ref.current;
     if (a.done || !g || !shape.geometry) return;
-    // Atölyeden dönüşte geri konan panel: yeni doğmadı → efekt yok.
-    if (!a.started && sceneSwap.still.has(shape.id)) { a.done = true; g.visible = true; finishEntering(shape.id); return; }
+    // Atölyeden dönüşte geri konan panel: yeni doğmadı → efekt yok. Kertik eşitlenirken doğan panel de (sceneSwap.quiet) yerinde belirir.
+    if (!a.started && (sceneSwap.still.has(shape.id) || sceneSwap.quiet > 0)) { a.done = true; g.visible = true; finishEntering(shape.id); return; }
     if (!a.started) {
       // Panel SON geçiş geometrisini ve motorun işini bitirmesini bekler (hesap önce, animasyon sonra — kare düşmesin). Uzun işte (HOLD_MAX) motoru
       // beklemeden başlar: motor adım aralarında kare verir. Motor dışında doğan panel, motor boşsa kısa bir beklemeden sonra başlar; en çok 20 sn.

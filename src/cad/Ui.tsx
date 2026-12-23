@@ -1003,6 +1003,9 @@ function useModeGuide(): SceneToolStatus | null {
   // Body satırı (yerleşmiş hızlı gövdenin ayarları): değiştir → Rebuild.
   if (typeof s.selectedPanelRow === 'string' && s.selectedPanelRow.startsWith('quick-')) return { label: 'Body settings', type: null, steps: ['Change the options', 'Rebuild'],
     step: 0, text: 'Change the options, then Rebuild', keys: [gk('Enter', 'rebuild'), gk('Esc', 'back')], calm: true };
+  // Notch satırı (kolon / kiriş kertiği): seçenek resimleri — her seçim anında uygulanır.
+  if (typeof s.selectedPanelRow === 'string' && s.selectedPanelRow.startsWith('notch-')) return { label: 'Notch', type: null, steps: ['Pick the pictures'],
+    step: 0, text: 'Pick a picture — the cabinet updates at once', keys: [gk('Esc', 'back')], calm: true };
   return null;
 }
 

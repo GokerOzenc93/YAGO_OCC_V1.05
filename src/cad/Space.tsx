@@ -12,6 +12,7 @@ import { SnapGlyph, PANEL_CSS, P, Section, DockBar, TIP_BOX, tipField } from './
 import { Icon, type IconName, useAutoDispose, useLiveFrames } from './Ui';
 import { newAccessoryLayer, saveAccessoryLayer } from './AccessoryService';
 import { useMats, useMatChain, useMatsTick, matForChain, skinMat, dressMat, ensureBoxUV, type MatChain } from './MaterialService';
+import { setNotchSource, requestNotchSync } from './NotchService';
 
 /* MEKÂN ÇİZİMİ (Space) — soldaki Space paneli (Sketch ile aynı yuva) ve sahne katmanı (SpaceLayer).
    Çalışanlar: DUVAR, KOLON, KİRİŞ; kapı / pencere / set / niş düğmeleri yerinde, sıradaki aşamalarda bağlanacak.
@@ -2788,6 +2789,20 @@ function syncGuide() {
 }
 useSpace.subscribe((a, b) => {
   if (a.tool !== b.tool || a.move !== b.move || !a.grab !== !b.grab || a.chain?.pts.length !== b.chain?.pts.length || a.opend !== b.opend) syncGuide();
+});
+/* KERTİK (NotchService): kolon / kiriş dolabın içine giriyorsa dolap kendiliğinden kertilir. Mekân engelleri dünya koordinatında verir
+   (plan y → dünya −z); kolon / kiriş eklenince, taşınınca, ölçüsü değişince, silinince (geri al / yinele dahil) kertikler yeniden eşitlenir.
+   Tutamakla taşınırken beklenir, yerine konunca hemen (fare tuşu basılıyken de eşitleme başlamaz — NotchService.requestNotchSync). */
+setNotchSource(() => {
+  const s = get(), xz = (poly: P2[]): Array<[number, number]> => poly.map(p => [p.x, -p.y]);
+  return [
+    ...s.cols.filter(c => c.w > 0.5 && c.d > 0.5 && c.h > 0.5).map(c => ({ id: c.id, kind: 'col' as const, poly: xz(colPoly(c)), y0: 0, y1: c.h })),
+    ...s.beams.filter(b => dist(b.a, b.b) > 0.5 && b.w > 0.5 && b.d > 0.5).map(b => ({ id: b.id, kind: 'beam' as const, poly: xz(beamPoly(b)), y0: Math.max(0, b.top - b.d), y1: b.top })),
+  ];
+});
+useSpace.subscribe((a, b) => {
+  if (a.grab || a.move) return;   // tutamakla taşınıyor (sürükleme ya da tıkla-taşı-tıkla): yerine konunca eşitlenir
+  if (a.cols !== b.cols || a.beams !== b.beams || b.grab || b.move) requestNotchSync(60);
 });
 useAppStore.subscribe((a, b) => {
   if (a.orthoMode !== b.orthoMode || a.snapEnabled !== b.snapEnabled || a.snapSettings !== b.snapSettings) refreshCursor();

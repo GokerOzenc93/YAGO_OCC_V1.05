@@ -3,7 +3,7 @@ import {
   type Point2D, type Vec3, panelHasRotation, largestFaceNormal, clipHalfPlane, frontHullOf, clipPolyToConvex, polyArea, genId, round1, localBboxOf,
   getFacesAndGroups, isFlatNormal, matchReferenceFace, getShapeMatrix, dominantAxisLabel, type FaceData, type CoplanarFaceGroup,
   computeFaceComponentContour, computeFreeRegionLocal, fromPlaneUV, vec3, createFaceDescriptor, createPanelFromVirtualFace, convertReplicadToThreeGeometry,
-  axisDirToVec, panelBehindStackPlane, clipRegionToRailStrip, toUV, applyRailExt, applyQuickBand, applyQuickEdges, seedIntoBand, initReplicad, rebuildBodySolid, createReplicadBoxAt,
+  axisDirToVec, panelBehindStackPlane, clipRegionToRailStrip, toUV, applyRailExt, applyQuickBand, applyQuickEdges, applyRegionClip, seedIntoBand, initReplicad, rebuildBodySolid, createReplicadBoxAt,
   panelFrontHull, isShapedBody, uniqueMeshPoints, projRange, type EdgeRole, type Pt, cleanPoly, edgeRoles, pointInPoly, sketchPocketsOf, vmid, vdot,
 } from './Geometry';
 import {
@@ -729,12 +729,13 @@ export function liveFaceBox(parent: Shape, axis: 0 | 1 | 2, side: 1 | -1, stored
   const [u, v] = ([0, 1, 2] as const).filter(a => a !== axis);
   const ov = (b: CavityBox, a: number) => Math.max(0, Math.min(b.max[a], stored.max[a]) - Math.max(b.min[a], stored.min[a]));
   const mid = (b: CavityBox, a: number) => (b.min[a] + b.max[a]) / 2;
-  let best = faces[0], bestScore = -Infinity;
+  // Eşit örtüşmede (kertikli gövde: kolonun önü ile kirişin önü tek L yüz olur, kutusu asıl arka yüzü de kapsar) saklı düzleme yakın yüz kazanır.
+  let best = faces[0], bestScore = -Infinity, bestOff = Infinity;
   for (const f of faces) {
     const area = ov(f.box, u) * ov(f.box, v);
     const dist = Math.hypot(mid(f.box, u) - mid(stored, u), mid(f.box, v) - mid(stored, v));
-    const score = area > 1e-6 ? area : -dist;
-    if (score > bestScore) { bestScore = score; best = f; }
+    const score = area > 1e-6 ? area : -dist, off = Math.abs(mid(f.box, axis) - mid(stored, axis));
+    if (score > bestScore + 1e-6 || (Math.abs(score - bestScore) <= 1e-6 && off < bestOff - 1e-6)) { bestScore = score; best = f; bestOff = off; }
   }
   return { min: [...best.box.min] as Vec3, max: [...best.box.max] as Vec3 };
 }
@@ -3024,7 +3025,7 @@ function faceGroupFor(ctx: FaceCtx, n: Vec3, seed: THREE.Vector3): CoplanarFaceG
 /** `buildFacePreview` ile aynı VF kurulumu (önizlemesiz). `stack` = üst üste VF: kontur ve tohum `depth` içeri, gerideki paneller kardeş değil. */
 export function vfOnFace(
   ctx: FaceCtx, n: Vec3, seedLocal: THREE.Vector3, siblings: Shape[], name: string, stack?: { depth: number; baseVfId?: string }, strip?: RailStripSpec,
-  railExt?: VirtualFace['railExt'], rules?: { band?: QuickBand; edges?: QuickEdge[] },
+  railExt?: VirtualFace['railExt'], rules?: { band?: QuickBand; edges?: QuickEdge[]; /** bölge kutusu (kertik paneli — VirtualFace.regionClip) */ clip?: VirtualFace['regionClip'] },
 ): VirtualFace | null {
   const group = faceGroupFor(ctx, n, seedLocal); if (!group) return null;
   const contour = computeFaceComponentContour(ctx.faces, group.faceIndices, seedLocal, group.normal); if (!contour) return null;
@@ -3056,6 +3057,7 @@ export function vfOnFace(
   let verts3 = applyRailExt(polygon.map(p => to3D(p.x, p.y)), corners, nrm, railExt);
   // DOĞAL KURALLAR (hızlı gövde): bant + uç ayarı — motor regen'i de aynı sırayla uygular (regenerateParentFaceShapeVF).
   if (rules?.band) { verts3 = applyQuickBand(verts3, corners, rules.band); center = seedIntoBand(center, verts3, rules.band); }
+  if (rules?.clip) verts3 = applyRegionClip(verts3, rules.clip);
   if (rules?.edges?.length) verts3 = applyQuickEdges(verts3, rules.edges);
   return {
     id: genId('vf'), shapeId: ctx.body.id,
@@ -3068,6 +3070,7 @@ export function vfOnFace(
     ...(strip ? { railStrip: strip } : {}),
     ...(railExt?.length ? { railExt } : {}),
     ...(rules?.band ? { quickBand: rules.band } : {}),
+    ...(rules?.clip ? { regionClip: rules.clip } : {}),
     ...(rules?.edges?.length ? { quickEdges: rules.edges } : {}),
     // Dikdörtgen olmayan yüz (L gövdenin üstü / altı): panel yüzün şeklini alır — yoksa kutu çentiğin üstünde boşlukta kalır.
     ...(contour.corners.length > 4 && !strip ? { fitFaceShape: true } : {}),
@@ -3216,11 +3219,14 @@ function orderQuickParts(tmpl: QuickBodyPart[], prevOrder: QuickBodyPart[], must
 export const QUICK_BODY_RULES = 2;
 export interface QuickBodyResult { panelCount: number; backCreated: boolean; cyclic: boolean; warnings: string[] }
 
-export async function applyQuickBody(shapeId: string, cfg: QuickBodyConfig): Promise<QuickBodyResult | null> {
+/** `keepParts` (kertik eşitlemesi — NotchService): yalnız ZATEN KURULU parçalar yeni gövde şekline oturtulur; kullanıcının sildiği parça / arkalık
+ *  geri gelmez. */
+export interface QuickBodyApplyOpts { keepParts?: boolean }
+export async function applyQuickBody(shapeId: string, cfg: QuickBodyConfig, opts: QuickBodyApplyOpts = {}): Promise<QuickBodyResult | null> {
   // Hızlı gövde birkaç zincirleme üretimden oluşur (paneller → arkalık → baza …): tek motor oturumu → durum çubuğu tek parça ilerler.
   const { withEngineSession, whenBodySettled } = await import('./PanelEngine');   // PanelEngine bu dosyayı içe aktarır → dinamik (döngü yok)
   return withEngineSession('Building cabinet', async () => {
-    const res = await applyQuickBodyInner(shapeId, cfg);
+    const res = await applyQuickBodyInner(shapeId, cfg, opts);
     // Arkalık gibi yeni VF'lerin panelleri Assembly'de React efektiyle, bu işlem döndükten SONRA üretilir (addShape → tam üretim): onlar da
     // aynı oturumda kalsın — gövde oturana dek (motor sessiz + panelsiz VF yok) beklenir.
     await whenBodySettled(shapeId);
@@ -3244,9 +3250,15 @@ export function rearCornerOf(body: Shape | undefined | null): { a: RearWall; b: 
   return null;
 }
 type RearWall = ReturnType<typeof bodyFacesByRole>[number];
-async function applyQuickBodyInner(shapeId: string, cfg: QuickBodyConfig): Promise<QuickBodyResult | null> {
+async function applyQuickBodyInner(shapeId: string, cfg: QuickBodyConfig, opts: QuickBodyApplyOpts = {}): Promise<QuickBodyResult | null> {
   const st = useAppStore.getState();
   const body = shapeById(shapeId, st.shapes); if (!body) return null;
+  // KERTİK (kolon / kiriş): kertik yüzleri yön rolü taşır ama gövde parçası / arkalık almaz — oraya kertik paneli gelir (NotchService, aşağıda
+  // arkalıktan önce yerleşir). Kertik panelleri bu kurulumda kardeş sayılmaz (parçalar onlarsız çözülür, sıra ilişkisini motor kurar).
+  const Notch = await import('./NotchService');   // NotchService bu dosyayı içe aktarır → dinamik (döngü yok)
+  const onNotch = Notch.notchFaceTest(body), notchSig = Notch.notchSignature(body);
+  const isNotchPanel = (p: Shape) => !!st.virtualFaces.find(f => f.id === p.parameters?.virtualFaceId)?.notch
+    || st.backGroups.some(g => !!g.notchKey && g.memberVfIds.includes(p.parameters?.virtualFaceId));
   const eff = body.geometry;
   const { faces, groups } = getFacesAndGroups(eff);
   const box = localBboxOf(eff); if (!box) return null;
@@ -3271,7 +3283,7 @@ async function applyQuickBodyInner(shapeId: string, cfg: QuickBodyConfig): Promi
   const isPrevBackPanel = (p: Shape) => prevBackVfIds.has(p.parameters?.virtualFaceId);
 
   // Mevcut kardeşler (kapak/arkalık ve önceki hızlı gövde parçaları hariç; öteki arkalık parçaları damga olarak)
-  const existing = childPanelsOf(body.id, st.shapes).filter(p => !prevPanelIds.has(p.id) && !isPrevBackPanel(p));
+  const existing = childPanelsOf(body.id, st.shapes).filter(p => !prevPanelIds.has(p.id) && !isPrevBackPanel(p) && !isNotchPanel(p));
   const siblings: Shape[] = [
     ...existing.filter(p => !isDoorPanel(p) && !isBackPanel(p)),
     ...existing.filter(isBackPanel).map(backPreviewStamp).filter((p): p is Shape => !!p),
@@ -3284,9 +3296,9 @@ async function applyQuickBodyInner(shapeId: string, cfg: QuickBodyConfig): Promi
     left: { n: [-1, 0, 0], seed: new THREE.Vector3(x0, (y0 + y1) / 2, (z0 + z1) / 2) },
     right: { n: [1, 0, 0], seed: new THREE.Vector3(x1, (y0 + y1) / 2, (z0 + z1) / 2) },
   };
-  const roleFaces = (role: 'top' | 'bottom' | 'left' | 'right' | 'front' | 'rear') => bodyFacesByRole(body, role).sort((a, b) => b.area - a.area);
+  const roleFaces = (role: 'top' | 'bottom' | 'left' | 'right' | 'front' | 'rear') => bodyFacesByRole(body, role).filter(f => !onNotch(f)).sort((a, b) => b.area - a.area);
   // Yan / üst / alt: EĞİK yüzler de (vertex düzenlemeli gövde) — panel yüzün gerçek normaliyle kurulur, motor eğik levha olarak çözer.
-  const roleFacesAll = (role: 'top' | 'bottom' | 'left' | 'right') => bodyFacesByRoleAll(body, role).sort((a, b) => b.area - a.area);
+  const roleFacesAll = (role: 'top' | 'bottom' | 'left' | 'right') => bodyFacesByRoleAll(body, role).filter(f => !onNotch(f)).sort((a, b) => b.area - a.area);
   // Roller çözülemediyse eski kutu yüzleri; roller varsa rolü boş kalan parça kurulmaz (+X Rear ise sağ yan gelmez).
   const noRoles = !bodyFaces(body).length;
   const FACE: Record<QuickPanelKey, Array<{ n: Vec3; seed: THREE.Vector3 }>> = { top: [], bottom: [], left: [], right: [] };
@@ -3614,7 +3626,11 @@ async function applyQuickBodyInner(shapeId: string, cfg: QuickBodyConfig): Promi
     all(bodyParts, ofBase('cornerPost'));
     mustPrecede.push(['cornerPost', 'cornerPost#1' as QuickBodyPart]);
     const byKey = new Map(jobs.map(j => [j.key, j]));
-    for (const key of orderQuickParts(keys, prevVfs.map(v => v.quickBody!), mustPrecede)) await byKey.get(key)!.run();
+    for (const key of orderQuickParts(keys, prevVfs.map(v => v.quickBody!), mustPrecede)) {
+      // Kertik eşitlemesi: kurulu olmayan parça kurulmaz; kurulu parçanın yeni yüze düşen eşi (kolon arka yüzü ikiye böldü → "Rear plinth 2") kurulur.
+      if (opts.keepParts && !prev.has(key) && ![...prev.keys()].some(k => partBase(k) === partBase(key))) continue;
+      await byKey.get(key)!.run();
+    }
   }
 
   if (!newVfs.length) return { panelCount: 0, backCreated: false, cyclic, warnings };
@@ -3627,7 +3643,7 @@ async function applyQuickBodyInner(shapeId: string, cfg: QuickBodyConfig): Promi
     const at = rest.findIndex(f => f.shapeId === body.id);
     const virtualFaces = at < 0 ? [...rest, ...newVfs] : [...rest.slice(0, at), ...newVfs, ...rest.slice(at)];
     const shapes = s.shapes.filter(x => !dropPanel.has(x.id)).map(x => keepPanel.get(x.id) ?? (x.id === body.id
-      ? { ...x, parameters: { ...x.parameters, quickBody: JSON.parse(JSON.stringify(cfg)) as QuickBodyConfig, quickBodyRules: QUICK_BODY_RULES } } : x));
+      ? { ...x, parameters: { ...x.parameters, quickBody: JSON.parse(JSON.stringify(cfg)) as QuickBodyConfig, quickBodyRules: QUICK_BODY_RULES, quickBodyNotch: notchSig } } : x));
     const added = newShapes.filter(p => !s.shapes.some(x => x.id === p.id));
     return { virtualFaces, shapes: [...shapes, ...added] };
   });
@@ -3641,6 +3657,8 @@ async function applyQuickBodyInner(shapeId: string, cfg: QuickBodyConfig): Promi
   await requestRebuild(body.id);
   const { whenRebuildIdle } = await import('./PanelEngine');
   await whenRebuildIdle(body.id);
+  // Kertik panelleri: gövde parçaları oturduktan sonra, arkalıktan ÖNCE (arkalık onları sınır alır).
+  await Notch.placeNotchPanels(body.id);
 
   // Arkalık: paneller üretildikten sonra her rear yüze bir arkalık; varsa yerinde güncellenir, kapatıldıysa silinir. Rol yoksa −Z.
   let backCreated = false;
@@ -3676,7 +3694,19 @@ async function applyQuickBodyInner(shapeId: string, cfg: QuickBodyConfig): Promi
   }).join('|');
   // Silinip yeniden kurulan arkalık askı ayarını (aparat + köşeler + kaydırma) kaybetmesin: sırayla yeni arkalığa taşınır.
   const carryHanger = live.map(g => g.hanger);
-  if (live.length && backKeyOf(prevCfg) !== backKeyOf(cfg)) { for (const g of live) deleteBackGroupWithMembers(g.id); live = []; }
+  // Kertik değiştiyse de (arka yüz daraldı / bölündü, sınır artık kertik paneli) arkalık yeni sınırlarıyla yeniden kurulur.
+  const hadBack = live.length > 0;
+  // Yeniden kurulan arkalık SIRADAKİ YERİNİ korur (yeni üyeler listenin sonuna eklenir → raf / dikme arkalıktan önce sayılıp içinden geçerdi):
+  // eski üyelerden sonra gelen ilk VF çapa alınır, yeni üyeler onun önüne taşınır.
+  let backAnchor: string | null = null;
+  if (live.length && (backKeyOf(prevCfg) !== backKeyOf(cfg) || (body.parameters?.quickBodyNotch ?? '') !== notchSig)) {
+    const all = useAppStore.getState().virtualFaces, old = new Set(live.flatMap(g => g.memberVfIds));
+    const last = all.reduce((k, f, i) => (old.has(f.id) ? i : k), -1);
+    backAnchor = last < 0 ? null : all.slice(last + 1).find(f => f.shapeId === body.id && !old.has(f.id))?.id ?? null;
+    for (const g of live) deleteBackGroupWithMembers(g.id);
+    live = [];
+  }
+  if (opts.keepParts && !hadBack) return { panelCount: newVfs.length, backCreated, cyclic, warnings };   // kullanıcı arkalığı kaldırmış: geri gelmez
   if (!b.enabled) {
     for (const g of live) deleteBackGroupWithMembers(g.id);
   } else if (live.length) {
@@ -3717,11 +3747,18 @@ async function applyQuickBodyInner(shapeId: string, cfg: QuickBodyConfig): Promi
         thickness: Math.max(1, b.thickness), setback: Math.max(0, b.setback), inset: Math.max(0, b.inset),
         grooveClear: { front: Math.max(0, b.clear.front), back: Math.max(0, b.clear.back), depth: Math.max(0, b.clear.depth) }, quickBody: true,
         ...depthInit(refVfFor(tg.axis, tg.side, tg.box), pick.depth),
-      });
+      }, !opts.keepParts);
       if (g && carryHanger[i]) useAppStore.getState().updateBackGroup(g.id, { hanger: carryHanger[i] });
       backCreated = backCreated || !!g;
     });
-    useAppStore.getState().setSelectedBackGroupId(null);
+    if (!opts.keepParts) useAppStore.getState().setSelectedBackGroupId(null);
+    if (backAnchor) {
+      const fresh = new Set(quickBackGroupsOf(body.id).flatMap(g => g.memberVfIds));
+      useAppStore.setState(s => {
+        const rest = s.virtualFaces.filter(f => !fresh.has(f.id)), at = rest.findIndex(f => f.id === backAnchor);
+        return at < 0 || !fresh.size ? {} : { virtualFaces: [...rest.slice(0, at), ...s.virtualFaces.filter(f => fresh.has(f.id)), ...rest.slice(at)] };
+      });
+    }
   }
   return { panelCount: newVfs.length, backCreated, cyclic, warnings };
 }
