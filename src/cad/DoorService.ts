@@ -13,7 +13,7 @@ import {
 } from './PanelGroupService';
 import {
   type BoundPanel, type EdgeInfo, type JointTargets, type LeafOf, type PlaneRect, type Pt2, type SlabCut, type SolvedBox, type SplitJoint, EDGE_KEYS,
-  alignedMin, boundEdgeInfo, cloneTree, collectBoundPanels, collectRotatedCuts, cutBands, cutCoverFar, cutEdgeOf, depthOptions, jointCenter,
+  alignedMin, boundEdgeInfo, cloneTree, collectBoundPanels, collectRotatedCuts, cutBands, cutActsOnPanel, cutCoverFar, cutsActing, cutEdgeOf, cutsOfEdges, depthOptions, jointCenter,
   jointKey, leavesSplittableAt, polyChanged, polyRect, pruneRefs, rayBoxEntry, rectKey, rectPoly, removeMemberVfs, renameMemberVfs, sameBounds,
   sameTree, setMemberPanelThickness, slabVfGeometry, solveTree, spacingResize, splitGapsOf, unsolveTree, findNode as findDoorNode,
   findNode as findSolvedNode, jointRefs as doorJointRefs, planeAxes as doorPlaneAxes, replaceNode as replaceDoorNode,
@@ -128,7 +128,7 @@ export function collectDoorCuts(
 // Üyeyi dönmüş panellerin büyük-yüz düzlemleriyle kırpar; kapağın iki yüzeyinde ölçülür, kısıtlayıcı olan tutulur.
 function clipMemberByCuts(
   m: PlaneRect, cuts: DoorCut[], axis: 0 | 1 | 2, side: 1 | -1, placement: DoorGroup['placement'], thickness: number, front: number,
-  gapIn: number | DoorEdgeGaps, half?: HalfOverlay, ref?: [number, number],
+  gapIn: number | DoorEdgeGaps, over?: Pick<DoorGroup, 'halfOverlay' | 'noOverlay'>, ref?: [number, number],
 ): Pt2[] | null {
   if (!cuts.length) return null;
   const { u, v } = doorPlaneAxes(axis);
@@ -141,21 +141,17 @@ function clipMemberByCuts(
     const ovU = Math.min(c.box.max[u], m.u1) - Math.max(c.box.min[u], m.u0), ovV = Math.min(c.box.max[v], m.v1) - Math.max(c.box.min[v], m.v0);
     if (ovU < TOL || ovV < TOL) continue;
     const A = c.n[u], B = c.n[v], Na = c.n[axis];
-    const ce = cutEdgeOf(c, cu, cv, axis, front);
+    const ce = cutEdgeOf(c, c.at?.[0] ?? cu, c.at?.[1] ?? cv, axis, front);
     if (!ce) continue;
     const gap = typeof gapIn === 'number' ? gapIn : gapIn[ce.edge];
-    const coverFar = cutCoverFar(c, axis, side, placement, front);
+    // None: örtülebilir panelde de kapak iç yüzde biter (düz kenardaki kural).
+    const coverFar = !over?.noOverlay?.[ce.edge] && cutCoverFar(c, axis, side, placement, front);
     // Yarım binme: uzak yüz yerine levhanın ortası (düz kenardaki (iç+dış)/2 kuralı).
-    const halfHere = coverFar && !!half?.[ce.edge];
+    const halfHere = coverFar && !!over?.halfOverlay?.[ce.edge];
     const mid = (c.dMin + c.dMax) / 2;
-    const before = poly;
-    if (ce.keepBelow) {
-      const lim = (halfHere ? mid : coverFar ? c.dMax : c.dMin) - gap;
-      poly = clipHalfPlane(poly, A, B, Math.min(...planes.map(pa => lim - Na * pa)));
-    } else {
-      const lim = (halfHere ? mid : coverFar ? c.dMin : c.dMax) + gap;
-      poly = clipHalfPlane(poly, -A, -B, -Math.max(...planes.map(pa => lim - Na * pa)));
-    }
+    const before = poly, s = ce.keepBelow ? 1 : -1, near = ce.keepBelow ? c.dMin : c.dMax, far = ce.keepBelow ? c.dMax : c.dMin;
+    const lim = (halfHere ? mid : coverFar ? far : near) - s * gap, C = Math.min(...planes.map(pa => s * (lim - Na * pa)));
+    if (cutActsOnPanel(poly, c, ce.edge, u, v, s * A, s * B, C)) poly = clipHalfPlane(poly, s * A, s * B, C);
     // Kesim üyeyi yok ediyorsa atlanır.
     if (poly.length < 3 || polyArea(poly) < MIN_DOOR_SPAN * MIN_DOOR_SPAN) { poly = before; continue; }
     if (polyChanged(poly, before)) any = true;
@@ -424,7 +420,7 @@ export function solveDoorGroup(group: DoorGroup, parent: Shape, shapes: Shape[])
   const s = solveDoorEdges(group, parent, shapes);
   if (!s) return null;
   const { edges, P, bounds } = s;
-  const cutsAll = collectDoorCuts(parent, shapes, undefined);
+  const cutsAll = cutsOfEdges(cutsActing({ bounds, cutBy: group.cutBy }, collectDoorCuts(parent, shapes, undefined)), edges.l, edges.r, edges.b, edges.t);
   const base = rectAtDepth(edges, group.side, group.placement, P, group.halfOverlay, group.noOverlay);
   let rect: DoorRect = rectByCuts(group, base, cutsAll, group.anchor);
   // Dikdörtgen bozuk / çok küçükse önceki korunur.
@@ -434,23 +430,24 @@ export function solveDoorGroup(group: DoorGroup, parent: Shape, shapes: Shape[])
   return { rect, tree: solvedToTree(solved), solved, members, bounds };
 }
 
-type DoorCutGroup = Pick<DoorGroup, 'axis' | 'side' | 'placement' | 'thickness' | 'gap' | 'halfOverlay' | 'anchor'> & { edgeGaps?: DoorEdgeGaps };
+type DoorCutGroup = Pick<DoorGroup, 'axis' | 'side' | 'placement' | 'thickness' | 'gap' | 'halfOverlay' | 'noOverlay' | 'anchor'> & { edgeGaps?: DoorEdgeGaps };
 export function applyDoorCuts(group: DoorCutGroup & Pick<DoorGroup, 'id'>, rect: DoorRect, members: DoorMemberRect[], cuts: DoorCut[]): DoorMemberRect[] {
   if (!cuts.length) return members;
   const eg = edgeGapsOf(group);
   return members.map(m => {
-    const poly = clipMemberByCuts(m, cuts, group.axis, group.side, group.placement, group.thickness, rect.front, eg, group.halfOverlay, group.anchor);
+    const poly = clipMemberByCuts(m, cuts, group.axis, group.side, group.placement, group.thickness, rect.front, eg, group, group.anchor);
     return poly ? { ...m, poly } : m;
   });
 }
 
 // Açılı sınır panelinde kapak alanı çıpanın (tıklanan nokta) tarafına kırpılıp kutusuna daraltılır; eğik kenar applyDoorCuts'ta çokgen kalır.
 export function rectByCuts(
-  group: Pick<DoorGroup, 'axis' | 'side' | 'placement' | 'thickness' | 'gap' | 'halfOverlay'>, rect: DoorRect, cuts: DoorCut[], anchor?: [number, number],
+  group: Pick<DoorGroup, 'axis' | 'side' | 'placement' | 'thickness' | 'gap' | 'halfOverlay' | 'noOverlay'>, rect: DoorRect, cuts: DoorCut[], anchor?: [number, number],
 ): DoorRect {
-  if (!anchor || !cuts.length) return rect;
+  if (!anchor) cuts = cuts.filter(c => c.at);
+  if (!cuts.length) return rect;
   // Boşluksuz kırpılır: kenar boşluğu kökte (solveDoorTree) düşülür; burada da düşülse eğik köşede boşluk iki kez düşer (basamak).
-  const poly = clipMemberByCuts(rect, cuts, group.axis, group.side, group.placement, group.thickness, rect.front, 0, group.halfOverlay, anchor);
+  const poly = clipMemberByCuts(rect, cuts, group.axis, group.side, group.placement, group.thickness, rect.front, 0, group, anchor);
   if (!poly || poly.length < 3) return rect;
   const out = polyRect(poly, rect.front);
   return out.u1 - out.u0 < MIN_DOOR_SPAN || out.v1 - out.v0 < MIN_DOOR_SPAN ? rect : out;
@@ -461,7 +458,7 @@ export function doorCutOutline(group: DoorCutGroup, rect: DoorRect, r: PlaneRect
   const base = rectPoly(r);
   if (!cuts.length) return base;
   const gaps = withGap ? edgeGapsOf(group) : 0;
-  return clipMemberByCuts(r, cuts, group.axis, group.side, group.placement, group.thickness, rect.front, gaps, group.halfOverlay, group.anchor) ?? base;
+  return clipMemberByCuts(r, cuts, group.axis, group.side, group.placement, group.thickness, rect.front, gaps, group, group.anchor) ?? base;
 }
 
 // createPanelFromVirtualFace −normal yönünde t uzar → VF düzlemi kapağın DIŞ yüzü: dış kapak ön + side·t, iç kapak ön.

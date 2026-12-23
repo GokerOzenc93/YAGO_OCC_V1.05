@@ -22,7 +22,7 @@ import {
 } from './Geometry';
 import { isInteriorPanel, isInteriorVf, makeInsideMeshTest, memberThicknessesOf, mergeRegionBoxes, recalculateInteriorVfs, syncPanelGroups } from './PanelGroupService';
 import { edgeGapsOf, isDoorPanel, isDoorVf, recalculateDoorVfs, syncDoorGroups } from './DoorService';
-import { backGrooveCuttersFor, backNailStampFor, backStackAt, isBackPanel, isBackVf, recalculateBackVfs, syncBackGroups } from './BackService';
+import { backGrooveCuttersFor, backTiltedGroovesFor, backNailStampFor, backStackAt, isBackPanel, isBackVf, recalculateBackVfs, syncBackGroups } from './BackService';
 import { isPlinthVf, plinthBoxOf, plinthHoleCuttersFor, plinthLegBoxes, plinthSetsOf } from './PlinthService';
 import { drawerHoleCuttersFor, drawerThinCuttersFor, syncDrawerUnits } from './DrawerService';
 import { hingeHoleCuttersFor, liftHoleCuttersFor } from './HingeService';
@@ -669,7 +669,7 @@ async function cutByRotatedPressers(
     if (r.id === panel.id || orderOf(r) >= myOrder) continue;
     // Kapak/arkalık hiçbir gövde panelini kesmez; eğik VF'li levha dönmüş basan sayılmaz.
     if (isSheetPanel(r)) continue;
-    if (!panelHasRotation(r) && !vfIsTilted(vfOfPanel(r, vfs))) continue;
+    if (!panelHasRotation(shapeById(r.id) ?? r) && !vfIsTilted(vfOfPanel(r, vfs))) continue;
     // Eğri yüz paneli düzlemsel basan değildir: yarım-uzayı yoktur, sırada sonraki panel onun KATISIYLA kesilir.
     if (isCurvedPanel(r)) continue;
     if (stepRefTargets(r).rotate.has(panel.id)) continue;
@@ -1756,6 +1756,20 @@ async function fitRotatedPanel(
   return out;
 }
 
+/** Döndürülen panel gövdeye sığsın diye büyütülür; hızlı gövde KURALIYLA kısalmış ucu (ayak payı, baza / kayıt bandı, kısaltılmış uç) yerinde kalır —
+ *  yoksa yan panel 2° dönünce zemine kadar uzuyordu. */
+async function clipToOwnEnds(rp: any, vf: VirtualFace): Promise<any> {
+  const dirs: Vec3[] = [];
+  if (vf.quickBand) { if (vf.quickBand.skip > 0.01 || vf.quickBand.from === 'region') dirs.push(vf.quickBand.n); if (vf.quickBand.size != null) dirs.push(vf.quickBand.n.map(x => -x) as Vec3); }
+  for (const q of vf.quickEdges ?? []) if (q.amount < -0.01) dirs.push(q.dir);
+  let out = rp;
+  for (const dir of dirs) {
+    const n = toVector3(dir).normalize(), end = Math.max(...vf.vertices.map(p => dot3(p, n)));
+    try { const half = await halfSpaceSlab(n.clone().multiplyScalar(end), n, n.clone().negate(), 100000); const cut = half ? out.cut(half) : out; assertBounds(cut); out = cut; } catch { /* uç kesilemezse panel uzun kalır */ }
+  }
+  return out;
+}
+
 /** Hızlı kesişim sınaması (boolean'sız): `out`un bir mesh kenarı kardeşin levhasının içinden geçiyor mu? Evet kesin, hayır değil.
  *  Common sınaması 0,5–15 s sürüyordu. Adımlı kardeşte kullanılmaz. */
 function slabPenetratedBy(out: any, sib: Shape, vfB: VirtualFace | undefined): boolean {
@@ -2363,7 +2377,9 @@ async function rebuildOnce(parentShapeId: string, opts?: RebuildOpts): Promise<v
       // Eğri yüz paneli: dönmüş panel gibi gövdeye sığdırılır ve önce gelen kardeşlerle kesilir; `curved` yazılır.
       const isCurved = !!vf.curved && !isSheetPanel(panel);
       // Kapak/arkalık gövdeyle sığdırılmaz/kesilmez (gövdenin önünde/arkasında durur); adımları yine uygulanır.
-      const isRotated = !isSheetPanel(panel) && (panelHasRotation(panel) || vfTilted || isCurved);
+      // Adımlardan okunur: elde tutulan ağ bir önceki üretimindir (açı 0'a çekilen / adımı silinen panel hâlâ dönük sayılıyordu — kanalı açılmıyordu).
+      const turned = vfTilted || panelHasRotation({ parameters: panel.parameters });
+      const isRotated = !isSheetPanel(panel) && (turned || isCurved);
       let genVerts = buildVerts;
       const hasXform = steps.some((st: any) => st?.type === 'move' || st?.type === 'rotate');
       // BİÇİMLENMİŞ GÖVDE (çizimle eğim / radüs): iç panel ve taşınmış düz panel de gövde katısıyla kesilir (eğik yüzden taşmasın).
@@ -2443,6 +2459,7 @@ async function rebuildOnce(parentShapeId: string, opts?: RebuildOpts): Promise<v
       if (isRotated) {
         rp = await fitRotatedPanel(rp, panel, parentFresh, children, orderOf, refContacts, curvedFitted);
         if (isInteriorPanel(panel)) rp = await clipToGroupCavity(rp, panel);
+        else if (grow) rp = await clipToOwnEnds(rp, vf);
       }
       else if (needsBodyClip) {
         // Oturtulmuş taşınmamış levhanın gövde kesişimi yalnız çokgene + gövdeye bağlı → gövde mesh'i başına saklanır.
@@ -2562,7 +2579,7 @@ async function rebuildOnce(parentShapeId: string, opts?: RebuildOpts): Promise<v
         }
       }
 
-      if (!panelHasRotation(panel) && !isSheetPanel(panel) && !isCurved) rp = await cutByRotatedPressers(rp, panel, vf, children.filter(c => !miterJoined(parentFresh, panel, c, vfsIn)), vfsIn, orderOf);
+      if (!turned && !isSheetPanel(panel) && !isCurved) rp = await cutByRotatedPressers(rp, panel, vf, children.filter(c => !miterJoined(parentFresh, panel, c, vfsIn)), vfsIn, orderOf);
       await shapeRefRotateTargets(rp, panel, vf, children, orderOf, refContacts, updateShape);
       // İÇ İÇE GEÇME KORUMASI: son geçişte, sırada önce üretilen kardeşlerin katısı bu katıdan çıkarılır (gerçek çakışma varsa).
       // Üst üste panel yalnız biçimlenmiş gövdede ve yalnız BÖLGE DAMGALAMAYAN önceki kardeşlerle (eğri panel, eğik yüz paneli) kesilir:
@@ -2645,26 +2662,27 @@ async function rebuildOnce(parentShapeId: string, opts?: RebuildOpts): Promise<v
       if (groove && (doorOnly ? doorHoles.length > 0 : !isSheetPanel(panel) || isBackPanel(panel))) {
         // + çekmece tabanının inceltme kademesi (metal yanaklı ray, taban yanağın kabul ettiğinden kalın)
         // + askı aparatının arkalıktaki kertiği / oval deliği (HangerService; yalnız arkalık parçasına döner)
-        const boxes = isRotated || doorOnly ? [] : mergeGrooveCutters([...backGrooveCuttersFor(panel), ...drawerThinCuttersFor(panel), ...hangerBoxCuttersFor(panel)]);
+        const boxes = isRotated || doorOnly ? [] : mergeGrooveCutters([...backGrooveCuttersFor(shapeById(panel.id) ?? panel), ...drawerThinCuttersFor(panel), ...hangerBoxCuttersFor(panel)]);
         // Bağlayıcılar: bu panelin B (uç + yüz) ya da A (temas yüzü) olduğu birleşimlerin delikleri + pocket / line katıları.
         const conn: ReturnType<typeof connectorCutsFor> = doorOnly ? { holes: [], solids: [], units: [], loose: { holes: [], solids: [] } } : connectorCutsFor(panel);
         _connSig.set(panel.id, conn.holes.length || conn.solids.length ? `${conn.holes.map(h => h.key).join(';')}~${conn.solids.map(c => c.key).join(';')}` : '');
+        const tilted = isRotated && !doorOnly ? backTiltedGroovesFor(panel) : [];   // açılı panelin arkalık kanalı eğimi izler
         // Aksesuar delikleri: ayak modelleri + çekmece raylarının gövde delikleri + menteşe tabanı delikleri (aynı yol: tek boolean, kesilmemiş ağ korunur).
         const plinthHoles = doorOnly ? doorHoles : [...plinthHoleCuttersFor(panel), ...drawerHoleCuttersFor(panel), ...hingeHoleCuttersFor(panel), ...liftHoleCuttersFor(panel), ...hangerHoleCuttersFor(panel)], holes = [...plinthHoles, ...conn.holes];
         const boxSig = doorOnly ? '' : hangerBoxSig(panel);   // askı kertiği: delik gibi izlenir (değişince yalnız arkalık yeniden kesilir)
         if (!plinthHoles.length) _accSig.set(panel.id, { sig: boxSig, pb: null });
-        if (boxes.length || holes.length || conn.solids.length) {
+        if (boxes.length || holes.length || conn.solids.length || tilted.length) {
           // Kesici seçimi ve delik kayıtları ÇİZİM ÖNCESİ levhanın kutusuna göre (çizim önce uygulansa da aynı kesiciler, aynı kayıtlar).
           const base = bareGeo ?? (meshed && meshed.shape === rp ? meshed.geometry : meshOf(rp));
           const pb = localBboxOf(base);
           _accSig.set(panel.id, { sig: accSigOf(plinthHoles, pb) + boxSig, pb });
           const liveBoxes = pb ? boxes.filter(c => boxTouches(c, pb)) : [];
           const liveHoles = pb ? holes.filter(c => boxTouches(holeCutterBox(c), pb)) : [];
-          const liveSolids = pb ? conn.solids.filter(c => boxTouches(c.box, pb)) : [];
+          const liveSolids = pb ? [...tilted, ...conn.solids].filter(c => boxTouches(c.box, pb)) : [];
           // Kesim ARAÇLARI: bağlayıcı noktaları birim araç olarak (araç–araç kesişimi önceden çözülmüş), kalanlar tek tek.
           const tool = pb ? {
             holes: [...plinthHoles, ...conn.loose.holes].filter(c => boxTouches(holeCutterBox(c), pb)),
-            solids: conn.loose.solids.filter(c => boxTouches(c.box, pb)), units: conn.units.filter(u => boxTouches(u.box, pb)),
+            solids: [...tilted, ...conn.loose.solids].filter(c => boxTouches(c.box, pb)), units: conn.units.filter(u => boxTouches(u.box, pb)),
           } : { holes: [], solids: [], units: [] };
           if (pb && (liveBoxes.length || liveHoles.length || liveSolids.length)) {
             const pbox = { min: [pb.min.x, pb.min.y, pb.min.z] as Vec3, max: [pb.max.x, pb.max.y, pb.max.z] as Vec3 };

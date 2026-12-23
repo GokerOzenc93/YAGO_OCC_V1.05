@@ -51,6 +51,7 @@ import {
   previewGroupGap, editGroupGap, toggleGroupGapLock, groupLayoutSnapshot, restoreGroupLayout, type GroupLayoutSnap, previewGroupMemberThickness,
   setGroupMemberThickness, applyQuickBody, syncQuickBodyJoins, rearCornerOf, quickBodyOf, quickBodyVfsOf, removeQuickBody, quickLegsOf, lockedCorners, railCountOf, railBackRelOf, facePartCountOf, railPassesPanel,
   panelEdgeValue, panelEdgeLimits, backRefOf, setGroupFitShape, setGroupPinRow, setGroupClearance,
+  cutsActing,
 } from './PanelGroupService';
 import { confirmBodyPanelPlacement } from './Scene';
 import type { BayStageProps } from './Accessories';
@@ -4961,7 +4962,7 @@ export function AssemblyPanel({ drawerStep: DrawerStep, hingeStep: HingeStep, ha
             // Çekmece kapaklarının üstünde rozet durur; rozete tık çekmece panelini açar / çekmeceyi seçer (DrawerStep), başka yere tık bölge seçer.
             const schem = (
           <DoorSchematic group={g} selectedIndex={selIdx(g.memberVfIds)} selectedNodes={rg.picked} drawerPick={drawerPick} hingeMarks={doorHingeMarks(g)}
-            memberLabels={memberLabels(label, members, g.memberVfIds)} cuts={parent ? collectDoorCuts(parent, shapes, virtualFaces) : []}
+            memberLabels={memberLabels(label, members, g.memberVfIds)} cuts={parent ? cutsActing(g, collectDoorCuts(parent, shapes, virtualFaces)) : []}
             nearPanels={nearPanels} addObstacles={addObstacles}
             refPick={refMode} onRefPick={rg.onRefPick} onSplitAtPanel={rg.onSplitAtPanel}
             addPick={addPick} onAddPick={onAddPick} onRemovePick={pgId => { deletePanelGroupWithMembers(pgId); }}
@@ -5116,7 +5117,7 @@ export function AssemblyPanel({ drawerStep: DrawerStep, hingeStep: HingeStep, ha
             <SectionHead label="Drawing" hint="click a piece to change only it · type a size to move a joint" className="px-0.5 pt-2.5 pb-1" />
             <BackSchematic group={g} solution={sol} selectedIndex={selMemberIdx} selectedNodes={rg.picked}
               memberLabels={memberLabels(label, members, g.memberVfIds)}
-              cuts={parent ? collectBackCuts(parent, shapes, virtualFaces) : []}
+              cuts={parent ? cutsActing(g, collectBackCuts(parent, shapes, virtualFaces)) : []}
               nearPanels={parent ? backNearPanels(g, parent, shapes, virtualFaces, panelGroups) : []}
               refPick={backRefPickGroupId === g.id} onRefPick={rg.onRefPick} onSplitAtPanel={rg.onSplitAtPanel}
               onEditSize={(sid, k, v, pv) => { void editBackSize(g.id, sid, k, v, { preview: pv }); }}

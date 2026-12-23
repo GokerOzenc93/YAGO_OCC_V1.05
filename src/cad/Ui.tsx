@@ -1016,8 +1016,8 @@ function useIdleHint(): string | null {
   // Modül seçili: taşıma okları sahnedeyse onları anlatır (ModuleTools); değilse araçların yerini (sağ tık menüsü).
   if (!s.panelSelectMode) return s.activeTool === Tool.MOVE && s.tempBodyId !== s.selectedShapeId ? 'Click or drag an arrow to move it · right-click for more · double-click to edit its panels'
     : 'Module selected · right-click for move, copy and more · double-click to edit its panels';
-  if (!s.selectedPanelRow) return s.tempBodyId ? 'Click a panel to work on it · Save or Cancel in the panel' : s.focusId ? 'Click a panel to work on it · Esc to leave' : 'Click a panel to work on it';
-  if (s.panelPick) return s.panelPick.ids.length > 1 ? 'Click again for the piece behind · click a picture to choose it' : 'Click its picture to open it';
+  if (!s.selectedPanelRow) return s.tempBodyId ? 'Click a panel to work on it · Save or Cancel in the panel' : s.focusId ? 'Right-click a panel to edit it · Esc to leave' : 'Right-click a panel to edit it';
+  if (s.panelPick) return s.panelPick.ids.length > 1 ? 'Click again for the piece behind · right-click to edit it' : 'Right-click to edit it';
   return null;
 }
 

@@ -162,6 +162,9 @@ export interface DoorEdgeGaps { uMin: number; uMax: number; vMin: number; vMax: 
 /** KAPAK GRUBU: dikdörtgen her rebuild'de sınır referanslarından yeniden çözülür; ağaç ölçüleri ona göre dağıtılır. */
 export interface DoorGroup {
   id: string; shapeId: string;
+  /** Bu levhayı KESEN, kenar sınırı olmayan açılı panellerin VF'leri. Yazılmamışsa sahnedeki açılı sınır panellerinin hepsi (levha onların arasına
+   *  yerleştirilmiştir); bir panel SONRADAN döndürülürken o anki küme dondurulur (Geometry.freezeCutters) — önünden geçtiği dikme döndü diye kapak yarılmaz. */
+  cutBy?: string[];
   axis: 0 | 1 | 2; side: 1 | -1;
   /** Seçildiği ön yüzün köşe kutusu (bkz. DoorPick.faceBox); yoksa gövde kutusu. */
   faceBox?: CavityBox;
@@ -317,6 +320,9 @@ export interface BackPick {
 }
 export interface BackGroup {
   id: string; shapeId: string;
+  /** Bu levhayı KESEN, kenar sınırı olmayan açılı panellerin VF'leri. Yazılmamışsa sahnedeki açılı sınır panellerinin hepsi (levha onların arasına
+   *  yerleştirilmiştir); bir panel SONRADAN döndürülürken o anki küme dondurulur (Geometry.freezeCutters) — önünden geçtiği dikme döndü diye kapak yarılmaz. */
+  cutBy?: string[];
   axis: 0 | 1 | 2; side: 1 | -1;
   /** Parça varsayılanları (parça kendi değerini taşıyabilir): tip, kanallı setback (mm), kanala giriş (mm). */
   placement: BackPlacement;

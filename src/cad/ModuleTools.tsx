@@ -684,6 +684,28 @@ function moduleUnder(three: Three, x: number, y: number): string | null {
   return null;
 }
 
+/** PANEL KİPİNDE SAĞ TIK = DÜZENLE (Goker, 23 Ara 2026: "menü açılmasın, soldaki bardan edit demek olsun"): seçili (turuncu) parça imlecin altındaysa o,
+ *  değilse en öndeki parça sol bardaki kartında açılır. Altta panel yoksa false (sağ tık menüsü açılır). */
+function editPanelUnder(three: Three, x: number, y: number): boolean {
+  const rc = new THREE.Raycaster(); rc.camera = three.camera;
+  rc.ray.copy(rayAt(three, x, y, rc));
+  const st = useAppStore.getState(), seen: Array<{ row: string; body: string }> = [];
+  for (const h of rc.intersectObjects(three.scene.children, true)) {
+    let id = '', shown = true;
+    for (let o: THREE.Object3D | null = h.object; o; o = o.parent) { shown &&= o.visible; if (!id && o.name.startsWith('shape-')) id = o.name.slice(6); }
+    const s = shown && id ? shapeById(id, st.shapes) : undefined, body = s?.type === 'panel' ? String(s.parameters?.parentShapeId ?? '') : '', vfId = s?.parameters?.virtualFaceId;
+    // Listede satırı olmayan parça (çekmece kasasının içi) atlanır.
+    if (body && st.virtualFaces.some(f => f.id === vfId && f.shapeId === body) && !shapeById(body, st.shapes)?.parameters?.drawerHost) seen.push({ row: `vf-${vfId}`, body });
+  }
+  const hit = seen.find(q => q.row === st.selectedPanelRow) ?? seen[0];
+  if (!hit) return false;
+  if (st.selectedShapeId !== hit.body) st.selectShape(hit.body);
+  const now = useAppStore.getState();
+  if (now.selectedPanelRow !== hit.row || now.panelPick) now.setSelectedPanelRow(hit.row, hit.body);
+  now.requestSidebarOpen();
+  return true;
+}
+
 /** Tuvalin içindeki katman (CadApp → <Scene>): seçili modülün aracı + sağ tık menüsünün açılışı + Esc. */
 export function ModuleToolsLayer(): JSX.Element | null {
   const get = useThree(s => s.get), gl = useThree(s => s.gl);
@@ -715,6 +737,7 @@ export function ModuleToolsLayer(): JSX.Element | null {
         const d = down; down = null;
         if (!d || e.button !== 2 || Math.hypot(e.clientX - d.x, e.clientY - d.y) > 4 || taken()) return;
         const st = useAppStore.getState();
+        if (st.panelSelectMode && editPanelUnder(get(), e.clientX, e.clientY)) return;
         const id = moduleUnder(get(), e.clientX, e.clientY);
         // Modül kipinde menünün hedefi seçilir (hangi dolap olduğu sahnede görünsün).
         if (id && !st.panelSelectMode && st.selectedShapeId !== id) { st.selectShape(id); st.selectSecondaryShape(null); }

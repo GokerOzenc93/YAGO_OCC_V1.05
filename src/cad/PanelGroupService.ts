@@ -174,7 +174,14 @@ export function nearSlabsOf<E extends string, R>(o: {
 }
 
 /** Dönmüş sınır paneli: büyük-yüz normali + o normaldeki [dMin,dMax] + kutu; pts = tekil köşeler (şema ön görünüşü). */
-export interface SlabCut { vfId: string; name: string; n: Vec3; dMin: number; dMax: number; box: CavityBox; pts?: Vec3[] }
+export interface SlabCut {
+  vfId: string; name: string; n: Vec3; dMin: number; dMax: number; box: CavityBox; pts?: Vec3[];
+  /** Panel levhanın KENAR sınırıysa: levhanın bu panele göre hangi yanda olduğunu gösteren nokta (u, v) — bkz. `cutsOfEdges`. */ at?: [number, number];
+  /** Bağlı derzin levhası: levha parçası panele yüzünden bu kadar girer (mm). */ into?: number;
+}
+/** Grubu gerçekten kesen açılı paneller: kenar sınırları + yerleşirken arasına girdikleri (`cutBy`). */
+export const cutsActing = (g: { bounds: Partial<Record<EdgeKey, { vfId?: string } | undefined>>; cutBy?: string[] }, cuts: SlabCut[]): SlabCut[] =>
+  (!g.cutBy || !cuts.length ? cuts : cuts.filter(c => g.cutBy!.includes(c.vfId) || EDGE_KEYS.some(k => g.bounds[k]?.vfId === c.vfId)));
 const _bodyPtsCache = new WeakMap<THREE.BufferGeometry, THREE.Vector3[]>();
 const bodyPointsOf = (geo: THREE.BufferGeometry): THREE.Vector3[] => {
   let p = _bodyPtsCache.get(geo);
@@ -233,6 +240,22 @@ export function cutCoverFar(c: SlabCut, axis: Axis3, side: 1 | -1, placement: Sl
   return placement === 'outer' && (side > 0 ? c.box.max[axis] <= front + TOL : c.box.min[axis] >= front - TOL);
 }
 
+/** Kesici, çokgeni PANELİN KENDİ BOYUNDA kesiyor mu? Düzlem sonsuzdur: yalnız panelin bittiği yerin ötesinde değiyorsa (ayak payının altı)
+ *  kenarda anlamsız bir kırık bırakır → kesilmez. Panelin boyunda kesiyorsa kenar tek doğru olarak boydan boya sürer. */
+export function cutActsOnPanel(poly: Pt2[], c: SlabCut, edge: EdgeKey, u: Axis3, v: Axis3, A: number, B: number, C: number): boolean {
+  const isU = edge === 'uMin' || edge === 'uMax', k = isU ? v : u, ex = isU ? 0 : 1, ey = isU ? 1 : 0;
+  let own = clipHalfPlane(poly, ex, ey, c.box.max[k]);
+  if (own.length >= 3) own = clipHalfPlane(own, -ex, -ey, -c.box.min[k]);
+  return own.length >= 3 && own.some(p => A * p.x + B * p.y > C + 0.01);
+}
+/** Kenar sınırı olan açılı panellerin kesicilerine levhanın bulunduğu yanı yazar (panel dönmeden önceki kutu kuralıyla iç alanın ortası). */
+export function cutsOfEdges(cuts: SlabCut[], l: EdgeInfo, r: EdgeInfo, b: EdgeInfo, t: EdgeInfo): SlabCut[] {
+  const own = new Set([l, r, b, t].filter(e => e.near != null).map(e => e.ref.vfId));
+  if (!own.size || !cuts.length) return cuts;
+  const mid = (a: EdgeInfo, c: EdgeInfo) => ((a.near ?? a.inner) + (c.near ?? c.inner)) / 2, at: [number, number] = [mid(l, r), mid(b, t)];
+  return cuts.map(c => (own.has(c.vfId) ? { ...c, at } : c));
+}
+
 // Şemada açılı sınır levhası: levha düzlemindeki kesit bir şerit (dMin ≤ A·u + B·v + Na·front ≤ dMax), en az minT mm.
 export interface CutBand { cut: SlabCut; poly: Pt2[]; edge: EdgeKey | null; covered: boolean; dir: Pt2 }
 type BandGroup = { axis: Axis3; side: 1 | -1; placement: SlabPlacement; anchor?: [number, number] };
@@ -264,7 +287,23 @@ export function cutBands(group: BandGroup, rect: PlaneRect & { front: number }, 
 // KENAR BİLGİSİ
 export type BoundRef = { vfId?: string; body?: boolean };
 /** Kenar: iç / dış yüz (ax ekseninde) + panelin levha düzlemine bakan yüzü (gövde kenarında null). */
-export type EdgeInfo = { ref: BoundRef; inner: number; outer: number; front: number | null };
+export type EdgeInfo = { ref: BoundRef; inner: number; outer: number; front: number | null; /** açılı panel: kutusunun levhaya bakan ucu */ near?: number };
+/** Açılı panelin iç / dış yüz düzleminin `ax` ekseninde, gövdenin boyu içinde vardığı uç (gövde kutusuna kıstırılmış). */
+function tiltedReach(p: Shape, parent: Shape, body: CavityBox, ax: Axis3, axis: Axis3, minSide: boolean): { inner: number; outer: number } | null {
+  const nn = largestFaceNormal(p.geometry), pos = p.geometry?.getAttribute?.('position') as THREE.BufferAttribute | undefined;
+  if (!nn || !pos) return null;
+  const n = [nn.x, nn.y, nn.z], cx = ([0, 1, 2] as const).find(k => k !== ax && k !== axis)!, off = [0, 1, 2].map(k => (p.position?.[k] ?? 0) - (parent.position?.[k] ?? 0));
+  if (Math.abs(n[ax]) < 0.05) return { inner: minSide ? body.min[ax] : body.max[ax], outer: minSide ? body.min[ax] : body.max[ax] };
+  let d0 = Infinity, d1 = -Infinity;
+  for (let i = 0; i < pos.count; i++) { const d = (pos.getX(i) + off[0]) * n[0] + (pos.getY(i) + off[1]) * n[1] + (pos.getZ(i) + off[2]) * n[2]; d0 = Math.min(d0, d); d1 = Math.max(d1, d); }
+  const clamp = (x: number) => Math.max(body.min[ax], Math.min(body.max[ax], x)), ins: number[] = [], outs: number[] = [];
+  for (const c of [body.min[cx], body.max[cx]]) for (const z of [body.min[axis], body.max[axis]]) {
+    const x = [d0, d1].map(d => (d - n[cx] * c - n[axis] * z) / n[ax]).sort((a, b) => a - b);
+    ins.push(clamp(minSide ? x[1] : x[0])); outs.push(clamp(minSide ? x[0] : x[1]));
+  }
+  const far = (a: number[]) => (minSide ? Math.min(...a) : Math.max(...a));
+  return { inner: far(ins), outer: far(outs) };
+}
 export function boundEdgeInfo(
   ref: BoundRef, parent: Shape, shapes: Shape[], body: CavityBox, ax: Axis3, minSide: boolean, axis: Axis3, side: 1 | -1,
 ): EdgeInfo {
@@ -272,8 +311,11 @@ export function boundEdgeInfo(
     const p = panelOfVf(ref.vfId, shapes);
     const box = p && (p.parameters as any)?.parentShapeId === parent.id ? panelLocalBox(p, parent) : null;
     if (box) {
-      const inner = minSide ? box.max[ax] : box.min[ax], outer = minSide ? box.min[ax] : box.max[ax];
-      return { ref, inner, outer, front: side > 0 ? box.max[axis] : box.min[axis] };
+      const inner = minSide ? box.max[ax] : box.min[ax], outer = minSide ? box.min[ax] : box.max[ax], front = side > 0 ? box.max[axis] : box.min[axis];
+      // AÇILI panel: kutusu eğimin iki ucunu da kapsar — kenar kutudan okunursa levha eğimi izlemez, düz ve kısa kalır. Kenar, panel yüzlerinin
+      // gövde boyunca vardığı EN UZAK yerdir; eğik kenarı kesici (`collectRotatedCuts`) çizer.
+      const far = panelHasRotation(p) ? tiltedReach(p!, parent, body, ax, axis, minSide) : null;
+      return far ? { ref, inner: far.inner, outer: far.outer, front, near: inner } : { ref, inner, outer, front };
     }
   }
   const e = minSide ? body.min[ax] : body.max[ax];

@@ -2646,8 +2646,19 @@ export function getUnifiedSteps(panel: Shape): TransformStep[] {
   return t.sort((a, b) => (a.timestamp || 0) - (b.timestamp || 0));
 }
 
-const commitSteps = (panel: Shape, steps: TransformStep[], updateShape: UpdateShape) =>
-  commitAndRebuild(panel, { transformSteps: steps }, updateShape);
+const commitSteps = (panel: Shape, steps: TransformStep[], updateShape: UpdateShape) => {
+  if (steps.some(s => s.type === 'rotate')) freezeCutters(panel);
+  return commitAndRebuild(panel, { transformSteps: steps }, updateShape);
+};
+/** Panel döndürülmeden önce: gövdedeki kapak / arkalık gruplarına, onları ŞU AN kesen açılı paneller yazılır (bkz. DoorGroup.cutBy). */
+function freezeCutters(panel: Shape): void {
+  const st = useAppStore.getState(), bodyId = panel.parameters?.parentShapeId as string | undefined;
+  const open = (g: { shapeId: string; cutBy?: string[] }) => g.shapeId === bodyId && !g.cutBy;
+  if (!bodyId || !(st.doorGroups.some(open) || st.backGroups.some(open))) return;
+  const cutBy = st.shapes.filter(p => p.type === 'panel' && p.parameters?.parentShapeId === bodyId && panelHasRotation(p)).map(p => String(p.parameters?.virtualFaceId));
+  const put = <G extends { shapeId: string; cutBy?: string[] }>(list: G[]): G[] => list.map(g => (open(g) ? { ...g, cutBy } : g));
+  useAppStore.setState({ doorGroups: put(st.doorGroups), backGroups: put(st.backGroups) });
+}
 /** Adımı sıralı listenin sonuna ekler ve rebuild tetikler. */
 const appendStep = (panel: Shape, step: TransformStep, updateShape: UpdateShape) =>
   commitSteps(panel, [...getUnifiedSteps(panel), step], updateShape);

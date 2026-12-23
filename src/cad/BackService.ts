@@ -4,6 +4,7 @@ import {
   panelOfVf, requestRebuild, shapeById, useAppStore,
 } from './store';
 import * as THREE from 'three';
+import { type ToolSpec } from './CutWorker';
 import { type Vec3, genId, round1 } from './Geometry';
 import { clipHalfPlane, footprintGeometry, localBboxOf, panelHasRotation, polyArea } from './Geometry';
 // DİKKAT: BackService ↔ PanelGroupService döngüsel import (groupObstacles → backObstacleFor) — üst düzeyde okuma, yalnız fonksiyon içinde.
@@ -13,7 +14,7 @@ import {
 } from './PanelGroupService';
 import {
   type BoundPanel, type EdgeInfo, type JointTargets, type PlaneRect, type Pt2, type SlabCut, type SplitJoint, EDGE_KEYS, boundEdgeInfo, cloneTree,
-  collectBoundPanels, collectRotatedCuts, cutBands, cutCoverFar, cutEdgeOf, depthOptions, jointCenter, jointKey, leavesSplittableAt, polyChanged,
+  collectBoundPanels, collectRotatedCuts, cutBands, cutActsOnPanel, cutCoverFar, cutsActing, cutEdgeOf, cutsOfEdges, depthOptions, jointCenter, jointKey, leavesSplittableAt, polyChanged,
   polyRect, pruneRefs, rectKey, rectPoly, removeMemberVfs, renameMemberVfs, sameBounds, sameTree, setMemberPanelThickness, slabVfGeometry, solveTree,
   spacingResize, splitGapsOf, unsolveTree, findNode as findBackNode, findNode as findSolvedBackNode, jointRefs as backJointRefs,
   planeAxes as backPlaneAxes, replaceNode as replaceBackNode, treeJoints as backJoints, treeLeaves as backLeaves,
@@ -142,20 +143,20 @@ function clipMemberByCuts(
     const ovU = Math.min(c.box.max[u], m.u1) - Math.max(c.box.min[u], m.u0), ovV = Math.min(c.box.max[v], m.v1) - Math.max(c.box.min[v], m.v0);
     if (ovU < TOL || ovV < TOL) continue;
     const A = c.n[u], B = c.n[v], Na = c.n[axis];
-    const ce = cutEdgeOf(c, cu, cv, axis, front);
+    const ce = cutEdgeOf(c, c.at?.[0] ?? cu, c.at?.[1] ?? cv, axis, front);
     if (!ce) continue;
     const gap = typeof gapIn === 'number' ? gapIn : gapIn[ce.edge];
     const coverFar = cutCoverFar(c, axis, side, placement, front);
     // Çakma binme (mm, levha normali boyunca): girilmemişse levhanın tamamı.
     const cm = cover?.[ce.edge], t = c.dMax - c.dMin;
     const cov = coverFar ? (Number.isFinite(cm) ? Math.max(0, Math.min(t, cm as number)) : t) : 0;
-    const before = poly;
-    if (ce.keepBelow) {
-      const lim = c.dMin + cov - gap;
-      poly = clipHalfPlane(poly, A, B, Math.min(...planes.map(pa => lim - Na * pa)));
-    } else {
-      const lim = c.dMax - cov + gap;
-      poly = clipHalfPlane(poly, -A, -B, -Math.max(...planes.map(pa => lim - Na * pa)));
+    const before = poly, s = ce.keepBelow ? 1 : -1, lim = c.into != null ? (ce.keepBelow ? c.dMin + c.into : c.dMax - c.into) : ce.keepBelow ? c.dMin + cov - gap : c.dMax - cov + gap;
+    const C = Math.min(...planes.map(pa => s * (lim - Na * pa)));
+    if (cutActsOnPanel(poly, c, ce.edge, u, v, s * A, s * B, C)) poly = clipHalfPlane(poly, s * A, s * B, C);
+    // Kanala giren parça, incelen panelin dış yüzünden dışarı çıkmaz.
+    if (placement === 'inner' && gap < 0 && c.into == null && poly.length >= 3) {
+      const isU = ce.edge === 'uMin' || ce.edge === 'uMax', lo = ce.edge === 'uMin' || ce.edge === 'vMin', k = isU ? u : v, q = lo ? -1 : 1;
+      poly = clipHalfPlane(poly, isU ? q : 0, isU ? 0 : q, q * (lo ? c.box.min[k] : c.box.max[k]));
     }
     // Kesim üyeyi yok ediyorsa atlanır.
     if (poly.length < 3 || polyArea(poly) < MIN_BACK_SPAN * MIN_BACK_SPAN) { poly = before; continue; }
@@ -371,6 +372,7 @@ export type BackNodeSolved =
     targetSize?: number; refs?: Record<number, BackJointRef>; u0: number; u1: number; v0: number; v1: number; depth: number;
   };
 export interface BackSolution {
+  /** açılı sınır panelleri ve döndürülmüş derz levhaları (kanalları da bunlardan açılır) */ cuts?: BackCut[]; jointCuts?: BackCut[];
   rect: BackRect; tree: BackNode; solved: BackNodeSolved; members: BackMemberRect[]; bounds?: BackBounds; ext: BackEdgeExt; sides: BackJointSides;
 }
 /** `${splitId}:${k}` → bağlı derzin merkezi (bölmenin ekseninde). */
@@ -624,16 +626,18 @@ export function solveBackGroup(group: BackGroup, parent: Shape, shapes: Shape[])
   const s = solveBackEdges(group, parent, shapes);
   if (!s) return null;
   const { edges, P, bounds, nail } = s;
-  const cutsAll = collectBackCuts(parent, shapes, undefined);
+  const allCuts = collectBackCuts(parent, shapes, undefined), cutsAll = cutsOfEdges(cutsActing({ bounds, cutBy: group.cutBy }, allCuts), edges.l, edges.r, edges.b, edges.t);
+  // Bağlı derzin levhası döndürülmüşse derz de eğilir: iki parça levhanın iki yüzünden eşit girer.
+  const refIds = new Set(allCuts.length ? backJointRefs(group.tree).map(x => x.ref.vfId) : []), jointCuts = allCuts.filter(c => refIds.has(c.vfId));
   // Grup dikdörtgeni = İÇ dikdörtgen; parça uzantıları (giriş / bini) hücre yerleşiminde eklenir. Bozuk / çok küçükse önceki korunur.
-  let rect: BackRect = backRectByCuts(group, rectAtDepth(edges, group.side, 'inner', P), cutsAll, group.anchor);
+  let rect: BackRect = backRectByCuts(group, rectAtDepth(edges, group.side, 'inner', P), cutsAll.filter(c => !refIds.has(c.vfId)), group.anchor);
   if (rect.u1 - rect.u0 < MIN_BACK_SPAN || rect.v1 - rect.v0 < MIN_BACK_SPAN) rect = { ...group.rect };
   const ext = edgeExtOf(edges, group.side, P, group, nail);
   const faces = backJointFaces(group, parent, shapes);
   const solved = solveBackTree(group, rect, backJointTargets(group, parent, shapes, faces));
   const sides = backJointSides(solved, faces, group.tree);
-  const members = applyBackCuts(group, placeBackPieces(group, backCells(solved), rect, ext, sides), cutsAll);
-  return { rect, tree: solvedToBackTree(solved), solved, members, bounds, ext, sides };
+  const members = applyBackCuts(group, placeBackPieces(group, backCells(solved), rect, ext, sides), cutsAll.filter(c => !refIds.has(c.vfId)), rect, jointCuts);
+  return { rect, tree: solvedToBackTree(solved), solved, members, bounds, ext, sides, cuts: cutsAll.filter(c => !refIds.has(c.vfId)), jointCuts };
 }
 
 // Çözüm önbelleği (rebuild içi): aynı store anlık görüntüsü için grup çözümü bir kez.
@@ -952,6 +956,42 @@ export function backGrooveCuttersFor(panel: Shape): CavityBox[] {
   }
   return out;
 }
+/** AÇILI panelin arkalık kanalı (panel döndürülmüş): arkalık panele yüzüne DİK `inset` kadar girer, kanal da eğimi izler → kutu değil, arkalık
+ *  düzleminde eğik şerit prizması. Gövdenin eğik YÜZÜNE oturan panelde kanal yok: arkalık onun iç yüzünde biter (PanelEngine). */
+export function backTiltedGroovesFor(panel: Shape): Array<{ key: string; box: CavityBox; spec: ToolSpec }> {
+  const st = useAppStore.getState(), prm = panel.parameters as { virtualFaceId?: string; parentShapeId?: string } | undefined;
+  const vfId = prm?.virtualFaceId, vf = st.virtualFaces.find(f => f.id === vfId);
+  if (!vf || isBackPanel(panel) || !panelHasRotation(panel) || Math.max(...vf.normal.map(Math.abs)) < 0.999) return [];
+  const out: ReturnType<typeof backTiltedGroovesFor> = [];
+  for (const bg of st.backGroups) {
+    if (bg.shapeId !== prm?.parentShapeId) continue;
+    const sol = backSolutionMemo(bg), edgeCut = sol?.cuts?.find(x => x.vfId === vfId), jointCut = sol?.jointCuts?.find(x => x.vfId === vfId), c = edgeCut ?? jointCut;
+    if (!sol || !c) continue;
+    const jointRel = edgeCut ? undefined : backJointRefs(bg.tree).find(x => x.ref.vfId === vfId)?.ref.rel;
+    const clear = backGrooveClearOf(bg, vf.id), { u, v } = backPlaneAxes(bg.axis), A = c.n[u], B = c.n[v], Na = c.n[bg.axis];
+    for (const m of sol.members) {
+      if (m.piece.placement !== 'inner') continue;
+      const side = edgeCut ? c.at ?? bg.anchor : undefined, ce = cutEdgeOf(c, side?.[0] ?? (m.u0 + m.u1) / 2, side?.[1] ?? (m.v0 + m.v1) / 2, bg.axis, m.front);
+      const own = ce && !edgeCut ? m.piece.jointIn[ce.edge] : undefined, th = c.dMax - c.dMin;
+      const ins = !ce ? 0 : edgeCut ? m.piece.inset[ce.edge] : Number.isFinite(own) ? Math.min(th, own as number) : th / 2;
+      if (!ce || !(ins > 0) || (edgeCut ? edgeRelOf(bg, ce.edge) !== 'groove' : jointRel === 'nail')) continue;
+      if (!edgeCut && !m.poly) continue;
+      const back = m.front - bg.side * bg.thickness, zlo = Math.min(m.front, back) - (bg.side < 0 ? clear.back : clear.front), zhi = Math.max(m.front, back) + (bg.side < 0 ? clear.front : clear.back);
+      // Şerit: panel yüzünden GROOVE_MOUTH dışarıdan `ins + depth` içeriye; boyu arkalık parçasının o kenar boyunca kapladığı kadar.
+      const s = ce.keepBelow ? 1 : -1, face = ce.keepBelow ? c.dMin : c.dMax, isU = ce.edge === 'uMin' || ce.edge === 'uMax';
+      const at = [m.front, back].map(z => s * (face - Na * z)), W = 1e4;
+      let poly: Pt2[] = isU ? [{ x: -W, y: m.v0 }, { x: W, y: m.v0 }, { x: W, y: m.v1 }, { x: -W, y: m.v1 }] : [{ x: m.u0, y: -W }, { x: m.u1, y: -W }, { x: m.u1, y: W }, { x: m.u0, y: W }];
+      poly = clipHalfPlane(poly, s * A, s * B, Math.max(...at) + ins + clear.depth);
+      if (poly.length >= 3) poly = clipHalfPlane(poly, -s * A, -s * B, -(Math.min(...at) - GROOVE_MOUTH));
+      if (poly.length < 3) continue;
+      const p3 = (q: Pt2, z: number): Vec3 => { const r: Vec3 = [0, 0, 0]; r[u] = q.x; r[v] = q.y; r[bg.axis] = z; return r; };
+      const us = poly.map(q => q.x), vs = poly.map(q => q.y), box: CavityBox = { min: p3({ x: Math.min(...us), y: Math.min(...vs) }, zlo), max: p3({ x: Math.max(...us), y: Math.max(...vs) }, zhi) };
+      const nOut: Vec3 = [0, 0, 0]; nOut[bg.axis] = 1;
+      out.push({ key: `bg|${[...us, ...vs, zlo, zhi].map(x => x.toFixed(2)).join(',')}`, box, spec: { k: 'prism', pts: poly.map(q => p3(q, zhi)), nOut, lift: 0, len: zhi - zlo } });
+    }
+  }
+  return out;
+}
 /** Kanal bollaştırma (mm ≥ 0): vfId yoksa grup değeri, varsa yalnız o kenar. */
 export async function setBackGrooveClear(groupId: string, patch: Partial<BackGrooveClear>, vfId?: string): Promise<void> {
   const group = groupById(groupId);
@@ -992,17 +1032,40 @@ export async function setBackEdgeRel(groupId: string, edge: BackEdgeKey, rel: Ba
 }
 
 type CutGroup = Pick<BackGroup, 'axis' | 'side' | 'thickness' | 'anchor'>;
+/** Döndürülmüş derz levhasının bir parçaya göre kesicisi: parça levhanın kendi yanında kalır, yüzünden `into` girer; parçanın o ucu levhanın
+ *  öbür yanına (`far`) kadar uzatılır ki eğik kenarı kesici çizsin. */
+function jointCutOf(c: BackCut, m: BackMemberRect, group: CutGroup): { cut: BackCut; edge: BackEdgeKey; f: 'u0' | 'u1' | 'v0' | 'v1'; far: number } | null {
+  const { u, v } = backPlaneAxes(group.axis), at: [number, number] = [(m.u0 + m.u1) / 2, (m.v0 + m.v1) / 2];
+  const ce = cutEdgeOf(c, at[0], at[1], group.axis, m.front); if (!ce) return null;
+  const isU = ce.edge === 'uMin' || ce.edge === 'uMax', lo = ce.edge === 'uMin' || ce.edge === 'vMin', k = isU ? u : v, x = isU ? v : u;
+  // Parça levhanın hizasında değilse ya da o ucu levhaya uzaksa (başka derz) dokunulmaz.
+  if (Math.min(c.box.max[x], isU ? m.v1 : m.u1) - Math.max(c.box.min[x], isU ? m.v0 : m.u0) < TOL) return null;
+  const f = ({ uMin: 'u0', uMax: 'u1', vMin: 'v0', vMax: 'v1' } as const)[ce.edge];
+  if (m[f] < c.box.min[k] - 60 || m[f] > c.box.max[k] + 60) return null;
+  const t = c.dMax - c.dMin, own = m.piece.jointIn[ce.edge];
+  return { cut: { ...c, at, into: Number.isFinite(own) ? Math.max(0, Math.min(t, own as number)) : t / 2 }, edge: ce.edge, f, far: lo ? c.box.min[k] - 1 : c.box.max[k] + 1 };
+}
+const polyBox = (p: Pt2[]): PlaneRect => ({ u0: Math.min(...p.map(q => q.x)), u1: Math.max(...p.map(q => q.x)), v0: Math.min(...p.map(q => q.y)), v1: Math.max(...p.map(q => q.y)) });
 /** Açılı sınır kesimi parça başına: kanallı parça eğik panele inset kadar girer (negatif boşluk), çakma parça binisine göre örter. */
-export function applyBackCuts(group: CutGroup, members: BackMemberRect[], cuts: BackCut[]): BackMemberRect[] {
-  if (!cuts.length) return members;
-  return members.map(m => {
-    const { placement, inset, cover } = m.piece;
+export function applyBackCuts(group: CutGroup, members: BackMemberRect[], cuts: BackCut[], /** iç dikdörtgen */ rect?: BackRect, jointCuts: BackCut[] = []): BackMemberRect[] {
+  if (!cuts.length && !jointCuts.length) return members;
+  return members.map(m0 => {
+    const { placement, inset, cover } = m0.piece;
+    // Açılı KENAR panelinde kanala giren uç, eğim boyunca komşu kanala da uzanır: dikdörtgen o yana genişletilir, eğik kenarı kesici çizer
+    // (yoksa köşede panel yüzünü izlemeyen kısa bir düz parça kalıyordu).
+    let m = m0;
+    if (rect && placement === 'inner') for (const c of cuts) {
+      const ce = c.at ? cutEdgeOf(c, c.at[0], c.at[1], group.axis, m0.front) : null; if (!ce || !(inset[ce.edge] > 0)) continue;
+      const f = ({ uMin: 'u0', uMax: 'u1', vMin: 'v0', vMax: 'v1' } as const)[ce.edge], q = f === 'u0' || f === 'v0' ? -1 : 1;
+      if (Math.abs(m0[f] - (rect[f] + q * inset[ce.edge])) < 0.05) m = { ...m, [f]: m0[f] + q * 60 };
+    }
+    const joints = jointCuts.flatMap(c => { const j = jointCutOf(c, m0, group); if (!j) return []; m = { ...m, [j.f]: j.far }; return [j.cut]; });
     const gaps: BackEdgeGaps = placement === 'inner'
       ? { uMin: -inset.uMin, uMax: -inset.uMax, vMin: -inset.vMin, vMax: -inset.vMax }
       : { uMin: 0, uMax: 0, vMin: 0, vMax: 0 };
     const cov = placement === 'outer' ? cover : undefined;
-    const poly = clipMemberByCuts(m, cuts, group.axis, group.side, placement, group.thickness, m.front, gaps, cov, group.anchor);
-    return poly ? { ...m, poly } : m;
+    const poly = clipMemberByCuts(m, joints.length ? [...cuts, ...joints] : cuts, group.axis, group.side, placement, group.thickness, m.front, gaps, cov, group.anchor);
+    return !poly ? m0 : m === m0 ? { ...m, poly } : { ...m0, ...polyBox(poly), poly };
   });
 }
 
@@ -1010,7 +1073,8 @@ export function applyBackCuts(group: CutGroup, members: BackMemberRect[], cuts: 
 export function backRectByCuts(
   group: Pick<BackGroup, 'axis' | 'side' | 'placement' | 'thickness' | 'gap'>, rect: BackRect, cuts: BackCut[], anchor?: [number, number],
 ): BackRect {
-  if (!anchor || !cuts.length) return rect;
+  if (!anchor) cuts = cuts.filter(c => c.at);
+  if (!cuts.length) return rect;
   // Boşluksuz, grup varsayılan tipiyle kırpılır (parça uzantıları hücre yerleşiminde).
   const poly = clipMemberByCuts(rect, cuts, group.axis, group.side, group.placement, group.thickness, rect.front, 0, undefined, anchor);
   if (!poly || poly.length < 3) return rect;
@@ -1381,7 +1445,7 @@ export async function setBackEdgeCover(groupId: string, edge: BackEdgeKey, mm: n
   if (parent) {
     const { u, v } = backPlaneAxes(group.axis), r = group.rect;
     const cu = group.anchor ? group.anchor[0] : (r.u0 + r.u1) / 2, cv = group.anchor ? group.anchor[1] : (r.v0 + r.v1) / 2;
-    for (const c of collectBackCuts(parent, st.shapes, st.virtualFaces)) {
+    for (const c of cutsActing(group, collectBackCuts(parent, st.shapes, st.virtualFaces))) {
       if (Math.hypot(c.n[u], c.n[v]) > 1e-6 && cutEdgeOf(c, cu, cv, group.axis, r.front)?.edge === edge) t = Math.max(t, c.dMax - c.dMin);
     }
   }
