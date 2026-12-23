@@ -3256,7 +3256,7 @@ async function applyQuickBodyInner(shapeId: string, cfg: QuickBodyConfig, opts: 
   // KERTİK (kolon / kiriş): kertik yüzleri yön rolü taşır ama gövde parçası / arkalık almaz — oraya kertik paneli gelir (NotchService, aşağıda
   // arkalıktan önce yerleşir). Kertik panelleri bu kurulumda kardeş sayılmaz (parçalar onlarsız çözülür, sıra ilişkisini motor kurar).
   const Notch = await import('./NotchService');   // NotchService bu dosyayı içe aktarır → dinamik (döngü yok)
-  const onNotch = Notch.notchFaceTest(body), notchSig = Notch.notchSignature(body);
+  const onNotch = Notch.notchFaceTest(body), onNotchPanel = Notch.notchFaceTest(body, true), notchSig = Notch.notchSignature(body);
   const isNotchPanel = (p: Shape) => !!st.virtualFaces.find(f => f.id === p.parameters?.virtualFaceId)?.notch
     || st.backGroups.some(g => !!g.notchKey && g.memberVfIds.includes(p.parameters?.virtualFaceId));
   const eff = body.geometry;
@@ -3406,6 +3406,8 @@ async function applyQuickBodyInner(shapeId: string, cfg: QuickBodyConfig, opts: 
     // KERTİK KENARI kayıt almaz (Goker, 24 Ara 2026: "kertik panelinin önünde kayıt olmamalı"): kolonun / kirişin önündeki kenarda zaten kertik
     // paneli durur — arka kayıt kertiğin iki yanında kalır, önüne dolanmaz.
     const onNotchEdge = (e: EdgeRole): boolean => { const f = (e as Partial<RailEdge>).face; return !!f && onNotch(f); };
+    /** Komşu kenarda kertik PANELİ mi duruyor (arkalığa çevrilmiş yüz kaydı kısaltmaz). */
+    const onNotchSide = (e: RailEdge): boolean => !!e.face && onNotchPanel(e.face);
     type Placed = { e: RailEdge; faceIdx: number; side: 'front' | 'rear' };
     const seq: Placed[] = [];
     for (const side of ['front', 'rear'] as const) {
@@ -3463,6 +3465,9 @@ async function applyQuickBodyInner(shapeId: string, cfg: QuickBodyConfig, opts: 
       const nb = edges.find(f => f.i === (atStart ? e.prev.i : e.next.i));
       if (!nb) return null;
       if (!(atStart ? e.startConcave : e.endConcave)) {
+        // KERTİK YANI: kayıt hep ARADA durur (Goker, 24 Ara 2026) — kertik paneli dolabın yanı gibi arkaya kadar geçer, kayıt onun iç yüzünde biter
+        // ve arkalık da kertik paneline (yan panele açtığı gibi) kanal açar. Kural kayıttadır; sıra (baskınlık) değişmez.
+        if (onNotchSide(nb)) return { amount: -t };
         const back = reachOf(nb);
         return back > 0.01 ? { amount: -back } : null;
       }

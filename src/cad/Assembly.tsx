@@ -42,7 +42,7 @@ import {
 import { doorHingeMarks } from './HingeService';
 import {
   round1, localBboxOf, type ExtrudeStep, type TransformStep, updateExtrudeStep, updateTransformStep, deleteExtrudeStep, deleteTransformStep,
-  type Pt, type LegFifth, autoLegPoints, edgeRoles, polyExtent, rectPoly, toFacing, vmid, listen, type NotchFaceKey, notchStateOf,
+  type Pt, type LegFifth, autoLegPoints, edgeRoles, polyExtent, rectPoly, toFacing, vmid, listen, type NotchFaceKey, type NotchOpts,
 } from './Geometry';
 import {
   effectiveJoins, panelOrderFor, baseLiftOf, updateCavityStep, deleteCavityStep, groupName,
@@ -54,7 +54,7 @@ import {
   cutsActing,
 } from './PanelGroupService';
 import { confirmBodyPanelPlacement } from './Scene';
-import type { BayStageProps } from './Accessories';
+import type { BayStageProps, NotchStageProps, NotchStep } from './Accessories';
 import {
   bodyJoints, customPanelName, edgeConnectorNames, panelNameOf, panelOrientation, panelTypeChoice, panelTypeCode, panelTypeLabel, panelTypeShort, setGroupPanelType, setVfPanelType,
   surfaceRuleOf, defaultSetOf, groupLabel, setGroupConnectorSet, setVfConnectorSet, setsOfGroup, typeGroupsOf, panelRuleSummary,
@@ -75,7 +75,7 @@ import {
   type PlinthLegs, type LegAdjust,
 } from './PlinthService';
 import { clampLegHeight, defaultLeg, defaultLegPreset, legCountText, legHeightRange, legNominalHeight, legRangeText, legSummary, presetLayout, resolveLeg, resolveLegPreset } from './AccessoryService';
-import { type NotchInfo, notchesOf, notchFaceName, notchPassOrder, setNotchOpts } from './NotchService';
+import { type NotchInfo, notchesOf, notchFaceName, notchPassOrder, notchWith, setNotchOpts } from './NotchService';
 
 /* ASSEMBLY — gövdenin parça listesi / ürün ağacı sekmesi. 1) şerit + satır parçaları · 2) kart blokları (ipucu hücresi, diyagramlar,
    hızlı gövde) · 3) şeritler, adım listeleri, yerleştirme · 4) parça listesi ve kartlar. Şemalar PanelSchematics.tsx'te. */
@@ -583,6 +583,8 @@ export const SectionHead = ({ label, count, hint, rule = true, right, className 
      gerek kalmıyor · ölçüler ve düğmeler iç içe geçmişti") — satır tek satır: no · rozet · ad · araçlar. Küçük ekranda satır biraz yüksek (dokunma).
    · SATIR ANAHTARLARI (.yago-tool): bkz. RowTool. */
 export const LIST_CSS = `
+/* Kertik kartı: pay değeri iri okunsun (Notch › Gap) */
+.bone-skin .yago-notch-gap input[type="text"].yago-field, .yago-notch-gap input.yago-field { width: 64px !important; height: 34px !important; font-size: 20px !important; font-weight: 700 !important; text-align: right !important; color: #9a3412 !important; }
 [data-sb-slim] .yago-row-dims { display: none; }
 /* DAR İÇERİK (5" telefon dikey — Ui.Sidebar \`data-sb-narrow\`): araç sütunları 24 px, sürükleme tutamağı yok (dokunmada zaten çalışmaz) → ada yer kalır */
 [data-sb-narrow] .yago-row-dims { display: none; }
@@ -1414,17 +1416,19 @@ function RailBackDetail({ kind, rel, bottom, inset }: { kind: RailKind; rel: Rai
   );
 }
 /** Resimli iki (ya da daha çok) seçenek kartı: üstte kesit çizimi, altta yalnız başlık (açıklama title'da). */
-function PictureCards<T extends string>({ head, value, opts, onPick }: {
+function PictureCards<T extends string>({ head, value, opts, onPick, onPeek, right }: {
   head: string; value: T; opts: Array<{ key: T; title: string; tip: string; art: React.ReactNode }>; onPick: (k: T) => void;
+  /** seçeneğin üzerine gelindi / ayrıldı (null) — sahne sonucu önceden gösterir */ onPeek?: (k: T | null) => void; /** başlığın sağı */ right?: React.ReactNode;
 }) {
   return (
     <div className="pt-1">
-      <SectionHead label={head} rule={false} className="pb-1 px-0.5" />
+      <SectionHead label={head} rule={false} className="pb-1 px-0.5" right={right} />
       <div className="grid gap-1.5" style={{ gridTemplateColumns: `repeat(${opts.length}, minmax(0,1fr))` }}>
         {opts.map(o => {
           const on = value === o.key;
           return (
             <button key={o.key} type="button" title={o.tip} aria-pressed={on} onClick={e => { stop(e); if (!on) onPick(o.key); }}
+              onPointerEnter={onPeek ? e => { if (e.pointerType === 'mouse') onPeek(o.key); } : undefined} onPointerLeave={onPeek ? () => onPeek(null) : undefined}
               className={`relative flex flex-col justify-start text-left rounded-[9px] p-1.5 pb-2 transition-[box-shadow,background-color] duration-150 ${on
                 ? 'bg-[#fff7f0] ring-[1.5px] ring-[#ea580c]' : 'bg-white ring-1 ring-[#e3ddd4] hover:ring-[#c4bcb0] hover:shadow-[0_3px_8px_-4px_rgba(40,30,20,0.18)]'}`}
               style={{ fontFamily: UI_FONT }}>
@@ -2174,211 +2178,155 @@ function CornerPostArt({ kind, on }: { kind: CornerPostKind; on: boolean }) {
 }
 
 /* ───────────────────────────── KERTİK (Notch) ─────────────────────────────
-   Kolon / kiriş kertiğinin kartı (parça listesindeki "Notch" satırı açılınca). Kertik otomatik kurulur; kart yalnız SEÇENEKLERİ sorar ve her
-   seçim anında uygulanır (NotchService.setNotchOpts). Kullanıcı yazı okumaz (Goker, 24 Ara 2026): her seçenek bir RESİM kartıdır —
-   · üstte CANLI resim: kolonda üstten bakış (arka yukarıda, ön aşağıda), kirişte yandan kesit (ön solda); dolabın gerçek panelleri, kertik
-     panelleri turuncu, kolon / kiriş taralı, pay ölçüsüyle
-   · köşe: hangi panel geçer · üst / alt (kirişte yanlar): arada mı boydan boya mı · her kertik paneli: panel mi arkalık mı · pay (mm). */
+   Kolon / kiriş kertiğinin kartı (parça listesindeki "Notch" satırı açılınca). Kertik otomatik kurulur; kart yalnız SEÇENEKLERİ sorar.
+   Ray / ayak / iç çekmece kartlarının dili (Goker, 24 Ara 2026: "dinamik, tek bakışta anlaşılır, kullanıcılarım eğitimsiz"):
+   · üstte SAHNE — dolabın kendisi 3B, kolon gri, kertik panelleri turuncu (Accessories.NotchStage; döngüsel içe aktarma olmasın diye dışarıdan verilir)
+   · altında en çok dört RESİM DÜĞMESİ: panel mi arkalık mı · köşe · uçlar · pay — her biri ŞİMDİKİ halin resmi; basınca kamera oraya uçar
+   · onun altında tek soru, iki büyük resim. Üzerine gelince sahne sonucu gösterir, basınca uygulanır. */
 const NOTCH_INK = { pass: O, passFill: OF, off: '#6b6460', offFill: '#d6c9b4', butt: '#a39a8d', buttFill: '#ebe4d9', wall: '#8f877c' };
-/** Taralı dolgu (kolon / kiriş): `u` = tarama adımı (resmin biriminde). */
-const NotchHatch = ({ id, u }: { id: string; u: number }) => (
-  <defs>
-    <pattern id={id} patternUnits="userSpaceOnUse" width={u} height={u} patternTransform="rotate(45)">
-      <rect width={u} height={u} fill="#ece6dc" /><line x1={0} y1={0} x2={0} y2={u} stroke="#b3aa9d" strokeWidth={u * 0.34} />
-    </pattern>
-  </defs>
+/* Seçenek resimleri (temsili, 160 × 84): geçen / seçili parça turuncu, dayanan açık; kolon / kiriş taralı. `flip` = kolon dolabın sağında. */
+const NotchArtSvg = ({ flip, children }: Kids & { flip?: boolean }) => (
+  <svg viewBox="0 0 160 84" preserveAspectRatio="xMidYMid meet" className="block w-full h-full" style={{ maxHeight: 'clamp(56px, 13.5vh, 118px)' }} aria-hidden>
+    <defs>
+      <pattern id="yago-notch-hatch-art" patternUnits="userSpaceOnUse" width={6} height={6} patternTransform="rotate(45)">
+        <rect width={6} height={6} fill="#ece6dc" /><line x1={0} y1={0} x2={0} y2={6} stroke="#b3aa9d" strokeWidth={2} />
+      </pattern>
+    </defs>
+    <g transform={flip ? 'translate(160 0) scale(-1 1)' : undefined}>{children}</g>
+  </svg>
 );
-/** Kiriş gibi yandan kesitle gösterilen kertik: yatay + ön yüzü var, yan yüzü yok. Ötekiler üstten bakışla. */
-const notchIsSection = (n: NotchInfo) => n.faces.some(f => f.plane === 'horiz') && !n.faces.some(f => f.plane === 'side');
-const notchWord = (n: Pick<NotchInfo, 'kind'>) => (n.kind === 'beam' ? 'beam' : 'column');
-
-/** CANLI RESİM: gövdenin o kesitteki gerçek panelleri + kertik panelleri (turuncu) + kolon / kiriş (taralı) + pay ölçüsü. */
-function NotchView({ shape, notch: n, hover }: { shape: Shape; notch: NotchInfo; hover: NotchFaceKey | null }) {
-  const { shapes, virtualFaces, backGroups } = useStoreFields('shapes', 'virtualFaces', 'backGroups');
-  const model = useMemo(() => {
-    const P = shape.parameters, B: [number, number, number] = [P.width || 1, P.height || 1, P.depth || 1];
-    const facing = bodyFrontAxis(shape).facing, fA = facing[0] === 'x' ? 0 : 2, rA = fA === 0 ? 2 : 0, section = notchIsSection(n);
-    type R = { x0: number; y0: number; x1: number; y1: number };
-    // Gövde-yerel kutu → resim dikdörtgeni. Üstten: sağ → x, ön → aşağı. Kesit: ön solda (x = −ön), yukarı = −y.
-    const rectOf = (min: ArrayLike<number>, max: ArrayLike<number>): R => {
-      const a = toFacing({ x: min[0], y: min[2] }, facing), b = toFacing({ x: max[0], y: max[2] }, facing);
-      return section ? { x0: -Math.max(a.y, b.y), x1: -Math.min(a.y, b.y), y0: -max[1], y1: -min[1] }
-        : { x0: Math.min(a.x, b.x), x1: Math.max(a.x, b.x), y0: Math.min(a.y, b.y), y1: Math.max(a.y, b.y) };
-    };
-    const body = rectOf([0, 0, 0], B), span = Math.max(body.x1 - body.x0, body.y1 - body.y0), pad = span * 0.1;
-    const st = notchStateOf(shape.parameters), raw = st.voids.find(v => v.id === n.id);
-    // AYRINTI: resim kertiğin çevresine yakınlaşır (kertik + çevresinde payı kadar dolap), dolabın dışına en çok `pad` taşar.
-    const nb = rectOf(n.box.min.map(q => Math.max(0, q)), n.box.max.map((q, a) => Math.min(B[a], q)));
-    const m = Math.max(170, 0.85 * Math.max(nb.x1 - nb.x0, nb.y1 - nb.y0));
-    const win: R = { x0: Math.max(nb.x0 - m, body.x0 - pad), x1: Math.min(nb.x1 + m, body.x1 + pad), y0: Math.max(nb.y0 - m, body.y0 - pad), y1: Math.min(nb.y1 + m, body.y1 + pad) };
-    const clip = (r: R): R => ({ x0: Math.max(r.x0, win.x0), x1: Math.min(r.x1, win.x1), y0: Math.max(r.y0, win.y0), y1: Math.min(r.y1, win.y1) });
-    const wall = raw ? clip(rectOf(raw.min, raw.max)) : null;
-    // Kesit düzlemi: kertiğin gövde içindeki ortası (üstten bakışta yükseklik, kesitte en).
-    const cutA = section ? rA : 1, cut = (Math.max(0, n.box.min[cutA]) + Math.min(B[cutA], n.box.max[cutA])) / 2;
-    const faceOf = new Map<string, NotchFaceKey>();
-    for (const vf of virtualFaces) if (vf.shapeId === shape.id && vf.notch?.id === n.id) faceOf.set(vf.id, vf.notch.face);
-    for (const g of backGroups) if (g.shapeId === shape.id && g.notchKey?.startsWith(`${n.id}:`)) for (const id of g.memberVfIds) faceOf.set(id, g.notchKey.slice(n.id.length + 1) as NotchFaceKey);
-    const panels = childPanelsOf(shape.id, shapes).flatMap(p => {
-      const bb = localBboxOf(p.geometry); if (!bb) return [];
-      const lo = [bb.min.x, bb.min.y, bb.min.z], hi = [bb.max.x, bb.max.y, bb.max.z], ext = [0, 1, 2].map(a => hi[a] - lo[a]);
-      const thin = ext.indexOf(Math.min(...ext));
-      if (thin === cutA || lo[cutA] > cut + 0.5 || hi[cutA] < cut - 0.5) return [];
-      return [{ id: p.id, r: rectOf(lo, hi), face: faceOf.get(p.parameters?.virtualFaceId as string) ?? null }];
-    });
-    // Pay ölçüleri: resimde görünen her kertik yüzünde, kolonun yüzü ↔ panelin dış yüzü.
-    const gaps = raw ? n.faces.flatMap(f => {
-      if (f.axis === cutA) return [];
-      const a0 = f.sign > 0 ? raw.max[f.axis] : raw.min[f.axis], a1 = f.sign > 0 ? n.box.max[f.axis] : n.box.min[f.axis];
-      if (Math.abs(a1 - a0) < 0.5) return [];
-      const lo: number[] = [0, 1, 2].map(a => Math.max(0, n.box.min[a])), hi: number[] = [0, 1, 2].map(a => Math.min(B[a], n.box.max[a]));
-      const mid = [0, 1, 2].map(a => (lo[a] + hi[a]) / 2), p0 = [...mid], p1 = [...mid]; p0[f.axis] = a0; p1[f.axis] = a1;
-      const q0 = rectOf(p0, p0), q1 = rectOf(p1, p1);
-      return [{ key: f.key, x0: q0.x0, y0: q0.y0, x1: q1.x0, y1: q1.y0 }];
-    }) : [];
-    const vb = { x0: win.x0, y0: win.y0, x1: win.x1, y1: win.y1 };
-    return { section, body, wall, panels, gaps, vb, k: (vb.x1 - vb.x0) / 440 };
-  }, [shape, n, shapes, virtualFaces, backGroups]);
-  const { section, body, wall, panels, gaps, vb, k } = model, hid = `yago-notch-hatch-${shape.id}`;
-  const rc = (r: { x0: number; y0: number; x1: number; y1: number }) => ({ x: r.x0, y: r.y0, width: Math.max(0, r.x1 - r.x0), height: Math.max(0, r.y1 - r.y0) });
-  return (
-    <svg data-notch-view={section ? 'section' : 'plan'} viewBox={`${vb.x0} ${vb.y0} ${vb.x1 - vb.x0} ${vb.y1 - vb.y0}`} preserveAspectRatio="xMidYMid meet"
-      className="block w-full rounded-[8px] bg-[#f6f3ee] ring-1 ring-[#e6e0d6]" style={{ maxHeight: 260 }} aria-hidden>
-      <NotchHatch id={hid} u={7 * k} />
-      <rect {...rc(body)} fill="#ffffff" stroke="#d6cfc3" strokeWidth={1 * k} strokeDasharray={`${4 * k} ${3 * k}`} />
-      {wall && <rect {...rc(wall)} fill={`url(#${hid})`} stroke={NOTCH_INK.wall} strokeWidth={1.2 * k} />}
-      {panels.filter(p => !p.face).map(p => <rect key={p.id} {...rc(p.r)} fill="#efe9df" stroke="#a8a094" strokeWidth={0.9 * k} />)}
-      {panels.filter(p => p.face).map(p => (
-        <rect key={p.id} data-notch-panel={p.face} {...rc(p.r)} fill={hover === p.face ? '#fb923c' : OF} stroke={O} strokeWidth={(hover === p.face ? 2.2 : 1.4) * k} />
-      ))}
-      {wall && <text x={(wall.x0 + wall.x1) / 2} y={(wall.y0 + wall.y1) / 2 + 4 * k} fontSize={11.5 * k} fontWeight={700} fill="#6b645b" textAnchor="middle" fontFamily={UI_FONT}
-        style={{ letterSpacing: `${0.6 * k}px`, paintOrder: 'stroke', stroke: '#f3efe8', strokeWidth: 3 * k }}>{notchWord(n).toUpperCase()}</text>}
-      {gaps.map(g => {
-        const horiz = Math.abs(g.x1 - g.x0) > Math.abs(g.y1 - g.y0), mx = (g.x0 + g.x1) / 2, my = (g.y0 + g.y1) / 2, tk = 5 * k;
-        return (
-          <g key={g.key} data-notch-gap={g.key}>
-            <line x1={g.x0} y1={g.y0} x2={g.x1} y2={g.y1} stroke="#c2410c" strokeWidth={1.4 * k} />
-            {[[g.x0, g.y0], [g.x1, g.y1]].map(([x, y], i) => (horiz
-              ? <line key={i} x1={x} y1={y - tk} x2={x} y2={y + tk} stroke="#c2410c" strokeWidth={1.2 * k} />
-              : <line key={i} x1={x - tk} y1={y} x2={x + tk} y2={y} stroke="#c2410c" strokeWidth={1.2 * k} />))}
-            <text x={horiz ? mx : mx + 9 * k} y={horiz ? my - 8 * k : my + 4 * k} fontSize={11 * k} fontWeight={700} fill="#c2410c" textAnchor={horiz ? 'middle' : 'start'} fontFamily={UI_FONT}
-              style={{ paintOrder: 'stroke', stroke: '#fbfaf7', strokeWidth: 3 * k }}>{fmt1(n.gap)}</text>
-          </g>
-        );
-      })}
-      <text x={section ? vb.x0 + 8 * k : (vb.x0 + vb.x1) / 2} y={vb.y1 - 7 * k} fontSize={9.5 * k} fontWeight={700} fill="#8f877c" textAnchor={section ? 'start' : 'middle'} fontFamily={UI_FONT}
-        style={{ letterSpacing: `${0.8 * k}px`, paintOrder: 'stroke', stroke: '#f6f3ee', strokeWidth: 3 * k }}>{section ? '← FRONT' : '↓ FRONT'}</text>
-    </svg>
-  );
-}
-/* Seçenek kartı resimleri (temsili, 160 × 84): geçen / seçili parça turuncu, dayanan açık; kolon / kiriş taralı. */
-const NotchArtSvg = ({ children }: Kids) => (
-  <svg viewBox="0 0 160 84" preserveAspectRatio="xMidYMid meet" className="block w-full" aria-hidden><NotchHatch id="yago-notch-hatch-art" u={6} />{children}</svg>
-);
-const notchPass = (on: boolean) => ({ fill: on ? NOTCH_INK.passFill : NOTCH_INK.offFill, stroke: on ? NOTCH_INK.pass : NOTCH_INK.off, strokeWidth: 1.4 });
-const NOTCH_BUTT = { fill: NOTCH_INK.buttFill, stroke: NOTCH_INK.butt, strokeWidth: 1 };
-const NOTCH_WALL = { fill: 'url(#yago-notch-hatch-art)', stroke: NOTCH_INK.wall, strokeWidth: 1 };
+const notchPass = (on: boolean) => ({ fill: on ? NOTCH_INK.passFill : NOTCH_INK.offFill, stroke: on ? NOTCH_INK.pass : NOTCH_INK.off, strokeWidth: 1.6 });
+const NOTCH_BUTT = { fill: NOTCH_INK.buttFill, stroke: NOTCH_INK.butt, strokeWidth: 1.2 };
+const NOTCH_WALL = { fill: 'url(#yago-notch-hatch-art)', stroke: NOTCH_INK.wall, strokeWidth: 1.2 };
+const notchR = ([x, y, width, height]: number[]) => ({ x, y, width, height });
+interface NotchArtProps { section: boolean; on: boolean; flip?: boolean }
 /** Köşe: `front` = ön panel geçer. Üstten (kolon sol-arkada) ya da kesit (kiriş sağ-üstte, ön solda). */
-function NotchJoinArt({ section, front, on }: { section: boolean; front: boolean; on: boolean }) {
+function NotchJoinArt({ section, front, on, flip }: NotchArtProps & { front: boolean }) {
   const [wall, side, face] = section
-    ? [[92, 6, 62, 36], front ? [92, 48, 62, 12] : [78, 48, 76, 12], front ? [78, 6, 12, 54] : [78, 6, 12, 42]]
-    : [[6, 6, 62, 36], front ? [70, 6, 12, 42] : [70, 6, 12, 54], front ? [14, 48, 68, 12] : [14, 48, 56, 12]];
-  const r = ([x, y, width, height]: number[]) => ({ x, y, width, height });
+    ? [[70, 4, 86, 40], front ? [66, 50, 90, 16] : [48, 50, 108, 16], front ? [48, 4, 16, 62] : [48, 4, 16, 44]]
+    : [[4, 4, 88, 40], front ? [98, 4, 16, 44] : [98, 4, 16, 62], front ? [4, 50, 110, 16] : [4, 50, 92, 16]];
   const [pass, butt] = front ? [face, side] : [side, face];
-  return (
-    <NotchArtSvg>
-      <rect {...r(wall)} {...NOTCH_WALL} />
-      <rect {...r(butt)} {...NOTCH_BUTT} /><rect {...r(pass)} {...notchPass(on)} />
-    </NotchArtSvg>
-  );
+  return <NotchArtSvg flip={flip && !section}><rect {...notchR(wall)} {...NOTCH_WALL} /><rect {...notchR(butt)} {...NOTCH_BUTT} /><rect {...notchR(pass)} {...notchPass(on)} /></NotchArtSvg>;
 }
-/** Kertik paneli gövde panellerinin ARASINDA mı, boydan boya mı. Kolonda üst / alt panel arası (önden), kirişte iki yan arası (önden). */
-function NotchSpanArt({ section, over, on }: { section: boolean; over: boolean; on: boolean }) {
+/** Kertik paneli gövde panellerinin ARASINDA mı, boydan boya mı. Kolonda üst / alt panel arası, kirişte iki yan arası (ikisi de önden). */
+function NotchSpanArt({ section, over, on }: NotchArtProps & { over: boolean }) {
   const bars = section
-    ? (over ? [[16, 8, 10, 30], [16, 52, 10, 26], [134, 8, 10, 30], [134, 52, 10, 26]] : [[16, 8, 10, 70], [134, 8, 10, 70]])
-    : (over ? [[12, 12, 60, 10], [88, 12, 60, 10], [12, 62, 60, 10], [88, 62, 60, 10]] : [[12, 12, 136, 10], [12, 62, 136, 10]]);
-  const notch = section ? (over ? [6, 38, 148, 12] : [26, 38, 108, 12]) : (over ? [74, 4, 12, 76] : [74, 22, 12, 40]);
-  const r = ([x, y, width, height]: number[]) => ({ x, y, width, height });
-  return <NotchArtSvg>{bars.map((b, i) => <rect key={i} {...r(b)} {...NOTCH_BUTT} />)}<rect {...r(notch)} {...notchPass(on)} /></NotchArtSvg>;
+    ? (over ? [[14, 4, 13, 28], [14, 52, 13, 28], [133, 4, 13, 28], [133, 52, 13, 28]] : [[14, 4, 13, 76], [133, 4, 13, 76]])
+    : (over ? [[8, 8, 63, 13], [89, 8, 63, 13], [8, 63, 63, 13], [89, 63, 63, 13]] : [[8, 8, 144, 13], [8, 63, 144, 13]]);
+  const notch = section ? (over ? [3, 34, 154, 16] : [27, 34, 106, 16]) : (over ? [72, 2, 16, 80] : [72, 21, 16, 42]);
+  return <NotchArtSvg>{bars.map((b, i) => <rect key={i} {...notchR(b)} {...NOTCH_BUTT} />)}<rect {...notchR(notch)} {...notchPass(on)} /></NotchArtSvg>;
 }
 /** Kertik yüzünde PANEL mi ARKALIK mı (üstten): arkalık ince, iki yandaki panelin kanalına girer. */
 function NotchPartArt({ back, on }: { back: boolean; on: boolean }) {
   return (
-    <svg viewBox="0 0 96 46" preserveAspectRatio="xMidYMid meet" className="block w-full" aria-hidden>
-      <NotchHatch id="yago-notch-hatch-part" u={5} />
-      <rect x={24} y={3} width={48} height={18} fill="url(#yago-notch-hatch-part)" stroke={NOTCH_INK.wall} strokeWidth={0.9} />
-      <rect x={10} y={3} width={10} height={38} {...NOTCH_BUTT} /><rect x={76} y={3} width={10} height={38} {...NOTCH_BUTT} />
-      {back ? <rect x={16} y={29} width={64} height={4} {...notchPass(on)} strokeWidth={1.1} /> : <rect x={20} y={25} width={56} height={10} {...notchPass(on)} />}
-    </svg>
+    <NotchArtSvg>
+      <rect x={38} y={4} width={84} height={34} {...NOTCH_WALL} />
+      <rect x={18} y={4} width={15} height={72} {...NOTCH_BUTT} /><rect x={127} y={4} width={15} height={72} {...NOTCH_BUTT} />
+      {back ? <rect x={26} y={52} width={108} height={6} {...notchPass(on)} /> : <rect x={33} y={44} width={94} height={17} {...notchPass(on)} />}
+    </NotchArtSvg>
   );
 }
-/** Pay: kolon ↔ kertik paneli arası (turuncu ölçü). */
-function NotchGapArt() {
+/** Pay: kolon ↔ kertik paneli arası (turuncu ölçü + şimdiki değer). */
+const NotchGapArt = ({ gap }: { gap: number }) => (
+  <NotchArtSvg>
+    <rect x={4} y={6} width={52} height={72} {...NOTCH_WALL} /><rect x={136} y={6} width={17} height={72} {...notchPass(true)} />
+    <path d="M56 62h80M56 54v16M136 54v16" stroke="#c2410c" strokeWidth={2.4} fill="none" />
+    <text x={96} y={44} fontSize={34} fontWeight={700} fill="#c2410c" textAnchor="middle" fontFamily={UI_FONT}>{fmt1(gap)}</text>
+  </NotchArtSvg>
+);
+export type NotchStageComponent = React.ComponentType<NotchStageProps>;
+export function NotchCard({ shape, notch, Stage }: { shape: Shape; notch: NotchInfo; Stage?: NotchStageComponent }) {
+  const [step0, setStep] = useState<NotchStep>('parts'), [sel0, setSel] = useState<NotchFaceKey | null>(null);
+  /** `peek` = üzerine gelinen seçenek (yalnız sahne) · `wait` = tıklanan, motorun uygulamakta olduğu seçim (kart hemen onu gösterir). */
+  const [peek, setPeek] = useState<Partial<NotchOpts> | null>(null), [wait, setWait] = useState<Partial<NotchOpts> | null>(null);
+  const job = useRef<{ t: ReturnType<typeof setTimeout>; run: () => void } | null>(null), alive = useRef(true);
+  // Kart kapanırken bekleyen seçim yarıda kalmasın: hemen uygulanır.
+  useEffect(() => { alive.current = true; return () => { alive.current = false; const j = job.current; if (j) { clearTimeout(j.t); j.run(); } }; }, []);
+  const withOpts = (o: Partial<NotchOpts> | null): NotchOpts => ({ ...notch.opts, ...o, parts: { ...notch.opts.parts, ...o?.parts } });
+  /** Önce sahnede parça yeni yerine kayar, sonra motor çalışır (motor ana iş parçacığını tutar, hareket takılmasın). */
+  const pick = (p: Partial<NotchOpts>, delay = 260) => {
+    const next: Partial<NotchOpts> = { ...wait, ...p, ...(wait?.parts || p.parts ? { parts: { ...wait?.parts, ...p.parts } } : {}) };
+    setPeek(null); setWait(next);
+    if (job.current) clearTimeout(job.current.t);
+    const run = () => { job.current = null; void setNotchOpts(shape.id, notch.id, next).finally(() => { if (alive.current && !job.current) setWait(null); }); };
+    job.current = { t: setTimeout(run, delay), run };
+  };
+  const now = useMemo(() => (wait ? notchWith(shape, notch.id, withOpts(wait)) ?? notch : notch), [shape, notch, wait]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const shown = useMemo(() => (peek ? notchWith(shape, notch.id, { ...now.opts, ...peek, parts: { ...now.opts.parts, ...peek.parts } }) ?? now : now), [shape, notch.id, now, peek]);
+  const section = !now.faces.some(f => f.plane === 'side'), word = now.kind === 'beam' ? 'beam' : 'column', order = notchPassOrder(now);
+  // Köşe resminin yönü sahnedekiyle aynı: gösterilen yan panel kolonun solundaysa resim aynalanır.
+  const sideFace = order.find(f => f.plane === 'side' && f.mode === 'panel'), flip = !!sideFace && toFacing(sideFace.axis === 0 ? { x: sideFace.sign, y: 0 } : { x: 0, y: sideFace.sign }, bodyFrontAxis(shape).facing).x < 0;
+  // Köşe: farklı eksende en az iki kertik PANELİ varsa sorulur (arkalık hep panele dayanır). Ön yüz yoksa "ön" kartı yatay paneli gösterir.
+  const corner = now.faces.some(a => a.mode === 'panel' && now.faces.some(b => b.mode === 'panel' && a.axis !== b.axis));
+  const step: NotchStep = step0 === 'corner' && !corner ? 'parts' : step0;
+  // Parçaların numarası sabittir (seçim değişince sıra oynamaz); ilk açılışta öndeki parça seçili — sahnede en iyi o görünür.
+  const list = now.faces, at = Math.max(0, list.findIndex(f => (sel0 ? f.key === sel0 : f.plane === 'front'))), cur = list[at];
+  const first = notchFaceName(now.kind, now.faces.some(f => f.plane === 'side') ? 'side' : 'horiz'), front = notchFaceName(now.kind, now.faces.some(f => f.plane === 'front') ? 'front' : 'horiz');
+  const over = !!now.opts.over, frontPasses = !!now.opts.frontPasses;
+  const steps: Array<{ k: NotchStep; label: string; art: React.ReactNode }> = [
+    { k: 'parts', label: 'Panel / back', art: <NotchPartArt back={cur?.mode === 'back'} on /> },
+    ...(corner ? [{ k: 'corner' as const, label: 'Corner', art: <NotchJoinArt section={section} front={frontPasses} on flip={flip} /> }] : []),
+    { k: 'ends', label: section ? 'Sides' : 'Top · bottom', art: <NotchSpanArt section={section} over={over} on /> },
+    { k: 'gap', label: 'Gap', art: <NotchGapArt gap={now.gap} /> },
+  ];
+  const setGap = (v: number, delay?: number) => pick({ gap: Math.max(0, Math.min(200, Math.round(v * 10) / 10)) }, delay);
+  const GAP_BTN = 'w-[54px] h-[46px] shrink-0 rounded-[10px] bg-white ring-1 ring-[#ddd6cc] text-stone-700 flex items-center justify-center hover:ring-[#ef8f50] hover:text-[#ea580c] active:bg-[#fff1e6] transition-colors';
   return (
-    <svg viewBox="0 0 96 46" preserveAspectRatio="xMidYMid meet" className="block w-full" aria-hidden>
-      <NotchHatch id="yago-notch-hatch-gap" u={5} />
-      <rect x={4} y={4} width={46} height={38} fill="url(#yago-notch-hatch-gap)" stroke={NOTCH_INK.wall} strokeWidth={0.9} />
-      <rect x={66} y={4} width={10} height={38} fill={NOTCH_INK.passFill} stroke={NOTCH_INK.pass} strokeWidth={1.2} />
-      <path d="M50 23h16M50 18v10M66 18v10" stroke="#c2410c" strokeWidth={1.5} fill="none" />
-    </svg>
-  );
-}
-export function NotchCard({ shape, notch: n }: { shape: Shape; notch: NotchInfo }) {
-  const [hover, setHover] = useState<NotchFaceKey | null>(null);
-  const section = notchIsSection(n), word = notchWord(n);
-  const set = (p: Parameters<typeof setNotchOpts>[2]) => { void setNotchOpts(shape.id, n.id, p); };
-  const order = notchPassOrder(n);
-  // Köşe: farklı eksende en az iki kertik PANELİ varsa sorulur (arkalık hep panele dayanır). Ön yüz yoksa (yalnız yan + yatay) "ön" kartı yatay paneli gösterir.
-  const corner = n.faces.some(a => a.mode === 'panel' && n.faces.some(b => b.mode === 'panel' && a.axis !== b.axis));
-  const hasFront = n.faces.some(f => f.plane === 'front');
-  const firstName = notchFaceName(n.kind, n.faces.some(f => f.plane === 'side') ? 'side' : 'horiz'), frontName = notchFaceName(n.kind, hasFront ? 'front' : 'horiz');
-  const across = section ? 'sides' : 'top and bottom';
-  return (
-    <div className={CARD_BODY} style={CARD_BODY_STYLE} onClick={stop} data-notch-card={n.id}>
-      <NotchView shape={shape} notch={n} hover={hover} />
-      {corner && (
-        <PictureCards<'first' | 'front'> head="Corner — which panel passes" value={n.opts.frontPasses ? 'front' : 'first'} onPick={k => set({ frontPasses: k === 'front' })} opts={[
-          { key: 'first', title: `${firstName} passes`, art: <NotchJoinArt section={section} front={false} on={!n.opts.frontPasses} />,
-            tip: `The ${firstName.toLowerCase()} panel runs past the corner; the other panel butts against it` },
-          { key: 'front', title: `${frontName} passes`, art: <NotchJoinArt section={section} front on={!!n.opts.frontPasses} />,
-            tip: `The ${frontName.toLowerCase()} panel runs past the corner; the other panel butts against it` },
-        ]} />
-      )}
-      <PictureCards<'between' | 'over'> head={`At the ${across}`} value={n.opts.over ? 'over' : 'between'} onPick={k => set({ over: k === 'over' })} opts={[
-        { key: 'between', title: 'In between', art: <NotchSpanArt section={section} over={false} on={!n.opts.over} />,
-          tip: `The notch panels sit between the ${across} of the cabinet` },
-        { key: 'over', title: 'Runs through', art: <NotchSpanArt section={section} over on={!!n.opts.over} />,
-          tip: `The notch panels run through; the ${across} of the cabinet end at them` },
-      ]} />
-      <div className="pt-1">
-        <SectionHead label="Panel or back" rule={false} className="pb-1 px-0.5" />
-        <div className="space-y-1">
-          {order.map(f => (
-            <div key={f.key} data-notch-part={f.key} className="flex items-center gap-1.5" onMouseEnter={() => setHover(f.key)} onMouseLeave={() => setHover(h => (h === f.key ? null : h))}>
-              <span className="flex-1 min-w-0 truncate text-[11.5px] font-semibold text-stone-700 pl-0.5" style={{ fontFamily: UI_FONT }}>{notchFaceName(n.kind, f.plane)}</span>
-              {(['panel', 'back'] as const).map(m => {
-                const on = f.mode === m;
-                return (
-                  <button key={m} type="button" aria-pressed={on} data-notch-mode={m} onClick={e => { stop(e); if (!on) set({ parts: { [f.key]: m } }); }}
-                    title={m === 'panel' ? `A full panel covers the ${word} here` : `A thin back panel covers the ${word} here instead of a panel`}
-                    className={`relative w-[104px] shrink-0 rounded-[8px] p-1 pb-1.5 text-left transition-[box-shadow,background-color] duration-150 ${on
-                      ? 'bg-[#fff7f0] ring-[1.5px] ring-[#ea580c]' : 'bg-white ring-1 ring-[#e3ddd4] hover:ring-[#c4bcb0]'}`} style={{ fontFamily: UI_FONT }}>
-                    <div className="rounded-[5px] bg-[#fbfaf7] ring-1 ring-[#efebe4]"><NotchPartArt back={m === 'back'} on={on} /></div>
-                    <div className={`pt-1 px-0.5 text-[10.5px] font-semibold ${on ? 'text-[#9a3412]' : 'text-stone-600'}`}>{m === 'panel' ? 'Panel' : 'Back'}</div>
-                  </button>
-                );
-              })}
-            </div>
-          ))}
-        </div>
+    <div className={CARD_BODY} style={CARD_BODY_STYLE} onClick={stop} data-notch-card={notch.id}>
+      {Stage && <Stage shape={shape} notch={shown} planned={!!wait || !!peek} step={step} sel={cur?.key ?? null} onSel={k => { setSel(k); setStep('parts'); }} onGap={v => setGap(v)} />}
+      <div className="grid gap-1.5 pt-1.5" style={{ gridTemplateColumns: `repeat(${steps.length}, minmax(0,1fr))`, fontFamily: UI_FONT }}>
+        {steps.map(s => {
+          const on = step === s.k;
+          return (
+            <button key={s.k} type="button" data-notch-step={s.k} aria-pressed={on} onClick={e => { stop(e); setPeek(null); setStep(s.k); }}
+              className={`relative min-w-0 rounded-[9px] px-1 pt-1.5 pb-1 flex flex-col items-center gap-1 transition-[box-shadow,background-color] duration-150 ${on
+                ? 'bg-[#fff1e6] ring-[1.5px] ring-[#ea580c]' : 'bg-[#faf8f4] ring-1 ring-[#e3ddd4] hover:ring-[#c4bcb0] hover:bg-white'}`}>
+              <span className="block w-full h-[38px]">{s.art}</span>
+              <span className={`max-w-full truncate text-[10.5px] font-semibold ${on ? 'text-[#9a3412]' : 'text-stone-600'}`}>{s.label}</span>
+              {on && <span className="absolute left-1/2 -bottom-[7px] -translate-x-1/2 w-0 h-0" style={{ borderLeft: '6px solid transparent', borderRight: '6px solid transparent', borderTop: '6px solid #ea580c' }} />}
+            </button>
+          );
+        })}
       </div>
-      <div className="pt-2">
-        <SectionHead label={`Gap to the ${word}`} rule={false} className="pb-1 px-0.5" />
-        <div className="flex items-center gap-2">
-          <div className="w-[104px] shrink-0 rounded-[6px] bg-[#fbfaf7] ring-1 ring-[#efebe4]"><NotchGapArt /></div>
-          <FieldBox label="Gap" accent fixed className="w-[124px]" title={`Free space left between the ${word} and the notch panels — walls are never straight`}>
-            <QbNum value={n.gap} onCommit={v => set({ gap: v })} w={44} min={0} max={200} />{unitTxt('mm')}
-          </FieldBox>
-        </div>
+      <div className="pt-1.5" data-notch-ask={step}>
+        {step === 'parts' && cur && (
+          <PictureCards<'panel' | 'back'> head={list.length > 1 ? `${at + 1} · ${notchFaceName(now.kind, cur.plane)}` : notchFaceName(now.kind, cur.plane)} value={cur.mode}
+            onPick={m => pick({ parts: { [cur.key]: m } })} onPeek={m => setPeek(m && m !== cur.mode ? { parts: { [cur.key]: m } } : null)}
+            right={list.length > 1 ? <span className="flex items-center gap-1">{list.map((f, i) => (
+              <button key={f.key} type="button" data-notch-pick={f.key} aria-pressed={i === at} onClick={e => { stop(e); setPeek(null); setSel(f.key); }} title={notchFaceName(now.kind, f.plane)}
+                className={`w-[26px] h-[26px] rounded-full text-[12.5px] font-bold transition-colors ${i === at ? 'bg-[#ea580c] text-white' : 'bg-white text-stone-600 ring-1 ring-[#d8cfc2] hover:ring-[#ef8f50]'}`}>{i + 1}</button>
+            ))}</span> : undefined}
+            opts={[
+              { key: 'panel', title: 'Panel', art: <NotchPartArt back={false} on={cur.mode === 'panel'} />, tip: `A full panel covers the ${word} here` },
+              { key: 'back', title: 'Back', art: <NotchPartArt back on={cur.mode === 'back'} />, tip: `A thin back panel covers the ${word} here instead of a panel` },
+            ]} />
+        )}
+        {step === 'corner' && (
+          <PictureCards<'first' | 'front'> head="Which panel is longer?" value={frontPasses ? 'front' : 'first'} onPick={k => pick({ frontPasses: k === 'front' })}
+            onPeek={k => setPeek(k && (k === 'front') !== frontPasses ? { frontPasses: k === 'front' } : null)} opts={[
+              { key: 'first', title: first, art: <NotchJoinArt section={section} front={false} on={!frontPasses} flip={flip} />, tip: `The ${first.toLowerCase()} panel runs past the corner; the other panel butts against it` },
+              { key: 'front', title: front, art: <NotchJoinArt section={section} front on={frontPasses} flip={flip} />, tip: `The ${front.toLowerCase()} panel runs past the corner; the other panel butts against it` },
+            ]} />
+        )}
+        {step === 'ends' && (
+          <PictureCards<'between' | 'over'> head={section ? 'At the cabinet sides' : 'At the top and bottom panel'} value={over ? 'over' : 'between'} onPick={k => pick({ over: k === 'over' })}
+            onPeek={k => setPeek(k && (k === 'over') !== over ? { over: k === 'over' } : null)} opts={[
+              { key: 'between', title: 'In between', art: <NotchSpanArt section={section} over={false} on={!over} />, tip: `The notch panels sit between the ${section ? 'sides' : 'top and bottom'} of the cabinet` },
+              { key: 'over', title: 'Runs through', art: <NotchSpanArt section={section} over on={over} />, tip: `The notch panels run through; the ${section ? 'sides' : 'top and bottom'} of the cabinet end at them` },
+            ]} />
+        )}
+        {step === 'gap' && (
+          <div className="pt-1">
+            <SectionHead label={`Gap to the ${word}`} rule={false} className="pb-1 px-0.5" />
+            <div className="flex items-center gap-2 rounded-[10px] bg-[#fff7f0] ring-1 ring-[#f3c9a8] p-2" style={{ fontFamily: UI_FONT }}>
+              <button type="button" data-notch-gap-minus className={GAP_BTN} title="5 mm less" onClick={e => { stop(e); setGap(now.gap - 5, 650); }}><Minus size={22} strokeWidth={2.6} /></button>
+              <div className="flex-1 min-w-0 h-[46px] rounded-[10px] bg-white ring-1 ring-[#ef8f50] flex items-center justify-center gap-1 yago-notch-gap" title={`Free space left between the ${word} and the notch panels — walls are never straight. Click to type.`}>
+                <QbNum value={now.gap} onCommit={v => setGap(v)} w={52} min={0} max={200} />{unitTxt('mm')}
+              </div>
+              <button type="button" data-notch-gap-plus className={GAP_BTN} title="5 mm more" onClick={e => { stop(e); setGap(now.gap + 5, 650); }}><Plus size={22} strokeWidth={2.6} /></button>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );
@@ -4279,7 +4227,7 @@ function useScrollIntoView(rows: React.MutableRefObject<Map<number | string, HTM
   }, [key]);
 }
 
-export function AssemblyPanel({ drawerStep: DrawerStep, hingeStep: HingeStep, hangerStep: HangerStep, bayStage }: {
+export function AssemblyPanel({ drawerStep: DrawerStep, hingeStep: HingeStep, hangerStep: HangerStep, bayStage, notchStage }: {
   /** Kapak kartının çekmece adımı (Accessories.DrawerDoorStep): şemayı sarar, kartın sağında çekmece panelini açar. Döngüsel içe aktarma olmasın diye dışarıdan verilir. */
   drawerStep?: React.ComponentType<{ group: DoorGroup; label?: string; children: React.ReactNode }>;
   /** Kapak kartının menteşe adımı (Hinges.HingeDoorStep): şemanın üstüne menteşe şeridini koyar, kartın sağında menteşe panelini açar. */
@@ -4288,6 +4236,8 @@ export function AssemblyPanel({ drawerStep: DrawerStep, hingeStep: HingeStep, ha
   hangerStep?: React.ComponentType<{ group: BackGroup; label?: string }>;
   /** İç çekmece sihirbazının 3B sahnesi (Accessories.BayStage). */
   bayStage?: BayStageComponent;
+  /** Kertik kartının 3B sahnesi (Accessories.NotchStage). */
+  notchStage?: NotchStageComponent;
 } = {}) {
   const {
     selectedShapeId, shapes, selectedPanelRow, panelPick, virtualFaces, panelGroups, selectedPanelGroupId, volumePickMode, volumePickGroupId,
@@ -4887,7 +4837,7 @@ export function AssemblyPanel({ drawerStep: DrawerStep, hingeStep: HingeStep, ha
         </span>,
         dims: <RowInfo sep="·" title={`Gap to the ${what.toLowerCase()} ${fmt1(n.gap)} mm · panel thickness ${fmt1(n.t)} mm`} parts={[`gap ${fmt1(n.gap)}`]} />,
         trail: <span className={ROW_SPACER} />,
-        body: () => <NotchCard shape={selectedShape} notch={n} />,
+        body: () => <NotchCard shape={selectedShape} notch={n} Stage={notchStage} />,
       });
     };
 

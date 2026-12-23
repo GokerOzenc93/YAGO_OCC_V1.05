@@ -4,7 +4,7 @@ import { Toolbar, Sidebar, ParametersPanel, CommandKeys, StatusBar, ErrorBoundar
 import { listen } from './Geometry';
 import Scene from './Scene';
 import { AssemblyPanel } from './Assembly';
-import { AccessoriesPanel, DrawerDoorStep, BayStage, DrawerWorkshopBar } from './Accessories';
+import { AccessoriesPanel, DrawerDoorStep, BayStage, NotchStage, DrawerWorkshopBar } from './Accessories';
 import { HangerBackStep, HingeDoorStep } from './Hinges';
 import { DraftViewport, DrawingPanel } from './DraftView';
 import { SpacePanel, SideTabs } from './Space';
@@ -103,7 +103,7 @@ export default function CadApp({ job, onExit }: { job: DocJob; onExit: () => voi
           <DraftViewport><Scene><ModuleToolsLayer /><PanelPickWatch /></Scene></DraftViewport>
           {/* Çekmece kasası atölyesi açıkken: sahnenin üstünde "neredeyim / nasıl dönerim" şeridi. */}
           <DrawerWorkshopBar />
-          <Sidebar parametersContent={<ParametersPanel />} assemblyContent={<AssemblyPanel drawerStep={DrawerDoorStep} hingeStep={HingeDoorStep} hangerStep={HangerBackStep} bayStage={BayStage} />} accessoriesContent={<AccessoriesPanel />} topBar={<ModuleEditBar />} />
+          <Sidebar parametersContent={<ParametersPanel />} assemblyContent={<AssemblyPanel drawerStep={DrawerDoorStep} hingeStep={HingeDoorStep} hangerStep={HangerBackStep} bayStage={BayStage} notchStage={NotchStage} />} accessoriesContent={<AccessoriesPanel />} topBar={<ModuleEditBar />} />
           {/* Sol yuva: Edit (kenar çubuğu), Space (mekân), Sketch (çizim), Materials (malzeme) ve Catalog (modül kataloğu) — sol kenardaki sekme şeridinden açılır, aynı anda biri açık. */}
           <SpacePanel />
           <DrawingPanel />

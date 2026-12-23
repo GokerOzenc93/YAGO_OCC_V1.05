@@ -1036,7 +1036,7 @@ export interface NotchOpts {
   /** kertik panelleri gövde panellerini GEÇER (boydan boya); yoksa aralarında kalır */ over?: boolean;
   /** yüz başına: 'back' = panel yerine arkalık */ parts?: Partial<Record<NotchFaceKey, 'panel' | 'back'>>;
 }
-export interface NotchState { voids: NotchVoid[]; opts?: Record<string, NotchOpts> }
+export interface NotchState { voids: NotchVoid[]; opts?: Record<string, NotchOpts>; /** hangi kural sürümüyle uygulandı (NotchService.NOTCH_RULES) */ rev?: number }
 export const NOTCH_GAP = 10;
 /** Boşluk gövde kenarına bundan yakın biterse kenara kadar açılır (arada panel sığmayan ince dilim kalmasın). */
 export const NOTCH_KEEP = 40;

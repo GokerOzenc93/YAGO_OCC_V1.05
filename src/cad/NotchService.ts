@@ -41,6 +41,9 @@ export interface NotchInfo {
 }
 type BackGroupClear = { front?: number; back?: number; depth?: number };
 export const NOTCH_THICKNESS = 18;
+/** KURAL SÜRÜMÜ: kertiğin gövdeye uygulanışı değişince artar — eski kuralla kertilmiş kayıtlı dolap açılınca bir kez yeniden oturtulur.
+ *  2: arka kayıt kertik panelinin iç yüzünde biter (arada), arkalık kertik paneline de kanal açar. */
+const NOTCH_RULES = 2;
 export const notchKey = (id: string, face: NotchFaceKey) => `${id}:${face}`;
 export const isNotchVf = (vf: Pick<VirtualFace, 'notch'> | undefined | null): boolean => !!vf?.notch;
 const sizeOf = (body: Shape): BoxSize => ({ width: body.parameters?.width || 1, height: body.parameters?.height || 1, depth: body.parameters?.depth || 1 });
@@ -70,10 +73,11 @@ export const notchPassOrder = (n: Pick<NotchInfo, 'faces' | 'opts'>): NotchFace[
    Kertik yüzleri gövdenin yön rollerini (sol / sağ / arka / üst) taşır ama oraya gövde paneli / arkalık DEĞİL kertik paneli gelir: hızlı gövde
    rol yüzlerini bununla süzer. Yüz = boşluğun iç yüzünün düzleminde ve o yüzle örtüşüyor (kolonun önü ile kirişin önü aynı düzlemdeyse gövdede
    TEK L yüz olur — merkezi iki boşluğun da dışına düşebilir, o yüzden merkeze değil yüzün kutusuna bakılır). */
-export function notchFaceTest(body: Shape | undefined | null): (f: { center: Vec3; normal: Vec3; bounds?: { min: Vec3; max: Vec3 } }) => boolean {
+export function notchFaceTest(body: Shape | undefined | null, /** yalnız PANEL duran yüzler (arkalığa çevrilen sayılmaz) */ panelOnly = false): (f: { center: Vec3; normal: Vec3; bounds?: { min: Vec3; max: Vec3 } }) => boolean {
   const list = body ? notchesOf(body) : [];
   if (!list.length) return () => false;
   return f => list.some(n => n.faces.some(nf => {
+    if (panelOnly && nf.mode !== 'panel') return false;
     if (f.normal[nf.axis] * nf.sign > -0.9) return false;
     const at = nf.sign > 0 ? n.box.max[nf.axis] : n.box.min[nf.axis];
     if (Math.abs(f.center[nf.axis] - at) > 1) return false;
@@ -236,6 +240,63 @@ export async function placeNotchPanels(bodyId: string): Promise<boolean> {
   return changed;
 }
 
+/* ───────── KART SAHNESİ İÇİN ÖLÇÜ ─────────
+   Kart, seçimi motor bitirmeden gösterir (üzerine gelince / tıklayınca parça sahnede hemen kayar): kertik parçalarının yeri aynı kurallarla
+   doğrudan hesaplanır. Motor bitince kart gerçek panellerin kutusunu çizer. */
+export interface NotchPart { key: NotchFaceKey; mode: NotchPartMode; min: Vec3; max: Vec3 }
+/** Kertiğin, seçenekleri `opts` olsaydı alacağı hal. */
+export function notchWith(body: Shape, id: string, opts: NotchOpts): NotchInfo | null {
+  const st = notchStateOf(body.parameters);
+  return notchesOf({ ...body, parameters: { ...body.parameters, notch: { ...st, opts: { ...st.opts, [id]: opts } } } }).find(n => n.id === id) ?? null;
+}
+/** Kertik parçalarının sahnedeki GERÇEK kutuları (kurulmamış parça listede yok). */
+export function notchRealParts(bodyId: string, n: NotchInfo, st = useAppStore.getState()): NotchPart[] {
+  const out: NotchPart[] = [];
+  for (const f of n.faces) {
+    const vfId = f.mode === 'panel' ? st.virtualFaces.find(v => v.shapeId === bodyId && v.notch?.id === n.id && v.notch.face === f.key)?.id
+      : st.backGroups.find(g => g.shapeId === bodyId && g.notchKey === notchKey(n.id, f.key))?.memberVfIds[0];
+    const bb = vfId ? localBboxOf(panelOfVf(vfId, st.shapes)?.geometry) : null;
+    if (bb) out.push({ key: f.key, mode: f.mode, min: bb.min.toArray() as Vec3, max: bb.max.toArray() as Vec3 });
+  }
+  return out;
+}
+export function notchPlannedParts(body: Shape, n: NotchInfo, st = useAppStore.getState()): NotchPart[] {
+  const size = sizeOf(body), B = [size.width, size.height, size.depth], quick = quickBodyOf(body), order = notchPassOrder(n);
+  // Gövdenin dış panelleri (üst · alt · yanlar): "arada" kertik onların iç yüzünde biter.
+  const outer = childPanelsOf(body.id, st.shapes).flatMap(p => {
+    const vf = st.virtualFaces.find(f => f.id === p.parameters?.virtualFaceId), shell = !vf?.quickBody || /^(left|right|top|bottom)(#|$)/.test(String(vf.quickBody));   // baza ve kayıtlar sınır değildir
+    const bb = vf && shell && !vf.notch && !vf.interior && !isDoorPanel(p) ? localBboxOf(p.geometry) : null;
+    if (!bb) return [];
+    const min = bb.min.toArray(), max = bb.max.toArray(), ext = [0, 1, 2].map(a => max[a] - min[a]);
+    return [{ min, max, thin: ext.indexOf(Math.min(...ext)) }];
+  });
+  const main = st.backGroups.find(g => g.shapeId === body.id && !g.notchKey && !g.drawerBottom);
+  return order.map((f, rank): NotchPart => {
+    const min = n.box.min.map(q => Math.max(0, q)) as Vec3, max = n.box.max.map((q, a) => Math.min(B[a], q)) as Vec3, at = f.sign > 0 ? max[f.axis] : min[f.axis], back = f.mode === 'back';
+    if (back) {
+      const bt = main?.thickness ?? BACK_THICKNESS, inner = (main?.placement ?? 'inner') === 'inner', o = inner ? main?.setback ?? BACK_SETBACK : -bt;
+      min[f.axis] = at + (f.sign > 0 ? o : -o - bt); max[f.axis] = min[f.axis] + bt;
+    } else if (f.sign > 0) { min[f.axis] = at; max[f.axis] = at + n.t; } else { max[f.axis] = at; min[f.axis] = at - n.t; }
+    for (const a of [0, 1, 2]) {
+      if (a === f.axis) continue;
+      const lo = n.faces.find(g => g.axis === a && g.sign < 0), hi = n.faces.find(g => g.axis === a && g.sign > 0);
+      const passes = (g: NotchFace) => order.indexOf(g) > rank;
+      /** açık yandaki dış panelin iç yüzü */
+      const stop = (low: boolean): number => {
+        if (n.opts.over && !back) return low ? (a === 1 && quick?.base === 'legs' ? Math.max(0, baseLiftOf(quick)) : 0) : B[a];
+        const hit = outer.filter(p => p.thin === a && ((p.min[a] + p.max[a]) / 2 < B[a] / 2) === low
+          && [0, 1, 2].every(k => k === a || (p.max[k] > min[k] - n.t - 2 && p.min[k] < max[k] + n.t + 2)));
+        const end = hit.length ? (low ? Math.max(...hit.map(p => p.max[a])) : Math.min(...hit.map(p => p.min[a]))) : low ? 0 : B[a];
+        return back && hit.length ? end + (low ? -BACK_INSET : BACK_INSET) : end;
+      };
+      const reach = (g: NotchFace) => (back ? BACK_INSET : g.mode === 'panel' && !passes(g) ? 0 : n.t);
+      min[a] = lo ? min[a] - reach(lo) : stop(true);
+      max[a] = hi ? max[a] + reach(hi) : stop(false);
+    }
+    return { key: f.key, mode: f.mode, min, max };
+  });
+}
+
 /* ───────── UYGULAMA ───────── */
 /** Hızlı gövdesi olmayan dolap: kertiğe değen gövde panelleri yüzün yeni (L / kertikli) şeklini alsın diye "yüzeyin şeklini al" açılır;
  *  kertik kalkınca bu açılanlar geri kapanır (`NotchState.fit`). */
@@ -338,7 +399,7 @@ async function writeNotch(bodyId: string, next: NotchState): Promise<void> {
   const { notch: _old, ...rest } = body.parameters as Record<string, unknown>; void _old;
   const { fit, boxGroups } = notchStateOf(body.parameters) as NotchState & { fit?: string[]; boxGroups?: string[] };
   const marks = { ...(fit?.length ? { fit } : {}), ...(boxGroups?.length ? { boxGroups } : {}) };
-  const parameters = keep || Object.keys(marks).length ? { ...rest, notch: { ...next, ...marks } } : rest;
+  const parameters = keep || Object.keys(marks).length ? { ...rest, notch: { ...next, ...marks, rev: NOTCH_RULES } } : rest;
   const r = await rebuildBodySolid({ parameters });
   useAppStore.getState().updateShape(bodyId, { geometry: r.geometry, replicadShape: r.replicadShape, parameters } as Partial<Shape>);
   await applyNotch(bodyId);
@@ -355,7 +416,7 @@ async function syncAll(): Promise<void> {
       const cur = notchStateOf(body.parameters), size = sizeOf(body), gap0 = defaultNotchGap();
       const gapOf = (id: string) => (cur.opts?.[id] ? notchGapOf(cur.opts[id]) : gap0);
       const voids = obstacles.map((o): NotchVoid => ({ id: o.id, kind: o.kind, ...localBoxOfObstacle(body, o) })).filter(v => !!notchBoxOf(v, gapOf(v.id), size));
-      if (sameVoids(cur.voids, voids)) continue;
+      if (sameVoids(cur.voids, voids) && (!voids.length || cur.rev === NOTCH_RULES)) continue;
       // Silinen kolonun / kirişin seçimleri düşer; yalnız uzaklaşanınki kalır (geri gelince aynı seçimle kertilir). Yeni kertik son girilen payla doğar.
       const opts: Record<string, NotchOpts> = Object.fromEntries(Object.entries(cur.opts ?? {}).filter(([id]) => alive.has(id)));
       for (const v of voids) if (!opts[v.id] && gap0 !== NOTCH_GAP) opts[v.id] = { gap: gap0 };
