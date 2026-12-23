@@ -3403,6 +3403,9 @@ async function applyQuickBodyInner(shapeId: string, cfg: QuickBodyConfig, opts: 
     };
     // Yerleşim sırası: önce ön kayıtlar, sonra arka; aynı tarafta kontur sırası. Çok kısa kenar kayıt almaz.
     const perFace = faceList.map(f => railEdgesOf(ctx, f.n, f.seed));
+    // KERTİK KENARI kayıt almaz (Goker, 24 Ara 2026: "kertik panelinin önünde kayıt olmamalı"): kolonun / kirişin önündeki kenarda zaten kertik
+    // paneli durur — arka kayıt kertiğin iki yanında kalır, önüne dolanmaz.
+    const onNotchEdge = (e: EdgeRole): boolean => { const f = (e as Partial<RailEdge>).face; return !!f && onNotch(f); };
     type Placed = { e: RailEdge; faceIdx: number; side: 'front' | 'rear' };
     const seq: Placed[] = [];
     for (const side of ['front', 'rear'] as const) {
@@ -3410,14 +3413,14 @@ async function applyQuickBodyInner(shapeId: string, cfg: QuickBodyConfig, opts: 
       const passes = railPassesPanel(r, side);
       if ((phase === 'before' && !passes) || (phase === 'after' && passes)) continue;
       const minLen = Math.max(2 * t, Math.max(1, spec.size) / 2);
-      perFace.forEach((edges, faceIdx) => { for (const e of edges) if (e.role === side && e.len >= minLen) seq.push({ e, faceIdx, side }); });
+      perFace.forEach((edges, faceIdx) => { for (const e of edges) if (e.role === side && e.len >= minLen && !onNotchEdge(e)) seq.push({ e, faceIdx, side }); });
       if (!seq.some(p => p.side === side)) warnings.push(`${QUICK_RAIL_NAME[`${which}${side === 'front' ? 'Front' : 'Rear'}` as keyof typeof QUICK_RAIL_NAME]}: no edge with the ${side} role`);
     }
     const minLenOf = (side: 'front' | 'rear') => Math.max(2 * t, Math.max(1, r[side].size) / 2);
     /** Kenarın taşıdığı kayıt tarafı (kayıt yoksa / kenar kısaysa null) — faza bakmaz. */
     const railSideOf = (e: EdgeRole): 'front' | 'rear' | null => {
       const s0 = sideOf(e.role);
-      return s0 && r[s0].kind !== 'none' && e.len >= minLenOf(s0) ? s0 : null;
+      return s0 && r[s0].kind !== 'none' && e.len >= minLenOf(s0) && !onNotchEdge(e) ? s0 : null;
     };
     /** Kenarın plan bandı (kenar çizgisinden içeri [lo, hi]): kayıtın çektirme..çektirme+genişlik (yatay) / +kalınlık (dikey). */
     const bandOf = (s0: 'front' | 'rear'): [number, number] => { const lo = setbackOf(s0); return [lo, lo + (r[s0].kind === 'horizontal' ? Math.max(1, r[s0].size) : t)]; };
@@ -3694,6 +3697,14 @@ async function applyQuickBodyInner(shapeId: string, cfg: QuickBodyConfig, opts: 
   }).join('|');
   // Silinip yeniden kurulan arkalık askı ayarını (aparat + köşeler + kaydırma) kaybetmesin: sırayla yeni arkalığa taşınır.
   const carryHanger = live.map(g => g.hanger);
+  // KERTİK yüzünden yeniden kurulan arkalık DOLABIN ARKALIK AYARINI korur (Goker, 24 Ara 2026: "dolabın arkalık ayarı neyse kertildikten sonraki
+  // arkalık da o ayarda gelsin"): tip, kalınlık, kanal ölçüleri, kenar ilişkileri, ad; arkalık sayısı aynıysa bölmeleri de. Ayar kullanıcının
+  // arkalık kartında değiştirdiği haliyle gruptadır — hızlı gövde ayarındaki (cfg.back) ilk değerlere dönülmez.
+  const carryBack = opts.keepParts ? live.map(g => ({
+    placement: g.placement, thickness: g.thickness, setback: g.setback, inset: g.inset, gap: g.gap, name: g.name,
+    ...(g.grooveClear ? { grooveClear: { ...g.grooveClear } } : {}), ...(g.grooveClearBy ? { grooveClearBy: JSON.parse(JSON.stringify(g.grooveClearBy)) as BackGroup['grooveClearBy'] } : {}),
+    ...(g.edgeRel ? { edgeRel: { ...g.edgeRel } } : {}), tree: JSON.parse(JSON.stringify(g.tree)) as BackGroup['tree'],
+  })) : [];
   // Kertik değiştiyse de (arka yüz daraldı / bölündü, sınır artık kertik paneli) arkalık yeni sınırlarıyla yeniden kurulur.
   const hadBack = live.length > 0;
   // Yeniden kurulan arkalık SIRADAKİ YERİNİ korur (yeni üyeler listenin sonuna eklenir → raf / dikme arkalıktan önce sayılıp içinden geçerdi):
@@ -3712,6 +3723,8 @@ async function applyQuickBodyInner(shapeId: string, cfg: QuickBodyConfig, opts: 
   } else if (live.length) {
     for (const g of live) {
       useAppStore.getState().updateBackGroup(g.id, depthInit(refVfFor(g.axis, g.side, g.faceBox)));
+      // Kertik eşitlemesi (keepParts) arkalığın ayarına dokunmaz: kullanıcının arkalık kartında verdiği tip / ölçü yerinde kalır.
+      if (opts.keepParts) continue;
       await setBackDefaults(g.id, {
         placement: b.placement, thickness: b.thickness, setback: b.setback, inset: b.inset,
         grooveClear: { front: b.clear.front, back: b.clear.back, depth: b.clear.depth },
@@ -3743,9 +3756,15 @@ async function applyQuickBodyInner(shapeId: string, cfg: QuickBodyConfig, opts: 
       const pick = [...picks].sort((a, b) => score(b) - score(a) || b.area - a.area)[0];
       if (seenKeys.has(pick.key)) return;
       seenKeys.add(pick.key);
-      const g = createBackGroupFromPick(fresh.id, pick, b.placement, i ? `Back ${i + 1}` : 'Back', {
+      // Eski arkalığın ayarı: aynı sıradaki (arka yüz bölündüyse ilk) arkalıktan. Bölmeler yalnız arkalık sayısı değişmediyse taşınır (bölünen
+      // yüzde her parçaya aynı bölme kopyalanmasın); yoksa kökteki parçanın kendi değerleri.
+      const old = carryBack.length ? carryBack[Math.min(i, carryBack.length - 1)] : null;
+      const { tree: oldTree, name: oldName, ...oldRest } = old ?? { tree: null, name: undefined };
+      const keepTree = !!oldTree && (carryBack.length === targets.length || oldTree.kind === 'leaf');
+      const g = createBackGroupFromPick(fresh.id, pick, old?.placement ?? b.placement, (carryBack.length === targets.length && oldName) || (i ? `Back ${i + 1}` : 'Back'), {
         thickness: Math.max(1, b.thickness), setback: Math.max(0, b.setback), inset: Math.max(0, b.inset),
         grooveClear: { front: Math.max(0, b.clear.front), back: Math.max(0, b.clear.back), depth: Math.max(0, b.clear.depth) }, quickBody: true,
+        ...(old ? oldRest : {}), ...(keepTree && oldTree ? { tree: oldTree } : {}),
         ...depthInit(refVfFor(tg.axis, tg.side, tg.box), pick.depth),
       }, !opts.keepParts);
       if (g && carryHanger[i]) useAppStore.getState().updateBackGroup(g.id, { hanger: carryHanger[i] });

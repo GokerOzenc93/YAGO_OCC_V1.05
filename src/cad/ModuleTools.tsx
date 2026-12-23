@@ -41,6 +41,7 @@ import { type Cursor, dimActive, rctx, scan, startDim, useDim } from './Dim';
 import { type WallFace, useSpace, wallSnapFaces } from './Space';
 import { useMats } from './MaterialService';
 import { type ModBox, type Pose, bodyTransform, captureModule, rotXZ, sceneModBoxes, solvePose, startCopyPlacing, useCatalog } from './CatalogService';
+import { type NotchLive, beginNotchLive } from './NotchService';
 
 // ═════════════════════════════════════════════════ 1. DURUM · HESAP ═════════════════════════════════════════════════
 type V = THREE.Vector3;
@@ -182,6 +183,8 @@ class LiveMove {
   private items: Array<{ id: string; init: Xf; obj: THREE.Object3D | null; mate: boolean }> = [];
   private from: Xf;
   private ids: string[];
+  /** Kolon / kiriş kertiğinin canlı önizlemesi (NotchService): modül hareket ettikçe görüntüsü kertilir. */
+  private notch: NotchLive | null = null;
   constructor(private scene: THREE.Scene, bodyId: string) {
     const st = useAppStore.getState(), body = shapeById(bodyId, st.shapes)!;
     this.from = { position: [...body.position] as Vec3, rotation: [...body.rotation] as Vec3, scale: [...body.scale] as Vec3 };
@@ -191,6 +194,12 @@ class LiveMove {
       const host = this.hostOf(id);
       if (host) this.items.push({ id, init: { position: [...host.position] as Vec3, rotation: [...host.rotation] as Vec3, scale: [...host.scale] as Vec3 }, obj: null, mate: !own.has(id) });
     }
+    try { this.notch = beginNotchLive(scene, bodyId); } catch (e) { console.warn('[YAGO][KERTİK] canlı önizleme açılamadı:', e); }
+  }
+  /** Sürükleme bitti: `to` = bırakılan yer (vazgeçildiyse null). */
+  finish(to: { position: Vec3; rotation: Vec3 } | null): void {
+    try { this.notch?.end(to); } catch (e) { console.warn('[YAGO][KERTİK] canlı önizleme kapatılamadı:', e); }
+    this.notch = null;
   }
   /** Şeklin çizildiği dönüşüm: panel üst gövdesininkiyle çizilir. */
   private hostOf(id: string): Shape | undefined {
@@ -208,6 +217,7 @@ class LiveMove {
       const x = it.mate ? { position: add(it.init.position, 'position'), rotation: add(it.init.rotation, 'rotation') } : carry(it.init);
       g.position.set(...x.position); g.rotation.set(...x.rotation);
     }
+    try { this.notch?.update(to); } catch (e) { console.warn('[YAGO][KERTİK] canlı önizleme:', e); this.notch?.dispose(); this.notch = null; }
   }
   /** Gruplar depodaki dönüşüme: bırakınca (yazımdan sonra) da vazgeçince de çağrılır — sahne her durumda depoyla aynı kalır. */
   sync(): void {
@@ -322,6 +332,7 @@ function runDrag(o: {
     if (started) {
       _dragEndAt = performance.now();
       if (commit && to) placeModule(o.bodyId, to);
+      live?.finish(commit ? to : null);
       live?.sync();
       mset({ drag: null });
       o.get().invalidate();

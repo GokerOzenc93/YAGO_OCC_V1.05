@@ -1190,7 +1190,7 @@ function makeMemberVf(group: BackGroup, i: number, sol: BackSolution): VirtualFa
 /** `init`: hızlı gövde gibi çağıranların varsayılanları (kalınlık / setback / giriş / bollaştırma / kenar ilişkisi) ezen değerleri. */
 export function createBackGroupFromPick(
   shapeId: string, pick: BackPick, placement: BackPlacement, name?: string,
-  init?: Partial<Pick<BackGroup, 'thickness' | 'setback' | 'inset' | 'grooveClear' | 'quickBody' | 'drawerBottom' | 'edgeRel' | 'depthRef' | 'depthRefLive' | 'notchKey'>>,
+  init?: Partial<Pick<BackGroup, 'thickness' | 'setback' | 'inset' | 'grooveClear' | 'grooveClearBy' | 'gap' | 'tree' | 'quickBody' | 'drawerBottom' | 'edgeRel' | 'depthRef' | 'depthRefLive' | 'notchKey'>>,
   /** false = yeni grup SEÇİLMEZ (listedeki açık satır / kart yerinde kalır — kertik eşitlemesi arkalığı arka planda yeniden kurar). */ select = true,
 ): BackGroup | null {
   const st = useAppStore.getState();

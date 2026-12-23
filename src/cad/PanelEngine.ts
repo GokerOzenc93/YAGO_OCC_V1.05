@@ -2091,6 +2091,8 @@ export async function withEngineSession<T>(title: string, fn: () => Promise<T>):
     jobLeave();
   }
 }
+/** Motor bir oturumun içinde ya da kuyruğunda iş var mı (kertik eşitlemesi araya girmez, bitmesini bekler). */
+export const engineSessionOpen = (): boolean => _holds > 0 || inFlight.size > 0 || pending.size > 0;
 /** Adım içi nefes: animasyon oynuyorsa ve son kareden beri 12 ms'den uzun çalışıldıysa bir kare çizdirilir (panel üretimiyle VF yeniden
  *  hesabı arasında — ikisi birlikte tek dilimde animasyonu takıyordu). */
 async function jobBreath(): Promise<void> {

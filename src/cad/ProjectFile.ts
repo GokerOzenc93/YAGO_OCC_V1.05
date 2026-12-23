@@ -21,6 +21,7 @@ import { type CustomParameter, type Vec3, applyBodyParams, liveSketchFeatures } 
 import { GROUND_PLANE, cancelCommand, useDraft } from './Draft';
 import { cancelDim, dimOutside, useDim } from './Dim';
 import { useSpace } from './Space';
+import { holdNotchSync } from './NotchService';
 import { loadMaterials, useMats } from './MaterialService';
 import { type EngineMark, decorPending, engineMarkOf, setEngineMark, whenBodySettled, whenRebuildIdle, withEngineSession } from './PanelEngine';
 import { type BrepTriInfo, geometryFromMeshData, shapeFromBytes, shapeToBytes, startCutWorker, stopCutWorker } from './CutWorker';
@@ -117,12 +118,16 @@ function wipeScene(): void {
 export async function placePack(pack: BodyPack, title: string, resize?: { W: number; H: number; D: number; custom: CustomParameter[] }, /** üretimi çağıran ister */ raw = false): Promise<string | null> {
   if (!isBodySnapshot(pack.snap)) return null;
   if (shapeById(pack.snap.body.id)) return null;   // aynı kimlik sahnede: iki kez kurulmaz
-  useAppStore.setState(s => ({ drawerUnits: [...s.drawerUnits, ...(pack.units ?? []).map(u => ({ ...u, bodyId: null }))], objectLayers: { ...s.objectLayers, ...(pack.layers ?? {}) } }));
-  if (pack.mats && Object.keys(pack.mats).length) useMats.setState(s => ({ assign: { ...s.assign, ...pack.mats } }));
-  const id = await restoreBody(pack.snap, { position: pack.at.position, rotation: pack.at.rotation }, title, !resize && !raw);
-  if (id && resize) await withEngineSession(title, async () => { await applyBodyParams(id, resize); await whenBodySettled(id); });
-  if (id && pack.at.scale?.some(v => Math.abs(v - 1) > 1e-9)) useAppStore.getState().updateShape(id, { scale: pack.at.scale });
-  return id;
+  // Gövde kurulurken kertik eşitlemesi bekler; kurulum bitince (bırakılınca) hemen çalışır — konan dolap kolonun / kirişin içindeyse kertilir.
+  const releaseNotch = holdNotchSync();
+  try {
+    useAppStore.setState(s => ({ drawerUnits: [...s.drawerUnits, ...(pack.units ?? []).map(u => ({ ...u, bodyId: null }))], objectLayers: { ...s.objectLayers, ...(pack.layers ?? {}) } }));
+    if (pack.mats && Object.keys(pack.mats).length) useMats.setState(s => ({ assign: { ...s.assign, ...pack.mats } }));
+    const id = await restoreBody(pack.snap, { position: pack.at.position, rotation: pack.at.rotation }, title, !resize && !raw);
+    if (id && resize) await withEngineSession(title, async () => { await applyBodyParams(id, resize); await whenBodySettled(id); });
+    if (id && pack.at.scale?.some(v => Math.abs(v - 1) > 1e-9)) useAppStore.getState().updateShape(id, { scale: pack.at.scale });
+    return id;
+  } finally { releaseNotch(); }
 }
 /** Çizimi kurar. Gövdeler GİZLİ üretilir ve hepsi hazır olunca birlikte, yerlerinde görünür (yerleşme animasyonu yok). `ready`: bu dosyanın bu
  *  tarayıcıda saklı üretilmiş sahnesi — ondaki gövdeler için motor hiç çalışmaz. */

@@ -39,6 +39,7 @@ export interface NotchInfo {
   id: string; kind: NotchSrc; box: { min: Vec3; max: Vec3 }; opts: NotchOpts; gap: number; faces: NotchFace[];
   /** kertik panellerinin kalınlığı (hızlı gövdenin kalınlığı, yoksa 18) */ t: number;
 }
+type BackGroupClear = { front?: number; back?: number; depth?: number };
 export const NOTCH_THICKNESS = 18;
 export const notchKey = (id: string, face: NotchFaceKey) => `${id}:${face}`;
 export const isNotchVf = (vf: Pick<VirtualFace, 'notch'> | undefined | null): boolean => !!vf?.notch;
@@ -195,7 +196,11 @@ export async function placeNotchPanels(bodyId: string): Promise<boolean> {
   // "Arkalık" seçilen yüzler: kertik ve gövde panelleri yerleştikten sonra, o yüzdeki en geniş aday.
   if (wantBack.size) {
     const live = new Map(notchBacksOf(bodyId).map(g => [g.notchKey!, g]));
-    const b = quick?.back, placed: string[] = [];
+    // Ayar DOLABIN ARKALIĞINDAN (tip, kalınlık, kanal ölçüleri): kertik yüzündeki arkalık dolabın öteki arkalığıyla aynı ayarda doğar;
+    // dolapta arkalık yoksa hızlı gövdenin ayarı, o da yoksa program varsayılanı.
+    const main = useAppStore.getState().backGroups.filter(g => g.shapeId === bodyId && !g.notchKey && !g.drawerBottom).sort((a, c) => Number(!!c.quickBody) - Number(!!a.quickBody))[0];
+    const b = main ? { enabled: true, placement: main.placement, thickness: main.thickness, setback: main.setback, inset: main.inset, clear: main.grooveClear } : quick?.back.enabled ? { ...quick.back, clear: quick.back.clear as BackGroupClear } : undefined;
+    const placed: string[] = [];
     for (const [key, { n, f }] of wantBack) {
       if (live.has(key)) continue;
       const now = shapeById(bodyId); if (!now) break;
@@ -208,8 +213,9 @@ export async function placeNotchPanels(bodyId: string): Promise<boolean> {
       // En çok panelle sınırlanan aday (eşitlikte en geniş): arkalık gövde kenarına değil alt / üst / yan panellere otursun.
       const pick = backCandidatesAt(now, f.axis, -f.sign as 1 | -1, click, undefined, undefined, faceBox).sort((a, c) => c.boundPanelCount - a.boundPanelCount || c.area - a.area)[0];
       if (!pick) { console.warn('[YAGO][KERTİK] arkalık adayı yok:', key); continue; }
-      const g = createBackGroupFromPick(bodyId, pick, b?.enabled ? b.placement : 'inner', `${notchFaceName(n.kind, f.plane)} back`, {
-        thickness: Math.max(1, b?.thickness ?? BACK_THICKNESS), setback: Math.max(0, b?.setback ?? BACK_SETBACK), inset: Math.max(0, b?.inset ?? BACK_INSET), notchKey: key,
+      const g = createBackGroupFromPick(bodyId, pick, b ? b.placement : 'inner', `${notchFaceName(n.kind, f.plane)} back`, {
+        thickness: Math.max(1, b?.thickness ?? BACK_THICKNESS), setback: Math.max(0, b?.setback ?? BACK_SETBACK), inset: Math.max(0, b?.inset ?? BACK_INSET),
+        ...(b?.clear ? { grooveClear: { ...b.clear } } : {}), notchKey: key,
       }, false);
       if (g) { changed = true; placed.push(...g.memberVfIds); }
     }
@@ -275,6 +281,9 @@ function markGroups(bodyId: string): void {
  *  `light`: gövde ve kertik yüzleri aynı, yalnız kertik panellerinin birleşimi / sırası değişti → gövde parçalarına dokunulmaz. */
 export async function applyNotch(bodyId: string, light = false): Promise<void> {
   const { withEngineSession, whenBodySettled, whenRebuildIdle } = await import('./PanelEngine');
+  // Saklı düz hal: son kertikten beri dolap elle değiştiyse (raf eklendi, ölçü değişti …) artık geçersiz.
+  const snap0 = _plain.get(bodyId);
+  if (snap0?.stamp && snap0.stamp !== structSig(bodyId)) _plain.delete(bodyId);
   sceneSwap.quiet++;
   try {
     await withEngineSession('Fitting the notch', async () => {
@@ -294,6 +303,8 @@ export async function applyNotch(bodyId: string, light = false): Promise<void> {
     });
   } catch (e) { console.error('[YAGO][KERTİK] uygulanamadı:', errMsg(e)); }
   finally { setTimeout(() => { sceneSwap.quiet = Math.max(0, sceneSwap.quiet - 1); }, 500); }
+  const snap1 = _plain.get(bodyId);
+  if (snap1) snap1.stamp = structSig(bodyId);
   // Açık olan Notch satırının kertiği kalktıysa (kolon / kiriş uzaklaştı, silindi) seçim de düşer.
   const st = useAppStore.getState(), row = st.selectedPanelRow, pre = `notch-${bodyId}-`;
   if (typeof row === 'string' && row.startsWith(pre) && !notchesOf(shapeById(bodyId, st.shapes)).some(n => n.id === row.slice(pre.length))) st.setSelectedPanelRow(null);
@@ -302,13 +313,15 @@ export async function applyNotch(bodyId: string, light = false): Promise<void> {
 /* ───────── EŞİTLEME (engeller ↔ gövdeler) ───────── */
 let _source: (() => NotchObstacle[]) | null = null;
 let _timer: ReturnType<typeof setTimeout> | null = null, _running = false, _again = false;
+/** Modül sürükleniyor (canlı önizleme açık): depoya bırakınca yazılır, eşitleme o zamana kalır. */
+let _live = 0, _pass = 0;
 /** Engel kaynağı (Space kaydeder): mekândaki kolon ve kirişler, dünya koordinatında. */
 export function setNotchSource(fn: () => NotchObstacle[]): void { _source = fn; }
 const isNotchBody = (s: Shape, tempBodyId: string | null): boolean =>
   s.type !== 'panel' && !!s.replicadShape && !!s.geometry && !s.parameters?.drawerUnitId && !s.parameters?.drawerHost && !s.isReferenceBox && s.id !== tempBodyId && s.isolated !== false
   && (s.parameters?.width ?? 0) > 0 && (s.parameters?.height ?? 0) > 0 && (s.parameters?.depth ?? 0) > 0;
 /** Engelin gövde-yerel kutusu (döndürülmüş gövde / kolon: eksen-hizalı kapsayan kutu). */
-function localBoxOfObstacle(body: Shape, o: NotchObstacle): { min: Vec3; max: Vec3 } {
+function localBoxOfObstacle(body: Pick<Shape, 'position' | 'rotation' | 'scale'>, o: NotchObstacle): { min: Vec3; max: Vec3 } {
   const inv = getShapeMatrix(body).clone().invert(), bb = new THREE.Box3(), p = new THREE.Vector3();
   for (const [x, z] of o.poly) for (const y of [o.y0, o.y1]) bb.expandByPoint(p.set(x, y, z).applyMatrix4(inv));
   return { min: [round1(bb.min.x), round1(bb.min.y), round1(bb.min.z)], max: [round1(bb.max.x), round1(bb.max.y), round1(bb.max.z)] };
@@ -318,6 +331,9 @@ const sameVoids = (a: NotchVoid[], b: NotchVoid[]) => a.length === b.length && a
 /** Gövdenin kertik kaydını yazar, katısını yeniden kurar ve panellerini oturtur. */
 async function writeNotch(bodyId: string, next: NotchState): Promise<void> {
   const body = shapeById(bodyId); if (!body) return;
+  // Düz (kertiksiz) halin görüntüsü: dolap İLK kertilirken saklanır, kertik kalkınca bırakılır (bkz. CANLI ÖNİZLEME).
+  if (!next.voids.length) _plain.delete(bodyId);
+  else if (!notchStateOf(body.parameters).voids.length) capturePlain(bodyId);
   const keep = next.voids.length || Object.keys(next.opts ?? {}).length;
   const { notch: _old, ...rest } = body.parameters as Record<string, unknown>; void _old;
   const { fit, boxGroups } = notchStateOf(body.parameters) as NotchState & { fit?: string[]; boxGroups?: string[] };
@@ -330,6 +346,7 @@ async function writeNotch(bodyId: string, next: NotchState): Promise<void> {
 async function syncAll(): Promise<void> {
   if (_running) { _again = true; return; }
   _running = true;
+  const pass = ++_pass;
   try {
     const obstacles = _source?.() ?? [], alive = new Set(obstacles.map(o => o.id));
     const st = useAppStore.getState();
@@ -345,11 +362,24 @@ async function syncAll(): Promise<void> {
       await writeNotch(body.id, { voids, ...(Object.keys(opts).length ? { opts } : {}) });
     }
   } catch (e) { console.error('[YAGO][KERTİK] eşitleme hatası:', errMsg(e)); }
-  finally { _running = false; if (_again) { _again = false; requestNotchSync(0); } }
+  finally {
+    _running = false;
+    // Bırakılan modülün canlı önizlemesi gerçek paneller oturana kadar yerinde kalmıştı: şimdi kalkar.
+    for (const p of [..._retained]) if (p.waitPass <= pass) p.dispose();
+    if (_again) { _again = false; requestNotchSync(0); }
+  }
 }
 /** Fare tuşu basılıyken (kolon / kiriş / modül sürükleniyor) eşitleme başlamaz: motor çalışırken girişi kilitler, sürükleme takılırdı —
  *  bırakılınca hemen eşitlenir. */
 let _down = false;
+/** Gövde KURULURKEN (katalogdan yerleşim, kopya, çizim açılışı — ProjectFile.placePack) eşitleme bekler: yarı kurulmuş gövde kertilmez, kurulum
+ *  biter bitmez eşitlenir (Goker, 24 Ara 2026: "kertik dolabı ilk yerleştirdiğimde uygulanmıyor, move edince devreye girdi"). */
+let _hold = 0;
+export function holdNotchSync(): () => void {
+  _hold++;
+  let done = false;
+  return () => { if (done) return; done = true; _hold = Math.max(0, _hold - 1); if (!_hold) requestNotchSync(0); };
+}
 if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
   window.addEventListener('pointerdown', () => { _down = true; }, true);
   for (const t of ['pointerup', 'pointercancel', 'blur']) window.addEventListener(t, () => { _down = false; }, true);
@@ -358,7 +388,12 @@ if (typeof window !== 'undefined' && typeof window.addEventListener === 'functio
 export function requestNotchSync(delay = 140): void {
   if (_timer) clearTimeout(_timer);
   // Çizim açılırken (gövdeler gizli kuruluyor) de beklenir: yarı kurulmuş gövde kertilmez.
-  _timer = setTimeout(() => { _timer = null; if (_down || useAppStore.getState().sceneHidden) requestNotchSync(160); else void syncAll(); }, delay);
+  // Motor başka bir iş yapıyorken (ölçü değişimi, yerleşim) de beklenir: iki oturum aynı gövdeyi aynı anda kurmasın.
+  _timer = setTimeout(() => {
+    _timer = null;
+    if (_down || _hold || _live || useAppStore.getState().sceneHidden) { requestNotchSync(160); return; }
+    void import('./PanelEngine').then(E => { if (E.engineSessionOpen()) requestNotchSync(120); else void syncAll(); });
+  }, delay);
 }
 /** Hemen eşitle ve bitmesini bekle (harness / çizim açılışı). */
 export const syncNotchesNow = (): Promise<void> => syncAll();
@@ -366,17 +401,287 @@ export const syncNotchesNow = (): Promise<void> => syncAll();
 // sürerken gelir → `_running` sırasında istek birikir, sonda tek kez yeniden bakılır (kayıt aynıysa iş yapılmaz).
 const bodyKey = (s: Shape) => `${s.position.join(',')}|${s.rotation.join(',')}|${s.parameters?.width},${s.parameters?.height},${s.parameters?.depth}`;
 useAppStore.subscribe((s, p) => {
-  if (s.shapes === p.shapes || !_source || sceneSwap.muted) return;
+  if (s.shapes === p.shapes || !_source) return;
   const before = new Map(p.shapes.filter(x => x.type !== 'panel').map(x => [x.id, x]));
   let dirty = false;
   for (const x of s.shapes) {
     if (x.type === 'panel') continue;
     const o = before.get(x.id);
+    // Sessiz yazımda (sceneSwap.muted: yerleşen modül, açılan çizim) da YENİ gövde ölçülür — katalogdan konan dolap kolonun içine düşebilir.
     if (!o) { dirty = true; break; }
-    if (o !== x && bodyKey(o) !== bodyKey(x)) { dirty = true; break; }
+    if (!sceneSwap.muted && o !== x && bodyKey(o) !== bodyKey(x)) { dirty = true; break; }
   }
   if (dirty) requestNotchSync();
 });
+
+/* ───────── CANLI ÖNİZLEME (modül sürüklenirken) ─────────
+   Goker, 24 Ara 2026: "kertiği dolap üzerinde realtime, hareket ettikçe güncellendiğini göreyim — dolabın hareket halindeyken kertildiğini".
+   Gerçek kertik motorun işi (gövde katısı kesilir, bütün paneller yeniden çözülür ≈ 1 sn) — her karede yapılamaz. Sürüklerken GÖRÜNTÜ kertilir:
+   · modülün panelleri ve çizgileri, kolonun / kirişin o anki yerine göre gövde-yerel kutularla ekran kartında kırpılır (parça gölgelendiricisi;
+     depo ve geometri değişmez), kutular her karede yeniden ölçülür;
+   · kertik panellerinin yerine aynı kalınlıkta önizleme levhaları çizilir;
+   · dolap zaten kertikliyse saklı DÜZ (kertiksiz) hali gösterilir (`_plain`: ilk kertilirken saklanan ağlar) — eski kertik dolapla birlikte
+     sürüklenmez, kertik kolonun olduğu yerde kalır. Saklı hal yoksa / eskidiyse (çizim dosyadan açıldı, dolap sonradan değişti) eski kertik
+     bırakılana kadar görünür.
+   Bırakınca gerçek eşitleme çalışır; önizleme gerçek paneller oturana kadar yerinde kalır (arada eski hal görünmez), sonra kalkar. */
+const LIVE_MAX = 4;
+type LiveXf = { position: Vec3; rotation: Vec3 };
+interface PlainSnap { body: THREE.BufferGeometry | null; panels: Map<string, THREE.BufferGeometry>; stamp: string; used: number }
+const _plain = new Map<string, PlainSnap>();
+const _retained = new Set<NotchLive>();
+function capturePlain(bodyId: string): void {
+  const st = useAppStore.getState(), body = shapeById(bodyId, st.shapes); if (!body?.geometry) return;
+  const panels = new Map<string, THREE.BufferGeometry>();
+  for (const p of childPanelsOf(bodyId, st.shapes)) if (p.geometry) panels.set(p.id, p.geometry);
+  _plain.set(bodyId, { body: body.geometry, panels, stamp: '', used: Date.now() });
+  // Bellek: en çok 8 dolabın düz hali tutulur (en eski kullanılan bırakılır).
+  while (_plain.size > 8) { const old = [..._plain].sort((a, c) => a[1].used - c[1].used)[0]; _plain.delete(old[0]); }
+}
+/** Dolabın KULLANICIYA AİT durumu (kertiğin yazdıkları hariç): saklı düz hal bununla damgalanır; değiştiyse düz hal eskimiştir. */
+function structSig(bodyId: string): string {
+  try {
+    const st = useAppStore.getState(), body = shapeById(bodyId, st.shapes); if (!body) return '';
+    const { notch: _n, ...bp } = (body.parameters ?? {}) as Record<string, unknown>; void _n;
+    const mine = <T extends { shapeId: string }>(a: T[]) => a.filter(g => g.shapeId === bodyId);
+    const txt = JSON.stringify([bp, mine(st.virtualFaces), childPanelsOf(bodyId, st.shapes).map(p => [p.id, p.parameters, p.color]),
+      mine(st.panelGroups), mine(st.doorGroups), mine(st.backGroups), st.plinthSets.filter(x => (x as unknown as { shapeId?: string }).shapeId === bodyId)]);
+    let h = 2166136261;
+    for (let i = 0; i < txt.length; i++) { h ^= txt.charCodeAt(i); h = Math.imul(h, 16777619); }
+    return `${txt.length}:${h >>> 0}`;
+  } catch { return ''; }
+}
+const NC_VARY = 'varying vec3 vNcPos;\n';
+const NC_FRAG_PARS = `${NC_VARY}uniform int uNcN;\nuniform vec3 uNcMin[${LIVE_MAX}];\nuniform vec3 uNcMax[${LIVE_MAX}];\n`;
+const NC_FRAG = `\n  for (int ncI = 0; ncI < ${LIVE_MAX}; ncI++) { if (ncI < uNcN && all(greaterThan(vNcPos, uNcMin[ncI])) && all(lessThan(vNcPos, uNcMax[ncI]))) discard; }\n`;
+type ClipUniforms = { uNcN: { value: number }; uNcMin: { value: THREE.Vector3[] }; uNcMax: { value: THREE.Vector3[] } };
+/** Malzemeye kırpmayı takar (kendi kancası zincirlenir); dönen işlev söker. Tanımadığı gölgelendiriciye dokunmaz. */
+function installClip(mat: THREE.Material, u: ClipUniforms): () => void {
+  const obc = mat.onBeforeCompile, key = mat.customProgramCacheKey;
+  const fat = !!(mat as unknown as { isLineMaterial?: boolean }).isLineMaterial;   // drei <Line>: kalın çizgi (uçlar instanceStart / instanceEnd)
+  const hook = fat ? 'void main() {' : '#include <begin_vertex>', set = fat ? 'void main() {\n  vNcPos = ( position.y < 0.5 ) ? instanceStart : instanceEnd;' : '#include <begin_vertex>\n  vNcPos = transformed;';
+  const mine: typeof mat.onBeforeCompile = (sh, r) => {
+    obc.call(mat, sh, r);
+    if (!sh.vertexShader.includes(hook) || !sh.fragmentShader.includes('#include <clipping_planes_fragment>')) return;
+    Object.assign(sh.uniforms, u);
+    sh.vertexShader = NC_VARY + sh.vertexShader.replace(hook, set);
+    sh.fragmentShader = NC_FRAG_PARS + sh.fragmentShader.replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>${NC_FRAG}`);
+  };
+  mat.onBeforeCompile = mine;
+  mat.customProgramCacheKey = () => `${key.call(mat)}|yago-notch-live`;
+  mat.needsUpdate = true;
+  // Araya başka bir kanca girdiyse (panelin giriş efekti kendi gölgelendiricisini takıp söktü) eskisi GERİ YAZILMAZ: o an geçerli olan kalır —
+  // yoksa bitmiş efektin kancası panelde kalıyor, panel yarı görünmez çiziliyordu.
+  return () => { if (mat.onBeforeCompile !== mine) return; mat.onBeforeCompile = obc; mat.customProgramCacheKey = key; mat.needsUpdate = true; };
+}
+let _unitBox: THREE.BoxGeometry | null = null, _unitEdges: THREE.EdgesGeometry | null = null;
+const _edgeCache = new WeakMap<THREE.BufferGeometry, THREE.BufferGeometry>();
+function edgeGeoOf(geo: THREE.BufferGeometry): THREE.BufferGeometry | null {
+  let e = _edgeCache.get(geo);
+  if (!e) { try { e = new THREE.EdgesGeometry(geo, 15); } catch { return null; } _edgeCache.set(geo, e); }
+  return e;
+}
+export class NotchLive {
+  private group = new THREE.Group();
+  private u: ClipUniforms = {
+    uNcN: { value: 0 }, uNcMin: { value: Array.from({ length: LIVE_MAX }, () => new THREE.Vector3()) }, uNcMax: { value: Array.from({ length: LIVE_MAX }, () => new THREE.Vector3()) },
+  };
+  private undo: Array<() => void> = [];
+  private own: Array<{ dispose(): void }> = [];
+  private slabs: Array<{ mesh: THREE.Mesh; line: THREE.LineSegments }> = [];
+  private on = false; private done = false; private key = '\u0000';
+  private size: BoxSize; private t: number; private state: NotchState; private gap0: number; private panels: boolean;
+  private slabMat: THREE.MeshLambertMaterial | null = null; private tempMat: THREE.MeshLambertMaterial | null = null;
+  private lineMats = new Map<number, THREE.LineBasicMaterial>(); private edgeColor = new THREE.Color('#5b6470'); private wire = false;
+  private timer: ReturnType<typeof setTimeout> | null = null;
+  /** bırakıldıktan sonra beklenen eşitleme geçişi */ waitPass = 0;
+  constructor(private scene: THREE.Scene, private body: Shape, private obstacles: NotchObstacle[]) {
+    _live++;
+    this.size = sizeOf(body); this.state = notchStateOf(body.parameters); this.gap0 = defaultNotchGap();
+    this.t = Math.max(1, quickBodyOf(body)?.thickness ?? NOTCH_THICKNESS);
+    this.panels = childPanelsOf(body.id).length > 0;
+    this.group.matrixAutoUpdate = false; this.group.name = 'notch-live';
+  }
+  get bodyId(): string { return this.body.id; }
+  private gapOf(id: string): number { return this.state.opts?.[id] ? notchGapOf(this.state.opts[id]) : this.gap0; }
+  private voidsAt(to: LiveXf): NotchVoid[] {
+    const xf = { position: to.position, rotation: to.rotation, scale: this.body.scale };
+    return this.obstacles.map((o): NotchVoid => ({ id: o.id, kind: o.kind, ...localBoxOfObstacle(xf, o) })).filter(v => !!notchBoxOf(v, this.gapOf(v.id), this.size));
+  }
+  /** Her karede: modül `to` yerindeyken kertik nerede olurdu → kırpma kutuları + önizleme levhaları. */
+  update(to: LiveXf): void {
+    if (this.done) return;
+    const boxes = this.voidsAt(to).slice(0, LIVE_MAX).map(v => ({ id: v.id, ...notchBoxOf(v, this.gapOf(v.id), this.size)! }));
+    if (!this.on) { if (!boxes.length && !this.state.voids.length) return; this.install(); }
+    this.group.matrix.copy(getShapeMatrix({ position: to.position, rotation: to.rotation, scale: this.body.scale }));
+    this.group.matrixWorldNeedsUpdate = true;
+    const key = boxes.map(b => `${b.id}:${b.min.join(',')}:${b.max.join(',')}`).join('|');
+    if (key === this.key) return;
+    this.key = key;
+    const B = [this.size.width, this.size.height, this.size.depth], t = this.t;
+    let k = 0;
+    boxes.forEach((b, i) => {
+      const opts = notchOptsOf(this.state, b.id);
+      const faces = notchInnerFaces(b, this.size).map((fk): NotchFace => {
+        const axis = axisIndexOf(fk);
+        return { key: fk, axis, sign: fk[1] === '+' ? 1 : -1, plane: planeOf(this.body, axis), mode: !this.panels || opts.parts?.[fk] === 'back' ? 'back' : 'panel' };
+      });
+      // Kırpma: açık yanlarda sınırsız; panel gelecek iç yüzde panel kalınlığı kadar içeri (raf / arkalık kertik panelinin iç yüzünde bitsin).
+      const lo = this.u.uNcMin.value[i], hi = this.u.uNcMax.value[i];
+      for (let a = 0; a < 3; a++) {
+        const fl = faces.find(f => f.axis === a && f.sign < 0), fh = faces.find(f => f.axis === a && f.sign > 0);
+        lo.setComponent(a, fl ? b.min[a] - (fl.mode === 'panel' ? t : 0) + 0.05 : -1e7);
+        hi.setComponent(a, fh ? b.max[a] + (fh.mode === 'panel' ? t : 0) - 0.05 : 1e7);
+      }
+      for (const f of faces) {
+        if (f.mode !== 'panel') continue;
+        const min = [...b.min] as Vec3, max = [...b.max] as Vec3;
+        if (f.sign > 0) { min[f.axis] = b.max[f.axis]; max[f.axis] = b.max[f.axis] + t; } else { max[f.axis] = b.min[f.axis]; min[f.axis] = b.min[f.axis] - t; }
+        // Köşe: geçen panel (gerçek kuralla aynı sıra) komşu yüzün kalınlığı kadar uzar.
+        for (const g of faces) {
+          if (g.axis === f.axis || g.mode !== 'panel' || passRank(f, opts) > passRank(g, opts)) continue;
+          if (g.sign > 0) max[g.axis] += t; else min[g.axis] -= t;
+        }
+        for (let a = 0; a < 3; a++) { min[a] = Math.max(0, min[a]); max[a] = Math.min(B[a], max[a]); }
+        if (max[0] - min[0] < 0.5 || max[1] - min[1] < 0.5 || max[2] - min[2] < 0.5) continue;
+        this.slab(k++, min, max);
+      }
+    });
+    this.u.uNcN.value = boxes.length;
+    for (let i = k; i < this.slabs.length; i++) { this.slabs[i].mesh.visible = false; this.slabs[i].line.visible = false; }
+  }
+  private lineMat(color: THREE.Color, clip: boolean): THREE.LineBasicMaterial {
+    const id = color.getHex() * 2 + (clip ? 1 : 0);
+    let m = this.lineMats.get(id);
+    if (!m) { m = new THREE.LineBasicMaterial({ color }); if (clip) installClip(m, this.u); this.lineMats.set(id, m); this.own.push(m); }
+    return m;
+  }
+  private slab(i: number, min: Vec3, max: Vec3): void {
+    _unitBox ??= new THREE.BoxGeometry(1, 1, 1); _unitEdges ??= new THREE.EdgesGeometry(_unitBox);
+    let s = this.slabs[i];
+    if (!s) {
+      const mesh = new THREE.Mesh(_unitBox, this.slabMat ?? undefined), line = new THREE.LineSegments(_unitEdges, this.lineMat(this.edgeColor, false));
+      mesh.castShadow = mesh.receiveShadow = true; mesh.raycast = line.raycast = () => { /* seçilmez */ };
+      line.renderOrder = 1;
+      this.group.add(mesh, line);
+      s = this.slabs[i] = { mesh, line };
+    }
+    for (const o of [s.mesh, s.line]) {
+      o.position.set((min[0] + max[0]) / 2, (min[1] + max[1]) / 2, (min[2] + max[2]) / 2);
+      o.scale.set(max[0] - min[0], max[1] - min[1], max[2] - min[2]);
+    }
+    s.mesh.visible = !this.wire; s.line.visible = true;
+  }
+  /** İlk kez kertik görünecekken: modülün malzemelerine kırpma takılır; dolap kertikliyse saklı düz hali gösterilir. */
+  private install(): void {
+    this.on = true;
+    const st = useAppStore.getState(), panels = childPanelsOf(this.body.id, st.shapes);
+    const want = new Set([this.body.id, ...panels.map(p => p.id)]), roots = new Map<string, THREE.Object3D>();
+    this.scene.traverse(o => { if (o.name.startsWith('shape-') && want.has(o.name.slice(6))) roots.set(o.name.slice(6), o); });
+    (roots.get(this.body.id)?.parent ?? this.scene).add(this.group);
+    // Önizleme levhalarının görünüşü: modülün bir panelinden (renk, saydamlık) ve kenar çizgisinden.
+    let ref: THREE.MeshLambertMaterial | null = null, refLine: THREE.Color | null = null;
+    for (const p of panels) {
+      roots.get(p.id)?.traverse(o => {
+        const any = o as unknown as { isMesh?: boolean; isLine2?: boolean; isLineSegments2?: boolean; userData: Record<string, unknown>; material?: THREE.Material & { color?: THREE.Color } };
+        if (!ref && any.isMesh && any.userData?.plain && (any.material as THREE.MeshLambertMaterial | undefined)?.isMeshLambertMaterial) ref = any.material as THREE.MeshLambertMaterial;
+        if (!refLine && (any.isLine2 || any.isLineSegments2) && any.userData?.plain && any.material?.color) refLine = any.material.color.clone();
+      });
+      if (ref && refLine) break;
+    }
+    const look = ref as THREE.MeshLambertMaterial | null;
+    this.wire = this.panels && !look;
+    if (refLine) this.edgeColor.copy(refLine);
+    const mk = (vertexColors: boolean) => {
+      const m = new THREE.MeshLambertMaterial({ side: THREE.DoubleSide, vertexColors, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
+      if (look) { m.color.copy(look.color); m.emissive.copy(look.emissive); m.emissiveIntensity = look.emissiveIntensity; m.transparent = look.transparent; m.opacity = look.opacity; m.depthWrite = look.depthWrite; }
+      this.own.push(m);
+      return m;
+    };
+    this.slabMat = mk(false);
+    for (const s of this.slabs) s.mesh.material = this.slabMat;
+    const seen = new Set<THREE.Material>();
+    for (const root of roots.values()) root.traverse(o => {
+      const m = (o as THREE.Mesh).material as THREE.Material | THREE.Material[] | undefined;
+      for (const x of Array.isArray(m) ? m : m ? [m] : []) if (!seen.has(x)) { seen.add(x); this.undo.push(installClip(x, this.u)); }
+    });
+    const snap = _plain.get(this.body.id);
+    if (!this.state.voids.length || !snap?.stamp || snap.stamp !== structSig(this.body.id)) return;
+    // DÜZ HAL: aynı kimlikli panelin ağı düz haliyle değişir (malzemesi kalır); düz halde olmayan parça (kertik paneli, bölünmüş baza, yeniden
+    // kurulmuş arkalık) gizlenir; yalnız düz halde olan parça geçici ağla çizilir. Hepsi kırpılır.
+    snap.used = Date.now();
+    this.tempMat = mk(true); installClip(this.tempMat, this.u);
+    const one = (id: string, now: THREE.BufferGeometry | undefined, plain: THREE.BufferGeometry | null, root: THREE.Object3D | undefined, hideIfGone: boolean) => {
+      if (!root) return;
+      if (!plain) { if (hideIfGone) { root.visible = false; this.undo.push(() => { root.visible = true; }); } return; }
+      if (plain === now) return;
+      let color: THREE.Color | null = null;
+      root.traverse(o => {
+        const any = o as unknown as { isMesh?: boolean; isLine2?: boolean; isLineSegments2?: boolean; isLineSegments?: boolean; visible: boolean; geometry?: THREE.BufferGeometry; material?: { color?: THREE.Color } };
+        if (any.isMesh && !any.isLine2 && !any.isLineSegments2) {
+          if (any.geometry !== now) return;
+          any.geometry = plain;
+          this.undo.push(() => { if (any.geometry === plain) { const g = shapeById(id)?.geometry; if (g) any.geometry = g; } });
+        } else if ((any.isLine2 || any.isLineSegments2 || any.isLineSegments) && any.visible) {
+          color ??= any.material?.color?.clone() ?? null;
+          any.visible = false; this.undo.push(() => { any.visible = true; });
+        }
+      });
+      this.tempEdges(plain, color);
+    };
+    one(this.body.id, this.body.geometry, snap.body, roots.get(this.body.id), false);
+    const live = new Set<string>();
+    for (const p of panels) { live.add(p.id); one(p.id, p.geometry, snap.panels.get(p.id) ?? null, roots.get(p.id), true); }
+    for (const [id, geo] of snap.panels) {
+      if (live.has(id)) continue;
+      const mesh = new THREE.Mesh(geo, this.tempMat);
+      mesh.castShadow = mesh.receiveShadow = true; mesh.raycast = () => { /* seçilmez */ }; mesh.visible = !this.wire;
+      this.group.add(mesh);
+      this.tempEdges(geo, null);
+    }
+  }
+  private tempEdges(geo: THREE.BufferGeometry, color: THREE.Color | null): void {
+    const eg = edgeGeoOf(geo); if (!eg) return;
+    const line = new THREE.LineSegments(eg, this.lineMat(color ?? this.edgeColor, true));
+    line.raycast = () => { /* seçilmez */ }; line.renderOrder = 1;
+    this.group.add(line);
+  }
+  /** Sürükleme bitti. `to`: bırakılan yer (vazgeçildiyse null). Kertik değişecekse önizleme gerçek eşitleme bitene kadar kalır. */
+  end(to: LiveXf | null): void {
+    _live = Math.max(0, _live - 1);
+    if (this.done) return;
+    if (!this.on || !to) { this.dispose(); return; }
+    this.update(to);
+    if (sameVoids(notchStateOf(shapeById(this.body.id)?.parameters).voids, this.voidsAt(to))) { this.dispose(); return; }
+    this.waitPass = _pass + 1;
+    _retained.add(this);
+    this.timer = setTimeout(() => this.dispose(), 40000);   // emniyet: eşitleme hiç gelmezse
+    requestNotchSync(0);
+  }
+  dispose(): void {
+    if (this.done) return;
+    this.done = true;
+    _retained.delete(this);
+    if (this.timer) clearTimeout(this.timer);
+    for (const f of this.undo.reverse()) { try { f(); } catch { /* nesne sahneden kalkmış */ } }
+    this.undo = [];
+    this.group.removeFromParent();
+    for (const m of this.own) m.dispose();
+  }
+}
+/** Saklı düz hal var mı / güncel mi (canlı önizleme eski kertiği iyileştirebilecek mi) — tanılama ve sınama için. */
+export const notchLiveInfo = (bodyId: string): { plain: boolean; fresh: boolean } => {
+  const s = _plain.get(bodyId);
+  return { plain: !!s, fresh: !!s?.stamp && s.stamp === structSig(bodyId) };
+};
+/** Modül sürüklenmeye başladı (ModuleTools.LiveMove): mekânda kolon / kiriş yoksa ve dolap kertikli değilse önizleme açılmaz. */
+export function beginNotchLive(scene: THREE.Scene, bodyId: string): NotchLive | null {
+  const st = useAppStore.getState(), body = shapeById(bodyId, st.shapes);
+  if (!body || !_source || !isNotchBody(body, st.tempBodyId)) return null;
+  const obstacles = _source();
+  if (!obstacles.length && !notchStateOf(body.parameters).voids.length) return null;
+  for (const p of [..._retained]) if (p.bodyId === bodyId) p.dispose();
+  return new NotchLive(scene, body, obstacles);
+}
 
 /* ───────── SEÇENEKLER (kart) ───────── */
 /** Kertiğin seçeneklerini değiştirir: pay gövde katısını da değiştirir (yeniden kesilir); ötekiler yalnız panelleri yeniden yerleştirir. */
