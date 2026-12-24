@@ -546,10 +546,9 @@ export function CommandPanel({ icon, kind, sub, guide, primary, secondary, statu
     </div>
   );
 }
-/** Komut panelinin / kartın seçenek grubu: BAŞLIK · ne işe yaradığı (tek satır) · sağda eklenti; altında içerik. */
-/* İNCE AYAR KATLAMASI (Goker, 24 Ara 2026 — "ilk bakışta ne yapılacağı belli olsun; kullanıcı ekrandaki yazıları okumuyor"): bir ekran İLK AÇILIŞTA
-   yalnız resimli seçimleri ve tek ana düğmeyi gösterir; sayılar / uzman seçenekleri kapalı bir katlamanın arkasındadır. Katlama bir kez açılınca
-   açık kalır (tarayıcıda saklanır) — her gün ince ayar yapan usta her seferinde açmak zorunda kalmaz. */
+/* İNCE AYAR KATLAMASI: yalnız ÖLÇÜ satırları içindir (hızlı gövdede baza / arkalık kanal ölçüleri, yerleştirmede ad + seçenekler). SEÇİM DÜĞMELERİ
+   ve düğme grupları katlanmaz (Goker, 24 Ara 2026 akşam: "önemli düğme grupları kapanıyor, bunu yapmayalım"). Katlama bir kez açılınca açık kalır
+   (tarayıcıda saklanır). */
 const FOLD_KEY = 'yago.fold.';
 export function useFold(id: string | undefined, initial = false): [boolean, () => void] {
   const [open, setOpen] = useState<boolean>(() => { if (!id) return true; try { const v = localStorage.getItem(FOLD_KEY + id); return v === null ? initial : v === '1'; } catch { return initial; } });
@@ -571,23 +570,18 @@ export function MoreFold({ id, label = 'Fine-tune', summary, force = false, chil
     </div>
   );
 }
-/** Komut panelinin / kartın seçenek grubu: BAŞLIK · ne işe yaradığı (tek satır) · sağda eklenti; altında içerik. `fold` verilirse grup kapalı
- *  başlar (başlığa tıkla aç / kapa; kapalıyken sağda `summary`). */
-export function CmdGroup({ title, desc, right, children, fold, summary }: { title: string; desc?: string; right?: React.ReactNode; children?: React.ReactNode; fold?: string; summary?: React.ReactNode }) {
+/** Komut panelinin / kartın seçenek grubu: BAŞLIK · ne işe yaradığı (tek satır) · sağda eklenti; altında içerik. */
+export function CmdGroup({ title, desc, right, children }: { title: string; desc?: string; right?: React.ReactNode; children?: React.ReactNode }) {
   // "1 · Carcass" → numara rozeti + başlık (başlık şeridi: başlık olduğu bir bakışta belli).
   const m = /^(\d+)\s*·\s*(.+)$/.exec(title);
-  const [open, toggle] = useFold(fold);
   return (
-    <section className="yago-cmd-group" data-cmd-group={title} data-fold-open={fold && open ? '' : undefined}>
-      <div className="yago-cmd-group-head" title={desc} {...(fold ? { role: 'button', 'aria-expanded': open, onClick: toggle, style: { cursor: 'pointer' } } : {})}>
+    <section className="yago-cmd-group" data-cmd-group={title}>
+      <div className="yago-cmd-group-head" title={desc}>
         {m && <span className="yago-cmd-group-num">{m[1]}</span>}
         <span className="yago-cmd-group-title">{m ? m[2] : title}</span>
-        <span style={{ flex: 1 }} />
-        {fold && !open && summary != null && <span className="min-w-0 truncate text-[11px] text-stone-500 tabular-nums">{summary}</span>}
-        {fold ? <>{right != null && <span className="shrink-0 flex items-center" onClick={e => e.stopPropagation()}>{right}</span>}
-          <ChevronRight size={14} strokeWidth={2.4} className={`shrink-0 mx-1 text-stone-500 transition-transform duration-150 ${open ? 'rotate-90' : ''}`} /></> : right}
+        <span style={{ flex: 1 }} />{right}
       </div>
-      {children && open && <div className="yago-cmd-group-body">{children}</div>}
+      {children && <div className="yago-cmd-group-body">{children}</div>}
     </section>
   );
 }

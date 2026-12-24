@@ -699,55 +699,6 @@ function rebuildMembers(group: DoorGroup, nextGroup: DoorGroup, restructured: Se
   if (now.selectedDoorGroupId !== group.id && !now.selectedPanelRow) st.setSelectedDoorGroupId(group.id);
 }
 
-/* HAZIR DÜZENLER (Goker, 24 Ara 2026 — "kapağı yatayda bölerken … çekmece altındaki kapak oluyor, orada pratik bir çözüm istiyorum"):
-   sık kullanılan ön düzenleri TEK TIKLA kurar — eskiden "yatay 2 → üsttekini seç → Drawer → ölçüyü yaz → kilitle" idi. Satırlar YUKARIDAN
-   AŞAĞIYA; `h` verilen satır (üst çekmece) sabit yükseklikte gelir ve kilitlenir (dolap büyüyünce çekmece aynı kalır, kapak uzar). Ölçü sonradan
-   şemadan değiştirilir. Eski kapaklar kalkar (menteşe / çekmece kayıtları kendiliğinden süpürülür), yenileri kurulur. */
-export type DoorPresetKey = 'door' | 'doors2' | 'drawerDoor' | 'drawerDoors2' | 'drawers3' | 'drawers4';
-/** Üst çekmece kapağının hazır yüksekliği (mm). */
-export const DOOR_PRESET_DRAWER_H = 140;
-const DOOR_PRESET_ROWS: Record<DoorPresetKey, Array<{ types: DoorType[]; h?: number }>> = {
-  door: [{ types: ['left'] }],
-  doors2: [{ types: ['left', 'right'] }],
-  drawerDoor: [{ types: ['drawer'], h: DOOR_PRESET_DRAWER_H }, { types: ['left'] }],
-  drawerDoors2: [{ types: ['drawer'], h: DOOR_PRESET_DRAWER_H }, { types: ['left', 'right'] }],
-  drawers3: [{ types: ['drawer'], h: DOOR_PRESET_DRAWER_H }, { types: ['drawer'] }, { types: ['drawer'] }],
-  drawers4: [{ types: ['drawer'] }, { types: ['drawer'] }, { types: ['drawer'] }, { types: ['drawer'] }],
-};
-export const DOOR_PRESETS = Object.keys(DOOR_PRESET_ROWS) as DoorPresetKey[];
-/** Satır imzası: çekmece mi kapak mı, kaç parça ("D1" = bir çekmece, "d2" = yan yana iki kapak). */
-const presetRowSig = (n: DoorNode): string | null => {
-  const ls = n.kind === 'leaf' ? [n] : n.axis === 'u' && n.children.every(c => c.kind === 'leaf') ? n.children : null;
-  if (!ls || ls.some(l => l.kind !== 'leaf' || l.type === 'empty')) return null;
-  const drawer = ls.every(l => l.kind === 'leaf' && l.type === 'drawer'), door = ls.every(l => l.kind === 'leaf' && l.type !== 'drawer');
-  return drawer ? `D${ls.length}` : door ? `d${ls.length}` : null;
-};
-/** Grubun şu anki düzeni hazır düzenlerden biriyse anahtarı (kart onu işaretli gösterir); değilse null. */
-export function doorPresetOf(g: Pick<DoorGroup, 'tree'>): DoorPresetKey | null {
-  const t = g.tree, rows = t.kind === 'split' && t.axis === 'v' ? t.children : [t];
-  const sig = rows.map(presetRowSig); if (sig.some(s => !s)) return null;
-  const key = sig.join('/');
-  return DOOR_PRESETS.find(k => DOOR_PRESET_ROWS[k].map(r => `${r.types[0] === 'drawer' ? 'D' : 'd'}${r.types.length}`).join('/') === key) ?? null;
-}
-export function applyDoorPreset(groupId: string, key: DoorPresetKey): void {
-  const group = groupById(groupId), rows = DOOR_PRESET_ROWS[key];
-  if (!group || !rows) return;
-  const g = group.gap;
-  const row = (types: DoorType[]): DoorNode => (types.length === 1 ? makeDoorLeaf(types[0])
-    : { id: genId('ds'), kind: 'split', axis: 'u', sizes: [], gaps: types.slice(1).map(() => g), children: types.map(t => makeDoorLeaf(t)) } as DoorNode);
-  const kids = rows.map(r => row(r.types));
-  let tree: DoorNode = kids.length === 1 ? kids[0] : { id: genId('ds'), kind: 'split', axis: 'v', sizes: [], gaps: kids.slice(1).map(() => g), children: kids } as DoorNode;
-  // Sabit yükseklikli satır: eşit çözümden yola çıkıp o satırın ölçüsü yazılır ve kilitlenir (yer yetmiyorsa eşit kalır).
-  const k = rows.findIndex(r => r.h);
-  if (k >= 0 && tree.kind === 'split') {
-    const sn = findSolvedNode(solveDoorTree({ ...group, tree }), tree.id), h = rows[k].h!;
-    if (sn && sn.kind === 'split' && spanOf(sn) >= h * rows.length + sn.gaps.reduce((a, x) => a + x, 0)) {
-      const sizes = applyGapEditProportional(sn.sizes, k, h, spanOf(sn), sn.gaps.length, sn.gaps, { min: MIN_DOOR_SIZE }).map((s, i) => (i === k ? { ...s, locked: true, edited: false } : s));
-      tree = { ...tree, sizes } as DoorNode;
-    }
-  }
-  rebuildMembers(group, { ...group, tree }, new Set(doorLeaves(group.tree).map(l => l.id)));
-}
 
 // Yaprak → split; aynı eksende çocuk ekle / çıkar, öbür eksende sarılır. Üst ölçüler değişmez. Döner: sonuç düğüm id'si ya da null.
 export function setDoorNodeSplit(groupId: string, nodeId: string, axis: 'u' | 'v', count: number, opts: { keepTargetSize?: boolean } = {}): string | null {

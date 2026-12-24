@@ -20,7 +20,7 @@ import {
   type BackGroup, type DoorGroup, type GapSpec, type Hanger, type HangerBackHole, type HangerCut, type HangerFit, type HangerKind, type HangerXRef, type Hinge, type HingeFit, type HingeHoles, type HingeKind, type HingeLayoutMode, type HingePlate, type HingeRange, type HingeSet, type Lift, type LiftFit,
   type LiftHingeMode, type LiftHole, type LiftKind, useAppStore, useStoreFields,
 } from './store';
-import { Icon, UI_FONT, useEscapeOwner, EditorBar, NavLevel, MoreFold  } from './Ui';
+import { Icon, UI_FONT, useEscapeOwner, EditorBar, NavLevel  } from './Ui';
 import { useChrome } from './store';
 import { CardAction, LibRow, PicPick, QbNum, QbSection, QbSwitch, STRIP_QUIET, StripDone, unitTxt } from './Assembly';
 import { fmt1, parseNum, stop } from './PanelSchematics';
@@ -917,8 +917,7 @@ function HingePanel({ fit, open }: { fit: HingeFit; open: boolean }) {
                     <QbSwitch on={!cur.off} onToggle={() => setDoorHingeOff(cur, !cur.off)} title={cur.byLift === 'none' ? 'The lift system of this door carries it — no hinges' : cur.off ? 'Put hinges on this door' : 'No hinges on this door'} disabled={g.hingeSetId === null || cur.byLift === 'none'} />
                   </div>
                   {cur.byLift && <div className="text-[10.5px] text-[#9a3412]" data-hinge-by-lift={cur.byLift}>{cur.byLift === 'none' ? 'no hinges — the lift system carries this door' : 'hinge holes come from the lift system of this door'}</div>}
-                  {/* İLK BAKIŞTA: kaç menteşe + frenli mi. Oturuş tipi · menteşe modeli · dizilim çoğu kapakta setten gelir → "More options"
-                      (kapakta elle değişiklik varsa açık gelir). */}
+                  {/* Sıra: önce kaç menteşe + frenli mi, sonra oturuş tipi · menteşe modeli · dizilim (hepsi açık). */}
                   {/* Menteşe konamıyorsa nedeni EN ÜSTTE (şemanın altında kalıp görünmüyordu); kapak açılamıyorsa (hiç menteşe yok) ayarlar da gizlenir. */}
                   {!cur.off && cur.error && <div className="rounded-[8px] bg-red-50 ring-1 ring-red-200 px-2 py-1.5 text-[11.5px] leading-[15px] text-red-700" data-hinge-error>{cur.error}</div>}
                   {!cur.off && !(cur.error && !cur.items.length) && <>
@@ -931,7 +930,6 @@ function HingePanel({ fit, open }: { fit: HingeFit; open: boolean }) {
                       <button type="button" data-door-soft-all onClick={e => { stop(e); setDoorHingeSoft(cur, 'all', true); }} className="h-[20px] px-1.5 rounded hover:bg-[#ece7e0] font-medium text-stone-600">all</button>
                       <button type="button" data-door-soft-none onClick={e => { stop(e); setDoorHingeSoft(cur, 'all', false); }} className="h-[20px] px-1.5 rounded hover:bg-[#ece7e0] font-medium text-stone-600">none</button>
                     </div>
-                    <MoreFold id="hinge-more" label="More options" summary={HINGE_KIND_LABEL[cur.kind]} force={!!cur.custom}>
                     <div>
                       <div className={`${PANEL_LABEL} pb-0.5`}>How the door sits</div>
                       <Choice value={cur.spec?.kind ?? ''} data="kind" onChange={v => setDoorHingeKind(cur, (v || null) as HingeKind | null)}
@@ -953,7 +951,6 @@ function HingePanel({ fit, open }: { fit: HingeFit; open: boolean }) {
                       <LayoutSeg mode={cur.layout.mode} onPick={m => setDoorHingeMode(cur, m)} />
                       <LayoutHelp mode={cur.layout.mode} vert={vert} />
                     </div>
-                    </MoreFold>
                   </>}
                   {cur.custom && (
                     <button type="button" data-hinge-reset onClick={e => { stop(e); resetDoorHinge(cur); }} title="Drop what was changed by hand on this door — type, hinge, count, layout and soft-close come from the set again"

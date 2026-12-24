@@ -34,7 +34,7 @@ import {
   setDoorThickness, equalizeDoorGroup, doorJointParts, setDoorLeafTypes, collectDoorCuts, editDoorSize, toggleDoorSizeLock, setDoorSplitGap,
   setDoorEdgeGap, editDoorLeafSize, setDoorLeafGap, doorLayoutSnapshot, restoreDoorLayout, type DoorLayoutSnap, setDoorHalfOverlay, setDoorEdgeOverlay,
   setDoorJointRef, setDoorJointOverlay,
-  doorMemberRects, DOOR_PRESETS, DOOR_PRESET_DRAWER_H, type DoorPresetKey, applyDoorPreset, doorPresetOf,
+  doorMemberRects,
 } from './DoorService';
 import {
   bayDraftOf, bayFill, baySideOn, bayFrameOf, bayLayout, drawerFrontsOf, hostLeafOf, normalizeBay, pickDrawerFront, placeDrawerBay, searchFold, solveDrawerFit, solveDrawerUnit,
@@ -639,34 +639,6 @@ export const LIST_CSS = `
 [data-sb-slim] .yago-row-trail:not([data-tools]) { width: auto !important; }
 .yago-list-cap { font-size: 8px; line-height: 10px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: #a39b91; white-space: nowrap; user-select: none; cursor: default; }
 `;
-/** HAZIR DÜZENLER (kapak kartının ilk satırı): tek tıkla kapak / çekmece düzeni — resimler önden görünüş, çekmeceler açık turuncu. */
-const DOOR_PRESET_LABEL: Record<DoorPresetKey, [string, string]> = {
-  door: ['Door', 'One door'], doors2: ['2 doors', 'Two doors side by side'],
-  drawerDoor: ['Drawer+door', `A drawer on top (${DOOR_PRESET_DRAWER_H} mm, stays that size) and a door under it`],
-  drawerDoors2: ['Drawer+2', `A drawer on top (${DOOR_PRESET_DRAWER_H} mm, stays that size) and two doors under it`],
-  drawers3: ['3 drawers', `A small drawer on top (${DOOR_PRESET_DRAWER_H} mm) and two equal drawers under it`], drawers4: ['4 drawers', 'Four equal drawers'],
-};
-const doorPresetArt = (k: DoorPresetKey) => {
-  const X = 13, Y = 4, W = 30, H = 32, ink = '#6b6258', dr = '#ffe1cc', dh = '#c2410c';
-  // satırlar yukarıdan aşağıya: [yükseklik payı, çekmece mi, yan yana kapak sayısı]
-  const rows: Array<[number, boolean, number]> = k === 'door' ? [[1, false, 1]] : k === 'doors2' ? [[1, false, 2]] : k === 'drawerDoor' ? [[0.24, true, 1], [0.76, false, 1]]
-    : k === 'drawerDoors2' ? [[0.24, true, 1], [0.76, false, 2]] : k === 'drawers3' ? [[0.24, true, 1], [0.38, true, 1], [0.38, true, 1]] : [[0.25, true, 1], [0.25, true, 1], [0.25, true, 1], [0.25, true, 1]];
-  let y = Y;
-  const out: React.ReactNode[] = [];
-  rows.forEach(([f, drawer, n], i) => {
-    const h = H * f, cy = y + h / 2;
-    out.push(<rect key={`r${i}`} x={X} y={y} width={W} height={h} fill={drawer ? dr : '#f4efe7'} stroke={ink} strokeWidth={1.2} />);
-    if (drawer) out.push(<path key={`h${i}`} d={`M${X + W / 2 - 4} ${cy}h8`} stroke={dh} strokeWidth={1.8} strokeLinecap="round" />);
-    else if (n === 1) out.push(<path key={`h${i}`} d={`M${X + W - 4} ${cy - 3}v6`} stroke={ink} strokeWidth={1.8} strokeLinecap="round" />);
-    else out.push(<path key={`h${i}`} d={`M${X + W / 2} ${y}v${h}M${X + W / 2 - 3} ${cy - 3}v6M${X + W / 2 + 3} ${cy - 3}v6`} stroke={ink} strokeWidth={1.3} strokeLinecap="round" />);
-    y += h;
-  });
-  return <>{out}</>;
-};
-export function DoorPresetBar({ value, onPick }: { value: DoorPresetKey | null; onPick: (k: DoorPresetKey) => void }) {
-  return <PicPick data="door-presets" value={(value ?? '') as DoorPresetKey} h={38} onPick={onPick}
-    options={DOOR_PRESETS.map(k => ({ v: k, label: DOOR_PRESET_LABEL[k][0], title: DOOR_PRESET_LABEL[k][1], art: doorPresetArt(k) }))} />;
-}
 /** KAPAK / ÇEKMECE TİPİ: on tip iki sıra kartta — resim üstte (DoorTypeArt), ad altta; seçili kart koyu. Üst sıra açılan kapaklar, alt sıra
  *  katlanır · çekmece · yönsüz · sabit · boş. `disabled[tip]` = o tip şu an verilemez (değer = nedeni, ipucunda yazar). */
 export function DoorTypeBar({ value, hint, disabled, onPick }: {
@@ -2165,11 +2137,24 @@ export function QuickBodyPanel({ shape, cfg, setCfg, busy, existingCount, onAppl
           </>}
           {isLegs && <OptionNest label="Legs" desc="the leg (model + holes) and the leg layout (count + distances) are chosen separately">{legsBlock}</OptionNest>}
         </CmdGroup>
+        {/* GÖVDE: 2. sırada ve hep açık (Goker, 24 Ara: "önemli düğme grupları kapanmasın · karkas 2. sırada") */}
+        <CmdGroup title="2 · Carcass" desc="corner joints, top and bottom — click the picture · connectors: how the panels are joined">
+          {/* yüz seçimi değişince kayıt seçimi sıfırlanır (key) — açık şerit eski seçime ait kalmasın */}
+          <TopBottomBlock key={`${choice.top}-${choice.bottom}`} cfg={cfg} setCfg={setCfg} W={W} H={H} D={D} legsOn={legCount > 0} choice={choice}
+            choiceDisabled={noneWhy} onChoice={pickChoice} hint={hint} onHint={setHint} initialSel={openSlot} />
+          <div className="grid grid-cols-2 gap-x-1" style={QB_CELL_ROW}>
+            {num('Panel thickness', 't', cfg.thickness, v => setCfg({ thickness: v }), false, 1)}
+            <ReadCell label="Body size" title="Body width × height × depth (mm) — change it in Parameters">
+              <span className="whitespace-nowrap text-[11.5px] font-semibold text-stone-600 tabular-nums">{fmt1(W)} × {fmt1(H)} × {fmt1(D)}</span>{unitTxt('mm')}
+            </ReadCell>
+          </div>
+          <BodyConnectors shape={shape} cfg={cfg} setCfg={setCfg} revise={revise} />
+        </CmdGroup>
         {/* ARKALIK: tip başlıkta; arkalık kartıyla aynı kesit diyagramı, büyük */}
-        <CmdGroup title="2 · Back panel" desc={b.enabled ? (grooved ? `in a groove, set back from the ${backRefOf(cfg) ? BACK_REF_LABEL[backRefOf(cfg)!] : 'rear'}` : 'nailed on the rear edges') : 'no back panel'}>
+        <CmdGroup title="3 · Back panel" desc={b.enabled ? (grooved ? `in a groove, set back from the ${backRefOf(cfg) ? BACK_REF_LABEL[backRefOf(cfg)!] : 'rear'}` : 'nailed on the rear edges') : 'no back panel'}>
           <PicPick data="qb-back" value={backKey} h={46} onPick={k => setBack(k === 'none' ? { enabled: false } : { enabled: true, placement: k as BackPlacement })}
             options={QB_BACK_ITEMS.map(it => ({ v: it.key as 'none' | BackPlacement, label: it.label, title: it.title, art: qbBackArt(it.key as 'none' | BackPlacement) }))} />
-          {b.enabled ? (
+          {b.enabled ? <>
             <MoreFold id="qb-back" summary={`${fmt1(b.thickness)} mm${grooved ? ` · set back ${fmt1(b.setback)}` : ''}`}>
               <div className="w-full flex" style={{ height: 196 }}>
                 <BackGrooveDiagram active={hint === 'bi' ? 'in' : hint && hint.startsWith('b') ? hint.slice(1) : null} grooved={grooved} t={b.thickness}
@@ -2189,35 +2174,21 @@ export function QuickBodyPanel({ shape, cfg, setCfg, busy, existingCount, onAppl
                   </> : '—'}</ReadValue>
                 </ReadCell>
               </div>
-              {/* ARKALIK ↔ ARKA TRAVERSE: arkalık kanallıysa ve üstte / altta arka traverse (dik ya da yatay) varsa, arkalığın ona nasıl
-                  bağlanacağı burada seçilir — traverse'e kanal ya da traverse arkalığın önünde. Yüz başına bir çift resimli kart. */}
-              {grooved && (['top', 'bottom'] as const).filter(f => railsOf(cfg, f).rear.kind !== 'none').map(f => {
-                const r = railsOf(cfg, f);
-                return (
-                  <OptionNest key={f} label={`At the ${f} rear traverse`} desc={`${r.rear.kind} traverse — how the back meets it`}>
-                    <div data-back-rel={f}>
-                      <RailBackCards head={`Back panel at the ${f} rear traverse · ${r.rear.kind}`} kind={r.rear.kind} rel={r.backRel} bottom={f === 'bottom'} back={b}
-                        onPick={v => setCfg({ [f]: { ...r, backRel: v, mode: undefined } } as Partial<QuickBodyConfig>)} />
-                    </div>
-                  </OptionNest>
-                );
-              })}
             </MoreFold>
-          ) : null}
-        </CmdGroup>
-        {/* GÖVDE AYRINTISI kapalı başlar: yeni kullanıcı taban + arkalık seçip "Place body" der; birleşim / kayıt / kalınlık / bağlayıcı isteyene açılır. */}
-        <CmdGroup title="3 · Carcass" fold="qb-carcass" desc="corner joints, top and bottom — click the picture · connectors: how the panels are joined"
-          summary={`${fmt1(cfg.thickness)} mm · joints · traverses`}>
-          {/* yüz seçimi değişince kayıt seçimi sıfırlanır (key) — açık şerit eski seçime ait kalmasın */}
-          <TopBottomBlock key={`${choice.top}-${choice.bottom}`} cfg={cfg} setCfg={setCfg} W={W} H={H} D={D} legsOn={legCount > 0} choice={choice}
-            choiceDisabled={noneWhy} onChoice={pickChoice} hint={hint} onHint={setHint} initialSel={openSlot} />
-          <div className="grid grid-cols-2 gap-x-1" style={QB_CELL_ROW}>
-            {num('Panel thickness', 't', cfg.thickness, v => setCfg({ thickness: v }), false, 1)}
-            <ReadCell label="Body size" title="Body width × height × depth (mm) — change it in Parameters">
-              <span className="whitespace-nowrap text-[11.5px] font-semibold text-stone-600 tabular-nums">{fmt1(W)} × {fmt1(H)} × {fmt1(D)}</span>{unitTxt('mm')}
-            </ReadCell>
-          </div>
-          <BodyConnectors shape={shape} cfg={cfg} setCfg={setCfg} revise={revise} />
+            {/* ARKALIK ↔ ARKA TRAVERSE: arkalık kanallıysa ve üstte / altta arka traverse (dik ya da yatay) varsa, arkalığın ona nasıl
+                bağlanacağı burada seçilir — traverse'e kanal ya da traverse arkalığın önünde. Yüz başına bir çift resimli kart. */}
+            {grooved && (['top', 'bottom'] as const).filter(f => railsOf(cfg, f).rear.kind !== 'none').map(f => {
+              const r = railsOf(cfg, f);
+              return (
+                <OptionNest key={f} label={`At the ${f} rear traverse`} desc={`${r.rear.kind} traverse — how the back meets it`}>
+                  <div data-back-rel={f}>
+                    <RailBackCards head={`Back panel at the ${f} rear traverse · ${r.rear.kind}`} kind={r.rear.kind} rel={r.backRel} bottom={f === 'bottom'} back={b}
+                      onPick={v => setCfg({ [f]: { ...r, backRel: v, mode: undefined } } as Partial<QuickBodyConfig>)} />
+                  </div>
+                </OptionNest>
+              );
+            })}
+          </> : null}
         </CmdGroup>
         {/* KÖŞE DOLABI (iki arka duvarlı gövde): arka köşe dikmeleri — plan görünüşünde seçilir */}
         {isCorner && (
@@ -4756,7 +4727,7 @@ export function AssemblyPanel({ drawerStep: DrawerStep, hingeStep: HingeStep, ha
         </section>
         <PanelLayerRow vf={vf} />
         {/* Kurallar + kesim önizlemesi kapalı başlar: panel kartında ilk bakışta yalnız 3B araçları (Extrude · Dimensions edit · Move · Rotate · Sketch). */}
-        <CmdGroup title={panelTypeChoice(vf) ? 'Rules & preview' : 'Preview'} fold="panel-rules" summary={panelTypeChoice(vf) ? 'edge bands · connectors · cut view' : 'cut view'}
+        <CmdGroup title={panelTypeChoice(vf) ? 'Rules & preview' : 'Preview'}
           desc={`${panelTypeChoice(vf) ? 'its role decides edge bands and connectors — numbers: connectors on that edge · ' : ''}the panel as it will be cut — click an edge label to change that edge`}>
           {panelTypeChoice(vf) && <div className="mb-1.5"><PanelTypeStrip vf={vf} panel={vp} /></div>}
           <div className={PREVIEW_FRAME} style={{ height: PREVIEW_HEIGHT, background: PREVIEW_BG }}>
@@ -5198,7 +5169,6 @@ export function AssemblyPanel({ drawerStep: DrawerStep, hingeStep: HingeStep, ha
               {/* Bağlayıcı seti + delik yüzü çoğu rafta / dikmede tipten gelir → kapalı katlama (elle değiştirilmişse açık). */}
               {typeGroupsOf(groupPanelType(g)).length > 0 && (
                 <div className="mt-1.5">
-                <MoreFold id="group-conn" label="Connector & holes" summary="from the panel type" force={g.connectorFlip !== undefined || Object.values(g.connectorSets ?? {}).some(v => v !== undefined)}>
                 <div className="flex items-center flex-wrap gap-1">
                   {typeGroupsOf(groupPanelType(g)).map(cg => <ConnectorSetSelect key={cg} group={cg} pick={g.connectorSets?.[cg]} inherit={bodyInherit(g.shapeId, cg)} scope={`every ${g.kind === 'divider' ? 'divider' : 'shelf'} of this group`}
                     onChange={id => setGroupConnectorSet(g.id, cg, id)} />)}
@@ -5206,7 +5176,6 @@ export function AssemblyPanel({ drawerStep: DrawerStep, hingeStep: HingeStep, ha
                     <HoleFaceSelect type={groupPanelType(g)} plane={panelTypeDef(groupPanelType(g))?.plane === 'side' ? 'side' : 'horizontal'} pick={g.connectorFlip}
                       scope={`every ${g.kind === 'divider' ? 'divider' : 'shelf'} of this group`} onChange={flip => setGroupConnectorFlip(g.id, flip)} /></div>
                 </div>
-                </MoreFold>
                 </div>
               )}
               {pinRowOf(g) && <div className="flex flex-col gap-1.5 mt-1.5">
@@ -5309,34 +5278,27 @@ export function AssemblyPanel({ drawerStep: DrawerStep, hingeStep: HingeStep, ha
           <CmdGroup title="Doors & layout" right={g.bay ? <CardAction compact icon={PenLine} label="Bay" data-bay-edit
             title="Inner-drawer bay — change the uprights, the filler or the number of drawers (the drawers are rebuilt)"
             onClick={() => { const d = bayDraftOf(g.id); if (d) useAppStore.getState().setBayDraft(d); }} /> : undefined} desc={`${g.placement === 'outer' ? 'over the reference panels' : 'between the reference panels'} · layout: ${splitMode === 'count' ? `divide ${splitScope} into equal pieces` : splitMode === 'spacing' ? `size of one piece in ${splitScope} — the count follows` : 'split at a divider or shelf — the gap follows that panel'}`}>
-          {/* HAZIR DÜZENLER: en sık kurulan ön düzenler tek tıkla (çekmece + kapak dahil). İç çekmece bölmesinde yok (düzeni bölme kurar). */}
-          {!g.bay && <DoorPresetBar value={doorPresetOf(g)} onPick={k => applyDoorPreset(g.id, k)} />}
-          </CmdGroup>
-          {/* MONTAJ · KALINLIK · BÖLME YÖNTEMİ: çoğu kapakta varsayılan kalır → kapalı katlama (varsayılandan saptıysa açık gelir). */}
-          <div className="mt-1.5 mb-1.5">
-            <MoreFold id="door-more" label="More options" summary={`${g.placement === 'outer' ? 'outer' : 'inner'} · ${fmt1(g.thickness)} mm`} force={g.placement !== 'outer' || splitMode !== 'count'}>
-              <div className="grid grid-cols-2 gap-x-1 mb-0.5" style={QB_CELL_ROW}>
-                {/* Montaj: arkalık kartı ve yerleştirme komutuyla aynı dil — iki seçenek görünür düğme (açılır liste değil). */}
-                <FieldBox label="Mount" title="Outer = over the reference panels, in front of them · Inner (inset) = between them, flush with their front">
-                  <div className="flex-1 min-w-0">
-                    <Segmented height={22} active={g.placement} onPick={k => { void setDoorPlacement(g.id, k as 'outer' | 'inner'); }} items={[
-                      { key: 'outer', label: 'Outer', title: 'Outer door — over the reference panels, in front of them' },
-                      { key: 'inner', label: 'Inner', title: 'Inner (inset) door — between the reference panels, flush with their front' },
-                    ]} />
-                  </div>
-                </FieldBox>
-                <FieldBox label="Thickness" title="Door thickness (mm)">
-                  <input {...draftInput(`${g.id}:t`, String(g.thickness), raw => {
-                    const v = parseNum(raw);
-                    if (Number.isFinite(v)) void setDoorThickness(g.id, v);
-                  })}
-                    inputMode="decimal" style={{ ...FIELD_INPUT, width: 34, textAlign: 'right' }} />
-                  {unitTxt('mm')}
-                </FieldBox>
+          <div className="grid grid-cols-2 gap-x-1 mb-0.5" style={QB_CELL_ROW}>
+            {/* Montaj: arkalık kartı ve yerleştirme komutuyla aynı dil — iki seçenek görünür düğme (açılır liste değil). */}
+            <FieldBox label="Mount" title="Outer = over the reference panels, in front of them · Inner (inset) = between them, flush with their front">
+              <div className="flex-1 min-w-0">
+                <Segmented height={22} active={g.placement} onPick={k => { void setDoorPlacement(g.id, k as 'outer' | 'inner'); }} items={[
+                  { key: 'outer', label: 'Outer', title: 'Outer door — over the reference panels, in front of them' },
+                  { key: 'inner', label: 'Inner', title: 'Inner (inset) door — between the reference panels, flush with their front' },
+                ]} />
               </div>
-              <SplitModeBar value={splitMode} onChange={pickSplitMode} />
-            </MoreFold>
+            </FieldBox>
+            <FieldBox label="Thickness" title="Door thickness (mm)">
+              <input {...draftInput(`${g.id}:t`, String(g.thickness), raw => {
+                const v = parseNum(raw);
+                if (Number.isFinite(v)) void setDoorThickness(g.id, v);
+              })}
+                inputMode="decimal" style={{ ...FIELD_INPUT, width: 34, textAlign: 'right' }} />
+              {unitTxt('mm')}
+            </FieldBox>
           </div>
+          </CmdGroup>
+          <div className="mt-1 mb-1"><SplitModeBar value={splitMode} onChange={pickSplitMode} /></div>
           <div className="grid gap-1 mb-2" data-door-layout style={{ gridTemplateColumns: 'minmax(0,1fr) minmax(0,1fr) auto', gridAutoRows: splitMode === 'count' ? '58px' : '32px' }}>
             {splitMode === 'count' && <>
               <SplitCard axis="u" value={rg.countOf('u')} title={rg.countTitle('u')} onChange={n => rg.setCount('u', n)} />
@@ -5479,8 +5441,6 @@ export function AssemblyPanel({ drawerStep: DrawerStep, hingeStep: HingeStep, ha
                 <span className="truncate text-[11.5px] font-semibold text-stone-600 pr-1">{typeHint}</span>
               </ReadCell>
             </div>
-            {/* Kanal bloğu (kesit diyagramı + 4 × 2 değer) kapalı başlar: ilk bakışta yalnız Nailed | Grooved. Bir kenar seçiliyken açık gelir. */}
-            <MoreFold id="back-fit" summary={`${fmt1(g.thickness)} mm${isGrooved ? ` · set back ${fmt1(setbackVal)}` : ''} · ${rg.countOf('u')} × ${rg.countOf('v')}`} force={!!clearVf}>
             <div className="mb-0.5 flex gap-1.5" style={{ height: BACK_BLOCK_H }} onMouseLeave={() => setBackHint(null)}>
               <div className="relative shrink-0 h-full" style={{ width: `min(${BACK_DIAGRAM_W}px, 37%)` }}>
                 <BackGrooveDiagram active={hintKey} grooved={isGrooved} t={g.thickness} setback={isGrooved ? setbackVal : 0} front={gc.front} rear={gc.back}
@@ -5519,7 +5479,6 @@ export function AssemblyPanel({ drawerStep: DrawerStep, hingeStep: HingeStep, ha
                 <CountBox label="Rows" value={rg.countOf('v')} title={rg.countTitle('v')} onChange={n => rg.setCount('v', n)} />
               </div>
             </div>
-            </MoreFold>
             </CmdGroup>
             <SectionHead label="Drawing" hint="click a piece to change only it · type a size to move a joint" className="px-0.5 pt-2.5 pb-1" />
             <BackSchematic group={g} solution={sol} selectedIndex={selMemberIdx} selectedNodes={rg.picked}
