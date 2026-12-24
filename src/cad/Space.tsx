@@ -2632,7 +2632,7 @@ function otherBusy(): boolean {
   if (d.cmd || d.planePick || dimActive() || (d.matOpen && !!useMats.getState().tool) || d.catPlacing) return true;
   const a = useAppStore.getState();
   return !!(a.panelMoveMode || a.panelRotateMode || a.faceExtrudeMode || a.raycastMode || a.volumePickMode || a.doorPickMode || a.backPickMode
-    || a.plinthPickMode || a.quickBodyMode || a.drawerEdit || a.focusId || a.drawerFit || a.hingeFit || a.liftFit || a.hangerFit);
+    || a.plinthPickMode || a.quickBodyMode || a.drawerEdit || a.focusId || a.drawerFit || a.hingeFit || a.liftFit || a.hangerFit || a.handleFit);
 }
 /* Klavye: modül yüklenirken pencereye YAKALAMA aşamasında bağlanır → komut satırının (Terminal) ve sahnenin dinleyicilerinden önce çalışır.
    Araç sürerken rakamlar dinamik girişe, Enter / Boşluk / Tab / Esc / C araca gider; F8 / F3 / F10 Terminal'de kalır (imleç kendini tazeler). */
@@ -4431,7 +4431,7 @@ const SIDE_CSS = `
 `;
 export const SideTabs: React.FC = () => {
   const sb = useAppStore(s => s.sidebarInset), win = useAppStore(s => !!s.drawerEdit), temp = useAppStore(s => !!s.tempBodyId);   // katalog modülü sahnede düzenleniyor: mekân aracı kapalı
-  const beside = useAppStore(s => !!s.drawerFit || !!s.hingeFit || !!s.liftFit || !!s.hangerFit || !!s.bayDraft);
+  const beside = useAppStore(s => !!s.drawerFit || !!s.hingeFit || !!s.liftFit || !!s.hangerFit || !!s.handleFit || !!s.bayDraft);
   const space = useDraft(s => s.spaceOpen), sketch = useDraft(s => s.panelOpen), mat = useDraft(s => s.matOpen), cat = useDraft(s => s.catOpen);
   const sketchCmd = useDraft(s => !!s.cmd), spaceBusy = useSpace(s => !!s.tool || !!s.move), matBusy = useMats(s => !!s.tool), catBusy = useDraft(s => s.catPlacing);
   const { bottom: chromeBottom, w: vw } = useChrome();

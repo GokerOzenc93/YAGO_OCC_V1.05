@@ -11,18 +11,19 @@
    kilitli; boy değişince kilitli sabit kalır, öbürleri katsayıyla büyür).
    Kısıt: kutuları eksen-hizalı okur. AÇILAMAYAN yere menteşe konmaz: dönmüş (açılı) kapak · menteşe kenarı gönyeli olmayan kapak (kendi düzleminde
    dönmüş, eğik ya da 45° kesilmiş kenar) · dönmüş (açılı) taşıyıcı panel. Kenarın yalnız bir kısmı gönyeliyse menteşeler o kısma dizilir.
+   8) KULPLAR (dosyanın sonunda): kulp = model + kapaktaki delikler · yer şablonu ayrı; kulp menteşenin karşı kenarına göre yerleşir.
    7) KALKAR KAPAK MEKANİZMALARI (dosyanın sonunda): katlanarak kalkar · piston / makas · tek kalkar — kütüphane, çözüm, delikler; kalkar /
       katlanır kapağın MENTEŞESİNİ mekanizma yönetir (`liftHingeRule`: yok · setten · mekanizmanın kendi delik ölçüleri). */
 import * as THREE from 'three';
 import { mergeGeometries, toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import {
-  type CavityBox, type DoorGroup, type DoorHingeSpec, type DoorLiftSpec, type DoorType, type GapSpec, type Hinge, type HingeHoles, type HingeKind, type HingeLayoutMode, type HingePlate,
+  type CavityBox, type DoorGroup, type DoorHandleSpec, type DoorHingeSpec, type DoorLiftSpec, type DoorType, type GapSpec, type Handle, type HandleCat, type HandleHole, type HandleKind, type HandlePlace, type HandleRule, type HandleShape, type Hinge, type HingeHoles, type HingeKind, type HingeLayoutMode, type HingePlate,
   type HingeRange, type HingeSet, type HingeSpot, type Lift, type LiftHingeMode, type LiftHole, type LiftKind, type LiftRef, type Shape, childPanelsOf, panelOfVf, requestRebuild, shapeById, useAppStore,
 } from './store';
 import { type Vec3, genId, panelIsTiltedSlab, round1, cloneJson as clone } from './Geometry';
 import { applyGapEditProportional, cycleGapMode, panelLocalBox, planeAxes, rescaleGaps } from './PanelGroupService';
 import { doorLeafMembers, doorLeaves, isDoorPanel } from './DoorService';
-import { HINGES_ID, HINGE_SETS_ID, LIFTS_ID, type HoleCutter, holeCutterOf, libraryPut, ltxt as txt } from './AccessoryService';
+import { HANDLES_ID, HANDLE_PLACES_ID, HINGES_ID, HINGE_SETS_ID, HOLE_MOUTH, LIFTS_ID, type HoleCutter, holeCutterOf, libraryPut, ltxt as txt } from './AccessoryService';
 
 type St = ReturnType<typeof useAppStore.getState>;
 type Ax = 0 | 1 | 2;
@@ -752,6 +753,11 @@ function holeSig(shapeId: string, st: St): string {
     if (d.off || d.error) continue;
     for (const sp of d.spots) for (const x of [...sp.body, ...sp.door]) if (x.ok) parts.push(`L${x.center.map(round1).join(',')}/${x.d}/${x.depth}`);
   }
+  // + kulp delikleri
+  for (const d of bodyHandles(shapeId, st)) {
+    if (d.off || d.error || !d.handle) continue;
+    for (const x of d.holes) if (x.ok) parts.push(`K${x.center.map(round1).join(',')}/${x.d}/${x.depth}`);
+  }
   return parts.join(';');
 }
 /* YENİLEME: menteşeyi etkileyen bir şey değişince (kapak ağacı / tipi, kapak özelinde ayar, kütüphanedeki menteşe ya da set) delikleri değişen
@@ -774,7 +780,7 @@ function refreshHingeHoles(): void {
   }
 }
 useAppStore.subscribe((st, prev) => {
-  if (_queued || (st.doorGroups === prev.doorGroups && st.hinges === prev.hinges && st.hingeSets === prev.hingeSets && st.lifts === prev.lifts)) return;
+  if (_queued || (st.doorGroups === prev.doorGroups && st.hinges === prev.hinges && st.hingeSets === prev.hingeSets && st.lifts === prev.lifts && st.handles === prev.handles && st.handlePlaces === prev.handlePlaces)) return;
   _queued = true;
   setTimeout(refreshHingeHoles, 260);
 });
@@ -1801,4 +1807,360 @@ export function liftInputOf(d: LiftDoor, sp: LiftSpot): FoldLiftInput | null {
     body: sp.body.map(h => { const c = toC(h.center); return [c.y, c.z] as [number, number]; }),
     door: sp.door.filter(h => h.vfId === want).map(h => { const c = toC(h.center); return [c.x, c.z] as [number, number]; }),
   };
+}
+
+// ═════════════════════════════════════════ 8. KULPLAR ═════════════════════════════════════════
+/* Menteşeyle aynı düzen: KÜTÜPHANE (Accessories › Handles: kulp = model + delikler · kulp yeri şablonu ayrı kayıt) → ÇÖZÜM (`bodyHandles`) →
+   DELİKLER (`handleHoleCuttersFor`: kapağa boydan boya ya da kör) → kapak kartının "Handles" şeridi + sağdan açılan panel (Hinges.tsx).
+   Kulp çerçevesi: x = boy · y = en · z = kapaktan DIŞARI; orijin kulpun kapağa oturan yüzünün ortası. 1. delik kulpun ortasından, öbürleri 1. delikten.
+   Yer: kulp menteşenin KARŞI kenarına göre durur (`hingeSideOf` — menteşe çözümüyle aynı kenar); çekmece önünde üst kenara göre. Yıldızlı kulp
+   yoksa kapaklar kulpsuzdur: kulp kapak kartından seçilince gelir (eski projelerde kendiliğinden delik açılmaz). */
+export const HANDLE_SHAPES: HandleShape[] = ['bar', 'bridge', 'knob'];
+export const HANDLE_SHAPE_LABEL: Record<HandleShape, string> = { bar: 'Bar', bridge: 'Bridge', knob: 'Knob' };
+/** Seçim kartları (liste · düzenleyici): üç temsili biçim + kendi modeli; düzenleyicinin adımları. */
+export type HandlePick = HandleShape | 'model';
+export const HANDLE_PICKS: HandlePick[] = ['bar', 'bridge', 'knob', 'model'];
+export const HANDLE_PICK_LABEL: Record<HandlePick, string> = { bar: 'Bar', bridge: 'Bridge', knob: 'Knob', model: 'Own model' };
+export const HANDLE_PICK_SUB: Record<HandlePick, string> = { bar: 'round bar on two posts', bridge: 'flat bridge on two posts', knob: 'a single knob, one hole', model: 'your own drawing: DWG, DXF, STL, STEP … — holes are placed on it' };
+export const handlePickOf = (h: Pick<Handle, 'kind' | 'shape'>): HandlePick => (h.kind === 'model' ? 'model' : h.shape);
+export type HandleStep = 'type' | 'holes';
+export const HANDLE_STEP_HINT: Record<HandleStep, string> = { type: 'The handle on a door', holes: 'Holes in the door · click to move the orange hole' };
+export const HANDLE_HOLE_MAX = 8;
+export const HANDLE_CATS: HandleCat[] = ['door', 'flap', 'drawer'];
+export const HANDLE_CAT_LABEL: Record<HandleCat, string> = { door: 'Doors', flap: 'Lift-up · drop-down', drawer: 'Drawers' };
+export const HANDLE_CAT_SUB: Record<HandleCat, string> = { door: 'left, right and double doors — at the edge opposite the hinges', flap: 'lift-up, bi-fold and drop-down doors — at the edge opposite the hinges', drawer: 'drawer fronts — measured from the top edge' };
+const HANDLE_SHAPE_DEF: Record<HandleShape, { size: [number, number, number]; holes: Array<[number, number]> }> = {
+  bar: { size: [188, 12, 32], holes: [[-64, 0], [128, 0]] }, bridge: { size: [138, 10, 28], holes: [[-64, 0], [128, 0]] }, knob: { size: [28, 28, 26], holes: [[0, 0]] },
+};
+export const HANDLE_RULE_DEF: Record<HandleCat, HandleRule> = {
+  door: { orient: 'v', near: 'edge', edgeGap: 30, at: 'auto', endGap: 60 }, flap: { orient: 'h', near: 'edge', edgeGap: 30, at: 'm', endGap: 60 },
+  drawer: { orient: 'h', near: 'middle', edgeGap: 30, at: 'm', endGap: 60 },
+};
+const newHandleHoleId = (i: number) => `hh-${Date.now().toString(36)}-${i}-${Math.random().toString(36).slice(2, 5)}`;
+export const handleHolesOf = (shape: HandleShape): HandleHole[] => HANDLE_SHAPE_DEF[shape].holes.map(([x, y], i) => ({ id: newHandleHoleId(i), x, y, d: 5, depth: 0 }));
+export function normalizeHandle(raw: Partial<Handle> & { id: string }): Handle {
+  const shape: HandleShape = HANDLE_SHAPES.includes(raw.shape as HandleShape) ? raw.shape as HandleShape : 'bar', def = HANDLE_SHAPE_DEF[shape];
+  const kind: HandleKind = raw.kind === 'model' ? 'model' : 'rep', sz = Array.isArray(raw.size) ? raw.size : def.size;
+  const holes = (Array.isArray(raw.holes) ? raw.holes : handleHolesOf(shape)).slice(0, HANDLE_HOLE_MAX).map((h, i) => ({
+    id: typeof h?.id === 'string' && h.id ? h.id : newHandleHoleId(i), x: round1(num(h?.x, 0, -3000, 3000)), y: round1(num(h?.y, 0, -3000, 3000)), d: round1(num(h?.d, 5, 0.5, 60)), depth: round1(num(h?.depth, 0, 0, 100)),
+  }));
+  return {
+    id: raw.id, name: typeof raw.name === 'string' && raw.name.trim() ? raw.name.trim() : kind === 'model' ? 'Handle' : HANDLE_SHAPE_LABEL[shape], kind, shape,
+    size: [round1(num(sz[0], def.size[0], 4, 3000)), round1(num(sz[1], def.size[1], 2, 600)), round1(num(sz[2], def.size[2], 2, 400))],
+    modelId: kind === 'model' ? raw.modelId ?? null : null, out: raw.out === 'x' || raw.out === 'z' ? raw.out : 'y', flip: !!raw.flip || undefined, swap: !!raw.swap || undefined,
+    holes, layerId: raw.layerId ?? null, isDefault: !!raw.isDefault || undefined, createdAt: raw.createdAt ?? Date.now(), ...(raw.updatedAt ? { updatedAt: raw.updatedAt } : {}),
+    ...txt('brand', raw.brand), ...txt('code', raw.code), ...txt('note', raw.note),
+  };
+}
+export function nextHandleName(base: string, list = useAppStore.getState().handles): string {
+  const names = new Set(list.map(h => h.name));
+  if (!names.has(base)) return base;
+  for (let i = 2; ; i++) if (!names.has(`${base} ${i}`)) return `${base} ${i}`;
+}
+export const newHandle = (kind: HandleKind, shape: HandleShape = 'bar'): Handle =>
+  normalizeHandle({ id: genId('handle'), kind, shape, name: nextHandleName(kind === 'model' ? 'Handle' : HANDLE_SHAPE_LABEL[shape]), size: HANDLE_SHAPE_DEF[shape].size, holes: handleHolesOf(shape), createdAt: Date.now() });
+/** Tip / biçim değişince ölçü ve delikler o biçimin olağanına döner (kendi modelinde delikler kalır). */
+export const handleWithKind = (h: Handle, kind: HandleKind): Handle => normalizeHandle({ ...h, kind, modelId: kind === 'model' ? h.modelId : null });
+export const handleWithShape = (h: Handle, shape: HandleShape): Handle =>
+  normalizeHandle({ ...h, shape, size: HANDLE_SHAPE_DEF[shape].size, holes: handleHolesOf(shape), name: h.name === HANDLE_SHAPE_LABEL[h.shape] ? nextHandleName(HANDLE_SHAPE_LABEL[shape]) : h.name });
+type ModelSizes = Array<{ id: string; size: Vec3 }>;
+/** Kendi modelinde eksenler: [boy, en, dışarı] hangi model ekseni + dışarı yönü ters mi. Boy = kalan iki eksenden uzun olanı (`swap` yer değiştirir). */
+function handleAxes(h: Pick<Handle, 'out' | 'swap'>, size: Vec3): [Ax, Ax, Ax] {
+  const c: Ax = h.out === 'x' ? 0 : h.out === 'z' ? 2 : 1, rest = ([0, 1, 2] as Ax[]).filter(i => i !== c), long = size[rest[0]] >= size[rest[1]] ? 0 : 1, a = rest[h.swap ? 1 - long : long], b = rest[h.swap ? long : 1 - long];
+  return [a, b, c];
+}
+/** Kulpun ölçüsü: [boy, en, kapaktan çıkıntı] (mm). Kendi modelinde içe aktarılan dosyanın ölçüsünden; dosya yoksa temsili ölçü. */
+export function handleExtent(h: Handle, models: ModelSizes = useAppStore.getState().accessoryModels): [number, number, number] {
+  const m = h.kind === 'model' && h.modelId ? models.find(x => x.id === h.modelId) : undefined;
+  if (!m) return h.size;
+  const [a, b, c] = handleAxes(h, m.size);
+  return [m.size[a], m.size[b], m.size[c]];
+}
+/** İçe aktarılan (normalize: XZ ortada, taban y = 0) model → kulp çerçevesi (ortası orijinde, kapağa oturan yüzü z = 0). */
+export function handleModelMatrix(h: Pick<Handle, 'out' | 'swap' | 'flip'>, size: Vec3): THREE.Matrix4 {
+  const [a, b, c] = handleAxes(h, size), ctr: Vec3 = [0, size[1] / 2, 0], sc = h.flip ? -1 : 1, e = (i: Ax, k: number) => { const v: Vec3 = [0, 0, 0]; v[i] = k; return new THREE.Vector3(...v); };
+  // satırlar: x' = a ekseni · y' = b ekseni (sağ el kalsın diye işareti ayarlanır) · z' = ±c ekseni
+  const X = e(a, 1), Z = e(c, sc), Y = new THREE.Vector3().crossVectors(Z, X), sb = Y.getComponent(b) >= 0 ? 1 : -1;
+  const m = new THREE.Matrix4().set(
+    X.x, X.y, X.z, -ctr[a],
+    Y.x, Y.y, Y.z, -sb * ctr[b],
+    Z.x, Z.y, Z.z, -sc * ctr[c] + size[c] / 2,
+    0, 0, 0, 1);
+  return m;
+}
+/** Deliklerin kulp çerçevesindeki YERLERİ: 1. delik girildiği gibi (kulpun ortasından), sonrakiler 1. deliğe eklenerek. */
+export function handleHolesAbs(h: Pick<Handle, 'holes'>): HandleHole[] {
+  const f = h.holes[0];
+  return h.holes.map((x, i) => (i === 0 || !f ? x : { ...x, x: round1(f.x + x.x), y: round1(f.y + x.y) }));
+}
+export const handleSummary = (h: Handle, models?: ModelSizes): string => {
+  const [L, W, P] = handleExtent(h, models), abs = handleHolesAbs(h), span = abs.length > 1 ? round1(Math.hypot(abs[abs.length - 1].x - abs[0].x, abs[abs.length - 1].y - abs[0].y)) : 0;
+  return `${round1(L)} × ${round1(W)} × ${round1(P)} mm · ${abs.length ? `${abs.length} hole${abs.length === 1 ? '' : 's'}${span ? ` · ${span} mm apart` : ''}` : 'no holes'}`;
+};
+const _handleGeo = new Map<string, THREE.BufferGeometry>();
+/** TEMSİLİ kulbun ağı (kulp çerçevesinde): çubuk = iki ayak + yuvarlak boru · köprü = iki ayak + yassı köprü · düğme = sap + baş. Ayaklar deliklerin üstünde. */
+export function handleRepMesh(h: Pick<Handle, 'shape' | 'size' | 'holes'>): THREE.BufferGeometry {
+  const [L, W, P] = h.size, abs = handleHolesAbs(h), key = `${h.shape}|${L}|${W}|${P}|${abs.map(a => `${a.x},${a.y}`).join(';')}`;
+  const hit = _handleGeo.get(key); if (hit) return hit;
+  const box = (x0: number, x1: number, y0: number, y1: number, z0: number, z1: number) => { const g = new THREE.BoxGeometry(Math.max(0.2, x1 - x0), Math.max(0.2, y1 - y0), Math.max(0.2, z1 - z0)).toNonIndexed(); g.translate((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2); return tidy(g, false); };
+  const posts: Array<[number, number]> = abs.length >= 2 ? [[abs[0].x, abs[0].y], [abs[abs.length - 1].x, abs[abs.length - 1].y]] : [[-L * 0.34, 0], [L * 0.34, 0]];
+  const parts: THREE.BufferGeometry[] = [];
+  if (h.shape === 'knob') {
+    const r = Math.max(L, W) / 2, at: [number, number] = abs[0] ? [abs[0].x, abs[0].y] : [0, 0];
+    parts.push(cyl([at[0], at[1], 0], [at[0], at[1], P * 0.55], Math.max(2, r * 0.42), 28), cyl([at[0], at[1], P * 0.5], [at[0], at[1], P], r, 36));
+  } else if (h.shape === 'bar') {
+    const r = W / 2, zc = Math.max(r, P - r);
+    for (const [x, y] of posts) parts.push(cyl([x, y, 0], [x, y, zc], Math.max(2, r * 0.72), 20));
+    parts.push(cyl([-L / 2, 0, zc], [L / 2, 0, zc], r, 28));
+  } else {
+    const t = Math.min(P * 0.4, Math.max(4, W * 0.7));
+    for (const [x, y] of posts) parts.push(box(x - W / 2, x + W / 2, y - W / 2, y + W / 2, 0, P - t));
+    parts.push(box(-L / 2, L / 2, -W / 2, W / 2, P - t, P));
+  }
+  const g = join(parts) ?? new THREE.BufferGeometry();
+  parts.forEach(x => x.dispose());
+  _handleGeo.set(key, g);
+  return g;
+}
+
+/* ───────── KÜTÜPHANE ───────── */
+export const defaultHandle = (st: Pick<St, 'handles'> = useAppStore.getState()): Handle | null => st.handles.find(h => h.isDefault) ?? null;
+export function saveHandles(list: Handle[]): Promise<void> {
+  useAppStore.getState().setHandles(list);
+  return libraryPut('settings', { id: HANDLES_ID, list });
+}
+export function saveHandle(h: Handle): Promise<void> {
+  const list = useAppStore.getState().handles, next = { ...normalizeHandle(h), updatedAt: Date.now() };
+  const merged = list.some(x => x.id === h.id) ? list.map(x => (x.id === h.id ? next : x)) : [...list, next];
+  return saveHandles(next.isDefault ? merged.map(x => (x.id === next.id ? x : { ...x, isDefault: undefined })) : merged);
+}
+/** Yıldız: aynı kulpa ikinci kez basılırsa kalkar (yıldızlı kulp yok = kapaklar kulpsuz başlar). */
+export const setDefaultHandle = (id: string): Promise<void> =>
+  saveHandles(useAppStore.getState().handles.map(h => ({ ...h, isDefault: h.id === id && !h.isDefault ? true : undefined })));
+export const deleteHandle = (id: string): Promise<void> => saveHandles(useAppStore.getState().handles.filter(h => h.id !== id));
+export function duplicateHandle(id: string): Promise<void> {
+  const list = useAppStore.getState().handles, src = list.find(h => h.id === id);
+  if (!src) return Promise.resolve();
+  return saveHandles([...list, normalizeHandle({ ...clone(src), id: genId('handle'), name: nextHandleName(`${src.name} copy`, list), isDefault: false, createdAt: Date.now(), updatedAt: Date.now() })]);
+}
+export const handleUseCount = (id: string, groups = useAppStore.getState().doorGroups): number =>
+  groups.filter(g => g.handleId === id || Object.values(g.handles ?? {}).some(s => s.handleId === id)).length;
+
+const normRule = (raw: Partial<HandleRule> | undefined, d: HandleRule): HandleRule => ({
+  orient: raw?.orient === 'v' || raw?.orient === 'h' ? raw.orient : d.orient, near: raw?.near === 'edge' || raw?.near === 'middle' ? raw.near : d.near,
+  edgeGap: round1(num(raw?.edgeGap, d.edgeGap, 0, 3000)), at: raw?.at === 'a' || raw?.at === 'm' || raw?.at === 'b' || raw?.at === 'auto' ? raw.at : d.at, endGap: round1(num(raw?.endGap, d.endGap, 0, 3000)),
+});
+export function normalizeHandlePlace(raw: Partial<HandlePlace> & { id: string }): HandlePlace {
+  const r = (raw.rules ?? {}) as Partial<Record<HandleCat, Partial<HandleRule>>>;
+  return {
+    id: raw.id, name: typeof raw.name === 'string' && raw.name.trim() ? raw.name.trim() : 'Handle position', isDefault: !!raw.isDefault || undefined, createdAt: raw.createdAt ?? Date.now(),
+    ...(raw.updatedAt ? { updatedAt: raw.updatedAt } : {}),
+    rules: { door: normRule(r.door, HANDLE_RULE_DEF.door), flap: normRule(r.flap, HANDLE_RULE_DEF.flap), drawer: normRule(r.drawer, HANDLE_RULE_DEF.drawer) },
+  };
+}
+export const newHandlePlace = (list = useAppStore.getState().handlePlaces): HandlePlace => {
+  const names = new Set(list.map(p => p.name)); let name = 'Handle position';
+  for (let i = 2; names.has(name); i++) name = `Handle position ${i}`;
+  return normalizeHandlePlace({ id: genId('hplace'), name, isDefault: !list.length, createdAt: Date.now() });
+};
+export const defaultHandlePlace = (st: Pick<St, 'handlePlaces'> = useAppStore.getState()): HandlePlace | null => st.handlePlaces.find(p => p.isDefault) ?? st.handlePlaces[0] ?? null;
+export function saveHandlePlaces(list: HandlePlace[]): Promise<void> {
+  useAppStore.getState().setHandlePlaces(list);
+  return libraryPut('settings', { id: HANDLE_PLACES_ID, list });
+}
+export function saveHandlePlace(p: HandlePlace): Promise<void> {
+  const list = useAppStore.getState().handlePlaces, next = { ...normalizeHandlePlace(p), updatedAt: Date.now() };
+  const merged = list.some(x => x.id === p.id) ? list.map(x => (x.id === p.id ? next : x)) : [...list, next];
+  return saveHandlePlaces(next.isDefault ? merged.map(x => (x.id === next.id ? x : { ...x, isDefault: undefined })) : merged);
+}
+export const setDefaultHandlePlace = (id: string): Promise<void> => saveHandlePlaces(useAppStore.getState().handlePlaces.map(p => ({ ...p, isDefault: p.id === id || undefined })));
+export const deleteHandlePlace = (id: string): Promise<void> => saveHandlePlaces(useAppStore.getState().handlePlaces.filter(p => p.id !== id));
+export function duplicateHandlePlace(id: string): Promise<void> {
+  const list = useAppStore.getState().handlePlaces, src = list.find(p => p.id === id);
+  if (!src) return Promise.resolve();
+  return saveHandlePlaces([...list, normalizeHandlePlace({ ...clone(src), id: genId('hplace'), name: `${src.name} copy`, isDefault: false, createdAt: Date.now(), updatedAt: Date.now() })]);
+}
+export const handlePlaceUseCount = (id: string, groups = useAppStore.getState().doorGroups): number => groups.filter(g => g.handlePlaceId === id).length;
+/** KÜTÜPHANE AÇILIŞI: kayıt hiç yoksa üç temsili kulp (hiçbiri yıldızlı değil) + bir yer şablonu gelir. */
+export async function loadHandleLibrary(rec: { list?: Handle[] } | undefined, placeRec: { list?: HandlePlace[] } | undefined): Promise<void> {
+  const st = useAppStore.getState();
+  if (Array.isArray(rec?.list)) st.setHandles(rec!.list!.filter(h => h && h.id).map(normalizeHandle));
+  else await saveHandles(HANDLE_SHAPES.map((shape, i) => normalizeHandle({ id: `handle-std-${shape}`, kind: 'rep', shape, name: `${HANDLE_SHAPE_LABEL[shape]} handle (sample)`.replace('Knob handle', 'Knob'), createdAt: Date.now() + i })));
+  if (Array.isArray(placeRec?.list) && placeRec!.list!.length) st.setHandlePlaces(placeRec!.list!.filter(p => p && p.id).map(normalizeHandlePlace));
+  else await saveHandlePlaces([normalizeHandlePlace({ id: 'hplace-std', name: 'Standard', isDefault: true, createdAt: Date.now() })]);
+}
+
+/* ───────── ÇÖZÜM ───────── */
+export interface HandleHoleAt { id: string; /** kapağın DIŞ yüzünde (gövde-yerel) */ center: Vec3; /** ekranda, kapağın sol-alt köşesinden */ sx: number; sy: number; d: number; depth: number; ok: boolean }
+export interface HandleDoor {
+  key: string; groupId: string; leafId: string; leaf: number; vfId: string; panelId: string; num: number; type: DoorType; cat: HandleCat; box: CavityBox;
+  /** kapak ekseni + dışa yön · ekranda SAĞA (ua · us) ve YUKARI (va · vs) */ na: Ax; ns: Sg; ua: Ax; us: Sg; va: Ax; vs: Sg;
+  width: number; height: number; thickness: number; /** serbest (menteşesiz) kenar ekranda; çekmecede üst */ free: 'L' | 'R' | 'T' | 'B';
+  handle: Handle | null; place: HandlePlace | null; /** elle ayar işlenmiş kural · `at` (auto çözülmüş) */ rule: HandleRule; at: 'a' | 'm' | 'b';
+  spec: DoorHandleSpec | undefined; custom: boolean; off: boolean;
+  /** kulpun ekrandaki ortası (kapağın sol-alt köşesinden) · ekrandaki eni / boyu · kapaktan çıkıntı */ cx: number; cy: number; ex: number; ey: number; out: number;
+  holes: HandleHoleAt[]; notes: string[]; error: string | null;
+}
+let _handleMemo: { key: unknown[]; map: Map<string, HandleDoor[]> } | null = null;
+/** Gövdenin kulp alabilen kapaklarının çözümü (üye sırasıyla). Depo dizileri değişmedikçe aynı sonuç döner. */
+export function bodyHandles(shapeId: string, st: St = useAppStore.getState()): HandleDoor[] {
+  const key = [st.shapes, st.doorGroups, st.handles, st.handlePlaces, st.accessoryModels];
+  if (!_handleMemo || _handleMemo.key.some((x, i) => x !== key[i])) _handleMemo = { key, map: new Map() };
+  let out = _handleMemo.map.get(shapeId);
+  if (!out) { out = solveHandles(shapeId, st); _handleMemo.map.set(shapeId, out); }
+  return out;
+}
+export const groupHandles = (g: Pick<DoorGroup, 'id' | 'shapeId'>, st: St = useAppStore.getState()): HandleDoor[] => bodyHandles(g.shapeId, st).filter(d => d.groupId === g.id);
+const HANDLE_CAT_OF: Partial<Record<DoorType, HandleCat>> = { left: 'door', right: 'door', double: 'door', up: 'flap', fold: 'flap', down: 'flap', drawer: 'drawer' };
+function solveHandles(shapeId: string, st: St): HandleDoor[] {
+  const groups = st.doorGroups.filter(g => g.shapeId === shapeId && !g.bay), parent = groups.length ? shapeById(shapeId, st.shapes) : undefined;
+  if (!parent) return [];
+  const out: HandleDoor[] = [], defHandle = defaultHandle(st), defPlace = defaultHandlePlace(st), floor = parent.position?.[1] ?? 0;
+  for (const g of groups) {
+    const { u, v } = planeAxes(g.axis), ua = u as Ax, va = v as Ax, na = g.axis as Ax, ns = g.side as Sg;
+    // ekranda SOL ucun u yönü ve ÜST ucun v yönü — hingeSideOf / hingeScreen ile aynı sözleşme
+    const L: Sg = (g.axis === 2 && g.side < 0) || (g.axis === 0 && g.side > 0) ? 1 : -1, us = -L as Sg, vs: Sg = g.axis === 1 && g.side > 0 ? -1 : 1;
+    const place = (g.handlePlaceId ? st.handlePlaces.find(p => p.id === g.handlePlaceId) : undefined) ?? defPlace;
+    const gHandle = g.handleId === null ? null : (g.handleId ? st.handles.find(h => h.id === g.handleId) : undefined) ?? defHandle;
+    let i = 0;
+    for (const leaf of doorLeaves(g.tree)) {
+      const n = doorLeafMembers(leaf.type), first = i, cat = HANDLE_CAT_OF[leaf.type];
+      i += n;
+      if (!cat) continue;
+      for (let k = 0; k < n; k++) {
+        if (leaf.type === 'fold' && k === 0) continue;   // katlanır kapakta kulp alt kanatta
+        const vfId = g.memberVfIds[first + k], panel = vfId ? panelOfVf(vfId, st.shapes) : undefined, box = panel ? panelLocalBox(panel, parent) : null;
+        if (!vfId || !panel || !box) continue;
+        const hs = hingeSideOf(g, leaf.type, k), key = hingeKey(leaf.id, k), spec = g.handles?.[key];
+        const free: HandleDoor['free'] = !hs ? 'T' : hs.along === 'u' ? (hs.sign === -us ? 'R' : 'L') : hs.sign === vs ? 'B' : 'T';
+        const width = round1(box.max[ua] - box.min[ua]), height = round1(box.max[va] - box.min[va]), thickness = round1(box.max[na] - box.min[na]);
+        const handle = (spec?.handleId ? st.handles.find(h => h.id === spec.handleId) : undefined) ?? gHandle, off = g.handleId === null && !spec?.handleId ? true : !!spec?.off;
+        const base = place?.rules[cat] ?? HANDLE_RULE_DEF[cat];
+        const rule: HandleRule = { orient: spec?.orient ?? base.orient, near: spec?.near ?? base.near, edgeGap: spec?.edgeGap ?? base.edgeGap, at: spec?.at ?? base.at, endGap: spec?.endGap ?? base.endGap };
+        // auto: düşey kapakta yerden yüksekliğe göre — boy kapak ortada · üst dolap (alt kenarı 1000'in üstünde) altta · öbürleri üstte
+        const at: HandleDoor['at'] = rule.at !== 'auto' ? rule.at : cat !== 'door' || va !== 1 ? 'm' : height >= 1300 ? 'm' : floor + box.min[1] >= 1000 ? 'b' : 'a';
+        const custom = !!spec && (!!spec.off || spec.handleId != null || spec.orient != null || spec.near != null || spec.edgeGap != null || spec.at != null || spec.endGap != null);
+        const d: HandleDoor = { key, groupId: g.id, leafId: leaf.id, leaf: k, vfId, panelId: panel.id, num: first + k + 1, type: leaf.type, cat, box, na, ns, ua, us, va, vs, width, height, thickness, free,
+          handle: handle ?? null, place, rule, at, spec, custom, off, cx: width / 2, cy: height / 2, ex: 0, ey: 0, out: 0, holes: [], notes: [], error: null };
+        if (!off && handle) placeHandle(d, handle, st);
+        out.push(d);
+      }
+    }
+  }
+  return out;
+}
+/** Ekran noktası (kapağın sol-alt köşesinden mm) → gövde-yerel nokta, kapağın DIŞ yüzünde. */
+const handlePoint = (d: Pick<HandleDoor, 'box' | 'na' | 'ns' | 'ua' | 'us' | 'va' | 'vs'>, sx: number, sy: number): Vec3 => {
+  const p: Vec3 = [0, 0, 0];
+  p[d.ua] = d.us > 0 ? d.box.min[d.ua] + sx : d.box.max[d.ua] - sx; p[d.va] = d.vs > 0 ? d.box.min[d.va] + sy : d.box.max[d.va] - sy; p[d.na] = d.ns > 0 ? d.box.max[d.na] : d.box.min[d.na];
+  return p;
+};
+type HandleFree = HandleDoor['free'];
+/** KURAL → YER: kulpun ekrandaki ortası ve ölçüsü (kapağın sol-alt köşesinden mm). Serbest kenar yanda (L / R) ise `at` düşeydir (a = üst · b = alt),
+ *  üstte / altta ise yataydır (a = sol · b = sağ). Mesafeler kapak kenarından kulpun en yakın kenarına. Şablon resimleri de bunu çağırır. */
+export function handleSpot(free: HandleFree, r: Pick<HandleRule, 'orient' | 'near' | 'edgeGap' | 'endGap'>, at: 'a' | 'm' | 'b', Wd: number, Hd: number, L: number, W: number): { cx: number; cy: number; ex: number; ey: number } {
+  const vert = r.orient === 'v', ex = vert ? W : L, ey = vert ? L : W;
+  let cx: number, cy: number;
+  if (free === 'L' || free === 'R') {
+    cx = r.near === 'middle' ? Wd / 2 : free === 'R' ? Wd - r.edgeGap - ex / 2 : r.edgeGap + ex / 2;
+    cy = at === 'm' ? Hd / 2 : at === 'a' ? Hd - r.endGap - ey / 2 : r.endGap + ey / 2;
+  } else {
+    cy = r.near === 'middle' ? Hd / 2 : free === 'T' ? Hd - r.edgeGap - ey / 2 : r.edgeGap + ey / 2;
+    cx = at === 'm' ? Wd / 2 : at === 'a' ? r.endGap + ex / 2 : Wd - r.endGap - ex / 2;
+  }
+  return { cx, cy, ex, ey };
+}
+/** YER → KURAL (kulp resimde sürüklenince): ortaya `snap` mm'den yakınsa "orta", değilse yakın olduğu uçtan mesafe. */
+export function handleRuleAt(free: HandleFree, cx: number, cy: number, ex: number, ey: number, Wd: number, Hd: number, snap = 8): Pick<HandleRule, 'near' | 'edgeGap' | 'at' | 'endGap'> {
+  const side = free === 'L' || free === 'R', across = side ? cx : cy, eA = side ? ex : ey, lenA = side ? Wd : Hd, pos = side ? cy : cx, eB = side ? ey : ex, lenB = side ? Hd : Wd;
+  const fromMin = free === 'L' || free === 'B', mid = Math.abs(across - lenA / 2) <= snap;
+  const edgeGap = Math.max(0, round1(fromMin ? across - eA / 2 : lenA - across - eA / 2));
+  // boyunca: yanda a = üst (büyük uç), üstte / altta a = sol (küçük uç)
+  const high = pos > lenB / 2, at: 'a' | 'm' | 'b' = Math.abs(pos - lenB / 2) <= snap ? 'm' : side ? (high ? 'a' : 'b') : high ? 'b' : 'a';
+  const endGap = Math.max(0, round1(high ? lenB - pos - eB / 2 : pos - eB / 2));
+  return { near: mid ? 'middle' : 'edge', ...(mid ? {} : { edgeGap }), at, ...(at === 'm' ? {} : { endGap }) } as Pick<HandleRule, 'near' | 'edgeGap' | 'at' | 'endGap'>;
+}
+function placeHandle(d: HandleDoor, h: Handle, st: St): void {
+  const [L, W, P] = handleExtent(h, st.accessoryModels), r = d.rule, vert = r.orient === 'v', Wd = d.width, Hd = d.height;
+  const { cx, cy, ex, ey } = handleSpot(d.free, r, d.at, Wd, Hd, L, W);
+  d.cx = round1(cx); d.cy = round1(cy); d.ex = round1(ex); d.ey = round1(ey); d.out = round1(P);
+  if (h.kind === 'model' && !h.modelId) { d.error = 'This handle has no model yet — load one under Accessories › Handles'; return; }
+  if (cx - ex / 2 < 1 || cx + ex / 2 > Wd - 1 || cy - ey / 2 < 1 || cy + ey / 2 > Hd - 1) { d.error = `The handle (${round1(ex)} × ${round1(ey)} mm) does not fit there on this ${round1(Wd)} × ${round1(Hd)} mm door — change its place or choose a shorter one`; return; }
+  // kulp çerçevesi ekranda: yatay kulpta x → sağa, y → yukarı · dik kulpta x → yukarı, y → sola
+  for (const x of handleHolesAbs(h)) {
+    const sx = cx + (vert ? -x.y : x.x), sy = cy + (vert ? x.x : x.y), m = x.d / 2 + 1, ok = sx >= m && sx <= Wd - m && sy >= m && sy <= Hd - m;
+    d.holes.push({ id: x.id, center: handlePoint(d, sx, sy), sx: round1(sx), sy: round1(sy), d: x.d, depth: x.depth > 0 ? Math.min(x.depth, d.thickness) : 0, ok });
+    if (!ok) d.notes.push(`Hole ${d.holes.length} falls off the door`);
+  }
+  if (!h.holes.length) d.notes.push('This handle has no holes — nothing is drilled');
+  if (d.thickness > 3 && d.holes.some(x => x.depth > 0 && x.depth >= d.thickness)) d.notes.push('A blind hole is as deep as the door is thick');
+}
+/** Kulp çerçevesi → gövde-yerel (Matrix4, 16 sayı): orijin kulpun ortası, kapağın dış yüzünde. */
+export function handleMatrix(d: HandleDoor): number[] {
+  const U = new THREE.Vector3(), V = new THREE.Vector3(), N = new THREE.Vector3();
+  U.setComponent(d.ua, d.us); V.setComponent(d.va, d.vs); N.setComponent(d.na, d.ns);
+  const vert = d.rule.orient === 'v', X = vert ? V : U, Y = vert ? U.clone().negate() : V;
+  return new THREE.Matrix4().makeBasis(X, Y, N).setPosition(new THREE.Vector3(...handlePoint(d, d.cx, d.cy))).toArray();
+}
+export function handleTotals(doors: HandleDoor[]): { n: number; doors: number; bad: number } {
+  const live = doors.filter(d => !d.off && d.handle);
+  return { n: live.filter(d => !d.error).length, doors: doors.length, bad: live.filter(d => d.error || d.notes.length).length };
+}
+/** Kapak şemasındaki kulp işaretleri: kapak (`yaprak:kanat`) → kulpun ekrandaki kutusu, kapağın sol-alt köşesinden 0…1. */
+export function doorHandleMarks(g: DoorGroup, st: St = useAppStore.getState()): Record<string, { x0: number; y0: number; x1: number; y1: number; ok: boolean }> {
+  const out: Record<string, { x0: number; y0: number; x1: number; y1: number; ok: boolean }> = {};
+  for (const d of groupHandles(g, st)) {
+    if (d.off || !d.handle || !d.ex) continue;
+    const W = Math.max(1, d.width), H = Math.max(1, d.height);
+    out[d.key] = { x0: (d.cx - d.ex / 2) / W, x1: (d.cx + d.ex / 2) / W, y0: (d.cy - d.ey / 2) / H, y1: (d.cy + d.ey / 2) / H, ok: !d.error };
+  }
+  return out;
+}
+/** PanelEngine son geçişte sorar: bu kapağın kulp delikleri — kapağın DIŞ yüzünden içeri; derinlik 0 = boydan boya. */
+export function handleHoleCuttersFor(panel: { parameters?: Record<string, unknown> }, st: St = useAppStore.getState()): HoleCutter[] {
+  const pp = panel.parameters as { parentShapeId?: string; virtualFaceId?: string } | undefined;
+  if (!pp?.parentShapeId || !pp.virtualFaceId || !st.doorGroups.length || !st.handles.length) return [];
+  const out: HoleCutter[] = [];
+  for (const d of bodyHandles(pp.parentShapeId, st)) {
+    if (d.vfId !== pp.virtualFaceId || d.off || d.error || !d.handle) continue;
+    const dir: Vec3 = [0, 0, 0]; dir[d.na] = -d.ns;
+    for (const x of d.holes) if (x.ok) out.push(holeCutterOf({ center: x.center, dir, radius: Math.max(0.25, x.d / 2), depth: x.depth > 0 ? x.depth : d.thickness + HOLE_MOUTH }, [0, 0, 0], `hd:${d.groupId}:${d.key}:${x.id}`,
+      { kind: 'handle', doorGroupId: d.groupId, leafId: d.leafId, handleId: d.handle.id }));
+  }
+  return out;
+}
+
+/* ───────── KAPAK ÖZELİNDE AYAR ───────── */
+/** Kapak grubunun kulpu: kimlik · `null` = kulp yok · `undefined` = kütüphanenin yıldızlı kulpu. Yer şablonu aynı yolla (`null` = yıldızlı şablon). */
+export function setGroupHandle(groupId: string, patch: { handleId?: string | null | undefined; handlePlaceId?: string | null }): void {
+  const st = useAppStore.getState(), g = st.doorGroups.find(x => x.id === groupId); if (!g) return;
+  const next = { ...g };
+  if ('handleId' in patch) { if (patch.handleId === undefined) delete next.handleId; else next.handleId = patch.handleId; }
+  if ('handlePlaceId' in patch) { if (!patch.handlePlaceId) delete next.handlePlaceId; else next.handlePlaceId = patch.handlePlaceId; }
+  useAppStore.setState({ doorGroups: st.doorGroups.map(x => (x.id === groupId ? next : x)) });
+}
+type HandleRef = Pick<HandleDoor, 'groupId' | 'key'>;
+function writeHandleSpec(groupId: string, key: string, fn: (s: DoorHandleSpec) => DoorHandleSpec | null): void {
+  const st = useAppStore.getState(), g = st.doorGroups.find(x => x.id === groupId); if (!g) return;
+  const map = { ...(g.handles ?? {}) }, next = fn({ ...(map[key] ?? {}) });
+  const clean = next ? Object.fromEntries(Object.entries(next).filter(([, v]) => v !== undefined && v !== false)) as DoorHandleSpec : null;
+  if (!clean || !Object.keys(clean).length) delete map[key]; else map[key] = clean;
+  st.updateDoorGroup(groupId, { handles: Object.keys(map).length ? map : undefined });
+}
+/** Kapağın elle ayarını siler: kulp ve yeri yeniden karttan / şablondan gelir. */
+export const resetDoorHandle = (d: HandleRef): void => writeHandleSpec(d.groupId, d.key, () => null);
+export const setDoorHandleOff = (d: HandleRef, off: boolean): void => writeHandleSpec(d.groupId, d.key, s => ({ ...s, off: off || undefined }));
+export const setDoorHandleModel = (d: HandleRef, handleId: string | null): void => writeHandleSpec(d.groupId, d.key, s => ({ ...s, handleId: handleId ?? undefined }));
+/** Yer kuralının alanları (yalnız verilenler elle ayara yazılır; şablondakiyle aynı olan alan silinir). */
+export function setDoorHandleRule(d: HandleDoor, patch: Partial<HandleRule>): void {
+  const base = d.place?.rules[d.cat] ?? HANDLE_RULE_DEF[d.cat];
+  writeHandleSpec(d.groupId, d.key, s => {
+    const next: DoorHandleSpec = { ...s, ...patch };
+    for (const k of Object.keys(patch) as Array<keyof HandleRule>) if (next[k] === base[k]) delete next[k];
+    return next;
+  });
+}
+export function openHandlePanel(g: Pick<DoorGroup, 'id' | 'shapeId'>, label?: string, pick?: string | null): void {
+  const st = useAppStore.getState(), doors = groupHandles(g, st);
+  st.setHandleFit({ shapeId: g.shapeId, groupId: g.id, label, pick: pick ?? doors[0]?.key ?? null });
 }

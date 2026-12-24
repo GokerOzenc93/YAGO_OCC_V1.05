@@ -206,6 +206,12 @@ export interface DoorGroup {
   /** KALKAR KAPAK MEKANİZMASI — yaprak başına ELLE ayar (anahtar = yaprak kimliği); kaydı olmayan kalkar / katlanır kapak kütüphanenin o tipe
    *  varsayılan mekanizmasıyla gelir (HingeService › bodyLifts). */
   lifts?: Record<string, DoorLiftSpec>;
+  /** KULP (HingeService › KULPLAR): alan yok = kütüphanenin YILDIZLI kulpu (yıldızlı kulp yoksa kulpsuz) · kimlik = o kulp · null = kulp yok. */
+  handleId?: string | null;
+  /** KULP YERİ ŞABLONU: alan yok / null = kütüphanenin yıldızlı şablonu. */
+  handlePlaceId?: string | null;
+  /** Kapak başına ELLE kulp ayarı: anahtar `${yaprak}:${kanat}`; kaydı olmayan kapak şablondan gelir. */
+  handles?: Record<string, DoorHandleSpec>;
   /** İÇ ÇEKMECE BÖLMESİ (DrawerService.placeDrawerBay): bu grup bölmenin çekmece önleridir (klapa); ayar + bölmeyi kuran parça grupları
    *  (dikme / kapama / ilave kabin panelleri) + hacmin çıpası (yeniden kurulumda aynı hacim bulunur). */
   bay?: { config: DrawerBayConfig; partGroupIds: string[]; seed: [number, number, number]; arrow: { axis: 0 | 1 | 2; facing: 1 | -1 }; axis: 0 | 1 | 2; /** seçilen hacmin kutusu (gövde-yerel) */ box: CavityBox;
@@ -541,7 +547,7 @@ export const panelEdgeOf = (cfg: QuickBodyConfig, key: QuickBodyPanelKey, dir: P
 /* ───────── AKSESUAR KÜTÜPHANESİ (AccessoryService) ───────── */
 export type AccessoryUnit = 'mm' | 'cm' | 'm' | 'in';
 /** 'panelTypes' = Panel rules: kenar bandı + bağlayıcı kuralları tek ekranda (eski ayrı 'edgeBands' ekranı bununla birleşti). */
-export type AccessoryCategory = 'legs' | 'legLayouts' | 'rails' | 'hinges' | 'hingeSets' | 'lifts' | 'hangers' | 'layers' | 'connectors' | 'layouts' | 'panelTypes' | 'drawerBoxes';
+export type AccessoryCategory = 'legs' | 'legLayouts' | 'rails' | 'hinges' | 'hingeSets' | 'lifts' | 'handles' | 'hangers' | 'layers' | 'connectors' | 'layouts' | 'panelTypes' | 'drawerBoxes';
 /** Aksesuar katmanı: kütüphane geneli liste; parça `layerId` ile bağlanır, katman rengi parçayı boyar. */
 export interface AccessoryLayer { id: string; name: string; color: string; createdAt: number }
 /** Delik (genel): aksesuar çerçevesinde silindir. `dir` delme yönü, `pos` ağız merkezi, `diameter` / `depth` mm.
@@ -1079,6 +1085,34 @@ export interface Lift {
 export interface DoorLiftSpec { off?: boolean; liftId?: string; count?: 1 | 2; side?: 'left' | 'right'; hinge?: LiftHingeMode }
 /** KALKAR PANELİ (kapak kartının sağından açılır): `pick` = üzerinde çalışılan yaprak. */
 export interface LiftFit { shapeId: string; groupId: string; label?: string; pick: string | null }
+/* ───────── KULPLAR (HingeService › KULPLAR · Accessories › Handles) ─────────
+   KULP = model + KAPAĞA açılan delikler. Model iki tip: 'rep' = TEMSİLİ (çubuk · köprü · düğme; yalnız ölçüler) · 'model' = KENDİ MODELİ (DWG / DXF /
+   STL / STEP …). Kulp çerçevesi: x = kulpun BOYU, y = ENİ, z = kapaktan DIŞARI; orijin kulpun kapağa oturan yüzünün ortası.
+   DELİKLER o yüzde: 1. delik BAŞVURU'dur (x, y kulpun ortasından), sonraki delikler 1. DELİKTEN ölçülür (ör. 128 mm aks). Ø · derinlik (0 = boydan boya).
+   KULP YERİ ŞABLONU (HandlePlace) kulptan BAĞIMSIZ ayrı kayıttır: kapak tipine göre kulp kapağın neresinde durur. Kulp her zaman menteşenin KARŞI
+   kenarına göre yerleşir (menteşe çözümüyle aynı `hingeSideOf`); çekmecede üst kenara göre. */
+export type HandleKind = 'rep' | 'model';
+export type HandleShape = 'bar' | 'bridge' | 'knob';
+export interface HandleHole { id: string; x: number; y: number; d: number; depth: number }
+export interface Handle {
+  id: string; name: string; kind: HandleKind; brand?: string; code?: string; note?: string; layerId?: string | null; createdAt: number; updatedAt?: number;
+  /** yıldızlı kulp: kulp seçilmemiş kapaklara kendiliğinden gelir (yıldızlı kulp yoksa kapaklar kulpsuz kalır) */ isDefault?: boolean;
+  /** temsili model: biçim + boy · en (düğmede çap) · kapaktan çıkıntı */ shape: HandleShape; size: [number, number, number];
+  /** kendi modeli: içe aktarılan dosya + duruşu — hangi model ekseni kapaktan DIŞARI bakar · ters · boy / en yer değiştirir */
+  modelId?: string | null; out?: 'x' | 'y' | 'z'; flip?: boolean; swap?: boolean;
+  holes: HandleHole[];
+}
+/** KULP YERİ KURALI (ekrandaki kapağa göre): `orient` kulp dik / yatay · `near` serbest kenarın dibinde (`edgeGap` mm içeride) ya da o yönde ortada ·
+ *  `at` serbest kenar BOYUNCA: a = üst / sol uç · m = orta · b = alt / sağ uç · auto = kapağın yerden yüksekliğine göre (alt dolap üstte, üst dolap
+ *  altta, boy kapak ortada); `endGap` o uçtan içeri. Mesafeler kapağın kenarından KULPUN en yakın kenarına. */
+export interface HandleRule { orient: 'v' | 'h'; near: 'edge' | 'middle'; edgeGap: number; at: 'a' | 'm' | 'b' | 'auto'; endGap: number }
+/** Kural hangi kapaklara: door = sol / sağ / çift kapak · flap = kalkar / katlanır / düşer kapak · drawer = çekmece önü. */
+export type HandleCat = 'door' | 'flap' | 'drawer';
+export interface HandlePlace { id: string; name: string; isDefault?: boolean; createdAt: number; updatedAt?: number; rules: Record<HandleCat, HandleRule> }
+/** Kapak özelinde elle ayar (olmayan şablondan / gruptan gelir): kulpsuz · başka kulp · yer kuralının değişen alanları. */
+export interface DoorHandleSpec extends Partial<HandleRule> { off?: boolean; handleId?: string }
+/** KULP PANELİ (kapak kartının sağından açılır): `pick` = üzerinde çalışılan kapak. */
+export interface HandleFit { shapeId: string; groupId: string; label?: string; pick: string | null }
 /* ───────── ASKI APARATI (HangerService · Accessories › Hangers) ─────────
    Dolabı duvara asan aparat; YAN PANEL ile ARKALIK arasındaki köşeye yerleşir (solda sol yan panel, sağda sağ yan panel).
    İKİ TİP — inner = İÇ: gövdesi dolabın içinde, arkalığın ÖNÜNDE durur; kancası arkalıktan geçer (arkalık KERTİLİR) ·
@@ -1342,6 +1376,8 @@ export interface AppState {
   liftFit: LiftFit | null; setLiftFit: (f: LiftFit | null) => void;
   /* ASKI APARATLARI: kütüphane (IndexedDB `settings`) · arkalık kartının yanındaki panel. */
   hangers: Hanger[]; setHangers: (list: Hanger[]) => void;
+  handles: Handle[]; handlePlaces: HandlePlace[]; setHandles: (list: Handle[]) => void; setHandlePlaces: (list: HandlePlace[]) => void;
+  handleFit: HandleFit | null; setHandleFit: (f: HandleFit | null) => void;
   hangerFit: HangerFit | null; setHangerFit: (f: HangerFit | null) => void;
   /* PANEL TİPLERİ + BAĞLAYICILAR (ConnectorService): kütüphane kaydı (IndexedDB), burada canlı kopya. */
   connectors: Connector[]; upsertConnector: (c: Connector) => void; removeConnector: (id: string) => void; setConnectors: (list: Connector[]) => void;
@@ -1729,7 +1765,7 @@ const pickModesOff = () => ({
   doorPickMode: false, doorPickCandidates: [], doorPickIndex: 0,
   backPickMode: false, backPickCandidates: [], backPickIndex: 0,
   plinthPickMode: false, plinthPickCandidates: [], plinthPickIndex: 0,
-  drawerFit: null, hingeFit: null, liftFit: null, hangerFit: null,
+  drawerFit: null, hingeFit: null, liftFit: null, hangerFit: null, handleFit: null,
 });
 /** Kimliğe göre ekle / değiştir (sıra korunur, yeni öğe sona). */
 const upsertById = <T extends { id: string }>(list: T[], item: T): T[] =>
@@ -1791,6 +1827,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       hingeFit: state.hingeFit?.shapeId === id ? null : state.hingeFit,
       liftFit: state.liftFit?.shapeId === id ? null : state.liftFit,
       hangerFit: state.hangerFit?.shapeId === id ? null : state.hangerFit,
+      handleFit: state.handleFit?.shapeId === id ? null : state.handleFit,
       shapes: state.shapes.filter(s => !all.has(s.id)),
       // Gövdeyle birlikte raf/dikme, kapak ve arkalık grupları da gider (üye VF'leri gövdeye bağlıdır).
       panelGroups: state.panelGroups.filter(g => g.shapeId !== id),
@@ -1995,6 +2032,9 @@ export const useAppStore = create<AppState>((set, get) => ({
   liftFit: null,
   setLiftFit: (f) => set((s) => ({ ...(f && !s.liftFit ? { ...pickModesOff(), ...NO_GROUP_SEL, selectedDoorGroupId: f.groupId } : {}), liftFit: f })),
   hangers: [], setHangers: (list) => set({ hangers: list }),
+  handles: [], handlePlaces: [], setHandles: (list) => set({ handles: list }), setHandlePlaces: (list) => set({ handlePlaces: list }),
+  handleFit: null,
+  setHandleFit: (f) => set((s) => ({ ...(f && !s.handleFit ? { ...pickModesOff(), ...NO_GROUP_SEL, selectedDoorGroupId: f.groupId } : {}), handleFit: f })),
   hangerFit: null,
   setHangerFit: (f) => set((s) => ({ ...(f && !s.hangerFit ? { ...pickModesOff(), ...NO_GROUP_SEL, selectedBackGroupId: f.groupId } : {}), hangerFit: f })),
   setDrawerStage: (r) => set((s) => {

@@ -40,7 +40,7 @@ import {
   bayDraftOf, bayFill, baySideOn, bayFrameOf, bayLayout, drawerFrontsOf, hostLeafOf, normalizeBay, pickDrawerFront, placeDrawerBay, searchFold, solveDrawerFit, solveDrawerUnit,
   bayCarcass, bayDrawerDefault, bayDrawerEstimate, railIsInner, bayDrawerOf, bayPartRows, drawerSamplesNeeded, ensureDrawerSamples, railFixedBoxH, bayGap, RAIL_TYPE_LABEL as DRAWER_RAIL_LABEL, removeDrawerBay,
 } from './DrawerService';
-import { doorHingeMarks } from './HingeService';
+import { doorHandleMarks, doorHingeMarks } from './HingeService';
 import {
   round1, localBboxOf, type ExtrudeStep, type TransformStep, updateExtrudeStep, updateTransformStep, deleteExtrudeStep, deleteTransformStep,
   type Pt, type LegFifth, autoLegPoints, edgeRoles, polyExtent, rectPoly, toFacing, vmid, listen, type NotchEnd, type NotchFaceKey, type NotchOpts,
@@ -4420,10 +4420,17 @@ export function AssemblyPanel({ drawerStep: DrawerStep, hingeStep: HingeStep, ha
   }, [drawerFit, selectedDoorGroupId, selectedShapeId, doorGroups]);
   // Menteşe paneli de kapak kartının yanında açılır ("Hinges" şeridi): aynı koşullarda kapanır. Şemadaki menteşe noktaları kütüphaneye bağlı.
   const { hingeFit } = useStoreFields('hingeFit', 'hinges', 'hingeSets');
+  useStoreFields('handles', 'handlePlaces', 'accessoryModels');   // kapak şemasındaki kulp işaretleri bunlara bağlı
   useEffect(() => {
     if (hingeFit && (selectedShapeId !== hingeFit.shapeId || !doorGroups.some(g => g.id === hingeFit.groupId) || (selectedDoorGroupId && selectedDoorGroupId !== hingeFit.groupId)))
       useAppStore.getState().setHingeFit(null);
   }, [hingeFit, selectedDoorGroupId, selectedShapeId, doorGroups]);
+  // Kulp paneli kapak kartının yanında açılır ("Handles" şeridi): gövde / kart değişince kapanır.
+  const { handleFit } = useStoreFields('handleFit');
+  useEffect(() => {
+    if (handleFit && (selectedShapeId !== handleFit.shapeId || !doorGroups.some(g => g.id === handleFit.groupId) || (selectedDoorGroupId && selectedDoorGroupId !== handleFit.groupId)))
+      useAppStore.getState().setHandleFit(null);
+  }, [handleFit, selectedDoorGroupId, selectedShapeId, doorGroups]);
   // Askı paneli arkalık kartının yanında açılır ("Hang" şeridi): gövde / kart değişince kapanır.
   const { hangerFit } = useStoreFields('hangerFit');
   useEffect(() => {
@@ -5328,7 +5335,7 @@ export function AssemblyPanel({ drawerStep: DrawerStep, hingeStep: HingeStep, ha
           {(() => {
             // Çekmece kapaklarının üstünde rozet durur; rozete tık çekmece panelini açar / çekmeceyi seçer (DrawerStep), başka yere tık bölge seçer.
             const schem = (
-          <DoorSchematic group={g} selectedIndex={selIdx(g.memberVfIds)} selectedNodes={rg.picked} drawerPick={drawerPick} hingeMarks={doorHingeMarks(g)}
+          <DoorSchematic group={g} selectedIndex={selIdx(g.memberVfIds)} selectedNodes={rg.picked} drawerPick={drawerPick} hingeMarks={doorHingeMarks(g)} handleMarks={doorHandleMarks(g)}
             memberLabels={memberLabels(label, members, g.memberVfIds)} cuts={parent ? cutsActing(g, collectDoorCuts(parent, shapes, virtualFaces)) : []}
             nearPanels={nearPanels} addObstacles={addObstacles}
             refPick={refMode} onRefPick={rg.onRefPick} onSplitAtPanel={rg.onSplitAtPanel}

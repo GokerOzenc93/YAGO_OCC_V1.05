@@ -16,7 +16,7 @@ import {
   type LayoutKind, type LayoutLine, type LegHole, type LegKind, type LegModel, type LegModelPart, type LegPartRole, type LegPlate, type LegPreset, type LegRep, type PanelEdgeDir, type PanelSurface,
   type PanelTypeConfig, type PanelTypeId, type BasePanelTypeId, type StepEnds, type BandTypeId, useAppStore, useStoreFields,
   type DrawerBoxConfig, type DrawerBoxKind, type DrawerBoxType, type DrawerBottomRel, type DrawerCornerKey, type DrawerEdit, type DrawerSlot, DRAWER_BOX_DEFAULTS,
-  type Hanger, type HangerBackHole, type HangerHole, type Lift, type LiftHole, type DrawerRail, type DrawerRailType, type RailHole, type RailFrontHole, type RailSize, RAIL_LENGTHS, RAIL_LENGTHS_MORE, DRAWER_RAIL_DEFAULTS, type DoorGroup, type DrawerFit, railBoxType,
+  type Handle, type Hanger, type HangerBackHole, type HangerHole, type Lift, type LiftHole, type DrawerRail, type DrawerRailType, type RailHole, type RailFrontHole, type RailSize, RAIL_LENGTHS, RAIL_LENGTHS_MORE, DRAWER_RAIL_DEFAULTS, type DoorGroup, type DrawerFit, railBoxType,
   type DrawerBayConfig,
   type Shape, childPanelsOf,
 } from './store';
@@ -71,9 +71,9 @@ import { useDraft as useSketch } from './Draft';
 import { bodyFrontAxis, syncPlinthSetsUsingPreset } from './PlinthService';
 import { DrawerSideSchematic, fmt1, stop } from './PanelSchematics';
 import { createPortal } from 'react-dom';
-import { type HangerEditorProps, type HangerStep, HangerStepBody, HangersPanel, HingeSetsPanel, HingesPanel, type LiftEditorProps, type LiftStep, LiftStepBody, LiftsPanel, numCell, textCell, KindGrid, DefaultMoreRow } from './Hinges';
+import { type HandleEditorProps, HandleStepBody, HandlesPanel, type HangerEditorProps, type HangerStep, HangerStepBody, HangersPanel, HingeSetsPanel, HingesPanel, type LiftEditorProps, type LiftStep, LiftStepBody, LiftsPanel, numCell, textCell, KindGrid, DefaultMoreRow } from './Hinges';
 import { HANGER_KIND_LABEL, HANGER_MAT, hangerFrame, hangerModel, hangerModelShift } from './HangerService';
-import { LIFT_KIND_LABEL, liftMesh, liftSided, liftModel, liftModelFrame, liftModelsVersion, onLiftModels } from './HingeService';
+import { LIFT_KIND_LABEL, liftMesh, liftSided, liftModel, liftModelFrame, liftModelsVersion, onLiftModels, type HandleStep, HANDLE_PICK_LABEL, HANDLE_STEP_HINT, handleExtent, handleHolesAbs, handleModelMatrix, handlePickOf, handleRepMesh, nextHandleName } from './HingeService';
 
 const UNIT_OPTS: Array<{ v: AccessoryUnit; label: string }> = [{ v: 'mm', label: 'mm' }, { v: 'cm', label: 'cm' }, { v: 'm', label: 'm' }, { v: 'in', label: 'in' }];
 const UP_OPTS: Array<{ v: 'y' | 'z'; label: string }> = [{ v: 'y', label: 'Y↑' }, { v: 'z', label: 'Z↑' }];
@@ -4751,7 +4751,7 @@ function useWideStage() {
   return { wide, height, root };
 }
 /** Sahneli düzenleyicinin kabuğu (kalkar · askı · ayak): üstte ad çubuğu; geniş alanda sahne solda + adımlar sağda, dar alanda sahne üstte yapışık. */
-function stageShell({ wide, height, root }: ReturnType<typeof useWideStage>, tag: 'lift' | 'hanger' | 'leg', stage: React.ReactNode, guide: React.ReactNode, bar: React.ReactNode) {
+function stageShell({ wide, height, root }: ReturnType<typeof useWideStage>, tag: 'lift' | 'hanger' | 'leg' | 'handle', stage: React.ReactNode, guide: React.ReactNode, bar: React.ReactNode) {
   const mark = (k: string) => ({ [`data-${tag}-${k}`]: true });
   return (
     <div ref={root} {...mark('editor')} data-editor-scope data-wide={wide ? '' : undefined} className="flex flex-col" style={{ fontFamily: UI_FONT, ...(wide ? { height: height || 640 } : {}) }}>
@@ -5434,6 +5434,138 @@ function HangerEditor({ draft, setDraft, onSave, onCancel }: HangerEditorProps) 
   );
   return stageShell({ wide, height, root }, 'hanger', stage, guide,
     <EditorBar kind="Hanger" name={draft.name} placeholder={HANGER_KIND_LABEL[draft.kind]} onName={v => patch({ name: v })} draft={draft} nameData="hanger-name" onSave={onSave} onDiscard={onCancel} saveTitle="Save the hanger to the library and close" />);
+}
+/* ═════════════════════════════════════════ KULPLAR (Accessories › Handles) ═════════════════════════════════════════
+   Çekirdek: HingeService › KULPLAR · liste + adım ayarları: Hinges.tsx. Sahne çerçevesi = KULP ÇERÇEVESİ: x kulpun boyu · y eni · z kapaktan dışarı;
+   kapak parçası z ≤ 0'da. 1 Model (temsili: biçim + ölçü · kendi modeli: dosya + duruş) → 2 Holes: önden bakılır, kulp saydamlaşır; turuncu delik
+   seçili deliktir — kapağa tıklanınca oraya gider. 1. delik kulpun ORTASINDAN, öbürleri 1. DELİKTEN ölçülür (ölçüler sahnede de yazılır). */
+function handleStageView(ext: [number, number, number], step: HandleStep): StageView {
+  const [L, W, P] = ext, hx = Math.max(70, L / 2 + 46), hy = Math.max(60, W / 2 + 56);
+  if (step === 'holes') return { dir: [0, 0, 1], min: [-hx, -hy, 0], max: [hx, hy, 0], ortho: true };
+  return { dir: [0.6, 0.5, 1], min: [-hx, -hy, -18], max: [hx, hy, P], ortho: false };
+}
+function HandleStageScene({ handle: h, step, hint, onHint, onPatch, ext }: { handle: Handle; step: HandleStep; hint: string | null; onHint: (id: string | null) => void; onPatch: (p: Partial<Handle>) => void; ext: [number, number, number] }) {
+  const { accessoryLayers } = useStoreFields('accessoryLayers');
+  const [, setTick] = useState(0);
+  useEffect(() => onAccessoryGeometry(() => setTick(t => t + 1)), []);
+  const [L, W] = ext, act = step === 'holes', abs = handleHolesAbs(h), selI = act ? Math.max(0, abs.findIndex(x => x.id === hint)) : -1, sel = act ? abs[selI] : undefined, f = abs[0];
+  const own = h.kind === 'model' && h.modelId ? accessoryGeometryNow(h.modelId) : null, geo = h.kind === 'model' ? own?.geo ?? null : handleRepMesh(h);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const mat = useMemo(() => (own ? handleModelMatrix(h, own.size) : null), [own, h.out, h.flip, h.swap]);
+  const hx = Math.max(70, L / 2 + 46), hy = Math.max(60, W / 2 + 56), REF = '#ea580c', z = 0.6, layer = accessoryLayers.find(x => x.id === h.layerId)?.color;
+  const setHole = (i: number, p: { x?: number; y?: number }) => onPatch({ holes: h.holes.map((x, k) => (k === i ? { ...x, ...p } : x)) });
+  // kapağa tık → SEÇİLİ delik oraya: 1. delik kulpun ortasından, öbürleri 1. delikten yazılır
+  const moveTo = (px: number, py: number) => { if (!sel || !f) return; setHole(selI, selI === 0 ? { x: round1(px), y: round1(py) } : { x: round1(px - f.x), y: round1(py - f.y) }); };
+  return (
+    <>
+      <hemisphereLight args={['#ffffff', '#f1e9dc', 2.3]} />
+      <directionalLight position={[400, 500, 800]} intensity={0.6} /><directionalLight position={[-300, -200, 500]} intensity={0.3} />
+      {/* KAPAK PARÇASI: kulpun oturduğu yüz z = 0 */}
+      <StageSlab min={[-hx, -hy, -18]} max={[hx, hy, 0]} color={RS.cab} line={RS.cabLine} />
+      {act && <mesh position={[0, 0, 0.2]} onClick={e => { e.stopPropagation(); moveTo(Math.round(e.point.x), Math.round(e.point.y)); }}>
+        <planeGeometry args={[hx * 2, hy * 2]} /><meshBasicMaterial transparent opacity={0} depthWrite={false} /></mesh>}
+      {geo && <mesh geometry={geo} raycast={noRay} renderOrder={act ? 5 : 0} {...(mat ? { matrix: mat, matrixAutoUpdate: false } : {})}>
+        <MetalMat kind="nickel" color={layer} side={THREE.DoubleSide} transparent={act} opacity={act ? 0.3 : 1} depthWrite={!act} /></mesh>}
+      {abs.map((x, i) => {
+        const on = act && sel?.id === x.id;
+        return (
+          <group key={x.id}>
+            <mesh position={[x.x, x.y, act ? z : 0.3]} renderOrder={act ? 30 : 2} onPointerDown={act ? e => { e.stopPropagation(); onHint(x.id); } : undefined} onClick={act ? e => e.stopPropagation() : undefined} raycast={act ? undefined : noRay}>
+              <circleGeometry args={[Math.max(act ? 3 : 1.5, x.d / 2), 32]} />
+              <meshBasicMaterial color={on ? REF : '#292524'} side={THREE.DoubleSide} transparent opacity={act ? 1 : 0.55} depthTest={!act} depthWrite={false} />
+            </mesh>
+            {act && <Html position={[x.x, x.y, z]} center zIndexRange={[20, 30]} style={{ pointerEvents: 'none' }}>
+              <span style={{ display: 'inline-flex', transform: `translate(${Math.max(11, x.d)}px, -${Math.max(11, x.d)}px)` }}><LetterBadge letter={String(i + 1)} on={on} /></span></Html>}
+          </group>
+        );
+      })}
+      {act && <>
+        {/* BAŞVURU: kulpun ortası (ince artı) */}
+        <Line points={[[-hx, 0, z], [hx, 0, z]]} color="#8f877c" lineWidth={1} dashed dashSize={4} gapSize={3} raycast={noRay} />
+        <Line points={[[0, -hy, z], [0, hy, z]]} color="#8f877c" lineWidth={1} dashed dashSize={4} gapSize={3} raycast={noRay} />
+        <StageTag at={[hx * 0.7, -7, z]} text="middle of the handle" />
+        {sel && f && selI === 0 && <>
+          <SceneDim tag="handle-x" letter="X" label="Along · from the middle" value={sel.x} a={[0, sel.y, z]} b={[sel.x, sel.y, z]} off={[0, hy * 0.55, 0]} on min={-3000} max={3000} onCommit={v => setHole(0, { x: round1(v) })} />
+          <SceneDim tag="handle-y" letter="Y" label="Across · from the middle" value={sel.y} a={[sel.x, 0, z]} b={[sel.x, sel.y, z]} off={[sel.x >= 0 ? 30 : -30, 0, 0]} on min={-3000} max={3000} onCommit={v => setHole(0, { y: round1(v) })} />
+        </>}
+        {sel && f && selI > 0 && <>
+          <SceneDim tag="handle-x" letter="X" label="Along · from hole 1" value={round1(sel.x - f.x)} a={[f.x, sel.y, z]} b={[sel.x, sel.y, z]} off={[0, hy * 0.55, 0]} on min={-3000} max={3000} onCommit={v => setHole(selI, { x: round1(v) })} />
+          <SceneDim tag="handle-y" letter="Y" label="Across · from hole 1" value={round1(sel.y - f.y)} a={[sel.x, f.y, z]} b={[sel.x, sel.y, z]} off={[sel.x >= f.x ? 30 : -30, 0, 0]} on min={-3000} max={3000} onCommit={v => setHole(selI, { y: round1(v) })} />
+        </>}
+      </>}
+    </>
+  );
+}
+/** KULP DÜZENLEYİCİSİ: solda sahne, sağda iki adım. Kendi modelinde dosya 1. adımda yüklenir (DWG / DXF tarayıcıda STL'ye çevrilir) ve kapağa
+ *  nasıl oturacağı üç düğmeyle ayarlanır: hangi yüzü kapağa bakar · ters çevir · boyu / eni değiştir. */
+function HandleEditor({ draft, setDraft, onSave, onCancel }: HandleEditorProps) {
+  const [step, setStep] = useState<HandleStep>('type'), [hint, setHint] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false), [error, setError] = useState<string | null>(null), [info, setInfo] = useState<string | null>(null);
+  const fileRef = useRef<HTMLInputElement>(null), draftRef = useRef(draft); draftRef.current = draft;
+  const patch = (p: Partial<Handle>) => setDraft({ ...draftRef.current, ...p });
+  const { wide, height, root } = useWideStage();
+  const { accessoryModels } = useStoreFields('accessoryModels');
+  useEffect(() => { setHint(null); }, [step]);
+  const own = draft.kind === 'model', file = own && draft.modelId ? accessoryModels.find(x => x.id === draft.modelId) : undefined, ext = handleExtent(draft, accessoryModels);
+  const onFile = async (files: FileList | null) => {
+    const f = files?.[0]; if (!f) return;
+    setBusy(true); setError(null); setInfo(null);
+    try {
+      const m = await importAccessoryFile(f), cur = draftRef.current, base = f.name.replace(/\.[^.]+$/, '');
+      setInfo(m.note ?? null);
+      // ilk dosyada ad dosyadan gelir (kullanıcı ad yazmadıysa); duruş sıfırlanır (yeni dosyanın eksenleri başka olabilir)
+      setDraft({ ...cur, modelId: m.id, out: 'y', flip: undefined, swap: undefined, name: !cur.name.trim() || /^Handle( \d+)?$/.test(cur.name) ? nextHandleName(base || 'Handle') : cur.name });
+    } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+    finally { setBusy(false); }
+  };
+  const turnBtn = 'flex-1 min-w-0 h-[28px] px-1.5 rounded-[7px] flex items-center justify-center gap-1 text-[11.5px] font-semibold text-stone-700 bg-white ring-1 ring-[#ddd6cc] hover:ring-[#c4bcb0] truncate';
+  const slots = (
+    <div className="flex flex-col gap-1.5" data-handle-model>
+      <div className="text-[10.5px] leading-snug text-stone-500 px-0.5">Load the handle as one file — DWG, DXF, STL, STEP, OBJ … It is laid on the door with its longest side as the length.</div>
+      <div className="flex items-center gap-1.5">
+        <button type="button" data-handle-load disabled={busy} onClick={e => { stop(e); setError(null); setInfo(null); fileRef.current?.click(); }}
+          className={`shrink-0 h-[28px] pl-2 pr-2.5 rounded-[7px] flex items-center gap-1.5 text-[11.5px] font-semibold text-white ${busy ? 'bg-stone-300' : 'bg-[#6b6258] hover:bg-[#5c544b]'}`}><Upload size={13} strokeWidth={2.2} />{file ? 'Change the file' : 'Load a file'}</button>
+        <span className="min-w-0 flex-1 truncate text-[11px] text-stone-600 tabular-nums" data-handle-file title={file?.fileName}>{file ? `${file.fileName} · ${fmt1(ext[0])} × ${fmt1(ext[1])} × ${fmt1(ext[2])}` : 'no file yet'}</span>
+      </div>
+      {file && <div className="flex gap-1" data-handle-turn>
+        <button type="button" className={turnBtn} data-handle-out title="Which face of the model sits on the door — press until the handle stands on the door the right way" onClick={e => { stop(e); patch({ out: draft.out === 'y' ? 'x' : draft.out === 'x' ? 'z' : 'y' }); }}><RefreshCw size={12} strokeWidth={2.2} />Lay another way</button>
+        <button type="button" className={turnBtn} data-handle-flip aria-pressed={!!draft.flip} title="Upside down: the other side of the model sits on the door" onClick={e => { stop(e); patch({ flip: !draft.flip || undefined }); }}><MoveVertical size={12} strokeWidth={2.2} />Flip</button>
+        <button type="button" className={turnBtn} data-handle-swap aria-pressed={!!draft.swap} title="Turn a quarter: length and width change places" onClick={e => { stop(e); patch({ swap: !draft.swap || undefined }); }}><RotateCcw size={12} strokeWidth={2.2} />Turn 90°</button>
+      </div>}
+      <input ref={fileRef} type="file" accept={ACCESSORY_ACCEPT} className="hidden" onChange={e => { void onFile(e.target.files); e.target.value = ''; }} />
+      {(busy || error || info) && <div data-handle-import className={`px-0.5 text-[10.5px] ${busy ? 'text-stone-400' : error ? 'text-red-600' : 'text-stone-500'}`}>{busy ? 'Importing…' : error ?? info}</div>}
+    </div>
+  );
+  const nH = (n: number) => (n ? `${n} hole${n === 1 ? '' : 's'} in the door` : 'no holes');
+  const steps: Array<[HandleStep, string, string]> = [
+    ['type', 'Model', own ? (file ? file.fileName : 'no file yet') : `${HANDLE_PICK_LABEL[handlePickOf(draft)]} · ${fmt1(ext[0])} mm`],
+    ['holes', 'Holes', nH(draft.holes.length)],
+  ];
+  const canSave = !busy && (!own || !!draft.modelId), saveTitle = canSave ? 'Save the handle to the library and close' : 'Load a file in step 1 first';
+  const stage = (
+    <StageFrame tag="handle" step={step} cam={[500, 420, 900]} view={handleStageView(ext, step)} viewKey={`${step}|${handlePickOf(draft)}|${ext.map(Math.round).join('x')}|${draft.out}|${!!draft.flip}|${!!draft.swap}|${draft.holes.length}`} R={Math.max(500, ext[0] * 1.6)}
+      hintText={HANDLE_STEP_HINT[step]} overlay={own && !file && <div className="absolute inset-x-0 bottom-10 flex justify-center pointer-events-none" style={{ fontFamily: UI_FONT }}>
+        <span className="px-3 h-[26px] rounded-full bg-white/95 ring-1 ring-[#ddd6cc] text-[11.5px] font-medium text-stone-500 flex items-center">Load your model in step 1</span></div>}>
+      <HandleStageScene handle={draft} step={step} hint={hint} onHint={setHint} onPatch={patch} ext={ext} />
+    </StageFrame>
+  );
+  const guide = (
+    <div className="flex flex-col gap-1.5">
+      {steps.map(([id, title, sub], i) => (
+        <StepBox key={id} n={i + 1} title={title} sub={step === id ? undefined : sub} open={step === id} onToggle={() => setStep(id)} tag={id} unit>
+          <div className="flex flex-col gap-1.5">
+            <HandleStepBody step={id} draft={draft} setDraft={setDraft} hint={hint} onHint={setHint} slots={slots} />
+            {i < steps.length - 1 ? <button type="button" data-handle-next onClick={e => { stop(e); setStep(steps[i + 1][0]); }}
+              className="self-end h-[26px] pl-2.5 pr-1.5 rounded-[7px] flex items-center gap-0.5 text-[11.5px] font-semibold bg-[#6b6258] text-white hover:bg-[#5c544b]">Next<ChevronRight size={13} strokeWidth={2.4} /></button>
+              : <button type="button" data-handle-finish disabled={!canSave} onClick={e => { stop(e); if (canSave) onSave(); }} title={saveTitle}
+                className={`self-end h-[26px] pl-2 pr-2.5 rounded-[7px] flex items-center gap-1 text-[11.5px] font-semibold text-white ${canSave ? 'bg-[#ea580c] hover:bg-[#c2410c]' : 'bg-stone-300 cursor-default'}`}><Check size={13} strokeWidth={2.6} />Save</button>}
+          </div>
+        </StepBox>
+      ))}
+    </div>
+  );
+  return stageShell({ wide, height, root }, 'handle', stage, guide,
+    <EditorBar kind="Handle" name={draft.name} placeholder={HANDLE_PICK_LABEL[handlePickOf(draft)]} onName={v => patch({ name: v })} draft={draft} nameData="handle-name" onSave={onSave} onDiscard={onCancel} canSave={canSave} saveTitle={saveTitle} />);
 }
 /* ═════════════════════════════════════════ AYAKLAR (Accessories › Legs · Leg layout) ═════════════════════════════════════════
    Çekirdek: AccessoryService › AYAKLAR. Ray / menteşe / askı düzeni: liste (marka süzgeci · güven rozeti · yıldız) + SAHNELİ düzenleyici, adım adım
@@ -6466,7 +6598,7 @@ export function DrawerWorkshopBar() {
 const Empty = () => <div className="yago-hint px-1 py-0.5">None yet</div>;
 /** Gezinti şeridindeki kategori adları (raydaki düğmelerin tam adı). */
 const ACC_LABEL: Record<string, string> = {
-  legs: 'Legs', legLayouts: 'Leg layouts', connectors: 'Connectors', drawerBoxes: 'Drawer boxes', rails: 'Drawer rails', hinges: 'Hinges', hingeSets: 'Hinge sets', lifts: 'Lift systems', hangers: 'Hangers',
+  legs: 'Legs', legLayouts: 'Leg layouts', connectors: 'Connectors', drawerBoxes: 'Drawer boxes', rails: 'Drawer rails', hinges: 'Hinges', hingeSets: 'Hinge sets', lifts: 'Lift systems', handles: 'Handles', hangers: 'Hangers',
   layouts: 'Connector layouts', panelTypes: 'Panel rules', layers: 'Layers',
 };
 export function AccessoriesPanel() {
@@ -6497,6 +6629,7 @@ export function AccessoriesPanel() {
     if (accessoryCategory === 'hingeSets') return <HingeSetsPanel />;
     if (accessoryCategory === 'lifts') return <LiftsPanel Editor={LiftEditor} />;
     if (accessoryCategory === 'hangers') return <HangersPanel Editor={HangerEditor} />;
+    if (accessoryCategory === 'handles') return <HandlesPanel Editor={HandleEditor} keepModels={[...connKeep, ...legKeep]} />;
     if (accessoryCategory === 'connectors') return <ConnectorsPanel draft={connDraft} setDraft={setConnDraft} keepModels={legKeep} />;
     if (accessoryCategory === 'layouts') return <ConnectorLayoutsPanel draft={layoutDraft} setDraft={setLayout} />;
     if (accessoryCategory === 'panelTypes') return <PanelRulesPanel onEditLayout={l => { setLayoutDraft(editableLayoutSet(l)); setCategory('layouts'); setLayoutFrom('panelTypes'); }} />;

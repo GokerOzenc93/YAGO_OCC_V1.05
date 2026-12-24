@@ -9,7 +9,7 @@ import { LIB_DBS, cloudLib, libDbName } from '../Cloud';
 import { mergeGeometries, toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import {
   type AccessoryLayer, type AccessoryModel, type AccessoryUnit, type CavityBox, type Connector, type HoleSpec, type LegHole, type LegKind, type LegModel, type LegModelPart, type LegRep,
-  type ConnectorLayoutSet, type DrawerBox, type DrawerRail, type Hanger, type Hinge, type HingeSet, type Lift, type LegPartRole, type LegPreset, type PanelHole, type PanelTypeConfig, type EdgeBandConfig, normalizeEdgeBandConfig, normalizePanelTypeConfig, useAppStore,
+  type ConnectorLayoutSet, type DrawerBox, type DrawerRail, type Handle, type HandlePlace, type Hanger, type Hinge, type HingeSet, type Lift, type LegPartRole, type LegPreset, type PanelHole, type PanelTypeConfig, type EdgeBandConfig, normalizeEdgeBandConfig, normalizePanelTypeConfig, useAppStore,
 } from './store';
 import { type AxisDir, type Vec3, convertReplicadToThreeGeometry, genId, initReplicad, round1, type LegFifth, type LegRule, standardLegRules, standardOf } from './Geometry';
 
@@ -257,6 +257,9 @@ export const HINGE_SETS_ID = 'hingeSets';
 export const LIFTS_ID = 'lifts';
 /** `settings` deposundaki askı aparatları: `{ id, list }` (HangerService). */
 export const HANGERS_ID = 'hangers';
+/** Kulplar + kulp yeri şablonları (HingeService › KULPLAR). */
+export const HANDLES_ID = 'handles';
+export const HANDLE_PLACES_ID = 'handlePlaces';
 
 /** Çözülmüş (hazır) geometriler — eşzamanlı okuma için. */
 const readyGeo = new Map<string, { geo: THREE.BufferGeometry; size: Vec3 }>();
@@ -315,6 +318,8 @@ async function readAccessoryLibrary(): Promise<void> {
   await HS.loadHingeLibrary(recs.find(x => x.id === HINGES_ID) as { list?: Hinge[] } | undefined, recs.find(x => x.id === HINGE_SETS_ID) as { list?: HingeSet[] } | undefined);
   // Kalkar kapak mekanizmaları: ilk açılışta her tipten bir örnek + hazır (katalog) kayıtlar.
   await HS.loadLiftLibrary(recs.find(x => x.id === LIFTS_ID) as { list?: Lift[] } | undefined);
+  // Kulplar: ilk açılışta üç temsili kulp (hiçbiri yıldızlı değil → kapaklar kulpsuz başlar) + bir yer şablonu.
+  await HS.loadHandleLibrary(recs.find(x => x.id === HANDLES_ID) as { list?: Handle[] } | undefined, recs.find(x => x.id === HANDLE_PLACES_ID) as { list?: HandlePlace[] } | undefined);
   // Askı aparatları: ilk açılışta iki örnek (iç · dış) + hazır (katalog) kayıtlar; iç örnek varsayılandır.
   await (await import('./HangerService')).loadHangerLibrary(recs.find(x => x.id === HANGERS_ID) as { list?: Hanger[] } | undefined);
 }
@@ -440,10 +445,10 @@ export function legPartDims(p: Pick<LegModelPart, 'dims' | 'scale' | 'role'>, si
   const d = (i: number, k: number) => (p.dims && p.dims[i] > 0 ? p.dims[i] : size[i] * k);
   return [d(0, old[0]), d(1, 1), d(2, old[1])];
 }
-/** Hiçbir ayak modelinde (ve `keep` içinde) kullanılmayan içe aktarılmış dosyaları siler (vazgeçilen / değiştirilen yuvalar). */
+/** Hiçbir ayak / bağlayıcı / kulp modelinde (ve `keep` içinde) kullanılmayan içe aktarılmış dosyaları siler (vazgeçilen / değiştirilen yuvalar). */
 export async function pruneUnusedAccessoryModels(keep: string[] = []): Promise<void> {
   const st = useAppStore.getState();
-  const used = new Set([...keep, ...st.legModels.flatMap(l => l.parts.map(p => p.modelId)), ...st.connectors.flatMap(c => c.parts.map(p => p.modelId))]);
+  const used = new Set([...keep, ...st.legModels.flatMap(l => l.parts.map(p => p.modelId)), ...st.connectors.flatMap(c => c.parts.map(p => p.modelId)), ...st.handles.flatMap(h => (h.modelId ? [h.modelId] : []))]);
   for (const m of st.accessoryModels) if (!used.has(m.id)) await deleteAccessoryModel(m.id);
 }
 export const newLegPreset = (name = 'Leg layout'): LegPreset =>

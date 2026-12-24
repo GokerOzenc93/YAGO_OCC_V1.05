@@ -51,7 +51,7 @@ import {
   unitStandInDoorVfs, drawerDisplay, useDrawerFreeze,
 } from './DrawerService';
 import { HANGER_MAT, bodyHangers, hangerModel } from './HangerService';
-import { type HingeTone, bodyHinges, bodyLifts, hingeCtxOf, hingeMatrix, hingeMesh, liftInputOf, liftMesh, liftModel, liftModelFrame, liftModelsVersion, onLiftModels } from './HingeService';
+import { type HingeTone, bodyHandles, bodyHinges, bodyLifts, handleMatrix, handleModelMatrix, handleRepMesh, hingeCtxOf, hingeMatrix, hingeMesh, liftInputOf, liftMesh, liftModel, liftModelFrame, liftModelsVersion, onLiftModels } from './HingeService';
 import { ErrorBoundary, FrameDriver, MONO_FONT, UI_FONT, useAutoDispose, useLiveFrames } from './Ui';
 import { DimLayer, DraftLayer } from './DraftView';
 import { SpaceLayer } from './Space';
@@ -2177,6 +2177,7 @@ export const ShapeWithTransform: React.FC<{ shape: any; isSelected: boolean; orb
         {!draftIso && !draftPreview && !isRefIsoBody && <DrawerUnitRails shape={shape} />}
         {!draftIso && !draftPreview && !isRefIsoBody && <DoorHinges shape={shape} />}
         {!draftIso && !draftPreview && !isRefIsoBody && <DoorLifts shape={shape} />}
+        {!draftIso && !draftPreview && !isRefIsoBody && <DoorHandles shape={shape} />}
         {!draftIso && !draftPreview && !isRefIsoBody && <BackHangers shape={shape} />}
         {S.faceExtrudeMode && S.faceExtrudeCavityGroupId && !isRefIsoBody && <CavityEditOverlay shape={shape} />}
         {S.faceExtrudeMode && S.faceExtrudePlinthId && <PlinthEditOverlay shape={shape} />}
@@ -5522,6 +5523,34 @@ export const BackHangers: React.FC<{ shape: { id: string } }> = ({ shape }) => {
     </>
   );
 };
+/** KULPLAR (gövdenin grubunda, gövde-yerel): kulbu olan her kapağın / çekmece önünün DIŞ yüzünde kulp modeli — temsili ağ ya da içe aktarılan
+ *  dosya (HingeService çözümü; delikleri motor keser). Kulp paneli açıkken üzerinde çalışılan kapağınki turuncu ve panellerin üstünde çizilir. */
+export const DoorHandles: React.FC<{ shape: { id: string } }> = ({ shape }) => {
+  const { doorGroups, handles, handleFit, accessoryLayers } = useStoreFields('doorGroups', 'handles', 'handleFit', 'accessoryLayers');
+  useStoreFields('shapes', 'handlePlaces', 'accessoryModels');   // çözüm bunlara bağlı
+  const [, setTick] = useState(0);
+  useEffect(() => onAccessoryGeometry(() => setTick(t => t + 1)), []);
+  if (!handles.length || !doorGroups.some(g => g.shapeId === shape.id)) return null;
+  const picked = handleFit && handleFit.shapeId === shape.id ? `${handleFit.groupId}:${handleFit.pick}` : null;
+  return (
+    <>
+      {bodyHandles(shape.id).map(d => {
+        const h = d.handle; if (d.off || d.error || !h) return null;
+        const own = h.kind === 'model' && h.modelId ? accessoryGeometryNow(h.modelId) : null, geo = h.kind === 'model' ? own?.geo : handleRepMesh(h);
+        if (!geo) return null;
+        const on = picked === `${d.groupId}:${d.key}`, layer = accessoryLayers.find(l => l.id === h.layerId)?.color;
+        const m = new THREE.Matrix4().fromArray(handleMatrix(d));
+        if (own) m.multiply(handleModelMatrix(h, own.size));
+        return (
+          <mesh key={`${d.groupId}:${d.key}`} geometry={geo} matrix={m} matrixAutoUpdate={false} raycast={noRaycast} castShadow={!on} renderOrder={on ? XRAY_EDGE.order + 2 : 0}>
+            {on ? <meshStandardMaterial color="#f59e0b" roughness={0.45} metalness={0} side={THREE.DoubleSide} transparent opacity={0.92} depthTest={false} depthWrite={false} />
+              : <MetalMat kind="nickel" color={layer} side={THREE.DoubleSide} />}
+          </mesh>
+        );
+      })}
+    </>
+  );
+};
 /** Akışta seçili çekmece kapağının sahnedeki işareti: turuncu saydam kutu + kenar çizgileri (tıklanmaz; seçim kapak kartının önizlemesinde). */
 function DrawerFrontMark({ front }: { front: DrawerFrontInfo }) {
   const b = front.box, g = 1.2;
@@ -6133,6 +6162,7 @@ const Scene: React.FC<{ /** tuvalin içine çizilecek ek katmanlar (CadApp verir
         if (st.hingeFit) { e.preventDefault(); st.setHingeFit(null); return; }
         if (st.liftFit) { e.preventDefault(); st.setLiftFit(null); return; }
         if (st.hangerFit) { e.preventDefault(); st.setHangerFit(null); return; }
+        if (st.handleFit) { e.preventDefault(); st.setHandleFit(null); return; }
         if (st.volumePickMode) { e.preventDefault(); st.setVolumePickMode(null); return; }
         if (st.doorPickMode) { e.preventDefault(); st.setDoorPickMode(false); return; }
         if (st.backPickMode) { e.preventDefault(); st.setBackPickMode(false); return; }

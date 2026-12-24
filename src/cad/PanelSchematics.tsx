@@ -1644,12 +1644,14 @@ const optOf = (side: DoorAlign, st: DoorAlign | null): OverlayOpt | null => (st 
 export function DoorSchematic({
   group, selectedIndex, selectedNodes, memberLabels, cuts, nearPanels, refPick, onEditSize, onToggleLock, onEditSplitGap, onEditEdgeGap, onEditLeaf,
   onEditLeafGap, onPathClick, onToggleHalfOverlay, onAlignJoint, onJointOverlay, onRefPick, onSplitAtPanel, onEdgeOverlay, addPick, onAddPick, onRemovePick,
-  addObstacles, onEditBegin, onEditCancel, drawerPick, hingeMarks,
+  addObstacles, onEditBegin, onEditCancel, drawerPick, hingeMarks, handleMarks,
 }: {
   group: DoorGroup; selectedIndex: number; memberLabels: string[];
   /** MENTEŞELER (HingeService.doorHingeMarks): kapak (`yaprak:kanat`) → menteşeler; `f` = menteşe kenarı boyunca EKRANDAKİ yeri (düşey kenarda
    *  alttan, yatay kenarda soldan 0…1). Kapağın menteşe kenarında küçük nokta: turuncu dolu = frenli, içi boş = frensiz, kırmızı = yerleşmiyor. */
   hingeMarks?: Record<string, Array<{ f: number; soft: boolean; ok: boolean }>>;
+  /** KULPLAR (HingeService.doorHandleMarks): kapak (`yaprak:kanat`) → kulpun ekrandaki kutusu, kapağın sol-alt köşesinden 0…1. */
+  handleMarks?: Record<string, { x0: number; y0: number; x1: number; y1: number; ok: boolean }>;
   /** ÇEKMECE ATAMA: tipi Drawer olan her kapağın üstünde rozet durur ("+ Drawer" boş · "✓ Rail 550" yerleşmiş); rozete tık `onPick` — ayrı kip yok,
    *  kapağın geri kalanı her zamanki gibi bölge seçer. `picked` = akışta seçili yapraklar (turuncu) · `placed` = yaprak → yerleşmiş çekmecenin kısa adı. */
   drawerPick?: {
@@ -1943,7 +1945,12 @@ export function DoorSchematic({
             const sib = members[m.leaf === 0 ? i + 1 : i - 1];
             hinge = sib && Math.min(sx(sib.u0), sx(sib.u1)) < b.x0 ? 'R' : 'L';
           } else if (m.leafCount === 2) hinge = 'T';
-          if (m.type === 'drawer') return drawerTray(b);
+          // kulp: kapağın üstünde küçük koyu çubuk (yeri kartın "Handles" şeridinden ayarlanır)
+          const hm = handleMarks?.[`${m.leafId}:${m.leaf}`], w = b.x1 - b.x0, h = b.y1 - b.y0;
+          const handle = hm && <rect x={b.x0 + hm.x0 * w - (Math.max(2.4, (hm.x1 - hm.x0) * w) - (hm.x1 - hm.x0) * w) / 2} y={b.y1 - hm.y1 * h - (Math.max(2.4, (hm.y1 - hm.y0) * h) - (hm.y1 - hm.y0) * h) / 2}
+            width={Math.max(2.4, (hm.x1 - hm.x0) * w)} height={Math.max(2.4, (hm.y1 - hm.y0) * h)} rx={1.2} fill={hm.ok ? '#57534e' : '#fecaca'} stroke={hm.ok ? '#292524' : '#dc2626'} strokeWidth={0.6}
+            style={{ pointerEvents: 'none' }} data-handle-mark={hm.ok ? 'ok' : 'bad'} />;
+          if (m.type === 'drawer') return <>{drawerTray(b)}{handle}</>;
           const ins = 5, marks = hinge ? hingeMarks?.[`${m.leafId}:${m.leaf}`] : undefined, upright = hinge === 'L' || hinge === 'R';
           return hinge && <>
             {b.x1 - b.x0 > 2 * ins + 6 && b.y1 - b.y0 > 2 * ins + 6 && (
@@ -1957,6 +1964,7 @@ export function DoorSchematic({
               return <circle key={`hg${k}`} cx={cx} cy={cy} r={2.7} fill={!h.ok ? '#fecaca' : h.soft ? '#ea580c' : '#fff'} stroke={!h.ok ? '#dc2626' : h.soft ? '#c2410c' : '#8a8378'} strokeWidth={0.9}
                 style={{ pointerEvents: 'none' }} data-hinge-mark={h.soft ? 'soft' : 'plain'} />;
             })}
+            {handle}
           </>;
         };
         return (
