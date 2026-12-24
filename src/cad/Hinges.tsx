@@ -1817,8 +1817,8 @@ export function HangerBackStep({ group, label }: { group: BackGroup; label?: str
    1) "Handles" sekmesi (sol yuva; Space · Materials · Catalog gibi) — KULP KATALOĞU: küçük resimli kartlar; kart seçilir, altta "Put it on …"
       düğmeleriyle seçili kapaklara / modüle / alt dolaplara / üst dolaplara / bütün sahneye takılır. Yeni kulp, model yükleme (DWG · STL …),
       delikler ve kenar payları da buradadır (düzenleyici Accessories.HandleEditor — 3B sahneli).
-   2) Kapak kartı — "Handles" satırı (kulp adı · kaç tane: 0 · 1 · 2 · bütün noktalar) + kapağın ÖNDEN GÖRÜNÜŞÜNDE yedi nokta: açık noktaya tık
-      = kulp oraya (PanelSchematics.DoorSchematic çizer). */
+   2) Kapak kartı — "Handles" satırı (kaç tane: 0 · 1 · 2 · bütün noktalar) + kapağın ÖNDEN GÖRÜNÜŞÜNDE yedi nokta: açık noktaya tık
+      = kulp oraya (PanelSchematics.DoorSchematic çizer). Kart modeli seçmez ve kataloğa götürmez; model seçilmemişken de yer ve sayı ayarlanır. */
 /** Kulp resmi (yeni kulp tipi seçimi · model yüklenmemiş kart): kapak parçası + kulp. */
 export function HandleArt({ pick, className = 'w-full h-full' }: { pick: HandlePick; className?: string }) {
   return (
@@ -2022,9 +2022,9 @@ export function HandlesDock({ Editor }: { Editor: React.ComponentType<HandleEdit
     const on = (cur?.id ?? null) === (h?.id ?? null) && (h !== null || sel === null), n = h ? used.get(h.id) ?? 0 : 0;
     return (
       <button key={h?.id ?? 'none'} type="button" className={`hd-card${on ? ' on' : ''}`} aria-pressed={on} data-handle-card={h?.id ?? 'none'} onClick={() => setSel(h?.id ?? null)} onDoubleClick={() => { if (h) edit(clone(h)); }}
-        title={h ? `${h.name} — ${handleSummary(h, accessoryModels)}${n ? ` · ${n} in the scene` : ''}\nDouble-click to edit` : 'No handle — take the handles off'}>
+        title={h ? `${h.name} — ${handleSummary(h, accessoryModels)}${n ? ` · ${n} in the scene` : ''}\nDouble-click to edit` : 'No model — take the handle model off (the place set on the door card stays)'}>
         <span className="hd-pic">{h ? <HandleThumb handle={h} /> : <svg viewBox="0 0 56 40" className="w-full h-full"><rect x={14} y={8} width={28} height={24} rx={2} fill="none" stroke="#cfc7bb" strokeWidth={1.2} strokeDasharray="3 2.5" /><path d="M20 28L36 12" stroke="#cfc7bb" strokeWidth={1.4} strokeLinecap="round" /></svg>}</span>
-        <span className="hd-name">{h ? h.name : 'No handle'}</span>
+        <span className="hd-name">{h ? h.name : 'No model'}</span>
         {h && scene?.id === h.id && <span className="hd-tag" title="The handle of the scene: new doors get it by themselves">Scene</span>}
         {n > 0 && <span className="hd-n" title={`${n} of these in the scene`}>{n}</span>}
       </button>
@@ -2061,14 +2061,14 @@ export function HandlesDock({ Editor }: { Editor: React.ComponentType<HandleEdit
         <div className="shrink-0"><QbSection title="Distance from the edges" sub="for every handle">
           <div className="flex flex-col gap-2">{HANDLE_CATS.map(rule)}</div>
         </QbSection></div>
-        <div className="shrink-0 px-1 pb-1 text-[10.5px] leading-snug text-stone-500">Where the handle sits and how many (0 · 1 · 2) is chosen on the door card: open Doors &amp; drawers in Edit and click a point on the front view.</div>
+        <div className="shrink-0 px-1 pb-1 text-[10.5px] leading-snug text-stone-500">Here you choose the model only. Whether a front gets a handle, how many (0 · 1 · 2) and where is set on the door card in Edit: click a point on the front view.</div>
       </div>
       {/* SEÇİLİ KULP: ad + düzenle / kopyala / sil, altında "nereye takılsın" düğmeleri (hep görünür) */}
       <div className="shrink-0 border-t border-[#e3dcd1] bg-[#f6f3ee] px-2 pt-2 pb-2.5 flex flex-col gap-1.5" style={{ fontFamily: UI_FONT }} data-handle-put={cur?.id ?? 'none'}>
         <div className="flex items-center gap-1.5 min-w-0">
           <span className="min-w-0 flex-1">
-            <span className="block truncate text-[12.5px] font-semibold text-stone-800" data-handle-cur>{cur ? cur.name : 'No handle'}</span>
-            <span className="block truncate text-[10.5px] text-stone-500 tabular-nums">{cur ? handleSummary(cur, accessoryModels) : 'takes the handles off — nothing is drilled'}</span>
+            <span className="block truncate text-[12.5px] font-semibold text-stone-800" data-handle-cur>{cur ? cur.name : 'No model'}</span>
+            <span className="block truncate text-[10.5px] text-stone-500 tabular-nums">{cur ? handleSummary(cur, accessoryModels) : 'takes the model off — nothing is drilled there'}</span>
           </span>
           {cur && <>
             <button type="button" className="yd-ib" title="Edit this handle: model, size, holes" data-handle-edit onClick={() => edit(clone(cur))}><Pencil size={15} strokeWidth={2} /></button>
@@ -2076,7 +2076,7 @@ export function HandlesDock({ Editor }: { Editor: React.ComponentType<HandleEdit
             <button type="button" className="yd-ib" title={used.get(cur.id) ? 'Delete — the fronts that carry it lose their handle' : 'Delete this handle'} data-handle-delete onClick={() => void remove(cur)}><Trash2 size={15} strokeWidth={2} /></button>
           </>}
         </div>
-        <div className={PANEL_LABEL}>{cur ? 'Put it on' : 'Take the handles off'}</div>
+        <div className={PANEL_LABEL}>{cur ? 'Put it on' : 'Take the model off'}</div>
         <div className="grid grid-cols-2 gap-1.5">
           {HANDLE_SCOPES.map(sc => {
             const n = handleScopeCount(sc), ok = done === sc;
@@ -2117,36 +2117,35 @@ export function HandlesDock({ Editor }: { Editor: React.ComponentType<HandleEdit
 }
 
 /* ───────── KAPAK KARTI: kulp satırı (yer şemada seçilir) ───────── */
-/** Kartın "Handles" satırı: kulp adı · kaç tane (0 · 1 · 2 — bölge seçiliyse yalnız o kapaklara) · bütün noktalar · katalog. */
+/** Kartın "Handles" satırı — modül yalnız VAR MI / KAÇ TANE / NEREDE'yi bilir: `0 1 2` (bölge seçiliyse yalnız o kapaklara; 0 = kulpsuz) + kilit
+ *  (bütün noktalar). Yer şemadaki noktalardan seçilir. MODEL burada seçilmez: sol yuvadaki "Handles" sekmesinden takılır (satır yalnız adını yazar). */
 function HandleDoorRow({ group, leafIds }: { group: DoorGroup; leafIds?: string[] }) {
   useStoreFields('shapes', 'handles', 'handlePlaces', 'doorGroups', 'accessoryModels');
   const doors = groupHandles(group);
   if (!doors.length) return null;
   const part = !!leafIds && leafIds.length > 0 && doors.some(d => !leafIds.includes(d.leafId)), mine = part ? doors.filter(d => leafIds!.includes(d.leafId)) : doors;
-  const withModel = doors.filter(d => d.handle), names = [...new Set(withModel.map(d => d.handle!.name))], total = doors.reduce((a, d) => a + d.spots.length, 0), bad = doors.filter(d => d.error || d.spots.some(s => s.error)).length;
+  const names = [...new Set(doors.filter(d => d.handle && d.n > 0).map(d => d.handle!.name))], total = doors.reduce((a, d) => a + d.spots.length, 0);
+  const bad = doors.filter(d => d.handle && (d.error || d.spots.some(s => s.error))).length;
   // sayı düğmeleri seçili kapakların ortak sayısını gösterir (farklıysa hiçbiri basılı değil)
   const want = (d: HandleDoor): 0 | 1 | 2 => (d.spec?.n === 0 ? 0 : d.spec?.n === 2 ? 2 : 1), common = mine.length && mine.every(d => want(d) === want(mine[0])) ? want(mine[0]) : null;
   return (
     <div className="mb-1.5 h-[34px] rounded-[9px] pl-2 pr-1 flex items-center gap-1.5 bg-white ring-1 ring-[#e3ddd4]" data-handle-bar={group.id}>
       <Icon name="handle" size={16} className="shrink-0 text-stone-600" />
       <span className="yago-section shrink-0">Handles</span>
-      <span className="min-w-0 flex-1 truncate text-[11.5px] text-stone-700 tabular-nums" data-handle-bar-text title={names.length ? `${names.join(' · ')} — click a point on the front view below to move a handle` : 'No handle model yet: choose one in the Handles tab'}>
-        {!names.length ? <span className="text-stone-400">no model yet</span> : <>{names[0]}{names.length > 1 ? ` + ${names.length - 1}` : ''} · {total}</>}
+      <span className="min-w-0 flex-1 truncate text-[11.5px] text-stone-700 tabular-nums" data-handle-bar-text
+        title={!total ? 'These fronts get no handle' : names.length ? `${names.join(' · ')} — click a point on the front view below to move a handle` : 'The place is set here; the model is put on from the Handles tab at the left'}>
+        {!total ? <span className="text-stone-400">none</span> : <>{total} handle{total === 1 ? '' : 's'}{names.length ? <> · {names[0]}{names.length > 1 ? ` + ${names.length - 1}` : ''}</> : <span className="text-stone-400"> · no model yet</span>}</>}
       </span>
       {bad > 0 && <span className="shrink-0 h-[20px] px-1.5 rounded-full bg-red-50 text-red-700 text-[10.5px] font-semibold flex items-center" title="A handle does not fit at its point — pick another point or a smaller handle" data-handle-bar-bad>! {bad}</span>}
-      {withModel.length > 0 && <>
-        <div className="shrink-0 flex items-center gap-0.5 p-0.5 rounded-[8px] bg-[#e6e0d7]" data-handle-count title={part ? 'How many handles on the selected fronts' : 'How many handles on each front'}>
-          {([0, 1, 2] as const).map(n => <button key={n} type="button" aria-pressed={common === n} data-handle-n={n} onClick={e => { stop(e); setDoorHandleCount(group, part ? leafIds! : null, n); }}
-            title={n === 0 ? 'No handle' : n === 1 ? 'One handle' : 'Two handles — click two points on the front view'}
-            className={`w-[24px] h-[22px] rounded-[6px] text-[11.5px] font-bold tabular-nums transition-colors ${common === n ? 'bg-white text-[#c2410c] shadow-[0_1px_2px_rgba(40,30,20,0.18)]' : 'text-stone-600 hover:text-stone-900'}`}>{n}</button>)}
-        </div>
-        <button type="button" aria-pressed={!!group.handleAll} data-handle-all onClick={e => { stop(e); setGroupHandleAll(group.id, !group.handleAll); }}
-          title={group.handleAll ? 'Every point is open — press to close the points at the hinge side again' : 'The points at the hinge side are closed — press to open every point'}
-          className={`shrink-0 w-[26px] h-[26px] rounded-[7px] flex items-center justify-center transition-colors ${group.handleAll ? 'bg-[#fff7f0] text-[#c2410c] ring-[1.5px] ring-[#ea580c]' : 'bg-white text-stone-500 ring-1 ring-[#ddd6cb] hover:text-stone-800'}`}>
-          {group.handleAll ? <Unlock size={13} strokeWidth={2.2} /> : <Lock size={13} strokeWidth={2.2} />}</button>
-      </>}
-      <button type="button" data-handle-open onClick={e => { stop(e); setHdlOpen(true); }} title="Open the Handles tab: choose a model and put it on these fronts"
-        className="shrink-0 h-[26px] pl-2.5 pr-1.5 rounded-[7px] flex items-center gap-0.5 text-[11.5px] font-semibold bg-[#6b6258] text-white hover:bg-[#5c544b]">{names.length ? 'Model' : 'Choose'}<ChevronRight size={13} strokeWidth={2.4} /></button>
+      <div className="shrink-0 flex items-center gap-0.5 p-0.5 rounded-[8px] bg-[#e6e0d7]" data-handle-count title={part ? 'How many handles on the selected fronts' : 'How many handles on each front'}>
+        {([0, 1, 2] as const).map(n => <button key={n} type="button" aria-pressed={common === n} data-handle-n={n} onClick={e => { stop(e); setDoorHandleCount(group, part ? leafIds! : null, n); }}
+          title={n === 0 ? 'No handle' : n === 1 ? 'One handle' : 'Two handles — click two points on the front view'}
+          className={`w-[26px] h-[24px] rounded-[6px] text-[11.5px] font-bold tabular-nums transition-colors ${common === n ? 'bg-white text-[#c2410c] shadow-[0_1px_2px_rgba(40,30,20,0.18)]' : 'text-stone-600 hover:text-stone-900'}`}>{n}</button>)}
+      </div>
+      <button type="button" aria-pressed={!!group.handleAll} data-handle-all onClick={e => { stop(e); setGroupHandleAll(group.id, !group.handleAll); }}
+        title={group.handleAll ? 'Every point is open — press to close the points at the hinge side again' : 'The points at the hinge side are closed — press to open every point'}
+        className={`shrink-0 w-[28px] h-[28px] rounded-[7px] flex items-center justify-center transition-colors ${group.handleAll ? 'bg-[#fff7f0] text-[#c2410c] ring-[1.5px] ring-[#ea580c]' : 'bg-white text-stone-500 ring-1 ring-[#ddd6cb] hover:text-stone-800'}`}>
+        {group.handleAll ? <Unlock size={13} strokeWidth={2.2} /> : <Lock size={13} strokeWidth={2.2} />}</button>
     </div>
   );
 }

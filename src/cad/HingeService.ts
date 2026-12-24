@@ -1813,6 +1813,8 @@ export function liftInputOf(d: LiftDoor, sp: LiftSpot): FoldLiftInput | null {
 /* KATALOG (sol yuvada "Handles" sekmesi: kulp = model + delikler; model sahneye / alt dolaplara / üst dolaplara / modüle / karta uygulanır) →
    ÇÖZÜM (`bodyHandles`) → DELİKLER (`handleHoleCuttersFor`: kapağa boydan boya ya da kör). YER kapak kartında seçilir: kapağın önden görünüşünde
    yedi nokta; menteşe tarafındakiler kapalı (menteşe çözümüyle aynı `hingeSideOf`), kapak başına 0 · 1 · 2 kulp.
+   İŞ BÖLÜMÜ: modül (kapak kartı) YERİ ve SAYIYI bilir — model seçilmemişken de (şemada kesik çizgili yer tutucu); MODELİ yalnız katalog verir.
+   Katalogdan model takmak sayıyı değiştirmez: 0 olan kapak kulpsuz kalır.
    Kulp çerçevesi: x = boy · y = en · z = kapaktan DIŞARI; orijin kulpun kapağa oturan yüzünün ortası. 1. delik kulpun ortasından, öbürleri 1. delikten.
    Sahnenin kulpu yoksa kapaklar kulpsuzdur (eski projelerde kendiliğinden delik açılmaz). */
 export const HANDLE_SHAPES: HandleShape[] = ['bar', 'bridge', 'knob'];
@@ -2031,9 +2033,9 @@ function solveHandles(shapeId: string, st: St): HandleDoor[] {
         const hs = hingeSideOf(g, leaf.type, k), key = hingeKey(leaf.id, k), spec = g.handles?.[key];
         const free: HandleDoor['free'] = !hs ? null : hs.along === 'u' ? (hs.sign === -us ? 'R' : 'L') : hs.sign === vs ? 'B' : 'T';
         const width = round1(box.max[ua] - box.min[ua]), height = round1(box.max[va] - box.min[va]), thickness = round1(box.max[na] - box.min[na]);
-        const handle = (spec?.handleId ? st.handles.find(h => h.id === spec.handleId) : undefined) ?? gHandle ?? null, rule = place.rules[cat];
+        const handle = spec?.handleId === null ? null : (spec?.handleId ? st.handles.find(h => h.id === spec.handleId) : undefined) ?? gHandle ?? null, rule = place.rules[cat];
         const open = handleOpenPoints(leaf.type, free, !!g.handleAll), high = va === 1 && floor + box.min[1] >= 1000;
-        const want: 0 | 1 | 2 = spec?.n === 0 ? 0 : spec?.n === 2 ? 2 : 1, count = (!handle ? 0 : Math.min(want, open.length)) as 0 | 1 | 2;
+        const want: 0 | 1 | 2 = spec?.n === 0 ? 0 : spec?.n === 2 ? 2 : 1, count = Math.min(want, open.length) as 0 | 1 | 2;   // model seçilmemişken de: yer ve sayı modülün işi
         // seçili noktalar: elle seçilenler (açık olanlar) + eksik kalan kendiliğinden
         const pts = [...new Set([...(spec?.pts ?? []).filter(p => open.includes(p)), ...handleAutoPoints(leaf.type, free, high).filter(p => open.includes(p)), ...open])].slice(0, count);
         const [Lh, Wh] = handle ? handleExtent(handle, st.accessoryModels) : [128, 12], side = free === 'L' || free === 'R';
@@ -2049,10 +2051,11 @@ function solveHandles(shapeId: string, st: St): HandleDoor[] {
         const at = Object.fromEntries(HANDLE_POINTS.map(p => { const sp = spotOf(p); return [p, [sp.cx, sp.cy]]; })) as HandleDoor['at'];
         const d: HandleDoor = { key, groupId: g.id, leafId: leaf.id, leaf: k, vfId, panelId: panel.id, num: first + k + 1, type: leaf.type, cat, box, na, ns, ua, us, va, vs, width, height, thickness, free,
           handle, rule, spec, n: count, open, pts, spots: [], at, notes: [], error: null };
-        if (handle && count > 0) {
-          if (handle.kind === 'model' && !handle.modelId) d.error = 'This handle has no model yet — load one in the Handles tab';
-          else for (const p of pts) {
-            const sp = spotOf(p), spot: HandleSpot = { point: p, ...sp, holes: [], error: null };
+        if (handle && handle.kind === 'model' && !handle.modelId) d.error = 'This handle has no model yet — load one in the Handles tab';
+        else for (const p of pts) {
+          const sp = spotOf(p), spot: HandleSpot = { point: p, ...sp, holes: [], error: null };
+          // model seçilmemiş: yalnız yer tutucu (delik yok, sahnede kulp yok)
+          if (handle) {
             if (sp.cx - sp.ex / 2 < 1 || sp.cx + sp.ex / 2 > width - 1 || sp.cy - sp.ey / 2 < 1 || sp.cy + sp.ey / 2 > height - 1) spot.error = `The handle (${sp.ex} × ${sp.ey} mm) does not fit at the ${HANDLE_POINT_LABEL[p]} of this ${width} × ${height} mm front`;
             // kulp çerçevesi ekranda: yatık kulpta x → sağa, y → yukarı · dik kulpta x → yukarı, y → sola
             else for (const x of handleHolesAbs(handle)) {
@@ -2061,10 +2064,10 @@ function solveHandles(shapeId: string, st: St): HandleDoor[] {
               if (!ok) d.notes.push(`A hole of the ${HANDLE_POINT_LABEL[p]} handle falls off the front`);
             }
             if (spot.error) d.notes.push(spot.error);
-            d.spots.push(spot);
           }
-          if (!handle.holes.length) d.notes.push('This handle has no holes — nothing is drilled');
+          d.spots.push(spot);
         }
+        if (handle && count > 0 && !handle.holes.length) d.notes.push('This handle has no holes — nothing is drilled');
         out.push(d);
       }
     }
@@ -2084,16 +2087,15 @@ export function handleMatrix(d: HandleDoor, sp: HandleSpot): number[] {
   const X = sp.vert ? V : U, Y = sp.vert ? U.clone().negate() : V;
   return new THREE.Matrix4().makeBasis(X, Y, N).setPosition(new THREE.Vector3(...handlePoint(d, sp.cx, sp.cy))).toArray();
 }
-/** Kapak şemasının kulp katmanı: kapak (`yaprak:kanat`) → takılı kulpların kutuları + yedi nokta (hepsi kapağın sol-alt köşesinden 0…1).
- *  Kulbu olmayan (modeli seçilmemiş) kapak listede yoktur: şemada nokta da çizilmez. */
-export interface HandleCell { n: number; marks: Array<{ x0: number; y0: number; x1: number; y1: number; ok: boolean }>; points: Array<{ id: HandlePoint; x: number; y: number; on: boolean; open: boolean }> }
+/** Kapak şemasının kulp katmanı: kapak (`yaprak:kanat`) → kulpların kutuları + yedi nokta (hepsi kapağın sol-alt köşesinden 0…1).
+ *  `ghost`: modeli henüz seçilmemiş kulp — yalnız yeri bellidir (şemada kesik çizgili). */
+export interface HandleCell { n: number; marks: Array<{ x0: number; y0: number; x1: number; y1: number; ok: boolean; ghost: boolean }>; points: Array<{ id: HandlePoint; x: number; y: number; on: boolean; open: boolean }> }
 export function doorHandleCells(g: DoorGroup, st: St = useAppStore.getState()): Record<string, HandleCell> {
   const out: Record<string, HandleCell> = {};
   for (const d of groupHandles(g, st)) {
-    if (!d.handle) continue;
     const W = Math.max(1, d.width), H = Math.max(1, d.height);
     out[d.key] = {
-      n: d.n, marks: d.spots.map(s => ({ x0: (s.cx - s.ex / 2) / W, x1: (s.cx + s.ex / 2) / W, y0: (s.cy - s.ey / 2) / H, y1: (s.cy + s.ey / 2) / H, ok: !s.error && !d.error })),
+      n: d.n, marks: d.spots.map(s => ({ x0: (s.cx - s.ex / 2) / W, x1: (s.cx + s.ex / 2) / W, y0: (s.cy - s.ey / 2) / H, y1: (s.cy + s.ey / 2) / H, ok: !s.error && !d.error, ghost: !d.handle })),
       points: d.n > 0 ? HANDLE_POINTS.map(p => ({ id: p, x: d.at[p][0] / W, y: d.at[p][1] / H, on: d.pts.includes(p), open: d.open.includes(p) })) : [],
     };
   }
@@ -2158,8 +2160,9 @@ export function handleScopeTargets(scope: HandleScope, st: St = useAppStore.getS
 /** Kapsamdaki kulp alabilen ön sayısı (düğmelerin yanındaki sayı). */
 export const handleScopeCount = (scope: HandleScope, st: St = useAppStore.getState()): number =>
   handleScopeTargets(scope, st).reduce((a, t) => a + groupHandles(t.g, st).filter(d => !t.leafIds || t.leafIds.includes(d.leafId)).length, 0);
-/** KULBU UYGULA (`id` null = kulpsuz). Whole scene: sahnenin kulpu olur (yeni kapaklar da alır) ve bütün kartlar ona döner. Öbür kapsamlar: o kartların
- *  kulpu olur; "Selected fronts"ta yalnız seçili kapaklara yazılır. Kulp sayısı 0 olan kapağa kulp verilince sayısı 1'e döner. */
+/** MODELİ TAK (`id` null = modeli kaldır). Whole scene: sahnenin kulpu olur (yeni kapaklar da alır) ve bütün kartlar ona döner. Öbür kapsamlar:
+ *  o kartların kulpu olur; "Selected fronts"ta yalnız seçili kapaklara yazılır. SAYIYA ve YERE dokunmaz (onlar kapak kartında): kulp sayısı 0
+ *  olan kapak kulpsuz kalır, modeli kaldırılan kapağın yeri durur. */
 export async function applyHandle(scope: HandleScope, id: string | null): Promise<number> {
   const st = useAppStore.getState(), targets = handleScopeTargets(scope, st), n = handleScopeCount(scope, st);
   if (scope === 'scene') await saveHandles(st.handles.map(h => ({ ...h, isDefault: h.id === id ? true : undefined })));
@@ -2168,15 +2171,14 @@ export async function applyHandle(scope: HandleScope, id: string | null): Promis
     const t = byId.get(g.id); if (!t) return g;
     const next = { ...g }, specs = { ...(g.handles ?? {}) };
     if (t.leafIds) {
-      // seçili kapaklar: kartın kulpu aynı kalır, o kapaklara özel yazılır (kulpsuz = sayı 0)
+      // seçili kapaklar: kartın kulpu aynı kalır, o kapaklara özel yazılır (null = o kapakta model yok)
       for (const leaf of doorLeaves(g.tree)) if (t.leafIds.includes(leaf.id)) for (let k = 0; k < doorLeafMembers(leaf.type); k++) {
-        const key = hingeKey(leaf.id, k), s = { ...(specs[key] ?? {}) };
-        if (id) { s.handleId = id; if (s.n === 0) delete s.n; } else { delete s.handleId; s.n = 0; }
-        if (Object.keys(s).length) specs[key] = s; else delete specs[key];
+        const key = hingeKey(leaf.id, k);
+        specs[key] = { ...(specs[key] ?? {}), handleId: id };
       }
     } else {
       if (scope === 'scene') delete next.handleId; else next.handleId = id;
-      for (const key of Object.keys(specs)) { const s = { ...specs[key] }; delete s.handleId; if (id && s.n === 0) delete s.n; if (Object.keys(s).length) specs[key] = s; else delete specs[key]; }
+      for (const key of Object.keys(specs)) { const s = { ...specs[key] }; delete s.handleId; if (Object.keys(s).length) specs[key] = s; else delete specs[key]; }
     }
     next.handles = Object.keys(specs).length ? specs : undefined;
     return next;

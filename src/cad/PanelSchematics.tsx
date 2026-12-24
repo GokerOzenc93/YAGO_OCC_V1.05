@@ -1653,7 +1653,7 @@ export function DoorSchematic({
    *  alttan, yatay kenarda soldan 0…1). Kapağın menteşe kenarında küçük nokta: turuncu dolu = frenli, içi boş = frensiz, kırmızı = yerleşmiyor. */
   hingeMarks?: Record<string, Array<{ f: number; soft: boolean; ok: boolean }>>;
   /** KULPLAR (HingeService.doorHandleCells): kapak (`yaprak:kanat`) → takılı kulpların kutuları + yedi nokta, kapağın sol-alt köşesinden 0…1. */
-  handleCells?: Record<string, { n: number; marks: Array<{ x0: number; y0: number; x1: number; y1: number; ok: boolean }>; points: Array<{ id: string; x: number; y: number; on: boolean; open: boolean }> }>;
+  handleCells?: Record<string, { n: number; marks: Array<{ x0: number; y0: number; x1: number; y1: number; ok: boolean; ghost?: boolean }>; points: Array<{ id: string; x: number; y: number; on: boolean; open: boolean }> }>;
   /** açık bir kulp noktasına tık: (yaprak:kanat, nokta) */
   onHandlePoint?: (key: string, point: string) => void;
   /** ÇEKMECE ATAMA: tipi Drawer olan her kapağın üstünde rozet durur ("+ Drawer" boş · "✓ Rail 550" yerleşmiş); rozete tık `onPick` — ayrı kip yok,
@@ -1949,7 +1949,8 @@ export function DoorSchematic({
             const sib = members[m.leaf === 0 ? i + 1 : i - 1];
             hinge = sib && Math.min(sx(sib.u0), sx(sib.u1)) < b.x0 ? 'R' : 'L';
           } else if (m.leafCount === 2) hinge = 'T';
-          // KULP: takılı kulplar koyu çubuk; yedi nokta — açık olan halka (tık = kulp oraya), kapalı olan (menteşe tarafı) silik nokta
+          // KULP: takılı kulplar koyu çubuk (modeli seçilmemişse kesik çizgili yer tutucu); yedi nokta — açık olan halka (tık = kulp oraya),
+          // kapalı olan (menteşe tarafı) silik halka
           const hkey = `${m.leafId}:${m.leaf}`, hc = handleCells?.[hkey], w = b.x1 - b.x0, h = b.y1 - b.y0;
           const pr = Math.max(2.8, Math.min(5, Math.min(w, h) / 13));
           const handle = hc && <g data-handle-cell={hkey}>
@@ -1969,7 +1970,10 @@ export function DoorSchematic({
             {hc.marks.map((hm, k) => {
               const mw = Math.max(3.4, (hm.x1 - hm.x0) * w), mh = Math.max(3.4, (hm.y1 - hm.y0) * h);
               return <rect key={`hm${k}`} x={b.x0 + ((hm.x0 + hm.x1) / 2) * w - mw / 2} y={b.y1 - ((hm.y0 + hm.y1) / 2) * h - mh / 2} width={mw} height={mh} rx={1.7}
-                fill={hm.ok ? '#44403c' : '#fecaca'} stroke={hm.ok ? '#fff' : '#dc2626'} strokeWidth={0.9} style={{ pointerEvents: 'none', filter: 'drop-shadow(0 1px 1.5px rgba(40,30,20,0.35))' }} data-handle-mark={hm.ok ? 'ok' : 'bad'} />;
+                {...(hm.ghost ? { fill: '#fff', fillOpacity: 0.75, stroke: '#57534e', strokeWidth: 1, strokeDasharray: '2.4 1.8' } : { fill: hm.ok ? '#44403c' : '#fecaca', stroke: hm.ok ? '#fff' : '#dc2626', strokeWidth: 0.9 })}
+                style={{ pointerEvents: 'none', filter: hm.ghost ? undefined : 'drop-shadow(0 1px 1.5px rgba(40,30,20,0.35))' }} data-handle-mark={hm.ghost ? 'ghost' : hm.ok ? 'ok' : 'bad'}>
+                {hm.ghost && <title>The handle sits here — its model is chosen in the Handles tab</title>}
+              </rect>;
             })}
           </g>;
           if (m.type === 'drawer') return <>{drawerTray(b)}{handle}</>;

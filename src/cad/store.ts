@@ -1112,7 +1112,7 @@ export type HandleCat = 'door' | 'flap' | 'drawer';
 /** Tek kayıt (ayar): kütüphane değil — Handles sekmesinin "Distances" bölümü yazar. */
 export interface HandlePlace { id: string; name: string; createdAt: number; updatedAt?: number; rules: Record<HandleCat, HandleRule> }
 /** Kapak özelinde: `n` kulp sayısı (yok = 1) · `pts` seçilen noktalar (yok = menteşe yönüne göre kendiliğinden) · `handleId` o kapağa başka kulp. */
-export interface DoorHandleSpec { n?: 0 | 1 | 2; pts?: HandlePoint[]; handleId?: string }
+export interface DoorHandleSpec { n?: 0 | 1 | 2; pts?: HandlePoint[]; /** kapağa özel model; null = bu kapakta model yok (yeri durur) */ handleId?: string | null }
 /* ───────── ASKI APARATI (HangerService · Accessories › Hangers) ─────────
    Dolabı duvara asan aparat; YAN PANEL ile ARKALIK arasındaki köşeye yerleşir (solda sol yan panel, sağda sağ yan panel).
    İKİ TİP — inner = İÇ: gövdesi dolabın içinde, arkalığın ÖNÜNDE durur; kancası arkalıktan geçer (arkalık KERTİLİR) ·
