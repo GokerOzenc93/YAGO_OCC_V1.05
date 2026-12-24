@@ -20,7 +20,7 @@ import {
   type BackGroup, type DoorGroup, type GapSpec, type Hanger, type HangerBackHole, type HangerCut, type HangerFit, type HangerKind, type HangerXRef, type Hinge, type HingeFit, type HingeHoles, type HingeKind, type HingeLayoutMode, type HingePlate, type HingeRange, type HingeSet, type Lift, type LiftFit,
   type LiftHingeMode, type LiftHole, type LiftKind, useAppStore, useStoreFields,
 } from './store';
-import { Icon, UI_FONT, useEscapeOwner, EditorBar, NavLevel } from './Ui';
+import { Icon, UI_FONT, useEscapeOwner, EditorBar, NavLevel, MoreFold  } from './Ui';
 import { useChrome } from './store';
 import { CardAction, LibRow, PicPick, QbNum, QbSection, QbSwitch, STRIP_QUIET, StripDone, unitTxt } from './Assembly';
 import { fmt1, parseNum, stop } from './PanelSchematics';
@@ -917,7 +917,19 @@ function HingePanel({ fit, open }: { fit: HingeFit; open: boolean }) {
                     <QbSwitch on={!cur.off} onToggle={() => setDoorHingeOff(cur, !cur.off)} title={cur.byLift === 'none' ? 'The lift system of this door carries it — no hinges' : cur.off ? 'Put hinges on this door' : 'No hinges on this door'} disabled={g.hingeSetId === null || cur.byLift === 'none'} />
                   </div>
                   {cur.byLift && <div className="text-[10.5px] text-[#9a3412]" data-hinge-by-lift={cur.byLift}>{cur.byLift === 'none' ? 'no hinges — the lift system carries this door' : 'hinge holes come from the lift system of this door'}</div>}
+                  {/* İLK BAKIŞTA: kaç menteşe + frenli mi. Oturuş tipi · menteşe modeli · dizilim çoğu kapakta setten gelir → "More options"
+                      (kapakta elle değişiklik varsa açık gelir). */}
                   {!cur.off && <>
+                    <div className="flex items-center gap-1.5">
+                      <span className={`${PANEL_LABEL} flex-1`}>How many</span>
+                      <Stepper value={cur.items.length} min={1} max={HINGE_MAX} onChange={n => setDoorHingeCount(cur, n)} title={`Hinges on this door (${fmt1(cur.length)} mm ${vert ? 'high' : 'wide'})`} />
+                    </div>
+                    <div className="flex items-center gap-1 text-[10.5px] text-stone-500">
+                      <span className="flex-1">soft-close: click a hinge</span>
+                      <button type="button" data-door-soft-all onClick={e => { stop(e); setDoorHingeSoft(cur, 'all', true); }} className="h-[20px] px-1.5 rounded hover:bg-[#ece7e0] font-medium text-stone-600">all</button>
+                      <button type="button" data-door-soft-none onClick={e => { stop(e); setDoorHingeSoft(cur, 'all', false); }} className="h-[20px] px-1.5 rounded hover:bg-[#ece7e0] font-medium text-stone-600">none</button>
+                    </div>
+                    <MoreFold id="hinge-more" label="More options" summary={HINGE_KIND_LABEL[cur.kind]} force={!!cur.custom}>
                     <div>
                       <div className={`${PANEL_LABEL} pb-0.5`}>How the door sits</div>
                       <Choice value={cur.spec?.kind ?? ''} data="kind" onChange={v => setDoorHingeKind(cur, (v || null) as HingeKind | null)}
@@ -931,10 +943,6 @@ function HingePanel({ fit, open }: { fit: HingeFit; open: boolean }) {
                         options={[['', `From the set — ${setHinge?.name ?? 'none'}`], ...hinges.filter(h => h.kind === cur.kind || h.id === cur.spec?.hingeId).map(h => [h.id, h.name] as [string, string])]}
                         title="The hinge on this door: the one the set gives for this way of sitting, or another one of the same type" />
                     </div>
-                    <div className="flex items-center gap-1.5">
-                      <span className={`${PANEL_LABEL} flex-1`}>How many</span>
-                      <Stepper value={cur.items.length} min={1} max={HINGE_MAX} onChange={n => setDoorHingeCount(cur, n)} title={`Hinges on this door (${fmt1(cur.length)} mm ${vert ? 'high' : 'wide'})`} />
-                    </div>
                     <div className="flex flex-col gap-1" data-hinge-where>
                       <div className="flex items-center gap-1.5">
                         <span className={`${PANEL_LABEL} flex-1`}>Where they sit</span>
@@ -943,11 +951,7 @@ function HingePanel({ fit, open }: { fit: HingeFit; open: boolean }) {
                       <LayoutSeg mode={cur.layout.mode} onPick={m => setDoorHingeMode(cur, m)} />
                       <LayoutHelp mode={cur.layout.mode} vert={vert} />
                     </div>
-                    <div className="flex items-center gap-1 text-[10.5px] text-stone-500">
-                      <span className="flex-1">soft-close: click a hinge</span>
-                      <button type="button" data-door-soft-all onClick={e => { stop(e); setDoorHingeSoft(cur, 'all', true); }} className="h-[20px] px-1.5 rounded hover:bg-[#ece7e0] font-medium text-stone-600">all</button>
-                      <button type="button" data-door-soft-none onClick={e => { stop(e); setDoorHingeSoft(cur, 'all', false); }} className="h-[20px] px-1.5 rounded hover:bg-[#ece7e0] font-medium text-stone-600">none</button>
-                    </div>
+                    </MoreFold>
                   </>}
                   {cur.custom && (
                     <button type="button" data-hinge-reset onClick={e => { stop(e); resetDoorHinge(cur); }} title="Drop what was changed by hand on this door — type, hinge, count, layout and soft-close come from the set again"
@@ -1061,6 +1065,46 @@ function LiftArt({ kind, className = 'w-full h-full' }: { kind: LiftKind; classN
     </svg>
   );
 }
+/** TİP KARTLARI (kalkar · askı · ayak düzenleyicilerinin ilk adımı): büyük resim + ad, açıklama ipucunda — okumadan seçilsin. `tag` = data-* adı
+ *  ("lift" → data-lift-kinds / data-lift-kind); `note` verilirse adın altında tek satır. */
+export function KindGrid<T extends string>({ tag, kinds, value, onPick, label, sub, art, note }: {
+  tag: string; kinds: readonly T[]; value: T | null; onPick: (k: T) => void; label: Record<T, string>; sub: Record<T, string>; art: (k: T) => React.ReactNode; note?: (k: T) => string;
+}) {
+  return (
+    <div className="grid grid-cols-2 gap-1.5" {...{ [`data-${tag}-kinds`]: true }}>
+      {kinds.map(k => {
+        const on = value === k;
+        return (
+          <button key={k} type="button" {...{ [`data-${tag}-kind`]: k }} aria-pressed={on} title={`${label[k]} — ${sub[k]}`} onClick={e => { stop(e); if (!on) onPick(k); }}
+            className={`relative flex flex-col items-center gap-1 rounded-[10px] p-1.5 transition-[box-shadow,background-color] duration-150 ${on
+              ? 'bg-[#fff7f0] ring-[1.5px] ring-[#ea580c]' : 'bg-white ring-1 ring-[#e3ddd4] hover:ring-[#c4bcb0] hover:shadow-[0_3px_8px_-4px_rgba(40,30,20,0.18)]'}`} style={{ fontFamily: UI_FONT }}>
+            {on && <span className="absolute top-1.5 right-1.5 w-[16px] h-[16px] rounded-full bg-[#ea580c] text-white flex items-center justify-center"><Check size={10} strokeWidth={3} /></span>}
+            <div className="w-full rounded-[7px] bg-[#fbfaf7] ring-1 ring-[#efebe4]" style={{ height: 84 }}>{art(k)}</div>
+            <span className={`text-[12px] font-semibold leading-tight ${on ? 'text-[#9a3412]' : 'text-stone-800'}`}>{label[k]}</span>
+            {note && <span className="text-[10px] leading-tight text-stone-500 text-center">{note(k)}</span>}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+const LiftKindCards = ({ value, onPick }: { value: LiftKind | null; onPick: (k: LiftKind) => void }) =>
+  <KindGrid tag="lift" kinds={LIFT_KINDS} value={value} onPick={onPick} label={LIFT_KIND_LABEL} sub={LIFT_KIND_SUB} art={k => <LiftArt kind={k} />} />;
+const HangerKindCards = ({ value, onPick }: { value: HangerKind | null; onPick: (k: HangerKind) => void }) =>
+  <KindGrid tag="hanger" kinds={HANGER_KINDS} value={value} onPick={onPick} label={HANGER_KIND_LABEL} sub={HANGER_KIND_SUB} art={k => <HangerArt kind={k} />} />;
+/** TİP ADIMININ ALT SATIRI (kalkar · askı · ayak): "Default" yıldızı + güven işareti + "More" (marka / kod / sınırlar açılır). */
+export function DefaultMoreRow({ tag, on, onToggle, title, trust, more, onMore }: { tag: string; on: boolean; onToggle: () => void; title: string; trust: React.ReactNode; more: boolean; onMore: () => void }) {
+  return (
+    <div className="flex items-center gap-1.5">
+      <button type="button" {...{ [`data-${tag}-default`]: true }} aria-pressed={on} onClick={e => { stop(e); onToggle(); }} title={title}
+        className={`h-[28px] px-2.5 rounded-[8px] flex items-center gap-1.5 text-[11.5px] font-semibold ${on ? 'bg-[#fff7f0] text-[#9a3412] ring-[1.5px] ring-[#ea580c]' : 'bg-white text-stone-600 ring-1 ring-[#ddd6cc] hover:ring-[#c4bcb0]'}`}>
+        <Star size={13} strokeWidth={2} fill={on ? '#ea580c' : 'none'} className={on ? 'text-[#ea580c]' : 'text-stone-400'} />Default</button>
+      {trust}
+      <span className="flex-1" />
+      <button type="button" {...{ [`data-${tag}-more`]: true }} aria-expanded={more} onClick={e => { stop(e); onMore(); }} className="h-[28px] px-2 rounded-[8px] flex items-center gap-1 text-[11.5px] font-medium text-stone-500 hover:bg-[#ece7e0]">More<ChevronRight size={12} strokeWidth={2.2} className={more ? 'rotate-90' : ''} /></button>
+    </div>
+  );
+}
 /** Düzenleyici hücreleri (kalkar · askı · ayak adımları): etiketli metin kutusu · sağa yaslı sayı kutusu. */
 export function textCell(label: string, v: string | undefined, on: (x: string | undefined) => void) {
   return (
@@ -1070,25 +1114,6 @@ export function textCell(label: string, v: string | undefined, on: (x: string | 
 }
 export function numCell(v: number, on: (x: number) => void, min: number, title: string) {
   return <div className="yago-cell h-[28px] px-1 flex items-center justify-end" title={title}><QbNum value={v} min={min} w={44} onCommit={on} /></div>;
-}
-function LiftKindCards({ value, onPick }: { value: LiftKind | null; onPick: (k: LiftKind) => void }) {
-  // YAZI YOK: büyük resim + ad (açıklama düğmenin ipucunda) — okumadan seçilsin.
-  return (
-    <div className="grid grid-cols-2 gap-1.5" data-lift-kinds>
-      {LIFT_KINDS.map(k => {
-        const on = value === k;
-        return (
-          <button key={k} type="button" data-lift-kind={k} aria-pressed={on} title={`${LIFT_KIND_LABEL[k]} — ${LIFT_KIND_SUB[k]}`} onClick={e => { stop(e); if (!on) onPick(k); }}
-            className={`relative flex flex-col items-center gap-1 rounded-[10px] p-1.5 transition-[box-shadow,background-color] duration-150 ${on
-              ? 'bg-[#fff7f0] ring-[1.5px] ring-[#ea580c]' : 'bg-white ring-1 ring-[#e3ddd4] hover:ring-[#c4bcb0] hover:shadow-[0_3px_8px_-4px_rgba(40,30,20,0.18)]'}`} style={{ fontFamily: UI_FONT }}>
-            {on && <span className="absolute top-1.5 right-1.5 w-[16px] h-[16px] rounded-full bg-[#ea580c] text-white flex items-center justify-center"><Check size={10} strokeWidth={3} /></span>}
-            <div className="w-full rounded-[7px] bg-[#fbfaf7] ring-1 ring-[#efebe4]" style={{ height: 84 }}><LiftArt kind={k} /></div>
-            <span className={`text-[12px] font-semibold leading-tight ${on ? 'text-[#9a3412]' : 'text-stone-800'}`}>{LIFT_KIND_LABEL[k]}</span>
-          </button>
-        );
-      })}
-    </div>
-  );
 }
 /** RESİMLİ SEÇİM (yazı okumadan seçilsin): küçük çizim + tek kelime; seçili olan turuncu çerçeveli. */
 /* Küçük çizimler (56 × 40): ahşap = kapak / panel, turuncu = ölçü / mekanizma. */
@@ -1189,14 +1214,7 @@ export function LiftStepBody({ step, draft, setDraft, hint, onHint }: { step: Li
   if (step === 'type') return (
     <div className="flex flex-col gap-1.5">
       <LiftKindCards value={draft.kind} onPick={k => setDraft(liftWithKind(draft, k))} />
-      <div className="flex items-center gap-1.5">
-        <button type="button" data-lift-default aria-pressed={!!draft.isDefault} onClick={e => { stop(e); set({ isDefault: !draft.isDefault }); }} title={`Comes by itself with every new ${fold ? 'bi-fold' : 'lift-up'} door`}
-          className={`h-[28px] px-2.5 rounded-[8px] flex items-center gap-1.5 text-[11.5px] font-semibold ${draft.isDefault ? 'bg-[#fff7f0] text-[#9a3412] ring-[1.5px] ring-[#ea580c]' : 'bg-white text-stone-600 ring-1 ring-[#ddd6cc] hover:ring-[#c4bcb0]'}`}>
-          <Star size={13} strokeWidth={2} fill={draft.isDefault ? '#ea580c' : 'none'} className={draft.isDefault ? 'text-[#ea580c]' : 'text-stone-400'} />Default</button>
-        <LiftTrustMark lift={draft} size={22} />
-        <span className="flex-1" />
-        <button type="button" data-lift-more aria-expanded={more} onClick={e => { stop(e); setMore(v => !v); }} className="h-[28px] px-2 rounded-[8px] flex items-center gap-1 text-[11.5px] font-medium text-stone-500 hover:bg-[#ece7e0]">More<ChevronRight size={12} strokeWidth={2.2} className={more ? 'rotate-90' : ''} /></button>
-      </div>
+      <DefaultMoreRow tag="lift" on={!!draft.isDefault} onToggle={() => set({ isDefault: !draft.isDefault })} title={`Comes by itself with every new ${fold ? 'bi-fold' : 'lift-up'} door`} trust={<LiftTrustMark lift={draft} size={22} />} more={more} onMore={() => setMore(v => !v)} />
       {more && <>
         <div className="grid grid-cols-2 gap-1">{text('Brand', draft.brand, v => set({ brand: v }))}{text('Code', draft.code, v => set({ code: v }))}</div>
         <div className="grid grid-cols-3 gap-1" title="The maker's limits — the door card warns outside them (0 = no limit)">
@@ -1498,24 +1516,6 @@ function HangerArt({ kind, className = 'w-full h-full' }: { kind: HangerKind; cl
     </svg>
   );
 }
-function HangerKindCards({ value, onPick }: { value: HangerKind | null; onPick: (k: HangerKind) => void }) {
-  return (
-    <div className="grid grid-cols-2 gap-1.5" data-hanger-kinds>
-      {HANGER_KINDS.map(k => {
-        const on = value === k;
-        return (
-          <button key={k} type="button" data-hanger-kind={k} aria-pressed={on} title={`${HANGER_KIND_LABEL[k]} — ${HANGER_KIND_SUB[k]}`} onClick={e => { stop(e); if (!on) onPick(k); }}
-            className={`relative flex flex-col items-center gap-1 rounded-[10px] p-1.5 transition-[box-shadow,background-color] duration-150 ${on
-              ? 'bg-[#fff7f0] ring-[1.5px] ring-[#ea580c]' : 'bg-white ring-1 ring-[#e3ddd4] hover:ring-[#c4bcb0] hover:shadow-[0_3px_8px_-4px_rgba(40,30,20,0.18)]'}`} style={{ fontFamily: UI_FONT }}>
-            {on && <span className="absolute top-1.5 right-1.5 w-[16px] h-[16px] rounded-full bg-[#ea580c] text-white flex items-center justify-center"><Check size={10} strokeWidth={3} /></span>}
-            <div className="w-full rounded-[7px] bg-[#fbfaf7] ring-1 ring-[#efebe4]" style={{ height: 84 }}><HangerArt kind={k} /></div>
-            <span className={`text-[12px] font-semibold leading-tight ${on ? 'text-[#9a3412]' : 'text-stone-800'}`}>{HANGER_KIND_LABEL[k]}</span>
-          </button>
-        );
-      })}
-    </div>
-  );
-}
 /* Küçük çizimler (56 × 40). Yan panel: iç yüze bakış — arka kenar SAĞDA (sahnedeki gibi), arkalık dik ince şerit. Arkalık: önden bakış, yan panel solda. */
 const picHX = (ref: HangerXRef, kind: HangerKind) => {
   const bx = 41, hx = kind === 'inner' ? 22 : 47;
@@ -1576,14 +1576,7 @@ export function HangerStepBody({ step, draft, setDraft, hint, onHint }: { step: 
   if (step === 'type') return (
     <div className="flex flex-col gap-1.5">
       <HangerKindCards value={draft.kind} onPick={k => setDraft(hangerWithKind(draft, k))} />
-      <div className="flex items-center gap-1.5">
-        <button type="button" data-hanger-default aria-pressed={!!draft.isDefault} onClick={e => { stop(e); set({ isDefault: !draft.isDefault }); }} title="Comes by itself when a cabinet is hung"
-          className={`h-[28px] px-2.5 rounded-[8px] flex items-center gap-1.5 text-[11.5px] font-semibold ${draft.isDefault ? 'bg-[#fff7f0] text-[#9a3412] ring-[1.5px] ring-[#ea580c]' : 'bg-white text-stone-600 ring-1 ring-[#ddd6cc] hover:ring-[#c4bcb0]'}`}>
-          <Star size={13} strokeWidth={2} fill={draft.isDefault ? '#ea580c' : 'none'} className={draft.isDefault ? 'text-[#ea580c]' : 'text-stone-400'} />Default</button>
-        <HangerTrustMark hanger={draft} size={22} />
-        <span className="flex-1" />
-        <button type="button" data-hanger-more aria-expanded={more} onClick={e => { stop(e); setMore(v => !v); }} className="h-[28px] px-2 rounded-[8px] flex items-center gap-1 text-[11.5px] font-medium text-stone-500 hover:bg-[#ece7e0]">More<ChevronRight size={12} strokeWidth={2.2} className={more ? 'rotate-90' : ''} /></button>
-      </div>
+      <DefaultMoreRow tag="hanger" on={!!draft.isDefault} onToggle={() => set({ isDefault: !draft.isDefault })} title="Comes by itself when a cabinet is hung" trust={<HangerTrustMark hanger={draft} size={22} />} more={more} onMore={() => setMore(v => !v)} />
       {more && <>
         <div className="grid grid-cols-2 gap-1">{text('Brand', draft.brand, v => set({ brand: v }))}{text('Code', draft.code, v => set({ code: v }))}</div>
         <div className="grid grid-cols-2 gap-1">
@@ -1806,7 +1799,7 @@ export function HangerBackStep({ group, label }: { group: BackGroup; label?: str
         {on && totals.bad > 0 && <span className="shrink-0 h-[20px] px-1.5 rounded-full bg-red-50 text-red-700 text-[10.5px] font-semibold flex items-center" title="Open Details to see what does not fit" data-hanger-bar-bad>! {totals.bad}</span>}
         <button type="button" data-hanger-open aria-pressed={!!fit} onClick={e => { stop(e); if (fit) useAppStore.getState().setHangerFit(null); else openHangerPanel(group, label); }}
           title={fit ? 'Close the hanger panel' : on ? 'Open the hanger panel beside this card: hanger, corners, slide' : 'Hang this cabinet: the default hanger goes into the two top corners, and the hanger panel opens beside this card'}
-          className={`shrink-0 h-[26px] pl-2.5 pr-1.5 rounded-[7px] flex items-center gap-0.5 text-[11.5px] font-semibold transition-colors ${fit ? 'bg-[#ea580c] text-white' : on ? STRIP_QUIET : 'bg-[#6b6258] text-white hover:bg-[#5c544b]'}`}>
+          className={`shrink-0 h-[26px] pl-2.5 pr-1.5 rounded-[7px] flex items-center gap-0.5 text-[11.5px] font-semibold transition-colors ${fit ? 'bg-[#ea580c] text-white' : STRIP_QUIET}`}>
           {fit ? 'Close' : on ? 'Adjust' : 'Hang'}<ChevronRight size={13} strokeWidth={2.4} className={fit ? 'rotate-180' : ''} />
         </button>
       </div>

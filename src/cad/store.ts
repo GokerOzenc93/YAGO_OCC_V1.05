@@ -1780,8 +1780,12 @@ export const useAppStore = create<AppState>((set, get) => ({
         backGroups: gone(state.backGroups), plinthSets: gone(state.plinthSets),
       };
     }
+    // MODÜL silinince yüzleri (VF) de gider — yoksa sahipsiz kalıp dosyaya yazılır, "kullanımda" sayımlarını ve malzeme listesini şişirir
+    // (geçici gövde ve çekmece kasası silerken zaten ayrıca temizleniyordu; kullanıcının Sil'i temizlemiyordu). Tek PANEL silinirken
+    // dokunulmaz: o yolda VF'yi çağıran kendisi siler (deleteVirtualFace).
+    const isModule = state.shapes.some(s => s.id === id && s.type !== 'panel');
     return {
-      virtualFaces: state.virtualFaces,
+      virtualFaces: isModule ? state.virtualFaces.filter(f => !bodies.has(f.shapeId)) : state.virtualFaces,
       drawerUnits: state.drawerUnits.filter(u => u.shapeId !== id && u.bodyId !== id),
       drawerFit: state.drawerFit?.shapeId === id ? null : state.drawerFit,
       hingeFit: state.hingeFit?.shapeId === id ? null : state.hingeFit,

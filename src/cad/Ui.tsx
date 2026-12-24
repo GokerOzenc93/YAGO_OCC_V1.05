@@ -584,7 +584,8 @@ export function CmdGroup({ title, desc, right, children, fold, summary }: { titl
         <span className="yago-cmd-group-title">{m ? m[2] : title}</span>
         <span style={{ flex: 1 }} />
         {fold && !open && summary != null && <span className="min-w-0 truncate text-[11px] text-stone-500 tabular-nums">{summary}</span>}
-        {fold ? <ChevronRight size={14} strokeWidth={2.4} className={`shrink-0 mr-1 text-stone-500 transition-transform duration-150 ${open ? 'rotate-90' : ''}`} /> : right}
+        {fold ? <>{right != null && <span className="shrink-0 flex items-center" onClick={e => e.stopPropagation()}>{right}</span>}
+          <ChevronRight size={14} strokeWidth={2.4} className={`shrink-0 mx-1 text-stone-500 transition-transform duration-150 ${open ? 'rotate-90' : ''}`} /></> : right}
       </div>
       {children && open && <div className="yago-cmd-group-body">{children}</div>}
     </section>
@@ -987,7 +988,7 @@ function GuideStatus({ g, on = false }: { g: SceneToolStatus; on?: boolean }) {
 
 const gk = (k: string, t: string) => ({ k, t });
 /** Yerleştirme / düzenleme kiplerinin yönergesi (depodan türetilir). Sahne araçları kendi yönergesini yayınlar; o varsa bu çalışmaz. */
-function useModeGuide(): SceneToolStatus | null {
+export function useModeGuide(): SceneToolStatus | null {
   const s = useStoreFields('selectedShapeId', 'raycastMode', 'raycastPendingVf', 'volumePickMode', 'volumePickGroupId', 'volumePickAdjustable', 'volumePickCandidates', 'volumePickIndex',
     'doorPickMode', 'doorPickCandidates', 'doorPickIndex', 'backPickMode', 'backPickCandidates', 'backPickIndex', 'plinthPickMode', 'plinthPickCandidates',
     'plinthPickIndex', 'quickBodyMode', 'drawerFit', 'hingeFit', 'liftFit', 'hangerFit', 'selectedPanelRow', 'volumePickBay', 'bayDraft');

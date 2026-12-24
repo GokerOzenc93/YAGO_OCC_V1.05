@@ -10,7 +10,7 @@ import { GizmoHelper } from '@react-three/drei/core/GizmoHelper';
 import { Html } from '@react-three/drei/web/Html';
 import { Line } from '@react-three/drei/core/Line';
 import { OrbitControls } from '@react-three/drei/core/OrbitControls';
-import { AlertTriangle, BookOpen, Plus, Trash2, Upload, Pencil, RotateCcw, Drill, Check, Search, ChevronDown, ChevronLeft, ChevronRight, Copy, CopyPlus, ArrowLeft, RefreshCw, SlidersHorizontal, FlaskConical, Crosshair, Magnet, Maximize2, Minus, MousePointer2, PenLine, Scissors, Spline, Square, BoxSelect, Star, Circle as CircleIcon, Move, MoveVertical, Eye, EyeOff, MousePointerClick, X, Wand2 } from 'lucide-react';
+import { AlertTriangle, BookOpen, Plus, Trash2, Upload, Pencil, RotateCcw, Drill, Check, Search, ChevronDown, ChevronLeft, ChevronRight, Copy, CopyPlus, ArrowLeft, RefreshCw, SlidersHorizontal, FlaskConical, Crosshair, Magnet, Maximize2, Minus, MousePointer2, PenLine, Scissors, Spline, Square, BoxSelect, Circle as CircleIcon, Move, MoveVertical, Eye, EyeOff, MousePointerClick, X, Wand2 } from 'lucide-react';
 import {
   type AccessoryLayer, type AccessoryUnit, type ConnHole, type ConnOp, type ConnOpType, type ConnPart, type ConnShape, type ConnSurface, type Connector, type ConnectorGroup, type ConnectorLayoutSet,
   type LayoutKind, type LayoutLine, type LegHole, type LegKind, type LegModel, type LegModelPart, type LegPartRole, type LegPlate, type LegPreset, type LegRep, type PanelEdgeDir, type PanelSurface,
@@ -71,7 +71,7 @@ import { useDraft as useSketch } from './Draft';
 import { bodyFrontAxis, syncPlinthSetsUsingPreset } from './PlinthService';
 import { DrawerSideSchematic, fmt1, stop } from './PanelSchematics';
 import { createPortal } from 'react-dom';
-import { type HangerEditorProps, type HangerStep, HangerStepBody, HangersPanel, HingeSetsPanel, HingesPanel, type LiftEditorProps, type LiftStep, LiftStepBody, LiftsPanel, numCell, textCell } from './Hinges';
+import { type HangerEditorProps, type HangerStep, HangerStepBody, HangersPanel, HingeSetsPanel, HingesPanel, type LiftEditorProps, type LiftStep, LiftStepBody, LiftsPanel, numCell, textCell, KindGrid, DefaultMoreRow } from './Hinges';
 import { HANGER_KIND_LABEL, HANGER_MAT, hangerFrame, hangerModel, hangerModelShift } from './HangerService';
 import { LIFT_KIND_LABEL, liftMesh, liftSided, liftModel, liftModelFrame, liftModelsVersion, onLiftModels } from './HingeService';
 
@@ -5221,7 +5221,11 @@ function liftStageView(lift: Lift, step: LiftStep): StageView {
   if (step === 'count') return { dir: [0, 0, 1], min: [-T, -IH - T, 0], max: [IW + T, T + 40, 18], ortho: true };
   return { dir: [0.62, 0.3, -1], min: [-T, -Math.min(IH, lift.kind === 'fold' ? IH : 300), -D * 0.75], max: [IW * 0.42, T, 18], ortho: false };
 }
-function LiftStage({ lift, step, hint, onHint, onPatch }: { lift: Lift; step: LiftStep; hint: string | null; onHint: (id: string | null) => void; onPatch: (p: Partial<Lift>) => void }) {
+/** DÜZENLEYİCİ SAHNESİNİN ÇERÇEVESİ (kalkar · askı · ayak): tuval + kamera düzeni + görünüş küpü; üstte adımın ipucu (`badge` = yanındaki ek rozet),
+ *  altta izdüşüm etiketi. Sahnenin kendisi `children`; `tag` = data-* adı ("lift" → data-lift-stage / data-lift-stage-hint). */
+function StageFrame({ tag, step, cam, view, viewKey, R, hintText, badge, overlay, children }: {
+  tag: string; step: string; cam: [number, number, number]; view: StageView; viewKey: string; R: number; hintText: string; badge?: React.ReactNode; overlay?: React.ReactNode; children: React.ReactNode;
+}) {
   const box = useRef<HTMLDivElement>(null), rig = useRef<StageRigApi | null>(null), [ortho, setOrtho] = useState(false);
   useEffect(() => {
     const el = box.current; if (!el) return;
@@ -5229,24 +5233,33 @@ function LiftStage({ lift, step, hint, onHint, onPatch }: { lift: Lift; step: Li
     el.addEventListener('wheel', onWheel, { passive: false });
     return () => el.removeEventListener('wheel', onWheel);
   }, []);
-  const view = liftStageView(lift, step), n = step === 'body' ? lift.body.length : step === 'door' ? lift.door.length : step === 'door2' ? lift.door2.length : 0;
   return (
     <div ref={box} onContextMenu={e => e.preventDefault()} className="relative w-full h-full rounded-[9px] overflow-hidden ring-1 ring-[#ddd6cc]"
-      style={{ background: 'linear-gradient(180deg,#fdfcfa 0%,#f4f0e9 100%)', overscrollBehavior: 'contain' }} data-lift-stage={step} data-ortho={ortho ? '' : undefined}>
-      <Canvas flat frameloop="demand" dpr={[1, 2]} camera={{ position: [900, 400, -1200], fov: STAGE_FOV, near: 1, far: 60000 }} gl={{ antialias: true, alpha: true }} style={{ touchAction: 'none' }}>
+      style={{ background: 'linear-gradient(180deg,#fdfcfa 0%,#f4f0e9 100%)', overscrollBehavior: 'contain' }} {...{ [`data-${tag}-stage`]: step }} data-ortho={ortho ? '' : undefined}>
+      <Canvas flat frameloop="demand" dpr={[1, 2]} camera={{ position: cam, fov: STAGE_FOV, near: 1, far: 60000 }} gl={{ antialias: true, alpha: true }} style={{ touchAction: 'none' }}>
         <FrameDriver />
-        <StageRig api={rig} view={view} viewKey={`${step}|${lift.kind}|${lift.door2From}|${n}`} R={900} onOrtho={setOrtho} />
-        <LiftStageScene lift={lift} step={step} hint={hint} onHint={onHint} onPatch={onPatch} />
+        <StageRig api={rig} view={view} viewKey={viewKey} R={R} onOrtho={setOrtho} />
+        {children}
         <OrbitControls makeDefault enablePan screenSpacePanning panSpeed={0.9} enableDamping={false} mouseButtons={{ LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.PAN }} />
         <GizmoHelper alignment="bottom-right" margin={[62, 66]}><group scale={34}><ViewCube onSnap={dir => rig.current?.snap(dir)} /></group></GizmoHelper>
       </Canvas>
       <div className="absolute left-2 top-2 right-2 flex items-center gap-1.5 pointer-events-none" style={{ fontFamily: UI_FONT }}>
-        <span className="h-[24px] px-2.5 rounded-full bg-white/95 ring-1 ring-[#ddd6cc] text-stone-700 text-[11px] font-semibold flex items-center shadow-[0_1px_3px_rgba(40,30,20,0.08)] truncate" data-lift-stage-hint>{LIFT_STEP_HINT[step]}</span>
+        <span className="h-[24px] px-2.5 rounded-full bg-white/95 ring-1 ring-[#ddd6cc] text-stone-700 text-[11px] font-semibold flex items-center shadow-[0_1px_3px_rgba(40,30,20,0.08)] truncate" {...{ [`data-${tag}-stage-hint`]: true }}>{hintText}</span>
+        {badge}
       </div>
+      {overlay}
       <div className="absolute left-2.5 bottom-2 right-[120px] flex flex-wrap items-center gap-x-1.5 gap-y-0.5" style={HUD} title="Drag to turn · wheel to zoom · right-drag to move · click a face of the cube for a straight view">
         <span className="h-[18px] px-1.5 rounded-full bg-white/90 ring-1 ring-[#e3ddd4] font-semibold text-stone-500 flex items-center">{ortho ? 'Orthographic' : 'Perspective'}</span>
       </div>
     </div>
+  );
+}
+function LiftStage({ lift, step, hint, onHint, onPatch }: { lift: Lift; step: LiftStep; hint: string | null; onHint: (id: string | null) => void; onPatch: (p: Partial<Lift>) => void }) {
+  const n = step === 'body' ? lift.body.length : step === 'door' ? lift.door.length : step === 'door2' ? lift.door2.length : 0;
+  return (
+    <StageFrame tag="lift" step={step} cam={[900, 400, -1200]} view={liftStageView(lift, step)} viewKey={`${step}|${lift.kind}|${lift.door2From}|${n}`} R={900} hintText={LIFT_STEP_HINT[step]}>
+      <LiftStageScene lift={lift} step={step} hint={hint} onHint={onHint} onPatch={onPatch} />
+    </StageFrame>
   );
 }
 function LiftEditor({ draft, setDraft, onSave, onCancel }: LiftEditorProps) {
@@ -5386,31 +5399,11 @@ function HangerStageScene({ hanger: h, step, hint, onHint, onPatch }: { hanger: 
   );
 }
 function HangerStage({ hanger, step, hint, onHint, onPatch }: { hanger: Hanger; step: HangerStep; hint: string | null; onHint: (id: string | null) => void; onPatch: (p: Partial<Hanger>) => void }) {
-  const box = useRef<HTMLDivElement>(null), rig = useRef<StageRigApi | null>(null), [ortho, setOrtho] = useState(false);
-  useEffect(() => {
-    const el = box.current; if (!el) return;
-    const onWheel = (e: WheelEvent) => e.preventDefault();
-    el.addEventListener('wheel', onWheel, { passive: false });
-    return () => el.removeEventListener('wheel', onWheel);
-  }, []);
-  const view = hangerStageView(hanger, step);
   return (
-    <div ref={box} onContextMenu={e => e.preventDefault()} className="relative w-full h-full rounded-[9px] overflow-hidden ring-1 ring-[#ddd6cc]"
-      style={{ background: 'linear-gradient(180deg,#fdfcfa 0%,#f4f0e9 100%)', overscrollBehavior: 'contain' }} data-hanger-stage={step} data-ortho={ortho ? '' : undefined}>
-      <Canvas flat frameloop="demand" dpr={[1, 2]} camera={{ position: [900, 300, 1200], fov: STAGE_FOV, near: 1, far: 60000 }} gl={{ antialias: true, alpha: true }} style={{ touchAction: 'none' }}>
-        <FrameDriver />
-        <StageRig api={rig} view={view} viewKey={`${step}|${hanger.kind}|${hanger.xRef}|${hanger.cut}|${hanger.side.length}|${hanger.backHoles.length}`} R={900} onOrtho={setOrtho} />
-        <HangerStageScene hanger={hanger} step={step} hint={hint} onHint={onHint} onPatch={onPatch} />
-        <OrbitControls makeDefault enablePan screenSpacePanning panSpeed={0.9} enableDamping={false} mouseButtons={{ LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.PAN }} />
-        <GizmoHelper alignment="bottom-right" margin={[62, 66]}><group scale={34}><ViewCube onSnap={dir => rig.current?.snap(dir)} /></group></GizmoHelper>
-      </Canvas>
-      <div className="absolute left-2 top-2 right-2 flex items-center gap-1.5 pointer-events-none" style={{ fontFamily: UI_FONT }}>
-        <span className="h-[24px] px-2.5 rounded-full bg-white/95 ring-1 ring-[#ddd6cc] text-stone-700 text-[11px] font-semibold flex items-center shadow-[0_1px_3px_rgba(40,30,20,0.08)] truncate" data-hanger-stage-hint>{step === 'type' && hanger.kind === 'outer' ? 'Overview · from behind' : HANGER_STEP_HINT[step]}</span>
-      </div>
-      <div className="absolute left-2.5 bottom-2 right-[120px] flex flex-wrap items-center gap-x-1.5 gap-y-0.5" style={HUD} title="Drag to turn · wheel to zoom · right-drag to move · click a face of the cube for a straight view">
-        <span className="h-[18px] px-1.5 rounded-full bg-white/90 ring-1 ring-[#e3ddd4] font-semibold text-stone-500 flex items-center">{ortho ? 'Orthographic' : 'Perspective'}</span>
-      </div>
-    </div>
+    <StageFrame tag="hanger" step={step} cam={[900, 300, 1200]} view={hangerStageView(hanger, step)} R={900}
+      viewKey={`${step}|${hanger.kind}|${hanger.xRef}|${hanger.cut}|${hanger.side.length}|${hanger.backHoles.length}`} hintText={step === 'type' && hanger.kind === 'outer' ? 'Overview · from behind' : HANGER_STEP_HINT[step]}>
+      <HangerStageScene hanger={hanger} step={step} hint={hint} onHint={onHint} onPatch={onPatch} />
+    </StageFrame>
   );
 }
 function HangerEditor({ draft, setDraft, onSave, onCancel }: HangerEditorProps) {
@@ -5480,25 +5473,6 @@ function LegArt({ leg, kind, className = 'w-full h-full' }: { leg?: LegModel; ki
         <text x={78} y={58.5} textAnchor="middle" fontSize={6.8} fontWeight={700} fill="#c2410c" fontFamily={UI_FONT}>DWG</text>
       </g>}
     </svg>
-  );
-}
-function LegKindCards({ value, onPick }: { value: LegKind | null; onPick: (k: LegKind) => void }) {
-  return (
-    <div className="grid grid-cols-2 gap-1.5" data-leg-kinds>
-      {LEG_KINDS.map(k => {
-        const on = value === k;
-        return (
-          <button key={k} type="button" data-leg-kind={k} aria-pressed={on} title={`${LEG_KIND_LABEL[k]} — ${LEG_KIND_SUB[k]}`} onClick={e => { stop(e); if (!on) onPick(k); }}
-            className={`relative flex flex-col items-center gap-1 rounded-[10px] p-1.5 transition-[box-shadow,background-color] duration-150 ${on
-              ? 'bg-[#fff7f0] ring-[1.5px] ring-[#ea580c]' : 'bg-white ring-1 ring-[#e3ddd4] hover:ring-[#c4bcb0] hover:shadow-[0_3px_8px_-4px_rgba(40,30,20,0.18)]'}`} style={{ fontFamily: UI_FONT }}>
-            {on && <span className="absolute top-1.5 right-1.5 w-[16px] h-[16px] rounded-full bg-[#ea580c] text-white flex items-center justify-center"><Check size={10} strokeWidth={3} /></span>}
-            <div className="w-full rounded-[7px] bg-[#fbfaf7] ring-1 ring-[#efebe4]" style={{ height: 84 }}><LegArt kind={k} /></div>
-            <span className={`text-[12px] font-semibold leading-tight ${on ? 'text-[#9a3412]' : 'text-stone-800'}`}>{LEG_KIND_LABEL[k]}</span>
-            <span className="text-[10px] leading-tight text-stone-500 text-center">{k === 'rep' ? 'ready picture · holes on the panel' : 'load a DWG · holes on the panel'}</span>
-          </button>
-        );
-      })}
-    </div>
   );
 }
 /** GÜVEN ROZETİ (askı / kalkar ile aynı dil): yeşil ✓ = her değer üreticinin çiziminden · sarı ! = bir değer föyde yok (notta yazar). */
@@ -5579,6 +5553,9 @@ const picPlate = (p: LegPlate) => (
     <circle cx={20} cy={15} r={5} fill="#fbf7ef" stroke="#78716c" strokeWidth={1} />
   </svg>
 );
+const LegKindCards = ({ value, onPick }: { value: LegKind | null; onPick: (k: LegKind) => void }) =>
+  <KindGrid tag="leg" kinds={LEG_KINDS} value={value} onPick={onPick} label={LEG_KIND_LABEL} sub={LEG_KIND_SUB} art={k => <LegArt kind={k} />}
+    note={k => (k === 'rep' ? 'ready picture · holes on the panel' : 'load a DWG · holes on the panel')} />;
 /** ADIMIN AYARLARI (düzenleyicinin kılavuz sütunu). `slots` = kendi modelinin dosya yuvaları (dosya seçimi düzenleyicide). */
 function LegStepBody({ step, draft, setDraft, hint, onHint, slots }: { step: LegStep; draft: LegModel; setDraft: (l: LegModel) => void; hint: string | null; onHint: (id: string | null) => void; slots: React.ReactNode }) {
   const [more, setMore] = useState(false), [sizes, setSizes] = useState(false);
@@ -5591,14 +5568,7 @@ function LegStepBody({ step, draft, setDraft, hint, onHint, slots }: { step: Leg
   if (step === 'type') return (
     <div className="flex flex-col gap-1.5">
       <LegKindCards value={legKindOf(draft)} onPick={k => setDraft(legWithKind(draft, k))} />
-      <div className="flex items-center gap-1.5">
-        <button type="button" data-leg-default aria-pressed={!!draft.isDefault} onClick={e => { stop(e); set({ isDefault: !draft.isDefault }); }} title="Comes by itself with legs — a body on legs or a plinth leg set gets this leg unless another one is chosen"
-          className={`h-[28px] px-2.5 rounded-[8px] flex items-center gap-1.5 text-[11.5px] font-semibold ${draft.isDefault ? 'bg-[#fff7f0] text-[#9a3412] ring-[1.5px] ring-[#ea580c]' : 'bg-white text-stone-600 ring-1 ring-[#ddd6cc] hover:ring-[#c4bcb0]'}`}>
-          <Star size={13} strokeWidth={2} fill={draft.isDefault ? '#ea580c' : 'none'} className={draft.isDefault ? 'text-[#ea580c]' : 'text-stone-400'} />Default</button>
-        <LegTrustMark leg={draft} size={22} />
-        <span className="flex-1" />
-        <button type="button" data-leg-more aria-expanded={more} onClick={e => { stop(e); setMore(v => !v); }} className="h-[28px] px-2 rounded-[8px] flex items-center gap-1 text-[11.5px] font-medium text-stone-500 hover:bg-[#ece7e0]">More<ChevronRight size={12} strokeWidth={2.2} className={more ? 'rotate-90' : ''} /></button>
-      </div>
+      <DefaultMoreRow tag="leg" on={!!draft.isDefault} onToggle={() => set({ isDefault: !draft.isDefault })} title="Comes by itself with legs — a body on legs or a plinth leg set gets this leg unless another one is chosen" trust={<LegTrustMark leg={draft} size={22} />} more={more} onMore={() => setMore(v => !v)} />
       {more && <>
         <div className="grid grid-cols-2 gap-1">{text('Brand', draft.brand, v => set({ brand: v }))}{text('Code', draft.code, v => set({ code: v }))}</div>
         {draft.note && <div className="flex items-start gap-1.5 rounded-[8px] bg-[#f6f3ee] ring-1 ring-[#ece6dc] px-2 py-1.5 text-[10.5px] leading-[1.35] text-stone-600" data-leg-note>
@@ -5728,34 +5698,14 @@ function LegStageScene({ leg: l, step, hint, onHint, onPatch, model, layers }: {
 function LegStage({ leg, step, hint, onHint, onPatch, model, layers }: {
   leg: LegModel; step: LegStep; hint: string | null; onHint: (id: string | null) => void; onPatch: (p: Partial<LegModel>) => void; model: LegAssemblyPart[] | null; layers: AccessoryLayer[];
 }) {
-  const box = useRef<HTMLDivElement>(null), rig = useRef<StageRigApi | null>(null), [ortho, setOrtho] = useState(false);
-  useEffect(() => {
-    const el = box.current; if (!el) return;
-    const onWheel = (e: WheelEvent) => e.preventDefault();
-    el.addEventListener('wheel', onWheel, { passive: false });
-    return () => el.removeEventListener('wheel', onWheel);
-  }, []);
-  const rep = legKindOf(leg) === 'rep', h = legStageH(leg, rep ? null : model), view = legStageView(leg, step, h), empty = !rep && !model;
+  const rep = legKindOf(leg) === 'rep', h = legStageH(leg, rep ? null : model), empty = !rep && !model;
   return (
-    <div ref={box} onContextMenu={e => e.preventDefault()} className="relative w-full h-full rounded-[9px] overflow-hidden ring-1 ring-[#ddd6cc]"
-      style={{ background: 'linear-gradient(180deg,#fdfcfa 0%,#f4f0e9 100%)', overscrollBehavior: 'contain' }} data-leg-stage={step} data-ortho={ortho ? '' : undefined}>
-      <Canvas flat frameloop="demand" dpr={[1, 2]} camera={{ position: [600, 100, 900], fov: STAGE_FOV, near: 1, far: 60000 }} gl={{ antialias: true, alpha: true }} style={{ touchAction: 'none' }}>
-        <FrameDriver />
-        <StageRig api={rig} view={view} viewKey={`${step}|${legKindOf(leg)}|${Math.round(h)}|${(leg.panelHoles ?? []).length}|${empty}`} R={700} onOrtho={setOrtho} />
-        <LegStageScene leg={leg} step={step} hint={hint} onHint={onHint} onPatch={onPatch} model={model} layers={layers} />
-        <OrbitControls makeDefault enablePan screenSpacePanning panSpeed={0.9} enableDamping={false} mouseButtons={{ LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.PAN }} />
-        <GizmoHelper alignment="bottom-right" margin={[62, 66]}><group scale={34}><ViewCube onSnap={dir => rig.current?.snap(dir)} /></group></GizmoHelper>
-      </Canvas>
-      <div className="absolute left-2 top-2 right-2 flex items-center gap-1.5 pointer-events-none" style={{ fontFamily: UI_FONT }}>
-        <span className="h-[24px] px-2.5 rounded-full bg-white/95 ring-1 ring-[#ddd6cc] text-stone-700 text-[11px] font-semibold flex items-center shadow-[0_1px_3px_rgba(40,30,20,0.08)] truncate" data-leg-stage-hint>{LEG_STEP_HINT[step]}</span>
-        {step === 'holes' && <span className="h-[24px] px-2.5 rounded-full bg-[#fff4ec]/95 ring-1 ring-[#f3c9a8] text-[#9a3412] text-[11px] font-semibold flex items-center truncate">front ↓</span>}
-      </div>
-      {empty && <div className="absolute inset-x-0 bottom-10 flex justify-center pointer-events-none" style={{ fontFamily: UI_FONT }}>
-        <span className="px-3 h-[26px] rounded-full bg-white/95 ring-1 ring-[#ddd6cc] text-[11.5px] font-medium text-stone-500 flex items-center">Load your model in step 2</span></div>}
-      <div className="absolute left-2.5 bottom-2 right-[120px] flex flex-wrap items-center gap-x-1.5 gap-y-0.5" style={HUD} title="Drag to turn · wheel to zoom · right-drag to move · click a face of the cube for a straight view">
-        <span className="h-[18px] px-1.5 rounded-full bg-white/90 ring-1 ring-[#e3ddd4] font-semibold text-stone-500 flex items-center">{ortho ? 'Orthographic' : 'Perspective'}</span>
-      </div>
-    </div>
+    <StageFrame tag="leg" step={step} cam={[600, 100, 900]} view={legStageView(leg, step, h)} viewKey={`${step}|${legKindOf(leg)}|${Math.round(h)}|${(leg.panelHoles ?? []).length}|${empty}`} R={700} hintText={LEG_STEP_HINT[step]}
+      badge={step === 'holes' && <span className="h-[24px] px-2.5 rounded-full bg-[#fff4ec]/95 ring-1 ring-[#f3c9a8] text-[#9a3412] text-[11px] font-semibold flex items-center truncate">front ↓</span>}
+      overlay={empty && <div className="absolute inset-x-0 bottom-10 flex justify-center pointer-events-none" style={{ fontFamily: UI_FONT }}>
+        <span className="px-3 h-[26px] rounded-full bg-white/95 ring-1 ring-[#ddd6cc] text-[11.5px] font-medium text-stone-500 flex items-center">Load your model in step 2</span></div>}>
+      <LegStageScene leg={leg} step={step} hint={hint} onHint={onHint} onPatch={onPatch} model={model} layers={layers} />
+    </StageFrame>
   );
 }
 /** AYAK DÜZENLEYİCİSİ: solda sahne, sağda üç adım (aynı anda biri açık; "Next" sıradakine geçer). Kendi modelinde dosyalar 2. adımda yüklenir

@@ -3,11 +3,11 @@ import { createPortal } from 'react-dom';
 import {
   Check, X, type LucideIcon, LayoutPanelTop, Rows3, Columns3, DoorClosed, SendToBack, Footprints,
   ChevronRight, Minus, Plus, ChevronDown, Pencil, Trash2, Unlink, MoveVertical, Move, RotateCw, GripVertical, Box, Move3d, Equal,
-  RotateCcw, MoveUp, MoveDown, MoveLeft, MoveRight, Container, PenLine, Ruler, Search, Star, Archive, AlertTriangle, Copy,
+  RotateCcw, MoveUp, MoveDown, MoveLeft, MoveRight, Container, PenLine, Ruler, Search, Star, Archive, AlertTriangle, Copy, MousePointerClick,
 } from 'lucide-react';
 import { type Box3, Vector3 } from 'three';
 import { create as createStore } from 'zustand';
-import { UI_FONT, INK, TYPE, CommandPanel, CmdGroup, MoreFold, OptionNest, NavLevel, Icon, type IconName } from './Ui';
+import { UI_FONT, INK, TYPE, CommandPanel, CmdGroup, MoreFold, OptionNest, NavLevel, Icon, useModeGuide, type IconName } from './Ui';
 import {
   stop, parseNum, DoorTypeIcon, DoorTypeArt, SplitArt, BetweenArt, BayModeArt, type Kids, fmt1, panelDims, PREVIEW_FRAME, PREVIEW_HEIGHT, PREVIEW_BG, PanelPreview2D, BackTypeIcon,
   GroupSchematic, DoorSchematic, BackSchematic, panelFrameOf,
@@ -2748,13 +2748,29 @@ function PlacementDock({ icon, kind, sub, defaultName, showName = true, ready, s
   const autoName = current ? panelTypeLabel(current) : defaultName;
   /** Serbest panel: yazılan ad ROLÜN adı olur (yeni rol) — bandı ve bağlayıcısı yerleşince satırında tanımlanır. */
   const free = current === 'free';
+  const guide = useModeGuide();
   return (
     <CommandPanel data={kind} icon={<Icon name={icon} size={20} />} kind={kind} sub={sub} status={{ text: status, ready }}
       primary={{ label: confirmLabel, onClick: onConfirm, enabled: ready, title: ready ? `${confirmTitle} — Enter, or right-click in the 3D view` : 'Pick a place in the 3D view first' }}
       secondary={{ label: 'Close', onClick: onExit, title: 'Close this tool without placing anything (Esc)' }}>
+      {/* İLK BAKIŞTA TEK İŞ (Goker, 24 Ara 2026): panelin başında ne yapılacağı resimli tek satırda — "sahnede tıkla" → "hazır, Place". Ad · bağlayıcı ·
+          katman çoğu yerleştirmede olduğu gibi kalır → kapalı katlama (bir kez açan ustada açık kalır; adsız serbest panelde kendiliğinden açık). */}
+      <div data-place-hint={ready ? 'ready' : 'pick'} className={`mt-2 px-2.5 py-2 rounded-[10px] flex items-center gap-2.5 ring-1 ${ready ? 'bg-[#eaf7ee] ring-[#b7e2c4]' : 'bg-[#fff5ec] ring-[#f6cfae]'}`}>
+        <span className={`shrink-0 w-[30px] h-[30px] rounded-full bg-white flex items-center justify-center ring-1 ${ready ? 'ring-[#b7e2c4] text-[#15803d]' : 'ring-[#f6cfae] text-[#ea580c]'}`}>
+          {ready ? <Check size={16} strokeWidth={3} /> : <MousePointerClick size={16} strokeWidth={2.2} />}
+        </span>
+        <span className="min-w-0 flex-1 text-[12.5px] font-semibold leading-snug text-stone-800">
+          {ready ? <>{status} — press <span className="text-[#15803d]">{confirmLabel}</span></> : (guide?.text || status)}
+        </span>
+      </div>
       {lead}
+      {showName && roles && current && roles.options.length > 1 && (
+        <div className="pt-2"><RoleChips options={roles.options} auto={roles.auto} current={current} onPick={t => { setPlacementPanelType(t === roles.auto ? null : t); setPlacementName(''); }} /></div>
+      )}
+      <div className="pt-2">
+      <MoreFold id="place-more" label={showName ? 'Name & options' : 'Options'} summary={showName ? (name.trim() || autoName) : undefined} force={showName && free && !name.trim()}>
       {showName && (
-        <div className="pt-3 flex flex-col gap-1.5">
+        <div className="flex flex-col gap-1.5">
           <FieldBox label="Name" accent={free && !name.trim()} title={free ? 'Name this free panel — the name becomes a role of its own; its edge bands and connectors are set on its row right after placing'
             : roles ? `Name of the new panel — filled with its role (${autoName}); type to give it your own name` : `Name of the new ${defaultName.toLowerCase()} (empty = ${defaultName})`}>
             <RoleNameField noMenu name={name} auto={autoName} roles={roles && current ? { ...roles, current } : null} autoFocus title="Name"
@@ -2762,13 +2778,12 @@ function PlacementDock({ icon, kind, sub, defaultName, showName = true, ready, s
               onKeyDown={e => { if (e.key === 'Enter' && ready) onConfirm(); if (e.key === 'Escape') onExit(); }}
               inputClass="yago-field yago-field-text" inputStyle={{ ...FIELD_INPUT, flex: 1, width: 'auto', textAlign: 'left', fontFamily: UI_FONT }} />
           </FieldBox>
-          {roles && current && roles.options.length > 1 && (
-            <RoleChips options={roles.options} auto={roles.auto} current={current} onPick={t => { setPlacementPanelType(t === roles.auto ? null : t); setPlacementName(''); }} />
-          )}
         </div>
       )}
       {showName && roles && current && <PlacementConnectors type={current} shapeId={shapeId} />}
       <PlacementLayer />
+      </MoreFold>
+      </div>
       {extra}
     </CommandPanel>
   );
@@ -4740,7 +4755,8 @@ export function AssemblyPanel({ drawerStep: DrawerStep, hingeStep: HingeStep, ha
         ]} />
         </section>
         <PanelLayerRow vf={vf} />
-        <CmdGroup title={panelTypeChoice(vf) ? 'Rules & preview' : 'Preview'}
+        {/* Kurallar + kesim önizlemesi kapalı başlar: panel kartında ilk bakışta yalnız 3B araçları (Extrude · Dimensions edit · Move · Rotate · Sketch). */}
+        <CmdGroup title={panelTypeChoice(vf) ? 'Rules & preview' : 'Preview'} fold="panel-rules" summary={panelTypeChoice(vf) ? 'edge bands · connectors · cut view' : 'cut view'}
           desc={`${panelTypeChoice(vf) ? 'its role decides edge bands and connectors — numbers: connectors on that edge · ' : ''}the panel as it will be cut — click an edge label to change that edge`}>
           {panelTypeChoice(vf) && <div className="mb-1.5"><PanelTypeStrip vf={vf} panel={vp} /></div>}
           <div className={PREVIEW_FRAME} style={{ height: PREVIEW_HEIGHT, background: PREVIEW_BG }}>
@@ -5179,13 +5195,18 @@ export function AssemblyPanel({ drawerStep: DrawerStep, hingeStep: HingeStep, ha
                   ) : unitTxt('mm')}
                 </FieldBox>
               </div>
+              {/* Bağlayıcı seti + delik yüzü çoğu rafta / dikmede tipten gelir → kapalı katlama (elle değiştirilmişse açık). */}
               {typeGroupsOf(groupPanelType(g)).length > 0 && (
-                <div className="flex items-center flex-wrap gap-1 mt-1">
+                <div className="mt-1.5">
+                <MoreFold id="group-conn" label="Connector & holes" summary="from the panel type" force={g.connectorFlip !== undefined || Object.values(g.connectorSets ?? {}).some(v => v !== undefined)}>
+                <div className="flex items-center flex-wrap gap-1">
                   {typeGroupsOf(groupPanelType(g)).map(cg => <ConnectorSetSelect key={cg} group={cg} pick={g.connectorSets?.[cg]} inherit={bodyInherit(g.shapeId, cg)} scope={`every ${g.kind === 'divider' ? 'divider' : 'shelf'} of this group`}
                     onChange={id => setGroupConnectorSet(g.id, cg, id)} />)}
                   <div className="flex flex-1 min-w-[210px]">
                     <HoleFaceSelect type={groupPanelType(g)} plane={panelTypeDef(groupPanelType(g))?.plane === 'side' ? 'side' : 'horizontal'} pick={g.connectorFlip}
                       scope={`every ${g.kind === 'divider' ? 'divider' : 'shelf'} of this group`} onChange={flip => setGroupConnectorFlip(g.id, flip)} /></div>
+                </div>
+                </MoreFold>
                 </div>
               )}
               {pinRowOf(g) && <div className="flex flex-col gap-1.5 mt-1.5">
@@ -5458,8 +5479,9 @@ export function AssemblyPanel({ drawerStep: DrawerStep, hingeStep: HingeStep, ha
                 <span className="truncate text-[11.5px] font-semibold text-stone-600 pr-1">{typeHint}</span>
               </ReadCell>
             </div>
-            {/* Kanal bloğu: solda kesit diyagramı, sağda 4 × 2 değer; çakmada setback ve paylar pasif. */}
-            <div className="mt-1.5 mb-0.5 flex gap-1.5" style={{ height: BACK_BLOCK_H }} onMouseLeave={() => setBackHint(null)}>
+            {/* Kanal bloğu (kesit diyagramı + 4 × 2 değer) kapalı başlar: ilk bakışta yalnız Nailed | Grooved. Bir kenar seçiliyken açık gelir. */}
+            <MoreFold id="back-fit" summary={`${fmt1(g.thickness)} mm${isGrooved ? ` · set back ${fmt1(setbackVal)}` : ''} · ${rg.countOf('u')} × ${rg.countOf('v')}`} force={!!clearVf}>
+            <div className="mb-0.5 flex gap-1.5" style={{ height: BACK_BLOCK_H }} onMouseLeave={() => setBackHint(null)}>
               <div className="relative shrink-0 h-full" style={{ width: `min(${BACK_DIAGRAM_W}px, 37%)` }}>
                 <BackGrooveDiagram active={hintKey} grooved={isGrooved} t={g.thickness} setback={isGrooved ? setbackVal : 0} front={gc.front} rear={gc.back}
                   depth={gc.depth} className="w-full h-full" />
@@ -5497,6 +5519,7 @@ export function AssemblyPanel({ drawerStep: DrawerStep, hingeStep: HingeStep, ha
                 <CountBox label="Rows" value={rg.countOf('v')} title={rg.countTitle('v')} onChange={n => rg.setCount('v', n)} />
               </div>
             </div>
+            </MoreFold>
             </CmdGroup>
             <SectionHead label="Drawing" hint="click a piece to change only it · type a size to move a joint" className="px-0.5 pt-2.5 pb-1" />
             <BackSchematic group={g} solution={sol} selectedIndex={selMemberIdx} selectedNodes={rg.picked}
