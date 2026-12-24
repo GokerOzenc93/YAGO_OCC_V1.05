@@ -919,7 +919,9 @@ function HingePanel({ fit, open }: { fit: HingeFit; open: boolean }) {
                   {cur.byLift && <div className="text-[10.5px] text-[#9a3412]" data-hinge-by-lift={cur.byLift}>{cur.byLift === 'none' ? 'no hinges — the lift system carries this door' : 'hinge holes come from the lift system of this door'}</div>}
                   {/* İLK BAKIŞTA: kaç menteşe + frenli mi. Oturuş tipi · menteşe modeli · dizilim çoğu kapakta setten gelir → "More options"
                       (kapakta elle değişiklik varsa açık gelir). */}
-                  {!cur.off && <>
+                  {/* Menteşe konamıyorsa nedeni EN ÜSTTE (şemanın altında kalıp görünmüyordu); kapak açılamıyorsa (hiç menteşe yok) ayarlar da gizlenir. */}
+                  {!cur.off && cur.error && <div className="rounded-[8px] bg-red-50 ring-1 ring-red-200 px-2 py-1.5 text-[11.5px] leading-[15px] text-red-700" data-hinge-error>{cur.error}</div>}
+                  {!cur.off && !(cur.error && !cur.items.length) && <>
                     <div className="flex items-center gap-1.5">
                       <span className={`${PANEL_LABEL} flex-1`}>How many</span>
                       <Stepper value={cur.items.length} min={1} max={HINGE_MAX} onChange={n => setDoorHingeCount(cur, n)} title={`Hinges on this door (${fmt1(cur.length)} mm ${vert ? 'high' : 'wide'})`} />
@@ -959,9 +961,8 @@ function HingePanel({ fit, open }: { fit: HingeFit; open: boolean }) {
                   )}
                 </div>
               </div>
-              {!cur.off && (cur.error || cur.notes.length > 0 || cur.infos.length > 0) && (
+              {!cur.off && !cur.error && (cur.notes.length > 0 || cur.infos.length > 0) && (
                 <div className="flex flex-col gap-0.5" data-hinge-notes>
-                  {cur.error && <div className="text-[11px] leading-[15px] text-red-700" data-hinge-error>{cur.error}</div>}
                   {!cur.error && cur.notes.map(n => <div key={n} className="text-[11px] leading-[15px] text-[#92400e]" data-hinge-note>{n}</div>)}
                   {!cur.error && cur.infos.map(n => <div key={n} className="text-[11px] leading-[15px] text-stone-500" data-hinge-info>{n}</div>)}
                 </div>

@@ -9,16 +9,17 @@
    5) KAPAK ÖZELİNDE ayar (DoorGroup.hingeSetId / hinges): set · tür · menteşe · adet · dizilim · frenli — kapak kartının yanındaki panelden.
    DİZİLİM iki kiptir (sette boy aralığı başına, kapakta kapak başına): EŞİT + menteşe başına sapma · ARALIKLAR (raf boşlukları gibi açık / pinli /
    kilitli; boy değişince kilitli sabit kalır, öbürleri katsayıyla büyür).
-   Kısıt: kutuları eksen-hizalı okur; açılı (dönmüş) kapakta menteşe yerleştirilmez (uyarı verir).
+   Kısıt: kutuları eksen-hizalı okur. AÇILAMAYAN yere menteşe konmaz: dönmüş (açılı) kapak · menteşe kenarı gönyeli olmayan kapak (kendi düzleminde
+   dönmüş, eğik ya da 45° kesilmiş kenar) · dönmüş (açılı) taşıyıcı panel. Kenarın yalnız bir kısmı gönyeliyse menteşeler o kısma dizilir.
    7) KALKAR KAPAK MEKANİZMALARI (dosyanın sonunda): katlanarak kalkar · piston / makas · tek kalkar — kütüphane, çözüm, delikler; kalkar /
       katlanır kapağın MENTEŞESİNİ mekanizma yönetir (`liftHingeRule`: yok · setten · mekanizmanın kendi delik ölçüleri). */
 import * as THREE from 'three';
 import { mergeGeometries, toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import {
   type CavityBox, type DoorGroup, type DoorHingeSpec, type DoorLiftSpec, type DoorType, type GapSpec, type Hinge, type HingeHoles, type HingeKind, type HingeLayoutMode, type HingePlate,
-  type HingeRange, type HingeSet, type HingeSpot, type Lift, type LiftHingeMode, type LiftHole, type LiftKind, type LiftRef, childPanelsOf, panelOfVf, requestRebuild, shapeById, useAppStore,
+  type HingeRange, type HingeSet, type HingeSpot, type Lift, type LiftHingeMode, type LiftHole, type LiftKind, type LiftRef, type Shape, childPanelsOf, panelOfVf, requestRebuild, shapeById, useAppStore,
 } from './store';
-import { type Vec3, genId, round1, cloneJson as clone } from './Geometry';
+import { type Vec3, genId, panelIsTiltedSlab, round1, cloneJson as clone } from './Geometry';
 import { applyGapEditProportional, cycleGapMode, panelLocalBox, planeAxes, rescaleGaps } from './PanelGroupService';
 import { doorLeafMembers, doorLeaves, isDoorPanel } from './DoorService';
 import { HINGES_ID, HINGE_SETS_ID, LIFTS_ID, type HoleCutter, holeCutterOf, libraryPut, ltxt as txt } from './AccessoryService';
@@ -474,6 +475,7 @@ export interface HingeDoor {
   /** kapak ekseni + dışa yön · kenara dik eksen + kapağın içine yön · kenar boyunca eksen */ na: Ax; ns: Sg; wa: Ax; ws: Sg; ea: Ax;
   /** menteşe kenarının ve kapağın iç yüzünün koordinatı · kenar boyu · genişlik · kalınlık */ edge: number; inner: number; length: number; width: number; thickness: number;
   /** kenar düşey mi (üst / alt değil sol / sağ menteşe) */ upright: boolean;
+  /** menteşe kenarının GÖNYELİ kısımları, kenar boyunca [baş, son] (kapağın alt / sol ucundan); boş = kenar gönyeli değil · null = ağ okunamadı (denetlenmez) */ square: P2[] | null;
   set: HingeSet | null; /** kapak grubunda menteşe kapalı ya da bu kapakta kapalı */ off: boolean; spec: DoorHingeSpec | undefined; custom: boolean;
   autoKind: HingeKind | null; kind: HingeKind; hinge: Hinge | null; mount: HingeMount | null; layout: HingeDoorLayout;
   /** kalkar / katlanır kapakta menteşeyi MEKANİZMA yönetiyorsa: none = menteşe yok · own = mekanizmanın kendi delik ölçüleri (yoksa null) */ byLift: LiftHingeMode | null;
@@ -485,7 +487,35 @@ const join = (l: THREE.BufferGeometry[]) => (l.length ? mergeGeometries(l.map(g 
 /** Kutunun ince ekseni · iki kutunun `i` eksenindeki örtüşmesi (askı servisi de kullanır). */
 export function thinAxis(b: CavityBox): Ax { const d = [0, 1, 2].map(i => b.max[i] - b.min[i]); return d.indexOf(Math.min(...d)) as Ax; }
 export function lap(a: CavityBox, b: CavityBox, i: number): number { return Math.min(a.max[i], b.max[i]) - Math.max(a.min[i], b.min[i]); }
-interface Host { vfId: string; box: CavityBox; thin: Ax; door: boolean }
+/** `turned` = parça dönmüş (açılı): kutusu gerçek yüzünü göstermez, üstüne menteşe tabanı / mekanizma oturmaz. */
+interface Host { vfId: string; box: CavityBox; thin: Ax; door: boolean; turned: boolean }
+/** Kapağın bir kenarının GÖNYELİ (dik açılı) kısımları — kenar boyunca [baş, son] aralıkları (`lo` = kapak kutusunun o eksendeki başı).
+ *  Gönyeli = kenar yüzü kapağın genişlik eksenine dik ve kutunun kenar çizgisinde duruyor. Kendi düzleminde dönmüş, eğik kesilmiş ya da 45°
+ *  (gönyeburun) kenarda bu yüz yoktur: öyle kenarda menteşe ekseni oluşmaz, kapak açılmaz. Dönmüş (açılı) kapakta boş liste; ağ okunamıyorsa ya da
+ *  kutu ağla örtüşmüyorsa null (denetim yapılmaz). */
+function squareEdgeSpans(panel: Shape, parent: Shape, wa: Ax, ea: Ax, sign: Sg, edge: number, lo: number): P2[] | null {
+  const geo = panel.geometry as THREE.BufferGeometry | undefined, pos = geo?.getAttribute?.('position') as THREE.BufferAttribute | undefined;
+  if (!geo || !pos || pos.count < 3) return null;
+  if (panelIsTiltedSlab(panel)) return [];
+  const dw = (panel.position?.[wa] ?? 0) - (parent.position?.[wa] ?? 0), de = (panel.position?.[ea] ?? 0) - (parent.position?.[ea] ?? 0);
+  let ext = -Infinity;
+  for (let i = 0; i < pos.count; i++) ext = Math.max(ext, sign * pos.getComponent(i, wa));
+  if (Math.abs(sign * ext + dw - edge) > 1) return null;
+  const idx = geo.getIndex(), n = idx ? idx.count : pos.count, spans: P2[] = [];
+  for (let t = 0; t + 2 < n; t += 3) {
+    let a = Infinity, b = -Infinity, flat = true;
+    for (let k = 0; k < 3 && flat; k++) {
+      const v = idx ? idx.getX(t + k) : t + k;
+      if (ext - sign * pos.getComponent(v, wa) > 0.5) flat = false;
+      else { const e = pos.getComponent(v, ea) + de - lo; a = Math.min(a, e); b = Math.max(b, e); }
+    }
+    if (flat && b - a > 0.5) spans.push([a, b]);
+  }
+  spans.sort((x, y) => x[0] - y[0]);
+  const out: P2[] = [];
+  for (const sp of spans) { const last = out[out.length - 1]; if (last && sp[0] <= last[1] + 1) last[1] = Math.max(last[1], sp[1]); else out.push([sp[0], sp[1]]); }
+  return out.map(sp => [round1(sp[0]), round1(sp[1])] as P2);
+}
 
 let _memo: { key: unknown[]; map: Map<string, HingeDoor[]> } | null = null;
 /** Gövdenin menteşeli kapaklarının çözümü (üye sırasıyla). Depo dizileri değişmedikçe aynı sonuç döner (delik kesicileri panel başına sorar). */
@@ -504,7 +534,7 @@ function solveBody(shapeId: string, st: St): HingeDoor[] {
   const hosts: Host[] = [];
   for (const p of childPanelsOf(shapeId, st.shapes)) {
     const vfId = (p.parameters as { virtualFaceId?: string } | undefined)?.virtualFaceId, box = vfId ? panelLocalBox(p, parent) : null;
-    if (vfId && box) hosts.push({ vfId, box, thin: thinAxis(box), door: isDoorPanel(p) });
+    if (vfId && box) hosts.push({ vfId, box, thin: thinAxis(box), door: isDoorPanel(p), turned: panelIsTiltedSlab(p) });
   }
   const defSet = defaultHingeSet(st), out: HingeDoor[] = [];
   for (const g of groups) {
@@ -520,9 +550,10 @@ function solveBody(shapeId: string, st: St): HingeDoor[] {
         const wa = (hs.along === 'u' ? u : v) as Ax, ea = (hs.along === 'u' ? v : u) as Ax, na = g.axis, ns = g.side, ws = -hs.sign as Sg;
         // Katlanır (fold) kapağın alt kanadı üst kanada bağlanır (kırma menteşe); üst kanat gövdeye.
         const sibling = leaf.type === 'fold' && k === 1 ? g.memberVfIds[first] : undefined;
+        const edge = hs.sign > 0 ? box.max[wa] : box.min[wa];
         out.push(solveDoor({
           key: hingeKey(leaf.id, k), groupId: g.id, leafId: leaf.id, leaf: k, vfId, panelId: panel.id, num: first + k + 1, type: leaf.type, box, na, ns, wa, ws, ea,
-          edge: hs.sign > 0 ? box.max[wa] : box.min[wa], inner: ns > 0 ? box.min[na] : box.max[na],
+          edge, square: squareEdgeSpans(panel, parent, wa, ea, hs.sign, edge, box.min[ea]), inner: ns > 0 ? box.min[na] : box.max[na],
           length: round1(box.max[ea] - box.min[ea]), width: round1(box.max[wa] - box.min[wa]), thickness: round1(box.max[na] - box.min[na]), upright: ea === 1,
         }, g, set, hosts, sibling, st));
       }
@@ -530,12 +561,12 @@ function solveBody(shapeId: string, st: St): HingeDoor[] {
   }
   return out;
 }
-type DoorGeo = Pick<HingeDoor, 'key' | 'groupId' | 'leafId' | 'leaf' | 'vfId' | 'panelId' | 'num' | 'type' | 'box' | 'na' | 'ns' | 'wa' | 'ws' | 'ea' | 'edge' | 'inner' | 'length' | 'width' | 'thickness' | 'upright'>;
+type DoorGeo = Pick<HingeDoor, 'key' | 'groupId' | 'leafId' | 'leaf' | 'vfId' | 'panelId' | 'num' | 'type' | 'box' | 'na' | 'ns' | 'wa' | 'ws' | 'ea' | 'edge' | 'inner' | 'length' | 'width' | 'thickness' | 'upright' | 'square'>;
 /** Bağlanacak parça: `want` türüne göre aranır (tür yoksa bini durumundan türü de verir). */
-function findMount(d: DoorGeo, hosts: Host[], want: HingeKind | null, sibling: string | undefined): { mount: HingeMount; kind: HingeKind } | null {
+function findMount(d: DoorGeo, hosts: Host[], want: HingeKind | null, sibling: string | undefined, withTurned = false): { mount: HingeMount; kind: HingeKind } | null {
   const X = (c: number) => d.ws * (c - d.edge), Z = (c: number) => -d.ns * (c - d.inner);
   const span = (b: CavityBox, ax: Ax, f: (c: number) => number): P2 => { const a = f(b.min[ax]), c = f(b.max[ax]); return [Math.min(a, c), Math.max(a, c)]; };
-  const need = Math.min(60, d.length * 0.3), others = hosts.filter(h => h.vfId !== d.vfId);
+  const need = Math.min(60, d.length * 0.3), others = hosts.filter(h => h.vfId !== d.vfId && (withTurned || !h.turned));
   const pick = (list: Host[], ok: (h: Host, x: P2, z: P2) => boolean): { h: Host; x: P2; z: P2 } | null => {
     let best: { h: Host; x: P2; z: P2; s: number } | null = null;
     for (const h of list) {
@@ -588,7 +619,15 @@ function solveDoor(d: DoorGeo, g: DoorGroup, set: HingeSet | null, hosts: Host[]
   const kind: HingeKind = spec?.kind ?? auto?.kind ?? 'full', mount = found?.mount ?? null;
   const bottom = set?.bottom ?? 100, top = set?.top ?? 100;
   const base = { ...d, set, off, spec, custom, autoKind: auto?.kind ?? null, kind, mount, byLift: rule && rule.mode !== 'set' ? rule.mode : null };
-  if (off) return { ...base, hinge: null, items: [], notes: [], infos: [], error: null, layout: { mode: 'even', gaps: [], bottom, top, own: false } };
+  const none = (error: string | null): HingeDoor => ({ ...base, hinge: null, items: [], notes: [], infos: [], error, layout: { mode: 'even', gaps: [], bottom, top, own: false } });
+  if (off) return none(null);
+  /* AÇILAMAYAN KAPAK — menteşe HİÇ konmaz (yer işareti de çizilmez), nedeni yazılır: kapak dönmüş (açılı) · menteşe kenarı gönyeli değil (en az bir
+     menteşenin — tas + iki vida — sığacağı kadar düz kısım yok) · menteşe yanındaki taşıyıcı panel dönmüş (açılı). */
+  const sq = d.square, sqLen = sq ? sq.reduce((a, s) => a + s[1] - s[0], 0) : d.length;
+  const blocked = d.thickness > g.thickness + 3 ? 'This door is turned (angled) — it cannot swing, so no hinges are placed'
+    : sq && sqLen < Math.min(80, d.length * 0.3) ? 'The hinge edge of this door is not square (turned, slanted or mitred) — it cannot swing there, so no hinges are placed'
+    : !mount && findMount(d, hosts, spec?.kind ?? null, sibling, true) ? 'The panel at the hinge side is turned (angled) — hinges cannot be mounted on it' : null;
+  if (blocked) return none(blocked);
   const hinge = rule?.hinge ?? (spec?.hingeId ? st.hinges.find(h => h.id === spec.hingeId) : undefined) ?? (set?.byKind[kind] ? st.hinges.find(h => h.id === set.byKind[kind]) : undefined) ?? null;
   const range = set ? hingeRangeFor(set, d.length) : null, count = Math.max(1, Math.min(HINGE_MAX, Math.round(spec?.count ?? range?.count ?? 2)));
   // Dizilim: kapağın kendi dizilimi (`spec.mode`) · yoksa boy aralığınınki (adet aynıysa) · yoksa düz eşit.
@@ -596,16 +635,20 @@ function solveDoor(d: DoorGeo, g: DoorGroup, set: HingeSet | null, hosts: Host[]
   const ats = plan.ats, isFixed = (i: number) => !!spec?.pos?.[i] || plan.mode === 'gaps' || plan.dev[i] !== 0;
   const softOf = (i: number) => spec?.soft?.[i] ?? range?.soft[i] ?? softDefault(count)[i];
   let error: string | null = null;
-  if (d.thickness > g.thickness + 3) error = 'This door is turned (angled) — hinges on turned doors are not placed yet';
-  else if (!set && !rule?.hinge) error = 'No hinge set yet — add one under Accessories › Hinge sets';
+  if (!set && !rule?.hinge) error = 'No hinge set yet — add one under Accessories › Hinge sets';
   else if (!hinge) error = `The set "${set?.name ?? ''}" has no hinge for ${HINGE_KIND_LABEL[kind].toLowerCase()} doors`;
   else if (!mount) error = spec?.kind ? `Nothing to mount a ${HINGE_KIND_LABEL[kind].toLowerCase()} hinge on at the hinge side` : 'No panel at the hinge side to carry the hinges';
   /* YER DENETİMİ — 0 uygun · 1 arkasında bağlanacak parça yok (parça o yüksekliğe uzanmıyor) · 2 taban delikleri parçanın dışına düşüyor (parça
-     yeterince derin değil) · 3 taban bir rafa / panele denk geliyor.
-     KURTAR: yeri KENDİLİĞİNDEN gelen menteşe 1 / 3 durumunda en yakın uygun yere kaydırılır (4 mm adımla; uçtaki menteşe önce kapağın ortasına
-     doğru, bulunamazsa uca doğru; uca 40 mm'den, komşu menteşeye 60 mm'den fazla yaklaşmaz). Elle verilen yer kaydırılmaz — sorunu yazılır. */
-  const probe = (at: number): 0 | 1 | 2 | 3 => {
+     yeterince derin değil) · 3 taban bir rafa / panele denk geliyor · 4 kapağın kenarı orada gönyeli değil (eğik / kesik kısım).
+     KURTAR: yeri KENDİLİĞİNDEN gelen menteşe 1 / 3 / 4 durumunda en yakın uygun yere kaydırılır (4 mm adımla; uçtaki menteşe önce kapağın ortasına
+     doğru, bulunamazsa uca doğru; uca 40 mm'den, komşu menteşeye 60 mm'den fazla yaklaşmaz; 4'te kapak boyunca aranır). Elle verilen yer
+     kaydırılmaz — sorunu yazılır. */
+  // Gönyeli kısmın İÇ ucuna tas + vidalar kadar pay (kapağın kendi ucunda pay aranmaz: orası eskisi gibi serbest).
+  const sqPad = hinge ? Math.max(hinge.cupD, hinge.screwGap) / 2 + 4 : 24;
+  const onSquare = (at: number) => !sq || sq.some(s => at >= (s[0] > 1 ? s[0] + sqPad : -1) && at <= (s[1] < d.length - 1 ? s[1] - sqPad : d.length + 1));
+  const probe = (at: number): 0 | 1 | 2 | 3 | 4 => {
     if (!hinge || !mount) return 0;
+    if (!onSquare(at)) return 4;
     const e = d.box.min[d.ea] + at, m = hinge.plate === 'cross' ? hinge.bodyGap / 2 + 3 : 5, da = mount.dep.axis;
     const far = mount.dep.ref + mount.dep.dir * (hinge.bodyFront + (hinge.plate === 'inline' ? hinge.bodyGap : 0));
     if (e < mount.box.min[d.ea] + m || e > mount.box.max[d.ea] - m) return 1;
@@ -619,19 +662,19 @@ function solveDoor(d: DoorGeo, g: DoorGroup, set: HingeSet | null, hosts: Host[]
     const free = (to: number) => to >= 40 && to <= d.length - 40 && ats.every((o, j) => j === i || Math.abs(o - to) >= 60) && probe(to) === 0;
     const end = count > 1 && (i === 0 || i === count - 1), inward = i === 0 ? 1 : -1;
     const tries: number[] = [];
-    for (let step = 4; step <= 240; step += 4) { if (end) tries.push(inward * step); else tries.push(step, -step); }
+    for (let step = 4, far = st0 === 4 ? d.length : 240; step <= far; step += 4) { if (end) tries.push(inward * step); else tries.push(step, -step); }
     if (end) for (let step = 4; step <= 60; step += 4) tries.push(-inward * step);
     const hit = tries.find(t => free(at + t));
     if (hit == null) return;
     ats[i] = at + hit;
-    infos.push(`Hinge ${i + 1} moved ${Math.abs(hit)} mm ${st0 === 3 ? 'to clear a panel' : 'to sit on the panel behind it'}`);
+    infos.push(`Hinge ${i + 1} moved ${Math.abs(hit)} mm ${st0 === 3 ? 'to clear a panel' : st0 === 4 ? 'onto the square part of the door edge' : 'to sit on the panel behind it'}`);
   });
-  const PROBLEM = ['', 'no panel behind it', 'the mounting holes fall off the panel', 'meets a shelf or panel — move it'];
+  const PROBLEM = ['', 'no panel behind it', 'the mounting holes fall off the panel', 'meets a shelf or panel — move it', 'the door edge is not square there'];
   const notes: string[] = [], items: HingeItem[] = ats.map((at, i) => {
     const state = error ? 0 : probe(at), note = state ? `Hinge ${i + 1}: ${PROBLEM[state]}` : null;
     if (note) notes.push(note);
     const fixed = isFixed(i);
-    return { i, at: round1(at), soft: !!softOf(i), spot: spec?.pos?.[i] ?? null, ok: !error && state !== 1 && state !== 2, note, base: round1(plan.base[i]), dev: fixed && plan.mode === 'even' ? round1(at - plan.base[i]) : 0, fixed };
+    return { i, at: round1(at), soft: !!softOf(i), spot: spec?.pos?.[i] ?? null, ok: !error && state !== 1 && state !== 2 && state !== 4, note, base: round1(plan.base[i]), dev: fixed && plan.mode === 'even' ? round1(at - plan.base[i]) : 0, fixed };
   });
   const layout: HingeDoorLayout = { mode: plan.mode, gaps: plan.gaps ?? gapsFromSpots(d.length, ats).map(g => ({ value: g.value, locked: false })), bottom, top, own };
   if (!error && hinge && hinge.cupEdge - hinge.cupD / 2 < 0.5) notes.push('The cup breaks through the edge of the door');
@@ -1332,7 +1375,8 @@ function solveLifts(shapeId: string, st: St): LiftDoor[] {
   const hosts: Host[] = [];
   for (const p of childPanelsOf(shapeId, st.shapes)) {
     const vfId = (p.parameters as { virtualFaceId?: string } | undefined)?.virtualFaceId, box = vfId ? panelLocalBox(p, parent) : null;
-    if (vfId && box && !isDoorPanel(p)) hosts.push({ vfId, box, thin: thinAxis(box), door: false });
+    // dönmüş (açılı) panel taşıyıcı sayılmaz: kutusu gerçek yüzünü göstermez, mekanizma üstüne oturmaz
+    if (vfId && box && !isDoorPanel(p) && !panelIsTiltedSlab(p)) hosts.push({ vfId, box, thin: thinAxis(box), door: false, turned: false });
   }
   const out: LiftDoor[] = [];
   for (const g of groups) {
@@ -1342,10 +1386,10 @@ function solveLifts(shapeId: string, st: St): LiftDoor[] {
       const n = doorLeafMembers(leaf.type), first = i;
       i += n;
       if (leaf.type !== 'up' && leaf.type !== 'fold') continue;
-      const hs = hingeSideOf(g, leaf.type, 0), parts: Array<{ vfId: string; box: CavityBox }> = [];
+      const hs = hingeSideOf(g, leaf.type, 0), parts: LiftPart[] = [];
       for (let k = 0; k < n; k++) {
         const vfId = g.memberVfIds[first + k], panel = vfId ? panelOfVf(vfId, st.shapes) : undefined, box = panel ? panelLocalBox(panel, parent) : null;
-        if (vfId && box) parts.push({ vfId, box });
+        if (vfId && panel && box) parts.push({ vfId, box, square: hs ? squareEdgeSpans(panel, parent, v as Ax, u as Ax, hs.sign, hs.sign > 0 ? box.max[v] : box.min[v], box.min[u]) : null });
       }
       if (!hs || parts.length !== n) continue;
       out.push(solveLift(g, leaf.id, leaf.type, first + 1, parts, hs.sign, u as Ax, v as Ax, hosts, st));
@@ -1353,7 +1397,9 @@ function solveLifts(shapeId: string, st: St): LiftDoor[] {
   }
   return out;
 }
-function solveLift(g: DoorGroup, leafId: string, type: 'up' | 'fold', num: number, parts: Array<{ vfId: string; box: CavityBox }>, top: Sg, ea: Ax, wa: Ax, hosts: Host[], st: St): LiftDoor {
+/** Kalkar kapağın kanadı; `square` = ÜST (menteşe) kenarının gönyeli kısımları (`squareEdgeSpans`). */
+interface LiftPart { vfId: string; box: CavityBox; square: P2[] | null }
+function solveLift(g: DoorGroup, leafId: string, type: 'up' | 'fold', num: number, parts: LiftPart[], top: Sg, ea: Ax, wa: Ax, hosts: Host[], st: St): LiftDoor {
   const na = g.axis as Ax, ns = g.side as Sg, ws = -top as Sg;
   // Üst kapak önce (üst kenara yakın olan).
   const sorted = [...parts].sort((a, b) => top * ((b.box.max[wa] + b.box.min[wa]) - (a.box.max[wa] + a.box.min[wa])));
@@ -1374,6 +1420,8 @@ function solveLift(g: DoorGroup, leafId: string, type: 'up' | 'fold', num: numbe
   if (!lift) return none(`No ${type === 'fold' ? 'bi-fold lift' : 'lift system'} in the library yet — add one under Accessories › Lift systems`);
   if (wa !== 1) return none('Lift systems are placed on upright fronts only');
   if (thickness > g.thickness + 3) return none('This door is turned (angled) — lift systems on turned doors are not placed yet');
+  const sq = sorted[0].square;
+  if (sq && sq.reduce((a, s) => a + s[1] - s[0], 0) < Math.min(80, width * 0.3)) return none('The top edge of this door is not square (turned, slanted or mitred) — it cannot swing up, so no lift system is placed');
   // Yan paneller: kapağın ucunda, ARKASINDA duran dik parça; iç yüzü kapağın ucuna en yakın olan.
   const Z = (c: number) => -ns * (c - inner), need = Math.min(60, height * 0.3);
   const sideAt = (sg: Sg): { h: Host; face: number } | null => {
