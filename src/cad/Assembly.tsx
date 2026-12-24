@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import {
   Check, X, type LucideIcon, LayoutPanelTop, Rows3, Columns3, DoorClosed, SendToBack, Footprints,
   ChevronRight, Minus, Plus, ChevronDown, Pencil, Trash2, Unlink, MoveVertical, Move, RotateCw, GripVertical, Box, Move3d, Equal,
-  RotateCcw, Container, PenLine, Ruler, Search, Star, Archive, AlertTriangle,
+  RotateCcw, MoveUp, MoveDown, MoveLeft, MoveRight, Container, PenLine, Ruler, Search, Star, Archive, AlertTriangle,
 } from 'lucide-react';
 import { type Box3, Vector3 } from 'three';
 import { UI_FONT, INK, TYPE, CommandPanel, CmdGroup, OptionNest, NavLevel, Icon, type IconName } from './Ui';
@@ -42,7 +42,7 @@ import {
 import { doorHingeMarks } from './HingeService';
 import {
   round1, localBboxOf, type ExtrudeStep, type TransformStep, updateExtrudeStep, updateTransformStep, deleteExtrudeStep, deleteTransformStep,
-  type Pt, type LegFifth, autoLegPoints, edgeRoles, polyExtent, rectPoly, toFacing, vmid, listen, type NotchFaceKey, type NotchOpts,
+  type Pt, type LegFifth, autoLegPoints, edgeRoles, polyExtent, rectPoly, toFacing, vmid, listen, type NotchEnd, type NotchFaceKey, type NotchOpts,
 } from './Geometry';
 import {
   effectiveJoins, panelOrderFor, baseLiftOf, updateCavityStep, deleteCavityStep, groupName,
@@ -75,7 +75,7 @@ import {
   type PlinthLegs, type LegAdjust,
 } from './PlinthService';
 import { clampLegHeight, defaultLeg, defaultLegPreset, legCountText, legHeightRange, legNominalHeight, legRangeText, legSummary, presetLayout, resolveLeg, resolveLegPreset } from './AccessoryService';
-import { type NotchInfo, notchesOf, notchFaceName, notchPassOrder, notchWith, setNotchOpts } from './NotchService';
+import { type NotchInfo, notchesOf, type NotchEndInfo, mergeNotchOpts, notchEndWord, notchEndsOf, notchFaceName, notchPassOrder, notchWith, setNotchOpts } from './NotchService';
 
 /* ASSEMBLY — gövdenin parça listesi / ürün ağacı sekmesi. 1) şerit + satır parçaları · 2) kart blokları (ipucu hücresi, diyagramlar,
    hızlı gövde) · 3) şeritler, adım listeleri, yerleştirme · 4) parça listesi ve kartlar. Şemalar PanelSchematics.tsx'te. */
@@ -584,6 +584,7 @@ export const SectionHead = ({ label, count, hint, rule = true, right, className 
    · SATIR ANAHTARLARI (.yago-tool): bkz. RowTool. */
 export const LIST_CSS = `
 /* Kertik kartı: pay değeri iri okunsun (Notch › Gap) */
+.bone-skin .yago-notch-ext input[type="text"].yago-field, .yago-notch-ext input.yago-field { width: 44px !important; height: 26px !important; font-size: 15px !important; font-weight: 700 !important; text-align: right !important; color: #9a3412 !important; }
 .bone-skin .yago-notch-gap input[type="text"].yago-field, .yago-notch-gap input.yago-field { width: 64px !important; height: 34px !important; font-size: 20px !important; font-weight: 700 !important; text-align: right !important; color: #9a3412 !important; }
 [data-sb-slim] .yago-row-dims { display: none; }
 /* DAR İÇERİK (5" telefon dikey — Ui.Sidebar \`data-sb-narrow\`): araç sütunları 24 px, sürükleme tutamağı yok (dokunmada zaten çalışmaz) → ada yer kalır */
@@ -2208,13 +2209,30 @@ function NotchJoinArt({ section, front, on, flip }: NotchArtProps & { front: boo
   const [pass, butt] = front ? [face, side] : [side, face];
   return <NotchArtSvg flip={flip && !section}><rect {...notchR(wall)} {...NOTCH_WALL} /><rect {...notchR(butt)} {...NOTCH_BUTT} /><rect {...notchR(pass)} {...notchPass(on)} /></NotchArtSvg>;
 }
-/** Kertik paneli gövde panellerinin ARASINDA mı, boydan boya mı. Kolonda üst / alt panel arası, kirişte iki yan arası (ikisi de önden). */
-function NotchSpanArt({ section, over, on }: NotchArtProps & { over: boolean }) {
-  const bars = section
-    ? (over ? [[14, 4, 13, 28], [14, 52, 13, 28], [133, 4, 13, 28], [133, 52, 13, 28]] : [[14, 4, 13, 76], [133, 4, 13, 76]])
-    : (over ? [[8, 8, 63, 13], [89, 8, 63, 13], [8, 63, 63, 13], [89, 63, 63, 13]] : [[8, 8, 144, 13], [8, 63, 144, 13]]);
-  const notch = section ? (over ? [3, 34, 154, 16] : [27, 34, 106, 16]) : (over ? [72, 2, 16, 80] : [72, 21, 16, 42]);
-  return <NotchArtSvg>{bars.map((b, i) => <rect key={i} {...notchR(b)} {...NOTCH_BUTT} />)}<rect {...notchR(notch)} {...notchPass(on)} /></NotchArtSvg>;
+/** Düğmedeki özet: seçili kertik panelinin iki ucu (kolonda alt / üst, kirişte sol / sağ; önden) — her uç arada ya da geçer. */
+function NotchSpanArt({ section, lo, hi, on }: NotchArtProps & { lo: boolean; hi: boolean }) {
+  const cutBar = (b: number[], x: number, w: number) => [[b[0], b[1], x - 1 - b[0], b[3]], [x + w + 1, b[1], b[0] + b[2] - x - w - 1, b[3]]], cutPost = (b: number[], y: number, h: number) => [[b[0], b[1], b[2], y - 1 - b[1]], [b[0], y + h + 1, b[2], b[1] + b[3] - y - h - 1]];
+  const top = [8, 12, 144, 13], bottom = [8, 59, 144, 13], left = [14, 4, 13, 76], right = [133, 4, 13, 76];
+  const bars = section ? [...(lo ? cutPost(left, 34, 16) : [left]), ...(hi ? cutPost(right, 34, 16) : [right])] : [...(hi ? cutBar(top, 72, 16) : [top]), ...(lo ? cutBar(bottom, 72, 16) : [bottom])];
+  const a = section ? (lo ? 3 : 27) : (hi ? 3 : 25), b = section ? (hi ? 157 : 133) : (lo ? 81 : 59);
+  return <NotchArtSvg>{bars.map((q, k) => <rect key={k} {...notchR(q)} {...NOTCH_BUTT} />)}<rect {...notchR(section ? [a, 34, b - a, 16] : [72, a, 16, b - a])} {...notchPass(on)} /></NotchArtSvg>;
+}
+type NotchEndAt = 'top' | 'bottom' | 'left' | 'right';
+/** TEK UÇ (yakından): kertik paneli dolabın alt / üst / yan panelinde bitiyor mu, geçiyor mu; geçiyorsa ne kadar öteye iniyor. `drop` 0..1 =
+ *  uzatmanın payı (altta ayak / baza yüksekliğine göre: 1 = zemine değer). Resim alt uç için çizilir, öteki yönler döndürülür. */
+function NotchEndArt({ at, through, drop, floor, on }: { at: NotchEndAt; through: boolean; drop: number; floor: boolean; on: boolean }) {
+  const turn = at === 'top' ? 'translate(0 84) scale(1 -1)' : at === 'bottom' ? undefined : `rotate(${at === 'left' ? 90 : -90} 50 42) translate(50 42) scale(0.8) translate(-50 -42)`;
+  const end = through ? 46 + 27 * Math.max(0, Math.min(1, drop)) : 32;
+  return (
+    <svg viewBox="0 0 100 84" preserveAspectRatio="xMidYMid meet" className="block w-full h-full" aria-hidden>
+      <g transform={turn}>
+        {floor && <><path d="M2 74.5h96" stroke={NOTCH_INK.wall} strokeWidth={1.6} /><rect x={2} y={75} width={96} height={7} {...NOTCH_WALL} stroke="none" />
+          {[13, 79].map(x => <path key={x} d={`M${x + 1} 47h6v20h-6zM${x - 2} 67h12v6h-12z`} fill="#8f877c" />)}</>}
+        {through ? <><rect x={6} y={33} width={34} height={13} {...NOTCH_BUTT} /><rect x={60} y={33} width={34} height={13} {...NOTCH_BUTT} /></> : <rect x={6} y={33} width={88} height={13} {...NOTCH_BUTT} />}
+        <rect x={41.5} y={2} width={17} height={end - 2} {...notchPass(on)} />
+      </g>
+    </svg>
+  );
 }
 /** Kertik yüzünde PANEL mi ARKALIK mı (üstten): arkalık ince, iki yandaki panelin kanalına girer. */
 function NotchPartArt({ back, on }: { back: boolean; on: boolean }) {
@@ -2234,6 +2252,50 @@ const NotchGapArt = ({ gap }: { gap: number }) => (
     <text x={96} y={44} fontSize={34} fontWeight={700} fill="#c2410c" textAnchor="middle" fontFamily={UI_FONT}>{fmt1(gap)}</text>
   </NotchArtSvg>
 );
+const NOTCH_END_ORDER: Record<NotchEndAt, number> = { top: 0, left: 0, bottom: 1, right: 1 };
+const NOTCH_END_WORD: Record<NotchEndAt, { title: string; way: string; Icon: typeof MoveUp }> = {
+  top: { title: 'Top', way: 'up', Icon: MoveUp }, bottom: { title: 'Bottom', way: 'down', Icon: MoveDown },
+  left: { title: 'Left', way: 'left', Icon: MoveLeft }, right: { title: 'Right', way: 'right', Icon: MoveRight },
+};
+/** Bir uç: iki küçük resim (arada / geçer) + ok yönünde uzatma. Uzatma ayak / bazada kendiliğinden gelir ("Auto"), elle değişince Auto'ya dönülebilir. */
+function NotchEndBlock({ e, at, onThrough, onExt, onPeek }: {
+  e: NotchEndInfo; at: NotchEndAt; onThrough: (v: boolean) => void; /** undefined = otomatik */ onExt: (v: number | undefined, delay?: number) => void; onPeek: (v: boolean | null) => void;
+}) {
+  const W = NOTCH_END_WORD[at], floor = e.auto > 0, drop = floor ? e.ext / e.auto : e.ext > 0 ? 0.25 + Math.min(0.75, e.ext / 120) : 0;
+  const BTN = 'w-[34px] h-[34px] shrink-0 rounded-[8px] bg-white ring-1 ring-[#ddd6cc] text-stone-700 flex items-center justify-center hover:ring-[#ef8f50] hover:text-[#ea580c] active:bg-[#fff1e6] transition-colors';
+  return (
+    <div className="min-w-0 rounded-[10px] bg-[#faf8f4] ring-1 ring-[#e3ddd4] p-1.5" style={{ fontFamily: UI_FONT }} data-notch-end={at}>
+      <div className="h-[24px] flex items-center gap-1 px-0.5 pb-1 text-[11.5px] font-semibold text-stone-700"><W.Icon size={13} strokeWidth={2.4} className="text-[#ea580c]" />{W.title}<span className="flex-1" />
+        {e.through && (floor || !e.isAuto) && (
+          <button type="button" data-notch-ext-auto aria-pressed={e.isAuto} onClick={ev => { stop(ev); if (!e.isAuto) onExt(undefined); }} title={floor ? 'Automatic: follows the leg / plinth height, down to the floor' : 'Automatic: ends flush with the cabinet panel'}
+            className={`h-[20px] px-2.5 rounded-full text-[10.5px] font-semibold flex items-center gap-1 transition-colors ${e.isAuto ? 'bg-[#ea580c] text-white' : 'bg-white text-stone-600 ring-1 ring-[#d8cfc2] hover:ring-[#ef8f50] hover:text-[#ea580c]'}`}>
+            {e.isAuto ? <Check size={11} strokeWidth={3} /> : <RotateCcw size={11} strokeWidth={2.6} />}Auto{e.isAuto ? '' : ` ${fmt1(e.auto)}`}</button>
+        )}
+      </div>
+      <div className="grid grid-cols-2 gap-1">
+        {[false, true].map(v => {
+          const on = e.through === v;
+          return (
+            <button key={String(v)} type="button" data-notch-through={v ? 'yes' : 'no'} aria-pressed={on} onClick={ev => { stop(ev); if (!on) onThrough(v); }}
+              onPointerEnter={ev => { if (ev.pointerType === 'mouse') onPeek(v); }} onPointerLeave={() => onPeek(null)}
+              title={v ? `The notch panel passes the ${at} panel of the cabinet` : `The notch panel stops at the ${at} panel of the cabinet`}
+              className={`relative min-w-0 rounded-[8px] px-1 pt-1 pb-1 flex flex-col items-center gap-0.5 transition-[box-shadow,background-color] duration-150 ${on ? 'bg-[#fff7f0] ring-[1.5px] ring-[#ea580c]' : 'bg-white ring-1 ring-[#e3ddd4] hover:ring-[#c4bcb0]'}`}>
+              <span className="block w-full" style={{ height: 'clamp(42px, 8.6vh, 82px)' }}><NotchEndArt at={at} through={v} drop={v ? drop : 0} floor={floor} on={on} /></span>
+              <span className={`max-w-full truncate text-[10.5px] font-semibold ${on ? 'text-[#9a3412]' : 'text-stone-600'}`}>{v ? 'Runs through' : 'In between'}</span>
+            </button>
+          );
+        })}
+      </div>
+      <div className={`flex items-center gap-1 pt-1.5 transition-opacity ${e.through ? '' : 'opacity-45'}`} title={`How far the notch panel goes on ${W.way}, past the ${at} panel`}>
+        <button type="button" data-notch-ext-minus className={BTN} disabled={!e.through} onClick={ev => { stop(ev); onExt(e.ext - 5, 650); }}><Minus size={17} strokeWidth={2.6} /></button>
+        <div className={`flex-1 min-w-0 h-[34px] rounded-[8px] bg-white ring-1 flex items-center justify-center gap-0.5 yago-notch-ext ${e.through ? 'ring-[#ef8f50]' : 'ring-[#ddd6cc]'}`}>
+          <W.Icon size={13} strokeWidth={2.4} className="shrink-0 text-[#ea580c]" /><QbNum key={`${e.through}`} value={e.through ? e.ext : 0} onCommit={v => onExt(v)} w={40} min={0} max={e.max} />{unitTxt('mm')}
+        </div>
+        <button type="button" data-notch-ext-plus className={BTN} onClick={ev => { stop(ev); if (e.through) onExt(e.ext + 5, 650); else onThrough(true); }}><Plus size={17} strokeWidth={2.6} /></button>
+      </div>
+    </div>
+  );
+}
 export type NotchStageComponent = React.ComponentType<NotchStageProps>;
 export function NotchCard({ shape, notch, Stage }: { shape: Shape; notch: NotchInfo; Stage?: NotchStageComponent }) {
   const [step0, setStep] = useState<NotchStep>('parts'), [sel0, setSel] = useState<NotchFaceKey | null>(null);
@@ -2242,38 +2304,54 @@ export function NotchCard({ shape, notch, Stage }: { shape: Shape; notch: NotchI
   const job = useRef<{ t: ReturnType<typeof setTimeout>; run: () => void } | null>(null), alive = useRef(true);
   // Kart kapanırken bekleyen seçim yarıda kalmasın: hemen uygulanır.
   useEffect(() => { alive.current = true; return () => { alive.current = false; const j = job.current; if (j) { clearTimeout(j.t); j.run(); } }; }, []);
-  const withOpts = (o: Partial<NotchOpts> | null): NotchOpts => ({ ...notch.opts, ...o, parts: { ...notch.opts.parts, ...o?.parts } });
-  /** Önce sahnede parça yeni yerine kayar, sonra motor çalışır (motor ana iş parçacığını tutar, hareket takılmasın). */
+    /** Önce sahnede parça yeni yerine kayar, sonra motor çalışır (motor ana iş parçacığını tutar, hareket takılmasın). */
   const pick = (p: Partial<NotchOpts>, delay = 260) => {
-    const next: Partial<NotchOpts> = { ...wait, ...p, ...(wait?.parts || p.parts ? { parts: { ...wait?.parts, ...p.parts } } : {}) };
+    const next: Partial<NotchOpts> = mergeNotchOpts(wait ?? {}, p);
     setPeek(null); setWait(next);
     if (job.current) clearTimeout(job.current.t);
     const run = () => { job.current = null; void setNotchOpts(shape.id, notch.id, next).finally(() => { if (alive.current && !job.current) setWait(null); }); };
     job.current = { t: setTimeout(run, delay), run };
   };
-  const now = useMemo(() => (wait ? notchWith(shape, notch.id, withOpts(wait)) ?? notch : notch), [shape, notch, wait]);   // eslint-disable-line react-hooks/exhaustive-deps
-  const shown = useMemo(() => (peek ? notchWith(shape, notch.id, { ...now.opts, ...peek, parts: { ...now.opts.parts, ...peek.parts } }) ?? now : now), [shape, notch.id, now, peek]);
+  const now = useMemo(() => (wait ? notchWith(shape, notch.id, mergeNotchOpts(notch.opts, wait)) ?? notch : notch), [shape, notch, wait]);
+  const shown = useMemo(() => (peek ? notchWith(shape, notch.id, mergeNotchOpts(now.opts, peek)) ?? now : now), [shape, notch.id, now, peek]);
   const section = !now.faces.some(f => f.plane === 'side'), word = now.kind === 'beam' ? 'beam' : 'column', order = notchPassOrder(now);
   // Köşe resminin yönü sahnedekiyle aynı: gösterilen yan panel kolonun solundaysa resim aynalanır.
   const sideFace = order.find(f => f.plane === 'side' && f.mode === 'panel'), flip = !!sideFace && toFacing(sideFace.axis === 0 ? { x: sideFace.sign, y: 0 } : { x: 0, y: sideFace.sign }, bodyFrontAxis(shape).facing).x < 0;
   // Köşe: farklı eksende en az iki kertik PANELİ varsa sorulur (arkalık hep panele dayanır). Ön yüz yoksa "ön" kartı yatay paneli gösterir.
   const corner = now.faces.some(a => a.mode === 'panel' && now.faces.some(b => b.mode === 'panel' && a.axis !== b.axis));
-  const step: NotchStep = step0 === 'corner' && !corner ? 'parts' : step0;
+  // Uçlar panel panel sorulur; arkalığa çevrilen yüzün ucu yok (kanala girer).
+  const withEnds = now.faces.filter(f => notchEndsOf(shape, now, f).length);
+  const step: NotchStep = (step0 === 'corner' && !corner) || (step0 === 'ends' && !withEnds.length) ? 'parts' : step0;
   // Parçaların numarası sabittir (seçim değişince sıra oynamaz); ilk açılışta öndeki parça seçili — sahnede en iyi o görünür.
-  const list = now.faces, at = Math.max(0, list.findIndex(f => (sel0 ? f.key === sel0 : f.plane === 'front'))), cur = list[at];
+  const list = now.faces, ask = step === 'ends' ? withEnds : list;
+  const cur = ask.find(f => f.key === sel0) ?? ask.find(f => f.plane === 'front') ?? ask[0], at = Math.max(0, list.indexOf(cur));
   const first = notchFaceName(now.kind, now.faces.some(f => f.plane === 'side') ? 'side' : 'horiz'), front = notchFaceName(now.kind, now.faces.some(f => f.plane === 'front') ? 'front' : 'horiz');
-  const over = !!now.opts.over, frontPasses = !!now.opts.frontPasses;
+  const frontPasses = !!now.opts.frontPasses, ends = cur ? notchEndsOf(shape, now, cur) : [], endCur = ends.length ? ends : withEnds.length ? notchEndsOf(shape, now, withEnds[0]) : [];
+  const facing = bodyFrontAxis(shape).facing;
+  /** ucun ekrandaki yeri: kolonda alt / üst; kirişte dolabın önünden bakınca sol / sağ */
+  const endAt = (e: NotchEndInfo): NotchEndAt => (e.axis === 1 ? (e.side === 'lo' ? 'bottom' : 'top')
+    : toFacing(e.axis === 0 ? { x: e.side === 'lo' ? -1 : 1, y: 0 } : { x: 0, y: e.side === 'lo' ? -1 : 1 }, facing).x < 0 ? 'left' : 'right');
+  const setEnd = (e: NotchEndInfo, v: NotchEnd, delay?: number) => cur && pick({ ends: { [cur.key]: { [e.side]: v } } }, delay);
+  const setExt = (e: NotchEndInfo, v: number | undefined, delay?: number) => setEnd(e, { through: true, ext: v === undefined ? undefined : Math.max(0, Math.min(e.max, Math.round(v * 10) / 10)) }, delay);
   const steps: Array<{ k: NotchStep; label: string; art: React.ReactNode }> = [
     { k: 'parts', label: 'Panel / back', art: <NotchPartArt back={cur?.mode === 'back'} on /> },
     ...(corner ? [{ k: 'corner' as const, label: 'Corner', art: <NotchJoinArt section={section} front={frontPasses} on flip={flip} /> }] : []),
-    { k: 'ends', label: section ? 'Sides' : 'Top · bottom', art: <NotchSpanArt section={section} over={over} on /> },
+    ...(withEnds.length ? [{ k: 'ends' as const, label: section ? 'Sides' : 'Top · bottom', art: <NotchSpanArt section={section} on
+      lo={!!endCur.find(e => (section ? endAt(e) === 'left' : e.side === 'lo'))?.through} hi={!!endCur.find(e => (section ? endAt(e) === 'right' : e.side === 'hi'))?.through} /> }] : []),
     { k: 'gap', label: 'Gap', art: <NotchGapArt gap={now.gap} /> },
   ];
   const setGap = (v: number, delay?: number) => pick({ gap: Math.max(0, Math.min(200, Math.round(v * 10) / 10)) }, delay);
+  const partName = cur ? (list.length > 1 ? `${at + 1} · ${notchFaceName(now.kind, cur.plane)}` : notchFaceName(now.kind, cur.plane)) : '';
+  /** Hangi kertik paneli: sahnedekiyle aynı numaralar. */
+  const chips = ask.length > 1 ? <span className="flex items-center gap-1">{ask.map(f => (
+    <button key={f.key} type="button" data-notch-pick={f.key} aria-pressed={f === cur} onClick={e => { stop(e); setPeek(null); setSel(f.key); }} title={notchFaceName(now.kind, f.plane)}
+      className={`w-[26px] h-[26px] rounded-full text-[12.5px] font-bold transition-colors ${f === cur ? 'bg-[#ea580c] text-white' : 'bg-white text-stone-600 ring-1 ring-[#d8cfc2] hover:ring-[#ef8f50]'}`}>{list.indexOf(f) + 1}</button>
+  ))}</span> : undefined;
   const GAP_BTN = 'w-[54px] h-[46px] shrink-0 rounded-[10px] bg-white ring-1 ring-[#ddd6cc] text-stone-700 flex items-center justify-center hover:ring-[#ef8f50] hover:text-[#ea580c] active:bg-[#fff1e6] transition-colors';
   return (
     <div className={CARD_BODY} style={CARD_BODY_STYLE} onClick={stop} data-notch-card={notch.id}>
-      {Stage && <Stage shape={shape} notch={shown} planned={!!wait || !!peek} step={step} sel={cur?.key ?? null} onSel={k => { setSel(k); setStep('parts'); }} onGap={v => setGap(v)} />}
+      {Stage && <Stage shape={shape} notch={shown} planned={!!wait || !!peek} step={step} sel={cur?.key ?? null} onGap={v => setGap(v)}
+        onSel={k => { setSel(k); if (step !== 'ends' || !withEnds.some(f => f.key === k)) setStep('parts'); }} onExt={(side, v) => { const e = ends.find(q => q.side === side); if (e) setExt(e, v); }} />}
       <div className="grid gap-1.5 pt-1.5" style={{ gridTemplateColumns: `repeat(${steps.length}, minmax(0,1fr))`, fontFamily: UI_FONT }}>
         {steps.map(s => {
           const on = step === s.k;
@@ -2290,12 +2368,8 @@ export function NotchCard({ shape, notch, Stage }: { shape: Shape; notch: NotchI
       </div>
       <div className="pt-1.5" data-notch-ask={step}>
         {step === 'parts' && cur && (
-          <PictureCards<'panel' | 'back'> head={list.length > 1 ? `${at + 1} · ${notchFaceName(now.kind, cur.plane)}` : notchFaceName(now.kind, cur.plane)} value={cur.mode}
+          <PictureCards<'panel' | 'back'> head={partName} value={cur.mode} right={chips}
             onPick={m => pick({ parts: { [cur.key]: m } })} onPeek={m => setPeek(m && m !== cur.mode ? { parts: { [cur.key]: m } } : null)}
-            right={list.length > 1 ? <span className="flex items-center gap-1">{list.map((f, i) => (
-              <button key={f.key} type="button" data-notch-pick={f.key} aria-pressed={i === at} onClick={e => { stop(e); setPeek(null); setSel(f.key); }} title={notchFaceName(now.kind, f.plane)}
-                className={`w-[26px] h-[26px] rounded-full text-[12.5px] font-bold transition-colors ${i === at ? 'bg-[#ea580c] text-white' : 'bg-white text-stone-600 ring-1 ring-[#d8cfc2] hover:ring-[#ef8f50]'}`}>{i + 1}</button>
-            ))}</span> : undefined}
             opts={[
               { key: 'panel', title: 'Panel', art: <NotchPartArt back={false} on={cur.mode === 'panel'} />, tip: `A full panel covers the ${word} here` },
               { key: 'back', title: 'Back', art: <NotchPartArt back on={cur.mode === 'back'} />, tip: `A thin back panel covers the ${word} here instead of a panel` },
@@ -2308,12 +2382,16 @@ export function NotchCard({ shape, notch, Stage }: { shape: Shape; notch: NotchI
               { key: 'front', title: front, art: <NotchJoinArt section={section} front on={frontPasses} flip={flip} />, tip: `The ${front.toLowerCase()} panel runs past the corner; the other panel butts against it` },
             ]} />
         )}
-        {step === 'ends' && (
-          <PictureCards<'between' | 'over'> head={section ? 'At the cabinet sides' : 'At the top and bottom panel'} value={over ? 'over' : 'between'} onPick={k => pick({ over: k === 'over' })}
-            onPeek={k => setPeek(k && (k === 'over') !== over ? { over: k === 'over' } : null)} opts={[
-              { key: 'between', title: 'In between', art: <NotchSpanArt section={section} over={false} on={!over} />, tip: `The notch panels sit between the ${section ? 'sides' : 'top and bottom'} of the cabinet` },
-              { key: 'over', title: 'Runs through', art: <NotchSpanArt section={section} over on={over} />, tip: `The notch panels run through; the ${section ? 'sides' : 'top and bottom'} of the cabinet end at them` },
-            ]} />
+        {step === 'ends' && cur && (
+          <div className="pt-1">
+            <SectionHead label={partName} rule={false} className="pb-1 px-0.5" right={chips} />
+            <div className="grid gap-1.5" style={{ gridTemplateColumns: `repeat(${ends.length}, minmax(0,1fr))` }}>
+              {[...ends].sort((a, b) => NOTCH_END_ORDER[endAt(a)] - NOTCH_END_ORDER[endAt(b)]).map(e => (
+                <NotchEndBlock key={e.side} e={e} at={endAt(e)} onThrough={v => setEnd(e, { through: v })} onExt={(v, d) => setExt(e, v, d)}
+                  onPeek={v => setPeek(v !== null && v !== e.through ? { ends: { [cur.key]: { [e.side]: { through: v } } } } : null)} />
+              ))}
+            </div>
+          </div>
         )}
         {step === 'gap' && (
           <div className="pt-1">
@@ -4833,7 +4911,7 @@ export function AssemblyPanel({ drawerStep: DrawerStep, hingeStep: HingeStep, ha
         num: 'N', kind: 'notch', count,
         name: <span title={`${what} notch — the cabinet is cut around the ${what.toLowerCase()} and boxed with panels automatically. Open to choose the corner joint, between / through, panel or back, and the gap.`}
           className="flex-1 min-w-0 h-[22px] px-[5px] flex items-center gap-1.5 text-[11.5px] font-semibold text-stone-800 truncate select-none">
-          {what} notch<span className="min-w-0 truncate text-[10.5px] font-medium text-stone-500">· {n.opts.over ? 'runs through' : 'in between'}</span>
+          {what} notch<span className="min-w-0 truncate text-[10.5px] font-medium text-stone-500">· {notchEndWord(selectedShape, n)}</span>
         </span>,
         dims: <RowInfo sep="·" title={`Gap to the ${what.toLowerCase()} ${fmt1(n.gap)} mm · panel thickness ${fmt1(n.t)} mm`} parts={[`gap ${fmt1(n.gap)}`]} />,
         trail: <span className={ROW_SPACER} />,

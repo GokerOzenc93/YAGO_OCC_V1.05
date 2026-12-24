@@ -1030,10 +1030,15 @@ export type NotchSrc = 'col' | 'beam';
 export type NotchFaceKey = 'x-' | 'x+' | 'y-' | 'y+' | 'z-' | 'z+';
 export const NOTCH_FACE_KEYS: NotchFaceKey[] = ['x-', 'x+', 'y-', 'y+', 'z-', 'z+'];
 export interface NotchVoid { id: string; kind: NotchSrc; min: Vec3; max: Vec3 }
+export type NotchEndSide = 'lo' | 'hi';
+/** Ucun gövde paneliyle birleşimi: `through` = paneli geçer (yoksa arada biter); `ext` = geçtikten sonra dış yüzden öteye uzatma (mm) — yoksa
+ *  OTOMATİK: altta ayak / baza yüksekliği (zemine iner), öteki uçlarda 0. */
+export interface NotchEnd { through?: boolean; ext?: number }
 export interface NotchOpts {
   /** kolon / kiriş ile kertik paneli arasındaki pay (mm); yoksa NOTCH_GAP */ gap?: number;
   /** köşede ÖN (cepheye paralel) panel geçer; yoksa yan / yatay panel geçer */ frontPasses?: boolean;
-  /** kertik panelleri gövde panellerini GEÇER (boydan boya); yoksa aralarında kalır */ over?: boolean;
+  /** ESKİ kayıt (4. tura kadar): bütün kertik panelleri boydan boya. Yeni seçimler panel panel `ends`te; `ends`i olmayan uç bunu izler. */ over?: boolean;
+  /** PANEL PANEL UÇLAR: kertik panelinin iki ucu (kolonda alt `lo` / üst `hi`, kirişte dolabın iki yanı) */ ends?: Partial<Record<NotchFaceKey, Partial<Record<NotchEndSide, NotchEnd>>>>;
   /** yüz başına: 'back' = panel yerine arkalık */ parts?: Partial<Record<NotchFaceKey, 'panel' | 'back'>>;
 }
 export interface NotchState { voids: NotchVoid[]; opts?: Record<string, NotchOpts>; /** hangi kural sürümüyle uygulandı (NotchService.NOTCH_RULES) */ rev?: number }

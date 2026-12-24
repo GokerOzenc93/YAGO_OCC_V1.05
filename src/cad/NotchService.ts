@@ -12,7 +12,8 @@
 
    BİRLEŞİMLER = VF SIRASI + UÇ KURALI (motorun kendi yolu; panele adım yazılmaz):
    · Kertik paneli ↔ gövde panelleri: varsayılan ARADA (kertik panelleri gövde panellerinden SONRA sıralanır → üst / alt / yan onları keser);
-     `over` seçilirse en BAŞA sıralanır → kertik paneli boydan boya geçer, gövde panelleri ona dayanır.
+     seçim PANEL PANEL, uç uçtur (`ends`): geçen uç gövde panelinden önce sıralanır → o panel kertik paneline dayanır; altta ayak / baza
+     yüksekliği kadar kendiliğinden uzar (`ext`).
    · İki kertik paneli (içbükey gövde köşesi): geçen panelin o ucu kalınlık kadar uzar (VirtualFace.quickEdges); varsayılan yan / yatay panel
      geçer (rol kurallarındaki bantlı ön kenar onda), `frontPasses` seçilirse ön panel geçer.
    · `parts[yüz] = 'back'`: o yüze panel yerine arkalık (BackGroup.notchKey) — sınırları kertik ve gövde panelleri.
@@ -20,7 +21,7 @@
 import * as THREE from 'three';
 import { type CavityBox, type Shape, type VirtualFace, useAppStore, shapeById, childPanelsOf, panelOfVf, requestRebuild, sceneSwap } from './store';
 import {
-  type BoxSize, type NotchFaceKey, type NotchOpts, type NotchSrc, type NotchState, type NotchVoid, type Vec3, NOTCH_GAP,
+  type BoxSize, type NotchEndSide, type NotchFaceKey, type NotchOpts, type NotchSrc, type NotchState, type NotchVoid, type Vec3, NOTCH_GAP,
   axisIndexOf, errMsg, getFacesAndGroups, getShapeMatrix, initReplicad, localBboxOf, notchBoxOf, notchBoxesOf, notchGapOf, notchInnerFaces, notchOptsOf, notchStateOf,
   rebuildBodySolid, round1,
 } from './Geometry';
@@ -43,8 +44,9 @@ type BackGroupClear = { front?: number; back?: number; depth?: number };
 export const NOTCH_THICKNESS = 18;
 /** KURAL SÜRÜMÜ: kertiğin gövdeye uygulanışı değişince artar — eski kuralla kertilmiş kayıtlı dolap açılınca bir kez yeniden oturtulur.
  *  2: arka kayıt kertik panelinin iç yüzünde biter (arada), arkalık kertik paneline de kanal açar.
- *  3: ayak payı kontur köşesini kaydırmaz, keser ("Runs through"da üçgen çıkan yan panel). */
-const NOTCH_RULES = 3;
+ *  3: ayak payı kontur köşesini kaydırmaz, keser ("Runs through"da üçgen çıkan yan panel).
+ *  4: uçlar panel panel (alt / üst ayrı, uzatmalı); boydan boya geçen panel yalnız sorulan ucu geçer, dolabın yanlarını geçmez. */
+const NOTCH_RULES = 4;
 export const notchKey = (id: string, face: NotchFaceKey) => `${id}:${face}`;
 export const isNotchVf = (vf: Pick<VirtualFace, 'notch'> | undefined | null): boolean => !!vf?.notch;
 const sizeOf = (body: Shape): BoxSize => ({ width: body.parameters?.width || 1, height: body.parameters?.height || 1, depth: body.parameters?.depth || 1 });
@@ -91,6 +93,63 @@ export function notchFaceTest(body: Shape | undefined | null, /** yalnız PANEL 
 export const notchSignature = (body: Shape | undefined | null): string =>
   notchesOf(body).map(n => `${n.id}[${n.box.min.map(Math.round)}|${n.box.max.map(Math.round)}]${n.faces.map(f => f.key + f.mode[0]).join('')}`).join(';');
 
+/* ───────── UÇLAR (panel panel) ─────────
+   Goker, 24 Ara 2026: "seçenekler panel panel yapılsın, her kenar için aşağı ve yukarı uzatma değeri olsun; ayaklı veya bazalıysa uzatmayı kendisi
+   atasın, sonradan da değiştirilsin." Her kertik panelinin iki ucu ayrı: arada / geçer + dış yüzden öteye uzatma. */
+export interface NotchEndInfo {
+  side: NotchEndSide; axis: 0 | 1 | 2; through: boolean; /** etkin uzatma */ ext: number; /** kendiliğinden atanan değer */ auto: number; isAuto: boolean; max: number;
+}
+export const NOTCH_EXT_MAX = 300;
+/** Uçların ekseni: kolonda düşey, kirişte dolabın eni. */
+const spanAxisOf = (body: Shape, n: Pick<NotchInfo, 'faces'>): 0 | 1 | 2 => (n.faces.some(f => f.plane === 'side') ? 1 : axisIndexOf(bodyFrontAxis(body).facing) === 2 ? 0 : 2);
+const liftOf = (body: Shape): number => { const q = quickBodyOf(body); return q && quickBodyVfsOf(body.id).length ? Math.max(0, baseLiftOf(q)) : 0; };
+/** Kertik panelinin sorulan uçları (arkalığa çevrilen yüzde ve kertiğin kapalı yanında uç yok). */
+export function notchEndsOf(body: Shape, n: NotchInfo, f: NotchFace): NotchEndInfo[] {
+  const axis = spanAxisOf(body, n);
+  if (f.mode !== 'panel' || f.axis === axis) return [];
+  const lift = axis === 1 ? liftOf(body) : 0;
+  return (['lo', 'hi'] as const).filter(side => !n.faces.some(g => g.axis === axis && g.sign === (side === 'lo' ? -1 : 1))).map(side => {
+    const e = n.opts.ends?.[f.key]?.[side], auto = side === 'lo' ? lift : 0, max = auto > 0 ? auto : NOTCH_EXT_MAX;
+    return { side, axis, through: e?.through ?? !!n.opts.over, ext: Math.max(0, Math.min(max, e?.ext ?? auto)), auto, isAuto: e?.ext === undefined || e.ext === auto, max };
+  });
+}
+/** Satır özeti: bütün uçlar arada · hepsi geçer · karışık. */
+export const notchEndWord = (body: Shape, n: NotchInfo): string => {
+  const all = n.faces.flatMap(f => notchEndsOf(body, n, f));
+  return all.every(e => !e.through) ? 'in between' : all.every(e => e.through) ? 'runs through' : 'mixed';
+};
+/** Seçimleri birleştirir (parts ve ends yüz yüz, uç uç). */
+export function mergeNotchOpts(a: NotchOpts, b: Partial<NotchOpts> | null | undefined): NotchOpts {
+  if (!b) return a;
+  const out: NotchOpts = { ...a, ...b };
+  if (a.parts || b.parts) out.parts = { ...a.parts, ...b.parts };
+  if (a.ends || b.ends) {
+    out.ends = { ...a.ends };
+    for (const [k, v] of Object.entries(b.ends ?? {}) as Array<[NotchFaceKey, NonNullable<NotchOpts['ends']>[NotchFaceKey]]>) {
+      const o = out.ends[k];
+      out.ends[k] = { ...o, ...(v?.lo ? { lo: { ...o?.lo, ...v.lo } } : {}), ...(v?.hi ? { hi: { ...o?.hi, ...v.hi } } : {}) };
+    }
+  }
+  return out;
+}
+/** Gövdenin DIŞ panelleri (üst · alt · yanlar): "arada" biten kertik paneli onların iç yüzünde durur. Baza ve kayıtlar sınır değildir. */
+interface ShellPanel { vfId: string; min: number[]; max: number[]; thin: number }
+function shellPanelsOf(bodyId: string, st = useAppStore.getState()): ShellPanel[] {
+  return childPanelsOf(bodyId, st.shapes).flatMap(p => {
+    const vf = st.virtualFaces.find(f => f.id === p.parameters?.virtualFaceId), shell = !vf?.quickBody || /^(left|right|top|bottom)(#|$)/.test(String(vf.quickBody));
+    const bb = vf && shell && !vf.notch && !vf.interior && !isDoorPanel(p) && !isBackPanel(p) ? localBboxOf(p.geometry) : null;
+    if (!vf || !bb) return [];
+    const min = bb.min.toArray(), max = bb.max.toArray(), ext = [0, 1, 2].map(a => max[a] - min[a]);
+    return [{ vfId: vf.id, min, max, thin: ext.indexOf(Math.min(...ext)) }];
+  });
+}
+/** `a` ekseninin alçak / yüksek yanında, [min..max] kutusunun dayandığı dış paneller ve iç yüzleri. */
+function shellStop(shell: ShellPanel[], B: number[], a: number, low: boolean, min: number[], max: number[], t: number): { hits: ShellPanel[]; at: number | null } {
+  const hits = shell.filter(p => p.thin === a && ((p.min[a] + p.max[a]) / 2 < B[a] / 2) === low
+    && [0, 1, 2].every(k => k === a || (p.max[k] > min[k] - t - 2 && p.min[k] < max[k] + t + 2)));
+  return { hits, at: hits.length ? (low ? Math.max(...hits.map(p => p.max[a])) : Math.min(...hits.map(p => p.min[a]))) : null };
+}
+
 /* ───────── KERTİK PANELLERİ ───────── */
 const notchVfsOf = (bodyId: string, vfs = useAppStore.getState().virtualFaces) => vfs.filter(f => f.shapeId === bodyId && !!f.notch);
 const notchBacksOf = (bodyId: string) => useAppStore.getState().backGroups.filter(g => g.shapeId === bodyId && !!g.notchKey);
@@ -122,25 +181,34 @@ export async function placeNotchPanels(bodyId: string): Promise<boolean> {
   if (!box) return changed;
   const ctx: FaceCtx = { body, eff, faces, groups, W2L: getShapeMatrix(body).clone().invert(), box };
   const size = sizeOf(body), B = [size.width, size.height, size.depth];
-  const quick = quickBodyOf(body), lift = quick && quickBodyVfsOf(bodyId, st.virtualFaces).length ? Math.max(0, baseLiftOf(quick)) : 0;
+  const quick = quickBodyOf(body), lift = liftOf(body), shell = shellPanelsOf(bodyId, st);
 
-  // SIRA: "arada" kertikler gövde panellerinden sonra (hızlı gövde parçalarının / iç panellerden önceki gövde panellerinin ardına),
-  // "geçen" kertikler en başa (baza seti yer tutucusunun ardına).
+  // SIRA: "arada" kertikler gövde panellerinden sonra (hızlı gövde parçalarının / iç panellerden önceki gövde panellerinin ardına). Bir ucu gövde
+  // panelini GEÇEN kertik, geçtiği ilk panelin hemen önüne girer (o panel kertik paneline göre kesilir); bu yüzden kendinden sonraya kalan ama
+  // geçmediği paneller varsa ucu onların iç yüzünde KUTUYLA durdurulur (regionClip).
   const bodyVfs = st.virtualFaces.filter(f => f.shapeId === bodyId && !mine.has(f.id));
   const lastQuick = bodyVfs.reduce((k, f, i) => (f.quickBody ? i : k), -1);
   const firstInner = bodyVfs.findIndex(f => f.interior && !f.plinthId);
   const cutBetween = lastQuick >= 0 ? lastQuick + 1 : firstInner >= 0 ? firstInner : bodyVfs.length;
-  const firstReal = bodyVfs.findIndex(f => !f.plinthId), cutOver = firstReal < 0 ? bodyVfs.length : firstReal;
   const stampOf = (p: Shape): Shape | null => (isDoorPanel(p) ? null : isBackPanel(p) ? backPreviewStamp(p) : p);
   const panelsBefore = (cut: number): Shape[] => {
     const ids = new Set(bodyVfs.slice(0, cut).map(f => f.id));
     return others.filter(p => ids.has(p.parameters?.virtualFaceId)).map(stampOf).filter((p): p is Shape => !!p);
   };
 
-  const made: Array<{ vf: VirtualFace; shape: Shape; over: boolean }> = [];
+  const idxOf = new Map(bodyVfs.map((f, i) => [f.id, i]));
+  const made: Array<{ vf: VirtualFace; shape: Shape; cut: number }> = [];
   for (const n of list) {
-    const over = !!n.opts.over, order = notchPassOrder(n);
-    const siblings: Shape[] = [...panelsBefore(over ? cutOver : cutBetween), ...made.filter(m => over || !m.over).map(m => m.shape)];
+    const order = notchPassOrder(n), lo = n.box.min.map(q => Math.max(0, q)), hi = n.box.max.map((q, a) => Math.min(B[a], q));
+    const ends = new Map(order.map(f => [f.key, notchEndsOf(body, n, f)]));
+    // Kertiğin sıradaki yeri: geçilen panellerin (altta baza parçaları da) ilkinin önü. Aynı kertiğin panelleri bir arada durur (köşe sırası).
+    let cut = cutBetween;
+    for (const f of order) for (const e of ends.get(f.key)!) {
+      if (!e.through) continue;
+      for (const h of shellStop(shell, B, e.axis, e.side === 'lo', lo, hi, n.t).hits) cut = Math.min(cut, idxOf.get(h.vfId) ?? cut);
+      if (e.axis === 1 && e.side === 'lo' && e.ext > 0) bodyVfs.forEach((v, i) => { if (/^(plinth|rearPlinth)(#|$)/.test(String(v.quickBody ?? ''))) cut = Math.min(cut, i); });
+    }
+    const siblings: Shape[] = [...panelsBefore(cut), ...made.filter(m => m.cut >= cut).map(m => m.shape)];
     for (const [rank, f] of order.entries()) {
       if (f.mode !== 'panel') continue;
       const key = notchKey(n.id, f.key), old = prev.get(key);
@@ -149,10 +217,22 @@ export async function placeNotchPanels(bodyId: string): Promise<boolean> {
         : (Math.max(0, n.box.min[a]) + Math.min(B[a], n.box.max[a])) / 2)) as Vec3));
       // Köşede GEÇEN panel: sırada sonra gelen (başka eksendeki) her yüzün yönünde kalınlık kadar uzar → içbükey köşe dolar.
       const edges = order.slice(rank + 1).filter(g => g.axis !== f.axis).map(g => ({ dir: dirOf(g.key), amount: n.t }));
-      // Ayaklı gövdede boydan boya geçen düşey kertik paneli de yanlar gibi ayak payı kadar yukarıda biter.
-      const band = over && lift > 0 && f.axis !== 1 && quick?.base === 'legs' ? { n: [0, -1, 0] as Vec3, from: 'contour' as const, skip: lift } : undefined;
       // Panel KENDİ kertiğinin yüzünde kalır (komşu kertiğin yüzüyle aynı düzlemde birleşen L yüzü paylaşırlar): bölge kertik kutusuna kırpılır.
-      const BIG = 1e6, clip = { min: n.box.min.map((q, a) => (a === f.axis ? -BIG : Math.max(0, q))) as Vec3, max: n.box.max.map((q, a) => (a === f.axis ? BIG : Math.min(B[a], q))) as Vec3 };
+      const BIG = 1e6, clip = { min: lo.map((q, a) => (a === f.axis ? -BIG : q)) as Vec3, max: hi.map((q, a) => (a === f.axis ? BIG : q)) as Vec3 };
+      let band: { n: Vec3; from: 'contour'; skip: number } | undefined;
+      for (const a of [0, 1, 2] as const) for (const side of ['lo', 'hi'] as const) {
+        const low = side === 'lo';
+        if (a === f.axis || n.faces.some(g => g.axis === a && g.sign === (low ? -1 : 1))) continue;   // kapalı yan: komşu kertik paneli
+        const e = ends.get(f.key)!.find(q => q.axis === a && q.side === side), dir: Vec3 = [0, 0, 0]; dir[a] = low ? -1 : 1;
+        if (e?.through) {
+          // Dış yüz: altta ayak / baza payının üstü, öteki yanlarda gövdenin kenarı. Uzatma payın içindeyse bant kısalır, dışındaysa uç uzar.
+          const inside = low && a === 1 ? lift : 0, more = e.ext - inside;
+          if (more < -0.01) band = { n: dir, from: 'contour', skip: -more }; else if (more > 0.01) edges.push({ dir, amount: more });
+          continue;
+        }
+        const s0 = shellStop(shell, B, a, low, lo, hi, n.t);
+        if (s0.at !== null && s0.hits.some(h => (idxOf.get(h.vfId) ?? -1) >= cut)) (low ? clip.min : clip.max)[a] = s0.at;
+      }
       const fresh = vfOnFace(ctx, nrm, seed, siblings, old?.vf.description ?? '', undefined, undefined, undefined, { band, edges, clip });
       if (!fresh) continue;
       const o = old?.vf;
@@ -168,7 +248,7 @@ export async function placeNotchPanels(bodyId: string): Promise<boolean> {
       if (op?.transformSteps?.length) extra.transformSteps = op.transformSteps;
       if (op?.extrudeSteps?.length) extra.extrudeSteps = op.extrudeSteps;
       const shape = panelShape(body, vf, made.length, slab.geo, slab.rp, n.t, extra, old?.panel);
-      made.push({ vf, shape, over });
+      made.push({ vf, shape, cut });
       siblings.push({ ...shape, ...(edges.length ? { __quickOut: edges.map(e => e.dir) } : {}) } as Shape);
     }
   }
@@ -184,9 +264,9 @@ export async function placeNotchPanels(bodyId: string): Promise<boolean> {
   useAppStore.setState(s => {
     const rest = s.virtualFaces.filter(f => !mine.has(f.id));
     const own = rest.filter(f => f.shapeId === bodyId), at = (k: number) => (k < own.length ? rest.indexOf(own[k]) : own.length ? rest.indexOf(own[own.length - 1]) + 1 : rest.length);
-    const iOver = at(cutOver), iBetween = at(cutBetween);
-    const vOver = made.filter(m => m.over).map(m => m.vf), vBetween = made.filter(m => !m.over).map(m => m.vf);
-    const virtualFaces = [...rest.slice(0, iOver), ...vOver, ...rest.slice(iOver, iBetween), ...vBetween, ...rest.slice(iBetween)];
+    const virtualFaces = [...rest];
+    // Sondan başa: her kertik kendi yerine (aynı yere gelenler kuruluş sırasıyla).
+    for (const k of [...new Set(made.map(m => m.cut))].sort((a, b) => b - a)) virtualFaces.splice(at(k), 0, ...made.filter(m => m.cut === k).map(m => m.vf));
     const dropPanel = new Set([...prevPanelIds].filter(id => !keepPanel.has(id)));
     const shapes = s.shapes.filter(x => !dropPanel.has(x.id)).map(x => keepPanel.get(x.id) ?? x);
     const added = made.map(m => m.shape).filter(p => !s.shapes.some(x => x.id === p.id));
@@ -262,18 +342,11 @@ export function notchRealParts(bodyId: string, n: NotchInfo, st = useAppStore.ge
   return out;
 }
 export function notchPlannedParts(body: Shape, n: NotchInfo, st = useAppStore.getState()): NotchPart[] {
-  const size = sizeOf(body), B = [size.width, size.height, size.depth], quick = quickBodyOf(body), order = notchPassOrder(n);
-  // Gövdenin dış panelleri (üst · alt · yanlar): "arada" kertik onların iç yüzünde biter.
-  const outer = childPanelsOf(body.id, st.shapes).flatMap(p => {
-    const vf = st.virtualFaces.find(f => f.id === p.parameters?.virtualFaceId), shell = !vf?.quickBody || /^(left|right|top|bottom)(#|$)/.test(String(vf.quickBody));   // baza ve kayıtlar sınır değildir
-    const bb = vf && shell && !vf.notch && !vf.interior && !isDoorPanel(p) ? localBboxOf(p.geometry) : null;
-    if (!bb) return [];
-    const min = bb.min.toArray(), max = bb.max.toArray(), ext = [0, 1, 2].map(a => max[a] - min[a]);
-    return [{ min, max, thin: ext.indexOf(Math.min(...ext)) }];
-  });
+  const size = sizeOf(body), B = [size.width, size.height, size.depth], order = notchPassOrder(n);
+  const shell = shellPanelsOf(body.id, st), lift = liftOf(body);
   const main = st.backGroups.find(g => g.shapeId === body.id && !g.notchKey && !g.drawerBottom);
   return order.map((f, rank): NotchPart => {
-    const min = n.box.min.map(q => Math.max(0, q)) as Vec3, max = n.box.max.map((q, a) => Math.min(B[a], q)) as Vec3, at = f.sign > 0 ? max[f.axis] : min[f.axis], back = f.mode === 'back';
+    const min = n.box.min.map(q => Math.max(0, q)) as Vec3, max = n.box.max.map((q, a) => Math.min(B[a], q)) as Vec3, at = f.sign > 0 ? max[f.axis] : min[f.axis], back = f.mode === 'back', ends = notchEndsOf(body, n, f);
     if (back) {
       const bt = main?.thickness ?? BACK_THICKNESS, inner = (main?.placement ?? 'inner') === 'inner', o = inner ? main?.setback ?? BACK_SETBACK : -bt;
       min[f.axis] = at + (f.sign > 0 ? o : -o - bt); max[f.axis] = min[f.axis] + bt;
@@ -284,11 +357,10 @@ export function notchPlannedParts(body: Shape, n: NotchInfo, st = useAppStore.ge
       const passes = (g: NotchFace) => order.indexOf(g) > rank;
       /** açık yandaki dış panelin iç yüzü */
       const stop = (low: boolean): number => {
-        if (n.opts.over && !back) return low ? (a === 1 && quick?.base === 'legs' ? Math.max(0, baseLiftOf(quick)) : 0) : B[a];
-        const hit = outer.filter(p => p.thin === a && ((p.min[a] + p.max[a]) / 2 < B[a] / 2) === low
-          && [0, 1, 2].every(k => k === a || (p.max[k] > min[k] - n.t - 2 && p.min[k] < max[k] + n.t + 2)));
-        const end = hit.length ? (low ? Math.max(...hit.map(p => p.max[a])) : Math.min(...hit.map(p => p.min[a]))) : low ? 0 : B[a];
-        return back && hit.length ? end + (low ? -BACK_INSET : BACK_INSET) : end;
+        const e = ends.find(q => q.axis === a && (q.side === 'lo') === low);
+        if (e?.through) return low ? (a === 1 ? lift : 0) - e.ext : B[a] + e.ext;
+        const end = shellStop(shell, B, a, low, min, max, n.t).at;
+        return end === null ? (low ? 0 : B[a]) : back ? end + (low ? -BACK_INSET : BACK_INSET) : end;
       };
       const reach = (g: NotchFace) => (back ? BACK_INSET : g.mode === 'panel' && !passes(g) ? 0 : n.t);
       min[a] = lo ? min[a] - reach(lo) : stop(true);
@@ -417,7 +489,12 @@ async function syncAll(): Promise<void> {
       const cur = notchStateOf(body.parameters), size = sizeOf(body), gap0 = defaultNotchGap();
       const gapOf = (id: string) => (cur.opts?.[id] ? notchGapOf(cur.opts[id]) : gap0);
       const voids = obstacles.map((o): NotchVoid => ({ id: o.id, kind: o.kind, ...localBoxOfObstacle(body, o) })).filter(v => !!notchBoxOf(v, gapOf(v.id), size));
-      if (sameVoids(cur.voids, voids) && (!voids.length || cur.rev === NOTCH_RULES)) continue;
+      const resized = _resized.delete(b.id);
+      if (sameVoids(cur.voids, voids) && (!voids.length || cur.rev === NOTCH_RULES)) {
+        // Kolon aynı yerde ama dolabın ölçüsü değişti: kertik panellerinin durduğu / uzadığı yerler yeni alt, üst ve yan panele göre yenilenir.
+        if (resized && voids.length) await applyNotch(b.id, true);
+        continue;
+      }
       // Silinen kolonun / kirişin seçimleri düşer; yalnız uzaklaşanınki kalır (geri gelince aynı seçimle kertilir). Yeni kertik son girilen payla doğar.
       const opts: Record<string, NotchOpts> = Object.fromEntries(Object.entries(cur.opts ?? {}).filter(([id]) => alive.has(id)));
       for (const v of voids) if (!opts[v.id] && gap0 !== NOTCH_GAP) opts[v.id] = { gap: gap0 };
@@ -461,7 +538,10 @@ export function requestNotchSync(delay = 140): void {
 export const syncNotchesNow = (): Promise<void> => syncAll();
 // Gövde izleyicisi: yeri / dönüşü / ölçüsü değişen ya da yeni gelen gövde yeniden ölçülür. Kertiğin kendi yazdıkları (kayıt, geometri) eşitleme
 // sürerken gelir → `_running` sırasında istek birikir, sonda tek kez yeniden bakılır (kayıt aynıysa iş yapılmaz).
-const bodyKey = (s: Shape) => `${s.position.join(',')}|${s.rotation.join(',')}|${s.parameters?.width},${s.parameters?.height},${s.parameters?.depth}`;
+/** Ölçüsü değişen kertikli gövdeler (bir sonraki eşitlemede kertik panelleri yeni ölçüye oturur). */
+const _resized = new Set<string>();
+const dimKey = (s: Shape) => `${s.parameters?.width},${s.parameters?.height},${s.parameters?.depth}`;
+const bodyKey = (s: Shape) => `${s.position.join(',')}|${s.rotation.join(',')}|${dimKey(s)}`;
 useAppStore.subscribe((s, p) => {
   if (s.shapes === p.shapes || !_source) return;
   const before = new Map(p.shapes.filter(x => x.type !== 'panel').map(x => [x.id, x]));
@@ -471,7 +551,7 @@ useAppStore.subscribe((s, p) => {
     const o = before.get(x.id);
     // Sessiz yazımda (sceneSwap.muted: yerleşen modül, açılan çizim) da YENİ gövde ölçülür — katalogdan konan dolap kolonun içine düşebilir.
     if (!o) { dirty = true; break; }
-    if (!sceneSwap.muted && o !== x && bodyKey(o) !== bodyKey(x)) { dirty = true; break; }
+    if (!sceneSwap.muted && o !== x && bodyKey(o) !== bodyKey(x)) { dirty = true; if (dimKey(o) !== dimKey(x) && notchStateOf(x.parameters).voids.length) _resized.add(x.id); }
   }
   if (dirty) requestNotchSync();
 });
@@ -750,7 +830,7 @@ export function beginNotchLive(scene: THREE.Scene, bodyId: string): NotchLive | 
 export async function setNotchOpts(bodyId: string, id: string, patch: Partial<NotchOpts>): Promise<void> {
   const body = shapeById(bodyId); if (!body) return;
   const st = notchStateOf(body.parameters), cur = notchOptsOf(st, id);
-  const next: NotchOpts = { ...cur, ...patch, ...(patch.parts ? { parts: { ...cur.parts, ...patch.parts } } : {}) };
+  const next = mergeNotchOpts(cur, patch);
   if (next.gap !== undefined) next.gap = Math.max(0, Math.min(200, round1(next.gap)));
   const state: NotchState = { ...st, opts: { ...st.opts, [id]: next } };
   if (patch.gap !== undefined && patch.gap !== cur.gap) {

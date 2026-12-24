@@ -22,8 +22,8 @@ import {
 } from './store';
 import { Icon, UI_FONT, useEscapeOwner, EditorBar, NavLevel, FrameDriver } from './Ui';
 import { useChrome } from './store';
-import { type LegFifth, type Vec3, type NotchFaceKey, listen, notchStateOf, outlineGeometry, round1, standardLegRules, toFacing } from './Geometry';
-import { type NotchInfo, notchPassOrder, notchPlannedParts, notchRealParts } from './NotchService';
+import { type LegFifth, type Vec3, type NotchEndSide, type NotchFaceKey, listen, notchStateOf, outlineGeometry, round1, standardLegRules, toFacing } from './Geometry';
+import { type NotchInfo, notchEndsOf, notchPassOrder, notchPlannedParts, notchRealParts } from './NotchService';
 import {
   ACCESSORY_ACCEPT, LAYER_DEFAULT_COLOR, LEG_BRANDS, LEG_HOLE_MAX, LEG_KINDS, LEG_KIND_LABEL, LEG_KIND_SUB, LEG_REP_DEFAULT, LEG_TRUST_TITLE, type LegAssemblyPart, type LegTone, accessoryGeometryNow,
   defaultLeg, defaultLegPreset, deleteAccessoryLayer, deleteLegModel, deleteLegPreset, detectPartEmbed, duplicateLeg, duplicateLegPreset, importAccessoryFile, layerUseCount, legAssembly, legContactHeight, legDiameter,
@@ -6926,7 +6926,7 @@ export function BayStage(props: BayStageProps) {
 export type NotchStep = 'parts' | 'corner' | 'ends' | 'gap';
 export interface NotchStageProps {
   shape: Shape; /** gösterilecek hal (önizlenen / uygulanmakta olan seçim dahil) */ notch: NotchInfo; /** henüz gövdeye uygulanmadı → hesaplanan kutular */ planned: boolean;
-  step: NotchStep; sel: NotchFaceKey | null; onSel: (k: NotchFaceKey) => void; onGap: (v: number) => void;
+  step: NotchStep; sel: NotchFaceKey | null; onSel: (k: NotchFaceKey) => void; onGap: (v: number) => void; /** seçili parçanın ucundaki uzatma sahnedeki rozetten yazıldı */ onExt: (side: NotchEndSide, v: number) => void;
 }
 const NS = { cab: '#f4ecdc', line: '#8d8171', hot: '#e3c08c', wall: '#cdc8bf', wallLine: '#837b70', panel: '#fb923c', panelSel: '#ee6c1a', soft: '#fdd3ae', panelLine: '#9a3412', back: '#fff0e2' } as const;
 type StageBox = { min: Vec3; max: Vec3 };
@@ -6974,7 +6974,7 @@ function NotchCabPanel({ geo, color, ghost }: { geo: THREE.BufferGeometry; color
     </>
   );
 }
-export function NotchStage({ shape, notch: n, planned, step, sel, onSel, onGap }: NotchStageProps) {
+export function NotchStage({ shape, notch: n, planned, step, sel, onSel, onGap, onExt }: NotchStageProps) {
   const { shapes, virtualFaces, backGroups } = useStoreFields('shapes', 'virtualFaces', 'backGroups');
   const box = useRef<HTMLDivElement>(null), rig = useRef<StageRigApi | null>(null), [, setOrtho] = useState(false);
   useEffect(() => {
@@ -7023,7 +7023,7 @@ export function NotchStage({ shape, notch: n, planned, step, sel, onSel, onGap }
   const flatAx: 0 | 1 | 2 | null = step === 'corner' ? lookAx : step === 'gap' ? (beam ? 0 : 1) : null;
   const seen = (c: typeof cab[number]): 'solid' | 'ghost' | 'hidden' => {
     if (flatAx !== null) return c.thin === flatAx && (flatAx === 1 ? mid(c.b, 1) > mid(cut, 1) : flatAx === 0 ? mid(c.b, 0) > mid(cut, 0) : mid(c.b, 2) > mid(cut, 2)) || c.inner ? 'hidden' : 'solid';
-    if (step === 'ends') return c.inner || /^(plinth|topFront|bottomFront)/.test(c.part) ? 'hidden' : c.thin === 0 && !beam && mid(c.b, 0) * right > mid(cut, 0) * right && right > 0 === mid(c.b, 0) > mid(body, 0) ? 'ghost' : 'solid';
+    if (step === 'ends') return c.inner || /^(plinth|topFront|bottomFront)/.test(c.part) || (c.thin === 2 && mid(c.b, 2) > cut.max[2]) ? 'hidden' : c.thin === 0 && !beam && mid(c.b, 0) * right > mid(cut, 0) * right && right > 0 === mid(c.b, 0) > mid(body, 0) ? 'ghost' : 'solid';
     if (c.inner || /^(topFront)/.test(c.part)) return 'ghost';
     return (c.thin === 1 && mid(c.b, 1) > mid(body, 1)) || (c.thin === 0 && (mid(c.b, 0) - mid(body, 0)) * right > 0) ? 'ghost' : 'solid';
   };
@@ -7037,6 +7037,17 @@ export function NotchStage({ shape, notch: n, planned, step, sel, onSel, onGap }
     if (flatAx === 0 && beam) hi[0] = Math.min(hi[0], body.max[0] - 40);
     return { min: lo, max: hi };
   })() : null;
+
+  /* UÇLAR: seçili parçanın geçen uçlarındaki uzatma (dış panel yüzü ↔ parçanın ucu) ve zemin (ayaklı / bazalı dolap). */
+  const lift = Math.max(0, ...n.faces.flatMap(f => notchEndsOf(shape, n, f).map(e => e.auto)));
+  const selFace = n.faces.find(f => f.key === sel), selBox = boxes.find(b => b.key === sel)?.box;
+  const exts = step === 'ends' && selFace && selBox ? notchEndsOf(shape, n, selFace).filter(e => e.through && e.ext > 0).map(e => {
+    const local = (v: number): Vec3 => { const q: Vec3 = [0, 0, 0]; q[e.axis] = v; return q; }, k = axOf(e.axis);
+    const edge = e.side === 'lo' ? (e.axis === 1 ? e.auto : 0) : [P.width, P.height, P.depth][e.axis] ?? 0;
+    const p0 = st(local(edge), local(edge)).min[k], p1 = st(local(edge + (e.side === 'lo' ? -e.ext : e.ext)), local(edge + (e.side === 'lo' ? -e.ext : e.ext))).min[k];
+    const at: Vec3 = [k === 1 ? (right > 0 ? selBox.max[0] : selBox.min[0]) : mid(selBox, 0), mid(selBox, 1), selBox.max[2] + 2], a: Vec3 = [...at], b: Vec3 = [...at]; a[k] = p0; b[k] = p1;
+    return { e, a, b, k };
+  }) : [];
 
   /* KADRAJ */
   const all = boxes.map(b => b.box), un = (list: StageBox[]): StageBox => ({ min: [0, 1, 2].map(a => Math.min(...list.map(b => b.min[a]))) as Vec3, max: [0, 1, 2].map(a => Math.max(...list.map(b => b.max[a]))) as Vec3 });
@@ -7052,14 +7063,18 @@ export function NotchStage({ shape, notch: n, planned, step, sel, onSel, onGap }
       return grow({ min: c, max: c }, 84);
     }
     if (step === 'gap') return grow(raw ? un([cut, zone]) : zone, 26);
-    if (step === 'ends') return grow(beam ? { min: [body.min[0], zone.min[1], zone.min[2]], max: [body.max[0], zone.max[1], zone.max[2]] } : { min: [zone.min[0], body.min[1], zone.min[2]], max: [zone.max[0], body.max[1], zone.max[2]] }, 34);
+    if (step === 'ends') return grow(beam ? { min: [Math.min(body.min[0], zone.min[0]), zone.min[1], zone.min[2]], max: [Math.max(body.max[0], zone.max[0]), zone.max[1], zone.max[2]] } : un([body, zone]), 60);
     // Kısa ekranda sahne alçaktır: dolabın tamamı yerine kertiğin çevresi (parçalar ve numaralar dokunulacak büyüklükte kalsın).
     return tight ? grow(zone, 40) : grow(un([body, ...(wall ? [wall] : [])]), 0);
   })();
   const view: StageView = flatAx !== null ? { dir: flatDir, ...focus, ortho: true, pts: ptsOf(focus) }
-    : step === 'ends' ? { dir: beam ? [0.16, 0.3, 1] : [0.34 * right, 0.2, 1], ...focus, ortho: false, pts: ptsOf(focus) }
+    // Uçlar: önden ve DÜZ (paralel) bakış — geçen uç alt / üst / yan panelin arkasında kaybolmaz, ötesine taşan kısım açıkta görünür.
+    // Kolonda hafif yandan (yan panel de seçilsin), kirişte hafif alttan (yatay panelin altı görünsün).
+    : step === 'ends' ? { dir: beam ? [0, -0.35, 1] : [0.5 * right, 0, 1], ...focus, ortho: true, pts: ptsOf(focus) }
       : { dir: beam ? [0.95, 0.42, 1] : [0.62 * right, 0.78, 1], ...focus, ortho: false, pts: ptsOf(focus) };
-  const viewKey = `${step}|${tight}|${n.id}|${n.kind}|${right}|${[...body.max, ...cut.min, ...cut.max].map(q => Math.round(q / 40)).join(',')}`;
+  /** Uzayan uç kadrajdan taşınca kamera yeniden oturur (küçük değişimde yerinde kalır). */
+  const reach = step === 'ends' ? Math.ceil(Math.max(0, ...[0, 1].map(a => Math.max(body.min[a] - zone.min[a], zone.max[a] - body.max[a]))) / 80) : 0;
+  const viewKey = `${step}|${reach}|${tight}|${n.id}|${n.kind}|${right}|${[...body.max, ...cut.min, ...cut.max].map(q => Math.round(q / 40)).join(',')}`;
   const size = Math.max(...[0, 1, 2].map(a => body.max[a] - body.min[a]), 400);
 
   /* PAY ÖLÇÜLERİ: bakışta görünen her kertik yüzünde kolonun yüzü ↔ panel. */
@@ -7086,13 +7101,18 @@ export function NotchStage({ shape, notch: n, planned, step, sel, onSel, onGap }
         {wall && <StageSlab min={wall.min} max={wall.max} color={NS.wall} line={NS.wallLine} />}
         {boxes.map(p => {
           // Seçili parça (panel / arkalık) ve köşede GEÇEN panel koyu, ötekiler açık turuncu — resim kartlarıyla aynı.
-          const on = step === 'parts' ? sel === p.key : step === 'corner' ? pair?.[0].key === p.key : true;
-          return <NotchSlab key={p.key} box={p.box} color={on ? (step === 'parts' ? NS.panelSel : NS.panel) : p.mode === 'back' ? NS.back : NS.soft} line={NS.panelLine} onPick={() => onSel(p.key)} />;
+          const on = step === 'parts' || step === 'ends' ? sel === p.key : step === 'corner' ? pair?.[0].key === p.key : true;
+          return <NotchSlab key={p.key} box={p.box} color={on ? (step === 'parts' || step === 'ends' ? NS.panelSel : NS.panel) : p.mode === 'back' ? NS.back : NS.soft} line={NS.panelLine} onPick={() => onSel(p.key)} />;
         })}
-        {step === 'parts' && boxes.length > 1 && boxes.map(p => {
+        {step === 'ends' && lift > 0 && <StageSlab min={[body.min[0] - 40, -7, body.min[2]]} max={[body.max[0] + 40, 0, body.max[2] + 20]} color="#ddd6ca" line="#b9b0a3" />}
+        {/* temsilî ön ayaklar: alttaki boşluğun ayak / baza payı olduğu ilk bakışta anlaşılsın */}
+        {step === 'ends' && lift > 0 && [body.min[0] + 50, body.max[0] - 90].map(x => <StageSlab key={x} min={[x, 0, body.max[2] - 90]} max={[x + 40, lift, body.max[2] - 50]} color="#a39a8d" line="#7d756a" />)}
+        {exts.map(x => <SceneDim key={x.e.side} tag={`notch-ext-${x.e.side}`} label="Extend" value={x.e.ext} a={x.a} b={x.b} off={x.k === 1 ? [right * 46, 0, 0] : [0, -46, 0]} on min={0} max={x.e.max} onCommit={v => onExt(x.e.side, v)} />)}
+        {(step === 'parts' || step === 'ends') && boxes.length > 1 && boxes.map(p => {
+          if (step === 'ends' && p.mode === 'back') return null;
           const i = n.faces.findIndex(f => f.key === p.key) + 1, on = sel === p.key, plane = order.find(f => f.key === p.key)?.plane;
           // Numaralar üst üste binmesin: yan panelde üst kenar, önde yüzün ortası, yatayda ön kenarın bir ucu.
-          const c: Vec3 = plane === 'side' ? [mid(p.box, 0), p.box.max[1], mid(p.box, 2)] : plane === 'horiz' ? [p.box.min[0] + (p.box.max[0] - p.box.min[0]) * 0.16, p.box.min[1], p.box.max[2]]
+          const c: Vec3 = plane === 'side' ? (step === 'ends' ? [p.box.max[0], p.box.min[1] + (p.box.max[1] - p.box.min[1]) * 0.72, mid(p.box, 2)] : [mid(p.box, 0), p.box.max[1], mid(p.box, 2)]) : plane === 'horiz' ? [p.box.min[0] + (p.box.max[0] - p.box.min[0]) * 0.16, p.box.min[1], p.box.max[2]]
             : [mid(p.box, 0), p.box.min[1] + (p.box.max[1] - p.box.min[1]) * 0.45, p.box.max[2]];
           return (
             <Html key={`b-${p.key}`} position={c} center zIndexRange={[20, 30]}>
