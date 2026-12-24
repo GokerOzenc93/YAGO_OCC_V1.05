@@ -1,7 +1,6 @@
 import * as THREE from 'three';
-import initOpenCascade from './Occ';
 import { Plane, type Shape3D, cast, draw, iterTopo, makePolygon, makeSolid, measureVolume, setOC } from 'replicad';
-import { type BrepTriInfo, cutShape, geometryFromMeshData, meshDataOf } from './CutWorker';
+import { type BrepTriInfo, cutShape, geometryFromMeshData, initOpenCascade, meshDataOf } from './CutWorker';
 import {
   type VirtualFace, type FaceDescriptor, type Shape, shapeById, requestRebuild, sceneCaches, vfOfPanel, type RefFacePick,
   type RailStripSpec, type RailExt, type RailExtTarget, type QuickBand, type QuickEdge, type SketchFeature, useAppStore,
@@ -30,8 +29,7 @@ export const vec3 = (v: XYZ): Vec3 => [v.x, v.y, v.z];
 export const toVector3 = (a: ArrayLike<number>) => new THREE.Vector3(a[0], a[1], a[2]);
 /** Dizi-nokta · vektör (a[0]·n.x + a[1]·n.y + a[2]·n.z). */
 export const dot3 = (a: ArrayLike<number>, n: XYZ) => a[0] * n.x + a[1] * n.y + a[2] * n.z;
-/** Dizi vektörler: a + b·k · a·b · orta nokta. */
-export const vadd = (a: ArrayLike<number>, b: ArrayLike<number>, k = 1): Vec3 => [a[0] + b[0] * k, a[1] + b[1] * k, a[2] + b[2] * k];
+/** Dizi vektörler: a·b · orta nokta. */
 export const vdot = (a: ArrayLike<number>, b: ArrayLike<number>) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 export const vmid = (a: ArrayLike<number>, b: ArrayLike<number>): Vec3 => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2];
 /** Mutlak değeri en büyük bileşenin ekseni (eşitlikte küçük eksen). */
@@ -45,6 +43,8 @@ export function listen(target: EventTarget, handlers: Record<string, (e: any) =>
   for (const [t, h] of list) target.addEventListener(t, h, opts);
   return () => { for (const [t, h] of list) target.removeEventListener(t, h, opts); };
 }
+/** Düz verinin derin kopyası (JSON). */
+export function cloneJson<T>(x: T): T { return JSON.parse(JSON.stringify(x)) as T; }
 /** Yumuşak giriş-çıkış (kübik). */
 export const easeInOutCubic = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
 /** Düzlem çerçevesinden 3B nokta: u·x + v·y + n·d. */
@@ -590,7 +590,7 @@ export const createReplicadBoxAt = async (min: ArrayLike<number>, max: ArrayLike
  *  gövdeyle ve ondan türeyen panellerle yapılan kesimler 7 mm içindeki her şeyi "çakışık" sayıp sessizce boş dönüyordu. Uzun ömürlü katı
  *  (gövde, kardeş panel, önbellekteki katı) boolean'a bu kopyayla girer. Kopyalanamazsa katı aynen döner.
  *  Kopya birim dönüşümle (BRepBuilderAPI_Transform, Copy = true) alınır: geometri ve bütün alt şekiller yeniden kurulur, toleranslar aynen taşınır
- *  (BRepBuilderAPI_Copy ile aynı sonuç; o sınıf replicad'in OCC derlemesinde yok — Occ.ts). */
+ *  (BRepBuilderAPI_Copy ile aynı sonuç; o sınıf replicad'in OCC derlemesinde yok — CutWorker.initOpenCascade). */
 export function deepCopyShape<T>(shape: T): T {
   const oc = window.__ocInstance, w = (shape as any)?.wrapped;
   if (!oc || !w) return shape;
@@ -607,7 +607,7 @@ export function deepCopyShape<T>(shape: T): T {
   }
 }
 /** Katının en büyük toleransı (mm): bütün köşe, kenar ve yüzlerinin toleranslarının en büyüğü (ShapeAnalysis_ShapeTolerance'ın "en büyük" kipiyle
- *  aynı değer; o sınıf replicad'in OCC derlemesinde yok — Occ.ts). Okunamazsa 0. */
+ *  aynı değer; o sınıf replicad'in OCC derlemesinde yok — CutWorker.initOpenCascade). Okunamazsa 0. */
 export function shapeMaxTolerance(shape: unknown): number {
   const oc = window.__ocInstance, w = (shape as any)?.wrapped;
   if (!oc || !w) return 0;

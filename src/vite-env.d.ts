@@ -1,8 +1,7 @@
 /// <reference types="vite/client" />
 
-interface Window {
-  opencascadeLoaded?: boolean;
+/** src/cad/icons/*.svg — anahtar "./icons/<ad>.svg", değer SVG metni (vite.config.ts › yago-icons). */
+declare module 'virtual:yago-icons' {
+  const files: Record<string, string>;
+  export default files;
 }
-
-export type OpenCascadeInstance = any;
-export type TopoDS_Shape = any;

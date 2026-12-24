@@ -7,15 +7,25 @@
    · İŞÇİ — dosyanın sonundaki önyükleme (yalnız işçi kapsamında çalışır).
    Çekirdek store'a / pencereye dokunmaz; OCC örneği parametre olarak gelir. Katı, iş parçacıkları arasında BinTools ikili biçimiyle taşınır. */
 import * as THREE from 'three';
-import initOpenCascade from './Occ';
 import { Plane, cast, draw, makeCylinder, setOC } from 'replicad';
+import ocFactory from 'replicad-opencascadejs/src/replicad_with_exceptions.js';
+import ocWasm from 'replicad-opencascadejs/src/replicad_with_exceptions.wasm?url';
 
 export type V3 = [number, number, number];
-/** OCC (Occ.ts) örneği ve replicad katısı tipsizdir (paket tipleri bu sürümde kullanılmıyor): tek yerde adlandırılır. */
+/** OCC örneği ve replicad katısı tipsizdir (paket tipleri bu sürümde kullanılmıyor): tek yerde adlandırılır. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export type Occ = any;
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export type OccShape = any;
+/* OCC ÇEKİRDEĞİ — tek yükleme noktası (ana iş parçacığı: Geometry.initReplicad · kesim işçisi: bu dosyanın sonu).
+   replicad'in kendi OpenCascade derlemesi kullanılır (replicad-opencascadejs, replicad ile aynı sürüm): yalnız replicad'in ve bu programın
+   çağırdığı sınıfları içerir → wasm 19 MB (eski `opencascade.js` tam derlemesi 48 MB idi; açılışta bir kez, kesim işçisi için bir kez daha iniyordu).
+   C++ istisnaları eski derlemedeki gibi AÇIK (`with_exceptions`): OCC'nin kendi içinde yakaladığı hatalar aynı davranır.
+   Bu derlemede OLMAYAN iki sınıfın karşılığı Geometry'de:  BRepBuilderAPI_Copy → deepCopyShape (Transform + Copy) ·
+   ShapeAnalysis_ShapeTolerance → shapeMaxTolerance (köşe / kenar / yüz toleranslarının en büyüğü). */
+export function initOpenCascade(): Promise<Occ> {
+  return (ocFactory as unknown as (o: { locateFile: (path: string) => string }) => Promise<Occ>)({ locateFile: () => ocWasm });
+}
 /** Kesici tarifi — iş parçacıkları arasında taşınabilir düz veri (kapanış yok). `unit` = birim araç (ConnectorService.ConnUnitCut):
  *  kanonik parçalar bir kez birleştirilir (`key` ile saklanır), `m` (3 × 4, satır satır) ile yerleştirilir; kurulamazsa `fallback` tek tek. */
 export type ToolSpec =
@@ -33,10 +43,11 @@ export interface BrepTriInfo { tri: Int32Array; curved: Uint8Array; keys: string
 // ───────── B-Rep yüz eşlemesi ─────────
 /** Silindir yüzeyinin anahtarı: eksen yönü işaretsiz, eksen noktası eksen üzerinde orijine en yakın nokta → aynı silindir aynı anahtarı verir.
  *  (`d`, `o` yerinde değiştirilir.) */
+const _q2 = (x: number) => (Math.round(x * 100) / 100 || 0).toFixed(2);
 function cylinderKey(r: number, d: THREE.Vector3, o: THREE.Vector3): string {
   if (d.x < -1e-6 || (Math.abs(d.x) <= 1e-6 && (d.y < -1e-6 || (Math.abs(d.y) <= 1e-6 && d.z < 0)))) d.negate();
   o.addScaledVector(d, -o.dot(d));
-  const q = (x: number) => (Math.round(x * 100) / 100 || 0).toFixed(2);
+  const q = _q2;
   return `c${q(r)}|${q(d.x)},${q(d.y)},${q(d.z)}|${q(o.x)},${q(o.y)},${q(o.z)}`;
 }
 /** Eğri yüzeyin kimliği: silindirde eksen + yarıçap (dikişle / kesimle ikiye bölünen aynı silindir tek yüz sayılır); ötekilerde yüzün kendisi. */
@@ -309,7 +320,6 @@ function ax2X(v: THREE.Vector3): THREE.Vector3 {
  *  `core` = halkanın iç dolgusu: kendinden önceki kesiciden ÇIKARILIR (panelde kalır). */
 interface ToolMesh { v: number[]; t: number[]; face: number[]; core?: boolean }
 type FaceInfo = { key: string; curved: 0 | 1 };
-const _q2 = (x: number) => (Math.round(x * 100) / 100 || 0).toFixed(2);
 /** Tariften kesici ağları (birim → kanonik parçalar + `m` dönüşümü, OCC yoluyla aynı). `M` = uygulanacak katı dönüşüm (yoksa birim). */
 function toolMeshes(spec: ToolSpec, info: FaceInfo[], out: ToolMesh[], M: THREE.Matrix4 | null = null): void {
   const P = (x: number, y: number, z: number): THREE.Vector3 => { const p = new THREE.Vector3(x, y, z); return M ? p.applyMatrix4(M) : p; };
@@ -488,8 +498,6 @@ export const cutWorkerReady = (): boolean => {
   if (_ready) armIdle();
   return !!_worker && !_broken;
 };
-/** İşçinin OCC'si yüklendi mi. */
-export const cutWorkerUp = (): boolean => _ready && !_broken;
 /** İşçiyi kapatır (çizim kapanınca belleği hemen bırakmak için). İş sürüyorsa boşta kalınca kendisi kapanır. */
 export function stopCutWorker(): void {
   if (!_worker || _busy || _queue.length) return;

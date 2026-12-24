@@ -1608,7 +1608,7 @@ function entranceItems(root: HTMLElement, max: number): HTMLElement[] {
   visit(root, 0);
   return out;
 }
-const rnd = (a: number, b: number) => a + Math.random() * (b - a);
+export function rnd(a: number, b: number): number { return a + Math.random() * (b - a); }
 /** Panel açılışı: `root` paneli (kayarken de çağrılabilir; konumlar köke göredir). Seçilen gösterinin adını döndürür. */
 export function playPanelEntrance(root: HTMLElement | null, opts: { delay?: number; edge?: 'right' | 'left' } = {}): Entrance | null {
   if (!root || typeof window === 'undefined' || !root.animate) return null;

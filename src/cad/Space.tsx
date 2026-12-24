@@ -1678,7 +1678,6 @@ export function startSpaceTool(t: Tool) {
   // Kapı / pencere perspektifte de yerleşir / kayar (imleç duvar yüzünden okunur) — plana zorlanmaz.
   if (!isOpenTool(t)) (window as unknown as { __snapView?: (d: THREE.Vector3, u: THREE.Vector3) => void }).__snapView?.(new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, 0, -1));
 }
-export const startWallTool = () => startSpaceTool('wall');
 export function exitSpaceTool() {
   finishChain();
   set({ tool: null, cursor: null, dyn: DYN0, ghost: null, bghost: null, sghost: null, styped: '', sflip: false, oghost: null, opend: false, otyped: '', oflip: false });

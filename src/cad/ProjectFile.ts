@@ -17,7 +17,7 @@ import {
 } from './store';
 import { type BodySnapshot, closeDrawerWorkshop, isBodySnapshot, restoreBody, snapshotBody, whenUnitsSynced } from './DrawerService';
 import { type PlinthSet } from './PlinthService';
-import { type CustomParameter, type Vec3, applyBodyParams, liveSketchFeatures } from './Geometry';
+import { type CustomParameter, type Vec3, applyBodyParams, liveSketchFeatures, cloneJson } from './Geometry';
 import { GROUND_PLANE, cancelCommand, useDraft } from './Draft';
 import { cancelDim, dimOutside, useDim } from './Dim';
 import { useSpace } from './Space';
@@ -43,7 +43,6 @@ export interface ProjectDoc {
   space: Record<string, unknown>; draft: Record<string, unknown>; dims: Record<string, unknown>;
 }
 const SPACE_KEYS = ['nodes', 'walls', 'cols', 'beams', 'opens', 'floor', 'show', 'layers', 'cfg', 'ccfg', 'bcfg', 'ocfg'] as const;
-export const cloneJson = <T,>(x: T): T => JSON.parse(JSON.stringify(x)) as T;
 const clone = cloneJson;
 const isBody = (s: Shape): boolean => s.type !== 'panel' && !s.parameters?.drawerUnitId;
 

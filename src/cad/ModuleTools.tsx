@@ -40,7 +40,7 @@ import { SNAP_LABEL, type SnapKind, setCatOpen, useDraft } from './Draft';
 import { type Cursor, dimActive, rctx, scan, startDim, useDim } from './Dim';
 import { type WallFace, useSpace, wallSnapFaces } from './Space';
 import { useMats } from './MaterialService';
-import { type ModBox, type Pose, bodyTransform, captureModule, rotXZ, sceneModBoxes, solvePose, startCopyPlacing, useCatalog } from './CatalogService';
+import { type ModBox, type Pose, bodyTransform, captureModule, rotXZ, sceneModBoxes, solvePose, startCopyPlacing, useCatalog, wrapPi } from './CatalogService';
 import { type NotchLive, beginNotchLive } from './NotchService';
 
 // ═════════════════════════════════════════════════ 1. DURUM · HESAP ═════════════════════════════════════════════════
@@ -148,7 +148,6 @@ function modFrame(body: Shape, shapes: Shape[]): ModFrame {
 }
 
 /* ───────── TEK YAZIM: modülün yeri / dönüşü ───────── */
-const wrapPi = (a: number) => { let x = a % (Math.PI * 2); if (x > Math.PI) x -= Math.PI * 2; if (x <= -Math.PI) x += Math.PI * 2; return Math.abs(x) < 1e-9 ? 0 : x; };
 /** Modülü yeni yerine / dönüşüne alır: gövde, panelleri, yerleşmiş çekmece kasaları ve grup üyeleri aynı depo yazımında (store.updateShape). */
 export function placeModule(id: string, to: { position: Vec3; rotation?: Vec3 }): boolean {
   const st = useAppStore.getState(), body = shapeById(id, st.shapes);

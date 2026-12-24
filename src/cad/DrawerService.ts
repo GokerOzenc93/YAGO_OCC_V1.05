@@ -9,7 +9,7 @@ import {
   type BayDraft, type BayDrawerPlan, type CavityPick, type CornerKey, type DoorPick, type DrawerBayConfig, type GapSpec, type JoinPass, type PanelTypeId, type QuickBodyConfig, type QuickBodyRails,
   type RailSpec, type BayFillerShape, BAY_DEFAULTS, DEFAULT_QUICK_BODY, rememberBay,
 } from './store';
-import { type ExtrudeStep, type Vec3, applyShapeChanges, dominantAxisLabel, genId, getFacesAndGroups, getShapeMatrix, localBboxOf, rebuildBodySolid } from './Geometry';
+import { type ExtrudeStep, type Vec3, applyShapeChanges, dominantAxisLabel, genId, getFacesAndGroups, getShapeMatrix, localBboxOf, rebuildBodySolid, cloneJson as clone } from './Geometry';
 import {
   type FaceCtx, bodyLocalBox, panelLocalBox, panelShape, planeAxes, slabOf, vfOnFace,
   collectObstacles, createPanelGroupFromCavity, deletePanelGroupWithMembers, effectiveJoins, gridForObstacles, groupBoundsPanelPredicate, rayCavityCandidates, retargetPanelGroup,
@@ -75,7 +75,6 @@ const MIN_T = 1, MAX_T = 60;
 /** Kapağın taşma adımları (`outer` ok adımı) bu önekle tanınır: her kurulumda ayardan yeniden yazılır, elle verilen adımlar korunur. */
 const OVERLAY_STEP = 'dov-';
 export const isDrawerOverlayStep = (s: { id?: string }): boolean => String(s.id ?? '').startsWith(OVERLAY_STEP);
-const clone = <T,>(x: T): T => JSON.parse(JSON.stringify(x)) as T;
 const num = (v: unknown, d: number, lo = 0, hi = 9999): number => { const n = Number(v); return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : d; };
 /** Duvarla taban: kanal · panel tabanın üstünde · panel yere iner, taban ona DAYANIR ('butt'). */
 const WALL_REL = (v: unknown, d: DrawerBottomRel): DrawerBottomRel => (v === 'groove' || v === 'nail' || v === 'butt' ? v : d);
@@ -741,8 +740,6 @@ type World = Pick<ReturnType<typeof useAppStore.getState>, 'shapes' | 'virtualFa
 type DraftKeep = Pick<ReturnType<typeof useDraft.getState>, 'planes' | 'activePlane' | 'entities' | 'undoStack' | 'redoStack'>;
 let stash: { world: World; draft: DraftKeep; dims: Record<string, unknown> } | null = null;
 let busy = false;
-/** Atölye bir işin ortasında mı (aç / kaydet / kapat) — arayüz düğmeleri bununla kilitlenir. */
-export const drawerWorkshopBusy = () => busy;
 const toolsOff = (): Partial<ReturnType<typeof useAppStore.getState>> => ({
   selectedPanelRow: null, selectedPanelRowParentId: null, selectedPanelGroupId: null, selectedDoorGroupId: null, selectedBackGroupId: null,
   secondarySelectedShapeId: null, backFocusVfIds: [], sceneExtrudePanelId: null, sceneExStatus: null, refIsolateId: null,
@@ -2963,7 +2960,6 @@ export async function removeDrawerUnit(unitId: string, rebuildHost = true): Prom
   if (rebuildHost && shapeById(unit.shapeId)) await requestRebuild(unit.shapeId, { connectorsOnly: true });   // ray delikleri kalkar (yalnız o paneller)
 }
 let fitBusy = false;
-export const drawerFitBusy = (): boolean => fitBusy;
 /** AYARLARI UYGULA: bekleyen (yeni / değişmiş) her çekmecenin ray çifti + kasası kurulur. Yalnız kullanıcı onaylayınca çağrılır (paneldeki
  *  "Apply" / Enter — Goker: ölçü yazarken her değişiklikte kurmak yavaşlatıyordu; önizleme anlık, sahneye uygulama onayla). Kasa en
  *  ucuz yoldan gelir (`settleUnitBody`); ray delikleri için dolabın YALNIZ deliği değişen panelleri (iki yan) yenilenir — bütün dolap değil. */
@@ -3411,7 +3407,6 @@ function bayFitSame(g: PanelGroup, f: BayFit, t: number): boolean {
     && cs.every((x, i) => !!x.isFixed === !!f.steps[i].isFixed && Math.abs(x.value - f.steps[i].value) < 0.06 && x.faceNormal.every((v, k) => Math.abs(v - f.steps[i].faceNormal[k]) < 0.01));
 }
 let bayBusy = false;
-export const drawerBayBusy = (): boolean => bayBusy;
 export interface BayResult { ok: boolean; error?: string; doorGroupId?: string }
 /** Bölmeyi KURAR / YERİNDE REVİZE EDER (sihirbazın "Place" / "Rebuild"i). */
 export async function placeDrawerBay(draft: BayDraft): Promise<BayResult> {

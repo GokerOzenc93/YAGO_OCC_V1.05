@@ -48,7 +48,6 @@ export const NOTCH_THICKNESS = 18;
  *  4: uçlar panel panel (alt / üst ayrı, uzatmalı); boydan boya geçen panel yalnız sorulan ucu geçer, dolabın yanlarını geçmez. */
 const NOTCH_RULES = 4;
 export const notchKey = (id: string, face: NotchFaceKey) => `${id}:${face}`;
-export const isNotchVf = (vf: Pick<VirtualFace, 'notch'> | undefined | null): boolean => !!vf?.notch;
 const sizeOf = (body: Shape): BoxSize => ({ width: body.parameters?.width || 1, height: body.parameters?.height || 1, depth: body.parameters?.depth || 1 });
 const dirOf = (k: NotchFaceKey): Vec3 => { const d: Vec3 = [0, 0, 0]; d[axisIndexOf(k)] = k[1] === '+' ? 1 : -1; return d; };
 const planeOf = (body: Shape, axis: 0 | 1 | 2): NotchPlane =>
@@ -848,8 +847,4 @@ const GAP_KEY = 'yago.notch.gap';
 /** Yeni kertiğin payı: en son girilen değer (yoksa NOTCH_GAP). */
 export function defaultNotchGap(): number {
   try { const v = parseFloat(localStorage.getItem(GAP_KEY) ?? ''); return Number.isFinite(v) && v >= 0 ? v : NOTCH_GAP; } catch { return NOTCH_GAP; }
-}
-/** Kertiğin panelleri (liste satırı / kart): VF + panel, geçme sırasıyla. */
-export function notchPanelsOf(bodyId: string, id: string, st = useAppStore.getState()): Array<{ vf: VirtualFace; panel: Shape | undefined }> {
-  return notchVfsOf(bodyId, st.virtualFaces).filter(v => v.notch!.id === id).map(vf => ({ vf, panel: panelOfVf(vf.id, st.shapes) }));
 }

@@ -493,9 +493,8 @@ export function legLayout(leg: LegModel, h: number, sizeOf: (id: string) => Vec3
 }
 /** Parçanın panele giren kısmı (mm), parça boyundan küçük tutulur. */
 export const legPartEmbed = (p: Pick<LegModelPart, 'embed'>, partHeight: number): number => Math.max(0, Math.min(p.embed ?? 0, Math.max(0, partHeight - 0.1)));
-/** TEMAS YÜKSEKLİĞİ (panelin altı): en üst parçanın tepesi − panele giren kısım; model tepesi `legTopHeight`. */
+/** TEMAS YÜKSEKLİĞİ (panelin altı): en üst parçanın tepesi − panele giren kısım. */
 export const legContactHeight = (parts: LegPartPlacement[]): number => parts.reduce((a, p) => Math.max(a, p.y + p.size[1] * p.scaleY - p.embed), 0);
-export const legTopHeight = (parts: LegPartPlacement[]): number => parts.reduce((a, p) => Math.max(a, p.y + p.size[1] * p.scaleY), 0);
 /** Panele giren kısmı modelden bul: +Y bakan en büyük alanlı yatay düzlem = temas düzlemi; embed = tepe − düzlem (pim yoksa 0). */
 export function detectPartEmbed(geo: THREE.BufferGeometry, scaleY = 1): number {
   const pos = geo.getAttribute('position') as THREE.BufferAttribute | undefined; if (!pos) return 0;
@@ -524,9 +523,6 @@ export function legAssembly(leg: LegModel, h: number, geoOf: (id: string) => { g
   const lay = legLayout(leg, h, id => geos.get(id)?.size ?? null);
   return lay ? lay.map(p => ({ ...p, geo: geos.get(p.modelId)!.geo })) : null;
 }
-/** Montaj parçalarının taban izi çapı: orijinden en uzak XZ noktasının iki katı (ölçü + taşıma dahil). */
-export const assemblyFootprint = (parts: Array<Pick<LegAssemblyPart, 'x' | 'z' | 'scaleX' | 'scaleZ' | 'size'>>): number =>
-  parts.reduce((d, p) => Math.max(d, p.size[0] * p.scaleX + 2 * Math.abs(p.x), p.size[2] * p.scaleZ + 2 * Math.abs(p.z)), 0);
 /** Modelin doğal yüksekliği (nihai ölçüler + Y taşımaları; uzama yok) ve taban izi çapı (ölçü + taşıma dahil). */
 export function legModelDims(leg: LegModel | undefined, models = useAppStore.getState().accessoryModels): { height: number; diameter: number } | null {
   if (!leg || !leg.parts.length) return null;
@@ -605,7 +601,8 @@ const LEG_THROUGH = 80;
 export const LEG_REP_DEFAULT: LegRep = { plate: 'square', plateW: 45, plateD: 45, plateT: 5, collarD: 40, collarH: 22.5, tubeD: 26, footD: 40, footH: 15 };
 const lh = (x: number, z: number, d: number, depth: number): LegHole => ({ id: genId('lgh'), x, z, d, depth });
 const lnum = (v: unknown, d: number, min = 0, max = 1e5): number => { const n = Number(v); return Number.isFinite(n) ? round1(Math.min(max, Math.max(min, n))) : d; };
-const ltxt = <K extends string>(k: K, v: unknown): Partial<Record<K, string>> => (typeof v === 'string' && v.trim() ? { [k]: v.trim() } as Record<K, string> : {});
+/** Boş olmayan metin alanı: `{ [k]: kırpılmış metin }`, boşsa `{}` (kayıt normalleştirme). */
+export function ltxt<K extends string>(k: K, v: unknown): Partial<Record<K, string>> { return typeof v === 'string' && v.trim() ? { [k]: v.trim() } as Record<K, string> : {}; }
 export const legKindOf = (l: Pick<LegModel, 'kind' | 'parts'>): LegKind => l.kind ?? (l.parts?.length ? 'model' : 'rep');
 const normLegHoles = (raw: unknown): LegHole[] => (Array.isArray(raw) ? (raw as Array<Partial<LegHole>>) : []).slice(0, LEG_HOLE_MAX).map(h => ({
   id: h?.id || genId('lgh'), x: lnum(h?.x, 0, -500, 500), z: lnum(h?.z, 0, -500, 500), d: lnum(h?.d, 3, 0.5, 80), depth: lnum(h?.depth, 10, 0, 80),

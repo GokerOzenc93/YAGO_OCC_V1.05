@@ -18,17 +18,17 @@ import {
   type CavityBox, type DoorGroup, type DoorHingeSpec, type DoorLiftSpec, type DoorType, type GapSpec, type Hinge, type HingeHoles, type HingeKind, type HingeLayoutMode, type HingePlate,
   type HingeRange, type HingeSet, type HingeSpot, type Lift, type LiftHingeMode, type LiftHole, type LiftKind, type LiftRef, childPanelsOf, panelOfVf, requestRebuild, shapeById, useAppStore,
 } from './store';
-import { type Vec3, genId, round1 } from './Geometry';
+import { type Vec3, genId, round1, cloneJson as clone } from './Geometry';
 import { applyGapEditProportional, cycleGapMode, panelLocalBox, planeAxes, rescaleGaps } from './PanelGroupService';
 import { doorLeafMembers, doorLeaves, isDoorPanel } from './DoorService';
-import { HINGES_ID, HINGE_SETS_ID, LIFTS_ID, type HoleCutter, holeCutterOf, libraryPut } from './AccessoryService';
+import { HINGES_ID, HINGE_SETS_ID, LIFTS_ID, type HoleCutter, holeCutterOf, libraryPut, ltxt as txt } from './AccessoryService';
 
 type St = ReturnType<typeof useAppStore.getState>;
 type Ax = 0 | 1 | 2;
 type Sg = 1 | -1;
 type P2 = [number, number];
-const clone = <T,>(x: T): T => JSON.parse(JSON.stringify(x)) as T;
-const num = (v: unknown, d: number, min = 0, max = 1e5): number => { const n = Number(v); return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : d; };
+/** Sayı alanı: sonlu değilse `d`, değilse [min, max] aralığına kıstırılır (askı servisi de kullanır). */
+export function num(v: unknown, d: number, min = 0, max = 1e5): number { const n = Number(v); return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : d; }
 
 // ═════════════════════════════════════════ 1. MENTEŞE (kütüphane) ═════════════════════════════════════════
 export const HINGE_KINDS: HingeKind[] = ['full', 'half', 'inset', 'blind', 'fold', 'wide', 'angled'];
@@ -43,11 +43,6 @@ export const HINGE_KIND_SUB: Record<HingeKind, string> = {
   fold: 'a door hinged on another door — corner and folding doors',
   wide: 'opens about 165° ("robot" hinge) — pull-outs and corner units',
   angled: 'for a slanted front: 135° between the door and the side',
-};
-/** Aramada ayrıca eşleşen Türkçe karşılıklar. */
-export const HINGE_KIND_KEYS: Record<HingeKind, string> = {
-  full: 'tam bini düz menteşe', half: 'yarım bini deveboynu', inset: 'içerlek iç kapak gömme', blind: 'kör köşe kor kose', fold: 'kırma kapak katlanır',
-  wide: 'robot geniş açı 165', angled: 'açılı 135 45',
 };
 export const HINGE_PLATE_LABEL: Record<HingePlate, string> = { cross: 'Cross plate', inline: 'I plate' };
 export const HINGE_PLATE_SUB: Record<HingePlate, string> = { cross: 'two holes one above the other', inline: 'two holes in a row, front to back' };
@@ -78,7 +73,6 @@ export function normalizeHinge(raw: Partial<Hinge> & { id: string }): Hinge {
     ...txt('brand', raw.brand), ...txt('code', raw.code), ...txt('note', raw.note),
   };
 }
-const txt = <K extends string>(k: K, v: unknown): Partial<Record<K, string>> => (typeof v === 'string' && v.trim() ? { [k]: v.trim() } as Record<K, string> : {});
 export function nextHingeName(kind: HingeKind, list = useAppStore.getState().hinges): string {
   const base = HINGE_KIND_LABEL[kind], used = new Set(list.map(h => h.name));
   if (!used.has(base)) return base;
@@ -486,8 +480,11 @@ export interface HingeDoor {
   /** `notes` = sorunlar (yerleşmeyen / çakışan menteşe) · `infos` = bilgi (kendiliğinden kaydırılan menteşe) */
   items: HingeItem[]; notes: string[]; infos: string[]; error: string | null;
 }
-const thinAxis = (b: CavityBox): Ax => { const d = [0, 1, 2].map(i => b.max[i] - b.min[i]); return d.indexOf(Math.min(...d)) as Ax; };
-const lap = (a: CavityBox, b: CavityBox, i: number): number => Math.min(a.max[i], b.max[i]) - Math.max(a.min[i], b.min[i]);
+/** Parça ağlarını tek ağda birleştirir (indeksli olanlar açılır); liste boşsa null. */
+const join = (l: THREE.BufferGeometry[]) => (l.length ? mergeGeometries(l.map(g => (g.index ? g.toNonIndexed() : g)), false) : null);
+/** Kutunun ince ekseni · iki kutunun `i` eksenindeki örtüşmesi (askı servisi de kullanır). */
+export function thinAxis(b: CavityBox): Ax { const d = [0, 1, 2].map(i => b.max[i] - b.min[i]); return d.indexOf(Math.min(...d)) as Ax; }
+export function lap(a: CavityBox, b: CavityBox, i: number): number { return Math.min(a.max[i], b.max[i]) - Math.max(a.min[i], b.min[i]); }
 interface Host { vfId: string; box: CavityBox; thin: Ax; door: boolean }
 
 let _memo: { key: unknown[]; map: Map<string, HingeDoor[]> } | null = null;
@@ -1002,7 +999,6 @@ export function hingeMesh(h: Hinge, c: HingeCtx): HingeMesh {
   const key = JSON.stringify([h.kind, h.cupEdge, h.cupD, h.cupDepth, h.screwOff, h.screwGap, h.plate, h.bodyFront, h.bodyGap, c.mode, c.F.map(round1), c.d.map(x => x.toFixed(3)), c.n.map(x => x.toFixed(3)), c.soft]);
   const hit = _meshes.get(key); if (hit) return hit;
   const by = hingeSolid(h, c);
-  const join = (l: THREE.BufferGeometry[]) => (l.length ? mergeGeometries(l.map(g => (g.index ? g.toNonIndexed() : g)), false) : null);
   const mesh: HingeMesh = { metal: join(by.metal), dark: join(by.dark), screw: join(by.screw), soft: join(by.soft) };
   if (_meshes.size > 160) _meshes.clear();
   _meshes.set(key, mesh);
@@ -1626,7 +1622,6 @@ export function foldLiftMesh(inp: FoldLiftInput): Record<LiftTone, THREE.BufferG
     out.coat.push(slab(rrect(px0 + 3, px1 - 3, (pz0 + pz1) / 2 - 11, (pz0 + pz1) / 2 + 11, 5), 2.4, 13, doorB));
     for (const [x, z] of inp.door) out.zinc.push(cyl([x, 2.4, z], [x, 4, z], 3.7, 18));
   }
-  const join = (l: THREE.BufferGeometry[]) => (l.length ? mergeGeometries(l.map(g => (g.index ? g.toNonIndexed() : g)), false) : null);
   const mesh: Record<LiftTone, THREE.BufferGeometry | null> = { nickel: join(out.nickel), satin: join(out.satin), coat: join(out.coat), zinc: join(out.zinc) };
   if (_foldMeshes.size > 60) _foldMeshes.clear();
   _foldMeshes.set(key, mesh);
@@ -1744,7 +1739,6 @@ export function liftMesh(kind: LiftKind, inp: FoldLiftInput): Record<LiftTone, T
     out.zinc.push(bar(ya + 54, zb + 30, 17, f1 - 44, 6, 10, 13));
     rivet(P1[0], P1[1], 6, 24, 4.6); rivet(P2b[0], P2b[1], 6, 24, 4.2); rivet(K[0], K[1], 7.6, 16.6, 3.4); rivet(J1[0], J1[1], 4, 21.2); rivet(J2[0], J2[1], 4, 21.2);
   }
-  const join = (l: THREE.BufferGeometry[]) => (l.length ? mergeGeometries(l.map(g => (g.index ? g.toNonIndexed() : g)), false) : null);
   const mesh: Record<LiftTone, THREE.BufferGeometry | null> = { nickel: join(out.nickel), satin: join(out.satin), coat: join(out.coat), zinc: join(out.zinc) };
   if (_mechMeshes.size > 80) _mechMeshes.clear();
   _mechMeshes.set(key, mesh);

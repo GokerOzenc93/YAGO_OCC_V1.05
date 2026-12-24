@@ -29,13 +29,13 @@ import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js';
 import { LineSegments2 } from 'three/examples/jsm/lines/LineSegments2.js';
 import { type Placement, type Shape, PLACEMENTS, ViewMode, kickFrames, moduleIds, placementOf, setBodyPlacement, shapeById, useAppStore, vfOfPanel } from './store';
 import { setCatOpen, useDraft } from './Draft';
-import { type CustomParameter, type ModParam, type ParamRule, type Vec3, DIM_DESC, DIM_KEYS, FREE_RULE, bodyParamList, customParamsOf, genId, isDimKey, plainNum, ruleValue, solveCustomParams } from './Geometry';
+import { type CustomParameter, type ModParam, type ParamRule, type Vec3, DIM_DESC, DIM_KEYS, FREE_RULE, bodyParamList, customParamsOf, genId, isDimKey, plainNum, ruleValue, solveCustomParams, cloneJson } from './Geometry';
 import { isBodySnapshot } from './DrawerService';
 import { bodyFrontAxis } from './PlinthService';
 import { CABINET_LAYERS } from './AccessoryService';
 import { panelLayerMap, useMats } from './MaterialService';
 import { getSharedPreviewRenderer } from './PanelSchematics';
-import { type BodyPack, cloneJson, packBody, packIds, placePack, quiesce } from './ProjectFile';
+import { type BodyPack, packBody, packIds, placePack, quiesce } from './ProjectFile';
 import { dimOutside, useDim } from './Dim';
 import { whenBodySettled } from './PanelEngine';
 import type { WallFace } from './Space';
@@ -969,7 +969,8 @@ export function solvePose(inp: PoseInput): Pose | null {
   }
   return { o: o.map(r1) as Vec3, a, wall: wall ? faceKey(wall.f) : null, mod, clash };
 }
-const wrapPi = (a: number) => { let x = a % (Math.PI * 2); if (x > Math.PI) x -= Math.PI * 2; if (x <= -Math.PI) x += Math.PI * 2; return Math.abs(x) < 1e-9 ? 0 : x; };
+/** Açıyı (−π, π] aralığına sarar. */
+export function wrapPi(a: number): number { let x = a % (Math.PI * 2); if (x > Math.PI) x -= Math.PI * 2; if (x <= -Math.PI) x += Math.PI * 2; return Math.abs(x) < 1e-9 ? 0 : x; }
 /** Poz → gövdenin konumu ve dönüşü. Kayıtlı dönüş yalnız Y etrafındaysa değer yalın kalır (Parameters › Rotation okunaklı olsun). */
 export function bodyTransform(pose: Pose, m: Pick<CatModule, 'yaw'>, at: Pick<BodyPack['at'], 'rotation'> | undefined): { position: Vec3; rotation: Vec3 } {
   const r0 = at?.rotation ?? [0, 0, 0], turn = pose.a - m.yaw;

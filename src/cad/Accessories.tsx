@@ -22,7 +22,7 @@ import {
 } from './store';
 import { Icon, UI_FONT, useEscapeOwner, EditorBar, NavLevel, FrameDriver } from './Ui';
 import { useChrome } from './store';
-import { type LegFifth, type Vec3, type NotchEndSide, type NotchFaceKey, listen, notchStateOf, outlineGeometry, round1, standardLegRules, toFacing } from './Geometry';
+import { type LegFifth, type Vec3, type NotchEndSide, type NotchFaceKey, listen, notchStateOf, outlineGeometry, round1, standardLegRules, toFacing, easeInOutCubic } from './Geometry';
 import { type NotchInfo, notchEndsOf, notchPassOrder, notchPlannedParts, notchRealParts } from './NotchService';
 import {
   ACCESSORY_ACCEPT, LAYER_DEFAULT_COLOR, LEG_BRANDS, LEG_HOLE_MAX, LEG_KINDS, LEG_KIND_LABEL, LEG_KIND_SUB, LEG_REP_DEFAULT, LEG_TRUST_TITLE, type LegAssemblyPart, type LegTone, accessoryGeometryNow,
@@ -71,7 +71,7 @@ import { useDraft as useSketch } from './Draft';
 import { bodyFrontAxis, syncPlinthSetsUsingPreset } from './PlinthService';
 import { DrawerSideSchematic, fmt1, stop } from './PanelSchematics';
 import { createPortal } from 'react-dom';
-import { type HangerEditorProps, type HangerStep, HangerStepBody, HangersPanel, HingeSetsPanel, HingesPanel, type LiftEditorProps, type LiftStep, LiftStepBody, LiftsPanel } from './Hinges';
+import { type HangerEditorProps, type HangerStep, HangerStepBody, HangersPanel, HingeSetsPanel, HingesPanel, type LiftEditorProps, type LiftStep, LiftStepBody, LiftsPanel, numCell, textCell } from './Hinges';
 import { HANGER_KIND_LABEL, HANGER_MAT, hangerFrame, hangerModel, hangerModelShift } from './HangerService';
 import { LIFT_KIND_LABEL, liftMesh, liftSided, liftModel, liftModelFrame, liftModelsVersion, onLiftModels } from './HingeService';
 
@@ -802,7 +802,6 @@ function PartMarksView({ marks, look, detail }: { marks: PartMarks; look: 'solid
 }
 
 // ───────── Dağılma animasyonu + kamera ─────────
-const easeIO = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
 /** Önceki kareden bu yana geçen süre (sn). Çerçeve döngüsü istek üzerine çalıştığı için saat animasyon başlarken sıfırlanır (`clock.current = 0`);
  *  ilk kare 0 döner, tek karede en çok 0,12 sn ilerlenir. */
 const frameStep = (clock: React.MutableRefObject<number>): number => {
@@ -828,7 +827,7 @@ function Scatter({ away, order, center, origin, children }: { away: boolean; ord
   const dirty = useRef(false);
   const apply = (v: number) => {
     const g = outer.current, s = spin.current; if (!g || !s) return;
-    const e = easeIO(v);
+    const e = easeInOutCubic(v);
     if (e === 0 && !dirty.current) return;
     g.position.copy(fly.dir).multiplyScalar(e); g.visible = e < 0.985;
     s.quaternion.setFromAxisAngle(fly.axis, e * fly.turn); s.scale.setScalar(1 - 0.4 * e);
@@ -895,7 +894,7 @@ function CabRig({ goal, axis, onSide }: { goal: CamGoal; /** tek parçanın kal�
   useFrame(() => {
     const a = anim.current, c = ctl.current; if (!a || !c) return;
     a.t = Math.min(1, a.t + frameStep(clock) / 0.7);
-    const e = easeIO(a.t);
+    const e = easeInOutCubic(a.t);
     camera.position.lerpVectors(a.p0, new THREE.Vector3(...goal.pos), e); c.target.lerpVectors(a.t0, new THREE.Vector3(...goal.target), e); c.update();
     if (a.t >= 1) anim.current = null; else invalidate();
   });
@@ -4749,30 +4748,11 @@ function RailHoleChart({ rail, shownId, selHole, onPick }: { rail: DrawerRail; s
     </svg>
   );
 }
-function DrawerRailEditor({ draft, setDraft, onSave, onCancel, layers }: {
-  draft: DrawerRail; setDraft: (r: DrawerRail) => void; onSave: () => void; onCancel: () => void; layers: AccessoryLayer[];
-}) {
+/** GENİŞ DÜZENLEYİCİ SAHNESİ (ray · kalkar · askı · ayak düzenleyicileri): düzenleyici açıkken şerit genişler. Geniş alanda (≥ 800 px) sahne solda,
+ *  adımlar sağda durur ve yükseklik kaydırma alanına sığdırılır (her karede ölçülür); dar alanda sahne üstte yapışık durur. */
+function useWideStage() {
   const { setRailEditOpen } = useStoreFields('setRailEditOpen');
-  const [step, setStep] = useState<RailStep>('lengths');
-  const [selSize, setSelSize] = useState<string | null>(() => (draft.sizes.find(z => z.length === 500) ?? draft.sizes[Math.floor((draft.sizes.length - 1) / 2)])?.id ?? null);
-  const [hint, setHint] = useState<string | null>(null);
-  const [selHole, setSelHole] = useState<string | null>(null);
-  // TELESKOPİK: iki delik listesi — dış ray dolabın yanına, iç ray kasanın yanına vidalanır. 5. adımdaki liste / resim seçili olanı gösterir.
-  const [holeSide, setHoleSide] = useState<'cab' | 'box'>('cab');
-  const [custom, setCustom] = useState(0);
-  const [wide, setWide] = useState(true), [height, setHeight] = useState(0);
-  const root = useRef<HTMLDivElement>(null);
-  const draftRef = useRef(draft); draftRef.current = draft;
-  const selRef = useRef({ size: selSize, hole: selHole }); selRef.current = { size: selSize, hole: selHole };
-  const size = draft.sizes.find(z => z.id === selSize) ?? draft.sizes[0] ?? null;
-  // metal yanak hep kızağa oturur: B (tabanın yüksekliği) girilince taban yanağın içinde kayar, yanak yerinde kalır
-  const patch = (p: Partial<DrawerRail>) => setDraft(railSeated({ ...draftRef.current, ...p }, 'lift' in p && !('sideDrop' in p)));
-  const tele = draft.type === 'telescopic', boxSide = tele && holeSide === 'box', hk: 'holes' | 'boxHoles' = boxSide ? 'boxHoles' : 'holes';
-  const hkRef = useRef(hk); hkRef.current = hk;
-  const patchHole = (id: string, p: Partial<RailHole>) => patch({ [hkRef.current]: draftRef.current[hkRef.current].map(h => (h.id === id ? { ...h, ...p } : h)) });
-  const removeHole = (id: string) => { patch({ [hkRef.current]: draftRef.current[hkRef.current].filter(h => h.id !== id) }); if (selRef.current.hole === id) setSelHole(null); };
-  const addHole = (h: RailHole) => { patch({ [hkRef.current]: [...draftRef.current[hkRef.current], h] }); setSelHole(h.id); };
-  // Şerit bu düzenleyici açıkken genişler (içinde sahne var). Geniş alanda sahne solda, kılavuz sağda; dar alanda sahne üstte yapışık durur.
+  const [wide, setWide] = useState(true), [height, setHeight] = useState(0), root = useRef<HTMLDivElement>(null);
   useEffect(() => { setRailEditOpen(true); return () => setRailEditOpen(false); }, [setRailEditOpen]);
   useEffect(() => {
     let raf = 0;
@@ -4792,6 +4772,50 @@ function DrawerRailEditor({ draft, setDraft, onSave, onCancel, layers }: {
     tick();
     return () => cancelAnimationFrame(raf);
   }, []);
+  return { wide, height, root };
+}
+/** Sahneli düzenleyicinin kabuğu (kalkar · askı · ayak): üstte ad çubuğu; geniş alanda sahne solda + adımlar sağda, dar alanda sahne üstte yapışık. */
+function stageShell({ wide, height, root }: ReturnType<typeof useWideStage>, tag: 'lift' | 'hanger' | 'leg', stage: React.ReactNode, guide: React.ReactNode, bar: React.ReactNode) {
+  const mark = (k: string) => ({ [`data-${tag}-${k}`]: true });
+  return (
+    <div ref={root} {...mark('editor')} data-editor-scope data-wide={wide ? '' : undefined} className="flex flex-col" style={{ fontFamily: UI_FONT, ...(wide ? { height: height || 640 } : {}) }}>
+      <div className="px-1.5 pt-1.5">{bar}</div>
+      {wide ? (
+        <div className="flex-1 min-h-0 flex">
+          <div className="flex-1 min-w-0 p-2 pr-1.5">{stage}</div>
+          <div className="shrink-0 overflow-y-auto custom-scrollbar border-l border-[#e6dfd5] bg-[#faf8f4] p-2" style={{ width: 372 }} {...mark('guide')}>{guide}</div>
+        </div>
+      ) : (
+        <>
+          <div className="sticky top-[42px] z-20 p-1.5 bg-[#f8f6f2]" style={{ height: 348, boxShadow: '0 6px 10px -8px rgba(40,30,20,0.18)' }}>{stage}</div>
+          <div className="p-1.5" {...mark('guide')}>{guide}</div>
+        </>
+      )}
+    </div>
+  );
+}
+function DrawerRailEditor({ draft, setDraft, onSave, onCancel, layers }: {
+  draft: DrawerRail; setDraft: (r: DrawerRail) => void; onSave: () => void; onCancel: () => void; layers: AccessoryLayer[];
+}) {
+  const [step, setStep] = useState<RailStep>('lengths');
+  const [selSize, setSelSize] = useState<string | null>(() => (draft.sizes.find(z => z.length === 500) ?? draft.sizes[Math.floor((draft.sizes.length - 1) / 2)])?.id ?? null);
+  const [hint, setHint] = useState<string | null>(null);
+  const [selHole, setSelHole] = useState<string | null>(null);
+  // TELESKOPİK: iki delik listesi — dış ray dolabın yanına, iç ray kasanın yanına vidalanır. 5. adımdaki liste / resim seçili olanı gösterir.
+  const [holeSide, setHoleSide] = useState<'cab' | 'box'>('cab');
+  const [custom, setCustom] = useState(0);
+  const draftRef = useRef(draft); draftRef.current = draft;
+  const selRef = useRef({ size: selSize, hole: selHole }); selRef.current = { size: selSize, hole: selHole };
+  const size = draft.sizes.find(z => z.id === selSize) ?? draft.sizes[0] ?? null;
+  // metal yanak hep kızağa oturur: B (tabanın yüksekliği) girilince taban yanağın içinde kayar, yanak yerinde kalır
+  const patch = (p: Partial<DrawerRail>) => setDraft(railSeated({ ...draftRef.current, ...p }, 'lift' in p && !('sideDrop' in p)));
+  const tele = draft.type === 'telescopic', boxSide = tele && holeSide === 'box', hk: 'holes' | 'boxHoles' = boxSide ? 'boxHoles' : 'holes';
+  const hkRef = useRef(hk); hkRef.current = hk;
+  const patchHole = (id: string, p: Partial<RailHole>) => patch({ [hkRef.current]: draftRef.current[hkRef.current].map(h => (h.id === id ? { ...h, ...p } : h)) });
+  const removeHole = (id: string) => { patch({ [hkRef.current]: draftRef.current[hkRef.current].filter(h => h.id !== id) }); if (selRef.current.hole === id) setSelHole(null); };
+  const addHole = (h: RailHole) => { patch({ [hkRef.current]: [...draftRef.current[hkRef.current], h] }); setSelHole(h.id); };
+  // Şerit bu düzenleyici açıkken genişler (içinde sahne var). Geniş alanda sahne solda, kılavuz sağda; dar alanda sahne üstte yapışık durur.
+  const { wide, height, root } = useWideStage();
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const tag = (document.activeElement?.tagName ?? '').toLowerCase();
@@ -5250,31 +5274,11 @@ function LiftStage({ lift, step, hint, onHint, onPatch }: { lift: Lift; step: Li
   );
 }
 function LiftEditor({ draft, setDraft, onSave, onCancel }: LiftEditorProps) {
-  const { setRailEditOpen } = useStoreFields('setRailEditOpen');
   const fold = draft.kind === 'fold', [step, setStep] = useState<LiftStep>('body'), [hint, setHint] = useState<string | null>(null);
-  const [wide, setWide] = useState(true), [height, setHeight] = useState(0), root = useRef<HTMLDivElement>(null);
   const draftRef = useRef(draft); draftRef.current = draft;
   const patch = (p: Partial<Lift>) => setDraft({ ...draftRef.current, ...p });
   // Şerit bu düzenleyici açıkken genişler (ray düzenleyicisiyle aynı): geniş alanda sahne solda, adımlar sağda; dar alanda sahne üstte yapışık.
-  useEffect(() => { setRailEditOpen(true); return () => setRailEditOpen(false); }, [setRailEditOpen]);
-  useEffect(() => {
-    let raf = 0;
-    const tick = () => {
-      const el = root.current, sc = el?.parentElement?.closest('.bone-skin') as HTMLElement | null;
-      if (el) {
-        const w = el.clientWidth >= 800;
-        setWide(v => (v === w ? v : w));
-        if (sc && w) {
-          if (sc.scrollTop) sc.scrollTop = 0;
-          const a = sc.getBoundingClientRect(), r = el.getBoundingClientRect(), top = Math.max(0, r.top - a.top), fit = Math.max(420, Math.floor(sc.clientHeight - top - Math.min(top, 8)));
-          setHeight(h => (h === fit ? h : fit));
-        }
-      }
-      raf = requestAnimationFrame(tick);
-    };
-    tick();
-    return () => cancelAnimationFrame(raf);
-  }, []);
+  const { wide, height, root } = useWideStage();
   useEffect(() => { if ((!fold && (step === 'door2' || step === 'hinge')) || (step === 'count' && !liftSided(draft.kind))) setStep('door'); }, [fold, step, draft.kind]);
   useEffect(() => { setHint(null); }, [step]);
   const nH = (n: number) => `${n} hole${n === 1 ? '' : 's'}`;
@@ -5298,24 +5302,8 @@ function LiftEditor({ draft, setDraft, onSave, onCancel }: LiftEditorProps) {
       ))}
     </div>
   );
-  return (
-    <div ref={root} data-lift-editor data-editor-scope data-wide={wide ? '' : undefined} className="flex flex-col" style={{ fontFamily: UI_FONT, ...(wide ? { height: height || 640 } : {}) }}>
-      <div className="px-1.5 pt-1.5">
-        <EditorBar kind="Lift system" name={draft.name} placeholder={LIFT_KIND_LABEL[draft.kind]} onName={v => patch({ name: v })} draft={draft} nameData="lift-name" onSave={onSave} onDiscard={onCancel} saveTitle="Save the lift system to the library and close" />
-      </div>
-      {wide ? (
-        <div className="flex-1 min-h-0 flex">
-          <div className="flex-1 min-w-0 p-2 pr-1.5">{stage}</div>
-          <div className="shrink-0 overflow-y-auto custom-scrollbar border-l border-[#e6dfd5] bg-[#faf8f4] p-2" style={{ width: 372 }} data-lift-guide>{guide}</div>
-        </div>
-      ) : (
-        <>
-          <div className="sticky top-[42px] z-20 p-1.5 bg-[#f8f6f2]" style={{ height: 348, boxShadow: '0 6px 10px -8px rgba(40,30,20,0.18)' }}>{stage}</div>
-          <div className="p-1.5" data-lift-guide>{guide}</div>
-        </>
-      )}
-    </div>
-  );
+  return stageShell({ wide, height, root }, 'lift', stage, guide,
+    <EditorBar kind="Lift system" name={draft.name} placeholder={LIFT_KIND_LABEL[draft.kind]} onName={v => patch({ name: v })} draft={draft} nameData="lift-name" onSave={onSave} onDiscard={onCancel} saveTitle="Save the lift system to the library and close" />);
 }
 /* ═════════════════════════════════════════ ASKI APARATI DÜZENLEYİCİSİ (3B sahne + adımlar) ═════════════════════════════════════════
    Kalkar düzenleyicisinin düzeni: solda TEMSİLİ DOLABIN arka-üst köşesi, sağda numaralı adımlar (aynı anda biri açık). Sahne açık adımın yerine süzülür:
@@ -5450,31 +5438,11 @@ function HangerStage({ hanger, step, hint, onHint, onPatch }: { hanger: Hanger; 
   );
 }
 function HangerEditor({ draft, setDraft, onSave, onCancel }: HangerEditorProps) {
-  const { setRailEditOpen } = useStoreFields('setRailEditOpen');
   const [step, setStep] = useState<HangerStep>('side'), [hint, setHint] = useState<string | null>(null);
-  const [wide, setWide] = useState(true), [height, setHeight] = useState(0), root = useRef<HTMLDivElement>(null);
   const draftRef = useRef(draft); draftRef.current = draft;
   const patch = (p: Partial<Hanger>) => setDraft({ ...draftRef.current, ...p });
   // Şerit bu düzenleyici açıkken genişler (ray / kalkar düzenleyicisiyle aynı): geniş alanda sahne solda, adımlar sağda; dar alanda sahne üstte yapışık.
-  useEffect(() => { setRailEditOpen(true); return () => setRailEditOpen(false); }, [setRailEditOpen]);
-  useEffect(() => {
-    let raf = 0;
-    const tick = () => {
-      const el = root.current, sc = el?.parentElement?.closest('.bone-skin') as HTMLElement | null;
-      if (el) {
-        const w = el.clientWidth >= 800;
-        setWide(v => (v === w ? v : w));
-        if (sc && w) {
-          if (sc.scrollTop) sc.scrollTop = 0;
-          const a = sc.getBoundingClientRect(), r = el.getBoundingClientRect(), top = Math.max(0, r.top - a.top), fit = Math.max(420, Math.floor(sc.clientHeight - top - Math.min(top, 8)));
-          setHeight(v => (v === fit ? v : fit));
-        }
-      }
-      raf = requestAnimationFrame(tick);
-    };
-    tick();
-    return () => cancelAnimationFrame(raf);
-  }, []);
+  const { wide, height, root } = useWideStage();
   useEffect(() => { setHint(null); }, [step]);
   const nH = (n: number) => (n ? `${n} hole${n === 1 ? '' : 's'}` : 'no holes');
   const steps: Array<[HangerStep, string, string]> = [
@@ -5495,24 +5463,8 @@ function HangerEditor({ draft, setDraft, onSave, onCancel }: HangerEditorProps) 
       ))}
     </div>
   );
-  return (
-    <div ref={root} data-hanger-editor data-editor-scope data-wide={wide ? '' : undefined} className="flex flex-col" style={{ fontFamily: UI_FONT, ...(wide ? { height: height || 640 } : {}) }}>
-      <div className="px-1.5 pt-1.5">
-        <EditorBar kind="Hanger" name={draft.name} placeholder={HANGER_KIND_LABEL[draft.kind]} onName={v => patch({ name: v })} draft={draft} nameData="hanger-name" onSave={onSave} onDiscard={onCancel} saveTitle="Save the hanger to the library and close" />
-      </div>
-      {wide ? (
-        <div className="flex-1 min-h-0 flex">
-          <div className="flex-1 min-w-0 p-2 pr-1.5">{stage}</div>
-          <div className="shrink-0 overflow-y-auto custom-scrollbar border-l border-[#e6dfd5] bg-[#faf8f4] p-2" style={{ width: 372 }} data-hanger-guide>{guide}</div>
-        </div>
-      ) : (
-        <>
-          <div className="sticky top-[42px] z-20 p-1.5 bg-[#f8f6f2]" style={{ height: 348, boxShadow: '0 6px 10px -8px rgba(40,30,20,0.18)' }}>{stage}</div>
-          <div className="p-1.5" data-hanger-guide>{guide}</div>
-        </>
-      )}
-    </div>
-  );
+  return stageShell({ wide, height, root }, 'hanger', stage, guide,
+    <EditorBar kind="Hanger" name={draft.name} placeholder={HANGER_KIND_LABEL[draft.kind]} onName={v => patch({ name: v })} draft={draft} nameData="hanger-name" onSave={onSave} onDiscard={onCancel} saveTitle="Save the hanger to the library and close" />);
 }
 /* ═════════════════════════════════════════ AYAKLAR (Accessories › Legs · Leg layout) ═════════════════════════════════════════
    Çekirdek: AccessoryService › AYAKLAR. Ray / menteşe / askı düzeni: liste (marka süzgeci · güven rozeti · yıldız) + SAHNELİ düzenleyici, adım adım
@@ -5615,7 +5567,7 @@ function LegHoleRows({ holes, onChange, hint, onHint }: { holes: LegHole[]; onCh
   const set = (i: number, p: Partial<LegHole>) => onChange(holes.map((h, k) => (k === i ? { ...h, ...p } : h)));
   const add = () => { const l = holes[holes.length - 1]; onChange([...holes, { ...(l ? { ...l, x: round1(l.x + 32) } : { x: 0, z: 0, d: 10, depth: 12 }), id: newLegHoleId(holes.length) }]); };
   const cols = 'grid grid-cols-[18px_repeat(4,minmax(0,1fr))_24px] gap-1 items-center';
-  const num = (v: number, on: (x: number) => void, min: number, title: string) => <div className="yago-cell h-[28px] px-1 flex items-center justify-end" title={title}><QbNum value={v} min={min} w={44} onCommit={on} /></div>;
+  const num = numCell;
   return (
     <div className="flex flex-col gap-1" data-leg-holes>
       {holes.length > 0 && <div className={`${cols} px-0.5 text-[9.5px] font-semibold tracking-[0.06em] uppercase text-stone-500`}><span />
@@ -5659,10 +5611,7 @@ function LegStepBody({ step, draft, setDraft, hint, onHint, slots }: { step: Leg
   // Ayar aralığı: Min ≤ Max; anma boyu (Comes at) her zaman aralığın içinde.
   const hMin = draft.hMin ?? 100, hMax = Math.max(hMin, draft.hMax ?? 150), hNow = Math.min(hMax, Math.max(hMin, draft.h ?? 100));
   const setRange = (lo: number, hi: number) => { const a = round1(lo), b = round1(Math.max(lo, hi)); set({ hMin: a, hMax: b, h: round1(Math.min(b, Math.max(a, draft.h ?? 100))) }); };
-  const text = (label: string, v: string | undefined, on: (x: string | undefined) => void) => (
-    <label className="yago-cell h-[28px] pl-2 pr-1 flex items-center gap-1.5"><span className="yago-label shrink-0">{label}</span>
-      <input value={v ?? ''} onChange={e => on(e.target.value || undefined)} onClick={stop} placeholder="—" spellCheck={false} className="yago-field yago-field-text" style={{ flex: 1, minWidth: 0, width: 'auto' }} /></label>
-  );
+  const text = textCell;
   if (step === 'type') return (
     <div className="flex flex-col gap-1.5">
       <LegKindCards value={legKindOf(draft)} onPick={k => setDraft(legWithKind(draft, k))} />
@@ -5836,32 +5785,12 @@ function LegStage({ leg, step, hint, onHint, onPatch, model, layers }: {
 /** AYAK DÜZENLEYİCİSİ: solda sahne, sağda üç adım (aynı anda biri açık; "Next" sıradakine geçer). Kendi modelinde dosyalar 2. adımda yüklenir
  *  (DWG / DXF tarayıcıda STL'ye çevrilir); delikler her iki tipte de 3. adımda PANELİN üstünde girilir. */
 function LegEditor({ draft, setDraft, onSave, onCancel, layers }: { draft: LegModel; setDraft: (l: LegModel) => void; onSave: () => void; onCancel: () => void; layers: AccessoryLayer[] }) {
-  const { setRailEditOpen } = useStoreFields('setRailEditOpen');
   const [step, setStep] = useState<LegStep>('type'), [hint, setHint] = useState<string | null>(null);
-  const [wide, setWide] = useState(true), [height, setHeight] = useState(0), root = useRef<HTMLDivElement>(null);
   const [busy, setBusy] = useState(false), [error, setError] = useState<string | null>(null), [info, setInfo] = useState<string | null>(null), [openSlot, setOpenSlot] = useState<LegPartRole | null>(null);
   const fileRef = useRef<HTMLInputElement>(null), slotRef = useRef<LegPartRole>('stem');
   const draftRef = useRef(draft); draftRef.current = draft;
   const patch = (p: Partial<LegModel>) => setDraft({ ...draftRef.current, ...p });
-  useEffect(() => { setRailEditOpen(true); return () => setRailEditOpen(false); }, [setRailEditOpen]);
-  useEffect(() => {
-    let raf = 0;
-    const tick = () => {
-      const el = root.current, sc = el?.parentElement?.closest('.bone-skin') as HTMLElement | null;
-      if (el) {
-        const w = el.clientWidth >= 800;
-        setWide(v => (v === w ? v : w));
-        if (sc && w) {
-          if (sc.scrollTop) sc.scrollTop = 0;
-          const a = sc.getBoundingClientRect(), r = el.getBoundingClientRect(), top = Math.max(0, r.top - a.top), fit = Math.max(420, Math.floor(sc.clientHeight - top - Math.min(top, 8)));
-          setHeight(v => (v === fit ? v : fit));
-        }
-      }
-      raf = requestAnimationFrame(tick);
-    };
-    tick();
-    return () => cancelAnimationFrame(raf);
-  }, []);
+  const { wide, height, root } = useWideStage();
   useEffect(() => { setHint(null); }, [step]);
   const rep = legKindOf(draft) === 'rep', model = useDraftAssembly(rep ? null : draft, draft.h ?? 100), stretchy = legModelHasStem(draft), natural = legModelDims(draft)?.height ?? 0;
   const pick = (role: LegPartRole) => { slotRef.current = role; setError(null); setInfo(null); fileRef.current?.click(); };
@@ -5911,25 +5840,9 @@ function LegEditor({ draft, setDraft, onSave, onCancel, layers }: { draft: LegMo
       ))}
     </div>
   );
-  return (
-    <div ref={root} data-leg-editor data-editor-scope data-wide={wide ? '' : undefined} className="flex flex-col" style={{ fontFamily: UI_FONT, ...(wide ? { height: height || 640 } : {}) }}>
-      <div className="px-1.5 pt-1.5">
-        <EditorBar kind="Leg" name={draft.name} placeholder={LEG_KIND_LABEL[legKindOf(draft)]} onName={v => patch({ name: v })} draft={draft} nameData="leg-name" onSave={onSave} onDiscard={onCancel} canSave={canSave}
-          saveTitle={canSave ? 'Save the leg to the library and close' : 'Load a model in step 2 first'} />
-      </div>
-      {wide ? (
-        <div className="flex-1 min-h-0 flex">
-          <div className="flex-1 min-w-0 p-2 pr-1.5">{stage}</div>
-          <div className="shrink-0 overflow-y-auto custom-scrollbar border-l border-[#e6dfd5] bg-[#faf8f4] p-2" style={{ width: 372 }} data-leg-guide>{guide}</div>
-        </div>
-      ) : (
-        <>
-          <div className="sticky top-[42px] z-20 p-1.5 bg-[#f8f6f2]" style={{ height: 348, boxShadow: '0 6px 10px -8px rgba(40,30,20,0.18)' }}>{stage}</div>
-          <div className="p-1.5" data-leg-guide>{guide}</div>
-        </>
-      )}
-    </div>
-  );
+  return stageShell({ wide, height, root }, 'leg', stage, guide,
+    <EditorBar kind="Leg" name={draft.name} placeholder={LEG_KIND_LABEL[legKindOf(draft)]} onName={v => patch({ name: v })} draft={draft} nameData="leg-name" onSave={onSave} onDiscard={onCancel} canSave={canSave}
+          saveTitle={canSave ? 'Save the leg to the library and close' : 'Load a model in step 2 first'} />);
 }
 /** AYAK LİSTESİ + yeni ayak (tip seçimi) · düzenleyici. Taslak dışarıda tutulur (açık taslağın modelleri budamada korunur). */
 function LegsPanel({ draft, setDraft, keepModels }: { draft: LegModel | null; setDraft: (l: LegModel | null) => void; /** açık bağlayıcı taslağının modelleri (silinmez) */ keepModels: string[] }) {

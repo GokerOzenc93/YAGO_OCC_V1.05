@@ -35,7 +35,7 @@ let warmed = false;
 function warmCad(): void {
   if (warmed) return;
   warmed = true;
-  const run = () => { void loadCad().then(() => import('./cad/CadBoot')).then(m => m.cadReady()).catch(() => { warmed = false; }); };
+  const run = () => { void loadCad().then(() => import('./cad/CadApp')).then(m => m.cadReady()).catch(() => { warmed = false; }); };
   setTimeout(run, 150);   // panel ilk kez çizilsin, sonra hemen başlasın
 }
 
@@ -65,7 +65,7 @@ function CadScreen({ job, onExit }: CadProps) {
     let live = true;
     setFailed(false);
     // Çekirdek + kütüphane hazır olmadan 3B sahne kurulmaz: arkada çizilen sahne hazırlığın her adımını bir kare bekletip uzatıyordu.
-    loadCad().then(async C => { await (await import('./cad/CadBoot')).cadReady(); return C; }).then(C => { if (!live) return; ss.set(RELOAD_KEY, null); setCad(() => C); }).catch(() => {
+    loadCad().then(async C => { await (await import('./cad/CadApp')).cadReady(); return C; }).then(C => { if (!live) return; ss.set(RELOAD_KEY, null); setCad(() => C); }).catch(() => {
       if (!live) return;
       // Açık iş saklı: yenilenince aynı çizim açılır. İşaret, art arda yenilemeyi önler.
       if (!ss.get(RELOAD_KEY)) { ss.set(RELOAD_KEY, '1'); window.location.reload(); return; }

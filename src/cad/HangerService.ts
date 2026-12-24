@@ -19,18 +19,16 @@ import {
   type BackGroup, type BackHangerSpec, type CavityBox, type Hanger, type HangerBackHole, type HangerCut, type HangerHole, type HangerKind,
   childPanelsOf, panelOfVf, requestRebuild, shapeById, useAppStore,
 } from './store';
-import { type Vec3, genId, round1 } from './Geometry';
+import { type Vec3, genId, round1, cloneJson as clone } from './Geometry';
 import { panelLocalBox, planeAxes } from './PanelGroupService';
 import { isDoorPanel } from './DoorService';
 import { isBackPanel } from './BackService';
-import { HANGERS_ID, type HoleCutter, holeCutterOf, libraryPut } from './AccessoryService';
+import { HANGERS_ID, type HoleCutter, holeCutterOf, libraryPut, ltxt as txt } from './AccessoryService';
+import { lap, num, thinAxis } from './HingeService';
 
 type St = ReturnType<typeof useAppStore.getState>;
 type Ax = 0 | 1 | 2;
 type Sg = 1 | -1;
-const clone = <T,>(x: T): T => JSON.parse(JSON.stringify(x)) as T;
-const num = (v: unknown, d: number, min = 0, max = 1e5): number => { const n = Number(v); return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : d; };
-const txt = <K extends string>(k: K, v: unknown): Partial<Record<K, string>> => (typeof v === 'string' && v.trim() ? { [k]: v.trim() } as Record<K, string> : {});
 const fmtMm = (v: number): string => String(round1(v));
 
 // ═════════════════════════════════════════ 1. APARAT (kütüphane) ═════════════════════════════════════════
@@ -40,7 +38,6 @@ export const HANGER_KIND_SUB: Record<HangerKind, string> = {
   inner: 'inside the cabinet, in front of the back panel — the hook goes through a notch',
   outer: 'hidden behind the back panel — only the adjusting holes show inside',
 };
-export const HANGER_CUT_LABEL: Record<HangerCut, string> = { none: 'Nothing', notch: 'Notch', holes: 'Holes' };
 export const HANGER_HOLE_MAX = 8;
 const sh = (x: number, y: number, d = 10, depth = 12.5): HangerHole => ({ id: genId('hh'), x, y, d, depth });
 const bh = (x: number, y: number, d: number, len = 0): HangerBackHole => ({ id: genId('hb'), x, y, d, len });
@@ -257,8 +254,6 @@ export interface BackHangers {
   spots: HangerSpot[]; notes: string[]; error: string | null;
 }
 interface Host { vfId: string; box: CavityBox; thin: Ax }
-const thinAxis = (b: CavityBox): Ax => { const d = [0, 1, 2].map(i => b.max[i] - b.min[i]); return d.indexOf(Math.min(...d)) as Ax; };
-const lap = (a: CavityBox, b: CavityBox, i: number): number => Math.min(a.max[i], b.max[i]) - Math.max(a.min[i], b.min[i]);
 const boxKey = (b: CavityBox): string => `${b.min.map(round1).join(',')}/${b.max.map(round1).join(',')}`;
 /** Temsili modelin DWG'deki bağlama noktası (kanonik): dış tipte en üst pimin ekseni (arkalığın arka yüzünden 8 geride, sacın tepesinden 69 aşağıda). */
 const OUTER_PIN = { y: -8, z: -69, gap: 3 } as const;

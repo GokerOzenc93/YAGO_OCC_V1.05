@@ -88,15 +88,6 @@ export const SECTION_LABEL: React.CSSProperties = TYPE.section;
 // ═════════════════════════════════════════ 1. ŞERİT + LİSTE SATIRI PARÇALARI ═════════════════════════════════════════
 /* ───────────── ŞERİT (DOCK) ───────────── */
 
-export const DOCK_SHELL: React.CSSProperties = {
-  position: 'relative', marginTop: 5, borderRadius: 9, background: INK.well, border: `1px solid ${INK.line}`,
-  display: 'flex', flexDirection: 'column', overflow: 'hidden', fontFamily: UI_FONT,
-};
-/** Liste üstüne yapışık şerit (yerleştirme / hızlı gövde). */
-export const DOCK_STRIP: React.CSSProperties = {
-  ...DOCK_SHELL, marginTop: 0, borderRadius: 0, border: 'none', borderBottom: `1px solid ${INK.line}`, background: '#fcfbf9',
-};
-export const DOCK_ROW: React.CSSProperties = { display: 'flex', alignItems: 'center', gap: 4, padding: '5px 6px' };
 /** Şerit başlık etiketi (DOOR · BACK · X …). */
 export const dockAxisTag = (color: string): React.CSSProperties => ({
   flexShrink: 0, fontSize: 10, fontWeight: 700, fontFamily: UI_FONT, letterSpacing: '0.06em', color, height: 22, lineHeight: '22px', padding: '0 7px',
@@ -113,15 +104,6 @@ export function DockStatus({ ready = false, text, title }: { ready?: boolean; te
         {text}
       </span>
     </div>
-  );
-}
-export function ApplyBtn({ enabled, onClick, title = 'Apply' }: { enabled: boolean; onClick: () => void; title?: string }) {
-  return (
-    <button onClick={e => { stop(e); onClick(); }} title={title} disabled={!enabled} className={enabled ? 'hover:!bg-[#5c544b]' : ''} style={{
-      flexShrink: 0, width: 30, height: 26, borderRadius: 6, border: 'none', outline: 'none', cursor: enabled ? 'pointer' : 'not-allowed',
-      display: 'flex', alignItems: 'center', justifyContent: 'center', background: enabled ? '#6b6258' : '#e8e3dc', color: enabled ? '#ffffff' : '#a39b91',
-      transition: 'background 0.12s',
-    }}><Check size={13} strokeWidth={2.4} /></button>
   );
 }
 export function ExitBtn({ onClick }: { onClick: () => void }) {
@@ -552,14 +534,6 @@ const SPLIT_SEG: SegItem[] = [
 ];
 export const SplitModeBar = ({ value, onChange }: { value: SplitMode; onChange: (v: SplitMode) => void }) => (
   <Segmented items={SPLIT_SEG} active={value} height={24} onPick={k => onChange(k as SplitMode)} />
-);
-/** Arkalık seçme şeridinde tip. */
-export const BackTypeSelect = ({ value, onChange }: { value: BackPlacement; onChange: (v: BackPlacement) => void }) => (
-  <SelectBox label="Mount" value={value} onChange={onChange} title={BACK_TYPE_TITLE[value]} options={[['outer', BACK_TYPE_LABEL.outer], ['inner', BACK_TYPE_LABEL.inner]]} />
-);
-export const PlacementSelect = ({ value, onChange, className }: { value: 'outer' | 'inner'; onChange: (v: 'outer' | 'inner') => void; className?: string }) => (
-  <SelectBox label="Mount" className={className} value={value} onChange={onChange} options={[['outer', 'Outer'], ['inner', 'Inner']]}
-    title={value === 'outer' ? 'Outer door — over the reference panels, in front of them' : 'Inner (inset) door — between the reference panels, flush with their front'} />
 );
 
 /** BÖLÜM BAŞLIĞI: etiket · adet · açıklama · çizgi · sağ eklenti — tüm kartlarda aynı. */
@@ -1918,13 +1892,6 @@ export function QbSection({ icon: Icon, title, sub, trailing, children }: Kids &
     </div>
   );
 }
-/** Bölüm İÇİ alt başlık çizgisi ("PLINTH ─────"): etiket + sağa doğru silinen hairline; üstünde geniş boşluk. */
-export const SectionRule = ({ label, className = 'pt-3 pb-1 px-0.5' }: { label: string; className?: string }) => (
-  <div className={`${className} flex items-center gap-2 min-w-0`}>
-    <span className="yago-section">{label}</span>
-    <div className="flex-1 h-px" style={{ background: 'linear-gradient(90deg, #d4cdc2, rgba(212,205,194,0))' }} />
-  </div>
-);
 const QB_BACK_ITEMS: SegItem[] = [
   { key: 'none', label: 'None', title: 'No back panel' },
   { key: 'outer', label: BACK_TYPE_LABEL.outer, title: 'Nailed onto the rear edges of the body panels' },

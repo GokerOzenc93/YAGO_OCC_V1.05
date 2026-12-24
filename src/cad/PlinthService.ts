@@ -12,7 +12,7 @@ import {
   fromFacing, rectPoly, roleOfNormal, signedArea, toFacing,
 } from './Geometry';
 import { type FreeRegion, freeRegionInBox, legSpots } from './PanelGroupService';
-import { type HoleCutter, clampLegHeight, legDiameter, legHeightRange, legNominalHeight, legPanelHoleCutters, legsFromPreset, resolveLeg, resolveLegPreset } from './AccessoryService';
+import { type HoleCutter, clampLegHeight, legDiameter, legNominalHeight, legPanelHoleCutters, legsFromPreset, resolveLeg, resolveLegPreset } from './AccessoryService';
 import * as THREE from 'three';
 
 /** Ayak seti İKİ ayrı kütüphane kaydını okur: AYAK (`legModelId` — model, Ø, paneldeki delikler; yoksa yıldızlı ayak) ve DİZİLİM
@@ -682,13 +682,6 @@ export function applyLegToSet(id: string, legId: string | null): void {
   st.updatePlinthSet(id, { legs: { ...s.legs, legModelId: leg ? leg.id : null, ...(leg ? { diameter: legDiameter(leg, st) } : {}) } });
   if (leg && !plinthIsBound(s)) setPlinthHeight(id, legNominalHeight(leg, st));
   else syncAfterPlinthChange(s.shapeId);
-}
-/** Setin ayağının ayar aralığı (ayak seçili / yıldızlı ayak); ayak yoksa null. */
-export const plinthHeightRange = (s: PlinthSet, st = useAppStore.getState()) => legHeightRange(resolveLeg(s.legs.legModelId, st));
-/** Bağlı sette (yükseklik alt panelden) okunan yükseklik ayağın aralığının dışında mı — kart uyarısı. */
-export function plinthHeightOutOfRange(s: PlinthSet, H: number, st = useAppStore.getState()): boolean {
-  const r = plinthHeightRange(s, st);
-  return !!r && (H < r.min - 0.05 || H > r.max + 0.05);
 }
 /** Yükseklik: taban zeminde sabit, üst yüz oynar (bağlı sette etkisiz — üst alt panelden gelir). Ayağın ayar aralığına kıstırılır. */
 export function setPlinthHeight(id: string, h: number): void {

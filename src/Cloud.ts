@@ -180,10 +180,6 @@ export function fmtBytes(n: number): string {
   const u = ['B', 'KB', 'MB', 'GB', 'TB'], i = Math.min(u.length - 1, Math.floor(Math.log(n) / Math.log(1024))), v = n / 1024 ** i;
   return `${v >= 100 || i === 0 ? Math.round(v) : v.toFixed(v >= 10 ? 1 : 2).replace(/\.?0+$/, '')} ${u[i]}`;
 }
-/** Dosya / klasör adı olarak güvenli metin (Türkçe harfler korunur). */
-export const safeName = (s: string, fallback = 'adsiz'): string =>
-  // eslint-disable-next-line no-control-regex
-  (String(s ?? '').replace(/[\u0000-\u001f\\/:*?"<>|#%]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80) || fallback);
 
 /* ───────────────────────────── AÇILIŞ ÖNBELLEĞİ (yalnız bu tarayıcı) ─────────────────────────────
    Çizim dosyası küçük kalsın diye geometri YAZILMAZ; açılışta motor üretir. Üretilmiş sahne ayrıca bu tarayıcıda (IndexedDB) saklanır: aynı dosya

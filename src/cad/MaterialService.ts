@@ -120,7 +120,6 @@ export function useMatChain(c: MatChain | string | null | undefined): YMat | nul
   const k = ch ? `${ch[0]}|${ch[1] ?? ''}|${ch[2] ?? ''}` : '';
   return useMats(s => (k ? resolveChain(s, ch!) : null));
 }
-export const useMatFor = (key: string | null | undefined): YMat | null => useMatChain(key);
 export function matForChain(c: MatChain | string): YMat | null { const ch = chainOf(c); CHAINS.set(ch[0], ch); return resolveChain(get(), ch); }
 export const matForNow = (key: string): YMat | null => resolveChain(get(), CHAINS.get(key) ?? [key, null, null]);
 /** Atama / önizleme / kütüphane / doku değişince yeniden çizim (birden çok anahtarı birlikte okuyan bileşenler). */

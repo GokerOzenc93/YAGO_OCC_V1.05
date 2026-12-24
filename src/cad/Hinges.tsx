@@ -25,7 +25,7 @@ import { useChrome } from './store';
 import { CardAction, QbNum, QbSection, QbSwitch, unitTxt } from './Assembly';
 import { fmt1, parseNum, stop } from './PanelSchematics';
 import { MetalMat, type MetalKind } from './Scene';
-import { round1 } from './Geometry';
+import { round1, cloneJson as clone } from './Geometry';
 import { gapMode, passiveGapIndex } from './PanelGroupService';
 import { panelNameOf } from './ConnectorService';
 import { DOOR_TYPE_LABEL } from './DoorService';
@@ -49,7 +49,6 @@ const DEL_BTN = `${ICON_BTN} hover:!text-red-600 hover:!bg-red-50`;
 const MUTED = 'text-[10.5px] text-stone-400 tabular-nums';
 /** Ortak renkler: ahşap (kapak / gövde) · metal · frenli turuncusu · ölçü mürekkebi. */
 const HC = { door: '#f4ecdc', host: '#e7d9c0', other: '#eee4d2', line: '#9a8f80', metal: '#b3bac2', dark: '#858c94', soft: '#ea580c', ink: '#44403c', mute: '#a39b91', hole: '#292524' } as const;
-const clone = <T,>(x: T): T => JSON.parse(JSON.stringify(x)) as T;
 
 // ═════════════════════════════════════════ ORTAK PARÇALAR ═════════════════════════════════════════
 const LetterBadge = ({ letter, on }: { letter: string; on?: boolean }) => (
@@ -1078,6 +1077,16 @@ function LiftArt({ kind, className = 'w-full h-full' }: { kind: LiftKind; classN
     </svg>
   );
 }
+/** Düzenleyici hücreleri (kalkar · askı · ayak adımları): etiketli metin kutusu · sağa yaslı sayı kutusu. */
+export function textCell(label: string, v: string | undefined, on: (x: string | undefined) => void) {
+  return (
+    <label className="yago-cell h-[28px] pl-2 pr-1 flex items-center gap-1.5"><span className="yago-label shrink-0">{label}</span>
+      <input value={v ?? ''} onChange={e => on(e.target.value || undefined)} onClick={stop} placeholder="—" spellCheck={false} className="yago-field yago-field-text" style={{ flex: 1, minWidth: 0, width: 'auto' }} /></label>
+  );
+}
+export function numCell(v: number, on: (x: number) => void, min: number, title: string) {
+  return <div className="yago-cell h-[28px] px-1 flex items-center justify-end" title={title}><QbNum value={v} min={min} w={44} onCommit={on} /></div>;
+}
 function LiftKindCards({ value, onPick }: { value: LiftKind | null; onPick: (k: LiftKind) => void }) {
   // YAZI YOK: büyük resim + ad (açıklama düğmenin ipucunda) — okumadan seçilsin.
   return (
@@ -1153,7 +1162,7 @@ function HoleRows({ holes, onChange, xLabel, yLabel, hint, onHint, data, seed }:
   const set = (i: number, p: Partial<LiftHole>) => onChange(holes.map((h, k) => (k === i ? { ...h, ...p } : h)));
   const add = () => { const l = holes[holes.length - 1]; onChange([...holes, { ...(l ? { ...l, y: round1(l.y + 32) } : seed), id: `lh-${Date.now().toString(36)}${holes.length}` }]); };
   const cols = 'grid grid-cols-[18px_repeat(4,minmax(0,1fr))_24px] gap-1 items-center';
-  const num = (v: number, on: (x: number) => void, min: number, title: string) => <div className="yago-cell h-[28px] px-1 flex items-center justify-end" title={title}><QbNum value={v} min={min} w={44} onCommit={on} /></div>;
+  const num = numCell;
   return (
     <div className="flex flex-col gap-1" data-lift-holes={data}>
       {holes.length > 0 && <div className={`${cols} px-0.5 text-[9.5px] font-semibold tracking-[0.06em] uppercase text-stone-500`}><span /><span className="truncate text-right pr-1">{xLabel}</span><span className="truncate text-right pr-1">{yLabel}</span><span className="text-right pr-1">Ø</span><span className="text-right pr-1">Depth</span><span /></div>}
@@ -1208,10 +1217,7 @@ export function LiftStepBody({ step, draft, setDraft, hint, onHint }: { step: Li
   // SADE: her adımda resimli seçim + delik listesi; açıklama yazısı yok (ipuçları düğmelerin üstüne gelince). Az kullanılanlar "More"da.
   const [which, setWhich] = useState<'top' | 'mid'>('top'), [more, setMore] = useState(false);
   const set = (p: Partial<Lift>) => setDraft({ ...draft, ...p }), fold = draft.kind === 'fold';
-  const text = (label: string, v: string | undefined, on: (x: string | undefined) => void) => (
-    <label className="yago-cell h-[28px] pl-2 pr-1 flex items-center gap-1.5"><span className="yago-label shrink-0">{label}</span>
-      <input value={v ?? ''} onChange={e => on(e.target.value || undefined)} onClick={stop} placeholder="—" spellCheck={false} className="yago-field yago-field-text" style={{ flex: 1, minWidth: 0, width: 'auto' }} /></label>
-  );
+  const text = textCell;
   if (step === 'type') return (
     <div className="flex flex-col gap-1.5">
       <LiftKindCards value={draft.kind} onPick={k => setDraft(liftWithKind(draft, k))} />
@@ -1584,7 +1590,7 @@ function BackHoleRows({ holes, onChange, hint, onHint }: { holes: HangerBackHole
   const set = (i: number, p: Partial<HangerBackHole>) => onChange(holes.map((h, k) => (k === i ? { ...h, ...p } : h)));
   const add = () => { const l = holes[holes.length - 1]; onChange([...holes, { ...(l ? { ...l, y: round1(l.y + 50) } : { x: 19, y: 60, d: 15, len: 0 }), id: `hb-${Date.now().toString(36)}${holes.length}` }]); };
   const cols = 'grid grid-cols-[18px_repeat(4,minmax(0,1fr))_24px] gap-1 items-center';
-  const num = (v: number, on: (x: number) => void, min: number, title: string) => <div className="yago-cell h-[28px] px-1 flex items-center justify-end" title={title}><QbNum value={v} min={min} w={44} onCommit={on} /></div>;
+  const num = numCell;
   return (
     <div className="flex flex-col gap-1" data-hanger-holes="back">
       {holes.length > 0 && <div className={`${cols} px-0.5 text-[9.5px] font-semibold tracking-[0.06em] uppercase text-stone-500`}><span /><span className="truncate text-right pr-1">Side</span><span className="truncate text-right pr-1">Top</span><span className="text-right pr-1">Ø</span><span className="text-right pr-1" title="0 = a round hole · longer than Ø = an upright oval hole of this length">Oval</span><span /></div>}
@@ -1608,10 +1614,7 @@ export type HangerStep = 'type' | 'side' | 'back';
 export function HangerStepBody({ step, draft, setDraft, hint, onHint }: { step: HangerStep; draft: Hanger; setDraft: (h: Hanger) => void; hint: string | null; onHint: (id: string | null) => void }) {
   const [more, setMore] = useState(false);
   const set = (p: Partial<Hanger>) => setDraft({ ...draft, ...p }), inner = draft.kind === 'inner';
-  const text = (label: string, v: string | undefined, on: (x: string | undefined) => void) => (
-    <label className="yago-cell h-[28px] pl-2 pr-1 flex items-center gap-1.5"><span className="yago-label shrink-0">{label}</span>
-      <input value={v ?? ''} onChange={e => on(e.target.value || undefined)} onClick={stop} placeholder="—" spellCheck={false} className="yago-field yago-field-text" style={{ flex: 1, minWidth: 0, width: 'auto' }} /></label>
-  );
+  const text = textCell;
   if (step === 'type') return (
     <div className="flex flex-col gap-1.5">
       <HangerKindCards value={draft.kind} onPick={k => setDraft(hangerWithKind(draft, k))} />

@@ -3,7 +3,7 @@ import react from '@vitejs/plugin-react';
 import { readdirSync, statSync, readFileSync, writeFileSync, unlinkSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 
-/* YAYIN: Cloudflare tek statik dosyada 25 MiB'a izin verir. OpenCascade artık replicad'in 19 MiB'lık derlemesi (src/cad/Occ.ts) — sınırın altında;
+/* YAYIN: Cloudflare tek statik dosyada 25 MiB'a izin verir. OpenCascade artık replicad'in 19 MiB'lık derlemesi (src/cad/CutWorker.ts › initOpenCascade) — sınırın altında;
    düzenek yine de durur (ileride sınırı aşan bir dosya olursa): derlemenin sonunda sınırı aşan her dosya
    parçalara bölünür (<ad>.part0, .part1 …) ve dist/_big-assets.json'a yazılır; sunucu (server/worker.js) istek gelince parçaları sırayla
    akıtarak dosyayı aynı adresten tek parça olarak verir. Geliştirme sunucusunu (StackBlitz) etkilemez. */
