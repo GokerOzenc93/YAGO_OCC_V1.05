@@ -15,14 +15,14 @@ import { createPortal } from 'react-dom';
 import * as THREE from 'three';
 import { Canvas } from '@react-three/fiber';
 import { OrbitControls } from '@react-three/drei/core/OrbitControls';
-import { AlertTriangle, ArrowLeft, BookOpen, Check, ChevronRight, Copy, Lock, Minus, MoveHorizontal, MoveVertical, Pencil, Pin, Plus, RotateCcw, Star, Trash2, Unlock, X } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, BookOpen, Check, ChevronRight, Lock, Minus, MoveHorizontal, MoveVertical, Pencil, Pin, Plus, RotateCcw, Star, Trash2, Unlock, X } from 'lucide-react';
 import {
   type BackGroup, type DoorGroup, type GapSpec, type Hanger, type HangerBackHole, type HangerCut, type HangerFit, type HangerKind, type HangerXRef, type Hinge, type HingeFit, type HingeHoles, type HingeKind, type HingeLayoutMode, type HingePlate, type HingeRange, type HingeSet, type Lift, type LiftFit,
   type LiftHingeMode, type LiftHole, type LiftKind, useAppStore, useStoreFields,
 } from './store';
 import { Icon, UI_FONT, useEscapeOwner, EditorBar, NavLevel } from './Ui';
 import { useChrome } from './store';
-import { CardAction, QbNum, QbSection, QbSwitch, unitTxt } from './Assembly';
+import { CardAction, LibRow, PicPick, QbNum, QbSection, QbSwitch, STRIP_QUIET, StripDone, unitTxt } from './Assembly';
 import { fmt1, parseNum, stop } from './PanelSchematics';
 import { MetalMat, type MetalKind } from './Scene';
 import { round1, cloneJson as clone } from './Geometry';
@@ -46,7 +46,6 @@ import {
 type P2 = [number, number];
 const ICON_BTN = 'shrink-0 w-[24px] h-[24px] flex items-center justify-center rounded-[6px] text-stone-400 hover:text-stone-900 hover:bg-[#ece7e0] transition-colors';
 const DEL_BTN = `${ICON_BTN} hover:!text-red-600 hover:!bg-red-50`;
-const MUTED = 'text-[10.5px] text-stone-400 tabular-nums';
 /** Ortak renkler: ahşap (kapak / gövde) · metal · frenli turuncusu · ölçü mürekkebi. */
 const HC = { door: '#f4ecdc', host: '#e7d9c0', other: '#eee4d2', line: '#9a8f80', metal: '#b3bac2', dark: '#858c94', soft: '#ea580c', ink: '#44403c', mute: '#a39b91', hole: '#292524' } as const;
 
@@ -628,17 +627,10 @@ export function HingesPanel() {
             {listed.map(h => {
               const used = hingeUseCount(h.id, hingeSets), edit = () => setDraft(clone(h));
               return (
-                <div key={h.id} data-hinge-row={h.id} className="yago-cell w-full min-w-0 h-[54px] pl-1.5 pr-1 flex items-center gap-2">
-                  <div className="shrink-0 rounded-[6px] bg-[#fbfaf7] ring-1 ring-[#efebe4]" style={{ width: 58, height: 44 }}><HingeArt hinge={h} /></div>
-                  <button type="button" onClick={edit} title="Edit this hinge" className="min-w-0 flex-1 flex flex-col items-start text-left">
-                    <span className="max-w-full truncate text-[12px] font-semibold text-stone-800">{h.name}</span>
-                    <span className={`max-w-full truncate ${MUTED}`}>{HINGE_KIND_LABEL[h.kind]}{h.code ? ` · ${h.code}` : ''} · {hingeSummary(h)}</span>
-                  </button>
-                  {used > 0 && <span className={`shrink-0 ${MUTED}`}>{used} set{used === 1 ? '' : 's'}</span>}
-                  <button type="button" title="Edit" onClick={edit} className={ICON_BTN}><Pencil size={12} strokeWidth={1.9} /></button>
-                  <button type="button" title="Duplicate" onClick={() => void duplicateHinge(h.id)} className={ICON_BTN}><Copy size={12} strokeWidth={1.9} /></button>
-                  <button type="button" title={used ? `Delete — ${used} set${used === 1 ? '' : 's'} will have no hinge for this door type` : 'Delete'} onClick={() => void deleteHinge(h.id)} className={DEL_BTN}><Trash2 size={12} strokeWidth={1.9} /></button>
-                </div>
+                <LibRow key={h.id} id={h.id} data={{ 'data-hinge-row': h.id }} art={<HingeArt hinge={h} />} name={h.name}
+                  sub={<>{HINGE_KIND_LABEL[h.kind]}{h.code ? ` · ${h.code}` : ''} · {hingeSummary(h)}{used > 0 ? ` · in ${used} set${used === 1 ? '' : 's'}` : ''}</>}
+                  onEdit={edit} editTitle="Edit this hinge" onCopy={() => void duplicateHinge(h.id)}
+                  onDelete={() => void deleteHinge(h.id)} deleteTitle={used ? `Delete — ${used} set${used === 1 ? '' : 's'} will have no hinge for this door type` : 'Delete'} />
               );
             })}
           </div>
@@ -810,20 +802,11 @@ export function HingeSetsPanel() {
             {hingeSets.map(s => {
               const isDef = def?.id === s.id, used = hingeSetUseCount(s.id, doorGroups), edit = () => setDraft(clone(s));
               return (
-                <div key={s.id} data-hinge-set-row={s.id} className="yago-cell w-full min-w-0 h-[50px] pl-1 pr-1 flex items-center gap-1.5">
-                  <button type="button" data-hinge-set-star={isDef ? '1' : '0'} onClick={() => { if (!isDef) void setDefaultHingeSet(s.id); }}
-                    title={isDef ? 'The default set — every new door gets its hinges from it' : 'Make this the default set (comes with every new door)'}
-                    className={`shrink-0 w-[28px] h-[28px] rounded-[7px] flex items-center justify-center ${isDef ? 'text-[#ea580c]' : 'text-stone-300 hover:text-stone-600 hover:bg-[#ece7e0]'}`}>
-                    <Star size={15} strokeWidth={2} fill={isDef ? '#ea580c' : 'none'} />
-                  </button>
-                  <button type="button" onClick={edit} title="Edit this set" className="min-w-0 flex-1 flex flex-col items-start text-left">
-                    <span className="max-w-full truncate text-[12px] font-semibold text-stone-800">{s.name}{isDef && <span className="ml-1.5 text-[10px] font-semibold text-[#c2410c]">default</span>}</span>
-                    <span className={`max-w-full truncate ${MUTED}`}>{hingeSetSummary(s, hinges)}{used ? ` · chosen on ${used} door card${used === 1 ? '' : 's'}` : ''}</span>
-                  </button>
-                  <button type="button" title="Edit" onClick={edit} className={ICON_BTN}><Pencil size={12} strokeWidth={1.9} /></button>
-                  <button type="button" title="Duplicate — a copy to change into a variant" onClick={() => void duplicateHingeSet(s.id)} className={ICON_BTN}><Copy size={12} strokeWidth={1.9} /></button>
-                  <button type="button" title={used ? `Delete — the ${used} door card${used === 1 ? '' : 's'} that chose it go back to the default set` : 'Delete'} onClick={() => void deleteHingeSet(s.id)} className={DEL_BTN}><Trash2 size={12} strokeWidth={1.9} /></button>
-                </div>
+                <LibRow key={s.id} id={s.id} data={{ 'data-hinge-set-row': s.id }} art={<Icon name="hinge-set" size={26} className="text-stone-500" />} artW={44} name={s.name}
+                  sub={<>{hingeSetSummary(s, hinges)}{used ? ` · chosen on ${used} door card${used === 1 ? '' : 's'}` : ''}</>}
+                  inUse={isDef} onUse={() => void setDefaultHingeSet(s.id)} useTitle="Make this the default set (comes with every new door)"
+                  onEdit={edit} editTitle="Edit this set" onCopy={() => void duplicateHingeSet(s.id)}
+                  onDelete={() => void deleteHingeSet(s.id)} deleteTitle={used ? `Delete — the ${used} door card${used === 1 ? '' : 's'} that chose it go back to the default set` : 'Delete'} />
               );
             })}
           </div>
@@ -1008,6 +991,7 @@ export function HingeDoorStep({ group, label, children }: { group: DoorGroup; la
         <div className={`mb-1.5 h-[34px] rounded-[9px] pl-2 pr-1 flex items-center gap-2 transition-shadow ${fit ? 'bg-[#fff7f0] ring-[1.5px] ring-[#ea580c]' : 'bg-white ring-1 ring-[#e3ddd4]'}`} data-hinge-bar={group.id}>
           <Icon name="hinge" size={16} className="shrink-0 text-stone-600" />
           <span className="yago-section shrink-0">Hinges</span>
+          {group.hingeSetId !== null && !!set && totals.n > 0 && bad === 0 && <StripDone />}
           <span className="min-w-0 flex-1 truncate text-[11.5px] text-stone-700 tabular-nums" data-hinge-bar-text
             title={group.hingeSetId === null ? 'These doors get no hinges' : `Set: ${set?.name ?? 'none'}${isDef ? ' (default)' : ''}`}>
             {group.hingeSetId === null ? <span className="text-stone-400">none on these doors</span> : !set ? <span className="text-red-700">no hinge set yet</span> : <>
@@ -1018,8 +1002,8 @@ export function HingeDoorStep({ group, label, children }: { group: DoorGroup; la
           {bad > 0 && <span className="shrink-0 h-[20px] px-1.5 rounded-full bg-red-50 text-red-700 text-[10.5px] font-semibold flex items-center" title="Some hinges cannot be placed — open Hinges to see why" data-hinge-bar-bad>! {bad}</span>}
           <button type="button" data-hinge-open aria-pressed={!!fit} onClick={e => { stop(e); if (fit) useAppStore.getState().setHingeFit(null); else openHingePanel(group, label); }}
             title={fit ? 'Close the hinge panel' : 'Open the hinge panel beside this card: choose the set, or change the hinges door by door'}
-            className={`shrink-0 h-[26px] pl-2.5 pr-1.5 rounded-[7px] flex items-center gap-0.5 text-[11.5px] font-semibold transition-colors ${fit ? 'bg-[#ea580c] text-white' : 'bg-[#6b6258] text-white hover:bg-[#5c544b]'}`}>
-            {fit ? 'Close' : 'Details'}<ChevronRight size={13} strokeWidth={2.4} className={fit ? 'rotate-180' : ''} />
+            className={`shrink-0 h-[26px] pl-2.5 pr-1.5 rounded-[7px] flex items-center gap-0.5 text-[11.5px] font-semibold transition-colors ${fit ? 'bg-[#ea580c] text-white' : STRIP_QUIET}`}>
+            {fit ? 'Close' : 'Adjust'}<ChevronRight size={13} strokeWidth={2.4} className={fit ? 'rotate-180' : ''} />
           </button>
         </div>
       )}
@@ -1107,22 +1091,6 @@ function LiftKindCards({ value, onPick }: { value: LiftKind | null; onPick: (k: 
   );
 }
 /** RESİMLİ SEÇİM (yazı okumadan seçilsin): küçük çizim + tek kelime; seçili olan turuncu çerçeveli. */
-function PicPick<T extends string>({ value, options, onPick, data, h = 40 }: { value: T; options: Array<{ v: T; label: string; title?: string; art: React.ReactNode }>; onPick: (v: T) => void; data?: string; h?: number }) {
-  return (
-    <div className="grid gap-1.5" style={{ gridTemplateColumns: `repeat(${options.length}, minmax(0, 1fr))` }} data-seg={data}>
-      {options.map(o => {
-        const on = o.v === value;
-        return (
-          <button key={o.v} type="button" data-seg-opt={o.v} aria-pressed={on} title={o.title ?? o.label} onClick={e => { stop(e); if (!on) onPick(o.v); }}
-            className={`flex flex-col items-center gap-1 rounded-[9px] px-1 pt-1 pb-1.5 transition-[box-shadow,background-color] duration-150 ${on ? 'bg-[#fff7f0] ring-[1.5px] ring-[#ea580c]' : 'bg-white ring-1 ring-[#e3ddd4] hover:ring-[#c4bcb0]'}`}>
-            <svg viewBox="0 0 56 40" height={h} aria-hidden>{o.art}</svg>
-            <span className={`text-[11px] font-semibold leading-none ${on ? 'text-[#9a3412]' : 'text-stone-700'}`}>{o.label}</span>
-          </button>
-        );
-      })}
-    </div>
-  );
-}
 /* Küçük çizimler (56 × 40): ahşap = kapak / panel, turuncu = ölçü / mekanizma. */
 const PW = { fill: HC.door, stroke: HC.line, strokeWidth: 1 }, PO = { stroke: HC.soft, strokeWidth: 1.6, fill: 'none', strokeLinecap: 'round' as const };
 const picRef = (cab: boolean) => <>
@@ -1329,20 +1297,10 @@ export function LiftsPanel({ Editor }: { Editor: React.ComponentType<LiftEditorP
                   {rows.map(l => {
                     const used = liftUseCount(l.id, doorGroups), edit = () => setDraft(clone(l)), def = defaultLiftFor(liftDoorType(l.kind), { lifts })?.id === l.id;
                     return (
-                      <div key={l.id} data-lift-row={l.id} className="yago-cell w-full min-w-0 h-[54px] pl-1.5 pr-1 flex items-center gap-2">
-                        <div className="shrink-0 rounded-[6px] bg-[#fbfaf7] ring-1 ring-[#efebe4]" style={{ width: 58, height: 44 }}><LiftArt kind={l.kind} /></div>
-                        <button type="button" onClick={edit} title="Edit this lift system" className="min-w-0 flex-1 flex flex-col items-start text-left">
-                          <span className="max-w-full truncate text-[12px] font-semibold text-stone-800">{l.name}</span>
-                          <span className={`max-w-full truncate ${MUTED}`}>{l.code ? `${l.code} · ` : ''}{liftSummary(l)}</span>
-                        </button>
-                        {used > 0 && <span className={`shrink-0 ${MUTED}`}>{used} door{used === 1 ? '' : 's'}</span>}
-                        <LiftTrustMark lift={l} />
-                        <button type="button" data-lift-star={def ? 'on' : 'off'} title={def ? `Comes with every new ${kind === 'fold' ? 'bi-fold' : 'lift-up'} door` : `Make it the default for ${kind === 'fold' ? 'bi-fold' : 'lift-up'} doors`}
-                          onClick={e => { stop(e); if (!def) void setDefaultLift(l.id); }} className={ICON_BTN}><Star size={13} strokeWidth={1.9} fill={def ? '#ea580c' : 'none'} className={def ? 'text-[#ea580c]' : ''} /></button>
-                        <button type="button" title="Edit" onClick={edit} className={ICON_BTN}><Pencil size={12} strokeWidth={1.9} /></button>
-                        <button type="button" title="Duplicate" onClick={() => void duplicateLift(l.id)} className={ICON_BTN}><Copy size={12} strokeWidth={1.9} /></button>
-                        <button type="button" title="Delete" onClick={() => void deleteLift(l.id)} className={DEL_BTN}><Trash2 size={12} strokeWidth={1.9} /></button>
-                      </div>
+                      <LibRow key={l.id} id={l.id} data={{ 'data-lift-row': l.id }} art={<LiftArt kind={l.kind} />} name={l.name} mark={<LiftTrustMark lift={l} />}
+                        sub={<>{l.code ? `${l.code} · ` : ''}{liftSummary(l)}{used > 0 ? ` · on ${used} door${used === 1 ? '' : 's'}` : ''}</>}
+                        inUse={def} onUse={() => void setDefaultLift(l.id)} useTitle={`Make it the default for ${kind === 'fold' ? 'bi-fold' : 'lift-up'} doors`}
+                        onEdit={edit} editTitle="Edit this lift system" onCopy={() => void duplicateLift(l.id)} onDelete={() => void deleteLift(l.id)} />
                     );
                   })}
                 </React.Fragment>
@@ -1502,8 +1460,8 @@ function LiftDoorBar({ group, label }: { group: DoorGroup; label?: string }) {
         {totals.bad > 0 && <span className="shrink-0 h-[20px] px-1.5 rounded-full bg-red-50 text-red-700 text-[10.5px] font-semibold flex items-center" title="Open Details to see what does not fit" data-lift-bar-bad>! {totals.bad}</span>}
         <button type="button" data-lift-open aria-pressed={!!fit} onClick={e => { stop(e); if (fit) useAppStore.getState().setLiftFit(null); else openLiftPanel(group, label); }}
           title={fit ? 'Close the lift panel' : 'Open the lift panel beside this card: system, how many, which side, hinges'}
-          className={`shrink-0 h-[26px] pl-2.5 pr-1.5 rounded-[7px] flex items-center gap-0.5 text-[11.5px] font-semibold transition-colors ${fit ? 'bg-[#ea580c] text-white' : 'bg-[#6b6258] text-white hover:bg-[#5c544b]'}`}>
-          {fit ? 'Close' : 'Details'}<ChevronRight size={13} strokeWidth={2.4} className={fit ? 'rotate-180' : ''} />
+          className={`shrink-0 h-[26px] pl-2.5 pr-1.5 rounded-[7px] flex items-center gap-0.5 text-[11.5px] font-semibold transition-colors ${fit ? 'bg-[#ea580c] text-white' : STRIP_QUIET}`}>
+          {fit ? 'Close' : 'Adjust'}<ChevronRight size={13} strokeWidth={2.4} className={fit ? 'rotate-180' : ''} />
         </button>
       </div>
       {shown && createPortal(<LiftPanel fit={shown} open={!!fit} />, document.body)}
@@ -1691,20 +1649,10 @@ export function HangersPanel({ Editor }: { Editor: React.ComponentType<HangerEdi
                   {rows.map(h => {
                     const used = hangerUseCount(h.id, backGroups), edit = () => setDraft(clone(h)), isDef = def === h.id;
                     return (
-                      <div key={h.id} data-hanger-row={h.id} className="yago-cell w-full min-w-0 h-[54px] pl-1.5 pr-1 flex items-center gap-2">
-                        <div className="shrink-0 rounded-[6px] bg-[#fbfaf7] ring-1 ring-[#efebe4]" style={{ width: 58, height: 44 }}><HangerArt kind={h.kind} /></div>
-                        <button type="button" onClick={edit} title="Edit this hanger" className="min-w-0 flex-1 flex flex-col items-start text-left">
-                          <span className="max-w-full truncate text-[12px] font-semibold text-stone-800">{h.name}</span>
-                          <span className={`max-w-full truncate ${MUTED}`}>{h.code ? `${h.code} · ` : ''}{hangerSummary(h)}</span>
-                        </button>
-                        {used > 0 && <span className={`shrink-0 ${MUTED}`}>{used} cabinet{used === 1 ? '' : 's'}</span>}
-                        <HangerTrustMark hanger={h} />
-                        <button type="button" data-hanger-star={isDef ? 'on' : 'off'} title={isDef ? 'Comes by itself when a cabinet is hung' : 'Make it the default hanger'}
-                          onClick={e => { stop(e); if (!isDef) void setDefaultHanger(h.id); }} className={ICON_BTN}><Star size={13} strokeWidth={1.9} fill={isDef ? '#ea580c' : 'none'} className={isDef ? 'text-[#ea580c]' : ''} /></button>
-                        <button type="button" title="Edit" onClick={edit} className={ICON_BTN}><Pencil size={12} strokeWidth={1.9} /></button>
-                        <button type="button" title="Duplicate" onClick={() => void duplicateHanger(h.id)} className={ICON_BTN}><Copy size={12} strokeWidth={1.9} /></button>
-                        <button type="button" title="Delete" onClick={() => void deleteHanger(h.id)} className={DEL_BTN}><Trash2 size={12} strokeWidth={1.9} /></button>
-                      </div>
+                      <LibRow key={h.id} id={h.id} data={{ 'data-hanger-row': h.id }} art={<HangerArt kind={h.kind} />} name={h.name} mark={<HangerTrustMark hanger={h} />}
+                        sub={<>{h.code ? `${h.code} · ` : ''}{hangerSummary(h)}{used > 0 ? ` · on ${used} cabinet${used === 1 ? '' : 's'}` : ''}</>}
+                        inUse={isDef} onUse={() => void setDefaultHanger(h.id)} useTitle="Make it the hanger that comes by itself when a cabinet is hung"
+                        onEdit={edit} editTitle="Edit this hanger" onCopy={() => void duplicateHanger(h.id)} onDelete={() => void deleteHanger(h.id)} />
                     );
                   })}
                 </React.Fragment>
@@ -1858,8 +1806,8 @@ export function HangerBackStep({ group, label }: { group: BackGroup; label?: str
         {on && totals.bad > 0 && <span className="shrink-0 h-[20px] px-1.5 rounded-full bg-red-50 text-red-700 text-[10.5px] font-semibold flex items-center" title="Open Details to see what does not fit" data-hanger-bar-bad>! {totals.bad}</span>}
         <button type="button" data-hanger-open aria-pressed={!!fit} onClick={e => { stop(e); if (fit) useAppStore.getState().setHangerFit(null); else openHangerPanel(group, label); }}
           title={fit ? 'Close the hanger panel' : on ? 'Open the hanger panel beside this card: hanger, corners, slide' : 'Hang this cabinet: the default hanger goes into the two top corners, and the hanger panel opens beside this card'}
-          className={`shrink-0 h-[26px] pl-2.5 pr-1.5 rounded-[7px] flex items-center gap-0.5 text-[11.5px] font-semibold transition-colors ${fit ? 'bg-[#ea580c] text-white' : 'bg-[#6b6258] text-white hover:bg-[#5c544b]'}`}>
-          {fit ? 'Close' : on ? 'Details' : 'Hang'}<ChevronRight size={13} strokeWidth={2.4} className={fit ? 'rotate-180' : ''} />
+          className={`shrink-0 h-[26px] pl-2.5 pr-1.5 rounded-[7px] flex items-center gap-0.5 text-[11.5px] font-semibold transition-colors ${fit ? 'bg-[#ea580c] text-white' : on ? STRIP_QUIET : 'bg-[#6b6258] text-white hover:bg-[#5c544b]'}`}>
+          {fit ? 'Close' : on ? 'Adjust' : 'Hang'}<ChevronRight size={13} strokeWidth={2.4} className={fit ? 'rotate-180' : ''} />
         </button>
       </div>
       {shown && createPortal(<HangerPanel fit={shown} open={!!fit} />, document.body)}

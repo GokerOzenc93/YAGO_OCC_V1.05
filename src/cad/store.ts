@@ -1000,6 +1000,7 @@ export interface DrawerFit {
   shapeId: string; groupId: string; picks: Array<{ groupId: string; leafId: string }>; last: { groupId: string; leafId: string; single: boolean } | null;
   /** kapak kartının satır numarası: çekmeceler önizlemedeki gibi adlanır (8.1, 8.2 …) */ label?: string;
   defaults: DrawerPlan; plans: Record<string, DrawerPlan>;
+  /** sessiz kurulum (kapak kartındaki "Fit drawers"): yan panel açılmaz, bitince kapanır */ quiet?: boolean;
 }
 /* ───────── MENTEŞE (HingeService · Accessories › Hinges / Hinge sets) ─────────
    MENTEŞE = tür (kapağın gövdeye göre durumu) + KAPAKTAKİ delikler (tas + iki vida) + GÖVDEDEKİ delikler (taban). Ray gibi hep TEMSİLİ

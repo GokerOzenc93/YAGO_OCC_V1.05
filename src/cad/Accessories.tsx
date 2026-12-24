@@ -36,7 +36,7 @@ import {
   CARD_BODY, CARD_BODY_STYLE, CardAction, FIELD_INPUT, LegLayoutDiagram, QB_CELL_ROW, QbNum, QbSection, QbSelect,
   FieldBox, QbSwitch, ROW_SEL_BAR, ROW_SEL_HEAD, RowCells, RowChevron, SECTION_LABEL, type SegItem, Segmented, SelectBox, rectLegPoints, rowCardClass,
   unitTxt, BandMark, ConnMark, ConnGlyph, ClearanceRow, EdgeRuleTable, type EdgeRuleRow,
-  PanelSteps, type StepEdit, hintCells,
+  PanelSteps, type StepEdit, hintCells, STRIP_QUIET, StripDone, LibRow,
 } from './Assembly';
 import {
   CONN_REP, CONN_SURFACES, EDGE_ENDS, PANEL_SURFACES, type PanelPlane, candidateTypesFor, cloneConnector,
@@ -64,7 +64,7 @@ import {
   railWithType, saveDrawerRail, solveDrawerFit,
   type RailPt, type RailSectionPart, RAIL_METAL_SEAT, RAIL_METAL_SIDE_H, railSeated, RAIL_SHEET, railFixedBoxH, railSideY0, railDoorHoles, railThin, railExtras, railPartSpan, railCarrierX, railHoleOn, railHolesFor, railPartGeometry, railRuleOn, railSection,
   RAIL_TYPES, railDrop, railScrewY, drawerFrontFixNote, drawerFrontFixPoints, setDrawerFrontFix,
-  type BayPlan, type BayDrawerEstimate, BAY_FRONT_T, railProfileNow, baySideOn, bayGap, bayFill,
+  type BayPlan, type BayDrawerEstimate, BAY_FRONT_T, railProfileNow, baySideOn, bayGap, bayFill, fitDrawersQuick,
 } from './DrawerService';
 import { MetalMat, type MetalKind, SceneDim, ViewCube } from './Scene';
 import { useDraft as useSketch } from './Draft';
@@ -1987,22 +1987,11 @@ function ConnectorLayoutsPanel({ draft, setDraft }: { draft: ConnectorLayoutSet 
                       const named = cs.length === 1 && searchFold(cs[0].name) === searchFold(l.name);
                       const sub = [...(named ? [] : [cs.map(c => c.name).join(' + ') || 'no connector']), layoutSetFacts(l)].join(' · ');
                       return (
-                        <div key={l.id} data-set={l.name} className="yago-cell w-full min-w-0 h-[48px] pl-0.5 pr-1 flex items-center gap-1.5">
-                          <button type="button" aria-pressed={isDef} data-layout-star={isDef ? '1' : '0'} onClick={() => { if (!isDef) void setDefaultLayout(l.id); }}
-                            className={`shrink-0 w-[26px] h-[28px] rounded-[7px] flex items-center justify-center ${isDef ? 'text-[#ea580c] cursor-default' : 'text-stone-300 hover:text-stone-600 hover:bg-[#ece7e0]'}`}
-                            title={isDef ? `Default ${g.label.toLowerCase()} set — comes with every panel that has not chosen another one` : `Make this the default ${g.label.toLowerCase()} set (comes with every new panel)`}>
-                            <Star size={14} strokeWidth={2} fill={isDef ? '#ea580c' : 'none'} /></button>
-                          <span className="shrink-0 rounded-[6px] overflow-hidden ring-1 ring-[#ece7df] bg-[#fbfaf7]" style={{ width: 46, height: 34 }}><ConnGlyph conn={cs[0]} w={46} h={34} /></span>
-                          <button type="button" onClick={edit} title={`${l.name}\n${sub}`} className="min-w-0 flex-1 flex flex-col items-start gap-[3px] text-left">
-                            <span className="max-w-full truncate text-[12px] font-semibold leading-tight text-stone-800">{l.name}
-                              {isDef && <span className="ml-1.5 text-[10px] font-semibold text-[#c2410c]">default</span>}
-                              {!isDef && uses > 0 && <span className="ml-1.5 text-[10px] font-semibold text-stone-400">{uses} panel{uses === 1 ? '' : 's'}</span>}</span>
-                            <span className={`max-w-full truncate leading-tight ${MUTED}`}>{sub}</span>
-                          </button>
-                          <button type="button" title="Edit" onClick={edit} className={ICON_BTN}><Pencil size={12} strokeWidth={1.9} /></button>
-                          <button type="button" title="Duplicate" onClick={() => void saveLayoutSet({ ...cloneLayoutSet(l), id: newLayoutSet().id, name: `${l.name} copy`, isDefault: undefined, createdAt: Date.now(), updatedAt: Date.now() })} className={ICON_BTN}><Copy size={12} strokeWidth={1.9} /></button>
-                          <button type="button" title={isDef ? 'Delete — panels fall back to the next set of this group' : 'Delete — panels that chose it go back to the default set'} onClick={() => void deleteLayoutSet(l.id)} className={DEL_BTN}><Trash2 size={12} strokeWidth={1.9} /></button>
-                        </div>
+                        <LibRow key={l.id} id={l.id} data={{ 'data-set': l.name }} art={<ConnGlyph conn={cs[0]} w={64} h={44} />} name={l.name} title={`${l.name}\n${sub}`} sub={sub}
+                          note={uses > 0 ? `${uses} panel${uses === 1 ? '' : 's'}` : undefined}
+                          inUse={isDef} onUse={() => void setDefaultLayout(l.id)} useTitle={`Make this the default ${g.label.toLowerCase()} set (comes with every new panel)`}
+                          onEdit={edit} onCopy={() => void saveLayoutSet({ ...cloneLayoutSet(l), id: newLayoutSet().id, name: `${l.name} copy`, isDefault: undefined, createdAt: Date.now(), updatedAt: Date.now() })}
+                          onDelete={() => void deleteLayoutSet(l.id)} deleteTitle={isDef ? 'Delete — panels fall back to the next set of this group' : 'Delete — panels that chose it go back to the default set'} />
                       );
                     })}
                   </React.Fragment>
@@ -3309,15 +3298,9 @@ function ConnectorsPanel({ draft, setDraft, keepModels }: { draft: Connector | n
                       const uses = connectorUseCount(c.id, connectorLayouts), edit = () => setDraft(cloneConnector(c));
                       const sub = [...(c.code ? [c.code] : []), connHoleText(c), uses ? `in ${uses} layout${uses === 1 ? '' : 's'}` : 'in no layout'].join(' · ');
                       return (
-                        <div key={c.id} data-connector={c.name} className="yago-cell w-full min-w-0 h-[48px] pl-1 pr-1 flex items-center gap-1.5">
-                          <span className="shrink-0 rounded-[6px] overflow-hidden ring-1 ring-[#ece7df] bg-[#fbfaf7]" style={{ width: 46, height: 34 }}><ConnGlyph conn={c} w={46} h={34} /></span>
-                          <button type="button" onClick={edit} title={[c.name, sub, c.note].filter(Boolean).join('\n')} className="min-w-0 flex-1 flex flex-col items-start gap-[3px] text-left">
-                            <span className="max-w-full truncate text-[12px] font-semibold leading-tight text-stone-800">{c.name}</span>
-                            <span className={`max-w-full truncate leading-tight ${uses ? MUTED : `${MUTED} !text-stone-400`}`}>{sub}</span>
-                          </button>
-                          <button type="button" title="Edit" onClick={edit} className={ICON_BTN}><Pencil size={12} strokeWidth={1.9} /></button>
-                          <button type="button" title={uses ? 'Delete — the layout rules that use it are left without a connector' : 'Delete'} onClick={() => void deleteConnector(c.id).then(() => pruneUnusedAccessoryModels(keepModels))} className={DEL_BTN}><Trash2 size={12} strokeWidth={1.9} /></button>
-                        </div>
+                        <LibRow key={c.id} id={c.id} data={{ 'data-connector': c.name }} art={<ConnGlyph conn={c} w={64} h={44} />} name={c.name}
+                          title={[c.name, sub, c.note].filter(Boolean).join('\n')} sub={sub} onEdit={edit}
+                          onDelete={() => void deleteConnector(c.id).then(() => pruneUnusedAccessoryModels(keepModels))} deleteTitle={uses ? 'Delete — the layout rules that use it are left without a connector' : 'Delete'} />
                       );
                     })}
                   </React.Fragment>
@@ -3967,16 +3950,9 @@ function DrawerBoxesPanel() {
         ) : (
           <div className="flex flex-col gap-1">
             {drawerBoxes.map(bx => (
-              <div key={bx.id} data-drawer-row={bx.id} className={`yago-cell w-full min-w-0 h-[46px] pl-1.5 pr-1 flex items-center gap-2 ${opening === bx.id ? 'opacity-60' : ''}`}>
-                <div className="shrink-0 rounded-[6px] bg-[#fbfaf7] ring-1 ring-[#efebe4]" style={{ width: 58, height: 36 }}><DrawerBoxArt cfg={normalizeDrawerConfig(bx.config)} /></div>
-                <button type="button" onClick={() => void open({ boxId: bx.id })} title="Open this drawer box in the workshop" className="min-w-0 flex-1 flex flex-col items-start text-left">
-                  <span className="max-w-full truncate text-[12px] font-semibold text-stone-800">{bx.name}</span>
-                  <span className={`max-w-full truncate ${MUTED}`}>{DRAWER_TYPE_LABEL[bx.config.type]} · {drawerSummary(normalizeDrawerConfig(bx.config))} · {fmt1(bx.size.w)} × {fmt1(bx.size.h)} × {fmt1(bx.size.d)}</span>
-                </button>
-                <button type="button" title="Edit in the workshop" onClick={() => void open({ boxId: bx.id })} className={ICON_BTN}><Pencil size={12} strokeWidth={1.9} /></button>
-                <button type="button" title="Duplicate" onClick={() => void duplicateDrawerBox(bx.id)} className={ICON_BTN}><Copy size={12} strokeWidth={1.9} /></button>
-                <button type="button" title="Delete" onClick={() => void deleteDrawerBox(bx.id)} className={DEL_BTN}><Trash2 size={12} strokeWidth={1.9} /></button>
-              </div>
+              <LibRow key={bx.id} id={bx.id} data={{ 'data-drawer-row': bx.id }} art={<DrawerBoxArt cfg={normalizeDrawerConfig(bx.config)} />} name={bx.name} dim={opening === bx.id}
+                sub={<>{DRAWER_TYPE_LABEL[bx.config.type]} · {drawerSummary(normalizeDrawerConfig(bx.config))} · {fmt1(bx.size.w)} × {fmt1(bx.size.h)} × {fmt1(bx.size.d)}</>}
+                onEdit={() => void open({ boxId: bx.id })} editTitle="Open this drawer box in the workshop" onCopy={() => void duplicateDrawerBox(bx.id)} onDelete={() => void deleteDrawerBox(bx.id)} />
             ))}
           </div>
         )}
@@ -5881,20 +5857,11 @@ function LegsPanel({ draft, setDraft, keepModels }: { draft: LegModel | null; se
                   {rows.map(l => {
                     const used = legUseCount(l.id, plinthSets), edit = () => setDraft(JSON.parse(JSON.stringify(l)) as LegModel), isDef = def === l.id;
                     return (
-                      <div key={l.id} data-leg-row={l.id} className="yago-cell w-full min-w-0 h-[54px] pl-1.5 pr-1 flex items-center gap-2">
-                        <div className="shrink-0 rounded-[6px] bg-[#fbfaf7] ring-1 ring-[#efebe4]" style={{ width: 58, height: 44 }}><LegArt leg={l} /></div>
-                        <button type="button" onClick={edit} title="Edit this leg" className="min-w-0 flex-1 flex flex-col items-start text-left">
-                          <span className="max-w-full truncate text-[12px] font-semibold text-stone-800">{l.name}{isDef && <span className="ml-1.5 text-[10px] font-semibold text-[#c2410c]">default</span>}</span>
-                          <span className={`max-w-full truncate ${MUTED}`}>{l.code ? `${l.code} · ` : ''}{legSummary(l)}</span>
-                        </button>
-                        {used > 0 && <span className={`shrink-0 ${MUTED}`}>{used} set{used === 1 ? '' : 's'}</span>}
-                        <LegTrustMark leg={l} />
-                        <button type="button" data-leg-star={isDef ? 'on' : 'off'} title={isDef ? 'Comes by itself with legs' : 'Make it the leg that comes by itself'}
-                          onClick={e => { stop(e); if (!isDef) void setDefaultLeg(l.id).then(() => syncPlinthSetsUsingPreset(null)); }} className={ICON_BTN}><Star size={13} strokeWidth={1.9} fill={isDef ? '#ea580c' : 'none'} className={isDef ? 'text-[#ea580c]' : ''} /></button>
-                        <button type="button" title="Edit" onClick={edit} className={ICON_BTN}><Pencil size={12} strokeWidth={1.9} /></button>
-                        <button type="button" title="Duplicate" onClick={() => void duplicateLeg(l.id)} className={ICON_BTN}><Copy size={12} strokeWidth={1.9} /></button>
-                        <button type="button" title="Delete" onClick={() => void deleteLegModel(l.id).then(() => pruneUnusedAccessoryModels(keepModels)).then(() => syncPlinthSetsUsingPreset(null))} className={DEL_BTN}><Trash2 size={12} strokeWidth={1.9} /></button>
-                      </div>
+                      <LibRow key={l.id} id={l.id} data={{ 'data-leg-row': l.id }} art={<LegArt leg={l} />} name={l.name} mark={<LegTrustMark leg={l} />}
+                        sub={<>{l.code ? `${l.code} · ` : ''}{legSummary(l)}{used > 0 ? ` · in ${used} set${used === 1 ? '' : 's'}` : ''}</>}
+                        inUse={isDef} onUse={() => void setDefaultLeg(l.id).then(() => syncPlinthSetsUsingPreset(null))} useTitle="Make it the leg that comes by itself with legs"
+                        onEdit={edit} editTitle="Edit this leg" onCopy={() => void duplicateLeg(l.id)}
+                        onDelete={() => void deleteLegModel(l.id).then(() => pruneUnusedAccessoryModels(keepModels)).then(() => syncPlinthSetsUsingPreset(null))} />
                     );
                   })}
                 </React.Fragment>
@@ -5967,18 +5934,10 @@ function LegLayoutsPanel() {
               {legPresets.map(p => {
                 const L = presetLayout(p), isDef = def === p.id, edit = () => setDraft({ ...p });
                 return (
-                  <div key={p.id} className="yago-cell w-full min-w-0 h-[50px] pl-1.5 pr-1 flex items-center gap-2" data-leg-layout-row={p.id}>
-                    <div className="shrink-0 rounded-[6px] bg-[#fbfaf7] ring-1 ring-[#efebe4] flex items-center justify-center" style={{ width: 58, height: 42 }}>{picLegCount(L.count, L.fifth)}</div>
-                    <button type="button" onClick={edit} title="Edit this leg layout" className="min-w-0 flex-1 flex flex-col items-start text-left">
-                      <span className="max-w-full truncate text-[12px] font-semibold text-stone-800">{p.name}{isDef && <span className="ml-1.5 text-[10px] font-semibold text-[#c2410c]">default</span>}</span>
-                      <span className={`max-w-full truncate ${MUTED}`}>{legCountText(L)} · side {fmt1(L.side)} · front {fmt1(L.front)} · rear {fmt1(L.rear)}</span>
-                    </button>
-                    <button type="button" data-leg-layout-star={isDef ? 'on' : 'off'} onClick={e => { stop(e); if (!isDef) void setDefaultLegPreset(p.id).then(() => syncPlinthSetsUsingPreset(null)); }}
-                      title={isDef ? 'Comes by itself with legs' : 'Make it the leg layout that comes by itself'} className={ICON_BTN}><Star size={13} strokeWidth={1.9} fill={isDef ? '#ea580c' : 'none'} className={isDef ? 'text-[#ea580c]' : ''} /></button>
-                    <button type="button" title="Edit" onClick={edit} className={ICON_BTN}><Pencil size={12} strokeWidth={1.9} /></button>
-                    <button type="button" title="Duplicate" onClick={() => void duplicateLegPreset(p.id)} className={ICON_BTN}><Copy size={12} strokeWidth={1.9} /></button>
-                    <button type="button" title="Delete" onClick={() => void deleteLegPreset(p.id).then(() => syncPlinthSetsUsingPreset(null))} className={DEL_BTN}><Trash2 size={12} strokeWidth={1.9} /></button>
-                  </div>
+                  <LibRow key={p.id} id={p.id} data={{ 'data-leg-layout-row': p.id }} art={picLegCount(L.count, L.fifth)} name={p.name}
+                    sub={<>{legCountText(L)} · side {fmt1(L.side)} · front {fmt1(L.front)} · rear {fmt1(L.rear)}</>}
+                    inUse={isDef} onUse={() => void setDefaultLegPreset(p.id).then(() => syncPlinthSetsUsingPreset(null))} useTitle="Make it the leg layout that comes by itself"
+                    onEdit={edit} editTitle="Edit this leg layout" onCopy={() => void duplicateLegPreset(p.id)} onDelete={() => void deleteLegPreset(p.id).then(() => syncPlinthSetsUsingPreset(null))} />
                 );
               })}
             </div>
@@ -5991,6 +5950,13 @@ function LegLayoutsPanel() {
 function DrawerRailsPanel({ draft, setDraft }: { draft: DrawerRail | null; setDraft: (r: DrawerRail | null) => void }) {
   const { drawerRails, accessoryLayers, drawerUnits } = useStoreFields('drawerRails', 'accessoryLayers', 'drawerUnits');
   const [picking, setPicking] = useState(false);
+  // MARKA SÜZGECİ (ayak / menteşe listeleriyle aynı): 100 küsur ray tek listede göz korkutuyordu. Liste, kendiliğinden gelen (yıldızlı) rayın
+  // markasıyla açılır — yoksa hepsi; kullanılan ray her süzgeçte en üstte durur.
+  const brandOfRail = (r: DrawerRail) => railBrandOf(r.name).brand ?? '';
+  const [brand, setBrand] = useState<string>(() => { const d = useAppStore.getState().drawerRails.find(r => r.isDefault); return d ? brandOfRail(d) || 'own' : 'all'; });
+  const railBrands = [...new Set(drawerRails.map(brandOfRail).filter(Boolean))];
+  const ownRails = drawerRails.filter(r => !brandOfRail(r)).length;
+  const shownRails = [...drawerRails.filter(r => r.isDefault), ...drawerRails.filter(r => !r.isDefault && (brand === 'all' || (brand === 'own' ? !brandOfRail(r) : brandOfRail(r) === brand)))];
   const save = async () => {
     if (!draft || !draft.sizes.length) return;
     await saveDrawerRail({ ...draft, name: draft.name.trim() || RAIL_TYPE_LABEL[draft.type] });
@@ -6012,24 +5978,23 @@ function DrawerRailsPanel({ draft, setDraft }: { draft: DrawerRail | null; setDr
           </div>
         ) : (
           <div className="flex flex-col gap-1">
-            {drawerRails.map(r => {
+            {railBrands.length > 1 && (
+              <div className="flex flex-wrap items-center gap-1 pb-0.5" data-rail-brands>
+                {([['all', `All ${drawerRails.length}`], ...(ownRails ? [['own', `Own ${ownRails}`]] : []), ...railBrands.map(b => [b, b])] as Array<[string, string]>).map(([k, label]) => (
+                  <button key={k} type="button" aria-pressed={brand === k} data-rail-brand-chip={k} onClick={e => { stop(e); setBrand(k); }}
+                    className={`h-[24px] px-2 rounded-full text-[11px] font-semibold transition-colors ${brand === k ? 'bg-[#ffeddf] text-[#c2410c] ring-[1.5px] ring-[#ef8f50]' : 'bg-white text-stone-600 ring-1 ring-[#e0d9cf] hover:ring-[#c4bcb0]'}`}>{label}</button>
+                ))}
+              </div>
+            )}
+            {shownRails.map(r => {
               const used = drawerUnits.filter(u => u.railId === r.id).length;
               return (
-                <div key={r.id} data-rail-row={r.id} className="yago-cell w-full min-w-0 h-[50px] pl-1 pr-1 flex items-center gap-1.5">
-                  <button type="button" data-rail-star={r.isDefault ? '1' : '0'} onClick={() => void setDefaultDrawerRail(r.isDefault ? null : r.id)}
-                    title={r.isDefault ? 'Comes with every new drawer — click to unmark (new drawers then start with the rail you used last)' : 'Make this the rail that comes with every new drawer'}
-                    className={`shrink-0 w-[26px] h-[28px] rounded-[7px] flex items-center justify-center ${r.isDefault ? 'text-[#ea580c]' : 'text-stone-300 hover:text-stone-600 hover:bg-[#ece7e0]'}`}>
-                    <Star size={14} strokeWidth={2} fill={r.isDefault ? '#ea580c' : 'none'} />
-                  </button>
-                  <div className="shrink-0 rounded-[6px] bg-[#fbfaf7] ring-1 ring-[#efebe4]" style={{ width: 58, height: 40 }}><RailTypeArt type={r.type} /></div>
-                  <button type="button" onClick={() => setDraft(normalizeRail(JSON.parse(JSON.stringify(r)) as DrawerRail))} title="Edit this rail" className="min-w-0 flex-1 flex flex-col items-start text-left">
-                    <span className="max-w-full truncate text-[12px] font-semibold text-stone-800">{r.name}{r.isDefault && <span className="ml-1.5 text-[10px] font-semibold text-[#c2410c]">default</span>}</span>
-                    <span className={`max-w-full truncate ${MUTED}`}>{RAIL_TYPE_LABEL[r.type]} · {railSummary(r)}{used ? ` · in ${used} drawer${used === 1 ? '' : 's'}` : ''}</span>
-                  </button>
-                  <button type="button" title="Edit" onClick={() => setDraft(normalizeRail(JSON.parse(JSON.stringify(r)) as DrawerRail))} className={ICON_BTN}><Pencil size={12} strokeWidth={1.9} /></button>
-                  <button type="button" title="Duplicate" onClick={() => void duplicateDrawerRail(r.id)} className={ICON_BTN}><Copy size={12} strokeWidth={1.9} /></button>
-                  <button type="button" title={used ? `Delete — also removes the ${used} drawer${used === 1 ? '' : 's'} that use it` : 'Delete'} onClick={() => void deleteDrawerRail(r.id)} className={DEL_BTN}><Trash2 size={12} strokeWidth={1.9} /></button>
-                </div>
+                <LibRow key={r.id} id={r.id} data={{ 'data-rail-row': r.id }} art={<RailTypeArt type={r.type} />} name={r.name}
+                  sub={<>{RAIL_TYPE_LABEL[r.type]} · {railSummary(r)}{used ? ` · in ${used} drawer${used === 1 ? '' : 's'}` : ''}</>}
+                  inUse={!!r.isDefault} onUse={() => void setDefaultDrawerRail(r.id)} onUnuse={() => void setDefaultDrawerRail(null)}
+                  useTitle={r.isDefault ? 'Unmark — new drawers then start with the rail you used last' : 'Make this the rail that comes with every new drawer'}
+                  onEdit={() => setDraft(normalizeRail(JSON.parse(JSON.stringify(r)) as DrawerRail))} editTitle="Edit this rail" onCopy={() => void duplicateDrawerRail(r.id)}
+                  onDelete={() => void deleteDrawerRail(r.id)} deleteTitle={used ? `Delete — also removes the ${used} drawer${used === 1 ? '' : 's'} that use it` : 'Delete'} />
               );
             })}
           </div>
@@ -6207,7 +6172,7 @@ function FitSelect({ step, label, options, value, open, onOpen, onPick, empty, m
 export function DrawerDoorStep({ group, label, children }: { group: DoorGroup; label?: string; children: React.ReactNode }) {
   const { drawerFit, drawerRails, drawerBoxes } = useStoreFields('drawerFit', 'drawerRails', 'drawerBoxes');
   useStoreFields('drawerUnits', 'shapes', 'doorGroups');
-  const fit = drawerFit?.groupId === group.id ? drawerFit : null;
+  const fit = drawerFit?.groupId === group.id && !drawerFit.quiet ? drawerFit : null;
   const anchor = useRef<HTMLDivElement>(null);
   useEscapeOwner('drawer-fit', !!fit);
   // Kart kapanınca (bu bileşen sökülünce) panel de kapanır.
@@ -6235,22 +6200,44 @@ export function DrawerDoorStep({ group, label, children }: { group: DoorGroup; l
   const railIds = [...new Set(fitted.map(f => f.unit!.railId))], rail = railIds.length === 1 ? drawerRails.find(r => r.id === railIds[0]) : undefined;
   const railTxt = rail ? railBrandOf(rail.name).model : railIds.length > 1 ? `${railIds.length} rails` : '';
   const open = () => { if (fit) useAppStore.getState().setDrawerFit(null); else if (fronts[0]) pickDrawerFront(group.shapeId, group.id, fronts[0].leafId, false, label); };
+  // TEK TIKLA KURULUM: çekmecesi olmayan kapaklara kendiliğinden gelen ray + kasa (yan panel açılmadan). Sığmayan varsa şerit "Adjust"e yönlendirir.
+  const [quick, setQuick] = useState<{ busy: boolean; unfit: number; errors: number }>({ busy: false, unfit: 0, errors: 0 });
+  const todo = fronts.length - fitted.length, quiet = drawerFit?.groupId === group.id && !!drawerFit.quiet;
+  const fitNow = () => {
+    if (quick.busy) return;
+    setQuick({ busy: true, unfit: 0, errors: 0 });
+    void fitDrawersQuick(group.shapeId, group.id, label).then(r => setQuick({ busy: false, unfit: r.unfit, errors: r.errors.length }),
+      e => { console.warn('[YAGO][ÇEKMECE] hızlı kurulum hatası:', e); setQuick({ busy: false, unfit: 0, errors: 1 }); });
+  };
+  useEffect(() => { if (!todo) setQuick(q => (q.unfit || q.errors ? { busy: q.busy, unfit: 0, errors: 0 } : q)); }, [todo]);
+  const stuck = !quick.busy && todo > 0 && (quick.unfit > 0 || quick.errors > 0);
   return <>
     {fronts.length > 0 && (
       <div className={`mb-1.5 h-[34px] rounded-[9px] pl-2 pr-1 flex items-center gap-2 transition-shadow ${fit ? 'bg-[#fff7f0] ring-[1.5px] ring-[#ea580c]' : 'bg-white ring-1 ring-[#e3ddd4]'}`} data-drawer-bar={group.id}>
         <Icon name="drawer-box" size={16} className="shrink-0 text-stone-600" />
         <span className="yago-section shrink-0">Drawers</span>
+        {todo === 0 && bad === 0 && !fit && <StripDone />}
         <span className="min-w-0 flex-1 truncate text-[11.5px] text-stone-700 tabular-nums" data-drawer-bar-text
           title={fitted.length ? `${fitted.length} of ${fronts.length} drawer fronts have rails and a box${rail ? ` — ${rail.name}` : ''}` : 'No drawer is fitted behind these fronts yet'}>
-          {fitted.length === 0 ? <span className="text-stone-400">not fitted yet</span> : <>
-            {fitted.length} of {fronts.length} fitted{railTxt ? ` · ${railTxt}` : ''}
-          </>}
+          {quick.busy || quiet ? <span className="text-[#c2410c]">fitting…</span>
+            : stuck ? <span className="text-red-700">{quick.unfit || todo} did not fit — Adjust</span>
+              : fitted.length === 0 ? <span className="text-stone-400">not fitted yet</span>
+                : todo === 0 ? <>{fitted.length} drawer{fitted.length === 1 ? '' : 's'}{railTxt ? ` · ${railTxt}` : ''}</>
+                  : <>{fitted.length} of {fronts.length} fitted{railTxt ? ` · ${railTxt}` : ''}</>}
         </span>
         {bad > 0 && <span className="shrink-0 h-[20px] px-1.5 rounded-full bg-red-50 text-red-700 text-[10.5px] font-semibold flex items-center" title="Some drawers do not fit — open Details to see why" data-drawer-bar-bad>! {bad}</span>}
-        <button type="button" data-drawer-open aria-pressed={!!fit} onClick={e => { e.stopPropagation(); open(); }}
+        {/* ANA DÜĞME: çekmecesi olmayan kapak varken "Fit drawers" (tek tık, yan panel yok). "Adjust" isteğe bağlı ince ayar — sessiz çerçeve. */}
+        {todo > 0 && !fit && !stuck && (
+          <button type="button" data-drawer-fit={todo} disabled={quick.busy || quiet} onClick={e => { e.stopPropagation(); fitNow(); }}
+            title={`Put a drawer behind ${todo === 1 ? 'this front' : `these ${todo} fronts`}: the rail and box that come by themselves, at a height that clears the panels. Change them later with Adjust.`}
+            className={`shrink-0 h-[26px] px-2.5 rounded-[7px] flex items-center gap-1 text-[11.5px] font-semibold transition-colors ${quick.busy || quiet ? 'bg-[#f1ede7] text-stone-400' : 'bg-[#ea580c] text-white hover:bg-[#c2410c]'}`}>
+            <Check size={12} strokeWidth={2.8} />Fit drawers
+          </button>
+        )}
+        <button type="button" data-drawer-open aria-pressed={!!fit} disabled={quick.busy || quiet} onClick={e => { e.stopPropagation(); open(); }}
           title={fit ? 'Close the drawer panel' : 'Open the drawer panel beside this card: rails, boxes and their heights, with the side view'}
-          className={`shrink-0 h-[26px] pl-2.5 pr-1.5 rounded-[7px] flex items-center gap-0.5 text-[11.5px] font-semibold transition-colors ${fit ? 'bg-[#ea580c] text-white' : 'bg-[#6b6258] text-white hover:bg-[#5c544b]'}`}>
-          {fit ? 'Close' : 'Details'}<ChevronRight size={13} strokeWidth={2.4} className={fit ? 'rotate-180' : ''} />
+          className={`shrink-0 h-[26px] pl-2.5 pr-1.5 rounded-[7px] flex items-center gap-0.5 text-[11.5px] font-semibold transition-colors ${fit ? 'bg-[#ea580c] text-white' : stuck ? 'bg-[#6b6258] text-white hover:bg-[#5c544b]' : STRIP_QUIET}`}>
+          {fit ? 'Close' : 'Adjust'}<ChevronRight size={13} strokeWidth={2.4} className={fit ? 'rotate-180' : ''} />
         </button>
       </div>
     )}

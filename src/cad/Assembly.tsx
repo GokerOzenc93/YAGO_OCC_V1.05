@@ -3,10 +3,11 @@ import { createPortal } from 'react-dom';
 import {
   Check, X, type LucideIcon, LayoutPanelTop, Rows3, Columns3, DoorClosed, SendToBack, Footprints,
   ChevronRight, Minus, Plus, ChevronDown, Pencil, Trash2, Unlink, MoveVertical, Move, RotateCw, GripVertical, Box, Move3d, Equal,
-  RotateCcw, MoveUp, MoveDown, MoveLeft, MoveRight, Container, PenLine, Ruler, Search, Star, Archive, AlertTriangle,
+  RotateCcw, MoveUp, MoveDown, MoveLeft, MoveRight, Container, PenLine, Ruler, Search, Star, Archive, AlertTriangle, Copy,
 } from 'lucide-react';
 import { type Box3, Vector3 } from 'three';
-import { UI_FONT, INK, TYPE, CommandPanel, CmdGroup, OptionNest, NavLevel, Icon, type IconName } from './Ui';
+import { create as createStore } from 'zustand';
+import { UI_FONT, INK, TYPE, CommandPanel, CmdGroup, MoreFold, OptionNest, NavLevel, Icon, type IconName } from './Ui';
 import {
   stop, parseNum, DoorTypeIcon, DoorTypeArt, SplitArt, BetweenArt, BayModeArt, type Kids, fmt1, panelDims, PREVIEW_FRAME, PREVIEW_HEIGHT, PREVIEW_BG, PanelPreview2D, BackTypeIcon,
   GroupSchematic, DoorSchematic, BackSchematic, panelFrameOf,
@@ -33,7 +34,7 @@ import {
   setDoorThickness, equalizeDoorGroup, doorJointParts, setDoorLeafTypes, collectDoorCuts, editDoorSize, toggleDoorSizeLock, setDoorSplitGap,
   setDoorEdgeGap, editDoorLeafSize, setDoorLeafGap, doorLayoutSnapshot, restoreDoorLayout, type DoorLayoutSnap, setDoorHalfOverlay, setDoorEdgeOverlay,
   setDoorJointRef, setDoorJointOverlay,
-  doorMemberRects,
+  doorMemberRects, DOOR_PRESETS, DOOR_PRESET_DRAWER_H, type DoorPresetKey, applyDoorPreset, doorPresetOf,
 } from './DoorService';
 import {
   bayDraftOf, bayFill, baySideOn, bayFrameOf, bayLayout, drawerFrontsOf, hostLeafOf, normalizeBay, pickDrawerFront, placeDrawerBay, searchFold, solveDrawerFit, solveDrawerUnit,
@@ -638,6 +639,34 @@ export const LIST_CSS = `
 [data-sb-slim] .yago-row-trail:not([data-tools]) { width: auto !important; }
 .yago-list-cap { font-size: 8px; line-height: 10px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: #a39b91; white-space: nowrap; user-select: none; cursor: default; }
 `;
+/** HAZIR DÜZENLER (kapak kartının ilk satırı): tek tıkla kapak / çekmece düzeni — resimler önden görünüş, çekmeceler açık turuncu. */
+const DOOR_PRESET_LABEL: Record<DoorPresetKey, [string, string]> = {
+  door: ['Door', 'One door'], doors2: ['2 doors', 'Two doors side by side'],
+  drawerDoor: ['Drawer+door', `A drawer on top (${DOOR_PRESET_DRAWER_H} mm, stays that size) and a door under it`],
+  drawerDoors2: ['Drawer+2', `A drawer on top (${DOOR_PRESET_DRAWER_H} mm, stays that size) and two doors under it`],
+  drawers3: ['3 drawers', `A small drawer on top (${DOOR_PRESET_DRAWER_H} mm) and two equal drawers under it`], drawers4: ['4 drawers', 'Four equal drawers'],
+};
+const doorPresetArt = (k: DoorPresetKey) => {
+  const X = 13, Y = 4, W = 30, H = 32, ink = '#6b6258', dr = '#ffe1cc', dh = '#c2410c';
+  // satırlar yukarıdan aşağıya: [yükseklik payı, çekmece mi, yan yana kapak sayısı]
+  const rows: Array<[number, boolean, number]> = k === 'door' ? [[1, false, 1]] : k === 'doors2' ? [[1, false, 2]] : k === 'drawerDoor' ? [[0.24, true, 1], [0.76, false, 1]]
+    : k === 'drawerDoors2' ? [[0.24, true, 1], [0.76, false, 2]] : k === 'drawers3' ? [[0.24, true, 1], [0.38, true, 1], [0.38, true, 1]] : [[0.25, true, 1], [0.25, true, 1], [0.25, true, 1], [0.25, true, 1]];
+  let y = Y;
+  const out: React.ReactNode[] = [];
+  rows.forEach(([f, drawer, n], i) => {
+    const h = H * f, cy = y + h / 2;
+    out.push(<rect key={`r${i}`} x={X} y={y} width={W} height={h} fill={drawer ? dr : '#f4efe7'} stroke={ink} strokeWidth={1.2} />);
+    if (drawer) out.push(<path key={`h${i}`} d={`M${X + W / 2 - 4} ${cy}h8`} stroke={dh} strokeWidth={1.8} strokeLinecap="round" />);
+    else if (n === 1) out.push(<path key={`h${i}`} d={`M${X + W - 4} ${cy - 3}v6`} stroke={ink} strokeWidth={1.8} strokeLinecap="round" />);
+    else out.push(<path key={`h${i}`} d={`M${X + W / 2} ${y}v${h}M${X + W / 2 - 3} ${cy - 3}v6M${X + W / 2 + 3} ${cy - 3}v6`} stroke={ink} strokeWidth={1.3} strokeLinecap="round" />);
+    y += h;
+  });
+  return <>{out}</>;
+};
+export function DoorPresetBar({ value, onPick }: { value: DoorPresetKey | null; onPick: (k: DoorPresetKey) => void }) {
+  return <PicPick data="door-presets" value={(value ?? '') as DoorPresetKey} h={38} onPick={onPick}
+    options={DOOR_PRESETS.map(k => ({ v: k, label: DOOR_PRESET_LABEL[k][0], title: DOOR_PRESET_LABEL[k][1], art: doorPresetArt(k) }))} />;
+}
 /** KAPAK / ÇEKMECE TİPİ: on tip iki sıra kartta — resim üstte (DoorTypeArt), ad altta; seçili kart koyu. Üst sıra açılan kapaklar, alt sıra
  *  katlanır · çekmece · yönsüz · sabit · boş. `disabled[tip]` = o tip şu an verilemez (değer = nedeni, ipucunda yazar). */
 export function DoorTypeBar({ value, hint, disabled, onPick }: {
@@ -765,6 +794,99 @@ export const BACK_ROW_H = 28, BACK_ROW_GAP = 4, BACK_BLOCK_H = 4 * BACK_ROW_H + 
 /** Kesit diyagramı viewBox'ı: blok yüksekliğinde, GENİŞ (en-boy ≈ 1.8) — hücreler dar, diyagram geniş. */
 export const BACK_DIAGRAM_W = 224, BACK_DIAGRAM_H = BACK_BLOCK_H;
 
+/* KÜTÜPHANE SATIRI (Accessories listeleri: ayak · dizilim · bağlayıcı · ray · kasa · menteşe · set · kalkar · askı) — Goker, 24 Ara 2026:
+   "liste halinde olan arayüzler çok karışık". Eski satır: küçük resim + teknik alt yazı + 3–5 etiketsiz gri ikon (uyarı · yıldız · kalem ·
+   kopya · çöp) — her satırda, hepsi aynı ağırlıkta. Yeni satır KAPALIYKEN yalnız RESİM + AD (kullanılan satırda "✓ In use"). Satıra tıklanınca
+   YALNIZ o satır açılır: teknik özet + YAZILI düğmeler (Use this · Edit · Copy · Delete). Aynı anda tek satır açık; çift tık doğrudan düzenler. */
+const useLibRow = createStore<{ open: string | null }>(() => ({ open: null }));
+const LIB_BTN = 'h-[26px] px-2 rounded-[7px] flex items-center gap-1 text-[11.5px] font-semibold transition-colors';
+export function LibRow({ id, data, art, artW = 64, artH = 44, name, sub, title, inUse, onUse, onUnuse, useLabel = 'Use this', useTitle, onEdit, editTitle, onCopy, onDelete, deleteTitle, mark, note, dim }: {
+  /** listede tekil kimlik (açık satırın anahtarı) */ id: string; /** data-* öznitelikleri */ data?: Record<string, string>;
+  art: React.ReactNode; artW?: number; artH?: number; name: string; /** teknik özet — yalnız açık satırda */ sub?: React.ReactNode; title?: string;
+  /** "kendiliğinden gelen" (varsayılan) kayıt */ inUse?: boolean; onUse?: () => void; /** işareti kaldır (varsa) */ onUnuse?: () => void; useLabel?: string; useTitle?: string;
+  onEdit: () => void; editTitle?: string; onCopy?: () => void; onDelete?: () => void; deleteTitle?: string;
+  /** güven rozeti vb. — açık satırda adın yanında */ mark?: React.ReactNode; /** kısa not (ör. "3 sets") */ note?: React.ReactNode; dim?: boolean;
+}) {
+  const key = `${Object.keys(data ?? {})[0] ?? 'row'}:${id}`, open = useLibRow(s => s.open === key);
+  const toggle = () => useLibRow.setState({ open: open ? null : key });
+  return (
+    <div {...(data ?? {})} data-lib-row={open ? 'open' : 'closed'} className={`w-full min-w-0 rounded-[9px] transition-shadow ${open ? 'bg-[#fffaf5] ring-[1.5px] ring-[#ea580c]' : 'bg-white ring-1 ring-[#e7e1d8] hover:ring-[#c9c1b5]'} ${dim ? 'opacity-60' : ''}`}>
+      <button type="button" aria-expanded={open} onClick={e => { stop(e); toggle(); }} onDoubleClick={e => { stop(e); onEdit(); }} title={title ?? name}
+        className="w-full min-w-0 pl-1.5 pr-2 flex items-center gap-2.5 text-left" style={{ height: artH + 10 }}>
+        <span className="shrink-0 rounded-[7px] overflow-hidden bg-[#fbfaf7] ring-1 ring-[#efebe4] flex items-center justify-center" style={{ width: artW, height: artH }}>{art}</span>
+        <span className="min-w-0 flex-1 truncate text-[12.5px] font-semibold text-stone-800">{name}</span>
+        {note != null && !inUse && <span className="shrink-0 text-[10.5px] text-stone-400 tabular-nums">{note}</span>}
+        {inUse ? <span data-lib-inuse className="shrink-0 h-[20px] pl-1 pr-2 rounded-full bg-[#ea580c] text-white text-[10.5px] font-semibold flex items-center gap-0.5"><Check size={11} strokeWidth={3} />In use</span>
+          : <ChevronDown size={14} strokeWidth={2.2} className={`shrink-0 text-stone-300 transition-transform duration-150 ${open ? 'rotate-180' : ''}`} />}
+      </button>
+      {open && (
+        <div className="px-2 pb-2 flex flex-col gap-1.5" onClick={stop}>
+          {(sub != null || mark != null) && <div className="flex items-center gap-1.5 min-w-0">{mark}<span className="min-w-0 flex-1 text-[11px] leading-snug text-stone-500 tabular-nums">{sub}</span></div>}
+          <div className="flex flex-wrap items-center gap-1" data-lib-actions>
+            {onUse && !inUse && <button type="button" data-lib-use title={useTitle ?? 'Make it the one that comes by itself'} onClick={e => { stop(e); onUse(); }}
+              className={`${LIB_BTN} bg-[#ea580c] text-white hover:bg-[#c2410c]`}><Star size={12} strokeWidth={2.2} fill="#fff" />{useLabel}</button>}
+            {onUnuse && inUse && <button type="button" data-lib-unuse title={useTitle ?? 'Stop using it by itself'} onClick={e => { stop(e); onUnuse(); }}
+              className={`${LIB_BTN} bg-white text-stone-600 ring-1 ring-[#ddd6cb] hover:text-stone-900`}><Star size={12} strokeWidth={2} />Unmark</button>}
+            <button type="button" data-lib-edit title={editTitle ?? 'Edit'} onClick={e => { stop(e); onEdit(); }}
+              className={`${LIB_BTN} bg-white text-stone-700 ring-1 ring-[#ddd6cb] hover:text-stone-900 hover:ring-[#b8afa3]`}><Pencil size={12} strokeWidth={2} />Edit</button>
+            {onCopy && <button type="button" data-lib-copy title="Duplicate" onClick={e => { stop(e); onCopy(); }}
+              className={`${LIB_BTN} bg-white text-stone-700 ring-1 ring-[#ddd6cb] hover:text-stone-900 hover:ring-[#b8afa3]`}><Copy size={12} strokeWidth={2} />Copy</button>}
+            <span className="flex-1" />
+            {onDelete && <button type="button" data-lib-delete title={deleteTitle ?? 'Delete'} onClick={e => { stop(e); onDelete(); }}
+              className={`${LIB_BTN} text-stone-500 hover:text-red-600 hover:bg-red-50`}><Trash2 size={12} strokeWidth={2} />Delete</button>}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+/** Kart şeritlerindeki (Hinges · Drawers · Lift · Hang) İKİNCİL düğme: her şey kendiliğinden kurulduğu için "Adjust" isteğe bağlıdır — koyu dolgu
+ *  "sıradaki adım bu" gibi okunuyordu, şimdi sessiz çerçeve. */
+export const STRIP_QUIET = 'bg-white text-stone-600 ring-1 ring-[#ddd6cb] hover:text-stone-900 hover:ring-[#b8afa3]';
+/** Şeritte "tamam, yapacak bir şey yok" işareti. */
+export const StripDone = () => <span className="shrink-0 w-[16px] h-[16px] rounded-full bg-[#e7f6ec] text-[#15803d] ring-1 ring-[#b7e2c4] flex items-center justify-center" aria-hidden><Check size={10} strokeWidth={3.2} /></span>;
+/** RESİMLİ SEÇİM (yan yana kartlar: resim + ad; seçili = turuncu çerçeve). Yazıyı okumayan kullanıcı resimden seçer. */
+export function PicPick<T extends string>({ value, options, onPick, data, h = 40 }: { value: T; options: Array<{ v: T; label: string; title?: string; art: React.ReactNode }>; onPick: (v: T) => void; data?: string; h?: number }) {
+  return (
+    <div className="grid gap-1.5" style={{ gridTemplateColumns: `repeat(${options.length}, minmax(0, 1fr))` }} data-seg={data}>
+      {options.map(o => {
+        const on = o.v === value;
+        return (
+          <button key={o.v} type="button" data-seg-opt={o.v} aria-pressed={on} title={o.title ?? o.label} onClick={e => { stop(e); if (!on) onPick(o.v); }}
+            className={`flex flex-col items-center gap-1 rounded-[9px] px-1 pt-1 pb-1.5 transition-[box-shadow,background-color] duration-150 ${on ? 'bg-[#fff7f0] ring-[1.5px] ring-[#ea580c]' : 'bg-white ring-1 ring-[#e3ddd4] hover:ring-[#c4bcb0]'}`}>
+            <svg viewBox="0 0 56 40" height={h} aria-hidden>{o.art}</svg>
+            <span className={`text-[11px] font-semibold leading-none ${on ? 'text-[#9a3412]' : 'text-stone-700'}`}>{o.label}</span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+/** Hızlı gövde resimleri (56 × 40, önden): taban = düz · ayaklı · bazalı — arkalık (üstten kesit; ön altta) = yok · çakma · kanallı. */
+const QB_INK = '#6b6258', QB_FILL = '#efe9df', QB_ACC = '#ea580c';
+const qbBaseArt = (k: QuickBodyBase) => (
+  <>
+    <path d="M6 37h44" stroke="#b8afa3" strokeWidth={1.2} />
+    {k === 'plain' && <rect x={14} y={7} width={28} height={30} fill={QB_FILL} stroke={QB_INK} strokeWidth={1.4} />}
+    {k === 'legs' && <>
+      <rect x={14} y={5} width={28} height={25} fill={QB_FILL} stroke={QB_INK} strokeWidth={1.4} />
+      <path d="M18.5 30v7M37.5 30v7" stroke={QB_ACC} strokeWidth={3} strokeLinecap="round" />
+    </>}
+    {k === 'plinth' && <>
+      <path d="M14 5h28v32h-2.6v-7H16.6v7H14z" fill={QB_FILL} stroke={QB_INK} strokeWidth={1.4} strokeLinejoin="round" />
+      <rect x={16.6} y={30.6} width={22.8} height={6.4} fill={QB_ACC} opacity={0.85} />
+    </>}
+  </>
+);
+const qbBackArt = (k: 'none' | BackPlacement) => (
+  <>
+    <rect x={10} y={8} width={4.5} height={27} fill={QB_FILL} stroke={QB_INK} strokeWidth={1.2} /><rect x={41.5} y={8} width={4.5} height={27} fill={QB_FILL} stroke={QB_INK} strokeWidth={1.2} />
+    {k === 'none' && <path d="M14.5 8.6h27" stroke="#b8afa3" strokeWidth={1.2} strokeDasharray="2.5 2.5" />}
+    {k === 'outer' && <rect x={10} y={4.4} width={36} height={3.2} fill={QB_ACC} />}
+    {k === 'inner' && <rect x={12.4} y={11.5} width={31.2} height={3.2} fill={QB_ACC} />}
+    <text x={28} y={33} textAnchor="middle" fontSize={7} fontWeight={600} fill="#a39b91" fontFamily="Inter, system-ui, sans-serif">front</text>
+  </>
+);
 /* ───────────────────────────── HIZLI GÖVDE (Body) ─────────────────────────────
    Taban (Plain / Legs / Plinth), köşe birleşimleri, baza / ayak ölçüleri, arkalık. Onay → applyQuickBody. */
 const QB_BASE_ITEMS: SegItem[] = [
@@ -2017,27 +2139,18 @@ export function QuickBodyPanel({ shape, cfg, setCfg, busy, existingCount, onAppl
         primary={{ label: revise ? 'Rebuild' : 'Place body', onClick: onApply, enabled: !busy, title: revise ? 'Rebuild the body panels with these settings (Enter)' : 'Place the body panels (Enter)' }}
         secondary={{ label: 'Close', onClick: onExit, title: revise ? 'Close without rebuilding (Esc)' : 'Close Quick body without placing (Esc)' }}
         status={{ text: status, ready: !busy && !cyclic, title: statusTitle }}>
-        <CmdGroup title="1 · Carcass" desc="corner joints, top and bottom — click the picture · connectors: how the panels are joined">
-          {/* yüz seçimi değişince kayıt seçimi sıfırlanır (key) — açık şerit eski seçime ait kalmasın */}
-          <TopBottomBlock key={`${choice.top}-${choice.bottom}`} cfg={cfg} setCfg={setCfg} W={W} H={H} D={D} legsOn={legCount > 0} choice={choice}
-            choiceDisabled={noneWhy} onChoice={pickChoice} hint={hint} onHint={setHint} initialSel={openSlot} />
-          <div className="grid grid-cols-2 gap-x-1" style={QB_CELL_ROW}>
-            {num('Panel thickness', 't', cfg.thickness, v => setCfg({ thickness: v }), false, 1)}
-            <ReadCell label="Body size" title="Body width × height × depth (mm) — change it in Parameters">
-              <span className="whitespace-nowrap text-[11.5px] font-semibold text-stone-600 tabular-nums">{fmt1(W)} × {fmt1(H)} × {fmt1(D)}</span>{unitTxt('mm')}
-            </ReadCell>
-          </div>
-          <BodyConnectors shape={shape} cfg={cfg} setCfg={setCfg} revise={revise} />
-        </CmdGroup>
-        <CmdGroup title="2 · Base" desc={isPlinth ? 'sides reach the floor, bottom raised on a plinth' : isLegs ? 'raised on legs — the height includes them' : 'sits on the floor'}
-          right={<div style={{ width: 204 }}><Segmented height={22} items={QB_BASE_ITEMS} active={cfg.base} onPick={k => setBase(k as QuickBodyBase)} /></div>}>
+        {/* 1 · TABAN — ilk soru, resimle (Goker: "ilk temel seçenek sönük kalmasın"). Ölçülerden yalnız yükseklik açıkta; gerisi ince ayarda. */}
+        <CmdGroup title="1 · Base" desc={isPlinth ? 'sides reach the floor, bottom raised on a plinth' : isLegs ? 'raised on legs — the height includes them' : 'sits on the floor'}>
+          <PicPick data="qb-base" value={cfg.base} h={46} onPick={k => setBase(k)} options={QB_BASE_ITEMS.map(it => ({ v: it.key as QuickBodyBase, label: it.label, title: it.title, art: qbBaseArt(it.key as QuickBodyBase) }))} />
           {isPlinth && <>
-            <OptionNest label="Plinth" desc="kick panels under the raised bottom">
+            <div className="grid grid-cols-2 gap-x-1" style={QB_CELL_ROW}>
+              {legCount > 0
+                ? cell('Plinth height', 'ph', <><QbNum value={clampLegHeight(resolveLeg(cfg.legs.legModelId), cfg.plinth.height)} min={legHeightRange(resolveLeg(cfg.legs.legModelId))?.min ?? 1}
+                  max={legHeightRange(resolveLeg(cfg.legs.legModelId))?.max} onCommit={v => setPlinth({ height: clampLegHeight(resolveLeg(cfg.legs.legModelId), v) })} />{unitTxt('mm')}</>)
+                : num('Plinth height', 'ph', cfg.plinth.height, v => setPlinth({ height: v }), false, 1)}
+            </div>
+            <MoreFold id="qb-plinth" summary={`front ${fmt1(cfg.plinth.front)} · rear plinth ${cfg.plinth.rearPlinth ? fmt1(cfg.plinth.rear) : 'off'}`}>
               <div className="grid grid-cols-2 gap-x-1" style={QB_CELL_ROW}>
-                {legCount > 0
-                  ? cell('Plinth height', 'ph', <><QbNum value={clampLegHeight(resolveLeg(cfg.legs.legModelId), cfg.plinth.height)} min={legHeightRange(resolveLeg(cfg.legs.legModelId))?.min ?? 1}
-                    max={legHeightRange(resolveLeg(cfg.legs.legModelId))?.max} onCommit={v => setPlinth({ height: clampLegHeight(resolveLeg(cfg.legs.legModelId), v) })} />{unitTxt('mm')}</>)
-                  : num('Plinth height', 'ph', cfg.plinth.height, v => setPlinth({ height: v }), false, 1)}
                 {num('Front plinth setback', 'pf', cfg.plinth.front, v => setPlinth({ front: v }))}
                 {cell('Rear plinth', 'pr', <>
                   <span className="yago-unit pr-1">{cfg.plinth.rearPlinth ? 'on' : 'off'}</span>
@@ -2045,7 +2158,7 @@ export function QuickBodyPanel({ shape, cfg, setCfg, busy, existingCount, onAppl
                 </>)}
                 {num('Rear plinth inset', 'pri', cfg.plinth.rear, v => setPlinth({ rear: v }), !cfg.plinth.rearPlinth)}
               </div>
-            </OptionNest>
+            </MoreFold>
             <OptionNest label="Legs under the plinth" desc="optional — the plinth can carry the body alone" right={legsSwitch}>
               {legCount > 0 ? legsBlock : null}
             </OptionNest>
@@ -2053,11 +2166,11 @@ export function QuickBodyPanel({ shape, cfg, setCfg, busy, existingCount, onAppl
           {isLegs && <OptionNest label="Legs" desc="the leg (model + holes) and the leg layout (count + distances) are chosen separately">{legsBlock}</OptionNest>}
         </CmdGroup>
         {/* ARKALIK: tip başlıkta; arkalık kartıyla aynı kesit diyagramı, büyük */}
-        <CmdGroup title="3 · Back panel" desc={b.enabled ? (grooved ? `in a groove, set back from the ${backRefOf(cfg) ? BACK_REF_LABEL[backRefOf(cfg)!] : 'rear'}` : 'nailed on the rear edges') : 'no back panel'}
-          right={<div style={{ width: 206 }}><Segmented height={22} items={QB_BACK_ITEMS} active={backKey}
-            onPick={k => setBack(k === 'none' ? { enabled: false } : { enabled: true, placement: k as BackPlacement })} /></div>}>
+        <CmdGroup title="2 · Back panel" desc={b.enabled ? (grooved ? `in a groove, set back from the ${backRefOf(cfg) ? BACK_REF_LABEL[backRefOf(cfg)!] : 'rear'}` : 'nailed on the rear edges') : 'no back panel'}>
+          <PicPick data="qb-back" value={backKey} h={46} onPick={k => setBack(k === 'none' ? { enabled: false } : { enabled: true, placement: k as BackPlacement })}
+            options={QB_BACK_ITEMS.map(it => ({ v: it.key as 'none' | BackPlacement, label: it.label, title: it.title, art: qbBackArt(it.key as 'none' | BackPlacement) }))} />
           {b.enabled ? (
-            <div className="flex flex-col gap-1.5">
+            <MoreFold id="qb-back" summary={`${fmt1(b.thickness)} mm${grooved ? ` · set back ${fmt1(b.setback)}` : ''}`}>
               <div className="w-full flex" style={{ height: 196 }}>
                 <BackGrooveDiagram active={hint === 'bi' ? 'in' : hint && hint.startsWith('b') ? hint.slice(1) : null} grooved={grooved} t={b.thickness}
                   setback={grooved ? b.setback : 0} front={b.clear.front} rear={b.clear.back} depth={b.clear.depth} inset={b.inset} className="w-full h-full" />
@@ -2089,8 +2202,22 @@ export function QuickBodyPanel({ shape, cfg, setCfg, busy, existingCount, onAppl
                   </OptionNest>
                 );
               })}
-            </div>
+            </MoreFold>
           ) : null}
+        </CmdGroup>
+        {/* GÖVDE AYRINTISI kapalı başlar: yeni kullanıcı taban + arkalık seçip "Place body" der; birleşim / kayıt / kalınlık / bağlayıcı isteyene açılır. */}
+        <CmdGroup title="3 · Carcass" fold="qb-carcass" desc="corner joints, top and bottom — click the picture · connectors: how the panels are joined"
+          summary={`${fmt1(cfg.thickness)} mm · joints · traverses`}>
+          {/* yüz seçimi değişince kayıt seçimi sıfırlanır (key) — açık şerit eski seçime ait kalmasın */}
+          <TopBottomBlock key={`${choice.top}-${choice.bottom}`} cfg={cfg} setCfg={setCfg} W={W} H={H} D={D} legsOn={legCount > 0} choice={choice}
+            choiceDisabled={noneWhy} onChoice={pickChoice} hint={hint} onHint={setHint} initialSel={openSlot} />
+          <div className="grid grid-cols-2 gap-x-1" style={QB_CELL_ROW}>
+            {num('Panel thickness', 't', cfg.thickness, v => setCfg({ thickness: v }), false, 1)}
+            <ReadCell label="Body size" title="Body width × height × depth (mm) — change it in Parameters">
+              <span className="whitespace-nowrap text-[11.5px] font-semibold text-stone-600 tabular-nums">{fmt1(W)} × {fmt1(H)} × {fmt1(D)}</span>{unitTxt('mm')}
+            </ReadCell>
+          </div>
+          <BodyConnectors shape={shape} cfg={cfg} setCfg={setCfg} revise={revise} />
         </CmdGroup>
         {/* KÖŞE DOLABI (iki arka duvarlı gövde): arka köşe dikmeleri — plan görünüşünde seçilir */}
         {isCorner && (
@@ -5161,27 +5288,34 @@ export function AssemblyPanel({ drawerStep: DrawerStep, hingeStep: HingeStep, ha
           <CmdGroup title="Doors & layout" right={g.bay ? <CardAction compact icon={PenLine} label="Bay" data-bay-edit
             title="Inner-drawer bay — change the uprights, the filler or the number of drawers (the drawers are rebuilt)"
             onClick={() => { const d = bayDraftOf(g.id); if (d) useAppStore.getState().setBayDraft(d); }} /> : undefined} desc={`${g.placement === 'outer' ? 'over the reference panels' : 'between the reference panels'} · layout: ${splitMode === 'count' ? `divide ${splitScope} into equal pieces` : splitMode === 'spacing' ? `size of one piece in ${splitScope} — the count follows` : 'split at a divider or shelf — the gap follows that panel'}`}>
-          <div className="grid grid-cols-2 gap-x-1 mb-0.5" style={QB_CELL_ROW}>
-            {/* Montaj: arkalık kartı ve yerleştirme komutuyla aynı dil — iki seçenek görünür düğme (açılır liste değil). */}
-            <FieldBox label="Mount" title="Outer = over the reference panels, in front of them · Inner (inset) = between them, flush with their front">
-              <div className="flex-1 min-w-0">
-                <Segmented height={22} active={g.placement} onPick={k => { void setDoorPlacement(g.id, k as 'outer' | 'inner'); }} items={[
-                  { key: 'outer', label: 'Outer', title: 'Outer door — over the reference panels, in front of them' },
-                  { key: 'inner', label: 'Inner', title: 'Inner (inset) door — between the reference panels, flush with their front' },
-                ]} />
-              </div>
-            </FieldBox>
-            <FieldBox label="Thickness" title="Door thickness (mm)">
-              <input {...draftInput(`${g.id}:t`, String(g.thickness), raw => {
-                const v = parseNum(raw);
-                if (Number.isFinite(v)) void setDoorThickness(g.id, v);
-              })}
-                inputMode="decimal" style={{ ...FIELD_INPUT, width: 34, textAlign: 'right' }} />
-              {unitTxt('mm')}
-            </FieldBox>
-          </div>
+          {/* HAZIR DÜZENLER: en sık kurulan ön düzenler tek tıkla (çekmece + kapak dahil). İç çekmece bölmesinde yok (düzeni bölme kurar). */}
+          {!g.bay && <DoorPresetBar value={doorPresetOf(g)} onPick={k => applyDoorPreset(g.id, k)} />}
           </CmdGroup>
-          <div className="mt-1 mb-1"><SplitModeBar value={splitMode} onChange={pickSplitMode} /></div>
+          {/* MONTAJ · KALINLIK · BÖLME YÖNTEMİ: çoğu kapakta varsayılan kalır → kapalı katlama (varsayılandan saptıysa açık gelir). */}
+          <div className="mt-1.5 mb-1.5">
+            <MoreFold id="door-more" label="More options" summary={`${g.placement === 'outer' ? 'outer' : 'inner'} · ${fmt1(g.thickness)} mm`} force={g.placement !== 'outer' || splitMode !== 'count'}>
+              <div className="grid grid-cols-2 gap-x-1 mb-0.5" style={QB_CELL_ROW}>
+                {/* Montaj: arkalık kartı ve yerleştirme komutuyla aynı dil — iki seçenek görünür düğme (açılır liste değil). */}
+                <FieldBox label="Mount" title="Outer = over the reference panels, in front of them · Inner (inset) = between them, flush with their front">
+                  <div className="flex-1 min-w-0">
+                    <Segmented height={22} active={g.placement} onPick={k => { void setDoorPlacement(g.id, k as 'outer' | 'inner'); }} items={[
+                      { key: 'outer', label: 'Outer', title: 'Outer door — over the reference panels, in front of them' },
+                      { key: 'inner', label: 'Inner', title: 'Inner (inset) door — between the reference panels, flush with their front' },
+                    ]} />
+                  </div>
+                </FieldBox>
+                <FieldBox label="Thickness" title="Door thickness (mm)">
+                  <input {...draftInput(`${g.id}:t`, String(g.thickness), raw => {
+                    const v = parseNum(raw);
+                    if (Number.isFinite(v)) void setDoorThickness(g.id, v);
+                  })}
+                    inputMode="decimal" style={{ ...FIELD_INPUT, width: 34, textAlign: 'right' }} />
+                  {unitTxt('mm')}
+                </FieldBox>
+              </div>
+              <SplitModeBar value={splitMode} onChange={pickSplitMode} />
+            </MoreFold>
+          </div>
           <div className="grid gap-1 mb-2" data-door-layout style={{ gridTemplateColumns: 'minmax(0,1fr) minmax(0,1fr) auto', gridAutoRows: splitMode === 'count' ? '58px' : '32px' }}>
             {splitMode === 'count' && <>
               <SplitCard axis="u" value={rg.countOf('u')} title={rg.countTitle('u')} onChange={n => rg.setCount('u', n)} />
