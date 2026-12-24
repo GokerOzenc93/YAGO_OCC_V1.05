@@ -5526,27 +5526,27 @@ export const BackHangers: React.FC<{ shape: { id: string } }> = ({ shape }) => {
 /** KULPLAR (gövdenin grubunda, gövde-yerel): kulbu olan her kapağın / çekmece önünün DIŞ yüzünde kulp modeli — temsili ağ ya da içe aktarılan
  *  dosya (HingeService çözümü; delikleri motor keser). Kulp paneli açıkken üzerinde çalışılan kapağınki turuncu ve panellerin üstünde çizilir. */
 export const DoorHandles: React.FC<{ shape: { id: string } }> = ({ shape }) => {
-  const { doorGroups, handles, handleFit, accessoryLayers } = useStoreFields('doorGroups', 'handles', 'handleFit', 'accessoryLayers');
+  const { doorGroups, handles, accessoryLayers } = useStoreFields('doorGroups', 'handles', 'accessoryLayers');
   useStoreFields('shapes', 'handlePlaces', 'accessoryModels');   // çözüm bunlara bağlı
   const [, setTick] = useState(0);
   useEffect(() => onAccessoryGeometry(() => setTick(t => t + 1)), []);
   if (!handles.length || !doorGroups.some(g => g.shapeId === shape.id)) return null;
-  const picked = handleFit && handleFit.shapeId === shape.id ? `${handleFit.groupId}:${handleFit.pick}` : null;
   return (
     <>
-      {bodyHandles(shape.id).map(d => {
-        const h = d.handle; if (d.off || d.error || !h) return null;
+      {bodyHandles(shape.id).flatMap(d => {
+        const h = d.handle; if (d.error || !h) return [];
         const own = h.kind === 'model' && h.modelId ? accessoryGeometryNow(h.modelId) : null, geo = h.kind === 'model' ? own?.geo : handleRepMesh(h);
-        if (!geo) return null;
-        const on = picked === `${d.groupId}:${d.key}`, layer = accessoryLayers.find(l => l.id === h.layerId)?.color;
-        const m = new THREE.Matrix4().fromArray(handleMatrix(d));
-        if (own) m.multiply(handleModelMatrix(h, own.size));
-        return (
-          <mesh key={`${d.groupId}:${d.key}`} geometry={geo} matrix={m} matrixAutoUpdate={false} raycast={noRaycast} castShadow={!on} renderOrder={on ? XRAY_EDGE.order + 2 : 0}>
-            {on ? <meshStandardMaterial color="#f59e0b" roughness={0.45} metalness={0} side={THREE.DoubleSide} transparent opacity={0.92} depthTest={false} depthWrite={false} />
-              : <MetalMat kind="nickel" color={layer} side={THREE.DoubleSide} />}
-          </mesh>
-        );
+        if (!geo) return [];
+        const layer = accessoryLayers.find(l => l.id === h.layerId)?.color;
+        return d.spots.filter(sp => !sp.error).map(sp => {
+          const m = new THREE.Matrix4().fromArray(handleMatrix(d, sp));
+          if (own) m.multiply(handleModelMatrix(h, own.size));
+          return (
+            <mesh key={`${d.groupId}:${d.key}:${sp.point}`} geometry={geo} matrix={m} matrixAutoUpdate={false} raycast={noRaycast} castShadow>
+              <MetalMat kind="nickel" color={layer} side={THREE.DoubleSide} />
+            </mesh>
+          );
+        });
       })}
     </>
   );
@@ -6162,7 +6162,6 @@ const Scene: React.FC<{ /** tuvalin içine çizilecek ek katmanlar (CadApp verir
         if (st.hingeFit) { e.preventDefault(); st.setHingeFit(null); return; }
         if (st.liftFit) { e.preventDefault(); st.setLiftFit(null); return; }
         if (st.hangerFit) { e.preventDefault(); st.setHangerFit(null); return; }
-        if (st.handleFit) { e.preventDefault(); st.setHandleFit(null); return; }
         if (st.volumePickMode) { e.preventDefault(); st.setVolumePickMode(null); return; }
         if (st.doorPickMode) { e.preventDefault(); st.setDoorPickMode(false); return; }
         if (st.backPickMode) { e.preventDefault(); st.setBackPickMode(false); return; }

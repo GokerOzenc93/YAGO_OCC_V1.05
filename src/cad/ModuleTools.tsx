@@ -71,7 +71,7 @@ export const closeModMenu = () => { if (mget().menu) mset({ menu: null }); };
 
 /** Depo başka bir sahne işindeyken (panel / raf / kapak yerleşimi, panel araçları, çekmece atölyesi …) modül araçları ve sağ tık menüsü beklemede. */
 const appBusy = (a: AppState): boolean => !!(a.raycastMode || a.volumePickMode || a.doorPickMode || a.backPickMode || a.plinthPickMode || a.quickBodyMode || a.drawerEdit
-  || a.drawerFit || a.hingeFit || a.liftFit || a.hangerFit || a.handleFit || a.bayDraft || a.faceExtrudeMode || a.panelMoveMode || a.panelRotateMode || a.sceneExtrudePanelId
+  || a.drawerFit || a.hingeFit || a.liftFit || a.hangerFit || a.bayDraft || a.faceExtrudeMode || a.panelMoveMode || a.panelRotateMode || a.sceneExtrudePanelId
   || a.refIsolateId || a.doorRefPickGroupId || a.backRefPickGroupId || a.viewMode === ViewMode.RENDER);
 type DraftBusy = Pick<ReturnType<typeof useDraft.getState>, 'cmd' | 'planePick' | 'isolate' | 'session' | 'bodyPreview' | 'catPlacing' | 'activePlane'>;
 const draftBusy = (d: DraftBusy): boolean => !!(d.cmd || d.planePick || d.isolate || d.session || d.bodyPreview || d.catPlacing || d.activePlane !== 'ground');

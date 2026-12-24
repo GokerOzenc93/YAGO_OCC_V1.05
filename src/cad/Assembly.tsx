@@ -40,7 +40,7 @@ import {
   bayDraftOf, bayFill, baySideOn, bayFrameOf, bayLayout, drawerFrontsOf, hostLeafOf, normalizeBay, pickDrawerFront, placeDrawerBay, searchFold, solveDrawerFit, solveDrawerUnit,
   bayCarcass, bayDrawerDefault, bayDrawerEstimate, railIsInner, bayDrawerOf, bayPartRows, drawerSamplesNeeded, ensureDrawerSamples, railFixedBoxH, bayGap, RAIL_TYPE_LABEL as DRAWER_RAIL_LABEL, removeDrawerBay,
 } from './DrawerService';
-import { doorHandleMarks, doorHingeMarks } from './HingeService';
+import { doorHandleCells, doorHingeMarks, pickDoorHandlePoint } from './HingeService';
 import {
   round1, localBboxOf, type ExtrudeStep, type TransformStep, updateExtrudeStep, updateTransformStep, deleteExtrudeStep, deleteTransformStep,
   type Pt, type LegFifth, autoLegPoints, edgeRoles, polyExtent, rectPoly, toFacing, vmid, listen, type NotchEnd, type NotchFaceKey, type NotchOpts,
@@ -812,11 +812,6 @@ export function LibRow({ id, data, art, artW = 64, artH = 44, name, sub, title, 
     </div>
   );
 }
-/** Kart şeritlerindeki (Hinges · Drawers · Lift · Hang) İKİNCİL düğme: her şey kendiliğinden kurulduğu için "Adjust" isteğe bağlıdır — koyu dolgu
- *  "sıradaki adım bu" gibi okunuyordu, şimdi sessiz çerçeve. */
-export const STRIP_QUIET = 'bg-white text-stone-600 ring-1 ring-[#ddd6cb] hover:text-stone-900 hover:ring-[#b8afa3]';
-/** Şeritte "tamam, yapacak bir şey yok" işareti. */
-export const StripDone = () => <span className="shrink-0 w-[16px] h-[16px] rounded-full bg-[#e7f6ec] text-[#15803d] ring-1 ring-[#b7e2c4] flex items-center justify-center" aria-hidden><Check size={10} strokeWidth={3.2} /></span>;
 /** RESİMLİ SEÇİM (yan yana kartlar: resim + ad; seçili = turuncu çerçeve). Yazıyı okumayan kullanıcı resimden seçer. */
 export function PicPick<T extends string>({ value, options, onPick, data, h = 40 }: { value: T; options: Array<{ v: T; label: string; title?: string; art: React.ReactNode }>; onPick: (v: T) => void; data?: string; h?: number }) {
   return (
@@ -4389,7 +4384,7 @@ export function AssemblyPanel({ drawerStep: DrawerStep, hingeStep: HingeStep, ha
   /** Kapak kartının çekmece adımı (Accessories.DrawerDoorStep): şemayı sarar, kartın sağında çekmece panelini açar. Döngüsel içe aktarma olmasın diye dışarıdan verilir. */
   drawerStep?: React.ComponentType<{ group: DoorGroup; label?: string; children: React.ReactNode }>;
   /** Kapak kartının menteşe adımı (Hinges.HingeDoorStep): şemanın üstüne menteşe şeridini koyar, kartın sağında menteşe panelini açar. */
-  hingeStep?: React.ComponentType<{ group: DoorGroup; label?: string; children: React.ReactNode }>;
+  hingeStep?: React.ComponentType<{ group: DoorGroup; label?: string; leafIds?: string[]; children: React.ReactNode }>;
   /** Arkalık kartının askı adımı (Hinges.HangerBackStep): kartın başına "Hang" şeridini koyar, kartın sağında askı panelini açar. */
   hangerStep?: React.ComponentType<{ group: BackGroup; label?: string }>;
   /** İç çekmece sihirbazının 3B sahnesi (Accessories.BayStage). */
@@ -4420,17 +4415,11 @@ export function AssemblyPanel({ drawerStep: DrawerStep, hingeStep: HingeStep, ha
   }, [drawerFit, selectedDoorGroupId, selectedShapeId, doorGroups]);
   // Menteşe paneli de kapak kartının yanında açılır ("Hinges" şeridi): aynı koşullarda kapanır. Şemadaki menteşe noktaları kütüphaneye bağlı.
   const { hingeFit } = useStoreFields('hingeFit', 'hinges', 'hingeSets');
-  useStoreFields('handles', 'handlePlaces', 'accessoryModels');   // kapak şemasındaki kulp işaretleri bunlara bağlı
+  useStoreFields('handles', 'handlePlaces', 'accessoryModels');   // kapak şemasındaki kulplar ve kulp noktaları bunlara bağlı
   useEffect(() => {
     if (hingeFit && (selectedShapeId !== hingeFit.shapeId || !doorGroups.some(g => g.id === hingeFit.groupId) || (selectedDoorGroupId && selectedDoorGroupId !== hingeFit.groupId)))
       useAppStore.getState().setHingeFit(null);
   }, [hingeFit, selectedDoorGroupId, selectedShapeId, doorGroups]);
-  // Kulp paneli kapak kartının yanında açılır ("Handles" şeridi): gövde / kart değişince kapanır.
-  const { handleFit } = useStoreFields('handleFit');
-  useEffect(() => {
-    if (handleFit && (selectedShapeId !== handleFit.shapeId || !doorGroups.some(g => g.id === handleFit.groupId) || (selectedDoorGroupId && selectedDoorGroupId !== handleFit.groupId)))
-      useAppStore.getState().setHandleFit(null);
-  }, [handleFit, selectedDoorGroupId, selectedShapeId, doorGroups]);
   // Askı paneli arkalık kartının yanında açılır ("Hang" şeridi): gövde / kart değişince kapanır.
   const { hangerFit } = useStoreFields('hangerFit');
   useEffect(() => {
@@ -4450,6 +4439,13 @@ export function AssemblyPanel({ drawerStep: DrawerStep, hingeStep: HingeStep, ha
 
   // Şema bölge seçimi (düğüm id'leri): her tık bir seviye iner; üye/3B seçimiyle bağı YOK.
   const [doorNodeSel, setDoorNodeSel] = useState<NodeSel>(null);
+  // Kartta seçili kapaklar depoya yansır: "Handles" sekmesindeki "Selected fronts" bunu okur (şerit kapansa da seçim kalır).
+  useEffect(() => {
+    const g = doorNodeSel ? doorGroups.find(x => x.id === doorNodeSel.id) : undefined;
+    const ids = g ? [...new Set(leafIdsUnder(g.tree, doorNodeSel!.nodes.filter(id => !!findNode(g.tree, id))))] : [];
+    const cur = useAppStore.getState().doorLeafSel, next = g && ids.length ? { groupId: g.id, leafIds: ids } : null;
+    if (JSON.stringify(cur) !== JSON.stringify(next)) useAppStore.setState({ doorLeafSel: next });
+  }, [doorNodeSel, doorGroups]);
   const [doorSplitMode, setDoorSplitMode] = useState<{ id: string; mode: 'count' | 'spacing' } | null>(null);
   const [doorAddPick, setDoorAddPick] = useState<{ id: string; axis: 'u' | 'v' } | null>(null);
   // Arkalık kartı: şema bölge seçimi (Panel ref modu store'da: backRefPickGroupId).
@@ -5335,7 +5331,7 @@ export function AssemblyPanel({ drawerStep: DrawerStep, hingeStep: HingeStep, ha
           {(() => {
             // Çekmece kapaklarının üstünde rozet durur; rozete tık çekmece panelini açar / çekmeceyi seçer (DrawerStep), başka yere tık bölge seçer.
             const schem = (
-          <DoorSchematic group={g} selectedIndex={selIdx(g.memberVfIds)} selectedNodes={rg.picked} drawerPick={drawerPick} hingeMarks={doorHingeMarks(g)} handleMarks={doorHandleMarks(g)}
+          <DoorSchematic group={g} selectedIndex={selIdx(g.memberVfIds)} selectedNodes={rg.picked} drawerPick={drawerPick} hingeMarks={doorHingeMarks(g)} handleCells={doorHandleCells(g)} onHandlePoint={(key, pt) => pickDoorHandlePoint(g.id, key, pt as Parameters<typeof pickDoorHandlePoint>[2])}
             memberLabels={memberLabels(label, members, g.memberVfIds)} cuts={parent ? cutsActing(g, collectDoorCuts(parent, shapes, virtualFaces)) : []}
             nearPanels={nearPanels} addObstacles={addObstacles}
             refPick={refMode} onRefPick={rg.onRefPick} onSplitAtPanel={rg.onSplitAtPanel}
@@ -5355,7 +5351,7 @@ export function AssemblyPanel({ drawerStep: DrawerStep, hingeStep: HingeStep, ha
             );
             const withDrawers = DrawerStep ? <DrawerStep group={g} label={label}>{schem}</DrawerStep> : schem;
             // MENTEŞE: şemanın üstünde tek satırlık şerit (set · adet); "Details" kartın sağında menteşe panelini açar.
-            return HingeStep ? <HingeStep group={g} label={label}>{withDrawers}</HingeStep> : withDrawers;
+            return HingeStep ? <HingeStep group={g} label={label} leafIds={typeTargets}>{withDrawers}</HingeStep> : withDrawers;
           })()}
         </>;
       },

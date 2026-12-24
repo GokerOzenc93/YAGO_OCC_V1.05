@@ -1539,7 +1539,7 @@ export const memberTip = (head: string, m: Box4 & { poly?: Pt[] }, depth: number
   + ` — click: select the area, click again to go one level deeper (${depth} level${depth === 1 ? '' : 's'})`
   + ` · Shift/Ctrl+click: add another region · ${tail}`;
 /** Parça: kutu ya da açılı çokgen + no · W×H · tür; zincir pill'i yazıya biniyorsa W×H gizlenir. `extra` = açılım çizgisi. */
-export function MemberCell({ m, view, gid, on, inSel, lbl, tip, caption, fsT, pills, onPick, extra, badge, leafId, status }: {
+export function MemberCell({ m, view, gid, on, inSel, lbl, tip, caption, fsT, pills, onPick, extra, badge, leafId, status, labelUp }: {
   m: Box4 & { poly?: Pt[] }; view: SchemView; gid: string; on: boolean; inSel: boolean; lbl: string; tip: string; caption: string | null; fsT: number;
   pills: Pill[]; onPick: (additive: boolean) => void; extra?: (b: PxBox, pts: Pt[] | null) => React.ReactNode;
   /** Parçanın üstünde tıklanır rozet (tür yazısının yerinde, her zaman görünür) — çekmece kapağında "+ Drawer" / "✓ Rail 550". */
@@ -1547,6 +1547,7 @@ export function MemberCell({ m, view, gid, on, inSel, lbl, tip, caption, fsT, pi
   /** Parçanın şekline `data-leaf-shape` olarak yazılır: çekmece paneli yan görünüşü bu parçanın ekrandaki yerine hizalar. */
   leafId?: string;
   /** ipucunun başına eklenen durum satırı (çekmece: yerleşmiş / yok / sığmıyor) */ status?: string;
+  /** yazı bloğu ortadan yukarı alınır (ortada kulp noktası var) */ labelUp?: boolean;
 }) {
   const tipTxt = status ? `${status}\n${tip}` : tip;
   const b = view.box(m, PART_INSET), { x0, y0, x1, y1 } = b, w = x1 - x0, h = y1 - y0;
@@ -1563,7 +1564,8 @@ export function MemberCell({ m, view, gid, on, inSel, lbl, tip, caption, fsT, pi
   const lines = 1 + (showSize ? 1 : 0) + (showCap ? 1 : 0);
   // Rozet yazı bloğunun hemen altında; sığmıyorsa blok yukarı kayar (rozet parçanın içinde kalır).
   const blockH = (lines - 1) * lh + (bsz ? bGap + bsz.ph : 0);
-  const ty0 = capHit ? cy - lh : bsz ? Math.max(y0 + fsT * 0.7 + 2, cy - blockH / 2) : cy - ((lines - 1) * lh) / 2;
+  const up = labelUp && h > 96 ? Math.min(h * 0.2, 30) : 0;
+  const ty0 = capHit ? cy - lh : bsz ? Math.max(y0 + fsT * 0.7 + 2, cy - blockH / 2 - up) : cy - ((lines - 1) * lh) / 2 - up;
   const by = bsz ? Math.min(y1 - bsz.ph / 2 - 2, ty0 + (lines - 1) * lh + fsT * 0.5 + bGap + bsz.ph / 2) : 0;
   return (
     <g style={{ cursor: 'pointer' }} onClick={e => { stop(e); onPick(isAdditive(e)); }}>
@@ -1644,14 +1646,16 @@ const optOf = (side: DoorAlign, st: DoorAlign | null): OverlayOpt | null => (st 
 export function DoorSchematic({
   group, selectedIndex, selectedNodes, memberLabels, cuts, nearPanels, refPick, onEditSize, onToggleLock, onEditSplitGap, onEditEdgeGap, onEditLeaf,
   onEditLeafGap, onPathClick, onToggleHalfOverlay, onAlignJoint, onJointOverlay, onRefPick, onSplitAtPanel, onEdgeOverlay, addPick, onAddPick, onRemovePick,
-  addObstacles, onEditBegin, onEditCancel, drawerPick, hingeMarks, handleMarks,
+  addObstacles, onEditBegin, onEditCancel, drawerPick, hingeMarks, handleCells, onHandlePoint,
 }: {
   group: DoorGroup; selectedIndex: number; memberLabels: string[];
   /** MENTEŞELER (HingeService.doorHingeMarks): kapak (`yaprak:kanat`) → menteşeler; `f` = menteşe kenarı boyunca EKRANDAKİ yeri (düşey kenarda
    *  alttan, yatay kenarda soldan 0…1). Kapağın menteşe kenarında küçük nokta: turuncu dolu = frenli, içi boş = frensiz, kırmızı = yerleşmiyor. */
   hingeMarks?: Record<string, Array<{ f: number; soft: boolean; ok: boolean }>>;
-  /** KULPLAR (HingeService.doorHandleMarks): kapak (`yaprak:kanat`) → kulpun ekrandaki kutusu, kapağın sol-alt köşesinden 0…1. */
-  handleMarks?: Record<string, { x0: number; y0: number; x1: number; y1: number; ok: boolean }>;
+  /** KULPLAR (HingeService.doorHandleCells): kapak (`yaprak:kanat`) → takılı kulpların kutuları + yedi nokta, kapağın sol-alt köşesinden 0…1. */
+  handleCells?: Record<string, { n: number; marks: Array<{ x0: number; y0: number; x1: number; y1: number; ok: boolean }>; points: Array<{ id: string; x: number; y: number; on: boolean; open: boolean }> }>;
+  /** açık bir kulp noktasına tık: (yaprak:kanat, nokta) */
+  onHandlePoint?: (key: string, point: string) => void;
   /** ÇEKMECE ATAMA: tipi Drawer olan her kapağın üstünde rozet durur ("+ Drawer" boş · "✓ Rail 550" yerleşmiş); rozete tık `onPick` — ayrı kip yok,
    *  kapağın geri kalanı her zamanki gibi bölge seçer. `picked` = akışta seçili yapraklar (turuncu) · `placed` = yaprak → yerleşmiş çekmecenin kısa adı. */
   drawerPick?: {
@@ -1945,11 +1949,29 @@ export function DoorSchematic({
             const sib = members[m.leaf === 0 ? i + 1 : i - 1];
             hinge = sib && Math.min(sx(sib.u0), sx(sib.u1)) < b.x0 ? 'R' : 'L';
           } else if (m.leafCount === 2) hinge = 'T';
-          // kulp: kapağın üstünde küçük koyu çubuk (yeri kartın "Handles" şeridinden ayarlanır)
-          const hm = handleMarks?.[`${m.leafId}:${m.leaf}`], w = b.x1 - b.x0, h = b.y1 - b.y0;
-          const handle = hm && <rect x={b.x0 + hm.x0 * w - (Math.max(2.4, (hm.x1 - hm.x0) * w) - (hm.x1 - hm.x0) * w) / 2} y={b.y1 - hm.y1 * h - (Math.max(2.4, (hm.y1 - hm.y0) * h) - (hm.y1 - hm.y0) * h) / 2}
-            width={Math.max(2.4, (hm.x1 - hm.x0) * w)} height={Math.max(2.4, (hm.y1 - hm.y0) * h)} rx={1.2} fill={hm.ok ? '#57534e' : '#fecaca'} stroke={hm.ok ? '#292524' : '#dc2626'} strokeWidth={0.6}
-            style={{ pointerEvents: 'none' }} data-handle-mark={hm.ok ? 'ok' : 'bad'} />;
+          // KULP: takılı kulplar koyu çubuk; yedi nokta — açık olan halka (tık = kulp oraya), kapalı olan (menteşe tarafı) silik nokta
+          const hkey = `${m.leafId}:${m.leaf}`, hc = handleCells?.[hkey], w = b.x1 - b.x0, h = b.y1 - b.y0;
+          const pr = Math.max(2.8, Math.min(5, Math.min(w, h) / 13));
+          const handle = hc && <g data-handle-cell={hkey}>
+            {hc.points.map(pt => {
+              const cx = b.x0 + pt.x * w, cy = b.y1 - pt.y * h;
+              if (pt.on) return null;
+              if (!pt.open) return <circle key={pt.id} cx={cx} cy={cy} r={pr * 0.62} fill="none" stroke="#c9c1b5" strokeWidth={0.9} strokeDasharray="1.6 1.6" style={{ pointerEvents: 'none' }} data-handle-point={pt.id} data-state="closed" />;
+              return (
+                <g key={pt.id} className="yago-hpt" style={{ cursor: 'pointer' }} data-handle-point={pt.id} data-state="open" onClick={ev => { stop(ev); onHandlePoint?.(hkey, pt.id); }}>
+                  <title>Put the handle here</title>
+                  <circle cx={cx} cy={cy} r={Math.max(9, pr * 2)} fill="rgba(255,255,255,0.01)" />
+                  <circle className="yago-hpt-ring" cx={cx} cy={cy} r={pr} fill="#fff" stroke="#ea580c" strokeWidth={1.3} />
+                  <circle cx={cx} cy={cy} r={pr * 0.34} fill="#ea580c" style={{ pointerEvents: 'none' }} />
+                </g>
+              );
+            })}
+            {hc.marks.map((hm, k) => {
+              const mw = Math.max(3.4, (hm.x1 - hm.x0) * w), mh = Math.max(3.4, (hm.y1 - hm.y0) * h);
+              return <rect key={`hm${k}`} x={b.x0 + ((hm.x0 + hm.x1) / 2) * w - mw / 2} y={b.y1 - ((hm.y0 + hm.y1) / 2) * h - mh / 2} width={mw} height={mh} rx={1.7}
+                fill={hm.ok ? '#44403c' : '#fecaca'} stroke={hm.ok ? '#fff' : '#dc2626'} strokeWidth={0.9} style={{ pointerEvents: 'none', filter: 'drop-shadow(0 1px 1.5px rgba(40,30,20,0.35))' }} data-handle-mark={hm.ok ? 'ok' : 'bad'} />;
+            })}
+          </g>;
           if (m.type === 'drawer') return <>{drawerTray(b)}{handle}</>;
           const ins = 5, marks = hinge ? hingeMarks?.[`${m.leafId}:${m.leaf}`] : undefined, upright = hinge === 'L' || hinge === 'R';
           return hinge && <>
@@ -1968,7 +1990,7 @@ export function DoorSchematic({
           </>;
         };
         return (
-          <MemberCell key={`door-${i}`} m={m} view={view} gid={gid} on={on || dOn} inSel={selLeafIds.has(m.leafId)} lbl={lbl} fsT={fsT} pills={pills} extra={swing} leafId={m.leafId}
+          <MemberCell key={`door-${i}`} m={m} view={view} gid={gid} on={on || dOn} inSel={selLeafIds.has(m.leafId)} lbl={lbl} fsT={fsT} pills={pills} extra={swing} leafId={m.leafId} labelUp={!!handleCells?.[`${m.leafId}:${m.leaf}`]?.points.length}
             tip={memberTip(`Door ${lbl} · ${typeTxt}`, m, path.length, 'open the door\'s row below to edit it')}
             caption={m.type === 'fixed' ? DOOR_TYPE_LABEL[m.type] : null} onPick={add => { onPathClick(path, add); dp?.onLeaf?.(m.leafId, add); }}
             status={m.type !== 'drawer' ? undefined : bad ? `Drawer not placed — ${bad}` : done ? `Drawer fitted (${done})` : 'No drawer yet — Drawers › Details fits one'} />

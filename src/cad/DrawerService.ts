@@ -3015,29 +3015,6 @@ export async function placeDrawers(): Promise<{ placed: number; errors: string[]
   return { placed, errors };
 }
 
-/* TEK TIKLA ÇEKMECE (Goker, 24 Ara 2026 — "detail kısmından yan sayfaya girmesi insanların gözünü korkutuyor"): kapak kartındaki "Fit drawers"
-   düğmesi, bu karttaki HENÜZ ÇEKMECESİ OLMAYAN bütün çekmece kapaklarına kendiliğinden gelen rayı (yıldızlı → son kullanılan → ilk) ve o rayın
-   kasasını, panelden kurtaran başlangıç ölçüleriyle kurar — yan panel hiç açılmaz. Yan panel ("Adjust") yalnız farklı ray / kasa / ölçü isteyene
-   kalır. Sığmayan çekmece kurulmaz; kaç tanesinin sığmadığı döner (şerit "Adjust"e yönlendirir). */
-export async function fitDrawersQuick(shapeId: string, groupId: string, label?: string): Promise<{ placed: number; errors: string[]; unfit: number }> {
-  const none = { placed: 0, errors: [] as string[], unfit: 0 }, get = useAppStore.getState;
-  if (get().drawerFit || fitBusy || get().drawerSampleBusy) return none;
-  if (drawerSamplesNeeded()) await ensureDrawerSamples();
-  if (get().drawerFit || !shapeById(shapeId) || !get().doorGroups.some(g => g.id === groupId)) return none;
-  beginDrawerFit(shapeId, groupId, label);
-  get().patchDrawerFit({ quiet: true });
-  try {
-    // Seçilen rayın tipinde kasa yoksa (ör. metal yanaklı ray, yalnız ahşap kasa var) örneği eklenir; eksik alanlar dolar.
-    if (drawerSamplesNeeded()) await ensureDrawerSamples();
-    const fit = get().drawerFit; if (!fit?.quiet) return none;
-    const fronts = fitFrontsOf(fit), todo = fronts.filter(f => !f.unit);
-    if (!todo.length) return none;
-    takePicks(fit, fronts, todo.map(f => f.key), { ...refOf(todo[0]), single: todo.length === 1 });
-    const now = get().drawerFit!, unfit = solveDrawerFit(now).filter(x => x.dirty && !x.solve.ok).length;
-    const res = await placeDrawers();
-    return { ...res, unfit };
-  } finally { if (get().drawerFit?.quiet) get().setDrawerFit(null); }
-}
 
 /** BEKLEYEN AYARLARDAN VAZGEÇ: değişmiş çekmeceler yerleşmiş hallerine döner, henüz kurulmamış yeni çekmeceler kalkar (seçimden de çıkar). */
 export function discardDrawerFit(): void {

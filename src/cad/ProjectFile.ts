@@ -94,7 +94,7 @@ export async function quiesce(): Promise<void> {
     faceExtrudeSelectedFace: null, faceExtrudeRefCandidate: null, faceExtrudeCavityGroupId: null, faceExtrudePlinthId: null, panelMoveMode: false, panelMoveTargetPanelId: null,
     panelMoveAxis: null, panelRotateMode: false, panelRotateTargetPanelId: null, panelRotateAxis: null, raycastMode: false, raycastPendingVf: null, quickBodyMode: false,
     volumePickMode: null, volumePickGroupId: null, doorPickMode: false, backPickMode: false, plinthPickMode: false, doorRefPickGroupId: null, backRefPickGroupId: null,
-    showFaceRoles: false, drawerFit: null, hingeFit: null, liftFit: null, hangerFit: null, handleFit: null, bayDraft: null,
+    showFaceRoles: false, drawerFit: null, hingeFit: null, liftFit: null, hangerFit: null, bayDraft: null,
   });
   for (const b of useAppStore.getState().shapes) if (b.type !== 'panel') await whenRebuildIdle(b.id, 20000);
 }

@@ -5,8 +5,8 @@ import { create } from 'zustand';
 import { Line } from '@react-three/drei/core/Line';
 import { Html } from '@react-three/drei/web/Html';
 import { useThree, useFrame } from '@react-three/fiber';
-import { useAppStore, ViewMode, OrthoMode, SnapType, RT_EDGE, kickFrames, useChrome, PANEL_W, SPACE_W, MAT_W, CAT_W, PANEL_SLIDE, playPanelEntrance, type SceneToolStatus } from './store';
-import { useDraft, setSpaceOpen, setPanelOpen, setMatOpen, setCatOpen, setAids, cancelCommand, commandActive, SNAP_LABEL, type SnapKind } from './Draft';
+import { useAppStore, ViewMode, OrthoMode, SnapType, RT_EDGE, kickFrames, useChrome, PANEL_W, SPACE_W, MAT_W, CAT_W, HDL_W, PANEL_SLIDE, playPanelEntrance, type SceneToolStatus } from './store';
+import { useDraft, setSpaceOpen, setPanelOpen, setMatOpen, setCatOpen, setHdlOpen, setAids, cancelCommand, commandActive, SNAP_LABEL, type SnapKind } from './Draft';
 import { dimActive } from './Dim';
 import { SnapGlyph, PANEL_CSS, P, Section, DockBar, TIP_BOX, tipField } from './DraftView';
 import { Icon, type IconName, useAutoDispose, useLiveFrames } from './Ui';
@@ -2632,7 +2632,7 @@ function otherBusy(): boolean {
   if (d.cmd || d.planePick || dimActive() || (d.matOpen && !!useMats.getState().tool) || d.catPlacing) return true;
   const a = useAppStore.getState();
   return !!(a.panelMoveMode || a.panelRotateMode || a.faceExtrudeMode || a.raycastMode || a.volumePickMode || a.doorPickMode || a.backPickMode
-    || a.plinthPickMode || a.quickBodyMode || a.drawerEdit || a.focusId || a.drawerFit || a.hingeFit || a.liftFit || a.hangerFit || a.handleFit);
+    || a.plinthPickMode || a.quickBodyMode || a.drawerEdit || a.focusId || a.drawerFit || a.hingeFit || a.liftFit || a.hangerFit);
 }
 /* Klavye: modül yüklenirken pencereye YAKALAMA aşamasında bağlanır → komut satırının (Terminal) ve sahnenin dinleyicilerinden önce çalışır.
    Araç sürerken rakamlar dinamik girişe, Enter / Boşluk / Tab / Esc / C araca gider; F8 / F3 / F10 Terminal'de kalır (imleç kendini tazeler). */
@@ -4378,7 +4378,7 @@ const AngleGlyph: React.FC<{ corner: boolean }> = ({ corner }) => (
    Kenar çubuğunun yanına açılan paneller (çekmece · menteşe · kalkar · askı · iç çekmece sahnesi) açıkken sekmeler söner (o panellerin
    üstüne binmesin; yeri korunur — sahne kımıldamaz). Telefonda yuva ekranı kaplarsa sekmeler ekranın sağ kenarına yaslanır (aynada).
    İleride yeni yan panel eklemek = SIDE_TABS'a bir satır. Çekmece atölyesinde gizli (orada şerit atölyenin parçası). */
-type SideKey = 'edit' | 'space' | 'sketch' | 'materials' | 'catalog';
+type SideKey = 'edit' | 'space' | 'sketch' | 'materials' | 'catalog' | 'handles';
 const SIDE_TAB_W = 26;
 const SIDE_TABS: { key: SideKey; label: string; title: string; icon: React.ReactNode }[] = [
   { key: 'edit', label: 'Edit', title: 'Parameters, assembly and accessories',
@@ -4391,6 +4391,8 @@ const SIDE_TABS: { key: SideKey; label: string; title: string; icon: React.React
     icon: <><circle cx="8" cy="8" r="5.6" /><path d="M3.2 10.6c2.6-1.9 6.9-1.9 9.6 0" /><path d="M5.2 4.4c1.4 1.2 4.2 1.2 5.6 0" /></> },
   { key: 'catalog', label: 'Catalog', title: 'Module catalog — double-click a module, then click in the scene to place it',
     icon: <><path d="M2.6 2.8h10.8v10.4H2.6z" /><path d="M8 2.8v10.4M2.6 8h5.4" /><path d="M10.2 6.6v2.2M5.8 5v.9M5.8 10.2v.9" /></> },
+  { key: 'handles', label: 'Handles', title: 'Handle catalog — pick a handle, then put it on the scene, a module or the selected fronts',
+    icon: <><path d="M4.2 13V5.6a3.8 3.8 0 0 1 7.6 0V13" /><path d="M2.6 13h3.2M10.2 13h3.2" /></> },
 ];
 const SIDE_CSS = `
   @keyframes sdTabIn{0%{opacity:0;transform:translateX(-22px) scale(.92)}60%{opacity:1}100%{opacity:1;transform:none}}
@@ -4406,7 +4408,7 @@ const SIDE_CSS = `
     box-shadow:inset 0 1px 0 #fff,inset -1px 0 0 rgba(255,255,255,0.7),3px 6px 16px -8px rgba(40,30,20,0.32),1px 1px 3px rgba(40,30,20,0.07);
     animation:sdTabIn .7s cubic-bezier(0.22,1,0.36,1) backwards;
     transition:transform .5s cubic-bezier(0.34,1.56,0.64,1),box-shadow .3s ease,background .3s ease,border-color .3s ease}
-  .sd-tab:nth-child(3){animation-delay:.08s}.sd-tab:nth-child(4){animation-delay:.16s}.sd-tab:nth-child(5){animation-delay:.24s}.sd-tab:nth-child(6){animation-delay:.32s}.sd-tab:nth-child(7){animation-delay:.4s}
+  .sd-tab:nth-child(3){animation-delay:.08s}.sd-tab:nth-child(4){animation-delay:.16s}.sd-tab:nth-child(5){animation-delay:.24s}.sd-tab:nth-child(6){animation-delay:.32s}.sd-tab:nth-child(7){animation-delay:.4s}.sd-tab:nth-child(8){animation-delay:.48s}
   .sd-tab svg{width:13px;height:13px;flex-shrink:0;fill:none;stroke:currentColor;stroke-width:1.35;stroke-linecap:round;stroke-linejoin:round;color:#a39b91;
     transition:color .25s ease,transform .5s cubic-bezier(0.34,1.56,0.64,1)}
   .sd-tab span{writing-mode:vertical-rl;transform:rotate(180deg);font:620 9.5px ${UI_FONT};letter-spacing:0.24em;text-transform:uppercase;color:#6f675f;
@@ -4431,33 +4433,33 @@ const SIDE_CSS = `
 `;
 export const SideTabs: React.FC = () => {
   const sb = useAppStore(s => s.sidebarInset), win = useAppStore(s => !!s.drawerEdit), temp = useAppStore(s => !!s.tempBodyId);   // katalog modülü sahnede düzenleniyor: mekân aracı kapalı
-  const beside = useAppStore(s => !!s.drawerFit || !!s.hingeFit || !!s.liftFit || !!s.hangerFit || !!s.handleFit || !!s.bayDraft);
-  const space = useDraft(s => s.spaceOpen), sketch = useDraft(s => s.panelOpen), mat = useDraft(s => s.matOpen), cat = useDraft(s => s.catOpen);
+  const beside = useAppStore(s => !!s.drawerFit || !!s.hingeFit || !!s.liftFit || !!s.hangerFit || !!s.bayDraft);
+  const space = useDraft(s => s.spaceOpen), sketch = useDraft(s => s.panelOpen), mat = useDraft(s => s.matOpen), cat = useDraft(s => s.catOpen), hdl = useDraft(s => s.hdlOpen);
   const sketchCmd = useDraft(s => !!s.cmd), spaceBusy = useSpace(s => !!s.tool || !!s.move), matBusy = useMats(s => !!s.tool), catBusy = useDraft(s => s.catPlacing);
   const { bottom: chromeBottom, w: vw } = useChrome();
-  const open: SideKey | null = sb > 0 ? 'edit' : space ? 'space' : sketch ? 'sketch' : mat ? 'materials' : cat ? 'catalog' : null;
+  const open: SideKey | null = sb > 0 ? 'edit' : space ? 'space' : sketch ? 'sketch' : mat ? 'materials' : cat ? 'catalog' : hdl ? 'handles' : null;
   // Tek yuva: Space / Sketch / Materials açılınca sola yaslı şerit kapanır; şerit açılınca (sekme, gövdeye çift tık) onlar kapanır.
   // Çekmece atölyesinde dokunulmaz (Sketch orada atölyenin içinde, şerit atölyenin ayar sütunu).
-  const prev = useRef({ sb, space, sketch, mat, cat });
+  const prev = useRef({ sb, space, sketch, mat, cat, hdl });
   useEffect(() => {
     const p = prev.current;
-    prev.current = { sb, space, sketch, mat, cat };
+    prev.current = { sb, space, sketch, mat, cat, hdl };
     if (useAppStore.getState().drawerEdit) return;
-    if ((space && !p.space) || (sketch && !p.sketch) || (mat && !p.mat) || (cat && !p.cat)) { if (sb > 0) useAppStore.getState().requestSidebarClose(); return; }
-    if (sb > 0 && !(p.sb > 0)) { if (space) setSpaceOpen(false); if (sketch) setPanelOpen(false); if (mat) setMatOpen(false); if (cat) setCatOpen(false); }
-  }, [sb, space, sketch, mat, cat]);
+    if ((space && !p.space) || (sketch && !p.sketch) || (mat && !p.mat) || (cat && !p.cat) || (hdl && !p.hdl)) { if (sb > 0) useAppStore.getState().requestSidebarClose(); return; }
+    if (sb > 0 && !(p.sb > 0)) { if (space) setSpaceOpen(false); if (sketch) setPanelOpen(false); if (mat) setMatOpen(false); if (cat) setCatOpen(false); if (hdl) setHdlOpen(false); }
+  }, [sb, space, sketch, mat, cat, hdl]);
   if (win) return null;
-  const left = open === 'edit' ? sb : open === 'space' ? SPACE_W : open === 'materials' ? MAT_W : open === 'catalog' ? CAT_W : open ? PANEL_W : 0;
+  const left = open === 'edit' ? sb : open === 'space' ? SPACE_W : open === 'materials' ? MAT_W : open === 'catalog' ? CAT_W : open === 'handles' ? HDL_W : open ? PANEL_W : 0;
   const cover = left + SIDE_TAB_W > vw;
-  const shut = (k: SideKey) => { if (k === 'space') setSpaceOpen(false); else if (k === 'sketch') setPanelOpen(false); else if (k === 'materials') setMatOpen(false); else if (k === 'catalog') setCatOpen(false); };
+  const shut = (k: SideKey) => { if (k === 'space') setSpaceOpen(false); else if (k === 'sketch') setPanelOpen(false); else if (k === 'materials') setMatOpen(false); else if (k === 'catalog') setCatOpen(false); else if (k === 'handles') setHdlOpen(false); };
   const click = (k: SideKey) => {
     const st = useAppStore.getState();
     if (k === open) {
       if (k === 'edit') st.requestSidebarClose(); else shut(k);
       return;
     }
-    if (k === 'edit') { setSpaceOpen(false); setPanelOpen(false); setMatOpen(false); setCatOpen(false); st.requestSidebarOpen(); }
-    else { if (sb > 0) st.requestSidebarClose(); if (k === 'space') setSpaceOpen(true); else if (k === 'sketch') setPanelOpen(true); else if (k === 'materials') setMatOpen(true); else setCatOpen(true); }
+    if (k === 'edit') { setSpaceOpen(false); setPanelOpen(false); setMatOpen(false); setCatOpen(false); setHdlOpen(false); st.requestSidebarOpen(); }
+    else { if (sb > 0) st.requestSidebarClose(); if (k === 'space') setSpaceOpen(true); else if (k === 'sketch') setPanelOpen(true); else if (k === 'materials') setMatOpen(true); else if (k === 'catalog') setCatOpen(true); else setHdlOpen(true); }
   };
   return (
     <div data-side-tabs="" className={`sd-tabs${cover ? ' cover' : ''}${beside && open === 'edit' ? ' off' : ''}`}

@@ -7,8 +7,8 @@ import { loadAccessoryLibrary } from './AccessoryService';
 import { seedConnectorSample } from './ConnectorService';
 import Scene from './Scene';
 import { AssemblyPanel } from './Assembly';
-import { AccessoriesPanel, DrawerDoorStep, BayStage, NotchStage, DrawerWorkshopBar } from './Accessories';
-import { HangerBackStep, HingeDoorStep } from './Hinges';
+import { AccessoriesPanel, DrawerDoorStep, BayStage, NotchStage, DrawerWorkshopBar, HandleEditor } from './Accessories';
+import { HandlesDock, HangerBackStep, HingeDoorStep } from './Hinges';
 import { DraftViewport, DrawingPanel } from './DraftView';
 import { SpacePanel, SideTabs } from './Space';
 import { MaterialsPanel } from './Materials';
@@ -132,6 +132,7 @@ export default function CadApp({ job, onExit }: { job: DocJob; onExit: () => voi
           <DrawingPanel />
           <MaterialsPanel />
           <CatalogDock />
+          <HandlesDock Editor={HandleEditor} />
           <SideTabs />
           {/* Sağ tık menüsü: imlecin çevresine dağılan yuvarlak düğmeler (modül: taşı · döndür · kopyala · noktadan noktaya · ölçü …). */}
           <ModuleRadialMenu />

@@ -15,14 +15,16 @@ import { createPortal } from 'react-dom';
 import * as THREE from 'three';
 import { Canvas } from '@react-three/fiber';
 import { OrbitControls } from '@react-three/drei/core/OrbitControls';
-import { AlertTriangle, ArrowLeft, BookOpen, Check, ChevronRight, Lock, Minus, MoveHorizontal, MoveVertical, Pencil, Pin, Plus, RotateCcw, Star, Trash2, Unlock, X } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, BookOpen, Check, ChevronRight, Copy, Lock, Minus, MoveHorizontal, MoveVertical, Pencil, Pin, Plus, RotateCcw, Star, Trash2, Unlock, X } from 'lucide-react';
 import {
-  type BackGroup, type DoorGroup, type GapSpec, type Handle, type HandleCat, type HandleFit, type HandleHole, type HandlePlace, type HandleRule, type Hanger, type HangerBackHole, type HangerCut, type HangerFit, type HangerKind, type HangerXRef, type Hinge, type HingeFit, type HingeHoles, type HingeKind, type HingeLayoutMode, type HingePlate, type HingeRange, type HingeSet, type Lift, type LiftFit,
+  type BackGroup, type DoorGroup, type GapSpec, type Handle, type HandleCat, type HandleHole, type Hanger, type HangerBackHole, type HangerCut, type HangerFit, type HangerKind, type HangerXRef, type Hinge, type HingeFit, type HingeHoles, type HingeKind, type HingeLayoutMode, type HingePlate, type HingeRange, type HingeSet, type Lift, type LiftFit,
   type LiftHingeMode, type LiftHole, type LiftKind, useAppStore, useStoreFields,
 } from './store';
 import { Icon, UI_FONT, useEscapeOwner, EditorBar, NavLevel  } from './Ui';
-import { useChrome } from './store';
-import { CardAction, LibRow, PicPick, QbNum, QbSection, QbSwitch, STRIP_QUIET, StripDone, unitTxt } from './Assembly';
+import { HDL_W, PANEL_SLIDE, playPanelEntrance, useChrome } from './store';
+import { setHdlOpen, useDraft } from './Draft';
+import { DockBar, P, PANEL_CSS } from './DraftView';
+import { CardAction, LibRow, PicPick, QbNum, QbSection, QbSwitch, unitTxt } from './Assembly';
 import { fmt1, parseNum, stop } from './PanelSchematics';
 import { MetalMat, type MetalKind } from './Scene';
 import { round1, cloneJson as clone } from './Geometry';
@@ -37,11 +39,11 @@ import {
   setDoorHingeDev, setDoorHingeEnd, setDoorHingeGap, setDoorHingeKind, setDoorHingeMode, setDoorHingeModel, setDoorHingeOff, setDoorHingeSet, setDoorHingeSoft, softDefault,
   LIFT_BRANDS, LIFT_HINGE_LABEL, LIFT_HOLE_MAX, liftSided, LIFT_KINDS, LIFT_KIND_LABEL, LIFT_KIND_SUB, type LiftDoor, defaultLiftFor, deleteLift, duplicateLift, groupLifts, liftDoorType, liftSummary, liftTotals, liftTrust, LIFT_TRUST_TITLE,
   liftUseCount, liftWithKind, newLift, openLiftPanel, resetDoorLift, saveLift, setDefaultLift, setDoorLiftCount, setDoorLiftHinge, setDoorLiftModel, setDoorLiftOff, setDoorLiftSide,
-  HANDLE_CATS, HANDLE_CAT_LABEL, HANDLE_CAT_SUB, HANDLE_HOLE_MAX, HANDLE_PICKS, HANDLE_PICK_LABEL, HANDLE_PICK_SUB, type HandleDoor, type HandlePick, type HandleStep, handlePickOf, defaultHandle, defaultHandlePlace, deleteHandle, deleteHandlePlace, duplicateHandle, duplicateHandlePlace,
-  groupHandles, handleHolesAbs, handlePlaceUseCount, handleRuleAt, handleSpot, handleSummary, handleTotals, handleUseCount, handleWithKind, handleWithShape, newHandle, newHandlePlace, openHandlePanel,
-  resetDoorHandle, saveHandle, saveHandlePlace, setDefaultHandle, setDefaultHandlePlace, setDoorHandleModel, setDoorHandleOff, setDoorHandleRule, setGroupHandle,
+  HANDLE_CATS, HANDLE_CAT_LABEL, HANDLE_HOLE_MAX, HANDLE_PICKS, HANDLE_PICK_LABEL, HANDLE_PICK_SUB, HANDLE_SCOPES, HANDLE_SCOPE_LABEL, HANDLE_SCOPE_SUB, type HandleDoor, type HandlePick, type HandleScope, type HandleStep,
+  applyHandle, bodyHandles, defaultHandle, deleteHandle, duplicateHandle, groupHandles, handleHolesAbs, handleModelMatrix, handlePickOf, handlePlaceOf, handleRepMesh, handleScopeCount, handleSummary, handleWithKind, handleWithShape, newHandle,
+  saveHandle, saveHandleRule, setDoorHandleCount, setGroupHandleAll,
 } from './HingeService';
-import { pruneUnusedAccessoryModels } from './AccessoryService';
+import { accessoryGeometryNow, deleteAccessoryModel, onAccessoryGeometry } from './AccessoryService';
 import {
   HANGER_BRANDS, HANGER_HOLE_MAX, HANGER_KINDS, HANGER_KIND_LABEL, HANGER_KIND_SUB, HANGER_SPOTS, HANGER_SPOT_LABEL, HANGER_TRUST_TITLE, type BackHangers, defaultHanger, deleteHanger, duplicateHanger,
   groupHangers, hangerSpotOn, hangerSummary, hangerTotals, hangerTrust, hangerUseCount, hangerWithKind, newHanger, openHangerPanel, saveHanger, setBackHanger, setBackHangerSpot, setDefaultHanger,
@@ -978,7 +980,7 @@ function HingePanel({ fit, open }: { fit: HingeFit; open: boolean }) {
 }
 /** KAPAK KARTININ MENTEŞE ADIMI: şemanın üstünde tek satırlık şerit (set · adet · frenli · uyarı) + "Hinges" düğmesi; düğme kartın SAĞINDAN
  *  menteşe panelini açar. Menteşeler kapakla birlikte varsayılan setten kendiliğinden gelir — panel yalnız değiştirmek / ayrıntı vermek içindir. */
-export function HingeDoorStep({ group, label, children }: { group: DoorGroup; label?: string; children: React.ReactNode }) {
+export function HingeDoorStep({ group, label, leafIds, children }: { group: DoorGroup; label?: string; /** kartta seçili bölgenin yaprakları (kulp sayısı onlara yazılır) */ leafIds?: string[]; children: React.ReactNode }) {
   const { hingeFit, hingeSets } = useStoreFields('hingeFit', 'hingeSets');
   useStoreFields('shapes', 'hinges', 'doorGroups');
   const fit = hingeFit?.groupId === group.id ? hingeFit : null;
@@ -997,7 +999,6 @@ export function HingeDoorStep({ group, label, children }: { group: DoorGroup; la
         <div className={`mb-1.5 h-[34px] rounded-[9px] pl-2 pr-1 flex items-center gap-2 transition-shadow ${fit ? 'bg-[#fff7f0] ring-[1.5px] ring-[#ea580c]' : 'bg-white ring-1 ring-[#e3ddd4]'}`} data-hinge-bar={group.id}>
           <Icon name="hinge" size={16} className="shrink-0 text-stone-600" />
           <span className="yago-section shrink-0">Hinges</span>
-          {group.hingeSetId !== null && !!set && totals.n > 0 && bad === 0 && <StripDone />}
           <span className="min-w-0 flex-1 truncate text-[11.5px] text-stone-700 tabular-nums" data-hinge-bar-text
             title={group.hingeSetId === null ? 'These doors get no hinges' : `Set: ${set?.name ?? 'none'}${isDef ? ' (default)' : ''}`}>
             {group.hingeSetId === null ? <span className="text-stone-400">none on these doors</span> : !set ? <span className="text-red-700">no hinge set yet</span> : <>
@@ -1008,13 +1009,13 @@ export function HingeDoorStep({ group, label, children }: { group: DoorGroup; la
           {bad > 0 && <span className="shrink-0 h-[20px] px-1.5 rounded-full bg-red-50 text-red-700 text-[10.5px] font-semibold flex items-center" title="Some hinges cannot be placed — open Hinges to see why" data-hinge-bar-bad>! {bad}</span>}
           <button type="button" data-hinge-open aria-pressed={!!fit} onClick={e => { stop(e); if (fit) useAppStore.getState().setHingeFit(null); else openHingePanel(group, label); }}
             title={fit ? 'Close the hinge panel' : 'Open the hinge panel beside this card: choose the set, or change the hinges door by door'}
-            className={`shrink-0 h-[26px] pl-2.5 pr-1.5 rounded-[7px] flex items-center gap-0.5 text-[11.5px] font-semibold transition-colors ${fit ? 'bg-[#ea580c] text-white' : STRIP_QUIET}`}>
-            {fit ? 'Close' : 'Adjust'}<ChevronRight size={13} strokeWidth={2.4} className={fit ? 'rotate-180' : ''} />
+            className={`shrink-0 h-[26px] pl-2.5 pr-1.5 rounded-[7px] flex items-center gap-0.5 text-[11.5px] font-semibold transition-colors ${fit ? 'bg-[#ea580c] text-white' : 'bg-[#6b6258] text-white hover:bg-[#5c544b]'}`}>
+            {fit ? 'Close' : 'Details'}<ChevronRight size={13} strokeWidth={2.4} className={fit ? 'rotate-180' : ''} />
           </button>
         </div>
       )}
       <LiftDoorBar group={group} label={label} />
-      <HandleDoorBar group={group} label={label} />
+      <HandleDoorRow group={group} leafIds={leafIds} />
       {children}
       {shown && createPortal(<HingePanel fit={shown} open={!!fit} />, document.body)}
     </>
@@ -1481,8 +1482,8 @@ function LiftDoorBar({ group, label }: { group: DoorGroup; label?: string }) {
         {totals.bad > 0 && <span className="shrink-0 h-[20px] px-1.5 rounded-full bg-red-50 text-red-700 text-[10.5px] font-semibold flex items-center" title="Open Details to see what does not fit" data-lift-bar-bad>! {totals.bad}</span>}
         <button type="button" data-lift-open aria-pressed={!!fit} onClick={e => { stop(e); if (fit) useAppStore.getState().setLiftFit(null); else openLiftPanel(group, label); }}
           title={fit ? 'Close the lift panel' : 'Open the lift panel beside this card: system, how many, which side, hinges'}
-          className={`shrink-0 h-[26px] pl-2.5 pr-1.5 rounded-[7px] flex items-center gap-0.5 text-[11.5px] font-semibold transition-colors ${fit ? 'bg-[#ea580c] text-white' : STRIP_QUIET}`}>
-          {fit ? 'Close' : 'Adjust'}<ChevronRight size={13} strokeWidth={2.4} className={fit ? 'rotate-180' : ''} />
+          className={`shrink-0 h-[26px] pl-2.5 pr-1.5 rounded-[7px] flex items-center gap-0.5 text-[11.5px] font-semibold transition-colors ${fit ? 'bg-[#ea580c] text-white' : 'bg-[#6b6258] text-white hover:bg-[#5c544b]'}`}>
+          {fit ? 'Close' : 'Details'}<ChevronRight size={13} strokeWidth={2.4} className={fit ? 'rotate-180' : ''} />
         </button>
       </div>
       {shown && createPortal(<LiftPanel fit={shown} open={!!fit} />, document.body)}
@@ -1802,8 +1803,8 @@ export function HangerBackStep({ group, label }: { group: BackGroup; label?: str
         {on && totals.bad > 0 && <span className="shrink-0 h-[20px] px-1.5 rounded-full bg-red-50 text-red-700 text-[10.5px] font-semibold flex items-center" title="Open Details to see what does not fit" data-hanger-bar-bad>! {totals.bad}</span>}
         <button type="button" data-hanger-open aria-pressed={!!fit} onClick={e => { stop(e); if (fit) useAppStore.getState().setHangerFit(null); else openHangerPanel(group, label); }}
           title={fit ? 'Close the hanger panel' : on ? 'Open the hanger panel beside this card: hanger, corners, slide' : 'Hang this cabinet: the default hanger goes into the two top corners, and the hanger panel opens beside this card'}
-          className={`shrink-0 h-[26px] pl-2.5 pr-1.5 rounded-[7px] flex items-center gap-0.5 text-[11.5px] font-semibold transition-colors ${fit ? 'bg-[#ea580c] text-white' : STRIP_QUIET}`}>
-          {fit ? 'Close' : on ? 'Adjust' : 'Hang'}<ChevronRight size={13} strokeWidth={2.4} className={fit ? 'rotate-180' : ''} />
+          className={`shrink-0 h-[26px] pl-2.5 pr-1.5 rounded-[7px] flex items-center gap-0.5 text-[11.5px] font-semibold transition-colors ${fit ? 'bg-[#ea580c] text-white' : 'bg-[#6b6258] text-white hover:bg-[#5c544b]'}`}>
+          {fit ? 'Close' : on ? 'Details' : 'Hang'}<ChevronRight size={13} strokeWidth={2.4} className={fit ? 'rotate-180' : ''} />
         </button>
       </div>
       {shown && createPortal(<HangerPanel fit={shown} open={!!fit} />, document.body)}
@@ -1812,13 +1813,13 @@ export function HangerBackStep({ group, label }: { group: BackGroup; label?: str
 }
 
 // ═════════════════════════════════════════ KULPLAR ═════════════════════════════════════════
-/* Üç yer (menteşeyle aynı düzen; çekirdek HingeService › KULPLAR):
-   1) Accessories › Handles — KULP (model + kapaktaki delikler; düzenleyici Accessories.HandleEditor, 3B sahneli) ve aynı sayfada YER ŞABLONLARI
-      (kapak tipine göre kulp kapağın neresinde durur; kulptan bağımsız kayıt).
-   2) Kapak kartı — "Handles" şeridi (kulp · adet) + kartın SAĞINDAN açılan panel: kart için kulp + şablon, kapak kapak kulp / yer.
-   3) Panelde kapak resmi CANLIDIR: kulp resimde sürüklenir, bırakılınca kenardan / uçtan mesafeler ona göre yazılır. Kulp hep menteşenin
-      karşı kenarına göre ölçülür (menteşe kenarı resimde koyu çizgi). */
-/** Kulp resmi (liste satırı · seçim kartı): kapak parçası + kulp. */
+/* İki yer (çekirdek HingeService › KULPLAR):
+   1) "Handles" sekmesi (sol yuva; Space · Materials · Catalog gibi) — KULP KATALOĞU: küçük resimli kartlar; kart seçilir, altta "Put it on …"
+      düğmeleriyle seçili kapaklara / modüle / alt dolaplara / üst dolaplara / bütün sahneye takılır. Yeni kulp, model yükleme (DWG · STL …),
+      delikler ve kenar payları da buradadır (düzenleyici Accessories.HandleEditor — 3B sahneli).
+   2) Kapak kartı — "Handles" satırı (kulp adı · kaç tane: 0 · 1 · 2 · bütün noktalar) + kapağın ÖNDEN GÖRÜNÜŞÜNDE yedi nokta: açık noktaya tık
+      = kulp oraya (PanelSchematics.DoorSchematic çizer). */
+/** Kulp resmi (yeni kulp tipi seçimi · model yüklenmemiş kart): kapak parçası + kulp. */
 export function HandleArt({ pick, className = 'w-full h-full' }: { pick: HandlePick; className?: string }) {
   return (
     <svg viewBox="0 0 56 40" className={className}>
@@ -1830,21 +1831,6 @@ export function HandleArt({ pick, className = 'w-full h-full' }: { pick: HandleP
     </svg>
   );
 }
-/** Şablon kuralının resmi: örnek kapak (kapı dik · kalkar / çekmece yatık), menteşe kenarı koyu, kulp turuncu. */
-const RULE_DOOR: Record<HandleCat, { w: number; h: number; free: HandleDoor['free'] }> = { door: { w: 400, h: 640, free: 'R' }, flap: { w: 640, h: 380, free: 'B' }, drawer: { w: 640, h: 240, free: 'T' } };
-export function HandleRuleArt({ rule, cat, className = 'w-full h-full' }: { rule: HandleRule; cat: HandleCat; className?: string }) {
-  const D = RULE_DOOR[cat], at = rule.at === 'auto' ? (cat === 'door' ? 'a' : 'm') : rule.at, s = handleSpot(D.free, { ...rule, edgeGap: Math.min(rule.edgeGap, 160), endGap: Math.min(rule.endGap, 220) }, at, D.w, D.h, 128, 16);
-  const k = Math.min(48 / D.w, 34 / D.h), dw = D.w * k, dh = D.h * k, x0 = (56 - dw) / 2, y0 = (40 - dh) / 2, X = (mm: number) => x0 + mm * k, Y = (mm: number) => y0 + dh - mm * k;
-  return (
-    <svg viewBox="0 0 56 40" className={className} data-handle-rule-art={cat}>
-      <rect x={x0} y={y0} width={dw} height={dh} rx={1} fill={HC.door} stroke={HC.line} strokeWidth={0.9} />
-      {cat === 'door' && <path d={`M${x0} ${y0 + 3}v${dh - 6}`} stroke={HC.ink} strokeWidth={1.8} />}
-      {cat === 'flap' && <path d={`M${x0 + 3} ${y0}h${dw - 6}`} stroke={HC.ink} strokeWidth={1.8} />}
-      <rect x={X(s.cx - s.ex / 2)} y={Y(s.cy + s.ey / 2)} width={Math.max(2.2, s.ex * k)} height={Math.max(2.2, s.ey * k)} rx={1.1} fill={HC.soft} />
-    </svg>
-  );
-}
-/** Yan yana seçim düğmeleri (iki–dört seçenek, tek satır). */
 function Pills<T extends string>({ value, options, onPick, data }: { value: T; options: Array<[T, string, string?]>; onPick: (v: T) => void; data: string }) {
   return (
     <div className={options.length > 3 ? 'grid grid-cols-2 gap-1' : 'flex gap-1'} data-handle-pills={data}>
@@ -1855,34 +1841,52 @@ function Pills<T extends string>({ value, options, onPick, data }: { value: T; o
     </div>
   );
 }
-/** YER KURALI ayarları (şablon düzenleyicisi + kapak paneli): dik / yatık · kenarda / ortada + kenardan mesafe · üstte / ortada / altta + uçtan mesafe.
- *  Etiketler serbest kenarın ekrandaki yerine göre yazılır (yanda ise uçlar üst / alt, üstte / altta ise sol / sağ). */
-function HandleRuleControls({ rule, free, cat, onChange }: { rule: HandleRule; free: HandleDoor['free']; cat: HandleCat; onChange: (p: Partial<HandleRule>) => void }) {
-  const side = free === 'L' || free === 'R', edge = cat === 'drawer' ? 'top edge' : 'edge opposite the hinges';
-  const ends: Array<['a' | 'm' | 'b' | 'auto', string, string?]> = side
-    ? [['a', 'Top'], ['m', 'Middle'], ['b', 'Bottom'], ...(cat === 'door' ? [['auto', 'Auto', 'By the height from the floor: top on base cabinets, bottom on wall cabinets, middle on tall doors'] as ['auto', string, string]] : [])]
-    : [['a', 'Left'], ['m', 'Middle'], ['b', 'Right']];
-  const atNow = !side && rule.at === 'auto' ? 'm' : rule.at;
-  return (
-    <div className="flex flex-col gap-1.5" data-handle-rule={cat}>
-      <div><div className={`${PANEL_LABEL} pb-0.5`}>Handle</div>
-        <Pills data="orient" value={rule.orient} onPick={v => onChange({ orient: v })} options={[['v', 'Upright', 'The handle stands upright'], ['h', 'Lying', 'The handle lies flat']]} /></div>
-      <div><div className={`${PANEL_LABEL} pb-0.5`}>{side ? 'Side to side' : 'Up and down'}</div>
-        <div className="flex flex-col gap-1">
-          <Pills data="near" value={rule.near} onPick={v => onChange({ near: v })} options={[['edge', 'At the edge', `Near the ${edge}`], ['middle', 'Centred', 'In the middle of the door']]} />
-          {rule.near === 'edge' && <Cell label="From the edge" title={`From the ${edge} of the door to the nearest side of the handle (mm)`}><Mm value={rule.edgeGap} min={0} max={3000} onCommit={v => onChange({ edgeGap: round1(v) })} /></Cell>}
-        </div></div>
-      <div><div className={`${PANEL_LABEL} pb-0.5`}>{side ? 'Up and down' : 'Side to side'}</div>
-        <div className="flex flex-col gap-1">
-          <Pills data="at" value={atNow} onPick={v => onChange({ at: v })} options={ends} />
-          {atNow !== 'm' && <Cell label={atNow === 'auto' ? 'From the top / bottom' : `From the ${ends.find(e => e[0] === atNow)![1].toLowerCase()}`} title="From that end of the door to the nearest end of the handle (mm)">
-            <Mm value={rule.endGap} min={0} max={3000} onCommit={v => onChange({ endGap: round1(v) })} /></Cell>}
-        </div></div>
-    </div>
-  );
+/* ───────── KATALOG RESMİ: kulpun kendi geometrisinden küçük gölgeli görünüş (ressam sıralaması; kulp başına bir kez çizilir) ───────── */
+const _thumbs = new Map<string, string>();
+function handleThumbUrl(h: Handle): string | null {
+  const own = h.kind === 'model' ? (h.modelId ? accessoryGeometryNow(h.modelId) : null) : null, geo = h.kind === 'model' ? own?.geo : handleRepMesh(h);
+  if (!geo) return null;
+  const key = JSON.stringify([h.kind, h.shape, h.size, h.modelId, h.out, !!h.flip, !!h.swap]), hit = _thumbs.get(key);
+  if (hit) return hit;
+  const pos = geo.getAttribute('position') as THREE.BufferAttribute | undefined; if (!pos) return null;
+  const idx = geo.getIndex(), nTri = Math.floor((idx ? idx.count : pos.count) / 3), step = Math.max(1, Math.ceil(nTri / 30000)), M = own ? handleModelMatrix(h, own.size) : null;
+  // bakış: önden, biraz sağdan ve üstten (kulp çerçevesi: x boy · y en · z kapaktan dışarı)
+  const a = 0.5, b = 0.42, R = new THREE.Vector3(Math.cos(a), 0, -Math.sin(a)), V = new THREE.Vector3(Math.sin(a) * Math.cos(b), Math.sin(b), Math.cos(a) * Math.cos(b)), U = new THREE.Vector3().crossVectors(V, R);
+  const Lg = new THREE.Vector3().copy(V).addScaledVector(U, 0.7).addScaledVector(R, -0.35).normalize();
+  const tris: Array<[number, number, number, number, number, number, number, number]> = [], p = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()], e1 = new THREE.Vector3(), e2 = new THREE.Vector3();
+  let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+  for (let t = 0; t < nTri; t += step) {
+    for (let k = 0; k < 3; k++) { p[k].fromBufferAttribute(pos, idx ? idx.getX(t * 3 + k) : t * 3 + k); if (M) p[k].applyMatrix4(M); }
+    const n = e1.subVectors(p[1], p[0]).cross(e2.subVectors(p[2], p[0]));
+    if (n.lengthSq() < 1e-12) continue;
+    n.normalize(); if (n.dot(V) < 0) n.negate();
+    const q = p.map(v => [v.dot(R), v.dot(U)]), depth = (p[0].dot(V) + p[1].dot(V) + p[2].dot(V)) / 3;
+    for (const [x, y] of q) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+    tris.push([q[0][0], q[0][1], q[1][0], q[1][1], q[2][0], q[2][1], depth, 0.42 + 0.58 * Math.max(0, n.dot(Lg))]);
+  }
+  if (!tris.length || typeof document === 'undefined') return null;
+  const W = 192, H = 112, pad = 14, s = Math.min((W - 2 * pad) / Math.max(1e-3, x1 - x0), (H - 2 * pad) / Math.max(1e-3, y1 - y0));
+  const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+  const ctx = cv.getContext('2d'); if (!ctx) return null;
+  const X = (x: number) => W / 2 + (x - (x0 + x1) / 2) * s, Y = (y: number) => H / 2 - (y - (y0 + y1) / 2) * s;
+  tris.sort((m, n) => m[6] - n[6]);
+  ctx.lineWidth = 0.7; ctx.lineJoin = 'round';
+  for (const t of tris) {
+    const c = `rgb(${Math.round(176 * t[7] + 30)},${Math.round(180 * t[7] + 30)},${Math.round(186 * t[7] + 32)})`;
+    ctx.fillStyle = c; ctx.strokeStyle = c;
+    ctx.beginPath(); ctx.moveTo(X(t[0]), Y(t[1])); ctx.lineTo(X(t[2]), Y(t[3])); ctx.lineTo(X(t[4]), Y(t[5])); ctx.closePath(); ctx.fill(); ctx.stroke();
+  }
+  const url = cv.toDataURL('image/png');
+  _thumbs.set(key, url);
+  return url;
+}
+/** Katalog kartının resmi; model henüz yüklenmediyse çizim. */
+function HandleThumb({ handle }: { handle: Handle }) {
+  const url = handleThumbUrl(handle);
+  return url ? <img src={url} alt="" draggable={false} className="w-full h-full object-contain select-none" data-handle-thumb /> : <HandleArt pick={handlePickOf(handle)} />;
 }
 
-/* ───────── Accessories › Handles ───────── */
+/* ───────── "Handles" sekmesi ───────── */
 /** Sık kullanılan delik aksları (mm). */
 const HANDLE_SPANS = [64, 96, 128, 160, 192, 224, 256, 320];
 /** DELİK SATIRLARI: 1. delik kulpun ORTASINDAN (boyunca · enine), sonraki delikler 1. DELİKTEN ölçülür. */
@@ -1921,16 +1925,11 @@ function HandleHoleRows({ holes, onChange, hint, onHint }: { holes: HandleHole[]
 /** ADIMIN AYARLARI (Accessories.HandleEditor'ın kılavuz sütununda, 3B sahnenin yanında). `slots` = kendi modelinde dosya yükleme + duruş (sahne
  *  altyapısıyla birlikte düzenleyicide). */
 export function HandleStepBody({ step, draft, setDraft, hint, onHint, slots }: { step: HandleStep; draft: Handle; setDraft: (h: Handle) => void; hint: string | null; onHint: (id: string | null) => void; slots: React.ReactNode }) {
-  const [more, setMore] = useState(false);
   const set = (p: Partial<Handle>) => setDraft({ ...draft, ...p }), pick = handlePickOf(draft), sz = draft.size;
   const setSize = (i: 0 | 1 | 2, v: number) => { const n: [number, number, number] = [...sz]; n[i] = round1(v); if (draft.shape === 'knob' && i < 2) { n[0] = round1(v); n[1] = round1(v); } set({ size: n }); };
   if (step === 'type') return (
     <div className="flex flex-col gap-1.5">
-      <KindGrid tag="handle" kinds={HANDLE_PICKS} value={pick} label={HANDLE_PICK_LABEL} sub={HANDLE_PICK_SUB} art={k => <HandleArt pick={k} />}
-        onPick={k => setDraft(k === 'model' ? handleWithKind(draft, 'model') : handleWithShape(handleWithKind(draft, 'rep'), k))} />
-      <DefaultMoreRow tag="handle" on={!!draft.isDefault} onToggle={() => set({ isDefault: !draft.isDefault })} title="Comes by itself — doors and drawer fronts with no handle chosen get this one. With no starred handle, doors start without handles"
-        trust={null} more={more} onMore={() => setMore(v => !v)} />
-      {more && <div className="grid grid-cols-2 gap-1">{textCell('Brand', draft.brand, v => set({ brand: v }))}{textCell('Code', draft.code, v => set({ code: v }))}</div>}
+      {/* önce asıl iş (ölçü ya da dosya); tip değişimi altta */}
       {draft.kind === 'rep' ? (
         <div className="grid grid-cols-3 gap-1" data-handle-sizes>
           <Cell letter="L" label={draft.shape === 'knob' ? 'Ø' : 'Length'} k="L" hint={hint} onHint={onHint} title={draft.shape === 'knob' ? 'Diameter of the knob (mm)' : 'Length of the handle, end to end (mm)'}><QbNum value={sz[0]} min={4} w={40} onCommit={v => setSize(0, v)} /></Cell>
@@ -1938,6 +1937,10 @@ export function HandleStepBody({ step, draft, setDraft, hint, onHint, slots }: {
           <Cell letter="P" label="Stands out" k="P" hint={hint} onHint={onHint} title="How far the handle stands out from the door (mm)"><QbNum value={sz[2]} min={2} w={40} onCommit={v => setSize(2, v)} /></Cell>
         </div>
       ) : slots}
+      <div className="grid grid-cols-2 gap-1">{textCell('Brand', draft.brand, v => set({ brand: v }))}{textCell('Code', draft.code, v => set({ code: v }))}</div>
+      <div className={`${PANEL_LABEL} pt-1`}>Type</div>
+      <KindGrid tag="handle" kinds={HANDLE_PICKS} value={pick} label={HANDLE_PICK_LABEL} sub={HANDLE_PICK_SUB} art={k => <HandleArt pick={k} />}
+        onPick={k => setDraft(k === 'model' ? handleWithKind(draft, 'model') : handleWithShape(handleWithKind(draft, 'rep'), k))} />
     </div>
   );
   const holes = draft.holes, span = holes.length === 2 && holes[1].y === 0 && holes[0].y === 0 ? Math.abs(holes[1].x) : 0;
@@ -1954,235 +1957,196 @@ export function HandleStepBody({ step, draft, setDraft, hint, onHint, slots }: {
     </div>
   );
 }
-/** YER ŞABLONU düzenleyicisi: üç kapak tipi alt alta — solda canlı resim, sağda ayarlar. */
-function HandlePlaceEditor({ draft, setDraft, onSave, onCancel }: { draft: HandlePlace; setDraft: (p: HandlePlace) => void; onSave: () => void; onCancel: () => void }) {
-  const setRule = (cat: HandleCat, p: Partial<HandleRule>) => setDraft({ ...draft, rules: { ...draft.rules, [cat]: { ...draft.rules[cat], ...p } } });
-  return (
-    <div className="px-1.5 pt-1.5 pb-2 flex flex-col gap-1.5" style={{ fontFamily: UI_FONT }} data-handle-place-editor>
-      <EditorBar kind="Handle position" name={draft.name} placeholder="Handle position" onName={v => setDraft({ ...draft, name: v })} draft={draft} nameData="handle-place-name" onSave={onSave} onDiscard={onCancel} />
-      {HANDLE_CATS.map(cat => (
-        <QbSection key={cat} title={HANDLE_CAT_LABEL[cat]} sub={HANDLE_CAT_SUB[cat]}>
-          <div className="flex gap-2 items-start" data-handle-place-cat={cat}>
-            <div className="shrink-0 rounded-[9px] bg-[#fbfaf7] ring-1 ring-[#efebe4] p-1" style={{ width: 132, height: 104 }}><HandleRuleArt rule={draft.rules[cat]} cat={cat} /></div>
-            <div className="min-w-0 flex-1"><HandleRuleControls rule={draft.rules[cat]} free={RULE_DOOR[cat].free} cat={cat} onChange={p => setRule(cat, p)} /></div>
-          </div>
-        </QbSection>
-      ))}
-    </div>
-  );
-}
 /** Düzenleyici dışarıdan verilir (Accessories.HandleEditor — 3B sahneli; sahne altyapısı orada, döngüsel içe aktarma olmasın). */
-export type HandleEditorProps = { draft: Handle; setDraft: (h: Handle) => void; onSave: () => void; onCancel: () => void };
-export function HandlesPanel({ Editor, keepModels }: { Editor: React.ComponentType<HandleEditorProps>; /** açık ayak / bağlayıcı taslaklarının modelleri (silinmez) */ keepModels: string[] }) {
-  const { handles, handlePlaces, doorGroups, accessoryModels } = useStoreFields('handles', 'handlePlaces', 'doorGroups', 'accessoryModels');
-  const [draft, setDraft] = useState<Handle | null>(null), [place, setPlace] = useState<HandlePlace | null>(null), [picking, setPicking] = useState(false);
-  const close = async () => { setDraft(null); setPicking(false); await pruneUnusedAccessoryModels(keepModels); };
-  const save = async () => { if (!draft) return; await saveHandle({ ...draft, name: draft.name.trim() || HANDLE_PICK_LABEL[handlePickOf(draft)] }); await close(); };
-  if (draft) return <Editor draft={draft} setDraft={setDraft} onSave={() => void save()} onCancel={() => void close()} />;
-  if (place) return <HandlePlaceEditor draft={place} setDraft={setPlace} onSave={() => { void saveHandlePlace({ ...place, name: place.name.trim() || 'Handle position' }); setPlace(null); }} onCancel={() => setPlace(null)} />;
-  const showKinds = picking || !handles.length, defPlace = defaultHandlePlace({ handlePlaces });
+export type HandleEditorProps = { draft: Handle; setDraft: (h: Handle) => void; onSave: () => void };
+const HDL_ICON = <svg viewBox="0 0 16 16" width={15} height={15} fill="none" stroke="currentColor" strokeWidth={1.4} strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M4.2 13V5.6a3.8 3.8 0 0 1 7.6 0V13" /><path d="M2.6 13h3.2M10.2 13h3.2" /></svg>;
+const HDL_CSS = `
+  .hd-card{position:relative;min-width:0;padding:5px 5px 6px;border:none;border-radius:10px;background:#fff;box-shadow:0 0 0 1px #e3ddd4;cursor:pointer;display:flex;flex-direction:column;gap:3px;
+    transition:box-shadow .15s ease,background .15s ease,transform .15s ease}
+  .hd-card:hover{box-shadow:0 0 0 1px #c4bcb0,0 2px 6px -2px rgba(40,30,20,.18)}
+  .hd-card.on{background:#fffaf5;box-shadow:0 0 0 2px #ea580c,0 3px 10px -4px rgba(234,88,12,.45)}
+  .hd-card .hd-pic{height:62px;border-radius:7px;background:linear-gradient(180deg,#fbfaf7,#f1ede6);display:flex;align-items:center;justify-content:center;overflow:hidden}
+  .hd-card .hd-name{font:600 11px ${UI_FONT};color:#44403c;line-height:1.2;text-align:center;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .hd-card.on .hd-name{color:#9a3412}
+  .hd-card .hd-tag{position:absolute;top:8px;left:8px;height:15px;padding:0 5px;border-radius:99px;background:#ea580c;color:#fff;font:700 8.5px ${UI_FONT};letter-spacing:.06em;text-transform:uppercase;display:flex;align-items:center}
+  .hd-card .hd-n{position:absolute;top:8px;right:8px;height:15px;min-width:15px;padding:0 4px;border-radius:99px;background:#57534e;color:#fff;font:700 9px ${UI_FONT};display:flex;align-items:center;justify-content:center}
+  .hd-put{height:34px;padding:0 9px 0 11px;border:none;border-radius:8px;background:#fff;box-shadow:0 0 0 1px #ddd6cc;cursor:pointer;display:flex;align-items:center;gap:6px;min-width:0;
+    font:600 12px ${UI_FONT};color:#44403c;transition:box-shadow .15s ease,background .15s ease,color .15s ease}
+  .hd-put:hover:not(:disabled){box-shadow:0 0 0 1.5px #ea580c;color:#9a3412;background:#fffaf5}
+  .hd-put:disabled{cursor:default;color:#b8b0a6;background:#f6f3ee;box-shadow:0 0 0 1px #ebe6df}
+  .hd-put.pri{background:#6b6258;color:#fff;box-shadow:none}
+  .hd-put.pri:hover:not(:disabled){background:#5c544b;color:#fff;box-shadow:none}
+  .hd-put.pri:disabled{background:#d6d0c7;color:#fff}
+  .hd-put.ok{background:#e7f6ec;color:#15803d;box-shadow:0 0 0 1.5px #86cf9f}
+  .hd-put b{margin-left:auto;font:700 11px ${UI_FONT};font-variant-numeric:tabular-nums;opacity:.75}
+`;
+/** KULP KATALOĞU (sol yuvanın "Handles" sekmesi). */
+export function HandlesDock({ Editor }: { Editor: React.ComponentType<HandleEditorProps> }) {
+  const open = useDraft(s => s.hdlOpen), drawer = useAppStore(s => !!s.drawerEdit), chromeBottom = useChrome().bottom;
+  const { handles, handlePlaces, doorGroups, shapes, accessoryModels } = useStoreFields('handles', 'handlePlaces', 'doorGroups', 'shapes', 'accessoryModels');
+  useStoreFields('selectedShapeId', 'selectedDoorGroupId', 'doorLeafSel');   // kapsam sayıları bunlara bağlı
+  const [sel, setSel] = useState<string | null | undefined>(undefined), [draft, setDraft] = useState<Handle | null>(null), [picking, setPicking] = useState(false);
+  const [done, setDone] = useState<HandleScope | null>(null), [, setTick] = useState(0);
+  const rootRef = useRef<HTMLDivElement>(null), was = useRef(open), orig = useRef<string | null>(null);
+  useEffect(() => onAccessoryGeometry(() => setTick(t => t + 1)), []);
+  useEffect(() => { if (open && !was.current) playPanelEntrance(rootRef.current); if (!open) setPicking(false); was.current = open; }, [open]);
+  useEffect(() => { if (drawer && open) setHdlOpen(false); }, [drawer, open]);
+  useEffect(() => { if (!done) return; const t = window.setTimeout(() => setDone(null), 1400); return () => window.clearTimeout(t); }, [done]);
+  // kulp başına kaç tane takılı (kartın köşesindeki sayı)
+  const used = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const id of new Set(doorGroups.map(g => g.shapeId))) for (const d of bodyHandles(id)) if (d.handle && d.spots.length) m.set(d.handle.id, (m.get(d.handle.id) ?? 0) + d.spots.length);
+    return m;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [doorGroups, shapes, handles, handlePlaces, accessoryModels]);
+  if (drawer) return null;
+  const scene = defaultHandle({ handles }), cur = sel === undefined ? scene ?? handles[0] ?? null : sel === null ? null : handles.find(h => h.id === sel) ?? null;
+  const place = handlePlaceOf({ handlePlaces });
+  /** Kullanılmayan modeli siler (yalnız bu kulpunkini: başka düzenleyicilerin taslaklarına dokunmaz). */
+  const dropModel = async (modelId: string | null | undefined) => {
+    const st = useAppStore.getState();
+    if (modelId && !st.handles.some(h => h.modelId === modelId) && !st.legModels.some(l => l.parts.some(p => p.modelId === modelId)) && !st.connectors.some(c => c.parts.some(p => p.modelId === modelId))) await deleteAccessoryModel(modelId);
+  };
+  const edit = (h: Handle) => { orig.current = handles.find(x => x.id === h.id)?.modelId ?? null; setPicking(false); setDraft(h); };
+  const save = async () => {
+    if (!draft) return;
+    const d = draft; await saveHandle({ ...d, name: d.name.trim() || HANDLE_PICK_LABEL[handlePickOf(d)] });
+    setDraft(null); setSel(d.id);
+    if (orig.current !== d.modelId) await dropModel(orig.current);
+  };
+  const cancel = async () => { const d = draft; setDraft(null); if (d && d.modelId !== orig.current) await dropModel(d.modelId); };
+  const remove = async (h: Handle) => { await deleteHandle(h.id); setSel(undefined); await dropModel(h.modelId); };
+  const put = async (scope: HandleScope) => { await applyHandle(scope, cur?.id ?? null); setDone(scope); };
+  const canSave = !!draft && (draft.kind !== 'model' || !!draft.modelId);
+  const card = (h: Handle | null) => {
+    const on = (cur?.id ?? null) === (h?.id ?? null) && (h !== null || sel === null), n = h ? used.get(h.id) ?? 0 : 0;
+    return (
+      <button key={h?.id ?? 'none'} type="button" className={`hd-card${on ? ' on' : ''}`} aria-pressed={on} data-handle-card={h?.id ?? 'none'} onClick={() => setSel(h?.id ?? null)} onDoubleClick={() => { if (h) edit(clone(h)); }}
+        title={h ? `${h.name} — ${handleSummary(h, accessoryModels)}${n ? ` · ${n} in the scene` : ''}\nDouble-click to edit` : 'No handle — take the handles off'}>
+        <span className="hd-pic">{h ? <HandleThumb handle={h} /> : <svg viewBox="0 0 56 40" className="w-full h-full"><rect x={14} y={8} width={28} height={24} rx={2} fill="none" stroke="#cfc7bb" strokeWidth={1.2} strokeDasharray="3 2.5" /><path d="M20 28L36 12" stroke="#cfc7bb" strokeWidth={1.4} strokeLinecap="round" /></svg>}</span>
+        <span className="hd-name">{h ? h.name : 'No handle'}</span>
+        {h && scene?.id === h.id && <span className="hd-tag" title="The handle of the scene: new doors get it by themselves">Scene</span>}
+        {n > 0 && <span className="hd-n" title={`${n} of these in the scene`}>{n}</span>}
+      </button>
+    );
+  };
+  const rule = (cat: HandleCat) => {
+    const r = place.rules[cat];
+    return (
+      <div key={cat} className="flex flex-col gap-1" data-handle-rule={cat}>
+        <div className={PANEL_LABEL}>{HANDLE_CAT_LABEL[cat]}</div>
+        {cat === 'door' && <Pills data={`orient-${cat}`} value={r.orient} onPick={v => void saveHandleRule(cat, { orient: v })}
+          options={[['auto', 'Auto', 'Upright at the side of the door, lying at its top / bottom middle'], ['v', 'Upright', 'Always standing upright'], ['h', 'Lying', 'Always lying flat']]} />}
+        <div className="grid grid-cols-2 gap-1">
+          <Cell label="From the side" title="From the left / right edge of the front to the nearest side of the handle (mm)"><Mm value={r.edgeGap} min={0} max={3000} onCommit={v => void saveHandleRule(cat, { edgeGap: round1(v) })} /></Cell>
+          <Cell label="Top / bottom" title="From the top / bottom edge of the front to the nearest side of the handle (mm)"><Mm value={r.endGap} min={0} max={3000} onCommit={v => void saveHandleRule(cat, { endGap: round1(v) })} /></Cell>
+        </div>
+      </div>
+    );
+  };
+  const body = draft ? (
+    <div className="flex-1 min-h-0 flex flex-col" data-handle-editor data-editor-scope>
+      <Editor draft={draft} setDraft={setDraft} onSave={() => void save()} />
+    </div>
+  ) : picking || !handles.length ? (
+    <div className="bone-skin custom-scrollbar flex-1 min-h-0 overflow-y-auto flex flex-col gap-1.5" data-handle-new>
+      <div className="shrink-0"><QbSection title="New handle" sub="choose how it starts">
+        <KindGrid tag="handle" kinds={HANDLE_PICKS} value={null} label={HANDLE_PICK_LABEL} sub={HANDLE_PICK_SUB} art={k => <HandleArt pick={k} />} onPick={k => edit(k === 'model' ? newHandle('model') : newHandle('rep', k))} />
+      </QbSection></div>
+    </div>
+  ) : (
+    <>
+      <div className="bone-skin custom-scrollbar flex-1 min-h-0 overflow-y-auto flex flex-col gap-2" data-handle-list>
+        <div className="shrink-0 grid grid-cols-3 gap-1.5 px-0.5 pt-0.5" data-handle-grid>{card(null)}{handles.map(card)}</div>
+        <div className="shrink-0"><QbSection title="Distance from the edges" sub="for every handle">
+          <div className="flex flex-col gap-2">{HANDLE_CATS.map(rule)}</div>
+        </QbSection></div>
+        <div className="shrink-0 px-1 pb-1 text-[10.5px] leading-snug text-stone-500">Where the handle sits and how many (0 · 1 · 2) is chosen on the door card: open Doors &amp; drawers in Edit and click a point on the front view.</div>
+      </div>
+      {/* SEÇİLİ KULP: ad + düzenle / kopyala / sil, altında "nereye takılsın" düğmeleri (hep görünür) */}
+      <div className="shrink-0 border-t border-[#e3dcd1] bg-[#f6f3ee] px-2 pt-2 pb-2.5 flex flex-col gap-1.5" style={{ fontFamily: UI_FONT }} data-handle-put={cur?.id ?? 'none'}>
+        <div className="flex items-center gap-1.5 min-w-0">
+          <span className="min-w-0 flex-1">
+            <span className="block truncate text-[12.5px] font-semibold text-stone-800" data-handle-cur>{cur ? cur.name : 'No handle'}</span>
+            <span className="block truncate text-[10.5px] text-stone-500 tabular-nums">{cur ? handleSummary(cur, accessoryModels) : 'takes the handles off — nothing is drilled'}</span>
+          </span>
+          {cur && <>
+            <button type="button" className="yd-ib" title="Edit this handle: model, size, holes" data-handle-edit onClick={() => edit(clone(cur))}><Pencil size={15} strokeWidth={2} /></button>
+            <button type="button" className="yd-ib" title="Make a copy" data-handle-copy onClick={() => void duplicateHandle(cur.id)}><Copy size={15} strokeWidth={2} /></button>
+            <button type="button" className="yd-ib" title={used.get(cur.id) ? 'Delete — the fronts that carry it lose their handle' : 'Delete this handle'} data-handle-delete onClick={() => void remove(cur)}><Trash2 size={15} strokeWidth={2} /></button>
+          </>}
+        </div>
+        <div className={PANEL_LABEL}>{cur ? 'Put it on' : 'Take the handles off'}</div>
+        <div className="grid grid-cols-2 gap-1.5">
+          {HANDLE_SCOPES.map(sc => {
+            const n = handleScopeCount(sc), ok = done === sc;
+            return (
+              <button key={sc} type="button" disabled={!n} data-handle-scope={sc} title={n ? HANDLE_SCOPE_SUB[sc] : `${HANDLE_SCOPE_SUB[sc]} — nothing there now`} onClick={() => void put(sc)}
+                className={`hd-put${sc === 'scene' ? ' pri col-span-2' : ''}${ok ? ' ok' : ''}`}>
+                {ok && <Check size={13} strokeWidth={2.8} />}<span className="truncate">{HANDLE_SCOPE_LABEL[sc]}</span><b>{n}</b>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+    </>
+  );
   return (
-    <div className="px-1.5 pt-1.5 pb-2 flex flex-col gap-1.5" style={{ fontFamily: UI_FONT }} data-handles>
-      {picking && <NavLevel tab="accessories" depth={1} label="New handle — choose its type" onBack={() => setPicking(false)} />}
-      <QbSection title="Handles" sub={handles.length ? String(handles.length) : undefined}
-        trailing={handles.length ? <CardAction compact icon={picking ? ArrowLeft : Plus} label={picking ? 'Back' : 'New'} title={picking ? 'Back to the list' : 'New handle'} onClick={() => setPicking(x => !x)} /> : null}>
-        {showKinds ? <KindGrid tag="handle" kinds={HANDLE_PICKS} value={null} label={HANDLE_PICK_LABEL} sub={HANDLE_PICK_SUB} art={k => <HandleArt pick={k} />} onPick={k => setDraft(k === 'model' ? newHandle('model') : newHandle('rep', k))} /> : (
-          <div className="flex flex-col gap-1">
-            {handles.map(h => {
-              const used = handleUseCount(h.id, doorGroups);
-              return (
-                <LibRow key={h.id} id={h.id} data={{ 'data-handle-row': h.id }} art={<HandleArt pick={handlePickOf(h)} />} name={h.name}
-                  sub={<>{h.code ? `${h.code} · ` : ''}{handleSummary(h, accessoryModels)}{used > 0 ? ` · on ${used} door card${used === 1 ? '' : 's'}` : ''}</>}
-                  inUse={!!h.isDefault} onUse={() => void setDefaultHandle(h.id)} onUnuse={() => void setDefaultHandle(h.id)} useTitle="Make it the handle that comes by itself on doors with no handle chosen"
-                  onEdit={() => setDraft(clone(h))} editTitle="Edit this handle" onCopy={() => void duplicateHandle(h.id)} onDelete={() => void deleteHandle(h.id).then(() => pruneUnusedAccessoryModels(keepModels))} />
-              );
-            })}
-            {!handles.some(h => h.isDefault) && <div className="px-1 pt-0.5 text-[10.5px] leading-snug text-stone-500" data-handle-no-default>No handle comes by itself yet — choose one on a door card, or open a handle and press “Use this”.</div>}
-          </div>
-        )}
-      </QbSection>
-      {!showKinds && (
-        <QbSection title="Where it sits on the door" sub="position templates"
-          trailing={<CardAction compact icon={Plus} label="New" title="New position template" onClick={() => setPlace(newHandlePlace(handlePlaces))} />}>
-          <div className="flex flex-col gap-1" data-handle-places>
-            {handlePlaces.map(p => {
-              const used = handlePlaceUseCount(p.id, doorGroups), r = p.rules.door;
-              return (
-                <LibRow key={p.id} id={p.id} data={{ 'data-handle-place-row': p.id }} art={<HandleRuleArt rule={r} cat="door" />} name={p.name}
-                  sub={<>doors: {r.orient === 'v' ? 'upright' : 'lying'}, {r.near === 'edge' ? `${fmt1(r.edgeGap)} mm from the edge` : 'centred'} · {r.at === 'auto' ? 'auto height' : r.at === 'm' ? 'middle' : `${fmt1(r.endGap)} mm from the ${r.at === 'a' ? 'top' : 'bottom'}`}{used > 0 ? ` · on ${used} door card${used === 1 ? '' : 's'}` : ''}</>}
-                  inUse={defPlace?.id === p.id} onUse={() => void setDefaultHandlePlace(p.id)} useTitle="Make it the template every door card starts with"
-                  onEdit={() => setPlace(clone(p))} editTitle="Edit this position template" onCopy={() => void duplicateHandlePlace(p.id)}
-                  onDelete={handlePlaces.length > 1 ? () => void deleteHandlePlace(p.id) : undefined} />
-              );
-            })}
-          </div>
-        </QbSection>
-      )}
+    <div ref={rootRef} className="dp-root" data-handles-panel="" style={{
+      position: 'absolute', top: 0, left: 0, bottom: chromeBottom, width: HDL_W, zIndex: open ? 37 : 34, pointerEvents: 'none',
+      transform: open ? 'translateX(0)' : `translateX(-${HDL_W}px)`, transition: `transform ${PANEL_SLIDE}`,
+    }}>
+      <style>{PANEL_CSS}{HDL_CSS}</style>
+      <div style={{
+        position: 'relative', display: 'flex', flexDirection: 'column', height: '100%', background: P.bg, borderRight: `1px solid ${P.border}`, pointerEvents: 'auto',
+        boxShadow: open ? '4px 0 18px -8px rgba(40,30,20,0.12),1px 0 2px rgba(40,30,20,0.06)' : 'none', visibility: open ? 'visible' : 'hidden',
+        transition: open ? undefined : 'visibility 0s linear 0.72s',
+      }}>
+        <DockBar icon={HDL_ICON} name={draft ? 'Handle' : picking ? 'New handle' : 'Handles'} note={draft || picking ? null : handles.length} title="Click a handle, then choose where to put it"
+          onClose={draft || picking ? undefined : () => setHdlOpen(false)}>
+          {draft ? <>
+            <button className="yd-btn sec" onClick={() => void cancel()} title="Close without saving" data-handle-cancel><X size={13} strokeWidth={2.4} />Cancel</button>
+            <button className="yd-btn pri" onClick={() => void save()} disabled={!canSave} title={canSave ? 'Save the handle to the catalog' : 'Load a model file first'} data-handle-save><Check size={14} strokeWidth={2.6} />Save</button>
+          </> : picking ? <button className="yd-btn sec" onClick={() => setPicking(false)} title="Back to the catalog" data-handle-back><ArrowLeft size={13} strokeWidth={2.4} />Back</button>
+            : handles.length ? <button className="yd-btn sec" onClick={() => setPicking(true)} title="Add a handle: a sample shape, or your own DWG / STL model" data-handle-add><Plus size={13} strokeWidth={2.4} />New</button> : null}
+        </DockBar>
+        {open || was.current ? body : null}
+      </div>
     </div>
   );
 }
 
-/* ───────── KAPAK KARTI: kulp şeridi + sağdan açılan panel ───────── */
-const handleTag = (fit: Pick<HandleFit, 'label'> | null, d: Pick<HandleDoor, 'num'>) => (fit?.label ? `${fit.label}.${d.num}` : `Door ${d.num}`);
-/** ÖNDEN BAKIŞ (canlı): kapak + menteşe kenarı (koyu) + kulp ve delikleri. Kulp SÜRÜKLENİR; bırakılınca kenardan / uçtan mesafeler ona göre yazılır
- *  (ortaya yaklaşınca "orta"ya oturur). Kenar ve uç mesafeleri resimde turuncu ölçüyle görünür. */
-function HandleBoard({ d }: { d: HandleDoor }) {
-  const W = 250, pad = 22, k = Math.min((W - pad * 2) / Math.max(1, d.width), 290 / Math.max(1, d.height)), dw = d.width * k, dh = d.height * k, H = dh + 34, x0 = (W - dw) / 2, y0 = 14;
-  const ref = useRef<SVGSVGElement>(null), start = useRef<{ px: number; py: number; s: number } | null>(null), [drag, setDrag] = useState<{ cx: number; cy: number } | null>(null);
-  const live = !d.off && !!d.handle && d.ex > 0, cx = drag?.cx ?? d.cx, cy = drag?.cy ?? d.cy, X = (mm: number) => x0 + mm * k, Y = (mm: number) => y0 + dh - mm * k;
-  const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(Math.max(lo, hi), v));
-  const down = (e: React.PointerEvent) => { if (!live || !ref.current) return; stop(e); start.current = { px: e.clientX, py: e.clientY, s: W / ref.current.getBoundingClientRect().width }; (e.currentTarget as Element).setPointerCapture(e.pointerId); };
-  const move = (e: React.PointerEvent) => { const s = start.current; if (!s) return; setDrag({ cx: Math.round(clamp(d.cx + ((e.clientX - s.px) * s.s) / k, d.ex / 2, d.width - d.ex / 2)), cy: Math.round(clamp(d.cy - ((e.clientY - s.py) * s.s) / k, d.ey / 2, d.height - d.ey / 2)) }); };
-  const up = () => { const moved = start.current && drag; start.current = null; if (moved) setDoorHandleRule(d, handleRuleAt(d.free, drag!.cx, drag!.cy, d.ex, d.ey, d.width, d.height)); setDrag(null); };
-  const rule = live ? handleRuleAt(d.free, cx, cy, d.ex, d.ey, d.width, d.height, drag ? 8 : 0.05) : null, side = d.free === 'L' || d.free === 'R';
-  const hinge = d.cat === 'drawer' ? null : d.free === 'R' ? 'L' : d.free === 'L' ? 'R' : d.free === 'B' ? 'T' : 'B';
-  const hx0 = X(cx - d.ex / 2), hy0 = Y(cy + d.ey / 2), hw = Math.max(3, d.ex * k), hh = Math.max(3, d.ey * k), bad = !!d.error && !drag, knob = d.handle?.kind === 'rep' && d.handle.shape === 'knob';
-  const dim = (xa: number, ya: number, xb: number, yb: number, txt: string, key: string) => (
-    <g key={key} style={{ pointerEvents: 'none' }}><path d={`M${xa} ${ya}L${xb} ${yb}`} stroke={HC.soft} strokeWidth={1} />
-      <rect x={(xa + xb) / 2 - 13} y={(ya + yb) / 2 - 7} width={26} height={14} rx={7} fill="#fff" stroke="#f3c9a8" strokeWidth={0.8} />
-      <text x={(xa + xb) / 2} y={(ya + yb) / 2 + 3.3} textAnchor="middle" fontSize={9} fontWeight={700} fill="#c2410c" className="tabular-nums">{txt}</text></g>
-  );
-  return (
-    <svg ref={ref} viewBox={`0 0 ${W} ${H}`} className="w-full select-none" style={{ fontFamily: UI_FONT, touchAction: 'none' }} data-handle-board={d.key}>
-      <rect x={x0} y={y0} width={dw} height={dh} fill={HC.door} stroke={HC.line} strokeWidth={1.1} />
-      {hinge && <path d={hinge === 'L' ? `M${x0} ${y0}v${dh}` : hinge === 'R' ? `M${x0 + dw} ${y0}v${dh}` : hinge === 'T' ? `M${x0} ${y0}h${dw}` : `M${x0} ${y0 + dh}h${dw}`} stroke={HC.ink} strokeWidth={3} />}
-      {hinge && <text x={hinge === 'L' ? x0 - 6 : hinge === 'R' ? x0 + dw + 6 : W / 2} y={hinge === 'T' ? y0 - 4 : hinge === 'B' ? y0 + dh + 11 : y0 + dh / 2} textAnchor="middle" fontSize={8.5} fontWeight={600} fill={HC.mute} letterSpacing="0.08em"
-        transform={hinge === 'L' || hinge === 'R' ? `rotate(-90 ${hinge === 'L' ? x0 - 6 : x0 + dw + 6} ${y0 + dh / 2})` : undefined}>HINGES</text>}
-      {live && rule && <>
-        {rule.near === 'edge' && (side
-          ? dim(d.free === 'R' ? X(cx + d.ex / 2) : x0, Y(cy), d.free === 'R' ? x0 + dw : X(cx - d.ex / 2), Y(cy), fmt1(rule.edgeGap ?? 0), 'edge')
-          : dim(X(cx), d.free === 'T' ? y0 : Y(cy - d.ey / 2), X(cx), d.free === 'T' ? Y(cy + d.ey / 2) : y0 + dh, fmt1(rule.edgeGap ?? 0), 'edge'))}
-        {rule.at !== 'm' && (side
-          ? dim(X(cx), rule.at === 'a' ? y0 : Y(cy - d.ey / 2), X(cx), rule.at === 'a' ? Y(cy + d.ey / 2) : y0 + dh, fmt1(rule.endGap ?? 0), 'end')
-          : dim(rule.at === 'a' ? x0 : X(cx + d.ex / 2), Y(cy), rule.at === 'a' ? X(cx - d.ex / 2) : x0 + dw, Y(cy), fmt1(rule.endGap ?? 0), 'end'))}
-        <g onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} style={{ cursor: drag ? 'grabbing' : 'grab' }} data-handle-drag>
-          <rect x={hx0 - 8} y={hy0 - 8} width={hw + 16} height={hh + 16} fill="transparent" />
-          <rect x={hx0} y={hy0} width={hw} height={hh} rx={knob ? Math.min(hw, hh) / 2 : Math.min(3, Math.min(hw, hh) / 2)} fill={bad ? '#fecaca' : HC.soft} fillOpacity={drag ? 0.75 : 0.92} stroke={bad ? '#dc2626' : '#c2410c'} strokeWidth={1.1} />
-          {d.holes.map(h => <circle key={h.id} cx={X(h.sx + cx - d.cx)} cy={Y(h.sy + cy - d.cy)} r={Math.max(1.6, (h.d / 2) * k)} fill={h.ok ? '#fff' : '#dc2626'} stroke={HC.hole} strokeWidth={0.8} />)}
-        </g>
-      </>}
-      <text x={W / 2} y={H - 4} textAnchor="middle" fontSize={10} fill={HC.mute} className="tabular-nums">{fmt1(d.width)} × {fmt1(d.height)}{live ? ' · drag the handle' : ''}</text>
-    </svg>
-  );
-}
-function HandlePanel({ fit, open }: { fit: HandleFit; open: boolean }) {
-  const { doorGroups, handles, handlePlaces, accessoryModels } = useStoreFields('doorGroups', 'handles', 'handlePlaces', 'accessoryModels');
-  useStoreFields('shapes');
-  const box = useSidebarBox(), [inn, setInn] = useState(false);
-  useEffect(() => { const r = requestAnimationFrame(() => setInn(true)); return () => cancelAnimationFrame(r); }, []);
-  const st = useAppStore.getState(), g = doorGroups.find(x => x.id === fit.groupId), doors = g ? groupHandles(g, st) : [], cur = doors.find(d => d.key === fit.pick) ?? doors[0] ?? null;
-  const L0 = box ?? { left: 0, top: 0, height: 600, headH: 40, vw: 1200 }, coverAll = !!box && L0.vw - L0.left < 300, phone = useChrome().phone;
-  const L = coverAll && phone ? { ...L0, top: 0, height: L0.top + L0.height } : L0, PW = 520;
-  const W = coverAll ? L.vw : Math.max(220, PW > L.vw - L.left - 120 ? L.vw - L.left : PW), out = !(open && inn && !!box && L.left > 40);
-  const totals = handleTotals(doors), def = defaultHandle({ handles }), defPlace = defaultHandlePlace({ handlePlaces });
-  const gVal = !g ? '' : g.handleId === null ? '__none' : g.handleId && handles.some(h => h.id === g.handleId) ? g.handleId : '';
-  const gHandle = !g || g.handleId === null ? null : handles.find(h => h.id === g.handleId) ?? def;
-  return (
-    <div className="fixed z-[41] overflow-hidden pointer-events-none" style={{ left: coverAll ? 0 : L.left, top: L.top, width: W, height: L.height }} data-handle-panel={open ? 'open' : 'closing'}>
-      <div className="bone-skin absolute inset-0 flex flex-col" onClick={stop}
-        style={{ fontFamily: UI_FONT, background: '#f8f6f2', boxShadow: '14px 0 32px -20px rgba(40,30,20,0.4)', borderRight: '1px solid #e4dfd7',
-          pointerEvents: out ? 'none' : 'auto', transform: out ? 'translateX(-102%)' : 'translateX(0)', transition: `transform ${PANEL_MS}ms cubic-bezier(.2,.8,.2,1)` }}>
-        <div className="shrink-0 flex items-center gap-2 pl-3 pr-1.5 border-b border-[#e4dfd7] bg-[#fcfbf9]" style={{ height: L.headH }}>
-          <span className="shrink-0 text-[13px] font-semibold text-stone-900">Handles</span>
-          {totals.n > 0 && <span className="min-w-0 truncate text-[11px] text-stone-500 tabular-nums" data-handle-total>{totals.n} handle{totals.n === 1 ? '' : 's'} on {totals.doors} front{totals.doors === 1 ? '' : 's'}</span>}
-          <div className="flex-1 min-w-0" />
-          <button type="button" data-handle-close title="Close (Esc)" onClick={e => { stop(e); st.setHandleFit(null); }}
-            className="shrink-0 w-[32px] h-[32px] rounded-[8px] flex items-center justify-center text-stone-500 hover:text-stone-900 hover:bg-[#efebe4]"><X size={16} strokeWidth={2.2} /></button>
-        </div>
-        <div className="min-h-0 flex-1 overflow-y-auto custom-scrollbar p-2.5 flex flex-col gap-2.5">
-          {/* 1 · KART İÇİN: hangi kulp + hangi yer şablonu */}
-          {g && (
-            <div className="rounded-[10px] bg-white ring-1 ring-[#e3ddd4] p-2 flex flex-col gap-1.5" data-handle-card-block>
-              <div className="flex items-center gap-1.5"><span className="shrink-0 w-[16px] h-[16px] rounded-full bg-[#44403c] text-white text-[9.5px] font-bold flex items-center justify-center">1</span>
-                <span className={PANEL_LABEL}>Handle</span><span className="text-[10.5px] text-stone-500">for every front of this card</span></div>
-              <div className="flex gap-2 items-center">
-                <div className="shrink-0 rounded-[8px] bg-[#fbfaf7] ring-1 ring-[#efebe4]" style={{ width: 74, height: 52 }}>{gHandle ? <HandleArt pick={handlePickOf(gHandle)} /> : <div className="w-full h-full flex items-center justify-center text-[10.5px] text-stone-400">none</div>}</div>
-                <div className="min-w-0 flex-1 flex flex-col gap-1">
-                  <Choice value={gVal} data="handle" onChange={v => setGroupHandle(g.id, { handleId: v === '__none' ? null : v || undefined })}
-                    options={[['', def ? `★ ${def.name}` : 'No handle (none is starred)'], ...(def ? [['__none', 'No handle'] as [string, string]] : []), ...handles.map(h => [h.id, h.name] as [string, string])]}
-                    title="The handle of this card: the starred one, none, or another one from Accessories › Handles" />
-                  <Choice value={g.handlePlaceId && handlePlaces.some(p => p.id === g.handlePlaceId) ? g.handlePlaceId : ''} data="handle-place" onChange={v => setGroupHandle(g.id, { handlePlaceId: v || null })}
-                    options={[['', `★ ${defPlace?.name ?? 'Standard'} — position`], ...handlePlaces.filter(p => p.id !== defPlace?.id).map(p => [p.id, `${p.name} — position`] as [string, string])]}
-                    title="Where the handle sits: a position template from Accessories › Handles" />
-                </div>
-              </div>
-              {gHandle && <div className="text-[10.5px] text-stone-500 tabular-nums truncate" data-handle-card-sub>{handleSummary(gHandle, accessoryModels)}</div>}
-            </div>
-          )}
-          {/* 2 · KAPAK KAPAK: canlı resim + o kapağa özel kulp / yer */}
-          {!cur ? <div className="rounded-[10px] ring-1 ring-[#e3ddd4] bg-[#faf8f5] p-4 text-center text-[12px] text-stone-500">No door or drawer front on this card takes a handle</div> : (
-            <div className="rounded-[10px] bg-white ring-1 ring-[#e3ddd4] p-2 flex flex-col gap-2" data-handle-door-block>
-              <div className="flex items-center gap-1.5"><span className="shrink-0 w-[16px] h-[16px] rounded-full bg-[#44403c] text-white text-[9.5px] font-bold flex items-center justify-center">2</span><span className={PANEL_LABEL}>Front</span>
-                <div className="min-w-0 flex-1 flex items-center gap-1 overflow-x-auto custom-scrollbar py-[2px] px-[1px]">
-                  {doors.map(d => {
-                    const on = d.key === cur.key, bad = !d.off && !!d.handle && (!!d.error || d.notes.length > 0);
-                    return (
-                      <button key={d.key} type="button" data-handle-tab={d.key} aria-pressed={on} onClick={e => { stop(e); st.setHandleFit({ ...fit, pick: d.key }); }}
-                        className={`shrink-0 h-[26px] px-2 rounded-full flex items-center gap-1 text-[11.5px] font-semibold tabular-nums transition-colors ${on ? 'bg-[#ea580c] text-white' : 'bg-white text-stone-600 ring-1 ring-[#ddd6cc] hover:text-stone-900 hover:ring-[#c4bcb0]'}`}>
-                        {handleTag(fit, d)}{d.custom && <span className={`w-[5px] h-[5px] rounded-full ${on ? 'bg-white' : 'bg-[#ea580c]'}`} />}{bad && <span className={on ? 'text-white' : 'text-red-600'}>!</span>}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-              <div className="flex gap-2.5 items-start">
-                <div className="shrink-0 rounded-[9px] bg-[#fbfaf7] ring-1 ring-[#efebe4] p-1.5" style={{ width: 'min(262px, 54%)' }}><HandleBoard d={cur} /></div>
-                <div className="min-w-0 flex-1 flex flex-col gap-1.5">
-                  <div className="flex items-center gap-2">
-                    <span className="min-w-0 flex-1 truncate text-[12.5px] font-semibold text-stone-900">{handleTag(fit, cur)} · {DOOR_TYPE_LABEL[cur.type]}</span>
-                    <span className="shrink-0 text-[10.5px] text-stone-500">handle</span>
-                    <QbSwitch on={!cur.off && !!cur.handle} onToggle={() => setDoorHandleOff(cur, !cur.off)} title={!cur.handle ? 'Choose a handle first' : cur.off ? 'Put the handle on this front' : 'No handle on this front'} disabled={!cur.handle || g?.handleId === null} />
-                  </div>
-                  {!cur.off && cur.handle && cur.error && <div className="rounded-[8px] bg-red-50 ring-1 ring-red-200 px-2 py-1.5 text-[11.5px] leading-[15px] text-red-700" data-handle-error>{cur.error}</div>}
-                  {!cur.handle ? <div className="text-[11.5px] leading-snug text-stone-500" data-handle-none>No handle yet — choose one above.</div> : !cur.off && <>
-                    <div><div className={`${PANEL_LABEL} pb-0.5`}>This front</div>
-                      <Choice value={cur.spec?.handleId && handles.some(h => h.id === cur.spec!.handleId) ? cur.spec.handleId : ''} data="handle-door" onChange={v => setDoorHandleModel(cur, v || null)}
-                        options={[['', `From the card — ${gHandle?.name ?? 'none'}`], ...handles.filter(h => h.id !== gHandle?.id).map(h => [h.id, h.name] as [string, string])]} title="Another handle on this front only" /></div>
-                    <HandleRuleControls rule={cur.rule} free={cur.free} cat={cur.cat} onChange={p => setDoorHandleRule(cur, p)} />
-                    {!cur.error && cur.notes.map(n => <div key={n} className="text-[11px] leading-[15px] text-[#92400e]" data-handle-note>{n}</div>)}
-                  </>}
-                  {cur.custom && (
-                    <button type="button" data-handle-reset onClick={e => { stop(e); resetDoorHandle(cur); }} title="Drop what was changed by hand on this front — the handle and its place come from the card and the template again"
-                      className="self-start h-[26px] px-2 rounded-[7px] flex items-center gap-1.5 text-[11.5px] font-semibold text-[#9a3412] bg-[#fff4ec] ring-1 ring-orange-200 hover:ring-orange-300"><RotateCcw size={12} strokeWidth={2.2} />Back to the template</button>
-                  )}
-                </div>
-              </div>
-            </div>
-          )}
-        </div>
-      </div>
-    </div>
-  );
-}
-/** Kapak kartının KULP şeridi (kulp alabilen kapak / çekmece önü varsa): kulp · adet · uyarı + "Adjust" — kartın sağından kulp panelini açar. */
-function HandleDoorBar({ group, label }: { group: DoorGroup; label?: string }) {
-  const { handleFit } = useStoreFields('handleFit');
+/* ───────── KAPAK KARTI: kulp satırı (yer şemada seçilir) ───────── */
+/** Kartın "Handles" satırı: kulp adı · kaç tane (0 · 1 · 2 — bölge seçiliyse yalnız o kapaklara) · bütün noktalar · katalog. */
+function HandleDoorRow({ group, leafIds }: { group: DoorGroup; leafIds?: string[] }) {
   useStoreFields('shapes', 'handles', 'handlePlaces', 'doorGroups', 'accessoryModels');
-  const fit = handleFit?.groupId === group.id ? handleFit : null;
-  useEscapeOwner('handle-fit', !!fit);
-  useEffect(() => () => { const st = useAppStore.getState(); if (st.handleFit?.groupId === group.id) st.setHandleFit(null); }, [group.id]);
-  const [held, setHeld] = useState<HandleFit | null>(fit);
-  useEffect(() => { if (fit) { setHeld(fit); return; } const t = window.setTimeout(() => setHeld(null), PANEL_MS); return () => window.clearTimeout(t); }, [fit]);
-  const shown = fit ?? held, doors = groupHandles(group), totals = handleTotals(doors);
+  const doors = groupHandles(group);
   if (!doors.length) return null;
-  const names = [...new Set(doors.filter(d => !d.off && d.handle).map(d => d.handle!.name))], custom = doors.filter(d => d.custom).length;
+  const part = !!leafIds && leafIds.length > 0 && doors.some(d => !leafIds.includes(d.leafId)), mine = part ? doors.filter(d => leafIds!.includes(d.leafId)) : doors;
+  const withModel = doors.filter(d => d.handle), names = [...new Set(withModel.map(d => d.handle!.name))], total = doors.reduce((a, d) => a + d.spots.length, 0), bad = doors.filter(d => d.error || d.spots.some(s => s.error)).length;
+  // sayı düğmeleri seçili kapakların ortak sayısını gösterir (farklıysa hiçbiri basılı değil)
+  const want = (d: HandleDoor): 0 | 1 | 2 => (d.spec?.n === 0 ? 0 : d.spec?.n === 2 ? 2 : 1), common = mine.length && mine.every(d => want(d) === want(mine[0])) ? want(mine[0]) : null;
   return (
-    <>
-      <div className={`mb-1.5 h-[34px] rounded-[9px] pl-2 pr-1 flex items-center gap-2 transition-shadow ${fit ? 'bg-[#fff7f0] ring-[1.5px] ring-[#ea580c]' : 'bg-white ring-1 ring-[#e3ddd4]'}`} data-handle-bar={group.id}>
-        <Icon name="handle" size={16} className="shrink-0 text-stone-600" />
-        <span className="yago-section shrink-0">Handles</span>
-        <span className="min-w-0 flex-1 truncate text-[11.5px] text-stone-700 tabular-nums" data-handle-bar-text title={names.join(' · ')}>
-          {!names.length ? <span className="text-stone-400">none</span>
-            : <>{names[0]}{names.length > 1 ? ` + ${names.length - 1}` : ''} · {totals.n} handle{totals.n === 1 ? '' : 's'}{custom > 0 && <span className="text-[#c2410c]"> · {custom} by hand</span>}</>}
-        </span>
-        {totals.bad > 0 && <span className="shrink-0 h-[20px] px-1.5 rounded-full bg-red-50 text-red-700 text-[10.5px] font-semibold flex items-center" title="Open Adjust to see what does not fit" data-handle-bar-bad>! {totals.bad}</span>}
-        <button type="button" data-handle-open aria-pressed={!!fit} onClick={e => { stop(e); if (fit) useAppStore.getState().setHandleFit(null); else openHandlePanel(group, label); }}
-          title={fit ? 'Close the handle panel' : 'Open the handle panel beside this card: choose the handle, move it on each front'}
-          className={`shrink-0 h-[26px] pl-2.5 pr-1.5 rounded-[7px] flex items-center gap-0.5 text-[11.5px] font-semibold transition-colors ${fit ? 'bg-[#ea580c] text-white' : STRIP_QUIET}`}>
-          {fit ? 'Close' : 'Adjust'}<ChevronRight size={13} strokeWidth={2.4} className={fit ? 'rotate-180' : ''} />
-        </button>
-      </div>
-      {shown && createPortal(<HandlePanel fit={shown} open={!!fit} />, document.body)}
-    </>
+    <div className="mb-1.5 h-[34px] rounded-[9px] pl-2 pr-1 flex items-center gap-1.5 bg-white ring-1 ring-[#e3ddd4]" data-handle-bar={group.id}>
+      <Icon name="handle" size={16} className="shrink-0 text-stone-600" />
+      <span className="yago-section shrink-0">Handles</span>
+      <span className="min-w-0 flex-1 truncate text-[11.5px] text-stone-700 tabular-nums" data-handle-bar-text title={names.length ? `${names.join(' · ')} — click a point on the front view below to move a handle` : 'No handle model yet: choose one in the Handles tab'}>
+        {!names.length ? <span className="text-stone-400">no model yet</span> : <>{names[0]}{names.length > 1 ? ` + ${names.length - 1}` : ''} · {total}</>}
+      </span>
+      {bad > 0 && <span className="shrink-0 h-[20px] px-1.5 rounded-full bg-red-50 text-red-700 text-[10.5px] font-semibold flex items-center" title="A handle does not fit at its point — pick another point or a smaller handle" data-handle-bar-bad>! {bad}</span>}
+      {withModel.length > 0 && <>
+        <div className="shrink-0 flex items-center gap-0.5 p-0.5 rounded-[8px] bg-[#e6e0d7]" data-handle-count title={part ? 'How many handles on the selected fronts' : 'How many handles on each front'}>
+          {([0, 1, 2] as const).map(n => <button key={n} type="button" aria-pressed={common === n} data-handle-n={n} onClick={e => { stop(e); setDoorHandleCount(group, part ? leafIds! : null, n); }}
+            title={n === 0 ? 'No handle' : n === 1 ? 'One handle' : 'Two handles — click two points on the front view'}
+            className={`w-[24px] h-[22px] rounded-[6px] text-[11.5px] font-bold tabular-nums transition-colors ${common === n ? 'bg-white text-[#c2410c] shadow-[0_1px_2px_rgba(40,30,20,0.18)]' : 'text-stone-600 hover:text-stone-900'}`}>{n}</button>)}
+        </div>
+        <button type="button" aria-pressed={!!group.handleAll} data-handle-all onClick={e => { stop(e); setGroupHandleAll(group.id, !group.handleAll); }}
+          title={group.handleAll ? 'Every point is open — press to close the points at the hinge side again' : 'The points at the hinge side are closed — press to open every point'}
+          className={`shrink-0 w-[26px] h-[26px] rounded-[7px] flex items-center justify-center transition-colors ${group.handleAll ? 'bg-[#fff7f0] text-[#c2410c] ring-[1.5px] ring-[#ea580c]' : 'bg-white text-stone-500 ring-1 ring-[#ddd6cb] hover:text-stone-800'}`}>
+          {group.handleAll ? <Unlock size={13} strokeWidth={2.2} /> : <Lock size={13} strokeWidth={2.2} />}</button>
+      </>}
+      <button type="button" data-handle-open onClick={e => { stop(e); setHdlOpen(true); }} title="Open the Handles tab: choose a model and put it on these fronts"
+        className="shrink-0 h-[26px] pl-2.5 pr-1.5 rounded-[7px] flex items-center gap-0.5 text-[11.5px] font-semibold bg-[#6b6258] text-white hover:bg-[#5c544b]">{names.length ? 'Model' : 'Choose'}<ChevronRight size={13} strokeWidth={2.4} /></button>
+    </div>
   );
 }

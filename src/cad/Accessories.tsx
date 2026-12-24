@@ -36,7 +36,7 @@ import {
   CARD_BODY, CARD_BODY_STYLE, CardAction, FIELD_INPUT, LegLayoutDiagram, QB_CELL_ROW, QbNum, QbSection, QbSelect,
   FieldBox, QbSwitch, ROW_SEL_BAR, ROW_SEL_HEAD, RowCells, RowChevron, SECTION_LABEL, type SegItem, Segmented, SelectBox, rectLegPoints, rowCardClass,
   unitTxt, BandMark, ConnMark, ConnGlyph, ClearanceRow, EdgeRuleTable, type EdgeRuleRow,
-  PanelSteps, type StepEdit, hintCells, STRIP_QUIET, StripDone, LibRow,
+  PanelSteps, type StepEdit, hintCells, LibRow,
 } from './Assembly';
 import {
   CONN_REP, CONN_SURFACES, EDGE_ENDS, PANEL_SURFACES, type PanelPlane, candidateTypesFor, cloneConnector,
@@ -64,14 +64,14 @@ import {
   railWithType, saveDrawerRail, solveDrawerFit,
   type RailPt, type RailSectionPart, RAIL_METAL_SEAT, RAIL_METAL_SIDE_H, railSeated, RAIL_SHEET, railFixedBoxH, railSideY0, railDoorHoles, railThin, railExtras, railPartSpan, railCarrierX, railHoleOn, railHolesFor, railPartGeometry, railRuleOn, railSection,
   RAIL_TYPES, railDrop, railScrewY, drawerFrontFixNote, drawerFrontFixPoints, setDrawerFrontFix,
-  type BayPlan, type BayDrawerEstimate, BAY_FRONT_T, railProfileNow, baySideOn, bayGap, bayFill, fitDrawersQuick,
+  type BayPlan, type BayDrawerEstimate, BAY_FRONT_T, railProfileNow, baySideOn, bayGap, bayFill,
 } from './DrawerService';
 import { MetalMat, type MetalKind, SceneDim, ViewCube } from './Scene';
 import { useDraft as useSketch } from './Draft';
 import { bodyFrontAxis, syncPlinthSetsUsingPreset } from './PlinthService';
 import { DrawerSideSchematic, fmt1, stop } from './PanelSchematics';
 import { createPortal } from 'react-dom';
-import { type HandleEditorProps, HandleStepBody, HandlesPanel, type HangerEditorProps, type HangerStep, HangerStepBody, HangersPanel, HingeSetsPanel, HingesPanel, type LiftEditorProps, type LiftStep, LiftStepBody, LiftsPanel, numCell, textCell, KindGrid, DefaultMoreRow } from './Hinges';
+import { type HandleEditorProps, HandleStepBody, type HangerEditorProps, type HangerStep, HangerStepBody, HangersPanel, HingeSetsPanel, HingesPanel, type LiftEditorProps, type LiftStep, LiftStepBody, LiftsPanel, numCell, textCell, KindGrid, DefaultMoreRow } from './Hinges';
 import { HANGER_KIND_LABEL, HANGER_MAT, hangerFrame, hangerModel, hangerModelShift } from './HangerService';
 import { LIFT_KIND_LABEL, liftMesh, liftSided, liftModel, liftModelFrame, liftModelsVersion, onLiftModels, type HandleStep, HANDLE_PICK_LABEL, HANDLE_STEP_HINT, handleExtent, handleHolesAbs, handleModelMatrix, handlePickOf, handleRepMesh, nextHandleName } from './HingeService';
 
@@ -4751,7 +4751,7 @@ function useWideStage() {
   return { wide, height, root };
 }
 /** Sahneli düzenleyicinin kabuğu (kalkar · askı · ayak): üstte ad çubuğu; geniş alanda sahne solda + adımlar sağda, dar alanda sahne üstte yapışık. */
-function stageShell({ wide, height, root }: ReturnType<typeof useWideStage>, tag: 'lift' | 'hanger' | 'leg' | 'handle', stage: React.ReactNode, guide: React.ReactNode, bar: React.ReactNode) {
+function stageShell({ wide, height, root }: ReturnType<typeof useWideStage>, tag: 'lift' | 'hanger' | 'leg', stage: React.ReactNode, guide: React.ReactNode, bar: React.ReactNode) {
   const mark = (k: string) => ({ [`data-${tag}-${k}`]: true });
   return (
     <div ref={root} {...mark('editor')} data-editor-scope data-wide={wide ? '' : undefined} className="flex flex-col" style={{ fontFamily: UI_FONT, ...(wide ? { height: height || 640 } : {}) }}>
@@ -5435,7 +5435,7 @@ function HangerEditor({ draft, setDraft, onSave, onCancel }: HangerEditorProps) 
   return stageShell({ wide, height, root }, 'hanger', stage, guide,
     <EditorBar kind="Hanger" name={draft.name} placeholder={HANGER_KIND_LABEL[draft.kind]} onName={v => patch({ name: v })} draft={draft} nameData="hanger-name" onSave={onSave} onDiscard={onCancel} saveTitle="Save the hanger to the library and close" />);
 }
-/* ═════════════════════════════════════════ KULPLAR (Accessories › Handles) ═════════════════════════════════════════
+/* ═════════════════════════════════════════ KULPLAR ("Handles" sekmesi · düzenleyici) ═════════════════════════════════════════
    Çekirdek: HingeService › KULPLAR · liste + adım ayarları: Hinges.tsx. Sahne çerçevesi = KULP ÇERÇEVESİ: x kulpun boyu · y eni · z kapaktan dışarı;
    kapak parçası z ≤ 0'da. 1 Model (temsili: biçim + ölçü · kendi modeli: dosya + duruş) → 2 Holes: önden bakılır, kulp saydamlaşır; turuncu delik
    seçili deliktir — kapağa tıklanınca oraya gider. 1. delik kulpun ORTASINDAN, öbürleri 1. DELİKTEN ölçülür (ölçüler sahnede de yazılır). */
@@ -5498,12 +5498,12 @@ function HandleStageScene({ handle: h, step, hint, onHint, onPatch, ext }: { han
 }
 /** KULP DÜZENLEYİCİSİ: solda sahne, sağda iki adım. Kendi modelinde dosya 1. adımda yüklenir (DWG / DXF tarayıcıda STL'ye çevrilir) ve kapağa
  *  nasıl oturacağı üç düğmeyle ayarlanır: hangi yüzü kapağa bakar · ters çevir · boyu / eni değiştir. */
-function HandleEditor({ draft, setDraft, onSave, onCancel }: HandleEditorProps) {
+/** KULP DÜZENLEYİCİSİ — "Handles" sekmesinin içinde açılır (Hinges.HandlesDock; Kaydet / Vazgeç dokun çubuğunda): ad · sahne · adımlar. */
+export function HandleEditor({ draft, setDraft, onSave }: HandleEditorProps) {
   const [step, setStep] = useState<HandleStep>('type'), [hint, setHint] = useState<string | null>(null);
   const [busy, setBusy] = useState(false), [error, setError] = useState<string | null>(null), [info, setInfo] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null), draftRef = useRef(draft); draftRef.current = draft;
   const patch = (p: Partial<Handle>) => setDraft({ ...draftRef.current, ...p });
-  const { wide, height, root } = useWideStage();
   const { accessoryModels } = useStoreFields('accessoryModels');
   useEffect(() => { setHint(null); }, [step]);
   const own = draft.kind === 'model', file = own && draft.modelId ? accessoryModels.find(x => x.id === draft.modelId) : undefined, ext = handleExtent(draft, accessoryModels);
@@ -5564,8 +5564,19 @@ function HandleEditor({ draft, setDraft, onSave, onCancel }: HandleEditorProps) 
       ))}
     </div>
   );
-  return stageShell({ wide, height, root }, 'handle', stage, guide,
-    <EditorBar kind="Handle" name={draft.name} placeholder={HANDLE_PICK_LABEL[handlePickOf(draft)]} onName={v => patch({ name: v })} draft={draft} nameData="handle-name" onSave={onSave} onDiscard={onCancel} canSave={canSave} saveTitle={saveTitle} />);
+  return (
+    <>
+      <div className="bone-skin shrink-0" style={{ paddingBottom: '0 !important' }}>
+        <label className="yago-cell h-[30px] pl-2 pr-1 flex items-center gap-1.5">
+          <span className="yago-label shrink-0">Name</span>
+          <input type="text" value={draft.name} placeholder={HANDLE_PICK_LABEL[handlePickOf(draft)]} spellCheck={false} onChange={e => patch({ name: e.target.value })} data-editor-name="handle-name"
+            onKeyDown={e => { if (e.key === 'Enter' && canSave) onSave(); }} className="yago-field yago-field-text" style={{ flex: 1, minWidth: 0, width: 'auto', textAlign: 'left' }} />
+        </label>
+      </div>
+      <div className="shrink-0 px-1.5 pb-1.5" style={{ height: 268 }}>{stage}</div>
+      <div className="bone-skin custom-scrollbar flex-1 min-h-0 overflow-y-auto" data-handle-guide>{guide}</div>
+    </>
+  );
 }
 /* ═════════════════════════════════════════ AYAKLAR (Accessories › Legs · Leg layout) ═════════════════════════════════════════
    Çekirdek: AccessoryService › AYAKLAR. Ray / menteşe / askı düzeni: liste (marka süzgeci · güven rozeti · yıldız) + SAHNELİ düzenleyici, adım adım
@@ -6254,7 +6265,7 @@ function FitSelect({ step, label, options, value, open, onOpen, onPick, empty, m
 export function DrawerDoorStep({ group, label, children }: { group: DoorGroup; label?: string; children: React.ReactNode }) {
   const { drawerFit, drawerRails, drawerBoxes } = useStoreFields('drawerFit', 'drawerRails', 'drawerBoxes');
   useStoreFields('drawerUnits', 'shapes', 'doorGroups');
-  const fit = drawerFit?.groupId === group.id && !drawerFit.quiet ? drawerFit : null;
+  const fit = drawerFit?.groupId === group.id ? drawerFit : null;
   const anchor = useRef<HTMLDivElement>(null);
   useEscapeOwner('drawer-fit', !!fit);
   // Kart kapanınca (bu bileşen sökülünce) panel de kapanır.
@@ -6282,44 +6293,22 @@ export function DrawerDoorStep({ group, label, children }: { group: DoorGroup; l
   const railIds = [...new Set(fitted.map(f => f.unit!.railId))], rail = railIds.length === 1 ? drawerRails.find(r => r.id === railIds[0]) : undefined;
   const railTxt = rail ? railBrandOf(rail.name).model : railIds.length > 1 ? `${railIds.length} rails` : '';
   const open = () => { if (fit) useAppStore.getState().setDrawerFit(null); else if (fronts[0]) pickDrawerFront(group.shapeId, group.id, fronts[0].leafId, false, label); };
-  // TEK TIKLA KURULUM: çekmecesi olmayan kapaklara kendiliğinden gelen ray + kasa (yan panel açılmadan). Sığmayan varsa şerit "Adjust"e yönlendirir.
-  const [quick, setQuick] = useState<{ busy: boolean; unfit: number; errors: number }>({ busy: false, unfit: 0, errors: 0 });
-  const todo = fronts.length - fitted.length, quiet = drawerFit?.groupId === group.id && !!drawerFit.quiet;
-  const fitNow = () => {
-    if (quick.busy) return;
-    setQuick({ busy: true, unfit: 0, errors: 0 });
-    void fitDrawersQuick(group.shapeId, group.id, label).then(r => setQuick({ busy: false, unfit: r.unfit, errors: r.errors.length }),
-      e => { console.warn('[YAGO][ÇEKMECE] hızlı kurulum hatası:', e); setQuick({ busy: false, unfit: 0, errors: 1 }); });
-  };
-  useEffect(() => { if (!todo) setQuick(q => (q.unfit || q.errors ? { busy: q.busy, unfit: 0, errors: 0 } : q)); }, [todo]);
-  const stuck = !quick.busy && todo > 0 && (quick.unfit > 0 || quick.errors > 0);
   return <>
     {fronts.length > 0 && (
       <div className={`mb-1.5 h-[34px] rounded-[9px] pl-2 pr-1 flex items-center gap-2 transition-shadow ${fit ? 'bg-[#fff7f0] ring-[1.5px] ring-[#ea580c]' : 'bg-white ring-1 ring-[#e3ddd4]'}`} data-drawer-bar={group.id}>
         <Icon name="drawer-box" size={16} className="shrink-0 text-stone-600" />
         <span className="yago-section shrink-0">Drawers</span>
-        {todo === 0 && bad === 0 && !fit && <StripDone />}
         <span className="min-w-0 flex-1 truncate text-[11.5px] text-stone-700 tabular-nums" data-drawer-bar-text
           title={fitted.length ? `${fitted.length} of ${fronts.length} drawer fronts have rails and a box${rail ? ` — ${rail.name}` : ''}` : 'No drawer is fitted behind these fronts yet'}>
-          {quick.busy || quiet ? <span className="text-[#c2410c]">fitting…</span>
-            : stuck ? <span className="text-red-700">{quick.unfit || todo} did not fit — Adjust</span>
-              : fitted.length === 0 ? <span className="text-stone-400">not fitted yet</span>
-                : todo === 0 ? <>{fitted.length} drawer{fitted.length === 1 ? '' : 's'}{railTxt ? ` · ${railTxt}` : ''}</>
-                  : <>{fitted.length} of {fronts.length} fitted{railTxt ? ` · ${railTxt}` : ''}</>}
+          {fitted.length === 0 ? <span className="text-stone-400">not fitted yet</span> : <>
+            {fitted.length} of {fronts.length} fitted{railTxt ? ` · ${railTxt}` : ''}
+          </>}
         </span>
         {bad > 0 && <span className="shrink-0 h-[20px] px-1.5 rounded-full bg-red-50 text-red-700 text-[10.5px] font-semibold flex items-center" title="Some drawers do not fit — open Details to see why" data-drawer-bar-bad>! {bad}</span>}
-        {/* ANA DÜĞME: çekmecesi olmayan kapak varken "Fit drawers" (tek tık, yan panel yok). "Adjust" isteğe bağlı ince ayar — sessiz çerçeve. */}
-        {todo > 0 && !fit && !stuck && (
-          <button type="button" data-drawer-fit={todo} disabled={quick.busy || quiet} onClick={e => { e.stopPropagation(); fitNow(); }}
-            title={`Put a drawer behind ${todo === 1 ? 'this front' : `these ${todo} fronts`}: the rail and box that come by themselves, at a height that clears the panels. Change them later with Adjust.`}
-            className={`shrink-0 h-[26px] px-2.5 rounded-[7px] flex items-center gap-1 text-[11.5px] font-semibold transition-colors ${quick.busy || quiet ? 'bg-[#f1ede7] text-stone-400' : 'bg-[#ea580c] text-white hover:bg-[#c2410c]'}`}>
-            <Check size={12} strokeWidth={2.8} />Fit drawers
-          </button>
-        )}
-        <button type="button" data-drawer-open aria-pressed={!!fit} disabled={quick.busy || quiet} onClick={e => { e.stopPropagation(); open(); }}
+        <button type="button" data-drawer-open aria-pressed={!!fit} onClick={e => { e.stopPropagation(); open(); }}
           title={fit ? 'Close the drawer panel' : 'Open the drawer panel beside this card: rails, boxes and their heights, with the side view'}
-          className={`shrink-0 h-[26px] pl-2.5 pr-1.5 rounded-[7px] flex items-center gap-0.5 text-[11.5px] font-semibold transition-colors ${fit ? 'bg-[#ea580c] text-white' : stuck ? 'bg-[#6b6258] text-white hover:bg-[#5c544b]' : STRIP_QUIET}`}>
-          {fit ? 'Close' : 'Adjust'}<ChevronRight size={13} strokeWidth={2.4} className={fit ? 'rotate-180' : ''} />
+          className={`shrink-0 h-[26px] pl-2.5 pr-1.5 rounded-[7px] flex items-center gap-0.5 text-[11.5px] font-semibold transition-colors ${fit ? 'bg-[#ea580c] text-white' : 'bg-[#6b6258] text-white hover:bg-[#5c544b]'}`}>
+          {fit ? 'Close' : 'Details'}<ChevronRight size={13} strokeWidth={2.4} className={fit ? 'rotate-180' : ''} />
         </button>
       </div>
     )}
@@ -6598,7 +6587,7 @@ export function DrawerWorkshopBar() {
 const Empty = () => <div className="yago-hint px-1 py-0.5">None yet</div>;
 /** Gezinti şeridindeki kategori adları (raydaki düğmelerin tam adı). */
 const ACC_LABEL: Record<string, string> = {
-  legs: 'Legs', legLayouts: 'Leg layouts', connectors: 'Connectors', drawerBoxes: 'Drawer boxes', rails: 'Drawer rails', hinges: 'Hinges', hingeSets: 'Hinge sets', lifts: 'Lift systems', handles: 'Handles', hangers: 'Hangers',
+  legs: 'Legs', legLayouts: 'Leg layouts', connectors: 'Connectors', drawerBoxes: 'Drawer boxes', rails: 'Drawer rails', hinges: 'Hinges', hingeSets: 'Hinge sets', lifts: 'Lift systems', hangers: 'Hangers',
   layouts: 'Connector layouts', panelTypes: 'Panel rules', layers: 'Layers',
 };
 export function AccessoriesPanel() {
@@ -6629,7 +6618,6 @@ export function AccessoriesPanel() {
     if (accessoryCategory === 'hingeSets') return <HingeSetsPanel />;
     if (accessoryCategory === 'lifts') return <LiftsPanel Editor={LiftEditor} />;
     if (accessoryCategory === 'hangers') return <HangersPanel Editor={HangerEditor} />;
-    if (accessoryCategory === 'handles') return <HandlesPanel Editor={HandleEditor} keepModels={[...connKeep, ...legKeep]} />;
     if (accessoryCategory === 'connectors') return <ConnectorsPanel draft={connDraft} setDraft={setConnDraft} keepModels={legKeep} />;
     if (accessoryCategory === 'layouts') return <ConnectorLayoutsPanel draft={layoutDraft} setDraft={setLayout} />;
     if (accessoryCategory === 'panelTypes') return <PanelRulesPanel onEditLayout={l => { setLayoutDraft(editableLayoutSet(l)); setCategory('layouts'); setLayoutFrom('panelTypes'); }} />;
