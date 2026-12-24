@@ -42,8 +42,9 @@ export interface NotchInfo {
 type BackGroupClear = { front?: number; back?: number; depth?: number };
 export const NOTCH_THICKNESS = 18;
 /** KURAL SÜRÜMÜ: kertiğin gövdeye uygulanışı değişince artar — eski kuralla kertilmiş kayıtlı dolap açılınca bir kez yeniden oturtulur.
- *  2: arka kayıt kertik panelinin iç yüzünde biter (arada), arkalık kertik paneline de kanal açar. */
-const NOTCH_RULES = 2;
+ *  2: arka kayıt kertik panelinin iç yüzünde biter (arada), arkalık kertik paneline de kanal açar.
+ *  3: ayak payı kontur köşesini kaydırmaz, keser ("Runs through"da üçgen çıkan yan panel). */
+const NOTCH_RULES = 3;
 export const notchKey = (id: string, face: NotchFaceKey) => `${id}:${face}`;
 export const isNotchVf = (vf: Pick<VirtualFace, 'notch'> | undefined | null): boolean => !!vf?.notch;
 const sizeOf = (body: Shape): BoxSize => ({ width: body.parameters?.width || 1, height: body.parameters?.height || 1, depth: body.parameters?.depth || 1 });

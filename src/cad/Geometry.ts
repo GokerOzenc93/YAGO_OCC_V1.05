@@ -1383,6 +1383,28 @@ export function applyRailExt(
 }
 /* ───────── HIZLI GÖVDE DOĞAL KURALLARI (VirtualFace.quickBand / quickEdges) ─────────
    Parçaya taşıma / extrude adımı yazılmaz: bölge sıradan çözülür, şablonun kuralı çözülen bölgenin kendisine uygulanır. */
+/** Kendi üstüne katlanan (gidip aynı doğrudan geri dönen) köşeleri ve üst üste düşen köşeleri siler. Böyle bir köşe kalırsa kontur dört köşeli
+ *  görünmez: üçgenleyici yüzün yarısını atlar, panel ÜÇGEN çizilir (Goker, 24 Ara 2026: kertikte "Runs through"). */
+function dropFolds(verts: THREE.Vector3[]): THREE.Vector3[] {
+  const out = [...verts], a = new THREE.Vector3(), b = new THREE.Vector3();
+  for (let i = 0, still = 0; out.length > 3 && still < out.length;) {
+    const n = out.length, k = i % n, p = out[k];
+    a.subVectors(p, out[(k + n - 1) % n]); b.subVectors(out[(k + 1) % n], p);
+    const la = a.length(), lb = b.length();
+    if (la < 0.01 || lb < 0.01 || a.dot(b) < -0.999999 * la * lb) { out.splice(k, 1); still = 0; i = Math.max(0, k - 1); } else { still++; i = k + 1; }
+  }
+  return out;
+}
+/** Bölgenin `n` yönünde `limit`i aşan kısmını KESER (L bölgede de doğru; uç köşeleri kaydırmak basamağı katlardı). Bölge yok olacaksa dokunmaz. */
+function cutRegionEnd(verts: THREE.Vector3[], n: THREE.Vector3, limit: number): THREE.Vector3[] {
+  const out: THREE.Vector3[] = [];
+  for (let i = 0; i < verts.length; i++) {
+    const p = verts[i], q = verts[(i + 1) % verts.length], dp = limit - p.dot(n), dq = limit - q.dot(n);
+    if (dp >= -1e-6) out.push(p);
+    if ((dp < -1e-6 && dq > 1e-6) || (dp > 1e-6 && dq < -1e-6)) out.push(p.clone().lerp(q, dp / (dp - dq)));
+  }
+  return out.length < 3 ? verts : dropFolds(out);
+}
 /** Bölgeyi banda kırpar: `n` ucundan (kontur ya da bölge) `skip` içeride başlar, `size` sürer. Yalnız kırpar; bant bölgenin dışındaysa dokunmaz. */
 export function applyQuickBand(verts: THREE.Vector3[], contour: THREE.Vector3[], band: QuickBand | undefined): THREE.Vector3[] {
   if (!band || verts.length < 3) return verts;
@@ -1390,10 +1412,10 @@ export function applyQuickBand(verts: THREE.Vector3[], contour: THREE.Vector3[],
   const ref = Math.max(...(band.from === 'contour' && contour.length ? contour : verts).map(p => p.dot(n)));
   const hi = ref - Math.max(0, band.skip);
   let out = verts;
-  if (Math.max(...out.map(p => p.dot(n))) > hi + 0.01 && Math.min(...out.map(p => p.dot(n))) < hi - 0.5) out = setPolygonEndAlong(out, n, hi);
+  if (Math.max(...out.map(p => p.dot(n))) > hi + 0.01 && Math.min(...out.map(p => p.dot(n))) < hi - 0.5) out = cutRegionEnd(out, n, hi);
   if (band.size != null && Number.isFinite(band.size)) {
     const lo = hi - Math.max(0.5, band.size);
-    if (Math.min(...out.map(p => p.dot(n))) < lo - 0.01 && Math.max(...out.map(p => p.dot(n))) > lo + 0.5) out = setPolygonEndAlong(out, back, -lo);
+    if (Math.min(...out.map(p => p.dot(n))) < lo - 0.01 && Math.max(...out.map(p => p.dot(n))) > lo + 0.5) out = cutRegionEnd(out, back, -lo);
   }
   return out;
 }
@@ -1413,7 +1435,7 @@ export function applyRegionClip(verts: THREE.Vector3[], box: { min: Vec3; max: V
     if (next.length < 3) return verts;
     out = next;
   }
-  return out;
+  return dropFolds(out);
 }
 /** Bölge uçlarını ayarlar: her kayıt o yöndeki ucu `amount` kadar öteler (+ uzatır, − kısaltır; bölgeyi yok edecek kısaltma uygulanmaz). */
 export function applyQuickEdges(verts: THREE.Vector3[], edges: QuickEdge[] | undefined): THREE.Vector3[] {
@@ -1423,7 +1445,7 @@ export function applyQuickEdges(verts: THREE.Vector3[], edges: QuickEdge[] | und
     const d = new THREE.Vector3(...e.dir).normalize(), pr = out.map(p => p.dot(d));
     const mx = Math.max(...pr), mn = Math.min(...pr);
     if (e.amount < 0 && mx + e.amount < mn + 0.5) continue;
-    out = setPolygonEndAlong(out, d, mx + e.amount);
+    out = e.amount < 0 ? cutRegionEnd(out, d, mx + e.amount) : setPolygonEndAlong(out, d, mx + e.amount);
   }
   return out;
 }
