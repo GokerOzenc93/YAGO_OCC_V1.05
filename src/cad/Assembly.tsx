@@ -43,7 +43,7 @@ import {
 import { doorHandleCells, doorHingeMarks, pickDoorHandlePoint } from './HingeService';
 import {
   round1, localBboxOf, type ExtrudeStep, type TransformStep, updateExtrudeStep, updateTransformStep, deleteExtrudeStep, deleteTransformStep,
-  type Pt, type LegFifth, autoLegPoints, edgeRoles, polyExtent, rectPoly, toFacing, vmid, listen, type NotchEnd, type NotchFaceKey, type NotchOpts,
+  type Pt, type Vec3, type LegFifth, autoLegPoints, edgeRoles, polyExtent, rectPoly, toFacing, vmid, listen, type NotchEnd, type NotchFaceKey, type NotchOpts,
 } from './Geometry';
 import {
   effectiveJoins, panelOrderFor, baseLiftOf, updateCavityStep, deleteCavityStep, groupName,
@@ -813,14 +813,14 @@ export function LibRow({ id, data, art, artW = 64, artH = 44, name, sub, title, 
   );
 }
 /** RESİMLİ SEÇİM (yan yana kartlar: resim + ad; seçili = turuncu çerçeve). Yazıyı okumayan kullanıcı resimden seçer. */
-export function PicPick<T extends string>({ value, options, onPick, data, h = 40 }: { value: T; options: Array<{ v: T; label: string; title?: string; art: React.ReactNode }>; onPick: (v: T) => void; data?: string; h?: number }) {
+export function PicPick<T extends string>({ value, options, onPick, data, h = 40 }: { value: T; options: Array<{ v: T; label: string; title?: string; art: React.ReactNode; /** seçilemez — nedeni (ipucunda) */ off?: string }>; onPick: (v: T) => void; data?: string; h?: number }) {
   return (
     <div className="grid gap-1.5" style={{ gridTemplateColumns: `repeat(${options.length}, minmax(0, 1fr))` }} data-seg={data}>
       {options.map(o => {
-        const on = o.v === value;
+        const on = o.v === value, off = !on && !!o.off;
         return (
-          <button key={o.v} type="button" data-seg-opt={o.v} aria-pressed={on} title={o.title ?? o.label} onClick={e => { stop(e); if (!on) onPick(o.v); }}
-            className={`flex flex-col items-center gap-1 rounded-[9px] px-1 pt-1 pb-1.5 transition-[box-shadow,background-color] duration-150 ${on ? 'bg-[#fff7f0] ring-[1.5px] ring-[#ea580c]' : 'bg-white ring-1 ring-[#e3ddd4] hover:ring-[#c4bcb0]'}`}>
+          <button key={o.v} type="button" data-seg-opt={o.v} aria-pressed={on} aria-disabled={off || undefined} title={off ? o.off : o.title ?? o.label} onClick={e => { stop(e); if (!on && !off) onPick(o.v); }}
+            className={`flex flex-col items-center gap-1 rounded-[9px] px-1 pt-1 pb-1.5 transition-[box-shadow,background-color] duration-150 ${on ? 'bg-[#fff7f0] ring-[1.5px] ring-[#ea580c]' : off ? 'bg-[#faf8f5] ring-1 ring-[#ece7df] opacity-45 cursor-default' : 'bg-white ring-1 ring-[#e3ddd4] hover:ring-[#c4bcb0]'}`}>
             <svg viewBox="0 0 56 40" height={h} aria-hidden>{o.art}</svg>
             <span className={`text-[11px] font-semibold leading-none ${on ? 'text-[#9a3412]' : 'text-stone-700'}`}>{o.label}</span>
           </button>
@@ -854,6 +854,25 @@ const qbBackArt = (k: 'none' | BackPlacement) => (
     <text x={28} y={33} textAnchor="middle" fontSize={7} fontWeight={600} fill="#a39b91" fontFamily="Inter, system-ui, sans-serif">front</text>
   </>
 );
+/** Üst / alt yüz resmi (56 × 40, eğik): yok (kesik çerçeve) · traverse (önde + arkada iki kısa parça) · tam panel — yüzün parçası turuncu. */
+const qbFaceArt = (face: 'top' | 'bottom', c: FaceChoice) => {
+  const W = 30, H = 21, D = 17, T = 2.6, KX = 0.56, KY = 0.34, OX = (56 - (W + D * KX)) / 2, OY = (40 + H + D * KY) / 2;
+  const P = (x: number, y: number, z: number) => `${(OX + x + z * KX).toFixed(1)},${(OY - y - z * KY).toFixed(1)}`;
+  const y0 = face === 'top' ? H - T : 0, y1 = y0 + T;
+  const box = (key: string, x0: number, x1: number, a: number, b: number, z0: number, z1: number, pal: [string, string, string], stroke: string) => (
+    <g key={key} stroke={stroke} strokeWidth={0.8} strokeLinejoin="round">
+      <polygon points={[P(x1, a, z0), P(x1, a, z1), P(x1, b, z1), P(x1, b, z0)].join(' ')} fill={pal[2]} />
+      <polygon points={[P(x0, b, z0), P(x1, b, z0), P(x1, b, z1), P(x0, b, z1)].join(' ')} fill={pal[1]} />
+      <polygon points={[P(x0, a, z0), P(x1, a, z0), P(x1, b, z0), P(x0, b, z0)].join(' ')} fill={pal[0]} />
+    </g>
+  );
+  const ACC: [string, string, string] = ['#f59e58', '#fbbf8a', '#ea7a2a'], side = (key: string, x0: number) => box(key, x0, x0 + T, 0, H, 0, D, TILE_CTX, '#b8afa3');
+  const part = c === 'panel' ? [box('p', T, W - T, y0, y1, 0, D, ACC, '#c2410c')]
+    : c === 'rails' ? [box('r', T, W - T, y0, y1, D - 5, D, ACC, '#c2410c'), box('f', T, W - T, y0, y1, 0, 5, ACC, '#c2410c')]
+      : [<polygon key="n" points={[P(T, y1, 0), P(W - T, y1, 0), P(W - T, y1, D), P(T, y1, D)].join(' ')} fill="none" stroke="#b8afa3" strokeWidth={0.9} strokeDasharray="2.4 2" strokeLinejoin="round" />];
+  // ressam sırası: sol yan → (alt yüzde parça) → sağ yan → (üst yüzde parça)
+  return <>{side('l', 0)}{face === 'bottom' && part}{side('r', W - T)}{face === 'top' && part}</>;
+};
 /* ───────────────────────────── HIZLI GÖVDE (Body) ─────────────────────────────
    Taban (Plain / Legs / Plinth), köşe birleşimleri, baza / ayak ölçüleri, arkalık. Onay → applyQuickBody. */
 const QB_BASE_ITEMS: SegItem[] = [
@@ -987,7 +1006,9 @@ function cornerText(c: CornerKey, side: boolean, railFace: boolean, why?: string
 /* ───────── ÜST / ALT: TEMSİLİ DOLAP ─────────
    Eğik izdüşümde küçük gövde (yanlar, üst / alt panel ya da kayıtlar, baza / ayak, arkalık, köşe birleşimleri), ölçülerle orantılı.
    Kayıta / boş yuvaya / etikete tık → alttaki tek şeritte düzenlenir; değer kutusu hover'ında ölçü çizimde vurgulanır.
-   Gövde paneline tık → uç şeridi. Ressam sırası `miniPaintOrder`. Tam panel dolu, yalnız kayıt yuvası seçiliyken saydam. */
+   Ressam sırası `miniPaintOrder`. Tam panel dolu, yalnız kayıt yuvası seçiliyken saydam.
+   Bu ÇİZİMİ iç çekmecenin ilave kabini kullanır (TopBottomBlock); hızlı gövde aynı kutuları GERÇEK ölçüde 3B sahnede çizer
+   (miniCabinetModel `real` → Accessories.QuickBodyStage) — parça kuralı tek yerde. */
 type RailSlot = { face: 'top' | 'bottom'; pos: 'front' | 'rear' };
 const slotKey = (s: RailSlot) => `${s.face}-${s.pos}`;
 const RAIL_SLOTS: RailSlot[] = [{ face: 'top', pos: 'front' }, { face: 'top', pos: 'rear' }, { face: 'bottom', pos: 'front' }, { face: 'bottom', pos: 'rear' }];
@@ -1029,19 +1050,22 @@ function miniPaintOrder(parts: MiniPart[]): MiniPart[] {
 /** Temsili dolabın parçaları (çizim birimi; x sağa, y yukarı, z arkaya — ön z=0). Gövde oranı sınırlanır, kalınlık abartılır. */
 function miniCabinetModel(cfg: QuickBodyConfig, W: number, H: number, D: number, legsOn: boolean, shown: Record<'top' | 'bottom', boolean>,
   /** açık traverse kutusu için etiket satırının altına / üstüne eklenen boşluk (çizim birimi) */ extra = { top: 0, bottom: 0 },
-  /** seçim kutusunda üzerine gelinen tip: o yuva bu tiple ÖNİZLENİR (kesik turuncu) */ preview: { slot: RailSlot; kind: RailKind } | null = null) {
+  /** seçim kutusunda üzerine gelinen tip: o yuva bu tiple ÖNİZLENİR (kesik turuncu) */ preview: { slot: RailSlot; kind: RailKind } | null = null,
+  /** GERÇEK ÖLÇÜ (mm; hızlı gövdenin 3B sahnesi): oran / kalınlık abartısı ve "görünür kalsın" sınırları yok, ayak çizilmez (sahne dizilimden çizer) */ real = false) {
   // Büyük önizleme: kayıt etiketleri dolabın üstünde / altında kendi satırında (dolap genişliği etiketlerle sınırlanmaz).
-  const VW = 448, T = MINI_T, TB = 54 + extra.top, BB = 52 + extra.bottom;   // üst / alt etiket satırları (40 yüksek) hep var (yüz seçimi orada)
+  const VW = 448, T = real ? cfg.thickness : MINI_T, TB = 54 + extra.top, BB = 52 + extra.bottom;   // üst / alt etiket satırları (40 yüksek) hep var (yüz seçimi orada)
   const rh = clampN(H / Math.max(1, W), 0.7, 1.7), rd = clampN(D / Math.max(1, W), 0.55, 1.1);
   const s = Math.min(280 / (1 + rd * MINI_KX), 220 / (rh + rd * MINI_KY));
-  const Wd = s, Hd = s * rh, Dd = s * rd;
+  const Wd = real ? W : s, Hd = real ? H : s * rh, Dd = real ? D : s * rd;
+  /** çizimde alt / üst sınır (küçük ölçü de görünsün); gerçek ölçüde değer olduğu gibi */
+  const lim = (v: number, a: number, b: number) => (real ? v : clampN(v, a, b));
   const OX = (VW - (Wd + Dd * MINI_KX)) / 2, OY = TB + Hd + Dd * MINI_KY, VH = OY + 22 + BB;
   const zmm = (v: number) => (v / Math.max(1, D)) * Dd, ymm = (v: number) => (v / Math.max(1, H)) * Hd, xmm = (v: number) => (v / Math.max(1, W)) * Wd;
   /** Panel ucu (cfg.ext, etkin değer) → çizim payı: orantılı ama görünür (3..14 birim). */
   const ev = (key: QuickBodyPanelKey, dir: PanelEdgeDir) => {
     const v = panelEdgeValue(cfg, key, dir); if (Math.abs(v) < 0.01) return 0;
     const d = dir === 'front' || dir === 'rear' ? zmm(Math.abs(v)) : dir === 'top' || dir === 'bottom' ? ymm(Math.abs(v)) : xmm(Math.abs(v));
-    return Math.sign(v) * clampN(d, 3, 14);
+    return Math.sign(v) * lim(d, 3, 14);
   };
   /** Paneli GEÇEN dikey traverse'in ucunda panel ucu traverse'e devredilir (motor edgeCutsFor ile aynı). */
   const passEnd = (key: QuickBodyPanelKey, dir: PanelEdgeDir) => (key === 'top' || key === 'bottom') && (dir === 'front' || dir === 'rear')
@@ -1053,11 +1077,11 @@ function miniCabinetModel(cfg: QuickBodyConfig, W: number, H: number, D: number,
     z0: b.z0 - evp(key, 'front'), z1: b.z1 + evp(key, 'rear'),
   });
   const liftMm = Math.min(Math.max(0, baseLiftOf(cfg)), Math.max(0, H - 3 * cfg.thickness));
-  const lift = liftMm > 0 ? clampN(ymm(liftMm), 10, Hd * 0.2) : 0;
+  const lift = liftMm > 0 ? lim(ymm(liftMm), 10, Hd * 0.2) : 0;
   const j = effectiveJoins(cfg), b = cfg.back, grooved = b.enabled && b.placement === 'inner';
-  const bT = 4, bS = grooved ? clampN(zmm(b.setback), 3, 10) : 0;
+  const bT = real ? b.thickness : 4, bS = grooved ? lim(zmm(b.setback), 3, 10) : 0;
   const R = { top: railsOf(cfg, 'top'), bottom: railsOf(cfg, 'bottom') };
-  const sb = (mm: number) => (mm > 0 ? Math.max(3, clampN(zmm(mm), 0, Dd * 0.3)) : 0);
+  const sb = (mm: number) => (mm > 0 ? (real ? mm : Math.max(3, clampN(zmm(mm), 0, Dd * 0.3))) : 0);
   /** Kayıt kutusu (yok → null); `ghost` = boş yerin hayaleti (varsayılan yatay kayıt). Panel varsa kayıt panelin iç tarafında. */
   const railBox = (slot: RailSlot, spec: RailSpec, ghost = false): MiniBox | null => {
     const top = slot.face === 'top', front = slot.pos === 'front', withPanel = R[slot.face].panel, off = withPanel ? T : 0;
@@ -1067,7 +1091,7 @@ function miniCabinetModel(cfg: QuickBodyConfig, W: number, H: number, D: number,
     const kind = ghost ? 'horizontal' : spec.kind, own = (ghost ? 0 : sb(spec.setback)) + follow;
     const infront = !front && rel === 'infront';
     if (kind === 'horizontal') {
-      const w = clampN(zmm(ghost ? 100 : spec.size), 8, Dd * 0.42), y0 = top ? Hd - T - off : lift + off;
+      const w = lim(zmm(ghost ? 100 : spec.size), 8, Dd * 0.42), y0 = top ? Hd - T - off : lift + off;
       const z1 = front ? own + w : Dd - own - (infront ? bS + bT : 0);
       // Panelsiz + iki kayıt da yatay + köşe 'horiz' → kayıt yanların üstünden / altından geçer (effectiveJoins yalnız o durumda 'horiz' verir).
       const cl = top ? j.tl : j.bl, cr = top ? j.tr : j.br, pass = !ghost && !withPanel;
@@ -1075,7 +1099,7 @@ function miniCabinetModel(cfg: QuickBodyConfig, W: number, H: number, D: number,
     }
     if (kind === 'vertical') {
       const o = !ghost && spec.join === 'rail' ? 0 : off;      // paneli geçen dikey kayıt kenardan başlar
-      const h = clampN(ymm(spec.size), 10, Hd * 0.3), y0 = top ? Hd - o - h : lift + o;
+      const h = lim(ymm(spec.size), 10, Hd * 0.3), y0 = top ? Hd - o - h : lift + o;
       const back = infront ? own + bS + bT : own;
       const z0 = front ? own : Dd - back - T;
       return { x0: T, x1: Wd - T, y0, y1: y0 + h, z0, z1: z0 + T };
@@ -1132,28 +1156,25 @@ function miniCabinetModel(cfg: QuickBodyConfig, W: number, H: number, D: number,
       parts.push({ key: 'rear-plinth', kind: 'plinth', box: { x0: T, x1: Wd - T, y0: 0, y1: lift, z0: pr - T, z1: pr } });
     }
   }
-  if (legsOn && lift > 0) {
+  if (legsOn && lift > 0 && !real) {
     for (const [i, x] of [T + 3, Wd - T - 8].entries()) for (const [k, z] of [5, Dd - 10].entries()) {
       parts.push({ key: `leg-${i}${k}`, kind: 'leg', box: { x0: x, x1: x + 5, y0: 0, y1: lift, z0: z, z1: z + 5 } });
     }
   }
-  return { VW, VH, Wd, Hd, Dd, OX, OY, lift, parts: miniPaintOrder(parts), rails, R };
+  return { VW, VH, Wd, Hd, Dd, OX, OY, T, lift, parts: real ? parts : miniPaintOrder(parts), rails, R };
 }
 
 /** TEMSİLİ DOLAP çizimi: parçalar + dört köşe etiketi; tıklanan yer `onPick`, üzerine gelinen `onHover`. `hint` = şerit hücresi ipucu. */
-function RailCabinet({ cfg, W, H, D, legsOn, shown, choice, choiceDisabled, onChoice, sel, selPanel, hover, hint, onPick, onPickPanel, onHover, onCorner,
-  pop, preview, panelEdit = true }: {
+function RailCabinet({ cfg, W, H, D, legsOn, shown, choice, choiceDisabled, onChoice, sel, hover, hint, onPick, onHover, onCorner, pop, preview }: {
   cfg: QuickBodyConfig; W: number; H: number; D: number; legsOn: boolean; sel: RailSlot | null; hint: string | null;
   /** Traverse seçim kutusu: seçili yuvanın etiketinden açılır (üstte altına, altta üstüne), dolabı örtmez. */ pop?: { slot: RailSlot; node: React.ReactNode } | null;
   /** seçim kutusunda üzerine gelinen tip — yuvada önizlenir */ preview?: { slot: RailSlot; kind: RailKind } | null;
   /** yüz seçimi (None · Rails · Full) — etiket satırının ortasındaki şerit */ choice: Record<'top' | 'bottom', FaceChoice>;
   choiceDisabled?: FaceChoiceDisabled; onChoice: (face: 'top' | 'bottom', c: FaceChoice) => void;
-  /** seçili gövde paneli (uç uzatma / kısaltma şeridi) */ selPanel: QuickBodyPanelKey | null;
-  /** üzerine gelinen: kayıt yuvası (`top-front` …), panel (`panel-left` …) ya da köşe rozeti (`corner-tl` …) */ hover: string | null;
+  /** üzerine gelinen: kayıt yuvası (`top-front` …) ya da köşe rozeti (`corner-tl` …) */ hover: string | null;
   /** yüz "None" değil → yuvaları / etiketleri / köşe rozetleri çizilir */ shown: Record<'top' | 'bottom', boolean>;
-  onPick: (s: RailSlot) => void; onPickPanel: (k: QuickBodyPanelKey) => void; onHover: (k: string | null) => void;
+  onPick: (s: RailSlot) => void; onHover: (k: string | null) => void;
   /** köşe birleşimini değiştir */ onCorner: (c: CornerKey) => void;
-  /** gövde panelleri tıklanır mı (uç şeridi) */ panelEdit?: boolean;
 }) {
   // Kutu ölçüsü (px) ve SVG ölçeği (px / birim) ölçülür → kutunun yüksekliği kadar etiket satırı açılır.
   const wrapRef = useRef<HTMLDivElement>(null), popRef = useRef<HTMLDivElement>(null);
@@ -1189,19 +1210,14 @@ function RailCabinet({ cfg, W, H, D, legsOn, shown, choice, choiceDisabled, onCh
   const centerOf = (b: MiniBox) => P((b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2, (b.z0 + b.z1) / 2);
   const part = (p: MiniPart) => {
     const b = p.box, s = p.slot;
-    // Gövde panelleri (yanlar, tam üst / alt panel) de tıklanır → uç uzatma / kısaltma şeridi.
-    const pk = panelEdit && (p.kind === 'side' || p.kind === 'panel') ? (p.key as QuickBodyPanelKey) : null;
-    const on = faceSel(s) || (!!pk && selPanel === pk), hot = !on && (faceHot(s) || (!!pk && hover === `panel-${pk}`));
-    const clickable = !!s || !!pk;
+    const on = faceSel(s), hot = !on && faceHot(s);
+    const clickable = !!s;
     const handlers = s ? {
       onClick: (e: React.MouseEvent) => { stop(e); onPick(s); },
       onMouseEnter: () => onHover(slotKey(s)), onMouseLeave: () => onHover(null), style: { cursor: 'pointer' as const },
-    } : pk ? {
-      onClick: (e: React.MouseEvent) => { stop(e); onPickPanel(pk); },
-      onMouseEnter: () => onHover(`panel-${pk}`), onMouseLeave: () => onHover(null), style: { cursor: 'pointer' as const },
     } : {};
     const Face = s?.face === 'top' ? 'Top' : 'Bottom';
-    const title = s ? `${Face} ${s.pos} traverse — click to change` : pk ? `${PANEL_TITLE[pk]} — click to extend / shorten its ends` : undefined;
+    const title = s ? `${Face} ${s.pos} traverse — click to change` : undefined;
     if (p.kind === 'ghost') return null;   // boş yuvalar en üstte (slotOverlay) — panel altında kalsa da görünür
     if (p.preview) {
       // Seçim kutusu önizlemesi: yarı saydam turuncu kutu, kesik kenar
@@ -1242,23 +1258,6 @@ function RailCabinet({ cfg, W, H, D, legsOn, shown, choice, choiceDisabled, onCh
   // Şerit hücresi ipucu: ölçü çizgisi (kayıt üzerinde) ya da çektirme bandı (kenardan kayıta).
   const hintMark = (() => {
     if (!hint) return null;
-    // Panel ucu hücresi: o uçtaki yüz vurgulanır (görünen yüz dolu çizgi, arkada kalan kesik).
-    const em = /^ext-(left|right|top|bottom)-(front|rear|top|bottom|left|right)$/.exec(hint);
-    if (em) {
-      const b = m.parts.find(x => x.key === em[1])?.box; if (!b) return null;
-      const d = em[2] as PanelEdgeDir;
-      const face = {
-        front: [P(b.x0, b.y0, b.z0), P(b.x1, b.y0, b.z0), P(b.x1, b.y1, b.z0), P(b.x0, b.y1, b.z0)],
-        rear: [P(b.x0, b.y0, b.z1), P(b.x1, b.y0, b.z1), P(b.x1, b.y1, b.z1), P(b.x0, b.y1, b.z1)],
-        top: [P(b.x0, b.y1, b.z0), P(b.x1, b.y1, b.z0), P(b.x1, b.y1, b.z1), P(b.x0, b.y1, b.z1)],
-        bottom: [P(b.x0, b.y0, b.z0), P(b.x1, b.y0, b.z0), P(b.x1, b.y0, b.z1), P(b.x0, b.y0, b.z1)],
-        left: [P(b.x0, b.y0, b.z0), P(b.x0, b.y0, b.z1), P(b.x0, b.y1, b.z1), P(b.x0, b.y1, b.z0)],
-        right: [P(b.x1, b.y0, b.z0), P(b.x1, b.y0, b.z1), P(b.x1, b.y1, b.z1), P(b.x1, b.y1, b.z0)],
-      }[d];
-      const seen = d === 'front' || d === 'top' || d === 'right';
-      return <polygon points={pts(face)} fill={O} fillOpacity={seen ? 0.45 : 0.18} stroke={O} strokeWidth={1.6} strokeDasharray={seen ? undefined : '3 2'}
-        strokeLinejoin="round" pointerEvents="none" />;
-    }
     const mm = /^(top|bottom)-(front|rear)-(size|setback)$/.exec(hint);
     if (!mm) return null;
     const slot: RailSlot = { face: mm[1] as RailSlot['face'], pos: mm[2] as RailSlot['pos'] };
@@ -1602,7 +1601,27 @@ const SLOT_KIND_OPTS: Array<{ key: RailKind; label: string; tip: (pos: 'front' |
   { key: 'horizontal', label: 'Horizontal', tip: () => 'Traverse lying flat — width measured front-to-back' },
   { key: 'vertical', label: 'Vertical', tip: pos => `Traverse standing on edge at the ${pos} face — height measured top-to-bottom` },
 ];
-
+/** Traverse tipi kartları (None · Horizontal · Vertical): seçili turuncu; üzerine gelinen tip dolapta önizlenir (`onPeek`). */
+function SlotKindCards({ slot, kind, withPanel, onPick, onPeek }: { slot: RailSlot; kind: RailKind; withPanel: boolean; onPick: (k: RailKind) => void; onPeek: (k: RailKind | null) => void }) {
+  return (
+    <div className="grid grid-cols-3 gap-1.5">
+      {SLOT_KIND_OPTS.map(o => {
+        const on = kind === o.key;
+        return (
+          <button key={o.key} type="button" title={o.tip(slot.pos)} aria-pressed={on} data-kind={o.key}
+            onClick={e => { stop(e); onPeek(null); if (!on) onPick(o.key); }}
+            onMouseEnter={() => onPeek(on ? null : o.key)}
+            className={`relative flex flex-col items-stretch rounded-[9px] px-1 pt-1 pb-1.5 transition-[box-shadow,background-color] duration-150 ${on
+              ? 'bg-[#fff7f0] ring-[1.5px] ring-[#ea580c]' : 'bg-[#fbfaf8] ring-1 ring-[#e3ddd4] hover:bg-white hover:ring-[#c4bcb0] hover:shadow-[0_3px_8px_-4px_rgba(40,30,20,0.18)]'}`}>
+            {on && <span className="absolute top-1 right-1 w-[15px] h-[15px] rounded-full bg-[#ea580c] text-white flex items-center justify-center"><Check size={9} strokeWidth={3} /></span>}
+            <SlotTileArt slot={slot} kind={o.key} withPanel={withPanel} on={on} />
+            <span className={`text-center text-[11.5px] font-semibold leading-none ${on ? 'text-[#9a3412]' : 'text-stone-700'}`}>{o.label}</span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
 
 /* Arkalık referansı çipi: açık = setback bu parçanın arka yüzünden (parça kısalınca arkalık izler). Kanallı arka kayıt kendiliğinden
    referans ("auto"); açık çipe tık → 'body', kapalıya tık → bu parça. */
@@ -1629,53 +1648,24 @@ function BackRefChip({ cfg, part, setCfg }: { cfg: QuickBodyConfig; part: QuickB
 }
 
 /* Temsili dolap bloğu: dolap + seçilen kaydın ya da panelin düzenleme şeridi. */
-function TopBottomBlock({ cfg, setCfg, W, H, D, legsOn, choice, choiceDisabled, onChoice, hint, onHint, initialSel = null, panelEdit = true }: {
+function TopBottomBlock({ cfg, setCfg, W, H, D, legsOn, choice, choiceDisabled, onChoice, hint, onHint, initialSel = null }: {
   cfg: QuickBodyConfig; setCfg: (p: Partial<QuickBodyConfig>) => void; W: number; H: number; D: number; legsOn: boolean;
   choice: Record<'top' | 'bottom', FaceChoice>; choiceDisabled?: FaceChoiceDisabled; onChoice: (face: 'top' | 'bottom', c: FaceChoice) => void;
   hint: string | null; onHint: (k: string | null) => void;
   /** açılışta seçili yuva (yüz "Traverse" yapılınca ön yuvanın seçim kutusu kendiliğinden açılır) */ initialSel?: RailSlot | null;
-  /** panele tık → uç uzatma / kısaltma şeridi (iç çekmece bölmesinin ilave kabininde yok: ölçüleri sihirbaz verir) */ panelEdit?: boolean;
 }) {
   const [selRaw, setSel] = useState<RailSlot | null>(initialSel);
   const [previewKind, setPreviewKind] = useState<RailKind | null>(null);
-  const [selPanelRaw, setSelPanel] = useState<QuickBodyPanelKey | null>(null);
   const [hover, setHover] = useState<string | null>(null);
   const shown = { top: choice.top !== 'none', bottom: choice.bottom !== 'none' };
-  // Yüzü None yapılan kaydın seçimi düşer; üst / alt panel seçimi panel varken geçerli.
+  // Yüzü None yapılan kaydın seçimi düşer.
   const sel = selRaw && shown[selRaw.face] ? selRaw : null;
-  const selPanel = selPanelRaw && (selPanelRaw === 'left' || selPanelRaw === 'right' || choice[selPanelRaw] === 'panel') ? selPanelRaw : null;
   const { cell } = hintCells(hint, onHint);
   const setFace = (face: RailSlot['face'], p: Partial<QuickBodyRails>) => setCfg({ [face]: { ...railsOf(cfg, face), ...p, mode: undefined } } as Partial<QuickBodyConfig>);
   const setRail = (face: RailSlot['face'], pos: RailSlot['pos'], p: Partial<RailSpec>) => {
     const r = railsOf(cfg, face); setFace(face, { [pos]: { ...r[pos], ...p } } as Partial<QuickBodyRails>);
   };
-  const pick = (s: RailSlot) => { setSelPanel(null); setPreviewKind(null); setSel(cur => (cur && slotKey(cur) === slotKey(s) ? null : s)); };
-  const pickPanel = (k: QuickBodyPanelKey) => { if (!panelEdit) return; setSel(null); setSelPanel(cur => (cur === k ? null : k)); };
-  const setExt = (k: QuickBodyPanelKey, d: PanelEdgeDir, v: number) => setCfg({ ext: { ...cfg.ext, [k]: { ...cfg.ext?.[k], [d]: v } } });
-  // Panel uçları şeridi: panele tık → dört uç (+ uzat, − kısalt); geçen parça yalnız uzar, duran yalnız kısalır (panelEdgeLimits).
-  const panelEditor = (() => {
-    if (!selPanel) return null;
-    const k = selPanel;
-    return (
-      <div key={`p-${k}`} className="flex flex-col gap-1 pt-1.5">
-        <div className="flex items-center gap-1.5">
-          <span style={dockAxisTag('#44403c')}>{PANEL_TITLE[k].toUpperCase()}</span>
-          <span className="flex-1 min-w-0 truncate yago-hint">+ extends · − shortens</span>
-          <BackRefChip cfg={cfg} part={k} setCfg={setCfg} />
-          <ExitBtn onClick={() => setSelPanel(null)} />
-        </div>
-        <div className="grid grid-cols-2 gap-x-1" style={QB_CELL_ROW}>
-          {PANEL_EDGE_DIRS[k].map((d, i) => {
-            const [lo, hi] = panelEdgeLimits(cfg, k, d);
-            const only = lo === 0 ? ' (+ only)' : hi === 0 ? ' (− only)' : '';
-            return <React.Fragment key={d}>{cell(`${EDGE_LABEL[d]}${only}`, `ext-${k}-${d}`,
-              <><QbNum autoFocus={i === 0} value={panelEdgeValue(cfg, k, d)} w={44} min={Number.isFinite(lo) ? lo : -9999} max={Number.isFinite(hi) ? hi : 9999}
-                onCommit={v => setExt(k, d, v)} />{unitTxt('mm')}</>)}</React.Fragment>;
-          })}
-        </div>
-      </div>
-    );
-  })();
+  const pick = (s: RailSlot) => { setPreviewKind(null); setSel(cur => (cur && slotKey(cur) === slotKey(s) ? null : s)); };
   // TRAVERSE SEÇİM KUTUSU (etiketten açılır): başlık · üç resimli kart (None · Horizontal · Vertical) · ölçü + çektirme.
   const popNode = (() => {
     if (!sel) return null;
@@ -1689,22 +1679,7 @@ function TopBottomBlock({ cfg, setCfg, W, H, D, legsOn, choice, choiceDisabled, 
           <div className="flex-1" />
           <ExitBtn onClick={() => { setSel(null); setPreviewKind(null); }} />
         </div>
-        <div className="grid grid-cols-3 gap-1.5">
-          {SLOT_KIND_OPTS.map(o => {
-            const on = spec.kind === o.key;
-            return (
-              <button key={o.key} type="button" title={o.tip(pos)} aria-pressed={on} data-kind={o.key}
-                onClick={e => { stop(e); setPreviewKind(null); if (!on) setRail(sel.face, pos, { kind: o.key }); }}
-                onMouseEnter={() => setPreviewKind(on ? null : o.key)}
-                className={`relative flex flex-col items-stretch rounded-[9px] px-1 pt-1 pb-1.5 transition-[box-shadow,background-color] duration-150 ${on
-                  ? 'bg-[#fff7f0] ring-[1.5px] ring-[#ea580c]' : 'bg-[#fbfaf8] ring-1 ring-[#e3ddd4] hover:bg-white hover:ring-[#c4bcb0] hover:shadow-[0_3px_8px_-4px_rgba(40,30,20,0.18)]'}`}>
-                {on && <span className="absolute top-1 right-1 w-[15px] h-[15px] rounded-full bg-[#ea580c] text-white flex items-center justify-center"><Check size={9} strokeWidth={3} /></span>}
-                <SlotTileArt slot={sel} kind={o.key} withPanel={r.panel} on={on} />
-                <span className={`text-center text-[11.5px] font-semibold leading-none ${on ? 'text-[#9a3412]' : 'text-stone-700'}`}>{o.label}</span>
-              </button>
-            );
-          })}
-        </div>
+        <SlotKindCards slot={sel} kind={spec.kind} withPanel={r.panel} onPick={k => setRail(sel.face, pos, { kind: k })} onPeek={setPreviewKind} />
         {/* tip değişince hücreler yeniden kurulur → ölçü kutusu yine odaklanır (Horizontal → Vertical → yaz → Enter) */}
         {isRail && (
           <div key={`${k}-${spec.kind}`} className="mt-1.5 grid grid-cols-2 gap-x-1" style={QB_CELL_ROW}>
@@ -1739,11 +1714,10 @@ function TopBottomBlock({ cfg, setCfg, W, H, D, legsOn, choice, choiceDisabled, 
   return (
     <div onMouseLeave={() => setHover(null)}>
       <RailCabinet cfg={cfg} W={W} H={H} D={D} legsOn={legsOn} shown={shown} choice={choice} choiceDisabled={choiceDisabled} onChoice={onChoice}
-        sel={sel} selPanel={selPanel} hover={hover} hint={hint} onPick={pick} panelEdit={panelEdit}
+        sel={sel} hover={hover} hint={hint} onPick={pick}
         pop={sel && popNode ? { slot: sel, node: popNode } : null} preview={sel && previewKind ? { slot: sel, kind: previewKind } : null}
-        onPickPanel={pickPanel} onHover={setHover} onCorner={c => setCfg({ joins: { ...cfg.joins, [c]: cfg.joins[c] === 'side' ? 'horiz' : 'side' } })} />
+        onHover={setHover} onCorner={c => setCfg({ joins: { ...cfg.joins, [c]: cfg.joins[c] === 'side' ? 'horiz' : 'side' } })} />
       {editor}
-      {panelEditor}
     </div>
   );
 }
@@ -2006,13 +1980,35 @@ function BodyConnectors({ shape, cfg, setCfg, revise }: { shape: Shape; cfg: Qui
     </>
   );
 }
-/* Hızlı gövde paneli: liste üstünde ya da Body satırında (`revise`: ✓ yerinde yeniden kurar). Üç bölüm: gövde · ayaklar · arkalık. */
-export function QuickBodyPanel({ shape, cfg, setCfg, busy, existingCount, onApply, onExit, revise }: {
+/* ───────── HIZLI GÖVDE SAHNESİ (3B; Accessories.QuickBodyStage — döngüsel içe aktarma olmasın diye AssemblyPanel `quickStage` ile verilir) ─────────
+   Goker, 25 Ara 2026: "hızlı gövde arayüzünü iç çekmece gibi dinamik yap; değişiklikleri onun üzerinden yapayım — aynı ayarlar, görsel, sade".
+   KURAL: kenar çubuğunda yalnız RESİMLİ SEÇİMLER (taban · üst / alt · arkalık); bütün ÖLÇÜLER dolabın 3B temsilinde, kutusuna tıklanıp yazılır.
+   Sahnede seçilenler: boş traverse yuvası (+) / traverse → tipi · panel → uçları · köşe rozeti → birleşim. Her ayar TEK yerde. */
+export interface QuickStagePart {
+  key: string; kind: 'side' | 'panel' | 'rail' | 'back' | 'plinth' | 'ghost'; min: Vec3; max: Vec3;
+  /** tıklanır (seçilir) */ pick?: boolean; /** tip kartının üzerindeyken önizleme */ preview?: boolean; /** içi görünsün diye saydam */ soft?: boolean;
+}
+export interface QuickStageDim {
+  key: string; label: string; value: number; a: Vec3; b: Vec3; off: Vec3; axis: 'x' | 'y' | 'z'; muted?: boolean; min?: number; max?: number; title?: string;
+  /** yazılınca (yoksa salt okunur) */ set?: (v: number) => void;
+}
+export interface QuickStageCorner { key: CornerKey; at: Vec3; glyph: React.ReactNode; title: string; locked: boolean }
+export interface QuickStageProps {
+  W: number; H: number; D: number; parts: QuickStagePart[]; /** ayaklar: merkez (x, z), çap, boy */ legs: Array<{ x: number; z: number; d: number; h: number }>;
+  dimsFor: (look: 'front' | 'side' | '3d') => QuickStageDim[]; sel: string | null; onSel: (k: string | null) => void;
+  corners: QuickStageCorner[]; onCorner: (c: CornerKey) => void; /** seçili parçanın kartı (tuvalin üstünde) */ card?: React.ReactNode;
+}
+export type QuickStageComponent = React.ComponentType<QuickStageProps>;
+const isQuickPanelKey = (k: string | null): k is QuickBodyPanelKey => k === 'left' || k === 'right' || k === 'top' || k === 'bottom';
+const SLOT_NAME: Record<string, string> = { 'top-front': 'Top front', 'top-rear': 'Top rear', 'bottom-front': 'Bottom front', 'bottom-rear': 'Bottom rear' };
+
+/* Hızlı gövde paneli: liste üstünde ya da Body satırında (`revise`: ✓ yerinde yeniden kurar). Solda resimli seçimler, yanında 3B sahne. */
+export function QuickBodyPanel({ shape, cfg, setCfg, busy, existingCount, onApply, onExit, revise, Stage }: {
   shape: Shape; cfg: QuickBodyConfig; setCfg: (p: Partial<QuickBodyConfig>) => void; busy: boolean; existingCount: number; onApply: () => void;
-  onExit: () => void; revise?: boolean;
+  onExit: () => void; revise?: boolean; Stage?: QuickStageComponent;
 }) {
   const [hint, setHint] = useState<string | null>(null);
-  const { cell, num } = hintCells(hint, setHint);
+  const { num } = hintCells(hint, setHint);
   const bb = localBboxOf(shape.geometry);
   const W = bb ? bb.max.x - bb.min.x : 600, H = bb ? bb.max.y - bb.min.y : 720, D = bb ? bb.max.z - bb.min.z : 560;
   const joins = effectiveJoins(cfg);
@@ -2027,22 +2023,28 @@ export function QuickBodyPanel({ shape, cfg, setCfg, busy, existingCount, onAppl
   // Köşe dolabı (iki arka duvar dış köşede birleşiyor): arka köşe dikmesi adımı açılır.
   const corner = cornerOf(cfg), isCorner = !!rearCornerOf(shape);
   const panelCount = 2 + facePartCountOf(topR) + facePartCountOf(botR) + (isPlinth ? 1 + (cfg.plinth.rearPlinth ? 1 : 0) : 0) + (isCorner ? (corner.post === 'none' ? 0 : corner.post.length) : 0);
-  // Üst / alt seçimi: None · Rails · Full panel. "Rails" seçildiyse iki kayıt da "None" yapılsa bile Rails kalır (kayıt arayüzü açık).
+  // Üst / alt seçimi: None · Rails · Full panel. "Rails" seçildiyse iki kayıt da "None" yapılsa bile Rails kalır (yuvalar sahnede açık).
   const [railsPicked, setRailsPicked] = useState({ top: false, bottom: false });
-  /** yüz "Traverse" yapılınca açılacak yuva (TopBottomBlock key ile yeniden kurulur → başlangıç seçimi) */
-  const [openSlot, setOpenSlot] = useState<RailSlot | null>(null);
-  // Tek seferlik: yeniden kurulan blok başlangıç seçimini aldıktan sonra düşer (başka bir yüz değişikliği kutuyu yeniden açmasın).
-  useEffect(() => { if (openSlot) setOpenSlot(null); }, [openSlot]);
   const choice = { top: faceChoiceOf(topR, railsPicked.top), bottom: faceChoiceOf(botR, railsPicked.bottom) };
+  /* SAHNEDE SEÇİLİ PARÇA: traverse yuvası ('top-front' …) ya da gövde paneli ('left' · 'right' · 'top' · 'bottom'). Yüzü None yapılan yuvanın /
+     kalkan panelin seçimi düşer. `peek` = tip kartında üzerine gelinen tip (yuvada önizlenir). */
+  const [selRaw, setSel] = useState<string | null>(null), [peek, setPeek] = useState<RailKind | null>(null);
+  const slotOf = (k: string | null): RailSlot | null => RAIL_SLOTS.find(s => slotKey(s) === k) ?? null;
+  const sel = (() => {
+    const s = slotOf(selRaw);
+    if (s) return choice[s.face] !== 'none' ? selRaw : null;
+    return isQuickPanelKey(selRaw) && (selRaw === 'left' || selRaw === 'right' || choice[selRaw] === 'panel') ? selRaw : null;
+  })();
+  const selSlot = slotOf(sel), selPanel = isQuickPanelKey(sel) ? sel : null;
   const pickChoice = (face: 'top' | 'bottom', c: FaceChoice) => {
     const r = face === 'top' ? topR : botR, off = (x: RailSpec): RailSpec => ({ ...x, kind: 'none' });
-    // None → panel / traverse yok · Full → panel · Traverse → panel kalkar, yuvalar boş gelir ve ön yuvanın kutusu açılır.
+    // None → panel / traverse yok · Full → panel · Traverse → panel kalkar, yuvalar boş gelir ve ön yuvanın tip kartı sahnede açılır.
     const next: QuickBodyRails = c === 'none' ? { ...r, panel: false, front: off(r.front), rear: off(r.rear) }
       : c === 'panel' ? { ...r, panel: true, front: off(r.front), rear: off(r.rear) }
         : { ...r, panel: false };
     setCfg({ [face]: { ...next, mode: undefined } } as Partial<QuickBodyConfig>);
     setRailsPicked(p => ({ ...p, [face]: c === 'rails' }));
-    setOpenSlot(c === 'rails' && !railCountOf(r) ? { face, pos: 'front' } : null);
+    setPeek(null); setSel(c === 'rails' && !railCountOf(r) ? `${face}-front` : null);
   };
   const { cyclic } = panelOrderFor(joins);
   const b = cfg.back, grooved = b.placement === 'inner';
@@ -2050,6 +2052,9 @@ export function QuickBodyPanel({ shape, cfg, setCfg, busy, existingCount, onAppl
   const setLegs = (p: Partial<QuickBodyConfig['legs']>) => setCfg({ legs: { ...cfg.legs, ...p } });
   const setBack = (p: Partial<QuickBodyConfig['back']>) => setCfg({ back: { ...b, ...p } });
   const setClear = (p: Partial<QuickBodyConfig['back']['clear']>) => setBack({ clear: { ...b.clear, ...p } });
+  const setFace = (face: RailSlot['face'], p: Partial<QuickBodyRails>) => setCfg({ [face]: { ...railsOf(cfg, face), ...p, mode: undefined } } as Partial<QuickBodyConfig>);
+  const setRail = (s: RailSlot, p: Partial<RailSpec>) => setFace(s.face, { [s.pos]: { ...railsOf(cfg, s.face)[s.pos], ...p } } as Partial<QuickBodyRails>);
+  const setExt = (k: QuickBodyPanelKey, d: PanelEdgeDir, v: number) => setCfg({ ext: { ...cfg.ext, [k]: { ...cfg.ext?.[k], [d]: v } } });
   // Taban değişince ayak: Legs → en az 4, Plinth → None, Plain → yok. Alt "None" yalnız düz tabanda (ayak / baza alt panele bağlı).
   const withBottom = (p: Partial<QuickBodyConfig>): Partial<QuickBodyConfig> => (choice.bottom === 'none' ? { ...p, bottom: { ...botR, panel: true, mode: undefined } } : p);
   const setBase = (base: QuickBodyBase) => {
@@ -2067,12 +2072,12 @@ export function QuickBodyPanel({ shape, cfg, setCfg, busy, existingCount, onAppl
     : undefined;
   const sub = (s: React.ReactNode) => <span className="yago-unit">{s}</span>;
   const backKey = b.enabled ? b.placement : 'none';
-  const legsSwitch = (
-    <div style={{ width: 128 }}><Segmented height={22} active={legCount ? 'on' : 'off'}
-      items={[{ key: 'off', label: 'None', title: 'No legs — the plinth carries the body' }, { key: 'on', label: 'Legs', title: 'Legs under the bottom panel — choose the leg and the leg layout' }]}
-      onPick={k => (k === 'on' ? setCfg(withBottom({ legs: { ...cfg.legs, count: (cfg.legs.count || 4) as 4 | 5 | 6 },
-        plinth: { ...cfg.plinth, height: clampLegHeight(resolveLeg(cfg.legs.legModelId), cfg.plinth.height) } })) : setLegs({ count: 0 }))} /></div>
+  const onOff = (on: boolean, yes: string, title: [string, string], pick: (on: boolean) => void) => (
+    <div style={{ width: 128 }}><Segmented height={22} active={on ? 'on' : 'off'} items={[{ key: 'off', label: 'None', title: title[0] }, { key: 'on', label: yes, title: title[1] }]} onPick={k => pick(k === 'on')} /></div>
   );
+  const legsSwitch = onOff(legCount > 0, 'Legs', ['No legs — the plinth carries the body', 'Legs under the bottom panel — choose the leg and the leg layout'],
+    on => (on ? setCfg(withBottom({ legs: { ...cfg.legs, count: (cfg.legs.count || 4) as 4 | 5 | 6 },
+      plinth: { ...cfg.plinth, height: clampLegHeight(resolveLeg(cfg.legs.legModelId), cfg.plinth.height) } })) : setLegs({ count: 0 })));
   const legsBlock = legsLive ? (
     <LegsBlock legs={{ ...legsLive, count: legsLive.count, diameter: legsLive.diameter, height: isPlinth ? cfg.plinth.height : cfg.legs.height }}
       W={W} D={D} facing={bodyFrontAxis(shape).facing} own={legsOwn} presetId={legsLive.presetId} legId={legsLive.legModelId} heightEditable={isLegs}
@@ -2097,8 +2102,117 @@ export function QuickBodyPanel({ shape, cfg, setCfg, busy, existingCount, onAppl
       }}
       onReset={() => setLegs({ ownLayout: false, custom: false })} />
   ) : null;
+
+  /* ── SAHNE: parçalar (gerçek ölçü) · ayaklar · ölçüler · köşe rozetleri · seçili parçanın kartı ── */
+  const stage = useBayStage();
+  // Sahne dolabı hep ÖNDEN gösterir: gövdenin önü x eksenine bakıyorsa en ↔ derinlik yer değiştirir (ölçüler dolabın kendi önüne göre okunur).
+  const turned = bodyFrontAxis(shape).facing[0] === 'x', SW = turned ? D : W, SD = turned ? W : D;
+  // Boş yuvalar ("+"): yüz Traverse ise hep; tam panelli yüzde yalnız o panel ya da yuvası seçiliyken (sade kalsın).
+  const slotsOn = (f: 'top' | 'bottom') => choice[f] === 'rails' || (choice[f] === 'panel' && (sel === f || selSlot?.face === f));
+  const m = miniCabinetModel(cfg, SW, H, SD, false, { top: slotsOn('top'), bottom: slotsOn('bottom') }, undefined, selSlot && peek ? { slot: selSlot, kind: peek } : null, true);
+  const boxOf = (k: string): MiniBox | undefined => m.parts.find(p => p.key === k)?.box;
+  const stageParts: QuickStagePart[] = m.parts.map(p => ({
+    key: p.slot ? slotKey(p.slot) : p.key, kind: p.kind as QuickStagePart['kind'], min: [p.box.x0, p.box.y0, -p.box.z1], max: [p.box.x1, p.box.y1, -p.box.z0],
+    pick: !!p.slot || isQuickPanelKey(p.key), preview: p.preview,
+    // yuvası seçili yüzün tam paneli saydam: altındaki / üstündeki traverse görünsün
+    soft: p.kind === 'panel' && selSlot?.face === p.key,
+  }));
+  const stageLegs = legsLive && m.lift > 0
+    ? rectLegPoints(legsLive, SW, SD, 'z+').map(p => ({ x: p.x, z: p.y - SD, d: legsLive.diameter, h: m.lift })) : [];
+  const dimsFor = (look: 'front' | 'side' | '3d'): QuickStageDim[] => {
+    const side = look === 'side', T = cfg.thickness, lift = m.lift, out: QuickStageDim[] = [];
+    /** derinlik ölçülerinin durduğu x: Side'da kesit düzlemi, ötekilerde sağ yanın üst / alt kenarı */
+    const xz = side ? SW / 2 : SW - T / 2;
+    // TABAN
+    if (isPlinth && lift > 0) {
+      const pf = boxOf('plinth'), pr = boxOf('rear-plinth'), leg = resolveLeg(cfg.legs.legModelId), rng = legCount > 0 ? legHeightRange(leg) : null, zf = -(pf?.z0 ?? 0);
+      out.push({ key: 'ph', label: 'Plinth height', value: legCount > 0 ? clampLegHeight(leg, cfg.plinth.height) : cfg.plinth.height, min: rng?.min ?? 1, max: rng?.max ?? H / 2,
+        a: [SW / 2, 0, zf], b: [SW / 2, lift, zf], off: [0, 0, side ? 46 : 0], axis: 'y', set: v => setPlinth({ height: legCount > 0 ? clampLegHeight(leg, v) : v }) });
+      out.push({ key: 'pf', label: 'Front plinth', title: 'Front plinth — set back from the front edge', value: cfg.plinth.front, max: SD / 2, a: [xz, 0, 0], b: [xz, 0, zf], off: [0, -40, 0], axis: 'z', set: v => setPlinth({ front: v }) });
+      if (cfg.plinth.rearPlinth && pr) out.push({ key: 'pri', label: 'Rear plinth', title: 'Rear plinth — inset from the rear edge', value: cfg.plinth.rear, max: SD / 2, a: [xz, 0, -pr.z1], b: [xz, 0, -SD], off: [0, -40, 0], axis: 'z', set: v => setPlinth({ rear: v }) });
+    }
+    if (isLegs && lift > 0) {
+      const leg = resolveLeg(cfg.legs.legModelId), rng = legHeightRange(leg);
+      out.push({ key: 'lh', label: 'Leg height', value: clampLegHeight(leg, cfg.legs.height), min: rng?.min ?? 1, max: rng?.max ?? H / 2, a: [SW / 2, 0, 0], b: [SW / 2, lift, 0], off: [0, 0, side ? 46 : 0], axis: 'y',
+        set: v => setLegs({ height: clampLegHeight(leg, v) }) });
+    }
+    // PANEL KALINLIĞI (sol yanın ön kenarında)
+    out.push({ key: 't', label: 'Thickness', title: 'Panel thickness of the body panels', value: T, min: 1, max: 60, a: [0, lift + (H - lift) * 0.62, 0], b: [T, lift + (H - lift) * 0.62, 0], off: [0, 0, 0], axis: 'x', set: v => setCfg({ thickness: v }) });
+    // ARKALIK (üst kenarda)
+    const bk = boxOf('back');
+    if (b.enabled && bk) {
+      const ref = backRefOf(cfg);
+      out.push({ key: 'bt', label: 'Back', title: 'Back panel thickness', value: b.thickness, min: 1, max: 40, a: [xz, H, -bk.z0], b: [xz, H, -bk.z1], off: [0, 44, 0], axis: 'z', set: v => setBack({ thickness: v }) });
+      if (grooved) out.push({ key: 'bs', label: 'Back setback', title: ref ? `Back panel — set back from the ${BACK_REF_LABEL[ref]}` : 'Back panel — set back from the rear', value: b.setback, max: SD / 2,
+        a: [xz, H, -bk.z1], b: [xz, H, -(bk.z1 + b.setback)], off: [0, 44, 0], axis: 'z', set: v => setBack({ setback: v }) });
+    }
+    // TRAVERSE'LER: ölçüsü hep; çektirmesi seçiliyken ya da sıfır değilken
+    for (const s of RAIL_SLOTS) {
+      const k = slotKey(s), rb = m.rails[k], spec = m.R[s.face][s.pos];
+      if (!rb || spec.kind === 'none' || m.parts.find(p => p.key === k)?.preview) continue;
+      const top = s.face === 'top', front = s.pos === 'front', xm = side ? SW / 2 : SW * 0.5, ye = top ? rb.y1 : rb.y0, on = sel === k;
+      if (spec.kind === 'horizontal') out.push({ key: `${k}-size`, label: SLOT_NAME[k], title: `${SLOT_NAME[k]} traverse — width (front to back)`, value: spec.size, min: 1, max: SD,
+        a: [xm, ye, -rb.z0], b: [xm, ye, -rb.z1], off: [0, top ? 26 : -26, 0], axis: 'z', set: v => setRail(s, { size: v }) });
+      else out.push({ key: `${k}-size`, label: SLOT_NAME[k], title: `${SLOT_NAME[k]} traverse — height`, value: spec.size, min: 1, max: H,
+        a: [xm, rb.y0, front ? -rb.z0 : -rb.z1], b: [xm, rb.y1, front ? -rb.z0 : -rb.z1], off: [0, 0, side ? (front ? 30 : -30) : 0], axis: 'y', set: v => setRail(s, { size: v }) });
+      if (on || spec.setback > 0) out.push({ key: `${k}-setback`, label: 'Setback', title: `${SLOT_NAME[k]} traverse — set back from the ${s.pos}`, value: spec.setback, max: SD / 2,
+        a: [xm, ye, front ? 0 : -SD], b: [xm, ye, front ? -rb.z0 : -rb.z1], off: [0, top ? 50 : -50, 0], axis: 'z', set: v => setRail(s, { setback: v }) });
+    }
+    // SEÇİLİ PANELİN UÇLARI (+ uzatır · − kısaltır): ölçü panelin olağan ucundan şimdiki ucuna
+    const pb = selPanel ? boxOf(selPanel) : undefined;
+    if (selPanel && pb) {
+      const cx = (pb.x0 + pb.x1) / 2, cy = (pb.y0 + pb.y1) / 2, cz = -(pb.z0 + pb.z1) / 2, flat = selPanel === 'top' || selPanel === 'bottom';
+      for (const d of PANEL_EDGE_DIRS[selPanel]) {
+        const [lo, hi] = panelEdgeLimits(cfg, selPanel, d), v = panelEdgeValue(cfg, selPanel, d);
+        // ucun şimdiki yeri (kutu ucu) ve olağan yeri (v kadar içeride)
+        const end: Vec3 = d === 'front' ? [cx, cy, -pb.z0] : d === 'rear' ? [cx, cy, -pb.z1] : d === 'top' ? [cx, pb.y1, cz] : d === 'bottom' ? [cx, pb.y0, cz] : d === 'left' ? [pb.x0, cy, flat ? 0 : cz] : [pb.x1, cy, flat ? 0 : cz];
+        const ax = d === 'front' || d === 'rear' ? 2 : d === 'top' || d === 'bottom' ? 1 : 0, out1 = d === 'front' || d === 'top' || d === 'right' ? 1 : -1;
+        const base: Vec3 = [...end]; base[ax] -= out1 * v;
+        out.push({ key: `ext-${d}`, label: EDGE_LABEL[d], title: `${PANEL_TITLE[selPanel]} — ${EDGE_LABEL[d].toLowerCase()} end: + longer · − shorter${lo === 0 ? ' (+ only)' : hi === 0 ? ' (− only)' : ''}`, value: v,
+          min: Number.isFinite(lo) ? lo : -9999, max: Number.isFinite(hi) ? hi : 9999, a: base, b: end, off: [0, 0, 0], axis: (['x', 'y', 'z'] as const)[ax], set: nv => setExt(selPanel, d, nv) });
+      }
+    }
+    // bakışta okunmayan eksen gösterilmez (önden: derinlik yok · yandan: en yok); seçili panelin uçları hep
+    return out.filter(d => look === '3d' || d.key.startsWith('ext-') || (look === 'front' ? d.axis !== 'z' : d.axis !== 'x'));
+  };
+  const locked = lockedCorners(cfg);
+  const stageCorners: QuickStageCorner[] = (['tl', 'tr', 'bl', 'br'] as CornerKey[]).filter(c => choice[c[0] === 't' ? 'top' : 'bottom'] !== 'none').map(c => {
+    const top = c[0] === 't', side = joins[c] === 'side', why = locked[c];
+    return { key: c, at: [c[1] === 'l' ? 0 : SW, top ? H : m.lift, 0], locked: !!why, title: cornerText(c, side, !m.R[top ? 'top' : 'bottom'].panel, why).title,
+      glyph: <svg viewBox="0 0 22 16" width={22} height={16} aria-hidden>{cornerGlyph(c, side, 0.6, 0.6, 20.8, 14.8, why ? 'locked' : 'idle')}</svg> };
+  });
+  const closeCard = () => { setSel(null); setPeek(null); };
+  // KART: başlık satırı (ad · arkalık referansı · ×) + traverse'te tip kartları, yanında (dikey + tam panel ise) panelle birleşim kartları.
+  const cardHead = (name: string, part: QuickBackRefKey | null, title?: string) => (
+    <div className="flex items-center gap-1.5 pl-0.5">
+      <span style={dockAxisTag('#44403c')} title={title}>{name}</span>
+      <div className="flex-1" />
+      {part && <BackRefChip cfg={cfg} part={part} setCfg={setCfg} />}
+      <ExitBtn onClick={closeCard} />
+    </div>
+  );
+  const card = selSlot ? (() => {
+    const r = railsOf(cfg, selSlot.face), spec = r[selSlot.pos], front = selSlot.pos === 'front';
+    const chip = spec.kind !== 'none' && !front && railBackRelOf(cfg, selSlot.face) !== 'infront' && b.enabled;
+    return (
+      <div data-qb-part={slotKey(selSlot)} onMouseLeave={() => setPeek(null)}>
+        {cardHead(`${selSlot.face === 'top' ? 'TOP' : 'BOTTOM'} · ${front ? 'FRONT' : 'REAR'} TRAVERSE`, chip ? (selSlot.face === 'top' ? 'topRear' : 'bottomRear') : null)}
+        <div className="flex flex-wrap items-end gap-x-2.5 gap-y-1 pt-1.5">
+          <div className="min-w-[230px] flex-[1_1_230px] max-w-[280px]"><SlotKindCards slot={selSlot} kind={spec.kind} withPanel={r.panel} onPick={k => setRail(selSlot, { kind: k })} onPeek={setPeek} /></div>
+          {spec.kind === 'vertical' && r.panel && <div className="min-w-[200px] flex-[1_1_200px] max-w-[260px]"><RailJoinCards face={selSlot.face} pos={selSlot.pos} passes={spec.join === 'rail'} onPick={p => setRail(selSlot, { join: p ? 'rail' : 'panel' })} /></div>}
+        </div>
+      </div>
+    );
+  })() : selPanel ? <div data-qb-part={selPanel}>{cardHead(PANEL_TITLE[selPanel].toUpperCase(), selPanel, 'The four ends of this panel are on the model: + makes it longer, − shorter')}</div> : null;
+  // Geniş sahnede kart sahnenin üstüne biner (kadraj altına iner); kenar çubuğuna sığdırılan küçük sahnede kart "Carcass" grubunda,
+  // üst / alt seçiminin hemen altında açılır (dolap küçülmesin, seçenekler örtülmesin).
+  const scene = Stage ? (
+    <Stage W={SW} H={H} D={SD} parts={stageParts} legs={stageLegs} dimsFor={dimsFor} sel={sel} onSel={k => { setPeek(null); setSel(k); }} corners={stageCorners}
+      onCorner={c => setCfg({ joins: { ...cfg.joins, [c]: cfg.joins[c] === 'side' ? 'horiz' : 'side' } })} card={stage ? card : undefined} />
+  ) : null;
+
   /* KOMUT PANELİ (KENAR ÇUBUĞU STANDARDI): başlıkta [Close] [✓ Place body / Rebuild]; numaralı gruplar ne kontrol ettiklerini söyler,
-     bir seçime bağlı ayarlar (Plinth → baza ölçüleri, Legs → ayaklar) o seçimin altında girintili. */
+     bir seçime bağlı ayarlar (Plinth → arka baza · ayaklar) o seçimin altında girintili. Ölçü yok: hepsi sahnede. */
   return (
     <div style={{ fontFamily: UI_FONT }} data-quick-body onMouseLeave={() => setHint(null)}>
       <CommandPanel data="quick-body" icon={<Icon name="body" size={20} />} kind={revise ? 'Body settings' : 'Quick body'}
@@ -2106,73 +2220,66 @@ export function QuickBodyPanel({ shape, cfg, setCfg, busy, existingCount, onAppl
         primary={{ label: revise ? 'Rebuild' : 'Place body', onClick: onApply, enabled: !busy, title: revise ? 'Rebuild the body panels with these settings (Enter)' : 'Place the body panels (Enter)' }}
         secondary={{ label: 'Close', onClick: onExit, title: revise ? 'Close without rebuilding (Esc)' : 'Close Quick body without placing (Esc)' }}
         status={{ text: status, ready: !busy && !cyclic, title: statusTitle }}>
-        {/* 1 · TABAN — ilk soru, resimle (Goker: "ilk temel seçenek sönük kalmasın"). Ölçülerden yalnız yükseklik açıkta; gerisi ince ayarda. */}
-        <CmdGroup title="1 · Base" desc={isPlinth ? 'sides reach the floor, bottom raised on a plinth' : isLegs ? 'raised on legs — the height includes them' : 'sits on the floor'}>
+        {/* dar ekranda (yanında sahneye yer yok) çizim burada, üstte yapışık: seçenekler altından kayar. Çok kısa ekranda (telefon, yatay)
+            yapışmaz — yoksa seçeneklere yer kalmaz; çizim seçeneklerle birlikte kayar. */}
+        {!stage && scene && (
+          <div className="z-[5] pt-2.5 pb-2 bg-white [@media(min-height:600px)]:sticky" style={{ top: -8, boxShadow: '0 8px 10px -10px rgba(40,30,20,0.35)' }} data-qb-preview data-qb-preview-pinned>
+            <div style={{ height: 'min(380px, 48vh)', minHeight: 190 }}>{scene}</div>
+          </div>
+        )}
+        {/* 1 · TABAN — ilk soru, resimle (Goker: "ilk temel seçenek sönük kalmasın"). Yükseklik ve çektirmeler sahnede. */}
+        <CmdGroup title="1 · Base" desc={isPlinth ? 'sides reach the floor, bottom raised on a plinth — sizes on the model' : isLegs ? 'raised on legs — the height includes them' : 'sits on the floor'}>
           <PicPick data="qb-base" value={cfg.base} h={46} onPick={k => setBase(k)} options={QB_BASE_ITEMS.map(it => ({ v: it.key as QuickBodyBase, label: it.label, title: it.title, art: qbBaseArt(it.key as QuickBodyBase) }))} />
           {isPlinth && <>
-            <div className="grid grid-cols-2 gap-x-1" style={QB_CELL_ROW}>
-              {legCount > 0
-                ? cell('Plinth height', 'ph', <><QbNum value={clampLegHeight(resolveLeg(cfg.legs.legModelId), cfg.plinth.height)} min={legHeightRange(resolveLeg(cfg.legs.legModelId))?.min ?? 1}
-                  max={legHeightRange(resolveLeg(cfg.legs.legModelId))?.max} onCommit={v => setPlinth({ height: clampLegHeight(resolveLeg(cfg.legs.legModelId), v) })} />{unitTxt('mm')}</>)
-                : num('Plinth height', 'ph', cfg.plinth.height, v => setPlinth({ height: v }), false, 1)}
-            </div>
-            <MoreFold id="qb-plinth" summary={`front ${fmt1(cfg.plinth.front)} · rear plinth ${cfg.plinth.rearPlinth ? fmt1(cfg.plinth.rear) : 'off'}`}>
-              <div className="grid grid-cols-2 gap-x-1" style={QB_CELL_ROW}>
-                {num('Front plinth setback', 'pf', cfg.plinth.front, v => setPlinth({ front: v }))}
-                {cell('Rear plinth', 'pr', <>
-                  <span className="yago-unit pr-1">{cfg.plinth.rearPlinth ? 'on' : 'off'}</span>
-                  <QbSwitch on={cfg.plinth.rearPlinth} title="Rear plinth on / off" onToggle={() => setPlinth({ rearPlinth: !cfg.plinth.rearPlinth })} />
-                </>)}
-                {num('Rear plinth inset', 'pri', cfg.plinth.rear, v => setPlinth({ rear: v }), !cfg.plinth.rearPlinth)}
-              </div>
-            </MoreFold>
+            <OptionNest label="Rear plinth" desc="a second kick panel at the rear — its inset is typed on the model"
+              right={<span data-qb-rear-plinth>{onOff(cfg.plinth.rearPlinth, 'Plinth', ['No rear plinth', 'A rear plinth, inset from the rear edge'], on => setPlinth({ rearPlinth: on }))}</span>} />
             <OptionNest label="Legs under the plinth" desc="optional — the plinth can carry the body alone" right={legsSwitch}>
               {legCount > 0 ? legsBlock : null}
             </OptionNest>
           </>}
           {isLegs && <OptionNest label="Legs" desc="the leg (model + holes) and the leg layout (count + distances) are chosen separately">{legsBlock}</OptionNest>}
         </CmdGroup>
-        {/* GÖVDE: 2. sırada ve hep açık (Goker, 24 Ara: "önemli düğme grupları kapanmasın · karkas 2. sırada") */}
-        <CmdGroup title="2 · Carcass" desc="corner joints, top and bottom — click the picture · connectors: how the panels are joined">
-          {/* yüz seçimi değişince kayıt seçimi sıfırlanır (key) — açık şerit eski seçime ait kalmasın */}
-          <TopBottomBlock key={`${choice.top}-${choice.bottom}`} cfg={cfg} setCfg={setCfg} W={W} H={H} D={D} legsOn={legCount > 0} choice={choice}
-            choiceDisabled={noneWhy} onChoice={pickChoice} hint={hint} onHint={setHint} initialSel={openSlot} />
-          <div className="grid grid-cols-2 gap-x-1" style={QB_CELL_ROW}>
-            {num('Panel thickness', 't', cfg.thickness, v => setCfg({ thickness: v }), false, 1)}
-            <ReadCell label="Body size" title="Body width × height × depth (mm) — change it in Parameters">
-              <span className="whitespace-nowrap text-[11.5px] font-semibold text-stone-600 tabular-nums">{fmt1(W)} × {fmt1(H)} × {fmt1(D)}</span>{unitTxt('mm')}
-            </ReadCell>
+        {/* GÖVDE: 2. sırada ve hep açık (Goker, 24 Ara: "önemli düğme grupları kapanmasın · karkas 2. sırada"). Üst / alt resimle seçilir;
+            traverse'ler, köşe birleşimleri, panel uçları ve kalınlık sahnede. */}
+        <CmdGroup title="2 · Carcass" desc="top and bottom: open, traverses or a full panel · traverses, corner joints, panel ends and thickness: on the model">
+          <div className="grid grid-cols-2 gap-x-2.5">
+            {(['top', 'bottom'] as const).map(f => (
+              <div key={f} className="min-w-0" data-qb-face={f}>
+                <SectionHead label={f === 'top' ? 'Top' : 'Bottom'} rule={false} className="pb-1 px-0.5" />
+                <PicPick data={`qb-${f}`} value={choice[f]} h={36} onPick={c => pickChoice(f, c)}
+                  options={FACE_CHOICES.map(o => ({ v: o.key, label: o.label, title: o.tip(f), off: noneWhy?.[f]?.[o.key], art: qbFaceArt(f, o.key) }))} />
+              </div>
+            ))}
           </div>
+          {!stage && card && <div className="yago-pop rounded-[10px] bg-white ring-1 ring-[#d9d2c7] p-1.5" data-qb-card="">{card}</div>}
           <BodyConnectors shape={shape} cfg={cfg} setCfg={setCfg} revise={revise} />
         </CmdGroup>
-        {/* ARKALIK: tip başlıkta; arkalık kartıyla aynı kesit diyagramı, büyük */}
+        {/* ARKALIK: tip resimle; kalınlık + çektirme sahnede, kanalın ince payları katta (yalnız ölçü satırı katlanır) */}
         <CmdGroup title="3 · Back panel" desc={b.enabled ? (grooved ? `in a groove, set back from the ${backRefOf(cfg) ? BACK_REF_LABEL[backRefOf(cfg)!] : 'rear'}` : 'nailed on the rear edges') : 'no back panel'}>
           <PicPick data="qb-back" value={backKey} h={46} onPick={k => setBack(k === 'none' ? { enabled: false } : { enabled: true, placement: k as BackPlacement })}
             options={QB_BACK_ITEMS.map(it => ({ v: it.key as 'none' | BackPlacement, label: it.label, title: it.title, art: qbBackArt(it.key as 'none' | BackPlacement) }))} />
-          {b.enabled ? <>
-            <MoreFold id="qb-back" summary={`${fmt1(b.thickness)} mm${grooved ? ` · set back ${fmt1(b.setback)}` : ''}`}>
+          {b.enabled && grooved ? <>
+            <MoreFold id="qb-back" label="Groove fine-tune" summary={`in ${fmt1(b.inset)} · gaps ${fmt1(b.clear.front)} / ${fmt1(b.clear.back)} / ${fmt1(b.clear.depth)}`}>
               <div className="w-full flex" style={{ height: 196 }}>
                 <BackGrooveDiagram active={hint === 'bi' ? 'in' : hint && hint.startsWith('b') ? hint.slice(1) : null} grooved={grooved} t={b.thickness}
-                  setback={grooved ? b.setback : 0} front={b.clear.front} rear={b.clear.back} depth={b.clear.depth} inset={b.inset} className="w-full h-full" />
+                  setback={b.setback} front={b.clear.front} rear={b.clear.back} depth={b.clear.depth} inset={b.inset} className="w-full h-full" />
               </div>
               <div className="grid grid-cols-2 gap-x-1" style={QB_CELL_ROW}>
-                {num('Thickness', 'bt', b.thickness, v => setBack({ thickness: v }), false, 1)}
-                {num(backRefOf(cfg) ? `Setback from ${BACK_REF_LABEL[backRefOf(cfg)!]}` : 'Setback from rear', 'bsetback', b.setback, v => setBack({ setback: v }), !grooved)}
-                {num('Groove entry (In)', 'bi', b.inset, v => setBack({ inset: v }), !grooved)}
-                {num('Groove bottom gap', 'bgd', b.clear.depth, v => setClear({ depth: v }), !grooved)}
-                {num('Groove gap · front', 'bgf', b.clear.front, v => setClear({ front: v }), !grooved)}
-                {num('Groove gap · rear', 'bgb', b.clear.back, v => setClear({ back: v }), !grooved)}
-                <ReadCell label="Groove width × depth" className={`col-span-2 ${grooved ? '' : 'opacity-60'}`}>
-                  <ReadValue color="#57534e" className="whitespace-nowrap">{grooved ? <>
+                {num('Groove entry (In)', 'bi', b.inset, v => setBack({ inset: v }))}
+                {num('Groove bottom gap', 'bgd', b.clear.depth, v => setClear({ depth: v }))}
+                {num('Groove gap · front', 'bgf', b.clear.front, v => setClear({ front: v }))}
+                {num('Groove gap · rear', 'bgb', b.clear.back, v => setClear({ back: v }))}
+                <ReadCell label="Groove width × depth" className="col-span-2">
+                  <ReadValue color="#57534e" className="whitespace-nowrap">
                     {fmt1(b.thickness + b.clear.front + b.clear.back)}{sub(' × ')}{fmt1(b.inset + b.clear.depth)}
                     {sub(<> (In {fmt1(b.inset)} + {fmt1(b.clear.depth)})</>)}
-                  </> : '—'}</ReadValue>
+                  </ReadValue>
                 </ReadCell>
               </div>
             </MoreFold>
             {/* ARKALIK ↔ ARKA TRAVERSE: arkalık kanallıysa ve üstte / altta arka traverse (dik ya da yatay) varsa, arkalığın ona nasıl
                 bağlanacağı burada seçilir — traverse'e kanal ya da traverse arkalığın önünde. Yüz başına bir çift resimli kart. */}
-            {grooved && (['top', 'bottom'] as const).filter(f => railsOf(cfg, f).rear.kind !== 'none').map(f => {
+            {(['top', 'bottom'] as const).filter(f => railsOf(cfg, f).rear.kind !== 'none').map(f => {
               const r = railsOf(cfg, f);
               return (
                 <OptionNest key={f} label={`At the ${f} rear traverse`} desc={`${r.rear.kind} traverse — how the back meets it`}>
@@ -2211,6 +2318,18 @@ export function QuickBodyPanel({ shape, cfg, setCfg, busy, existingCount, onAppl
           </CmdGroup>
         )}
       </CommandPanel>
+      {/* SAHNE (kenar çubuğunun sağında, iç çekmecedeki gibi): başlıkta gövde ölçüsü, altında 3B dolap + ölçü kutuları */}
+      {stage && scene && createPortal(
+        <div className="fixed z-[40] overflow-hidden pointer-events-none" style={{ left: stage.left, top: stage.top, width: stage.width, height: stage.height }} data-qb-stage>
+          <div className="bone-skin absolute inset-0 flex flex-col yago-expand" onClick={stop}
+            style={{ fontFamily: UI_FONT, background: '#f8f6f2', boxShadow: '14px 0 32px -20px rgba(40,30,20,0.4)', borderRight: '1px solid #e4dfd7', pointerEvents: 'auto' }}>
+            <div className="shrink-0 flex items-center gap-2 pl-3 pr-3 border-b border-[#e4dfd7] bg-[#fcfbf9]" style={{ height: stage.headH }}>
+              <span className="shrink-0 text-[13px] font-semibold text-stone-900">{revise ? 'Body settings' : 'Quick body'}</span>
+              <span className="ml-auto shrink-0 text-[11.5px] font-medium text-stone-500 tabular-nums" title="Body width × height × depth (mm) — change it in Parameters" data-qb-size>{fmt1(W)} × {fmt1(H)} × {fmt1(D)} mm</span>
+            </div>
+            <div className="min-h-0 flex-1 p-3" data-qb-preview>{scene}</div>
+          </div>
+        </div>, document.body)}
     </div>
   );
 }
@@ -3911,7 +4030,7 @@ export function BayWizard({ draft, Stage }: { draft: BayDraft; Stage?: BayStageC
           <CmdGroup title="4 · Carcass" desc="the extra cabinet's top and bottom, like Quick body: full panel or traverses (front / rear, size, setback) and the corner joints — click the picture">
             <div data-bay-carcass>
               <TopBottomBlock key={`${choice.top}-${choice.bottom}`} cfg={carcass} setCfg={setCarcass} W={Math.max(100, w - bayGap(cfg, true) - bayGap(cfg, false))} H={Math.max(100, h - cfg.gapTop - cfg.gapBottom)}
-                D={Math.max(100, depth - cfg.recess - cfg.backShort)} legsOn={false} choice={choice} onChoice={pickChoice} hint={hint} onHint={setHint} initialSel={openSlot} panelEdit={false} />
+                D={Math.max(100, depth - cfg.recess - cfg.backShort)} legsOn={false} choice={choice} onChoice={pickChoice} hint={hint} onHint={setHint} initialSel={openSlot} />
             </div>
           </CmdGroup>
         )}
@@ -4380,7 +4499,7 @@ function useScrollIntoView(rows: React.MutableRefObject<Map<number | string, HTM
   }, [key]);
 }
 
-export function AssemblyPanel({ drawerStep: DrawerStep, hingeStep: HingeStep, hangerStep: HangerStep, bayStage, notchStage }: {
+export function AssemblyPanel({ drawerStep: DrawerStep, hingeStep: HingeStep, hangerStep: HangerStep, bayStage, notchStage, quickStage }: {
   /** Kapak kartının çekmece adımı (Accessories.DrawerDoorStep): şemayı sarar, kartın sağında çekmece panelini açar. Döngüsel içe aktarma olmasın diye dışarıdan verilir. */
   drawerStep?: React.ComponentType<{ group: DoorGroup; label?: string; children: React.ReactNode }>;
   /** Kapak kartının menteşe adımı (Hinges.HingeDoorStep): şemanın üstüne menteşe şeridini koyar, kartın sağında menteşe panelini açar. */
@@ -4391,6 +4510,8 @@ export function AssemblyPanel({ drawerStep: DrawerStep, hingeStep: HingeStep, ha
   bayStage?: BayStageComponent;
   /** Kertik kartının 3B sahnesi (Accessories.NotchStage). */
   notchStage?: NotchStageComponent;
+  /** Hızlı gövdenin 3B sahnesi (Accessories.QuickBodyStage). */
+  quickStage?: QuickStageComponent;
 } = {}) {
   const {
     selectedShapeId, shapes, selectedPanelRow, panelPick, virtualFaces, panelGroups, selectedPanelGroupId, volumePickMode, volumePickGroupId,
@@ -4970,7 +5091,7 @@ export function AssemblyPanel({ drawerStep: DrawerStep, hingeStep: HingeStep, ha
         body: () => (
           <div className="yago-expand" style={{ borderTop: '1px solid #efebe5' }} onClick={stop}>
             <QuickBodyPanel revise shape={selectedShape} cfg={draft} setCfg={p => setQuickDraft({ sid, cfg: { ...draft, ...p } })} busy={quickBodyBusy}
-              existingCount={0} onApply={() => { void onQuickBodyApply(draft, true); }} onExit={() => setSelectedPanelRow(null)} />
+              existingCount={0} onApply={() => { void onQuickBodyApply(draft, true); }} onExit={() => setSelectedPanelRow(null)} Stage={quickStage} />
           </div>
         ),
       });
@@ -5661,7 +5782,7 @@ export function AssemblyPanel({ drawerStep: DrawerStep, hingeStep: HingeStep, ha
           {quickBodyMode && (
             <QuickBodyPanel shape={selectedShape} cfg={quickBodyConfig} setCfg={setQuickBodyConfig} busy={quickBodyBusy}
               existingCount={virtualFaces.filter(vf => vf.shapeId === selectedShape.id && !vf.interior).length}
-              onApply={() => { void onQuickBodyApply(useAppStore.getState().quickBodyConfig); }} onExit={() => setQuickBodyMode(false)} />
+              onApply={() => { void onQuickBodyApply(useAppStore.getState().quickBodyConfig); }} onExit={() => setQuickBodyMode(false)} Stage={quickStage} />
           )}
           {/* Bir yerleştirme komutu açıkken kenar çubuğu O KOMUTTUR: parça listesi katlanır (tek tıkla açılır); yerleşince / kapanınca geri gelir. */}
           {pickActive && partRowCount(selectedShape, virtualFaces) > 0 && (

@@ -1023,7 +1023,7 @@ export function useModeGuide(): SceneToolStatus | null {
   // Askı aparatı: arkalık kartının yanında açılan panel — karttaki "Hang" şeridinden açılır.
   if (s.hangerFit) return { label: 'Hangers', type: null, steps: ['Hanger', 'Corners · slide'], step: 1, text: 'Choose the hanger · click a corner to add or remove one · slide it down', keys: exit };
   if (s.quickBodyMode) return { label: 'Quick body', type: null, steps: ['Choose the options', 'Place body'], step: 0,
-    text: 'Choose the options, then Place body', keys: [gk('Enter', 'place body'), ...exit] };
+    text: 'Choose on the left · sizes and joints on the model', keys: [gk('Enter', 'place body'), ...exit] };
   // Body satırı (yerleşmiş hızlı gövdenin ayarları): değiştir → Rebuild.
   if (typeof s.selectedPanelRow === 'string' && s.selectedPanelRow.startsWith('quick-')) return { label: 'Body settings', type: null, steps: ['Change the options', 'Rebuild'],
     step: 0, text: 'Change the options, then Rebuild', keys: [gk('Enter', 'rebuild'), gk('Esc', 'back')], calm: true };

@@ -4434,7 +4434,9 @@ const SIDE_CSS = `
 `;
 export const SideTabs: React.FC = () => {
   const sb = useAppStore(s => s.sidebarInset), win = useAppStore(s => !!s.drawerEdit), temp = useAppStore(s => !!s.tempBodyId);   // katalog modülü sahnede düzenleniyor: mekân aracı kapalı
-  const beside = useAppStore(s => !!s.drawerFit || !!s.hingeFit || !!s.liftFit || !!s.hangerFit || !!s.bayDraft);
+  // yanında sahne / panel açan arayüzler (çekmece · menteşe · kalkar · askı · iç çekmece · hızlı gövde): sekmeler sahnenin üstüne binmesin
+  const beside = useAppStore(s => !!s.drawerFit || !!s.hingeFit || !!s.liftFit || !!s.hangerFit || !!s.bayDraft || s.quickBodyMode
+    || (typeof s.selectedPanelRow === 'string' && s.selectedPanelRow.startsWith('quick-')));
   const space = useDraft(s => s.spaceOpen), sketch = useDraft(s => s.panelOpen), mat = useDraft(s => s.matOpen), cat = useDraft(s => s.catOpen), hdl = useDraft(s => s.hdlOpen);
   const sketchCmd = useDraft(s => !!s.cmd), spaceBusy = useSpace(s => !!s.tool || !!s.move), matBusy = useMats(s => !!s.tool), catBusy = useDraft(s => s.catPlacing);
   const { bottom: chromeBottom, w: vw } = useChrome();

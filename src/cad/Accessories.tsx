@@ -36,7 +36,7 @@ import {
   CARD_BODY, CARD_BODY_STYLE, CardAction, FIELD_INPUT, LegLayoutDiagram, QB_CELL_ROW, QbNum, QbSection, QbSelect,
   FieldBox, QbSwitch, ROW_SEL_BAR, ROW_SEL_HEAD, RowCells, RowChevron, SECTION_LABEL, type SegItem, Segmented, SelectBox, rectLegPoints, rowCardClass,
   unitTxt, BandMark, ConnMark, ConnGlyph, ClearanceRow, EdgeRuleTable, type EdgeRuleRow,
-  PanelSteps, type StepEdit, hintCells, LibRow,
+  PanelSteps, type StepEdit, hintCells, LibRow, type QuickStagePart, type QuickStageProps,
 } from './Assembly';
 import {
   CONN_REP, CONN_SURFACES, EDGE_ENDS, PANEL_SURFACES, type PanelPlane, candidateTypesFor, cloneConnector,
@@ -6639,11 +6639,11 @@ export interface BayStageProps {
   onPatch: (p: Partial<DrawerBayConfig>) => void;
 }
 const BAY_C = { part: '#fbd9bd', partLine: '#c2410c', filler: '#fde3cc', front: '#efe5d3', frontLine: '#a8987f' } as const;
-type BayLook = 'front' | 'side' | '3d';
+type BayLook = DimLook;
 /* ÖLÇÜLER — eksenine göre bakışta gösterilir (önden: enine / düşey · yandan: derinlik / düşey · 3B: hepsi). Değer kutuları sahnenin İÇİNDE
    değil iki yandaki sütunlarda durur, ince bir çizgiyle ölçüye bağlanır (Goker, 14 Ara 2026: "yazılar iç içe, kutucukları başka yere koy, çizgiyle
    ayrıştır") — sahnede yalnız ölçü çizgisi kalır. */
-type BayDim = { key: string; label: string; value: number; a: Vec3; b: Vec3; off: Vec3; axis: 'x' | 'y' | 'z'; patch?: (v: number) => Partial<DrawerBayConfig>; muted?: boolean };
+type BayDim = StageDim & { patch?: (v: number) => Partial<DrawerBayConfig> };
 function bayStageDims({ w, h, depth, cfg, plan }: BayStageProps, look: BayLook, hint: string | null): BayDim[] {
   const cab = cfg.mode === 'cabinet', t = cfg.thickness, ff = cfg.filler === 'front' && (bayFill(cfg, true) !== 'none' || bayFill(cfg, false) !== 'none'), zu = cfg.recess + (ff ? t : 0);
   const cutX = (plan.openL + plan.openR) / 2, side = look === 'side', keepL = cfg.sides !== 'right', Z = (z: number) => -z;
@@ -6671,7 +6671,7 @@ function bayStageDims({ w, h, depth, cfg, plan }: BayStageProps, look: BayLook, 
   return dims.filter(d => look === '3d' || (look === 'front' ? d.axis !== 'z' : d.axis !== 'x') || hint === d.key).filter(d => !(side && beyond(d.a[0]) && beyond(d.b[0])));
 }
 /** Ölçü çizgisi (rozetsiz): iki uzatma çizgisi + ölçü çizgisi + uç noktaları; vurguluyken turuncu. */
-function BayDimLine({ d, on }: { d: BayDim; on: boolean }) {
+function DimLine({ d, on }: { d: StageDim; on: boolean }) {
   const p: Vec3 = [d.a[0] + d.off[0], d.a[1] + d.off[1], d.a[2] + d.off[2]], q: Vec3 = [d.b[0] + d.off[0], d.b[1] + d.off[1], d.b[2] + d.off[2]];
   const color = on ? '#ea580c' : d.muted ? '#a8a097' : '#78716c', w = on ? 2.2 : 1.3;
   return (
@@ -6683,11 +6683,11 @@ function BayDimLine({ d, on }: { d: BayDim; on: boolean }) {
   );
 }
 /** Ölçülerin ekrandaki yeri (her karede; değişince bildirir): kutuların çizgileri buraya gider. */
-type BayAnchors = { w: number; h: number; at: Record<string, [number, number, boolean]> };
-function BayDimProbe({ dims, onMove }: { dims: BayDim[]; onMove: (a: BayAnchors) => void }) {
+type DimAnchors = { w: number; h: number; at: Record<string, [number, number, boolean]> };
+function DimProbe({ dims, onMove }: { dims: StageDim[]; onMove: (a: DimAnchors) => void }) {
   const camera = useThree(s => s.camera), size = useThree(s => s.size), last = useRef(''), v = useMemo(() => new THREE.Vector3(), []);
   useFrame(() => {
-    const at: BayAnchors['at'] = {};
+    const at: DimAnchors['at'] = {};
     for (const d of dims) {
       v.set((d.a[0] + d.b[0]) / 2 + d.off[0], (d.a[1] + d.b[1]) / 2 + d.off[1], (d.a[2] + d.b[2]) / 2 + d.off[2]).project(camera);
       at[d.key] = [Math.round(((v.x + 1) / 2) * size.width), Math.round(((1 - v.y) / 2) * size.height), v.z < 1 && Math.abs(v.x) < 1.02 && Math.abs(v.y) < 1.02];
@@ -6697,7 +6697,7 @@ function BayDimProbe({ dims, onMove }: { dims: BayDim[]; onMove: (a: BayAnchors)
   });
   return null;
 }
-function BayStageScene({ w, h, depth, cfg, plan, drawer, look, hint, dims, onAnchors }: BayStageProps & { look: BayLook; hint: string | null; dims: BayDim[]; onAnchors: (a: BayAnchors) => void }) {
+function BayStageScene({ w, h, depth, cfg, plan, drawer, look }: BayStageProps & { look: BayLook }) {
   const cab = cfg.mode === 'cabinet', T = 18;
   const cutX = (plan.openL + plan.openR) / 2, side = look === 'side', keepL = cfg.sides !== 'right', see = look === '3d';
   /** Side bakışında açıklığın ortasından kesit: kesitin ötesi çizilmez. */
@@ -6762,9 +6762,6 @@ function BayStageScene({ w, h, depth, cfg, plan, drawer, look, hint, dims, onAnc
           ))}
         </group>
       ))}
-      {/* ölçü çizgileri (değerleri yandaki kutularda) */}
-      {dims.map(d => <BayDimLine key={d.key} d={d} on={hint === d.key} />)}
-      <BayDimProbe dims={dims} onMove={onAnchors} />
       {/* parça adları (ölçülerin üstüne binmesin diye parçanın ön kenarında, orta yükseklikte) */}
       {look !== 'side' && (cab ? <StageTag at={[(plan.openL + plan.openR) / 2, plan.yHi + 16, Z(cfg.recess)]} text="extra cabinet" color={BAY_C.partLine} />
         : plan.parts.filter(q => q.key.startsWith('up-')).map(q => <StageTag key={`t-${q.key}`} at={[(q.x0 + q.x1) / 2, h * 0.35, Z(q.z0) + 4]} text="upright" color={BAY_C.partLine} />))}
@@ -6772,18 +6769,18 @@ function BayStageScene({ w, h, depth, cfg, plan, drawer, look, hint, dims, onAnc
   );
 }
 /** Ölçü kutusu (yan sütunda): adı + değeri; tık → yaz, Enter / dışarı tık = onay, Esc = vazgeç. Değer DOM'da durur (denetimsiz giriş). */
-function BayValueBox({ d, on, onHover, onCommit }: { d: BayDim; on: boolean; onHover: (h: boolean) => void; onCommit?: (v: number) => void }) {
+function DimValueBox({ tag, d, on, onHover, onCommit }: { tag: string; d: StageDim; on: boolean; onHover: (h: boolean) => void; onCommit?: (v: number) => void }) {
   const [edit, setEdit] = useState(false), field = useRef<HTMLInputElement | null>(null), dropped = useRef(false);
   const shown = String(Math.round(d.value * 10) / 10);
   const commit = () => {
     const raw = field.current?.value; if (!edit || raw == null || dropped.current) return;
     setEdit(false);
     const n = Number(raw.replace(',', '.'));
-    if (onCommit && raw.trim() !== '' && Number.isFinite(n)) onCommit(Math.max(0, Math.min(1500, n)));
+    if (onCommit && raw.trim() !== '' && Number.isFinite(n)) onCommit(Math.max(d.min ?? 0, Math.min(d.max ?? 1500, n)));
   };
   return (
-    <div data-bay-value={d.key} data-on={on ? '' : undefined} onMouseEnter={() => onHover(true)} onMouseLeave={() => onHover(false)}
-      onClick={e => { stop(e); if (onCommit && !edit) { dropped.current = false; setEdit(true); } }} title={`${d.label}${onCommit ? ' — click to type a value' : ' (follows the other sizes)'}`}
+    <div {...{ [`data-${tag}-value`]: d.key }} data-on={on ? '' : undefined} onMouseEnter={() => onHover(true)} onMouseLeave={() => onHover(false)}
+      onClick={e => { stop(e); if (onCommit && !edit) { dropped.current = false; setEdit(true); } }} title={`${d.title ?? d.label}${onCommit ? ' — click to type a value' : ' (follows the other sizes)'}`}
       className={`h-[26px] w-full pl-2 pr-1.5 rounded-[7px] flex items-center gap-1.5 transition-colors ${onCommit ? 'cursor-text' : 'cursor-default'} ${on
         ? 'bg-[#fff4ec] ring-[1.5px] ring-[#ef8f50] shadow-[0_3px_10px_-4px_rgba(234,88,12,0.5)]' : d.muted ? 'bg-[#faf8f5] ring-1 ring-[#e9e4dd]' : 'bg-white ring-1 ring-[#ddd6cc] shadow-[0_1px_3px_rgba(40,30,20,0.08)]'}`}
       style={{ fontFamily: UI_FONT }}>
@@ -6796,42 +6793,49 @@ function BayValueBox({ d, on, onHover, onCommit }: { d: BayDim; on: boolean; onH
     </div>
   );
 }
-/** İÇ ÇEKMECE SAHNESİ: [ölçü sütunu] [tuval: Front · Side · 3D + yön küpü] [ölçü sütunu]. Kutular ölçünün ekrandaki yüksekliğine göre sıralanır,
- *  üst üste binmez; her kutudan ölçüsüne ince bir çizgi gider (üzerine gelince ikisi birlikte turuncu). */
-const BAY_COL = 118, BAY_BOX_H = 26, BAY_BOX_GAP = 6;
+/** ÖLÇÜLÜ SAHNE KABUĞU (iç çekmece · hızlı gövde ortak): [ölçü sütunu] [tuval: Front · Side · 3D + yön küpü] [ölçü sütunu]. Kutular ölçünün
+ *  ekrandaki yüksekliğine göre sıralanır, üst üste binmez; her kutudan ölçüsüne ince bir çizgi gider (üzerine gelince ikisi birlikte turuncu).
+ *  Sahnenin içeriği (ışık, parçalar) `children`; ölçü çizgilerini ve kutuları kabuk çizer. `card` = tuvalin üstüne binen kart (seçili parçanın
+ *  seçenekleri): kart açılınca kadraj onun altına iner. */
+const BAY_COL = 118, BAY_BOX_H = 26, BAY_BOX_GAP = 6, CARD_TOP = 38;
 /** Kamera (Goker, 14 Ara 2026: "pan yapamayayım, bir yere kadar uzaklaştırabileyim, temsili küp tam fokuslansın, maksimum oranda sığsın" ·
  *  akşam: "kamerayı döndüremiyorum"): kaydırma YOK, sol sürükle döndürür; dolap + görünen ölçü çizgileri ekrana TAM sığar (üstte bakış
  *  düğmeleri, altta kip yazısı payı); tekerlek en çok 1.5 kat uzaklaştırır. */
 const BAY_FIT: StageFit = { inset: { t: 42, b: 30, l: 10, r: 10 }, zoom: [0.3, 1.5] };
-export function BayStage(props: BayStageProps) {
-  const { w, h, depth, plan } = props;
-  const box = useRef<HTMLDivElement>(null), rig = useRef<StageRigApi | null>(null);
-  const [look, setLook] = useState<BayLook>('3d'), [n, setN] = useState(0), [ortho, setOrtho] = useState(false), [hint, setHint] = useState<string | null>(null);
-  const [anchors, setAnchors] = useState<BayAnchors | null>(null);
+export type DimLook = 'front' | 'side' | '3d';
+export interface StageDim { key: string; label: string; value: number; a: Vec3; b: Vec3; off: Vec3; axis: 'x' | 'y' | 'z'; muted?: boolean; /** yazılan değerin sınırı (yoksa 0 … 1500) */ min?: number; max?: number; /** kutunun ipucu (yoksa adı) */ title?: string }
+function DimStage<D extends StageDim>({ tag, look, onLook, lookTitle, view, viewKey, R, cam, dims, hint, onHint, commitOf, leftFirst, card, onMiss, cursor, fit: fit0 = BAY_FIT, children }: {
+  /** öznitelik öneki: data-<tag>-stage-3d · -look · -value · -leaders */ tag: string; look: DimLook; onLook: (l: DimLook) => void; lookTitle: Record<DimLook, string>;
+  view: StageView; viewKey: string; R: number; /** kameranın ilk yeri */ cam: Vec3; dims: D[]; hint: string | null; onHint: (k: string | null) => void;
+  /** ölçü yazılabiliyorsa onay işlevi */ commitOf: (d: D) => ((v: number) => void) | undefined; /** ekrandaki yeri henüz bilinmeyen ölçü sol sütunda mı */ leftFirst?: (d: D) => boolean;
+  card?: React.ReactNode; /** boşluğa tık */ onMiss?: () => void; cursor?: string; /** kadraj payları (yoksa iç çekmeceninki) */ fit?: StageFit; children: React.ReactNode;
+}) {
+  const box = useRef<HTMLDivElement>(null), rig = useRef<StageRigApi | null>(null), cardRef = useRef<HTMLDivElement>(null);
+  const [ortho, setOrtho] = useState(false), [anchors, setAnchors] = useState<DimAnchors | null>(null), [cardH, setCardH] = useState(0);
   useEffect(() => {
     const el = box.current; if (!el) return;
     const onWheel = (e: WheelEvent) => e.preventDefault();
     el.addEventListener('wheel', onWheel, { passive: false });
     return () => el.removeEventListener('wheel', onWheel);
   }, []);
-  const dims = bayStageDims(props, look, hint);
-  const cutX = (plan.openL + plan.openR) / 2;
-  // Sığacak noktalar: dolabın dış köşeleri (yanlar · alt · arka, BayStageScene ile aynı) + görünen ölçü çizgilerinin uçları.
-  const T = 18, pts: Vec3[] = [];
-  for (let i = 0; i < 8; i++) pts.push([i & 1 ? w + T : -T, i & 2 ? h + T : -T, i & 4 ? -(depth + 8) : 0]);
-  for (const d of dims) for (const q of [d.a, d.b]) pts.push(q, [q[0] + d.off[0], q[1] + d.off[1], q[2] + d.off[2]]);
-  const view: StageView = look === 'front' ? { dir: [0, 0, 1], min: [-70, -70, 0], max: [w + 70, h + 80, 0], ortho: true, pts }
-    : look === 'side' ? { dir: [props.cfg.sides === 'right' ? -1 : 1, 0, 0], min: [cutX, -80, -depth - 30], max: [cutX, h + 80, 130], ortho: true, pts }
-      : { dir: [props.cfg.sides === 'right' ? -0.62 : 0.62, 0.55, 1], min: [-30, -40, -depth], max: [w + 30, h + 60, 60], ortho: false, pts };
-  const viewKey = `${look}|${n}|${Math.round(w)}|${Math.round(h)}|${Math.round(depth)}|${props.cfg.sides === 'right'}`;
+  // Kartın boyu ölçülür: kadraj kartın altında kalan alana sığar (kart dolabı örtmez).
+  const hasCard = !!card;
+  useLayoutEffect(() => {
+    const el = cardRef.current; if (!el) { setCardH(0); return; }
+    const read = () => setCardH(Math.round(el.offsetHeight));
+    read();
+    const ro = new ResizeObserver(read); ro.observe(el);
+    return () => ro.disconnect();
+  }, [hasCard]);
+  const fit = useMemo<StageFit>(() => (cardH ? { ...fit0, inset: { ...fit0.inset, t: CARD_TOP + cardH + 12 } } : fit0), [cardH, fit0]);
   const BTN = 'h-[24px] px-2 rounded-[6px] text-[11px] font-semibold flex items-center gap-1 transition-colors';
   /* KUTU YERLEŞİMİ: ölçünün ekrandaki x'i tuvalin sol yarısındaysa sol sütun, değilse sağ; sütunda ölçünün y'sine göre sıralı, çakışmayacak kadar aralı. */
   const H = anchors?.h ?? 0, CW = anchors?.w ?? 0;
   const place = (left: boolean) => {
-    const list = dims.map(d => ({ d, a: anchors?.at[d.key] })).filter(x => (x.a ? x.a[0] < CW / 2 : x.d.key.endsWith('L') || x.d.key === 'recess') === left)
+    const list = dims.map(d => ({ d, a: anchors?.at[d.key] })).filter(x => (x.a ? x.a[0] < CW / 2 : !!leftFirst?.(x.d)) === left)
       .sort((x, y) => (x.a?.[1] ?? 0) - (y.a?.[1] ?? 0));
     const out = list.map(x => ({ ...x, y: 0 }));
-    let prev = 6 - BAY_BOX_GAP;
+    let prev = (cardH ? CARD_TOP + cardH : 0) + 6 - BAY_BOX_GAP;   // kart açıksa kutular onun altından başlar
     for (const o of out) { o.y = Math.max((o.a?.[1] ?? 0) - BAY_BOX_H / 2, prev + BAY_BOX_GAP); prev = o.y + BAY_BOX_H; }
     let next = H - 6 + BAY_BOX_GAP;
     for (let i = out.length - 1; i >= 0; i--) { out[i].y = Math.min(out[i].y, next - BAY_BOX_GAP - BAY_BOX_H); next = out[i].y; }
@@ -6840,13 +6844,16 @@ export function BayStage(props: BayStageProps) {
   const cols = anchors ? { l: place(true), r: place(false) } : { l: [], r: [] };
   return (
     <div ref={box} onContextMenu={e => e.preventDefault()} className="relative w-full h-full rounded-[9px] overflow-hidden ring-1 ring-[#ddd6cc] flex"
-      style={{ background: 'linear-gradient(180deg,#fdfcfa 0%,#f4f0e9 100%)', overscrollBehavior: 'contain' }} data-bay-stage-3d data-look={look}>
+      style={{ background: 'linear-gradient(180deg,#fdfcfa 0%,#f4f0e9 100%)', overscrollBehavior: 'contain' }} {...{ [`data-${tag}-stage-3d`]: '' }} data-look={look}>
       <div className="shrink-0" style={{ width: BAY_COL }} />
-      <div className="relative min-w-0 flex-1">
-        <Canvas flat frameloop="demand" dpr={[1, 2]} camera={{ position: [w, h, depth * 1.6], fov: STAGE_FOV, near: 1, far: 60000 }} gl={{ antialias: true, alpha: true }} style={{ touchAction: 'none' }}>
+      <div className="relative min-w-0 flex-1" style={cursor ? { cursor } : undefined}>
+        <Canvas flat frameloop="demand" dpr={[1, 2]} camera={{ position: cam, fov: STAGE_FOV, near: 1, far: 60000 }} gl={{ antialias: true, alpha: true }} style={{ touchAction: 'none' }} onPointerMissed={onMiss}>
           <FrameDriver />
-          <StageRig api={rig} view={view} viewKey={viewKey} R={Math.max(400, w, h, depth)} onOrtho={setOrtho} fit={BAY_FIT} />
-          <BayStageScene {...props} look={look} hint={hint} dims={dims} onAnchors={setAnchors} />
+          <StageRig api={rig} view={view} viewKey={`${viewKey}|${Math.round(cardH / 8)}`} R={R} onOrtho={setOrtho} fit={fit} />
+          {children}
+          {/* ölçü çizgileri (değerleri yandaki kutularda) */}
+          {dims.map(d => <DimLine key={d.key} d={d} on={hint === d.key} />)}
+          <DimProbe dims={dims} onMove={setAnchors} />
           <OrbitControls makeDefault enablePan={false} enableDamping={false} rotateSpeed={0.6}
             mouseButtons={{ LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.ROTATE }} />
           <GizmoHelper alignment="bottom-right" margin={[52, 56]}>
@@ -6856,8 +6863,7 @@ export function BayStage(props: BayStageProps) {
         <div className="absolute left-1/2 -translate-x-1/2 top-2 flex items-center gap-1.5" style={{ fontFamily: UI_FONT }} onClick={stop}>
           <div className="flex items-center p-[2px] rounded-[8px] bg-white/95 ring-1 ring-[#ddd6cc] shadow-[0_1px_3px_rgba(40,30,20,0.08)]" data-stage-looks>
             {([['front', 'Front'], ['side', 'Side'], ['3d', '3D']] as const).map(([k, label]) => (
-              <button key={k} type="button" data-bay-look={k} aria-pressed={look === k} onClick={e => { stop(e); setLook(k); setN(x => x + 1); }}
-                title={k === 'front' ? 'Seen from the front — orthographic' : k === 'side' ? 'Cut through the middle of the drawers, seen from the side' : 'Turn it in 3D — drag with the left button'}
+              <button key={k} type="button" {...{ [`data-${tag}-look`]: k }} aria-pressed={look === k} onClick={e => { stop(e); onLook(k); }} title={lookTitle[k]}
                 className={`${BTN} ${look === k ? 'bg-[#ffeddf] text-[#c2410c] ring-[1.5px] ring-[#ef8f50] font-semibold' : 'text-stone-600 hover:bg-[#f1ede6] hover:text-stone-900'}`}>{label}</button>
             ))}
           </div>
@@ -6868,7 +6874,7 @@ export function BayStage(props: BayStageProps) {
       </div>
       <div className="shrink-0" style={{ width: BAY_COL }} />
       {/* çizgiler: kutunun iç kenarından kısa bir yatay çıkış, sonra ölçünün ortasına; ucunda nokta */}
-      <svg className="absolute inset-0 pointer-events-none" width="100%" height="100%" data-bay-leaders>
+      <svg className="absolute inset-0 pointer-events-none" width="100%" height="100%" {...{ [`data-${tag}-leaders`]: '' }}>
         {(['l', 'r'] as const).flatMap(c => cols[c].map(({ d, a, y }) => {
           if (!a || !a[2]) return null;
           const on = hint === d.key, x0 = c === 'l' ? BAY_COL - 4 : BAY_COL + CW + 4, x1 = c === 'l' ? x0 + 10 : x0 - 10, yc = y + BAY_BOX_H / 2, ax = BAY_COL + a[0], ay = a[1];
@@ -6882,10 +6888,103 @@ export function BayStage(props: BayStageProps) {
       </svg>
       {(['l', 'r'] as const).flatMap(c => cols[c].map(({ d, y }) => (
         <div key={d.key} className="absolute" style={{ top: y, left: c === 'l' ? 6 : undefined, right: c === 'r' ? 6 : undefined, width: BAY_COL - 10, transition: 'top 120ms ease-out' }}>
-          <BayValueBox d={d} on={hint === d.key} onHover={v => setHint(v ? d.key : null)} onCommit={d.patch ? v => props.onPatch(d.patch!(v)) : undefined} />
+          <DimValueBox tag={tag} d={d} on={hint === d.key} onHover={v => onHint(v ? d.key : null)} onCommit={commitOf(d)} />
         </div>
       )))}
+      {/* seçili parçanın kartı: bakış düğmelerinin altında, sahnenin tam eninde */}
+      {card && <div ref={cardRef} className="yago-pop absolute rounded-[10px] bg-white ring-1 ring-[#d9d2c7] shadow-[0_14px_30px_-16px_rgba(40,30,20,0.40)] p-1.5" style={{ left: 6, right: 6, top: CARD_TOP, fontFamily: UI_FONT }}
+        {...{ [`data-${tag}-card`]: '' }} onClick={stop} onPointerDown={stop}>{card}</div>}
     </div>
+  );
+}
+/** İÇ ÇEKMECE SAHNESİ (kabuk: DimStage). */
+const BAY_LOOK_TITLE: Record<DimLook, string> = { front: 'Seen from the front — orthographic', side: 'Cut through the middle of the drawers, seen from the side', '3d': 'Turn it in 3D — drag with the left button' };
+export function BayStage(props: BayStageProps) {
+  const { w, h, depth, plan } = props;
+  const [look, setLook] = useState<BayLook>('3d'), [n, setN] = useState(0), [hint, setHint] = useState<string | null>(null);
+  const dims = bayStageDims(props, look, hint);
+  const cutX = (plan.openL + plan.openR) / 2;
+  // Sığacak noktalar: dolabın dış köşeleri (yanlar · alt · arka, BayStageScene ile aynı) + görünen ölçü çizgilerinin uçları.
+  const T = 18, pts: Vec3[] = [];
+  for (let i = 0; i < 8; i++) pts.push([i & 1 ? w + T : -T, i & 2 ? h + T : -T, i & 4 ? -(depth + 8) : 0]);
+  for (const d of dims) for (const q of [d.a, d.b]) pts.push(q, [q[0] + d.off[0], q[1] + d.off[1], q[2] + d.off[2]]);
+  const view: StageView = look === 'front' ? { dir: [0, 0, 1], min: [-70, -70, 0], max: [w + 70, h + 80, 0], ortho: true, pts }
+    : look === 'side' ? { dir: [props.cfg.sides === 'right' ? -1 : 1, 0, 0], min: [cutX, -80, -depth - 30], max: [cutX, h + 80, 130], ortho: true, pts }
+      : { dir: [props.cfg.sides === 'right' ? -0.62 : 0.62, 0.55, 1], min: [-30, -40, -depth], max: [w + 30, h + 60, 60], ortho: false, pts };
+  const viewKey = `${look}|${n}|${Math.round(w)}|${Math.round(h)}|${Math.round(depth)}|${props.cfg.sides === 'right'}`;
+  return (
+    <DimStage tag="bay" look={look} onLook={k => { setLook(k); setN(x => x + 1); }} lookTitle={BAY_LOOK_TITLE} view={view} viewKey={viewKey} R={Math.max(400, w, h, depth)} cam={[w, h, depth * 1.6]}
+      dims={dims} hint={hint} onHint={setHint} commitOf={d => (d.patch ? v => props.onPatch(d.patch!(v)) : undefined)} leftFirst={d => d.key.endsWith('L') || d.key === 'recess'}>
+      <BayStageScene {...props} look={look} />
+    </DimStage>
+  );
+}
+
+/* ═════════════════════════════════ HIZLI GÖVDE SAHNESİ (Assembly › QuickBodyPanel) ═════════════════════════════════
+   Goker, 25 Ara 2026: "hızlı gövde arayüzünü iç çekmece gibi dinamik yap; değişiklikleri onun üzerinden yapayım — aynı ayarlar, görsel, sade".
+   Dolabın kurulacak hali 3B: yanlar · üst / alt panel ya da traverse'ler · baza · ayaklar · arkalık (kutular Assembly.miniCabinetModel `real`:
+   kenar çubuğundaki eski çizimle AYNI kural, gerçek ölçüde). Ölçüler iki yandaki kutularda, tıklanıp yazılır. Parçaya tık = seç (panel → uçları,
+   traverse → tipi + ölçüsü); boş traverse yuvasında "+", dört ön köşede birleşim rozeti (tık = değiştir). Parça değişince eski yerinden yenisine
+   KAYAR. Side = dolabın ortasından kesit. Sahne koordinatı: x soldan (0..W) · y alttan · z = ÖN 0, içeri eksi. */
+const QB_C: Record<QuickStagePart['kind'], [string, string]> = {
+  side: ['#ece6dc', '#7c736a'], panel: ['#e3d8c6', '#7c736a'], rail: ['#e6c294', '#a0703f'], back: ['#dcd4c7', '#a59c8f'], plinth: ['#c2bbb2', '#7c736a'], ghost: ['#f1c88f', '#c99a66'],
+};
+const QB_SEL: [string, string] = ['#fdba74', '#c2410c'], QB_HOT: [string, string] = ['#fde2c4', '#ea8a3c'];
+/** köşe rozetleri dolabın dışında durur: yanlarda onlara pay */
+const QB_FIT: StageFit = { inset: { t: 46, b: 34, l: 32, r: 32 }, zoom: [0.3, 1.5] };
+const QB_LOOK_TITLE: Record<DimLook, string> = { front: 'Seen from the front — orthographic', side: 'Cut through the middle of the cabinet, seen from the side', '3d': 'Turn it in 3D — drag with the left button' };
+export function QuickBodyStage({ W, H, D, parts, legs, dimsFor, sel, onSel, corners, onCorner, card }: QuickStageProps) {
+  const [look, setLook] = useState<DimLook>('3d'), [n, setN] = useState(0), [hint, setHint] = useState<string | null>(null), [hot, setHot] = useState<string | null>(null);
+  const dims = dimsFor(look), side = look === 'side', cutX = W / 2;
+  /** Side bakışında dolabın ortasından kesit: kesitin ötesi (kameraya yakın yarı) çizilmez. */
+  const clip = (min: Vec3, max: Vec3): StageBox | null => (!side ? { min, max } : min[0] >= cutX - 0.01 ? null : { min, max: [Math.min(max[0], cutX), max[1], max[2]] });
+  const zBack = Math.min(-D, ...parts.map(p => p.min[2])), pts: Vec3[] = [];
+  for (let i = 0; i < 8; i++) pts.push([i & 1 ? W : 0, i & 2 ? H : 0, i & 4 ? zBack : 0]);
+  for (const d of dims) for (const q of [d.a, d.b]) pts.push(q, [q[0] + d.off[0], q[1] + d.off[1], q[2] + d.off[2]]);
+  const view: StageView = look === 'front' ? { dir: [0, 0, 1], min: [-40, -40, 0], max: [W + 40, H + 40, 0], ortho: true, pts }
+    : side ? { dir: [1, 0, 0], min: [cutX, -40, zBack - 30], max: [cutX, H + 40, 60], ortho: true, pts }
+      : { dir: [0.62, 0.5, 1], min: [-30, -30, zBack], max: [W + 30, H + 40, 40], ortho: false, pts };
+  const viewKey = `${look}|${n}|${Math.round(W)}|${Math.round(H)}|${Math.round(D)}`;
+  const R = Math.max(400, W, H, D);
+  return (
+    <DimStage tag="qb" look={look} onLook={k => { setLook(k); setN(x => x + 1); }} lookTitle={QB_LOOK_TITLE} view={view} viewKey={viewKey} R={R} cam={[W, H, D * 1.6]}
+      dims={dims} hint={hint} onHint={setHint} commitOf={d => d.set} leftFirst={d => d.axis === 'y'} card={card} onMiss={() => onSel(null)} cursor={hot ? 'pointer' : undefined} fit={QB_FIT}>
+      <ambientLight intensity={1.5} />
+      <hemisphereLight args={['#ffffff', '#cfc7ba', 0.8]} />
+      <directionalLight position={[0.5, 0.9, 1.3]} intensity={0.95} />
+      <directionalLight position={[1.4, 0.5, -0.4]} intensity={0.55} />
+      {/* zemin: taban tipi (düz · ayaklı · bazalı) ilk bakışta okunsun */}
+      <StageSlab min={[-70, -6, zBack - 70]} max={[W + 70, 0, 70]} color="#f1ede6" line="#d8d0c4" />
+      {parts.map(p => {
+        const c = clip(p.min, p.max); if (!c) return null;
+        const on = sel === p.key, hov = !on && hot === p.key && !!p.pick, ghost = p.kind === 'ghost';
+        const [fill, line] = on || p.preview ? QB_SEL : hov ? QB_HOT : QB_C[p.kind];
+        return <NotchSlab key={p.key} box={c} color={fill} line={line} lineWidth={on ? 2.2 : ghost ? 1.2 : 1.6} opacity={p.preview ? 0.7 : ghost ? (on ? 0.5 : hov ? 0.4 : 0.22) : p.soft ? 0.22 : 1}
+          onPick={p.pick ? () => onSel(on ? null : p.key) : undefined} onHover={p.pick ? h => setHot(cur => (h ? p.key : cur === p.key ? null : cur)) : undefined} />;
+      })}
+      {legs.filter(l => !side || l.x < cutX).map((l, i) => (
+        <mesh key={`leg${i}`} position={[l.x, l.h / 2, l.z]} raycast={noRay}><cylinderGeometry args={[l.d / 2, l.d / 2, l.h, 22]} /><meshStandardMaterial color="#6b6460" roughness={0.7} metalness={0.05} /></mesh>
+      ))}
+      {/* boş traverse yuvası: "+" (tık → tipini seç) */}
+      {parts.filter(p => p.kind === 'ghost' && !p.preview).map(p => {
+        const c = clip(p.min, p.max); if (!c) return null;
+        const on = sel === p.key;
+        return (
+          <Html key={`add-${p.key}`} position={[(c.min[0] + c.max[0]) / 2, (c.min[1] + c.max[1]) / 2, (c.min[2] + c.max[2]) / 2]} center zIndexRange={[20, 30]}>
+            <button type="button" data-qb-add={p.key} aria-pressed={on} title="No traverse here — click to add one" onClick={e => { stop(e); onSel(on ? null : p.key); }} style={{ fontFamily: UI_FONT }}
+              className={`w-[24px] h-[24px] rounded-full text-[16px] font-bold leading-none flex items-center justify-center shadow-[0_1px_5px_-1px_rgba(40,30,20,0.45)] ring-[1.5px] transition-colors ${on ? 'bg-[#ea580c] text-white ring-white' : 'bg-white text-[#c2410c] ring-[#e9c9a6] hover:bg-[#fff4ec]'}`}>+</button>
+          </Html>
+        );
+      })}
+      {/* köşe birleşimleri: dört ön köşede rozet (geçen parça koyu) — tık iki parçanın yerini değiştirir */}
+      {!side && corners.map(c => (
+        <Html key={`c-${c.key}`} position={c.at} center zIndexRange={[20, 30]}>
+          <button type="button" data-qb-corner={c.key} aria-disabled={c.locked} title={c.title} onClick={e => { stop(e); if (!c.locked) onCorner(c.key); }}
+            style={{ transform: `translate(${c.key[1] === 'l' ? -18 : 18}px, ${c.key[0] === 't' ? -13 : 13}px)` }}
+            className={`w-[32px] h-[26px] rounded-[7px] flex items-center justify-center bg-white ring-1 shadow-[0_1px_5px_-1px_rgba(40,30,20,0.4)] transition-colors ${c.locked ? 'ring-[#e6e0d6] cursor-default opacity-80' : 'ring-[#c9c0b3] hover:ring-[#ea580c] hover:bg-[#fff4ec]'}`}>{c.glyph}</button>
+        </Html>
+      ))}
+    </DimStage>
   );
 }
 
@@ -6905,8 +7004,9 @@ const UNIT_EDGES: Vec3[] = (() => {
   const c = (i: number): Vec3 => [i & 1 ? 0.5 : -0.5, i & 2 ? 0.5 : -0.5, i & 4 ? 0.5 : -0.5];
   return [0, 1, 2, 3, 4, 5, 6, 7, 0, 2, 1, 3, 4, 6, 5, 7, 0, 4, 1, 5, 2, 6, 3, 7].map(c);
 })();
-/** Kertik parçası: kutusu değişince eski halinden yenisine kayar (220 ms). */
-function NotchSlab({ box, color, line, onPick }: { box: StageBox; color: string; line: string; onPick?: () => void }) {
+/** Kertik / hızlı gövde parçası: kutusu değişince eski halinden yenisine kayar (220 ms). `opacity` < 1 = hayalet (boş yuva, içi görünsün diye
+ *  saydamlaşan panel); `onHover` = fare üzerinde (tıklanır parça vurgulanır). */
+function NotchSlab({ box, color, line, onPick, onHover, opacity = 1, lineWidth = 1.8 }: { box: StageBox; color: string; line: string; onPick?: () => void; onHover?: (h: boolean) => void; opacity?: number; lineWidth?: number }) {
   const ref = useRef<THREE.Group>(null), invalidate = useThree(s => s.invalidate), move = useRef<{ t0: number; from: number[]; to: number[] } | null>(null), now = useRef<number[] | null>(null);
   const put = (v: number[]) => {
     now.current = v;
@@ -6927,10 +7027,12 @@ function NotchSlab({ box, color, line, onPick }: { box: StageBox; color: string;
   });
   return (
     <group ref={ref}>
-      <mesh raycast={onPick ? undefined : noRay} onClick={onPick ? e => { if (e.delta > 5) return; e.stopPropagation(); onPick(); } : undefined}>
-        <boxGeometry args={[1, 1, 1]} /><meshStandardMaterial color={color} roughness={0.85} metalness={0} polygonOffset polygonOffsetFactor={1} polygonOffsetUnits={1} />
+      <mesh raycast={onPick ? undefined : noRay} renderOrder={opacity < 1 ? 4 : 0} onClick={onPick ? e => { if (e.delta > 5) return; e.stopPropagation(); onPick(); } : undefined}
+        onPointerOver={onHover ? e => { e.stopPropagation(); onHover(true); } : undefined} onPointerOut={onHover ? () => onHover(false) : undefined}>
+        <boxGeometry args={[1, 1, 1]} />
+        <meshStandardMaterial key={opacity < 1 ? 'ghost' : 'solid'} color={color} roughness={0.85} metalness={0} transparent={opacity < 1} opacity={opacity} depthWrite={opacity >= 1} polygonOffset polygonOffsetFactor={1} polygonOffsetUnits={1} />
       </mesh>
-      <Line points={UNIT_EDGES} segments color={line} lineWidth={1.8} raycast={noRay} />
+      <Line points={UNIT_EDGES} segments color={line} lineWidth={lineWidth} transparent={opacity < 1} opacity={opacity < 1 ? Math.min(1, opacity * 3) : 1} raycast={noRay} />
     </group>
   );
 }
