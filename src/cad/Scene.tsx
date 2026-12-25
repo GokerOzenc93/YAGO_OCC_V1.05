@@ -73,12 +73,12 @@ const PANEL_COLORS = {
 } as const;
 
 /** SEÇİM = KONTUR, BOYAMA YOK (Goker, 25 Ara 2026: "dış hatlarına kalın bir kontur atarak göster … turuncuya boyanınca üzerindeki bantların detayı, panel
- *  rengi görünmüyor; aynısını panel seçiminde yapalım"): seçili modülün / panelin ekrandaki DIŞ hattı kalın turuncu çizilir (SELECT_LINE; MainPass ›
+ *  rengi görünmüyor; aynısını panel seçiminde yapalım"): seçili modülün / panelin ekrandaki DIŞ hattı kalın, malzemeye zıt renkte çizilir (SELECT_LINE · contrastHue; MainPass ›
  *  drawSelMask + SelOutline), rengi, deseni ve bandı olduğu gibi kalır. Tel kafeste yüzey yoktur → seçim eskisi gibi turuncu kenarlarla.
  *  `through`: listede / resimde üzerine gelinen aday öndekilerin arkasından görünür (dolgu + kenar, derinlik testsiz). */
 // KOYU MALZEME (Goker, 25 Ara 2026: "daha koyu materiallerde çizgisel seçim belli olmuyor"): turuncunun iki yanında beyaz şerit (`rim`; dışta komşudan,
 // içte parçanın kendi yüzünden ayırır). Açık zeminde beyaz kaybolur, yalnız turuncu kalır.
-const SELECT_LINE = { color: '#ff5a00', /** kalınlık (CSS px) */ module: 5, panel: 4.5, rim: 2 } as const;
+const SELECT_LINE = { /** kalınlık (CSS px) */ module: 5, panel: 4.5, rim: 2 } as const;
 const PANEL_SELECT = {
   tint: '#dd6420', edge: '#b4460f', edgeExtra: 0.8, through: { hoverFill: 0.2, line: '#ea580c', width: 2.2 },
 } as const;
@@ -5914,7 +5914,7 @@ const selScene = new THREE.Scene(), selWhite = new THREE.MeshBasicMaterial({ col
 selScene.matrixWorldAutoUpdate = false; selScene.overrideMaterial = selWhite;
 const selOutlineMat = () => new THREE.ShaderMaterial({
   transparent: true, depthTest: false, depthWrite: false, toneMapped: false,
-  uniforms: { t: { value: null }, r: { value: new THREE.Vector2() }, w: { value: new THREE.Vector2() }, b: { value: new THREE.Vector4(-1, -1, 1, 1) }, c: { value: encoded(new THREE.Color(SELECT_LINE.color)) } },
+  uniforms: { t: { value: null }, r: { value: new THREE.Vector2() }, w: { value: new THREE.Vector2() }, b: { value: new THREE.Vector4(-1, -1, 1, 1) }, c: { value: SEL_HUES[0].rgb } },
   vertexShader: 'uniform vec4 b; varying vec2 v; void main(){ vec2 p = mix(b.xy, b.zw, uv); v = p * 0.5 + 0.5; gl_Position = vec4(p, 0.0, 1.0); }',
   fragmentShader: `uniform sampler2D t; uniform vec2 r, w; uniform vec3 c; varying vec2 v;
     void main(){
@@ -5928,6 +5928,53 @@ const selOutlineMat = () => new THREE.ShaderMaterial({
       gl_FragColor = vec4((mix(vec3(1.0), c, a) * outA + vec3(1.0) * inA) / k, k);
     }`,
 });
+/* ZIT RENK (Goker, 25 Ara 2026: "her renkte bir zıt renk olacak şekilde; sarıda çok belirgin olmamış"): kontur, modülün malzemelerine ve boş zemine EN UZAK
+   tondadır (OKLab). Modülün bütün panelleri sayılır (panel konturu komşularının üstüne düşer), seçili parça daha ağır. Beyaz / gri / siyahta turuncu. */
+const SEL_HUES = ['#ff5a00', '#e6007e', '#8a1fff', '#0050ff', '#0090ff', '#00a39b', '#00a33a'].map(c => ({ rgb: encoded(new THREE.Color(c)), lab: okLab(new THREE.Color(c)) }));   // ilki: renksiz malzemenin turuncusu
+const SEL_GROUND = okLab(new THREE.Color('#fdfcfa'));
+function okLab(c: THREE.Color): Vec3 {
+  const l = Math.cbrt(0.4122 * c.r + 0.5363 * c.g + 0.0515 * c.b), m = Math.cbrt(0.2119 * c.r + 0.6807 * c.g + 0.1074 * c.b), s = Math.cbrt(0.0883 * c.r + 0.2817 * c.g + 0.63 * c.b);
+  return [0.2105 * l + 0.7936 * m - 0.0041 * s, 1.978 * l - 2.4286 * m + 0.4506 * s, 0.0259 * l + 0.7828 * m - 0.8087 * s];
+}
+/** Dokunun ortalama rengi (doku sürümü başına bir kez); okunamıyorsa beyaz. */
+const texMean = new WeakMap<THREE.Texture, { v: number; c: THREE.Color }>();
+function meanOf(t: THREE.Texture): THREE.Color {
+  const had = texMean.get(t); if (had && had.v === t.version) return had.c;
+  const c = new THREE.Color('#ffffff');
+  try {
+    const cv = document.createElement('canvas'); cv.width = cv.height = 16;
+    const g = cv.getContext('2d', { willReadFrequently: true })!; g.drawImage(t.image as CanvasImageSource, 0, 0, 16, 16);
+    const d = g.getImageData(0, 0, 16, 16).data, a = [0, 0, 0]; for (let i = 0; i < d.length; i += 4) for (let k = 0; k < 3; k++) a[k] += d[i + k] / (256 * 255);
+    c.setRGB(a[0], a[1], a[2], THREE.SRGBColorSpace);
+  } catch { /* görüntü henüz yok ya da okunamıyor */ }
+  texMean.set(t, { v: t.version, c });
+  return c;
+}
+let selHue = { sig: '', rgb: SEL_HUES[0].rgb };
+function contrastHue(nodes: THREE.Object3D[], chosen: Set<THREE.Object3D>): THREE.Color {
+  const own: Array<{ color: string; map: THREE.Texture | null; w: number }> = [];
+  for (const n of nodes) n.traverse(o => {
+    const m = o as THREE.Mesh, color = (o.userData.plain as { color?: string } | undefined)?.color; if (!m.isMesh || isFatLine(o) || !color) return;
+    if (!m.geometry.boundingBox) m.geometry.computeBoundingBox();
+    const e = m.geometry.boundingBox!.getSize(new THREE.Vector3()).toArray().sort((a, b) => b - a);
+    own.push({ color, map: (m.material as THREE.MeshLambertMaterial).map ?? null, w: e[0] * e[1] * (chosen.has(n) ? 3 : 1) });
+  });
+  const sig = own.map(x => `${x.color}${x.map ? `${x.map.uuid}${x.map.version}` : ''}${Math.round(x.w)}`).join();
+  if (sig === selHue.sig) return selHue.rgb;
+  const sum = own.reduce((a, x) => a + x.w, 0) || 1, lit = (v: number) => 1 - Math.exp(-4.3 * v);   // sahne ışığı malzemeyi açar: ekrandaki renge yakın
+  const seen = own.map(x => { const c = new THREE.Color(x.color); if (x.map) c.multiply(meanOf(x.map)); return { w: x.w / sum, lab: okLab(c.setRGB(lit(c.r), lit(c.g), lit(c.b))) }; });
+  seen.push({ w: 0.25, lab: SEL_GROUND });
+  const far = (a: Vec3, b: Vec3) => Math.hypot((a[0] - b[0]) * 0.6, a[1] - b[1], a[2] - b[2]);   // ton farkı açıklıktan önemli
+  // En renkli malzeme bile renksize yakınsa (beyaz, gri, siyah, krem) turuncu ağır basar.
+  const vivid = Math.max(...seen.filter(x => x.w > 0.06).map(x => Math.hypot(x.lab[1], x.lab[2]))), calm = 0.06 + 0.35 * Math.max(0, 1 - vivid / 0.08);
+  let best = SEL_HUES[0], top = -Infinity;
+  for (const h of SEL_HUES) {
+    const v = (h === SEL_HUES[0] ? calm : 0) + seen.reduce((a, x) => a + x.w * far(h.lab, x.lab), 0) + Math.min(...seen.filter(x => x.w > 0.06).map(x => far(h.lab, x.lab)));
+    if (v > top) { top = v; best = h; }
+  }
+  selHue = { sig, rgb: best.rgb };
+  return best.rgb;
+}
 const isFatLine = (o: THREE.Object3D) => !!(o as unknown as { isLineSegments2?: boolean }).isLineSegments2;
 const _sv = new THREE.Vector4();
 /** Seçimi bu kareye hazırlar: maske + dörtgenin yeri, arkadan görünen panelin geçişleri. Dönen işlev kare çizilince her şeyi geri alır. */
@@ -5981,6 +6028,8 @@ function prepareSelection(gl: THREE.WebGLRenderer, scene: THREE.Scene, camera: T
       selScene.children = []; camera.layers.mask = camMask; parts.forEach(m => m.layers.disable(SEL_LAYER));
       gl.setRenderTarget(was); gl.setClearColor(clr, clrA); gl.autoClear = auto;
     }
+    const mods = new Set(body ? moduleIds(body) : panels.flatMap(n => [...moduleIds(String(shapeById(n.name.slice(6))?.parameters?.parentShapeId ?? ''))]));
+    u.c.value = contrastHue([...mods].flatMap(id => nodes.get(id) ?? []), new Set(panels));
     u.t.value = T.texture; u.r.value.set(px / W, px / H); u.w.value.set(rim / W, rim / H);
     u.b.value.set(Math.max(-1, x0 - px2 / W), Math.max(-1, y0 - px2 / H), Math.min(1, x1 + px2 / W), Math.min(1, y1 + px2 / H));
     quad.visible = true;
