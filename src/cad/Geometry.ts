@@ -43,6 +43,24 @@ export function listen(target: EventTarget, handlers: Record<string, (e: any) =>
   for (const [t, h] of list) target.addEventListener(t, h, opts);
   return () => { for (const [t, h] of list) target.removeEventListener(t, h, opts); };
 }
+/* TIK ≠ SÜRÜKLEME (Goker, 25 Ara 2026: "fare tıklamalarında döndürme ile seçme davranışlarını aynı tık olmasına rağmen ayıralım … point to point
+   taşımada kamerayı çevirmek istiyorum ama sol tıka basılı tutarken 2. nokta seçiliyor"). KURAL — sahnede nokta / yüz / hacim seçen her araçta:
+   sol tuş BASILDIĞINDA hiçbir şey seçilmez; birkaç pikselden az oynayıp BIRAKILIRSA tıktır (seçer), sürüklenirse görünüm döner (OrbitControls).
+   Araç basışı `pressStart` ile alır (basış kameraya gider, sahne nesnelerine gitmez: Scene › events.filter `pressOwned`), bırakışta `pressStill` sorar. */
+export interface PressAt { x: number; y: number; slop: number }
+const ownedPress = { at: -1 };
+/** Sol tuşa basıldı: yer tutulur; `own` → bırakılana dek sahne nesneleri (gövde, panel, tutamak) bu basışı görmez. */
+export function pressStart(e: PointerEvent, own = true): PressAt {
+  if (own) ownedPress.at = e.timeStamp;
+  return { x: e.clientX, y: e.clientY, slop: e.pointerType === 'touch' ? 10 : 5 };
+}
+/** Bırakıldı (ya da oynadı): basıldığı yerden ayrılmadıysa tık. */
+export function pressStill(p: PressAt | null, e: { clientX: number; clientY: number }): boolean {
+  return !!p && Math.hypot(e.clientX - p.x, e.clientY - p.y) <= p.slop;
+}
+/** `t` anındaki basış bir aracın mı (Scene.watchPress). */
+export function pressOwned(t: number): boolean { return ownedPress.at === t; }
+export function pressRelease(): void { ownedPress.at = -1; }
 /** Düz verinin derin kopyası (JSON). */
 export function cloneJson<T>(x: T): T { return JSON.parse(JSON.stringify(x)) as T; }
 /** Yumuşak giriş-çıkış (kübik). */

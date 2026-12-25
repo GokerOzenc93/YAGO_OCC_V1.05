@@ -994,7 +994,7 @@ export function useDimCommandStatus(): SceneToolStatus | null {
   const cmd = useDim(s => s.cmd), step = useDim(s => s.guideStep), text = useDim(s => s.guideText), enter = useDim(s => s.guideEnter);
   if (!cmd) return null;
   const def = dimCommandById(cmd.id), opts = cmd.opts.length ? ` [${cmd.opts.map(o => o.label).join(' / ')}]` : '';
-  const keys = [...(enter ? [gk('Right-click', enter)] : []), ...(cmd.kind === 'value' ? [gk('Enter', 'confirm')] : [gk('Middle-drag', 'orbit')]), gk('Esc', 'cancel')];
+  const keys = [...(enter ? [gk('Right-click', enter)] : []), ...(cmd.kind === 'value' ? [gk('Enter', 'confirm')] : [gk('Drag', 'turn the view')]), gk('Esc', 'cancel')];
   return { label: cmd.label, type: null, steps: def?.steps, step, text: text ?? cmd.prompt.replace(/^.*? {2}/, '') + opts, keys };
 }
 /** Durum çubuğu yönergesi — BOŞTAYKEN: sürüklenen / seçili ölçü, ölçme sonucu, imlecin altındaki ölçü. Sahnedeki başka bir kipin yönergesinden sonra gelir. */

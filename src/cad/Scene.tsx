@@ -27,7 +27,7 @@ import {
   axisDirToVec, uniqueMeshPoints, confirmPanelMoveRef, confirmPanelRotateRef, axisIndexOf, round1,
   swingPoints, footprintGeometry, outlineGeometry, isPostSketchFace, dominantAxisLabel, executeFaceExtrude, mapAxisToVfLocal, angleToTouchPlane, executePanelMove,
   executePanelMoveFixed, executePanelRotate, FACE_KINDS, FACE_KIND_LABEL, FACE_ROLES, FACE_ROLE_LABEL, type FaceKind, type FaceRole, faceRoleText,
-  matchReferenceFace, groupTriangles, lineToTriangles, vmid, easeInOutCubic, listen,
+  matchReferenceFace, groupTriangles, lineToTriangles, vmid, easeInOutCubic, listen, pressOwned, pressRelease,
 } from './Geometry';
 import { connectorPartInstances, type ConnPartInstance, paintPanelBands, panelBandKey, panelBanding, placementTypeFor, namedFreeRole, panelTypeChoice, edgeKeyRole } from './ConnectorService';
 import {
@@ -892,6 +892,7 @@ export const PanelDrawing: React.FC<{ shape: any; isSelected: boolean }> = React
   // Açılış işareti her kapakta görünür; kapaklar saydamlaştığı modlarda (kapak seçme/ref, X-ray hedef dışı) gizlenir.
   const showSwing = !!virtualFaceId && isDoorPanel(shape) && !isGhost && !isDraftTarget;
 
+  const extrudeArmed = useRef(false);   // yüz çekme: sol tuş bu gövdenin yüzünde basıldı (bırakınca seçilir)
   const handleClick = (e: any) => {
     e.stopPropagation();
     if (S.volumePickMode || S.doorPickMode || S.backPickMode || S.plinthPickMode) return;   // HACİM / KAPAK / ARKALIK / BAZA SEÇME: tıklama araca aittir
@@ -987,8 +988,10 @@ export const PanelDrawing: React.FC<{ shape: any; isSelected: boolean }> = React
         {isFaceExtrudeTarget && (
           <>
             <mesh geometry={shape.geometry} renderOrder={10} {...faceHoverEvents(faceGroups, setHoveredExtrudeGroup, planarGroupOfFace)}
-              onPointerDown={(e: any) => {
-                if (e.button !== 0) return;
+              onPointerDown={(e: ThreeEvent<PointerEvent>) => { if (e.button === 0) { e.stopPropagation(); extrudeArmed.current = true; } }}
+              onPointerUp={(e: ThreeEvent<PointerEvent>) => {   // BIRAKINCA seçer; sürüklendiyse buraya gelmez (events.filter) — bkz. Geometry › TIK ≠ SÜRÜKLEME
+                if (e.button !== 0 || !extrudeArmed.current) return;
+                extrudeArmed.current = false;
                 e.stopPropagation();
                 const gi = planarGroupOfFace(faceGroups, e.faceIndex);
                 if (gi === -1) return;
@@ -1471,7 +1474,14 @@ export const FaceRaycastOverlay: React.FC<{ shape: any; allShapes?: any[] }> = (
       if (pending) { confirmBodyPanelPlacement(pending.virtualFace); setPending(null); lastClickRef.current = null; }
       return;
     }
-    if (e.button !== 0) return;
+    if (e.button === 0) { e.stopPropagation(); armedRef.current = true; }
+  };
+  /** Sol tuş BIRAKILINCA yüz seçilir / adaylar arasında dönülür; basılı sürüklenirse görünüm döner ve bırakış buraya gelmez (events.filter ›
+   *  PRESS.turned) — bkz. Geometry › TIK ≠ SÜRÜKLEME. Ardından gelen `click` eskisi gibi gövdeye gider. */
+  const armedRef = useRef(false);
+  const handlePointerUp = (e: ThreeEvent<PointerEvent>) => {
+    if (!raycastMode || e.button !== 0 || !armedRef.current) return;
+    armedRef.current = false;
     e.stopPropagation();
     if (hoveredGroupIndex === null || !faceGroups[hoveredGroupIndex]) return;
     const clickPoint: THREE.Vector3 = e.point.clone();
@@ -1520,7 +1530,7 @@ export const FaceRaycastOverlay: React.FC<{ shape: any; allShapes?: any[] }> = (
   const hoverColor = hoveredGroupIndex !== null && groupHasVirtualFace(hoveredGroupIndex) ? RAYCAST_COLORS.hoverHasVF : RAYCAST_COLORS.hoverEmpty;
   return (
     <>
-      <mesh geometry={effGeometry} visible={false} onPointerMove={handlePointerMove} onPointerDown={handlePointerDown}
+      <mesh geometry={effGeometry} visible={false} onPointerMove={handlePointerMove} onPointerDown={handlePointerDown} onPointerUp={handlePointerUp}
         onPointerOut={(e) => { e.stopPropagation(); setHoveredGroupIndex(null); setHoverCover(null); hoverProbeRef.current = null; }} />
       {hoverCover && !pending && (
         <mesh geometry={hoverCover.geometry} raycast={noRaycast}>
@@ -1686,12 +1696,13 @@ const localRay = (e: any, worldToLocal: THREE.Matrix4): [Vec3, Vec3] => {
   const d = e.ray.origin.clone().add(e.ray.direction).applyMatrix4(worldToLocal).sub(o).normalize();
   return [[o.x, o.y, o.z], [d.x, d.y, d.z]];
 };
-type PickCycle<P> = { hoverPick: P | null; setHoverPick: (p: P | null) => void; onPointerMove: (e: any) => void; onPointerDown: (e: any) => void };
-/** Aday döngüsü (hacim / kapak / arkalık seçme): hover ilk adayı önizler; sol tık aynı aday kümesinde sıradakine geçer, sağ tık onaylar. */
+type PickCycle<P> = { hoverPick: P | null; setHoverPick: (p: P | null) => void; onPointerMove: (e: any) => void; onPointerDown: (e: any) => void; onPointerUp: (e: ThreeEvent<PointerEvent>) => void };
+/** Aday döngüsü (hacim / kapak / arkalık seçme): hover ilk adayı önizler; sol tık (BIRAKINCA) aynı aday kümesinde sıradakine geçer — basılı sürükleme
+ *  görünümü döndürür, bırakış buraya gelmez (bkz. Geometry › TIK ≠ SÜRÜKLEME); sağ tık onaylar. */
 function usePickCycle<P extends { key: string }>(active: boolean, fromEvent: (e: any) => P[], setPick: (c: P[], i: number) => void, confirm: () => void)
   : PickCycle<P> {
   const [hoverPick, setHoverPick] = useState<P | null>(null);
-  const lastRef = useRef<{ keys: string; index: number } | null>(null);
+  const lastRef = useRef<{ keys: string; index: number } | null>(null), armed = useRef(false);
   useEffect(() => { if (!active) { setHoverPick(null); lastRef.current = null; } }, [active]);
   const onPointerMove = (e: any) => {
     if (!active) return;
@@ -1702,8 +1713,13 @@ function usePickCycle<P extends { key: string }>(active: boolean, fromEvent: (e:
   const onPointerDown = (e: any) => {
     if (!active) return;
     e.stopPropagation();
-    if (e.button === 2) { confirm(); return; }
-    if (e.button !== 0) return;
+    if (e.button === 2) confirm();
+    else if (e.button === 0) armed.current = true;
+  };
+  const onPointerUp = (e: ThreeEvent<PointerEvent>) => {
+    if (!active || e.button !== 0 || !armed.current) return;
+    armed.current = false;
+    e.stopPropagation();
     const c = fromEvent(e);
     if (!c.length) { setPick([], 0); lastRef.current = null; return; }
     const keys = c.map(x => x.key).join(';');
@@ -1711,11 +1727,11 @@ function usePickCycle<P extends { key: string }>(active: boolean, fromEvent: (e:
     lastRef.current = { keys, index };
     setPick(c, index);
   };
-  return { hoverPick, setHoverPick, onPointerMove, onPointerDown };
+  return { hoverPick, setHoverPick, onPointerMove, onPointerDown, onPointerUp };
 }
 const PickHitBox = ({ geometry, cycle }: { geometry: THREE.BufferGeometry; cycle: PickCycle<any> }) => (
   <mesh geometry={geometry} visible={false} onPointerMove={cycle.onPointerMove} onPointerOut={() => cycle.setHoverPick(null)}
-    onPointerDown={cycle.onPointerDown} onContextMenu={stopEvent} />
+    onPointerDown={cycle.onPointerDown} onPointerUp={cycle.onPointerUp} onContextMenu={stopEvent} />
 );
 const useDisposable = <T extends { dispose: () => void } | null | undefined>(x: T) => { useEffect(() => () => { x?.dispose(); }, [x]); };
 
@@ -5788,10 +5804,12 @@ function watchPress(canvas: HTMLCanvasElement): () => void {
     pointerup: (e: PointerEvent) => {
       if (!PRESS.on) return;
       PRESS.on = false;
-      if (useAppStore.getState().panelSelectMode && e.timeStamp - PRESS.t > PRESS_HOLD_MS) PRESS.turned = true;
-      clear = window.setTimeout(() => { PRESS.turned = false; }, 60);   // `click` bırakmanın hemen ardından gelir; sonra üzerine gelme yine çalışsın
+      // Uzun basış = "seçme" yalnız panel SEÇERKEN; yüz / hacim seçen araç açıkken ağır tıklayan kullanıcının tıkı da tıktır.
+      const st = useAppStore.getState(), picking = st.raycastMode || !!st.volumePickMode || st.doorPickMode || st.backPickMode || st.plinthPickMode || st.faceExtrudeMode;
+      if (st.panelSelectMode && !picking && e.timeStamp - PRESS.t > PRESS_HOLD_MS) PRESS.turned = true;
+      clear = window.setTimeout(() => { PRESS.turned = false; pressRelease(); }, 60);   // `click` bırakmanın hemen ardından gelir; sonra üzerine gelme yine çalışsın
     },
-    pointercancel: () => { PRESS.on = false; PRESS.turned = false; },
+    pointercancel: () => { PRESS.on = false; PRESS.turned = false; pressRelease(); },
   }, true);
 }
 /** Doku tuvalle AYNI görüntüyü tutsun: three, "XR hedefi" işaretli dokuya tuvaldeki gibi ton eşlemeli + sRGB yazar (yoksa renkler kayardı).
@@ -6039,7 +6057,7 @@ function MainPass() {
     const top = (o: THREE.Object3D): THREE.Object3D => { let x = o; while (x.parent && x.parent !== scene) x = x.parent; return x; };
     const unpress = watchPress(gl.domElement);
     setEvents({ filter: hits => {
-      if (PRESS.turned) return [];   // kamera döndürülüyor / kaydırılıyor
+      if (PRESS.turned || pressOwned(PRESS.t)) return [];   // kamera döndürülüyor / kaydırılıyor · basış nokta seçen bir aracın (Geometry.pressStart)
       const st = useAppStore.getState();
       if (!st.focusId || !focusFx.bg.size) return hits;
       // Tam sahne: modülün önünde duran net bir komşuya tıklamak arkasındaki paneli seçmesin.

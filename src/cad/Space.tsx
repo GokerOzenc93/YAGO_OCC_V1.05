@@ -8,6 +8,7 @@ import { useThree, useFrame } from '@react-three/fiber';
 import { useAppStore, ViewMode, OrthoMode, SnapType, RT_EDGE, kickFrames, useChrome, PANEL_W, SPACE_W, MAT_W, CAT_W, HDL_W, PANEL_SLIDE, playPanelEntrance, type SceneToolStatus } from './store';
 import { useDraft, setSpaceOpen, setPanelOpen, setMatOpen, setCatOpen, setHdlOpen, setAids, cancelCommand, commandActive, SNAP_LABEL, type SnapKind } from './Draft';
 import { dimActive } from './Dim';
+import { type PressAt, pressStart, pressStill } from './Geometry';
 import { SnapGlyph, PANEL_CSS, P, Section, DockBar, TIP_BOX, tipField } from './DraftView';
 import { Icon, type IconName, useAutoDispose, useSelMark } from './Ui';
 import { newAccessoryLayer, saveAccessoryLayer } from './AccessoryService';
@@ -3654,9 +3655,9 @@ export const SpaceLayer: React.FC = () => {
   useEffect(() => {
     const el = gl.domElement, rc = new THREE.Raycaster(), ndc = new THREE.Vector2();
     let rightDown: { x: number; y: number } | null = null, leftDown: { x: number; y: number; wall: string | null } | null = null;
-    // swallow: ardından gelen click yutulur. downEaten: pointerdown yutulduysa pointerup da yutulur — yutulmadıysa (seçim)
-    // pointerup yörünge kontrolüne MUTLAKA ulaşmalı, yoksa kontrol sürüklemede kalır ve kamera fareyle dönmeye devam eder.
-    let swallow = false, downEaten = false, raf = 0;
+    // swallow: ardından gelen click yutulur. pointerdown / pointerup YUTULMAZ: yörünge kontrolüne ulaşır (sol sürükleme = döndürme); basışın
+    // tık mı sürükleme mi olduğu bırakınca belli olur (`press`).
+    let swallow = false, raf = 0, press: PressAt | null = null;
     const ray = (e: MouseEvent) => {
       const r = el.getBoundingClientRect();
       ndc.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
@@ -3729,6 +3730,7 @@ export const SpaceLayer: React.FC = () => {
           if (s.move && gripDown && !s.move.drag && Math.hypot(e.clientX - gripDown.x, e.clientY - gripDown.y) > 5) set({ move: { ...s.move, drag: true } });
           if (s.grab && grabDown && !s.grab.drag && Math.hypot(e.clientX - grabDown.x, e.clientY - grabDown.y) > 5) set({ grab: { ...s.grab, drag: true } });
           if (e.target !== el) return;
+          if (e.buttons !== 0 && press && !pressStill(press, e)) return;   // görünüm döndürülüyor: imleç noktası yerinde kalır
           const g = pick(e);
           if (g) cursorAt(g, tol(), e.shiftKey);
           if (e.buttons === 0) stop(e);   // gövde / panel vurguları tetiklenmesin
@@ -3740,23 +3742,13 @@ export const SpaceLayer: React.FC = () => {
         raf = requestAnimationFrame(() => { raf = 0; const id = wallAt(e); if (id !== get().hover) set({ hover: id }); });
       },
       down: e => {
+        press = null; swallow = false;
         if (e.target !== el || inCube(e)) return;
         const s = get();
-        if (s.move || s.grab) {
+        // TIK ≠ SÜRÜKLEME (Geometry): araç / taşıma sürerken sol tuş basılınca yalnız yer tutulur — nokta BIRAKINCA konur, sürükleme görünümü döndürür.
+        if (s.move || s.grab || s.tool) {
           if (e.button === 2) { rightDown = { x: e.clientX, y: e.clientY }; return; }
-          if (e.button !== 0) return;
-          const g = pick(e);
-          if (g) cursorAt(g, tol(), e.shiftKey);
-          if (s.move) commitMove(); else commitGrab();
-          swallow = true; downEaten = true; stop(e);
-          return;
-        }
-        if (s.tool) {
-          if (e.button === 2) { rightDown = { x: e.clientX, y: e.clientY }; return; }
-          if (e.button !== 0) return;
-          const g = pick(e);
-          if (g) { cursorAt(g, tol(), e.shiftKey); const c = get().cursor; if (s.tool === 'column' || s.tool === 'beam' || s.tool === 'split' || isOpenTool(s.tool)) addPoint(v2(0, 0), null); else if (c) addPoint(c.p, c.snap); refreshCursor(); }
-          swallow = true; downEaten = true; stop(e);
+          if (e.button === 0) press = pressStart(e);
           return;
         }
         if (e.button === 0 && !otherBusy()) leftDown = { x: e.clientX, y: e.clientY, wall: anyItem(s) ? wallAt(e) : null };
@@ -3769,6 +3761,17 @@ export const SpaceLayer: React.FC = () => {
           // sağ tık (sürüklemeden) = Enter
           if (still) { if (s.move) commitMove(); else if (s.grab) commitGrab(); else if (s.tool && s.chain) exitSpaceTool(); }
         }
+        if (e.button === 0 && press) {   // sahnede sürüklemeden bırakılan sol tık: taşımayı / tutmayı bitirir ya da aracın noktasını koyar
+          const still = pressStill(press, e); press = null;
+          if (still && e.target === el) {
+            const g = pick(e);
+            if (s.move || s.grab) { if (g) cursorAt(g, tol(), e.shiftKey); if (s.move) commitMove(); else commitGrab(); swallow = true; return; }
+            if (s.tool) {
+              if (g) { cursorAt(g, tol(), e.shiftKey); const c = get().cursor; if (s.tool === 'column' || s.tool === 'beam' || s.tool === 'split' || isOpenTool(s.tool)) addPoint(v2(0, 0), null); else if (c) addPoint(c.p, c.snap); refreshCursor(); }
+              swallow = true; return;
+            }
+          }
+        }
         if (e.button === 0 && s.move?.drag) { commitMove(); swallow = true; }   // tutamak sürüklenip bırakıldı
         if (e.button === 0 && s.grab?.drag) { commitGrab(); swallow = true; }
         if (e.button === 0 && s.move) gripDown = null;
@@ -3779,7 +3782,6 @@ export const SpaceLayer: React.FC = () => {
           else if (still && s.sel) selectWall(null);
         }
         if (e.button === 0) leftDown = null;
-        if (downEaten && e.button === 0) { stop(e); downEaten = false; }
       },
       click: e => { if (swallow) { stop(e); swallow = false; } },
     };

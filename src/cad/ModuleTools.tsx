@@ -25,7 +25,7 @@ import { create } from 'zustand';
 import { type RootState, useFrame, useThree } from '@react-three/fiber';
 import { Html } from '@react-three/drei/web/Html';
 import { type AppState, type SceneToolStatus, type Shape, Tool, ViewMode, childPanelsOf, moduleIds, rigidXformMap, shapeById, useAppStore } from './store';
-import { type AxisDir, type AxisLetter, type Vec3, axisDirToVec, getShapeMatrix, listen, outlineGeometry } from './Geometry';
+import { type AxisDir, type AxisLetter, type Vec3, type PressAt, axisDirToVec, getShapeMatrix, listen, outlineGeometry, pressStart, pressStill } from './Geometry';
 import {
   AXIS_DISPLAY, AXIS_RGB, EDGE_ANGLE_THRESHOLD, EX_TEXT, EdgeLines, GizmoDot, SCENE_EX, SceneAngleSector, SceneExArrow, SceneNumInput, ScenePanelGhost, SceneRotateRing,
   enterBodyEdit, gk, numOf, parseNonZero, pickPos, safeEdgePoints, worldPerPixel,
@@ -588,7 +588,7 @@ function ModuleP2P({ body, f, edges }: GizmoProps) {
   const get = useThree(s => s.get), gl = useThree(s => s.gl), controls = useThree(s => s.controls) as unknown as OrbitLike;
   const live = useRef({ body }); live.current = { body };
   useEffect(() => { mset({ p2pFrom: null, p2pAt: null }); return () => mset({ p2pFrom: null, p2pAt: null }); }, [body.id]);
-  // Sol tık nokta seçer; görünüm orta tuşla döner (ölçü komutlarındaki gibi).
+  // Sol TIK nokta seçer; sol tuş basılı sürüklenirse görünüm döner (Geometry › TIK ≠ SÜRÜKLEME). Orta tuşla döndürme alışkanlığı da durur.
   useEffect(() => {
     const mb = controls?.mouseButtons; if (!mb) return;
     const prev = mb.MIDDLE; mb.MIDDLE = THREE.MOUSE.ROTATE;
@@ -596,7 +596,7 @@ function ModuleP2P({ body, f, edges }: GizmoProps) {
   }, [controls]);
   useEffect(() => {
     const el = gl.domElement, rc = new THREE.Raycaster();
-    let raf = 0, lastEv: { x: number; y: number } | null = null, rightDown: { x: number; y: number } | null = null, swallow = false;
+    let raf = 0, lastEv: { x: number; y: number } | null = null, rightDown: { x: number; y: number } | null = null, swallow = false, press: PressAt | null = null;
     const prevCursor = el.style.cursor; el.style.cursor = 'crosshair';
     const solve = (x: number, y: number): { p: Vec3; kind: SnapKind | null } | null => {
       const three = get(), r = el.getBoundingClientRect(), ray = rayAt(three, x, y, rc).clone();
@@ -614,29 +614,33 @@ function ModuleP2P({ body, f, edges }: GizmoProps) {
     const off = listen(window, {
       pointermove: (e: PointerEvent) => {
         if (e.target !== el) { if (mget().p2pAt) mset({ p2pAt: null }); return; }
+        // Görünüm döndürülürken nokta aranmaz (işaret kalkar); bırakınca yeniden yakalanır.
+        if (e.buttons !== 0 && !pressStill(press, e)) { lastEv = null; if (mget().p2pAt) mset({ p2pAt: null }); return; }
         lastEv = { x: e.clientX, y: e.clientY };
         if (!raf) raf = requestAnimationFrame(() => { raf = 0; if (lastEv) mset({ p2pAt: solve(lastEv.x, lastEv.y) }); });
         if (e.buttons === 0) e.stopPropagation();   // gövde / panel vurguları tetiklenmesin
       },
       pointerdown: (e: PointerEvent) => {
-        swallow = false;
+        swallow = false; press = null;
         if (e.target !== el) return;
         if (e.button === 2) { rightDown = { x: e.clientX, y: e.clientY }; return; }
-        if (e.button !== 0) return;
-        swallow = true; e.stopPropagation();
-        const hit = solve(e.clientX, e.clientY), src = mget().p2pFrom;
-        if (!hit) return;
-        if (!src) { mset({ p2pFrom: hit.p }); return; }
-        moveModuleBy(live.current.body.id, V3(...hit.p).sub(V3(...src)));
-        mset({ p2pFrom: null, p2pAt: null });
-        useAppStore.getState().setActiveTool(Tool.MOVE);
+        if (e.button === 0) press = pressStart(e);   // tık mı sürükleme mi bırakınca belli olur
       },
       pointerup: (e: PointerEvent) => {
         if (e.button === 2 && rightDown) {   // sağ tık (sürüklemeden) = bir adım geri
           const still = Math.hypot(e.clientX - rightDown.x, e.clientY - rightDown.y) < 5; rightDown = null;
           if (still) { if (mget().p2pFrom) mset({ p2pFrom: null }); else useAppStore.getState().setActiveTool(Tool.MOVE); }
         }
-        if (swallow && e.button === 0) e.stopPropagation();
+        if (e.button !== 0) return;
+        const still = pressStill(press, e); press = null;
+        if (!still) return;                                 // sürüklendi: görünüm döndü, nokta seçilmez
+        swallow = true;                                     // ardından gelen `click` gövdeye / panele ulaşmasın
+        const hit = solve(e.clientX, e.clientY), src = mget().p2pFrom;
+        if (!hit) return;
+        if (!src) { mset({ p2pFrom: hit.p }); return; }
+        moveModuleBy(live.current.body.id, V3(...hit.p).sub(V3(...src)));
+        mset({ p2pFrom: null, p2pAt: null });
+        useAppStore.getState().setActiveTool(Tool.MOVE);
       },
       click: (e: MouseEvent) => { if (swallow) { e.stopPropagation(); swallow = false; } },
     }, true);
@@ -650,7 +654,7 @@ function ModuleP2P({ body, f, edges }: GizmoProps) {
     label: 'Point to point', type: null, steps: ['Point on the module', 'Target point'], step: from ? 1 : 0,
     text: !from ? (at?.kind ? `Click this ${SNAP_LABEL[at.kind].toLowerCase()} point of the module — it is the point that will be carried` : 'Click a point of the module — corners and edge middles are caught')
       : `${d ? `${fmtMm(d.length())} mm · ` : ''}${at?.kind ? `click this ${SNAP_LABEL[at.kind].toLowerCase()} point — the two points meet` : 'click where that point should go'}`,
-    keys: [gk('Middle-drag', 'turn the view'), gk(from ? 'Right-click' : 'Esc', from ? 'back' : 'close')],
+    keys: [gk('Drag', 'turn the view'), gk(from ? 'Right-click' : 'Esc', from ? 'back' : 'close')],
   });
   return (
     <>

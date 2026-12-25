@@ -7,6 +7,7 @@ import { useAppStore, OrthoMode, SnapType, type Shape, type SketchFeature, child
 import {
   createFaceHighlightGeometry, sketchFrameGeometry, genId, getFacesAndGroups, getShapeMatrix, groupIndexOfFace, placeSketchShapes,
   rebuildBodySolid, setSketchSuppressed, sketchFrameOf, sketchVarsOf, SKETCH_HIDDEN_VARS, fitDrivenBody, shiftBodyLocal, type SketchFrame, toVector3, listen,
+  type PressAt, pressStart, pressStill,
 } from './Geometry';
 import { panelStepRotation, whenRebuildIdle } from './PanelEngine';
 import { panelNameOf } from './ConnectorService';
@@ -1193,11 +1194,23 @@ export const DraftLayer: React.FC = () => {
       pointerMove(h.p, h.tol, e.shiftKey, e.ctrlKey || e.metaKey);
       if (st.cmd && e.buttons === 0 && !inViewCube(e)) stop(e);   // komut sırasında gövde hover efektleri tetiklenmesin
     };
+    /* TIK ≠ SÜRÜKLEME (Geometry): sol tuş basılınca yalnız yer tutulur; oynamadan bırakılırsa `onTap` (yüz adayı · komut noktası · seçim), sürüklenirse
+       görünüm döner. Basış sahne nesnelerine gitmez: komutta / yüz seçiminde hep, boştayken yalnız imlecin altında çizim nesnesi varsa. */
+    let press: PressAt | null = null;
     const onDown = (e: PointerEvent) => {
-      swallow = false;
+      swallow = false; press = null;
       if (e.target !== el || inViewCube(e)) return;
       if (e.button === 2) { rightDown = { x: e.clientX, y: e.clientY }; return; }
       if (e.button !== 0) return;
+      const st = useDraft.getState();
+      if (st.planePick || commandActive()) { press = pressStart(e); return; }
+      if (!st.entities.length || !st.panelOpen) return;
+      const pts = st.apply.mode === 'points' && st.face?.planeId === st.activePlane, h = pts ? onActive(e) : null;
+      const over = pts ? !!h && (!!pointAt(h.p, h.tol) || !!segmentAt(h.p, h.tol) || (paramTargets(st).length > 0 && !st.pseg && !!st.face && !!faceRefAt(h.p, h.tol, st.face))) : !!pickAny(e);
+      press = pressStart(e, over);
+    };
+    /** Sürüklenmeden bırakılan sol tık. Dönen: tık bu katmanda tüketildi (ardından gelen `click` yutulur). */
+    const onTap = (e: PointerEvent): boolean => {
       const st = useDraft.getState();
       // Yüz seçimi: tık adayı vurgular, aynı noktaya yeniden tık ışın boyunca sonraki yüze geçer. Onay: sağ tık / Enter / ✓.
       if (st.planePick) {
@@ -1210,47 +1223,45 @@ export const DraftLayer: React.FC = () => {
           candidate = list[idx];
           setPlaneCandidate({ label: list.length > 1 ? `${candidate.label} (${idx + 1}/${list.length})` : candidate.label });
         }
-        swallow = true; stop(e);
-        return;
+        return true;
       }
       if (commandActive()) {
         const h = onActive(e);
         if (h) pointerClick(h.p, h.tol, e.shiftKey, e.ctrlKey || e.metaKey);
-        swallow = true; stop(e);
-        return;
+        return true;
       }
-      if (!st.entities.length || !st.panelOpen) return;
+      if (!st.entities.length || !st.panelOpen) return false;
       // Parametric: tutamak = o nokta · çizim kenarı = iki ucu (Shift / Ctrl ekler) · seçim varken yüz kenarı / orta çizgisi = bağla ·
       // boşluk = seçimi bırak.
       if (st.apply.mode === 'points' && st.face?.planeId === st.activePlane) {
         const h = onActive(e), add = e.shiftKey || e.ctrlKey || e.metaKey;
         if (h) {
           const key = pointAt(h.p, h.tol);
-          if (key) { togglePoint(key, add); swallow = true; stop(e); return; }
+          if (key) { togglePoint(key, add); return true; }
           const seg = segmentAt(h.p, h.tol);
-          if (seg) { selectPoints(seg.keys, seg.id, add, seg.j); swallow = true; stop(e); return; }
+          if (seg) { selectPoints(seg.keys, seg.id, add, seg.j); return true; }
           const tg = paramTargets(st), r = tg.length && !st.pseg ? faceRefAt(h.p, h.tol, st.face) : null;
           if (r) {
             if (r.x) setPointPrefs(tg, 'x', { k: r.x });
             if (r.y) setPointPrefs(tg, 'y', { k: r.y });
-            swallow = true; stop(e);
-            return;
+            return true;
           }
         }
         if (st.selection.length || st.psel.length) selectEntity(null);
-        return;
+        return false;
       }
       const id = pickAny(e);
-      if (id) { selectEntity(id, e.shiftKey); swallow = true; stop(e); }
-      else if (st.selection.length) selectEntity(null);
+      if (id) { selectEntity(id, e.shiftKey); return true; }
+      if (st.selection.length) selectEntity(null);
+      return false;
     };
     const onUp = (e: PointerEvent) => {
+      if (e.button === 0) { const still = pressStill(press, e); press = null; if (still && onTap(e)) swallow = true; }
       if (e.button === 2 && rightDown) {
         const still = Math.hypot(e.clientX - rightDown.x, e.clientY - rightDown.y) < 5;
         rightDown = null;
         if (still && (commandActive() || useDraft.getState().planePick)) enterKey();
       }
-      if (swallow && e.button === 0) stop(e);
     };
     const onClick = (e: MouseEvent) => { if (swallow) { stop(e); swallow = false; } };
     return listen(window, { pointermove: onMove, pointerdown: onDown, pointerup: onUp, click: onClick }, true);
@@ -1968,7 +1979,7 @@ export const DraftStatus: React.FC = () => {
 // ═════════════════════════════════════════════════ 3B ÖLÇÜLENDİRME (Dim.ts çekirdeğinin sahne katmanı) ═════════════════════════════════════════════════
 /* 3B ÖLÇÜLENDİRME GÖRÜNÜMÜ — Dim.ts çekirdeğinin sahne katmanı (DimLayer, Canvas içinde): ölçüler, önizleme, yakalama işareti, stil penceresi.
    Araç düğmeleri üst araç çubuğunda, yakalama düğmeleri durum çubuğunun sağındadır (ikisi de Ui.tsx; komut satırı kaldırıldı, yankısı durum çubuğunda).
-   Fare (komut etkinken): sol tık nokta / nesne, sağ tık (sürüklemeden) Enter, sağ sürükle kaydır, orta tuşla sürükle döndür, tekerlek yakınlaş.
+   Fare (komut etkinken): sol TIK nokta / nesne (basılı sürükle = döndür; bkz. Geometry › TIK ≠ SÜRÜKLEME), sağ tık (sürüklemeden) Enter, sağ sürükle kaydır, tekerlek yakınlaş.
    Boştayken: ölçünün çizgisine / okuna / yazısına tık = seç (Shift ekler), sürükle = ölçü çizgisini taşı, Delete ya da yazının yanındaki × = sil. */
 
 type V = THREE.Vector3;
@@ -2112,7 +2123,7 @@ export const DimLayer: React.FC = () => {
     gl.domElement.style.cursor = !active ? (hoverId ? 'pointer' : '') : kind === 'pick' ? PICK_CURSOR : CROSS_CURSOR;
     return () => { gl.domElement.style.cursor = ''; };
   }, [gl, active, kind, hoverId]);
-  // Komut sürerken sol tık nokta seçer; görünüm orta tuşla sürüklenerek döndürülür (ölçü alırken arkaya dönmek gerekir).
+  // Komut sürerken sol TIK nokta seçer; sol tuş basılı sürüklenirse görünüm döner (Geometry › TIK ≠ SÜRÜKLEME). Orta tuşla döndürme alışkanlığı da durur.
   useEffect(() => {
     const mb = controls?.mouseButtons;
     if (!active || !mb) return;
@@ -2124,7 +2135,7 @@ export const DimLayer: React.FC = () => {
   // Fare: pencere düzeyinde yakalama aşaması — komut etkinken tıklama gövde / panel işleyicilerine ULAŞMAZ.
   useEffect(() => {
     const el = gl.domElement, rc = new THREE.Raycaster(), ndc = new THREE.Vector2();
-    let rightDown: { x: number; y: number } | null = null, swallow = false;
+    let rightDown: { x: number; y: number } | null = null, swallow = false, press: PressAt | null = null, downEaten = false;
     const cursorOf = (e: MouseEvent): Cursor => {
       const r = el.getBoundingClientRect(), cam = live.current.camera;
       ndc.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
@@ -2143,30 +2154,32 @@ export const DimLayer: React.FC = () => {
       if (e.buttons === 0 && !inViewCube(e)) e.stopPropagation();   // komut sırasında gövde hover efektleri tetiklenmesin
     };
     const onDown = (e: PointerEvent) => {
-      swallow = false;
+      swallow = false; downEaten = false; press = null;
       if (!dimActive()) {
-        // Ölçüye tık = seç (Shift ekler / çıkarır); tık gövdeye geçmez. Boş yere tık seçimi bırakır.
+        // Ölçüye basış = seç + sürüklemeye hazır (Shift ekler / çıkarır); gövdeye ve kameraya geçmez. Boş yere TIK seçimi bırakır (sürükleme = döndürme).
         if (e.button !== 0 || e.target !== el || inViewCube(e)) return;
         const id = dimHover(cursorOf(e));
-        if (id) { selectDim(id, e.shiftKey); pendingDrag = { id, x: e.clientX, y: e.clientY }; swallow = true; e.stopPropagation(); }
-        else if (useDim.getState().selection.length) selectDim(null);
+        if (id) { selectDim(id, e.shiftKey); pendingDrag = { id, x: e.clientX, y: e.clientY }; swallow = true; downEaten = true; e.stopPropagation(); }
+        else if (useDim.getState().selection.length) press = pressStart(e, false);
         return;
       }
       if (e.target !== el || inViewCube(e)) return;
       if (e.button === 2) { rightDown = { x: e.clientX, y: e.clientY }; return; }
-      if (e.button !== 0) return;
-      dimPointerClick(cursorOf(e));
-      swallow = true; e.stopPropagation();
+      if (e.button === 0) press = pressStart(e);   // nokta bırakınca seçilir; sürükleme görünümü döndürür
     };
     const onUp = (e: PointerEvent) => {
       pendingDrag = null;
+      if (e.button === 0 && press) {
+        const still = pressStill(press, e); press = null;
+        if (still) { if (dimActive()) { dimPointerClick(cursorOf(e)); swallow = true; } else selectDim(null); }
+      }
       if (useDim.getState().dragId) { endDimDrag(); e.stopPropagation(); }
       if (e.button === 2 && rightDown) {
         const still = Math.hypot(e.clientX - rightDown.x, e.clientY - rightDown.y) < 5;
         rightDown = null;
         if (still && dimActive()) dimEnter();
       }
-      if (swallow && e.button === 0) e.stopPropagation();
+      if (downEaten && e.button === 0) { e.stopPropagation(); downEaten = false; }
     };
     const onClick = (e: MouseEvent) => { if (swallow) { e.stopPropagation(); swallow = false; } };
     return listen(window, { pointermove: onMove, pointerdown: onDown, pointerup: onUp, click: onClick }, true);
