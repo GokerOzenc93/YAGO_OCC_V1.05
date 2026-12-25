@@ -76,7 +76,9 @@ const PANEL_COLORS = {
  *  rengi görünmüyor; aynısını panel seçiminde yapalım"): seçili modülün / panelin ekrandaki DIŞ hattı kalın turuncu çizilir (SELECT_LINE; MainPass ›
  *  drawSelMask + SelOutline), rengi, deseni ve bandı olduğu gibi kalır. Tel kafeste yüzey yoktur → seçim eskisi gibi turuncu kenarlarla.
  *  `through`: listede / resimde üzerine gelinen aday öndekilerin arkasından görünür (dolgu + kenar, derinlik testsiz). */
-const SELECT_LINE = { color: '#ea580c', /** kalınlık (CSS px) */ module: 5, panel: 4 } as const;
+// KOYU MALZEME (Goker, 25 Ara 2026: "daha koyu materiallerde çizgisel seçim belli olmuyor"): turuncunun iki yanında beyaz şerit (`rim`; dışta komşudan,
+// içte parçanın kendi yüzünden ayırır). Açık zeminde beyaz kaybolur, yalnız turuncu kalır.
+const SELECT_LINE = { color: '#ff5a00', /** kalınlık (CSS px) */ module: 5, panel: 4.5, rim: 2 } as const;
 const PANEL_SELECT = {
   tint: '#dd6420', edge: '#b4460f', edgeExtra: 0.8, through: { hoverFill: 0.2, line: '#ea580c', width: 2.2 },
 } as const;
@@ -5905,24 +5907,25 @@ function splitFocus(scene: THREE.Scene, id: string): void {
 }
 // ── SEÇİM KONTURU ──
 /* Seçili modülün / panelin silüeti önce tek kanallı bir maskeye çizilir (her şeyin önünde sayılır: başka bir dolabın arkasında kalsa da hattı eksiksiz),
-   sonra sahnenin içindeki bir dörtgen maskenin DIŞ kenarına kalın bant basar (panelin kendi yüzü örtülmez). Dörtgen sahnenin parçası olduğu için odak /
+   sonra sahnenin içindeki bir dörtgen maskenin DIŞ kenarına kalın bant (iki yanında ince beyaz) basar. Dörtgen sahnenin parçası olduğu için odak /
    izole geçişlerinde de aynı çalışır; taşıma okları ve ölçüler onun üstünde kalır. Maske yalnız seçim varken durur. Tıklama ve kayıt resmi görmez. */
 const SEL_LAYER = 30, SEL_ORDER = 9, SEL_TAPS = 24;
 const selScene = new THREE.Scene(), selWhite = new THREE.MeshBasicMaterial({ color: '#ffffff', side: THREE.DoubleSide, toneMapped: false });
 selScene.matrixWorldAutoUpdate = false; selScene.overrideMaterial = selWhite;
 const selOutlineMat = () => new THREE.ShaderMaterial({
   transparent: true, depthTest: false, depthWrite: false, toneMapped: false,
-  uniforms: { t: { value: null }, r: { value: new THREE.Vector2() }, b: { value: new THREE.Vector4(-1, -1, 1, 1) }, c: { value: encoded(new THREE.Color(SELECT_LINE.color)) } },
+  uniforms: { t: { value: null }, r: { value: new THREE.Vector2() }, w: { value: new THREE.Vector2() }, b: { value: new THREE.Vector4(-1, -1, 1, 1) }, c: { value: encoded(new THREE.Color(SELECT_LINE.color)) } },
   vertexShader: 'uniform vec4 b; varying vec2 v; void main(){ vec2 p = mix(b.xy, b.zw, uv); v = p * 0.5 + 0.5; gl_Position = vec4(p, 0.0, 1.0); }',
-  fragmentShader: `uniform sampler2D t; uniform vec2 r; uniform vec3 c; varying vec2 v;
+  fragmentShader: `uniform sampler2D t; uniform vec2 r, w; uniform vec3 c; varying vec2 v;
     void main(){
-      float m = texture2D(t, v).r, a = 0.0; if (m > 0.99) discard;
+      float m = texture2D(t, v).r, a = 0.0, o = 0.0, n = 1.0;
       for (int i = 0; i < ${SEL_TAPS}; i++) {
-        float q = float(i) * ${(Math.PI * 2 / SEL_TAPS).toFixed(6)}; vec2 d = vec2(cos(q), sin(q)) * r;
-        a = max(a, max(texture2D(t, v + d).r, texture2D(t, v + d * 0.5).r));
+        float q = float(i) * ${(Math.PI * 2 / SEL_TAPS).toFixed(6)}; vec2 d = vec2(cos(q), sin(q));
+        if (m > 0.0) n = min(n, texture2D(t, v + d * w).r);                                                   // içteki beyaz şerit
+        if (m < 1.0) { a = max(a, max(texture2D(t, v + d * r).r, texture2D(t, v + d * r * 0.5).r)); o = max(o, texture2D(t, v + d * (r + w)).r); }   // turuncu · dıştaki beyaz
       }
-      a *= 1.0 - m; if (a < 0.01) discard;
-      gl_FragColor = vec4(c, a);
+      float outA = (1.0 - m) * max(a, o), inA = m * (1.0 - n), k = outA + inA; if (k < 0.01) discard;
+      gl_FragColor = vec4((mix(vec3(1.0), c, a) * outA + vec3(1.0) * inA) / k, k);
     }`,
 });
 const isFatLine = (o: THREE.Object3D) => !!(o as unknown as { isLineSegments2?: boolean }).isLineSegments2;
@@ -5964,7 +5967,7 @@ function prepareSelection(gl: THREE.WebGLRenderer, scene: THREE.Scene, camera: T
       x0 = Math.min(x0, _sv.x / _sv.w); x1 = Math.max(x1, _sv.x / _sv.w); y0 = Math.min(y0, _sv.y / _sv.w); y1 = Math.max(y1, _sv.y / _sv.w);
     }
   }
-  const px2 = (px + 2) * 2, camMask = camera.layers.mask;
+  const rim = gl.getPixelRatio() * SELECT_LINE.rim, px2 = (px + rim + 2) * 2, camMask = camera.layers.mask;
   if (parts.length && x1 > x0 && y1 > y0) {
     const T = mask.current ??= new THREE.WebGLRenderTarget(W, H, { samples: 4, format: THREE.RedFormat, depthBuffer: false, generateMipmaps: false });
     if (T.width !== W || T.height !== H) T.setSize(W, H);
@@ -5978,7 +5981,7 @@ function prepareSelection(gl: THREE.WebGLRenderer, scene: THREE.Scene, camera: T
       selScene.children = []; camera.layers.mask = camMask; parts.forEach(m => m.layers.disable(SEL_LAYER));
       gl.setRenderTarget(was); gl.setClearColor(clr, clrA); gl.autoClear = auto;
     }
-    u.t.value = T.texture; u.r.value.set(px / W, px / H);
+    u.t.value = T.texture; u.r.value.set(px / W, px / H); u.w.value.set(rim / W, rim / H);
     u.b.value.set(Math.max(-1, x0 - px2 / W), Math.max(-1, y0 - px2 / H), Math.min(1, x1 + px2 / W), Math.min(1, y1 + px2 / H));
     quad.visible = true;
   }
