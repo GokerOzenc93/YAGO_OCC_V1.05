@@ -12,7 +12,7 @@
    DÖNDÜRME (Rotate)    eksen noktası (orta / köşe) → halka → açı; döneceği yer hayaletle ve açı dilimiyle görünür.
    NOKTADAN NOKTAYA     modülün bir noktası → gideceği nokta (nesne yakalama: Dim.scan); hayalet imleci izler, tık taşır.
    KOPYA                CatalogService.startCopyPlacing: kopyanın silüeti imlece gelir, tık yerleştirir.
-   SAĞ TIK MENÜSÜ       sürüklemeden sağ tık: imlecin çevresine dağılan yuvarlak düğmeler (ModuleRadialMenu — CadApp'te, tuvalin dışında).
+   SAĞ TIK MENÜSÜ       modül kipinde modülün üstünde, sürüklemeden sağ tık: imlecin çevresine dağılan yuvarlak düğmeler (ModuleRadialMenu — CadApp'te, tuvalin dışında).
 
    TEK YAZIM: modülün yeri / dönüşü yalnız `placeModule` → store.updateShape ile değişir (gövde + panelleri + yerleşmiş çekmece kasaları + grup
    üyeleri AYNI yazımda). Sürükleme sırasında sahne grupları canlı oynatılır (LiveMove); bırakınca da vazgeçince de gruplar depodaki dönüşüme
@@ -36,8 +36,8 @@ import { panelNameOf } from './ConnectorService';
 import { leftInsetNow } from './store';
 import { doorGroupName } from './DoorService';
 import { backGroupName } from './BackService';
-import { SNAP_LABEL, type SnapKind, setCatOpen, useDraft } from './Draft';
-import { type Cursor, dimActive, rctx, scan, startDim, useDim } from './Dim';
+import { SNAP_LABEL, type SnapKind, useDraft } from './Draft';
+import { type Cursor, dimActive, rctx, scan, useDim } from './Dim';
 import { type WallFace, useSpace, wallSnapFaces } from './Space';
 import { useMats } from './MaterialService';
 import { type ModBox, type Pose, bodyTransform, captureModule, rotXZ, sceneModBoxes, solvePose, startCopyPlacing, useCatalog, wrapPi } from './CatalogService';
@@ -57,7 +57,7 @@ export interface ModDrag {
   /** yakalandığı yer, cümle parçası olarak: "against a module", "on a wall" (durum çubuğu) */ snap: string | null; clash: boolean;
   /** serbest taşımada modülün o anki kutusu (kanonik çerçevede; bkz. CatalogService) */ pose: { o: Vec3; a: number; box: number[] } | null;
 }
-export interface ModMenu { x: number; y: number; /** imlecin altındaki modül (yoksa boş sahne menüsü) */ shapeId: string | null }
+export interface ModMenu { x: number; y: number; /** imlecin altındaki modül */ shapeId: string }
 interface ModToolState {
   /** taşıma: mesafe bekleyen ok */ axis: AxisDir | null;
   /** döndürme: açı bekleyen halka · eksen noktası (dünya; null = modülün ortası) */ rotAxis: AxisLetter | null; pivot: Vec3 | null;
@@ -695,8 +695,8 @@ function moduleUnder(three: Three, x: number, y: number): string | null {
 }
 
 /** PANEL KİPİNDE SAĞ TIK = DÜZENLE (Goker, 23 Ara 2026: "menü açılmasın, soldaki bardan edit demek olsun"): seçili (turuncu) parça imlecin altındaysa o,
- *  değilse en öndeki parça sol bardaki kartında açılır. Altta panel yoksa false (sağ tık menüsü açılır). */
-function editPanelUnder(three: Three, x: number, y: number): boolean {
+ *  değilse en öndeki parça sol bardaki kartında açılır. Altta panel yoksa bir şey olmaz. */
+function editPanelUnder(three: Three, x: number, y: number): void {
   const rc = new THREE.Raycaster(); rc.camera = three.camera;
   rc.ray.copy(rayAt(three, x, y, rc));
   const st = useAppStore.getState(), seen: Array<{ row: string; body: string }> = [];
@@ -708,12 +708,11 @@ function editPanelUnder(three: Three, x: number, y: number): boolean {
     if (body && st.virtualFaces.some(f => f.id === vfId && f.shapeId === body) && !shapeById(body, st.shapes)?.parameters?.drawerHost) seen.push({ row: `vf-${vfId}`, body });
   }
   const hit = seen.find(q => q.row === st.selectedPanelRow) ?? seen[0];
-  if (!hit) return false;
+  if (!hit) return;
   if (st.selectedShapeId !== hit.body) st.selectShape(hit.body);
   const now = useAppStore.getState();
   if (now.selectedPanelRow !== hit.row || now.panelPick) now.setSelectedPanelRow(hit.row, hit.body);
   now.requestSidebarOpen();
-  return true;
 }
 
 /** Tuvalin içindeki katman (CadApp → <Scene>): seçili modülün aracı + sağ tık menüsünün açılışı + Esc. */
@@ -747,10 +746,11 @@ export function ModuleToolsLayer(): JSX.Element | null {
         const d = down; down = null;
         if (!d || e.button !== 2 || Math.hypot(e.clientX - d.x, e.clientY - d.y) > 4 || taken()) return;
         const st = useAppStore.getState();
-        if (st.panelSelectMode && editPanelUnder(get(), e.clientX, e.clientY)) return;
-        const id = moduleUnder(get(), e.clientX, e.clientY);
-        // Modül kipinde menünün hedefi seçilir (hangi dolap olduğu sahnede görünsün).
-        if (id && !st.panelSelectMode && st.selectedShapeId !== id) { st.selectShape(id); st.selectSecondaryShape(null); }
+        if (st.panelSelectMode) { editPanelUnder(get(), e.clientX, e.clientY); return; }
+        // Menü YALNIZ modül kipinde, bir modülün üstünde açılır (Goker, 25 Ara 2026: "context menü sadece modül seçiminde sağ tık yapınca olsun").
+        const id = moduleUnder(get(), e.clientX, e.clientY); if (!id) return;
+        // Menünün hedefi seçilir (hangi dolap olduğu sahnede görünsün).
+        if (st.selectedShapeId !== id) { st.selectShape(id); st.selectSecondaryShape(null); }
         mset({ menu: { x: e.clientX, y: e.clientY, shapeId: id }, axis: null, rotAxis: null });
       },
       wheel: () => closeModMenu(),
@@ -779,7 +779,7 @@ export function ModuleToolsLayer(): JSX.Element | null {
 // ═════════════════════════════════════════════════ 3. SAĞ TIK MENÜSÜ ═════════════════════════════════════════════════
 /* İmlecin çevresine DAĞILAN yuvarlak düğmeler (Goker: "yuvarlak gibi dağınık düğmeler, alphacam sağ tık menüsü gibi"). Düğmeler tıklanan
    noktadan sırayla fırlar; adı düğmenin dış yanında durur (ikon tek başına anlaşılmıyor), üzerine gelinince açıklaması durum çubuğunda.
-   Modülün üstünde: Move · Rotate · Turn 90° · Copy · Point to point · Dimension · Distance · Edit · Delete. Boş yerde: ölçü araçları, katalog, seçim kipi. */
+   Modülün üstünde: Move · Rotate · Turn 90° · Copy · Point to point · Edit · Delete. Ölçü araçları üst çubukta (Goker, 25 Ara 2026: menüden kalktı). */
 interface MenuItem { id: string; label: string; icon: IconName; hint: string; tone?: 'danger'; /** iki basışta çalışır (geri alınamayan iş) */ confirm?: boolean; run: () => void }
 function toModule(id: string, tool: Tool): void {
   const st = useAppStore.getState();
@@ -787,21 +787,7 @@ function toModule(id: string, tool: Tool): void {
   if (useAppStore.getState().selectedShapeId !== id) st.selectShape(id);
   useAppStore.getState().setActiveTool(tool);
 }
-function menuItems(id: string | null): MenuItem[] {
-  const st = useAppStore.getState();
-  const dim: MenuItem[] = [
-    { id: 'dim', label: 'Dimension', icon: 'dim-linear', hint: 'Dimension — click an edge or two points', run: () => { startDim('DIM'); } },
-    { id: 'dist', label: 'Distance', icon: 'dim-distance', hint: 'Measure a distance — leaves nothing on the model', run: () => { startDim('DIST'); } },
-  ];
-  if (!id) return [
-    ...dim,
-    { id: 'ang', label: 'Angle', icon: 'dim-angular', hint: 'Angle between two edges', run: () => { startDim('DIMANGULAR'); } },
-    { id: 'hole', label: 'Hole', icon: 'dim-hole', hint: 'Hole — diameter and depth, click its round edge', run: () => { startDim('HOLE'); } },
-    { id: 'cat', label: 'Catalog', icon: 'catalog', hint: 'Open the module catalog — double-click a module to place it', run: () => setCatOpen(true) },
-    st.panelSelectMode
-      ? { id: 'mode', label: 'Modules', icon: 'select-body', hint: 'Click selects the whole module', run: () => st.setPanelSelectMode(false) }
-      : { id: 'mode', label: 'Panels', icon: 'select-panel', hint: 'Click selects a single panel', run: () => st.setPanelSelectMode(true) },
-  ];
+function menuItems(id: string): MenuItem[] {
   return [
     { id: 'move', label: 'Move', icon: 'move', hint: 'Move — click an arrow and type a distance, drag an arrow to slide, drag the centre to place it again', run: () => toModule(id, Tool.MOVE) },
     { id: 'rot', label: 'Rotate', icon: 'rotate', hint: 'Rotate — click a ring and type the angle', run: () => toModule(id, Tool.ROTATE) },
@@ -811,7 +797,6 @@ function menuItems(id: string | null): MenuItem[] {
     } },
     { id: 'copy', label: 'Copy', icon: 'copy', hint: 'Copy — the copy follows the pointer, click to place it · Shift places more', run: () => { toModule(id, Tool.MOVE); startCopyPlacing(id); } },
     { id: 'p2p', label: 'Point to point', icon: 'move-p2p', hint: 'Point to point — click a point of the module, then the point it should go to', run: () => toModule(id, Tool.POINT_TO_POINT_MOVE) },
-    ...dim,
     { id: 'edit', label: 'Edit', icon: 'assembly', hint: 'Edit the panels of this module', run: () => enterBodyEdit(id) },
     { id: 'del', label: 'Delete', icon: 'delete', hint: 'Delete this module with everything in it — click twice', tone: 'danger', confirm: true, run: () => useAppStore.getState().deleteShape(id) },
   ];
@@ -844,7 +829,7 @@ export function ModuleRadialMenu(): JSX.Element | null {
   const [armed, setArmed] = useState<string | null>(null), [hint, setHint] = useState<string | null>(null);
   useEffect(() => { setArmed(null); setHint(null); }, [menu]);
   // Açıklama durum çubuğunda (sakin satır: komut rengi yok).
-  useGuide(menu ? { label: menu.shapeId ? 'Module' : 'Scene', type: null, text: hint ?? 'Choose what to do', calm: true, keys: [gk('Esc', 'close')] } : null);
+  useGuide(menu ? { label: 'Module', type: null, text: hint ?? 'Choose what to do', calm: true, keys: [gk('Esc', 'close')] } : null);
   useEffect(() => { if (!menu) return; return listen(window, { resize: closeModMenu, blur: closeModMenu }); }, [menu]);
   const items = useMemo(() => (menu ? menuItems(menu.shapeId) : []), [menu]);
   if (!menu || !items.length) return null;
