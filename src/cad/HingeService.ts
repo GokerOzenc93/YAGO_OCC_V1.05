@@ -2137,51 +2137,68 @@ export function pickDoorHandlePoint(groupId: string, key: string, p: HandlePoint
 export const setGroupHandleAll = (groupId: string, on: boolean): void => useAppStore.getState().updateDoorGroup(groupId, { handleAll: on || undefined });
 
 /* ───────── KATALOGDAN UYGULAMA ───────── */
+/** NEREYE: `fronts` sahnede tıklanan kapaklar · `module` seçili modül (seçili yoksa sahnede tıklanan) · `base` / `wall` · `scene`. */
 export type HandleScope = 'scene' | 'base' | 'wall' | 'module' | 'fronts';
 export const HANDLE_SCOPES: HandleScope[] = ['fronts', 'module', 'base', 'wall', 'scene'];
-export const HANDLE_SCOPE_LABEL: Record<HandleScope, string> = { fronts: 'Selected fronts', module: 'This module', base: 'Base cabinets', wall: 'Wall cabinets', scene: 'Whole scene' };
+export const HANDLE_SCOPE_LABEL: Record<HandleScope, string> = { fronts: 'Fronts I click', module: 'Module', base: 'Base cabinets', wall: 'Wall cabinets', scene: 'Whole scene' };
 export const HANDLE_SCOPE_SUB: Record<HandleScope, string> = {
-  fronts: 'the doors / drawer fronts selected on the open door card (the whole card when nothing is selected)', module: 'every front of the selected module',
+  fronts: 'the doors / drawer fronts you click in the scene, one by one', module: 'every front of the selected module — with none selected, of the module you click in the scene',
   base: 'every front of the cabinets standing on the floor', wall: 'every front of the cabinets hung on the wall', scene: 'every front in the scene — new doors get it too',
 };
 /** Gövde üst dolap mı: alt kenarı yerden 900 mm'nin üstünde. */
 const isWallBody = (b: Shape): boolean => { const bb = localBboxOf(b.geometry); return (b.position?.[1] ?? 0) + (bb?.min.y ?? 0) >= 900; };
-/** Kapsamın hedefi: kapak grupları (+ "Selected fronts"ta yalnız seçili yapraklar). Boş liste = o kapsamda kapak yok (düğme sönük). */
-export function handleScopeTargets(scope: HandleScope, st: St = useAppStore.getState()): Array<{ g: DoorGroup; leafIds: string[] | null }> {
+/** Kapsamdaki kapak grupları (`fronts` grup değil tek kapaktır → boş). `bodyId`: "module"de seçili modül yerine bu gövde (sahnede tıklanan). */
+export function handleScopeTargets(scope: HandleScope, st: St = useAppStore.getState(), bodyId?: string): DoorGroup[] {
   const groups = st.doorGroups.filter(g => !g.bay && doorLeaves(g.tree).some(l => HANDLE_CAT_OF[l.type])), bodyOf = (g: DoorGroup) => shapeById(g.shapeId, st.shapes);
-  if (scope === 'scene') return groups.map(g => ({ g, leafIds: null }));
-  if (scope === 'base' || scope === 'wall') return groups.filter(g => { const b = bodyOf(g); return !!b && isWallBody(b) === (scope === 'wall'); }).map(g => ({ g, leafIds: null }));
-  const sel = st.selectedShapeId ? shapeById(st.selectedShapeId, st.shapes) : undefined, bodyId = sel ? (sel.type === 'panel' ? String(sel.parameters?.parentShapeId ?? '') : sel.id) : '';
-  if (scope === 'module') return groups.filter(g => g.shapeId === bodyId || bodyOf(g)?.parameters?.drawerHost === bodyId).map(g => ({ g, leafIds: null }));
-  const g = groups.find(x => x.id === st.selectedDoorGroupId); if (!g) return [];
-  const pick = st.doorLeafSel?.groupId === g.id ? st.doorLeafSel.leafIds.filter(id => doorLeaves(g.tree).some(l => l.id === id)) : [];
-  return [{ g, leafIds: pick.length && pick.length < doorLeaves(g.tree).length ? pick : null }];
+  if (scope === 'scene') return groups;
+  if (scope === 'base' || scope === 'wall') return groups.filter(g => { const b = bodyOf(g); return !!b && isWallBody(b) === (scope === 'wall'); });
+  if (scope !== 'module') return [];
+  const sel = bodyId ? undefined : st.selectedShapeId ? shapeById(st.selectedShapeId, st.shapes) : undefined, id = bodyId ?? (sel ? (sel.type === 'panel' ? String(sel.parameters?.parentShapeId ?? '') : sel.id) : '');
+  return id ? groups.filter(g => g.shapeId === id || bodyOf(g)?.parameters?.drawerHost === id) : [];
 }
-/** Kapsamdaki kulp alabilen ön sayısı (düğmelerin yanındaki sayı). */
-export const handleScopeCount = (scope: HandleScope, st: St = useAppStore.getState()): number =>
-  handleScopeTargets(scope, st).reduce((a, t) => a + groupHandles(t.g, st).filter(d => !t.leafIds || t.leafIds.includes(d.leafId)).length, 0);
+/** Kapsamdaki kulp alabilen ön sayısı (kapsam düğmelerinin yanındaki sayı). */
+export const handleScopeCount = (scope: HandleScope, st: St = useAppStore.getState(), bodyId?: string): number =>
+  handleScopeTargets(scope, st, bodyId).reduce((a, g) => a + groupHandles(g, st).length, 0);
 /** MODELİ TAK (`id` null = modeli kaldır). Whole scene: sahnenin kulpu olur (yeni kapaklar da alır) ve bütün kartlar ona döner. Öbür kapsamlar:
  *  o kartların kulpu olur; "Selected fronts"ta yalnız seçili kapaklara yazılır. SAYIYA ve YERE dokunmaz (onlar kapak kartında): kulp sayısı 0
  *  olan kapak kulpsuz kalır, modeli kaldırılan kapağın yeri durur. */
-export async function applyHandle(scope: HandleScope, id: string | null): Promise<number> {
-  const st = useAppStore.getState(), targets = handleScopeTargets(scope, st), n = handleScopeCount(scope, st);
+export async function applyHandle(scope: HandleScope, id: string | null, bodyId?: string): Promise<number> {
+  const st = useAppStore.getState(), ids = new Set(handleScopeTargets(scope, st, bodyId).map(g => g.id)), n = handleScopeCount(scope, st, bodyId);
   if (scope === 'scene') await saveHandles(st.handles.map(h => ({ ...h, isDefault: h.id === id ? true : undefined })));
-  const byId = new Map(targets.map(t => [t.g.id, t]));
   useAppStore.setState({ doorGroups: useAppStore.getState().doorGroups.map(g => {
-    const t = byId.get(g.id); if (!t) return g;
+    if (!ids.has(g.id)) return g;
     const next = { ...g }, specs = { ...(g.handles ?? {}) };
-    if (t.leafIds) {
-      // seçili kapaklar: kartın kulpu aynı kalır, o kapaklara özel yazılır (null = o kapakta model yok)
-      for (const leaf of doorLeaves(g.tree)) if (t.leafIds.includes(leaf.id)) for (let k = 0; k < doorLeafMembers(leaf.type); k++) {
-        const key = hingeKey(leaf.id, k);
-        specs[key] = { ...(specs[key] ?? {}), handleId: id };
-      }
-    } else {
-      if (scope === 'scene') delete next.handleId; else next.handleId = id;
-      for (const key of Object.keys(specs)) { const s = { ...specs[key] }; delete s.handleId; if (Object.keys(s).length) specs[key] = s; else delete specs[key]; }
-    }
+    if (scope === 'scene') delete next.handleId; else next.handleId = id;
+    // kapağa özel model kayıtları kalkar (kart tek modele döner); sayı ve noktalar durur
+    for (const key of Object.keys(specs)) { const s = { ...specs[key] }; delete s.handleId; if (Object.keys(s).length) specs[key] = s; else delete specs[key]; }
     next.handles = Object.keys(specs).length ? specs : undefined;
     return next;
   }) });
   return n;
+}
+/** TEK KAPAĞA (sahnede tıklanan): kartın kulpu aynı kalır, model o kapağa özel yazılır (`id` null = o kapakta model yok). Sayıya / yere dokunmaz. */
+export function applyHandleToDoor(d: Pick<HandleDoor, 'groupId' | 'key'>, id: string | null): void {
+  const st = useAppStore.getState(), g = st.doorGroups.find(x => x.id === d.groupId); if (!g) return;
+  st.updateDoorGroup(g.id, { handles: { ...(g.handles ?? {}), [d.key]: { ...(g.handles?.[d.key] ?? {}), handleId: id } } });
+}
+/** Sahnede vurulan şekil → kulp hedefi: `door` o şekil bir kapaksa (katlanırın üst kanadı alt kanadı gösterir), `bodyId` modülü (çekmece kasası
+ *  ev sahibi gövdeye çıkar). Kulp alabilen önü olmayan modül → null. */
+export function handleTargetOfShape(shapeId: string, st: St = useAppStore.getState()): { door: HandleDoor | null; bodyId: string; label: string } | null {
+  const sh = shapeById(shapeId, st.shapes); if (!sh) return null;
+  const ownId = sh.type === 'panel' ? String(sh.parameters?.parentShapeId ?? '') : sh.id, own = shapeById(ownId, st.shapes); if (!own) return null;
+  const bodyId = String(own.parameters?.drawerHost ?? own.id), vfId = sh.type === 'panel' ? (sh.parameters?.virtualFaceId as string | undefined) : undefined;
+  let door: HandleDoor | null = null;
+  if (vfId) for (const g of st.doorGroups) {
+    if (g.shapeId !== ownId || g.bay) continue;
+    const at = g.memberVfIds.indexOf(vfId); if (at < 0) continue;
+    let i = 0;
+    for (const leaf of doorLeaves(g.tree)) {
+      const n = doorLeafMembers(leaf.type);
+      if (at >= i && at < i + n) { const ds = groupHandles(g, st).filter(d => d.leafId === leaf.id); door = ds.find(d => d.vfId === vfId) ?? ds[0] ?? null; break; }
+      i += n;
+    }
+    break;
+  }
+  if (!door && !handleScopeCount('module', st, bodyId)) return null;
+  return { door, bodyId, label: door ? `${door.cat === 'drawer' ? 'Drawer front' : 'Door'} ${door.num}` : String(shapeById(bodyId, st.shapes)?.parameters?.name ?? 'Module') };
 }

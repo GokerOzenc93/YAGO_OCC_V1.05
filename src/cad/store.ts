@@ -1377,8 +1377,9 @@ export interface AppState {
   /* ASKI APARATLARI: kütüphane (IndexedDB `settings`) · arkalık kartının yanındaki panel. */
   hangers: Hanger[]; setHangers: (list: Hanger[]) => void;
   handles: Handle[]; handlePlaces: HandlePlace[]; setHandles: (list: Handle[]) => void; setHandlePlaces: (list: HandlePlace[]) => void;
-  /** Kapak kartında seçili bölgelerin kapakları (Handles sekmesindeki "Selected fronts" bunu okur; kart kapansa da kalır, kullanılırken doğrulanır). */
-  doorLeafSel: { groupId: string; leafIds: string[] } | null;
+  /** ELDEKİ KULP ("Handles" sekmesi, tıklamalı kapsam): sahnede tıklanan kapağa (`fronts`) ya da modülün bütün önlerine (`module`) takılır;
+   *  `id` null = modeli kaldır. null = elde kulp yok. */
+  handlePaint: { id: string | null; scope: 'fronts' | 'module' } | null; setHandlePaint: (v: { id: string | null; scope: 'fronts' | 'module' } | null) => void;
   hangerFit: HangerFit | null; setHangerFit: (f: HangerFit | null) => void;
   /* PANEL TİPLERİ + BAĞLAYICILAR (ConnectorService): kütüphane kaydı (IndexedDB), burada canlı kopya. */
   connectors: Connector[]; upsertConnector: (c: Connector) => void; removeConnector: (id: string) => void; setConnectors: (list: Connector[]) => void;
@@ -2035,7 +2036,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   setLiftFit: (f) => set((s) => ({ ...(f && !s.liftFit ? { ...pickModesOff(), ...NO_GROUP_SEL, selectedDoorGroupId: f.groupId } : {}), liftFit: f })),
   hangers: [], setHangers: (list) => set({ hangers: list }),
   handles: [], handlePlaces: [], setHandles: (list) => set({ handles: list }), setHandlePlaces: (list) => set({ handlePlaces: list }),
-  doorLeafSel: null,
+  handlePaint: null, setHandlePaint: (v) => set({ handlePaint: v }),
   hangerFit: null,
   setHangerFit: (f) => set((s) => ({ ...(f && !s.hangerFit ? { ...pickModesOff(), ...NO_GROUP_SEL, selectedBackGroupId: f.groupId } : {}), hangerFit: f })),
   setDrawerStage: (r) => set((s) => {

@@ -4439,13 +4439,6 @@ export function AssemblyPanel({ drawerStep: DrawerStep, hingeStep: HingeStep, ha
 
   // Şema bölge seçimi (düğüm id'leri): her tık bir seviye iner; üye/3B seçimiyle bağı YOK.
   const [doorNodeSel, setDoorNodeSel] = useState<NodeSel>(null);
-  // Kartta seçili kapaklar depoya yansır: "Handles" sekmesindeki "Selected fronts" bunu okur (şerit kapansa da seçim kalır).
-  useEffect(() => {
-    const g = doorNodeSel ? doorGroups.find(x => x.id === doorNodeSel.id) : undefined;
-    const ids = g ? [...new Set(leafIdsUnder(g.tree, doorNodeSel!.nodes.filter(id => !!findNode(g.tree, id))))] : [];
-    const cur = useAppStore.getState().doorLeafSel, next = g && ids.length ? { groupId: g.id, leafIds: ids } : null;
-    if (JSON.stringify(cur) !== JSON.stringify(next)) useAppStore.setState({ doorLeafSel: next });
-  }, [doorNodeSel, doorGroups]);
   const [doorSplitMode, setDoorSplitMode] = useState<{ id: string; mode: 'count' | 'spacing' } | null>(null);
   const [doorAddPick, setDoorAddPick] = useState<{ id: string; axis: 'u' | 'v' } | null>(null);
   // Arkalık kartı: şema bölge seçimi (Panel ref modu store'da: backRefPickGroupId).

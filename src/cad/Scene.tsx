@@ -59,6 +59,7 @@ import { RenderLayer, RenderBadge } from './RenderMode';
 import { setCatOpen, setSpaceOpen, useDraft } from './Draft';
 import { OWN_OBC, ensurePanelUV, matMaps, matTexture, panelRtMat, reliefOf, setRawEdge, useMatChain, useMats, usePanelChain, usePanelLayer } from './MaterialService';
 import { MaterialPaintLayer } from './Materials';
+import { HandlePaintLayer } from './Hinges';
 import { CatalogSceneLayer } from './Catalog';
 import { frontYaw } from './CatalogService';
 
@@ -6282,6 +6283,7 @@ const Scene: React.FC<{ /** tuvalin içine çizilecek ek katmanlar (CadApp verir
         {/* Mekân katmanı: duvarlar, zemin, plan taraması, duvar çizimi / tutamaklar (Space). */}
         <group name="bg-space"><SpaceLayer /></group>
         <MaterialPaintLayer />
+        <HandlePaintLayer />
         {/* Modül kataloğu: yerleştirilen modülün silüeti, duvara / dolaba yapışma (Catalog). */}
         <CatalogSceneLayer />
         {children}

@@ -13,15 +13,16 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import * as THREE from 'three';
-import { Canvas } from '@react-three/fiber';
+import { Canvas, useThree } from '@react-three/fiber';
 import { OrbitControls } from '@react-three/drei/core/OrbitControls';
-import { AlertTriangle, ArrowLeft, BookOpen, Check, ChevronRight, Copy, Lock, Minus, MoveHorizontal, MoveVertical, Pencil, Pin, Plus, RotateCcw, Star, Trash2, Unlock, X } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, BookOpen, Check, ChevronRight, Copy, Lock, Minus, MousePointerClick, MoveHorizontal, MoveVertical, Pencil, Pin, Plus, RotateCcw, Star, Trash2, Unlock, X } from 'lucide-react';
 import {
   type BackGroup, type DoorGroup, type GapSpec, type Handle, type HandleCat, type HandleHole, type Hanger, type HangerBackHole, type HangerCut, type HangerFit, type HangerKind, type HangerXRef, type Hinge, type HingeFit, type HingeHoles, type HingeKind, type HingeLayoutMode, type HingePlate, type HingeRange, type HingeSet, type Lift, type LiftFit,
   type LiftHingeMode, type LiftHole, type LiftKind, useAppStore, useStoreFields,
 } from './store';
 import { Icon, UI_FONT, useEscapeOwner, EditorBar, NavLevel  } from './Ui';
-import { HDL_W, PANEL_SLIDE, playPanelEntrance, useChrome } from './store';
+import { HDL_W, PANEL_SLIDE, inFocus, playPanelEntrance, useChrome } from './store';
+import { occludes, solidHit } from './MaterialService';
 import { setHdlOpen, useDraft } from './Draft';
 import { DockBar, P, PANEL_CSS } from './DraftView';
 import { CardAction, LibRow, PicPick, QbNum, QbSection, QbSwitch, unitTxt } from './Assembly';
@@ -40,7 +41,7 @@ import {
   LIFT_BRANDS, LIFT_HINGE_LABEL, LIFT_HOLE_MAX, liftSided, LIFT_KINDS, LIFT_KIND_LABEL, LIFT_KIND_SUB, type LiftDoor, defaultLiftFor, deleteLift, duplicateLift, groupLifts, liftDoorType, liftSummary, liftTotals, liftTrust, LIFT_TRUST_TITLE,
   liftUseCount, liftWithKind, newLift, openLiftPanel, resetDoorLift, saveLift, setDefaultLift, setDoorLiftCount, setDoorLiftHinge, setDoorLiftModel, setDoorLiftOff, setDoorLiftSide,
   HANDLE_CATS, HANDLE_CAT_LABEL, HANDLE_HOLE_MAX, HANDLE_PICKS, HANDLE_PICK_LABEL, HANDLE_PICK_SUB, HANDLE_SCOPES, HANDLE_SCOPE_LABEL, HANDLE_SCOPE_SUB, type HandleDoor, type HandlePick, type HandleScope, type HandleStep,
-  applyHandle, bodyHandles, defaultHandle, deleteHandle, duplicateHandle, groupHandles, handleHolesAbs, handleModelMatrix, handlePickOf, handlePlaceOf, handleRepMesh, handleScopeCount, handleSummary, handleWithKind, handleWithShape, newHandle,
+  applyHandle, applyHandleToDoor, bodyHandles, defaultHandle, deleteHandle, duplicateHandle, groupHandles, handleHolesAbs, handleModelMatrix, handlePickOf, handlePlaceOf, handleRepMesh, handleScopeCount, handleSummary, handleTargetOfShape, handleWithKind, handleWithShape, newHandle,
   saveHandle, saveHandleRule, setDoorHandleCount, setGroupHandleAll,
 } from './HingeService';
 import { accessoryGeometryNow, deleteAccessoryModel, onAccessoryGeometry } from './AccessoryService';
@@ -1814,9 +1815,9 @@ export function HangerBackStep({ group, label }: { group: BackGroup; label?: str
 
 // ═════════════════════════════════════════ KULPLAR ═════════════════════════════════════════
 /* İki yer (çekirdek HingeService › KULPLAR):
-   1) "Handles" sekmesi (sol yuva; Space · Materials · Catalog gibi) — KULP KATALOĞU: küçük resimli kartlar; kart seçilir, altta "Put it on …"
-      düğmeleriyle seçili kapaklara / modüle / alt dolaplara / üst dolaplara / bütün sahneye takılır. Yeni kulp, model yükleme (DWG · STL …),
-      delikler ve kenar payları da buradadır (düzenleyici Accessories.HandleEditor — 3B sahneli).
+   1) "Handles" sekmesi (sol yuva; Space · Materials · Catalog gibi) — KULP KATALOĞU: küçük resimli kartlar. Altta NEREYE seçilir (tıkladığım
+      kapaklar · modül · alt dolaplar · üst dolaplar · bütün sahne); karta ÇİFT TIK kulbu oraya takar. Yeni kulp, model yükleme (DWG · STL …),
+      delikler ve kenar payları da buradadır ("Edit" düğmesi → düzenleyici Accessories.HandleEditor — 3B sahneli).
    2) Kapak kartı — "Handles" satırı (kaç tane: 0 · 1 · 2 · bütün noktalar) + kapağın ÖNDEN GÖRÜNÜŞÜNDE yedi nokta: açık noktaya tık
       = kulp oraya (PanelSchematics.DoorSchematic çizer). Kart modeli seçmez ve kataloğa götürmez; model seçilmemişken de yer ve sayı ayarlanır. */
 /** Kulp resmi (yeni kulp tipi seçimi · model yüklenmemiş kart): kapak parçası + kulp. */
@@ -1970,28 +1971,49 @@ const HDL_CSS = `
   .hd-card.on .hd-name{color:#9a3412}
   .hd-card .hd-tag{position:absolute;top:8px;left:8px;height:15px;padding:0 5px;border-radius:99px;background:#ea580c;color:#fff;font:700 8.5px ${UI_FONT};letter-spacing:.06em;text-transform:uppercase;display:flex;align-items:center}
   .hd-card .hd-n{position:absolute;top:8px;right:8px;height:15px;min-width:15px;padding:0 4px;border-radius:99px;background:#57534e;color:#fff;font:700 9px ${UI_FONT};display:flex;align-items:center;justify-content:center}
-  .hd-put{height:34px;padding:0 9px 0 11px;border:none;border-radius:8px;background:#fff;box-shadow:0 0 0 1px #ddd6cc;cursor:pointer;display:flex;align-items:center;gap:6px;min-width:0;
-    font:600 12px ${UI_FONT};color:#44403c;transition:box-shadow .15s ease,background .15s ease,color .15s ease}
-  .hd-put:hover:not(:disabled){box-shadow:0 0 0 1.5px #ea580c;color:#9a3412;background:#fffaf5}
-  .hd-put:disabled{cursor:default;color:#b8b0a6;background:#f6f3ee;box-shadow:0 0 0 1px #ebe6df}
-  .hd-put.pri{background:#6b6258;color:#fff;box-shadow:none}
-  .hd-put.pri:hover:not(:disabled){background:#5c544b;color:#fff;box-shadow:none}
-  .hd-put.pri:disabled{background:#d6d0c7;color:#fff}
-  .hd-put.ok{background:#e7f6ec;color:#15803d;box-shadow:0 0 0 1.5px #86cf9f}
-  .hd-put b{margin-left:auto;font:700 11px ${UI_FONT};font-variant-numeric:tabular-nums;opacity:.75}
+  .hd-card.armed{background:#fff4ea;box-shadow:0 0 0 2px #ea580c,0 0 0 5px rgba(234,88,12,.18)}
+  .hd-sc{height:32px;padding:0 9px 0 11px;border:none;border-radius:8px;background:#fff;box-shadow:0 0 0 1px #ddd6cc;cursor:pointer;display:flex;align-items:center;gap:6px;min-width:0;
+    font:600 12px ${UI_FONT};color:#57534e;transition:box-shadow .15s ease,background .15s ease,color .15s ease}
+  .hd-sc:hover:not(:disabled):not(.on){box-shadow:0 0 0 1px #c4bcb0;color:#292524}
+  .hd-sc.on{background:#fff7f0;color:#9a3412;box-shadow:0 0 0 1.5px #ea580c}
+  .hd-sc:disabled{cursor:default;color:#b8b0a6;background:#f6f3ee;box-shadow:0 0 0 1px #ebe6df}
+  .hd-sc.ok{background:#e7f6ec;color:#15803d;box-shadow:0 0 0 1.5px #86cf9f}
+  .hd-sc b{margin-left:auto;display:flex;align-items:center;font:700 11px ${UI_FONT};font-variant-numeric:tabular-nums;opacity:.75}
+  .hd-go{height:36px;border:none;border-radius:9px;background:#6b6258;color:#fff;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:4px;font:600 12.5px ${UI_FONT};transition:background .15s ease}
+  .hd-go:hover:not(:disabled){background:#5c544b}
+  .hd-go:disabled{background:#d6d0c7;cursor:default}
+  .hd-arm{height:36px;padding:0 4px 0 11px;border-radius:9px;background:#fff4ea;box-shadow:0 0 0 1.5px #ea580c;color:#9a3412;display:flex;align-items:center;gap:7px;font:600 12px ${UI_FONT}}
+  .hd-arm button{height:28px;padding:0 11px;border:none;border-radius:7px;background:#ea580c;color:#fff;cursor:pointer;font:600 11.5px ${UI_FONT}}
+  .hd-arm button:hover{background:#c2410c}
 `;
-/** KULP KATALOĞU (sol yuvanın "Handles" sekmesi). */
+/** KULP KATALOĞU (sol yuvanın "Handles" sekmesi). KAPSAM bir kiptir (altta, bir kez seçilir, hatırlanır): Fronts I click · Module · Base cabinets ·
+ *  Wall cabinets · Whole scene. ÇİFT TIK (ya da "Put on") kulbu o kapsama takar; "Fronts I click"te (ve modül seçili değilken "Module"de) kulp ele
+ *  alınır ve sahnede tıklanan kapağa / modüle takılır (`HandlePaintLayer`; Esc bırakır). Delik / model ayrıntıları yalnız "Edit" düğmesinden. */
+const HDL_SCOPE_KEY = 'yago.handle.scope';
+const readHandleScope = (): HandleScope => { try { const v = localStorage.getItem(HDL_SCOPE_KEY) as HandleScope | null; return v && HANDLE_SCOPES.includes(v) ? v : 'fronts'; } catch { return 'fronts'; } };
 export function HandlesDock({ Editor }: { Editor: React.ComponentType<HandleEditorProps> }) {
   const open = useDraft(s => s.hdlOpen), drawer = useAppStore(s => !!s.drawerEdit), chromeBottom = useChrome().bottom;
-  const { handles, handlePlaces, doorGroups, shapes, accessoryModels } = useStoreFields('handles', 'handlePlaces', 'doorGroups', 'shapes', 'accessoryModels');
-  useStoreFields('selectedShapeId', 'selectedDoorGroupId', 'doorLeafSel');   // kapsam sayıları bunlara bağlı
+  const { handles, handlePlaces, doorGroups, shapes, accessoryModels, handlePaint: paint } = useStoreFields('handles', 'handlePlaces', 'doorGroups', 'shapes', 'accessoryModels', 'handlePaint');
+  useStoreFields('selectedShapeId');   // "Module" kapsamının sayısı buna bağlı
   const [sel, setSel] = useState<string | null | undefined>(undefined), [draft, setDraft] = useState<Handle | null>(null), [picking, setPicking] = useState(false);
-  const [done, setDone] = useState<HandleScope | null>(null), [, setTick] = useState(0);
+  const [scope, setScopeState] = useState<HandleScope>(readHandleScope), [done, setDone] = useState<HandleScope | null>(null), [, setTick] = useState(0);
   const rootRef = useRef<HTMLDivElement>(null), was = useRef(open), orig = useRef<string | null>(null);
+  const stopPaint = () => { if (useAppStore.getState().handlePaint) useAppStore.getState().setHandlePaint(null); };
   useEffect(() => onAccessoryGeometry(() => setTick(t => t + 1)), []);
-  useEffect(() => { if (open && !was.current) playPanelEntrance(rootRef.current); if (!open) setPicking(false); was.current = open; }, [open]);
+  useEffect(() => { if (open && !was.current) playPanelEntrance(rootRef.current); if (!open) { setPicking(false); stopPaint(); } was.current = open; }, [open]);
   useEffect(() => { if (drawer && open) setHdlOpen(false); }, [drawer, open]);
   useEffect(() => { if (!done) return; const t = window.setTimeout(() => setDone(null), 1400); return () => window.clearTimeout(t); }, [done]);
+  // Esc: önce elde tutulan kulbu bırak (sahne / kenar çubuğu aynı basışı kullanmasın).
+  useEffect(() => {
+    if (!paint) return;
+    const key = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement | null;
+      if (e.key !== 'Escape' || (t && (t.tagName === 'INPUT' || t.tagName === 'SELECT' || t.tagName === 'TEXTAREA'))) return;
+      stopPaint(); e.stopImmediatePropagation(); e.preventDefault();
+    };
+    window.addEventListener('keydown', key, true);
+    return () => window.removeEventListener('keydown', key, true);
+  }, [paint]);
   // kulp başına kaç tane takılı (kartın köşesindeki sayı)
   const used = useMemo(() => {
     const m = new Map<string, number>();
@@ -2007,7 +2029,7 @@ export function HandlesDock({ Editor }: { Editor: React.ComponentType<HandleEdit
     const st = useAppStore.getState();
     if (modelId && !st.handles.some(h => h.modelId === modelId) && !st.legModels.some(l => l.parts.some(p => p.modelId === modelId)) && !st.connectors.some(c => c.parts.some(p => p.modelId === modelId))) await deleteAccessoryModel(modelId);
   };
-  const edit = (h: Handle) => { orig.current = handles.find(x => x.id === h.id)?.modelId ?? null; setPicking(false); setDraft(h); };
+  const edit = (h: Handle) => { stopPaint(); orig.current = handles.find(x => x.id === h.id)?.modelId ?? null; setPicking(false); setDraft(h); };
   const save = async () => {
     if (!draft) return;
     const d = draft; await saveHandle({ ...d, name: d.name.trim() || HANDLE_PICK_LABEL[handlePickOf(d)] });
@@ -2015,17 +2037,31 @@ export function HandlesDock({ Editor }: { Editor: React.ComponentType<HandleEdit
     if (orig.current !== d.modelId) await dropModel(orig.current);
   };
   const cancel = async () => { const d = draft; setDraft(null); if (d && d.modelId !== orig.current) await dropModel(d.modelId); };
-  const remove = async (h: Handle) => { await deleteHandle(h.id); setSel(undefined); await dropModel(h.modelId); };
-  const put = async (scope: HandleScope) => { await applyHandle(scope, cur?.id ?? null); setDone(scope); };
+  const remove = async (h: Handle) => { stopPaint(); await deleteHandle(h.id); setSel(undefined); await dropModel(h.modelId); };
+  const setScope = (s: HandleScope) => { stopPaint(); setScopeState(s); try { localStorage.setItem(HDL_SCOPE_KEY, s); } catch { /* yok */ } };
+  // bu kapsam sahnede tıklayarak mı çalışır: kapaklar hep; modül, seçili modül yoksa
+  const moduleN = handleScopeCount('module'), byClick = scope === 'fronts' || (scope === 'module' && !moduleN);
+  /** YERLEŞTİR (çift tık · "Put on"): tıklamalı kapsamda kulbu ele alır, öbürlerinde hemen takar. */
+  const put = async (h: Handle | null) => {
+    setSel(h?.id ?? null);
+    const st = useAppStore.getState();
+    if (byClick) { st.setHandlePaint({ id: h?.id ?? null, scope: scope === 'module' ? 'module' : 'fronts' }); return; }
+    st.setHandlePaint(null);
+    await applyHandle(scope, h?.id ?? null); setDone(scope);
+  };
+  const pickCard = (h: Handle | null) => { setSel(h?.id ?? null); if (paint) useAppStore.getState().setHandlePaint({ ...paint, id: h?.id ?? null }); };   // elde kulp varken başka karta tık = eldeki değişir
   const canSave = !!draft && (draft.kind !== 'model' || !!draft.modelId);
+  const scopeN = (sc: HandleScope) => (sc === 'fronts' ? null : sc === 'module' ? (moduleN || null) : handleScopeCount(sc));
   const card = (h: Handle | null) => {
-    const on = (cur?.id ?? null) === (h?.id ?? null) && (h !== null || sel === null), n = h ? used.get(h.id) ?? 0 : 0;
+    const on = (cur?.id ?? null) === (h?.id ?? null) && (h !== null || sel === null), n = h ? used.get(h.id) ?? 0 : 0, armed = !!paint && paint.id === (h?.id ?? null);
     return (
-      <button key={h?.id ?? 'none'} type="button" className={`hd-card${on ? ' on' : ''}`} aria-pressed={on} data-handle-card={h?.id ?? 'none'} onClick={() => setSel(h?.id ?? null)} onDoubleClick={() => { if (h) edit(clone(h)); }}
-        title={h ? `${h.name} — ${handleSummary(h, accessoryModels)}${n ? ` · ${n} in the scene` : ''}\nDouble-click to edit` : 'No model — take the handle model off (the place set on the door card stays)'}>
+      <button key={h?.id ?? 'none'} type="button" className={`hd-card${on ? ' on' : ''}${armed ? ' armed' : ''}`} aria-pressed={on} data-handle-card={h?.id ?? 'none'} data-armed={armed || undefined}
+        onClick={() => pickCard(h)} onDoubleClick={() => void put(h)}
+        title={h ? `${h.name} — ${handleSummary(h, accessoryModels)}${n ? ` · ${n} in the scene` : ''}\nDouble-click to put it on: ${HANDLE_SCOPE_LABEL[scope]}` : `No model — double-click to take the handle model off: ${HANDLE_SCOPE_LABEL[scope]}`}>
         <span className="hd-pic">{h ? <HandleThumb handle={h} /> : <svg viewBox="0 0 56 40" className="w-full h-full"><rect x={14} y={8} width={28} height={24} rx={2} fill="none" stroke="#cfc7bb" strokeWidth={1.2} strokeDasharray="3 2.5" /><path d="M20 28L36 12" stroke="#cfc7bb" strokeWidth={1.4} strokeLinecap="round" /></svg>}</span>
         <span className="hd-name">{h ? h.name : 'No model'}</span>
-        {h && scene?.id === h.id && <span className="hd-tag" title="The handle of the scene: new doors get it by themselves">Scene</span>}
+        {armed ? <span className="hd-tag" title="In hand — click in the scene"><MousePointerClick size={10} strokeWidth={2.6} /></span>
+          : h && scene?.id === h.id ? <span className="hd-tag" title="The handle of the scene: new doors get it by themselves">Scene</span> : null}
         {n > 0 && <span className="hd-n" title={`${n} of these in the scene`}>{n}</span>}
       </button>
     );
@@ -2063,7 +2099,7 @@ export function HandlesDock({ Editor }: { Editor: React.ComponentType<HandleEdit
         </QbSection></div>
         <div className="shrink-0 px-1 pb-1 text-[10.5px] leading-snug text-stone-500">Here you choose the model only. Whether a front gets a handle, how many (0 · 1 · 2) and where is set on the door card in Edit: click a point on the front view.</div>
       </div>
-      {/* SEÇİLİ KULP: ad + düzenle / kopyala / sil, altında "nereye takılsın" düğmeleri (hep görünür) */}
+      {/* SEÇİLİ KULP: ad + Edit / kopyala / sil · NEREYE (kapsam kipi) · yerleştir (çift tıkla aynı) */}
       <div className="shrink-0 border-t border-[#e3dcd1] bg-[#f6f3ee] px-2 pt-2 pb-2.5 flex flex-col gap-1.5" style={{ fontFamily: UI_FONT }} data-handle-put={cur?.id ?? 'none'}>
         <div className="flex items-center gap-1.5 min-w-0">
           <span className="min-w-0 flex-1">
@@ -2071,23 +2107,36 @@ export function HandlesDock({ Editor }: { Editor: React.ComponentType<HandleEdit
             <span className="block truncate text-[10.5px] text-stone-500 tabular-nums">{cur ? handleSummary(cur, accessoryModels) : 'takes the model off — nothing is drilled there'}</span>
           </span>
           {cur && <>
-            <button type="button" className="yd-ib" title="Edit this handle: model, size, holes" data-handle-edit onClick={() => edit(clone(cur))}><Pencil size={15} strokeWidth={2} /></button>
+            <button type="button" className="yd-btn sec" title="Edit this handle: model, size, holes" data-handle-edit onClick={() => edit(clone(cur))}><Pencil size={13} strokeWidth={2.2} />Edit</button>
             <button type="button" className="yd-ib" title="Make a copy" data-handle-copy onClick={() => void duplicateHandle(cur.id)}><Copy size={15} strokeWidth={2} /></button>
             <button type="button" className="yd-ib" title={used.get(cur.id) ? 'Delete — the fronts that carry it lose their handle' : 'Delete this handle'} data-handle-delete onClick={() => void remove(cur)}><Trash2 size={15} strokeWidth={2} /></button>
           </>}
         </div>
-        <div className={PANEL_LABEL}>{cur ? 'Put it on' : 'Take the model off'}</div>
-        <div className="grid grid-cols-2 gap-1.5">
+        <div className={`${PANEL_LABEL} flex items-baseline gap-1.5`}><span>{cur ? 'Put it on' : 'Take the model off'}</span><span className="normal-case tracking-normal font-normal text-stone-400">double-click a handle</span></div>
+        <div className="grid grid-cols-2 gap-1.5" role="radiogroup" data-handle-scopes={scope}>
           {HANDLE_SCOPES.map(sc => {
-            const n = handleScopeCount(sc), ok = done === sc;
+            const n = scopeN(sc), off = n === 0, on = scope === sc, ok = done === sc;
             return (
-              <button key={sc} type="button" disabled={!n} data-handle-scope={sc} title={n ? HANDLE_SCOPE_SUB[sc] : `${HANDLE_SCOPE_SUB[sc]} — nothing there now`} onClick={() => void put(sc)}
-                className={`hd-put${sc === 'scene' ? ' pri col-span-2' : ''}${ok ? ' ok' : ''}`}>
-                {ok && <Check size={13} strokeWidth={2.8} />}<span className="truncate">{HANDLE_SCOPE_LABEL[sc]}</span><b>{n}</b>
+              <button key={sc} type="button" role="radio" aria-checked={on} disabled={off && !on} data-handle-scope={sc} title={off ? `${HANDLE_SCOPE_SUB[sc]} — nothing there now` : HANDLE_SCOPE_SUB[sc]} onClick={() => setScope(sc)}
+                className={`hd-sc${on ? ' on' : ''}${ok ? ' ok' : ''}${sc === 'scene' ? ' col-span-2' : ''}`}>
+                {ok && <Check size={13} strokeWidth={2.8} />}<span className="truncate">{HANDLE_SCOPE_LABEL[sc]}</span>
+                <b>{n === null ? <MousePointerClick size={13} strokeWidth={2.2} /> : n}</b>
               </button>
             );
           })}
         </div>
+        {paint ? (
+          <div className="hd-arm" data-handle-armed={paint.scope}>
+            <MousePointerClick size={14} strokeWidth={2.3} className="shrink-0" />
+            <span className="min-w-0 flex-1 truncate">{paint.scope === 'module' ? 'Click a module in the scene' : 'Click the fronts in the scene'}</span>
+            <button type="button" onClick={stopPaint} title="Stop (Esc)" data-handle-stop>Stop</button>
+          </div>
+        ) : (
+          <button type="button" className="hd-go" disabled={!byClick && !scopeN(scope)} data-handle-go onClick={() => void put(cur)}
+            title={byClick ? `Then click ${scope === 'module' ? 'a module' : 'the fronts'} in the scene — same as double-clicking the handle` : `${HANDLE_SCOPE_SUB[scope]} — same as double-clicking the handle`}>
+            {cur ? 'Put on' : 'Take off'}<ChevronRight size={14} strokeWidth={2.4} />
+          </button>
+        )}
       </div>
     </>
   );
@@ -2102,18 +2151,92 @@ export function HandlesDock({ Editor }: { Editor: React.ComponentType<HandleEdit
         boxShadow: open ? '4px 0 18px -8px rgba(40,30,20,0.12),1px 0 2px rgba(40,30,20,0.06)' : 'none', visibility: open ? 'visible' : 'hidden',
         transition: open ? undefined : 'visibility 0s linear 0.72s',
       }}>
-        <DockBar icon={HDL_ICON} name={draft ? 'Handle' : picking ? 'New handle' : 'Handles'} note={draft || picking ? null : handles.length} title="Click a handle, then choose where to put it"
+        <DockBar icon={HDL_ICON} name={draft ? 'Handle' : picking ? 'New handle' : 'Handles'} note={draft || picking ? null : handles.length} title="Choose where below, then double-click a handle to put it on"
           onClose={draft || picking ? undefined : () => setHdlOpen(false)}>
           {draft ? <>
             <button className="yd-btn sec" onClick={() => void cancel()} title="Close without saving" data-handle-cancel><X size={13} strokeWidth={2.4} />Cancel</button>
             <button className="yd-btn pri" onClick={() => void save()} disabled={!canSave} title={canSave ? 'Save the handle to the catalog' : 'Load a model file first'} data-handle-save><Check size={14} strokeWidth={2.6} />Save</button>
           </> : picking ? <button className="yd-btn sec" onClick={() => setPicking(false)} title="Back to the catalog" data-handle-back><ArrowLeft size={13} strokeWidth={2.4} />Back</button>
-            : handles.length ? <button className="yd-btn sec" onClick={() => setPicking(true)} title="Add a handle: a sample shape, or your own DWG / STL model" data-handle-add><Plus size={13} strokeWidth={2.4} />New</button> : null}
+            : handles.length ? <button className="yd-btn sec" onClick={() => { stopPaint(); setPicking(true); }} title="Add a handle: a sample shape, or your own DWG / STL model" data-handle-add><Plus size={13} strokeWidth={2.4} />New</button> : null}
         </DockBar>
         {open || was.current ? body : null}
       </div>
     </div>
   );
+}
+
+/* ───────── SAHNEDE TIKLAYARAK TAKMA ───────── */
+/* Tuvalin üstünde (R3F içinde; Materials.MaterialPaintLayer ile aynı düzen): elde kulp varken (`store.handlePaint`) imlecin altındaki kapak bulunur
+   (önündeki katı engeller). SOL TIK BIRAKILINCA takılır (5 px'ten çok sürüklenirse görünüm döndürmedir); ardından gelen click / çift tık yutulur →
+   seçim ve düzenleme tetiklenmez. "module" kapsamında modülün herhangi bir parçasına tık bütün önlerine takar. */
+export function HandlePaintLayer(): null {
+  const gl = useThree(s => s.gl), camera = useThree(s => s.camera), scene = useThree(s => s.scene);
+  const paint = useAppStore(s => s.handlePaint);
+  const live = useRef({ camera, scene }); live.current = { camera, scene };
+  useEffect(() => {
+    if (!paint) return;
+    const el = gl.domElement, rc = new THREE.Raycaster(), ndc = new THREE.Vector2();
+    type Hit = { door: HandleDoor | null; bodyId: string; label: string };
+    let raf = 0, last: PointerEvent | null = null, down: { x: number; y: number } | null = null, hover: Hit | null = null, eatClick = false, said: string | null = null;
+    const hitAt = (e: { clientX: number; clientY: number }): Hit | null => {
+      const r = el.getBoundingClientRect();
+      ndc.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
+      rc.setFromCamera(ndc, live.current.camera);
+      for (const h of rc.intersectObjects(live.current.scene.children, true)) {
+        if (!solidHit(h.object) || !inFocus(h.object)) continue;
+        let id: string | null = null;
+        for (let o: THREE.Object3D | null = h.object; o; o = o.parent) if (o.name?.startsWith('shape-')) { id = o.name.slice(6); break; }
+        const t = id ? handleTargetOfShape(id) : null;
+        if (t && (paint.scope === 'module' || t.door)) return t;
+        if (occludes(h.object)) return null;   // kapak olmayan katı (yan panel, ayak …) arkasındaki kapağı örter
+      }
+      return null;
+    };
+    const status = () => {
+      const st = useAppStore.getState(), h = paint.id ? st.handles.find(x => x.id === paint.id) : null, name = h?.name ?? 'No model';
+      st.setSceneExStatus({
+        label: `${name} · ${paint.scope === 'module' ? 'Module' : 'Fronts'}`, type: null,
+        text: paint.scope === 'module' ? (paint.id ? 'Click a module to put the handle on all its fronts' : 'Click a module to take the handle model off') : paint.id ? 'Click a front to put the handle on' : 'Click a front to take the handle model off',
+        note: said ?? hover?.label ?? null, keys: [{ k: 'Click', t: 'apply' }, { k: 'Esc', t: 'stop' }],
+      });
+    };
+    const refresh = () => { el.style.cursor = hover ? 'pointer' : ''; status(); };
+    const move = (e: PointerEvent) => {
+      if (e.target !== el) { if (hover) { hover = null; refresh(); } return; }
+      last = e;
+      if (e.buttons || raf) return;   // görünüm döndürülürken arama yok
+      raf = requestAnimationFrame(() => {
+        raf = 0; if (!last) return;
+        const t = hitAt(last), k = (x: Hit | null) => (x ? `${x.bodyId}|${x.door?.key ?? ''}|${x.door?.groupId ?? ''}` : '');
+        if (k(t) !== k(hover)) { hover = t; said = null; refresh(); }
+      });
+    };
+    const pdown = (e: PointerEvent) => { down = e.target === el && e.button === 0 ? { x: e.clientX, y: e.clientY } : null; };
+    const pup = (e: PointerEvent) => {
+      const d = down; down = null;
+      if (!d || e.button !== 0 || Math.hypot(e.clientX - d.x, e.clientY - d.y) > 5) return;
+      const t = hitAt(e); if (!t) return;
+      eatClick = true; setTimeout(() => { eatClick = false; }, 400);
+      if (paint.scope === 'module') { void applyHandle('module', paint.id, t.bodyId).then(n => { said = `✓ ${n} front${n === 1 ? '' : 's'}`; status(); }); return; }
+      if (!t.door) return;
+      applyHandleToDoor(t.door, paint.id);
+      said = !paint.id ? `✓ ${t.label} — model off` : t.door.spec?.n === 0 ? `${t.label} is set to 0 handles on its door card` : `✓ ${t.label}`;
+      status();
+    };
+    const click = (e: MouseEvent) => { if (eatClick && e.target === el) { eatClick = false; e.stopPropagation(); e.preventDefault(); } };
+    const eat = (e: MouseEvent) => { if (e.target === el && hitAt(e)) { e.stopPropagation(); e.preventDefault(); } };
+    const L: Array<[string, EventListener]> = [['pointermove', move as EventListener], ['pointerdown', pdown as EventListener], ['pointerup', pup as EventListener],
+      ['click', click as EventListener], ['dblclick', eat as EventListener]];
+    for (const [n, f] of L) window.addEventListener(n, f, true);
+    refresh();
+    return () => {
+      for (const [n, f] of L) window.removeEventListener(n, f, true);
+      cancelAnimationFrame(raf);
+      el.style.cursor = '';
+      useAppStore.getState().setSceneExStatus(null);
+    };
+  }, [paint, gl]);
+  return null;
 }
 
 /* ───────── KAPAK KARTI: kulp satırı (yer şemada seçilir) ───────── */

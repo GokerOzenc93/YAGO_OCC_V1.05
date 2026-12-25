@@ -1493,6 +1493,20 @@ export function ensureBoxUV(geo: THREE.BufferGeometry): void {
 }
 
 // ═════════════════════════════════════════ SAHNEDE HEDEF ═════════════════════════════════════════
+/* Sahne vuruşu yardımcıları (malzeme boyama + kulp takma aynı kuralla arar). */
+const shownChain = (o: THREE.Object3D | null) => { for (let x = o; x; x = x.parent) if (!x.visible) return false; return true; };
+export function solidHit(o: THREE.Object3D): boolean {
+  const a = o as THREE.Object3D & { isMesh?: boolean; isLine2?: boolean; isLineSegments2?: boolean; material?: THREE.Material | THREE.Material[] };
+  if (!a.isMesh || a.isLine2 || a.isLineSegments2 || !shownChain(o)) return false;
+  const one = Array.isArray(a.material) ? a.material[0] : a.material;
+  if (!one || !one.visible || one.colorWrite === false || one.type === 'ShadowMaterial') return false;
+  return !(one.transparent && one.opacity < 0.08);
+}
+/** Arkasındakini gerçekten örten katı mı (opak ve derinlik yazan). */
+export function occludes(o: THREE.Object3D): boolean {
+  const m = (o as THREE.Mesh).material, one = (Array.isArray(m) ? m[0] : m) as THREE.Material | undefined;
+  return !!one && one.depthWrite !== false && !(one.transparent && one.opacity < 0.6);
+}
 export interface MatTarget { chain: MatChain; label: string; module: string | null; layer: string | null }
 /** Işının vurduğu nesnenin zinciri. Mekân nesneleri zincirini `userData.matChain` / `matLabel` / `matModule` ile taşır; paneller adından bulunur. */
 export function targetOf(obj: THREE.Object3D): MatTarget | null {

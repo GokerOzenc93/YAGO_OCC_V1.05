@@ -15,7 +15,7 @@ import { DockBar, P, PANEL_CSS } from './DraftView';
 import { UI_FONT, MONO_FONT } from './Ui';
 import {
   FINISHES, type Grain, type MatCategory, type MatMode, type YMat, addCategory, addMat, addType, assignMat, deleteCategory, deleteMat, duplicateMat, finishKey, importImage,
-  loadMaterials, matFlat, matThumb, matUseCount, patchMat, renameCategory, rotateMat, selectMat, setBrush, setMatMode, setMatTool, setOpenCat, setPreview, targetOf, useMats, type MatTarget,
+  loadMaterials, matFlat, matThumb, matUseCount, patchMat, renameCategory, rotateMat, selectMat, setBrush, setMatMode, setMatTool, setOpenCat, setPreview, solidHit, occludes, targetOf, useMats, type MatTarget,
   NET_SRC, netAdded, netForCat, netImport, netThumb, reliefOf, type NetAsset, type NetSrc,
   type MatGroup, addGroup, catNet, deleteGroup, fetchNetMat, groupOf, moveCategory, renameGroup, setNetTone, sortedGroups,
 } from './MaterialService';
@@ -868,19 +868,6 @@ export const MaterialsPanel: React.FC = () => {
    (nesne · modülün katmanı · katman) durum çubuğunda yazılır (önizleme yok). SOL TIK BIRAKILINCA uygulanır (5 px'ten çok sürüklenirse görünüm
    döndürmedir, uygulanmaz); ardından gelen click yutulur → panel / gövde seçimi, çift tıkla düzenleme tetiklenmez. Alt + tık ya da Pick =
    nesnenin malzemesini al; Remove = kipteki anahtarı kaldır. */
-const shownChain = (o: THREE.Object3D | null) => { for (let x = o; x; x = x.parent) if (!x.visible) return false; return true; };
-function solidHit(o: THREE.Object3D): boolean {
-  const a = o as THREE.Object3D & { isMesh?: boolean; isLine2?: boolean; isLineSegments2?: boolean; material?: THREE.Material | THREE.Material[] };
-  if (!a.isMesh || a.isLine2 || a.isLineSegments2 || !shownChain(o)) return false;
-  const one = Array.isArray(a.material) ? a.material[0] : a.material;
-  if (!one || !one.visible || one.colorWrite === false || one.type === 'ShadowMaterial') return false;
-  return !(one.transparent && one.opacity < 0.08);
-}
-/** Arkasındakini gerçekten örten katı mı (opak ve derinlik yazan). */
-function occludes(o: THREE.Object3D): boolean {
-  const m = (o as THREE.Mesh).material, one = (Array.isArray(m) ? m[0] : m) as THREE.Material | undefined;
-  return !!one && one.depthWrite !== false && !(one.transparent && one.opacity < 0.6);
-}
 const MODE_IDX: Record<MatMode, 0 | 1 | 2> = { object: 0, module: 1, layer: 2 };
 /** Kipe göre yazılacak anahtar (katmanı olmayan nesnede nesnenin kendisi). */
 const keyFor = (t: MatTarget, mode: MatMode) => t.chain[MODE_IDX[mode]] ?? t.chain[0];
