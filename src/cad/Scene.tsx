@@ -78,12 +78,13 @@ const PANEL_COLORS = {
  *  `through`: listede / resimde üzerine gelinen aday öndekilerin arkasından görünür (dolgu + kenar, derinlik testsiz). */
 // KOYU MALZEME (Goker, 25 Ara 2026: "daha koyu materiallerde çizgisel seçim belli olmuyor"): turuncunun iki yanında beyaz şerit (`rim`; dışta komşudan,
 // içte parçanın kendi yüzünden ayırır). Açık zeminde beyaz kaybolur, yalnız turuncu kalır.
-const SELECT_LINE = { /** kalınlık (CSS px) */ module: 5, panel: 4.5, rim: 2 } as const;
+// İNCE AMA BELİRGİN (Goker, 25 Ara 2026 akşam: "çizgiler çok rahatsız edici şekilde kalın olmuş … ince görünsün ama belirgin olsun"): 5 / 4,5 / 2 idi.
+const SELECT_LINE = { /** kalınlık (CSS px) */ module: 2, panel: 2, rim: 1 } as const;
 const PANEL_SELECT = {
   tint: '#dd6420', edge: '#b4460f', edgeExtra: 0.8, through: { hoverFill: 0.2, line: '#ea580c', width: 2.2 },
 } as const;
 /** SEÇİLİ MODÜL: tel kafesteki kenar rengi ve kalın çerçevesi. */
-const MODULE_SELECT = { edge: '#b4460f', outline: '#ea580c', width: 2.6 } as const;
+const MODULE_SELECT = { edge: '#b4460f', outline: '#ea580c', width: 1.8 } as const;
 /** ARKADAKİ SEÇİLİ PANEL (dolu görünüm): önündekilerin üstünden kendi rengi, deseni ve bandıyla görünür; `veil` kadarı öndekilerden kalır (arkada
  *  olduğu anlaşılır). Üç geçiş, hepsi donuk listede (`transparent` değil, özel karışım; tuvalin alfası 1 kalmalı, yoksa sayfanın beyazı sızar): silüetin derinliğini en uzağa at → panelin kendi derinliği → panelin kendisi. Ek doku yok.
  *  Modülün donanımı (kulp, menteşe …) bunlardan SONRA çizilir (`hw`): panelin önünde duran kulp örtülmez. */

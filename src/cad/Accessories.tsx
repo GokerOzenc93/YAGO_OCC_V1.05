@@ -4052,7 +4052,7 @@ interface StageRigApi { snap: (dir: THREE.Vector3) => void }
 interface StageFit { inset: { t: number; b: number; l: number; r: number }; zoom: [number, number] }
 type RigState = { dir: THREE.Vector3; target: THREE.Vector3; half: number; tan: number };
 const tanHalf = (fov: number) => Math.tan(THREE.MathUtils.degToRad(fov) / 2);
-function StageRig({ api, view, viewKey, R, onOrtho, fit }: { api: React.MutableRefObject<StageRigApi | null>; view: StageView; viewKey: string; /** sahnenin yarıçapı (kırpma düzlemleri) */ R: number; onOrtho: (o: boolean) => void; fit?: StageFit }) {
+function StageRig({ api, view, viewKey, refitKey = '', R, onOrtho, fit }: { api: React.MutableRefObject<StageRigApi | null>; view: StageView; viewKey: string; /** sığdırma kipi: değişince kullanıcının baktığı YÖN korunarak yeniden sığdırılır (kart açıldı, ölçü eklendi) */ refitKey?: string; /** sahnenin yarıçapı (kırpma düzlemleri) */ R: number; onOrtho: (o: boolean) => void; fit?: StageFit }) {
   const camera = useThree(s => s.camera) as THREE.PerspectiveCamera, size = useThree(s => s.size), invalidate = useThree(s => s.invalidate);
   const controls = useThree(s => s.controls) as unknown as (THREE.EventDispatcher<{ start: object; end: object }> & { target: THREE.Vector3; update: () => void; minDistance: number; maxDistance: number }) | null;
   const anim = useRef<{ t0: number; dur: number; from: RigState; to: RigState; q: THREE.Quaternion } | null>(null);
@@ -4100,13 +4100,17 @@ function StageRig({ api, view, viewKey, R, onOrtho, fit }: { api: React.MutableR
       hx = Math.max(hx, Math.abs(p.dot(right))); hy = Math.max(hy, Math.abs(p.dot(up)));
     }
     const aspect = size.width / Math.max(1, size.height);
-    if (fit && v.pts?.length) return fitPts(v.pts, dd, right, up, v.ortho);
+    if (fit && v.pts?.length) {
+      const f = fitPts(v.pts, dd, right, up, tanHalf(v.ortho ? STAGE_ORTHO_FOV : STAGE_FOV));
+      live.current.fitHalf = f.half;
+      return { dir: dd.clone(), ...f, ortho: v.ortho };
+    }
     return { dir: d, target: c, half: Math.max(hy, hx / Math.max(0.2, aspect)) * (v.ortho ? 1.05 : 1.28), ortho: v.ortho };
   };
   /** TAM SIĞDIRMA: kamera C = a·sağ + b·yukarı + c·yön. Her nokta güvenli dikdörtgenin (payların içi) içinde kalsın diye x ve y ayrı ayrı
    *  doğrusal koşul verir; en yakın c ikiye bölmeyle bulunur, a / b o c'de izin verilen aralığın ortası (kadraj ortalanır). */
-  const fitPts = (pts: Vec3[], dd: THREE.Vector3, right: THREE.Vector3, up: THREE.Vector3, ortho: boolean) => {
-    const tan = tanHalf(ortho ? STAGE_ORTHO_FOV : STAGE_FOV), W = Math.max(1, size.width), H = Math.max(1, size.height), ins = fit!.inset;
+  const fitPts = (pts: Vec3[], dd: THREE.Vector3, right: THREE.Vector3, up: THREE.Vector3, tan: number) => {
+    const W = Math.max(1, size.width), H = Math.max(1, size.height), ins = fit!.inset;
     const kx = tan * W / H, ky = tan;
     const xl = -1 + (2 * ins.l) / W, xr = 1 - (2 * ins.r) / W, yb = -1 + (2 * ins.b) / H, yt = 1 - (2 * ins.t) / H;
     const P = pts.map(q => { const v = new THREE.Vector3(...q); return [v.dot(right), v.dot(up), v.dot(dd)] as const; });
@@ -4124,12 +4128,32 @@ function StageRig({ api, view, viewKey, R, onOrtho, fit }: { api: React.MutableR
     for (let i = 0; i < 60; i++) { const m = (lo + hi) / 2; if (ok(m)) hi = m; else lo = m; }
     const sx = span(hi, 0), sy = span(hi, 1), a = (sx[0] + sx[1]) / 2, b = (sy[0] + sy[1]) / 2, dc = (dMin + dMax) / 2;
     const target = right.clone().multiplyScalar(a).addScaledVector(up, b).addScaledVector(dd, dc), half = (hi - dc) * tan;
-    live.current.fitHalf = half;
-    return { dir: dd.clone(), target, half, ortho };
+    return { target, half };
+  };
+  /** DÖNERKEN DE SIĞAR (Goker, 25 Ara 2026: "dolap dönerken sahnenin dışına çıkıyor"): sürüklemenin her karesinde o anki yönden yeniden tam
+   *  sığdırılır; yönü OrbitControls yürütür, kullanıcının tekerlekle verdiği yakınlık (sığan kadrajın katı) korunur. */
+  const keepFit = (s: RigState, tan: number): RigState => {
+    const pts = live.current.view.pts;
+    if (!fit || !pts?.length) return { ...s, tan };
+    const right = new THREE.Vector3(0, 1, 0).cross(s.dir);
+    if (right.lengthSq() < 1e-10) return { ...s, tan };
+    right.normalize();
+    const zoom = live.current.fitHalf > 0 ? s.half / live.current.fitHalf : 1, f = fitPts(pts, s.dir, right, new THREE.Vector3().crossVectors(s.dir, right).normalize(), tan);
+    live.current.fitHalf = f.half;
+    return { dir: s.dir, target: f.target, half: f.half * zoom, tan };
   };
   // Adım / bakış / boy değişti → o bakışa süzül. Sahne yuvasının boyu değişince (şerit genişlerken) kullanıcı kamerayı oynatmadıysa yeniden kadrajla.
   useEffect(() => { live.current.touched = false; go(frame(view), 520); }, [viewKey, !!controls]);   // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => { if (live.current.placed && !live.current.touched) go(frame(live.current.view), 0); }, [size.width, size.height]);   // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!live.current.placed) return;
+    if (!live.current.touched) go(frame(live.current.view), 0);
+    else if (fit) { const s = stateNow(); go(frame({ ...live.current.view, dir: s.dir.toArray() as Vec3, ortho: live.current.ortho }), 0); }
+  }, [size.width, size.height]);   // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!fit || !live.current.placed || !controls?.target) return;
+    const s = live.current.touched ? stateNow() : null;
+    go(frame(s ? { ...live.current.view, dir: s.dir.toArray() as Vec3, ortho: live.current.ortho } : live.current.view), 260);
+  }, [refitKey]);   // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!controls?.addEventListener) return;
     let d0: THREE.Vector3 | null = null;
@@ -4173,10 +4197,11 @@ function StageRig({ api, view, viewKey, R, onOrtho, fit }: { api: React.MutableR
     const o = open.current;
     if (o) {
       const t = Math.min(1, (performance.now() - o.t0) / o.dur), e = t * t * (3 - 2 * t), s = stateNow();
-      place({ dir: s.dir, target: s.target, half: o.half, tan: Math.exp(Math.log(o.from) + (Math.log(o.to) - Math.log(o.from)) * e) });
+      place(keepFit({ ...s, half: fit ? s.half : o.half }, Math.exp(Math.log(o.from) + (Math.log(o.to) - Math.log(o.from)) * e)));
       if (t >= 1) open.current = null; else invalidate();
       return;
     }
+    if (fit && drag.current) { const s = stateNow(); place(keepFit(s, s.tan)); return; }
     // Tekerlekle yaklaşıp uzaklaşınca kırpma düzlemleri uzaklığı izler.
     const dist = camera.position.distanceTo(controls.target), span = live.current.R * 6, near = dist > span * 1.2 ? dist - span : Math.max(0.5, dist / 200);
     if (Math.abs(near - camera.near) > camera.near * 0.05 || Math.abs(dist + span - camera.far) > camera.far * 0.05) { camera.near = near; camera.far = dist + span; camera.updateProjectionMatrix(); }
@@ -6804,9 +6829,9 @@ const BAY_COL = 118, BAY_BOX_H = 26, BAY_BOX_GAP = 6, CARD_TOP = 38;
 const BAY_FIT: StageFit = { inset: { t: 42, b: 30, l: 10, r: 10 }, zoom: [0.3, 1.5] };
 export type DimLook = 'front' | 'side' | '3d';
 export interface StageDim { key: string; label: string; value: number; a: Vec3; b: Vec3; off: Vec3; axis: 'x' | 'y' | 'z'; muted?: boolean; /** yazılan değerin sınırı (yoksa 0 … 1500) */ min?: number; max?: number; /** kutunun ipucu (yoksa adı) */ title?: string }
-function DimStage<D extends StageDim>({ tag, look, onLook, lookTitle, view, viewKey, R, cam, dims, hint, onHint, commitOf, leftFirst, card, onMiss, cursor, fit: fit0 = BAY_FIT, children }: {
+function DimStage<D extends StageDim>({ tag, look, onLook, lookTitle, view, viewKey, refitKey = '', R, cam, dims, hint, onHint, commitOf, leftFirst, card, onMiss, cursor, fit: fit0 = BAY_FIT, children }: {
   /** öznitelik öneki: data-<tag>-stage-3d · -look · -value · -leaders */ tag: string; look: DimLook; onLook: (l: DimLook) => void; lookTitle: Record<DimLook, string>;
-  view: StageView; viewKey: string; R: number; /** kameranın ilk yeri */ cam: Vec3; dims: D[]; hint: string | null; onHint: (k: string | null) => void;
+  view: StageView; viewKey: string; /** bkz. StageRig.refitKey */ refitKey?: string; R: number; /** kameranın ilk yeri */ cam: Vec3; dims: D[]; hint: string | null; onHint: (k: string | null) => void;
   /** ölçü yazılabiliyorsa onay işlevi */ commitOf: (d: D) => ((v: number) => void) | undefined; /** ekrandaki yeri henüz bilinmeyen ölçü sol sütunda mı */ leftFirst?: (d: D) => boolean;
   card?: React.ReactNode; /** boşluğa tık */ onMiss?: () => void; cursor?: string; /** kadraj payları (yoksa iç çekmeceninki) */ fit?: StageFit; children: React.ReactNode;
 }) {
@@ -6849,7 +6874,7 @@ function DimStage<D extends StageDim>({ tag, look, onLook, lookTitle, view, view
       <div className="relative min-w-0 flex-1" style={cursor ? { cursor } : undefined}>
         <Canvas flat frameloop="demand" dpr={[1, 2]} camera={{ position: cam, fov: STAGE_FOV, near: 1, far: 60000 }} gl={{ antialias: true, alpha: true }} style={{ touchAction: 'none' }} onPointerMissed={onMiss}>
           <FrameDriver />
-          <StageRig api={rig} view={view} viewKey={`${viewKey}|${Math.round(cardH / 8)}`} R={R} onOrtho={setOrtho} fit={fit} />
+          <StageRig api={rig} view={view} viewKey={viewKey} refitKey={`${refitKey}|${Math.round(cardH / 8)}`} R={R} onOrtho={setOrtho} fit={fit} />
           {children}
           {/* ölçü çizgileri (değerleri yandaki kutularda) */}
           {dims.map(d => <DimLine key={d.key} d={d} on={hint === d.key} />)}
@@ -6931,7 +6956,7 @@ const QB_C: Record<QuickStagePart['kind'], [string, string]> = {
 };
 const QB_SEL: [string, string] = ['#fdba74', '#c2410c'], QB_HOT: [string, string] = ['#fde2c4', '#ea8a3c'];
 /** köşe rozetleri dolabın dışında durur: yanlarda onlara pay */
-const QB_FIT: StageFit = { inset: { t: 46, b: 34, l: 32, r: 32 }, zoom: [0.3, 1.5] };
+const QB_FIT: StageFit = { inset: { t: 46, b: 34, l: 38, r: 38 }, zoom: [0.3, 1.5] };
 const QB_LOOK_TITLE: Record<DimLook, string> = { front: 'Seen from the front — orthographic', side: 'Cut through the middle of the cabinet, seen from the side', '3d': 'Turn it in 3D — drag with the left button' };
 export function QuickBodyStage({ W, H, D, parts, legs, dimsFor, sel, onSel, corners, onCorner, card }: QuickStageProps) {
   const [look, setLook] = useState<DimLook>('3d'), [n, setN] = useState(0), [hint, setHint] = useState<string | null>(null), [hot, setHot] = useState<string | null>(null);
@@ -6947,7 +6972,7 @@ export function QuickBodyStage({ W, H, D, parts, legs, dimsFor, sel, onSel, corn
   const viewKey = `${look}|${n}|${Math.round(W)}|${Math.round(H)}|${Math.round(D)}`;
   const R = Math.max(400, W, H, D);
   return (
-    <DimStage tag="qb" look={look} onLook={k => { setLook(k); setN(x => x + 1); }} lookTitle={QB_LOOK_TITLE} view={view} viewKey={viewKey} R={R} cam={[W, H, D * 1.6]}
+    <DimStage tag="qb" look={look} onLook={k => { setLook(k); setN(x => x + 1); }} lookTitle={QB_LOOK_TITLE} view={view} viewKey={viewKey} refitKey={dims.map(d => d.key).join()} R={R} cam={[W, H, D * 1.6]}
       dims={dims} hint={hint} onHint={setHint} commitOf={d => d.set} leftFirst={d => d.axis === 'y'} card={card} onMiss={() => onSel(null)} cursor={hot ? 'pointer' : undefined} fit={QB_FIT}>
       <ambientLight intensity={1.5} />
       <hemisphereLight args={['#ffffff', '#cfc7ba', 0.8]} />
@@ -6959,7 +6984,7 @@ export function QuickBodyStage({ W, H, D, parts, legs, dimsFor, sel, onSel, corn
         const c = clip(p.min, p.max); if (!c) return null;
         const on = sel === p.key, hov = !on && hot === p.key && !!p.pick, ghost = p.kind === 'ghost';
         const [fill, line] = on || p.preview ? QB_SEL : hov ? QB_HOT : QB_C[p.kind];
-        return <NotchSlab key={p.key} box={c} color={fill} line={line} lineWidth={on ? 2.2 : ghost ? 1.2 : 1.6} opacity={p.preview ? 0.7 : ghost ? (on ? 0.5 : hov ? 0.4 : 0.22) : p.soft ? 0.22 : 1}
+        return <NotchSlab key={p.key} box={c} color={fill} line={line} lineWidth={on ? 1.5 : ghost ? 0.9 : 1.1} opacity={p.preview ? 0.7 : ghost ? (on ? 0.5 : hov ? 0.4 : 0.22) : p.soft ? 0.22 : 1}
           onPick={p.pick ? () => onSel(on ? null : p.key) : undefined} onHover={p.pick ? h => setHot(cur => (h ? p.key : cur === p.key ? null : cur)) : undefined} />;
       })}
       {legs.filter(l => !side || l.x < cutX).map((l, i) => (

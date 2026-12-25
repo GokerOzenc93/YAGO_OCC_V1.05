@@ -518,6 +518,7 @@ export interface QuickBodyConfig {
   back: {
     enabled: boolean; placement: BackPlacement; thickness: number; setback: number; inset: number;
     clear: { front: number; back: number; depth: number };
+    /** ÇAKMA arkalık: dolabın yanlarının DIŞ yüzünden bırakılan boşluk (mm, iki yanda aynı); yoksa 0 = yanları tam örter. */ sideGap?: number;
   };
   /** Üst / alt yüz: tam panel ya da kayıtlar (yoksa tam panel — eski kayıtlar). */
   top?: QuickBodyRails;

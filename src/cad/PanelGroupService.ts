@@ -14,7 +14,7 @@ import {
   BAY_DEFAULTS, bayLast, sceneCaches,
 } from './store';
 import {
-  backObstacleFor, backMemberCutFor, isBackPanel, backPreviewStamp, backCandidatesAt, BACK_AXIS, BACK_SIDE, createBackGroupFromPick, setBackDefaults,
+  backObstacleFor, backMemberCutFor, isBackPanel, backPreviewStamp, backCandidatesAt, BACK_AXIS, BACK_SIDE, createBackGroupFromPick, setBackDefaults, setBackEdgeCover, makeBackLeaf,
   deleteBackGroupWithMembers,
 } from './BackService';
 import { doorJointForBond, moveDoorJointTo, isDoorPanel } from './DoorService';
@@ -3694,6 +3694,9 @@ async function applyQuickBodyInner(shapeId: string, cfg: QuickBodyConfig, opts: 
   const depthInit = (refVf: VirtualFace | undefined, fallback?: BackGroup['depthRef']): Pick<BackGroup, 'depthRef' | 'depthRefLive'> =>
     (refVf ? { depthRef: { vfId: refVf.id }, depthRefLive: true } : { depthRef: fallback, depthRefLive: false });
   let live = quickBackGroupsOf(body.id);
+  // ÇAKMA ARKALIĞIN YAN BOŞLUĞU: yan panele binme = panel kalınlığı − boşluk (arkalık düzleminde u ekseni = dolabın eni). 0 → binme yazılmaz (tam örter).
+  const sideGapOf = (c: QuickBodyConfig | null) => (c?.back.placement === 'outer' ? Math.max(0, c.back.sideGap ?? 0) : 0);
+  const sideGap = sideGapOf(cfg), sideCover = Math.max(0, cfg.thickness - sideGap);
   // Arkalığın sınırlarını değiştiren kayıt ayarı değiştiyse arkalık silinip yeniden kurulur; yoksa yerinde güncellenir.
   const backKeyOf = (c: QuickBodyConfig | null) => (['top', 'bottom'] as const).map(f => {
     if (!c) return 'none';
@@ -3734,6 +3737,8 @@ async function applyQuickBodyInner(shapeId: string, cfg: QuickBodyConfig, opts: 
         placement: b.placement, thickness: b.thickness, setback: b.setback, inset: b.inset,
         grooveClear: { front: b.clear.front, back: b.clear.back, depth: b.clear.depth },
       });
+      // Boşluk hiç verilmediyse dokunulmaz (arkalık kartında elle verilmiş binme korunur).
+      if (b.placement === 'outer' && (sideGap > 0 || sideGapOf(prevCfg) > 0)) for (const e of ['uMin', 'uMax'] as const) await setBackEdgeCover(g.id, e, sideCover);
     }
     backCreated = true;
   } else {
@@ -3769,7 +3774,7 @@ async function applyQuickBodyInner(shapeId: string, cfg: QuickBodyConfig, opts: 
       const g = createBackGroupFromPick(fresh.id, pick, old?.placement ?? b.placement, (carryBack.length === targets.length && oldName) || (i ? `Back ${i + 1}` : 'Back'), {
         thickness: Math.max(1, b.thickness), setback: Math.max(0, b.setback), inset: Math.max(0, b.inset),
         grooveClear: { front: Math.max(0, b.clear.front), back: Math.max(0, b.clear.back), depth: Math.max(0, b.clear.depth) }, quickBody: true,
-        ...(old ? oldRest : {}), ...(keepTree && oldTree ? { tree: oldTree } : {}),
+        ...(old ? oldRest : {}), ...(keepTree && oldTree ? { tree: oldTree } : sideGap > 0 ? { tree: { ...makeBackLeaf(), cover: { uMin: sideCover, uMax: sideCover } } as BackGroup['tree'] } : {}),
         ...depthInit(refVfFor(tg.axis, tg.side, tg.box), pick.depth),
       }, !opts.keepParts);
       if (g && carryHanger[i]) useAppStore.getState().updateBackGroup(g.id, { hanger: carryHanger[i] });

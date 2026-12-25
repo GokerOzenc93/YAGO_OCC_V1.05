@@ -717,13 +717,16 @@ function diagramKit(active: string | null, { fs, noteFs, tick, wOn }: { fs: numb
 }
 
 /** Kanal kesit diyagramı (plan, ölçeksiz): arka üstte, ön altta; sınır paneli sağda. `inset` verilirse (hızlı gövde) In ölçekli. */
-export function BackGrooveDiagram({ active, grooved, t, setback, front, rear, depth, inset, className }: {
+export function BackGrooveDiagram({ active, grooved, t, setback, front, rear, depth, inset, sideGap, sideT = 18, className }: {
   active: string | null; grooved: boolean; t: number; setback: number; front: number; rear: number; depth: number; inset?: number; className?: string;
+  /** ÇAKMA: yan panelin dış yüzünden arkalığın ucuna boşluk (verilirse ölçüsüyle gösterilir) + yan panelin kalınlığı */ sideGap?: number; sideT?: number;
 }) {
   const W = BACK_DIAGRAM_W, H = BACK_DIAGRAM_H, T = 15, PX0 = 132, PX1 = 164, D = 7, F = 6, R = 6;
   // Panel genişliği 32 px ≈ 18 mm; In verilmişse giriş o ölçekte (6..24 px), yoksa temsili 16
   const IN = inset == null ? 16 : Math.max(6, Math.min(24, (inset / 18) * (PX1 - PX0)));
   // Kanallı: arkalık panelin arka yüzünden S içeride, panele IN girer. Çakma: panelin arkasında, ucunu örter.
+  // Yan boşluk: panel genişliğiyle orantılı, küçük değer de görünsün (en az 3 px)
+  const gap = !grooved && sideGap ? Math.max(3, Math.min(1, sideGap / Math.max(1, sideT)) * (PX1 - PX0)) : 0, bx1 = PX1 - gap;
   const rear0 = grooved ? 20 : 36, S = grooved ? 26 : 0;
   const by0 = grooved ? rear0 + S : rear0 - T, by1 = by0 + T;   // arkalık parçası: by0 = arka yüzü (üst), by1 = ön yüzü (alt)
   const gx1 = PX0 + IN + D, gy0 = by0 - R, gy1 = by1 + F;        // kanal: üstte arka payı (R), altta ön payı (F)
@@ -741,7 +744,7 @@ export function BackGrooveDiagram({ active, grooved, t, setback, front, rear, de
         {mark('gf', PX0, by1, gx1 - PX0, F)}
         {mark('gd', PX0 + IN, gy0, D, gy1 - gy0)}
       </>}
-      <rect x={10} y={by0} width={(grooved ? PX0 + IN : PX1) - 10} height={T} fill={on('t') ? '#fed7aa' : '#f3ece2'} stroke={on('t') ? O : '#78716c'}
+      <rect x={10} y={by0} width={(grooved ? PX0 + IN : bx1) - 10} height={T} fill={on('t') ? '#fed7aa' : '#f3ece2'} stroke={on('t') ? O : '#78716c'}
         strokeWidth={1.1} />
       {note(64, by0 + T / 2 + 3, 'back panel', { fill: '#78716c', textAnchor: 'middle' })}
       {dim(20, by0, 20, by1, 't')}{txt(20, by1 + 12, `T ${fmt1(t)}`, 't')}
@@ -757,7 +760,15 @@ export function BackGrooveDiagram({ active, grooved, t, setback, front, rear, de
           </g>
           {txt(PX0 - 4, by1 + 12, `In ${fmt1(inset)}`, 'in', 'end')}
         </>}
-      </> : note(PX1, by0 - 5, 'nailed on', { fontWeight: 700, textAnchor: 'end' })}
+      </> : sideGap == null ? note(PX1, by0 - 5, 'nailed on', { fontWeight: 700, textAnchor: 'end' }) : <>
+        {/* dolabın DIŞ yüzü yukarı uzatılır; arkalığın ucu ile arası = boşluk */}
+        {gap > 0 && <rect x={bx1} y={by0} width={gap} height={T} fill={on('sg') ? OF : '#ffffff'} stroke={O} strokeOpacity={0.8} strokeWidth={0.9} strokeDasharray="2.5 2" />}
+        <line x1={PX1} y1={by0 - 13} x2={PX1} y2={rear0} stroke={on('sg') ? O : MUTE} strokeWidth={0.8} strokeDasharray="3 2.5" />
+        {gap > 0 ? <><line x1={bx1} y1={by0 - 13} x2={bx1} y2={by0} stroke={on('sg') ? O : MUTE} strokeWidth={0.8} />{dim(bx1, by0 - 8, PX1, by0 - 8, 'sg')}</>
+          : <circle cx={PX1} cy={by0 - 8} r={2} fill={on('sg') ? O : '#fff'} stroke={on('sg') ? O : MUTE} strokeWidth={1} />}
+        {txt(PX1 + 6, by0 - 4.5, `Gap ${fmt1(sideGap)}`, 'sg', 'start')}
+        {note(PX1 + 6, H - 7, 'outside')}
+      </>}
     </DiagramSvg>
   );
 }
@@ -1144,9 +1155,10 @@ function miniCabinetModel(cfg: QuickBodyConfig, W: number, H: number, D: number,
       if (r.panel && !(r.rear.kind === 'vertical' && r.rear.join === 'rail')) return top ? Hd - T : lift + T;
       return top ? Hd : 0;
     };
+    const sideG = xmm(Math.min(cfg.thickness, Math.max(0, b.sideGap ?? 0)));   // çakma: yanlardan bırakılan boşluk
     parts.push(grooved
       ? { key: 'back', kind: 'back', box: { x0: T, x1: Wd - T, y0: boundY('bottom'), y1: boundY('top'), z0: rearZ - bS - bT, z1: rearZ - bS } }
-      : { key: 'back', kind: 'back', box: { x0: 0, x1: Wd, y0: R.bottom.panel || R.bottom.rear.kind !== 'none' ? lift : 0, y1: Hd, z0: rearZ, z1: rearZ + bT } });
+      : { key: 'back', kind: 'back', box: { x0: sideG, x1: Wd - sideG, y0: R.bottom.panel || R.bottom.rear.kind !== 'none' ? lift : 0, y1: Hd, z0: rearZ, z1: rearZ + bT } });
   }
   if (cfg.base === 'plinth' && lift > 0) {
     const pf = sb(cfg.plinth.front);
@@ -2008,7 +2020,7 @@ export function QuickBodyPanel({ shape, cfg, setCfg, busy, existingCount, onAppl
   onExit: () => void; revise?: boolean; Stage?: QuickStageComponent;
 }) {
   const [hint, setHint] = useState<string | null>(null);
-  const { num } = hintCells(hint, setHint);
+  const { cell, num } = hintCells(hint, setHint);
   const bb = localBboxOf(shape.geometry);
   const W = bb ? bb.max.x - bb.min.x : 600, H = bb ? bb.max.y - bb.min.y : 720, D = bb ? bb.max.z - bb.min.z : 560;
   const joins = effectiveJoins(cfg);
@@ -2258,6 +2270,21 @@ export function QuickBodyPanel({ shape, cfg, setCfg, busy, existingCount, onAppl
         <CmdGroup title="3 · Back panel" desc={b.enabled ? (grooved ? `in a groove, set back from the ${backRefOf(cfg) ? BACK_REF_LABEL[backRefOf(cfg)!] : 'rear'}` : 'nailed on the rear edges') : 'no back panel'}>
           <PicPick data="qb-back" value={backKey} h={46} onPick={k => setBack(k === 'none' ? { enabled: false } : { enabled: true, placement: k as BackPlacement })}
             options={QB_BACK_ITEMS.map(it => ({ v: it.key as 'none' | BackPlacement, label: it.label, title: it.title, art: qbBackArt(it.key as 'none' | BackPlacement) }))} />
+          {/* ÇAKMA: kanal gösteriminin aynısı, tepeden — arkalığın ucu dolabın yanından ne kadar içeride */}
+          {b.enabled && !grooved && (
+            <MoreFold id="qb-groove" initial label="Seen from above" summary={`side gap ${fmt1(b.sideGap ?? 0)}`}>
+              <div className="w-full flex" style={{ height: 196 }} data-qb-nailed>
+                <BackGrooveDiagram active={hint && hint.startsWith('b') ? hint.slice(1) : null} grooved={false} t={b.thickness} setback={0} front={0} rear={0} depth={0}
+                  sideGap={b.sideGap ?? 0} sideT={cfg.thickness} className="w-full h-full" />
+              </div>
+              <div className="grid grid-cols-2 gap-x-1" style={QB_CELL_ROW} data-qb-side-gap>
+                {cell('Gap from the sides', 'bsg', <><QbNum value={b.sideGap ?? 0} max={cfg.thickness} onCommit={v => setBack({ sideGap: v })} />{unitTxt('mm')}</>)}
+                <ReadCell label="On the side panel" title="How much of the side panel's rear edge the back covers">
+                  <ReadValue color="#57534e">{fmt1(Math.max(0, cfg.thickness - (b.sideGap ?? 0)))}</ReadValue>{unitTxt('mm')}
+                </ReadCell>
+              </div>
+            </MoreFold>
+          )}
           {b.enabled && grooved ? <>
             <MoreFold id="qb-groove" initial label="Groove fine-tune" summary={`in ${fmt1(b.inset)} · gaps ${fmt1(b.clear.front)} / ${fmt1(b.clear.back)} / ${fmt1(b.clear.depth)}`}>
               <div className="w-full flex" style={{ height: 196 }}>
