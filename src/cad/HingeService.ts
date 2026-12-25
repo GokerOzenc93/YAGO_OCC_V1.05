@@ -18,7 +18,7 @@ import * as THREE from 'three';
 import { mergeGeometries, toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import {
   type CavityBox, type DoorGroup, type DoorHandleSpec, type DoorHingeSpec, type DoorLiftSpec, type DoorType, type GapSpec, type Handle, type HandleCat, type HandleHole, type HandleKind, type HandlePlace, type HandlePoint, type HandleRule, type HandleShape, type Hinge, type HingeHoles, type HingeKind, type HingeLayoutMode, type HingePlate,
-  type HingeRange, type HingeSet, type HingeSpot, type Lift, type LiftHingeMode, type LiftHole, type LiftKind, type LiftRef, type Shape, childPanelsOf, panelOfVf, requestRebuild, shapeById, useAppStore,
+  type HingeRange, type HingeSet, type HingeSpot, type Lift, type LiftHingeMode, type LiftHole, type LiftKind, type LiftRef, type Shape, childPanelsOf, panelOfVf, placementOf, requestRebuild, shapeById, useAppStore,
 } from './store';
 import { type Vec3, genId, localBboxOf, panelIsTiltedSlab, round1, cloneJson as clone } from './Geometry';
 import { applyGapEditProportional, cycleGapMode, panelLocalBox, planeAxes, rescaleGaps } from './PanelGroupService';
@@ -779,8 +779,13 @@ function refreshHingeHoles(): void {
     void requestRebuild(id, { connectorsOnly: true }).catch(e => console.warn('[YAGO][MENTEŞE] delikler yenilenemedi:', e));
   }
 }
+/** Kapaklı bir gövdenin yerleşim tipi (alt / üst dolap) ya da yüksekliği değişti: kendiliğinden kulp noktası — ve deliği — yer değiştirebilir. */
+const handleLevelChanged = (st: St, prev: St): boolean => st.shapes !== prev.shapes && st.doorGroups.some(g => {
+  const a = shapeById(g.shapeId, st.shapes), b = shapeById(g.shapeId, prev.shapes);
+  return !!a && !!b && a !== b && (placementOf(a) !== placementOf(b) || a.position?.[1] !== b.position?.[1]);
+});
 useAppStore.subscribe((st, prev) => {
-  if (_queued || (st.doorGroups === prev.doorGroups && st.hinges === prev.hinges && st.hingeSets === prev.hingeSets && st.lifts === prev.lifts && st.handles === prev.handles && st.handlePlaces === prev.handlePlaces)) return;
+  if (_queued || (st.doorGroups === prev.doorGroups && st.hinges === prev.hinges && st.hingeSets === prev.hingeSets && st.lifts === prev.lifts && st.handles === prev.handles && st.handlePlaces === prev.handlePlaces && !handleLevelChanged(st, prev))) return;
   _queued = true;
   setTimeout(refreshHingeHoles, 260);
 });
@@ -2001,21 +2006,19 @@ function handleOpenPoints(type: DoorType, free: HandleDoor['free'], all: boolean
   if (type === 'fold') return ['bc'];
   return HANDLE_POINTS.filter(p => (free === 'R' ? p[1] !== 'l' : free === 'L' ? p[1] !== 'r' : free === 'B' ? p[0] !== 't' : free === 'T' ? p[0] !== 'b' : true));
 }
-/** KENDİLİĞİNDEN NOKTALAR (seçilmemişse): yan menteşeli kapakta serbest kenarın köşesi — üst dolapta (alt kenarı yerden 1000'in üstünde) alt köşe,
- *  öbürlerinde üst köşe; iki kulpta iki köşe. Kalkar / katlanırda alt orta (iki kulpta alt köşeler), düşer kapakta üst orta, çekmecede tam orta
- *  (iki kulpta üst köşeler). */
-function handleAutoPoints(type: DoorType, free: HandleDoor['free'], high: boolean): HandlePoint[] {
-  if (type === 'fold') return ['bc', 'bl', 'br'];
-  if (free === 'R') return high ? ['br', 'tr'] : ['tr', 'br'];
-  if (free === 'L') return high ? ['bl', 'tl'] : ['tl', 'bl'];
-  if (free === 'B') return ['bc', 'bl', 'br'];
-  if (free === 'T') return ['tc', 'tl', 'tr'];
-  return ['c', 'tl', 'tr'];
+/** KENDİLİĞİNDEN NOKTALAR (seçilmemişse; Goker, 25 Ara 2026): çekmecede üst orta · yan menteşeli kapakta menteşenin karşı kenarı — alt dolapta
+ *  üst köşe, üst dolapta (`wall`) alt köşe · menteşesi üstte olanda (kalkar / katlanır) alt orta · düşer kapakta üst orta.
+ *  İki kulpta o kenarın iki köşesi. */
+function handleAutoPoints(type: DoorType, free: HandleDoor['free'], wall: boolean, n: 0 | 1 | 2): HandlePoint[] {
+  if (free === 'R') return wall ? ['br', 'tr'] : ['tr', 'br'];
+  if (free === 'L') return wall ? ['bl', 'tl'] : ['tl', 'bl'];
+  if (free === 'B' || type === 'fold') return n === 2 ? ['bl', 'br'] : ['bc'];
+  return n === 2 ? ['tl', 'tr'] : ['tc'];
 }
 function solveHandles(shapeId: string, st: St): HandleDoor[] {
   const groups = st.doorGroups.filter(g => g.shapeId === shapeId && !g.bay), parent = groups.length ? shapeById(shapeId, st.shapes) : undefined;
   if (!parent) return [];
-  const out: HandleDoor[] = [], defHandle = defaultHandle(st), place = handlePlaceOf(st), floor = parent.position?.[1] ?? 0;
+  const out: HandleDoor[] = [], defHandle = defaultHandle(st), place = handlePlaceOf(st), floor = parent.position?.[1] ?? 0, wallBody = placementOf(parent) === 'wall';
   for (const g of groups) {
     const { u, v } = planeAxes(g.axis), ua = u as Ax, va = v as Ax, na = g.axis as Ax, ns = g.side as Sg;
     // ekranda SOL ucun u yönü ve ÜST ucun v yönü — hingeSideOf / hingeScreen ile aynı sözleşme
@@ -2034,10 +2037,10 @@ function solveHandles(shapeId: string, st: St): HandleDoor[] {
         const free: HandleDoor['free'] = !hs ? null : hs.along === 'u' ? (hs.sign === -us ? 'R' : 'L') : hs.sign === vs ? 'B' : 'T';
         const width = round1(box.max[ua] - box.min[ua]), height = round1(box.max[va] - box.min[va]), thickness = round1(box.max[na] - box.min[na]);
         const handle = spec?.handleId === null ? null : (spec?.handleId ? st.handles.find(h => h.id === spec.handleId) : undefined) ?? gHandle ?? null, rule = place.rules[cat];
-        const open = handleOpenPoints(leaf.type, free, !!g.handleAll), high = va === 1 && floor + box.min[1] >= 1000;
+        const open = handleOpenPoints(leaf.type, free, !!g.handleAll), wall = va === 1 && (wallBody || floor + box.min[1] >= 1000);   // üst dolap (Placement) ya da yerden yüksekte duran kapak
         const want: 0 | 1 | 2 = spec?.n === 0 ? 0 : spec?.n === 2 ? 2 : 1, count = Math.min(want, open.length) as 0 | 1 | 2;   // model seçilmemişken de: yer ve sayı modülün işi
         // seçili noktalar: elle seçilenler (açık olanlar) + eksik kalan kendiliğinden
-        const pts = [...new Set([...(spec?.pts ?? []).filter(p => open.includes(p)), ...handleAutoPoints(leaf.type, free, high).filter(p => open.includes(p)), ...open])].slice(0, count);
+        const pts = [...new Set([...(spec?.pts ?? []).filter(p => open.includes(p)), ...handleAutoPoints(leaf.type, free, wall, count).filter(p => open.includes(p)), ...open])].slice(0, count);
         const [Lh, Wh] = handle ? handleExtent(handle, st.accessoryModels) : [128, 12], side = free === 'L' || free === 'R';
         const spotOf = (p: HandlePoint) => {
           // auto: yan menteşeli kapağın yan köşelerinde dik (boyu kapağa sığıyorsa), öbür her yerde yatık
