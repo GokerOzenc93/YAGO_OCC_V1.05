@@ -556,8 +556,8 @@ export function useFold(id: string | undefined, initial = false): [boolean, () =
   return [open, toggle];
 }
 /** Bölüm içi katlama: kapalıyken tek ince satır ("⚙ Fine-tune · 8 mm · set back 10 ▸"), açılınca içerik. `force` = içerik varsayılandan saptıysa hep açık. */
-export function MoreFold({ id, label = 'Fine-tune', summary, force = false, children }: { id: string; label?: string; summary?: React.ReactNode; force?: boolean; children: React.ReactNode }) {
-  const [own, toggle] = useFold(id), open = own || force;
+export function MoreFold({ id, label = 'Fine-tune', summary, force = false, initial = false, children }: { id: string; label?: string; summary?: React.ReactNode; force?: boolean; /** ilk açılışta açık mı (kullanıcı kapatınca seçimi hatırlanır) */ initial?: boolean; children: React.ReactNode }) {
+  const [own, toggle] = useFold(id, initial), open = own || force;
   return (
     <div data-fold={id} data-fold-open={open ? '' : undefined}>
       <button type="button" aria-expanded={open} disabled={force} onClick={e => { e.stopPropagation(); toggle(); }} title={open ? 'Hide these settings' : 'Show the measures and extra options'}

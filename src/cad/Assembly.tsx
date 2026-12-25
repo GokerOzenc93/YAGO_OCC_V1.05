@@ -2259,7 +2259,7 @@ export function QuickBodyPanel({ shape, cfg, setCfg, busy, existingCount, onAppl
           <PicPick data="qb-back" value={backKey} h={46} onPick={k => setBack(k === 'none' ? { enabled: false } : { enabled: true, placement: k as BackPlacement })}
             options={QB_BACK_ITEMS.map(it => ({ v: it.key as 'none' | BackPlacement, label: it.label, title: it.title, art: qbBackArt(it.key as 'none' | BackPlacement) }))} />
           {b.enabled && grooved ? <>
-            <MoreFold id="qb-back" label="Groove fine-tune" summary={`in ${fmt1(b.inset)} · gaps ${fmt1(b.clear.front)} / ${fmt1(b.clear.back)} / ${fmt1(b.clear.depth)}`}>
+            <MoreFold id="qb-groove" initial label="Groove fine-tune" summary={`in ${fmt1(b.inset)} · gaps ${fmt1(b.clear.front)} / ${fmt1(b.clear.back)} / ${fmt1(b.clear.depth)}`}>
               <div className="w-full flex" style={{ height: 196 }}>
                 <BackGrooveDiagram active={hint === 'bi' ? 'in' : hint && hint.startsWith('b') ? hint.slice(1) : null} grooved={grooved} t={b.thickness}
                   setback={b.setback} front={b.clear.front} rear={b.clear.back} depth={b.clear.depth} inset={b.inset} className="w-full h-full" />
