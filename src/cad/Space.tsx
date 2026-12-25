@@ -9,7 +9,7 @@ import { useAppStore, ViewMode, OrthoMode, SnapType, RT_EDGE, kickFrames, useChr
 import { useDraft, setSpaceOpen, setPanelOpen, setMatOpen, setCatOpen, setHdlOpen, setAids, cancelCommand, commandActive, SNAP_LABEL, type SnapKind } from './Draft';
 import { dimActive } from './Dim';
 import { SnapGlyph, PANEL_CSS, P, Section, DockBar, TIP_BOX, tipField } from './DraftView';
-import { Icon, type IconName, useAutoDispose, useLiveFrames } from './Ui';
+import { Icon, type IconName, useAutoDispose, useSelMark } from './Ui';
 import { newAccessoryLayer, saveAccessoryLayer } from './AccessoryService';
 import { useMats, useMatChain, useMatsTick, matForChain, skinMat, dressMat, ensureBoxUV, type MatChain } from './MaterialService';
 import { setNotchSource, requestNotchSync } from './NotchService';
@@ -2971,11 +2971,14 @@ function spaceLit<M extends THREE.Material>(m: M): M {
   return m;
 }
 type WallLook = 'base' | 'hover' | 'sel' | 'temp';
+/** Seçim boyamaz (ortak kontur: Ui.useSelMark): seçili nesne temel malzemesiyle çizilir. */
+type PaintLook = Exclude<WallLook, 'sel'>;
+const paintOf = (l: WallLook): PaintLook => (l === 'sel' ? 'base' : l);
 type Mats = {
-  wall: Record<WallLook, THREE.MeshStandardMaterial>; hatch: Record<WallLook, THREE.ShaderMaterial>; floor: THREE.MeshPhysicalMaterial; swatch: { wall: string; floor: string };
+  wall: Record<PaintLook, THREE.MeshStandardMaterial>; hatch: Record<PaintLook, THREE.ShaderMaterial>; floor: THREE.MeshPhysicalMaterial; swatch: { wall: string; floor: string };
   /** Kolon / kiriş: duvarla AYNI sıva (birleşik kütle), yalnız derinlikte biraz daha geride → duvarla aynı düzlemde bindiği yerde duvar kazanır
    *  (iki yüz titreşmez). colHatch: plandaki kolon kesiti. */
-  col: Record<WallLook, THREE.MeshStandardMaterial>; colHatch: Record<WallLook, THREE.ShaderMaterial>; beamHatch: Record<WallLook, THREE.ShaderMaterial>;
+  col: Record<PaintLook, THREE.MeshStandardMaterial>; colHatch: Record<PaintLook, THREE.ShaderMaterial>; beamHatch: Record<PaintLook, THREE.ShaderMaterial>;
 };
 let MATS: Mats | null = null;
 export function spaceMats(): Mats {
@@ -3015,19 +3018,19 @@ export function spaceMats(): Mats {
     useSpace.setState(st => ({ show: { ...st.show } }));   // panelin örnek görselleri yenilensin
   };
   setTimeout(() => void upgrade(), 50);
-  const wallBase = wall(0), wallHover = wall(0.12), wallSel = wall(0.3);
-  // Realtime render: üzerine gelme / seçim görünümleri izde temel duvar malzemesiyle çizilir (vurgu değişince sahne yeniden kurulmaz).
+  const wallBase = wall(0), wallHover = wall(0.12);
+  // Realtime render: üzerine gelme görünümü izde temel duvar malzemesiyle çizilir (vurgu değişince sahne yeniden kurulmaz).
   // Render eşi: aynı dokular, kabartma çok hafif — güneş yalayınca iri pütür değil boyalı sıva görünsün; ortam ışığını render sahnesinden alır.
   const wallRt = wall(0); wallRt.normalScale.setScalar(0.16); wallRt.envMapIntensity = 1;
-  wallBase.userData.rtBase = wallRt; wallHover.userData.rtBase = wallBase; wallSel.userData.rtBase = wallBase;
-  const colBase = wall(0, 1, 3), colHover = wall(0.12, 1, 3), colSel = wall(0.3, 1, 3);
-  colBase.userData.rtBase = wallRt; colHover.userData.rtBase = wallRt; colSel.userData.rtBase = wallRt;
+  wallBase.userData.rtBase = wallRt; wallHover.userData.rtBase = wallBase;
+  const colBase = wall(0, 1, 3), colHover = wall(0.12, 1, 3);
+  colBase.userData.rtBase = wallRt; colHover.userData.rtBase = wallRt;
   MATS = {
-    col: { base: colBase, hover: colHover, sel: colSel, temp: wall(0.12, 0.62, 3) },
-    colHatch: { base: hatchMat('#57534e', '#e4dfd7', 'col'), hover: hatchMat('#c2410c', '#f6e6d8', 'col'), sel: hatchMat('#ea580c', '#fbd5b8', 'col'), temp: hatchMat('#ea580c', '#fff1e4', 'col') },
-    beamHatch: { base: hatchMat('#8f857b', '#eee8df', 'beam'), hover: hatchMat('#c2410c', '#f8ebdf', 'beam'), sel: hatchMat('#ea580c', '#fcdcc4', 'beam'), temp: hatchMat('#ea580c', '#fff3e8', 'beam') },
-    wall: { base: wallBase, hover: wallHover, sel: wallSel, temp: wall(0.12, 0.62) },
-    hatch: { base: hatchMat('#78716c', '#f1ede6'), hover: hatchMat('#c2410c', '#f8ece0'), sel: hatchMat('#ea580c', '#fcdcc4'), temp: hatchMat('#ea580c', '#fff6ee') },
+    col: { base: colBase, hover: colHover, temp: wall(0.12, 0.62, 3) },
+    colHatch: { base: hatchMat('#57534e', '#e4dfd7', 'col'), hover: hatchMat('#c2410c', '#f6e6d8', 'col'), temp: hatchMat('#ea580c', '#fff1e4', 'col') },
+    beamHatch: { base: hatchMat('#8f857b', '#eee8df', 'beam'), hover: hatchMat('#c2410c', '#f8ebdf', 'beam'), temp: hatchMat('#ea580c', '#fff3e8', 'beam') },
+    wall: { base: wallBase, hover: wallHover, temp: wall(0.12, 0.62) },
+    hatch: { base: hatchMat('#78716c', '#f1ede6'), hover: hatchMat('#c2410c', '#f8ece0'), temp: hatchMat('#ea580c', '#fff6ee') },
     // Zemin: kalınlığı yok; derinlikte geri itilir → aynı düzlemdeki gövde altları / duvar dipleri her zaman önde (z-fight yok).
     floor: spaceLit(new THREE.MeshPhysicalMaterial({
       color: '#ece0cf', map: floorMap, normalMap: floorNor, normalScale: new THREE.Vector2(0.8, 0.8),
@@ -3140,9 +3143,8 @@ const WallMesh: React.FC<WallProps> = React.memo(({ id, poly, pk, h, look, top, 
   const geo = useMemo(() => wallGeometry(poly, h, z0, H, vz), [pk, h, z0, H, vk]);   // eslint-disable-line react-hooks/exhaustive-deps
   const flat = useMemo(() => (top ? new THREE.ShapeGeometry(shapeOf(poly)) : null), [pk, top]);   // eslint-disable-line react-hooks/exhaustive-deps
   useAutoDispose(geo, flat);   // duvar sürüklenirken her değişimde yeni geometri: eskisi GPU'dan bırakılır
-  // Seçili / üzerine gelinen duvarın konturu (katının kenarları): seçili = kalın turuncu + arkada kalan kenarlar soluk (duvar başka bir
-  // şeyin arkasında kalsa da seçili olduğu anlaşılır); üzerine gelinen = ince açık turuncu.
-  const ring = (look === 'sel' || look === 'hover') && ringOn;
+  // Üzerine gelinen duvar: ince turuncu kenarlar. Seçili: ortak kontur (useSelMark); tel görünüşte yüzey yok → kalın turuncu kenarlar.
+  const wire = useWire(), mark = useSelMark(look === 'sel'), ring = (look === 'hover' || (look === 'sel' && wire)) && ringOn;
   const edges = useMemo(() => {
     if (!ring) return null;
     const e = new THREE.EdgesGeometry(geo, 25), a = e.getAttribute('position'), out: [number, number, number][] = [];
@@ -3152,7 +3154,7 @@ const WallMesh: React.FC<WallProps> = React.memo(({ id, poly, pk, h, look, top, 
   }, [geo, ring]);
   useEffect(() => () => geo.dispose(), [geo]);
   useEffect(() => () => flat?.dispose(), [flat]);
-  const m = spaceMats(), wallish = kind === 'wall', fill = !useWire() || look === 'temp';
+  const m = spaceMats(), wallish = kind === 'wall', fill = !wire || look === 'temp', paint = paintOf(look);
   // Malzeme yöneticisi: duvar / kolon / kirişe atanan malzeme (önizleme dahil) şablonun kopyasıyla — vurgu (hover / sel) aynı kalır.
   // Zincir: duvar / kolon / kiriş → odanın o katmanı → katman (Wall / Structure).
   const lay = useSpace(s => (wallish ? s.layers.wall : s.layers.struct));
@@ -3160,20 +3162,20 @@ const WallMesh: React.FC<WallProps> = React.memo(({ id, poly, pk, h, look, top, 
   const ov = useMatChain(chain);
   useMats(s => (ov?.surface === 'image' ? s.texVer : 0));
   const matUd = useMemo(() => ({ spaceWall: id, matChain: chain, matLabel: wallish ? 'Wall' : kind === 'beam' ? 'Beam' : 'Column', matModule: 'Room' }), [id, chain, wallish, kind]);
-  const tpl = (wallish ? m.wall : m.col)[look];
-  const solid = ov && look !== 'temp' ? skinMat(tpl, ov, look, spaceLit) : tpl;
-  if (ov && look !== 'temp' && look !== 'base') solid.userData.rtBase = skinMat((wallish ? m.wall : m.col).base, ov, 'base', spaceLit);
+  const tpl = (wallish ? m.wall : m.col)[paint];
+  const solid = ov && look !== 'temp' ? skinMat(tpl, ov, paint, spaceLit) : tpl;
+  if (ov && look !== 'temp' && paint !== 'base') solid.userData.rtBase = skinMat((wallish ? m.wall : m.col).base, ov, 'base', spaceLit);
   // Planda kiriş katısı yerine taranmış iz (kesikli dış hattıyla) — duvar / kolon taramasının üstünde, hangisinin üstünden geçerse geçsin görünür.
   if (top && kind === 'beam') return flat ? (
-    <group rotation-x={-Math.PI / 2}>
-      <mesh geometry={flat} position-z={z0 + h + 1.2} material={m.beamHatch[look]} visible={fill} userData={{ spaceWall: id }} renderOrder={3} />
+    <group ref={mark} rotation-x={-Math.PI / 2}>
+      <mesh geometry={flat} position-z={z0 + h + 1.2} material={m.beamHatch[paint]} visible={fill} userData={{ spaceWall: id }} renderOrder={3} />
     </group>
   ) : null;
   return (
     // Plan (x, y) → dünya (x, z = −y); katı yerel +Z'ye (yukarı) çekilir.
-    <group rotation-x={-Math.PI / 2}>
+    <group ref={mark} rotation-x={-Math.PI / 2}>
       <mesh geometry={geo} position-z={z0} material={solid} visible={fill} receiveShadow userData={matUd} renderOrder={look === 'temp' ? 3 : 0} />
-      {flat && <mesh geometry={flat} position-z={z0 + h + 1} material={(wallish ? m.hatch : m.colHatch)[look]} visible={fill} userData={{ spaceWall: id }} renderOrder={2} />}
+      {flat && <mesh geometry={flat} position-z={z0 + h + 1} material={(wallish ? m.hatch : m.colHatch)[paint]} visible={fill} userData={{ spaceWall: id }} renderOrder={2} />}
       {edges && !top && (
         <group position-z={z0}>
           <Line points={edges} segments color={COL.accent} lineWidth={look === 'sel' ? 2.6 : 1.5} renderOrder={6} transparent opacity={look === 'sel' ? 1 : 0.7} />
@@ -3521,7 +3523,7 @@ const toWorld = (pts: [number, number, number][], M: THREE.Matrix4): [number, nu
   return pts.map(([x, y, z]) => { v.set(x, y, z).applyMatrix4(M); return [v.x, v.y, v.z]; });
 };
 const OpeningMesh: React.FC<{ f: OFrame; look: WallLook; bad?: boolean; show: Record<OLayer, boolean> }> = ({ f, look, bad, show }) => {
-  const { md, hw, hh, T } = f, sw = f.o.swing, hand = f.o.hand, wire = useWire();
+  const { md, hw, hh, T } = f, sw = f.o.swing, hand = f.o.hand, wire = useWire(), mark = useSelMark(look === 'sel');
   useMatsTick();
   const spaceLayers = useSpace(st => st.layers);
   const parts = useMemo(() => openGeometry(md.build({ hw, hh, T, swing: sw, hand })), [md, hw, hh, T, sw, hand]);
@@ -3540,8 +3542,8 @@ const OpeningMesh: React.FC<{ f: OFrame; look: WallLook; bad?: boolean; show: Re
     }
     return { solid: toWorld(solid, M), glass: toWorld(glass, M) };
   }, [parts, show, mk]);   // eslint-disable-line react-hooks/exhaustive-deps
-  // Seçili / üzerine gelinen / yeri uygun değil: modelin dış kutusu çizilir.
-  const ring = look === 'sel' || look === 'hover' || bad;
+  // Üzerine gelinen / yeri uygun değil: modelin dış kutusu çizilir (seçili: ortak kontur; tel görünüşte yine kutu).
+  const ring = look === 'hover' || bad || (look === 'sel' && wire);
   const box = useMemo(() => {
     if (!ring) return null;
     const x0 = -md.ov, x1 = hw + md.ov, z1 = hh + md.ovT, y0 = -16, y1 = T + 16, c: [number, number, number][] = [];
@@ -3553,7 +3555,7 @@ const OpeningMesh: React.FC<{ f: OFrame; look: WallLook; bad?: boolean; show: Re
   }, [ring, md, hw, hh, T, mk]);   // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <>
-      <group position={p} quaternion={q} scale={s}>
+      <group ref={mark} position={p} quaternion={q} scale={s}>
         {shown.map((x, i) => {
           // Malzeme yöneticisi: kapı / pencere PARÇASI (kasa, kanat, cam, kol…) kendi malzemesini alır; dokuda kutu izdüşümlü UV (mm).
           // Zincir: parça → bu kapının / pencerenin o katmanı → katman (Glass, Plastic, Room door, Metal, Sill).
@@ -3632,15 +3634,13 @@ export const SpaceLayer: React.FC = () => {
 
   // Üstten bakış (plan) algısı + piksel başına dünya ölçüsü; tarama sıklığı ekran pikseline bağlı.
   const tmp = useMemo(() => new THREE.Vector3(), []), wppRef = useRef(1), topRef = useRef(false);
-  useLiveFrames(!!sel);   // seçili nesne "nefes alır": her kare
-  useFrame(({ clock }) => {
+  useFrame(() => {
     const isTop = camera.getWorldDirection(tmp).y < -0.985;
     if (isTop !== topRef.current) { topRef.current = isTop; setTop(isTop); }
     const w = worldPerPixel(camera, size.height, controls?.target ?? tmp.set(0, 0, 0));
     if (Math.abs(w - wppRef.current) / wppRef.current > 0.06) { wppRef.current = w; setWpp(w); }
     const dpr = gl.getPixelRatio();
     HATCH_U.uGap.value = 7 * dpr; HATCH_U.uW.value = 0.55 * dpr;
-    if (sel) { const k = 0.26 + 0.09 * Math.sin(clock.elapsedTime * 3.2), m = spaceMats(); m.wall.sel.emissiveIntensity = k; m.col.sel.emissiveIntensity = k; }   // seçili nesne hafifçe "nefes alır"
   });
   const busy = !!tool || !!move || !!grab;
   useEffect(() => {
@@ -3791,14 +3791,15 @@ export const SpaceLayer: React.FC = () => {
   // Plan: zemine basan kütlelerin (duvar + kolon) birleşik dış hattı — duvar–kolon, kolon–kolon arasında dikiş yok. Kiriş kesikli.
   const strokes = useMemo(() => {
     if (!top) return null;
+    const plain = (id: string) => { const l = lookOf(id); return l === 'base' || (l === 'sel' && !wire); };   // seçili: ortak kontur
     const by: Record<'base' | 'accent' | 'beam' | 'beamSel', [number, number, number][]> = { base: [], accent: [], beam: [], beamSel: [] };
-    for (const l of planLines(atCut(vmasses.filter(m => m.kind !== 'beam')))) by[lookOf(l.id) === 'base' ? 'base' : 'accent'].push(a3(l.a, l.z + 1.5), a3(l.b, l.z + 1.5));
+    for (const l of planLines(atCut(vmasses.filter(m => m.kind !== 'beam')))) by[plain(l.id) ? 'base' : 'accent'].push(a3(l.a, l.z + 1.5), a3(l.b, l.z + 1.5));
     for (const b of [...vBeams, ...(tempBeam ? [tempBeam] : [])]) {
-      const P = beamPoly(b), k = lookOf(b.id) === 'base' ? 'beam' : 'beamSel';
+      const P = beamPoly(b), k = plain(b.id) ? 'beam' : 'beamSel';
       P.forEach((p, i) => by[k].push(a3(p, b.top + 2), a3(P[(i + 1) % 4], b.top + 2)));
     }
     return by;
-  }, [top, vmasses, vBeams, tempBeam, sel, hover, move, grab]);   // eslint-disable-line react-hooks/exhaustive-deps
+  }, [top, wire, vmasses, vBeams, tempBeam, sel, hover, move, grab]);   // eslint-disable-line react-hooks/exhaustive-deps
   // 3B kontur (edgeless): birleşik kütlenin gerçek kenarları — taban, üst, kiriş altı, basamaklar ve köşe dikmeleri. Aynı düzlemde devam
   // eden yüzlerdeki dikişler (duvar gönyesi, duvara yaslı / gömülü kolon, yan yana kolonlar, kolona oturan kiriş) çizilmez → tek kütle.
   const outline3d = useMemo(() => {
@@ -3977,7 +3978,7 @@ export const SpaceLayer: React.FC = () => {
         {ghostCol && massMesh(mass('__ghost', 'col', colPoly(ghostCol), 0, ghostCol.h))}
       </group>
       {outline3d && outline3d.length > 0 && <Line points={outline3d} segments color={wire ? WIRE_INK : COL.edge} lineWidth={wire ? 1.15 : 1} renderOrder={4} transparent opacity={wire ? 1 : 0.82} userData={RT_EDGE} />}
-      {!top && [sel, hover].filter((id, i, a): id is string => !!id && cutIds.has(id) && a.indexOf(id) === i).map(id => {
+      {!top && [wire ? sel : null, hover === sel ? null : hover].filter((id, i, a): id is string => !!id && cutIds.has(id) && a.indexOf(id) === i).map(id => {
         const fl = featureLines(vmasses.filter(m => m.id === id)), pts: [number, number, number][] = [], on = id === sel || id === move?.wallId || id === grab?.id;
         for (const [a, b, za, zb] of fl.h) pts.push(a3(a, za), a3(b, zb));
         for (const [p, z0, z1] of fl.v) pts.push(a3(p, z0), a3(p, z1));

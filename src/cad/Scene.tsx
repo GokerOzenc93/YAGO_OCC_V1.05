@@ -31,7 +31,7 @@ import {
 } from './Geometry';
 import { connectorPartInstances, type ConnPartInstance, paintPanelBands, panelBandKey, panelBanding, placementTypeFor, namedFreeRole, panelTypeChoice, edgeKeyRole } from './ConnectorService';
 import {
-  type PlinthPick, type PlinthRegion, type PlinthSet, type PlinthLegFrame, confirmPlinthPick, plinthBoxOf, plinthBoxesOf, plinthCandidates, plinthLegFrames, plinthPickBox,
+  type PlinthPick, type PlinthSet, type PlinthLegFrame, confirmPlinthPick, plinthBoxOf, plinthBoxesOf, plinthCandidates, plinthLegFrames, plinthPickBox,
   plinthRowKey, plinthSetsOf, isPlinthRow, finishPlinthEdit, plinthRegionOf, prismGeometry, bodyFrontAxis, bodyFaces, setBodyFaceRole, bodyFacesByRole,
   plinthLegsOf, applyPlinthFace,
 } from './PlinthService';
@@ -52,7 +52,7 @@ import {
 } from './DrawerService';
 import { HANGER_MAT, bodyHangers, hangerModel } from './HangerService';
 import { type HingeTone, bodyHandles, bodyHinges, bodyLifts, handleMatrix, handleModelMatrix, handleRepMesh, hingeCtxOf, hingeMatrix, hingeMesh, liftInputOf, liftMesh, liftModel, liftModelFrame, liftModelsVersion, onLiftModels } from './HingeService';
-import { ErrorBoundary, FrameDriver, MONO_FONT, UI_FONT, useAutoDispose, useLiveFrames } from './Ui';
+import { ErrorBoundary, FrameDriver, MONO_FONT, UI_FONT, selMarks, useAutoDispose, useLiveFrames, useSelMark } from './Ui';
 import { DimLayer, DraftLayer } from './DraftView';
 import { SpaceLayer } from './Space';
 import { RenderLayer, RenderBadge } from './RenderMode';
@@ -82,8 +82,8 @@ const SELECT_LINE = { /** kalınlık (CSS px) */ module: 5, panel: 4.5, rim: 2 }
 const PANEL_SELECT = {
   tint: '#dd6420', edge: '#b4460f', edgeExtra: 0.8, through: { hoverFill: 0.2, line: '#ea580c', width: 2.2 },
 } as const;
-/** SEÇİLİ MODÜL: tel kafesteki kenar rengi ve kalın çerçevesi; panelsiz gövdenin iç dolgusu. */
-const MODULE_SELECT = { edge: '#b4460f', outline: '#ea580c', width: 2.6, fill: 0.13 } as const;
+/** SEÇİLİ MODÜL: tel kafesteki kenar rengi ve kalın çerçevesi. */
+const MODULE_SELECT = { edge: '#b4460f', outline: '#ea580c', width: 2.6 } as const;
 /** ARKADAKİ SEÇİLİ PANEL (dolu görünüm): önündekilerin üstünden kendi rengi, deseni ve bandıyla görünür; `veil` kadarı öndekilerden kalır (arkada
  *  olduğu anlaşılır). Üç geçiş, hepsi donuk listede (`transparent` değil, özel karışım; tuvalin alfası 1 kalmalı, yoksa sayfanın beyazı sızar): silüetin derinliğini en uzağa at → panelin kendi derinliği → panelin kendisi. Ek doku yok.
  *  Modülün donanımı (kulp, menteşe …) bunlardan SONRA çizilir (`hw`): panelin önünde duran kulp örtülmez. */
@@ -1215,7 +1215,6 @@ function buildSurfaceMeshes(vf: VirtualFace): { geo: THREE.BufferGeometry; edgeG
   return { geo, edgeGeo };
 }
 
-const LEG_COLORS = { selected: '#c2410c' } as const;
 
 export const VirtualFaceOverlay: React.FC<{ shape: any }> = ({ shape }) => {
   const { virtualFaces, setSelectedPanelRow, panelSelectMode } = useStoreFields('virtualFaces', 'setSelectedPanelRow', 'panelSelectMode');
@@ -2137,7 +2136,7 @@ export const ShapeWithTransform: React.FC<{ shape: any; isSelected: boolean; orb
     <Line points={edgePoints} segments color={color} lineWidth={width} transparent={onTop} depthTest={!onTop} depthWrite={depthWrite && !onTop}
       renderOrder={onTop ? XRAY_EDGE.order : 1} raycast={noRaycast} />
   );
-  // MODÜL SEÇİLİ: dolabın ekrandaki dış hattı kalın turuncu (SelOutline); panelsiz gövdenin içi de hafifçe boyanır. Tel kafeste gövdenin çizgileri turuncu.
+  // MODÜL SEÇİLİ: dolabın ekrandaki dış hattı kalın turuncu (SelOutline). Tel kafeste gövdenin çizgileri turuncu.
   const block = isSelected && !shouldShowAsReference && !S.panelSelectMode && !partSelected && !S.raycastMode && !isVolumePickOnThis && !rp && !draftIso && !draftPreview && !unitHost && S.viewMode !== ViewMode.RENDER;
   const accented = shouldShowAsReference;
   const geoUuid = shape.geometry?.uuid || '';
@@ -2192,12 +2191,7 @@ export const ShapeWithTransform: React.FC<{ shape: any; isSelected: boolean; orb
           </>
         )}
 
-        {block && <>
-          {isWireframe && edgePoints && <Line points={edgePoints} segments color={MODULE_SELECT.outline} lineWidth={MODULE_SELECT.width} renderOrder={5} raycast={noRaycast} />}
-          {!hasPanels && <mesh geometry={drawGeometry} raycast={noRaycast} renderOrder={4}>
-            <meshBasicMaterial color={MODULE_SELECT.outline} transparent opacity={MODULE_SELECT.fill} depthWrite={false} side={THREE.DoubleSide} toneMapped={false} />
-          </mesh>}
-        </>}
+        {block && isWireframe && edgePoints && <Line points={edgePoints} segments color={MODULE_SELECT.outline} lineWidth={MODULE_SELECT.width} renderOrder={5} raycast={noRaycast} />}
         {isSelected && S.raycastMode && <FaceRaycastOverlay key={`raycast-${shape.id}-${geoUuid}`} shape={shape} allShapes={S.shapes} />}
         {isSelected && S.volumePickMode && <VolumePickOverlay shape={shape} allShapes={S.shapes} />}
         {isSelected && S.doorPickMode && <DoorPickOverlay shape={shape} />}
@@ -2469,11 +2463,10 @@ function plinthFootGeometries(h: number, d: number) {
   footGeoCache.set(key, out);
   return out;
 }
-function PlinthFoot({ h, d, active, xray, onClick, pickable = true }: { h: number; d: number; active: boolean; xray: boolean; onClick: (e: any) => void; pickable?: boolean }) {
+function PlinthFoot({ h, d, xray, onClick, pickable = true }: { h: number; d: number; xray: boolean; onClick: (e: any) => void; pickable?: boolean }) {
   const g = useMemo(() => plinthFootGeometries(h, d), [h, d]);
   const mat = (color: string, rough = 0.62) => (
-    <meshStandardMaterial color={color} metalness={0.05} roughness={rough} transparent={xray} opacity={xray ? 0.35 : 1}
-      emissive={active ? LEG_COLORS.selected : '#000000'} emissiveIntensity={active ? 0.45 : 0} />
+    <meshStandardMaterial color={color} metalness={0.05} roughness={rough} transparent={xray} opacity={xray ? 0.35 : 1} />
   );
   const ev = pickable ? { onClick, onPointerOver: (e: any) => { e.stopPropagation(); hoverCursor(true); }, onPointerOut: () => hoverCursor(false) }
     : { raycast: noRaycast };
@@ -2493,10 +2486,12 @@ function PlinthFoot({ h, d, active, xray, onClick, pickable = true }: { h: numbe
   );
 }
 
-/** Setler (gövde-yerel çerçevede): plastik baza ayakları; tık satırı seçer; seçili sette set hacmi (raf/dikme seçimi gibi) + oklar. */
+/** Seçilince içindekiler ortak konturla çevrilen grup. */
+const MarkedGroup: React.FC<{ on: boolean; children: React.ReactNode }> = ({ on, children }) => <group ref={useSelMark(on)}>{children}</group>;
+/** Setler (gövde-yerel çerçevede): plastik baza ayakları; tık satırı seçer, seçili setin ayakları konturlanır. Bölge yalnız hacim düzenlemede (PlinthEditOverlay). */
 export const PlinthSets: React.FC<{ shape: any }> = ({ shape }) => {
-  const { plinthSets, selectedPanelRow, setSelectedPanelRow, viewMode, shapes, faceExtrudeMode, faceExtrudePlinthId, raycastMode, legPresets, legModels, accessoryModels } =
-    useStoreFields('plinthSets', 'selectedPanelRow', 'setSelectedPanelRow', 'viewMode', 'shapes', 'faceExtrudeMode', 'faceExtrudePlinthId', 'raycastMode',
+  const { plinthSets, selectedPanelRow, setSelectedPanelRow, viewMode, shapes, raycastMode, legPresets, legModels, accessoryModels } =
+    useStoreFields('plinthSets', 'selectedPanelRow', 'setSelectedPanelRow', 'viewMode', 'shapes', 'raycastMode',
       'legPresets', 'legModels', 'accessoryModels');
   const sets = useMemo(() => plinthSetsOf(shape.id, plinthSets), [plinthSets, shape.id]);
   // Etkin bölge: taban zeminde, üst bağlı alt panelden (canlı), şekil gövde + erken yanlardan (L / çentik) — ayaklar bölgenin içinde.
@@ -2518,16 +2513,14 @@ export const PlinthSets: React.FC<{ shape: any }> = ({ shape }) => {
         // Model, Ø ve delikler seçili AYAKTAN, düzen DİZİLİMDEN; kütüphanede ayak yoksa yerleşik ayak.
         const L = legsOf[k];
         return (
-          <group key={set.id}>
+          <MarkedGroup key={set.id} on={active}>
             {frames[k].map((p, i) => (
               <group key={i} matrixAutoUpdate={false} matrix={legFrameMatrix(p, y0)}>
                 {/* Panel yerleştirme kipinde ayaklar tıklamayı ALMAZ: ışın gövdenin yüz seçimine gider (setin üstü orada aday) */}
-                <LegFoot legModelId={L.legModelId} h={h} d={L.diameter} active={active} xray={xray} onClick={click} pickable={!raycastMode} />
+                <LegFoot legModelId={L.legModelId} h={h} d={L.diameter} xray={xray} onClick={click} pickable={!raycastMode} />
               </group>
             ))}
-            {/* Hacim düzenlemede (Volume) bölge ve yüz seçimi PlinthEditOverlay'de çizilir */}
-            {active && !(faceExtrudeMode && faceExtrudePlinthId === set.id) && <PlinthVolume region={regions[k]} />}
-          </group>
+          </MarkedGroup>
         );
       })}
     </>
@@ -2543,20 +2536,19 @@ const REP_FOOT: Record<LegTone, { color: string; rough: number; metal: number }>
 };
 /** SETİN AYAĞI: seçili ayak kaydına göre — temsili ayak (AccessoryService.legRepParts; pimleri paneldeki deliklere girer) ya da kendi modeli
  *  (ImportedFoot). Kayıt yoksa yerleşik ayak. */
-export function LegFoot({ legModelId, h, d, active, xray, onClick, pickable = true }: Parameters<typeof PlinthFoot>[0] & { legModelId: string | null | undefined }) {
+export function LegFoot({ legModelId, h, d, xray, onClick, pickable = true }: Parameters<typeof PlinthFoot>[0] & { legModelId: string | null | undefined }) {
   const { legModels } = useStoreFields('legModels');
   const leg = legModelId ? legModels.find(x => x.id === legModelId) : undefined;
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const parts = useMemo(() => (leg && legKindOf(leg) === 'rep' ? legRepParts(leg.rep, h, leg.panelHoles) : null), [leg?.rep, leg?.panelHoles, leg?.kind, h]);
-  if (!leg) return <PlinthFoot h={h} d={d} active={active} xray={xray} onClick={onClick} pickable={pickable} />;
-  if (!parts) return <ImportedFoot legModelId={leg.id} h={h} d={d} active={active} xray={xray} onClick={onClick} pickable={pickable} />;
+  if (!leg) return <PlinthFoot h={h} d={d} xray={xray} onClick={onClick} pickable={pickable} />;
+  if (!parts) return <ImportedFoot legModelId={leg.id} h={h} d={d} xray={xray} onClick={onClick} pickable={pickable} />;
   const ev = pickable ? { onClick, onPointerOver: (e: Parameters<typeof onClick>[0]) => { e.stopPropagation(); hoverCursor(true); }, onPointerOut: () => hoverCursor(false) } : { raycast: noRaycast };
   return (
     <group>
       {parts.map(p => (
         <mesh key={p.tone} geometry={p.geo} castShadow={p.tone !== 'pin'} receiveShadow {...(p.tone === 'pin' ? { raycast: noRaycast } : ev)}>
-          <meshStandardMaterial color={REP_FOOT[p.tone].color} metalness={REP_FOOT[p.tone].metal} roughness={REP_FOOT[p.tone].rough} side={THREE.DoubleSide} transparent={xray} opacity={xray ? 0.35 : 1}
-            emissive={active ? LEG_COLORS.selected : '#000000'} emissiveIntensity={active ? 0.45 : 0} />
+          <meshStandardMaterial color={REP_FOOT[p.tone].color} metalness={REP_FOOT[p.tone].metal} roughness={REP_FOOT[p.tone].rough} side={THREE.DoubleSide} transparent={xray} opacity={xray ? 0.35 : 1} />
         </mesh>
       ))}
     </group>
@@ -2645,12 +2637,12 @@ function ConnInstances({ b, xray }: { b: ConnBatch; xray: boolean }) {
     </instancedMesh>
   );
 }
-export function ImportedFoot({ legModelId, h, d, active, xray, onClick, pickable = true }: {
-  legModelId: string; h: number; d: number; active: boolean; xray: boolean; onClick: (e: any) => void; pickable?: boolean;
+export function ImportedFoot({ legModelId, h, d, xray, onClick, pickable = true }: {
+  legModelId: string; h: number; d: number; xray: boolean; onClick: (e: any) => void; pickable?: boolean;
 }) {
   const parts = useLegAssembly(legModelId, h);
   const { accessoryLayers } = useStoreFields('accessoryLayers');   // katman rengi değişince parçalar yeniden boyanır
-  if (!parts) return <PlinthFoot h={h} d={d} active={active} xray={xray} onClick={onClick} pickable={pickable} />;
+  if (!parts) return <PlinthFoot h={h} d={d} xray={xray} onClick={onClick} pickable={pickable} />;
   const ev = pickable ? { onClick, onPointerOver: (e: any) => { e.stopPropagation(); hoverCursor(true); }, onPointerOut: () => hoverCursor(false) }
     : { raycast: noRaycast };
   // Parça rengi KATMANINDAN (Aksesuar › Layers); katmansız parça rolüne göre eski renk.
@@ -2659,8 +2651,7 @@ export function ImportedFoot({ legModelId, h, d, active, xray, onClick, pickable
     <group>
       {parts.map((p, i) => (
         <mesh key={`${p.modelId}-${i}`} geometry={p.geo} position={[p.x, p.y, p.z]} scale={[p.scaleX, p.scaleY, p.scaleZ]} castShadow receiveShadow {...ev}>
-          <meshStandardMaterial color={colorOf(p)} metalness={0.05} roughness={0.6} transparent={xray} opacity={xray ? 0.35 : 1}
-            emissive={active ? LEG_COLORS.selected : '#000000'} emissiveIntensity={active ? 0.45 : 0} />
+          <meshStandardMaterial color={colorOf(p)} metalness={0.05} roughness={0.6} transparent={xray} opacity={xray ? 0.35 : 1} />
         </mesh>
       ))}
     </group>
@@ -2719,20 +2710,6 @@ const FaceRoleHighlight: React.FC<{ shape: any; faces: FaceData[]; groups: Copla
     </>
   );
 };
-/** Seçili setin hacmi: raf / dikme seçimiyle aynı dil, bölge prizması (gerçek şekil). */
-function PlinthVolume({ region }: { region: PlinthRegion }) {
-  const { bbox, poly } = region;
-  const m = useMemo(() => { const geo = prismGeometry(poly, bbox.min[1], bbox.max[1]); return { geo, edgePts: edgePointsOf(geo, 1) }; }, [poly, bbox]);
-  useAutoDispose(m.geo);
-  useDisposable(m.geo);
-  return (
-    <>
-      <mesh geometry={m.geo} raycast={noRaycast} renderOrder={6}><FillMat color={PICK_COLORS.selected} opacity={SEL_COLORS.volumeActiveOpacity} /></mesh>
-      {m.edgePts.length >= 2 && <EdgeLines points={m.edgePts} color={PICK_COLORS.selectedEdge} width={SEL_COLORS.edgeWidth} order={7} />}
-    </>
-  );
-}
-
 /* ───────── GÖRÜNÜŞ GİZMOSU (dışa adı `ViewCube` kalır; küp yok) ─────────
    Goker, 15 Ara 2026: "profesyonel CAD gizmosu gibi — ortada sandalye, kimsede olmayan, turuncu–beyaz temamda, animasyonlu". 2. tur (22:20):
    "sandalyenin ZEMİNİNDE çizgiler olsun, bakışları oradan döndürelim: ön / arka / sol / sağ ve güneydoğu gibi çapraz çizgiler; çaprazlara basınca
@@ -5906,7 +5883,7 @@ function splitFocus(scene: THREE.Scene, id: string): void {
   }
 }
 // ── SEÇİM KONTURU ──
-/* Seçili modülün / panelin silüeti önce tek kanallı bir maskeye çizilir (her şeyin önünde sayılır: başka bir dolabın arkasında kalsa da hattı eksiksiz),
+/* Seçili her şeyin (modül, panel; `selMarks`: duvar, kolon, kiriş, kapı, pencere, baza ayağı) silüeti önce tek kanallı bir maskeye çizilir (her şeyin önünde sayılır: başka bir dolabın arkasında kalsa da hattı eksiksiz),
    sonra sahnenin içindeki bir dörtgen maskenin DIŞ kenarına kalın bant (iki yanında ince beyaz) basar. Dörtgen sahnenin parçası olduğu için odak /
    izole geçişlerinde de aynı çalışır; taşıma okları ve ölçüler onun üstünde kalır. Maske yalnız seçim varken durur. Tıklama ve kayıt resmi görmez. */
 const SEL_LAYER = 30, SEL_ORDER = 9, SEL_TAPS = 24;
@@ -5952,9 +5929,13 @@ function meanOf(t: THREE.Texture): THREE.Color {
 }
 let selHue = { sig: '', rgb: SEL_HUES[0].rgb };
 function contrastHue(nodes: THREE.Object3D[], chosen: Set<THREE.Object3D>): THREE.Color {
+  if (useAppStore.getState().viewMode === ViewMode.XRAY) return SEL_HUES[0].rgb;   // X-ray: panel renkleri katman tonu — kontur hep turuncu (Goker, 25 Ara 2026)
   const own: Array<{ color: string; map: THREE.Texture | null; w: number }> = [];
   for (const n of nodes) n.traverse(o => {
-    const m = o as THREE.Mesh, color = (o.userData.plain as { color?: string } | undefined)?.color; if (!m.isMesh || isFatLine(o) || !color) return;
+    const m = o as THREE.Mesh; if (!m.isMesh || isFatLine(o)) return;
+    // Panel: vurgusuz rengi. İşaretli nesne (duvar, kapı, ayak …): malzemesinin rengi. Gövdenin öteki parçaları (donanım) sayılmaz.
+    const tint = (m.material as THREE.MeshLambertMaterial).color as THREE.Color | undefined, color = (o.userData.plain as { color?: string } | undefined)?.color ?? (selMarks.has(n as THREE.Group) && tint ? `#${tint.getHexString()}` : undefined);
+    if (!color) return;
     if (!m.geometry.boundingBox) m.geometry.computeBoundingBox();
     const e = m.geometry.boundingBox!.getSize(new THREE.Vector3()).toArray().sort((a, b) => b - a);
     own.push({ color, map: (m.material as THREE.MeshLambertMaterial).map ?? null, w: e[0] * e[1] * (chosen.has(n) ? 3 : 1) });
@@ -5986,7 +5967,9 @@ function prepareSelection(gl: THREE.WebGLRenderer, scene: THREE.Scene, camera: T
     nodes.set(n.name.slice(6), n);
     if (n.userData.sel === 'module') body = n.name.slice(6); else if (n.userData.sel === 'panel') panels.push(n);
   }
-  const roots = body ? [...moduleIds(body)].flatMap(id => nodes.get(id) ?? []) : panels;
+  const shown = (o: THREE.Object3D) => { let x: THREE.Object3D | null = o; while (x && x !== scene) { if (!x.visible) return false; x = x.parent; } return x === scene; };
+  const marks = [...selMarks].filter(shown);
+  const roots = [...(body ? [...moduleIds(body)].flatMap(id => nodes.get(id) ?? []) : panels), ...marks];
   const u = quad ? (quad.material as THREE.ShaderMaterial).uniforms : null;
   if (!quad || !u || !roots.length) { mask.current?.dispose(); mask.current = null; return () => {}; }
 
@@ -6000,7 +5983,7 @@ function prepareSelection(gl: THREE.WebGLRenderer, scene: THREE.Scene, camera: T
   };
   for (const n of roots) { n.updateWorldMatrix(true, true); if (!entering.has(n.name.slice(6))) walk(n, n); }
   // Kutunun ekrandaki yeri: dörtgen yalnız orayı boyar.
-  const px = gl.getPixelRatio() * (body ? SELECT_LINE.module : SELECT_LINE.panel), sz = gl.getDrawingBufferSize(new THREE.Vector2()), W = Math.max(1, sz.x), H = Math.max(1, sz.y);
+  const px = gl.getPixelRatio() * (body || !panels.length ? SELECT_LINE.module : SELECT_LINE.panel), sz = gl.getDrawingBufferSize(new THREE.Vector2()), W = Math.max(1, sz.x), H = Math.max(1, sz.y);
   camera.updateMatrixWorld();
   const vp = new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse), mvp = new THREE.Matrix4();
   let x0 = 1, y0 = 1, x1 = -1, y1 = -1;
@@ -6029,7 +6012,7 @@ function prepareSelection(gl: THREE.WebGLRenderer, scene: THREE.Scene, camera: T
       gl.setRenderTarget(was); gl.setClearColor(clr, clrA); gl.autoClear = auto;
     }
     const mods = new Set(body ? moduleIds(body) : panels.flatMap(n => [...moduleIds(String(shapeById(n.name.slice(6))?.parameters?.parentShapeId ?? ''))]));
-    u.c.value = contrastHue([...mods].flatMap(id => nodes.get(id) ?? []), new Set(panels));
+    u.c.value = contrastHue([...[...mods].flatMap(id => nodes.get(id) ?? []), ...marks], new Set([...panels, ...marks]));
     u.t.value = T.texture; u.r.value.set(px / W, px / H); u.w.value.set(rim / W, rim / H);
     u.b.value.set(Math.max(-1, x0 - px2 / W), Math.max(-1, y0 - px2 / H), Math.min(1, x1 + px2 / W), Math.min(1, y1 + px2 / H));
     quad.visible = true;

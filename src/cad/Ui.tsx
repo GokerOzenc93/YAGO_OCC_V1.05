@@ -1,5 +1,5 @@
 import iconFiles from 'virtual:yago-icons';
-import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo } from 'react';
 import { ChevronRight, ChevronLeft, Trash2, X, Check } from 'lucide-react';
 import { createPortal } from 'react-dom';
 import { create as createStore } from 'zustand';
@@ -1242,6 +1242,18 @@ export const FrameDriver: React.FC<{ main?: boolean }> = ({ main = false }) => {
 export function useAutoDispose(...xs: Array<{ dispose(): void } | null | undefined | false>): void {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => () => { for (const x of xs) if (x) x.dispose(); }, xs);
+}
+/** SEÇİM KONTURU (Goker, 25 Ara 2026: "duvar, kolon, kiriş, her şey böyle kontur çizgisel seçilsin"): `on` iken grubun içindeki görünen yüzeyler ana sahnede
+ *  ortak konturla çevrilir (Scene.prepareSelection). Paneller ve modüller kendi `userData.sel` işaretiyle gelir. */
+export const selMarks = new Set<THREE.Object3D>();
+export function useSelMark(on: boolean): React.RefObject<THREE.Group> {
+  const ref = useRef<THREE.Group>(null), invalidate = useThree(s => s.invalidate);
+  useLayoutEffect(() => {
+    const g = ref.current; if (!on || !g) return;
+    selMarks.add(g); invalidate();
+    return () => { selMarks.delete(g); invalidate(); };
+  }, [on, invalidate]);
+  return ref;
 }
 /** Sürekli kare isteyen animasyon (nabız, salınım, yankı): bileşen bağlı ve `on` iken o tuval her kare çizilir. */
 export function useLiveFrames(on = true): void {
