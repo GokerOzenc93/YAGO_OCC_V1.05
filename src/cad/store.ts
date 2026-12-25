@@ -152,7 +152,7 @@ export interface DoorPick {
 /** Kapak ağacı: leaf = kapak; split = u / v eksende çocuklar (sizes + n−1 gaps). Çocuklar + aralar = düğüm alanı (bölmek üstü değiştirmez).
  *  Üye sırası = DFS yaprak sırası; double / fold iki üye verir. */
 export type DoorNode =
-  | { id: string; kind: 'leaf'; type: DoorType; leafSplit?: DoorLeafSplit }
+  | { id: string; kind: 'leaf'; type: DoorType; leafSplit?: DoorLeafSplit; /** üst üste bölünürken tip kendiliğinden verildiyse önceki tip (bölme kalkınca geri gelir) */ was?: DoorType }
   | {
     id: string; kind: 'split'; axis: 'u' | 'v'; sizes: GapSpec[]; gaps: number[]; children: DoorNode[];
     /** SPACING: hedef parça ölçüsü (mm); parça sayısı her çözümde alandan türetilir. Sayı elle girilince kalkar. */

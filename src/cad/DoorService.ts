@@ -1,7 +1,7 @@
 import {
   type CavityBox, type DoorAlign, type DoorBond, type DoorBoundRef, type DoorBounds, type DoorEdgeGaps, type DoorGroup, type DoorJointRef,
   type DoorLeafSplit, type DoorNode, type DoorPick, type DoorRect, type DoorType, type GapSpec, type PanelGroup, type Shape, type VirtualFace,
-  panelOfVf, requestRebuild, shapeById, useAppStore,
+  panelOfVf, placementOf, requestRebuild, shapeById, useAppStore,
 } from './store';
 import { type Vec3, genId, round1 } from './Geometry';
 import { clipHalfPlane, panelHasRotation, polyArea } from './Geometry';
@@ -75,6 +75,31 @@ export const doorLeafMembers = (t: DoorType | undefined): 0 | 1 | 2 => (t === 'e
 const keepsTypeOnSplit = (t: DoorType | undefined): t is 'plain' | 'empty' => t === 'plain' || t === 'empty';
 /** Varsayılan tip: sol yarı left, sağ yarı right (çift kapağın doğal menteşeleri). */
 export const defaultDoorType = (c: number, count: number): DoorType => (count >= 2 && c >= count / 2 ? 'right' : 'left');
+
+/** Bu yükseklikten uzun alt dolap boy dolabıdır (CatalogService.autoCode "T" ile aynı sınır). */
+const TALL_FROM = 1500;
+/** ÜST ÜSTE bölünen kapağın kendiliğinden tipi (Goker, 25 Ara 2026): alt dolapta çekmece, üst dolapta kalkar kapak; boy dolabında değişmez. */
+export function stackedDoorType(parent: Shape | undefined): 'drawer' | 'up' | null {
+  if (!parent) return null;
+  if (placementOf(parent) === 'wall') return 'up';
+  const b = bodyLocalBox(parent);
+  return b && b.max[1] - b.min[1] < TALL_FROM ? 'drawer' : null;
+}
+const isHinged = (t: DoorType) => t === 'left' || t === 'right' || t === 'double' || t === 'fold';
+/** Yaprak tiplerini topluca değiştirir; kanat yapısı değişen yaprak `restructured`a yazılır (üyesi yeniden kurulur). */
+function retypeLeaves(tree: DoorNode, gap: number, restructured: Set<string>, next: (l: DoorLeaf) => { type: DoorType; was?: DoorType } | null): DoorNode {
+  let out = tree;
+  for (const l of doorLeaves(tree)) {
+    const n = next(l);
+    if (!n) continue;
+    if (doorLeafAxis(l.type) !== doorLeafAxis(n.type)) restructured.add(l.id);
+    out = replaceDoorNode(out, l.id, () => ({ id: l.id, kind: 'leaf', ...n, ...(doorLeafAxis(n.type) ? { leafSplit: { leaves: [], gap } } : {}) }));
+  }
+  return out;
+}
+/** Yalnız menteşeli kapaklar çevrilir: elle seçilmiş çekmece / kalkar / düşer / sabit / yönsüz / boş olduğu gibi kalır. */
+const autoStacked = (tree: DoorNode, gap: number, restructured: Set<string>, auto: 'drawer' | 'up' | null): DoorNode =>
+  (auto ? retypeLeaves(tree, gap, restructured, l => (isHinged(l.type) ? { type: auto, was: l.type } : null)) : tree);
 
 /** ÖN yüz adayı (PlinthService.bodyFacesByRole(body, 'front')): eksen, yön, köşe kutusu (eksen boyunca = yüz düzlemi). */
 export interface FrontFace { axis: 0 | 1 | 2; side: 1 | -1; bounds: { min: Vec3; max: Vec3 } }
@@ -270,7 +295,7 @@ export interface DoorMemberRect {
 }
 type DoorLeaf = LeafOf<DoorNode>;
 export type DoorNodeSolved =
-  | { id: string; kind: 'leaf'; type: DoorType; leafSplit?: DoorLeafSplit; u0: number; u1: number; v0: number; v1: number; depth: number }
+  | { id: string; kind: 'leaf'; type: DoorType; leafSplit?: DoorLeafSplit; was?: DoorType; u0: number; u1: number; v0: number; v1: number; depth: number }
   | {
     id: string; kind: 'split'; axis: 'u' | 'v'; sizes: GapSpec[]; gaps: number[]; children: DoorNodeSolved[];
     targetSize?: number; refs?: Record<number, DoorJointRef>; u0: number; u1: number; v0: number; v1: number; depth: number;
@@ -312,7 +337,7 @@ export function solveDoorTree(g: DoorLayout, rect: DoorRect = g.rect, targets?: 
   return solveTree(g.tree, r, g.gap, targets, (l, at) => solveDoorLeaf(l, at, g.gap));
 }
 export function solvedToTree(n: DoorNodeSolved): DoorNode {
-  return unsolveTree(n, (l): DoorNode => ({ id: l.id, kind: 'leaf', type: l.type, ...(l.leafSplit ? { leafSplit: l.leafSplit } : {}) }));
+  return unsolveTree(n, (l): DoorNode => ({ id: l.id, kind: 'leaf', type: l.type, ...(l.leafSplit ? { leafSplit: l.leafSplit } : {}), ...(l.was ? { was: l.was } : {}) }));
 }
 // Bağlı derz merkezi levhanın güncel kutusundan ('center' / 'min' / 'max' + yarım derz). Levha yok / dönmüş / kalın → hedefsiz.
 export function doorJointTargets(group: DoorLayout & Pick<DoorGroup, 'axis'>, parent: Shape, shapes: Shape[]): DoorJointTargets {
@@ -700,19 +725,33 @@ function rebuildMembers(group: DoorGroup, nextGroup: DoorGroup, restructured: Se
 }
 
 
+/** Düğümün üstünde üst üste bir bölme var mı. */
+const stackedAbove = (tree: DoorNode, id: string): boolean =>
+  tree.kind === 'split' && tree.id !== id && tree.children.some(c => !!findDoorNode(c, id) && (tree.axis === 'v' || stackedAbove(c, id)));
+
 // Yaprak → split; aynı eksende çocuk ekle / çıkar, öbür eksende sarılır. Üst ölçüler değişmez. Döner: sonuç düğüm id'si ya da null.
 export function setDoorNodeSplit(groupId: string, nodeId: string, axis: 'u' | 'v', count: number, opts: { keepTargetSize?: boolean } = {}): string | null {
   const group = groupById(groupId);
   const node = group ? findDoorNode(group.tree, nodeId) : null;
   if (!group || !node || !Number.isFinite(count)) return null;
   const n = Math.max(1, Math.min(MAX_DOOR_SPLIT, Math.round(count)));
-  // Yan yana yeni kapaklar sırasına göre menteşe alır; üst üste olanlar bölünen kapağın tipini (yoksa 'left').
+  // Yan yana yeni kapaklar sırasına göre menteşe alır; üst üste olanlar bölünen kapağın tipini. Var olan sıraya eklenen parça sondaki
+  // çekmece / kalkar gibi olur (yoksa 'left'): eski projede kapak sırasına kendiliğinden çekmece girmez.
+  const last = node.kind === 'split' && node.axis === axis ? node.children[node.children.length - 1] : null;
+  const row = axis === 'v' && last?.kind === 'leaf' && (last.type === 'drawer' || last.type === 'up') ? last : null;
   const leaves = (k: number, from: number, total: number, base: LeafOf<DoorNode> | null): DoorNode[] => {
-    const baseType: DoorType = base && !doorLeafAxis(base.type) ? base.type : 'left';
+    const baseType: DoorType = base && !doorLeafAxis(base.type) ? base.type : row?.type ?? 'left';
     return Array.from({ length: k }, (_, i) => makeDoorLeaf(axis === 'u' && !keepsTypeOnSplit(base?.type) ? defaultDoorType(from + i, total) : baseType));
   };
   const r = resplitNode(node, axis, n, group.gap, !!opts.keepTargetSize, { prefix: 'ds', clone: cloneDoorNode, leaves });
-  if (r.repl) rebuildMembers(group, { ...group, tree: replaceDoorNode(group.tree, node.id, () => r.repl!) }, r.restructured!);
+  if (!r.repl) return r.id;
+  let repl = r.repl;
+  if (axis === 'v') {
+    // `last` yoksa sıra YENİ kuruluyor → otomatik tip; tek parçaya dönülüyorsa (üstte başka sıra yoksa) önceki tip geri gelir.
+    if (n > 1 && !last) repl = autoStacked(repl, group.gap, r.restructured!, stackedDoorType(shapeById(group.shapeId)));
+    else if (n <= 1 && !stackedAbove(group.tree, node.id)) repl = retypeLeaves(repl, group.gap, r.restructured!, l => (l.was ? { type: l.was } : null));
+  }
+  rebuildMembers(group, { ...group, tree: replaceDoorNode(group.tree, node.id, () => repl) }, r.restructured!);
   return r.id;
 }
 
@@ -737,8 +776,9 @@ export function splitDoorAtPanel(groupId: string, vfId: string): string[] {
       id: genId('ds'), kind: 'split', axis, sizes: [], gaps: [g], refs: { 0: { vfId, align: 'center' } },
       children: axis === 'u' && !keepsTypeOnSplit(lt) ? [makeDoorLeaf('left'), makeDoorLeaf('right')] : [makeDoorLeaf(baseType), makeDoorLeaf(baseType)],
     };
-    tree = replaceDoorNode(tree, leaf.id, () => split);
-    ids.push(split.id); restructured.add(leaf.id);
+    restructured.add(leaf.id);
+    tree = replaceDoorNode(tree, leaf.id, () => (axis === 'v' ? autoStacked(split, g, restructured, stackedDoorType(parent)) : split));
+    ids.push(split.id);
   }
   rebuildMembers(group, { ...group, tree }, restructured);
   return ids;
@@ -799,14 +839,14 @@ export async function setDoorLeafTypes(groupId: string, leafIds: string[], type:
   let changed = false;
   for (const id of leafIds) {
     const node = findDoorNode(tree, id);
-    if (!node || node.kind !== 'leaf' || node.type === type) continue;
-    changed = true;
+    if (!node || node.kind !== 'leaf' || (node.type === type && !node.was)) continue;
+    changed = true;   // elle seçilen tip kalıcıdır: otomatik tipin geri dönüş kaydı (`was`) silinir
     const structural = doorLeafMembers(node.type) !== doorLeafMembers(type) || doorLeafAxis(node.type) !== doorLeafAxis(type);
     if (structural) restructured.add(id);
     const leafSplit = (old: DoorNode) => (doorLeafAxis(type)
       ? (structural ? { leafSplit: { leaves: [], gap: (old as any).leafSplit?.gap ?? group.gap } } : {})
       : { leafSplit: undefined });
-    tree = replaceDoorNode(tree, id, old => ({ ...old, type, ...leafSplit(old) } as DoorNode));
+    tree = replaceDoorNode(tree, id, old => ({ ...old, type, was: undefined, ...leafSplit(old) } as DoorNode));
   }
   if (!changed) return;
   if (!restructured.size) {
