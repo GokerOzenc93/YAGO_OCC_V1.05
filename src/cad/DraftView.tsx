@@ -38,8 +38,8 @@ const LIFT = 0.3;        // mm — çizgiler yüzeyle çakışıp titremesin
 const overViewCube = (el: HTMLElement, e: MouseEvent) => { const r = el.getBoundingClientRect(); return Math.hypot(e.clientX - (r.right - 125), e.clientY - (r.bottom - 155)) < 80; };
 const PICK_PX = 9;       // seçim / yakalama açıklığı (piksel)
 /* ÇİZGİ DİLİ (Goker, 26 Ara 2026: "hangi çizgi eski yüzeyden geliyor, hangisi yeni çizilen çizgi karışıyor … kalınlaştır ve ayrı renklendir"):
-   yüzün KENDİ kenarı koyu taş rengi · REFERANS çizgi çok saydam gri (yalnız yakalanır, sonuca girmez) · ÇİZİLEN çizgi mürekkep mavisi ve daha kalın · seçili turuncu · imlecin altındaki yeşil · kırpılacak parça kırmızı. */
-const COL = { face: '#57534e', guide: '#6b7280', ink: '#1d4ed8', sel: '#ea580c', hi: '#0f766e', ghost: '#ea580c', rubber: '#8a8580', del: '#dc2626', track: '#0f766e', axisX: '#b91c1c', axisY: '#15803d', hover: '#c2410c', result: '#0f766e' };
+   yüzün KENDİ kenarı KIRMIZI (Goker, 26 Ara 2026: "face edge rengi farklı olsun, gri değil kırmızı") · REFERANS çizgi çok saydam gri (yalnız yakalanır, sonuca girmez) · ÇİZİLEN çizgi mürekkep mavisi ve daha kalın · seçili turuncu · imlecin altındaki yeşil · kırpılacak parça siyah kesikli (kırmızı kenarın üstünde de okunur). */
+const COL = { face: '#dc2626', floor: '#57534e', guide: '#6b7280', ink: '#1d4ed8', sel: '#ea580c', hi: '#0f766e', ghost: '#ea580c', rubber: '#8a8580', del: '#111827', track: '#0f766e', axisX: '#b91c1c', axisY: '#15803d', hover: '#c2410c', result: '#0f766e' };
 const LW = { guide: 1.7, face: 2.2, ink: 2.8, sel: 3.4, hi: 3.6 };
 const UI_FONT = "'Inter','SF Pro Text',system-ui,sans-serif";
 const MONO_FONT = "'SF Mono','Fira Code','Cascadia Code',monospace";
@@ -1842,7 +1842,7 @@ export const DraftLayer: React.FC = () => {
       })}
       {showUcs && <UcsIcon matrix={activeM} />}
       {standing && (
-        <group position={activeXf.position} quaternion={activeXf.quaternion}><DLine s={FLOOR_LINE} color={COL.face} width={1.2} order={16} depth={false} opacity={0.45} /></group>
+        <group position={activeXf.position} quaternion={activeXf.quaternion}><DLine s={FLOOR_LINE} color={COL.floor} width={1.2} order={16} depth={false} opacity={0.45} /></group>
       )}
       {showUcs && resultEnts.length > 0 && (
         <group position={activeXf.position} quaternion={activeXf.quaternion} scale={activeXf.scale}>
