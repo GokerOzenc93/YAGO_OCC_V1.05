@@ -1294,9 +1294,8 @@ export function findSnap(q: P2, tol: number, shapes: Shape2[], on: Record<SnapKi
 
 // ═════════════════════════════════════════════════ 6. DÜZLEM · DEPO · SÜRÜCÜ ══════════════════════════════════════════
 /** Çizim düzlemi. Yüz düzleminde origin/u/v/n gövdenin (panelde üst gövdenin) YEREL koordinatlarındadır → çizim gövdeyle birlikte taşınır.
- *  `spaceId`: duvar / kolon / kiriş yüzü (o nesnenin yerelinde) · `free`: SERBEST düzlem (zemin, ön ya da yan görünüş — dünya koordinatında). */
-export type FreeKind = 'ground' | 'front' | 'side';
-export interface DraftPlane { id: string; kind: 'ground' | 'face'; shapeId?: string; spaceId?: string; free?: FreeKind; origin: V3; u: V3; v: V3; n: V3; label: string }
+ *  `spaceId`: duvar / kolon / kiriş yüzü (o nesnenin yerelinde) · `free`: SERBEST (referanssız) düzlem, dünya koordinatında: 'ground' zemin · 'view' bakılan cephe. */
+export interface DraftPlane { id: string; kind: 'ground' | 'face'; shapeId?: string; spaceId?: string; free?: 'ground' | 'view'; origin: V3; u: V3; v: V3; n: V3; label: string }
 /** "Çizim yok" düzlemi: hiçbir yüz / serbest düzlem etkin değil (serbest zemin çizimi `free: 'ground'` düzlemindedir). */
 export const GROUND_PLANE: DraftPlane = { id: 'ground', kind: 'ground', origin: [0, 0, 0], u: [1, 0, 0], v: [0, 0, -1], n: [0, 1, 0], label: 'Ground' };
 
@@ -1415,9 +1414,9 @@ export const setExtraSnap = (s: Shape2[]) => { extraSnap = s; };
 /** Yüz seçimini onaylayan işlev (sahne katmanı kaydolur; Enter ve sağ tık buraya düşer). */
 let planeConfirm: (() => void) | null = null;
 export const setPlaneConfirm = (f: (() => void) | null) => { planeConfirm = f; };
-// Çizim yalnız yüzde yapılır: yüz yokken komut başlatılırsa yüz seçimi açılır (DraftView kaydolur).
-let planeNeeded: (() => void) | null = null;
-export const setPlaneNeeded = (f: (() => void) | null) => { planeNeeded = f; };
+// Yer seçilmeden araç başlatılırsa düzlemi açan / yüz seçimini başlatan işlev (DraftView kaydolur; `draw`: çizim aracı).
+let planeNeeded: ((draw: boolean) => void) | null = null;
+export const setPlaneNeeded = (f: ((draw: boolean) => void) | null) => { planeNeeded = f; };
 export const setTyped = (t: string) => { if (get().typed !== t) set({ typed: t }); };
 export const setPanelOpen = (b: boolean) => set(b ? { panelOpen: true, spaceOpen: false, matOpen: false, catOpen: false, hdlOpen: false, dockLast: 'sketch' } : { panelOpen: false });
 export const setSpaceOpen = (b: boolean) => set(b ? { spaceOpen: true, panelOpen: false, matOpen: false, catOpen: false, hdlOpen: false, dockLast: 'space' } : { spaceOpen: false });
@@ -1626,7 +1625,8 @@ export function startCommand(name: string): boolean {
   if (up === 'REDO') { redo(); return true; }
   const def = COMMANDS.find(c => c.id === up || c.aliases.includes(up));
   if (!def) return false;
-  if (get().activePlane === GROUND_PLANE.id) { say('Pick a face — or the ground / an elevation — to draw on first.'); planeNeeded?.(); return true; }
+  // Yer seçilmemişse DraftView karar verir: çizim aracında düzlemi açar (vurgulu yüz ya da serbest) ve araç sürer; ötekilerde yüz seçtirir.
+  if (get().activePlane === GROUND_PLANE.id) { planeNeeded?.(def.group === 'draw'); if (get().activePlane === GROUND_PLANE.id) return true; }
   cancelCommand();
   curDef = def; undoBase = get().entities;
   set(s => ({ lastCmd: def.id, recent: def.family ? { ...s.recent, [def.family]: def.id } : s.recent, planePick: false }));

@@ -1433,7 +1433,7 @@ const CmdEcho: React.FC<{ on: boolean; prompt: boolean }> = ({ on, prompt }) => 
   const faceCand = useDraft(s => s.planeCandidate?.label ?? null);
   const cmd = dimCmd ?? draftCmd;
   const tt = useTouchText(), promptText = tt(!prompt ? '' : cmd ? cmd.prompt.replace(/^.*? {2}/, '') : !planePick ? ''
-    : faceCand ? `${faceCand} — click its picture or right-click to draw on it · click again for the face behind` : 'Click a face to draw on — or an empty spot on the floor');
+    : faceCand ? `${faceCand} — click its picture or right-click to draw on it · click again for the face behind` : 'Click a face to draw on — or an empty spot to draw freely');
   if (!cmd && !planePick && !text) return null;
   const ink = on ? '#ffffff' : '#44403c', soft = on ? 'rgba(255,255,255,0.7)' : '#9c9590';
   return (
