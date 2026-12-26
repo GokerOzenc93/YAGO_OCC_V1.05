@@ -122,7 +122,8 @@ function cleanPath(p) {
   return s;
 }
 const cleanPrefix = p => { const s = String(p ?? '').replace(/\\/g, '/').replace(/^\/+/, '').trim(); return s ? cleanPath(s) : ''; };
-const likeEsc = s => s.replace(/[\\%_]/g, c => `\\${c}`);
+/** SQL koşulu: yol, bağlanan önekle başlar. LIKE KULLANILMAZ — D1 50 bayttan uzun kalıbı reddeder (iş kimliği tek başına 36), iş silme bu yüzden 500 veriyordu. */
+const PATH_STARTS = `substr(path, 1, length(?)) = ?`;
 const pick = (src, fields) => { const out = {}; for (const [k, max] of fields) if (k in src) out[k] = str(src[k], max); return out; };
 const num = v => { if (v === null || v === undefined || v === '') return null; const n = Number(String(v).replace(',', '.')); return Number.isFinite(n) ? n : null; };
 
@@ -253,8 +254,8 @@ const fileView = (f, scope) => ({ path: f.path, size: f.size, content_type: f.co
 /** LİSTE: ?prefix=kutuphane/&scope=company|default|all  — "all": önce varsayılanlar, firmanın aynı yoldaki dosyası onu örter. */
 async function filesList(url, env, me) {
   const prefix = cleanPrefix(url.searchParams.get('prefix')), scope = url.searchParams.get('scope') || 'company';
-  const q = async (cid, tag) => (await env.DB.prepare(`SELECT path, size, content_type, etag, updated_at FROM files WHERE company_id = ? AND path LIKE ? ESCAPE '\\' ORDER BY path LIMIT 5000`)
-    .bind(cid, `${likeEsc(prefix)}%`).all()).results.map(f => fileView(f, tag));
+  const q = async (cid, tag) => (await env.DB.prepare(`SELECT path, size, content_type, etag, updated_at FROM files WHERE company_id = ? AND ${PATH_STARTS} ORDER BY path LIMIT 5000`)
+    .bind(cid, prefix, prefix).all()).results.map(f => fileView(f, tag));
   // Yago'nun kendi klasörü varsayılanların ta kendisidir.
   if (me.is_admin) return { files: await q(me.company_id, 'default') };
   if (scope === 'company') return { files: await q(me.company_id, 'company') };
@@ -310,7 +311,7 @@ async function fileDelete(url, env, me) {
   const p = url.searchParams.get('path'), pre = url.searchParams.get('prefix');
   let rows;
   if (p) rows = (await env.DB.prepare(`SELECT * FROM files WHERE company_id = ? AND path = ?`).bind(me.company_id, cleanPath(p)).all()).results;
-  else if (pre) { const c = cleanPath(pre); rows = (await env.DB.prepare(`SELECT * FROM files WHERE company_id = ? AND path LIKE ? ESCAPE '\\'`).bind(me.company_id, `${likeEsc(c)}/%`).all()).results; }
+  else if (pre) { const c = `${cleanPath(pre)}/`; rows = (await env.DB.prepare(`SELECT * FROM files WHERE company_id = ? AND ${PATH_STARTS}`).bind(me.company_id, c, c).all()).results; }
   else fail(400, 'path ya da prefix gerekli.');
   const freed = await removeFiles(env, { id: me.company_id, folder: me.folder }, rows);
   const co = await env.DB.prepare(`SELECT quota_bytes, used_bytes FROM companies WHERE id = ?`).bind(me.company_id).first();
@@ -550,7 +551,8 @@ async function jobPatch(req, env, me, id) {
 async function jobDelete(env, me, id) {
   const job = await env.DB.prepare(`SELECT id FROM jobs WHERE id = ? AND company_id = ?`).bind(id, me.company_id).first();
   if (!job) fail(404, 'İş bulunamadı.');
-  const files = (await env.DB.prepare(`SELECT * FROM files WHERE company_id = ? AND (path LIKE ? OR path LIKE ?)`).bind(me.company_id, `cizimler/${id}/%`, `gorseller/isler/${id}.%`).all()).results;
+  const drawings = `cizimler/${id}/`, thumbs = `gorseller/isler/${id}.`;
+  const files = (await env.DB.prepare(`SELECT * FROM files WHERE company_id = ? AND (${PATH_STARTS} OR ${PATH_STARTS})`).bind(me.company_id, drawings, drawings, thumbs, thumbs).all()).results;
   await removeFiles(env, { id: me.company_id, folder: me.folder }, files);
   await env.DB.batch([env.DB.prepare(`DELETE FROM job_events WHERE job_id = ?`).bind(id), env.DB.prepare(`DELETE FROM jobs WHERE id = ?`).bind(id)]);
   return { ok: true };
