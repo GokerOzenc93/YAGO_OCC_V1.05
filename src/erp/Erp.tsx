@@ -10,7 +10,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { create } from 'zustand';
 import {
-  Check, ChevronDown, ChevronRight, UploadCloud, FileText, FolderOpen, HardDrive, History, KeyRound, LayoutDashboard, ListChecks, LogOut, PencilLine, Plus,
+  Check, ChevronDown, ChevronRight, UploadCloud, FileText, FolderOpen, HardDrive, History, KeyRound, LayoutDashboard, ListChecks, LogOut, Menu, PencilLine, Plus,
   RefreshCw, Ruler, Search, ShieldCheck, Trash2, UserPlus, Users, X,
 } from 'lucide-react';
 import {
@@ -180,7 +180,7 @@ const Drawer: React.FC<{ title: string; sub?: string; width?: number; onClose: (
   return (
     <div style={{ position: 'fixed', inset: 0, zIndex: 40, display: 'flex', justifyContent: 'flex-end' }}>
       <div onClick={onClose} className="erp-fade" style={{ position: 'absolute', inset: 0, background: 'rgba(41,37,36,0.28)' }} />
-      <div className="erp-slide" role="dialog" aria-label={title} style={{ position: 'relative', width, maxWidth: '100vw', height: '100%', background: C.panel, borderLeft: `1px solid ${C.line}`, boxShadow: '-18px 0 44px -18px rgba(40,30,20,0.25)', display: 'flex', flexDirection: 'column' }}>
+      <div className="erp-slide" role="dialog" aria-label={title} style={{ position: 'relative', width, maxWidth: '100%', height: '100%', background: C.panel, borderLeft: `1px solid ${C.line}`, boxShadow: '-18px 0 44px -18px rgba(40,30,20,0.25)', display: 'flex', flexDirection: 'column' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '15px 20px', borderBottom: `1px solid ${C.line}` }}>
           <div style={{ minWidth: 0, flex: 1 }}>
             <div style={{ fontSize: 14.5, fontWeight: 650, color: C.text, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{title}</div>
@@ -201,7 +201,7 @@ const Confirm: React.FC<{ title: string; text: React.ReactNode; yes: string; dan
   return (
     <div style={{ position: 'fixed', inset: 0, zIndex: 60, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
       <div onClick={busy ? undefined : onClose} className="erp-fade" style={{ position: 'absolute', inset: 0, background: 'rgba(41,37,36,0.34)' }} />
-      <div role="alertdialog" aria-label={title} className="erp-pop" style={{ position: 'relative', width: 420, maxWidth: 'calc(100vw - 32px)', background: C.panel, border: `1px solid ${C.line}`, borderRadius: 13, boxShadow: '0 24px 60px -16px rgba(40,30,20,0.35)', padding: 20 }}>
+      <div role="alertdialog" aria-label={title} className="erp-pop" style={{ position: 'relative', width: 420, maxWidth: 'calc(100% - 32px)', background: C.panel, border: `1px solid ${C.line}`, borderRadius: 13, boxShadow: '0 24px 60px -16px rgba(40,30,20,0.35)', padding: 20 }}>
         <div style={{ fontSize: 14.5, fontWeight: 650, color: C.text }}>{title}</div>
         <div style={{ fontSize: 12.5, color: C.body, marginTop: 8, lineHeight: 1.55 }}>{text}</div>
         {typeToConfirm && <div style={{ marginTop: 12 }}><In value={typed} onChange={setTyped} placeholder={`Onaylamak için yazın: ${typeToConfirm}`} autoFocus /></div>}
@@ -246,6 +246,8 @@ const ERP_CSS = `
   .erp-btn-ghost:not(:disabled):hover { background: rgba(60,50,40,0.06) !important; }
   .erp-btn-danger:not(:disabled):hover { background: #fdf1ef !important; }
   .erp-row { transition: background .1s; } .erp-row:hover { background: #fbf8f3; }
+  /* Tablo ekrandan genişse satırın düğmeleri sağda sabit durur, hep görünür. */
+  .erp-root tr > :last-child { position: sticky; right: 0; } .erp-row > td:last-child { background: #fff; transition: background .1s; } .erp-row:hover > td:last-child { background: #fbf8f3; }
   .erp-nav-item:hover { background: rgba(60,50,40,0.05); }
   .erp-spin { animation: erp-spin .8s linear infinite; display: inline-block; }
   @keyframes erp-spin { to { transform: rotate(360deg); } }
@@ -255,6 +257,14 @@ const ERP_CSS = `
   @media (prefers-reduced-motion: reduce) { .erp-fade, .erp-slide, .erp-pop { animation: none; } }
 `;
 
+/* KÜÇÜK EKRAN (8" tablet — Goker, 26 Ara 2026): ölçek uygulanmış piksel (main.tsx › EKRAN ÖLÇEĞİ). `tight` yatay tablet: iş listesinde küçük resim
+   çekilir · `narrow` dikey tablet / telefon: sol menü başlıktaki "Menü" düğmesine girer, listede proje / miktar / termin ad altına iner —
+   "Çizime başla" ve satır düğmeleri yana kaydırmadan hep görünür. */
+const useErpWidth = () => {
+  const [w, setW] = useState(() => window.innerWidth);
+  useEffect(() => { const f = () => setW(window.innerWidth); window.addEventListener('resize', f); return () => window.removeEventListener('resize', f); }, []);
+  return { tight: w < 1200, narrow: w < 900, phone: w < 600 };
+};
 /* ═════════════════════════════════════════════ BAŞLIK (CAD'deki Yago şeridi) ═════════════════════════════════════════════ */
 const VLine = () => <div style={{ width: 1, height: 20, background: 'rgba(60,50,40,0.18)', flexShrink: 0 }} />;
 const Crumb: React.FC<{ label: string; value: string; color: string }> = ({ label, value, color }) => (
@@ -264,13 +274,14 @@ const Crumb: React.FC<{ label: string; value: string; color: string }> = ({ labe
     <span style={{ fontSize: 12.5, fontWeight: 600, letterSpacing: '-0.005em', color, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{value}</span>
   </div>
 );
-export const YagoHeader: React.FC<{ crumbs?: Array<[string, string]>; children?: React.ReactNode }> = ({ crumbs = [], children }) => {
-  const company = useSession(s => s.company);
+export const YagoHeader: React.FC<{ crumbs?: Array<[string, string]>; /** dar ekranda logodan sonra (Menü düğmesi) */ lead?: React.ReactNode; children?: React.ReactNode }> = ({ crumbs = [], lead, children }) => {
+  const company = useSession(s => s.company), { narrow, phone } = useErpWidth();
   return (
     <div style={{ position: 'relative', display: 'flex', alignItems: 'center', height: 54, padding: '0 18px', background: '#fdfcfa', borderBottom: '1px solid #e4dfd7', boxShadow: '0 1px 0 rgba(255,255,255,0.5)', gap: 12, flexShrink: 0, fontFamily: FONT }}>
       <img src="/yago_logo.png" alt="YAGO" style={{ height: 26, width: 'auto', objectFit: 'contain', flexShrink: 0 }} />
-      {company && <><VLine /><Crumb label="Company" value={company.name} color="#d9540a" /></>}
-      {crumbs.map(([l, v]) => <React.Fragment key={l}><VLine /><Crumb label={l} value={v} color="#292524" /></React.Fragment>)}
+      {lead}
+      {company && !narrow && <><VLine /><Crumb label="Company" value={company.name} color="#d9540a" /></>}
+      {!phone && crumbs.map(([l, v]) => <React.Fragment key={l}><VLine /><Crumb label={l} value={v} color="#292524" /></React.Fragment>)}
       <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 10, flexShrink: 0 }}>{children}</div>
     </div>
   );
@@ -291,9 +302,9 @@ export const Login: React.FC = () => {
     catch (x) { setErr(errText(x)); setBusy(false); }
   };
   return (
-    <div className="erp-root" lang="tr" style={{ minHeight: '100vh', display: 'flex', flexDirection: 'column', background: `radial-gradient(1200px 600px at 50% -10%, #fffdf9 0%, ${C.page} 60%)`, color: C.text }}>
+    <div className="erp-root" lang="tr" style={{ height: '100%', overflowY: 'auto', display: 'flex', flexDirection: 'column', background: `radial-gradient(1200px 600px at 50% -10%, #fffdf9 0%, ${C.page} 60%)`, color: C.text }}>
       <style>{ERP_CSS}</style>
-      <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 24 }}>
+      <div style={{ flex: '1 0 auto', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 24 }}>
         <form onSubmit={submit} className="erp-pop" style={{ width: 380, maxWidth: '100%', background: C.panel, border: `1px solid ${C.line}`, borderRadius: 16, padding: '30px 30px 26px', boxShadow: '0 30px 70px -30px rgba(60,45,30,0.35),0 2px 6px rgba(60,45,30,0.05)' }}>
           <img src="/yago_logo.png" alt="YAGO" style={{ height: 34, display: 'block', marginBottom: 22 }} />
           <div style={{ fontSize: 17, fontWeight: 650, letterSpacing: '-0.01em' }}>{needsSetup ? 'İlk kurulum' : 'Hesabınıza giriş yapın'}</div>
@@ -650,6 +661,7 @@ const JobDetail: React.FC<{ jobId: string; onClose: () => void; onOpen: (j: Job)
 };
 const MainList: React.FC<{ autoNew?: boolean; onOpenJob: (j: Job) => void }> = ({ autoNew, onOpenJob }) => {
   const go = useErp(s => s.go);
+  const { tight, narrow } = useErpWidth();
   const { data, loading, error, reload } = useLoad(() => api<{ jobs: Job[] }>('/jobs'));
   // Başka bilgisayardan silinmiş işlerin bu tarayıcıdaki hazır sahneleri de kalkar.
   useEffect(() => { if (data) void openCache.keepOnly(data.jobs.map(j => j.id)); }, [data]);
@@ -690,18 +702,18 @@ const MainList: React.FC<{ autoNew?: boolean; onOpenJob: (j: Job) => void }> = (
         text={jobs.length ? undefined : 'İlk işinizi ekleyin: müşteri, proje ve işin adını girin; ardından satırdan çizim ekranına geçin.'}
         action={!jobs.length && <Btn tone="primary" icon={<Plus size={14} />} onClick={() => setEdit('new')}>Yeni iş</Btn>} /> : (
         <div style={{ overflowX: 'auto' }}>
-          <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: 940 }}>
-            <thead><tr><th style={{ ...TH, width: 44 }}>No</th><th style={{ ...TH, width: 78 }} /><th style={TH}>İşin adı</th><th style={TH}>Müşteri</th><th style={TH}>Proje</th><th style={{ ...TH, textAlign: 'right' }}>Miktar</th><th style={TH}>Süreç</th><th style={TH}>Termin</th><th style={TH}>Çizim</th><th style={TH} /></tr></thead>
+          <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: tight ? undefined : 940 }}>
+            <thead><tr><th style={{ ...TH, width: 44 }}>No</th>{!tight && <th style={{ ...TH, width: 78 }} />}<th style={TH}>İşin adı</th><th style={TH}>Müşteri</th>{!narrow && <><th style={TH}>Proje</th><th style={{ ...TH, textAlign: 'right' }}>Miktar</th></>}<th style={TH}>Süreç</th>{!narrow && <th style={TH}>Termin</th>}<th style={TH}>Çizim</th><th style={TH} /></tr></thead>
             <tbody>{list.map(j => { const late = !!j.due_date && j.status !== 'teslim' && j.status !== 'iptal' && new Date(`${j.due_date}T23:59:59`).getTime() < Date.now(); return (
               <tr key={j.id} className="erp-row" style={{ cursor: 'pointer' }} onClick={() => setDetail(j.id)}>
                 <td style={{ ...TD, color: C.mute, fontVariantNumeric: 'tabular-nums' }}>{j.no}</td>
-                <td style={{ ...TD, paddingRight: 0 }}><Thumb job={j} size={40} /></td>
-                <td style={{ ...TD, fontWeight: 600, color: C.text }}>{j.name}</td>
-                <td style={TD}>{j.customer_name ?? '—'}</td>
-                <td style={TD}>{j.project_name ?? <span style={{ color: C.faint }}>—</span>}</td>
-                <td style={{ ...TD, textAlign: 'right', whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}>{fmtNum(j.quantity)} <span style={{ color: C.faint }}>{j.unit}</span></td>
+                {!tight && <td style={{ ...TD, paddingRight: 0 }}><Thumb job={j} size={40} /></td>}
+                <td style={{ ...TD, fontWeight: 600, color: C.text }}>{j.name}{narrow && <div style={{ fontSize: 11.5, fontWeight: 400, color: late ? C.bad : C.mute, marginTop: 1 }}>{fmtNum(j.quantity)} {j.unit}{j.due_date ? ` · ${fmtDate(j.due_date)}` : ''}</div>}</td>
+                <td style={TD}>{j.customer_name ?? '—'}{narrow && j.project_name && <div style={{ fontSize: 11.5, color: C.mute, marginTop: 1 }}>{j.project_name}</div>}</td>
+                {!narrow && <><td style={TD}>{j.project_name ?? <span style={{ color: C.faint }}>—</span>}</td>
+                <td style={{ ...TD, textAlign: 'right', whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}>{fmtNum(j.quantity)} <span style={{ color: C.faint }}>{j.unit}</span></td></>}
                 <td style={TD}><StatusPill status={j.status} onChange={s => void setStatus(j, s)} /></td>
-                <td style={{ ...TD, whiteSpace: 'nowrap', color: late ? C.bad : C.body, fontWeight: late ? 600 : 400 }} title={late ? 'Termin geçti' : undefined}>{fmtDate(j.due_date)}</td>
+                {!narrow && <td style={{ ...TD, whiteSpace: 'nowrap', color: late ? C.bad : C.body, fontWeight: late ? 600 : 400 }} title={late ? 'Termin geçti' : undefined}>{fmtDate(j.due_date)}</td>}
                 <td style={{ ...TD, whiteSpace: 'nowrap' }} onClick={e => e.stopPropagation()}>
                   <Btn small tone={j.drawing_path ? 'plain' : 'ghost'} icon={<Ruler size={13} />} onClick={() => onOpenJob(j)} title={j.drawing_path ? `Son kayıt: ${fmtDateTime(j.drawing_at)}` : 'Bu iş için çizime başla'}>{j.drawing_path ? 'Çizimi aç' : 'Çizime başla'}</Btn>
                 </td>
@@ -953,7 +965,7 @@ const AdminCompanies: React.FC<{ autoNew?: boolean }> = ({ autoNew }) => {
     <Card pad={0} style={{ overflow: 'hidden' }}>
       {loading && !data ? <Loading /> : (
         <div style={{ overflowX: 'auto' }}>
-          <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: 900 }}>
+          <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: 840 }}>
             <thead><tr><th style={TH}>Firma</th><th style={TH}>Durum</th><th style={TH}>Kullanıcı</th><th style={{ ...TH, width: 210 }}>Depolama</th><th style={TH}>Lisans bitişi</th><th style={TH}>Son giriş</th><th style={TH} /></tr></thead>
             <tbody>{list.map(c => (
               <tr key={c.id} className="erp-row" style={{ cursor: 'pointer' }} onClick={() => setEdit(c)}>
@@ -1071,7 +1083,8 @@ const StorageChip: React.FC = () => {
 };
 let landed = false;
 export const ErpShell: React.FC<{ onOpenJob: (job: Job) => void }> = ({ onOpenJob }) => {
-  const { page, open, go, toggle } = useErp(), toastMsg = useErp(s => s.toast), admin = isAdmin();
+  const { page, open, go, toggle } = useErp(), toastMsg = useErp(s => s.toast), admin = isAdmin(), { narrow, phone } = useErpWidth(), [navOpen, setNavOpen] = useState(false);
+  useEffect(() => { setNavOpen(false); }, [page, narrow]);
   const groups = NAV.filter(g => !g.admin || admin), [gLabel, pLabel] = pageLabel(page);
   // Yönetim sayfası açıkken yönetici olmayan biri (oturum değişti) ana listeye düşer.
   useEffect(() => { if (!admin && NAV.find(g => g.admin)?.items.some(i => i.key === page)) go('ana-liste'); }, [admin, page, go]);
@@ -1079,11 +1092,12 @@ export const ErpShell: React.FC<{ onOpenJob: (job: Job) => void }> = ({ onOpenJo
   // Yago yöneticisi ilk girişte firmalar sayfasında başlar.
   useEffect(() => { if (admin && !landed) go('firmalar'); landed = true; }, [admin, go]);
   return (
-    <div className="erp-root" lang="tr" style={{ display: 'flex', flexDirection: 'column', height: '100vh', background: C.page, color: C.text, fontFamily: FONT }}>
+    <div className="erp-root" lang="tr" style={{ display: 'flex', flexDirection: 'column', height: '100%', background: C.page, color: C.text, fontFamily: FONT }}>
       <style>{ERP_CSS}</style>
-      <YagoHeader crumbs={[[gLabel, pLabel]]}><StorageChip /><VLine /><UserMenu /></YagoHeader>
-      <div style={{ flex: 1, display: 'flex', minHeight: 0 }}>
-        <nav aria-label="Panel menüsü" style={{ width: 232, flexShrink: 0, background: 'linear-gradient(180deg,#f9f7f2 0%,#f3f0ea 100%)', borderRight: `1px solid ${C.line}`, padding: '12px 10px', overflowY: 'auto' }}>
+      <YagoHeader crumbs={[[gLabel, pLabel]]} lead={narrow && <Btn small tone="plain" icon={<Menu size={14} />} aria-expanded={navOpen} onClick={() => setNavOpen(o => !o)}>Menü</Btn>}>{!phone && <><StorageChip /><VLine /></>}<UserMenu /></YagoHeader>
+      <div style={{ flex: 1, display: 'flex', minHeight: 0, position: 'relative' }}>
+        {narrow && navOpen && <div className="erp-fade" onClick={() => setNavOpen(false)} style={{ position: 'absolute', inset: 0, zIndex: 29, background: 'rgba(41,37,36,0.22)' }} />}
+        <nav aria-label="Panel menüsü" style={{ width: 232, flexShrink: 0, ...(narrow ? { display: navOpen ? 'block' : 'none', position: 'absolute', left: 0, top: 0, bottom: 0, zIndex: 30, boxShadow: '18px 0 44px -18px rgba(40,30,20,0.3)' } as const : null), background: 'linear-gradient(180deg,#f9f7f2 0%,#f3f0ea 100%)', borderRight: `1px solid ${C.line}`, padding: '12px 10px', overflowY: 'auto' }}>
           {groups.map(g => { const isOpen = !!open[g.key] || g.items.some(i => i.key === page); return (
             <div key={g.key} style={{ marginBottom: 4 }}>
               <button type="button" onClick={() => toggle(g.key)} aria-expanded={isOpen} className="erp-nav-item"
@@ -1094,13 +1108,13 @@ export const ErpShell: React.FC<{ onOpenJob: (job: Job) => void }> = ({ onOpenJo
               </button>
               {isOpen && <div style={{ margin: '2px 0 6px 16px', paddingLeft: 9, borderLeft: `1px solid ${C.line}` }}>
                 {g.items.map(i => { const on = i.key === page; return (
-                  <button key={i.key} type="button" onClick={() => go(i.key)} aria-current={on ? 'page' : undefined} className={on ? undefined : 'erp-nav-item'}
+                  <button key={i.key} type="button" onClick={() => { go(i.key); setNavOpen(false); }} aria-current={on ? 'page' : undefined} className={on ? undefined : 'erp-nav-item'}
                     style={{ display: 'block', width: '100%', height: 30, padding: '0 10px', border: 'none', borderRadius: 7, cursor: 'pointer', textAlign: 'left', fontFamily: FONT, fontSize: 12.5,
                       fontWeight: on ? 650 : 450, color: on ? C.accent : C.body, background: on ? C.accentBg : 'transparent', boxShadow: on ? `inset 0 0 0 1px ${C.accentLine}` : 'none' }}>{i.label}</button>); })}
               </div>}
             </div>); })}
         </nav>
-        <main style={{ flex: 1, minWidth: 0, overflowY: 'auto', padding: '22px 26px 40px' }}>
+        <main style={{ flex: 1, minWidth: 0, overflowY: 'auto', padding: narrow ? '18px 14px 32px' : '22px 26px 40px' }}>
           <div style={{ maxWidth: 1280, margin: '0 auto' }}>
             {page === 'ozet' && <Dashboard />}
             {(page === 'musteriler' || page === 'musteri-yeni') && <Customers key={page} autoNew={page === 'musteri-yeni'} />}
@@ -1115,7 +1129,7 @@ export const ErpShell: React.FC<{ onOpenJob: (job: Job) => void }> = ({ onOpenJo
         </main>
       </div>
       {toastMsg && <div role="status" className="erp-pop" style={{ position: 'fixed', left: '50%', bottom: 26, transform: 'translateX(-50%)', zIndex: 80, padding: '9px 15px', borderRadius: 9, fontSize: 12.5, fontWeight: 550,
-        background: toastMsg.tone === 'err' ? '#7f1d1d' : '#292524', color: '#fff', boxShadow: '0 12px 30px -8px rgba(0,0,0,0.4)', maxWidth: 'min(560px, calc(100vw - 40px))' }}>{toastMsg.text}</div>}
+        background: toastMsg.tone === 'err' ? '#7f1d1d' : '#292524', color: '#fff', boxShadow: '0 12px 30px -8px rgba(0,0,0,0.4)', maxWidth: 'min(560px, calc(100% - 40px))' }}>{toastMsg.text}</div>}
     </div>
   );
 };

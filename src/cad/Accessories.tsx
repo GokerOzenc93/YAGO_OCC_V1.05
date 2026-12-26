@@ -7187,7 +7187,7 @@ export function NotchStage({ shape, notch: n, planned, step, sel, onSel, onGap, 
   }) : [];
   return (
     <div ref={box} onContextMenu={e => e.preventDefault()} onClick={stop} className="relative w-full rounded-[9px] overflow-hidden ring-1 ring-[#ddd6cc]" data-notch-stage={step} data-planned={planned ? '' : undefined}
-      style={{ height: 'clamp(130px, calc(100vh - 600px), 300px)' /* seçenek resimleri kısa ekranda da kaydırmadan görünsün */, background: 'linear-gradient(180deg,#fdfcfa 0%,#f1ece3 100%)', overscrollBehavior: 'contain' }}>
+      style={{ height: 'clamp(130px, calc(var(--app-h, 100vh) - 600px), 300px)' /* seçenek resimleri kısa ekranda da kaydırmadan görünsün */, background: 'linear-gradient(180deg,#fdfcfa 0%,#f1ece3 100%)', overscrollBehavior: 'contain' }}>
       <Canvas flat frameloop="demand" dpr={[1, 2]} camera={{ position: [size, size, size * 1.6], fov: STAGE_FOV, near: 1, far: 60000 }} gl={{ antialias: true, alpha: true }} style={{ touchAction: 'none' }}>
         <FrameDriver />
         <StageRig api={rig} view={view} viewKey={viewKey} R={size} onOrtho={setOrtho} fit={NOTCH_FIT} />

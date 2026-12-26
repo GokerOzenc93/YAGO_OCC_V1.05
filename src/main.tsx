@@ -16,6 +16,92 @@ import { api, bootSession, useLibSync, useSession } from './Cloud';
 import { ErpShell, Login, type Job } from './erp/Erp';
 import './index.css';
 
+/* ───────────────────────────── EKRAN ÖLÇEĞİ ─────────────────────────────
+   Goker, 26 Ara 2026: "8 inç tablete kadar desteklesin; 10,5 inç altına düşünce her şey bir tık daha küçülsün; web sayfasına sığsın".
+   Pencere `FIT_W` × `FIT_H`den küçükse arayüzün TAMAMI (yazı, düğme, panel, sahne) orantılı küçülür — en çok `MIN_SCALE`e kadar. Ondan da darsa
+   düzen değişir (store.useChrome: başlık sadeleşir → telefon kipi; Ui › COMPACT_W: kenar çubuğu incelir).
+   İki yol, aynı sonuç:
+   · DOKUNMATİK  sayfanın düzen genişliği büyütülür (meta viewport) — küçültmeyi tarayıcının kendisi yapar.
+   · ÖTEKİLER    (masaüstü penceresi, Windows tablet, "masaüstü sitesi" kipi) kökte CSS `zoom`. Tarayıcı bu durumda fare / kutu ölçülerini ekran
+                 pikseliyle, stilleri küçültülmüş pikselle verir; ikisi karışmasın diye ölçü okuyan tarayıcı işlevleri TEK YERDE (`readLocal`)
+                 küçültülmüş piksele çevrilir — kodun geri kalanı ölçekten habersizdir, tarayıcının kendi yakınlaştırması gibi davranır.
+   Ölçek 1 iken hiçbir şey değişmez. `--app-w / --app-h`: pencerenin ölçülmüş eni / boyu (stilde 100vw / 100vh yerine). */
+const FIT_W = 1180, FIT_H = 620, MIN_SCALE = 0.84;
+const scaleFor = (w: number, h: number) => { const f = Math.min(w / FIT_W, h / FIT_H); return f >= 1 ? 1 : Math.max(MIN_SCALE, Math.floor(f * 50) / 50); };
+let uiZoom = 1;
+type Getter = (this: unknown) => number;
+const rawGet = (o: object, k: string): Getter => { const g = Object.getOwnPropertyDescriptor(o, k)?.get as Getter | undefined; return g ? () => g.call(o) : () => (o as Record<string, number>)[k]; };
+const rawW = rawGet(window, 'innerWidth'), rawH = rawGet(window, 'innerHeight');
+let localReads = false;
+/** Ölçü okuyan tarayıcı işlevleri ölçekli piksel döndürür (yalnız CSS `zoom` yolunda, ilk gerektiğinde bir kez kurulur). */
+function readLocal(): void {
+  if (localReads) return;
+  localReads = true;
+  const wrap = (o: object, k: string, f: (v: number) => number) => {
+    const d = Object.getOwnPropertyDescriptor(o, k), g = d?.get as Getter | undefined;
+    if (d && g) Object.defineProperty(o, k, { ...d, get(this: unknown) { const v = g.call(this ?? window); return uiZoom === 1 ? v : f(v); } });
+  };
+  const down = (v: number) => v / uiZoom;
+  for (const P of [MouseEvent, PointerEvent, ...(typeof Touch === 'undefined' ? [] : [Touch])])
+    for (const k of ['clientX', 'clientY', 'pageX', 'pageY', 'x', 'y', 'offsetX', 'offsetY', 'layerX', 'layerY', 'movementX', 'movementY']) wrap(P.prototype, k, down);
+  wrap(window, 'innerWidth', v => Math.round(v / uiZoom)); wrap(window, 'innerHeight', v => Math.round(v / uiZoom));
+  wrap(window, 'devicePixelRatio', v => v * uiZoom);
+  const rect = (r: DOMRect) => (uiZoom === 1 ? r : new DOMRect(r.x / uiZoom, r.y / uiZoom, r.width / uiZoom, r.height / uiZoom));
+  for (const P of [Element.prototype, Range.prototype]) { const f = P.getBoundingClientRect; P.getBoundingClientRect = function (this: Element & Range) { return rect(f.call(this)); }; }
+  const at = document.elementFromPoint, all = document.elementsFromPoint;
+  document.elementFromPoint = (x, y) => at.call(document, x * uiZoom, y * uiZoom);
+  document.elementsFromPoint = (x, y) => all.call(document, x * uiZoom, y * uiZoom);
+}
+/** Tarayıcı kök `zoom`unu ölçünlü biçimde mi uyguluyor (kutu ölçüsü ekran pikseliyle mi geliyor)? Değilse ölçek hiç uygulanmaz. */
+const zoomWorks = (() => {
+  let ok: boolean | null = null;
+  return () => {
+    if (ok !== null) return ok;
+    if (!('currentCSSZoom' in Element.prototype)) return (ok = false);
+    const de = document.documentElement, t = document.createElement('div'), old = de.style.zoom;
+    t.style.cssText = 'position:absolute;left:0;top:0;width:100px;height:1px';
+    de.style.zoom = '0.8'; de.appendChild(t); ok = Math.abs(t.getBoundingClientRect().width - 80) < 1; t.remove(); de.style.zoom = old;
+    return ok;
+  };
+})();
+(function fitScreen() {
+  const de = document.documentElement, meta = document.querySelector<HTMLMetaElement>('meta[name="viewport"]'), vv = window.visualViewport;
+  const lock = (width: string, s: number) => `width=${width}, initial-scale=${s}, minimum-scale=${s}, maximum-scale=${s}, user-scalable=no`;
+  let byMeta = !!meta && !!vv && !!window.matchMedia?.('(pointer: coarse)').matches, asked = 0, lastW = 0, check = 0;
+  const typing = () => { const a = document.activeElement; return !!a && /^(INPUT|TEXTAREA)$/.test(a.tagName); };
+  const vars = () => { de.style.setProperty('--app-w', `${window.innerWidth}px`); de.style.setProperty('--app-h', `${window.innerHeight}px`); };
+  const byZoom = () => {
+    const w = rawW.call(window), h = rawH.call(window), z = scaleFor(w, h), s = z < 1 && zoomWorks() ? z : 1;
+    if (s !== 1) readLocal();
+    uiZoom = s; de.style.zoom = s === 1 ? '' : String(s);
+    vars();
+  };
+  const fit = () => {
+    if (!byMeta) { byZoom(); return; }
+    // Cihazın gerçek ölçüsü: görünen en × sayfanın o anki ölçeği. Ekran klavyesi açılınca (en aynı, boy kısa) ölçek değişmez.
+    const k = vv!.scale || 1, w = Math.round(vv!.width * k), h = Math.round(window.innerHeight * k);
+    if (!(w === lastW && typing())) {
+      lastW = w;
+      const z = scaleFor(w, h), want = z === 1 ? 0 : Math.round(w / z);
+      if (want !== asked) {
+        asked = want;
+        meta!.content = want ? lock(String(want), z) : lock('device-width', 1);
+        window.clearTimeout(check);
+        // Tarayıcı bu isteği dinlemediyse (masaüstü sitesi kipi) öteki yola geçilir.
+        if (want) check = window.setTimeout(() => { if (Math.abs(window.innerWidth - want) <= want * 0.04) return; byMeta = false; meta!.content = lock('device-width', 1); byZoom(); window.dispatchEvent(new Event('resize')); }, 600);
+      }
+    }
+    vars();
+  };
+  fit();
+  // Bütün `resize` dinleyicilerinden ÖNCE çalışır (ilk kaydolan): onlar yeni ölçeği okur.
+  window.addEventListener('resize', fit);
+  // Sayfa hiçbir nedenle kaymış kalmasın (gizli taşmaya odaklanma, tablette klavyenin kapanması).
+  const home = () => { if (window.scrollX || window.scrollY) window.scrollTo(0, 0); for (const el of [document.body, document.getElementById('root')]) if (el && (el.scrollTop || el.scrollLeft)) el.scrollTo(0, 0); };
+  document.addEventListener('scroll', e => { if (!typing() && (e.target === document || e.target === document.body || (e.target as HTMLElement).id === 'root')) home(); }, true);
+  document.addEventListener('focusout', () => window.setTimeout(() => { if (!typing()) home(); }, 120));
+})();
+
 // CAD (OpenCascade + 3B sahne) ağırdır: panelden ayrı yüklenir.
 type CadProps = { job: Job; onExit: () => void };
 let cadLoad: Promise<ComponentType<CadProps>> | null = null;
@@ -47,7 +133,7 @@ const ss = {
 };
 
 const Splash = ({ text, action, second }: { text: string; action?: { label: string; run: () => void }; second?: { label: string; run: () => void } }) => (
-  <div style={{ height: '100vh', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 18, background: '#f4f1eb', fontFamily: "'Inter',system-ui,sans-serif" }}>
+  <div style={{ height: '100%', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 18, background: '#f4f1eb', fontFamily: "'Inter',system-ui,sans-serif" }}>
     <img src="/yago_logo.png" alt="YAGO" style={{ height: 38 }} />
     <div style={{ fontSize: 13, color: '#78716c', textAlign: 'center', maxWidth: 380, lineHeight: 1.5 }}>{text}</div>
     {(action || second) && <div style={{ display: 'flex', gap: 8 }}>

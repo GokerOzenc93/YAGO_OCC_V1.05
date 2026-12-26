@@ -2486,7 +2486,7 @@ function NotchEndBlock({ e, at, onThrough, onExt, onPeek }: {
               onPointerEnter={ev => { if (ev.pointerType === 'mouse') onPeek(v); }} onPointerLeave={() => onPeek(null)}
               title={v ? `The notch panel passes the ${at} panel of the cabinet` : `The notch panel stops at the ${at} panel of the cabinet`}
               className={`relative min-w-0 rounded-[8px] px-1 pt-1 pb-1 flex flex-col items-center gap-0.5 transition-[box-shadow,background-color] duration-150 ${on ? 'bg-[#fff7f0] ring-[1.5px] ring-[#ea580c]' : 'bg-white ring-1 ring-[#e3ddd4] hover:ring-[#c4bcb0]'}`}>
-              <span className="block w-full" style={{ height: 'clamp(42px, 8.6vh, 82px)' }}><NotchEndArt at={at} through={v} drop={v ? drop : 0} floor={floor} on={on} /></span>
+              <span className="block w-full" style={{ height: 'clamp(42px, calc(var(--app-h, 100vh) * 0.086), 82px)' }}><NotchEndArt at={at} through={v} drop={v ? drop : 0} floor={floor} on={on} /></span>
               <span className={`max-w-full truncate text-[10.5px] font-semibold ${on ? 'text-[#9a3412]' : 'text-stone-600'}`}>{v ? 'Runs through' : 'In between'}</span>
             </button>
           );

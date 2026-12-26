@@ -7,7 +7,7 @@ import * as THREE from 'three';
 import { useFrame, useThree } from '@react-three/fiber';
 import {
   useStoreFields, shapeById, ViewMode, type Shape, Tool, useAppStore, type SceneToolStatus, type NavEntry, useSidebarNav, navLevelsOf,
-  sidebarNavBack, escapeOwners, CHROME_H, useChrome, PANEL_SLIDE, playPanelEntrance, frameStats, liveFrames, frameKicks, canvasSnapshot, leaveFocus, moduleIds, entryGate, PLACEMENTS, placementOf, setBodyPlacement,
+  sidebarNavBack, escapeOwners, CHROME_H, useChrome, SIDE_TAB_W, PANEL_SLIDE, playPanelEntrance, frameStats, liveFrames, frameKicks, canvasSnapshot, leaveFocus, moduleIds, entryGate, PLACEMENTS, placementOf, setBodyPlacement,
 } from './store';
 import {
   createReplicadBox, convertReplicadToThreeGeometry, type ModParam, type ParamRule, type ParamType,
@@ -1055,7 +1055,7 @@ export const StatusBar: React.FC = () => {
   const cmdGuide = dimCmdGuide ?? sceneExStatus ?? modeGuide;
   const guide = cmdGuide ?? dimIdleGuide;
   const selectedShape = shapeById(selectedShapeId, shapes);
-  const { phone } = useChrome();
+  const { phone, w: winW } = useChrome(), slimBar = winW < 640;   // dar telefon: sayaçlar çekilir, yönerge ve yakalama anahtarı kalır
   const { busy, view } = useBusyView();
   // KOMUTTA: çubuk boydan boya komut renginde (motor meşgulken ilerleme görünümü öne geçer).
   const cmdOn = !view && !!cmdGuide && !cmdGuide.calm;
@@ -1071,12 +1071,11 @@ export const StatusBar: React.FC = () => {
         <span style={READY_DOT} />
         <span style={{ color: '#047857', fontSize: '11px', fontWeight: 540, letterSpacing: '0.04em', textTransform: 'uppercase' }}>Ready</span>
       </div>
-      <VSep />
-      <LabelValue label="Objects" value={shapes.length} mono />
+      {!slimBar && <><VSep /><LabelValue label="Objects" value={shapes.length} mono /></>}
       <VSep />
       <LabelValue label="Selected" value={selectedShape ? `${selectedShape.type} · ${selectedShape.id.slice(0, 8)}` : '—'}
         valueColor={selectedShape ? TOKENS.accentClr : '#b0aaa4'} mono={!!selectedShape} />
-      {selectedShape && (
+      {selectedShape && !phone && (
         <><VSep /><LabelValue label="Position" value={`[${selectedShape.position.map(v => v.toFixed(1)).join(', ')}]`} mono /></>
       )}
       <DraftStatus />
@@ -1495,11 +1494,12 @@ const CapSep: React.FC<{ m?: string }> = ({ m = '0 8px' }) => {
 const VLine: React.FC<{ h?: number; m?: string; o?: number }> = ({ h = 18, m = '0 8px', o = 0.12 }) => <div style={vline(h, o, m)} />;
 /** Düğme grubu içi ayırıcı. */
 const GroupSep = () => <VLine h={16} m="0 2px" o={0.14} />;
-const Breadcrumb: React.FC<{ label: string; value: string; color: string }> = ({ label, value, color }) => (
-  <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontFamily: UI_FONT }}>
+/** `keep`: yer daralınca en son kısalan (iş adı). Uzun ad alt satıra inmez, sonu … olur (tamamı üstüne gelince). */
+const Breadcrumb: React.FC<{ label: string; value: string; color: string; keep?: boolean }> = ({ label, value, color, keep }) => (
+  <div title={value} style={{ display: 'flex', alignItems: 'center', gap: '6px', fontFamily: UI_FONT, minWidth: 0, flex: `0 ${keep ? 1 : 4} auto`, whiteSpace: 'nowrap' }}>
     <span style={{ fontSize: TS.ui, fontWeight: 400, letterSpacing: TS.ls, color: T.textFaint }}>{label}</span>
     <span style={{ fontSize: TS.uiSep, color: T.textWhisper, fontWeight: 300 }}>›</span>
-    <span style={{ fontSize: TS.ui, fontWeight: 600, letterSpacing: TS.lsTight, color }}>{value}</span>
+    <span style={{ fontSize: TS.ui, fontWeight: 600, letterSpacing: TS.lsTight, color, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }}>{value}</span>
   </div>
 );
 
@@ -1558,7 +1558,7 @@ const TOOLBAR_CSS = `
 `;
 /* Üst şeritlerin yüksekliği — sol kenar çubuğu bunların altından başlar (store.useChrome().top). Başlık ve araç satırı grup başlıkları için yüksek. */
 const { header: HEADER_H, menu: MENU_H, tool: TOOL_H } = CHROME_H;
-/* TELEFON KİPİ: bkz. store.useChrome — 760 px'ten dar YA DA 560 px'ten kısa pencere. */
+/* TELEFON KİPİ: bkz. store.useChrome (CHROME_H.phoneW / phoneH). */
 const { phHeader: PH_HEADER_H, phTool: PH_TOOL_H, phStatus: PH_STATUS_H } = CHROME_H;
 /** Telefon kipinde grup yazıları (CapGroup) gizli. */
 const CapHideCtx = React.createContext(false);
@@ -1635,7 +1635,7 @@ export const Toolbar: React.FC<{ onOpenCatalog: () => void }> = ({ onOpenCatalog
     <TBtn icon={icon} label={label} active={dimCmdId === id} onClick={() => { if (dimCmdId === id) cancelDim(); else startDim(id); }} />
   );
   const noSel = !selectedShapeId;
-  const { phone } = useChrome();
+  const { phone, w: winW } = useChrome(), tight = winW < CHROME_H.tightW, snug = winW < 1000;
   const runMenu = (label: string) => {
     const vm = MENU_ACTIONS[label], dc = MENU_COMMANDS[label]; if (vm) s.setViewMode(vm); if (dc) dimRoute(dc);
     if (label === 'Save') void saveProject();
@@ -1652,21 +1652,20 @@ export const Toolbar: React.FC<{ onOpenCatalog: () => void }> = ({ onOpenCatalog
         <div className={phone ? 'tb-scroll' : undefined} style={phone ? { ...HEADER_ROW, height: `${PH_HEADER_H}px`, padding: '0 8px', gap: '8px' } : HEADER_ROW}>
           <img src="/yago_logo.png" alt="YAGO" style={{ height: phone ? '20px' : '26px', width: 'auto', objectFit: 'contain', flexShrink: 0 }} />
           {phone ? <PhoneMenu run={runMenu} /> : <>
+            {!tight && <><VLine h={20} m="0" o={0.18} /><Breadcrumb label="Company" value={companyName} color="#d9540a" /></>}
+            {doc.job?.customer_name && !snug && <><VLine h={20} m="0" o={0.18} /><Breadcrumb label="Customer" value={doc.job.project_name ? `${doc.job.customer_name} · ${doc.job.project_name}` : doc.job.customer_name} color={T.textBody} /></>}
             <VLine h={20} m="0" o={0.18} />
-            <Breadcrumb label="Company" value={companyName} color="#d9540a" />
-            {doc.job?.customer_name && <><VLine h={20} m="0" o={0.18} /><Breadcrumb label="Customer" value={doc.job.project_name ? `${doc.job.customer_name} · ${doc.job.project_name}` : doc.job.customer_name} color={T.textBody} /></>}
-            <VLine h={20} m="0" o={0.18} />
-            <Breadcrumb label="Job" value={docTitle} color={T.textStrong} />
+            <Breadcrumb label="Job" value={docTitle} color={T.textStrong} keep />
             {/* Kayıt durumu: kaydediliyor · kaydedilmemiş değişiklik · son işlem notu. */}
             <span title={doc.savedAt ? `Last saved ${new Date(doc.savedAt).toLocaleString()}` : 'Not saved yet'}
-              style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: '11.5px', letterSpacing: TS.ls, whiteSpace: 'nowrap',
+              style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: '11.5px', letterSpacing: TS.ls, whiteSpace: 'nowrap', flexShrink: 0, maxWidth: 260, overflow: 'hidden', textOverflow: 'ellipsis',
                 color: doc.note?.tone === 'err' ? '#b91c1c' : doc.saving ? T.textMute : doc.note ? '#15803d' : doc.dirty ? '#c2410c' : T.textFaint }}>
               {(doc.saving || doc.dirty || doc.note) && <span style={{ width: 6, height: 6, borderRadius: 99, background: 'currentColor', opacity: doc.saving ? 0.5 : 0.9 }} />}
               {doc.saving ? 'Saving…' : doc.note ? doc.note.text : doc.dirty ? 'Unsaved changes' : doc.savedAt ? 'Saved' : ''}
             </span>
           </>}
           <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0 }}>
-            {!phone && <div style={{ position: 'relative', display: 'flex', alignItems: 'center', marginBottom: '13px' }}>
+            {!phone && !tight && <div style={{ position: 'relative', display: 'flex', alignItems: 'center', marginBottom: '13px' }}>
               <span style={{ position: 'absolute', left: '10px', pointerEvents: 'none', color: '#b0aaa4', display: 'inline-flex' }}>
                 <Icon name="search" size={15} />
               </span>
@@ -1676,7 +1675,7 @@ export const Toolbar: React.FC<{ onOpenCatalog: () => void }> = ({ onOpenCatalog
                 })}
                 onBlur={e => paint(e.currentTarget, { borderColor: T.groupBorder, boxShadow: 'inset 0 1px 2px rgba(0,0,0,0.04)', background: '#f7f6f3' })} />
             </div>}
-            {!phone && <CapSep m="0 6px" />}
+            {!phone && !tight && <CapSep m="0 6px" />}
             <CapGroup label="Select"><SelectModeSeg panel={panelSelectMode} compact={phone} onPick={s.setPanelSelectMode} /></CapGroup>
             <CapSep m="0 4px" />
             <CapGroup label="View">
@@ -1687,9 +1686,8 @@ export const Toolbar: React.FC<{ onOpenCatalog: () => void }> = ({ onOpenCatalog
             {/* Perspektif ↔ ortografik geçişi otomatik (CameraController / __cameraAuto); Ortho (F8) çizim panelinin Drafting aids bölümünde. */}
             <CapSep m="0 4px" />
             <CapGroup label="App">
-              <IconButton icon="settings" title="Settings" />
-              <IconButton icon="help" title="Help" />
-              <GroupSep />
+              {/* Dar telefonda (dikey) çıkış düğmesi ekran dışında kalmasın: Settings / Help "Menu" kartında da var. */}
+              {!(phone && winW < 480) && <><IconButton icon="settings" title="Settings" /><IconButton icon="help" title="Help" /><GroupSep /></>}
               <IconButton icon="exit" title="Back to the panel" tone="exit" onClick={() => doc.exit?.()} />
             </CapGroup>
           </div>
@@ -1701,7 +1699,7 @@ export const Toolbar: React.FC<{ onOpenCatalog: () => void }> = ({ onOpenCatalog
             const on = activeMenu === menu.label;
             return (
               <div key={menu.label} style={{ position: 'relative', height: '100%', zIndex: 1 }}>
-                <button style={menuBtnStyle(on)} onClick={() => setActiveMenu(on ? null : menu.label)}
+                <button style={snug ? { ...menuBtnStyle(on), padding: '0 8px' } : menuBtnStyle(on)} onClick={() => setActiveMenu(on ? null : menu.label)}
                   onMouseEnter={e => {
                     if (activeMenu) setActiveMenu(menu.label);
                     if (!on) paint(e.currentTarget, {
@@ -1860,7 +1858,7 @@ const PhoneMenu: React.FC<{ run: (label: string) => void }> = ({ run }) => {
     </button>
     {open && createPortal(
       <div data-phone-menu="card" className="tb-drop" style={{ ...MENU_DROP, position: 'fixed', left: pos.left, top: pos.top, marginTop: 0, zIndex: 80,
-        width: `min(280px, calc(100vw - ${pos.left + 8}px))`, maxHeight: `calc(100vh - ${pos.top + 12}px)`, overflowY: 'auto', fontFamily: UI_FONT }}>
+        width: `min(280px, calc(var(--app-w, 100vw) - ${pos.left + 8}px))`, maxHeight: `calc(var(--app-h, 100vh) - ${pos.top + 12}px)`, overflowY: 'auto', fontFamily: UI_FONT }}>
         {MENUS.map(m => {
           const on = sec === m.label;
           return (
@@ -1915,7 +1913,7 @@ const SIDEBAR_WIDE = 760 + RAIL_W, SIDEBAR_SCENE_MIN = 380;
    · bir kart / araç / düzenleyici açılınca olağan enine döner; yanında `COVER_MIN`den az sahne kalacaksa ekranı TAM kaplar;
    · sahnede tıklama bekleyen araçta (Panel, Shelf …) sahneye en az `COVER_MIN` bırakır;
    · sağa açılan panel (çekmece · menteşe · iç çekmece sahnesi) varken araç rayı gizlenir, panel kalan ekranı tam kaplar. */
-export const COMPACT_W = 1100;
+export const COMPACT_W = 1200;
 const SIDEBAR_SLIM = 356 + RAIL_W, COVER_MIN = 260, SIDE_PANEL_MIN = 460, SIDE_DOCK_MIN = 480;
 /** Çekmece kasası arayüzü (içinde kasanın sahnesiyle) bu enle açılır. Ekran darsa DARALAN ana sahnedir (yalnız donmuş resmi durur):
  *  arayüz ve kasanın sahnesi küçülmez; ekran bu enden de darsa arayüz ekranın tamamını alır. */
@@ -2485,7 +2483,8 @@ export const Sidebar: React.FC<{ parametersContent: React.ReactNode; assemblyCon
   const opening = useAppStore(st => !!st.tempBodyId && !st.selectedShapeId);   // katalog modülü sahneye kuruluyor
   useEffect(() => { if (drawerWin) { dockSidebar(); setActiveTab('accessories'); } }, [drawerWin, dockSidebar]);
   const railWin = useAppStore(st => st.railEditOpen);
-  const baseW = drawerWin ? Math.max(SIDEBAR_WIDTH, Math.min(DRAWER_DOCK_W, winW))
+  const baseW = drawerWin ? (winW - DRAWER_DOCK_W < COVER_MIN ? winW : DRAWER_DOCK_W)   // yanında işe yaramaz bir şerit kalacaksa ekranı tam kaplar
+   
     : activeTab === 'accessories' && (accCategory === 'rails' || accCategory === 'lifts' || accCategory === 'hangers' || accCategory === 'legs') && railWin ? Math.max(SIDEBAR_WIDTH, Math.min(RAIL_DOCK_W, winW - SIDEBAR_SCENE_MIN))
     : activeTab === 'accessories' && accCategory === 'panelTypes' ? Math.max(SIDEBAR_WIDTH, Math.min(SIDEBAR_WIDE, winW - SIDEBAR_SCENE_MIN)) : SIDEBAR_WIDTH;
   // KÜÇÜK EKRAN (bkz. COMPACT_W)
@@ -2496,11 +2495,11 @@ export const Sidebar: React.FC<{ parametersContent: React.ReactNode; assemblyCon
   const slim = compact && activeTab === 'assembly' && (!selectedShapeId || navSlim) && !sidePanel;
   const railOff = drawerWin || (compact && activeTab === 'assembly' && sidePanel);
   const dockW = !compact ? baseW
-    : slim ? Math.min(SIDEBAR_SLIM, winW)
+    : slim ? Math.min(SIDEBAR_SLIM, winW - SIDE_TAB_W)
     : picking && activeTab === 'assembly' && !sidePanel ? Math.min(baseW, Math.max(SIDEBAR_SLIM, winW - COVER_MIN))
     // sağa açılan panel varken: panele en az SIDE_PANEL_MIN kalsın (çubuk biraz daralır) — ikisi birlikte ekranı tam kaplar
     : sidePanel && activeTab === 'assembly' ? (() => { const w = Math.max(SIDE_DOCK_MIN, Math.min(baseW - RAIL_W, winW - SIDE_PANEL_MIN)); return winW - w < COVER_MIN ? winW : w; })()
-    : winW - baseW < COVER_MIN ? winW : baseW;
+    : winW - baseW < COVER_MIN ? winW - SIDE_TAB_W : baseW;   // tam kaplarken sekmelerin payı kalır: sekmeler kartın sağındaki düğmelerin üstüne binmesin
   const tightTabs = docked && dockW < 500;
   // DAR İÇERİK (telefon dikey): liste satırı sıkışır — Assembly.LIST_CSS `[data-sb-narrow]`
   const narrow = docked && dockW - (railOff ? 0 : RAIL_W) < 380;
@@ -2650,7 +2649,7 @@ export const Sidebar: React.FC<{ parametersContent: React.ReactNode; assemblyCon
       {/* Tek çerçeve, iki görünüm: aynı ağaç yuvası → docked ↔ floating geçişinde içerik yeniden kurulmaz. */}
       {mode !== 'window' && (
         <div ref={sidebarRef} data-yago-dock={docked ? '' : undefined}
-          data-sidebar-root data-sb-slim={slim ? '' : undefined} data-sb-compact={compact ? '' : undefined} data-sb-narrow={narrow ? '' : undefined} data-sb-cover={compact && dockW >= winW ? '' : undefined}
+          data-sidebar-root data-sb-slim={slim ? '' : undefined} data-sb-compact={compact ? '' : undefined} data-sb-narrow={narrow ? '' : undefined} data-sb-cover={compact && dockW >= winW - SIDE_TAB_W ? '' : undefined}
           className="fixed z-40 flex"
           style={docked
             ? { top: `${chrome.top}px`, bottom: `${chrome.bottom}px`, left: 0, width: `${dockW}px`, transform: isVisible ? 'translateX(0)' : `translateX(-${dockW}px)`,

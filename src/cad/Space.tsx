@@ -5,7 +5,7 @@ import { create } from 'zustand';
 import { Line } from '@react-three/drei/core/Line';
 import { Html } from '@react-three/drei/web/Html';
 import { useThree, useFrame } from '@react-three/fiber';
-import { useAppStore, ViewMode, OrthoMode, SnapType, RT_EDGE, kickFrames, useChrome, PANEL_W, SPACE_W, MAT_W, CAT_W, HDL_W, PANEL_SLIDE, playPanelEntrance, type SceneToolStatus, type SketchFeature } from './store';
+import { useAppStore, ViewMode, OrthoMode, SnapType, RT_EDGE, kickFrames, useChrome, PANEL_W, SIDE_TAB_W, SPACE_W, MAT_W, CAT_W, HDL_W, PANEL_SLIDE, playPanelEntrance, type SceneToolStatus, type SketchFeature } from './store';
 import { useDraft, setSpaceOpen, setPanelOpen, setMatOpen, setCatOpen, setHdlOpen, setAids, cancelCommand, commandActive, SNAP_LABEL, type SnapKind } from './Draft';
 import { dimActive } from './Dim';
 import { type PressAt, pressStart, pressStill, sketchFeaturesKey } from './Geometry';
@@ -4512,7 +4512,6 @@ const AngleGlyph: React.FC<{ corner: boolean }> = ({ corner }) => (
    üstüne binmesin; yeri korunur — sahne kımıldamaz). Telefonda yuva ekranı kaplarsa sekmeler ekranın sağ kenarına yaslanır (aynada).
    İleride yeni yan panel eklemek = SIDE_TABS'a bir satır. Çekmece atölyesinde gizli (orada şerit atölyenin parçası). */
 type SideKey = 'edit' | 'space' | 'sketch' | 'materials' | 'catalog' | 'handles';
-const SIDE_TAB_W = 26;
 const SIDE_TABS: { key: SideKey; label: string; title: string; icon: React.ReactNode }[] = [
   { key: 'edit', label: 'Edit', title: 'Parameters, assembly and accessories',
     icon: <><path d="M2.5 4h3.2M8.8 4h4.7M2.5 8h7M12.6 8h.9M2.5 12h1.6M7.2 12h6.3" /><circle cx="7.2" cy="4" r="1.5" /><circle cx="11" cy="8" r="1.5" /><circle cx="5.6" cy="12" r="1.5" /></> },
@@ -4559,7 +4558,9 @@ const SIDE_CSS = `
   .sd-tab.open::before{content:'';position:absolute;left:0;top:24px;bottom:24px;width:2.5px;border-radius:0 3px 3px 0;
     background:linear-gradient(180deg,#fdba74,#f97316 40%,#ea580c);box-shadow:0 0 10px rgba(249,115,22,0.55)}
   .sd-tab:focus-visible{box-shadow:0 0 0 2px rgba(234,88,12,0.35),3px 6px 16px -8px rgba(40,30,20,0.32)}
-  @media (max-height:560px){.sd-tabs{gap:6px;padding:6px 0;box-sizing:border-box}.sd-tab svg{display:none}}
+  /* Kısa ekran (sahne payı sekmeye yetmiyor): önce boşluk ve simge gider, sonra yazı küçülür — sekmeler birbirine binmez, ekrandan taşmaz. */
+  .sd-tabs.short{gap:5px;padding:5px 0;box-sizing:border-box}.sd-tabs.short .sd-tab{min-height:0}.sd-tabs.short .sd-tab svg{display:none}.sd-tabs.short .sd-tab i{bottom:4px}
+  .sd-tabs.mini{gap:3px;padding:3px 0}.sd-tabs.mini .sd-tab span{font-size:8px;letter-spacing:0.06em}
   .sd-tabs.cover .sd-tab{border-left:1px solid rgba(60,50,40,0.13);border-right:none;border-radius:12px 0 0 12px;animation-name:sdTabInR}
   .sd-tabs.cover .sd-tab:hover{transform:translateX(-4px)}
   .sd-tabs.cover .sd-tab.open::before{left:auto;right:0;border-radius:3px 0 0 3px}
@@ -4571,7 +4572,7 @@ export const SideTabs: React.FC = () => {
     || (typeof s.selectedPanelRow === 'string' && s.selectedPanelRow.startsWith('quick-')));
   const space = useDraft(s => s.spaceOpen), sketch = useDraft(s => s.panelOpen), mat = useDraft(s => s.matOpen), cat = useDraft(s => s.catOpen), hdl = useDraft(s => s.hdlOpen);
   const sketchCmd = useDraft(s => !!s.cmd), spaceBusy = useSpace(s => !!s.tool || !!s.move), matBusy = useMats(s => !!s.tool), catBusy = useDraft(s => s.catPlacing);
-  const { bottom: chromeBottom, w: vw } = useChrome();
+  const { bottom: chromeBottom, top: chromeTop, h: vh, w: vw } = useChrome(), room = (vh - chromeTop - chromeBottom) / SIDE_TABS.length;
   const open: SideKey | null = sb > 0 ? 'edit' : space ? 'space' : sketch ? 'sketch' : mat ? 'materials' : cat ? 'catalog' : hdl ? 'handles' : null;
   // Tek yuva: Space / Sketch / Materials açılınca sola yaslı şerit kapanır; şerit açılınca (sekme, gövdeye çift tık) onlar kapanır.
   // Çekmece atölyesinde dokunulmaz (Sketch orada atölyenin içinde, şerit atölyenin ayar sütunu).
@@ -4597,7 +4598,7 @@ export const SideTabs: React.FC = () => {
     else { if (sb > 0) st.requestSidebarClose(); if (k === 'space') setSpaceOpen(true); else if (k === 'sketch') setPanelOpen(true); else if (k === 'materials') setMatOpen(true); else if (k === 'catalog') setCatOpen(true); else setHdlOpen(true); }
   };
   return (
-    <div data-side-tabs="" className={`sd-tabs${cover ? ' cover' : ''}${beside && open === 'edit' ? ' off' : ''}`}
+    <div data-side-tabs="" className={`sd-tabs${room < 108 ? ' short' : ''}${room < 78 ? ' mini' : ''}${cover ? ' cover' : ''}${beside && open === 'edit' ? ' off' : ''}`}
       style={{ left: cover ? `calc(100% - ${SIDE_TAB_W}px)` : left, bottom: chromeBottom, zIndex: 45 }}>
       <style>{SIDE_CSS}</style>
       {SIDE_TABS.map(t => {

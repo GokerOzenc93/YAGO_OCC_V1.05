@@ -109,7 +109,7 @@ export default function CadApp({ job, onExit }: { job: DocJob; onExit: () => voi
     : docLoading ? { title: docLoading, sub: job.name } : null;
   return (
     <ErrorBoundary>
-      <div className="flex flex-col h-screen bg-stone-100">
+      <div className="flex flex-col h-full overflow-clip bg-stone-100">
         {wait && (
           <div className="fixed inset-0 bg-stone-900 bg-opacity-50 flex items-center justify-center z-50">
             <div className="bg-white rounded-lg shadow-xl p-6 flex flex-col items-center gap-3">
@@ -121,7 +121,8 @@ export default function CadApp({ job, onExit }: { job: DocJob; onExit: () => voi
         )}
         {/* Katalog: sol yuvadaki panel (araç çubuğundaki düğme ve soldaki sekme aynı paneli açar / kapatır). */}
         <Toolbar onOpenCatalog={() => setCatOpen(!useDraft.getState().catOpen)} />
-        <div className="flex-1 overflow-hidden relative" style={{ background: '#fdfcfa' }}>
+        {/* `clip`: içeride ekran dışında kalan bir öğeye odaklanılınca kap sessizce kayıp düğmeleri kaçırmasın. */}
+        <div className="flex-1 min-h-0 overflow-clip relative" style={{ background: '#fdfcfa' }}>
           {/* Soldaki Space / Sketch paneli ya da kenar çubuğu açıkken 3B görünüm soldan daralır (DraftView). */}
           <DraftViewport><Scene><ModuleToolsLayer /><PanelPickWatch /></Scene></DraftViewport>
           {/* Çekmece kasası atölyesi açıkken: sahnenin üstünde "neredeyim / nasıl dönerim" şeridi. */}

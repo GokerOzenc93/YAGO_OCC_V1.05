@@ -13,7 +13,7 @@ import { RefreshCw, MoveVertical, Move, PenLine, Trash2, ArrowLeftRight, Apertur
 import {
   type DoorGroup, engineLoad, entryGate, sceneSwap, onSceneRest, onEngineIdle, sceneRestCheck, useAppStore, shapeById, useStoreFields, ViewMode, type VirtualFace, childPanelsOf, vfOfPanel, type CavityPick,
   type XformDelta, applyXformDelta, hostedDrawerShapeIds, rigidXformMap, Tool, type Shape, CameraType, type SceneToolStatus, type GuideKey, type PanelGroup, type DrawerRail, type RailSize,
-  sidebarNavBack, useLeftInset, leftInsetNow, leftVisualInset, RT_EDGE, leaveFocus, moduleIds, focusBlurred, focusSoloed, rnd, useChrome,
+  sidebarNavBack, useLeftInset, leftInsetNow, leftVisualInset, RT_EDGE, leaveFocus, moduleIds, focusBlurred, focusSoloed, rnd, useChrome, SIDE_TAB_W,
 } from './store';
 import {
   type DoorMemberRect, doorMembersOf, doorPlaneAxes, isDoorPanel, splitDoorAtPanel, collectDoorCuts, DOOR_THICKNESS, confirmDoorPick, doorSlabPolygon,
@@ -6285,9 +6285,9 @@ function FocusControl() {
   const setSolo = (b: boolean) => { if (sk) setSketchAround(b ? 'solo' : 'full'); else st.setFocusSolo(b); };
   const setActive = (b: boolean) => { if (sk) setSketchAround(b ? 'focus' : 'full'); else st.setFocusBlur(b); };
   const setLevel = (v: number) => { if (!sk) { st.setFocusLevel(v); return; } if (v > 0) { st.setFocusLevel(v, true); setActive(true); } else setActive(false); };
-  const bottom = useChrome().bottom;   // tuval durum çubuğunun altına kadar iner: çubuk onun üstünde durur
+  const { bottom, w: winW } = useChrome(), room = winW - useLeftInset() - SIDE_TAB_W, roomy = room > 350;   // tuval durum çubuğunun altına kadar iner: çubuk onun üstünde durur · sahne darsa yalnız düğmeler, kenar çubuğu sahneyi örtüyorsa hiç yok
   const [draft, setDraft] = useState<string | null>(null), track = useRef<HTMLDivElement>(null), from = useRef(0);
-  if (!on) return null;
+  if (!on || room < 180) return null;
   const shown = active ? level : 0;
   // Sıfıra çekilirken aradan geçilen küçük değerler saklanmaz: vurgu kapanır, sürüklemeye başlanan değer kalır (F9 ona döner).
   const drag = (e: React.PointerEvent) => {
@@ -6309,7 +6309,7 @@ function FocusControl() {
         className={`h-[26px] px-2.5 rounded-[7px] flex items-center gap-1.5 text-[11.5px] font-medium transition-colors ${solo ? 'bg-white text-[#c2410c] shadow-[0_0_0_1px_#e3ddd4,0_1px_2px_rgba(40,30,20,0.1)]' : 'text-stone-500 hover:text-stone-800'}`}>
         <Box size={13} strokeWidth={2} />Isolate
       </button>
-      <div className="relative h-[26px] w-[178px] rounded-[7px] bg-white overflow-hidden flex" style={{ boxShadow: '0 0 0 1px #e3ddd4' }}>
+      {roomy && <div className="relative h-[26px] w-[178px] rounded-[7px] bg-white overflow-hidden flex" style={{ boxShadow: '0 0 0 1px #e3ddd4' }}>
         <div ref={track} role="slider" aria-label="Emphasis strength" aria-valuemin={0} aria-valuemax={100} aria-valuenow={shown} data-focus-slider="" title="Emphasis strength — drag; 0 shows the whole scene sharp"
           className="relative flex-1 cursor-ew-resize" style={{ touchAction: 'none' }}
           onPointerDown={e => { if (e.button !== 0) return; e.preventDefault(); e.currentTarget.setPointerCapture(e.pointerId); from.current = level; drag(e); }}
@@ -6324,7 +6324,7 @@ function FocusControl() {
             className="w-[24px] h-[20px] p-0 border-0 bg-transparent text-right text-[11.5px] font-semibold text-stone-800 outline-none" />
           <span className="text-[10px] text-stone-400 ml-[1px]">%</span>
         </label>
-      </div>
+      </div>}
     </div>
   );
 }

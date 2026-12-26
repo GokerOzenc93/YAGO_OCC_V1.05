@@ -1591,8 +1591,10 @@ export type NavEntry = { id: string; tab: SidebarTabKey; depth: number; label: s
 /* EKRAN ŞERİTLERİ (üst: başlık · menü · araç satırı; alt: durum çubuğu — komut satırı 18 Ara 2026'da kaldırıldı, yankısı durum çubuğunda) — Ui.Toolbar / StatusBar / Sidebar, DraftView.
    TELEFON KİPİ (Goker, 15 Ara 2026: "ekran en az 5 inch'e kadar küçülebilsin, hem enden hem boydan"): pencere `phoneW`den dar YA DA `phoneH`den
    kısaysa üst şeritler ikiye iner — menü satırı başlıktaki "Menu" düğmesine girer, grup yazıları gizlenir, başlık / araç satırı sığmazsa yana
-   kayar (kaydırma çubuğu gizli); durum çubuğu incelir, nesne yakalama şeridinde yalnız ana anahtar kalır. 360 × 640 / 640 × 360'a kadar. */
-export const CHROME_H: Readonly<Record<"header" | "menu" | "tool" | "status" | "phHeader" | "phTool" | "phStatus" | "phoneW" | "phoneH", number>> = { header: 54, menu: 34, tool: 56, status: 26, phHeader: 46, phTool: 46, phStatus: 24, phoneW: 760, phoneH: 560 };
+   kayar (kaydırma çubuğu gizli); durum çubuğu incelir, nesne yakalama şeridinde yalnız ana anahtar kalır. 360 × 640 / 640 × 360'a kadar.
+   Ölçüler EKRAN ÖLÇEĞİ uygulanmış pikseldir (main.tsx): küçük ekranda önce her şey küçülür, yine sığmazsa bu kipler devreye girer.
+   ARA EN (`tightW`den dar, telefon değil): başlık sadeleşir — firma adı ve arama kutusu, 1000'in altında müşteri de çekilir; düğmeler hep ekranda kalır. */
+export const CHROME_H: Readonly<Record<"header" | "menu" | "tool" | "status" | "phHeader" | "phTool" | "phStatus" | "phoneW" | "phoneH" | "tightW", number>> = { header: 54, menu: 34, tool: 56, status: 26, phHeader: 46, phTool: 46, phStatus: 24, phoneW: 760, phoneH: 600, tightW: 1280 };
 const useWinSize = create<{ w: number; h: number }>(() => (typeof window === 'undefined' ? { w: 1440, h: 900 } : { w: window.innerWidth, h: window.innerHeight }));
 if (typeof window !== 'undefined') window.addEventListener('resize', () => useWinSize.setState({ w: window.innerWidth, h: window.innerHeight }));
 /** Ekran şeritleri: telefon kipi mi · sahnenin / kenar çubuğunun üst ve alt payı (px) · pencere boyu. */
@@ -1604,6 +1606,8 @@ export function useChrome(): { phone: boolean; top: number; bottom: number; w: n
    Paneller ve sekmeler aynı süre ve eğriyle kayar: kenarları birlikte akar, sahne bu kenarı izleyerek daralır (Scene.CameraController).
    Açılışta panelin yazıları / bileşenleri rastgele bir gösteriyle gelir (playPanelEntrance). */
 export const PANEL_W = 268;
+/** Sol kenardaki dikey sekmelerin eni (Space.SideTabs). */
+export const SIDE_TAB_W = 26;
 /** Space paneli: solda araç rayı + yanında seçili aracın ayarları — Sketch'ten biraz geniş (iki sütun "ETİKET değer mm" hücresi sığar). */
 export const SPACE_W = 360;
 /** Materials (malzeme yöneticisi) paneli: kategori başlıkları + 3 sütun malzeme örneği. */

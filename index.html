@@ -10,11 +10,12 @@
       media="print"
       onload="this.media='all'"
     />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!-- Sayfa parmakla büyütülmez / kaymaz (sahne kendi yakınlaşır); dar tablette genişliği main.tsx › EKRAN ÖLÇEĞİ yazar. -->
+    <meta name="viewport" content="width=device-width, initial-scale=1, minimum-scale=1, maximum-scale=1, user-scalable=no" />
     <title>Yago</title>
   </head>
   <body>
-    <div id="root"><div style="height:100vh;display:flex;align-items:center;justify-content:center;background:#f4f1eb;color:#78716c;font:13px system-ui,sans-serif">Yükleniyor…</div></div>
+    <div id="root"><div style="height:100%;display:flex;align-items:center;justify-content:center;background:#f4f1eb;color:#78716c;font:13px system-ui,sans-serif">Yükleniyor…</div></div>
     <!-- AÇILIŞ BEKÇİSİ: uygulamanın kodu 15 sn içinde başlamazsa (StackBlitz önizlemesi ilk yüklemede takılabiliyor) sayfa kendiliğinden yenilenir, en çok 2 kez. -->
     <script>
       (function () {
