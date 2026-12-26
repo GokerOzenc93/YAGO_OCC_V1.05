@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { mergeGeometries, toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { create } from 'zustand';
+import { backspaceBusy, openKeys, useTouch } from '../Input';
 import { Line } from '@react-three/drei/core/Line';
 import { Html } from '@react-three/drei/web/Html';
 import { useThree, useFrame } from '@react-three/fiber';
@@ -1867,6 +1868,8 @@ function previewGraph(s: Pick<SpaceState, 'nodes' | 'walls' | 'chain' | 'cursor'
 
 // ── Düğüm taşıma (tutamak) ──
 let gripDown: { x: number; y: number } | null = null;
+/** Tık sayılan oynama (px): parmak fareden çok titrer. */
+const slop = () => (useTouch.getState().on ? 10 : 5);
 export function beginMove(nodeId: string, wallId: string, at?: { x: number; y: number }) {
   const s = get(), w = s.walls.find(x => x.id === wallId);
   if (s.tool || !w || !s.nodes[nodeId]) return;
@@ -2836,6 +2839,8 @@ function onKeyDown(e: KeyboardEvent) {
   if ((k === 'c' || k === 'C') && s.chain && s.chain.pts.length >= 3) { eat(); closeChain(); return; }
   if (k.length === 1 || k === 'Delete') eat();   // öteki harfler komut satırına gitmesin
 }
+// Backspace burada Esc değildir: yazılmış değer silinir · konmuş duvar noktası geri alınır (nokta kalmayınca yine Esc).
+backspaceBusy.add(() => { const s = get(); return !!s.dyn.typed || (s.grab?.kind === 'wall' && !!s.grab.typed) || (s.tool === 'split' && !!s.styped) || (isOpenTool(s.tool) && !s.opend && !!s.otyped) || (s.tool === 'wall' && !!s.chain && !s.move && !s.grab); });
 /* Fare: yine modül düzeyinde yakalama aşaması; işleyiciler sahne katmanınca kurulur (kamera / sahne orada). */
 type PtrApi = { down: (e: PointerEvent) => void; move: (e: PointerEvent) => void; up: (e: PointerEvent) => void; click: (e: MouseEvent) => void };
 let ptr: PtrApi | null = null;
@@ -3441,11 +3446,11 @@ const WallTip: React.FC = () => {
   const corner = useSpace(s => s.cfg.angle === 'corner'), beam = useSpace(s => s.tool === 'beam' || s.grab?.kind === 'beam');
   if (!cursor) return null;
   const base = cursor.base, text = move ? 'Node' : beam ? (base ? 'Beam end' : 'Beam start') : started ? 'Next point' : 'Start point';
-  if (!base) return <div style={TIP_BOX}><span style={{ color: '#706b65' }}>{text}</span><span style={{ fontFamily: MONO_FONT, color: '#1c1917' }}>{fmtMm(cursor.p.x)}, {fmtMm(cursor.p.y)}</span></div>;
+  if (!base) return <div style={TIP_BOX} className="yago-tip" onClick={openKeys}><span style={{ color: '#706b65' }}>{text}</span><span style={{ fontFamily: MONO_FONT, color: '#1c1917' }}>{fmtMm(cursor.p.x)}, {fmtMm(cursor.p.y)}</span></div>;
   const L = dist(base, cursor.p), a = Math.atan2(cursor.p.y - base.y, cursor.p.x - base.x), prev = corner ? prevAngle() : null;
   const shownAng = prev !== null ? cornerOf(prev, a) : normDeg(a / RAD);
   return (
-    <div style={TIP_BOX}>
+    <div style={TIP_BOX} className="yago-tip" onClick={openKeys}>
       <span style={{ color: '#706b65' }}>{text}</span>
       <span style={tipField(dyn.field === 'len', dyn.len !== null)}>{dyn.field === 'len' && dyn.typed ? dyn.typed : fmtMm(dyn.len ?? L)}</span>
       <span style={tipField(dyn.field === 'ang', dyn.ang !== null)}>{dyn.field === 'ang' && dyn.typed ? dyn.typed : fmtDeg(shownAng)}</span>
@@ -3856,8 +3861,8 @@ export const SpaceLayer: React.FC = () => {
       move: e => {
         const s = get();
         if (s.tool || s.move || s.grab) {
-          if (s.move && gripDown && !s.move.drag && Math.hypot(e.clientX - gripDown.x, e.clientY - gripDown.y) > 5) set({ move: { ...s.move, drag: true } });
-          if (s.grab && grabDown && !s.grab.drag && Math.hypot(e.clientX - grabDown.x, e.clientY - grabDown.y) > 5) set({ grab: { ...s.grab, drag: true } });
+          if (s.move && gripDown && !s.move.drag && Math.hypot(e.clientX - gripDown.x, e.clientY - gripDown.y) > slop()) set({ move: { ...s.move, drag: true } });
+          if (s.grab && grabDown && !s.grab.drag && Math.hypot(e.clientX - grabDown.x, e.clientY - grabDown.y) > slop()) set({ grab: { ...s.grab, drag: true } });
           if (e.target !== el) return;
           if (e.buttons !== 0 && press && !pressStill(press, e)) return;   // görünüm döndürülüyor: imleç noktası yerinde kalır
           const g = pick(e);
@@ -3896,6 +3901,8 @@ export const SpaceLayer: React.FC = () => {
             const g = pick(e);
             if (s.move || s.grab) { if (g) cursorAt(g, tol(), e.shiftKey); if (s.move) commitMove(); else commitGrab(); swallow = true; return; }
             if (s.tool) {
+              // Parmak: uzunluk yazılıysa dokunulan yer yöndür, duvar yazılan boyda biter (farede: imleçle yön göster, Enter).
+              if (g && e.pointerType === 'touch' && s.chain && s.dyn.typed) { cursorAt(g, tol(), e.shiftKey); enterKey(); swallow = true; return; }
               if (g) { cursorAt(g, tol(), e.shiftKey); const c = get().cursor; if (s.tool === 'column' || s.tool === 'beam' || s.tool === 'split' || isOpenTool(s.tool)) addPoint(v2(0, 0), null); else if (c) addPoint(c.p, c.snap); refreshCursor(); }
               swallow = true; return;
             }
@@ -3906,7 +3913,7 @@ export const SpaceLayer: React.FC = () => {
         if (e.button === 0 && s.move) gripDown = null;
         if (e.button === 0 && s.grab) grabDown = null;
         if (e.button === 0 && leftDown && !s.tool && !s.move && !s.grab) {
-          const still = Math.hypot(e.clientX - leftDown.x, e.clientY - leftDown.y) < 5, w = leftDown.wall;
+          const still = Math.hypot(e.clientX - leftDown.x, e.clientY - leftDown.y) < slop(), w = leftDown.wall;
           if (still && w) { selectWall(w); swallow = true; }
           else if (still && s.sel) selectWall(null);
         }

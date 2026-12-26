@@ -22,7 +22,8 @@ import {
 } from './store';
 import { Icon, UI_FONT, useEscapeOwner, EditorBar, NavLevel, FrameDriver } from './Ui';
 import { useChrome } from './store';
-import { type LegFifth, type Vec3, type NotchEndSide, type NotchFaceKey, listen, notchStateOf, outlineGeometry, round1, standardLegRules, toFacing, easeInOutCubic } from './Geometry';
+import { touchText, useTouch } from '../Input';
+import { type LegFifth, type PressAt, type Vec3, type NotchEndSide, type NotchFaceKey, listen, pressStart, pressStill, notchStateOf, outlineGeometry, round1, standardLegRules, toFacing, easeInOutCubic } from './Geometry';
 import { type NotchInfo, notchEndsOf, notchPassOrder, notchPlannedParts, notchRealParts } from './NotchService';
 import {
   ACCESSORY_ACCEPT, LAYER_DEFAULT_COLOR, LEG_BRANDS, LEG_HOLE_MAX, LEG_KINDS, LEG_KIND_LABEL, LEG_KIND_SUB, LEG_REP_DEFAULT, LEG_TRUST_TITLE, type LegAssemblyPart, type LegTone, accessoryGeometryNow,
@@ -99,7 +100,8 @@ function useDraftAssembly(leg: LegModel | null, h: number): LegAssemblyPart[] | 
 }
 /* Sahne dili: turuncu yalnız seçim. */
 const SEL = '#ea580c';
-const PREVIEW_H = 320;
+/** Düzenleyicilerin üstündeki resim: kısa ekranda küçülür ki altındaki ayarlar da görünsün (yapışık kalması: index.css › yago-pin). */
+const PREVIEW_H = 'clamp(190px, calc(var(--app-h, 100vh) - 460px), 320px)', STAGE_H = 'clamp(210px, calc(var(--app-h, 100vh) - 430px), 348px)';
 const UP = new THREE.Vector3(0, 1, 0);
 const quatToDir = (dir: Vec3) => new THREE.Quaternion().setFromUnitVectors(UP, new THREE.Vector3(...dir).normalize());
 const circlePts = (r: number, n = 48): [number, number, number][] => Array.from({ length: n + 1 }, (_, i) => { const a = (i / n) * Math.PI * 2; return [Math.cos(a) * r, 0, Math.sin(a) * r]; });
@@ -863,7 +865,7 @@ function Scatter({ away, order, center, origin, children }: { away: boolean; ord
 type CamGoal = { key: string; pos: Vec3; target: Vec3; free: boolean };
 /** Görünümün yüksekliği: pencereye göre (büyük ekranda dolap büyüsün) — altında kenar tablosu kaydırmadan sığsın diye sınırlı; düzenlemede
  *  (yapışık görünüm) biraz daha kısa. */
-const CAB_VIEW_H = 'clamp(300px, 40vh, 440px)', PART_VIEW_H = 'clamp(280px, 34vh, 400px)', CAB_FOV = 25;
+const CAB_VIEW_H = 'clamp(220px, calc(var(--app-h, 100vh) * 0.4), 440px)', PART_VIEW_H = 'clamp(200px, calc(var(--app-h, 100vh) * 0.34), 400px)', CAB_FOV = 25;
 /** Kamera: önden, biraz sağdan ve yukarıdan — açık ön yüzden dolabın içi (raflar, kolon / kiriş panelleri) görünür. */
 const cabGoal = (key: string, target: Vec3, dist: number, dir: Vec3 = [0.44, 0.25, 0.86]): CamGoal =>
   ({ key, pos: [target[0] + dist * dir[0], target[1] + dist * dir[1], target[2] + dist * dir[2]], target, free: false });
@@ -1862,7 +1864,7 @@ function ConnectorLayoutEditor({ draft, setDraft, onSave, onCancel }: { draft: C
   const nConn = new Set(draft.lines.map(l => l.connectorId).filter(Boolean)).size;
   return (
     <>
-      <div className="sticky top-0 z-30 -mx-1.5 -mt-1.5 px-1.5 pt-1.5 pb-1.5" onClick={stop} style={{ background: '#f8f6f2', boxShadow: '0 6px 10px -8px rgba(40,30,20,0.18)' }}>
+      <div className="yago-pin sticky top-0 z-30 -mx-1.5 -mt-1.5 px-1.5 pt-1.5 pb-1.5" onClick={stop} style={{ background: '#f8f6f2', boxShadow: '0 6px 10px -8px rgba(40,30,20,0.18)' }}>
         <EditorBar kind="Connector layout" name={draft.name} placeholder="Set name" onName={v => setDraft({ ...ref.current, name: v })} draft={draft}
           onSave={onSave} onDiscard={onCancel} saveTitle="Save the layout to the library and close"
           extra={<div className="flex items-center gap-2 min-w-0" title="Group of this set — a panel-type edge only says Fixed or Movable; a panel then chooses among the sets of that group">
@@ -2253,7 +2255,7 @@ function PanelRulesPanel({ onEditLayout }: { /** seti Connector layout bölümü
       </div>
 
       {/* GÖRÜNÜM. Düzenlemede yukarıda YAPIŞIK kalır: aşağıdaki tabloda ayar değişirken sonucu parçada görülür. */}
-      <div className={edit ? 'sticky top-0 z-30 -mx-1.5 px-1.5 pt-1 pb-1.5' : ''} style={edit ? { background: '#f8f6f2', boxShadow: '0 6px 10px -8px rgba(40,30,20,0.18)' } : undefined} onClick={stop}>
+      <div className={edit ? 'yago-pin sticky top-0 z-30 -mx-1.5 px-1.5 pt-1 pb-1.5' : ''} style={edit ? { background: '#f8f6f2', boxShadow: '0 6px 10px -8px rgba(40,30,20,0.18)' } : undefined} onClick={stop}>
         <div className={RULE_CARD}>
           <RulesCabinet scene={scene} selId={part.id} selLabel={def.label} typeOfKey={typeOfKey} rulesOf={rulesOf} paintSig={paintSig} sets={sets} connectors={connectors}
             edit={edit} edge={cur} hover={hover} view={view} faceInfo={faceInfo} template={template}
@@ -2730,7 +2732,7 @@ function distToShape(s: ConnShape, q: P2): number {
 }
 function SketchPad({ op, conn, tB, onShapes, onDone }: { op: ConnOp; conn: Connector; tB: number; onShapes: (shapes: ConnShape[]) => void; onDone: () => void }) {
   const box = useRef<HTMLDivElement>(null), input = useRef<HTMLInputElement>(null);
-  const [size, setSize] = useState({ w: 480, h: PREVIEW_H });
+  const [size, setSize] = useState({ w: 480, h: 320 });
   const ext = useMemo(() => connSurfaceExtent(op.surface, tB), [op.surface, tB]);
   const fitView = (s = size) => {
     const k = Math.min((s.w - 70) / (ext.x1 - ext.x0), (s.h - 110) / (ext.y1 - ext.y0));
@@ -2749,7 +2751,7 @@ function SketchPad({ op, conn, tB, onShapes, onDone }: { op: ConnOp; conn: Conne
   // Boyut ölçülür; yüzey değişince / ilk ölçümde görünüm yüzeye oturur.
   useLayoutEffect(() => {
     const el = box.current; if (!el) return;
-    const read = () => { const r = el.getBoundingClientRect(); if (r.width > 10) setSize(s => (Math.abs(s.w - r.width) > 0.5 ? { w: r.width, h: PREVIEW_H } : s)); };
+    const read = () => { const r = el.getBoundingClientRect(); if (r.width > 10) setSize(s => (Math.abs(s.w - r.width) > 0.5 || Math.abs(s.h - r.height) > 0.5 ? { w: r.width, h: r.height } : s)); };
     read();
     const ro = new ResizeObserver(read); ro.observe(el);
     return () => ro.disconnect();
@@ -2833,7 +2835,13 @@ function SketchPad({ op, conn, tB, onShapes, onDone }: { op: ConnOp; conn: Conne
     const l = local(e);
     if (e.button === 2 || e.button === 1) { pan.current = { x: l.x, y: l.y, cx: view.cx, cy: view.cy, moved: false }; (e.currentTarget as Element).setPointerCapture(e.pointerId); return; }
     if (e.button !== 0) return;
-    const hit = resolve(toModel(l.x, l.y), e.shiftKey);
+    // Parmak: nokta BIRAKINCA konur (basılı tutma ve iki parmak nokta bırakmasın); fare eskisi gibi basınca.
+    if (e.pointerType === 'touch') { tapAt.current = pressStart(e.nativeEvent, false); return; }
+    place(l, e.shiftKey);
+  };
+  const tapAt = useRef<PressAt | null>(null);
+  const place = (l: { x: number; y: number }, shift: boolean) => {
+    const hit = resolve(toModel(l.x, l.y), shift);
     if (tool === 'select') {
       const raw = toModel(l.x, l.y);
       let best: number | null = null, bd = 7 / view.k;
@@ -2842,6 +2850,7 @@ function SketchPad({ op, conn, tB, onShapes, onDone }: { op: ConnOp; conn: Conne
     } else feed(hit.p);
   };
   const onUp = (e: React.PointerEvent) => {
+    if (e.button === 0 && tapAt.current) { const still = pressStill(tapAt.current, e); tapAt.current = null; if (still) place(local(e), e.shiftKey); }
     const p = pan.current; if (!p) return;
     pan.current = null;
     // Sürüklemeden sağ tık: polyline'ı bitirir / başlanmış nesneyi iptal eder
@@ -2867,7 +2876,7 @@ function SketchPad({ op, conn, tB, onShapes, onDone }: { op: ConnOp; conn: Conne
       const el = document.activeElement as HTMLElement | null, inOwn = el === input.current, tag = (el?.tagName ?? '').toLowerCase();
       if (!inOwn && (tag === 'input' || tag === 'select' || tag === 'textarea')) return;
       if (e.key === 'Escape') { e.preventDefault(); escape(); }
-      else if ((e.key === 'Delete' || (e.key === 'Backspace' && !(inOwn && input.current!.value))) && st.current.selIdx != null) { e.preventDefault(); removeSel(); }
+      else if (e.key === 'Delete' && !(inOwn && input.current!.value) && st.current.selIdx != null) { e.preventDefault(); removeSel(); }
       // Odak kutuda değilken: değer karakteri kutuya gider, Enter kutudaki değeri uygular (ya da polyline'ı bitirir)
       else if (!inOwn && !e.ctrlKey && !e.metaKey && /^[0-9@.,\-c]$/i.test(e.key)) input.current?.focus({ preventScroll: true });
       else if (!inOwn && e.key === 'Enter') { e.preventDefault(); typedRef.current(); }
@@ -2901,10 +2910,10 @@ function SketchPad({ op, conn, tB, onShapes, onDone }: { op: ConnOp; conn: Conne
   const strip = op.surface === 'aFace' ? { a: S({ x: ext.x0, y: tB / 2 }), b: S({ x: ext.x1, y: -tB / 2 }) } : null;   // aFace'te y yukarı: a sol-üst
   const surfaceName = CONN_SURFACES.find(s => s.v === op.surface)!;
   return (
-    <div ref={box} onContextMenu={e => e.preventDefault()} className="relative w-full rounded-[9px] overflow-hidden ring-1 ring-[#e3ddd4] select-none"
+    <div ref={box} data-touch-pad data-esc-empty onContextMenu={e => e.preventDefault()} className="relative w-full rounded-[9px] overflow-hidden ring-1 ring-[#e3ddd4] select-none"
       style={{ height: PREVIEW_H, background: '#faf8f5', overscrollBehavior: 'contain', cursor: tool === 'select' ? 'default' : 'crosshair', touchAction: 'none' }}
       onPointerMove={onMove} onPointerDown={onDown} onPointerUp={onUp} onPointerLeave={() => setCursor(null)}
-      onClick={() => input.current?.focus({ preventScroll: true })}>
+      onClick={() => { if (!useTouch.getState().on) input.current?.focus({ preventScroll: true }); /* dokunmatikte her nokta ekran klavyesini açmasın: kutuya dokununca açılır */ }}>
       <svg width={size.w} height={size.h} className="absolute inset-0 block" style={{ fontFamily: UI_FONT }}>
         <defs>
           <clipPath id={`sk-clip-${op.id}`}><rect x={r0.x} y={r0.y} width={r1.x - r0.x} height={r1.y - r0.y} /></clipPath>
@@ -3121,7 +3130,7 @@ function ConnectorEditor({ draft, setDraft, onSave, onCancel, layers }: {
       if (ref.current.drawId) return;   // çizim alanı kendi tuşlarını yönetir
       const tag = (document.activeElement?.tagName ?? '').toLowerCase();
       if (e.key === 'Escape') { setMode('none'); setPlaceId(null); }
-      else if ((e.key === 'Delete' || e.key === 'Backspace') && ref.current.sel && tag !== 'input' && tag !== 'select' && tag !== 'textarea') { e.preventDefault(); removeSelected(); }
+      else if (e.key === 'Delete' && ref.current.sel && tag !== 'input' && tag !== 'select' && tag !== 'textarea') { e.preventDefault(); removeSelected(); }
     };
     window.addEventListener('keydown', onKey); return () => window.removeEventListener('keydown', onKey);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -3172,7 +3181,7 @@ function ConnectorEditor({ draft, setDraft, onSave, onCancel, layers }: {
   };
   return (
     <>
-      <div className="sticky top-0 z-30 -mx-1.5 -mt-1.5 px-1.5 pt-1.5 pb-1.5 flex flex-col gap-1.5" onClick={stop}
+      <div className="yago-pin sticky top-0 z-30 -mx-1.5 -mt-1.5 px-1.5 pt-1.5 pb-1.5 flex flex-col gap-1.5" onClick={stop}
         style={{ background: '#f8f6f2', boxShadow: '0 6px 10px -8px rgba(40,30,20,0.18)' }}>
         <EditorBar kind="Connector" name={draft.name} placeholder="Connector" onName={v => patch({ name: v })} draft={draft}
           onSave={onSave} onDiscard={onCancel} canSave={!busy} saveTitle={busy ? 'Wait — the model is still importing' : 'Save the connector to the library and close'} />
@@ -3856,7 +3865,7 @@ function DrawerBoxEditor({ edit }: { edit: DrawerEdit }) {
         <div className="flex-1 min-w-0 flex flex-col p-2 pr-1.5 gap-1.5">
           <div className="shrink-0 h-[26px] flex items-center gap-2 px-1">
             <span className="text-[11px] font-semibold text-stone-600">Picture of the box</span>
-            <span className="yago-hint min-w-0 truncate">click a part · drag to turn · wheel to zoom</span>
+            <span className="yago-hint min-w-0 truncate">{touchText('click a part · drag to turn · wheel to zoom')}</span>
             <span className="flex-1" />
             {cfg.door.on && standIn && (
               <button type="button" data-drawer-door-toggle aria-pressed={drawerDoorShown} onClick={() => setDrawerDoorShown(!drawerDoorShown)}
@@ -4788,7 +4797,7 @@ function stageShell({ wide, height, root }: ReturnType<typeof useWideStage>, tag
         </div>
       ) : (
         <>
-          <div className="sticky top-[42px] z-20 p-1.5 bg-[#f8f6f2]" style={{ height: 348, boxShadow: '0 6px 10px -8px rgba(40,30,20,0.18)' }}>{stage}</div>
+          <div className="yago-pin sticky top-[42px] z-20 p-1.5 bg-[#f8f6f2]" style={{ height: STAGE_H, boxShadow: '0 6px 10px -8px rgba(40,30,20,0.18)' }}>{stage}</div>
           <div className="p-1.5" {...mark('guide')}>{guide}</div>
         </>
       )}
@@ -4820,7 +4829,7 @@ function DrawerRailEditor({ draft, setDraft, onSave, onCancel, layers }: {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const tag = (document.activeElement?.tagName ?? '').toLowerCase();
-      if ((e.key === 'Delete' || e.key === 'Backspace') && selRef.current.hole && tag !== 'input' && tag !== 'select' && tag !== 'textarea') { e.preventDefault(); removeHole(selRef.current.hole); }
+      if (e.key === 'Delete' && selRef.current.hole && tag !== 'input' && tag !== 'select' && tag !== 'textarea') { e.preventDefault(); removeHole(selRef.current.hole); }
     };
     window.addEventListener('keydown', onKey); return () => window.removeEventListener('keydown', onKey);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -5119,7 +5128,7 @@ function DrawerRailEditor({ draft, setDraft, onSave, onCancel, layers }: {
         </div>
       ) : (
         <>
-          <div className="sticky top-[42px] z-20 p-1.5 bg-[#f8f6f2]" style={{ height: 348, boxShadow: '0 6px 10px -8px rgba(40,30,20,0.18)' }}>{stage}</div>
+          <div className="yago-pin sticky top-[42px] z-20 p-1.5 bg-[#f8f6f2]" style={{ height: STAGE_H, boxShadow: '0 6px 10px -8px rgba(40,30,20,0.18)' }}>{stage}</div>
           <div className="p-1.5" data-rail-guide>{guide}</div>
         </>
       )}

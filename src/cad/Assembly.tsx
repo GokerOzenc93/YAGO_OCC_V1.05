@@ -7,6 +7,7 @@ import {
 } from 'lucide-react';
 import { type Box3, Vector3 } from 'three';
 import { create as createStore } from 'zustand';
+import { useTouchText } from '../Input';
 import { UI_FONT, INK, TYPE, CommandPanel, CmdGroup, MoreFold, OptionNest, NavLevel, Icon, useModeGuide, type IconName } from './Ui';
 import {
   stop, parseNum, DoorTypeIcon, DoorTypeArt, SplitArt, BetweenArt, BayModeArt, type Kids, fmt1, panelDims, PREVIEW_FRAME, PREVIEW_HEIGHT, PREVIEW_BG, PanelPreview2D, BackTypeIcon,
@@ -562,9 +563,9 @@ export const LIST_CSS = `
 .bone-skin .yago-notch-ext input[type="text"].yago-field, .yago-notch-ext input.yago-field { width: 44px !important; height: 26px !important; font-size: 15px !important; font-weight: 700 !important; text-align: right !important; color: #9a3412 !important; }
 .bone-skin .yago-notch-gap input[type="text"].yago-field, .yago-notch-gap input.yago-field { width: 64px !important; height: 34px !important; font-size: 20px !important; font-weight: 700 !important; text-align: right !important; color: #9a3412 !important; }
 [data-sb-slim] .yago-row-dims { display: none; }
-/* DAR İÇERİK (5" telefon dikey — Ui.Sidebar \`data-sb-narrow\`): araç sütunları 24 px, sürükleme tutamağı yok (dokunmada zaten çalışmaz) → ada yer kalır */
+/* DAR İÇERİK (5" telefon dikey — Ui.Sidebar \`data-sb-narrow\`): araç sütunları 24 px, sürükleme tutamağı ince (parmakla: basılı tut + sürükle — Input.ts) → ada yer kalır */
 [data-sb-narrow] .yago-row-dims { display: none; }
-[data-sb-narrow] .yago-grip { display: none; }
+[data-sb-narrow] .yago-grip { width: 11px; margin-left: 0; }
 [data-sb-narrow] .yago-tool, [data-sb-narrow] .yago-tool-sp { width: 24px; }
 [data-sb-narrow] [data-list-cap] { width: 24px !important; font-size: 7.5px; letter-spacing: .02em; }
 [data-sb-narrow] .yago-row-trail[data-tools] { width: ${4 * 24 + 2 * 22 + 5}px !important; }
@@ -2860,7 +2861,7 @@ function PlacementDock({ icon, kind, sub, defaultName, showName = true, ready, s
   const autoName = current ? panelTypeLabel(current) : defaultName;
   /** Serbest panel: yazılan ad ROLÜN adı olur (yeni rol) — bandı ve bağlayıcısı yerleşince satırında tanımlanır. */
   const free = current === 'free';
-  const guide = useModeGuide();
+  const guide = useModeGuide(), tt = useTouchText();
   return (
     <CommandPanel data={kind} icon={<Icon name={icon} size={20} />} kind={kind} sub={sub} status={{ text: status, ready }}
       primary={{ label: confirmLabel, onClick: onConfirm, enabled: ready, title: ready ? `${confirmTitle} — Enter, or right-click in the 3D view` : 'Pick a place in the 3D view first' }}
@@ -2872,7 +2873,7 @@ function PlacementDock({ icon, kind, sub, defaultName, showName = true, ready, s
           {ready ? <Check size={16} strokeWidth={3} /> : <MousePointerClick size={16} strokeWidth={2.2} />}
         </span>
         <span className="min-w-0 flex-1 text-[12.5px] font-semibold leading-snug text-stone-800">
-          {ready ? <>{status} — press <span className="text-[#15803d]">{confirmLabel}</span></> : (guide?.text || status)}
+          {ready ? <>{status} — press <span className="text-[#15803d]">{confirmLabel}</span></> : tt(guide?.text || status)}
         </span>
       </div>
       {lead}
@@ -3988,7 +3989,7 @@ export function BayWizard({ draft, Stage }: { draft: BayDraft; Stage?: BayStageC
             kenar çubuğu kaydırılırken çizim üstte yapışık kalır, seçenekler altından geçer; kısa ekranda yüksekliğin en çok %46'sı. */}
         {!stage && scene && (
           // top −8: kenar çubuğunun kaydırma kutusunun üst dolgusu (8 px) — yoksa kayan yazılar çizimin üstündeki şeritten görünür
-          <div className="sticky z-[5] pt-2.5 pb-2 bg-white" style={{ top: -8, boxShadow: '0 8px 10px -10px rgba(40,30,20,0.35)' }} data-bay-preview data-bay-preview-pinned>
+          <div className="yago-pin sticky z-[5] pt-2.5 pb-2 bg-white" style={{ top: -8, boxShadow: '0 8px 10px -10px rgba(40,30,20,0.35)' }} data-bay-preview data-bay-preview-pinned>
             <div style={{ height: 'min(360px, 46vh)' }}>{scene}</div>
           </div>
         )}

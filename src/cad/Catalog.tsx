@@ -387,7 +387,7 @@ function ModelStage({ m, onTurned }: { m: CatModule; onTurned: (b: boolean) => v
   const drag = useRef<{ x: number; y: number } | null>(null);
   return (
     <>
-      <canvas ref={ref} data-cat-stage={m.id} title="Drag to turn · wheel to zoom · double-click to reset"
+      <canvas ref={ref} data-touch-pad data-cat-stage={m.id} title="Drag to turn · wheel to zoom · double-click to reset"
         onPointerDown={e => { if (e.button !== 0) return; drag.current = { x: e.clientX, y: e.clientY }; e.currentTarget.setPointerCapture(e.pointerId); e.currentTarget.classList.add('drag'); }}
         onPointerMove={e => {
           const d = drag.current; if (!d) return;

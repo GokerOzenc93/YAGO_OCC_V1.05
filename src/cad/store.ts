@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { useTouch } from '../Input';
 import { useShallow } from 'zustand/react/shallow';
 import * as THREE from 'three';
 import { type AxisDir, type Vec3, type LegRule, type LegFifth } from './Geometry';
@@ -1594,13 +1595,13 @@ export type NavEntry = { id: string; tab: SidebarTabKey; depth: number; label: s
    kayar (kaydırma çubuğu gizli); durum çubuğu incelir, nesne yakalama şeridinde yalnız ana anahtar kalır. 360 × 640 / 640 × 360'a kadar.
    Ölçüler EKRAN ÖLÇEĞİ uygulanmış pikseldir (main.tsx): küçük ekranda önce her şey küçülür, yine sığmazsa bu kipler devreye girer.
    ARA EN (`tightW`den dar, telefon değil): başlık sadeleşir — firma adı ve arama kutusu, 1000'in altında müşteri de çekilir; düğmeler hep ekranda kalır. */
-export const CHROME_H: Readonly<Record<"header" | "menu" | "tool" | "status" | "phHeader" | "phTool" | "phStatus" | "phoneW" | "phoneH" | "tightW", number>> = { header: 54, menu: 34, tool: 56, status: 26, phHeader: 46, phTool: 46, phStatus: 24, phoneW: 760, phoneH: 600, tightW: 1280 };
+export const CHROME_H: Readonly<Record<"header" | "menu" | "tool" | "status" | "phHeader" | "phTool" | "phStatus" | "phoneW" | "phoneH" | "tightW" | "touchStatus", number>> = { header: 54, menu: 34, tool: 56, status: 26, phHeader: 46, phTool: 46, phStatus: 24, phoneW: 760, phoneH: 600, tightW: 1280, touchStatus: 36 };
 const useWinSize = create<{ w: number; h: number }>(() => (typeof window === 'undefined' ? { w: 1440, h: 900 } : { w: window.innerWidth, h: window.innerHeight }));
 if (typeof window !== 'undefined') window.addEventListener('resize', () => useWinSize.setState({ w: window.innerWidth, h: window.innerHeight }));
 /** Ekran şeritleri: telefon kipi mi · sahnenin / kenar çubuğunun üst ve alt payı (px) · pencere boyu. */
 export function useChrome(): { phone: boolean; top: number; bottom: number; w: number; h: number } {
-  const w = useWinSize(s => s.w), h = useWinSize(s => s.h), C = CHROME_H, phone = w < C.phoneW || h < C.phoneH;
-  return { phone, w, h, top: phone ? C.phHeader + C.phTool - 2 : C.header + C.menu + C.tool - 2, bottom: phone ? C.phStatus : C.status };
+  const w = useWinSize(s => s.w), h = useWinSize(s => s.h), C = CHROME_H, phone = w < C.phoneW || h < C.phoneH, touch = useTouch(s => s.on);   // parmakla: durum çubuğundaki tuşlara basılabilsin diye çubuk yükselir
+  return { phone, w, h, top: phone ? C.phHeader + C.phTool - 2 : C.header + C.menu + C.tool - 2, bottom: touch ? C.touchStatus : phone ? C.phStatus : C.status };
 }
 /* SOL YUVA: Edit (kenar çubuğu) · Space · Sketch — sol kenardaki dikey sekmelerden açılır, aynı anda biri (DraftView, Space.SideTabs, Ui.Sidebar).
    Paneller ve sekmeler aynı süre ve eğriyle kayar: kenarları birlikte akar, sahne bu kenarı izleyerek daralır (Scene.CameraController).

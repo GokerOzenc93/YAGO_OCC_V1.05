@@ -3,6 +3,7 @@ import React, { useState, useEffect, useLayoutEffect, useRef, useCallback, useMe
 import { ChevronRight, ChevronLeft, Trash2, X, Check } from 'lucide-react';
 import { createPortal } from 'react-dom';
 import { create as createStore } from 'zustand';
+import { backspaceBusy, rightClickAgain, sendKey, touchText, useTouch, useTouchText } from '../Input';
 import * as THREE from 'three';
 import { useFrame, useThree } from '@react-three/fiber';
 import {
@@ -918,11 +919,32 @@ const KEYCAP: React.CSSProperties = {
 };
 
 const KEYCAP_ON: React.CSSProperties = { ...KEYCAP, color: '#9a3412', background: '#fffdf9', border: '1px solid rgba(124,45,18,0.28)', borderBottomWidth: 2 };
+/* TUŞ DÜĞMELERİ (Goker, 26 Ara 2026: dokunmatik): durum çubuğundaki tuş ipuçlarına basılabilir — klavyesiz tablette Esc, Enter, Tab … buradan; fareyle de
+   çalışır. "Press and hold" son dokunulan yerde sağ tıktır; Shift açılıp kapanır (çoklu seçim). "Click", "Drag" gibi hareketler yalnız yazıdır. */
+const KEY_OF: Record<string, string> = { Esc: 'Escape', Enter: 'Enter', Tab: 'Tab', Backspace: 'Backspace', Delete: 'Delete' };
+function KeyHint({ k, t, on }: { k: string; t: string; on: boolean }) {
+  const touch = useTouch(s => s.on), shift = useTouch(s => s.shift), hold = /^right-click$/i.test(k), shiftKey = /^shift\b/i.test(k);
+  useEffect(() => { if (shiftKey) return () => useTouch.setState({ shift: false }); }, [shiftKey]);
+  const keys = KEY_OF[k] ? [KEY_OF[k]] : /^[A-Z]( [A-Z])*$/.test(k) ? k.toLowerCase().split(' ') : null;
+  const act = keys ? (i: number) => { const a = document.activeElement; sendKey(keys[i], a && a !== document.body && a.matches('input,textarea') ? a : null); }
+    : !touch ? null : hold ? () => rightClickAgain() : shiftKey ? () => useTouch.setState({ shift: !shift }) : null;
+  const cap = on ? KEYCAP_ON : KEYCAP, big: React.CSSProperties | null = touch && act ? { fontSize: '11.5px', lineHeight: '22px', padding: '0 9px', borderRadius: 6 } : null;
+  const names = keys && keys.length > 1 ? k.split(' ') : [shiftKey && touch ? 'Shift' : touchText(k)];
+  return (
+    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', whiteSpace: 'nowrap' }}>
+      {names.map((n, i) => act
+        ? <button key={n} type="button" data-key={n} aria-pressed={shiftKey ? shift : undefined} title={k === 'Esc' ? 'Esc or Backspace' : undefined} onMouseDown={e => e.preventDefault()} onClick={e => { e.stopPropagation(); act(i); }}
+            style={{ ...cap, ...big, cursor: 'pointer', ...(shiftKey && shift ? { background: '#ea580c', color: '#fff', borderColor: '#9a3412' } : null) }}>{n}</button>
+        : <kbd key={n} style={cap}>{n}</kbd>)}
+      <span style={{ color: on ? 'rgba(255,255,255,0.86)' : '#8a8378', fontSize: '10.5px', fontWeight: on ? 500 : 460 }}>{t}</span>
+    </span>
+  );
+}
 /** `on`: komut sürüyor — çubuk komut renginde, her şey beyaz üstüne (adımlar, yönerge, tuşlar). */
 function GuideStatus({ g, on = false }: { g: SceneToolStatus; on?: boolean }) {
   const accent = g.type ? GUIDE_CLR[g.type] : GUIDE_INK;
   const steps = g.steps ?? [], cur = g.step ?? 0;
-  const line = g.note ?? g.text;
+  const tt = useTouchText(), line = tt(g.note ?? g.text ?? '');
   const sep = on ? <div style={{ width: 1, height: 14, flexShrink: 0, background: 'rgba(255,255,255,0.34)' }} /> : <VSep />;
   return (
     <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0, flex: 1, overflow: 'hidden' }} role="status" aria-live="polite">
@@ -969,11 +991,7 @@ function GuideStatus({ g, on = false }: { g: SceneToolStatus; on?: boolean }) {
       </span>
       {!!g.keys?.length && (
         <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: '10px', flexShrink: 0, paddingLeft: 6 }}>
-          {g.keys.map(({ k, t }) => (
-            <span key={k + t} style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', whiteSpace: 'nowrap' }}>
-              <kbd style={on ? KEYCAP_ON : KEYCAP}>{k}</kbd><span style={{ color: on ? 'rgba(255,255,255,0.86)' : '#8a8378', fontSize: '10.5px', fontWeight: on ? 500 : 460 }}>{t}</span>
-            </span>
-          ))}
+          {g.keys.map(({ k, t }) => <KeyHint key={k + t} k={k} t={t} on={on} />)}
         </div>
       )}
     </div>
@@ -1055,12 +1073,13 @@ export const StatusBar: React.FC = () => {
   const cmdGuide = dimCmdGuide ?? sceneExStatus ?? modeGuide;
   const guide = cmdGuide ?? dimIdleGuide;
   const selectedShape = shapeById(selectedShapeId, shapes);
-  const { phone, w: winW } = useChrome(), slimBar = winW < 640;   // dar telefon: sayaçlar çekilir, yönerge ve yakalama anahtarı kalır
+  const touch = useTouch(s => s.on), sketchSel = useDraft(s => s.panelOpen && (s.selection.length > 0 || s.psel.length > 0));
+  const { phone, w: winW, bottom: barH } = useChrome(), slimBar = winW < 640 || touch;   // dar telefon / dokunmatik: sayaçlar çekilir, yönerge ve yakalama anahtarı kalır
   const { busy, view } = useBusyView();
   // KOMUTTA: çubuk boydan boya komut renginde (motor meşgulken ilerleme görünümü öne geçer).
   const cmdOn = !view && !!cmdGuide && !cmdGuide.calm;
   return (
-    <div className="fixed left-0 right-0 z-20" data-yago-statusbar style={phone ? { ...STATUS_BAR, height: `${PH_STATUS_H}px`, padding: '0 10px', gap: '8px' } : STATUS_BAR}>
+    <div className="fixed left-0 right-0 z-20" data-yago-statusbar style={phone ? { ...STATUS_BAR, height: `${barH}px`, padding: '0 10px', gap: '8px' } : { ...STATUS_BAR, height: `${barH}px` }}>
       <style>{BUSY_CSS}</style>
       <div className="yago-sb-cmd" aria-hidden style={{ opacity: cmdOn ? 1 : 0 }} />
       {/* Dolgu: durum çubuğunun kendisi ilerleme çubuğu */}
@@ -1075,17 +1094,19 @@ export const StatusBar: React.FC = () => {
       <VSep />
       <LabelValue label="Selected" value={selectedShape ? `${selectedShape.type} · ${selectedShape.id.slice(0, 8)}` : '—'}
         valueColor={selectedShape ? TOKENS.accentClr : '#b0aaa4'} mono={!!selectedShape} />
-      {selectedShape && !phone && (
+      {selectedShape && !phone && !touch && (
         <><VSep /><LabelValue label="Position" value={`[${selectedShape.position.map(v => v.toFixed(1)).join(', ')}]`} mono /></>
       )}
       <DraftStatus />
-      {idle && <><VSep /><span style={{ color: '#8a8378', fontSize: '11px', fontWeight: 460, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', minWidth: 0 }}>{idle}</span></>}
+      {idle && <><VSep /><span style={{ color: '#8a8378', fontSize: '11px', fontWeight: 460, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', minWidth: 0 }}>{touchText(idle)}</span></>}
+      {touch && sketchSel && <KeyHint k="Shift" t="select more" on={false} />}
+      {touch && selectedShape && <KeyHint k="Esc" t="back" on={false} />}
       </>}
       {/* Komut yankısı (eski komut satırı): istem · seçenekler · yazılan metin. */}
       <CmdEcho on={cmdOn} prompt={!guide} />
       {/* Sağ: FPS · nesne yakalama · birim / sürüm (telefonda yalnız yakalama anahtarı: yönerge yazısının üstüne binmesin). */}
       <div style={{ position: 'relative', marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: '8px', flexShrink: 0 }}>
-        {!phone && <FpsMeter on={cmdOn} />}
+        {!phone && !(touch && cmdOn) && <FpsMeter on={cmdOn} />}
         <SnapStrip compact={phone} />
         {!phone && <>
           <span style={{ color: cmdOn ? 'rgba(255,255,255,0.72)' : TOKENS.labelClr, fontSize: '10.5px', fontWeight: 420, letterSpacing: '0.05em', textTransform: 'uppercase' }}>mm</span>
@@ -1311,6 +1332,7 @@ const setCmdText = (t: string | ((prev: string) => string)) => {
   const text = typeof t === 'function' ? t(useCmdLine.getState().text) : t;
   if (text !== useCmdLine.getState().text) { useCmdLine.setState({ text }); setTyped(text); }
 };
+backspaceBusy.add(() => !!useCmdLine.getState().text);
 /** Girilen komut ölçü komutuna ya da çizim sürücüsüne gider. */
 function executeCommand(command: string) {
   const trimmed = command.trim();
@@ -1399,6 +1421,7 @@ export const CommandKeys: React.FC = () => {
 const CMD_CSS = `@keyframes yagoCaret{0%,49%{opacity:1}50%,100%{opacity:0}}
 .yago-cmd-opt{height:17px;padding:0 6px;border:none;border-radius:4px;background:rgba(60,50,40,0.08);color:#57534e;font:500 10.5px ${UI_FONT};cursor:pointer;white-space:nowrap;flex-shrink:0}
 .yago-cmd-opt:hover{background:#fff;color:#c2410c}
+html[data-touch] .yago-cmd-opt{height:26px;padding:0 10px;font-size:11.5px;border-radius:6px}
 .yago-cmd-on .yago-cmd-opt{background:rgba(255,255,255,0.2);color:#fff}
 .yago-cmd-on .yago-cmd-opt:hover{background:#fffdf9;color:#c2410c}
 .yago-cmd-on .yago-cmd-opt b{color:#fff !important;text-decoration:underline;text-underline-offset:2px}
@@ -1409,8 +1432,8 @@ const CmdEcho: React.FC<{ on: boolean; prompt: boolean }> = ({ on, prompt }) => 
   const draftCmd = useDraft(s => s.cmd), dimCmd = useDim(s => s.cmd), planePick = useDraft(s => s.planePick);
   const faceCand = useDraft(s => s.planeCandidate?.label ?? null);
   const cmd = dimCmd ?? draftCmd;
-  const promptText = !prompt ? '' : cmd ? cmd.prompt.replace(/^.*? {2}/, '') : !planePick ? ''
-    : faceCand ? `${faceCand} — click its picture or right-click to draw on it · click again for the face behind` : 'Click a face to draw on — or an empty spot on the floor';
+  const tt = useTouchText(), promptText = tt(!prompt ? '' : cmd ? cmd.prompt.replace(/^.*? {2}/, '') : !planePick ? ''
+    : faceCand ? `${faceCand} — click its picture or right-click to draw on it · click again for the face behind` : 'Click a face to draw on — or an empty spot on the floor');
   if (!cmd && !planePick && !text) return null;
   const ink = on ? '#ffffff' : '#44403c', soft = on ? 'rgba(255,255,255,0.7)' : '#9c9590';
   return (
@@ -1559,7 +1582,7 @@ const TOOLBAR_CSS = `
 /* Üst şeritlerin yüksekliği — sol kenar çubuğu bunların altından başlar (store.useChrome().top). Başlık ve araç satırı grup başlıkları için yüksek. */
 const { header: HEADER_H, menu: MENU_H, tool: TOOL_H } = CHROME_H;
 /* TELEFON KİPİ: bkz. store.useChrome (CHROME_H.phoneW / phoneH). */
-const { phHeader: PH_HEADER_H, phTool: PH_TOOL_H, phStatus: PH_STATUS_H } = CHROME_H;
+const { phHeader: PH_HEADER_H, phTool: PH_TOOL_H } = CHROME_H;
 /** Telefon kipinde grup yazıları (CapGroup) gizli. */
 const CapHideCtx = React.createContext(false);
 const HEADER_ROW: React.CSSProperties = {

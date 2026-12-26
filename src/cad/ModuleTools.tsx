@@ -22,6 +22,7 @@
 import * as THREE from 'three';
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { create } from 'zustand';
+import { holdOff, useTouch } from '../Input';
 import { type RootState, useFrame, useThree } from '@react-three/fiber';
 import { Html } from '@react-three/drei/web/Html';
 import { type AppState, type FacePickList, type SceneToolStatus, type Shape, Tool, ViewMode, childPanelsOf, facePickGeo, moduleIds, rigidXformMap, shapeById, useAppStore } from './store';
@@ -310,6 +311,8 @@ function runDrag(o: {
   const body0 = shapeById(o.bodyId); if (!body0) return;
   const from = { position: [...body0.position] as Vec3, rotation: [...body0.rotation] as Vec3 };
   if (controls) controls.enabled = false;
+  holdOff();   // dokunmatik: oku / düğmeyi tutup beklemek sağ tık değildir
+  const slop = useTouch.getState().on ? 10 : 4;
   let started = false, raf = 0, last: { x: number; y: number } | null = null, live: LiveMove | null = null, to: { position: Vec3; rotation: Vec3 } | null = null, done = false;
   const frame = () => {
     raf = 0;
@@ -340,7 +343,7 @@ function runDrag(o: {
   const off = listen(window, {
     pointermove: (e: PointerEvent) => {
       if (!started) {
-        if (Math.hypot(e.clientX - o.x, e.clientY - o.y) < 4) return;
+        if (Math.hypot(e.clientX - o.x, e.clientY - o.y) < slop) return;
         if (!shapeById(o.bodyId) || !o.begin()) { end(false); return; }
         started = true; live = new LiveMove(o.get().scene, o.bodyId); mset({ axis: null });
       }

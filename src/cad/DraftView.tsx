@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { openKeys, sendKey } from '../Input';
 import { Line } from '@react-three/drei/core/Line';
 import { Html } from '@react-three/drei/web/Html';
 import { useThree, useFrame } from '@react-three/fiber';
@@ -592,7 +593,7 @@ const DynTip: React.FC = () => {
   const polarFields = !!base && !cmd.num && cmd.kind === 'point';
   const len = base ? dist(base, cursor.p) : 0, ang = base ? ((deg(Math.atan2(cursor.p.y - base.y, cursor.p.x - base.x)) % 360) + 360) % 360 : 0;
   return (
-    <div style={TIP_BOX}>
+    <div style={TIP_BOX} className="yago-tip" onClick={openKeys}>
       <span style={{ color: '#706b65' }}>{text}{cmd.def ? ` <${cmd.def}>` : ''}</span>
       {polarFields ? (
         <>
@@ -1767,6 +1768,8 @@ export const DraftLayer: React.FC = () => {
       }
       if (commandActive()) {
         const h = onActive(e);
+        // Parmak: ölçü yazılıysa dokunulan yer YÖNDÜR, nokta yazılan uzaklığa konur (farede: imleçle yön göster, Enter).
+        if (h && e.pointerType === 'touch' && st.typed && st.cursor?.base) { pointerMove(h.p, h.tol, e.shiftKey, false, sceneSnap(e)); sendKey('Enter'); return true; }
         if (h) pointerClick(h.p, h.tol, e.shiftKey, e.ctrlKey || e.metaKey, sceneSnap(e));
         return true;
       }
