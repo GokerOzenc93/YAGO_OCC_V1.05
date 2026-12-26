@@ -238,7 +238,7 @@ let _rctx: RCtx | null = null, _rctxIso: unknown = null, _rctxFocus: string | nu
 /** Çözüm bağlamı: şekil başına matris / geometri (panel geometrisi üst gövdenin yerelindedir → dünyası gövdenin matrisi). */
 export function rctx(shapes: Shape[] = useAppStore.getState().shapes): RCtx {
   const ds = useDraft.getState(), iso = ds.isolate, pv = ds.bodyPreview;
-  const app = useAppStore.getState(), focus = focusBlurred(app) || focusSoloed(app) ? app.focusId : null;   // tam sahne görünümünde komşu modüllere de ölçü alınır
+  const app = useAppStore.getState(), focus = ds.activePlane === 'ground' && (focusBlurred(app) || focusSoloed(app)) ? app.focusId : null;   // çizim sürerken (Sketch) öteki modüllerin noktaları da yakalanır ·   // tam sahne görünümünde komşu modüllere de ölçü alınır
   if (_rctx && _rctx.shapes === shapes && _rctxIso === iso && _rctxFocus === focus) return _rctx;
   const own = focus ? moduleIds(focus, shapes) : null;   // odakta yalnız o modülün kenarları yakalanır
   const byId = new Map(shapes.map(s => [s.id, s])), all = new Map<string, Src>(), srcs: Src[] = [];
@@ -260,6 +260,14 @@ export function rctx(shapes: Shape[] = useAppStore.getState().shapes): RCtx {
   }
   _rctx = { shapes, all, srcs }; _rctxIso = iso; _rctxFocus = focus;
   return _rctx;
+}
+/** Şekil OLMAYAN bir ağın (duvar, kolon, kiriş — SketchHost) yakalama kaynağı. */
+export function srcOfMesh(id: string, geo: THREE.BufferGeometry, m: THREE.Matrix4): Src {
+  if (!geo.boundingSphere) geo.computeBoundingSphere();
+  let mesh = meshCache.get(geo);
+  if (!mesh) { mesh = new THREE.Mesh(geo, RAY_MAT); mesh.matrixAutoUpdate = false; meshCache.set(geo, mesh); }
+  return { shape: { id, type: 'space', geometry: geo, position: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1], parameters: {} } as unknown as Shape, panel: true, geo, m, inv: m.clone().invert(),
+    q: new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().extractRotation(m)), mesh, sphere: geo.boundingSphere!.clone().applyMatrix4(m), visible: true, S: null, Si: null };
 }
 /** Odaktaki modüle ait olmayan ölçü (flu arka planın üstünde keskin durmasın): bağlı olduğu şekillerin hiçbiri modülde değil. */
 export function dimOutside(d: Dim, own: Set<string>): boolean {

@@ -18,7 +18,7 @@ import {
   useDraft, submitText, cancelCommand, commandActive, tabKey, setAids, setTyped, setPlanePick, selectEntity, eraseSelection, undo, redo, isCommandName,
   SNAP_KINDS, SNAP_LABEL,
 } from './Draft';
-import { DraftStatus, SnapGlyph, exitFace, sessionDirty } from './DraftView';
+import { DraftStatus, SnapGlyph, exitFace, sessionDirty, setSketchAround } from './DraftView';
 import {
   useDim, dimActive, dimRoute, dimEscape, dimDelete, dimUndo, dimTextEntry, dimWantsEnter, isDimCommand, startDim, cancelDim, useDimCommandStatus, useDimIdleStatus,
 } from './Dim';
@@ -1334,6 +1334,9 @@ export const CommandKeys: React.FC = () => {
       if (e.key === 'F8') { e.preventDefault(); useAppStore.getState().toggleOrthoMode(); return; }
       if (e.key === 'F10') { e.preventDefault(); setAids({ polar: !st.aids.polar }); return; }
       if (e.key === 'F3') { e.preventDefault(); const a = useAppStore.getState(); a.setSnapEnabled(!a.snapEnabled); return; }
+      if (e.key === 'F9' && st.panelOpen && st.activePlane !== 'ground' && !useAppStore.getState().drawerEdit) {   // çizim sürerken: çizimin gerisi
+        e.preventDefault(); const m = e.shiftKey ? 'solo' : 'focus'; setSketchAround(st.around === m ? 'full' : m); return;
+      }
       if (e.key === 'F9') { const a = useAppStore.getState(); if (a.focusId && !a.tempBodyId && !a.drawerEdit) { e.preventDefault(); if (e.shiftKey) a.setFocusSolo(!a.focusSolo); else a.setFocusBlur(a.focusSolo || !a.focusBlur); } return; }
       if (inField) return;
       if (st.catPlacing && e.key.length === 1) return;   // katalogdan yerleştirirken W / H / D / R kısayoldur, komut satırına yazılmaz
@@ -1408,7 +1411,7 @@ const CmdEcho: React.FC<{ on: boolean; prompt: boolean }> = ({ on, prompt }) => 
   const faceCand = useDraft(s => s.planeCandidate?.label ?? null);
   const cmd = dimCmd ?? draftCmd;
   const promptText = !prompt ? '' : cmd ? cmd.prompt.replace(/^.*? {2}/, '') : !planePick ? ''
-    : faceCand ? `${faceCand} — click its picture or right-click to draw on it · click again for the face behind` : 'Click a body or panel face to draw on';
+    : faceCand ? `${faceCand} — click its picture or right-click to draw on it · click again for the face behind` : 'Click a face to draw on — or an empty spot on the floor';
   if (!cmd && !planePick && !text) return null;
   const ink = on ? '#ffffff' : '#44403c', soft = on ? 'rgba(255,255,255,0.7)' : '#9c9590';
   return (

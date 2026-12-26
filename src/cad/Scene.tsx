@@ -13,7 +13,7 @@ import { RefreshCw, MoveVertical, Move, PenLine, Trash2, ArrowLeftRight, Apertur
 import {
   type DoorGroup, engineLoad, entryGate, sceneSwap, onSceneRest, onEngineIdle, sceneRestCheck, useAppStore, shapeById, useStoreFields, ViewMode, type VirtualFace, childPanelsOf, vfOfPanel, type CavityPick,
   type XformDelta, applyXformDelta, hostedDrawerShapeIds, rigidXformMap, Tool, type Shape, CameraType, type SceneToolStatus, type GuideKey, type PanelGroup, type DrawerRail, type RailSize,
-  sidebarNavBack, useLeftInset, leftInsetNow, leftVisualInset, RT_EDGE, leaveFocus, moduleIds, focusBlurred, focusSoloed, rnd,
+  sidebarNavBack, useLeftInset, leftInsetNow, leftVisualInset, RT_EDGE, leaveFocus, moduleIds, focusBlurred, focusSoloed, rnd, useChrome,
 } from './store';
 import {
   type DoorMemberRect, doorMembersOf, doorPlaneAxes, isDoorPanel, splitDoorAtPanel, collectDoorCuts, DOOR_THICKNESS, confirmDoorPick, doorSlabPolygon,
@@ -53,7 +53,7 @@ import {
 import { HANGER_MAT, bodyHangers, hangerModel } from './HangerService';
 import { type HingeTone, bodyHandles, bodyHinges, bodyLifts, handleMatrix, handleModelMatrix, handleRepMesh, hingeCtxOf, hingeMatrix, hingeMesh, liftInputOf, liftMesh, liftModel, liftModelFrame, liftModelsVersion, onLiftModels } from './HingeService';
 import { ErrorBoundary, FrameDriver, MONO_FONT, UI_FONT, selMarks, useAutoDispose, useLiveFrames, useSelMark } from './Ui';
-import { DimLayer, DraftLayer } from './DraftView';
+import { DimLayer, DraftLayer, setSketchAround, sketchScene } from './DraftView';
 import { SpaceLayer } from './Space';
 import { RenderLayer, RenderBadge } from './RenderMode';
 import { setCatOpen, setSpaceOpen, useDraft } from './Draft';
@@ -5787,7 +5787,9 @@ const FOCUS = { ms: 520, camMs: 720, /** odaktaki modülün ekranda bırakacağ�
   /** dağılma dairesi (yarıçap / tuval yüksekliği) */ blur: 0.021, /** arka planın kalan ışığı */ light: [0.74, 0.735, 0.72], /** renk solması */ fade: 0.4,
   /** köşelerde ek kararma */ vignette: 0.12, /** ayrılma gölgesi: koyuluk · yarıçap ve aşağı kayma (tuval yüksekliğine oran) */ halo: 0.44, haloR: 0.02, haloDrop: 0.006 } as const;
 interface FocusTargets { full: THREE.WebGLRenderTarget | null; bg: THREE.WebGLRenderTarget; a: THREE.WebGLRenderTarget; b: THREE.WebGLRenderTarget; m: THREE.WebGLRenderTarget; tiny: THREE.WebGLRenderTarget }
-const focusFx = { id: null as string | null, k: 0, /** izole oranı (0…1) */ s: 0, /** gölge haritası yalnız modülle çizildi */ alone: false, t: 0, bg: new Set<THREE.Object3D>(), mod: [] as THREE.Object3D[] };
+/** Sketch sürerken (Focus / Isolate): keskin kalan "modül" yerine çizimin kendisi — `own`: çizilen yüzün modülü (serbest çizimde boş). */
+const SKETCH_FX = '@sketch';
+const focusFx = { own: new Set<string>(), id: null as string | null, k: 0, /** izole oranı (0…1) */ s: 0, /** gölge haritası yalnız modülle çizildi */ alone: false, t: 0, bg: new Set<THREE.Object3D>(), mod: [] as THREE.Object3D[] };
 /* DÖNDÜRME ≠ TIKLAMA (Goker, 22 Ara 2026: "panel moduna geçince … basılı tutuyorsam farenin sol tıkıyla paneli seçme, döndürme hareketi yaptığını
    ayrıştır"). Tarayıcı, sürükleyip bıraktıktan sonra da `click` yollar → döndürme biterken imlecin altındaki panel seçiliyordu. Tuvalde basılan fare
    birkaç pikselden fazla oynarsa ya da (Panel kipinde) uzun basılırsa bu bir kamera hareketidir: bırakılana dek sahne nesneleri olay almaz (ne seçim ne
@@ -5893,13 +5895,17 @@ const rootShape = (o: THREE.Object3D): string | null => {
   return n ? n.slice(6) : null;
 };
 /** Üst düzey düğümleri ayırır: modülün kendisi · arka plan · (geri kalanı araçlar ve ışıklar — modülle birlikte keskin çizilir). */
-function splitFocus(scene: THREE.Scene, id: string): void {
-  const own = moduleIds(id), d = useDraft.getState(), ground = d.activePlane === 'ground' && !d.cmd;
+function splitFocus(scene: THREE.Scene, id: string, /** duvar / kolon / kirişe çizilirken izole: o nesne görünür kalır */ keep: string | null = null): void {
+  const own = id === SKETCH_FX ? focusFx.own : moduleIds(id), d = useDraft.getState(), ground = d.activePlane === 'ground' && !d.cmd;
   focusFx.bg.clear(); focusFx.mod = [];
   for (const o of scene.children) {
     const s = rootShape(o);
     if (s !== null) { if (own.has(s)) focusFx.mod.push(o); else focusFx.bg.add(o); }
-    else if (o.name === 'bg-space' || o.name === 'bg-floor' || (o.name === 'bg-draft' && ground)) focusFx.bg.add(o);
+    else if (keep && o.name === 'bg-space') {
+      const has = (x: THREE.Object3D): boolean => x.userData.spaceWall === keep || x.children.some(has);
+      const hide = (x: THREE.Object3D) => { if (x.userData.spaceWall === keep) return; if (has(x)) x.children.forEach(hide); else focusFx.bg.add(x); };
+      hide(o);
+    } else if (o.name === 'bg-space' || o.name === 'bg-floor' || (o.name === 'bg-draft' && ground)) focusFx.bg.add(o);
   }
 }
 // ── SEÇİM KONTURU ──
@@ -6083,14 +6089,15 @@ function MainPass() {
       if (!st.shapes.some(x => x.id === id) || !sel || (sel !== id && !moduleIds(id, st.shapes).has(sel)) || d.spaceOpen || d.catOpen || d.catPlacing || st.viewMode === ViewMode.RENDER) st.setFocus(null);
     };
     const u1 = useAppStore.subscribe((s, p) => { if (s.focusId !== p.focusId || s.focusBlur !== p.focusBlur || s.focusLevel !== p.focusLevel || s.focusSolo !== p.focusSolo) invalidate(); if (s.focusId && (s.shapes !== p.shapes || s.selectedShapeId !== p.selectedShapeId || s.viewMode !== p.viewMode)) check(); });
-    const u2 = useDraft.subscribe((s, p) => { if (s.spaceOpen !== p.spaceOpen || s.catOpen !== p.catOpen || s.catPlacing !== p.catPlacing) check(); });
+    const u2 = useDraft.subscribe((s, p) => { if (s.around !== p.around || s.activePlane !== p.activePlane) invalidate(); if (s.spaceOpen !== p.spaceOpen || s.catOpen !== p.catOpen || s.catPlacing !== p.catPlacing) check(); });
     focusFx.t = performance.now(); focusFx.k = 0;
     return () => { u1(); u2(); unpress(); gl.domElement.removeEventListener('dblclick', dbl); setEvents({ filter: undefined }); focusFx.k = 0; focusFx.s = 0; focusFx.bg.clear(); focusFx.mod = []; drop(); };
   }, [gl, scene, get, setEvents, invalidate, drop]);
   const paint = (camera: THREE.Camera) => {
-    const st = useAppStore.getState(), solo = focusSoloed(st) ? 1 : 0, want = solo || focusBlurred(st) ? 1 : 0, now = performance.now(), dt = Math.min(50, now - focusFx.t);
+    const st = useAppStore.getState(), sk = sketchScene(), solo = (sk ? sk.solo : focusSoloed(st)) ? 1 : 0, want = solo || (sk ? sk.blur : focusBlurred(st)) ? 1 : 0, now = performance.now(), dt = Math.min(50, now - focusFx.t);
     focusFx.t = now;
-    if (st.focusId && !st.drawerEdit) focusFx.id = st.focusId;
+    if (sk) { if (want) { focusFx.id = SKETCH_FX; focusFx.own = sk.own; } }
+    else if (st.focusId && !st.drawerEdit) focusFx.id = st.focusId;
     if (focusFx.k !== want || focusFx.s !== solo) {
       const calm = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
       const go = (v: number, to: number) => (calm ? to : to > v ? Math.min(to, v + dt / FOCUS.ms) : Math.max(to, v - dt / FOCUS.ms));
@@ -6105,7 +6112,7 @@ function MainPass() {
     if (alone !== focusFx.alone) { focusFx.alone = alone; gl.shadowMap.needsUpdate = true; }
     if (alone) {
       if (targets.current) drop();
-      splitFocus(scene, focusFx.id!);
+      splitFocus(scene, focusFx.id!, sk?.host ?? null);
       const hid = [...focusFx.bg].filter(o => o.visible), auto = gl.autoClear;
       hid.forEach(o => { o.visible = false; });
       try { gl.autoClear = true; gl.render(scene, camera); } finally { gl.autoClear = auto; hid.forEach(o => { o.visible = true; }); }
@@ -6152,6 +6159,7 @@ function MainPass() {
       const body = shapeById(focusFx.id), at = new THREE.Vector3(), cam = camera as THREE.PerspectiveCamera | THREE.OrthographicCamera, L = Q.lens.uniforms;
       let rad = 600;
       if (body?.geometry) { if (!body.geometry.boundingSphere) body.geometry.computeBoundingSphere(); const bs = body.geometry.boundingSphere!; at.copy(bs.center).applyMatrix4(getShapeMatrix(body)); rad = Math.max(100, bs.radius); }
+      else if (sk) at.copy(sk.at);
       const r = Math.max(0.6, FOCUS.blur * lv * bh * (0.25 + 0.75 * e));
       L.t.value = T.bg.texture; L.z.value = T.bg.depthTexture; L.px.value.set(1 / bw, 1 / bh); L.r.value = r; L.nf.value.set(cam.near, cam.far);
       L.ortho.value = cam instanceof THREE.OrthographicCamera ? 1 : 0; L.focus.value.set(-at.applyMatrix4(camera.matrixWorldInverse).z, rad);
@@ -6268,9 +6276,16 @@ function FocusCamera() {
 /** Odaktayken görünümün altında — vurgunun gücü: düğme (F9: aç / kapat) + içinde değer kutusu olan kaydırıcı. 0 = tam sahne (arka plan net).
  *  Son ayarlanan değer saklanır. Kaydırıcı klavye odağı almaz (Esc / Delete sahnede kalır). Katalogdan açılan geçici modülde yok. */
 function FocusControl() {
-  const on = useAppStore(s => !!s.focusId && !s.tempBodyId && !s.drawerEdit && s.viewMode !== ViewMode.RENDER);
-  const solo = useAppStore(s => s.focusSolo), setSolo = useAppStore(s => s.setFocusSolo);
-  const active = useAppStore(s => s.focusBlur && !s.focusSolo), level = useAppStore(s => s.focusLevel), setLevel = useAppStore(s => s.setFocusLevel), setActive = useAppStore(s => s.setFocusBlur);
+  // Sketch sürerken aynı çubuk ÇİZİM için çalışır (Goker, 26 Ara 2026: "modülün edit modundaki gibi … aynısı olsun"): açık / kapalı hâli çizimindir
+  // (modülün tercihi değişmez), vurgunun gücü ortaktır.
+  const sk = useDraft(s => s.panelOpen && s.activePlane !== 'ground'), around = useDraft(s => s.around);
+  const on = useAppStore(s => (sk || (!!s.focusId && !s.tempBodyId)) && !s.drawerEdit && s.viewMode !== ViewMode.RENDER);
+  const modSolo = useAppStore(s => s.focusSolo), modBlur = useAppStore(s => s.focusBlur && !s.focusSolo), level = useAppStore(s => s.focusLevel), st = useAppStore.getState();
+  const solo = sk ? around === 'solo' : modSolo, active = sk ? around === 'focus' : modBlur, what = sk ? 'drawing' : 'module';
+  const setSolo = (b: boolean) => { if (sk) setSketchAround(b ? 'solo' : 'full'); else st.setFocusSolo(b); };
+  const setActive = (b: boolean) => { if (sk) setSketchAround(b ? 'focus' : 'full'); else st.setFocusBlur(b); };
+  const setLevel = (v: number) => { if (!sk) { st.setFocusLevel(v); return; } if (v > 0) { st.setFocusLevel(v, true); setActive(true); } else setActive(false); };
+  const bottom = useChrome().bottom;   // tuval durum çubuğunun altına kadar iner: çubuk onun üstünde durur
   const [draft, setDraft] = useState<string | null>(null), track = useRef<HTMLDivElement>(null), from = useRef(0);
   if (!on) return null;
   const shown = active ? level : 0;
@@ -6282,14 +6297,14 @@ function FocusControl() {
   };
   const commit = () => { if (draft !== null && draft.trim() !== '') setLevel(Number(draft.replace(',', '.'))); setDraft(null); };
   return (
-    <div role="group" aria-label="Focus emphasis" data-focus-control="" className="absolute left-1/2 bottom-3 -translate-x-1/2 z-30 flex items-center gap-[5px] p-[3px] rounded-[10px] whitespace-nowrap select-none"
-      style={{ fontFamily: UI_FONT, background: '#f4f1eb', boxShadow: '0 0 0 1px rgba(60,50,40,0.14),0 6px 18px -8px rgba(40,30,20,0.35)' }}>
-      <button type="button" aria-pressed={active} data-focus-toggle="" title={active ? 'Emphasis on — click to see the whole scene sharp (F9)' : 'Emphasis off — click to set this module apart again (F9)'}
+    <div role="group" aria-label="Focus emphasis" data-focus-control="" className="absolute left-1/2 -translate-x-1/2 z-30 flex items-center gap-[5px] p-[3px] rounded-[10px] whitespace-nowrap select-none"
+      style={{ bottom: bottom + 10, fontFamily: UI_FONT, background: '#f4f1eb', boxShadow: '0 0 0 1px rgba(60,50,40,0.14),0 6px 18px -8px rgba(40,30,20,0.35)' }}>
+      <button type="button" aria-pressed={active} data-focus-toggle="" title={active ? 'Emphasis on — click to see the whole scene sharp (F9)' : `Emphasis off — click to set this ${what} apart (F9)`}
         onMouseDown={e => e.preventDefault()} onClick={() => setActive(!active)}
         className={`h-[26px] px-2.5 rounded-[7px] flex items-center gap-1.5 text-[11.5px] font-medium transition-colors ${active ? 'bg-white text-[#c2410c] shadow-[0_0_0_1px_#e3ddd4,0_1px_2px_rgba(40,30,20,0.1)]' : 'text-stone-500 hover:text-stone-800'}`}>
         {active ? <Aperture size={13} strokeWidth={2} /> : <Eye size={13} strokeWidth={2} />}Focus
       </button>
-      <button type="button" aria-pressed={solo} data-focus-solo="" title={solo ? 'Isolated — click to bring the rest of the scene back (Shift+F9)' : 'Isolate — show only this module, hide everything else (Shift+F9)'}
+      <button type="button" aria-pressed={solo} data-focus-solo="" title={solo ? 'Isolated — click to bring the rest of the scene back (Shift+F9)' : `Isolate — show only this ${what}, hide everything else (Shift+F9)`}
         onMouseDown={e => e.preventDefault()} onClick={() => setSolo(!solo)}
         className={`h-[26px] px-2.5 rounded-[7px] flex items-center gap-1.5 text-[11.5px] font-medium transition-colors ${solo ? 'bg-white text-[#c2410c] shadow-[0_0_0_1px_#e3ddd4,0_1px_2px_rgba(40,30,20,0.1)]' : 'text-stone-500 hover:text-stone-800'}`}>
         <Box size={13} strokeWidth={2} />Isolate

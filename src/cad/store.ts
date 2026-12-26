@@ -32,6 +32,8 @@ export interface SketchFeature {
   dims?: ((string | null)[] | null)[]; pin?: [number, number] | null; fit?: boolean;
   /** Tasarım yönleri (radyan; yalnız çözümün çizildiği yönden saptırdığı kenarlar — Draft.AngList). */
   angs?: ((number | null)[] | null)[];
+  /** Referans (yardımcı) çizgiler: katıyı ETKİLEMEZ, adım düzenlemeye açılınca geri gelir; gpts = nokta bağları (yüz büyüyünce onlar da uyar). */
+  guides?: Shape2[]; gpts?: PtBind[][];
 }
 
 export interface VirtualFace {
@@ -1261,7 +1263,7 @@ export interface AppState {
    *  Focus düğmesi / kaydırıcısı kullanılınca kapanır. */
   focusSolo: boolean; setFocusSolo: (b: boolean) => void;
   /** Odak vurgusunun gücü, 1…100 (arka planın flulaşma / geri çekilme oranı). Son ayarlanan değer saklanır; 0 verilirse vurgu kapanır, değer kalır. */
-  focusLevel: number; setFocusLevel: (n: number) => void;
+  focusLevel: number; setFocusLevel: (n: number, /** yalnız değer: modül odağının aç / kapat tercihi değişmez (Sketch'teki vurgu) */ only?: boolean) => void;
   /** Katalogdan "Edit module" ile sahnede GEÇİCİ açılan gövde: çizim dosyasına yazılmaz, silinmez, taşınmaz (CatalogService › DÜZENLEME). */
   tempBodyId: string | null;
   /** Sol kenar çubuğu ↔ sahne: `sidebarOpenTick` artınca şerit açılır (gövdeye çift tık); `sidebarInset` = sabitli açık şeridin genişliği —
@@ -1896,10 +1898,11 @@ export const useAppStore = create<AppState>((set, get) => ({
   // Modül kipine dönmek odağı da bırakır (katalogdaki modül düzenlenirken odak kalır: sahnede ondan başka iş yok).
   setPanelSelectMode: (b) => set((s) => ({ ...NO_GROUP_SEL, panelSelectMode: b, selectedPanelRowParentId: null, focusId: b || s.tempBodyId ? s.focusId : null })),
   focusId: null, setFocus: (id) => set((s) => (s.focusId === id ? s : { focusId: id })),
-  focusLevel: readFocusLevel(), setFocusLevel: (n) => {
+  focusLevel: readFocusLevel(), setFocusLevel: (n, only) => {
     const v = Math.max(0, Math.min(100, Math.round(Number.isFinite(n) ? n : 0)));
     if (v === 0) { get().setFocusBlur(false); return; }
     try { localStorage.setItem(FOCUS_LEVEL_KEY, String(v)); } catch { /* depolama yok: yalnız oturum içi */ }
+    if (only) { set({ focusLevel: v }); return; }
     set({ focusLevel: v, focusSolo: false }); if (!get().focusBlur) get().setFocusBlur(true);
   },
   focusBlur: readFocusPref(), setFocusBlur: (b) => { try { localStorage.setItem(FOCUS_PREF_KEY, b ? '1' : '0'); } catch { /* depolama yok: yalnız oturum içi */ } set({ focusBlur: b, focusSolo: false }); },

@@ -808,6 +808,8 @@ export function fitDrivenBody(parameters: any): { axes: [number, number]; size: 
   const next: SketchFeature = !changed ? f : {
     ...f, shapes, baseSize: [w, h], angs: angs ?? undefined,
     pts: shapes.map((s, i) => bindsOf(s, prefsOf(f.pts![i]), w, h, ['A', 'A'], vars)),
+    // Referans çizgiler çizimle birlikte kayar (kutunun yeni sol-alt köşesine göre).
+    ...(f.guides?.length ? { guides: f.guides.map(s => moveShape(s, { x: -ox, y: -oy })), gpts: undefined } : {}),
   };
   if (!next.angs) delete next.angs;
   return { axes: [U.i, V.i], size: [w, h], shift, features: feats.map(x => (x === f ? next : x)), changed };

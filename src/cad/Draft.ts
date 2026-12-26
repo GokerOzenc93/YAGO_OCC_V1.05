@@ -57,7 +57,10 @@ export type Shape2 = LineS | CircleS | ArcS | EllipseS | PlineS;
  *  ölçü değişince çizim bu noktadan büyür (yoksa yüz orijinine en yakın köşe). */
 /** sa: çözümün çizildiği yönden saptırdığı kenarların TASARIM yönü (radyan, sıra = segsOf) — ölçüler tutarlı olunca kenar o yöne döner. */
 export type Entity = Shape2 & { id: string; plane: string; pb?: (PtPref | undefined)[]; re?: string; ref?: boolean; sd?: (string | undefined)[]; fx?: number;
-  sa?: (number | null | undefined)[] };
+  sa?: (number | null | undefined)[]; cl?: boolean };
+/** cl: REFERANS (yardımcı) ÇİZGİ — Goker, 26 Ara 2026: "referans çizgi de çizebileyim, çok şeffaf gri; tüm çizim araçlarını kullandır; sonucu etkilemesin,
+ *  sadece kesişimlerini yakalayabileyim". Profile, sonuç taramasına, ölçü çözümüne girmez; yakalanır ve kırpmada kesen kenar olur; adımla birlikte
+ *  saklanır (SketchFeature.guides). */
 export type GeoStyle = 'ghost' | 'rubber' | 'hi' | 'del' | 'track';
 /** Geçici çizim (önizleme): nesne biçimi + stil, veya seçim penceresi. */
 export type Geo = (Shape2 & { style?: GeoStyle }) | { t: 'box'; a: P2; b: P2; crossing: boolean };
@@ -1290,8 +1293,11 @@ export function findSnap(q: P2, tol: number, shapes: Shape2[], on: Record<SnapKi
 }
 
 // ═════════════════════════════════════════════════ 6. DÜZLEM · DEPO · SÜRÜCÜ ══════════════════════════════════════════
-/** Çizim düzlemi. Yüz düzleminde origin/u/v/n gövdenin (panelde üst gövdenin) YEREL koordinatlarındadır → çizim gövdeyle birlikte taşınır. */
-export interface DraftPlane { id: string; kind: 'ground' | 'face'; shapeId?: string; origin: V3; u: V3; v: V3; n: V3; label: string }
+/** Çizim düzlemi. Yüz düzleminde origin/u/v/n gövdenin (panelde üst gövdenin) YEREL koordinatlarındadır → çizim gövdeyle birlikte taşınır.
+ *  `spaceId`: duvar / kolon / kiriş yüzü (o nesnenin yerelinde) · `free`: SERBEST düzlem (zemin, ön ya da yan görünüş — dünya koordinatında). */
+export type FreeKind = 'ground' | 'front' | 'side';
+export interface DraftPlane { id: string; kind: 'ground' | 'face'; shapeId?: string; spaceId?: string; free?: FreeKind; origin: V3; u: V3; v: V3; n: V3; label: string }
+/** "Çizim yok" düzlemi: hiçbir yüz / serbest düzlem etkin değil (serbest zemin çizimi `free: 'ground'` düzlemindedir). */
 export const GROUND_PLANE: DraftPlane = { id: 'ground', kind: 'ground', origin: [0, 0, 0], u: [1, 0, 0], v: [0, 0, -1], n: [0, 1, 0], label: 'Ground' };
 
 export interface Opt { label: string; key: string }
@@ -1310,7 +1316,8 @@ export type Ev = { k: 'pt'; p: P2; ent: Entity | null; shift: boolean; ctrl: boo
 type G<T = void> = Generator<Req, T, Ev>;
 
 export interface CmdView { id: string; label: string; prompt: string; opts: Opt[]; def?: string; kind: Req['kind']; hasBase: boolean; num: boolean }
-export interface CursorView { p: P2; raw: P2; snap: SnapHit | null; track: { from: P2; ang: number; kind: 'ortho' | 'polar' | 'lock' } | null; base: P2 | null }
+export interface CursorView { p: P2; raw: P2; snap: SnapHit | null; track: { from: P2; ang: number; kind: 'ortho' | 'polar' | 'lock' } | null; base: P2 | null;
+  /** Sahnedeki başka bir nesneden yakalanan noktanın gerçek yeri (dünya); p onun düzleme izdüşümüdür. */ at?: V3 | null }
 export interface Aids { ortho: boolean; polar: boolean; polarStep: number; osnap: boolean; dyn: boolean; snaps: Record<SnapKind, boolean> }
 export interface DraftState {
   planes: DraftPlane[]; activePlane: string; planePick: boolean;
@@ -1341,7 +1348,13 @@ export interface DraftState {
   /** Yüz çiziminde izolasyon: yalnız hedef (panel ya da gövde) çizilir, diğer paneller gizlenir. */
   isolate: DraftIsolate | null;
   /** Çizim adımı düzenleme oturumu: adımın nesneleri geçici olarak bu düzlemde durur. */
-  session: { targetId: string; featureId: string; name: string; planeId: string } | null;
+  session: { targetId: string; featureId: string; name: string; planeId: string; /** hedef duvar / kolon / kiriş */ space?: boolean } | null;
+  /** Yeni çizilen nesneler REFERANS çizgi olur (Sketch panelindeki Line | Reference). */
+  refLine: boolean;
+  /** Çizim sürerken sahnenin gerisi: olduğu gibi · flu (Focus) · gizli (Isolate) — modül düzenlemesindeki düğmelerin aynısı (Scene.FocusControl). */
+  around: 'full' | 'focus' | 'solo';
+  /** Çizimden gövde: zeminde yükseklik (h), görünüşte derinlik (d) + ters yön. */
+  make: { h: number; d: number; flip: boolean };
   /** GÖVDE adımı düzenlenirken sahnede gösterilen ADIMSIZ katı (yalnız görüntü + yakalama kaynağı). Depodaki gövde ve panelleri
    *  oturum boyunca değişmez: paneller yalnız adım onaylanınca yeniden üretilir, vazgeçilince oldukları gibi kalır. */
   bodyPreview: { shapeId: string; geometry: object } | null;
@@ -1362,12 +1375,13 @@ export interface DraftState {
   /** Parametric kip: imlecin altındaki yüz referansı ('xL' | 'xC' | 'xR' | 'yL' | 'yC' | 'yR', köşede ikisi birden: 'xL yR'). */
   phover: string | null;
 }
-export interface DraftFace { planeId: string; dx: number; dy: number; w: number; h: number; vars: Record<string, number> }
+export interface DraftFace { planeId: string; dx: number; dy: number; w: number; h: number; vars: Record<string, number>; /** serbest düzlem: bağlanacak yüz kenarı yok (w = h = 0) */ free?: boolean }
 export interface DraftIsolate { targetId: string; bodyId: string; kind: 'panel' | 'body' }
 /** Yüze uygulama: Shape (profil kalır) · Cut (boydan boya) · Pocket (cut + derinlik). Çizim hep PARAMETRİKtir: her nokta kenara / formüle,
  *  her kenar ölçüye bağlanabilir (Goker, 26 Ara 2026: "parametrik mod, noktalı olan kalsın sadece" — tek çapa + uzama kipi arayüzden kalktı;
  *  o kipte saklı eski adımlar üretimde aynen çalışır, düzenlenip kaydedilince parametrik olur). */
-export interface SketchApply { op: 'cut' | 'shape'; through: boolean; depth: number }
+/** body: profilden yeni gövde (referans küp) — serbest düzlemde ve duvar / kolon / kiriş yüzünde. */
+export interface SketchApply { op: 'cut' | 'shape' | 'body'; through: boolean; depth: number }
 const DYN0 = { len: null, ang: null, field: 'len' as const };
 export const useDraft = create<DraftState>(() => ({
   planes: [GROUND_PLANE], activePlane: GROUND_PLANE.id, planePick: false,
@@ -1381,6 +1395,7 @@ export const useDraft = create<DraftState>(() => ({
   planeCandidate: null, isolate: null, session: null, bodyPreview: null,
   apply: { op: 'cut', through: true, depth: 8 },
   psel: [], pseg: null, dimErr: null, dimTilt: false, dimCross: false, face: null, phover: null,
+  refLine: false, around: 'full', make: { h: 720, d: 560, flip: false },
 }));
 const get = useDraft.getState, set = useDraft.setState;
 
@@ -1390,7 +1405,10 @@ const vars = {
   copyMultiple: true, last: null as { p: P2; ang: number } | null, lastPoint: null as P2 | null,
 };
 let gen: G | null = null, req: Req | null = null, curDef: CmdDef | null = null, undoBase: Entity[] | null = null, seq = 0;
-let lastMove: { raw: P2; tol: number; shift: boolean; ctrl: boolean } | null = null;
+/** Sahnedeki öteki nesnelerden (modül, duvar, kolon, kiriş) gelen yakalama: `p` düzleme izdüşüm, `at` gerçek yeri; `lines` imlecin altındaki kenarın
+ *  düzleme izdüşümü (çizimle kesişimi yakalansın). Görünüm katmanı her fare hareketinde verir. */
+export interface SceneSnap { hit: { p: P2; kind: SnapKind; at: V3 } | null; lines: LineS[] }
+let lastMove: { raw: P2; tol: number; shift: boolean; ctrl: boolean; ext?: SceneSnap | null } | null = null;
 /** Aktif düzleme düşen gövde/panel kenarları — yalnız yakalama kaynağı (görünüm katmanı verir). */
 let extraSnap: Shape2[] = [];
 export const setExtraSnap = (s: Shape2[]) => { extraSnap = s; };
@@ -1412,17 +1430,34 @@ export const setSession = (x: DraftState['session']) => set({ session: x });
 export const setBodyPreview = (x: DraftState['bodyPreview']) => set({ bodyPreview: x });
 export const setApply = (patch: Partial<SketchApply>) => set(s => ({ apply: { ...s.apply, ...patch } }));
 export const setFace = (f: DraftFace | null) => set({ face: f });
+export const setAround = (a: DraftState['around']) => { if (get().around !== a) set({ around: a }); };
+export const setMake = (patch: Partial<DraftState['make']>) => set(s => ({ make: { ...s.make, ...patch } }));
+export const setRefLine = (on: boolean) => { if (get().refLine !== on) set({ refLine: on }); };
+/** Seçili nesneleri referans çizgiye / normal çizgiye çevirir. Geri alınabilir. */
+export function convertSelection(toRef: boolean) {
+  const st = get(), k = new Set(st.selection);
+  if (!st.entities.some(e => k.has(e.id) && !e.ref && !!e.cl !== toRef)) return;
+  mapEnts(k, e => {
+    if (e.ref) return e;
+    const o = { ...e } as Entity;
+    if (toRef) { o.cl = true; delete o.sd; delete o.sa; delete o.fx; } else delete o.cl;
+    return o;
+  }, true);
+  set({ selection: [], psel: [], pseg: null });
+  resolveDims();
+}
 
 const say = (t: string) => set(s => ({ log: [...s.log.slice(-59), t] }));
 export const stripEnt = (e: Entity): Shape2 => {
   const s: Record<string, unknown> = { ...e };
-  delete s.id; delete s.plane; delete s.pb; delete s.re; delete s.ref; delete s.sd; delete s.fx; delete s.sa;
+  delete s.id; delete s.plane; delete s.pb; delete s.re; delete s.ref; delete s.sd; delete s.fx; delete s.sa; delete s.cl;
   return s as unknown as Shape2;
 };
 /** Nesne güncellenirken nokta bağ tercihleri korunur (tür ve kontrol noktası sayısı aynıysa); yeni biçimle taşınan eski alanlar atılır. */
 const keepPrefs = (old: Entity, next: Entity): Entity => {
   const out = { ...next };
-  delete out.pb; delete out.re; delete out.ref; delete out.sd; delete out.fx; delete out.sa;
+  delete out.pb; delete out.re; delete out.ref; delete out.sd; delete out.fx; delete out.sa; delete out.cl;
+  if (old.cl) out.cl = true;
   const sameForm = old.t === next.t && ctrlPoints(old).length === ctrlPoints(next).length;
   if (old.pb && sameForm) out.pb = old.pb;
   if (old.re && next.t === 'circle') out.re = old.re;
@@ -1458,20 +1493,23 @@ function adoptRef(id: string) {
 }
 /** Etkin düzlemdeki ÇİZİLMİŞ nesneler (referans kenarlar hariç) — parametrik noktalar yalnız bunlardadır. */
 const drawnEnts = () => planeEnts().filter(e => !e.ref);
+/** Parametrik noktaları / ölçüleri olan nesneler: referans çizgiler hariç. */
+const solidEnts = () => drawnEnts().filter(e => !e.cl);
 
 interface Ctx {
-  ents(): Entity[]; add(s: Shape2): Entity; addAll(ss: Shape2[]): Entity[]; remove(ids: string[]): void; update(id: string, s: Shape2): void;
+  ents(): Entity[]; /** like: kaynağı (kopya / kırpma parçası onun referans çizgi olma hâlini alır) */ add(s: Shape2, like?: Entity | null): Entity; addAll(ss: Shape2[], like?: Entity | null): Entity[]; remove(ids: string[]): void; update(id: string, s: Shape2): void;
   sel(): Entity[]; setSel(ids: string[]): void; msg(t: string): void; snapshot(): Entity[]; restore(s: Entity[]): void; ctrl(): boolean;
 }
 const ctx: Ctx = {
   ents: planeEnts,
-  add(s) {
+  add(s, like) {
     const e = { ...s, id: `d${Date.now().toString(36)}${(seq++).toString(36)}`, plane: get().activePlane } as Entity;
-    delete e.pb; delete e.re; delete e.ref; delete e.sd; delete e.fx; delete e.sa;   // yeni nesne (kopya dahil) bağsız başlar → varsayılan bağ; referans kenarın kopyası normal çizimdir
+    delete e.pb; delete e.re; delete e.ref; delete e.sd; delete e.fx; delete e.sa; delete e.cl;   // yeni nesne (kopya dahil) bağsız başlar → varsayılan bağ; referans kenarın kopyası normal çizimdir
+    if (like ? like.cl : curDef?.group === 'draw' && get().refLine) e.cl = true;
     set(st => ({ entities: [...st.entities, e] }));
     return e;
   },
-  addAll(ss) { return ss.map(s => this.add(s)); },
+  addAll(ss, like) { return ss.map(s => this.add(s, like)); },
   // Referans kenar (panelin / gövdenin kendi çizgisi) değiştirilir ya da silinirse önce çevresiyle birlikte çizime katılır (adoptRef).
   remove(ids) { ids.forEach(adoptRef); const k = new Set(ids); set(st => ({ entities: st.entities.filter(e => !k.has(e.id)), selection: st.selection.filter(i => !k.has(i)) })); },
   update(id, s) {
@@ -1498,13 +1536,19 @@ function resolve(m: NonNullable<typeof lastMove>): { cursor: CursorView; ent: En
   if (req.kind === 'pick') return { cursor: plain, ent: pickEntity(req.filter ? ents.filter(req.filter) : ents, m.raw, m.tol) };
   if (req.kind === 'value') return { cursor: plain, ent: null };
   const base = req.base ?? null, a = st.aids;
-  let p = m.raw, snap: SnapHit | null = null, track: CursorView['track'] = null;
+  let p = m.raw, snap: SnapHit | null = null, track: CursorView['track'] = null, at: V3 | null = null;
   if (base && st.dyn.ang !== null) {
     const ang = rad(st.dyn.ang);
     p = add(base, polar(ang, dist(m.raw, base)));
     track = { from: base, ang, kind: 'lock' };
   } else {
-    if (a.osnap && !req.noSnap) snap = findSnap(m.raw, m.tol, [...ents, ...extraSnap], a.snaps, base);
+    if (a.osnap && !req.noSnap) {
+      snap = findSnap(m.raw, m.tol, [...ents, ...extraSnap, ...(m.ext?.lines ?? [])], a.snaps, base);
+      // Sahnedeki başka nesnenin noktası: çizimin kendi köşe / kesişim / ortası yoksa o alınır.
+      const h = m.ext?.hit;
+      if (h && (!snap || snap.kind === 'nearest' || snap.kind === 'tangent' || snap.kind === 'perpendicular')) { snap = { p: h.p, kind: h.kind }; at = h.at; }
+      else if (h && snap && same(h.p, snap.p, 0.05)) at = h.at;
+    }
     if (snap) p = snap.p;
     else if (base && !req.noTrack) {
       const d = sub(m.raw, base), ang = angOf(d);
@@ -1518,7 +1562,7 @@ function resolve(m: NonNullable<typeof lastMove>): { cursor: CursorView; ent: En
     }
   }
   if (base && st.dyn.len !== null) p = add(base, mul(same(p, base) ? polar(0) : unit(sub(p, base)), st.dyn.len));
-  return { cursor: { p, raw: m.raw, snap, track, base }, ent: null };
+  return { cursor: { p, raw: m.raw, snap, track, base, at }, ent: null };
 }
 /** Depodaki komut görünümünü, imleci ve önizlemeyi yeniler. */
 function refresh() {
@@ -1582,7 +1626,7 @@ export function startCommand(name: string): boolean {
   if (up === 'REDO') { redo(); return true; }
   const def = COMMANDS.find(c => c.id === up || c.aliases.includes(up));
   if (!def) return false;
-  if (get().activePlane === GROUND_PLANE.id) { say('Pick a face to draw on first.'); planeNeeded?.(); return true; }
+  if (get().activePlane === GROUND_PLANE.id) { say('Pick a face — or the ground / an elevation — to draw on first.'); planeNeeded?.(); return true; }
   cancelCommand();
   curDef = def; undoBase = get().entities;
   set(s => ({ lastCmd: def.id, recent: def.family ? { ...s.recent, [def.family]: def.id } : s.recent, planePick: false }));
@@ -1591,11 +1635,13 @@ export function startCommand(name: string): boolean {
   advance();
   return true;
 }
-export function pointerMove(raw: P2, tol: number, shift: boolean, ctrl: boolean) { lastMove = { raw, tol, shift, ctrl }; refresh(); }
+export function pointerMove(raw: P2, tol: number, shift: boolean, ctrl: boolean, ext?: SceneSnap | null) { lastMove = { raw, tol, shift, ctrl, ext }; refresh(); }
+/** Komut şu an NOKTA mı bekliyor (sahne yakalaması yalnız o zaman aranır). */
+export const wantsPoint = (): boolean => !!gen && req?.kind === 'point' && !req.noSnap && get().aids.osnap;
 export function pointerLeave() { lastMove = null; set({ cursor: null, hoverId: null }); }
 /** Sol tık. Komut girdiyi tükettiyse true. */
-export function pointerClick(raw: P2, tol: number, shift: boolean, ctrl: boolean): boolean {
-  lastMove = { raw, tol, shift, ctrl };
+export function pointerClick(raw: P2, tol: number, shift: boolean, ctrl: boolean, ext?: SceneSnap | null): boolean {
+  lastMove = { raw, tol, shift, ctrl, ext };
   if (!gen || !req) return false;
   if (req.kind === 'value') return true;
   const r = resolve(lastMove);
@@ -1698,10 +1744,10 @@ const near3 = (a: V3, b: V3, tol: number) => Math.abs(a[0] - b[0]) <= tol && Mat
 export function activatePlane(pl: Omit<DraftPlane, 'id'> | 'ground', fresh = false): string {
   cancelCommand();
   const st = get();
-  if (pl === 'ground') { set({ activePlane: GROUND_PLANE.id, planePick: false, planeCandidate: null, selection: [], psel: [], pseg: null }); return GROUND_PLANE.id; }
+  if (pl === 'ground') { set({ activePlane: GROUND_PLANE.id, planePick: false, planeCandidate: null, selection: [], psel: [], pseg: null, refLine: false, around: 'full' }); return GROUND_PLANE.id; }
   // Aynı yüz = aynı hedef + yön + eş düzlem (orijin şartı yok): yoksa oturum düzlemi ile seçim düzlemi ayrı düşüp çizim kayboluyordu.
   const coplanar = (q: DraftPlane) => Math.abs((q.origin[0] - pl.origin[0]) * pl.n[0] + (q.origin[1] - pl.origin[1]) * pl.n[1] + (q.origin[2] - pl.origin[2]) * pl.n[2]) < 0.05;
-  const same = (q: DraftPlane) => q.kind === 'face' && q.id !== st.session?.planeId && q.shapeId === pl.shapeId && near3(q.n, pl.n, 1e-4) && near3(q.u, pl.u, 1e-4) && coplanar(q);
+  const same = (q: DraftPlane) => q.kind === 'face' && q.id !== st.session?.planeId && q.shapeId === pl.shapeId && q.spaceId === pl.spaceId && q.free === pl.free && near3(q.n, pl.n, 1e-4) && near3(q.u, pl.u, 1e-4) && coplanar(q);
   // Önce üzerinde çizim olan düzlem (bekleyen çizim kaybolmasın), yoksa ilk eşleşen.
   const hit = fresh ? undefined : st.planes.find(q => same(q) && st.entities.some(e => e.plane === q.id)) ?? st.planes.find(same);
   const used = new Set(st.entities.map(e => e.plane));
@@ -1713,12 +1759,12 @@ export function activatePlane(pl: Omit<DraftPlane, 'id'> | 'ground', fresh = fal
 export const setPlanePick = (on: boolean) => { if (on) cancelCommand(); set({ planePick: on, planeCandidate: null }); };
 /** Nesneleri bir düzleme yükler (adım düzenleme oturumu); geri alma yığınına girmez. */
 export function loadEntities(shapes: Shape2[], planeId: string, prefs?: (PtPref[] | undefined)[], radii?: (string | null | undefined)[],
-  dims?: DimList, pin?: [number, number] | null, angs?: AngList | null): Entity[] {
+  dims?: DimList, pin?: [number, number] | null, angs?: AngList | null, /** referans çizgi olarak */ cl = false): Entity[] {
   const made = shapes.map((s, i) => ({
     ...s, id: `d${Date.now().toString(36)}${(seq++).toString(36)}`, plane: planeId,
     ...(prefs?.[i] ? { pb: prefs[i] } : {}), ...(radii?.[i] && s.t === 'circle' ? { re: radii[i]! } : {}),
     ...(dims?.[i]?.some(Boolean) ? { sd: dims[i]!.map(x => x || undefined) } : {}), ...(pin && pin[0] === i ? { fx: pin[1] } : {}),
-    ...(angs?.[i]?.some(x => x != null) ? { sa: angs[i]!.map(x => x ?? null) } : {}),
+    ...(angs?.[i]?.some(x => x != null) ? { sa: angs[i]!.map(x => x ?? null) } : {}), ...(cl ? { cl: true } : {}),
   }) as Entity);
   set(st => ({ entities: [...st.entities, ...made] }));
   return made;
@@ -1738,7 +1784,7 @@ const splitKey = (k: string): [string, number] => { const j = k.lastIndexOf(':')
 const groupKeys = (keys: string[]) => { const m = new Map<string, number[]>(); for (const k of keys) { const [id, i] = splitKey(k); m.set(id, [...(m.get(id) ?? []), i]); } return m; };
 /** Bağ düğmelerinin hedefi: seçili noktalar; hiç yoksa seçili nesnelerin tüm noktaları (etkin düzlemde). */
 export function paramTargets(st: Pick<DraftState, 'entities' | 'activePlane' | 'psel' | 'selection'> = get()): string[] {
-  const on = new Map(st.entities.filter(e => e.plane === st.activePlane && !e.ref).map(e => [e.id, e]));
+  const on = new Map(st.entities.filter(e => e.plane === st.activePlane && !e.ref && !e.cl).map(e => [e.id, e]));
   const live = st.psel.filter(k => { const [id, i] = splitKey(k), e = on.get(id); return !!e && i < ctrlPoints(e).length; });
   if (live.length) return live;
   return st.selection.flatMap(id => { const e = on.get(id); return e ? ctrlPoints(e).map((_, i) => ptKey(id, i)) : []; });
@@ -1746,7 +1792,7 @@ export function paramTargets(st: Pick<DraftState, 'entities' | 'activePlane' | '
 /** İmlecin altındaki kontrol noktası (etkin düzlem). */
 export function pointAt(q: P2, tol: number): string | null {
   let best: string | null = null, bd = tol;
-  for (const e of drawnEnts()) ctrlPoints(e).forEach((p, i) => { const d = dist(p, q); if (d <= bd) { bd = d; best = ptKey(e.id, i); } });
+  for (const e of solidEnts()) ctrlPoints(e).forEach((p, i) => { const d = dist(p, q); if (d <= bd) { bd = d; best = ptKey(e.id, i); } });
   return best;
 }
 /** İmlecin altındaki çizim PARÇASI: doğru / yay → iki ucu · polyline → tıklanan kenarın iki köşesi · daire / elips → merkez. */
@@ -1767,7 +1813,8 @@ export function segmentAt(q: P2, tol: number): { id: string; keys: string[]; j: 
       if (d <= bd) { bd = d; best = { id: e.id, keys: [ptKey(e.id, j), ptKey(e.id, (j + 1) % n)], j }; }
     }
   }
-  return best;
+  // Referans çizgi: bütün olarak seçilir (ölçü alan kenarı yoktur).
+  return best && get().entities.find(e => e.id === best!.id)?.cl ? { ...best, j: -1 } : best;
 }
 /** Bir parçanın noktalarını seçer (nesnesi de seçili olur → Delete onu siler); additive: seçime ekler. */
 export function selectPoints(keys: string[], entId: string, additive: boolean, seg: number = -1) {
@@ -1811,7 +1858,7 @@ export function chainLines(lines: LineS[], tol = 0.05): PlineS[] {
 export function chainOf(ents: Entity[], start: Entity, tol = 0.01): { ids: string[]; shape: PlineS } | null {
   const linear = (e: Entity) => !isClosedShape(e) && e.t !== 'ellipse' && e.t !== 'circle';
   if (!linear(start)) return null;
-  const pool = ents.filter(e => e.id !== start.id && !!e.ref === !!start.ref && linear(e)).map(e => ({ id: e.id, ps: primsOf(e) })).filter(x => x.ps.length);
+  const pool = ents.filter(e => e.id !== start.id && !!e.ref === !!start.ref && !!e.cl === !!start.cl && linear(e)).map(e => ({ id: e.id, ps: primsOf(e) })).filter(x => x.ps.length);
   let ps = primsOf(start);
   if (!ps.length) return null;
   const ids = [start.id], used = new Set<string>();
@@ -1836,7 +1883,7 @@ export function chainOf(ents: Entity[], start: Entity, tol = 0.01): { ids: strin
 export function setRefEdges(planeId: string | null, lines: LineS[]) {
   const st = get(), old = st.entities.filter(e => e.ref);
   // Çizime katılmış (ya da üstüne aynı doğrultuda çizim yapılmış) kenar yeniden referans olarak gelmez: aynı çizgi iki kez seçilmesin.
-  const drawn = planeId ? st.entities.filter(e => !e.ref && e.plane === planeId).flatMap(e => primsOf(e)).filter((p): p is Seg => p.k === 's') : [];
+  const drawn = planeId ? st.entities.filter(e => !e.ref && !e.cl && e.plane === planeId).flatMap(e => primsOf(e)).filter((p): p is Seg => p.k === 's') : [];
   const covered = (l: LineS) => {
     const len = dist(l.a, l.b), u = unit(sub(l.b, l.a));
     return drawn.some(d => {
@@ -1895,7 +1942,7 @@ export function setCircleRadius(ids: string[], r: number, expr: string | null) {
 /** Etkin düzlemdeki ölçülü çizimi O ANKİ parametre değerleriyle çözer (depoya yazar; geri alma yığınına girmez). Hata metni döner.
  *  Yüz çerçevesi henüz okunmadıysa (değişkenler yok) dokunmaz. */
 export function resolveDims(): string | null {
-  const st = get(), f = st.face?.planeId === st.activePlane ? st.face : null, ents = st.entities.filter(e => e.plane === st.activePlane && !e.ref);
+  const st = get(), f = st.face?.planeId === st.activePlane ? st.face : null, ents = st.entities.filter(e => e.plane === st.activePlane && !e.ref && !e.cl);
   if (!f || !ents.some(e => e.sd?.some(Boolean))) { if (st.dimErr || st.dimTilt || st.dimCross) set({ dimErr: null, dimTilt: false, dimCross: false }); return null; }
   const pinI = ents.findIndex(e => e.fx !== undefined);
   try {
@@ -1926,7 +1973,7 @@ const sameShape = (a: Shape2, e: Entity) => JSON.stringify(a) === JSON.stringify
 /** Kenara ölçü yazar (expr null / boş: ölçü kalkar, kenar serbest) ve çizimi çözer. Çözülemezse hiçbir şey değişmez, neden döner. Geri alınabilir. */
 export function setSegDim(id: string, j: number, expr: string | null): string | null {
   const st = get(), e = st.entities.find(x => x.id === id), n = e ? segsOf(e).length : 0;
-  if (!e || e.ref || j < 0 || j >= n) return 'That edge no longer exists.';
+  if (!e || e.ref || e.cl || j < 0 || j >= n) return 'That edge no longer exists.';
   const sd = Array.from({ length: n }, (_, k) => e.sd?.[k] || undefined);
   sd[j] = expr?.trim() || undefined;
   const next = { ...e } as Entity;
@@ -1941,7 +1988,7 @@ export function setSegDim(id: string, j: number, expr: string | null): string | 
 export function setPin(key: string | null) {
   const st = get(), hit = key ? splitKey(key) : null;
   set({ entities: st.entities.map(e => {
-    if (e.plane !== st.activePlane || e.ref) return e;
+    if (e.plane !== st.activePlane || e.ref || e.cl) return e;
     const fx = hit && hit[0] === e.id && hit[1] < ctrlPoints(e).length ? hit[1] : undefined;
     if (e.fx === fx) return e;
     const o = { ...e } as Entity;
@@ -2011,7 +2058,7 @@ function* PSEL(): G {
     const e2 = yield { kind: 'point', noSnap: true, noTrack: true, prompt: 'POINTS  Specify opposite corner', preview: cur => [{ t: 'box', a, b: cur, crossing: false }] };
     if (e2.k !== 'pt') continue;
     const cur = new Set(get().psel);
-    for (const e of drawnEnts()) ctrlPoints(e).forEach((p, i) => { if (inBox(p, a, e2.p)) { if (e2.shift) cur.delete(ptKey(e.id, i)); else cur.add(ptKey(e.id, i)); } });
+    for (const e of solidEnts()) ctrlPoints(e).forEach((p, i) => { if (inBox(p, a, e2.p)) { if (e2.shift) cur.delete(ptKey(e.id, i)); else cur.add(ptKey(e.id, i)); } });
     set({ psel: [...cur], selection: [] });
   }
 }
@@ -2533,7 +2580,7 @@ function* ellipseAxis(c: Ctx): G {
 }
 
 // ── MODIFY ──
-const applyTo = (c: Ctx, set_: Entity[], m: M2, copy = false) => { for (const e of set_) { if (copy) c.add(transformShape(stripEnt(e), m)); else c.update(e.id, transformShape(stripEnt(e), m)); } };
+const applyTo = (c: Ctx, set_: Entity[], m: M2, copy = false) => { for (const e of set_) { if (copy) c.add(transformShape(stripEnt(e), m), e); else c.update(e.id, transformShape(stripEnt(e), m)); } };
 function* MOVE(c: Ctx): G {
   const sel = yield* selectObjects(c, 'MOVE');
   if (!sel) return;
@@ -2579,7 +2626,7 @@ function* COPY(c: Ctx): G {
     };
     const put = (d: P2, count = 1) => {
       const ids: string[] = [];
-      for (let k = 1; k <= count; k++) for (const e of sel) ids.push(c.add(transformShape(stripEnt(e), mTranslate(mul(d, k)))).id);
+      for (let k = 1; k <= count; k++) for (const e of sel) ids.push(c.add(transformShape(stripEnt(e), mTranslate(mul(d, k))), e).id);
       made.push(ids);
     };
     if (ev.k === 'pt') put(sub(ev.p, b));
@@ -2731,7 +2778,7 @@ const trimExtend = (name: 'TRIM' | 'EXTEND') => function* (c: Ctx): G {
       undoLog.push(c.snapshot());
       const [first, ...rest] = k.keep;
       if (first) c.update(ev.ent.id, first); else c.remove([ev.ent.id]);
-      c.addAll(rest);
+      c.addAll(rest, ev.ent);
     } else if (isOpt(ev, 'U')) { const s = undoLog.pop(); if (s) c.restore(s); else c.msg('Nothing to undo.'); }
     else if (isOpt(ev, edgeLabel.key)) { c.setSel([]); const s = yield* selectObjects(c, name, false); edges = s ? new Set(s.map(e => e.id)) : null; c.setSel([]); }
     else if (isOpt(ev, 'R')) {
@@ -2751,7 +2798,7 @@ function applyCorner(c: Ctx, A: Picked, B: Picked, spec: CornerSpec, trim: boole
     if (typeof r === 'string') return r;
     if (dry) return r.link;
     c.update(A.ent.id, stripEnt(r.a as Entity)); c.update(B.ent.id, stripEnt(r.b as Entity));
-    if (r.link) c.add(r.link);
+    if (r.link) c.add(r.link, A.ent);
     return null;
   }
   if (A.ent.id === B.ent.id && A.ent.t === 'pline') {
@@ -2831,22 +2878,24 @@ function* askPos(prompt: string, def: number): G<number> {
   const n = yield* askNum(prompt, def);
   return typeof n === 'number' && isFinite(n) && n !== 0 ? n : def;
 }
+/** Dizi elemanı ve kaynağı (referans çizginin dizisi de referans çizgidir). */
+type Arr = { s: Shape2; e: Entity };
 function* ARRAYRECT(c: Ctx): G {
   const sel = yield* selectObjects(c, 'ARRAYRECT');
   if (!sel) return;
   const bb = bboxOfAll(sel);
   let cols = 4, rows = 3, dx = Math.max((bb.max.x - bb.min.x) * 1.5, 10), dy = Math.max((bb.max.y - bb.min.y) * 1.5, 10);
-  const build = (): Shape2[] => {
-    const out: Shape2[] = [];
-    for (let r = 0; r < rows; r++) for (let k = 0; k < cols; k++) if (r || k) for (const e of sel) out.push(transformShape(stripEnt(e), mTranslate(P(k * dx, r * dy))));
+  const build = (): Arr[] => {
+    const out: Arr[] = [];
+    for (let r = 0; r < rows; r++) for (let k = 0; k < cols; k++) if (r || k) for (const e of sel) out.push({ s: transformShape(stripEnt(e), mTranslate(P(k * dx, r * dy))), e });
     return out;
   };
   for (;;) {
     const ev = yield {
       kind: 'value', prompt: `ARRAYRECT  ${cols} columns x ${rows} rows, spacing ${fmt(dx, 2)} x ${fmt(dy, 2)} — Enter to accept`,
-      opts: [o('COUnt', 'COU'), o('Spacing', 'S'), o('COLumns', 'COL'), o('Rows', 'R'), o('eXit', 'X')], preview: () => build().flatMap(s => ghost(s)),
+      opts: [o('COUnt', 'COU'), o('Spacing', 'S'), o('COLumns', 'COL'), o('Rows', 'R'), o('eXit', 'X')], preview: () => build().flatMap(x => ghost(x.s)),
     };
-    if (ev.k === 'enter' || isOpt(ev, 'X')) { c.addAll(build()); break; }
+    if (ev.k === 'enter' || isOpt(ev, 'X')) { build().forEach(x => c.add(x.s, x.e)); break; }
     if (isOpt(ev, 'COU')) { cols = yield* askInt('ARRAYRECT  Enter the number of columns', cols); rows = yield* askInt('ARRAYRECT  Enter the number of rows', rows); }
     else if (isOpt(ev, 'S')) { dx = yield* askPos('ARRAYRECT  Specify the distance between columns', dx); dy = yield* askPos('ARRAYRECT  Specify the distance between rows', dy); }
     else if (isOpt(ev, 'COL')) { cols = yield* askInt('ARRAYRECT  Enter the number of columns', cols); dx = yield* askPos('ARRAYRECT  Specify the distance between columns', dx); }
@@ -2862,20 +2911,20 @@ function* ARRAYPOLAR(c: Ctx): G {
   if (e0.k !== 'pt') { c.setSel([]); return; }
   const ctr = e0.p, bb = bboxOfAll(sel), own = mid(bb.min, bb.max);
   let items = 6, fill = 360, rotate = true;
-  const build = (): Shape2[] => {
-    const step = rad(fill) / (Math.abs(fill) >= 360 ? items : Math.max(1, items - 1)), out: Shape2[] = [];
+  const build = (): Arr[] => {
+    const step = rad(fill) / (Math.abs(fill) >= 360 ? items : Math.max(1, items - 1)), out: Arr[] = [];
     for (let k = 1; k < items; k++) {
       const m = rotate ? mRotate(ctr, k * step) : mTranslate(sub(rotAbout(own, ctr, k * step), own));
-      for (const e of sel) out.push(transformShape(stripEnt(e), m));
+      for (const e of sel) out.push({ s: transformShape(stripEnt(e), m), e });
     }
     return out;
   };
   for (;;) {
     const ev = yield {
       kind: 'value', prompt: `ARRAYPOLAR  ${items} items, fill angle ${fmt(fill, 2)}° — Enter to accept`,
-      opts: [o('Items', 'I'), o('Angle between', 'A'), o('Fill angle', 'F'), o('ROTate items', 'ROT'), o('eXit', 'X')], preview: () => build().flatMap(s => ghost(s)),
+      opts: [o('Items', 'I'), o('Angle between', 'A'), o('Fill angle', 'F'), o('ROTate items', 'ROT'), o('eXit', 'X')], preview: () => build().flatMap(x => ghost(x.s)),
     };
-    if (ev.k === 'enter' || isOpt(ev, 'X')) { c.addAll(build()); break; }
+    if (ev.k === 'enter' || isOpt(ev, 'X')) { build().forEach(x => c.add(x.s, x.e)); break; }
     if (isOpt(ev, 'I')) items = yield* askInt('ARRAYPOLAR  Enter number of items in array', items, 2);
     else if (isOpt(ev, 'F')) fill = Math.max(-360, Math.min(360, yield* askPos('ARRAYPOLAR  Specify the angle to fill (+ = ccw, - = cw)', fill)));
     else if (isOpt(ev, 'A')) { const a = yield* askPos('ARRAYPOLAR  Specify angle between items', fill / items); fill = Math.max(-360, Math.min(360, Math.abs(a * items) >= 360 ? 360 * Math.sign(a) : a * (items - 1))); }
@@ -2894,13 +2943,13 @@ function* ARRAYPATH(c: Ctx): G {
   if (e0.k !== 'pt' || !e0.ent) { c.setSel([]); return; }
   const path = stripEnt(e0.ent), total = shapeLength(path), closed = isClosedShape(path);
   let items = 6, align = true;
-  const build = (): Shape2[] => {
-    const step = total / (closed ? items : Math.max(1, items - 1)), b0 = alongShape(path, 0), out: Shape2[] = [];
+  const build = (): Arr[] => {
+    const step = total / (closed ? items : Math.max(1, items - 1)), b0 = alongShape(path, 0), out: Arr[] = [];
     for (let k = 1; k < items; k++) {
       const q = alongShape(path, k * step);
       for (const e of sel) {
         const moved = transformShape(stripEnt(e), mTranslate(sub(q.p, b0.p)));
-        out.push(align ? transformShape(moved, mRotate(q.p, q.ang - b0.ang)) : moved);
+        out.push({ s: align ? transformShape(moved, mRotate(q.p, q.ang - b0.ang)) : moved, e });
       }
     }
     return out;
@@ -2908,9 +2957,9 @@ function* ARRAYPATH(c: Ctx): G {
   for (;;) {
     const ev = yield {
       kind: 'value', prompt: `ARRAYPATH  ${items} items along the path (${align ? 'aligned' : 'not aligned'}) — Enter to accept`,
-      opts: [o('Items', 'I'), o('Align items', 'A'), o('eXit', 'X')], preview: () => build().flatMap(s => ghost(s)),
+      opts: [o('Items', 'I'), o('Align items', 'A'), o('eXit', 'X')], preview: () => build().flatMap(x => ghost(x.s)),
     };
-    if (ev.k === 'enter' || isOpt(ev, 'X')) { c.addAll(build()); break; }
+    if (ev.k === 'enter' || isOpt(ev, 'X')) { build().forEach(x => c.add(x.s, x.e)); break; }
     if (isOpt(ev, 'I')) items = yield* askInt('ARRAYPATH  Enter number of items along path', items, 2);
     else if (isOpt(ev, 'A')) {
       const k = yield { kind: 'value', prompt: 'ARRAYPATH  Align arrayed items to path?', opts: [o('Yes', 'Y'), o('No', 'N')], def: align ? 'Yes' : 'No' };
@@ -2930,7 +2979,7 @@ function* EXPLODE(c: Ctx): G {
   for (const e of sel) {
     if (e.t !== 'pline') continue;
     const parts = primsOf(e).map(p => (p.k === 's' ? L(p.a, p.b) : p.k === 'a' ? arcOfPrim(p) : null)).filter((s): s is LineS | ArcS | CircleS => !!s);
-    c.remove([e.id]); c.addAll(parts); n++;
+    c.remove([e.id]); c.addAll(parts, e); n++;
   }
   c.msg(n ? `${n} polyline(s) exploded.` : 'Nothing to explode — only polylines (rectangles, polygons) can be exploded.');
   c.setSel([]);
@@ -2967,7 +3016,7 @@ function* OFFSET(c: Ctx): G {
       if (isOpt(e2, 'E')) return;
       if (e2.k !== 'pt') { if (multi) break; return; }
       const res = offsetShape(src, through ? null : d, e2.p);
-      if (res) made.push(c.add(res).id); else c.msg('Cannot offset to that side.');
+      if (res) made.push(c.add(res, get().refLine ? { ...e1.ent, cl: true } : e1.ent).id); else c.msg('Cannot offset to that side.');
       if (!multi) break;
     }
   }
@@ -2986,7 +3035,7 @@ function* JOIN(c: Ctx): G {
     if (!ch) continue;
     ch.ids.forEach(id => left.delete(id));
     c.remove(ch.ids);
-    c.add(ch.shape);
+    c.add(ch.shape, e);
     made++; eaten += ch.ids.length;
   }
   c.setSel([]);

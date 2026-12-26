@@ -466,6 +466,45 @@ export function cutMeshBySpecs(geo: THREE.BufferGeometry, specs: ToolSpec[], pb:
   } finally { for (const x of trash) { try { x.delete(); } catch { /* bırakılmış */ } } }
 }
 
+/** Prizma kesimi — duvar / kolon / kirişe çizilen Shape · Cut · Pocket (SketchHost). `loops` derinlik sırasıyla (çift: dolu, tek: delik), düzlem (x, y)
+ *  koordinatında; `m` düzlem (x, y, dışa normal) → ağın koordinatı; depth: yüzden içeri kesim derinliği. `boxes`: kapı / pencere boşlukları.
+ *  Çekirdek yüklenmediyse ya da ağ kapalı değilse null (çağıran kesilmemiş ağı gösterir). `bad`: hiçbir şey bırakmayan / kesmeyen adımların sırası. */
+export interface PrismCut { op: 'cut' | 'shape'; loops: { pts: { x: number; y: number }[]; depth: number }[]; m: THREE.Matrix4; depth: number }
+export function cutMeshByPrisms(geo: THREE.BufferGeometry, boxes: { min: V3; max: V3 }[], cuts: PrismCut[]): { geo: THREE.BufferGeometry; bad: number[] } | null {
+  const mk = _mk, src = geo.getAttribute('position') as THREE.BufferAttribute | undefined;
+  if (!mk || !src) return null;
+  const trash: Array<{ delete: () => void }> = [], bad: number[] = [];
+  const keep = <T extends { delete: () => void }>(x: T): T => { trash.push(x); return x; };
+  try {
+    const idx = geo.getIndex(), n = idx ? idx.count : src.count, tri = new Uint32Array(n);
+    for (let i = 0; i < n; i++) tri[i] = idx ? idx.getX(i) : i;
+    let solid = keep(new mk.Manifold(new mk.Mesh({ numProp: 3, vertProperties: Float32Array.from(src.array as ArrayLike<number>), triVerts: tri }).merge()));
+    if (!(solid.volume() > 0)) return null;
+    for (const b of boxes) solid = keep(solid.subtract(keep(keep(mk.Manifold.cube([b.max[0] - b.min[0], b.max[1] - b.min[1], b.max[2] - b.min[2]])).translate(b.min))));
+    const LIFT = 1;
+    cuts.forEach((c, i) => {
+      let cs = keep(new mk.CrossSection([]));
+      for (const l of c.loops) {
+        const pts = l.pts.map(p => [p.x, p.y] as [number, number]), area = pts.reduce((a, p, k) => { const q = pts[(k + 1) % pts.length]; return a + p[0] * q[1] - p[1] * q[0]; }, 0);
+        const one = keep(new mk.CrossSection([area < 0 ? pts.reverse() : pts]));
+        cs = keep(l.depth % 2 ? cs.subtract(one) : cs.add(one));
+      }
+      const tool = keep(keep(cs.extrude(c.depth + LIFT)).transform(c.m.clone().multiply(new THREE.Matrix4().makeTranslation(0, 0, -c.depth)).elements as unknown as Parameters<InstanceType<MeshKernelApi['Manifold']>['transform']>[0]));
+      const next = keep(c.op === 'shape' ? solid.intersect(tool) : solid.subtract(tool));
+      if (next.isEmpty() || !(next.volume() > 1)) { bad.push(i); return; }
+      solid = next;
+    });
+    const m = solid.getMesh(), P = new Float32Array(m.triVerts.length * 3);
+    for (let i = 0; i < m.triVerts.length; i++) for (let k = 0; k < 3; k++) P[i * 3 + k] = m.vertProperties[m.triVerts[i] * m.numProp + k];
+    const out = new THREE.BufferGeometry();
+    out.setAttribute('position', new THREE.BufferAttribute(P, 3));
+    return { geo: out, bad };
+  } catch (err) {
+    console.warn('[YAGO][KESİM] mekân nesnesi kesilemedi:', (err as Error)?.message ?? err);
+    return null;
+  } finally { for (const x of trash) { try { x.delete(); } catch { /* bırakılmış */ } } }
+}
+
 // ───────── İşçi iletisi ─────────
 export interface CutJob { id: number; base: Uint8Array; specs: ToolSpec[]; pb: CutBox; simplify: boolean }
 export type CutReply =

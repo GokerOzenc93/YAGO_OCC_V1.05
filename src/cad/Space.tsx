@@ -1,15 +1,17 @@
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { mergeGeometries, toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { create } from 'zustand';
 import { Line } from '@react-three/drei/core/Line';
 import { Html } from '@react-three/drei/web/Html';
 import { useThree, useFrame } from '@react-three/fiber';
-import { useAppStore, ViewMode, OrthoMode, SnapType, RT_EDGE, kickFrames, useChrome, PANEL_W, SPACE_W, MAT_W, CAT_W, HDL_W, PANEL_SLIDE, playPanelEntrance, type SceneToolStatus } from './store';
+import { useAppStore, ViewMode, OrthoMode, SnapType, RT_EDGE, kickFrames, useChrome, PANEL_W, SPACE_W, MAT_W, CAT_W, HDL_W, PANEL_SLIDE, playPanelEntrance, type SceneToolStatus, type SketchFeature } from './store';
 import { useDraft, setSpaceOpen, setPanelOpen, setMatOpen, setCatOpen, setHdlOpen, setAids, cancelCommand, commandActive, SNAP_LABEL, type SnapKind } from './Draft';
 import { dimActive } from './Dim';
-import { type PressAt, pressStart, pressStill } from './Geometry';
-import { SnapGlyph, PANEL_CSS, P, Section, DockBar, TIP_BOX, tipField } from './DraftView';
+import { type PressAt, pressStart, pressStill, sketchFeaturesKey } from './Geometry';
+import { SnapGlyph, PANEL_CSS, P, Section, DockBar, TIP_BOX, tipField, beginFacePick, editSpaceSketch } from './DraftView';
+import { type SolvedStep, type SpaceHost, carrySteps, cutEdges, cutHost, setSpaceHosts, spaceChanged, trimSegs } from './SketchHost';
+import { initMeshCut, meshCutReady } from './CutWorker';
 import { Icon, type IconName, useAutoDispose, useSelMark } from './Ui';
 import { newAccessoryLayer, saveAccessoryLayer } from './AccessoryService';
 import { useMats, useMatChain, useMatsTick, matForChain, skinMat, dressMat, ensureBoxUV, type MatChain } from './MaterialService';
@@ -86,6 +88,7 @@ export interface SpaceWall {
   id: string; a: string; b: string; t: number; h: number; inner?: 1 | -1;
   /** Eğimli duvar: a / b ucundaki üst kot (yoksa h). h her zaman ikisinin büyüğüdür (sınır yüksekliği: etiketler, kiriş desteği). */
   ha?: number; hb?: number;
+  /** Üzerine çizilen adımlar (Sketch: Shape · Cut · Pocket) — bkz. SketchHost. */ sk?: SketchFeature[];
 }
 const endH = (w: SpaceWall, e: 'a' | 'b') => (e === 'a' ? w.ha : w.hb) ?? w.h;
 /** Uç kotlarını toparlar: h = büyük olan; iki uç eşitse eğim alanları silinir (düz duvar). */
@@ -211,8 +214,8 @@ function floorsOf(g: Graph, over: number, extra: P2[][] = []): P2[][] {
    Duvar / kolon / kiriş TEK KÜTLE gibi okunur (Goker, 17 Aralık 2026 — "kolon duvarla birleştiği zaman ek gibi olmasın"): aynı sıva malzemesi,
    kontur çizgileri her nesnenin kendi kenarlarından değil birleşik kütlenin gerçek kenarlarından çıkarılır — aynı düzlemde devam eden yüzlerde
    (kolon duvarın yüzüyle aynı hizada, iki kolon yan yana, kiriş kolona oturuyor) çizgi çıkmaz; içe dönük köşeler ve basamaklar çizilir. */
-export interface SpaceColumn { id: string; c: P2; w: number; d: number; rot: number; h: number }
-export interface SpaceBeam { id: string; a: P2; b: P2; w: number; d: number; top: number }
+export interface SpaceColumn { id: string; c: P2; w: number; d: number; rot: number; h: number; sk?: SketchFeature[] }
+export interface SpaceBeam { id: string; a: P2; b: P2; w: number; d: number; top: number; sk?: SketchFeature[] }
 const colAxes = (rot: number) => { const ux = dirOf(rot * RAD); return { ux, uy: leftN(ux) }; };
 function colPoly(c: Pick<SpaceColumn, 'c' | 'w' | 'd' | 'rot'>): P2[] {
   const { ux, uy } = colAxes(c.rot), X = mul(ux, c.w / 2), Y = mul(uy, c.d / 2);
@@ -501,6 +504,8 @@ export interface SpaceState {
   oghost: { o: SpaceOpening; ok: boolean; from: 'a' | 'b' } | null; opend: boolean; otyped: string; oflip: boolean;
   /** Seçili duvarın karşı mesafesinde referans alınan kütle (duvar / kolon kimliği) — oka tıklanarak seçilir; yoksa en geniş karşı yüz. */
   wref: string | null;
+  /** Düzenlenen çizim adımı (nesne o adım olmadan görünür) · ağ çekirdeği yüklenince artar (kesimler yeniden üretilir). */
+  skHide: string | null; skTick: number;
   undo: Snapshot[]; redo: Snapshot[];
 }
 const DYN0: Dyn = { field: 'len', len: null, ang: null, typed: '' };
@@ -510,7 +515,7 @@ export const useSpace = create<SpaceState>(() => ({
   ccfg: { w: 400, d: 400, h: 2700, rot: 0 },
   bcfg: { w: 250, d: 500, top: 2700, rot: 0 },
   floor: { on: true, over: 100 }, show: { wall: true, floor: true, struct: true, glass: true, pvc: true, door: true, hw: true, sill: true }, layers: { wall: null, floor: null, struct: null },
-  chain: null, cursor: null, dyn: DYN0, sel: null, hover: null, move: null, ghost: null, bghost: null, grab: null, sghost: null, styped: '', sflip: false, wref: null, undo: [], redo: [],
+  chain: null, cursor: null, dyn: DYN0, sel: null, hover: null, move: null, ghost: null, bghost: null, grab: null, sghost: null, styped: '', sflip: false, wref: null, skHide: null, skTick: 0, undo: [], redo: [],
   opens: [], oghost: null, opend: false, otyped: '', oflip: false,
   ocfg: {
     door: { model: '01ML201', w: 1110, h: 2180, sill: 0, swing: 'in', hand: 'l' },
@@ -618,9 +623,14 @@ function splitWall(nodes: Record<string, P2>, walls: SpaceWall[], wallId: string
   if (dist(nodes[w.b], p) < 1) return w.b;
   const id = uid('n'), L = dist(nodes[w.a], nodes[w.b]) || 1;
   const hm = endH(w, 'a') + (endH(w, 'b') - endH(w, 'a')) * clamp(dist(nodes[w.a], p) / L, 0, 1);   // eğimli duvar: bölme noktasının kotu
+  const was: Graph | null = w.sk?.length ? { nodes: { ...nodes }, walls: [...walls] } : null;
   nodes[id] = { ...p };
   walls[i] = normH({ ...w, b: id, ha: endH(w, 'a'), hb: hm });
   walls.push(normH({ ...w, id: uid('w'), a: id, ha: hm, hb: endH(w, 'b') }));
+  if (was) {   // üzerindeki çizimler dünyada yerinde kalır: her parça kendi yüzüne düşeni alır
+    const old = wallRest(was, wallId), now: Graph = { nodes: { ...nodes }, walls: [...walls] };
+    for (const k of [i, walls.length - 1]) { const to = wallRest(now, walls[k].id); walls[k] = { ...walls[k], sk: old && to ? carrySteps(w.sk!, old, to, () => uid('sk')) : undefined }; }
+  }
   return id;
 }
 /** Dizinin duvarlarına iç yüz tarafı: eksen sağa kaydıysa (d < 0) iç yüz soldadır. */
@@ -1533,6 +1543,91 @@ function wallCuts(wm: Mass, frs: OFrame[]): Mass[] {
   }
   return out;
 }
+// ── ÇİZİM TAŞIYAN NESNELER (SketchHost) ──
+/** Nesnenin yerel ekseni (X = boyunca, Y = yukarı) → dünya. Duvar: a düğümünden b'ye · kolon: merkezinden eni boyunca · kiriş: a ucundan b'ye. */
+function hostMatrix(g: Graph, m: Mass, cols: SpaceColumn[], beams: SpaceBeam[]): { m: THREE.Matrix4; L: number; T: number } | null {
+  let o: P2, d: P2, L: number, T: number;
+  if (m.kind === 'wall') { const w = g.walls.find(x => x.id === m.id), A = w && g.nodes[w.a], B = w && g.nodes[w.b]; if (!w || !A || !B) return null; o = A; d = unit(sub(B, A)); L = dist(A, B); T = w.t; }
+  else if (m.kind === 'col') { const c = cols.find(x => x.id === m.id); if (!c) return null; o = c.c; d = colAxes(c.rot).ux; L = c.w; T = c.d; }
+  else { const b = beams.find(x => x.id === m.id); if (!b) return null; o = b.a; d = unit(sub(b.b, b.a)); L = dist(b.a, b.b); T = b.w; }
+  return { m: new THREE.Matrix4().makeBasis(new THREE.Vector3(d.x, 0, -d.y), new THREE.Vector3(0, 1, 0), new THREE.Vector3(d.y, 0, d.x)).setPosition(o.x, 0, -o.y), L, T };
+}
+const PLAN_UP = new THREE.Matrix4().makeRotationX(-Math.PI / 2);   // plan (x, y, yukarı z) → dünya
+/** Nesnenin tam (boşluksuz, kesilmemiş) kapalı ağı, yerelinde. */
+function wholeMesh(m: Mass, M: THREE.Matrix4): THREE.BufferGeometry {
+  const g = wallGeometry(m.poly, m.z1 - m.z0, m.z0, m.z1, m.vz?.map(v => v - m.z0));
+  for (const k of ['color', 'uv', 'normal']) g.deleteAttribute(k);
+  g.clearGroups();
+  return g.applyMatrix4(M.clone().invert().multiply(PLAN_UP).multiply(new THREE.Matrix4().makeTranslation(0, 0, m.z0)));
+}
+interface HostBuild extends SpaceHost { key: string; steps: SolvedStep[]; core: THREE.Vector3; /** adımlı nesnenin plan koordinatında boyalı ağı (WallMesh) */ skin: THREE.BufferGeometry | null; mass: Mass; H: number }
+const hostCache = new Map<string, HostBuild>();
+const r2k = (n: number) => Math.round(n * 100) / 100;
+/** Nesne: kesilmemiş ağ + boşluklar ve adımlar uygulanmış ağ (önbellekli). `hide`: düzenlenen adım. */
+function buildHost(m: Mass, g: Graph, cols: SpaceColumn[], beams: SpaceBeam[], frs: OFrame[], sk: SketchFeature[] | undefined, hide: string | null): HostBuild | null {
+  const fr = hostMatrix(g, m, cols, beams);
+  if (!fr) return null;
+  const boxes = frs.filter(f => f.w.id === m.id).map(f => ({ min: [f.u - f.hw / 2, f.o.sill > 0.5 ? f.o.sill : -1, -f.T / 2 - 1] as [number, number, number], max: [f.u + f.hw / 2, f.o.sill + f.hh, f.T / 2 + 1] as [number, number, number] }));
+  const feats = sk ?? [], live = feats.filter(f => f.id !== hide), e = fr.m.elements;
+  const key = JSON.stringify([m.poly.map(p => [r2k(p.x), r2k(p.y)]), r2k(m.z0), r2k(m.z1), m.vz?.map(r2k), e.map(v => Math.round(v * 1e4) / 1e4), boxes, meshCutReady()]) + sketchFeaturesKey(live);
+  const had = hostCache.get(m.id);
+  if (had && had.key === key) { had.feats = feats; return had; }
+  const whole = wholeMesh(m, fr.m), vars = { L: r2k(fr.L), H: r2k(m.z1 - m.z0), T: r2k(fr.T) };
+  const r = boxes.length || live.length ? cutHost(whole, boxes, live, vars) : null, bb = new THREE.Box3().setFromBufferAttribute(whole.getAttribute('position') as THREE.BufferAttribute);
+  const H = m.kind === 'wall' ? g.walls.find(w => w.id === m.id)?.h ?? m.z1 : m.z1;
+  const out: HostBuild = { id: m.id, kind: m.kind, m: fr.m, whole, geo: r?.geo ?? whole, feats, errors: r?.errors ?? {}, vars, key, steps: r?.steps ?? [], core: bb.getCenter(new THREE.Vector3()), skin: null, mass: m, H };
+  if (r && r.steps.length) out.skin = hostSkin(r.geo, fr.m, H);
+  if (had) { had.whole.dispose(); had.geo.dispose(); had.skin?.dispose(); }
+  hostCache.set(m.id, out);
+  return out;
+}
+/** Sahnede gösterilen ağ: plan koordinatında; dokusu ve yükseklik gölgesi `wallGeometry` ile aynı kuralda (kesilen duvar komşusundan ayrı durmasın). */
+function hostSkin(geo: THREE.BufferGeometry, M: THREE.Matrix4, H: number): THREE.BufferGeometry {
+  const g = toCreasedNormals(geo.clone().applyMatrix4(PLAN_UP.clone().invert().multiply(M)), 0.6), pos = g.getAttribute('position'), n = new THREE.Vector3(), a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3();
+  const uv = new Float32Array(pos.count * 2), col = new Float32Array(pos.count * 3);
+  for (let i = 0; i < pos.count; i += 3) {
+    a.fromBufferAttribute(pos, i); b.fromBufferAttribute(pos, i + 1); c.fromBufferAttribute(pos, i + 2);
+    n.crossVectors(b.sub(a), c.sub(a));
+    const flat = Math.abs(n.z) > 0.7 * n.length(), alongX = Math.abs(n.y) >= Math.abs(n.x);
+    for (let k = i; k < i + 3; k++) {
+      const x = pos.getX(k), y = pos.getY(k), z = pos.getZ(k);
+      uv[k * 2] = flat || alongX ? x : y; uv[k * 2 + 1] = flat ? y : 1 - z;
+      const t = clamp(z / Math.max(H, 1), 0, 1);
+      col[k * 3] = col[k * 3 + 1] = col[k * 3 + 2] = 0.8 + 0.2 * Math.sqrt(t) - (z < 60 ? 0.06 * (1 - z / 60) : 0);
+    }
+  }
+  g.setAttribute('uv', new THREE.BufferAttribute(uv, 2)); g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  return g;
+}
+const stepsOf = (s: Pick<SpaceState, 'walls' | 'cols' | 'beams'>, id: string): SketchFeature[] | undefined => (s.walls.find(w => w.id === id) ?? s.cols.find(c => c.id === id) ?? s.beams.find(b => b.id === id))?.sk;
+/** Görünen bütün duvar / kolon / kirişler (Sketch yüz seçimi ve nokta yakalama kaynağı). */
+function hostsNow(only?: string): HostBuild[] {
+  const s = get(), g = { nodes: s.nodes, walls: s.walls };
+  const ms = massesOf(s.show.wall ? g : { nodes: {}, walls: [] }, s.show.struct ? s.cols : [], s.show.struct ? s.beams : []).filter(m => !only || m.id === only);
+  const frs = s.show.wall && ms.some(m => m.kind === 'wall') ? framesOf(s) : [];
+  return ms.flatMap(m => buildHost(m, g, s.cols, s.beams, frs, stepsOf(s, m.id), s.skHide) ?? []);
+}
+/** Duvarın kesilmemiş hâli (bölme / birleştirmede çizimleri taşımak için). */
+function wallRest(g: Graph, id: string): Pick<SpaceHost, 'm' | 'whole' | 'vars'> | null {
+  const m = massesOf(g, [], []).find(x => x.id === id), fr = m && hostMatrix(g, m, [], []);
+  return m && fr ? { m: fr.m, whole: wholeMesh(m, fr.m), vars: { L: r2k(fr.L), H: r2k(m.z1), T: r2k(fr.T) } } : null;
+}
+/** Üst üste binen dış hat parçalarından nesnenin kendisininkileri ayırıp kesimle birlikte yeniden kurar (dünya, ikişerli noktalar). */
+function hostLines(pts: [number, number, number][], hosts: HostBuild[]): [number, number, number][] {
+  let rest = pts;
+  const out: [number, number, number][] = [], v = (p: [number, number, number]) => new THREE.Vector3(...p);
+  for (const h of hosts) {
+    const inv = h.m.clone().invert(), own: [THREE.Vector3, THREE.Vector3][] = [], left: [number, number, number][] = [], P = h.mass.poly;
+    for (let i = 0; i + 1 < rest.length; i += 2) {
+      const a = rest[i], b = rest[i + 1], q = v2((a[0] + b[0]) / 2, -(a[2] + b[2]) / 2), y = (a[1] + b[1]) / 2;
+      const on = y > h.mass.z0 - 1 && y < h.mass.z1 + 1 && (pip(q, P) || P.some((p, k) => dist(q, closestOnSeg(q, p, P[(k + 1) % P.length])) < 1));
+      if (on) own.push([v(a).applyMatrix4(inv), v(b).applyMatrix4(inv)]); else left.push(a, b);
+    }
+    for (const [a, b] of [...trimSegs(own, h.steps, h.core), ...cutEdges(h.geo, h.steps)]) out.push(a.applyMatrix4(h.m).toArray() as [number, number, number], b.applyMatrix4(h.m).toArray() as [number, number, number]);
+    rest = left;
+  }
+  return [...rest, ...out];
+}
 /** Kütleler, boşluklu duvarlar dilimlenmiş olarak (görünüm, kontur çizgileri, plan kesiti, yürüme çarpışması). */
 function cutMasses(ms: Mass[], frames: OFrame[]): Mass[] {
   if (!frames.length) return ms;
@@ -1864,6 +1959,7 @@ function dividerOf(s: Pick<SpaceState, 'nodes' | 'walls'>, id: string): [SpaceWa
   const d1 = unit(sub(n, p)), d2 = unit(sub(q, n));
   return Math.abs(cross(d1, d2)) < 0.005 && dot(d1, d2) > 0 && ws[0].t === ws[1].t ? [ws[0], ws[1]] : null;
 }
+const stepKey = (f: SketchFeature) => JSON.stringify([f.op, f.depth, f.n, f.inset, f.shapes], (_, v) => (typeof v === 'number' ? Math.round(v * 10) / 10 : v));
 /** Bölücüyü kaldırır: iki parça tek duvar olur (uç kotları korunur, aradaki kırılma düzleşir). */
 function removeDivider(id: string) {
   const s = get(), dv = dividerOf(s, id);
@@ -1872,7 +1968,13 @@ function removeDivider(id: string) {
   pushUndo();
   // w1 yönünü korur: öteki ucu yerinde, bölücüdeki ucu w2'nin uzak ucuna gider.
   const merged = normH({ ...w1, ...(e1 === 'a' ? { b: w2[e2], ha: endH(w1, 'a'), hb: endH(w2, e2) } : { a: w2[e2], ha: endH(w2, e2), hb: endH(w1, 'b') }) });
-  const walls = s.walls.filter(w => w.id !== w2.id).map(w => (w.id === w1.id ? merged : w));
+  let walls = s.walls.filter(w => w.id !== w2.id).map(w => (w.id === w1.id ? merged : w));
+  if (w1.sk?.length || w2.sk?.length) {
+    const to = wallRest({ nodes: s.nodes, walls }, w1.id), g = { nodes: s.nodes, walls: s.walls };
+    const sk = to ? [w1, w2].flatMap(w => { const from = wallRest(g, w.id); return from && w.sk ? carrySteps(w.sk, from, to, () => uid('sk'), true) : []; })
+      .filter((f, i, all) => all.findIndex(x => stepKey(x) === stepKey(f)) === i) : [];   // bölücünün ikiye bıraktığı aynı çizim yeniden tek adım olur
+    walls = walls.map(w => (w.id === w1.id ? { ...w, sk: sk.length ? sk : undefined } : w));
+  }
   set({ walls, nodes: prune(s.nodes, walls), sel: s.sel === w2.id ? w1.id : s.sel });
 }
 /** Bölücü aracı (Goker, 17 Aralık 2026 — "duvara bir ölçü girerek bölücü atabileyim; bölücü yalnız bölücü modunda görünsün"): imlecin altındaki
@@ -2630,7 +2732,7 @@ function backKey() {
 /** Başka bir araç (çizim komutu, ölçü, panel yerleştirme / taşıma …) sürerken duvar seçimi devreye girmez. */
 function otherBusy(): boolean {
   const d = useDraft.getState();
-  if (d.cmd || d.planePick || dimActive() || (d.matOpen && !!useMats.getState().tool) || d.catPlacing) return true;
+  if (d.cmd || d.planePick || d.activePlane !== 'ground' || dimActive() || (d.matOpen && !!useMats.getState().tool) || d.catPlacing) return true;
   const a = useAppStore.getState();
   return !!(a.panelMoveMode || a.panelRotateMode || a.faceExtrudeMode || a.raycastMode || a.volumePickMode || a.doorPickMode || a.backPickMode
     || a.plinthPickMode || a.quickBodyMode || a.drawerEdit || a.focusId || a.drawerFit || a.hingeFit || a.liftFit || a.hangerFit);
@@ -2644,7 +2746,14 @@ function onKeyDown(e: KeyboardEvent) {
   const ctrl = e.ctrlKey || e.metaKey, k = e.key;
   if (!s.tool && !s.move && !s.grab) {
     if (inField || e.altKey) return;
-    const open = useDraft.getState().spaceOpen;
+    const dr = useDraft.getState(), open = dr.spaceOpen;
+    // Çizim (Sketch) sürerken tuşlar çizimindir; duvar / kolon / kiriş yüzünde çizimin geri alınacak adımı kalmadıysa son uygulanan adım geri alınır.
+    if (dr.activePlane !== 'ground' || dr.cmd || dr.planePick) {
+      const z = k.toLowerCase() === 'z', on = ctrl && !dr.cmd && !dr.session && dr.planes.some(p => p.id === dr.activePlane && p.spaceId);
+      if (on && z && !e.shiftKey && !dr.undoStack.length && s.undo.length) { eat(); spaceUndo(); }
+      else if (on && (z ? e.shiftKey : k.toLowerCase() === 'y') && !dr.redoStack.length && s.redo.length) { eat(); spaceRedo(); }
+      return;
+    }
     if (s.sel && k === 'Delete') { eat(); deleteItem(s.sel); return; }
     if (s.sel && k === 'Escape') { eat(); selectWall(null); return; }
     if (ctrl && (open || s.sel)) {
@@ -2793,6 +2902,17 @@ useSpace.subscribe((a, b) => {
 /* KERTİK (NotchService): kolon / kiriş dolabın içine giriyorsa dolap kendiliğinden kertilir. Mekân engelleri dünya koordinatında verir
    (plan y → dünya −z); kolon / kiriş eklenince, taşınınca, ölçüsü değişince, silinince (geri al / yinele dahil) kertikler yeniden eşitlenir.
    Tutamakla taşınırken beklenir, yerine konunca hemen (fare tuşu basılıyken de eşitleme başlamaz — NotchService.requestNotchSync). */
+setSpaceHosts({
+  list: () => hostsNow(), one: id => hostsNow(id)[0] ?? null,
+  write: (id, next) => {
+    const s = get(), put = <T extends { id: string; sk?: SketchFeature[] }>(l: T[]): T[] => (l.some(x => x.id === id) ? l.map(x => { if (x.id !== id) return x; const sk = next(x.sk ?? []); return { ...x, sk: sk.length ? sk : undefined }; }) : l);
+    pushUndo(); set({ walls: put(s.walls), cols: put(s.cols), beams: put(s.beams) });
+  },
+  hide: featureId => { if (get().skHide !== featureId) set({ skHide: featureId }); },
+});
+useSpace.subscribe((a, b) => {
+  if (a.nodes !== b.nodes || a.walls !== b.walls || a.cols !== b.cols || a.beams !== b.beams || a.opens !== b.opens || a.show !== b.show || a.skHide !== b.skHide || a.skTick !== b.skTick) spaceChanged();
+});
 setNotchSource(() => {
   const s = get(), xz = (poly: P2[]): Array<[number, number]> => poly.map(p => [p.x, -p.y]);
   return [
@@ -3109,7 +3229,8 @@ function worldPerPixel(camera: THREE.Camera, h: number, at: THREE.Vector3) {
  *  alır, bindikleri / yaslandıkları yerde ton farkı (dikiş) görünmez. kind: plan görünüşünde tarama (duvar / kolon kesiti; kiriş planda kesikli). */
 type WallProps = { id: string; poly: P2[]; pk: string; h: number; look: WallLook; top: boolean; z0?: number; H?: number; kind?: MassKind;
   /** Eğimli duvar: kontur köşelerinin üst kotları. */ vz?: number[];
-  /** false: vurgu konturu çizilmez (boşluklu duvarın dilimi — vurgu dilimlerin birleşik konturundan çizilir). */ ring?: boolean };
+  /** false: vurgu konturu çizilmez (boşluklu duvarın dilimi — vurgu dilimlerin birleşik konturundan çizilir). */ ring?: boolean;
+  /** Üzerine çizim yapılmış nesne: kesilmiş ağ (plan koordinatında) — `poly` / `h` katısının yerine. */ skin?: THREE.BufferGeometry | null };
 /** Duvar katısı + yükseklik boyunca hafif gölgelenme (dipte zemine değen koyuluk, yukarı doğru açılır) — düz beyaz blok gibi durmasın. */
 function wallGeometry(poly: P2[], h: number, z0 = 0, H = h + z0, vz?: number[]) {
   const g = new THREE.ExtrudeGeometry(shapeOf(poly), { depth: h, bevelEnabled: false, curveSegments: 1 });
@@ -3139,9 +3260,9 @@ function wallGeometry(poly: P2[], h: number, z0 = 0, H = h + z0, vz?: number[]) 
  *  sahnede kalır → tıklama / üzerine gelme aynen çalışır (ışın görünürlüğe bakmaz). X-ray'de mekân dolu kalır. */
 const useWire = (): boolean => useAppStore(s => s.viewMode === ViewMode.WIREFRAME);
 const WIRE_INK = '#3f4650';
-const WallMesh: React.FC<WallProps> = React.memo(({ id, poly, pk, h, look, top, z0 = 0, H, kind = 'wall', vz, ring: ringOn = true }) => {
+const WallMesh: React.FC<WallProps> = React.memo(({ id, poly, pk, h, look, top, z0 = 0, H, kind = 'wall', vz, ring: ringOn = true, skin }) => {
   const vk = vz ? vz.join(',') : '';
-  const geo = useMemo(() => wallGeometry(poly, h, z0, H, vz), [pk, h, z0, H, vk]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const geo = useMemo(() => skin ?? wallGeometry(poly, h, z0, H, vz), [skin, pk, h, z0, H, vk]);   // eslint-disable-line react-hooks/exhaustive-deps
   const flat = useMemo(() => (top ? new THREE.ShapeGeometry(shapeOf(poly)) : null), [pk, top]);   // eslint-disable-line react-hooks/exhaustive-deps
   useAutoDispose(geo, flat);   // duvar sürüklenirken her değişimde yeni geometri: eskisi GPU'dan bırakılır
   // Üzerine gelinen duvar: ince turuncu kenarlar. Seçili: ortak kontur (useSelMark); tel görünüşte yüzey yok → kalın turuncu kenarlar.
@@ -3175,10 +3296,10 @@ const WallMesh: React.FC<WallProps> = React.memo(({ id, poly, pk, h, look, top, 
   return (
     // Plan (x, y) → dünya (x, z = −y); katı yerel +Z'ye (yukarı) çekilir.
     <group ref={mark} rotation-x={-Math.PI / 2}>
-      <mesh geometry={geo} position-z={z0} material={solid} visible={fill} receiveShadow userData={matUd} renderOrder={look === 'temp' ? 3 : 0} />
+      <mesh geometry={geo} position-z={skin ? 0 : z0} material={solid} visible={fill} receiveShadow userData={matUd} renderOrder={look === 'temp' ? 3 : 0} />
       {flat && <mesh geometry={flat} position-z={z0 + h + 1} material={(wallish ? m.hatch : m.colHatch)[paint]} visible={fill} userData={{ spaceWall: id }} renderOrder={2} />}
       {edges && !top && (
-        <group position-z={z0}>
+        <group position-z={skin ? 0 : z0}>
           <Line points={edges} segments color={COL.accent} lineWidth={look === 'sel' ? 2.6 : 1.5} renderOrder={6} transparent opacity={look === 'sel' ? 1 : 0.7} />
           {look === 'sel' && <Line points={edges} segments color={COL.accent} lineWidth={1.2} depthTest={false} renderOrder={7} transparent opacity={0.3}
             dashed dashSize={60} gapSize={45} />}
@@ -3187,7 +3308,7 @@ const WallMesh: React.FC<WallProps> = React.memo(({ id, poly, pk, h, look, top, 
     </group>
   );
 }, (a, b) => a.pk === b.pk && a.h === b.h && a.look === b.look && a.top === b.top && a.id === b.id && a.z0 === b.z0 && a.H === b.H && a.kind === b.kind
-  && (a.vz ? a.vz.join(',') : '') === (b.vz ? b.vz.join(',') : '') && a.ring === b.ring);
+  && (a.vz ? a.vz.join(',') : '') === (b.vz ? b.vz.join(',') : '') && a.ring === b.ring && a.skin === b.skin);
 /** Zemin: kendi AO haritalı malzeme kopyası (duvar diplerinde yumuşak gölgelenme). */
 const FloorMesh: React.FC<{ poly: P2[]; walls: P2[][] }> = React.memo(({ poly, walls = [] }) => {
   const k = keyOf(poly), wk = walls.map(keyOf).join('|'), wire = useWire();
@@ -3620,6 +3741,14 @@ export const SpaceLayer: React.FC = () => {
     return list.map(o => openFrame(dg.g, o, ol)).filter((f): f is OFrame => !!f);
   }, [dg, ol, opens, oghost, tool, show.wall]);
   const vmasses = useMemo(() => cutMasses(masses, ofr), [masses, ofr]);
+  // Üzerine çizim yapılmış duvar / kolon / kirişler: tek parça, kesilmiş ağla çizilir (planda olağan kesit çizimi kalır).
+  const skHide = useSpace(s => s.skHide), skTick = useSpace(s => s.skTick), hasSk = walls.some(w => w.sk) || cols.some(c => c.sk) || beams.some(b => b.sk);
+  useEffect(() => { if (hasSk && !meshCutReady()) void initMeshCut().then(ok => { if (ok) set(s => ({ skTick: s.skTick + 1 })); }); }, [hasSk]);
+  const stepped = useMemo(() => {
+    const out = new Map<string, HostBuild>();
+    if (hasSk) for (const m of masses) { const sk = stepsOf({ walls: dg.g.walls, cols: vCols, beams: vBeams }, m.id), h = sk ? buildHost(m, dg.g, vCols, vBeams, ofr, sk, skHide) : null; if (h?.skin) out.set(m.id, h); }
+    return out;
+  }, [hasSk, masses, dg, vCols, vBeams, ofr, skHide, skTick]);   // eslint-disable-line react-hooks/exhaustive-deps
   const cutIds = useMemo(() => new Set(ofr.map(f => f.w.id)), [ofr]);
   const colPolys = useMemo(() => vCols.map(colPoly), [vCols]);
   const floors = useMemo(() => (floor.on && (dg.g.walls.length || colPolys.length) ? floorsOf(dg.g, floor.over, colPolys) : []), [dg, floor, colPolys]);   // geçici duvar dahil: zemin çizerken büyür
@@ -3828,8 +3957,8 @@ export const SpaceLayer: React.FC = () => {
       if (k) { if (z0 < k.zs - 1) pts.push(a3(p, lift(z0)), a3(p, k.zs)); continue; }
       pts.push(a3(p, lift(z0)), a3(p, z1));
     }
-    return pts;
-  }, [top, vmasses, ofr]);
+    return stepped.size ? hostLines(pts, [...stepped.values()]) : pts;
+  }, [top, vmasses, ofr, stepped]);
 
   const selWall = sel ? walls.find(w => w.id === sel) ?? null : null;
   const wref = useSpace(s => s.wref), sghost = useSpace(s => s.sghost), styped = useSpace(s => s.styped);
@@ -3962,7 +4091,7 @@ export const SpaceLayer: React.FC = () => {
   const ghostCol = tool === 'column' && ghost ? ghost.col : null;
   const guideCol = ghostCol ?? grabCol;
   const massMesh = (m: Mass, H?: number) => (
-    <WallMesh key={m.id} id={m.id} poly={m.poly} pk={keyOf(m.poly)} h={m.z1 - m.z0} z0={m.z0} H={H} kind={m.kind} look={lookOf(m.id)} top={top} />
+    <WallMesh key={m.id} id={m.id} poly={m.poly} pk={keyOf(m.poly)} h={m.z1 - m.z0} z0={m.z0} H={H} kind={m.kind} look={lookOf(m.id)} top={top} skin={top ? null : stepped.get(m.id)?.skin} />
   );
 
   return (
@@ -3970,17 +4099,18 @@ export const SpaceLayer: React.FC = () => {
       {show.floor && floors.map((f, i) => <FloorMesh key={i} poly={f} walls={wallPolys} />)}
       <group ref={group}>
         {/* Duvarlar (boşluklu olanlar dilim dilim). Planda kesit kotunun üstündeki dilim (lento) çizilmez, altındaki (pencere altı) taranmaz. */}
-        {show.wall && vmasses.map((m, i) => (m.kind !== 'wall' || (top && m.z0 >= PLAN_CUT) ? null : (
+        {show.wall && vmasses.map((m, i) => (m.kind !== 'wall' || (top ? m.z0 >= PLAN_CUT : stepped.has(m.id)) ? null : (
           <WallMesh key={`${m.id}:${i}`} id={m.id} poly={m.poly} pk={keyOf(m.poly)} h={m.z1 - m.z0} z0={m.z0} H={dg.g.walls.find(w => w.id === m.id)?.h}
             look={lookOf(m.id)} top={top && m.z1 > PLAN_CUT} vz={m.vz?.map(v => v - m.z0)} ring={!cutIds.has(m.id)} />
         )))}
+        {show.wall && !top && masses.map(m => { const h = m.kind === 'wall' ? stepped.get(m.id) : undefined; return h ? massMesh(m, h.H) : null; })}
         {ofr.map(f => <OpeningMesh key={f.o.id} f={f} look={lookOf(f.o.id)} bad={f.o.id === '__oghost' && !oghost?.ok} show={show} />)}
         {masses.filter(m => m.kind !== 'wall').map(m => massMesh(m, m.kind === 'beam' ? m.z1 : undefined))}
         {tempBeam && massMesh(mass(tempBeam.id, 'beam', beamPoly(tempBeam), Math.max(0, tempBeam.top - tempBeam.d), tempBeam.top), tempBeam.top)}
         {ghostCol && massMesh(mass('__ghost', 'col', colPoly(ghostCol), 0, ghostCol.h))}
       </group>
       {outline3d && outline3d.length > 0 && <Line points={outline3d} segments color={wire ? WIRE_INK : COL.edge} lineWidth={wire ? 1.15 : 1} renderOrder={4} transparent opacity={wire ? 1 : 0.82} userData={RT_EDGE} />}
-      {!top && [wire ? sel : null, hover === sel ? null : hover].filter((id, i, a): id is string => !!id && cutIds.has(id) && a.indexOf(id) === i).map(id => {
+      {!top && [wire ? sel : null, hover === sel ? null : hover].filter((id, i, a): id is string => !!id && cutIds.has(id) && !stepped.has(id) && a.indexOf(id) === i).map(id => {
         const fl = featureLines(vmasses.filter(m => m.id === id)), pts: [number, number, number][] = [], on = id === sel || id === move?.wallId || id === grab?.id;
         for (const [a, b, za, zb] of fl.h) pts.push(a3(a, za), a3(b, zb));
         for (const [p, z0, z1] of fl.v) pts.push(a3(p, z0), a3(p, z1));
@@ -4609,6 +4739,18 @@ const OpenPage: React.FC<{ kind: OpenKind; tip: TipFn }> = ({ kind, tip }) => {
     </>
   );
 };
+/** Seçili duvar / kolon / kirişe yazılmış çizim adımları: ada tık düzenler; "Sketch" yüz seçimini açar (kesim ve cep Sketch panelinde yapılır). */
+const SketchRow: React.FC<{ id: string; tip: TipFn }> = ({ id, tip }) => {
+  const sk = useSpace(s => stepsOf(s, id));
+  return (
+    <div className="sp-row" style={{ marginTop: 10, flexWrap: 'wrap', gap: 5 }}>
+      <button className="dp-chip" onClick={() => beginFacePick()} {...tip('Draw on a face of it — cut a hole, sink a niche or give it a shape')}><Icon name="draw-drawing" size={16} />Sketch</button>
+      {(sk ?? []).map(f => (
+        <button key={f.id} className="dp-chip" onClick={() => { void editSpaceSketch(id, f.id); }} {...tip(`Edit ${f.name}`)}>{f.name}</button>
+      ))}
+    </div>
+  );
+};
 export const SpacePanel: React.FC = () => {
   const open = useDraft(s => s.spaceOpen), other = useDraft(s => s.panelOpen), shown = useDraft(s => s.spaceOpen || (!s.panelOpen && s.dockLast === 'space'));
   const drawer = useAppStore(s => !!s.drawerEdit), chromeBottom = useChrome().bottom;
@@ -4743,6 +4885,7 @@ export const SpacePanel: React.FC = () => {
                     <button className="dp-chip" onClick={() => patchWall(selWall.id, { h: selWall.h })} {...tip(`Make the top level again (${fmtMm(selWall.h)} mm)`)}>Make flat</button>
                   </div>
                 )}
+                <SketchRow id={selWall.id} tip={tip} />
                 <div className="sp-row" style={{ marginTop: 10, justifyContent: 'flex-end' }}>
                   <button className="sp-del" onClick={() => deleteWall(selWall.id)} {...tip('Delete the wall', 'Del')}><Icon name="delete" size={16} />Delete</button>
                 </div>
@@ -4793,6 +4936,7 @@ export const SpacePanel: React.FC = () => {
                   <NumField cap="Height" value={selCol.h} unit="mm" min={10} onCommit={v => patchColumn(selCol.id, { h: v })} />
                   <NumField cap="Angle" value={selCol.rot} unit="°" deg onCommit={v => patchColumn(selCol.id, { rot: normDeg(v) })} />
                 </div>
+                <SketchRow id={selCol.id} tip={tip} />
                 <div className="sp-row" style={{ marginTop: 10, justifyContent: 'flex-end' }}>
                   <button className="sp-del" onClick={() => deleteItem(selCol.id)} {...tip('Delete the column', 'Del')}><Icon name="delete" size={16} />Delete</button>
                 </div>
@@ -4828,6 +4972,7 @@ export const SpacePanel: React.FC = () => {
                   <NumField cap="Depth" value={selBeam.d} unit="mm" min={10} onCommit={v => patchBeam(selBeam.id, { d: v })} tip={tip('How far it hangs down')} />
                   <NumField cap="Top" value={selBeam.top} unit="mm" min={10} onCommit={v => patchBeam(selBeam.id, { top: v })} tip={tip('Top of the beam from the floor')} />
                 </div>
+                <SketchRow id={selBeam.id} tip={tip} />
                 <div className="sp-row" style={{ marginTop: 10, justifyContent: 'flex-end' }}>
                   <button className="sp-del" onClick={() => deleteItem(selBeam.id)} {...tip('Delete the beam', 'Del')}><Icon name="delete" size={16} />Delete</button>
                 </div>
