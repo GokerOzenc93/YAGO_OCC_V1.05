@@ -1213,6 +1213,13 @@ export interface PanelPick {
   /** dolabın yanındaki resim şeridi görünüyor (boşluğa tıkta kapanır; listedeki çerçeveler kalır) */ open: boolean;
 }
 
+/** SKETCH YÜZ SEÇİMİ (Goker, 26 Ara 2026: "alternatif seçim modu burada da aktif kalsın … referans küp de dahil"): tıklanan noktanın altındaki
+ *  YÜZLER — önce panel yüzleri (önden arkaya), sonra gövdenin (referans kübün) yüzleri. Resimleri Panel kipindeki şeritte çizilir
+ *  (ModuleTools.PanelPickStrip). Burada yalnız kimlik + ad durur; boyanacak geometri `facePickGeo`da (DraftView yazar). */
+export interface FacePickList { /** modül (gövde) */ shapeId: string; ids: string[]; names: string[]; at: number; p: [number, number, number] }
+/** Yüz adayının resimde boyanacak geometrisi: yüz (sahibinin yerelinde) + sahibinin dünya matrisi; gövde yüzünde kübün kendisi (kenarları çizilir). */
+export const facePickGeo = new Map<string, { face: THREE.BufferGeometry; matrix: THREE.Matrix4; cube?: THREE.BufferGeometry }>();
+
 export interface AppState {
   shapes: Shape[];
   addShape: (shape: Shape) => void;
@@ -1242,8 +1249,10 @@ export interface AppState {
   /** Panel kipinde tıklanan noktanın ALTINDAKİ bütün parçalar (önden arkaya). Doluyken liste açık kalır (kart açılmaz), adaylar çerçevelenir;
    *  başka her seçim bunu düşürür (NO_GROUP_SEL). */
   panelPick: PanelPick | null; pickPanel: (p: PanelPick) => void; hidePanelPick: () => void;
-  /** Aday resmin üzerine gelindi: o parça sahnede önizlenir. */
+  /** Aday resmin üzerine gelindi: o parça (Sketch yüz seçiminde o yüz) sahnede önizlenir. */
   panelPickHover: string | null; setPanelPickHover: (vfId: string | null) => void;
+  /** Sketch yüz seçiminde tıklanan yerin altındaki yüzler (yüz seçimi bitince null). */
+  facePick: FacePickList | null; setFacePick: (p: FacePickList | null) => void;
   /** ODAK: çift tıklanan modül sahnede yalnız kalır (ötekiler flulaşır — Scene.MainPass). `null` = odak yok. */
   focusId: string | null; setFocus: (id: string | null) => void;
   /** Odakta sahnenin gerisi: true = kamera odağı dışında (flu + loş), false = olduğu gibi net. Düzenleme ikisinde de açık kalır; tercih saklanır. */
@@ -1881,6 +1890,8 @@ export const useAppStore = create<AppState>((set, get) => ({
   pickPanel: (p) => set({ ...NO_GROUP_SEL, panelPick: p, selectedPanelRow: `vf-${p.ids[p.at]}`, selectedPanelRowParentId: p.shapeId }),
   hidePanelPick: () => set((s) => (s.panelPick?.open ? { panelPick: { ...s.panelPick, open: false }, panelPickHover: null } : s)),
   setPanelPickHover: (id) => set((s) => (s.panelPickHover === id ? s : { panelPickHover: id })),
+  facePick: null,
+  setFacePick: (p) => set((s) => (s.facePick === p ? s : { facePick: p, panelPickHover: null })),
   panelSelectMode: false,
   // Modül kipine dönmek odağı da bırakır (katalogdaki modül düzenlenirken odak kalır: sahnede ondan başka iş yok).
   setPanelSelectMode: (b) => set((s) => ({ ...NO_GROUP_SEL, panelSelectMode: b, selectedPanelRowParentId: null, focusId: b || s.tempBodyId ? s.focusId : null })),

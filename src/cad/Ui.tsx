@@ -735,11 +735,11 @@ export type IconName =
   | 'dim-distance' | 'dim-hole' | 'dim-linear' | 'divider' | 'door' | 'drawer-box' | 'drawer-rail' | 'draw-arc-3p' | 'draw-arc-cont' | 'draw-arc-csa' | 'draw-arc-cse'
   | 'draw-arc-csl' | 'draw-arc-sca' | 'draw-arc-sce' | 'draw-arc-scl' | 'draw-arc-sea' | 'draw-arc-sed' | 'draw-arc-ser' | 'draw-arraypath'
   | 'draw-arraypolar' | 'draw-arrayrect' | 'draw-auto' | 'draw-chamfer' | 'draw-circle' | 'draw-circle-2p' | 'draw-circle-3p' | 'draw-circle-cd'
-  | 'draw-circle-ttr' | 'draw-circle-ttt' | 'draw-copy' | 'draw-cut' | 'draw-drawing' | 'draw-dyn' | 'draw-ellipse' | 'draw-ellipse-arc'
+  | 'draw-circle-ttr' | 'draw-circle-ttt' | 'draw-copy' | 'draw-drawing' | 'draw-dyn' | 'draw-ellipse' | 'draw-ellipse-arc'
   | 'draw-ellipse-axis' | 'draw-erase' | 'draw-explode' | 'draw-extend' | 'draw-face' | 'draw-fillet' | 'draw-join' | 'draw-line' | 'draw-mirror'
-  | 'draw-modea' | 'draw-modep' | 'draw-move' | 'draw-offset' | 'draw-pline' | 'draw-poly' | 'draw-poly-c' | 'draw-poly-e' | 'draw-rect'
-  | 'draw-rect-cen' | 'draw-rect-rot' | 'draw-rotate' | 'draw-scale' | 'draw-shape' | 'draw-solo' | 'draw-stretch' | 'draw-stretchx'
-  | 'draw-stretchy' | 'draw-trim' | 'edge-band' | 'exit' | 'export' | 'eye' | 'face-roles' | 'file-new' | 'float' | 'fullscreen' | 'grid' | 'grip' | 'help' | 'import'
+  | 'draw-move' | 'draw-offset' | 'draw-pline' | 'draw-poly' | 'draw-poly-c' | 'draw-poly-e' | 'draw-rect'
+  | 'draw-rect-cen' | 'draw-rect-rot' | 'draw-rotate' | 'draw-scale' | 'draw-solo' | 'draw-stretch'
+  | 'draw-trim' | 'edge-band' | 'exit' | 'export' | 'eye' | 'face-roles' | 'file-new' | 'float' | 'fullscreen' | 'grid' | 'grip' | 'help' | 'import'
   | 'handle' | 'hanger' | 'hinge' | 'hinge-set' | 'layers' | 'layout' | 'leg-layout' | 'legs' | 'lift' | 'light' | 'material' | 'monitor' | 'move' | 'move-p2p' | 'open' | 'ortho' | 'outlines' | 'panel'
   | 'param-add' | 'params' | 'paste' | 'pin' | 'plinth' | 'polar' | 'redo' | 'report' | 'rotate' | 'ruler' | 'save' | 'save-as' | 'scale' | 'search'
   | 'select' | 'select-body' | 'select-panel' | 'settings' | 'shelf' | 'shelf-adj' | 'snap' | 'snap-center' | 'snap-endpoint' | 'snap-intersection'
@@ -1408,7 +1408,7 @@ const CmdEcho: React.FC<{ on: boolean; prompt: boolean }> = ({ on, prompt }) => 
   const faceCand = useDraft(s => s.planeCandidate?.label ?? null);
   const cmd = dimCmd ?? draftCmd;
   const promptText = !prompt ? '' : cmd ? cmd.prompt.replace(/^.*? {2}/, '') : !planePick ? ''
-    : faceCand ? `${faceCand} — right-click or Enter to confirm, click again for the face behind` : 'Click a body or panel face to draw on';
+    : faceCand ? `${faceCand} — click its picture or right-click to draw on it · click again for the face behind` : 'Click a body or panel face to draw on';
   if (!cmd && !planePick && !text) return null;
   const ink = on ? '#ffffff' : '#44403c', soft = on ? 'rgba(255,255,255,0.7)' : '#9c9590';
   return (

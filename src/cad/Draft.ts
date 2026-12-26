@@ -690,8 +690,8 @@ export type ProfileSeg = { to: P2; mid?: P2; bez?: [P2, P2] };
 /** Kapalı profil: saat yönünün tersine; depth = kaç döngünün içinde (çift = dolu bölge, tek = ada/delik). */
 export interface ProfileLoop { start: P2; segs: ProfileSeg[]; pts: P2[]; depth: number }
 /** Kapalı döngüler: kapalı nesneler doğrudan, açıklar uç uca zincirlenir (kapanmayan → `open`). Elips yayları ≤ 45° kübik Bezier'e bölünür:
- *  katıda kırık çizgi yerine tek eğri yüz olsun. */
-export function profileLoops(shapes: Shape2[], tol = 0.05): { loops: ProfileLoop[]; open: number } {
+ *  katıda kırık çizgi yerine tek eğri yüz olsun. `arcStep`: `pts` örneklemesinin yay adımı (sonuç taraması ince adımla ister). */
+export function profileLoops(shapes: Shape2[], tol = 0.05, arcStep = Math.PI / 18): { loops: ProfileLoop[]; open: number } {
   const closed: Prim[][] = [], chains: Prim[][] = [];
   for (const s of shapes) {
     const ps = primsOf(s).filter(p => primLen(p) > LEN_EPS);
@@ -723,7 +723,7 @@ export function profileLoops(shapes: Shape2[], tol = 0.05): { loops: ProfileLoop
     }
     const sample = (list: Prim[]) => list.flatMap(p => {
       if (p.k === 's') return [p.a];
-      const n = Math.max(2, Math.ceil(Math.abs(p.sw) / (Math.PI / 18)));
+      const n = Math.max(2, Math.ceil(Math.abs(p.sw) / arcStep));
       return Array.from({ length: n }, (_, i) => primPoint(p, i / n));
     });
     /** Elips yayı parçasının (≤ 45°) kübik Bezier kontrol noktaları: uçlardaki türev × (4/3)·tan(Δ/4). */
@@ -1364,11 +1364,10 @@ export interface DraftState {
 }
 export interface DraftFace { planeId: string; dx: number; dy: number; w: number; h: number; vars: Record<string, number> }
 export interface DraftIsolate { targetId: string; bodyId: string; kind: 'panel' | 'body' }
-/** mode: 'anchor' = tek çapa + uzama · 'points' = her nokta kenara / formüle bağlı. auto: bağsız noktalar en yakın kenara. */
-export interface SketchApply {
-  op: 'cut' | 'shape'; through: boolean; depth: number; anchor: [number, number]; stretch: [boolean, boolean];
-  mode: 'anchor' | 'points'; auto: boolean;
-}
+/** Yüze uygulama: Shape (profil kalır) · Cut (boydan boya) · Pocket (cut + derinlik). Çizim hep PARAMETRİKtir: her nokta kenara / formüle,
+ *  her kenar ölçüye bağlanabilir (Goker, 26 Ara 2026: "parametrik mod, noktalı olan kalsın sadece" — tek çapa + uzama kipi arayüzden kalktı;
+ *  o kipte saklı eski adımlar üretimde aynen çalışır, düzenlenip kaydedilince parametrik olur). */
+export interface SketchApply { op: 'cut' | 'shape'; through: boolean; depth: number }
 const DYN0 = { len: null, ang: null, field: 'len' as const };
 export const useDraft = create<DraftState>(() => ({
   planes: [GROUND_PLANE], activePlane: GROUND_PLANE.id, planePick: false,
@@ -1380,7 +1379,7 @@ export const useDraft = create<DraftState>(() => ({
   },
   lastCmd: null, recent: {}, typed: '', panelOpen: false, spaceOpen: false, matOpen: false, catOpen: false, hdlOpen: false, catPlacing: false, dockLast: 'sketch',
   planeCandidate: null, isolate: null, session: null, bodyPreview: null,
-  apply: { op: 'cut', through: true, depth: 8, anchor: [0, 0], stretch: [false, false], mode: 'anchor', auto: true },
+  apply: { op: 'cut', through: true, depth: 8 },
   psel: [], pseg: null, dimErr: null, dimTilt: false, dimCross: false, face: null, phover: null,
 }));
 const get = useDraft.getState, set = useDraft.setState;
@@ -1897,8 +1896,7 @@ export function setCircleRadius(ids: string[], r: number, expr: string | null) {
  *  Yüz çerçevesi henüz okunmadıysa (değişkenler yok) dokunmaz. */
 export function resolveDims(): string | null {
   const st = get(), f = st.face?.planeId === st.activePlane ? st.face : null, ents = st.entities.filter(e => e.plane === st.activePlane && !e.ref);
-  // Ölçüler yalnız Parametric kipte geçerlidir (Simple adımda saklanmaz → orada çizimi de oynatmaz).
-  if (st.apply.mode !== 'points' || !f || !ents.some(e => e.sd?.some(Boolean))) { if (st.dimErr || st.dimTilt || st.dimCross) set({ dimErr: null, dimTilt: false, dimCross: false }); return null; }
+  if (!f || !ents.some(e => e.sd?.some(Boolean))) { if (st.dimErr || st.dimTilt || st.dimCross) set({ dimErr: null, dimTilt: false, dimCross: false }); return null; }
   const pinI = ents.findIndex(e => e.fx !== undefined);
   try {
     const r = solveDimsX(ents.map(stripEnt), ents.map(e => e.sd), pinI >= 0 ? [pinI, ents[pinI].fx!] : null, f.vars, P(-f.dx, -f.dy), ents.map(e => e.sa));

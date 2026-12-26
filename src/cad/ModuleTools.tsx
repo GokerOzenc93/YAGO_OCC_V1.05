@@ -24,7 +24,7 @@ import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 're
 import { create } from 'zustand';
 import { type RootState, useFrame, useThree } from '@react-three/fiber';
 import { Html } from '@react-three/drei/web/Html';
-import { type AppState, type SceneToolStatus, type Shape, Tool, ViewMode, childPanelsOf, moduleIds, rigidXformMap, shapeById, useAppStore } from './store';
+import { type AppState, type FacePickList, type SceneToolStatus, type Shape, Tool, ViewMode, childPanelsOf, facePickGeo, moduleIds, rigidXformMap, shapeById, useAppStore } from './store';
 import { type AxisDir, type AxisLetter, type Vec3, type PressAt, axisDirToVec, getShapeMatrix, listen, outlineGeometry, pressStart, pressStill } from './Geometry';
 import {
   AXIS_DISPLAY, AXIS_RGB, EDGE_ANGLE_THRESHOLD, EX_TEXT, EdgeLines, GizmoDot, SCENE_EX, SceneAngleSector, SceneExArrow, SceneNumInput, ScenePanelGhost, SceneRotateRing,
@@ -36,7 +36,7 @@ import { panelNameOf } from './ConnectorService';
 import { leftInsetNow } from './store';
 import { doorGroupName } from './DoorService';
 import { backGroupName } from './BackService';
-import { SNAP_LABEL, type SnapKind, useDraft } from './Draft';
+import { SNAP_LABEL, type SnapKind, enterKey, useDraft } from './Draft';
 import { type Cursor, dimActive, rctx, scan, useDim } from './Dim';
 import { type WallFace, useSpace, wallSnapFaces } from './Space';
 import { useMats } from './MaterialService';
@@ -884,9 +884,12 @@ const strip: { cv: Map<string, HTMLCanvasElement>; dirty: boolean; kick: (() => 
   { cv: new Map(), dirty: false, kick: null, place: null, body: null, view: null };
 
 /** Dolabın ayrı küçük sahnesi: sahnedeki nesnelerin kopyaları (geometri / doku ORTAK, malzeme kopya) — asıl sahneye, gölgesine, seçim rengine dokunulmaz. */
-interface Shots { key: unknown[]; base: THREE.Scene; hi: THREE.Scene; piece: Map<string, THREE.Object3D[]>; mats: THREE.Material[]; lines: Array<{ resolution: { value: THREE.Vector2 } }>; pts: V[]; keep: HTMLCanvasElement }
-function buildShots(scene: THREE.Scene, bodyId: string, key: unknown[]): Shots {
-  const base = new THREE.Scene(), hi = new THREE.Scene(), out: Shots = { key, base, hi, piece: new Map(), mats: [], lines: [], pts: [], keep: document.createElement('canvas') };
+interface Shots { key: unknown[]; base: THREE.Scene; hi: THREE.Scene; piece: Map<string, THREE.Object3D[]>; mats: THREE.Material[]; geos: THREE.BufferGeometry[]; lines: Array<{ resolution: { value: THREE.Vector2 } }>; pts: V[]; keep: HTMLCanvasElement }
+/** Şeridin kaynağı: Sketch yüz seçimi sürüyorsa YÜZ adayları (panel yüzleri + referans kübün yüzleri), değilse Panel kipinde tıklanan yerin altındaki parçalar. */
+type StripSrc = { shapeId: string; ids: string[]; at: number; p: Vec3; face: FacePickList | null };
+const stripSrc = (st: AppState): StripSrc | null => (st.facePick ? { ...st.facePick, face: st.facePick } : st.panelPick?.open ? { ...st.panelPick, face: null } : null);
+function buildShots(scene: THREE.Scene, bodyId: string, key: unknown[], faceIds: string[] | null): Shots {
+  const base = new THREE.Scene(), hi = new THREE.Scene(), out: Shots = { key, base, hi, piece: new Map(), mats: [], geos: [], lines: [], pts: [], keep: document.createElement('canvas') };
   base.background = new THREE.Color(SHOT.bg);
   const shapes = useAppStore.getState().shapes, own = moduleIds(bodyId, shapes), seen = new Map<THREE.Material, THREE.Material>();
   const matOf = (m: THREE.Material, plain?: { color: string; emissive?: string; opacity?: number }) => {
@@ -927,7 +930,7 @@ function buildShots(scene: THREE.Scene, bodyId: string, key: unknown[]): Shots {
           const b = m.isMesh && !fatLine ? geoBox(m.geometry) : null;
           if (b) for (const c of boxCorners(b, o.matrixWorld)) out.pts.push(c);
           // Turuncu parça: aynı geometri ve kenarları; resminde dolabın ÜSTÜNE çizilir (arkada kalsa da görünür).
-          if (vf && o.userData.plain) {
+          if (vf && o.userData.plain && !faceIds) {
             const h = put(hi, o, fatLine ? matOf(m.material as THREE.Material, { color: SHOT.edge }) : orange);
             h.visible = false; out.piece.set(vf, [...(out.piece.get(vf) ?? []), h]);
           }
@@ -937,19 +940,33 @@ function buildShots(scene: THREE.Scene, bodyId: string, key: unknown[]): Shots {
     };
     walk(root);
   }
+  // Sketch yüz adayları: resimde YÜZ turuncu boyanır; gövde yüzünde kübün kenarları da çizilir (panelli gövdenin kübü sahnede görünmez —
+  // resimde hangi yüz olduğu kübün telinden anlaşılır).
+  if (faceIds) {
+    const fill = new THREE.MeshBasicMaterial({ color: SHOT.fill, side: THREE.DoubleSide }), edge = new THREE.LineBasicMaterial({ color: SHOT.edge });
+    out.mats.push(fill, edge);
+    for (const id of faceIds) {
+      const g = facePickGeo.get(id); if (!g) continue;
+      const add = (o: THREE.Object3D) => { o.matrixAutoUpdate = false; o.matrix.copy(g.matrix); o.matrixWorld.copy(g.matrix); o.visible = false; hi.add(o); out.piece.set(id, [...(out.piece.get(id) ?? []), o]); };
+      add(new THREE.Mesh(g.face, fill));
+      if (g.cube) { const eg = new THREE.EdgesGeometry(g.cube, 15); out.geos.push(eg); add(new THREE.LineSegments(eg, edge)); }
+      const b = geoBox(g.cube ?? g.face);
+      if (b) for (const c of boxCorners(b, g.matrix)) out.pts.push(c);
+    }
+  }
   return out;
 }
-const dropShots = (s: Shots | null) => s?.mats.forEach(m => m.dispose());
+const dropShots = (s: Shots | null) => { s?.mats.forEach(m => m.dispose()); s?.geos.forEach(g => g.dispose()); };
 
 /** Tuvalin içinde: tıklanan noktanın ve dolabın ekrandaki yerini izler, aday resimlerini çizer; boşluğa tıkta şerit kapanır. */
 export function PanelPickWatch(): null {
-  const gl = useThree(s => s.gl), invalidate = useThree(s => s.invalidate), open = useAppStore(s => !!s.panelPick?.open);
+  const gl = useThree(s => s.gl), invalidate = useThree(s => s.invalidate), open = useAppStore(s => !!s.facePick || !!s.panelPick?.open);
   const R = useRef<{ shots: Shots | null; cam: THREE.Camera; last: number; cost: number; seen: number[]; rest: number }>(null!);
   if (!R.current) { const cam = new THREE.Camera(); cam.matrixAutoUpdate = cam.matrixWorldAutoUpdate = false; R.current = { shots: null, cam, last: 0, cost: 0, seen: [], rest: 0 }; }
   useFrame(({ scene, camera }) => {
-    const st = useAppStore.getState(), k = st.panelPick, r = R.current; if (!k?.open || !strip.cv.size) return;
-    const key = [k.shapeId, st.shapes, st.viewMode, k.ids.join()];
-    if (!r.shots || key.some((v, i) => v !== r.shots!.key[i])) { dropShots(r.shots); r.shots = buildShots(scene, k.shapeId, key); r.seen = []; }
+    const st = useAppStore.getState(), k = stripSrc(st), r = R.current; if (!k || !strip.cv.size) return;
+    const key = [k.shapeId, st.shapes, st.viewMode, k.ids.join(), !!k.face];
+    if (!r.shots || key.some((v, i) => v !== r.shots!.key[i])) { dropShots(r.shots); r.shots = buildShots(scene, k.shapeId, key, k.face ? k.ids : null); r.seen = []; }
     const S = r.shots, rc = gl.domElement.getBoundingClientRect(), now = [...camera.matrixWorld.elements, ...camera.projectionMatrix.elements, rc.left, rc.top, rc.width, rc.height];
     const fresh = !r.seen.length, moved = now.some((v, i) => Math.abs(v - (r.seen[i] ?? 1e9)) > 1e-5);
     if (moved || strip.dirty) {
@@ -983,7 +1000,7 @@ export function PanelPickWatch(): null {
       pointerdown: (e: PointerEvent) => { before = useAppStore.getState().panelPick; x = e.clientX; y = e.clientY; },
       click: (e: MouseEvent) => {
         if (Math.hypot(e.clientX - x, e.clientY - y) > 5) return;
-        window.setTimeout(() => { if (before && useAppStore.getState().panelPick === before) useAppStore.getState().hidePanelPick(); }, 0);
+        window.setTimeout(() => { const now = useAppStore.getState(); if (before && !now.facePick && now.panelPick === before) now.hidePanelPick(); }, 0);   // yüz adaylarını çizim katmanı yönetir
       },
     });
     return () => { off(); clearTimeout(r.rest); dropShots(r.shots); r.shots = null; strip.kick = null; strip.body = null; };
@@ -1091,11 +1108,13 @@ function fitStrip(n: number, was: StripFit | null): StripFit | null {
   }
   return all.sort((a, b) => a.cost - b.cost)[0] ?? null;
 }
-/** Dolabın yanındaki resim şeridi — tuvalin dışında, pencereye sabit (CadApp). */
+/** Dolabın yanındaki resim şeridi — tuvalin dışında, pencereye sabit (CadApp). Panel kipinde tıklanan yerin altındaki parçaları, Sketch yüz
+ *  seçiminde ışının geçtiği yüzleri gösterir: resme tık o adayı seçer, seçili resme tık parçayı düzenlemeye açar / yüzü çizim düzlemi yapar. */
 export function PanelPickStrip(): JSX.Element | null {
-  const pick = useAppStore(s => (s.panelPick?.open && s.panelSelectMode ? s.panelPick : null)), busy = useSceneBusy();
+  const face = useAppStore(s => s.facePick), panel = useAppStore(s => (s.panelPick?.open && s.panelSelectMode ? s.panelPick : null)), busy = useSceneBusy();
+  const pick = face ?? (busy ? null : panel);   // yüz seçimi kendisi bir sahne işidir; parça şeridi başka iş sürerken gizlenir
   const [fit, setFit] = useState<StripFit | null>(null), last = useRef<{ key: string; fit: StripFit | null }>({ key: '', fit: null });
-  const on = !!pick && !busy, n = pick?.ids.length ?? 0, key = on ? `${pick!.shapeId}|${n}` : '';
+  const on = !!pick, n = pick?.ids.length ?? 0, key = on ? `${face ? 'f' : 'p'}|${pick!.shapeId}|${n}` : '';
   useLayoutEffect(() => {
     if (!key) { last.current = { key: '', fit: null }; setFit(null); return; }
     const place = () => { const l = last.current, f = fitStrip(n, l.key === key ? l.fit : null); if (!f) return; last.current = { key, fit: f }; setFit(f === l.fit ? f : { ...f, go: !!l.fit }); };
@@ -1108,19 +1127,22 @@ export function PanelPickStrip(): JSX.Element | null {
   useLayoutEffect(() => { if (on) { strip.dirty = true; strip.kick?.(); } }, [on, ids, fit?.small]);
   if (!on || !pick) return null;
   const st = useAppStore.getState(), w = fit?.small ? SHOT.wS : SHOT.w, h = fit?.small ? SHOT.hS : SHOT.h;
+  const open = (id: string) => { if (face) enterKey(); else { st.setSelectedPanelRow(`vf-${id}`, pick.shapeId); st.requestSidebarOpen(); } };
+  const choose = (i: number) => { if (face) st.setFacePick({ ...face, at: i }); else if (panel) st.pickPanel({ ...panel, at: i }); };
   return (
-    <div className={`pp-root${fit?.go ? ' go' : ''}`} data-panel-pick style={fit ? { left: fit.x, top: fit.y } : { visibility: 'hidden', animation: 'none' }} onContextMenu={e => e.preventDefault()} onMouseLeave={() => st.setPanelPickHover(null)}>
+    <div className={`pp-root${fit?.go ? ' go' : ''}`} data-panel-pick={face ? 'face' : 'panel'} style={fit ? { left: fit.x, top: fit.y } : { visibility: 'hidden', animation: 'none' }} onContextMenu={e => e.preventDefault()} onMouseLeave={() => st.setPanelPickHover(null)}>
       <style>{STRIP_CSS}</style>
       <div className="pp-tiles" style={{ gridTemplateColumns: `repeat(${Math.min(n, fit?.cols ?? 1)}, auto)`, maxHeight: fit?.maxH || undefined }}>
         {pick.ids.map((id, i) => {
-          const sel = i === pick.at, name = pieceName(id);
+          const sel = i === pick.at, name = face ? face.names[i] : pieceName(id);
           return (
-            <button key={id} type="button" className={`pp-tile${sel ? ' on' : ''}`} data-pick-tile={id} aria-pressed={sel} aria-label={sel ? `Open ${name}` : name}
+            <button key={id} type="button" className={`pp-tile${sel ? ' on' : ''}`} data-pick-tile={id} aria-pressed={sel} aria-label={sel ? `${face ? 'Draw on' : 'Open'} ${name}` : name}
               onMouseEnter={() => st.setPanelPickHover(sel ? null : id)}
-              onClick={() => { if (sel) { st.setSelectedPanelRow(`vf-${id}`, pick.shapeId); st.requestSidebarOpen(); } else st.pickPanel({ ...pick, at: i }); }}>
+              onClick={() => { if (sel) open(id); else choose(i); }}>
               <canvas ref={c => { if (c) strip.cv.set(id, c); else strip.cv.delete(id); }} style={{ width: w, height: h }} />
               <span className="pp-name" style={{ maxWidth: w }}>{name}</span>
-              {sel && <span className="pp-pen" aria-hidden><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round"><path d="M4 20l1-5L16.5 3.5a2.1 2.1 0 0 1 3 0l1 1a2.1 2.1 0 0 1 0 3L9 19z" /></svg></span>}
+              {sel && <span className="pp-pen" aria-hidden><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={face ? 3.2 : 2.6} strokeLinecap="round" strokeLinejoin="round">
+                {face ? <path d="M5 12.5l4.5 4.5L19 7.5" /> : <path d="M4 20l1-5L16.5 3.5a2.1 2.1 0 0 1 3 0l1 1a2.1 2.1 0 0 1 0 3L9 19z" />}</svg></span>}
             </button>
           );
         })}

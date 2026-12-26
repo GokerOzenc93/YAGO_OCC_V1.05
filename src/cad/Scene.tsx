@@ -860,6 +860,8 @@ export const PanelDrawing: React.FC<{ shape: any; isSelected: boolean }> = React
   const extrudeSelectedGeometry = useMemo(() => (isFaceExtrudeTarget && faces.length ? groupHighlight(faces, faceGroups, S.faceExtrudeSelectedFace) : null),
     [isFaceExtrudeTarget, S.faceExtrudeSelectedFace, faceGroups, faces]);
   useAutoDispose(extrudeHighlightGeometry, extrudeSelectedGeometry);
+  // Kancalar aşağıdaki erken dönüşlerden ÖNCE: panel gizlenince (çizim izolasyonu, referans / yeniden seçim) kanca sayısı değişirse React sahneyi düşürür.
+  const extrudeArmed = useRef(false);   // yüz çekme: sol tuş bu gövdenin yüzünde basıldı (bırakınca seçilir)
 
   if (!shape.geometry) return null;
   if (isRepickHidden || isRefHidden) return null;
@@ -892,7 +894,6 @@ export const PanelDrawing: React.FC<{ shape: any; isSelected: boolean }> = React
   // Açılış işareti her kapakta görünür; kapaklar saydamlaştığı modlarda (kapak seçme/ref, X-ray hedef dışı) gizlenir.
   const showSwing = !!virtualFaceId && isDoorPanel(shape) && !isGhost && !isDraftTarget;
 
-  const extrudeArmed = useRef(false);   // yüz çekme: sol tuş bu gövdenin yüzünde basıldı (bırakınca seçilir)
   const handleClick = (e: any) => {
     e.stopPropagation();
     if (S.volumePickMode || S.doorPickMode || S.backPickMode || S.plinthPickMode) return;   // HACİM / KAPAK / ARKALIK / BAZA SEÇME: tıklama araca aittir

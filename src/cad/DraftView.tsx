@@ -3,7 +3,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Line } from '@react-three/drei/core/Line';
 import { Html } from '@react-three/drei/web/Html';
 import { useThree, useFrame } from '@react-three/fiber';
-import { useAppStore, OrthoMode, SnapType, type Shape, type SketchFeature, childPanelsOf, moduleIds, focusBlurred, focusSoloed, requestRebuild, shapeById, vfOfPanel } from './store';
+import { useAppStore, OrthoMode, SnapType, type Shape, type SketchFeature, childPanelsOf, facePickGeo, moduleIds, focusBlurred, focusSoloed, requestRebuild, shapeById, vfOfPanel } from './store';
 import {
   createFaceHighlightGeometry, sketchFrameGeometry, genId, getFacesAndGroups, getShapeMatrix, groupIndexOfFace, placeSketchShapes,
   rebuildBodySolid, setSketchSuppressed, sketchFrameOf, sketchVarsOf, SKETCH_HIDDEN_VARS, fitDrivenBody, shiftBodyLocal, type SketchFrame, toVector3, listen,
@@ -12,10 +12,10 @@ import {
 import { panelStepRotation, whenRebuildIdle } from './PanelEngine';
 import { panelNameOf } from './ConnectorService';
 import {
-  type DraftIsolate, type SketchApply, type DraftPlane, type DraftFace, type BindDefault, type CircleS, type SketchBind, type Entity, type Geo, type GeoStyle, type LineS, type P2, type Shape2, type SnapKind, type V3, GROUND_PLANE, SNAP_KINDS,
+  type DraftIsolate, type SketchApply, type DraftPlane, type DraftFace, type BindDefault, type CircleS, type SketchBind, type Entity, type Geo, type GeoStyle, type LineS, type P2, type ProfileLoop, type Shape2, type SnapKind, type V3, GROUND_PLANE, SNAP_KINDS,
   SNAP_LABEL, activatePlane, cancelCommand, closestOn, commandActive, commandById, deg, dist, enterKey, fmt, loadEntities, moveShape, pointerClick, pointerLeave,
   pointerMove, profileLoops, selectEntity, setAids, setApply, setBodyPreview, setExtraSnap, setIsolate, setPanelOpen, setPlaneCandidate, setPlaneConfirm, setPlaneNeeded, setPlanePick, setSession,
-  startCommand, stripEnt, takeEntities, tessellate, useDraft,
+  startCommand, stripEnt, takeEntities, tessellate, useDraft, chainLines,
   autoKind, bindCoord, bindText, bindsOf, ctrlPoints, evalExpr, movePointsTo, paramTargets, parseBind, pointAt, prefsOf, ptKey,
   segmentAt, selectPoints, setCircleRadius, setFace, setPHover, setPointPrefs, setRefEdges, togglePoint,
   pinKey, resolveDims, segMid, segValue, segsOf, setPin, setSegDim, solveDimsX, splitSegKey,
@@ -35,7 +35,10 @@ const LIFT = 0.3;        // mm — çizgiler yüzeyle çakışıp titremesin
 /** Sağ alttaki görünüm küpü kendi tıklamalarını alır (çizim ve ölçü katmanı oraya dokunmaz). */
 const overViewCube = (el: HTMLElement, e: MouseEvent) => { const r = el.getBoundingClientRect(); return Math.hypot(e.clientX - (r.right - 125), e.clientY - (r.bottom - 155)) < 80; };
 const PICK_PX = 9;       // seçim / yakalama açıklığı (piksel)
-const COL = { ent: '#1c1917', other: '#78716c', sel: '#ea580c', hi: '#0f766e', ghost: '#ea580c', rubber: '#8a8580', del: '#dc2626', track: '#0f766e', axisX: '#b91c1c', axisY: '#15803d', hover: '#c2410c', result: '#0f766e' };
+/* ÇİZGİ DİLİ (Goker, 26 Ara 2026: "hangi çizgi eski yüzeyden geliyor, hangisi yeni çizilen çizgi karışıyor … kalınlaştır ve ayrı renklendir"):
+   yüzün KENDİ kenarı koyu taş rengi · ÇİZİLEN çizgi mürekkep mavisi ve daha kalın · seçili turuncu · imlecin altındaki yeşil · kırpılacak parça kırmızı. */
+const COL = { face: '#57534e', ink: '#1d4ed8', sel: '#ea580c', hi: '#0f766e', ghost: '#ea580c', rubber: '#8a8580', del: '#dc2626', track: '#0f766e', axisX: '#b91c1c', axisY: '#15803d', hover: '#c2410c', result: '#0f766e' };
+const LW = { face: 2.2, ink: 2.8, sel: 3.4, hi: 3.6 };
 const UI_FONT = "'Inter','SF Pro Text',system-ui,sans-serif";
 const MONO_FONT = "'SF Mono','Fira Code','Cascadia Code',monospace";
 
@@ -89,6 +92,12 @@ function planeEdges(inv: THREE.Matrix4, list: Shape[], shapes: Shape[]): LineS[]
 type FacePick = {
   plane: Omit<DraftPlane, 'id'>; shapeId: string; kind: 'panel' | 'body'; bodyId: string; label: string; key: string;
   center: THREE.Vector3; normal: THREE.Vector3; up: THREE.Vector3; extent: number; highlight: THREE.BufferGeometry; hostM: THREE.Matrix4;
+  /** tıklanan nokta (dünya) */ at: THREE.Vector3; /** gövde yüzü: gövdenin (referans kübün) geometrisi — aday resminde kenarları çizilir */ cube?: THREE.BufferGeometry;
+};
+/** Gövde yüzünün adı: yerel normali eksene bakıyorsa yönüyle ("Body · left"); +X sağ, +Y üst, +Z ön. */
+const bodyFaceName = (n: THREE.Vector3) => {
+  const side = n.x > 0.9 ? 'right' : n.x < -0.9 ? 'left' : n.y > 0.9 ? 'top' : n.y < -0.9 ? 'bottom' : n.z > 0.9 ? 'front' : n.z < -0.9 ? 'back' : null;
+  return side ? `Body · ${side}` : 'Body';
 };
 const isPanel = (s: Shape) => s.type === 'panel';
 const bodyIdOf = (s: Shape): string => (isPanel(s) ? (s.parameters?.parentShapeId as string) || s.id : s.id);
@@ -126,13 +135,14 @@ function facePickOf(shape: Shape, hit: THREE.Intersection, shapes: Shape[]): Fac
   if (!isFinite(u0)) { u0 = v0 = u1 = v1 = 0; }
   const origin = pL.clone().addScaledVector(uL, u0).addScaledVector(vL, v0);
   const center = pL.clone().addScaledVector(uL, (u0 + u1) / 2).addScaledVector(vL, (v0 + v1) / 2).applyMatrix4(hostM);
-  const label = isPanel(shape) ? panelNameOf(vfOfPanel(shape)) : 'Body';
+  const label = isPanel(shape) ? panelNameOf(vfOfPanel(shape)) : bodyFaceName(nL);
   const r3 = (x: number) => Math.round(x * 1000) / 1000;
   return {
     plane: { kind: 'face', shapeId: shape.id, origin: origin.toArray() as V3, u: uL.toArray() as V3, v: vL.toArray() as V3, n: nL.toArray() as V3, label },
     shapeId: shape.id, kind: isPanel(shape) ? 'panel' : 'body', bodyId: bodyIdOf(shape), label,
     key: `${shape.id}|${r3(nL.x)},${r3(nL.y)},${r3(nL.z)}|${Math.round(pL.dot(nL) * 10)}`,
     center, normal: nW, up: vW, extent: Math.max(u1 - u0, v1 - v0, 100), highlight: createFaceHighlightGeometry(faces, groups[gi].faceIndices), hostM,
+    at: hit.point.clone(), cube: isPanel(shape) ? undefined : geo,
   };
 }
 /** Şeklin ANA yüzü: en geniş düz yüz (eşit iki geniş yüzden kameraya bakan). Panel satırındaki Sketch aracı seçime bununla başlar. */
@@ -154,7 +164,8 @@ function mainFacePick(shape: Shape, shapes: Shape[], camPos: THREE.Vector3 | nul
   const hit = { object: new THREE.Mesh(geo), faceIndex: f.faceIndex, face: { normal: groups[best].normal.clone().normalize() }, point: f.center.clone().applyMatrix4(hostM) };
   return facePickOf(shape, hit as unknown as THREE.Intersection, shapes);
 }
-/** Işın boyunca yüz adayları, yakından uzağa. Panelli gövdenin mesh'i görünmez → gövde yüzleri sona; `only`: yalnız o şekil. */
+/** Işının geçtiği yüz adayları — TEK modülden: ışının ilk değdiği modül (panelli gövdenin sahnede görünmeyen kübü de sayılır). Önce o modülün
+ *  panel yüzleri önden arkaya, sonra gövdesinin — referans kübün — yüzleri: panel olsa da kübün yüzüne çizilebilir. `only`: yalnız o şekil. */
 function faceCandidates(ray: THREE.Ray, shapes: Shape[], iso: DraftIsolate | null, only?: string | null, max = 8): FacePick[] {
   const byMesh = new Map<THREE.Object3D, Shape>(), list = visibleShapes(shapes, iso);
   for (const s of list) {
@@ -166,12 +177,12 @@ function faceCandidates(ray: THREE.Ray, shapes: Shape[], iso: DraftIsolate | nul
     byMesh.set(mesh, s);
   }
   const all = new THREE.Raycaster(ray.origin, ray.direction).intersectObjects([...byMesh.keys()], false).filter(h => h.face);
-  const hosts = new Set(list.filter(isPanel).map(bodyIdOf));
-  const ghost = (h: THREE.Intersection) => hosts.has(byMesh.get(h.object)!.id);
-  const hits = [...all.filter(h => !ghost(h)), ...all.filter(ghost)];
+  if (!all.length) return [];
+  const of = (h: THREE.Intersection) => byMesh.get(h.object)!, mod = bodyIdOf(of(all[0])), own = all.filter(h => bodyIdOf(of(h)) === mod);
+  const hits = [...own.filter(h => isPanel(of(h))), ...own.filter(h => !isPanel(of(h)))];
   const out: FacePick[] = [], seen = new Set<string>();
   for (const hit of hits) {
-    const pick = facePickOf(byMesh.get(hit.object)!, hit, shapes);
+    const pick = facePickOf(of(hit), hit, shapes);
     if (!pick || seen.has(pick.key)) continue;
     seen.add(pick.key); out.push(pick);
     if (out.length >= max) break;
@@ -251,33 +262,234 @@ const DLine: React.FC<DLineProps> = React.memo(({ s, color, width, dash, order, 
     renderOrder={order} transparent opacity={opacity} />;
 });
 const GEO_STYLE: Record<GeoStyle, { color: string; width: number; dash: number }> = {
-  ghost: { color: COL.ghost, width: 1.6, dash: 0 }, rubber: { color: COL.rubber, width: 1, dash: 4 }, hi: { color: COL.hi, width: 2.6, dash: 0 },
-  del: { color: COL.del, width: 2.4, dash: 4 }, track: { color: COL.track, width: 1, dash: 2.5 },
+  ghost: { color: COL.ghost, width: 2.4, dash: 0 }, rubber: { color: COL.rubber, width: 1, dash: 4 }, hi: { color: COL.hi, width: 3.4, dash: 0 },
+  del: { color: COL.del, width: 3.4, dash: 4 }, track: { color: COL.track, width: 1, dash: 2.5 },
 };
 const xfOf = (m: THREE.Matrix4) => {
   const p = new THREE.Vector3(), q = new THREE.Quaternion(), s = new THREE.Vector3();
   m.decompose(p, q, s);
   return { position: p, quaternion: q, scale: s };
 };
-/** Bir düzlemin kalıcı nesneleri. */
-const PlaneEntities: React.FC<{ matrix: THREE.Matrix4; ents: Entity[]; active: boolean; selection: Set<string>; hoverId: string | null }> =
-  React.memo(({ matrix, ents, active, selection, hoverId }) => {
+// ── KÖKEN: yüzün kendi kenarı mı, çizilen çizgi mi ──
+/* Köken nesnede saklanmaz, geometriden okunur: parça yüzün (panelin / gövdenin) kendi kenarının ÜSTÜNDEYSE yüz kenarıdır. Böylece çizime katılıp
+   kırpılan kenar da, düzenlemeye açılan eski adımın yüz sınırında kalan parçaları da doğru renkte görünür. */
+const NO_LINES: LineS[] = [];
+const distToLine = (p: P2, l: LineS) => {
+  const dx = l.b.x - l.a.x, dy = l.b.y - l.a.y, len2 = dx * dx + dy * dy, t = len2 > 1e-12 ? Math.max(0, Math.min(1, ((p.x - l.a.x) * dx + (p.y - l.a.y) * dy) / len2)) : 0;
+  return Math.hypot(p.x - (l.a.x + dx * t), p.y - (l.a.y + dy * t));
+};
+function onFaceEdge(s: Shape2, lines: LineS[]): boolean {
+  if (!lines.length) return false;
+  const straight = s.t === 'line' || (s.t === 'pline' && s.v.length === 2 && !s.v[0].b), pts = tessellate(s, Math.PI / 12);
+  if (pts.length < 2) return false;
+  const a = pts[0], b = pts[pts.length - 1], at = (t: number): P2 => ({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t });
+  // Düz parça: üç iç noktası · eğri parça: örnek noktaları (yüzün eğri sınırı ağda kırık çizgidir → tolerans geniş).
+  const test = straight ? [at(0.08), at(0.5), at(0.92)] : pts, tol = straight ? 0.12 : 0.8;
+  return test.every(q => lines.some(l => distToLine(q, l) <= tol));
+}
+type PlineV = { x: number; y: number; b?: number };
+type Part = { s: Shape2 | Entity; face: boolean };
+const partsCache = new WeakMap<Entity, { lines: LineS[]; parts: Part[] }>();
+/** Nesnenin çizilecek parçaları, kökenleriyle: polyline kenar kenar sınıflanır, aynı kökenli ardışık kenarlar tek parça olur. */
+function partsOf(e: Entity, lines: LineS[]): Part[] {
+  const hit = partsCache.get(e);
+  if (hit && hit.lines === lines) return hit.parts;
+  let parts: Part[];
+  if (e.ref) parts = [{ s: e, face: true }];
+  else if (e.t !== 'pline') parts = [{ s: e, face: onFaceEdge(e, lines) }];
+  else {
+    const n = e.v.length, m = e.closed ? n : n - 1, runs: { v: PlineV[]; face: boolean }[] = [];
+    for (let j = 0; j < m; j++) {
+      const p0 = e.v[j], p1 = e.v[(j + 1) % n];
+      if (Math.abs(p0.x - p1.x) < 1e-9 && Math.abs(p0.y - p1.y) < 1e-9) continue;
+      const face = onFaceEdge({ t: 'pline', v: [p0, { x: p1.x, y: p1.y }] }, lines), last = runs[runs.length - 1];
+      if (last && last.face === face) { last.v[last.v.length - 1] = p0; last.v.push({ x: p1.x, y: p1.y }); }
+      else runs.push({ v: [p0, { x: p1.x, y: p1.y }], face });
+    }
+    parts = runs.length === 1 ? [{ s: e, face: runs[0].face }] : runs.map(r => ({ s: { t: 'pline', v: r.v } as Shape2, face: r.face }));
+  }
+  partsCache.set(e, { lines, parts });
+  return parts;
+}
+/** Bir düzlemin kalıcı nesneleri. `faceLines`: etkin yüzün kendi kenarları (köken rengi bunlardan okunur). */
+const PlaneEntities: React.FC<{ matrix: THREE.Matrix4; ents: Entity[]; faceLines: LineS[]; selection: Set<string>; hoverId: string | null }> =
+  React.memo(({ matrix, ents, faceLines, selection, hoverId }) => {
     const xf = useMemo(() => xfOf(matrix), [matrix]);
+    // Çizime katılmamış yüz kenarları (panelde delik ağızları dahil yüzlerce olabilir) tek çizim çağrısında.
+    const refPts = useMemo(() => ents.flatMap(e => (e.ref && e.t === 'line' && !selection.has(e.id) && hoverId !== e.id
+      ? [[e.a.x, e.a.y, 0], [e.b.x, e.b.y, 0]] as [number, number, number][] : [])), [ents, selection, hoverId]);
     return (
       <group position={xf.position} quaternion={xf.quaternion} scale={xf.scale}>
         <group position={[0, 0, LIFT]}>
-          {ents.map(e => {
+          {refPts.length > 0 && <Line points={refPts} segments color={COL.face} lineWidth={LW.face} depthWrite={false} renderOrder={19} transparent />}
+          {ents.flatMap(e => {
             const sel = selection.has(e.id), hov = hoverId === e.id;
-            // Referans kenar (panelin / gövdenin kendi çizgisi): ince ve soluk; üzerine gelince / seçilince öteki nesneler gibi vurgulanır.
-            const ref = !!e.ref && !sel && !hov;
-            if (ref) return null;   // panelin kendi kenarı zaten sahnede çizili — üstüne ikinci bir çizgi kalabalık yapar
-            return <DLine key={e.id} s={e} color={sel ? COL.sel : hov ? COL.hi : ref ? COL.hi : active ? COL.ent : COL.other} width={sel ? 2.2 : hov ? 2.6 : ref ? 1.2 : active ? 1.7 : 1.3}
-              dash={0} order={sel || hov ? 21 : 20} depth opacity={ref ? 0.5 : 1} />;
+            if (sel || hov) return [<DLine key={e.id} s={e} color={sel ? COL.sel : COL.hi} width={sel ? LW.sel : LW.hi} order={21} depth />];
+            if (e.ref && e.t === 'line') return [];
+            return partsOf(e, faceLines).map((q, i) => <DLine key={`${e.id}:${i}`} s={q.s} color={q.face ? COL.face : COL.ink} width={q.face ? LW.face : LW.ink} order={q.face ? 19 : 20} depth />);
           })}
         </group>
       </group>
     );
   });
+// ── SONUÇ ÖNİZLEMESİ: yüze uygulanınca ne olacağı TARANARAK gösterilir ──
+/* Goker, 26 Ara 2026: "panele şekil verirsem ne olacağını bana tarayarak göster, nasıl bir şekil çıkacağını; pocket olacaksa ayrı göster".
+   KALAN şekil yeşil eğik tarama · KESİLİP GİDEN kırmızı ters tarama · CEP kehribar çapraz tarama + derinliği. Bölgeler üretimin kuralıyla bulunur
+   (Geometry.applySketchFeatures: Shape = yüz ∩ profil · Cut = yüz − profil; iç içe döngüde tek sıra ada / delik, aynı sıradakiler birleşir):
+   döngüler dışbükey parçalara ayrılır, parçalar birbirine kırpılır — şablon tamponu gerekmez (odak geçişinin hedeflerinde şablon yok). */
+type Poly = { p: number[]; b: [number, number, number, number] };   // dışbükey, saat yönünün tersine: x0,y0,x1,y1,…
+const polyOf = (raw: number[]): Poly | null => {
+  // Üst üste düşen ardışık köşeler atılır: sıfır boylu kenar "her nokta hem içte hem dışta" demektir → kırpma parçaları çoğaltırdı.
+  let p: number[] = [];
+  for (let i = 0, m = raw.length; i < m; i += 2) {
+    const j = (i + m - 2) % m;
+    if (Math.abs(raw[i] - raw[j]) > 1e-7 || Math.abs(raw[i + 1] - raw[j + 1]) > 1e-7) p.push(raw[i], raw[i + 1]);
+  }
+  const n = p.length;
+  if (n < 6) return null;
+  let a = 0, x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (let i = 0; i < n; i += 2) {
+    const j = (i + 2) % n;
+    a += p[i] * p[j + 1] - p[j] * p[i + 1];
+    if (p[i] < x0) x0 = p[i];
+    if (p[i] > x1) x1 = p[i];
+    if (p[i + 1] < y0) y0 = p[i + 1];
+    if (p[i + 1] > y1) y1 = p[i + 1];
+  }
+  if (Math.abs(a) < 1e-4) return null;
+  if (a < 0) { const r: number[] = []; for (let i = n - 2; i >= 0; i -= 2) r.push(p[i], p[i + 1]); p = r; }
+  return { p, b: [x0, y0, x1, y1] };
+};
+/** Dışbükey çokgenin a→b doğrusunun solunda (keep = 1) / sağında (keep = -1) kalan parçası. */
+function clipHalf(p: number[], ax: number, ay: number, bx: number, by: number, keep: number): number[] {
+  const out: number[] = [], n = p.length, dx = bx - ax, dy = by - ay;
+  let px = p[n - 2], py = p[n - 1], ps = (dx * (py - ay) - dy * (px - ax)) * keep;
+  for (let i = 0; i < n; i += 2) {
+    const qx = p[i], qy = p[i + 1], qs = (dx * (qy - ay) - dy * (qx - ax)) * keep;
+    if ((ps >= 0) !== (qs >= 0)) { const t = ps / (ps - qs); out.push(px + (qx - px) * t, py + (qy - py) * t); }
+    if (qs >= 0) out.push(qx, qy);
+    px = qx; py = qy; ps = qs;
+  }
+  return out;
+}
+const apart = (a: Poly, b: Poly) => a.b[2] <= b.b[0] || b.b[2] <= a.b[0] || a.b[3] <= b.b[1] || b.b[3] <= a.b[1];
+function polyAnd(a: Poly, b: Poly): Poly | null {
+  if (apart(a, b)) return null;
+  let r = a.p;
+  for (let i = 0, n = b.p.length; i < n && r.length >= 6; i += 2) r = clipHalf(r, b.p[i], b.p[i + 1], b.p[(i + 2) % n], b.p[(i + 3) % n], 1);
+  return polyOf(r);
+}
+/** a − b: b'nin her kenarının dışında kalan dilimler (dışbükey). Kesişmiyorlarsa a bölünmeden döner. */
+function polyMinus(a: Poly, b: Poly): Poly[] {
+  if (!polyAnd(a, b)) return [a];
+  const out: Poly[] = [];
+  let rest = a.p;
+  for (let i = 0, n = b.p.length; i < n && rest.length >= 6; i += 2) {
+    const ax = b.p[i], ay = b.p[i + 1], bx = b.p[(i + 2) % n], by = b.p[(i + 3) % n], piece = polyOf(clipHalf(rest, ax, ay, bx, by, -1));
+    if (piece) out.push(piece);
+    rest = clipHalf(rest, ax, ay, bx, by, 1);
+  }
+  return out;
+}
+const soupAnd = (A: Poly[], B: Poly[]) => A.flatMap(a => B.flatMap(b => polyAnd(a, b) ?? []));
+const soupMinus = (A: Poly[], B: Poly[]) => A.flatMap(a => B.reduce<Poly[]>((ps, b) => ps.flatMap(q => polyMinus(q, b)), [a]));
+/** Kapalı döngü → dışbükey parçalar (döngü dışbükeyse kendisi, değilse üçgenleri). */
+function loopPolys(pts: P2[]): Poly[] {
+  let sign = 0, convex = pts.length >= 3;
+  for (let i = 0, n = pts.length; i < n && convex; i++) {
+    const a = pts[i], b = pts[(i + 1) % n], c = pts[(i + 2) % n], z = (b.x - a.x) * (c.y - b.y) - (b.y - a.y) * (c.x - b.x);
+    if (Math.abs(z) < 1e-9) continue;
+    if (!sign) sign = Math.sign(z); else if (Math.sign(z) !== sign) convex = false;
+  }
+  if (convex) { const q = polyOf(pts.flatMap(v => [v.x, v.y])); return q ? [q] : []; }
+  return THREE.ShapeUtils.triangulateShape(pts.map(v => new THREE.Vector2(v.x, v.y)), []).flatMap(f => polyOf(f.flatMap(i => [pts[i].x, pts[i].y])) ?? []);
+}
+/** Döngülerin doldurduğu bölge, örtüşmeyen dışbükey parçalar olarak (döngüler derinlik sırasıyla: çift derinlik eklenir, tek derinlik çıkarılır). */
+function soupOf(loops: ProfileLoop[]): Poly[] {
+  let out: Poly[] = [];
+  for (const l of loops) { const ps = loopPolys(l.pts); out = l.depth % 2 ? soupMinus(out, ps) : [...out, ...soupMinus(ps, out)]; }
+  return out;
+}
+function soupGeometry(soup: Poly[]): THREE.BufferGeometry | null {
+  if (!soup.length) return null;
+  const pos: number[] = [];
+  for (const { p } of soup) for (let i = 2; i + 3 < p.length; i += 2) pos.push(p[0], p[1], 0, p[i], p[i + 1], 0, p[i + 2], p[i + 3], 0);
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  return g;
+}
+/** Tarama dili — sahnedeki önizleme ile Sketch panelindeki Shape · Cut · Pocket düğmelerinin örnekleri aynı değerleri kullanır. */
+const HATCH = {
+  stay: { color: '#0f766e', mode: 0, gap: 8, width: 1.5, line: 0.78, tint: 0.12 },
+  gone: { color: '#dc2626', mode: 1, gap: 8, width: 1.4, line: 0.72, tint: 0.1 },
+  /** Shape'te şeklin DIŞINDA kalan (atılan) kısım: aynı kırmızı ters tarama, ama soluk ve seyrek — göz kalan şekle gitsin. */
+  rest: { color: '#dc2626', mode: 1, gap: 11, width: 1.1, line: 0.34, tint: 0.035 },
+  pocket: { color: '#b45309', mode: 2, gap: 9, width: 1.3, line: 0.78, tint: 0.14 },
+} as const;
+type HatchKind = keyof typeof HATCH;
+const hatchMats = new Map<HatchKind, THREE.ShaderMaterial>();
+/** Tarama malzemesi: çizgiler EKRAN pikselinde (yakınlaşınca sıklaşmaz, perspektifte eğrilmez); kip 0 = / · 1 = \ · 2 = çapraz. */
+function hatchMaterial(kind: HatchKind, dpr: number): THREE.ShaderMaterial {
+  let m = hatchMats.get(kind);
+  if (!m) {
+    const h = HATCH[kind];
+    m = new THREE.ShaderMaterial({
+      transparent: true, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
+      uniforms: { uColor: { value: new THREE.Color(h.color) }, uMode: { value: h.mode }, uGap: { value: h.gap }, uWidth: { value: h.width }, uLine: { value: h.line }, uTint: { value: h.tint }, uRatio: { value: 1 } },
+      vertexShader: 'void main(){ gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+      fragmentShader: `uniform vec3 uColor; uniform float uMode, uGap, uWidth, uLine, uTint, uRatio;
+        float band(float v){ float d = abs(mod(v, uGap) - uGap * 0.5) * 0.7071; return 1.0 - smoothstep(uWidth * 0.5 - 0.5, uWidth * 0.5 + 0.5, d); }
+        void main(){
+          vec2 p = gl_FragCoord.xy / uRatio;
+          float a = band(p.x - p.y), b = band(p.x + p.y);
+          gl_FragColor = vec4(uColor, mix(uTint, uLine, uMode < 0.5 ? a : uMode < 1.5 ? b : max(a, b)));
+          #include <tonemapping_fragment>
+          #include <colorspace_fragment>
+        }`,
+    });
+    hatchMats.set(kind, m);
+  }
+  m.uniforms.uRatio.value = dpr;
+  return m;
+}
+/** Yüzün kendi dolu bölgesi (dış çevre − delikler); çevre kapanmıyorsa null (o zaman yalnız profil taranır). Çok delikli yüzde delikler
+ *  hesaba katılmaz (tarama delik ağızlarını da örter — önizleme hızlı kalsın). */
+function faceSoup(lines: LineS[]): Poly[] | null {
+  if (!lines.length) return null;
+  const loops = profileLoops(chainLines(lines)).loops, soup = soupOf(loops.length > 60 ? loops.filter(l => l.depth === 0) : loops);
+  return soup.length ? soup : null;
+}
+const ResultPreview: React.FC<{ ents: Entity[]; faceLines: LineS[]; apply: SketchApply }> = ({ ents, faceLines, apply }) => {
+  const dpr = useThree(s => s.viewport.dpr);
+  const face = useMemo(() => faceSoup(faceLines), [faceLines]);
+  const profile = useMemo(() => profileLoops(ents.map(stripEnt), 0.05, Math.PI / 90).loops, [ents]);
+  const shaped = apply.op === 'shape', pocket = !shaped && !apply.through;
+  const geo = useMemo(() => {
+    if (!profile.length) return null;
+    const P = soupOf(profile), hit = face ? soupAnd(face, P) : P;
+    // Cebin derinlik etiketi taranan bölgenin İÇİNDE dursun: en büyük dışbükey parçanın ortası (döngünün ortası bir adaya düşebilir).
+    let big: Poly | null = null, bigA = 0;
+    for (const q of hit) { const a = (q.b[2] - q.b[0]) * (q.b[3] - q.b[1]); if (a > bigA) { bigA = a; big = q; } }
+    let x = 0, y = 0;
+    if (big) { for (let i = 0; i < big.p.length; i += 2) { x += big.p[i]; y += big.p[i + 1]; } x /= big.p.length / 2; y /= big.p.length / 2; }
+    return { hit: soupGeometry(hit), rest: shaped && face ? soupGeometry(soupMinus(face, P)) : null, at: big ? { x, y } : null };
+  }, [profile, face, shaped]);
+  useEffect(() => () => { geo?.hit?.dispose(); geo?.rest?.dispose(); }, [geo]);
+  const tagAt = pocket ? geo?.at ?? null : null;
+  if (!geo) return null;
+  return (
+    <group position={[0, 0, LIFT / 2]}>
+      {geo.rest && <mesh geometry={geo.rest} material={hatchMaterial('rest', dpr)} renderOrder={11} />}
+      {geo.hit && <mesh geometry={geo.hit} material={hatchMaterial(shaped ? 'stay' : pocket ? 'pocket' : 'gone', dpr)} renderOrder={12} />}
+      {tagAt && (
+        <Html position={[tagAt.x, tagAt.y, 0]} center zIndexRange={[40, 0]} style={{ pointerEvents: 'none' }}>
+          {/* biraz aşağıda: dairenin merkez tutamağını örtmesin */}
+          <span data-sketch-pocket style={{ ...TAG, display: 'block', transform: 'translateY(17px)', color: '#92400e', background: 'rgba(255,251,235,0.96)', boxShadow: '0 0 0 1px rgba(180,83,9,0.45)' }}>↧ {fmt(apply.depth, 1)} mm</span>
+        </Html>
+      )}
+    </group>
+  );
+};
 /** Düzlem orijininde X/Y ekseni işareti (ekranda sabit boy). */
 const UcsIcon: React.FC<{ matrix: THREE.Matrix4 }> = ({ matrix }) => {
   const ref = useRef<THREE.Group>(null);
@@ -349,6 +561,28 @@ function leaveFace() {
 let pickOnly: string | null = null;        // yüz seçimi yalnız bu şekilde (panel satırındaki Sketch aracı)
 let prePick = false;                       // Sketch aracı paneli seçim için tek başına karşıya aldı (onaylanmazsa geri alınır)
 let candidate: FacePick | null = null;     // onay bekleyen aday (depoda yalnız etiketi durur)
+// TIKLANAN YERİN ALTINDAKİ YÜZLER: resimleri dolabın yanındaki şeritte (ModuleTools.PanelPickStrip — Panel kipindeki "arkadaki parça" şeridinin
+// aynısı). Aynı yere tıklamaya devam etmek ya da bir resme tıklamak adayı değiştirir; seçili resme tık / sağ tık / Enter onaylar.
+let pickList: FacePick[] = [];
+let pickSpot: { x: number; y: number; idx: number; keys: string } | null = null;
+const candLabel = (list: FacePick[], i: number) => (list.length > 1 ? `${list[i].label} (${i + 1}/${list.length})` : list[i].label);
+/** Adayları şeride verir ve `at`inciyi vurgular. Boş liste: şerit kapanır (vurgulu aday yerinde kalır). */
+function showCandidates(list: FacePick[], at: number) {
+  pickList = list; facePickGeo.clear();
+  if (!list.length) { useAppStore.getState().setFacePick(null); return; }
+  for (const c of list) facePickGeo.set(c.key, { face: c.highlight, matrix: c.hostM, cube: c.cube });
+  candidate = list[at]; setPlaneCandidate({ label: candLabel(list, at) });
+  useAppStore.getState().setFacePick({ shapeId: list[0].bodyId, ids: list.map(c => c.key), names: list.map(c => c.label), at, p: arr3(list[0].at) });
+}
+const clearCandidates = () => { pickSpot = null; if (pickList.length || useAppStore.getState().facePick) showCandidates([], 0); };
+/** Şeritte başka resme tıklandı → o yüz aday olur (aynı yere tıklamaya devam edilirse sıra oradan sürer). Sahne katmanı depoya bununla abone olur. */
+function followStripPick(st: { facePick: { ids: string[]; at: number } | null }, prev: { facePick: unknown }) {
+  const k = st.facePick, c = k && k !== prev.facePick ? pickList[k.at] : undefined;
+  if (!k || !c || c === candidate || c.key !== k.ids[k.at]) return;
+  candidate = c;
+  if (pickSpot) pickSpot.idx = k.at;
+  setPlaneCandidate({ label: candLabel(pickList, k.at) });
+}
 const arr3 = (v: THREE.Vector3): V3 => [v.x, v.y, v.z];
 export const sketchFeaturesOf = (s: Shape | undefined | null): SketchFeature[] => (s?.parameters?.sketchFeatures as SketchFeature[] | undefined) ?? [];
 /** Etkin yüz düzleminin hedefi (panel / gövde). */
@@ -367,7 +601,7 @@ function dropPrePick(stay = false) {
 /** Yüz seçimini başlatır. `onlyShapeId` (panel satırındaki Sketch): panel tek başına gösterilir, ana yüzü aday olarak vurgulanır. */
 export function beginFacePick(onlyShapeId: string | null = null) {
   if (useDraft.getState().session) return;   // düzenleme oturumu sürerken yüz değiştirilmez
-  dropPrePick(true);
+  dropPrePick(true); clearCandidates();
   pickOnly = onlyShapeId; candidate = null;
   setIsolate(null); setPanelOpen(true); setPlanePick(true);
   (document.activeElement as HTMLElement | null)?.blur?.();   // odak düğmede kalırsa Enter onay yerine düğmeyi yeniden tetikler
@@ -398,6 +632,7 @@ export function confirmFacePick() {
   const c = candidate;
   if (!c) return;
   candidate = null; pickOnly = null; prePick = false;
+  clearCandidates();
   keepPose();
   const planeId = activatePlane(c.plane);
   setIsolate({ targetId: c.shapeId, bodyId: c.bodyId, kind: c.kind });
@@ -483,24 +718,20 @@ async function syncFace() {
   resolveDims();   // parametre değeri değiştiyse açık çizimdeki ölçülü kenarlar yeni değeri alır
 }
 const CROSS_MSG = 'The outline crosses itself with these dimensions — change one before applying.';
-const anchorKind = (a: number): 'L' | 'R' | 'C' => (a === 0 ? 'L' : a === 1 ? 'R' : 'C');
-const bindDefaults = (a: SketchApply): [BindDefault, BindDefault] => (a.auto ? ['A', 'A'] : [anchorKind(a.anchor[0]), anchorKind(a.anchor[1])]);
-/** Çizimden adımın geometri alanları. Simple: çapaya göre + uzama. Parametric: her kontrol noktası kendi bağıyla (+ yarıçap formülü). */
-function sketchPayload(ents: Entity[], a: SketchApply, w: number, h: number, dx: number, dy: number, vars: Record<string, number>):
+/** Bağsız nokta en yakın kenarına bağlanır (tam ortadaysa ortaya). */
+const AUTO_BIND: [BindDefault, BindDefault] = ['A', 'A'];
+/** Çizimden adımın geometri alanları: her kontrol noktası kendi bağıyla (+ yarıçap formülü, kenar ölçüleri, sabit nokta). */
+function sketchPayload(ents: Entity[], w: number, h: number, dx: number, dy: number, vars: Record<string, number>):
   Pick<SketchFeature, 'anchor' | 'stretch' | 'baseSize' | 'shapes' | 'mode' | 'pts' | 'radii' | 'dims' | 'pin' | 'angs'> {
-  if (a.mode !== 'points') {
-    const off = { x: dx - a.anchor[0] * w, y: dy - a.anchor[1] * h };
-    return { anchor: [...a.anchor], stretch: [...a.stretch], baseSize: [w, h], shapes: ents.map(e => moveShape(stripEnt(e), off)) };
-  }
-  const v = vars, shapes = ents.map(e => moveShape(stripEnt(e), { x: dx, y: dy })), dflt = bindDefaults(a);
+  const v = vars, shapes = ents.map(e => moveShape(stripEnt(e), { x: dx, y: dy }));
   const radii = ents.map(e => { if (e.t !== 'circle' || !e.re) return null; const r = evalExpr(e.re, v); return r !== null && Math.abs(r - e.r) < 0.02 ? e.re : null; });
   // Kenar ölçüleri (çözülebilen ifadeler) + sabit nokta: üretimde nokta bağlarından sonra uygulanır.
   const dims = ents.map(e => { const d = segsOf(e).map((_, k) => { const x = e.sd?.[k]; return x && evalExpr(x, v) !== null ? x : null; }); return d.some(Boolean) ? d : null; });
   const pinI = ents.findIndex(e => e.fx !== undefined && e.fx < ctrlPoints(e).length);
   const angs = ents.map(e => (dims.some(Boolean) && e.sa?.some(x => x != null) ? segsOf(e).map((_, k) => e.sa?.[k] ?? null) : null));
   return {
-    anchor: [...a.anchor], stretch: [false, false], baseSize: [w, h], shapes, mode: 'points',
-    pts: shapes.map((sh, i) => bindsOf(sh, ents[i].pb, w, h, dflt, vars)), ...(radii.some(Boolean) ? { radii } : {}),
+    anchor: [0, 0], stretch: [false, false], baseSize: [w, h], shapes, mode: 'points',
+    pts: shapes.map((sh, i) => bindsOf(sh, ents[i].pb, w, h, AUTO_BIND, vars)), ...(radii.some(Boolean) ? { radii } : {}),
     ...(dims.some(Boolean) ? { dims } : {}), ...(pinI >= 0 ? { pin: [pinI, ents[pinI].fx!] as [number, number] } : {}),
     ...(angs.some(Boolean) ? { angs } : {}),
   };
@@ -508,11 +739,11 @@ function sketchPayload(ents: Entity[], a: SketchApply, w: number, h: number, dx:
 const stepRotationOf = (target: Shape) => (isPanel(target) ? panelStepRotation(target) : new THREE.Quaternion());
 /** Gövde şekle uyar: tam dış yüze çizilen Shape profili kutudan taşıyor / küçük kalıyorsa gövdenin o iki ölçüsü profilin dış kutusu olur,
  *  gövde ötelenir (şekil dünyada yerinde kalır). 0,01 mm dışa yuvarlanır (yay tepesinde ince düz yüz doğmasın).
- *  Parametric'te formüle bağlı nokta varsa yapılmaz (formüller kutudan ölçülür). Döner: (yeni) çerçeve + öteleme; gövde uyarlanamıyorsa null.
+ *  Formüle bağlı nokta varsa yapılmaz (formüller kutudan ölçülür). Döner: (yeni) çerçeve + öteleme; gövde uyarlanamıyorsa null.
  *  Profil kutuya zaten oturuyorsa çerçeve aynen döner — ölçülü profilde adım `fit` işaretlenir (Geometry.fitDrivenBody). */
-function fitBodyToProfile(target: Shape, fr: SketchFrame, ents: Entity[], dx: number, dy: number, param: boolean): { w: number; h: number; dx: number; dy: number } | null {
+function fitBodyToProfile(target: Shape, fr: SketchFrame, ents: Entity[], dx: number, dy: number): { w: number; h: number; dx: number; dy: number } | null {
   if (isPanel(target)) return null;
-  if (param && ents.some(e => (e.t === 'circle' && !!e.re) || e.pb?.some(b => b?.x?.k === 'F' || b?.y?.k === 'F'))) return null;
+  if (ents.some(e => (e.t === 'circle' && !!e.re) || e.pb?.some(b => b?.x?.k === 'F' || b?.y?.k === 'F'))) return null;
   const P = target.parameters as { width?: number; height?: number; depth?: number };
   const dims = [Number(P.width), Number(P.height), Number(P.depth)];
   if (dims.some(d => !Number.isFinite(d))) return null;
@@ -573,7 +804,13 @@ const writeFeatures = (targetId: string, next: (old: SketchFeature[]) => SketchF
   const t = shapeById(targetId);
   if (t) useAppStore.getState().updateShape(targetId, { parameters: { ...t.parameters, sketchFeatures: next(sketchFeaturesOf(t)) } });
 };
-/** Etkin yüzdeki çizimi (seçim varsa yalnız seçilenleri) adım olarak yazar; oturum açıksa adımı kaydeder. Hata metni döner. */
+/** Uygulanacak nesneler: seçilenler KENDİ BAŞINA kapalı profil veriyorsa yalnız onlar, değilse yüzdeki bütün çizim — kenara ölçü vermek için
+ *  yapılan seçim (tek kenar) uygulamayı ve sonuç taramasını daraltmaz. Adım düzenlenirken hep bütün çizim. */
+function applySet(ents: Entity[], selected: (id: string) => boolean, session: boolean): Entity[] {
+  const picked = session ? [] : ents.filter(e => selected(e.id));
+  return picked.length && picked.length < ents.length && profileLoops(picked).loops.length ? picked : ents;
+}
+/** Etkin yüzdeki çizimi (seçim kapalı profilse yalnız onu — applySet) adım olarak yazar; oturum açıksa adımı kaydeder. Hata metni döner. */
 export async function applySketch(): Promise<string | null> {
   if (useDraft.getState().session) return finishSketchEdit(true);
   const dimErr = resolveDims();   // ölçülü kenarlar güncel parametrelerle çözülmüş olmalı; çözülemiyorsa / çevre kendini kesiyorsa adım yazılmaz
@@ -582,7 +819,7 @@ export async function applySketch(): Promise<string | null> {
   const st = useDraft.getState();
   const ft = faceTarget();
   if (!ft) return 'Pick a face first.';
-  const ents = st.entities.filter(e => e.plane === ft.plane.id && !e.ref), picked = ents.filter(e => st.selection.includes(e.id)), use = picked.length ? picked : ents;
+  const ents = st.entities.filter(e => e.plane === ft.plane.id && !e.ref), use = applySet(ents, id => st.selection.includes(id), false);
   if (!profileLoops(use).loops.length) return 'Draw a closed profile on the face first.';
   cancelCommand();
   await whenRebuildIdle(ft.bodyId);
@@ -590,13 +827,13 @@ export async function applySketch(): Promise<string | null> {
   if (!target) return 'The face no longer exists.';
   const a = st.apply, r = await frameOfPlane(target, ft.plane);
   if (!r) return 'The face could not be resolved.';
-  const op = a.op, label = op === 'cut' ? 'Cut' : 'Shape';
-  const fit = op === 'shape' && ft.kind === 'body' && r.inset < 0.05 ? fitBodyToProfile(target, r.fr, use, r.dx, r.dy, a.mode === 'points') : null;
+  const op = a.op, pocket = op === 'cut' && !a.through, label = op === 'shape' ? 'Shape' : pocket ? 'Pocket' : 'Cut';
+  const fit = op === 'shape' && ft.kind === 'body' && r.inset < 0.05 ? fitBodyToProfile(target, r.fr, use, r.dx, r.dy) : null;
   const g = fit ?? { w: r.fr.w, h: r.fr.h, dx: r.dx, dy: r.dy };
   const host = fit ? shapeById(target.id) ?? target : target;   // uyarlamadan sonra güncel ölçüler (formül değişkenleri W / H / D)
-  const payload = sketchPayload(use, a, g.w, g.h, g.dx, g.dy, varsOfTarget(host));
+  const payload = sketchPayload(use, g.w, g.h, g.dx, g.dy, varsOfTarget(host));
   const feature: SketchFeature = {
-    id: genId('sk'), name: `${label} ${sketchFeaturesOf(target).filter(f => f.op === op).length + 1}`, timestamp: Date.now(),
+    id: genId('sk'), name: `${label} ${sketchFeaturesOf(target).filter(f => f.op === op && (op === 'shape' || (f.depth != null) === pocket)).length + 1}`, timestamp: Date.now(),
     op, depth: op === 'shape' || a.through ? null : Math.max(0.1, a.depth), n: r.n, u: r.u, inset: r.inset,
     ...payload, ...(fit && payload.dims ? { fit: true } : {}),   // ölçülü profil gövdeyi sürer: parametre değişince gövde profile uyar
   };
@@ -662,7 +899,8 @@ export async function editSketch(targetId: string, featureId: string) {
   }
   const name = isPanel(target) ? panelNameOf(vfOfPanel(target)) : 'Body';
   const planeId = activatePlane({ kind: 'face', shapeId: targetId, origin: arr3(fr.o), u: arr3(fr.u), v: arr3(fr.v), n: arr3(fr.n), label: name }, true);
-  // Parametric adım: nesneler o anki yüz ölçüsünde çözülür ve nokta bağ tercihleriyle yüklenir (formül çözülemezse saklı hâliyle).
+  // Nesneler o anki yüz ölçüsünde çözülür ve nokta bağ tercihleriyle yüklenir (formül çözülemezse saklı hâliyle). Eski tek çapalı adımın
+  // bağı yoktur: noktaları en yakın kenarlarına bağlanır, kaydedilince adım parametrik olur.
   const param = f.mode === 'points' && !!f.pts;
   let loaded = f.shapes;
   try { loaded = placeSketchShapes(f, fr.w, fr.h, varsOfTarget(target)); } catch { /* bozuk formül: saklı nesneler düzenlenir */ }
@@ -670,10 +908,7 @@ export async function editSketch(targetId: string, featureId: string) {
     param ? f.angs : undefined);
   sessionBase = sessionKey(planeId);
   if (!applyBeforeEdit) applyBeforeEdit = { ...useDraft.getState().apply };
-  setApply({
-    op: f.op, through: f.depth == null, ...(f.depth != null ? { depth: f.depth } : {}), anchor: [f.anchor[0], f.anchor[1]], stretch: [f.stretch[0], f.stretch[1]],
-    mode: param ? 'points' : 'anchor',
-  });
+  setApply({ op: f.op, through: f.depth == null, ...(f.depth != null ? { depth: f.depth } : {}) });
   sessionApply = JSON.stringify(useDraft.getState().apply);
   setSession({ targetId, featureId, name: f.name, planeId });
   setIsolate({ targetId, bodyId, kind }); setPanelOpen(true);
@@ -705,9 +940,9 @@ export async function finishSketchEdit(save: boolean, stay = false): Promise<str
     void _m; void _p; void _r; void _d; void _pn; void _f; void _a;
     const pl = st.planes.find(q => q.id === ses.planeId), off = pl ? toVector3(pl.origin).sub(fr.o) : new THREE.Vector3();
     const dx0 = Math.round(off.dot(fr.u) * 1e6) / 1e6 || 0, dy0 = Math.round(off.dot(fr.v) * 1e6) / 1e6 || 0;
-    const fit = op === 'shape' && !isPanel(target) && (f.inset || 0) < 0.05 ? fitBodyToProfile(target, fr, ents, dx0, dy0, a.mode === 'points') : null;
+    const fit = op === 'shape' && !isPanel(target) && (f.inset || 0) < 0.05 ? fitBodyToProfile(target, fr, ents, dx0, dy0) : null;
     const g = fit ?? { w: fr.w, h: fr.h, dx: dx0, dy: dy0 };
-    const payload = sketchPayload(ents, a, g.w, g.h, g.dx, g.dy, varsOfTarget(fit ? shapeById(target.id) ?? target : target));
+    const payload = sketchPayload(ents, g.w, g.h, g.dx, g.dy, varsOfTarget(fit ? shapeById(target.id) ?? target : target));
     const next: SketchFeature = {
       ...kept, op, depth: op === 'shape' || a.through ? null : Math.max(0.1, a.depth), ...payload, ...(fit && payload.dims ? { fit: true } : {}),
     };
@@ -742,10 +977,10 @@ export async function deleteSketch(targetId: string, featureId: string) {
 const pt = (x: number, y: number): P2 => ({ x, y });
 type PInfo = { key: string; id: string; p: P2; bx: SketchBind; by: SketchBind; circle: boolean };
 /** Etkin yüzdeki tüm kontrol noktaları, GEÇERLİ bağlarıyla (nokta tercihi → yoksa varsayılan; değer çizimdeki koordinattan). */
-function paramPoints(ents: Entity[], face: DraftFace, a: SketchApply): PInfo[] {
-  const dflt = bindDefaults(a), d = { x: face.dx, y: face.dy }, out: PInfo[] = [];
+function paramPoints(ents: Entity[], face: DraftFace): PInfo[] {
+  const d = { x: face.dx, y: face.dy }, out: PInfo[] = [];
   for (const e of ents) {
-    const b = bindsOf(moveShape(stripEnt(e), d), e.pb, face.w, face.h, dflt, face.vars);
+    const b = bindsOf(moveShape(stripEnt(e), d), e.pb, face.w, face.h, AUTO_BIND, face.vars);
     ctrlPoints(e).forEach((p, i) => out.push({ key: ptKey(e.id, i), id: e.id, p, bx: b[i].x, by: b[i].y, circle: e.t === 'circle' }));
   }
   return out;
@@ -827,13 +1062,11 @@ const bentBy = (ref: number | null | undefined, a: P2, b: P2) => {
   return Math.abs(Math.atan2(Math.sin(d), Math.cos(d)));
 };
 /** Parametric sahne katmanı: her noktada kare tutamak; seçili noktalarda bağlı kenara kesikli kılavuz + değer. */
-const ParamOverlay: React.FC<{ ents: Entity[]; face: DraftFace; apply: SketchApply; targets: Set<string>; wpp: number; pseg: string | null; hseg: string | null }> =
-  ({ ents, face, apply, targets, wpp, pseg, hseg }) => {
-    const show = apply.mode === 'points';
+const ParamOverlay: React.FC<{ ents: Entity[]; face: DraftFace; targets: Set<string>; wpp: number; pseg: string | null; hseg: string | null }> =
+  ({ ents, face, targets, wpp, pseg, hseg }) => {
     // Kenar ölçüleri: ölçülü her kenarda etiket ("W1 = 900"), seçili kenarda ölçüsüzse o anki boyu — tıklanıp sayı / parametre yazılır.
     const segTags = useMemo(() => {
       const out: { key: string; id: string; j: number; at: P2; text: string; edit: string; driven: boolean; bad: boolean; bent: boolean }[] = [];
-      if (!show) return out;
       let cx = 0, cy = 0, n = 0;
       for (const e of ents) for (const p of ctrlPoints(e)) { cx += p.x; cy += p.y; n++; }
       if (!n) return out;
@@ -855,7 +1088,7 @@ const ParamOverlay: React.FC<{ ents: Entity[]; face: DraftFace; apply: SketchApp
         });
       }
       return out;
-    }, [show, ents, pseg, face, wpp]);
+    }, [ents, pseg, face, wpp]);
     /** Kenara ölçü yazıldı: boş = ölçü kalkar (kenar serbest) · sayı = sabit boy · ad / ifade = parametreye bağlı. */
     const editSeg = (id: string, j: number, raw: string): boolean => {
       const t = raw.trim();
@@ -868,17 +1101,17 @@ const ParamOverlay: React.FC<{ ents: Entity[]; face: DraftFace; apply: SketchApp
     // Sabit nokta(lar): ölçü değişince çizimin yerinde kalan köşesi (işaretlenen nokta; yoksa çözücünün seçtiği köşe).
     const anchorGeo = useMemo(() => {
       const pinI = ents.findIndex(e => e.fx !== undefined), pts: P2[] = [];
-      if (show && ents.some(e => e.sd?.some(Boolean))) {
+      if (ents.some(e => e.sd?.some(Boolean))) {
         try { pts.push(...solveDimsX(ents.map(stripEnt), ents.map(e => e.sd), pinI >= 0 ? [pinI, ents[pinI].fx!] : null, face.vars, pt(-face.dx, -face.dy), ents.map(e => e.sa)).anchors); } catch { /* hata panelde yazılı */ }
       }
-      const pinP = show && pinI >= 0 ? ctrlPoints(ents[pinI])[ents[pinI].fx!] : undefined;
+      const pinP = pinI >= 0 ? ctrlPoints(ents[pinI])[ents[pinI].fx!] : undefined;
       if (pinP && !pts.some(q => dist(q, pinP) < 0.05)) pts.push(pinP);
       const b = new THREE.BufferGeometry();
       b.setAttribute('position', new THREE.Float32BufferAttribute(pts.flatMap(q => [q.x, q.y, 0]), 3));
       return b;
-    }, [show, ents, face]);
+    }, [ents, face]);
     useEffect(() => () => { anchorGeo.dispose(); }, [anchorGeo]);
-    const infos = useMemo(() => (show ? paramPoints(ents, face, apply) : []), [show, ents, face, apply]);
+    const infos = useMemo(() => paramPoints(ents, face), [ents, face]);
     const geo = useMemo(() => {
       const all: number[] = [], sel: number[] = [];
       for (const i of infos) (targets.has(i.key) ? sel : all).push(i.p.x, i.p.y, 0);
@@ -959,55 +1192,57 @@ const ParamOverlay: React.FC<{ ents: Entity[]; face: DraftFace; apply: SketchApp
     }, [ents, pseg, hseg]);
     return (
       <>
-        {show && (
-          <>
-            <points geometry={anchorGeo} renderOrder={1094}><pointsMaterial size={19} sizeAttenuation={false} color="#2563eb" depthTest={false} depthWrite={false} transparent /></points>
-            <points geometry={anchorGeo} renderOrder={1095}><pointsMaterial size={14} sizeAttenuation={false} color="#fdfcfa" depthTest={false} depthWrite={false} transparent /></points>
-            <points geometry={geo.all} renderOrder={1096}><pointsMaterial size={10} sizeAttenuation={false} color="#fdfcfa" depthTest={false} depthWrite={false} transparent /></points>
-            <points geometry={geo.all} renderOrder={1097}><pointsMaterial size={6} sizeAttenuation={false} color="#292524" depthTest={false} depthWrite={false} transparent /></points>
-            <points geometry={geo.sel} renderOrder={1098}><pointsMaterial size={13} sizeAttenuation={false} color="#fdfcfa" depthTest={false} depthWrite={false} transparent /></points>
-            <points geometry={geo.sel} renderOrder={1099}><pointsMaterial size={9} sizeAttenuation={false} color="#ea580c" depthTest={false} depthWrite={false} transparent /></points>
-            {marks.hov && <DLine s={marks.hov} color={COL.hi} width={3.2} order={1091} depth={false} opacity={0.9} />}
-            {marks.sel && <DLine s={marks.sel} color={COL.sel} width={3.6} order={1092} depth={false} />}
-            {refs.map(r => {
-              const hot = !!hover && hover.split(' ').includes(r.id);
-              if (r.mid && !hot && !r.on) return null;
-              // Noktanın bağlı olduğu yüz kenarı kalın yeşil (turuncu yalnız SEÇİM rengidir — yüz kenarı seçili çizgi sanılmasın).
-              return <DLine key={r.id} s={r.s} color="#0f766e" width={hot ? 4 : r.on ? 2.6 : 1.2} order={1093} depth={false} opacity={hot || r.on ? 0.95 : 0.4} />;
-            })}
-            {guides.map(gd => (
-              <React.Fragment key={gd.key}>
-                {gd.line && <DLine s={gd.line} color={gd.color} width={1} order={1094} depth={false} opacity={0.9} />}
-                <DimTag at={gd.at} text={gd.text} edit={gd.edit} color={gd.color} title="Click to type a value" onCommit={t => editDim(gd.info, gd.axis, t)} />
-              </React.Fragment>
-            ))}
-            {segTags.map(sg => (
-              <DimTag key={`s${sg.key}`} at={sg.at} text={sg.text} edit={sg.edit} solid={sg.driven}
-                color={sg.bad ? '#dc2626' : sg.bent ? '#b45309' : sg.driven ? BIND_COL.formula : '#57534e'}
-                title={sg.bent ? 'Dimension — this edge was turned so every dimension fits; it straightens when the values agree'
-                  : sg.driven ? 'Dimension — click to change; clear it to free the edge' : 'Click to type a length or a parameter (W1, W1-D2 …)'}
-                onCommit={t => editSeg(sg.id, sg.j, t)} />
-            ))}
-            {radii.map(c => (
-              <DimTag key={`r${c.id}`} at={pt(c.c.x + c.r * 0.71 + 16 * wpp, c.c.y + c.r * 0.71 + 10 * wpp)} text={`R ${c.re ?? fmt(c.r, 1)}`} edit={c.re ?? fmt(c.r, 2)}
-                color={c.re ? BIND_COL.formula : BIND_COL.edge} title="Click to type the radius" onCommit={t => editRadius(c.id, t)} />
-            ))}
-          </>
-        )}
+        <points geometry={anchorGeo} renderOrder={1094}><pointsMaterial size={19} sizeAttenuation={false} color="#2563eb" depthTest={false} depthWrite={false} transparent /></points>
+        <points geometry={anchorGeo} renderOrder={1095}><pointsMaterial size={14} sizeAttenuation={false} color="#fdfcfa" depthTest={false} depthWrite={false} transparent /></points>
+        <points geometry={geo.all} renderOrder={1096}><pointsMaterial size={10} sizeAttenuation={false} color="#fdfcfa" depthTest={false} depthWrite={false} transparent /></points>
+        <points geometry={geo.all} renderOrder={1097}><pointsMaterial size={6} sizeAttenuation={false} color="#292524" depthTest={false} depthWrite={false} transparent /></points>
+        <points geometry={geo.sel} renderOrder={1098}><pointsMaterial size={13} sizeAttenuation={false} color="#fdfcfa" depthTest={false} depthWrite={false} transparent /></points>
+        <points geometry={geo.sel} renderOrder={1099}><pointsMaterial size={9} sizeAttenuation={false} color="#ea580c" depthTest={false} depthWrite={false} transparent /></points>
+        {marks.hov && <DLine s={marks.hov} color={COL.hi} width={4} order={1091} depth={false} opacity={0.9} />}
+        {marks.sel && <DLine s={marks.sel} color={COL.sel} width={4.4} order={1092} depth={false} />}
+        {refs.map(r => {
+          const hot = !!hover && hover.split(' ').includes(r.id);
+          if (r.mid && !hot && !r.on) return null;
+          // Noktanın bağlı olduğu yüz kenarı kalın yeşil (turuncu yalnız SEÇİM rengidir — yüz kenarı seçili çizgi sanılmasın).
+          return <DLine key={r.id} s={r.s} color="#0f766e" width={hot ? 4 : r.on ? 2.6 : 1.2} order={1093} depth={false} opacity={hot || r.on ? 0.95 : 0.4} />;
+        })}
+        {guides.map(gd => (
+          <React.Fragment key={gd.key}>
+            {gd.line && <DLine s={gd.line} color={gd.color} width={1} order={1094} depth={false} opacity={0.9} />}
+            <DimTag at={gd.at} text={gd.text} edit={gd.edit} color={gd.color} title="Click to type a value" onCommit={t => editDim(gd.info, gd.axis, t)} />
+          </React.Fragment>
+        ))}
+        {segTags.map(sg => (
+          <DimTag key={`s${sg.key}`} at={sg.at} text={sg.text} edit={sg.edit} solid={sg.driven}
+            color={sg.bad ? '#dc2626' : sg.bent ? '#b45309' : sg.driven ? BIND_COL.formula : '#57534e'}
+            title={sg.bent ? 'Dimension — this edge was turned so every dimension fits; it straightens when the values agree'
+              : sg.driven ? 'Dimension — click to change; clear it to free the edge' : 'Click to type a length or a parameter (W1, W1-D2 …)'}
+            onCommit={t => editSeg(sg.id, sg.j, t)} />
+        ))}
+        {radii.map(c => (
+          <DimTag key={`r${c.id}`} at={pt(c.c.x + c.r * 0.71 + 16 * wpp, c.c.y + c.r * 0.71 + 10 * wpp)} text={`R ${c.re ?? fmt(c.r, 1)}`} edit={c.re ?? fmt(c.r, 2)}
+            color={c.re ? BIND_COL.formula : BIND_COL.edge} title="Click to type the radius" onCommit={t => editRadius(c.id, t)} />
+        ))}
       </>
     );
   };
 
-const FaceGlow: React.FC<{ pick: FacePick; strong: boolean }> = ({ pick, strong }) => {
+/** Yüz vurgusu — hover: imlecin altındaki (soluk) · peek: şeritte resminin üzerine gelinen · pick: seçili aday. */
+const GLOW = { hover: 0.13, peek: 0.24, pick: 0.36 };
+const FaceGlow: React.FC<{ pick: FacePick; tone: keyof typeof GLOW }> = ({ pick, tone }) => {
   const xf = useMemo(() => xfOf(pick.hostM), [pick]);
   const edges = useMemo(() => new THREE.EdgesGeometry(pick.highlight, 1), [pick]);
+  // Gövde yüzü adayında REFERANS KÜBÜN teli de çizilir: panelli gövdenin kübü sahnede görünmez, yüzün kübe ait olduğu buradan anlaşılır.
+  const cube = useMemo(() => (pick.cube && tone !== 'hover' ? new THREE.EdgesGeometry(pick.cube, 15) : null), [pick, tone]);
   useEffect(() => () => { edges.dispose(); }, [edges]);
+  useEffect(() => () => { cube?.dispose(); }, [cube]);
   return (
     <group position={xf.position} quaternion={xf.quaternion} scale={xf.scale}>
       <mesh geometry={pick.highlight} renderOrder={900}>
-        <meshBasicMaterial color="#ea580c" transparent opacity={strong ? 0.36 : 0.13} depthTest={false} depthWrite={false} side={THREE.DoubleSide} />
+        <meshBasicMaterial color="#ea580c" transparent opacity={GLOW[tone]} depthTest={false} depthWrite={false} side={THREE.DoubleSide} />
       </mesh>
-      {strong && <lineSegments geometry={edges} renderOrder={901}><lineBasicMaterial color="#c2410c" depthTest={false} transparent /></lineSegments>}
+      {cube && <lineSegments geometry={cube} renderOrder={901}><lineBasicMaterial color="#c2410c" depthTest={false} transparent opacity={0.75} /></lineSegments>}
+      {tone !== 'hover' && <lineSegments geometry={edges} renderOrder={901}><lineBasicMaterial color="#c2410c" depthTest={false} transparent /></lineSegments>}
     </group>
   );
 };
@@ -1033,14 +1268,16 @@ export const DraftLayer: React.FC = () => {
   const planes = useDraft(s => s.planes), activeId = useDraft(s => s.activePlane), entities = useDraft(s => s.entities), selection = useDraft(s => s.selection);
   const hoverId = useDraft(s => s.hoverId), preview = useDraft(s => s.preview), cursor = useDraft(s => s.cursor), cmd = useDraft(s => s.cmd);
   const planePick = useDraft(s => s.planePick), dynOn = useDraft(s => s.aids.dyn), iso = useDraft(s => s.isolate), candTick = useDraft(s => s.planeCandidate);
-  const face = useDraft(s => s.face), apply = useDraft(s => s.apply), psel = useDraft(s => s.psel), pseg = useDraft(s => s.pseg);
+  const face = useDraft(s => s.face), apply = useDraft(s => s.apply), psel = useDraft(s => s.psel), pseg = useDraft(s => s.pseg), inSession = useDraft(s => !!s.session);
+  const tilePeek = useAppStore(s => s.panelPickHover);   // aday şeridinde üzerine gelinen resim
   const [wpp, setWpp] = useState(1);
   const [hoverFace, setHoverFace] = useState<FacePick | null>(null);
   const [hseg, setHseg] = useState<string | null>(null);   // Parametric kip: imlecin altındaki kenar ("nesneId:kenar")
   // Etkin yüzün çerçevesi (ölçü + formül değişkenleri) depoda güncel tutulur: düzlem ya da hedefin geometrisi değişince yeniden okunur.
   useEffect(() => { void syncFace(); }, [activeId, planes, shapes]);
   const cand = planePick && candTick ? candidate : null;
-  useEffect(() => { if (!planePick) { setHoverFace(null); dropPrePick(); } }, [planePick]);   // Esc / komut başlatma seçimi kapatırsa ön izolasyon da kalkar
+  useEffect(() => useAppStore.subscribe(followStripPick), []);
+  useEffect(() => { if (!planePick) { setHoverFace(null); dropPrePick(); clearCandidates(); } }, [planePick]);   // Esc / komut başlatma seçimi kapatırsa ön izolasyon ve aday şeridi de kalkar
   // Hedef (panel / gövde) silinirse düzenleme oturumu, izolasyon ve o yüzün düzlemi düşer.
   useEffect(() => {
     const st = useDraft.getState(), gone = (id: string) => !shapes.some(s => s.id === id);
@@ -1073,16 +1310,18 @@ export const DraftLayer: React.FC = () => {
   const busy = !!cmd;
   // Yakalama kaynağı yalnız GÖRÜNEN şekillerin kenarlarıdır (izolasyonda hedef panel / gövde).
   useEffect(() => { setExtraSnap(busy ? planeEdges(activeInv, visibleShapes(drawShapes, iso), drawShapes) : []); }, [busy, activeInv, drawShapes, iso]);
-  // Referans kenarlar: etkin yüzün sahibinin o düzlemdeki kenarları seçilebilir (setRefEdges) — değiştirilemez, adıma girmez.
-  useEffect(() => {
+  // Etkin yüzün sahibinin o düzlemdeki KENDİ kenarları: referans kenar olarak seçilebilir (setRefEdges — değiştirilemez, adıma girmez),
+  // çizgilerin köken rengi ve sonuç taramasındaki yüz bölgesi de bunlardan okunur.
+  const faceLines = useMemo(() => {
     const pl = planes.find(q => q.id === activeId), host = pl?.kind === 'face' ? drawShapes.find(x => x.id === pl.shapeId) : undefined;
-    setRefEdges(host ? activeId : null, host ? planeEdges(activeInv, [host], drawShapes) : []);
-  }, [activeId, planes, activeInv, drawShapes, entities]);   // entities: çizime katılan / silinen kenar için referanslar yeniden süzülür
+    return host ? planeEdges(activeInv, [host], drawShapes) : NO_LINES;
+  }, [activeId, planes, activeInv, drawShapes]);
+  useEffect(() => { setRefEdges(faceLines === NO_LINES ? null : activeId, faceLines); }, [activeId, faceLines, entities]);   // entities: çizime katılan / silinen kenar için referanslar yeniden süzülür
   const kind = cmd?.kind ?? null;
   useEffect(() => {
-    gl.domElement.style.cursor = planePick ? 'copy' : kind ? (kind === 'pick' ? PICKBOX_CURSOR : 'crosshair') : hseg && apply.mode === 'points' ? 'pointer' : '';
+    gl.domElement.style.cursor = planePick ? 'copy' : kind ? (kind === 'pick' ? PICKBOX_CURSOR : 'crosshair') : hseg ? 'pointer' : '';
     return () => { gl.domElement.style.cursor = ''; };
-  }, [gl, planePick, kind, hseg, apply.mode]);
+  }, [gl, planePick, kind, hseg]);
 
   const live = useRef({ camera, size, controls, shapes, matrices, activeM, activeInv });
   live.current = { camera, size, controls, shapes, matrices, activeM, activeInv };
@@ -1133,7 +1372,6 @@ export const DraftLayer: React.FC = () => {
   useEffect(() => {
     const el = gl.domElement, rc = new THREE.Raycaster(), ndc = new THREE.Vector2();
     let rightDown: { x: number; y: number } | null = null, swallow = false, inside = false;
-    let pickSpot: { x: number; y: number; idx: number; keys: string } | null = null;
     const rayOf = (e: MouseEvent) => {
       const r = el.getBoundingClientRect();
       ndc.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
@@ -1179,9 +1417,9 @@ export const DraftLayer: React.FC = () => {
       if (!st.cmd && (!st.entities.length || !st.panelOpen)) { if (st.hoverId) pointerLeave(); return; }
       const h = onActive(e);
       if (!h) return;
-      // Parametric kip: seçim varken imlecin altındaki yüz referansı (kenar / orta çizgi) vurgulanır.
+      // Seçim varken imlecin altındaki yüz referansı (kenar / orta çizgi) vurgulanır.
       // Kenar seçiliyken yüz referansları kapalıdır (görünmeyen çizgiye bağlanılmasın).
-      if (!st.cmd && st.apply.mode === 'points' && st.face?.planeId === st.activePlane && e.buttons === 0) {
+      if (!st.cmd && st.face?.planeId === st.activePlane && e.buttons === 0) {
         const overPt = pointAt(h.p, h.tol), sg = overPt ? null : segmentAt(h.p, h.tol);
         const hs = sg && sg.j >= 0 ? ptKey(sg.id, sg.j) : null;
         setHseg(prev => (prev === hs ? prev : hs));
@@ -1205,24 +1443,23 @@ export const DraftLayer: React.FC = () => {
       const st = useDraft.getState();
       if (st.planePick || commandActive()) { press = pressStart(e); return; }
       if (!st.entities.length || !st.panelOpen) return;
-      const pts = st.apply.mode === 'points' && st.face?.planeId === st.activePlane, h = pts ? onActive(e) : null;
+      const pts = st.face?.planeId === st.activePlane, h = pts ? onActive(e) : null;
       const over = pts ? !!h && (!!pointAt(h.p, h.tol) || !!segmentAt(h.p, h.tol) || (paramTargets(st).length > 0 && !st.pseg && !!st.face && !!faceRefAt(h.p, h.tol, st.face))) : !!pickAny(e);
       press = pressStart(e, over);
     };
     /** Sürüklenmeden bırakılan sol tık. Dönen: tık bu katmanda tüketildi (ardından gelen `click` yutulur). */
     const onTap = (e: PointerEvent): boolean => {
       const st = useDraft.getState();
-      // Yüz seçimi: tık adayı vurgular, aynı noktaya yeniden tık ışın boyunca sonraki yüze geçer. Onay: sağ tık / Enter / ✓.
+      // Yüz seçimi: tık, altındaki yüzleri dolabın yanındaki şeritte resimleriyle gösterir ve en öndekini vurgular; aynı noktaya yeniden tık
+      // (ya da bir resme tık) sonraki yüze geçer. Onay: seçili resme tık / sağ tık / Enter / ✓. Boşluğa tık şeridi kapatır.
       if (st.planePick) {
         const list = faceCandidates(rayOf(e), live.current.shapes, st.isolate, pickOnly);
-        if (list.length) {
-          const keys = list.map(c => c.key).join('|');
-          const again = !!pickSpot && pickSpot.keys === keys && Math.hypot(e.clientX - pickSpot.x, e.clientY - pickSpot.y) < 8;
-          const idx = again ? (pickSpot!.idx + 1) % list.length : 0;
-          pickSpot = { x: e.clientX, y: e.clientY, idx, keys };
-          candidate = list[idx];
-          setPlaneCandidate({ label: list.length > 1 ? `${candidate.label} (${idx + 1}/${list.length})` : candidate.label });
-        }
+        if (!list.length) { clearCandidates(); return true; }
+        const keys = list.map(c => c.key).join('|');
+        const again = !!pickSpot && pickSpot.keys === keys && Math.hypot(e.clientX - pickSpot.x, e.clientY - pickSpot.y) < 12;
+        const idx = again ? (pickSpot!.idx + 1) % list.length : 0;
+        pickSpot = { x: e.clientX, y: e.clientY, idx, keys };
+        showCandidates(list, idx);
         return true;
       }
       if (commandActive()) {
@@ -1231,9 +1468,8 @@ export const DraftLayer: React.FC = () => {
         return true;
       }
       if (!st.entities.length || !st.panelOpen) return false;
-      // Parametric: tutamak = o nokta · çizim kenarı = iki ucu (Shift / Ctrl ekler) · seçim varken yüz kenarı / orta çizgisi = bağla ·
-      // boşluk = seçimi bırak.
-      if (st.apply.mode === 'points' && st.face?.planeId === st.activePlane) {
+      // Tutamak = o nokta · çizim kenarı = iki ucu (Shift / Ctrl ekler) · seçim varken yüz kenarı / orta çizgisi = bağla · boşluk = seçimi bırak.
+      if (st.face?.planeId === st.activePlane) {
         const h = onActive(e), add = e.shiftKey || e.ctrlKey || e.metaKey;
         if (h) {
           const key = pointAt(h.p, h.tol);
@@ -1278,9 +1514,12 @@ export const DraftLayer: React.FC = () => {
   });
   const toWorld = (p: P2) => new THREE.Vector3(p.x, p.y, 0).applyMatrix4(activeM);
   const activeEnts = useMemo(() => (byPlane.get(activeId) ?? []).filter(e => !e.ref), [byPlane, activeId]);
-  const paramFace = face && face.planeId === activeId && activeEnts.length && apply.mode === 'points' ? face : null;
+  const paramFace = face && face.planeId === activeId && activeEnts.length ? face : null;
+  // Sonuç taraması uygulanacak nesneleri gösterir (applySketch ile aynı kural: applySet).
+  const resultEnts = useMemo(() => applySet(activeEnts, id => selSet.has(id), inSession), [activeEnts, selSet, inSession]);
+  const peek = planePick && tilePeek ? pickList.find(c => c.key === tilePeek) ?? null : null;
   const targets = useMemo(() => new Set(paramFace ? paramTargets({ entities, activePlane: activeId, psel, selection }) : []), [paramFace, entities, activeId, psel, selection]);
-  // Parametric kipte (komut yokken) nesne bütün olarak vurgulanmaz: seçim ve imleç KENAR düzeyindedir (ParamOverlay çizer).
+  // Komut yokken nesne bütün olarak vurgulanmaz: seçim ve imleç KENAR düzeyindedir (ParamOverlay çizer).
   const edgeMode = !!paramFace && !busy;
   const showUcs = activeId !== GROUND_PLANE.id && !planePick;   // zeminde / yüz seçerken eksen işareti yok (panel kapanınca yüzden çıkılır → kalkar)
   const track = cursor?.track, trackLen = wpp * 6000;
@@ -1291,19 +1530,25 @@ export const DraftLayer: React.FC = () => {
         if (iso && pl.kind === 'face' && pl.shapeId !== iso.targetId) return null;   // izolasyonda gizlenen şeklin yüzündeki çizim de gizlenir
         // Yüzden çıkınca o yüzde kalan (uygulanmamış) çizim sahnede durmaz, tıklamayı da çalmaz; aynı yüze girince geri gelir.
         if (pl.kind === 'face' && pl.id !== activeId) return null;
-        return m && ents?.length ? <PlaneEntities key={pl.id} matrix={m} ents={ents} active={pl.id === activeId} selection={edgeMode ? NO_SEL : selSet} hoverId={edgeMode ? null : hoverId} /> : null;
+        return m && ents?.length ? <PlaneEntities key={pl.id} matrix={m} ents={ents} faceLines={pl.id === activeId ? faceLines : NO_LINES} selection={edgeMode ? NO_SEL : selSet} hoverId={edgeMode ? null : hoverId} /> : null;
       })}
       {showUcs && <UcsIcon matrix={activeM} />}
+      {showUcs && resultEnts.length > 0 && (
+        <group position={activeXf.position} quaternion={activeXf.quaternion} scale={activeXf.scale}>
+          <ResultPreview ents={resultEnts} faceLines={faceLines} apply={apply} />
+        </group>
+      )}
       {/* Komut sürerken (trim, ofset…) tutamaklar ve bağ çizgileri GİZLİDİR — yalnız çizim ve panel kenarları görünür. */}
       {paramFace && !planePick && !busy && (
         <group position={activeXf.position} quaternion={activeXf.quaternion} scale={activeXf.scale}>
           <group position={[0, 0, LIFT]}>
-            <ParamOverlay ents={activeEnts} face={paramFace} apply={apply} targets={targets} wpp={wpp} pseg={pseg} hseg={hseg} />
+            <ParamOverlay ents={activeEnts} face={paramFace} targets={targets} wpp={wpp} pseg={pseg} hseg={hseg} />
           </group>
         </group>
       )}
-      {planePick && hoverFace && hoverFace.key !== cand?.key && <FaceGlow pick={hoverFace} strong={false} />}
-      {cand && <FaceGlow pick={cand} strong />}
+      {planePick && hoverFace && hoverFace.key !== cand?.key && hoverFace.key !== peek?.key && <FaceGlow pick={hoverFace} tone="hover" />}
+      {peek && peek.key !== cand?.key && <FaceGlow pick={peek} tone="peek" />}
+      {cand && <FaceGlow pick={cand} tone="pick" />}
       {busy && (
         <group position={activeXf.position} quaternion={activeXf.quaternion} scale={activeXf.scale}>
           <group position={[0, 0, LIFT]}>
@@ -1463,19 +1708,6 @@ export const PANEL_CSS = `
   .dp-seg button:hover{color:${P.ink}}
   .dp-seg button.on{background:#fff4ec;color:#c2410c;font-weight:700;box-shadow:0 0 0 1.5px #ef8f50,0 1px 3px rgba(194,65,12,0.18)}
   .dp-seg button.on svg{color:#c2410c}
-  .dp-num{display:flex;align-items:center;gap:3px;width:76px;height:30px;padding:0 7px;border-radius:7px;background:#fff;box-shadow:0 0 0 1px #e3ddd4;
-    transition:box-shadow .12s}
-  .dp-num:focus-within{box-shadow:0 0 0 1px rgba(234,88,12,0.55),0 0 0 3px rgba(234,88,12,0.10)}
-  .dp-num.off{background:#f3f0ea;box-shadow:0 0 0 1px #ebe6df}
-  .dp-num input{flex:1;min-width:0;width:100%;border:none;outline:none;background:transparent;text-align:right;font:600 12px ${MONO_FONT};color:${P.ink}}
-  .dp-num span{font:500 10px ${UI_FONT};color:${P.faint}}
-  .dp-anchor{display:grid;grid-template-columns:repeat(3,22px);grid-template-rows:repeat(3,22px);gap:1px;padding:3px;border-radius:8px;background:#fff;
-    box-shadow:0 0 0 1px #e3ddd4;flex-shrink:0}
-  .dp-anchor button{display:flex;align-items:center;justify-content:center;border:none;border-radius:5px;background:transparent;cursor:pointer;outline:none;padding:0}
-  .dp-anchor button i{width:6px;height:6px;border-radius:50%;background:#d6d1c8;transition:transform .12s,background .12s}
-  .dp-anchor button:hover{background:#f6f3ee}
-  .dp-anchor button:hover i{background:${P.mute}}
-  .dp-anchor button.on i{background:${P.accent};transform:scale(1.5);box-shadow:0 0 0 3px rgba(234,88,12,0.16)}
   .dp-primary{flex:1;display:flex;align-items:center;justify-content:center;gap:6px;height:30px;border:none;border-radius:7px;cursor:pointer;outline:none;
     background:linear-gradient(180deg,#f97316 0%,#ea580c 100%);color:#fff;font:600 12px ${UI_FONT};
     box-shadow:0 1px 2px rgba(234,88,12,0.35),0 0 0 0.5px rgba(154,52,18,0.4),inset 0 1px 0 rgba(255,255,255,0.25);transition:filter .12s,transform .08s}
@@ -1554,10 +1786,19 @@ export const DockBar: React.FC<{ icon: React.ReactNode; name: string; note?: Rea
     </div>
   );
 
-/** Çapa ızgarası: üst sıra önce (yüzde Y yukarı). */
-const ANCHORS: [number, number][] = [[0, 1], [0.5, 1], [1, 1], [0, 0.5], [0.5, 0.5], [1, 0.5], [0, 0], [0.5, 0], [1, 0]];
-const anchorName = (ax: number, ay: number) => (ax === 0.5 && ay === 0.5 ? 'the centre of the face'
-  : `the ${ay === 1 ? 'top' : ay === 0 ? 'bottom' : 'middle'}${ax === 0.5 ? ' centre' : ax === 0 ? '-left' : '-right'}${ax !== 0.5 && ay !== 0.5 ? ' corner' : ' edge'}`);
+/** Tarama örneği: sahnedeki sonuç önizlemesiyle aynı renk ve desen (/ kalan · \\ kesilen · çapraz cep) — düğme ile sahne birbirini anlatır. */
+const HatchSwatch: React.FC<{ kind: 'stay' | 'gone' | 'pocket'; size?: number }> = ({ kind, size = 20 }) => {
+  const c = HATCH[kind].color, fwd = kind !== 'gone', back = kind !== 'stay';
+  return (
+    <svg width={size} height={size * 0.8} viewBox="0 0 20 16" aria-hidden style={{ flexShrink: 0 }}>
+      <rect x="1" y="1" width="18" height="14" rx="2.5" fill={c} fillOpacity="0.1" stroke={c} strokeWidth="1.4" />
+      <g stroke={c} strokeWidth="1.25" strokeLinecap="round">
+        {fwd && <path d="M3 8.5 9 2.5M3 14 14.5 2.5M8.5 14 17 5.5M14 14 17 11" />}
+        {back && <path d="M17 8.5 11 2.5M17 14 5.5 2.5M11.5 14 3 5.5M6 14 3 11" />}
+      </g>
+    </svg>
+  );
+};
 type TipFn = (title: string, key?: string) => { onMouseEnter: () => void; onMouseLeave: () => void };
 /** Yüze uygula: kapalı profiller adım olur (Cut / Shape); oturumda aynı blok adımın ayarlarını gösterir. */
 const FaceApply: React.FC<{ tip: TipFn }> = ({ tip }) => {
@@ -1576,14 +1817,13 @@ const FaceApply: React.FC<{ tip: TipFn }> = ({ tip }) => {
   useEffect(() => { setDepthStr(String(apply.depth)); }, [apply.depth]);
   useEffect(() => { setMsg(null); }, [activePlane, session?.featureId]);
   const stats = useMemo(() => {
-    const on = entities.filter(e => e.plane === activePlane && !e.ref), picked = on.filter(e => selection.includes(e.id));
-    const r = profileLoops(session || !picked.length ? on : picked);
-    return { loops: r.loops.length, open: r.open, picked: session ? 0 : picked.length, count: on.length };
+    const on = entities.filter(e => e.plane === activePlane && !e.ref), r = profileLoops(applySet(on, id => selection.includes(id), !!session));
+    return { loops: r.loops.length, open: r.open, count: on.length };
   }, [entities, selection, activePlane, session]);
-  const nSel = useDraft(st => (st.apply.mode === 'points' ? paramTargets(st).length : 0));
+  const nSel = useDraft(st => paramTargets(st).length);
   const ft = faceTarget();
   if (!ft) return null;
-  const isBody = ft.kind === 'body', op = apply.op, shaped = op === 'shape', param = apply.mode === 'points';
+  const isBody = ft.kind === 'body', shaped = apply.op === 'shape', pocket = !shaped && !apply.through;
   const commitDepth = () => { const v = parseFloat(depthStr.replace(',', '.')); if (isFinite(v) && v > 0) setApply({ depth: Math.round(v * 100) / 100 }); else setDepthStr(String(apply.depth)); };
   const go = async () => {
     if (busy) return;
@@ -1618,7 +1858,6 @@ const FaceApply: React.FC<{ tip: TipFn }> = ({ tip }) => {
     setMsg(err ? { text: err, ok: false } : null);
     if (!err) revealFn?.();
   };
-  const [ax, ay] = apply.anchor;
   const noun = isBody ? 'body' : 'panel';
   return (
     <Section title={session ? `Edit · ${session.name}` : `Apply to ${noun}`}
@@ -1634,78 +1873,45 @@ const FaceApply: React.FC<{ tip: TipFn }> = ({ tip }) => {
               onClick={() => { void switchStep(null); }} {...tip('Start another step on this face')}>+ New</button>
           </div>
         )}
-        <div className="dp-seg">
-          <button className={op === 'cut' ? 'on' : ''} onClick={() => setApply({ op: 'cut' })} {...tip(`Cut — remove the drawn profile from the ${noun}`)}>
-            <DIcon name="cut" size={18} />Cut
+        {/* NE OLACAK: üç seçenek tek sırada; her düğmenin örneği sahnedeki taramanın aynısıdır (kalan şekil · kesilip giden · cep). */}
+        <div className="dp-seg" role="radiogroup" aria-label="What happens to the drawn profile">
+          <button role="radio" aria-checked={shaped} className={shaped ? 'on' : ''} onClick={() => setApply({ op: 'shape' })}
+            {...tip(`Shape — the ${noun} keeps only the green hatched outline; the faint red part is removed`)}><HatchSwatch kind="stay" />Shape</button>
+          <button role="radio" aria-checked={!shaped && !pocket} className={!shaped && !pocket ? 'on' : ''} onClick={() => setApply({ op: 'cut', through: true })}
+            {...tip(`Cut — the red hatched profile is cut right through the ${noun}`)}><HatchSwatch kind="gone" />Cut</button>
+          <button role="radio" aria-checked={pocket} className={pocket ? 'on' : ''} onClick={() => setApply({ op: 'cut', through: false })}
+            {...tip('Pocket — the cross-hatched profile is sunk to a set depth from the face')}><HatchSwatch kind="pocket" />Pocket</button>
+        </div>
+        {pocket && (
+          <label className="yd-cell" {...tip('Pocket depth from the face')}>
+            <span className="yd-lab">Pocket depth</span>
+            <input type="text" inputMode="decimal" value={depthStr} spellCheck={false} aria-label="Pocket depth" style={{ width: `${Math.max(3, depthStr.length)}ch` }}
+              onChange={e => setDepthStr(e.target.value)} onBlur={commitDepth} onKeyDown={e => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }} />
+            <span className="yd-unit">mm</span>
+          </label>
+        )}
+        {/* Düzenleme EKRANDA yapılır: nokta / kenar seç → yüzün kenarını göster → ölçüye tıklayıp yaz. Panelde yalnız Pin · Parameters · Auto. */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+          <span style={{ flex: '1 1 70px', minWidth: 0, fontSize: 11, color: nSel ? P.ink : P.faint, fontWeight: nSel ? 600 : 400, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+            {pseg ? '1 edge' : nSel ? `${nSel} selected` : 'Pick edge'}</span>
+          {(onePt || pin) && (
+            <button className={`dp-chip${pin && (!onePt || onePt === pin) ? ' on' : ''}`} style={{ height: 26, padding: '0 9px', gap: 5 }} aria-pressed={!!pin && (!onePt || onePt === pin)} aria-label="Pin"
+              onClick={() => setPin(onePt && onePt !== pin ? onePt : null)}
+              {...tip(onePt && onePt !== pin ? 'Pin — this point stays put; the drawing grows away from it when a dimension changes' : 'Pinned point — click to release (the corner nearest the face origin is used)')}>
+              Pin
+            </button>
+          )}
+          <button className={`dp-chip${showVars ? ' on' : ''}`} style={{ height: 26, padding: '0 9px', gap: 5 }} aria-pressed={showVars} aria-label="Parameters"
+            onMouseDown={e => e.preventDefault()} onClick={() => setShowVars(v => !v)}
+            {...tip('Parameters — click an edge of the drawing, then pick the parameter that drives its length')}>
+            <span style={{ fontFamily: MONO_FONT, fontWeight: 700, color: '#a8a29e' }}>ƒ</span>Parameters
           </button>
-          <button className={shaped ? 'on' : ''} onClick={() => setApply({ op: 'shape' })} {...tip(`Shape — the ${noun} takes the outline of the drawn profile`)}>
-            <DIcon name="shape" size={18} />Shape
+          <button className="dp-chip" style={{ height: 26, padding: '0 9px', gap: 5 }} disabled={!stats.count} onClick={autoBind}
+            {...tip(nSel ? 'Auto — tie the selected points to their nearest edges' : 'Auto — tie every point to its nearest edges')}>
+            <DIcon name="auto" size={17} />Auto
           </button>
         </div>
-        {!shaped && (
-          <div style={{ display: 'flex', gap: 5 }}>
-            <div className="dp-seg" style={{ flex: 1 }}>
-              <button className={apply.through ? 'on' : ''} onClick={() => setApply({ through: true })} {...tip('Cut all the way through')}>Through</button>
-              <button className={!apply.through ? 'on' : ''} onClick={() => setApply({ through: false })} {...tip('Pocket — cut to a set depth from the face')}>Pocket</button>
-            </div>
-            <label className={`dp-num${apply.through ? ' off' : ''}`}>
-              <input type="text" inputMode="decimal" value={apply.through ? '' : depthStr} disabled={apply.through} placeholder="—" spellCheck={false}
-                onChange={e => setDepthStr(e.target.value)} onBlur={commitDepth} onKeyDown={e => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }} />
-              <span>mm</span>
-            </label>
-          </div>
-        )}
-        <div className="dp-seg">
-          <button className={!param ? 'on' : ''} onClick={() => setApply({ mode: 'anchor' })} {...tip(`Simple — the drawing follows one anchor of the ${noun}, with optional stretch`)}>
-            <DIcon name="modeA" size={18} />Simple
-          </button>
-          <button className={param ? 'on' : ''} onClick={() => { setApply({ mode: 'points', auto: true }); resolveDims(); }}
-            {...tip('Parametric — click an edge and give it a length or a parameter; click a point, then the face edge it follows')}>
-            <DIcon name="modeP" size={18} />Parametric
-          </button>
-        </div>
-        {param ? (
-          /* PARAMETRIC — düzenleme EKRANDA yapılır: nokta / kenar seç → yüzün kenarını göster → ölçüye tıklayıp yaz. Panelde yalnız Auto. */
-          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-            <span style={{ flex: '1 1 70px', minWidth: 0, fontSize: 11, color: nSel ? P.ink : P.faint, fontWeight: nSel ? 600 : 400, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-              {pseg ? '1 edge' : nSel ? `${nSel} selected` : 'Pick edge'}</span>
-            {(onePt || pin) && (
-              <button className={`dp-chip${pin && (!onePt || onePt === pin) ? ' on' : ''}`} style={{ height: 26, padding: '0 9px', gap: 5 }} aria-pressed={!!pin && (!onePt || onePt === pin)} aria-label="Pin"
-                onClick={() => setPin(onePt && onePt !== pin ? onePt : null)}
-                {...tip(onePt && onePt !== pin ? 'Pin — this point stays put; the drawing grows away from it when a dimension changes' : 'Pinned point — click to release (the corner nearest the face origin is used)')}>
-                Pin
-              </button>
-            )}
-            <button className={`dp-chip${showVars ? ' on' : ''}`} style={{ height: 26, padding: '0 9px', gap: 5 }} aria-pressed={showVars} aria-label="Parameters"
-              onMouseDown={e => e.preventDefault()} onClick={() => setShowVars(v => !v)}
-              {...tip('Parameters — click an edge of the drawing, then pick the parameter that drives its length')}>
-              <span style={{ fontFamily: MONO_FONT, fontWeight: 700, color: '#a8a29e' }}>ƒ</span>Parameters
-            </button>
-            <button className="dp-chip" style={{ height: 26, padding: '0 9px', gap: 5 }} disabled={!stats.count} onClick={autoBind}
-              {...tip(nSel ? 'Auto — tie the selected points to their nearest edges' : 'Auto — tie every point to its nearest edges')}>
-              <DIcon name="auto" size={17} />Auto
-            </button>
-          </div>
-        ) : (
-          <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-            <div className="dp-anchor" role="radiogroup" aria-label="Anchor">
-              {ANCHORS.map(([x, y]) => (
-                <button key={`${x}-${y}`} role="radio" aria-checked={x === ax && y === ay} className={x === ax && y === ay ? 'on' : ''}
-                  onClick={() => setApply({ anchor: [x, y] })} {...tip(`Anchor: keeps its distance from ${anchorName(x, y)}`)}><i /></button>
-              ))}
-            </div>
-            <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 5 }}>
-              {(['X', 'Y'] as const).map((k, i) => (
-                <button key={k} className={`dp-chip${apply.stretch[i] ? ' on' : ''}`} style={{ gap: 6 }} aria-pressed={apply.stretch[i]} aria-label={`Stretch ${k}`}
-                  onClick={() => setApply({ stretch: i === 0 ? [!apply.stretch[0], apply.stretch[1]] : [apply.stretch[0], !apply.stretch[1]] })}
-                  {...tip(`Stretch ${k} — the drawing scales with the face ${i === 0 ? 'width' : 'height'}`)}>
-                  <DIcon name={i === 0 ? 'stretchx' : 'stretchy'} size={17} />Stretch {k}
-                </button>
-              ))}
-            </div>
-          </div>
-        )}
-        {param && showVars && (
+        {showVars && (
           <div role="listbox" aria-label="Parameter list" style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
             {varList.map(k => (
               <button key={k} role="option" aria-selected={false} className="dp-chip" style={{ height: 24, padding: '0 7px', gap: 5, fontFamily: MONO_FONT, fontSize: 11 }}
@@ -1717,13 +1923,13 @@ const FaceApply: React.FC<{ tip: TipFn }> = ({ tip }) => {
         )}
         <div style={{ display: 'flex', gap: 5, marginTop: 2 }}>
           <button className="dp-primary" disabled={busy || !stats.loops} onClick={() => { void go(); }} {...tip(stats.loops ? '' : 'Draw a closed profile on the face first')}>
-            <DIcon name="check" size={17} />{busy ? 'Working…' : session ? (shaped ? 'Update shape' : 'Update cut') : shaped ? 'Apply shape' : 'Apply cut'}
+            <DIcon name="check" size={17} />{busy ? 'Working…' : `${session ? 'Update' : 'Apply'} ${shaped ? 'shape' : pocket ? 'pocket' : 'cut'}`}
           </button>
           {session && <button className="dp-ghost" disabled={busy} onClick={() => { void cancelEdit(); }}>Cancel</button>}
         </div>
-        {param && dimErr && dimErr !== msg?.text && <div style={{ fontSize: 11, lineHeight: 1.35, color: '#b91c1c' }}>{dimErr}</div>}
-        {param && !dimErr && dimCross && msg?.text !== CROSS_MSG && <div style={{ fontSize: 11, lineHeight: 1.35, color: '#b91c1c' }}>{CROSS_MSG}</div>}
-        {param && !dimErr && !dimCross && dimTilt && (
+        {dimErr && dimErr !== msg?.text && <div style={{ fontSize: 11, lineHeight: 1.35, color: '#b91c1c' }}>{dimErr}</div>}
+        {!dimErr && dimCross && msg?.text !== CROSS_MSG && <div style={{ fontSize: 11, lineHeight: 1.35, color: '#b91c1c' }}>{CROSS_MSG}</div>}
+        {!dimErr && !dimCross && dimTilt && (
           <div style={{ fontSize: 11, lineHeight: 1.35, color: '#b45309' }}>
             The dimensions don't agree with square corners — the amber edges were turned so every value fits.
           </div>
@@ -1875,8 +2081,14 @@ export const DrawingPanel: React.FC = () => {
                 </button>
                 <button className="dp-ghost" style={{ padding: '0 9px' }} onClick={() => cancelFacePick()}>Cancel</button>
               </div>
-            ) : !onFace && (
+            ) : !onFace ? (
               <div style={{ marginTop: 7, fontSize: 11.5, color: P.faint }}>Drawing works on a body or panel face — pick one to start.</div>
+            ) : (
+              /* Çizgi dili: yüzün kendi kenarı ↔ çizilen çizgi (sahnedeki renk ve kalınlıkla aynı). */
+              <div data-sketch-legend style={{ display: 'flex', alignItems: 'center', gap: 12, marginTop: 8, paddingLeft: 2, fontSize: 11, color: P.mute }}>
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}><i style={{ width: 20, height: 3, borderRadius: 2, background: COL.face }} />Existing edge</span>
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}><i style={{ width: 20, height: 4, borderRadius: 2, background: COL.ink }} />Your line</span>
+              </div>
             )}
           </Section>
           {onFace && !planePick && <FaceApply tip={tip} />}
