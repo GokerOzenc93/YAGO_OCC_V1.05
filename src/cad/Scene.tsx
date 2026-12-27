@@ -23,7 +23,7 @@ import {
   localBboxOf, type Vec3, edgePointsOf, planeCornerShift, planeNeighbourNormal, planeSpanOf, type FaceData, type CoplanarFaceGroup, createFaceHighlightGeometry,
   flatGroupOfFace, getShapeMatrix, REF_COLORS, confirmRefFaceExtrude, getFacesAndGroups, computeFaceComponentContour, panelInnerBigFace, panelBehindStackPlane,
   computeFreeRegionLocal, genId, createFaceDescriptor, getFacePlaneAxes, earClipTriangulate, pointInTriangle3D, findPanelCoveringPoint,
-  groupIndexOfFace, panelHasRotation, matchCurvedFaceGroup, isFlatNormal, curvedFacePart, closestPointOnFaces, slabFrameOf, type SlabFrame, panelThickness, type AxisLetter, type AxisDir,
+  groupIndexOfFace, panelHasRotation, matchCurvedFaceGroup, isFlatNormal, pointInPoly, curvedFacePart, closestPointOnFaces, slabFrameOf, type SlabFrame, panelThickness, type AxisLetter, type AxisDir,
   axisDirToVec, uniqueMeshPoints, confirmPanelMoveRef, confirmPanelRotateRef, axisIndexOf, round1,
   swingPoints, footprintGeometry, outlineGeometry, isPostSketchFace, dominantAxisLabel, executeFaceExtrude, mapAxisToVfLocal, angleToTouchPlane, executePanelMove,
   executePanelMoveFixed, executePanelRotate, FACE_KINDS, FACE_KIND_LABEL, FACE_ROLES, FACE_ROLE_LABEL, type FaceKind, type FaceRole, faceRoleText,
@@ -1966,6 +1966,9 @@ function slopedBackPick(shape: Shape, o: Vec3, d: Vec3, shapes: Shape[] = useApp
   // Nokta zaten bir panelin (konmuş eğimli arkalık / o yüzdeki gövde paneli) altındaysa aday yok — üst üste ikinci arkalık kurulmaz.
   const pW = best.p.clone().applyMatrix4(toWorld);
   if (findPanelCoveringPoint(pW, body, groups[best.gi].normal.clone().normalize().transformDirection(toWorld), pW)) return null;
+  // Fare gezerken her kıpırtıda bölge yeniden çözülmez: aynı sahnede, son adayın bölgesinin içine düşen nokta aynı adaydır.
+  const last = _slopedLast, ax = getFacePlaneAxes(groups[best.gi].normal.clone().normalize());
+  if (last && last.geo === shape.geometry && last.shapes === shapes && last.gi === best.gi && pointInPoly({ x: best.p.dot(ax.u), y: best.p.dot(ax.v) }, last.poly)) return last.pick;
   const siblings = [...body, ...kids.filter(isBackPanel).map(backPreviewStamp).filter((x): x is NonNullable<typeof x> => !!x)];
   const pv = buildFacePreview(pW, groups[best.gi], faces, toWorld.clone().invert(), shape.id, shape.geometry, siblings);
   if (!pv) return null;
@@ -1974,11 +1977,14 @@ function slopedBackPick(shape: Shape, o: Vec3, d: Vec3, shapes: Shape[] = useApp
   const [u, v] = ([0, 1, 2] as const).filter(k => k !== axis), us = vf.vertices.map(q => q[u]), vs = vf.vertices.map(q => q[v]);
   const rect = { u0: Math.min(...us), u1: Math.max(...us), v0: Math.min(...vs), v1: Math.max(...vs), front: Math.min(...vf.vertices.map(q => q[axis] * side)) * side };
   const key = `sloped:${best.gi}:${vf.vertices.map(q => q.map(x => Math.round(x)).join(',')).join(';')}`;
-  return {
+  const pick: BackPick = {
     key, axis, side, sloped: vf, bounds: { uMin: { body: true }, uMax: { body: true }, vMin: { body: true }, vMax: { body: true } }, inner: rect, outer: rect,
     area: (rect.u1 - rect.u0) * (rect.v1 - rect.v0), depth: { body: true }, depthIndex: 0, depthCount: 1, boundPanelCount: 0, at: [best.p.getComponent(u), best.p.getComponent(v)],
   };
+  _slopedLast = { geo: shape.geometry, shapes, gi: best.gi, pick, poly: vf.vertices.map(q => { const p3 = new THREE.Vector3(...q); return { x: p3.dot(ax.u), y: p3.dot(ax.v) }; }) };
+  return pick;
 }
+let _slopedLast: { geo: THREE.BufferGeometry; shapes: Shape[]; gi: number; pick: BackPick; poly: Array<{ x: number; y: number }> } | null = null;
 
 slopedBackTool.pick = slopedBackPick;
 

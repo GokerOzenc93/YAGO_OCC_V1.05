@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { Shape3D } from 'replicad';
+import type { Shape3D, Face } from 'replicad';
 import {
   type CavityBox, type PanelGroup, type PanelHole, type RailExt, type RailExtTarget, type Shape, type VirtualFace, childPanelsOf, panelOfVf,
   camNav, engineLoad, engineIdleNotify, entryGate, kickFrames, onSceneRest, sceneAtRest, sceneCaches, sceneRestCheck, shapeById, uiGate, useAppStore, vfOfPanel,
@@ -387,6 +387,10 @@ async function robustCutRaw(out: any, tool: any, toolGeo: THREE.BufferGeometry |
   return { rp: out, removed: 0 };
 }
 const _curvedCutCache = new Map<string, any>();
+/** Katıda sıfır alanlı (yozlaşmış) yüz var mı — eş-düzlemli yüzlerin mikron farkla kesilmesinden kalan yaprağın izi. */
+function hasSliverFace(x: Shape3D, measureArea: (f: Face) => number): boolean {
+  try { return x.faces.some(f => { try { return !(measureArea(f) > 1e-3); } catch { return false; } }); } catch { return false; }
+}
 const _bodyClipCache = new WeakMap<THREE.BufferGeometry, Map<string, any>>();
 
 /* TAŞINMIŞ DÜZ PANEL, BİÇİMLİ GÖVDE — yeni yerinde eğri / eğik sınıra yeniden oturma.
@@ -594,6 +598,17 @@ export async function cutByEarlierOverlaps(rp: any, panel: Shape, earlier: Shape
         if (hit) { try { cut = deepCopyShape(hit); } catch { _curvedCutCache.delete(key); } }
         if (!cut) {
           cut = (await robustCut(out, es, (e as any).geometry ?? null, `${panel.id} − ${e.id}`)).rp;
+          // KANATÇIK: iki katının yüzü aynı düzlemde ama mikron farkla duruyorsa (ikisi de aynı eğimli arkalığa dayanır; biri onun ağından,
+          // öbürü bölge çözümünden kesilmiştir) kesim araya SIFIR KALINLIKTA bir yaprak bırakır → panelin kutusu (ölçüsü) eski boyunda kalır.
+          // Sıfır alanlı yüz onun izidir; görülürse kesim toleranslı yinelenir, yapraksız ve aynı hacimli sonuç alınır.
+          const { measureArea } = await import('replicad');
+          if (cut !== out && hasSliverFace(cut, measureArea)) {
+            try {
+              const again = await cutWithTools(deepCopyShape(out), [deepCopyShape(es)], false, 1e-2);
+              assertBounds(again);
+              if (Math.abs(measureVolume(again) - measureVolume(cut)) < 50 && !hasSliverFace(again, measureArea)) cut = again;
+            } catch { /* toleranslı kesim kurulamadı → ilk sonuç */ }
+          }
           if (_curvedCutCache.size > 24) _curvedCutCache.delete(_curvedCutCache.keys().next().value as string);
           _curvedCutCache.set(key, deepCopyShape(cut));
         }
@@ -1200,6 +1215,10 @@ async function curvedPanelSolid(
   // büyük yayda (yarım daire) panelin uzaktaki kısmı da "komşu katmanın dibinin altında" kalıp kesiliyor, panel yarım çıkıyordu.
   const ends: Array<{ mid: THREE.Vector3; o: THREE.Vector3; ext: number; limit?: EdgeLimit }> = [];
   const trims = new Map<string, { a: THREE.Vector3; b: THREE.Vector3; nb: THREE.Vector3 }>();
+  /** EĞİK UÇ: yay kenarı eğik komşuya (eğimli arka yüz) dayanır → kalınlaştırılmış yüzün o ucu düz değildir (aşağıda `stretched`). */
+  const tilts: Array<{ o: THREE.Vector3; ext: number }> = [];
+  /** Yüzün içbükey sınırı var mı (gövde o kenarın ötesinde sürüyor)? Varsa yüz uzatılmaz: uzantı gövde malzemesinin içinde kalırdı. */
+  let concaveEdge = false;
   for (const c of bodyCreases(geo)) {
     if ((c.s[0] === sid) === (c.s[1] === sid)) continue;   // bu yüzün sınırı değil
     const i: 0 | 1 = c.s[0] === sid ? 0 : 1, j: 0 | 1 = i === 0 ? 1 : 0;
@@ -1211,6 +1230,8 @@ async function curvedPanelSolid(
     if (o.dot(mid.clone().sub(c.c[i])) < 0) o.negate();   // yüzün dışına doğru
     const mo = m.dot(o), cn = m.dot(n);
     if (Math.abs(mo) < 0.05) continue;   // teğet / eş-düzlem komşu
+    if (mo < 0) concaveEdge = true;
+    else if (cn > 0.02 && mo < 0.9995) tilts.push({ o, ext: Math.min((t * cn) / mo + 1, t * 6 + 2) });
     // Dışbükey dik komşuda uç zaten komşu yüzde; içbükey dik komşuda uç t uzar. Dik birleşimde (m·n > STEEP_JOIN·m·o) uzatma
     // incecik kama verirdi → uzatılmaz, iki panel sıraya göre birleşir.
     if (cn > MITER_COS && (!mitered || mitered.includes(c.s[j]))) {
@@ -1233,23 +1254,21 @@ async function curvedPanelSolid(
     }
   }
   /** Parçanın düz uç yüzlerinden, uzatılması gereken sınır kenarına oturanlar teğet yönde prizmalanıp parçaya eklenir. */
-  const extendEnds = async (piece: any, /** düz OLMAYAN uç yüzler (ayrı geçiş: gönye kesimlerinden sonra) */ curvedEnds = false): Promise<any> => {
+  const extendEnds = async (piece: any): Promise<any> => {
     if (!ends.length) return piece;
     let res = piece;
     for (const face of piece.faces as any[]) {
       try {
-        // Düz uç yüz: kırık düzlemindedir. DÜZ OLMAYAN uç yüz: yay kenarı EĞİK komşuya (eğimli arka yüz) dayanınca oluşur (kenar eğik düzlemde,
-        // uç yüz o kenardan yüzey normalleriyle inen cetvelli yüzey) — iç yüzeyde komşuyla arada kama boşluk kalıyordu; o da uç yönünde uzatılır.
-        const planar = String(face.geomType) === 'PLANE';
-        if (planar === curvedEnds) continue;
+        // Yalnız DÜZ uç yüz uzatılır. Düz olmayan ucu (eğik komşu) prizmalayıp eklemek denendi ve geri alındı: panel 2 sn → 10 sn, ondan
+        // kesilen her komşu da birkaç kat yavaş kuruluyordu ("sayfa yanıt vermiyor"). O uç kalınlaştırmadan ÖNCE çözülür (`stretched`).
+        if (String(face.geomType) !== 'PLANE') continue;
         const nv = face.normalAt(), fn = new THREE.Vector3(nv.x, nv.y, nv.z).normalize();
         const cv = face.center, fc = new THREE.Vector3(cv.x, cv.y, cv.z);
         const bb = face.boundingBox.bounds as number[][];
         const box = new THREE.Box3(new THREE.Vector3(...bb[0]), new THREE.Vector3(...bb[1])).expandByScalar(1);
         let best: (typeof ends)[number] | null = null;
         for (const e of ends) {
-          if (!box.containsPoint(e.mid)) continue;
-          if (planar ? Math.abs(fn.dot(e.o)) < 0.99 || Math.abs(e.mid.clone().sub(fc).dot(e.o)) > 0.5 : Math.abs(fn.dot(e.o)) < 0.9 || !!e.limit) continue;
+          if (Math.abs(fn.dot(e.o)) < 0.99 || Math.abs(e.mid.clone().sub(fc).dot(e.o)) > 0.5 || !box.containsPoint(e.mid)) continue;
           if (!best || e.ext > best.ext) best = e;
         }
         if (!best) continue;
@@ -1263,6 +1282,42 @@ async function curvedPanelSolid(
     }
     return res;
   };
+  /** EĞİK UCU OLAN YÜZ, kalınlaştırılmadan önce o yönde UZATILIR: aynı yüzeyin parametre dikdörtgeni (uç yönünde `ext` taşırılmış) yüz
+   *  olarak kurulur, kalınlaşan katının fazlası sondaki gövde kesişiminde eğik yüzde DÜZ kesilir. Uzatılmayan yüzde uç, yüzeye dik inen
+   *  cetvelli yüzeydi: iç yüzeyde komşuyla arada kama boşluk kalıyor, sonradan gelen dikme o boşluğa diş olarak uzanıyordu (boyu bombe
+   *  panelin altı yerine gövde yüzüne kadar ölçülüyordu). Yalnız bütün sınırları dışbükey olan yüzde: dikdörtgenin fazlası gövdenin DIŞINDA
+   *  kalır, kesişim onu atar. null = uzatılmaz (eğik uç yok / yüzey o yönde düz ilerlemiyor / yüz kurulamadı) → yüzün kendisi kalınlaşır. */
+  const stretched = (face: Face): unknown => {
+    if (!tilts.length || concaveEdge) return null;
+    try {
+      const { uMin, uMax, vMin, vMax } = face.UVBounds;
+      if (![uMin, uMax, vMin, vMax].every(Number.isFinite) || !(uMax - uMin > 1e-9) || !(vMax - vMin > 1e-9)) return null;
+      const at = (a: number, b: number) => { const q = face.pointOnSurface(a, b); return new THREE.Vector3(q.x, q.y, q.z); };
+      const lo = [uMin, vMin], hi = [uMax, vMax];
+      let grew = false;
+      for (const k of [0, 1] as const) {
+        // Parametre yönü uzayda DÜZ ilerliyor mu (öteleme yüzeyinin doğrultusu / silindirin ekseni)? Yay yönünde uzatma yapılmaz.
+        const p0 = k ? at(0.5, 0) : at(0, 0.5), p1 = k ? at(0.5, 1) : at(1, 0.5), pm = at(0.5, 0.5), d = p1.clone().sub(p0), L = d.length();
+        if (!(L > 1) || pm.distanceTo(p0.clone().add(p1).multiplyScalar(0.5)) > 1e-3 * L) continue;
+        d.multiplyScalar(1 / L);
+        const perMm = (hi[k] - lo[k]) / L;
+        for (const e of tilts) {
+          const c = e.o.dot(d);
+          if (Math.abs(c) < 0.9) continue;
+          if (c > 0) hi[k] = Math.max(hi[k], (k ? vMax : uMax) + e.ext * perMm); else lo[k] = Math.min(lo[k], (k ? vMin : uMin) - e.ext * perMm);
+          grew = true;
+        }
+      }
+      if (!grew) return null;
+      const mf = new oc.BRepBuilderAPI_MakeFace_14(oc.BRep_Tool.Surface_2(face.wrapped), lo[0], hi[0], lo[1], hi[1], 1e-6);
+      try {
+        if (!mf.IsDone()) return null;
+        const f = mf.Face();
+        f.Orientation_2(face.wrapped.Orientation_1());   // içe doğru yön yüzünkiyle aynı kalsın
+        return f;
+      } finally { mf.delete(); }
+    } catch { return null; }
+  };
   let out: any = null, fi = 0;
   for (const face of solid.faces as any[]) {
     fi++;
@@ -1271,17 +1326,22 @@ async function curvedPanelSolid(
     try {
       const b = face.boundingBox.bounds as number[][];
       if (!gb.intersectsBox(new THREE.Box3(new THREE.Vector3(...b[0]), new THREE.Vector3(...b[1])))) continue;   // aynı silindirin başka yaması
-      for (const off of [-t, t]) {   // içe doğru = yüz normalinin tersi; ters dönen yüzde hacim negatif çıkar → öbür işaret
-        const mk = new oc.BRepOffsetAPI_MakeThickSolid();
-        try {
-          mk.MakeThickSolidBySimple(face.wrapped, off);
-          const piece: any = deepCopyShape(cast(mk.Shape()));   // gövde yüzünün TShape'ini paylaşmasın (panelin kesimleri gövdeyi kirletirdi)
-          if (!(measureVolume(piece) > 1)) continue;
-          const grown = await extendEnds(piece);
-          out = out ? out.fuse(grown) : grown;
-          break;
-        } catch { /* bu işaretle kalınlaşmadı */ } finally { mk.delete(); }
+      const wide = stretched(face);
+      let piece: Shape3D | null = null;
+      for (const src of wide ? [wide, face.wrapped] : [face.wrapped]) {
+        for (const off of [-t, t]) {   // içe doğru = yüz normalinin tersi; ters dönen yüzde hacim negatif çıkar → öbür işaret
+          const mk = new oc.BRepOffsetAPI_MakeThickSolid();
+          try {
+            mk.MakeThickSolidBySimple(src, off);
+            const made = deepCopyShape(cast(mk.Shape())) as Shape3D;   // gövde yüzünün TShape'ini paylaşmasın (panelin kesimleri gövdeyi kirletirdi)
+            if (measureVolume(made) > 1) { piece = made; break; }
+          } catch { /* bu işaretle kalınlaşmadı */ } finally { mk.delete(); }
+        }
+        if (piece) break;   // uzatılmış yüz kalınlaşmadıysa yüzün kendisi denenir
       }
+      if (!piece) continue;
+      const grown = await extendEnds(piece);
+      out = out ? out.fuse(grown) : grown;
     } catch { /* yüz okunamadı */ }
   }
   if (!out) return null;
@@ -1291,8 +1351,6 @@ async function curvedPanelSolid(
       if (tool) { const cut = out.cut(tool); assertBounds(cut); out = cut; }
     } catch { /* gönye kesilemedi → uç sıraya göre kesilir */ }
   }
-  // Düz olmayan uçlar gönyeden SONRA uzatılır: B-spline yüzden çekilen prizma eklenmiş katıda gönye kesimi sessizce boş kalıyordu.
-  try { const grown = await extendEnds(out, true); assertBounds(grown); out = grown; } catch { /* uç uzatılamadı → kama boşluk kalır */ }
   out = await intersectWithBody(out, parent, false);
   bucket.set(cacheKey, out);
   return deepCopyShape(out);
