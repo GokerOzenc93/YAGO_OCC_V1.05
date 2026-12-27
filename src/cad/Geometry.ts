@@ -1177,8 +1177,8 @@ export async function applyShapeChanges(params: ApplyShapeChangesParams) {
     if (!needsSolid) { updateShape(selectedShape.id, { rotation, scale, parameters }); return; }
     const r = await rebuildBodySolid({ parameters }, { width, height, depth });
     updateShape(selectedShape.id, {
-      geometry: r.geometry, replicadShape: r.replicadShape,
-      position: [...selectedShape.position] as Vec3, rotation, scale,
+      // Konum yazılmaz: katı kurulurken dolap taşındıysa eski yerine dönmesin.
+      geometry: r.geometry, replicadShape: r.replicadShape, rotation, scale,
       // Çizim adımı olan gövdede uygulanamayan adımlar tazelenir (adımı olmayan gövdede parametreler eskisiyle aynı kalır).
       parameters: { ...parameters, ...(parameters.sketchFeatures?.length ? { sketchErrors: r.sketchErrors } : {}) },
     });

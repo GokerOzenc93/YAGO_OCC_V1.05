@@ -1,4 +1,4 @@
-import { create } from 'zustand';
+import { create, type StateCreator } from 'zustand';
 import { useTouch } from '../Input';
 import { useShallow } from 'zustand/react/shallow';
 import * as THREE from 'three';
@@ -1794,7 +1794,32 @@ const upsertById = <T extends { id: string }>(list: T[], item: T): T[] =>
 /** Panel satırı / raf / kapak / arkalık seçimi karşılıklı dışlayıcı. */
 const NO_GROUP_SEL = { selectedPanelRow: null, selectedPanelGroupId: null, selectedDoorGroupId: null, selectedBackGroupId: null, panelPick: null, panelPickHover: null };
 
-export const useAppStore = create<AppState>((set, get) => ({
+/** PANEL GÖVDESİNDEN AYRILMAZ. Panel geometrisi gövde-yereldir: dönüşümü her zaman gövdesininkidir (sahne zaten gövdeninkiyle çizer; motor, menteşe,
+ *  ray, bağlayıcı hesapları iki konumun FARKINI okur). Kural burada, depoya her yazımda uygulanır — yazanın elindeki konum eski olabilir: üretim
+ *  sürerken dolap taşınınca motor başladığı andaki yeri geri yazıyordu, panel hesapta küpten kopuyor ve yanlış ölçüyle kuruluyordu (27 Ara 2026). */
+const sameV = (a: Vec3, b: Vec3) => a === b || (a[0] === b[0] && a[1] === b[1] && a[2] === b[2]);
+function panelsOnBody(shapes: Shape[]): Shape[] {
+  const bodies = new Map<string, Shape>();
+  for (const s of shapes) if (s.type !== 'panel') bodies.set(s.id, s);
+  let moved = false;
+  const out = shapes.map((s): Shape => {
+    const b = s.type === 'panel' ? bodies.get(String(s.parameters?.parentShapeId ?? '')) : undefined;
+    if (!b || (sameV(s.position, b.position) && sameV(s.rotation, b.rotation) && sameV(s.scale, b.scale))) return s;
+    moved = true;
+    return { ...s, position: [...b.position] as Vec3, rotation: [...b.rotation] as Vec3, scale: [...b.scale] as Vec3 };
+  });
+  return moved ? out : shapes;
+}
+const followBody = (init: StateCreator<AppState>): StateCreator<AppState> => (set, get, api) => {
+  const put = (part: Partial<AppState> | AppState | ((s: AppState) => Partial<AppState> | AppState)) => set(s => {
+    const next = typeof part === 'function' ? part(s) : part;
+    return next.shapes && next.shapes !== s.shapes ? { ...next, shapes: panelsOnBody(next.shapes) } : next;
+  });
+  api.setState = put as typeof api.setState;
+  return init(put as typeof set, get, api);
+};
+
+export const useAppStore = create<AppState>(followBody((set, get) => ({
   shapes: [],
   addShape: (shape) => set((s) => ({ shapes: [...s.shapes, shape] })),
 
@@ -2171,7 +2196,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     });
     requestRebuild(shapeId);
   },
-}));
+})));
 
 /** Yalnız istenen alanlara abone olur (shallow); tüm store'a abonelik her değişiklikte yeniden çizdirir. */
 export function useStoreFields<K extends keyof AppState>(...keys: K[]): Pick<AppState, K> {

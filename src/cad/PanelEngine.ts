@@ -2163,8 +2163,12 @@ export async function rebuildPanelsForParent(parentShapeId: string, opts?: Rebui
   }
   inFlight.add(parentShapeId);
   jobEnter();
+  const at = (): string => { const b = shapeById(parentShapeId); return b ? JSON.stringify([b.position, b.rotation, b.scale]) : ''; }, from = at();
   try {
     await rebuildOnce(parentShapeId, opts);
+    // Üretim sürerken dolap taşındı / döndü: hesapların bir kısmı eski, bir kısmı yeni yerle yapıldı → yeni yerde bir kez daha, tam üretilir.
+    const now = at();
+    if (now && now !== from) pending.set(parentShapeId, undefined);
   } finally {
     inFlight.delete(parentShapeId);
     if (pending.has(parentShapeId)) {
