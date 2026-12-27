@@ -649,14 +649,30 @@ export async function cutWithTools(base: any, tools: any[], simplify = false, /*
   return cutShape(await initReplicad(), base, tools, simplify, fuzzy);
 }
 
-/* KATI PARMAK İZİ — pahalı boolean sonuçlarının SAKLAMA ANAHTARI. Hacim + ağırlık merkezi + atalet matrisi (hacim integrali) + kenarların
+/* KATI PARMAK İZİ — pahalı boolean sonuçlarının SAKLAMA ANAHTARI. Hacim + ağırlık merkezi + atalet (hacim integrali) + kenarların
    toplam boyu ve merkezi + köşe konumlarının toplamı + köşe / yüz sayıları; hepsi gövde çerçevesinde, konuma duyarlı. Aynı izli iki katı
    aynı katıdır kabul edilir: üretim her rebuild'de (ve her geçişte) aynı panelleri aynı gövdeyle / aynı kardeşlerle yeniden kesiyordu —
    girdi değişmediyse sonuç da değişmez. İz ≈ 1–2 ms (yüzey alanı integrali 10–30 ms tuttuğu için alınmaz), kesim 40–400 ms.
-   Okunamazsa null (çağıran saklamadan hesaplar). */
+   Okunamazsa null (çağıran saklamadan hesaplar).
+   ATALET, orijinden geçen ALTI eksene göre momentle okunur (X · Y · Z · XY · XZ · YZ köşegenleri = atalet matrisinin altı bileşeni).
+   Eskiden `MatrixOfInertia` okunuyordu: küçük OCC derlemesinde (CutWorker › initOpenCascade) `gp_Mat` bağlı değil → çağrı fırlatıyor, iz hep
+   null dönüyor, BÜTÜN sonuç depoları (gövde kesişimi, kardeş kesimi, çizim cebi) sessizce boşa çalışıyordu: her üretim her boolean'ı yeniden
+   yapıyordu (27 Ara 2026). İz okunamazsa artık bir kez uyarı yazılır. */
 interface OcPnt { X(): number; Y(): number; Z(): number; delete(): void }
-interface OcGProps { Mass(): number; CentreOfMass(): OcPnt; MatrixOfInertia(): { Value(i: number, j: number): number; delete(): void }; delete(): void }
+interface OcGProps { Mass(): number; CentreOfMass(): OcPnt; MomentOfInertia(axis: unknown): number; delete(): void }
 interface OcExplorer { More(): boolean; Next(): void; Current(): unknown; delete(): void }
+let _fpAxes: { oc: unknown; axes: unknown[] } | null = null, _fpWarned = false;
+/** Atalet eksenleri (çekirdek başına bir kez kurulur). */
+type OcDel = { delete(): void };
+interface OcAxes { gp_Pnt_3: new (x: number, y: number, z: number) => OcDel; gp_Dir_4: new (x: number, y: number, z: number) => OcDel; gp_Ax1_2: new (p: OcDel, d: OcDel) => OcDel }
+function fingerprintAxes(oc: OcAxes): unknown[] {
+  if (_fpAxes && _fpAxes.oc === oc) return _fpAxes.axes;
+  const o = new oc.gp_Pnt_3(0, 0, 0), k = Math.SQRT1_2;
+  const axes = ([[1, 0, 0], [0, 1, 0], [0, 0, 1], [k, k, 0], [k, 0, k], [0, k, k]] as const).map(([x, y, z]) => { const d = new oc.gp_Dir_4(x, y, z), a = new oc.gp_Ax1_2(o, d); d.delete(); return a; });
+  o.delete();
+  _fpAxes = { oc, axes };
+  return axes;
+}
 export function solidFingerprint(shape: unknown): string | null {
   const oc = window.__ocInstance, w = (shape as { wrapped?: unknown } | null)?.wrapped;
   if (!oc || !w) return null;
@@ -666,20 +682,24 @@ export function solidFingerprint(shape: unknown): string | null {
     vp = gv; lp = gl;
     oc.BRepGProp.VolumeProperties_1(w, gv, false, false, false);
     oc.BRepGProp.LinearProperties(w, gl, false, false);
-    const c = gv.CentreOfMass(), m = gv.MatrixOfInertia(), lc = gl.CentreOfMass();
+    const c = gv.CentreOfMass(), lc = gl.CentreOfMass();
     const r = (x: number, k: number) => Math.round(x * k).toString(36);
     // Atalet hacim × uzunluk² ölçeğindedir: göreli yuvarlama (11 anlamlı basamak), ötekiler mutlak.
     const rel = (x: number) => Number(x.toPrecision(11)).toString(36);
+    const inertia = fingerprintAxes(oc).map(a => { const v = gv.MomentOfInertia(a); if (!Number.isFinite(v)) throw new Error('inertia'); return rel(v); });
     let nv = 0, sx = 0, sy = 0, sz = 0, faces = 0;
     const it: OcExplorer = new oc.TopExp_Explorer_2(w, oc.TopAbs_ShapeEnum.TopAbs_VERTEX, oc.TopAbs_ShapeEnum.TopAbs_SHAPE);
     ex = it;
     for (; it.More(); it.Next()) { const p = oc.BRep_Tool.Pnt(oc.TopoDS.Vertex_1(it.Current())); sx += p.X(); sy += p.Y(); sz += p.Z(); nv++; p.delete(); }
     for (const f of iterTopo(w as Parameters<typeof iterTopo>[0], 'face')) faces += f ? 1 : 0;
-    const out = [r(gv.Mass(), 1e3), r(c.X(), 1e4), r(c.Y(), 1e4), r(c.Z(), 1e4), rel(m.Value(1, 1)), rel(m.Value(2, 2)), rel(m.Value(3, 3)), rel(m.Value(1, 2)), rel(m.Value(1, 3)), rel(m.Value(2, 3)),
+    const out = [r(gv.Mass(), 1e3), r(c.X(), 1e4), r(c.Y(), 1e4), r(c.Z(), 1e4), ...inertia,
       r(gl.Mass(), 1e3), r(lc.X(), 1e3), r(lc.Y(), 1e3), r(lc.Z(), 1e3), nv, r(sx, 1e2), r(sy, 1e2), r(sz, 1e2), faces].join('_');
-    try { c.delete(); m.delete(); lc.delete(); } catch { /* bırakılmış */ }
+    try { c.delete(); lc.delete(); } catch { /* bırakılmış */ }
     return out;
-  } catch { return null; }
+  } catch (e) {
+    if (!_fpWarned) { _fpWarned = true; console.warn('[YAGO][MOTOR] katı parmak izi okunamadı — sonuç depoları kapalı, her üretim baştan hesaplar:', e); }
+    return null;
+  }
   finally { try { vp?.delete(); lp?.delete(); ex?.delete(); } catch { /* bırakılmış */ } }
 }
 /** Parmak iziyle anahtarlanan küçük sonuç deposu (en eski düşer). */

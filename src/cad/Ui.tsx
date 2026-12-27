@@ -8,7 +8,7 @@ import * as THREE from 'three';
 import { useFrame, useThree } from '@react-three/fiber';
 import {
   useStoreFields, shapeById, ViewMode, type Shape, Tool, useAppStore, type SceneToolStatus, type NavEntry, useSidebarNav, navLevelsOf,
-  sidebarNavBack, escapeOwners, CHROME_H, useChrome, SIDE_TAB_W, PANEL_SLIDE, playPanelEntrance, frameStats, liveFrames, frameKicks, canvasSnapshot, leaveFocus, moduleIds, entryGate, PLACEMENTS, placementOf, setBodyPlacement,
+  sidebarNavBack, escapeOwners, CHROME_H, useChrome, SIDE_TAB_W, PANEL_SLIDE, playPanelEntrance, frameStats, slowDevice, liveFrames, frameKicks, canvasSnapshot, leaveFocus, moduleIds, entryGate, PLACEMENTS, placementOf, setBodyPlacement,
 } from './store';
 import {
   createReplicadBox, convertReplicadToThreeGeometry, type ModParam, type ParamRule, type ParamType,
@@ -1177,7 +1177,14 @@ const SnapStrip: React.FC<{ compact?: boolean }> = ({ compact }) => {
    · GÖLGE haritası yalnız gölge düşüren nesneler (kimlik, geometri, dünya matrisi) değişince yeniden çizilir — kamera dönerken her karede
      2048² gölge geçişi yapılmaz (ışık dünyaya sabit).
    · UYARLANIR ÇÖZÜNÜRLÜK: hareket sırasında kareler uzun sürerse piksel oranı adım adım düşer (en az 1), sahne durunca tam keskinliğe döner.
+     Düşen oran bu tarayıcıda SAKLANIR (`yago.gfx.motionDpr`): sonraki her harekette baştan o oranla çizilir — eskiden her harekette en üstten
+     başlayıp 18'er karede bir basamak iniyordu, yavaş cihazda (tablet) kısa hareketler hep en pahalı çözünürlükte geçiyordu. Çok uzun süren
+     kareler (120 ms üstü) de artık sayılır. Cihaz sonradan hızlı çıkarsa (kareler 19 ms'nin altında) oran basamak basamak geri yükselir.
+   · YAVAŞ CİHAZ (store.slowDevice): giriş animasyonu oynarken gölge haritası yenilenmez (her karede 2048² gölge geçişi), bitince bir kez çizilir.
    · Kare istatistiği (FpsMeter) ve tuval görüntüsü (canvasSnapshot: çizim tamponu korunmuyor, görüntüden hemen önce bir kez çizilir). */
+const MOTION_DPR_KEY = 'yago.gfx.motionDpr';
+const lsGet = (k: string): string | null => { try { return localStorage.getItem(k); } catch { return null; } };
+const lsSet = (k: string, v: string): void => { try { localStorage.setItem(k, v); } catch { /* depolama kapalı */ } };
 const shadowSig = (scene: THREE.Scene): number => {
   let h = 7;
   const mix = (x: number) => { h = (Math.imul(h, 31) + (x | 0)) | 0; };
@@ -1195,10 +1202,13 @@ const shadowSig = (scene: THREE.Scene): number => {
 };
 export const FrameDriver: React.FC<{ main?: boolean }> = ({ main = false }) => {
   const gl = useThree(s => s.gl), scene = useThree(s => s.scene), invalidate = useThree(s => s.invalidate), setDpr = useThree(s => s.setDpr), get = useThree(s => s.get);
-  const st = useRef({ until: 0, last: 0, ema: 16, slow: 0, dpr: 1, maxDpr: 1, shadowH: NaN, rest: 0 as ReturnType<typeof setTimeout> | 0 });
+  const st = useRef({ until: 0, last: 0, ema: 16, slow: 0, dpr: 1, maxDpr: 1, shadowH: NaN, rest: 0 as ReturnType<typeof setTimeout> | 0,
+    /** önceki kare sürekli çizimin parçasıydı (aralık gerçek kare süresi) · harekette kullanılacak öğrenilmiş oran · art arda hızlı kare · son yükseltme */
+    cont: false, motionDpr: 0, fast: 0, raisedAt: 0, shadowLate: false, cam: 0 });
   useEffect(() => {
     const s = st.current;
     s.maxDpr = s.dpr = gl.getPixelRatio();
+    if (main) { const v = Number(lsGet(MOTION_DPR_KEY)); s.motionDpr = v >= 1 && v < s.maxDpr ? v : s.maxDpr; }
     const burst = (ms: number) => { const t = performance.now() + ms; if (t > s.until) s.until = t; invalidate(); };
     frameKicks.add(burst);
     // Ana tuval bütün pencereyi dinler (kenar çubuğundaki bir alan da sahneyi değiştirebilir); küçük önizleme tuvalleri yalnız kendi üstünü.
@@ -1215,7 +1225,10 @@ export const FrameDriver: React.FC<{ main?: boolean }> = ({ main = false }) => {
         prevBefore.apply(scene, a);
         if (!gl.shadowMap.enabled) return;
         const h = shadowSig(scene);
-        if (h !== s.shadowH) { s.shadowH = h; gl.shadowMap.needsUpdate = true; }
+        if (h === s.shadowH) { s.shadowLate = false; return; }
+        // Yavaş cihaz: paneller yerine otururken gölge her karede yeniden çizilmez; animasyon bitince bir kez (useFrame o kareyi ister).
+        if (entryGate.playing > 0 && slowDevice()) { s.shadowLate = true; return; }
+        s.shadowH = h; s.shadowLate = false; gl.shadowMap.needsUpdate = true;
       };
       canvasSnapshot.fn = (type, q) => {
         // Katalogdan düzenlenen geçici modül çizimin görüntüsüne girmez.
@@ -1242,15 +1255,42 @@ export const FrameDriver: React.FC<{ main?: boolean }> = ({ main = false }) => {
     if (main) {
       frameStats.t[frameStats.i++ % frameStats.t.length] = now; frameStats.dpr = gl.getPixelRatio();
       frameStats.geo = gl.info.memory.geometries; frameStats.tex = gl.info.memory.textures;
+      // GERÇEK KARE SÜRESİ: önceki kare de sürekli çizimin parçasıysa ve motor çalışmıyorsa aralık karenin maliyetidir (ilk kare ve motorun
+      // doldurduğu aralıklar sayılmaz). Yavaş cihaz kararı (store.slowDevice) ve uyarlanır çözünürlük bunu okur.
+      const real = s.cont && !entryGate.busy && dt < 600, cost = Math.min(dt, 250), entering = entryGate.playing > 0;
+      if (real) {
+        frameStats.ema += (cost - frameStats.ema) * 0.12;
+        if (entering) { frameStats.anim += (cost - frameStats.anim) * 0.15; if (frameStats.anim > 38) frameStats.slow = true; else if (frameStats.anim < 22) frameStats.slow = false; }
+      }
+      // SAHNE HAREKETLİ Mİ: panel yerine oturuyor · canlı animasyon · kamera döndü / kaydı (girdinin ardından gelen durağan kareler hareket değildir).
+      const ce = get().camera.matrixWorld.elements;
+      let cam = (get().camera as THREE.OrthographicCamera).zoom ?? 1;
+      for (let k = 0; k < 16; k++) cam += ce[k] * (k + 2);
+      const moving = entering || entryGate.waiting > 0 || (liveFrames.get(gl) ?? 0) > 0 || cam !== s.cam;
+      s.cam = cam;
       // Uyarlanır çözünürlük (render kipi kendi piksel tavanını yönetir).
-      if (dt < 120 && useAppStore.getState().viewMode !== ViewMode.RENDER) {
-        s.ema += (dt - s.ema) * 0.08;
-        if (s.ema > 26 && s.dpr > 1) { if (++s.slow > 18) { s.dpr = Math.max(1, s.dpr - 0.25); setDpr(s.dpr); s.slow = 0; s.ema = 16; } }
-        else s.slow = 0;
+      if (real && useAppStore.getState().viewMode !== ViewMode.RENDER) {
+        s.ema += (cost - s.ema) * 0.08;
+        // Hareket başladı (art arda ikinci kare): öğrenilmiş oran varsa doğrudan ona inilir.
+        if (moving && s.dpr === s.maxDpr && s.motionDpr < s.maxDpr) { s.dpr = s.motionDpr; setDpr(s.dpr); s.slow = 0; s.fast = 0; }
+        else if (s.ema > 26 && s.dpr > 1) {
+          // Belirgin yavaşsa (40 ms üstü) 6 karede, değilse 18 karede bir basamak; çok yavaşsa (60 ms üstü) yarım basamak birden.
+          if (++s.slow > (s.ema > 40 ? 6 : 18)) {
+            s.dpr = Math.max(1, s.dpr - (s.ema > 60 ? 0.5 : 0.25)); setDpr(s.dpr); s.slow = 0; s.fast = 0; s.ema = 16;
+            if (s.dpr < s.motionDpr) { s.motionDpr = s.dpr; lsSet(MOTION_DPR_KEY, String(s.dpr)); }
+          }
+        } else {
+          s.slow = 0;
+          // Cihaz hızlı çıktı: düşürülmüş oranda kareler rahat geliyorsa (2 sn boyunca) öğrenilmiş oran bir basamak yükselir (dakikada en çok bir).
+          if (s.ema < 19 && s.dpr < s.maxDpr && s.dpr === s.motionDpr) {
+            if (++s.fast > 120 && now - s.raisedAt > 60000) { s.fast = 0; s.raisedAt = now; s.motionDpr = Math.min(s.maxDpr, s.motionDpr + 0.25); lsSet(MOTION_DPR_KEY, String(s.motionDpr)); }
+          } else s.fast = 0;
+        }
       }
     }
     const live = (liveFrames.get(gl) ?? 0) > 0 || (main && (entryGate.playing > 0 || entryGate.waiting > 0));
-    if (live || now < s.until) { invalidate(); if (s.rest) { clearTimeout(s.rest); s.rest = 0; } return; }
+    s.cont = live || now < s.until || s.shadowLate;
+    if (s.cont) { invalidate(); if (s.rest) { clearTimeout(s.rest); s.rest = 0; } return; }
     // Boşa düştü: düşürülmüş çözünürlük kısa bir beklemeden sonra tam keskinliğe döner (tek kare).
     if (main && s.dpr < s.maxDpr && !s.rest) s.rest = setTimeout(() => { s.rest = 0; s.dpr = s.maxDpr; s.ema = 16; setDpr(s.maxDpr); invalidate(); }, 260);
   });

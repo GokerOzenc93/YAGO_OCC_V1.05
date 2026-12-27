@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import type { Shape3D } from 'replicad';
 import {
   type CavityBox, type PanelGroup, type PanelHole, type RailExt, type RailExtTarget, type Shape, type VirtualFace, childPanelsOf, panelOfVf,
-  engineLoad, engineIdleNotify, entryGate, kickFrames, onSceneRest, sceneAtRest, sceneCaches, sceneRestCheck, shapeById, useAppStore, vfOfPanel,
+  camNav, engineLoad, engineIdleNotify, entryGate, kickFrames, onSceneRest, sceneAtRest, sceneCaches, sceneRestCheck, shapeById, uiGate, useAppStore, vfOfPanel,
 } from './store';
 import {
   type AxisLetter, type ExtrudeStep, type RotateTransformStep, type TransformStep, applyExtrudeSteps, mapAxisToVfLocal, applyTransformSteps, getUnifiedSteps, matchReferenceFace, resolveReferenceFacePlane, stepRefTargets,
@@ -30,7 +30,7 @@ import { hangerBoxCuttersFor, hangerBoxSig, hangerHoleCuttersFor } from './Hange
 import { type HoleCutter, holeCutterBox, panelHoleRecord } from './AccessoryService';
 import { type ConnSolidCut, type ConnUnitCut, connectorCutSig, connectorCutsFor, holeSpec, panelNameOf, unitSpec } from './ConnectorService';
 import {
-  type CutBox, type CutReply, type OccShape, type ToolSpec, type UnitCache, cutBySpecs, cutInWorker, cutMeshBySpecs, cutWorkerReady, geometryFromMeshData, meshCutReady, shapeFromBytes, shapeToBytes, startCutWorker,
+  type CutBox, type CutReply, type OccShape, type ToolSpec, type UnitCache, cutBySpecs, cutInWorker, cutMeshBySpecs, cutWorkerReady, geometryFromMeshData, meshCutReady, meshRelation, shapeFromBytes, shapeToBytes, startCutWorker,
 } from './CutWorker';
 
 // Kapak / arkalık levhaları köşe birleşimine girmez, gövdeyle kesilmez, damgalamaz — istisna: arkalığın iç parçası çakma kenarındaki
@@ -556,6 +556,8 @@ async function fillSketchPockets(rp: Shape3D, panel: Shape, parent: Shape, earli
   return out;
 }
 const _overlapMemo = new SolidMemo<Shape3D | 'none'>(192);
+/** Ağla elemede "yok" eşiği (mm³): OCC yolundaki 1 mm³ eşiğinin altında, ağın yuvarlama payının üstünde. */
+const MESH_NONE = 0.2;
 export async function cutByEarlierOverlaps(rp: any, panel: Shape, earlier: Shape[]): Promise<any> {
   if (!earlier.length) return rp;
   const mine = _overlapBox(rp);
@@ -600,6 +602,15 @@ export async function cutByEarlierOverlaps(rp: any, panel: Shape, earlier: Shape
       const pk = pairKey(out, es0), seen = _overlapMemo.get(pk);
       if (seen === 'none') continue;
       if (seen) { out = deepCopyShape(seen); continue; }
+      // AĞLA ELEME (CutWorker.meshRelation, 1–3 ms): kutuları örtüşüp katıları örtüşmeyen çift (L dolabın çentik paneli ↔ üst / alt / raf)
+      // OCC'ye hiç gitmez. Kardeşin DELİKSİZ ağı okunur (`ungroovedGeometry`; birleşim yerinde bağlayıcı deliklerinin eğri duvarları olur):
+      // deliksiz katıyla örtüşmeyen, deliklisiyle de örtüşmez. Kesin sayılmayan durumda (eğri yüz, ağ kurulamadı) aşağıdaki OCC yolu aynen işler.
+      const eGeo = (e.ungroovedGeometry ?? e.geometry) as THREE.BufferGeometry | undefined;
+      if (eGeo) {
+        const reach = new THREE.Box3(new THREE.Vector3(...[0, 1, 2].map(k => Math.max(mine.min[k], eb.min[k]) - 1)), new THREE.Vector3(...[0, 1, 2].map(k => Math.min(mine.max[k], eb.max[k]) + 1)));
+        const rel = meshRelation(meshOf(out), eGeo, reach);
+        if (rel && rel.common < MESH_NONE) { _overlapMemo.set(pk, 'none'); continue; }
+      }
       await jobBreath();   // gerçek boolean'dan önce kare (depodan gelen çiftte beklenmez)
       let vol = 0; try { vol = measureVolume(out.intersect(es)); } catch { vol = 0; }
       // Kutular gerçekten örtüşüyorken "kesişim boş" sonucu Common'un yanılgısı olabilir → kesmeyle doğrulanır (Geometry.overlapVolumeByCut).
@@ -1300,6 +1311,16 @@ async function intersectWithBody(rp: Shape3D, parent: Shape, fallbackBox: boolea
   if (geo && !memo) { memo = new SolidMemo(96); _bodyMemo.set(geo, memo); }
   const key = fp === null ? null : `${fp}|${fallbackBox ? 1 : 0}`, hit = memo?.get(key);
   if (hit) { const ok = hit === 'same' ? true : hit.ok; if (status) status.ok = ok; return hit === 'same' ? rp : deepCopyShape(hit.rp); }
+  // AĞLA ELEME: levha gövdenin tümüyle içindeyse (dışarıda kalan hacim yok) kesişim levhanın kendisidir — Common hiç kurulmaz. Yalnız biçimlenmiş
+  // gövdede (kutu gövdede kesişim zaten ucuzdur ve sonucu saklanır) ve levhanın çevresinde gövdenin eğri yüzü yokken kesin sayılır.
+  if (geo && parent.replicadShape && bodyIsShaped(parent)) {
+    const mine = _overlapBox(rp);
+    if (mine) {
+      const reach = new THREE.Box3(new THREE.Vector3(mine.min[0] - 1, mine.min[1] - 1, mine.min[2] - 1), new THREE.Vector3(mine.max[0] + 1, mine.max[1] + 1, mine.max[2] + 1));
+      const rel = meshRelation(meshOf(rp), geo, reach);
+      if (rel && rel.outside < MESH_NONE) { if (status) status.ok = true; memo?.set(key, 'same'); return rp; }
+    }
+  }
   const st = { ok: true };
   const res = await intersectWithBodyRaw(rp, parent, fallbackBox, st);
   if (status) status.ok = st.ok;
@@ -1929,7 +1950,11 @@ const pending = new Map<string, RebuildOpts | undefined>();
       sürerken animasyon akar. Kare payı varken giriş kilitlenir (adım aralarında tıklama sahneyi değiştirmesin; bırakma olayları geçer).
    2) İLERLEME — iş 280 ms'yi geçer ya da kalan tahmin 450 ms'den uzunsa durum çubuğu ilerleme çubuğuna döner (store.engineBusy).
       Süreye göre: her adımın (panel × geçiş) ve işçideki her delik işinin süresi önceki üretimden hatırlanır.
-   Motor oturumu (`engineLoad.active`) zincirleme üretimleri kapsar (160 ms ara); ilerleme işçideki delik işleri de bitince kapanır. */
+   Motor oturumu (`engineLoad.active`) zincirleme üretimleri kapsar (160 ms ara); ilerleme işçideki delik işleri de bitince kapanır.
+   DÜŞÜK ÖZELLİKLİ CİHAZ (27 Ara 2026):
+   · Üretim sürerken arayüze haber toplu gider (store.uiGate): bileşenler ara geçişleri değil, kare verildiğindeki durumu çizer.
+   · Kare payı aralığı karenin maliyetine uyar (`paintGap`): kare pahalıysa motor arada daha uzun çalışır.
+   · İlerleme, üretilen dolabın üstünde de görünür (`engineBusy.bodies` → Scene.BuildBars); kilitliyken bakış serbesttir (`lockedNav`). */
 const BUSY = { SHOW_AFTER: 280, SHOW_IF_LEFT: 450, PAINT_ANIM: 12, PAINT_BAR: 100, GRACE: 160, MIN_VISIBLE: 450 } as const;
 interface BusyJob {
   t0: number; shown: boolean; shownAt: number; lastPaint: number; title: string; label: string;
@@ -1946,6 +1971,8 @@ interface BusyJob {
   cur: { key: string; pred: number; t: number } | null;
   /** İşçide bekleyen delik işleri: panel → tahmin. */
   decor: Map<string, number>;
+  /** Bu işte üretilen gövdeler (ilerleme dolabın üstünde de gösterilir). */
+  bodies: Set<string>;
   engineEnd: ReturnType<typeof setTimeout> | null; endTimer: ReturnType<typeof setTimeout> | null;
 }
 let _job: BusyJob | null = null;
@@ -1969,11 +1996,20 @@ const remember = (key: string, ms: number) => {
   const k = avgKey(key);
   _avgMs[k] = _avgMs[k] * 0.85 + ms * 0.15;
 };
-/** Bir kare çizilene kadar bekler (çizimden hemen sonra sürer). Sekme gizliyse / kare gelmezse beklemez. */
+/** Bir karenin maliyeti (ms, yumuşatılmış): arayüzün güncellenmesi + çizim + ekran yenilemesinin beklenmesi. */
+let _paintMs = 16;
+/** KARE PAYI ARALIĞI (ms): hızlı cihazda sabit (animasyon oynarken 12, yalnız çubuk açıkken 100). Karenin maliyeti 24 ms'yi geçince aralık
+ *  maliyetin 1,6 katına uzar: motor sürenin en az ~%60'ını alır. Eskiden kare 80 ms süren tablette motor 12 ms çalışıp 80 ms kare bekliyor,
+ *  aynı üretim 5–6 kat uzuyordu. */
+const paintGap = (anim: boolean): number => Math.max(anim ? BUSY.PAINT_ANIM : BUSY.PAINT_BAR, _paintMs > 24 ? Math.min(360, _paintMs * 1.6) : 0);
+/** Bir kare çizilene kadar bekler (çizimden hemen sonra sürer). Sekme gizliyse / kare gelmezse beklemez. Kareden önce arayüz güncel duruma
+ *  getirilir (store.uiGate): üretim sırasında bileşenler yalnız burada ve iş bitince yeniden çizilir. */
 const nextPaint = (): Promise<void> => new Promise(res => {
   let done = false;
-  const fin = () => { if (!done) { done = true; res(); } };
-  if (typeof document === 'undefined' || document.hidden || typeof requestAnimationFrame !== 'function') { setTimeout(fin, 0); return; }
+  const t0 = performance.now();
+  const fin = () => { if (!done) { done = true; _paintMs += (Math.min(400, performance.now() - t0) - _paintMs) * 0.3; res(); } };
+  if (typeof document === 'undefined' || document.hidden || typeof requestAnimationFrame !== 'function') { setTimeout(() => { if (!done) { done = true; res(); } }, 0); return; }
+  uiGate.flush();
   requestAnimationFrame(() => { const ch = new MessageChannel(); ch.port1.onmessage = fin; ch.port2.postMessage(0); });
   setTimeout(fin, 200);
 });
@@ -1981,17 +2017,34 @@ const nextPaint = (): Promise<void> => new Promise(res => {
  *  takılmasın). Dinleyiciler pencerede, yakalama aşamasında. İmleç "progress". */
 let _locked = false, _lockInstalled = false;
 const LOCK_EVENTS = ['pointerdown', 'mousedown', 'click', 'dblclick', 'contextmenu', 'wheel', 'keydown', 'keypress', 'touchstart', 'pointermove', 'mousemove', 'dragstart'];
+/** KİLİTLİYKEN BAKIŞ (Goker, 27 Ara 2026: "dolap yüklenirken başka işlem yapabileyim"): olay yine yutulur (araçlara ulaşmaz, sahne değişmez),
+ *  ama tuvaldeki sürükleme görünümü döndürür, tekerlek / iki parmak yakınlaştırır (store.camNav — depoya dokunmaz). */
+let _navDrag: { id: number; x: number; y: number } | null = null;
+function lockedNav(type: string, e: Event): void {
+  const cv = camNav.canvas;
+  if (!cv || e.target !== cv) { if (type === 'pointerdown') _navDrag = null; return; }
+  if (type === 'wheel') { const dy = (e as WheelEvent).deltaY; if (dy) camNav.zoom?.(dy < 0 ? 1 : -1); return; }
+  const p = e as PointerEvent;
+  if (type === 'pointerdown') { _navDrag = p.button === 0 ? { id: p.pointerId, x: p.clientX, y: p.clientY } : null; return; }
+  if (type !== 'pointermove' || !_navDrag || p.pointerId !== _navDrag.id) return;
+  if (!(p.buttons & 1)) { _navDrag = null; return; }
+  camNav.orbit?.(p.clientX - _navDrag.x, p.clientY - _navDrag.y);
+  _navDrag.x = p.clientX; _navDrag.y = p.clientY;
+}
 function lockInput(on: boolean): void {
   if (_locked === on) return;
   _locked = on;
+  if (!on) _navDrag = null;
   if (typeof document !== 'undefined') document.documentElement.classList.toggle('yago-busy-lock', on);
   if (!on || _lockInstalled || typeof window === 'undefined') return;
   _lockInstalled = true;
   for (const type of LOCK_EVENTS) window.addEventListener(type, e => {
     if (!_locked) return;
+    lockedNav(type, e);
     e.stopImmediatePropagation();
     if (e.cancelable && type !== 'pointermove' && type !== 'mousemove') e.preventDefault();
   }, { capture: true, passive: false });
+  for (const type of ['pointerup', 'pointercancel']) window.addEventListener(type, () => { _navDrag = null; }, { capture: true, passive: true });
 }
 function publishBusy(): void {
   const j = _job; if (!j || !j.shown) return;
@@ -2010,7 +2063,7 @@ function publishBusy(): void {
   useAppStore.setState({ engineBusy: {
     title: j.title, detail: j.label, frac,
     fracTo: byWall ? Math.min(0.97, (elapsed + Math.max(120, pred * rate)) / j.wallExpect) : Math.max(frac, toFrac(j.doneMs + pred)), stepMs: Math.max(120, pred * rate),
-    step: Math.min(j.i, j.n), steps: j.n, startedAt: Date.now() - elapsed,
+    step: Math.min(j.i, j.n), steps: j.n, startedAt: Date.now() - elapsed, bodies: [...j.bodies],
     etaMs: byWall ? Math.max(0, j.wallExpect - elapsed) : j.doneMs > 60 ? Math.max(0, (total - j.doneMs) * rate) : null,
   } });
 }
@@ -2031,7 +2084,7 @@ function jobEnter(): void {
   }
   _job = { t0: performance.now(), shown: false, shownAt: 0, lastPaint: 0, title: 'Building panels', label: '', totalMs: 0, doneMs: 0, n: 0, i: 0,
     shownFrac: 0, floor: 0, floorDone: 0, seenTotal: 0, expect: 0, wallExpect: 0, kind: '', planQ: [],
-    cur: null, decor: new Map(), engineEnd: null, endTimer: null };
+    cur: null, decor: new Map(), bodies: new Set(), engineEnd: null, endTimer: null };
 }
 /** Oturum türü başına öğrenilmiş GERÇEK süre (ms) — tarayıcıda saklanır (bir sonraki hızlı gövdenin çubuğu toplam süreye göre dolar). */
 const SESSION_WALL_KEY = 'yago.engine.sessionMs';
@@ -2062,7 +2115,7 @@ async function jobStep(panel: Shape, final: boolean, name: string): Promise<void
   maybeShow(j, now);
   // Animasyon oynuyorsa kısa aralıkla, yalnız çubuk açıksa seyrek kare. Başlamayı bekleyen panel için kare verilmez: motor önce bitsin.
   const anim = entryGate.playing > 0;
-  if ((anim || j.shown) && (!j.lastPaint || now - j.lastPaint > (anim ? BUSY.PAINT_ANIM : BUSY.PAINT_BAR))) {
+  if ((anim || j.shown) && (!j.lastPaint || now - j.lastPaint > paintGap(anim))) {
     lockInput(true);
     publishBusy();
     await nextPaint();
@@ -2098,7 +2151,7 @@ export const engineSessionOpen = (): boolean => _holds > 0 || inFlight.size > 0 
 async function jobBreath(): Promise<void> {
   const j = _job; if (!j || !(entryGate.playing > 0)) return;
   const now = performance.now();
-  if (j.lastPaint && now - j.lastPaint <= BUSY.PAINT_ANIM) return;
+  if (j.lastPaint && now - j.lastPaint <= paintGap(true)) return;
   lockInput(true);
   const t = performance.now();
   await nextPaint();
@@ -2163,6 +2216,8 @@ export async function rebuildPanelsForParent(parentShapeId: string, opts?: Rebui
   }
   inFlight.add(parentShapeId);
   jobEnter();
+  _job?.bodies.add(parentShapeId);
+  uiGate.hold();   // üretim boyunca arayüze haber toplu gider (kare verilince + bitince)
   const at = (): string => { const b = shapeById(parentShapeId); return b ? JSON.stringify([b.position, b.rotation, b.scale]) : ''; }, from = at();
   try {
     await rebuildOnce(parentShapeId, opts);
@@ -2170,6 +2225,7 @@ export async function rebuildPanelsForParent(parentShapeId: string, opts?: Rebui
     const now = at();
     if (now && now !== from) pending.set(parentShapeId, undefined);
   } finally {
+    uiGate.release();
     inFlight.delete(parentShapeId);
     if (pending.has(parentShapeId)) {
       const nextOpts = pending.get(parentShapeId);

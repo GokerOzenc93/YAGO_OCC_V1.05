@@ -466,6 +466,45 @@ export function cutMeshBySpecs(geo: THREE.BufferGeometry, specs: ToolSpec[], pb:
   } finally { for (const x of trash) { try { x.delete(); } catch { /* bırakılmış */ } } }
 }
 
+/* ───────── AĞLA HIZLI ELEME (27 Ara 2026) ─────────
+   Motorun en sık sorduğu iki soru "bu iki katı iç içe mi?" ve "bu levha gövdenin dışına taşıyor mu?" — yanıt çoğu zaman HAYIR'dır, ama OCC'de
+   sormak bile bir Common + bir Cut'tır (panel başına 40–400 ms; düşük özellikli cihazda 5 katı). Aynı ilişki görüntü ağlarından, ağ çekirdeğinde
+   1–3 ms'de ölçülür: `common` = a ∩ b, `outside` = a − b (mm³).
+   Düz yüzlü ağ katının kendisidir; EĞRİ yüzde ağ yaklaşıktır (kiriş yayın içinden geçer). Bu yüzden sonuç yalnız `box` bölgesinde (iki katının
+   karşılaşabileceği yer) iki ağda da eğri yüz yoksa kesin sayılır: orada eğri üçgen varsa, ağın yüz bilgisi (B-Rep eşlemesi) yoksa, ağ kapalı
+   kurulamıyorsa ya da çekirdek yüklenmediyse null döner — çağıran her zamanki OCC yoluna gider. */
+const curvedIn = (g: THREE.BufferGeometry, box: THREE.Box3): boolean | null => {
+  const brep = g.userData?.brep as BrepTriInfo | undefined, pos = g.getAttribute('position') as THREE.BufferAttribute | undefined, index = g.getIndex();
+  if (!brep || !pos || !index || brep.tri.length * 3 !== index.count) return null;
+  if (!brep.curved.some(c => c)) return false;
+  const tb = new THREE.Box3(), v = new THREE.Vector3();
+  for (let t = 0; t < brep.tri.length; t++) {
+    if (!brep.curved[brep.tri[t]]) continue;
+    tb.makeEmpty();
+    for (let c = 0; c < 3; c++) tb.expandByPoint(v.fromBufferAttribute(pos, index.getX(t * 3 + c)));
+    if (tb.intersectsBox(box)) return true;
+  }
+  return false;
+};
+export function meshRelation(a: THREE.BufferGeometry, b: THREE.BufferGeometry, box: THREE.Box3): { common: number; outside: number } | null {
+  const mk = _mk;
+  if (!mk || curvedIn(a, box) !== false || curvedIn(b, box) !== false) return null;
+  const trash: Array<{ delete: () => void }> = [];
+  const keep = <T extends { delete: () => void }>(x: T): T => { trash.push(x); return x; };
+  try {
+    const solid = (g: THREE.BufferGeometry) => {
+      const mesh = new mk.Mesh({ numProp: 3, vertProperties: Float32Array.from(g.getAttribute('position').array as ArrayLike<number>), triVerts: Uint32Array.from(g.getIndex()!.array) });
+      return keep(new mk.Manifold(mesh.merge()));
+    };
+    const A = solid(a), B = solid(b), va = A.volume();
+    if (!(va > 0) || !(B.volume() > 0)) return null;   // kapalı kurulamadı (hata durumunda hacim 0)
+    const common = keep(A.intersect(B)).volume();
+    if (!Number.isFinite(common) || common < -1e-6 || common > va + 1e-3) return null;
+    return { common: Math.max(0, common), outside: Math.max(0, va - common) };
+  } catch { return null; }
+  finally { for (const x of trash) { try { x.delete(); } catch { /* bırakılmış */ } } }
+}
+
 /** Prizma kesimi — duvar / kolon / kirişe çizilen Shape · Cut · Pocket (SketchHost). `loops` derinlik sırasıyla (çift: dolu, tek: delik), düzlem (x, y)
  *  koordinatında; `m` düzlem (x, y, dışa normal) → ağın koordinatı; depth: yüzden içeri kesim derinliği. `boxes`: kapı / pencere boşlukları.
  *  Çekirdek yüklenmediyse ya da ağ kapalı değilse null (çağıran kesilmemiş ağı gösterir). `bad`: hiçbir şey bırakmayan / kesmeyen adımların sırası. */

@@ -11,7 +11,7 @@ import { useThree, useFrame, Canvas, type ThreeElements, type ThreeEvent } from 
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { RefreshCw, MoveVertical, Move, PenLine, Trash2, ArrowLeftRight, Aperture, Eye, Box } from 'lucide-react';
 import {
-  type DoorGroup, engineLoad, entryGate, sceneSwap, onSceneRest, onEngineIdle, sceneRestCheck, useAppStore, shapeById, useStoreFields, ViewMode, type VirtualFace, childPanelsOf, vfOfPanel, type CavityPick,
+  type DoorGroup, type EngineBusy, camNav, engineLoad, entryGate, frameStats, slowDevice, sceneSwap, onSceneRest, onEngineIdle, sceneRestCheck, useAppStore, shapeById, useStoreFields, ViewMode, type VirtualFace, childPanelsOf, vfOfPanel, type CavityPick,
   type XformDelta, applyXformDelta, hostedDrawerShapeIds, rigidXformMap, Tool, type Shape, CameraType, type SceneToolStatus, type GuideKey, type PanelGroup, type DrawerRail, type RailSize,
   sidebarNavBack, useLeftInset, leftInsetNow, leftVisualInset, RT_EDGE, leaveFocus, moduleIds, focusBlurred, focusSoloed, rnd, useChrome, SIDE_TAB_W,
 } from './store';
@@ -334,12 +334,19 @@ interface EntryFx {
 }
 const _recentFx: string[] = [];
 const _burst = { t: -1e9, n: 0 };
+/** YAVAŞ CİHAZDA (store.slowDevice — kare 38 ms'den uzun) giriş animasyonu kısalır: süre ve dalga aralığı %55. Her kare pahalıyken uzun animasyon
+ *  yalnız beklemedir (Goker, 27 Ara 2026: "tablette çok bekliyor; programın hızlı çalışması şart"). Hızlı cihazda 1. */
+const entryPace = (): number => (slowDevice() ? 0.55 : 1);
+/** Animasyon saatinin bir karede en çok ilerleyeceği süre (sn). Hızlı cihazda 1/30: ana iş parçacığı bir an dolu kalınca animasyon zıplamaz.
+ *  Kareler SÜREKLİ uzunsa (yavaş ekran kartı) saat gerçek süreyi izler — eskiden 100 ms'lik karede saat 33 ms ilerliyor, 1 sn'lik animasyon
+ *  3 sn sürüyordu. */
+const entryClockStep = (): number => Math.max(1 / 30, Math.min(0.14, frameStats.ema * 1.3 / 1000));
 /** Aynı anda beliren paneller sırayla (dalga) gelir. */
 function burstDelay(): number {
   const now = performance.now();
   _burst.n = now - _burst.t < 140 ? _burst.n + 1 : 0;
   _burst.t = now;
-  return Math.min(_burst.n, 18) * 60 + rnd(0, 70);
+  return (Math.min(_burst.n, 18) * 60 + rnd(0, 70)) * entryPace();
 }
 function rememberFx(sig: string) { _recentFx.push(sig); if (_recentFx.length > 64) _recentFx.shift(); }
 
@@ -398,7 +405,7 @@ function buildEntryFx(c: EntryCtx): EntryFx {
     : c.center.clone();
   const slow = easeK === 'elastic' || easeK === 'bounce' ? 250 : 0;
   return {
-    kind: 'motion', sig, ease: EASES[easeK], dur: rnd(620, 1050) + slow, delay: burstDelay(),
+    kind: 'motion', sig, ease: EASES[easeK], dur: (rnd(620, 1050) + slow) * entryPace(), delay: burstDelay(),
     path, D, L, A, B, k: rnd(0.65, 1.35), turns: rnd(0.6, 1.8) * sgnR(), waves: Math.floor(rnd(2, 5)), phi: sgnR() * rnd(Math.PI / 3, Math.PI * 0.9),
     rot, ax1: ax1.clone().normalize(), ax2: ax2.clone().normalize(), ang1, ang2: sgnR() * rnd(Math.PI / 4, Math.PI), wobF: Math.floor(rnd(2, 4)) * 2,
     scale, s0: rnd(0.04, 0.45), sIdx: axisIdx(scale === 'unfoldShort' ? short : scale === 'stretch' ? D : long), pivot,
@@ -491,7 +498,7 @@ function buildRevealFx(c: EntryCtx): RevealFx {
   const drift = Math.random() < 0.5 ? new THREE.Vector3()
     : (Math.random() < 0.5 ? axis.clone().multiplyScalar(-rnd(25, 80)) : c.normal.clone().multiplyScalar(rnd(30, 110)));
   return {
-    kind: 'reveal', sig, dur: rnd(950, 1650), delay: burstDelay(), mode, shaderId: REVEAL_SHADER_ID[mode],
+    kind: 'reveal', sig, dur: rnd(950, 1650) * entryPace(), delay: burstDelay(), mode, shaderId: REVEAL_SHADER_ID[mode],
     clip: mode === 'wipe' || mode === 'diag' || mode === 'scan' ? 'wipe' : mode === 'shutter' ? 'shutter' : null,
     axis, u, origin, len, cell, band: rnd(0.035, 0.09), seed: Math.random() * 100, glow: new THREE.Color(pick(REVEAL_GLOWS)), drift,
   };
@@ -665,9 +672,9 @@ function usePanelEntryAnimation(ref: React.RefObject<THREE.Group>, meshRef: Reac
       }
     }
     const fx = a.fx!;
-    // YEREL SAAT: kare aralığı 1/30 sn ile sınırlı — ana iş parçacığı dolu kaldığında animasyon zıplamaz, durduğu yerden sürer. Kesim işçisini
-    // BEKLEMEZ, yavaşlamaz (takılıyor izlenimi veriyordu): delikler gelince, animasyonlar bittiğinde yazılır.
-    a.t += Math.min(delta, 1 / 30) * 1000;
+    // YEREL SAAT: kare aralığı sınırlı (hızlı cihazda 1/30 sn; `entryClockStep`) — ana iş parçacığı dolu kaldığında animasyon zıplamaz, durduğu
+    // yerden sürer. Kesim işçisini BEKLEMEZ, yavaşlamaz (takılıyor izlenimi veriyordu): delikler gelince, animasyonlar bittiğinde yazılır.
+    a.t += Math.min(delta, entryClockStep()) * 1000;
     const t = Math.min(1, Math.max(0, a.t / fx.dur));
     if (fx.kind === 'motion') applyEntryFx(fx, t, a.ctx!, g);
     else {
@@ -3068,6 +3075,22 @@ const CameraController: React.FC<{ controlsRef: React.RefObject<any>; cameraType
   const enterRef = useRef<{ target: THREE.Vector3; dir: THREE.Vector3; dist: number } | null>(null);
   const boundControls = useRef<any>(null);
   const blendTarget = useRef<THREE.Vector3 | null>(null);
+  // ÜRETİM SIRASINDA BAKIŞ (store.camNav; PanelEngine › lockedNav): giriş kilitliyken sürükleme döndürür, tekerlek / iki parmak yakınlaştırır.
+  const navGl = useThree(st => st.gl);
+  useEffect(() => {
+    const live = () => { const c = controlsRef.current; return c?.object && !busyRef.current ? c : null; };
+    camNav.canvas = navGl.domElement;
+    camNav.orbit = (dx, dy) => {
+      const c = live(); if (!c) return;
+      const cam = c.object as THREE.Camera, k = (2 * Math.PI / Math.max(200, navGl.domElement.clientHeight)) * 0.8;
+      if (cam.up.x !== 0 || cam.up.y !== 1 || cam.up.z !== 0) { cam.up.set(0, 1, 0); c.update(); }   // üst / yüz görünüşünden çıkış (bkz. OrbitControls onChange)
+      c.setAzimuthalAngle(c.getAzimuthalAngle() - dx * k);
+      c.setPolarAngle(Math.min(Math.PI - 0.02, Math.max(0.02, c.getPolarAngle() - dy * k)));
+      c.update(); invalidate();
+    };
+    camNav.zoom = dir => { const c = live(); if (!c) return; if (dir > 0) c.dollyIn(0.9); else c.dollyOut(0.9); c.update(); invalidate(); };   // tekerlekle aynı yön: 1'den küçük ölçek yaklaştırır
+    return () => { camNav.orbit = null; camNav.zoom = null; camNav.canvas = null; };
+  }, [controlsRef, navGl, invalidate]);
   const blendUp = useRef(new THREE.Vector3(0, 1, 0));
   const blendM = useRef(new THREE.Matrix4());
   const epochRef = useRef(0);          // her geçiş bir kuşak: üst üste gelen geçişte eski animasyon döngüsü kendini bırakır
@@ -6201,6 +6224,54 @@ function MainPass() {
   }, 1);
   return <mesh ref={selQuad} visible={false} frustumCulled={false} raycast={noRaycast} renderOrder={SEL_ORDER} material={selMat}><planeGeometry args={[1, 1]} /></mesh>;
 }
+/* ───────── DOLABIN ÜSTÜNDE İLERLEME (Goker, 27 Ara 2026: "dolabın hâlâ yerleşmeye devam ettiğini kendi üzerindeki bir bar üzerinden göreyim") ─────────
+   Motor bir dolabı üretirken (store.engineBusy.bodies) o dolabın üstünde (ortasında) küçük bir etiket durur: yüzde + ince çubuk. Dolgu durum çubuğundakiyle
+   aynı oranı, aynı yöntemle gösterir (yalnız transform — ana iş parçacığı OCC ile doluyken de akar). Çekmece kasası kendi etiketini almaz
+   (dolabınınki yeter). İş bitince etiket kısa bir süre dolu kalıp söner. */
+const BUILD_BAR_CSS = `.yago-bb{display:flex;flex-direction:column;gap:4px;min-width:118px;padding:5px 9px 6px;border-radius:8px;
+  background:linear-gradient(180deg,rgba(255,253,249,.97),rgba(247,243,236,.97));border:1px solid rgba(120,100,80,.20);box-shadow:0 4px 14px rgba(60,45,30,.16),0 1px 2px rgba(60,45,30,.10);
+  font-family:${UI_FONT};pointer-events:none;transition:opacity .24s ease;white-space:nowrap}
+.yago-bb-row{display:flex;align-items:baseline;justify-content:space-between;gap:10px}
+.yago-bb-t{font-size:10px;font-weight:650;letter-spacing:.07em;text-transform:uppercase;color:#c2410c}
+.yago-bb-p{font-size:11.5px;font-weight:650;color:#1c1917;font-variant-numeric:tabular-nums}
+.yago-bb-track{position:relative;height:3px;border-radius:2px;background:rgba(120,100,80,.16);overflow:hidden}
+.yago-bb-fill{position:absolute;inset:0;border-radius:2px;background:#ea580c;transform-origin:0 50%;will-change:transform;transition-property:transform;transition-timing-function:linear}`;
+function BuildBar({ body, view, live }: { body: Shape; view: EngineBusy; live: boolean }) {
+  const p = body.position, r = body.rotation, sc = body.scale;
+  const at = useMemo(() => {
+    const bb = localBboxOf(body.geometry);
+    // Dolabın ORTASINDA: boy dolabında üst kenar çoğu zaman ekranın dışındadır.
+    return bb ? bb.getCenter(new THREE.Vector3()).applyMatrix4(getShapeMatrix(body)) : null;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [body.geometry, p[0], p[1], p[2], r[0], r[1], r[2], sc[0], sc[1], sc[2]]);
+  if (!at) return null;
+  return (
+    <Html position={at} center zIndexRange={[90, 80]} style={{ pointerEvents: 'none' }}>
+      <div className="yago-bb" data-build-bar={body.id} role="status" aria-live="polite" style={{ opacity: live ? 1 : 0 }}>
+        <style>{BUILD_BAR_CSS}</style>
+        <div className="yago-bb-row"><span className="yago-bb-t">{live ? 'Building' : 'Ready'}</span><span className="yago-bb-p">{Math.round((live ? view.frac : 1) * 100)}%</span></div>
+        <div className="yago-bb-track"><div className="yago-bb-fill" style={{ transform: `scaleX(${live ? Math.max(0.02, view.fracTo) : 1})`, transitionDuration: `${live ? Math.round(view.stepMs) : 200}ms` }} /></div>
+      </div>
+    </Html>
+  );
+}
+function BuildBars() {
+  const busy = useAppStore(st => st.engineBusy);
+  const [view, setView] = useState(busy);
+  useEffect(() => {
+    if (busy) { setView(busy); return; }
+    const t = setTimeout(() => setView(null), 260);
+    return () => clearTimeout(t);
+  }, [busy]);
+  const ids = view?.bodies ?? [];
+  if (!view || !ids.length) return null;
+  const shapes = useAppStore.getState().shapes;
+  return (
+    <>
+      {ids.map(id => { const b = shapeById(id, shapes); return b && b.type !== 'panel' && !b.parameters?.drawerUnitId ? <BuildBar key={id} body={b} view={view} live={!!busy} /> : null; })}
+    </>
+  );
+}
 /** Odak kamerası: modül görünen alanın ortasına ve ekrana sığacak uzaklığa yumuşakça gelir (bakış yönü korunur; katalogdan açılan modülde önden
  *  üç çeyrek bakış). Odaktan çıkınca kullanıcı kamerayı ellemediyse eski yerine döner. Kullanıcı kamerayı tutarsa uçuş bırakılır. */
 function FocusCamera() {
@@ -6472,6 +6543,7 @@ const Scene: React.FC<{ /** tuvalin içine çizilecek ek katmanlar (CadApp verir
         <RotateRefConfirmOnRightClick />
         <ExtrudeRefConfirmOnRightClick />
         <PanelGizmos shapes={shapes} />
+        <BuildBars />
         <DrawerWorkshopLayer />
         <DrawerFitLayer />
         {/* 2B çizim katmanı: çizim düzlemi, nesneler, önizleme, yakalama işareti (DraftView). */}

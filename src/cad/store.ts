@@ -1,4 +1,4 @@
-import { create, type StateCreator } from 'zustand';
+import { create, createStore, useStore, type StateCreator, type StoreApi, type UseBoundStore } from 'zustand';
 import { useTouch } from '../Input';
 import { useShallow } from 'zustand/react/shallow';
 import * as THREE from 'three';
@@ -1535,6 +1535,8 @@ export interface EngineBusy {
   title: string; detail: string; frac: number; fracTo: number; stepMs: number; step: number; steps: number;
   /** İşin başladığı an (Date.now) ve kalan süre tahmini (ms; bilinmiyorsa null). */
   startedAt: number; etaMs: number | null;
+  /** Şu an üretilen gövdeler: ilerleme dolabın ÜSTÜNDE de görünür (Scene.BuildBars). */
+  bodies?: string[];
 }
 /** Motor oturumu sürüyor mu (tepkisiz bayrak — her karede okunur; zincirleme üretimleri kapsar). */
 export const engineLoad = { active: false };
@@ -1568,13 +1570,26 @@ export function sceneRestCheck(ms = 0): void {
    (fare / klavye / tekerlek, store değişimi, React güncellemesi, kamera) ve değişimden sonra kısa bir kuyrukta çizilir. Sürekli kare isteyen
    canlı animasyonlar (nabız, ok salınımı, yankı) `useLiveFrames` ile kayıt olur; panel giriş animasyonu `entryGate` sayaçlarıyla. */
 /** Son karelerin zaman damgaları (ms, halka) — Ui.FpsMeter okur. */
-export const frameStats = { t: new Float64Array(240), i: 0, dpr: 1, geo: 0, tex: 0 };
+export const frameStats = {
+  t: new Float64Array(240), i: 0, dpr: 1, geo: 0, tex: 0,
+  /** art arda çizilen karelerin aralığı (ms, yumuşatılmış; motor çalışmıyorken ölçülür) */ ema: 16,
+  /** aynı ölçü, yalnız panel giriş animasyonu oynarken · ondan çıkan karar (bkz. slowDevice) */ anim: 16, slow: false,
+};
+/** YAVAŞ CİHAZ (tablet, zayıf ekran kartı): paneller yerine otururken kareler 38 ms'den (≈ 26 kare/sn) uzun sürüyor (22 ms'nin altına inince
+ *  kalkar). Ölçüyle anlaşılır, cihazın adına bakılmaz; hızlı cihazda hiçbir şeyi değiştirmez. Yavaş cihazda giriş animasyonu kısa oynar
+ *  (Scene.entryPace) ve oynarken gölge haritası yenilenmez (Ui.FrameDriver). Ayrıca her cihazda: animasyon saati gerçek süreyi izler
+ *  (Scene.entryClockStep), hareket öğrenilmiş çözünürlükle çizilir (Ui.FrameDriver), motor kareler arasında karenin maliyetine göre çalışır
+ *  (PanelEngine.paintGap). */
+export const slowDevice = (): boolean => frameStats.slow;
 /** Tuval başına canlı animasyon sayısı (anahtar: o tuvalin çizicisi). */
 export const liveFrames = new WeakMap<object, number>();
 /** Kare sürücülerinin "kısa süre çiz" çağrıları (tuval başına bir). */
 export const frameKicks = new Set<(ms: number) => void>();
 /** Sahneyi kısa bir süre (varsayılan ~1 sn) sürekli çizdirir: store dışı, kendiliğinden ilerleyen değişimler için (doku yüklendi, kamera uçuşu…). */
 export function kickFrames(ms = 900): void { for (const k of frameKicks) k(ms); }
+/** ÜRETİM SIRASINDA KAMERA (Scene kurar, PanelEngine çağırır): motor çalışırken giriş kilitlidir (araçlar sahneyi değiştirmesin) ama bakış
+ *  serbesttir — sürükleme döndürür, tekerlek / iki parmak yakınlaştırır. Depoya dokunmaz. `dx`, `dy` piksel; `zoom` > 0 yaklaşır. */
+export const camNav: { orbit: ((dx: number, dy: number) => void) | null; zoom: ((dir: number) => void) | null; canvas: HTMLElement | null } = { orbit: null, zoom: null, canvas: null };
 /** Ana tuvalin o anki görüntüsü (Ui.FrameDriver kurar): çizim tamponu korunmadığından (preserveDrawingBuffer: false) önce bir kez çizilir. */
 export const canvasSnapshot: { fn: ((type: string, quality?: number) => string) | null } = { fn: null };
 /** Render kipinin konturuna giren GERÇEK kenar çizgisi (Line2 `userData`; RenderMode.syncEdgeLines): panel kenarı, duvar hattı. */
@@ -1819,7 +1834,7 @@ const followBody = (init: StateCreator<AppState>): StateCreator<AppState> => (se
   return init(put as typeof set, get, api);
 };
 
-export const useAppStore = create<AppState>(followBody((set, get) => ({
+const appApi = createStore<AppState>(followBody((set, get) => ({
   shapes: [],
   addShape: (shape) => set((s) => ({ shapes: [...s.shapes, shape] })),
 
@@ -2195,6 +2210,36 @@ export const useAppStore = create<AppState>(followBody((set, get) => ({
     requestRebuild(shapeId);
   },
 })));
+/* ───── ARAYÜZ KAPISI (27 Ara 2026 — düşük özellikli cihaz) ─────
+   Motor bir dolabı üretirken depoya panel başına, geçiş başına yazar (sonraki panel güncel ayak izini depodan okur). Eskiden HER yazım bütün
+   arayüzü (parça listesi, kartlar, sahne bileşenleri) yeniden çizdiriyordu: ara geçişlerin hemen değişecek geometrisi için kenar çizgileri
+   çıkarılıyor, ekran kartına yükleniyor, liste baştan kuruluyordu — ölçümde bir işlemin CPU süresinin %25–40'ı. Kapı kapalıyken (`held`) depo
+   yine anında yazılır ve `getState()` hep güncel durumu verir (motorun ve servislerin okuduğu değişmez; `useAppStore.subscribe` dinleyicileri de
+   eskisi gibi anında çağrılır); yalnız REACT BİLEŞENLERİNE haber toplu gider: motor tarayıcıya kare verdiğinde ve iş bitince (`flush`).
+   Ana iş parçacığı boş kalırsa (motor işçiyi bekliyor) en geç 250 ms'de bir yine de haber verilir. */
+const _uiListeners = new Set<() => void>();
+const uiNotify = (): void => { uiGate.dirty = false; for (const l of [..._uiListeners]) l(); };
+let _uiLate: ReturnType<typeof setTimeout> | 0 = 0;
+export const uiGate = {
+  /** kapıyı tutan iş sayısı (0 = açık: her değişim anında bildirilir) */ held: 0,
+  /** bildirilmemiş değişim var */ dirty: false,
+  hold(): void { uiGate.held++; },
+  release(): void { if (uiGate.held > 0 && --uiGate.held === 0) uiGate.flush(); },
+  /** Bekleyen değişimi arayüze bildirir (değişim yoksa hiçbir şey yapmaz). */
+  flush(): void { if (_uiLate) { clearTimeout(_uiLate); _uiLate = 0; } if (uiGate.dirty) uiNotify(); },
+};
+appApi.subscribe(() => {
+  if (uiGate.held <= 0) { uiNotify(); return; }
+  uiGate.dirty = true;
+  if (!_uiLate) _uiLate = setTimeout(() => { _uiLate = 0; if (uiGate.dirty) uiNotify(); }, 250);
+});
+/** Bileşenlerin abone olduğu yüz: durum ve yazım asıl deponun, abonelik kapıdan geçer. */
+const uiApi: StoreApi<AppState> = {
+  ...appApi,
+  subscribe: (listener => { const l = listener as unknown as () => void; _uiListeners.add(l); return () => { _uiListeners.delete(l); }; }) as StoreApi<AppState>['subscribe'],
+};
+export const useAppStore: UseBoundStore<StoreApi<AppState>> = Object.assign(
+  ((selector?: (s: AppState) => unknown) => useStore(uiApi, selector as (s: AppState) => unknown)) as UseBoundStore<StoreApi<AppState>>, appApi);
 
 /** Yalnız istenen alanlara abone olur (shallow); tüm store'a abonelik her değişiklikte yeniden çizdirir. */
 export function useStoreFields<K extends keyof AppState>(...keys: K[]): Pick<AppState, K> {
