@@ -1217,9 +1217,25 @@ export function createBackGroupFromPick(
 export function confirmBackPick(shapeId: string, pick: BackPick | undefined): void {
   const st = useAppStore.getState();
   if (!pick) return;
-  createBackGroupFromPick(shapeId, pick, st.backPickPlacement, st.placementName);
+  if (pick.sloped) st.addVirtualFace(slopedBackVf(pick.sloped, st.placementName));
+  else createBackGroupFromPick(shapeId, pick, st.backPickPlacement, st.placementName);
   st.setBackPickMode(false);
 }
+
+/* EĞİMLİ ARKA YÜZ (Goker, 27 Ara 2026: "x ile işaretli yere arkalık yerleştiremiyorum … açılı arkalık da panel de yerleşmiyor o arkadaki eğimli yere").
+   Arkalık GRUBU eksene hizalı düzlemde çözülür: levhası, kanal / baskı / sıra kutuları hep o eksenin dikdörtgenidir. Gövdenin arka yüzü eğimliyse
+   levha o düzlemde durmaz — dik kurulup gövdeyle kesişince tepede bir şerit kalıyor, çakmada gövdenin arkasında boşlukta duruyordu.
+   Eğimli arka yüzde arkalık, YÜZÜN KENDİ DÜZLEMİNDE çözülen ince paneldir (`VF.slopedBack`): bölgesi gövde paneli gibi çözülür (önce gelen
+   paneller arasına oturur, sıra kuralı aynı; motor onu eğik yüz paneli olarak gövdeye ve komşularına göre keser), kalınlığı arkalık kalınlığıdır,
+   tipi 'back'. Sonradan konan raf / dikme onun ön yüzünde biter (PanelGroupService › eğik panel yarım-uzayı).
+   SINIR: bu panelde arkalık grubunun ayarları (kanallı / çakma, kanal payları, bölme, askı) yoktur — onlar eksene hizalı levhaya bağlıdır. */
+export const slopedBackVf = (vf: VirtualFace, name?: string, thickness = BACK_THICKNESS, quick = false): VirtualFace => ({
+  ...vf, description: name?.trim() || 'Back', panelType: 'back', doorBound: false, backBound: false,
+  slopedBack: { thickness: Math.max(1, thickness), ...(quick ? { quick: true } : {}) },
+});
+/** Eğimli arka yüz adayını Scene çözer (yüz seçimi önizlemesiyle aynı bölge çözümü: Scene.buildFacePreview) ve buraya kaydeder — hızlı gövde de
+ *  aynı adayı kullanır (PanelGroupService Scene'i içe aktaramaz). `o`, `d`: gövde-yerel ışın. */
+export const slopedBackTool: { pick: ((shape: Shape, o: Vec3, d: Vec3, shapes?: Shape[], only?: boolean) => BackPick | null) | null } = { pick: null };
 
 /** Çözümü üye VF'lere yazar + tam rebuild. preview: yalnız grup (ağaç) store'a yazılır, VF ve rebuild yok. */
 async function writeBackGroup(group: BackGroup, patch: Partial<BackGroup>, preview = false): Promise<void> {

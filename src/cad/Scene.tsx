@@ -11,7 +11,7 @@ import { useThree, useFrame, Canvas, type ThreeElements, type ThreeEvent } from 
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { RefreshCw, MoveVertical, Move, PenLine, Trash2, ArrowLeftRight, Aperture, Eye, Box } from 'lucide-react';
 import {
-  type DoorGroup, type EngineBusy, camNav, engineLoad, entryGate, frameStats, slowDevice, sceneSwap, onSceneRest, onEngineIdle, sceneRestCheck, useAppStore, shapeById, useStoreFields, ViewMode, type VirtualFace, childPanelsOf, vfOfPanel, type CavityPick,
+  type BackPick, type DoorGroup, type EngineBusy, camNav, engineLoad, entryGate, frameStats, slowDevice, sceneSwap, onSceneRest, onEngineIdle, sceneRestCheck, useAppStore, shapeById, useStoreFields, ViewMode, type VirtualFace, childPanelsOf, vfOfPanel, type CavityPick,
   type XformDelta, applyXformDelta, hostedDrawerShapeIds, rigidXformMap, Tool, type Shape, CameraType, type SceneToolStatus, type GuideKey, type PanelGroup, type DrawerRail, type RailSize,
   sidebarNavBack, useLeftInset, leftInsetNow, leftVisualInset, RT_EDGE, leaveFocus, moduleIds, focusBlurred, focusSoloed, rnd, useChrome, SIDE_TAB_W,
 } from './store';
@@ -23,7 +23,7 @@ import {
   localBboxOf, type Vec3, edgePointsOf, planeCornerShift, planeNeighbourNormal, planeSpanOf, type FaceData, type CoplanarFaceGroup, createFaceHighlightGeometry,
   flatGroupOfFace, getShapeMatrix, REF_COLORS, confirmRefFaceExtrude, getFacesAndGroups, computeFaceComponentContour, panelInnerBigFace, panelBehindStackPlane,
   computeFreeRegionLocal, genId, createFaceDescriptor, getFacePlaneAxes, earClipTriangulate, pointInTriangle3D, findPanelCoveringPoint,
-  groupIndexOfFace, panelHasRotation, matchCurvedFaceGroup, type AxisLetter, type AxisDir,
+  groupIndexOfFace, panelHasRotation, matchCurvedFaceGroup, isFlatNormal, curvedFacePart, closestPointOnFaces, slabFrameOf, type SlabFrame, panelThickness, type AxisLetter, type AxisDir,
   axisDirToVec, uniqueMeshPoints, confirmPanelMoveRef, confirmPanelRotateRef, axisIndexOf, round1,
   swingPoints, footprintGeometry, outlineGeometry, isPostSketchFace, dominantAxisLabel, executeFaceExtrude, mapAxisToVfLocal, angleToTouchPlane, executePanelMove,
   executePanelMoveFixed, executePanelRotate, FACE_KINDS, FACE_KIND_LABEL, FACE_ROLES, FACE_ROLE_LABEL, type FaceKind, type FaceRole, faceRoleText,
@@ -38,10 +38,10 @@ import {
 import { CABINET_LAYERS, LAYER_DEFAULT_COLOR, type LegAssemblyPart, type LegTone, accessoryGeometryNow, legAssembly, legKindOf, legRepParts, onAccessoryGeometry } from './AccessoryService';
 import {
   boxCenter, executeCavityExtrudeAt, executeCavityExtrudeToReference, groupBoundsPanelPredicate, isInteriorPanel, repickObstacles, collectObstacles,
-  gridForObstacles, boxesSurface, rayCavityCandidates, GROUP_PANEL_THICKNESS, confirmVolumePick,
+  gridForObstacles, boxesSurface, rayCavityCandidates, GROUP_PANEL_THICKNESS, confirmVolumePick, makeInsideMeshTest,
 } from './PanelGroupService';
 import {
-  vfBackBound, isBackPanel, splitBackAtPanel, backPreviewStamp, backPickObstacle, collectBackCuts, BACK_THICKNESS, confirmBackPick, backSlabPolygon,
+  vfBackBound, isBackPanel, splitBackAtPanel, backPreviewStamp, slopedBackTool, backPickObstacle, collectBackCuts, BACK_THICKNESS, confirmBackPick, backSlabPolygon,
   BACK_GAP, backPickRect, rayBackEntry, backCandidatesAt, backStackAt,
 } from './BackService';
 import { panelStampsRegions, panelStepRotation } from './PanelEngine';
@@ -1174,27 +1174,46 @@ export function buildFacePreview(
   return { geo, edgeGeo, virtualFace };
 }
 
-/** Eğri yüz adayı: vurgu yüzün tamamı; VF `curved`. Panel yüzün içe kalınlaştırılmışı; bölge çözülmez, katı düzeyinde sıraya göre kesişir. */
+/** Eğri yüzü bölebilen kardeşler: düz levhalar (dikme / raf / gövde paneli). Kapak, arkalık ve eğri panel bölmez. */
+const curvedFaceSplitters = (panels: Shape[]): SlabFrame[] =>
+  panels.filter(p => !isDoorPanel(p) && !isBackPanel(p)).map(slabFrameOf).filter((f): f is SlabFrame => !!f);
+/** Eğri yüz adayı: vurgu yüzün TIKLANAN parçası (yüzü boydan boya kesen kardeş levhalar onu böler — Geometry.curvedFacePart; kesen yoksa tamamı);
+ *  VF `curved`, merkezi = tık (motor kesimlerden sonra o noktadaki parçayı tutar). Panel yüzün içe kalınlaştırılmışı; bölge çözülmez, katı
+ *  düzeyinde sıraya göre kesişir. */
 export function buildCurvedFacePreview(
   clickWorld: THREE.Vector3, group: CoplanarFaceGroup, faces: FaceData[], worldToLocal: THREE.Matrix4, shapeId: string, geometry?: THREE.BufferGeometry,
+  childPanels: Shape[] = [],
 ): PendingPreview | null {
   const clickLocal = clickWorld.clone().applyMatrix4(worldToLocal);
   const nrm = group.normal.clone().normalize();
   const contour = computeFaceComponentContour(faces, group.faceIndices, clickLocal, nrm);
   if (!contour) return null;
-  const epos: number[] = [];
-  for (const e of contour.boundary) epos.push(e.a.x, e.a.y, e.a.z, e.b.x, e.b.y, e.b.z);
-  const edgeGeo = new THREE.BufferGeometry();
-  edgeGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(epos), 3));
-  const seed = faces[contour.seedFi].center;
+  // Çıpa yüzeyde: tık (üçgen merkezi değil — silindir ağında üçgen yüzü boydan boya geçer, merkezi tıkın yerini söylemez).
+  const anchor = closestPointOnFaces(faces, contour.comp, clickLocal) ?? faces[contour.seedFi].center;
+  const slabs = curvedFaceSplitters(childPanels);
+  const part = slabs.length ? curvedFacePart(faces, contour.comp, anchor, slabs) : null;
+  let geo: THREE.BufferGeometry, edgeGeo: THREE.BufferGeometry;
+  if (part?.split && part.soup.length >= 9) {
+    geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(part.soup, 3));
+    geo.computeVertexNormals();
+    edgeGeo = new THREE.BufferGeometry();
+    edgeGeo.setAttribute('position', new THREE.BufferAttribute(part.edges, 3));
+  } else {
+    const epos: number[] = [];
+    for (const e of contour.boundary) epos.push(e.a.x, e.a.y, e.a.z, e.b.x, e.b.y, e.b.z);
+    edgeGeo = new THREE.BufferGeometry();
+    edgeGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(epos), 3));
+    geo = createFaceHighlightGeometry(faces, contour.comp);
+  }
   const virtualFace: VirtualFace = {
     id: genId('vf'), shapeId, curved: true,
-    normal: [nrm.x, nrm.y, nrm.z], center: [seed.x, seed.y, seed.z],
+    normal: [nrm.x, nrm.y, nrm.z], center: [anchor.x, anchor.y, anchor.z],
     vertices: contour.corners.map(c => [c.x, c.y, c.z] as [number, number, number]),
     description: '', hasPanel: false, parentFaceShape: true, touchingSiblingIds: [], sideRelations: {},
-    faceGroupDescriptor: geometry ? createFaceDescriptor(faces[contour.seedFi], geometry) : undefined,
+    faceGroupDescriptor: geometry ? createFaceDescriptor({ ...faces[contour.seedFi], center: anchor }, geometry) : undefined,
   };
-  return { geo: createFaceHighlightGeometry(faces, contour.comp), edgeGeo, virtualFace };
+  return { geo, edgeGeo, virtualFace };
 }
 
 const RAYCAST_COLORS = {
@@ -1497,11 +1516,18 @@ export const FaceRaycastOverlay: React.FC<{ shape: any; allShapes?: any[] }> = (
     // EĞRİ YÜZ (radüs): yüzün tamamı tek adaydır; o yüzde zaten eğri panel varsa satırı seçilir.
     const hovered = faceGroups[hoveredGroupIndex];
     if (hovered.isCurved) {
-      const own = shapeVirtualFaces.find(vf => vf.curved
-        && matchCurvedFaceGroup(new THREE.Vector3(...vf.center), new THREE.Vector3(...vf.normal).normalize(), faces, faceGroups)?.group === hovered);
+      // Yüz kardeş levhalarla bölünmüşse (dikmenin iki yanı) her parça ayrı paneldir: satır yalnız tık o panelin ÜZERİNDEYSE seçilir.
+      const fi = e.faceIndex ?? -1, inward = (faces[fi]?.normal ?? hovered.normal).clone().normalize().multiplyScalar(-1);
+      const own = shapeVirtualFaces.find(vf => {
+        if (!vf.curved || matchCurvedFaceGroup(new THREE.Vector3(...vf.center), new THREE.Vector3(...vf.normal).normalize(), faces, faceGroups)?.group !== hovered) return false;
+        const pnl = childPanels.find(p => p.parameters?.virtualFaceId === vf.id);
+        if (!pnl?.geometry) return true;   // paneli henüz kurulmadı: yüz dolu sayılır
+        const q = clickLocal.clone().addScaledVector(inward, Math.min(panelThickness(pnl) / 2, 6));
+        return makeInsideMeshTest(pnl.geometry)([q.x, q.y, q.z]);
+      });
       if (own) { setSelectedPanelRow(`vf-${own.id}`, shape.id); return; }
       lastClickRef.current = { point: clickLocal, groupIndex: hoveredGroupIndex, cycleIndex: 0 };
-      setPending(buildCurvedFacePreview(clickPoint, hovered, faces, worldToLocal, shape.id, effGeometry));
+      setPending(buildCurvedFacePreview(clickPoint, hovered, faces, worldToLocal, shape.id, effGeometry, childPanels));
       return;
     }
     const isSameSpot = lastClickRef.current && lastClickRef.current.point.distanceTo(clickLocal) < 5;
@@ -1915,6 +1941,47 @@ export const DoorPickOverlay: React.FC<{ shape: any }> = ({ shape }) => {
   );
 };
 
+/** Gövdenin EĞİMLİ arka yüzleri (rolü rear, normali eksene hizalı değil) — arkalık orada yüzün kendi panelidir (BackService › EĞİMLİ ARKA YÜZ). */
+const slopedRearFaces = (shape: Shape) => bodyFaces(shape).filter(f => f.role === 'rear' && !isFlatNormal(new THREE.Vector3(...f.normal), 0.999 - Number.EPSILON));
+/** Eğimli arka yüz adayı: ışının yüz düzlemini kestiği nokta (yüzün dışındaysa yüzdeki en yakın nokta) tohum olur; bölge gövde paneli gibi
+ *  çözülür (kardeşler damgalar, yeni panel sırada en sonda). `only`: gövdede düz arka yüz yoksa ışın yüzü ıskalasa da aday verilir. */
+function slopedBackPick(shape: Shape, o: Vec3, d: Vec3, shapes: Shape[] = useAppStore.getState().shapes, only = true): BackPick | null {
+  const rears = slopedRearFaces(shape);
+  if (!rears.length || !shape?.geometry) return null;
+  const { faces, groups } = getFacesAndGroups(shape.geometry), O = new THREE.Vector3(...o), D = new THREE.Vector3(...d).normalize();
+  let best: { gi: number; p: THREE.Vector3; t: number; inside: boolean } | null = null;
+  for (const f of rears) {
+    const g = groups[f.gi]; if (!g) continue;
+    const n = g.normal.clone().normalize(), den = n.dot(D);
+    if (Math.abs(den) < 1e-6) continue;
+    const t = g.center.clone().sub(O).dot(n) / den;
+    if (!(t > 0)) continue;
+    const hit = O.clone().addScaledVector(D, t);
+    const inside = g.faceIndices.some(fi => { const v = faces[fi]?.vertices; return !!v && pointInTriangle3D(hit, v[0], v[1], v[2]); });
+    if (!inside && !only) continue;
+    if (!best || (inside && !best.inside) || (inside === best.inside && t < best.t)) best = { gi: f.gi, p: inside ? hit : closestPointOnFaces(faces, g.faceIndices, hit) ?? hit, t, inside };
+  }
+  if (!best) return null;
+  const toWorld = getShapeMatrix(shape), kids = childPanelsOf(shape.id, shapes), body = kids.filter(p => !isDoorPanel(p) && !isBackPanel(p));
+  // Nokta zaten bir panelin (konmuş eğimli arkalık / o yüzdeki gövde paneli) altındaysa aday yok — üst üste ikinci arkalık kurulmaz.
+  const pW = best.p.clone().applyMatrix4(toWorld);
+  if (findPanelCoveringPoint(pW, body, groups[best.gi].normal.clone().normalize().transformDirection(toWorld), pW)) return null;
+  const siblings = [...body, ...kids.filter(isBackPanel).map(backPreviewStamp).filter((x): x is NonNullable<typeof x> => !!x)];
+  const pv = buildFacePreview(pW, groups[best.gi], faces, toWorld.clone().invert(), shape.id, shape.geometry, siblings);
+  if (!pv) return null;
+  pv.geo.dispose(); pv.edgeGeo.dispose();
+  const vf = pv.virtualFace, n = vf.normal, axis = ([0, 1, 2] as const).reduce<0 | 1 | 2>((m, k) => (Math.abs(n[k]) > Math.abs(n[m]) ? k : m), 0), side = (n[axis] >= 0 ? 1 : -1) as 1 | -1;
+  const [u, v] = ([0, 1, 2] as const).filter(k => k !== axis), us = vf.vertices.map(q => q[u]), vs = vf.vertices.map(q => q[v]);
+  const rect = { u0: Math.min(...us), u1: Math.max(...us), v0: Math.min(...vs), v1: Math.max(...vs), front: Math.min(...vf.vertices.map(q => q[axis] * side)) * side };
+  const key = `sloped:${best.gi}:${vf.vertices.map(q => q.map(x => Math.round(x)).join(',')).join(';')}`;
+  return {
+    key, axis, side, sloped: vf, bounds: { uMin: { body: true }, uMax: { body: true }, vMin: { body: true }, vMax: { body: true } }, inner: rect, outer: rect,
+    area: (rect.u1 - rect.u0) * (rect.v1 - rect.v0), depth: { body: true }, depthIndex: 0, depthCount: 1, boundPanelCount: 0, at: [best.p.getComponent(u), best.p.getComponent(v)],
+  };
+}
+
+slopedBackTool.pick = slopedBackPick;
+
 // ARKALIK SEÇME (BackService): kapak akışıyla aynı — tıklama gövdenin ARKA yüzüne taşınır (rayBackEntry).
 export const BackPickOverlay: React.FC<{ shape: any }> = ({ shape }) => {
   const s = useStoreFields('backPickMode', 'backPickCandidates', 'backPickIndex', 'setBackPick', 'backPickPlacement', 'shapes', 'virtualFaces');
@@ -1923,15 +1990,20 @@ export const BackPickOverlay: React.FC<{ shape: any }> = ({ shape }) => {
   return (
     <SlabPickOverlay shape={shape} active={backPickMode} candidates={s.backPickCandidates} index={s.backPickIndex} setPick={s.setBackPick}
       thickness={BACK_THICKNESS} deps={[placement, cuts]} confirm={c => confirmBackPick(shape.id, c)}
-      refineOf={(c, poly) => ({
+      refineOf={(c, poly) => (c.sloped ? null : {
         key: `back|${shape.geometry?.uuid}|${placement}|${panelsStamp(shape.id, shapes)}`,
         build: async () => (await import('./PanelEngine')).refinedSlabSurface(shape, 'back', poly, BACK_THICKNESS, c.axis, c.side, 0),
       })}
-      slabOf={c => backSlabPolygon(
-        { axis: c.axis, side: c.side, placement, thickness: BACK_THICKNESS, gap: BACK_GAP, anchor: c.at }, backPickRect(c, placement), cuts)}
+      slabOf={c => (c.sloped ? { normal: c.sloped.normal, vertices: c.sloped.vertices } : backSlabPolygon(
+        { axis: c.axis, side: c.side, placement, thickness: BACK_THICKNESS, gap: BACK_GAP, anchor: c.at }, backPickRect(c, placement), cuts))}
       candidatesAt={(o, d, body) => {
-        // Tıklama REAR rolündeki yüze taşınır (Parameters › Faces); L gövdede iki rear yüz → hangisine tıklandıysa o
-        const entry = rayBackEntry(o, d, body, bodyFacesByRole(shape, 'rear'));
+        // Tıklama REAR rolündeki yüze taşınır (Parameters › Faces); L gövdede iki rear yüz → hangisine tıklandıysa o.
+        // EĞİMLİ arka yüz: arkalık o yüzün kendi düzleminde çözülür (dik levha eğimli yüzde durmaz). Düz arka yüz de varsa ışının vurduğu kazanır.
+        const flat = bodyFacesByRole(shape, 'rear').filter(f => isFlatNormal(new THREE.Vector3(...f.normal), 0.999 - Number.EPSILON));
+        const sloped = slopedBackPick(shape, o, d, shapes, !flat.length);
+        if (sloped) return [sloped];
+        if (!flat.length && slopedRearFaces(shape).length) return [];
+        const entry = rayBackEntry(o, d, body, flat);
         return entry ? backCandidatesAt(shape, entry.axis, entry.side, entry.point, shapes, virtualFaces, entry.bounds) : [];
       }} />
   );

@@ -14,7 +14,7 @@ import {
   BAY_DEFAULTS, bayLast, sceneCaches,
 } from './store';
 import {
-  backObstacleFor, backMemberCutFor, isBackPanel, backPreviewStamp, backCandidatesAt, BACK_AXIS, BACK_SIDE, createBackGroupFromPick, setBackDefaults, setBackEdgeCover, makeBackLeaf,
+  backObstacleFor, backMemberCutFor, isBackPanel, backPreviewStamp, backCandidatesAt, BACK_AXIS, BACK_SIDE, createBackGroupFromPick, slopedBackVf, slopedBackTool, setBackDefaults, setBackEdgeCover, makeBackLeaf,
   deleteBackGroupWithMembers,
 } from './BackService';
 import { doorJointForBond, moveDoorJointTo, isDoorPanel } from './DoorService';
@@ -1068,6 +1068,10 @@ function clipSectionByPlanes(poly: Pt2[], axis: number, a0: number, a1: number, 
     if (Math.abs(nu) < 1e-9 && Math.abs(nv) < 1e-9) continue;
     const r0 = pl.d - ns * a0, r1 = pl.d - ns * a1;
     const rhs = pl.bevel ? Math.min(r0, r1) : Math.max(r0, r1);
+    // Eğik panel yalnız BULUNDUĞU yerde sınırlar: düzlemin atacağı kısmın hiçbir köşesi panelin kapsamında değilse düzlem uygulanmaz. Yoksa
+    // alçak bir eğik panelin (eğimli arkadaki arka baza) UZATILMIŞ düzlemi üstündeki dikmeyi boydan boya kesiyor, dikme arkaya 60 mm kala bitiyordu.
+    const gone = clipPoly2D(out, -nu, -nv, -rhs), mid = (a0 + a1) / 2;
+    if (gone.length < 3 || !gone.some(q => { const p: Vec3 = [0, 0, 0]; p[ua] = q.x; p[va] = q.y; p[axis] = mid; return inPlaneRange(pl, p); })) continue;
     out = clipPoly2D(out, nu, nv, rhs);
     if (out.length < 3) return out;
   }
@@ -3694,6 +3698,32 @@ async function applyQuickBodyInner(shapeId: string, cfg: QuickBodyConfig, opts: 
   const depthInit = (refVf: VirtualFace | undefined, fallback?: BackGroup['depthRef']): Pick<BackGroup, 'depthRef' | 'depthRefLive'> =>
     (refVf ? { depthRef: { vfId: refVf.id }, depthRefLive: true } : { depthRef: fallback, depthRefLive: false });
   let live = quickBackGroupsOf(body.id);
+  // EĞİMLİ ARKA YÜZ (BackService › EĞİMLİ ARKA YÜZ): arkalık orada grup değil, yüzün kendi düzleminde çözülen ince paneldir (VF.slopedBack). Hızlı
+  // gövdenin kurduğu (`quick`) yerinde kalır: ayar kapandıysa silinir, kalınlık değiştiyse güncellenir, yoksa kurulur (kertik eşitlemesi kurmaz).
+  const slopedRears = bodyFaces(body).filter(f => f.role === 'rear' && !isFlatNormal(new THREE.Vector3(...f.normal), 0.999 - Number.EPSILON));
+  const slopedQuickBack = (): boolean => {
+    const st = useAppStore.getState(), mine = st.virtualFaces.filter(f => f.shapeId === body.id && f.slopedBack?.quick);
+    if (!b.enabled || !slopedRears.length) { if (mine.length) removeMemberVfs(mine.map(f => f.id)); return false; }
+    const th = Math.max(1, b.thickness);
+    if (mine.length) {
+      for (const f of mine) if (f.slopedBack!.thickness !== th) { st.updateVirtualFace(f.id, { slopedBack: { ...f.slopedBack!, thickness: th } }); setMemberPanelThickness([f.id], th); }
+      return true;
+    }
+    if (opts.keepParts) return false;
+    const fresh = shapeById(body.id); if (!fresh) return false;
+    let made = false;
+    for (const f of slopedRears) {
+      // Yüzün dışından, merkezine dik bakan ışın.
+      const pick = slopedBackTool.pick?.(fresh, f.center.map((c, k) => c + f.normal[k] * 1000) as Vec3, f.normal.map(c => -c) as Vec3);
+      if (pick?.sloped) { useAppStore.getState().addVirtualFace(slopedBackVf(pick.sloped, 'Back', th, true)); made = true; }
+      else warnings.push('Back: no free area on the sloped rear face.');
+    }
+    return made;
+  };
+  if (slopedQuickBack()) backCreated = true;
+  // Arka yüzün TAMAMI eğimliyse eski sürümün oraya kurduğu dik arkalık grubu (gövdeyle kesişince tepede şerit kalan) kaldırılır.
+  const flatRear = (f: { axis: number; normal: Vec3 }) => f.axis !== 1 && isFlatNormal(new THREE.Vector3(...f.normal), 0.999 - Number.EPSILON);
+  if (slopedRears.length && live.length && !opts.keepParts && !roleFaces('rear').some(flatRear)) { for (const g of live) deleteBackGroupWithMembers(g.id); live = []; }
   // ÇAKMA ARKALIĞIN YAN BOŞLUĞU: yan panele binme = panel kalınlığı − boşluk (arkalık düzleminde u ekseni = dolabın eni). 0 → binme yazılmaz (tam örter).
   const sideGapOf = (c: QuickBodyConfig | null) => (c?.back.placement === 'outer' ? Math.max(0, c.back.sideGap ?? 0) : 0);
   const sideGap = sideGapOf(cfg), sideCover = Math.max(0, cfg.thickness - sideGap);
@@ -3744,10 +3774,11 @@ async function applyQuickBodyInner(shapeId: string, cfg: QuickBodyConfig, opts: 
   } else {
     const fresh = shapeById(body.id); if (!fresh) return { panelCount: newVfs.length, backCreated, cyclic, warnings };
     const cy = (y0 + lift + t + (y1 - t)) / 2;
-    const rears = roleFaces('rear').filter(f => f.axis !== 1);
+    // Eğimli arka yüz buraya girmez: orada arkalık yüzün kendi panelidir (aşağıda `slopedQuickBack`); dik levha eğimli yüzde durmaz.
+    const rears = roleFaces('rear').filter(flatRear);
     const targets = rears.length ? rears.map(f => ({ axis: f.axis, side: f.side, click: [f.center[0], cy, f.center[2]] as Vec3, box: f.bounds as CavityBox | undefined }))
       : noRoles ? [{ axis: BACK_AXIS as 0 | 1 | 2, side: BACK_SIDE as 1 | -1, click: [(x0 + x1) / 2, cy, z0] as Vec3, box: undefined }] : [];
-    if (!targets.length) warnings.push('Back: no face with the Rear role.');
+    if (!targets.length && !slopedRears.length) warnings.push('Back: no face with the Rear role.');
     const seenKeys = new Set<string>();
     targets.forEach((tg, i) => {
       const picks = backCandidatesAt(fresh, tg.axis, tg.side, tg.click, undefined, undefined, tg.box);

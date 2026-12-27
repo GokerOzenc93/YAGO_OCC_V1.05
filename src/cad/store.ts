@@ -87,6 +87,9 @@ export interface VirtualFace {
   /** KERTİK PANELİ (NotchService): kolonu / kirişi dönen panel. `id` = mekândaki engel, `face` = boşluğun yüzü (eksen + yön). Engel taşınınca /
    *  seçenek değişince aynı VF yerinde güncellenir; rolü (Column side · Column front · Beam front · Beam horizontal) buradan gelir. */
   notch?: { id: string; face: 'x-' | 'x+' | 'y-' | 'y+' | 'z-' | 'z+' };
+  /** EĞİMLİ ARKA YÜZDEKİ ARKALIK (BackService › EĞİMLİ ARKA YÜZ): arkalık grubu değil, eğimli arka yüzün kendi düzleminde çözülen ince panel —
+   *  bölgesi gövde paneli gibi çözülür (sıra kuralı aynı), kalınlığı buradan. `quick` = hızlı gövdenin kurduğu (yeniden uygulamada yerinde kalır). */
+  slopedBack?: { thickness: number; quick?: boolean };
   /** Baza ayağı seti yer tutucusu: paneli yok; sıradaki yeri basan / basılan ilişkisini belirler. */
   plinthId?: string;
   /** AYAĞIN ÜSTÜ: `stackDepth` her regen'de setin üst yüzünden yeniden okunur (set yükselince panel onunla gider). */
@@ -332,6 +335,8 @@ export interface BackPick {
   boundPanelCount: number;
   /** Tıklanan nokta (u,v): açılı sınır panelinde arkalığın hangi tarafta kalacağını belirler. */
   at?: [number, number];
+  /** EĞİMLİ arka yüz adayı: yüzün kendi düzleminde çözülmüş bölge (grup kurulmaz — VF.slopedBack paneli yerleşir). */
+  sloped?: VirtualFace;
 }
 export interface BackGroup {
   id: string; shapeId: string;

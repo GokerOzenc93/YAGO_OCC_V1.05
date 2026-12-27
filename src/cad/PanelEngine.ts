@@ -13,7 +13,7 @@ import {
   footprintGeometry, panelBehindStackPlane, largestFaceNormal, panelHasRotation, panelInnerBigFace, panelIsTiltedSlab, toUV,
 } from './Geometry';
 import {
-  type BrepTriInfo, type CoplanarFaceGroup, type FaceData, type Vec3, initReplicad, isShapedBody, matchCurvedFaceGroup, overlapVolumeByCut, surfaceKeyOf,
+  type BrepTriInfo, type CoplanarFaceGroup, type FaceData, type Vec3, initReplicad, isShapedBody, matchCurvedFaceGroup, closestPointOnFaces, slabFrameOf, slabCrosses, SLAB_REACH, overlapVolumeByCut, surfaceKeyOf,
   angleToTouchPlane, assertBounds, axisDirToVec, axisIndexOf, boundsOverlapBox, convertReplicadToThreeGeometry,
   createPanelFromVirtualFace, createReplicadBox, createReplicadBoxAt, cutWithTools, deepCopyShape, dot3, errMsg, findFaceByDescriptor, genId,
   fromPlaneUV, getFacePlaneAxes, getFacesAndGroups, getShapeMatrix, halfSpaceSlab, isFlatNormal, localBboxOf, normDeg, panelThickness,
@@ -352,10 +352,15 @@ async function robustCutRaw(out: any, tool: any, toolGeo: THREE.BufferGeometry |
   // Kabul: hacim azalmış VE sonuç `out`un kutusunu aşmıyor (bozuk girdide Cut, aracın yüzlerini sonuca çöp olarak katabiliyor).
   // Pay 10 mm: OCC kutusu eğri yüzde sıkı değildir (kesilmiş silindirde ~1 mm taşar); çöp sonuç aracın tüm kutusu kadar taşar.
   const b0 = _overlapBox(out);
+  const spills = (b: ReturnType<typeof _overlapBox>) => !!b0 && !!b && [0, 1, 2].some(k => b.min[k] < b0.min[k] - 10 || b.max[k] > b0.max[k] + 10);
   const accept = (x: any): number => {
     try { assertBounds(x); } catch { return NaN; }
-    const b = _overlapBox(x);
-    if (b0 && b && [0, 1, 2].some(k => b.min[k] < b0.min[k] - 10 || b.max[k] > b0.max[k] + 10)) return NaN;
+    let b = _overlapBox(x);
+    // AĞSIZ katının OCC kutusu, B-spline / ötelenmiş yüzeyde küçük bir yamanın değil YÜZEYİN TAMAMININ kutusudur: eğimli arkaya dayanan bombe
+    // panelin uç yüzü böyledir → ondan kesilen dikmenin kutusu bombenin boyuna şişiyor, doğru kesim "çöp" sayılıp atılıyor, dikme bombenin
+    // içinde kalıyordu. Taşma görünürse katı ağlanır (birkaç ms) ve kutu ağdan yeniden okunur; gerçek çöp ağda da taşar.
+    if (spills(b)) { try { x.mesh({ tolerance: 0.5, angularTolerance: 30 }); b = _overlapBox(x); } catch { /* ağlanamadı → ilk kutu geçerli */ } }
+    if (spills(b)) return NaN;
     const v = volOf(measureVolume, x);
     return v > 1 && v < v0 - 1 ? v : NaN;
   };
@@ -1228,19 +1233,23 @@ async function curvedPanelSolid(
     }
   }
   /** Parçanın düz uç yüzlerinden, uzatılması gereken sınır kenarına oturanlar teğet yönde prizmalanıp parçaya eklenir. */
-  const extendEnds = async (piece: any): Promise<any> => {
+  const extendEnds = async (piece: any, /** düz OLMAYAN uç yüzler (ayrı geçiş: gönye kesimlerinden sonra) */ curvedEnds = false): Promise<any> => {
     if (!ends.length) return piece;
     let res = piece;
     for (const face of piece.faces as any[]) {
       try {
-        if (String(face.geomType) !== 'PLANE') continue;
+        // Düz uç yüz: kırık düzlemindedir. DÜZ OLMAYAN uç yüz: yay kenarı EĞİK komşuya (eğimli arka yüz) dayanınca oluşur (kenar eğik düzlemde,
+        // uç yüz o kenardan yüzey normalleriyle inen cetvelli yüzey) — iç yüzeyde komşuyla arada kama boşluk kalıyordu; o da uç yönünde uzatılır.
+        const planar = String(face.geomType) === 'PLANE';
+        if (planar === curvedEnds) continue;
         const nv = face.normalAt(), fn = new THREE.Vector3(nv.x, nv.y, nv.z).normalize();
         const cv = face.center, fc = new THREE.Vector3(cv.x, cv.y, cv.z);
         const bb = face.boundingBox.bounds as number[][];
         const box = new THREE.Box3(new THREE.Vector3(...bb[0]), new THREE.Vector3(...bb[1])).expandByScalar(1);
         let best: (typeof ends)[number] | null = null;
         for (const e of ends) {
-          if (Math.abs(fn.dot(e.o)) < 0.99 || Math.abs(e.mid.clone().sub(fc).dot(e.o)) > 0.5 || !box.containsPoint(e.mid)) continue;
+          if (!box.containsPoint(e.mid)) continue;
+          if (planar ? Math.abs(fn.dot(e.o)) < 0.99 || Math.abs(e.mid.clone().sub(fc).dot(e.o)) > 0.5 : Math.abs(fn.dot(e.o)) < 0.9 || !!e.limit) continue;
           if (!best || e.ext > best.ext) best = e;
         }
         if (!best) continue;
@@ -1282,6 +1291,8 @@ async function curvedPanelSolid(
       if (tool) { const cut = out.cut(tool); assertBounds(cut); out = cut; }
     } catch { /* gönye kesilemedi → uç sıraya göre kesilir */ }
   }
+  // Düz olmayan uçlar gönyeden SONRA uzatılır: B-spline yüzden çekilen prizma eklenmiş katıda gönye kesimi sessizce boş kalıyordu.
+  try { const grown = await extendEnds(out, true); assertBounds(grown); out = grown; } catch { /* uç uzatılamadı → kama boşluk kalır */ }
   out = await intersectWithBody(out, parent, false);
   bucket.set(cacheKey, out);
   return deepCopyShape(out);
@@ -1774,6 +1785,9 @@ async function fitRotatedPanel(
       out = half ? out.cut(half) : solidCut || isCurvedPanel(fresh) ? (await robustCut(out, fresh.replicadShape, fresh.geometry, `${panel.id} − ${fresh.id}`)).rp : out.cut(deepCopyShape(fresh.replicadShape));
     } catch { /* kardeş kesimi atlanır */ }
   }
+  // EĞRİ YÜZ PANELİ, BÖLÜNMÜŞ YÜZ: sırada önce gelen levha (dikme / raf / panel) yüzü boydan boya kestiyse katı parçalara ayrılmıştır — yalnız
+  // TIKLANAN parça paneldir (çıpa = VF.center; düz yüzdeki "tıklanan bölmede kal" kuralı). Öteki parçaya ayrı panel yerleştirilir.
+  if (bodyFitted && isCurvedPanel(panel)) { const c = vfOfPanel(panel)?.center; if (c) out = keepMainSolid(out, toVector3(c)); }
   return out;
 }
 
@@ -1869,6 +1883,17 @@ async function curvedSiblingTool(parent: Shape, panel: Shape, sib: Shape): Promi
   if (!(rn.max - rn.min > 0.5) || !(ru.max - ru.min > 0.5) || !(rv.max - rv.min > 0.5)) return null;
   const side = curvedJointSide(parent, vfP, vfB), E = panelThickness(panel) * 3;
   if (side > 0) rn.max += E; else if (side < 0) rn.min -= E;
+  // Yüzü GEÇEN kardeş (dikme / raf, bombeyi boydan boya keser): kutu düzlem içinde panelin kalınlığı kadar taşırılır → eğri panel kardeşin
+  // katmanında TAMAMEN kesilir, iki yanı ayrı parça olur (önizlemeyle aynı kural — Geometry.curvedFacePart). Taşırılmazsa kardeşin ulaşmadığı
+  // dar şerit (omuz panelinin yanındaki 18 mm) iki yanı köprüler, panel dikmenin içinden geçen tek parça kalırdı.
+  const slab = slabFrameOf(sib), geo = parent.geometry;
+  if (slab && geo) {
+    const { faces, groups } = getFacesAndGroups(geo), hit = matchCurvedFaceGroup(toVector3(vfP.center), vfNormal(vfP), faces, groups);
+    if (hit && slabCrosses(slab, hit.group.faceIndices.flatMap(fi => faces[fi]?.vertices ?? []))) {
+      const pad = panelThickness(panel) + SLAB_REACH;
+      ru.min -= pad; ru.max += pad; rv.min -= pad; rv.max += pad;
+    }
+  }
   // Kardeş gövde sınırına dayanıyorsa kutunun o yanı açılır (eş-düzlem yüzde Cut sessizce başarısız oluyordu) — yalnız eksene hizalı yönde.
   const bb = localBboxOf(parent.geometry);
   if (bb) for (const [w, r] of [[u, ru], [v, rv]] as const) {
@@ -2280,7 +2305,7 @@ async function createPendingPanels(): Promise<void> {
         const grp = vf.groupId ? st.panelGroups.find(g => g.id === vf.groupId) : undefined;
         const dgrp = vf.doorGroupId ? st.doorGroups.find(g => g.id === vf.doorGroupId) : undefined;
         const bgrp = vf.backGroupId ? st.backGroups.find(g => g.id === vf.backGroupId) : undefined;
-        const th = grp ? memberThicknessesOf(grp)[vf.groupIndex ?? grp.memberVfIds.indexOf(vf.id)] || grp.thickness : dgrp?.thickness ?? bgrp?.thickness ?? PANEL_THICKNESS;
+        const th = grp ? memberThicknessesOf(grp)[vf.groupIndex ?? grp.memberVfIds.indexOf(vf.id)] || grp.thickness : dgrp?.thickness ?? bgrp?.thickness ?? vf.slopedBack?.thickness ?? PANEL_THICKNESS;
         const rp = await createPanelFromVirtualFace(vf.vertices, vf.normal, th);
         if (!rp) { _noPanelVf.add(vf); continue; }
         const geometry = convertReplicadToThreeGeometry(rp), size = localBboxOf(geometry)?.getSize(new THREE.Vector3()).toArray();
@@ -2294,7 +2319,7 @@ async function createPendingPanels(): Promise<void> {
             width: size[a], height: size[b], depth: th, parentShapeId: body.id, faceIndex: -(nth + 1), virtualFaceId: vf.id, arrowRotated: false,
             // Grup kimliği + kalınlık panele de yazılır: motor (damga / engel / kesim sınıfı) bunu okur.
             ...(vf.groupId ? { panelGroupId: vf.groupId, panelThickness: th } : {}), ...(vf.doorGroupId ? { doorGroupId: vf.doorGroupId, panelThickness: th } : {}),
-            ...(vf.backGroupId ? { backGroupId: vf.backGroupId, panelThickness: th } : {}),
+            ...(vf.backGroupId ? { backGroupId: vf.backGroupId, panelThickness: th } : {}), ...(vf.slopedBack ? { panelThickness: th } : {}),
             // Eğri yüz paneli: motor katıyı gövdenin eğri yüzünden kurar (ilk ağ köşe dörtgeninden geçici levhadır).
             ...(vf.curved ? { curved: true } : {}),
           },
@@ -2523,6 +2548,10 @@ async function rebuildOnce(parentShapeId: string, opts?: RebuildOpts): Promise<v
         rp = await fitRotatedPanel(rp, panel, parentFresh, children, orderOf, refContacts, curvedFitted);
         if (isInteriorPanel(panel)) rp = await clipToGroupCavity(rp, panel);
         else if (grow) rp = await clipToOwnEnds(rp, vf);
+        // GÖVDENİN EĞİK YÜZÜNE oturan panel tek parçadır (bölgesi tek çokgen). Büyütülmüş / kenarları uzatılmış levha kesilirken önce gelen
+        // kardeşin ÖTESİNDE kopuk bir kıymık kalabiliyordu (dikmenin ucunun üstünde, bombe panelin arkasında; yükseltilmiş alt panelin altında
+        // boydan boya 8 mm'lik şerit) → çıpanın olduğu parça tutulur.
+        if (vfTilted && !hasXform && !isInteriorPanel(panel) && (grow || genVerts !== buildVerts)) rp = keepMainSolid(rp, toVector3(vf.center));
       }
       else if (needsBodyClip) {
         // Oturtulmuş taşınmamış levhanın gövde kesişimi yalnız çokgene + gövdeye bağlı → gövde mesh'i başına saklanır.
@@ -3527,12 +3556,17 @@ function recalculateVirtualFacesForShape(shape: Shape, virtualFaces: VirtualFace
   const curvedRegen = new Map<string, VirtualFace>();
   for (const vf of shapeFaces) {
     if (vf.curved) {
-      const hit = matchCurvedFaceGroup(toVector3(vf.center), vfNormal(vf), faces, faceGroups);
+      // Çıpa = TIK, gövde kutusuna ORANLI (yerleşirken yazılan `normalizedCenter`): gövde ölçüsü değişince dikmeyle birlikte kayar, bölünmüş
+      // yüzde panel dikmenin öbür yanına geçmez. Yüzeyde kalır (en yakın nokta) — üçgen merkezine çekilmez (silindir ağında üçgen yüzü boydan
+      // boya geçer; merkezi tıkın yay boyunca yerini taşır ama kanal boyunca yerini taşımaz).
+      const bodyBox = localBboxOf(shape.geometry), fr = vf.faceGroupDescriptor?.normalizedCenter;
+      const want = bodyBox && fr ? pointFromFracBox(bodyBox, fr) : toVector3(vf.center);
+      const hit = matchCurvedFaceGroup(want, vfNormal(vf), faces, faceGroups);
       const gN = hit ? hit.group.normal.clone().normalize() : null;
       const c = hit && gN ? computeFaceComponentContour(faces, hit.group.faceIndices, hit.nearest, gN) : null;
       matchOf.set(vf.id, null);
       setFresh(vf, c?.corners);
-      if (hit && gN && c) curvedRegen.set(vf.id, { ...vf, normal: vec3(gN), center: vec3(hit.nearest), vertices: c.corners.map(vec3) });
+      if (hit && gN && c) curvedRegen.set(vf.id, { ...vf, normal: vec3(gN), center: vec3(closestPointOnFaces(faces, hit.group.faceIndices, want) ?? hit.nearest), vertices: c.corners.map(vec3) });
       continue;
     }
     // Üst üste panel — eğimli taban: düzlem tabanın güncel iç büyük yüzü, VF normali tabana doğru.

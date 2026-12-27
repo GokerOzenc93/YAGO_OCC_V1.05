@@ -497,6 +497,129 @@ export function matchCurvedFaceGroup(center: THREE.Vector3, normal: THREE.Vector
   return best;
 }
 
+/* EĞRİ YÜZÜN BÖLÜNMESİ (Goker, 27 Ara 2026: "önce dikme atıp sonra bombe paneli yerleştirirken dikme o bombe yeri 2'ye bölemiyor, dikmenin içinden
+   geçiyor"). Sırada ÖNCE gelen düz levha (dikme / raf / gövde paneli) eğri yüzü boydan boya kesiyorsa yüz parçalara ayrılır; eğri panel yalnız
+   TIKLANAN parçaya yerleşir — düz yüzdeki "tıklanan bölmede kal" kuralının eğri yüzdeki karşılığı. Kararı motor katıda verir (kardeş kesimlerinden
+   sonra çıpaya yakın parça — PanelEngine.fitRotatedPanel); buradaki ağ çözümü önizleme ve "bu parça dolu mu" sorusu içindir. Çıpa = VF.center = TIK. */
+/** Düz levhanın kendi çerçevesi (gövde-yerel): kalınlık normali `n` (en büyük yüz), düzlem-içi u / v ve üç eksendeki kapsamı. */
+export interface SlabFrame { n: THREE.Vector3; u: THREE.Vector3; v: THREE.Vector3; n0: number; n1: number; u0: number; u1: number; v0: number; v1: number }
+const _slabFrames = new WeakMap<THREE.BufferGeometry, SlabFrame | null>();
+export function slabFrameOf(p: { geometry?: THREE.BufferGeometry | null; parameters?: { curved?: unknown } | null } | null | undefined): SlabFrame | null {
+  const geo = p?.geometry;
+  if (!geo || p?.parameters?.curved || !geo.getAttribute('position')) return null;
+  let f = _slabFrames.get(geo);
+  if (f === undefined) {
+    f = null;
+    const n = largestFaceNormal(geo), pts = n ? uniqueMeshPoints(geo) : [];
+    if (n && pts.length >= 4) {
+      const { u, v } = getFacePlaneAxes(n), rn = projRange(pts, n), ru = projRange(pts, u), rv = projRange(pts, v);
+      if (rn.max - rn.min > 0.5) f = { n, u, v, n0: rn.min, n1: rn.max, u0: ru.min, u1: ru.max, v0: rv.min, v1: rv.max };
+    }
+    _slabFrames.set(geo, f);
+  }
+  return f;
+}
+/** Levha yüzü GEÇİYOR mu: düzlem-içi kapsamında (± pay) yüzün iki yanında da — kalınlığının altında ve üstünde — noktası var. Yüzün kenarına
+ *  dayanan komşu (bombenin omzundaki düz üst panel, yan panel, arkadaki panel) yüzü geçmez. */
+export const SLAB_REACH = 2;
+export function slabCrosses(s: SlabFrame, pts: Iterable<THREE.Vector3>, pad = s.n1 - s.n0 + SLAB_REACH): boolean {
+  let below = false, above = false;
+  for (const q of pts) {
+    const a = q.dot(s.u), b = q.dot(s.v);
+    if (a < s.u0 - pad || a > s.u1 + pad || b < s.v0 - pad || b > s.v1 + pad) continue;
+    const d = q.dot(s.n);
+    if (d < s.n0 - 0.5) below = true; else if (d > s.n1 + 0.5) above = true;
+    if (below && above) return true;
+  }
+  return false;
+}
+/** Dışbükey çokgenin `n·p ≤ d` yanı. Kesim noktası kenarın uçları SABİT sırayla alınarak hesaplanır: komşu üçgenler ortak kenarda bit bit aynı
+ *  noktayı üretir (parçaların bağlılığı köşe eşlemesiyle bulunur). */
+function clipPolyBelow(poly: THREE.Vector3[], n: THREE.Vector3, d: number): THREE.Vector3[] {
+  const out: THREE.Vector3[] = [];
+  for (let i = 0; i < poly.length; i++) {
+    const a = poly[i], b = poly[(i + 1) % poly.length], da = a.dot(n) - d, db = b.dot(n) - d;
+    if (da <= 0) out.push(a);
+    if ((da < 0 && db > 0) || (da > 0 && db < 0)) {
+      const swap = a.x > b.x || (a.x === b.x && (a.y > b.y || (a.y === b.y && a.z > b.z)));
+      const p = swap ? b : a, q = swap ? a : b, dp = swap ? db : da, dq = swap ? da : db;
+      out.push(p.clone().lerp(q, dp / (dp - dq)));
+    }
+  }
+  return out;
+}
+/** Eğri yüzün (üçgenleri `faceIndices`) levhalarla kesildikten sonra `seed` noktasını taşıyan BAĞLI parçası: üçgen çorbası (9 sayı / üçgen).
+ *  `split`: yüz birden çok parçaya ayrıldı mı. Levha, düzlem-içi kapsamından kalınlığı + 2 mm kadar taşırılır (ucu yüzeye dayanan dikme yüzeyi
+ *  kıl payı aşmaz; arada kalan incecik köprü parçaları birleştirmesin). */
+export function curvedFacePart(faces: FaceData[], faceIndices: number[], seed: THREE.Vector3, slabs: SlabFrame[]): { soup: Float32Array; /** parçanın dış kenarı (çizgi parçaları) */ edges: Float32Array; split: boolean } {
+  let polys: THREE.Vector3[][] = [];
+  for (const fi of faceIndices) { const f = faces[fi]; if (f?.vertices?.length === 3) polys.push(f.vertices); }
+  const fb = new THREE.Box3();
+  for (const p of polys) for (const q of p) fb.expandByPoint(q);
+  const corners = [0, 1, 2, 3, 4, 5, 6, 7].map(i => new THREE.Vector3(i & 1 ? fb.max.x : fb.min.x, i & 2 ? fb.max.y : fb.min.y, i & 4 ? fb.max.z : fb.min.z));
+  for (const s of slabs) {
+    const pad = s.n1 - s.n0 + SLAB_REACH;
+    // Kutunun altı yüzü: [normal, sınır] — içi `n·p ≤ d`.
+    const planes: Array<[THREE.Vector3, number]> = [
+      [s.n, s.n1], [s.n.clone().negate(), -s.n0], [s.u, s.u1 + pad], [s.u.clone().negate(), -(s.u0 - pad)], [s.v, s.v1 + pad], [s.v.clone().negate(), -(s.v0 - pad)],
+    ];
+    if (planes.some(([n, d]) => corners.every(c => c.dot(n) > d))) continue;   // levha yüzün kutusuna hiç girmiyor
+    if (!slabCrosses(s, polys.flat(), pad)) continue;   // yalnız yüzü geçen levha keser (kenara dayanan komşu vurgudan pay almaz)
+    const next: THREE.Vector3[][] = [];
+    for (const poly of polys) {
+      // Dışbükey çıkarma: sırayla her düzlemin DIŞINDA kalan kısım ayrılır, içeride kalan bir sonrakine geçer; sonda kalan kutunun içidir (atılır).
+      let rest = poly;
+      for (const [n, d] of planes) {
+        if (rest.length < 3) break;
+        const outside = clipPolyBelow(rest, n.clone().negate(), -d);
+        if (outside.length >= 3) next.push(outside);
+        rest = clipPolyBelow(rest, n, d);
+      }
+    }
+    polys = next;
+  }
+  // Çokgenler → üçgen çorbası; bağlılık 0,05 mm ızgarada köşe eşlemesiyle.
+  const tris: THREE.Vector3[][] = [];
+  for (const p of polys) for (let i = 1; i + 1 < p.length; i++) {
+    if (new THREE.Vector3().crossVectors(p[i].clone().sub(p[0]), p[i + 1].clone().sub(p[0])).lengthSq() > 1e-8) tris.push([p[0], p[i], p[i + 1]]);
+  }
+  const head = new Int32Array(tris.length).map((_, i) => i), ids = new Map<string, number>();
+  const find = (x: number): number => { while (head[x] !== x) { head[x] = head[head[x]]; x = head[x]; } return x; };
+  tris.forEach((t, i) => { for (const q of t) {
+    const k = `${Math.round(q.x * 20)},${Math.round(q.y * 20)},${Math.round(q.z * 20)}`, j = ids.get(k);
+    if (j === undefined) ids.set(k, i); else head[find(i)] = find(j);
+  } });
+  const tri = new THREE.Triangle(), cp = new THREE.Vector3(), near = new Map<number, number>();
+  tris.forEach((t, i) => { tri.set(t[0], t[1], t[2]); tri.closestPointToPoint(seed, cp); const r = find(i), d = cp.distanceToSquared(seed); if (!(near.get(r)! <= d)) near.set(r, d); });
+  let best = -1, bd = Infinity;
+  near.forEach((d, r) => { if (d < bd) { bd = d; best = r; } });
+  const keep = tris.filter((_, i) => find(i) === best), soup = new Float32Array(keep.length * 9);
+  keep.forEach((t, i) => t.forEach((q, k) => q.toArray(soup, i * 9 + k * 3)));
+  // Dış kenar: parçada yalnız BİR üçgenin kullandığı kenarlar.
+  const key = (q: THREE.Vector3) => `${Math.round(q.x * 20)},${Math.round(q.y * 20)},${Math.round(q.z * 20)}`, once = new Map<string, [THREE.Vector3, THREE.Vector3] | null>();
+  for (const t of keep) for (let k = 0; k < 3; k++) {
+    const a = t[k], b = t[(k + 1) % 3], ka = key(a), kb = key(b);
+    if (ka === kb) continue;
+    const ek = ka < kb ? `${ka}|${kb}` : `${kb}|${ka}`;
+    once.set(ek, once.has(ek) ? null : [a, b]);
+  }
+  const lines: number[] = [];
+  once.forEach(e => { if (e) lines.push(e[0].x, e[0].y, e[0].z, e[1].x, e[1].y, e[1].z); });
+  return { soup, edges: new Float32Array(lines), split: near.size > 1 };
+}
+/** Noktanın yüz grubundaki en yakın noktası (eğri yüz çıpası yüzeyde kalır). */
+export function closestPointOnFaces(faces: FaceData[], faceIndices: number[], p: THREE.Vector3): THREE.Vector3 | null {
+  const tri = new THREE.Triangle(), cp = new THREE.Vector3();
+  let best: THREE.Vector3 | null = null, bd = Infinity;
+  for (const fi of faceIndices) {
+    const vs = faces[fi]?.vertices; if (!vs || vs.length < 3) continue;
+    tri.set(vs[0], vs[1], vs[2]); tri.closestPointToPoint(p, cp);
+    const d = cp.distanceToSquared(p);
+    if (d < bd) { bd = d; best = cp.clone(); }
+  }
+  return best;
+}
+
 export function createFaceHighlightGeometry(faces: FaceData[], faceIndices: number[]): THREE.BufferGeometry {
   const positions: number[] = [];
   for (const fi of faceIndices) faces[fi]?.vertices.forEach(v => positions.push(v.x, v.y, v.z));
