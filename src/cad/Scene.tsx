@@ -5901,6 +5901,7 @@ function splitFocus(scene: THREE.Scene, id: string, /** duvar / kolon / kirişe 
   for (const o of scene.children) {
     const s = rootShape(o);
     if (s !== null) { if (own.has(s)) focusFx.mod.push(o); else focusFx.bg.add(o); }
+    else if (keep === '@walls' && o.name === 'bg-space') continue;   // duvar bloğunun planı düzenleniyor: mekân görünür kalır
     else if (keep && o.name === 'bg-space') {
       const has = (x: THREE.Object3D): boolean => x.userData.spaceWall === keep || x.children.some(has);
       const hide = (x: THREE.Object3D) => { if (x.userData.spaceWall === keep) return; if (has(x)) x.children.forEach(hide); else focusFx.bg.add(x); };

@@ -7,7 +7,7 @@ import * as THREE from 'three';
 import { useSyncExternalStore } from 'react';
 import type { SketchFeature } from './store';
 import { placeSketchShapes, sketchFrameOf, type SketchFrame, type Vec3 } from './Geometry';
-import { type P2, type Shape2, bindsOf, moveShape, prefsOf, profileLoops, tessellate } from './Draft';
+import { type Entity, type P2, type Shape2, bindsOf, moveShape, prefsOf, profileLoops, tessellate } from './Draft';
 import { type PrismCut, cutMeshByPrisms } from './CutWorker';
 
 export type SpaceHostKind = 'wall' | 'col' | 'beam';
@@ -34,6 +34,22 @@ const listeners = new Set<() => void>();
 export function spaceChanged(): void { rev++; listeners.forEach(f => f()); }
 export function useSpaceRev(): number { return useSyncExternalStore(f => { listeners.add(f); return () => { listeners.delete(f); }; }, () => rev); }
 export function hostName(k: SpaceHostKind): string { return k === 'wall' ? 'Wall' : k === 'col' ? 'Column' : 'Beam'; }
+
+// ── DUVAR BLOĞU PLANI ──
+/** Birbirine bağlı duvarların tümü, üstten tek seçim: üst yüzleri ve dış hattı (dünya koordinatında). */
+export interface WallBlock { id: string; ids: string[]; top: THREE.BufferGeometry; wire: THREE.BufferGeometry; center: THREE.Vector3; size: number }
+/** Bloğun plan çizimi (Space verir): çizgiler duvarların İÇ YÜZÜDÜR, düzlem koordinatı = plan. `live` her değişiklikte duvarları çizime göre yeniden
+ *  kurar (döner: duvar sayısı + başka duvara dayandığı için yeri düzelen çizgi uçları); `close(false)` başlangıca döner. */
+export interface WallPlan {
+  block: (wallId: string) => WallBlock | null; open: (ids: string[]) => Shape2[];
+  live: (ents: Entity[]) => { n: number; fix: { id: string; i: number; p: P2 }[] };
+  /** Mekânın içi çizginin solunda mı (+1) sağında mı (−1). */ side: (seg: string) => 1 | -1;
+  /** kenar anahtarı verilirse yalnız o duvar */ info: (seg: string | null) => { n: number; t: number | null; h: number | null };
+  patch: (seg: string | null, p: { t?: number; h?: number }) => void; changed: () => boolean; close: (save: boolean) => void;
+}
+let planSource: WallPlan | null = null;
+export function setWallPlan(p: WallPlan): void { planSource = p; }
+export function wallPlan(): WallPlan { return planSource!; }
 
 /** Yüzde çözülmüş adım: düzlem (x, y, dışa normal) → nesne yereli, kapalı döngüler, kesim derinliği. */
 export interface SolvedStep { f: SketchFeature; fr: SketchFrame; cut: PrismCut }

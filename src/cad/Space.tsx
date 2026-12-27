@@ -7,11 +7,11 @@ import { Line } from '@react-three/drei/core/Line';
 import { Html } from '@react-three/drei/web/Html';
 import { useThree, useFrame } from '@react-three/fiber';
 import { useAppStore, ViewMode, OrthoMode, SnapType, RT_EDGE, kickFrames, useChrome, PANEL_W, SIDE_TAB_W, SPACE_W, MAT_W, CAT_W, HDL_W, PANEL_SLIDE, playPanelEntrance, type SceneToolStatus, type SketchFeature } from './store';
-import { useDraft, setSpaceOpen, setPanelOpen, setMatOpen, setCatOpen, setHdlOpen, setAids, cancelCommand, commandActive, SNAP_LABEL, type SnapKind } from './Draft';
+import { useDraft, setSpaceOpen, setPanelOpen, setMatOpen, setCatOpen, setHdlOpen, setAids, cancelCommand, commandActive, tessellate, SNAP_LABEL, type Entity, type Shape2, type SnapKind } from './Draft';
 import { dimActive } from './Dim';
 import { type PressAt, pressStart, pressStill, sketchFeaturesKey } from './Geometry';
 import { SnapGlyph, PANEL_CSS, P, Section, DockBar, TIP_BOX, tipField, beginFacePick, editSpaceSketch } from './DraftView';
-import { type SolvedStep, type SpaceHost, carrySteps, cutEdges, cutHost, setSpaceHosts, spaceChanged, trimSegs } from './SketchHost';
+import { type SolvedStep, type SpaceHost, carrySteps, cutEdges, cutHost, setSpaceHosts, setWallPlan, spaceChanged, trimSegs } from './SketchHost';
 import { initMeshCut, meshCutReady } from './CutWorker';
 import { Icon, type IconName, useAutoDispose, useSelMark } from './Ui';
 import { newAccessoryLayer, saveAccessoryLayer } from './AccessoryService';
@@ -2907,6 +2907,246 @@ useSpace.subscribe((a, b) => {
 /* KERTİK (NotchService): kolon / kiriş dolabın içine giriyorsa dolap kendiliğinden kertilir. Mekân engelleri dünya koordinatında verir
    (plan y → dünya −z); kolon / kiriş eklenince, taşınınca, ölçüsü değişince, silinince (geri al / yinele dahil) kertikler yeniden eşitlenir.
    Tutamakla taşınırken beklenir, yerine konunca hemen (fare tuşu basılıyken de eşitleme başlamaz — NotchService.requestNotchSync). */
+// ── DUVAR BLOĞUNUN PLANI (Goker, 27 Ara 2026: "duvarı üstten Sketch modunda tüm duvar bloğunu tek sefer seçip düzenleyebileyim, noktalardan
+//    sketch kullanabileyim") ──
+/* Çizim, duvarların İÇ YÜZ çizgileridir (kural: çizilen nokta mekânın içi, kalınlık arkaya). Her değişiklikte duvarlar BAŞLANGIÇ hâlinden yeniden
+   kurulur: çizgi → duvar eşlemesi (kimlik, kalınlık, yükseklik, adımlar korunur) → iç taraf → eksen → ortak uçlar düğüm → dayanan uç T birleşimi.
+   Kapı / pencere, kolon ve kirişler duvarlarıyla birlikte gider. Kaydedince tek geri alma adımıdır. */
+type PEnd = 'a' | 'b';
+type PSeg = { ent: string; j: number; n: number; p: P2; q: P2; w: string; left: boolean | null; pts: P2[] };
+type PLast = { p: P2; q: P2; left: boolean };
+let plan: {
+  base: Snapshot; ids: Set<string>; pool: Map<string, SpaceWall>; first: { wall: string; left: boolean }[][] | null; patched: boolean;
+  /** duvarın başlangıçtaki iç yüzü (a, b ucu) ve ekseni */ was: Map<string, { a: P2; b: P2; A: P2; B: P2; na: string; nb: string; t: number }>;
+  /** duvarın son bilinen çizgisi · nesne biçimi → duvarları · dayanan uç → dayandığı duvar (+ ucun o duvar kayarken aldığı yerler: sürükleme sürerken çizgi eski yerinden yeniden gelir) */
+  last: Map<string, PLast>; seen: Map<string, { v: P2[]; r: { wall: string; left: boolean }[] }>; prev: Set<string>; host: Map<string, { wall: string; at: P2[] }>;
+  segs: PSeg[];
+} | null = null;
+const blockOf = (walls: SpaceWall[], id: string): SpaceWall[] => {
+  const nodes = new Set<string>(), out = new Set(walls.filter(w => w.id === id));
+  out.forEach(w => { nodes.add(w.a); nodes.add(w.b); });
+  for (let n = -1; n !== out.size;) { n = out.size; for (const w of walls) if (!out.has(w) && (nodes.has(w.a) || nodes.has(w.b))) { out.add(w); nodes.add(w.a); nodes.add(w.b); } }
+  return walls.filter(w => out.has(w));
+};
+/** Duvarın a ucu çizginin başında mı: iç yüz çizginin solunda ve duvarın a → b solunda ise yönler aynıdır. */
+const aFirst = (w: SpaceWall, left: boolean) => left === ((w.inner ?? 1) > 0);
+const lineOff = (p: P2, q: P2, x: P2) => cross(unit(sub(q, p)), sub(x, p));   // x'in p → q doğrusuna işaretli uzaklığı (+ sol)
+function planOpen(ids: string[]): Shape2[] {
+  const s = get(), g = { nodes: s.nodes, walls: s.walls }, ol = outlines(g);
+  exitSpaceTool();
+  const segs: { w: string; p: P2; q: P2 }[] = [];
+  plan = { base: snapshot(), ids: new Set(), pool: new Map(), first: [], patched: false, was: new Map(), last: new Map(), seen: new Map(), prev: new Set(), host: new Map(), segs: [] };
+  for (const w of s.walls) {
+    const f = ids.includes(w.id) ? innerFace(g, w, ol.get(w.id)) : null;
+    if (!f || f.L < 1) continue;
+    const inner = innerSide(g, w);
+    plan.ids.add(w.id); plan.pool.set(w.id, { ...w, inner });
+    plan.was.set(w.id, { a: f.p, b: f.q, A: s.nodes[w.a], B: s.nodes[w.b], na: w.a, nb: w.b, t: w.t });
+    segs.push(inner > 0 ? { w: w.id, p: f.p, q: f.q } : { w: w.id, p: f.q, q: f.p });   // iç yüz hep çizginin solunda → köşede uç başa değer
+  }
+  // Her duvar ayrı çizgidir: araçlar (Trim, Erase, Offset …) tek duvara uygulanır; ortak uçlar sürüklerken birlikte gider (DraftView.dragRun).
+  plan.first = segs.map(x => [{ wall: x.w, left: true }]);
+  set({ sel: null, hover: null });
+  return segs.map(x => ({ t: 'line', a: { ...x.p }, b: { ...x.q } }));
+}
+/** Nesnenin düz parçaları; yay / daire 15° adımla bölünür. */
+function planPts(e: Entity): { v: P2[]; closed: boolean } {
+  const flat = e.t === 'line' ? [e.a, e.b] : e.t === 'pline' && !e.v.some(p => p.b) ? e.v : null;
+  if (flat) return { v: flat.map(p => v2(p.x, p.y)), closed: e.t === 'pline' && !!e.closed };
+  const v = tessellate(e, Math.PI / 12).map(p => v2(p.x, p.y)), closed = v.length > 3 && dist(v[0], v[v.length - 1]) < 0.01;
+  return { v: closed ? v.slice(0, -1) : v, closed };
+}
+function planLive(ents: Entity[]): { n: number; fix: { id: string; i: number; p: P2 }[] } {
+  const P = plan;
+  if (!P) return { n: 0, fix: [] };
+  // 1 · çizgiler ve duvar kimlikleri: aynı nesnenin aynı sıradaki kenarı aynı duvardır; biçimi değişen nesnede çizgi yerinden tanınır
+  const segs: PSeg[] = [], used = new Set<string>(), sigs: { key: string; v: P2[]; at: PSeg[] }[] = [];
+  ents.forEach((e, k) => {
+    if (e.ref || e.cl) return;
+    const { v, closed } = planPts(e), m = closed ? v.length : v.length - 1, key = `${e.id}|${v.length}|${closed ? 1 : 0}`, had = P.seen.get(key);
+    const known = P.first ? P.first[k] : had && (P.prev.has(key) || had.v.every((p, i) => dist(p, v[i]) < 0.01)) ? had.r : undefined, at: PSeg[] = [];
+    for (let j = 0; j < m; j++) {
+      const p = v[j], q = v[(j + 1) % v.length], r = known?.[j], ok = !!r && !!r.wall && !used.has(r.wall);
+      const sg: PSeg = { ent: e.id, j, n: v.length, p, q, w: ok ? r!.wall : '', left: ok ? r!.left : null, pts: closed ? [...v, v[0]] : v };
+      at.push(sg);
+      if (dist(p, q) < 1) continue;
+      if (ok) used.add(r!.wall);
+      segs.push(sg);
+    }
+    sigs.push({ key, v, at });
+  });
+  if (!segs.length) return { n: 0, fix: [] };
+  P.first = null;
+  const cand: { s: PSeg; w: string; c: number; left: boolean }[] = [];
+  for (const s of segs) if (!s.w) for (const [w, l] of P.last) {
+    if (used.has(w)) continue;
+    const L = dist(s.p, s.q), L0 = dist(l.p, l.q), d = unit(sub(s.q, s.p)), same = dot(d, unit(sub(l.q, l.p))) > 0;
+    if (Math.abs(lineOff(l.p, l.q, s.p)) < 1 && Math.abs(lineOff(l.p, l.q, s.q)) < 1) {
+      const u0 = dot(sub(l.p, s.p), d), u1 = dot(sub(l.q, s.p), d), over = Math.min(L, Math.max(u0, u1)) - Math.max(0, Math.min(u0, u1));
+      if (over > 1) cand.push({ s, w, c: 1 - over / Math.max(L, L0), left: same ? l.left : !l.left });
+    } else if (dist(s.p, l.p) < 1 || dist(s.q, l.q) < 1) cand.push({ s, w, c: 2, left: l.left });
+    else if (dist(s.p, l.q) < 1 || dist(s.q, l.p) < 1) cand.push({ s, w, c: 2, left: !l.left });
+  }
+  cand.sort((a, b) => a.c - b.c);
+  for (const c of cand) if (!c.s.w && !used.has(c.w)) { c.s.w = c.w; c.s.left = c.left; used.add(c.w); }
+  // yeni çizgi: kalınlık ve yükseklik değdiği (yoksa en yakın) duvardan
+  const known = segs.filter(s => s.w);
+  for (const s of segs) if (!s.w) {
+    const mid = mul(add(s.p, s.q), 0.5), d = (k: PSeg) => (Math.min(dist(k.p, s.p), dist(k.p, s.q), dist(k.q, s.p), dist(k.q, s.q)) < 1 ? 0 : 1 + dist(mid, closestOnSeg(mid, k.p, k.q)));
+    const m = known.length ? P.pool.get(known.reduce((a, b) => (d(b) < d(a) ? b : a)).w)! : [...P.pool.values()][0];
+    s.w = uid('w'); used.add(s.w);
+    P.pool.set(s.w, { id: s.w, a: '', b: '', t: m.t, h: m.h, inner: 1 });
+  }
+  // 2 · iç taraf: uç uca değen çizgide sürer (uç başa değiyorsa aynı yan); hiçbirine değmeyen dizide duvar aracının kuralı (faceOff)
+  for (let open = segs.filter(s => s.left === null); open.length; open = open.filter(s => s.left === null)) {
+    let hit = false;
+    for (const s of open) for (const k of segs) if (k !== s && k.left !== null) {
+      if (dist(s.p, k.q) < 0.5 || dist(s.q, k.p) < 0.5) { s.left = k.left; hit = true; break; }
+      if (dist(s.p, k.p) < 0.5 || dist(s.q, k.q) < 0.5) { s.left = !k.left; hit = true; break; }
+    }
+    if (!hit) open[0].left = faceOff(open[0].pts, 2, segs.filter(k => k.ent !== open[0].ent).flatMap(k => [k.p, k.q])) < 0;
+  }
+  P.prev = new Set(sigs.map(x => x.key));
+  for (const x of sigs) P.seen.set(x.key, { v: x.v, r: x.at.map(s => ({ wall: s.w, left: s.left ?? true })) });
+  for (const s of segs) P.last.set(s.w, { p: s.p, q: s.q, left: !!s.left });
+  // 3 · eksen ve düğümler
+  type E = { s: PSeg; w: SpaceWall; end: PEnd; pt: P2; ax: P2; d: P2; still: boolean; axis: boolean; node: string; at: P2; host: string | null };
+  const E: E[] = [];
+  for (const s of segs) {
+    const w = P.pool.get(s.w)!, was = P.was.get(s.w), d = unit(sub(s.q, s.p)), off = mul(leftN(d), ((s.left ? -1 : 1) * w.t) / 2);
+    const axis = !!was && Math.abs(was.t - w.t) < 0.01 && Math.abs(lineOff(was.a, was.b, s.p)) < 0.05 && Math.abs(lineOff(was.a, was.b, s.q)) < 0.05;
+    for (const k of [0, 1]) {
+      const pt = k ? s.q : s.p, end: PEnd = aFirst(w, !!s.left) === (k === 0) ? 'a' : 'b';
+      E.push({ s, w, end, pt, ax: add(pt, off), d, still: !!was && dist(was[end], pt) < 0.05, axis, node: '', at: pt, host: null });
+    }
+  }
+  const nodeWas = (e: E) => { const x = P.was.get(e.w.id); return x ? (e.end === 'a' ? x.na : x.nb) : ''; };
+  const groups: E[][] = [], taken = new Set<string>(), nodes: Record<string, P2> = {};
+  for (const e of E) {
+    if (groups.some(G => G.includes(e))) continue;
+    const G = [e];
+    for (let i = 0; i < G.length; i++) for (const f of E) if (!G.includes(f) && (dist(f.pt, G[i].pt) < 0.5 || (f.still && G[i].still && nodeWas(f) === nodeWas(G[i])))) G.push(f);
+    groups.push(G);
+  }
+  const meet = (a: E, b: E) => (Math.abs(cross(a.d, b.d)) > 0.02 ? lineX(a.ax, a.d, b.ax, b.d) : null);
+  for (const G of groups) {
+    const n0 = nodeWas(G[0]), kept = n0 && G.every(e => e.still && e.axis && nodeWas(e) === n0), id = G.map(nodeWas).find(x => x && !taken.has(x)) ?? uid('n');
+    let at = kept ? P.base.nodes[n0] : null, best = 0;
+    if (!at) for (const a of G) for (const b of G) { const c = Math.abs(cross(a.d, b.d)), X = c > best ? meet(a, b) : null; if (X && dist(X, a.pt) < 6 * Math.max(a.w.t, b.w.t)) { best = c; at = X; } }
+    taken.add(id); nodes[id] = { ...(at ?? G[0].ax) };
+    for (const e of G) { e.node = id; e.at = nodes[id]; }
+  }
+  // 4 · başka duvara dayanan serbest uç: iki eksenin kesişimi (T); daha önce dayanıyorsa ve kendisi oynatılmadıysa duvar kayınca da peşinden gider
+  const joins: { e: E; to: string; X: P2 }[] = [];
+  for (const G of groups) {
+    const e = G[0], key = `${e.w.id}|${e.end}`, mem = P.host.get(key);
+    if (G.length > 1) {   // düğümü paylaşıp çizgisi değmeyen uç (duvarın arkasından dayanan dal): dayandığı duvar akılda tutulur
+      for (const x of G) { const k = `${x.w.id}|${x.end}`, to = G.some(y => y !== x && dist(y.pt, x.pt) < 0.5) ? null : G.find(y => Math.abs(cross(y.d, x.d)) > 0.17); if (to) P.host.set(k, { wall: to.w.id, at: [x.pt] }); else P.host.delete(k); }
+      continue;
+    }
+    let on: PSeg | null = mem?.at.some(p => dist(p, e.pt) < 0.05) ? segs.find(s => s.w === mem.wall) ?? null : null;
+    on ??= segs.find(s => {
+      const t = P.pool.get(s.w)!.t, d = unit(sub(s.q, s.p)), v = lineOff(s.p, s.q, e.pt) * (s.left ? -1 : 1), u = dot(sub(e.pt, s.p), d);
+      return s !== e.s && Math.abs(cross(d, e.d)) > 0.17 && v > -1.5 && v < t + 1.5 && u > -e.w.t - t && u < dist(s.p, s.q) + e.w.t + t;
+    }) ?? null;
+    const [h0, h1] = on ? E.filter(x => x.s === on) : [], X = h0 ? meet(e, h0) : null;
+    if (!on || !X) { P.host.delete(key); continue; }
+    const L = dist(h0.at, h1.at), u = dot(sub(X, h0.at), unit(sub(h1.at, h0.at))), end = u < 2 ? h0 : u > L - 2 ? h1 : null;
+    if (end ? dist(end.at, X) > 2 : false) { P.host.delete(key); continue; }
+    delete nodes[e.node];
+    if (!mem || mem.wall !== on.w || !mem.at.some(p => dist(p, e.pt) < 0.05)) P.host.set(key, { wall: on.w, at: [e.pt] });
+    e.host = on.w;
+    if (end) { e.node = end.node; e.at = nodes[end.node]; } else { e.at = X; joins.push({ e, to: on.w, X }); }
+  }
+  // 5 · duvarlar
+  const base = P.base, walls = base.walls.filter(w => !P.ids.has(w.id)), others = prune(base.nodes, walls), ends = new Map<string, { A: P2; B: P2 }>();
+  const made = segs.map(s => {
+    const [x, y] = E.filter(e => e.s === s), a = x.end === 'a' ? x : y, b = x.end === 'a' ? y : x;
+    ends.set(s.w, { A: a.at, B: b.at });
+    return { ...P.pool.get(s.w)!, a: a.node, b: b.node };
+  });
+  const all: Record<string, P2> = { ...others, ...nodes };
+  for (const { e, to, X } of joins) {   // dayanılan duvar o noktada bölünür (daha önce bölündüyse ilgili parçası)
+    const at = [to, ...made.filter(w => w.id !== to).map(w => w.id)].find(id => { const w = made.find(k => k.id === id)!; return all[w.a] && all[w.b] && w.id !== e.w.id && dist(X, closestOnSeg(X, all[w.a], all[w.b])) < 0.5; });
+    const id = at ? splitWall(all, made, at, X) : null, w = made.find(k => k.id === e.w.id)!;
+    if (id) w[e.end] = id; else { all[e.node] = e.ax; }
+  }
+  walls.push(...cleanWalls(all, made));
+  const g: Graph = { nodes: prune(all, walls), walls };
+  // 6 · duvarla birlikte gidenler
+  const g0: Graph = { nodes: base.nodes, walls: base.walls }, ol0 = outlines(g0), ol = outlines(g);
+  const turned = (id: string) => { const w = P.pool.get(id), n = ends.get(id), o = P.was.get(id); return w && n && o ? { w, n, o, moved: dist(n.A, o.A) > 0.01 || dist(n.B, o.B) > 0.01 || Math.abs(w.t - o.t) > 0.01, axis: Math.abs(lineOff(o.A, o.B, n.A)) < 0.05 && Math.abs(lineOff(o.A, o.B, n.B)) < 0.05 && Math.abs(w.t - o.t) < 0.01 } : null; };
+  /** Noktayı duvarının yeni yerine taşır: yakın olduğu (yoksa az oynayan) uca uzaklığı ve yüzden uzaklığı korunur. */
+  const carry = (id: string, p: P2, size: number): { p: P2; rot: number } | null => {
+    const T = turned(id);
+    if (!T || !T.moved) return null;
+    const { o, n } = T, L0 = dist(o.A, o.B), d0 = unit(sub(o.B, o.A)), d1 = unit(sub(n.B, n.A)), u = dot(sub(p, o.A), d0), v = dot(sub(p, o.A), leftN(d0));
+    const fromA = u < 2 * size ? true : L0 - u < 2 * size ? false : dist(o.A, n.A) <= dist(o.B, n.B) + 0.01, dv = Math.abs(v) > 1 ? (Math.sign(v) * (T.w.t - o.t)) / 2 : 0;
+    return { p: add(add(fromA ? n.A : n.B, mul(d1, fromA ? u : u - L0)), mul(leftN(d1), v + dv)), rot: Math.atan2(cross(d0, d1), dot(d0, d1)) / RAD };
+  };
+  const touch = (near: (poly: P2[]) => boolean) => [...P.was.keys()].filter(id => { const k = ol0.get(id)?.poly; return !!k && !!turned(id)?.moved && near(k); }).sort((a, b) => Number(turned(a)!.axis) - Number(turned(b)!.axis))[0];
+  const opens = base.opens.flatMap(o => {
+    const h = hostOf(g0, o), T = h && P.ids.has(h.w.id) ? turned(h.w.id) : null;
+    if (h && !P.ids.has(h.w.id)) return [o];
+    const c = T && !T.axis ? carry(h!.w.id, o.c, 0)!.p : o.c, to = hostOf(g, { ...o, c });
+    return to ? [c === o.c && to.w.id === o.wall ? o : { ...o, c, wall: to.w.id }] : [];
+  });
+  const cols = base.cols.map(c => { const id = touch(k => polyDist(colPoly(c), k) <= 1.5), r = id ? carry(id, c.c, Math.max(c.w, c.d)) : null; return r ? { ...c, c: r.p, rot: normDeg(c.rot + r.rot) } : c; });
+  const beams = base.beams.map(b => {
+    const d = unit(sub(b.b, b.a)), side = touch(k => polyDist(beamPoly(b), k) <= 1.5 && Math.abs(cross(d, unit(sub(k[1], k[0])))) < 0.02), of = (e: PEnd) => side ?? touch(k => pointPolyDist(b[e], k) <= 1.5);
+    const a = of('a'), z = of('b'), ra = a ? carry(a, b.a, b.w) : null, rb = z ? carry(z, b.b, b.w) : null;
+    return ra || rb ? { ...b, a: ra?.p ?? b.a, b: rb?.p ?? b.b } : b;
+  });
+  P.segs = segs;
+  set({ nodes: g.nodes, walls, opens, cols, beams });
+  const fix = E.flatMap(e => {
+    const w = e.host ? walls.find(x => x.id === e.w.id) : null, f = w && w[e.end] !== '' ? innerFace(g, w, ol.get(w.id)) : null;
+    if (!w || !f || joins.some(x => x.to === w.id)) return [];
+    const p = e.end === 'a' ? f.p : f.q, i = e.pt === e.s.p ? e.s.j : (e.s.j + 1) % e.s.n;
+    if (dist(p, e.pt) < 0.05 || dist(p, e.pt) > 20000) return [];
+    P.host.get(`${e.w.id}|${e.end}`)?.at.push(p);
+    return [{ id: e.s.ent, i, p }];
+  });
+  return { n: segs.length, fix };
+}
+const planWalls = (seg: string | null): SpaceWall[] => {
+  const ids = plan ? plan.segs.filter(s => !seg || `${s.ent}:${s.j}` === seg).map(s => s.w) : [];
+  return ids.flatMap(id => plan!.pool.get(id) ?? []);
+};
+setWallPlan({
+  block: id => {
+    const s = get(), g = { nodes: s.nodes, walls: s.walls }, ws = s.show.wall ? blockOf(s.walls, id) : [], ol = outlines(g), top: number[] = [], wire: number[] = [], bb = new THREE.Box3();
+    if (!ws.length) return null;
+    const ids = new Set(ws.map(w => w.id));
+    for (const m of massesOf(g, [], [])) {
+      const poly = ids.has(m.id) ? ol.get(m.id)?.poly : null, fr = poly ? hostMatrix(g, m, [], []) : null;
+      if (!poly || !fr) continue;
+      for (const f of THREE.ShapeUtils.triangulateShape(poly.map(p => new THREE.Vector2(p.x, p.y)), [])) for (const k of f) { const v = w3(poly[k], m.vz?.[k] ?? m.z1); top.push(v.x, v.y, v.z); bb.expandByPoint(v); }
+      const w = wholeMesh(m, fr.m).applyMatrix4(fr.m), pos = w.getAttribute('position');
+      for (let i = 0; i < pos.count; i++) wire.push(pos.getX(i), pos.getY(i), pos.getZ(i));
+      w.dispose();
+    }
+    const geo = (a: number[]) => { const x = new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(a, 3)); x.computeVertexNormals(); return x; }, sz = bb.getSize(new THREE.Vector3());
+    return { id: ws[0].id, ids: [...ids], top: geo(top), wire: geo(wire), center: bb.getCenter(new THREE.Vector3()), size: Math.max(sz.x, sz.z, 500) };
+  },
+  open: planOpen, live: planLive, side: seg => (plan?.segs.find(s => `${s.ent}:${s.j}` === seg)?.left === false ? -1 : 1), changed: () => !!plan?.patched,
+  info: seg => {
+    const ws = planWalls(seg), one = (f: (w: SpaceWall) => number) => (ws.length && ws.every(w => Math.abs(f(w) - f(ws[0])) < 0.05) ? f(ws[0]) : null);
+    return { n: ws.length, t: one(w => w.t), h: one(w => w.h) };
+  },
+  patch: (seg, p) => {
+    if (!plan) return;
+    for (const w of planWalls(seg)) plan.pool.set(w.id, p.h !== undefined ? normH({ ...w, ...p, ha: p.h, hb: p.h }) : { ...w, ...p });
+    plan.patched = true;
+  },
+  close: save => {
+    const P = plan;
+    if (!P) return;
+    plan = null;
+    if (save) set(s => ({ undo: [...s.undo.slice(-79), P.base], redo: [] }));
+    else { const { nodes, walls, cols, beams, opens } = P.base; set({ nodes, walls, cols, beams, opens }); }
+  },
+});
 setSpaceHosts({
   list: () => hostsNow(), one: id => hostsNow(id)[0] ?? null,
   write: (id, next) => {
