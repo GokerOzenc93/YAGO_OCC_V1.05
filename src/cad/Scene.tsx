@@ -2004,7 +2004,7 @@ export const ShapeWithTransform: React.FC<{ shape: any; isSelected: boolean; orb
     'selectedPanelRow', 'selectedPanelGroupId', 'selectedDoorGroupId', 'selectedBackGroupId', 'drawerEdit', 'tempBodyId');
   const { scene, invalidate } = useThree();
   const meshRef = useRef<THREE.Mesh>(null);
-  const groupRef = useRef<THREE.Group>(null);
+  const groupRef = useRef<THREE.Group | null>(null);
   const cleanupListenersRef = useRef<(() => void) | null>(null);
   /** Süren ÖLÇEK sürüklemesinin başlangıcı (yoksa null). Taşıma / döndürme TransformControls ile yapılmaz (ModuleTools: tek, atomik depo yazımı). */
   const initialRef = useRef<{ self: Xform; childPanels: Map<string, Xform>; hosted: Map<string, Xform> } | null>(null);
@@ -2038,12 +2038,16 @@ export const ShapeWithTransform: React.FC<{ shape: any; isSelected: boolean; orb
   // atlanıyordu. Sürükleme yarıda kesilince (sürüklerken Esc / seçim ya da araç değişimi → gizmo kalkar, "bırakıldı" olayı hiç gelmez) bayrak açık
   // kalıyordu: küp ve İÇİNE çizilen aksesuarlar (ayak, menteşe, ray, bağlayıcı) sürüklenen yerde donuyor, yerini depodan okuyan paneller ise
   // depoyla birlikte başka yere gidiyordu. Artık bayrak yok: eşitleme yalnız SÜREN ölçek sürüklemesinde bekler, o da kesilirse sahne depoya döner.
+  const placeGroup = (g: THREE.Group, at: Xform) => { g.position.set(...at.position); g.rotation.set(...at.rotation); g.scale.set(...at.scale); };
   useEffect(() => {
-    if (!groupRef.current || initialRef.current) return;
-    groupRef.current.position.set(...(shape.position as Vec3));
-    groupRef.current.rotation.set(...(shape.rotation as Vec3));
-    groupRef.current.scale.set(...(shape.scale as Vec3));
-  }, [shape.position, shape.rotation, shape.scale, shape.id]);
+    if (groupRef.current && !initialRef.current) placeGroup(groupRef.current, shape);
+  }, [shape.position, shape.rotation, shape.scale, shape.id]);   // eslint-disable-line react-hooks/exhaustive-deps
+  // Grup, gövde gizlenince sahneden kalkar (başka modülün yüzünde çizim, yalnız bırakılmış referans) ve YENİDEN kurulur: depodaki dönüşüm o an
+  // değişmediği için yukarıdaki eşitleme çalışmaz, küp ve içindeki bağlayıcı / ayak / menteşe sahnenin sıfırında kalırdı (Goker, 27 Ara 2026:
+  // "paneller başka yerde referans küp başka yerde"). Bu yüzden grup kurulduğu anda da yerine konur.
+  const xform = useRef<Xform>(shape);
+  xform.current = shape;
+  const attachGroup = useCallback((g: THREE.Group | null) => { groupRef.current = g; if (g) placeGroup(g, xform.current); }, []);
   /** Modülün sahne gruplarını (gövde, panelleri, yerleşmiş kasalar) depodaki dönüşüme geri alır: yarıda kalan sürüklemeden iz kalmaz. */
   const resyncModule = useCallback(() => {
     const st = useAppStore.getState();
@@ -2163,7 +2167,7 @@ export const ShapeWithTransform: React.FC<{ shape: any; isSelected: boolean; orb
 
   return (
     <>
-      <group ref={groupRef} name={`shape-${shape.id}`} userData={block && !isWireframe ? SEL_UD.module : SEL_UD.none}
+      <group ref={attachGroup} name={`shape-${shape.id}`} userData={block && !isWireframe ? SEL_UD.module : SEL_UD.none}
         onClick={(e) => {
           if (rp && rp.tool !== 'move') { e.stopPropagation(); if (isRefMode) pickRefPanelFromEvent(e, rp); return; }
           if (S.panelMoveMode && S.panelMoveValueMode === 'ref' && !!S.panelMoveRefSourceVertex) { e.stopPropagation(); return; }
