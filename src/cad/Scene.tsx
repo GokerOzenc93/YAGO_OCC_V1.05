@@ -6339,8 +6339,8 @@ const FOCUS_AZ = Math.PI / 6, FOCUS_EL = Math.PI / 10;
 const Scene: React.FC<{ /** tuvalin içine çizilecek ek katmanlar (CadApp verir: modül araçları) */ children?: React.ReactNode }> = ({ children }) => {
   const controlsRef = useRef<any>(null);
   const upFixRef = useRef<THREE.Vector3 | null>(null);   // hareketin başındaki bakış yönü; yalnız yön değişirse (döndürme) up düzeltilir
-  const { shapes, cameraType, selectedShapeId, secondarySelectedShapeId, selectShape, deleteShape, exitIsolation } =
-    useStoreFields('shapes', 'cameraType', 'selectedShapeId', 'secondarySelectedShapeId', 'selectShape', 'deleteShape', 'exitIsolation');
+  const { shapes, cameraType, selectedShapeId, secondarySelectedShapeId, selectShape, exitIsolation } =
+    useStoreFields('shapes', 'cameraType', 'selectedShapeId', 'secondarySelectedShapeId', 'selectShape', 'exitIsolation');
   const rendering = useAppStore(s => s.viewMode) === ViewMode.RENDER;
   useEffect(() => {
     const handle = (e: KeyboardEvent) => {
@@ -6349,9 +6349,8 @@ const Scene: React.FC<{ /** tuvalin içine çizilecek ek katmanlar (CadApp verir
       if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return;
       // Tab: referans paneli yalnız bırakılmışken aynı tıklamanın arkasındaki panele geçer.
       if (e.key === 'Tab' && cycleRefPanel()) { e.preventDefault(); return; }
-      // Çekmece atölyesi: kasanın geçici gövdesi silinmez (atölye "Discard" ile kapanır).
-      if (e.key === 'Delete' && selectedShapeId) { const st = useAppStore.getState(); if (!st.drawerEdit && st.tempBodyId !== selectedShapeId) deleteShape(selectedShapeId); }
-      else if (e.key === 'Escape') {
+      // Delete tuşu: ModuleTools.deleteTarget (araç çubuğundaki düğmeyle aynı).
+      if (e.key === 'Escape') {
         // Başka bir dinleyici bu basışı zaten kullandıysa (kenar çubuğunda bir üst seviyeye dönüş, çizim komutu …) sahne dokunmaz.
         if (e.defaultPrevented) return;
         // Aktif araç/mod varsa Escape yalnız onu kapatır (şeridin ✕'i gibi); seçim korunur.
@@ -6417,7 +6416,7 @@ const Scene: React.FC<{ /** tuvalin içine çizilecek ek katmanlar (CadApp verir
       }
     };
     return listen(window, { keydown: handle });
-  }, [selectedShapeId, secondarySelectedShapeId, deleteShape, selectShape, exitIsolation]);
+  }, [selectedShapeId, secondarySelectedShapeId, selectShape, exitIsolation]);
 
   useEffect(() => {
     const blockContextMenu = (e: MouseEvent) => e.preventDefault();

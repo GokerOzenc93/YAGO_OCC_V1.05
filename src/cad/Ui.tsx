@@ -1060,7 +1060,7 @@ function useIdleHint(): string | null {
   if (!s.selectedShapeId) return s.panelSelectMode ? 'Click a panel' : 'Click a module';
   // Modül seçili: taşıma okları sahnedeyse onları anlatır (ModuleTools); değilse araçların yerini (sağ tık menüsü).
   if (!s.panelSelectMode) return s.activeTool === Tool.MOVE && s.tempBodyId !== s.selectedShapeId ? 'Click or drag an arrow to move it · right-click for more · double-click to edit its panels'
-    : 'Module selected · right-click for move, copy and more · double-click to edit its panels';
+    : s.tempBodyId === s.selectedShapeId ? 'Module selected · double-click to edit its panels' : 'Hold the module, then drag to move it · right-click for more · double-click to edit its panels';
   if (!s.selectedPanelRow) return s.tempBodyId ? 'Click a panel to work on it · Save or Cancel in the panel' : s.focusId ? 'Right-click a panel to edit it · Esc to leave' : 'Right-click a panel to edit it';
   if (s.panelPick) return s.panelPick.ids.length > 1 ? 'Click again for the piece behind · right-click to edit it' : 'Right-click to edit it';
   return null;
@@ -1332,7 +1332,13 @@ const setCmdText = (t: string | ((prev: string) => string)) => {
   const text = typeof t === 'function' ? t(useCmdLine.getState().text) : t;
   if (text !== useCmdLine.getState().text) { useCmdLine.setState({ text }); setTyped(text); }
 };
-backspaceBusy.add(() => !!useCmdLine.getState().text);
+// Seçili nesne varken ve yazı bekleyen bir komut yokken Backspace harf silmez, Esc'tir: farkında olmadan basılan harfler (M, V, R …) burada birikiyor,
+// Backspace seçimi ancak hepsi silinince bırakıyordu (Goker, 27 Ara 2026: "ard arda basınca çalıştı").
+backspaceBusy.add(() => {
+  if (!useCmdLine.getState().text) return false;
+  const d = useDraft.getState();
+  return commandActive() || dimActive() || d.planePick || d.activePlane !== 'ground' || !useAppStore.getState().selectedShapeId;
+});
 /** Girilen komut ölçü komutuna ya da çizim sürücüsüne gider. */
 function executeCommand(command: string) {
   const trimmed = command.trim();
@@ -1628,7 +1634,8 @@ const TOOL_ROW: React.CSSProperties = {
   boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.85),inset 0 -1px 0 rgba(140,120,100,0.06),0 1px 4px rgba(60,50,40,0.04)',
 };
 
-export const Toolbar: React.FC<{ onOpenCatalog: () => void }> = ({ onOpenCatalog }) => {
+/** `edit`: seçim araçlarının sonuna eklenen düğme (CadApp verir: Delete — ModuleTools). */
+export const Toolbar: React.FC<{ onOpenCatalog: () => void; edit?: React.ReactNode }> = ({ onOpenCatalog, edit }) => {
   const s = useStoreFields('setActiveTool', 'activeTool', 'addShape', 'selectedShapeId',
     'viewMode', 'setViewMode', 'shapes', 'updateShape', 'deleteShape',
     'panelSelectMode', 'setPanelSelectMode', 'showOutlines', 'setShowOutlines');
@@ -1765,6 +1772,7 @@ export const Toolbar: React.FC<{ onOpenCatalog: () => void }> = ({ onOpenCatalog
             {toolBtn('move-p2p', 'Point to Point', Tool.POINT_TO_POINT_MOVE, noSel)}
             {toolBtn('rotate', 'Rotate (R)', Tool.ROTATE, noSel)}
             {toolBtn('scale', isBoxSelected ? 'Scale — disabled for box' : 'Scale (S)', Tool.SCALE, noSel || isBoxSelected)}
+            {edit && <><GroupSep />{edit}</>}
           </CapGroup>
           <CapSep />
           <CapGroup label="Bodies">

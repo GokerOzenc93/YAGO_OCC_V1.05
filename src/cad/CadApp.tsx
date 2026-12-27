@@ -13,7 +13,7 @@ import { DraftViewport, DrawingPanel } from './DraftView';
 import { SpacePanel, SideTabs } from './Space';
 import { MaterialsPanel } from './Materials';
 import { CatalogDock, ModuleEditBar } from './Catalog';
-import { ModuleRadialMenu, ModuleToolsLayer, PanelPickStrip, PanelPickWatch } from './ModuleTools';
+import { DeleteButton, ModuleRadialMenu, ModuleToolsLayer, PanelPickStrip, PanelPickWatch } from './ModuleTools';
 import { setCatOpen, useDraft } from './Draft';
 import { type DocJob, closeDrawing, openJobDrawing, releaseDrawing, saveProject, useDoc } from './ProjectFile';
 import { cloudLib, useLibSync } from '../Cloud';
@@ -120,7 +120,7 @@ export default function CadApp({ job, onExit }: { job: DocJob; onExit: () => voi
           </div>
         )}
         {/* Katalog: sol yuvadaki panel (araç çubuğundaki düğme ve soldaki sekme aynı paneli açar / kapatır). */}
-        <Toolbar onOpenCatalog={() => setCatOpen(!useDraft.getState().catOpen)} />
+        <Toolbar onOpenCatalog={() => setCatOpen(!useDraft.getState().catOpen)} edit={<DeleteButton />} />
         {/* `clip`: içeride ekran dışında kalan bir öğeye odaklanılınca kap sessizce kayıp düğmeleri kaçırmasın. */}
         <div className="flex-1 min-h-0 overflow-clip relative" style={{ background: '#fdfcfa' }}>
           {/* Soldaki Space / Sketch paneli ya da kenar çubuğu açıkken 3B görünüm soldan daralır (DraftView). */}

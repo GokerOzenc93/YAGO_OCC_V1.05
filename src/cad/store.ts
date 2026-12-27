@@ -1887,10 +1887,8 @@ export const useAppStore = create<AppState>(followBody((set, get) => ({
   exitIsolation: () => set((s) => ({ shapes: s.shapes.map(x => ({ ...x, isolated: undefined })) })),
 
   selectedShapeId: null,
-  selectShape: (id) => {
-    if (id && get().activeTool === Tool.SELECT) set({ selectedShapeId: id, activeTool: Tool.MOVE });
-    else set({ selectedShapeId: id });
-  },
+  // Yeni seçim hep Select aracıyla gelir (Goker, 27 Ara 2026: "nesne seçiliyken otomatik move modunda değil sadece select modunda gelsin"); Move istenince açılır.
+  selectShape: (id) => set(s => (id === s.selectedShapeId ? { selectedShapeId: id } : { selectedShapeId: id, activeTool: Tool.SELECT })),
   secondarySelectedShapeId: null,
   selectSecondaryShape: (id) => set({ secondarySelectedShapeId: id }),
 
