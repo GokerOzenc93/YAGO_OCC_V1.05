@@ -55,7 +55,7 @@ import { type HingeTone, bodyHandles, bodyHinges, bodyLifts, handleMatrix, handl
 import { ErrorBoundary, FrameDriver, MONO_FONT, UI_FONT, selMarks, useAutoDispose, useLiveFrames, useSelMark } from './Ui';
 import { DimLayer, DraftLayer, setSketchAround, sketchScene } from './DraftView';
 import { SpaceLayer } from './Space';
-import { useForms, usePanelFormGeometry } from './DoorForms';
+import { FORM_LINE, useForms, usePanelFormGeometry } from './DoorForms';
 import { RenderLayer, RenderBadge } from './RenderMode';
 import { setCatOpen, setSpaceOpen, useDraft } from './Draft';
 import { OWN_OBC, ensurePanelUV, matMaps, matTexture, panelRtMat, reliefOf, setRawEdge, useMatChain, useMats, usePanelChain, usePanelLayer } from './MaterialService';
@@ -824,6 +824,8 @@ export const PanelDrawing: React.FC<{ shape: any; isSelected: boolean }> = React
   const nrmScale = useMemo(() => new THREE.Vector2(relief, relief), [relief]);
   useMemo(() => { if (matTex) ensurePanelUV(shape); }, [matTex, shape.geometry, params?.arrowRotated, params?.transformSteps]);   // eslint-disable-line react-hooks/exhaustive-deps
   const surfaceColor = ym ? ym.color : (shape.color || '#ffffff');
+  // Form detay çizgisinin tonu: yüzey koyuysa açık çizgi (parlaklık eşiği ~%38).
+  const formLineTone = useMemo(() => { const c = new THREE.Color(surfaceColor); return 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b < 0.12 ? FORM_LINE.light : FORM_LINE.dark; }, [surfaceColor]);
   const rawEdgeRef = useCallback((mm: THREE.Material | null) => { if (mm) setRawEdge(mm, !!matTex); }, [!!matTex]);   // eslint-disable-line react-hooks/exhaustive-deps
   useMemo(() => paintPanelBands(shape.geometry, panelBanding(shape.id), surfaceColor), [shape.geometry, bandKey, surfaceColor]);   // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -980,6 +982,13 @@ export const PanelDrawing: React.FC<{ shape: any; isSelected: boolean }> = React
           <mesh geometry={formGeo.userData.relief} raycast={noRaycast} renderOrder={1} userData={FORM_RELIEF_UD}>
             <meshBasicMaterial vertexColors transparent depthWrite={false} toneMapped={false} opacity={opacity} />
           </mesh>
+        )}
+        {/* Kapak formunun detay çizgileri (kırıklar, duvar kenarları): tek piksel, belli belirsiz — model kendini hafifçe belli eder. Koyu yüzeyde açık,
+            açık yüzeyde koyu. Tel kafeste formun kendisidir (levha çizilmez). Render kipinin kontur katmanı da basar (rtFine). */}
+        {formGeo?.userData.lines && !isXray && !isGhost && (
+          <lineSegments geometry={formGeo.userData.lines} raycast={noRaycast} renderOrder={2} userData={FORM_LINE_UD}>
+            <lineBasicMaterial color={isWireframe ? WIRE_COLOR : formLineTone} transparent opacity={isWireframe ? 0.55 : FORM_LINE.opacity * opacity} depthWrite={false} toneMapped={false} />
+          </lineSegments>
         )}
         {edgeLine(isXray)}
         {seeThrough && <>
@@ -5830,6 +5839,7 @@ export function MetalMat({ kind, color, ...rest }: { kind: MetalKind; color?: st
 const IDENTITY_M4 = new THREE.Matrix4();
 /** Kapak formunun kabartma katmanı: yalnız ekranda (render kipi ve seçim konturu saymaz). */
 const FORM_RELIEF_UD = { formRelief: true };
+const FORM_LINE_UD = { rtFine: true };
 
 /** SAHNEDEKİ ŞEKİLLER — tuvalin İÇİNDE, depoyu kendisi dinler: dışarıdaki Scene bileşeni tuvale bir commit geç ulaşır; çekmece kasasının
  *  çizim düzeltmesi (grup matrisi) panelin kendi konumuyla (PanelDrawing, depodan) AYNI commit'te değişmeli — yoksa motor çalışırken kasa

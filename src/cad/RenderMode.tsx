@@ -248,8 +248,9 @@ type Raster = {
 type Edges = {
   rt: THREE.WebGLRenderTarget; depthMat: THREE.MeshBasicMaterial; scene: THREE.Scene; lines: Map<THREE.Object3D, THREE.Object3D>;
   mat: (THREE.Material & { linewidth: number; resolution: THREE.Vector2 }) | null; quad: FullScreenQuad; comp: THREE.ShaderMaterial; hash: number; drawn: boolean;
+  /** ince çizgi malzemeleri (renk → malzeme) */ fine: Map<number, THREE.LineBasicMaterial>;
 };
-const EDGE_OPACITY = 0.55, EDGE_WIDTH = 1.15, EDGE_COLOR = new THREE.Color('#2a2420');
+const EDGE_OPACITY = 0.55, EDGE_WIDTH = 1.15, EDGE_COLOR = new THREE.Color('#2a2420'), FINE_OPACITY = 0.26;   // ince çizgi (kapak formu detayı): belli belirsiz
 function makeEdges(L: PostLibs, gl: THREE.WebGLRenderer): Edges {
   // 4× MSAA, 8 bit: çizgi için yeterli kenar yumuşatma; yarım-kayan nokta / 8 örnek tam çözünürlükte GPU belleğini boşa katlıyordu.
   const rt = new THREE.WebGLRenderTarget(2, 2, { samples: Math.max(0, Math.min(4, gl.capabilities.maxSamples || 0)), type: THREE.UnsignedByteType });
@@ -264,7 +265,7 @@ function makeEdges(L: PostLibs, gl: THREE.WebGLRenderer): Edges {
     fragmentShader: `uniform sampler2D map; varying vec2 vUv;
       void main(){ vec4 c = texture2D(map, vUv); if (c.a < 0.002) discard; gl_FragColor = vec4(pow(c.rgb / c.a, vec3(1.0 / 2.2)) * c.a, c.a); }`,
   });
-  return { rt, depthMat, scene: new THREE.Scene(), lines: new Map(), mat: null, quad: new L.FullScreenQuad(comp), comp, hash: NaN, drawn: false };
+  return { rt, depthMat, scene: new THREE.Scene(), lines: new Map(), mat: null, quad: new L.FullScreenQuad(comp), comp, hash: NaN, drawn: false, fine: new Map() };
 }
 /** Canlı sahnedeki işaretli kenar çizgilerini (Line2) kontur sahnesine eşitler; özet döner. Geometri ortaktır (kopya yok). */
 function syncEdgeLines(live: THREE.Scene, ed: Edges): number {
@@ -291,6 +292,19 @@ function syncEdgeLines(live: THREE.Scene, ed: Edges): number {
       mix(l.geometry.id); const e = o.matrixWorld.elements; for (let i = 0; i < 16; i++) mix(Math.round(e[i] * (i >= 12 ? 1 : 1000)));
       seen.add(o);
     }
+    // İNCE çizgi (kapak formunun detay çizgileri — `userData.rtFine` işaretli LineSegments): tek piksel, kendi rengi, belli belirsiz.
+    const fl = o as THREE.LineSegments & { isLineSegments?: boolean };
+    if (fl.isLineSegments && !l.isLineSegments2 && o.userData?.rtFine && fl.geometry?.getAttribute('position')?.count) {
+      const hex = ((fl.material as THREE.LineBasicMaterial).color?.getHex?.() ?? 0x2e261f);
+      let fm = ed.fine.get(hex);
+      if (!fm) { fm = new THREE.LineBasicMaterial({ color: hex, transparent: true, opacity: FINE_OPACITY, depthTest: true, depthWrite: false, toneMapped: false }); ed.fine.set(hex, fm); }
+      let p = ed.lines.get(o) as THREE.LineSegments | undefined;
+      if (!p) { p = new THREE.LineSegments(fl.geometry, fm); p.matrixAutoUpdate = false; p.frustumCulled = false; ed.lines.set(o, p); ed.scene.add(p); }
+      p.geometry = fl.geometry; p.material = fm;
+      p.matrix.copy(o.matrixWorld); p.matrixWorld.copy(o.matrixWorld);
+      mix(fl.geometry.id); mix(hex); const e = o.matrixWorld.elements; for (let i = 0; i < 16; i++) mix(Math.round(e[i] * (i >= 12 ? 1 : 1000)));
+      seen.add(o);
+    }
     for (const c of o.children) visit(c);
   };
   visit(live);
@@ -304,13 +318,13 @@ function drawEdgeBuffer(r: Raster, gl: THREE.WebGLRenderer, camera: THREE.Camera
   const w = Math.max(2, Math.round(cw * k)), h = Math.max(2, Math.round(ch * k));
   if (ed.rt.width !== w || ed.rt.height !== h) ed.rt.setSize(w, h);
   gl.setRenderTarget(ed.rt); gl.setClearColor(0x000000, 0); gl.clear(true, true, false);
-  if (ed.mat && ed.lines.size) {
+  if (ed.lines.size) {
     sc.background = null; sc.overrideMaterial = ed.depthMat; r.rig.ground.visible = false;
     gl.autoClear = false;
     gl.render(sc, camera);
     sc.background = bg; sc.overrideMaterial = null; r.rig.ground.visible = true;
     // Çizgi kalınlığı tampon pikseli cinsinden: ekranda ~1,15 CSS pikseli (yüksek DPI ekranda da aynı incelik).
-    ed.mat.resolution.set(w, h); ed.mat.linewidth = Math.max(1, EDGE_WIDTH * gl.getPixelRatio() * k);
+    if (ed.mat) { ed.mat.resolution.set(w, h); ed.mat.linewidth = Math.max(1, EDGE_WIDTH * gl.getPixelRatio() * k); }
     gl.render(ed.scene, camera);
   }
   gl.autoClear = auto;

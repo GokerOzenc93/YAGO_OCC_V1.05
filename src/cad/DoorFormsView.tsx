@@ -19,9 +19,9 @@ import { type CamPose, type TipFn, DockBar, PANEL_CSS, Section, exitFace, guideP
 import { occludes, solidHit } from './MaterialService';
 import {
   type CutterLut, type DoorForm, type Field, type FormCutter, type FormEdit, type FormMode, type FormOp, type FormParam, type FormScope, type FormSolve,
-  FORM_MODES, FORM_MODE_LABEL, FORM_MODE_SUB, FORM_SCOPES, FORM_SCOPE_LABEL, FORM_SCOPE_SUB,
+  FORM_LINE, FORM_MODES, FORM_MODE_LABEL, FORM_MODE_SUB, FORM_SCOPES, FORM_SCOPE_LABEL, FORM_SCOPE_SUB,
   advanceField, applyForm, buildForm, cellOf, cutterLut, cutterVars, deleteCutter, deleteForm, duplicateForm, fieldMesh, formCats, formShopHooks, formTargetOfShape, formTargets, formThumb,
-  formUseCount, formVars, formsUsingCutter, meshGeometry, newCutter, newField, newForm, newOp, putForm, saveCutter, saveForm, setFormPaint, solveForm, useForms,
+  formUseCount, formVars, formsUsingCutter, meshGeometry, newCutter, newField, newForm, newOp, putForm, saveCutter, saveForm, setFormPaint, solveForm, surfaceRadius, useForms,
 } from './DoorForms';
 
 const UI_FONT = "'Inter','SF Pro Text',system-ui,sans-serif";
@@ -105,6 +105,13 @@ function reframe(w: number, h: number, vars: Record<string, number>): void {
   loadPlane(sk, id, w, h, vars);
   useDraft.setState({ planes: useDraft.getState().planes.map(p => (p.id === id ? { ...p, origin: [-w / 2, 0, 0] } : p)) });
   scheduleSync();
+}
+/** Parametreler değişti. Var olan adların değeri aynıysa (yeni parametre açıldı, henüz kullanılmıyor) çizime dokunulmaz — seçili çizgi seçili kalır,
+ *  yalnız düzlemin değişkenleri yenilenir; bir değer değiştiyse / bir ad kalktıysa çizim yeni değerlerle yeniden çözülür (reframe). */
+function revars(w: number, h: number, vars: Record<string, number>): void {
+  if (!live) return;
+  if (w === live.w && h === live.h && Object.keys(live.vars).every(k => vars[k] === live!.vars[k])) { live = { ...live, vars }; setPlaneFrame(live.planeId, { w, h, vars }); return; }
+  reframe(w, h, vars);
 }
 /** Çizimi kapatır. `keep` değilse başlangıçtaki çizime dönülür. Sonuç görünüşüne geçilir. */
 function closePlane(keep: boolean): void {
@@ -231,6 +238,41 @@ const KnifeArt: React.FC<{ cutter: FormCutter | undefined; size?: number }> = ({
     </svg>
   );
 };
+/** KESİT (Goker, 28 Ara 2026: "çizim sırasında bıçağı da seçebileyim … o çizgiden bıçağın ne şekil vereceğini o an görmeliyim"): seçili bıçağın o derinlikte
+ *  panelde bırakacağı biçim, yandan — levha, kanal, kanalın içinde bıçak, çizginin bıçağa göre yeri (mavi). Bıçak / derinlik / nasıl değiştikçe anında değişir. */
+const CutSection: React.FC<{ cutter: FormCutter | undefined; depth: number | null; t: number; mode: FormMode }> = ({ cutter, depth, t, mode }) => {
+  const lut = cutter ? cutterLut(cutter) : 'Pick a knife';
+  if (typeof lut === 'string' || depth === null || !(depth > 0.01)) {
+    return <div className="fm-sec" data-form-section="" style={{ height: 64, display: 'flex', alignItems: 'center', justifyContent: 'center', font: `500 11px ${UI_FONT}`, color: '#a8a29e' }}>{typeof lut === 'string' ? lut : 'Give a depth'}</div>;
+  }
+  // görünen pencere: kanalın çevresi — levhanın tamamı değil (kanalın altında biraz malzeme; levha daha kalınsa aşağıda kesilir)
+  const d = Math.min(depth, t), rs = Math.max(0.05, surfaceRadius(lut, d)), half = Math.max(9, rs * 1.5 + 3), up = Math.max(3.5, Math.min(lut.top - d + 2, half * 0.42)), tv = Math.min(t, d + Math.max(2.5, half * 0.22)), H = up + tv + 1.9 * ((2 * half) / 262) * 6, px = (2 * half) / 262;
+  const h = (r: number) => { const f = Math.min(r, lut.r) / lut.dr, k = Math.min(f | 0, lut.h.length - 2); return lut.h[k] + (lut.h[k + 1] - lut.h[k]) * (f - k); };
+  // kanal: yüzeyden (y = 0) aşağı d − h(|r|); boydan boya kesimde levhanın altında biter
+  const n = 72, cut: string[] = [];
+  for (let i = 0; i <= n; i++) { const r = -rs + (2 * rs * i) / n; cut.push(`${r.toFixed(2)} ${Math.min(t, Math.max(0, d - h(Math.abs(r)))).toFixed(2)}`); }
+  // bıçak: torna kesitinin görünen kısmı (ucu kanalın dibinde)
+  const prof = lut.prof.filter(([, z]) => d - z >= -up - 0.01), right = prof.map(([r, z]) => `${r.toFixed(2)} ${(d - z).toFixed(2)}`), left = [...prof].reverse().map(([r, z]) => `${(-r).toFixed(2)} ${(d - z).toFixed(2)}`);
+  const top = prof.length ? d - prof[prof.length - 1][1] : -up, rTop = prof.length ? prof[prof.length - 1][0] : lut.r;
+  const lineX = mode === 'center' ? 0 : mode === 'out' ? rs : -rs, fs = 10.5 * px;
+  return (
+    <div className="fm-sec" data-form-section="" title="Side view: what this knife leaves in the door at this depth">
+      <svg width="100%" viewBox={`${-half} ${-up} ${2 * half} ${H}`} style={{ display: 'block' }} aria-hidden>
+        <path d={`M${-half} 0L${cut.join('L')}L${half} 0V${tv}H${-half}Z`} fill="#eadfc8" />
+        {tv >= t - 1e-6 && <path d={`M${-half} ${t}H${half}`} stroke="#cdbfa6" strokeWidth={1.4 * px} />}
+        <path d={`M${-half} 0H${-rs}M${rs} 0H${half}`} stroke="#cdbfa6" strokeWidth={1.4 * px} />
+        <path d={`M${cut.join('L')}`} fill="none" stroke="#b08a54" strokeWidth={1.3 * px} strokeLinejoin="round" />
+        {prof.length > 1 && <path d={`M${right.join('L')}${top > -up + 0.01 ? '' : `L${rTop.toFixed(2)} ${-up}L${(-rTop).toFixed(2)} ${-up}`}L${left.join('L')}Z`} fill="#c9ced6" fillOpacity=".5" stroke="#7b838f" strokeWidth={1 * px} strokeLinejoin="round" />}
+        <path d={`M${lineX} ${-up * 0.62}V${-0.4}`} stroke="#1d4ed8" strokeWidth={1.3 * px} strokeDasharray={`${2.4 * px} ${2 * px}`} />
+        <path d={`M${lineX - 2.6 * px} ${-up * 0.62 - 4 * px}h${5.2 * px}l${-2.6 * px} ${4 * px}z`} fill="#1d4ed8" />
+        <path d={`M${half - 5 * px} 0V${Math.min(t, d)}`} stroke="#78716c" strokeWidth={0.9 * px} />
+        <path d={`M${half - 7.5 * px} 0h${5 * px}M${half - 7.5 * px} ${Math.min(t, d)}h${5 * px}`} stroke="#78716c" strokeWidth={0.9 * px} />
+        <text x={half - 9 * px} y={Math.min(t, d) / 2 + fs * 0.35} textAnchor="end" fontSize={fs} fontFamily="'SF Mono','Fira Code',monospace" fontWeight="600" fill="#57534e">{fmt(d)}</text>
+        <text x={0} y={-up + H - 2.6 * px} textAnchor="middle" fontSize={fs} fontFamily="'SF Mono','Fira Code',monospace" fontWeight="600" fill="#8a8279">{fmt(2 * rs)} wide</text>
+      </svg>
+    </div>
+  );
+};
 const ScopeArt: React.FC<{ scope: FormScope }> = ({ scope }) => {
   const box = (x: number, y: number, w: number, h: number, on: boolean) => <rect key={`${x}${y}`} x={x} y={y} width={w} height={h} rx="0.8" fill={on ? '#ffd9bd' : 'none'} stroke={on ? ART.acc : ART.soft} strokeWidth="1.2" />;
   return (
@@ -289,6 +331,7 @@ const SHOP_CSS = `
     box-shadow:0 1px 3px rgba(234,88,12,.4)}
   .fm-play:hover{filter:brightness(1.07)}
   .fm-sim input[type=range]{width:260px;accent-color:#ea580c;cursor:pointer}
+  .fm-sec{border-radius:9px;background:#fbf9f5;box-shadow:0 0 0 1px #e8e2d8;padding:5px 5px 3px;overflow:hidden}
   .fm-veil{position:fixed;left:0;right:0;z-index:48;display:flex;align-items:center;gap:10px;padding:0 16px;background:rgba(248,246,242,.93);backdrop-filter:blur(3px);border-bottom:1px solid #e3ddd4;font-family:${UI_FONT}}
 `;
 /** Değer hücresi (etiket · giriş · birim): Enter / odaktan çıkınca yazar. */
@@ -363,14 +406,18 @@ const KnifePick: React.FC<{ value: string; onPick: (id: string) => void; edit?: 
 };
 
 // ═════════════════════════════════════════ 4. SKETCH PANELİNDEKİ BLOKLAR (çizim sürerken) ═════════════════════════════════════════
-/** İşlem çiziliyor: bıçak · nasıl · derinlik (değiştikçe sahnedeki sonuç değişir) + parametre adları + Bitti. */
+/** İşlem çiziliyor (Goker, 28 Ara 2026: "çizim sırasında bıçağı da seçebileyim … ne şekil vereceğini o an görmeliyim, ayrıca parametre de açabileyim"):
+ *  bıçak (seçilir) · kesit (o bıçağın o derinlikte bıraktığı biçim) · nasıl · derinlik — değiştikçe sahnedeki sonuç da değişir — + parametreler (burada
+ *  açılır / değiştirilir: çizim yeni değerlerle yeniden çözülür) + parametre adları (seçili çizgiye ölçü) + Bitti. */
 const DrawHost: React.FC<{ tip: TipFn }> = () => {
-  const e = useForms(s => s.edit), info = useShopInfo();
+  const e = useForms(s => s.edit), cutters = useForms(s => s.cutters), info = useShopInfo();
   if (!e) return null;
   if (e.stage === 'knife' && e.knife) return <KnifeHost knife={e.knife} fresh={e.knifeFresh} />;
   const op = e.form.ops.find(o => o.id === e.opId), i = op ? e.form.ops.indexOf(op) : -1;
   if (!op) return null;
-  const vars = formVars(e.form, e.form.w, e.form.h, e.form.t), err = info.errors[op.id];
+  const { form } = e, vars = formVars(form, form.w, form.h, form.t), err = info.errors[op.id], cutter = cutters.find(c => c.id === op.cutterId);
+  /** Parametre açıldı / değişti: çizim eski değerlerle adıma çevrilir, yeni değerlerle yeniden yüklenir (bağlı noktalar ve formüllü kenarlar yerine gider). */
+  const setParams = (params: FormParam[]) => { patchForm({ params }); revars(form.w, form.h, formVars({ params }, form.w, form.h, form.t)); };
   return (
     <Section title={`Cut ${i + 1}`}>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 9 }} data-form-draw="">
@@ -378,13 +425,19 @@ const DrawHost: React.FC<{ tip: TipFn }> = () => {
           <button type="button" className="fm-big" data-form-done="" onClick={() => finishDraw(true)}><Check size={17} strokeWidth={2.6} />Done</button>
           <button type="button" className="fm-big calm" style={{ flex: '0 0 76px' }} onClick={() => finishDraw(false)} title="Put the drawing back as it was">Cancel</button>
         </div>
-        <ModePick value={op.mode} onPick={m => patchOp(op.id, { mode: m })} />
+        <div><div className="fm-cap">Knife</div><KnifePick value={op.cutterId} onPick={id => patchOp(op.id, { cutterId: id })} /></div>
+        <CutSection cutter={cutter} depth={evalExpr(op.depth, vars)} t={form.t} mode={op.mode} />
+        <div><div className="fm-cap">How</div><ModePick value={op.mode} onPick={m => patchOp(op.id, { mode: m })} /></div>
         <div className="fm-row">
-          <span style={{ flex: '0 0 34px', display: 'flex', justifyContent: 'center' }}><KnifeArt cutter={fget().cutters.find(c => c.id === op.cutterId)} size={30} /></span>
           <Cell label="Deep" value={op.depth} unit="mm" data="depth" title="How deep the tip of the knife goes — a number or a formula (T = thickness)" onCommit={v => patchOp(op.id, { depth: v.trim() || '0' })} />
+          {op.mode === 'pocket' && <Cell label="Step" value={String(op.step ?? 45)} unit="%" data="step" title="Distance between two passes, in percent of the knife's width" onCommit={v => patchOp(op.id, { step: mm(v, op.step ?? 45, 5, 100) })} />}
         </div>
         {err && op.sk && <div className="fm-err">{err}</div>}
-        <VarChips names={['W', 'H', 'T', ...e.form.params.map(p => p.name).filter(Boolean)]} />
+        <div>
+          <div className="fm-cap">Numbers</div>
+          <ParamList params={form.params} vars={vars} base={['W', 'H', 'T']} onChange={setParams} />
+        </div>
+        <VarChips names={['W', 'H', 'T', ...form.params.map(p => p.name).filter(Boolean)]} />
         <div style={{ font: `500 10.5px ${UI_FONT}`, color: '#9c9590' }}>{fmt(vars.W)} × {fmt(vars.H)} mm</div>
       </div>
     </Section>
@@ -434,7 +487,7 @@ const KnifeHost: React.FC<{ knife: FormCutter; fresh: boolean }> = ({ knife, fre
         </div>
         <div>
           <div className="fm-cap">Numbers</div>
-          <ParamList params={knife.params} vars={vars} base={['W', 'H']} onChange={params => { const next = { ...knife, params }; patchKnife({ params }); reframe(next.w, next.h, cutterVars(next)); }} />
+          <ParamList params={knife.params} vars={vars} base={['W', 'H']} onChange={params => { const next = { ...knife, params }; patchKnife({ params }); revars(next.w, next.h, cutterVars(next)); }} />
         </div>
         <VarChips names={['W', 'H', ...knife.params.map(p => p.name).filter(Boolean)]} />
       </div>
@@ -501,6 +554,7 @@ const ShopPanel: React.FC<{ edit: FormEdit }> = ({ edit }) => {
                       <button type="button" className={`fm-big${op.sk ? ' calm' : ''}`} data-form-draw-btn="" onClick={() => beginDraw(op.id)}><Pencil size={15} />{op.sk ? 'Change the drawing' : 'Draw'}</button>
                       <div><div className="fm-cap">How</div><ModePick value={op.mode} onPick={m => patchOp(op.id, { mode: m })} /></div>
                       <div><div className="fm-cap">Knife</div><KnifePick value={op.cutterId} onPick={id => patchOp(op.id, { cutterId: id })} edit /></div>
+                      <CutSection cutter={cutter} depth={evalExpr(op.depth, vars)} t={form.t} mode={op.mode} />
                       <div className="fm-row">
                         <Cell label="Deep" value={op.depth} unit="mm" data="depth" title="How deep the tip of the knife goes — a number or a formula (T = thickness)" onCommit={v => patchOp(op.id, { depth: v.trim() || '0' })} />
                         {op.mode === 'pocket' && <Cell label="Step" value={String(op.step ?? 45)} unit="%" data="step" title="Distance between two passes, in percent of the knife's width" onCommit={v => patchOp(op.id, { step: mm(v, op.step ?? 45, 5, 100) })} />}
@@ -694,8 +748,15 @@ function steel(g: THREE.BufferGeometry): THREE.BufferGeometry {
   g.setAttribute('color', new THREE.BufferAttribute(col, 3));
   return g;
 }
-const BAKED = <meshBasicMaterial vertexColors toneMapped={false} side={THREE.DoubleSide} />;
-const useGeo = (g: THREE.BufferGeometry | null) => { useEffect(() => () => { g?.dispose(); }, [g]); return g; };
+// Yüzey derinlikte çok az geri itilir: tam üstündeki detay çizgileri derinlik sınamasından geçer.
+const BAKED = <meshBasicMaterial vertexColors toneMapped={false} side={THREE.DoubleSide} polygonOffset polygonOffsetFactor={1} polygonOffsetUnits={1} />;
+const useGeo = (g: THREE.BufferGeometry | null) => { useEffect(() => () => { (g?.userData.lines as THREE.BufferGeometry | undefined)?.dispose(); g?.dispose(); }, [g]); return g; };
+/** Ağın detay çizgileri (kırıklar, duvar kenarları): tek piksel, belli belirsiz. */
+const DetailLines: React.FC<{ geo: THREE.BufferGeometry | null; position?: [number, number, number]; rotation?: [number, number, number] }> = ({ geo, position, rotation }) => {
+  const lines = geo?.userData.lines as THREE.BufferGeometry | undefined;
+  if (!lines?.getAttribute('position')?.count) return null;
+  return <lineSegments geometry={lines} position={position} rotation={rotation} renderOrder={2}><lineBasicMaterial color={FORM_LINE.dark} transparent opacity={FORM_LINE.opacity} depthWrite={false} toneMapped={false} /></lineSegments>;
+};
 /** Torna: bıçağın kesitinden dönmüş model (eksen +z: panele dik). */
 function knifeGeometry(lut: CutterLut): THREE.BufferGeometry {
   const g = new THREE.LatheGeometry(lut.prof.map(([r, z]) => new THREE.Vector2(Math.max(0, r), z)), 40);
@@ -715,24 +776,25 @@ const PanelStage: React.FC<{ edit: FormEdit; cutters: FormCutter[] }> = ({ edit,
     shopInfo.listeners.forEach(f => f());
     invalidate();
   }, [build, invalidate]);
-  // Simülasyon: aynı takım yolu, kaba alanda adım adım (geri sarılırsa baştan).
-  const simRef = useRef<{ key: string; solve: FormSolve; field: Field; done: number } | null>(null);
+  // Simülasyon: aynı takım yolu, kaba alanda adım adım (geri sarılırsa baştan). Sona gelince (%100) kaba alan değil İNCE sonuç gösterilir.
+  const simRef = useRef<{ key: string; solve: FormSolve; field: Field; done: number } | null>(null), simOn = sim !== null && sim < 1;
   const simNow = useMemo(() => {
-    if (sim === null) { simRef.current = null; return null; }
+    if (sim === null || sim >= 1) { simRef.current = null; return null; }
     let S = simRef.current;
     if (!S || S.key !== key) S = simRef.current = { key, solve: solveForm(form, form.w, form.h, form.t, cutters), field: newField(form.w, form.h, form.t, cellOf(form.w, form.h, 'sim', slowDevice())), done: 0 };
     const upto = S.solve.length * sim, tool = advanceField(S.field, S.solve, S.done, upto);
     S.done = upto;
-    return { geo: meshGeometry(fieldMesh(S.field, 0.05)), tool: sim < 1 ? tool : null };
+    return { geo: meshGeometry(fieldMesh(S.field, 0.05)), tool };
   }, [sim, key]);   // eslint-disable-line react-hooks/exhaustive-deps
   const simGeo = useGeo(simNow?.geo ?? null);
   const toolGeo = useGeo(useMemo(() => (simNow?.tool ? knifeGeometry(simNow.tool.lut) : null), [simNow?.tool?.lut]));   // eslint-disable-line react-hooks/exhaustive-deps
   const dx = -form.w / 2, lines = build.solve.lines;
-  const paths = useMemo(() => (opId && stage === 'view' && sim === null ? build.solve.passes.filter(p => p.opId === opId).slice(0, 700).map(p => { const o: [number, number, number][] = []; for (let i = 0; i < p.pts.length; i += 3) o.push([p.pts[i] + dx, p.pts[i + 1], 0.5]); return o; }) : []), [build, opId, stage, sim, dx]);
+  const paths = useMemo(() => (opId && stage === 'view' && !simOn ? build.solve.passes.filter(p => p.opId === opId).slice(0, 700).map(p => { const o: [number, number, number][] = []; for (let i = 0; i < p.pts.length; i += 3) o.push([p.pts[i] + dx, p.pts[i + 1], 0.5]); return o; }) : []), [build, opId, stage, simOn, dx]);
   return (
     <group name="form-shop">
       <mesh geometry={simGeo ?? geo!} position={[dx, 0, 0]} castShadow>{BAKED}</mesh>
-      {sim === null && form.ops.map(op => (stage === 'draw' && op.id === opId ? null : (lines[op.id] ?? []).map((a, i) => (
+      <DetailLines geo={simGeo ?? geo} position={[dx, 0, 0]} />
+      {!simOn && form.ops.map(op => (stage === 'draw' && op.id === opId ? null : (lines[op.id] ?? []).map((a, i) => (
         <Line key={`${op.id}-${i}`} points={liftLine(a, dx, 0.35)} color={op.id === opId ? '#1d4ed8' : '#8a8279'} lineWidth={op.id === opId ? 1.6 : 1} transparent opacity={stage === 'draw' ? 0.4 : op.id === opId ? 0.85 : 0.35} />
       ))))}
       {paths.map((p, i) => <Line key={i} points={p} color="#ea580c" lineWidth={1} transparent opacity={0.5} dashed dashSize={4} gapSize={3} />)}
@@ -762,7 +824,10 @@ const KnifeStage: React.FC<{ knife: FormCutter }> = ({ knife }) => {
       {geo && <mesh geometry={geo} position={[x1, 0, 0]} castShadow>{BAKED}</mesh>}
       {/* levha yere yatık: ön yüzü yukarı bakar, kanal kameraya doğru uzanır */}
       {sample && S && (
-        <mesh geometry={sample} position={[x1 + R + gap, S.t, S.h / 2]} rotation={[-Math.PI / 2, 0, 0]} castShadow>{BAKED}</mesh>
+        <>
+          <mesh geometry={sample} position={[x1 + R + gap, S.t, S.h / 2]} rotation={[-Math.PI / 2, 0, 0]} castShadow>{BAKED}</mesh>
+          <DetailLines geo={sample} position={[x1 + R + gap, S.t, S.h / 2]} rotation={[-Math.PI / 2, 0, 0]} />
+        </>
       )}
     </group>
   );
