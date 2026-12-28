@@ -55,6 +55,7 @@ import { type HingeTone, bodyHandles, bodyHinges, bodyLifts, handleMatrix, handl
 import { ErrorBoundary, FrameDriver, MONO_FONT, UI_FONT, selMarks, useAutoDispose, useLiveFrames, useSelMark } from './Ui';
 import { DimLayer, DraftLayer, setSketchAround, sketchScene } from './DraftView';
 import { SpaceLayer } from './Space';
+import { useForms, usePanelFormGeometry } from './DoorForms';
 import { RenderLayer, RenderBadge } from './RenderMode';
 import { setCatOpen, setSpaceOpen, useDraft } from './Draft';
 import { OWN_OBC, ensurePanelUV, matMaps, matTexture, panelRtMat, reliefOf, setRawEdge, useMatChain, useMats, usePanelChain, usePanelLayer } from './MaterialService';
@@ -788,6 +789,8 @@ export const PanelDrawing: React.FC<{ shape: any; isSelected: boolean }> = React
   // Tıklanan yerin altındakiler gezilirken: seçili / resminin üzerine gelinen parça öndekilerin arkasından görünür.
   const through = useAppStore(st => { const k = st.panelPick, id = shape.parameters?.virtualFaceId; return !k || !id ? null : st.panelPickHover === id ? 'hover' : k.ids[k.at] === id && !st.panelPickHover ? 'on' : null; });
   const draftBodyEdit = useDraft(st => st.bodyPreview?.shapeId ?? null);
+  // KAPAK FORMU (DoorForms): formu olan panel levhası yerine form ağıyla çizilir; motor ve araçlar levhayı (shape.geometry) kullanmayı sürdürür.
+  const formGeo = usePanelFormGeometry(shape);
 
   const params = shape.parameters;
   const parentShapeId = params?.parentShapeId;
@@ -965,11 +968,17 @@ export const PanelDrawing: React.FC<{ shape: any; isSelected: boolean }> = React
       userData={isPanelRowSelected && !isGhost && !isDraftTarget ? SEL_UD.panel : SEL_UD.none}>
       <group ref={animRef}>
         {!isWireframe && (
-          <mesh ref={meshRef} geometry={shape.geometry} castShadow={!isXray} receiveShadow={!isXray} userData={plainMesh} {...meshEvents}>
+          <mesh ref={meshRef} geometry={formGeo ?? shape.geometry} castShadow={!isXray} receiveShadow={!isXray} userData={plainMesh} {...meshEvents}>
             <meshLambertMaterial key={matKey} ref={rawEdgeRef} color={panelColor} map={tone ? null : matTex} normalMap={tone ? null : matNrm} normalScale={nrmScale} vertexColors emissive={emissive} emissiveIntensity={emissiveIntensity} side={THREE.DoubleSide}
               transparent={isXray || isGhost || moveRefHighlight || matSeeThrough} opacity={opacity} depthWrite={!isXray && !isGhost && !isMoveRefTargetPanel && !matSeeThrough}
               userData={ym ? { rtBase: panelRtMat(ym) } : NO_UD}
               polygonOffset polygonOffsetFactor={MESH_OFFSET} polygonOffsetUnits={MESH_OFFSET} />
+          </mesh>
+        )}
+        {/* Kapak formunun kabartması: aynı ağın üstünde saydam açık / koyu (DoorForms.panelFormGeometry) — yalnız dolu görünümde. */}
+        {formGeo && !isWireframe && !isXray && !isGhost && (
+          <mesh geometry={formGeo.userData.relief} raycast={noRaycast} renderOrder={1} userData={FORM_RELIEF_UD}>
+            <meshBasicMaterial vertexColors transparent depthWrite={false} toneMapped={false} opacity={opacity} />
           </mesh>
         )}
         {edgeLine(isXray)}
@@ -5819,6 +5828,8 @@ export function MetalMat({ kind, color, ...rest }: { kind: MetalKind; color?: st
 }
 /** Çekmece kasalarının çizim grubunda "düzeltme yok" (paylaşılan, değiştirilmez). */
 const IDENTITY_M4 = new THREE.Matrix4();
+/** Kapak formunun kabartma katmanı: yalnız ekranda (render kipi ve seçim konturu saymaz). */
+const FORM_RELIEF_UD = { formRelief: true };
 
 /** SAHNEDEKİ ŞEKİLLER — tuvalin İÇİNDE, depoyu kendisi dinler: dışarıdaki Scene bileşeni tuvale bir commit geç ulaşır; çekmece kasasının
  *  çizim düzeltmesi (grup matrisi) panelin kendi konumuyla (PanelDrawing, depodan) AYNI commit'te değişmeli — yoksa motor çalışırken kasa
@@ -5848,7 +5859,8 @@ function SceneShapes({ controlsRef }: { controlsRef: React.ComponentProps<typeof
     <group key={id} matrix={m ?? IDENTITY_M4} matrixAutoUpdate={false}>{el}</group>
   );
   const hiddenAll = useAppStore(s => s.sceneHidden);   // çizim açılıyor
-  if (hiddenAll) return null;
+  const formShop = useForms(s => !!s.edit);   // kapak formu atölyesi: kullanıcının sahnesi depoda durur, çizilmez (DoorFormsView)
+  if (hiddenAll || formShop) return null;
   const items: React.ReactNode[] = shapes.map(shape => {
     const isSel = selectedShapeId === shape.id;
     if (shape.type === 'panel' && hiddenDoorVf && shape.parameters?.virtualFaceId === hiddenDoorVf) return null;   // çekmece atölyesi: kapak gizli
@@ -6432,7 +6444,7 @@ function FocusCamera() {
 function FocusControl() {
   // Sketch sürerken aynı çubuk ÇİZİM için çalışır (Goker, 26 Ara 2026: "modülün edit modundaki gibi … aynısı olsun"): açık / kapalı hâli çizimindir
   // (modülün tercihi değişmez), vurgunun gücü ortaktır.
-  const sk = useDraft(s => s.panelOpen && s.activePlane !== 'ground'), around = useDraft(s => s.around);
+  const sk = useDraft(s => s.panelOpen && s.activePlane !== 'ground' && !s.planes.some(p => p.id === s.activePlane && !!p.frame)), around = useDraft(s => s.around);   // çerçeveli düzlemde (kapak formu atölyesi) gerisi yok
   const on = useAppStore(s => (sk || (!!s.focusId && !s.tempBodyId)) && !s.drawerEdit && s.viewMode !== ViewMode.RENDER);
   const modSolo = useAppStore(s => s.focusSolo), modBlur = useAppStore(s => s.focusBlur && !s.focusSolo), level = useAppStore(s => s.focusLevel), st = useAppStore.getState();
   const solo = sk ? around === 'solo' : modSolo, active = sk ? around === 'focus' : modBlur, what = sk ? 'drawing' : 'module';
@@ -6491,6 +6503,7 @@ const Scene: React.FC<{ /** tuvalin içine çizilecek ek katmanlar (CadApp verir
   const { shapes, cameraType, selectedShapeId, secondarySelectedShapeId, selectShape, exitIsolation } =
     useStoreFields('shapes', 'cameraType', 'selectedShapeId', 'secondarySelectedShapeId', 'selectShape', 'exitIsolation');
   const rendering = useAppStore(s => s.viewMode) === ViewMode.RENDER;
+  const formShop = useForms(s => !!s.edit);
   useEffect(() => {
     const handle = (e: KeyboardEvent) => {
       // Kısayollar input/textarea içindeyken ÇALIŞMAZ (Delete gövdeyi silmesin, Escape panel satırını kapatmasın).
@@ -6616,24 +6629,29 @@ const Scene: React.FC<{ /** tuvalin içine çizilecek ek katmanlar (CadApp verir
         {!rendering && <MainPass />}
         <FocusCamera />
 
-        <MoveRefPanelPicker shapes={shapes} />
-        <MoveRefConfirmOnRightClick />
-        <RotateRefConfirmOnRightClick />
-        <ExtrudeRefConfirmOnRightClick />
-        <PanelGizmos shapes={shapes} />
-        <BuildBars />
-        <DrawerWorkshopLayer />
-        <DrawerFitLayer />
+        {!formShop && <>
+          <MoveRefPanelPicker shapes={shapes} />
+          <MoveRefConfirmOnRightClick />
+          <RotateRefConfirmOnRightClick />
+          <ExtrudeRefConfirmOnRightClick />
+          <PanelGizmos shapes={shapes} />
+          <BuildBars />
+          <DrawerWorkshopLayer />
+          <DrawerFitLayer />
+        </>}
         {/* 2B çizim katmanı: çizim düzlemi, nesneler, önizleme, yakalama işareti (DraftView). */}
         <group name="bg-draft"><DraftLayer /></group>
         {/* 3B ölçülendirme katmanı: ölçüler, önizleme, yakalama işareti (DraftView › DimLayer). */}
-        <DimLayer />
-        {/* Mekân katmanı: duvarlar, zemin, plan taraması, duvar çizimi / tutamaklar (Space). */}
-        <group name="bg-space"><SpaceLayer /></group>
-        <MaterialPaintLayer />
-        <HandlePaintLayer />
-        {/* Modül kataloğu: yerleştirilen modülün silüeti, duvara / dolaba yapışma (Catalog). */}
-        <CatalogSceneLayer />
+        {/* Kapak formu atölyesinde (DoorFormsView) sahne atölyenindir: ölçüler, mekân, boyama ve katalog katmanları çizilmez. */}
+        {!formShop && <>
+          <DimLayer />
+          {/* Mekân katmanı: duvarlar, zemin, plan taraması, duvar çizimi / tutamaklar (Space). */}
+          <group name="bg-space"><SpaceLayer /></group>
+          <MaterialPaintLayer />
+          <HandlePaintLayer />
+          {/* Modül kataloğu: yerleştirilen modülün silüeti, duvara / dolaba yapışma (Catalog). */}
+          <CatalogSceneLayer />
+        </>}
         {children}
         {/* Realtime render kipi: ekranı path tracer çizer (RenderMode). */}
         <RenderLayer />

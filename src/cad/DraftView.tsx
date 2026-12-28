@@ -26,6 +26,7 @@ import {
   dimPointerClick, dimPointerLeave, dimPointerMove, dragDimTo, drawDim, endDimDrag, rctx, scan, srcOfMesh, type Src, selectDim, setDimStyle, setStyleOpen, useDim, wppAt,
 } from './Dim';
 import { type SpaceHost, hideSpaceStep, hostName, spaceHost, spaceHosts, useSpaceRev, wallPlan, writeSpaceSteps } from './SketchHost';
+import { formShopOpen } from './DoorForms';
 import { initMeshCut } from './CutWorker';
 import { Icon, type IconName } from './Ui';
 import { useChrome, PANEL_W, PANEL_SLIDE, useLeftInset, leftInsetNow, leftVisualInset, playPanelEntrance } from './store';
@@ -147,7 +148,7 @@ function freePlane(): Omit<DraftPlane, 'id'> {
   return { ...base, free: 'view', u: [n[2], 0, n[0] ? -n[0] : 0], v: [0, 1, 0], n };
 }
 /** Serbest çizim / duvara çizim yapılabilir mi: çekmece atölyesinde ve katalog modülü düzenlenirken sahneye başka gövde eklenmez. */
-const roomOpen = () => { const a = useAppStore.getState(); return !a.drawerEdit && !a.tempBodyId; };
+const roomOpen = () => { const a = useAppStore.getState(); return !a.drawerEdit && !a.tempBodyId && !formShopOpen(); };
 type PickHost = { id: string; kind: 'panel' | 'body' | 'space'; bodyId: string; hostM: THREE.Matrix4; frame: THREE.BufferGeometry; ref: { shapeId?: string; spaceId?: string }; label: (n: THREE.Vector3) => string; cube?: THREE.BufferGeometry };
 function pickOn(hit: THREE.Intersection, host: PickHost): FacePick | null {
   const geo = (hit.object as THREE.Mesh).geometry;
@@ -312,6 +313,15 @@ const xfOf = (m: THREE.Matrix4) => {
 /* Köken nesnede saklanmaz, geometriden okunur: parça yüzün (panelin / gövdenin) kendi kenarının ÜSTÜNDEYSE yüz kenarıdır. Böylece çizime katılıp
    kırpılan kenar da, düzenlemeye açılan eski adımın yüz sınırında kalan parçaları da doğru renkte görünür. */
 const NO_LINES: LineS[] = [];
+/** Çerçeveli düzlemin yüz kenarları (dört kenar; aynı ölçüde aynı dizi → referans kenarlar boşuna yenilenmez). */
+let _frameLines: { w: number; h: number; lines: LineS[] } | null = null;
+function frameLines(w: number, h: number): LineS[] {
+  if (_frameLines?.w !== w || _frameLines.h !== h) {
+    const c = [{ x: 0, y: 0 }, { x: w, y: 0 }, { x: w, y: h }, { x: 0, y: h }];
+    _frameLines = { w, h, lines: c.map((a, i) => ({ t: 'line' as const, a, b: c[(i + 1) % 4] })) };
+  }
+  return _frameLines.lines;
+}
 const distToLine = (p: P2, l: LineS) => {
   const dx = l.b.x - l.a.x, dy = l.b.y - l.a.y, len2 = dx * dx + dy * dy, t = len2 > 1e-12 ? Math.max(0, Math.min(1, ((p.x - l.a.x) * dx + (p.y - l.a.y) * dy) / len2)) : 0;
   return Math.hypot(p.x - (l.a.x + dx * t), p.y - (l.a.y + dy * t));
@@ -594,7 +604,7 @@ const DynTip: React.FC = () => {
 // ── YÜZ OTURUMU: aday → onay → izolasyon; çizim adımı yaz / düzenle / sil ──
 /* Çizim adımı hedefin `parameters.sketchFeatures` listesine yazılır; katıya Geometry.applySketchFeatures uygular.
    Düzenleme: adımın nesneleri geçici düzleme yüklenir, adım bastırılır, kaydedince geri yazılır. */
-type CamPose = { pos: THREE.Vector3; target: THREE.Vector3; up: THREE.Vector3; zoom: number; ortho: boolean };
+export type CamPose = { pos: THREE.Vector3; target: THREE.Vector3; up: THREE.Vector3; zoom: number; ortho: boolean };
 const sceneApi: {
   fly: ((center: THREE.Vector3, normal: THREE.Vector3, up: THREE.Vector3, extent: number) => void) | null;
   pose: (() => CamPose | null) | null; restore: ((p: CamPose) => void) | null; /** ekranda görünen boy (flyTo'nun `extent` biriminde) */ seen: (() => number) | null;
@@ -648,7 +658,7 @@ export function spaceTarget(): { plane: DraftPlane; host: SpaceHost } | null {
 /** Etkin düzlem serbestse (zemin / bakılan cephe) o düzlem. */
 export function freeTarget(): DraftPlane | null {
   const st = useDraft.getState(), plane = st.planes.find(p => p.id === st.activePlane);
-  return plane?.free ? plane : null;
+  return plane?.free && !plane.frame ? plane : null;   // çerçeveli düzlem (kapak formu atölyesi) sahibinindir: küp kurulmaz
 }
 /** Çizim sürerken sahnenin gerisi — modül düzenlemesindeki Focus / Isolate düğmelerinin çizimdeki karşılığı (Scene.FocusControl, F9 / Shift+F9). */
 export function setSketchAround(mode: 'full' | 'focus' | 'solo') {
@@ -661,6 +671,7 @@ export function sketchScene(): { blur: boolean; solo: boolean; own: Set<string>;
   const d = useDraft.getState();
   if (d.activePlane === GROUND_PLANE.id || useAppStore.getState().drawerEdit) return null;
   const t = faceTarget(), pl = d.planes.find(p => p.id === d.activePlane);
+  if (pl?.frame) return null;   // çerçeveli düzlem (kapak formu atölyesi): sahne zaten atölyenin
   return { blur: d.around === 'focus', solo: d.around === 'solo', own: t ? moduleIds(t.bodyId) : new Set(), host: d.session?.walls ? '@walls' : pl?.spaceId ?? null,
     at: pl ? new THREE.Vector3().setFromMatrixPosition(planeMatrix(pl, useAppStore.getState().shapes)) : new THREE.Vector3() };
 }
@@ -733,6 +744,7 @@ export function confirmFacePick() {
 setPlaneConfirm(confirmFacePick);
 // Yer seçilmeden çizim aracına basıldı: vurgulu yüz varsa ona, yoksa referanssız (serbest) çizilir — araç hemen başlar.
 setPlaneNeeded(draw => {
+  if (formShopOpen()) return;   // kapak formu atölyesi: çizim yalnız atölyenin açtığı düzlemde (gizli sahnede yüz seçilmez, serbest çizim başlamaz)
   if (draw && candidate) confirmFacePick();
   else if (draw && roomOpen()) beginFree();
   else if (!useDraft.getState().planePick) beginFacePick();
@@ -815,6 +827,13 @@ let faceTick = 0;
 /** Etkin yüzün çerçevesini depoya yazar (Parametric kip: bağ değerleri, formül değişkenleri, önizleme bunu okur). Yüz yoksa temizler. */
 async function syncFace() {
   const tick = ++faceTick, ft = faceTarget(), sp = ft ? null : spaceTarget(), fp = ft || sp ? null : freeTarget();
+  // Çerçeveli düzlem: yüz ölçüsü ve değişkenler düzlemin kendisinde (sahibi günceller — Draft.setPlaneFrame).
+  const framed = ft || sp || fp ? undefined : useDraft.getState().planes.find(p => p.id === useDraft.getState().activePlane && !!p.frame);
+  if (framed?.frame) {
+    const next: DraftFace = { planeId: framed.id, dx: 0, dy: 0, w: framed.frame.w, h: framed.frame.h, vars: framed.frame.vars };
+    if (JSON.stringify(next) !== JSON.stringify(useDraft.getState().face)) { setFace(next); resolveDims(); }
+    return;
+  }
   if (!ft && !sp && !fp) { if (useDraft.getState().face) setFace(null); return; }
   // Serbest düzlemde bağlanacak kenar yoktur: çerçeve boştur, kenar ölçüleri ve noktalar yine çalışır.
   if (fp) { if (useDraft.getState().face?.planeId !== fp.id) { setFace({ planeId: fp.id, dx: 0, dy: 0, w: 0, h: 0, vars: {}, free: true }); resolveDims(); } return; }
@@ -833,7 +852,7 @@ const CROSS_MSG = 'The outline crosses itself with these dimensions — change o
 /** Bağsız nokta en yakın kenarına bağlanır (tam ortadaysa ortaya). */
 const AUTO_BIND: [BindDefault, BindDefault] = ['A', 'A'];
 /** Çizimden adımın geometri alanları: her kontrol noktası kendi bağıyla (+ yarıçap formülü, kenar ölçüleri, sabit nokta). */
-function sketchPayload(ents: Entity[], w: number, h: number, dx: number, dy: number, vars: Record<string, number>):
+export function sketchPayload(ents: Entity[], w: number, h: number, dx: number, dy: number, vars: Record<string, number>):
   Pick<SketchFeature, 'anchor' | 'stretch' | 'baseSize' | 'shapes' | 'mode' | 'pts' | 'radii' | 'dims' | 'pin' | 'angs'> {
   const v = vars, shapes = ents.map(e => moveShape(stripEnt(e), { x: dx, y: dy }));
   const radii = ents.map(e => { if (e.t !== 'circle' || !e.re) return null; const r = evalExpr(e.re, v); return r !== null && Math.abs(r - e.r) < 0.02 ? e.re : null; });
@@ -849,11 +868,11 @@ function sketchPayload(ents: Entity[], w: number, h: number, dx: number, dy: num
   };
 }
 /** Referans çizgiler adımla birlikte saklanır (katıyı etkilemez); kendi en yakın kenarlarına bağlanırlar. */
-function guidePayload(ents: Entity[], w: number, h: number, dx: number, dy: number, vars: Record<string, number>): Pick<SketchFeature, 'guides' | 'gpts'> {
+export function guidePayload(ents: Entity[], w: number, h: number, dx: number, dy: number, vars: Record<string, number>): Pick<SketchFeature, 'guides' | 'gpts'> {
   const g = ents.filter(e => e.cl).map(e => moveShape(stripEnt(e), { x: dx, y: dy }));
   return g.length ? { guides: g, gpts: g.map(x => bindsOf(x, undefined, w, h, AUTO_BIND, vars)) } : { guides: undefined, gpts: undefined };
 }
-function loadGuides(f: SketchFeature, w: number, h: number, planeId: string, vars: Record<string, number>) {
+export function loadGuides(f: SketchFeature, w: number, h: number, planeId: string, vars: Record<string, number>) {
   if (!f.guides?.length) return;
   let g = f.guides;
   try { if (f.gpts) g = resolveParam(f.guides, f.gpts, undefined, w, h, vars); } catch { /* saklı hâliyle */ }
@@ -1690,16 +1709,17 @@ export const DraftLayer: React.FC = () => {
   useEffect(() => { setAids({ ortho: ortho === OrthoMode.ON, osnap: snapOn, snaps: snapSettings as unknown as Record<SnapKind, boolean> }); }, [ortho, snapOn, snapSettings]);
   const busy = !!cmd;
   // Yakalama kaynağı yalnız GÖRÜNEN şekillerin kenarlarıdır (izolasyonda hedef panel / gövde).
-  const activePl = planes.find(q => q.id === activeId), standing = !!activePl?.free && activePl.free === 'view';
+  const activePl = planes.find(q => q.id === activeId), standing = !!activePl?.free && activePl.free === 'view' && !activePl.frame;
   // Çizimin gerisi gizliyken (Isolate) sahnenin nesneleri yakalanmaz; ön / yan görünüşte zemin çizgisi de yakalanır.
   useEffect(() => {
     const alone = around === 'solo' && !iso, hosts = alone || iso ? [] : spaceHosts();
-    setExtraSnap(!busy ? [] : [...(alone ? [] : planeEdges(activeInv, visibleShapes(drawShapes, iso), drawShapes)), ...hosts.flatMap(h => meshEdges(h.geo, activeInv.clone().multiply(h.m))), ...(standing ? [FLOOR_LINE] : [])]);
-  }, [busy, activeInv, drawShapes, iso, around, standing, hostRev]);
+    setExtraSnap(!busy || activePl?.frame ? [] : [...(alone ? [] : planeEdges(activeInv, visibleShapes(drawShapes, iso), drawShapes)), ...hosts.flatMap(h => meshEdges(h.geo, activeInv.clone().multiply(h.m))), ...(standing ? [FLOOR_LINE] : [])]);
+  }, [busy, activeInv, drawShapes, iso, around, standing, hostRev, activePl?.frame]);
   // Etkin yüzün sahibinin o düzlemdeki KENDİ kenarları: referans kenar olarak seçilebilir (setRefEdges — değiştirilemez, adıma girmez),
   // çizgilerin köken rengi ve sonuç taramasındaki yüz bölgesi de bunlardan okunur.
   const faceLines = useMemo(() => {
     const pl = planes.find(q => q.id === activeId), sp = spaceHost(pl?.spaceId);
+    if (pl?.frame) return frameLines(pl.frame.w, pl.frame.h);
     if (sp) return meshEdges(sp.geo, activeInv.clone().multiply(sp.m));
     const host = pl?.kind === 'face' ? drawShapes.find(x => x.id === pl.shapeId) : undefined;
     return host ? planeEdges(activeInv, [host], drawShapes) : NO_LINES;
@@ -1794,7 +1814,7 @@ export const DraftLayer: React.FC = () => {
     let srcs: { rev: number; list: Src[] } | null = null;
     const sceneSnap = (e: MouseEvent): SceneSnap | null => {
       const st = useDraft.getState();
-      if (!wantsPoint() || (st.around === 'solo' && !st.isolate)) return null;
+      if (!wantsPoint() || (st.around === 'solo' && !st.isolate) || st.planes.some(p => p.id === st.activePlane && !!p.frame)) return null;
       const L = live.current, r = el.getBoundingClientRect(), ray = rayOf(e).clone(), R = rctx();
       if (!srcs || srcs.rev !== L.hostRev) srcs = { rev: L.hostRev, list: spaceHosts().map(h => srcOfMesh(h.id, h.geo, h.m)) };
       const hit = scan({ x: e.clientX - r.left, y: e.clientY - r.top, ray, view: { cam: L.camera, w: r.width, h: r.height } }, st.isolate ? R : { ...R, srcs: [...R.srcs, ...srcs.list] }, st.aids.snaps, null, 'line');
@@ -1977,7 +1997,7 @@ export const DraftLayer: React.FC = () => {
         // Yüzden çıkınca o yüzde kalan (uygulanmamış) çizim sahnede durmaz, tıklamayı da çalmaz; aynı yüze girince geri gelir.
         // Serbest çizim (zemin / görünüş) ise yarım kaldıysa Sketch paneli açıkken soluk görünür — panelden yeniden açılır.
         const off = pl.kind === 'face' && pl.id !== activeId;
-        if (off && !(pl.free && panelOpen && activeId === GROUND_PLANE.id)) return null;
+        if (off && !(pl.free && !pl.frame && panelOpen && activeId === GROUND_PLANE.id)) return null;
         return m && ents?.length ? <PlaneEntities key={pl.id} matrix={m} ents={ents} faceLines={pl.id === activeId ? faceLines : NO_LINES} over={!!pl.free || !!pl.spaceId} dim={off}
           selection={off ? NO_SEL : edgeMode ? clSel : selSet} hoverId={off || (edgeMode && !ents.some(e => e.cl && e.id === hoverId)) ? null : hoverId} /> : null;
       })}
@@ -1985,7 +2005,7 @@ export const DraftLayer: React.FC = () => {
       {standing && (
         <group position={activeXf.position} quaternion={activeXf.quaternion}><DLine s={FLOOR_LINE} color={COL.floor} width={1.2} order={16} depth={false} opacity={0.45} /></group>
       )}
-      {showUcs && resultEnts.length > 0 && !wallsOn && (
+      {showUcs && resultEnts.length > 0 && !wallsOn && !activePl?.frame && (
         <group position={activeXf.position} quaternion={activeXf.quaternion} scale={activeXf.scale}>
           <ResultPreview ents={resultEnts} faceLines={faceLines} apply={activePl?.free ? BODY_APPLY : apply} />
           {activePl && (activePl.free || (activePl.spaceId && apply.op === 'body')) && <BodyGhost ents={resultEnts} depth={bodyDepth(activePl, make)} />}
@@ -2263,7 +2283,24 @@ const CubeMark: React.FC<{ size: number }> = ({ size }) => (
     <path d="M4 8h11v10H4zM4 8l5-4.5h11L15 8M20 3.5v10L15 18" stroke="currentColor" strokeWidth="1.5" />
   </svg>
 );
-type TipFn = (title: string, key?: string) => { onMouseEnter: () => void; onMouseLeave: () => void };
+export type TipFn = (title: string, key?: string) => { onMouseEnter: () => void; onMouseLeave: () => void };
+/** ÇERÇEVELİ DÜZLEMİN SAHİBİ (kapak formu atölyesi): Sketch panelinde "Draw on" ve "Apply" bloklarının yerine sahibin kendi bloğu çizilir. */
+let framePanel: React.ComponentType<{ tip: TipFn }> | null = null;
+export function setFramePanel(c: React.ComponentType<{ tip: TipFn }> | null): void { framePanel = c; }
+/** Parametre adını açık ölçü alanına yazar; alan yoksa SEÇİLİ KENARA atar. Hata / yönerge metni döner. */
+export function putVarOnEdge(name: string): string | null {
+  if (dimInsert) { dimInsert(name); return null; }
+  const sg = useDraft.getState().pseg;
+  if (!sg) return 'Click a line of the drawing first, then the name.';
+  const [id, j] = splitSegKey(sg), err = setSegDim(id, j, name);
+  if (!err) revealFn?.();
+  return err;
+}
+/** Sahne kamerası (çizim katmanının uçuşu): verilen yüze karşıdan bakar · çizime bakar. */
+export const sketchCamera = {
+  fly: (center: THREE.Vector3, normal: THREE.Vector3, up: THREE.Vector3, extent: number) => { sceneApi.fly?.(center, normal, up, extent); },
+  look: () => { viewPlaneFn?.(); }, pose: () => sceneApi.pose?.() ?? null, restore: (p: CamPose) => { sceneApi.restore?.(p); },
+};
 /** Çizimden doğacak küpün boyu (zeminde yükseklik, görünüşte / duvarda derinlik) ve yönü. */
 const MakeRow: React.FC<{ plane: DraftPlane; tip: TipFn }> = ({ plane, tip }) => {
   const make = useDraft(s => s.make), up = plane.free === 'ground' || Math.abs(plane.n[1]) > 0.7, val = up ? make.h : make.d;
@@ -2500,9 +2537,9 @@ export const DrawingPanel: React.FC = () => {
   const planeLabel = useDraft(s => (s.activePlane === GROUND_PLANE.id ? '' : s.planes.find(p => p.id === s.activePlane)?.label ?? 'Face'));
   const candLabel = useDraft(s => s.planeCandidate?.label ?? null), around = useDraft(s => s.around), session = useDraft(s => s.session);
   const planes = useDraft(s => s.planes), entities = useDraft(s => s.entities), selection = useDraft(s => s.selection), refLine = useDraft(s => s.refLine), room = useAppStore(s => !s.drawerEdit && !s.tempBodyId);
-  const free = !!planes.find(p => p.id === activePlane)?.free;
+  const framed = !!planes.find(p => p.id === activePlane)?.frame, Host = framed ? framePanel : null, free = !framed && !!planes.find(p => p.id === activePlane)?.free;
   // Yarım kalmış serbest çizimler: ada tık yeniden açar.
-  const waiting = planes.filter(p => p.free && p.id !== activePlane).map(p => ({ p, n: entities.filter(e => e.plane === p.id).length })).filter(x => x.n);
+  const waiting = planes.filter(p => p.free && !p.frame && p.id !== activePlane).map(p => ({ p, n: entities.filter(e => e.plane === p.id).length })).filter(x => x.n);
   const picked = selection.map(id => entities.find(e => e.id === id)).filter((e): e is Entity => !!e && !e.ref), toRef = picked.some(e => !e.cl);
   const stage = useAppStore(s => (s.drawerEdit ? s.drawerStage : null));   // çekmece kasası arayüzü: panel arayüzün içinde durur
   const chromeBottom = useChrome().bottom;   // alt şeritler (telefonda ince)
@@ -2610,7 +2647,8 @@ export const DrawingPanel: React.FC = () => {
         <div className="dp-scroll" style={{ flex: 1, minHeight: 0, overflowY: 'auto', overflowX: 'hidden' }}>
           {/* NEREYE çizilecek: bir yüz seçilir (tık → vurgu → onay) ya da referanssız çizilir ("Free" · boş yere tık · doğrudan çizim aracı). Zemin mi
               cephe mi olduğu sorulmaz (freePlane). */}
-          <Section title="Draw on">
+          {Host && <Host tip={tip} />}
+          {!Host && <Section title="Draw on">
             <div style={{ display: 'flex', gap: 6 }}>
               <div className="dp-seg" role="group" aria-label="Draw on" style={{ flex: 1 }}>
                 <button className={planePick || (onFace && !free) || session?.walls ? 'on' : ''} disabled={!!session} onClick={() => { if (!planePick) beginFacePick(); }}
@@ -2663,8 +2701,8 @@ export const DrawingPanel: React.FC = () => {
                 <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}><i style={{ width: 20, height: 3, borderRadius: 2, background: COL.guide, opacity: 0.4 }} />Reference</span>
               </div>
             )}
-          </Section>
-          {onFace && !planePick && (session?.walls ? <WallsEdit tip={tip} /> : free ? <MakeBody tip={tip} /> : <FaceApply tip={tip} />)}
+          </Section>}
+          {!Host && onFace && !planePick && (session?.walls ? <WallsEdit tip={tip} /> : free ? <MakeBody tip={tip} /> : <FaceApply tip={tip} />)}
           <Section title="Draw">
             {/* Çizilecek nesnenin türü: normal çizgi · referans çizgi (bütün araçlar referans çizer; sonuca girmez, yalnız yakalanır). */}
             <div style={{ display: 'flex', gap: 6, marginBottom: 10 }}>

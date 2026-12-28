@@ -24,6 +24,7 @@ import {
   useDim, dimActive, dimRoute, dimEscape, dimDelete, dimUndo, dimTextEntry, dimWantsEnter, isDimCommand, startDim, cancelDim, useDimCommandStatus, useDimIdleStatus,
 } from './Dim';
 import { saveProject, useDoc } from './ProjectFile';
+import { formShopOpen } from './DoorForms';
 import { useSession } from '../Cloud';
 
 /* Uygulama kabuğu: tasarım jetonları, ErrorBoundary, ikonlar, durum çubuğu (komut yankısı + FPS + nesne yakalama), üst araç çubuğu ve sol kenar çubuğu. */
@@ -1385,7 +1386,7 @@ function executeCommand(command: string) {
   // Ölçü komutu etkinse girdi onundur (seçenek harfi, sayı, ölçü yazısı).
   if (dimActive()) { dimRoute(command); setCmdText(''); return; }
   // Boştayken: ölçü komutu adı (DIM, DLI, DIST …) ya da — son komut ölçüyse — boş Enter ile yineleme; gerisi çizim sürücüsüne.
-  if (!commandActive() && dimRoute(trimmed)) { setCmdText(''); return; }
+  if (!commandActive() && !formShopOpen() && dimRoute(trimmed)) { setCmdText(''); return; }   // kapak formu atölyesinde ölçü komutu yok (gizli sahneye ölçü eklenmesin)
   submitText(trimmed);
   setCmdText('');
 }
@@ -1429,13 +1430,13 @@ export const CommandKeys: React.FC = () => {
         if (e.altKey || text) return;
         if (k === 'z' && (active || st.undoStack.length || (e.shiftKey && st.redoStack.length))) { e.preventDefault(); e.stopPropagation(); if (e.shiftKey) redo(); else undo(); }
         else if (k === 'y' && st.redoStack.length) { e.preventDefault(); e.stopPropagation(); redo(); }
-        else if (k === 'z' && !e.shiftKey && dimUndo()) { e.preventDefault(); e.stopPropagation(); }   // çizimde geri alınacak yoksa son ölçü
+        else if (k === 'z' && !e.shiftKey && !formShopOpen() && dimUndo()) { e.preventDefault(); e.stopPropagation(); }   // çizimde geri alınacak yoksa son ölçü
         return;
       }
       if (e.altKey) return;
       if (e.key === 'Delete' && !active && st.selection.length && !text) { e.preventDefault(); e.stopPropagation(); eraseSelection(); return; }
       // Seçili ölçü: Delete onu siler (gövdeyi değil).
-      if (e.key === 'Delete' && !text && dimDelete()) { e.preventDefault(); e.stopPropagation(); return; }
+      if (e.key === 'Delete' && !text && !formShopOpen() && dimDelete()) { e.preventDefault(); e.stopPropagation(); return; }   // kapak formu atölyesinde gizli sahnenin ölçüsü silinmez
       // Ölçü yazısı girilirken boşluk onay değil, karakterdir.
       if (e.key === ' ' && dimTextEntry()) { e.preventDefault(); setCmdText(p => p + ' '); return; }
       if (e.key === 'Enter' || e.key === ' ') {

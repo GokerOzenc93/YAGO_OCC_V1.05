@@ -67,7 +67,8 @@ import {
   patchEdgeBandConfig, CONNECTOR_GROUPS, namedFreeRole, renamePanelType, deletePanelType, panelTypeUseCount, CONN_INK, edgeKeyOf,
   bodySetPick, connEff, inheritedSetOf, lineSummary, setBodyConnectorSet, setBrandOf, setConnectors, setDefaultLayout, isAdjustableShelfType, pinRowOf, groupClearanceOf, typeClearanceOf,
 } from './ConnectorService';
-import { useDraft as useSketch } from './Draft';
+import { useDraft as useSketch, setFrmOpen } from './Draft';
+import { panelFormId, putForm, setTakesForm, takesForm, useForms } from './DoorForms';
 import { grainFrom, panelLayerMap, useMats, usePanelLayer, type Grain } from './MaterialService';
 import { beginFacePick, deleteSketch, editSketch, exitFace, sketchFeaturesOf } from './DraftView';
 import {
@@ -2913,6 +2914,41 @@ function PanelLayerRow({ vf }: { vf: VirtualFace }) {
     </div>
   );
 }
+/** Panel kartında KAPAK FORMU (Goker, 28 Ara 2026: "bütün panellerde form alabilir seçeneği olsun, door panel tipinde default seçili gelmeli"):
+ *  panel form alabilir mi (kapak / çekmece önünde açık gelir) + taşıdığı form. Formu seçmek kataloğun işi (sol yuva › Door forms). */
+function PanelFormRow({ panel }: { panel: Shape | undefined }) {
+  const on = useAppStore(st => (panel ? takesForm(panel, st) : false)), fid = panelFormId(panel), name = useForms(s => (fid ? s.forms.find(f => f.id === fid)?.name ?? null : null));
+  if (!panel) return null;
+  return (
+    <div data-panel-form className="pt-1.5 flex items-center gap-2" onClick={stop}>
+      <span className={`shrink-0 pl-0.5 ${CELL_LABEL}`}>Door form</span>
+      <button type="button" role="switch" aria-checked={on} data-panel-form-switch onClick={() => setTakesForm(panel.id, !on)}
+        title={on ? 'This panel can take a door form — click to turn it off (a form it carries is not drawn)' : 'This panel does not take a door form — click to let it take one from the Door forms catalog'}
+        className={`relative shrink-0 w-[30px] h-[17px] rounded-full transition-colors ${on ? 'bg-orange-600' : 'bg-[#d6d1c8]'}`}>
+        <span className={`absolute top-[2px] left-[2px] w-[13px] h-[13px] rounded-full bg-white shadow transition-transform ${on ? 'translate-x-[13px]' : ''}`} />
+      </button>
+      {on && <button type="button" className="min-w-0 truncate text-[11.5px] font-medium text-stone-600 hover:text-orange-700" title="Open the Door forms catalog" onClick={() => setFrmOpen(true)}>{name ?? 'Plain — pick one in Door forms'}</button>}
+      {on && fid && <button type="button" className="shrink-0 text-[11px] text-stone-400 hover:text-red-700" title="Take the form off this panel" onClick={() => putForm([panel.id], null)}>✕</button>}
+    </div>
+  );
+}
+/** Kapak kartında KAPAK FORMU: kartın kapaklarının taşıdığı form (hepsi aynıysa adı). Seçmek kataloğun işi; ✕ hepsinden kaldırır. */
+function GroupFormRow({ id }: { id: string }) {
+  const key = useAppStore(st => {
+    const g = st.doorGroups.find(x => x.id === id); if (!g || g.bay) return null;
+    return st.shapes.filter(p => p.type === 'panel' && g.memberVfIds.includes(String(p.parameters?.virtualFaceId ?? '')) && takesForm(p, st)).map(p => `${p.id}:${panelFormId(p) ?? ''}`).join('|');
+  });
+  const forms = useForms(s => s.forms);
+  if (!key) return null;
+  const rows = key.split('|').map(x => x.split(':')), fids = [...new Set(rows.map(r => r[1]))], name = fids.length > 1 ? 'Mixed' : fids[0] ? forms.find(f => f.id === fids[0])?.name ?? 'Plain' : 'Plain';
+  return (
+    <div data-group-form className="pb-1.5 flex items-center gap-2" onClick={stop}>
+      <span className={`shrink-0 pl-0.5 ${CELL_LABEL}`}>Door form</span>
+      <button type="button" className="min-w-0 truncate text-[11.5px] font-medium text-stone-600 hover:text-orange-700" title="Open the Door forms catalog to pick a form for these fronts" onClick={() => setFrmOpen(true)}>{name}</button>
+      {fids.some(Boolean) && <button type="button" className="shrink-0 text-[11px] text-stone-400 hover:text-red-700" title="Take the form off these fronts" onClick={() => putForm(rows.map(r => r[0]), null)}>✕</button>}
+    </div>
+  );
+}
 /** Grup kartında KATMAN (raf / dikme · kapak · arkalık): bütün üyeler bu katmanda. */
 function GroupLayerRow({ id }: { id: string }) {
   const own = useAppStore(st => st.objectLayers[`grp:${id}`] ?? null);
@@ -4871,6 +4907,7 @@ export function AssemblyPanel({ drawerStep: DrawerStep, hingeStep: HingeStep, ha
         ]} />
         </section>
         <PanelLayerRow vf={vf} />
+        <PanelFormRow panel={vp} />
         {/* Kurallar + kesim önizlemesi kapalı başlar: panel kartında ilk bakışta yalnız 3B araçları (Extrude · Dimensions edit · Move · Rotate · Sketch). */}
         <CmdGroup title={panelTypeChoice(vf) ? 'Rules & preview' : 'Preview'}
           desc={`${panelTypeChoice(vf) ? 'its role decides edge bands and connectors — numbers: connectors on that edge · ' : ''}the panel as it will be cut — click an edge label to change that edge`}>
@@ -5243,6 +5280,7 @@ export function AssemblyPanel({ drawerStep: DrawerStep, hingeStep: HingeStep, ha
               return mi >= 0 ? <NavLevel tab="assembly" depth={2} label={rowNavLabel(`${label}.${mi + 1}`, o.name || o.placeholder)} onBack={() => setSelectedPanelRow(null)} /> : null;
             })()}
             <GroupLayerRow id={id} />
+            <GroupFormRow id={id} />
             {o.body()}
             <SectionHead label={o.section} count={members.length} hint="click one to change only that piece" />
             <div className="flex flex-col gap-[2px]">

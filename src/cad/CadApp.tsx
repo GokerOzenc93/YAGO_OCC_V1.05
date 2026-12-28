@@ -14,6 +14,7 @@ import { SpacePanel, SideTabs } from './Space';
 import { MaterialsPanel } from './Materials';
 import { CatalogDock, ModuleEditBar } from './Catalog';
 import { DeleteButton, ModuleRadialMenu, ModuleToolsLayer, PanelPickStrip, PanelPickWatch } from './ModuleTools';
+import { FormPaintLayer, FormShopChrome, FormShopLayer, FormsDock } from './DoorFormsView';
 import { setCatOpen, useDraft } from './Draft';
 import { type DocJob, closeDrawing, openJobDrawing, releaseDrawing, saveProject, useDoc } from './ProjectFile';
 import { cloudLib, useLibSync } from '../Cloud';
@@ -124,7 +125,7 @@ export default function CadApp({ job, onExit }: { job: DocJob; onExit: () => voi
         {/* `clip`: içeride ekran dışında kalan bir öğeye odaklanılınca kap sessizce kayıp düğmeleri kaçırmasın. */}
         <div className="flex-1 min-h-0 overflow-clip relative" style={{ background: '#fdfcfa' }}>
           {/* Soldaki Space / Sketch paneli ya da kenar çubuğu açıkken 3B görünüm soldan daralır (DraftView). */}
-          <DraftViewport><Scene><ModuleToolsLayer /><PanelPickWatch /></Scene></DraftViewport>
+          <DraftViewport><Scene><ModuleToolsLayer /><PanelPickWatch /><FormShopLayer /><FormPaintLayer /></Scene></DraftViewport>
           {/* Çekmece kasası atölyesi açıkken: sahnenin üstünde "neredeyim / nasıl dönerim" şeridi. */}
           <DrawerWorkshopBar />
           <Sidebar parametersContent={<ParametersPanel />} assemblyContent={<AssemblyPanel drawerStep={DrawerDoorStep} hingeStep={HingeDoorStep} hangerStep={HangerBackStep} bayStage={BayStage} notchStage={NotchStage} quickStage={QuickBodyStage} />} accessoriesContent={<AccessoriesPanel />} topBar={<ModuleEditBar />} />
@@ -134,6 +135,9 @@ export default function CadApp({ job, onExit }: { job: DocJob; onExit: () => voi
           <MaterialsPanel />
           <CatalogDock />
           <HandlesDock Editor={HandleEditor} />
+          {/* Kapak formları: katalog (sol yuva) ve atölye — atölye açıkken ana sahne atölyenindir (DoorFormsView). */}
+          <FormsDock />
+          <FormShopChrome />
           <SideTabs />
           {/* Sağ tık menüsü: imlecin çevresine dağılan yuvarlak düğmeler (modül: taşı · döndür · kopyala · noktadan noktaya · ölçü …). */}
           <ModuleRadialMenu />

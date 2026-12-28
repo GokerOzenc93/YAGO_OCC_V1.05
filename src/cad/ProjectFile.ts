@@ -23,6 +23,7 @@ import { cancelDim, dimOutside, useDim } from './Dim';
 import { useSpace } from './Space';
 import { holdNotchSync } from './NotchService';
 import { loadMaterials, useMats } from './MaterialService';
+import { formShopHooks, formShopOpen } from './DoorForms';
 import { type EngineMark, decorPending, engineMarkOf, setEngineMark, whenBodySettled, whenRebuildIdle, withEngineSession } from './PanelEngine';
 import { type BrepTriInfo, geometryFromMeshData, shapeFromBytes, shapeToBytes, startCutWorker, stopCutWorker } from './CutWorker';
 import { CloudError, FOLDERS, api, dropFileUrl, errText, files, openCache, useSession } from '../Cloud';
@@ -75,7 +76,7 @@ export function serializeProject(): ProjectDoc {
     app: 'yago-cad', v: 1, savedAt: Date.now(), bodies,
     layers: rest(st.objectLayers), mats: rest(useMats.getState().assign),
     space: Object.fromEntries(SPACE_KEYS.map(k => [k, sp[k]])),
-    draft: { planes: d.planes, entities: d.entities },
+    draft: (() => { const own = new Set(d.planes.filter(p => p.frame).map(p => p.id)); return { planes: d.planes.filter(p => !own.has(p.id)), entities: d.entities.filter(e => !own.has(e.plane)) }; })(),   // çerçeveli düzlem (kapak formu atölyesi) çizimin parçası değildir
     dims: { dims: tempIds ? dm.dims.filter(x => dimOutside(x, tempIds)) : dm.dims, style: dm.style, visible: dm.visible },
   }) as ProjectDoc;
 }
@@ -88,6 +89,7 @@ export async function quiesce(): Promise<void> {
   if (d.isolate || d.session || d.planePick || d.activePlane !== GROUND_PLANE.id) { const { exitFace } = await import('./DraftView'); await exitFace(); }
   const st = useAppStore.getState();
   if (st.drawerEdit) await closeDrawerWorkshop(false);   // açık çekmece atölyesi kaydedilmeden kapanır (asıl sahne geri gelir)
+  if (formShopOpen()) await formShopHooks.close?.();   // kapak formu atölyesi de
   useAppStore.setState({
     selectedShapeId: null, secondarySelectedShapeId: null, selectedPanelRow: null, selectedPanelRowParentId: null, selectedPanelGroupId: null, selectedDoorGroupId: null,
     selectedBackGroupId: null, backFocusVfIds: [], sceneExtrudePanelId: null, sceneExStatus: null, refIsolateId: null, faceExtrudeMode: false, faceExtrudeTargetPanelId: null,
@@ -252,7 +254,7 @@ async function keepReady(jobId: string, file: Uint8Array): Promise<void> {
       await new Promise(r => setTimeout(r, 500));
       const d = dget(), st = useAppStore.getState();
       if (run !== _keepRun || d.job?.id !== jobId) return;
-      if (d.loading || d.saving || rebase || !sceneAtRest() || engineLoad.active || decorPending() || st.engineBusy || st.drawerEdit || st.tempBodyId) continue;
+      if (d.loading || d.saving || rebase || !sceneAtRest() || engineLoad.active || decorPending() || st.engineBusy || st.drawerEdit || st.tempBodyId || formShopOpen()) continue;
       if (signature() !== baseSig) return;   // o arada değiştirildi: sonraki kayıtta saklanır
       const r = await readyScene();
       if (r && run === _keepRun && signature() === baseSig) await openCache.put(jobId, await readySig(file), r.data, r.size);
@@ -490,6 +492,7 @@ export async function saveProject(): Promise<boolean> {
   if (useSession.getState().phase !== 'in') { say('Signed out — sign in again to save.', 'err'); return false; }
   if (!job) { say('This drawing is not linked to a job. Open it from a row of the main list.', 'err'); return false; }
   if (useAppStore.getState().drawerEdit) { say('Close the drawer workshop first.', 'err'); return false; }
+  if (formShopOpen()) { say('Close the door form workshop first.', 'err'); return false; }
   dset({ saving: true });
   try {
     const doc = serializeProject(), path = drawingPath(job.id);
