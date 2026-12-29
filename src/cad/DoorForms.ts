@@ -14,13 +14,21 @@
    AĞ      Köşeler ızgara düğümlerinde değil HÜCRELERİN İÇİNDEDİR (dual contouring): kırık çizginin geçtiği hücrede köşe tam çizginin üstüne, üç yüzeyin
            buluştuğu hücrede köşe noktasına oturur; dik kenarda ikiye ayrılır (üst + alt → gerçek dik duvar). Çaprazda / yayda basamak YOKTUR.
            Sadeleştirme: aynı satırlar birleşir, satır içinde doğrusal giden köşeler atılır, komşu satırlar fermuar gibi üçgenlenir → çatlaksız.
-           Yan yüzler ön yüzün kenar yüksekliğini izler (kenar profili), boydan boya kesim deliktir. Ağla birlikte DETAY ÇİZGİLERİ çıkar (kırıklar,
-           duvar kenarları): sahne bunları çok ince, belli belirsiz çizer.
+           Yan yüzler ön ve arka yüzün kenar yüksekliğini izler (kenar profili). Ağla birlikte DETAY ÇİZGİLERİ çıkar (kırıklar, duvar kenarları):
+           sahne bunları çok ince, belli belirsiz çizer.
+   İKİ YÜZ Her işlem bir YÜZE aittir (FormOp.face): arka yüzün işlemleri aynı ızgarada ikinci bir alandır (Field.back), yolları arkadan bakarak
+           çözülüp ön yüzün eksenine aynalanır (mirrorPass). Kesim kalınlıkta DURMAZ (ham derinlik saklanır): bir yüzün TABANI öbür yüzün yüzeyidir
+           (sideMesh) — iki yüzün derinlikleri toplamı kalınlığa vardığı yerde panel DELİKTİR, arkası boş görünür. Boydan boya kesimle çevresinden
+           kopan parça düşer (looseParts). Ön + arka + yan yüzler assemble'da birleşir.
+   BİÇİM   Kapak dikdörtgen değilse (FormShape: gövdeye uydurulmuş, eğik / kemerli / çentikli) ağ o biçime kırpılır, yan yüzler biçimin kenarlarını
+           izler; kapağın çerçevesine bağlı çizimler (kenardan eşit içeride kapalı çizgi) dikdörtgeni değil BİÇİMİ izler (followOutline).
+   BÜKÜM   Panel bükülmüşse (eğri yüz paneli, bombeli / iç bükey / köşesi radüslü kapak — PanelEngine.bendDoorToBody) yüzü AÇINIMIYLA işlenir:
+           kesit zinciri yay boyuyla açılır (buildPanelFace), form düz açınımda çözülür, ağ zincir boyunca dilimlenip (sliceX) yüzeye sarılır.
    Bu dosya çizim / sahne katmanını tanımaz (DoorFormsView): motor + kütüphane + panele atama. */
 import * as THREE from 'three';
 import { create } from 'zustand';
 import { type Shape, type SketchFeature, slowDevice, useAppStore, shapeById } from './store';
-import { genId, localBboxOf, placeSketchShapes } from './Geometry';
+import { genId, getFacesAndGroups, localBboxOf, placeSketchShapes } from './Geometry';
 import { type PtBind, type Shape2, type SketchBind, evalExpr, tessellate } from './Draft';
 import { libraryPut } from './AccessoryService';
 import { planeAxes } from './PanelGroupService';
@@ -45,6 +53,9 @@ export interface FormOp {
   from?: string;
   /** Çizimin hangi çizgilerinde gider (çizgi kimlikleri — sketchLineIds). Yoksa: hepsinde, sonradan çizilenler dahil. */
   lines?: string[];
+  /** HANGİ YÜZ (Goker, 29 Ara 2026: "bir kapağın her yüzüne işlem yapabileyim, ön tarafına bir model arka tarafına başka bir model"): yoksa ön yüz.
+   *  Arka yüzün çizimi kapağa ARKADAN bakarak çizilir (x sağa: önden bakınca sola); derinlik arka yüzden içeri ölçülür. */
+  face?: 'back';
 }
 /** KAPAK FORMU: temsili ölçü (tasarlanırken görülen), parametreler, işlemler (sırayla). */
 export interface DoorForm { id: string; name: string; cat: string; w: number; h: number; t: number; params: FormParam[]; ops: FormOp[]; createdAt: number; updatedAt: number }
@@ -327,8 +338,157 @@ function offsetPoly(src: Poly, d: number, all: Float64Array): Poly[] {
   flush();
   return runs;
 }
-/** Takım yolu geçişi: uç noktaları (x, y, z ≤ 0) — z değişiyorsa bıçak yükselerek / alçalarak gider (sivri köşe çıkışı). */
-export interface ToolPass { opId: string; lut: CutterLut; pts: Float32Array; len: number; /** taramanın iç satırı (kenarı kenar geçişi çizer — ızgara bunun için sıklaşmaz) */ fill?: boolean;
+// ───────── KAPAĞIN BİÇİMİ ─────────
+/** KAPAĞIN BİÇİMİ (Goker, 29 Ara 2026: "kapak şekilli olsa bile modeli parametrik yaptıysam her türlü şekle uyum sağlamalı"): dikdörtgen olmayan
+ *  kapağın / panelin ön yüzü, form çerçevesinde (0…W × 0…H kutusunun içinde). Form kutuda çözülür; kapağın kenarına paralel çerçeve çizimleri
+ *  kutunun değil BİÇİMİN kenarından ötelenir (followOutline); ağ biçime kırpılır, yan yüzler biçimin kenarına kurulur (assemble). */
+export interface FormShape {
+  /** aynı biçim = aynı anahtar (ağ deposu) */ key: string;
+  /** dışbükey parçalar (saat yönünün tersine): köşeler x0,y0,… · kenar başına dış sınır kenarının sırası (−1: iç kenar) · kutusu */
+  pieces: { p: number[]; e: number[]; x0: number; y0: number; x1: number; y1: number }[];
+  /** dış sınır kenarları, kenar başına 5 sayı: başı (ax, ay) · birim yönü (dx, dy) · boyu — bölge solda, dışa normal (dy, −dx) */
+  edges: number[];
+  /** kapalı çevreler (x0,y0,…; dış çevre saat yönünün tersine, delik saat yönünde), en büyüğü başta */
+  loops: number[][];
+}
+/** Ön yüzün üçgenlerinden (üçgen başına x0,y0,x1,y1,x2,y2 — form çerçevesinde) biçim. Yüz kutuyu dolduruyorsa (dikdörtgen; kulp deliği gibi küçük
+ *  eksikler sayılmaz) null. */
+export function shapeOf(tris: ArrayLike<number>, W: number, H: number): FormShape | null {
+  const pieces: FormShape['pieces'] = [], Q = (v: number) => Math.round(v * 500), key = (ax: number, ay: number, bx: number, by: number) => `${Q(ax)},${Q(ay)},${Q(bx)},${Q(by)}`, have = new Set<string>();
+  let area = 0;
+  for (let i = 0; i + 5 < tris.length; i += 6) {
+    const x0 = tris[i], y0 = tris[i + 1];
+    let x1 = tris[i + 2], y1 = tris[i + 3], x2 = tris[i + 4], y2 = tris[i + 5], a2 = (x1 - x0) * (y2 - y0) - (x2 - x0) * (y1 - y0);
+    if (Math.abs(a2) < 1e-6) continue;
+    if (a2 < 0) { const tx = x1, ty = y1; x1 = x2; y1 = y2; x2 = tx; y2 = ty; a2 = -a2; }
+    area += a2 / 2;
+    pieces.push({ p: [x0, y0, x1, y1, x2, y2], e: [-1, -1, -1], x0: Math.min(x0, x1, x2), y0: Math.min(y0, y1, y2), x1: Math.max(x0, x1, x2), y1: Math.max(y0, y1, y2) });
+    have.add(key(x0, y0, x1, y1)); have.add(key(x1, y1, x2, y2)); have.add(key(x2, y2, x0, y0));
+  }
+  if (!pieces.length || area > W * H - Math.max(80, W * H * 2e-4)) return null;
+  const edges: number[] = [], ends: number[] = [], from = new Map<string, number[]>();
+  for (const pc of pieces) for (let e = 0; e < 3; e++) {
+    const ax = pc.p[e * 2], ay = pc.p[e * 2 + 1], bx = pc.p[((e + 1) % 3) * 2], by = pc.p[((e + 1) % 3) * 2 + 1];
+    if (have.has(key(bx, by, ax, ay))) continue;   // karşı yönlüsü var: iç kenar
+    const l = Math.hypot(bx - ax, by - ay); if (l < 1e-6) continue;
+    const k = edges.length / 5, sk = `${Q(ax)},${Q(ay)}`;
+    pc.e[e] = k; edges.push(ax, ay, (bx - ax) / l, (by - ay) / l, l); ends.push(bx, by);
+    const at = from.get(sk); if (at) at.push(k); else from.set(sk, [k]);
+  }
+  // çevreler: sınır kenarları uç uca
+  const used = new Uint8Array(edges.length / 5), loops: number[][] = [];
+  for (let k0 = 0; k0 < used.length; k0++) {
+    if (used[k0]) continue;
+    const lp: number[] = [];
+    for (let k = k0, guard = 0; k >= 0 && !used[k] && guard <= used.length; guard++) {
+      used[k] = 1; lp.push(edges[k * 5], edges[k * 5 + 1]);
+      const nx = from.get(`${Q(ends[k * 2])},${Q(ends[k * 2 + 1])}`); k = nx ? nx.find(q => !used[q]) ?? -1 : -1;
+    }
+    if (lp.length >= 6) loops.push(lp);
+  }
+  loops.sort((a, b) => area2(b) - area2(a));
+  let h = 2166136261;
+  for (const lp of loops) for (const v of lp) { h ^= Math.round(v * 10) & 0xffff; h = Math.imul(h, 16777619); h ^= (Math.round(v * 10) >> 16) & 0xffff; h = Math.imul(h, 16777619); }
+  return { key: `${loops.length}.${edges.length / 5}.${(h >>> 0).toString(36)}.${Math.round(area)}`, pieces, edges, loops };
+}
+/** Çevrenin sadeleşmiş hâli: üst üste / aynı doğru üstündeki ara noktalar atılır. */
+function tidyLoop(lp: number[]): number[] {
+  let p = lp;
+  for (let pass = 0; pass < 3; pass++) {
+    const n = p.length / 2, o: number[] = [];
+    for (let i = 0; i < n; i++) {
+      const a = (i + n - 1) % n, b = (i + 1) % n, ux = p[i * 2] - p[a * 2], uy = p[i * 2 + 1] - p[a * 2 + 1], vx = p[b * 2] - p[i * 2], vy = p[b * 2 + 1] - p[i * 2 + 1], lu = Math.hypot(ux, uy), lv = Math.hypot(vx, vy);
+      if (lu < 1e-3) continue;
+      if (lv > 1e-3 && Math.abs(ux * vy - uy * vx) < 1e-5 * lu * lv && ux * vx + uy * vy > 0) continue;
+      o.push(p[i * 2], p[i * 2 + 1]);
+    }
+    if (o.length === p.length || o.length < 6) break;
+    p = o;
+  }
+  return p;
+}
+/** KENARI İZLEYEN ÇİZİM: kapalı çizim, kapağın kutusuna paralel bir dikdörtgense (köşeleri yuvarlak da olabilir) kapağın kenarından sabit uzaklıkta
+ *  giden bir çerçevedir → biçimli kapakta kutunun değil BİÇİMİN kenarından aynı uzaklıkta gider. Uzaklık yana göre farklıysa (alt ray daha geniş) biçimin
+ *  her kenarı baktığı yöne göre pay alır. Dikdörtgen olmayan çizim olduğu gibi kalır (kutuya göre yerleşir, kapağın dışında kalan yeri kırpılır).
+ *  `loop`: kapağın dış çevresi (saat yönünün tersine). Döner: yeni çizgi, ya da null (izlemez / dar yerde kurulamaz). */
+function followOutline(pl: Poly, W: number, H: number, loop: number[]): Poly | null {
+  if (!pl.closed || pl.p.length < 8) return null;
+  const q = pl.p, n = q.length / 2;
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (let i = 0; i < n; i++) { x0 = Math.min(x0, q[i * 2]); x1 = Math.max(x1, q[i * 2]); y0 = Math.min(y0, q[i * 2 + 1]); y1 = Math.max(y1, q[i * 2 + 1]); }
+  const L = x0, R = W - x1, B = y0, Tp = H - y1, tol = 0.02;
+  if (L < -tol || R < -tol || B < -tol || Tp < -tol || x1 - x0 < 1 || y1 - y0 < 1) return null;
+  // köşe yarıçapı: düz kenarların köşelere uzaklığı (sekizi de aynı olmalı)
+  let rc = -1, okr = true;
+  const seen = (v: number) => { if (rc < 0) rc = v; else if (Math.abs(rc - v) > 0.06) okr = false; };
+  for (const [ax, lo, hi, at] of [[0, y0, y1, x0], [0, y0, y1, x1], [1, x0, x1, y0], [1, x0, x1, y1]] as const) {
+    let a = Infinity, b = -Infinity;
+    for (let i = 0; i < n; i++) if (Math.abs(q[i * 2 + ax] - at) < tol) { const c = q[i * 2 + 1 - ax]; if (c < a) a = c; if (c > b) b = c; }
+    if (!(b > a)) return null;
+    seen(a - lo); seen(hi - b);
+  }
+  if (!okr || rc < 0 || rc * 2 > Math.min(x1 - x0, y1 - y0) + 0.1) return null;
+  for (let i = 0; i < n; i++) {
+    const x = q[i * 2], y = q[i * 2 + 1], cx = x < x0 + rc ? x0 + rc : x > x1 - rc ? x1 - rc : NaN, cy = y < y0 + rc ? y0 + rc : y > y1 - rc ? y1 - rc : NaN;
+    if (cx === cx && cy === cy) { if (Math.abs(Math.hypot(x - cx, y - cy) - rc) > 0.06) return null; }
+    else if (Math.abs(x - x0) > tol && Math.abs(x - x1) > tol && Math.abs(y - y0) > tol && Math.abs(y - y1) > tol) return null;
+  }
+  // çevrenin kenarları: başı, yönü, dışa normali, payı
+  const lp = tidyLoop(loop), m = lp.length / 2; if (m < 3) return null;
+  type Ln = { ax: number; ay: number; dx: number; dy: number; d: number };
+  let lines: Ln[] = [];
+  for (let i = 0; i < m; i++) {
+    const j = (i + 1) % m, ex = lp[j * 2] - lp[i * 2], ey = lp[j * 2 + 1] - lp[i * 2 + 1], l = Math.hypot(ex, ey); if (l < 1e-6) continue;
+    const dx = ex / l, dy = ey / l, nx = dy, ny = -dx, wl = Math.max(0, -nx), wr = Math.max(0, nx), wb = Math.max(0, -ny), wt = Math.max(0, ny);
+    lines.push({ ax: lp[i * 2], ay: lp[i * 2 + 1], dx, dy, d: L * wl * wl + R * wr * wr + B * wb * wb + Tp * wt * wt });
+  }
+  // içe öteleme: ardışık iki kenarın öteleme doğrularının kesişimi; ters dönen (yok olan) kenar atılır, komşuları buluşur
+  let pts: number[] = [];
+  for (let round = 0; round < 64; round++) {
+    const k = lines.length; if (k < 3) return null;
+    pts = [];
+    for (let i = 0; i < k; i++) {
+      const a = lines[(i + k - 1) % k], b = lines[i], cr = a.dx * b.dy - a.dy * b.dx;
+      // öteleme doğruları: P = A + n_in·d + t·D, n_in = (−dy, dx)
+      const pax = a.ax - a.dy * a.d, pay = a.ay + a.dx * a.d, pbx = b.ax - b.dy * b.d, pby = b.ay + b.dx * b.d;
+      if (Math.abs(cr) < 1e-7) { pts.push(pbx, pby); continue; }
+      const t = ((pbx - pax) * b.dy - (pby - pay) * b.dx) / cr;
+      pts.push(pax + a.dx * t, pay + a.dy * t);
+    }
+    const dead: number[] = [];
+    for (let i = 0; i < k; i++) { const j = (i + 1) % k, b = lines[i]; if ((pts[j * 2] - pts[i * 2]) * b.dx + (pts[j * 2 + 1] - pts[i * 2 + 1]) * b.dy < 1e-6) dead.push(i); }
+    if (!dead.length) break;
+    if (round === 63) return null;
+    // dar çıkıntı (dil): yok olan kenarın iki komşusu karşılıklı duvarlarsa (ters yönlü) ötelemeleri birbirini geçmiştir — çıkıntı tümüyle kalkar
+    for (const i of [...dead]) { const a = (i + k - 1) % k, b = (i + 1) % k; if (lines[a].dx * lines[b].dx + lines[a].dy * lines[b].dy < -0.999) dead.push(a, b); }
+    lines = lines.filter((_, i) => !dead.includes(i));
+  }
+  if (area2(pts) <= 1) return null;
+  // köşe yuvarlama: çizimin köşe yarıçapı, biçimin belirgin (≥ ~15°) dışbükey köşelerine
+  if (rc > 0.05) {
+    const k = pts.length / 2, o: number[] = [], step = Math.max(0.03, 2 * Math.acos(Math.max(0, 1 - 0.02 / rc)));
+    for (let i = 0; i < k; i++) {
+      const a = (i + k - 1) % k, b = (i + 1) % k, x = pts[i * 2], y = pts[i * 2 + 1], ux = x - pts[a * 2], uy = y - pts[a * 2 + 1], vx = pts[b * 2] - x, vy = pts[b * 2 + 1] - y, lu = Math.hypot(ux, uy), lv = Math.hypot(vx, vy);
+      const cr = (ux * vy - uy * vx) / (lu * lv || 1), dt = (ux * vx + uy * vy) / (lu * lv || 1), turn = Math.atan2(cr, dt), cut = rc * Math.tan(turn / 2);
+      if (turn < 0.26 || cut > Math.min(lu, lv) * 0.49) { o.push(x, y); continue; }
+      const sx = x - ux / lu * cut, sy = y - uy / lu * cut, cx = sx - uy / lu * rc, cy = sy + ux / lu * rc, a0 = Math.atan2(sy - cy, sx - cx), steps = Math.max(1, Math.ceil(turn / step));
+      for (let s = 0; s <= steps; s++) { const an = a0 + turn * s / steps; o.push(cx + Math.cos(an) * rc, cy + Math.sin(an) * rc); }
+    }
+    pts = o;
+  }
+  return { p: pts, closed: true };
+}
+/** ARKA YÜZ geçişi: çizim kapağa arkadan bakılarak çözülmüştür → ön yüzün çerçevesine aynalanır (x → W − x). Köşe gönyesinde iki kenar yer değiştirir. */
+function mirrorPass(p: ToolPass, W: number): void {
+  for (let i = 0; i < p.pts.length; i += 3) p.pts[i] = W - p.pts[i];
+  if (p.corner) { const c = p.corner; p.corner = [W - c[0], c[1], c[2], -c[5], c[6], -c[3], c[4]]; }
+  p.back = true;
+}
+/** Derinlik kapağın kalınlığını bu kadar aşabilir (bıçak tablaya girer): boydan boya kesimde uç yüzeyin altına iner, arkadaki delik gerçek genişliğinde açılır. */
+const OVERCUT = 40;
+/** Takım yolu geçişi: uç noktaları (x, y, z ≤ 0) — z değişiyorsa bıçak yükselerek / alçalarak gider (sivri köşe çıkışı). Arka yüzün geçişinde
+ *  (`back`) noktalar yine ön yüzün çerçevesindedir, z arka yüzden içeri ölçülür. */
+export interface ToolPass { opId: string; lut: CutterLut; pts: Float32Array; len: number; back?: boolean; /** taramanın iç satırı (kenarı kenar geçişi çizer — ızgara bunun için sıklaşmaz) */ fill?: boolean;
   /** SİVRİ KÖŞE çıkışı: bıçak bu yolda yükselerek köşeye gider (simülasyon); kesimi yol bitince GÖNYE olarak işlenir — Cx,Cy,z, iki kenarın dış normali (carveCorner) */ corner?: number[] }
 const passOf = (opId: string, lut: CutterLut, xyz: number[]): ToolPass => {
   let len = 0;
@@ -338,8 +498,11 @@ const passOf = (opId: string, lut: CutterLut, xyz: number[]): ToolPass => {
 const flat = (pl: Poly, z: number): number[] => { const o: number[] = [], n = pl.p.length / 2; for (let i = 0; i < n; i++) o.push(pl.p[i * 2], pl.p[i * 2 + 1], z); if (pl.closed) o.push(pl.p[0], pl.p[1], z); return o; };
 export interface FormSolve { passes: ToolPass[]; /** işlemlerin çözülmüş çizgileri (sahnede gösterim) */ lines: Record<string, Float32Array[]>; errors: Record<string, string>; length: number }
 /** Formun bütün takım yolu, verilen kapak ölçüsünde. İşlem çözülemezse atlanır, nedeni `errors`a yazılır. */
-export function solveForm(form: DoorForm, W: number, H: number, T: number, cutters: FormCutter[]): FormSolve {
+export function solveForm(form: DoorForm, W: number, H: number, T: number, cutters: FormCutter[], shape: FormShape | null = null): FormSolve {
   const vars = formVars(form, W, H, T), passes: ToolPass[] = [], errors: Record<string, string> = {}, lines: FormSolve['lines'] = {}, placed = new Map<SketchFeature, Shape2[]>();
+  // biçimli kapak: dış çevre (arka yüzün çizimi için aynası)
+  const loopF = shape?.loops[0] ?? null, loopB = loopF ? (() => { const o: number[] = []; for (let i = loopF.length - 2; i >= 0; i -= 2) o.push(W - loopF[i], loopF[i + 1]); return o; })() : null;
+  const backIds = new Set(form.ops.filter(o => o.face === 'back').map(o => o.id));
   for (const op of form.ops) {
     const sk = opSketch(form.ops, op);
     if (!sk?.shapes.length) { errors[op.id] = 'Nothing drawn yet'; continue; }
@@ -348,10 +511,11 @@ export function solveForm(form: DoorForm, W: number, H: number, T: number, cutte
     // Çizim BÜTÜN olarak çözülür (ölçüler / sabit nokta öbür çizgilere dayanabilir), işlem kendi çizgilerini ondan alır. Aynı çizimin işlemleri çözümü paylaşır.
     try { const hit = placed.get(sk); shapes = hit ?? placeSketchShapes(sk, W, H, vars); if (!hit) placed.set(sk, shapes); } catch (e) { errors[op.id] = (e as Error)?.message || 'The drawing could not be solved'; continue; }
     if (op.lines) { const ids = sketchLineIds(sk), on = new Set(op.lines); shapes = shapes.filter((_, i) => on.has(ids[i])); if (!shapes.length) { errors[op.id] = 'Its line is gone — pick a line for it'; continue; } }
-    const polys = polysOf(shapes);
+    let polys = polysOf(shapes);
+    if (loopF) polys = polys.map(pl => followOutline(pl, W, H, op.face === 'back' ? loopB! : loopF) ?? pl);
     lines[op.id] = polys.map(pl => new Float32Array(pl.closed ? [...pl.p, pl.p[0], pl.p[1]] : pl.p));
     if (typeof lut === 'string') { errors[op.id] = lut; continue; }
-    const dv = evalExpr(op.depth, vars), depth = Math.min(T, dv ?? 0);
+    const dv = evalExpr(op.depth, vars), depth = Math.min(T + OVERCUT, dv ?? 0);
     if (!(depth > 0.01)) { errors[op.id] = dv === null ? 'The depth could not be read' : 'Give a depth'; continue; }
     const z = -depth, rs = Math.max(0.05, surfaceRadius(lut, depth)), all = segsOfPolys(polys), add = (xyz: number[]) => { if (xyz.length >= 6) passes.push(passOf(op.id, lut, xyz)); };
     if (op.mode === 'center') { for (const pl of polys) add(flat(pl, z)); continue; }
@@ -409,6 +573,7 @@ export function solveForm(form: DoorForm, W: number, H: number, T: number, cutte
       flip = !flip;
     }
   }
+  for (const p of passes) if (backIds.has(p.opId)) mirrorPass(p, W);
   return { passes, lines, errors, length: passes.reduce((a, p) => a + p.len, 0) };
 }
 
@@ -425,6 +590,9 @@ export interface Field {
   /** düğümün yüksekliğini veren DAMGA (kesim parçası; −1: kesilmemiş) · damgalar: parça başına x0,y0,z0,x1,y1,z1 (`st`) ve bıçağı (`sl`) — ağ, kırık çizginin
    *  geçtiği hücrede yüzeyi düğümlerin ARASINDA da bunlardan okur (köşe noktaları tam yerine oturur). */
   id: Int32Array; st: number[]; sl: CutterLut[];
+  /** ARKA YÜZÜN alanı (aynı ızgara, aynı x–y çerçevesi; z arka yüzden içeri) — arka yüzde işlem varsa. Kapak, ikisinin arasında kalan malzemedir:
+   *  bir yerde iki derinliğin toplamı kalınlığa ulaşıyorsa orası deliktir. */
+  back?: Field;
 }
 const NO_WALL = 1e9;
 /** Eşit aralıklı alan (simülasyon, küçük resim, bıçak örneği). */
@@ -441,7 +609,7 @@ function gridField(W: number, H: number, T: number, xs: Float64Array, ys: Float6
 /** Artan dizide v'den küçük olmayan ilk eleman (yoksa uzunluk) · v'den büyük olmayan son eleman (yoksa −1). */
 const firstGE = (a: Float64Array, v: number): number => { let lo = 0, hi = a.length; while (lo < hi) { const m = (lo + hi) >> 1; if (a[m] < v) lo = m + 1; else hi = m; } return lo; };
 const lastLE = (a: Float64Array, v: number): number => { let lo = 0, hi = a.length; while (lo < hi) { const m = (lo + hi) >> 1; if (a[m] <= v) lo = m + 1; else hi = m; } return lo - 1; };
-function clearField(f: Field): void { f.z.fill(0); f.gx.fill(0); f.gy.fill(0); f.wx.fill(NO_WALL); f.wy.fill(0); f.id.fill(-1); f.st.length = 0; f.sl.length = 0; }
+function clearField(f: Field): void { if (f.back) clearField(f.back); f.z.fill(0); f.gx.fill(0); f.gy.fill(0); f.wx.fill(NO_WALL); f.wy.fill(0); f.id.fill(-1); f.st.length = 0; f.sl.length = 0; }
 const GOLD = 0.6180339887498949;
 /** Bıçağın (uzaklık d) yüksekliği — parça parça doğrusal iz, dik kenarı sıçrama. */
 const lutCut = (l: CutterLut, d: number): number => { const k = (d / l.dr) | 0; return d >= l.wr[k] ? l.hv2[k] + l.hs2[k] * (d - l.wr[k]) : l.hv[k] + l.hs[k] * (d - k * l.dr); };
@@ -466,7 +634,7 @@ const slopeSteps = (len: number): number => Math.max(2, Math.ceil(len / 0.5));
 function carveSeg(f: Field, l: CutterLut, x0: number, y0: number, z0: number, x1: number, y1: number, z1: number): void {
   const zlo = Math.min(z0, z1), R = cutRadius(l, -zlo);
   if (!(R > 0)) return;
-  const R2 = R * R, { nx, xs, ys, z, gx, gy, wx, wy, id } = f, floor = -f.T, { hv, hs, wr, hv2, hs2, nw } = l, dr = l.dr, inv = 1 / dr;
+  const R2 = R * R, { nx, xs, ys, z, gx, gy, wx, wy, id } = f, { hv, hs, wr, hv2, hs2, nw } = l, dr = l.dr, inv = 1 / dr;
   const dx = x1 - x0, dy = y1 - y0, dz = z1 - z0, l2 = dx * dx + dy * dy, il2 = l2 > 1e-12 ? 1 / l2 : 0, len = Math.sqrt(l2), flat = Math.abs(dz) < 1e-5 || len < 1e-9;
   const sid = f.sl.length;
   f.sl.push(l); f.st.push(x0, y0, z0, x1, y1, flat ? z0 : z1, 0, 0);
@@ -507,7 +675,7 @@ function carveSeg(f: Field, l: CutterLut, x0: number, y0: number, z0: number, x1
       // aynı yükseklik (üst üste binen düz geçişler): düğüm, dik kenarından DAHA İÇERİDE kaldığı kesime aittir — birleşimin gerçek kenarı odur
       if (v > z[q] - 1e-6 && (wx[q] > 1e8 || wn * wn <= wx[q] * wx[q] + wy[q] * wy[q])) continue;
       const ux = d > 1e-7 ? ex / d : sux, uy = d > 1e-7 ? ey / d : suy;
-      if (v <= floor) { z[q] = floor; gx[q] = 0; gy[q] = 0; } else { z[q] = v; gx[q] = s * ux; gy[q] = s * uy; }
+      z[q] = v; gx[q] = s * ux; gy[q] = s * uy;   // kalınlığın altına inen kesim olduğu gibi kalır: delik, karşı yüzle birlikte ağda çözülür (sideMesh)
       wx[q] = ux * wn; wy[q] = uy * wn; id[q] = sid;
     }
   }
@@ -518,7 +686,7 @@ function carveSeg(f: Field, l: CutterLut, x0: number, y0: number, z0: number, x1
 function carveCorner(f: Field, l: CutterLut, c: number[]): void {
   const Cx = c[0], Cy = c[1], zt = c[2], ax = c[3], ay = c[4], bx = c[5], by = c[6], R = cutRadius(l, -zt);
   if (!(R > 0)) return;
-  const { nx, xs, ys, z, gx, gy, wx, wy, id } = f, floor = -f.T, { hv, hs, wr, hv2, hs2, nw } = l, dr = l.dr, inv = 1 / dr, reach = R / Math.sqrt(Math.max(0.03, (1 + ax * bx + ay * by) / 2));
+  const { nx, xs, ys, z, gx, gy, wx, wy, id } = f, { hv, hs, wr, hv2, hs2, nw } = l, dr = l.dr, inv = 1 / dr, reach = R / Math.sqrt(Math.max(0.03, (1 + ax * bx + ay * by) / 2));
   const sid = f.sl.length;
   f.sl.push(l); f.st.push(Cx, Cy, zt, ax, ay, bx, 1, by);
   for (let j = firstGE(ys, Cy - reach), j1 = lastLE(ys, Cy + reach); j <= j1; j++) {
@@ -533,7 +701,7 @@ function carveCorner(f: Field, l: CutterLut, c: number[]): void {
       const wn = (up ? nw[k + 1] : nw[k]) - d;
       if (v > z[q] - 1e-6 && (wx[q] > 1e8 || wn * wn <= wx[q] * wx[q] + wy[q] * wy[q])) continue;
       const ux = first ? ax : bx, uy = first ? ay : by;
-      if (v <= floor) { z[q] = floor; gx[q] = 0; gy[q] = 0; } else { z[q] = v; gx[q] = s * ux; gy[q] = s * uy; }
+      z[q] = v; gx[q] = s * ux; gy[q] = s * uy;   // kalınlığın altına inen kesim olduğu gibi kalır: delik, karşı yüzle birlikte ağda çözülür (sideMesh)
       wx[q] = ux * wn; wy[q] = uy * wn; id[q] = sid;
     }
   }
@@ -549,7 +717,7 @@ function stampAt(f: Field, sid: number, x: number, y: number): void {
     const da = ax * wx + ay * wy, db = bx * wx + by * wy, first = da >= db, d = first ? da : db;
     if (d >= l.r || d < 0) { _ev[0] = Infinity; return; }
     const k = (d / l.dr) | 0, up = d >= l.wr[k], s = up ? l.hs2[k] : l.hs[k], v = z0 + (up ? l.hv2[k] + s * (d - l.wr[k]) : l.hv[k] + s * (d - k * l.dr));
-    if (v <= -f.T) { _ev[0] = -f.T; _ev[1] = 0; _ev[2] = 0; } else { _ev[0] = v; _ev[1] = s * (first ? ax : bx); _ev[2] = s * (first ? ay : by); }
+    _ev[0] = v; _ev[1] = s * (first ? ax : bx); _ev[2] = s * (first ? ay : by);
     _ev[3] = first ? ax : bx; _ev[4] = first ? ay : by; _ev[5] = (up ? l.nw[k + 1] : l.nw[k]) - d; _ev[6] = up ? l.nws[k + 1] : l.nws[k];
     return;
   }
@@ -561,17 +729,17 @@ function stampAt(f: Field, sid: number, x: number, y: number): void {
   const k = (d / l.dr) | 0, up = d >= l.wr[k], s = up ? l.hs2[k] : l.hs[k], v = z0 + dz * t + (up ? l.hv2[k] + s * (d - l.wr[k]) : l.hv[k] + s * (d - k * l.dr));
   const len = Math.sqrt(l2), ux = d > 1e-7 ? ex / d : len > 1e-9 ? -dy / len : 1, uy = d > 1e-7 ? ey / d : len > 1e-9 ? dx / len : 0;
   _ev[3] = ux; _ev[4] = uy; _ev[5] = (up ? l.nw[k + 1] : l.nw[k]) - d; _ev[6] = up ? l.nws[k + 1] : l.nws[k];
-  if (v <= -f.T) { _ev[0] = -f.T; _ev[1] = 0; _ev[2] = 0; return; }
   _ev[0] = v; _ev[1] = s * ux; _ev[2] = s * uy;
 }
 /** Alanın HERHANGİ bir noktadaki gerçek yüksekliği (bütün damgaların en alçağı) — sınama / ölçüm için; ağ kurulurken kullanılmaz. */
 export function fieldAt(f: Field, x: number, y: number): number {
   let z = 0;
   for (let s = 0; s < f.sl.length; s++) { stampAt(f, s, x, y); if (_ev[0] < z) z = _ev[0]; }
-  return z;
+  return Math.max(z, -f.T);
 }
 /** Geçişin `from`–`to` (mm, geçiş boyunca) arasını keser. */
-function carvePass(f: Field, p: ToolPass, from = 0, to = Infinity): void {
+function carvePass(f0: Field, p: ToolPass, from = 0, to = Infinity): void {
+  const f = p.back ? (f0.back ??= gridField(f0.W, f0.H, f0.T, f0.xs, f0.ys)) : f0;
   if (p.corner) { if (to >= p.len - 1e-9) carveCorner(f, p.lut, p.corner); return; }   // köşe çıkışı: yol bitince gönye
   const a = p.pts;
   let at = 0;
@@ -591,7 +759,7 @@ export function carveField(f: Field, s: FormSolve, upto = Infinity): Field {
   return f;
 }
 /** SİMÜLASYON: alan `done` mm'ye kadar kesilmişken `upto`ya ilerletir (geri gidilirse baştan). Döner: bıçağın o anki yeri. */
-export function advanceField(f: Field, s: FormSolve, done: number, upto: number): { x: number; y: number; z: number; lut: CutterLut } | null {
+export function advanceField(f: Field, s: FormSolve, done: number, upto: number): { x: number; y: number; z: number; lut: CutterLut; back?: boolean } | null {
   if (upto < done) { clearField(f); done = 0; }
   let at = 0, tool: ReturnType<typeof advanceField> = null;
   for (const p of s.passes) {
@@ -599,7 +767,7 @@ export function advanceField(f: Field, s: FormSolve, done: number, upto: number)
     if (end > done && at < upto) carvePass(f, p, Math.max(0, done - at), upto - at);
     if (upto >= at && (upto <= end || p === s.passes[s.passes.length - 1])) {
       const a = p.pts; let d = Math.min(p.len, Math.max(0, upto - at)), i = 3;
-      for (; i < a.length; i += 3) { const l = Math.hypot(a[i] - a[i - 3], a[i + 1] - a[i - 2], a[i + 2] - a[i - 1]); if (d <= l || i + 3 >= a.length) { const t = l > 1e-9 ? Math.min(1, d / l) : 0; tool = { x: a[i - 3] + (a[i] - a[i - 3]) * t, y: a[i - 2] + (a[i + 1] - a[i - 2]) * t, z: a[i - 1] + (a[i + 2] - a[i - 1]) * t, lut: p.lut }; break; } d -= l; }
+      for (; i < a.length; i += 3) { const l = Math.hypot(a[i] - a[i - 3], a[i + 1] - a[i - 2], a[i + 2] - a[i - 1]); if (d <= l || i + 3 >= a.length) { const t = l > 1e-9 ? Math.min(1, d / l) : 0; tool = { x: a[i - 3] + (a[i] - a[i - 3]) * t, y: a[i - 2] + (a[i + 1] - a[i - 2]) * t, z: a[i - 1] + (a[i + 2] - a[i - 1]) * t, lut: p.lut, back: p.back }; break; } d -= l; }
       if (upto <= end) break;
     }
     at = end;
@@ -641,8 +809,31 @@ export interface FormMesh { pos: Float32Array; nrm: Float32Array; tris: number; 
 const JUMP = 0.02;                                   // bundan yüksek sıçrama duvardır
 const KINK = 0.008;                                  // hücrenin düğümlerinde teğet düzlemler bundan çok ayrışıyorsa (1 − cos; ~7°) kırık aranır — azı eğri yüzeyin kendi dönüşüdür
 const SMOOTH_COS = Math.cos(13 * Math.PI / 180);     // köşe normali: yüzün normaline bundan yakın teğet düzlemlerin ortalaması
-export function fieldMesh(f: Field, tol = 0.02): FormMesh {
-  const t0 = performance.now(), { nx, ny, xs, ys, z, gx, gy, wx, wy, T, W, H } = f, N = nx + 1, M = nx + 2, RD = ny + 2, floor = -T + 1e-4;
+/** BİR YÜZÜN AĞI (ön ya da arka), o yüzün kendi çerçevesinde (z: yüzden içeri ≤ 0): yüzey üçgenleri + iç duvarlar (`cls`: 0 yüzey · 1 duvar), detay
+ *  çizgileri ve panelin dikdörtgen kenarındaki sınır parçaları (`rim`: x0,y0,z0,x1,y1,z1,kenar — 0 alt · 1 üst · 2 sol · 3 sağ). Yan yüzleri ve
+ *  karşı yüzü `assemble` kurar.
+ *  TABAN (Goker, 29 Ara 2026: "operasyon kapak kalınlığı kadar veya daha fazlaysa panel oradan kopacağı için o bölümlerin arkasını boş göster"):
+ *  kesim, karşı yüzün yüzeyine (`other`; yoksa düz arka yüz) ulaştığı yerde biter — orası deliktir. Taban sabit bir düzlem değil karşı yüzün
+ *  KENDİ YÜZEYİDİR: iki yüzden açılan oyuklar birbirine kavuşunca delik, ikisinin arakesitinde tam yerinde açılır (kırık çizgi / duvar olarak
+ *  çözülür — basamaksız). Tabanda kalan üçgenler yazılmaz; karşı yüzün dik kenarı (taban oradan sıçrar) yüzeyin sınırını tam çizer. */
+interface Part { pos: Float32Array; nrm: Float32Array; cls: Uint8Array; lines: Float32Array; rim: number[]; through: boolean }
+function sideMesh(f: Field, tol: number, other: Field | null, dead: Uint8Array | null): Part {
+  const { nx, ny, xs, ys, wx, wy, T } = f, N = nx + 1, M = nx + 2, RD = ny + 2;
+  // TABAN düğümleri (FL): kesim karşı yüzün yüzeyine ulaşmış. Oralarda yükseklik / eğim tabanınkidir (z, gx, gy bu ağ için kopyalanır).
+  let z = f.z, gx = f.gx, gy = f.gy, through = false;
+  const FL = new Uint8Array(z.length), oz = other ? other.z : null;
+  for (let n = 0; n < z.length; n++) if ((dead && dead[n]) || z[n] <= -T - (oz ? oz[n] : 0) + 1e-4) { FL[n] = 1; through = true; }   // kopup düşen parça (dead) da tabandır: yazılmaz
+  // karşı yüzün dik kenarı taban düğümünün yakınından geçiyor mu (wf): taban orada sıçrar
+  const owx = other ? other.wx : wx, owy = other ? other.wy : wy, wf = new Uint8Array(other && through ? z.length : 0);
+  if (through) {
+    z = z.slice(); gx = gx.slice(); gy = gy.slice();
+    for (let n = 0; n < z.length; n++) if (FL[n]) { z[n] = -T - (oz ? oz[n] : 0); gx[n] = other ? -other.gx[n] : 0; gy[n] = other ? -other.gy[n] : 0; }
+    if (wf.length) for (let j = 0; j <= ny; j++) for (let i = 0, n = j * N; i <= nx; i++, n++) {
+      if (!FL[n] || owx[n] > 1e8) continue;
+      const wl2 = owx[n] * owx[n] + owy[n] * owy[n], rx = Math.max(i > 0 ? xs[i] - xs[i - 1] : 0, i < nx ? xs[i + 1] - xs[i] : 0), ry = Math.max(j > 0 ? ys[j] - ys[j - 1] : 0, j < ny ? ys[j + 1] - ys[j] : 0);
+      if (wl2 <= (rx * rx + ry * ry) * 1.0002 && wl2 > 1e-18) wf[n] = 1;
+    }
+  }
   // ── 1. satırlar: bir öncekiyle aynı olan köşe satırlarının yalnız ilki ve sonuncusu tutulur (arası düzdür) ──
   // GERÇEK DUVAR: düğümün kesiminin dik kenarı komşusuyla arasından geçiyor VE öbür yanı yüksekte kalmış (başka bir geçişin örttüğü kenar duvar değildir —
   // tarama geçişlerinin iç kenarları gibi). Yalnız bu düğümlerin duvar vektörü kullanılır.
@@ -663,32 +854,43 @@ export function fieldMesh(f: Field, tol = 0.02): FormMesh {
   const eq = new Uint8Array(ny + 2);   // eq[j]: düğüm satırı j, j−1 ile aynı
   for (let j = 1; j <= ny; j++) {
     const a = j * N, b = a - N; let same = 1;
-    for (let i = 0; i < N; i++) if (Math.abs(z[a + i] - z[b + i]) > 1e-5 || Math.abs(gx[a + i] - gx[b + i]) > 1e-5 || Math.abs(gy[a + i] - gy[b + i]) > 1e-5 || wm[a + i] !== wm[b + i] || (wm[a + i] && (Math.abs(wx[a + i] - wx[b + i]) > 1e-4 || Math.abs(wy[a + i] - wy[b + i]) > 1e-4))) { same = 0; break; }
+    for (let i = 0; i < N; i++) if (Math.abs(z[a + i] - z[b + i]) > 1e-5 || Math.abs(gx[a + i] - gx[b + i]) > 1e-5 || Math.abs(gy[a + i] - gy[b + i]) > 1e-5 || FL[a + i] !== FL[b + i] || (wf.length > 0 && (wf[a + i] !== wf[b + i] || (wf[a + i] === 1 && (Math.abs(owx[a + i] - owx[b + i]) > 1e-4 || Math.abs(owy[a + i] - owy[b + i]) > 1e-4)))) || wm[a + i] !== wm[b + i] || (wm[a + i] && (Math.abs(wx[a + i] - wx[b + i]) > 1e-4 || Math.abs(wy[a + i] - wy[b + i]) > 1e-4))) { same = 0; break; }
     eq[j] = same;
   }
   // köşe satırı dj ↔ hücre satırı cj = dj − 1 (−1 ve ny: panelin alt / üst kenarı — kenar "hücresi" kenar çizgisinin kendisidir)
   const sameD = (dj: number): boolean => { const cj = dj - 1; return dj > 0 && (cj < 1 || !!eq[cj]) && (cj + 1 > ny || !!eq[cj + 1]) && (cj >= 1 || cj + 1 <= ny); };
   const rows: number[] = [];
   for (let dj = 0; dj < RD; dj++) { if (dj > 0 && dj < RD - 1 && sameD(dj) && sameD(dj + 1)) continue; rows.push(dj); }
-  const nk = rows.length, VX = new Float32Array(nk * M), VY = new Float32Array(nk * M), VZ = new Float32Array(nk * M), VB = new Float32Array(nk * M), VF = new Uint8Array(nk * M);
+  const nk = rows.length, VX = new Float32Array(nk * M), VY = new Float32Array(nk * M), VZ = new Float32Array(nk * M), VB = new Float32Array(nk * M), VF = new Uint8Array(nk * M), VK = new Uint8Array(nk * M);   // VK: köşe TABANDA mı (bit 1: üst / tek kopya · bit 2: ayrık köşenin alt kopyası)
   // ── 2. hücre köşeleri ──
   const sx = [0, 0, 0, 0], sy = [0, 0, 0, 0], sn = [0, 0, 0, 0], pr = [0, 0, 0, 0], sids = new Int32Array(16), id = f.id;
   const cnx = [0, 0, 0, 0, 0, 0], cny = [0, 0, 0, 0, 0, 0], cnz = [0, 0, 0, 0, 0, 0], crs = [0, 0, 0, 0, 0, 0], ccn = [0, 0, 0, 0, 0, 0];
-  let ns = -1;
-  /** Hücrenin çevresindeki (bir düğüm ötesine kadar) düğümlerin damgaları → sids[0…ns): yüzey hücrenin içinde bunlardan okunur. */
+  let ns = -1, ns2 = 0;
+  const sids2 = new Int32Array(16), id2 = other ? other.id : null;
+  /** Hücrenin çevresindeki (bir düğüm ötesine kadar) düğümlerin damgaları → sids[0…ns) (karşı yüzünkiler sids2): yüzey hücrenin içinde bunlardan okunur. */
   const gather = (i0: number, i1: number, j0: number, j1: number) => {
-    ns = 0;
+    ns = 0; ns2 = 0;
     for (let jj = Math.max(0, j0 - 1); jj <= Math.min(ny, j1 + 1); jj++) for (let ii = Math.max(0, i0 - 1); ii <= Math.min(nx, i1 + 1); ii++) {
-      const s = id[jj * N + ii]; if (s < 0) continue;
-      let had = false; for (let k = 0; k < ns; k++) if (sids[k] === s) { had = true; break; }
-      if (!had && ns < sids.length) sids[ns++] = s;
+      const s = id[jj * N + ii];
+      if (s >= 0) { let had = false; for (let k = 0; k < ns; k++) if (sids[k] === s) { had = true; break; } if (!had && ns < sids.length) sids[ns++] = s; }
+      const s2 = id2 ? id2[jj * N + ii] : -1;
+      if (s2 >= 0) { let had = false; for (let k = 0; k < ns2; k++) if (sids2[k] === s2) { had = true; break; } if (!had && ns2 < sids2.length) sids2[ns2++] = s2; }
     }
   };
-  /** Yüzeyin (px, py)'deki GERÇEK yüksekliği ve eğimi → sf (toplanan damgaların en alçağı; hiçbiri kesmiyorsa ön yüz). */
-  const sf = [0, 0, 0, 0, 0, NO_WALL, 0];   // z · eğim (2) · kazanan damganın dışa yönü (2), dik kenarına uzaklığı, o kenar yumuşak mı
+  /** Yüzeyin (px, py)'deki GERÇEK yüksekliği ve eğimi → sf (toplanan damgaların en alçağı; hiçbiri kesmiyorsa yüzün kendisi). Kesim tabana (karşı yüzün
+   *  yüzeyine) ulaşmışsa yükseklik / eğim tabanınkidir ve sf[7] = 1; o zaman sf[8…10] tabanı veren (karşı yüz) kesimin dik kenarıdır — taban oradan
+   *  sıçrar ve bu noktada YÜKSEK yandadır. */
+  const sf = [0, 0, 0, 0, 0, NO_WALL, 0, 0, 0, 0, NO_WALL];   // z · eğim (2) · kazanan damganın dışa yönü (2), dik kenarına uzaklığı, o kenar yumuşak mı · taban mı · tabanın dik kenarı (yön 2, uzaklık)
   const surf = (px: number, py: number) => {
-    sf[0] = 0; sf[1] = 0; sf[2] = 0; sf[5] = NO_WALL; sf[6] = 0;
+    sf[0] = 0; sf[1] = 0; sf[2] = 0; sf[5] = NO_WALL; sf[6] = 0; sf[7] = 0; sf[10] = NO_WALL;
     for (let k = 0; k < ns; k++) { stampAt(f, sids[k], px, py); if (_ev[0] < sf[0]) { sf[0] = _ev[0]; sf[1] = _ev[1]; sf[2] = _ev[2]; sf[3] = _ev[3]; sf[4] = _ev[4]; sf[5] = _ev[5]; sf[6] = _ev[6]; } }
+    let F = -T, fgx = 0, fgy = 0;
+    if (other) {
+      let zb = 0;
+      for (let k = 0; k < ns2; k++) { stampAt(other, sids2[k], px, py); if (_ev[0] < zb) { zb = _ev[0]; fgx = -_ev[1]; fgy = -_ev[2]; sf[8] = _ev[3]; sf[9] = _ev[4]; sf[10] = _ev[5]; } }
+      F = -T - zb;
+    }
+    if (sf[0] <= F + 1e-4) { sf[0] = F; sf[1] = fgx; sf[2] = fgy; sf[7] = 1; } else sf[10] = NO_WALL;
   };
   // duvar çizgileri, yönlerine göre toplanır (≤ 3 yön): her duvar çözüme bir kez girer
   const lux = [0, 0, 0], luy = [0, 0, 0], lc = [0, 0, 0], ln = [0, 0, 0];
@@ -696,8 +898,8 @@ export function fieldMesh(f: Field, tol = 0.02): FormMesh {
   /** Q'dan geçen, (ux, uy) normalli çizgi gerçekten duvar mı (iki yanında yüzey sıçrıyor mu)? Öyleyse toplanır. */
   const wallLine = (ux: number, uy: number, Qx: number, Qy: number) => {
     const ex = ux * 0.02, ey = uy * 0.02;
-    surf(Qx + ex, Qy + ey); const up = sf[0] - sf[1] * ex - sf[2] * ey;
-    surf(Qx - ex, Qy - ey); if (up - (sf[0] + sf[1] * ex + sf[2] * ey) < JUMP) return;
+    surf(Qx + ex, Qy + ey); const up = sf[0] - sf[1] * ex - sf[2] * ey, ku = sf[7];
+    surf(Qx - ex, Qy - ey); if (up - (sf[0] + sf[1] * ex + sf[2] * ey) < JUMP && ku === sf[7]) return;   // sıçrama yok, ama bir yanı taban öbürü değilse yine sınırdır (iki derinliğin toplamı tam kalınlık)
     if (!sf[6]) hardWall = true;   // alçak yandaki kesimin bu kenarı gerçek dik kenar (yumuşak duvar değil)
     let c = -1;
     for (let k = 0; k < nl && c < 0; k++) if ((ux * lux[k] + uy * luy[k]) / ln[k] > 0.95) c = k;
@@ -708,19 +910,21 @@ export function fieldMesh(f: Field, tol = 0.02): FormMesh {
     const dj = rows[r], cj = dj - 1, o = r * M, j0 = Math.max(0, cj), j1 = Math.min(ny, cj + 1), Y0 = ys[j0], Y1 = ys[j1], yc = (Y0 + Y1) / 2;
     if (r > 0 && sameD(dj)) {   // bir önceki tutulan satırın aynısı (y'den bağımsız kesit)
       const p = o - M;
-      for (let di = 0; di < M; di++) { VX[o + di] = VX[p + di]; VY[o + di] = yc; VZ[o + di] = VZ[p + di]; VB[o + di] = VB[p + di]; VF[o + di] = VF[p + di]; }
+      for (let di = 0; di < M; di++) { VX[o + di] = VX[p + di]; VY[o + di] = yc; VZ[o + di] = VZ[p + di]; VB[o + di] = VB[p + di]; VF[o + di] = VF[p + di]; VK[o + di] = VK[p + di]; }
       continue;
     }
     for (let di = 0; di < M; di++) {
       const ci = di - 1, i0 = Math.max(0, ci), i1 = Math.min(nx, ci + 1), X0 = xs[i0], X1 = xs[i1], xc = (X0 + X1) / 2, q = o + di;
       const n0 = j0 * N + i0, n1 = j0 * N + i1, n2 = j1 * N + i0, n3 = j1 * N + i1, z0 = z[n0], z1 = z[n1], z2 = z[n2], z3 = z[n3];
       VX[q] = xc; VY[q] = yc; VF[q] = 0;
+      const fl4 = FL[n0] | FL[n1] | FL[n2] | FL[n3], mixed = fl4 === 1 && (FL[n0] & FL[n1] & FL[n2] & FL[n3]) === 0;   // hücrenin bir kısmı tabanda
+      VK[q] = fl4 ? 3 : 0;
       // dümdüz hücre (olağan durum)
-      if (z0 === z1 && z0 === z2 && z0 === z3 && gx[n0] === 0 && gy[n0] === 0 && gx[n1] === 0 && gy[n1] === 0 && gx[n2] === 0 && gy[n2] === 0 && gx[n3] === 0 && gy[n3] === 0) { VZ[q] = z0; continue; }
+      if (!mixed && z0 === z1 && z0 === z2 && z0 === z3 && gx[n0] === 0 && gy[n0] === 0 && gx[n1] === 0 && gy[n1] === 0 && gx[n2] === 0 && gy[n2] === 0 && gx[n3] === 0 && gy[n3] === 0) { VZ[q] = z0; continue; }
       sn[0] = n0; sn[1] = n1; sn[2] = n2; sn[3] = n3; sx[0] = X0; sx[1] = X1; sx[2] = X0; sx[3] = X1; sy[0] = Y0; sy[1] = Y0; sy[2] = Y1; sy[3] = Y1;
       let pmin = Infinity, pmax = -Infinity, psum = 0;
       for (let k = 0; k < 4; k++) { const n = sn[k], p = z[n] + gx[n] * (xc - sx[k]) + gy[n] * (yc - sy[k]); pr[k] = p; psum += p; if (p < pmin) pmin = p; if (p > pmax) pmax = p; }
-      if (pmax - pmin < 1e-4) { VZ[q] = psum / 4; continue; }   // tek düzlem
+      if (!mixed && pmax - pmin < 1e-4) { VZ[q] = psum / 4; continue; }   // tek düzlem
       // DUVAR: bir düğümün (B) kesiminin dik kenarı hücrenin içinden geçiyor mu (başka bir köşe kenarın ötesinde) ve orada yüzey GERÇEKTEN sıçrıyor mu?
       // Sıçrama, kenarın iki yanında (0,02 mm) yüzeyin gerçek değeriyle sınanır — komşu düğümün düzlemini kenarın ötesine uzatmak duvar köşesinde yanıltır.
       nl = 0; cellX = xc; cellY = yc; hardWall = false;
@@ -734,15 +938,25 @@ export function fieldMesh(f: Field, tol = 0.02): FormMesh {
         if (!got) { ns = -1; gather(i0, i1, j0, j1); got = true; }
         wallLine(ux, uy, sx[B] + wbx, sy[B] + wby);
       }
+      // KARŞI YÜZÜN DİK KENARI: taban düğümü kenarın yüksek yanındadır → çizginin yüksek yönü düğüme doğrudur
+      if (wf.length) for (let B = 0; B < 4; B++) {
+        const nB = sn[B]; if (!wf[nB] || (B > 0 && sn[B - 1] === nB) || (B > 1 && sn[B - 2] === nB)) continue;
+        const wbx = owx[nB], wby = owy[nB], wl = Math.sqrt(wbx * wbx + wby * wby), ux = wbx / wl, uy = wby / wl;
+        let cross = false;
+        for (let A = 0; A < 4 && !cross; A++) cross = sn[A] !== nB && (sx[A] - sx[B]) * ux + (sy[A] - sy[B]) * uy >= wl - 1e-6;
+        if (!cross) continue;
+        if (!got) { ns = -1; gather(i0, i1, j0, j1); got = true; }
+        wallLine(-ux, -uy, sx[B] + wbx, sy[B] + wby);
+      }
       if (nl) {
         // hücrenin içinde (3 × 3 nokta) başka bir duvar da var mı: duvarın KÖŞESİ hücrenin düğümlerinden görünmeyebilir (iki duvara eşit uzak düğüm birini taşır)
         const hw = X1 - X0, hh = Y1 - Y0, mx = hw > 0 ? 3 : 1, my = hh > 0 ? 3 : 1;
         for (let b = 0; b < my; b++) for (let a = 0; a < mx; a++) {
           const px = mx > 1 ? X0 + hw * (a * 2 + 1) / 6 : X0, py = my > 1 ? Y0 + hh * (b * 2 + 1) / 6 : Y0;
           surf(px, py);
-          const ux = sf[3], uy = sf[4], wn = sf[5], Qx = px + ux * wn, Qy = py + uy * wn;
-          if (wn > 1e8 || Qx < X0 - hw * 0.2 || Qx > X1 + hw * 0.2 || Qy < Y0 - hh * 0.2 || Qy > Y1 + hh * 0.2) continue;
-          wallLine(ux, uy, Qx, Qy);
+          const ux = sf[3], uy = sf[4], wn = sf[5], Qx = px + ux * wn, Qy = py + uy * wn, vx = sf[8], vy = sf[9], vn = sf[10], Rx = px + vx * vn, Ry = py + vy * vn;
+          if (!(wn > 1e8 || Qx < X0 - hw * 0.2 || Qx > X1 + hw * 0.2 || Qy < Y0 - hh * 0.2 || Qy > Y1 + hh * 0.2)) wallLine(ux, uy, Qx, Qy);
+          if (!(vn > 1e8 || Rx < X0 - hw * 0.2 || Rx > X1 + hw * 0.2 || Ry < Y0 - hh * 0.2 || Ry > Y1 + hh * 0.2)) wallLine(-vx, -vy, Rx, Ry);
         }
         // duvar çizgisi (tek duvar: hücre ortasının çizgiye izdüşümü · iki duvar: kesişimleri = duvarın köşesi)
         let k0 = 0, k1 = -1;   // k1 = −2: iki duvarın kesişimi bulundu
@@ -770,13 +984,13 @@ export function fieldMesh(f: Field, tol = 0.02): FormMesh {
         const dl = Math.hypot(dsx, dsy);
         if (dl > 1e-6) {
           const ex = dsx / dl * 0.02, ey = dsy / dl * 0.02;
-          surf(px + ex, py + ey); const zt = Math.max(-T, Math.min(0, sf[0] - sf[1] * ex - sf[2] * ey));
-          surf(px - ex, py - ey); const zb = Math.max(-T, Math.min(0, sf[0] + sf[1] * ex + sf[2] * ey));
-          if (zt - zb >= JUMP) {
-            // hangi köşe hangi yanda: köşenin teğet düzlemi duvar noktasında dibe mi yakın, üste mi
+          surf(px + ex, py + ey); const zt = sf[0] - sf[1] * ex - sf[2] * ey, kt = sf[7];
+          surf(px - ex, py - ey); const zb = sf[0] + sf[1] * ex + sf[2] * ey, kb = sf[7];
+          if (zt - zb >= JUMP || kt !== kb) {
+            // hangi köşe hangi yanda: köşenin teğet düzlemi duvar noktasında dibe mi yakın, üste mi (yalnız bir yanı tabansa: düğüm tabanda mı)
             let low = 0;
-            for (let k = 0; k < 4; k++) { const n = sn[k], v = z[n] + gx[n] * (px - sx[k]) + gy[n] * (py - sy[k]); if (Math.abs(v - zb) < Math.abs(v - zt)) low |= 1 << k; }
-            if (low !== 0 && low !== 15) { VX[q] = px; VY[q] = py; VZ[q] = zt; VB[q] = zb; VF[q] = 16 | low | (hardWall ? 0 : 64); continue; }
+            for (let k = 0; k < 4; k++) { const n = sn[k], v = z[n] + gx[n] * (px - sx[k]) + gy[n] * (py - sy[k]); if (kt !== kb ? FL[n] === kb : Math.abs(v - zb) < Math.abs(v - zt)) low |= 1 << k; }
+            if (low !== 0 && low !== 15) { VX[q] = px; VY[q] = py; VZ[q] = zt; VB[q] = zb; VF[q] = 16 | low | (hardWall ? 0 : 64); VK[q] = kt | (kb << 1); continue; }
           }
         }
       }
@@ -826,7 +1040,7 @@ export function fieldMesh(f: Field, tol = 0.02): FormMesh {
       if (kinked) { surf(fx, fy); fz = sf[0]; if (kept >= 2) VF[q] = 32; }   // köşe, bulunduğu yerde yüzeyin TAM üstüne oturtulur (kırığı az kaçırsa da havada / içeride kalmaz)
       else if (pmax - pmin > 2 * JUMP) { ns = -1; gather(i0, i1, j0, j1); surf(fx, fy); fz = sf[0]; }   // düzlemler ayrı yükseklikte (kurulamayan duvar): ortalama değil, oradaki gerçek yüzey
       else if (fx !== xc + qx || fy !== yc + qy) { fz = 0; for (let k = 0; k < 4; k++) { const n = sn[k]; fz += z[n] + gx[n] * (fx - sx[k]) + gy[n] * (fy - sy[k]); } fz /= 4; }   // hücreye sığmadı: o noktadaki düzlemlerin ortalaması
-      VX[q] = fx; VY[q] = fy; VZ[q] = Math.max(-T, Math.min(0, fz));
+      VX[q] = fx; VY[q] = fy; VZ[q] = fz;
     }
   }
   for (let q = 0; q < nk * M; q++) if (!(VF[q] & 16)) VB[q] = VZ[q];
@@ -874,29 +1088,30 @@ export function fieldMesh(f: Field, tol = 0.02): FormMesh {
   const keys: Int32Array[] = [];
   for (let r = 0; r < nk; r++) { let k = own[r]; if (r > 0) k = merge(k, own[r - 1]); if (r + 1 < nk) k = merge(k, own[r + 1]); keys.push(k); }
   // ── 4. üçgenler ──
-  let through = false;
-  for (let i = 0; i < z.length; i++) if (z[i] <= floor) { through = true; break; }
   let est = 64; for (let r = 0; r + 1 < nk; r++) est += keys[r].length + keys[r + 1].length;
-  let pos = new Float32Array(est * (through ? 2 : 1) * 12 + 4096), nrm = new Float32Array(pos.length), o = 0;
+  let pos = new Float32Array(est * 12 + 4096), nrm = new Float32Array(pos.length), cls = new Uint8Array(Math.ceil(pos.length / 9)), o = 0;
   let lin = new Float32Array(4096), lo = 0;
-  const room = (n: number) => { if (o + n <= pos.length) return; const np = new Float32Array(Math.max(pos.length * 2, o + n)), nn = new Float32Array(np.length); np.set(pos.subarray(0, o)); nn.set(nrm.subarray(0, o)); pos = np; nrm = nn; };
+  const room = (n: number) => { if (o + n <= pos.length) return; const np = new Float32Array(Math.max(pos.length * 2, o + n)), nn = new Float32Array(np.length); np.set(pos.subarray(0, o)); nn.set(nrm.subarray(0, o)); pos = np; nrm = nn; const nc = new Uint8Array(Math.ceil(np.length / 9)); nc.set(cls.subarray(0, Math.ceil(o / 9))); cls = nc; };
   const line = (x0: number, y0: number, z0: number, x1: number, y1: number, z1: number) => {
-    if (z0 <= floor && z1 <= floor) return;
     if (lo + 6 > lin.length) { const nl = new Float32Array(lin.length * 2); nl.set(lin.subarray(0, lo)); lin = nl; }
     lin[lo] = x0; lin[lo + 1] = y0; lin[lo + 2] = z0; lin[lo + 3] = x1; lin[lo + 4] = y1; lin[lo + 5] = z1; lo += 6;
   };
   /** Köşe (satır r, sütun di) bir üçgende: ayrık köşede üçgenin durduğu yanın (bit: sol-alt 1 · sağ-alt 2 · sol-üst 4 · sağ-üst 8) kopyası. */
-  const tx = [0, 0, 0], ty = [0, 0, 0], tz = [0, 0, 0], tq = [0, 0, 0], tl = [0, 0, 0];
-  const put = (k: number, r: number, di: number, bit: number) => { const q = r * M + di, f = VF[q], lowSide = (f & bit) !== 0; tx[k] = VX[q]; ty[k] = VY[q]; tz[k] = lowSide ? VB[q] : VZ[q]; tq[k] = q; tl[k] = f & 16 ? (lowSide ? 1 : 2) : 0; };
+  const tx = [0, 0, 0], ty = [0, 0, 0], tz = [0, 0, 0], tq = [0, 0, 0], tl = [0, 0, 0], tk = [0, 0, 0];
+  const put = (k: number, r: number, di: number, bit: number) => { const q = r * M + di, f = VF[q], lowSide = (f & bit) !== 0; tx[k] = VX[q]; ty[k] = VY[q]; tz[k] = lowSide ? VB[q] : VZ[q]; tq[k] = q; tl[k] = f & 16 ? (lowSide ? 1 : 2) : 0; tk[k] = lowSide ? (VK[q] >> 1) & 1 : VK[q] & 1; };
   /** tx/ty/tz'deki üçgeni yazar (+z'den bakınca saat yönünün tersine). Köşe normali: köşenin hücresindeki düğümlerin teğet düzlemlerinden, yüzün
    *  normaline yakın olanların ortalaması (eğri yüzey pürüzsüz, kırığın öbür yanı karışmaz); hiçbiri yakın değilse yüzün kendi normali. */
   const flush = () => {
+    // KATLANMIŞ üçgen (uzak bir köşeye bağlanan, y'si az farklı iki komşu köşe): üç köşesi de yüzeyin üstündedir, yalnız sarımı terstir → çevrilir
+    if ((tx[1] - tx[0]) * (ty[2] - ty[0]) - (ty[1] - ty[0]) * (tx[2] - tx[0]) < 0) {
+      let v = tx[1]; tx[1] = tx[2]; tx[2] = v; v = ty[1]; ty[1] = ty[2]; ty[2] = v; v = tz[1]; tz[1] = tz[2]; tz[2] = v; v = tq[1]; tq[1] = tq[2]; tq[2] = v; v = tl[1]; tl[1] = tl[2]; tl[2] = v; v = tk[1]; tk[1] = tk[2]; tk[2] = v;
+    }
     const x0 = tx[0], y0 = ty[0], z0 = tz[0], x1 = tx[1], y1 = ty[1], z1 = tz[1], x2 = tx[2], y2 = ty[2], z2 = tz[2];
-    if (z0 <= floor && z1 <= floor && z2 <= floor) return;   // boydan boya kesim: delik
+    if (tk[0] && tk[1] && tk[2]) return;   // tabanda: delik (kesim karşı yüze ulaşmış)
     let fx = (y1 - y0) * (z2 - z0) - (z1 - z0) * (y2 - y0), fy = (z1 - z0) * (x2 - x0) - (x1 - x0) * (z2 - z0), fz = (x1 - x0) * (y2 - y0) - (y1 - y0) * (x2 - x0);
     const fl = Math.hypot(fx, fy, fz); if (fl < 1e-10) return;
     fx /= fl; fy /= fl; fz /= fl;
-    room(through ? 18 : 9);
+    room(9);
     pos[o] = x0; pos[o + 1] = y0; pos[o + 2] = z0; pos[o + 3] = x1; pos[o + 4] = y1; pos[o + 5] = z1; pos[o + 6] = x2; pos[o + 7] = y2; pos[o + 8] = z2;
     if (fz > 0.999995) { nrm[o] = 0; nrm[o + 1] = 0; nrm[o + 2] = 1; nrm[o + 3] = 0; nrm[o + 4] = 0; nrm[o + 5] = 1; nrm[o + 6] = 0; nrm[o + 7] = 0; nrm[o + 8] = 1; }
     else for (let k = 0; k < 3; k++) {
@@ -911,17 +1126,12 @@ export function fieldMesh(f: Field, tol = 0.02): FormMesh {
       if (al > 1e-6) { nrm[o + k * 3] = ax / al; nrm[o + k * 3 + 1] = ay / al; nrm[o + k * 3 + 2] = az / al; } else { nrm[o + k * 3] = fx; nrm[o + k * 3 + 1] = fy; nrm[o + k * 3 + 2] = fz; }
     }
     o += 9;
-    if (through) {   // arka yüz aynı üçgenlemeyle (deliğin karşılığı açık kalır)
-      pos[o] = x0; pos[o + 1] = y0; pos[o + 2] = -T; pos[o + 3] = x2; pos[o + 4] = y2; pos[o + 5] = -T; pos[o + 6] = x1; pos[o + 7] = y1; pos[o + 8] = -T;
-      for (let k = 0; k < 3; k++) { nrm[o + k * 3] = 0; nrm[o + k * 3 + 1] = 0; nrm[o + k * 3 + 2] = -1; }
-      o += 9;
-    }
   };
   /** Verilen normalle düz üçgen (yan yüz, duvar): sarım normale göre düzeltilir. */
   const face = (x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, x2: number, y2: number, z2: number, ax: number, ay: number, az: number) => {
     const fx = (y1 - y0) * (z2 - z0) - (z1 - z0) * (y2 - y0), fy = (z1 - z0) * (x2 - x0) - (x1 - x0) * (z2 - z0), fz = (x1 - x0) * (y2 - y0) - (y1 - y0) * (x2 - x0);
     if (fx * fx + fy * fy + fz * fz < 1e-20) return;
-    room(9);
+    room(9); cls[o / 9] = 1;
     const sw = fx * ax + fy * ay + fz * az < 0;
     pos[o] = x0; pos[o + 1] = y0; pos[o + 2] = z0; pos[o + 3] = sw ? x2 : x1; pos[o + 4] = sw ? y2 : y1; pos[o + 5] = sw ? z2 : z1; pos[o + 6] = sw ? x1 : x2; pos[o + 7] = sw ? y1 : y2; pos[o + 8] = sw ? z1 : z2;
     for (let k = 0; k < 3; k++) { nrm[o + k * 3] = ax; nrm[o + k * 3 + 1] = ay; nrm[o + k * 3 + 2] = az; }
@@ -942,6 +1152,7 @@ export function fieldMesh(f: Field, tol = 0.02): FormMesh {
   const wall = (qv: number, qw: number, v1low: boolean, v2low: boolean, w1low: boolean, w2low: boolean): boolean => {
     const vs = v1low !== v2low, ws = w1low !== w2low;
     if (!vs && !ws) return false;
+    if ((!vs || (VK[qv] & 1)) && (!ws || (VK[qw] & 1))) return true;   // üstü tabanda: bu duvar karşı yüzündür (orada yazılır) ya da deliğin içindedir
     const xv = VX[qv], yv = VY[qv], xw = VX[qw], yw = VY[qw], dl = Math.hypot(xw - xv, yw - yv);
     if (dl < 1e-9) return true;
     const lx = -(yw - yv) / dl, ly = (xw - xv) / dl, vt = VZ[qv], vb = VB[qv], wt = VZ[qw], wb = VB[qw];
@@ -959,7 +1170,7 @@ export function fieldMesh(f: Field, tol = 0.02): FormMesh {
         if (top ? softTop : softBot) { const c = (top ? 0 : 2) + atW; nrm[p] = nv[c * 3]; nrm[p + 1] = nv[c * 3 + 1]; nrm[p + 2] = nv[c * 3 + 2]; }
       }
       if (!softTop) line(xv, yv, vt, xw, yw, wt);
-      if (!softBot) line(xv, yv, vb, xw, yw, wb);
+      if (!softBot && !((VK[qv] & 2) && (VK[qw] & 2))) line(xv, yv, vb, xw, yw, wb);
       return true;
     }
     if (vs) { const s = v1low ? 1 : -1; face(xv, yv, vt, xv, yv, vb, xw, yw, w1low ? wb : wt, lx * s, ly * s, 0); }
@@ -1014,7 +1225,7 @@ export function fieldMesh(f: Field, tol = 0.02): FormMesh {
       ia++; ib++;
       if (((fv | fw) & 16) && wall(qv, qw, (fv & 4) !== 0, (fv & 8) !== 0, (fw & 1) !== 0, (fw & 2) !== 0)) continue;
       const jn = dja * N;   // düğüm satırı dja, sütunlar di−1 ve di
-      if ((fv & 48) && (fw & 48) && kink(di >= 2 ? jn + di - 2 : -1, jn + di - 1, jn + di, di + 1 <= nx ? jn + di + 1 : -1) && along(jn + di - 1, jn + di, qv, qw)) line(VX[qv], VY[qv], VZ[qv], VX[qw], VY[qw], VZ[qw]);
+      if ((fv & 48) && (fw & 48) && kink(di >= 2 ? jn + di - 2 : -1, jn + di - 1, jn + di, di + 1 <= nx ? jn + di + 1 : -1) && along(jn + di - 1, jn + di, qv, qw) && !(VK[qv] & VK[qw] & 1)) line(VX[qv], VY[qv], VZ[qv], VX[qw], VY[qw], VZ[qw]);
     }
   }
   // satır kenarları (aynı satır, komşu iki köşe): duvar kapatması + kırık çizgi
@@ -1025,40 +1236,255 @@ export function fieldMesh(f: Field, tol = 0.02): FormMesh {
       if (((fv | fw) & 16) && wall(qv, qw, (fv & 8) !== 0, (fv & 2) !== 0, (fw & 4) !== 0, (fw & 1) !== 0)) continue;
       let all = (fv & 48) !== 0 && (fw & 48) !== 0;
       for (let di = d0; di < d1 && all; di++) { const n1 = cj * N + di, n2 = n1 + N; all = kink(cj >= 1 ? n1 - N : -1, n1, n2, cj + 2 <= ny ? n2 + N : -1); }   // düğüm sütunu di, satırlar cj ve cj+1
-      if (all && along(cj * N + d0, cj * N + d0 + N, qv, qw)) line(VX[qv], VY[qv], VZ[qv], VX[qw], VY[qw], VZ[qw]);
+      if (all && along(cj * N + d0, cj * N + d0 + N, qv, qw) && !(VK[qv] & VK[qw] & 1)) line(VX[qv], VY[qv], VZ[qv], VX[qw], VY[qw], VZ[qw]);
     }
   }
-  // ── 5. yan yüzler: ön yüzün kenarından arkaya ──
-  const side = (qv: number, zv: number, qw: number, zw: number, ax: number, ay: number) => {
-    if (zv <= floor && zw <= floor) return;
-    const xv = VX[qv], yv = VY[qv], xw = VX[qw], yw = VY[qw];
-    face(xv, yv, zv, xw, yw, zw, xw, yw, -T, ax, ay, 0); face(xv, yv, zv, xw, yw, -T, xv, yv, -T, ax, ay, 0);
+  // ── 5. panelin dikdörtgen kenarı: yüzeyin kenar parçaları (yan yüzleri `assemble` iki yüzün kenarları arasına kurar) ──
+  const rim: number[] = [];
+  const side = (qv: number, bv: number, qw: number, bw: number, sd: number) => {
+    const fv = VF[qv] & bv, fw = VF[qw] & bw, kv = fv ? (VK[qv] >> 1) & 1 : VK[qv] & 1, kw = fw ? (VK[qw] >> 1) & 1 : VK[qw] & 1;
+    if (kv && kw) return;
+    rim.push(VX[qv], VY[qv], fv ? VB[qv] : VZ[qv], VX[qw], VY[qw], fw ? VB[qw] : VZ[qw], sd);
   };
-  const zOf = (q: number, bit: number) => (VF[q] & bit ? VB[q] : VZ[q]);
   const K0 = keys[0], K1 = keys[nk - 1], top = (nk - 1) * M;
-  for (let c = 0; c + 1 < K0.length; c++) side(K0[c], zOf(K0[c], 8), K0[c + 1], zOf(K0[c + 1], 4), 0, -1);
-  for (let c = 0; c + 1 < K1.length; c++) side(top + K1[c], zOf(top + K1[c], 2), top + K1[c + 1], zOf(top + K1[c + 1], 1), 0, 1);
-  for (let r = 0; r + 1 < nk; r++) {
-    const qa = r * M, qb = qa + M;
-    side(qa, zOf(qa, 8), qb, zOf(qb, 2), -1, 0);
-    side(qa + M - 1, zOf(qa + M - 1, 4), qb + M - 1, zOf(qb + M - 1, 1), 1, 0);
+  for (let c = 0; c + 1 < K0.length; c++) side(K0[c], 8, K0[c + 1], 4, 0);
+  for (let c = 0; c + 1 < K1.length; c++) side(top + K1[c], 2, top + K1[c + 1], 1, 1);
+  for (let r = 0; r + 1 < nk; r++) { const qa = r * M, qb = qa + M; side(qa, 8, qb, 2, 2); side(qa + M - 1, 4, qb + M - 1, 1, 3); }
+  return { pos: pos.slice(0, o), nrm: nrm.slice(0, o), cls: cls.slice(0, o / 9), lines: lin.slice(0, lo), rim, through };
+}
+// ───────── İKİ YÜZ + BİÇİM → KAPAĞIN AĞI ─────────
+interface Soup { p: Float32Array; n: Float32Array; o: number }
+const soupRoom = (s: Soup, k: number): void => { if (s.o + k <= s.p.length) return; const np = new Float32Array(Math.max(s.p.length * 2, s.o + k)), nn = new Float32Array(np.length); np.set(s.p.subarray(0, s.o)); nn.set(s.n.subarray(0, s.o)); s.p = np; s.n = nn; };
+const soupAdd = (s: Soup, p: Float32Array, n: Float32Array): void => { soupRoom(s, p.length); s.p.set(p, s.o); s.n.set(n, s.o); s.o += p.length; };
+/** Verilen normalle düz üçgen: sarım normale göre düzeltilir. */
+function soupFace(s: Soup, x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, x2: number, y2: number, z2: number, ax: number, ay: number, az: number): void {
+  const fx = (y1 - y0) * (z2 - z0) - (z1 - z0) * (y2 - y0), fy = (z1 - z0) * (x2 - x0) - (x1 - x0) * (z2 - z0), fz = (x1 - x0) * (y2 - y0) - (y1 - y0) * (x2 - x0);
+  if (fx * fx + fy * fy + fz * fz < 1e-20) return;
+  soupRoom(s, 9);
+  const sw = fx * ax + fy * ay + fz * az < 0, P = s.p, o = s.o;
+  P[o] = x0; P[o + 1] = y0; P[o + 2] = z0; P[o + 3] = sw ? x2 : x1; P[o + 4] = sw ? y2 : y1; P[o + 5] = sw ? z2 : z1; P[o + 6] = sw ? x1 : x2; P[o + 7] = sw ? y1 : y2; P[o + 8] = sw ? z1 : z2;
+  for (let k = 0; k < 3; k++) { s.n[o + k * 3] = ax; s.n[o + k * 3 + 1] = ay; s.n[o + k * 3 + 2] = az; }
+  s.o += 9;
+}
+/** Biçimin parçalarını kutuya göre bulan ızgara (parça çoksa). */
+const _shapeIdx = new WeakMap<FormShape, { g: number; x0: number; y0: number; kx: number; ky: number; cells: number[][] } | null>();
+function shapeIndex(sh: FormShape): { g: number; x0: number; y0: number; kx: number; ky: number; cells: number[][] } | null {
+  let ix = _shapeIdx.get(sh);
+  if (ix !== undefined) return ix;
+  if (sh.pieces.length <= 10) ix = null;
+  else {
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const pc of sh.pieces) { x0 = Math.min(x0, pc.x0); y0 = Math.min(y0, pc.y0); x1 = Math.max(x1, pc.x1); y1 = Math.max(y1, pc.y1); }
+    const g = 20, kx = g / Math.max(1e-6, x1 - x0), ky = g / Math.max(1e-6, y1 - y0), cells: number[][] = Array.from({ length: g * g }, () => []);
+    sh.pieces.forEach((pc, k) => {
+      const a0 = Math.max(0, Math.min(g - 1, Math.floor((pc.x0 - x0) * kx))), a1 = Math.max(0, Math.min(g - 1, Math.floor((pc.x1 - x0) * kx))), b0 = Math.max(0, Math.min(g - 1, Math.floor((pc.y0 - y0) * ky))), b1 = Math.max(0, Math.min(g - 1, Math.floor((pc.y1 - y0) * ky)));
+      for (let b = b0; b <= b1; b++) for (let a = a0; a <= a1; a++) cells[b * g + a].push(k);
+    });
+    ix = { g, x0, y0, kx, ky, cells };
   }
-  if (!through) { face(0, 0, -T, 0, H, -T, W, H, -T, 0, 0, -1); face(0, 0, -T, W, H, -T, W, 0, -T, 0, 0, -1); }
-  return { pos: pos.slice(0, o), nrm: nrm.slice(0, o), tris: o / 9, ms: performance.now() - t0, lines: lin.slice(0, lo) };
+  _shapeIdx.set(sh, ix);
+  return ix;
+}
+/** (x0…x1, y0…y1) kutusuna değebilecek parçalar → `hit` (sıra numaraları). */
+const _hit: number[] = [];
+let _mark = new Int32Array(0), _markNo = 0;
+function shapeHits(sh: FormShape, x0: number, y0: number, x1: number, y1: number): number[] {
+  const ix = shapeIndex(sh), P = sh.pieces;
+  _hit.length = 0;
+  if (!ix) { for (let k = 0; k < P.length; k++) { const pc = P[k]; if (pc.x0 <= x1 && pc.x1 >= x0 && pc.y0 <= y1 && pc.y1 >= y0) _hit.push(k); } return _hit; }
+  if (_mark.length < P.length) _mark = new Int32Array(P.length);
+  if (++_markNo > 2e9) { _mark.fill(0); _markNo = 1; }
+  const g = ix.g, a0 = Math.max(0, Math.min(g - 1, Math.floor((x0 - ix.x0) * ix.kx))), a1 = Math.max(0, Math.min(g - 1, Math.floor((x1 - ix.x0) * ix.kx))), b0 = Math.max(0, Math.min(g - 1, Math.floor((y0 - ix.y0) * ix.ky))), b1 = Math.max(0, Math.min(g - 1, Math.floor((y1 - ix.y0) * ix.ky)));
+  for (let b = b0; b <= b1; b++) for (let a = a0; a <= a1; a++) for (const k of ix.cells[b * g + a]) {
+    if (_mark[k] === _markNo) continue;
+    _mark[k] = _markNo;
+    const pc = P[k]; if (pc.x0 <= x1 && pc.x1 >= x0 && pc.y0 <= y1 && pc.y1 >= y0) _hit.push(k);
+  }
+  return _hit;
+}
+/** Üçgenleri biçime KIRPAR (her üçgen, değdiği her dışbükey parçayla kesiştirilir — köşe z'si ve normali kenar boyunca taşınır; dik duvar üçgenleri de).
+ *  `rim` verilirse yüzey üçgenlerinin (cls 0) biçimin dış sınırına oturan kenarları toplanır: kenar, t0, z0, t1, z1 (yan yüzler oradan kurulur). */
+const _ca = new Float64Array(6 * 24), _cb = new Float64Array(6 * 24);
+function clipTris(out: Soup, pos: Float32Array, nrm: Float32Array, cls: Uint8Array | null, sh: FormShape, rim: number[] | null): void {
+  const E = sh.edges;
+  for (let t = 0; t < pos.length; t += 9) {
+    const x0 = pos[t], y0 = pos[t + 1], x1 = pos[t + 3], y1 = pos[t + 4], x2 = pos[t + 6], y2 = pos[t + 7];
+    const hits = shapeHits(sh, Math.min(x0, x1, x2) - 1e-6, Math.min(y0, y1, y2) - 1e-6, Math.max(x0, x1, x2) + 1e-6, Math.max(y0, y1, y2) + 1e-6), surface = !cls || cls[t / 9] === 0;
+    for (let h = 0; h < hits.length; h++) {
+      const pc = sh.pieces[hits[h]], q = pc.p, m = q.length / 2;
+      let A = _ca, B = _cb, n = 3;
+      for (let k = 0; k < 3; k++) { A[k * 6] = pos[t + k * 3]; A[k * 6 + 1] = pos[t + k * 3 + 1]; A[k * 6 + 2] = pos[t + k * 3 + 2]; A[k * 6 + 3] = nrm[t + k * 3]; A[k * 6 + 4] = nrm[t + k * 3 + 1]; A[k * 6 + 5] = nrm[t + k * 3 + 2]; }
+      for (let e = 0; e < m && n; e++) {
+        const ax = q[e * 2], ay = q[e * 2 + 1], f = (e + 1) % m, ex = q[f * 2] - ax, ey = q[f * 2 + 1] - ay, el = Math.hypot(ex, ey) || 1, ux = ex / el, uy = ey / el;
+        let k = 0, pd = ux * (A[(n - 1) * 6 + 1] - ay) - uy * (A[(n - 1) * 6] - ax);
+        for (let i = 0; i < n && k < 22; i++) {
+          const o = i * 6, d = ux * (A[o + 1] - ay) - uy * (A[o] - ax), po = ((i + n - 1) % n) * 6;
+          if ((d >= -1e-7) !== (pd >= -1e-7)) { const w = pd / (pd - d); for (let c = 0; c < 6; c++) B[k * 6 + c] = A[po + c] + (A[o + c] - A[po + c]) * w; k++; }
+          if (d >= -1e-7) { for (let c = 0; c < 6; c++) B[k * 6 + c] = A[o + c]; k++; }
+          pd = d;
+        }
+        n = k; const sw = A; A = B; B = sw;
+      }
+      if (n < 3) continue;
+      soupRoom(out, (n - 2) * 9);
+      for (let i = 1; i + 1 < n; i++) {
+        const P = out.p, Nn = out.n, o = out.o;
+        for (let c = 0; c < 3; c++) { const v = (c === 0 ? 0 : c === 1 ? i : i + 1) * 6; P[o + c * 3] = A[v]; P[o + c * 3 + 1] = A[v + 1]; P[o + c * 3 + 2] = A[v + 2]; Nn[o + c * 3] = A[v + 3]; Nn[o + c * 3 + 1] = A[v + 4]; Nn[o + c * 3 + 2] = A[v + 5]; }
+        out.o += 9;
+      }
+      if (!rim || !surface) continue;
+      for (let e = 0; e < m; e++) {
+        const be = pc.e[e]; if (be < 0) continue;
+        const ax = E[be * 5], ay = E[be * 5 + 1], ux = E[be * 5 + 2], uy = E[be * 5 + 3];
+        for (let i = 0; i < n; i++) {
+          const a = i * 6, b = ((i + 1) % n) * 6;
+          if (Math.abs(ux * (A[a + 1] - ay) - uy * (A[a] - ax)) > 2e-5 || Math.abs(ux * (A[b + 1] - ay) - uy * (A[b] - ax)) > 2e-5) continue;
+          const ta = (A[a] - ax) * ux + (A[a + 1] - ay) * uy, tb = (A[b] - ax) * ux + (A[b + 1] - ay) * uy;
+          if (Math.abs(tb - ta) > 1e-6) rim.push(be, ta, A[a + 2], tb, A[b + 2]);
+        }
+      }
+    }
+  }
+}
+/** Detay çizgilerini biçime kırpar. */
+function clipLines(lines: Float32Array, sh: FormShape): Float32Array {
+  const out: number[] = [];
+  for (let s = 0; s < lines.length; s += 6) {
+    const x0 = lines[s], y0 = lines[s + 1], z0 = lines[s + 2], dx = lines[s + 3] - x0, dy = lines[s + 4] - y0, dz = lines[s + 5] - z0;
+    const hits = shapeHits(sh, Math.min(x0, x0 + dx), Math.min(y0, y0 + dy), Math.max(x0, x0 + dx), Math.max(y0, y0 + dy));
+    for (let h = 0; h < hits.length; h++) {
+      const q = sh.pieces[hits[h]].p, m = q.length / 2;
+      let t0 = 0, t1 = 1;
+      for (let e = 0; e < m && t0 < t1; e++) {
+        const ax = q[e * 2], ay = q[e * 2 + 1], f = (e + 1) % m, ex = q[f * 2] - ax, ey = q[f * 2 + 1] - ay, d0 = ex * (y0 - ay) - ey * (x0 - ax), dd = ex * dy - ey * dx;
+        if (Math.abs(dd) < 1e-12) { if (d0 < -1e-9) t1 = -1; continue; }
+        const tt = -d0 / dd; if (dd > 0) { if (tt > t0) t0 = tt; } else if (tt < t1) t1 = tt;
+      }
+      if (t1 - t0 > 1e-6) out.push(x0 + dx * t0, y0 + dy * t0, z0 + dz * t0, x0 + dx * t1, y0 + dy * t1, z0 + dz * t1);
+    }
+  }
+  return new Float32Array(out);
+}
+/** YAN YÜZLER: her dış sınır kenarında ön yüzün kenar parçalarından (rimF: kenar, t0, z0, t1, z1) arkaya. Arka yüz düzse (rimB yok) −T'ye iner; arka
+ *  yüzde de işlem varsa iki yüzün kenar parçaları kenar boyunca ortak aralıklara bölünür, aradaki şerit oralarda kurulur. */
+function sideFaces(out: Soup, E: number[], rimF: number[], rimB: number[] | null, T: number): void {
+  const quad = (e: number, ta: number, za: number, tb: number, zb: number, ba: number, bb: number) => {
+    if (za - ba < 1e-6 && zb - bb < 1e-6) return;
+    const ax = E[e * 5], ay = E[e * 5 + 1], ux = E[e * 5 + 2], uy = E[e * 5 + 3], xa = ax + ux * ta, ya = ay + uy * ta, xb = ax + ux * tb, yb = ay + uy * tb;
+    soupFace(out, xa, ya, za, xb, yb, zb, xb, yb, bb, uy, -ux, 0); soupFace(out, xa, ya, za, xb, yb, bb, xa, ya, ba, uy, -ux, 0);
+  };
+  if (!rimB) { for (let i = 0; i < rimF.length; i += 5) quad(rimF[i], rimF[i + 1], rimF[i + 2], rimF[i + 3], rimF[i + 4], -T, -T); return; }
+  const ne = E.length / 5, F: number[][] = Array.from({ length: ne }, () => []), Bk: number[][] = Array.from({ length: ne }, () => []);
+  const put = (dst: number[][], r: number[]) => { for (let i = 0; i < r.length; i += 5) { const d = dst[r[i]]; if (r[i + 1] <= r[i + 3]) d.push(r[i + 1], r[i + 2], r[i + 3], r[i + 4]); else d.push(r[i + 3], r[i + 4], r[i + 1], r[i + 2]); } };
+  put(F, rimF); put(Bk, rimB);
+  const at = (sg: number[], m: number): number => { for (let i = 0; i < sg.length; i += 4) if (sg[i] <= m && sg[i + 2] >= m) return i; return -1; };
+  const zAt = (sg: number[], i: number, t: number) => { const w = sg[i + 2] - sg[i]; return w > 1e-9 ? sg[i + 1] + (sg[i + 3] - sg[i + 1]) * (t - sg[i]) / w : sg[i + 1]; };
+  for (let e = 0; e < ne; e++) {
+    const f = F[e], b = Bk[e]; if (!f.length || !b.length) continue;
+    const cuts: number[] = [];
+    for (let i = 0; i < f.length; i += 4) cuts.push(f[i], f[i + 2]);
+    for (let i = 0; i < b.length; i += 4) cuts.push(b[i], b[i + 2]);
+    cuts.sort((u, v) => u - v);
+    for (let c = 0; c + 1 < cuts.length; c++) {
+      const a = cuts[c], d = cuts[c + 1]; if (d - a < 1e-6) continue;
+      const m = (a + d) / 2, fi = at(f, m), bi = at(b, m); if (fi < 0 || bi < 0) continue;
+      quad(e, a, zAt(f, fi, a), d, zAt(f, fi, d), zAt(b, bi, a), zAt(b, bi, d));
+    }
+  }
+}
+/** İki yüzün ağından (arka yoksa düz arka yüz) ve biçimden kapağın ağı. */
+function assemble(f: Field, top: Part, bot: Part | null, sh: FormShape | null, t0: number): FormMesh {
+  const { W, H, T } = f, out: Soup = { p: new Float32Array(top.pos.length * 2 + (bot ? bot.pos.length : 0) + 2048), n: new Float32Array(0), o: 0 };
+  out.n = new Float32Array(out.p.length);
+  // dış sınır kenarları: biçimin kenarları ya da dikdörtgenin dört kenarı (bölge solda) — sideMesh'in kenar sırası (alt · üst · sol · sağ) buna çevrilir
+  const E = sh ? sh.edges : [0, 0, 1, 0, W, W, 0, 0, 1, H, W, H, -1, 0, W, 0, H, 0, -1, H], SD = [0, 2, 3, 1];
+  const rimF: number[] = [], rimB: number[] | null = bot ? [] : null;
+  const rectRim = (dst: number[], r: number[], flip: boolean) => {
+    for (let i = 0; i < r.length; i += 7) { const e = SD[r[i + 6]], ax = E[e * 5], ay = E[e * 5 + 1], ux = E[e * 5 + 2], uy = E[e * 5 + 3]; dst.push(e, (r[i] - ax) * ux + (r[i + 1] - ay) * uy, flip ? -T - r[i + 2] : r[i + 2], (r[i + 3] - ax) * ux + (r[i + 4] - ay) * uy, flip ? -T - r[i + 5] : r[i + 5]); }
+  };
+  if (sh) clipTris(out, top.pos, top.nrm, top.cls, sh, rimF); else { soupAdd(out, top.pos, top.nrm); rectRim(rimF, top.rim, false); }
+  let lines = top.lines;
+  if (bot) {
+    // arka yüzün ağı kendi çerçevesindedir (z: arka yüzden içeri) → ön yüzün çerçevesine: z = −T − z, sarım ve normalin z'si ters
+    const n = bot.pos.length, bp = new Float32Array(n), bn = new Float32Array(n), map = [0, 2, 1];
+    for (let t = 0; t < n; t += 9) for (let k = 0; k < 3; k++) { const s = t + map[k] * 3, d = t + k * 3; bp[d] = bot.pos[s]; bp[d + 1] = bot.pos[s + 1]; bp[d + 2] = -T - bot.pos[s + 2]; bn[d] = bot.nrm[s]; bn[d + 1] = bot.nrm[s + 1]; bn[d + 2] = -bot.nrm[s + 2]; }
+    if (sh) clipTris(out, bp, bn, bot.cls, sh, rimB); else { soupAdd(out, bp, bn); rectRim(rimB!, bot.rim, true); }
+    const bl = new Float32Array(bot.lines); for (let i = 2; i < bl.length; i += 3) bl[i] = -T - bl[i];
+    const all = new Float32Array(lines.length + bl.length); all.set(lines); all.set(bl, lines.length); lines = all;
+  } else if (top.through) {
+    // düz arka yüz, ön yüzün üçgenlemesiyle (deliğin karşılığı açık kalır)
+    let n = 0; for (let t = 0; t < top.cls.length; t++) if (!top.cls[t]) n++;
+    const bp = new Float32Array(n * 9), bn = new Float32Array(n * 9);
+    for (let t = 0, d = 0; t < top.cls.length; t++) {
+      if (top.cls[t]) continue;
+      const s = t * 9;
+      bp[d] = top.pos[s]; bp[d + 1] = top.pos[s + 1]; bp[d + 2] = -T; bp[d + 3] = top.pos[s + 6]; bp[d + 4] = top.pos[s + 7]; bp[d + 5] = -T; bp[d + 6] = top.pos[s + 3]; bp[d + 7] = top.pos[s + 4]; bp[d + 8] = -T;
+      bn[d + 2] = -1; bn[d + 5] = -1; bn[d + 8] = -1; d += 9;
+    }
+    if (sh) clipTris(out, bp, bn, null, sh, null); else soupAdd(out, bp, bn);
+  } else if (sh) {
+    for (const pc of sh.pieces) for (let i = 1; i + 1 < pc.p.length / 2; i++) soupFace(out, pc.p[0], pc.p[1], -T, pc.p[i * 2], pc.p[i * 2 + 1], -T, pc.p[i * 2 + 2], pc.p[i * 2 + 3], -T, 0, 0, -1);
+  } else { soupFace(out, 0, 0, -T, 0, H, -T, W, H, -T, 0, 0, -1); soupFace(out, 0, 0, -T, W, H, -T, W, 0, -T, 0, 0, -1); }
+  sideFaces(out, E, rimF, rimB, T);
+  if (sh && lines.length) lines = clipLines(lines, sh);
+  return { pos: out.p.slice(0, out.o), nrm: out.n.slice(0, out.o), tris: out.o / 9, ms: performance.now() - t0, lines };
+}
+/** Alanın ağı: ön yüz (+ arka yüzde işlem varsa arka yüz), yan yüzler; `shape` verilirse kapağın biçimine kırpılmış. */
+export function fieldMesh(f: Field, tol = 0.02, shape: FormShape | null = null): FormMesh {
+  const t0 = performance.now(), b = f.back && f.back.sl.length ? f.back : null, dead = looseParts(f, b);
+  return assemble(f, sideMesh(f, tol, b, dead), b ? sideMesh(b, tol, f, dead) : null, shape, t0);
+}
+/** KOPAN PARÇALAR (Goker, 29 Ara 2026: "operasyon kapak kalınlığı kadar ya da fazlaysa panel oradan kopar"): boydan boya kesim kapağı parçalara
+ *  ayırmışsa kapağın kenarına bağlı kalan parça(lar) kapaktır; ortada kalıp düşen parça (çerçevenin içinden kesilen cam yeri gibi) gösterilmez.
+ *  Hiçbir parça kenara değmiyorsa (kapak çepeçevre kesilip küçültülmüş) en büyük parça kalır. Döner: düşen düğümler (yoksa null). */
+function looseParts(f: Field, b: Field | null): Uint8Array | null {
+  const { nx, ny, z, T } = f, N = nx + 1, n = z.length, bz = b ? b.z : null;
+  let any = false;
+  for (let i = 0; i < n && !any; i++) any = z[i] <= -T - (bz ? bz[i] : 0) + 1e-4;
+  if (!any) return null;
+  const comp = new Int32Array(n), stack = new Int32Array(n), size: number[] = [0], edge: boolean[] = [false];   // comp: 0 bakılmadı · −1 delik · k parça
+  for (let s = 0; s < n; s++) {
+    if (comp[s]) continue;
+    if (z[s] <= -T - (bz ? bz[s] : 0) + 1e-4) { comp[s] = -1; continue; }
+    const k = size.length; let sp = 0, cnt = 0, touch = false;
+    comp[s] = k; stack[sp++] = s;
+    while (sp) {
+      const q = stack[--sp], i = q % N, j = (q - i) / N;
+      cnt += (f.xs[Math.min(nx, i + 1)] - f.xs[Math.max(0, i - 1)]) * (f.ys[Math.min(ny, j + 1)] - f.ys[Math.max(0, j - 1)]);
+      if (i === 0 || i === nx || j === 0 || j === ny) touch = true;
+      for (let d = 0; d < 4; d++) {
+        const a = d === 0 ? (i > 0 ? q - 1 : -1) : d === 1 ? (i < nx ? q + 1 : -1) : d === 2 ? (j > 0 ? q - N : -1) : j < ny ? q + N : -1;
+        if (a < 0 || comp[a]) continue;
+        if (z[a] <= -T - (bz ? bz[a] : 0) + 1e-4) { comp[a] = -1; continue; }
+        comp[a] = k; stack[sp++] = a;
+      }
+    }
+    size.push(cnt); edge.push(touch);
+  }
+  if (size.length <= 2) return null;
+  let best = 1; for (let k = 2; k < size.length; k++) if (size[k] > size[best]) best = k;
+  const keepEdge = edge.some(Boolean);
+  let dropped = false;
+  const dead = new Uint8Array(n);
+  for (let i = 0; i < n; i++) { const k = comp[i]; if (k > 0 && !(keepEdge ? edge[k] : k === best)) { dead[i] = 1; dropped = true; } }
+  return dropped ? dead : null;
 }
 /* ATÖLYE GÖRÜNÜŞÜ: ışık ağın köşe renklerine işlenir (sahnenin ışığı düz ve parlak — oyuklar seçilmez). Kesilmemiş ön yüz açık (kaplama), bıçağın
    değdiği her yer ham MDF rengi → "nereden ne alındı" ilk bakışta görünür. Aynı dil küçük resimlerde (shadeField). */
 const LOOK = { face: [0.957, 0.937, 0.898], raw: [0.80, 0.655, 0.47], light: [-0.47, 0.57, 0.67] } as const;
-const lookAt = (nx: number, ny: number, nz: number, z: number, out: Float32Array | number[], o: number): void => {
+const lookAt = (nx: number, ny: number, nz: number, z: number, out: Float32Array | number[], o: number, T = 0): void => {
+  // ARKA YÜZ (kalınlık verilmişse): kapağa arkadan bakılıyormuş gibi ışıklanır — arka yüzün işlemleri de ön yüzdeki gibi okunur; derinlik arkadan ölçülür
+  const back = T > 0 && nz < -0.3, dep = back ? z + T : -z;
+  if (back) { nx = -nx; nz = -nz; }
   // kesilmiş: yüzün altında ya da eğimli (kırık çizginin tam üstündeki köşe z = 0'dadır — rengi, ait olduğu üçgenin normali belirler)
-  const lam = Math.max(0, nx * LOOK.light[0] + ny * LOOK.light[1] + nz * LOOK.light[2]), cut = z < -0.02 || nz < 0.9995;
-  const k = (0.54 + 0.52 * lam) * (cut ? 1 - Math.min(0.22, -z / 45) : 1) * (nz < -0.5 ? 0.86 : 1), c = cut && nz > -0.5 ? LOOK.raw : LOOK.face;
+  const lam = Math.max(0, nx * LOOK.light[0] + ny * LOOK.light[1] + nz * LOOK.light[2]), cut = dep > 0.02 || nz < 0.9995;
+  const k = (0.54 + 0.52 * lam) * (cut ? 1 - Math.min(0.22, Math.max(0, dep) / 45) : 1) * (nz < -0.5 ? 0.86 : back ? 0.94 : 1), c = cut && nz > -0.5 ? LOOK.raw : LOOK.face;
   out[o] = c[0] * k; out[o + 1] = c[1] * k; out[o + 2] = c[2] * k;
 };
 /** Form çerçevesindeki ağdan çizilebilir geometri (atölye sahnesi): köşe renkleri = ışıklandırılmış görünüş (MeshBasicMaterial + vertexColors). */
-export function meshGeometry(m: FormMesh): THREE.BufferGeometry {
+export function meshGeometry(m: FormMesh, T = 0): THREE.BufferGeometry {
   const g = new THREE.BufferGeometry(), n = m.pos.length / 3, col = new Float32Array(n * 3);
-  for (let i = 0; i < n; i++) lookAt(m.nrm[i * 3], m.nrm[i * 3 + 1], m.nrm[i * 3 + 2], m.pos[i * 3 + 2], col, i * 3);
+  for (let i = 0; i < n; i++) lookAt(m.nrm[i * 3], m.nrm[i * 3 + 1], m.nrm[i * 3 + 2], m.pos[i * 3 + 2], col, i * 3, T);
   g.setAttribute('position', new THREE.BufferAttribute(m.pos, 3));
   g.setAttribute('normal', new THREE.BufferAttribute(m.nrm, 3));
   g.setAttribute('color', new THREE.BufferAttribute(col, 3));
@@ -1125,10 +1551,10 @@ function gridFor(s: FormSolve, W: number, H: number, T: number, q: 'fine' | 'sce
 }
 export interface FormBuild { mesh: FormMesh; solve: FormSolve; field: Field; ms: number }
 /** Form → ağ, verilen kapak ölçüsünde (tek çağrı: çöz + kes + ağ). */
-export function buildForm(form: DoorForm, W: number, H: number, T: number, cutters: FormCutter[], q: FormQuality, slow = false): FormBuild {
-  const t0 = performance.now(), solve = solveForm(form, W, H, T, cutters);
+export function buildForm(form: DoorForm, W: number, H: number, T: number, cutters: FormCutter[], q: FormQuality, slow = false, shape: FormShape | null = null): FormBuild {
+  const t0 = performance.now(), solve = solveForm(form, W, H, T, cutters, shape);
   const field = carveField(q === 'fine' || q === 'scene' ? gridFor(solve, W, H, T, q, slow) : newField(W, H, T, cellOf(W, H, q, slow)), solve);
-  const mesh = fieldMesh(field, q === 'fine' ? 0.008 : 0.02);
+  const mesh = fieldMesh(field, q === 'fine' ? 0.008 : 0.02, shape);
   return { mesh, solve, field, ms: performance.now() - t0 };
 }
 /** KÜÇÜK RESİM: alanın üstten ışıklandırılmış görüntüsü (veri adresi). Tarayıcı dışında null. */
@@ -1142,7 +1568,7 @@ export function shadeField(f: Field, px = 132): string | null {
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
     const i = Math.round((x + 0.5) / w * f.nx), j = Math.round((1 - (y + 0.5) / h) * f.ny), z = at(i, j), q = (y * w + x) * 4;
     const sx = -(at(i + 1, j) - at(i - 1, j)) / (2 * f.cx), sy = -(at(i, j + 1) - at(i, j - 1)) / (2 * f.cy), sl = Math.hypot(sx, sy, 1);
-    if (z <= -f.T + 1e-3) { img.data[q] = 120; img.data[q + 1] = 113; img.data[q + 2] = 104; img.data[q + 3] = 255; continue; }   // boydan boya kesim
+    if (z <= -f.T - (f.back ? f.back.z[Math.max(0, Math.min(f.ny, j)) * N + Math.max(0, Math.min(f.nx, i))] : 0) + 1e-3) { img.data[q] = 120; img.data[q + 1] = 113; img.data[q + 2] = 104; img.data[q + 3] = 255; continue; }   // boydan boya kesim
     lookAt(sx / sl, sy / sl, 1 / sl, z, c, 0);
     img.data[q] = Math.min(255, c[0] * 262); img.data[q + 1] = Math.min(255, c[1] * 262); img.data[q + 2] = Math.min(255, c[2] * 262); img.data[q + 3] = 255;
   }
@@ -1166,6 +1592,7 @@ export const FORM_SCOPE_SUB: Record<FormScope, string> = {
 export interface FormEdit {
   form: DoorForm; fresh: boolean; opId: string | null; stage: 'view' | 'draw' | 'knife';
   knife: FormCutter | null; knifeFresh: boolean; planeId: string | null; sim: number | null; playing: boolean; dirty: boolean;
+  /** atölyede kapağın ARKA yüzü öne dönük (arka yüzün işlemi seçilince / çizilirken kendiliğinden; "Turn over" ile elle) */ back?: boolean;
 }
 interface FormsState {
   loaded: boolean; forms: DoorForm[]; cutters: FormCutter[];
@@ -1309,7 +1736,7 @@ export function formTargetOfShape(shapeId: string, st: St = useAppStore.getState
 export const formUseCount = (id: string, shapes: Shape[] = useAppStore.getState().shapes): number => shapes.reduce((n, p) => n + (p.type === 'panel' && p.parameters?.formId === id ? 1 : 0), 0);
 
 // ═════════════════════════════════════════ 8. SAHNEDEKİ KAPAĞIN AĞI ═════════════════════════════════════════
-/* Formlu panel sahnede kendi levhası yerine bu ağla çizilir (Scene.PanelDrawing): ön yüz form, yanlar ön yüzün kenarını izler, arka düz.
+/* Formlu panel sahnede kendi levhası yerine bu ağla çizilir (Scene.PanelDrawing): ön yüz form (arka yüzde işlem varsa arka da), yanlar kenarı izler.
    Panelin motordaki geometrisine DOKUNULMAZ (komşuluk, menteşe / kulp delikleri, ölçüler levhadan okunur). Ağ panelin kendi koordinatındadır.
    Aynı form + aynı ölçü tek kez hesaplanır; hesap sahneyi bekletmez (boşta, sırayla) — hazır olana dek kapak düz görünür. */
 const _base = new Map<string, FormMesh | null>();          // form | ölçü → form çerçevesinde ağ (null: hesaplanıyor)
@@ -1327,73 +1754,282 @@ function pump(): void {
   setTimeout(tick, 0);
 }
 const _panelGeo = new WeakMap<THREE.BufferGeometry, { key: string; geo: THREE.BufferGeometry }>();
-const _fill = new WeakMap<THREE.BufferGeometry, number>();
-/** Ağın hacmi / sınırlayan kutunun hacmi (üçgenlerin orijine göre işaretli dörtyüzlü toplamı). */
-function slabFill(g: THREE.BufferGeometry, boxVol: number): number {
-  let f = _fill.get(g);
-  if (f === undefined) {
-    const p = g.getAttribute('position') as THREE.BufferAttribute | undefined, ix = g.getIndex(), n = ix ? ix.count : p?.count ?? 0;
-    let v = 0;
-    if (p) for (let i = 0; i + 2 < n; i += 3) {
-      const a = ix ? ix.getX(i) : i, b = ix ? ix.getX(i + 1) : i + 1, c = ix ? ix.getX(i + 2) : i + 2;
-      v += p.getX(a) * (p.getY(b) * p.getZ(c) - p.getZ(b) * p.getY(c)) - p.getY(a) * (p.getX(b) * p.getZ(c) - p.getZ(b) * p.getX(c)) + p.getZ(a) * (p.getX(b) * p.getY(c) - p.getY(b) * p.getX(c));
-    }
-    f = boxVol > 1e-6 ? Math.abs(v) / 6 / boxVol : 0;
-    _fill.set(g, f);
-  }
-  return f;
+/** PANELİN FORM ALAN YÜZÜ, form çerçevesine açılmış (Goker, 29 Ara 2026: "kapak şekilli olsa bile … her türlü şekle uyum sağlamalı; panel büküldüyse
+ *  de o şekli sağlamalı; panel radüslü, eğimli dolap kapağı falansa her türlü model uygulanmalı"):
+ *  · DÜZ yüz (eksene hizalı ya da eğik duran levha): P = O + x·u + y·v + z·n — n dışa, v yukarı (yatay panelde arkaya), u = v × n (önden bakınca sağa).
+ *    Yüz dikdörtgen değilse (gövdenin biçimine kesilmiş kapak, çentikli / eğik kenarlı panel) biçimi `shape`tir; form kutusu yüzün dış kutusudur.
+ *  · BÜKÜMLÜ yüz (eğri gövde yüzünün paneli, bombeli kapak): yüz bir doğrultuda (v) düz, ona dik kesitte eğridir → kesit eğrisi yay boyunca AÇILIR:
+ *    x = yay boyu, y = v boyunca. Form açınımda (düz levha gibi) kurulur, ağ eğrinin üstüne geri sarılır: P = C(x) + y·v + z·N(x). */
+interface PanelFace {
+  W: number; H: number; T: number; shape: FormShape | null; /** yüzün yeri (panel taşınınca / dönünce ağ yeniden yerleşir) */ sig: string; na: 0 | 1 | 2;
+  O: number[]; u: number[]; v: number[]; n: number[];
+  /** açınım zinciri: s[k] yay boyu · c nokta (3, y = 0 hizasında) · m dışa birim normal (3) · b: aynı orandaki ARKA yüz noktası (3; yoksa normal
+   *  boyunca T) — kalınlık ön ile arka kesit arasında gerilir: panelin uçları (yan panele dayanan / kapak eksenine paralel kesilmiş) tam oturur */
+  chain: { s: Float64Array; c: Float64Array; m: Float64Array; b: Float64Array | null } | null;
 }
-/** Panelin form ağı; form yoksa / panel form almıyorsa / dikdörtgen değilse / henüz hazır değilse null (levha çizilir). */
+const _faces = new WeakMap<THREE.BufferGeometry, { key: string; face: PanelFace | null }>();
+const r1 = (x: number) => Math.round(x * 10) / 10;
+const snap3 = (a: number[]) => a.map(x => (Math.abs(x) < 1e-6 ? 0 : Math.abs(Math.abs(x) - 1) < 1e-6 ? Math.sign(x) : x));
+function panelFace(panel: Shape, st: St): PanelFace | null {
+  const src = panel.geometry as THREE.BufferGeometry | undefined, bb = src ? localBboxOf(src) : null;
+  if (!src || !bb) return null;
+  const vfId = String(panel.parameters?.virtualFaceId ?? ''), g = st.doorGroups.find(x => !x.bay && x.memberVfIds.includes(vfId)), parent = shapeById(String(panel.parameters?.parentShapeId ?? ''), st.shapes);
+  const mid = [(bb.min.x + bb.max.x) / 2, (bb.min.y + bb.max.y) / 2, (bb.min.z + bb.max.z) / 2], pb = parent ? localBboxOf(parent.geometry) : null, pc = pb ? [(pb.min.x + pb.max.x) / 2, (pb.min.y + pb.max.y) / 2, (pb.min.z + pb.max.z) / 2] : mid;
+  const tp = parseFloat(String(panel.parameters?.panelThickness ?? '')) || 0, vf = panel.parameters?.curved ? st.virtualFaces.find(x => x.id === vfId) : undefined;
+  const key = `${g ? `${g.axis}${g.side}` : ''}|${pc.map(x => x.toFixed(1)).join(',')}|${tp}|${vf ? vf.normal.map(x => x.toFixed(2)).join(',') : ''}`, hit = _faces.get(src);
+  if (hit?.key === key) return hit.face;
+  let face: PanelFace | null = null;
+  try { face = buildPanelFace(src, g ? { axis: g.axis, side: g.side } : null, vf ? vf.normal : null, mid, pc, tp); } catch (e) { console.warn('[YAGO][FORM] panelin yüzü okunamadı:', e); }
+  _faces.set(src, { key, face });
+  return face;
+}
+function buildPanelFace(src: THREE.BufferGeometry, door: { axis: number; side: number } | null, vfN: number[] | null, mid: number[], pc: number[], tp: number): PanelFace | null {
+  const { faces, groups } = getFacesAndGroups(src);
+  if (!groups.length) return null;
+  let amax = 0; for (const gr of groups) if (gr.totalArea > amax) amax = gr.totalArea;
+  const big = groups.filter(gr => gr.totalArea >= amax * 0.35), unit = (gr: { normal: THREE.Vector3 }) => gr.normal.clone().normalize();
+  // DIŞ yön: kapak grubunun yönü · eğri yüz panelinde yüzün normali · öbür panellerde gövdenin ortasından dışarı
+  const out = new THREE.Vector3();
+  if (door) out.setComponent(door.axis, door.side > 0 ? 1 : -1);
+  else if (vfN) out.set(vfN[0], vfN[1], vfN[2]).normalize();
+  else {
+    const n0 = unit(big.reduce((a, b) => (b.totalArea > a.totalArea ? b : a))), ax = Math.abs(n0.x) >= Math.abs(n0.y) && Math.abs(n0.x) >= Math.abs(n0.z) ? 0 : Math.abs(n0.y) >= Math.abs(n0.z) ? 1 : 2;
+    if (Math.abs(n0.getComponent(ax)) > 0.9999) out.setComponent(ax, mid[ax] >= pc[ax] ? 1 : -1);
+    else out.copy(n0).multiplyScalar((mid[0] - pc[0]) * n0.x + (mid[1] - pc[1]) * n0.y + (mid[2] - pc[2]) * n0.z >= 0 ? 1 : -1);
+  }
+  let front = big[0], best = -2;
+  for (const gr of big) { const d = unit(gr).dot(out); if (d > best) { best = d; front = gr; } }
+  const dom = (a: number[]): 0 | 1 | 2 => (Math.abs(a[0]) >= Math.abs(a[1]) && Math.abs(a[0]) >= Math.abs(a[2]) ? 0 : Math.abs(a[1]) >= Math.abs(a[2]) ? 1 : 2);
+  const k3 = (p: THREE.Vector3) => `${Math.round(p.x * 20)},${Math.round(p.y * 20)},${Math.round(p.z * 20)}`;
+  // Düz ön yüz bir eğri yüze TEĞET sürüyorsa (köşesi radüslü kapak: düz + yay) yüz bükümlüdür: eğri yüzden başlanır, düz kısım ona eklenir
+  let seed = front;
+  if (!front.isCurved) {
+    const at = new Map<string, THREE.Vector3>();
+    for (const fi of front.faceIndices) for (const p of faces[fi].vertices) at.set(k3(p), faces[fi].normal);
+    const gc = groups.filter(gr => gr.isCurved && gr.totalArea >= amax * 0.05 && unit(gr).dot(out) > 0.15 && gr.faceIndices.some(fi => faces[fi].vertices.some(p => { const m = at.get(k3(p)); return !!m && m.dot(faces[fi].normal) > 0.94; })))
+      .sort((a, b) => b.totalArea - a.totalArea)[0];
+    if (gc) seed = gc;
+  }
+  if (!seed.isCurved) {
+    const nV = unit(front), n = snap3(nV.toArray());
+    let T = tp, ba = 0;
+    for (const gr of groups) { if (gr === front || gr.isCurved || unit(gr).dot(nV) > -0.99 || gr.totalArea <= ba) continue; ba = gr.totalArea; T = Math.abs(gr.center.clone().sub(front.center).dot(nV)); }
+    const v0 = Math.abs(n[1]) < 0.9 ? [0, 1, 0] : n[1] > 0 ? [0, 0, -1] : [0, 0, 1], dn = v0[0] * n[0] + v0[1] * n[1] + v0[2] * n[2];
+    let v = [v0[0] - n[0] * dn, v0[1] - n[1] * dn, v0[2] - n[2] * dn]; const vl = Math.hypot(v[0], v[1], v[2]); v = snap3(v.map(x => x / vl));
+    const u = snap3([v[1] * n[2] - v[2] * n[1], v[2] * n[0] - v[0] * n[2], v[0] * n[1] - v[1] * n[0]]);
+    const tr: number[] = [];
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const fi of front.faceIndices) for (const p of faces[fi].vertices) { const x = p.x * u[0] + p.y * u[1] + p.z * u[2], y = p.x * v[0] + p.y * v[1] + p.z * v[2]; tr.push(x, y); if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+    for (let i = 0; i < tr.length; i += 2) { tr[i] -= x0; tr[i + 1] -= y0; }
+    const W = r1(x1 - x0), H = r1(y1 - y0), d = front.center.x * n[0] + front.center.y * n[1] + front.center.z * n[2], O = [n[0] * d + u[0] * x0 + v[0] * y0, n[1] * d + u[1] * x0 + v[1] * y0, n[2] * d + u[2] * x0 + v[2] * y0];
+    return { W, H, T: r1(T || 18), shape: shapeOf(tr, W, H), sig: [...O, ...u, ...v].map(x => x.toFixed(2)).join(','), na: dom(n), O, u, v, n, chain: null };
+  }
+  // ── BÜKÜMLÜ YÜZ ──
+  // cetvel yönü: bütün normallere dik doğrultu
+  const n0 = faces[seed.faceIndices[0]].normal, ax = new THREE.Vector3(), c = new THREE.Vector3();
+  for (const fi of seed.faceIndices) { c.crossVectors(n0, faces[fi].normal); if (c.dot(ax) < 0) c.negate(); ax.add(c); }
+  if (ax.lengthSq() < 1e-9) return null;
+  ax.normalize();
+  const ad = dom(ax.toArray());
+  if (Math.abs(ax.y) >= 0.3 ? ax.y < 0 : ax.getComponent(ad) < 0) ax.negate();
+  const w = Math.abs(ax.x) < 0.6 ? new THREE.Vector3(1, 0, 0) : new THREE.Vector3(0, 0, 1), e1 = w.addScaledVector(ax, -w.dot(ax)).normalize(), e2 = new THREE.Vector3().crossVectors(ax, e1);
+  /** Bir yüz grubu + ona teğet süren komşu gruplar (bombenin düz devamı) — hepsi cetvel yönünde düz. */
+  const ruled = (g0: typeof front): Set<number> => {
+    const set = new Set<number>(g0.faceIndices), at = new Map<string, THREE.Vector3>();
+    for (const fi of g0.faceIndices) for (const p of faces[fi].vertices) at.set(k3(p), faces[fi].normal);
+    for (let grew = true, it = 0; grew && it < 8; it++) {
+      grew = false;
+      for (const gr of groups) {
+        if (set.has(gr.faceIndices[0]) || gr.totalArea < amax * 0.004 || Math.abs(unit(gr).dot(ax)) > 0.05) continue;
+        if (!gr.faceIndices.some(fi => faces[fi].vertices.some(p => { const m = at.get(k3(p)); return !!m && m.dot(faces[fi].normal) > 0.94; }))) continue;
+        for (const fi of gr.faceIndices) { set.add(fi); for (const p of faces[fi].vertices) at.set(k3(p), faces[fi].normal); }
+        grew = true;
+      }
+    }
+    return set;
+  };
+  /** Yüzlerin kesit eğrisi: kesit düzlemindeki noktalar (a, b), normalleri, uçtan uca sırası. Kapalı kesitte (boru) null. */
+  const section = (set: Set<number>) => {
+    const idx = new Map<string, number>(), pa: number[] = [], pb: number[] = [], pn: number[] = [], tv: number[] = [], ty: number[] = [];
+    let ymin = Infinity, ymax = -Infinity;
+    for (const fi of set) {
+      const f = faces[fi];
+      for (const p of f.vertices) {
+        const a = p.dot(e1), b = p.dot(e2), y = p.dot(ax), k = `${Math.round(a * 50)},${Math.round(b * 50)}`;
+        let i = idx.get(k);
+        if (i === undefined) { i = pa.length; idx.set(k, i); pa.push(a); pb.push(b); pn.push(0, 0, 0); }
+        pn[i * 3] += f.normal.x * f.area; pn[i * 3 + 1] += f.normal.y * f.area; pn[i * 3 + 2] += f.normal.z * f.area;
+        tv.push(i); ty.push(y); if (y < ymin) ymin = y; if (y > ymax) ymax = y;
+      }
+    }
+    const np = pa.length; if (np < 2 || np > 4000) return null;
+    const d2 = (i: number, j: number) => (pa[i] - pa[j]) * (pa[i] - pa[j]) + (pb[i] - pb[j]) * (pb[i] - pb[j]);
+    // herhangi bir noktadan başlanır, zincir İKİ UCUNDAN büyür: kullanılmamış noktalardan iki uçtan birine en yakın olan o uca eklenir (aralıklar
+    // düzensiz de olsa — üst ve alt kenarın noktaları ayrı bölünmüştür — sıra bozulmaz)
+    const used = new Uint8Array(np), left: number[] = [], right: number[] = [0]; used[0] = 1;
+    for (let k = 1; k < np; k++) {
+      const h = left.length ? left[left.length - 1] : right[0], t = right[right.length - 1];
+      let bj = -1, bd = Infinity, atHead = false;
+      for (let j = 0; j < np; j++) { if (used[j]) continue; const dh = d2(h, j), dt = d2(t, j); if (dh < bd) { bd = dh; bj = j; atHead = true; } if (dt < bd) { bd = dt; bj = j; atHead = false; } }
+      used[bj] = 1; if (atHead) left.push(bj); else right.push(bj);
+    }
+    const order = [...left.reverse(), ...right];
+    let total = 0, longest = 0;
+    for (let k = 1; k < np; k++) { const st = Math.sqrt(d2(order[k], order[k - 1])); total += st; if (st > longest) longest = st; }
+    if (!(total > 1) || (np > 3 && longest > total * 0.6)) return null;
+    if (np > 8 && Math.sqrt(d2(order[0], order[np - 1])) < 2.5 * total / (np - 1)) return null;   // uçlar bitişik: kapalı kesit (boru) — açınıma oturmaz
+    return { pa, pb, pn, tv, ty, ymin, ymax, order, total, d2 };
+  };
+  const S = section(ruled(seed)); if (!S) return null;
+  const { pa, pb, pn, order } = S, np = pa.length;
+  const P3 = (a: number, b: number) => new THREE.Vector3().addScaledVector(e1, a).addScaledVector(e2, b), N3 = (i: number) => new THREE.Vector3(pn[i * 3], pn[i * 3 + 1], pn[i * 3 + 2]).normalize();
+  // yön: u = v × n (önden bakınca sağa)
+  if (P3(pa[order[1]] - pa[order[0]], pb[order[1]] - pb[order[0]]).dot(new THREE.Vector3().crossVectors(ax, N3(order[0]))) < 0) order.reverse();
+  const sAll = new Float64Array(np), pos = new Int32Array(np);
+  order.forEach((i, k) => { sAll[k] = k ? sAll[k - 1] + Math.sqrt(S.d2(i, order[k - 1])) : 0; pos[i] = k; });
+  const tr: number[] = [];
+  for (let i = 0; i < S.tv.length; i++) tr.push(sAll[pos[S.tv[i]]], S.ty[i] - S.ymin);
+  // zincir sadeleşir (kiriş sapması ≤ 0,15 mm): ağ her zincir parçasında dilimlenir — gereğinden sık zincir üçgen sayısını katlar
+  const keep = new Uint8Array(np), stack = [0, np - 1]; keep[0] = 1; keep[np - 1] = 1;
+  while (stack.length) {
+    const e = stack.pop()!, b0 = stack.pop()!; if (e - b0 < 2) continue;
+    const ia = order[b0], ib = order[e], ex = pa[ib] - pa[ia], ey = pb[ib] - pb[ia], el = Math.hypot(ex, ey) || 1;
+    let worst = 0.15, at = -1;
+    for (let k = b0 + 1; k < e; k++) { const i = order[k], d = Math.abs((pa[i] - pa[ia]) * ey - (pb[i] - pb[ia]) * ex) / el; if (d > worst) { worst = d; at = k; } }
+    if (at >= 0) { keep[at] = 1; stack.push(b0, at, at, e); }
+  }
+  const ks: number[] = []; for (let k = 0; k < np; k++) if (keep[k]) ks.push(k);
+  const nk = ks.length, s = new Float64Array(nk), cc = new Float64Array(nk * 3), mm = new Float64Array(nk * 3), total = sAll[np - 1];
+  ks.forEach((k, q) => {
+    const i = order[k], p = P3(pa[i], pb[i]).addScaledVector(ax, S.ymin), m = N3(i);
+    s[q] = sAll[k]; cc[q * 3] = p.x; cc[q * 3 + 1] = p.y; cc[q * 3 + 2] = p.z; mm[q * 3] = m.x; mm[q * 3 + 1] = m.y; mm[q * 3 + 2] = m.z;
+  });
+  // ARKA KESİT: en çok içe bakan büyük yüz grubu (+ teğet komşuları); zincirin her noktasına aynı orandaki arka nokta
+  let bb: Float64Array | null = null, back = seed, worstD = 2;
+  for (const gr of groups) { const d = unit(gr).dot(out); if (gr !== seed && gr.isCurved && gr.totalArea >= seed.totalArea * 0.4 && d < worstD) { worstD = d; back = gr; } }
+  const Bs = back !== seed && worstD < -0.15 ? section(ruled(back)) : null;
+  if (Bs) {
+    const bo = Bs.order, f0 = order[0];
+    if ((Bs.pa[bo[0]] - pa[f0]) ** 2 + (Bs.pb[bo[0]] - pb[f0]) ** 2 > (Bs.pa[bo[bo.length - 1]] - pa[f0]) ** 2 + (Bs.pb[bo[bo.length - 1]] - pb[f0]) ** 2) bo.reverse();
+    const bl = new Float64Array(bo.length); for (let k = 1; k < bo.length; k++) bl[k] = bl[k - 1] + Math.sqrt(Bs.d2(bo[k], bo[k - 1]));
+    bb = new Float64Array(nk * 3);
+    for (let q = 0, k = 0; q < nk; q++) {
+      const want = s[q] / total * Bs.total;
+      while (k + 2 < bo.length && bl[k + 1] < want) k++;
+      const t = bl[k + 1] > bl[k] ? Math.max(0, Math.min(1, (want - bl[k]) / (bl[k + 1] - bl[k]))) : 0, i0 = bo[k], i1 = bo[k + 1];
+      const p = P3(Bs.pa[i0] + (Bs.pa[i1] - Bs.pa[i0]) * t, Bs.pb[i0] + (Bs.pb[i1] - Bs.pb[i0]) * t).addScaledVector(ax, S.ymin);
+      bb[q * 3] = p.x; bb[q * 3 + 1] = p.y; bb[q * 3 + 2] = p.z;
+    }
+  }
+  const W = r1(total), H = r1(S.ymax - S.ymin);
+  let h = 2166136261;
+  for (let i = 0; i < cc.length; i++) { h ^= Math.round(cc[i] * 20) & 0xffff; h = Math.imul(h, 16777619); h ^= Math.round(mm[i] * 500) & 0xffff; h = Math.imul(h, 16777619); if (bb) { h ^= Math.round(bb[i] * 20) & 0xffff; h = Math.imul(h, 16777619); } }
+  return { W, H, T: r1(tp || 18), shape: shapeOf(tr, W, H), sig: `c${nk}.${(h >>> 0).toString(36)}.${ax.toArray().map(x => x.toFixed(3)).join(',')}`, na: dom(out.toArray()), O: [0, 0, 0], u: [0, 0, 0], v: ax.toArray(), n: out.toArray(), chain: { s, c: cc, m: mm, b: bb } };
+}
+/** Çokgeni (köşe başına 6 sayı: x,y,z,nx,ny,nz) x ≥ c (keep > 0) ya da x ≤ c (keep < 0) yarı düzlemine kırpar. Döner: köşe sayısı. */
+function clipX(A: Float64Array, n: number, B: Float64Array, c: number, keep: number): number {
+  let k = 0, pd = (A[(n - 1) * 6] - c) * keep;
+  for (let i = 0; i < n && k < 22; i++) {
+    const o = i * 6, d = (A[o] - c) * keep, po = ((i + n - 1) % n) * 6;
+    if ((d >= 0) !== (pd >= 0)) { const w = pd / (pd - d); for (let q = 0; q < 6; q++) B[k * 6 + q] = A[po + q] + (A[o + q] - A[po + q]) * w; B[k * 6] = c; k++; }
+    if (d >= 0) { for (let q = 0; q < 6; q++) B[k * 6 + q] = A[o + q]; k++; }
+    pd = d;
+  }
+  return k;
+}
+/** Üçgenleri x = cuts[k] doğrularında dilimler (bükümlü yüz: her dilim açınım zincirinin bir parçasına sarılır). */
+function sliceX(pos: Float32Array, nrm: Float32Array, cuts: Float64Array): { pos: Float32Array; nrm: Float32Array } {
+  const out: Soup = { p: new Float32Array(pos.length * 2 + 1024), n: new Float32Array(pos.length * 2 + 1024), o: 0 }, nc = cuts.length;
+  for (let t = 0; t < pos.length; t += 9) {
+    const xa = Math.min(pos[t], pos[t + 3], pos[t + 6]), xb = Math.max(pos[t], pos[t + 3], pos[t + 6]);
+    let k0 = 0, hi = nc; while (k0 < hi) { const m = (k0 + hi) >> 1; if (cuts[m] <= xa + 1e-6) k0 = m + 1; else hi = m; }   // xa'dan büyük ilk kesim
+    let k1 = k0; while (k1 < nc && cuts[k1] < xb - 1e-6) k1++;                                                              // [k0, k1): üçgenin içinden geçen kesimler
+    if (k1 === k0) { soupRoom(out, 9); for (let q = 0; q < 9; q++) { out.p[out.o + q] = pos[t + q]; out.n[out.o + q] = nrm[t + q]; } out.o += 9; continue; }
+    for (let j = k0 - 1; j < k1; j++) {
+      let A = _ca, B = _cb, n = 3;
+      for (let k = 0; k < 3; k++) for (let q = 0; q < 3; q++) { A[k * 6 + q] = pos[t + k * 3 + q]; A[k * 6 + 3 + q] = nrm[t + k * 3 + q]; }
+      if (j >= k0) { n = clipX(A, n, B, cuts[j], 1); const sw = A; A = B; B = sw; }
+      if (n && j + 1 < k1) { n = clipX(A, n, B, cuts[j + 1], -1); const sw = A; A = B; B = sw; }
+      if (n < 3) continue;
+      soupRoom(out, (n - 2) * 9);
+      for (let i = 1; i + 1 < n; i++) {
+        for (let cq = 0; cq < 3; cq++) { const v = (cq === 0 ? 0 : cq === 1 ? i : i + 1) * 6; for (let q = 0; q < 3; q++) { out.p[out.o + cq * 3 + q] = A[v + q]; out.n[out.o + cq * 3 + q] = A[v + 3 + q]; } }
+        out.o += 9;
+      }
+    }
+  }
+  return { pos: out.p.slice(0, out.o), nrm: out.n.slice(0, out.o) };
+}
+function sliceLinesX(lines: Float32Array, cuts: Float64Array): Float32Array {
+  const out: number[] = [];
+  for (let i = 0; i < lines.length; i += 6) {
+    const x0 = lines[i], x1 = lines[i + 3], ts = [0, 1];
+    if (Math.abs(x1 - x0) > 1e-6) for (let k = 0; k < cuts.length; k++) { const t = (cuts[k] - x0) / (x1 - x0); if (t > 1e-6 && t < 1 - 1e-6) ts.push(t); }
+    ts.sort((a, b) => a - b);
+    for (let k = 0; k + 1 < ts.length; k++) for (const t of [ts[k], ts[k + 1]]) out.push(x0 + (x1 - x0) * t, lines[i + 1] + (lines[i + 4] - lines[i + 1]) * t, lines[i + 2] + (lines[i + 5] - lines[i + 2]) * t);
+  }
+  return new Float32Array(out);
+}
+/** Panelin form ağı; form yoksa / panel form almıyorsa / yüzü okunamıyorsa / henüz hazır değilse null (levha çizilir). */
 export function panelFormGeometry(panel: Shape, st: St = useAppStore.getState()): THREE.BufferGeometry | null {
   const F = fget(), form = formById(panelFormId(panel), F), src = panel.geometry as THREE.BufferGeometry | undefined;
   if (!form || !form.ops.length || !src || !takesForm(panel, st)) return null;
-  const bb = localBboxOf(src); if (!bb) return null;
-  const size = [bb.max.x - bb.min.x, bb.max.y - bb.min.y, bb.max.z - bb.min.z], na = size[0] <= size[1] && size[0] <= size[2] ? 0 : size[1] <= size[2] ? 1 : 2;
-  const { u: ua, v: va } = planeAxes(na as 0 | 1 | 2), W = Math.round(size[ua] * 10) / 10, H = Math.round(size[va] * 10) / 10, T = Math.round(size[na] * 10) / 10;
+  const bb = localBboxOf(src), face = panelFace(panel, st); if (!bb || !face) return null;
+  const { W, H, T, na } = face, { u: ua, v: va } = planeAxes(na);
   if (W < 30 || H < 30 || T < 3 || T > 80) return null;
-  // Biçim verilmiş (dikdörtgen olmayan / eğik duran) panel: levhanın hacmi kutusunu doldurmuyorsa form uygulanmaz (delikler birkaç yüzde eksiltir).
-  if (slabFill(src, size[0] * size[1] * size[2]) < 0.9) return null;
   const used = [...new Set(form.ops.map(o => o.cutterId))].map(id => F.cutters.find(c => c.id === id)).filter((c): c is FormCutter => !!c);
-  const key = `${form.id}|${form.updatedAt}|${used.map(c => `${c.id}:${c.updatedAt}`).join(',')}|${W}|${H}|${T}`;
-  // DIŞ yön: kapak grubunun yönü; öbür panellerde gövdenin ortasından dışarı.
-  const vfId = String(panel.parameters?.virtualFaceId ?? ''), g = st.doorGroups.find(x => !x.bay && x.memberVfIds.includes(vfId)), parent = shapeById(String(panel.parameters?.parentShapeId ?? ''), st.shapes);
-  const mid = [(bb.min.x + bb.max.x) / 2, (bb.min.y + bb.max.y) / 2, (bb.min.z + bb.max.z) / 2], pb = parent ? localBboxOf(parent.geometry) : null, pc = pb ? [(pb.min.x + pb.max.x) / 2, (pb.min.y + pb.max.y) / 2, (pb.min.z + pb.max.z) / 2] : mid;
-  const ns = g && g.axis === na ? (g.side > 0 ? 1 : -1) : mid[na] >= pc[na] ? 1 : -1;
-  // ekranda SAĞA (us) ve YUKARI (vs): kapak kartının / kulpların sözleşmesi (HingeService.solveHandles)
-  const L = (na === 2 && ns < 0) || (na === 0 && ns > 0) ? 1 : -1, us = -L, vs = na === 1 && ns > 0 ? -1 : 1, pkey = `${key}|${na}${ns}${us}${vs}|${bb.min.x},${bb.min.y},${bb.min.z}`;
+  const key = `${form.id}|${form.updatedAt}|${used.map(c => `${c.id}:${c.updatedAt}`).join(',')}|${W}|${H}|${T}|${face.shape?.key ?? ''}`;
+  const pkey = `${key}|${face.sig}|${panel.parameters?.arrowRotated ? 1 : 0}`;
   const hit = _panelGeo.get(src);
   if (hit?.key === pkey) return hit.geo;
   const base = _base.get(key);
   if (base === undefined) {
     _base.set(key, null);
     if (_base.size > 160) for (const k of [..._base.keys()].slice(0, 40)) _base.delete(k);
-    const cutters = F.cutters, slow = slowDevice();
-    _queue.push({ key, run: () => buildForm(form, W, H, T, cutters, 'scene', slow).mesh });
+    const cutters = F.cutters, slow = slowDevice(), shape = face.shape;
+    _queue.push({ key, run: () => buildForm(form, W, H, T, cutters, 'scene', slow, shape).mesh });
     pump();
     return hit?.geo ?? null;   // ölçü değişirken eski ağ bir an daha durur
   }
   if (!base) return hit?.geo ?? null;
-  // form çerçevesi → panel koordinatı: P = O + x·us·e_ua + y·vs·e_va + z·ns·e_na
-  const lo = [bb.min.x, bb.min.y, bb.min.z], hi = [bb.max.x, bb.max.y, bb.max.z], O = [0, 0, 0];
-  O[ua] = us > 0 ? lo[ua] : hi[ua]; O[va] = vs > 0 ? lo[va] : hi[va]; O[na] = ns > 0 ? hi[na] : lo[na];
-  const n = base.pos.length / 3, P = new Float32Array(n * 3), Nn = new Float32Array(n * 3), uv = new Float32Array(n * 2), col = new Float32Array(n * 3).fill(1), relief = new Float32Array(n * 4);
-  // el yönü: (us·e_ua) × (vs·e_va) = ±ns·e_na → eksi ise üçgenler ters çevrilir
-  const eu = [0, 0, 0], ev = [0, 0, 0]; eu[ua] = us; ev[va] = vs;
-  const cz = [eu[1] * ev[2] - eu[2] * ev[1], eu[2] * ev[0] - eu[0] * ev[2], eu[0] * ev[1] - eu[1] * ev[0]], swap = cz[na] * ns < 0;
+  // bükümlü yüz: üçgenler açınım zincirinin kırıklarında dilimlenir (her dilim zincirin bir parçasına sarılır)
+  const ch = face.chain, sl = ch ? sliceX(base.pos, base.nrm, ch.s) : base, bpos = sl.pos, bnrm = sl.nrm;
+  const lo = [bb.min.x, bb.min.y, bb.min.z], { O, u, v, n: nf } = face;
+  const n = bpos.length / 3, P = new Float32Array(n * 3), Nn = new Float32Array(n * 3), uv = new Float32Array(n * 2), col = new Float32Array(n * 3).fill(1), relief = new Float32Array(n * 4);
   const grain = panel.parameters?.arrowRotated ? Math.max(ua, va) : Math.min(ua, va), other = grain === ua ? va : ua;   // desen ekseni (MaterialService.ensurePanelUV ile aynı kural)
+  const p = [0, 0, 0], q = [0, 0, 0];
+  /** form çerçevesindeki nokta / yön → panel koordinatı (bükümlü yüzde `k`: zincir parçası) */
+  let cK = 0;
+  const place = (x: number, y: number, z: number, dx: number, dy: number, dz: number, dir: boolean) => {
+    if (!ch) {
+      if (dir) { q[0] = dx * u[0] + dy * v[0] + dz * nf[0]; q[1] = dx * u[1] + dy * v[1] + dz * nf[1]; q[2] = dx * u[2] + dy * v[2] + dz * nf[2]; }
+      p[0] = O[0] + x * u[0] + y * v[0] + z * nf[0]; p[1] = O[1] + x * u[1] + y * v[1] + z * nf[1]; p[2] = O[2] + x * u[2] + y * v[2] + z * nf[2];
+      return;
+    }
+    const k = cK, s0 = ch.s[k], s1 = ch.s[k + 1], t = s1 > s0 ? Math.max(0, Math.min(1, (x - s0) / (s1 - s0))) : 0, a = k * 3, b = a + 3, C = ch.c, Mn = ch.m;
+    let mx = Mn[a] + (Mn[b] - Mn[a]) * t, my = Mn[a + 1] + (Mn[b + 1] - Mn[a + 1]) * t, mz = Mn[a + 2] + (Mn[b + 2] - Mn[a + 2]) * t; const ml = Math.hypot(mx, my, mz) || 1; mx /= ml; my /= ml; mz /= ml;
+    p[0] = C[a] + (C[b] - C[a]) * t + y * v[0]; p[1] = C[a + 1] + (C[b + 1] - C[a + 1]) * t + y * v[1]; p[2] = C[a + 2] + (C[b + 2] - C[a + 2]) * t + y * v[2];
+    const Bk = ch.b;
+    if (Bk) { const w = -z / T; p[0] += (Bk[a] + (Bk[b] - Bk[a]) * t + y * v[0] - p[0]) * w; p[1] += (Bk[a + 1] + (Bk[b + 1] - Bk[a + 1]) * t + y * v[1] - p[1]) * w; p[2] += (Bk[a + 2] + (Bk[b + 2] - Bk[a + 2]) * t + y * v[2] - p[2]) * w; }
+    else { p[0] += z * mx; p[1] += z * my; p[2] += z * mz; }
+    if (dir) { const tx = v[1] * mz - v[2] * my, ty = v[2] * mx - v[0] * mz, tz = v[0] * my - v[1] * mx; q[0] = dx * tx + dy * v[0] + dz * mx; q[1] = dx * ty + dy * v[1] + dz * my; q[2] = dx * tz + dy * v[2] + dz * mz; }
+  };
+  const segOf = (x: number) => { if (!ch) return 0; let a = 0, b = ch.s.length - 2; while (a < b) { const m = (a + b + 1) >> 1; if (ch.s[m] <= x) a = m; else b = m - 1; } return a; };
   for (let i = 0; i < n; i++) {
-    const s = swap ? i - (i % 3) + [0, 2, 1][i % 3] : i, x = base.pos[s * 3], y = base.pos[s * 3 + 1], z = base.pos[s * 3 + 2], p = [0, 0, 0], q = [0, 0, 0];
-    p[ua] = O[ua] + x * us; p[va] = O[va] + y * vs; p[na] = O[na] + z * ns;
-    q[ua] = base.nrm[s * 3] * us; q[va] = base.nrm[s * 3 + 1] * vs; q[na] = base.nrm[s * 3 + 2] * ns;
+    if (ch && i % 3 === 0) cK = segOf((bpos[i * 3] + bpos[i * 3 + 3] + bpos[i * 3 + 6]) / 3);
+    const x = bpos[i * 3], y = bpos[i * 3 + 1], z = bpos[i * 3 + 2];
+    place(x, y, z, bnrm[i * 3], bnrm[i * 3 + 1], bnrm[i * 3 + 2], true);
     P[i * 3] = p[0]; P[i * 3 + 1] = p[1]; P[i * 3 + 2] = p[2]; Nn[i * 3] = q[0]; Nn[i * 3 + 1] = q[1]; Nn[i * 3 + 2] = q[2];
     const a0 = Math.abs(q[0]), a1 = Math.abs(q[1]), a2 = Math.abs(q[2]), dom = a0 >= a1 && a0 >= a2 ? 0 : a1 >= a2 ? 1 : 2, r = [p[0] - lo[0], p[1] - lo[1], p[2] - lo[2]];
-    if (dom === na) { uv[i * 2] = r[grain]; uv[i * 2 + 1] = r[other]; } else if (dom === other) { uv[i * 2] = r[grain]; uv[i * 2 + 1] = r[na]; } else { uv[i * 2] = r[other]; uv[i * 2 + 1] = r[na]; }
+    if (ch) { uv[i * 2] = grain === Math.min(ua, va) ? x : y; uv[i * 2 + 1] = grain === Math.min(ua, va) ? (Math.abs(bnrm[i * 3 + 2]) > 0.5 ? y : z) : Math.abs(bnrm[i * 3 + 2]) > 0.5 ? x : z; }   // bükümlü yüz: desen açınımda akar
+    else if (dom === na) { uv[i * 2] = r[grain]; uv[i * 2 + 1] = r[other]; } else if (dom === other) { uv[i * 2] = r[grain]; uv[i * 2 + 1] = r[na]; } else { uv[i * 2] = r[other]; uv[i * 2 + 1] = r[na]; }
     // KABARTMA: ön yüzün eğimli yerleri koyulaşır (eğim arttıkça), kapağın kendi çerçevesinde sol üstten gelen ışığa sırtını dönenler daha çok, ışığa
     // bakanlar açılır; oyuk tabanı hafif koyudur. Sonuç tek değerdir: artı = saydam siyah, eksi = saydam beyaz (koyu renkli kapakta parlak kenar).
-    const fz = base.nrm[s * 3 + 2];
-    if (fz > 0.3) {
-      const d = Math.max(0, base.nrm[s * 3] * LOOK.light[0] + base.nrm[s * 3 + 1] * LOOK.light[1] + fz * LOOK.light[2]) - LOOK.light[2];
-      const net = (1 - fz) * 0.55 + (z < -0.02 ? Math.min(0.09, -z / 80) : 0) - d * (d > 0 ? 0.55 : 0.5);
+    // Arka yüzün işlemleri de aynı kuralla (arkadan bakınca sol üstten ışık): derinlik arka yüzden ölçülür.
+    const fzr = bnrm[i * 3 + 2], back = fzr < -0.3 && z > -T + 0.02, fz = back ? -fzr : fzr;
+    if (fz > 0.3 && (back || fzr > 0)) {
+      const d = Math.max(0, (back ? -bnrm[i * 3] : bnrm[i * 3]) * LOOK.light[0] + bnrm[i * 3 + 1] * LOOK.light[1] + fz * LOOK.light[2]) - LOOK.light[2], dep = back ? z + T : -z;
+      const net = (1 - fz) * 0.55 + (dep > 0.02 ? Math.min(0.09, dep / 80) : 0) - d * (d > 0 ? 0.55 : 0.5);
       if (net < 0) { relief[i * 4] = relief[i * 4 + 1] = relief[i * 4 + 2] = 1; relief[i * 4 + 3] = Math.min(0.45, -net); } else relief[i * 4 + 3] = Math.min(0.42, net);
     }
   }
@@ -1407,8 +2043,11 @@ export function panelFormGeometry(panel: Shape, st: St = useAppStore.getState())
   shade.boundingBox = geo.boundingBox; shade.boundingSphere = geo.boundingSphere;
   geo.userData.relief = shade;
   // Detay çizgileri (kırıklar, duvar kenarları): aynı dönüşümle panelin koordinatına.
-  const BL = base.lines, LP = new Float32Array(BL.length), p3 = [0, 0, 0];
-  for (let i = 0; i < BL.length; i += 3) { p3[ua] = O[ua] + BL[i] * us; p3[va] = O[va] + BL[i + 1] * vs; p3[na] = O[na] + BL[i + 2] * ns; LP[i] = p3[0]; LP[i + 1] = p3[1]; LP[i + 2] = p3[2]; }
+  const BL = ch ? sliceLinesX(base.lines, ch.s) : base.lines, LP = new Float32Array(BL.length);
+  for (let i = 0; i < BL.length; i += 3) {
+    if (ch && i % 6 === 0) cK = segOf((BL[i] + BL[i + 3]) / 2);
+    place(BL[i], BL[i + 1], BL[i + 2], 0, 0, 0, false); LP[i] = p[0]; LP[i + 1] = p[1]; LP[i + 2] = p[2];
+  }
   geo.userData.lines = lineGeometry(LP);
   (hit?.geo.userData.relief as THREE.BufferGeometry | undefined)?.dispose();
   (hit?.geo.userData.lines as THREE.BufferGeometry | undefined)?.dispose();

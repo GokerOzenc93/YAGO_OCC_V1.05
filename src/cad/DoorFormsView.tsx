@@ -11,7 +11,7 @@ import * as THREE from 'three';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useThree } from '@react-three/fiber';
 import { Line } from '@react-three/drei/core/Line';
-import { Check, ChevronDown, ChevronUp, Copy, MousePointerClick, Pause, Pencil, Play, Plus, SkipBack, Trash2, X } from 'lucide-react';
+import { Check, ChevronDown, ChevronUp, Copy, MousePointerClick, Pause, Pencil, Play, Plus, Repeat2, SkipBack, Trash2, X } from 'lucide-react';
 import { type SketchFeature, CHROME_H, FRM_W, PANEL_SLIDE, ViewMode, inFocus, kickFrames, playPanelEntrance, sceneSwap, slowDevice, useAppStore, useChrome, useLeftInset } from './store';
 import { type Entity, type Shape2, GROUND_PLANE, activatePlane, cancelCommand, closestOn, evalExpr, loadEntities, prefsOf, setFrmOpen, setPanelOpen, setPlaneFrame, stripEnt, takeEntities, tessellate, useDraft } from './Draft';
 import { genId, placeSketchShapes } from './Geometry';
@@ -174,16 +174,34 @@ useDraft.subscribe((s, p) => {
 export function beginDraw(opId: string): void {
   const e = fget().edit; if (!e || live) return;
   const op = e.form.ops.find(o => o.id === opId); if (!op) return;
-  patchEdit({ opId });
+  patchEdit({ opId, back: op.face === 'back' });
   openPlane('op', e.form.w, e.form.h, formVars(e.form, e.form.w, e.form.h, e.form.t), opSketch(e.form.ops, op), 'Door', { ops: e.form.ops, params: e.form.params, opId });
   status('Draw where the knife goes — every line is cut as you draw it. Click a line to give it a size or its own cut.', 'Draw');
 }
+/** YÜZ (Goker, 29 Ara 2026: "ön tarafına bir model, arka tarafına başka bir model yapabileyim"): çizim kapağın hangi yüzündeyse o çizimin bütün
+ *  kesimleri oradadır. Arka yüz seçilince atölyede kapak döner: çizim kapağa arkadan bakarak çizilir. */
+function setFace(opId: string, back: boolean): void {
+  if (live) syncPlane();
+  const e = fget().edit, op = e?.form.ops.find(o => o.id === opId); if (!e || !op) return;
+  const ids = new Set(sameDrawing(e.form.ops, op).map(o => o.id));
+  patchForm({ ops: e.form.ops.map(o => { if (!ids.has(o.id)) return o; const n = { ...o }; if (back) n.face = 'back'; else delete n.face; return n; }) });
+  patchEdit({ back });
+}
+const FacePick: React.FC<{ op: FormOp }> = ({ op }) => (
+  <div>
+    <div className="fm-cap">Face</div>
+    <div className="fm-two" role="radiogroup" aria-label="Which face of the door this cut is on">
+      <button type="button" role="radio" aria-checked={op.face !== 'back'} className={`fm-opt${op.face !== 'back' ? ' on' : ''}`} data-form-face="front" title="The front of the door" onClick={() => setFace(op.id, false)}>Front</button>
+      <button type="button" role="radio" aria-checked={op.face === 'back'} className={`fm-opt${op.face === 'back' ? ' on' : ''}`} data-form-face="back" title="The back of the door — drawn looking at the door from behind; the depth is measured from the back" onClick={() => setFace(op.id, true)}>Back</button>
+    </div>
+  </div>
+);
 /** Aynı çizgilere bir kesim daha (kendi bıçağı ve derinliğiyle). Çizerken çizgi seçiliyse yalnız onlarda, değilse eldeki kesimin çizgilerinde başlar. */
 function addCutHere(opId: string, lines?: string[]): void {
   syncPlane();
   const e = fget().edit, op = e?.form.ops.find(o => o.id === opId); if (!e || !op) return;
   const c = newOp(op.cutterId, 'center'), on = lines?.length ? lines : op.lines;
-  patchForm({ ops: addToDrawing(e.form.ops, op, { ...c, depth: op.depth, ...(on ? { lines: [...on] } : {}) }) });
+  patchForm({ ops: addToDrawing(e.form.ops, op, { ...c, depth: op.depth, ...(on ? { lines: [...on] } : {}), ...(op.face ? { face: op.face } : {}) }) });
   patchEdit({ opId: c.id });
 }
 /** Kesimi siler; çizerken elde aynı çizimin başka bir kesimi kalır. */
@@ -331,7 +349,7 @@ const CutSection: React.FC<{ cutter: FormCutter | undefined; depth: number | nul
         <path d={`M${half - 5 * px} 0V${Math.min(t, d)}`} stroke="#78716c" strokeWidth={0.9 * px} />
         <path d={`M${half - 7.5 * px} 0h${5 * px}M${half - 7.5 * px} ${Math.min(t, d)}h${5 * px}`} stroke="#78716c" strokeWidth={0.9 * px} />
         <text x={half - 9 * px} y={Math.min(t, d) / 2 + fs * 0.35} textAnchor="end" fontSize={fs} fontFamily="'SF Mono','Fira Code',monospace" fontWeight="600" fill="#57534e">{fmt(d)}</text>
-        <text x={0} y={-up + H - 2.6 * px} textAnchor="middle" fontSize={fs} fontFamily="'SF Mono','Fira Code',monospace" fontWeight="600" fill="#8a8279">{pocket ? 'cleared inside the line' : `${fmt(2 * rs)} wide`}</text>
+        <text x={0} y={-up + H - 2.6 * px} textAnchor="middle" fontSize={fs} fontFamily="'SF Mono','Fira Code',monospace" fontWeight="600" fill="#8a8279">{pocket ? 'cleared inside the line' : `${fmt(2 * rs)} wide`}{depth >= t - 1e-6 ? ' · through' : ''}</text>
       </svg>
     </div>
   );
@@ -400,6 +418,7 @@ const SHOP_CSS = `
   .fm-job.on{background:#fff;box-shadow:0 0 0 1.6px #ef8f50}
   .fm-job.on .fm-op-num{background:#ea580c;color:#fff}
   .fm-job.hit .fm-op-num{box-shadow:0 0 0 2px #fff,0 0 0 3.5px #1d4ed8}
+  .fm-back{margin-left:6px;padding:1px 5px;border-radius:5px;background:#e7e0d5;font:600 9px ${UI_FONT};letter-spacing:.04em;text-transform:uppercase;color:#78716c}
   .fm-job-l{flex-shrink:0;font:500 10px ${UI_FONT};color:#9c9590}
   .fm-two{display:grid;grid-template-columns:1fr 1fr;gap:4px}
   .fm-two .fm-opt{height:32px;font-size:11px}
@@ -542,6 +561,7 @@ const DrawHost: React.FC<{ tip: TipFn }> = () => {
           <button type="button" className="fm-big calm" style={{ flex: '0 0 76px' }} onClick={() => finishDraw(false)} title="Put the drawing, its cuts and the numbers back as they were">Cancel</button>
         </div>
         <JobList form={form} op={op} cutters={cutters} vars={vars} errors={info.errors} />
+        <FacePick op={op} />
         <div><div className="fm-cap">Knife</div><KnifePick value={op.cutterId} onPick={id => patchOp(op.id, { cutterId: id })} /></div>
         <CutSection cutter={cutter} depth={evalExpr(op.depth, vars)} t={form.t} mode={op.mode} />
         <div><div className="fm-cap">How</div><ModePick value={op.mode} onPick={m => patchOp(op.id, { mode: m })} /></div>
@@ -653,8 +673,10 @@ const ShopPanel: React.FC<{ edit: FormEdit }> = ({ edit }) => {
           <div className="fm-row">
             <Cell label="W" value={fmt(form.w)} unit="mm" data="w" title="Width of the sample door — try other sizes: the form follows" onCommit={v => { patchForm({ w: mm(v, form.w, 60, 3000) }); lookAtResult(); }} />
             <Cell label="H" value={fmt(form.h)} unit="mm" data="h" title="Height of the sample door" onCommit={v => { patchForm({ h: mm(v, form.h, 60, 3000) }); lookAtResult(); }} />
-            <Cell label="T" value={fmt(form.t)} unit="mm" data="t" title="Thickness of the sample door" onCommit={v => patchForm({ t: mm(v, form.t, 6, 60) })} />
+            <Cell label="T" value={fmt(form.t)} unit="mm" data="t" title="Thickness of the door — a cut as deep as this (or deeper) goes through: the door is open there" onCommit={v => patchForm({ t: mm(v, form.t, 3, 80) })} />
           </div>
+          <button type="button" className="dp-ghost" style={{ height: 28, marginTop: 6, width: '100%', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 6 }} data-form-turn="" aria-pressed={!!edit.back}
+            title="Turn the door over to look at its other face" onClick={() => patchEdit({ back: !edit.back })}><Repeat2 size={13} />{edit.back ? 'Showing the back — turn to the front' : 'Turn over (show the back)'}</button>
         </Section>
         <Section title="Cuts" count={form.ops.length || undefined}>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }} data-form-ops="">
@@ -664,10 +686,10 @@ const ShopPanel: React.FC<{ edit: FormEdit }> = ({ edit }) => {
               const on = op.id === edit.opId, err = info.errors[op.id], cutter = cutters.find(c => c.id === op.cutterId);
               return (
                 <div key={op.id} className={`fm-op${on ? ' on' : ''}${err ? ' bad' : ''}`} data-form-op={op.id}>
-                  <button type="button" className="fm-op-head" aria-expanded={on} onClick={() => patchEdit({ opId: on ? null : op.id })}>
+                  <button type="button" className="fm-op-head" aria-expanded={on} onClick={() => patchEdit(on ? { opId: null } : { opId: op.id, back: op.face === 'back' })}>
                     <span className="fm-op-num">{i + 1}</span>
                     <ModeArt mode={op.mode} size={30} /><KnifeArt cutter={cutter} size={28} />
-                    <span className="fm-op-t">{cutter?.name ?? 'No knife'}</span>
+                    <span className="fm-op-t">{cutter?.name ?? 'No knife'}{op.face === 'back' && <span className="fm-back" title="On the back of the door">back</span>}</span>
                     <span className="fm-op-d">{evalExpr(op.depth, vars) === null ? '?' : `${fmt(evalExpr(op.depth, vars) ?? 0)} mm`}</span>
                   </button>
                   {on && (
@@ -675,6 +697,7 @@ const ShopPanel: React.FC<{ edit: FormEdit }> = ({ edit }) => {
                       {err && <div className="fm-err" data-form-op-err="">{err}</div>}
                       <button type="button" className={`fm-big${sk ? ' calm' : ''}`} data-form-draw-btn="" onClick={() => beginDraw(op.id)}><Pencil size={15} />{sk ? 'Change the drawing' : 'Draw'}</button>
                       {sk && <button type="button" className="dp-ghost" style={{ height: 28, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 5 }} data-form-same-lines="" title="One more cut on the same drawing, with its own knife and depth" onClick={() => addCutHere(op.id)}><Plus size={13} />Cut on the same lines</button>}
+                      <FacePick op={op} />
                       <div><div className="fm-cap">How</div><ModePick value={op.mode} onPick={m => patchOp(op.id, { mode: m })} /></div>
                       <div><div className="fm-cap">Knife</div><KnifePick value={op.cutterId} onPick={id => patchOp(op.id, { cutterId: id })} edit /></div>
                       <CutSection cutter={cutter} depth={evalExpr(op.depth, vars)} t={form.t} mode={op.mode} />
@@ -895,7 +918,7 @@ const PanelStage: React.FC<{ edit: FormEdit; cutters: FormCutter[] }> = ({ edit,
   const key = useMemo(() => JSON.stringify([form.w, form.h, form.t, form.params, form.ops]) + cutters.map(c => `${c.id}${c.updatedAt}`).join(), [form, cutters]);
   // Sonuç: çizim sürerken hızlı (sahne inceliğinde), dururken ince.
   const build = useMemo(() => buildForm(form, form.w, form.h, form.t, cutters, stage === 'draw' ? 'scene' : 'fine', slowDevice()), [key, stage]);   // eslint-disable-line react-hooks/exhaustive-deps
-  const geo = useGeo(useMemo(() => meshGeometry(build.mesh), [build]));
+  const geo = useGeo(useMemo(() => meshGeometry(build.mesh, form.t), [build]));   // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     Object.assign(shopInfo, { errors: build.solve.errors, ms: build.ms, tris: build.mesh.tris, length: build.solve.length });
     shopInfo.listeners.forEach(f => f());
@@ -909,24 +932,31 @@ const PanelStage: React.FC<{ edit: FormEdit; cutters: FormCutter[] }> = ({ edit,
     if (!S || S.key !== key) S = simRef.current = { key, solve: solveForm(form, form.w, form.h, form.t, cutters), field: newField(form.w, form.h, form.t, cellOf(form.w, form.h, 'sim', slowDevice())), done: 0 };
     const upto = S.solve.length * sim, tool = advanceField(S.field, S.solve, S.done, upto);
     S.done = upto;
-    return { geo: meshGeometry(fieldMesh(S.field, 0.05)), tool };
+    return { geo: meshGeometry(fieldMesh(S.field, 0.05), form.t), tool };
   }, [sim, key]);   // eslint-disable-line react-hooks/exhaustive-deps
   const simGeo = useGeo(simNow?.geo ?? null);
   const toolGeo = useGeo(useMemo(() => (simNow?.tool ? knifeGeometry(simNow.tool.lut) : null), [simNow?.tool?.lut]));   // eslint-disable-line react-hooks/exhaustive-deps
   const dx = -form.w / 2, lines = build.solve.lines, cur = form.ops.find(o => o.id === opId), drawing = new Set(cur ? sameDrawing(form.ops, cur).map(o => o.id) : []);
-  const paths = useMemo(() => (opId && stage === 'view' && !simOn ? build.solve.passes.filter(p => p.opId === opId).slice(0, 700).map(p => { const o: [number, number, number][] = []; for (let i = 0; i < p.pts.length; i += 3) o.push([p.pts[i] + dx, p.pts[i + 1], 0.5]); return o; }) : []), [build, opId, stage, simOn, dx]);
+  // HANGİ YÜZ ÖNDE: çizerken eldeki kesimin yüzü · simülasyonda bıçağın o an çalıştığı yüz · dururken seçilen ("Turn over" / arka yüzün kesimi seçilince).
+  // Arka yüz öndeyken kapak düşey ekseninde döner ve arka yüzü çizim düzlemine (z = 0) gelir: arka yüzün çizimi kapağa arkadan bakarak çizilir.
+  const showBack = stage === 'draw' ? cur?.face === 'back' : simOn && simNow?.tool ? !!simNow.tool.back : !!edit.back;
+  const isBack = (id: string) => form.ops.find(o => o.id === id)?.face === 'back';
+  // geçişler ön yüzün çerçevesindedir: arka yüz öndeyken x aynalanır (kapak dönmüştür)
+  const paths = useMemo(() => (opId && stage === 'view' && !simOn ? build.solve.passes.filter(p => p.opId === opId && !!p.back === showBack).slice(0, 700).map(p => { const o: [number, number, number][] = []; for (let i = 0; i < p.pts.length; i += 3) o.push([(showBack ? form.w - p.pts[i] : p.pts[i]) + dx, p.pts[i + 1], 0.5]); return o; }) : []), [build, opId, stage, simOn, dx, showBack, form.w]);
   return (
     <group name="form-shop">
-      <mesh geometry={simGeo ?? geo!} position={[dx, 0, 0]} castShadow>{BAKED}</mesh>
-      <DetailLines geo={simGeo ?? geo} position={[dx, 0, 0]} />
+      <group position={showBack ? [0, 0, -form.t] : [0, 0, 0]} rotation={showBack ? [0, Math.PI, 0] : [0, 0, 0]}>
+        <mesh geometry={simGeo ?? geo!} position={[dx, 0, 0]} castShadow>{BAKED}</mesh>
+        <DetailLines geo={simGeo ?? geo} position={[dx, 0, 0]} />
+      </group>
       {/* Çizerken: eldeki kesimin gittiği çizgiler turuncu bir kuşakla belli olur; aynı çizimin öbür kesimlerinin çizgisi zaten çizimdedir. */}
       {stage === 'draw' && opId && (lines[opId] ?? []).map((a, i) => <Line key={`on-${i}`} points={liftLine(a, dx, 0.3)} color="#ea580c" lineWidth={9} transparent opacity={0.26} depthWrite={false} />)}
-      {!simOn && form.ops.map(op => (stage === 'draw' && drawing.has(op.id) ? null : (lines[op.id] ?? []).map((a, i) => (
+      {!simOn && form.ops.map(op => ((stage === 'draw' && drawing.has(op.id)) || isBack(op.id) !== showBack ? null : (lines[op.id] ?? []).map((a, i) => (
         <Line key={`${op.id}-${i}`} points={liftLine(a, dx, op.id === opId ? 0.5 : 0.35)} color={op.id === opId ? '#1d4ed8' : '#8a8279'} lineWidth={op.id === opId ? 1.6 : 1} transparent opacity={stage === 'draw' ? 0.4 : op.id === opId ? 0.85 : 0.35} />
       ))))}
       {paths.map((p, i) => <Line key={i} points={p} color="#ea580c" lineWidth={1} transparent opacity={0.5} dashed dashSize={4} gapSize={3} />)}
       {simNow?.tool && toolGeo && (
-        <mesh geometry={toolGeo} position={[simNow.tool.x + dx, simNow.tool.y, simNow.tool.z]} castShadow>{BAKED}</mesh>
+        <mesh geometry={toolGeo} position={[(simNow.tool.back ? form.w - simNow.tool.x : simNow.tool.x) + dx, simNow.tool.y, simNow.tool.z]} castShadow>{BAKED}</mesh>
       )}
     </group>
   );

@@ -433,7 +433,7 @@ function curvedPanelDims(geo: THREE.BufferGeometry): { arc: number; length: numb
   return length > 0.5 ? { arc: g.totalArea / length, length, axis } : null;
 }
 export const panelDims = (p: Shape | undefined | null) => {
-  if (p?.parameters?.curved && p.geometry) {
+  if ((p?.parameters?.curved || p?.parameters?.bent) && p.geometry) {
     const c = curvedPanelDims(p.geometry as THREE.BufferGeometry);
     if (c) return { primary: round1(c.arc), secondary: round1(c.length), thickness: round1(parseFloat(p.parameters?.panelThickness) || 18) };
   }
@@ -689,7 +689,7 @@ export function PanelPreview2D({ shape, arrowRotated, anchors, marks, paintKey, 
 
     const groundDims = computeGroundDimWorld(frameGeo, wIdx, hIdx, minIdx, upW);
     // Bombeli panel: önizleme bükülmüş çizilir ama ölçüler açınımdır (liste satırıyla aynı).
-    const dev = shape.parameters?.curved ? curvedPanelDims(frameGeo) : null;
+    const dev = shape.parameters?.curved || shape.parameters?.bent ? curvedPanelDims(frameGeo) : null;
     if (dev && groundDims.length === 2) {
       const wAlongAxis = Math.abs(dev.axis.getComponent(wIdx)) >= Math.abs(dev.axis.getComponent(hIdx));
       groundDims[0].length = round1(wAlongAxis ? dev.length : dev.arc);

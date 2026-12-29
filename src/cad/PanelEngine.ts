@@ -1569,12 +1569,81 @@ async function bodyFaceMask(parent: Shape, axis: 0 | 1 | 2, side: 1 | -1, box: T
   return mask;
 }
 
-async function fitDoorToBody(rp: any, panel: Shape, parent: Shape, children: Shape[], vfs: VirtualFace[]): Promise<any> {
+/** BÜKÜMLÜ KAPAK (Goker, 29 Ara 2026: "panel radüslü, eğimli dolap kapağı falansa … şu anda kapak bile yerleşmiyor öyle yerlere, bükümlü kapak
+ *  oluşmuyor"): kapağın oturduğu gövde yüzü EĞRİYSE (bombeli / radüslü ön) kapak düz levha değil o yüzün kabuğudur — dış kapakta yüzün DIŞA,
+ *  iç kapakta İÇE kalınlaştırılmışı, kapağın kendi dikdörtgeniyle (kapak ekseni boyunca uzatılmış prizması) kesişimi. Bölme ve derzler düz
+ *  kapaktaki gibi kapak düzleminde ölçülür. Eğri yüz yoksa null (kapak düz kalır).
+ *  Kalınlaştırma: MakeThickSolidBySimple yüz normalinin tersine (içe) düzgün katı, normal yönünde (dışa) ters dönmüş katı verir → o çevrilir. */
+const _bentShell = new WeakMap<THREE.BufferGeometry, Map<string, any>>();
+async function bendDoorToBody(panel: Shape, parent: Shape, vf: VirtualFace, t: number): Promise<any | null> {
+  const group = useAppStore.getState().doorGroups.find(g => g.id === (panel.parameters as any)?.doorGroupId), solid = parent.replicadShape, geo = parent.geometry;
+  if (!group || !solid || !geo || !vf.vertices?.length || !(t > 0)) return null;
+  const a = group.axis, sgn = group.side > 0 ? 1 : -1, ua = ((a + 1) % 3) as 0 | 1 | 2, va = ((a + 2) % 3) as 0 | 1 | 2;
+  // kapağın kapak düzlemindeki kutusu
+  const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+  for (const q of vf.vertices) for (let k = 0; k < 3; k++) { if (q[k] < lo[k]) lo[k] = q[k]; if (q[k] > hi[k]) hi[k] = q[k]; }
+  const over = (b: number[][], pad: number) => Math.min(b[1][ua], hi[ua]) - Math.max(b[0][ua], lo[ua]) > pad && Math.min(b[1][va], hi[va]) - Math.max(b[0][va], lo[va]) > pad;
+  // ağdan hızlı eleme: kapağa bakan eğri yüz yoksa hiç uğraşılmaz
+  const { faces, groups } = getFacesAndGroups(geo);
+  const facing = groups.filter(g => g.isCurved && g.normal.clone().normalize().getComponent(a) * sgn > 0.2 && (() => {
+    const b = new THREE.Box3(); for (const fi of g.faceIndices) for (const q of faces[fi]?.vertices ?? []) b.expandByPoint(q);
+    return over([b.min.toArray(), b.max.toArray()], 5);
+  })());
+  if (!facing.length) return null;
+  const oc = await initReplicad(), { cast, measureVolume } = await import('replicad');
+  const inner = group.placement === 'inner', key = `${a}${sgn}|${inner ? 'i' : 'o'}|${t}|${[lo[ua], hi[ua], lo[va], hi[va]].map(x => x.toFixed(1)).join(',')}`;
+  let bucket = _bentShell.get(geo);
+  if (!bucket) { bucket = new Map(); _bentShell.set(geo, bucket); }
+  const cached = bucket.get(key);
+  if (cached) { try { return deepCopyShape(cached); } catch { bucket.delete(key); } }
+  // gövdenin kapağa bakan yüzleri: eğri olanlar + onlara değen düz olanlar (bombenin düz devamı)
+  const cand: Array<{ face: any; box: THREE.Box3; curved: boolean }> = [];
+  for (const face of solid.faces as any[]) {
+    try {
+      const b = face.boundingBox.bounds as number[][], nv = face.normalAt(), nl = Math.hypot(nv.x, nv.y, nv.z) || 1;
+      if ([nv.x, nv.y, nv.z][a] / nl * sgn <= 0.2 || !over(b, 1)) continue;
+      cand.push({ face, box: new THREE.Box3(new THREE.Vector3(...b[0]), new THREE.Vector3(...b[1])), curved: String(face.geomType) !== 'PLANE' });
+    } catch { /* yüz okunamadı */ }
+  }
+  const use = cand.filter(c => c.curved);
+  if (!use.length) return null;
+  for (const c of cand) if (!c.curved && use.some(k => k.curved && k.box.clone().expandByScalar(1).intersectsBox(c.box))) use.push(c);
+  let shell: any = null, zlo = Infinity, zhi = -Infinity;
+  for (const c of use) {
+    let piece: any = null;
+    for (const off of [-t, t]) {
+      const mk = new oc.BRepOffsetAPI_MakeThickSolid();
+      try {
+        mk.MakeThickSolidBySimple(c.face.wrapped, off);
+        const made = deepCopyShape(cast(mk.Shape())) as any, vol = measureVolume(made);
+        // içe: hacim artı · dışa: hacim eksi (ters dönmüş katı)
+        if (inner ? vol > 1 : vol < -1) { piece = inner ? made : cast(made.wrapped.Reversed()); if (!inner && !(measureVolume(piece) > 1)) piece = null; }
+      } catch { /* bu işaretle kalınlaşmadı */ } finally { mk.delete(); }
+      if (piece) break;
+    }
+    if (!piece) continue;
+    zlo = Math.min(zlo, c.box.min.getComponent(a)); zhi = Math.max(zhi, c.box.max.getComponent(a));
+    try { shell = shell ? shell.fuse(piece) : piece; } catch { /* parça eklenemedi */ }
+  }
+  if (!shell) return null;
+  // kapağın dikdörtgeni, kapak ekseni boyunca kabuğun bütün derinliğini aşan prizma
+  const n = [0, 0, 0] as Vec3; n[a] = sgn;
+  const front = (sgn > 0 ? zhi : zlo) + sgn * (t + 5), depth = zhi - zlo + 2 * t + 10;
+  const verts = vf.vertices.map(q => { const w = [...q] as Vec3; w[a] = front; return w; });
+  try {
+    const prism = await createPanelFromVirtualFace(verts, n, depth, 0), out = shell.intersect(prism);
+    if (!(measureVolume(out) > 1)) return null;
+    if (bucket.size > 24) bucket.delete(bucket.keys().next().value as string);
+    bucket.set(key, deepCopyShape(out));
+    return out;
+  } catch (e) { console.warn('[YAGO][MOTOR] bükümlü kapak kurulamadı:', errMsg(e)); return null; }
+}
+async function fitDoorToBody(rp: any, panel: Shape, parent: Shape, children: Shape[], vfs: VirtualFace[], /** bükümlü kapak: gövde yüzünün kabuğudur — yüz çevresiyle kesilmez */ bent = false): Promise<any> {
   const group = useAppStore.getState().doorGroups.find(g => g.id === (panel.parameters as any)?.doorGroupId);
   if (!group) return rp;
   const eg = edgeGapsOf(group);
   return fitSlabToBodyFace(rp, panel.id, parent, children, vfs, group.axis, group.side, Math.min(eg.uMin, eg.uMax, eg.vMin, eg.vMax),
-    sheetPointsOf(vfOfPanel(panel, vfs), panelThickness(panel)));
+    sheetPointsOf(vfOfPanel(panel, vfs), panelThickness(panel)), bent);
 }
 /** Gövdenin DUVAR paneli: gövde yüzünün kendi düzleminde duran düz panel (iç üye / üst üste / taşınmış / dönmüş değil).
  *  İç kapak ve arkalık duvarın içinden geçemez. */
@@ -1605,13 +1674,14 @@ function sheetMissesSlab(pts: THREE.Vector3[] | null | undefined, slab: Shape, p
 async function fitSlabToBodyFace(
   rp: any, selfId: string | null, parent: Shape, children: Shape[], vfs: VirtualFace[], axis: 0 | 1 | 2, side: 1 | -1, gap: number,
   /** Levhanın köşe noktaları (verilirse eğik panelle eş-düzlemli boş kesim atlanır). */ sheetPts?: THREE.Vector3[] | null,
+  /** Yüz çevresi maskesi uygulanmaz (bükümlü kapak). */ noMask = false,
 ): Promise<any> {
   const panel = { id: selfId }, group = { axis, side };
   try {
     const bb = rp.boundingBox.bounds as [number[], number[]];
     const box = new THREE.Box3(new THREE.Vector3(...bb[0]), new THREE.Vector3(...bb[1]));
     const a = group.axis;
-    const mask = await bodyFaceMask(parent, a, group.side, box, gap, bb[0][a] - 20, bb[1][a] + 20);
+    const mask = noMask ? null : await bodyFaceMask(parent, a, group.side, box, gap, bb[0][a] - 20, bb[1][a] + 20);
     if (mask) { const cut = await intersectByCut(rp, mask); if (cut) { assertBounds(cut); rp = cut; } }
     // İç kapak: eğri / eğimli gövde panellerinin iç yüzünde (boşlukla) biter.
     for (const c of children) {
@@ -2697,7 +2767,9 @@ async function rebuildOnce(parentShapeId: string, opts?: RebuildOpts): Promise<v
         }
       }
 
-      if (isDoorPanel(panel) && bodyIsShaped(parentFresh)) rp = await fitDoorToBody(rp, panel, parentFresh, children, vfsIn);
+      let bentDoor = false;
+      if (isDoorPanel(panel) && bodyIsShaped(parentFresh)) { const bent = await bendDoorToBody(panel, parentFresh, vf, thickness); if (bent) { rp = bent; bentDoor = true; } }
+      if (isDoorPanel(panel) && bodyIsShaped(parentFresh)) rp = await fitDoorToBody(rp, panel, parentFresh, children, vfsIn, bentDoor);
       // Çakma (dış) arkalık gövdenin arkasındadır: gövdeyle kesişemez → baktığı arka yüzün çevresiyle (boşluksuz) kesişir, kemeri izler.
       if (isBackPanel(panel) && bodyIsShaped(parentFresh)) {
         const bg = useAppStore.getState().backGroups.find(g => g.id === (panel.parameters as any)?.backGroupId);
@@ -2974,6 +3046,7 @@ async function rebuildOnce(parentShapeId: string, opts?: RebuildOpts): Promise<v
       }
       if (dimsUpdate) Object.assign(paramPatch, dimsUpdate);
       if (!!(panel.parameters as any)?.curved !== isCurved) paramPatch.curved = isCurved || undefined;
+      if (!!(panel.parameters as any)?.bent !== bentDoor) paramPatch.bent = bentDoor || undefined;   // bükümlü kapak: ölçüsü açınımdır (PanelSchematics.panelDims)
       if (resolvedStepsUpdate) paramPatch.extrudeSteps = resolvedStepsUpdate;
       if (resolvedPostUpdate) paramPatch.postExtrudeSteps = resolvedPostUpdate;
       if (refDeltaApplied) paramPatch._refDeltaApplied = refDeltaApplied;
