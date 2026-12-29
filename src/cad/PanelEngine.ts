@@ -1707,6 +1707,9 @@ async function curveDoorSolid(parent: Shape, group: Pick<DoorGroup, 'curve' | 'p
 async function fitDoorToBody(rp: any, panel: Shape, parent: Shape, children: Shape[], vfs: VirtualFace[], /** bükümlü kapak: gövde yüzünün kabuğudur — yüz çevresiyle kesilmez */ bent = false): Promise<any> {
   const group = useAppStore.getState().doorGroups.find(g => g.id === (panel.parameters as any)?.doorGroupId);
   if (!group) return rp;
+  // Bükümlü DIŞ kapak gövde yüzünün DIŞ kabuğudur: gövdenin içindeki panellere değmez. Panel kutusuyla kesilirse (düz kapak varsayımı) kapağın
+  // kutusu panelleri kapsadığı için üst / alt panelin KUTUSUNA düşen kısmı oyuluyor, kapak basamaklı — iki parça gibi — çıkıyordu.
+  if ((bent || group.curve) && group.placement === 'outer') return rp;
   const eg = edgeGapsOf(group);
   return fitSlabToBodyFace(rp, panel.id, parent, children, vfs, group.axis, group.side, Math.min(eg.uMin, eg.uMax, eg.vMin, eg.vMax),
     sheetPointsOf(vfOfPanel(panel, vfs), panelThickness(panel)), bent || !!group.curve);
@@ -1929,7 +1932,7 @@ export async function refinedSlabSurface(
     if (!rp) return null;
     // Vurgu = kapak: kapağa bakan eğri yüz varsa önizleme de motorun kuracağı bükümlü kapaktır (düz levha değil).
     const bent = kind === 'door' && placement ? await bentSlabSolid(parent, { axis, side, placement }, poly.vertices, thickness) : null;
-    if (bent) rp = await fitSlabToBodyFace(bent, null, parent, kids, st.virtualFaces, axis, side, gap, null, true);
+    if (bent) rp = placement === 'outer' ? bent : await fitSlabToBodyFace(bent, null, parent, kids, st.virtualFaces, axis, side, gap, null, true);
     else if (kind === 'door' || slabOutsideBody(rp, parent, axis)) rp = await fitSlabToBodyFace(rp, null, parent, kids, st.virtualFaces, axis, side, gap);
     else {
       rp = cutByPanels(await intersectWithBody(rp, parent, false), shapingPanels(parent).filter(p => !panelHasRotation(p)));

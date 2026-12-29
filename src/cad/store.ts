@@ -167,7 +167,7 @@ export interface DoorPick {
 export interface DoorCurve {
   e: 0 | 1 | 2; ca: 'u' | 'v'; at: [number, number, number];
   /** yay boyunun arttığı yön: ilerleme yönü × dış normal işareti (çıpa kaysa da açınım aynalanmaz) */ hand: 1 | -1;
-  /** kesit çizgisi teğet süren DÜZ yüzleri de kapsar (yoksa yalnız eğri yüzler) */ flats?: boolean;
+  /** kesit çizgisi eğrinin teğet süren DÜZ devamını da kapsar (eğriden kısa düz parça; yoksa yalnız eğri yüzler) */ flats?: boolean;
 }
 /** Kapak ağacı: leaf = kapak; split = u / v eksende çocuklar (sizes + n−1 gaps). Çocuklar + aralar = düğüm alanı (bölmek üstü değiştirmez).
  *  Üye sırası = DFS yaprak sırası; double / fold iki üye verir. */
