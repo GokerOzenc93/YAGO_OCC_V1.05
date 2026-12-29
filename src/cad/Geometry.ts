@@ -3860,6 +3860,11 @@ export const FACE_ROLE_LABEL: Record<FaceRole, string> = { front: 'Front', rear:
 export type FaceKind = 'columnSide' | 'columnFront' | 'beamFront' | 'beamHoriz';
 export const FACE_KINDS: FaceKind[] = ['columnSide', 'columnFront', 'beamFront', 'beamHoriz'];
 export const FACE_KIND_LABEL: Record<FaceKind, string> = { columnSide: 'Column side', columnFront: 'Column front', beamFront: 'Beam front', beamHoriz: 'Beam horizontal' };
+/** Rol rengi: küpteki etiket, soldaki liste ve rol menüsü aynı noktayı kullanır. */
+export const FACE_ROLE_COLOR: Record<FaceRole | FaceKind, string> = {
+  front: '#c2410c', rear: '#44403c', left: '#2563eb', right: '#0f766e', top: '#a8a29e', bottom: '#a8a29e',
+  columnSide: '#6d5fa3', columnFront: '#6d5fa3', beamFront: '#a16207', beamHoriz: '#a16207',
+};
 export const isFaceKind = (v: unknown): v is FaceKind => FACE_KINDS.includes(v as FaceKind);
 /** Yüz seçiminde gösterilen ad: özel görev varsa o, yoksa yön rolü. */
 export const faceRoleText = (f: { role: FaceRole; kind?: FaceKind }): string => (f.kind ? FACE_KIND_LABEL[f.kind] : FACE_ROLE_LABEL[f.role]);

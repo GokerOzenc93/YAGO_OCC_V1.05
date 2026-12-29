@@ -8,7 +8,7 @@ import {
 import { type Box3, Vector3 } from 'three';
 import { create as createStore } from 'zustand';
 import { useTouchText } from '../Input';
-import { UI_FONT, INK, TYPE, CommandPanel, CmdGroup, MoreFold, OptionNest, NavLevel, Icon, useModeGuide, type IconName } from './Ui';
+import { UI_FONT, INK, TYPE, CommandPanel, CmdGroup, MoreFold, OptionNest, NavLevel, Icon, useModeGuide, type IconName, usePopMenu, menuItemClass, MenuCheck } from './Ui';
 import {
   stop, parseNum, DoorTypeIcon, DoorTypeArt, SplitArt, BetweenArt, BayModeArt, type Kids, fmt1, panelDims, PREVIEW_FRAME, PREVIEW_HEIGHT, PREVIEW_BG, PanelPreview2D, BackTypeIcon,
   GroupSchematic, DoorSchematic, BackSchematic, panelFrameOf,
@@ -2770,32 +2770,6 @@ const rectTxt = (r: { u0: number; u1: number; v0: number; v1: number }) => `${Ma
 
 /* ───────── AD = ROL ───────── */
 export type RoleChoice = { current: PanelTypeId; auto: PanelTypeId; options: PanelTypeId[] };
-/** AÇILIR LİSTE (rol listesi · tablo hücresi): kenar çubuğunun içine (sabit şeritte) ya da sayfaya eklenir — satır kartlarının taşma kırpmasından
- *  etkilenmez; düğmenin altında (yer yoksa üstünde) açılır. Dışarı tık, Esc ya da kaydırma kapatır. `cap` = liste en çok bu kadar uzar. */
-function usePopMenu(W: number, rows: number, alignRight: boolean, gap: number, cap = Infinity) {
-  const [at, setAt] = useState<{ host: HTMLElement; left: number; top: number; maxH: number } | null>(null);
-  const btn = useRef<HTMLButtonElement>(null), menu = useRef<HTMLDivElement>(null);
-  const open = () => {
-    const b = btn.current; if (!b) return;
-    // Sabit şerit `transform` taşır → içindeki `fixed` öğe şeride göre konumlanır; şeridin dışına eklenirse şerit "dışarı tık" sayıp kapanır.
-    const dock = b.closest('[data-yago-dock]') as HTMLElement | null, host = dock ?? document.body, base = dock?.getBoundingClientRect() ?? { left: 0, top: 0 };
-    const r = b.getBoundingClientRect(), need = Math.min(rows * 24 + 8, cap), below = window.innerHeight - r.bottom - 8, up = below < need && r.top > below;
-    setAt({ host, left: Math.max(4, Math.min(alignRight ? r.right - W : r.left, window.innerWidth - W - 4)) - base.left,
-      top: (up ? r.top - gap - Math.min(need, r.top - 8) : r.bottom + gap) - base.top, maxH: Math.max(96, Math.min(cap, up ? r.top - 8 : below)) });
-  };
-  useEffect(() => {
-    if (!at) return;
-    const close = (e: Event) => { if (!menu.current?.contains(e.target as Node) && !btn.current?.contains(e.target as Node)) setAt(null); };
-    const key = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); setAt(null); } };
-    return listen(window, { pointerdown: close, wheel: close, keydown: key }, true);
-  }, [at]);
-  const panel = (attrs: Record<string, unknown>, children: React.ReactNode) => at && createPortal(
-    <div ref={menu} {...attrs} onClick={stop} onPointerDown={stop} className="fixed z-[80] py-1 rounded-[8px] bg-white ring-1 ring-[#ddd6cc] shadow-[0_6px_18px_rgba(40,30,20,0.14)] overflow-y-auto"
-      style={{ left: at.left, top: at.top, width: W, maxHeight: at.maxH, fontFamily: UI_FONT }}>{children}</div>, at.host);
-  return { at, setAt, btn, open, panel };
-}
-const menuItemClass = (on: boolean) => `w-full h-[24px] pl-2 pr-2.5 flex items-center gap-1.5 text-left text-[11px] transition-colors duration-100 hover:bg-[#f6f3ee] ${on ? 'font-semibold text-stone-900' : 'font-medium text-stone-600'}`;
-const MenuCheck = ({ on }: { on: boolean }) => <Check size={11} strokeWidth={2.4} className={`shrink-0 ${on ? 'text-orange-600' : 'opacity-0'}`} />;
 /** ROL LİSTESİ (açılır, usePopMenu): küçük, arayüzün kendi yazısıyla — tarayıcının iri yerel listesi yerine. Geçerli rol işaretli, otomatik
  *  olanın yanında "auto". */
 function RoleMenu({ roles, manual, onPick }: { roles: RoleChoice; manual: boolean; onPick: (t: PanelTypeId) => void }) {

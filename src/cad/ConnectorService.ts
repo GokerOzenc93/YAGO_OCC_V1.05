@@ -27,7 +27,7 @@ import { type HoleCutter, CONNECTOR_LAYOUTS_ID, EDGE_BAND_CONFIG_ID, PANEL_TYPE_
 import { isDoorPanel } from './DoorService';
 // BackService ↔ PanelGroupService ↔ ConnectorService döngüsel: yalnız fonksiyon içinde kullanılır (üst düzeyde okuma yok).
 import { backGrooveCuttersFor } from './BackService';
-import { bodyFaceRolesOf, bodyFaces, bodyFrontAxis } from './PlinthService';
+import { bodyCurvedFaces, bodyFaceRolesOf, bodyFaces, bodyFrontAxis } from './PlinthService';
 import { geoAxes, panelFrameOf } from './PanelSchematics';
 import { QUICK_PANEL_NAME, QUICK_RAIL_NAME, groupName, groupPanelType, renameMemberVfs } from './PanelGroupService';
 
@@ -187,7 +187,8 @@ const bodyBoxOf = (body: Shape): THREE.Box3 | null => localBboxOf(body.geometry)
  *  veriyordu (sağ panelin ön kenarı "left" → bant gelmedi). `at` yoksa eski davranış: en büyük yüz. */
 function roleOfDir(body: Shape, d: Vec3, st: St = useAppStore.getState(), at?: Vec3 | null): PanelEdgeDir {
   let best: { role: PanelEdgeDir; score: number } | null = null;
-  for (const f of bodyFaces(body, st)) {
+  const bent = bodyCurvedFaces(body, st).filter(f => f.overridden);   // eğri yüz yalnız rolü elle verilmişse sayılır
+  for (const f of bent.length ? [...bodyFaces(body, st), ...bent] : bodyFaces(body, st)) {
     if (vdot(f.normal, d) <= 0.9) continue;
     let score = -f.area;
     if (at) {
@@ -209,6 +210,11 @@ function surfaceOfVf(vf: VirtualFace, st: St = useAppStore.getState()): PanelSur
   if (vf.backGroupId) return 'back';
   if (vf.groupId) return st.panelGroups.find(g => g.id === vf.groupId)?.kind === 'divider' ? 'divider' : 'shelf';
   const body = shapeById(vf.shapeId, st.shapes); if (!body) return null;
+  // Eğri (bombe) panel: üstünde durduğu eğri yüze elle rol verilmişse o.
+  if (vf.curved) {
+    const on = bodyCurvedFaces(body, st).find(f => f.overridden && vdot(f.normal, vf.normal) > 0.8 && [0, 1, 2].every(a => vf.center[a] >= f.bounds.min[a] - 20 && vf.center[a] <= f.bounds.max[a] + 20));
+    if (on) return on.kind ?? on.role;
+  }
   // VF'nin düzlemindeki gövde yüzü (üst üste panelde `stackDepth` kadar içeride); yoksa normalden.
   let best: { role: PanelSurface; d: number } | null = null;
   for (const f of bodyFaces(body, st)) {

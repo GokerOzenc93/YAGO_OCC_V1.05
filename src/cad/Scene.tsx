@@ -26,13 +26,13 @@ import {
   groupIndexOfFace, panelHasRotation, matchCurvedFaceGroup, isFlatNormal, pointInPoly, curvedFacePart, closestPointOnFaces, slabFrameOf, type SlabFrame, panelThickness, type AxisLetter, type AxisDir,
   axisDirToVec, uniqueMeshPoints, confirmPanelMoveRef, confirmPanelRotateRef, axisIndexOf, round1,
   swingPoints, footprintGeometry, outlineGeometry, isPostSketchFace, dominantAxisLabel, executeFaceExtrude, mapAxisToVfLocal, angleToTouchPlane, executePanelMove,
-  executePanelMoveFixed, executePanelRotate, FACE_KINDS, FACE_KIND_LABEL, FACE_ROLES, FACE_ROLE_LABEL, type FaceKind, type FaceRole, faceRoleText,
+  executePanelMoveFixed, executePanelRotate, FACE_ROLE_COLOR, faceRoleText,
   matchReferenceFace, groupTriangles, lineToTriangles, vmid, easeInOutCubic, listen, pressOwned, pressRelease,
 } from './Geometry';
 import { connectorPartInstances, type ConnPartInstance, paintPanelBands, panelBandKey, panelBanding, placementTypeFor, namedFreeRole, panelTypeChoice, edgeKeyRole } from './ConnectorService';
 import {
   type PlinthPick, type PlinthSet, type PlinthLegFrame, confirmPlinthPick, plinthBoxOf, plinthBoxesOf, plinthCandidates, plinthLegFrames, plinthPickBox,
-  plinthRowKey, plinthSetsOf, isPlinthRow, finishPlinthEdit, plinthRegionOf, prismGeometry, bodyFrontAxis, bodyFaces, setBodyFaceRole, bodyFacesByRole,
+  plinthRowKey, plinthSetsOf, isPlinthRow, finishPlinthEdit, plinthRegionOf, prismGeometry, bodyFrontAxis, bodyFaces, bodyRoleFaces, bodyFacesByRole,
   plinthLegsOf, applyPlinthFace,
 } from './PlinthService';
 import { CABINET_LAYERS, LAYER_DEFAULT_COLOR, type LegAssemblyPart, type LegTone, accessoryGeometryNow, legAssembly, legKindOf, legRepParts, onAccessoryGeometry } from './AccessoryService';
@@ -2782,44 +2782,59 @@ export function ImportedFoot({ legModelId, h, d, xray, onClick, pickable = true 
     </group>
   );
 }
-const ROLE_CHIP: Record<string, string> = {
-  front: '#c2410c', rear: '#44403c', left: '#2563eb', right: '#0f766e', top: '#78716c', bottom: '#78716c',
-  columnSide: '#6d5fa3', columnFront: '#6d5fa3', beamFront: '#a16207', beamHoriz: '#a16207',
-};
-/** Kübün üzerinde roller: seçili gövdenin her düz yüzünde tıklanabilir rol seçimi (gövde parametresine yazılır; elle = dolu, otomatik = soluk).
- *  Listenin sonunda kolon / kiriş görevleri (yüzün yön rolü değişmez; o yüze konan panelin tipi olur). */
+/** KÜPÜN ÜZERİNDE ROLLER: seçili gövdenin her yüzünde rol etiketi; tık → rol listesi (Ui.FaceRoleMenu). Kameraya bakan yüzlerin etiketi öndedir ve
+ *  dolu görünür, arkada kalanlarınki soluktur (hangi yüzün adı olduğu karışmasın). Elle verilmiş rol turuncu. */
+const FACE_TAG_CSS = `
+.fr-tag{pointer-events:auto;display:flex;align-items:center;gap:6px;height:24px;padding:0 6px 0 9px;border:none;outline:none;border-radius:7px;background:#fff;box-shadow:0 0 0 1px #ddd6cc,0 2px 6px rgba(40,30,20,.16);
+  font:600 11.5px ${UI_FONT};color:#44403c;white-space:nowrap;cursor:pointer;user-select:none;transition:opacity .15s,box-shadow .12s,color .12s}
+.fr-tag i{width:8px;height:8px;border-radius:99px;flex-shrink:0}
+.fr-tag svg{color:#a39b91}
+.fr-tag.set{color:#c2410c}
+.fr-tag.back{opacity:.5}
+.fr-tag:hover,.fr-tag.hot,.fr-tag:focus-visible{opacity:1;box-shadow:0 0 0 1.5px #ea580c,0 3px 9px rgba(40,30,20,.22)}
+html[data-touch] .fr-tag{height:30px;font-size:12.5px;padding:0 8px 0 11px}`;
 const BodyFaceRoleLabels: React.FC<{ shape: any; hovered: number | null }> = ({ shape, hovered }) => {
-  const { doorGroups, setFaceRoleHover } = useStoreFields('doorGroups', 'setFaceRoleHover');
+  const setHover = useAppStore(s => s.setFaceRoleHover), setMenu = useAppStore(s => s.setFaceRoleMenu);
+  const root = useRef<THREE.Group>(null), tags = useRef(new Map<number, HTMLButtonElement>()), [front, setFront] = useState('');
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  const faces = useMemo(() => bodyFaces(shape), [shape, shape.parameters?.faceRoles, doorGroups]);
-  const stopAll = { onPointerDown: stopEvent, onPointerUp: stopEvent, onClick: stopEvent, onDoubleClick: stopEvent, onContextMenu: stopEvent };
+  const faces = useMemo(() => bodyRoleFaces(shape), [shape, shape.parameters?.faceRoles]);
+  useFrame(({ camera, size }) => {
+    const g = root.current; if (!g) return;
+    const inv = g.matrixWorld.clone().invert(), eye = camera.getWorldPosition(new THREE.Vector3()).applyMatrix4(inv), look = camera.getWorldDirection(new THREE.Vector3()).transformDirection(inv).negate();
+    const flat = (camera as THREE.OrthographicCamera).isOrthographicCamera, v = new THREE.Vector3();
+    const key = faces.filter(f => (flat ? v.copy(look) : v.set(eye.x - f.center[0], eye.y - f.center[1], eye.z - f.center[2])).dot(new THREE.Vector3(...f.normal)) > 1e-3).map(f => f.gi).join();
+    if (key !== front) setFront(key);
+    // Etiketler üst üste binmesin (kolon basamağı gibi dar yüzler): önce öndekiler yerini alır, çakışan etiket boş yere kadar aşağı kayar.
+    const seen = new Set(key.split(',').map(Number)), put: Array<{ x: number; y: number; w: number }> = [];
+    const order = [...faces].sort((a, b) => Number(seen.has(b.gi)) - Number(seen.has(a.gi)) || b.area - a.area);
+    for (const f of order) {
+      const el = tags.current.get(f.gi); if (!el) continue;
+      v.set(...f.center).applyMatrix4(g.matrixWorld).project(camera);
+      const x = (v.x + 1) * size.width / 2, w = el.offsetWidth, h = el.offsetHeight + 4; let y = (1 - v.y) * size.height / 2; const y0 = y;
+      for (let i = 0; i < put.length; i++) { const p = put[i]; if (Math.abs(p.x - x) < (p.w + w) / 2 + 4 && Math.abs(p.y - y) < h - 0.5) { y = p.y + h; i = -1; } }
+      put.push({ x, y, w });
+      const t = y - y0 > 0.5 ? `translateY(${Math.round(y - y0)}px)` : ''; if (el.style.transform !== t) el.style.transform = t;
+    }
+  });
+  const near = new Set(front.split(',').map(Number)), stopAll = { onPointerDown: stopEvent, onPointerUp: stopEvent, onDoubleClick: stopEvent, onContextMenu: stopEvent };
   return (
-    <>
-      {faces.map(f => {
-        const hot = hovered === f.gi, chip = ROLE_CHIP[f.kind ?? f.role];
-        const optStyle = { textTransform: 'none', color: '#1c1917', background: '#fff' } as const;
+    <group ref={root}>
+      {faces.map((f, i) => {
+        const on = front !== '' && near.has(f.gi), hot = hovered === f.gi;
         return (
-          <Html key={f.gi} position={[f.center[0] + f.normal[0] * 6, f.center[1] + f.normal[1] * 6, f.center[2] + f.normal[2] * 6]} center zIndexRange={[880, 900]}
+          <Html key={f.gi} position={[f.center[0] + f.normal[0] * 6, f.center[1] + f.normal[1] * 6, f.center[2] + f.normal[2] * 6]} center zIndexRange={hot ? [38, 37] : on ? [36, 31] : [30, 24]}
             style={{ pointerEvents: 'none' }}>
-            <select value={f.kind ?? f.role} title={`${faceRoleText(f)} — click to change this face's role`} {...stopAll}
-              onChange={e => setBodyFaceRole(shape.id, f.gi, e.target.value as FaceRole | FaceKind)}
-              onMouseEnter={() => setFaceRoleHover({ shapeId: shape.id, gi: f.gi })} onMouseLeave={() => setFaceRoleHover(null)}
-              style={{
-                // Kutu en uzun seçeneğe ("Beam horizontal") göre genişlemesin: genişlik görünen ada göre.
-                width: Math.round(faceRoleText(f).length * (hot ? 7.5 : 6.8) + 17), boxSizing: 'border-box',
-                pointerEvents: 'auto', cursor: 'pointer', appearance: 'none', WebkitAppearance: 'none', outline: 'none',
-                fontFamily: FONT, fontSize: hot ? 10 : 9, fontWeight: 700, letterSpacing: '0.08em', textTransform: 'uppercase', lineHeight: '14px', padding: '0 7px',
-                borderRadius: 4, whiteSpace: 'nowrap', border: `1px solid ${chip}`,
-                background: f.overridden || hot ? chip : 'rgba(255,252,247,0.92)', color: f.overridden || hot ? '#fff' : chip,
-                boxShadow: hot ? '0 1px 4px rgba(40,30,20,0.35)' : '0 1px 3px rgba(40,30,20,0.22)', transition: 'font-size 0.1s',
-              }}>
-              {FACE_ROLES.map(r => <option key={r} value={r} style={optStyle}>{FACE_ROLE_LABEL[r]}</option>)}
-              <optgroup label="Column / beam" style={optStyle}>{FACE_KINDS.map(k => <option key={k} value={k} style={optStyle}>{FACE_KIND_LABEL[k]}</option>)}</optgroup>
-            </select>
+            {i === 0 && <style>{FACE_TAG_CSS}</style>}
+            <button type="button" ref={el => { if (el) tags.current.set(f.gi, el); else tags.current.delete(f.gi); }} className={`fr-tag${f.overridden ? ' set' : ''}${on ? '' : ' back'}${hot ? ' hot' : ''}`} data-face-tag={f.gi} data-role={f.kind ?? f.role} title={`${faceRoleText(f)} — click to change this face's role`} {...stopAll}
+              onMouseEnter={() => { if (!useAppStore.getState().faceRoleMenu) setHover({ shapeId: shape.id, gi: f.gi }); }} onMouseLeave={() => { if (!useAppStore.getState().faceRoleMenu) setHover(null); }}
+              onClick={e => { stopEvent(e); const r = e.currentTarget.getBoundingClientRect(); setMenu({ shapeId: shape.id, gi: f.gi, at: { left: r.left, right: r.right, top: r.top, bottom: r.bottom } }); }}>
+              <i style={{ background: FACE_ROLE_COLOR[f.kind ?? f.role] }} />{faceRoleText(f)}
+              <svg width="9" height="9" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M2 3.5 5 6.5 8 3.5" /></svg>
+            </button>
           </Html>
         );
       })}
-    </>
+    </group>
   );
 };
 /** YÜZ ROLÜ VURGUSU (Faces satırına ya da küpteki rozete gelince): yüz grubu turuncu dolgu + kenar (rozet BodyFaceRoleLabels'ta). */

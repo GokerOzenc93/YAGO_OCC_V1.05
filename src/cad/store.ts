@@ -1230,6 +1230,7 @@ export interface FacePickList { /** modül (gövde) */ shapeId: string; ids: str
 /** Yüz adayının resimde boyanacak geometrisi: yüz (sahibinin yerelinde) + sahibinin dünya matrisi; gövde yüzünde kübün kendisi (kenarları çizilir). */
 export const facePickGeo = new Map<string, { face: THREE.BufferGeometry; matrix: THREE.Matrix4; cube?: THREE.BufferGeometry }>();
 
+export interface FaceRoleMenuAt { shapeId: string; gi: number; at: { left: number; right: number; top: number; bottom: number } }
 export interface AppState {
   shapes: Shape[];
   addShape: (shape: Shape) => void;
@@ -1353,6 +1354,8 @@ export interface AppState {
   plinthPickLegId: string | null; setPlinthPickLegId: (id: string | null) => void;
   /** Gövde yüz rolleri: "Show face roles" açıkken liste ve sahnede tıklanabilir rol rozetleri (iki yön de store'dan). */
   showFaceRoles: boolean; setShowFaceRoles: (b: boolean) => void;
+  /** Sahnede açık rol listesi: hangi yüz, ekranda nereden açılıyor (Ui.FaceRoleMenu). Açıkken yüz vurgulu kalır. */
+  faceRoleMenu: FaceRoleMenuAt | null; setFaceRoleMenu: (m: FaceRoleMenuAt | null) => void;
   faceRoleHover: { shapeId: string; gi: number } | null; setFaceRoleHover: (h: { shapeId: string; gi: number } | null) => void;
 
   /* AKSESUAR KÜTÜPHANESİ (AccessoryService): modeller / ayak modelleri / ayak setleri — IndexedDB'den yüklenir, burada canlı kopya. */
@@ -1750,6 +1753,10 @@ export function playPanelEntrance(root: HTMLElement | null, opts: { delay?: numb
 }
 
 /** `slim` = Assembly yalnız PARÇA LİSTESİNİ gösteriyor (açık kart / araç / sihirbaz yok): küçük ekranda kenar çubuğu daralır (Ui.Sidebar). */
+/** "Face roles" açık ve Parameters sayfası görünüyor: sahnede sol tık yüz rolü seçer (ModuleTools › FaceRolePick). Başka sayfada etiketler durur
+ *  ama tıklama her zamanki gibi panel / modül seçer. */
+export const faceRolePicking = (): boolean => { const n = useSidebarNav.getState(), s = useAppStore.getState(); return s.showFaceRoles && !!s.selectedShapeId && n.visible && n.tab === 'parameters'; };
+export function useFaceRolePicking(): boolean { const on = useAppStore(s => s.showFaceRoles && !!s.selectedShapeId), nav = useSidebarNav(n => n.visible && n.tab === 'parameters'); return on && nav; }
 export const useSidebarNav = create<{ levels: NavEntry[]; tab: SidebarTabKey; visible: boolean; slim: boolean }>(() => ({ levels: [], tab: 'assembly', visible: false, slim: false }));
 export const navLevelsOf = (s: { levels: NavEntry[]; tab: SidebarTabKey }): NavEntry[] =>
   s.levels.filter(l => l.tab === s.tab).sort((a, b) => a.depth - b.depth);
@@ -2060,7 +2067,8 @@ const appApi = createStore<AppState>(followBody((set, get) => ({
   plinthPickHeight: 100, setPlinthPickHeight: (h) => set({ plinthPickHeight: Math.max(1, h), plinthPickCandidates: [], plinthPickIndex: 0 }),
   plinthPickPresetId: null, setPlinthPickPresetId: (id) => set({ plinthPickPresetId: id }),
   plinthPickLegId: null, setPlinthPickLegId: (id) => set({ plinthPickLegId: id }),
-  showFaceRoles: false, setShowFaceRoles: (b) => set({ showFaceRoles: b, ...(b ? {} : { faceRoleHover: null }) }),
+  showFaceRoles: false, setShowFaceRoles: (b) => set({ showFaceRoles: b, ...(b ? {} : { faceRoleHover: null, faceRoleMenu: null }) }),
+  faceRoleMenu: null, setFaceRoleMenu: (m) => set({ faceRoleMenu: m, faceRoleHover: m && { shapeId: m.shapeId, gi: m.gi } }),
   faceRoleHover: null, setFaceRoleHover: (h) => set({ faceRoleHover: h }),
 
   accessoryModels: [], legModels: [], legPresets: [], accessoryLayers: [],

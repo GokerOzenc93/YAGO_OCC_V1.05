@@ -1,20 +1,20 @@
 import iconFiles from 'virtual:yago-icons';
 import React, { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo } from 'react';
-import { ChevronRight, ChevronLeft, Trash2, X, Check } from 'lucide-react';
+import { ChevronRight, ChevronLeft, ChevronDown, Trash2, X, Check } from 'lucide-react';
 import { createPortal } from 'react-dom';
 import { create as createStore } from 'zustand';
 import { backspaceBusy, rightClickAgain, sendKey, touchText, useTouch, useTouchText } from '../Input';
 import * as THREE from 'three';
 import { useFrame, useThree } from '@react-three/fiber';
 import {
-  useStoreFields, shapeById, ViewMode, type Shape, Tool, useAppStore, type SceneToolStatus, type NavEntry, useSidebarNav, navLevelsOf,
+  useStoreFields, shapeById, ViewMode, type Shape, Tool, useAppStore, type SceneToolStatus, type NavEntry, useSidebarNav, useFaceRolePicking, navLevelsOf,
   sidebarNavBack, escapeOwners, CHROME_H, useChrome, SIDE_TAB_W, PANEL_SLIDE, playPanelEntrance, frameStats, slowDevice, liveFrames, frameKicks, canvasSnapshot, leaveFocus, moduleIds, entryGate, PLACEMENTS, placementOf, setBodyPlacement,
 } from './store';
 import {
   createReplicadBox, convertReplicadToThreeGeometry, type ModParam, type ParamRule, type ParamType,
-  addBodyParam, applyBodyParams, bodyParamList, isDimKey, removeBodyParam, setBodyParam, FACE_KINDS, FACE_KIND_LABEL, FACE_ROLES, FACE_ROLE_LABEL, type FaceKind, type FaceRole, faceRoleText, listen,
+  addBodyParam, applyBodyParams, bodyParamList, isDimKey, removeBodyParam, setBodyParam, FACE_KINDS, FACE_KIND_LABEL, FACE_ROLES, FACE_ROLE_LABEL, FACE_ROLE_COLOR, type FaceKind, type FaceRole, faceRoleText, listen,
 } from './Geometry';
-import { PLINTH_FACINGS, PLINTH_FACING_LABEL, type PlinthFacing, bodyFaces, bodyFrontAxis, setBodyFaceRole, setBodyFrontAxis } from './PlinthService';
+import { PLINTH_FACINGS, PLINTH_FACING_LABEL, type BodyFace, bodyRoleFaces, bodyFrontAxis, setBodyFaceRole, setBodyFrontAxis } from './PlinthService';
 import {
   useDraft, submitText, cancelCommand, commandActive, tabKey, setAids, setTyped, setPlanePick, selectEntity, eraseSelection, undo, redo, isCommandName,
   SNAP_KINDS, SNAP_LABEL,
@@ -661,7 +661,7 @@ export const SidebarRail: React.FC<{ activeTab: SidebarTab; hasShape: boolean }>
   // Vertex / Subtract / Fillet düğmeleri kaldırıldı (Goker, 27 Kas 2026): gövdenin biçimi Drawing kipinde (Shape / Cut, radüs) verilir.
   const params: RailSpec[] = [
     { key: 'roles', group: 'Faces', label: 'Face\nroles', icon: 'face-roles', active: s.showFaceRoles, onClick: () => s.setShowFaceRoles(!s.showFaceRoles),
-      title: 'Show the role of every face on the body (front, rear, left, right, top, bottom, column / beam) — click a label in the 3D view to change it. Panel edges, edge banding and connectors follow these roles' },
+      title: 'Show the role of every face on the body (front, rear, left, right, top, bottom, column / beam) — click a face or its label in the 3D view to change it. Panel edges, edge banding and connectors follow these roles' },
     { key: 'param', group: 'Data', label: 'Param', icon: 'param-add', title: 'Add a custom parameter', onClick: () => railActions.addCustomParameter?.() },
   ];
   // Raf aracı ikiye ayrıldı (Goker, 12 Ara 2026): Shelf = sabit raflar · Adjustable shelf = hareketli raf (pim deliği sırası şeritte).
@@ -1055,10 +1055,12 @@ export function useModeGuide(): SceneToolStatus | null {
 /** Araç yokken: seçime göre bir sonraki doğal adım (soluk, tek satır). Çizim yüzündeyken yok (çizimin kendi satırı var). */
 function useIdleHint(): string | null {
   const s = useStoreFields('shapes', 'selectedShapeId', 'panelSelectMode', 'selectedPanelRow', 'focusId', 'tempBodyId', 'activeTool', 'panelPick');
+  const roles = useFaceRolePicking();
   const sketching = useDraft(d => d.activePlane !== 'ground' || !!d.session);
   if (sketching) return null;
   if (!s.shapes.length) return 'Add a body from the toolbar to start';
   if (!s.selectedShapeId) return s.panelSelectMode ? 'Click a panel' : 'Click a module';
+  if (roles) return 'Click a face and choose its role · click again for the face behind it';
   // Modül seçili: taşıma okları sahnedeyse onları anlatır (ModuleTools); değilse araçların yerini (sağ tık menüsü).
   if (!s.panelSelectMode) return s.activeTool === Tool.MOVE && s.tempBodyId !== s.selectedShapeId ? 'Click or drag an arrow to move it · right-click for more · double-click to edit its panels'
     : s.tempBodyId === s.selectedShapeId ? 'Module selected · double-click to edit its panels' : 'Hold the module, then drag to move it · right-click for more · double-click to edit its panels';
@@ -2757,8 +2759,6 @@ const P_BARE = 'bg-transparent border border-transparent';
 const P_FX = 'outline-none placeholder:text-stone-300 transition-colors';
 const P_INPUT = `yago-param-input shrink-0 w-[84px] h-[22px] px-1.5 text-right ${P_BARE} rounded-[6px] ${P_FX}`;
 const P_DESC = 'flex-1 min-w-0 truncate text-[12px] font-medium text-[#44403c] select-none';
-const P_ICON_BTN = 'shrink-0 w-5 h-5 rounded-md flex items-center justify-center text-stone-400 hover:bg-[#f3efe8] hover:text-stone-700 transition-colors duration-150';
-const P_DEL_BTN = `${P_ICON_BTN} opacity-0 group-hover/prow:opacity-100 focus-visible:opacity-100 hover:!bg-red-50 hover:!text-red-500`;
 type ParamSectionProps = { title: string; count?: number; accent?: string; hint?: string; right?: React.ReactNode; children: React.ReactNode };
 const ParamSection: React.FC<ParamSectionProps> = ({ title, count, accent, hint, right, children }) => (
   <div className="mt-3 first:mt-0">
@@ -2770,9 +2770,6 @@ const ParamSection: React.FC<ParamSectionProps> = ({ title, count, accent, hint,
     </div>
     <div className="flex flex-col gap-[3px] p-px">{children}</div>
   </div>
-);
-const DelBtn = ({ title, onClick, className = P_DEL_BTN }: { title: string; onClick: () => void; className?: string }) => (
-  <button onClick={onClick} title={title} className={className}><Trash2 size={11.5} strokeWidth={1.9} /></button>
 );
 
 /** Taslaklı değer: yazılan Enter / dışarı tıkta uygulanır (değer onayı: CommitFeedback), Esc geri alır. Tüm satır tıklanınca giriş odaklanır. */
@@ -2817,6 +2814,12 @@ export const PARAM_CSS = `
 .pr-row{display:flex;align-items:center;gap:5px;min-width:0;height:30px;padding:0 3px 0 8px;box-sizing:border-box;border-radius:7px;background:#fdfcfa;box-shadow:0 0 0 1px #ebe5dc;transition:box-shadow .14s,background .14s}
 .pr-row:hover{background:#fff;box-shadow:0 0 0 1px #d9d1c5}
 .pr-row:focus-within{background:#fff;box-shadow:0 0 0 1px rgba(234,88,12,.55),0 0 0 3px rgba(234,88,12,.10)}
+.pr-pick{width:100%;border:none;outline:none;text-align:left;cursor:pointer}
+.pr-pick .pr-code{width:23px}
+.pr-pick:hover .pr-b,.pr-pick.hot .pr-b{color:#1c1917}
+.pr-pick.hot,.pr-pick:focus-visible{background:#fff;box-shadow:0 0 0 1px #ef8f50}
+.pr-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:500 12px ${UI_FONT};color:#44403c}
+.pr-name.set{font-weight:600;color:#c2410c}
 .pr-row.open{background:#fff;border-radius:7px 7px 0 0;box-shadow:0 0 0 1px #d9d1c5}
 .pr-root input.pr-in,.pr-root select.pr-in{min-width:0;height:22px;padding:0 5px!important;box-sizing:border-box;border:none!important;outline:none;border-radius:5px!important;background:transparent!important;box-shadow:none!important;
   font:600 12px ${MONO_FONT}!important;color:#3a352f;transition:background .12s}
@@ -2958,63 +2961,124 @@ export function ParamList({ items, onRule, onDesc, onValue, onName, onDelete, co
     </div>
   );
 }
-/* Yüz rolleri: gövdenin ön yönü (Auto = kapak yüzü, yoksa +Z) + her düz yüzün rolü (otomatik, satırdan üstüne yazılır → `faceRoles`).
-   Satıra gelince yüz vurgulanır; baza ayak mesafeleri bu rollerden okunur. Kolon / kiriş seçenekleri yüzün yön rolünü değiştirmez, yalnız o
-   yüze konan panelin tipini belirler (Column side / Column front / Beam front / Beam horizontal). */
-const P_SELECT = `yago-param-input shrink-0 h-[22px] px-1 text-[11px] font-medium text-stone-700 ${P_BARE} rounded-[6px] ${P_FX} cursor-pointer`;
-const ROLE_DOT: Record<FaceRole | FaceKind, string> = {
-  front: '#c2410c', rear: '#44403c', left: '#2563eb', right: '#0f766e', top: '#a8a29e', bottom: '#a8a29e',
-  columnSide: '#6d5fa3', columnFront: '#6d5fa3', beamFront: '#a16207', beamHoriz: '#a16207',
-};
+export interface PopRect { left: number; right: number; top: number; bottom: number }
+/** AÇILIR LİSTE (rol listesi · tablo hücresi): kenar çubuğunun içine (sabit şeritte) ya da sayfaya eklenir — satır kartlarının taşma kırpmasından
+ *  etkilenmez; düğmenin altında (yer yoksa üstünde) açılır. Dışarı tık, Esc ya da kaydırma kapatır. `cap` = liste en çok bu kadar uzar.
+ *  `open(kutu)`: düğme yerine ekrandaki bir yerden açılır (sahnede tıklanan yüz, küpteki etiket). */
+export function usePopMenu(W: number, rows: number, alignRight: boolean, gap: number, cap = Infinity) {
+  const [at, setAt] = useState<{ host: HTMLElement; left: number; top: number; maxH: number } | null>(null);
+  const btn = useRef<HTMLButtonElement>(null), menu = useRef<HTMLDivElement>(null);
+  const open = (from?: PopRect) => {
+    const b = btn.current; if (!b && !from) return;
+    // Sabit şerit `transform` taşır → içindeki `fixed` öğe şeride göre konumlanır; şeridin dışına eklenirse şerit "dışarı tık" sayıp kapanır.
+    const dock = (from ? null : b!.closest('[data-yago-dock]')) as HTMLElement | null, host = dock ?? document.body, base = dock?.getBoundingClientRect() ?? { left: 0, top: 0 };
+    const r = from ?? b!.getBoundingClientRect(), need = Math.min(rows * 24 + 8, cap), below = window.innerHeight - r.bottom - 8, up = below < need && r.top > below;
+    setAt({ host, left: Math.max(4, Math.min(alignRight ? r.right - W : r.left, window.innerWidth - W - 4)) - base.left,
+      top: (up ? r.top - gap - Math.min(need, r.top - 8) : r.bottom + gap) - base.top, maxH: Math.max(96, Math.min(cap, up ? r.top - 8 : below)) });
+  };
+  useEffect(() => {
+    if (!at) return;
+    const close = (e: Event) => { if (!menu.current?.contains(e.target as Node) && !btn.current?.contains(e.target as Node)) setAt(null); };
+    const key = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); setAt(null); } };
+    return listen(window, { pointerdown: close, wheel: close, keydown: key }, true);
+  }, [at]);
+  const panel = (attrs: Record<string, unknown>, children: React.ReactNode) => at && createPortal(
+    <div ref={menu} {...attrs} onClick={e => e.stopPropagation()} onPointerDown={e => e.stopPropagation()} className="fixed z-[80] py-1 rounded-[8px] bg-white ring-1 ring-[#ddd6cc] shadow-[0_6px_18px_rgba(40,30,20,0.14)] overflow-y-auto"
+      style={{ left: at.left, top: at.top, width: W, maxHeight: at.maxH, fontFamily: UI_FONT }}>{children}</div>, at.host);
+  return { at, setAt, btn, open, panel };
+}
+export const menuItemClass = (on: boolean) => `w-full h-[24px] pl-2 pr-2.5 flex items-center gap-1.5 text-left text-[11px] transition-colors duration-100 hover:bg-[#f6f3ee] ${on ? 'font-semibold text-stone-900' : 'font-medium text-stone-600'}`;
+export const MenuCheck = ({ on }: { on: boolean }) => <Check size={11} strokeWidth={2.4} className={`shrink-0 ${on ? 'text-orange-600' : 'opacity-0'}`} />;
+
+/* ───────── YÜZ ROLLERİ ─────────
+   Goker, 29 Ara 2026: "yüzey rollerini verdiğim arayüzü diğer arayüzlere benzet; sahnede yüzeye ne seçilecek seçememeye başladım, bu özellik çok kritik".
+   Tarayıcının yerel açılır kutusu kalktı: rol her yerde AYNI küçük listeden seçilir (Assembly'deki panel rolü listesiyle aynı görünüş) —
+     · soldaki satıra tık (bütün satır düğmedir)  · küpteki etikete tık  · "Face roles" açıkken yüzün KENDİSİNE tık (ModuleTools › FaceRolePick).
+   Kolon / kiriş seçenekleri yüzün yön rolünü değiştirmez, yalnız o yüze konan panelin tipini belirler. "auto" yazan = otomatik rol (elle seçim kalkar). */
+const FACE_MENU_W = 184;
+/** Rol listesinin içi (soldaki satır ve sahne ortak). `tall`: sahnede satırlar daha yüksek. */
+function FaceRoleItems({ face, onPick, tall }: { face: BodyFace; onPick: (r: FaceRole | FaceKind) => void; tall?: boolean }) {
+  const cur = face.kind ?? face.role;
+  const item = (k: FaceRole | FaceKind, label: string) => (
+    <button key={k} type="button" data-face-role-opt={k} aria-pressed={k === cur} onClick={() => onPick(k)} className={menuItemClass(k === cur)} style={tall ? { height: 28, fontSize: 12 } : undefined}>
+      <MenuCheck on={k === cur} />
+      <span className="shrink-0 w-[8px] h-[8px] rounded-full" style={{ background: FACE_ROLE_COLOR[k] }} />
+      <span className="flex-1 min-w-0 truncate">{label}</span>
+      {k === face.auto && <span className="shrink-0 text-[9.5px] font-medium text-stone-400">auto</span>}
+    </button>
+  );
+  return <>
+    {FACE_ROLES.map(r => item(r, FACE_ROLE_LABEL[r]))}
+    <div className="mt-1 pt-1.5 pb-0.5 pl-2.5 border-t border-[#eee9e1] text-[9.5px] font-bold tracking-[0.1em] uppercase text-stone-400 select-none">Column / beam</div>
+    {FACE_KINDS.map(k => item(k, FACE_KIND_LABEL[k]))}
+  </>;
+}
+/** SAHNEDEKİ ROL LİSTESİ: küpteki etiket ya da yüz `store.faceRoleMenu`yu yazar, liste orada açılır (CadApp'te tek kopya). */
+export function FaceRoleMenu(): JSX.Element | null {
+  const { faceRoleMenu: m, setFaceRoleMenu, shapes } = useStoreFields('faceRoleMenu', 'setFaceRoleMenu', 'shapes');
+  const { at, setAt, open, panel } = usePopMenu(FACE_MENU_W, 13, false, 6), was = useRef(false);
+  const body = m ? shapeById(m.shapeId, shapes) : undefined, face = m && body ? bodyRoleFaces(body).find(f => f.gi === m.gi) : undefined;
+  useLayoutEffect(() => { if (m) open(m.at); else setAt(null); }, [m]);   // eslint-disable-line react-hooks/exhaustive-deps
+  // Dışarı tık / Esc / seçim listeyi kapattı → depo da boşalır (vurgu kalkar).
+  useEffect(() => { if (was.current && !at) setFaceRoleMenu(null); was.current = !!at; }, [at, setFaceRoleMenu]);
+  useEscapeOwner('face-role-menu', !!at);
+  if (!m || !face) return null;
+  return <>{panel({ 'data-face-role-menu': face.gi }, <FaceRoleItems tall face={face} onPick={r => { setAt(null); if (r !== (face.kind ?? face.role)) setBodyFaceRole(m.shapeId, face.gi, r); }} />)}</>;
+}
+const FACE_AXIS_TXT = (f: BodyFace): string => (f.curved ? '⌒' : f.axis ? (PLINTH_FACING_LABEL[f.axis] ?? f.axis) : '∠');
+const RowCaret = ({ on }: { on: boolean }) => (
+  <span className={`pr-b${on ? ' on' : ''}`} aria-hidden><ChevronDown size={13} strokeWidth={2.1} style={{ transform: on ? 'rotate(180deg)' : 'none', transition: 'transform .15s' }} /></span>
+);
+/** Yüz satırı: yön · renk · rol …… ölçü ▾ — satırın tamamı düğme. Üzerine gelince yüz sahnede boyanır; sahnede gösterilen yüzün satırı da belirir. */
+function FaceRow({ shape, f }: { shape: Shape; f: BodyFace }) {
+  const setHover = useAppStore(s => s.setFaceRoleHover), hot = useAppStore(s => s.faceRoleHover?.shapeId === shape.id && s.faceRoleHover.gi === f.gi);
+  const { at, setAt, btn, open, panel } = usePopMenu(FACE_MENU_W, 12, true, 3), here = { shapeId: shape.id, gi: f.gi }, was = useRef(false);
+  useEffect(() => { if (was.current && !at) setHover(null); was.current = !!at; }, [at, setHover]);
+  return <>
+    <button ref={btn} type="button" data-face-row={f.gi} data-role={f.kind ?? f.role} aria-expanded={!!at} className={`pr-row pr-pick${at || hot ? ' hot' : ''}`}
+      onMouseEnter={() => setHover(here)} onMouseLeave={() => { if (!at) setHover(null); }} onClick={() => { if (at) setAt(null); else { setHover(here); open(); } }}
+      title={`${faceRoleText(f)}${f.kind ? ` (faces ${FACE_ROLE_LABEL[f.role].toLowerCase()})` : ''}${f.overridden ? ' — set by hand' : ''} · click to change`}>
+      <span className="pr-code">{FACE_AXIS_TXT(f)}</span>
+      <span className="shrink-0 w-[8px] h-[8px] rounded-full" style={{ background: FACE_ROLE_COLOR[f.kind ?? f.role] }} />
+      <span className={`pr-name${f.overridden ? ' set' : ''}`}>{faceRoleText(f)}</span>
+      <span className="pr-lockv">{f.size[0]} × {f.size[1]}</span><span className="pr-unit">mm</span>
+      <RowCaret on={!!at} />
+    </button>
+    {panel({ 'data-face-role-menu': f.gi }, <FaceRoleItems face={f} onPick={r => { setAt(null); if (r !== (f.kind ?? f.role)) setBodyFaceRole(shape.id, f.gi, r); }} />)}
+  </>;
+}
+/** Gövdenin ön yönü (varsayılan +Z): bütün otomatik roller, ayak mesafeleri, kapaklar ve hızlı gövde bunu izler. */
+function FrontRow({ shape }: { shape: Shape }) {
+  const front = bodyFrontAxis(shape), { at, setAt, btn, open, panel } = usePopMenu(120, PLINTH_FACINGS.length, true, 3);
+  return <>
+    <button ref={btn} type="button" data-front-row={front.facing} aria-expanded={!!at} className={`pr-row pr-pick${at ? ' hot' : ''}`} onClick={() => { if (at) setAt(null); else open(); }}
+      title="Which way the front of the body looks (default +Z). Every automatic role, the leg offsets, doors, backs and the quick body follow it.">
+      <span className="pr-code">F</span>
+      <span className="pr-name">Front looks to</span>
+      <span className="pr-lockv">{PLINTH_FACING_LABEL[front.facing]}</span>
+      <RowCaret on={!!at} />
+    </button>
+    {panel({ 'data-front-menu': '' }, PLINTH_FACINGS.map(f => (
+      <button key={f} type="button" data-front-opt={f} onClick={() => { setAt(null); if (f !== front.facing) setBodyFrontAxis(shape.id, f); }} className={menuItemClass(f === front.facing)}>
+        <MenuCheck on={f === front.facing} />{PLINTH_FACING_LABEL[f]}
+      </button>
+    )))}
+  </>;
+}
 function FacesSection({ shape }: { shape: Shape }) {
-  const { setFaceRoleHover, showFaceRoles, doorGroups } = useStoreFields('setFaceRoleHover', 'showFaceRoles', 'doorGroups');
-  // Liste kendi düğmesiyle açılır; küpteki rol etiketleri AYRI düğmede (rayda "Face roles" → showFaceRoles).
-  const [listOpen, setListOpen] = useState(false);
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  const faces = useMemo(() => bodyFaces(shape), [shape, shape.parameters?.faceRoles, doorGroups]);
-  const front = bodyFrontAxis(shape);
+  const setFaceRoleHover = useAppStore(s => s.setFaceRoleHover);
+  // Sıra otomatik role göre: rol değişince satır yerinden oynamaz.
+  const faces = useMemo(() => [...bodyRoleFaces(shape)]
+    .sort((a, b) => FACE_ROLES.indexOf(a.auto) - FACE_ROLES.indexOf(b.auto) || b.area - a.area || a.gi - b.gi), [shape]);
   useEffect(() => () => setFaceRoleHover(null), [setFaceRoleHover]);
   if (!faces.length) return null;
-  const hover = (gi: number | null) => setFaceRoleHover(gi == null ? null : { shapeId: shape.id, gi });
-  const axisLabel = (f: { axis: string | null }) => (f.axis ? (PLINTH_FACING_LABEL[f.axis] ?? f.axis) : '∠');
-  // Liste varsayılan kapalı ("Show list"); küpteki rozetler soldaki "Face roles" düğmesiyle — ikisi birbirinden bağımsız.
   return (
-    <ParamSection title="Faces" count={faces.length}
-      right={<div className="flex items-center gap-1.5">
-        {showFaceRoles && <span className="yago-hint shrink-0" title="Face role labels are shown on the body — turn them off with Face roles on the left">labels on</span>}
-        <button type="button" onClick={() => setListOpen(o => !o)} aria-pressed={listOpen}
-          title="List every face of the body with its role here — change a role from the list"
-          className={`h-[22px] px-2.5 rounded-[6px] text-[10.5px] font-semibold tracking-[0.02em] ring-1 transition-colors
-            ${listOpen ? 'bg-[#ffeddf] text-[#c2410c] ring-[1.5px] ring-[#ef8f50]' : 'bg-white text-stone-600 ring-[#e3ddd4] hover:bg-[#f6f3ee] hover:ring-[#cfc7bc] hover:text-stone-800'}`}>
-          {listOpen ? 'Hide list' : 'Show list'}
-        </button>
-      </div>}>
-      {listOpen && (
-        <>
-          <div className={P_ROW} title="Front of the body (default +Z). Every face role, the plinth leg offsets, doors, backs and the quick body follow it.">
-            <span className={P_CODE}>F</span>
-            <span className={P_DESC}>Front of the body</span>
-            <span className="yago-hint shrink-0 pr-1">{front.source === 'parameter' ? 'set here' : 'default'}</span>
-            <select value={front.facing} onChange={e => setBodyFrontAxis(shape.id, e.target.value as PlinthFacing)} className={`${P_SELECT} w-[84px]`} style={{ fontFamily: UI_FONT }}>
-              {PLINTH_FACINGS.map(f => <option key={f} value={f}>{PLINTH_FACING_LABEL[f]}</option>)}
-            </select>
-          </div>
-          {faces.map(f => (
-            <div key={f.gi} className={P_ROW} onMouseEnter={() => hover(f.gi)} onMouseLeave={() => hover(null)}
-              title={`${axisLabel(f)} face · ${f.size[0]} × ${f.size[1]} mm · ${faceRoleText(f)}${f.kind ? ` (faces ${FACE_ROLE_LABEL[f.role].toLowerCase()})` : ''}`}>
-              <span className={P_CODE} style={f.axis ? undefined : { color: '#b45309' }}>{axisLabel(f)}</span>
-              <span className="shrink-0 w-[8px] h-[8px] rounded-full" style={{ background: ROLE_DOT[f.kind ?? f.role] }} />
-              <span className={P_DESC}>{f.size[0]} × {f.size[1]} <span className="yago-unit">mm</span></span>
-              <select value={f.kind ?? f.role} onChange={e => setBodyFaceRole(shape.id, f.gi, e.target.value as FaceRole | FaceKind)}
-                className={`${P_SELECT} w-[118px] ${f.overridden ? '!text-orange-700 font-semibold' : ''}`} style={{ fontFamily: UI_FONT }}>
-                {FACE_ROLES.map(r => <option key={r} value={r}>{FACE_ROLE_LABEL[r]}</option>)}
-                <optgroup label="Column / beam">{FACE_KINDS.map(k => <option key={k} value={k}>{FACE_KIND_LABEL[k]}</option>)}</optgroup>
-              </select>
-              {f.overridden && <DelBtn title="Reset this face" onClick={() => setBodyFaceRole(shape.id, f.gi, null)} />}
-            </div>
-          ))}
-        </>
-      )}
+    <ParamSection title="Face roles" count={faces.length} hint="which side of the cabinet each face is — panel types, edge bands and connectors follow it">
+      <div className="pr-root" style={{ display: 'flex', flexDirection: 'column', gap: 4 }} data-face-list="">
+        <style>{PARAM_CSS}</style>
+        <FrontRow shape={shape} />
+        {faces.map(f => <FaceRow key={f.gi} shape={shape} f={f} />)}
+      </div>
     </ParamSection>
   );
 }

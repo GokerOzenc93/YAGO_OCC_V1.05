@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { type Shape, useStoreFields, useAppStore, requestRebuild, sceneSwap } from './store';
-import { Toolbar, Sidebar, ParametersPanel, CommandKeys, StatusBar, ErrorBoundary } from './Ui';
+import { Toolbar, Sidebar, ParametersPanel, CommandKeys, StatusBar, ErrorBoundary, FaceRoleMenu } from './Ui';
 import { initReplicad, listen } from './Geometry';
 import { initMeshCut } from './CutWorker';
 import { loadAccessoryLibrary } from './AccessoryService';
@@ -13,7 +13,7 @@ import { DraftViewport, DrawingPanel } from './DraftView';
 import { SpacePanel, SideTabs } from './Space';
 import { MaterialsPanel } from './Materials';
 import { CatalogDock, ModuleEditBar } from './Catalog';
-import { DeleteButton, ModuleRadialMenu, ModuleToolsLayer, PanelPickStrip, PanelPickWatch } from './ModuleTools';
+import { DeleteButton, FaceRolePick, ModuleRadialMenu, ModuleToolsLayer, PanelPickStrip, PanelPickWatch } from './ModuleTools';
 import { FormPaintLayer, FormShopChrome, FormShopLayer, FormsDock } from './DoorFormsView';
 import { setCatOpen, useDraft } from './Draft';
 import { type DocJob, closeDrawing, openJobDrawing, releaseDrawing, saveProject, useDoc } from './ProjectFile';
@@ -125,7 +125,7 @@ export default function CadApp({ job, onExit }: { job: DocJob; onExit: () => voi
         {/* `clip`: içeride ekran dışında kalan bir öğeye odaklanılınca kap sessizce kayıp düğmeleri kaçırmasın. */}
         <div className="flex-1 min-h-0 overflow-clip relative" style={{ background: '#fdfcfa' }}>
           {/* Soldaki Space / Sketch paneli ya da kenar çubuğu açıkken 3B görünüm soldan daralır (DraftView). */}
-          <DraftViewport><Scene><ModuleToolsLayer /><PanelPickWatch /><FormShopLayer /><FormPaintLayer /></Scene></DraftViewport>
+          <DraftViewport><Scene><ModuleToolsLayer /><FaceRolePick /><PanelPickWatch /><FormShopLayer /><FormPaintLayer /></Scene></DraftViewport>
           {/* Çekmece kasası atölyesi açıkken: sahnenin üstünde "neredeyim / nasıl dönerim" şeridi. */}
           <DrawerWorkshopBar />
           <Sidebar parametersContent={<ParametersPanel />} assemblyContent={<AssemblyPanel drawerStep={DrawerDoorStep} hingeStep={HingeDoorStep} hangerStep={HangerBackStep} bayStage={BayStage} notchStage={NotchStage} quickStage={QuickBodyStage} />} accessoriesContent={<AccessoriesPanel />} topBar={<ModuleEditBar />} />
@@ -141,6 +141,8 @@ export default function CadApp({ job, onExit }: { job: DocJob; onExit: () => voi
           <SideTabs />
           {/* Sağ tık menüsü: imlecin çevresine dağılan yuvarlak düğmeler (modül: taşı · döndür · kopyala · noktadan noktaya · ölçü …). */}
           <ModuleRadialMenu />
+          {/* Sahnede tıklanan yüzün rol listesi (Parameters › Face roles). */}
+          <FaceRoleMenu />
           {/* Panel kipi: tıklanan yerin altındaki parçaların resimleri, imlecin ucunda. */}
           <PanelPickStrip />
         </div>

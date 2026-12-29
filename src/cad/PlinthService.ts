@@ -84,8 +84,9 @@ export function plinthVfIndex(s: PlinthSet, vfs = useAppStore.getState().virtual
 }
 
 /* ───────── GÖVDE YÜZ ROLLERİ (gövde parametresi `faceRoles`) ───────── */
-/** `role` yoksa yön rolü otomatik kalır; `kind` = kolon / kiriş görevi (yön rolünden bağımsız). */
-export interface FaceRoleOverride { descriptor: FaceDescriptor; role?: FaceRole; kind?: FaceKind }
+/** `role` yoksa yön rolü otomatik kalır; `kind` = kolon / kiriş görevi (yön rolünden bağımsız). İkisi de yoksa kayıt yalnız "bu yüz otomatik"
+ *  demektir: yanındaki yüze verilen rol buraya sıçramasın (bkz. setBodyFaceRole). `curved`: eğri (bombe) yüzün kaydı. */
+export interface FaceRoleOverride { descriptor: FaceDescriptor; role?: FaceRole; kind?: FaceKind; curved?: boolean }
 export interface BodyFaceRoles { frontAxis?: PlinthFacing | null; overrides?: FaceRoleOverride[] }
 export interface BodyFace {
   gi: number; normal: Vec3; center: Vec3; area: number; axis: AxisDir | null;
@@ -94,6 +95,8 @@ export interface BodyFace {
   descriptor: FaceDescriptor; auto: FaceRole; role: FaceRole; overridden: boolean;
   /** Özel görev (kolon yanı / kolon önü / kiriş önü / kiriş yatayı) — yalnız elle verilir. */
   kind?: FaceKind;
+  /** Eğri (bombe) yüz: yalnız rol arayüzünde ve panel tipinde sayılır (bodyCurvedFaces); `bodyFaces` düz yüzlerdir. */
+  curved?: boolean;
 }
 export const FACE_ROLE_ORDER: FaceRole[] = ['front', 'rear', 'left', 'right', 'top', 'bottom'];
 export const bodyFaceRolesOf = (body: Shape | undefined | null): BodyFaceRoles => (body?.parameters?.faceRoles as BodyFaceRoles | undefined) ?? {};
@@ -112,11 +115,11 @@ const axisOfNormal = (n: THREE.Vector3): AxisDir | null => {
   return null;
 };
 /** Üstüne yazma eşlemesi: aynı eksen yönü (eğik yüzde normal açısı) + en yakın normalize merkez (boyut değişince de tutar). */
-function matchOverride(desc: FaceDescriptor, overrides: FaceRoleOverride[]): FaceRoleOverride | null {
+function matchOverride(desc: FaceDescriptor, overrides: FaceRoleOverride[], curved = false): FaceRoleOverride | null {
   let best: FaceRoleOverride | null = null, bestD = 0.3;
   const n = new THREE.Vector3(...desc.normal);
   for (const o of overrides) {
-    const d = o.descriptor; if (!d) continue;
+    const d = o.descriptor; if (!d || !!o.curved !== curved) continue;
     const sameAxis = desc.axisDirection && d.axisDirection ? desc.axisDirection === d.axisDirection
       : !desc.axisDirection && !d.axisDirection ? n.dot(new THREE.Vector3(...d.normal)) > 0.9 : false;
     if (!sameAxis) continue;
@@ -125,10 +128,19 @@ function matchOverride(desc: FaceDescriptor, overrides: FaceRoleOverride[]): Fac
   }
   return best;
 }
-const _facesCache = new Map<string, BodyFace[]>();
+interface BodyFaceSet { flat: BodyFace[]; curved: BodyFace[] }
+const _facesCache = new Map<string, BodyFaceSet>();
+/** Rol verilen en küçük eğri yüz (mm): köşe yuvarlatmaları yüz sayılmaz. */
+const CURVED_ROLE_MIN = 80;
 /** Gövdenin DÜZ yüzleri rolleriyle (otomatik + parametre); sıra: ön, arka, sol, sağ, üst, alt — her rolde alan azalan. */
-export function bodyFaces(body: Shape | undefined | null, st = useAppStore.getState()): BodyFace[] {
-  if (!body?.geometry) return [];
+export const bodyFaces = (body: Shape | undefined | null, st = useAppStore.getState()): BodyFace[] => faceSetOf(body, st).flat;
+/** Gövdenin EĞRİ (bombe) yüzleri rolleriyle: `bodyFaces`e katılmaz (kapak / arkalık / ayak hesabı düz yüz ister). */
+export const bodyCurvedFaces = (body: Shape | undefined | null, st = useAppStore.getState()): BodyFace[] => faceSetOf(body, st).curved;
+/** Rol verilebilen bütün yüzler (küpteki etiketler, soldaki liste, yüze tıklama). */
+export const bodyRoleFaces = (body: Shape | undefined | null, st = useAppStore.getState()): BodyFace[] => { const s = faceSetOf(body, st); return s.curved.length ? [...s.flat, ...s.curved] : s.flat; };
+const NO_FACES: BodyFaceSet = { flat: [], curved: [] };
+function faceSetOf(body: Shape | undefined | null, st = useAppStore.getState()): BodyFaceSet {
+  if (!body?.geometry) return NO_FACES;
   const geo = body.geometry;
   const facing = bodyFrontAxis(body, st).facing;
   const fr = bodyFaceRolesOf(body);
@@ -136,12 +148,13 @@ export function bodyFaces(body: Shape | undefined | null, st = useAppStore.getSt
   const pos = geo.getAttribute('position') as THREE.BufferAttribute | undefined;
   const key = `${body.id}|${geo.uuid}|${pos?.version ?? 0}|${facing}|${JSON.stringify(overrides)}`;
   const hit = _facesCache.get(key); if (hit) return hit;
-  const out: BodyFace[] = [];
+  const out: BodyFaceSet = { flat: [], curved: [] };
   try {
     const { faces, groups } = getFacesAndGroups(geo);
     groups.forEach((g, gi) => {
-      if (g.isCurved) return;
-      const n = g.normal.clone().normalize();
+      const n = g.normal.clone().normalize(), curved = !!g.isCurved;
+      // Kapanan eğri (delik, silindir) hiçbir yöne bakmaz.
+      if (curved && g.faceIndices.reduce((s, fi) => s + faces[fi].normal.dot(n), 0) / g.faceIndices.length < 0.5) return;
       const bounds = { min: [Infinity, Infinity, Infinity] as Vec3, max: [-Infinity, -Infinity, -Infinity] as Vec3 };
       for (const fi of g.faceIndices) for (const v of faces[fi].vertices) for (let a = 0; a < 3; a++) {
         const c = v.getComponent(a); if (c < bounds.min[a]) bounds.min[a] = c; if (c > bounds.max[a]) bounds.max[a] = c;
@@ -149,18 +162,19 @@ export function bodyFaces(body: Shape | undefined | null, st = useAppStore.getSt
       const span = [0, 1, 2].map(a => bounds.max[a] - bounds.min[a]);
       const dom = [Math.abs(n.x), Math.abs(n.y), Math.abs(n.z)].indexOf(Math.max(Math.abs(n.x), Math.abs(n.y), Math.abs(n.z)));
       const inPlane = [0, 1, 2].filter(a => a !== dom);
+      if (curved && Math.min(span[inPlane[0]], span[inPlane[1]]) < CURVED_ROLE_MIN) return;
       const face: FaceData = { faceIndex: -1, normal: n, center: g.center.clone(), vertices: [], area: g.totalArea };
       const descriptor = createFaceDescriptor(face, geo);
       const auto = roleOfNormal(n, facing);
-      const ov = matchOverride(descriptor, overrides);
-      out.push({
+      const ov = matchOverride(descriptor, overrides, curved);
+      (curved ? out.curved : out.flat).push({
         gi, normal: [n.x, n.y, n.z], center: [g.center.x, g.center.y, g.center.z], area: g.totalArea, axis: axisOfNormal(n),
-        size: [round1(span[inPlane[0]]), round1(span[inPlane[1]])], bounds, descriptor, auto, role: ov?.role ?? auto, overridden: !!ov,
-        ...(isFaceKind(ov?.kind) ? { kind: ov!.kind } : {}),
+        size: [round1(span[inPlane[0]]), round1(span[inPlane[1]])], bounds, descriptor, auto, role: ov?.role ?? auto, overridden: !!(ov?.role || ov?.kind),
+        ...(isFaceKind(ov?.kind) ? { kind: ov!.kind } : {}), ...(curved ? { curved } : {}),
       });
     });
   } catch { /* yüz çözümü başarısız → rol yok (kenarlar normalden) */ }
-  out.sort((a, b) => (FACE_ROLE_ORDER.indexOf(a.role) - FACE_ROLE_ORDER.indexOf(b.role)) || (b.area - a.area));
+  for (const l of [out.flat, out.curved]) l.sort((a, b) => (FACE_ROLE_ORDER.indexOf(a.role) - FACE_ROLE_ORDER.indexOf(b.role)) || (b.area - a.area));
   if (_facesCache.size > 48) _facesCache.delete(_facesCache.keys().next().value as string);
   _facesCache.set(key, out);
   return out;
@@ -174,17 +188,29 @@ export function setBodyFrontAxis(shapeId: string, facing: PlinthFacing | null): 
   st.updateShape(shapeId, { parameters: { ...body.parameters, faceRoles: next } } as Partial<Shape>);
 }
 /** Yüz rolü üstüne yazma (parametre). Yön rolü (ön / arka / …): otomatiğe eşitse ya da null ise kayıt silinir (yüz otomatiğe döner), özel
- *  görev kalkar. Özel görev (kolon / kiriş): yüzün yön rolü olduğu gibi kalır, yalnız görev yazılır. */
+ *  görev kalkar. Özel görev (kolon / kiriş): yüzün yön rolü olduğu gibi kalır, yalnız görev yazılır.
+ *  HER YÜZ KENDİ KAYDINI TUTAR (Goker, 29 Ara 2026: "yüzeye ne seçilecek seçememeye başladım"): kayıt yüze yön + en yakın merkezle bağlanır. Küçük
+ *  basamaklarda (kolon çentiği, iki kademeli köşe) aynı yöne bakan komşu yüz de o kayda yakındır: rol komşuya sıçrıyor, komşuya rol verilince
+ *  ilkininki siliniyordu. Artık yazarken bütün yüzlerin bugünkü rolü kendi yerine yeniden yazılır; komşunun kaydına yakın duran otomatik yüz
+ *  "otomatik" diye işaretlenir. */
 export function setBodyFaceRole(shapeId: string, gi: number, role: FaceRole | FaceKind | null): void {
   const st = useAppStore.getState();
   const body = shapeById(shapeId, st.shapes); if (!body) return;
-  const face = bodyFaces(body, st).find(f => f.gi === gi); if (!face) return;
-  const fr = bodyFaceRolesOf(body);
-  const kept = (fr.overrides ?? []).filter(o => matchOverride(face.descriptor, [o]) === null);
-  const next: FaceRoleOverride | null = isFaceKind(role)
-    ? { descriptor: face.descriptor, kind: role, ...(face.role !== face.auto ? { role: face.role } : {}) }
-    : role && role !== face.auto ? { descriptor: face.descriptor, role } : null;
-  const overrides = next ? [...kept, next] : kept;
+  const all = bodyRoleFaces(body, st), face = all.find(f => f.gi === gi); if (!face) return;
+  const fr = bodyFaceRolesOf(body), was = fr.overrides ?? [];
+  const own = (f: BodyFace): FaceRoleOverride => ({ descriptor: f.descriptor, ...(f.curved ? { curved: true } : {}) });
+  // Şu an hiçbir yüze denk gelmeyen kayıt durur (yüzü geri gelebilir).
+  const overrides = was.filter(o => all.every(f => matchOverride(f.descriptor, [o], !!f.curved) === null));
+  const bare: BodyFace[] = [];
+  for (const f of all) {
+    const ov = f === face ? null : matchOverride(f.descriptor, was, !!f.curved);
+    const rec: FaceRoleOverride | null = f !== face ? (ov?.role || ov?.kind ? { ...ov, ...own(f) } : null)
+      : isFaceKind(role) ? { ...own(f), kind: role, ...(f.role !== f.auto ? { role: f.role } : {}) }
+        : role && role !== f.auto ? { ...own(f), role } : null;
+    if (rec) overrides.push(rec); else bare.push(f);
+  }
+  const taken = [...overrides];
+  for (const f of bare) if (matchOverride(f.descriptor, taken, !!f.curved)) overrides.push(own(f));
   st.updateShape(shapeId, { parameters: { ...body.parameters, faceRoles: { ...fr, overrides } } } as Partial<Shape>);
   // Rol / görev panelin tipini (→ bağlayıcılarını) değiştirebilir: yalnız kesicisi değişen paneller yenilenir.
   void requestRebuild(shapeId, { connectorsOnly: true });

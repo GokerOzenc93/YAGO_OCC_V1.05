@@ -27,8 +27,8 @@ import { create } from 'zustand';
 import { holdOff, useTouch } from '../Input';
 import { type RootState, useFrame, useThree } from '@react-three/fiber';
 import { Html } from '@react-three/drei/web/Html';
-import { type AppState, type FacePickList, type SceneToolStatus, type Shape, Tool, ViewMode, childPanelsOf, facePickGeo, escapeOwners, moduleIds, panelOfVf, requestRebuild, rigidXformMap, shapeById, useAppStore } from './store';
-import { type AxisDir, type AxisLetter, type Vec3, type PressAt, axisDirToVec, getShapeMatrix, listen, outlineGeometry, pressStart, pressStill } from './Geometry';
+import { type AppState, type FacePickList, type SceneToolStatus, type Shape, Tool, ViewMode, childPanelsOf, facePickGeo, escapeOwners, moduleIds, panelOfVf, requestRebuild, rigidXformMap, shapeById, useAppStore, useFaceRolePicking, focusBlurred, focusSoloed } from './store';
+import { type AxisDir, type AxisLetter, type Vec3, type PressAt, axisDirToVec, flatGroupOfFace, getFacesAndGroups, getShapeMatrix, groupIndexOfFace, listen, outlineGeometry, pressStart, pressStill } from './Geometry';
 import {
   AXIS_DISPLAY, AXIS_RGB, EDGE_ANGLE_THRESHOLD, EX_TEXT, EdgeLines, GizmoDot, SCENE_EX, SceneAngleSector, SceneExArrow, SceneNumInput, ScenePanelGhost, SceneRotateRing,
   enterBodyEdit, gk, numOf, parseNonZero, pickPos, safeEdgePoints, worldPerPixel,
@@ -40,7 +40,7 @@ import { leftInsetNow } from './store';
 import { deleteDoorGroupWithMembers, doorGroupName } from './DoorService';
 import { backGroupName, deleteBackGroupWithMembers } from './BackService';
 import { deletePanelGroupWithMembers } from './PanelGroupService';
-import { deletePlinthSetAndSync, finishPlinthEdit, isPlinthRow } from './PlinthService';
+import { bodyRoleFaces, deletePlinthSetAndSync, finishPlinthEdit, isPlinthRow } from './PlinthService';
 import { removeDrawerBay } from './DrawerService';
 import { SNAP_LABEL, type SnapKind, enterKey, eraseSelection, useDraft } from './Draft';
 import { type Cursor, dimActive, dimDelete, rctx, scan, useDim } from './Dim';
@@ -749,6 +749,66 @@ function moduleHit(three: Three, x: number, y: number): { id: string; p: V } | n
   return null;
 }
 
+/** YÜZE TIKLA → ROLÜNÜ SEÇ ("Face roles" açık + Parameters sayfası): imlecin altındaki gövde yüzü boyanır, tık o yüzün rol listesini açar; aynı yere
+ *  yeniden tık bir arkadaki yüze geçer. Paneller, kapaklar ve gövdenin saydamlığı araya girmez: ışın doğrudan gövdenin kendi yüzlerine bakar. Sürükleme
+ *  görünümü döndürür (Geometry › TIK ≠ SÜRÜKLEME). Kapalıyken / başka sayfada sahne her zamanki gibidir. */
+export function FaceRolePick(): null {
+  const gl = useThree(s => s.gl), get = useThree(s => s.get), on = useFaceRolePicking();
+  useEffect(() => {
+    if (!on) return;
+    const el = gl.domElement, mesh = new THREE.Mesh(undefined, new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }));
+    let press: PressAt | null = null, swallow = false, raf = 0, last: { x: number; y: number; gis: string; at: number } | null = null;
+    /** Işının sırayla geçtiği yüzler (öndeki önce); gövde boşsa / başka komut sürüyorsa boş. */
+    const under = (x: number, y: number): { id: string; gis: number[] } | null => {
+      const st = useAppStore.getState(), body = shapeById(st.selectedShapeId, st.shapes);
+      if (!body?.geometry || body.type === 'panel' || sceneBusyNow()) return null;
+      const rc = new THREE.Raycaster(), three = get(); rc.camera = three.camera; rc.ray.copy(rayAt(three, x, y, rc));
+      mesh.geometry = body.geometry; mesh.matrixWorld.copy(getShapeMatrix(body));
+      const { groups } = getFacesAndGroups(body.geometry), known = new Set(bodyRoleFaces(body).map(f => f.gi)), gis: number[] = [];
+      for (const h of rc.intersectObject(mesh, false)) {
+        const own = groupIndexOfFace(groups, h.faceIndex ?? undefined), gi = known.has(own) ? own : flatGroupOfFace(groups, h.faceIndex ?? undefined);
+        if (known.has(gi) && !gis.includes(gi)) gis.push(gi);
+      }
+      return gis.length ? { id: body.id, gis } : null;
+    };
+    const hover = (h: { shapeId: string; gi: number } | null) => {
+      const st = useAppStore.getState(), c = st.faceRoleHover; if (st.faceRoleMenu || (c?.gi === h?.gi && c?.shapeId === h?.shapeId)) return;
+      st.setFaceRoleHover(h); el.style.cursor = h ? 'pointer' : '';
+    };
+    const off = listen(window, {
+      pointermove: (e: PointerEvent) => {
+        if (e.target !== el) { if (last && !(e.target as Element | null)?.closest?.('[data-face-tag],[data-face-row],[data-face-role-menu]')) hover(null); el.style.cursor = ''; return; }
+        if (e.buttons !== 0) return;
+        const x = e.clientX, y = e.clientY; cancelAnimationFrame(raf);
+        raf = requestAnimationFrame(() => { const u = under(x, y); hover(u && { shapeId: u.id, gi: u.gis[0] }); });
+      },
+      pointerdown: (e: PointerEvent) => {
+        press = null; swallow = false;
+        if (e.button !== 0 || e.target !== el || !e.isPrimary) return;
+        const u = under(e.clientX, e.clientY); if (!u) return;
+        // Önünde başka bir modül duruyorsa tık onundur (odakta flu / gizli komşular sayılmaz).
+        const st = useAppStore.getState(), alone = st.focusId === u.id && (focusBlurred(st) || focusSoloed(st)), top = alone ? null : moduleHit(get(), e.clientX, e.clientY);
+        if (top && top.id !== u.id) return;
+        press = pressStart(e);
+      },
+      pointerup: (e: PointerEvent) => {
+        const still = e.button === 0 && pressStill(press, e); press = null;
+        if (!still) return;
+        const u = under(e.clientX, e.clientY); if (!u) return;
+        swallow = true;
+        const gis = u.gis.join(), again = !!last && last.gis === gis && Math.hypot(e.clientX - last.x, e.clientY - last.y) <= 8, at = again ? (last!.at + 1) % u.gis.length : 0;
+        last = { x: e.clientX, y: e.clientY, gis, at };
+        // Liste imlecin sağ altında açılır: tıklanan yer boş kalır, aynı yere yeniden tıklanabilir.
+        useAppStore.getState().setFaceRoleMenu({ shapeId: u.id, gi: u.gis[at], at: { left: e.clientX + 14, right: e.clientX + 14, top: e.clientY - 4, bottom: e.clientY + 4 } });
+      },
+      click: (e: MouseEvent) => { if (swallow && e.target === el) { swallow = false; e.preventDefault(); e.stopPropagation(); } },
+      dblclick: (e: MouseEvent) => { if (e.target === el && last && Math.hypot(e.clientX - last.x, e.clientY - last.y) <= 8) { e.preventDefault(); e.stopPropagation(); } },
+      pointercancel: () => { press = null; },
+    }, true);
+    return () => { off(); cancelAnimationFrame(raf); el.style.cursor = ''; (mesh.material as THREE.Material).dispose(); const st = useAppStore.getState(); if (st.faceRoleMenu) st.setFaceRoleMenu(null); else st.setFaceRoleHover(null); };
+  }, [on, gl, get]);
+  return null;
+}
 /** PANEL KİPİNDE SAĞ TIK = DÜZENLE (Goker, 23 Ara 2026: "menü açılmasın, soldaki bardan edit demek olsun"): seçili (turuncu) parça imlecin altındaysa o,
  *  değilse en öndeki parça sol bardaki kartında açılır. Altta panel yoksa bir şey olmaz. */
 function editPanelUnder(three: Three, x: number, y: number): void {
