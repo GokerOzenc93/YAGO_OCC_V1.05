@@ -1661,15 +1661,17 @@ export const CAT_W = 372;
 export const HDL_W = 372;
 /** Sol yuvadaki Door forms (kapak formu kataloğu / atölyesi) paneli. */
 export const FRM_W = 372;
+/** Soldaki Accessories (sahne aksesuarları kataloğu) panelinin genişliği (px). */
+export const ACC_W = 372;
 export const PANEL_SLIDE_MS = 720;
 export const PANEL_SLIDE = `${PANEL_SLIDE_MS}ms cubic-bezier(0.22,1,0.36,1)`;
-const leftInsetOf = (sb: number, spaceOpen: boolean, panelOpen: boolean, matOpen = false, catOpen = false, hdlOpen = false, frmOpen = false) => Math.max(sb, spaceOpen ? SPACE_W : panelOpen ? PANEL_W : matOpen ? MAT_W : catOpen ? CAT_W : hdlOpen ? HDL_W : frmOpen ? FRM_W : 0);
+const leftInsetOf = (sb: number, spaceOpen: boolean, panelOpen: boolean, matOpen = false, catOpen = false, hdlOpen = false, frmOpen = false, accOpen = false) => Math.max(sb, spaceOpen ? SPACE_W : panelOpen ? PANEL_W : matOpen ? MAT_W : catOpen ? CAT_W : hdlOpen ? HDL_W : frmOpen ? FRM_W : accOpen ? ACC_W : 0);
 /** Sol yuvanın sahneden aldığı HEDEF genişlik: açık panel (Edit şeridi · Space · Sketch). Sekmeler sahnenin üstünde durur. */
 export function useLeftInset(): number {
-  const sb = useAppStore(st => st.sidebarInset), space = useDraft(s => s.spaceOpen), sketch = useDraft(s => s.panelOpen), mat = useDraft(s => s.matOpen), cat = useDraft(s => s.catOpen), hdl = useDraft(s => s.hdlOpen), frm = useDraft(s => s.frmOpen);
-  return leftInsetOf(sb, space, sketch, mat, cat, hdl, frm);
+  const sb = useAppStore(st => st.sidebarInset), space = useDraft(s => s.spaceOpen), sketch = useDraft(s => s.panelOpen), mat = useDraft(s => s.matOpen), cat = useDraft(s => s.catOpen), hdl = useDraft(s => s.hdlOpen), frm = useDraft(s => s.frmOpen), acc = useDraft(s => s.accOpen);
+  return leftInsetOf(sb, space, sketch, mat, cat, hdl, frm, acc);
 }
-export const leftInsetNow = (): number => { const d = useDraft.getState(); return leftInsetOf(useAppStore.getState().sidebarInset, d.spaceOpen, d.panelOpen, d.matOpen, d.catOpen, d.hdlOpen, d.frmOpen); };
+export const leftInsetNow = (): number => { const d = useDraft.getState(); return leftInsetOf(useAppStore.getState().sidebarInset, d.spaceOpen, d.panelOpen, d.matOpen, d.catOpen, d.hdlOpen, d.frmOpen, d.accOpen); };
 /** Sol yuvanın sahneyi O AN örttüğü genişlik (kayarken ara değer; görünüm kabının soluna göre): kenar çubuğunun sağ kenarı ya da sekmelerin
  *  sol kenarı (sekmeler açık panelin kenarına yapışık kayar — onların solu Space / Sketch'in de kenarıdır). Hiçbiri yoksa null. */
 export function leftVisualInset(parentRect: DOMRect): number | null {
