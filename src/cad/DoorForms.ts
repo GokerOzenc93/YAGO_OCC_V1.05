@@ -5,6 +5,8 @@
            yalnız eksene uzaklığa bağlıdır: h(r) = o yarıçapta bıçağın en alt noktası (dıştan içe en küçük → oyuk bıçak da doğru iz bırakır).
    İŞLEM   Çizim (Sketch adımı biçiminde: nokta bağları + kenar ölçüleri → her kapak ölçüsünde yeniden çözülür) + bıçak + derinlik + NASIL:
            çizgi üstü · içi · dışı · sivri köşe (içten, köşelerde bıçak yükselerek çıkar) · tarama (kapalı alanın içi, bıçak çapına göre adım).
+           Bir ÇİZİME birden çok işlem bağlanır (FormOp.from) ve her işlem çizimin istediği ÇİZGİLERİNDE gider (FormOp.lines): aynı ofset çizgisi bir
+           bıçakla taranıp başka bir bıçakla başka derinlikte ortasından gidilebilir.
    SÜPÜRME Katı gövde (B-Rep / ağ boolean) YOK. Panel bir YÜKSEKLİK ALANIDIR: takım yolunun her parçası için z = min(z, uç + h(uzaklık)).
            Her düğüm yüksekliğinin yanında o kesimin EĞİMİNİ, en yakın DİK KENARINA uzaklığını ve DAMGASINI (hangi parça kesti) taşır. Düğümler eşit
            aralıklı değildir: bıçağın geçtiği kuşaklarda sık, düz yerde seyrek (gridFor). Kapak ölçüsü değişince yalnız bu yeniden hesaplanır.
@@ -36,9 +38,45 @@ export const FORM_MODE_SUB: Record<FormMode, string> = {
   sharp: 'inside the line, and the knife climbs out at every corner so the corner comes out sharp', pocket: 'the whole area inside the line is cleared, pass by pass',
 };
 /** İŞLEM: çizim + bıçak + derinlik (ifade olabilir) + nasıl. `step`: taramada geçişler arası adım (bıçak çapının yüzdesi). */
-export interface FormOp { id: string; cutterId: string; mode: FormMode; depth: string; step?: number; sk: SketchFeature | null }
+export interface FormOp {
+  id: string; cutterId: string; mode: FormMode; depth: string; step?: number; sk: SketchFeature | null;
+  /** ORTAK ÇİZİM (Goker, 28 Ara 2026: "bir çizgiye birden fazla işlem atayabileyim … ayrı bıçakla ayrı derinliklerde"): çizimi taşıyan işlemin kimliği —
+   *  bu işlemin kendi `sk`si yoktur (null), o işlemin çizimiyle çalışır. Çizimin sahibinde alan yoktur. */
+  from?: string;
+  /** Çizimin hangi çizgilerinde gider (çizgi kimlikleri — sketchLineIds). Yoksa: hepsinde, sonradan çizilenler dahil. */
+  lines?: string[];
+}
 /** KAPAK FORMU: temsili ölçü (tasarlanırken görülen), parametreler, işlemler (sırayla). */
 export interface DoorForm { id: string; name: string; cat: string; w: number; h: number; t: number; params: FormParam[]; ops: FormOp[]; createdAt: number; updatedAt: number }
+
+/** Çizimin çizgi kimlikleri (sıra = shapes). Kimliksiz eski çizimde sıra numarası. */
+export const sketchLineIds = (sk: SketchFeature): string[] => sk.shapes.map((_, i) => sk.ids?.[i] ?? `l${i}`);
+/** İşlemin çizimini taşıyan işlem (çoğu zaman kendisi). */
+export const drawOwner = (ops: FormOp[], op: FormOp): FormOp => (op.from ? ops.find(o => o.id === op.from) ?? op : op);
+export const opSketch = (ops: FormOp[], op: FormOp): SketchFeature | null => drawOwner(ops, op).sk;
+/** Aynı çizimi kullanan işlemler (kendisi dahil, sırayla). */
+export const sameDrawing = (ops: FormOp[], op: FormOp): FormOp[] => { const id = drawOwner(ops, op).id; return ops.filter(o => o.id === id || o.from === id); };
+/** Aynı çizime bir işlem daha: yeni işlem o çizimin son işleminin arkasına girer. */
+export function addToDrawing(ops: FormOp[], op: FormOp, add: FormOp): FormOp[] {
+  const g = sameDrawing(ops, op), at = ops.indexOf(g[g.length - 1]) + 1;
+  return [...ops.slice(0, at), { ...add, sk: null, from: drawOwner(ops, op).id }, ...ops.slice(at)];
+}
+/** İşlemi siler. Çizimin sahibi silinirse çizim, onu kullanan ilk işleme geçer (öbürleri artık ona bakar). */
+export function removeOp(ops: FormOp[], id: string): FormOp[] {
+  const gone = ops.find(o => o.id === id), heir = gone ? ops.find(o => o.from === id) : undefined, rest = ops.filter(o => o.id !== id);
+  if (!gone || !heir) return rest;
+  return rest.map(o => { if (o.from !== id) return o; if (o.id !== heir.id) return { ...o, from: heir.id }; const n = { ...o, sk: gone.sk }; delete n.from; return n; });
+}
+/** Sırayı değiştirir: önce aynı çizimin işlemleri arasında; ucundaysa çizimin bütün işlemleri birlikte komşu çizimin öbür yanına geçer. */
+export function moveOp(ops: FormOp[], id: string, d: -1 | 1): FormOp[] {
+  const op = ops.find(o => o.id === id); if (!op) return ops;
+  const groups: FormOp[][] = [];
+  for (const o of ops) if (!groups.some(g => g.includes(o))) groups.push(sameDrawing(ops, o));
+  const gi = groups.findIndex(g => g.includes(op)), g = groups[gi], i = g.indexOf(op), j = i + d;
+  if (j >= 0 && j < g.length) [g[i], g[j]] = [g[j], g[i]];
+  else if (gi + d >= 0 && gi + d < groups.length) [groups[gi], groups[gi + d]] = [groups[gi + d], groups[gi]];
+  return groups.flat();
+}
 
 const num = (v: unknown, d: number, lo: number, hi: number) => { const n = typeof v === 'number' ? v : parseFloat(String(v ?? '').replace(',', '.')); return Number.isFinite(n) ? Math.max(lo, Math.min(hi, n)) : d; };
 const clone = <T,>(x: T): T => JSON.parse(JSON.stringify(x)) as T;
@@ -301,12 +339,15 @@ const flat = (pl: Poly, z: number): number[] => { const o: number[] = [], n = pl
 export interface FormSolve { passes: ToolPass[]; /** işlemlerin çözülmüş çizgileri (sahnede gösterim) */ lines: Record<string, Float32Array[]>; errors: Record<string, string>; length: number }
 /** Formun bütün takım yolu, verilen kapak ölçüsünde. İşlem çözülemezse atlanır, nedeni `errors`a yazılır. */
 export function solveForm(form: DoorForm, W: number, H: number, T: number, cutters: FormCutter[]): FormSolve {
-  const vars = formVars(form, W, H, T), passes: ToolPass[] = [], errors: Record<string, string> = {}, lines: FormSolve['lines'] = {};
+  const vars = formVars(form, W, H, T), passes: ToolPass[] = [], errors: Record<string, string> = {}, lines: FormSolve['lines'] = {}, placed = new Map<SketchFeature, Shape2[]>();
   for (const op of form.ops) {
-    if (!op.sk?.shapes.length) { errors[op.id] = 'Nothing drawn yet'; continue; }
+    const sk = opSketch(form.ops, op);
+    if (!sk?.shapes.length) { errors[op.id] = 'Nothing drawn yet'; continue; }
     const cutter = cutters.find(c => c.id === op.cutterId), lut = cutter ? cutterLut(cutter) : 'Pick a knife';
     let shapes: Shape2[];
-    try { shapes = placeSketchShapes(op.sk, W, H, vars); } catch (e) { errors[op.id] = (e as Error)?.message || 'The drawing could not be solved'; continue; }
+    // Çizim BÜTÜN olarak çözülür (ölçüler / sabit nokta öbür çizgilere dayanabilir), işlem kendi çizgilerini ondan alır. Aynı çizimin işlemleri çözümü paylaşır.
+    try { const hit = placed.get(sk); shapes = hit ?? placeSketchShapes(sk, W, H, vars); if (!hit) placed.set(sk, shapes); } catch (e) { errors[op.id] = (e as Error)?.message || 'The drawing could not be solved'; continue; }
+    if (op.lines) { const ids = sketchLineIds(sk), on = new Set(op.lines); shapes = shapes.filter((_, i) => on.has(ids[i])); if (!shapes.length) { errors[op.id] = 'Its line is gone — pick a line for it'; continue; } }
     const polys = polysOf(shapes);
     lines[op.id] = polys.map(pl => new Float32Array(pl.closed ? [...pl.p, pl.p[0], pl.p[1]] : pl.p));
     if (typeof lut === 'string') { errors[op.id] = lut; continue; }
@@ -1154,8 +1195,8 @@ export const deleteCutter = (id: string): Promise<void> => saveCutters(fget().cu
 const freeName = (base: string, names: string[]) => { if (!names.includes(base)) return base; let n = 2; while (names.includes(`${base} ${n}`)) n++; return `${base} ${n}`; };
 export function duplicateForm(id: string): Promise<void> {
   const st = fget(), src = st.forms.find(f => f.id === id); if (!src) return Promise.resolve();
-  const c = clone(src), now = Date.now();
-  return saveForms([...st.forms, { ...c, id: genId('dform'), name: freeName(src.name, st.forms.map(f => f.name)), ops: c.ops.map(o => ({ ...o, id: genId('fop') })), createdAt: now, updatedAt: now }]);
+  const c = clone(src), now = Date.now(), nid = new Map(c.ops.map(o => [o.id, genId('fop')]));
+  return saveForms([...st.forms, { ...c, id: genId('dform'), name: freeName(src.name, st.forms.map(f => f.name)), ops: c.ops.map(o => ({ ...o, id: nid.get(o.id)!, ...(o.from ? { from: nid.get(o.from) ?? o.from } : {}) })), createdAt: now, updatedAt: now }]);
 }
 export const formCats = (forms: DoorForm[] = fget().forms): string[] => [...new Set(forms.map(f => f.cat.trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b));
 export const formsUsingCutter = (id: string, forms: DoorForm[] = fget().forms): DoorForm[] => forms.filter(f => f.ops.some(o => o.cutterId === id));

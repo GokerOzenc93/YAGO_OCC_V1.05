@@ -35,6 +35,8 @@ export interface SketchFeature {
   angs?: ((number | null)[] | null)[];
   /** Referans (yardımcı) çizgiler: katıyı ETKİLEMEZ, adım düzenlemeye açılınca geri gelir; gpts = nokta bağları (yüz büyüyünce onlar da uyar). */
   guides?: Shape2[]; gpts?: PtBind[][];
+  /** Çizgi kimlikleri (sıra = shapes): kapak formunda bir işlem çizimin yalnız bazı çizgilerine bağlanabilir (DoorForms.FormOp.lines). */
+  ids?: string[];
 }
 
 export interface VirtualFace {

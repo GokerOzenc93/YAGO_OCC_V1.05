@@ -5,7 +5,7 @@
              dediğimde sahne değişsin"): kullanıcının sahnesi depoda aynen durur, yalnız çizilmez (Scene); atölye kendi katmanını çizer (FormShopLayer).
              Çizim, Sketch'in araçlarıyla ÇERÇEVELİ düzlemde yapılır (Draft.DraftPlane.frame): noktalar temsili panelin kenarlarına / formüle bağlanır,
              kenarlara ölçü / parametre verilir → form her kapak ölçüsünde yeniden çözülür. Çizilen her şey ANINDA panelde görünür (canlı eşitleme);
-             ayrıca "uygula" yoktur. Bıçak kesiti de aynı yolla, kendi kutusunda çizilir; yanında dönmüş hali durur.
+             ayrıca "uygula" yoktur. Bir çizime birden çok kesim bağlanır; her kesim çizimin istediği çizgilerinde gider (JobList). Bıçak kesiti de aynı yolla, kendi kutusunda çizilir; yanında dönmüş hali durur.
    Yazı az, resim çok (Goker: "en cahil ve ekrandan bir şey okumayı sevmeyen birisi için"): her seçenek bir resimdir, sonucu sahne gösterir. */
 import * as THREE from 'three';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
@@ -13,15 +13,15 @@ import { useThree } from '@react-three/fiber';
 import { Line } from '@react-three/drei/core/Line';
 import { Check, ChevronDown, ChevronUp, Copy, MousePointerClick, Pause, Pencil, Play, Plus, SkipBack, Trash2, X } from 'lucide-react';
 import { type SketchFeature, CHROME_H, FRM_W, PANEL_SLIDE, ViewMode, inFocus, kickFrames, playPanelEntrance, sceneSwap, slowDevice, useAppStore, useChrome, useLeftInset } from './store';
-import { GROUND_PLANE, activatePlane, cancelCommand, evalExpr, loadEntities, prefsOf, setFrmOpen, setPanelOpen, setPlaneFrame, takeEntities, useDraft } from './Draft';
+import { type Entity, type Shape2, GROUND_PLANE, activatePlane, cancelCommand, closestOn, evalExpr, loadEntities, prefsOf, setFrmOpen, setPanelOpen, setPlaneFrame, stripEnt, takeEntities, tessellate, useDraft } from './Draft';
 import { genId, placeSketchShapes } from './Geometry';
 import { type CamPose, type TipFn, DockBar, PANEL_CSS, Section, exitFace, guidePayload, loadGuides, putVarOnEdge, setFramePanel, sketchCamera, sketchPayload } from './DraftView';
 import { occludes, solidHit } from './MaterialService';
 import {
   type CutterLut, type DoorForm, type Field, type FormCutter, type FormEdit, type FormMode, type FormOp, type FormParam, type FormScope, type FormSolve,
   FORM_LINE, FORM_MODES, FORM_MODE_LABEL, FORM_MODE_SUB, FORM_SCOPES, FORM_SCOPE_LABEL, FORM_SCOPE_SUB,
-  advanceField, applyForm, buildForm, cellOf, cutterLut, cutterVars, deleteCutter, deleteForm, duplicateForm, fieldMesh, formCats, formShopHooks, formTargetOfShape, formTargets, formThumb,
-  formUseCount, formVars, formsUsingCutter, meshGeometry, newCutter, newField, newForm, newOp, putForm, saveCutter, saveForm, setFormPaint, solveForm, surfaceRadius, useForms,
+  addToDrawing, advanceField, applyForm, buildForm, cellOf, cutterLut, cutterVars, deleteCutter, deleteForm, drawOwner, duplicateForm, fieldMesh, formCats, formShopHooks, formTargetOfShape, formTargets, formThumb,
+  formUseCount, formVars, formsUsingCutter, meshGeometry, moveOp, newCutter, newField, newForm, newOp, opSketch, putForm, removeOp, sameDrawing, saveCutter, saveForm, setFormPaint, sketchLineIds, solveForm, surfaceRadius, useForms,
 } from './DoorForms';
 
 const UI_FONT = "'Inter','SF Pro Text',system-ui,sans-serif";
@@ -52,29 +52,60 @@ const lookAtKnife = (w: number, h: number) => { const R = w / 2, gap = Math.max(
 
 // ── Canlı çizim düzlemi (işlem çizimi ya da bıçak kesiti) ──
 /** Açık düzlem: yüz ölçüsü + değişkenler (nokta bağları ve formüller bunlarla çözülür), vazgeçilirse dönülecek çizim. */
-let live: { planeId: string; kind: 'op' | 'knife'; w: number; h: number; vars: Record<string, number>; backup: SketchFeature | null } | null = null;
+let live: {
+  planeId: string; kind: 'op' | 'knife'; w: number; h: number; vars: Record<string, number>; backup: SketchFeature | null;
+  /** işlem çiziminde vazgeçince dönülecek hâl: bütün kesimler + sayılar + eldeki kesim */ undo: { ops: FormOp[]; params: FormParam[]; opId: string } | null;
+  /** düzlemdeki nesne → çizgi kimliği (yüklenen çizgi saklı kimliğini korur; yeni çizilenin kimliği nesneninkidir) */ tags: Map<string, string>;
+  /** bu oturumda görülen bütün çizgilerin son biçimi: kaybolan çizginin yerine gelen parça (kırpma, birleştirme, köşe) onun kesimlerini alır */ seen: Map<string, Shape2>;
+} | null = null;
 let syncTimer = 0;
 /** Düzlemdeki çizim → adım (nokta bağları + kenar ölçüleri + referans çizgiler). Çizim yoksa null. */
+const lineOf = (entId: string) => live?.tags.get(entId) ?? entId;
+const planeLines = (): Entity[] => (live ? useDraft.getState().entities.filter(e => e.plane === live!.planeId && !e.ref && !e.cl) : []);
 function readPlane(): SketchFeature | null {
   if (!live) return null;
-  const ents = useDraft.getState().entities.filter(e => e.plane === live!.planeId && !e.ref), solid = ents.filter(e => !e.cl);
+  const ents = useDraft.getState().entities.filter(e => e.plane === live!.planeId && !e.ref), solid = planeLines();
   if (!solid.length) return null;
   return {
+    ...(live.kind === 'op' ? { ids: solid.map(e => lineOf(e.id)) } : {}),
     id: genId('sk'), name: 'Drawing', timestamp: Date.now(), op: 'cut', depth: null, n: [0, 0, 1], u: [1, 0, 0], inset: 0,
     ...sketchPayload(solid, live.w, live.h, 0, 0, live.vars), ...guidePayload(ents, live.w, live.h, 0, 0, live.vars),
   };
 }
 const sameSketch = (a: SketchFeature | null, b: SketchFeature | null) => {
-  const k = (f: SketchFeature | null) => (f ? JSON.stringify([f.shapes, f.pts, f.radii, f.dims, f.pin, f.angs, f.guides, f.baseSize]) : '');
+  const k = (f: SketchFeature | null) => (f ? JSON.stringify([f.shapes, f.pts, f.radii, f.dims, f.pin, f.angs, f.guides, f.baseSize, sketchLineIds(f)]) : '');
   return k(a) === k(b);
 };
+/** Çizgileri seçilmiş kesimler: kaybolan çizgisinin yerine onun üstünde duran yeni parçalar geldiyse (kırpıldı, bölündü, birleşti, köşesi yuvarlandı)
+ *  kesim onlarda sürer. Kaybolan kimlik oturum boyunca kalır (geri alınca çizgi kesimiyle döner); çizim kapanırken ayıklanır. */
+function followLines(ops: FormOp[]): FormOp[] {
+  if (!live) return ops;
+  const now = planeLines(), ids = new Set(now.map(e => lineOf(e.id))), fresh = now.filter(e => !live!.seen.has(lineOf(e.id)));
+  const next = !fresh.length ? ops : ops.map(o => {
+    const gone = (o.lines ?? []).filter(id => !ids.has(id)).map(id => live!.seen.get(id)).filter((x): x is Shape2 => !!x);
+    if (!gone.length) return o;
+    const add = fresh.filter(e => {
+      const p = tessellate(stripEnt(e)), q = p.flatMap((a, i) => (i ? [{ x: (p[i - 1].x + a.x) / 2, y: (p[i - 1].y + a.y) / 2 }] : []));   // parçaların ortası
+      return q.length > 0 && q.filter(a => gone.some(g => closestOn(g, a).d < 0.1)).length >= q.length * 0.5;
+    }).map(e => lineOf(e.id));
+    return add.length ? { ...o, lines: [...o.lines!, ...add] } : o;
+  });
+  for (const e of now) live.seen.set(lineOf(e.id), stripEnt(e));
+  return next;
+}
 /** Düzlemdeki çizimi taslağa yazar (değiştiyse). */
 function syncPlane(): void {
   window.clearTimeout(syncTimer); syncTimer = 0;
   const e = fget().edit; if (!live || !e) return;
   const sk = readPlane();
   if (live.kind === 'knife') { if (e.knife && !sameSketch(e.knife.sk, sk)) patchKnife({ sk }); }
-  else { const op = e.form.ops.find(o => o.id === e.opId); if (op && !sameSketch(op.sk, sk)) patchOp(op.id, { sk }); }
+  else {
+    const op = e.form.ops.find(o => o.id === e.opId); if (!op) return;
+    const own = drawOwner(e.form.ops, op), group = new Set(sameDrawing(e.form.ops, op).map(o => o.id)), was = e.form.ops.filter(o => group.has(o.id)), moved = followLines(was);
+    if (sameSketch(own.sk, sk) && moved.every((o, i) => o === was[i])) return;
+    const by = new Map(moved.map(o => [o.id, o]));
+    patchForm({ ops: e.form.ops.map(o => { const n = by.get(o.id) ?? o; return n.id === own.id ? { ...n, sk } : n; }) });
+  }
 }
 const scheduleSync = () => { if (!syncTimer) syncTimer = window.setTimeout(syncPlane, 90); };
 function loadPlane(sk: SketchFeature | null, planeId: string, w: number, h: number, vars: Record<string, number>): void {
@@ -82,13 +113,14 @@ function loadPlane(sk: SketchFeature | null, planeId: string, w: number, h: numb
   const param = sk.mode === 'points' && !!sk.pts;
   let shapes = sk.shapes;
   try { shapes = placeSketchShapes(sk, w, h, vars); } catch { /* bozuk formül: saklı hâliyle düzenlenir */ }
-  loadEntities(shapes, planeId, param ? sk.pts!.map(prefsOf) : undefined, param ? sk.radii : undefined, param ? sk.dims : undefined, param ? sk.pin : undefined, param ? sk.angs : undefined);
+  const made = loadEntities(shapes, planeId, param ? sk.pts!.map(prefsOf) : undefined, param ? sk.radii : undefined, param ? sk.dims : undefined, param ? sk.pin : undefined, param ? sk.angs : undefined);
+  if (live?.kind === 'op' && live.planeId === planeId) { const ids = sketchLineIds(sk); made.forEach((e, i) => { live!.tags.set(e.id, ids[i]); live!.seen.set(ids[i], stripEnt(e)); }); }
   loadGuides(sk, w, h, planeId, vars);
 }
-function openPlane(kind: 'op' | 'knife', w: number, h: number, vars: Record<string, number>, sk: SketchFeature | null, label: string): void {
+function openPlane(kind: 'op' | 'knife', w: number, h: number, vars: Record<string, number>, sk: SketchFeature | null, label: string, undo: NonNullable<typeof live>['undo'] = null): void {
   cancelCommand();
   const planeId = activatePlane({ kind: 'face', free: 'view', origin: [-w / 2, 0, 0], u: [1, 0, 0], v: [0, 1, 0], n: [0, 0, 1], label, frame: { w, h, vars }, host: 'form' }, true);
-  live = { planeId, kind, w, h, vars, backup: sk ? clone(sk) : null };
+  live = { planeId, kind, w, h, vars, backup: sk ? clone(sk) : null, undo, tags: new Map(), seen: new Map() };
   loadPlane(sk, planeId, w, h, vars);
   patchEdit({ planeId, stage: kind === 'knife' ? 'knife' : 'draw', sim: null, playing: false });
   setPanelOpen(true);
@@ -113,17 +145,23 @@ function revars(w: number, h: number, vars: Record<string, number>): void {
   if (w === live.w && h === live.h && Object.keys(live.vars).every(k => vars[k] === live!.vars[k])) { live = { ...live, vars }; setPlaneFrame(live.planeId, { w, h, vars }); return; }
   reframe(w, h, vars);
 }
+/** Çizim kapanırken: artık çizimde olmayan çizgilerin kimlikleri kesimlerden düşer. */
+function pruneLines(): void {
+  const e = fget().edit, op = e?.form.ops.find(o => o.id === e.opId); if (!e || !op || live?.kind !== 'op') return;
+  const sk = opSketch(e.form.ops, op), ids = new Set(sk ? sketchLineIds(sk) : []), group = new Set(sameDrawing(e.form.ops, op).map(o => o.id));
+  if (e.form.ops.some(o => group.has(o.id) && o.lines?.some(l => !ids.has(l)))) patchForm({ ops: e.form.ops.map(o => (group.has(o.id) && o.lines ? { ...o, lines: o.lines.filter(l => ids.has(l)) } : o)) });
+}
 /** Çizimi kapatır. `keep` değilse başlangıçtaki çizime dönülür. Sonuç görünüşüne geçilir. */
 function closePlane(keep: boolean): void {
   const L = live; if (!L) return;
-  if (keep) syncPlane(); else { window.clearTimeout(syncTimer); syncTimer = 0; }
+  if (keep) { syncPlane(); pruneLines(); } else { window.clearTimeout(syncTimer); syncTimer = 0; }
   live = null;
   cancelCommand();
   takeEntities(L.planeId);
   if (useDraft.getState().activePlane === L.planeId) activatePlane('ground');
   useDraft.setState(s => ({ planes: s.planes.filter(p => !p.frame) }));
   const e = fget().edit;
-  if (e && !keep) { if (L.kind === 'knife') { if (e.knife) patchKnife({ sk: L.backup }); } else if (e.opId) patchOp(e.opId, { sk: L.backup }); }
+  if (e && !keep) { if (L.kind === 'knife') { if (e.knife) patchKnife({ sk: L.backup }); } else if (L.undo) { patchForm({ ops: L.undo.ops, params: L.undo.params }); patchEdit({ opId: L.undo.opId }); } }
 }
 // Düzlemden başka yoldan çıkıldıysa (Sketch paneli kapatıldı, Esc): çizim tutulur, sonuç görünüşüne dönülür.
 useDraft.subscribe((s, p) => {
@@ -137,8 +175,25 @@ export function beginDraw(opId: string): void {
   const e = fget().edit; if (!e || live) return;
   const op = e.form.ops.find(o => o.id === opId); if (!op) return;
   patchEdit({ opId });
-  openPlane('op', e.form.w, e.form.h, formVars(e.form, e.form.w, e.form.h, e.form.t), op.sk, 'Door');
-  status('Draw where the knife goes — every line is cut as you draw it. Click a line to give it a size.', 'Draw');
+  openPlane('op', e.form.w, e.form.h, formVars(e.form, e.form.w, e.form.h, e.form.t), opSketch(e.form.ops, op), 'Door', { ops: e.form.ops, params: e.form.params, opId });
+  status('Draw where the knife goes — every line is cut as you draw it. Click a line to give it a size or its own cut.', 'Draw');
+}
+/** Aynı çizgilere bir kesim daha (kendi bıçağı ve derinliğiyle). Çizerken çizgi seçiliyse yalnız onlarda, değilse eldeki kesimin çizgilerinde başlar. */
+function addCutHere(opId: string, lines?: string[]): void {
+  syncPlane();
+  const e = fget().edit, op = e?.form.ops.find(o => o.id === opId); if (!e || !op) return;
+  const c = newOp(op.cutterId, 'center'), on = lines?.length ? lines : op.lines;
+  patchForm({ ops: addToDrawing(e.form.ops, op, { ...c, depth: op.depth, ...(on ? { lines: [...on] } : {}) }) });
+  patchEdit({ opId: c.id });
+}
+/** Kesimi siler; çizerken elde aynı çizimin başka bir kesimi kalır. */
+function dropCut(opId: string): void {
+  syncPlane();
+  const e = fget().edit, op = e?.form.ops.find(o => o.id === opId); if (!e || !op) return;
+  const rest = sameDrawing(e.form.ops, op).filter(o => o.id !== opId);
+  if (live && !rest.length) return;
+  patchForm({ ops: removeOp(e.form.ops, opId) });
+  if (e.opId === opId) patchEdit({ opId: live ? rest[0].id : null });
 }
 export function finishDraw(keep: boolean): void {
   if (!live || live.kind !== 'op') return;
@@ -249,18 +304,26 @@ const CutSection: React.FC<{ cutter: FormCutter | undefined; depth: number | nul
   const d = Math.min(depth, t), rs = Math.max(0.05, surfaceRadius(lut, d)), half = Math.max(9, rs * 1.5 + 3), up = Math.max(3.5, Math.min(lut.top - d + 2, half * 0.42)), tv = Math.min(t, d + Math.max(2.5, half * 0.22)), H = up + tv + 1.9 * ((2 * half) / 262) * 6, px = (2 * half) / 262;
   const h = (r: number) => { const f = Math.min(r, lut.r) / lut.dr, k = Math.min(f | 0, lut.h.length - 2); return lut.h[k] + (lut.h[k + 1] - lut.h[k]) * (f - k); };
   // kanal: yüzeyden (y = 0) aşağı d − h(|r|); boydan boya kesimde levhanın altında biter
-  const n = 72, cut: string[] = [];
-  for (let i = 0; i <= n; i++) { const r = -rs + (2 * rs * i) / n; cut.push(`${r.toFixed(2)} ${Math.min(t, Math.max(0, d - h(Math.abs(r)))).toFixed(2)}`); }
-  // bıçak: torna kesitinin görünen kısmı (ucu kanalın dibinde)
-  const prof = lut.prof.filter(([, z]) => d - z >= -up - 0.01), right = prof.map(([r, z]) => `${r.toFixed(2)} ${(d - z).toFixed(2)}`), left = [...prof].reverse().map(([r, z]) => `${(-r).toFixed(2)} ${(d - z).toFixed(2)}`);
+  // (kenarı dik bıçakta iki uçta dik duvar). Taramada boşaltılan alan sağa doğru sürer: kesit çizginin bulunduğu kenarı gösterir.
+  const n = 72, cut: string[] = [`${-rs} 0`], pocket = mode === 'pocket', floor = Math.min(t, d);
+  for (let i = 0; i <= (pocket ? n / 2 : n); i++) { const r = -rs + (2 * rs * i) / n; cut.push(`${r.toFixed(2)} ${Math.min(t, Math.max(0, d - h(Math.abs(r)))).toFixed(2)}`); }
+  cut.push(pocket ? `${half} ${floor}` : `${rs} 0`);
+  // bıçak: torna kesitinin görünen kısmı (ucu kanalın dibinde); pencerenin üstünden taşan kenar tam pencerede kesilir
+  const prof: [number, number][] = [], zTop = d + up;
+  for (const [i, [r, z]] of lut.prof.entries()) {
+    if (z <= zTop) { prof.push([r, z]); continue; }
+    if (i > 0) { const [r0, z0] = lut.prof[i - 1]; prof.push([r0 + (r - r0) * (zTop - z0) / (z - z0), zTop]); }
+    break;
+  }
+  const right = prof.map(([r, z]) => `${r.toFixed(2)} ${(d - z).toFixed(2)}`), left = [...prof].reverse().map(([r, z]) => `${(-r).toFixed(2)} ${(d - z).toFixed(2)}`);
   const top = prof.length ? d - prof[prof.length - 1][1] : -up, rTop = prof.length ? prof[prof.length - 1][0] : lut.r;
   const lineX = mode === 'center' ? 0 : mode === 'out' ? rs : -rs, fs = 10.5 * px;
   return (
     <div className="fm-sec" data-form-section="" title="Side view: what this knife leaves in the door at this depth">
       <svg width="100%" viewBox={`${-half} ${-up} ${2 * half} ${H}`} style={{ display: 'block' }} aria-hidden>
-        <path d={`M${-half} 0L${cut.join('L')}L${half} 0V${tv}H${-half}Z`} fill="#eadfc8" />
+        <path d={`M${-half} 0L${cut.join('L')}${pocket ? '' : `L${half} 0`}V${tv}H${-half}Z`} fill="#eadfc8" />
         {tv >= t - 1e-6 && <path d={`M${-half} ${t}H${half}`} stroke="#cdbfa6" strokeWidth={1.4 * px} />}
-        <path d={`M${-half} 0H${-rs}M${rs} 0H${half}`} stroke="#cdbfa6" strokeWidth={1.4 * px} />
+        <path d={`M${-half} 0H${-rs}${pocket ? '' : `M${rs} 0H${half}`}`} stroke="#cdbfa6" strokeWidth={1.4 * px} />
         <path d={`M${cut.join('L')}`} fill="none" stroke="#b08a54" strokeWidth={1.3 * px} strokeLinejoin="round" />
         {prof.length > 1 && <path d={`M${right.join('L')}${top > -up + 0.01 ? '' : `L${rTop.toFixed(2)} ${-up}L${(-rTop).toFixed(2)} ${-up}`}L${left.join('L')}Z`} fill="#c9ced6" fillOpacity=".5" stroke="#7b838f" strokeWidth={1 * px} strokeLinejoin="round" />}
         <path d={`M${lineX} ${-up * 0.62}V${-0.4}`} stroke="#1d4ed8" strokeWidth={1.3 * px} strokeDasharray={`${2.4 * px} ${2 * px}`} />
@@ -268,7 +331,7 @@ const CutSection: React.FC<{ cutter: FormCutter | undefined; depth: number | nul
         <path d={`M${half - 5 * px} 0V${Math.min(t, d)}`} stroke="#78716c" strokeWidth={0.9 * px} />
         <path d={`M${half - 7.5 * px} 0h${5 * px}M${half - 7.5 * px} ${Math.min(t, d)}h${5 * px}`} stroke="#78716c" strokeWidth={0.9 * px} />
         <text x={half - 9 * px} y={Math.min(t, d) / 2 + fs * 0.35} textAnchor="end" fontSize={fs} fontFamily="'SF Mono','Fira Code',monospace" fontWeight="600" fill="#57534e">{fmt(d)}</text>
-        <text x={0} y={-up + H - 2.6 * px} textAnchor="middle" fontSize={fs} fontFamily="'SF Mono','Fira Code',monospace" fontWeight="600" fill="#8a8279">{fmt(2 * rs)} wide</text>
+        <text x={0} y={-up + H - 2.6 * px} textAnchor="middle" fontSize={fs} fontFamily="'SF Mono','Fira Code',monospace" fontWeight="600" fill="#8a8279">{pocket ? 'cleared inside the line' : `${fmt(2 * rs)} wide`}</text>
       </svg>
     </div>
   );
@@ -331,6 +394,15 @@ const SHOP_CSS = `
     box-shadow:0 1px 3px rgba(234,88,12,.4)}
   .fm-play:hover{filter:brightness(1.07)}
   .fm-sim input[type=range]{width:260px;accent-color:#ea580c;cursor:pointer}
+  .fm-grp{display:flex;flex-direction:column;gap:5px;padding:5px;border-radius:13px;background:#efeae1;box-shadow:0 0 0 1px #e3dcd0}
+  .fm-job{display:flex;align-items:center;gap:6px;height:38px;padding:0 4px 0 7px;border-radius:9px;background:#fdfcfa;box-shadow:0 0 0 1px #e8e2d8;cursor:pointer;outline:none;transition:box-shadow .12s,background .12s}
+  .fm-job:hover{box-shadow:0 0 0 1px #cfc6b9}
+  .fm-job.on{background:#fff;box-shadow:0 0 0 1.6px #ef8f50}
+  .fm-job.on .fm-op-num{background:#ea580c;color:#fff}
+  .fm-job.hit .fm-op-num{box-shadow:0 0 0 2px #fff,0 0 0 3.5px #1d4ed8}
+  .fm-job-l{flex-shrink:0;font:500 10px ${UI_FONT};color:#9c9590}
+  .fm-two{display:grid;grid-template-columns:1fr 1fr;gap:4px}
+  .fm-two .fm-opt{height:32px;font-size:11px}
   .fm-sec{border-radius:9px;background:#fbf9f5;box-shadow:0 0 0 1px #e8e2d8;padding:5px 5px 3px;overflow:hidden}
   .fm-veil{position:fixed;left:0;right:0;z-index:48;display:flex;align-items:center;gap:10px;padding:0 16px;background:rgba(248,246,242,.93);backdrop-filter:blur(3px);border-bottom:1px solid #e3ddd4;font-family:${UI_FONT}}
 `;
@@ -409,6 +481,50 @@ const KnifePick: React.FC<{ value: string; onPick: (id: string) => void; edit?: 
 /** İşlem çiziliyor (Goker, 28 Ara 2026: "çizim sırasında bıçağı da seçebileyim … ne şekil vereceğini o an görmeliyim, ayrıca parametre de açabileyim"):
  *  bıçak (seçilir) · kesit (o bıçağın o derinlikte bıraktığı biçim) · nasıl · derinlik — değiştikçe sahnedeki sonuç da değişir — + parametreler (burada
  *  açılır / değiştirilir: çizim yeni değerlerle yeniden çözülür) + parametre adları (seçili çizgiye ölçü) + Bitti. */
+/** ÇİZİMİN KESİMLERİ (Goker, 28 Ara 2026: "bir ofsetim var diyelim, o ofsete hem tarama işlemi hem çizgi merkezinden git diyebileyim, ayrı bıçakla ayrı
+ *  derinliklerde"): her satır bir kesim (nasıl · bıçak · kaç çizgi · derinlik). Tık → altta o düzenlenir, çizgileri sahnede turuncu durur; numarası mavi
+ *  çerçeveli satırlar seçili çizgide giden kesimlerdir. Altta: yeni kesim · eldeki kesimin çizgileri (hepsi / yalnız seçilenler). */
+const JobList: React.FC<{ form: DoorForm; op: FormOp; cutters: FormCutter[]; vars: Record<string, number>; errors: Record<string, string> }> = ({ form, op, cutters, vars, errors }) => {
+  const selection = useDraft(s => s.selection), entities = useDraft(s => s.entities), [msg, setMsg] = useState<string | null>(null);
+  useEffect(() => { setMsg(null); }, [selection, op.id]);
+  const drawn = useMemo(() => planeLines().map(x => lineOf(x.id)), [entities]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const picked = selection.map(lineOf).filter(id => drawn.includes(id)), jobs = sameDrawing(form.ops, op);
+  const count = (o: FormOp) => (o.lines ? o.lines.filter(id => drawn.includes(id)).length : drawn.length), words = (n: number) => `${n} line${n === 1 ? '' : 's'}`;
+  const only = () => { if (!picked.length) { setMsg('Click a line of the drawing first — Shift + click adds more.'); return; } syncPlane(); patchOp(op.id, { lines: picked }); };
+  return (
+    <div data-form-jobs="">
+      <div className="fm-cap">Cuts on this drawing</div>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+        {jobs.map(o => {
+          const c = cutters.find(x => x.id === o.cutterId), d = evalExpr(o.depth, vars), hit = picked.length > 0 && picked.every(id => !o.lines || o.lines.includes(id));
+          return (
+            <div key={o.id} role="button" tabIndex={0} aria-pressed={o.id === op.id} className={`fm-job${o.id === op.id ? ' on' : ''}${hit ? ' hit' : ''}`} data-form-job={o.id}
+              title={`${FORM_MODE_LABEL[o.mode]} · ${c?.name ?? 'No knife'}${errors[o.id] ? ` — ${errors[o.id]}` : hit ? ' — runs on the picked line' : ''}`}
+              onClick={() => patchEdit({ opId: o.id })} onKeyDown={ev => { if (ev.target === ev.currentTarget && (ev.key === 'Enter' || ev.key === ' ')) { ev.preventDefault(); ev.stopPropagation(); patchEdit({ opId: o.id }); } }}>
+              <span className="fm-op-num">{form.ops.indexOf(o) + 1}</span>
+              <ModeArt mode={o.mode} size={26} /><KnifeArt cutter={c} size={24} />
+              <span className="fm-op-t">{c?.name ?? 'No knife'}</span>
+              <span className="fm-job-l" style={errors[o.id] && drawn.length ? { color: '#b91c1c' } : undefined}>{o.lines ? words(count(o)) : 'all lines'}</span>
+              <span className="fm-op-d">{d === null ? '?' : fmt(d)}</span>
+              {jobs.length > 1 && <button type="button" className="yd-ib" style={{ width: 24, height: 24 }} title="Delete this cut" aria-label="Delete this cut" data-form-job-del="" onClick={ev => { ev.stopPropagation(); dropCut(o.id); }}><X size={13} /></button>}
+            </div>
+          );
+        })}
+        <button type="button" className="dp-ghost" style={{ height: 28, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 5 }} data-form-job-add=""
+          title="One more cut on the same lines, with its own knife and depth" onClick={() => addCutHere(op.id, picked)}><Plus size={13} />{picked.length ? `Cut on the picked line${picked.length === 1 ? '' : 's'}` : 'Cut on the same lines'}</button>
+      </div>
+      <div className="fm-cap" style={{ marginTop: 9 }}>Cut {form.ops.indexOf(op) + 1} runs on</div>
+      <div className="fm-two" role="radiogroup" aria-label="Which lines this cut runs on">
+        <button type="button" role="radio" aria-checked={!op.lines} className={`fm-opt${op.lines ? '' : ' on'}`} data-form-lines="all" title="Every line of the drawing, also the ones you draw later" onClick={() => { const n = { ...op }; delete n.lines; patchForm({ ops: form.ops.map(o => (o.id === op.id ? n : o)) }); setMsg(null); }}>All lines</button>
+        <button type="button" role="radio" aria-checked={!!op.lines} className={`fm-opt${op.lines ? ' on' : ''}`} data-form-lines="picked" title="Only the lines you have clicked in the drawing" onClick={only}>{op.lines && count(op) ? `Only ${words(count(op))}` : 'Only the picked'}</button>
+      </div>
+      {op.lines && picked.length > 0 && (picked.length !== count(op) || picked.some(id => !op.lines!.includes(id))) && (
+        <div style={{ marginTop: 5, font: `500 10.5px ${UI_FONT}`, color: '#9c9590' }}>Press “{count(op) ? `Only ${words(count(op))}` : 'Only the picked'}” to move it to the picked line{picked.length === 1 ? '' : 's'}.</div>
+      )}
+      {msg && <div className="fm-err" style={{ marginTop: 5 }}>{msg}</div>}
+    </div>
+  );
+};
 const DrawHost: React.FC<{ tip: TipFn }> = () => {
   const e = useForms(s => s.edit), cutters = useForms(s => s.cutters), info = useShopInfo();
   if (!e) return null;
@@ -423,8 +539,9 @@ const DrawHost: React.FC<{ tip: TipFn }> = () => {
       <div style={{ display: 'flex', flexDirection: 'column', gap: 9 }} data-form-draw="">
         <div className="fm-row">
           <button type="button" className="fm-big" data-form-done="" onClick={() => finishDraw(true)}><Check size={17} strokeWidth={2.6} />Done</button>
-          <button type="button" className="fm-big calm" style={{ flex: '0 0 76px' }} onClick={() => finishDraw(false)} title="Put the drawing back as it was">Cancel</button>
+          <button type="button" className="fm-big calm" style={{ flex: '0 0 76px' }} onClick={() => finishDraw(false)} title="Put the drawing, its cuts and the numbers back as they were">Cancel</button>
         </div>
+        <JobList form={form} op={op} cutters={cutters} vars={vars} errors={info.errors} />
         <div><div className="fm-cap">Knife</div><KnifePick value={op.cutterId} onPick={id => patchOp(op.id, { cutterId: id })} /></div>
         <CutSection cutter={cutter} depth={evalExpr(op.depth, vars)} t={form.t} mode={op.mode} />
         <div><div className="fm-cap">How</div><ModePick value={op.mode} onPick={m => patchOp(op.id, { mode: m })} /></div>
@@ -432,7 +549,7 @@ const DrawHost: React.FC<{ tip: TipFn }> = () => {
           <Cell label="Deep" value={op.depth} unit="mm" data="depth" title="How deep the tip of the knife goes — a number or a formula (T = thickness)" onCommit={v => patchOp(op.id, { depth: v.trim() || '0' })} />
           {op.mode === 'pocket' && <Cell label="Step" value={String(op.step ?? 45)} unit="%" data="step" title="Distance between two passes, in percent of the knife's width" onCommit={v => patchOp(op.id, { step: mm(v, op.step ?? 45, 5, 100) })} />}
         </div>
-        {err && op.sk && <div className="fm-err">{err}</div>}
+        {err && opSketch(form.ops, op) && <div className="fm-err">{err}</div>}
         <div>
           <div className="fm-cap">Numbers</div>
           <ParamList params={form.params} vars={vars} base={['W', 'H', 'T']} onChange={setParams} />
@@ -507,7 +624,10 @@ const ShopPanel: React.FC<{ edit: FormEdit }> = ({ edit }) => {
   const [ask, setAsk] = useState(false);
   const vars = formVars(form, form.w, form.h, form.t);
   const addOp = () => { const op = newOp(form.ops[form.ops.length - 1]?.cutterId ?? cutters[0]?.id ?? ''); patchForm({ ops: [...form.ops, op] }); patchEdit({ opId: op.id }); beginDraw(op.id); };
-  const move = (i: number, d: -1 | 1) => { const ops = [...form.ops], j = i + d; if (j < 0 || j >= ops.length) return; [ops[i], ops[j]] = [ops[j], ops[i]]; patchForm({ ops }); };
+  const move = (id: string, d: -1 | 1) => patchForm({ ops: moveOp(form.ops, id, d) });
+  // Çizim çizim: aynı çizimi paylaşan kesimler bir çerçevede durur.
+  const groups: FormOp[][] = [];
+  for (const o of form.ops) if (!groups.some(g => g.includes(o))) groups.push(sameDrawing(form.ops, o));
   const close = () => { if (edit.dirty) setAsk(true); else void closeFormShop(false); };
   return (
     <>
@@ -538,7 +658,9 @@ const ShopPanel: React.FC<{ edit: FormEdit }> = ({ edit }) => {
         </Section>
         <Section title="Cuts" count={form.ops.length || undefined}>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }} data-form-ops="">
-            {form.ops.map((op, i) => {
+            {groups.map(g => {
+              const cards = g.map(op => {
+              const i = form.ops.indexOf(op), sk = opSketch(form.ops, op);
               const on = op.id === edit.opId, err = info.errors[op.id], cutter = cutters.find(c => c.id === op.cutterId);
               return (
                 <div key={op.id} className={`fm-op${on ? ' on' : ''}${err ? ' bad' : ''}`} data-form-op={op.id}>
@@ -551,7 +673,8 @@ const ShopPanel: React.FC<{ edit: FormEdit }> = ({ edit }) => {
                   {on && (
                     <div className="fm-op-body">
                       {err && <div className="fm-err" data-form-op-err="">{err}</div>}
-                      <button type="button" className={`fm-big${op.sk ? ' calm' : ''}`} data-form-draw-btn="" onClick={() => beginDraw(op.id)}><Pencil size={15} />{op.sk ? 'Change the drawing' : 'Draw'}</button>
+                      <button type="button" className={`fm-big${sk ? ' calm' : ''}`} data-form-draw-btn="" onClick={() => beginDraw(op.id)}><Pencil size={15} />{sk ? 'Change the drawing' : 'Draw'}</button>
+                      {sk && <button type="button" className="dp-ghost" style={{ height: 28, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 5 }} data-form-same-lines="" title="One more cut on the same drawing, with its own knife and depth" onClick={() => addCutHere(op.id)}><Plus size={13} />Cut on the same lines</button>}
                       <div><div className="fm-cap">How</div><ModePick value={op.mode} onPick={m => patchOp(op.id, { mode: m })} /></div>
                       <div><div className="fm-cap">Knife</div><KnifePick value={op.cutterId} onPick={id => patchOp(op.id, { cutterId: id })} edit /></div>
                       <CutSection cutter={cutter} depth={evalExpr(op.depth, vars)} t={form.t} mode={op.mode} />
@@ -561,17 +684,19 @@ const ShopPanel: React.FC<{ edit: FormEdit }> = ({ edit }) => {
                       </div>
                       <div className="fm-row" style={{ justifyContent: 'flex-end', gap: 2 }}>
                         {cutter && <button type="button" className="yd-btn sec" style={{ marginRight: 'auto' }} data-form-knife-open="" title="Change the shape of this knife" onClick={() => beginKnife(cutter)}><Pencil size={12} />Knife</button>}
-                        <button type="button" className="yd-ib" title="Earlier" aria-label="Earlier" disabled={i === 0} onClick={() => move(i, -1)}><ChevronUp size={15} /></button>
-                        <button type="button" className="yd-ib" title="Later" aria-label="Later" disabled={i === form.ops.length - 1} onClick={() => move(i, 1)}><ChevronDown size={15} /></button>
-                        <button type="button" className="yd-ib" title="Copy this cut" aria-label="Copy" onClick={() => { const c = { ...clone(op), id: genId('fop') }; patchForm({ ops: [...form.ops.slice(0, i + 1), c, ...form.ops.slice(i + 1)] }); patchEdit({ opId: c.id }); }}><Copy size={14} /></button>
-                        <button type="button" className="yd-ib" title="Delete this cut" aria-label="Delete" data-form-op-del="" onClick={() => { patchForm({ ops: form.ops.filter(o => o.id !== op.id) }); patchEdit({ opId: null }); }}><Trash2 size={14} /></button>
+                        <button type="button" className="yd-ib" title="Earlier" aria-label="Earlier" disabled={i === 0} onClick={() => move(op.id, -1)}><ChevronUp size={15} /></button>
+                        <button type="button" className="yd-ib" title="Later" aria-label="Later" disabled={i === form.ops.length - 1} onClick={() => move(op.id, 1)}><ChevronDown size={15} /></button>
+                        <button type="button" className="yd-ib" title="Copy this cut with a drawing of its own" aria-label="Copy" onClick={() => { const c: FormOp = { ...clone(op), id: genId('fop'), sk: sk ? clone(sk) : null }, at = form.ops.indexOf(g[g.length - 1]) + 1; delete c.from; patchForm({ ops: [...form.ops.slice(0, at), c, ...form.ops.slice(at)] }); patchEdit({ opId: c.id }); }}><Copy size={14} /></button>
+                        <button type="button" className="yd-ib" title="Delete this cut" aria-label="Delete" data-form-op-del="" onClick={() => dropCut(op.id)}><Trash2 size={14} /></button>
                       </div>
                     </div>
                   )}
                 </div>
               );
+              });
+              return g.length > 1 ? <div key={g[0].id} className="fm-grp" data-form-group={g.length} title="These cuts share one drawing">{cards}</div> : cards;
             })}
-            <button type="button" className={`fm-big${form.ops.length ? ' calm' : ''}`} data-form-op-add="" onClick={addOp} disabled={!cutters.length}><Plus size={16} />Cut</button>
+            <button type="button" className={`fm-big${form.ops.length ? ' calm' : ''}`} data-form-op-add="" title="A new drawing with a cut of its own" onClick={addOp} disabled={!cutters.length}><Plus size={16} />{form.ops.length ? 'Cut on new lines' : 'Cut'}</button>
           </div>
         </Section>
         <Section title="Numbers" closed={!form.params.length}>
@@ -788,14 +913,16 @@ const PanelStage: React.FC<{ edit: FormEdit; cutters: FormCutter[] }> = ({ edit,
   }, [sim, key]);   // eslint-disable-line react-hooks/exhaustive-deps
   const simGeo = useGeo(simNow?.geo ?? null);
   const toolGeo = useGeo(useMemo(() => (simNow?.tool ? knifeGeometry(simNow.tool.lut) : null), [simNow?.tool?.lut]));   // eslint-disable-line react-hooks/exhaustive-deps
-  const dx = -form.w / 2, lines = build.solve.lines;
+  const dx = -form.w / 2, lines = build.solve.lines, cur = form.ops.find(o => o.id === opId), drawing = new Set(cur ? sameDrawing(form.ops, cur).map(o => o.id) : []);
   const paths = useMemo(() => (opId && stage === 'view' && !simOn ? build.solve.passes.filter(p => p.opId === opId).slice(0, 700).map(p => { const o: [number, number, number][] = []; for (let i = 0; i < p.pts.length; i += 3) o.push([p.pts[i] + dx, p.pts[i + 1], 0.5]); return o; }) : []), [build, opId, stage, simOn, dx]);
   return (
     <group name="form-shop">
       <mesh geometry={simGeo ?? geo!} position={[dx, 0, 0]} castShadow>{BAKED}</mesh>
       <DetailLines geo={simGeo ?? geo} position={[dx, 0, 0]} />
-      {!simOn && form.ops.map(op => (stage === 'draw' && op.id === opId ? null : (lines[op.id] ?? []).map((a, i) => (
-        <Line key={`${op.id}-${i}`} points={liftLine(a, dx, 0.35)} color={op.id === opId ? '#1d4ed8' : '#8a8279'} lineWidth={op.id === opId ? 1.6 : 1} transparent opacity={stage === 'draw' ? 0.4 : op.id === opId ? 0.85 : 0.35} />
+      {/* Çizerken: eldeki kesimin gittiği çizgiler turuncu bir kuşakla belli olur; aynı çizimin öbür kesimlerinin çizgisi zaten çizimdedir. */}
+      {stage === 'draw' && opId && (lines[opId] ?? []).map((a, i) => <Line key={`on-${i}`} points={liftLine(a, dx, 0.3)} color="#ea580c" lineWidth={9} transparent opacity={0.26} depthWrite={false} />)}
+      {!simOn && form.ops.map(op => (stage === 'draw' && drawing.has(op.id) ? null : (lines[op.id] ?? []).map((a, i) => (
+        <Line key={`${op.id}-${i}`} points={liftLine(a, dx, op.id === opId ? 0.5 : 0.35)} color={op.id === opId ? '#1d4ed8' : '#8a8279'} lineWidth={op.id === opId ? 1.6 : 1} transparent opacity={stage === 'draw' ? 0.4 : op.id === opId ? 0.85 : 0.35} />
       ))))}
       {paths.map((p, i) => <Line key={i} points={p} color="#ea580c" lineWidth={1} transparent opacity={0.5} dashed dashSize={4} gapSize={3} />)}
       {simNow?.tool && toolGeo && (
