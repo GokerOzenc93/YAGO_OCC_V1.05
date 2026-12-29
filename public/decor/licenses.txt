@@ -5,20 +5,18 @@ Third-party models from Poly Haven (https://polyhaven.com), released under CC0 1
 free for any use, commercial included; attribution is not required and is given here for the record.
 Changes: some are combined into sets, meshes simplified, textures reduced to WebP, glass covers replaced by plain clear glass.
 
-* Camera_01
-  https://polyhaven.com/a/Camera_01
-* Lantern_01
-  https://polyhaven.com/a/Lantern_01
-* Ukulele_01
-  https://polyhaven.com/a/Ukulele_01
 * alarm_clock_01
   https://polyhaven.com/a/alarm_clock_01
 * anthurium_botany_01
   https://polyhaven.com/a/anthurium_botany_01
 * antique_ceramic_vase_01
   https://polyhaven.com/a/antique_ceramic_vase_01
+* ArmChair_01
+  https://polyhaven.com/a/ArmChair_01
 * bananas
   https://polyhaven.com/a/bananas
+* bar_chair_round_01
+  https://polyhaven.com/a/bar_chair_round_01
 * book_encyclopedia_set_01
   https://polyhaven.com/a/book_encyclopedia_set_01
 * brass_candleholders
@@ -41,12 +39,20 @@ Changes: some are combined into sets, meshes simplified, textures reduced to Web
   https://polyhaven.com/a/brass_vase_04
 * bronze_whale_statue
   https://polyhaven.com/a/bronze_whale_statue
+* caged_hanging_light
+  https://polyhaven.com/a/caged_hanging_light
 * calathea_orbifolia_01
   https://polyhaven.com/a/calathea_orbifolia_01
+* Camera_01
+  https://polyhaven.com/a/Camera_01
 * carrot_cake
   https://polyhaven.com/a/carrot_cake
 * carved_wooden_plate
   https://polyhaven.com/a/carved_wooden_plate
+* ceiling_fan
+  https://polyhaven.com/a/ceiling_fan
+* ceramic_pot
+  https://polyhaven.com/a/ceramic_pot
 * ceramic_vase_01
   https://polyhaven.com/a/ceramic_vase_01
 * ceramic_vase_02
@@ -55,18 +61,44 @@ Changes: some are combined into sets, meshes simplified, textures reduced to Web
   https://polyhaven.com/a/ceramic_vase_03
 * ceramic_vase_04
   https://polyhaven.com/a/ceramic_vase_04
+* Chandelier_01
+  https://polyhaven.com/a/Chandelier_01
+* Chandelier_02
+  https://polyhaven.com/a/Chandelier_02
+* Chandelier_03
+  https://polyhaven.com/a/Chandelier_03
 * chess_set
   https://polyhaven.com/a/chess_set
+* chinese_armchair
+  https://polyhaven.com/a/chinese_armchair
+* chinese_console_table
+  https://polyhaven.com/a/chinese_console_table
+* chinese_sofa
+  https://polyhaven.com/a/chinese_sofa
+* chinese_tea_table
+  https://polyhaven.com/a/chinese_tea_table
+* ClassicConsole_01
+  https://polyhaven.com/a/ClassicConsole_01
+* coffee_table_round_01
+  https://polyhaven.com/a/coffee_table_round_01
+* CoffeeTable_01
+  https://polyhaven.com/a/CoffeeTable_01
 * concrete_cat_statue
   https://polyhaven.com/a/concrete_cat_statue
 * croissant
   https://polyhaven.com/a/croissant
 * desk_lamp_arm_01
   https://polyhaven.com/a/desk_lamp_arm_01
+* dining_chair_02
+  https://polyhaven.com/a/dining_chair_02
+* electric_stove
+  https://polyhaven.com/a/electric_stove
 * fancy_picture_frame_01
   https://polyhaven.com/a/fancy_picture_frame_01
 * fancy_picture_frame_02
   https://polyhaven.com/a/fancy_picture_frame_02
+* fern_02
+  https://polyhaven.com/a/fern_02
 * food_apple_01
   https://polyhaven.com/a/food_apple_01
 * food_avocado_01
@@ -77,26 +109,74 @@ Changes: some are combined into sets, meshes simplified, textures reduced to Web
   https://polyhaven.com/a/food_pears_asian_01
 * food_pomegranate_01
   https://polyhaven.com/a/food_pomegranate_01
+* gallinera_chair
+  https://polyhaven.com/a/gallinera_chair
+* gallinera_table
+  https://polyhaven.com/a/gallinera_table
+* gothic_coffee_table
+  https://polyhaven.com/a/gothic_coffee_table
+* GreenChair_01
+  https://polyhaven.com/a/GreenChair_01
+* hanging_industrial_lamp
+  https://polyhaven.com/a/hanging_industrial_lamp
 * hanging_picture_frame_02
   https://polyhaven.com/a/hanging_picture_frame_02
 * hanging_picture_frame_03
   https://polyhaven.com/a/hanging_picture_frame_03
 * horse_statue_01
   https://polyhaven.com/a/horse_statue_01
+* industrial_coffee_table
+  https://polyhaven.com/a/industrial_coffee_table
+* industrial_pipe_lamp
+  https://polyhaven.com/a/industrial_pipe_lamp
 * industrial_wall_lamp
   https://polyhaven.com/a/industrial_wall_lamp
 * jug_01
   https://polyhaven.com/a/jug_01
+* Lantern_01
+  https://polyhaven.com/a/Lantern_01
+* lantern_chandelier_01
+  https://polyhaven.com/a/lantern_chandelier_01
 * mantel_clock_01
   https://polyhaven.com/a/mantel_clock_01
 * marble_bust_01
   https://polyhaven.com/a/marble_bust_01
 * metal_jug
   https://polyhaven.com/a/metal_jug
+* metal_stool_01
+  https://polyhaven.com/a/metal_stool_01
+* metal_stool_02
+  https://polyhaven.com/a/metal_stool_02
+* metal_stool_03
+  https://polyhaven.com/a/metal_stool_03
+* mid_century_lounge_chair
+  https://polyhaven.com/a/mid_century_lounge_chair
+* modern_arm_chair_01
+  https://polyhaven.com/a/modern_arm_chair_01
+* modern_ceiling_lamp_01
+  https://polyhaven.com/a/modern_ceiling_lamp_01
+* modern_coffee_table_01
+  https://polyhaven.com/a/modern_coffee_table_01
+* modern_coffee_table_02
+  https://polyhaven.com/a/modern_coffee_table_02
 * ornate_mirror_01
   https://polyhaven.com/a/ornate_mirror_01
+* Ottoman_01
+  https://polyhaven.com/a/Ottoman_01
+* outdoor_table_chair_set_01
+  https://polyhaven.com/a/outdoor_table_chair_set_01
 * pachira_aquatica_01
   https://polyhaven.com/a/pachira_aquatica_01
+* painted_wooden_chair_01
+  https://polyhaven.com/a/painted_wooden_chair_01
+* painted_wooden_chair_02
+  https://polyhaven.com/a/painted_wooden_chair_02
+* painted_wooden_sofa
+  https://polyhaven.com/a/painted_wooden_sofa
+* painted_wooden_stool
+  https://polyhaven.com/a/painted_wooden_stool
+* painted_wooden_table
+  https://polyhaven.com/a/painted_wooden_table
 * planter_box_01
   https://polyhaven.com/a/planter_box_01
 * pot_enamel_01
@@ -107,6 +187,26 @@ Changes: some are combined into sets, meshes simplified, textures reduced to Web
   https://polyhaven.com/a/potted_plant_02
 * potted_plant_04
   https://polyhaven.com/a/potted_plant_04
+* Rockingchair_01
+  https://polyhaven.com/a/Rockingchair_01
+* round_wooden_table_01
+  https://polyhaven.com/a/round_wooden_table_01
+* round_wooden_table_02
+  https://polyhaven.com/a/round_wooden_table_02
+* SchoolChair_01
+  https://polyhaven.com/a/SchoolChair_01
+* side_table_01
+  https://polyhaven.com/a/side_table_01
+* side_table_tall_01
+  https://polyhaven.com/a/side_table_tall_01
+* small_wooden_table_01
+  https://polyhaven.com/a/small_wooden_table_01
+* Sofa_01
+  https://polyhaven.com/a/Sofa_01
+* sofa_02
+  https://polyhaven.com/a/sofa_02
+* sofa_03
+  https://polyhaven.com/a/sofa_03
 * standing_picture_frame_01
   https://polyhaven.com/a/standing_picture_frame_01
 * standing_picture_frame_02
@@ -115,6 +215,10 @@ Changes: some are combined into sets, meshes simplified, textures reduced to Web
   https://polyhaven.com/a/strawberry_chocolate_cake
 * tea_set_01
   https://polyhaven.com/a/tea_set_01
+* throw_pillows_01
+  https://polyhaven.com/a/throw_pillows_01
+* Ukulele_01
+  https://polyhaven.com/a/Ukulele_01
 * vintage_electric_kettle
   https://polyhaven.com/a/vintage_electric_kettle
 * vintage_grandfather_clock_01
@@ -141,6 +245,18 @@ Changes: some are combined into sets, meshes simplified, textures reduced to Web
   https://polyhaven.com/a/wooden_lantern_01
 * wooden_spoon
   https://polyhaven.com/a/wooden_spoon
+* wooden_stool_01
+  https://polyhaven.com/a/wooden_stool_01
+* wooden_table_02
+  https://polyhaven.com/a/wooden_table_02
+* WoodenChair_01
+  https://polyhaven.com/a/WoodenChair_01
+* WoodenTable_01
+  https://polyhaven.com/a/WoodenTable_01
+* WoodenTable_02
+  https://polyhaven.com/a/WoodenTable_02
+* WoodenTable_03
+  https://polyhaven.com/a/WoodenTable_03
 
 All other models in the folder were drawn for Yago. They show no brand; their sizes follow common household objects.
 thumbs.pack holds the catalog pictures of these models, drawn by Yago itself.

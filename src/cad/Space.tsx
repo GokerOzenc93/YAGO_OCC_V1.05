@@ -1456,6 +1456,12 @@ export interface SpaceOpening {
   /** Kanadın açıldığı yön (içeri = odaya) ve menteşe tarafı (içeriden bakınca). */ swing: 'in' | 'out'; hand: 'l' | 'r';
 }
 type OCfg = { model: string; w: number; h: number; sill: number; swing: 'in' | 'out'; hand: 'l' | 'r' };
+/** Pencere / kapı boşluklarının ODAYA bakan yüzü (dünya): c = boşluğun ortası (x, z) · n = odaya bakan yön · alt kot · duvarın boyu. Perde bunlara oturur. */
+export interface OpeningFace { id: string; kind: OpenKind; c: [number, number]; n: [number, number]; w: number; h: number; sill: number; wallH: number }
+export function openingFaces(): OpeningFace[] {
+  const s = useSpace.getState();
+  return framesOf(s).map(f => { const p = oAt(f, f.hw / 2, 0); return { id: f.o.id, kind: f.o.kind, c: [p.x, -p.y], n: [f.inN.x, -f.inN.y], w: f.hw, h: f.hh, sill: f.o.sill, wallH: topAtU(f.w, f.u, f.L) }; });
+}
 /** Boşluğun o anki duvardaki yeri: A + d·u eksende orta; inN odaya bakan normal; rgt içeriden bakınca sağ; lo / hi iki yüzün ortak boyu. */
 type OFrame = { o: SpaceOpening; w: SpaceWall; md: OModel; A: P2; d: P2; L: number; u: number; inN: P2; rgt: P2; T: number; hw: number; hh: number; lo: number; hi: number };
 function hostOf(g: Graph, o: SpaceOpening) {
@@ -3590,7 +3596,8 @@ const FloorMesh: React.FC<{ poly: P2[]; walls: P2[][] }> = React.memo(({ poly, w
 
 /** Ölçü etiketi: tıklanınca yazılır (onCommit varsa), Enter onaylar, Esc vazgeçer. Html ayrı bir React kökünde çizilir → kontrollü
  *  input orada tuş kaçırır; giriş kontrolsüzdür, değer onayda okunur. */
-const DimLabel: React.FC<{ at: THREE.Vector3; text: string; tone: 'ink' | 'accent'; onCommit?: (v: number) => void; title?: string; zero?: boolean;
+/** Ölçü etiketi (tıkla → yaz). LED / ocak yerleşiminde de kullanılır (Items › FaceDims). */
+export const DimLabel: React.FC<{ at: THREE.Vector3; text: string; tone: 'ink' | 'accent'; onCommit?: (v: number) => void; title?: string; zero?: boolean;
   /** Verilirse tıklama yazmayı açmaz, bunu çağırır (referans seçme). */ onPick?: () => void; /** Değerin önündeki işaret (yazarken görünmez). */ pre?: string;
   /** Etiketi ekranda bu kadar piksel yukarı alır (3B'de tutamağın üstünde dursun). */ up?: number }> =
   ({ at, text, tone, onCommit, title, zero, onPick, pre, up }) => {

@@ -468,12 +468,19 @@ async function captureForSave(shapeId: string): Promise<Capture | null> {
   try { await nextFrames(3); return captureModule(shapeId, true); }
   finally { useAppStore.getState().setViewMode(was); }
 }
-/** Sahnedeki modüllerin kanonik kutuları (yerleştirirken komşuya yapışma için). */
-export function sceneModBoxes(): ModBox[] {
+/** Sahnedeki modüllerin kanonik kutuları. 'snap' = yerleştirirken yapışılacak komşular (mobilya · süs · halı · avize sayılmaz) · 'stand' = üstüne bir
+ *  şey konabilecekler (masa, sehpa, koltuk dahil). */
+export function sceneModBoxes(kind: 'snap' | 'stand' = 'snap'): ModBox[] {
   const st = useAppStore.getState(), out: ModBox[] = [];
   for (const s of st.shapes) {
     if (s.type === 'panel' || s.parameters?.drawerUnitId || s.parameters?.drawerHost) continue;
-    if (s.parameters?.itemBody && (Number(s.parameters.height) <= 20 || (s.parameters.items as Array<{ def?: { mode?: string } }> | undefined)?.[0]?.def?.mode === 'top')) continue;   // halı ve tezgâh üstü süs komşu sayılmaz
+    if (s.parameters?.itemBody) {
+      const d = (s.parameters.items as Array<{ def?: { mode?: string; free?: boolean; dress?: unknown } }> | undefined)?.[0]?.def;
+      if (Number(s.parameters.height) <= 20 || d?.mode === 'top' || d?.mode === 'ceiling' || d?.dress || (kind === 'snap' && d?.free)) continue;
+      // Kendi gövdesiyle gelen parçanın kutusu ölçüsüdür (ağı on binlerce üçgen olabilir, okunmaz).
+      const w = Number(s.parameters.width) || 0, h = Number(s.parameters.height) || 0, dp = Number(s.parameters.depth) || 0;
+      if (w > 0 && h > 0 && dp > 0) { out.push({ id: s.id, o: [...s.position] as Vec3, a: s.rotation[1], box: [0, 0, 0, w, h, dp] }); continue; }
+    }
     const c = captureModule(s.id);
     if (c) out.push({ id: s.id, o: [...s.position] as Vec3, a: c.yaw, box: c.box });
   }

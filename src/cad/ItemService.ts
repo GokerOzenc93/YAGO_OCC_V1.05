@@ -27,6 +27,9 @@
    HAZIR CİHAZLAR (`APPLIANCES`) bulaşık makinesi · buzdolabı · fırın · mikrodalga; ağları public/appliance-models.pack'ten (`ap:<ad>`), kendi malzemesiyle.
    SÜS + TEZGÂH ÜSTÜ (`DECOR`)  çaydanlık · kahve makinesi · tabak · meyve · vazo · bitki · lamba · halı …: ağları public/decor/<ad>.glb (`dc:<ad>`, yalnız kullanılan iner).
                                 Tezgâh modu dolabın üstüne (kendi gövdesi) ya da açık rafına (dolabın hacmine, `SHELF_FITS`) koyar: `solveTopPose` · `pickShelfAt`.
+   MOBİLYA + MEKÂN (`ROOM`)     koltuk · masa · sandalye · avize · halı · ayna · davlumbaz · ocak: `dc:` modelleri. Mobilya (`free`) iç içe konabilir; üstüne konan süs gerçek
+                                yüzeye oturur (`standOnItem`). Tavan modu: `solveCeilingPose`. Perde / stor (`CURTAINS`, `gen:`) imlecin altındaki pencereye göre ölçülenir (`dress`).
+   ONAYLI YÜZEY YERLEŞİMİ       LED · spot · ocak tek tıkla yüze konur, ölçüleri (`fitSpan` · `setFitSpan`) sahnede ayarlanır, `confirmItemPend` ile kurulur.
    İÇE AKTARMA: bu dosyayı motor (PanelEngine), sahne (Scene) ve sekme şeridi (Space) okur → yalnız motorun zaten okuduğu çekirdek modülleri içe
    aktarır (Draft / DraftView / Space / CatalogService DEĞER olarak alınmaz: yükleme sırası bozulur, "Cannot access before initialization").
    ═══════════════════════════════════════════════════════════════════════════════════════════════════════════════ */
@@ -44,16 +47,16 @@ import { drawerFrontsOf, solveDrawerUnit } from './DrawerService';
 import type { ModBox } from './CatalogService';
 
 // ═════════════════════════════════════════ TİPLER ═════════════════════════════════════════
-export type ItemMode = 'bar' | 'wall' | 'top' | 'module' | 'volume' | 'face' | 'drawer';
-export const ITEM_MODES: ItemMode[] = ['volume', 'bar', 'face', 'drawer', 'module', 'top', 'wall'];
+export type ItemMode = 'bar' | 'wall' | 'top' | 'module' | 'volume' | 'face' | 'drawer' | 'ceiling';
+export const ITEM_MODES: ItemMode[] = ['volume', 'bar', 'face', 'drawer', 'module', 'top', 'wall', 'ceiling'];
 export const ITEM_MODE_LABEL: Record<ItemMode, string> = {
-  volume: 'Inside a cabinet', bar: 'Between two sides', face: 'On a surface', drawer: 'Inside a drawer', module: 'Stands like a cabinet', top: 'On a worktop', wall: 'On a wall',
+  volume: 'Inside a cabinet', bar: 'Between two sides', face: 'On a surface', drawer: 'Inside a drawer', module: 'On the floor', top: 'On a worktop', wall: 'On a wall', ceiling: 'On the ceiling',
 };
 export const ITEM_MODE_SUB: Record<ItemMode, string> = {
-  volume: 'oven · waste bin', bar: 'hanging rail — the middle stretches', face: 'LED · spot light', drawer: 'cutlery tray', module: 'dishwasher · fridge', top: 'plates · coffee machine', wall: 'picture · clock · socket',
+  volume: 'oven · waste bin', bar: 'hanging rail — the middle stretches', face: 'LED · spot light', drawer: 'cutlery tray', module: 'furniture · fridge · dishwasher', top: 'plates · coffee machine', wall: 'picture · clock · socket', ceiling: 'chandelier · pendant lamp',
 };
 /** Kendi gövdesiyle yerleşen modlar (sahnede modül gibi davranır). */
-export const ownMode = (m: ItemMode): boolean => m === 'module' || m === 'top' || m === 'wall';
+export const ownMode = (m: ItemMode): boolean => m === 'module' || m === 'top' || m === 'wall' || m === 'ceiling';
 /** Eksen başına yerleşim: `grow` = yuvayı doldurur (iki yandan `gap` pay) · değilse ölçüsü sabit, `at` ucuna (−1 baş · 0 orta · +1 son) `off` kadar. */
 export interface ItemFit { grow: boolean; at: -1 | 0 | 1; off: number; gap: number }
 export type ItemFits = [ItemFit, ItemFit, ItemFit];
@@ -61,8 +64,10 @@ export type ItemFits = [ItemFit, ItemFit, ItemFit];
  *  `both` = karşı yüzde de (aynalı). */
 export interface ItemHole { id: string; side: AxisDir; u: number; v: number; d: number; depth: number; both?: boolean }
 /** Cep (çizilen şekil): dikdörtgen (w × h) ya da daire (w = çap), yüzün ortasından (u, v); `depth` kadar boşaltılır (0 = boydan boya). */
-export interface ItemCut { id: string; side: AxisDir; shape: 'rect' | 'circle'; u: number; v: number; w: number; h: number; depth: number; both?: boolean }
+export interface ItemCut { id: string; side: AxisDir; shape: 'rect' | 'circle'; u: number; v: number; w: number; h: number; depth: number; both?: boolean; /** KANAL: parçanın boyunca (uzadıkça uzar), parçanın gömüldüğü kadar derin — gömme LED profili */ full?: boolean }
 export type ItemRep = 'box' | 'cylX' | 'cylY' | 'cylZ';
+/** Perde / jaluzi: pencereye göre ölçülenir — iki yandan (x) ve üstten taşma; `floor` yere kadar iner. */
+export interface ItemDress { x: number; top: number; floor: boolean }
 /** Ankastre payı: önün gövdeden taşması — her yanda (x) · altta (b) · üstte (t) · dolabın ön kenarından dışarı çıkan kısım, kulp dahil (z). */
 export interface ItemLip { x: number; b: number; t: number; z: number }
 export interface SceneItem {
@@ -76,10 +81,15 @@ export interface SceneItem {
   /** duvar modu: altının yerden yüksekliği */ elev: number;
   layerId?: string | null; color?: string;
   holes: ItemHole[]; cuts: ItemCut[];
-  /** ankastre payı */ lip?: ItemLip;
+  /** ankastre payı */ lip?: ItemLip; /** perde: pencereye göre ölçü */ dress?: ItemDress;
+  /** yüzey modu: yerleştirme bu yüzle başlar (yoksa son seçilen) */ side?: FaceSide;
+  /** mobilya: dolaplara / öteki eşyalara yapışmaz, iç içe konabilir (sandalye masanın altına girer); duvara yine dayanır */ free?: boolean;
   /** modelin kaynağı / lisansı (önizlemenin altında yazar) */ credit?: string;
 }
-export interface ItemCat { id: string; name: string; order: number }
+export interface ItemCat { id: string; name: string; order: number; /** üst başlık (kullanıcının açtığı başlıkta; hazır başlıklarınki CAT_GROUP'ta) */ group?: ItemGroup }
+/** Katalogun üst başlıkları. */
+export type ItemGroup = 'cabinet' | 'kitchen' | 'furniture' | 'decor' | 'room';
+export const ITEM_GROUPS: Array<[ItemGroup, string]> = [['cabinet', 'Cabinet'], ['kitchen', 'Kitchen'], ['furniture', 'Furniture'], ['decor', 'Decor'], ['room', 'Room']];
 /** Yüzey modunda hangi yüze: dolabın altı · hacmin tavanı / tabanı / solu / sağı / arkası · imlecin altındaki panel yüzü. */
 export type FaceSide = 'pick' | 'under' | 'top' | 'bottom' | 'left' | 'right' | 'back';
 export const FACE_SIDES: FaceSide[] = ['pick', 'under', 'top', 'bottom', 'left', 'right', 'back'];
@@ -89,7 +99,7 @@ export type ItemFrame = [AxisDir, AxisDir, AxisDir];
  *  ölçüsü değişince hacim bu noktadan yeniden bulunur; `side` yüzey modunun seçimi) · `drawer` = o çekmece kasasının içi. */
 export type ItemHost =
   | { kind: 'own' }
-  | { kind: 'slot'; box: CavityBox; f: ItemFrame; frac?: Vec3; side?: FaceSide }
+  | { kind: 'slot'; box: CavityBox; f: ItemFrame; frac?: Vec3; side?: FaceSide; /** tıklanan panel yüzü (sanal yüz + yüzün ekseni · yönü): panel büyüyünce yuva da büyür */ face?: { vf: string; a: 0 | 1 | 2; s: 1 | -1 } }
   | { kind: 'drawer'; groupId: string; leafId: string };
 export interface PlacedItem { id: string; itemId: string; def: SceneItem; host: ItemHost; /** yerleşimde / kartta değişen kural (yoksa kayıttaki) */ fit?: ItemFits; spin?: number }
 export interface ItemSlot { box: CavityBox; f: ItemFrame }
@@ -154,7 +164,7 @@ export function defaultFits(mode: ItemMode): ItemFits {
 }
 export function newItem(mode: ItemMode, cat: string, name = 'Accessory'): SceneItem {
   return { id: genId('item'), name, cat, mode, createdAt: Date.now(), modelId: null, turn: [0, 0, 0], rep: mode === 'bar' ? 'cylX' : 'box',
-    size: mode === 'bar' ? [800, 25, 25] : mode === 'face' ? [300, 8, 12] : mode === 'drawer' ? [400, 50, 400] : mode === 'wall' ? [400, 500, 20] : [400, 400, 400],
+    size: mode === 'bar' ? [800, 25, 25] : mode === 'face' ? [300, 8, 12] : mode === 'drawer' ? [400, 50, 400] : mode === 'wall' ? [400, 500, 20] : mode === 'ceiling' ? [500, 800, 500] : [400, 400, 400],
     fit: defaultFits(mode), elev: mode === 'wall' ? 1200 : 0, holes: [], cuts: [] };
 }
 const num = (v: unknown, d: number, min = -1e5, max = 1e5): number => { const n = Number(v); return Number.isFinite(n) ? r1(Math.min(max, Math.max(min, n))) : d; };
@@ -175,12 +185,16 @@ export function normalizeItem(raw: Partial<SceneItem> & { id: string }): SceneIt
     size: [0, 1, 2].map(i => num(sz[i], 400, 1, 20000)) as Vec3, fit: normFits(raw.fit, mode), elev: num(raw.elev, 0, 0, 6000),
     ...(raw.layerId ? { layerId: raw.layerId } : {}), ...(raw.color ? { color: raw.color } : {}), ...(raw.credit ? { credit: String(raw.credit).slice(0, 200) } : {}),
     ...(mode === 'volume' && raw.lip && Object.values(raw.lip).some(v => v > 0) ? { lip: { x: num(raw.lip.x, 0, 0, 300), b: num(raw.lip.b, 0, 0, 300), t: num(raw.lip.t, 0, 0, 300), z: num(raw.lip.z, 0, 0, 300) } } : {}),
+    ...(mode === 'wall' && raw.dress ? { dress: { x: num(raw.dress.x, 0, -500, 2000), top: num(raw.dress.top, 0, -500, 2000), floor: !!raw.dress.floor } } : {}),
+    ...(mode === 'face' && raw.side && FACE_SIDES.includes(raw.side) ? { side: raw.side } : {}), ...(raw.free ? { free: true } : {}),
     holes: (Array.isArray(raw.holes) ? raw.holes : []).slice(0, 40).map(h => ({ id: h?.id || genId('ih'), side: sideOk(h?.side), u: num(h?.u, 0), v: num(h?.v, 0), d: num(h?.d, 5, 0.5, 200), depth: num(h?.depth, 0, 0, 200), ...(h?.both ? { both: true } : {}) })),
     cuts: (Array.isArray(raw.cuts) ? raw.cuts : []).slice(0, 20).map(c => ({ id: c?.id || genId('ic'), side: sideOk(c?.side, 'z-'), shape: c?.shape === 'circle' ? 'circle' as const : 'rect' as const, u: num(c?.u, 0), v: num(c?.v, 0),
-      w: num(c?.w, 60, 1, 5000), h: num(c?.h, 60, 1, 5000), depth: num(c?.depth, 0, 0, 200), ...(c?.both ? { both: true } : {}) })),
+      w: num(c?.w, 60, 1, 5000), h: num(c?.h, 60, 1, 5000), depth: num(c?.depth, 0, 0, 200), ...(c?.both ? { both: true } : {}), ...(c?.full ? { full: true } : {}) })),
   };
 }
-export interface ItemPlacing { item: SceneItem; busy: boolean }
+/** ONAY BEKLEYEN yüzey parçası (LED · spot · ocak …): tek tıkla yüze konur, ölçüleri sahnede / kartta ayarlanır, "Place" ile kurulur ve paneli keser. */
+export interface ItemPend { shapeId: string; host: Extract<ItemHost, { kind: 'slot' }>; fit: ItemFits; size: Vec3; spin: number }
+export interface ItemPlacing { item: SceneItem; busy: boolean; pend?: ItemPend | null }
 interface ItemsState {
   loaded: boolean; cats: ItemCat[]; list: SceneItem[]; openCat: string | null; selId: string | null;
   placing: ItemPlacing | null;
@@ -222,7 +236,7 @@ function seedItems(): SceneItem[] {
 /** HAZIR CİHAZLAR: [ad (paketteki model), katalog adı, ölçü W·H·D (kulp dahil), kaynak?]. Bulaşık makineleri ve solo buzdolapları modül gibi, ankastre
  *  buzdolabı · fırın · mikrodalga hacmin içine yerleşir. Ölçüler Türkiye'de satılan cihazların ölçü sınıfları (tam ankastre 815 × 598 × 550, yarı
  *  ankastre 815 × 598 × 573, solo 845 × 600 × 600, fırın 595 × 594, mikrodalga 382 × 594, ankastre buzdolabı 1772'lik niş). */
-const READY_REV = 3;
+const READY_REV = 4;
 const APPL_CATS: Array<[string, string]> = [['ic-dish', 'Dishwashers'], ['ic-fridge', 'Fridges'], ['ic-oven', 'Ovens & microwaves']];
 const ccBy = (what: string, who: string) => `“${what}” by ${who} (Sketchfab), CC BY 4.0 — adapted`;
 const APPLIANCES: Array<{ cat: string; mode: ItemMode; lip?: ItemLip; list: Array<[string, string, Vec3, string?]> }> = [
@@ -354,6 +368,218 @@ function decorItems(): SceneItem[] {
   let k = 400;
   return DECOR.flatMap(g => g.list.map(([m, name, size]) => normalizeItem({ ...newItem(g.mode, g.cat, name), id: `item-dc-${m}`, modelId: `dc:${m}`, size, createdAt: Date.now() + k++, ...(g.elev ? { elev: g.elev } : {}) })));
 }
+/** PERDE · STOR · JALUZİ (sürüm 4; ağları `gen:`): [ad, katalog adı]. Yere inen perde pencerenin iki yanından ve üstünden taşar, storlar pencere boyudur. */
+const CURTAINS: Array<{ size: Vec3; elev: number; dress: ItemDress; list: Array<[string, string]> }> = [
+  { size: [2200, 2500, 150], elev: 10, dress: { x: 260, top: 180, floor: true }, list: [
+    ['cur-linen', 'Linen + sheer'], ['cur-white', 'White + sheer'], ['cur-grey', 'Grey + sheer'], ['cur-sage', 'Sage + sheer'], ['cur-navy', 'Navy + sheer'], ['cur-terra', 'Terracotta + sheer'], ['cur-mustard', 'Mustard + sheer'], ['cur-green', 'Green velvet + sheer'], ['cur-rose', 'Rose velvet + sheer'], ['cur-hotel', 'Hotel style, rail'],
+    ['cur-tied', 'Tied back linen'], ['cur-tied-red', 'Tied back burgundy'], ['cur-swag', 'Classic with swags'], ['cur-swag-gold', 'Classic gold with swags'], ['cur-closed-grey', 'Blackout grey, closed'], ['cur-closed-beige', 'Blackout beige, closed'], ['cur-sheer', 'Sheer only white'], ['cur-sheer-linen', 'Sheer only linen'],
+  ] },
+  { size: [1200, 1400, 60], elev: 900, dress: { x: 30, top: 60, floor: false }, list: [
+    ['bl-roller-white', 'Roller blind white'], ['bl-roller-grey', 'Roller blind grey'], ['bl-roller-black', 'Blackout roller black'], ['bl-zebra-beige', 'Zebra blind beige'], ['bl-zebra-grey', 'Zebra blind grey'], ['bl-roman-linen', 'Roman blind linen'], ['bl-roman-sage', 'Roman blind sage'], ['bl-roman-blue', 'Roman blind blue'],
+    ['bl-alu-silver', 'Venetian 25 silver'], ['bl-alu-white', 'Venetian 25 white'], ['bl-alu-black', 'Venetian 25 black'], ['bl-wood-oak', 'Venetian 50 oak'], ['bl-wood-walnut', 'Venetian 50 walnut'], ['bl-wood-white', 'Venetian 50 white'], ['bl-vert-beige', 'Vertical blind beige'], ['bl-vert-grey', 'Vertical blind grey'], ['bl-pleat-white', 'Pleated blind white'], ['bl-pleat-terra', 'Pleated blind terracotta'], ['bl-bamboo', 'Bamboo blind'], ['bl-shut-white', 'Shutters white'], ['bl-shut-oak', 'Shutters oak'],
+  ] },
+];
+/** MEKÂN · MOBİLYA (sürüm 4; ağları public/decor/<ad>.glb): [ad, katalog adı, ölçü W·H·D, ocakta tezgâh kesimi?]. */
+const ROOM_CATS: Array<[string, string]> = [['ic-hood', 'Cooker hoods'], ['ic-hob', 'Hobs & cookers'], ['ic-sofa', 'Sofas'], ['ic-armchair', 'Armchairs & poufs'], ['ic-coffee', 'Coffee tables & consoles'], ['ic-dining', 'Dining tables'], ['ic-ktable', 'Kitchen tables'], ['ic-chair', 'Chairs'], ['ic-bar', 'Bar tables & stools'], ['ic-rug', 'Rugs'], ['ic-mirror', 'Mirrors'], ['ic-ceiling', 'Ceiling lights'], ['ic-curtain', 'Curtains & blinds']];
+const ROOM = (): Array<{ cat: string; mode: ItemMode; elev?: number; free?: boolean; fit?: ItemFits; list: Array<[string, string, Vec3, [number, number]?]> }> => [
+  { cat: 'ic-sofa', mode: 'module', free: true, list: [
+    ['sofa3-grey', '3 seats grey', [2320, 846, 933]], ['sofa3-beige', '3 seats beige', [2320, 846, 933]], ['sofa3-green', '3 seats green velvet', [2310, 850, 938]], ['sofa3-navy', '3 seats navy velvet', [2310, 850, 938]],
+    ['sofa3-cognac', '3 seats cognac leather', [2290, 850, 938]], ['sofa3-low', '3 seats low bouclé', [2631, 770, 941]], ['sofa2-grey', '2 seats grey', [1670, 847, 934]], ['sofa2-beige', '2 seats beige', [1670, 847, 933]],
+    ['sofa2-green', '2 seats green velvet', [1611, 850, 938]], ['sofa2-navy', '2 seats navy velvet', [1611, 850, 938]], ['sofa2-rust', '2 seats rust', [1611, 850, 938]], ['sofa2-low', '2 seats low bouclé', [1931, 770, 940]],
+    ['corner-grey-l', 'Corner sofa grey, left', [2914, 833, 2314]], ['corner-grey-r', 'Corner sofa grey, right', [2913, 833, 2314]], ['corner-beige-l', 'Corner sofa beige 270', [2713, 833, 2714]], ['corner-chaise-l', 'Chaise corner, left', [2714, 833, 1714]],
+    ['corner-chaise-r', 'Chaise corner, right', [2714, 833, 1714]], ['corner-low-l', 'Low corner bouclé, left', [3018, 778, 1814]], ['corner-low-r', 'Low corner bouclé, right', [3018, 778, 1814]], ['sofa-curved', 'Curved sofa bouclé', [2257, 766, 907]],
+    ['chester3-brown', 'Chesterfield 3 brown', [2264, 749, 904]], ['chester3-green', 'Chesterfield 3 green', [2264, 749, 904]], ['chester2-brown', 'Chesterfield 2 brown', [1666, 749, 904]], ['chester1-cognac', 'Chesterfield armchair', [1096, 749, 904]],
+    ['sofa-classic', 'Classic sofa carved', [1572, 797, 658]], ['sofa-tufted-black', 'Tufted sofa black', [1807, 710, 818]], ['sofa-carved', 'Carved sofa', [2731, 1118, 925]], ['sofa-painted', 'Painted sofa blue', [2452, 1281, 787]],
+    ['daybed-wood', 'Wooden daybed', [2285, 860, 969]],
+  ] },
+  { cat: 'ic-armchair', mode: 'module', free: true, list: [
+    ['wing-green', 'Wing chair green', [744, 1118, 841]], ['wing-beige', 'Wing chair beige', [744, 1118, 841]], ['wing-mustard', 'Wing chair mustard', [744, 1118, 841]], ['wing-cognac', 'Wing chair leather', [744, 1118, 841]],
+    ['tub-boucle', 'Tub chair bouclé', [790, 708, 743]], ['tub-navy', 'Tub chair navy', [790, 711, 743]], ['tub-rose', 'Shell armchair rose', [761, 716, 728]], ['tub-teal', 'Shell armchair teal', [761, 713, 728]],
+    ['frame-cognac', 'Metal frame chair cognac', [734, 858, 854]], ['frame-boucle', 'Metal frame chair bouclé', [734, 858, 854]], ['recliner-brown', 'Recliner brown', [903, 1068, 980]], ['recliner-grey', 'Recliner grey', [903, 1068, 980]],
+    ['lounge-brown', 'Lounge chair leather', [1009, 1169, 1190]], ['armchair-black', 'Armchair black leather', [820, 1023, 987]], ['bergere-green', 'Classic armchair green', [673, 1058, 664]], ['bergere-white', 'Classic armchair white', [848, 1065, 766]],
+    ['rocking-chair', 'Rocking chair', [708, 995, 834]], ['armchair-wood', 'Wooden armchair', [611, 1143, 568]], ['pouf-velvet', 'Pouf rose velvet', [430, 416, 430]], ['pouf-boucle', 'Pouf bouclé', [610, 362, 610]],
+    ['ottoman-brown', 'Leather ottoman', [885, 624, 621]], ['bench-velvet', 'Velvet bench', [1185, 506, 417]],
+  ] },
+  { cat: 'ic-coffee', mode: 'module', free: true, list: [
+    ['coffee-round-marble', 'Round marble', [1301, 491, 1301]], ['coffee-nest-marble', 'Nest of two, marble', [1010, 433, 780]], ['coffee-nest-oak', 'Nest of two, oak', [1010, 433, 780]], ['coffee-travertine', 'Travertine round', [900, 340, 900]],
+    ['coffee-glass', 'Glass and brass', [1200, 414, 650]], ['coffee-concrete', 'Concrete and wood', [1202, 390, 600]], ['coffee-square-wood', 'Square wood', [841, 499, 836]], ['coffee-industrial', 'Industrial cube', [580, 478, 565]],
+    ['coffee-black-flower', 'Black block', [1199, 369, 1200]], ['coffee-gothic', 'Carved square', [1154, 446, 1154]], ['coffee-classic-turquoise', 'Antique turquoise', [1540, 523, 973]], ['console-marble', 'Console marble', [1300, 807, 360]],
+    ['console-walnut', 'Console walnut', [1300, 807, 360]], ['console-carved', 'Console carved black', [1543, 949, 589]], ['console-altar', 'Long console wood', [1462, 561, 288]], ['side-oak', 'Side table oak', [468, 468, 382]],
+    ['side-tall', 'Tall plant stand', [384, 761, 384]], ['side-round-dark', 'Round dark table', [796, 746, 796]], ['side-stool-dark', 'Dark stool table', [301, 418, 301]], ['side-chest', 'Carved chest', [830, 488, 518]],
+    ['bench-wood', 'Wooden bench', [1476, 450, 539]], ['bench-tray', 'Low bench table', [916, 533, 440]], ['sideboard-cane', 'Sideboard with cane door', [1327, 830, 575]],
+  ] },
+  { cat: 'ic-dining', mode: 'module', free: true, list: [
+    ['dining-oak', 'Oak 200', [2000, 750, 950]], ['dining-walnut-x', 'Walnut 220, X legs', [2200, 750, 1000]], ['dining-marble', 'Marble 220', [2200, 750, 1050]], ['dining-oval-ash', 'Oval ash 210', [2100, 750, 1080]],
+    ['dining-stone-black', 'Black stone 200', [2000, 750, 950]], ['dining-glass', 'Glass 180', [1800, 764, 900]], ['dining-farmhouse', 'Farmhouse 200', [2000, 762, 950]], ['dining-black', 'Black 180', [1800, 752, 900]],
+    ['dining-live-edge', 'Live edge walnut', [2211, 750, 1157]], ['dining-round-walnut', 'Round walnut 140', [1400, 750, 1400]], ['dining-round-marble', 'Round marble 130', [1300, 741, 1300]], ['dining-round-travertine', 'Round travertine 140', [1400, 750, 1400]],
+    ['dining-round-red', 'Round mahogany 110', [1092, 784, 1092]], ['diningset-oak-6', 'Oak set, 6 chairs', [2000, 1038, 1846]], ['diningset-walnut-8', 'Walnut set, 8 chairs', [3041, 770, 1841]], ['diningset-marble-6', 'Marble set, 6 chairs', [2200, 872, 1901]],
+    ['diningset-oval-6', 'Oval set, 6 chairs', [2100, 832, 1892]], ['diningset-black-6', 'Black set, 6 chairs', [1800, 920, 1733]], ['diningset-round-4', 'Round set, 4 chairs', [1722, 770, 1722]],
+  ] },
+  { cat: 'ic-ktable', mode: 'module', free: true, list: [
+    ['ktable-white', 'White 120', [1200, 752, 750]], ['ktable-oak-80', 'Oak 80 × 80', [800, 750, 800]], ['ktable-round-white', 'Round white 90', [900, 741, 900]], ['ktable-round-beech', 'Round beech 100', [1000, 750, 1000]],
+    ['ktable-concrete', 'Concrete 110', [1100, 750, 700]], ['ktable-bistro-marble', 'Bistro marble 80', [800, 745, 800]], ['ktable-pine', 'Pine 113', [1134, 800, 706]], ['ktable-farm-blue', 'Farm table blue', [1924, 767, 910]],
+    ['ktable-bistro-set', 'Folding bistro set', [1580, 790, 682]], ['kset-white-4', 'White set, 4 chairs', [1200, 827, 1570]], ['kset-tulip-4', 'Round set, 4 chairs', [1506, 827, 1506]], ['kset-oak-2', 'Oak set, 2 chairs', [800, 939, 1664]],
+    ['kset-round-2', 'Bistro set, 2 chairs', [1694, 920, 800]],
+  ] },
+  { cat: 'ic-chair', mode: 'module', free: true, list: [
+    ['chair-velvet-green', 'Velvet green', [621, 770, 544]], ['chair-velvet-navy', 'Velvet navy', [621, 770, 544]], ['chair-velvet-rose', 'Velvet rose', [621, 770, 544]], ['chair-channel-beige', 'Shell back beige', [494, 871, 553]],
+    ['chair-channel-teal', 'Shell back teal', [494, 871, 553]], ['chair-arm-boucle', 'Armchair bouclé', [697, 850, 595]], ['chair-arm-rust', 'Armchair rust', [697, 850, 595]], ['chair-tufted-linen', 'Tufted linen', [467, 1038, 576]],
+    ['chair-tufted-grey', 'Tufted grey', [467, 1038, 576]], ['chair-rolled-brown', 'Tufted brown leather', [434, 973, 576]], ['chair-shell-white', 'Moulded white', [492, 827, 495]], ['chair-shell-black', 'Moulded black', [492, 827, 495]],
+    ['chair-shell-sage', 'Moulded sage', [492, 827, 495]], ['chair-shell-mustard', 'Moulded mustard', [492, 827, 495]], ['chair-cane-oak', 'Cane oak', [475, 878, 523]], ['chair-cane-black', 'Cane black', [475, 878, 523]],
+    ['chair-spindle-oak', 'Spindle oak', [468, 939, 534]], ['chair-spindle-black', 'Spindle black', [468, 939, 534]], ['chair-spindle-white', 'Spindle white', [468, 939, 534]], ['chair-xback-oak', 'Cross back oak', [460, 920, 520]],
+    ['chair-xback-black', 'Cross back black', [460, 920, 520]], ['chair-cord-oak', 'Cord seat oak', [467, 832, 500]], ['chair-cord-walnut', 'Cord seat walnut', [467, 832, 500]], ['chair-metal-black', 'Metal black', [449, 864, 462]],
+    ['chair-metal-white', 'Metal white', [449, 864, 462]], ['chair-metal-red', 'Metal red', [449, 864, 462]], ['chair-slat-white', 'Country white', [432, 956, 540]], ['chair-ladder-blue', 'Country blue', [512, 1011, 530]],
+    ['chair-carved', 'Carved armchair', [581, 1034, 604]], ['chair-gothic', 'Gothic chair', [550, 1819, 527]], ['chair-school-blue', 'School chair', [487, 865, 581]], ['chair-office-black', 'Office chair black', [679, 1120, 679]],
+    ['chair-office-grey', 'Office chair grey', [679, 1120, 679]],
+  ] },
+  { cat: 'ic-bar', mode: 'module', free: true, list: [
+    ['bar-oak', 'Bar table oak 140', [1400, 1050, 600]], ['bar-white', 'Bar table white 120', [1200, 1051, 600]], ['bar-pipe', 'Bar table pipe legs', [1500, 1080, 450]], ['bar-round-walnut', 'Round bar table walnut', [700, 1070, 700]],
+    ['bar-round-marble', 'Round bar table marble', [650, 1070, 650]], ['barset-oak-4', 'Bar set, 4 stools', [1400, 1051, 1272]], ['barset-round-2', 'Bar set, 2 stools', [1518, 1071, 650]], ['stool-velvet-green', 'Stool velvet green', [458, 941, 434]],
+    ['stool-velvet-navy', 'Stool velvet navy', [458, 941, 434]], ['stool-velvet-beige', 'Stool velvet beige', [458, 941, 434]], ['stool-round-boucle', 'Stool round bouclé', [365, 762, 365]], ['stool-round-cognac', 'Stool round leather', [365, 762, 365]],
+    ['stool-saddle-oak', 'Saddle stool oak', [443, 766, 344]], ['stool-saddle-walnut', 'Saddle stool walnut', [443, 766, 344]], ['stool-gas-black', 'Swivel stool black', [454, 988, 478]], ['stool-gas-white', 'Swivel stool white', [454, 988, 478]],
+    ['stool-screw', 'Screw stool', [408, 754, 408]], ['stool-cane', 'Cane stool oak', [445, 1020, 448]], ['stool-cane-black', 'Cane stool black', [445, 1020, 448]], ['stool-slat', 'Stool with back', [431, 1012, 432]],
+    ['stool-pub', 'Pub stool', [483, 750, 486]], ['stool-leather-brass', 'Leather stool brass', [352, 883, 355]], ['stool-metal-back', 'Metal stool', [461, 1023, 471]], ['stool-low-round', 'Low round stool', [448, 458, 473]],
+    ['stool-milking', 'Milking stool', [425, 437, 442]], ['stool-painted', 'Painted stool', [385, 579, 406]],
+  ] },
+  { cat: 'ic-ceiling', mode: 'ceiling', list: [
+    ['avize-classic', 'Classic, six shades', [746, 798, 816]], ['avize-shades', 'Brass, six shades', [679, 848, 619]], ['avize-shade-white', 'Arms, white shades', [813, 781, 724]], ['avize-shade-black', 'Arms, black shades', [696, 731, 724]],
+    ['avize-candle-black', 'Candle chandelier', [780, 1041, 785]], ['avize-lantern', 'Lantern chandelier', [579, 878, 575]], ['avize-crystal-arms', 'Crystal gold, 8 arms', [760, 831, 760]], ['avize-crystal-silver', 'Crystal silver, 6 arms', [700, 781, 616]],
+    ['avize-crystal-tiers', 'Crystal three tiers', [623, 779, 623]], ['avize-crystal-drum', 'Crystal drum', [543, 689, 543]], ['avize-crystal-bar', 'Crystal bar silver', [1100, 680, 240]], ['avize-crystal-bar-gold', 'Crystal bar gold', [1100, 680, 240]],
+    ['avize-crystal-spiral', 'Crystal spiral', [542, 1361, 540]], ['avize-rings-gold', 'LED rings gold', [824, 866, 824]], ['avize-rings-black', 'LED rings black', [824, 866, 824]], ['avize-ring-one', 'LED ring black', [824, 726, 824]],
+    ['avize-ring-gold', 'LED ring gold', [624, 666, 624]], ['avize-sputnik-brass', 'Sputnik brass', [857, 995, 840]], ['avize-sputnik-black', 'Sputnik black', [857, 995, 840]], ['avize-branch', 'Branch brass', [1394, 640, 860]],
+    ['avize-branch-black', 'Branch black', [1394, 640, 860]], ['avize-leaves', 'Golden leaves', [883, 490, 896]], ['avize-wheel', 'Wagon wheel', [852, 676, 852]], ['avize-cage', 'Cube cage', [394, 648, 394]],
+    ['avize-beads', 'Wooden beads', [540, 667, 537]], ['avize-ottoman-1', 'Mosaic lamp', [270, 681, 270]], ['avize-ottoman-3', 'Mosaic, three globes', [409, 779, 444]], ['avize-ottoman-5', 'Mosaic, five globes', [455, 1019, 469]],
+    ['avize-stained', 'Stained glass', [468, 685, 468]], ['pendant-dome-black', 'Pendant dome black', [442, 852, 442]], ['pendant-dome-sage', 'Pendant dome sage', [402, 852, 402]], ['pendant-dome-copper', 'Pendant dome copper', [362, 852, 362]],
+    ['pendant-dome-3', 'Three domes white', [964, 852, 262]], ['pendant-cone-black', 'Pendant cone black', [312, 811, 312]], ['pendant-cone-white', 'Pendant cone white', [312, 811, 312]], ['pendant-cone-3', 'Three cones black', [711, 857, 198]],
+    ['pendant-bell-terra', 'Pendant bell terracotta', [300, 852, 300]], ['pendant-bell-brass-3', 'Three brass bells', [666, 852, 180]], ['pendant-flat-white', 'Pendant flat white', [511, 807, 511]], ['pendant-drum-linen', 'Linen drum', [440, 702, 440]],
+    ['pendant-globe', 'Glass globe', [432, 952, 432]], ['pendant-smoke-3', 'Smoked glass, three', [395, 974, 380]], ['pendant-glass-5', 'Smoked glass bar, five', [1130, 884, 170]], ['pendant-opal-4', 'Opal globe bar, four', [940, 814, 160]],
+    ['pendant-opal-cluster', 'Opal globe cluster', [375, 1064, 370]], ['pendant-rattan-bell', 'Rattan bell', [466, 904, 466]], ['pendant-rattan-ball', 'Rattan ball', [416, 954, 413]], ['pendant-paper', 'Paper lantern', [465, 901, 465]],
+    ['pendant-linear-black', 'LED bar black', [1200, 903, 60]], ['pendant-linear-gold', 'LED bar gold', [1200, 903, 60]], ['pendant-beam', 'Wooden beam with bulbs', [1200, 830, 126]], ['pendant-industrial', 'Industrial pendant', [550, 1355, 550]],
+    ['light-caged', 'Caged tube light', [1162, 750, 315]], ['ceiling-fan', 'Ceiling fan', [1463, 516, 1463]], ['plafond-round-white', 'Flush round white', [460, 84, 460]], ['plafond-round-black', 'Flush round black', [460, 84, 460]],
+    ['plafond-round-brass', 'Flush round brass', [400, 94, 400]], ['plafond-square', 'Flush square white', [500, 72, 500]], ['plafond-crystal', 'Flush crystal', [460, 239, 460]], ['track-black-4', 'Track, four spots black', [1320, 202, 139]],
+    ['track-white-3', 'Track, three spots white', [990, 202, 139]], ['spot-black', 'Surface spot black', [96, 133, 96]], ['spot-white', 'Surface spot white', [96, 133, 96]], ['spot-black-3', 'Three spots black', [390, 149, 110]],
+  ] },
+  { cat: 'ic-rug', mode: 'module', free: true, list: [
+    ['rug-persian-red', 'Persian red', [3120, 10, 2000]], ['rug-persian-navy', 'Persian navy', [3120, 10, 2000]], ['rug-persian-green', 'Persian green', [3020, 10, 2000]], ['rug-persian-sand', 'Persian sand', [3120, 10, 2000]],
+    ['rug-persian-round', 'Persian round red', [2000, 10, 2000]], ['rug-persian-round-sand', 'Persian round sand', [2000, 10, 2000]], ['rug-persian-runner', 'Persian runner red', [3120, 10, 800]], ['rug-persian-runner-navy', 'Persian runner navy', [3120, 10, 800]],
+    ['rug-vintage-blue', 'Vintage blue', [2900, 10, 2000]], ['rug-vintage-rust', 'Vintage rust', [2900, 10, 2000]], ['rug-vintage-grey', 'Vintage grey', [2900, 10, 2000]], ['rug-kilim-earth', 'Kilim earth', [2420, 6, 1500]],
+    ['rug-kilim-teal', 'Kilim teal', [2420, 6, 1500]], ['rug-berber-cream', 'Berber cream', [2420, 18, 1600]], ['rug-berber-grey', 'Berber grey', [2300, 18, 1600]], ['rug-shaggy-white', 'Shaggy white', [2018, 40, 1418]],
+    ['rug-shaggy-grey', 'Shaggy grey', [2017, 40, 1418]], ['rug-shaggy-round', 'Shaggy round', [1508, 40, 1510]], ['rug-checks-beige', 'Checks beige', [2400, 14, 1700]], ['rug-checks-black', 'Checks black', [2400, 14, 1700]],
+    ['rug-stripes-blue', 'Stripes blue', [2300, 8, 1600]], ['rug-stripes-jute', 'Stripes jute', [2420, 10, 1600]], ['rug-jute-round', 'Jute round', [1600, 12, 1600]], ['rug-jute-round-blue', 'Jute round blue', [1600, 12, 1600]],
+    ['rug-abstract-warm', 'Abstract warm', [2600, 10, 1800]], ['rug-abstract-blue', 'Abstract blue', [2600, 10, 1800]], ['rug-deco-black', 'Art deco black', [2500, 10, 1700]], ['rug-deco-ivory', 'Art deco ivory', [2500, 10, 1700]],
+    ['rug-cowhide', 'Cowhide', [2202, 6, 1283]], ['rug-kids-clouds', 'Kids clouds', [1700, 12, 1200]], ['door-mat', 'Door mat', [750, 14, 450]],
+  ] },
+  { cat: 'ic-mirror', mode: 'wall', elev: 1100, list: [
+    ['mirror-round-brass', 'Round brass Ø80', [800, 800, 26]], ['mirror-round-oak', 'Round oak Ø70', [700, 700, 32]], ['mirror-oval-brass', 'Oval brass', [600, 900, 26]], ['mirror-oval-black', 'Oval black', [600, 900, 26]],
+    ['mirror-arch-black', 'Arch black', [600, 1000, 26]], ['mirror-arch-brass', 'Arch brass', [600, 1000, 26]], ['mirror-arch-oak', 'Arch oak', [700, 1100, 34]], ['mirror-rect-walnut', 'Walnut 70 × 100', [700, 1000, 34]],
+    ['mirror-rounded-brass', 'Soft corners brass', [600, 900, 26]], ['mirror-blob', 'Organic black', [738, 876, 26]], ['mirror-blob-brass', 'Organic brass', [665, 789, 26]], ['mirror-octagon', 'Octagon gold', [702, 702, 34]],
+    ['mirror-sun-gold', 'Sun gold', [875, 875, 30]], ['mirror-sun-black', 'Sun black', [875, 875, 30]], ['mirror-window', 'Window mirror', [800, 1103, 30]], ['mirror-window-arch', 'Arched window mirror', [900, 1400, 30]],
+    ['mirror-ornate-gold', 'Ornate gold', [700, 1034, 41]], ['mirror-ornate-silver', 'Ornate silver', [700, 1034, 41]], ['mirror-rattan', 'Rattan rings', [730, 730, 18]], ['mirror-strap', 'Round with strap', [600, 832, 57]],
+    ['mirror-trio-brass', 'Three circles brass', [760, 660, 24]], ['mirror-hexagons', 'Seven hexagons', [795, 764, 18]], ['mirror-led-round', 'LED round', [700, 700, 32]], ['mirror-led-rect', 'LED 100 × 70', [1000, 700, 32]],
+    ['mirror-led-tall', 'LED 60 × 100', [600, 1000, 32]], ['mirror-led-oval', 'LED oval', [600, 1000, 32]], ['mirror-vanity-bulbs', 'Make-up mirror with bulbs', [800, 600, 85]],
+  ] },
+  { cat: 'ic-mirror', mode: 'module', free: true, list: [
+    ['mirror-floor-arch-black', 'Floor mirror arch black', [800, 1790, 254]], ['mirror-floor-arch-gold', 'Floor mirror arch gold', [800, 1790, 254]], ['mirror-floor-oak', 'Floor mirror oak', [750, 1796, 255]], ['mirror-cheval-walnut', 'Standing mirror walnut', [644, 1681, 472]],
+    ['mirror-cheval-black', 'Standing mirror black', [644, 1681, 472]],
+  ] },
+  { cat: 'ic-hood', mode: 'wall', elev: 1550, list: [
+    ['hood-box-60', 'Chimney 60 steel', [600, 900, 505]], ['hood-box-90', 'Chimney 90 steel', [900, 900, 505]], ['hood-box-90-black', 'Chimney 90 black', [900, 900, 505]], ['hood-slim-60', 'Slim 60 steel', [600, 810, 485]],
+    ['hood-slim-90-black', 'Slim 90 black', [900, 810, 485]], ['hood-slim-90-white', 'Slim 90 white', [900, 810, 485]], ['hood-glass-60', 'Curved glass 60', [600, 792, 500]], ['hood-glass-90', 'Curved glass 90', [900, 792, 500]],
+    ['hood-slant-60-black', 'Angled 60 black glass', [600, 806, 521]], ['hood-slant-90-black', 'Angled 90 black glass', [900, 806, 521]], ['hood-slant-60-white', 'Angled 60 white glass', [600, 806, 521]], ['hood-slant-90-white', 'Angled 90 white glass', [900, 806, 521]],
+    ['hood-tube-black', 'Tube black', [390, 905, 392]], ['hood-tube-copper', 'Tube copper', [390, 905, 392]], ['hood-retro-cream', 'Retro 60 cream', [604, 880, 504]], ['hood-retro-black', 'Retro 60 black', [604, 880, 504]],
+    ['hood-rustic-white', 'Rustic 90 white', [940, 953, 540]], ['hood-rustic-sage', 'Rustic 90 sage', [940, 953, 540]], ['hood-rustic-copper', 'Rustic 90 copper', [940, 953, 546]],
+  ] },
+  { cat: 'ic-hood', mode: 'ceiling', list: [
+    ['hood-island-steel', 'Island 90 steel', [900, 825, 605]], ['hood-island-black', 'Island 90 black', [900, 825, 605]], ['hood-island-tube', 'Island tube steel', [420, 905, 422]], ['hood-island-frame', 'Island with shelf', [1000, 825, 416]],
+  ] },
+  { cat: 'ic-hood', mode: 'volume', fit: [fitOf(false, 0), fitOf(false, -1), fitOf(false, 1)], list: [
+    ['hood-tele-60', 'Telescopic 60', [600, 176, 330]], ['hood-tele-90', 'Telescopic 90', [900, 176, 330]], ['hood-insert-52', 'Built-in 52', [520, 239, 300]], ['hood-insert-80', 'Built-in 80', [800, 239, 300]],
+  ] },
+  { cat: 'ic-hob', mode: 'face', list: [
+    ['hob-gas-60-steel', 'Gas 60 steel', [590, 57, 510], [560, 490]], ['hob-gas-60-black', 'Gas 60 black glass', [592, 57, 512], [560, 490]], ['hob-gas-60-white', 'Gas 60 white glass', [592, 57, 512], [560, 490]], ['hob-gas-60-cream', 'Gas 60 cream', [592, 57, 512], [560, 490]],
+    ['hob-gas-75-5', 'Gas 75, 5 burners', [752, 57, 512], [560, 490]], ['hob-gas-90-steel', 'Gas 90 steel', [860, 57, 510], [830, 490]], ['hob-gas-90-black', 'Gas 90 black glass', [862, 57, 512], [830, 490]], ['hob-gas-30', 'Gas 30, 2 burners', [290, 57, 510], [268, 490]],
+    ['hob-wok-30', 'Wok 30', [292, 57, 512], [268, 490]], ['hob-ind-60', 'Induction 60', [590, 7, 520], [560, 490]], ['hob-ind-60-frame', 'Induction 60 framed', [596, 9, 526], [560, 490]], ['hob-ind-80', 'Induction 80', [780, 7, 520], [750, 490]],
+    ['hob-ind-flex', 'Induction 80 flex', [780, 7, 520], [750, 490]], ['hob-ind-vent', 'Induction 83 with extractor', [830, 16, 520], [800, 490]], ['hob-ind-30', 'Induction 30', [290, 7, 520], [268, 490]], ['hob-ceramic-60', 'Ceramic 60', [596, 9, 526], [560, 490]],
+    ['hob-ceramic-80', 'Ceramic 80', [780, 7, 520], [750, 490]],
+  ] },
+  { cat: 'ic-hob', mode: 'module', list: [
+    ['cooker-60-steel', 'Cooker 60 steel', [604, 889, 671]], ['cooker-60-white', 'Cooker 60 white', [604, 889, 671]], ['cooker-60-black', 'Cooker 60 black', [604, 889, 671]], ['cooker-electric-white', 'Electric cooker 50', [503, 859, 648]],
+    ['cooker-90-steel', 'Range 90 steel', [904, 889, 671]], ['cooker-90-cream', 'Range 90 cream', [904, 889, 671]], ['cooker-90-navy', 'Range 90 navy', [904, 889, 671]], ['cooker-90-red', 'Range 90 red', [904, 889, 671]],
+    ['cooker-120-black', 'Range 120 black', [1204, 889, 671]],
+  ] },
+  { cat: 'ic-cook', mode: 'top', list: [
+    ['service-gold', 'Dinner service gold rim', [478, 109, 360]], ['service-stone', 'Dinner service stone', [478, 109, 360]], ['service-terra', 'Dinner service terracotta', [478, 109, 360]], ['service-green', 'Dinner service green', [478, 109, 360]],
+    ['service-blue', 'Dinner service blue', [478, 109, 360]], ['service-cini', 'Dinner service tile pattern', [478, 109, 360]], ['place-gold', 'Place setting gold', [440, 205, 320]], ['place-stone', 'Place setting dark', [440, 205, 320]],
+    ['place-cini', 'Place setting tile pattern', [440, 205, 320]], ['bowls-cini-3', 'Three tile bowls', [366, 53, 284]], ['casserole-clay', 'Clay casserole', [328, 186, 251]], ['salad-bowl-wood', 'Salad bowl', [411, 218, 316]],
+    ['cake-tiers', 'Three-tier cake stand', [283, 413, 283]], ['glasses-tray', 'Water glasses on a tray', [392, 266, 392]], ['glasses-tray-green', 'Green glasses on a tray', [392, 266, 392]], ['whisky-set', 'Whisky set', [340, 249, 220]],
+    ['champagne-flutes', 'Champagne flutes', [141, 220, 95]], ['napkin-cutlery', 'Cutlery pot', [122, 263, 121]], ['spice-jars', 'Spice jars', [448, 106, 81]], ['jam-jars', 'Jam jars', [264, 106, 81]],
+  ] },
+  { cat: 'ic-tea', mode: 'top', list: [
+    ['coffee-set-copper', 'Copper coffee set', [434, 200, 434]],
+  ] },
+  { cat: 'ic-food', mode: 'top', list: [
+    ['food-breakfast', 'Breakfast tray', [460, 101, 319]], ['food-simit', 'Simit and tea', [330, 110, 220]], ['food-baklava', 'Baklava', [304, 40, 304]], ['food-lokum', 'Turkish delight', [273, 138, 273]],
+    ['food-cheese', 'Cheese board', [400, 76, 240]], ['food-cookies', 'Cookie jar', [189, 225, 189]], ['food-eggs', 'Basket of eggs', [270, 258, 270]], ['food-lemons', 'Lemons in a vase', [167, 276, 168]],
+    ['food-oranges', 'Bowl of oranges', [303, 196, 303]], ['food-grapes', 'Grapes', [324, 100, 324]], ['food-watermelon', 'Watermelon', [420, 120, 270]],
+  ] },
+  { cat: 'ic-vase', mode: 'top', list: [
+    ['flowers-roses-red', 'Red roses', [272, 518, 256]], ['flowers-roses-blush', 'Blush roses', [267, 399, 282]], ['flowers-peony', 'Peonies', [318, 477, 311]], ['flowers-sunflower', 'Sunflowers', [421, 634, 342]],
+    ['flowers-hydrangea', 'Hydrangeas blue', [293, 377, 291]], ['flowers-hydrangea-pink', 'Hydrangeas pink', [298, 453, 255]], ['flowers-calla', 'Calla lilies', [306, 671, 307]], ['flowers-lavender', 'Lavender bunch', [285, 538, 295]],
+    ['flowers-cotton', 'Cotton branches', [340, 672, 330]], ['flowers-wheat', 'Wheat', [357, 639, 347]], ['vase-ginger-blue', 'Ginger jar blue', [244, 375, 244]], ['vase-ginger-cini', 'Ginger jar tile pattern', [244, 375, 244]],
+    ['vase-amphora', 'Amphora', [290, 528, 285]], ['vase-fluted-white', 'Fluted vase white', [193, 316, 193]], ['vase-fluted-green', 'Fluted vase green', [193, 316, 193]], ['vase-fluted-amber', 'Fluted vase amber', [193, 316, 193]],
+  ] },
+  { cat: 'ic-plant', mode: 'module', free: true, list: [
+    ['plant-monstera', 'Monstera', [1190, 1147, 1144]], ['plant-monstera-basket', 'Monstera in a basket', [1309, 1244, 1258]], ['plant-kentia', 'Kentia palm', [1814, 1780, 1766]], ['plant-areca', 'Areca palm', [1424, 1537, 1404]],
+    ['plant-fiddle', 'Fiddle leaf fig', [625, 1731, 610]], ['plant-rubber', 'Rubber plant', [565, 1426, 500]], ['plant-olive', 'Olive tree', [710, 1442, 783]], ['plant-strelitzia', 'Bird of paradise', [1285, 1706, 1180]],
+    ['plant-banana', 'Banana plant', [1726, 1570, 1672]], ['plant-yucca', 'Yucca', [1012, 1538, 968]], ['plant-dracaena', 'Dracaena', [800, 1431, 763]], ['plant-snake-tall', 'Snake plant on legs', [344, 1140, 366]],
+    ['plant-cactus-tall', 'Tall cactus', [444, 1274, 320]], ['plant-fern-stand', 'Fern on a stand', [1149, 978, 1153]], ['plant-topiary-ball', 'Boxwood ball', [435, 654, 434]], ['plant-topiary-tree', 'Boxwood tree', [451, 1344, 451]],
+    ['plant-topiary-three', 'Boxwood, three balls', [399, 1300, 396]],
+  ] },
+  { cat: 'ic-plant', mode: 'top', list: [
+    ['plant-monstera-small', 'Small monstera', [595, 582, 572]], ['plant-zz', 'ZZ plant', [621, 677, 645]], ['plant-peace-lily', 'Peace lily', [615, 837, 628]], ['plant-snake-small', 'Small snake plant', [191, 573, 200]],
+    ['plant-aloe', 'Aloe vera', [382, 374, 393]], ['plant-fern', 'Boston fern', [775, 447, 778]], ['plant-fern-real', 'Nest fern', [552, 457, 613]], ['plant-pothos', 'Pothos', [362, 257, 369]],
+    ['plant-pearls', 'String of pearls', [194, 392, 192]], ['plant-begonia', 'Begonia', [477, 354, 469]], ['plant-bonsai', 'Bonsai', [369, 439, 204]], ['plant-lavender', 'Lavender', [222, 442, 219]],
+  ] },
+  { cat: 'ic-plant', mode: 'ceiling', list: [
+    ['hanging-pothos', 'Hanging pothos', [430, 1367, 424]], ['hanging-ivy', 'Hanging ivy', [361, 1271, 356]], ['hanging-fern', 'Hanging fern', [962, 856, 965]], ['hanging-pearls', 'Hanging pearls', [241, 1071, 237]],
+  ] },
+  { cat: 'ic-deco', mode: 'top', list: [
+    ['orn-books-ends', 'Books and bookends', [385, 240, 161]], ['orn-photo-trio', 'Three photo frames', [420, 240, 133]], ['orn-perfume-tray', 'Perfume tray', [374, 124, 254]], ['orn-dervish', 'Whirling dervish', [254, 327, 252]],
+    ['orn-nazar', 'Evil eye stand', [184, 210, 60]], ['plate-stand-cini', 'Tile plate on a stand', [253, 261, 136]], ['plate-stand-cini-blue', 'Blue tile plate on a stand', [253, 261, 136]], ['orn-loops-black', 'Loop sculpture black', [190, 297, 90]],
+    ['orn-loops-gold', 'Loop sculpture gold', [190, 297, 90]], ['orn-heart', 'Golden heart', [166, 200, 60]], ['orn-pineapple', 'Golden pineapple', [208, 283, 202]], ['orn-stones', 'Balanced stones', [220, 129, 120]],
+    ['orn-houses', 'Three houses', [260, 238, 70]], ['orn-beads-bowl', 'Bowl with beads', [281, 72, 281]], ['orn-sailboat', 'Sailboat', [300, 424, 80]], ['cushions-zigzag', 'Two cushions', [940, 450, 452]],
+  ] },
+  { cat: 'ic-lamp', mode: 'top', list: [
+    ['lamp-pipe', 'Pipe lamp', [183, 364, 262]], ['candle-hurricane', 'Hurricane candles', [270, 262, 154]], ['candle-tealights', 'Tealights', [380, 84, 100]],
+  ] },
+  { cat: 'ic-floor', mode: 'module', free: true, list: [
+    ['floor-ladder-blanket', 'Blanket ladder', [517, 1722, 383]], ['floor-coat-stand', 'Coat stand black', [356, 1742, 356]], ['floor-coat-stand-oak', 'Coat stand oak', [356, 1742, 356]], ['floor-screen-cane', 'Room divider', [1252, 1730, 209]],
+    ['floor-log-holder', 'Log holder', [619, 625, 348]],
+  ] },
+  { cat: 'ic-wall', mode: 'wall', elev: 1400, list: [
+    ['wall-plates-cini', 'Tile plates on the wall', [714, 525, 25]], ['wall-plates-blue', 'Blue plates on the wall', [627, 463, 25]], ['wall-nazar', 'Evil eye hanging', [180, 706, 19]],
+  ] },
+];
+function roomItems(): SceneItem[] {
+  let k = 700;
+  // LED: panel boyunca uzar, önden 40; gömmede profil kadar kanal açılır. Spot: gömme çapında delik.
+  const along: ItemFits = [fitOf(true, 0, 0, 20), fitOf(false, -1), fitOf(false, 1, 40)], groove = (h: number): ItemCut[] => [{ id: genId('ic'), side: 'y-', shape: 'rect', u: 0, v: 0, w: 1, h, depth: 0, full: true }], bore = (d: number): ItemCut[] => [{ id: genId('ic'), side: 'y-', shape: 'circle', u: 0, v: 0, w: d, h: d, depth: 12 }];
+  const LED: Array<[string, string, Vec3, Partial<SceneItem>]> = [
+    ['led-strip', 'LED tape', [500, 3, 10], { fit: along }], ['led-prof', 'LED profile', [500, 8, 17], { fit: along }], ['led-prof-black', 'LED profile black', [500, 8, 17], { fit: along }], ['led-rec', 'Recessed LED profile (groove)', [500, 8, 18], { fit: [along[0], fitOf(false, -1, -8), along[2]], cuts: groove(18) }], ['led-rec-black', 'Recessed LED profile black (groove)', [500, 8, 18], { fit: [along[0], fitOf(false, -1, -8), along[2]], cuts: groove(18) }], ['led-corner', 'Corner LED profile', [500, 16, 16], { fit: along }],
+    ['puck-steel', 'Recessed spot steel Ø65', [65, 6, 65], { cuts: bore(58) }], ['puck-black', 'Recessed spot black Ø65', [65, 6, 65], { cuts: bore(58) }], ['puck-white', 'Surface spot white Ø60', [60, 12, 60], {}],
+  ];
+  return [
+    ...LED.map(([m, name, size, more]) => normalizeItem({ ...newItem('face', 'ic-light', name), id: `item-gen-${m}`, modelId: `${GEN}${m}`, size, createdAt: Date.now() + k++, ...more })),
+    ...ROOM().flatMap(g => g.list.map(([m, name, size, cut]) => normalizeItem({ ...newItem(g.mode, g.cat, name), id: `item-dc-${m}`, modelId: `dc:${m}`, size, createdAt: Date.now() + k++, ...(g.elev ? { elev: g.elev } : {}), ...(g.free ? { free: true } : {}), ...(g.fit ? { fit: g.fit } : {}),
+      ...(cut ? { side: 'pick' as FaceSide, cuts: [{ id: genId('ic'), side: 'y-' as AxisDir, shape: 'rect' as const, u: 0, v: 0, w: cut[0], h: cut[1], depth: 0 }] } : {}) }))),
+    ...CURTAINS.flatMap(g => g.list.map(([m, name]) => normalizeItem({ ...newItem('wall', 'ic-curtain', name), id: `item-gen-${m}`, modelId: `${GEN}${m}`, size: g.size, elev: g.elev, dress: g.dress, createdAt: Date.now() + k++ }))),
+  ];
+}
+/** Hazır başlıkların üst başlığı. */
+const CAT_GROUP: Record<string, ItemGroup> = { 'ic-inside': 'cabinet', 'ic-rails': 'cabinet', 'ic-light': 'cabinet', 'ic-drawer': 'cabinet', 'ic-appl': 'kitchen', 'ic-dish': 'kitchen', 'ic-fridge': 'kitchen', 'ic-oven': 'kitchen', 'ic-hood': 'kitchen', 'ic-hob': 'kitchen', 'ic-tea': 'kitchen', 'ic-small': 'kitchen', 'ic-cook': 'kitchen', 'ic-food': 'kitchen', 'ic-top': 'kitchen',
+  'ic-sofa': 'furniture', 'ic-armchair': 'furniture', 'ic-coffee': 'furniture', 'ic-dining': 'furniture', 'ic-ktable': 'furniture', 'ic-chair': 'furniture', 'ic-bar': 'furniture', 'ic-vase': 'decor', 'ic-plant': 'decor', 'ic-deco': 'decor', 'ic-lamp': 'decor', 'ic-rug': 'decor', 'ic-mirror': 'decor', 'ic-decor': 'decor', 'ic-floor': 'decor',
+  'ic-ceiling': 'room', 'ic-curtain': 'room', 'ic-socket': 'room', 'ic-heat': 'room', 'ic-wall': 'room' };
+export const groupOfCat = (c: ItemCat | null | undefined): ItemGroup => c?.group ?? CAT_GROUP[c?.id ?? ''] ?? 'cabinet';
 /** Sürüm 2'nin kayıtları (aynı ağ birkaç ölçüyle gelebilir → kimlikte ölçü de var). */
 function extraItems(): SceneItem[] {
   let k = 100;
@@ -400,6 +626,13 @@ export async function loadItemLibrary(rec: { list?: SceneItem[] } | undefined, c
     const w = all.findIndex(c => WALL_CATS.some(([id]) => id === c.id)), cut = w < 0 ? all.length : w;
     cats = [...all.slice(0, cut), ...fresh, ...all.slice(cut)].map((c, order) => ({ ...c, order }));
   }
+  if (had < 4) {
+    // Halı ve aynalar kendi başlığına geçer (kullanıcının taşıdıkları kalır); yenileri eklenir.
+    list = list.map(x => (x.cat === 'ic-floor' && x.id.startsWith('item-dc-rug-') ? { ...x, cat: 'ic-rug', free: true } : (x.cat === 'ic-decor' && (x.id.startsWith('item-gen-mir-') || x.id === 'item-dc-wall-mirror-gold')) ? { ...x, cat: 'ic-mirror' }
+      : x.mode === 'module' && !x.updatedAt && x.id.startsWith('item-dc-') ? { ...x, free: true } : x));
+    put(roomItems());
+    const end = cats.reduce((m, c) => Math.max(m, c.order), 0); cats = [...cats, ...ROOM_CATS.filter(([id]) => !cats.some(c => c.id === id)).map(([id, name], i) => ({ id, name, order: end + 1 + i }))].map(c => (c.id === 'ic-decor' && c.name === 'Pictures, mirrors & clocks' ? { ...c, name: 'Pictures & clocks' } : c));
+  }
   iset({ loaded: true, cats, list, openCat: sortedItemCats(cats)[0]?.id ?? null, selId: null });
   if (first || !catRec || more) { persist('cats'); if (first || more) persist('list'); }
   try { localStorage.setItem(SEED_KEY, '1'); } catch { /* özel kip */ }
@@ -435,7 +668,7 @@ export async function duplicateItem(id: string): Promise<void> {
   await saveItem({ ...cloneJson(src), id: genId('item'), name, createdAt: Date.now(), holes: src.holes.map(h => ({ ...h, id: genId('ih') })), cuts: src.cuts.map(c => ({ ...c, id: genId('ic') })) });
 }
 export function addItemCat(name = 'New heading'): ItemCat {
-  const s = iget(), c: ItemCat = { id: genId('icat'), name, order: s.cats.reduce((m, x) => Math.max(m, x.order), -1) + 1 };
+  const s = iget(), c: ItemCat = { id: genId('icat'), name, order: s.cats.reduce((m, x) => Math.max(m, x.order), -1) + 1, group: groupOfCat(s.cats.find(x => x.id === s.openCat)) };
   iset({ cats: [...s.cats, c], openCat: c.id }); persist('cats');
   return c;
 }
@@ -491,6 +724,9 @@ const ART: Record<string, (x: Ctx, w: number, h: number) => void> = {
     for (let i = 0; i < 70; i++) { const t = r(), y = h * (0.49 + t * 0.36); x.globalAlpha = 0.15 + t * 0.4; x.lineWidth = 1 + t * 3; const px = r() * w, l = w * (0.02 + t * 0.12); x.beginPath(); x.moveTo(px, y); x.quadraticCurveTo(px + l / 2, y - 2 - t * 4, px + l, y); x.stroke(); } x.globalAlpha = 1; },
   ink: (x, w, h) => { x.fillStyle = '#f4f1ea'; x.fillRect(0, 0, w, h); const r = seeded(77), s = Math.min(w, h) * 0.31; x.strokeStyle = '#1f2224'; x.lineCap = 'round'; for (let k = 0; k < 26; k++) { x.globalAlpha = 0.25 + r() * 0.5; x.lineWidth = s * (0.01 + r() * 0.035); x.beginPath(); x.arc(w / 2 + (r() - 0.5) * s * 0.04, h / 2 + (r() - 0.5) * s * 0.04, s + (r() - 0.5) * s * 0.24, -1.2 + r() * 0.2, 4.4 + r() * 0.5); x.stroke(); } x.globalAlpha = 1; x.fillStyle = '#b5452c'; x.fillRect(w * 0.76, h * 0.82, s * 0.14, s * 0.14); },
 };
+let _weave: THREE.Texture | null = null;
+/** Dokuma kabartması (perde kumaşı). */
+const weaveTex = (): THREE.Texture | null => (_weave ??= (() => { const t = canvasTex(64, 64, x => { for (let j = 0; j < 64; j += 4) for (let i = 0; i < 64; i += 4) { const o = ((i + j) / 4) % 2; x.fillStyle = o ? 'rgb(112,128,250)' : 'rgb(144,128,250)'; x.fillRect(i, j, 2, 4); x.fillStyle = o ? 'rgb(128,112,250)' : 'rgb(128,144,250)'; x.fillRect(i + 2, j, 2, 4); } }, true); if (t) { t.colorSpace = THREE.NoColorSpace; t.repeat.set(24, 40); } return t; })());
 const DIAL: Record<string, [string, string]> = { white: ['#fbfaf6', '#26282a'], black: ['#1d1f21', '#eceae4'], oak: ['#d9b98c', '#33291d'] };
 const _genMats = new Map<string, THREE.Material>();
 /** Malzeme (ad başına bir kez). `art:<resim>:<oran>` · `dial:<ton>` · `text:<yazı>` baskılı yüzeylerdir. */
@@ -501,6 +737,8 @@ function genMat(k: string): THREE.Material {
   const [kind, a, b] = k.split(':');
   const make = (): THREE.Material => {
     if (kind === 'art') { const r = Number(b) || 1, W = r >= 1 ? 1024 : Math.round(1024 * r), H = r >= 1 ? Math.round(1024 / r) : 1024; return print(canvasTex(W, H, ART[a] ?? ART.arches), 0.75); }
+    if (kind === 'cloth') return M(a, 0, 0.92, { normalMap: weaveTex(), normalScale: new THREE.Vector2(0.5, 0.5) });
+    if (kind === 'sheer') return M(a, 0, 0.95, { transparent: true, opacity: 0.42, depthWrite: false });
     if (kind === 'dial') return print(canvasTex(512, 512, (x, w) => { const [bg, ink] = DIAL[a] ?? DIAL.white, c = w / 2; x.fillStyle = bg; x.fillRect(0, 0, w, w); x.strokeStyle = x.fillStyle = ink; x.textAlign = 'center'; x.textBaseline = 'middle'; x.font = '500 50px "Helvetica Neue", Arial, sans-serif';
       for (let i = 0; i < 60; i++) { const t = i * Math.PI / 30, big = i % 5 === 0, r0 = c * (big ? 0.87 : 0.9); x.lineWidth = big ? 6 : 2; x.beginPath(); x.moveTo(c + Math.cos(t) * r0, c + Math.sin(t) * r0); x.lineTo(c + Math.cos(t) * c * 0.94, c + Math.sin(t) * c * 0.94); x.stroke(); }
       if (a !== 'oak') for (let i = 1; i <= 12; i++) { const t = i * Math.PI / 6 - Math.PI / 2; x.fillText(String(i), c + Math.cos(t) * c * 0.72, c + Math.sin(t) * c * 0.72 + 3); } }), 0.55);
@@ -565,7 +803,7 @@ class Maker {
   face(k: string, w: number, h: number, cx: number, cy: number, z: number): this { return this.add(k, new THREE.PlaneGeometry(w, h).translate(cx, cy, z), true); }
   /** Tam ölçüye getirilmiş, kutunun ortasına alınmış tek ağ + malzemeleri. */
   done(size: Vec3): { geo: THREE.BufferGeometry; mats: THREE.Material[] } {
-    const keys = [...this.by.keys()].sort((a, b) => (a === 'jar' ? 1 : 0) - (b === 'jar' ? 1 : 0)), all = keys.map(k => { const l = this.by.get(k)!; return l.length === 1 ? l[0] : mergeGeometries(l, false)!; }), geo = mergeGeometries(all, true)!;
+    const glassy = (k: string) => (k === 'jar' || k.startsWith('sheer:') ? 1 : 0), keys = [...this.by.keys()].sort((a, b) => glassy(a) - glassy(b)), all = keys.map(k => { const l = this.by.get(k)!; return l.length === 1 ? l[0] : mergeGeometries(l, false)!; }), geo = mergeGeometries(all, true)!;
     geo.computeBoundingBox();
     const b = geo.boundingBox!, s = b.getSize(new THREE.Vector3()), c = b.getCenter(new THREE.Vector3());
     geo.translate(-c.x, -c.y, -c.z).scale(size[0] / Math.max(0.01, s.x), size[1] / Math.max(0.01, s.y), size[2] / Math.max(0.01, s.z)); geo.computeBoundingBox();
@@ -573,6 +811,61 @@ class Maker {
   }
 }
 type GenFn = (g: Maker, w: number, h: number, d: number) => void;
+/* ── LED · spot (y yüzeyden dışarı) ── */
+const ledProfile = (k: string): GenFn => (g, w, h, d) => { const t = Math.min(1.4, d * 0.1); g.box(k, -w / 2, 0, -d / 2, w / 2, h * 0.34, d / 2); for (const s of [-1, 1]) g.box(k, -w / 2, 0, s < 0 ? -d / 2 : d / 2 - t, w / 2, h * 0.94, s < 0 ? -d / 2 + t : d / 2); g.box('glow', -w / 2 + 1, h * 0.34, -d / 2 + t, w / 2 - 1, h, d / 2 - t); };
+const ledStrip: GenFn = (g, w, h, d) => { g.box('white', -w / 2, 0, -d / 2, w / 2, h * 0.4, d / 2); const n = Math.min(260, Math.max(2, Math.round(w / 14))), p = w / n; for (let i = 0; i < n; i++) g.box('glow', -w / 2 + (i + 0.5) * p - 2.4, h * 0.4, -2.4, -w / 2 + (i + 0.5) * p + 2.4, h, 2.4); };
+const ledCorner = (k: string): GenFn => (g, w, h, d) => { const s = new THREE.Shape([new THREE.Vector2(-d / 2, 0), new THREE.Vector2(d / 2, 0), new THREE.Vector2(d / 2, 1.5), new THREE.Vector2(-d / 2 + 1.5, h), new THREE.Vector2(-d / 2, h)]), q = new THREE.Shape([new THREE.Vector2(d / 2 - 0.4, 1.5), new THREE.Vector2(-d / 2 + 1.5, h - 0.4), new THREE.Vector2(-d / 2 + 1.5, h * 0.72), new THREE.Vector2(d / 2 - h * 0.3, 1.5)]), M = new THREE.Matrix4().makeBasis(new THREE.Vector3(0, 0, 1), new THREE.Vector3(0, 1, 0), new THREE.Vector3(-1, 0, 0)); for (const [kk, sh] of [[k, s], ['glow', q]] as const) g.add(kk, new THREE.ExtrudeGeometry(sh, { depth: w, bevelEnabled: false }).applyMatrix4(M).translate(w / 2, 0, 0)); };
+const puck = (k: string): GenFn => (g, w, h) => { const r = w / 2; g.cyl(k, 'y', 0, h / 2, 0, r, h, r * 0.96, 48); g.cyl('glow', 'y', 0, h + 0.2, 0, r * 0.72, 0.6, r * 0.72, 40); };
+/* ── perde · stor · jaluzi (ölçü pencereden gelir) ── */
+/** Pileli kumaş: x0…x1, y0…y1. `tie` = bağ yüksekliği (0…1): orada toplanır, dış kenar yerinde kalır. */
+function drape(g: Maker, k: string, x0: number, x1: number, y0: number, y1: number, z: number, amp: number, seed: number, tie = 0): void {
+  const w = x1 - x0, n = Math.max(3, Math.round(w / (amp > 14 ? 74 : 58))), nx = Math.min(220, n * 8), ny = 22, G = new THREE.PlaneGeometry(1, 1, nx, ny), P = G.attributes.position as THREE.BufferAttribute, r = seeded(seed + 7), ph = Array.from({ length: 6 }, () => r() * 6.28), out = x0 + x1 < 0 ? 0 : 1;
+  for (let i = 0; i < P.count; i++) {
+    const u = P.getX(i) + 0.5, v = P.getY(i) + 0.5, low = 1 - v, a = 2 * Math.PI * n * u + 0.5 * Math.sin(ph[0] + low * 2.2 + u * 5) * low, q = tie ? Math.exp(-(((v - tie) / (v > tie ? 0.3 : 0.14)) ** 2)) : 0;
+    const uu = out + (u - out) * (1 - 0.62 * q - (tie && v < tie ? 0.16 : 0)) + Math.sin(ph[1] + u * 9 + low * 3) * 0.004 * low;
+    P.setXYZ(i, x0 + uu * w, y0 + v * (y1 - y0), z + amp * (0.62 + 0.38 * low) * (1 - 0.35 * q) * (Math.sin(a) + 0.22 * Math.sin(a * 2 + ph[2]) + 0.16 * Math.sin(u * 13 + ph[3]) * low));
+  }
+  G.computeVertexNormals(); g.add(k, G);
+}
+function rodBar(g: Maker, k: string, w: number, h: number, d: number): number {
+  if (k === 'rail') { g.box('white', -w / 2, h - 26, -d / 2, w / 2, h, d / 2 - 24); return h - 26; }
+  const y = h - 26, z = d / 2 - 46; g.cyl(k, 'x', 0, y, z, 13, w - 60, 13, 20); for (const s of [-1, 1]) { g.ball(k, s * (w / 2 - 26), y, z, 26); g.box(k, s * (w / 2 - 110) - 6, y - 20, -d / 2, s * (w / 2 - 110) + 6, y + 20, -d / 2 + 6); g.cyl(k, 'z', s * (w / 2 - 110), y, (z - d / 2) / 2, 6, z + d / 2); }
+  return y - 12;
+}
+const curtain = (cloth: string, rod: string, o: { sheer?: string; tie?: boolean; closed?: boolean; valance?: boolean } = {}): GenFn => (g, w, h, d) => {
+  const top = rodBar(g, rod, w, h, d), z = d / 2 - 46, W = w - 130, one = o.closed ? W / 2 - 4 : Math.min(W * 0.3, Math.max(260, W * 0.25)), k = `cloth:${cloth}`;
+  if (o.sheer) drape(g, `sheer:${o.sheer}`, -W / 2, W / 2, 6, top, z - 30, 9, 3);
+  for (const s of [-1, 1]) {
+    drape(g, k, s < 0 ? -W / 2 : W / 2 - one, s < 0 ? -W / 2 + one : W / 2, 0, top - (rod === 'rail' ? 0 : 8), z + 4, 25, 11 + s, o.tie ? 0.4 : 0);
+    if (rod !== 'rail') { const n = Math.max(4, Math.round(one / 74)); for (let i = 0; i < n; i++) g.add(rod, new THREE.TorusGeometry(19, 2.6, 6, 18).rotateY(Math.PI / 2).translate(s < 0 ? -W / 2 + (i + 0.5) * one / n : W / 2 - (i + 0.5) * one / n, h - 28, z)); }
+    if (o.tie) { const x = s * (W / 2 - one * 0.19); g.add(`cloth:${cloth}`, new THREE.TorusGeometry(one * 0.21, 13, 8, 30).rotateX(Math.PI / 2).scale(1, 1, 0.34).translate(x, h * 0.4, z + 2)); g.ball('brass', x - s * one * 0.16, h * 0.4, z + 24, 12); }
+  }
+  if (o.valance) { const n = Math.max(2, Math.round(w / 620)), p = (w - 40) / n; for (let i = 0; i < n; i++) { const G = new THREE.PlaneGeometry(1, 1, 30, 12), P = G.attributes.position as THREE.BufferAttribute; for (let q = 0; q < P.count; q++) { const u = P.getX(q) + 0.5, v = 1 - (P.getY(q) + 0.5), sag = Math.sin(u * Math.PI); P.setXYZ(q, -w / 2 + 20 + (i + u) * p, h - 4 - v * (120 + 190 * sag), d / 2 - 16 + 10 * Math.sin(v * 26) * sag); } G.computeVertexNormals(); g.add(k, G); } g.box(k, -w / 2, h - 40, -d / 2, w / 2, h, d / 2 - 4); }
+};
+const sheerOnly = (c: string, rod: string): GenFn => (g, w, h, d) => { const top = rodBar(g, rod, w, h, d), W = w - 130; for (const s of [-1, 1]) drape(g, `sheer:${c}`, s < 0 ? -W / 2 : -20, s < 0 ? 20 : W / 2, 0, top, d / 2 - 46 + s * 6, 15, 5 + s); };
+/** Yan kesitten (y, z) enine kumaş. */
+function sheet(g: Maker, k: string, w: number, pts: Array<[number, number]>): void {
+  const G = new THREE.PlaneGeometry(w, 1, 1, pts.length - 1), P = G.attributes.position as THREE.BufferAttribute; for (let i = 0; i < P.count; i++) { const [y, z] = pts[Math.floor(i / 2)]; P.setY(i, y); P.setZ(i, z); } G.computeVertexNormals(); g.add(k, G);
+}
+const roman = (c: string): GenFn => (g, w, h, d) => { const n = Math.max(3, Math.round(h / 230)), p = (h - 30) / n, pts: Array<[number, number]> = []; for (let i = 0; i < n; i++) for (let q = 0; q < 8; q++) { const t = q / 8; pts.push([h - 30 - (i + t) * p, -d / 2 + 8 + (d - 14) * Math.sin(t * Math.PI * 0.5) ** 2 * (0.35 + 0.65 * i / n)]); } pts.push([0, -d / 2 + 8]); sheet(g, `cloth:${c}`, w - 8, pts); g.box(`cloth:${c}`, -w / 2, h - 34, -d / 2, w / 2, h, d / 2 - 6); g.box('white', -w / 2 + 6, 0, -d / 2 + 4, w / 2 - 6, 18, -d / 2 + 14); };
+const roller = (c: string, zebra = false): GenFn => (g, w, h, d) => {
+  g.slab('white', rrect(w, 74, 8, 0, h - 37), -d / 2, d, 6, 8); const z = 0;
+  if (!zebra) g.box(`cloth:${c}`, -w / 2 + 12, 14, z - 0.8, w / 2 - 12, h - 70, z + 0.8); else { const b = 76, n = Math.ceil((h - 84) / b); for (let i = 0; i < n; i++) g.box(i % 2 ? `sheer:${c}` : `cloth:${c}`, -w / 2 + 12, Math.max(14, h - 70 - (i + 1) * b), z - 0.8, w / 2 - 12, h - 70 - i * b, z + 0.8); }
+  g.cyl('white', 'x', 0, 9, z, 9, w - 20, 9, 16); g.pipe('grey', [[w / 2 - 6, h - 60, d / 2 - 8], [w / 2 - 5, h * 0.4, d / 2 - 6], [w / 2 - 8, h * 0.36, d / 2 - 12], [w / 2 - 11, h * 0.4, d / 2 - 8], [w / 2 - 10, h - 60, d / 2 - 8]], 1.6, 30);
+};
+const venetian = (k: string, slat: number): GenFn => (g, w, h, d) => {
+  g.box(k, -w / 2, h - 44, -d / 2, w / 2, h, d / 2); const n = Math.min(110, Math.max(4, Math.round((h - 70) / (slat * 0.84)))), p = (h - 70) / n, L = Math.min(slat, d * 0.96);
+  for (let i = 0; i < n; i++) { const G = new THREE.BoxGeometry(w - 16, slat > 30 ? 2.8 : 0.7, L); g.add(k, G.rotateX(0.62).translate(0, 24 + (i + 0.5) * p, 0)); }
+  g.box(k, -w / 2 + 6, 0, -L * 0.36, w / 2 - 6, 18, L * 0.36); const m = Math.max(2, Math.round(w / 520)); for (let i = 0; i < m; i++) { const x = -w / 2 + (i + 0.5) * w / m; for (const s of [-1, 1]) g.box(slat > 30 ? 'warm' : 'grey', x - (slat > 30 ? 9 : 1), 10, s * L * 0.42 - 0.5, x + (slat > 30 ? 9 : 1), h - 40, s * L * 0.42 + 0.5); } g.cyl('jar', 'y', -w / 2 + 40, h * 0.7, d / 2 - 3, 3, h * 0.52, 3, 6);
+};
+const vertBlind = (c: string): GenFn => (g, w, h, d) => { g.box('white', -w / 2, h - 36, -d / 2, w / 2, h, d / 2); const n = Math.max(3, Math.round(w / 80)), p = w / n, L = Math.min(89, d * 1.35); for (let i = 0; i < n; i++) g.add(`cloth:${c}`, new THREE.BoxGeometry(L, h - 50, 1.4).rotateY(0.72).translate(-w / 2 + (i + 0.5) * p, (h - 50) / 2, 0)); };
+const pleated = (c: string): GenFn => (g, w, h, d) => { g.box('white', -w / 2, h - 26, -d / 2, w / 2, h, d / 2); g.box('white', -w / 2, 0, -d / 2, w / 2, 18, d / 2); const n = Math.min(140, Math.max(6, Math.round((h - 44) / 19))) * 2, pts: Array<[number, number]> = []; for (let i = 0; i <= n; i++) pts.push([h - 26 - i * (h - 44) / n, (i % 2 ? 1 : -1) * (d / 2 - 4)]); sheet(g, `cloth:${c}`, w - 6, pts); };
+const bamboo: GenFn = (g, w, h, d) => { g.box('beech', -w / 2, h - 30, -d / 2, w / 2, h, d / 2); g.box('beech', -w / 2, h - 170, d / 2 - 9, w / 2, h - 20, d / 2 - 5); const n = Math.min(170, Math.round((h - 30) / 9)), p = (h - 30) / n; for (let i = 0; i < n; i++) g.box(i % 7 === 3 ? 'walnut' : 'beech', -w / 2 + 3, i * p + 0.7, -3, w / 2 - 3, (i + 1) * p - 0.7, 1); const m = Math.max(2, Math.round(w / 240)); for (let i = 0; i < m; i++) { const x = -w / 2 + (i + 0.5) * w / m; g.box('warm', x - 1.6, 0, 1, x + 1.6, h - 30, 2.4); } };
+const shutters = (k: string): GenFn => (g, w, h, d) => {
+  const n = Math.max(2, 2 * Math.round(w / 1000)), p = w / n, f = 52; for (let i = 0; i < n; i++) { const x0 = -w / 2 + i * p + 2, x1 = x0 + p - 4, z0 = -d / 2, z1 = -d / 2 + 27; g.box(k, x0, 0, z0, x0 + f, h, z1); g.box(k, x1 - f, 0, z0, x1, h, z1); for (const [a, b] of [[0, 80], [h - 80, h], [h * 0.46, h * 0.46 + 62]]) g.box(k, x0 + f, a, z0, x1 - f, b, z1);
+    for (const [a, b] of [[80, h * 0.46], [h * 0.46 + 62, h - 80]]) { const m = Math.max(1, Math.round((b - a) / 68)), q = (b - a) / m; for (let j = 0; j < m; j++) g.add(k, new THREE.BoxGeometry(x1 - x0 - 2 * f - 2, 9, 70).rotateX(0.7).translate((x0 + x1) / 2, a + (j + 0.5) * q, (z0 + z1) / 2)); } g.ball('brass', i % 2 ? x0 + 26 : x1 - 26, h * 0.44, z1 + 9, 9); }
+};
+
 /* ── çekmece içi ── */
 type CellBox = [number, number, number, number];
 /** KAŞIKLIK: arkada uzunlamasına gözler (en başına ~95 mm'de bir), önde enine göz; genişse sağda kepçe / spatula için geniş bölüm. */
@@ -720,6 +1013,11 @@ const fuseBox: GenFn = (g, w, h, d) => { g.slab('white', rrect(w, h, 8, 0, h / 2
 const intercom: GenFn = (g, w, h, d) => { g.slab('white', rrect(w, h, 10, 0, h / 2), -d / 2, d - 1, 3, 8); g.slab('screen', rrect(w - 28, h * 0.6, 4, 0, h * 0.6), d / 2 - 1.6, 1, 0.3, 6); for (let i = 0; i < 4; i++) g.cyl(i === 1 ? 'spice2' : 'grey', 'z', (i - 1.5) * w * 0.2, h * 0.14, d / 2 - 0.6, 7, 1.2, 7, 24); };
 /** Ad → kurucu. */
 const genFns = (): Record<string, GenFn> => ({
+  'led-strip': ledStrip, 'led-prof': ledProfile('steel'), 'led-prof-black': ledProfile('black'), 'led-rec': ledProfile('steel'), 'led-rec-black': ledProfile('black'), 'led-corner': ledCorner('steel'), 'puck-steel': puck('steel'), 'puck-black': puck('black'), 'puck-white': puck('white'),
+  'cur-linen': curtain('#b8a98c', 'black', { sheer: '#d9d6cd' }), 'cur-white': curtain('#cfccc4', 'brass', { sheer: '#dcdad4' }), 'cur-grey': curtain('#85878a', 'black', { sheer: '#d5d5d2' }), 'cur-sage': curtain('#7f8c74', 'oak', { sheer: '#d9d6cd' }), 'cur-navy': curtain('#2c3b54', 'brass', { sheer: '#d9d8d4' }), 'cur-terra': curtain('#a05a3e', 'oak', { sheer: '#dcd3c4' }), 'cur-mustard': curtain('#b58a34', 'black', { sheer: '#dbd5c6' }), 'cur-green': curtain('#2b4a3b', 'brass', { sheer: '#d9d8d4' }), 'cur-rose': curtain('#a9756c', 'brass', { sheer: '#ddd5cf' }), 'cur-hotel': curtain('#9c9283', 'rail', { sheer: '#dad7cf' }),
+  'cur-tied': curtain('#b4a486', 'brass', { sheer: '#d9d6cd', tie: true }), 'cur-tied-red': curtain('#6a1f2a', 'brass', { sheer: '#ddd8cc', tie: true }), 'cur-swag': curtain('#6a1f2a', 'rail', { sheer: '#ddd8cc', tie: true, valance: true }), 'cur-swag-gold': curtain('#a98a4a', 'rail', { sheer: '#ddd8cc', tie: true, valance: true }), 'cur-closed-grey': curtain('#6f7174', 'rail', { closed: true }), 'cur-closed-beige': curtain('#b0a28a', 'rail', { closed: true }), 'cur-sheer': sheerOnly('#dcdad4', 'black'), 'cur-sheer-linen': sheerOnly('#c9b998', 'brass'),
+  'bl-roller-white': roller('#cfcdc6'), 'bl-roller-grey': roller('#83868a'), 'bl-roller-black': roller('#26282b'), 'bl-zebra-beige': roller('#b5a78d', true), 'bl-zebra-grey': roller('#7f8286', true), 'bl-roman-linen': roman('#bcae93'), 'bl-roman-sage': roman('#7f8c74'), 'bl-roman-blue': roman('#4b627c'), 'bl-alu-silver': venetian('steel', 25), 'bl-alu-white': venetian('white', 25), 'bl-alu-black': venetian('black', 25), 'bl-wood-oak': venetian('oak', 50), 'bl-wood-walnut': venetian('walnut', 50), 'bl-wood-white': venetian('white', 50),
+  'bl-vert-beige': vertBlind('#c0b49c'), 'bl-vert-grey': vertBlind('#8c8f92'), 'bl-pleat-white': pleated('#cfcdc6'), 'bl-pleat-terra': pleated('#a86446'), 'bl-bamboo': bamboo, 'bl-shut-white': shutters('white'), 'bl-shut-oak': shutters('oak'),
   'tray-grey': tray('grey'), 'tray-white': tray('white'), 'tray-anth': tray('anth'), 'tray-oak': tray('oak'), 'tray-walnut': tray('walnut'), 'tray-beech': tray('beech'), 'tray-oak-full': tray('oak', true), 'tray-anth-full': tray('anth', true),
   knives: knifeBlock, spices: spiceTray, plates: plateHolder, 'div-oak': dividers('oak'), 'div-anth': dividers('anth'), boxes: storageBoxes, 'slip-mat': slipMat,
   's1-white': plug('S'), 's2-white': plug('SS'), 's3-white': plug('SSS'), 's4-white': plug('SSSS'), 'su-white': plug('SU'), 'sc-white': plug('C'), 'ws-white': plug('WS'), 'w1-white': plug('W'), 'w2-white': plug('D'), 'wm-white': plug('M'), 'tn-white': plug('TNS'),
@@ -875,14 +1173,15 @@ export function placedCuts(shapeId: string, it: PlacedItem, s: ItemSolve): { hol
       { kind: 'item', shapeId, itemId: it.id, holeId: h.id }));
   }
   for (const c of it.def.cuts) for (const sd of sidesOf(c.side, c.both)) {
-    const depth = c.depth > 0 ? c.depth : THROUGH, sp = sidePoint(s.size, sd, c.u, c.v), o = at(sp.p), d = dir(sp.n), nOut = v3(d.clone().negate());
+    const ax = sideAxes(sd), sp = sidePoint(s.size, sd, c.u, c.v); if (c.full) sp.p.setComponent(ax.a, -ax.s * s.size[ax.a] / 2);   // kanal parçanın üst yüzünden başlar
+    const W = c.full ? s.size[ax.u] : c.w, depth = c.full ? s.size[ax.a] : c.depth > 0 ? c.depth : THROUGH, o = at(sp.p), d = dir(sp.n), nOut = v3(d.clone().negate());
     const lifted = (p: V) => p.clone().addScaledVector(d, -MOUTH), deep = (p: V) => p.clone().addScaledVector(d, depth);
     const around = (pts: V[], pad: number): CavityBox => { const b = new THREE.Box3().setFromPoints(pts).expandByScalar(pad); return boxOf(v3(b.min), v3(b.max)); };
     if (c.shape === 'circle') {
       const r = c.w / 2;
       solids.push({ key: keyOf('ic', v3(o), r, depth, v3(d)), box: around([lifted(o), deep(o)], r), spec: { k: 'cyl', start: v3(lifted(o)), dir: v3(d), r, len: depth + MOUTH } });
     } else {
-      const eu = dir(sp.eu), ev = dir(sp.ev), pts = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([a, b]) => o.clone().addScaledVector(eu, a * c.w / 2).addScaledVector(ev, b * c.h / 2));
+      const eu = dir(sp.eu), ev = dir(sp.ev), pts = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([a, b]) => o.clone().addScaledVector(eu, a * W / 2).addScaledVector(ev, b * c.h / 2));
       // Köşe sırası kesicinin beklediği yönde (dışa bakan normale göre saat yönünün tersi).
       const ccw = new THREE.Vector3().crossVectors(pts[1].clone().sub(pts[0]), pts[2].clone().sub(pts[1])).dot(d) < 0;
       const loop = (ccw ? pts : [...pts].reverse()).map(v3);
@@ -994,8 +1293,8 @@ export function underHost(body: Shape): Extract<ItemHost, { kind: 'slot' }> | nu
 }
 export interface FaceHit { shapeId: string; host: Extract<ItemHost, { kind: 'slot' }>; /** tıklanan nokta (gövde-yerel) */ at: Vec3; label: string }
 /** İmlecin altındaki PANEL YÜZÜ (kapaklar sayılmaz: kapalı kapağın arkasındaki yüze de tıklanır). Yuva = yüzün dikdörtgeni, dışarı doğru 400 mm. */
-export function pickPanelFaceAt(ro: Vec3, rd: Vec3, st = useAppStore.getState()): FaceHit | null {
-  let best: { body: Shape; box: CavityBox; t: number; axis: 0 | 1 | 2; sign: 1 | -1; ray: LocalRay; name: string } | null = null;
+export function pickPanelFaceAt(ro: Vec3, rd: Vec3, long_ = true, st = useAppStore.getState()): FaceHit | null {
+  let best: { body: Shape; box: CavityBox; t: number; axis: 0 | 1 | 2; sign: 1 | -1; ray: LocalRay; name: string; vf: string } | null = null;
   for (const body of hostBodies(st)) {
     const bb = bodyLocalBox(body); if (!bb) continue;
     const ray = bodyRay(body, ro, rd);
@@ -1004,16 +1303,15 @@ export function pickPanelFaceAt(ro: Vec3, rd: Vec3, st = useAppStore.getState())
       if (p.parameters?.doorGroupId) continue;
       const box = panelLocalBox(p, body); if (!box) continue;
       const hit = rayBox(ray.o, ray.d, box);
-      if (hit && hit.t > 1e-6 && (!best || hit.t < best.t)) best = { body, box, ray, name: String(st.virtualFaces.find(f => f.id === p.parameters?.virtualFaceId)?.description ?? 'panel'), ...hit };
+      if (hit && hit.t > 1e-6 && (!best || hit.t < best.t)) best = { body, box, ray, vf: String(p.parameters?.virtualFaceId ?? ''), name: String(st.virtualFaces.find(f => f.id === p.parameters?.virtualFaceId)?.description ?? 'panel'), ...hit };
     }
   }
   if (!best) return null;
   const { box, axis: a, sign: s, ray } = best, at = [0, 1, 2].map(i => ray.o[i] + ray.d[i] * best!.t) as Vec3;
-  const min = [...box.min] as Vec3, max = [...box.max] as Vec3, face = s > 0 ? box.max[a] : box.min[a];
-  if (s > 0) { min[a] = face; max[a] = face + 400; } else { max[a] = face; min[a] = face - 400; }
   const [p, q] = ([0, 1, 2] as const).filter(i => i !== a), long = box.max[p] - box.min[p] >= box.max[q] - box.min[q] ? p : q;
-  const y = dirOf(a, s), x = dirOf(long, 1);
-  return { shapeId: best.body.id, host: { kind: 'slot', box: boxOf(min, max), f: [x, y, crossDir(x, y)], side: 'pick' }, at, label: best.name };
+  // Uzayan parça (LED) yüzün uzun kenarı boyunca; ölçüsü sabit olan (ocak) yatay yüzde dolabın önüne bakar.
+  const y = dirOf(a, s), { front, right } = bodyDirs(best.body), f: ItemFrame = long_ || a !== 1 ? [dirOf(long, 1), y, crossDir(dirOf(long, 1), y)] : [s > 0 ? right : neg(right), y, front];
+  return { shapeId: best.body.id, host: { kind: 'slot', box: faceSlotBox(box, a, s), f, side: 'pick', ...(best.vf ? { face: { vf: best.vf, a, s } } : {}) }, at, label: best.name };
 }
 export interface DrawerHit { shapeId: string; groupId: string; leafId: string; label: string; ok: boolean }
 /** İmlecin altındaki ÇEKMECE (önüne tıklanır). Kasası yerleşmemiş çekmecede `ok` kapalı. */
@@ -1087,11 +1385,60 @@ export function solveTopPose(ro: Vec3, rd: Vec3, mods: ModBox[], size: Vec3, alp
   return { o: [r1(N.o[0] + wx - rx), r1(N.o[1] + N.box[4]), r1(N.o[2] + wz - rz)], a, mod: N.id, direct: !!best.direct };
 }
 
+const _rc = new THREE.Raycaster(), _rm = new THREE.Mesh(undefined, new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }));
+/** Eşyanın (masa · sehpa · koltuk · duvar rafı) GERÇEK yüzeyi: ışının değdiği yer yukarı bakıyorsa orası, değilse o noktanın üstünden aşağı ilk yüzey. */
+export function standOnItem(id: string, ro: Vec3, rd: Vec3): Vec3 | null {
+  const body = shapeById(id); if (!body) return null;
+  const M = getShapeMatrix(body), parts = bodyItemsOf(body).flatMap(it => { const s = solveItem(body, it), l = s ? itemParts(it.def, s.size) : null; return l?.map(p => ({ geo: p.geo, m: new THREE.Matrix4().multiplyMatrices(M, new THREE.Matrix4().multiplyMatrices(s!.m, p.m)) })) ?? []; });
+  const cast = (o: THREE.Vector3, d: THREE.Vector3): { p: THREE.Vector3; up: number } | null => {
+    _rc.set(o, d); const hits: THREE.Intersection[] = [];
+    for (const p of parts) { _rm.geometry = p.geo; _rm.matrixWorld.copy(p.m); _rm.raycast(_rc, hits); }
+    const h = hits.sort((a, b) => a.distance - b.distance)[0]; if (!h?.face) return null;
+    const n = h.face.normal.clone().transformDirection((h.object as THREE.Mesh).matrixWorld); return { p: h.point.clone(), up: Math.abs(n.y) * (d.y < 0 ? 1 : -1) };
+  };
+  const a = cast(new THREE.Vector3(...ro), new THREE.Vector3(...rd)); if (!a) return null;
+  if (a.up > 0.7) return v3(a.p);
+  const b = cast(new THREE.Vector3(a.p.x + rd[0] * 12, a.p.y + 3000, a.p.z + rd[2] * 12), new THREE.Vector3(0, -1, 0));
+  return b ? v3(b.p) : null;
+}
+/** TAVAN MODU: imlecin gösterdiği yerin (zemin · masa · dolap üstü; yukarı bakınca tavanın kendisi) tam üstünde, tepesi tavanda. Masanın / dolabın
+ *  ortasına 220 mm'den yakınsa ortalanır ve onun yönüne döner. */
+export function solveCeilingPose(ro: Vec3, rd: Vec3, mods: ModBox[], size: Vec3, alpha: number, H: number): { o: Vec3; a: number; mod: string | null } | null {
+  const down = rd[1] < -1e-4, up = rd[1] > 1e-4; let t = down ? -ro[1] / rd[1] : up ? (H - ro[1]) / rd[1] : -1; if (!(t > 0)) return null;
+  if (down) for (const N of mods) { const [ox, oz] = rotXZ(-N.a, ro[0] - N.o[0], ro[2] - N.o[2]), [dx, dz] = rotXZ(-N.a, rd[0], rd[2]), h = rayBox([ox, ro[1] - N.o[1], oz], [dx, rd[1], dz], boxOf([N.box[0], N.box[1], N.box[2]], [N.box[3], N.box[4], N.box[5]])); if (h && h.t < t) t = h.t; }
+  let x = ro[0] + rd[0] * t, z = ro[2] + rd[2] * t, a = alpha, mod: string | null = null;
+  for (const N of mods) {
+    const [lx, lz] = rotXZ(-N.a, x - N.o[0], z - N.o[2]), cx = (N.box[0] + N.box[3]) / 2, cz = (N.box[2] + N.box[5]) / 2;
+    if (N.o[1] + N.box[4] > H - 300 || lx < N.box[0] || lx > N.box[3] || lz < N.box[2] || lz > N.box[5] || Math.hypot(lx - cx, lz - cz) > 220) continue;
+    const [wx, wz] = rotXZ(N.a, cx, cz); x = N.o[0] + wx; z = N.o[2] + wz; a = N.a + alpha; mod = N.id; break;
+  }
+  const [rx, rz] = rotXZ(a, size[0] / 2, size[2] / 2);
+  return { o: [r1(x - rx), r1(H - size[1]), r1(z - rz)], a, mod };
+}
+
 // ═════════════════════════════════════════ YERLEŞTİRME · DÜZENLEME (yazımlar) ═════════════════════════════════════════
 export function startItemPlacing(id: string): void {
   const s = iget(), it = s.list.find(x => x.id === id);
   if (!it || useAppStore.getState().drawerEdit) return;
-  iset({ placing: { item: it, busy: false }, selId: id, picked: null, spin: 0, elev: it.elev, err: null });
+  iset({ placing: { item: it, busy: false }, selId: id, picked: null, spin: 0, elev: it.elev, err: null, ...(it.mode === 'face' ? { side: it.side ?? savedSide() } : {}) });
+}
+export const setItemPend = (pend: ItemPend | null): void => iset(s => (s.placing ? { placing: { ...s.placing, pend } } : {}));
+/** Eksen i'de: yuvanın başından parçaya (a) · parçanın boyu (len) · parçadan yuvanın sonuna (b). */
+export function fitSpan(def: SceneItem, slot: ItemSlot, fit: ItemFits, spin: number, i: number): { a: number; len: number; b: number; room: number; lo: number } {
+  const s = solveInSlot(def, slot, fit, spin), [lo, hi] = span(slot, s.f, i), c = signOf(s.f[i]) * s.center[axisOf(s.f[i])], len = s.size[i];
+  return { a: r1(c - len / 2 - lo), len, b: r1(hi - c - len / 2), room: r1(hi - lo), lo };
+}
+/** O ölçülerden biri yazılınca: uzayan eksende iki uç payı değişir (parça panelle birlikte uzamayı sürdürür), sabit ölçülüde parça kayar / boyu değişir. */
+export function setFitSpan(def: SceneItem, slot: ItemSlot, fit: ItemFits, spin: number, i: number, key: 'a' | 'len' | 'b', v: number): { fit: ItemFits; size: Vec3 } {
+  const c = fitSpan(def, slot, fit, spin, i), f = fit[i], out = fit.map(x => ({ ...x })) as ItemFits, size = [...def.size] as Vec3, cl = (x: number, hi: number) => r1(Math.min(Math.max(0, hi), Math.max(0, x)));
+  if (f.grow) {
+    const a = key === 'a' ? cl(v, c.room - c.b - 1) : c.a, b = key === 'b' ? cl(v, c.room - a - 1) : key === 'len' ? cl(c.room - a - v, c.room - a - 1) : c.b;
+    out[i] = { ...f, gap: (a + b) / 2, off: (a - b) / 2 };
+  } else if (key === 'len') {
+    size[i] = r1(Math.max(1, Math.min(v, c.room)));
+    if (!(f.at === 0 && !f.off)) { const a = cl(c.a, c.room - size[i]); out[i] = f.at === 1 ? { ...f, off: cl(c.b, c.room - size[i]) } : { ...f, at: -1, off: a }; }
+  } else out[i] = { ...f, at: key === 'a' ? -1 : 1, off: cl(v, c.room - c.len) };
+  return { fit: out, size };
 }
 export function cancelItemPlacing(): void { if (iget().placing) iset({ placing: null }); }
 export const rotateItemPlacing = (): void => iset(s => ({ alpha: ((Math.round(s.alpha / (Math.PI / 2)) + 1) % 4) * (Math.PI / 2), spin: (s.spin + 1) % 4 }));
@@ -1119,6 +1466,13 @@ export function placeHostedItem(shapeId: string, def: SceneItem, host: ItemHost,
   writeBodyItems(shapeId, [...bodyItemsOf(body), it]);
   return it.id;
 }
+/** Onay bekleyen yüzey parçasını kurar (paneli keser). `more` = yerleştirme aynı parçayla sürer. */
+export function confirmItemPend(more = false): void {
+  const p = iget().placing, d = p?.pend; if (!p || !d || p.busy) return;
+  const id = placeHostedItem(d.shapeId, { ...p.item, size: d.size }, d.host, d.fit, d.spin);
+  if (!id) { iset({ placing: null, err: 'The accessory could not be placed — the cabinet is gone.' }); return; }
+  if (more) iset({ placing: { ...p, pend: null } }); else { iset({ placing: null, picked: { shapeId: d.shapeId, id } }); useAppStore.getState().selectShape(null); }
+}
 export function patchPlaced(shapeId: string, id: string, patch: (p: PlacedItem) => PlacedItem): void {
   const body = shapeById(shapeId); if (!body) return;
   writeBodyItems(shapeId, bodyItemsOf(body).map(p => (p.id === id ? patch(p) : p)));
@@ -1132,8 +1486,13 @@ export function removePlaced(shapeId: string, id: string): void {
 }
 /** SAHNEDE DEĞİŞTİR (Goker: "sonradan değiştireyim sahnede — bu çok kritik"): yerleşmiş parçanın yerine katalogdaki başka parça gelir; yuvası ve
  *  çeyrek turu kalır, kuralları yeni parçanınkidir. Kendi gövdesiyle gelen parçada gövde yeni ölçüye geçer (yeri aynı). */
-export async function swapPlaced(shapeId: string, id: string, def: SceneItem): Promise<void> {
+export async function swapPlaced(shapeId: string, id: string, def0: SceneItem): Promise<void> {
   const body = shapeById(shapeId); if (!body) return;
+  // Perde değişince pencereye göre aldığı ölçü kalır (yere inen ↔ pencere boyu değişiminde üstü yerinde kalır).
+  const old = bodyItemsOf(body).find(p => p.id === id)?.def, was = isItemBody(body) ? (['width', 'height', 'depth'].map(k => Number(body.parameters?.[k])) as Vec3) : null;
+  const def: SceneItem = was && old?.dress && def0.dress ? { ...def0, size: [was[0], old.dress.floor === def0.dress.floor ? was[1] : def0.size[1], def0.size[2]] } : def0;
+  if (was && def.dress && def.size[1] !== was[1]) useAppStore.getState().updateShape(shapeId, { position: [body.position[0], Math.max(0, r1(body.position[1] + was[1] - def.size[1])), body.position[2]] });
+  if (was && def.mode === 'ceiling' && def.size[1] !== was[1]) useAppStore.getState().updateShape(shapeId, { position: [body.position[0], r1(body.position[1] + was[1] - def.size[1]), body.position[2]] });
   const next = bodyItemsOf(body).map(p => (p.id === id ? { id: p.id, itemId: def.id, def: cloneJson(def), host: p.host, ...(def.mode === 'top' && p.host.kind !== 'own' ? { fit: p.def.mode === 'top' && p.fit ? p.fit : cloneJson(SHELF_FITS) } : {}), ...(p.spin ? { spin: p.spin } : {}) } as PlacedItem : p));
   writeBodyItems(shapeId, next);
   if (isItemBody(body)) await applyBodyParams(shapeId, { W: def.size[0], H: def.size[1], D: def.size[2] });
@@ -1149,16 +1508,23 @@ export async function resizeOwnItem(shapeId: string, size: Vec3): Promise<void> 
 const boxDist = (a: CavityBox, b: CavityBox): number => [0, 1, 2].reduce((n, i) => n + Math.abs(a.min[i] - b.min[i]) + Math.abs(a.max[i] - b.max[i]), 0);
 /** Dolabın ölçüsü / panelleri değişince hacme yerleşmiş parçaların yuvası çıpadan yeniden bulunur (raf / dikme hacmi gibi): parça dolapla
  *  birlikte uzar, kayar. Değişen varsa yazar ve true döner. */
+/** Panel yüzünün yuvası: yüzün dikdörtgeni, dışarı doğru 400 mm. */
+function faceSlotBox(box: CavityBox, a: 0 | 1 | 2, s: 1 | -1): CavityBox {
+  const min = [...box.min] as Vec3, max = [...box.max] as Vec3;
+  if (s > 0) { min[a] = box.max[a]; max[a] = box.max[a] + 400; } else { max[a] = box.min[a]; min[a] = box.min[a] - 400; }
+  return boxOf(min, max);
+}
 export function refitBodyItems(shapeId: string): boolean {
   const st = useAppStore.getState(), body = shapeById(shapeId, st.shapes), bb = body ? bodyLocalBox(body) : null;
   if (!body || !bb || isItemBody(body)) return false;
   const list = bodyItemsOf(body);
-  if (!list.some(p => p.host.kind === 'slot' && (p.host.frac || p.host.side === 'under'))) return false;
+  if (!list.some(p => p.host.kind === 'slot' && (p.host.frac || p.host.face || p.host.side === 'under'))) return false;
   let grid: Grid | null | undefined, changed = false;
   const next = list.map(p => {
     const h = p.host; if (h.kind !== 'slot') return p;
     let box: CavityBox | null = null;
     if (h.side === 'under') box = underHost(body)?.box ?? null;
+    else if (h.face) { const pn = childPanelsOf(shapeId, st.shapes).find(x => x.parameters?.virtualFaceId === h.face!.vf), pb = pn ? panelLocalBox(pn, body) : null; if (pb) box = faceSlotBox(pb, h.face.a, h.face.s); }
     else if (h.frac) {
       if (grid === undefined) grid = gridOf(body, st);
       if (!grid) return p;

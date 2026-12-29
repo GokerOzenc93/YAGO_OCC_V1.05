@@ -21,19 +21,20 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { useThree } from '@react-three/fiber';
-import { AlertCircle, Check, Copy, Loader2, Pencil, Plus, RefreshCw, Repeat, RotateCw, Trash2, Upload, X } from 'lucide-react';
+import { Html } from '@react-three/drei/web/Html';
+import { AlertCircle, Archive, Check, Copy, CookingPot, Flower2, LampCeiling, Loader2, Pencil, Plus, RefreshCw, Repeat, RotateCw, Search, Sofa, Trash2, Upload, X } from 'lucide-react';
 import { ACC_W, type CavityBox, PANEL_SLIDE, type SceneToolStatus, type Shape, ViewMode, onEngineIdle, playPanelEntrance, shapeById, useAppStore, useChrome } from './store';
 import { setAccOpen, useDraft } from './Draft';
 import { DockBar, P, PANEL_CSS, Section } from './DraftView';
 import { MONO_FONT, UI_FONT } from './Ui';
 import { type AxisDir, type Vec3, getShapeMatrix } from './Geometry';
 import { ACCESSORY_ACCEPT, UNIT_FACTOR, decorThumbUrl, importAccessoryFile, onAccessoryGeometry, updateAccessoryModel } from './AccessoryService';
-import { wallSnapFaces } from './Space';
-import { type ModBox, sceneModBoxes, solvePose } from './CatalogService';
+import { DimLabel, type OpeningFace, openingFaces, wallSnapFaces } from './Space';
+import { type ModBox, rotXZ, sceneModBoxes, solvePose } from './CatalogService';
 import {
-  FACE_SIDES, FACE_SIDE_LABEL, ITEM_MODES, ITEM_MODE_LABEL, ITEM_MODE_SUB, SIDE_LABEL, type FaceSide, type ItemCut, type ItemFit, type ItemFits, type ItemHole, type ItemHost, type ItemMode,
+  FACE_SIDES, FACE_SIDE_LABEL, ITEM_MODES, ITEM_MODE_LABEL, ITEM_MODE_SUB, SIDE_LABEL, type FaceSide, type ItemCut, type ItemFit, type ItemFits, type ItemHole, type ItemHost, type ItemMode, type ItemPend,
   type ItemPart, type ItemSlot, type PlacedItem, type SceneItem, addItemCat, bodyItemsOf, bodyRay, cancelItemPlacing, cavityHost, defaultFits, deleteItem, deleteItemCat, dropItemModels, duplicateItem,
-  SHELF_FITS, canSwapItem, isGenModel, isItemBody, isReadyModel, itemCatOf, itemNaturalSize, itemParts, newItem, ownMode, patchPlaced, pickCavityAt, pickDrawerAt, pickPanelFaceAt, pickPlacedAt, pickShelfAt, placeHostedItem, placeOwnItem, rayBox, refitBodyItems, removePlaced,
+  ITEM_GROUPS, type ItemGroup, SHELF_FITS, canSwapItem, confirmItemPend, fitSpan, groupOfCat, setFitSpan, setItemPend, solveCeilingPose, standOnItem, isGenModel, isItemBody, isReadyModel, itemCatOf, itemNaturalSize, itemParts, newItem, ownMode, patchPlaced, pickCavityAt, pickDrawerAt, pickPanelFaceAt, pickPlacedAt, pickShelfAt, placeHostedItem, placeOwnItem, rayBox, refitBodyItems, removePlaced,
   renameItemCat, resizeOwnItem, rotateItemPlacing, saveItem, setItemSide, sideAxes, slotOf, solveInSlot, solveItem, solveTopPose, axisEnds, sortedItemCats, startItemPlacing, swapPlaced, underHost, useItems, hostBodies,
 } from './ItemService';
 import { bodyLocalBox } from './PanelGroupService';
@@ -54,6 +55,19 @@ const CSS = `
 .it-chip i{font:500 10px ${MONO_FONT};font-style:normal;color:#a39b91}
 .it-chip:hover{background:#fff;box-shadow:0 0 0 1px #d9d1c5;color:#1c1917}
 .it-chip.on{background:#ffeddf;color:#c2410c;font-weight:650;box-shadow:0 0 0 1.5px #ef8f50}
+.it-groups{flex-shrink:0;display:grid;grid-template-columns:repeat(5,1fr);gap:5px;padding:10px ${PAD}px 0}
+.it-group{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;height:46px;min-width:0;border:none;border-radius:9px;outline:none;cursor:pointer;background:#fdfcfa;box-shadow:0 0 0 1px var(--line);font:600 10px ${UI_FONT};color:#6b645b;transition:background .14s,box-shadow .14s,color .14s}
+.it-group:hover{background:#fff;box-shadow:0 0 0 1px #d9d1c5;color:#1c1917}
+.it-group.on{background:#ffeddf;color:#c2410c;font-weight:700;box-shadow:0 0 0 1.5px #ef8f50}
+.it-find{display:flex;align-items:center;gap:5px;height:24px;width:112px;padding:0 8px;border-radius:99px;background:#fdfcfa;box-shadow:0 0 0 1px var(--line);color:#a39b91}
+.it-find:focus-within{box-shadow:0 0 0 1.5px #ef8f50;color:#c2410c}
+.it-find input{flex:1;min-width:0;border:none;outline:none;background:transparent;font:550 11px ${UI_FONT};color:#1c1917;padding:0}
+.it-pend{display:flex;flex-direction:column;gap:6px;padding:9px;border-radius:9px;background:#fffaf5;box-shadow:0 0 0 1.5px #ef8f50}
+.it-pend > b{font:650 11.5px ${UI_FONT};color:#9a3412}
+.it-ok{display:flex;gap:5px;pointer-events:auto}
+.it-ok button{display:flex;align-items:center;gap:5px;height:30px;padding:0 12px;border:none;border-radius:99px;cursor:pointer;font:700 12px ${UI_FONT};white-space:nowrap;background:#fff;color:#57534e;box-shadow:0 0 0 1px rgba(60,50,40,.16),0 6px 16px -6px rgba(40,30,20,.4)}
+.it-ok button.pri{background:#ea580c;color:#fff;box-shadow:0 6px 16px -6px rgba(194,65,12,.8)}
+.it-ok button.pri:hover{background:#c2410c}
 .it-chip.on i{color:#c2410c;opacity:.75}
 .it-chip input{width:120px;height:20px;border:none;outline:none;background:transparent;font:650 11.5px ${UI_FONT};color:#1c1917;padding:0}
 .it-chip.add{background:transparent;box-shadow:inset 0 0 0 1px #d9d1c5;color:#8a8279;padding:0 8px}
@@ -144,6 +158,7 @@ function ModeArt({ mode }: { mode: ItemMode }) {
       {mode === 'drawer' && <><path d="M5 10v18h34V10" /><path d="M3 10h4M37 10h4" /><path className="hot" d="M10 20h24v6H10z" /><path d="M18 20v6M26 20v6" strokeWidth={1} /></>}
       {mode === 'module' && <><path d="M2 31h40" /><path d="M4 31V16h13v15" /><path className="hot" d="M19 31V9h12v22" /><path d="M33 31V16h8" /></>}
       {mode === 'top' && <><path d="M2 31h40" /><path d="M5 31V17h34v14" /><path d="M22 17v14" /><path className="hot" d="M11 17v-7h8v7z" /></>}
+      {mode === 'ceiling' && <><path d="M4 4h36" strokeWidth={2.4} /><path d="M22 5v9" /><path className="hot" d="M13 23c0-6 4-9 9-9s9 3 9 9z" /><path d="M22 25v2M15 26l-1 2M29 26l1 2" strokeWidth={1} /></>}
       {mode === 'wall' && <><path d="M8 3v28" strokeWidth={2.4} /><path d="M2 31h40" /><path className="hot" d="M9.4 9h12v10h-12z" /><path d="M28 31V19M26 21l2-2 2 2M26 29l2 2 2-2" strokeWidth={1} /></>}
     </svg>
   );
@@ -222,6 +237,8 @@ function renderParts(ctx: CanvasRenderingContext2D, W: number, H: number, parts:
 const drawParts = (ctx: CanvasRenderingContext2D, W: number, H: number, parts: ItemPart[], az: number, el: number, tight: boolean): Proj | null =>
   (parts.some(p => p.mats) ? renderParts(ctx, W, H, parts, az, el, tight) : null) ?? paintParts(ctx, W, H, parts, az, el, tight);
 const VIEW = { az: 32, el: 22 };
+/** Tavandaki parçaya aşağıdan bakılır. */
+const elOf = (d: SceneItem): number => (d.mode === 'ceiling' ? -14 : VIEW.el);
 const _thumbs = new Map<string, string>();
 const shapeKey = (d: SceneItem) => JSON.stringify([d.modelId, d.leftId, d.rightId, d.turn, d.rep, d.size, d.mode]);
 /** Kutucuk resmi (parça başına bir kez çizilir; model yükleniyorsa null → hazır olunca yeniden denenir). */
@@ -233,7 +250,7 @@ function itemThumbUrl(d: SceneItem): string | null {
   if (!parts || typeof document === 'undefined') return null;
   const px = TILE * 2, cv = document.createElement('canvas'); cv.width = cv.height = px;
   const ctx = cv.getContext('2d'); if (!ctx) return null;
-  if (!drawParts(ctx, px, px, parts, VIEW.az, VIEW.el, true)) return null;
+  if (!drawParts(ctx, px, px, parts, VIEW.az, elOf(d), true)) return null;
   const url = cv.toDataURL('image/png');
   if (_thumbs.size > 600) _thumbs.clear();
   _thumbs.set(key, url);
@@ -241,7 +258,7 @@ function itemThumbUrl(d: SceneItem): string | null {
 }
 /** Döndürülebilir önizleme: sürükle = çevir · çift tık = ilk açı. Delikler turuncu nokta (delme yönünde kısa çizgiyle), cepler çerçeve. */
 function ItemStage({ def, marks, tick }: { def: SceneItem; marks?: boolean; tick: number }) {
-  const ref = useRef<HTMLCanvasElement>(null), view = useRef({ ...VIEW }), drag = useRef<{ x: number; y: number } | null>(null), raf = useRef(0), cur = useRef(def);
+  const ref = useRef<HTMLCanvasElement>(null), view = useRef({ ...VIEW, el: elOf(def) }), drag = useRef<{ x: number; y: number } | null>(null), raf = useRef(0), cur = useRef(def);
   const [ok, setOk] = useState(true);
   cur.current = def;
   const paint = () => {
@@ -505,7 +522,7 @@ function PlacedCard({ body, it, swapping, onSwap }: { body: Shape; it: PlacedIte
   const own = it.host.kind === 'own', fits = it.fit ?? it.def.fit, lib = useItems(s => s.list.find(x => x.id === it.itemId) ?? null), [sure, setSure] = useState(false);
   useEffect(() => { if (!sure) return; const t = setTimeout(() => setSure(false), 3200); return () => clearTimeout(t); }, [sure]);
   const patch = (fn: (p: PlacedItem) => PlacedItem) => patchPlaced(body.id, it.id, fn), sol = own ? null : solveItem(body, it);
-  const h = it.host, where = h.kind === 'own' ? (it.def.mode === 'wall' ? 'on the wall' : it.def.mode === 'top' ? 'on the worktop' : 'on the floor') : h.kind === 'drawer' ? 'in a drawer' : h.side === 'under' ? 'under the cabinet' : h.side ? 'on a surface' : 'in a cabinet';
+  const h = it.host, where = h.kind === 'own' ? (it.def.mode === 'wall' ? 'on the wall' : it.def.mode === 'ceiling' ? 'on the ceiling' : it.def.mode === 'top' ? 'on the worktop' : 'on the floor') : h.kind === 'drawer' ? 'in a drawer' : h.side === 'under' ? 'under the cabinet' : h.side ? 'on a surface' : 'in a cabinet';
   const stale = !!lib && (lib.updatedAt ?? lib.createdAt) !== (it.def.updatedAt ?? it.def.createdAt);
   return (
     <div data-item-placed={it.id} style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
@@ -546,6 +563,33 @@ function RenameInput({ value, onDone }: { value: string; onDone: (v: string | nu
   return <input autoFocus value={v} maxLength={40} spellCheck={false} onChange={e => setV(e.target.value)} onClick={e => e.stopPropagation()} onFocus={e => e.target.select()} onBlur={() => onDone(v)}
     onKeyDown={e => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); if (e.key === 'Escape') { e.stopPropagation(); onDone(null); } }} />;
 }
+const GROUP_ICON: Record<ItemGroup, typeof Sofa> = { cabinet: Archive, kitchen: CookingPot, furniture: Sofa, decor: Flower2, room: LampCeiling };
+/** Onay bekleyen yüzey parçasının ölçüleri (sahnedeki etiketlerle aynı): kenarlara uzaklık + boy → Place. */
+function PendCard({ item, pend }: { item: SceneItem; pend: ItemPend }) {
+  const body = useAppStore(s => shapeById(pend.shapeId, s.shapes) ?? null); if (!body) return null;
+  const def = { ...item, size: pend.size }, slot = { box: pend.host.box, f: pend.host.f }, sol = solveInSlot(def, slot, pend.fit, pend.spin);
+  const set = (i: number, k: 'a' | 'len' | 'b', v: number) => { const r = setFitSpan(def, slot, pend.fit, pend.spin, i, k, v); setItemPend({ ...pend, ...r }); };
+  const long = canResizeLong(item);
+  return (
+    <div className="it-pend" data-item-pend="">
+      <b>Set the distances, then Place</b>
+      {[0, 2].map(i => { const e = axisEnds(body, sol.f[i]), s = fitSpan(def, slot, pend.fit, pend.spin, i); return (
+        <div key={i} className="it-row">
+          <Cell label={e[0]} unit={long ? null : 'mm'} title={`Distance from the ${e[0].toLowerCase()} edge (mm)`}><Num value={s.a} min={0} max={20000} data={`pend${i}a`} onCommit={v => set(i, 'a', v)} /></Cell>
+          {long && <Cell label={i ? 'Width' : 'Length'} unit={null}><Num value={s.len} min={1} max={20000} w={34} data={`pend${i}len`} onCommit={v => set(i, 'len', v)} /></Cell>}
+          <Cell label={e[1]} unit={long ? null : 'mm'} title={`Distance from the ${e[1].toLowerCase()} edge (mm)`}><Num value={s.b} min={0} max={20000} data={`pend${i}b`} onCommit={v => set(i, 'b', v)} /></Cell>
+        </div>); })}
+      {long && <div className="dp-seg" role="radiogroup">
+        <button type="button" role="radio" aria-checked={pend.fit[0].grow} className={pend.fit[0].grow ? 'on' : ''} onClick={() => { const s = fitSpan(def, slot, pend.fit, pend.spin, 0); setItemPend({ ...pend, fit: [{ grow: true, at: 0, gap: Math.max(0, (s.a + s.b) / 2), off: (s.a - s.b) / 2 }, pend.fit[1], pend.fit[2]] }); }} title="It grows and shrinks with the panel; the end distances stay">Grows with the panel</button>
+        <button type="button" role="radio" aria-checked={!pend.fit[0].grow} className={pend.fit[0].grow ? '' : 'on'} onClick={() => { const s = fitSpan(def, slot, pend.fit, pend.spin, 0); setItemPend({ ...pend, size: [s.len, pend.size[1], pend.size[2]], fit: [{ grow: false, at: -1, gap: 0, off: s.a }, pend.fit[1], pend.fit[2]] }); }} title="Its length stays as it is">Fixed length</button>
+      </div>}
+      <div className="it-row">
+        <button type="button" className="yd-btn sec" style={{ flex: 1, justifyContent: 'center' }} onClick={() => setItemPend(null)} data-item-pend-back=""><X size={13} strokeWidth={2.4} />Pick again</button>
+        <button type="button" className="yd-btn pri" style={{ flex: 1.4, justifyContent: 'center' }} onClick={() => confirmItemPend()} data-item-pend-ok=""><Check size={14} strokeWidth={2.6} />Place</button>
+      </div>
+    </div>
+  );
+}
 export const ItemsDock: React.FC = () => {
   const open = useDraft(s => s.accOpen), drawer = useAppStore(s => !!s.drawerEdit), chromeBottom = useChrome().bottom;
   const { loaded, cats, list, openCat, selId, placing, picked, side, elev, err } = useItems();
@@ -568,9 +612,10 @@ export const ItemsDock: React.FC = () => {
   const target = hostBody && picked ? { body: hostBody, it: bodyItemsOf(hostBody).find(p => p.id === picked.id) ?? null } : selBody ? { body: selBody, it: bodyItemsOf(selBody)[0] ?? null } : null;
   useEffect(() => { if (picked && !target?.it) useItems.setState({ picked: null }); }, [picked, target?.it]);
   useEffect(() => { if (!target?.it && swap) setSwap(false); }, [target?.it, swap]);
-  const sc = useMemo(() => sortedItemCats(cats), [cats]);
+  const [find, setFind] = useState(''), group = groupOfCat(cats.find(c => c.id === openCat)), q = find.trim().toLowerCase();
+  const all = useMemo(() => sortedItemCats(cats), [cats]), sc = useMemo(() => all.filter(c => groupOfCat(c) === group), [all, group]);
   const counts = useMemo(() => { const m = new Map<string, number>(); for (const it of list) { const c = itemCatOf(it, cats); m.set(c, (m.get(c) ?? 0) + 1); } return m; }, [list, cats]);
-  const shown = useMemo(() => list.filter(x => itemCatOf(x, cats) === openCat).sort((a, b) => a.createdAt - b.createdAt), [list, cats, openCat]);
+  const shown = useMemo(() => list.filter(x => (q ? q.split(/\s+/).every(w => `${x.name} ${cats.find(c => c.id === x.cat)?.name ?? ''}`.toLowerCase().includes(w)) : itemCatOf(x, cats) === openCat)).sort((a, b) => a.createdAt - b.createdAt).slice(0, 240), [list, cats, openCat, q]);
   if (drawer) return null;
 
   const sel = list.find(x => x.id === selId) ?? null, cur = cats.find(c => c.id === openCat) ?? null, pm = placing?.item ?? null;
@@ -614,21 +659,27 @@ export const ItemsDock: React.FC = () => {
               <div style={{ padding: `10px ${PAD}px 0`, flexShrink: 0, display: 'flex', flexDirection: 'column', gap: 6 }} data-item-placing={pm.mode}>
                 <div className="it-row">
                   <button className="dp-chip" style={{ flex: 1 }} onClick={rotateItemPlacing} disabled={placing?.busy} title="Quarter turn (R)"><RotateCw size={14} strokeWidth={2} />Turn 90°<kbd>R</kbd></button>
+                  {pm.mode === 'ceiling' && <Cell label="Ceiling height" title="Height of the ceiling above the floor"><Num value={elev} min={500} max={9000} data="placeCeil" onCommit={v => useItems.setState({ elev: v })} /></Cell>}
                   {pm.mode === 'wall' && <Cell label="From the floor" title="Height of its bottom above the floor"><Num value={elev} min={0} max={6000} data="placeElev" onCommit={v => useItems.setState({ elev: v })} /></Cell>}
                 </div>
-                {pm.mode === 'face' && (
+                {placing?.pend && <PendCard item={pm} pend={placing.pend} />}
+                {pm.mode === 'face' && !placing?.pend && (
                   <div className="it-sides" role="radiogroup" data-item-sides={side}>
                     {FACE_SIDES.map(s => <button key={s} type="button" role="radio" aria-checked={side === s} className={`dp-chip${side === s ? ' on' : ''}${s === 'pick' ? ' wide' : ''}`} onClick={() => setItemSide(s as FaceSide)} data-item-side={s}>{FACE_SIDE_LABEL[s]}</button>)}
                   </div>
                 )}
               </div>
             )}
+            <div className="it-groups" role="tablist" style={pm ? { opacity: 0.5, pointerEvents: 'none' } : undefined}>
+              {ITEM_GROUPS.map(([id, name]) => { const I = GROUP_ICON[id], first = all.find(c => groupOfCat(c) === id); return (
+                <button key={id} type="button" role="tab" aria-selected={group === id && !q} className={`it-group${group === id && !q ? ' on' : ''}`} data-item-group={id} onClick={() => { setFind(''); if (first) useItems.setState({ openCat: first.id }); }} disabled={!first}><I size={17} strokeWidth={1.7} />{name}</button>); })}
+            </div>
             <div className="it-chips dp-scroll" data-item-heads="" style={pm ? { opacity: 0.5, pointerEvents: 'none' } : undefined}>
               {sc.map(c => {
-                const on = c.id === openCat, ren = renCat === c.id;
+                const on = c.id === openCat && !q, ren = renCat === c.id;
                 return (
                   <div key={c.id} role="button" tabIndex={0} className={`it-chip${on ? ' on' : ''}`} aria-pressed={on} data-item-head={c.id} title={ren ? undefined : `${c.name} · double-click to rename`}
-                    onClick={() => !ren && useItems.setState({ openCat: c.id })} onDoubleClick={() => setRenCat(c.id)} onKeyDown={e => { if (!ren && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); useItems.setState({ openCat: c.id }); } }}>
+                    onClick={() => { if (!ren) { setFind(''); useItems.setState({ openCat: c.id }); } }} onDoubleClick={() => setRenCat(c.id)} onKeyDown={e => { if (!ren && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); useItems.setState({ openCat: c.id }); } }}>
                     {ren ? <RenameInput value={c.name} onDone={v => { if (v != null) renameItemCat(c.id, v); setRenCat(null); }} /> : <><span>{c.name}</span><i>{counts.get(c.id) ?? 0}</i></>}
                   </div>
                 );
@@ -637,9 +688,10 @@ export const ItemsDock: React.FC = () => {
             </div>
             {swap && target?.it && <div className="it-swap" data-item-swapping=""><Repeat size={14} strokeWidth={2.2} /><span>Click the accessory that replaces “{target.it.def.name}”</span><button onClick={() => setSwap(false)}>Cancel</button></div>}
             <div className="it-cap" style={pm ? { opacity: 0.5, pointerEvents: 'none' } : undefined}>
-              <b>{cur?.name ?? ''}</b><i>{shown.length}</i><span style={{ flex: 1 }} />
-              {cur && <button className="yd-ib" onClick={() => setRenCat(cur.id)} title="Rename the heading"><Pencil size={12} strokeWidth={2} /></button>}
-              {cur && !shown.length && cats.length > 1 && <button className="yd-ib" onClick={() => deleteItemCat(cur.id)} title="Delete the heading"><Trash2 size={12} strokeWidth={2} /></button>}
+              <b>{q ? 'Found' : cur?.name ?? ''}</b><i>{shown.length}</i><span style={{ flex: 1 }} />
+              <label className="it-find"><Search size={12} strokeWidth={2.2} /><input value={find} onChange={e => setFind(e.target.value)} onKeyDown={e => { if (e.key === 'Escape') { e.stopPropagation(); setFind(''); } }} placeholder="Search" spellCheck={false} data-item-find="" /></label>
+              {cur && !q && <button className="yd-ib" onClick={() => setRenCat(cur.id)} title="Rename the heading"><Pencil size={12} strokeWidth={2} /></button>}
+              {cur && !q && !shown.length && cats.length > 1 && <button className="yd-ib" onClick={() => deleteItemCat(cur.id)} title="Delete the heading"><Trash2 size={12} strokeWidth={2} /></button>}
             </div>
             <div className="it-list dp-scroll" style={pm ? { opacity: 0.5, pointerEvents: 'none' } : undefined}>
               {shown.length ? (
@@ -657,7 +709,7 @@ export const ItemsDock: React.FC = () => {
                     );
                   })}
                 </div>
-              ) : <div className="it-empty">Nothing here yet — “New” adds an accessory</div>}
+              ) : <div className="it-empty">{q ? 'Nothing found' : 'Nothing here yet — “New” adds an accessory'}</div>}
             </div>
             <div className="it-foot dp-scroll" data-item-foot={target?.it ? 'placed' : 'catalog'} style={pm ? { opacity: 0.55, pointerEvents: 'none' } : undefined}>
               {target?.it ? <PlacedCard key={target.it.id} body={target.body} it={target.it} swapping={swap} onSwap={setSwap} /> : <>
@@ -702,9 +754,9 @@ function BoxWire({ box, color, opacity = 1 }: { box: CavityBox; color: string; o
 // ═════════════════════════════════════════ SAHNE: yerleştirme · seçme · hacim eşitleme ═════════════════════════════════════════
 type Tone = 'free' | 'snap' | 'bad';
 const TONE: Record<Tone, { line: string; fill: string }> = { free: { line: '#57534e', fill: '#e9e2d6' }, snap: { line: '#ea580c', fill: '#fdd2b3' }, bad: { line: '#dc2626', fill: '#fecaca' } };
-interface Ghost { def: SceneItem; size: Vec3; m: THREE.Matrix4; tone: Tone; /** yuvanın çerçevesi (dolabın dünyadaki matrisi + gövde-yerel kutu) */ frame?: { m: THREE.Matrix4; box: CavityBox } }
+interface Ghost { def: SceneItem; size: Vec3; m: THREE.Matrix4; tone: Tone; /** yüzey parçası: kenarlara ölçüler */ dims?: FaceDimsProps; /** yuvanın çerçevesi (dolabın dünyadaki matrisi + gövde-yerel kutu) */ frame?: { m: THREE.Matrix4; box: CavityBox } }
 type Target =
-  | { kind: 'own'; o: Vec3; a: number; wall: string | null; text: string; clash: boolean }
+  | { kind: 'own'; o: Vec3; a: number; wall: string | null; text: string; clash: boolean; /** pencereye göre alınan ölçü (perde) */ size?: Vec3 }
   | { kind: 'host'; shapeId: string; host: ItemHost; fit?: ItemFits; text: string; bad: string | null };
 /** Sahne başka bir işte mi (panel / raf / kapak yerleşimi, panel araçları, çekmece atölyesi, çizim, render kipi …): aksesuar seçimi bekler. */
 function sceneBusy(): boolean {
@@ -721,16 +773,47 @@ function fitAtPoint(def: SceneItem, slot: ItemSlot, spin: number, at: Vec3 | nul
     if (out[i].grow) continue;
     const d = base.f[i], a = d[0] === 'x' ? 0 : d[0] === 'y' ? 1 : 2, s = d[1] === '+' ? 1 : -1, lo = s > 0 ? slot.box.min[a] : -slot.box.max[a], hi = s > 0 ? slot.box.max[a] : -slot.box.min[a];
     const room = Math.max(0, (hi - lo - def.size[i]) / 2), off = Math.max(-room, Math.min(room, s * at[a] - (lo + hi) / 2));
-    out[i] = { ...out[i], at: 0, off: Math.abs(off) < 12 ? 0 : Math.round(off) };
+    out[i] = { ...out[i], at: 0, off: Math.abs(off) < (def.size[i] > 250 ? 40 : 12) ? 0 : Math.round(off) };
   }
   return out;
+}
+/** Boyu yazılabilen parça mı (LED, temsili kutu); spot / ocak gibi hazır ölçülü olanın yalnız yeri değişir. */
+const canResizeLong = (d: SceneItem): boolean => d.fit[0].grow || (!!d.modelId?.startsWith('gen:led')) || (!d.modelId && !d.cuts.length);
+/** Yüzey yuvasının çerçevesi: yalnız yüzün dikdörtgeni çizilir (yuvanın dışarı doğru 400 mm'lik kutusu değil). */
+function flatSlot(slot: ItemSlot): CavityBox {
+  const d = slot.f[1], a = d[0] === 'x' ? 0 : d[0] === 'y' ? 1 : 2, min = [...slot.box.min] as Vec3, max = [...slot.box.max] as Vec3;
+  if (max[a] - min[a] === 400) { if (d[1] === '+') max[a] = min[a]; else min[a] = max[a]; }
+  return { min, max };
+}
+interface FaceDimsProps { body: Shape; def: SceneItem; slot: ItemSlot; fit: ItemFits; spin: number }
+/** YÜZEYDEKİ PARÇANIN ÖLÇÜLERİ: dört kenara uzaklık + boy, sahnede; etikete tıkla → yaz. */
+function FaceDims({ body, def, slot, fit, spin, onSet }: FaceDimsProps & { onSet?: (i: number, k: 'a' | 'len' | 'b', v: number) => void }) {
+  const sol = solveInSlot(def, slot, fit, spin), f = sol.f, X = fitSpan(def, slot, fit, spin, 0), Z = fitSpan(def, slot, fit, spin, 2), Y = fitSpan(def, slot, fit, spin, 1), M = getShapeMatrix(body), y = Y.lo + Y.a + Math.max(2, Y.len + 1);
+  const at = (x: number, z: number): THREE.Vector3 => { const p = new THREE.Vector3(); [x, y, z].forEach((v, i) => p.setComponent(f[i][0] === 'x' ? 0 : f[i][0] === 'y' ? 1 : 2, v * (f[i][1] === '+' ? 1 : -1))); return p.applyMatrix4(M); };
+  const x0 = X.lo + X.a, x1 = x0 + X.len, zc = Z.lo + Z.a + Z.len / 2, z0 = Z.lo + Z.a, z1 = z0 + Z.len, xq = X.len > 150 ? x0 + X.len * 0.26 : x0 + X.len / 2, tk = 9;
+  const runs: Array<[THREE.Vector3, THREE.Vector3]> = [[at(X.lo, zc), at(x0, zc)], [at(x1, zc), at(X.lo + X.room, zc)], [at(xq, Z.lo), at(xq, z0)], [at(xq, z1), at(xq, Z.lo + Z.room)],
+    ...[X.lo, x0, x1, X.lo + X.room].map(x => [at(x, zc - tk), at(x, zc + tk)] as [THREE.Vector3, THREE.Vector3]), ...[Z.lo, z0, z1, Z.lo + Z.room].map(z => [at(xq - tk, z), at(xq + tk, z)] as [THREE.Vector3, THREE.Vector3])];
+  const key = runs.flat().map(p => p.toArray().map(v => Math.round(v * 10)).join(',')).join(';'), geo = useMemo(() => new THREE.BufferGeometry().setFromPoints(runs.flat()), [key]);   // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => () => geo.dispose(), [geo]);
+  const ex = axisEnds(body, f[0]), ez = axisEnds(body, f[2]), mid = (p: THREE.Vector3, q: THREE.Vector3) => p.clone().add(q).multiplyScalar(0.5), tag = (s: string) => `From the ${s.toLowerCase()} edge${onSet ? ' — click to type' : ''}`;
+  const lab = (k: string, i: number, w: 'a' | 'len' | 'b', v: number, p: THREE.Vector3, title: string, pre?: string) => (v > 0.5 || onSet) && <DimLabel key={k} at={p} text={fmt(v)} tone={w === 'len' ? 'ink' : 'accent'} pre={pre} zero title={title} onCommit={onSet ? n => onSet(i, w, n) : undefined} />;
+  return (
+    <group name="item-dims">
+      <lineSegments geometry={geo} raycast={noRaycast} renderOrder={1100}><lineBasicMaterial color="#ea580c" depthTest={false} transparent toneMapped={false} /></lineSegments>
+      {lab('xa', 0, 'a', X.a, mid(...runs[0]), tag(ex[0]))}{lab('xb', 0, 'b', X.b, mid(...runs[1]), tag(ex[1]))}
+      {lab('za', 2, 'a', Z.a, mid(...runs[2]), tag(ez[0]))}{lab('zb', 2, 'b', Z.b, mid(...runs[3]), tag(ez[1]))}
+      {canResizeLong(def) && lab('xl', 0, 'len', X.len, at(x0 + X.len * 0.62, zc), 'Length', '↔')}
+    </group>
+  );
 }
 /** Tuvalin içinde (R3F): yerleştirme sürerken hayaleti çizer, imleci izler, tıklamayla parçayı kurar; panel açıkken sahnedeki parçayı seçtirir;
  *  dolap değişince hacme yerleşmiş parçaların yuvasını yeniden bulur. */
 export function ItemSceneLayer(): JSX.Element | null {
   const gl = useThree(s => s.gl), camera = useThree(s => s.camera), invalidate = useThree(s => s.invalidate);
   const live = useRef({ camera }); live.current = { camera };
-  const item = useItems(s => s.placing?.item ?? null), [ghost, setGhost] = useState<Ghost | null>(null);
+  const item = useItems(s => s.placing?.item ?? null), pend = useItems(s => s.placing?.pend ?? null), [ghost, setGhost] = useState<Ghost | null>(null);
+  // Yerleşmiş yüzey parçası seçiliyken ölçüleri yine sahneden değişir.
+  const picked = useItems(s => s.picked), pickBody = useAppStore(s => (picked ? shapeById(picked.shapeId, s.shapes) ?? null : null)), pickIt = pickBody && picked && !item ? bodyItemsOf(pickBody).find(p => p.id === picked.id) ?? null : null;
   const lastPtr = useRef<{ clientX: number; clientY: number } | null>(null);
 
   // (1) DOLAP DEĞİŞİNCE: hacme yerleşmiş parçaların yuvası yeniden bulunur (motor durunca; panelsiz gövdede ölçü değişince).
@@ -786,8 +869,9 @@ export function ItemSceneLayer(): JSX.Element | null {
   useEffect(() => {
     if (!item) return;
     const el = gl.domElement, rc = new THREE.Raycaster(), ndc = new THREE.Vector2(), own = ownMode(item.mode);
-    const faces = item.mode === 'top' ? [] : own ? wallSnapFaces() : [];
-    let mods: ModBox[] = own && (item.mode !== 'module' || item.size[1] > 20) ? sceneModBoxes() : [];   // yere serilen (halı) hiçbir şeye yapışmaz, altından geçer
+    const faces = item.mode === 'top' || item.mode === 'ceiling' ? [] : own ? wallSnapFaces() : [], openings: OpeningFace[] = item.dress ? openingFaces() : [];
+    if (item.mode === 'ceiling' && useItems.getState().elev < 500) useItems.setState({ elev: Math.round(wallSnapFaces().reduce((m, f) => Math.max(m, f.h), 0)) || 2700 });
+    let mods: ModBox[] = item.mode === 'top' || item.mode === 'ceiling' ? sceneModBoxes('stand') : own && item.mode === 'module' && !item.free && item.size[1] > 20 ? sceneModBoxes() : [];   // mobilya ve halı hiçbir dolaba yapışmaz
     let target: Target | null = null, lastEv = lastPtr.current, raf = 0, down: { x: number; y: number } | null = null, eatClick = false, alive = true, cav = 0, cavKey = '';
     let ghostSize: Vec3 | null = null;
     const status = () => {
@@ -795,12 +879,12 @@ export function ItemSceneLayer(): JSX.Element | null {
       const idle: Record<ItemMode, string> = {
         volume: 'Move over a cabinet — it goes into the space under the pointer', bar: 'Move over a cabinet — it goes between the two sides', drawer: 'Click a drawer — it goes inside the drawer box',
         face: s.side === 'pick' ? 'Click the panel face it sits on' : s.side === 'under' ? 'Move over a cabinet — it goes under it' : `Move over a cabinet — ${FACE_SIDE_LABEL[s.side].toLowerCase()}`,
-        module: 'Click on the floor · near a wall or a cabinet it snaps', top: 'Move over a cabinet — it stands on top, or on an open shelf', wall: `Click on a wall · ${fmt(s.elev)} mm above the floor`,
+        module: 'Click on the floor · near a wall or a cabinet it snaps', top: 'Move over a cabinet — it stands on top, or on an open shelf', wall: item.dress ? 'Move over a window — it takes the size of the window' : `Click on a wall · ${fmt(s.elev)} mm above the floor`, ceiling: 'Move over the floor or a table — it hangs from the ceiling above that point',
       };
       const st: SceneToolStatus = {
         label: `Place · ${item.name}`, type: null, note: sizeTxt(ghostSize ?? item.size),
-        text: p.busy ? 'Placing…' : !target ? idle[item.mode] : target.kind === 'own' ? (target.clash ? 'It overlaps something here' : target.text) : target.bad ?? target.text,
-        keys: [{ k: 'Click', t: 'place' }, { k: 'Shift', t: 'place more' }, { k: 'R', t: 'turn' }, ...(item.mode === 'volume' || item.mode === 'bar' ? [{ k: 'Tab', t: 'next space' }] : []), { k: 'Esc', t: 'cancel' }],
+        text: p.busy ? 'Placing…' : p.pend ? 'Click a number to change it · then Place' : !target ? idle[item.mode] : target.kind === 'own' ? (target.clash ? 'It overlaps something here' : target.text) : target.bad ?? target.text,
+        keys: p.pend ? [{ k: 'Enter', t: 'place' }, { k: 'R', t: 'turn' }, { k: 'Esc', t: 'pick again' }] : [{ k: 'Click', t: item.mode === 'face' ? 'put it here' : 'place' }, { k: 'Shift', t: 'place more' }, { k: 'R', t: 'turn' }, ...(item.mode === 'volume' || item.mode === 'bar' ? [{ k: 'Tab', t: 'next space' }] : []), { k: 'Esc', t: 'cancel' }],
       };
       useAppStore.getState().setSceneExStatus(st);
     };
@@ -817,11 +901,18 @@ export function ItemSceneLayer(): JSX.Element | null {
         if (fits[i].grow ? room - 2 * fits[i].gap < 1 : sol.inner[i] > room + 0.5) bad = 'It does not fit into this space';
       }
       target = { kind: 'host', shapeId: body.id, host, fit, text, bad };
-      show({ def: item, size: sol.size, m: M.clone().multiply(sol.m), tone: bad ? 'bad' : 'snap', frame: { m: M, box: slot.box } });
+      show({ def: item, size: sol.size, m: M.clone().multiply(sol.m), tone: bad ? 'bad' : 'snap', frame: { m: M, box: flatSlot(slot) }, ...(host.kind === 'slot' && host.side ? { dims: { body, def: item, slot, fit: fits, spin: s.spin } } : {}) });
     };
-    const solve = () => {
-      if (!lastEv || !alive) return;
-      const s = useItems.getState(), p = s.placing; if (!p || p.busy) return;
+    /** Onay bekleyen parça: silüeti ve ölçüleri yerinde durur, imleci izlemez. */
+    const showPend = (d: ItemPend) => {
+      const body = shapeById(d.shapeId); if (!body) { cancelItemPlacing(); return; }
+      const def = { ...item, size: d.size }, slot = { box: d.host.box, f: d.host.f }, sol = solveInSlot(def, slot, d.fit, d.spin), M = getShapeMatrix(body);
+      show({ def, size: sol.size, m: M.clone().multiply(sol.m), tone: 'snap', frame: { m: M, box: flatSlot(slot) }, dims: { body, def, slot, fit: d.fit, spin: d.spin } });
+    };
+    const solve = (again = false) => {
+      const s = useItems.getState(), p = s.placing; if (!p || p.busy || !alive) return;
+      if (p.pend && !again) { showPend(p.pend); status(); return; }
+      if (!lastEv) return;
       const r = el.getBoundingClientRect();
       ndc.set(((lastEv.clientX - r.left) / r.width) * 2 - 1, -((lastEv.clientY - r.top) / r.height) * 2 + 1);
       rc.setFromCamera(ndc, live.current.camera);
@@ -829,18 +920,43 @@ export function ItemSceneLayer(): JSX.Element | null {
       const none = () => { target = null; show(null); };
       if (item.mode === 'module' || item.mode === 'wall') {
         const wall = item.mode === 'wall';
+        // PERDE: imlecin altındaki pencere (kapı) → ölçüsü ondan; yere inen perde yanlardan ve üstten taşar.
+        let win: { o: OpeningFace; t: number } | null = null;
+        for (const o of openings) {
+          const den = rd[0] * o.n[0] + rd[2] * o.n[1]; if (den > -1e-6) continue;
+          const t = ((o.c[0] - ro[0]) * o.n[0] + (o.c[1] - ro[2]) * o.n[1]) / den, along = (ro[0] + rd[0] * t - o.c[0]) * o.n[1] - (ro[2] + rd[2] * t - o.c[1]) * o.n[0], y = ro[1] + rd[1] * t;
+          if (t > 0 && (!win || t < win.t) && Math.abs(along) < o.w / 2 + 120 && y > o.sill - 250 && y < o.sill + o.h + 300) win = { o, t };
+        }
+        if (win && item.dress) {
+          const { o } = win, d = item.dress, D = item.size[2], y0 = d.floor ? 10 : Math.max(0, o.sill - 20), y1 = Math.min(o.sill + o.h + d.top, o.wallH - 5), size: Vec3 = [Math.round(o.w + 2 * d.x), Math.round(y1 - y0), D], a = Math.atan2(o.n[0], o.n[1]), [rx, rz] = rotXZ(a, size[0] / 2, D / 2);
+          const pos: Vec3 = [o.c[0] + o.n[0] * D / 2 - rx, y0, o.c[1] + o.n[1] * D / 2 - rz];
+          target = { kind: 'own', o: pos, a, wall: null, clash: false, size, text: `On this ${o.kind} · ${size[0]} × ${size[1]} mm · click to place it` };
+          show({ def: item, size, tone: 'snap', m: new THREE.Matrix4().makeRotationY(a).setPosition(...pos).multiply(new THREE.Matrix4().makeTranslation(size[0] / 2, size[1] / 2, D / 2)) });
+          status(); return;
+        }
         const pose = solvePose({ box: [0, 0, 0, ...item.size], placement: wall ? 'wall' : 'base', wallBase: s.elev, alpha: s.alpha, faces, mods: wall ? [] : mods, stuck: target?.kind === 'own' ? target.wall : null, ro, rd });
         if (!pose) { status(); return; }
         target = { kind: 'own', o: pose.o, a: pose.a, wall: pose.wall, clash: pose.clash,
           text: wall ? (pose.wall ? `On the wall · ${fmt(s.elev)} mm above the floor — slide along it` : 'No wall here — it will hang free') : pose.wall && pose.mod ? 'On the wall, next to a cabinet' : pose.wall ? 'Snapped to the wall' : pose.mod ? 'Snapped to the side of a cabinet' : 'On the floor · click to place it' };
         show({ def: item, size: item.size, tone: pose.clash ? 'bad' : pose.wall || pose.mod ? 'snap' : 'free',
           m: new THREE.Matrix4().makeRotationY(pose.a).setPosition(pose.o[0], pose.o[1], pose.o[2]).multiply(new THREE.Matrix4().makeTranslation(item.size[0] / 2, item.size[1] / 2, item.size[2] / 2)) });
+      } else if (item.mode === 'ceiling') {
+        const pose = solveCeilingPose(ro, rd, mods, item.size, s.alpha, s.elev);
+        if (!pose) none();
+        else {
+          target = { kind: 'own', o: pose.o, a: pose.a, wall: null, clash: false, text: pose.mod ? 'Centred above this one · click to place it' : 'On the ceiling · click to place it' };
+          const [cx, cz] = rotXZ(pose.a, item.size[0] / 2, item.size[2] / 2), px = pose.o[0] + cx, pz = pose.o[2] + cz;
+          show({ def: item, size: item.size, tone: pose.mod ? 'snap' : 'free', m: new THREE.Matrix4().makeRotationY(pose.a).setPosition(...pose.o).multiply(new THREE.Matrix4().makeTranslation(item.size[0] / 2, item.size[1] / 2, item.size[2] / 2)), frame: { m: new THREE.Matrix4(), box: { min: [px, 0, pz], max: [px, s.elev, pz] } } });
+        }
       } else if (item.mode === 'top') {
-        const pose = solveTopPose(ro, rd, mods, item.size, s.alpha), shelf = pose?.direct ? null : pickShelfAt(ro, rd, st), body = shelf ? shapeById(shelf.shapeId, st.shapes) : null;
+        let pose = solveTopPose(ro, rd, mods, item.size, s.alpha);
+        // Masa · sehpa · koltuk: kutusunun değil, imlecin değdiği gerçek yüzeyin üstü.
+        if (pose && isItemBody(shapeById(pose.mod, st.shapes))) { const q = standOnItem(pose.mod, ro, rd) ?? standOnItem(pose.mod, [pose.o[0] + rotXZ(pose.a, item.size[0] / 2, item.size[2] / 2)[0], 6000, pose.o[2] + rotXZ(pose.a, item.size[0] / 2, item.size[2] / 2)[1]], [0, -1, 0]); if (q) { const [cx, cz] = rotXZ(pose.a, item.size[0] / 2, item.size[2] / 2); pose = { ...pose, direct: true, o: [q[0] - cx, q[1], q[2] - cz] }; } }
+        const shelf = pose?.direct ? null : pickShelfAt(ro, rd, st), body = shelf ? shapeById(shelf.shapeId, st.shapes) : null;
         if (shelf && body && (!pose || pose.mod === shelf.shapeId)) { const host = cavityHost(body, shelf.box); hosted(body, host, 'On the shelf · click to place it', fitAtPoint({ ...item, fit: SHELF_FITS }, host, s.spin, shelf.at)); }
         else if (!pose) none();
         else {
-          target = { kind: 'own', o: pose.o, a: pose.a, wall: null, clash: false, text: 'On top of the cabinet · click to place it' };
+          target = { kind: 'own', o: pose.o, a: pose.a, wall: null, clash: false, text: 'It stands here · click to place it' };
           show({ def: item, size: item.size, tone: 'snap', m: new THREE.Matrix4().makeRotationY(pose.a).setPosition(pose.o[0], pose.o[1], pose.o[2]).multiply(new THREE.Matrix4().makeTranslation(item.size[0] / 2, item.size[1] / 2, item.size[2] / 2)) });
         }
       } else if (item.mode === 'drawer') {
@@ -849,7 +965,7 @@ export function ItemSceneLayer(): JSX.Element | null {
         else if (!hit.ok) { target = { kind: 'host', shapeId: body.id, host: { kind: 'drawer', groupId: hit.groupId, leafId: hit.leafId }, text: '', bad: 'This drawer has no box yet — fit the drawer first' }; show(null); }
         else hosted(body, { kind: 'drawer', groupId: hit.groupId, leafId: hit.leafId }, `Inside drawer ${hit.label}`);
       } else if (item.mode === 'face' && s.side === 'pick') {
-        const hit = pickPanelFaceAt(ro, rd, st), body = hit ? shapeById(hit.shapeId, st.shapes) : null;
+        const hit = pickPanelFaceAt(ro, rd, item.fit[0].grow, st), body = hit ? shapeById(hit.shapeId, st.shapes) : null;
         if (!hit || !body) none(); else hosted(body, hit.host, `On the ${hit.label}`, fitAtPoint(item, hit.host, s.spin, hit.at));
       } else if (item.mode === 'face' && s.side === 'under') {
         let best: { body: Shape; t: number; at: Vec3 | null } | null = null;
@@ -880,19 +996,26 @@ export function ItemSceneLayer(): JSX.Element | null {
       if (e.target !== el) return;
       lastEv = lastPtr.current = { clientX: e.clientX, clientY: e.clientY };
       if (raf) return;
+      if (useItems.getState().placing?.pend) return;
       raf = requestAnimationFrame(() => { raf = 0; solve(); });
     };
     const commit = async (more: boolean) => {
       const s = useItems.getState(), p = s.placing, at = target;
       if (!p || p.busy || !at || (at.kind === 'host' && at.bad)) return;
+      // Yüzey parçası (LED · spot · ocak) hemen kurulmaz: ölçüleri ayarlanıp onaylanır. Onay beklerken aynı yüze yeniden tık = oraya taşı.
+      if (item.mode === 'face' && at.kind === 'host' && at.host.kind === 'slot') {
+        const was = p.pend, same = !!was && was.shapeId === at.shapeId && JSON.stringify(was.host.box) === JSON.stringify(at.host.box), fit = (at.fit ?? item.fit).map(f => ({ ...f })) as ItemFits;
+        setItemPend({ shapeId: at.shapeId, host: at.host, fit: same && was.fit[0].grow ? [was.fit[0], fit[1], fit[2]] : fit, size: was?.size ?? item.size, spin: s.spin });
+        useAppStore.getState().selectShape(null); return;
+      }
       useItems.setState({ placing: { ...p, busy: true } }); status();
       try {
         let made: { shapeId: string; id: string } | null = null, bodyId: string | null = null;
-        if (at.kind === 'own') { bodyId = await placeOwnItem({ ...item, elev: s.elev }, { o: at.o, a: at.a }); if (!bodyId) throw new Error('it could not be built.'); }
+        if (at.kind === 'own') { bodyId = await placeOwnItem({ ...item, elev: item.mode === 'ceiling' ? item.elev : s.elev, ...(at.size ? { size: at.size } : {}) }, { o: at.o, a: at.a }); if (!bodyId) throw new Error('it could not be built.'); }
         else { const id = placeHostedItem(at.shapeId, item, at.host, at.fit, s.spin); if (!id) throw new Error('the cabinet is gone.'); made = { shapeId: at.shapeId, id }; }
         if (!alive) return;
         if (more) {
-          if (bodyId && item.mode === 'module' && item.size[1] > 20) mods = [...mods, { id: bodyId, o: (at as Extract<Target, { kind: 'own' }>).o, a: (at as Extract<Target, { kind: 'own' }>).a, box: [0, 0, 0, ...item.size] }];
+          if (bodyId && item.mode === 'module' && !item.free && item.size[1] > 20) mods = [...mods, { id: bodyId, o: (at as Extract<Target, { kind: 'own' }>).o, a: (at as Extract<Target, { kind: 'own' }>).a, box: [0, 0, 0, ...item.size] }];
           const cur = useItems.getState().placing;
           if (cur) useItems.setState({ placing: { ...cur, busy: false } });
           status(); solve();
@@ -907,7 +1030,7 @@ export function ItemSceneLayer(): JSX.Element | null {
       const d = down; down = null;
       if (!d || e.button !== 0 || Math.hypot(e.clientX - d.x, e.clientY - d.y) > 5) return;   // sürükleme = görünümü döndürme
       eatClick = true; setTimeout(() => { eatClick = false; }, 400);
-      lastEv = lastPtr.current = { clientX: e.clientX, clientY: e.clientY }; solve();
+      lastEv = lastPtr.current = { clientX: e.clientX, clientY: e.clientY }; solve(true);
       void commit(e.shiftKey);
     };
     const click = (e: MouseEvent) => { if (eatClick && e.target === el) { eatClick = false; e.stopPropagation(); e.preventDefault(); } };
@@ -915,14 +1038,17 @@ export function ItemSceneLayer(): JSX.Element | null {
     const key = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement | null;
       if (t && (t.tagName === 'INPUT' || t.tagName === 'SELECT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
-      if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); cancelItemPlacing(); }
+      const wait = useItems.getState().placing?.pend;
+      if (e.key === 'Enter' && wait) { e.preventDefault(); e.stopImmediatePropagation(); confirmItemPend(e.shiftKey); }
+      else if (wait && (e.key === 'r' || e.key === 'R') && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); e.stopImmediatePropagation(); setItemPend({ ...wait, spin: (wait.spin + 1) % 4 }); }
+      else if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); if (wait) setItemPend(null); else cancelItemPlacing(); }
       else if ((e.key === 'r' || e.key === 'R') && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); e.stopImmediatePropagation(); rotateItemPlacing(); }
       else if (e.key === 'Tab') { e.preventDefault(); e.stopImmediatePropagation(); cav++; solve(); }
     };
     const L: Array<[string, EventListener]> = [['pointermove', move as EventListener], ['pointerdown', pdown as EventListener], ['pointerup', pup as EventListener],
       ['click', click as EventListener], ['dblclick', dbl as EventListener], ['keydown', key as EventListener]];
     for (const [n, f] of L) window.addEventListener(n, f, true);
-    const unsub = useItems.subscribe((s, o) => { if (s.alpha !== o.alpha || s.spin !== o.spin || s.side !== o.side || s.elev !== o.elev) { solve(); status(); } });
+    const unsub = useItems.subscribe((s, o) => { if (s.alpha !== o.alpha || s.spin !== o.spin || s.side !== o.side || s.elev !== o.elev || s.placing?.pend !== o.placing?.pend) { solve(); status(); } });
     el.style.cursor = 'crosshair';
     status(); solve();
     return () => {
@@ -938,10 +1064,20 @@ export function ItemSceneLayer(): JSX.Element | null {
   const [tick, setTick] = useState(0);   // model yerleştirirken inerse silüet gelince çizilir
   useEffect(() => (item ? onAccessoryGeometry(() => { setTick(t => t + 1); invalidate(); }) : undefined), [item, invalidate]);
   const parts = useMemo(() => (ghost ? itemParts(ghost.def, ghost.size) : null), [ghost?.def, ghost?.size.join(','), tick]);   // eslint-disable-line react-hooks/exhaustive-deps
+  if (!ghost && pickBody && pickIt && pickIt.host.kind === 'slot' && pickIt.host.side) {
+    const host = pickIt.host, fit = pickIt.fit ?? pickIt.def.fit;
+    return <FaceDims body={pickBody} def={pickIt.def} slot={{ box: host.box, f: host.f }} fit={fit} spin={pickIt.spin ?? 0}
+      onSet={(i, k, v) => { const r = setFitSpan(pickIt.def, { box: host.box, f: host.f }, fit, pickIt.spin ?? 0, i, k, v); patchPlaced(pickBody.id, pickIt.id, p => ({ ...p, fit: r.fit, def: { ...p.def, size: r.size } })); }} />;
+  }
   if (!ghost) return null;
+  const okAt = pend ? new THREE.Vector3().setFromMatrixPosition(ghost.m) : null;
   const half = ghost.size.map(v => v / 2) as Vec3, tone = TONE[ghost.tone];
   return (
     <group name="item-ghost">
+      {ghost.dims && <FaceDims {...ghost.dims} onSet={pend ? (i, k, v) => { const d = ghost.dims!, r = setFitSpan(d.def, d.slot, d.fit, d.spin, i, k, v); setItemPend({ ...pend, ...r }); } : undefined} />}
+      {okAt && <Html position={okAt} center zIndexRange={[60, 50]} style={{ pointerEvents: 'none', transform: 'translate3d(-50%,calc(-50% + 46px),0)' }}>
+        <div className="it-ok" onPointerDown={e => e.stopPropagation()}><button type="button" className="pri" onClick={() => confirmItemPend()} data-item-ok=""><Check size={14} strokeWidth={2.8} />Place</button><button type="button" onClick={() => setItemPend(null)} aria-label="Pick again"><X size={14} strokeWidth={2.4} /></button></div>
+      </Html>}
       {ghost.frame && <group matrix={ghost.frame.m} matrixAutoUpdate={false}><BoxWire box={ghost.frame.box} color={tone.line} opacity={0.55} /></group>}
       <group matrix={ghost.m} matrixAutoUpdate={false}>
         {parts?.map(p => (
