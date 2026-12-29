@@ -26,6 +26,7 @@ import { backGrooveCuttersFor, backTiltedGroovesFor, backNailStampFor, backStack
 import { isPlinthVf, plinthBoxOf, plinthHoleCuttersFor, plinthLegBoxes, plinthSetsOf } from './PlinthService';
 import { drawerHoleCuttersFor, drawerThinCuttersFor, syncDrawerUnits } from './DrawerService';
 import { handleHoleCuttersFor, hingeHoleCuttersFor, liftHoleCuttersFor } from './HingeService';
+import { itemCutSig, itemHoleCuttersFor, itemSolidCutsFor } from './ItemService';
 import { hangerBoxCuttersFor, hangerBoxSig, hangerHoleCuttersFor } from './HangerService';
 import { type HoleCutter, holeCutterBox, panelHoleRecord } from './AccessoryService';
 import { type ConnSolidCut, type ConnUnitCut, connectorCutSig, connectorCutsFor, holeSpec, panelNameOf, unitSpec } from './ConnectorService';
@@ -2964,21 +2965,23 @@ async function rebuildOnce(parentShapeId: string, opts?: RebuildOpts): Promise<v
         _connSig.set(panel.id, conn.holes.length || conn.solids.length ? `${conn.holes.map(h => h.key).join(';')}~${conn.solids.map(c => c.key).join(';')}` : '');
         const tilted = isRotated && !doorOnly ? backTiltedGroovesFor(panel) : [];   // açılı panelin arkalık kanalı eğimi izler
         // Aksesuar delikleri: ayak modelleri + çekmece raylarının gövde delikleri + menteşe tabanı delikleri (aynı yol: tek boolean, kesilmemiş ağ korunur).
-        const plinthHoles = doorOnly ? doorHoles : [...plinthHoleCuttersFor(panel), ...drawerHoleCuttersFor(panel), ...hingeHoleCuttersFor(panel), ...liftHoleCuttersFor(panel), ...hangerHoleCuttersFor(panel)], holes = [...plinthHoles, ...conn.holes];
-        const boxSig = doorOnly ? '' : hangerBoxSig(panel);   // askı kertiği: delik gibi izlenir (değişince yalnız arkalık yeniden kesilir)
+        // + sahne aksesuarlarının (ItemService: askı borusu, LED, spot …) delikleri; cepleri `itemSolids` (bağlayıcı katıları gibi kesilir).
+        const plinthHoles = doorOnly ? doorHoles : [...plinthHoleCuttersFor(panel), ...drawerHoleCuttersFor(panel), ...hingeHoleCuttersFor(panel), ...liftHoleCuttersFor(panel), ...hangerHoleCuttersFor(panel), ...itemHoleCuttersFor(panel)], holes = [...plinthHoles, ...conn.holes];
+        const itemSolids = doorOnly ? [] : itemSolidCutsFor(panel);
+        const boxSig = doorOnly ? '' : hangerBoxSig(panel) + itemCutSig(panel);   // askı kertiği · aksesuar cebi: delik gibi izlenir (değişince yalnız o panel yeniden kesilir)
         if (!plinthHoles.length) _accSig.set(panel.id, { sig: boxSig, pb: null });
-        if (boxes.length || holes.length || conn.solids.length || tilted.length) {
+        if (boxes.length || holes.length || conn.solids.length || tilted.length || itemSolids.length) {
           // Kesici seçimi ve delik kayıtları ÇİZİM ÖNCESİ levhanın kutusuna göre (çizim önce uygulansa da aynı kesiciler, aynı kayıtlar).
           const base = bareGeo ?? (meshed && meshed.shape === rp ? meshed.geometry : meshOf(rp));
           const pb = localBboxOf(base);
           _accSig.set(panel.id, { sig: accSigOf(plinthHoles, pb) + boxSig, pb });
           const liveBoxes = pb ? boxes.filter(c => boxTouches(c, pb)) : [];
           const liveHoles = pb ? holes.filter(c => boxTouches(holeCutterBox(c), pb)) : [];
-          const liveSolids = pb ? [...tilted, ...conn.solids].filter(c => boxTouches(c.box, pb)) : [];
+          const liveSolids = pb ? [...tilted, ...itemSolids, ...conn.solids].filter(c => boxTouches(c.box, pb)) : [];
           // Kesim ARAÇLARI: bağlayıcı noktaları birim araç olarak (araç–araç kesişimi önceden çözülmüş), kalanlar tek tek.
           const tool = pb ? {
             holes: [...plinthHoles, ...conn.loose.holes].filter(c => boxTouches(holeCutterBox(c), pb)),
-            solids: [...tilted, ...conn.loose.solids].filter(c => boxTouches(c.box, pb)), units: conn.units.filter(u => boxTouches(u.box, pb)),
+            solids: [...tilted, ...itemSolids, ...conn.loose.solids].filter(c => boxTouches(c.box, pb)), units: conn.units.filter(u => boxTouches(u.box, pb)),
           } : { holes: [], solids: [], units: [] };
           if (pb && (liveBoxes.length || liveHoles.length || liveSolids.length)) {
             const pbox = { min: [pb.min.x, pb.min.y, pb.min.z] as Vec3, max: [pb.max.x, pb.max.y, pb.max.z] as Vec3 };
@@ -3246,8 +3249,8 @@ function meshOf(rp: OccShape): THREE.BufferGeometry {
 const _accSig = new Map<string, { sig: string; pb: THREE.Box3 | null }>();
 const accSigOf = (holes: HoleCutter[], pb: THREE.Box3 | null): string => (pb ? holes.filter(c => boxTouches(holeCutterBox(c), pb)).map(c => c.key).sort().join(';') : '');
 function accHolesNow(p: Shape, st = useAppStore.getState()): { sig: string; pb: THREE.Box3 | null; stale: boolean } {
-  const door = isDoorPanel(p), holes = door ? [...drawerHoleCuttersFor(p, st), ...hingeHoleCuttersFor(p, st), ...liftHoleCuttersFor(p, st), ...handleHoleCuttersFor(p, st)] : [...plinthHoleCuttersFor(p, st), ...drawerHoleCuttersFor(p, st), ...hingeHoleCuttersFor(p, st), ...liftHoleCuttersFor(p, st), ...hangerHoleCuttersFor(p, st)];
-  const e = _accSig.get(p.id), boxSig = door ? '' : hangerBoxSig(p, st);
+  const door = isDoorPanel(p), holes = door ? [...drawerHoleCuttersFor(p, st), ...hingeHoleCuttersFor(p, st), ...liftHoleCuttersFor(p, st), ...handleHoleCuttersFor(p, st)] : [...plinthHoleCuttersFor(p, st), ...drawerHoleCuttersFor(p, st), ...hingeHoleCuttersFor(p, st), ...liftHoleCuttersFor(p, st), ...hangerHoleCuttersFor(p, st), ...itemHoleCuttersFor(p, st)];
+  const e = _accSig.get(p.id), boxSig = door ? '' : hangerBoxSig(p, st) + itemCutSig(p, st);
   if (!e && !holes.length && !boxSig) return { sig: '', pb: null, stale: false };
   const pb = e?.pb ?? (p.geometry ? localBboxOf(p.geometry) : null), sig = accSigOf(holes, pb) + boxSig;
   return { sig, pb, stale: sig !== (e?.sig ?? '') };

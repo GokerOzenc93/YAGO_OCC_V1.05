@@ -1343,6 +1343,8 @@ export interface DraftState {
   hdlOpen: boolean;
   /** Sol yuvadaki Door forms (kapak formu kataloğu / atölyesi) paneli açık mı — aynı yuva: biri açılınca öteki kapanır. */
   frmOpen: boolean;
+  /** Sol yuvadaki Accessories (sahne aksesuarları kataloğu) paneli açık mı — aynı yuva: biri açılınca öteki kapanır. */
+  accOpen: boolean;
   /** Katalogdan modül yerleştiriliyor (silüet imleçte) — CatalogService yazar; diğer sahne araçları bu sırada devreye girmez. */
   catPlacing: boolean;
   /** Yuvada en son açılan panel (kapanırken kayan gövde onunki). */
@@ -1395,7 +1397,7 @@ export const useDraft = create<DraftState>(() => ({
     ortho: false, polar: true, polarStep: 45, osnap: true, dyn: true,
     snaps: { endpoint: true, midpoint: true, center: true, quadrant: true, intersection: true, perpendicular: true, tangent: false, nearest: false },
   },
-  lastCmd: null, recent: {}, typed: '', panelOpen: false, spaceOpen: false, matOpen: false, catOpen: false, hdlOpen: false, frmOpen: false, catPlacing: false, dockLast: 'sketch',
+  lastCmd: null, recent: {}, typed: '', panelOpen: false, spaceOpen: false, matOpen: false, catOpen: false, hdlOpen: false, frmOpen: false, accOpen: false, catPlacing: false, dockLast: 'sketch',
   planeCandidate: null, isolate: null, session: null, bodyPreview: null,
   apply: { op: 'cut', through: true, depth: 8 },
   psel: [], pseg: null, dimErr: null, dimTilt: false, dimCross: false, face: null, phover: null,
@@ -1423,12 +1425,13 @@ export const setPlaneConfirm = (f: (() => void) | null) => { planeConfirm = f; }
 let planeNeeded: ((draw: boolean) => void) | null = null;
 export const setPlaneNeeded = (f: ((draw: boolean) => void) | null) => { planeNeeded = f; };
 export const setTyped = (t: string) => { if (get().typed !== t) set({ typed: t }); };
-export const setPanelOpen = (b: boolean) => set(b ? { panelOpen: true, spaceOpen: false, matOpen: false, catOpen: false, hdlOpen: false, frmOpen: false, dockLast: 'sketch' } : { panelOpen: false });
-export const setSpaceOpen = (b: boolean) => set(b ? { spaceOpen: true, panelOpen: false, matOpen: false, catOpen: false, hdlOpen: false, frmOpen: false, dockLast: 'space' } : { spaceOpen: false });
-export const setMatOpen = (b: boolean) => set(b ? { matOpen: true, panelOpen: false, spaceOpen: false, catOpen: false, hdlOpen: false, frmOpen: false } : { matOpen: false });
-export const setCatOpen = (b: boolean) => set(b ? { catOpen: true, panelOpen: false, spaceOpen: false, matOpen: false, hdlOpen: false, frmOpen: false } : { catOpen: false });
-export const setHdlOpen = (b: boolean) => set(b ? { hdlOpen: true, panelOpen: false, spaceOpen: false, matOpen: false, catOpen: false, frmOpen: false } : { hdlOpen: false });
-export const setFrmOpen = (b: boolean) => set(b ? { frmOpen: true, panelOpen: false, spaceOpen: false, matOpen: false, catOpen: false, hdlOpen: false } : { frmOpen: false });
+export const setPanelOpen = (b: boolean) => set(b ? { panelOpen: true, spaceOpen: false, matOpen: false, catOpen: false, hdlOpen: false, frmOpen: false, accOpen: false, dockLast: 'sketch' } : { panelOpen: false });
+export const setSpaceOpen = (b: boolean) => set(b ? { spaceOpen: true, panelOpen: false, matOpen: false, catOpen: false, hdlOpen: false, frmOpen: false, accOpen: false, dockLast: 'space' } : { spaceOpen: false });
+export const setMatOpen = (b: boolean) => set(b ? { matOpen: true, panelOpen: false, spaceOpen: false, catOpen: false, hdlOpen: false, frmOpen: false, accOpen: false } : { matOpen: false });
+export const setCatOpen = (b: boolean) => set(b ? { catOpen: true, panelOpen: false, spaceOpen: false, matOpen: false, hdlOpen: false, frmOpen: false, accOpen: false } : { catOpen: false });
+export const setHdlOpen = (b: boolean) => set(b ? { hdlOpen: true, panelOpen: false, spaceOpen: false, matOpen: false, catOpen: false, frmOpen: false, accOpen: false } : { hdlOpen: false });
+export const setFrmOpen = (b: boolean) => set(b ? { frmOpen: true, panelOpen: false, spaceOpen: false, matOpen: false, catOpen: false, hdlOpen: false, accOpen: false } : { frmOpen: false });
+export const setAccOpen = (b: boolean) => set(b ? { accOpen: true, panelOpen: false, spaceOpen: false, matOpen: false, catOpen: false, hdlOpen: false, frmOpen: false } : { accOpen: false });
 /** Çerçeveli düzlemin yüz ölçüsü / değişkenleri değişti (atölyede temsili panel büyüdü, parametre değişti). */
 export const setPlaneFrame = (planeId: string, frame: NonNullable<DraftPlane['frame']>) => set(s => ({ planes: s.planes.map(p => (p.id === planeId ? { ...p, frame } : p)) }));
 export const setPlaneCandidate = (c: DraftState['planeCandidate']) => set({ planeCandidate: c });

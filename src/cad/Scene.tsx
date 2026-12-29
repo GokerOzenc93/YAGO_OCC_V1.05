@@ -58,10 +58,11 @@ import { DimLayer, DraftLayer, setSketchAround, sketchScene } from './DraftView'
 import { SpaceLayer } from './Space';
 import { FORM_LINE, useForms, usePanelFormGeometry } from './DoorForms';
 import { RenderLayer, RenderBadge } from './RenderMode';
-import { setCatOpen, setSpaceOpen, useDraft } from './Draft';
+import { setAccOpen, setCatOpen, setSpaceOpen, useDraft } from './Draft';
 import { OWN_OBC, ensurePanelUV, matMaps, matTexture, panelRtMat, reliefOf, setRawEdge, useMatChain, useMats, usePanelChain, usePanelLayer } from './MaterialService';
 import { MaterialPaintLayer } from './Materials';
 import { HandlePaintLayer } from './Hinges';
+import { bodyItemsOf, isItemBody, itemParts, solveItem, useItems } from './ItemService';
 import { CatalogSceneLayer } from './Catalog';
 import { frontYaw } from './CatalogService';
 
@@ -2279,7 +2280,9 @@ export const ShapeWithTransform: React.FC<{ shape: any; isSelected: boolean; orb
   // Çekmece kasasının örnek küpü: hacmin çerçeve çizgileri çizilmez (kasa parçalarıyla görünür).
   // Çerçeve OTOMATİK (Goker, 22 Ara 2026: "bir panel varsa referans kübün outline çizgileri otomatik iptal olsun … açılırsa özellikle açık tutalım kapatana
   // kadar"): gövdenin paneli olunca küpün çizgileri kalkar; araç çubuğundaki düğme açıksa (showOutlines) hep çizilir.
-  const outlinesVisible = !unitHost && S.drawerEdit?.shapeId !== shape.id && (S.showOutlines || !hasPanels || S.raycastMode || !!S.volumePickMode || S.doorPickMode || S.backPickMode || S.plinthPickMode || isoBody);
+  // Aksesuarın KENDİ gövdesi (bulaşık makinesi, tablo …): kutusu yalnız seçim içindir — çerçevesi çizilmez (araç çubuğundaki düğme açıksa çizilir).
+  const itemBody = isItemBody(shape);
+  const outlinesVisible = !unitHost && S.drawerEdit?.shapeId !== shape.id && (S.showOutlines || (!hasPanels && !itemBody) || S.raycastMode || !!S.volumePickMode || S.doorPickMode || S.backPickMode || S.plinthPickMode || isoBody);
   const outline = (color: string, width: number, depthWrite: boolean, onTop = false) => outlinesVisible && edgePoints && (
     <Line points={edgePoints} segments color={color} lineWidth={width} transparent={onTop} depthTest={!onTop} depthWrite={depthWrite && !onTop}
       renderOrder={onTop ? XRAY_EDGE.order : 1} raycast={noRaycast} />
@@ -2289,7 +2292,7 @@ export const ShapeWithTransform: React.FC<{ shape: any; isSelected: boolean; orb
   const accented = shouldShowAsReference;
   const geoUuid = shape.geometry?.uuid || '';
   const bodyEmissive = moveRefBodyHighlight ? REF_COLORS.hoverCss : '#000000';
-  const bodyOpacity = isRefIsoBody ? 0.72 : isoBody ? 0.14 : hasPanels ? (moveRefBodyHighlight ? 0.35 : 0) : (moveRefBodyHighlight ? 0.5 : 0.06);
+  const bodyOpacity = isRefIsoBody ? 0.72 : isoBody ? 0.14 : hasPanels || itemBody ? (moveRefBodyHighlight ? 0.35 : 0) : (moveRefBodyHighlight ? 0.5 : 0.06);
 
   return (
     <>
@@ -2310,7 +2313,7 @@ export const ShapeWithTransform: React.FC<{ shape: any; isSelected: boolean; orb
             if (S.panelSelectMode || hasPanels) S.setSelectedPanelRow(null);
           }
         }}
-        onDoubleClick={(e) => { e.stopPropagation(); if (!pickingPanels()) enterBodyEdit(shape.id); }}
+        onDoubleClick={(e) => { e.stopPropagation(); if (itemBody) { setAccOpen(true); return; } if (!pickingPanels()) enterBodyEdit(shape.id); }}
         onContextMenu={(e: any) => { if (isMoveRefPickActive) e.stopPropagation(); }}>
         {!isWireframe && !isXray && !shouldShowAsReference && (
           <>
@@ -2333,7 +2336,7 @@ export const ShapeWithTransform: React.FC<{ shape: any; isSelected: boolean; orb
           <>
             <mesh ref={meshRef} geometry={drawGeometry} {...raycastProps}>
               <meshStandardMaterial color={shouldShowAsReference ? '#ef4444' : '#c8c8c8'} emissive="#000000" emissiveIntensity={0} metalness={0} roughness={1.0}
-                transparent opacity={hasPanels ? 0 : shouldShowAsReference ? 0.2 : 0.06} side={THREE.DoubleSide} depthWrite={false} flatShading={false} />
+                transparent opacity={hasPanels || (itemBody && !shouldShowAsReference) ? 0 : shouldShowAsReference ? 0.2 : 0.06} side={THREE.DoubleSide} depthWrite={false} flatShading={false} />
             </mesh>
             {outline(shouldShowAsReference ? '#991b1b' : XRAY_EDGE.color, (accented ? EDGE_LINE_WIDTH + 0.5 : EDGE_LINE_WIDTH) + XRAY_EDGE.extra, false, isXray)}
           </>
@@ -2352,6 +2355,7 @@ export const ShapeWithTransform: React.FC<{ shape: any; isSelected: boolean; orb
         {!draftIso && !draftPreview && !isRefIsoBody && <DoorLifts shape={shape} />}
         {!draftIso && !draftPreview && !isRefIsoBody && <DoorHandles shape={shape} />}
         {!draftIso && !draftPreview && !isRefIsoBody && <BackHangers shape={shape} />}
+        {!draftIso && !draftPreview && !isRefIsoBody && bodyItemsOf(shape).length > 0 && <BodyItems shape={shape} />}
         {S.faceExtrudeMode && S.faceExtrudeCavityGroupId && !isRefIsoBody && <CavityEditOverlay shape={shape} />}
         {S.faceExtrudeMode && S.faceExtrudePlinthId && <PlinthEditOverlay shape={shape} />}
         {!draftIso && !draftPreview && !isRefIsoBody && <VirtualFaceOverlay shape={shape} />}
@@ -5734,6 +5738,35 @@ export const DoorHandles: React.FC<{ shape: { id: string } }> = ({ shape }) => {
             </mesh>
           );
         });
+      })}
+    </>
+  );
+};
+/** SAHNE AKSESUARLARI (gövdenin grubunda, gövde-yerel — ItemService): dolabın içine yerleşmiş parçalar (askı borusu, fırın, LED, kaşıklık …) ve
+ *  aksesuarın kendi gövdesindeki parça (bulaşık makinesi, tablo …). Model ağı ya da temsili biçim; seçili parça turuncu çerçeveli. Tıklanmaz —
+ *  seçim Items.ItemSceneLayer'da hesapla yapılır (kapak kapalıyken dolabın seçilmesi bozulmasın). */
+const ITEM_COLOR = '#b8bcc2';
+export const BodyItems: React.FC<{ shape: Shape }> = ({ shape }) => {
+  const { accessoryLayers } = useStoreFields('accessoryLayers', 'drawerUnits', 'drawerBoxes', 'accessoryModels', 'doorGroups');   // çekmece yuvası / model kaydı bunlara bağlı
+  const picked = useItems(s => s.picked);
+  const [, setTick] = useState(0);
+  useEffect(() => onAccessoryGeometry(() => setTick(t => t + 1)), []);
+  return (
+    <>
+      {bodyItemsOf(shape).map(it => {
+        const s = solveItem(shape, it), parts = s ? itemParts(it.def, s.size) : null;
+        if (!s || !parts) return null;
+        const color = it.def.color ?? accessoryLayers.find(l => l.id === it.def.layerId)?.color ?? ITEM_COLOR, on = picked?.id === it.id && picked.shapeId === shape.id;
+        return (
+          <group key={it.id} name={`item-${it.id}`}>
+            {parts.map(p => (
+              <mesh key={p.key} geometry={p.geo} matrix={new THREE.Matrix4().multiplyMatrices(s.m, p.m)} matrixAutoUpdate={false} raycast={noRaycast} castShadow receiveShadow>
+                <meshStandardMaterial color={color} roughness={0.5} metalness={0.25} side={THREE.DoubleSide} />
+              </mesh>
+            ))}
+            {on && <Line points={boxEdgePoints(s.box.min, s.box.max)} segments color={FIT_INK} lineWidth={2.2} depthTest={false} renderOrder={XRAY_EDGE.order} raycast={noRaycast} />}
+          </group>
+        );
       })}
     </>
   );

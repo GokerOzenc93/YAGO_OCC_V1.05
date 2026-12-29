@@ -13,6 +13,7 @@ import { DraftViewport, DrawingPanel } from './DraftView';
 import { SpacePanel, SideTabs } from './Space';
 import { MaterialsPanel } from './Materials';
 import { CatalogDock, ModuleEditBar } from './Catalog';
+import { ItemSceneLayer, ItemsDock } from './Items';
 import { DeleteButton, FaceRolePick, ModuleRadialMenu, ModuleToolsLayer, PanelPickStrip, PanelPickWatch } from './ModuleTools';
 import { FormPaintLayer, FormShopChrome, FormShopLayer, FormsDock } from './DoorFormsView';
 import { setCatOpen, useDraft } from './Draft';
@@ -125,7 +126,7 @@ export default function CadApp({ job, onExit }: { job: DocJob; onExit: () => voi
         {/* `clip`: içeride ekran dışında kalan bir öğeye odaklanılınca kap sessizce kayıp düğmeleri kaçırmasın. */}
         <div className="flex-1 min-h-0 overflow-clip relative" style={{ background: '#fdfcfa' }}>
           {/* Soldaki Space / Sketch paneli ya da kenar çubuğu açıkken 3B görünüm soldan daralır (DraftView). */}
-          <DraftViewport><Scene><ModuleToolsLayer /><FaceRolePick /><PanelPickWatch /><FormShopLayer /><FormPaintLayer /></Scene></DraftViewport>
+          <DraftViewport><Scene><ModuleToolsLayer /><FaceRolePick /><PanelPickWatch /><FormShopLayer /><FormPaintLayer /><ItemSceneLayer /></Scene></DraftViewport>
           {/* Çekmece kasası atölyesi açıkken: sahnenin üstünde "neredeyim / nasıl dönerim" şeridi. */}
           <DrawerWorkshopBar />
           <Sidebar parametersContent={<ParametersPanel />} assemblyContent={<AssemblyPanel drawerStep={DrawerDoorStep} hingeStep={HingeDoorStep} hangerStep={HangerBackStep} bayStage={BayStage} notchStage={NotchStage} quickStage={QuickBodyStage} />} accessoriesContent={<AccessoriesPanel />} topBar={<ModuleEditBar />} />
@@ -134,6 +135,8 @@ export default function CadApp({ job, onExit }: { job: DocJob; onExit: () => voi
           <DrawingPanel />
           <MaterialsPanel />
           <CatalogDock />
+          {/* Sahne aksesuarları kataloğu: askı borusu, beyaz eşya, LED, tablo … (ItemService) */}
+          <ItemsDock />
           <HandlesDock Editor={HandleEditor} />
           {/* Kapak formları: katalog (sol yuva) ve atölye — atölye açıkken ana sahne atölyenindir (DoorFormsView). */}
           <FormsDock />

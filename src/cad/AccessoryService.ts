@@ -325,6 +325,9 @@ async function readAccessoryLibrary(): Promise<void> {
   // Kapak formları + bıçakları: ilk açılışta hazır beş bıçak ve dört form (DoorForms bu dosyayı içe aktarır → burada gerektiğinde yüklenir).
   const DF = await import('./DoorForms');
   await DF.loadFormLibrary(recs.find(x => x.id === DF.DOOR_FORMS_ID) as Parameters<typeof DF.loadFormLibrary>[0], recs.find(x => x.id === DF.FORM_CUTTERS_ID) as Parameters<typeof DF.loadFormLibrary>[1]);
+  // Sahne aksesuarları kataloğu (ItemService bu dosyayı içe aktarır → burada gerektiğinde yüklenir): ilk açılışta başlıklar + her moddan temsili parça.
+  const IS = await import('./ItemService');
+  await IS.loadItemLibrary(recs.find(x => x.id === IS.SCENE_ITEMS_ID) as Parameters<typeof IS.loadItemLibrary>[0], recs.find(x => x.id === IS.SCENE_ITEM_CATS_ID) as Parameters<typeof IS.loadItemLibrary>[1]);
 }
 const SEEDED_KEY = 'yago.accessories.layersSeeded';
 function seededFlag(set = false): boolean {
@@ -448,10 +451,11 @@ export function legPartDims(p: Pick<LegModelPart, 'dims' | 'scale' | 'role'>, si
   const d = (i: number, k: number) => (p.dims && p.dims[i] > 0 ? p.dims[i] : size[i] * k);
   return [d(0, old[0]), d(1, 1), d(2, old[1])];
 }
-/** Hiçbir ayak / bağlayıcı / kulp modelinde (ve `keep` içinde) kullanılmayan içe aktarılmış dosyaları siler (vazgeçilen / değiştirilen yuvalar). */
+/** Hiçbir ayak / bağlayıcı / kulp / sahne aksesuarı modelinde (ve `keep` içinde) kullanılmayan içe aktarılmış dosyaları siler (vazgeçilen / değiştirilen yuvalar). */
 export async function pruneUnusedAccessoryModels(keep: string[] = []): Promise<void> {
   const st = useAppStore.getState();
-  const used = new Set([...keep, ...st.legModels.flatMap(l => l.parts.map(p => p.modelId)), ...st.connectors.flatMap(c => c.parts.map(p => p.modelId)), ...st.handles.flatMap(h => (h.modelId ? [h.modelId] : []))]);
+  const used = new Set([...keep, ...st.legModels.flatMap(l => l.parts.map(p => p.modelId)), ...st.connectors.flatMap(c => c.parts.map(p => p.modelId)), ...st.handles.flatMap(h => (h.modelId ? [h.modelId] : [])),
+    ...(await import('./ItemService')).itemModelIds()]);   // sahne aksesuarlarının (katalog + sahnedeki parçalar) modelleri
   for (const m of st.accessoryModels) if (!used.has(m.id)) await deleteAccessoryModel(m.id);
 }
 export const newLegPreset = (name = 'Leg layout'): LegPreset =>
