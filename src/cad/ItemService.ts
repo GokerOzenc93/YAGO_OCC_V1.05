@@ -23,11 +23,13 @@
                                 (PanelEngine ← `itemHoleCuttersFor` · `itemSolidCutsFor`).
    ANKASTRE PAYI (`lip`)        fırın / mikrodalganın önü gövdesinden geniştir ve nişten dışarı taşar: yuvaya GÖVDESİ oturur (ölçü − pay), ön camı
                                 dolabın panellerinin önüne biner, kulbu dışarıda kalır. Ölçü (`size`) her zaman parçanın tamamıdır.
+   ÖLÇÜYE GÖRE KURULANLAR (`EXTRAS`, `gen:<ad>`) kaşıklık · priz · radyatör · tablo · ayna · saat · aplik …: ölçü değişince bölmesi / dilimi yeniden dizilir.
    HAZIR CİHAZLAR (`APPLIANCES`) bulaşık makinesi · buzdolabı · fırın · mikrodalga; ağları public/appliance-models.pack'ten (`ap:<ad>`), kendi malzemesiyle.
    İÇE AKTARMA: bu dosyayı motor (PanelEngine), sahne (Scene) ve sekme şeridi (Space) okur → yalnız motorun zaten okuduğu çekirdek modülleri içe
    aktarır (Draft / DraftView / Space / CatalogService DEĞER olarak alınmaz: yükleme sırası bozulur, "Cannot access before initialization").
    ═══════════════════════════════════════════════════════════════════════════════════════════════════════════════ */
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { create } from 'zustand';
 import { type CavityBox, type CavityPick, type Shape, ViewMode, childPanelsOf, requestRebuild, shapeById, useAppStore } from './store';
 import { type AxisDir, type Vec3, applyBodyParams, cloneJson, genId, getShapeMatrix, localBboxOf, rebuildBodySolid } from './Geometry';
@@ -218,7 +220,7 @@ function seedItems(): SceneItem[] {
 /** HAZIR CİHAZLAR: [ad (paketteki model), katalog adı, ölçü W·H·D (kulp dahil), kaynak?]. Bulaşık makineleri ve solo buzdolapları modül gibi, ankastre
  *  buzdolabı · fırın · mikrodalga hacmin içine yerleşir. Ölçüler Türkiye'de satılan cihazların ölçü sınıfları (tam ankastre 815 × 598 × 550, yarı
  *  ankastre 815 × 598 × 573, solo 845 × 600 × 600, fırın 595 × 594, mikrodalga 382 × 594, ankastre buzdolabı 1772'lik niş). */
-const APPLIANCE_REV = 1;
+const READY_REV = 2;
 const APPL_CATS: Array<[string, string]> = [['ic-dish', 'Dishwashers'], ['ic-fridge', 'Fridges'], ['ic-oven', 'Ovens & microwaves']];
 const ccBy = (what: string, who: string) => `“${what}” by ${who} (Sketchfab), CC BY 4.0 — adapted`;
 const APPLIANCES: Array<{ cat: string; mode: ItemMode; lip?: ItemLip; list: Array<[string, string, Vec3, string?]> }> = [
@@ -239,6 +241,40 @@ const APPLIANCES: Array<{ cat: string; mode: ItemMode; lip?: ItemLip; list: Arra
   { cat: 'ic-oven', mode: 'volume', lip: { x: 17, b: 10, t: 10, z: 15 }, list: [['micro-bosch-bfl634', 'Bosch BFL634 microwave', [594, 382, 318], ccBy('Kitchen', 'SIMPL')]] },
   { cat: 'ic-oven', mode: 'volume', lip: { x: 17, b: 10, t: 10, z: 20 }, list: [['micro-38-inox', 'Microwave 38 inox', [594, 382, 320]], ['micro-38-white', 'Microwave 38 white', [594, 382, 320]]] },
 ];
+/** ÇEKMECE İÇİ + DUVAR (sürüm 2; ağları `gen:`): [ad, katalog adı, ölçü W·H·D, yerden yükseklik (duvar) ya da yerleşim kuralı (çekmece)?]. */
+const WALL_CATS: Array<[string, string]> = [['ic-socket', 'Sockets & switches'], ['ic-heat', 'Radiators & climate'], ['ic-decor', 'Pictures, mirrors & clocks'], ['ic-wall', 'On the wall']];
+const EXTRAS = (): Array<{ cat: string; mode: ItemMode; list: Array<[string, string, Vec3, (number | ItemFits)?]> }> => [
+  { cat: 'ic-drawer', mode: 'drawer', list: [
+    ['tray-grey', 'Cutlery tray grey', [500, 48, 480]], ['tray-white', 'Cutlery tray white', [500, 48, 480]], ['tray-anth', 'Cutlery tray anthracite', [500, 48, 480]], ['tray-oak', 'Cutlery tray oak', [500, 52, 480]], ['tray-walnut', 'Cutlery tray walnut', [500, 52, 480]], ['tray-beech', 'Cutlery tray beech', [500, 52, 480]],
+    ['tray-oak-full', 'Oak tray with cutlery', [500, 52, 480]], ['tray-anth-full', 'Anthracite tray with cutlery', [500, 48, 480]],
+    ['knives', 'Knife holder', [160, 70, 460], [fitOf(false, -1, 4), fitOf(false, -1), fitOf(true, 0, 0, 2)]], ['spices', 'Spice insert', [400, 68, 480]], ['plates', 'Plate holder', [560, 120, 480]],
+    ['div-oak', 'Dividers oak', [560, 100, 480]], ['div-anth', 'Dividers anthracite', [560, 100, 480]], ['boxes', 'Storage boxes', [560, 90, 480]], ['slip-mat', 'Non-slip mat', [500, 2, 480]],
+  ] },
+  { cat: 'ic-socket', mode: 'wall', list: [
+    ['s1-white', 'Socket white', [82, 82, 12], 300], ['s2-white', 'Double socket white', [153, 82, 12], 300], ['s3-white', 'Triple socket white', [224, 82, 12], 1100], ['s4-white', 'Four sockets white', [295, 82, 12], 1100], ['su-white', 'Socket + USB white', [153, 82, 12], 1100], ['sc-white', 'Socket with lid white', [82, 82, 12], 1100],
+    ['w1-white', 'Switch white', [82, 82, 12], 1050], ['w2-white', 'Double switch white', [82, 82, 12], 1050], ['ws-white', 'Switch + socket white', [153, 82, 12], 1050], ['wm-white', 'Dimmer white', [82, 82, 12], 1050], ['tn-white', 'TV + data + socket white', [224, 82, 12], 300],
+    ['s1-anth', 'Socket anthracite', [82, 82, 12], 300], ['s2-anth', 'Double socket anthracite', [153, 82, 12], 300], ['s3-anth', 'Triple socket anthracite', [224, 82, 12], 1100], ['su-anth', 'Socket + USB anthracite', [153, 82, 12], 1100], ['w1-anth', 'Switch anthracite', [82, 82, 12], 1050], ['w2-anth', 'Double switch anthracite', [82, 82, 12], 1050],
+  ] },
+  { cat: 'ic-heat', mode: 'wall', list: [
+    ['rad-panel', 'Panel radiator 600 × 600', [658, 600, 100], 120], ['rad-panel', 'Panel radiator 600 × 1000', [1058, 600, 100], 120], ['rad-panel', 'Panel radiator 600 × 1600', [1658, 600, 100], 120], ['rad-panel', 'Panel radiator 900 × 500', [558, 900, 100], 120], ['rad-flat', 'Flat radiator 600 × 1000', [1058, 600, 100], 120], ['rad-panel-anth', 'Panel radiator anthracite', [1058, 600, 100], 120],
+    ['rad-col-white', 'Column radiator white', [920, 600, 100], 120], ['rad-col-anth', 'Column radiator anthracite', [920, 600, 100], 120], ['rad-design-anth', 'Vertical radiator anthracite', [500, 1800, 85], 150], ['rad-design-white', 'Vertical radiator white', [500, 1800, 85], 150],
+    ['towel-white', 'Towel radiator white', [500, 1200, 90], 600], ['towel-anth', 'Towel radiator anthracite', [500, 1200, 90], 600], ['towel-chrome', 'Towel radiator chrome', [500, 800, 90], 800], ['ac', 'Air conditioner', [900, 295, 215], 2150], ['boiler', 'Combi boiler', [420, 860, 310], 1350], ['thermostat', 'Room thermostat', [90, 90, 22], 1400],
+  ] },
+  { cat: 'ic-decor', mode: 'wall', list: [
+    ['pic-arches', 'Picture arches 50 × 70', [500, 700, 25], 1200], ['pic-leaf', 'Picture leaves 50 × 70', [500, 700, 25], 1200], ['pic-hills', 'Picture hills 100 × 70', [1000, 700, 25], 1200], ['pic-blocks', 'Picture blocks 60 × 60', [600, 600, 25], 1250], ['pic-ink', 'Picture ink 40 × 50', [400, 500, 25], 1300], ['pic-sea', 'Canvas sea 140 × 60', [1400, 600, 35], 1300], ['pic-hills-canvas', 'Canvas hills 120 × 80', [1200, 800, 35], 1200],
+    ['pic-three', 'Three pictures oak', [1320, 560, 25], 1250], ['pic-three-black', 'Three pictures black', [1320, 560, 25], 1250], ['mir-round', 'Round mirror brass Ø80', [800, 800, 28], 1100], ['mir-round-black', 'Round mirror black Ø60', [600, 600, 28], 1250], ['mir-rect', 'Mirror black 60 × 120', [600, 1200, 28], 700], ['mir-arch', 'Arched mirror brass', [700, 1500, 28], 350], ['mir-led', 'LED mirror 80 × 60', [800, 600, 40], 1200],
+    ['clock-white', 'Wall clock white Ø35', [350, 350, 42], 1750], ['clock-black', 'Wall clock black Ø45', [450, 450, 42], 1700], ['clock-oak', 'Wall clock oak Ø30', [300, 300, 38], 1750],
+  ] },
+  { cat: 'ic-wall', mode: 'wall', list: [
+    ['lamp-black', 'Wall lamp black', [90, 180, 120], 1700], ['lamp-white', 'Wall lamp white', [90, 180, 120], 1700], ['lamp-globe', 'Globe wall lamp brass', [150, 260, 190], 1650], ['shelf-oak', 'Floating shelf oak', [900, 40, 220], 1450], ['shelf-walnut', 'Floating shelf walnut', [900, 40, 220], 1450], ['shelf-bracket', 'Shelf with brackets', [900, 180, 240], 1350],
+    ['hooks-oak', 'Coat hooks oak', [700, 130, 90], 1600], ['hooks-walnut', 'Coat hooks walnut', [700, 130, 90], 1600], ['kitchen-rail', 'Kitchen rail with tools', [600, 330, 110], 1150], ['tv', 'TV 55"', [1230, 708, 62], 900], ['tv', 'TV 65"', [1450, 832, 62], 850], ['fuse-box', 'Fuse box', [380, 300, 90], 1600], ['intercom', 'Video intercom', [130, 200, 24], 1400],
+  ] },
+];
+/** Sürüm 2'nin kayıtları (aynı ağ birkaç ölçüyle gelebilir → kimlikte ölçü de var). */
+function extraItems(): SceneItem[] {
+  let k = 100;
+  return EXTRAS().flatMap(g => g.list.map(([m, name, size, x]) => normalizeItem({ ...newItem(g.mode, g.cat, name), id: `item-gen-${m}-${size[0]}`, modelId: `${GEN}${m}`, size, createdAt: Date.now() + k++, ...(typeof x === 'number' ? { elev: x } : x ? { fit: x } : {}) })));
+}
 function applianceItems(): SceneItem[] {
   let k = 0;
   return APPLIANCES.flatMap(g => g.list.map(([m, name, size, credit]) => normalizeItem({ ...newItem(g.mode, g.cat, name), id: `item-ap-${m}`, modelId: `ap:${m}`, size, createdAt: Date.now() + k++, ...(g.lip ? { lip: g.lip } : {}), ...(credit ? { credit } : {}) })));
@@ -247,7 +283,7 @@ const SEED_KEY = 'yago.items.seeded';
 let _saveJob: Promise<void> = Promise.resolve();
 function persist(what: 'list' | 'cats'): void {
   const s = iget();
-  _saveJob = _saveJob.then(() => libraryPut('settings', what === 'list' ? { id: SCENE_ITEMS_ID, list: s.list } : { id: SCENE_ITEM_CATS_ID, list: s.cats, pack: APPLIANCE_REV })).catch(e => console.warn('[YAGO][AKSESUAR] katalog kaydedilemedi:', e));
+  _saveJob = _saveJob.then(() => libraryPut('settings', what === 'list' ? { id: SCENE_ITEMS_ID, list: s.list } : { id: SCENE_ITEM_CATS_ID, list: s.cats, pack: READY_REV })).catch(e => console.warn('[YAGO][AKSESUAR] katalog kaydedilemedi:', e));
 }
 /** Kütüphane açılışı (AccessoryService.readAccessoryLibrary çağırır): kayıtlar bugünkü biçime; ilk açılışta başlıklar + temsili parçalar. */
 export async function loadItemLibrary(rec: { list?: SceneItem[] } | undefined, catRec: { list?: ItemCat[]; /** eklenmiş hazır cihaz sürümü */ pack?: number } | undefined): Promise<void> {
@@ -258,14 +294,20 @@ export async function loadItemLibrary(rec: { list?: SceneItem[] } | undefined, c
   if (!cats.length) cats = CAT_SEED.map(([id, name], order) => ({ id, name, order }));
   if (first) list = seedItems();
   // Hazır cihazlar bir kez eklenir (sonradan silinen geri gelmez); yerlerini aldıkları, elle değiştirilmemiş temsili kutular kalkar.
-  const more = (catRec?.pack ?? 0) < APPLIANCE_REV;
-  if (more) {
-    const old = new Set(['item-seed-oven', 'item-seed-dish', 'item-seed-fridge']);
-    list = list.filter(x => !(old.has(x.id) && !x.modelId && !x.updatedAt));
-    list = [...list, ...applianceItems().filter(a => !list.some(x => x.id === a.id))];
+  const had = catRec?.pack ?? 0, more = had < READY_REV;
+  const drop = (ids: string[]) => { list = list.filter(x => !(ids.includes(x.id) && !x.modelId && !x.updatedAt)); }, put = (l: SceneItem[]) => { list = [...list, ...l.filter(a => !list.some(x => x.id === a.id))]; };
+  if (had < 1) {
+    drop(['item-seed-oven', 'item-seed-dish', 'item-seed-fridge']); put(applianceItems());
     const low = cats.reduce((m, c) => Math.min(m, c.order), 0);
     cats = [...APPL_CATS.filter(([id]) => !cats.some(c => c.id === id)).map(([id, name], i) => ({ id, name, order: low - APPL_CATS.length + i })), ...cats];
     if (!list.some(x => x.cat === 'ic-appl')) cats = cats.filter(c => c.id !== 'ic-appl');
+  }
+  if (had < 2) {
+    drop(['item-seed-tray', 'item-seed-picture', 'item-seed-clock', 'item-seed-socket']); put(extraItems());
+    // Duvar başlıkları yan yana, listenin sonunda; çekmece başlığı silinmişse geri gelir.
+    let end = cats.reduce((m, c) => Math.max(m, c.order), 0);
+    if (!cats.some(c => c.id === 'ic-drawer')) cats = [...cats, { id: 'ic-drawer', name: 'Drawer inserts', order: ++end }];
+    for (const [id, name] of WALL_CATS) { const c = cats.find(x => x.id === id); cats = [...cats.filter(x => x.id !== id), { id, name: c?.name ?? name, order: ++end }]; }
   }
   iset({ loaded: true, cats, list, openCat: sortedItemCats(cats)[0]?.id ?? null, selId: null });
   if (first || !catRec || more) { persist('cats'); if (first || more) persist('list'); }
@@ -287,7 +329,7 @@ export function itemModelIds(): string[] {
 /** Hiçbir kayıtta / sahnede kalmayan model dosyasını siler (yalnız verilenleri: başka düzenleyicilerin taslaklarına dokunmaz). */
 export async function dropItemModels(ids: Array<string | null | undefined>): Promise<void> {
   const st = useAppStore.getState(), used = new Set([...itemModelIds(), ...st.legModels.flatMap(l => l.parts.map(p => p.modelId)), ...st.connectors.flatMap(c => c.parts.map(p => p.modelId)), ...st.handles.flatMap(h => (h.modelId ? [h.modelId] : []))]);
-  for (const id of new Set(ids)) if (id && !used.has(id)) await deleteAccessoryModel(id);
+  for (const id of new Set(ids)) if (id && !isReadyModel(id) && !used.has(id)) await deleteAccessoryModel(id);
 }
 export async function deleteItem(id: string): Promise<void> {
   const cur = iget().list.find(x => x.id === id); if (!cur) return;
@@ -317,6 +359,297 @@ export function deleteItemCat(id: string): boolean {
   const cats = s.cats.filter(c => c.id !== id);
   iset({ cats, openCat: s.openCat === id ? sortedItemCats(cats)[0]?.id ?? null : s.openCat }); persist('cats');
   return true;
+}
+
+// ═════════════════════════════════════════ ÖLÇÜYE GÖRE KURULAN MODELLER (`gen:<ad>`) ═════════════════════════════════════════
+/* Kaşıklık · priz · radyatör · tablo · ayna · saat …: ağ dosyadan gelmez, parçanın O ANKİ ölçüsüne göre kurulur. Çekmece genişleyince kaşıklığa
+   bölme eklenir (duvarı kalınlaşmaz), radyatöre dilim eklenir, tablonun çerçevesi aynı kalır. Çizimde yalnız adı durur. Çerçeve: x ortalı, y tabandan
+   yukarı, +z öne (duvarda: duvardan dışarı); biten ağ kutunun ortasına alınır ve tam ölçüye getirilir. Marka / gerçek eser kopyası yoktur. */
+const GEN = 'gen:';
+export const isGenModel = (id: string | null | undefined): boolean => !!id && id.startsWith(GEN);
+/** Programla gelen model mi (paketten ya da ölçüye göre kurulan): dosyası yoktur, silinmez. */
+export const isReadyModel = (id: string | null | undefined): boolean => isPackModel(id) || isGenModel(id);
+type Ctx = CanvasRenderingContext2D;
+const canvasTex = (w: number, h: number, draw: (x: Ctx, w: number, h: number) => void, wrap = false): THREE.Texture | null => {
+  if (typeof document === 'undefined') return null;
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  const x = c.getContext('2d'); if (!x) return null;
+  draw(x, w, h);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; if (wrap) t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  return t;
+};
+/** Tekrarlanabilir rastgele sayı (her açılışta aynı desen). */
+const seeded = (s: number) => () => (s = (s * 16807) % 2147483647) / 2147483647;
+const woodTex = (base: string, dark: string, seed: number) => canvasTex(512, 256, (x, w, h) => {
+  const r = seeded(seed); x.fillStyle = base; x.fillRect(0, 0, w, h);
+  for (let i = 0; i < 150; i++) { const y = r() * h, a = 1 + r() * 4, k = 1 + Math.floor(r() * 2); x.globalAlpha = 0.05 + r() * 0.16; x.strokeStyle = dark; x.lineWidth = 0.5 + r() * 1.6; x.beginPath(); for (let i2 = 0; i2 <= 32; i2++) { const px = i2 / 32 * w, py = y + Math.sin(i2 / 32 * Math.PI * 2 * k) * a; if (i2) x.lineTo(px, py); else x.moveTo(px, py); } x.stroke(); }
+  x.globalAlpha = 1;
+}, true);
+/** Duvar resimleri: özgün, basit kompozisyonlar. */
+const ART: Record<string, (x: Ctx, w: number, h: number) => void> = {
+  arches: (x, w, h) => { x.fillStyle = '#efe6d8'; x.fillRect(0, 0, w, h); const s = Math.min(w, h); const arc = (cx: number, by: number, r: number, c: string) => { x.fillStyle = c; x.beginPath(); x.moveTo(cx - r, by); x.lineTo(cx - r, by - r); x.arc(cx, by - r, r, Math.PI, 0); x.lineTo(cx + r, by); x.fill(); };
+    ['#c4704b', '#e0a77f', '#efe6d8', '#6f7f6a'].forEach((c, i) => arc(w * 0.42, h * 0.86, s * (0.34 - i * 0.075), c)); x.fillStyle = '#d9a441'; x.beginPath(); x.arc(w * 0.7, h * 0.26, s * 0.13, 0, 7); x.fill(); x.fillStyle = '#3e4a47'; x.fillRect(w * 0.1, h * 0.86, w * 0.8, s * 0.012); },
+  hills: (x, w, h) => { const g = x.createLinearGradient(0, 0, 0, h); g.addColorStop(0, '#dfe6e6'); g.addColorStop(0.55, '#f1ddc6'); x.fillStyle = g; x.fillRect(0, 0, w, h); x.fillStyle = '#f7ecd9'; x.beginPath(); x.arc(w * 0.66, h * 0.33, Math.min(w, h) * 0.1, 0, 7); x.fill();
+    ['#b9c5c4', '#8fa3a4', '#64807f', '#3f5a5b', '#25393c'].forEach((c, i) => { x.fillStyle = c; x.beginPath(); x.moveTo(0, h); for (let k = 0; k <= 60; k++) { const t = k / 60; x.lineTo(t * w, h * (0.45 + i * 0.11) - Math.sin(t * (3 + i * 1.3) + i * 1.9) * h * 0.07 - Math.sin(t * 11 + i * 3) * h * 0.014); } x.lineTo(w, h); x.fill(); }); },
+  leaf: (x, w, h) => { x.fillStyle = '#f5f1e9'; x.fillRect(0, 0, w, h); const s = Math.min(w, h); x.strokeStyle = '#3c4a3f'; x.lineCap = 'round'; const top = h * 0.14, bot = h * 0.9, X = (t: number) => w * 0.5 + Math.sin(t * 2.4) * s * 0.06;
+    x.lineWidth = s * 0.008; x.beginPath(); for (let i = 0; i <= 30; i++) x.lineTo(X(i / 30), bot + (top - bot) * i / 30); x.stroke();
+    for (let i = 0; i < 9; i++) for (const d of [-1, 1]) { const t = 0.16 + i * 0.092, y = bot + (top - bot) * t, l = s * 0.27 * (1.1 - t), cx = X(t) + d * l * 0.62, cy = y - l * 0.36; x.fillStyle = i % 2 ? '#7f927f' : '#5e7363'; x.save(); x.translate(cx, cy); x.rotate(d * -0.52); x.beginPath(); x.ellipse(0, 0, l * 0.62, l * 0.2, 0, 0, 7); x.fill(); x.restore(); } },
+  blocks: (x, w, h) => { x.fillStyle = '#ece7de'; x.fillRect(0, 0, w, h); const c = ['#24323b', '#c65f3a', '#d8b36a', '#8da2a0', '#ece7de', '#5a3f36'], r = seeded(41), n = w > h ? 4 : 3, m = Math.max(1, Math.round(n * h / w)), a = w / n, b = h / m;
+    for (let i = 0; i < n; i++) for (let j = 0; j < m; j++) { x.fillStyle = c[Math.floor(r() * 6)]; x.fillRect(i * a, j * b, a + 1, b + 1); x.fillStyle = c[Math.floor(r() * 6)]; x.beginPath(); const q = Math.floor(r() * 4), px = i * a + (q % 2 ? a : 0), py = j * b + (q > 1 ? b : 0); x.save(); x.beginPath(); x.rect(i * a, j * b, a, b); x.clip(); x.beginPath(); x.ellipse(px, py, a, b, 0, 0, 7); x.fill(); x.restore(); } },
+  sea: (x, w, h) => { const g = x.createLinearGradient(0, 0, 0, h); g.addColorStop(0, '#e9ddd0'); g.addColorStop(0.46, '#f3e9dc'); g.addColorStop(0.47, '#7f9aa3'); g.addColorStop(0.8, '#3f6470'); g.addColorStop(1, '#d9c9ae'); x.fillStyle = g; x.fillRect(0, 0, w, h); const r = seeded(9); x.strokeStyle = '#f7f3ea'; x.lineCap = 'round';
+    for (let i = 0; i < 70; i++) { const t = r(), y = h * (0.49 + t * 0.36); x.globalAlpha = 0.15 + t * 0.4; x.lineWidth = 1 + t * 3; const px = r() * w, l = w * (0.02 + t * 0.12); x.beginPath(); x.moveTo(px, y); x.quadraticCurveTo(px + l / 2, y - 2 - t * 4, px + l, y); x.stroke(); } x.globalAlpha = 1; },
+  ink: (x, w, h) => { x.fillStyle = '#f4f1ea'; x.fillRect(0, 0, w, h); const r = seeded(77), s = Math.min(w, h) * 0.31; x.strokeStyle = '#1f2224'; x.lineCap = 'round'; for (let k = 0; k < 26; k++) { x.globalAlpha = 0.25 + r() * 0.5; x.lineWidth = s * (0.01 + r() * 0.035); x.beginPath(); x.arc(w / 2 + (r() - 0.5) * s * 0.04, h / 2 + (r() - 0.5) * s * 0.04, s + (r() - 0.5) * s * 0.24, -1.2 + r() * 0.2, 4.4 + r() * 0.5); x.stroke(); } x.globalAlpha = 1; x.fillStyle = '#b5452c'; x.fillRect(w * 0.76, h * 0.82, s * 0.14, s * 0.14); },
+};
+const DIAL: Record<string, [string, string]> = { white: ['#fbfaf6', '#26282a'], black: ['#1d1f21', '#eceae4'], oak: ['#d9b98c', '#33291d'] };
+const _genMats = new Map<string, THREE.Material>();
+/** Malzeme (ad başına bir kez). `art:<resim>:<oran>` · `dial:<ton>` · `text:<yazı>` baskılı yüzeylerdir. */
+function genMat(k: string): THREE.Material {
+  const hit = _genMats.get(k); if (hit) return hit;
+  const M = (color: string, metalness: number, roughness: number, more: THREE.MeshStandardMaterialParameters = {}) => new THREE.MeshStandardMaterial({ name: k, color, metalness, roughness, side: THREE.DoubleSide, ...more });
+  const print = (t: THREE.Texture | null, rough = 0.6, more: THREE.MeshStandardMaterialParameters = {}) => M('#ffffff', 0, rough, { map: t, ...more });
+  const [kind, a, b] = k.split(':');
+  const make = (): THREE.Material => {
+    if (kind === 'art') { const r = Number(b) || 1, W = r >= 1 ? 1024 : Math.round(1024 * r), H = r >= 1 ? Math.round(1024 / r) : 1024; return print(canvasTex(W, H, ART[a] ?? ART.arches), 0.75); }
+    if (kind === 'dial') return print(canvasTex(512, 512, (x, w) => { const [bg, ink] = DIAL[a] ?? DIAL.white, c = w / 2; x.fillStyle = bg; x.fillRect(0, 0, w, w); x.strokeStyle = x.fillStyle = ink; x.textAlign = 'center'; x.textBaseline = 'middle'; x.font = '500 50px "Helvetica Neue", Arial, sans-serif';
+      for (let i = 0; i < 60; i++) { const t = i * Math.PI / 30, big = i % 5 === 0, r0 = c * (big ? 0.87 : 0.9); x.lineWidth = big ? 6 : 2; x.beginPath(); x.moveTo(c + Math.cos(t) * r0, c + Math.sin(t) * r0); x.lineTo(c + Math.cos(t) * c * 0.94, c + Math.sin(t) * c * 0.94); x.stroke(); }
+      if (a !== 'oak') for (let i = 1; i <= 12; i++) { const t = i * Math.PI / 6 - Math.PI / 2; x.fillText(String(i), c + Math.cos(t) * c * 0.72, c + Math.sin(t) * c * 0.72 + 3); } }), 0.55);
+    if (kind === 'text') return print(canvasTex(256, 128, (x, w, h) => { x.fillStyle = '#0b0c0d'; x.fillRect(0, 0, w, h); x.fillStyle = '#f2f4f5'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.font = '600 74px "Helvetica Neue", Arial, sans-serif'; x.fillText(a, w / 2, h / 2 + 4); }), 0.2);
+    switch (k) {
+      case 'oak': return M('#ffffff', 0, 0.55, { map: woodTex('#b98a55', '#6a421d', 11) });
+      case 'walnut': return M('#ffffff', 0, 0.5, { map: woodTex('#63402a', '#26150c', 23) });
+      case 'beech': return M('#ffffff', 0, 0.55, { map: woodTex('#cda678', '#94622f', 37) });
+      case 'white': return M('#f2f2ef', 0, 0.36); case 'warm': return M('#e9e5dc', 0, 0.5); case 'grey': return M('#b4b7b9', 0, 0.5); case 'anth': return M('#3d4043', 0.1, 0.5); case 'black': return M('#1b1c1e', 0, 0.45);
+      case 'steel': return M('#a5a8ab', 0.85, 0.3); case 'chrome': return M('#d4d7d9', 0.95, 0.1); case 'brass': return M('#b08a4a', 0.85, 0.28);
+      case 'mirror': return M('#dbe3e5', 1, 0.03); case 'screen': return M('#08090b', 0.1, 0.08); case 'paper': return M('#f8f6f0', 0, 0.85); case 'china': return M('#fafaf7', 0, 0.18); case 'felt': return M('#6d7073', 0, 0.95);
+      case 'glow': return M('#fff6e6', 0, 0.5, { emissive: new THREE.Color('#ffe2b0'), emissiveIntensity: 0.9 }); case 'jar': return M('#dfe9ea', 0, 0.08, { transparent: true, opacity: 0.34, depthWrite: false });
+      case 'spice0': return M('#a63d1e', 0, 0.9); case 'spice1': return M('#c98d1f', 0, 0.9); case 'spice2': return M('#5f6b34', 0, 0.9); case 'spice3': return M('#4a3325', 0, 0.9); case 'spice4': return M('#d9c7a0', 0, 0.9);
+      default: return M('#b8bcc2', 0.2, 0.5);
+    }
+  };
+  const m = make(); _genMats.set(k, m); return m;
+}
+/** Dokulu malzemede ağaç deseni parçanın UZUN ekseni boyunca akar; 420 mm'de bir yineler. */
+function grainUv(g: THREE.BufferGeometry): void {
+  g.computeBoundingBox();
+  const s = g.boundingBox!.getSize(new THREE.Vector3()).toArray(), long = s.indexOf(Math.max(...s)), p = g.getAttribute('position'), n = g.getAttribute('normal'), uv = new Float32Array(p.count * 2);
+  for (let i = 0; i < p.count; i++) {
+    const a = [Math.abs(n.getX(i)), Math.abs(n.getY(i)), Math.abs(n.getZ(i))], k = a.indexOf(Math.max(...a)), rest = [0, 1, 2].filter(q => q !== k), u = rest.includes(long) ? long : rest[0], v = rest.find(q => q !== u)!;
+    uv[i * 2] = p.getComponent(i, u) / 420; uv[i * 2 + 1] = p.getComponent(i, v) / 210;
+  }
+  g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+}
+const WOOD = new Set(['oak', 'walnut', 'beech']);
+/** Yuvarlatılmış dikdörtgen / daire kesit (XY). */
+function rrect(w: number, h: number, r: number, cx = 0, cy = 0, path = false): THREE.Shape {
+  const s = (path ? new THREE.Path() : new THREE.Shape()) as THREE.Shape, x0 = cx - w / 2, y0 = cy - h / 2, x1 = cx + w / 2, y1 = cy + h / 2, q = Math.max(0.01, Math.min(r, w / 2, h / 2));
+  s.moveTo(x0 + q, y0); s.lineTo(x1 - q, y0); s.absarc(x1 - q, y0 + q, q, -Math.PI / 2, 0, false); s.lineTo(x1, y1 - q); s.absarc(x1 - q, y1 - q, q, 0, Math.PI / 2, false); s.lineTo(x0 + q, y1); s.absarc(x0 + q, y1 - q, q, Math.PI / 2, Math.PI, false); s.lineTo(x0, y0 + q); s.absarc(x0 + q, y0 + q, q, Math.PI, Math.PI * 1.5, false);
+  return s;
+}
+const disc = (r: number, cx = 0, cy = 0, path = false): THREE.Shape => { const s = (path ? new THREE.Path() : new THREE.Shape()) as THREE.Shape; s.absarc(cx, cy, r, 0, Math.PI * 2, false); return s; };
+const archShape = (w: number, h: number, cy: number, path = false): THREE.Shape => { const s = (path ? new THREE.Path() : new THREE.Shape()) as THREE.Shape, r = w / 2, y0 = cy - h / 2, y1 = cy + h / 2 - r; s.moveTo(-r, y0); s.lineTo(r, y0); s.lineTo(r, y1); s.absarc(0, y1, r, 0, Math.PI, false); s.lineTo(-r, y0); return s; };
+class Maker {
+  by = new Map<string, THREE.BufferGeometry[]>();
+  add(k: string, g0: THREE.BufferGeometry, keepUv = false): this {
+    const g = g0.index ? g0.toNonIndexed() : g0; if (g !== g0) g0.dispose();
+    for (const a of Object.keys(g.attributes)) if (!['position', 'normal', 'uv'].includes(a)) g.deleteAttribute(a);
+    g.clearGroups(); if (!keepUv && WOOD.has(k)) grainUv(g);
+    const l = this.by.get(k); if (l) l.push(g); else this.by.set(k, [g]);
+    return this;
+  }
+  box(k: string, x0: number, y0: number, z0: number, x1: number, y1: number, z1: number): this { return x1 - x0 > 0.01 && y1 - y0 > 0.01 && z1 - z0 > 0.01 ? this.add(k, new THREE.BoxGeometry(x1 - x0, y1 - y0, z1 - z0).translate((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2)) : this; }
+  /** Kesit (XY) → z0'dan `t` kalınlığında levha, kenarı `b` pahlı (dış ölçü değişmez). */
+  slab(k: string, s: THREE.Shape, z0: number, t: number, b = 0, seg = 18): this {
+    const e = Math.min(b, t / 2.01);
+    return this.add(k, new THREE.ExtrudeGeometry(s, { depth: t - 2 * e, bevelEnabled: e > 0, bevelThickness: e, bevelSize: e, bevelOffset: -e, bevelSegments: 2, curveSegments: seg }).translate(0, 0, z0 + e));
+  }
+  /** Kesit (x, z) → y boyunca `h` yüksekliğinde. */
+  rise(k: string, s: THREE.Shape, y0: number, h: number, seg = 10): this { return this.add(k, new THREE.ExtrudeGeometry(s, { depth: h, bevelEnabled: false, curveSegments: seg }).rotateX(Math.PI / 2).translate(0, y0 + h, 0)); }
+  cyl(k: string, ax: 'x' | 'y' | 'z', x: number, y: number, z: number, r: number, len: number, r2 = r, seg = 24, open = false): this {
+    const g = new THREE.CylinderGeometry(r2, r, len, seg, 1, open); if (ax === 'x') g.rotateZ(-Math.PI / 2); if (ax === 'z') g.rotateX(Math.PI / 2);
+    return this.add(k, g.translate(x, y, z));
+  }
+  ball(k: string, x: number, y: number, z: number, r: number): this { return this.add(k, new THREE.SphereGeometry(r, 28, 20).translate(x, y, z)); }
+  pipe(k: string, pts: Vec3[], r: number, seg = 24): this { return this.add(k, new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts.map(p => new THREE.Vector3(...p)), false, 'catmullrom', 0.12), seg, r, 10)); }
+  /** Baskılı düz yüz (doku tam oturur), öne bakar. */
+  face(k: string, w: number, h: number, cx: number, cy: number, z: number): this { return this.add(k, new THREE.PlaneGeometry(w, h).translate(cx, cy, z), true); }
+  /** Tam ölçüye getirilmiş, kutunun ortasına alınmış tek ağ + malzemeleri. */
+  done(size: Vec3): { geo: THREE.BufferGeometry; mats: THREE.Material[] } {
+    const keys = [...this.by.keys()].sort((a, b) => (a === 'jar' ? 1 : 0) - (b === 'jar' ? 1 : 0)), all = keys.map(k => { const l = this.by.get(k)!; return l.length === 1 ? l[0] : mergeGeometries(l, false)!; }), geo = mergeGeometries(all, true)!;
+    geo.computeBoundingBox();
+    const b = geo.boundingBox!, s = b.getSize(new THREE.Vector3()), c = b.getCenter(new THREE.Vector3());
+    geo.translate(-c.x, -c.y, -c.z).scale(size[0] / Math.max(0.01, s.x), size[1] / Math.max(0.01, s.y), size[2] / Math.max(0.01, s.z)); geo.computeBoundingBox();
+    return { geo, mats: keys.map(genMat) };
+  }
+}
+type GenFn = (g: Maker, w: number, h: number, d: number) => void;
+/* ── çekmece içi ── */
+type CellBox = [number, number, number, number];
+/** KAŞIKLIK: arkada uzunlamasına gözler (en başına ~95 mm'de bir), önde enine göz; genişse sağda kepçe / spatula için geniş bölüm. */
+function cutleryTray(g: Maker, k: string, w: number, h: number, d: number, t: number, base: number): CellBox[] {
+  const X = w / 2, Z = d / 2, rim = WOOD.has(k) ? 0 : 7, cells: CellBox[] = [];
+  g.box(k, -X + rim, 0, -Z + rim, X - rim, base, Z - rim);
+  for (const s of [-1, 1]) { g.box(k, s < 0 ? -X + rim : X - rim - t, base, -Z + rim, s < 0 ? -X + rim + t : X - rim, h, Z - rim); g.box(k, -X + rim + t, base, s < 0 ? -Z + rim : Z - rim - t, X - rim - t, h, s < 0 ? -Z + rim + t : Z - rim); }
+  if (rim) { g.box(k, -X, h - 2, -Z, X, h, -Z + rim + t); g.box(k, -X, h - 2, Z - rim - t, X, h, Z); g.box(k, -X, h - 2, -Z + rim + t, -X + rim + t, h, Z - rim - t); g.box(k, X - rim - t, h - 2, -Z + rim + t, X, h, Z - rim - t); }
+  const x0 = -X + rim + t, x1 = X - rim - t, z0 = -Z + rim + t, z1 = Z - rim - t, top = h - (rim ? 3 : 0), cross = d > 330 ? Math.min(105, (z1 - z0) * 0.26) : 0, wide = w > 640 ? Math.min(230, w * 0.27) : 0, zc = cross ? z1 - cross : z1;
+  const xm = wide ? x1 - wide : x1, n = Math.max(2, Math.min(9, Math.round((xm - x0) / 92))), cw = (xm - x0 - t * (n - 1)) / n;
+  if (cross) g.box(k, x0, base, zc - t, xm, top, zc);
+  for (let i = 0; i < n; i++) { const a = x0 + i * (cw + t); cells.push([a, a + cw, z0, cross ? zc - t : z1]); if (i < n - 1) g.box(k, a + cw, base, z0, a + cw + t, top, cross ? zc - t : z1); }
+  if (cross) cells.push([x0, xm, zc, z1]);
+  if (wide) { g.box(k, xm, base, z0, xm + t, top, z1); const m = d > 420 ? 3 : 2, L = (z1 - z0 - t * (m - 1)) / m; for (let i = 0; i < m; i++) { const a = z0 + i * (L + t); cells.push([xm + t, x1, a, a + L]); if (i < m - 1) g.box(k, xm + t, base, a + L, x1, top, a + L + t); } }
+  // Plastikte gözlerin ön ucu eğimli: çatal kaşık kolay alınır.
+  if (rim) for (const [a, b, , e] of cells.slice(0, n)) { const s = new THREE.Shape([new THREE.Vector2(0, 0), new THREE.Vector2(26, 0), new THREE.Vector2(26, (top - base) * 0.62)]); g.add(k, new THREE.ExtrudeGeometry(s, { depth: b - a, bevelEnabled: false }).rotateY(-Math.PI / 2).translate(b, base, e - 26)); }
+  return cells;
+}
+const FORK = (): THREE.Shape => { const s = new THREE.Shape(); s.moveTo(-5, -98); s.quadraticCurveTo(0, -103, 5, -98); s.lineTo(3, 20); s.quadraticCurveTo(4, 36, 12, 44); s.lineTo(12, 98); for (const x of [9, 5, 1, -3, -7]) { if (x === -7) break; s.lineTo(x, 98); s.lineTo(x, 58); s.lineTo(x - 2.4, 58); s.lineTo(x - 2.4, 98); } s.lineTo(-12, 98); s.lineTo(-12, 44); s.quadraticCurveTo(-4, 36, -3, 20); s.lineTo(-5, -98); return s; };
+const SPOON = (): THREE.Shape => { const s = new THREE.Shape(); s.moveTo(-5, -98); s.quadraticCurveTo(0, -103, 5, -98); s.lineTo(3, 30); s.bezierCurveTo(6, 40, 21, 46, 21, 68); s.bezierCurveTo(21, 90, 10, 101, 0, 101); s.bezierCurveTo(-10, 101, -21, 90, -21, 68); s.bezierCurveTo(-21, 46, -6, 40, -3, 30); s.lineTo(-5, -98); return s; };
+const KNIFE = (): THREE.Shape => { const s = new THREE.Shape(); s.moveTo(-7, -108); s.quadraticCurveTo(0, -112, 7, -108); s.lineTo(6, 0); s.lineTo(9, 6); s.lineTo(9, 80); s.quadraticCurveTo(7, 104, -7, 112); s.lineTo(-6, 0); s.lineTo(-7, -108); return s; };
+/** Çatal · kaşık · bıçak: gözün boyuna ölçeklenir, üst üste üçer tane. */
+function cutlery(g: Maker, cells: CellBox[], y: number): void {
+  const kinds = [KNIFE, FORK, SPOON];
+  cells.forEach(([a, b, z0, z1], i) => {
+    const long = z1 - z0 >= b - a, L = Math.max(b - a, z1 - z0), k = Math.min(1.05, (L - 14) / 226); if (k < 0.4 || Math.min(b - a, z1 - z0) < 38) return;
+    for (let q = 0; q < 3; q++) {
+      const e = new THREE.ExtrudeGeometry(kinds[i % 3](), { depth: 1.4, bevelEnabled: true, bevelThickness: 0.5, bevelSize: 0.5, bevelSegments: 1, curveSegments: 6 }).scale(k, k, 1).rotateX(-Math.PI / 2);
+      if (!long) e.rotateY(Math.PI / 2);
+      g.add('chrome', e.rotateY((q - 1) * 0.05).translate((a + b) / 2 + (q - 1) * 6, y + 1 + q * 3.2, (z0 + z1) / 2));
+    }
+  });
+}
+const tray = (k: string, filled = false): GenFn => (g, w, h, d) => { const wood = WOOD.has(k), base = wood ? 6 : 2.4, c = cutleryTray(g, k, w, h, d, wood ? 9 : 2.6, base); if (filled) cutlery(g, c, base); };
+const knifeBlock: GenFn = (g, w, h, d) => {
+  const n = Math.max(2, Math.floor(w / 27)), p = w / n, y = h - 26, X = -w / 2, z = d / 2;
+  g.box('oak', X, 0, -z, -X, 10, z);
+  for (const [a, b, top] of [[-z + d * 0.06, -z + d * 0.3, h * 0.72], [z - d * 0.5, z - d * 0.32, h]] as const) for (let i = 0; i <= n; i++) g.box('oak', Math.max(X, X + i * p - p / 2 + 2), 10, a, Math.min(-X, X + i * p + p / 2 - 2), top, b);
+  for (let i = 0; i < n; i++) { const x = X + (i + 0.5) * p, L = d * (0.5 - (i % 3) * 0.06), s = new THREE.Shape([new THREE.Vector2(0, 0), new THREE.Vector2(L, 0), new THREE.Vector2(L, 24), new THREE.Vector2(L * 0.16, 20)]); g.add('steel', new THREE.ExtrudeGeometry(s, { depth: 1.6, bevelEnabled: false }).rotateY(-Math.PI / 2).translate(x + 0.8, y - 14, z - d * 0.3 - L)); g.box(i % 2 ? 'black' : 'walnut', x - 7.5, y - 14, z - d * 0.3, x + 7.5, y + 12, z - d * 0.04); }
+};
+const spiceTray: GenFn = (g, w, h, d) => {
+  const rows = Math.max(1, Math.floor(d / 118)), L = d / rows, n = Math.max(1, Math.floor((w - 12) / 50)), p = (w - 12) / n, r = Math.min(21, h * 0.33), tilt = Math.atan2(h * 0.38, L);
+  g.box('oak', -w / 2, 0, -d / 2, w / 2, 5, d / 2); for (const s of [-1, 1]) g.box('oak', s < 0 ? -w / 2 : w / 2 - 6, 5, -d / 2, s < 0 ? -w / 2 + 6 : w / 2, h * 0.5, d / 2);
+  for (let j = 0; j < rows; j++) {
+    const zf = d / 2 - j * L, s = new THREE.Shape([new THREE.Vector2(0, 0), new THREE.Vector2(L - 6, 0), new THREE.Vector2(0, h * 0.38)]);
+    g.add('oak', new THREE.ExtrudeGeometry(s, { depth: w - 12, bevelEnabled: false }).rotateY(-Math.PI / 2).translate(w / 2 - 6, 5, zf - L)); g.box('oak', -w / 2 + 6, 5, zf - 6, w / 2 - 6, 5 + h * 0.2, zf);
+    const lay = (k: string, i: number, rr: number, len: number, at: number) => g.add(k, new THREE.CylinderGeometry(rr, rr, len, 16).rotateX(Math.PI / 2 + tilt).translate(-w / 2 + 6 + (i + 0.5) * p, 5 + r / Math.cos(tilt) + (L / 2 - at) / L * h * 0.38, zf - L / 2 + at));
+    for (let i = 0; i < n; i++) { const jl = Math.min(92, L - 18); lay(`spice${(i * 2 + j * 3) % 5}`, i, r - 2, jl * 0.66, jl * 0.08); lay('jar', i, r, jl * 0.78, jl * 0.08); lay('black', i, r + 0.6, jl * 0.2, -jl * 0.42); }
+  }
+};
+const plateHolder: GenFn = (g, w, h, d) => {
+  g.box('beech', -w / 2, 0, -d / 2, w / 2, 14, d / 2);
+  const nx = Math.max(1, Math.floor(w / 270)), nz = Math.max(1, Math.floor(d / 260)), px = w / nx, pz = d / nz, r = Math.min(px, pz) / 2 - 22;
+  for (let i = 0; i < nx; i++) for (let j = 0; j < nz; j++) {
+    const cx = -w / 2 + (i + 0.5) * px, cz = -d / 2 + (j + 0.5) * pz; for (let q = 0; q < 4; q++) { const t = Math.PI / 4 + q * Math.PI / 2; g.cyl('beech', 'y', cx + Math.cos(t) * (r + 10), h / 2 + 7, cz + Math.sin(t) * (r + 10), 8, h - 14, 7, 16); }
+    const m = Math.max(1, Math.min(7, Math.floor((h - 34) / 13)) - ((i + j) % 2) * 2); for (let q = 0; q < m; q++) g.add('china', new THREE.LatheGeometry([[0, 0], [r * 0.6, 0], [r * 0.66, 3], [r * 0.96, 13], [r, 14], [r * 0.96, 15], [r * 0.64, 6], [0, 4]].map(([a, b]) => new THREE.Vector2(Math.max(0.001, a), b)), 36).translate(cx, 14.5 + q * 10, cz));
+  }
+};
+const dividers = (k: string): GenFn => (g, w, h, d) => {
+  const t = 12, nx = Math.max(1, Math.round(w / 260)), nz = d > 330 ? 2 : 1; for (const s of [-1, 1]) { g.box(k, -w / 2, 0, s < 0 ? -d / 2 : d / 2 - t, w / 2, h, s < 0 ? -d / 2 + t : d / 2); g.box(k, s < 0 ? -w / 2 : w / 2 - t, 0, -d / 2 + t, s < 0 ? -w / 2 + t : w / 2, h, d / 2 - t); }
+  for (let i = 1; i < nx; i++) g.box(k, -w / 2 + i * w / nx - t / 2, 0, -d / 2 + t, -w / 2 + i * w / nx + t / 2, h, d / 2 - t); for (let i = 1; i < nz; i++) g.box(k, -w / 2 + t, 0, -t / 2, w / 2 - t, h * 0.86, t / 2);
+};
+const storageBoxes: GenFn = (g, w, h, d) => {
+  const nx = Math.max(1, Math.round(w / 190)), nz = Math.max(1, Math.round(d / 230)), px = w / nx, pz = d / nz;
+  for (let i = 0; i < nx; i++) for (let j = 0; j < nz; j++) { const cx = -w / 2 + (i + 0.5) * px, cz = -d / 2 + (j + 0.5) * pz, W = px - 5, D = pz - 5, s = rrect(W, D, 16, cx, cz); if ((i + j) % 3 !== 1) { g.rise('warm', s, 0, h - 9); g.rise('oak', rrect(W, D, 16, cx, cz), h - 9, 9); } else { const o = rrect(W, D, 16, cx, cz); o.holes.push(rrect(W - 5, D - 5, 14, cx, cz, true)); g.rise('warm', o, 0, h - 9); g.rise('warm', rrect(W - 2, D - 2, 15, cx, cz), 0, 3); } }
+};
+const slipMat: GenFn = (g, w, h, d) => { g.box('felt', -w / 2, 0, -d / 2, w / 2, h * 0.6, d / 2); const n = Math.min(90, Math.max(6, Math.round(w / 12))); for (let i = 0; i < n; i++) { const x = -w / 2 + (i + 0.5) * w / n; g.box('felt', x - 2, h * 0.6, -d / 2, x + 2, h, d / 2); } };
+/* ── priz · anahtar ── */
+/** `units`: S topraklı priz · C kapaklı priz · W anahtar · D ikili anahtar · U USB · N data · T TV · M dimmer. Çerçeve 82, göz aralığı 71 mm. */
+const plug = (units: string, k = 'white'): GenFn => g => {
+  const n = units.length, W = 82 + 71 * (n - 1), D = 12, z = -D / 2, dark = 'black', plate = rrect(W, 82, 7);
+  const cx = (i: number) => (i - (n - 1) / 2) * 71;
+  for (let i = 0; i < n; i++) plate.holes.push(rrect(55.6, 55.6, 2, cx(i), 0, true));
+  g.slab(k, plate, z, 8.6, 1.6, 8);
+  [...units].forEach((u, i) => {
+    const x = cx(i);
+    if (u === 'S') {
+      const s = rrect(55, 55, 2, x, 0); s.holes.push(disc(19.6, x, 0, true)); g.slab(k, s, z, 10.4, 0.8, 28); g.cyl(k, 'z', x, 0, z + 5.6, 19.6, 9.4, 19.6, 40, true); g.cyl(k, 'z', x, 0, z + 0.8, 19.6, 0.8, 19.6, 40);
+      for (const s2 of [-1, 1]) { g.cyl(dark, 'z', x + s2 * 9.5, 0, z + 1.35, 2.7, 0.4, 2.7, 16); g.box('steel', x - 2.6, s2 > 0 ? 16.4 : -18.8, z + 1.2, x + 2.6, s2 > 0 ? 18.8 : -16.4, z + 9.6); }
+    } else if (u === 'C') { g.slab(k, rrect(55, 55, 3, x, 0), z, 11.2, 1.4, 8); g.box(dark, x - 27.4, 23.6, z + 9, x + 27.4, 24.4, z + 11.25); g.slab(k, rrect(22, 5, 2, x, -22), z + 10, 2, 0.6, 6); }
+    else if (u === 'W' || u === 'D') { for (const [a, b] of u === 'W' ? [[-27.3, 27.3]] : [[-27.3, -0.4], [0.4, 27.3]]) { const s = new THREE.Shape([new THREE.Vector2(-27.3, 9.4), new THREE.Vector2(0, 10.4), new THREE.Vector2(27.3, 12), new THREE.Vector2(27.3, 0), new THREE.Vector2(-27.3, 0)]); g.add(k, new THREE.ExtrudeGeometry(s, { depth: b - a, bevelEnabled: false }).applyMatrix4(new THREE.Matrix4().makeBasis(new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, 0, 1), new THREE.Vector3(1, 0, 0))).translate(x + a, 0, z)); } }
+    else { g.slab(k, rrect(55, 55, 2, x, 0), z, 10.4, 0.8, 8); const f = z + 10.45;
+      if (u === 'U') for (const y of [-6.5, 6.5]) { g.box(dark, x - 7, y - 3, f - 0.3, x + 7, y + 3, f + 0.1); g.box(k, x - 5, y - 0.6, f, x + 5, y + 1.4, f + 0.3); }
+      if (u === 'N') for (const s2 of [-1, 1]) { g.box(dark, x + s2 * 11 - 6.5, -7, f - 0.3, x + s2 * 11 + 6.5, 6, f + 0.1); g.box(dark, x + s2 * 11 - 3, 6, f - 0.3, x + s2 * 11 + 3, 8.6, f + 0.1); }
+      if (u === 'T') { g.cyl('steel', 'z', x, 0, f + 0.2, 6.6, 1.2, 6.6, 24); g.cyl(dark, 'z', x, 0, f + 0.9, 4.6, 0.3, 4.6, 24); }
+      if (u === 'M') { g.cyl('grey', 'z', x, 0, z + 10.5, 20, 0.5, 20, 40); g.cyl(k, 'z', x, 0, z + 11.1, 18.6, 1.6, 18, 40); g.box(dark, x - 0.7, 11, z + 11.7, x + 0.7, 16.5, z + 12); } }
+  });
+};
+/* ── ısıtma · iklimlendirme ── */
+/** PANEL RADYATÖR: önü ~40 mm'de bir dik kanallı, üstü ızgaralı, sağ altta termostatik vana (gövde en − 58). */
+const panelRad = (k: string, flat = false): GenFn => (g, w, h, d) => {
+  const B = w - 58, x0 = -w / 2, x1 = x0 + B, f = d / 2, t = 9, n = Math.max(3, Math.round((B - 16) / 40)), p = (B - 16) / n, skin = (z: number, out: number) => {
+    const s = new THREE.Shape(); s.moveTo(x0 + 2, z); s.lineTo(x0 + 8, z + out); for (let i = 0; i < n; i++) { const a = x0 + 8 + i * p; s.lineTo(a + p * 0.12, z + out); s.lineTo(a + p * 0.3, z); s.lineTo(a + p * 0.5, z); s.lineTo(a + p * 0.68, z + out); s.lineTo(a + p, z + out); } s.lineTo(x1 - 2, z); s.lineTo(x1 - 2, z - 3); s.lineTo(x0 + 2, z - 3); s.closePath(); return s; };
+  if (flat) g.slab(k, rrect(B, h, 4, (x0 + x1) / 2, h / 2), f - 5, 5, 1.5, 6); else { g.rise(k, skin(f - t, t), 26, h - 52); g.box(k, x0 + 1, 0, f - t, x1 - 1, 27, f - 1); g.box(k, x0 + 1, h - 27, f - t, x1 - 1, h - 1, f - 1); }
+  g.box(k, x0 + 6, 4, -f, x1 - 6, h - 6, -f + 8); g.box('anth', x0 + 12, 12, -f + 10, x1 - 12, h - 14, f - t - 5);
+  for (const x of [x0, x1 - 3]) g.box(k, x, 1, -f + 2, x + 3, h - 1, f - (flat ? 4 : t));
+  const m = Math.max(4, Math.min(150, Math.round(B / 13))); for (let i = 0; i < m; i++) { const x = x0 + 5 + (i + 0.5) * (B - 10) / m; g.box(k, x - 2.4, h - 5, -f + 6, x + 2.4, h - 1.5, f - t); } for (const z of [-f + 3, 0, f - t - 1]) g.box(k, x0 + 2, h - 5, z - 2.5, x1 - 2, h - 1, z + 2.5);
+  g.cyl('chrome', 'x', x1 + 8, 38, 0, 8, 18); g.cyl('chrome', 'y', x1 + 18, 24, 0, 9, 48, 9); g.cyl('chrome', 'z', x1 + 18, 8, -f / 2, 7, f); g.cyl('white', 'x', x1 + 40, 38, 0, 17, 36, 15, 28);
+};
+/** SÜTUNLU (döküm görünümlü) radyatör: 46 mm'de bir dilim, derinliğe göre 2–4 boru. */
+const columnRad = (k: string): GenFn => (g, w, h, d) => {
+  const n = Math.max(2, Math.round(w / 46)), p = w / n, m = Math.max(2, Math.min(4, Math.round(d / 36))), q = d / m, r = Math.min(12.5, q * 0.36, p * 0.3);
+  for (let i = 0; i < n; i++) { const x = -w / 2 + (i + 0.5) * p; for (let j = 0; j < m; j++) g.cyl(k, 'y', x, h / 2, -d / 2 + (j + 0.5) * q, r, h - 40, r, 10); for (const y of [22, h - 22]) { g.add(k, new THREE.CapsuleGeometry(18, Math.max(1, d - 40), 3, 10).rotateX(Math.PI / 2).scale(0.78, 1.2, 1).translate(x, y, 0)); if (i < n - 1) g.cyl(k, 'x', x + p / 2, y, 0, 13, p, 13, 14); } }
+};
+const designRad = (k: string): GenFn => (g, w, h, d) => { const n = Math.max(3, Math.round(w / 72)), p = w / n; for (let i = 0; i < n; i++) g.slab(k, rrect(p - 13, h, 5, -w / 2 + (i + 0.5) * p, h / 2), d / 2 - 26, 26, 4, 6); for (const y of [h * 0.07, h * 0.93]) g.box(k, -w / 2 + 12, y - 17, d / 2 - 52, w / 2 - 12, y + 17, d / 2 - 24); for (const x of [-w * 0.36, w * 0.36]) for (const y of [h * 0.12, h * 0.88]) g.cyl(k, 'z', x, y, -d / 4 - 6, 9, d / 2 - 12); };
+/** HAVLUPAN: iki dikme + öbek öbek yatay borular (45 mm aralık, beşte bir boşluk). */
+const towelRad = (k: string): GenFn => (g, w, h, d) => { const z = d / 2 - 22; for (const s of [-1, 1]) { g.cyl(k, 'y', s * (w / 2 - 15), h / 2, z - 14, 15, h, 15, 20); for (const y of [h * 0.1, h * 0.9]) g.cyl('chrome', 'z', s * (w / 2 - 15), y, (-d / 2 + z - 20) / 2, 8, z - 20 + d / 2); } const n = Math.floor((h - 60) / 44); for (let i = 0; i <= n; i++) if (i % 6 !== 5) g.cyl(k, 'x', 0, 30 + i * 44, z + 10, 11, w - 14, 11, 14); };
+const splitAc: GenFn = (g, w, h, d) => {
+  const D = d, s = new THREE.Shape(); s.moveTo(0, 0.28 * h); s.lineTo(0, h); s.lineTo(D * 0.72, h); s.quadraticCurveTo(D, h * 0.99, D, h * 0.8); s.lineTo(D * 0.99, h * 0.34); s.quadraticCurveTo(D * 0.96, h * 0.12, D * 0.6, 0); s.lineTo(D * 0.2, 0); s.closePath();
+  const M = new THREE.Matrix4().makeBasis(new THREE.Vector3(0, 0, 1), new THREE.Vector3(0, 1, 0), new THREE.Vector3(-1, 0, 0)); g.add('white', new THREE.ExtrudeGeometry(s, { depth: w, bevelEnabled: false, curveSegments: 14 }).applyMatrix4(M).translate(w / 2, 0, -D / 2));
+  g.box('grey', -w / 2 - 0.2, h * 0.335, -D / 2 + 4, w / 2 + 0.2, h * 0.345, D / 2 + 0.2); g.add('anth', new THREE.BoxGeometry(w * 0.86, 3, D * 0.34).rotateX(-0.42).translate(0, h * 0.075, D * 0.27)); g.add('white', new THREE.BoxGeometry(w * 0.84, 3, D * 0.2).rotateX(-0.72).translate(0, h * 0.1, D * 0.37)); g.face('text:24', 44, 22, w * 0.36, h * 0.52, D / 2 + 0.3);
+};
+const boiler: GenFn = (g, w, h, d) => { const low = 70, up = 90, H = h - low - up; g.slab('white', rrect(w, H, 14, 0, low + H / 2), -d / 2, d, 9, 8); g.box('grey', -w / 2 + 6, low + H * 0.17, d / 2 - 0.4, w / 2 - 6, low + H * 0.172 + 1, d / 2 + 0.2); g.slab('screen', rrect(w * 0.36, 44, 5, 0, low + H * 0.085), d / 2 - 1, 1.6, 0.4, 6); g.face('text:55°', 60, 30, 0, low + H * 0.085, d / 2 + 0.8); for (const s of [-1, 1]) g.cyl('grey', 'z', s * w * 0.32, low + H * 0.085, d / 2 + 5, 17, 12, 15, 32);
+  for (let i = 0; i < 5; i++) g.cyl(i === 2 ? 'brass' : 'chrome', 'y', (i - 2) * w * 0.17, low / 2, -d * 0.2, 8, low + 4); g.cyl('white', 'y', 0, low + H + up / 2 - 4, 0, 50, up, 50, 32); };
+const thermostat: GenFn = (g, w, h, d) => { g.slab('white', rrect(w, h, 12, 0, h / 2), -d / 2, d - 1, 2.5, 8); g.slab('screen', rrect(w * 0.8, h * 0.62, 6, 0, h * 0.56), d / 2 - 1.4, 0.8, 0.2, 6); g.face('text:21°', w * 0.66, w * 0.33, 0, h * 0.56, d / 2 - 0.4); g.cyl('grey', 'z', 0, h * 0.13, d / 2 - 0.6, 4, 1.2, 4, 20); };
+/* ── tablo · ayna · saat ── */
+function frame(g: Maker, k: string, art: string, w: number, h: number, d: number, cx: number, cy: number, f = 18, mat = 0): void {
+  const s = rrect(w, h, 0.5, cx, cy); s.holes.push(rrect(w - 2 * f, h - 2 * f, 0.2, cx, cy, true)); g.slab(k, s, -d / 2, d, 1.6, 2); const iw = w - 2 * f, ih = h - 2 * f, pw = iw - 2 * mat, ph = ih - 2 * mat;
+  g.box(mat ? 'paper' : k, cx - iw / 2, cy - ih / 2, -d / 2, cx + iw / 2, cy + ih / 2, d / 2 - 7); g.face(`art:${art}:${(Math.round(pw / Math.max(1, ph) * 20) / 20).toFixed(2)}`, pw, ph, cx, cy, d / 2 - 6.6);
+}
+const picture = (k: string, art: string, f = 18, mat = 0): GenFn => (g, w, h, d) => frame(g, k, art, w, h, d, 0, h / 2, f, Math.min(mat, w * 0.2, h * 0.2));
+const canvasArt = (art: string): GenFn => (g, w, h, d) => { g.box('paper', -w / 2, 0, -d / 2, w / 2, h, d / 2 - 0.4); g.face(`art:${art}:${(Math.round(w / h * 20) / 20).toFixed(2)}`, w, h, 0, h / 2, d / 2); };
+const triple = (k: string, arts: string[]): GenFn => (g, w, h, d) => { const gap = Math.min(60, w * 0.05), a = (w - gap * 2) / 3; arts.forEach((t, i) => frame(g, k, t, a, h, d, (i - 1) * (a + gap), h / 2, 14, Math.min(40, a * 0.12))); };
+const mirror = (kind: 'round' | 'rect' | 'arch' | 'led', k: string): GenFn => (g, w, h, d) => {
+  const f = kind === 'led' ? 0 : 12, r = Math.min(w, h) / 2, cy = h / 2, of = (a: number, path = false) => (kind === 'round' ? disc(r - a, 0, cy, path) : kind === 'arch' ? archShape(w - 2 * a, h - 2 * a, cy, path) : rrect(w - 2 * a, h - 2 * a, kind === 'led' ? 22 : 3, 0, cy, path));
+  if (f) { const s = of(0); s.holes.push(of(f, true)); g.slab(k, s, -d / 2, d, 1.5, 48); g.slab('mirror', of(f - 1), -d / 2, d - 6, 0, 48); }
+  else { g.slab('glow', of(16), -d / 2, d - 6, 0, 16); g.slab('mirror', of(0), d / 2 - 6, 6, 0.6, 16); const s = of(34); s.holes.push(of(46, true)); g.slab('glow', s, d / 2 - 0.2, 0.5, 0, 16); }
+};
+const clock = (k: string, face: string, hand: string): GenFn => (g, w, h, d) => {
+  const r = Math.min(w, h) / 2, cy = h / 2, s = disc(r, 0, cy); s.holes.push(disc(r * 0.94, 0, cy, true)); g.slab(k, s, -d / 2, d, 2, 56); g.cyl(k, 'z', 0, cy, -d / 2 + (d - 14) / 2, r * 0.95, d - 14, r * 0.95, 56); g.add(`dial:${face}`, new THREE.CircleGeometry(r * 0.94, 56).translate(0, cy, d / 2 - 13), true);
+  const arm = (a: number, L: number, b: number, z: number, kk: string) => g.add(kk, new THREE.BoxGeometry(b, L * 1.16, 1.4).translate(0, L * 0.42, 0).rotateZ(-a).translate(0, cy, z)); arm(Math.PI * 2 * (10 + 10 / 60) / 12, r * 0.48, r * 0.045, d / 2 - 10, hand); arm(Math.PI / 3, r * 0.7, r * 0.032, d / 2 - 8, hand); arm(Math.PI * 1.17, r * 0.74, r * 0.01, d / 2 - 6, 'spice0'); g.cyl(hand, 'z', 0, cy, d / 2 - 6, r * 0.04, 4, r * 0.04, 20);
+};
+/* ── duvardaki ötekiler ── */
+const lampUpDown = (k: string): GenFn => (g, w, h, d) => { const r = w / 2; g.slab(k, rrect(w * 0.62, h * 0.5, 4, 0, h / 2), -d / 2, 14, 2, 6); g.box(k, -10, h / 2 - 10, -d / 2 + 10, 10, h / 2 + 10, d / 2 - r); g.cyl(k, 'y', 0, h / 2, d / 2 - r, r, h, r, 36, true); g.cyl(k, 'y', 0, h / 2, d / 2 - r, r - 1, h * 0.5, r - 1, 36); for (const s of [-1, 1]) g.cyl('glow', 'y', 0, h / 2 + s * h * 0.3, d / 2 - r, r - 3, h * 0.12, r - 3, 32); };
+const lampGlobe: GenFn = (g, w, h, d) => { const r = w / 2, y = r * 0.5; g.cyl('brass', 'z', 0, y, -d / 2 + 8, y, 16, y * 0.92, 36); g.pipe('brass', [[0, y, -d / 2 + 14], [0, y, d / 2 - r - 6], [0, y + 8, d / 2 - r], [0, h - 2 * r + 6, d / 2 - r]], 6); g.cyl('brass', 'y', 0, h - 2 * r + 2, d / 2 - r, r * 0.42, 16, r * 0.36, 28); g.ball('glow', 0, h - r, d / 2 - r, r); };
+const shelfWood = (k: string, bracket: boolean): GenFn => (g, w, h, d) => { const t = bracket ? 25 : h; g.box(k, -w / 2, h - t, -d / 2, w / 2, h, d / 2); if (bracket) for (const s of [-1, 1]) { const x = s * (w / 2 - Math.min(120, w * 0.16)); g.box('black', x - 15, 0, -d / 2, x + 15, h - t, -d / 2 + 5); g.box('black', x - 15, h - t - 5, -d / 2, x + 15, h - t, d / 2 - 25); g.pipe('black', [[x, 12, -d / 2 + 5], [x, h * 0.36, 0], [x, h - t - 5, d / 2 - 50]], 5); } };
+const hookRail = (k: string): GenFn => (g, w, h, d) => { const b = 18, n = Math.max(2, Math.round(w / 130)); g.box(k, -w / 2, h * 0.32, -d / 2, w / 2, h, -d / 2 + b); for (let i = 0; i < n; i++) { const x = -w / 2 + (i + 0.5) * w / n; g.cyl('black', 'z', x, h * 0.62, -d / 2 + b + 3, 13, 6); g.pipe('black', [[x, h * 0.62, -d / 2 + b], [x, h * 0.5, d / 2 - 26], [x, h * 0.62, d / 2 - 8], [x, h * 0.84, d / 2 - 6]], 5); g.pipe('black', [[x, h * 0.56, -d / 2 + b], [x, h * 0.16, -d / 2 + b + 6], [x, h * 0.05, -d / 2 + b + 20], [x, h * 0.2, -d / 2 + b + 34]], 4.5); } };
+const kitchenRail: GenFn = (g, w, h, d) => {
+  const y = h - 14, z = d / 2 - 30, n = Math.max(3, Math.round(w / 95)); g.cyl('steel', 'x', 0, y, z, 8, w, 8, 18); for (const s of [-1, 1]) { g.ball('steel', s * (w / 2 - 6), y, z, 10); g.cyl('steel', 'z', s * w * 0.42, y, (z - d / 2) / 2, 7, z + d / 2); g.cyl('steel', 'z', s * w * 0.42, y, -d / 2 + 3, 16, 6); }
+  for (let i = 0; i < n; i++) { const x = -w / 2 + (i + 0.5) * w / n, q = i % 4, L = h - 50 - (q === 1 ? h * 0.12 : 0), b = y - 26; g.pipe('steel', [[x, y - 24, z + 2], [x, y - 4, z + 11], [x, y + 10, z], [x, y - 2, z - 10]], 2, 16); const zz = z + 3;
+    g.box(q === 2 ? 'oak' : 'steel', x - 6, b - L * 0.62, zz - 2, x + 6, b, zz + 2); const e = b - L; if (q === 0) g.add('steel', new THREE.SphereGeometry(L * 0.19, 24, 12, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2).rotateX(-0.5).translate(x, e + L * 0.33, zz + 10)); else if (q === 1) g.slab('steel', rrect(62, L * 0.4, 6, x, e + L * 0.2), zz - 1, 2, 0.4, 6); else if (q === 2) g.slab('oak', rrect(50, L * 0.4, 24, x, e + L * 0.2), zz - 3, 6, 2, 10); else for (let a = 0; a < 5; a++) { const o = (a - 2) * 9; g.pipe('steel', [[x + o * 0.2, e + L * 0.42, zz], [x + o * 1.4, e + L * 0.2, zz + (a % 2) * 8], [x, e + 4, zz]], 1.3, 14); } }
+};
+const tv: GenFn = (g, w, h, d) => { g.slab('black', rrect(w, h, 6, 0, h / 2), d / 2 - 22, 22, 2, 6); g.slab('screen', rrect(w - 10, h - 16, 3, 0, h / 2 + 3), d / 2 - 0.6, 0.8, 0.2, 4); g.box('black', -w * 0.32, h * 0.2, -d / 2 + 16, w * 0.32, h * 0.72, d / 2 - 20); g.box('anth', -220, h / 2 - 110, -d / 2, 220, h / 2 + 110, -d / 2 + 18); };
+const fuseBox: GenFn = (g, w, h, d) => { g.slab('white', rrect(w, h, 8, 0, h / 2), -d / 2, d - 8, 3, 6); g.slab('white', rrect(w - 26, h - 26, 6, 0, h / 2), d / 2 - 9, 9, 2.5, 6); g.slab('anth', rrect(w - 80, 58, 4, 0, h * 0.56), d / 2 - 0.4, 0.8, 0.2, 6); const n = Math.max(3, Math.round((w - 96) / 19)); for (let i = 0; i < n; i++) { const x = -(w - 96) / 2 + (i + 0.5) * (w - 96) / n; g.box('warm', x - 7.5, h * 0.56 - 22, d / 2, x + 7.5, h * 0.56 + 22, d / 2 + 1.4); g.box(i ? 'anth' : 'spice0', x - 4, h * 0.56 - 2, d / 2 + 1.4, x + 4, h * 0.56 + 10, d / 2 + 4); } };
+const intercom: GenFn = (g, w, h, d) => { g.slab('white', rrect(w, h, 10, 0, h / 2), -d / 2, d - 1, 3, 8); g.slab('screen', rrect(w - 28, h * 0.6, 4, 0, h * 0.6), d / 2 - 1.6, 1, 0.3, 6); for (let i = 0; i < 4; i++) g.cyl(i === 1 ? 'spice2' : 'grey', 'z', (i - 1.5) * w * 0.2, h * 0.14, d / 2 - 0.6, 7, 1.2, 7, 24); };
+/** Ad → kurucu. */
+const genFns = (): Record<string, GenFn> => ({
+  'tray-grey': tray('grey'), 'tray-white': tray('white'), 'tray-anth': tray('anth'), 'tray-oak': tray('oak'), 'tray-walnut': tray('walnut'), 'tray-beech': tray('beech'), 'tray-oak-full': tray('oak', true), 'tray-anth-full': tray('anth', true),
+  knives: knifeBlock, spices: spiceTray, plates: plateHolder, 'div-oak': dividers('oak'), 'div-anth': dividers('anth'), boxes: storageBoxes, 'slip-mat': slipMat,
+  's1-white': plug('S'), 's2-white': plug('SS'), 's3-white': plug('SSS'), 's4-white': plug('SSSS'), 'su-white': plug('SU'), 'sc-white': plug('C'), 'ws-white': plug('WS'), 'w1-white': plug('W'), 'w2-white': plug('D'), 'wm-white': plug('M'), 'tn-white': plug('TNS'),
+  's1-anth': plug('S', 'anth'), 's2-anth': plug('SS', 'anth'), 's3-anth': plug('SSS', 'anth'), 'su-anth': plug('SU', 'anth'), 'w1-anth': plug('W', 'anth'), 'w2-anth': plug('D', 'anth'),
+  'rad-panel': panelRad('white'), 'rad-flat': panelRad('white', true), 'rad-panel-anth': panelRad('anth'), 'rad-col-white': columnRad('white'), 'rad-col-anth': columnRad('anth'), 'rad-design-anth': designRad('anth'), 'rad-design-white': designRad('white'), 'towel-white': towelRad('white'), 'towel-anth': towelRad('anth'), 'towel-chrome': towelRad('chrome'), ac: splitAc, boiler, thermostat,
+  'pic-arches': picture('oak', 'arches', 18, 60), 'pic-leaf': picture('black', 'leaf', 16, 70), 'pic-hills': picture('black', 'hills', 18), 'pic-blocks': picture('white', 'blocks', 20, 50), 'pic-ink': picture('walnut', 'ink', 20, 40), 'pic-sea': canvasArt('sea'), 'pic-hills-canvas': canvasArt('hills'), 'pic-three': triple('oak', ['leaf', 'arches', 'ink']), 'pic-three-black': triple('black', ['hills', 'blocks', 'sea']),
+  'mir-round': mirror('round', 'brass'), 'mir-round-black': mirror('round', 'black'), 'mir-rect': mirror('rect', 'black'), 'mir-arch': mirror('arch', 'brass'), 'mir-led': mirror('led', 'white'), 'clock-white': clock('black', 'white', 'black'), 'clock-black': clock('brass', 'black', 'brass'), 'clock-oak': clock('walnut', 'oak', 'black'),
+  'lamp-black': lampUpDown('black'), 'lamp-white': lampUpDown('white'), 'lamp-globe': lampGlobe, 'shelf-oak': shelfWood('oak', false), 'shelf-walnut': shelfWood('walnut', false), 'shelf-bracket': shelfWood('oak', true), 'hooks-oak': hookRail('oak'), 'hooks-walnut': hookRail('walnut'), 'kitchen-rail': kitchenRail, tv, 'fuse-box': fuseBox, intercom,
+});
+let _genFns: Record<string, GenFn> | null = null;
+const _gen = new Map<string, { geo: THREE.BufferGeometry; mats: THREE.Material[] } | null>();
+/** `gen:` modelinin verilen ölçüdeki ağı (ölçü başına bir kez; en çok 90 ağ saklanır). Bilinmeyen ad → null (temsili kutu). */
+function genMesh(id: string, size: Vec3): { geo: THREE.BufferGeometry; mats: THREE.Material[] } | null {
+  const s = size.map(v => Math.max(1, r1(v))) as Vec3, key = `${id}|${s.join('|')}`, hit = _gen.get(key);
+  if (hit !== undefined) { _gen.delete(key); _gen.set(key, hit); return hit; }
+  let out: { geo: THREE.BufferGeometry; mats: THREE.Material[] } | null = null;
+  const fn = (_genFns ??= genFns())[id.slice(GEN.length)];
+  if (fn) try { const g = new Maker(); fn(g, s[0], s[1], s[2]); out = g.done(s); } catch (e) { console.warn('[YAGO][AKSESUAR] model kurulamadı:', id, s, e); }
+  if (_gen.size >= 90) { const [k0, v0] = _gen.entries().next().value!; v0?.geo.dispose(); _gen.delete(k0); }
+  _gen.set(key, out);
+  return out;
 }
 
 // ═════════════════════════════════════════ PARÇANIN AĞI (model + duruş · temsili biçim · askı borusunun üç parçası) ═════════════════════════════════════════
@@ -352,6 +685,7 @@ export function itemNaturalSize(def: Pick<SceneItem, 'modelId' | 'turn' | 'leftI
 }
 /** Parçanın ağları, parça çerçevesinde (orijin = kutunun ortası, ölçü = `size`). Model yükleniyorsa null (hazır olunca onAccessoryGeometry haber verir). */
 export function itemParts(def: SceneItem, size: Vec3): ItemPart[] | null {
+  if (isGenModel(def.modelId) && def.mode !== 'bar') { const g = genMesh(def.modelId!, size); if (g) return [{ key: 'g', geo: g.geo, m: new THREE.Matrix4(), mats: g.mats }]; }
   const mid = modelPiece(def.modelId, def.turn);
   if (mid === 'wait') return null;
   const fill = (p: Piece | null, sx: number, sy: number, sz: number, cx: number, key: string, mirror = false): ItemPart => {

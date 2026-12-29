@@ -27,13 +27,13 @@ import { setAccOpen, useDraft } from './Draft';
 import { DockBar, P, PANEL_CSS, Section } from './DraftView';
 import { MONO_FONT, UI_FONT } from './Ui';
 import { type AxisDir, type Vec3, getShapeMatrix } from './Geometry';
-import { ACCESSORY_ACCEPT, UNIT_FACTOR, importAccessoryFile, isPackModel, onAccessoryGeometry, updateAccessoryModel } from './AccessoryService';
+import { ACCESSORY_ACCEPT, UNIT_FACTOR, importAccessoryFile, onAccessoryGeometry, updateAccessoryModel } from './AccessoryService';
 import { wallSnapFaces } from './Space';
 import { type ModBox, sceneModBoxes, solvePose } from './CatalogService';
 import {
   FACE_SIDES, FACE_SIDE_LABEL, ITEM_MODES, ITEM_MODE_LABEL, ITEM_MODE_SUB, SIDE_LABEL, type FaceSide, type ItemCut, type ItemFit, type ItemFits, type ItemHole, type ItemHost, type ItemMode,
   type ItemPart, type ItemSlot, type PlacedItem, type SceneItem, addItemCat, bodyItemsOf, bodyRay, cancelItemPlacing, cavityHost, defaultFits, deleteItem, deleteItemCat, dropItemModels, duplicateItem,
-  isItemBody, itemCatOf, itemNaturalSize, itemParts, newItem, ownMode, patchPlaced, pickCavityAt, pickDrawerAt, pickPanelFaceAt, pickPlacedAt, placeHostedItem, placeOwnItem, rayBox, refitBodyItems, removePlaced,
+  isGenModel, isItemBody, isReadyModel, itemCatOf, itemNaturalSize, itemParts, newItem, ownMode, patchPlaced, pickCavityAt, pickDrawerAt, pickPanelFaceAt, pickPlacedAt, placeHostedItem, placeOwnItem, rayBox, refitBodyItems, removePlaced,
   renameItemCat, resizeOwnItem, rotateItemPlacing, saveItem, setItemSide, sideAxes, slotOf, solveInSlot, solveItem, solveTopPose, axisEnds, sortedItemCats, startItemPlacing, swapPlaced, underHost, useItems, hostBodies,
 } from './ItemService';
 import { bodyLocalBox } from './PanelGroupService';
@@ -387,7 +387,7 @@ function CutRows({ cuts, onChange }: { cuts: ItemCut[]; onChange: (l: ItemCut[])
 /** Model dosyası yuvası: tıkla ya da dosyayı üstüne bırak. */
 function FileSlot({ label, modelId, onModel, hint }: { label: string; modelId: string | null | undefined; onModel: (id: string | null) => void; hint: string }) {
   const model = useAppStore(s => (modelId ? s.accessoryModels.find(m => m.id === modelId) ?? null : null));
-  const ready = isPackModel(modelId);
+  const ready = isReadyModel(modelId);
   const [busy, setBusy] = useState(false), [err, setErr] = useState<string | null>(null), [over, setOver] = useState(false), inp = useRef<HTMLInputElement>(null);
   const take = async (f: File | undefined | null) => {
     if (!f || busy) return;
@@ -460,7 +460,7 @@ function ItemEditor({ draft, setDraft, tick }: { draft: SceneItem; setDraft: (d:
           {bar && <FileSlot label="Left end" modelId={draft.leftId} onModel={id => set({ leftId: id })} hint="end piece on the left — optional" />}
           {bar && <FileSlot label="Right end" modelId={draft.rightId} onModel={id => set({ rightId: id })} hint={draft.leftId ? 'empty = the left end, mirrored' : 'end piece on the right — optional'} />}
           <div className="it-row">
-            {draft.modelId ? <>
+            {isGenModel(draft.modelId) ? <span className="it-credit" style={{ padding: '2px' }}>Built to its size — change the size and its compartments, ribs or frame are laid out again</span> : draft.modelId ? <>
               <span className="yd-lab" style={{ flex: 'none' }}>Turn it</span>
               {(['X', 'Y', 'Z'] as const).map((l, i) => <button key={l} type="button" className="dp-chip" style={{ flex: 1, justifyContent: 'center' }} onClick={() => turn(i)} title={`Quarter turn around ${l} — until it stands the way it will be fitted`} data-item-turn={l}><RotateCw size={13} strokeWidth={2} />{l}</button>)}
             </> : (
