@@ -1,0 +1,24 @@
+APPLIANCE MODELS (appliance-models.pack) - sources and licences
+================================================================
+
+Third-party models, used under Creative Commons Attribution 4.0 (https://creativecommons.org/licenses/by/4.0/):
+
+* oven-bosch-hbg636, micro-bosch-bfl634
+  This work is based on "Kitchen" (https://sketchfab.com/3d-models/kitchen-886911d5e18f43f2821c7424dcc5029c)
+  by SIMPL (https://sketchfab.com/simpl_kitchen) licensed under CC-BY-4.0.
+  Changes: the two appliances were taken out of the kitchen, scaled to the published product size, textures reduced,
+  logo areas in the textures painted out, material settings changed.
+
+* fridge-sbs
+  This work is based on "Modern Fridge" (https://sketchfab.com/3d-models/modern-fridge-366f7dfa18744ccf8cee119f26446022)
+  by dylanheyes (https://sketchfab.com/dylanheyes) licensed under CC-BY-4.0.
+  Changes: rotated, scaled, textures reduced.
+
+* fridge-top
+  This work is based on "Refrigerator - Grey Polished Metal" (https://sketchfab.com/3d-models/refrigerator-grey-polished-metal-2071bda681b642218b6829b82e4fd93b)
+  by Glowbox 3D (https://sketchfab.com/ra3id) licensed under CC-BY-4.0.
+  Changes: scaled, textures reduced.
+
+All other models in the pack were drawn for Yago. They show no brand; their outer sizes follow common size classes.
+
+Product and brand names belong to their owners and only identify the appliance; Yago is not affiliated with them.

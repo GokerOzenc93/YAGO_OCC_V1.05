@@ -21,6 +21,9 @@
                                 Z = öne. Yüzeyde Y yüzeyden DIŞARI bakar (parçanın tabanı yüzeye oturur). Çözüm: `solveItem`.
    DELİK / CEP                  parçanın bir yüzünden DIŞARI delinir (`side`), yeri o yüzün ortasından (u, v). Motor yalnız değdiği paneli keser
                                 (PanelEngine ← `itemHoleCuttersFor` · `itemSolidCutsFor`).
+   ANKASTRE PAYI (`lip`)        fırın / mikrodalganın önü gövdesinden geniştir ve nişten dışarı taşar: yuvaya GÖVDESİ oturur (ölçü − pay), ön camı
+                                dolabın panellerinin önüne biner, kulbu dışarıda kalır. Ölçü (`size`) her zaman parçanın tamamıdır.
+   HAZIR CİHAZLAR (`APPLIANCES`) bulaşık makinesi · buzdolabı · fırın · mikrodalga; ağları public/appliance-models.pack'ten (`ap:<ad>`), kendi malzemesiyle.
    İÇE AKTARMA: bu dosyayı motor (PanelEngine), sahne (Scene) ve sekme şeridi (Space) okur → yalnız motorun zaten okuduğu çekirdek modülleri içe
    aktarır (Draft / DraftView / Space / CatalogService DEĞER olarak alınmaz: yükleme sırası bozulur, "Cannot access before initialization").
    ═══════════════════════════════════════════════════════════════════════════════════════════════════════════════ */
@@ -28,7 +31,7 @@ import * as THREE from 'three';
 import { create } from 'zustand';
 import { type CavityBox, type CavityPick, type Shape, ViewMode, childPanelsOf, requestRebuild, shapeById, useAppStore } from './store';
 import { type AxisDir, type Vec3, applyBodyParams, cloneJson, genId, getShapeMatrix, localBboxOf, rebuildBodySolid } from './Geometry';
-import { type HoleCutter, accessoryGeometryNow, deleteAccessoryModel, holeCutterOf, libraryPut } from './AccessoryService';
+import { type HoleCutter, accessoryGeometryNow, deleteAccessoryModel, holeCutterOf, isPackModel, libraryPut, packModelMissing } from './AccessoryService';
 import { bodyLocalBox, collectObstacles, gridForObstacles, panelLocalBox, rayCavityCandidates } from './PanelGroupService';
 import { bodyFrontAxis } from './PlinthService';
 import { backPickObstacle } from './BackService';
@@ -56,6 +59,8 @@ export interface ItemHole { id: string; side: AxisDir; u: number; v: number; d: 
 /** Cep (çizilen şekil): dikdörtgen (w × h) ya da daire (w = çap), yüzün ortasından (u, v); `depth` kadar boşaltılır (0 = boydan boya). */
 export interface ItemCut { id: string; side: AxisDir; shape: 'rect' | 'circle'; u: number; v: number; w: number; h: number; depth: number; both?: boolean }
 export type ItemRep = 'box' | 'cylX' | 'cylY' | 'cylZ';
+/** Ankastre payı: önün gövdeden taşması — her yanda (x) · altta (b) · üstte (t) · dolabın ön kenarından dışarı çıkan kısım, kulp dahil (z). */
+export interface ItemLip { x: number; b: number; t: number; z: number }
 export interface SceneItem {
   id: string; name: string; cat: string; mode: ItemMode; createdAt: number; updatedAt?: number;
   /** model dosyası (AccessoryService.importAccessoryFile; yoksa temsili biçim) · duruşu: X · Y · Z çevresinde çeyrek tur sayısı */
@@ -67,6 +72,8 @@ export interface SceneItem {
   /** duvar modu: altının yerden yüksekliği */ elev: number;
   layerId?: string | null; color?: string;
   holes: ItemHole[]; cuts: ItemCut[];
+  /** ankastre payı */ lip?: ItemLip;
+  /** modelin kaynağı / lisansı (önizlemenin altında yazar) */ credit?: string;
 }
 export interface ItemCat { id: string; name: string; order: number }
 /** Yüzey modunda hangi yüze: dolabın altı · hacmin tavanı / tabanı / solu / sağı / arkası · imlecin altındaki panel yüzü. */
@@ -82,9 +89,9 @@ export type ItemHost =
   | { kind: 'drawer'; groupId: string; leafId: string };
 export interface PlacedItem { id: string; itemId: string; def: SceneItem; host: ItemHost; /** yerleşimde / kartta değişen kural (yoksa kayıttaki) */ fit?: ItemFits; spin?: number }
 export interface ItemSlot { box: CavityBox; f: ItemFrame }
-export interface ItemPart { key: string; geo: THREE.BufferGeometry; m: THREE.Matrix4; mirror?: boolean }
+export interface ItemPart { key: string; geo: THREE.BufferGeometry; m: THREE.Matrix4; mirror?: boolean; /** modelin kendi malzemeleri (ağın gruplarına göre) */ mats?: THREE.Material[] }
 export interface ItemSolve {
-  slot: ItemSlot; f: ItemFrame; size: Vec3; center: Vec3;
+  slot: ItemSlot; f: ItemFrame; size: Vec3; center: Vec3; /** yuvaya giren kısım (ankastre payı düşülmüş): sığma denetimi */ inner: Vec3;
   /** parça çerçevesi (orijin = kutunun ortası) → gövde-yerel */ m: THREE.Matrix4;
   /** gövde-yerel sınır kutusu */ box: CavityBox; fits: ItemFits;
 }
@@ -162,7 +169,8 @@ export function normalizeItem(raw: Partial<SceneItem> & { id: string }): SceneIt
     rep: raw.rep === 'cylX' || raw.rep === 'cylY' || raw.rep === 'cylZ' ? raw.rep : 'box',
     ...(mode === 'bar' ? { leftId: raw.leftId || null, rightId: raw.rightId || null } : {}),
     size: [0, 1, 2].map(i => num(sz[i], 400, 1, 20000)) as Vec3, fit: normFits(raw.fit, mode), elev: num(raw.elev, 0, 0, 6000),
-    ...(raw.layerId ? { layerId: raw.layerId } : {}), ...(raw.color ? { color: raw.color } : {}),
+    ...(raw.layerId ? { layerId: raw.layerId } : {}), ...(raw.color ? { color: raw.color } : {}), ...(raw.credit ? { credit: String(raw.credit).slice(0, 200) } : {}),
+    ...(mode === 'volume' && raw.lip && Object.values(raw.lip).some(v => v > 0) ? { lip: { x: num(raw.lip.x, 0, 0, 300), b: num(raw.lip.b, 0, 0, 300), t: num(raw.lip.t, 0, 0, 300), z: num(raw.lip.z, 0, 0, 300) } } : {}),
     holes: (Array.isArray(raw.holes) ? raw.holes : []).slice(0, 40).map(h => ({ id: h?.id || genId('ih'), side: sideOk(h?.side), u: num(h?.u, 0), v: num(h?.v, 0), d: num(h?.d, 5, 0.5, 200), depth: num(h?.depth, 0, 0, 200), ...(h?.both ? { both: true } : {}) })),
     cuts: (Array.isArray(raw.cuts) ? raw.cuts : []).slice(0, 20).map(c => ({ id: c?.id || genId('ic'), side: sideOk(c?.side, 'z-'), shape: c?.shape === 'circle' ? 'circle' as const : 'rect' as const, u: num(c?.u, 0), v: num(c?.v, 0),
       w: num(c?.w, 60, 1, 5000), h: num(c?.h, 60, 1, 5000), depth: num(c?.depth, 0, 0, 200), ...(c?.both ? { both: true } : {}) })),
@@ -207,22 +215,60 @@ function seedItems(): SceneItem[] {
     mk('socket', 'Socket', 'ic-wall', 'wall', [80, 80, 12], { elev: 1100 }, 11),
   ];
 }
+/** HAZIR CİHAZLAR: [ad (paketteki model), katalog adı, ölçü W·H·D (kulp dahil), kaynak?]. Bulaşık makineleri ve solo buzdolapları modül gibi, ankastre
+ *  buzdolabı · fırın · mikrodalga hacmin içine yerleşir. Ölçüler Türkiye'de satılan cihazların ölçü sınıfları (tam ankastre 815 × 598 × 550, yarı
+ *  ankastre 815 × 598 × 573, solo 845 × 600 × 600, fırın 595 × 594, mikrodalga 382 × 594, ankastre buzdolabı 1772'lik niş). */
+const APPLIANCE_REV = 1;
+const APPL_CATS: Array<[string, string]> = [['ic-dish', 'Dishwashers'], ['ic-fridge', 'Fridges'], ['ic-oven', 'Ovens & microwaves']];
+const ccBy = (what: string, who: string) => `“${what}” by ${who} (Sketchfab), CC BY 4.0 — adapted`;
+const APPLIANCES: Array<{ cat: string; mode: ItemMode; lip?: ItemLip; list: Array<[string, string, Vec3, string?]> }> = [
+  { cat: 'ic-dish', mode: 'module', list: [
+    ['dw-full-60', 'Fully integrated 60', [598, 815, 550]], ['dw-full-45', 'Fully integrated 45', [448, 815, 550]],
+    ['dw-semi-60-inox', 'Semi-integrated 60 inox', [598, 815, 573]], ['dw-semi-60-black', 'Semi-integrated 60 black', [598, 815, 573]], ['dw-semi-60-white', 'Semi-integrated 60 white', [598, 815, 573]], ['dw-semi-45-inox', 'Semi-integrated 45 inox', [448, 815, 573]],
+    ['dw-solo-60-white', 'Freestanding 60 white', [600, 845, 600]], ['dw-solo-60-inox', 'Freestanding 60 inox', [600, 845, 600]], ['dw-solo-60-dark', 'Freestanding 60 dark inox', [600, 845, 600]],
+  ] },
+  { cat: 'ic-fridge', mode: 'volume', list: [['fridge-in-combi', 'Built-in fridge-freezer 178', [541, 1772, 548]], ['fridge-in-single', 'Built-in fridge 178', [541, 1772, 548]]] },
+  { cat: 'ic-fridge', mode: 'module', list: [
+    ['fridge-combi-60-inox', 'Bottom freezer 60 inox', [600, 1860, 660]], ['fridge-combi-70-white', 'Bottom freezer 70 white', [700, 1930, 745]], ['fridge-combi-70-black', 'Bottom freezer 70 black glass', [700, 1930, 745]],
+    ['fridge-top', 'Top freezer 84 inox', [840, 1840, 740], ccBy('Refrigerator - Grey Polished Metal', 'Glowbox 3D')], ['fridge-sbs', 'Side by side 91 inox', [908, 1790, 710], ccBy('Modern Fridge', 'dylanheyes')], ['fridge-four-91', 'Four doors 91 black glass', [910, 1830, 731]],
+  ] },
+  { cat: 'ic-oven', mode: 'volume', lip: { x: 17, b: 6, t: 14, z: 65 }, list: [
+    ['oven-bosch-hbg636', 'Bosch HBG636 oven', [594, 595, 592], ccBy('Kitchen', 'SIMPL')], ['oven-60-inox', 'Oven 60 inox', [594, 595, 592]], ['oven-60-black', 'Oven 60 black glass', [594, 595, 592]], ['oven-60-white', 'Oven 60 white glass', [594, 595, 592]],
+    ['oven-60-rustic', 'Oven 60 rustic cream', [594, 595, 592]], ['oven-45-compact', 'Compact oven 45', [594, 455, 592]],
+  ] },
+  { cat: 'ic-oven', mode: 'volume', lip: { x: 17, b: 10, t: 10, z: 15 }, list: [['micro-bosch-bfl634', 'Bosch BFL634 microwave', [594, 382, 318], ccBy('Kitchen', 'SIMPL')]] },
+  { cat: 'ic-oven', mode: 'volume', lip: { x: 17, b: 10, t: 10, z: 20 }, list: [['micro-38-inox', 'Microwave 38 inox', [594, 382, 320]], ['micro-38-white', 'Microwave 38 white', [594, 382, 320]]] },
+];
+function applianceItems(): SceneItem[] {
+  let k = 0;
+  return APPLIANCES.flatMap(g => g.list.map(([m, name, size, credit]) => normalizeItem({ ...newItem(g.mode, g.cat, name), id: `item-ap-${m}`, modelId: `ap:${m}`, size, createdAt: Date.now() + k++, ...(g.lip ? { lip: g.lip } : {}), ...(credit ? { credit } : {}) })));
+}
 const SEED_KEY = 'yago.items.seeded';
 let _saveJob: Promise<void> = Promise.resolve();
 function persist(what: 'list' | 'cats'): void {
   const s = iget();
-  _saveJob = _saveJob.then(() => libraryPut('settings', what === 'list' ? { id: SCENE_ITEMS_ID, list: s.list } : { id: SCENE_ITEM_CATS_ID, list: s.cats })).catch(e => console.warn('[YAGO][AKSESUAR] katalog kaydedilemedi:', e));
+  _saveJob = _saveJob.then(() => libraryPut('settings', what === 'list' ? { id: SCENE_ITEMS_ID, list: s.list } : { id: SCENE_ITEM_CATS_ID, list: s.cats, pack: APPLIANCE_REV })).catch(e => console.warn('[YAGO][AKSESUAR] katalog kaydedilemedi:', e));
 }
 /** Kütüphane açılışı (AccessoryService.readAccessoryLibrary çağırır): kayıtlar bugünkü biçime; ilk açılışta başlıklar + temsili parçalar. */
-export async function loadItemLibrary(rec: { list?: SceneItem[] } | undefined, catRec: { list?: ItemCat[] } | undefined): Promise<void> {
+export async function loadItemLibrary(rec: { list?: SceneItem[] } | undefined, catRec: { list?: ItemCat[]; /** eklenmiş hazır cihaz sürümü */ pack?: number } | undefined): Promise<void> {
   let cats = Array.isArray(catRec?.list) ? catRec!.list!.filter(c => c && c.id) : [], list = Array.isArray(rec?.list) ? rec!.list!.filter(x => x && x.id).map(normalizeItem) : [];
   let seeded = false;
   try { seeded = localStorage.getItem(SEED_KEY) === '1'; } catch { /* özel kip */ }
   const first = !rec && !catRec && !seeded;
   if (!cats.length) cats = CAT_SEED.map(([id, name], order) => ({ id, name, order }));
   if (first) list = seedItems();
+  // Hazır cihazlar bir kez eklenir (sonradan silinen geri gelmez); yerlerini aldıkları, elle değiştirilmemiş temsili kutular kalkar.
+  const more = (catRec?.pack ?? 0) < APPLIANCE_REV;
+  if (more) {
+    const old = new Set(['item-seed-oven', 'item-seed-dish', 'item-seed-fridge']);
+    list = list.filter(x => !(old.has(x.id) && !x.modelId && !x.updatedAt));
+    list = [...list, ...applianceItems().filter(a => !list.some(x => x.id === a.id))];
+    const low = cats.reduce((m, c) => Math.min(m, c.order), 0);
+    cats = [...APPL_CATS.filter(([id]) => !cats.some(c => c.id === id)).map(([id, name], i) => ({ id, name, order: low - APPL_CATS.length + i })), ...cats];
+    if (!list.some(x => x.cat === 'ic-appl')) cats = cats.filter(c => c.id !== 'ic-appl');
+  }
   iset({ loaded: true, cats, list, openCat: sortedItemCats(cats)[0]?.id ?? null, selId: null });
-  if (first || !catRec) { persist('cats'); if (first) persist('list'); }
+  if (first || !catRec || more) { persist('cats'); if (first || more) persist('list'); }
   try { localStorage.setItem(SEED_KEY, '1'); } catch { /* özel kip */ }
   await _saveJob;
 }
@@ -288,14 +334,14 @@ export function orientModel(turn: Vec3, msize: Vec3): { m: THREE.Matrix4; size: 
   const s = new THREE.Vector3(...msize).applyMatrix4(R);
   return { m: R.multiply(new THREE.Matrix4().makeTranslation(0, -msize[1] / 2, 0)), size: [Math.abs(s.x), Math.abs(s.y), Math.abs(s.z)].map(r1) as Vec3 };
 }
-type Piece = { geo: THREE.BufferGeometry; m: THREE.Matrix4; size: Vec3 };
+type Piece = { geo: THREE.BufferGeometry; m: THREE.Matrix4; size: Vec3; mats?: THREE.Material[] };
 /** Model hazırsa parçası; kaydı silinmişse null ('missing'), yükleniyorsa 'wait'. */
 function modelPiece(id: string | null | undefined, turn: Vec3): Piece | 'wait' | null {
   if (!id) return null;
   const g = accessoryGeometryNow(id);
-  if (!g) return useAppStore.getState().accessoryModels.some(m => m.id === id) ? 'wait' : null;
+  if (!g) return (isPackModel(id) ? !packModelMissing(id) : useAppStore.getState().accessoryModels.some(m => m.id === id)) ? 'wait' : null;
   const o = orientModel(turn, g.size);
-  return { geo: g.geo, m: o.m, size: o.size };
+  return { geo: g.look?.geo ?? g.geo, m: o.m, size: o.size, mats: g.look?.mats };
 }
 /** Modelin duruştaki ölçüsü (düzenleyici: "ölçüyü modelden al"); askı borusunda uç parçalarıyla birlikte toplam en. */
 export function itemNaturalSize(def: Pick<SceneItem, 'modelId' | 'turn' | 'leftId' | 'rightId' | 'mode'>): Vec3 | null {
@@ -310,7 +356,7 @@ export function itemParts(def: SceneItem, size: Vec3): ItemPart[] | null {
   if (mid === 'wait') return null;
   const fill = (p: Piece | null, sx: number, sy: number, sz: number, cx: number, key: string, mirror = false): ItemPart => {
     const S = new THREE.Matrix4().makeScale(mirror ? -sx : sx, sy, sz).setPosition(cx, 0, 0);
-    return p ? { key, geo: p.geo, m: S.multiply(p.m), mirror } : { key, geo: repGeo(def.rep), m: S, mirror };
+    return p ? { key, geo: p.geo, m: S.multiply(p.m), mirror, mats: p.mats } : { key, geo: repGeo(def.rep), m: S, mirror };
   };
   const ratio = (v: number, b: number) => (b > 1e-6 ? v / b : 1);
   if (def.mode !== 'bar') return [fill(mid, mid ? ratio(size[0], mid.size[0]) : size[0], mid ? ratio(size[1], mid.size[1]) : size[1], mid ? ratio(size[2], mid.size[2]) : size[2], 0, 'm')];
@@ -362,16 +408,17 @@ function span(slot: ItemSlot, f: ItemFrame, i: number): [number, number] {
 /** Parçayı yuvaya oturtur: eksen başına kural → ölçü + merkez. Kendi gövdesinde parça gövdeyi doldurur. */
 export function solveInSlot(def: SceneItem, slot: ItemSlot, fitsIn: ItemFits | undefined, spin = 0, own = false): ItemSolve {
   const f = spinFrame(slot.f, spin), fits = (own ? [fitOf(true), fitOf(true), fitOf(true)] : fitsIn ?? def.fit) as ItemFits;
-  const size: Vec3 = [0, 0, 0], center: Vec3 = [0, 0, 0];
+  const size: Vec3 = [0, 0, 0], center: Vec3 = [0, 0, 0], inner: Vec3 = [0, 0, 0], lip = own ? undefined : def.lip, over: Vec3 = [2 * (lip?.x ?? 0), (lip?.b ?? 0) + (lip?.t ?? 0), lip?.z ?? 0], shift: Vec3 = [0, ((lip?.t ?? 0) - (lip?.b ?? 0)) / 2, over[2] / 2];
   for (let i = 0; i < 3; i++) {
-    const [lo, hi] = span(slot, f, i), ft = fits[i], w = ft.grow ? Math.max(1, hi - lo - 2 * ft.gap) : def.size[i];
+    const [lo, hi] = span(slot, f, i), ft = fits[i], w = Math.max(1, ft.grow ? hi - lo - 2 * ft.gap : def.size[i] - over[i]);
     const c = ft.grow || ft.at === 0 ? (lo + hi) / 2 + ft.off : ft.at < 0 ? lo + w / 2 + ft.off : hi - w / 2 - ft.off;
-    size[i] = r1(w); center[axisOf(f[i])] += signOf(f[i]) * c;
+    // Yuvaya gövdesi oturur; önün taşan kısmı ölçüye eklenir (yanlarda ortalı, altta / üstte kendi payı, derinlikte öne doğru).
+    inner[i] = r1(w); size[i] = r1(w + over[i]); center[axisOf(f[i])] += signOf(f[i]) * (c + shift[i]);
   }
   const m = new THREE.Matrix4().makeBasis(new THREE.Vector3(...AX[f[0]]), new THREE.Vector3(...AX[f[1]]), new THREE.Vector3(...AX[f[2]])).setPosition(center[0], center[1], center[2]);
   const half: Vec3 = [0, 0, 0];
   for (let i = 0; i < 3; i++) half[axisOf(f[i])] = size[i] / 2;
-  return { slot, f, size, center: center.map(r1) as Vec3, m, box: boxOf(center.map((c, i) => c - half[i]) as Vec3, center.map((c, i) => c + half[i]) as Vec3), fits };
+  return { slot, f, size, inner, center: center.map(r1) as Vec3, m, box: boxOf(center.map((c, i) => c - half[i]) as Vec3, center.map((c, i) => c + half[i]) as Vec3), fits };
 }
 export function solveItem(body: Shape, it: PlacedItem, st = useAppStore.getState()): ItemSolve | null {
   const slot = slotOf(body, it, st);
