@@ -5788,9 +5788,18 @@ export const DoorHandles: React.FC<{ shape: { id: string } }> = ({ shape }) => {
  *  aksesuarın kendi gövdesindeki parça (bulaşık makinesi, tablo …). Model ağı ya da temsili biçim; seçili parça turuncu çerçeveli. Tıklanmaz —
  *  seçim Items.ItemSceneLayer'da hesapla yapılır (kapak kapalıyken dolabın seçilmesi bozulmasın). */
 const ITEM_COLOR = '#b8bcc2';
+/** Modelin kendi malzemesinin SAHNE kopyası: donanım metalleriyle aynı stüdyoyu yansıtır (parlak cam / inox düz gri kalmasın). Dokular ortaktır;
+ *  katalog resimleri ve render kipi asıl malzemeyi okur. */
+const _litMats = new WeakMap<THREE.Material, THREE.Material>();
+function litMat(m: THREE.Material, env: THREE.Texture): THREE.Material {
+  let c = _litMats.get(m) as THREE.MeshStandardMaterial | undefined;
+  if (!c) { c = m.clone() as THREE.MeshStandardMaterial; _litMats.set(m, c); }
+  if (c.envMap !== env) { c.envMap = env; c.envMapIntensity = 0.75; c.needsUpdate = true; }
+  return c;
+}
 export const BodyItems: React.FC<{ shape: Shape }> = ({ shape }) => {
   const { accessoryLayers } = useStoreFields('accessoryLayers', 'drawerUnits', 'drawerBoxes', 'accessoryModels', 'doorGroups');   // çekmece yuvası / model kaydı bunlara bağlı
-  const picked = useItems(s => s.picked);
+  const picked = useItems(s => s.picked), env = useMetalEnv();
   const [, setTick] = useState(0);
   useEffect(() => onAccessoryGeometry(() => setTick(t => t + 1)), []);
   return (
@@ -5801,7 +5810,9 @@ export const BodyItems: React.FC<{ shape: Shape }> = ({ shape }) => {
         const color = it.def.color ?? accessoryLayers.find(l => l.id === it.def.layerId)?.color ?? ITEM_COLOR, on = picked?.id === it.id && picked.shapeId === shape.id;
         return (
           <group key={it.id} name={`item-${it.id}`}>
-            {parts.map(p => (
+            {parts.map(p => p.mats && !it.def.color && !it.def.layerId ? (
+              <mesh key={`${p.key}-own`} geometry={p.geo} material={p.mats.map(m => litMat(m, env))} matrix={new THREE.Matrix4().multiplyMatrices(s.m, p.m)} matrixAutoUpdate={false} raycast={noRaycast} castShadow receiveShadow dispose={null} />
+            ) : (
               <mesh key={p.key} geometry={p.geo} matrix={new THREE.Matrix4().multiplyMatrices(s.m, p.m)} matrixAutoUpdate={false} raycast={noRaycast} castShadow receiveShadow>
                 <meshStandardMaterial color={color} roughness={0.5} metalness={0.25} side={THREE.DoubleSide} />
               </mesh>

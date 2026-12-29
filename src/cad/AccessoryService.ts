@@ -36,10 +36,37 @@ export const isSupportedAccessoryFile = (fileName: string) => !!ACCESSORY_FORMAT
 /* ───────────────────────────── Dosya → geometri ───────────────────────────── */
 const textOf = (buf: ArrayBuffer) => new TextDecoder().decode(buf);
 
-/** Bir sahne / mesh ağacını TEK geometriye indirger (dünya matrisleri uygulanır; yalnız konum + varsa normal). */
+/** MODELİN KENDİ MALZEMESİ: `geo` = normalize ağın aynı köşeleri + doku koordinatı + malzeme grupları; `mats[grup.materialIndex]`.
+ *  Yalnız dosyada gerçekten renk / doku varsa gelir (STL · STEP · DWG'de yok → parça tek renk çizilir). */
+export interface AccessoryLook { geo: THREE.BufferGeometry; mats: THREE.Material[] }
+type RawLook = { uv: Float32Array; groups: Array<{ start: number; count: number; mat: number }>; mats: THREE.Material[] };
+const plainMat = (m: THREE.Material): boolean => { const a = m as THREE.MeshStandardMaterial; return !a.map && !(a.metalness > 0.5 && a.metalnessMap) && (!a.color || (a.color.r > 0.79 && a.color.g > 0.79 && a.color.b > 0.79)); };
+/** Dosyadaki malzeme → fiziksel tabanlı eşi (OBJ / FBX / DAE / 3DS Phong ya da Lambert verir). Ayna kopyalı parçalarda içi dışına dönmesin: iki yüzlü. */
+function toStandard(m: THREE.Material): THREE.Material {
+  const a = m as THREE.MeshPhongMaterial & { isMeshStandardMaterial?: boolean };
+  if (a.isMeshStandardMaterial) { m.side = THREE.DoubleSide; return m; }
+  return new THREE.MeshStandardMaterial({ name: m.name, color: a.color ?? '#ffffff', map: a.map ?? null, normalMap: a.normalMap ?? null, transparent: m.transparent, opacity: m.opacity, alphaTest: m.alphaTest,
+    metalness: 0, roughness: a.shininess != null ? THREE.MathUtils.clamp(1 - Math.sqrt(a.shininess / 200), 0.2, 0.9) : 0.6, side: THREE.DoubleSide });
+}
+/** Ağları malzemesine göre dizer (aynı malzeme tek grup → az çizim) ve doku koordinatlarını toplar; anlamlı malzeme yoksa null. */
+function lookOf(parts: Array<{ mat: THREE.Material; uv: Float32Array }>): RawLook | null {
+  const mats = [...new Set(parts.map(p => p.mat))];
+  if (!parts.length || mats.every(plainMat)) return null;
+  const uv = new Float32Array(parts.reduce((n, p) => n + p.uv.length, 0)), groups: RawLook['groups'] = [];
+  let at = 0;
+  for (const p of parts) {
+    uv.set(p.uv, at);
+    const start = at / 2, count = p.uv.length / 2, mat = mats.indexOf(p.mat), last = groups[groups.length - 1];
+    if (last && last.mat === mat) last.count += count; else groups.push({ start, count, mat });
+    at += p.uv.length;
+  }
+  return { uv, groups, mats: mats.map(toStandard) };
+}
+/** Bir sahne / mesh ağacını TEK geometriye indirger (dünya matrisleri uygulanır; konum + varsa normal). Modelin malzemesi varsa
+ *  `userData.look`'ta gelir (normalizeAccessoryGeometry ağa bağlar). */
 function flattenObject(root: THREE.Object3D): THREE.BufferGeometry | null {
   root.updateMatrixWorld(true);
-  const parts: THREE.BufferGeometry[] = [];
+  const found: Array<{ geo: THREE.BufferGeometry; mat: THREE.Material; uv: Float32Array }> = [];
   root.traverse(o => {
     const m = o as THREE.Mesh;
     if (!m.isMesh || !m.geometry) return;
@@ -51,9 +78,21 @@ function flattenObject(root: THREE.Object3D): THREE.BufferGeometry | null {
     const nrm = g.getAttribute('normal');
     if (nrm) only.setAttribute('normal', nrm.clone());
     only.applyMatrix4(m.matrixWorld);
-    parts.push(only);
+    const uvA = g.getAttribute('uv'), uv = new Float32Array(pos.count * 2), list = Array.isArray(m.material) ? m.material : [m.material];
+    if (uvA) for (let i = 0; i < pos.count; i++) { uv[i * 2] = uvA.getX(i); uv[i * 2 + 1] = uvA.getY(i); }
+    if (list.length < 2 || !g.groups.length) { found.push({ geo: only, mat: list[0], uv }); return; }
+    // Çok malzemeli ağ: malzeme başına ayrı parça.
+    for (const gr of g.groups) {
+      const from = gr.start, to = Math.min(pos.count, gr.start + gr.count); if (!(to > from)) continue;
+      const cut = new THREE.BufferGeometry();
+      for (const k of Object.keys(only.attributes)) { const a = only.getAttribute(k) as THREE.BufferAttribute; cut.setAttribute(k, new THREE.BufferAttribute(a.array.slice(from * 3, to * 3), 3)); }
+      found.push({ geo: cut, mat: list[gr.materialIndex ?? 0] ?? list[0], uv: uv.slice(from * 2, to * 2) });
+    }
   });
-  if (!parts.length) return null;
+  if (!found.length) return null;
+  const order = [...new Set(found.map(f => f.mat))];
+  found.sort((a, b) => order.indexOf(a.mat) - order.indexOf(b.mat));
+  const parts = found.map(f => f.geo);
   const allNormals = parts.every(p => !!p.getAttribute('normal'));
   if (!allNormals) for (const p of parts) p.deleteAttribute('normal');
   const merged = parts.length === 1 ? parts[0] : mergeGeometries(parts, false);
@@ -63,9 +102,13 @@ function flattenObject(root: THREE.Object3D): THREE.BufferGeometry | null {
   let bad = !nrm;
   if (nrm) for (let i = 0; i < nrm.count; i += Math.max(1, Math.floor(nrm.count / 256))) { if (Math.hypot(nrm.getX(i), nrm.getY(i), nrm.getZ(i)) < 0.5) { bad = true; break; } }
   if (bad) merged.computeVertexNormals();
+  const look = lookOf(found);
+  if (look) merged.userData.look = look;
   return merged;
 }
 
+/** Gömülü dokusu sonradan çözülen biçimlerde (FBX · DAE · 3DS) doku gelince sahne yeniden çizilsin. */
+const lateTextures = (): THREE.LoadingManager => { const m = new THREE.LoadingManager(); m.onLoad = () => notify(); return m; };
 /** Ham bayt dizisini biçimine göre çözer → ham (birimsiz, normalize edilmemiş) geometri. */
 export async function parseAccessoryBytes(bytes: ArrayBuffer, fileName: string): Promise<THREE.BufferGeometry> {
   const ext = extOf(fileName);
@@ -88,11 +131,11 @@ export async function parseAccessoryBytes(bytes: ArrayBuffer, fileName: string):
     }
     case 'fbx': {
       const { FBXLoader } = await import('three/examples/jsm/loaders/FBXLoader.js');
-      return need(flattenObject(new FBXLoader().parse(bytes, path)));
+      return need(flattenObject(new FBXLoader(lateTextures()).parse(bytes, path)));
     }
     case 'dae': {
       const { ColladaLoader } = await import('three/examples/jsm/loaders/ColladaLoader.js');
-      return need(flattenObject(new ColladaLoader().parse(textOf(bytes), path).scene));
+      return need(flattenObject(new ColladaLoader(lateTextures()).parse(textOf(bytes), path).scene));
     }
     case 'ply': {
       const { PLYLoader } = await import('three/examples/jsm/loaders/PLYLoader.js');
@@ -104,7 +147,7 @@ export async function parseAccessoryBytes(bytes: ArrayBuffer, fileName: string):
     }
     case '3ds': {
       const { TDSLoader } = await import('three/examples/jsm/loaders/TDSLoader.js');
-      return need(flattenObject(new TDSLoader().parse(bytes, path)));
+      return need(flattenObject(new TDSLoader(lateTextures()).parse(bytes, path)));
     }
     case 'amf': {
       const { AMFLoader } = await import('three/examples/jsm/loaders/AMFLoader.js');
@@ -127,8 +170,10 @@ export async function parseAccessoryBytes(bytes: ArrayBuffer, fileName: string):
 const need = (g: THREE.BufferGeometry | null): THREE.BufferGeometry => { if (!g) throw new Error('The file has no mesh geometry'); return g; };
 
 /** NORMALİZE: birim ölçeği, yukarı ekseni (Z-yukarı → Y-yukarı), XZ'de merkez, taban y = 0. Döner: geometri + ölçü (mm). */
-export function normalizeAccessoryGeometry(raw: THREE.BufferGeometry, unit: AccessoryUnit, upAxis: 'y' | 'z'): { geo: THREE.BufferGeometry; size: Vec3 } {
-  const geo = raw.clone();
+export interface AccessoryMesh { geo: THREE.BufferGeometry; size: Vec3; look?: AccessoryLook }
+export function normalizeAccessoryGeometry(raw: THREE.BufferGeometry, unit: AccessoryUnit, upAxis: 'y' | 'z'): AccessoryMesh {
+  const rl = raw.userData.look as RawLook | undefined;
+  const geo = raw.clone(); geo.userData = {};
   const k = UNIT_FACTOR[unit];
   if (k !== 1) geo.scale(k, k, k);
   if (upAxis === 'z') geo.rotateX(-Math.PI / 2);
@@ -137,8 +182,15 @@ export function normalizeAccessoryGeometry(raw: THREE.BufferGeometry, unit: Acce
   const cx = (bb.min.x + bb.max.x) / 2, cz = (bb.min.z + bb.max.z) / 2;
   geo.translate(-cx, -bb.min.y, -cz);
   geo.computeBoundingBox();
-  const b2 = geo.boundingBox!;
-  return { geo, size: [round1(b2.max.x - b2.min.x), round1(b2.max.y - b2.min.y), round1(b2.max.z - b2.min.z)] };
+  const b2 = geo.boundingBox!, size: Vec3 = [round1(b2.max.x - b2.min.x), round1(b2.max.y - b2.min.y), round1(b2.max.z - b2.min.z)];
+  if (!rl) return { geo, size };
+  // Köşe dizileri ortaktır (ikinci kopya tutulmaz); doku koordinatı ve gruplar yalnız malzemeli eşinde: ağı birleştiren öteki okuyucular etkilenmez.
+  const lg = new THREE.BufferGeometry();
+  for (const k of ['position', 'normal']) { const a = geo.getAttribute(k); if (a) lg.setAttribute(k, a); }
+  lg.setAttribute('uv', new THREE.BufferAttribute(rl.uv, 2));
+  for (const g of rl.groups) lg.addGroup(g.start, g.count, g.mat);
+  lg.boundingBox = b2.clone();
+  return { geo, size, look: { geo: lg, mats: rl.mats } };
 }
 
 /* ───────────────────────────── DWG / DXF → STL (dwg2stl.wasm) ───────────────────────────── */
@@ -262,11 +314,11 @@ export const HANDLES_ID = 'handles';
 export const HANDLE_PLACES_ID = 'handlePlaces';
 
 /** Çözülmüş (hazır) geometriler — eşzamanlı okuma için. */
-const readyGeo = new Map<string, { geo: THREE.BufferGeometry; size: Vec3 }>();
+const readyGeo = new Map<string, AccessoryMesh>();
 /** Ham bayt dizileri (IDB'den ya da içe aktarımdan) — geometri çözümü için bellek kopyası. */
 const bytesCache = new Map<string, ArrayBuffer>();
 /** Normalize geometri + ölçü önbelleği (model id → söz). */
-const geoCache = new Map<string, Promise<{ geo: THREE.BufferGeometry; size: Vec3 }>>();
+const geoCache = new Map<string, Promise<AccessoryMesh>>();
 const listeners = new Set<() => void>();
 const notify = () => { for (const l of listeners) l(); };
 /** Geometri önbelleği değişince (yükleme bitti) bileşenler yeniden okusun. */
@@ -352,15 +404,18 @@ export async function importAccessoryFile(file: File, unit?: AccessoryUnit, upAx
     unit = unit ?? DWG_UNIT[report.units] ?? 'mm';
     converted = { source: file.name, note: dwgNote(report, unit) };
   }
-  const u = unit ?? 'mm', up = upAxis ?? defaultUpAxis(fileName);
+  const up = upAxis ?? defaultUpAxis(fileName);
+  let u: AccessoryUnit = unit ?? 'mm';
   const raw = await parseAccessoryBytes(bytes, fileName);
-  const { geo, size } = normalizeAccessoryGeometry(raw, u, up);
+  // glTF'in birimi metredir; birim verilmediyse ve model birkaç birimden küçükse metre sayılır (1 mm'lik fırın gelmesin).
+  if (!unit && ['glb', 'gltf'].includes(extOf(fileName))) { raw.computeBoundingBox(); const d = raw.boundingBox!.getSize(new THREE.Vector3()); if (Math.max(d.x, d.y, d.z) < 10) u = 'm'; }
+  const { geo, size, look } = normalizeAccessoryGeometry(raw, u, up);
   raw.dispose();
   const model: AccessoryModel = {
     id: id ?? genId('acc'), name: (name || base).trim() || 'Model', fileName, ext: extOf(fileName), unit: u, upAxis: up, size, createdAt: Date.now(), ...converted,
   };
   bytesCache.set(model.id, bytes);
-  geoCache.set(model.id, Promise.resolve({ geo, size })); readyGeo.set(model.id, { geo, size });
+  geoCache.set(model.id, Promise.resolve({ geo, size, look })); readyGeo.set(model.id, { geo, size, look });
   useAppStore.getState().upsertAccessoryModel(model);
   await idbPut('models', { ...model, bytes } as ModelRecord);
   notify();
@@ -387,6 +442,7 @@ export async function updateAccessoryModel(id: string, patch: Partial<Pick<Acces
   notify();
 }
 export async function deleteAccessoryModel(id: string): Promise<void> {
+  if (isPackModel(id)) return;
   const st = useAppStore.getState();
   st.removeAccessoryModel(id);
   // Parçayı kullanan ayak modellerinden düşer.
@@ -400,10 +456,37 @@ export async function deleteAccessoryModel(id: string): Promise<void> {
   notify();
 }
 
+/* HAZIR CİHAZ MODELLERİ (`ap:<ad>`): public/appliance-models.pack — [u32 başlık boyu][JSON {ad: [başlangıç, boy]}][GLB'ler] (metre, önü +Z).
+   Kütüphaneye kopyalanmaz, buluta yazılmaz: çizimde yalnız adı durur, ağı her makinede paketten gelir. Lisanslar: public/appliance-models-licenses.txt. */
+const PACK_PREFIX = 'ap:';
+export const isPackModel = (id: string | null | undefined): boolean => !!id && id.startsWith(PACK_PREFIX);
+const badPack = new Set<string>();
+/** Paketteki model okunamadı mı (yerine temsili kutu çizilir). */
+export const packModelMissing = (id: string): boolean => badPack.has(id);
+let _apPack: Promise<{ index: Record<string, [number, number]>; bytes: ArrayBuffer; base: number }> | null = null;
+function appliancePack(): NonNullable<typeof _apPack> {
+  return (_apPack ??= (async () => {
+    const res = await fetch(`${import.meta.env.BASE_URL}appliance-models.pack`); if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const bytes = await res.arrayBuffer(), n = new DataView(bytes).getUint32(0, true);
+    return { index: JSON.parse(new TextDecoder().decode(new Uint8Array(bytes, 4, n))) as Record<string, [number, number]>, bytes, base: 4 + n };
+  })().catch(e => { _apPack = null; throw e; }));
+}
+function packGeometry(id: string): Promise<AccessoryMesh> | null {
+  if (badPack.has(id)) return null;
+  const p = (async () => {
+    const k = await appliancePack(), at = k.index[id.slice(PACK_PREFIX.length)]; if (!at) throw new Error('not in the pack');
+    const raw = await parseAccessoryBytes(k.bytes.slice(k.base + at[0], k.base + at[0] + at[1]), 'model.glb'), n = normalizeAccessoryGeometry(raw, 'm', 'y');
+    raw.dispose(); return n;
+  })();
+  p.catch(e => { console.warn('[YAGO][AKSESUAR] hazır model okunamadı:', id, e); badPack.add(id); dropGeo(id); notify(); });
+  geoCache.set(id, p);
+  return p;
+}
 /** Modelin normalize geometrisi (önbellek; gerekirse baytlardan çözer). */
-export function accessoryGeometry(modelId: string): Promise<{ geo: THREE.BufferGeometry; size: Vec3 }> | null {
+export function accessoryGeometry(modelId: string): Promise<AccessoryMesh> | null {
   const hit = geoCache.get(modelId);
   if (hit) return hit;
+  if (isPackModel(modelId)) return packGeometry(modelId);
   const m = useAppStore.getState().accessoryModels.find(x => x.id === modelId);
   const bytes = bytesCache.get(modelId);
   if (!m || !bytes) return null;
@@ -413,7 +496,7 @@ export function accessoryGeometry(modelId: string): Promise<{ geo: THREE.BufferG
   return p;
 }
 /** Çözülmüş geometri (hazırsa); hazır değilse yüklemeyi başlatır ve null döner (hazır olunca onAccessoryGeometry tetiklenir). */
-export function accessoryGeometryNow(modelId: string): { geo: THREE.BufferGeometry; size: Vec3 } | null {
+export function accessoryGeometryNow(modelId: string): AccessoryMesh | null {
   const r = readyGeo.get(modelId);
   if (r) return r;
   const p = accessoryGeometry(modelId);
@@ -530,7 +613,7 @@ export function detectPartEmbed(geo: THREE.BufferGeometry, scaleY = 1): number {
 const modelSizeNow = (id: string): Vec3 | null => useAppStore.getState().accessoryModels.find(m => m.id === id)?.size ?? null;
 /** AYAK MONTAJI (çizim): düzen + çözülmüş geometriler. Hazır olmayan parça varsa null. */
 export function legAssembly(leg: LegModel, h: number, geoOf: (id: string) => { geo: THREE.BufferGeometry; size: Vec3 } | null = accessoryGeometryNow): LegAssemblyPart[] | null {
-  const geos = new Map<string, { geo: THREE.BufferGeometry; size: Vec3 }>();
+  const geos = new Map<string, AccessoryMesh>();
   for (const p of leg.parts) { const g = geoOf(p.modelId); if (!g) return null; geos.set(p.modelId, g); }
   const lay = legLayout(leg, h, id => geos.get(id)?.size ?? null);
   return lay ? lay.map(p => ({ ...p, geo: geos.get(p.modelId)!.geo })) : null;

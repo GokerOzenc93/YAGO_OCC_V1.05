@@ -27,7 +27,7 @@ import { setAccOpen, useDraft } from './Draft';
 import { DockBar, P, PANEL_CSS, Section } from './DraftView';
 import { MONO_FONT, UI_FONT } from './Ui';
 import { type AxisDir, type Vec3, getShapeMatrix } from './Geometry';
-import { ACCESSORY_ACCEPT, UNIT_FACTOR, importAccessoryFile, onAccessoryGeometry, updateAccessoryModel } from './AccessoryService';
+import { ACCESSORY_ACCEPT, UNIT_FACTOR, importAccessoryFile, isPackModel, onAccessoryGeometry, updateAccessoryModel } from './AccessoryService';
 import { wallSnapFaces } from './Space';
 import { type ModBox, sceneModBoxes, solvePose } from './CatalogService';
 import {
@@ -37,6 +37,8 @@ import {
   renameItemCat, resizeOwnItem, rotateItemPlacing, saveItem, setItemSide, sideAxes, slotOf, solveInSlot, solveItem, solveTopPose, axisEnds, sortedItemCats, startItemPlacing, swapPlaced, underHost, useItems, hostBodies,
 } from './ItemService';
 import { bodyLocalBox } from './PanelGroupService';
+import { getSharedPreviewRenderer } from './PanelSchematics';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 
 // Yerleştirme sürerken öteki sahne araçları (modül araçları, mekân, komut satırı) beklesin: katalogla aynı bayrak.
 useItems.subscribe((s, o) => { if (!!s.placing !== !!o.placing) useDraft.setState({ catPlacing: !!s.placing }); });
@@ -82,6 +84,7 @@ const CSS = `
 .it-stage{position:relative;height:clamp(96px,19vh,190px);border-radius:9px;overflow:hidden;background:radial-gradient(120% 90% at 50% 38%,#ffffff 0%,#f6f2ec 62%,#efeae2 100%);box-shadow:inset 0 0 0 1px var(--line)}
 .it-stage canvas{position:absolute;inset:0;width:100%;height:100%;display:block;cursor:grab;touch-action:none}
 .it-stage .msg{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font:500 11.5px ${UI_FONT};color:#a39b91;pointer-events:none}
+.it-credit{font:500 9.5px ${UI_FONT};color:#8a8279;line-height:1.35}
 .it-dim{position:absolute;left:7px;bottom:7px;height:20px;padding:0 8px;border-radius:99px;display:flex;align-items:center;background:rgba(255,255,255,.92);box-shadow:0 0 0 1px rgba(60,50,40,.09);font:600 10px ${MONO_FONT};color:#44403c;pointer-events:none}
 .it-row{display:flex;align-items:center;gap:6px;min-width:0}
 .it-row .yd-cell{flex:1}
@@ -151,11 +154,11 @@ type Proj = (p: Vec3) => [number, number];
 const _p = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()], _e1 = new THREE.Vector3(), _e2 = new THREE.Vector3();
 /** Parçaları ressam sıralamasıyla tuvale çizer (W × H aygıt pikseli). `tight`: görünüşe tam sığdır; değilse saran küreye göre (döndürürken ölçek
  *  oynamaz). Döner: parça çerçevesindeki noktayı tuvale düşüren işlev (delik işaretleri için). */
-function paintParts(ctx: CanvasRenderingContext2D, W: number, H: number, parts: ItemPart[], az: number, el: number, tight: boolean, rgb: [number, number, number] = [178, 181, 186]): Proj | null {
+function paintParts(ctx: CanvasRenderingContext2D, W: number, H: number, parts: ItemPart[], az: number, el: number, tight: boolean): Proj | null {
   const a = az * Math.PI / 180, b = el * Math.PI / 180, R = new THREE.Vector3(Math.cos(a), 0, -Math.sin(a)), V = new THREE.Vector3(Math.sin(a) * Math.cos(b), Math.sin(b), Math.cos(a) * Math.cos(b));
   const U = new THREE.Vector3().crossVectors(V, R), Lg = new THREE.Vector3().copy(V).addScaledVector(U, 0.7).addScaledVector(R, -0.35).normalize();
   const total = parts.reduce((n, p) => n + Math.floor((p.geo.getIndex()?.count ?? p.geo.getAttribute('position').count) / 3), 0), step = Math.max(1, Math.ceil(total / 24000));
-  const tris: number[][] = [];
+  const tris: number[][] = [], rgb = [178, 181, 186];
   let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity, rad = 0;
   for (const part of parts) {
     const pos = part.geo.getAttribute('position') as THREE.BufferAttribute, idx = part.geo.getIndex(), n = Math.floor((idx ? idx.count : pos.count) / 3);
@@ -183,6 +186,41 @@ function paintParts(ctx: CanvasRenderingContext2D, W: number, H: number, parts: 
   }
   return p => { const v = _e1.set(p[0], p[1], p[2]); return [X(v.dot(R)), Y(v.dot(U))]; };
 }
+/** KENDİ MALZEMELİ model: aynı görünüş (aynı açı, aynı ölçek) paylaşılan ekran-dışı WebGL çizicisiyle çizilip tuvale aktarılır. */
+let _lookEnv: { r: THREE.WebGLRenderer; env: THREE.Texture } | null = null;
+function renderParts(ctx: CanvasRenderingContext2D, W: number, H: number, parts: ItemPart[], az: number, el: number, tight: boolean): Proj | null {
+  const r = getSharedPreviewRenderer(); if (!r) return null;
+  if (!_lookEnv || _lookEnv.r !== r) { const pm = new THREE.PMREMGenerator(r); _lookEnv = { r, env: pm.fromScene(new RoomEnvironment(r), 0.04).texture }; pm.dispose(); }
+  const a = az * Math.PI / 180, b = el * Math.PI / 180, V = new THREE.Vector3(Math.sin(a) * Math.cos(b), Math.sin(b), Math.cos(a) * Math.cos(b)), R = new THREE.Vector3(Math.cos(a), 0, -Math.sin(a)), U = new THREE.Vector3().crossVectors(V, R);
+  let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity, rad = 0;
+  for (const part of parts) {
+    if (!part.geo.boundingBox) part.geo.computeBoundingBox();
+    const bx = part.geo.boundingBox!;
+    for (let i = 0; i < 8; i++) {
+      const v = _e1.set(i & 1 ? bx.max.x : bx.min.x, i & 2 ? bx.max.y : bx.min.y, i & 4 ? bx.max.z : bx.min.z).applyMatrix4(part.m), x = v.dot(R), y = v.dot(U);
+      x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); rad = Math.max(rad, v.length());
+    }
+  }
+  if (!(rad > 0)) return null;
+  const pad = Math.max(6, Math.min(W, H) * 0.08), s = tight ? Math.min((W - 2 * pad) / Math.max(1e-3, x1 - x0), (H - 2 * pad) / Math.max(1e-3, y1 - y0)) : (Math.min(W, H) / 2 - pad) / rad;
+  const cx = tight ? (x0 + x1) / 2 : 0, cy = tight ? (y0 + y1) / 2 : 0;
+  const cam = new THREE.OrthographicCamera(-W / 2 / s, W / 2 / s, H / 2 / s, -H / 2 / s, 0, rad * 8);
+  cam.up.copy(U); cam.position.copy(R).multiplyScalar(cx).addScaledVector(U, cy).addScaledVector(V, rad * 4); cam.lookAt(new THREE.Vector3().copy(cam.position).sub(V)); cam.updateMatrixWorld();
+  const sc = new THREE.Scene(), plain = new THREE.MeshStandardMaterial({ color: '#b8bcc2', roughness: 0.5, metalness: 0.25, side: THREE.DoubleSide }), key = new THREE.DirectionalLight('#ffffff', 1.6);
+  sc.environment = _lookEnv.env; key.position.copy(V).addScaledVector(U, 0.8).addScaledVector(R, -0.5); sc.add(key, new THREE.AmbientLight('#ffffff', 0.35));
+  for (const part of parts) { const m = new THREE.Mesh(part.geo, part.mats ?? plain); m.matrixAutoUpdate = false; m.matrix.copy(part.m); m.frustumCulled = false; sc.add(m); }
+  // Çizici ortaktır (malzeme resimleri, panel önizlemesi): ayarları iş bitince eski hâline döner.
+  const was = { size: r.getSize(new THREE.Vector2()), pr: r.getPixelRatio(), tm: r.toneMapping, ex: r.toneMappingExposure, ac: r.autoClear };
+  try {
+    r.setPixelRatio(1); r.setSize(W, H, false); r.setRenderTarget(null); r.toneMapping = THREE.ACESFilmicToneMapping; r.toneMappingExposure = 1; r.autoClear = true; r.setClearColor(0x000000, 0);
+    r.render(sc, cam);
+    ctx.clearRect(0, 0, W, H); ctx.drawImage(r.domElement, 0, 0, W, H);
+  } finally { r.setPixelRatio(was.pr); r.setSize(was.size.x, was.size.y, false); r.toneMapping = was.tm; r.toneMappingExposure = was.ex; r.autoClear = was.ac; plain.dispose(); }
+  return p => { const v = _e1.set(p[0], p[1], p[2]); return [W / 2 + (v.dot(R) - cx) * s, H / 2 - (v.dot(U) - cy) * s]; };
+}
+/** Parçanın görünüşü: kendi malzemesi varsa gerçek çizim, yoksa (ya da WebGL yoksa) ressam. */
+const drawParts = (ctx: CanvasRenderingContext2D, W: number, H: number, parts: ItemPart[], az: number, el: number, tight: boolean): Proj | null =>
+  (parts.some(p => p.mats) ? renderParts(ctx, W, H, parts, az, el, tight) : null) ?? paintParts(ctx, W, H, parts, az, el, tight);
 const VIEW = { az: 32, el: 22 };
 const _thumbs = new Map<string, string>();
 const shapeKey = (d: SceneItem) => JSON.stringify([d.modelId, d.leftId, d.rightId, d.turn, d.rep, d.size, d.mode]);
@@ -194,7 +232,7 @@ function itemThumbUrl(d: SceneItem): string | null {
   if (!parts || typeof document === 'undefined') return null;
   const px = TILE * 2, cv = document.createElement('canvas'); cv.width = cv.height = px;
   const ctx = cv.getContext('2d'); if (!ctx) return null;
-  if (!paintParts(ctx, px, px, parts, VIEW.az, VIEW.el, true)) return null;
+  if (!drawParts(ctx, px, px, parts, VIEW.az, VIEW.el, true)) return null;
   const url = cv.toDataURL('image/png');
   if (_thumbs.size > 600) _thumbs.clear();
   _thumbs.set(key, url);
@@ -213,7 +251,7 @@ function ItemStage({ def, marks, tick }: { def: SceneItem; marks?: boolean; tick
       const dpr = Math.min(2, window.devicePixelRatio || 1), w = Math.round(c.clientWidth * dpr), h = Math.round(c.clientHeight * dpr), d = cur.current;
       if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
       const ctx = c.getContext('2d'), parts = itemParts(d, d.size); if (!ctx) return;
-      const proj = parts ? paintParts(ctx, w, h, parts, view.current.az, view.current.el, false) : null;
+      const proj = parts ? drawParts(ctx, w, h, parts, view.current.az, view.current.el, false) : null;
       setOk(!!proj);
       if (!proj || !marks) return;
       const at = (side: AxisDir, u: number, v: number, out = 0): Vec3 => { const ax = sideAxes(side), p: Vec3 = [0, 0, 0]; p[ax.a] = ax.s * (d.size[ax.a] / 2 + out); p[ax.u] = u; p[ax.v] = v; return p; };
@@ -349,6 +387,7 @@ function CutRows({ cuts, onChange }: { cuts: ItemCut[]; onChange: (l: ItemCut[])
 /** Model dosyası yuvası: tıkla ya da dosyayı üstüne bırak. */
 function FileSlot({ label, modelId, onModel, hint }: { label: string; modelId: string | null | undefined; onModel: (id: string | null) => void; hint: string }) {
   const model = useAppStore(s => (modelId ? s.accessoryModels.find(m => m.id === modelId) ?? null : null));
+  const ready = isPackModel(modelId);
   const [busy, setBusy] = useState(false), [err, setErr] = useState<string | null>(null), [over, setOver] = useState(false), inp = useRef<HTMLInputElement>(null);
   const take = async (f: File | undefined | null) => {
     if (!f || busy) return;
@@ -360,12 +399,12 @@ function FileSlot({ label, modelId, onModel, hint }: { label: string; modelId: s
       <div className={`it-file${over ? ' drop' : ''}`} data-item-file={label} onDragOver={e => { e.preventDefault(); setOver(true); }} onDragLeave={() => setOver(false)}
         onDrop={e => { e.preventDefault(); setOver(false); void take(e.dataTransfer.files?.[0]); }}>
         <b>{label}</b>
-        <span className={model ? undefined : 'none'} title={model ? `${model.source ?? model.fileName}${model.note ? ` — ${model.note}` : ''}` : hint}>{busy ? 'Reading the file…' : model ? (model.source ?? model.fileName) : hint}</span>
+        <span className={model || ready ? undefined : 'none'} title={model ? `${model.source ?? model.fileName}${model.note ? ` — ${model.note}` : ''}` : ready ? 'Comes with Yago' : hint}>{busy ? 'Reading the file…' : model ? (model.source ?? model.fileName) : ready ? 'Ready model' : hint}</span>
         {busy && <Loader2 size={14} strokeWidth={2.2} className="it-spin" style={{ color: P.accent }} />}
         {model && !busy && <select value={model.unit} title="Unit of the file" style={{ border: 'none', background: 'transparent', font: `600 11px ${UI_FONT}`, color: '#57534e', cursor: 'pointer', outline: 'none' }}
           onChange={e => void updateAccessoryModel(model.id, { unit: e.target.value as keyof typeof UNIT_FACTOR })}>{Object.keys(UNIT_FACTOR).map(u => <option key={u} value={u}>{u}</option>)}</select>}
-        {model && !busy && <button type="button" className="yd-ib" style={{ width: 26, height: 26 }} onClick={() => onModel(null)} title="Take the file off"><X size={13} strokeWidth={2.2} /></button>}
-        <button type="button" className="yd-btn sec" style={{ height: 26, padding: '0 8px' }} disabled={busy} onClick={() => inp.current?.click()} title="DWG · DXF · STL · STEP · OBJ · GLB · FBX …"><Upload size={12} strokeWidth={2.2} />{model ? 'Change' : 'File'}</button>
+        {(model || ready) && !busy && <button type="button" className="yd-ib" style={{ width: 26, height: 26 }} onClick={() => onModel(null)} title="Take the file off"><X size={13} strokeWidth={2.2} /></button>}
+        <button type="button" className="yd-btn sec" style={{ height: 26, padding: '0 8px' }} disabled={busy} onClick={() => inp.current?.click()} title="GLB · FBX come with their own colours and materials · DWG · DXF · STL · STEP · OBJ …"><Upload size={12} strokeWidth={2.2} />{model || ready ? 'Change' : 'File'}</button>
         <input ref={inp} type="file" accept={ACCESSORY_ACCEPT} style={{ display: 'none' }} onChange={e => { const f = e.target.files?.[0]; e.target.value = ''; void take(f); }} />
       </div>
       {err && <div className="it-err" role="alert" style={{ margin: '5px 0 0' }}><AlertCircle size={13} strokeWidth={2.2} /><span>{err}</span><button onClick={() => setErr(null)} aria-label="Dismiss"><X size={13} strokeWidth={2.2} /></button></div>}
@@ -373,6 +412,12 @@ function FileSlot({ label, modelId, onModel, hint }: { label: string; modelId: s
   );
 }
 
+/** Ankastre payı hücreleri (yalnız hacim modu). */
+const LIP_ROWS: Array<['x' | 'z' | 'b' | 't', string, string]> = [
+  ['x', 'Front · sides', 'Built-in appliance: how much its front is wider than its body on each side — that part covers the edges of the cabinet (mm)'],
+  ['z', 'Sticks out', 'How much of its depth stays in front of the cabinet, handle included (mm)'],
+  ['b', 'Front · below', 'How much its front hangs below its body (mm)'], ['t', 'Front · above', 'How much its front rises above its body (mm)'],
+];
 // ═════════════════════════════════════════ DÜZENLEYİCİ (New / Edit) ═════════════════════════════════════════
 function ItemEditor({ draft, setDraft, tick }: { draft: SceneItem; setDraft: (d: SceneItem) => void; tick: number }) {
   const cats = useItems(s => s.cats), set = (p: Partial<SceneItem>) => setDraft({ ...draft, ...p });
@@ -411,7 +456,7 @@ function ItemEditor({ draft, setDraft, tick }: { draft: SceneItem; setDraft: (d:
       </Section>
       <Section title="Model">
         <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
-          <FileSlot label={bar ? 'Middle' : 'File'} modelId={draft.modelId} onModel={id => set({ modelId: id })} hint={bar ? 'the part that stretches — DWG · STL …' : 'no file — a plain shape · DWG · STL …'} />
+          <FileSlot label={bar ? 'Middle' : 'File'} modelId={draft.modelId} onModel={id => set({ modelId: id })} hint={bar ? 'the part that stretches — DWG · GLB · STL …' : 'no file — a plain shape · DWG · GLB · STL …'} />
           {bar && <FileSlot label="Left end" modelId={draft.leftId} onModel={id => set({ leftId: id })} hint="end piece on the left — optional" />}
           {bar && <FileSlot label="Right end" modelId={draft.rightId} onModel={id => set({ rightId: id })} hint={draft.leftId ? 'empty = the left end, mirrored' : 'end piece on the right — optional'} />}
           <div className="it-row">
@@ -432,6 +477,11 @@ function ItemEditor({ draft, setDraft, tick }: { draft: SceneItem; setDraft: (d:
           <Cell label="D" title="Depth, back to front (mm)"><Num value={draft.size[2]} min={1} max={20000} data="D" onCommit={v => setSize(2, v)} /></Cell>
           {natural && natural.some((v, i) => Math.abs(v - draft.size[i]) > 0.05) && <button type="button" className="yd-ib" onClick={() => set({ size: natural })} title={`Back to the size of the model: ${sizeTxt(natural)}`}><RefreshCw size={13} strokeWidth={2} /></button>}
         </div>
+        {draft.mode === 'volume' && (
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6, marginTop: 6 }} data-item-lip="">
+            {LIP_ROWS.map(([k, label, title]) => <Cell key={k} label={label} title={title}><Num value={draft.lip?.[k] ?? 0} min={0} max={300} data={`lip-${k}`} onCommit={v => set({ lip: { ...(draft.lip ?? { x: 0, b: 0, t: 0, z: 0 }), [k]: v } })} /></Cell>)}
+          </div>
+        )}
         {draft.mode === 'wall' && <div className="it-row" style={{ marginTop: 6 }}><Cell label="From the floor" title="Height of its bottom above the floor when it is placed (mm)"><Num value={draft.elev} min={0} max={6000} data="elev" onCommit={elev => set({ elev })} /></Cell></div>}
       </Section>
       {!own && (
@@ -459,7 +509,7 @@ function PlacedCard({ body, it, swapping, onSwap }: { body: Shape; it: PlacedIte
   return (
     <div data-item-placed={it.id} style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
       <div className="yd-band">
-        <span className="yd-band-t">In the scene</span><small title={it.def.name}>{it.def.name} · {where}</small>
+        <span className="yd-band-t" style={{ flexShrink: 0 }}>In the scene</span><small title={it.def.name}>{it.def.name} · {where}</small>
         <span style={{ flex: 1 }} />
         <button type="button" className="yd-btn sec del" style={{ height: 22, padding: '0 8px', fontSize: 11, ...(sure ? { color: '#b91c1c', background: '#fef4f2', boxShadow: '0 0 0 1px #f1c7bd' } : {}) }} data-item-remove=""
           onClick={() => (sure ? removePlaced(body.id, it.id) : setSure(true))} title="Take it out of the scene"><Trash2 size={11} strokeWidth={2.2} />{sure ? 'Sure?' : 'Remove'}</button>
@@ -625,6 +675,7 @@ export const ItemsDock: React.FC = () => {
                   {sel && <span className="it-dim">{sizeTxt(sel.size)} mm</span>}
                   {sel && <button className="yd-btn pri" style={{ position: 'absolute', right: 7, bottom: 7 }} onClick={() => startItemPlacing(sel.id)} title="Place it in the scene — or double-click it in the list" data-item-place={sel.id}><Check size={14} strokeWidth={2.6} />Place</button>}
                 </div>
+                {sel?.credit && <div className="it-credit" title={sel.credit}>{sel.credit}</div>}
               </>}
             </div>
           </>
@@ -762,7 +813,7 @@ export function ItemSceneLayer(): JSX.Element | null {
       for (let i = 0; i < 3; i++) {
         const d = sol.f[i], a = d[0] === 'x' ? 0 : d[0] === 'y' ? 1 : 2, room = slot.box.max[a] - slot.box.min[a];
         if (host.kind === 'slot' && host.side && i === 1) continue;   // yüzeyde dışarı doğru yer aranmaz
-        if (fits[i].grow ? room - 2 * fits[i].gap < 1 : sol.size[i] > room + 0.5) bad = 'It does not fit into this space';
+        if (fits[i].grow ? room - 2 * fits[i].gap < 1 : sol.inner[i] > room + 0.5) bad = 'It does not fit into this space';
       }
       target = { kind: 'host', shapeId: body.id, host, fit, text, bad };
       show({ def: item, size: sol.size, m: M.clone().multiply(sol.m), tone: bad ? 'bad' : 'snap', frame: { m: M, box: slot.box } });
