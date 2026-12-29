@@ -17,6 +17,7 @@ import {
 } from './store';
 import {
   type DoorMemberRect, doorMembersOf, doorPlaneAxes, isDoorPanel, splitDoorAtPanel, collectDoorCuts, DOOR_THICKNESS, confirmDoorPick, doorSlabPolygon,
+  doorCurveCandidatesAt, doorCurvePreview, doorCurvePoint, doorRunOf,
   DOOR_GAP, pickRectFor, rayDoorEntry, doorCandidatesAt,
 } from './DoorService';
 import {
@@ -174,6 +175,21 @@ const DoorSwingMark: React.FC<{ geometry: THREE.BufferGeometry; vfId: string; ac
     try { m = doorMembersOf(group)[idx]; } catch { return null; }
     const hinge = m ? doorHingeUV(group, m) : null;
     if (!hinge) return null;
+    if (group.curve) {
+      // Eğri yüzü izleyen kapak: işaret açınımda kurulur, çizgileri yüzeye sarılır.
+      const parent = shapeById(group.shapeId), run = parent ? doorRunOf(parent, group.curve) : null;
+      if (!run || !m) return null;
+      const span = Math.min(m.u1 - m.u0, m.v1 - m.v0);
+      if (span < 30) return null;
+      const tri = swingPoints([{ x: m.u0, y: m.v0 }, { x: m.u1, y: m.v0 }, { x: m.u1, y: m.v1 }, { x: m.u0, y: m.v1 }], hinge, THREE.MathUtils.clamp(span * 0.07, 12, 45), 1e-3);
+      if (!tri) return null;
+      const pts: THREE.Vector3[] = [];
+      for (let i = 0; i + 1 < tri.length; i++) for (let k = i ? 1 : 0; k <= 24; k++) {
+        const q = { x: tri[i].x + (tri[i + 1].x - tri[i].x) * k / 24, y: tri[i].y + (tri[i + 1].y - tri[i].y) * k / 24 };
+        pts.push(new THREE.Vector3(...doorCurvePoint(run, group, q.x, q.y, SWING_LIFT)));
+      }
+      return { pts, dash: THREE.MathUtils.clamp(span * 0.025, 6, 18) };
+    }
     const bb = localBboxOf(geometry);
     if (!bb) return null;
     const { u, v } = doorPlaneAxes(group.axis);
@@ -1858,7 +1874,7 @@ export const VolumePickOverlay: React.FC<{ shape: any; allShapes: any[] }> = ({ 
 };
 
 // Kapak / arkalık seçme: tıklanan yüz levha düzlemini verir; aday dönmüş sınır panelleriyle kırpılmış konveks çokgen prizması.
-type DoorSlabPoly = { normal: Vec3; vertices: Vec3[] };
+type DoorSlabPoly = { normal: Vec3; vertices: Vec3[]; /** hazır ağ (eğri yüzü izleyen kapak adayı): çokgen prizması yerine bu çizilir */ wrap?: { key: string; soup: Float32Array } };
 const slabPrism = (poly: DoorSlabPoly, t: number): { geo: THREE.BufferGeometry; edges: Vec3[] } => {
   const n = poly.normal, front = poly.vertices, back = front.map(v => [v[0] - n[0] * t, v[1] - n[1] * t, v[2] - n[2] * t] as Vec3);
   const k = front.length, pos: number[] = [], idx: number[] = [];
@@ -1871,7 +1887,7 @@ const slabPrism = (poly: DoorSlabPoly, t: number): { geo: THREE.BufferGeometry; 
   for (let i = 0; i < k; i++) { const j = (i + 1) % k; edges.push(front[i], front[j], back[i], back[j], front[i], back[i]); }
   return { geo, edges };
 };
-const polyKey = (p: DoorSlabPoly, t: number) => `${t}|${p.normal.join(',')}|${p.vertices.map(v => v.map(x => x.toFixed(1)).join(',')).join(';')}`;
+const polyKey = (p: DoorSlabPoly, t: number) => (p.wrap ? `wrap|${p.wrap.key}` : `${t}|${p.normal.join(',')}|${p.vertices.map(v => v.map(x => x.toFixed(1)).join(',')).join(';')}`);
 type SlabRefine = { key: string; build: () => Promise<Float32Array | null> };
 type DoorSlabProps = { poly: DoorSlabPoly; thickness: number; fill: number; opacity: number; edge?: string; order: number; refine?: SlabRefine | null; delay?: number };
 const DoorSlab: React.FC<DoorSlabProps> = ({ poly, thickness, fill, opacity, edge, order, refine, delay = 0 }) => {
@@ -1879,8 +1895,8 @@ const DoorSlab: React.FC<DoorSlabProps> = ({ poly, thickness, fill, opacity, edg
   // Şekilli gövdede levhanın gerçek şekli (kemeri izleyen kapak / arkalık) hazır olunca dikdörtgen prizmanın yerini alır.
   const soup = useRefinedSoup(refine ? `${refine.key}|${key}` : null, refine ? refine.build : async () => null, delay);
   const { geo, edges: pts } = useMemo(() => {
-    if (!soup) return slabPrism(poly, thickness);
-    const m = soupMesh(soup);
+    if (!soup && !poly.wrap) return slabPrism(poly, thickness);
+    const m = soupMesh(soup ?? poly.wrap!.soup);
     return { geo: m.geo, edges: m.edgePts as Vec3[] };
   }, [key, soup]);
   useEffect(() => () => geo.dispose(), [geo]);
@@ -1945,13 +1961,20 @@ export const DoorPickOverlay: React.FC<{ shape: any }> = ({ shape }) => {
   return (
     <SlabPickOverlay shape={shape} active={doorPickMode} candidates={s.doorPickCandidates} index={s.doorPickIndex} setPick={s.setDoorPick}
       thickness={DOOR_THICKNESS} deps={[placement, cuts]} confirm={c => confirmDoorPick(shape.id, c)}
-      refineOf={(c, poly) => ({
+      refineOf={(c, poly) => (c.curve ? null : {
         key: `door|${shape.geometry?.uuid}|${placement}|${panelsStamp(shape.id, shapes)}`,
-        build: async () => (await import('./PanelEngine')).refinedSlabSurface(shape, 'door', poly, DOOR_THICKNESS, c.axis, c.side, DOOR_GAP),
+        build: async () => (await import('./PanelEngine')).refinedSlabSurface(shape, 'door', poly, DOOR_THICKNESS, c.axis, c.side, DOOR_GAP, placement),
       })}
-      slabOf={c => doorSlabPolygon(
-        { axis: c.axis, side: c.side, placement, thickness: DOOR_THICKNESS, gap: DOOR_GAP, anchor: c.at }, pickRectFor(c, placement), cuts)}
+      slabOf={c => {
+        const flat = doorSlabPolygon({ axis: c.axis, side: c.side, placement, thickness: DOOR_THICKNESS, gap: DOOR_GAP, anchor: c.at }, pickRectFor(c, placement), cuts);
+        // Eğri yüz adayı: vurgu yüzeye sarılmış kapağın kendisidir (yerleşecek kapakla aynı kesit çizgisinden).
+        const wrap = c.curve ? doorCurvePreview(shape, c, placement, DOOR_THICKNESS) : null;
+        return wrap ? { ...flat, wrap: { key: `${shape.geometry?.uuid}|${wrap.key}`, soup: wrap.soup } } : flat;
+      }}
       candidatesAt={(o, d, body) => {
+        // EĞRİ yüze tık (bombeli / S / yuvarlak ön): kapak o yüzü izler (DoorService › EĞRİ YÜZDE KAPAK).
+        const onCurve = doorCurveCandidatesAt(shape, o, d, shapes, virtualFaces);
+        if (onCurve.length) return onCurve;
         // Önce FRONT rolündeki yüzler (Parameters › Faces; L köşe dolabının çentik yüzü dahil), sonra gövde kutusunun girilen yüzü
         const entry = rayDoorEntry(o, d, grownBox(body, 1), bodyFacesByRole(shape, 'front'));
         return entry ? doorCandidatesAt(shape, entry.axis, entry.side, entry.point, shapes, virtualFaces, entry.faceBox) : [];

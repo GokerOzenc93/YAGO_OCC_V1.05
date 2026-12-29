@@ -2190,9 +2190,10 @@ export interface PanelBanding {
 /** Örten panel: kalınlık yönü + kalınlık aralığı + geniş yüz üçgenleri (kalınlık yönüne dik düzlemde). */
 interface BandSlab { id: string; name: string; uuid: string; thin: THREE.Vector3; t0: number; t1: number; u: THREE.Vector3; v: THREE.Vector3; box: THREE.Box3; tris: number[] }
 const v3 = (a: THREE.Vector3): Vec3 => [round1(a.x), round1(a.y), round1(a.z)];
-/** Panelin kalınlık yönü (gövde-yerel): VF normalinin ekseni panelin kendi çerçevesinde (dönmüş panelde geri döndürülür); eğri panelde yok. */
+/** Panelin kalınlık yönü (gövde-yerel): VF normalinin ekseni panelin kendi çerçevesinde (dönmüş panelde geri döndürülür); eğri panelde ve
+ *  bükümlü kapakta yok (tek bir kalınlık yönü olmaz — geniş yüzü eğridir). */
 function bandThinDir(panel: Shape, vf: VirtualFace | undefined, geo: THREE.BufferGeometry): THREE.Vector3 | null {
-  if (panel.parameters?.curved) return null;
+  if (panel.parameters?.curved || panel.parameters?.bent) return null;
   const fr = panelFrameOf(panel);
   if (fr && vf) {
     const na = vf.normal.map(Math.abs), i = na.indexOf(Math.max(...na));
@@ -2243,6 +2244,17 @@ function bandCoverOf(cols: THREE.Vector3[][], weights: number[] | null, slabs: B
   });
   return { cover: total > 0 ? covered / total : 0, by: [...hits].filter(([, w]) => w >= total * 0.15).sort((x, y) => y[1] - x[1]).map(([n]) => n) };
 }
+/** Düz yüz, kalınlık şeridinden (kenar yüzü) geniş mi: alan ÷ yarı çevre > kalınlık + 1. Çevre = yüzün tek üçgene ait kenarları. */
+function wideFlatFace(tris: Array<{ vertices: THREE.Vector3[] }>, area: number, thick: number): boolean {
+  const once = new Map<string, number>(), k = (p: THREE.Vector3) => `${Math.round(p.x * 20)},${Math.round(p.y * 20)},${Math.round(p.z * 20)}`;
+  for (const f of tris) for (let i = 0; i < 3; i++) {
+    const a = f.vertices[i], b = f.vertices[(i + 1) % 3], ka = k(a), kb = k(b), key = ka < kb ? `${ka}|${kb}` : `${kb}|${ka}`, had = once.get(key);
+    once.set(key, had === undefined ? a.distanceTo(b) : -1);
+  }
+  let per = 0;
+  for (const l of once.values()) if (l > 0) per += l;
+  return per > 0 && area / (per / 2) > thick + 1;
+}
 function panelBandingOf(s: BandSource, body: Shape, slabs: BandSlab[], cfg: EdgeBandConfig, st: St): PanelBanding {
   const { faces, groups } = getFacesAndGroups(s.geo), T = s.thin;
   let t0 = Infinity, t1 = -Infinity;
@@ -2251,8 +2263,9 @@ function panelBandingOf(s: BandSource, body: Shape, slabs: BandSlab[], cfg: Edge
   const raws: Array<{ e: Omit<BandEdge, 'key'>; paint: BandPaintEdge }> = [];
   for (const g of groups) {
     const n = g.normal.clone().normalize();
-    // Geniş yüz: düz panelde kalınlık yönüne bakan düz yüzler; eğri panelde eğri yüzler.
-    if (T ? !g.isCurved && Math.abs(n.dot(T)) > 0.95 : !!g.isCurved) continue;
+    // Geniş yüz: düz panelde kalınlık yönüne bakan düz yüzler; eğri panelde eğri yüzler ve eğrinin düz devamı (düz + yay kapak) — kenar yüzü
+    // kalınlık eninde bir şerittir (alan ÷ yarı çevre ≤ kalınlık), geniş düz yüz ondan çok büyüktür.
+    if (T ? !g.isCurved && Math.abs(n.dot(T)) > 0.95 : !!g.isCurved || wideFlatFace(g.faceIndices.map(fi => faces[fi]), g.totalArea, thick)) continue;
     const nIn = T ? n.clone().addScaledVector(T, -n.dot(T)) : n.clone();
     if (nIn.lengthSq() < 1e-6) continue;
     nIn.normalize();

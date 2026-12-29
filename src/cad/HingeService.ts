@@ -625,7 +625,7 @@ function solveDoor(d: DoorGeo, g: DoorGroup, set: HingeSet | null, hosts: Host[]
   /* AÇILAMAYAN KAPAK — menteşe HİÇ konmaz (yer işareti de çizilmez), nedeni yazılır: kapak dönmüş (açılı) · menteşe kenarı gönyeli değil (en az bir
      menteşenin — tas + iki vida — sığacağı kadar düz kısım yok) · menteşe yanındaki taşıyıcı panel dönmüş (açılı). */
   const sq = d.square, sqLen = sq ? sq.reduce((a, s) => a + s[1] - s[0], 0) : d.length;
-  const blocked = d.thickness > g.thickness + 3 ? 'This door is turned (angled) — it cannot swing, so no hinges are placed'
+  const blocked = d.thickness > g.thickness + 3 ? (g.curve ? 'This door is curved — hinges are not placed on curved doors yet' : 'This door is turned (angled) — it cannot swing, so no hinges are placed')
     : sq && sqLen < Math.min(80, d.length * 0.3) ? 'The hinge edge of this door is not square (turned, slanted or mitred) — it cannot swing there, so no hinges are placed'
     : !mount && findMount(d, hosts, spec?.kind ?? null, sibling, true) ? 'The panel at the hinge side is turned (angled) — hinges cannot be mounted on it' : null;
   if (blocked) return none(blocked);
@@ -1425,7 +1425,7 @@ function solveLift(g: DoorGroup, leafId: string, type: 'up' | 'fold', num: numbe
   if (off) return none(null);
   if (!lift) return none(`No ${type === 'fold' ? 'bi-fold lift' : 'lift system'} in the library yet — add one under Accessories › Lift systems`);
   if (wa !== 1) return none('Lift systems are placed on upright fronts only');
-  if (thickness > g.thickness + 3) return none('This door is turned (angled) — lift systems on turned doors are not placed yet');
+  if (thickness > g.thickness + 3) return none(g.curve ? 'This door is curved — lift systems are not placed on curved doors yet' : 'This door is turned (angled) — lift systems on turned doors are not placed yet');
   const sq = sorted[0].square;
   if (sq && sq.reduce((a, s) => a + s[1] - s[0], 0) < Math.min(80, width * 0.3)) return none('The top edge of this door is not square (turned, slanted or mitred) — it cannot swing up, so no lift system is placed');
   // Yan paneller: kapağın ucunda, ARKASINDA duran dik parça; iç yüzü kapağın ucuna en yakın olan.
@@ -2051,7 +2051,9 @@ function solveHandles(shapeId: string, st: St): HandleDoor[] {
         const at = Object.fromEntries(HANDLE_POINTS.map(p => { const sp = spotOf(p); return [p, [sp.cx, sp.cy]]; })) as HandleDoor['at'];
         const d: HandleDoor = { key, groupId: g.id, leafId: leaf.id, leaf: k, vfId, panelId: panel.id, num: first + k + 1, type: leaf.type, cat, box, na, ns, ua, us, va, vs, width, height, thickness, free,
           handle, rule, spec, n: count, open, pts, spots: [], at, notes: [], error: null };
-        if (handle && handle.kind === 'model' && !handle.modelId) d.error = 'This handle has no model yet — load one in the Handles tab';
+        // Bükümlü kapak (eğri yüzü izleyen): kulp ve delikleri düz kapak kutusunda çözülür — yüzeye oturmaz, o yüzden konmaz.
+        if (handle && panel.parameters?.bent) d.error = 'This door is curved — handles are not placed on curved doors yet';
+        else if (handle && handle.kind === 'model' && !handle.modelId) d.error = 'This handle has no model yet — load one in the Handles tab';
         else for (const p of pts) {
           const sp = spotOf(p), spot: HandleSpot = { point: p, ...sp, holes: [], error: null };
           // model seçilmemiş: yalnız yer tutucu (delik yok, sahnede kulp yok)

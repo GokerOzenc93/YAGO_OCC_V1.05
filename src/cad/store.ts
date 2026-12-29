@@ -71,6 +71,8 @@ export interface VirtualFace {
   /** Kapak üyesi (interior=true; geometriyi DoorService yazar). */
   doorGroupId?: string;
   doorIndex?: number;
+  /** Eğri yüzü izleyen kapak üyesi: yüzeyin açınımındaki yeri (s = yay boyu, w = süpürme ekseninde); vertices = kiriş dörtgeni. */
+  doorSpan?: { s0: number; s1: number; w0: number; w1: number };
   /** Arkalık üyesi (interior=true; geometriyi BackService yazar). */
   backGroupId?: string;
   backIndex?: number;
@@ -156,6 +158,16 @@ export interface DoorPick {
   rot?: number[];
   /** Tıklanan nokta (u,v): açılı sınır panelinde kapağın hangi tarafta kalacağını belirler. */
   at?: [number, number];
+  /** EĞRİ ön yüze tıklandı (bkz. DoorCurve): inner / outer yüzeyin AÇINIMINDA ölçülür. */
+  curve?: DoorCurve;
+}
+/** EĞRİ YÜZDE KAPAK (DoorService › EĞRİ YÜZ): grup gövdenin bombeli / S / yuvarlak ön yüzünü İZLER. Kapak alanı yüzeyin açınımıdır — `ca` ekseninde
+ *  ölçü yay boyu (mm), öbür eksende süpürme ekseni (`e`) boyunca gerçek koordinat. `at` = tıklanan nokta, gövde kutusuna oranlı (0..1): yüz her
+ *  üretimde oradan yeniden bulunur (gövde ölçüsü / çizimi değişince kapak yüzle gider). */
+export interface DoorCurve {
+  e: 0 | 1 | 2; ca: 'u' | 'v'; at: [number, number, number];
+  /** yay boyunun arttığı yön: ilerleme yönü × dış normal işareti (çıpa kaysa da açınım aynalanmaz) */ hand: 1 | -1;
+  /** kesit çizgisi teğet süren DÜZ yüzleri de kapsar (yoksa yalnız eğri yüzler) */ flats?: boolean;
 }
 /** Kapak ağacı: leaf = kapak; split = u / v eksende çocuklar (sizes + n−1 gaps). Çocuklar + aralar = düğüm alanı (bölmek üstü değiştirmez).
  *  Üye sırası = DFS yaprak sırası; double / fold iki üye verir. */
@@ -182,6 +194,8 @@ export interface DoorGroup {
   axis: 0 | 1 | 2; side: 1 | -1;
   /** Seçildiği ön yüzün köşe kutusu (bkz. DoorPick.faceBox); yoksa gövde kutusu. */
   faceBox?: CavityBox;
+  /** Eğri yüzü izleyen grup: `rect` ve ağaç yüzeyin açınımındadır (bkz. DoorCurve). */
+  curve?: DoorCurve;
   /** 'outer' = dış kapak (panel kalınlıklarının dışından, önde); 'inner' = iç kapak (panellerin arasına, önü panellerle hizalı). */
   placement: 'outer' | 'inner';
   bounds: DoorBounds;

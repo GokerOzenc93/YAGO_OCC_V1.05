@@ -5478,15 +5478,16 @@ export function AssemblyPanel({ drawerStep: DrawerStep, hingeStep: HingeStep, ha
           {/* Tip değişince seçim KALIR (yaprak kimliği aynı): kullanıcı ardından başka tip seçerse yine yalnız o parça değişir, tüm kapaklar değil. */}
           <DoorTypeBar value={commonType} hint={typeHint} onPick={t => { void setDoorLeafTypes(g.id, typeTargets, t); }}
             disabled={doorCanEmpty(g, typeTargets) ? undefined : { empty: allLeafIds.length > 1 ? 'pick one piece first — one door or drawer must stay' : 'one door or drawer must stay — split the area first' }} />
-          <JointPanelBar outer={g.placement === 'outer'} pick={addPick} onToggle={toggleAddPick}
+          {/* Eğri yüzü izleyen kapakta derzin yeri açınımdadır: arkasına dikme / raf buradan eklenmez. */}
+          {!g.curve && <JointPanelBar outer={g.placement === 'outer'} pick={addPick} onToggle={toggleAddPick}
             joints={{ u: joints.filter(j => j.axis === 'u').length, v: joints.filter(j => j.axis === 'v').length }}
             added={addPick ? panelGroups.filter(pg => pg.doorBond?.doorGroupId === g.id && pg.axis === planeAx[addPick]).length : 0}
-            freeParts={addPick ? doorJointParts(joints, addObstacles ?? nearPanels, addPick).reduce((a, p) => a + p.free.length, 0) : 0} />
+            freeParts={addPick ? doorJointParts(joints, addObstacles ?? nearPanels, addPick).reduce((a, p) => a + p.free.length, 0) : 0} />}
           {(() => {
             // Çekmece kapaklarının üstünde rozet durur; rozete tık çekmece panelini açar / çekmeceyi seçer (DrawerStep), başka yere tık bölge seçer.
             const schem = (
           <DoorSchematic group={g} selectedIndex={selIdx(g.memberVfIds)} selectedNodes={rg.picked} drawerPick={drawerPick} hingeMarks={doorHingeMarks(g)} handleCells={doorHandleCells(g)} onHandlePoint={(key, pt) => pickDoorHandlePoint(g.id, key, pt as Parameters<typeof pickDoorHandlePoint>[2])}
-            memberLabels={memberLabels(label, members, g.memberVfIds)} cuts={parent ? cutsActing(g, collectDoorCuts(parent, shapes, virtualFaces)) : []}
+            memberLabels={memberLabels(label, members, g.memberVfIds)} cuts={parent && !g.curve ? cutsActing(g, collectDoorCuts(parent, shapes, virtualFaces)) : []}
             nearPanels={nearPanels} addObstacles={addObstacles}
             refPick={refMode} onRefPick={rg.onRefPick} onSplitAtPanel={rg.onSplitAtPanel}
             addPick={addPick} onAddPick={onAddPick} onRemovePick={pgId => { deletePanelGroupWithMembers(pgId); }}

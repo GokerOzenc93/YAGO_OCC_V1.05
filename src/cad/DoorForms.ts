@@ -1775,11 +1775,12 @@ function panelFace(panel: Shape, st: St): PanelFace | null {
   if (!src || !bb) return null;
   const vfId = String(panel.parameters?.virtualFaceId ?? ''), g = st.doorGroups.find(x => !x.bay && x.memberVfIds.includes(vfId)), parent = shapeById(String(panel.parameters?.parentShapeId ?? ''), st.shapes);
   const mid = [(bb.min.x + bb.max.x) / 2, (bb.min.y + bb.max.y) / 2, (bb.min.z + bb.max.z) / 2], pb = parent ? localBboxOf(parent.geometry) : null, pc = pb ? [(pb.min.x + pb.max.x) / 2, (pb.min.y + pb.max.y) / 2, (pb.min.z + pb.max.z) / 2] : mid;
-  const tp = parseFloat(String(panel.parameters?.panelThickness ?? '')) || 0, vf = panel.parameters?.curved ? st.virtualFaces.find(x => x.id === vfId) : undefined;
+  const tp = parseFloat(String(panel.parameters?.panelThickness ?? '')) || 0, vf = panel.parameters?.curved || g?.curve ? st.virtualFaces.find(x => x.id === vfId) : undefined;
   const key = `${g ? `${g.axis}${g.side}` : ''}|${pc.map(x => x.toFixed(1)).join(',')}|${tp}|${vf ? vf.normal.map(x => x.toFixed(2)).join(',') : ''}`, hit = _faces.get(src);
   if (hit?.key === key) return hit.face;
   let face: PanelFace | null = null;
-  try { face = buildPanelFace(src, g ? { axis: g.axis, side: g.side } : null, vf ? vf.normal : null, mid, pc, tp); } catch (e) { console.warn('[YAGO][FORM] panelin yüzü okunamadı:', e); }
+  // Eğri yüzü izleyen kapak grubunda (DoorGroup.curve) üyenin dış yönü kendi VF normalidir: yuvarlak adanın yan / arka kapakları grubun yönüne bakmaz.
+  try { face = buildPanelFace(src, g && !g.curve ? { axis: g.axis, side: g.side } : null, vf ? vf.normal : null, mid, pc, tp); } catch (e) { console.warn('[YAGO][FORM] panelin yüzü okunamadı:', e); }
   _faces.set(src, { key, face });
   return face;
 }
