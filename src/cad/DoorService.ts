@@ -1199,11 +1199,16 @@ export interface DoorRun {
   /** kesit çizgisi, süpürme eksenine dik düzlemde (eksenler A = (e+1)%3, B = (e+2)%3): köşe · birim DIŞ normal · yay boyu */
   pts: Pt2[]; nrm: Pt2[]; s: number[]; L: number;
   closed: boolean; flats: boolean; hand: 1 | -1;
+  /** zincirdeki yüzey kimlikleri (BrepTriInfo.tri) · KIRIKLAR: komşu iki yüzün teğet olmadığı köşeler (nokta + iki yanın dış normali) — motor
+   *  kabukta oradaki kama boşluğu doldurur */
+  sids: number[]; kinks: Array<{ p: Pt2; a: Pt2; b: Pt2 }>;
   /** yüzün süpürme eksenindeki aralığı · çıpanın yay boyu · çıpa (gövde-yerel; kapalı çevrede dikişin tam karşısına oturtulmuş) */
   w0: number; w1: number; sAt: number; anchor: Vec3;
 }
 type Axis3 = 0 | 1 | 2;
-const RUN_TOL = 0.02, RUN_SMOOTH = 0.9976 /* cos 4° */, RUN_SMOOTH_CHORD = 0.97 /* cos 14° */, RUN_SEAM_STEPS = 48;
+/* RUN_SMOOTH: komşu yüze geçiş eşiği = sahnenin kenar çizgisi eşiği (15°, Scene.EDGE_ANGLE_THRESHOLD). Arasına çizgi çizilmeyen iki yüz kullanıcı
+   için TEK yüzdür (gövde kutusunun kırptığı daire: yay + dar düz + yay, kırıklar birkaç derece) → kapak / panel de tek parça. */
+const RUN_TOL = 0.02, RUN_SMOOTH = 0.9659 /* cos 15° */, RUN_SMOOTH_CHORD = 0.94 /* cos 20° */, RUN_SEAM_STEPS = 48, RUN_KINK = 0.99996 /* cos 0,5° */;
 type RunEdge = { a: number; b: number; na: Pt2; nb: Pt2; n: Pt2; sid: number };
 const p2len = (x: number, y: number) => Math.hypot(x, y) || 1;
 const lerp2 = (p: Pt2, q: Pt2, k: number): Pt2 => ({ x: p.x + (q.x - p.x) * k, y: p.y + (q.y - p.y) * k });
@@ -1264,12 +1269,15 @@ export function doorCurveHit(parent: Shape, o: Vec3, d: Vec3): { tri: number; po
 }
 const _runCache = new WeakMap<object, Map<string, DoorRun | null>>();
 /** Tıklanan noktadaki eğri yüzün kesit çizgisi. `flats`: teğet süren DÜZ yüzler de zincire girer. `tri`: tıklanan üçgen (yoksa noktaya en yakın eğri yüz). */
-export function doorRunAt(parent: Shape, at: Vec3, flats: boolean, tri?: number, hand?: 1 | -1): DoorRun | null {
+export type RunFlats = boolean | 'between';
+/** `flats`: true = eğrinin teğet düz devamı da (kapak) · 'between' = yalnız iki eğri yüzün ARASINDA kalan düz parçalar (gövde paneli: uçtaki düz yüz
+ *  ayrı paneldir) · false = yalnız eğri yüzler. */
+export function doorRunAt(parent: Shape, at: Vec3, flats: RunFlats, tri?: number, hand?: 1 | -1): DoorRun | null {
   const geo = parent.geometry as BufferGeometry | undefined;
   if (!geo) return null;
   let bucket = _runCache.get(geo);
   if (!bucket) { bucket = new Map(); _runCache.set(geo, bucket); }
-  const key = `${flats ? 1 : 0}|${hand ?? 0}|${tri ?? ''}|${at.map(x => x.toFixed(2)).join(',')}`;
+  const key = `${flats}|${hand ?? 0}|${tri ?? ''}|${at.map(x => x.toFixed(2)).join(',')}`;
   if (bucket.has(key)) return bucket.get(key)!;
   let run: DoorRun | null = null;
   try { run = buildDoorRun(parent, at, flats, tri, hand); } catch (e) { console.warn('[YAGO][KAPAK] eğri yüzün kesit çizgisi okunamadı:', e); }
@@ -1277,7 +1285,7 @@ export function doorRunAt(parent: Shape, at: Vec3, flats: boolean, tri?: number,
   bucket.set(key, run);
   return run;
 }
-function buildDoorRun(parent: Shape, at: Vec3, flats: boolean, triHint?: number, handIn?: 1 | -1): DoorRun | null {
+function buildDoorRun(parent: Shape, at: Vec3, flatsIn: RunFlats, triHint?: number, handIn?: 1 | -1): DoorRun | null {
   const m = runMeshOf(parent);
   if (!m) return null;
   const { brep, nT } = m;
@@ -1388,12 +1396,28 @@ function buildDoorRun(parent: Shape, at: Vec3, flats: boolean, triHint?: number,
     return { steps: [...back.reverse(), first, ...fwd], closed };
   };
   let built = chain(-1);
-  if (flats) {
-    const wide = chain(built.steps.reduce((a, x) => a + lenOf(x.i), 0));
-    if (wide.steps.length > built.steps.length) built = wide; else flats = false;
+  if (flatsIn) {
+    // Düz yüz eşiği TOHUMA bağlı olmamalı: eşik = teğet süren bütün zincirdeki (düzler dahil) EN UZUN kesintisiz eğri parçanın boyu. Eskiden
+    // tohumun kendi eğri boyuydu — kırpılmış dairede kısa yaydan başlanınca yanındaki düz parça "eğriden uzun" sayılıp zincir orada bitiyor,
+    // uzun yaydan başlanınca aynı düz parça zincire giriyordu (aynı yüz, tıklanan yere göre farklı kapak / panel).
+    const smooth = chain(Infinity);
+    let longest = 0, cur = 0, total = 0;
+    for (const x of smooth.closed ? [...smooth.steps, ...smooth.steps] : smooth.steps) {
+      if (brep.curved[edges[x.i].sid]) { cur += lenOf(x.i); if (cur > longest) longest = cur; } else cur = 0;
+    }
+    for (const x of smooth.steps) if (brep.curved[edges[x.i].sid]) total += lenOf(x.i);
+    const wide = chain(Math.min(longest, total));
+    if (wide.steps.length > built.steps.length) built = wide;
+    // Gövde paneli: zincirin UCUNDAKİ düz yüz ayrı paneldir; yalnız iki eğri yüzün arasında kalan düz parça zincirde kalır.
+    if (flatsIn === 'between' && !built.closed) {
+      const st = built.steps.slice();
+      while (st.length > 1 && !brep.curved[edges[st[0].i].sid]) st.shift();
+      while (st.length > 1 && !brep.curved[edges[st[st.length - 1].i].sid]) st.pop();
+      built = { steps: st, closed: false };
+    }
   }
   let steps = built.steps;
-  const closed = built.closed;
+  const closed = built.closed, flats = steps.some(x => !brep.curved[edges[x.i].sid]);
   // 5) yön: tohumdaki dış normalin baskın ekseni kapağın baktığı yön; yay boyu öbür (gerçek) eksenin ARTTIĞI yöne doğru ölçülür.
   //    Kurulu grupta yön saklıdır (`hand` = ilerleme × dış normal işareti): çıpa kaysa / gövde değişse de açınım aynalanmaz.
   const sn = edges[seedEdge].n, axis = Math.abs(sn.x) >= Math.abs(sn.y) ? A : B, side: 1 | -1 = (axis === A ? sn.x : sn.y) >= 0 ? 1 : -1;
@@ -1402,6 +1426,11 @@ function buildDoorRun(parent: Shape, at: Vec3, flats: boolean, triHint?: number,
   let hand: 1 | -1 = tx * sn.y - ty * sn.x >= 0 ? 1 : -1;
   if (handIn ? hand !== handIn : (axis === A ? ty : tx) < 0) { steps = steps.reverse().map(x => ({ i: x.i, from: x.to, to: x.from })); hand = -hand as 1 | -1; }
   let pts: Pt2[] = [nodes[steps[0].from], ...steps.map(x => nodes[x.to])];
+  const kinks: DoorRun['kinks'] = [];
+  for (let k = closed ? 0 : 1; k < steps.length; k++) {
+    const prev = steps[(k + steps.length - 1) % steps.length], a = nAt(prev.i, prev.to), b = nAt(steps[k].i, steps[k].from);
+    if (a.x * b.x + a.y * b.y < RUN_KINK) kinks.push({ p: nodes[steps[k].from], a, b });
+  }
   // köşe normali: değen iki kenarın o köşedeki normallerinin ortalaması (teğet geçişte aynıdır)
   let nrm: Pt2[] = pts.map((_, k) => {
     const l = k > 0 ? nAt(steps[k - 1].i, steps[k - 1].to) : closed ? nAt(steps[steps.length - 1].i, steps[steps.length - 1].to) : null;
@@ -1446,7 +1475,7 @@ function buildDoorRun(parent: Shape, at: Vec3, flats: boolean, triHint?: number,
     else { np[np.length - 1] = seamP; nn[nn.length - 1] = seamN; }
     pts = np; nrm = nn; s = cum(pts, nrm); L = s[s.length - 1]; sAt = L / 2;
   }
-  const run: DoorRun = { e, axis, side, ca, pts, nrm, s, L, closed, flats, hand, w0, w1, sAt, anchor };
+  const run: DoorRun = { e, axis, side, ca, pts, nrm, s, L, closed, flats, hand, w0, w1, sAt, anchor, sids: [...new Set(steps.map(x => edges[x.i].sid))], kinks };
   if (closed) { const c = runAt(run, sAt); anchor[A] = c.p.x; anchor[B] = c.p.y; }
   return run;
 }
@@ -1507,6 +1536,47 @@ export function runDistance(run: DoorRun, p: Vec3): number {
     best = Math.min(best, Math.hypot(x - a.x - dx * t, y - a.y - dy * t));
   }
   return best;
+}
+/** Noktanın kesit çizgisindeki en yakın yeri: yay boyu + oradaki dış normal yönünde işaretli uzaklık (+ dışarıda). */
+export function runNearest(run: DoorRun, p: Vec3): { s: number; off: number } {
+  const x = p[(run.e + 1) % 3], y = p[(run.e + 2) % 3];
+  let best = Infinity, s = 0, off = 0;
+  for (let k = 1; k < run.pts.length; k++) {
+    const a = run.pts[k - 1], b = run.pts[k], dx = b.x - a.x, dy = b.y - a.y, l2 = dx * dx + dy * dy || 1;
+    const t = Math.min(1, Math.max(0, ((x - a.x) * dx + (y - a.y) * dy) / l2)), qx = a.x + dx * t, qy = a.y + dy * t, d = Math.hypot(x - qx, y - qy);
+    if (d < best) { best = d; s = run.s[k - 1] + (run.s[k] - run.s[k - 1]) * t; const n = unit2(lerp2(run.nrm[k - 1], run.nrm[k], t)); off = (x - qx) * n.x + (y - qy) * n.y; }
+  }
+  return { s, off };
+}
+/* ── EĞRİ GÖVDE PANELİ: YÜZ ZİNCİRİ ─────────────────────────────────────────────────────────────────────────────────────────────────
+   Goker, 29 Ara 2026: "tam yuvarlağa yakın fazla radüslü şeylerde ... panelde de aynı durum söz konusu, radüsü fazla olan panelleri tek panel
+   yerleştirebileyim". Eğri gövde paneli yalnız TIKLANAN yüzeyi kaplıyordu; büyük radüslü bir ön çoğu zaman tek yüzey değildir (iki yay uç uca,
+   gövde kutusunun kırptığı daire: yay + dar düz + yay …) → her parçaya ayrı panel gerekiyordu. Zincir = tıklanan eğri yüz + ona teğet süren
+   (arasına kenar çizgisi çizilmeyen) eğri komşuları + iki eğrinin ARASINDA kalan düz parçalar; kapağın kesit çizgisiyle aynı yürüyüş
+   (doorRunAt, 'between'). Tek yüzeyde null → eski davranış (yüzün kendisi). */
+export interface CurvedChain { run: DoorRun; /** zincirdeki yüzey kimlikleri */ sids: Set<number>; /** zincirin üçgenleri (ağ sırası) */ tris: number[]; /** tohum: eğri bir üçgen */ seed: number; key: string }
+const _chainOfRun = new WeakMap<DoorRun, CurvedChain | null>();
+export function curvedChainAt(parent: Pick<Shape, 'geometry'>, at: Vec3, tri?: number): CurvedChain | null {
+  const run = doorRunAt(parent as Shape, at, 'between', tri);
+  if (!run || run.sids.length < 2) return null;
+  const had = _chainOfRun.get(run);
+  if (had !== undefined) return had;
+  const m = runMeshOf(parent as Shape);
+  let out: CurvedChain | null = null;
+  if (m) {
+    const sids = new Set(run.sids), tris: number[] = [];
+    let seed = -1, best = Infinity;
+    for (let t = 0; t < m.nT; t++) {
+      if (!sids.has(m.brep.tri[t]) || Math.abs(runTriNormal(m, t)[run.e]) > 0.02) continue;
+      const v = [runVert(m, t, 0), runVert(m, t, 1), runVert(m, t, 2)];
+      if (!v.every(q => q[run.e] > run.w0 - 0.5 && q[run.e] < run.w1 + 0.5 && runDistance(run, q) < 0.5)) continue;   // aynı yüzeyin başka yaması değil
+      tris.push(t);
+      if (m.brep.curved[m.brep.tri[t]]) { const d = triDist2(at, v[0], v[1], v[2]); if (d < best) { best = d; seed = t; } }
+    }
+    if (seed >= 0 && tris.length) out = { run, sids, tris, seed, key: `${run.sids.slice().sort((a, b) => a - b).join('.')}@${run.pts[0].x.toFixed(1)},${run.pts[0].y.toFixed(1)}|${run.L.toFixed(1)}` };
+  }
+  _chainOfRun.set(run, out);
+  return out;
 }
 /** Açınımdaki dikdörtgenin yay boyu (s) ve süpürme ekseni (w) aralıkları. */
 export const curveSpanOf = (ca: 'u' | 'v', r: PlaneRect): { s0: number; s1: number; w0: number; w1: number } =>

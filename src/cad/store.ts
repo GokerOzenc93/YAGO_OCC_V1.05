@@ -58,6 +58,9 @@ export interface VirtualFace {
   /** Eğri yüz paneli: yüzeyin içe kalınlaştırılmışı (PanelEngine.curvedPanelSolid). vertices = kiriş dörtgeni, normal = ortalama, center = tık.
    *  Bölge çözümüne girmez; komşularıyla katı düzeyinde sıraya göre kesişir. */
   curved?: boolean;
+  /** Eğri yüz paneli ZİNCİRİ kaplar: tıklanan eğri yüz + teğet süren eğri komşuları + aralarındaki düz parçalar (DoorService.curvedChainAt).
+   *  Yalnız yeni yerleşen panele yazılır — eski dosyadaki eğri panel kendi yüzeyinde kalır (yan yana duran iki panel üst üste binmesin). */
+  chain?: boolean;
   /** İç panel (raf/dikme/kapak): konumu grup çözücüsü yazar; regen'de yüz eşlemesine girmez. */
   interior?: boolean;
   groupId?: string;

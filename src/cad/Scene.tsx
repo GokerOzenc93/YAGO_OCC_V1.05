@@ -17,7 +17,7 @@ import {
 } from './store';
 import {
   type DoorMemberRect, doorMembersOf, doorPlaneAxes, isDoorPanel, splitDoorAtPanel, collectDoorCuts, DOOR_THICKNESS, confirmDoorPick, doorSlabPolygon,
-  doorCurveCandidatesAt, doorCurvePreview, doorCurvePoint, doorRunOf,
+  doorCurveCandidatesAt, doorCurvePreview, doorCurvePoint, doorRunOf, type CurvedChain, curvedChainAt,
   DOOR_GAP, pickRectFor, rayDoorEntry, doorCandidatesAt,
 } from './DoorService';
 import {
@@ -1208,6 +1208,26 @@ export function buildFacePreview(
   return { geo, edgeGeo, virtualFace };
 }
 
+/** Tıklanan / üzerinde durulan üçgenin girdiği yüz zinciri (yoksa null): eğri üçgende kendi zinciri; DÜZ üçgende yalnız o düz yüz en yakın eğri
+ *  yüzün zincirindeyse (iki yayın arasındaki dar düz parça). `memo` (fare gezerken): zincir ağ başına bir kez okunur — her fare adımında kesit
+ *  çizgisi yeniden yürünmez; dönen zincirin üçgenleri doğrudur, tohumu / dikişi ilk bakılan noktaya göredir (tıkta memo'suz çağrılır). */
+const _hoverChains = new WeakMap<THREE.BufferGeometry, Map<number, CurvedChain | null>>();
+function curvedChainOfFace(geometry: THREE.BufferGeometry, faceIndex: number, pointLocal: THREE.Vector3, memo = false): CurvedChain | null {
+  const brep = geometry.userData?.brep as { tri?: ArrayLike<number>; curved?: ArrayLike<unknown> } | undefined;
+  if (!brep?.tri || !brep.curved || faceIndex < 0 || faceIndex >= brep.tri.length) return null;
+  let seen = memo ? _hoverChains.get(geometry) : undefined;
+  if (memo && !seen) { seen = new Map(); _hoverChains.set(geometry, seen); }
+  const had = seen?.get(faceIndex);
+  if (had !== undefined) return had;
+  const sid = brep.tri[faceIndex], ch = curvedChainAt({ geometry }, [pointLocal.x, pointLocal.y, pointLocal.z], brep.curved[sid] ? faceIndex : undefined);
+  const res = ch && ch.sids.has(sid) && ch.tris.includes(faceIndex) ? ch : null;
+  if (seen) {
+    if (res) for (const t of res.tris) seen.set(t, res);
+    else if (brep.curved[sid]) seen.set(faceIndex, null);   // aynı silindirin başka yaması zincirde olabilir → yalnız bu üçgen
+    else for (let t = 0; t < brep.tri.length; t++) if (brep.tri[t] === sid && !seen.has(t)) seen.set(t, null);   // düz yüz tek parçadır: zinciri yok
+  }
+  return res;
+}
 /** Eğri yüzü bölebilen kardeşler: düz levhalar (dikme / raf / gövde paneli). Kapak, arkalık ve eğri panel bölmez. */
 const curvedFaceSplitters = (panels: Shape[]): SlabFrame[] =>
   panels.filter(p => !isDoorPanel(p) && !isBackPanel(p)).map(slabFrameOf).filter((f): f is SlabFrame => !!f);
@@ -1216,14 +1236,18 @@ const curvedFaceSplitters = (panels: Shape[]): SlabFrame[] =>
  *  düzeyinde sıraya göre kesişir. */
 export function buildCurvedFacePreview(
   clickWorld: THREE.Vector3, group: CoplanarFaceGroup, faces: FaceData[], worldToLocal: THREE.Matrix4, shapeId: string, geometry?: THREE.BufferGeometry,
-  childPanels: Shape[] = [],
+  childPanels: Shape[] = [], /** tıklanan üçgen (eğri yüzdeyse zincirin tohumu) */ seedTri?: number,
 ): PendingPreview | null {
   const clickLocal = clickWorld.clone().applyMatrix4(worldToLocal);
   const nrm = group.normal.clone().normalize();
-  const contour = computeFaceComponentContour(faces, group.faceIndices, clickLocal, nrm);
+  // ZİNCİR: teğet süren eğri komşular + aralarındaki düz parçalar tıklanan yüzle TEK paneldir (DoorService.curvedChainAt).
+  const chain = geometry ? curvedChainAt({ geometry }, [clickLocal.x, clickLocal.y, clickLocal.z], seedTri) : null;
+  const contour = computeFaceComponentContour(faces, chain?.tris ?? group.faceIndices, clickLocal, nrm);
   if (!contour) return null;
   // Çıpa yüzeyde: tık (üçgen merkezi değil — silindir ağında üçgen yüzü boydan boya geçer, merkezi tıkın yerini söylemez).
-  const anchor = closestPointOnFaces(faces, contour.comp, clickLocal) ?? faces[contour.seedFi].center;
+  // Zincirde çıpa TIKLANAN EĞRİ yüzde kalır (aradaki düz parçaya tıklanmışsa en yakın yeri): panel yüzünü çıpadan bulur (matchCurvedFaceGroup).
+  const own = chain ? new Set(group.faceIndices) : null, onSeed = own ? contour.comp.filter(fi => own.has(fi)) : contour.comp;
+  const anchor = closestPointOnFaces(faces, onSeed.length ? onSeed : contour.comp, clickLocal) ?? faces[contour.seedFi].center;
   const slabs = curvedFaceSplitters(childPanels);
   const part = slabs.length ? curvedFacePart(faces, contour.comp, anchor, slabs) : null;
   let geo: THREE.BufferGeometry, edgeGeo: THREE.BufferGeometry;
@@ -1241,7 +1265,7 @@ export function buildCurvedFacePreview(
     geo = createFaceHighlightGeometry(faces, contour.comp);
   }
   const virtualFace: VirtualFace = {
-    id: genId('vf'), shapeId, curved: true,
+    id: genId('vf'), shapeId, curved: true, ...(chain ? { chain: true } : {}),
     normal: [nrm.x, nrm.y, nrm.z], center: [anchor.x, anchor.y, anchor.z],
     vertices: contour.corners.map(c => [c.x, c.y, c.z] as [number, number, number]),
     description: '', hasPanel: false, parentFaceShape: true, touchingSiblingIds: [], sideRelations: {},
@@ -1329,7 +1353,7 @@ export const FaceRaycastOverlay: React.FC<{ shape: any; allShapes?: any[] }> = (
   const { faces, groups: faceGroups } = useFaceGroups(effGeometry, () => { setPending(null); lastClickRef.current = null; });
   useEffect(() => {
     if (raycastMode) return;
-    setHoveredGroupIndex(null); setHoverCover(null); hoverProbeRef.current = null; setPending(null); lastClickRef.current = null;
+    setHoveredGroupIndex(null); setHoverChain(null); setHoverCover(null); hoverProbeRef.current = null; setPending(null); lastClickRef.current = null;
   }, [raycastMode]);
   useEffect(() => { setRaycastPendingVf(pending ? pending.virtualFace : null); }, [pending]);
   // İç paneller de girer (yeni panel sırada SONRA → mevcutlar onu basar); kapaklar/arkalıklar engel değildir.
@@ -1347,7 +1371,10 @@ export const FaceRaycastOverlay: React.FC<{ shape: any; allShapes?: any[] }> = (
     return shapeVirtualFaces.some(vf => Math.abs(gn.dot(new THREE.Vector3(...vf.normal).normalize())) >= 0.98
       && Math.abs(new THREE.Vector3(...vf.center).sub(gc).dot(gn)) < 2);
   }, [faceGroups, shapeVirtualFaces]);
-  const hoverHighlightGeometry = useMemo(() => groupHighlight(faces, faceGroups, hoveredGroupIndex), [hoveredGroupIndex, faceGroups, faces]);
+  /** Fare bir yüz ZİNCİRİNİN üzerindeyse (teğet süren eğri yüzler + aralarındaki düz parçalar) vurgu zincirin tamamıdır: panel oraya tek parça yerleşir. */
+  const [hoverChain, setHoverChain] = useState<CurvedChain | null>(null);
+  const hoverHighlightGeometry = useMemo(() => (hoverChain ? createFaceHighlightGeometry(faces, hoverChain.tris) : groupHighlight(faces, faceGroups, hoveredGroupIndex)),
+    [hoveredGroupIndex, faceGroups, faces, hoverChain]);
   useAutoDispose(hoverHighlightGeometry);
   const localNormalOf = (gi: number) => faceGroups[gi].normal.clone().normalize();
   const worldNormalOf = (gi: number) => localNormalOf(gi).applyMatrix3(normalMatrix).normalize();
@@ -1397,6 +1424,7 @@ export const FaceRaycastOverlay: React.FC<{ shape: any; allShapes?: any[] }> = (
     const prev = hoverProbeRef.current;
     if (prev && prev.gi === gi && prev.point.distanceTo(pt) < 8) return;
     hoverProbeRef.current = { gi, point: pt };
+    setHoverChain(curvedChainOfFace(effGeometry, e.faceIndex ?? -1, pt.clone().applyMatrix4(worldToLocal), true));
     const cover = findPanelCoveringPoint(pt, childPanels, worldNormalOf(gi), pt)
       ?? (backPanels.length ? backStackAt(localNormalOf(gi), pt.clone().applyMatrix4(worldToLocal), backPanels, stackLayers)?.base : null) ?? null;
     setHoverCover(prevC => (!cover ? null
@@ -1548,12 +1576,19 @@ export const FaceRaycastOverlay: React.FC<{ shape: any; allShapes?: any[] }> = (
     const clickPoint: THREE.Vector3 = e.point.clone();
     const clickLocal = clickPoint.clone().applyMatrix4(worldToLocal);
     // EĞRİ YÜZ (radüs): yüzün tamamı tek adaydır; o yüzde zaten eğri panel varsa satırı seçilir.
-    const hovered = faceGroups[hoveredGroupIndex];
+    // Tık bir yüz ZİNCİRİNİN düz parçasına düştüyse (iki yayın arasındaki dar düz — arasında kenar çizgisi yoktur) zincirin eğri yüzü sayılır.
+    const chainHit = curvedChainOfFace(effGeometry, e.faceIndex ?? -1, clickLocal);
+    const hovered = chainHit && !faceGroups[hoveredGroupIndex].isCurved
+      ? faceGroups.find(g => g.isCurved && g.faceIndices.includes(chainHit.seed)) ?? faceGroups[hoveredGroupIndex] : faceGroups[hoveredGroupIndex];
     if (hovered.isCurved) {
       // Yüz kardeş levhalarla bölünmüşse (dikmenin iki yanı) her parça ayrı paneldir: satır yalnız tık o panelin ÜZERİNDEYSE seçilir.
       const fi = e.faceIndex ?? -1, inward = (faces[fi]?.normal ?? hovered.normal).clone().normalize().multiplyScalar(-1);
+      const brepTri = (effGeometry.userData?.brep as { tri?: ArrayLike<number> } | undefined)?.tri;
       const own = shapeVirtualFaces.find(vf => {
-        if (!vf.curved || matchCurvedFaceGroup(new THREE.Vector3(...vf.center), new THREE.Vector3(...vf.normal).normalize(), faces, faceGroups)?.group !== hovered) return false;
+        if (!vf.curved) return false;
+        const on = matchCurvedFaceGroup(new THREE.Vector3(...vf.center), new THREE.Vector3(...vf.normal).normalize(), faces, faceGroups)?.group;
+        // zincir paneli zincirin HER yüzünü kaplar (tıklanan yüz panelin kendi yüzü olmayabilir)
+        if (on !== hovered && !(vf.chain && brepTri && curvedChainAt({ geometry: effGeometry }, vf.center)?.sids.has(brepTri[hovered.faceIndices[0]]))) return false;
         const pnl = childPanels.find(p => p.parameters?.virtualFaceId === vf.id);
         if (!pnl?.geometry) return true;   // paneli henüz kurulmadı: yüz dolu sayılır
         const q = clickLocal.clone().addScaledVector(inward, Math.min(panelThickness(pnl) / 2, 6));
@@ -1561,7 +1596,7 @@ export const FaceRaycastOverlay: React.FC<{ shape: any; allShapes?: any[] }> = (
       });
       if (own) { setSelectedPanelRow(`vf-${own.id}`, shape.id); return; }
       lastClickRef.current = { point: clickLocal, groupIndex: hoveredGroupIndex, cycleIndex: 0 };
-      setPending(buildCurvedFacePreview(clickPoint, hovered, faces, worldToLocal, shape.id, effGeometry, childPanels));
+      setPending(buildCurvedFacePreview(clickPoint, hovered, faces, worldToLocal, shape.id, effGeometry, childPanels, chainHit?.seed ?? fi));
       return;
     }
     const isSameSpot = lastClickRef.current && lastClickRef.current.point.distanceTo(clickLocal) < 5;
@@ -1599,7 +1634,7 @@ export const FaceRaycastOverlay: React.FC<{ shape: any; allShapes?: any[] }> = (
   return (
     <>
       <mesh geometry={effGeometry} visible={false} onPointerMove={handlePointerMove} onPointerDown={handlePointerDown} onPointerUp={handlePointerUp}
-        onPointerOut={(e) => { e.stopPropagation(); setHoveredGroupIndex(null); setHoverCover(null); hoverProbeRef.current = null; }} />
+        onPointerOut={(e) => { e.stopPropagation(); setHoveredGroupIndex(null); setHoverChain(null); setHoverCover(null); hoverProbeRef.current = null; }} />
       {hoverCover && !pending && (
         <mesh geometry={hoverCover.geometry} raycast={noRaycast}>
           {highlightMat(RAYCAST_COLORS.hoverEmpty, SEL_COLORS.faceHoverOpacity, -1, true)}

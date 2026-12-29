@@ -21,7 +21,7 @@ import {
   vfRawMinAlong, worldBboxOf, keepMainSolid, setSketchPockets, solidsOf, shadowPieces, outlineGeometry, setSketchFrameGeometry, solidFingerprint, SolidMemo,
 } from './Geometry';
 import { isInteriorPanel, isInteriorVf, makeInsideMeshTest, memberThicknessesOf, mergeRegionBoxes, recalculateInteriorVfs, syncPanelGroups } from './PanelGroupService';
-import { doorRunOf, edgeGapsOf, isDoorPanel, isDoorVf, recalculateDoorVfs, runBand, runDistance, runOffset, runTo3, syncDoorGroups } from './DoorService';
+import { type CurvedChain, type DoorRun, curvedChainAt, doorRunOf, edgeGapsOf, isDoorPanel, isDoorVf, recalculateDoorVfs, runBand, runDistance, runNearest, runOffset, runTo3, syncDoorGroups } from './DoorService';
 import { backGrooveCuttersFor, backTiltedGroovesFor, backNailStampFor, backStackAt, isBackPanel, isBackVf, recalculateBackVfs, syncBackGroups } from './BackService';
 import { isPlinthVf, plinthBoxOf, plinthHoleCuttersFor, plinthLegBoxes, plinthSetsOf } from './PlinthService';
 import { drawerHoleCuttersFor, drawerThinCuttersFor, syncDrawerUnits } from './DrawerService';
@@ -948,7 +948,7 @@ function miterOf(a: THREE.Vector3, n: THREE.Vector3, m: THREE.Vector3, mo: numbe
 function panelSurfaceIds(parent: Shape, vf: VirtualFace | undefined): Set<number> {
   const out = new Set<number>(), geo = parent.geometry, brep = geo?.userData?.brep as BrepTriInfo | undefined;
   if (!vf || !geo || !brep || !vf.vertices?.length) return out;
-  if (vf.curved) { const sid = curvedSurfaceIdOf(parent, vf); if (sid !== null) out.add(sid); return out; }
+  if (vf.curved) return curvedSurfaceIdsOf(parent, vf);
   const n = vfNormal(vf), d = dot3(vf.vertices[0], n);
   const { faces, groups } = getFacesAndGroups(geo);
   for (const g of groups) {
@@ -990,7 +990,26 @@ async function localLimitTool(a: THREE.Vector3, b: THREE.Vector3, nb: THREE.Vect
   const poly = [o.clone().addScaledVector(q, -r), o.clone().addScaledVector(q, r), o.clone().addScaledVector(q, r).addScaledVector(nb, -r), o.clone().addScaledVector(q, -r).addScaledVector(nb, -r)];
   return createPanelFromVirtualFace(poly.map(vec3), vec3(d3.clone().negate()), len + 2, 0);
 }
-/** Eğri yüz panelinin oturduğu gövde yüzeyinin kimliği (BrepTriInfo.tri). */
+/** VF köşelerinin, VF düzlemindeki sınır dikdörtgeni (köşelerin ağırlık merkezinden geçen düzlemde). Köşeler tek doğruya düşüyorsa (çevreyi saran
+ *  yüzün konturu = yalnız üst çember) o yönde gövde kutusunun aralığı alınır. */
+function standInQuad(vf: VirtualFace, body: Shape): Vec3[] {
+  const n = vfNormal(vf), { u, v } = getFacePlaneAxes(n), pts = vf.vertices.map(toVector3);
+  const c = pts.reduce((a, q) => a.add(q), new THREE.Vector3()).multiplyScalar(1 / (pts.length || 1));
+  const bb = localBboxOf(body.geometry), box = bb ? [0, 1, 2, 3, 4, 5, 6, 7].map(k => new THREE.Vector3(k & 1 ? bb.max.x : bb.min.x, k & 2 ? bb.max.y : bb.min.y, k & 4 ? bb.max.z : bb.min.z)) : pts;
+  const range = (d: THREE.Vector3) => { const r = projRange(pts, d); return r.max - r.min > 1 ? r : projRange(box, d); };
+  const ru = range(u), rv = range(v), cu = c.dot(u), cv = c.dot(v);
+  const at = (a: number, b: number) => vec3(c.clone().addScaledVector(u, a - cu).addScaledVector(v, b - cv));
+  return [at(ru.min, rv.min), at(ru.max, rv.min), at(ru.max, rv.max), at(ru.min, rv.max)];
+}
+/** Zincir paneli (VF.chain) → kapladığı yüz zinciri; tek yüzeyli panelde / zincir artık yoksa null. */
+const chainOfVf = (parent: Shape, vf: VirtualFace | undefined): CurvedChain | null => (vf?.curved && vf.chain ? curvedChainAt(parent, vf.center as Vec3) : null);
+/** Eğri yüz panelinin oturduğu gövde yüzeyleri: tıklanan yüzey + zincir paneliyse zincirin öteki yüzeyleri. */
+function curvedSurfaceIdsOf(parent: Shape, vf: VirtualFace | undefined): Set<number> {
+  const out = new Set<number>(), sid = curvedSurfaceIdOf(parent, vf);
+  if (sid !== null) { out.add(sid); const ch = chainOfVf(parent, vf); if (ch?.sids.has(sid)) for (const x of ch.sids) out.add(x); }
+  return out;
+}
+/** Eğri yüz panelinin TIKLANAN gövde yüzeyinin kimliği (BrepTriInfo.tri). */
 function curvedSurfaceIdOf(parent: Shape, vf: VirtualFace | undefined): number | null {
   const geo = parent.geometry, brep = geo?.userData?.brep as BrepTriInfo | undefined;
   if (!vf?.curved || !geo || !brep) return null;
@@ -1195,8 +1214,11 @@ async function curvedPanelSolid(
   // Kalınlaştırma + gövde kesişimi yalnız gövdeye bağlı → gövde mesh'i başına saklanır (elipste ≈ 3 s).
   // Gönye komşuları: bu yüzeye kırıkla bitişik olup paneli bulunan yüzeyler (anahtara yalnız onlar girer — başka yüze panel eklenince saklanan katı düşmesin).
   const sid0 = brep.tri[hit.group.faceIndices[0]];
-  const mitered = panelSids ? [...new Set(bodyCreases(geo).filter(c => (c.s[0] === sid0) !== (c.s[1] === sid0)).map(c => (c.s[0] === sid0 ? c.s[1] : c.s[0])).filter(s => panelSids.has(s)))].sort() : null;
-  const cacheKey = `${groups.indexOf(hit.group)}|${t}|${earlierSids ? [...earlierSids].sort().join(',') : '-'}|${mitered ? mitered.join(',') : '*'}`;
+  // ZİNCİR PANELİ (VF.chain): tıklanan yüz + teğet süren komşuları tek paneldir → sınır kırıkları zincirin DIŞ kenarlarıdır, katı kesitten kurulur.
+  const chain0 = chainOfVf(parent, vf), chain = chain0?.sids.has(sid0) ? chain0 : null;
+  const own = (s: number) => (chain ? chain.sids.has(s) : s === sid0);
+  const mitered = panelSids ? [...new Set(bodyCreases(geo).filter(c => own(c.s[0]) !== own(c.s[1])).map(c => (own(c.s[0]) ? c.s[1] : c.s[0])).filter(s => panelSids.has(s)))].sort() : null;
+  const cacheKey = `${groups.indexOf(hit.group)}|${chain ? chain.key : ''}|${t}|${earlierSids ? [...earlierSids].sort().join(',') : '-'}|${mitered ? mitered.join(',') : '*'}`;
   let bucket = _curvedSolidCache.get(geo);
   if (!bucket) { bucket = new Map(); _curvedSolidCache.set(geo, bucket); }
   const cached = bucket.get(cacheKey);
@@ -1210,7 +1232,6 @@ async function curvedPanelSolid(
   const { cast, measureVolume } = await import('replicad');
   // Uçlar: kalınlaştırılmış yüzün ucu yüzeye diktir; teğet olmayan komşuyla kama boşluk kalır → komşu normali okunur
   // (fitVertsToBodyEdges ile aynı kural): dışbükey + dışa yatıkta uç t·(m·n)/(m·o) uzar, içbükey eğikte komşu katmanın dibine.
-  const sid = brep.tri[hit.group.faceIndices[0]];
   // Sınır yalnız o ucun UZANTISINA uygulanır (prizma eklenmeden önce). Eskiden bütün katıya sonsuz yarım-uzay olarak uygulanıyordu:
   // büyük yayda (yarım daire) panelin uzaktaki kısmı da "komşu katmanın dibinin altında" kalıp kesiliyor, panel yarım çıkıyordu.
   const ends: Array<{ mid: THREE.Vector3; o: THREE.Vector3; ext: number; limit?: EdgeLimit }> = [];
@@ -1220,8 +1241,8 @@ async function curvedPanelSolid(
   /** Yüzün içbükey sınırı var mı (gövde o kenarın ötesinde sürüyor)? Varsa yüz uzatılmaz: uzantı gövde malzemesinin içinde kalırdı. */
   let concaveEdge = false;
   for (const c of bodyCreases(geo)) {
-    if ((c.s[0] === sid) === (c.s[1] === sid)) continue;   // bu yüzün sınırı değil
-    const i: 0 | 1 = c.s[0] === sid ? 0 : 1, j: 0 | 1 = i === 0 ? 1 : 0;
+    if (own(c.s[0]) === own(c.s[1])) continue;   // bu yüzün (zincirin) sınırı değil
+    const i: 0 | 1 = own(c.s[0]) ? 0 : 1, j: 0 | 1 = i === 0 ? 1 : 0;
     const n = c.n[i], m = c.n[j];
     const mid = c.a.clone().add(c.b).multiplyScalar(0.5);
     const o = new THREE.Vector3().crossVectors(c.b.clone().sub(c.a), n);
@@ -1319,7 +1340,16 @@ async function curvedPanelSolid(
     } catch { return null; }
   };
   let out: any = null, fi = 0;
-  for (const face of solid.faces as any[]) {
+  if (chain) {
+    // Zincir tek katıdır: kesit çizgisi içe `t` ötelenir (runShell). Yüz yüz kalınlaştırıp kaynatmak kırıkta kama boşluk bırakırdı.
+    // Eğik uç (eğimli üst / alt komşu): kabuk süpürme ekseninde taşırılır, fazlasını sondaki gövde kesişimi eğik yüzde düz keser.
+    try {
+      const pad = tilts.length && !concaveEdge ? Math.max(...tilts.map(x => x.ext)) : 0;
+      const shell = await runShell(parent, chain.run, -t, pad);
+      if (shell) out = await extendEnds(shell);
+    } catch (e) { console.warn('[YAGO][MOTOR] eğri yüz zinciri tek katı kurulamadı, tıklanan yüz kalınlaştırılıyor:', errMsg(e)); }
+  }
+  if (!out) for (const face of solid.faces as any[]) {
     fi++;
     const type = String(face.geomType);
     if (type === 'PLANE' || !keySet.has(surfaceKeyOf(oc, face, type, fi))) continue;
@@ -1659,6 +1689,101 @@ async function bentSlabSolid(parent: Shape, group: Pick<DoorGroup, 'axis' | 'sid
  *  Süre (2 çekirdekli deneme ortamı): yay (silindir) yüzde kabuk ≈ 0,05–0,2 sn + kapak başına ≈ 0,1 sn; elips yüzde kabuk ≈ 2 sn + kapak başına
  *  ≈ 1,2 sn (öteleme yüzeyi serbest eğridir) — şeridin uzun kenarları bu yüzden seyreltilir (DoorService.runBand). */
 const _curveShell = new WeakMap<THREE.BufferGeometry, Map<string, OccShape>>();
+/** Gövde yüzü kesit çizgisinin üzerinde mi (üç örnek noktası da çizgide ve yüzün süpürme aralığında). */
+function faceOnRun(face: OccShape, run: DoorRun): boolean {
+  const on = (pts: number[][]) => pts.every(([u, v]) => {
+    const q = face.pointOnSurface(u, v), p: Vec3 = [q.x, q.y, q.z];
+    return runDistance(run, p) < 0.4 && p[run.e] > run.w0 - 0.5 && p[run.e] < run.w1 + 0.5;
+  });
+  try { return on([[0.5, 0.5], [0.12, 0.5], [0.88, 0.5]]) || on([[0.5, 0.5], [0.5, 0.12], [0.5, 0.88]]); } catch { return false; }
+}
+/** KESİT ÇİZGİSİNİN KABUĞU: zincirdeki gövde yüzlerinin `d` kalınlığında (+ dışa, − içe) tek katısı.
+ *  Önce KESİTTEN: yüzlerin alt (yoksa üst) kenarları tek tel yapılır, tel kesit düzleminde `d` ötelenir (yay yay kalır; teğet olmayan köşede dışa
+ *  yay, içe kesişim), iki telin arası yüz olur ve süpürme ekseninde uzatılır. Tek katı çıkar: yüz başına kalınlaştırıp kaynatmak teğet olmayan
+ *  komşuda kama boşluk / üst üste binen uç bırakıyor, kaynak onları tek katı yapamıyordu — kapakta kırık yerlerinde çizgi (Goker, 29 Ara 2026:
+ *  "kapak tek panel ancak üzerinde çizgi var"; gövde kutusunun kırptığı daire = yay + dar düz + yay). Kesitten kurulamazsa eski yol.
+ *  `pad`: süpürme ekseninde iki uçtan taşma (eğri gövde paneli: eğik komşuya dayanan uç — fazlasını gövde kesişimi atar). */
+async function runShell(parent: Shape, run: DoorRun, d: number, pad = 0): Promise<OccShape | null> {
+  const solid = parent.replicadShape as OccShape;
+  const oc = await initReplicad(), kit = await import('replicad'), { assembleWire, makeFace, makeLine, basicFaceExtrusion, Vector, cast, measureVolume } = kit;
+  const faces: OccShape[] = (solid.faces as OccShape[]).filter(f => faceOnRun(f, run));
+  if (!faces.length) return null;
+  const v3 = (q: OccShape): Vec3 => [q.x, q.y, q.z];
+  for (const [lvl, h] of [[run.w0, run.w1 - run.w0], [run.w1, run.w0 - run.w1]]) {
+    try {
+      const at = (q: Vec3) => Math.abs(q[run.e] - lvl) < 1e-3;
+      const edges: Array<{ e: OccShape; s: number }> = [];
+      for (const f of faces) for (const ed of f.clone().outerWire().edges as OccShape[]) {   // kopyada: outerWire() yüz sarmalayıcısını SİLER
+        const m = v3(ed.pointAt(0.5));
+        if (at(v3(ed.startPoint)) && at(v3(ed.endPoint)) && at(m) && runDistance(run, m) < 0.4) edges.push({ e: ed, s: runNearest(run, m).s });
+      }
+      if (!edges.length) continue;
+      const wire = assembleWire(edges.sort((a, b) => a.s - b.s).map(x => x.e));
+      // öteleme: işaret telin yönüne bağlıdır → sonucun ortası kesit çizgisinin istenen yanında mı diye bakılır
+      let off: OccShape = null;
+      for (const dist of [d, -d]) {
+        const mk = new oc.BRepOffsetAPI_MakeOffset_3(wire.wrapped, oc.GeomAbs_JoinType.GeomAbs_Arc, !run.closed);
+        try {
+          mk.Perform(dist, 0);
+          const w = deepCopyShape(cast(mk.Shape())) as OccShape, near = runNearest(run, v3(w.pointAt(0.37)));   // kopya: kurucu silinince sonucu da gider
+          if (Math.abs(near.off - d) < Math.abs(d) * 0.2 + 0.5) { off = w; break; }
+        } catch { /* bu işaretle ötelenmedi */ } finally { mk.delete(); }
+      }
+      if (!off) continue;
+      const ev: Vec3 = [0, 0, 0], back: Vec3 = [0, 0, 0]; ev[run.e] = h + Math.sign(h) * 2 * pad; back[run.e] = -Math.sign(h) * pad;
+      let out: OccShape;
+      if (run.closed) {
+        const a = basicFaceExtrusion(makeFace(wire), new Vector(ev)), b = basicFaceExtrusion(makeFace(off), new Vector(ev));
+        out = d > 0 ? b.cut(a) : a.cut(b);
+      } else {
+        // Halka: tel → uç çizgisi → ötelenmiş telin kenarları (o uçtan başlayıp SIRAYLA) → öbür uç çizgisi. Tel kurucu bir kenarı ancak o anki
+        // tele değiyorsa ekler; ötelenmiş tel bütün olarak verilince kenar sırası / yönü tutmadığında sessizce atlanıyor, halka kapanmıyordu
+        // (S yüzde kapak gövdenin İÇİNDE ince bir dilim çıkıyordu).
+        const dist = (p: Vec3, q: Vec3) => Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]);
+        const ws = v3(wire.startPoint), we = v3(wire.endPoint);
+        const rest = (off.edges as OccShape[]).map(e => ({ e, a: v3(e.startPoint), b: v3(e.endPoint) }));
+        // ötelenmiş telin serbest uçları: yalnız bir kenara değen köşeler
+        const tips = rest.flatMap(x => [x.a, x.b]).filter(q => rest.filter(x => dist(x.a, q) < 1e-3 || dist(x.b, q) < 1e-3).length === 1);
+        if (tips.length !== 2) continue;
+        const near = dist(tips[0], we) <= dist(tips[1], we) ? tips[0] : tips[1], far = near === tips[0] ? tips[1] : tips[0];
+        const ordered: OccShape[] = [];
+        for (let at = near; rest.length;) {
+          const k = rest.findIndex(x => dist(x.a, at) < 1e-3 || dist(x.b, at) < 1e-3);
+          if (k < 0) break;
+          const [x] = rest.splice(k, 1);
+          ordered.push(x.e); at = dist(x.a, at) < 1e-3 ? x.b : x.a;
+        }
+        if (rest.length) continue;
+        const loop = assembleWire([wire, makeLine(we, near), ...ordered, makeLine(far, ws)]);
+        if (!loop.isClosed) continue;
+        out = basicFaceExtrusion(makeFace(loop), new Vector(ev));
+      }
+      const vol = measureVolume(out), want = run.L * Math.abs(d) * (Math.abs(h) + 2 * pad);
+      // kopya: tel gövdenin kendi kenarlarından kuruldu — katı gövdeyle kenar paylaşmasın (panelin kesimleri gövdeyi kirletirdi)
+      if (vol > want * 0.5 && vol < want * 1.6) { const own = deepCopyShape(out) as OccShape; return pad ? own.translate(back) : own; }
+    } catch (e) { console.warn('[YAGO][MOTOR] eğri yüz kabuğu kesitten kurulamadı:', errMsg(e)); }
+  }
+  // eski yol: yüz yüz kalınlaştır, kaynat, kırıkları doldur
+  let shell: OccShape = null;
+  for (const f of faces) {
+    try { const piece = thickenFace(oc, kit, f, Math.abs(d), d < 0); if (piece) shell = shell ? shell.fuse(piece) : piece; } catch { /* kalınlaşmadı */ }
+  }
+  return shell ? fillRunKinks(shell, run, d) : null;
+}
+/** KIRIK DOLGUSU (kabuk kesitten kurulamadığında): teğet olmayan iki komşu yüzün kabukları (her biri kendi yüzeyine dik biter) kırıkta kama boşlukla ayrılır — kapak tek katı
+ *  olmaz, sahnede derz gibi çizgi çıkar (Goker, 29 Ara 2026: "kapak tek panel ancak üzerinde çizgi var" — gövde kutusunun kırptığı daire).
+ *  Her kırığa, köşe + iki yanın `d` ötelenmiş ucundan oluşan üçgen prizma kaynatılır (kabuklar örtüşüyorsa üçgen zaten içlerindedir). */
+async function fillRunKinks(shell: OccShape, run: DoorRun, d: number): Promise<OccShape> {
+  let out = shell;
+  for (const k of run.kinks) {
+    try {
+      const n: Vec3 = [0, 0, 0]; n[run.e] = 1;
+      const tri = [k.p, { x: k.p.x + k.a.x * d, y: k.p.y + k.a.y * d }, { x: k.p.x + k.b.x * d, y: k.p.y + k.b.y * d }];
+      out = out.fuse(await createPanelFromVirtualFace(tri.map(q => runTo3(run, q, run.w1)), n, run.w1 - run.w0, 0));
+    } catch { /* bu kırık doldurulamadı */ }
+  }
+  return out;
+}
 async function curveDoorSolid(parent: Shape, group: Pick<DoorGroup, 'curve' | 'placement'>, span: VirtualFace['doorSpan'], t: number): Promise<OccShape | null> {
   const solid = parent.replicadShape, geo = parent.geometry, run = group.curve ? doorRunOf(parent, group.curve) : null;
   if (!solid || !geo || !run || !span || !(span.s1 - span.s0 > 0.5) || !(span.w1 - span.w0 > 0.5)) return null;
@@ -1666,26 +1791,13 @@ async function curveDoorSolid(parent: Shape, group: Pick<DoorGroup, 'curve' | 'p
   const key = `curve|${sig}|${[span.s0, span.s1, span.w0, span.w1].map(x => x.toFixed(2)).join(',')}`;
   const bucket = bentBucket(geo), cached = bucket.get(key);
   if (cached) { try { return deepCopyShape(cached); } catch { bucket.delete(key); } }
-  const oc = await initReplicad(), kit = await import('replicad'), { measureVolume } = kit;
-  // 1) kabuk: kesit çizgisinin üzerinde duran gövde yüzleri (üç örnek noktası da çizgide), kalınlaştırılıp kaynatılır — kesit başına bir kez
+  const { measureVolume } = await import('replicad');
+  // 1) kabuk — kesit başına bir kez
   let shells = _curveShell.get(geo);
   if (!shells) { shells = new Map(); _curveShell.set(geo, shells); }
   let shell: OccShape = shells.get(sig) ?? null;
   if (shell === null && !shells.has(sig)) {
-    for (const face of solid.faces as OccShape[]) {
-      try {
-        const on = [[0.5, 0.5], [0.12, 0.5], [0.88, 0.5]].every(([u, v]) => {
-          const q = face.pointOnSurface(u, v), p: Vec3 = [q.x, q.y, q.z];
-          return runDistance(run, p) < 0.4 && p[run.e] > run.w0 - 0.5 && p[run.e] < run.w1 + 0.5;
-        }) || [[0.5, 0.5], [0.5, 0.12], [0.5, 0.88]].every(([u, v]) => {
-          const q = face.pointOnSurface(u, v), p: Vec3 = [q.x, q.y, q.z];
-          return runDistance(run, p) < 0.4 && p[run.e] > run.w0 - 0.5 && p[run.e] < run.w1 + 0.5;
-        });
-        if (!on) continue;
-        const piece = thickenFace(oc, kit, face, t, inner);
-        if (piece) shell = shell ? shell.fuse(piece) : piece;
-      } catch { /* yüz okunamadı / kalınlaşmadı */ }
-    }
+    shell = await runShell(parent, run, inner ? -t : t);
     if (shells.size > 8) shells.delete(shells.keys().next().value as string);
     shells.set(sig, shell ? deepCopyShape(shell) : null);
   } else if (shell) shell = deepCopyShape(shell);
@@ -2054,12 +2166,12 @@ function slabPenetratedBy(out: any, sib: Shape, vfB: VirtualFace | undefined): b
 /** Eğri yüz paneli, düz kardeşin yüzüne hangi yandan dayanıyor (ortak kıvrımdan): +1 dışbükey (panel kardeşin kavite yanında),
  *  −1 içbükey (panel kardeşin yüz düzleminin dış yanında — bombe yüzün ötesine sarkar), 0 komşu değil / teğet. */
 function curvedJointSide(parent: Shape, vfCurved: VirtualFace, vfFlat: VirtualFace | undefined): number {
-  const geo = parent.geometry, sid = curvedSurfaceIdOf(parent, vfCurved);
-  if (!geo || sid === null || !vfFlat) return 0;
+  const geo = parent.geometry, own = curvedSurfaceIdsOf(parent, vfCurved);
+  if (!geo || !own.size || !vfFlat) return 0;
   const sf = panelSurfaceIds(parent, vfFlat);
   let sum = 0;
   for (const c of bodyCreases(geo)) {
-    const i: 0 | 1 | null = sf.has(c.s[0]) && c.s[1] === sid ? 0 : sf.has(c.s[1]) && c.s[0] === sid ? 1 : null;
+    const i: 0 | 1 | null = sf.has(c.s[0]) && own.has(c.s[1]) ? 0 : sf.has(c.s[1]) && own.has(c.s[0]) ? 1 : null;
     if (i === null) continue;
     const ab = c.b.clone().sub(c.a), o = new THREE.Vector3().crossVectors(ab, c.n[i]);
     if (o.lengthSq() < 1e-9) continue;
@@ -2090,7 +2202,7 @@ async function curvedSiblingTool(parent: Shape, panel: Shape, sib: Shape): Promi
   const slab = slabFrameOf(sib), geo = parent.geometry;
   if (slab && geo) {
     const { faces, groups } = getFacesAndGroups(geo), hit = matchCurvedFaceGroup(toVector3(vfP.center), vfNormal(vfP), faces, groups);
-    if (hit && slabCrosses(slab, hit.group.faceIndices.flatMap(fi => faces[fi]?.vertices ?? []))) {
+    if (hit && slabCrosses(slab, (chainOfVf(parent, vfP)?.tris ?? hit.group.faceIndices).flatMap(fi => faces[fi]?.vertices ?? []))) {
       const pad = panelThickness(panel) + SLAB_REACH;
       ru.min -= pad; ru.max += pad; rv.min -= pad; rv.max += pad;
     }
@@ -2507,7 +2619,11 @@ async function createPendingPanels(): Promise<void> {
         const dgrp = vf.doorGroupId ? st.doorGroups.find(g => g.id === vf.doorGroupId) : undefined;
         const bgrp = vf.backGroupId ? st.backGroups.find(g => g.id === vf.backGroupId) : undefined;
         const th = grp ? memberThicknessesOf(grp)[vf.groupIndex ?? grp.memberVfIds.indexOf(vf.id)] || grp.thickness : dgrp?.thickness ?? bgrp?.thickness ?? vf.slopedBack?.thickness ?? PANEL_THICKNESS;
-        const rp = await createPanelFromVirtualFace(vf.vertices, vf.normal, th);
+        let rp: OccShape = null;
+        try { rp = await createPanelFromVirtualFace(vf.vertices, vf.normal, th); } catch (e) { if (!vf.curved) throw e; }
+        // Eğri yüz panelinin ilk ağı yalnız GEÇİCİ levhadır (motor katıyı gövde yüzünden kurar). Çevreyi saran yüzün (tam yuvarlak, zincir)
+        // konturu düzleme katlanmış düşer, levha kurulamaz ve panel HİÇ oluşmazdı → köşelerin o düzlemdeki sınır dikdörtgeni kullanılır.
+        if (!rp && vf.curved) rp = await createPanelFromVirtualFace(standInQuad(vf, body), vf.normal, th);
         if (!rp) { _noPanelVf.add(vf); continue; }
         const geometry = convertReplicadToThreeGeometry(rp), size = localBboxOf(geometry)?.getSize(new THREE.Vector3()).toArray();
         if (!size) { _noPanelVf.add(vf); continue; }
@@ -2645,8 +2761,7 @@ async function rebuildOnce(parentShapeId: string, opts?: RebuildOpts): Promise<v
           _earlierSids = new Set();
           for (const c of children) {
             if (c.id === panel.id || orderOf(c) >= orderOf(panel)) continue;
-            const sid = curvedSurfaceIdOf(parentFresh, vfOfPanel(c, vfsIn));
-            if (sid !== null) _earlierSids.add(sid);
+            for (const sid of curvedSurfaceIdsOf(parentFresh, vfOfPanel(c, vfsIn))) _earlierSids.add(sid);
           }
         }
         return _earlierSids;
@@ -3767,7 +3882,9 @@ function recalculateVirtualFacesForShape(shape: Shape, virtualFaces: VirtualFace
       const want = bodyBox && fr ? pointFromFracBox(bodyBox, fr) : toVector3(vf.center);
       const hit = matchCurvedFaceGroup(want, vfNormal(vf), faces, faceGroups);
       const gN = hit ? hit.group.normal.clone().normalize() : null;
-      const c = hit && gN ? computeFaceComponentContour(faces, hit.group.faceIndices, hit.nearest, gN) : null;
+      // Zincir paneli: kontur zincirin bütün üçgenlerinden (dizi zincir başına saklıdır → kontur önbelleği tutar).
+      const ch = hit && vf.chain ? curvedChainAt(shape, vec3(want)) : null;
+      const c = hit && gN ? computeFaceComponentContour(faces, ch?.tris ?? hit.group.faceIndices, hit.nearest, gN) : null;
       matchOf.set(vf.id, null);
       setFresh(vf, c?.corners);
       if (hit && gN && c) curvedRegen.set(vf.id, { ...vf, normal: vec3(gN), center: vec3(closestPointOnFaces(faces, hit.group.faceIndices, want) ?? hit.nearest), vertices: c.corners.map(vec3) });

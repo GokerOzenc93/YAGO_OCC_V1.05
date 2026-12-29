@@ -418,19 +418,51 @@ export function panelFrameOf(shape: Shape | undefined | null): { geo: THREE.Buff
 }
 
 /** Liste satırı ölçüleri: en / boy (ok yönüne göre) + kalınlık (parametreden; dönmüş panelde bbox'ın en küçüğü gerçek kalınlık değildir). */
-/** Eğri yüz paneli ölçüleri: açınım boyu (en geniş eğri yüzün alanı ÷ eksen boyu) × eksen boyu. Eksen = tüm eğri normallere dik yön. */
+/** Eğri yüz paneli ölçüleri: açınım boyu (en geniş YANIN alanı ÷ eksen boyu) × eksen boyu. Eksen = tüm eğri normallere dik yön.
+ *  YAN = en geniş eğri yüz + ona kenar çizgisi olmadan (≤ 20°) süren komşu yüzler: S kapağın iki yayı, yayın ucundaki düz parça, kırpılmış
+ *  dairenin yay + düz + yay zinciri tek levhadır. Eskiden yalnız en geniş eğri yüz ölçülüyordu — S kapakta boyun yarısı, D kapakta düz parçasız
+ *  boy, zincir panelinde tek yayın boyu listeye yazılıyordu. Uç yüzleri (yana ≥ 45° duran) yana katılmaz. */
+const _curvedDims = new WeakMap<THREE.BufferGeometry, { arc: number; length: number; axis: THREE.Vector3 } | null>();
 function curvedPanelDims(geo: THREE.BufferGeometry): { arc: number; length: number; axis: THREE.Vector3 } | null {
+  const had = _curvedDims.get(geo);
+  if (had !== undefined) return had;
   const { faces, groups } = getFacesAndGroups(geo);
   const g = groups.filter(x => x.isCurved).sort((a, b) => b.totalArea - a.totalArea)[0];
-  if (!g || g.faceIndices.length < 2) return null;
-  const n0 = faces[g.faceIndices[0]].normal, axis = new THREE.Vector3(), c = new THREE.Vector3();
-  for (const fi of g.faceIndices) { c.crossVectors(n0, faces[fi].normal); if (c.dot(axis) < 0) c.negate(); axis.add(c); }
-  if (axis.lengthSq() < 1e-9) return null;
-  axis.normalize();
-  let lo = Infinity, hi = -Infinity;
-  for (const fi of g.faceIndices) for (const v of faces[fi].vertices) { const d = v.dot(axis); if (d < lo) lo = d; if (d > hi) hi = d; }
-  const length = hi - lo;
-  return length > 0.5 ? { arc: g.totalArea / length, length, axis } : null;
+  let res: { arc: number; length: number; axis: THREE.Vector3 } | null = null;
+  if (g && g.faceIndices.length >= 2) {
+    const n0 = faces[g.faceIndices[0]].normal, axis = new THREE.Vector3(), c = new THREE.Vector3();
+    for (const fi of g.faceIndices) { c.crossVectors(n0, faces[fi].normal); if (c.dot(axis) < 0) c.negate(); axis.add(c); }
+    if (axis.lengthSq() >= 1e-9) {
+      axis.normalize();
+      // Yan: yüz grupları düğüm; iki grup, ortak bir kenarda üçgen normalleri 20°'den az ayrılıyorsa aynı yandadır.
+      const side = new Set<number>([groups.indexOf(g)]), SMOOTH = Math.cos((20 * Math.PI) / 180);
+      const groupOf = new Map<number, number>(), lateral = new Set<number>();
+      groups.forEach((x, gi) => { for (const fi of x.faceIndices) { groupOf.set(fi, gi); if (faces[fi] && Math.abs(faces[fi].normal.dot(axis)) < 0.05) lateral.add(fi); } });
+      const key = (v: THREE.Vector3) => `${Math.round(v.x * 50)},${Math.round(v.y * 50)},${Math.round(v.z * 50)}`;
+      const edges = new Map<string, number[]>();
+      for (const fi of lateral) {
+        const v = faces[fi].vertices, k = v.map(key);
+        for (let i = 0; i < 3; i++) { const a = k[i], b = k[(i + 1) % 3], e = a < b ? `${a}|${b}` : `${b}|${a}`; const l = edges.get(e); if (l) l.push(fi); else edges.set(e, [fi]); }
+      }
+      const joins = new Map<number, Set<number>>();
+      for (const l of edges.values()) for (let i = 0; i < l.length; i++) for (let j = i + 1; j < l.length; j++) {
+        const ga = groupOf.get(l[i])!, gb = groupOf.get(l[j])!;
+        if (ga === gb || faces[l[i]].normal.dot(faces[l[j]].normal) < SMOOTH) continue;
+        (joins.get(ga) ?? joins.set(ga, new Set()).get(ga)!).add(gb); (joins.get(gb) ?? joins.set(gb, new Set()).get(gb)!).add(ga);
+      }
+      for (const stack = [...side]; stack.length;) for (const nb of joins.get(stack.pop()!) ?? []) if (!side.has(nb)) { side.add(nb); stack.push(nb); }
+      let lo = Infinity, hi = -Infinity, area = 0;
+      for (const gi of side) for (const fi of groups[gi].faceIndices) {
+        if (!lateral.has(fi)) continue;
+        area += faces[fi].area;
+        for (const v of faces[fi].vertices) { const d = v.dot(axis); if (d < lo) lo = d; if (d > hi) hi = d; }
+      }
+      const length = hi - lo;
+      if (length > 0.5) res = { arc: area / length, length, axis };
+    }
+  }
+  _curvedDims.set(geo, res);
+  return res;
 }
 export const panelDims = (p: Shape | undefined | null) => {
   if ((p?.parameters?.curved || p?.parameters?.bent) && p.geometry) {
