@@ -473,6 +473,7 @@ export function sceneModBoxes(): ModBox[] {
   const st = useAppStore.getState(), out: ModBox[] = [];
   for (const s of st.shapes) {
     if (s.type === 'panel' || s.parameters?.drawerUnitId || s.parameters?.drawerHost) continue;
+    if (s.parameters?.itemBody && (Number(s.parameters.height) <= 20 || (s.parameters.items as Array<{ def?: { mode?: string } }> | undefined)?.[0]?.def?.mode === 'top')) continue;   // halı ve tezgâh üstü süs komşu sayılmaz
     const c = captureModule(s.id);
     if (c) out.push({ id: s.id, o: [...s.position] as Vec3, a: c.yaw, box: c.box });
   }

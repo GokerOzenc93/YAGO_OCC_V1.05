@@ -27,13 +27,13 @@ import { setAccOpen, useDraft } from './Draft';
 import { DockBar, P, PANEL_CSS, Section } from './DraftView';
 import { MONO_FONT, UI_FONT } from './Ui';
 import { type AxisDir, type Vec3, getShapeMatrix } from './Geometry';
-import { ACCESSORY_ACCEPT, UNIT_FACTOR, importAccessoryFile, onAccessoryGeometry, updateAccessoryModel } from './AccessoryService';
+import { ACCESSORY_ACCEPT, UNIT_FACTOR, decorThumbUrl, importAccessoryFile, onAccessoryGeometry, updateAccessoryModel } from './AccessoryService';
 import { wallSnapFaces } from './Space';
 import { type ModBox, sceneModBoxes, solvePose } from './CatalogService';
 import {
   FACE_SIDES, FACE_SIDE_LABEL, ITEM_MODES, ITEM_MODE_LABEL, ITEM_MODE_SUB, SIDE_LABEL, type FaceSide, type ItemCut, type ItemFit, type ItemFits, type ItemHole, type ItemHost, type ItemMode,
   type ItemPart, type ItemSlot, type PlacedItem, type SceneItem, addItemCat, bodyItemsOf, bodyRay, cancelItemPlacing, cavityHost, defaultFits, deleteItem, deleteItemCat, dropItemModels, duplicateItem,
-  isGenModel, isItemBody, isReadyModel, itemCatOf, itemNaturalSize, itemParts, newItem, ownMode, patchPlaced, pickCavityAt, pickDrawerAt, pickPanelFaceAt, pickPlacedAt, placeHostedItem, placeOwnItem, rayBox, refitBodyItems, removePlaced,
+  SHELF_FITS, canSwapItem, isGenModel, isItemBody, isReadyModel, itemCatOf, itemNaturalSize, itemParts, newItem, ownMode, patchPlaced, pickCavityAt, pickDrawerAt, pickPanelFaceAt, pickPlacedAt, pickShelfAt, placeHostedItem, placeOwnItem, rayBox, refitBodyItems, removePlaced,
   renameItemCat, resizeOwnItem, rotateItemPlacing, saveItem, setItemSide, sideAxes, slotOf, solveInSlot, solveItem, solveTopPose, axisEnds, sortedItemCats, startItemPlacing, swapPlaced, underHost, useItems, hostBodies,
 } from './ItemService';
 import { bodyLocalBox } from './PanelGroupService';
@@ -228,6 +228,7 @@ const shapeKey = (d: SceneItem) => JSON.stringify([d.modelId, d.leftId, d.rightI
 function itemThumbUrl(d: SceneItem): string | null {
   const key = shapeKey(d), hit = _thumbs.get(key);
   if (hit) return hit;
+  const ready = d.turn.some(Boolean) ? null : decorThumbUrl(d.modelId); if (ready !== null) return ready ?? null;
   const parts = itemParts(d, d.size);
   if (!parts || typeof document === 'undefined') return null;
   const px = TILE * 2, cv = document.createElement('canvas'); cv.width = cv.height = px;
@@ -581,7 +582,7 @@ export const ItemsDock: React.FC = () => {
   };
   const pick = (it: SceneItem) => {
     const t = target;
-    if (swap && t?.it) { if (ownMode(it.mode) === (t.it.host.kind === 'own')) { setSwap(false); void swapPlaced(t.body.id, t.it.id, it); } return; }
+    if (swap && t?.it) { if (canSwapItem(t.it, it)) { setSwap(false); void swapPlaced(t.body.id, t.it.id, it); } return; }
     useItems.setState({ selId: it.id });
   };
   const barName = draft ? (list.some(x => x.id === draft.id) ? 'Edit accessory' : 'New accessory') : pm ? 'Place' : 'Accessories';
@@ -644,7 +645,7 @@ export const ItemsDock: React.FC = () => {
               {shown.length ? (
                 <div className="it-grid" data-item-grid="">
                   {shown.map((it, i) => {
-                    const url = itemThumbUrl(it), dim = swap && !!target?.it && ownMode(it.mode) !== (target.it.host.kind === 'own');
+                    const url = itemThumbUrl(it), dim = swap && !!target?.it && !canSwapItem(target.it, it);
                     return (
                       <div key={it.id} role="button" tabIndex={0} className={`it-tile${it.id === selId && !swap ? ' sel' : ''}${dim ? ' dim' : ''}`} style={{ ['--d' as string]: `${Math.min(i, 20) * 16}ms` }} data-item={it.id} aria-pressed={it.id === selId}
                         title={`${it.name} — ${ITEM_MODE_LABEL[it.mode].toLowerCase()} · ${sizeTxt(it.size)} mm${swap ? '' : '\nDouble-click to place it'}`}
@@ -786,7 +787,7 @@ export function ItemSceneLayer(): JSX.Element | null {
     if (!item) return;
     const el = gl.domElement, rc = new THREE.Raycaster(), ndc = new THREE.Vector2(), own = ownMode(item.mode);
     const faces = item.mode === 'top' ? [] : own ? wallSnapFaces() : [];
-    let mods: ModBox[] = own ? sceneModBoxes() : [];
+    let mods: ModBox[] = own && (item.mode !== 'module' || item.size[1] > 20) ? sceneModBoxes() : [];   // yere serilen (halı) hiçbir şeye yapışmaz, altından geçer
     let target: Target | null = null, lastEv = lastPtr.current, raf = 0, down: { x: number; y: number } | null = null, eatClick = false, alive = true, cav = 0, cavKey = '';
     let ghostSize: Vec3 | null = null;
     const status = () => {
@@ -794,7 +795,7 @@ export function ItemSceneLayer(): JSX.Element | null {
       const idle: Record<ItemMode, string> = {
         volume: 'Move over a cabinet — it goes into the space under the pointer', bar: 'Move over a cabinet — it goes between the two sides', drawer: 'Click a drawer — it goes inside the drawer box',
         face: s.side === 'pick' ? 'Click the panel face it sits on' : s.side === 'under' ? 'Move over a cabinet — it goes under it' : `Move over a cabinet — ${FACE_SIDE_LABEL[s.side].toLowerCase()}`,
-        module: 'Click on the floor · near a wall or a cabinet it snaps', top: 'Move over a cabinet — it stands on top of it', wall: `Click on a wall · ${fmt(s.elev)} mm above the floor`,
+        module: 'Click on the floor · near a wall or a cabinet it snaps', top: 'Move over a cabinet — it stands on top, or on an open shelf', wall: `Click on a wall · ${fmt(s.elev)} mm above the floor`,
       };
       const st: SceneToolStatus = {
         label: `Place · ${item.name}`, type: null, note: sizeTxt(ghostSize ?? item.size),
@@ -835,8 +836,9 @@ export function ItemSceneLayer(): JSX.Element | null {
         show({ def: item, size: item.size, tone: pose.clash ? 'bad' : pose.wall || pose.mod ? 'snap' : 'free',
           m: new THREE.Matrix4().makeRotationY(pose.a).setPosition(pose.o[0], pose.o[1], pose.o[2]).multiply(new THREE.Matrix4().makeTranslation(item.size[0] / 2, item.size[1] / 2, item.size[2] / 2)) });
       } else if (item.mode === 'top') {
-        const pose = solveTopPose(ro, rd, mods, item.size, s.alpha);
-        if (!pose) none();
+        const pose = solveTopPose(ro, rd, mods, item.size, s.alpha), shelf = pose?.direct ? null : pickShelfAt(ro, rd, st), body = shelf ? shapeById(shelf.shapeId, st.shapes) : null;
+        if (shelf && body && (!pose || pose.mod === shelf.shapeId)) { const host = cavityHost(body, shelf.box); hosted(body, host, 'On the shelf · click to place it', fitAtPoint({ ...item, fit: SHELF_FITS }, host, s.spin, shelf.at)); }
+        else if (!pose) none();
         else {
           target = { kind: 'own', o: pose.o, a: pose.a, wall: null, clash: false, text: 'On top of the cabinet · click to place it' };
           show({ def: item, size: item.size, tone: 'snap', m: new THREE.Matrix4().makeRotationY(pose.a).setPosition(pose.o[0], pose.o[1], pose.o[2]).multiply(new THREE.Matrix4().makeTranslation(item.size[0] / 2, item.size[1] / 2, item.size[2] / 2)) });
@@ -890,7 +892,7 @@ export function ItemSceneLayer(): JSX.Element | null {
         else { const id = placeHostedItem(at.shapeId, item, at.host, at.fit, s.spin); if (!id) throw new Error('the cabinet is gone.'); made = { shapeId: at.shapeId, id }; }
         if (!alive) return;
         if (more) {
-          if (bodyId) mods = [...mods, { id: bodyId, o: (at as Extract<Target, { kind: 'own' }>).o, a: (at as Extract<Target, { kind: 'own' }>).a, box: [0, 0, 0, ...item.size] }];
+          if (bodyId && item.mode === 'module' && item.size[1] > 20) mods = [...mods, { id: bodyId, o: (at as Extract<Target, { kind: 'own' }>).o, a: (at as Extract<Target, { kind: 'own' }>).a, box: [0, 0, 0, ...item.size] }];
           const cur = useItems.getState().placing;
           if (cur) useItems.setState({ placing: { ...cur, busy: false } });
           status(); solve();
@@ -933,7 +935,9 @@ export function ItemSceneLayer(): JSX.Element | null {
     };
   }, [item, gl, invalidate]);
 
-  const parts = useMemo(() => (ghost ? itemParts(ghost.def, ghost.size) : null), [ghost?.def, ghost?.size.join(',')]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const [tick, setTick] = useState(0);   // model yerleştirirken inerse silüet gelince çizilir
+  useEffect(() => (item ? onAccessoryGeometry(() => { setTick(t => t + 1); invalidate(); }) : undefined), [item, invalidate]);
+  const parts = useMemo(() => (ghost ? itemParts(ghost.def, ghost.size) : null), [ghost?.def, ghost?.size.join(','), tick]);   // eslint-disable-line react-hooks/exhaustive-deps
   if (!ghost) return null;
   const half = ghost.size.map(v => v / 2) as Vec3, tone = TONE[ghost.tone];
   return (

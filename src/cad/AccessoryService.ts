@@ -64,6 +64,13 @@ function lookOf(parts: Array<{ mat: THREE.Material; uv: Float32Array }>): RawLoo
 }
 /** Bir sahne / mesh ağacını TEK geometriye indirger (dünya matrisleri uygulanır; konum + varsa normal). Modelin malzemesi varsa
  *  `userData.look`'ta gelir (normalizeAccessoryGeometry ağa bağlar). */
+/** Sıkıştırılmış (tamsayı / iç içe) nitelik → düz Float32: dönüşüm matrisi yalnız böyle kayıpsız uygulanır. */
+function plainAttr(a: THREE.BufferAttribute | THREE.InterleavedBufferAttribute): THREE.BufferAttribute {
+  if (a instanceof THREE.BufferAttribute && a.array instanceof Float32Array && !a.normalized) return a.clone();
+  const out = new Float32Array(a.count * 3);
+  for (let i = 0; i < a.count; i++) { out[i * 3] = a.getX(i); out[i * 3 + 1] = a.getY(i); out[i * 3 + 2] = a.getZ(i); }
+  return new THREE.BufferAttribute(out, 3);
+}
 function flattenObject(root: THREE.Object3D): THREE.BufferGeometry | null {
   root.updateMatrixWorld(true);
   const found: Array<{ geo: THREE.BufferGeometry; mat: THREE.Material; uv: Float32Array }> = [];
@@ -74,9 +81,9 @@ function flattenObject(root: THREE.Object3D): THREE.BufferGeometry | null {
     const pos = g.getAttribute('position');
     if (!pos || pos.count === 0) return;
     const only = new THREE.BufferGeometry();
-    only.setAttribute('position', pos.clone());
+    only.setAttribute('position', plainAttr(pos as THREE.BufferAttribute));
     const nrm = g.getAttribute('normal');
-    if (nrm) only.setAttribute('normal', nrm.clone());
+    if (nrm) only.setAttribute('normal', plainAttr(nrm as THREE.BufferAttribute));
     only.applyMatrix4(m.matrixWorld);
     const uvA = g.getAttribute('uv'), uv = new Float32Array(pos.count * 2), list = Array.isArray(m.material) ? m.material : [m.material];
     if (uvA) for (let i = 0; i < pos.count; i++) { uv[i * 2] = uvA.getX(i); uv[i * 2 + 1] = uvA.getY(i); }
@@ -117,8 +124,8 @@ export async function parseAccessoryBytes(bytes: ArrayBuffer, fileName: string):
   const path = '';
   switch (fmt.loader) {
     case 'gltf': {
-      const { GLTFLoader } = await import('three/examples/jsm/loaders/GLTFLoader.js');
-      const gltf = await new Promise<{ scene: THREE.Group }>((res, rej) => new GLTFLoader().parse(bytes, path, g => res(g as { scene: THREE.Group }), rej));
+      const [{ GLTFLoader }, { MeshoptDecoder }] = await Promise.all([import('three/examples/jsm/loaders/GLTFLoader.js'), import('three/examples/jsm/libs/meshopt_decoder.module.js')]);
+      const gltf = await new Promise<{ scene: THREE.Group }>((res, rej) => new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).parse(bytes, path, g => res(g as { scene: THREE.Group }), rej));
       return need(flattenObject(gltf.scene));
     }
     case 'obj': {
@@ -456,26 +463,44 @@ export async function deleteAccessoryModel(id: string): Promise<void> {
   notify();
 }
 
-/* HAZIR CİHAZ MODELLERİ (`ap:<ad>`): public/appliance-models.pack — [u32 başlık boyu][JSON {ad: [başlangıç, boy]}][GLB'ler] (metre, önü +Z).
-   Kütüphaneye kopyalanmaz, buluta yazılmaz: çizimde yalnız adı durur, ağı her makinede paketten gelir. Lisanslar: public/appliance-models-licenses.txt. */
-const PACK_PREFIX = 'ap:';
-export const isPackModel = (id: string | null | undefined): boolean => !!id && id.startsWith(PACK_PREFIX);
+/* HAZIR MODELLER — kütüphaneye kopyalanmaz, buluta yazılmaz: çizimde yalnız adı durur, ağı her makinede programla gelir (metre, önü +Z).
+   `ap:<ad>` cihazlar: public/appliance-models.pack — [u32 başlık boyu][JSON {ad: [başlangıç, boy]}][GLB'ler]. Lisanslar: public/appliance-models-licenses.txt.
+   `dc:<ad>` süs + tezgâh üstü: public/decor/<ad>.glb — yalnız kullanılan iner. Katalog resimleri modeli indirmeden public/decor/thumbs.pack'ten gelir
+   (aynı paket biçimi, WebP). Lisanslar: public/decor/licenses.txt. */
+const PACK_PREFIX = 'ap:', DECOR_PREFIX = 'dc:';
+export const isPackModel = (id: string | null | undefined): boolean => !!id && (id.startsWith(PACK_PREFIX) || id.startsWith(DECOR_PREFIX));
 const badPack = new Set<string>();
-/** Paketteki model okunamadı mı (yerine temsili kutu çizilir). */
+/** Hazır model okunamadı mı (yerine temsili kutu çizilir). */
 export const packModelMissing = (id: string): boolean => badPack.has(id);
-let _apPack: Promise<{ index: Record<string, [number, number]>; bytes: ArrayBuffer; base: number }> | null = null;
-function appliancePack(): NonNullable<typeof _apPack> {
-  return (_apPack ??= (async () => {
-    const res = await fetch(`${import.meta.env.BASE_URL}appliance-models.pack`); if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const bytes = await res.arrayBuffer(), n = new DataView(bytes).getUint32(0, true);
-    return { index: JSON.parse(new TextDecoder().decode(new Uint8Array(bytes, 4, n))) as Record<string, [number, number]>, bytes, base: 4 + n };
-  })().catch(e => { _apPack = null; throw e; }));
+type Pack = { index: Record<string, [number, number]>; bytes: ArrayBuffer; base: number };
+const _packs = new Map<string, Promise<Pack>>();
+const publicBytes = async (file: string): Promise<ArrayBuffer> => { const res = await fetch(`${import.meta.env.BASE_URL}${file}`); if (!res.ok) throw new Error(`HTTP ${res.status}`); return res.arrayBuffer(); };
+function openPack(file: string): Promise<Pack> {
+  let p = _packs.get(file);
+  if (!p) {
+    p = publicBytes(file).then(bytes => { const n = new DataView(bytes).getUint32(0, true); return { index: JSON.parse(new TextDecoder().decode(new Uint8Array(bytes, 4, n))) as Pack['index'], bytes, base: 4 + n }; });
+    p.catch(() => _packs.delete(file)); _packs.set(file, p);
+  }
+  return p;
+}
+const packPart = (k: Pack, name: string): ArrayBuffer => { const at = k.index[name]; if (!at) throw new Error('not in the pack'); return k.bytes.slice(k.base + at[0], k.base + at[0] + at[1]); };
+/** `dc:` modellerinin hazır katalog resimleri: undefined = iniyor (gelince onAccessoryGeometry haber verir), null = yok (modelden çizilir). */
+let _decorThumbs: Map<string, string> | null = null, _thumbJob = false;
+export function decorThumbUrl(id: string | null | undefined): string | null | undefined {
+  if (!id?.startsWith(DECOR_PREFIX)) return null;
+  if (_decorThumbs) return _decorThumbs.get(id.slice(DECOR_PREFIX.length)) ?? null;
+  if (!_thumbJob) {
+    _thumbJob = true;
+    openPack('decor/thumbs.pack').then(k => { _decorThumbs = new Map(Object.keys(k.index).map(n => [n, URL.createObjectURL(new Blob([packPart(k, n)], { type: 'image/webp' }))])); _packs.delete('decor/thumbs.pack'); },
+      e => { console.warn('[YAGO][AKSESUAR] katalog resimleri okunamadı:', e); _decorThumbs = new Map(); }).finally(notify);
+  }
+  return undefined;
 }
 function packGeometry(id: string): Promise<AccessoryMesh> | null {
   if (badPack.has(id)) return null;
   const p = (async () => {
-    const k = await appliancePack(), at = k.index[id.slice(PACK_PREFIX.length)]; if (!at) throw new Error('not in the pack');
-    const raw = await parseAccessoryBytes(k.bytes.slice(k.base + at[0], k.base + at[0] + at[1]), 'model.glb'), n = normalizeAccessoryGeometry(raw, 'm', 'y');
+    const name = id.slice(PACK_PREFIX.length), bytes = id.startsWith(DECOR_PREFIX) ? await publicBytes(`decor/${name}.glb`) : packPart(await openPack('appliance-models.pack'), name);
+    const raw = await parseAccessoryBytes(bytes, 'model.glb'), n = normalizeAccessoryGeometry(raw, 'm', 'y');
     raw.dispose(); return n;
   })();
   p.catch(e => { console.warn('[YAGO][AKSESUAR] hazır model okunamadı:', id, e); badPack.add(id); dropGeo(id); notify(); });

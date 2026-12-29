@@ -25,6 +25,8 @@
                                 dolabın panellerinin önüne biner, kulbu dışarıda kalır. Ölçü (`size`) her zaman parçanın tamamıdır.
    ÖLÇÜYE GÖRE KURULANLAR (`EXTRAS`, `gen:<ad>`) kaşıklık · priz · radyatör · tablo · ayna · saat · aplik …: ölçü değişince bölmesi / dilimi yeniden dizilir.
    HAZIR CİHAZLAR (`APPLIANCES`) bulaşık makinesi · buzdolabı · fırın · mikrodalga; ağları public/appliance-models.pack'ten (`ap:<ad>`), kendi malzemesiyle.
+   SÜS + TEZGÂH ÜSTÜ (`DECOR`)  çaydanlık · kahve makinesi · tabak · meyve · vazo · bitki · lamba · halı …: ağları public/decor/<ad>.glb (`dc:<ad>`, yalnız kullanılan iner).
+                                Tezgâh modu dolabın üstüne (kendi gövdesi) ya da açık rafına (dolabın hacmine, `SHELF_FITS`) koyar: `solveTopPose` · `pickShelfAt`.
    İÇE AKTARMA: bu dosyayı motor (PanelEngine), sahne (Scene) ve sekme şeridi (Space) okur → yalnız motorun zaten okuduğu çekirdek modülleri içe
    aktarır (Draft / DraftView / Space / CatalogService DEĞER olarak alınmaz: yükleme sırası bozulur, "Cannot access before initialization").
    ═══════════════════════════════════════════════════════════════════════════════════════════════════════════════ */
@@ -220,7 +222,7 @@ function seedItems(): SceneItem[] {
 /** HAZIR CİHAZLAR: [ad (paketteki model), katalog adı, ölçü W·H·D (kulp dahil), kaynak?]. Bulaşık makineleri ve solo buzdolapları modül gibi, ankastre
  *  buzdolabı · fırın · mikrodalga hacmin içine yerleşir. Ölçüler Türkiye'de satılan cihazların ölçü sınıfları (tam ankastre 815 × 598 × 550, yarı
  *  ankastre 815 × 598 × 573, solo 845 × 600 × 600, fırın 595 × 594, mikrodalga 382 × 594, ankastre buzdolabı 1772'lik niş). */
-const READY_REV = 2;
+const READY_REV = 3;
 const APPL_CATS: Array<[string, string]> = [['ic-dish', 'Dishwashers'], ['ic-fridge', 'Fridges'], ['ic-oven', 'Ovens & microwaves']];
 const ccBy = (what: string, who: string) => `“${what}” by ${who} (Sketchfab), CC BY 4.0 — adapted`;
 const APPLIANCES: Array<{ cat: string; mode: ItemMode; lip?: ItemLip; list: Array<[string, string, Vec3, string?]> }> = [
@@ -270,6 +272,88 @@ const EXTRAS = (): Array<{ cat: string; mode: ItemMode; list: Array<[string, str
     ['hooks-oak', 'Coat hooks oak', [700, 130, 90], 1600], ['hooks-walnut', 'Coat hooks walnut', [700, 130, 90], 1600], ['kitchen-rail', 'Kitchen rail with tools', [600, 330, 110], 1150], ['tv', 'TV 55"', [1230, 708, 62], 900], ['tv', 'TV 65"', [1450, 832, 62], 850], ['fuse-box', 'Fuse box', [380, 300, 90], 1600], ['intercom', 'Video intercom', [130, 200, 24], 1400],
   ] },
 ];
+/** SÜS + TEZGÂH ÜSTÜ (sürüm 3; ağları public/decor/<ad>.glb): [ad, katalog adı, ölçü W·H·D]. Tezgâh modundakiler dolabın üstüne ya da açık rafına oturur. */
+const DECOR_CATS: Array<[string, string]> = [['ic-tea', 'Tea & coffee'], ['ic-small', 'Small appliances'], ['ic-cook', 'Kitchen & serving'], ['ic-food', 'Fruit & bread'], ['ic-vase', 'Vases & flowers'], ['ic-plant', 'Plants'],
+  ['ic-deco', 'Ornaments & books'], ['ic-lamp', 'Lamps & candles'], ['ic-floor', 'On the floor']];
+const DECOR: Array<{ cat: string; mode: ItemMode; elev?: number; list: Array<[string, string, Vec3]> }> = [
+  { cat: 'ic-tea', mode: 'top', list: [
+    ['teapot-steel', 'Double teapot steel', [323, 258, 199]], ['teapot-black', 'Double teapot black', [323, 258, 199]], ['teapot-cream', 'Double teapot cream', [323, 258, 199]], ['teapot-red', 'Double teapot red', [323, 258, 199]],
+    ['tea-maker', 'Electric tea maker', [275, 275, 200]], ['tea-glasses', 'Tea tray, six glasses', [386, 92, 385]], ['tea-glass-pair', 'Two tea glasses', [204, 87, 112]], ['tea-set', 'Porcelain tea set', [476, 164, 292]],
+    ['kettle-steel', 'Kettle steel', [239, 242, 169]], ['kettle-black', 'Kettle black', [239, 242, 169]], ['kettle-cream', 'Kettle cream', [239, 242, 169]], ['kettle-mint', 'Kettle mint', [239, 242, 169]],
+    ['kettle-goose', 'Gooseneck kettle', [314, 163, 190]], ['kettle-antique', 'Antique kettle', [321, 305, 249]], ['turk-coffee', 'Turkish coffee machine', [238, 278, 200]], ['cezve-set', 'Cezve and cups', [344, 117, 338]],
+    ['espresso', 'Espresso machine', [290, 437, 360]], ['bean-machine', 'Bean to cup machine', [252, 404, 400]], ['capsule-red', 'Capsule machine red', [118, 262, 346]], ['capsule-white', 'Capsule machine white', [118, 262, 346]],
+    ['filter-coffee', 'Filter coffee machine', [202, 340, 273]], ['moka', 'Moka pot', [173, 203, 104]], ['french-press', 'French press', [157, 249, 106]], ['mug-tree', 'Mug tree', [252, 364, 252]],
+    ['mugs-three', 'Three mugs', [304, 92, 116]], ['tray-coffee', 'Coffee tray with vase', [460, 264, 262]],
+  ] },
+  { cat: 'ic-small', mode: 'top', list: [
+    ['toaster-steel', 'Toaster steel', [314, 200, 172]], ['toaster-black', 'Toaster black', [314, 200, 172]], ['toaster-cream', 'Toaster cream', [314, 200, 172]], ['toaster-mint', 'Toaster mint', [314, 200, 172]],
+    ['toast-press', 'Toast press', [320, 138, 351]], ['airfryer-black', 'Air fryer black', [292, 322, 388]], ['airfryer-white', 'Air fryer white', [292, 322, 388]], ['blender', 'Blender', [218, 380, 184]],
+    ['food-processor', 'Food processor', [252, 358, 236]], ['juicer', 'Citrus juicer', [351, 193, 237]], ['mixer-red', 'Stand mixer red', [268, 326, 354]], ['mixer-cream', 'Stand mixer cream', [268, 326, 354]],
+    ['mixer-mint', 'Stand mixer mint', [268, 326, 354]], ['mixer-black', 'Stand mixer black', [268, 326, 354]], ['microwave-solo', 'Microwave', [460, 272, 382]], ['mini-oven', 'Mini oven', [480, 304, 402]],
+    ['scale', 'Kitchen scale', [200, 83, 240]],
+  ] },
+  { cat: 'ic-cook', mode: 'top', list: [
+    ['bread-box-oak', 'Bread box oak', [404, 176, 272]], ['bread-box-white', 'Bread box white', [392, 218, 252]], ['canisters-white', 'Canisters white', [366, 218, 122]], ['canisters-black', 'Canisters black', [366, 218, 122]],
+    ['canisters-sage', 'Canisters sage', [366, 218, 122]], ['pasta-jars', 'Glass jars', [332, 278, 100]], ['spice-rack', 'Spice rack', [292, 210, 74]], ['oil-bottles', 'Oil and vinegar', [236, 282, 236]],
+    ['mills', 'Salt and pepper mills', [134, 214, 62]], ['knife-block', 'Knife block', [112, 248, 195]], ['utensil-crock', 'Utensil crock', [126, 334, 124]], ['boards-trio', 'Cutting boards', [365, 388, 135]],
+    ['towel-holder', 'Paper towel holder', [156, 343, 156]], ['dish-rack', 'Dish rack', [420, 272, 300]], ['soap-set', 'Soap set', [250, 209, 110]], ['cookbook-stand', 'Cookbook on a stand', [300, 259, 129]],
+    ['pot-set', 'Steel pots', [519, 192, 262]], ['pot-red', 'Casserole red', [360, 172, 268]], ['pot-sage', 'Casserole sage', [360, 172, 268]], ['pot-navy', 'Casserole navy', [360, 172, 268]],
+    ['pot-enamel', 'Enamel pot', [263, 178, 180]], ['pot-brass', 'Brass pot', [302, 291, 302]], ['pot-brass-low', 'Low brass pot', [367, 109, 302]], ['pan-black', 'Frying pan', [473, 88, 282]],
+    ['pan-brass', 'Brass pan', [450, 52, 191]], ['plates-bowls', 'Plates and bowls', [429, 112, 274]], ['dinner-set', 'Table setting', [420, 208, 306]], ['plate-carved', 'Carved plate', [272, 38, 269]],
+    ['spoon-bowl', 'Wooden bowl and spoon', [275, 99, 274]], ['jug-tulip', 'Jug with tulips', [275, 211, 168]], ['carafe', 'Carafe and glasses', [280, 284, 280]], ['wine-glasses', 'Two wine glasses', [177, 205, 91]],
+    ['goblets', 'Brass goblets', [453, 273, 298]], ['bottles-wine', 'Wine bottles', [348, 331, 106]], ['milk-can', 'Milk can', [197, 288, 196]],
+  ] },
+  { cat: 'ic-food', mode: 'top', list: [
+    ['fruit-bowl', 'Fruit bowl', [313, 240, 309]], ['bowl-apples', 'Bowl of apples', [295, 169, 296]], ['bowl-limes', 'Bowl of limes', [226, 137, 226]], ['pomegranates', 'Pomegranates on a stand', [296, 280, 296]],
+    ['pears', 'Plate of pears', [272, 81, 269]], ['bananas', 'Bananas', [134, 179, 223]], ['bread-basket', 'Bread basket', [394, 158, 295]], ['bread-board', 'Bread on a board', [450, 116, 247]],
+    ['board-avocado', 'Avocados on a board', [450, 140, 292]], ['cake-stand', 'Cake on a stand', [328, 219, 328]], ['cake-dome', 'Cake under glass', [336, 224, 336]],
+  ] },
+  { cat: 'ic-vase', mode: 'top', list: [
+    ['flowers-tulips', 'Tulips', [277, 434, 228]], ['flowers-olive', 'Olive branches', [348, 525, 260]], ['flowers-euca', 'Eucalyptus', [316, 508, 277]], ['flowers-pampas', 'Pampas grass', [405, 722, 344]],
+    ['flowers-blossom', 'Bare branches', [363, 679, 307]], ['vase-donut', 'Ring vase', [224, 525, 170]], ['vases-trio', 'Three vases', [353, 280, 212]], ['vases-black-white', 'Black and white vases', [303, 300, 193]],
+    ['vase-china', 'Porcelain vase', [255, 440, 255]], ['vase-white-wave', 'White vase wave', [204, 400, 204]], ['vase-white-wide', 'White vase wide', [218, 309, 218]], ['vase-white-square', 'White vase square', [112, 414, 112]],
+    ['vase-white-jug', 'White jug vase', [181, 342, 181]], ['vase-brass-tall', 'Brass vase tall', [227, 692, 227]], ['vase-brass-ewer', 'Brass ewer', [210, 529, 210]], ['vase-brass-urn', 'Brass urn', [82, 200, 82]],
+    ['vase-brass-pitcher', 'Brass pitcher', [82, 170, 61]],
+  ] },
+  { cat: 'ic-plant', mode: 'top', list: [
+    ['orchid', 'Orchid', [407, 480, 226]], ['snake', 'Snake plant', [190, 590, 190]], ['cactus', 'Three cacti', [242, 209, 76]], ['herbs-trio', 'Herbs on a board', [403, 252, 144]],
+    ['plant-succulent', 'Succulent', [168, 268, 185]], ['plant-calathea', 'Calathea', [601, 592, 526]], ['plant-anthurium', 'Bird nest plant', [757, 624, 572]], ['plant-arrow', 'Arrowhead plant', [701, 841, 657]],
+  ] },
+  { cat: 'ic-plant', mode: 'module', list: [
+    ['plant-money-tree', 'Money tree 184', [865, 1840, 818]], ['plant-money-small', 'Money tree 125', [595, 1245, 517]], ['plant-tall', 'Plant in a clay urn', [587, 1335, 634]], ['planter-calathea', 'Wooden planter', [1011, 754, 536]],
+    ['floor-pampas', 'Floor vase with pampas', [666, 1476, 652]],
+  ] },
+  { cat: 'ic-deco', mode: 'top', list: [
+    ['books-stack', 'Books with a vase', [260, 303, 195]], ['books-row', 'Row of books', [551, 237, 163]], ['books-horse', 'Books and a horse', [459, 237, 163]], ['sculpt-knot', 'Knot brass', [215, 258, 110]],
+    ['sculpt-rings', 'Rings', [233, 253, 90]], ['sculpt-arches', 'Arches', [236, 201, 54]], ['bowl-spheres', 'Bowl of spheres', [315, 171, 315]], ['deco-boxes', 'Decorative boxes', [222, 160, 152]],
+    ['bust', 'Marble bust', [272, 515, 300]], ['horse', 'Horse', [163, 220, 108]], ['cat', 'Cat', [153, 283, 250]], ['whale', 'Whale', [298, 343, 437]],
+    ['globe', 'Globe', [245, 329, 228]], ['hourglass', 'Hourglass', [104, 210, 104]], ['alarm-clock', 'Alarm clock', [132, 174, 67]], ['mantel-clock', 'Mantel clock', [342, 160, 126]],
+    ['chess-set', 'Chess set', [553, 112, 552]], ['camera', 'Camera', [214, 78, 263]], ['ukulele', 'Ukulele', [178, 527, 51]], ['frame-black', 'Photo frame black', [201, 250, 100]],
+    ['frame-white', 'Photo frame white', [217, 266, 102]], ['basket-lid', 'Basket with a lid', [347, 200, 254]], ['tissue-box', 'Tissue box', [250, 171, 130]], ['diffuser', 'Reed diffuser', [111, 300, 111]],
+  ] },
+  { cat: 'ic-lamp', mode: 'top', list: [
+    ['lamp-table-white', 'Table lamp white', [300, 467, 300]], ['lamp-table-terra', 'Table lamp terracotta', [300, 459, 300]], ['lamp-table-navy', 'Table lamp navy', [300, 467, 300]], ['lamp-table-brass', 'Table lamp brass', [300, 450, 300]],
+    ['lamp-mushroom', 'Mushroom lamp', [299, 305, 299]], ['lamp-globe-table', 'Globe lamp', [207, 254, 207]], ['desk-lamp', 'Desk lamp', [202, 893, 614]], ['oil-lamp', 'Oil lamp', [220, 802, 220]],
+    ['lantern-wood', 'Wooden lantern', [221, 530, 235]], ['lantern-brass', 'Brass lantern', [122, 294, 97]], ['candles-tray', 'Candles on a tray', [260, 190, 260]], ['candlesticks-black', 'Black candlesticks', [248, 431, 122]],
+    ['candle-single', 'Brass candlestick', [97, 348, 97]], ['candelabra-small', 'Candelabra, three', [261, 379, 97]], ['candelabra-large', 'Candelabra, five', [408, 810, 365]], ['candle-wood', 'Wooden candlestick', [97, 220, 99]],
+  ] },
+  { cat: 'ic-floor', mode: 'module', list: [
+    ['rug-kilim', 'Kilim rug', [2090, 8, 1400]], ['rug-runner', 'Kilim runner', [2490, 8, 700]], ['rug-modern', 'Modern rug', [2300, 8, 1600]], ['floor-lamp-tripod', 'Tripod floor lamp', [489, 1492, 521]],
+    ['floor-lamp-arc', 'Arc floor lamp', [1630, 1972, 360]], ['side-table', 'Side table', [465, 951, 448]], ['pouffe', 'Knitted pouffe', [568, 374, 568]], ['basket-blanket', 'Basket with blankets', [422, 441, 422]],
+    ['umbrella-stand', 'Umbrella stand', [283, 880, 230]], ['grandfather-clock', 'Grandfather clock', [626, 2191, 426]],
+  ] },
+  { cat: 'ic-decor', mode: 'wall', elev: 1300, list: [
+    ['wall-art-landscape', 'Landscape in gold', [603, 464, 20]], ['wall-art-town', 'Old town in gold', [660, 771, 89]], ['wall-art-oval', 'Oval picture', [385, 502, 32]], ['wall-art-white', 'Picture in white', [752, 500, 33]],
+    ['wall-mirror-gold', 'Arched mirror gold', [486, 744, 26]],
+  ] },
+  { cat: 'ic-wall', mode: 'wall', elev: 1450, list: [
+    ['wall-phone-clock', 'Telephone clock', [343, 501, 193]], ['wall-lamp-industrial', 'Industrial lamp', [273, 430, 140]],
+  ] },
+];
+function decorItems(): SceneItem[] {
+  let k = 400;
+  return DECOR.flatMap(g => g.list.map(([m, name, size]) => normalizeItem({ ...newItem(g.mode, g.cat, name), id: `item-dc-${m}`, modelId: `dc:${m}`, size, createdAt: Date.now() + k++, ...(g.elev ? { elev: g.elev } : {}) })));
+}
 /** Sürüm 2'nin kayıtları (aynı ağ birkaç ölçüyle gelebilir → kimlikte ölçü de var). */
 function extraItems(): SceneItem[] {
   let k = 100;
@@ -308,6 +392,13 @@ export async function loadItemLibrary(rec: { list?: SceneItem[] } | undefined, c
     let end = cats.reduce((m, c) => Math.max(m, c.order), 0);
     if (!cats.some(c => c.id === 'ic-drawer')) cats = [...cats, { id: 'ic-drawer', name: 'Drawer inserts', order: ++end }];
     for (const [id, name] of WALL_CATS) { const c = cats.find(x => x.id === id); cats = [...cats.filter(x => x.id !== id), { id, name: c?.name ?? name, order: ++end }]; }
+  }
+  if (had < 3) {
+    drop(['item-seed-coffee']); put(decorItems());
+    // Süs başlıkları duvar başlıklarından hemen önce; boş kalan eski "On the worktop" kalkar.
+    const all = sortedItemCats(cats).filter(c => c.id !== 'ic-top' || list.some(x => x.cat === 'ic-top')), fresh = DECOR_CATS.filter(([id]) => !all.some(c => c.id === id)).map(([id, name]) => ({ id, name, order: 0 }));
+    const w = all.findIndex(c => WALL_CATS.some(([id]) => id === c.id)), cut = w < 0 ? all.length : w;
+    cats = [...all.slice(0, cut), ...fresh, ...all.slice(cut)].map((c, order) => ({ ...c, order }));
   }
   iset({ loaded: true, cats, list, openCat: sortedItemCats(cats)[0]?.id ?? null, selId: null });
   if (first || !catRec || more) { persist('cats'); if (first || more) persist('list'); }
@@ -745,7 +836,8 @@ export function solveInSlot(def: SceneItem, slot: ItemSlot, fitsIn: ItemFits | u
   const size: Vec3 = [0, 0, 0], center: Vec3 = [0, 0, 0], inner: Vec3 = [0, 0, 0], lip = own ? undefined : def.lip, over: Vec3 = [2 * (lip?.x ?? 0), (lip?.b ?? 0) + (lip?.t ?? 0), lip?.z ?? 0], shift: Vec3 = [0, ((lip?.t ?? 0) - (lip?.b ?? 0)) / 2, over[2] / 2];
   for (let i = 0; i < 3; i++) {
     const [lo, hi] = span(slot, f, i), ft = fits[i], w = Math.max(1, ft.grow ? hi - lo - 2 * ft.gap : def.size[i] - over[i]);
-    const c = ft.grow || ft.at === 0 ? (lo + hi) / 2 + ft.off : ft.at < 0 ? lo + w / 2 + ft.off : hi - w / 2 - ft.off;
+    let c = ft.grow || ft.at === 0 ? (lo + hi) / 2 + ft.off : ft.at < 0 ? lo + w / 2 + ft.off : hi - w / 2 - ft.off;
+    if (def.mode === 'top' && !own && w <= hi - lo) c = Math.min(hi - w / 2, Math.max(lo + w / 2, c));   // raftaki süs dolap daralınca dışarı taşmaz
     // Yuvaya gövdesi oturur; önün taşan kısmı ölçüye eklenir (yanlarda ortalı, altta / üstte kendi payı, derinlikte öne doğru).
     inner[i] = r1(w); size[i] = r1(w + over[i]); center[axisOf(f[i])] += signOf(f[i]) * (c + shift[i]);
   }
@@ -956,17 +1048,32 @@ export function pickPlacedAt(ro: Vec3, rd: Vec3, st = useAppStore.getState()): {
   }
   return best ? { shapeId: best.shapeId, id: best.id } : null;
 }
-/** TEZGÂH MODU (şimdilik dolabın üstü): imlecin altındaki modülün üst yüzünde poz. Yan yana dolapların üstünde kesintisiz gezer; derinlikte
+/** Raftaki (dolabın açık hacmindeki) süsün kuralı: tabana oturur, ölçüsü kendisinindir. */
+export const SHELF_FITS: ItemFits = [fitOf(false), fitOf(false, -1), fitOf(false)];
+/** TEZGÂH MODU, AÇIK RAF: imlecin altındaki dolabın önü açık hacmi + ışının tabana (değmiyorsa arkaya) düştüğü yer. Önünde kapak / panel varsa null
+ *  (röntgen ve tel kafeste kapağın arkasına da konur). */
+export function pickShelfAt(ro: Vec3, rd: Vec3, st = useAppStore.getState()): { shapeId: string; box: CavityBox; at: Vec3 } | null {
+  const hit = pickCavityAt(ro, rd, st), body = hit ? shapeById(hit.shapeId, st.shapes) : null; if (!hit || !body) return null;
+  const box = hit.cands[0].bbox, ray = bodyRay(body, ro, rd), into = rayBox(ray.o, ray.d, box); if (!into) return null;
+  if (st.viewMode !== ViewMode.XRAY && st.viewMode !== ViewMode.WIREFRAME && childPanelsOf(body.id, st.shapes).some(p => { const b = panelLocalBox(p, body), h = b ? rayBox(ray.o, ray.d, b) : null; return !!h && h.t < into.t - 1; })) return null;
+  let out = Infinity;
+  for (const i of [0, 1, 2]) if (Math.abs(ray.d[i]) > 1e-9) out = Math.min(out, Math.max((box.min[i] - ray.o[i]) / ray.d[i], (box.max[i] - ray.o[i]) / ray.d[i]));
+  return { shapeId: body.id, box, at: [0, 1, 2].map(i => ray.o[i] + ray.d[i] * out) as Vec3 };
+}
+/** Yerleşmiş parçanın yerine `def` gelebilir mi: kendi gövdesiyle duranın yerine öyle duranlar, dolabın içindekinin yerine içine konanlar; rafa süs de konur. */
+export const canSwapItem = (it: PlacedItem, def: Pick<SceneItem, 'mode'>): boolean =>
+  (it.host.kind === 'own' ? ownMode(def.mode) : !ownMode(def.mode) || (def.mode === 'top' && it.host.kind === 'slot' && !it.host.side));
+/** TEZGÂH MODU (dolabın üstü): imlecin altındaki modülün üst yüzünde poz. Yan yana dolapların üstünde kesintisiz gezer; derinlikte
  *  parça üstten taşmaz. Modül yoksa null. */
-export function solveTopPose(ro: Vec3, rd: Vec3, mods: ModBox[], size: Vec3, alpha: number): { o: Vec3; a: number; mod: string } | null {
-  let best: { N: ModBox; t: number; lx: number; lz: number } | null = null;
+export function solveTopPose(ro: Vec3, rd: Vec3, mods: ModBox[], size: Vec3, alpha: number): { o: Vec3; a: number; mod: string; /** ışın üst yüze değiyor (değilse dolabın önüne / yanına) */ direct: boolean } | null {
+  let best: { N: ModBox; t: number; lx: number; lz: number; direct?: boolean } | null = null;
   const local = (N: ModBox, x: number, z: number) => rotXZ(-N.a, x - N.o[0], z - N.o[2]);
   for (const N of mods) {
     const top = N.o[1] + N.box[4], [x0, , z0, x1, , z1] = N.box;
     // üst düzleme değdiği nokta üst yüzün içindeyse
     if (rd[1] < -1e-6) {
       const t = (top - ro[1]) / rd[1], [lx, lz] = local(N, ro[0] + rd[0] * t, ro[2] + rd[2] * t);
-      if (t > 0 && lx >= x0 - 2 && lx <= x1 + 2 && lz >= z0 - 2 && lz <= z1 + 2 && (!best || t < best.t)) { best = { N, t, lx, lz }; continue; }
+      if (t > 0 && lx >= x0 - 2 && lx <= x1 + 2 && lz >= z0 - 2 && lz <= z1 + 2 && (!best || t < best.t)) { best = { N, t, lx, lz, direct: true }; continue; }
     }
     // değilse ışın dolabın kutusuna (önüne / yanına) değiyorsa: o noktanın üst yüzdeki izdüşümü
     const [ox, oz] = local(N, ro[0], ro[2]), [ex, ez] = local(N, ro[0] + rd[0], ro[2] + rd[2]);
@@ -977,7 +1084,7 @@ export function solveTopPose(ro: Vec3, rd: Vec3, mods: ModBox[], size: Vec3, alp
   const { N } = best, a = N.a + alpha, c = Math.abs(Math.cos(alpha)), s = Math.abs(Math.sin(alpha)), hz = (c * size[2] + s * size[0]) / 2, depth = N.box[5] - N.box[2];
   const lz = depth > 2 * hz ? Math.min(N.box[5] - hz, Math.max(N.box[2] + hz, best.lz)) : (N.box[2] + N.box[5]) / 2;
   const [wx, wz] = rotXZ(N.a, best.lx, lz), [rx, rz] = rotXZ(a, size[0] / 2, size[2] / 2);
-  return { o: [r1(N.o[0] + wx - rx), r1(N.o[1] + N.box[4]), r1(N.o[2] + wz - rz)], a, mod: N.id };
+  return { o: [r1(N.o[0] + wx - rx), r1(N.o[1] + N.box[4]), r1(N.o[2] + wz - rz)], a, mod: N.id, direct: !!best.direct };
 }
 
 // ═════════════════════════════════════════ YERLEŞTİRME · DÜZENLEME (yazımlar) ═════════════════════════════════════════
@@ -1027,7 +1134,7 @@ export function removePlaced(shapeId: string, id: string): void {
  *  çeyrek turu kalır, kuralları yeni parçanınkidir. Kendi gövdesiyle gelen parçada gövde yeni ölçüye geçer (yeri aynı). */
 export async function swapPlaced(shapeId: string, id: string, def: SceneItem): Promise<void> {
   const body = shapeById(shapeId); if (!body) return;
-  const next = bodyItemsOf(body).map(p => (p.id === id ? { id: p.id, itemId: def.id, def: cloneJson(def), host: p.host, ...(p.spin ? { spin: p.spin } : {}) } as PlacedItem : p));
+  const next = bodyItemsOf(body).map(p => (p.id === id ? { id: p.id, itemId: def.id, def: cloneJson(def), host: p.host, ...(def.mode === 'top' && p.host.kind !== 'own' ? { fit: p.def.mode === 'top' && p.fit ? p.fit : cloneJson(SHELF_FITS) } : {}), ...(p.spin ? { spin: p.spin } : {}) } as PlacedItem : p));
   writeBodyItems(shapeId, next);
   if (isItemBody(body)) await applyBodyParams(shapeId, { W: def.size[0], H: def.size[1], D: def.size[2] });
 }

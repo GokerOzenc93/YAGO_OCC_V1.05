@@ -6451,7 +6451,7 @@ function MainPass() {
 /* ───────── DOLABIN ÜSTÜNDE İLERLEME (Goker, 27 Ara 2026: "dolabın hâlâ yerleşmeye devam ettiğini kendi üzerindeki bir bar üzerinden göreyim") ─────────
    Motor bir dolabı üretirken (store.engineBusy.bodies) o dolabın üstünde (ortasında) küçük bir etiket durur: yüzde + ince çubuk. Dolgu durum çubuğundakiyle
    aynı oranı, aynı yöntemle gösterir (yalnız transform — ana iş parçacığı OCC ile doluyken de akar). Çekmece kasası kendi etiketini almaz
-   (dolabınınki yeter). İş bitince etiket kısa bir süre dolu kalıp söner. */
+   (dolabınınki yeter), panelsiz aksesuar gövdesi de (üretilecek bir şeyi yok). İş bitince etiket kısa bir süre dolu kalıp söner. */
 const BUILD_BAR_CSS = `.yago-bb{display:flex;flex-direction:column;gap:4px;min-width:118px;padding:5px 9px 6px;border-radius:8px;
   background:linear-gradient(180deg,rgba(255,253,249,.97),rgba(247,243,236,.97));border:1px solid rgba(120,100,80,.20);box-shadow:0 4px 14px rgba(60,45,30,.16),0 1px 2px rgba(60,45,30,.10);
   font-family:${UI_FONT};pointer-events:none;transition:opacity .24s ease;white-space:nowrap}
@@ -6492,7 +6492,7 @@ function BuildBars() {
   const shapes = useAppStore.getState().shapes;
   return (
     <>
-      {ids.map(id => { const b = shapeById(id, shapes); return b && b.type !== 'panel' && !b.parameters?.drawerUnitId ? <BuildBar key={id} body={b} view={view} live={!!busy} /> : null; })}
+      {ids.map(id => { const b = shapeById(id, shapes); return b && b.type !== 'panel' && !b.parameters?.drawerUnitId && !b.parameters?.itemBody ? <BuildBar key={id} body={b} view={view} live={!!busy} /> : null; })}
     </>
   );
 }
