@@ -2264,6 +2264,141 @@ function canonicalStripFrame(fp: Point2D[]): { c: Point2D; p: Point2D } {
 }
 const stripSide = (pt: Point2D, fr: { c: Point2D; p: Point2D }) => (pt.x - fr.c.x) * fr.p.x + (pt.y - fr.c.y) * fr.p.y;
 
+/* ── KESİN SERBEST BÖLGE — HER BİÇİMDE KONTUR ───────────────────────────────────────────────────────────────────────────────────────
+   Goker, 29 Ara 2026 (iç bükey yay önlü köşe dolabının tabanı): "doğru highlight ediyor ancak panel böyle yerleşiyor ... yüzeye fit edince
+   bari o yüze yayılmalı ... panelin içine de girebiliyor parça ... highlight edilen yüzey de kırık kırık görünüyor".
+   Kesin çözüm yalnız eksen-hizalı kontur + dikdörtgen izler içindi (rectilinearFreeRegion). Eğri / eğik konturda bölge IZGARADAN okunuyordu
+   (hücre 2 – 20 mm): vurgu basamaklı, "yüzeyin şeklini al" çokgeni basamaklardan oturtma — büyük yüzde hücre panel kalınlığına yaklaşınca
+   panel yüze yayılmıyor (2,4 m'lik tabanda %3,4 eksik) ya da komşunun izini atlıyordu; içbükey konturda basma düzlemi kesimini geri alan
+   kurtarma da hiç çalışmıyordu (panel yüzün yalnız bir şeridine yerleşiyordu).
+   Burada bölge çokgen farkıdır: kontur − izler, çapanın kaldığı parça. Köşeler konturun KENDİ köşeleri + izlerin kendi köşeleri / kesişimleri
+   (ızgara yok). Çakışık kenar (kontur kenarına yatan şerit) sorununu aşmak için iz `eps` şişirilir, kesişimler bulunur, sonra her köşe özgün
+   doğrusuna geri taşınır. null: iz bölgenin ortasında ada (delikli bölge çokgenle yazılamaz) / çapa iz içinde / çözülemedi → çağıran eski yola döner. */
+const loopClean = (pts: Point2D[], tol = 1e-7): Point2D[] => {
+  const out: Point2D[] = [];
+  for (const q of pts) if (!out.length || Math.hypot(q.x - out[out.length - 1].x, q.y - out[out.length - 1].y) > tol) out.push(q);
+  while (out.length > 1 && Math.hypot(out[0].x - out[out.length - 1].x, out[0].y - out[out.length - 1].y) <= tol) out.pop();
+  return out;
+};
+/** SYY (alanı +) çokgeni dışa `eps` öteler (gönye köşe; çok sivri köşede açıortay). */
+function inflateLoop(B: Point2D[], eps: number): Point2D[] {
+  const n = B.length, out: Point2D[] = [];
+  for (let k = 0; k < n; k++) {
+    const a = B[(k + n - 1) % n], b = B[k], c = B[(k + 1) % n];
+    const d0x = b.x - a.x, d0y = b.y - a.y, d1x = c.x - b.x, d1y = c.y - b.y, l0 = Math.hypot(d0x, d0y) || 1, l1 = Math.hypot(d1x, d1y) || 1;
+    const n0x = d0y / l0, n0y = -d0x / l0, n1x = d1y / l1, n1y = -d1x / l1;   // dış normaller
+    const den = d0x * d1y - d0y * d1x;
+    let x = b.x + n0x * eps, y = b.y + n0y * eps;
+    if (Math.abs(den) > 1e-9 * l0 * l1) {
+      // (a + n0·eps) + t·d0 = (b + n1·eps) + s·d1
+      const px = b.x + n1x * eps - (a.x + n0x * eps), py = b.y + n1y * eps - (a.y + n0y * eps), t = (px * d1y - py * d1x) / den;
+      const mx = a.x + n0x * eps + t * d0x, my = a.y + n0y * eps + t * d0y;
+      if (Math.hypot(mx - b.x, my - b.y) <= 8 * eps) { x = mx; y = my; }
+      else { const hx = n0x + n1x, hy = n0y + n1y, hl = Math.hypot(hx, hy) || 1; x = b.x + (hx / hl) * eps; y = b.y + (hy / hl) * eps; }
+    }
+    out.push({ x, y });
+  }
+  return out;
+}
+/** A − B (ikisi de SYY), çapanın kaldığı parça. 'retry' = dejenere kesişim (köşe tam kenarda) → başka `eps` ile yeniden. */
+function subtractLoopOnce(A: Point2D[], B: Point2D[], eps: number, anchor: Point2D): Point2D[] | null | 'retry' {
+  const Bi = inflateLoop(B, eps), nA = A.length, nB = Bi.length, bb = bbox2(Bi), T = 1e-9;
+  type X = { p: Point2D; ia: number; ta: number; ib: number; tb: number; enter: boolean; used: boolean; ka: number; kb: number };
+  const xs: X[] = [];
+  for (let ia = 0; ia < nA; ia++) {
+    const a0 = A[ia], a1 = A[(ia + 1) % nA];
+    if (Math.max(a0.x, a1.x) < bb.x0 || Math.min(a0.x, a1.x) > bb.x1 || Math.max(a0.y, a1.y) < bb.y0 || Math.min(a0.y, a1.y) > bb.y1) continue;
+    const dax = a1.x - a0.x, day = a1.y - a0.y, la = Math.hypot(dax, day);
+    for (let ib = 0; ib < nB; ib++) {
+      const b0 = Bi[ib], b1 = Bi[(ib + 1) % nB], dbx = b1.x - b0.x, dby = b1.y - b0.y, den = dax * dby - day * dbx;
+      if (Math.abs(den) < 1e-12 * la * Math.hypot(dbx, dby)) continue;   // paralel (çakışık kenar şişirmeyle ayrıldı)
+      const ta = ((b0.x - a0.x) * dby - (b0.y - a0.y) * dbx) / den, tb = ((b0.x - a0.x) * day - (b0.y - a0.y) * dax) / den;
+      if (ta < -T || ta > 1 + T || tb < -T || tb > 1 + T) continue;
+      if (ta < T || ta > 1 - T || tb < T || tb > 1 - T) return 'retry';
+      // B SYY: içi kenarın solunda → A, B kenarının soluna geçiyorsa B'ye GİRİYOR (cross(dB, dA) > 0 ⇔ den < 0)
+      xs.push({ p: { x: a0.x + dax * ta, y: a0.y + day * ta }, ia, ta, ib, tb, enter: den < 0, used: false, ka: -1, kb: -1 });
+    }
+  }
+  if (!xs.length) {
+    if (isPointInsidePolygon(A[0], Bi)) return null;      // kontur izin içinde: serbest yer yok
+    if (isPointInsidePolygon(Bi[0], A)) return null;      // ada: bölge delikli olurdu
+    return A;
+  }
+  if (xs.length % 2) return 'retry';
+  // sıralı düğüm listeleri: köşe, ardından o kenardaki kesişimler
+  type Node = { x: X | null; v: number };
+  const seqA: Node[] = [], seqB: Node[] = [];
+  for (let i = 0; i < nA; i++) { seqA.push({ x: null, v: i }); for (const x of xs.filter(q => q.ia === i).sort((p, q) => p.ta - q.ta)) { x.ka = seqA.length; seqA.push({ x, v: i }); } }
+  for (let k = 0; k < nB; k++) { seqB.push({ x: null, v: k }); for (const x of xs.filter(q => q.ib === k).sort((p, q) => p.tb - q.tb)) { x.kb = seqB.length; seqB.push({ x, v: k }); } }
+  /** Kesişim köşesi özgün (şişirilmemiş) iz kenarının doğrusuna geri taşınır. */
+  const exact = (x: X): Point2D => {
+    const a0 = A[x.ia], a1 = A[(x.ia + 1) % nA], b0 = B[x.ib], b1 = B[(x.ib + 1) % nB];
+    const dax = a1.x - a0.x, day = a1.y - a0.y, dbx = b1.x - b0.x, dby = b1.y - b0.y, den = dax * dby - day * dbx, ll = Math.hypot(dax, day) * Math.hypot(dbx, dby);
+    if (Math.abs(den) < 1e-9 * ll) return x.p;
+    const ta = Math.min(1, Math.max(0, ((b0.x - a0.x) * dby - (b0.y - a0.y) * dbx) / den)), q = { x: a0.x + dax * ta, y: a0.y + day * ta };
+    return Math.hypot(q.x - x.p.x, q.y - x.p.y) <= (6 * eps * ll) / Math.abs(den) + 1e-6 ? q : x.p;
+  };
+  const loops: Point2D[][] = [], LIMIT = seqA.length + seqB.length + 8;
+  for (const x0 of xs) {
+    if (x0.enter || x0.used) continue;
+    const loop: Point2D[] = [];
+    let x = x0, guard = 0;
+    do {
+      x.used = true;
+      loop.push(exact(x));
+      let i = x.ka, nx: X | null = null;                       // A boyunca ileri: B'nin dışındayız
+      while (!nx) { i = (i + 1) % seqA.length; const nd = seqA[i]; if (nd.x) nx = nd.x; else loop.push(A[nd.v]); if (++guard > LIMIT) return 'retry'; }
+      if (!nx.enter) return 'retry';
+      loop.push(exact(nx));
+      let k = nx.kb, bx: X | null = null;                      // B boyunca geri: izin kenarı bölgenin sınırı
+      while (!bx) { k = (k - 1 + seqB.length) % seqB.length; const nd = seqB[k]; if (nd.x) bx = nd.x; else loop.push(B[nd.v]); if (++guard > LIMIT) return 'retry'; }
+      if (bx.enter) return 'retry';
+      x = bx;
+    } while (x !== x0);
+    const clean = loopClean(loop, 1e-6);
+    if (clean.length >= 3) loops.push(clean);
+  }
+  return loops.find(l => isPointInsidePolygon(anchor, l)) ?? null;
+}
+function polygonFreeRegion(ring: Point2D[], blockers: Point2D[][], anchor: Point2D): Point2D[] | null {
+  let cur = loopClean(ring);
+  if (cur.length < 3) return null;
+  if (signedArea2(cur) < 0) cur = cur.slice().reverse();
+  for (const fp of blockers) {
+    let B = loopClean(fp);
+    if (B.length < 3) continue;
+    if (signedArea2(B) < 0) B = B.slice().reverse();
+    let r: Point2D[] | null | 'retry' = 'retry';
+    // eps > ağın yay sapması (0,1 mm): izin yay kenarı konturun AYNI yayını başka kirişlerle izler; arada kalan kıl payı şerit bölgeye diş
+    // olarak girmesin (sivri uçta 3 mm'lik diş çıkıyordu).
+    for (const eps of [0.25, 0.31, 0.19, 0.37]) { r = subtractLoopOnce(cur, B, eps, anchor); if (r !== 'retry') break; }
+    if (!r || r === 'retry') return null;
+    cur = r;
+  }
+  // aynı doğrudaki ara köşeler (kesişimden kalan) düşer; yay kirişlerine dokunulmaz (sapmaları bunun çok üstünde)
+  const n = cur.length, keep = cur.filter((q, k) => { const a = cur[(k + n - 1) % n], b = cur[(k + 1) % n]; return Math.abs(cross2(a, q, b)) > 1e-4 * (Math.hypot(b.x - a.x, b.y - a.y) || 1) || (q.x - a.x) * (b.x - q.x) + (q.y - a.y) * (b.y - q.y) < 0; });
+  return keep.length >= 3 ? keep : cur;
+}
+/** Eksen-hizalı kontur + dikdörtgen izler mi (rectilinearFreeRegion'un çözebildiği girdi). */
+function rectilinearInput(ring2D: Point2D[], blockers: Point2D[][]): boolean {
+  if (ring2D.length < 4) return false;
+  for (let k = 0; k < ring2D.length; k++) { const a = ring2D[k], b = ring2D[(k + 1) % ring2D.length]; if (Math.abs(a.x - b.x) > 0.05 && Math.abs(a.y - b.y) > 0.05) return false; }
+  return blockers.every(fp => { if (fp.length < 3) return false; const r = bbox2(fp), bbA = (r.x1 - r.x0) * (r.y1 - r.y0); return bbA > 1e-6 && Math.abs(Math.abs(signedArea2(fp)) / 2 - bbA) <= Math.max(1, bbA * 0.01); });
+}
+/** Vurgu için: çözülen bölgenin (çapadan erişilen serbest alan) KESİN dış çizgisi. Izgaradaki erişimle tutmuyorsa / yazılamıyorsa null
+ *  (çağıran hücreleri çizer). */
+export function freeRegionOutline(r: FreeRegionResult): Point2D[] | null {
+  const poly = polygonFreeRegion(r.ring2D, r.footprints, r.anchor);
+  if (!poly || poly.length < 3) return null;
+  const pip = makePip(poly), pipRing = makePip(r.ring2D);
+  let total = 0, inside = 0, stray = 0;
+  for (let j = 0; j < r.ny; j++) for (let i = 0; i < r.nx; i++) {
+    const x = r.uMin + (i + 0.5) * r.cw, y = r.vMin + (j + 0.5) * r.ch, isIn = pip(x, y);
+    if (r.reach[j * r.nx + i]) { total++; if (isIn) inside++; } else if (isIn && pipRing(x, y)) stray++;
+  }
+  return total > 0 && inside >= total * 0.97 && stray <= total * 0.03 ? poly : null;
+}
+
 /** Dikdörtgensel kesin serbest bölge (koordinat-sıkıştırılmış ızgara): yarım-düzlem kırpması L / U kolunu siliyordu. `nib` = cep budama. */
 function rectilinearFreeRegion(ring2D: Point2D[], blockers: Point2D[][], anchorPt: Point2D, nib = 25): Point2D[] | null {
   const AX = 0.05;
@@ -2484,7 +2619,8 @@ export function computeFreeRegionLocal(
   if (!notches.length || !res || res.polygon.length < 3) return res;
   // Çentik: eksen-hizalı bölgeden dikdörtgen izler düşülür (tohumun kaldığı parça). Çözülemezse (eğik bölge / tohum izin içinde) bölge
   // olduğu gibi kalır — motorun son geçişteki iç içe geçme kesimi katıyı yine keser.
-  const cut = rectilinearFreeRegion(res.polygon, notches, { x: seedLocal.dot(u), y: seedLocal.dot(v) }, 0);
+  const seed2 = { x: seedLocal.dot(u), y: seedLocal.dot(v) };
+  const cut = rectilinearFreeRegion(res.polygon, notches, seed2, 0) ?? (rectilinearInput(res.polygon, notches) ? null : polygonFreeRegion(res.polygon, notches, seed2));
   return cut && cut.length >= 3 ? { ...res, polygon: cut } : res;
 }
 
@@ -2748,7 +2884,9 @@ function solveFreeRegion(q: FreeRegionInput): FreeRegionResult {
   if (exact.length >= 3 && blocking.length > 0 && !blockingRotated.some(Boolean) && !skipConcaveRecovery) {
     const hp = scorePoly(exact);
     if (hp.cover < 0.95) {
-      const rl = rectilinearFreeRegion(ring2D, blocking, anchorPt);
+      // Eksen-hizalı değilse (eğri / eğik kontur, eğik uçlu iz) kesin çokgen farkı: yoksa içbükey yüzde panel basma düzleminin gerisindeki
+      // şeritte kalıyordu (yay önlü köşe dolabının tabanı — vurgu bütün tabanı gösterirken).
+      const rl = rectilinearFreeRegion(ring2D, blocking, anchorPt) ?? (rectilinearInput(ring2D, blocking) ? null : polygonFreeRegion(ring2D, blocking, anchorPt));
       if (rl) {
         const rs = scorePoly(rl);
         if (rs.cover >= 0.9 && rs.leak <= 0.1 && rs.cover > hp.cover) exact = rl;
@@ -2795,6 +2933,11 @@ function solveFreeRegion(q: FreeRegionInput): FreeRegionResult {
     const straight: Point2D[][] = [], rotatedFps: Point2D[][] = [];
     for (let f = 0; f < blocking.length; f++) (blockingRotated[f] ? rotatedFps : straight).push(blocking[f]);
     let shapePoly: Point2D[] | null = straight.length === 0 ? ring2D.map(p => ({ ...p })) : rectilinearFreeRegion(ring2D, straight, anchorPt, 0);
+    // Eğri / eğik kontur: kesin çokgen farkı (köşeler konturun kendi köşeleri). Izgaradan oturtma yalnız o da çözemezse (ada iz).
+    if (!shapePoly) {
+      const ex = polygonFreeRegion(ring2D, straight, anchorPt);
+      if (ex && ex.length >= 3) { const es = scorePoly(rotatedFps.reduce((p, fp) => clipByFootprint(p, fp, true) ?? p, ex)); if (es.leak <= 0.1 && es.cover >= 0.9) shapePoly = ex; }
+    }
     if (!shapePoly) {
       // Genel yol (eğik kontur / eksen-hizasız engel); dönmüş şeritler burada engel sayılmaz.
       const free2 = freeMask(straight.map(makePip));

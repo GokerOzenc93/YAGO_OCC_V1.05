@@ -1051,6 +1051,9 @@ function fitVertsToBodyEdges(
   /** Eğri komşuya DİK kenarlar (ön / arka yüzün yay kenarı) bu kadar dışa taşırılıp gövdeyle kesilir. */ curvedGrow = 0,
   /** Komşu yüzeyde (kimlik) panel var mı? Gönye yalnız KARŞISINDA panel olan kırığa uygulanır; verilmezse her kırığa (eski davranış). */
   miterWith?: (sid: number) => boolean,
+  /** Yalnız yay kenarı kuralı (gönye / uzatma / sınır yok): yüz düzleminden İÇERİDE duran panel (üst üste, kaldırılmış alt) — çokgeni yüzün
+   *  hizasına taşınıp verilir, sonuç geri taşınır. */
+  arcOnly = false,
 ): BodyEdgeFit | null {
   const creases = bodyCreases(geo);
   if (!creases.length) return null;
@@ -1116,6 +1119,7 @@ function fitVertsToBodyEdges(
     }
     if (!found) { if (tilted) off[i] = t * 3 + 2; continue; }
     const m = found.m, mo = m.dot(o3), c = m.dot(n);
+    if (arcOnly) { if (found.curved && curvedGrow > 0 && Math.abs(c) < 0.02 && mo > 0.05) { growEdge[i] = true; growBy = Math.max(growBy, curvedExcursion(geo, found.s, a3, n, o3, t) + 1); } continue; }
     // Gönye: kırık 75°'den azsa (teğet değilse) panel açıortayda biter; içbükeyde önce oraya kadar uzar. Gövde kesimi gerekmez.
     // Yalnız komşu yüzde panel VARSA: yoksa açıortayda biten uç köşede boş kama bırakıyordu (panel tek başına, karşısında gönyelenecek
     // panel yok) → komşusuz kırıkta aşağıdaki kurallar geçerli (uç komşu yüze kadar uzar, gövdeyle kesilir). Komşu panel yerleşince
@@ -1175,9 +1179,10 @@ function fitVertsToBodyEdges(
       });
       k += n;   // yayın son köşesi sıradaki (yay olmayan) kenarın başıdır → döngü onu ekler
     }
-    const grown = fitVertsToBodyEdges(geo, normal, outV.map(q => vec3(fromPlaneUV(u, v, n, q.x, q.y, planeD))), t, tilted, 0, miterWith);
+    const grown = arcOnly ? null : fitVertsToBodyEdges(geo, normal, outV.map(q => vec3(fromPlaneUV(u, v, n, q.x, q.y, planeD))), t, tilted, 0, miterWith);
     return grown ? { ...grown, clip: true } : { verts: outV.map(q => vec3(fromPlaneUV(u, v, n, q.x, q.y, planeD))), clip: true, limits: [] };
   }
+  if (arcOnly) return null;
   if (!off.some(x => x > 0)) return clip || limits.length ? { verts, clip, limits } : null;
   // Kenar doğruları dışa ötelenir, komşu doğrular yeniden kesiştirilir (paralel komşuda / aşırı sivri köşede basamak).
   const line = (i: number) => ({ x: p2[i].x + out2[i].x * off[i], y: p2[i].y + out2[i].y * off[i] });
@@ -2800,6 +2805,14 @@ async function rebuildOnce(parentShapeId: string, opts?: RebuildOpts): Promise<v
         // düz panelin ucu ile eğri yüzey arasında hilal kalmaz.
         ? fitVertsToBodyEdges(parentFresh.geometry, vf.normal, buildVerts, thickness, vfTilted, 2, s => neighbourSids().has(s)) : null;
       if (edgeFit) { genVerts = edgeFit.verts; if (!isRotated && edgeFit.clip) needsBodyClip = true; }
+      // ÜST ÜSTE / KALDIRILMIŞ panel (düzlemi yüzün `stackDepth` içinde — hızlı gövdenin alt paneli): bölgesi yüzün konturunu köşe köşe izler;
+      // dışbükey yayda kirişler gövdenin içinde kalır, gövde kesimi onlara dokunmaz ve kenar onlarca düz faset olurdu. Yay kenarı yüz
+      // hizasında okunup dışa taşırılır; aşağıdaki gövde kesimi gerçek yayı bırakır (taşınmamış panelin `curvedGrow` kuralı).
+      if (!edgeFit && shaped && !isCurved && !hasXform && !isRotated && !isInteriorPanel(panel) && !vf.stackOnPanel && vf.stackDepth && vf.stackDepth > 0 && needsBodyClip) {
+        const dn = vfNormal(vf).multiplyScalar(vf.stackDepth), lift = (q: Vec3, k: number): Vec3 => [q[0] + dn.x * k, q[1] + dn.y * k, q[2] + dn.z * k];
+        const arc = fitVertsToBodyEdges(parentFresh.geometry, vf.normal, buildVerts.map(q => lift(q, 1)), thickness, false, 2, undefined, true);
+        if (arc) genVerts = arc.verts.map(q => lift(q, -1));
+      }
       // Üst üste panel ve gövde yüzüne oturan eğik panel büyütülmez (içbükeyde levha gövdenin öbür ucuna uzanıyordu).
       // Kendi düzleminde dönen panel de büyütülmez: büyütülüp gövdeyle kesilen döndürülmüş dikdörtgen yine aynı levhayı veriyor, dönüş
       // görünmüyordu (üst / alt panel, raf Y'de dönmüyordu). Levha kendi ölçüsünde döner; taşan köşeleri gövde ve önceki kardeşler keser.

@@ -23,7 +23,7 @@ import {
 import {
   localBboxOf, type Vec3, edgePointsOf, planeCornerShift, planeNeighbourNormal, planeSpanOf, type FaceData, type CoplanarFaceGroup, createFaceHighlightGeometry,
   flatGroupOfFace, getShapeMatrix, REF_COLORS, confirmRefFaceExtrude, getFacesAndGroups, computeFaceComponentContour, panelInnerBigFace, panelBehindStackPlane,
-  computeFreeRegionLocal, genId, createFaceDescriptor, getFacePlaneAxes, earClipTriangulate, pointInTriangle3D, findPanelCoveringPoint,
+  computeFreeRegionLocal, freeRegionOutline, genId, createFaceDescriptor, getFacePlaneAxes, earClipTriangulate, pointInTriangle3D, findPanelCoveringPoint,
   groupIndexOfFace, panelHasRotation, matchCurvedFaceGroup, isFlatNormal, pointInPoly, curvedFacePart, closestPointOnFaces, slabFrameOf, type SlabFrame, panelThickness, type AxisLetter, type AxisDir,
   axisDirToVec, uniqueMeshPoints, confirmPanelMoveRef, confirmPanelRotateRef, axisIndexOf, round1,
   swingPoints, footprintGeometry, outlineGeometry, isPostSketchFace, dominantAxisLabel, executeFaceExtrude, mapAxisToVfLocal, angleToTouchPlane, executePanelMove,
@@ -1168,7 +1168,14 @@ export function buildFacePreview(
   const { u, v, planeN, uMin, vMin, cw, ch, nx, ny, reach, touchingSiblingIds } = region;
   const to3D = (px: number, py: number) => new THREE.Vector3().addScaledVector(u, px).addScaledVector(v, py).addScaledVector(nrm, planeN);
   const pos: number[] = [], epos: number[] = [];
-  for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
+  // Vurgu = erişilen serbest alanın KESİN dış çizgisi (yay kenarı, sivri uç basamaksız). Yazılamıyorsa (ortada ada iz) ızgara hücreleri.
+  const outline = freeRegionOutline(region);
+  if (outline) {
+    const P3 = outline.map(q => to3D(q.x, q.y)), tri = earClipTriangulate(outline);
+    for (const k of tri) pos.push(P3[k].x, P3[k].y, P3[k].z);
+    P3.forEach((a, k) => { const b = P3[(k + 1) % P3.length]; epos.push(a.x, a.y, a.z, b.x, b.y, b.z); });
+  }
+  if (!pos.length) for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
     if (!reach[j * nx + i]) continue;
     const x0 = uMin + i * cw, x1 = x0 + cw, y0 = vMin + j * ch, y1 = y0 + ch;
     const p00 = to3D(x0, y0), p10 = to3D(x1, y0), p11 = to3D(x1, y1), p01 = to3D(x0, y1);
