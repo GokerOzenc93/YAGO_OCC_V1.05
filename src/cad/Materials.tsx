@@ -508,15 +508,28 @@ function MatCard({ m, cats, x = '50%' }: { m: YMat; cats: MatCategory[]; x?: str
 // ═════════════════════════════════════════ KATEGORİ ═════════════════════════════════════════
 /** Sürüklenen başlık (dataTransfer'in içeriği dragover'da okunamaz — modül düzeyinde tutulur). */
 let dragCat: string | null = null;
+/** Kutucuk sayfası: ilk gelen 44, sonra 40'ar (hazır top sayfalarıyla aynı bölünme — MaterialService.BALL). */
+const MAT_FIRST = 44, MAT_PAGE = 40;
 type Dnd = { over: string | null; setOver: (k: string | null) => void };
 const subOf = (m: YMat) => (m.net ? `${m.type}${m.net.dims ? ` · ${dimTxt(m.net.dims[0])}` : ''}`
   : m.surface === 'image' ? `${m.type} · ${dimTxt(m.along)} × ${dimTxt(m.across)}`
   : m.type === 'Lacquer' && m.sides ? `Lacquer · ${m.sides === 2 ? 'both sides' : 'single side'}` : m.type);
-function CategoryBlock({ c, gid, mats, open, cats, selId, brush, forceOpen, renaming, setRenaming, dnd }: {
-  c: MatCategory; gid: string; mats: YMat[]; open: boolean; cats: MatCategory[]; selId: string | null; brush: string | null; forceOpen: boolean;
+function CategoryBlock({ c, gid, mats: all, open, cats, selId, brush, forceOpen, renaming, setRenaming, dnd, onGrow }: {
+  c: MatCategory; gid: string; mats: YMat[]; /** liste uzadı → yeni kutucuklar da efektle gelsin */ onGrow: () => void; open: boolean; cats: MatCategory[]; selId: string | null; brush: string | null; forceOpen: boolean;
   renaming: boolean; setRenaming: (b: boolean) => void; dnd: Dnd;
 }) {
   const shown = open || forceOpen;
+  // Uzun başlık (levha markaları: 300–400 malzeme) sayfa sayfa gelir: sona yaklaşınca 40 kutucuk daha. Seçili malzeme her zaman listededir.
+  const [page, setPage] = useState(MAT_FIRST), endRef = useRef<HTMLDivElement>(null);
+  const n = Math.max(page, all.findIndex(m => m.id === selId) + 1), mats = all.slice(0, n), more = shown && n < all.length;
+  useEffect(() => setPage(MAT_FIRST), [shown, all.length]);
+  useEffect(() => { if (shown) onGrow(); }, [n]);   // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    const el = endRef.current; if (!more || !el) return;
+    const io = new IntersectionObserver(es => { if (es.some(e => e.isIntersecting)) setPage(n + MAT_PAGE); }, { root: el.closest('.mt-scroll'), rootMargin: '0px 0px 500px 0px' });
+    io.observe(el);
+    return () => io.disconnect();
+  }, [more, n]);
   const [name, setName] = useState(c.name);
   useEffect(() => setName(c.name), [c.name, renaming]);
   const assign = useMats(s => s.assign), busy = useMats(s => s.netBusy), errs = useMats(s => s.netErr);
@@ -546,7 +559,7 @@ function CategoryBlock({ c, gid, mats, open, cats, selId, brush, forceOpen, rena
       <div className="tx"><b>{m.name}</b><small>{subOf(m)}</small></div>
     </div>
   ));
-  tiles.push(
+  if (!more) tiles.push(
     <button key="__new" className="mt-tile mt-new" onClick={() => addMat(c.id)} title={`New material in ${c.name}`}>
       <div className="mt-stage"><Plus size={20} strokeWidth={1.8} />New</div>
     </button>,
@@ -567,16 +580,17 @@ function CategoryBlock({ c, gid, mats, open, cats, selId, brush, forceOpen, rena
           <input autoFocus value={name} onChange={e => setName(e.target.value)} onClick={e => e.stopPropagation()} onFocus={e => e.target.select()}
             onBlur={() => { renameCategory(c.id, name); setRenaming(false); }}
             onKeyDown={e => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); if (e.key === 'Escape') { e.stopPropagation(); setRenaming(false); } }} />
-        ) : <><span className="mt-cn">{c.name}</span><span className="mt-cc">{mats.length}</span></>}
+        ) : <><span className="mt-cn">{c.name}</span><span className="mt-cc">{all.length}</span></>}
         {!renaming && (shown ? <>
           <span style={{ flex: 1 }} />
           <button className="mt-hb" onClick={e => { e.stopPropagation(); setRenaming(true); }} title="Rename"><Pencil size={12} strokeWidth={2} /></button>
           {cats.length > 1 && <button className="mt-hb del" onClick={e => { e.stopPropagation(); deleteCategory(c.id); }}
-            title={mats.length ? 'Delete the heading — its materials move to the first heading of the group' : 'Delete the heading'}><Trash2 size={12} strokeWidth={2} /></button>}
+            title={all.length ? 'Delete the heading — its materials move to the first heading of the group' : 'Delete the heading'}><Trash2 size={12} strokeWidth={2} /></button>}
         </> : <span className="mt-minis">{mats.slice(0, 4).map(m => <Orb key={m.id} m={m} flat />)}</span>)}
         <Chev s={13} cls="mt-chev" />
       </div>
       {shown && <div className="mt-grid">{tiles}</div>}
+      {more && <div ref={endRef} style={{ height: 1 }} />}
     </div>
   );
 }
@@ -722,7 +736,7 @@ export const MaterialsPanel: React.FC = () => {
   const selId = useMats(s => s.selId), brush = useMats(s => s.brush), tool = useMats(s => s.tool), mode = useMats(s => s.mode);
   const brushBusy = useMats(s => (s.brush ? !!s.netBusy[s.brush] : false)), brushErr = useMats(s => (s.brush ? s.netErr[s.brush] ?? null : null));
   const [q, setQ] = useState(''), [searching, setSearching] = useState(false), [renaming, setRenaming] = useState<string | null>(null), [renGroup, setRenGroup] = useState<string | null>(null);
-  const [view, setView] = useState<'lib' | NetSrc>('lib'), [closed, setClosedRaw] = useState<string[]>(savedClosed), [over, setOver] = useState<string | null>(null);
+  const [view, setView] = useState<'lib' | NetSrc>('lib'), [closed, setClosedRaw] = useState<string[]>(savedClosed), [over, setOver] = useState<string | null>(null), [grown, setGrown] = useState(0);
   const setClosed = (v: string[]) => { setClosedRaw(v); try { localStorage.setItem(CLOSED_KEY, JSON.stringify(v)); } catch { /* özel kip */ } };
   const openGroup = (gid: string | null) => { if (gid && closed.includes(gid)) setClosed(closed.filter(x => x !== gid)); };
   const rootRef = useRef<HTMLDivElement>(null), scrollRef = useRef<HTMLDivElement>(null), was = useRef(open);
@@ -747,7 +761,9 @@ export const MaterialsPanel: React.FC = () => {
     window.addEventListener('keydown', key, true);
     return () => window.removeEventListener('keydown', key, true);
   }, [open]);
-  const ql = q.trim().toLowerCase();
+  // Yazarken her harfte ~2000 malzeme süzülmesin: arama yazma durunca uygulanır (silince hemen).
+  const [ql, setQl] = useState('');
+  useEffect(() => { const v = q.trim().toLowerCase(), t = setTimeout(() => setQl(v), v ? 220 : 0); return () => clearTimeout(t); }, [q]);
   // Seçilen malzeme görünmüyorsa (çevrimiçi sekmeden "Added" → kütüphanede göster, damlalık) grubu açılır, liste ona kayar.
   useEffect(() => {
     if (view !== 'lib' || !selId) return;
@@ -761,7 +777,7 @@ export const MaterialsPanel: React.FC = () => {
     }, 120);
     return () => clearTimeout(t);
   }, [selId, view]);   // eslint-disable-line react-hooks/exhaustive-deps
-  useReveal(scrollRef, `${openCat}|${selId}|${brush}|${ql}|${mats.length}|${loaded}|${open}|${view}|${closed.join()}|${cats.length}`);
+  useReveal(scrollRef, `${openCat}|${selId}|${brush}|${ql}|${mats.length}|${loaded}|${open}|${view}|${closed.join()}|${cats.length}|${grown}`);
   if (drawer) return null;
 
   const catName = (id: string) => cats.find(c => c.id === id)?.name ?? '';
@@ -841,7 +857,7 @@ export const MaterialsPanel: React.FC = () => {
                   const list = mats.filter(m => m.cat === c.id).filter(match);
                   if (ql && !list.length) return [];
                   return [<CategoryBlock key={c.id} c={c} gid={g.id} mats={list} open={openCat === c.id} cats={sorted} selId={selId} brush={brush} forceOpen={!!ql}
-                    renaming={renaming === c.id} setRenaming={b => setRenaming(b ? c.id : null)} dnd={dnd} />];
+                    renaming={renaming === c.id} setRenaming={b => setRenaming(b ? c.id : null)} dnd={dnd} onGrow={() => setGrown(x => x + 1)} />];
                 });
                 if (ql && !blocks.length) return null;
                 return (

@@ -106,10 +106,18 @@ export function setMatMode(m: MatMode): void { set({ mode: m, preview: null }); 
 export type MatChain = [string, string | null, string | null];
 /** Çizilen nesnelerin zincirleri (katmana / modüle atarken o kapsamdaki nesne atamaları temizlenir → sonuç önizlemeyle aynı). */
 const CHAINS = new Map<string, MatChain>();
+/** Malzeme dizini (kimlik → malzeme): liste değişince bir kez kurulur — hazır levhalarla liste ~2000 satır, her panel her değişimde arar. */
+const _index = new WeakMap<YMat[], Map<string, YMat>>();
+function matById(mats: YMat[], id: string | null | undefined): YMat | undefined {
+  if (!id) return undefined;
+  let m = _index.get(mats);
+  if (!m) _index.set(mats, (m = new Map(mats.map(x => [x.id, x]))));
+  return m.get(id);
+}
 function resolveChain(s: MatState, c: MatChain): YMat | null {
   const pv = s.preview;
-  if (pv && (pv.keys.includes(c[0]) || (c[1] && pv.keys.includes(c[1])) || (c[2] && pv.keys.includes(c[2])))) return pv.id ? s.mats.find(m => m.id === pv.id) ?? null : null;
-  for (const k of c) { const id = k ? s.assign[k] : undefined; const m = id ? s.mats.find(x => x.id === id) : undefined; if (m) return m; }
+  if (pv && (pv.keys.includes(c[0]) || (c[1] && pv.keys.includes(c[1])) || (c[2] && pv.keys.includes(c[2])))) return matById(s.mats, pv.id) ?? null;
+  for (const k of c) { const m = k ? matById(s.mats, s.assign[k]) : undefined; if (m) return m; }
   return null;
 }
 const chainOf = (c: MatChain | string): MatChain => (typeof c === 'string' ? [c, null, null] : c);
@@ -132,7 +140,7 @@ export function panelGrain(vfId: string): Grain | null { return grainOfMat(matFo
 /** Liste: panelin deseni (zincirle: nesne → modül → katman). */
 export function grainFrom(s: Pick<MatState, 'assign' | 'mats'>, vfId: string): Grain | null {
   const c = CHAINS.get(panelMatKey(vfId)) ?? [panelMatKey(vfId), null, null];
-  for (const k of c) { const id = k ? s.assign[k] : undefined; const m = id ? s.mats.find(x => x.id === id) : undefined; if (m) return grainOfMat(m); }
+  for (const k of c) { const m = k ? matById(s.mats, s.assign[k]) : undefined; if (m) return grainOfMat(m); }
   return null;
 }
 export const matUseCount = (id: string, s: Pick<MatState, 'assign'> = get()) => Object.values(s.assign).reduce((n, v) => n + (v === id ? 1 : 0), 0);
@@ -162,12 +170,18 @@ export function setPreview(p: MatState['preview']): void {
   set({ preview: p });
 }
 /** Fırça seçilince çevrimiçi bağlı malzemenin haritaları inmeye başlar (boyamadan önce çoğu zaman hazır olur). */
-export function setBrush(id: string | null): void { set({ brush: id, tool: id ? 'paint' : null, preview: null }); if (id) void fetchNetMat(id); }
+export function setBrush(id: string | null): void { set({ brush: id, tool: id ? 'paint' : null, preview: null }); warm(id); }
+/** Seçilen malzemenin dokusu boyamadan önce hazırlanır: çevrimiçi bağlıysa haritaları iner, hazır levhaysa dosyası açılır. */
+function warm(id: string | null): void {
+  const m = matById(get().mats, id); if (!m) return;
+  void fetchNetMat(m.id);
+  if (m.img?.startsWith(FILE_IMG)) ensureRt(m);
+}
 export function setMatTool(t: MatState['tool']): void { set({ tool: t, preview: null, ...(t === 'paint' && !get().brush ? { tool: null } : {}) }); }
 export function selectMat(id: string | null): void {
   const m = id ? get().mats.find(x => x.id === id) : null;
   set({ selId: id, ...(m ? { openCat: m.cat, brush: id, tool: 'paint' } : {}), preview: null });
-  if (m) void fetchNetMat(m.id);
+  warm(id);
 }
 export const setOpenCat = (id: string | null) => set({ openCat: id });
 
@@ -262,6 +276,7 @@ export function deleteMat(id: string): void {
   const assign = Object.fromEntries(Object.entries(s.assign).filter(([, v]) => v !== id));
   set({ mats: s.mats.filter(x => x.id !== id), assign, selId: s.selId === id ? null : s.selId, brush: s.brush === id ? null : s.brush, tool: s.brush === id ? null : s.tool });
   dropRuntime(id);
+  if (BOARDS.has(id)) goneIds.add(id);
   if (m?.img && !get().mats.some(x => x.img === m.img)) void idbDel('imgs', m.img);
   for (const k of Object.values(m?.maps ?? {})) if (k && !get().mats.some(x => Object.values(x.maps ?? {}).includes(k))) void idbDel('imgs', k);
   kickFrames(400);
@@ -512,6 +527,7 @@ export const catDefaults = (c: MatCategory): CatDefaults => SEED_CATS[c.id]?.d ?
 /** Başlığın çevrimiçi sorgusu: hazır başlıkta tablodan, kullanıcınınkinde adının kelimelerinden (bütün kaynak). */
 export function catNet(c: MatCategory): CatNet {
   const s = SEED_CATS[c.id]; if (s) return s.net;
+  if (c.id.startsWith(BOARD_CAT)) return null;   // levha markası: çevrimiçi karşılığı yok
   const w = c.name.toLowerCase().split(/[^a-z0-9]+/).filter(x => x.length >= 3).map(x => x.replace(/(ies|es|s)$/, ''));
   return w.length ? { ph: { cats: [], any: w }, acg: { cats: [], any: w } } : null;
 }
@@ -694,7 +710,7 @@ async function idbDel(store: 'lib' | 'imgs', id: string): Promise<void> {
   await new Promise<void>(r => { const t = d.transaction(store, 'readwrite'); t.objectStore(store).delete(id); t.oncomplete = () => r(); t.onerror = () => r(); });
   cloudLib.del('malzeme', store, id);
 }
-interface LibRec { id: 'library'; v?: number; groups?: MatGroup[]; cats: MatCategory[]; mats: YMat[]; types?: string[]; seeded?: string[] }
+interface LibRec { id: 'library'; v?: number; groups?: MatGroup[]; cats: MatCategory[]; mats: YMat[]; types?: string[]; seeded?: string[]; /** silinen hazır levhalar */ gone?: string[] }
 /** Bugüne dek sunulmuş hazır kimlikler (başlık + malzeme) — kullanıcının sildiği hazır öğe yükseltmede geri gelmez. */
 let seededIds: string[] = [];
 let saveT: ReturnType<typeof setTimeout> | null = null;
@@ -704,22 +720,25 @@ function saveSoon(): void {
   saveT = setTimeout(() => {
     saveT = null;
     const s = get();
-    void idbPut('lib', { id: 'library', v: SEED_V, groups: s.groups, cats: s.cats, mats: s.mats, types: s.types, seeded: seededIds });
+    void idbPut('lib', { id: 'library', v: SEED_V, groups: s.groups, cats: s.cats, mats: s.mats.filter(m => BOARDS.get(m.id) !== m), types: s.types, seeded: seededIds, ...(goneIds.size ? { gone: [...goneIds] } : {}) });
   }, 400);
 }
 let loading: Promise<void> | null = null;
 /** Kütüphaneyi yükler (ilk kez: hazır kütüphane; eski kayıt: yükseltilir). Panel ilk açıldığında ya da ilk atamada çağrılır. */
 export function loadMaterials(): Promise<void> {
   return (loading ??= cloudLib.quiet(async () => {
-    const rec = await idbGet<LibRec>('lib', 'library');
+    const [rec, boards] = await Promise.all([idbGet<LibRec>('lib', 'library'), readBoards()]);
+    goneIds = new Set(rec?.gone ?? []);
     if (rec && Array.isArray(rec.mats) && Array.isArray(rec.cats)) {
-      const { lib, changed } = upgrade(rec);
+      const { lib, changed } = upgrade(rec), added = addBoards(lib, boards);
       set({ ...lib, loaded: true });
-      if (changed) saveSoon();
+      if (changed || added) saveSoon();
     } else {
       const s = seedLibrary();
       seededIds = s.seeded;
-      set({ groups: s.groups, cats: s.cats, mats: s.mats, types: [...DEFAULT_TYPES], loaded: true });
+      const lib = { groups: s.groups, cats: s.cats, mats: s.mats };
+      addBoards(lib, boards);
+      set({ ...lib, types: [...DEFAULT_TYPES], loaded: true });
       saveSoon();
     }
   }));
@@ -1045,6 +1064,90 @@ function seedLibrary(): { groups: MatGroup[]; cats: MatCategory[]; mats: YMat[];
   return { groups, cats, mats, seeded: [...cats.map(c => c.id), ...mats.map(m => m.id)] };
 }
 
+// ═════════════════════════════════════════ HAZIR LEVHALAR (public/boards) ═════════════════════════════════════════
+/* Goker (30 Ara 2026): "bu klasördeki malzemeleri json'daki kategorisine göre bizim programda bir kategori açıp görselleriyle ekle."
+   Dosyadaki 9 kategori (Egger · Kastamonu Entegre · Yıldız Entegre parlak / mat · AGT · Orma · Gizir matte / polyac · RAL) Panels altında birer başlık.
+   · boards.json: `cats` [kimlik, ad] + satırlar "kimlik|ad|başlık no|#renk ya da @doku|bitiş|B(oard) / L(acquer)[|dönüş|along|across|desen önemli]".
+     Düz renkli levhanın görseli yok (yalnız renk); dokular tek tek webp, ilk kullanımda iner.
+   · Kütüphane kaydına YALNIZ kullanıcının değiştirdiği levha yazılır (değişmeyen = BOARDS'taki nesnenin kendisi) → kayıt ve bulut eşitlemesi
+     büyümez; silinenler `gone` listesinde durur, geri gelmez.
+   · Toplar önceden çizilmiş (b<sayfa>.webp, 8 × 5 top): ilk sayfa her başlığın ilk 4 topu (kapalı başlığın minikleri), sonrası başlık başına 40'ar.
+     Bir başlık açılınca yüzlerce doku indirilip çizilmez; levhanın görünüşü değiştirilirse topu ötekiler gibi canlı çizilir. */
+const FILE_IMG = 'file:', BOARD_CAT = 'c-b-', BOARD_DIR = `${import.meta.env.BASE_URL}boards/`;
+export const BALL = { cell: 220, cols: 8, n: 40, first: 4 };
+/** Kimlik → hazır levha (dosyadaki hâli). */
+const BOARDS = new Map<string, YMat>();
+/** Kimlik → topun sayfası ve sayfadaki sırası. */
+export const BALL_AT = new Map<string, { page: string; i: number }>();
+let goneIds = new Set<string>();
+async function readBoards(): Promise<MatCategory[]> {
+  try {
+    const r = await fetch(`${BOARD_DIR}boards.json`); if (!r.ok) throw new Error(String(r.status));
+    const j = (await r.json()) as { cats: Array<[string, string]>; rows: string[] }, nth = j.cats.map(() => 0);
+    j.rows.forEach((row, t) => {
+      const [slug, name, c, skin, fin, ty, rot, along, across, g] = row.split('|'), ci = +c, id = `bd-${slug}`, k = nth[ci]++;
+      const tex = skin[0] === '@', finish = +fin;
+      BOARDS.set(id, {
+        id, name, cat: j.cats[ci][0], type: ty === 'L' ? 'Lacquer' : 'Board', surface: tex ? 'image' : 'color', color: tex ? '#ffffff' : skin, rot: (tex ? +rot : 0) as Rot,
+        along: tex ? +along : 1000, across: tex ? +across : 1000, grain: tex && g === '1' ? 'matters' : 'free', finish, metal: false, opacity: 1, createdAt: t + 1,
+        // parlak levhanın yüzü düzdür: desen baskıdır, kabartma yok
+        ...(tex ? { img: `${FILE_IMG}${skin.slice(1)}`, relief: finish < 0.3 ? 0 : 0.3 } : {}),
+      });
+      BALL_AT.set(id, k < BALL.first ? { page: '0', i: ci * BALL.first + k } : { page: `${ci + 1}-${Math.floor((k - BALL.first) / BALL.n)}`, i: (k - BALL.first) % BALL.n });
+    });
+    return j.cats.map(([id, name], i) => ({ id, name, order: i }));
+  } catch (e) { console.warn('[YAGO] materials: board catalogue unavailable', e); return []; }
+}
+/** Hazır levhaları kütüphaneye katar: ilk kez gelen başlıklar Panels'in sonuna; silinmiş ya da kullanıcının değiştirdiği (kayıttaki) levha eklenmez. */
+function addBoards(lib: Pick<MatState, 'groups' | 'cats' | 'mats'>, bc: MatCategory[]): boolean {
+  const had = new Set(seededIds), gid = lib.groups.some(g => g.id === 'g-panels') ? 'g-panels' : sortedGroups(lib.groups)[0].id;
+  const fresh = bc.filter(c => !had.has(c.id) && !lib.cats.some(x => x.id === c.id)).map(c => ({ ...c, group: gid }));
+  if (fresh.length) {
+    const list = [...lib.cats].sort((a, b) => a.order - b.order), last = list.map(c => groupOf(c, lib.groups)).lastIndexOf(gid);
+    list.splice(last < 0 ? list.length : last + 1, 0, ...fresh);
+    lib.cats = list.map((c, i) => ({ ...c, order: i + 1 }));
+    seededIds = [...seededIds, ...fresh.map(c => c.id)];
+  }
+  const cats = new Set(lib.cats.map(c => c.id)), own = new Set(lib.mats.map(m => m.id));
+  lib.mats = [...lib.mats, ...[...BOARDS.values()].filter(m => cats.has(m.cat) && !own.has(m.id) && !goneIds.has(m.id))];
+  return fresh.length > 0;
+}
+/** Sayfa → topu beklenen levhalar. Sayfa inince hepsi birden kesilir; canlı çizim sırasını (thumbQ) beklemez. */
+const ballWait = new Map<string, Set<string>>();
+/** Hazır levhanın topu önceden çizilmiş sayfadan gelir → true. Görünüşü değiştirilmişse ya da sayfa yoksa false (canlı çizilir). */
+function boardBall(m: YMat, sig: string): boolean {
+  const at = BALL_AT.get(m.id), b = BOARDS.get(m.id);
+  if (!at || !b || (b !== m && thumbSig(b) !== sig)) return false;
+  THUMBS.set(m.id, { sig, url: null });
+  const w = ballWait.get(at.page);
+  if (w) { w.add(m.id); return true; }
+  ballWait.set(at.page, new Set([m.id]));
+  cutBalls(at.page);
+  return true;
+}
+/** Sayfalar birlikte iner, SIRAYLA açılır (açılmış sayfa ~9 MB: aramada onlarcası birden bellekte durmasın). */
+let ballTurn: Promise<void> = Promise.resolve();
+function cutBalls(page: string): void {
+  const file = getBlob(`${BOARD_DIR}b${page}.webp`).catch(() => null);
+  ballTurn = ballTurn.then(async () => cutPage(page, await file)).catch(e => console.warn('[YAGO] materials: board previews failed', e));
+}
+async function cutPage(page: string, file: Blob | null): Promise<void> {
+  const bmp = file && (await createImageBitmap(file).catch(() => null));
+  const ids = ballWait.get(page) ?? []; ballWait.delete(page);
+  const S = BALL.cell, c = document.createElement('canvas'); c.width = c.height = S;
+  const g = c.getContext('2d')!;
+  for (const id of ids) {
+    const at = BALL_AT.get(id), t = THUMBS.get(id);
+    if (!bmp || !at) { BALL_AT.delete(id); THUMBS.delete(id); continue; }   // sayfa yok → sonraki çizimde canlı
+    if (!t || t.url) continue;
+    g.clearRect(0, 0, S, S);
+    g.drawImage(bmp, (at.i % BALL.cols) * S, Math.floor(at.i / BALL.cols) * S, S, S, 0, 0, S, S);
+    t.url = c.toDataURL('image/webp', 0.9);
+  }
+  bmp?.close();
+  set({ thumbVer: get().thumbVer + 1 });
+}
+
 // ═════════════════════════════════════════ ÜRETİLEN DOKULAR ═════════════════════════════════════════
 /* Periyodik değer gürültüsü (karo sınırında dikişsiz): kafes koordinatları periyoda göre sarılır. */
 function h2(x: number, y: number, s: number): number {
@@ -1142,8 +1245,10 @@ async function drawProc(p: ProcSpec, W: number, H: number, slow: boolean): Promi
 const imgCache = new Map<string, HTMLCanvasElement>();
 async function loadImg(id: string): Promise<HTMLCanvasElement | null> {
   const hit = imgCache.get(id); if (hit) return hit;
-  const rec = await idbGet<{ blob: Blob }>('imgs', id); if (!rec?.blob) return null;
-  const bmp = await createImageBitmap(rec.blob);
+  // `file:` = programla gelen levha dokusu (public/boards), ötekiler kütüphanenin görüntü deposunda
+  const blob = id.startsWith(FILE_IMG) ? await getBlob(`${BOARD_DIR}${id.slice(FILE_IMG.length)}.webp`) : (await idbGet<{ blob: Blob }>('imgs', id))?.blob;
+  if (!blob) return null;
+  const bmp = await createImageBitmap(blob);
   const c = document.createElement('canvas'); c.width = bmp.width; c.height = bmp.height;
   c.getContext('2d')!.drawImage(bmp, 0, 0); bmp.close?.();
   imgCache.set(id, c);
@@ -1279,6 +1384,7 @@ let thumbBusy = false;
 export function matThumb(m: YMat): string | null {
   const sig = thumbSig(m), hit = THUMBS.get(m.id);
   if (hit && hit.sig === sig) return hit.url;
+  if (boardBall(m, sig)) return hit?.url ?? null;
   if (!thumbQ.includes(m.id)) thumbQ.push(m.id);
   if (!thumbBusy) { thumbBusy = true; requestAnimationFrame(() => void runThumbs()); }
   return hit?.url ?? null;
