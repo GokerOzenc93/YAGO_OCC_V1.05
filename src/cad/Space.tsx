@@ -6,20 +6,21 @@ import { backspaceBusy, openKeys, useTouch } from '../Input';
 import { Line } from '@react-three/drei/core/Line';
 import { Html } from '@react-three/drei/web/Html';
 import { useThree, useFrame } from '@react-three/fiber';
-import { useAppStore, ViewMode, OrthoMode, SnapType, RT_EDGE, kickFrames, useChrome, PANEL_W, SIDE_TAB_W, SPACE_W, MAT_W, CAT_W, HDL_W, FRM_W, ACC_W, PANEL_SLIDE, playPanelEntrance, type SceneToolStatus, type SketchFeature } from './store';
+import { useAppStore, ViewMode, OrthoMode, SnapType, RT_EDGE, kickFrames, useChrome, PANEL_W, SIDE_TAB_W, SPACE_W, MAT_W, CAT_W, HDL_W, FRM_W, ACC_W, PANEL_SLIDE, playPanelEntrance, requestRebuild, type SceneToolStatus, type SketchFeature } from './store';
 import { useDraft, setSpaceOpen, setPanelOpen, setMatOpen, setCatOpen, setHdlOpen, setFrmOpen, setAccOpen, setAids, cancelCommand, commandActive, tessellate, SNAP_LABEL, type Entity, type Shape2, type SnapKind } from './Draft';
 import { dimActive } from './Dim';
 import { type PressAt, pressStart, pressStill, sketchFeaturesKey } from './Geometry';
 import { SnapGlyph, PANEL_CSS, P, Section, DockBar, TIP_BOX, tipField, beginFacePick, editSpaceSketch, editTopOutline } from './DraftView';
 import { type SolvedStep, type SpaceHost, carrySteps, cutEdges, cutHost, setSpaceHosts, setTopPlan, setWallPlan, spaceChanged, trimSegs } from './SketchHost';
-import { type RunEnv, type RunMod, type RunResult, type RunTarget, type SpaceTop, type TopEdge, moveTopEdge, polySh, restOn, runMods, shiftTop, solveRun, topArea, topEdges, topOutline, topParts, topSize } from './Worktop';
+import { type RunEnv, type RunMod, type RunResult, type RunTarget, type SpaceTop, type TopEdge, moveTopEdge, polySh, restOn, runMods, shiftTop, solveRun, topArea, topEdges, topOutline, topParts, topSize,
+  type SinkSide, type TopSink, bowlWider, inPoly, sinkAxes, sinkBowls, sinkCuts, sinkFits, sinkGaps, sinkHoles, sinkRim, solveSink } from './Worktop';
 import { initMeshCut, meshCutReady } from './CutWorker';
 import { Icon, type IconName, useAutoDispose, useSelMark } from './Ui';
-import { newAccessoryLayer, saveAccessoryLayer } from './AccessoryService';
+import { newAccessoryLayer, onAccessoryGeometry, saveAccessoryLayer } from './AccessoryService';
 import { useMats, useMatChain, useMatsTick, matForChain, skinMat, dressMat, ensureBoxUV, type MatChain } from './MaterialService';
 import { setNotchSource, requestNotchSync } from './NotchService';
 import { useForms } from './DoorForms';
-import { useItems } from './ItemService';
+import { type SceneItem, type SinkAsk, type SinkPose, type SinkWell, itemParts, setTopSinkSource, sinkInfo, useItems, wellCuts } from './ItemService';
 
 /* MEKÂN ÇİZİMİ (Space) — soldaki Space paneli (Sketch ile aynı yuva) ve sahne katmanı (SpaceLayer).
    Çalışanlar: DUVAR, KOLON, KİRİŞ; kapı / pencere / set / niş düğmeleri yerinde, sıradaki aşamalarda bağlanacak.
@@ -472,6 +473,7 @@ type Grab = { kind: 'col'; id: string; orig: SpaceColumn; drag: boolean } | { ki
   | { kind: 'open'; id: string; orig: SpaceOpening; drag: boolean }
   /** Tezgah: `i` verilmişse o kenarı kendine paralel kayar (ölçü değişir), yoksa tezgah taşınır. */
   | { kind: 'top'; id: string; i: number | null; orig: SpaceTop; drag: boolean }
+  | { kind: 'sink'; id: string; orig: SpaceTop; drag: boolean }
   /** Duvarı paralel kaydırma (ok tutamağı): n = iç yüz normali, from = okun dünya konumu, d = kayma (+ içeri), typed = yazılan değer. */
   /** gap0 = başlarken referans karşı yüze iç mesafe (yoksa null) — yazılan değer o mesafedir; off = tutulan noktanın yüzden uzaklığı. */
   | { kind: 'wall'; id: string; n: P2; from: P2; d: number; typed: string; carry: Carry; orig: Pick<SpaceState, 'nodes' | 'cols' | 'beams' | 'opens'>; drag: boolean;
@@ -658,9 +660,11 @@ function placeChain(nodes: Record<string, P2>, ch: Chain, closed: boolean) {
 const snapshot = (): Snapshot => { const s = get(); return { nodes: s.nodes, walls: s.walls, cols: s.cols, beams: s.beams, opens: s.opens, tops: s.tops, chain: s.chain }; };
 const pushUndo = () => set(s => ({ undo: [...s.undo.slice(-79), snapshot()], redo: [] }));
 /** Kimliğin türü: duvar / kolon / kiriş / kapı / pencere (yoksa null). */
-function kindOf(s: Pick<SpaceState, 'walls' | 'cols' | 'beams' | 'opens' | 'tops'>, id: string | null): MassKind | OpenKind | null {
+/** Evyenin durduğu tezgah. */
+const sinkOf = (s: Pick<SpaceState, 'tops'>, id: string | null): { top: SpaceTop; sink: TopSink } | null => { if (id) for (const top of s.tops) { const sink = top.sinks?.find(x => x.id === id); if (sink) return { top, sink }; } return null; };
+function kindOf(s: Pick<SpaceState, 'walls' | 'cols' | 'beams' | 'opens' | 'tops'>, id: string | null): MassKind | OpenKind | 'sink' | null {
   if (!id) return null;
-  return s.walls.some(w => w.id === id) ? 'wall' : s.cols.some(c => c.id === id) ? 'col' : s.beams.some(b => b.id === id) ? 'beam' : s.tops.some(t => t.id === id) ? 'top'
+  return s.walls.some(w => w.id === id) ? 'wall' : s.cols.some(c => c.id === id) ? 'col' : s.beams.some(b => b.id === id) ? 'beam' : s.tops.some(t => t.id === id) ? 'top' : sinkOf(s, id) ? 'sink'
     : s.opens.find(o => o.id === id)?.kind ?? null;
 }
 function restore(u: Snapshot, undo: Snapshot[], redo: Snapshot[]) {
@@ -1641,7 +1645,7 @@ function hostsNow(only?: string): HostBuild[] {
 const topMasses = new WeakMap<SpaceTop, Mass>();
 function topMass(t: SpaceTop): Mass {
   let m = topMasses.get(t);
-  if (!m) { const o = topOutline(t.sh); m = { ...mass(t.id, 'top', o.outer, t.z, t.z + t.t), rot: t.rot, ...(o.holes.length ? { holes: o.holes } : {}) }; topMasses.set(t, m); }
+  if (!m) { const o = topOutline(t.sh), holes = [...o.holes, ...sinkHoles(t).holes]; m = { ...mass(t.id, 'top', o.outer, t.z, t.z + t.t), rot: t.rot, ...(holes.length ? { holes } : {}) }; topMasses.set(t, m); }
   return m;
 }
 /** Duvarın kesilmemiş hâli (bölme / birleştirmede çizimleri taşımak için). */
@@ -2073,6 +2077,7 @@ export function deleteItem(id: string) {
   if (k === 'wall') { deleteWall(id); return; }
   if (!k) return;
   pushUndo();
+  if (k === 'sink') { set({ tops: s.tops.map(t => (t.sinks?.some(x => x.id === id) ? { ...t, sinks: t.sinks.filter(x => x.id !== id) } : t)), sel: s.sel === id ? null : s.sel, hover: null }); return; }
   if (k === 'top') { set({ tops: s.tops.filter(t => t.id !== id), sel: s.sel === id ? null : s.sel, hover: null }); return; }
   if (k === 'door' || k === 'window') { set({ opens: s.opens.filter(o => o.id !== id), sel: s.sel === id ? null : s.sel, hover: null }); return; }
   set({ cols: s.cols.filter(c => c.id !== id), beams: s.beams.filter(b => b.id !== id), sel: s.sel === id ? null : s.sel, hover: null });
@@ -2369,7 +2374,7 @@ export function setBeamLength(id: string, L: number) {
 // ── Kolon / kiriş tutamakları ──
 let grabDown: { x: number; y: number } | null = null;
 export function beginGrab(g: { kind: 'col'; id: string } | { kind: 'beam'; id: string; end: 'a' | 'b' } | { kind: 'beamMove'; id: string } | { kind: 'wall'; id: string }
-  | { kind: 'open'; id: string } | { kind: 'top'; id: string; i: number | null },
+  | { kind: 'open'; id: string } | { kind: 'top'; id: string; i: number | null } | { kind: 'sink'; id: string },
   at?: { x: number; y: number }) {
   const s = get();
   if (s.tool || s.move || s.grab) return;
@@ -2387,6 +2392,7 @@ export function beginGrab(g: { kind: 'col'; id: string } | { kind: 'beam'; id: s
     return;
   }
   if (g.kind === 'open') { const o = s.opens.find(x => x.id === g.id); if (o) set({ grab: { kind: 'open', id: o.id, orig: o, drag: false }, hover: null, dyn: DYN0, cursor: null }); }
+  else if (g.kind === 'sink') { const k = sinkOf(s, g.id); if (k) set({ grab: { kind: 'sink', id: g.id, orig: k.top, drag: false }, hover: null, dyn: DYN0, cursor: null }); }
   else if (g.kind === 'top') { const t = s.tops.find(x => x.id === g.id); if (t) set({ grab: { kind: 'top', id: t.id, i: g.i, orig: t, drag: false }, hover: null, dyn: DYN0, cursor: null }); }
   else if (g.kind === 'col') { const c = s.cols.find(x => x.id === g.id); if (c) set({ grab: { kind: 'col', id: c.id, orig: c, drag: false }, hover: null, dyn: DYN0, cursor: null }); }
   else if (g.kind === 'beam') { const b = s.beams.find(x => x.id === g.id); if (b) set({ grab: { kind: 'beam', id: b.id, end: g.end, orig: b, drag: false }, hover: null, dyn: DYN0, cursor: null }); }
@@ -2397,6 +2403,7 @@ export function commitGrab() {
   grabDown = null;
   const g0 = get().grab;
   if (g0?.kind === 'open' && get().opens.find(o => o.id === g0.id) === g0.orig) set(st => ({ undo: st.undo.slice(0, -1) }));
+  if (g0?.kind === 'sink' && sinkOf(get(), g0.id)?.top === g0.orig) set(st => ({ undo: st.undo.slice(0, -1) }));
   if (g0?.kind === 'top' && get().tops.find(t => t.id === g0.id) === g0.orig) set(st => ({ undo: st.undo.slice(0, -1) }));
   set({ grab: null, ghost: null, bghost: null, cursor: null, dyn: DYN0, tguide: [] });
 }
@@ -2405,6 +2412,7 @@ export function cancelGrab() {
   if (!g) return;
   grabDown = null;
   if (g.kind === 'wall') { set({ ...g.orig, grab: null, cursor: null, dyn: DYN0, undo: s.undo.slice(0, -1) }); return; }
+  if (g.kind === 'sink') { set({ tops: s.tops.map(t => (t.id === g.orig.id ? g.orig : t)), grab: null, cursor: null, dyn: DYN0, tguide: [], undo: s.undo.slice(0, -1) }); return; }
   if (g.kind === 'top') { set({ tops: s.tops.map(t => (t.id === g.id ? g.orig : t)), grab: null, cursor: null, dyn: DYN0, tguide: [], undo: s.undo.slice(0, -1) }); return; }
   if (g.kind === 'open') { set({ opens: s.opens.map(o => (o.id === g.id ? g.orig : o)), grab: null, cursor: null, dyn: DYN0, undo: s.undo.slice(0, -1) }); return; }
   set({
@@ -2711,7 +2719,7 @@ function topGrabCursor(raw: P2, tol: number, shift: boolean) {
     }
     return best;
   };
-  let sh: SpaceTop['sh'] | null = null;
+  let sh: SpaceTop['sh'] | null = null, sinks = g.orig.sinks;
   if (g.i !== null) {
     const e = E.find(x => x.i === g.i); if (!e) return;
     const off = dot(sub(raw, e.a), e.n), c = catchLine(e, mul(add(e.a, e.b), 0.5), off);
@@ -2730,11 +2738,108 @@ function topGrabCursor(raw: P2, tol: number, shift: boolean) {
       if (!best) break;
       by = add(by, mul(best.n, best.sh)); first = best.n; guides.push(best.l);
     }
-    sh = shiftTop(g.orig.sh, by);
+    sh = shiftTop(g.orig.sh, by); sinks = sinks?.map(x => ({ ...x, p: add(x.p, by) }));   // evyeler tezgahla gider
   }
-  if (sh) { const next = sh; set(st => ({ tops: st.tops.map(t => (t.id === g.id ? { ...t, sh: next } : t)), tguide: guides })); }
+  if (sh) { const next = sh; set(st => ({ tops: st.tops.map(t => (t.id === g.id ? { ...t, sh: next, sinks } : t)), tguide: guides })); }
 }
 const topCenter = (t: Pick<SpaceTop, 'sh'>): P2 => { const b = mass('', 'top', topOutline(t.sh).outer, 0, 0).bb; return v2((b[0] + b[2]) / 2, (b[1] + b[3]) / 2); };
+// ── Evye (tezgahın parçası: Worktop.TopSink) ──
+const writeSink = (id: string, fn: (s: TopSink) => TopSink) => set(st => ({ tops: st.tops.map(t => (t.sinks?.some(x => x.id === id) ? { ...t, sinks: t.sinks.map(x => (x.id === id ? fn(x) : x)) } : t)) }));
+function sinkGrabCursor(raw: P2, tol: number, shift: boolean) {
+  const g = get().grab;
+  if (g?.kind !== 'sink') return;
+  const s0 = g.orig.sinks!.find(x => x.id === g.id)!, { d, n } = sinkAxes(s0.dir), by = sub(raw, s0.p), q = (v: number) => (shift ? Math.round(v) : Math.round(v / 10) * 10), guides: [P2, P2][] = [];
+  let u = dot(by, d); const v = q(dot(by, n));
+  // Tekne dolabın ortasına yakalanır.
+  const B = sinkInfo(s0.def).bowls, c = s0.p, off = (s0.flip ? -1 : 1) * (Math.min(...B.map(b => b.u - b.w / 2)) + Math.max(...B.map(b => b.u + b.w / 2))) / 2;
+  const mid = shift ? undefined : modsNow().filter(m => inPoly(add(add(c, mul(d, u + off)), mul(n, v)), m.segs)).flatMap(m => { const us = m.segs.flat().map(p => dot(p, d)), k = (Math.min(...us) + Math.max(...us)) / 2 - dot(c, d); return [{ m, k: k - off }, { m, k }]; }).find(x => Math.abs(x.k - u) < tol);
+  u = mid ? mid.k : q(u);
+  if (mid) { const us = mid.m.segs.flat().map(p => dot(p, d)), k = (Math.min(...us) + Math.max(...us)) / 2, vs = mid.m.segs.flat().map(p => dot(p, n)); guides.push([add(mul(d, k), mul(n, Math.min(...vs))), add(mul(d, k), mul(n, Math.max(...vs)))]); }
+  // Sığmadığı yere gitmez: önce iki yönde, olmazsa tek yönde kayar.
+  for (const [a, b] of [[u, v], [u, 0], [0, v]]) { const next = { ...s0, p: add(s0.p, add(mul(d, a), mul(n, b))) }; if (sinkFits(g.orig, next, g.id)) { writeSink(g.id, () => next); set({ tguide: a === u ? guides : [] }); return; } }
+}
+/** Kenara uzaklık yazıldı. */
+function setSinkGap(id: string, k: SinkSide, v: number): boolean {
+  const f = sinkOf(get(), id); if (!f) return false;
+  const g = sinkGaps(f.top, f.sink)[k], next = { ...f.sink, p: add(f.sink.p, mul(g.n, g.g - v)) };
+  if (Math.abs(g.g - v) < 0.01 || !sinkFits(f.top, next, id)) return false;
+  pushUndo(); writeSink(id, () => next); return true;
+}
+/** Damlalığın yanı: tekne yerinde kalır, damlalık öteki yana geçer; sığmazsa evye yerinde aynalanır. */
+export function flipSink(id: string): boolean {
+  const f = sinkOf(get(), id); if (!f) return false;
+  const { d } = sinkAxes(f.sink.dir), B = sinkInfo(f.sink.def).bowls, off = (Math.min(...B.map(b => b.u - b.w / 2)) + Math.max(...B.map(b => b.u + b.w / 2))) / 2, k = f.sink.flip ? -1 : 1;
+  for (const by of [2 * k * off, 0]) { const next: TopSink = { ...f.sink, flip: !f.sink.flip, p: add(f.sink.p, mul(d, by)) }; if (sinkFits(f.top, next, id)) { pushUndo(); writeSink(id, () => next); return true; } }
+  return false;
+}
+/** Yerindeki evyeyi başka bir kayıtla değiştirir (tekne aynı yerde kalır; sığmazsa olmaz). */
+export function swapSink(id: string, def: SceneItem): string | null {
+  const f = sinkOf(get(), id); if (!f) return 'The sink is gone';
+  const { d, n } = sinkAxes(f.sink.dir), g = sinkGaps(f.top, f.sink), mid = (x: SceneItem) => { const B = sinkInfo(x).bowls; return (Math.min(...B.map(b => b.u - b.w / 2)) + Math.max(...B.map(b => b.u + b.w / 2))) / 2; }, k = f.sink.flip ? -1 : 1;
+  const front = (def.size[2] - f.sink.def.size[2]) / 2, du = Math.round(k * (mid(f.sink.def) - mid(def))), cp = JSON.parse(JSON.stringify(def)) as SceneItem;
+  for (const a of [du, 0]) for (const b of [-front, 0, (g.f.g - g.b.g) / 2]) { const next: TopSink = { ...f.sink, def: cp, p: add(f.sink.p, add(mul(d, a), mul(n, b))) }; if (sinkFits(f.top, next, id)) { pushUndo(); writeSink(id, () => next); return null; } }
+  return `${def.name} does not fit there`;
+}
+/** Işının gösterdiği dolap (tezgahın üstünden de gösterilir) ve onun üstündeki tezgahta evyenin iki yöndeki yeri. */
+export function aimSink(ro: [number, number, number], rd: [number, number, number], def: SceneItem): { ask: SinkAsk | null; text: string; mod: string | null } {
+  const s = get(), tops = s.show.top === false ? [] : s.tops, rc = new THREE.Raycaster(new THREE.Vector3(...ro), new THREE.Vector3(...rd).normalize()), mods = modsNow();
+  if (!s.tops.length) return { ask: null, mod: null, text: 'There is no worktop yet — draw one first: Space › Worktop' };
+  const hm = rc.intersectObjects(mods.map(m => m.mesh), false)[0], r = rc.ray;
+  const ht = tops.flatMap(t => { const k = (t.z + t.t - r.origin.y) / r.direction.y, p = v2(r.origin.x + r.direction.x * k, -(r.origin.z + r.direction.z * k)); return k > 0 && r.direction.y < 0 && inMass(topMass({ ...t, sinks: undefined }), p) ? [{ t, k, p }] : []; }).sort((a, b) => a.k - b.k)[0];
+  let mod = hm ? mods.find(m => m.mesh === hm.object) ?? null : null, top: SpaceTop | null = null, p = hm ? v2(hm.point.x, -hm.point.z) : v2(0, 0);
+  const sits = (t: SpaceTop, m: RunMod) => t.z > m.y1 - 60 && t.z < m.y1 + 200;
+  if (ht && (!hm || ht.k <= hm.distance + 1)) { top = ht.t; p = ht.p; mod = mods.find(m => sits(ht.t, m) && inPoly(p, m.segs)) ?? null; }
+  else if (mod) { const m = mod, over = tops.filter(t => sits(t, m)).map(t => { const e = topOutline(t.sh).outer.map((a, i, l): [P2, P2] => [a, l[(i + 1) % l.length]]); return { t, k: inPoly(m.c, e) ? 1e9 : m.segs.filter(([a, b]) => inPoly(mul(add(a, b), 0.5), e)).length }; }).filter(x => x.k > 0).sort((a, b) => b.k - a.k)[0]; top = over?.t ?? null; }
+  if (!mod && !top) return { ask: null, mod: null, text: 'Point at the cabinet the sink goes over' };
+  if (!top) return { ask: null, mod: mod!.id, text: 'No worktop on this cabinet — draw one first: Space › Worktop' };
+  // Öne bakan yön: dolabın önü (köşe dolabında bakana dönük olanı); dolapsız tezgahta (ada) bakana dönük uzun kenar.
+  const eye = v2(-r.direction.x, r.direction.z), nt = leftN(topSize(top).d), face = mod?.fronts.length ? [...mod.fronts].sort((a, b) => dot(b, eye) - dot(a, eye))[0] : dot(nt, eye) > 0 ? nt : mul(nt, -1);
+  const pose = (flip: boolean) => { const q = solveSink(top!, def, face, { mod: mod ?? undefined, p }, flip); return typeof q === 'string' ? q : { topId: top!.id, ...q } as SinkPose; };
+  const hand = sinkInfo(def).hand, R = pose(false), L = hand ? pose(true) : null, ok = typeof R !== 'string' || (L && typeof L !== 'string');
+  if (!ok) return { ask: null, mod: mod?.id ?? null, text: R as string };
+  const l = L && typeof L !== 'string' ? L : null, rr = typeof R !== 'string' ? R : null;
+  return { mod: mod?.id ?? null, ask: { l, r: rr, why: typeof R === 'string' ? R : typeof L === 'string' ? L : null, show: rr ? 'r' : 'l' }, text: mod && bowlWider(def, face, mod) ? 'The bowl is wider than this cabinet — its sides will be cut · click to place it' : mod ? 'Over this cabinet · click to place it' : 'Here on the worktop · click to place it' };
+}
+/** Evyenin dünyadaki duruşu (parça çerçevesi → dünya) ve tezgahta açılacak hat. */
+function sinkMatrix(t: Pick<SpaceTop, 'z' | 't'>, s: Pick<TopSink, 'def' | 'p' | 'dir' | 'flip'>): THREE.Matrix4 {
+  const { d, n } = sinkAxes(s.dir), i = sinkInfo(s.def), y = (i.under ? t.z : t.z + t.t + i.above) - s.def.size[1] / 2, k = s.flip ? -1 : 1;
+  return new THREE.Matrix4().makeBasis(new THREE.Vector3(d.x * k, 0, -d.y * k), new THREE.Vector3(0, 1, 0), new THREE.Vector3(n.x, 0, -n.y)).setPosition(s.p.x, y, -s.p.y);
+}
+export function sinkGhost(def: SceneItem, q: SinkPose): { m: THREE.Matrix4; cut: THREE.Vector3[][] } | null {
+  const t = get().tops.find(x => x.id === q.topId);
+  return t ? { m: sinkMatrix(t, { def, ...q }), cut: sinkCuts({ def, ...q }).map(P => [...P, P[0]].map(p => w3(p, t.z + t.t + 1))) } : null;
+}
+export function placeSink(def: SceneItem, q: SinkPose): string | null {
+  const t = get().tops.find(x => x.id === q.topId); if (!t) return null;
+  const sink: TopSink = { id: uid('k'), def: JSON.parse(JSON.stringify(def)) as SceneItem, p: q.p, dir: q.dir, ...(q.flip ? { flip: true } : {}) };
+  pushUndo(); set(s => ({ tops: s.tops.map(x => (x.id === t.id ? { ...x, sinks: [...(x.sinks ?? []), sink] } : x)), sel: sink.id, hover: null }));
+  return sink.id;
+}
+/** Dolapların evye için kesilmesi: teknelerin yeri değişince (evye ya da dolap oynayınca) yalnız etkilenen dolabın panelleri yeniden kesilir. */
+let wellTops: SpaceTop[] | null = null, wellNow: { defs: SceneItem[]; wells: SinkWell[] } = { defs: [], wells: [] }, wellT: ReturnType<typeof setTimeout> | null = null;
+const wellSeen = new Map<string, string>();
+setTopSinkSource(() => {
+  const s = get(), tops = s.tops;
+  if (tops !== wellTops && !(s.grab || s.move)) {
+    wellTops = tops;
+    const wells = tops.flatMap(t => { const bad = sinkHoles(t).bad; return (t.sinks ?? []).filter(k => !bad.has(k.id)).flatMap(k => { const i = sinkInfo(k.def), y1 = t.z + 1, y0 = (i.under ? t.z : t.z + t.t + i.above) - k.def.size[1]; return y1 - y0 < 2 ? [] : sinkBowls(k, 8).map(P => ({ pts: P.map((p): [number, number] => [p.x, -p.y]), y0, y1 })); }); });
+    wellNow = { defs: tops.flatMap(t => (t.sinks ?? []).map(k => k.def)), wells: JSON.stringify(wells) === JSON.stringify(wellNow.wells) ? wellNow.wells : wells };
+  }
+  return wellNow;
+});
+function syncWells() {
+  wellT = null;
+  const st = useAppStore.getState(), s = get();
+  if (st.engineBusy || s.grab || s.move) { pokeWells(400); return; }
+  for (const b of st.shapes) {
+    if (b.type === 'panel' || !b.geometry) continue;
+    const sig = wellCuts(b).map(c => c.key).join(';'), was = wellSeen.get(b.id) ?? '';
+    if (sig === was) continue;
+    if (sig) wellSeen.set(b.id, sig); else wellSeen.delete(b.id);
+    void requestRebuild(b.id, { connectorsOnly: true }).catch(e => console.warn('[YAGO][EVYE] dolap kesilemedi:', e));
+  }
+}
+const pokeWells = (ms = 120) => { if (!wellT) wellT = setTimeout(syncWells, ms); };
 /** Aksesuarlar tezgahın üstünde dursun (Items): kutusu, CatalogService.ModBox biçiminde. */
 export function worktopBoxes(): { id: string; o: [number, number, number]; a: number; box: number[] }[] {
   const s = get();
@@ -2791,6 +2896,7 @@ function cursorAt(raw: P2, tol: number, shift: boolean) {
   if (s.tool === 'split' && !s.move && !s.grab) { splitCursor(raw, tol, shift); return; }
   if ((isOpenTool(s.tool) && !s.move && !s.grab) || s.grab?.kind === 'open') { openCursor(raw, tol, shift); return; }
   if (s.grab?.kind === 'top') { topGrabCursor(raw, tol, shift); return; }
+  if (s.grab?.kind === 'sink') { sinkGrabCursor(raw, tol, shift); return; }
   if (s.tool === 'top' && s.tcfg.mode === 'run') return;
   if (!s.tool && !s.move && !s.grab) return;
   const free = s.tool === 'top';
@@ -2937,7 +3043,9 @@ function onKeyDown(e: KeyboardEvent) {
     }
     if (s.sel && k === 'Delete') { eat(); deleteItem(s.sel); return; }
     if (s.sel && k === 'Escape') { eat(); selectWall(null); return; }
-    if (ctrl && (open || s.sel)) {
+    // Aksesuar paneli açıkken (evye oradan konur, silinir) son adım evyeyse o da buradan geri alınır.
+    const only = (u?: Snapshot) => !!u && dr.accOpen && u.walls === s.walls && u.nodes === s.nodes && u.cols === s.cols && u.beams === s.beams && u.opens === s.opens && u.tops?.length === s.tops.length;
+    if (ctrl && (open || s.sel || only(e.shiftKey || k.toLowerCase() === 'y' ? s.redo[s.redo.length - 1] : s.undo[s.undo.length - 1]))) {
       const z = k.toLowerCase() === 'z', y = k.toLowerCase() === 'y';
       if (z && !e.shiftKey && s.undo.length) { eat(); spaceUndo(); }
       else if ((y || (z && e.shiftKey)) && s.redo.length) { eat(); spaceRedo(); }
@@ -3371,7 +3479,9 @@ setTopPlan({
     const parts = topParts(shapes).filter(p => topArea(p) > 100).sort((a, b) => topArea(b) - topArea(a));
     if (!parts.length) return 0;
     while (tplan.ids.length < parts.length) tplan.ids.push(uid('t'));
-    const { ids } = tplan, made = parts.map((sh, i): SpaceTop => ({ ...cur, id: ids[i], sh, ...(i ? { sk: undefined } : {}) }));
+    // Evyeler hangi parçanın içinde kaldıysa onunla gider (hiçbirinde değilse ilk parçada "sığmıyor" görünür).
+    const sinks = tplan.base.tops.find(t => t.id === tplan!.id)?.sinks, home = (k: TopSink) => Math.max(0, parts.findIndex(p => { const O = topOutline(p).outer; return inPoly(k.p, O.map((a, i) => [a, O[(i + 1) % O.length]])); }));
+    const { ids } = tplan, made = parts.map((sh, i): SpaceTop => ({ ...cur, id: ids[i], sh, ...(sinks ? { sinks: sinks.filter(k => home(k) === i) } : {}), ...(i ? { sk: undefined } : {}) }));
     set(s => ({ tops: s.tops.flatMap(t => (t.id === ids[0] ? made : ids.includes(t.id) ? [] : [t])) }));
     return parts.length;
   },
@@ -3399,7 +3509,9 @@ setNotchSource(() => {
 useSpace.subscribe((a, b) => {
   if (a.grab || a.move) return;   // tutamakla taşınıyor (sürükleme ya da tıkla-taşı-tıkla): yerine konunca eşitlenir
   if (a.cols !== b.cols || a.beams !== b.beams || b.grab || b.move) requestNotchSync(60);
+  if (a.tops !== b.tops || b.grab || b.move) pokeWells();
 });
+useAppStore.subscribe((a, b) => { if (a.shapes !== b.shapes && (wellNow.wells.length || wellSeen.size)) pokeWells(300); });
 useAppStore.subscribe((a, b) => {
   if (a.orthoMode !== b.orthoMode || a.snapEnabled !== b.snapEnabled || a.snapSettings !== b.snapSettings) refreshCursor();
   if (a.drawerEdit && !b.drawerEdit && useDraft.getState().spaceOpen) setSpaceOpen(false);   // çekmece atölyesinde mekân paneli yok
@@ -3810,6 +3922,29 @@ const TopMesh: React.FC<{ m: Mass; look: WallLook; skin?: THREE.BufferGeometry |
     <group ref={mark} rotation-x={-Math.PI / 2}>
       <mesh geometry={geo} position-z={z} material={mat} visible={!wire || look === 'temp'} receiveShadow userData={ud} renderOrder={look === 'temp' ? 3 : 0} />
       {edges.length > 0 && <group position-z={z}><Line points={edges} segments color={on ? COL.accent : wire ? WIRE_INK : COL.edge} lineWidth={on ? 1.5 : wire ? 1.15 : 1} renderOrder={5} transparent opacity={on || wire ? 1 : 0.82} userData={RT_EDGE} /></group>}
+    </group>
+  );
+});
+/** Evye: kendi malzemesiyle (stüdyo yansımalı kopya). Tıklanınca evye seçilir; sığmıyorsa kırmızı çerçeve. */
+const _sinkMats = new WeakMap<THREE.Material, THREE.Material>();
+function sinkMat(m: THREE.Material, env: THREE.Texture): THREE.Material {
+  let c = _sinkMats.get(m) as THREE.MeshStandardMaterial | undefined;
+  if (!c) { c = m.clone() as THREE.MeshStandardMaterial; _sinkMats.set(m, c); }
+  if (c.envMap !== env) { c.envMap = env; c.envMapIntensity = 1; c.needsUpdate = true; }
+  return c;
+}
+const SINK_PLAIN = new THREE.MeshStandardMaterial({ color: '#b8bcc2', roughness: 0.4, metalness: 0.3, side: THREE.DoubleSide });
+const SinkMesh: React.FC<{ t: SpaceTop; s: TopSink; look: WallLook; bad: boolean }> = React.memo(({ t, s, look, bad }) => {
+  const gl = useThree(x => x.gl), env = useMemo(() => spaceEnv(gl), [gl]), wire = useWire(), mark = useSelMark(look === 'sel'), [tick, setTick] = useState(0);
+  useEffect(() => onAccessoryGeometry(() => setTick(n => n + 1)), []);
+  const parts = useMemo(() => itemParts(s.def, s.def.size), [s.def, tick]), m = useMemo(() => sinkMatrix(t, s), [t, s]), on = look === 'hover' || (look === 'sel' && wire) || bad;   // eslint-disable-line react-hooks/exhaustive-deps
+  const edges = useMemo(() => (wire ? (parts ?? []).flatMap(p => { const e = new THREE.EdgesGeometry(p.geo, 32), a = e.getAttribute('position'), M = new THREE.Matrix4().multiplyMatrices(m, p.m), v = new THREE.Vector3(), out: [number, number, number][] = []; for (let i = 0; i < a.count; i++) out.push(v.fromBufferAttribute(a, i).applyMatrix4(M).toArray() as [number, number, number]); e.dispose(); return out; }) : []), [wire, parts, m]);
+  const y = t.z + t.t + 2, rim = useMemo(() => { const P = sinkRim(s); return [...P, P[0]].map(p => a3(p, y)); }, [s, y]);
+  return (
+    <group ref={mark} name={`sink-${s.id}`}>
+      {parts?.map(p => <mesh key={p.key} geometry={p.geo} material={p.mats && !s.def.color ? p.mats.map(x => sinkMat(x, env)) : SINK_PLAIN} matrix={new THREE.Matrix4().multiplyMatrices(m, p.m)} matrixAutoUpdate={false} visible={!wire} castShadow receiveShadow dispose={null} userData={{ spaceWall: s.id }} />)}
+      {edges.length > 0 && <Line points={edges} segments color={on ? COL.accent : WIRE_INK} lineWidth={1} renderOrder={5} userData={RT_EDGE} />}
+      {on && !wire && <Line points={rim} color={bad ? '#dc2626' : COL.accent} lineWidth={1.8} depthTest={false} renderOrder={1100} transparent />}
     </group>
   );
 });
@@ -4614,7 +4749,7 @@ export const SpaceLayer: React.FC = () => {
 
   const grabBeam = grab?.kind === 'beam' || grab?.kind === 'beamMove' ? beams.find(b => b.id === grab.id) ?? null : null;
   const sketching = useDraft(s => s.activePlane !== 'ground' || s.planePick);   // yüzüne çizilirken ölçü ve tutamaklar çizimin üstünde durmasın
-  const selTop = sel && !sketching && show.top !== false ? tops.find(t => t.id === sel) ?? null : null, freeTop = tool === 'top' && tcfg.mode === 'free';
+  const selTop = sel && !sketching && show.top !== false ? tops.find(t => t.id === sel) ?? null : null, freeTop = tool === 'top' && tcfg.mode === 'free', selSink = sel && !sketching && show.top !== false ? sinkOf({ tops }, sel) : null;
   const yTop = (grab?.kind === 'beam' && grabBeam ? grabBeam.top : freeTop ? (tempTop?.z1 ?? tcfg.top) : cfg.h) + 3, base = cursor?.base ?? null;
   const drawing = tool === 'wall' && !!cursor;
   const beamDraw = grab?.kind === 'beam' && !!cursor;
@@ -4661,6 +4796,7 @@ export const SpaceLayer: React.FC = () => {
         {ghostCol && massMesh(mass('__ghost', 'col', colPoly(ghostCol), 0, ghostCol.h))}
         {vTops.map(m => <TopMesh key={m.id} m={m} look={tool === 'top' && trun.from && trun.over?.id === m.id ? 'hover' : lookOf(m.id)} skin={topSkins.get(m.id)} />)}
         {tempTop && <TopMesh m={tempTop} look="temp" />}
+        {show.top !== false && tops.flatMap(t => (t.sinks ?? []).map(k => <SinkMesh key={k.id} t={t} s={k} look={lookOf(k.id)} bad={sinkHoles(t).bad.has(k.id)} />))}
       </group>
       {/* Tezgah: gösterilen dolapların izi, sonucun ölçüsü ve nerede bittiği. */}
       {modRing(trun.from, 'tf', 2.6)}
@@ -4695,6 +4831,21 @@ export const SpaceLayer: React.FC = () => {
               onDown={ev => { if (!grabbing(ev)) beginGrab({ kind: 'top', id: selTop.id, i: null }, { x: ev.clientX, y: ev.clientY }); }} />}
             {tguide.length > 0 && <Line points={tguide.flatMap(([p, q]) => { const d = unit(sub(q, p)); return [a3(sub(p, mul(d, 400)), y), a3(add(q, mul(d, 400)), y)]; })} segments color={COL.track} lineWidth={1.2} dashed
               dashSize={4 * wpp} gapSize={3 * wpp} depthTest={false} renderOrder={1100} transparent />}
+          </>
+        );
+      })()}
+      {/* Seçili evye: tezgahın kenarlarına uzaklıklar (tıkla → yaz) + taşıma tutamağı. */}
+      {selSink && !tool && !move && (!grab || grab.id === selSink.sink.id) && (() => {
+        const { top: t, sink: k } = selSink, y = t.z + t.t + 6, G = sinkGaps(t, k), { d, n } = sinkAxes(k.dir), [w, , h] = k.def.size, c = sinkInfo(k.def).bowls[0], sgn = k.flip ? -1 : 1;
+        const NAME: Record<SinkSide, string> = { l: 'left', r: 'right', f: 'front', b: 'back' };
+        return (
+          <>
+            {(['l', 'r', 'f', 'b'] as const).filter(e => Number.isFinite(G[e].g) && G[e].g > 0.5).map(e => {
+              const o = add(G[e].o, e === 'l' || e === 'r' ? mul(n, h * 0.22) : mul(d, w * 0.3));
+              return <DimArrow key={e} a={o} b={add(o, mul(G[e].n, G[e].g))} y={y} wpp={wpp} color={COL.accent} text={fmtMm(G[e].g)} tone="accent" title={`To the ${NAME[e]} edge of the worktop — click and type`} onCommit={!grab ? v => { setSinkGap(k.id, e, v); } : undefined} />;
+            })}
+            <Grip at={w3(add(k.p, add(mul(d, sgn * c.u), mul(n, c.v))), y)} live={!grab} round title="Move the sink on the worktop — drag, or click then click the new place" onDown={ev => { if (!grabbing(ev)) beginGrab({ kind: 'sink', id: k.id }, { x: ev.clientX, y: ev.clientY }); }} />
+            {tguide.length > 0 && grab && <Line points={tguide.flatMap(([p, q]) => [a3(p, y), a3(q, y)])} segments color={COL.track} lineWidth={1.2} dashed dashSize={4 * wpp} gapSize={3 * wpp} depthTest={false} renderOrder={1100} transparent />}
           </>
         );
       })()}
@@ -5369,12 +5520,43 @@ const TopArt: React.FC<{ free: boolean }> = ({ free }) => (
   </svg>
 );
 /** Tezgah sayfası: seçili tezgah + yeni tezgahın kipi ve ölçüleri. */
+/** Seçili evyenin kartı (Space panelinde ve aksesuar panelinin altında aynı). */
+export const SinkCard: React.FC<{ id: string; tip?: TipFn }> = ({ id, tip }) => {
+  const top = useSpace(s => sinkOf(s, id)?.top ?? null), k = top?.sinks?.find(x => x.id === id) ?? null, [no, setNo] = useState<string | null>(null);
+  useEffect(() => { setNo(null); }, [k]);
+  if (!top || !k) return null;
+  const G = sinkGaps(top, k), hand = sinkInfo(k.def).hand, bad = sinkHoles(top).bad.has(id), T = (a: string) => (tip ? tip(a) : { title: a }), put = (e: SinkSide) => (v: number) => { if (!setSinkGap(id, e, v)) setNo('It does not fit there'); };
+  const c = k.def.cuts.find(x => x.side[0] === 'y');
+  return (
+    <div data-sink-card={id}>
+      {hand && <><span className="dp-cap">Drainer</span>
+        <div className="dp-seg" role="radiogroup" aria-label="Drainer side" style={{ marginBottom: 8 }}>
+          {([[true, 'Left'], [false, 'Right']] as const).map(([f, l]) => <button key={l} role="radio" aria-checked={!!k.flip === f} data-sink-side={l} className={!!k.flip === f ? 'on' : ''} onClick={() => { if (!!k.flip !== f && !flipSink(id)) setNo('It does not fit on that side'); }} {...T(`Drainer on the ${l.toLowerCase()} — the bowl stays where it is`)}>{l}</button>)}
+        </div></>}
+      <div className="sp-grid" style={{ gridTemplateColumns: '1fr 1fr' }}>
+        {([['l', 'Left'], ['r', 'Right'], ['f', 'Front'], ['b', 'Back']] as const).map(([e, l]) => <NumField key={e} cap={l} value={Math.round(G[e].g * 10) / 10} unit="mm" min={-1} onCommit={put(e)} tip={tip?.(`From the ${l.toLowerCase()} edge of the worktop`)} />)}
+      </div>
+      {c && <p className="sp-note" style={{ marginTop: 8 }}>Cut-out {c.shape === 'circle' ? `Ø${fmtMm(c.w)}` : `${fmtMm(c.w)} × ${fmtMm(c.h)}${c.r ? ` R${fmtMm(c.r)}` : ''}`} mm</p>}
+      {(bad || no) && <p className="sp-note" role="alert" style={{ color: '#b91c1c', marginTop: 6 }}>{bad ? 'It no longer fits on this worktop — the worktop is not cut. Move it or make the worktop bigger.' : no}</p>}
+    </div>
+  );
+};
 const TopPage: React.FC<{ tip: TipFn; close: React.ReactNode }> = ({ tip, close }) => {
+  const sk = useSpace(s => { const f = sinkOf(s, s.sel); return f ? f.sink : null; });
   const c = useSpace(s => s.tcfg), tops = useSpace(s => s.tops), sel = useSpace(s => s.sel), t = tops.find(x => x.id === sel) ?? null, free = c.mode === 'free';
   const E = t ? topEdges(t.sh) : [], size = t && topSize(t), rect = !!t && t.sh[0].v.length === 4 && E.length === 4;
   const along = size && rect ? [...E].sort((a, b) => Math.abs(dot(unit(sub(b.b, b.a)), size.d)) - Math.abs(dot(unit(sub(a.b, a.a)), size.d))) : [];
   return (
     <>
+      {sk && (
+        <Section title="Selected sink" right={close}>
+          <p className="sp-note" style={{ margin: '0 0 8px', color: '#1c1917', fontWeight: 600 }}>{sk.def.name}</p>
+          <SinkCard id={sk.id} tip={tip} />
+          <div className="sp-row" style={{ marginTop: 10, justifyContent: 'flex-end' }}>
+            <button className="sp-del" onClick={() => deleteItem(sk.id)} {...tip('Take the sink out — the worktop closes again', 'Del')}><Icon name="delete" size={16} />Delete</button>
+          </div>
+        </Section>
+      )}
       {t && size && (
         <Section title="Selected worktop" right={close}>
           <div className="sp-grid" style={{ gridTemplateColumns: '1fr 1fr' }}>
@@ -5383,7 +5565,8 @@ const TopPage: React.FC<{ tip: TipFn; close: React.ReactNode }> = ({ tip, close 
             <NumField cap="Thick" value={t.t} unit="mm" min={2} onCommit={v => patchTop(t.id, { t: v })} />
             <NumField cap="Top" value={t.z + t.t} unit="mm" min={10} onCommit={v => patchTop(t.id, { z: Math.max(0, v - t.t) })} tip={tip('Upper face from the floor')} />
           </div>
-          <div className="sp-row" style={{ marginTop: 8 }}><span className="sp-note">{(topArea(t.sh) / 1e6).toFixed(2)} m²{t.sh.length > 1 ? ` · ${plural(t.sh.length - 1, 'opening')}` : ''}</span></div>
+          <div className="sp-row" style={{ marginTop: 8 }}><span className="sp-note">{(topArea(t.sh) / 1e6).toFixed(2)} m²{t.sh.length > 1 ? ` · ${plural(t.sh.length - 1, 'opening')}` : ''}</span>
+            {(t.sinks ?? []).map(k => <button key={k.id} className="dp-chip" onClick={() => selectWall(k.id)} {...tip(`Select the sink — ${k.def.name}`)}>Sink</button>)}</div>
           <SketchRow id={t.id} tip={tip}>
             <button className="dp-chip" data-top-outline="" onClick={() => editTopOutline(t.id)} {...tip('Open its outline in Sketch — move points, trim, round corners, draw openings')}><Icon name="draw-pline" size={16} />Edit shape</button>
           </SketchRow>
@@ -5444,7 +5627,7 @@ export const SpacePanel: React.FC = () => {
   const selKind = useSpace(s => kindOf(s, s.sel));
   const [page, setPage] = useState<Page>('wall');
   useEffect(() => { if (tool) setPage(tool); }, [tool]);
-  useEffect(() => { if (selKind) setPage(selKind === 'col' ? 'column' : selKind); }, [selKind]);
+  useEffect(() => { if (selKind) setPage(selKind === 'col' ? 'column' : selKind === 'sink' ? 'top' : selKind); }, [selKind]);
   // AÇILIŞ GÖSTERİSİ (store.playPanelEntrance): panel açılırken içerik rastgele bir gösteriyle gelir.
   const rootRef = useRef<HTMLDivElement>(null), wasOpen = useRef(open);
   useEffect(() => {
@@ -5471,6 +5654,7 @@ export const SpacePanel: React.FC = () => {
   const info = PAGE_INFO[page];
   const prompt = move ? 'Move the node — click to place · type a length, Tab for the angle'
     : grab?.kind === 'top' ? (grab.i !== null ? 'Move the edge — click to place · Shift: 1 mm' : 'Move the worktop — click to place · Shift: 1 mm')
+    : grab?.kind === 'sink' ? 'Move the sink — click to place · Shift: 1 mm'
     : grab?.kind === 'open' ? 'Move it along the wall — or onto another wall. Click to place'
     : grab ? (grab.kind === 'wall' ? (grab.gap0 !== null ? 'Move the wall — click to place · or type the distance to the opposite wall, Enter' : 'Move the wall — click to place · or type a distance (− outward), Enter')
       : grab.kind === 'col' ? 'Move the column — click to place · Shift: free' : grab.kind === 'beamMove' ? 'Move the beam — it spans between the supports · click to place'

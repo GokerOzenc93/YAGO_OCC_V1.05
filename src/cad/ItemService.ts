@@ -29,6 +29,8 @@
                                 Tezgâh modu dolabın üstüne (kendi gövdesi) ya da açık rafına (dolabın hacmine, `SHELF_FITS`) koyar: `solveTopPose` · `pickShelfAt`.
    MOBİLYA + MEKÂN (`ROOM`)     koltuk · masa · sandalye · avize · halı · ayna · davlumbaz · ocak: `dc:` modelleri. Mobilya (`free`) iç içe konabilir; üstüne konan süs gerçek
                                 yüzeye oturur (`standOnItem`). Tavan modu: `solveCeilingPose`. Perde / stor (`CURTAINS`, `gen:`) imlecin altındaki pencereye göre ölçülenir (`dress`).
+   EVYE (`mode: 'sink'`)        Goker, 30 Ara 2026: "tezgâh üzerine mutfak evyesi: dolabı göstereyim, dolabın üzerindeki tezgâh yerini kert, evye oyulacak boşluğa girsin; evyeyi
+                                eklerken de oyulacak yeri belirleyeyim; yerleştikten sonra yön sorsun, sağ mı sol mu". Tezgâhın kendisinde durur (Worktop.TopSink), kesimi `cuts`'tır.
    ONAYLI YÜZEY YERLEŞİMİ       LED · spot · ocak tek tıkla yüze konur, ölçüleri (`fitSpan` · `setFitSpan`) sahnede ayarlanır, `confirmItemPend` ile kurulur.
    İÇE AKTARMA: bu dosyayı motor (PanelEngine), sahne (Scene) ve sekme şeridi (Space) okur → yalnız motorun zaten okuduğu çekirdek modülleri içe
    aktarır (Draft / DraftView / Space / CatalogService DEĞER olarak alınmaz: yükleme sırası bozulur, "Cannot access before initialization").
@@ -47,13 +49,13 @@ import { drawerFrontsOf, solveDrawerUnit } from './DrawerService';
 import type { ModBox } from './CatalogService';
 
 // ═════════════════════════════════════════ TİPLER ═════════════════════════════════════════
-export type ItemMode = 'bar' | 'wall' | 'top' | 'module' | 'volume' | 'face' | 'drawer' | 'ceiling';
-export const ITEM_MODES: ItemMode[] = ['volume', 'bar', 'face', 'drawer', 'module', 'top', 'wall', 'ceiling'];
+export type ItemMode = 'bar' | 'wall' | 'top' | 'module' | 'volume' | 'face' | 'drawer' | 'ceiling' | 'sink';
+export const ITEM_MODES: ItemMode[] = ['volume', 'bar', 'face', 'drawer', 'module', 'top', 'sink', 'wall', 'ceiling'];
 export const ITEM_MODE_LABEL: Record<ItemMode, string> = {
-  volume: 'Inside a cabinet', bar: 'Between two sides', face: 'On a surface', drawer: 'Inside a drawer', module: 'On the floor', top: 'On a worktop', wall: 'On a wall', ceiling: 'On the ceiling',
+  volume: 'Inside a cabinet', bar: 'Between two sides', face: 'On a surface', drawer: 'Inside a drawer', module: 'On the floor', top: 'On a worktop', sink: 'Into a worktop', wall: 'On a wall', ceiling: 'On the ceiling',
 };
 export const ITEM_MODE_SUB: Record<ItemMode, string> = {
-  volume: 'oven · waste bin', bar: 'hanging rail — the middle stretches', face: 'LED · spot light', drawer: 'cutlery tray', module: 'furniture · fridge · dishwasher', top: 'plates · coffee machine', wall: 'picture · clock · socket', ceiling: 'chandelier · pendant lamp',
+  volume: 'oven · waste bin', bar: 'hanging rail — the middle stretches', face: 'LED · spot light', drawer: 'cutlery tray', module: 'furniture · fridge · dishwasher', top: 'plates · coffee machine', sink: 'sink — cuts the worktop', wall: 'picture · clock · socket', ceiling: 'chandelier · pendant lamp',
 };
 /** Kendi gövdesiyle yerleşen modlar (sahnede modül gibi davranır). */
 export const ownMode = (m: ItemMode): boolean => m === 'module' || m === 'top' || m === 'wall' || m === 'ceiling';
@@ -64,12 +66,16 @@ export type ItemFits = [ItemFit, ItemFit, ItemFit];
  *  `both` = karşı yüzde de (aynalı). */
 export interface ItemHole { id: string; side: AxisDir; u: number; v: number; d: number; depth: number; both?: boolean }
 /** Cep (çizilen şekil): dikdörtgen (w × h) ya da daire (w = çap), yüzün ortasından (u, v); `depth` kadar boşaltılır (0 = boydan boya). */
-export interface ItemCut { id: string; side: AxisDir; shape: 'rect' | 'circle'; u: number; v: number; w: number; h: number; depth: number; both?: boolean; /** KANAL: parçanın boyunca (uzadıkça uzar), parçanın gömüldüğü kadar derin — gömme LED profili */ full?: boolean }
+export interface ItemCut { id: string; side: AxisDir; shape: 'rect' | 'circle'; u: number; v: number; w: number; h: number; depth: number; both?: boolean; /** KANAL: parçanın boyunca (uzadıkça uzar), parçanın gömüldüğü kadar derin — gömme LED profili */ full?: boolean; /** köşe yarıçapı (evyenin tezgahta açtığı yer) */ r?: number }
 export type ItemRep = 'box' | 'cylX' | 'cylY' | 'cylZ';
 /** Perde / jaluzi: pencereye göre ölçülenir — iki yandan (x) ve üstten taşma; `floor` yere kadar iner. */
 export interface ItemDress { x: number; top: number; floor: boolean }
 /** Ankastre payı: önün gövdeden taşması — her yanda (x) · altta (b) · üstte (t) · dolabın ön kenarından dışarı çıkan kısım, kulp dahil (z). */
 export interface ItemLip { x: number; b: number; t: number; z: number }
+/** EVYE (`mode: 'sink'`): tezgahta açılacak yer `cuts`'taki alt yüz (`y-`) şekilleridir. `above` = tezgah yüzünün üstünde kalan kısım (kenar + batarya) · `hand` = damlalığı
+ *  var: yerleşince sağ / sol sorulur (kayıt damlalık SAĞDA durur, solu aynasıdır) · `under` = tezgahın altından takılır · u, w = teknenin ortadan kayması ve eni
+ *  (dolaba ortalanan ve dolabın üst panelinde / kayıtında yer açan kısım; hazır evyede ölçüsünden bulunur). */
+export interface ItemSink { above: number; hand: boolean; under?: boolean; u: number; w: number }
 export interface SceneItem {
   id: string; name: string; cat: string; mode: ItemMode; createdAt: number; updatedAt?: number;
   /** model dosyası (AccessoryService.importAccessoryFile; yoksa temsili biçim) · duruşu: X · Y · Z çevresinde çeyrek tur sayısı */
@@ -81,7 +87,7 @@ export interface SceneItem {
   /** duvar modu: altının yerden yüksekliği */ elev: number;
   layerId?: string | null; color?: string;
   holes: ItemHole[]; cuts: ItemCut[];
-  /** ankastre payı */ lip?: ItemLip; /** perde: pencereye göre ölçü */ dress?: ItemDress;
+  /** evye */ sink?: ItemSink; /** ankastre payı */ lip?: ItemLip; /** perde: pencereye göre ölçü */ dress?: ItemDress;
   /** yüzey modu: yerleştirme bu yüzle başlar (yoksa son seçilen) */ side?: FaceSide;
   /** mobilya: dolaplara / öteki eşyalara yapışmaz, iç içe konabilir (sandalye masanın altına girer); duvara yine dayanır */ free?: boolean;
   /** modelin kaynağı / lisansı (önizlemenin altında yazar) */ credit?: string;
@@ -162,10 +168,15 @@ export function defaultFits(mode: ItemMode): ItemFits {
   if (mode === 'drawer') return [fitOf(true, 0, 0, 2), fitOf(false, -1), fitOf(true, 0, 0, 2)];
   return [fitOf(true), fitOf(true), fitOf(true)];
 }
+/** Evyenin ilk ayarları: her yandan 10 mm kenar tezgahın üstünde kalır, altı kesilir. */
+export function sinkStart(size: Vec3): Pick<SceneItem, 'cuts' | 'sink'> {
+  const w = Math.max(20, size[0] - 20), h = Math.max(20, size[2] - 20);
+  return { cuts: [{ id: genId('ic'), side: 'y-', shape: 'rect', u: 0, v: 0, w, h, depth: 0, r: 15 }], sink: { above: 5, hand: false, u: 0, w } };
+}
 export function newItem(mode: ItemMode, cat: string, name = 'Accessory'): SceneItem {
   return { id: genId('item'), name, cat, mode, createdAt: Date.now(), modelId: null, turn: [0, 0, 0], rep: mode === 'bar' ? 'cylX' : 'box',
-    size: mode === 'bar' ? [800, 25, 25] : mode === 'face' ? [300, 8, 12] : mode === 'drawer' ? [400, 50, 400] : mode === 'wall' ? [400, 500, 20] : mode === 'ceiling' ? [500, 800, 500] : [400, 400, 400],
-    fit: defaultFits(mode), elev: mode === 'wall' ? 1200 : 0, holes: [], cuts: [] };
+    size: mode === 'bar' ? [800, 25, 25] : mode === 'face' ? [300, 8, 12] : mode === 'drawer' ? [400, 50, 400] : mode === 'wall' ? [400, 500, 20] : mode === 'ceiling' ? [500, 800, 500] : mode === 'sink' ? [860, 220, 500] : [400, 400, 400],
+    fit: defaultFits(mode), elev: mode === 'wall' ? 1200 : 0, holes: [], cuts: [], ...(mode === 'sink' ? sinkStart([860, 220, 500]) : {}) };
 }
 const num = (v: unknown, d: number, min = -1e5, max = 1e5): number => { const n = Number(v); return Number.isFinite(n) ? r1(Math.min(max, Math.max(min, n))) : d; };
 const SIDES: AxisDir[] = ['x-', 'x+', 'y-', 'y+', 'z-', 'z+'];
@@ -184,17 +195,21 @@ export function normalizeItem(raw: Partial<SceneItem> & { id: string }): SceneIt
     ...(mode === 'bar' ? { leftId: raw.leftId || null, rightId: raw.rightId || null } : {}),
     size: [0, 1, 2].map(i => num(sz[i], 400, 1, 20000)) as Vec3, fit: normFits(raw.fit, mode), elev: num(raw.elev, 0, 0, 6000),
     ...(raw.layerId ? { layerId: raw.layerId } : {}), ...(raw.color ? { color: raw.color } : {}), ...(raw.credit ? { credit: String(raw.credit).slice(0, 200) } : {}),
+    ...(mode === 'sink' ? { sink: { above: num(raw.sink?.above, 5, 0, 2000), hand: !!raw.sink?.hand, ...(raw.sink?.under ? { under: true } : {}), u: num(raw.sink?.u, 0, -5000, 5000), w: num(raw.sink?.w, num(sz[0], 400, 1, 20000), 1, 20000) } } : {}),
     ...(mode === 'volume' && raw.lip && Object.values(raw.lip).some(v => v > 0) ? { lip: { x: num(raw.lip.x, 0, 0, 300), b: num(raw.lip.b, 0, 0, 300), t: num(raw.lip.t, 0, 0, 300), z: num(raw.lip.z, 0, 0, 300) } } : {}),
     ...(mode === 'wall' && raw.dress ? { dress: { x: num(raw.dress.x, 0, -500, 2000), top: num(raw.dress.top, 0, -500, 2000), floor: !!raw.dress.floor } } : {}),
     ...(mode === 'face' && raw.side && FACE_SIDES.includes(raw.side) ? { side: raw.side } : {}), ...(raw.free ? { free: true } : {}),
     holes: (Array.isArray(raw.holes) ? raw.holes : []).slice(0, 40).map(h => ({ id: h?.id || genId('ih'), side: sideOk(h?.side), u: num(h?.u, 0), v: num(h?.v, 0), d: num(h?.d, 5, 0.5, 200), depth: num(h?.depth, 0, 0, 200), ...(h?.both ? { both: true } : {}) })),
     cuts: (Array.isArray(raw.cuts) ? raw.cuts : []).slice(0, 20).map(c => ({ id: c?.id || genId('ic'), side: sideOk(c?.side, 'z-'), shape: c?.shape === 'circle' ? 'circle' as const : 'rect' as const, u: num(c?.u, 0), v: num(c?.v, 0),
-      w: num(c?.w, 60, 1, 5000), h: num(c?.h, 60, 1, 5000), depth: num(c?.depth, 0, 0, 200), ...(c?.both ? { both: true } : {}), ...(c?.full ? { full: true } : {}) })),
+      w: num(c?.w, 60, 1, 5000), h: num(c?.h, 60, 1, 5000), depth: num(c?.depth, 0, 0, 200), ...(c?.both ? { both: true } : {}), ...(c?.full ? { full: true } : {}), ...(c?.r ? { r: num(c.r, 0, 0, 500) } : {}) })),
   };
 }
 /** ONAY BEKLEYEN yüzey parçası (LED · spot · ocak …): tek tıkla yüze konur, ölçüleri sahnede / kartta ayarlanır, "Place" ile kurulur ve paneli keser. */
 export interface ItemPend { shapeId: string; host: Extract<ItemHost, { kind: 'slot' }>; fit: ItemFits; size: Vec3; spin: number }
-export interface ItemPlacing { item: SceneItem; busy: boolean; pend?: ItemPend | null }
+/** EVYE YÖN BEKLİYOR (Goker: "eviye yerleştikten sonra yön sorsun, sağ mı sol mu"): dolap gösterildi, damlalığın yanı sorulur. Sığmayan yan null (nedeni `why`). */
+export interface SinkPose { topId: string; p: { x: number; y: number }; dir: number; flip: boolean }
+export interface SinkAsk { l: SinkPose | null; r: SinkPose | null; why: string | null; /** üstüne gelinen düğme: önizleme o yana döner */ show: 'l' | 'r' }
+export interface ItemPlacing { item: SceneItem; busy: boolean; pend?: ItemPend | null; ask?: SinkAsk | null }
 interface ItemsState {
   loaded: boolean; cats: ItemCat[]; list: SceneItem[]; openCat: string | null; selId: string | null;
   placing: ItemPlacing | null;
@@ -236,7 +251,7 @@ function seedItems(): SceneItem[] {
 /** HAZIR CİHAZLAR: [ad (paketteki model), katalog adı, ölçü W·H·D (kulp dahil), kaynak?]. Bulaşık makineleri ve solo buzdolapları modül gibi, ankastre
  *  buzdolabı · fırın · mikrodalga hacmin içine yerleşir. Ölçüler Türkiye'de satılan cihazların ölçü sınıfları (tam ankastre 815 × 598 × 550, yarı
  *  ankastre 815 × 598 × 573, solo 845 × 600 × 600, fırın 595 × 594, mikrodalga 382 × 594, ankastre buzdolabı 1772'lik niş). */
-const READY_REV = 4;
+const READY_REV = 5;
 const APPL_CATS: Array<[string, string]> = [['ic-dish', 'Dishwashers'], ['ic-fridge', 'Fridges'], ['ic-oven', 'Ovens & microwaves']];
 const ccBy = (what: string, who: string) => `“${what}” by ${who} (Sketchfab), CC BY 4.0 — adapted`;
 const APPLIANCES: Array<{ cat: string; mode: ItemMode; lip?: ItemLip; list: Array<[string, string, Vec3, string?]> }> = [
@@ -575,8 +590,24 @@ function roomItems(): SceneItem[] {
     ...CURTAINS.flatMap(g => g.list.map(([m, name]) => normalizeItem({ ...newItem('wall', 'ic-curtain', name), id: `item-gen-${m}`, modelId: `${GEN}${m}`, size: g.size, elev: g.elev, dress: g.dress, createdAt: Date.now() + k++ }))),
   ];
 }
+/** EVYELER: piyasadaki ankastre evyelerin ölçü sınıfları — dış ölçü 860 × 500 ise tezgahta 840 × 480 (R15) açılır (her yandan 10 mm oturur); tezgah altı evyede tekne ağzı kadar. */
+const SINKS: Array<[string, string, Vec3, [number, number, number]]> = [
+  ['1d-inox', 'Steel 86, 1 bowl + drainer', [860, 572, 500], [840, 480, 15]], ['1d-inox', 'Steel 78, 1 bowl + drainer', [780, 572, 500], [760, 480, 15]], ['15d-inox', 'Steel 100, 1½ bowls + drainer', [1000, 572, 500], [980, 480, 15]],
+  ['2d-inox', 'Steel 116, 2 bowls + drainer', [1160, 572, 500], [1140, 480, 15]], ['2-inox', 'Steel 86, 2 bowls', [860, 572, 500], [840, 480, 15]], ['1-inox', 'Steel 56, 1 bowl', [560, 572, 500], [540, 480, 15]], ['round-inox', 'Steel round Ø51', [510, 225, 510], [490, 490, -1]],
+  ['1d-sblack', 'Granite black 86, 1 bowl + drainer', [860, 592, 500], [840, 480, 15]], ['1d-swhite', 'Granite white 86, 1 bowl + drainer', [860, 592, 500], [840, 480, 15]], ['1d-sgrey', 'Granite grey 86, 1 bowl + drainer', [860, 592, 500], [840, 480, 15]],
+  ['15d-sblack', 'Granite black 100, 1½ bowls + drainer', [1000, 592, 500], [980, 480, 15]], ['2-swhite', 'Granite white 86, 2 bowls', [860, 592, 500], [840, 480, 15]], ['1-sblack', 'Granite black 56, 1 bowl', [560, 592, 500], [540, 480, 15]],
+  ['u1-inox', 'Undermount steel 54', [540, 222, 440], [500, 400, 30]], ['u2-inox', 'Undermount steel 80, 2 bowls', [800, 222, 440], [760, 400, 30]], ['u1-sblack', 'Undermount black 54', [540, 222, 440], [500, 400, 30]],
+];
+function sinkItems(): SceneItem[] {
+  let k = 1500;
+  return [
+    ...SINKS.map(([m, name, size, [w, h, r]]) => normalizeItem({ ...newItem('sink', 'ic-sink', name), id: `item-gen-sink-${m}-${size[0]}`, modelId: `${GEN}sink-${m}`, size, createdAt: Date.now() + k++,
+      sink: { above: sinkUp(m.split('-')[0]), hand: /^\d+d-/.test(m), ...(m[0] === 'u' ? { under: true } : {}), u: 0, w }, cuts: [{ id: genId('ic'), side: 'y-', shape: r < 0 ? 'circle' : 'rect', u: 0, v: 0, w, h, depth: 0, ...(r > 0 ? { r } : {}) }] })),
+    ...([['chrome', 'Tap chrome'], ['sblack', 'Tap black'], ['brass', 'Tap brass']] as const).map(([m, name]) => normalizeItem({ ...newItem('top', 'ic-sink', name), id: `item-gen-tap-${m}`, modelId: `${GEN}tap-${m}`, size: [86, 350, 224], createdAt: Date.now() + k++ })),
+  ];
+}
 /** Hazır başlıkların üst başlığı. */
-const CAT_GROUP: Record<string, ItemGroup> = { 'ic-inside': 'cabinet', 'ic-rails': 'cabinet', 'ic-light': 'cabinet', 'ic-drawer': 'cabinet', 'ic-appl': 'kitchen', 'ic-dish': 'kitchen', 'ic-fridge': 'kitchen', 'ic-oven': 'kitchen', 'ic-hood': 'kitchen', 'ic-hob': 'kitchen', 'ic-tea': 'kitchen', 'ic-small': 'kitchen', 'ic-cook': 'kitchen', 'ic-food': 'kitchen', 'ic-top': 'kitchen',
+const CAT_GROUP: Record<string, ItemGroup> = { 'ic-inside': 'cabinet', 'ic-rails': 'cabinet', 'ic-light': 'cabinet', 'ic-drawer': 'cabinet', 'ic-appl': 'kitchen', 'ic-dish': 'kitchen', 'ic-fridge': 'kitchen', 'ic-oven': 'kitchen', 'ic-hood': 'kitchen', 'ic-hob': 'kitchen', 'ic-sink': 'kitchen', 'ic-tea': 'kitchen', 'ic-small': 'kitchen', 'ic-cook': 'kitchen', 'ic-food': 'kitchen', 'ic-top': 'kitchen',
   'ic-sofa': 'furniture', 'ic-armchair': 'furniture', 'ic-coffee': 'furniture', 'ic-dining': 'furniture', 'ic-ktable': 'furniture', 'ic-chair': 'furniture', 'ic-bar': 'furniture', 'ic-vase': 'decor', 'ic-plant': 'decor', 'ic-deco': 'decor', 'ic-lamp': 'decor', 'ic-rug': 'decor', 'ic-mirror': 'decor', 'ic-decor': 'decor', 'ic-floor': 'decor',
   'ic-ceiling': 'room', 'ic-curtain': 'room', 'ic-socket': 'room', 'ic-heat': 'room', 'ic-wall': 'room' };
 export const groupOfCat = (c: ItemCat | null | undefined): ItemGroup => c?.group ?? CAT_GROUP[c?.id ?? ''] ?? 'cabinet';
@@ -633,6 +664,10 @@ export async function loadItemLibrary(rec: { list?: SceneItem[] } | undefined, c
     put(roomItems());
     const end = cats.reduce((m, c) => Math.max(m, c.order), 0); cats = [...cats, ...ROOM_CATS.filter(([id]) => !cats.some(c => c.id === id)).map(([id, name], i) => ({ id, name, order: end + 1 + i }))].map(c => (c.id === 'ic-decor' && c.name === 'Pictures, mirrors & clocks' ? { ...c, name: 'Pictures & clocks' } : c));
   }
+  if (had < 5) {
+    put(sinkItems());
+    if (!cats.some(c => c.id === 'ic-sink')) { const all = sortedItemCats(cats), at = all.findIndex(c => c.id === 'ic-hob'); all.splice(at < 0 ? all.length : at + 1, 0, { id: 'ic-sink', name: 'Sinks & taps', order: 0 }); cats = all.map((c, order) => ({ ...c, order })); }
+  }
   iset({ loaded: true, cats, list, openCat: sortedItemCats(cats)[0]?.id ?? null, selId: null });
   if (first || !catRec || more) { persist('cats'); if (first || more) persist('list'); }
   try { localStorage.setItem(SEED_KEY, '1'); } catch { /* özel kip */ }
@@ -648,6 +683,7 @@ export async function saveItem(it: SceneItem): Promise<SceneItem> {
 export function itemModelIds(): string[] {
   const of = (d: SceneItem) => [d.modelId, d.leftId, d.rightId].filter((x): x is string => !!x), out = new Set<string>(iget().list.flatMap(of));
   for (const b of useAppStore.getState().shapes) if (b.type !== 'panel') for (const p of bodyItemsOf(b)) for (const id of of(p.def)) out.add(id);
+  for (const d of _topSinks().defs) for (const id of of(d)) out.add(id);
   return [...out];
 }
 /** Hiçbir kayıtta / sahnede kalmayan model dosyasını siler (yalnız verilenleri: başka düzenleyicilerin taslaklarına dokunmaz). */
@@ -750,6 +786,7 @@ function genMat(k: string): THREE.Material {
       case 'white': return M('#f2f2ef', 0, 0.36); case 'warm': return M('#e9e5dc', 0, 0.5); case 'grey': return M('#b4b7b9', 0, 0.5); case 'anth': return M('#3d4043', 0.1, 0.5); case 'black': return M('#1b1c1e', 0, 0.45);
       case 'steel': return M('#a5a8ab', 0.85, 0.3); case 'chrome': return M('#d4d7d9', 0.95, 0.1); case 'brass': return M('#b08a4a', 0.85, 0.28);
       case 'mirror': return M('#dbe3e5', 1, 0.03); case 'screen': return M('#08090b', 0.1, 0.08); case 'paper': return M('#f8f6f0', 0, 0.85); case 'china': return M('#fafaf7', 0, 0.18); case 'felt': return M('#6d7073', 0, 0.95);
+      case 'inox': return M('#c3c6c8', 0.9, 0.27); case 'sblack': return M('#232426', 0, 0.55); case 'swhite': return M('#ecebe6', 0, 0.42); case 'sgrey': return M('#7b7a76', 0, 0.58);
       case 'glow': return M('#fff6e6', 0, 0.5, { emissive: new THREE.Color('#ffe2b0'), emissiveIntensity: 0.9 }); case 'jar': return M('#dfe9ea', 0, 0.08, { transparent: true, opacity: 0.34, depthWrite: false });
       case 'spice0': return M('#a63d1e', 0, 0.9); case 'spice1': return M('#c98d1f', 0, 0.9); case 'spice2': return M('#5f6b34', 0, 0.9); case 'spice3': return M('#4a3325', 0, 0.9); case 'spice4': return M('#d9c7a0', 0, 0.9);
       default: return M('#b8bcc2', 0.2, 0.5);
@@ -1011,8 +1048,78 @@ const kitchenRail: GenFn = (g, w, h, d) => {
 const tv: GenFn = (g, w, h, d) => { g.slab('black', rrect(w, h, 6, 0, h / 2), d / 2 - 22, 22, 2, 6); g.slab('screen', rrect(w - 10, h - 16, 3, 0, h / 2 + 3), d / 2 - 0.6, 0.8, 0.2, 4); g.box('black', -w * 0.32, h * 0.2, -d / 2 + 16, w * 0.32, h * 0.72, d / 2 - 20); g.box('anth', -220, h / 2 - 110, -d / 2, 220, h / 2 + 110, -d / 2 + 18); };
 const fuseBox: GenFn = (g, w, h, d) => { g.slab('white', rrect(w, h, 8, 0, h / 2), -d / 2, d - 8, 3, 6); g.slab('white', rrect(w - 26, h - 26, 6, 0, h / 2), d / 2 - 9, 9, 2.5, 6); g.slab('anth', rrect(w - 80, 58, 4, 0, h * 0.56), d / 2 - 0.4, 0.8, 0.2, 6); const n = Math.max(3, Math.round((w - 96) / 19)); for (let i = 0; i < n; i++) { const x = -(w - 96) / 2 + (i + 0.5) * (w - 96) / n; g.box('warm', x - 7.5, h * 0.56 - 22, d / 2, x + 7.5, h * 0.56 + 22, d / 2 + 1.4); g.box(i ? 'anth' : 'spice0', x - 4, h * 0.56 - 2, d / 2 + 1.4, x + 4, h * 0.56 + 10, d / 2 + 4); } };
 const intercom: GenFn = (g, w, h, d) => { g.slab('white', rrect(w, h, 10, 0, h / 2), -d / 2, d - 1, 3, 8); g.slab('screen', rrect(w - 28, h * 0.6, 4, 0, h * 0.6), d / 2 - 1.6, 1, 0.3, 6); for (let i = 0; i < 4; i++) g.cyl(i === 1 ? 'spice2' : 'grey', 'z', (i - 1.5) * w * 0.2, h * 0.14, d / 2 - 0.6, 7, 1.2, 7, 24); };
+/* ── evye (z öne; tezgah yüzü tabandan h − `sinkUp`) ── */
+const TAP_UP = 350, WASTE = 42;
+/** Tezgah yüzünün üstünde kalan kısım: bataryalı 350 · yuvarlakta yalnız kenar 3 · tezgah altında 0. */
+const sinkUp = (kind: string): number => (kind === 'round' ? 3 : kind[0] === 'u' ? 0 : TAP_UP);
+type SinkRect = { x: number; z: number; w: number; d: number };
+/** Teknelerin ve damlalığın plandaki yeri (damlalık sağda). */
+function sinkPlan(kind: string, w: number, d: number): { bowls: SinkRect[]; drain: SinkRect | null; tap: [number, number] | null; r: number } {
+  if (kind === 'round') return { bowls: [{ x: 0, z: 0, w: w - 80, d: d - 80 }], drain: null, tap: null, r: 1e4 };
+  const under = kind[0] === 'u', side = under ? 20 : 26, back = under ? 20 : 84, front = under ? 20 : 34, D = Math.max(60, d - back - front), z = (back - front) / 2, x0 = -w / 2 + side, W = Math.max(60, w - 2 * side), gap = 28;
+  const share = kind === '1d' ? [0.5] : kind === '15d' ? [0.4, 0.17] : kind === '2d' ? [0.31, 0.31] : kind === '2' || kind === 'u2' ? [0.5, 0.5] : [1], full = !kind.endsWith('d');
+  let x = x0; const ws = share.map(s => 2 * Math.round((full ? (W - gap * (share.length - 1)) * s : W * s) / 2)), bowls = ws.map(b => { const r = { x: x + b / 2, z, w: b, d: D }; x += b + gap; return r; });
+  const last = x - gap, dx = last + 30, dw = x0 + W - dx;
+  return { bowls, drain: full || dw < 60 ? null : { x: dx + dw / 2, z, w: dw, d: D }, tap: under ? null : [bowls.length > 1 ? (bowls[0].x + bowls[0].w / 2 + bowls[1].x - bowls[1].w / 2) / 2 : bowls[0].x, -d / 2 + 44], r: 32 };
+}
+/** Yuvarlak köşeli dikdörtgen halkası (x, z): her ölçüde aynı sayıda nokta → halkalar birbirine bağlanır. */
+function ringOf(b: SinkRect, inset: number, r0: number): Array<[number, number]> {
+  const w = b.w / 2 - inset, d = b.d / 2 - inset, r = Math.max(0.5, Math.min(r0, w, d)), out: Array<[number, number]> = [];
+  for (const [sx, sz, a0] of [[1, 1, 0], [-1, 1, 1], [-1, -1, 2], [1, -1, 3]] as const) {
+    for (let i = 0; i <= 8; i++) { const a = (a0 + i / 8) * Math.PI / 2; out.push([b.x + sx * (w - r) + Math.cos(a) * r, b.z + sz * (d - r) + Math.sin(a) * r]); }
+    const p = out[out.length - 1], q: [number, number] = a0 === 0 ? [b.x - w + r, b.z + d] : a0 === 1 ? [b.x - w, b.z - d + r] : a0 === 2 ? [b.x + w - r, b.z - d] : [b.x + w, b.z + d - r];
+    for (let i = 1; i < 5; i++) out.push([p[0] + (q[0] - p[0]) * i / 5, p[1] + (q[1] - p[1]) * i / 5]);
+  }
+  return out;
+}
+/** Halkaları birbirine bağlayan yumuşak yüzey. */
+function loft(g: Maker, k: string, rings: Array<{ y: number; p: Array<[number, number]> }>): void {
+  const n = rings[0].p.length, G = new THREE.BufferGeometry(), ix: number[] = [];
+  G.setAttribute('position', new THREE.Float32BufferAttribute(rings.flatMap(r => r.p.flatMap(([x, z]) => [x, r.y, z])), 3)); G.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(rings.length * n * 2), 2));
+  for (let j = 0; j + 1 < rings.length; j++) for (let i = 0; i < n; i++) { const a = j * n + i, b = j * n + (i + 1) % n; ix.push(a, b, a + n, b, b + n, a + n); }
+  G.setIndex(ix); G.computeVertexNormals(); g.add(k, G);
+}
+function tapAt(g: Maker, k: string, x: number, y: number, z: number, top: number): void {
+  const R = 88, r = 11, cy = top - r - R, pts: Vec3[] = [[x, y + 60, z], [x, (y + 60 + cy) / 2, z]]; for (let i = 0; i <= 14; i++) { const a = Math.PI * (1 - i / 14); pts.push([x, cy + Math.sin(a) * R, z + R + Math.cos(a) * R]); }
+  pts.push([x, cy - 34, z + 2 * R]);
+  g.cyl(k, 'y', x, y + 3, z, 27, 6, 26); g.cyl(k, 'y', x, y + 42, z, 21, 76, 20); g.add(k, new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts.map(p => new THREE.Vector3(...p)), false, 'centripetal'), 60, r, 18)); g.cyl(k, 'y', x, cy - 46, z + 2 * R, 13, 30, 13); g.cyl('black', 'y', x, cy - 61.4, z + 2 * R, 9, 1, 9);
+  g.cyl(k, 'x', x + 26, y + 52, z, 13, 26, 13); g.add(k, new THREE.CapsuleGeometry(4.5, 62, 4, 10).rotateZ(-0.35).translate(x + 45, y + 84, z));
+}
+const sinkGen = (kind: string, k: string): GenFn => (g, w, h, d) => {
+  const steel = k === 'inox', under = kind[0] === 'u', up = sinkUp(kind), T = under ? 2 : up > 0 && up < 9 ? up : steel ? 3 : 9, ys = under ? h - T : h - up, P = sinkPlan(kind, w, d), round = kind === 'round', tapK = steel ? 'chrome' : k === 'swhite' ? 'chrome' : k, R = steel ? P.r : Math.min(P.r, 24);
+  // Kenar levhası: tekneler ve damlalık oyulmuş, kenarı yuvarlatılmış.
+  const plate = round ? disc(w / 2) : rrect(w, d, steel ? 14 : 10), hole = (b: SinkRect, r: number) => plate.holes.push(rrect(b.w, b.d, r, b.x, b.z, true)), e = Math.min(T / 2.05, 3.2);
+  for (const b of P.bowls) hole(b, R); if (P.drain) hole(P.drain, 16);
+  g.add(k, new THREE.ExtrudeGeometry(plate, { depth: T - 2 * e, bevelEnabled: true, bevelThickness: e, bevelSize: e, bevelOffset: -e, bevelSegments: 3, curveSegments: round ? 40 : 10 }).rotateX(Math.PI / 2).translate(0, ys + T - e, 0));
+  // Tekneler: hafif daralan yan duvar, yuvarlak dip, gidere eğimli taban.
+  P.bowls.forEach((b, i) => {
+    const y0 = ys + T / 2, small = b.w < 230, fl = WASTE + (small && P.bowls.length > 1 ? 45 : 0), f = Math.min(steel ? 34 : 22, b.w / 5), tp = 5, rings = [{ y: y0, p: ringOf(b, 0, R) }, { y: fl + 6 + f, p: ringOf(b, tp, R) }], wr = small ? 34 : 45;
+    for (let q = 1; q <= 6; q++) { const a = q / 6 * Math.PI / 2; rings.push({ y: fl + 6 + f * (1 - Math.sin(a)), p: ringOf(b, tp + f * (1 - Math.cos(a)), R) }); }
+    rings.push({ y: fl, p: ringOf(b, 0, R).map(([x, z]) => { const l = Math.hypot(x - b.x, z - b.z) || 1; return [b.x + (x - b.x) / l * wr, b.z + (z - b.z) / l * wr]; }) });
+    loft(g, k, rings);
+    g.cyl('chrome', 'y', b.x, fl - 1.5, b.z, wr + 1, 3, wr + 1, 36); g.cyl('anth', 'y', b.x, fl + 0.3, b.z, wr * 0.74, 0.8, wr * 0.74, 30); g.cyl('chrome', 'y', b.x, fl + 1.2, b.z, wr * 0.68, 1.6, wr * 0.62, 30); g.cyl('chrome', 'y', b.x, fl + 5, b.z, wr * 0.2, 7, wr * 0.17, 20);
+    for (let q = 0; q < 8; q++) g.cyl('black', 'y', b.x + Math.cos(q * Math.PI / 4) * wr * 0.44, fl + 2.1, b.z + Math.sin(q * Math.PI / 4) * wr * 0.44, 2.6, 0.5, 2.6, 10);
+    if (i) g.cyl('grey', 'y', b.x, (fl + 8) / 2, b.z, 24, fl - 8, 24); else { g.cyl('grey', 'y', b.x, fl - 12, b.z, wr, 18, wr); g.cyl('grey', 'y', b.x, (fl - 20) / 2, b.z, 24, fl - 20, 24); }
+    if (!small && !round) { const oz = b.z - b.d / 2 + 1.2, oy = ys - 40; g.cyl('chrome', 'z', b.x, oy, oz + 1, 15, 2.6, 14, 28); g.cyl('anth', 'z', b.x, oy, oz + 2.6, 8, 0.6, 8, 20); }
+  });
+  if (P.drain) {
+    const D = P.drain, yb = ys - (steel ? 3 : 1), n = Math.max(3, Math.round((D.d - 50) / (steel ? 32 : 40)));
+    loft(g, k, [{ y: ys + T / 2, p: ringOf(D, 0, 16) }, { y: yb + 1, p: ringOf(D, 4, 14) }, { y: yb, p: ringOf(D, 7, 12) }]); g.rise(k, rrect(D.w - 13, D.d - 13, 12, D.x, D.z), yb - 0.8, 0.8);
+    for (let i = 0; i < n; i++) g.add(k, new THREE.CapsuleGeometry(steel ? 5 : 7, Math.max(10, D.w - 64), 5, 12).rotateZ(Math.PI / 2).scale(1, steel ? 0.62 : 0.5, 1).translate(D.x, yb, D.z - D.d / 2 + 25 + (D.d - 50) * (i + 0.5) / n));
+  }
+  if (P.tap) tapAt(g, tapK, P.tap[0], ys + T - 0.4, P.tap[1], h);
+};
+const tapOnly = (k: string): GenFn => (g, _w, h, d) => tapAt(g, k, -14, 0, -d / 2 + 27, h);
+const SINK_KINDS = ['1d', '15d', '2d', '2', '1', 'round', 'u1', 'u2'], SINK_MATS = ['inox', 'sblack', 'swhite', 'sgrey'];
+/** Evyenin yerleşim bilgisi (parça çerçevesi, ortadan): tezgahın üstünde kalan · teknelerin planı · alttan mı. */
+export function sinkInfo(def: SceneItem): { above: number; hand: boolean; under: boolean; bowls: Array<{ u: number; v: number; w: number; h: number }> } {
+  const m = def.modelId?.match(/^gen:sink-([a-z0-9]+)-/), s = def.sink, c = def.cuts.find(x => x.side[0] === 'y');
+  if (m) return { above: sinkUp(m[1]), hand: !!s?.hand, under: m[1][0] === 'u', bowls: sinkPlan(m[1], def.size[0], def.size[2]).bowls.map(b => ({ u: b.x, v: b.z, w: b.w, h: b.d })) };
+  return { above: s?.under ? 0 : Math.min(s?.above ?? 0, def.size[1]), hand: !!s?.hand, under: !!s?.under, bowls: [{ u: s?.u ?? 0, v: c?.v ?? 0, w: Math.min(s?.w ?? def.size[0], def.size[0]), h: c ? (c.shape === 'circle' ? c.w : c.h) : def.size[2] }] };
+}
 /** Ad → kurucu. */
 const genFns = (): Record<string, GenFn> => ({
+  ...Object.fromEntries(SINK_KINDS.flatMap(k => SINK_MATS.map(m => [`sink-${k}-${m}`, sinkGen(k, m)]))), 'tap-chrome': tapOnly('chrome'), 'tap-sblack': tapOnly('sblack'), 'tap-brass': tapOnly('brass'),
   'led-strip': ledStrip, 'led-prof': ledProfile('steel'), 'led-prof-black': ledProfile('black'), 'led-rec': ledProfile('steel'), 'led-rec-black': ledProfile('black'), 'led-corner': ledCorner('steel'), 'puck-steel': puck('steel'), 'puck-black': puck('black'), 'puck-white': puck('white'),
   'cur-linen': curtain('#b8a98c', 'black', { sheer: '#d9d6cd' }), 'cur-white': curtain('#cfccc4', 'brass', { sheer: '#dcdad4' }), 'cur-grey': curtain('#85878a', 'black', { sheer: '#d5d5d2' }), 'cur-sage': curtain('#7f8c74', 'oak', { sheer: '#d9d6cd' }), 'cur-navy': curtain('#2c3b54', 'brass', { sheer: '#d9d8d4' }), 'cur-terra': curtain('#a05a3e', 'oak', { sheer: '#dcd3c4' }), 'cur-mustard': curtain('#b58a34', 'black', { sheer: '#dbd5c6' }), 'cur-green': curtain('#2b4a3b', 'brass', { sheer: '#d9d8d4' }), 'cur-rose': curtain('#a9756c', 'brass', { sheer: '#ddd5cf' }), 'cur-hotel': curtain('#9c9283', 'rail', { sheer: '#dad7cf' }),
   'cur-tied': curtain('#b4a486', 'brass', { sheer: '#d9d6cd', tie: true }), 'cur-tied-red': curtain('#6a1f2a', 'brass', { sheer: '#ddd8cc', tie: true }), 'cur-swag': curtain('#6a1f2a', 'rail', { sheer: '#ddd8cc', tie: true, valance: true }), 'cur-swag-gold': curtain('#a98a4a', 'rail', { sheer: '#ddd8cc', tie: true, valance: true }), 'cur-closed-grey': curtain('#6f7174', 'rail', { closed: true }), 'cur-closed-beige': curtain('#b0a28a', 'rail', { closed: true }), 'cur-sheer': sheerOnly('#dcdad4', 'black'), 'cur-sheer-linen': sheerOnly('#c9b998', 'brass'),
@@ -1215,8 +1322,26 @@ export function itemHoleCuttersFor(panel: { parameters?: Record<string, unknown>
 }
 /** MOTOR: panelin gövdesindeki aksesuar cepleri (dikdörtgen prizma / silindir katıları). */
 export function itemSolidCutsFor(panel: { parameters?: Record<string, unknown> }, st = useAppStore.getState()): ConnSolidCut[] {
-  const body = parentOf(panel, st);
-  return body ? bodyCuts(body, st).solids : NO_CUTS.solids;
+  const body = parentOf(panel, st); if (!body) return NO_CUTS.solids;
+  const a = bodyCuts(body, st).solids, b = wellCuts(body);
+  return b.length ? [...a, ...b] : a;
+}
+/** TEZGAHTAKİ EVYELER (Space kaydeder): teknenin dolabın içinde kapladığı yer, dünyada — dolabın üst paneli / kayıtı teknenin altında kesilir (yoksa tekneyi örter). */
+export interface SinkWell { /** plan (x, z), dünya */ pts: Array<[number, number]>; y0: number; y1: number }
+let _topSinks: () => { defs: SceneItem[]; wells: SinkWell[] } = () => ({ defs: [], wells: [] });
+export function setTopSinkSource(fn: () => { defs: SceneItem[]; wells: SinkWell[] }): void { _topSinks = fn; }
+const _wells = new WeakMap<Shape, { wells: SinkWell[]; out: ConnSolidCut[] }>();
+export function wellCuts(body: Shape): ConnSolidCut[] {
+  const { wells } = _topSinks(); if (!wells.length || isItemBody(body) || body.parameters?.drawerUnitId || body.parameters?.drawerHost) return NO_CUTS.solids;
+  const hit = _wells.get(body); if (hit?.wells === wells) return hit.out;
+  const bb = localBboxOf(body.geometry), inv = getShapeMatrix(body).clone().invert(), out: ConnSolidCut[] = [];
+  if (bb) for (const w of wells) {
+    const at = (y: number) => w.pts.map(([x, z]) => new THREE.Vector3(x, y, z).applyMatrix4(inv)), hi = at(w.y1), lo = at(w.y0), d = lo[0].clone().sub(hi[0]), len = d.length(); d.normalize();
+    const box = new THREE.Box3().setFromPoints([...hi, ...lo]); if (!box.intersectsBox(bb)) continue;
+    const ccw = new THREE.Vector3().crossVectors(hi[1].clone().sub(hi[0]), hi[2].clone().sub(hi[1])).dot(d) < 0, loop = (ccw ? hi : [...hi].reverse()).map(v3);
+    out.push({ key: keyOf('sw', ...loop, len), box: boxOf(v3(box.min), v3(box.max)), spec: { k: 'prism', pts: loop, nOut: v3(d.clone().negate()), lift: 0, len } });
+  }
+  _wells.set(body, { wells, out }); return out;
 }
 /** MOTOR: panele DEĞEN ceplerin imzası (değişince yalnız o panel yeniden kesilir). */
 export function itemCutSig(panel: { parameters?: Record<string, unknown>; geometry?: THREE.BufferGeometry }, st = useAppStore.getState()): string {
@@ -1422,6 +1547,7 @@ export function startItemPlacing(id: string): void {
   if (!it || useAppStore.getState().drawerEdit) return;
   iset({ placing: { item: it, busy: false }, selId: id, picked: null, spin: 0, elev: it.elev, err: null, ...(it.mode === 'face' ? { side: it.side ?? savedSide() } : {}) });
 }
+export const setSinkAsk = (ask: SinkAsk | null): void => iset(s => (s.placing ? { placing: { ...s.placing, ask } } : {}));
 export const setItemPend = (pend: ItemPend | null): void => iset(s => (s.placing ? { placing: { ...s.placing, pend } } : {}));
 /** Eksen i'de: yuvanın başından parçaya (a) · parçanın boyu (len) · parçadan yuvanın sonuna (b). */
 export function fitSpan(def: SceneItem, slot: ItemSlot, fit: ItemFits, spin: number, i: number): { a: number; len: number; b: number; room: number; lo: number } {

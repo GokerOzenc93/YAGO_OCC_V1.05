@@ -29,11 +29,11 @@ import { DockBar, P, PANEL_CSS, Section } from './DraftView';
 import { MONO_FONT, UI_FONT } from './Ui';
 import { type AxisDir, type Vec3, getShapeMatrix } from './Geometry';
 import { ACCESSORY_ACCEPT, UNIT_FACTOR, decorThumbUrl, importAccessoryFile, onAccessoryGeometry, updateAccessoryModel } from './AccessoryService';
-import { DimLabel, type OpeningFace, openingFaces, wallSnapFaces, worktopBoxes } from './Space';
+import { DimLabel, type OpeningFace, SinkCard, aimSink, deleteItem as deleteSpaceItem, openingFaces, placeSink, selectWall, sinkGhost, swapSink, useSpace, wallSnapFaces, worktopBoxes } from './Space';
 import { type ModBox, rotXZ, sceneModBoxes, solvePose } from './CatalogService';
 import {
   FACE_SIDES, FACE_SIDE_LABEL, ITEM_MODES, ITEM_MODE_LABEL, ITEM_MODE_SUB, SIDE_LABEL, type FaceSide, type ItemCut, type ItemFit, type ItemFits, type ItemHole, type ItemHost, type ItemMode, type ItemPend,
-  type ItemPart, type ItemSlot, type PlacedItem, type SceneItem, addItemCat, bodyItemsOf, bodyRay, cancelItemPlacing, cavityHost, defaultFits, deleteItem, deleteItemCat, dropItemModels, duplicateItem,
+  type ItemPart, type ItemSink, type ItemSlot, type SinkAsk, setSinkAsk, sinkInfo, sinkStart, type PlacedItem, type SceneItem, addItemCat, bodyItemsOf, bodyRay, cancelItemPlacing, cavityHost, defaultFits, deleteItem, deleteItemCat, dropItemModels, duplicateItem,
   ITEM_GROUPS, type ItemGroup, SHELF_FITS, canSwapItem, confirmItemPend, fitSpan, groupOfCat, setFitSpan, setItemPend, solveCeilingPose, standOnItem, isGenModel, isItemBody, isReadyModel, itemCatOf, itemNaturalSize, itemParts, newItem, ownMode, patchPlaced, pickCavityAt, pickDrawerAt, pickPanelFaceAt, pickPlacedAt, pickShelfAt, placeHostedItem, placeOwnItem, rayBox, refitBodyItems, removePlaced,
   renameItemCat, resizeOwnItem, rotateItemPlacing, saveItem, setItemSide, sideAxes, slotOf, solveInSlot, solveItem, solveTopPose, axisEnds, sortedItemCats, startItemPlacing, swapPlaced, underHost, useItems, hostBodies,
 } from './ItemService';
@@ -68,6 +68,13 @@ const CSS = `
 .it-ok button{display:flex;align-items:center;gap:5px;height:30px;padding:0 12px;border:none;border-radius:99px;cursor:pointer;font:700 12px ${UI_FONT};white-space:nowrap;background:#fff;color:#57534e;box-shadow:0 0 0 1px rgba(60,50,40,.16),0 6px 16px -6px rgba(40,30,20,.4)}
 .it-ok button.pri{background:#ea580c;color:#fff;box-shadow:0 6px 16px -6px rgba(194,65,12,.8)}
 .it-ok button.pri:hover{background:#c2410c}
+.it-side{display:flex;flex-direction:column;align-items:center;gap:3px;padding:7px 12px 6px;border:none;border-radius:10px;cursor:pointer;background:#fff;color:#57534e;font:700 12px ${UI_FONT};box-shadow:0 0 0 1px rgba(60,50,40,.16),0 6px 16px -6px rgba(40,30,20,.35)}
+.it-side svg{fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round}
+.it-side.on{color:#c2410c;background:#fff7ef;box-shadow:0 0 0 2px #ea580c,0 6px 16px -6px rgba(194,65,12,.6)}
+.it-side:disabled{opacity:.4;cursor:default}
+.it-ask{pointer-events:auto;display:flex;flex-direction:column;align-items:center;gap:6px;padding:9px 10px 10px;border-radius:13px;background:rgba(251,250,247,.97);box-shadow:0 0 0 1px rgba(60,50,40,.12),0 14px 34px -14px rgba(40,30,20,.5)}
+.it-ask > b{font:650 11.5px ${UI_FONT};color:#3a352f;white-space:nowrap}
+.it-ask > div{display:flex;gap:7px}
 .it-chip.on i{color:#c2410c;opacity:.75}
 .it-chip input{width:120px;height:20px;border:none;outline:none;background:transparent;font:650 11.5px ${UI_FONT};color:#1c1917;padding:0}
 .it-chip.add{background:transparent;box-shadow:inset 0 0 0 1px #d9d1c5;color:#8a8279;padding:0 8px}
@@ -158,6 +165,7 @@ function ModeArt({ mode }: { mode: ItemMode }) {
       {mode === 'drawer' && <><path d="M5 10v18h34V10" /><path d="M3 10h4M37 10h4" /><path className="hot" d="M10 20h24v6H10z" /><path d="M18 20v6M26 20v6" strokeWidth={1} /></>}
       {mode === 'module' && <><path d="M2 31h40" /><path d="M4 31V16h13v15" /><path className="hot" d="M19 31V9h12v22" /><path d="M33 31V16h8" /></>}
       {mode === 'top' && <><path d="M2 31h40" /><path d="M5 31V17h34v14" /><path d="M22 17v14" /><path className="hot" d="M11 17v-7h8v7z" /></>}
+      {mode === 'sink' && <><path d="M2 17h9M33 17h9M2 21h9M33 21h9M5 21v10M39 21v10" /><path className="hot" d="M9 16h26v2H9z" /><path className="hot" d="M12 18v8a2 2 0 0 0 2 2h9a2 2 0 0 0 2-2v-8" /><path className="hot" d="M18 16V8a3.5 3.5 0 0 1 7 0v2" style={{ fill: 'none' }} /></>}
       {mode === 'ceiling' && <><path d="M4 4h36" strokeWidth={2.4} /><path d="M22 5v9" /><path className="hot" d="M13 23c0-6 4-9 9-9s9 3 9 9z" /><path d="M22 25v2M15 26l-1 2M29 26l1 2" strokeWidth={1} /></>}
       {mode === 'wall' && <><path d="M8 3v28" strokeWidth={2.4} /><path d="M2 31h40" /><path className="hot" d="M9.4 9h12v10h-12z" /><path d="M28 31V19M26 21l2-2 2 2M26 29l2 2 2-2" strokeWidth={1} /></>}
     </svg>
@@ -272,7 +280,7 @@ function ItemStage({ def, marks, tick }: { def: SceneItem; marks?: boolean; tick
       const proj = parts ? drawParts(ctx, w, h, parts, view.current.az, view.current.el, false) : null;
       setOk(!!proj);
       if (!proj || !marks) return;
-      const at = (side: AxisDir, u: number, v: number, out = 0): Vec3 => { const ax = sideAxes(side), p: Vec3 = [0, 0, 0]; p[ax.a] = ax.s * (d.size[ax.a] / 2 + out); p[ax.u] = u; p[ax.v] = v; return p; };
+      const at = (side: AxisDir, u: number, v: number, out = 0): Vec3 => { const ax = sideAxes(side), p: Vec3 = [0, 0, 0]; p[ax.a] = d.mode === 'sink' && ax.a === 1 ? d.size[1] / 2 - sinkInfo(d).above : ax.s * (d.size[ax.a] / 2 + out); p[ax.u] = u; p[ax.v] = v; return p; };
       const both = (side: AxisDir, on?: boolean): AxisDir[] => (on ? [side, `${side[0]}${side[1] === '+' ? '-' : '+'}` as AxisDir] : [side]);
       ctx.lineWidth = 1.4 * dpr;
       for (const c2 of d.cuts) for (const sd of both(c2.side, c2.both)) {
@@ -436,6 +444,129 @@ const LIP_ROWS: Array<['x' | 'z' | 'b' | 't', string, string]> = [
   ['z', 'Sticks out', 'How much of its depth stays in front of the cabinet, handle included (mm)'],
   ['b', 'Front · below', 'How much its front hangs below its body (mm)'], ['t', 'Front · above', 'How much its front rises above its body (mm)'],
 ];
+// ═════════════════════════════════════════ EVYE: OYULACAK YER (üstten görünüş) ═════════════════════════════════════════
+/** Ölçü değişince kesim evyenin kenarlarına göre yerinde kalır (kenar payları aynı). */
+function resized(d: SceneItem, size: Vec3): Partial<SceneItem> {
+  if (d.mode !== 'sink') return { size };
+  const dw = size[0] - d.size[0], dh = size[2] - d.size[2];
+  return { size, cuts: d.cuts.map((c, i) => (i || c.side[0] !== 'y' ? c : c.shape === 'circle' ? { ...c, w: Math.max(1, c.w + Math.min(dw, dh)), h: Math.max(1, c.w + Math.min(dw, dh)) } : { ...c, w: Math.max(1, c.w + dw), h: Math.max(1, c.h + dh) })), ...(d.sink ? { sink: { ...d.sink, w: Math.max(1, d.sink.w + dw) } } : {}) };
+}
+/** Evyenin üstten resmi + üstünde oyulacak yer: kenarı / köşesi sürüklenir, içinden tutulunca taşınır (5 mm adım, Shift 1 mm). */
+function CutPad({ draft, idx, onPick, onCut, tick }: { draft: SceneItem; idx: number; onPick: (i: number) => void; onCut: (i: number, p: Partial<ItemCut>) => void; tick: number }) {
+  const cv = useRef<HTMLCanvasElement>(null), W = 360, [sw, , sd] = draft.size, k = Math.min((W - 40) / sw, 210 / sd), H = Math.round(sd * k + 36), X = (x: number) => W / 2 + x * k, Y = (z: number) => H / 2 + z * k;
+  const drag = useRef<{ i: number; ex: number; ez: number; at: [number, number]; c: ItemCut } | null>(null);
+  useEffect(() => {
+    const c = cv.current, parts = itemParts(draft, draft.size); if (!c) return;
+    const px = 2; c.width = Math.round(sw * k * px); c.height = Math.round(sd * k * px);
+    const off = document.createElement('canvas'), pad = Math.max(6, Math.min(c.width, c.height) * 0.1) * 1.3; off.width = Math.round(c.width + 2 * pad); off.height = Math.round(c.height + 2 * pad);
+    const ctx = c.getContext('2d'), o = off.getContext('2d'); if (!ctx || !o) return;
+    ctx.clearRect(0, 0, c.width, c.height);
+    const proj = parts && drawParts(o, off.width, off.height, parts, 0, 89.9, true); if (!proj) return;
+    const a = proj([-sw / 2, 0, -sd / 2]), b = proj([sw / 2, 0, sd / 2]);
+    ctx.drawImage(off, a[0], a[1], b[0] - a[0], b[1] - a[1], 0, 0, c.width, c.height);
+  }, [draft.modelId, draft.size.join(','), draft.turn.join(','), tick]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const at = (e: React.PointerEvent): [number, number] => { const r = (e.currentTarget as SVGElement).ownerSVGElement?.getBoundingClientRect() ?? (e.currentTarget as SVGElement).getBoundingClientRect(), s = W / r.width; return [((e.clientX - r.left) * s - W / 2) / k, ((e.clientY - r.top) * s - H / 2) / k]; };
+  const start = (i: number, ex: number, ez: number) => (e: React.PointerEvent) => { if (e.button !== 0) return; e.stopPropagation(); e.preventDefault(); onPick(i); drag.current = { i, ex, ez, at: at(e), c: draft.cuts[i] }; (e.currentTarget as SVGElement).setPointerCapture(e.pointerId); };
+  const move = (e: React.PointerEvent) => {
+    const g = drag.current; if (!g) return;
+    const p = at(e), q = (v: number) => (e.shiftKey ? Math.round(v) : Math.round(v / 5) * 5), dx = p[0] - g.at[0], dz = p[1] - g.at[1], c = g.c, hw = sw / 2, hd = sd / 2;
+    if (c.shape === 'circle') { const r = c.w / 2; if (g.ex || g.ez) { const w = q(Math.max(10, Math.min(sw, sd, 2 * Math.max(Math.abs(p[0] - c.u), Math.abs(p[1] - c.v))))); onCut(g.i, { w, h: w }); } else onCut(g.i, { u: q(Math.max(-hw + r, Math.min(hw - r, c.u + dx))), v: q(Math.max(-hd + r, Math.min(hd - r, c.v + dz))) }); return; }
+    const axis = (e0: number, ctr: number, len: number, lim: number, dd: number): [number, number] => {
+      let a = ctr - len / 2, b = ctr + len / 2;
+      if (!e0) { const m = Math.max(-lim - a, Math.min(lim - b, q(dd))); return [ctr + m, len]; }
+      if (e0 < 0) a = Math.max(-lim, Math.min(b - 10, -lim + q(a + dd + lim))); else b = Math.min(lim, Math.max(a + 10, lim - q(lim - b - dd)));
+      return [(a + b) / 2, b - a];
+    };
+    const [u, w] = g.ex || !g.ez ? axis(g.ex, c.u, c.w, hw, dx) : [c.u, c.w], [v, h] = g.ez || !g.ex ? axis(g.ez, c.v, c.h, hd, dz) : [c.v, c.h];
+    onCut(g.i, { u, v, w, h });
+  };
+  const end = () => { drag.current = null; }, on = { onPointerMove: move, onPointerUp: end, onPointerCancel: end };
+  return (
+    <div data-sink-pad="" style={{ position: 'relative', borderRadius: 9, overflow: 'hidden', background: '#f1ece4', boxShadow: 'inset 0 0 0 1px #e2dacd' }}>
+      <canvas ref={cv} style={{ position: 'absolute', left: `${((W - sw * k) / 2 / W) * 100}%`, top: `${((H - sd * k) / 2 / H) * 100}%`, width: `${(sw * k / W) * 100}%`, height: `${(sd * k / H) * 100}%` }} />
+      <svg viewBox={`0 0 ${W} ${H}`} style={{ position: 'relative', display: 'block', width: '100%', touchAction: 'none' }} data-touch-pad>
+        <rect x={X(-sw / 2)} y={Y(-sd / 2)} width={sw * k} height={sd * k} fill="none" stroke="#a8a29e" strokeWidth="1" />
+        <text x={W / 2} y={H - 5} textAnchor="middle" fontSize="9.5" fontWeight="600" fill="#8a8279" fontFamily={UI_FONT}>front</text>
+        {draft.cuts.map((c, i) => {
+          if (c.side[0] !== 'y') return null;
+          const sel = i === idx, w = c.w, h = c.shape === 'circle' ? c.w : c.h, r = (c.shape === 'circle' ? c.w / 2 : Math.min(c.r ?? 0, w / 2, h / 2)) * k, x0 = X(c.u - w / 2), y0 = Y(c.v - h / 2);
+          const grips: Array<[number, number, string]> = c.shape === 'circle' ? [[1, 0, 'ew-resize']] : [[-1, -1, 'nwse-resize'], [0, -1, 'ns-resize'], [1, -1, 'nesw-resize'], [1, 0, 'ew-resize'], [1, 1, 'nwse-resize'], [0, 1, 'ns-resize'], [-1, 1, 'nesw-resize'], [-1, 0, 'ew-resize']];
+          return (
+            <g key={c.id} data-sink-cut={i + 1}>
+              <rect x={x0} y={y0} width={w * k} height={h * k} rx={r} fill="rgba(234,88,12,.10)" stroke="#ea580c" strokeWidth={sel ? 2 : 1.3} strokeDasharray={sel ? undefined : '4 3'} style={{ cursor: 'move' }} onPointerDown={start(i, 0, 0)} {...on} />
+              {sel && grips.map(([a, b, cur]) => <rect key={`${a}${b}`} x={X(c.u + a * w / 2) - 5} y={Y(c.v + b * h / 2) - 5} width="10" height="10" rx="2.5" fill="#fff" stroke="#c2410c" strokeWidth="1.5" style={{ cursor: cur }} data-sink-grip={`${a},${b}`} onPointerDown={start(i, a, b)} {...on} />)}
+            </g>
+          );
+        })}
+      </svg>
+    </div>
+  );
+}
+function SinkRows({ draft, set, tick }: { draft: SceneItem; set: (p: Partial<SceneItem>) => void; tick: number }) {
+  const [at, setAt] = useState(0), i = Math.min(at, draft.cuts.length - 1), c = draft.cuts[i] ?? null, gen = isGenModel(draft.modelId), s: ItemSink = draft.sink ?? { above: 5, hand: false, u: 0, w: draft.size[0] }, info = sinkInfo(draft);
+  const cut = (k: number, p: Partial<ItemCut>) => set({ cuts: draft.cuts.map((x, n) => (n === k ? { ...x, ...p } : x)) }), sink = (p: Partial<ItemSink>) => set({ sink: { ...s, ...p } }), [W, , D] = draft.size, h = c ? (c.shape === 'circle' ? c.w : c.h) : 0;
+  // Kesim evyenin altından taşarsa boşluk görünür; değen iki kesimden yalnız büyüğü açılır (Worktop.sinkCuts).
+  const ext = (x: ItemCut) => { const H = x.shape === 'circle' ? x.w : x.h; return [x.u - x.w / 2, x.u + x.w / 2, x.v - H / 2, x.v + H / 2]; }, own = c ? ext(c) : null;
+  const warn = !draft.cuts.length ? 'Nothing is cut — the sink cannot be placed without an opening' : own && !s.under && draft.cuts.length === 1 && (own[0] < -W / 2 || own[1] > W / 2 || own[2] < -D / 2 || own[3] > D / 2) ? 'The opening is bigger than the sink — it will not rest on the worktop here'
+    : own && draft.cuts.some((x, n) => { const e = ext(x); return n !== i && e[0] < own[1] && e[1] > own[0] && e[2] < own[3] && e[3] > own[2]; }) ? 'Two openings overlap — only the bigger one is cut' : null;
+  const Toggle = ({ on, label, title, onClick, data }: { on: boolean; label: string; title: string; onClick: () => void; data: string }) => <div className="sp-row it-row" style={{ minHeight: 26 }} title={title}><span style={{ flex: 1, font: `500 12px ${UI_FONT}`, color: '#3a352f' }}>{label}</span><button type="button" className={`dp-switch${on ? ' on' : ''}`} aria-pressed={on} aria-label={label} data-sink-toggle={data} onClick={onClick} /></div>;
+  return (
+    <>
+      <Section title="Cut in the worktop" count={draft.cuts.length > 1 ? draft.cuts.length : undefined}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+          <CutPad draft={draft} idx={i} onPick={setAt} onCut={cut} tick={tick} />
+          {c && <>
+            <div className="it-row">
+              <div className="dp-seg" role="radiogroup" style={{ flex: 1 }}>{(['rect', 'circle'] as const).map(k => <button key={k} type="button" role="radio" aria-checked={c.shape === k} className={c.shape === k ? 'on' : ''} data-sink-shape={k} onClick={() => cut(i, k === 'circle' ? { shape: k, w: Math.min(c.w, c.h), h: Math.min(c.w, c.h) } : { shape: k })}>{k === 'rect' ? 'Rectangle' : 'Circle'}</button>)}</div>
+              {draft.cuts.length > 1 && <button type="button" className="yd-ib" style={{ width: 28, height: 28 }} title="Remove this cut" onClick={() => { set({ cuts: draft.cuts.filter((_, n) => n !== i) }); setAt(0); }}><Trash2 size={13} strokeWidth={2} /></button>}
+            </div>
+            <div className="it-row">
+              <Cell label={c.shape === 'circle' ? 'Ø' : 'W'} title="Width of the cut (mm)"><Num value={c.w} min={1} max={5000} data="cutW" onCommit={w => cut(i, c.shape === 'circle' ? { w, h: w } : { w, u: c.u + (w - c.w) / 2 })} /></Cell>
+              {c.shape === 'rect' && <Cell label="D" title="Depth of the cut, back to front (mm)"><Num value={c.h} min={1} max={5000} data="cutD" onCommit={v => cut(i, { h: v, v: c.v - (v - c.h) / 2 })} /></Cell>}
+              {c.shape === 'rect' && <Cell label="R" title="Radius of its corners (mm)"><Num value={c.r ?? 0} min={0} max={500} data="cutR" onCommit={r => cut(i, { r })} /></Cell>}
+            </div>
+            <div className="it-row">
+              <Cell label="Left" title="From the left edge of the sink to the cut (mm) — this much of the sink rests on the worktop"><Num value={W / 2 + c.u - c.w / 2} min={-500} max={5000} data="cutL" onCommit={v => cut(i, { u: v + c.w / 2 - W / 2 })} /></Cell>
+              <Cell label="Front" title="From the front edge of the sink to the cut (mm)"><Num value={D / 2 - c.v - h / 2} min={-500} max={5000} data="cutF" onCommit={v => cut(i, { v: D / 2 - h / 2 - v })} /></Cell>
+            </div>
+          </>}
+          {warn && <div className="it-err" role="alert" data-sink-warn="" style={{ margin: 0 }}><AlertCircle size={13} strokeWidth={2.2} /><span>{warn}</span></div>}
+          <button type="button" className="yd-btn sec" style={{ height: 26, alignSelf: 'flex-start' }} data-sink-addcut="" title="One more opening — for example a tap hole" onClick={() => { set({ cuts: [...draft.cuts, { id: `ic-${Date.now().toString(36)}-${draft.cuts.length}`, side: 'y-', shape: 'circle', u: 0, v: -D / 2 + 45, w: 35, h: 35, depth: 0 }] }); setAt(draft.cuts.length); }}><Plus size={13} strokeWidth={2.2} />Add a tap hole</button>
+        </div>
+      </Section>
+      <Section title="How it sits">
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+          <Toggle on={s.hand} label="Ask left or right when placing" data="hand" title="It has a drainer (or anything on one side). The model is saved with the drainer on the right; left is its mirror" onClick={() => sink({ hand: !s.hand })} />
+          {!gen && <Toggle on={!!s.under} label="Fitted from under the worktop" data="under" title="Undermount: its top touches the lower face of the worktop" onClick={() => sink({ under: !s.under })} />}
+          {!gen && <div className="it-row">
+            {!s.under && <Cell label="Above" title="How much of its height stays above the worktop: rim, tap (mm)"><Num value={s.above} min={0} max={2000} data="above" onCommit={above => sink({ above })} /></Cell>}
+            <Cell label="Bowl W" title="Width of the bowl (mm) — this part is centred on the cabinet and opens the cabinet's own top"><Num value={info.bowls[0].w} min={1} max={5000} data="bowlW" onCommit={w => sink({ w })} /></Cell>
+            <Cell label="Off centre" title="How far the middle of the bowl is from the middle of the sink (mm) — minus = to the left"><Num value={s.u} min={-3000} max={3000} data="bowlU" onCommit={u => sink({ u })} /></Cell>
+          </div>}
+        </div>
+      </Section>
+    </>
+  );
+}
+/** Dolap gösterildi: damlalık hangi yana? (sahnedeki düğmelerle aynı) */
+function AskCard({ ask, onSide }: { ask: SinkAsk; onSide: (k: 'l' | 'r') => void }) {
+  return (
+    <div className="it-pend" data-sink-ask="">
+      <b>Which side does the drainer go?</b>
+      <div className="it-row"><SideButtons ask={ask} onSide={onSide} card /></div>
+      <button type="button" className="yd-btn sec" style={{ justifyContent: 'center' }} onClick={() => setSinkAsk(null)}><X size={13} strokeWidth={2.4} />Pick again</button>
+    </div>
+  );
+}
+function SideButtons({ ask, onSide, card }: { ask: SinkAsk; onSide: (k: 'l' | 'r') => void; card?: boolean }) {
+  return <>{(['l', 'r'] as const).map(k => (
+    <button key={k} type="button" className={`it-side${ask.show === k && ask[k] ? ' on' : ''}`} disabled={!ask[k]} data-sink-ask-side={`${card ? 'card-' : ''}${k}`} style={card ? { flex: 1 } : undefined} title={ask[k] ? `Drainer on the ${k === 'l' ? 'left' : 'right'}` : ask.why ?? 'It does not fit on this side'}
+      onPointerEnter={() => { if (ask[k] && ask.show !== k) setSinkAsk({ ...ask, show: k }); }} onClick={() => onSide(k)}>
+      <svg viewBox="0 0 40 22" width="40" height="22" aria-hidden><g transform={k === 'l' ? 'translate(40 0) scale(-1 1)' : undefined}><rect x="1" y="1" width="38" height="20" rx="2.5" /><rect x="4" y="5" width="15" height="13" rx="3" /><circle cx="11.5" cy="11.5" r="1.5" /><path d="M23 7h13M23 11.5h13M23 16h13" /></g></svg>
+      <span>{k === 'l' ? 'Left' : 'Right'}</span>
+    </button>
+  ))}</>;
+}
 // ═════════════════════════════════════════ DÜZENLEYİCİ (New / Edit) ═════════════════════════════════════════
 function ItemEditor({ draft, setDraft, tick }: { draft: SceneItem; setDraft: (d: SceneItem) => void; tick: number }) {
   const cats = useItems(s => s.cats), set = (p: Partial<SceneItem>) => setDraft({ ...draft, ...p });
@@ -445,12 +576,12 @@ function ItemEditor({ draft, setDraft, tick }: { draft: SceneItem; setDraft: (d:
   useEffect(() => {
     if (last.current === key) return;
     last.current = key;
-    if (natural) setDraft({ ...draft, size: natural });
+    if (natural) setDraft({ ...draft, ...resized(draft, natural) });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key]);
-  const setMode = (mode: ItemMode) => { if (mode !== draft.mode) setDraft({ ...draft, mode, fit: defaultFits(mode), elev: mode === 'wall' ? (draft.elev || 1200) : draft.elev, rep: mode === 'bar' && !draft.modelId ? 'cylX' : draft.rep }); };
+  const setMode = (mode: ItemMode) => { if (mode !== draft.mode) setDraft({ ...draft, mode, fit: defaultFits(mode), elev: mode === 'wall' ? (draft.elev || 1200) : draft.elev, rep: mode === 'bar' && !draft.modelId ? 'cylX' : draft.rep, ...(mode === 'sink' && !draft.sink ? (() => { const size = !draft.modelId && draft.size[2] < 420 ? [860, 220, 500] as Vec3 : draft.size; return { size, ...sinkStart(size) }; })() : {}) }); };
   const turn = (i: number) => set({ turn: draft.turn.map((v, k) => (k === i ? (v + 1) % 4 : v)) as Vec3 });
-  const setSize = (i: number, v: number) => set({ size: draft.size.map((x, k) => (k === i ? v : x)) as Vec3 });
+  const setSize = (i: number, v: number) => set(resized(draft, draft.size.map((x, k) => (k === i ? v : x)) as Vec3));
   return (
     <div className="it-page dp-scroll" data-item-editor={draft.id}>
       <div style={{ padding: `10px ${PAD}px 0` }}>
@@ -493,7 +624,7 @@ function ItemEditor({ draft, setDraft, tick }: { draft: SceneItem; setDraft: (d:
           <Cell label="W" title="Width, left to right (mm)"><Num value={draft.size[0]} min={1} max={20000} data="W" onCommit={v => setSize(0, v)} /></Cell>
           <Cell label="H" title={draft.mode === 'face' ? 'How far it stands out of the surface (mm)' : 'Height (mm)'}><Num value={draft.size[1]} min={1} max={20000} data="H" onCommit={v => setSize(1, v)} /></Cell>
           <Cell label="D" title="Depth, back to front (mm)"><Num value={draft.size[2]} min={1} max={20000} data="D" onCommit={v => setSize(2, v)} /></Cell>
-          {natural && natural.some((v, i) => Math.abs(v - draft.size[i]) > 0.05) && <button type="button" className="yd-ib" onClick={() => set({ size: natural })} title={`Back to the size of the model: ${sizeTxt(natural)}`}><RefreshCw size={13} strokeWidth={2} /></button>}
+          {natural && natural.some((v, i) => Math.abs(v - draft.size[i]) > 0.05) && <button type="button" className="yd-ib" onClick={() => set(resized(draft, natural))} title={`Back to the size of the model: ${sizeTxt(natural)}`}><RefreshCw size={13} strokeWidth={2} /></button>}
         </div>
         {draft.mode === 'volume' && (
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6, marginTop: 6 }} data-item-lip="">
@@ -502,17 +633,17 @@ function ItemEditor({ draft, setDraft, tick }: { draft: SceneItem; setDraft: (d:
         )}
         {draft.mode === 'wall' && <div className="it-row" style={{ marginTop: 6 }}><Cell label="From the floor" title="Height of its bottom above the floor when it is placed (mm)"><Num value={draft.elev} min={0} max={6000} data="elev" onCommit={elev => set({ elev })} /></Cell></div>}
       </Section>
-      {!own && (
+      {!own && draft.mode !== 'sink' && (
         <Section title="How it sits in its place">
           <FitRows id={draft.id} fits={draft.fit} size={draft.size} mode={draft.mode} onSize={setSize} onFit={(i, p) => set({ fit: draft.fit.map((f, k) => (k === i ? { ...f, ...p } : f)) as ItemFits })} />
         </Section>
       )}
-      <Section title="Holes" count={draft.holes.length || undefined}>
+      {draft.mode !== 'sink' && <Section title="Holes" count={draft.holes.length || undefined}>
         <HoleRows holes={draft.holes} onChange={holes => set({ holes })} />
-      </Section>
-      <Section title="Cut-out shapes" count={draft.cuts.length || undefined}>
+      </Section>}
+      {draft.mode === 'sink' ? <SinkRows draft={draft} set={set} tick={tick} /> : <Section title="Cut-out shapes" count={draft.cuts.length || undefined}>
         <CutRows cuts={draft.cuts} onChange={cuts => set({ cuts })} />
-      </Section>
+      </Section>}
     </div>
   );
 }
@@ -590,6 +721,24 @@ function PendCard({ item, pend }: { item: SceneItem; pend: ItemPend }) {
     </div>
   );
 }
+/** Evyeyi yerine koyar (yön sorulduysa seçilen yana). */
+function finishSink(k: 'l' | 'r', more = false): void {
+  const p = useItems.getState().placing, q = p?.ask?.[k]; if (!p || !q) return;
+  const id = placeSink(p.item, q); if (more && id) { selectWall(null); setSinkAsk(null); return; }
+  cancelItemPlacing(); if (id) useAppStore.getState().selectShape(null);
+}
+/** Seçili evyenin kartı: yön · kenarlara uzaklık · değiştir · kaldır. */
+function PlacedSink({ id, name, swapping, onSwap, err }: { id: string; name: string; swapping: boolean; onSwap: (on: boolean) => void; err: string | null }) {
+  return (
+    <div data-item-placed={id} style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
+      <div className="yd-band"><span className="yd-band-t" style={{ flexShrink: 0 }}>In the worktop</span><small title={name}>{name}</small><span style={{ flex: 1 }} />
+        <button type="button" className="yd-btn sec del" style={{ height: 22, padding: '0 8px', fontSize: 11 }} data-item-remove="" onClick={() => deleteSpaceItem(id)} title="Take it out — the worktop closes again (Ctrl Z brings it back)"><Trash2 size={11} strokeWidth={2.2} />Remove</button></div>
+      <button type="button" className={`dp-chip${swapping ? ' on' : ''}`} aria-pressed={swapping} onClick={() => onSwap(!swapping)} data-item-swap="" title="Put another sink in its place — then click it in the list above"><Repeat size={14} strokeWidth={2} />Replace it</button>
+      {err && <div className="it-err" role="alert" style={{ margin: 0 }}><AlertCircle size={13} strokeWidth={2.2} /><span>{err}</span></div>}
+      <SinkCard id={id} />
+    </div>
+  );
+}
 export const ItemsDock: React.FC = () => {
   const open = useDraft(s => s.accOpen), drawer = useAppStore(s => !!s.drawerEdit), chromeBottom = useChrome().bottom;
   const { loaded, cats, list, openCat, selId, placing, picked, side, elev, err } = useItems();
@@ -611,7 +760,9 @@ export const ItemsDock: React.FC = () => {
   useEffect(() => { if (drawer && open) setAccOpen(false); }, [drawer, open]);
   const target = hostBody && picked ? { body: hostBody, it: bodyItemsOf(hostBody).find(p => p.id === picked.id) ?? null } : selBody ? { body: selBody, it: bodyItemsOf(selBody)[0] ?? null } : null;
   useEffect(() => { if (picked && !target?.it) useItems.setState({ picked: null }); }, [picked, target?.it]);
-  useEffect(() => { if (!target?.it && swap) setSwap(false); }, [target?.it, swap]);
+  const selSink = useSpace(s => { if (s.sel) for (const t of s.tops) { const k = t.sinks?.find(x => x.id === s.sel); if (k) return k; } return null; }), sinkOn = !target?.it && selSink ? selSink : null, [sinkErr, setSinkErr] = useState<string | null>(null);
+  useEffect(() => { setSinkErr(null); }, [selSink]);
+  useEffect(() => { if (!target?.it && !sinkOn && swap) setSwap(false); }, [target?.it, sinkOn, swap]);
   const [find, setFind] = useState(''), group = groupOfCat(cats.find(c => c.id === openCat)), q = find.trim().toLowerCase();
   const all = useMemo(() => sortedItemCats(cats), [cats]), sc = useMemo(() => all.filter(c => groupOfCat(c) === group), [all, group]);
   const counts = useMemo(() => { const m = new Map<string, number>(); for (const it of list) { const c = itemCatOf(it, cats); m.set(c, (m.get(c) ?? 0) + 1); } return m; }, [list, cats]);
@@ -627,6 +778,7 @@ export const ItemsDock: React.FC = () => {
   };
   const pick = (it: SceneItem) => {
     const t = target;
+    if (swap && sinkOn) { if (it.mode === 'sink') { const e = swapSink(sinkOn.id, it); setSinkErr(e); if (!e) setSwap(false); } return; }
     if (swap && t?.it) { if (canSwapItem(t.it, it)) { setSwap(false); void swapPlaced(t.body.id, t.it.id, it); } return; }
     useItems.setState({ selId: it.id });
   };
@@ -657,12 +809,13 @@ export const ItemsDock: React.FC = () => {
             {/* Yerleştirirken: çevir + (duvarda) yerden yükseklik + (yüzeyde) hangi yüz. Yönerge durum çubuğunda. */}
             {pm && (
               <div style={{ padding: `10px ${PAD}px 0`, flexShrink: 0, display: 'flex', flexDirection: 'column', gap: 6 }} data-item-placing={pm.mode}>
-                <div className="it-row">
+                {pm.mode !== 'sink' && <div className="it-row">
                   <button className="dp-chip" style={{ flex: 1 }} onClick={rotateItemPlacing} disabled={placing?.busy} title="Quarter turn (R)"><RotateCw size={14} strokeWidth={2} />Turn 90°<kbd>R</kbd></button>
                   {pm.mode === 'ceiling' && <Cell label="Ceiling height" title="Height of the ceiling above the floor"><Num value={elev} min={500} max={9000} data="placeCeil" onCommit={v => useItems.setState({ elev: v })} /></Cell>}
                   {pm.mode === 'wall' && <Cell label="From the floor" title="Height of its bottom above the floor"><Num value={elev} min={0} max={6000} data="placeElev" onCommit={v => useItems.setState({ elev: v })} /></Cell>}
-                </div>
+                </div>}
                 {placing?.pend && <PendCard item={pm} pend={placing.pend} />}
+                {placing?.ask && <AskCard ask={placing.ask} onSide={k => finishSink(k)} />}
                 {pm.mode === 'face' && !placing?.pend && (
                   <div className="it-sides" role="radiogroup" data-item-sides={side}>
                     {FACE_SIDES.map(s => <button key={s} type="button" role="radio" aria-checked={side === s} className={`dp-chip${side === s ? ' on' : ''}${s === 'pick' ? ' wide' : ''}`} onClick={() => setItemSide(s as FaceSide)} data-item-side={s}>{FACE_SIDE_LABEL[s]}</button>)}
@@ -686,6 +839,7 @@ export const ItemsDock: React.FC = () => {
               })}
               <button type="button" className="it-chip add" onClick={() => { const c = addItemCat(); setRenCat(c.id); }} title="New heading" data-item-addhead=""><Plus size={12} strokeWidth={2.4} /></button>
             </div>
+            {swap && sinkOn && <div className="it-swap" data-item-swapping=""><Repeat size={14} strokeWidth={2.2} /><span>Click the sink that replaces “{sinkOn.def.name}”</span><button onClick={() => setSwap(false)}>Cancel</button></div>}
             {swap && target?.it && <div className="it-swap" data-item-swapping=""><Repeat size={14} strokeWidth={2.2} /><span>Click the accessory that replaces “{target.it.def.name}”</span><button onClick={() => setSwap(false)}>Cancel</button></div>}
             <div className="it-cap" style={pm ? { opacity: 0.5, pointerEvents: 'none' } : undefined}>
               <b>{q ? 'Found' : cur?.name ?? ''}</b><i>{shown.length}</i><span style={{ flex: 1 }} />
@@ -697,7 +851,7 @@ export const ItemsDock: React.FC = () => {
               {shown.length ? (
                 <div className="it-grid" data-item-grid="">
                   {shown.map((it, i) => {
-                    const url = itemThumbUrl(it), dim = swap && !!target?.it && !canSwapItem(target.it, it);
+                    const url = itemThumbUrl(it), dim = swap && (sinkOn ? it.mode !== 'sink' : !!target?.it && !canSwapItem(target.it, it));
                     return (
                       <div key={it.id} role="button" tabIndex={0} className={`it-tile${it.id === selId && !swap ? ' sel' : ''}${dim ? ' dim' : ''}`} style={{ ['--d' as string]: `${Math.min(i, 20) * 16}ms` }} data-item={it.id} aria-pressed={it.id === selId}
                         title={`${it.name} — ${ITEM_MODE_LABEL[it.mode].toLowerCase()} · ${sizeTxt(it.size)} mm${swap ? '' : '\nDouble-click to place it'}`}
@@ -711,8 +865,8 @@ export const ItemsDock: React.FC = () => {
                 </div>
               ) : <div className="it-empty">{q ? 'Nothing found' : 'Nothing here yet — “New” adds an accessory'}</div>}
             </div>
-            <div className="it-foot dp-scroll" data-item-foot={target?.it ? 'placed' : 'catalog'} style={pm ? { opacity: 0.55, pointerEvents: 'none' } : undefined}>
-              {target?.it ? <PlacedCard key={target.it.id} body={target.body} it={target.it} swapping={swap} onSwap={setSwap} /> : <>
+            <div className="it-foot dp-scroll" data-item-foot={target?.it || (sinkOn && !pm) ? 'placed' : 'catalog'} style={pm ? { opacity: 0.55, pointerEvents: 'none' } : undefined}>
+              {target?.it ? <PlacedCard key={target.it.id} body={target.body} it={target.it} swapping={swap} onSwap={setSwap} /> : sinkOn && !pm ? <PlacedSink id={sinkOn.id} name={sinkOn.def.name} swapping={swap} onSwap={setSwap} err={sinkErr} /> : <>
                 <div className="yd-band">
                   <span className="yd-band-t">{sel ? sel.name : 'Preview'}</span>{sel && <small>{ITEM_MODE_LABEL[sel.mode]}</small>}
                   <span style={{ flex: 1 }} />
@@ -751,11 +905,18 @@ function BoxWire({ box, color, opacity = 1 }: { box: CavityBox; color: string; o
   useEffect(() => () => geo.dispose(), [geo]);
   return <lineSegments geometry={geo} raycast={noRaycast} renderOrder={42}><lineBasicMaterial color={color} transparent opacity={opacity} depthTest={false} toneMapped={false} /></lineSegments>;
 }
+/** Tezgahta açılacak yerin hattı. */
+function CutLine({ pts }: { pts: THREE.Vector3[] }) {
+  const key = pts.map(p => `${Math.round(p.x)},${Math.round(p.y)},${Math.round(p.z)}`).join(';'), geo = useMemo(() => new THREE.BufferGeometry().setFromPoints(pts.slice(1).flatMap((p, i) => [pts[i], p])), [key]);   // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => () => geo.dispose(), [geo]);
+  return <lineSegments geometry={geo} raycast={noRaycast} renderOrder={43}><lineBasicMaterial color="#ea580c" depthTest={false} transparent toneMapped={false} /></lineSegments>;
+}
 // ═════════════════════════════════════════ SAHNE: yerleştirme · seçme · hacim eşitleme ═════════════════════════════════════════
 type Tone = 'free' | 'snap' | 'bad';
 const TONE: Record<Tone, { line: string; fill: string }> = { free: { line: '#57534e', fill: '#e9e2d6' }, snap: { line: '#ea580c', fill: '#fdd2b3' }, bad: { line: '#dc2626', fill: '#fecaca' } };
-interface Ghost { def: SceneItem; size: Vec3; m: THREE.Matrix4; tone: Tone; /** yüzey parçası: kenarlara ölçüler */ dims?: FaceDimsProps; /** yuvanın çerçevesi (dolabın dünyadaki matrisi + gövde-yerel kutu) */ frame?: { m: THREE.Matrix4; box: CavityBox } }
+interface Ghost { def: SceneItem; size: Vec3; m: THREE.Matrix4; tone: Tone; /** yüzey parçası: kenarlara ölçüler */ dims?: FaceDimsProps; /** yuvanın çerçevesi (dolabın dünyadaki matrisi + gövde-yerel kutu) */ frame?: { m: THREE.Matrix4; box: CavityBox }; /** evye: tezgahta açılacak hat (dünya) */ cut?: THREE.Vector3[][] }
 type Target =
+  | { kind: 'sink'; ask: SinkAsk }
   | { kind: 'own'; o: Vec3; a: number; wall: string | null; text: string; clash: boolean; /** pencereye göre alınan ölçü (perde) */ size?: Vec3 }
   | { kind: 'host'; shapeId: string; host: ItemHost; fit?: ItemFits; text: string; bad: string | null };
 /** Sahne başka bir işte mi (panel / raf / kapak yerleşimi, panel araçları, çekmece atölyesi, çizim, render kipi …): aksesuar seçimi bekler. */
@@ -811,7 +972,7 @@ function FaceDims({ body, def, slot, fit, spin, onSet }: FaceDimsProps & { onSet
 export function ItemSceneLayer(): JSX.Element | null {
   const gl = useThree(s => s.gl), camera = useThree(s => s.camera), invalidate = useThree(s => s.invalidate);
   const live = useRef({ camera }); live.current = { camera };
-  const item = useItems(s => s.placing?.item ?? null), pend = useItems(s => s.placing?.pend ?? null), [ghost, setGhost] = useState<Ghost | null>(null);
+  const item = useItems(s => s.placing?.item ?? null), ask = useItems(s => s.placing?.ask ?? null), pend = useItems(s => s.placing?.pend ?? null), [ghost, setGhost] = useState<Ghost | null>(null);
   // Yerleşmiş yüzey parçası seçiliyken ölçüleri yine sahneden değişir.
   const picked = useItems(s => s.picked), pickBody = useAppStore(s => (picked ? shapeById(picked.shapeId, s.shapes) ?? null : null)), pickIt = pickBody && picked && !item ? bodyItemsOf(pickBody).find(p => p.id === picked.id) ?? null : null;
   const lastPtr = useRef<{ clientX: number; clientY: number } | null>(null);
@@ -873,18 +1034,18 @@ export function ItemSceneLayer(): JSX.Element | null {
     if (item.mode === 'ceiling' && useItems.getState().elev < 500) useItems.setState({ elev: Math.round(wallSnapFaces().reduce((m, f) => Math.max(m, f.h), 0)) || 2700 });
     let mods: ModBox[] = item.mode === 'top' ? [...sceneModBoxes('stand'), ...worktopBoxes()] : item.mode === 'ceiling' ? sceneModBoxes('stand') : own && item.mode === 'module' && !item.free && item.size[1] > 20 ? sceneModBoxes() : [];   // mobilya ve halı hiçbir dolaba yapışmaz
     let target: Target | null = null, lastEv = lastPtr.current, raf = 0, down: { x: number; y: number } | null = null, eatClick = false, alive = true, cav = 0, cavKey = '';
-    let ghostSize: Vec3 | null = null;
+    let ghostSize: Vec3 | null = null, sinkText = 'Point at the cabinet the sink goes over';
     const status = () => {
       const s = useItems.getState(), p = s.placing; if (!p) return;
       const idle: Record<ItemMode, string> = {
         volume: 'Move over a cabinet — it goes into the space under the pointer', bar: 'Move over a cabinet — it goes between the two sides', drawer: 'Click a drawer — it goes inside the drawer box',
         face: s.side === 'pick' ? 'Click the panel face it sits on' : s.side === 'under' ? 'Move over a cabinet — it goes under it' : `Move over a cabinet — ${FACE_SIDE_LABEL[s.side].toLowerCase()}`,
-        module: 'Click on the floor · near a wall or a cabinet it snaps', top: 'Move over a cabinet — it stands on top, or on an open shelf', wall: item.dress ? 'Move over a window — it takes the size of the window' : `Click on a wall · ${fmt(s.elev)} mm above the floor`, ceiling: 'Move over the floor or a table — it hangs from the ceiling above that point',
+        module: 'Click on the floor · near a wall or a cabinet it snaps', top: 'Move over a cabinet — it stands on top, or on an open shelf', sink: sinkText, wall: item.dress ? 'Move over a window — it takes the size of the window' : `Click on a wall · ${fmt(s.elev)} mm above the floor`, ceiling: 'Move over the floor or a table — it hangs from the ceiling above that point',
       };
       const st: SceneToolStatus = {
         label: `Place · ${item.name}`, type: null, note: sizeTxt(ghostSize ?? item.size),
-        text: p.busy ? 'Placing…' : p.pend ? 'Click a number to change it · then Place' : !target ? idle[item.mode] : target.kind === 'own' ? (target.clash ? 'It overlaps something here' : target.text) : target.bad ?? target.text,
-        keys: p.pend ? [{ k: 'Enter', t: 'place' }, { k: 'R', t: 'turn' }, { k: 'Esc', t: 'pick again' }] : [{ k: 'Click', t: item.mode === 'face' ? 'put it here' : 'place' }, { k: 'Shift', t: 'place more' }, { k: 'R', t: 'turn' }, ...(item.mode === 'volume' || item.mode === 'bar' ? [{ k: 'Tab', t: 'next space' }] : []), { k: 'Esc', t: 'cancel' }],
+        text: p.busy ? 'Placing…' : p.ask ? 'Which side does the drainer go? Click Left or Right' : p.pend ? 'Click a number to change it · then Place' : !target ? idle[item.mode] : target.kind === 'sink' ? sinkText : target.kind === 'own' ? (target.clash ? 'It overlaps something here' : target.text) : target.bad ?? target.text,
+        keys: p.ask ? [{ k: 'L', t: 'left' }, { k: 'R', t: 'right' }, { k: 'Esc', t: 'pick again' }] : item.mode === 'sink' ? [{ k: 'Click', t: item.sink?.hand ? 'here — then left or right' : 'place' }, { k: 'Shift', t: 'place more' }, { k: 'Esc', t: 'cancel' }] : p.pend ? [{ k: 'Enter', t: 'place' }, { k: 'R', t: 'turn' }, { k: 'Esc', t: 'pick again' }] : [{ k: 'Click', t: item.mode === 'face' ? 'put it here' : 'place' }, { k: 'Shift', t: 'place more' }, { k: 'R', t: 'turn' }, ...(item.mode === 'volume' || item.mode === 'bar' ? [{ k: 'Tab', t: 'next space' }] : []), { k: 'Esc', t: 'cancel' }],
       };
       useAppStore.getState().setSceneExStatus(st);
     };
@@ -909,16 +1070,22 @@ export function ItemSceneLayer(): JSX.Element | null {
       const def = { ...item, size: d.size }, slot = { box: d.host.box, f: d.host.f }, sol = solveInSlot(def, slot, d.fit, d.spin), M = getShapeMatrix(body);
       show({ def, size: sol.size, m: M.clone().multiply(sol.m), tone: 'snap', frame: { m: M, box: flatSlot(slot) }, dims: { body, def, slot, fit: d.fit, spin: d.spin } });
     };
+    /** Evye: yerindeki silüeti ve tezgahta açılacak hat. */
+    const showSink = (a: SinkAsk) => { const q = a[a.show] ?? a.r ?? a.l, g = q && sinkGhost(item, q); show(g ? { def: item, size: item.size, m: g.m, tone: 'snap', cut: g.cut } : null); };
     const solve = (again = false) => {
       const s = useItems.getState(), p = s.placing; if (!p || p.busy || !alive) return;
       if (p.pend && !again) { showPend(p.pend); status(); return; }
+      if (p.ask && !again) { showSink(p.ask); status(); return; }
       if (!lastEv) return;
       const r = el.getBoundingClientRect();
       ndc.set(((lastEv.clientX - r.left) / r.width) * 2 - 1, -((lastEv.clientY - r.top) / r.height) * 2 + 1);
       rc.setFromCamera(ndc, live.current.camera);
       const ro = rc.ray.origin.toArray() as Vec3, rd = rc.ray.direction.toArray() as Vec3, st = useAppStore.getState();
       const none = () => { target = null; show(null); };
-      if (item.mode === 'module' || item.mode === 'wall') {
+      if (item.mode === 'sink') {
+        const q = aimSink(ro, rd, item); sinkText = q.text;
+        if (!q.ask) none(); else { target = { kind: 'sink', ask: q.ask }; showSink(q.ask); }
+      } else if (item.mode === 'module' || item.mode === 'wall') {
         const wall = item.mode === 'wall';
         // PERDE: imlecin altındaki pencere (kapı) → ölçüsü ondan; yere inen perde yanlardan ve üstten taşar.
         let win: { o: OpeningFace; t: number } | null = null;
@@ -996,12 +1163,14 @@ export function ItemSceneLayer(): JSX.Element | null {
       if (e.target !== el) return;
       lastEv = lastPtr.current = { clientX: e.clientX, clientY: e.clientY };
       if (raf) return;
-      if (useItems.getState().placing?.pend) return;
+      if (useItems.getState().placing?.pend || useItems.getState().placing?.ask) return;
       raf = requestAnimationFrame(() => { raf = 0; solve(); });
     };
     const commit = async (more: boolean) => {
       const s = useItems.getState(), p = s.placing, at = target;
       if (!p || p.busy || !at || (at.kind === 'host' && at.bad)) return;
+      // Evye: damlalığı varsa önce yönü sorulur (Goker: "yön sorsun, sağ mı sol mu"); yoksa hemen yerine oturur.
+      if (at.kind === 'sink') { useItems.setState({ placing: { ...p, ask: at.ask } }); if (!item.sink?.hand) finishSink('r', more); else useAppStore.getState().selectShape(null); return; }
       // Yüzey parçası (LED · spot · ocak) hemen kurulmaz: ölçüleri ayarlanıp onaylanır. Onay beklerken aynı yüze yeniden tık = oraya taşı.
       if (item.mode === 'face' && at.kind === 'host' && at.host.kind === 'slot') {
         const was = p.pend, same = !!was && was.shapeId === at.shapeId && JSON.stringify(was.host.box) === JSON.stringify(at.host.box), fit = (at.fit ?? item.fit).map(f => ({ ...f })) as ItemFits;
@@ -1039,6 +1208,12 @@ export function ItemSceneLayer(): JSX.Element | null {
       const t = e.target as HTMLElement | null;
       if (t && (t.tagName === 'INPUT' || t.tagName === 'SELECT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
       const wait = useItems.getState().placing?.pend;
+      const side = useItems.getState().placing?.ask;
+      if (side) {
+        const k = e.key === 'l' || e.key === 'L' || e.key === 'ArrowLeft' ? 'l' : e.key === 'r' || e.key === 'R' || e.key === 'ArrowRight' ? 'r' : e.key === 'Enter' ? side.show : null;
+        if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); setSinkAsk(null); } else if (k && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); e.stopImmediatePropagation(); finishSink(k, e.shiftKey); }
+        return;
+      }
       if (e.key === 'Enter' && wait) { e.preventDefault(); e.stopImmediatePropagation(); confirmItemPend(e.shiftKey); }
       else if (wait && (e.key === 'r' || e.key === 'R') && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); e.stopImmediatePropagation(); setItemPend({ ...wait, spin: (wait.spin + 1) % 4 }); }
       else if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); if (wait) setItemPend(null); else cancelItemPlacing(); }
@@ -1048,7 +1223,7 @@ export function ItemSceneLayer(): JSX.Element | null {
     const L: Array<[string, EventListener]> = [['pointermove', move as EventListener], ['pointerdown', pdown as EventListener], ['pointerup', pup as EventListener],
       ['click', click as EventListener], ['dblclick', dbl as EventListener], ['keydown', key as EventListener]];
     for (const [n, f] of L) window.addEventListener(n, f, true);
-    const unsub = useItems.subscribe((s, o) => { if (s.alpha !== o.alpha || s.spin !== o.spin || s.side !== o.side || s.elev !== o.elev || s.placing?.pend !== o.placing?.pend) { solve(); status(); } });
+    const unsub = useItems.subscribe((s, o) => { if (s.alpha !== o.alpha || s.spin !== o.spin || s.side !== o.side || s.elev !== o.elev || s.placing?.pend !== o.placing?.pend || s.placing?.ask !== o.placing?.ask) { solve(); status(); } });
     el.style.cursor = 'crosshair';
     status(); solve();
     return () => {
@@ -1071,12 +1246,17 @@ export function ItemSceneLayer(): JSX.Element | null {
   }
   if (!ghost) return null;
   const okAt = pend ? new THREE.Vector3().setFromMatrixPosition(ghost.m) : null;
+  const askAt = ask ? new THREE.Vector3().setFromMatrixPosition(ghost.m) : null;
   const half = ghost.size.map(v => v / 2) as Vec3, tone = TONE[ghost.tone];
   return (
     <group name="item-ghost">
       {ghost.dims && <FaceDims {...ghost.dims} onSet={pend ? (i, k, v) => { const d = ghost.dims!, r = setFitSpan(d.def, d.slot, d.fit, d.spin, i, k, v); setItemPend({ ...pend, ...r }); } : undefined} />}
       {okAt && <Html position={okAt} center zIndexRange={[60, 50]} style={{ pointerEvents: 'none', transform: 'translate3d(-50%,calc(-50% + 46px),0)' }}>
         <div className="it-ok" onPointerDown={e => e.stopPropagation()}><button type="button" className="pri" onClick={() => confirmItemPend()} data-item-ok=""><Check size={14} strokeWidth={2.8} />Place</button><button type="button" onClick={() => setItemPend(null)} aria-label="Pick again"><X size={14} strokeWidth={2.4} /></button></div>
+      </Html>}
+      {ghost.cut?.map((P, i) => <CutLine key={i} pts={P} />)}
+      {askAt && ask && <Html position={askAt} center zIndexRange={[60, 50]} style={{ pointerEvents: 'none', transform: 'translate3d(-50%,calc(-50% + 96px),0)' }}>
+        <div className="it-ask" onPointerDown={e => e.stopPropagation()}><b>Which side does the drainer go?</b><div><SideButtons ask={ask} onSide={k => finishSink(k)} /></div></div>
       </Html>}
       {ghost.frame && <group matrix={ghost.frame.m} matrixAutoUpdate={false}><BoxWire box={ghost.frame.box} color={tone.line} opacity={0.55} /></group>}
       <group matrix={ghost.m} matrixAutoUpdate={false}>
