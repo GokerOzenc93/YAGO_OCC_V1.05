@@ -10,7 +10,7 @@ import { placeSketchShapes, sketchFrameOf, type SketchFrame, type Vec3 } from '.
 import { type Entity, type P2, type Shape2, bindsOf, moveShape, prefsOf, profileLoops, tessellate } from './Draft';
 import { type PrismCut, cutMeshByPrisms } from './CutWorker';
 
-export type SpaceHostKind = 'wall' | 'col' | 'beam';
+export type SpaceHostKind = 'wall' | 'col' | 'beam' | 'top';
 /** Üzerine çizilebilen mekân nesnesi. Yerel eksenler: X nesne boyunca, Y yukarı, Z yana; `m` yerel → dünya. */
 export interface SpaceHost {
   id: string; kind: SpaceHostKind; m: THREE.Matrix4;
@@ -33,7 +33,7 @@ let rev = 0;
 const listeners = new Set<() => void>();
 export function spaceChanged(): void { rev++; listeners.forEach(f => f()); }
 export function useSpaceRev(): number { return useSyncExternalStore(f => { listeners.add(f); return () => { listeners.delete(f); }; }, () => rev); }
-export function hostName(k: SpaceHostKind): string { return k === 'wall' ? 'Wall' : k === 'col' ? 'Column' : 'Beam'; }
+export function hostName(k: SpaceHostKind): string { return k === 'wall' ? 'Wall' : k === 'col' ? 'Column' : k === 'top' ? 'Worktop' : 'Beam'; }
 
 // ── DUVAR BLOĞU PLANI ──
 /** Birbirine bağlı duvarların tümü, üstten tek seçim: üst yüzleri ve dış hattı (dünya koordinatında). */
@@ -50,6 +50,17 @@ export interface WallPlan {
 let planSource: WallPlan | null = null;
 export function setWallPlan(p: WallPlan): void { planSource = p; }
 export function wallPlan(): WallPlan { return planSource!; }
+// ── TEZGAHIN HATTI ──
+/** Tezgahın dış hattı ve delikleri çizim olarak açılır (Worktop.topParts), her değişiklikte tezgah sahnede yeniden kurulur; Update tek geri alma adımıdır. */
+export interface TopPlan {
+  /** üst yüzü (seçim adayı) */ face: (id: string) => { y: number; center: THREE.Vector3; size: number; geo: THREE.BufferGeometry; wire: THREE.BufferGeometry } | null;
+  open: (id: string) => Shape2[];
+  /** parça sayısı (0: kapalı hat yok, tezgah son hâlinde kalır) */ live: (shapes: Shape2[]) => number; has: () => boolean;
+  info: () => { t: number; top: number; area: number }; patch: (p: { t?: number; top?: number }) => void; changed: () => boolean; close: (save: boolean) => void;
+}
+let topSource: TopPlan | null = null;
+export function setTopPlan(p: TopPlan): void { topSource = p; }
+export function topPlan(): TopPlan { return topSource!; }
 
 /** Yüzde çözülmüş adım: düzlem (x, y, dışa normal) → nesne yereli, kapalı döngüler, kesim derinliği. */
 export interface SolvedStep { f: SketchFeature; fr: SketchFrame; cut: PrismCut }

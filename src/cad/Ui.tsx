@@ -746,7 +746,7 @@ export type IconName =
   | 'param-add' | 'params' | 'paste' | 'pin' | 'plinth' | 'polar' | 'redo' | 'report' | 'rotate' | 'ruler' | 'save' | 'save-as' | 'scale' | 'search'
   | 'select' | 'select-body' | 'select-panel' | 'settings' | 'shelf' | 'shelf-adj' | 'snap' | 'snap-center' | 'snap-endpoint' | 'snap-intersection'
   | 'snap-midpoint' | 'snap-nearest' | 'snap-perpendicular' | 'snap-quadrant' | 'snap-tangent' | 'undo' | 'unpin'
-  | 'space' | 'space-wall' | 'space-column' | 'space-beam' | 'space-door' | 'space-window' | 'space-ledge' | 'space-niche' | 'space-split'
+  | 'space' | 'space-wall' | 'space-column' | 'space-beam' | 'space-door' | 'space-window' | 'space-ledge' | 'space-niche' | 'space-split' | 'space-top'
   | 'view-solid' | 'view-wireframe' | 'view-xray' | 'view-render' | 'window';
 // Tek modül olarak gelir (vite.config.ts › yago-icons): her ikon ayrı dosya isteği olsaydı geliştirme sunucusunda açılışa 160'tan çok istek eklerdi.
 const ICON_FILES: Record<string, string> = iconFiles;

@@ -29,7 +29,7 @@ import { DockBar, P, PANEL_CSS, Section } from './DraftView';
 import { MONO_FONT, UI_FONT } from './Ui';
 import { type AxisDir, type Vec3, getShapeMatrix } from './Geometry';
 import { ACCESSORY_ACCEPT, UNIT_FACTOR, decorThumbUrl, importAccessoryFile, onAccessoryGeometry, updateAccessoryModel } from './AccessoryService';
-import { DimLabel, type OpeningFace, openingFaces, wallSnapFaces } from './Space';
+import { DimLabel, type OpeningFace, openingFaces, wallSnapFaces, worktopBoxes } from './Space';
 import { type ModBox, rotXZ, sceneModBoxes, solvePose } from './CatalogService';
 import {
   FACE_SIDES, FACE_SIDE_LABEL, ITEM_MODES, ITEM_MODE_LABEL, ITEM_MODE_SUB, SIDE_LABEL, type FaceSide, type ItemCut, type ItemFit, type ItemFits, type ItemHole, type ItemHost, type ItemMode, type ItemPend,
@@ -871,7 +871,7 @@ export function ItemSceneLayer(): JSX.Element | null {
     const el = gl.domElement, rc = new THREE.Raycaster(), ndc = new THREE.Vector2(), own = ownMode(item.mode);
     const faces = item.mode === 'top' || item.mode === 'ceiling' ? [] : own ? wallSnapFaces() : [], openings: OpeningFace[] = item.dress ? openingFaces() : [];
     if (item.mode === 'ceiling' && useItems.getState().elev < 500) useItems.setState({ elev: Math.round(wallSnapFaces().reduce((m, f) => Math.max(m, f.h), 0)) || 2700 });
-    let mods: ModBox[] = item.mode === 'top' || item.mode === 'ceiling' ? sceneModBoxes('stand') : own && item.mode === 'module' && !item.free && item.size[1] > 20 ? sceneModBoxes() : [];   // mobilya ve halı hiçbir dolaba yapışmaz
+    let mods: ModBox[] = item.mode === 'top' ? [...sceneModBoxes('stand'), ...worktopBoxes()] : item.mode === 'ceiling' ? sceneModBoxes('stand') : own && item.mode === 'module' && !item.free && item.size[1] > 20 ? sceneModBoxes() : [];   // mobilya ve halı hiçbir dolaba yapışmaz
     let target: Target | null = null, lastEv = lastPtr.current, raf = 0, down: { x: number; y: number } | null = null, eatClick = false, alive = true, cav = 0, cavKey = '';
     let ghostSize: Vec3 | null = null;
     const status = () => {

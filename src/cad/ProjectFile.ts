@@ -43,7 +43,7 @@ export interface ProjectDoc {
   /** gövdeye bağlı olmayan katman / malzeme atamaları (duvar, zemin, katman geneli …) */ layers: Record<string, string>; mats: Record<string, string>;
   space: Record<string, unknown>; draft: Record<string, unknown>; dims: Record<string, unknown>;
 }
-const SPACE_KEYS = ['nodes', 'walls', 'cols', 'beams', 'opens', 'floor', 'show', 'layers', 'cfg', 'ccfg', 'bcfg', 'ocfg'] as const;
+const SPACE_KEYS = ['nodes', 'walls', 'cols', 'beams', 'opens', 'tops', 'floor', 'show', 'layers', 'cfg', 'ccfg', 'bcfg', 'ocfg', 'tcfg'] as const;
 const clone = cloneJson;
 const isBody = (s: Shape): boolean => s.type !== 'panel' && !s.parameters?.drawerUnitId;
 
@@ -108,7 +108,7 @@ function wipeScene(): void {
   finally { sceneSwap.muted = false; }
   useDraft.setState({ planes: [GROUND_PLANE], activePlane: GROUND_PLANE.id, entities: [], selection: [], undoStack: [], redoStack: [] });
   useDim.setState({ dims: [], selection: [], undo: [], result: null, preview: null });
-  useSpace.setState({ nodes: {}, walls: [], cols: [], beams: [], opens: [], chain: null, sel: null, hover: null, undo: [], redo: [], layers: { wall: null, floor: null, struct: null } });
+  useSpace.setState({ nodes: {}, walls: [], cols: [], beams: [], opens: [], tops: [], chain: null, sel: null, hover: null, undo: [], redo: [], layers: { wall: null, floor: null, struct: null } });
   useMats.setState({ assign: {}, preview: null });
   // Önceki çizimin katıları ve ağları da bırakılır.
   for (const c of sceneCaches) c.clear();
@@ -456,7 +456,7 @@ function watch(): void {
     || s.backGroups !== p.backGroups || s.plinthSets !== p.plinthSets || s.drawerUnits !== p.drawerUnits || s.objectLayers !== p.objectLayers) poke(); });
   useDraft.subscribe((s, p) => { if (s.entities !== p.entities || s.planes !== p.planes) poke(); });
   useDim.subscribe((s, p) => { if (s.dims !== p.dims) poke(); });
-  useSpace.subscribe((s, p) => { if (s.nodes !== p.nodes || s.walls !== p.walls || s.cols !== p.cols || s.beams !== p.beams || s.opens !== p.opens) poke(); });
+  useSpace.subscribe((s, p) => { if (s.nodes !== p.nodes || s.walls !== p.walls || s.cols !== p.cols || s.beams !== p.beams || s.opens !== p.opens || s.tops !== p.tops) poke(); });
   useMats.subscribe((s, p) => { if (s.assign !== p.assign) poke(); });
   // Kaydedilmemiş değişiklikle sekme kapatılırsa tarayıcı sorar.
   window.addEventListener('beforeunload', e => { if (dget().job && dget().dirty) { e.preventDefault(); e.returnValue = ''; } });

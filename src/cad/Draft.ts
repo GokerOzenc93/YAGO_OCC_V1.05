@@ -1354,7 +1354,7 @@ export interface DraftState {
   /** Yüz çiziminde izolasyon: yalnız hedef (panel ya da gövde) çizilir, diğer paneller gizlenir. */
   isolate: DraftIsolate | null;
   /** Çizim adımı düzenleme oturumu: adımın nesneleri geçici olarak bu düzlemde durur. */
-  session: { targetId: string; featureId: string; name: string; planeId: string; /** hedef duvar / kolon / kiriş */ space?: boolean; /** duvar bloğunun planı düzenleniyor (SketchHost.WallPlan) */ walls?: boolean } | null;
+  session: { targetId: string; featureId: string; name: string; planeId: string; /** hedef duvar / kolon / kiriş */ space?: boolean; /** duvar bloğunun planı düzenleniyor (SketchHost.WallPlan) */ walls?: boolean; /** tezgahın hattı düzenleniyor (SketchHost.TopPlan) */ top?: boolean } | null;
   /** Yeni çizilen nesneler REFERANS çizgi olur (Sketch panelindeki Line | Reference). */
   refLine: boolean;
   /** Çizim sürerken sahnenin gerisi: olduğu gibi · flu (Focus) · gizli (Isolate) — modül düzenlemesindeki düğmelerin aynısı (Scene.FocusControl). */
