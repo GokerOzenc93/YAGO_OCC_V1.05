@@ -8,6 +8,7 @@ import {
   round1, localBboxOf, axisDirToVec, largestFaceNormal, isFlatNormal, clipPolyToConvex, polyArea, getFacesAndGroups, swingPoints, SWING_APEX,
 } from './Geometry';
 import { UI_FONT } from './Ui';
+import { bentPanelDims } from './ConnectorService';
 import {
   type DoorType, type BackPlacement, type Shape, type CavityBox, type PanelGroup, type DoorAlign, type DoorGroup, type BackGroup, type BackEdgeRel,
 } from './store';
@@ -466,7 +467,7 @@ function curvedPanelDims(geo: THREE.BufferGeometry): { arc: number; length: numb
 }
 export const panelDims = (p: Shape | undefined | null) => {
   if ((p?.parameters?.curved || p?.parameters?.bent) && p.geometry) {
-    const c = curvedPanelDims(p.geometry as THREE.BufferGeometry);
+    const c = bentPanelDims(p) ?? curvedPanelDims(p.geometry as THREE.BufferGeometry);
     if (c) return { primary: round1(c.arc), secondary: round1(c.length), thickness: round1(parseFloat(p.parameters?.panelThickness) || 18) };
   }
   const geo = panelFrameOf(p)?.geo; if (!geo) return null;
@@ -721,7 +722,7 @@ export function PanelPreview2D({ shape, arrowRotated, anchors, marks, paintKey, 
 
     const groundDims = computeGroundDimWorld(frameGeo, wIdx, hIdx, minIdx, upW);
     // Bombeli panel: önizleme bükülmüş çizilir ama ölçüler açınımdır (liste satırıyla aynı).
-    const dev = shape.parameters?.curved || shape.parameters?.bent ? curvedPanelDims(frameGeo) : null;
+    const dev = shape.parameters?.curved || shape.parameters?.bent ? bentPanelDims(shape) ?? curvedPanelDims(frameGeo) : null;
     if (dev && groundDims.length === 2) {
       const wAlongAxis = Math.abs(dev.axis.getComponent(wIdx)) >= Math.abs(dev.axis.getComponent(hIdx));
       groundDims[0].length = round1(wAlongAxis ? dev.length : dev.arc);

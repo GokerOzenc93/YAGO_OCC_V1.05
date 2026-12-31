@@ -2501,7 +2501,7 @@ const BendEdit: React.FC<{ tip: TipFn }> = ({ tip }) => {
   return (
     <Section title="Bend line">
       <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }} data-bend-edit="">
-        <div style={{ fontSize: 11, lineHeight: 1.4, color: P.faint }}>You are looking at the panel from its edge. Draw one line from end to end — lines and arcs — the panel follows it. The grey box is the flat panel.</div>
+        <div style={{ fontSize: 11, lineHeight: 1.4, color: P.faint }}>You are looking at the panel from its edge. Draw one line from end to end — lines and arcs — the panel follows it. The grey box is the flat panel; you do not need to erase the line that is already there.</div>
         <div style={{ display: 'flex', gap: 5 }}>
           <button className="dp-primary" disabled={busy || !!why} data-bend-save="" onClick={() => { void finish(true); }} {...tip('Bend the panel along this line')}><DIcon name="check" size={17} />Bend panel</button>
           <button className="dp-ghost" disabled={busy} onClick={() => { void finish(false); }} {...tip('Leave the panel as it was')}>Cancel</button>

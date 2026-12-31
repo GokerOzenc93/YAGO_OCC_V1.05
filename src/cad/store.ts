@@ -153,8 +153,10 @@ export interface PanelSplit { root: string; seed: Vec3; spans: SplitSpan[] }
  *  YAY (nokta seç + çek): `at` = büküm noktasının panelin o yöndeki ucundan yeri (mm; 'mid' = tam orta, panel uzasa da ortada kalır),
  *  `pull` = noktanın çekildiği ölçü (mm; + panelin dış yüzü yönünde = vf.normal). Panel iki ucundan ve o noktadan geçen yaydır.
  *  ÇİZİM (Sketch ile): `shapes` = kesit çizgisi (x = panelin alt ucundan `dir` boyunca mm, y = dış yüzden vf.normal yönünde mm); `len` =
- *  çizildiği andaki panel boyu — boy değişince çizim orantıyla büyür. */
-export interface PanelBend { dir: Vec3; at?: { from: 'min' | 'max' | 'mid'; at: number }; pull?: number; shapes?: Shape2[]; len?: number }
+ *  çizildiği andaki panel boyu — boy değişince çizim orantıyla büyür.
+ *  BÖLÜNMÜŞ bükülmüş panel: parçalar AYNI kesit çizgisini paylaşır — `of` varsa çizgi parçanın değil BÖLÜNMEMİŞ panelin boyuncadır
+ *  (`of.lo` / `of.hi` = bölünürken panelin o yöndeki ucunun bölge ucundan taşması, mm); parçanın kendi ucu sonradan kısalsa da yay değişmez. */
+export interface PanelBend { dir: Vec3; at?: { from: 'min' | 'max' | 'mid'; at: number }; pull?: number; shapes?: Shape2[]; len?: number; of?: { lo: number; hi: number } }
 /** Bölge bandı: `n` = bandın bağlı olduğu uç (gövde-yerel birim yön). Uç, `from` 'contour' ise yüz konturunun, 'region' ise çözülen bölgenin
  *  `n` ucudur; bant oradan `skip` mm içeride başlar, `size` mm sürer (yoksa bölgenin öbür ucuna kadar). Bant yalnız kırpar, uzatmaz. */
 export interface QuickBand { n: Vec3; from: 'contour' | 'region'; skip: number; size?: number }

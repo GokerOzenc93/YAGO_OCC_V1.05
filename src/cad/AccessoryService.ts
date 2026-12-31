@@ -1087,12 +1087,15 @@ export function holeCutterBox(c: HoleCutter): CavityBox {
   return { min: [Math.min(c.start[0], end[0]) - r, Math.min(c.start[1], end[1]) - r, Math.min(c.start[2], end[2]) - r], max: [Math.max(c.start[0], end[0]) + r, Math.max(c.start[1], end[1]) + r, Math.max(c.start[2], end[2]) + r] };
 }
 /** Panel delik kaydı (üretim): giriş noktası, derinlik, giriş yüzü, geçiyor mu. Eğik delikte giriş ≈ silindir başı. */
-export function panelHoleRecord(c: HoleCutter, pb: { min: Vec3; max: Vec3 }): PanelHole {
+export function panelHoleRecord(c: HoleCutter, pb: { min: Vec3; max: Vec3 } | null, /** panelin bir ucu bükülmüş komşuyu izliyor: kutunun içinde başlayan delik o eğri uçtadır */ fitted = false): PanelHole {
   const axis = holeAxisOf(c.dir);
   const end: Vec3 = [c.start[0] + c.dir[0] * c.length, c.start[1] + c.dir[1] * c.length, c.start[2] + c.dir[2] * c.length];
+  // Bükülmüş panel (kutu yok): yüzey kutunun yüzünde değildir — giriş deliğin yüzeydeki yeri (silindir başı + ağız payı), derinlik kesicinin kendi derinliği.
+  if (!pb) return { id: c.id, entry: [0, 1, 2].map(i => round1(c.start[i] + c.dir[i] * c.mouth)) as Vec3, dir: c.dir, diameter: round1(c.radius * 2), depth: round1(c.length - c.mouth), through: false, face: axis ? (`${axis[0]}${axis[1] === '+' ? '-' : '+'}` as AxisDir) : null, source: c.source };
   if (!axis) return { id: c.id, entry: c.start, dir: c.dir, diameter: round1(c.radius * 2), depth: round1(c.length - c.mouth), through: false, face: null, source: c.source };
   const a = axis[0] === 'x' ? 0 : axis[0] === 'y' ? 1 : 2, s = axis[1] === '+' ? 1 : -1;
   const faceAt = s > 0 ? pb.min[a] : pb.max[a], farAt = s > 0 ? pb.max[a] : pb.min[a];
+  if (fitted && (c.start[a] - faceAt) * s > 0.05) return panelHoleRecord(c, null);
   // Giriş: kutu yüzü ya da (silindir panelin içinde başlıyorsa) silindir başı; derinlik uzak yüze kadar kırpılır.
   const entryAt = s > 0 ? Math.max(c.start[a], faceAt) : Math.min(c.start[a], faceAt);
   const endAt = s > 0 ? Math.min(end[a], farAt) : Math.max(end[a], farAt);

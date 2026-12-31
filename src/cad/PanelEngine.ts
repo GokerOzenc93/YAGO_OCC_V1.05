@@ -575,12 +575,13 @@ async function fillSketchPockets(rp: Shape3D, panel: Shape, parent: Shape, earli
 const _overlapMemo = new SolidMemo<Shape3D | 'none'>(192);
 /** Ağla elemede "yok" eşiği (mm³): OCC yolundaki 1 mm³ eşiğinin altında, ağın yuvarlama payının üstünde. */
 const MESH_NONE = 0.2;
-export async function cutByEarlierOverlaps(rp: any, panel: Shape, earlier: Shape[]): Promise<any> {
+export async function cutByEarlierOverlaps(rp: any, panel: Shape, earlier: Shape[], /** bükülmüş komşuya oturtulmadan ÖNCEKİ (düz haldeki) ağ buraya yazılır */ meta?: { flat?: THREE.BufferGeometry }): Promise<any> {
   if (!earlier.length) return rp;
   const mine = _overlapBox(rp);
   if (!mine) return rp;
   let measureVolume: ((s: any) => number) | null = null;
   let out = rp;
+  const bentFits: { bc: BendCut; id: string }[] = [];
   for (const e of earlier) {
     const es0 = (e as any).replicadShape;
     if (!es0) continue;
@@ -594,7 +595,7 @@ export async function cutByEarlierOverlaps(rp: any, panel: Shape, earlier: Shape
     try {
       if (!measureVolume) measureVolume = (await import('replicad')).measureVolume;
       const { measureShapeVolumeProperties } = await import('replicad');
-      if (bent) { out = await fitToBentSibling(out, bent, `${panel.id} ↔ ${e.id}`); continue; }
+      if (bent) { bentFits.push({ bc: bent, id: e.id }); continue; }   // bükülmüş komşuya oturtma en sonda (düz haldeki katı ayrı kalsın)
       if (isCurvedPanel(e)) {
         // Eğri panelle tek kesim, hacim azaldıysa kabul. Sonuç iki katının imzasıyla saklanır (elips panelde kesim ≈ 2,5 s).
         const v0 = measureVolume(out);
@@ -655,6 +656,10 @@ export async function cutByEarlierOverlaps(rp: any, panel: Shape, earlier: Shape
     } catch (err) {
       console.warn('[YAGO][MOTOR] iç içe geçme kesimi başarısız:', panel.id, e.id, errMsg(err));
     }
+  }
+  if (bentFits.length) {
+    if (meta && !meta.flat) meta.flat = meshOf(out);
+    for (const f of bentFits) out = await fitToBentSibling(out, f.bc, `${panel.id} ↔ ${f.id}`);
   }
   return out;
 }
@@ -1589,8 +1594,9 @@ export function bendPolyline(path: BendPath, off = 0, step = 8): P2[] {
   return out;
 }
 /** Panelin büküm çerçevesi (gövde-yerel, adımlar uygulanmış): N = dış normal, L = büküm yönü, W = süpürme; kapsam düz ağdan. */
-export interface BendFrame { N: THREE.Vector3; L: THREE.Vector3; W: THREE.Vector3; x0: number; x1: number; w0: number; w1: number; h0: number; h1: number }
-export function bendFrameOf(vf: Pick<VirtualFace, 'normal'>, dir: Vec3, flat: THREE.BufferGeometry, M: THREE.Matrix4 | null): BendFrame | null {
+export interface BendFrame { N: THREE.Vector3; L: THREE.Vector3; W: THREE.Vector3; x0: number; x1: number; w0: number; w1: number; h0: number; h1: number;
+  /** kesit çizgisinin aralığı: panelin kendi boyu; bölünmüş bükülmüş parçada (`bend.of`) BÖLÜNMEMİŞ panelin boyu */ X0: number; X1: number }
+export function bendFrameOf(vf: Pick<VirtualFace, 'normal'> & Partial<Pick<VirtualFace, 'bend' | 'split' | 'splitRegen' | 'vertices'>>, dir: Vec3, flat: THREE.BufferGeometry, M: THREE.Matrix4 | null): BendFrame | null {
   const n0 = new THREE.Vector3(...vf.normal).normalize(), l0 = new THREE.Vector3(...dir);
   l0.addScaledVector(n0, -l0.dot(n0));
   if (l0.lengthSq() < 1e-6) return null;
@@ -1598,30 +1604,53 @@ export function bendFrameOf(vf: Pick<VirtualFace, 'normal'>, dir: Vec3, flat: TH
   const pts = uniqueMeshPoints(flat);
   if (pts.length < 4) return null;
   const rx = projRange(pts, L), rw = projRange(pts, W), rh = projRange(pts, N);
-  return { N, L, W, x0: rx.min, x1: rx.max, w0: rw.min, w1: rw.max, h0: rh.min, h1: rh.max };
+  let X0 = rx.min, X1 = rx.max;
+  const of = vf.bend?.of, whole = of && vf.split ? (vf.splitRegen?.whole?.length ? vf.splitRegen.whole : vf.vertices) : null;
+  if (of && whole?.length) {
+    const pr = whole.map(q => { const v = new THREE.Vector3(...q); return (M ? v.applyMatrix4(M) : v).dot(L); });
+    X0 = Math.min(...pr) - of.lo; X1 = Math.max(...pr) + of.hi;
+  }
+  return { N, L, W, x0: rx.min, x1: rx.max, w0: rw.min, w1: rw.max, h0: rh.min, h1: rh.max, X0, X1 };
 }
 /** Bükülmüş panelin sonra gelen komşular için kesicisi: şerit + şeridin DIŞINDA kalan her şey (panelin düz izdüşümünün içinde). */
-interface BendCut { cutter: OccShape; tall: OccShape; N: Vec3; h1: number; /** bükülmüş katının N'deki en derin yeri */ lo: number; yMax: number }
+interface BendCut {
+  cutter: OccShape; tall: OccShape; N: Vec3; h1: number; /** bükülmüş katının N'deki en derin yeri */ lo: number; yMax: number;
+  /** çerçeve ve çizgi (kanal / delik / komşu hesapları) */ L: Vec3; W: Vec3; X0: number; len: number; t: number; path: BendPath;
+  /** iç yüzden `enter` kadar İÇERİ giren komşunun (kanallı arkalık) kesicisi */ cutterAt: (enter: number) => OccShape;
+  /** dış yüzden `a` … `b` derinlikleri arasındaki kabuk (kanalın bükülmüş hali), bütün genişlikte */ ring: (a: number, b: number) => OccShape;
+  /** panele kanal açıldı (kanallı arkalık iç yüzde bitmez, kanala girer) */ grooved?: boolean;
+  /** Dış çizginin `drop` kadar içeri kaydırılmışının DIŞINDA kalan bölge, genişlik yönünde [wa, wb] aralığında (panelin kendi eninin dışında da:
+   *  bükülmüş panelin önündeki kapak o çizgiyi izler). */
+  outsideAt: (wa: number, wb: number, drop: number) => OccShape;
+}
 const _bendCut = new Map<string, BendCut>(), _bendCache = new Map<string, { sig: string; rp: OccShape; cut: BendCut }>();
-sceneCaches.add(_bendCut); sceneCaches.add(_bendCache);
-async function bendPanel(panelId: string, rp: OccShape, flat: THREE.BufferGeometry, vf: VirtualFace, opM: THREE.Matrix4): Promise<OccShape | null> {
+/** Bükülmüş komşuya oturtulan panelin OTURTULMADAN önceki (düz haldeki) ağı — birleşimler düz halde bulunur, bağlayıcı noktaları bombeyle kayar. */
+const _flatFit = new Map<string, THREE.BufferGeometry>();
+sceneCaches.add(_bendCut); sceneCaches.add(_bendCache); sceneCaches.add(_flatFit);
+/** Panel bükülmüş bir komşuya oturtulduysa oturtulmadan önceki ağı (yoksa undefined). Ağ panelin şimdiki ayak izine bağlı: eskiyse sayılmaz. */
+export function flatFitGeometry(panel: Shape | undefined | null): THREE.BufferGeometry | undefined {
+  const g = panel?.id ? _flatFit.get(panel.id) : undefined, geo = panel?.geometry as THREE.BufferGeometry | undefined, cur = (panel?.ungroovedGeometry ?? geo) as THREE.BufferGeometry | undefined;
+  return g && cur && (g.userData.fitFor === cur.uuid || g.userData.fitFor === geo?.uuid) ? g : undefined;
+}
+async function bendPanel(panelId: string, rp: OccShape, flat: THREE.BufferGeometry, vf: VirtualFace, opM: THREE.Matrix4, door = false): Promise<OccShape | null> {
   const bend = vf.bend!;
   try {
     const fr = bendFrameOf(vf, bend.dir, flat, opM);
     if (!fr) return null;
-    const len = fr.x1 - fr.x0, wid = fr.w1 - fr.w0, t = fr.h1 - fr.h0, path = bendPath(bend, len, t);
+    const len = fr.X1 - fr.X0, wid = fr.w1 - fr.w0, t = fr.h1 - fr.h0, path = bendPath(bend, len, t);
     if (!path || typeof path === 'string') { if (path) console.warn('[YAGO][BÜKME] panel bükülemedi, düz bırakıldı:', panelId, path); return null; }
-    const sig = `${meshSignature(flat)}|${JSON.stringify(bend)}|${[fr.N, fr.L].map(v => v.toArray().map(x => x.toFixed(5)).join(',')).join('|')}`;
+    const sig = `${meshSignature(flat)}|${JSON.stringify(bend)}|${[fr.N, fr.L].map(v => v.toArray().map(x => x.toFixed(5)).join(',')).join('|')}|${fr.X0.toFixed(2)},${fr.X1.toFixed(2)}|${door}`;
     const hit = _bendCache.get(panelId);
     if (hit && hit.sig === sig) { try { const out = deepCopyShape(hit.rp); _bendCut.set(panelId, hit.cut); return out; } catch { _bendCache.delete(panelId); } }
     await initReplicad();
     const { assembleWire, makeFace, makeLine, makeThreePointArc, basicFaceExtrusion, Vector, measureVolume } = await import('replicad');
-    const pad = 4, O = new THREE.Vector3().addScaledVector(fr.L, fr.x0).addScaledVector(fr.N, fr.h1).addScaledVector(fr.W, fr.w0 - pad);
+    const pad = 4, O = new THREE.Vector3().addScaledVector(fr.L, fr.X0).addScaledVector(fr.N, fr.h1).addScaledVector(fr.W, fr.w0 - pad);
     const to3 = (p: P2): Vec3 => vec3(O.clone().addScaledVector(fr.L, p.x).addScaledVector(fr.N, p.y));
     const sweep = () => new Vector(vec3(fr.W.clone().multiplyScalar(wid + 2 * pad)));
     // Çizgi iki ucunda teğet yönde uzatılır (uç yüzleri eski düzleminde kalsın diye; fazlasını uzun prizma atar).
     const first = path.segs[0], last = path.segs[path.segs.length - 1], t0 = bendSegAt(first, 0).t, t1 = bendSegAt(last, 1).t;
-    const reach0 = Math.max(0, first.a.x) * 1.5 + t * 2 + 12, reach1 = Math.max(0, len - last.b.x) * 1.5 + t * 2 + 12;
+    // (parçanın ucu çizginin aralığını aşıyorsa — bölünmüş parça sonradan uzatıldı — o kadar daha)
+    const reach0 = (Math.max(0, first.a.x) + Math.max(0, fr.X0 - fr.x0)) * 1.5 + t * 2 + 12, reach1 = (Math.max(0, len - last.b.x) + Math.max(0, fr.x1 - fr.X1)) * 1.5 + t * 2 + 12;
     const segs: BendSeg[] = [{ a: { x: first.a.x - t0.x * reach0, y: first.a.y - t0.y * reach0 }, b: first.a }, ...path.segs, { a: last.b, b: { x: last.b.x + t1.x * reach1, y: last.b.y + t1.y * reach1 } }];
     const edgeOf = (s: BendSeg, off: number): OccShape => {
       const a = to3(bendSegAt(s, 0, off).p), b = to3(bendSegAt(s, 1, off).p);
@@ -1653,31 +1682,119 @@ async function bendPanel(panelId: string, rp: OccShape, flat: THREE.BufferGeomet
       tall = tall ? tall.fuse(pr) : pr;
     }
     if (!tall) { console.warn('[YAGO][BÜKME] panelin düz dış yüzü bulunamadı, panel düz bırakıldı:', panelId); return null; }
-    const out: OccShape = deepCopyShape(band).intersect(deepCopyShape(tall));
+    let out: OccShape = deepCopyShape(band).intersect(deepCopyShape(tall));
+    // KAPAK, dışa bombe: uçlarda kesit eğik olduğundan iç köşe düz iç yüzün gerisine sarkar (t ÷ cos − t) ve gövdenin ön kenarına girer →
+    // kapak düz iç yüzünün gerisine geçmez (yalnız o ince kama alınır; içe dönen çizimde dokunulmaz).
+    if (door && path.yMin > -0.05) {
+      try {
+        let front: OccShape = null;
+        for (const f of rp.faces as OccShape[]) {
+          if (String(f.geomType) !== 'PLANE') continue;
+          const nv = f.normalAt(), cv = f.center;
+          if (new THREE.Vector3(nv.x, nv.y, nv.z).normalize().dot(fr.N) < 0.999 || Math.abs(new THREE.Vector3(cv.x, cv.y, cv.z).dot(fr.N) - fr.h1) > 0.05) continue;
+          const pr = basicFaceExtrusion(f.clone().translate(vec3(fr.N.clone().multiplyScalar(far))), new Vector(vec3(fr.N.clone().multiplyScalar(-(far + t)))));
+          front = front ? front.fuse(pr) : pr;
+        }
+        const clipped = front ? deepCopyShape(out).intersect(front) : null;
+        if (clipped && measureVolume(clipped) > measureVolume(out) * 0.9) out = clipped;
+      } catch (e) { console.warn('[YAGO][BÜKME] kapağın iç köşesi düzlenemedi:', panelId, errMsg(e)); }
+    }
     const want = path.arc * t * wid;
     if (!(measureVolume(out) > Math.min(1, want * 0.2))) { console.warn('[YAGO][BÜKME] bükülmüş katı boş çıktı, panel düz bırakıldı:', panelId); return null; }
     assertBounds(out);
     // KESİCİ: şerit + çizginin dışında kalan bölge (çizgi → uzak kenar), uzun prizmanın içinde.
     const S = segs[0].a, E = segs[segs.length - 1].b, top = far - 2;
     const outside = prismOf([...segs.map(s => edgeOf(s, 0)), makeLine(to3(E), to3({ x: E.x, y: top })), makeLine(to3({ x: E.x, y: top }), to3({ x: S.x, y: top })), makeLine(to3({ x: S.x, y: top }), to3(S))]);
-    const cutter: OccShape = band.fuse(outside).intersect(deepCopyShape(tall));
+    const cutter: OccShape = deepCopyShape(band).fuse(deepCopyShape(outside)).intersect(deepCopyShape(tall));
+    // dıştan a … b derinlikleri arasındaki kabuk (parça parça: köşeli çizimde de kurulur)
+    const ring = (a: number, b: number): OccShape => {
+      let r: OccShape = null;
+      for (const s of segs) { const x = prismOf([edgeOf(s, a), makeLine(to3(bendSegAt(s, 1, a).p), to3(bendSegAt(s, 1, b).p)), edgeOf(s, b), makeLine(to3(bendSegAt(s, 0, b).p), to3(bendSegAt(s, 0, a).p))]); r = r ? r.fuse(x) : x; }
+      return r;
+    };
+    const atCache = new Map<number, OccShape>();
+    const cutterAt = (enter: number): OccShape => {
+      const e = Math.round(Math.min(t - 2, Math.max(0, enter)) * 10) / 10;
+      if (e < 0.05) return cutter;
+      let c = atCache.get(e);
+      if (!c) { c = ring(0, t - e).fuse(deepCopyShape(outside)).intersect(deepCopyShape(tall)); atCache.set(e, c); }
+      return c;
+    };
+    const outsideAt = (wa: number, wb: number, drop: number): OccShape => {
+      const O2 = new THREE.Vector3().addScaledVector(fr.L, fr.X0).addScaledVector(fr.N, fr.h1 - drop).addScaledVector(fr.W, wa - 1);
+      const p3 = (p: P2): Vec3 => vec3(O2.clone().addScaledVector(fr.L, p.x).addScaledVector(fr.N, p.y));
+      const eo = (g: BendSeg): OccShape => (g.c ? makeThreePointArc(p3(g.a), p3(bendSegAt(g, 0.5, 0).p), p3(g.b)) : makeLine(p3(g.a), p3(g.b)));
+      const wire = assembleWire([...segs.map(eo), makeLine(p3(E), p3({ x: E.x, y: top })), makeLine(p3({ x: E.x, y: top }), p3({ x: S.x, y: top })), makeLine(p3({ x: S.x, y: top }), p3(S))]);
+      return basicFaceExtrusion(makeFace(wire), new Vector(vec3(fr.W.clone().multiplyScalar(wb - wa + 2))));
+    };
     const ob = out.boundingBox.bounds as number[][];
     const lo = Math.min(...[0, 1, 2, 3, 4, 5, 6, 7].map(i => ob[i & 1][0] * fr.N.x + ob[(i >> 1) & 1][1] * fr.N.y + ob[(i >> 2) & 1][2] * fr.N.z));
-    const cut: BendCut = { cutter, tall, N: vec3(fr.N), h1: fr.h1, lo: Math.min(lo, fr.h1 - t), yMax: path.yMax };
+    const cut: BendCut = { cutter, tall, N: vec3(fr.N), h1: fr.h1, lo: Math.min(lo, fr.h1 - t), yMax: path.yMax, L: vec3(fr.L), W: vec3(fr.W), X0: fr.X0, len, t, path, cutterAt, ring, outsideAt };
     if (_bendCache.size > 120) _bendCache.clear();
     _bendCache.set(panelId, { sig, rp: deepCopyShape(out), cut });
     _bendCut.set(panelId, cut);
     return out;
   } catch (e) { console.warn('[YAGO][BÜKME] panel bükülemedi, düz bırakıldı:', panelId, errMsg(e)); return null; }
 }
+/** KAPAK, önünde durduğu BÜKÜLMÜŞ panelin dış çizgisini izler (yan panel boyu yönünde büküldüyse ön kenarı da bombelidir): kapağın o panele
+ *  paralel kenarı, panelin düz dış yüzüne olan payını (kapak boşluğu / bindirme) koruyarak çizgiye taşınır — dışa bombede uzar, içe bombede kesilir.
+ *  Kapak panelin ÖNÜNDE / ARKASINDA olmalı (kapağın yüzü panelin en yönüne bakar); büküm çizgisinin ucundaki kapakta (bombe orada sıfır) iş yok. */
+async function fitDoorToBent(rp: OccShape, panel: Shape, vf: VirtualFace, children: Shape[]): Promise<OccShape> {
+  let out = rp;
+  for (const c of children) {
+    const bc = c.id === panel.id ? undefined : _bendCut.get(c.id);
+    if (!bc || isSheetPanel(c)) continue;
+    try {
+      const N = toVector3(bc.N), W = toVector3(bc.W), dn = vfNormal(vf);
+      const atEnd = Math.abs(dn.dot(toVector3(bc.L))) > 0.99;   // kapak büküm çizgisinin UCUNDA: orada bombe sıfır, panelin kenarı düz
+      if (!atEnd && Math.abs(dn.dot(W)) < 0.99) continue;
+      const pb = out.boundingBox.bounds as number[][], zb = bc.tall.boundingBox.bounds as number[][];
+      const span = (b: number[][], D: THREE.Vector3): [number, number] => { let lo = Infinity, hi = -Infinity; for (let i = 0; i < 8; i++) { const v = b[i & 1][0] * D.x + b[(i >> 1) & 1][1] * D.y + b[(i >> 2) & 1][2] * D.z; if (v < lo) lo = v; if (v > hi) hi = v; } return [lo, hi]; };
+      const L = toVector3(bc.L), [dl0, dl1] = span(pb, L), [bl0, bl1] = span(zb, L), [dw0, dw1] = span(pb, W), [bw0, bw1] = span(zb, W);
+      // Kapak panelin önünde / arkasında (ya da içinde) olmalı: yüzünün baktığı yönde 60 mm'den uzak değil, öteki yönde panelle örtüşüyor.
+      const [da0, da1, ba0, ba1, db0, db1, bb0, bb1] = atEnd ? [dl0, dl1, bl0, bl1, dw0, dw1, bw0, bw1] : [dw0, dw1, bw0, bw1, dl0, dl1, bl0, bl1];
+      if (da0 > ba1 + 60 || da1 < ba0 - 60 || db1 < bb0 + 1 || db0 > bb1 - 1) continue;
+      const { basicFaceExtrusion, Vector, measureVolume } = await import('replicad');
+      // Kapağın panele paralel, DIŞA bakan kenar yüzü: panelin düz dış yüzüyle iç yüzünün biraz gerisi arasında (tam / yarım bindirme, içe gömme).
+      let edge: OccShape = null, drop = 0, at = 0;
+      for (const f of out.faces as OccShape[]) {
+        if (String(f.geomType) !== 'PLANE') continue;
+        const nv = f.normalAt(), cv = f.center, d = new THREE.Vector3(cv.x, cv.y, cv.z).dot(N);
+        if (new THREE.Vector3(nv.x, nv.y, nv.z).normalize().dot(N) < 0.999 || d > bc.h1 + bc.yMax + 0.1 || d < bc.h1 - bc.t - 6) continue;
+        edge = f; at = d; break;
+      }
+      if (!edge) continue;
+      // Kapak bölgesi bükülmüş panelin KUTUSUNA göre kurulur: dışa bombede kenarı bombenin tepesindedir (tepe − boşluk) → pay tepeden ölçülür,
+      // uzatmaya gerek kalmaz. Düz dış yüzün gerisindeki kenarda (içe bombe / içe gömme kapak) pay düz yüzden ölçülür.
+      const fromTop = at > bc.h1 + 0.1;
+      drop = Math.max(0, (fromTop ? bc.h1 + bc.yMax : bc.h1) - at);
+      let fit: OccShape;
+      if (atEnd) {
+        // Çizginin ucunda panelin kenarı düz dış yüzündedir: kapağın onu aşan kısmı alınır.
+        const over = at - (bc.h1 - drop);
+        if (!(over > 0.05)) continue;
+        fit = deepCopyShape(out).cut(basicFaceExtrusion(edge.clone().translate(vec3(N.clone().multiplyScalar(-over))), new Vector(vec3(N.clone().multiplyScalar(over + 1)))));
+      } else {
+        let base: OccShape = deepCopyShape(out);
+        if (!fromTop && bc.yMax > 0.05) base = base.fuse(basicFaceExtrusion(edge.clone(), new Vector(vec3(N.clone().multiplyScalar(bc.yMax + 1)))));
+        fit = base.cut(bc.outsideAt(dw0, dw1, drop));
+      }
+      const v0 = measureVolume(out), v1 = measureVolume(fit);
+      if (!(v1 > v0 * 0.5)) { console.warn('[YAGO][BÜKME] kapak bükülmüş panelin çizgisine oturtulamadı, düz bırakıldı:', panel.id, c.id); continue; }
+      assertBounds(fit);
+      out = fit;
+    } catch (e) { console.warn('[YAGO][BÜKME] kapak bükülmüş panelin çizgisine oturtulamadı, düz bırakıldı:', panel.id, c.id, errMsg(e)); }
+  }
+  return out;
+}
 /** Sırada SONRA gelen panel, bükülmüş komşusunun iç yüzünde biter: dışa bombede komşunun düz yüzüne dayanan yüzü oraya kadar uzatılır
  *  (yalnız komşunun izdüşümü içinde), sonra komşunun kesicisi çıkarılır. Sonuç boşsa / kurulamadıysa panel olduğu gibi kalır. */
-async function fitToBentSibling(out: OccShape, bc: BendCut, label: string): Promise<OccShape> {
+async function fitToBentSibling(out: OccShape, bc: BendCut, label: string, enter = 0): Promise<OccShape> {
   try {
     const { basicFaceExtrusion, Vector, measureVolume } = await import('replicad');
     const N = toVector3(bc.N);
     let base: OccShape = out;
-    if (bc.yMax > 0.05) {
+    if (bc.yMax > 0.05 || enter > 0.05) {
       const zone = bc.tall.boundingBox.bounds as number[][];
       for (const f of out.faces as OccShape[]) {
         try {
@@ -1686,17 +1803,63 @@ async function fitToBentSibling(out: OccShape, bc: BendCut, label: string): Prom
           // komşunun bükülen panele bakan yüzü: panelin düz iç yüzünde (bölge oraya kadar çözülür), kanalındaysa ya da içe bombenin dibindeyse
           // (arkalık grubu panelin KUTUSUNA göre yerleşir) — hepsi düz dış yüz ile bükülmüş katının en derin yeri arasındadır
           if (new THREE.Vector3(nv.x, nv.y, nv.z).normalize().dot(N) < 0.999 || d > bc.h1 + 0.1 || d < bc.lo - 0.1) continue;
-          const ext: OccShape = basicFaceExtrusion(f.clone(), new Vector(vec3(N.clone().multiplyScalar(bc.h1 + bc.yMax + 2 - d)))).intersect(deepCopyShape(bc.tall));
+          const ext: OccShape = basicFaceExtrusion(f.clone(), new Vector(vec3(N.clone().multiplyScalar(bc.h1 + Math.max(bc.yMax, 0) + 2 - d)))).intersect(deepCopyShape(bc.tall));
           if (measureVolume(ext) > 0.5) base = base.fuse(ext);
         } catch { /* bu yüz uzatılamadı */ }
       }
     }
-    const cut: OccShape = base.cut(deepCopyShape(bc.cutter));
+    const cut: OccShape = base.cut(deepCopyShape(bc.cutterAt(enter)));
     assertBounds(cut);
     return measureVolume(cut) > 1 ? cut : out;
   } catch (e) { console.warn('[YAGO][BÜKME] panel bükülmüş komşusuna oturtulamadı:', label, errMsg(e)); return out; }
 }
 
+/** Düz paneldeki kanal kutusunun BÜKÜLMÜŞ paneldeki hali: aynı derinlik aralığındaki kabuk ∩ kutunun (boy, en) sütunu → kanal bükümü izler,
+ *  uçları düz paneldeki yerinde biter. Kesilemeyen kutu atlanır (panel kanalsız kalır, arkalık yüzünde biter). */
+async function cutBentGrooves(rp: OccShape, bc: BendCut, boxes: CavityBox[], label: string, own = true): Promise<OccShape> {
+  if (!boxes.length) return rp;
+  let out: OccShape = rp, done = 0;
+  try {
+    const { assembleWire, makeFace, makeLine, basicFaceExtrusion, Vector, measureVolume } = await import('replicad');
+    const N = toVector3(bc.N), L = toVector3(bc.L), W = toVector3(bc.W), far = Math.max(bc.yMax, 0) + 60, drop = far + (bc.h1 - bc.lo) + 60;
+    for (const b of boxes) {
+      try {
+        const cs = [0, 1, 2, 3, 4, 5, 6, 7].map(i => new THREE.Vector3((i & 1 ? b.max : b.min)[0], (i & 2 ? b.max : b.min)[1], (i & 4 ? b.max : b.min)[2]));
+        const rx = projRange(cs, L), rw = projRange(cs, W), rh = projRange(cs, N);
+        const a = Math.max(-6, bc.h1 - rh.max), z = Math.min(bc.t + 6, bc.h1 - rh.min);   // dış yüzden derinlik aralığı
+        if (z - a < 0.2) continue;
+        const P = (x: number, w: number): Vec3 => vec3(new THREE.Vector3().addScaledVector(L, x).addScaledVector(W, w).addScaledVector(N, bc.h1 + far));
+        const q = [P(rx.min, rw.min), P(rx.max, rw.min), P(rx.max, rw.max), P(rx.min, rw.max)];
+        const col: OccShape = basicFaceExtrusion(makeFace(assembleWire(q.map((pt, i) => makeLine(pt, q[(i + 1) % 4])))), new Vector(vec3(N.clone().multiplyScalar(-drop))));
+        const tool: OccShape = bc.ring(a, z).intersect(col);
+        if (!(measureVolume(tool) > 0.5)) continue;
+        const cut: OccShape = out.cut(tool);
+        if (measureVolume(cut) > 1) { out = cut; done++; }
+      } catch (e) { console.warn('[YAGO][BÜKME] bükülmüş panelde kanal açılamadı:', label, errMsg(e)); }
+    }
+  } catch (e) { console.warn('[YAGO][BÜKME] bükülmüş panelde kanal açılamadı:', label, errMsg(e)); }
+  if (own) bc.grooved = done > 0;
+  return out;
+}
+/** Bükülmüş komşusuna doğru UZAYAN panelin kanal kutuları da oraya kadar uzar (uzayan kısımda arkalık kanalsız kalmasın); fazlası komşunun
+ *  kesicisiyle zaten atılır. Yalnız eksene hizalı komşuda. */
+function stretchBoxesToBent(boxes: CavityBox[], panelId: string, children: Shape[]): CavityBox[] {
+  if (!boxes.length) return boxes;
+  for (const c of children) {
+    const bc = c.id === panelId ? undefined : _bendCut.get(c.id);
+    if (!bc || bc.yMax <= 0.05) continue;
+    const k = bc.N.findIndex(v => Math.abs(v) > 0.999);
+    if (k < 0) continue;
+    const sg = bc.N[k] > 0 ? 1 : -1, zb = bc.tall.boundingBox.bounds as number[][], o1 = (k + 1) % 3, o2 = (k + 2) % 3;
+    for (const b of boxes) {
+      if (b.max[o1] < zb[0][o1] - 1 || b.min[o1] > zb[1][o1] + 1 || b.max[o2] < zb[0][o2] - 1 || b.min[o2] > zb[1][o2] + 1) continue;
+      const far = sg > 0 ? b.max[k] : -b.min[k];
+      if (far < bc.lo - 6 || far > bc.h1 + 6) continue;
+      if (sg > 0) b.max[k] = bc.h1 + bc.yMax + 3; else b.min[k] = -(bc.h1 + bc.yMax + 3);
+    }
+  }
+  return boxes;
+}
 // Dönmüş raf/dikme grubunun hacim KUTUSUYLA kesişir (L hacmin şekli kalınlığa geçmez).
 async function clipToGroupCavity(rp: any, panel: Shape): Promise<any> {
   const gid = (panel.parameters as any)?.panelGroupId as string | undefined;
@@ -3292,19 +3455,26 @@ async function rebuildOnce(parentShapeId: string, opts?: RebuildOpts): Promise<v
         }
       }
 
-      // Arkalık parçası BÜKÜLMÜŞ gövde panelinin iç yüzünde biter (bükülmüş panele kanal açılmaz): dışa bombede oraya kadar uzar, içe bombede kesilir.
+      let flatFit: THREE.BufferGeometry | undefined;   // bükülmüş komşuya oturtulmadan önceki ağ (bağlayıcı birleşimleri bunu okur)
+      // Arkalık parçası BÜKÜLMÜŞ panelin iç yüzünü izler: dışa bombede oraya kadar uzar, içe bombede kesilir; panel kanallıysa kanala girer.
       if (isBackPanel(panel)) {
         for (const c of children) {
           const bc = c.id === panel.id ? undefined : _bendCut.get(c.id);
           if (!bc) continue;
           const zb = bc.tall.boundingBox.bounds as number[][];
-          if (boundsOverlapBox(rp.boundingBox.bounds, new THREE.Box3(new THREE.Vector3(...zb[0]), new THREE.Vector3(...zb[1])))) rp = await fitToBentSibling(rp, bc, `${panel.id} ↔ ${c.id}`);
+          if (!boundsOverlapBox(rp.boundingBox.bounds, new THREE.Box3(new THREE.Vector3(...zb[0]), new THREE.Vector3(...zb[1])))) continue;
+          // Kanallı panelde arkalık kanala GİRER: giriş = arkalığın o yöndeki ucunun panelin düz iç yüzünü (kutusuna göre yerleştiyse dibini) geçtiği kadar.
+          const rb = rp.boundingBox.bounds as number[][], far = Math.max(...[0, 1, 2, 3, 4, 5, 6, 7].map(i => rb[i & 1][0] * bc.N[0] + rb[(i >> 1) & 1][1] * bc.N[1] + rb[(i >> 2) & 1][2] * bc.N[2]));
+          const flatIn = bc.h1 - bc.t, enter = !bc.grooved || far > bc.h1 + 0.1 ? 0 : far > flatIn + 0.05 ? far - flatIn : far >= bc.lo - 0.1 ? Math.min(far - bc.lo, bc.t - 2) : 0;
+          if (!flatFit) flatFit = meshOf(rp);
+          rp = await fitToBentSibling(rp, bc, `${panel.id} ↔ ${c.id}`, enter);
         }
       }
 
       let bentDoor = false;
       if (isDoorPanel(panel) && bodyIsShaped(parentFresh)) { const bent = await bendDoorToBody(panel, parentFresh, vf, thickness); if (bent) { rp = bent; bentDoor = true; } }
       if (isDoorPanel(panel) && bodyIsShaped(parentFresh)) rp = await fitDoorToBody(rp, panel, parentFresh, children, vfsIn, bentDoor);
+      if (isDoorPanel(panel) && !bentDoor) rp = await fitDoorToBent(rp, panel, vf, children);
       // Çakma (dış) arkalık gövdenin arkasındadır: gövdeyle kesişemez → baktığı arka yüzün çevresiyle (boşluksuz) kesişir, kemeri izler.
       if (isBackPanel(panel) && bodyIsShaped(parentFresh)) {
         const bg = useAppStore.getState().backGroups.find(g => g.id === (panel.parameters as any)?.backGroupId);
@@ -3338,10 +3508,15 @@ async function rebuildOnce(parentShapeId: string, opts?: RebuildOpts): Promise<v
 
       // SONRADAN BÜKÜLEN PANEL: düz katı (adımları ve extrude'ları uygulanmış) kesit çizgisine göre bükülür; kardeş kesimleri bükülmüş katıya.
       let isBent = false, flatGeo: THREE.BufferGeometry | null = null;
-      if (vf.bend && !isCurved && !isSheetPanel(panel) && !isInteriorPanel(panel)) {
+      if (vf.bend && !isCurved) {
         flatGeo = meshed && meshed.shape === rp ? meshed.geometry : meshOf(rp);
-        const bentRp = await bendPanel(panel.id, rp, flatGeo, vf, opM);
+        const bentRp = await bendPanel(panel.id, rp, flatGeo, vf, opM, isDoorPanel(panel));
         if (bentRp) { rp = bentRp; meshed = null; isBent = true; }
+        // DÖNMÜŞ raf / dikme: uçları grubun hacim kutusuyla kesiktir (panele dik değil) → bükülmüş katı o kesimi yitirir, yeniden kesilir.
+        if (isBent && isRotated && isInteriorPanel(panel)) rp = await clipToGroupCavity(rp, panel);
+        // Arkalık kanalı (çekmece inceltmesi, askı kertiği) bükümü izler: düz kutular bükülmüş kabuğa çevrilip burada kesilir.
+        const bcMe = isBent ? _bendCut.get(panel.id) : undefined;
+        if (bcMe && groove && !isSheetPanel(panel)) rp = await cutBentGrooves(rp, bcMe, mergeGrooveCutters([...backGrooveCuttersFor(shapeById(panel.id) ?? panel), ...drawerThinCuttersFor(panel), ...hangerBoxCuttersFor(panel)]), panel.id);
       }
       if (!isBent) _bendCut.delete(panel.id);
       if (!turned && !isSheetPanel(panel) && !isCurved) rp = await cutByRotatedPressers(rp, panel, vf, sibs.filter(c => !miterJoined(parentFresh, panel, c, vfsIn)), vfsIn, orderOf);
@@ -3361,7 +3536,20 @@ async function rebuildOnce(parentShapeId: string, opts?: RebuildOpts): Promise<v
           .filter((c): c is Shape => !!c && !isSheetPanel(c) && (!stepped || isCurvedPanel(c)) && !miterJoined(parentFresh, panel, c, vfsIn)
             && (!vf.stackBaseVfId || !panelStampsRegions(c, parentFresh, vfsIn)));
         await jobBreath();   // levha kuruldu; kardeş kesimlerinden önce oynayan animasyona kare
-        rp = await cutByEarlierOverlaps(rp, panel, earlier);
+        const meta: { flat?: THREE.BufferGeometry } = { flat: flatFit };
+        rp = await cutByEarlierOverlaps(rp, panel, earlier, meta);
+        flatFit = meta.flat;
+      }
+      // BÜKÜLMÜŞ ARKALIK: raf / dikme onun ön yüzünde biter (düz arkalıkta olduğu gibi sıradan bağımsız) — içe bombede kesilir, dışa bombede uzar.
+      if (groove && !isRotated && !isSheetPanel(panel) && isInteriorPanel(panel)) {
+        for (const c of children) {
+          const bc = isBackPanel(c) ? _bendCut.get(c.id) : undefined;
+          if (!bc) continue;
+          const zb = bc.tall.boundingBox.bounds as number[][];
+          if (!boundsOverlapBox(rp.boundingBox.bounds, new THREE.Box3(new THREE.Vector3(...zb[0]), new THREE.Vector3(...zb[1])))) continue;
+          if (!flatFit) flatFit = meshOf(rp);
+          rp = await fitToBentSibling(rp, bc, `${panel.id} ↔ ${c.id}`);
+        }
       }
       // "Yüzeyin şeklini al": önce gelen kardeşlerin çizimle açılan boşluklarına uzanır (bkz. fillSketchPockets). Gövde paneli de iç panel de.
       if (groove && vf.fitFaceShape && !isRotated && !isBent && !isSheetPanel(panel) && isFlatNormal(vfNormal(vf))) {
@@ -3434,9 +3622,20 @@ async function rebuildOnce(parentShapeId: string, opts?: RebuildOpts): Promise<v
       if (groove && (doorOnly ? doorHoles.length > 0 : !isSheetPanel(panel) || isBackPanel(panel))) {
         // + çekmece tabanının inceltme kademesi (metal yanaklı ray, taban yanağın kabul ettiğinden kalın)
         // + askı aparatının arkalıktaki kertiği / oval deliği (HangerService; yalnız arkalık parçasına döner)
-        const boxes = isRotated || doorOnly || isBent ? [] : mergeGrooveCutters([...backGrooveCuttersFor(shapeById(panel.id) ?? panel), ...drawerThinCuttersFor(panel), ...hangerBoxCuttersFor(panel)]);
+        if (!doorOnly) _grooveSig.set(panel.id, grooveSigOf(shapeById(panel.id) ?? panel));
+        const allBoxes = isRotated || doorOnly || isBent ? [] : stretchBoxesToBent(mergeGrooveCutters([...backGrooveCuttersFor(shapeById(panel.id) ?? panel), ...drawerThinCuttersFor(panel), ...hangerBoxCuttersFor(panel)]), panel.id, children);
+        // BÜKÜLMÜŞ ARKALIĞIN kanalı bükümü izler: o kutular düz kesilmez, arkalığın kesit çizgisine göre kabuk olarak burada kesilir.
+        const boxes: CavityBox[] = [];
+        for (const b of allBoxes) {
+          const bcBack = children.map(c => (c.id !== panel.id && isBackPanel(c) ? _bendCut.get(c.id) : undefined)).find(bc => {
+            if (!bc) return false;
+            const cs = [0, 1, 2, 3, 4, 5, 6, 7].map(i => new THREE.Vector3((i & 1 ? b.max : b.min)[0], (i & 2 ? b.max : b.min)[1], (i & 4 ? b.max : b.min)[2])), rh = projRange(cs, toVector3(bc.N)), zb = bc.tall.boundingBox.bounds as number[][];
+            return rh.min > bc.h1 - bc.t - 4 && rh.max < bc.h1 + 4 && boundsOverlapBox([b.min, b.max], new THREE.Box3(new THREE.Vector3(...zb[0]), new THREE.Vector3(...zb[1])));
+          });
+          if (bcBack) rp = await cutBentGrooves(rp, bcBack, [b], panel.id, false); else boxes.push(b);
+        }
         // Bağlayıcılar: bu panelin B (uç + yüz) ya da A (temas yüzü) olduğu birleşimlerin delikleri + pocket / line katıları.
-        const conn: ReturnType<typeof connectorCutsFor> = doorOnly || isBent ? { holes: [], solids: [], units: [], loose: { holes: [], solids: [] } } : connectorCutsFor(panel);
+        const conn: ReturnType<typeof connectorCutsFor> = doorOnly ? { holes: [], solids: [], units: [], loose: { holes: [], solids: [] } } : connectorCutsFor(panel);   // bükülmüş panelde noktalar yüzeyle birlikte kaymış gelir (ConnectorService.bentShift)
         _connSig.set(panel.id, conn.holes.length || conn.solids.length ? `${conn.holes.map(h => h.key).join(';')}~${conn.solids.map(c => c.key).join(';')}` : '');
         const tilted = isRotated && !doorOnly ? backTiltedGroovesFor(panel) : [];   // açılı panelin arkalık kanalı eğimi izler
         // Aksesuar delikleri: ayak modelleri + çekmece raylarının gövde delikleri + menteşe tabanı delikleri (aynı yol: tek boolean, kesilmemiş ağ korunur).
@@ -3463,7 +3662,7 @@ async function rebuildOnce(parentShapeId: string, opts?: RebuildOpts): Promise<v
             const sig = `${meshSignature(base)}${sketchFirst && sketched ? `|S${meshSignature(sketched.geometry)}` : ''}|${liveBoxes.map(c => c.min.map(round1).join(',') + '/' + c.max.map(round1).join(',')).join(';')}|${liveHoles.map(c => c.key).join(';')}|${liveSolids.map(c => c.key).join(';')}`;
             // Kesilmemiş hâlin görüntü ağı: çizimli panelde çizimli (deliksiz) ağ.
             const shown = sketchFirst && sketched ? sketched.geometry : base;
-            const holeRecords = liveHoles.map(c => panelHoleRecord(c, pbox));
+            const holeRecords = liveHoles.map(c => panelHoleRecord(c, isBent ? null : pbox, !!flatFit));
             const hit = _grooveCache.get(panel.id);
             if (hit && hit.sig === sig) { ungrooved = base; grooved = { rp: hit.rp, geometry: hit.geometry, holes: hit.holes }; }
             else {
@@ -3617,6 +3816,7 @@ async function rebuildOnce(parentShapeId: string, opts?: RebuildOpts): Promise<v
           ungrooved = geometry; onScreen = cg; onScreenHoles = cur.holes;
         }
       }
+      if (flatFit && !isBent) { flatFit.userData.fitFor = (ungrooved ?? onScreen).uuid; _flatFit.set(panel.id, flatFit); } else _flatFit.delete(panel.id);
       // ANINDA YAZ: sonraki panel ve VF yeniden hesabı güncel ayak izini görsün.
       updateShape(panel.id, {
         // Panel geometrisi gövde-yerel → dönüşümü gövdeninkiyle aynı olmalı.
@@ -3650,7 +3850,10 @@ async function rebuildOnce(parentShapeId: string, opts?: RebuildOpts): Promise<v
         const p = shapeById(c.id, st.shapes);
         if (!p) return false;
         if (isDoorPanel(p)) return accHolesNow(p, st).stale;   // kapakta yalnız çekmece kapağının vida delikleri
-        return (!isSheetPanel(p) || isBackPanel(p)) && (connectorCutSig(p, st) !== (_connSig.get(c.id) ?? '') || accHolesNow(p, st).stale);
+        if ((!isSheetPanel(p) || isBackPanel(p)) && (connectorCutSig(p, st) !== (_connSig.get(c.id) ?? '') || accHolesNow(p, st).stale)) return true;
+        const g = _grooveSig.get(c.id);
+        const gs = g !== undefined && !isSheetPanel(p) && g !== grooveSigOf(p);
+        return gs;
       });
       if (!stale.length) return;
       jobPlan(stale.map(panel => ({ panel, final: true })), title);
@@ -3713,6 +3916,11 @@ const _grooveCache = new Map<string, { sig: string; rp: any; geometry: THREE.Buf
 /** Çizim adımı sonucu önbelleği: panel id → (adım öncesi katı + adımlar) imzası. rp null = hiçbir adım uygulanamadı. */
 /** Panelin son üretimde kullandığı bağlayıcı kesici imzası ('' = yok): üretim sonunda güncel imzayla karşılaştırılır (connectorFixup). */
 const _connSig = new Map<string, string>();
+/** ARKALIK KANALI imzası — panelin son üretiminde kesilen kanal kutuları. Arkalık grubunun sınırı bükülmüş panelin kutusuna bağlıdır: panel
+ *  düzlenince / bükülünce komşunun kanalı arkalık yeniden çözülmeden ÖNCE kesilmiş olur (0,5 mm sığ kalıyordu) → imzası değişen panel bir kez daha üretilir. */
+const _grooveSig = new Map<string, string>();
+sceneCaches.add(_grooveSig);
+const grooveSigOf = (p: Shape): string => backGrooveCuttersFor(p).map(b => `${b.min.map(v => v.toFixed(2)).join(',')}/${b.max.map(v => v.toFixed(2)).join(',')}`).join(';');
 /** Sade levhanın saklı katısı (panel → köşe imzası) ve katı → görüntü ağı (bkz. buildPanel `plainKey`). Saklı katıya boolean dokunmaz. */
 const _plainSlab = new Map<string, { key: string; rp: OccShape }>();
 const _meshOf = new WeakMap<object, THREE.BufferGeometry>();

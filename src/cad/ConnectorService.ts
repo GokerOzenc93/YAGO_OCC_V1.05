@@ -23,6 +23,7 @@ import {
 } from './store';
 import { type Vec3, genId, getFacesAndGroups, largestFaceNormal, localBboxOf, outlineGeometry, panelHasRotation, round1, isFaceKind, roleOfNormal, vdot } from './Geometry';
 import { type ToolSpec } from './CutWorker';
+import { bendFrameOf, bendPath, bendPolyline, flatFitGeometry, panelStepMatrix } from './PanelEngine';
 import { hazirFetch } from '../Cloud';
 import { type HoleCutter, CONNECTOR_LAYOUTS_ID, EDGE_BAND_CONFIG_ID, PANEL_TYPE_CONFIG_ID, holeCutterBox, holeCutterOf, importAccessoryFile, libraryDelete, libraryPut } from './AccessoryService';
 import { isDoorPanel } from './DoorService';
@@ -370,6 +371,7 @@ export interface PanelOrientation {
 const PLANE_OF_ROLE: Record<PanelEdgeDir, Exclude<PanelPlane, 'any'>> = { left: 'side', right: 'side', top: 'horizontal', bottom: 'horizontal', front: 'frontal', rear: 'frontal' };
 /** PANELİN YÖNÜ: kalınlık ekseni ve her kenarın rolü — panelin kendi çerçevesinde (dönmüş / eğik panelde de) gövde yüz rollerinden. */
 export function panelOrientation(panel: Shape | undefined | null, st: St = useAppStore.getState()): PanelOrientation | null {
+  panel = flatPanelOf(panel, st);   // bükülmüş düz panel: yönü ve kenar rolleri düz halindeki gibi
   if (!panel?.geometry || panel.parameters?.curved) return null;
   const body = shapeById(panel.parameters?.parentShapeId, st.shapes); if (!body) return null;
   const fr = panelFrameOf(panel), ax = fr ? geoAxes(fr.geo) : null; if (!fr || !ax) return null;
@@ -993,6 +995,81 @@ export interface PanelJoint {
   length: number; tB: number; tA: number; positions: number[];
   /** B'nin ÇENTİK kenarı (kutusundan içerideki uç yüzü) — çentiğin kendi kuralıyla atıldı. */
   notch?: boolean;
+  /** SONRADAN BÜKÜLMÜŞ panel(ler) bu birleşimde: birleşim düz halde bulunur, noktaları bükülmüş yüzeyle birlikte kayar (bkz. bentShift). */
+  bend?: BendWarp[];
+}
+/** Bükülmüş panelin (VF.bend) kayması: düz haldeki bir nokta, panelin dış normali `N` yönünde, o yerdeki ve o derinlikteki kesit çizgisinin
+ *  kalkması kadar ötelenir. İki panelin delikleri AYNI ötelemeyi alır (karşılıklı hizalı kalır); yönleri değişmez. */
+export interface BendWarp { N: Vec3; L: Vec3; X0: number; h1: number; t: number; /** derinlik (mm, 1'e yuvarlı) → kesit çizgisi örnekleri */ at: (depth: number) => Array<{ x: number; y: number }> }
+const _warps = new WeakMap<THREE.BufferGeometry, { key: string; w: BendWarp | null }>();
+function bendWarpOf(panel: Shape, vf: VirtualFace, flat: THREE.BufferGeometry): BendWarp | null {
+  if (!vf.bend) return null;
+  const M = panelStepMatrix(panel), key = `${JSON.stringify(vf.bend)}|${M ? M.elements.map(v => v.toFixed(3)).join(',') : ''}|${vf.split ? JSON.stringify(vf.splitRegen?.whole ?? '') : ''}`;
+  const hit = _warps.get(flat);
+  if (hit && hit.key === key) return hit.w;
+  let w: BendWarp | null = null;
+  try {
+    const fr = bendFrameOf(vf, vf.bend.dir, flat, M), t = fr ? fr.h1 - fr.h0 : 0, path = fr ? bendPath(vf.bend, fr.X1 - fr.X0, t) : null;
+    if (fr && path && typeof path !== 'string') {
+      const cache = new Map<number, Array<{ x: number; y: number }>>();
+      w = { N: [fr.N.x, fr.N.y, fr.N.z], L: [fr.L.x, fr.L.y, fr.L.z], X0: fr.X0, h1: fr.h1, t,
+        at: d => { const k = Math.round(d); let pts = cache.get(k); if (!pts) { pts = bendPolyline(path, k, 4); cache.set(k, pts); } return pts; } };
+    }
+  } catch { w = null; }
+  _warps.set(flat, { key, w });
+  return w;
+}
+/** Noktayı bükülmüş panelin yüzeyiyle birlikte kaydırır (yerinde değiştirir). */
+function bentShift(pos: Vec3, w: BendWarp): void {
+  const u = vdot(pos, w.L) - w.X0, d = Math.min(w.t, Math.max(0, w.h1 - vdot(pos, w.N))), pts = w.at(d), n = pts.length;
+  if (n < 2) return;
+  let i = 1; while (i < n - 1 && pts[i].x < u) i++;
+  const dx = pts[i].x - pts[i - 1].x, y = Math.abs(dx) < 1e-9 ? pts[i].y : pts[i - 1].y + ((pts[i].y - pts[i - 1].y) * (u - pts[i - 1].x)) / dx;   // uçların ötesinde teğet sürer
+  const k = y + d;   // düz halde o derinlikteki çizgi y = −d'dedir
+  pos[0] += w.N[0] * k; pos[1] += w.N[1] * k; pos[2] += w.N[2] * k;
+}
+/** Bükülmüş panelin büküm yönündeki AÇINIM boyu: düz haldeki [a, b] aralığının (gövde-yerel, büküm yönü boyunca) dış yüzdeki yay uzunluğu
+ *  (parça listesindeki ölçüyle aynı yüz). Uçların ötesi teğet doğrultusunda düz sayılır. */
+function bentLength(w: BendWarp, a: number, b: number): number {
+  const pts = w.at(0), n = pts.length, u0 = Math.min(a, b) - w.X0, u1 = Math.max(a, b) - w.X0;
+  if (n < 2) return u1 - u0;
+  const slope = (i: number) => { const dx = pts[i].x - pts[i - 1].x; return Math.abs(dx) < 1e-9 ? 1 : Math.hypot(dx, pts[i].y - pts[i - 1].y) / Math.abs(dx); };
+  let len = Math.max(0, Math.min(u1, pts[0].x) - u0) * slope(1) + Math.max(0, u1 - Math.max(u0, pts[n - 1].x)) * slope(n - 1);
+  for (let i = 1; i < n; i++) { const lo = Math.max(u0, pts[i - 1].x), hi = Math.min(u1, pts[i].x); if (hi > lo) len += (hi - lo) * slope(i); }
+  return len;
+}
+/** Birleşimin `s` noktasının kayması: noktanın BÜTÜN işlemleri (iki paneldeki delikler, cep, donanım) tek parça olarak aynı kadar kayar. */
+function bentDelta(j: PanelJoint, s: number): Vec3 {
+  const base = [0, 1, 2].map(x => j.o[x] + j.along[x] * s) as Vec3, p = [...base] as Vec3;
+  for (const w of j.bend ?? []) bentShift(p, w);
+  return [p[0] - base[0], p[1] - base[1], p[2] - base[2]];
+}
+/** Bükülmüş panelin birleşim / rol / bant hesaplarındaki DÜZ görünüşü: düz ayak izi geometri olarak, `curved` işareti olmadan. Öteki paneller
+ *  aynen döner. (Bükme panelin katısını değiştirir; kenarları, rolleri ve komşuları düz paneldeki gibidir.) */
+export function flatPanelOf<T extends Shape | undefined | null>(panel: T, st: St = useAppStore.getState()): T {
+  if (panel && !panel.parameters?.curved) {
+    // Bükülmüş komşuya oturtulmuş panel: birleşim oturtulmadan önceki (düz) halinden okunur — iki panel düz halde yüz yüzedir.
+    const fit = flatFitGeometry(panel);
+    return fit ? ({ ...panel, geometry: fit, ungroovedGeometry: undefined, shapedGeometry: undefined } as T) : panel;
+  }
+  if (!panel?.parameters?.curved || !vfOfPanel(panel, st.virtualFaces)?.bend) return panel;
+  return { ...panel, geometry: panel.ungroovedGeometry ?? panel.geometry, parameters: { ...panel.parameters, curved: undefined } } as T;
+}
+/** BÜKÜLMÜŞ PANELİN ÖLÇÜSÜ (liste satırı, önizleme): büküm yönünde açınım (`arc`), en yönünde düz ölçü (`length`), `axis` = en yönü.
+ *  Kesit çizgisinden hesaplanır — ağdan değil: köşeli (çoklu çizgi) bükümde ağın yan yüzü tek eğri yüz olmadığından ağ ölçüsü çıkmıyordu. */
+export function bentPanelDims(panel: Shape | undefined | null, st: St = useAppStore.getState()): { arc: number; length: number; axis: THREE.Vector3 } | null {
+  if (!panel?.parameters?.curved) return null;
+  const vf = vfOfPanel(panel, st.virtualFaces); if (!vf?.bend) return null;
+  const flat = flatPanelOf(panel, st), geo = flat.geometry as THREE.BufferGeometry | undefined, pos = geo?.getAttribute('position') as THREE.BufferAttribute | undefined;
+  if (flat === panel || !geo || !pos) return null;
+  const w = bendWarpOf(flat, vf, geo); if (!w) return null;
+  const L = new THREE.Vector3(...w.L), Wd = new THREE.Vector3(...w.N).cross(L).normalize();
+  let l0 = Infinity, l1 = -Infinity, w0 = Infinity, w1 = -Infinity;
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i), l = x * L.x + y * L.y + z * L.z, ww = x * Wd.x + y * Wd.y + z * Wd.z;
+    if (l < l0) l0 = l; if (l > l1) l1 = l; if (ww < w0) w0 = ww; if (ww > w1) w1 = ww;
+  }
+  return l1 > l0 ? { arc: bentLength(w, l0, l1), length: w1 - w0, axis: Wd } : null;
 }
 type Range3 = { min: Vec3; max: Vec3; n: number };
 interface SlabInfo { box: THREE.Box3; size: Vec3; planes: Array<[Range3, Range3]> }
@@ -1155,7 +1232,7 @@ export function bodyJoints(bodyId: string, st: St = useAppStore.getState()): Pan
   const cfg = st.panelTypeConfig;
   if (!st.connectors.length || !st.connectorLayouts.length || !Object.values(cfg.rules ?? {}).some(ruleHasGroup)) return [];
   const body = shapeById(bodyId, st.shapes); if (!body) return [];
-  const slabs = st.shapes.filter(s => s.type === 'panel' && s.parameters?.parentShapeId === bodyId && !isDoorPanel(s) && !s.parameters?.curved && !panelHasRotation(s))
+  const slabs = st.shapes.filter(s => s.type === 'panel' && s.parameters?.parentShapeId === bodyId && !isDoorPanel(s)).map(s => flatPanelOf(s, st)).filter(s => !s.parameters?.curved && !panelHasRotation(s))
     .map(p => {
       // Biçim ağı: çizimle biçimlenmiş panelde birleşim panelin GERÇEK kenarından okunur (çizim öncesi ayak izinden değil).
       const vf = vfOfPanel(p, st.virtualFaces), geo = outlineGeometry(p), info = slabInfo(geo); if (!vf || !info) return null;
@@ -1164,14 +1241,14 @@ export function bodyJoints(bodyId: string, st: St = useAppStore.getState()): Pan
       const thin = na[byN] > 0.9 ? byN : info.size.indexOf(Math.min(...info.size));
       // Hareketli rafın yan boşluğu: rafın ucu yan panele bu kadar uzaktan da birleşir (bkz. A döngüsü).
       const gap = groupClearanceOf(groupOfVf(vf, st), st)?.side ?? 0;
-      return { p, vf, info, thin, geo: geo!, uuid: geo!.uuid, type: panelTypeOf(vf, st), back: !!vf.backGroupId, gap };
+      return { p, vf, info, thin, geo: geo!, uuid: geo!.uuid, type: panelTypeOf(vf, st), back: !!vf.backGroupId, gap, warp: bendWarpOf(p, vf, geo!) };
     }).filter((x): x is NonNullable<typeof x> => !!x);
   // Arkalık kanalları (panel başına bir kez): kanal açılan birleşime bağlayıcı atılmaz.
   const grooves = new Map<string, CavityBox[]>();
   const groovesOf = (p: Shape): CavityBox[] => grooves.get(p.id) ?? grooves.set(p.id, backGrooveCuttersFor(p)).get(p.id)!;
   // İmzada panelin elle set seçimi de var (setlerin içeriği ve varsayılanı `connectorLayouts` ile zaten imzada).
   const picks = (vf: VirtualFace) => `${CONNECTOR_GROUPS.map(g => panelSetPick(vf, g.key, st) ?? (panelSetPick(vf, g.key, st) === null ? '-' : '')).join('/')}/${panelFlipPick(vf, st) ?? ''}/${vf.connectorEdges ? JSON.stringify(vf.connectorEdges) : ''}`;
-  const sig = `${slabs.map(s => `${s.p.id}:${s.uuid}:${s.type}:${picks(s.vf)}:${s.gap}`).join('|')}#${JSON.stringify(cfg.rules ?? {})}#${st.connectors.map(c => c.id).join(',')}#${JSON.stringify(st.connectorLayouts)}#${bodyFrontAxis(body, st).facing}#${JSON.stringify(bodyFaceRolesOf(body))}#${JSON.stringify(st.backGroups.filter(g => g.shapeId === bodyId))}`;
+  const sig = `${slabs.map(s => `${s.p.id}:${s.uuid}:${s.type}:${picks(s.vf)}:${s.gap}${s.vf.bend ? `:${JSON.stringify(s.vf.bend)}` : ''}`).join('|')}#${JSON.stringify(cfg.rules ?? {})}#${st.connectors.map(c => c.id).join(',')}#${JSON.stringify(st.connectorLayouts)}#${bodyFrontAxis(body, st).facing}#${JSON.stringify(bodyFaceRolesOf(body))}#${JSON.stringify(st.backGroups.filter(g => g.shapeId === bodyId))}`;
   const hit = _jointCache.get(bodyId);
   if (hit && hit.sig === sig) {
     // Bağlayıcının içeriği (delik / model) değişmiş olabilir: nesne güncel listeden yeniden bağlanır.
@@ -1245,6 +1322,7 @@ export function bodyJoints(bodyId: string, st: St = useAppStore.getState()): Pan
             joints.push({
               key: `${B.p.id}|${role}|${A.p.id}|${line.id}${n ? `~${n}` : ''}`, bId: B.p.id, aId: A.p.id, connector: conn!, o, along: unit(a, aSign), nIn: unit(i, -s),
               t: unit(B.thin, hidden * (panelEdgeFlip(B.vf, role, !!rule.flipFace, st) ? -1 : 1)), length, tB: round1(tB), tA: round1(A.info.size[i]), positions, ...(inner ? { notch: true } : {}),
+              ...(A.warp || B.warp ? { bend: [A.warp, B.warp].filter((w): w is BendWarp => !!w) } : {}),
             });
           }
         });
@@ -1259,6 +1337,7 @@ export function bodyJoints(bodyId: string, st: St = useAppStore.getState()): Pan
 export function jointSurfacePoint(j: PanelJoint, s: number, surface: ConnSurface, along: number, across: number, fromFace = false): { pos: Vec3; normal: Vec3 } {
   const k = s + along, off = surface === 'bFace' ? j.tB / 2 : fromFace ? j.tB / 2 - across : across, into = surface === 'bFace' ? across : 0;
   const pos = [0, 1, 2].map(x => j.o[x] + j.along[x] * k + j.t[x] * off + j.nIn[x] * into) as Vec3;
+  if (j.bend) { const d = bentDelta(j, s); pos[0] += d[0]; pos[1] += d[1]; pos[2] += d[2]; }
   return { pos, normal: surface === 'bFace' ? j.t : surface === 'bEdge' ? (j.nIn.map(v => -v) as Vec3) : j.nIn };
 }
 /** Kesici katı (pocket / line): anahtar (önbellek imzası), kaba kutu (eleme) ve tembel kurucu. */
@@ -1347,7 +1426,7 @@ function canonUnit(j: PanelJoint, isB: boolean, hand: 1 | -1): CanonUnit {
   const id = `${isB ? 'B' : 'A'}|${hand}|${j.tB}|${j.tA}`;
   let u = byConn.get(id);
   if (!u) {
-    const jc: PanelJoint = { ...j, key: 'u', o: [0, 0, 0], along: [hand, 0, 0], t: [0, 1, 0], nIn: [0, 0, 1] };
+    const jc: PanelJoint = { ...j, key: 'u', o: [0, 0, 0], along: [hand, 0, 0], t: [0, 1, 0], nIn: [0, 0, 1], bend: undefined };
     const parts = { holes: [] as HoleCutter[], solids: [] as ConnSolidCut[] };
     pointCuts(jc, 0, 0, isB, !isB, parts);
     u = { key: `${parts.holes.map(h => h.key).join(';')}~${parts.solids.map(c => c.key).join(';')}`, ...parts };
@@ -1388,7 +1467,7 @@ export function connectorCutsFor(panel: Shape, st: St = useAppStore.getState()):
       pointCuts(j, s, k, isB, isA, real);
       out.holes.push(...real.holes); out.solids.push(...real.solids);
       if (real.holes.length + real.solids.length < 2) { out.loose.holes.push(...real.holes); out.loose.solids.push(...real.solids); return; }
-      const canon = canonUnit(j, isB, hand), p = [0, 1, 2].map(x => j.o[x] + A[x] * s);
+      const canon = canonUnit(j, isB, hand), dl = j.bend ? bentDelta(j, s) : [0, 0, 0], p = [0, 1, 2].map(x => j.o[x] + A[x] * s + dl[x]);
       out.units.push({
         key: canon.key, canon, real,
         m: [0, 1, 2].flatMap(r => [hand * A[r], T[r], N[r], p[r]]),
@@ -2215,7 +2294,13 @@ function inTris(tris: number[], x: number, y: number, eps = 0.02): boolean {
   }
   return false;
 }
-interface BandSource { panel: Shape; vf: VirtualFace; geo: THREE.BufferGeometry; type: BandTypeId | null; thin: THREE.Vector3 | null; door: boolean }
+interface BandSource {
+  panel: Shape; vf: VirtualFace; geo: THREE.BufferGeometry; type: BandTypeId | null; thin: THREE.Vector3 | null; door: boolean;
+  /** SONRADAN BÜKÜLMÜŞ panel: bant düz halinden hesaplanır (`geo` düz ayak izi); büküm yönündeki boylar açınımdır, boyama eğri panel gibi. */
+  warp?: BendWarp | null;
+  /** Bükülmüş komşuya OTURTULMUŞ panel: kenarlar / birleşimler oturtulmadan önceki halinden (`geo`), ölçü ve boya aralığı gerçek ağdan (`real`). */
+  real?: THREE.BufferGeometry;
+}
 function bandSlabOf(s: BandSource, st: St): BandSlab | null {
   if (!s.thin || s.door) return null;
   const { faces } = getFacesAndGroups(s.geo), u = perpTo(s.thin), v = new THREE.Vector3().crossVectors(s.thin, u), tris: number[] = [];
@@ -2276,6 +2361,9 @@ function panelBandingOf(s: BandSource, body: Shape, slabs: BandSlab[], cfg: Edge
   let t0 = Infinity, t1 = -Infinity;
   if (T) for (const f of faces) for (const p of f.vertices) { const t = p.dot(T); if (t < t0) t0 = t; if (t > t1) t1 = t; }
   const thick = T ? t1 - t0 : Number(s.panel.parameters?.panelThickness) || 18;
+  // Ağın `U` yönündeki kapsamı; `n`, `d` verilirse yalnız o düzlemdeki (kenar yüzündeki) köşeler.
+  const extOf = (geo: THREE.BufferGeometry) => { const pos = geo.getAttribute('position') as THREE.BufferAttribute; return (U: THREE.Vector3, n?: THREE.Vector3, d = 0): [number, number] => { let lo = Infinity, hi = -Infinity; for (let i = 0; i < pos.count; i++) { const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i); if (n && Math.abs(x * n.x + y * n.y + z * n.z - d) > 0.4) continue; const c = x * U.x + y * U.y + z * U.z; if (c < lo) lo = c; if (c > hi) hi = c; } return [lo, hi]; }; };
+  const realExt = s.real?.getAttribute('position') ? extOf(s.real) : null, flatExt = realExt ? extOf(s.geo) : null;
   const raws: Array<{ e: Omit<BandEdge, 'key'>; paint: BandPaintEdge }> = [];
   for (const g of groups) {
     const n = g.normal.clone().normalize();
@@ -2322,6 +2410,14 @@ function panelBandingOf(s: BandSource, body: Shape, slabs: BandSlab[], cfg: Edge
         }
       }
       if (cols.length < 3) byCentroid();
+      // Bükülmüş komşuya oturtulmuş panel: kenar bombeyle birlikte uzamış / kısalmış olabilir → boya aralığı ve boy gerçek ağın ucuna kadar.
+      if (realExt) {
+        const [r0, r1] = realExt(L, n, d), [f0, f1] = flatExt!(L);
+        if (r0 <= r1 && Math.abs(l0 - f0) < 0.6 && Math.abs(r0 - l0) > 0.05) { length += l0 - r0; l0 = r0; }
+        if (r0 <= r1 && Math.abs(l1 - f1) < 0.6 && Math.abs(r1 - l1) > 0.05) { length += r1 - l1; l1 = r1; }
+      }
+      // Bükülmüş panelin büküm yönündeki kenarı: boy açınımdır.
+      if (s.warp && Math.abs(L.x * s.warp.L[0] + L.y * s.warp.L[1] + L.z * s.warp.L[2]) > 0.9) length = bentLength(s.warp, l0 * Math.sign(L.x * s.warp.L[0] + L.y * s.warp.L[1] + L.z * s.warp.L[2]), l1 * Math.sign(L.x * s.warp.L[0] + L.y * s.warp.L[1] + L.z * s.warp.L[2]));
       Object.assign(paint, { d, L, l0, l1 });
     }
     // Kapak hiçbir panele dayanmaz (boşlukla çalışır): birleşim aranmaz.
@@ -2347,19 +2443,23 @@ function panelBandingOf(s: BandSource, body: Shape, slabs: BandSlab[], cfg: Edge
     const dims = planar.map(i => {
       const U = ax[i]; let lo = Infinity, hi = -Infinity;
       for (const f of faces) for (const p of f.vertices) { const c = p.dot(U); if (c < lo) lo = c; if (c > hi) hi = c; }
+      // Ölçü: bükülmüş panelde büküm yönünde açınım; bükülmüş komşuya oturtulmuş panelde gerçek ağın ölçüsü (kesilecek levha bombeyi de kapsar).
+      const along = s.warp ? U.x * s.warp.L[0] + U.y * s.warp.L[1] + U.z * s.warp.L[2] : 0;
+      const full = Math.abs(along) > 0.9 ? bentLength(s.warp!, lo * Math.sign(along), hi * Math.sign(along)) : realExt ? ((r: [number, number]) => r[1] - r[0])(realExt(U)) : hi - lo;
       let dLo = 0, dHi = 0;
       for (const { e: r } of raws) {
         if (r.curved || !(r.band > 0)) continue;
         const o = r.out[0] * U.x + r.out[1] * U.y + r.out[2] * U.z, c = ((r.a[0] + r.b[0]) * U.x + (r.a[1] + r.b[1]) * U.y + (r.a[2] + r.b[2]) * U.z) / 2;
         if (o > 0.95 && Math.abs(c - hi) < 0.6) dHi = Math.max(dHi, r.band); else if (o < -0.95 && Math.abs(c - lo) < 0.6) dLo = Math.max(dLo, r.band);
       }
-      return [hi - lo, hi - lo - dLo - dHi];
+      return [full, full - dLo - dHi];
     });
     size = [round1(dims[0][0]), round1(dims[1][0])];
     cut = cfg.deduct ? [Math.round(dims[0][1] * 100) / 100, Math.round(dims[1][1] * 100) / 100] : size;
   }
-  const key = `${s.geo.uuid}|${edges.map(e => `${e.key}:${e.band}:${e.source[0]}:${e.cover}:${e.length}`).join(',')}|${cut?.join('x') ?? ''}`;
-  return { key, panelId: s.panel.id, vfId: s.vf.id, type: s.type, edges, size, cut, thin: T, tRange: [t0, t1], paint: raws.map(r => r.paint) };
+  const key = `${s.geo.uuid}${s.real ? `~${s.real.uuid}` : ''}|${edges.map(e => `${e.key}:${e.band}:${e.source[0]}:${e.cover}:${e.length}`).join(',')}|${cut?.join('x') ?? ''}`;
+  // Bükülmüş panel eğri panel gibi boyanır (geniş yüzü tek düzlemde değil): kalınlık yönü verilmez.
+  return { key, panelId: s.panel.id, vfId: s.vf.id, type: s.type, edges, size, cut, thin: s.warp ? null : T, tRange: [t0, t1], paint: raws.map(r => r.paint) };
 }
 const _bandBody = new Map<string, { sig: string; list: PanelBanding[] }>();
 /** Panel başına bellek: panelin kendi girdileri + gövde ayarları + yalnız ona DEĞEBİLECEK komşu levhalar aynıysa sonuç aynıdır
@@ -2373,13 +2473,17 @@ export function bodyBanding(bodyId: string, st: St = useAppStore.getState()): Pa
   const body = shapeById(bodyId, st.shapes); if (!body) return [];
   const cfg = st.edgeBandConfig;
   const srcs: BandSource[] = [];
-  for (const p of st.shapes) {
-    if (p.type !== 'panel' || p.parameters?.parentShapeId !== bodyId) continue;
+  for (const p0 of st.shapes) {
+    if (p0.type !== 'panel' || p0.parameters?.parentShapeId !== bodyId) continue;
+    // Bükülmüş panel ve ona oturtulmuş komşu DÜZ halinden okunur: kenarları, rolleri ve birleşimleri düz paneldeki gibidir.
+    const p = flatPanelOf(p0, st);
     const vf = vfOfPanel(p, st.virtualFaces), geo = outlineGeometry(p); if (!vf || !geo?.getAttribute('position')) continue;
-    srcs.push({ panel: p, vf, geo, type: bandTypeOf(vf, st), thin: bandThinDir(p, vf, geo), door: isDoorPanel(p) });
+    const src: BandSource = { panel: p, vf, geo, type: bandTypeOf(vf, st), thin: bandThinDir(p, vf, geo), door: isDoorPanel(p) };
+    if (p !== p0 && src.thin) { if (p0.parameters?.curved) src.warp = bendWarpOf(p, vf, geo); else src.real = p0.geometry; }
+    srcs.push(src);
   }
   const tail = `#${JSON.stringify(cfg.rules)}#${JSON.stringify(cfg.notch ?? {})}#${cfg.skipJoints}${cfg.deduct}#${bodyFrontAxis(body, st).facing}#${body.geometry.uuid}#${JSON.stringify(bodyFaceRolesOf(body))}`;
-  const sig = `${srcs.map(s => `${s.panel.id}:${s.geo.uuid}:${s.type}:${s.vf.edgeBands ? JSON.stringify(s.vf.edgeBands) : ''}`).join('|')}${tail}`;
+  const sig = `${srcs.map(s => `${s.panel.id}:${s.geo.uuid}${s.real ? `~${s.real.uuid}` : ''}:${s.type}:${s.vf.edgeBands ? JSON.stringify(s.vf.edgeBands) : ''}`).join('|')}${tail}`;
   const hit = _bandBody.get(bodyId);
   if (hit && hit.sig === sig) return hit.list;
   // Panel başına korumalı: beklenmedik bir ağ yalnız o paneli bantsız (boyasız) bırakır, gövdenin kalanı etkilenmez.
@@ -2401,7 +2505,7 @@ export function bodyBanding(bodyId: string, st: St = useAppStore.getState()): Pa
     const root = s.vf.split?.root;
     const twins = root ? srcs.filter(o => o !== s && !o.thin && !o.door && o.vf.split?.root === root).map(o => bandTwinOf(o, st)).filter(t => t.box.intersectsBox(reach)) : [];
     const fr = panelFrameOf(s.panel);
-    const k = `${s.geo.uuid}:${s.vf.id}:${s.type}:${s.vf.edgeBands ? JSON.stringify(s.vf.edgeBands) : ''}:${bandVecKey(s.thin)}:${s.door}:${fr ? fr.inv.toArray().map(x => x.toFixed(5)).join(',') : '-'}:${s.panel.parameters?.panelThickness ?? ''}`
+    const k = `${s.geo.uuid}${s.real ? `~${s.real.uuid}` : ''}:${s.vf.id}:${s.type}:${s.vf.edgeBands ? JSON.stringify(s.vf.edgeBands) : ''}:${bandVecKey(s.thin)}:${s.door}:${fr ? fr.inv.toArray().map(x => x.toFixed(5)).join(',') : '-'}:${s.panel.parameters?.panelThickness ?? ''}`
       + `|${near.map(n => `${n.id}:${n.uuid}:${n.name}:${bandVecKey(n.thin)}`).join(';')}|${twins.map(t => `${t.id}:${t.uuid}:${t.name}`).join(';')}${tail}`;
     const hit = _bandPanel.get(s.panel.id);
     if (hit && hit.k === k) return hit.b;
