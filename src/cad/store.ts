@@ -133,6 +133,8 @@ export interface VirtualFace {
   /** SONRADAN BÖLÜNMÜŞ PANELİN PARÇASI (ModuleTools › Panel bölme): parça kendi satırı / sırası / adımları olan sıradan bir paneldir; bölgesi (eğri panelde
    *  katısı) bütün panel gibi çözülür, sonra `spans` ile kendi payına kırpılır. Aynı `root`u taşıyan parçalar birbirini damgalamaz / kesmez. */
   split?: PanelSplit;
+  /** Sonradan bükülmüş düz panel (bkz. PanelBend). Panele `parameters.curved` yazılır: komşuları onu eğri panel gibi görür. */
+  bend?: PanelBend;
   /** (motor yazar; düz panel) Bölünmemiş bölge · parçayı ayıran çizgiler (`n` = kalan taraf) · her açıklığın ölçüldüğü aralık. */
   splitRegen?: { whole: Vec3[]; lines: Array<{ p: Vec3; n: Vec3 }>; ranges: Array<[number, number]> };
 }
@@ -145,6 +147,14 @@ export interface SplitAt { from: 'min' | 'max'; at: number }
 export interface SplitSpan { dir: Vec3 | 'arc' | 'sweep'; lo?: SplitAt; hi?: SplitAt }
 /** `root` = bölünen panelin kimliği (parçaların ortak anahtarı) · `seed` = bölünmemiş bölgenin tohumu (bütün parçalar aynı bölgeyi çözer). */
 export interface PanelSplit { root: string; seed: Vec3; spans: SplitSpan[] }
+/** SONRADAN BÜKÜLEN DÜZ PANEL (ModuleTools › Panel bükme; motor: PanelEngine.bendPanel). Panel düz çözülür (bölgesi, adımları, ölçüsü düz
+ *  paneldeki gibi), katısı son anda kesit çizgisine göre bükülür; UÇLARI YERİNDE KALIR, kesim (açınım) boyu uzar.
+ *  `dir` = büküm yönü: panelin adımsız düzleminde, gövde-yerel birim yön (baskın bileşeni +) — kesit çizgisi bu yönde ilerler.
+ *  YAY (nokta seç + çek): `at` = büküm noktasının panelin o yöndeki ucundan yeri (mm; 'mid' = tam orta, panel uzasa da ortada kalır),
+ *  `pull` = noktanın çekildiği ölçü (mm; + panelin dış yüzü yönünde = vf.normal). Panel iki ucundan ve o noktadan geçen yaydır.
+ *  ÇİZİM (Sketch ile): `shapes` = kesit çizgisi (x = panelin alt ucundan `dir` boyunca mm, y = dış yüzden vf.normal yönünde mm); `len` =
+ *  çizildiği andaki panel boyu — boy değişince çizim orantıyla büyür. */
+export interface PanelBend { dir: Vec3; at?: { from: 'min' | 'max' | 'mid'; at: number }; pull?: number; shapes?: Shape2[]; len?: number }
 /** Bölge bandı: `n` = bandın bağlı olduğu uç (gövde-yerel birim yön). Uç, `from` 'contour' ise yüz konturunun, 'region' ise çözülen bölgenin
  *  `n` ucudur; bant oradan `skip` mm içeride başlar, `size` mm sürer (yoksa bölgenin öbür ucuna kadar). Bant yalnız kırpar, uzatmaz. */
 export interface QuickBand { n: Vec3; from: 'contour' | 'region'; skip: number; size?: number }
@@ -1455,8 +1465,8 @@ export interface AppState {
 
   /** HIZLI GÖVDE modu: köşe birleşimleri + taban (düz/ayaklı/bazalı) + arkalık tek seferde yerleştirilir. */
   quickBodyMode: boolean; setQuickBodyMode: (b: boolean) => void;
-  /** Panel bölme / birleştirme aracı (Assembly rayı › Split · Union; sahnede PanelSplitLayer). */
-  splitTool: 'split' | 'union' | null; setSplitTool: (t: 'split' | 'union' | null) => void;
+  /** Panel bölme / birleştirme / bükme aracı (Assembly rayı › Split · Union · Bend; sahnede PanelSplitLayer). */
+  splitTool: 'split' | 'union' | 'bend' | null; setSplitTool: (t: 'split' | 'union' | 'bend' | null) => void;
   quickBodyConfig: QuickBodyConfig; setQuickBodyConfig: (patch: Partial<QuickBodyConfig>) => void;
   quickBodyBusy: boolean; setQuickBodyBusy: (b: boolean) => void;
   /** Motor uzun bir üretimde: ekran kilitli, bekleme penceresi açık (PanelEngine iş takibi yazar, Ui.BusyOverlay çizer). */

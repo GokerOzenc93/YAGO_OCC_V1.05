@@ -27,14 +27,14 @@ import { create } from 'zustand';
 import { holdOff, useTouch } from '../Input';
 import { type RootState, useFrame, useThree } from '@react-three/fiber';
 import { Html } from '@react-three/drei/web/Html';
-import { type PanelSplit, type SplitAt, type SplitSpan, type VirtualFace, inFocus, sceneSwap, vfOfPanel, type AppState, type FacePickList, type SceneToolStatus, type Shape, Tool, ViewMode, childPanelsOf, facePickGeo, escapeOwners, moduleIds, panelOfVf, requestRebuild, rigidXformMap, shapeById, useAppStore, useFaceRolePicking, focusBlurred, focusSoloed } from './store';
-import { type ExtrudeStep, cloneJson, genId, largestFaceNormal, round1, splitRefCorners, type AxisDir, type AxisLetter, type Vec3, type PressAt, axisDirToVec, flatGroupOfFace, getFacesAndGroups, getShapeMatrix, groupIndexOfFace, listen, outlineGeometry, pressStart, pressStill } from './Geometry';
+import { type PanelBend, type PanelSplit, type SplitAt, type SplitSpan, type VirtualFace, inFocus, sceneSwap, vfOfPanel, type AppState, type FacePickList, type SceneToolStatus, type Shape, Tool, ViewMode, childPanelsOf, facePickGeo, escapeOwners, moduleIds, panelOfVf, requestRebuild, rigidXformMap, shapeById, useAppStore, useFaceRolePicking, focusBlurred, focusSoloed } from './store';
+import { type ExtrudeStep, cloneJson, genId, largestFaceNormal, round1, splitRefCorners, type AxisDir, type AxisLetter, type Vec3, type PressAt, axisDirToVec, flatGroupOfFace, getFacesAndGroups, getShapeMatrix, groupIndexOfFace, listen, outlineGeometry, panelThickness, pressStart, pressStill } from './Geometry';
 import {
   AXIS_DISPLAY, AXIS_RGB, EDGE_ANGLE_THRESHOLD, EX_TEXT, EdgeLines, GizmoDot, SCENE_EX, SceneAngleSector, SceneExArrow, SceneNumInput, ScenePanelGhost, SceneRotateRing,
   enterBodyEdit, gk, numOf, parseNonZero, pickPos, safeEdgePoints, worldPerPixel,
 } from './Scene';
 import { Icon, type IconName, MONO_FONT, UI_FONT } from './Ui';
-import { SnapGlyph } from './DraftView';
+import { SnapGlyph, editBendLine } from './DraftView';
 import { customPanelName, panelTypeOf, panelNameOf } from './ConnectorService';
 import { leftInsetNow } from './store';
 import { type DoorRun, runAt, runNearest, runTo3, deleteDoorGroupWithMembers, doorGroupName } from './DoorService';
@@ -42,13 +42,13 @@ import { backGroupName, deleteBackGroupWithMembers } from './BackService';
 import { deletePanelGroupWithMembers } from './PanelGroupService';
 import { bodyRoleFaces, deletePlinthSetAndSync, finishPlinthEdit, isPlinthRow } from './PlinthService';
 import { removeDrawerBay } from './DrawerService';
-import { SNAP_LABEL, type SnapKind, enterKey, eraseSelection, useDraft } from './Draft';
+import { SNAP_LABEL, type Shape2, type SnapKind, enterKey, eraseSelection, useDraft } from './Draft';
 import { type Cursor, dimActive, dimDelete, rctx, scan, useDim } from './Dim';
 import { type WallFace, deleteItem, useSpace, wallSnapFaces } from './Space';
 import { occludes, solidHit, useMats } from './MaterialService';
 import { type ModBox, type Pose, bodyTransform, captureModule, rotXZ, sceneModBoxes, solvePose, startCopyPlacing, useCatalog, wrapPi } from './CatalogService';
 import { type NotchLive, beginNotchLive } from './NotchService';
-import { curvedRunOfVf, panelStepMatrix, runExtentOf, whenBodySettled } from './PanelEngine';
+import { type BendPath, bendAtOf, bendFrameOf, bendPath, bendPolyline, curvedRunOfVf, panelStepMatrix, runExtentOf, whenBodySettled } from './PanelEngine';
 
 // ═════════════════════════════════════════════════ 1. DURUM · HESAP ═════════════════════════════════════════════════
 type V = THREE.Vector3;
@@ -1353,7 +1353,7 @@ export function PanelPickStrip(): JSX.Element | null {
   );
 }
 
-// ═════════════════════════════════════════════════ PANEL BÖLME · BİRLEŞTİRME (Assembly rayı › Split · Union) ═════════════════════════════════════════════════
+// ═════════════════════════════════════════════════ PANEL BÖLME · BİRLEŞTİRME · BÜKME (Assembly rayı › Split · Union · Bend) ═════════════════════════════════════════════════
 /*
    Goker, 31 Ara 2026: "bir paneli sonradan bölücü ekleyip bölmeye ihtiyacım var; sonradan bölünen paneller listede 2 satır eklensin; basan ve
    basılan panelleri otomatik sırasına göre bulsun; bölünen yerine kenarbandı atamasın birbirine değiyorsa, ancak sonradan kısaldıysa otomatik
@@ -1463,6 +1463,7 @@ function curveFrameOf(t: Target, geo: THREE.BufferGeometry) {
 const curveRef = (run: DoorRun, k: 'arc' | 'sweep'): [number, number] => (k === 'arc' ? [0, run.L] : [run.w0, run.w1]);
 /** İmlecin panelde durduğu yer (gövde-yerel `h`) → bölme çizgisi. Ölçü yakın uçtan, tam mm'ye yuvarlanır. */
 function probeAt(t: Target, h: THREE.Vector3): Probe | { why: string } {
+  if (t.vf.bend) return { why: 'This panel is bent — make it flat (Bend › Flat) before splitting it' };
   const geo = outlineGeometry(t.panel) ?? t.panel.geometry;
   if (!geo?.getAttribute('position')) return { why: 'This panel is still being built' };
   const base = { panelId: t.panel.id, vfId: t.vf.id, bodyId: t.body.id, geo };
@@ -1648,7 +1649,7 @@ function resolvedSpans(t: Target): Map<string, { span: SplitSpan; lo?: number; h
 const near = (x?: number, y?: number): boolean => (x === undefined || y === undefined ? x === y : Math.abs(x - y) < 0.6);
 /** İki parça birleşebilir mi: aynı panelden bölünmüş ve TEK yönde, uç uca (birinin üst kesimi ötekinin alt kesimi); öteki yönlerde payları aynı. */
 function unionPlan(a: Target, b: Target): { lo: Target; hi: Target; spans: SplitSpan[]; /** birleşimin yönü */ dir: SplitSpan['dir'] } | null {
-  if (a.vf.id === b.vf.id || !a.vf.split || !b.vf.split || a.vf.split.root !== b.vf.split.root || a.body.id !== b.body.id) return null;
+  if (a.vf.id === b.vf.id || !a.vf.split || !b.vf.split || a.vf.split.root !== b.vf.split.root || a.body.id !== b.body.id || a.vf.bend || b.vf.bend) return null;
   const A = resolvedSpans(a), B = resolvedSpans(b), keys = [...new Set([...A.keys(), ...B.keys()])];
   const diff = keys.filter(k => !(near(A.get(k)?.lo, B.get(k)?.lo) && near(A.get(k)?.hi, B.get(k)?.hi)));
   if (diff.length !== 1) return null;
@@ -1708,7 +1709,8 @@ async function applyUnion(vfA: string, vfB: string): Promise<string | null> {
 type Hit = { t: Target; h: THREE.Vector3 } | { why: string } | null;
 /** Araç açıkken tuvalin fare olayları: üzerine gelme / tık (sürükleme değil) / sağ tık / tuşlar. Görünüm döndürme ve yakınlaştırma serbesttir;
  *  tık sahnenin kendi seçimine gitmez. `key` true dönerse tuş araca aittir. */
-function usePanelPointer(h: { hover: (hit: Hit) => void; click: (hit: Hit) => void; context: () => boolean; key: (e: KeyboardEvent) => boolean }): void {
+function usePanelPointer(h: { hover: (hit: Hit) => void; click: (hit: Hit) => void; context: () => boolean; key: (e: KeyboardEvent) => boolean;
+  /** her aramada: imleç ışını + altındaki her şey (Bend: çekme ölçüsü ve noktaya yakalanma) */ ray?: (rc: THREE.Raycaster, hits: THREE.Intersection[], camera: THREE.Camera, rect: DOMRect) => void }): void {
   const gl = useThree(s => s.gl), camera = useThree(s => s.camera), scene = useThree(s => s.scene);
   const live = useRef({ camera, scene, h }); live.current = { camera, scene, h };
   useEffect(() => {
@@ -1718,7 +1720,9 @@ function usePanelPointer(h: { hover: (hit: Hit) => void; click: (hit: Hit) => vo
       const r = el.getBoundingClientRect();
       ndc.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
       rc.setFromCamera(ndc, live.current.camera);
-      for (const x of rc.intersectObjects(live.current.scene.children, true)) {
+      const hits = rc.intersectObjects(live.current.scene.children, true);
+      live.current.h.ray?.(rc, hits, live.current.camera, r);
+      for (const x of hits) {
         if (!solidHit(x.object) || !inFocus(x.object)) continue;
         let id: string | null = null;
         for (let o: THREE.Object3D | null = x.object; o; o = o.parent) if (o.name?.startsWith('shape-')) { id = o.name.slice(6); break; }
@@ -1926,8 +1930,291 @@ function UnionTool() {
   );
 }
 
+// ── Bükme (Goker, 31 Ara 2026: "düz bir paneli sonradan bükebileyim … büküm noktasını seçeyim ve bir ölçüde çekiştireyim; ölçü ile ya da bir
+//    noktaya tıklayarak snap ile. 2. mod bükümün çizerek olsun, sketch ile") ──
+/* MODEL ve motor: store.PanelBend · PanelEngine › SONRADAN BÜKÜLEN DÜZ PANEL. ARAÇ: imleç panelin üstünde gezerken en yakın kenar büküm YÖNÜdür;
+   büküm çizgisi o kenara dik, imleçle kayar (ortaya yaklaşınca ortaya oturur). Tık çizgiyi tutar → imleç paneli ÇEKER (dış yüzün o noktadaki yeri):
+   ölçü yazılır, ya da sahnede bir köşeye / kenar ortasına gelince oraya oturur; tık / Enter / sağ tık büker. `Draw` aynı paneli Sketch'te kenardan
+   açar: çizilen tek sürekli çizgi panelin yeni hattıdır. Bükülmüş panele tık ölçülerini geri açar; `Flat` düzleştirir. */
+interface BendAim {
+  panelId: string; vfId: string; bodyId: string; geo: THREE.BufferGeometry; dir: Vec3; N: V; L: V; W: V;
+  x0: number; x1: number; w0: number; w1: number; /** düz dış yüzün N'deki yeri · kalınlık */ h1: number; t: number;
+  /** büküm noktası (L boyunca) · ortaya oturdu mu · ölçünün okunduğu uç · imlecin W'deki yeri */ pos: number; mid: boolean; from: 'lo' | 'hi'; wAt: number;
+  had?: PanelBend;
+}
+const aimLen = (a: BendAim): number => a.x1 - a.x0;
+const aimDist = (a: BendAim): number => (a.from === 'lo' ? a.pos - a.x0 : a.x1 - a.pos);
+const aimAt = (a: BendAim): NonNullable<PanelBend['at']> => (a.mid ? { from: 'mid', at: 0 } : { from: a.from === 'lo' ? 'min' : 'max', at: round1(aimDist(a)) });
+const aimWithDist = (a: BendAim, d: number, from = a.from): BendAim => ({ ...a, from, mid: false, pos: Math.min(a.x1 - 1, Math.max(a.x0 + 1, from === 'lo' ? a.x0 + d : a.x1 - d)) });
+const aimPoint = (a: BendAim, x: number, y: number, w: number): Vec3 => t3(V3().addScaledVector(a.L, a.x0 + x).addScaledVector(a.N, a.h1 + y).addScaledVector(a.W, w));
+const aimProbe = (a: BendAim): Probe => ({ panelId: a.panelId, vfId: a.vfId, bodyId: a.bodyId, geo: a.geo, kind: 'flat', L: a.L, W: a.W, T: a.N, r0: a.x0, r1: a.x1, pos: a.pos, from: a.from,
+  cr: [a.w0, a.w1], tr: [a.h1 - a.t, a.h1], side: a.wAt - a.w0 <= a.w1 - a.wAt ? a.w0 : a.w1 });
+/** İmlecin panelde durduğu yer (gövde-yerel `h`) → büküm yönü ve büküm çizgisi. Bükülmüş panelde kayıtlı yön ve yer. */
+function bendAimAt(t: Target, h: V): BendAim | { why: string } {
+  if (t.vf.curved) return { why: 'This panel already follows a curved face' };
+  const geo = outlineGeometry(t.panel) ?? t.panel.geometry;
+  if (!geo?.getAttribute('position')) return { why: 'This panel is still being built' };
+  const M = panelStepMatrix(t.panel), had = t.vf.bend;
+  let dir: Vec3;
+  if (had) dir = had.dir;
+  else {
+    const fr = flatFrameOf(geo);
+    if (!fr) return { why: 'This panel cannot be bent' };
+    let best = Infinity, e = fr.D1;
+    for (const [a, b] of fr.edges) { const d = segDist(h, a, b); if (d < best) { best = d; e = b.clone().sub(a).normalize(); } }
+    // Yön panelin ADIMSIZ çerçevesinde saklanır, baskın bileşeni + (motor adımları kendisi uygular).
+    const Lc = (Math.abs(e.dot(fr.D1)) >= Math.abs(e.dot(fr.D2)) ? fr.D1 : fr.D2).clone(), L0 = M ? Lc.transformDirection(M.clone().invert()) : Lc;
+    const ax = [Math.abs(L0.x), Math.abs(L0.y), Math.abs(L0.z)], dom = ax.indexOf(Math.max(...ax));
+    if (L0.getComponent(dom) < 0) L0.negate();
+    dir = [clean(L0.x), clean(L0.y), clean(L0.z)];
+  }
+  const f = bendFrameOf(t.vf, dir, geo, M);
+  if (!f || f.x1 - f.x0 < 20) return { why: 'This panel is too short to bend' };
+  // Bükülmüş panelde düz dış yüz ağdan okunamaz: VF düzlemi + parametredeki kalınlık.
+  const q = had && t.vf.vertices[0] ? V3(...t.vf.vertices[0]) : null;
+  const h1 = q ? (M ? q.applyMatrix4(M) : q).dot(f.N) : f.h1, th = q ? panelThickness(t.panel) : f.h1 - f.h0;
+  const len = f.x1 - f.x0, mid0 = (f.x0 + f.x1) / 2, raw = had ? f.x0 + bendAtOf(had, len) : Math.min(f.x1 - 1, Math.max(f.x0 + 1, h.dot(f.L)));
+  const mid = had ? !had.at || had.at.from === 'mid' : Math.abs(raw - mid0) < Math.max(6, len * 0.03), from: 'lo' | 'hi' = had?.at?.from === 'max' ? 'hi' : had?.at?.from === 'min' ? 'lo' : raw <= mid0 ? 'lo' : 'hi';
+  const base: BendAim = { panelId: t.panel.id, vfId: t.vf.id, bodyId: t.body.id, geo, dir, N: f.N, L: f.L, W: f.W, x0: f.x0, x1: f.x1, w0: f.w0, w1: f.w1, h1, t: th,
+    pos: mid ? mid0 : raw, mid, from, wAt: Math.min(f.w1, Math.max(f.w0, h.dot(f.W))), had };
+  return mid || had ? base : { ...aimWithDist(base, Math.max(1, Math.round(from === 'lo' ? raw - f.x0 : f.x1 - raw)), from) };
+}
+const bendOf = (a: BendAim, pull: number): PanelBend => ({ dir: a.dir, at: aimAt(a), pull: round1(pull) });
+/** Bükülmüş panelin tel önizlemesi (gövde-yerel parça çiftleri): dış ve iç hat iki kenarda + aradaki çıtalar; `apex` = çekilen nokta. */
+function bendWire(a: BendAim, path: BendPath): { lines: Vec3[]; edge: Vec3[] } {
+  const outer = bendPolyline(path, 0, 10), inner = bendPolyline(path, a.t, 10), lines: Vec3[] = [], edge: Vec3[] = [];
+  const run = (pts: Array<{ x: number; y: number }>, w: number, into: Vec3[]) => { for (let i = 0; i + 1 < pts.length; i++) into.push(aimPoint(a, pts[i].x, pts[i].y, w), aimPoint(a, pts[i + 1].x, pts[i + 1].y, w)); };
+  for (const w of [a.w0, a.w1]) { run(outer, w, edge); run(inner, w, lines); }
+  const rungs = Math.max(2, Math.min(14, Math.round(outer.length / 6)));
+  for (let k = 0; k <= rungs; k++) {
+    const i = Math.round((k * (outer.length - 1)) / rungs), p = outer[i], qn = inner[Math.min(inner.length - 1, i)];
+    lines.push(aimPoint(a, p.x, p.y, a.w0), aimPoint(a, p.x, p.y, a.w1));
+    for (const w of [a.w0, a.w1]) lines.push(aimPoint(a, p.x, p.y, w), aimPoint(a, qn.x, qn.y, w));
+  }
+  return { lines, edge };
+}
+/** Büker / büküm ölçüsünü değiştirir / düzleştirir (`bend` null). Panele `curved` da yazılır: komşuların bölgesi ilk üretimde doğru çözülsün. */
+async function applyBend(a: Pick<BendAim, 'panelId' | 'vfId' | 'bodyId'>, bend: PanelBend | null): Promise<string | null> {
+  const st = useAppStore.getState();
+  if (!shapeById(a.panelId, st.shapes) || !st.virtualFaces.some(f => f.id === a.vfId)) return 'The panel changed — point at it again';
+  useAppStore.setState(s => ({
+    virtualFaces: s.virtualFaces.map(f => (f.id === a.vfId ? { ...f, bend: bend ?? undefined } : f)),
+    shapes: s.shapes.map(x => (x.id === a.panelId ? { ...x, parameters: { ...x.parameters, curved: bend ? true : undefined } } : x)),
+  }));
+  await requestRebuild(a.bodyId);
+  await whenBodySettled(a.bodyId);
+  return null;
+}
+/** Uniform ölçek (çizim, panelin boyu değiştiyse orantıyla açılır). */
+function scaleShape2(s: Shape2, k: number): Shape2 {
+  const p = (q: { x: number; y: number }) => ({ x: q.x * k, y: q.y * k });
+  return s.t === 'line' ? { ...s, a: p(s.a), b: p(s.b) } : s.t === 'pline' ? { ...s, v: s.v.map(q => ({ ...q, ...p(q) })) }
+    : s.t === 'ellipse' ? { ...s, c: p(s.c), mx: p(s.mx) } : { ...s, c: p(s.c), r: s.r * k };
+}
+/** 2. MOD — bükümü çizerek: panel Sketch'te kenardan (kesit) açılır. Araç kapanır (Sketch kendi fare olaylarını dinler). */
+function beginBendDraw(a: BendAim): string | null {
+  const st = useAppStore.getState(), body = shapeById(a.bodyId, st.shapes), vf = st.virtualFaces.find(f => f.id === a.vfId);
+  if (!body || !vf) return 'The panel changed — point at it again';
+  const Mb = getShapeMatrix(body), len = aimLen(a), dirW = (v: V) => t3(v.clone().transformDirection(Mb));
+  const had = a.had, path = had && !had.shapes?.length ? bendPath(had, len, a.t) : null;
+  let shapes: Shape2[] = [{ t: 'line', a: { x: 0, y: 0 }, b: { x: len, y: 0 } }];
+  if (had?.shapes?.length) shapes = had.shapes.map(s => scaleShape2(s, had.len && had.len > 1 ? len / had.len : 1));
+  else if (path && typeof path !== 'string' && path.segs[0]?.c) {
+    // yay kipindeki büküm çizime tek yay olarak geçer (bulge = ok / yarım kiriş; saat yönünde −)
+    const c = path.segs[0].c!, r = Math.hypot(c.x, c.y), sag = r - Math.abs(c.y);
+    shapes = [{ t: 'pline', v: [{ x: 0, y: 0, b: (path.segs[0].ccw ? 1 : -1) * (sag / (len / 2)) }, { x: len, y: 0 }] }];
+  }
+  const name = panelNameOf(vf), target = { panelId: a.panelId, vfId: a.vfId, bodyId: a.bodyId }, dir = a.dir, t = a.t;
+  useAppStore.getState().setSplitTool(null);
+  const ok = editBendLine({
+    panelId: a.panelId, name: `Bend · ${name}`, len, t,
+    origin: t3(V3(...aimPoint(a, 0, 0, a.w0)).applyMatrix4(Mb)), u: dirW(a.L), v: dirW(a.N), n: dirW(V3().crossVectors(a.L, a.N)),
+    center: V3(...aimPoint(a, len / 2, 0, a.w0)).applyMatrix4(Mb), shapes,
+    check: list => { const p = bendPath({ dir, shapes: list, len }, len, t); return typeof p === 'string' ? p : null; },
+    apply: list => {
+      const flat = list.length === 1 && list[0].t === 'line' && Math.abs(list[0].a.y) < 0.05 && Math.abs(list[0].b.y) < 0.05;
+      return applyBend(target, flat ? null : { dir, shapes: list, len: round1(len) });
+    },
+  });
+  return ok ? null : 'Finish the drawing that is open first';
+}
+
+const GREEN = '#16a34a';
+const BEND_IN: React.CSSProperties = { ...EX_TEXT, width: '5.2ch', fontSize: 13, textAlign: 'right', border: 'none', borderBottom: `1.5px solid ${SCENE_EX.dyn.main}`, background: 'transparent', outline: 'none', padding: '0 1px', pointerEvents: 'auto' };
+const BEND_BTN: React.CSSProperties = { ...TOOL_BTN, width: 'auto', padding: '0 7px', fontSize: 11.5, fontWeight: 600, fontFamily: UI_FONT };
+const _snapPts = new WeakMap<THREE.BufferGeometry, V[]>();
+/** Yakalanacak noktalar (nesne-yerel): keskin kenarların uçları ve ortaları. */
+function snapPointsOf(geo: THREE.BufferGeometry): V[] {
+  let pts = _snapPts.get(geo);
+  if (!pts) {
+    pts = [];
+    const ep = safeEdgePoints(geo, 15) ?? [], seen = new Set<string>();
+    const put = (x: number, y: number, z: number) => { const k = `${Math.round(x * 4)},${Math.round(y * 4)},${Math.round(z * 4)}`; if (!seen.has(k)) { seen.add(k); pts!.push(V3(x, y, z)); } };
+    if (ep.length <= 6000) for (let i = 0; i + 1 < ep.length; i += 2) { const a = ep[i], b = ep[i + 1]; put(a[0], a[1], a[2]); put(b[0], b[1], b[2]); put((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2); }
+    _snapPts.set(geo, pts);
+  }
+  return pts;
+}
+
+/** Ölçü kutusu. Metni KENDİ durumunda tutar: sahnedeki Html ayrı bir React köküdür, araçtaki durum oraya gecikmeli döner — metin araçta dursaydı
+ *  hızlı yazılan rakamlar kayboluyordu. `follow`: kutu yazılana dek dışarıdaki ölçüyü izler (imleç çekerken); ilk tuş hepsinin yerine yazılır. */
+function BendField({ shown, follow, color, line, name, title, auto, onText, onEnter, onEsc }: {
+  shown: string; follow: boolean; color: string; line: string; name: string; title: string; auto?: boolean; onText: (t: string) => void; onEnter: () => void; onEsc: () => void;
+}) {
+  const [text, setText] = useState(shown), dirty = useRef(false);   // dirty: yazılmaya başlandı (araç bunu bir kare sonra öğrenir)
+  useEffect(() => { if (follow && !dirty.current) setText(shown); }, [shown, follow]);
+  return (
+    <input autoFocus={auto} type="text" inputMode="decimal" spellCheck={false} value={text} title={title} style={{ ...BEND_IN, color, borderBottomColor: line }} {...{ [`data-bend-${name}`]: '' }}
+      onFocus={e => e.currentTarget.select()} onChange={e => { dirty.current = true; setText(e.target.value); onText(e.target.value); }}
+      onKeyDown={e => { e.stopPropagation(); if (follow && !dirty.current && e.key.length === 1) e.currentTarget.select(); if (e.key === 'Enter') onEnter(); if (e.key === 'Escape') onEsc(); }} />
+  );
+}
+function BendTool() {
+  const [hover, setHover] = useState<BendAim | null>(null), [armed, setArmed] = useState<{ a: BendAim; pull: number; /** ölçü yazıldı: imleç artık çekmez */ typed: boolean; snap: Vec3 | null; n: number } | null>(null);
+  const [note, setNote] = useState<string | null>(null), [busy, setBusy] = useState(false);
+  const gl = useThree(s => s.gl), invalidate = useThree(s => s.invalidate);
+  const live = useRef({ armed, busy }); live.current = { armed, busy };
+  const serial = useRef(0), scene = useThree(s => s.scene), snapList = useRef<{ n: number; pts: V[] } | null>(null);
+  const pathOf = (a: BendAim, pull: number) => (a.had?.shapes?.length && !pull ? bendPath(a.had, aimLen(a), a.t) : bendPath(bendOf(a, pull), aimLen(a), a.t));
+  const run = async (a: BendAim, bend: PanelBend | null) => {
+    if (live.current.busy) return;
+    if (bend) { const p = bendPath(bend, aimLen(a), a.t); if (typeof p === 'string') { setNote(p); return; } if (!p) bend = null; }
+    if (!bend && !a.had) { setNote('Pull the point out first — or type a size'); return; }
+    setBusy(true); setNote(bend ? 'Bending…' : 'Straightening…');
+    let err: string | null = null;
+    try { err = await applyBend(a, bend); } catch (e) { console.warn('[YAGO][BÜKME] bükülemedi:', e); err = 'Could not bend this panel'; }
+    setBusy(false); setArmed(null); setHover(null);
+    setNote(err ?? (bend ? '✓ Bent — the ends stayed in place, the list shows the unrolled size' : '✓ Flat again'));
+  };
+  const apply = () => { const m = live.current.armed; if (m) void run(m.a, m.pull || !m.a.had?.shapes?.length ? bendOf(m.a, m.pull) : m.a.had!); };
+  usePanelPointer({
+    ray: (rc, _hits, camera, rect) => {
+      const m = live.current.armed;
+      if (!m || m.typed || live.current.busy || m.a.had?.shapes?.length) return;
+      const a = m.a, body = shapeById(a.bodyId);
+      if (!body) return;
+      const inv = getShapeMatrix(body).invert(), px = (v: V) => { const q = v.clone().project(camera); return { x: (q.x + 1) * rect.width / 2, y: (1 - q.y) * rect.height / 2 }; };
+      // 1) sahnede bir noktaya yakalanma: görünen katıların köşeleri / kenar ortaları, imlece 12 px içinde en yakını (liste tutuşta bir kez kurulur)
+      if (snapList.current?.n !== m.n) {
+        const pts: V[] = [];
+        scene.traverse(o => {
+          const geo = (o as THREE.Mesh).isMesh ? ((o as THREE.Mesh).geometry as THREE.BufferGeometry | undefined) : undefined;
+          if (!geo?.getAttribute?.('position') || !solidHit(o) || !inFocus(o)) return;
+          let id: string | null = null;
+          for (let q: THREE.Object3D | null = o; q; q = q.parent) { if (!q.visible) return; if (!id && q.name?.startsWith('shape-')) id = q.name.slice(6); }
+          if (!id || id === a.panelId) return;
+          o.updateWorldMatrix(true, false);
+          for (const q of snapPointsOf(geo)) pts.push(q.clone().applyMatrix4(o.matrixWorld));
+        });
+        // + referans küplerin köşeleri (küp sahnede tel olarak durur, katı sayılmaz)
+        for (const sh of useAppStore.getState().shapes) {
+          if (sh.type !== 'box' || !sh.geometry) continue;
+          const Ms = getShapeMatrix(sh);
+          for (const q of snapPointsOf(sh.geometry)) pts.push(q.clone().applyMatrix4(Ms));
+        }
+        snapList.current = { n: m.n, pts };
+      }
+      const at = px(rc.ray.origin.clone().add(rc.ray.direction));   // imlecin ekrandaki yeri
+      let snap: V | null = null, best = 12;
+      for (const w of snapList.current.pts) { const s = px(w), d = Math.hypot(s.x - at.x, s.y - at.y); if (d < best) { best = d; snap = w; } }
+      let pull: number | null = null;
+      if (snap) {
+        // dışarıdaki noktaya panelin DIŞ yüzü, içerideki noktaya İÇ yüzü değer
+        const s = snap.clone().applyMatrix4(inv).dot(a.N) - a.h1;
+        pull = s > 0 ? s : s < -a.t ? s + a.t : 0;
+      } else {
+        // 2) serbest çekme: imleç ışınının, büküm noktasından geçen N doğrusuna en yakın yeri (tam mm)
+        const o = rc.ray.origin.clone().applyMatrix4(inv), d = rc.ray.direction.clone().transformDirection(inv), P0 = V3(...aimPoint(a, a.pos - a.x0, 0, a.wAt));
+        const w = P0.clone().sub(o), b = a.N.dot(d), den = 1 - b * b;
+        if (den > 1e-3) pull = Math.round((b * d.dot(w) - a.N.dot(w)) / den);
+      }
+      if (pull === null) return;
+      const pl = round1(pull), sp = snap ? t3(snap.clone().applyMatrix4(inv)) : null;
+      if (pl !== m.pull || !!sp !== !!m.snap) setArmed({ ...m, pull: pl, snap: sp });
+    },
+    hover: hit => {
+      if (live.current.busy || live.current.armed) return;
+      const p = hit && 't' in hit ? bendAimAt(hit.t, hit.h) : hit;
+      if (p && 'why' in p) { setHover(null); setNote(p.why); gl.domElement.style.cursor = 'not-allowed'; return; }
+      setHover(p); gl.domElement.style.cursor = p ? 'crosshair' : '';
+      if (p) setNote(null);
+    },
+    click: hit => {
+      if (live.current.busy) return;
+      if (live.current.armed) { apply(); return; }
+      const p = hit && 't' in hit ? bendAimAt(hit.t, hit.h) : hit;
+      if (p && 'why' in p) { setNote(p.why); return; }
+      if (p) { setArmed({ a: p, pull: p.had?.pull ?? 0, typed: !!p.had, snap: null, n: ++serial.current }); setHover(null); setNote(null); }
+    },
+    context: () => { if (live.current.armed) apply(); return !!live.current.armed; },
+    key: e => {
+      if (e.key === 'Escape') { if (live.current.armed) setArmed(null); else useAppStore.getState().setSplitTool(null); return true; }
+      if (e.key === 'Enter' && live.current.armed) { apply(); return true; }
+      return false;
+    },
+  });
+  // Tutulan panel yeniden üretildiyse (başka bir işlem) bırakılır.
+  useEffect(() => useAppStore.subscribe(s => {
+    const m = live.current.armed; if (!m || live.current.busy) return;
+    const p = s.shapes.find(x => x.id === m.a.panelId);
+    if (!p || (outlineGeometry(p) !== m.a.geo && p.geometry !== m.a.geo)) setArmed(null);
+  }), []);
+  const shown = armed?.a ?? hover, pv = useMemo(() => (shown ? previewOf(aimProbe(shown)) : null), [shown]);
+  const path = useMemo(() => (armed ? pathOf(armed.a, armed.pull) : hover?.had ? bendPath(hover.had, aimLen(hover), hover.t) : null), [armed, hover]);
+  const wire = useMemo(() => (shown && path && typeof path !== 'string' ? bendWire(shown, path) : null), [shown, path]);
+  const bad = typeof path === 'string' ? path : null, drawn = !!shown?.had?.shapes?.length;
+  useEffect(() => {
+    const r = path && typeof path !== 'string' && path.r ? ` · R ${Math.round(path.r)}` : '', un = path && typeof path !== 'string' ? ` · unrolled ${fmt(path.arc)}` : '';
+    useAppStore.getState().setSceneExStatus({
+      label: 'Bend', type: null, steps: ['Point', 'Pull'], step: armed ? 1 : 0,
+      text: armed ? (drawn && !armed.pull ? 'This panel was bent by drawing — Draw opens it again, or type a pull to make it a plain arc'
+        : 'Move the pointer to pull the panel, type the size, or click a corner in the scene — then click to bend')
+        : 'Point at a panel near the edge it should bend along, then click the bend point',
+      note: note ?? bad ?? (armed ? `${armed.snap ? 'On the point · ' : ''}pull ${fmt(armed.pull)} mm${r}${un}`
+        : shown ? (shown.had ? `Bent${drawn ? ' by drawing' : ` · pull ${fmt(shown.had.pull ?? 0)} mm`} — click to change` : `${shown.mid ? 'Middle' : `${fmt(aimDist(shown))} mm from the end`}`) : null),
+      keys: armed ? [{ k: 'Click', t: 'bend' }, { k: 'Enter', t: 'bend' }, { k: 'Esc', t: 'back' }] : [{ k: 'Click', t: 'hold the point' }, { k: 'Esc', t: 'exit' }],
+    });
+    invalidate();
+  }, [shown, armed, note, bad, path, drawn, invalidate]);
+  if (!shown || !pv) return null;
+  const a = shown, len = aimLen(a), apexY = armed ? armed.pull : 0, tip = aimPoint(a, a.pos - a.x0, apexY, a.wAt), root = aimPoint(a, a.pos - a.x0, 0, a.wAt);
+  const num = (t: string): number | null => numOf(t);
+  return (
+    <BodyFrame bodyId={a.bodyId}>
+      <PanelOutline geo={a.geo} color={wire ? INK : ORANGE} width={wire ? 1 : 1.2} />
+      {wire && <EdgeLines points={wire.lines} color={ORANGE} width={1.2} order={1013} />}
+      {wire && <EdgeLines points={wire.edge} color={ORANGE} width={3} order={1014} />}
+      {!wire && <EdgeLines points={pv.b} color={INK} width={1.4} order={1013} />}
+      {!wire && <EdgeLines points={pv.a} color={ORANGE} width={3.2} order={1014} />}
+      <EdgeLines points={pv.cut} color={ORANGE} width={armed ? 1.6 : 2} order={1015} />
+      {armed && Math.abs(apexY) > 0.5 && <EdgeLines points={[root, tip]} color={armed.snap ? GREEN : ORANGE} width={2} order={1016} />}
+      {armed?.snap && <Html position={armed.snap} center zIndexRange={[60, 90]} style={{ pointerEvents: 'none' }}><div style={{ width: 11, height: 11, border: `2px solid ${GREEN}`, background: 'rgba(255,255,255,0.7)' }} data-bend-snap /></Html>}
+      {!armed && !a.had && <Html position={pv.atA} center zIndexRange={[60, 90]} style={{ pointerEvents: 'none' }}><span style={{ ...LABEL, color: ORANGE }}>{a.mid ? 'middle' : fmt(pv.lenA)}</span></Html>}
+      {!armed && !a.had && !a.mid && <Html position={pv.atB} center zIndexRange={[60, 90]} style={{ pointerEvents: 'none' }}><span style={{ ...LABEL, color: '#6b645c' }}>{fmt(pv.lenB)}</span></Html>}
+      {armed && (
+        <Html key={armed.n} position={tip} center zIndexRange={[60, 90]} style={{ pointerEvents: 'none', transform: 'translate(0, -30px)' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 5, opacity: busy ? 0.5 : 1, whiteSpace: 'nowrap' }} data-bend-entry onPointerDown={e => e.stopPropagation()} onContextMenu={e => e.preventDefault()}>
+            <span style={{ ...LABEL, color: '#6b645c', fontSize: 11 }}>at</span>
+            <BendField shown={armed.a.mid ? fmt(len / 2) : fmt(aimDist(armed.a))} follow={false} color="#57534e" line="#a8a29e" name="at" title="Bend point from the end of the panel (mm)"
+              onText={tx => { const v = num(tx); if (v !== null && v >= 1 && v <= len - 1) setArmed(m => (m ? { ...m, a: aimWithDist(m.a, v) } : m)); }} onEnter={apply} onEsc={() => setArmed(null)} />
+            <span style={{ ...LABEL, color: ORANGE, fontSize: 11 }}>pull</span>
+            <BendField auto shown={fmt(armed.pull)} follow={!armed.typed} color={bad ? '#dc2626' : SCENE_EX.dyn.main} line={SCENE_EX.dyn.main} name="pull"
+              title="How far the point is pulled (mm) — plus is outward, minus is into the cabinet. Enter bends, Esc lets go"
+              onText={tx => { const v = num(tx); setArmed(m => (m ? { ...m, typed: true, snap: null, pull: v ?? m.pull } : m)); }} onEnter={apply} onEsc={() => setArmed(null)} />
+            <span style={{ ...LABEL, color: '#6b645c', fontSize: 11 }}>mm</span>
+            <button type="button" style={{ ...TOOL_BTN, color: '#fffdf9', background: ORANGE, borderColor: ORANGE }} title="Bend" data-bend-ok onClick={() => { if (!busy) apply(); }}>✓</button>
+            <button type="button" style={TOOL_BTN} title="Let the panel go" data-bend-cancel onClick={() => setArmed(null)}>✕</button>
+            <button type="button" style={BEND_BTN} title="Draw the bend with Sketch — the panel opens from its edge" data-bend-draw onClick={() => { if (busy) return; const err = beginBendDraw(armed.a); if (err) setNote(err); }}>✎ Draw</button>
+            {armed.a.had && <button type="button" style={BEND_BTN} title="Make this panel flat again" data-bend-flat onClick={() => { if (!busy) void run(armed.a, null); }}>Flat</button>}
+          </div>
+        </Html>
+      )}
+    </BodyFrame>
+  );
+}
+
 /** Sahne katmanı (CadApp, tuvalin içinde): araç kapalıyken hiçbir şey çizmez, dinlemez. */
 export function PanelSplitLayer(): React.ReactElement | null {
   const tool = useAppStore(s => s.splitTool);
-  return tool === 'split' ? <SplitTool /> : tool === 'union' ? <UnionTool /> : null;
+  return tool === 'split' ? <SplitTool /> : tool === 'union' ? <UnionTool /> : tool === 'bend' ? <BendTool /> : null;
 }

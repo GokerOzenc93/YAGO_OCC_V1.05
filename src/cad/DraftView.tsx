@@ -1176,6 +1176,39 @@ function finishTopOutline(save: boolean): string | null {
   setSession(null); takeEntities(ses.planeId); leaveFace();
   return null;
 }
+// ── PANELİN BÜKÜM ÇİZGİSİ (ModuleTools › Panel bükme › Draw) ──
+/* Goker, 31 Ara 2026: "2. mod bükümün çizerek olsun, sketch ile". Tezgah hattıyla aynı düzen: panel KENARDAN (kesit) açılır — x = panel boyunca,
+   y = dış yüzden dışa. Panelin düz kesiti referans çizgi olarak durur (yakalanır, sonuca girmez); çizilen TEK sürekli çizgi panelin dış yüzünün
+   yeni hattıdır (uçlara varmıyorsa ucundan teğet sürer). Update paneli büker; düz tek çizgi paneli düzleştirir. Sahibi ModuleTools'tur. */
+export interface BendDraw {
+  panelId: string; name: string; len: number; t: number; origin: V3; u: V3; v: V3; n: V3; center: THREE.Vector3; shapes: Shape2[];
+  /** çizim bükülebilir mi (neden metni / null) */ check: (shapes: Shape2[]) => string | null; apply: (shapes: Shape2[]) => Promise<string | null>;
+}
+let bendDraw: BendDraw | null = null;
+export function editBendLine(b: BendDraw): boolean {
+  if (useDraft.getState().session) return false;
+  cancelCommand(); cancelFacePick(true); keepPose();
+  const planeId = activatePlane({ kind: 'face', free: 'view', origin: b.origin, u: b.u, v: b.v, n: b.n, label: 'Bend' }, true);
+  useDraft.setState({ undoStack: [], redoStack: [] });
+  loadEntities([{ t: 'pline', v: [{ x: 0, y: 0 }, { x: b.len, y: 0 }, { x: b.len, y: -b.t }, { x: 0, y: -b.t }], closed: true }], planeId, undefined, undefined, undefined, null, null, true);
+  loadEntities(b.shapes, planeId);
+  bendDraw = b; sessionBase = sessionKey(planeId);
+  setSession({ targetId: b.panelId, featureId: '', name: b.name, planeId, bend: true });
+  setIsolate(null); setAround('full'); setPanelOpen(true);
+  // Sahne DİK kalsın (dolap yan yatmasın): bakış yatay ise yukarısı dünyanın yukarısıdır; panel üstten / alttan görülüyorsa çizimin Y'si.
+  const n = new THREE.Vector3(...b.n), up = new THREE.Vector3(0, 1, 0).addScaledVector(n, -n.y);
+  sceneApi.fly?.(b.center, n, up.lengthSq() > 0.05 ? up.normalize() : new THREE.Vector3(...b.v), Math.max(b.len, 200) * 1.1);
+  return true;
+}
+const bendShapes = (): Shape2[] => { const st = useDraft.getState(), ses = st.session; return ses ? st.entities.filter(e => e.plane === ses.planeId && !e.ref && !e.cl).map(stripEnt) : []; };
+async function finishBendLine(save: boolean): Promise<string | null> {
+  const ses = useDraft.getState().session!, b = bendDraw;
+  cancelCommand();
+  const shapes = save && b ? bendShapes() : [], err = save && b ? b.check(shapes) : null;
+  if (err) return err;
+  setSession(null); takeEntities(ses.planeId); leaveFace(); bendDraw = null;
+  return save && b ? b.apply(shapes) : null;
+}
 function finishSpaceEdit(save: boolean, stay: boolean): string | null {
   const st = useDraft.getState(), ses = st.session!, h = spaceHost(ses.targetId), f = h?.feats.find(x => x.id === ses.featureId);
   cancelCommand();
@@ -1291,6 +1324,7 @@ export async function finishSketchEdit(save: boolean, stay = false): Promise<str
   if (!ses) return null;
   if (ses.walls) return finishWalls(save);
   if (ses.top) return finishTopOutline(save);
+  if (ses.bend) return finishBendLine(save);
   if (ses.space) return finishSpaceEdit(save, stay);
   const target = shapeById(ses.targetId), f = sketchFeaturesOf(target).find(x => x.id === ses.featureId);
   cancelCommand();
@@ -1716,7 +1750,8 @@ export const DraftLayer: React.FC = () => {
   // Hedef (panel / gövde) silinirse düzenleme oturumu, izolasyon ve o yüzün düzlemi düşer.
   useEffect(() => {
     const st = useDraft.getState(), gone = (id: string) => !shapes.some(s => s.id === id);
-    if (st.session && !st.session.space && !st.session.walls && !st.session.top && gone(st.session.targetId)) {
+    if (st.session?.bend && gone(st.session.targetId)) void finishBendLine(false);
+    else if (st.session && !st.session.space && !st.session.walls && !st.session.top && gone(st.session.targetId)) {
       takeEntities(st.session.planeId); setSketchSuppressed(null); setSession(null); dropBodyPreview();
       if (applyBeforeEdit) { setApply(applyBeforeEdit); applyBeforeEdit = null; }
     } else if (previewSrc && st.session?.targetId === previewSrc.shapeId) {
@@ -2457,6 +2492,25 @@ const TopEdit: React.FC<{ tip: TipFn }> = ({ tip }) => {
     </Section>
   );
 };
+/** Panelin büküm çizgisi: çizimin bükülebilir olup olmadığı + Update / Cancel. */
+const BendEdit: React.FC<{ tip: TipFn }> = ({ tip }) => {
+  const entities = useDraft(s => s.entities), [msg, setMsg] = useState<string | null>(null), [busy, setBusy] = useState(false);
+  const why = useMemo(() => (bendDraw ? bendDraw.check(bendShapes()) : null), [entities]);   // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { setMsg(null); }, [entities]);
+  const finish = async (save: boolean) => { setBusy(true); try { setMsg(await finishSketchEdit(save)); } catch (e) { setMsg(`Failed: ${(e as Error)?.message ?? e}`); } setBusy(false); };
+  return (
+    <Section title="Bend line">
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }} data-bend-edit="">
+        <div style={{ fontSize: 11, lineHeight: 1.4, color: P.faint }}>You are looking at the panel from its edge. Draw one line from end to end — lines and arcs — the panel follows it. The grey box is the flat panel.</div>
+        <div style={{ display: 'flex', gap: 5 }}>
+          <button className="dp-primary" disabled={busy || !!why} data-bend-save="" onClick={() => { void finish(true); }} {...tip('Bend the panel along this line')}><DIcon name="check" size={17} />Bend panel</button>
+          <button className="dp-ghost" disabled={busy} onClick={() => { void finish(false); }} {...tip('Leave the panel as it was')}>Cancel</button>
+        </div>
+        {(msg ?? why) && <div style={{ fontSize: 11, lineHeight: 1.35, color: msg ? '#b91c1c' : '#b45309' }}>{msg ?? why}</div>}
+      </div>
+    </Section>
+  );
+};
 /** Yüze uygula: kapalı profiller adım olur (Cut / Shape); oturumda aynı blok adımın ayarlarını gösterir. */
 const FaceApply: React.FC<{ tip: TipFn }> = ({ tip }) => {
   const apply = useDraft(s => s.apply), session = useDraft(s => s.session), activePlane = useDraft(s => s.activePlane);
@@ -2778,7 +2832,7 @@ export const DrawingPanel: React.FC = () => {
               </div>
             )}
           </Section>}
-          {!Host && onFace && !planePick && (session?.walls ? <WallsEdit tip={tip} /> : session?.top ? <TopEdit tip={tip} /> : free ? <MakeBody tip={tip} /> : <FaceApply tip={tip} />)}
+          {!Host && onFace && !planePick && (session?.walls ? <WallsEdit tip={tip} /> : session?.top ? <TopEdit tip={tip} /> : session?.bend ? <BendEdit tip={tip} /> : free ? <MakeBody tip={tip} /> : <FaceApply tip={tip} />)}
           <Section title="Draw">
             {/* Çizilecek nesnenin türü: normal çizgi · referans çizgi (bütün araçlar referans çizer; sonuca girmez, yalnız yakalanır). */}
             <div style={{ display: 'flex', gap: 6, marginBottom: 10 }}>

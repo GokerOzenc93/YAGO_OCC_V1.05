@@ -3349,7 +3349,9 @@ async function applyQuickBodyInner(shapeId: string, cfg: QuickBodyConfig, opts: 
       ...(old?.vf.connectorFlip !== undefined ? { connectorFlip: old.vf.connectorFlip } : {}), ...(old?.vf.connectorEdges ? { connectorEdges: old.vf.connectorEdges } : {}),
       ...(old?.vf.edgeBands ? { edgeBands: old.vf.edgeBands } : {}),
       // Sonradan bölünmüş parça (ModuleTools › Panel bölme): revizyonda bölünmüş kalır — öteki parçalar ayrı panellerdir, motor payı yeniden kırpar.
-      ...(old?.vf.split ? { split: old.vf.split, splitRegen: old.vf.splitRegen } : {}) };
+      ...(old?.vf.split ? { split: old.vf.split, splitRegen: old.vf.splitRegen } : {}),
+      // Sonradan bükülmüş panel (ModuleTools › Panel bükme): revizyonda bükülmüş kalır.
+      ...(old?.vf.bend ? { bend: old.vf.bend } : {}) };
     if (opts.bound === false) { vf.doorBound = false; vf.backBound = false; }
     if (opts.doorBound !== undefined) vf.doorBound = opts.doorBound;
     if (opts.backBound !== undefined) vf.backBound = opts.backBound;

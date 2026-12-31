@@ -958,6 +958,9 @@ export const SidebarRail: React.FC<{ activeTab: SidebarTab; hasShape: boolean }>
       title: 'Split a panel in two: point at the panel near the edge you want to divide — a line follows the pointer (along the bend on a bent panel) — click, type the size, Enter' },
     { key: 'union', label: 'Union', icon: 'panel-union', active: s.splitTool === 'union', onClick: () => s.setSplitTool(s.splitTool === 'union' ? null : 'union'),
       title: 'Join two pieces of a split panel back into one: click one piece, then the piece next to it' },
+    // Sonradan bükme (Goker, 31 Ara 2026: "panel bölme ve union ardına panel bükme olsun").
+    { key: 'bend', label: 'Bend', icon: 'panel-bend', active: s.splitTool === 'bend', onClick: () => s.setSplitTool(s.splitTool === 'bend' ? null : 'bend'),
+      title: 'Bend a flat panel: point at the panel near the edge it should bend along and click the bend point, then pull it — type the size or click a corner in the scene. Draw opens the panel in Sketch to draw the bend' },
   ];
   // Aksesuar: kategori raydan seçilir (panelde ayrıca tip seçimi yok); kütüphane gövdeden bağımsız → şekil seçili olmasa da etkin.
   const accessories: RailSpec[] = [
@@ -1013,7 +1016,7 @@ export type IconName =
   | 'draw-rect-cen' | 'draw-rect-rot' | 'draw-rotate' | 'draw-scale' | 'draw-solo' | 'draw-stretch'
   | 'draw-trim' | 'edge-band' | 'exit' | 'export' | 'eye' | 'face-roles' | 'file-new' | 'float' | 'fullscreen' | 'grid' | 'grip' | 'help' | 'import'
   | 'handle' | 'hanger' | 'hinge' | 'hinge-set' | 'layers' | 'layout' | 'leg-layout' | 'legs' | 'lift' | 'light' | 'material' | 'monitor' | 'move' | 'move-p2p' | 'open' | 'ortho' | 'outlines' | 'panel'
-  | 'panel-split' | 'panel-union' | 'param-add' | 'params' | 'paste' | 'pin' | 'plinth' | 'polar' | 'redo' | 'report' | 'rotate' | 'ruler' | 'save' | 'save-as' | 'scale' | 'search'
+  | 'panel-bend' | 'panel-split' | 'panel-union' | 'param-add' | 'params' | 'paste' | 'pin' | 'plinth' | 'polar' | 'redo' | 'report' | 'rotate' | 'ruler' | 'save' | 'save-as' | 'scale' | 'search'
   | 'select' | 'select-body' | 'select-panel' | 'settings' | 'shelf' | 'shelf-adj' | 'snap' | 'snap-center' | 'snap-endpoint' | 'snap-intersection'
   | 'snap-midpoint' | 'snap-nearest' | 'snap-perpendicular' | 'snap-quadrant' | 'snap-tangent' | 'undo' | 'unpin'
   | 'space' | 'space-wall' | 'space-column' | 'space-beam' | 'space-door' | 'space-window' | 'space-ledge' | 'space-niche' | 'space-split' | 'space-top' | 'space-tile'
