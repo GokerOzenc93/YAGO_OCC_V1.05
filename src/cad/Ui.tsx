@@ -1,6 +1,6 @@
 import iconFiles from 'virtual:yago-icons';
 import React, { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo } from 'react';
-import { ChevronRight, ChevronLeft, ChevronDown, Trash2, X, Check } from 'lucide-react';
+import { ChevronRight, ChevronLeft, ChevronDown, Trash2, X, Check, Package, Plus, Search } from 'lucide-react';
 import { createPortal } from 'react-dom';
 import { create as createStore } from 'zustand';
 import { backspaceBusy, rightClickAgain, sendKey, touchText, useTouch, useTouchText } from '../Input';
@@ -25,7 +25,7 @@ import {
 } from './Dim';
 import { saveProject, useDoc } from './ProjectFile';
 import { formShopOpen } from './DoorForms';
-import { useSession } from '../Cloud';
+import { type LinkKind, type LinkMode, type StockCard, type StockLinkRow, type StockPart, errText, loadStock, putStockLink, saveStockCard, stockCodeFromName, stockLinksOf, stockParts, useSession, useStock } from '../Cloud';
 
 /* Uygulama kabuğu: tasarım jetonları, ErrorBoundary, ikonlar, durum çubuğu (komut yankısı + FPS + nesne yakalama), üst araç çubuğu ve sol kenar çubuğu. */
 
@@ -600,9 +600,10 @@ export function OptionNest({ label, desc, right, children }: { label: string; de
 }
 /** DÜZENLEYİCİ ÇUBUĞU (kütüphane: bağlayıcı, dizilim, ayak, ray, menteşe …): tür · değişiklik durumu · [Discard] [✓ Save] · ad. Kaydedilmemiş
  *  değişiklik varsa Discard / ‹ / Esc önce sorar ("Keep editing" / "Discard changes"). Enter (adda) = Save. Gezinti seviyesi kendisidir. */
-export function EditorBar({ kind, name, placeholder, onName, draft, onSave, onDiscard, canSave = true, saveTitle, tab = 'accessories', extra, nameData }: {
+export function EditorBar({ kind, name, placeholder, onName, draft, onSave, onDiscard, canSave = true, saveTitle, tab = 'accessories', extra, nameData, stock }: {
   kind: string; name: string; placeholder: string; onName: (v: string) => void; /** değişiklik takibi için taslağın kendisi */ draft: unknown;
   onSave: () => void; onDiscard: () => void; canSave?: boolean; saveTitle?: string; tab?: SidebarTab; extra?: React.ReactNode; nameData?: string;
+  /** stok kartı bağlantısı: çubuğun hemen ALTINDA ayrı bölüm (çubuk yapışkan olabildiği için içinde değil) */ stock?: { kind: LinkKind; id: string; variants?: number[] };
 }) {
   const snap = JSON.stringify(draft) ?? '';
   const [orig] = useState(snap);
@@ -616,7 +617,7 @@ export function EditorBar({ kind, name, placeholder, onName, draft, onSave, onDi
     <CmdBtn tone="secondary" label="Discard" onClick={back} title={dirty ? 'Close without saving — asks first (Esc)' : 'Close (Esc)'} />
     <CmdBtn tone="primary" label="Save" enabled={canSave} onClick={onSave} title={saveTitle ?? 'Save to the library and close (Enter in the name)'} />
   </>;
-  return (
+  return (<>
     <div className={`yago-editor-bar${slot ? ' yago-editor-bare' : ''}`} data-editor-bar={kind} onClick={e => e.stopPropagation()}>
       <NavLevel tab={tab} depth={1} label={name.trim() || placeholder} onBack={back} />
       {/* Onay düğmeleri üst çubukta (başlık yerine); çubuk yoksa burada, türün adıyla. */}
@@ -646,6 +647,264 @@ export function EditorBar({ kind, name, placeholder, onName, draft, onSave, onDi
           <button type="button" className="yago-btn yago-btn-danger" onClick={() => { setAsk(false); onDiscard(); }} data-discard-confirm>Discard changes</button>
         </div>
       )}
+    </div>
+    {stock && <StockLink kind={stock.kind} id={stock.id} name={name} variants={stock.variants} />}
+  </>);
+}
+
+/* ───────── STOK BAĞLANTISI (Goker, 31 Ara 2026) ─────────
+   Kütüphanedeki her kayıt (menteşe, ray, kalkar, askı, kulp, ayak, bağlayıcı, çekmece kasası, sahne aksesuarı, malzeme) panelin STOK KARTLARINA
+   buradan bağlanır. İlk soru: "ayrı parça kodları mı, tek takım kodu mu?"
+     · Separate parts → stok kartları satır satır (adet: kaydın BİR kullanımı için) — kart seçilir ya da "New card" ile hemen açılır.
+     · One set        → takım kodu kaydın ADINDAN alınır ya da yeni kod verilir; takım kartı açılır, içine alt parçalar girilir.
+     · Malzeme        → soru yok: birden fazla PLAKA kartı (farklı kalınlık / ebat) bağlanır.
+   Rayda her satır bir ray boyuna bağlanabilir (`variants`). Bağlantı kaydın taslağında değil sunucudadır: her değişiklik hemen yazılır
+   (bkz. ../Cloud › STOK). Çizim kaydedilince işin ihtiyacı bu bağlantılarla stok kartına çevrilir (ProjectFile.collectNeeds → panel › İhtiyaç). */
+const STOCK_UNITS: Array<[string, string]> = [['adet', 'pcs'], ['takım', 'set'], ['mt', 'm'], ['m²', 'm²'], ['plaka', 'sheet'], ['kutu', 'box'], ['paket', 'pack'], ['kg', 'kg']];
+const unitEn = (u: string): string => STOCK_UNITS.find(x => x[0] === u)?.[1] ?? u;
+const LINK_USE: Record<LinkKind, string> = { hinge: 'one hinge', rail: 'one drawer', lift: 'one mechanism', hanger: 'one hanger', handle: 'one handle', leg: 'one leg', connector: 'one connector', box: 'one drawer box', item: 'one piece', material: '', band: '1 m' };
+const stockNum = (v: string): number | null => { const n = Number(v.replace(',', '.')); return v.trim() && Number.isFinite(n) ? n : null; };
+const STOCK_ROW = 'yago-cell h-[28px] pl-2 pr-1 flex items-center gap-1.5 min-w-0';
+const STOCK_X = 'shrink-0 w-[22px] h-[22px] flex items-center justify-center rounded-[6px] text-stone-400 hover:text-red-600 hover:bg-red-50 transition-colors';
+const STOCK_CHIP = (on: boolean) => `h-[26px] px-2.5 rounded-[7px] text-[11px] font-semibold transition-colors ${on ? 'bg-[#fff4ec] text-[#c2410c] shadow-[0_0_0_1.5px_#ef8f50]' : 'bg-white text-stone-600 ring-1 ring-[#e3ddd4] hover:ring-[#c4bcb0] hover:text-stone-900'}`;
+const sheetTxt = (c: { sheet_w: number | null; sheet_l: number | null; sheet_t: number | null }): string =>
+  [c.sheet_w && c.sheet_l ? `${c.sheet_w} × ${c.sheet_l}` : null, c.sheet_t ? `${c.sheet_t} mm` : null].filter(Boolean).join(' · ');
+
+/** Küçük sayı kutusu: Enter / odaktan çıkınca yazar. */
+function StockQty({ value, onCommit, title, data }: { value: number; onCommit: (n: number) => void; title: string; data?: string }) {
+  const [txt, setTxt] = useState<string | null>(null);
+  const done = () => { const n = txt === null ? null : stockNum(txt); setTxt(null); if (n !== null && n > 0 && n !== value) onCommit(n); };
+  return <input type="text" inputMode="decimal" title={title} value={txt ?? String(value)} data-stock-qty={data} onClick={e => e.stopPropagation()} onFocus={e => e.currentTarget.select()}
+    onChange={e => setTxt(e.target.value)} onBlur={done} onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); if (e.key === 'Escape') { e.stopPropagation(); setTxt(null); } }}
+    className="yago-field" style={{ width: 40, textAlign: 'right' }} />;
+}
+/** Kart arama: yazdıkça eşleşen ilk kartlar ALTINDA listelenir (açılır pencere yok — kenar çubuğu kırpmaz); tıklanan `onPick`. */
+function StockPicker({ cards, skip, onPick, onNew, placeholder, data }: { cards: StockCard[]; skip: Set<string>; onPick: (c: StockCard) => void; onNew: (seed: string) => void; placeholder: string; data: string }) {
+  const [q, setQ] = useState(''), [on, setOn] = useState(false);
+  const hits = useMemo(() => {
+    const n = q.trim().toLocaleLowerCase('tr'), pool = cards.filter(c => c.active && !skip.has(c.id));
+    return (n ? pool.filter(c => `${c.code} ${c.name} ${c.brand ?? ''}`.toLocaleLowerCase('tr').includes(n)) : pool).slice(0, 7);
+  }, [q, cards, skip]);
+  return (
+    <div className="flex flex-col gap-1" data-stock-picker={data}>
+      <div className="flex items-center gap-1">
+        <label className={`${STOCK_ROW} flex-1`} title="Type a stock code or a name, then pick the card from the list">
+          <Search size={12} strokeWidth={2} className="shrink-0 text-stone-400" />
+          <input type="text" value={q} placeholder={placeholder} spellCheck={false} onClick={e => e.stopPropagation()} onChange={e => { setQ(e.target.value); setOn(true); }} onFocus={() => setOn(true)}
+            onBlur={() => setTimeout(() => setOn(false), 160)}
+            onKeyDown={e => { if (e.key === 'Enter' && hits[0]) { onPick(hits[0]); setQ(''); setOn(false); } if (e.key === 'Escape' && (q || on)) { e.stopPropagation(); setQ(''); setOn(false); } }}
+            className="yago-field yago-field-text" style={{ flex: 1, minWidth: 0, width: 'auto', textAlign: 'left' }} data-stock-search />
+        </label>
+        <button type="button" className="yago-btn yago-btn-secondary !h-[28px] shrink-0 gap-1" title="Open a new stock card here and link it" onClick={e => { e.stopPropagation(); onNew(q.trim()); setQ(''); setOn(false); }} data-stock-new>
+          <Plus size={12} strokeWidth={2.2} />New card</button>
+      </div>
+      {on && (hits.length ? (
+        <div className="rounded-[8px] bg-white ring-1 ring-[#e3ddd4] overflow-hidden" data-stock-hits>
+          {hits.map(c => (
+            <button key={c.id} type="button" onMouseDown={e => e.preventDefault()} onClick={e => { e.stopPropagation(); onPick(c); setQ(''); setOn(false); }} data-stock-hit={c.code}
+              className="w-full h-[28px] px-2 flex items-center gap-2 text-left hover:bg-[#fff4ec] border-b border-[#f2ece4] last:border-b-0 transition-colors">
+              <span className="shrink-0 text-[11px] font-semibold text-stone-800 tabular-nums">{c.code}</span>
+              <span className="min-w-0 flex-1 truncate text-[11px] text-stone-500">{c.name}{sheetTxt(c) ? ` · ${sheetTxt(c)}` : ''}</span>
+              <span className="shrink-0 text-[10.5px] text-stone-400 tabular-nums">{Math.round(c.on_hand * 100) / 100} {unitEn(c.unit)}</span>
+            </button>))}
+        </div>
+      ) : <div className="yago-hint px-1" data-stock-nohit>{q.trim() ? 'No stock card matches — press New card to open one.' : 'No stock cards yet — press New card to open the first one.'}</div>)}
+    </div>
+  );
+}
+/** Hızlı stok kartı: kod (boşsa kendiliğinden) · ad · birim; plakada en × boy × kalınlık. Kaydedince `onMade`. */
+function StockNewCard({ sheet, seed, onMade, onCancel }: { sheet: boolean; seed: string; onMade: (c: StockCard) => void; onCancel: () => void }) {
+  const [code, setCode] = useState(''), [name, setName] = useState(seed), [unit, setUnit] = useState(sheet ? 'plaka' : 'adet'), [w, setW] = useState(sheet ? '2100' : ''), [l, setL] = useState(sheet ? '2800' : ''), [t, setT] = useState(sheet ? '18' : '');
+  const [busy, setBusy] = useState(false), [err, setErr] = useState<string | null>(null);
+  const save = async () => {
+    if (!name.trim()) { setErr('Give the card a name.'); return; }
+    setBusy(true); setErr(null);
+    try { onMade(await saveStockCard({ code: code.trim() || undefined, name: name.trim(), unit, kind: sheet ? 'plaka' : 'aksesuar', ...(sheet ? { sheet_w: stockNum(w), sheet_l: stockNum(l), sheet_t: stockNum(t) } : {}) })); }
+    catch (e) { setErr(errText(e)); setBusy(false); }
+  };
+  const text = (label: string, v: string, on: (x: string) => void, ph: string, data: string, wide = true, title?: string) => (
+    <label className={`${STOCK_ROW}${wide ? ' flex-1' : ''}`} title={title}>
+      <span className="yago-label shrink-0">{label}</span>
+      <input type="text" value={v} placeholder={ph} spellCheck={false} onClick={e => e.stopPropagation()} onChange={e => on(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') void save(); if (e.key === 'Escape') { e.stopPropagation(); onCancel(); } }}
+        className="yago-field yago-field-text" style={{ flex: 1, minWidth: 0, width: wide ? 'auto' : 46, textAlign: 'left' }} data-stock-card={data} />
+    </label>);
+  return (
+    <div className="rounded-[9px] bg-[#fbfaf7] ring-1 ring-[#e9e2d8] p-1.5 flex flex-col gap-1" data-stock-form onClick={e => e.stopPropagation()}>
+      <div className="flex items-center gap-1">
+        {text('Code', code, setCode, 'automatic', 'code', true, 'Your stock code. Leave it empty and the next free code is given.')}
+        <label className={STOCK_ROW} title="Unit the card is counted in">
+          <span className="yago-label shrink-0">Unit</span>
+          <select value={unit} onChange={e => setUnit(e.target.value)} className="h-[22px] bg-transparent text-[12px] font-semibold text-stone-800 outline-none cursor-pointer" data-stock-card="unit">
+            {STOCK_UNITS.map(([v, en]) => <option key={v} value={v}>{en}</option>)}</select>
+        </label>
+      </div>
+      {text('Name', name, setName, sheet ? 'White melamine 18 mm' : 'What is it?', 'name')}
+      {sheet && <div className="grid grid-cols-3 gap-1">
+        {text('Width', w, setW, 'mm', 'w', false, 'Width of one board (mm)')}{text('Length', l, setL, 'mm', 'l', false, 'Length of one board (mm)')}{text('Thick', t, setT, 'mm', 't', false, 'Thickness (mm): panels of this thickness use this card')}
+      </div>}
+      {err && <div className="text-[11px] text-red-600 px-1" role="alert">{err}</div>}
+      <div className="flex items-center justify-end gap-1">
+        <button type="button" className="yago-btn yago-btn-secondary !h-[26px]" onClick={onCancel}>Cancel</button>
+        <button type="button" className={`yago-btn yago-btn-primary !h-[26px]${busy ? ' is-off' : ''}`} disabled={busy} onClick={() => void save()} data-stock-card-save>{busy ? 'Saving…' : 'Save card'}</button>
+      </div>
+    </div>
+  );
+}
+/** Takım kartının İÇİ: alt parçalar (kart + adet). Değişiklik hemen karta yazılır. */
+function StockSetParts({ card, cards }: { card: StockLinkRow; cards: StockCard[] }) {
+  const [parts, setParts] = useState<StockPart[] | null>(null), [err, setErr] = useState<string | null>(null), [form, setForm] = useState<string | null>(null);
+  useEffect(() => { let live = true; setParts(null); stockParts(card.card_id).then(p => { if (live) setParts(p); }).catch(e => { if (live) { setParts([]); setErr(errText(e)); } }); return () => { live = false; }; }, [card.card_id]);
+  const write = async (next: StockPart[]) => {
+    const was = parts; setParts(next); setErr(null);
+    try { await saveStockCard({ parts: next.map(p => ({ part_id: p.part_id, qty: p.qty })) }, card.card_id); } catch (e) { setParts(was); setErr(errText(e)); }
+  };
+  const add = (c: StockCard) => { setForm(null); void write([...(parts ?? []), { part_id: c.id, qty: 1, code: c.code, name: c.name, unit: c.unit }]); };
+  const skip = useMemo(() => new Set([card.card_id, ...(parts ?? []).map(p => p.part_id)]), [card.card_id, parts]);
+  const pool = useMemo(() => cards.filter(c => !c.is_set), [cards]);
+  return (
+    <div className="ml-2 pl-2 border-l-2 border-[#efe6d8] flex flex-col gap-1" data-stock-set-parts={card.code}>
+      <div className="flex items-center gap-1.5"><span className="yago-label">In the set</span><span className="yago-hint">{parts === null ? 'loading…' : parts.length ? `${parts.length} part${parts.length === 1 ? '' : 's'}` : 'no parts yet — add what is in the box'}</span></div>
+      {(parts ?? []).map(p => (
+        <div key={p.part_id} className={STOCK_ROW} data-stock-part={p.code}>
+          <span className="shrink-0 text-[11px] font-semibold text-stone-800 tabular-nums">{p.code}</span>
+          <span className="min-w-0 flex-1 truncate text-[11px] text-stone-500" title={p.name}>{p.name}</span>
+          <span className="shrink-0 text-[10.5px] text-stone-400">×</span>
+          <StockQty value={p.qty} title={`How many in one set (${unitEn(p.unit)})`} onCommit={n => void write(parts!.map(x => (x.part_id === p.part_id ? { ...x, qty: n } : x)))} />
+          <button type="button" className={STOCK_X} title="Take this part out of the set" onClick={e => { e.stopPropagation(); void write(parts!.filter(x => x.part_id !== p.part_id)); }}><X size={12} strokeWidth={2.2} /></button>
+        </div>))}
+      {form !== null ? <StockNewCard sheet={false} seed={form} onMade={add} onCancel={() => setForm(null)} />
+        : <StockPicker cards={pool} skip={skip} onPick={add} onNew={setForm} placeholder="Add a part: code or name…" data="set-part" />}
+      {err && <div className="text-[11px] text-red-600 px-1" role="alert">{err}</div>}
+    </div>
+  );
+}
+const PicParts = () => <svg viewBox="0 0 56 34" width={56} height={34} fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinejoin="round" aria-hidden><rect x={4} y={12} width={12} height={12} rx={2} /><rect x={22} y={12} width={12} height={12} rx={2} /><rect x={40} y={12} width={12} height={12} rx={2} /></svg>;
+const PicSet = () => <svg viewBox="0 0 56 34" width={56} height={34} fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinejoin="round" aria-hidden><rect x={6} y={5} width={44} height={24} rx={3} /><rect x={12} y={13} width={8} height={8} rx={1.5} strokeWidth={1.2} /><rect x={24} y={13} width={8} height={8} rx={1.5} strokeWidth={1.2} /><rect x={36} y={13} width={8} height={8} rx={1.5} strokeWidth={1.2} /></svg>;
+
+export function StockLink(props: { kind: LinkKind; id: string; /** kaydın adı: bağlantıda görünen ad ve "takım kodu adından" */ name: string; /** ray boyları (mm): satır bir boya bağlanabilir */ variants?: number[];
+  /** kenar çubuğunun DIŞINDAKİ yuvalarda (Materials · Accessories · Handles): alan stillerini kendisi taşır */ host?: boolean }) {
+  return props.host ? <div className="bone-skin yago-stock-host"><StockLinkBody {...props} /></div> : <StockLinkBody {...props} />;
+}
+function StockLinkBody({ kind, id, name, variants }: { kind: LinkKind; id: string; name: string; variants?: number[] }) {
+  const { cards, links, loaded, error } = useStock();
+  useEffect(() => { void loadStock(); }, []);
+  const rows = useMemo(() => stockLinksOf(links, kind, id).slice().sort((a, b) => a.ord - b.ord), [links, kind, id]);
+  const sheets = kind === 'material';
+  const [want, setWant] = useState<LinkMode | null>(null), [swap, setSwap] = useState<LinkMode | null>(null), [form, setForm] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false), [err, setErr] = useState<string | null>(null), [setCode, setSetCode] = useState<string | null>(null);
+  const [open, toggle] = useFold(`stock-${kind}`, false);
+  const mode: LinkMode | null = sheets ? 'sheets' : rows[0]?.mode ?? want;
+  const label = name.trim() || 'this item';
+  const write = async (m: LinkMode, next: Array<{ card_id: string; qty?: number; variant?: string }>) => {
+    setBusy(true); setErr(null);
+    try { await putStockLink(kind, id, name.trim(), m, next); } catch (e) { setErr(errText(e)); } finally { setBusy(false); }
+  };
+  const plain = rows.map(r => ({ card_id: r.card_id, qty: r.qty, variant: r.variant }));
+  const add = (c: StockCard) => { setForm(null); if (mode) void write(mode, [...plain, { card_id: c.id, qty: 1, variant: '' }]); };
+  const patch = (rowId: string, p: { qty?: number; variant?: string }) => { if (mode) void write(mode, rows.map(r => ({ card_id: r.card_id, qty: r.qty, variant: r.variant, ...(r.id === rowId ? p : {}) }))); };
+  const drop = (rowId: string) => { if (mode) void write(mode, rows.filter(r => r.id !== rowId).map(r => ({ card_id: r.card_id, qty: r.qty, variant: r.variant }))); };
+  const pickMode = (m: LinkMode) => { if (m === mode) return; if (rows.length) setSwap(m); else { setWant(m); setForm(null); setSetCode(null); } };
+  /** Takım kartı aç + bağla: kod kaydın adından ya da boş (sunucu sıradaki kodu verir). */
+  const makeSet = async () => {
+    setBusy(true); setErr(null);
+    try { const c = await saveStockCard({ code: (setCode ?? '').trim() || undefined, name: name.trim() || 'Set', is_set: true, kind: 'takim', unit: 'takım' }); await putStockLink(kind, id, name.trim(), 'set', [...plain, { card_id: c.id, qty: 1, variant: '' }]); setSetCode(null); }
+    catch (e) { setErr(errText(e)); } finally { setBusy(false); }
+  };
+  const skip = useMemo(() => new Set(variants?.length ? [] : rows.map(r => r.card_id)), [rows, variants]);
+  const pool = useMemo(() => (mode === 'set' ? cards.filter(c => c.is_set) : mode === 'sheets' ? [...cards.filter(c => c.kind === 'plaka'), ...cards.filter(c => c.kind !== 'plaka' && !c.is_set)] : cards.filter(c => !c.is_set)), [cards, mode]);
+  const summary = !loaded ? (error ? 'not reachable' : 'loading…') : !rows.length ? 'not linked' : mode === 'set' ? `set ${rows.map(r => r.code).join(', ')}` : `${rows.length} ${sheets ? 'board' : 'part'}${rows.length === 1 ? '' : 's'}`;
+  const sizeSel = (r: StockLinkRow) => variants?.length ? (
+    <select value={r.variant} title="Which rail length this code is for" onClick={e => e.stopPropagation()} onChange={e => patch(r.id, { variant: e.target.value })} data-stock-size
+      className="shrink-0 h-[22px] max-w-[84px] rounded-[5px] bg-[#f6f3ee] text-[11px] font-semibold text-stone-700 outline-none cursor-pointer px-1">
+      <option value="">all lengths</option>{variants.map(v => <option key={v} value={String(v)}>{v} mm</option>)}
+      {r.variant && !variants.includes(Number(r.variant)) && <option value={r.variant}>{r.variant} mm</option>}
+    </select>) : null;
+  return (
+    <div className="rounded-[10px] ring-1 ring-[#ddd6cc] bg-white shadow-[0_1px_2px_rgba(40,30,20,0.04)]" style={{ fontFamily: UI_FONT }} data-stock-link={kind} data-stock-mode={mode ?? ''} onClick={e => e.stopPropagation()}>
+      <button type="button" aria-expanded={open} onClick={toggle} title="Stock cards of this item: what is bought and counted for it"
+        className={`w-full flex items-center gap-2 pl-2.5 pr-2 h-[34px] bg-[#f1ede6] rounded-t-[10px] ${open ? 'border-b border-[#e3dcd1]' : 'rounded-b-[10px]'} text-left`}>
+        <Package size={13} strokeWidth={1.9} className="shrink-0 text-stone-500" />
+        <span className="yago-section" style={{ color: INK.soft }}>Stock</span>
+        <span className={`min-w-0 flex-1 truncate text-[11px] ${rows.length ? 'text-stone-700 font-semibold' : 'text-stone-400'}`} data-stock-summary>{summary}</span>
+        {busy && <span className="yago-hint shrink-0">saving…</span>}
+        <ChevronRight size={13} strokeWidth={2.4} className={`shrink-0 text-stone-500 transition-transform duration-150 ${open ? 'rotate-90' : ''}`} />
+      </button>
+      {open && (
+        <div className="p-1.5 flex flex-col gap-1.5">
+          {!loaded ? <div className="yago-hint px-1">{error ? <>Stock cards could not be read: {error} <button type="button" className="underline" onClick={() => void loadStock(true)}>Try again</button></> : 'Reading the stock cards…'}</div> : <>
+            {/* 1) SORU: ayrı parça kodları mı, tek takım kodu mu? (malzemede sorulmaz) */}
+            {!sheets && (
+              <div className="grid grid-cols-2 gap-1.5" data-stock-ask>
+                {([['parts', 'Separate parts', 'each part has its own stock code', <PicParts key="p" />], ['set', 'One set', 'bought as a set under one code', <PicSet key="s" />]] as Array<[LinkMode, string, string, React.ReactNode]>).map(([m, t, sub, pic]) => (
+                  <button key={m} type="button" aria-pressed={mode === m} onClick={() => pickMode(m)} data-stock-pick={m} title={`${t} — ${sub}`}
+                    className={`rounded-[9px] px-2 py-1.5 flex items-center gap-2 text-left transition-colors ${mode === m ? 'bg-[#fff4ec] shadow-[0_0_0_1.5px_#ef8f50] text-[#c2410c]' : 'bg-white ring-1 ring-[#e3ddd4] hover:ring-[#c4bcb0] text-stone-500'}`}>
+                    <span className="shrink-0">{pic}</span>
+                    <span className="min-w-0"><span className={`block text-[12px] font-semibold ${mode === m ? 'text-[#c2410c]' : 'text-stone-800'}`}>{t}</span><span className="block text-[10.5px] leading-[1.3] text-stone-500">{sub}</span></span>
+                  </button>))}
+              </div>)}
+            {swap && (
+              <div className="flex items-center gap-1.5 rounded-[8px] bg-[#fef4f2] px-2 py-1.5 text-[11px] text-stone-700" role="alertdialog" data-stock-swap>
+                <span className="min-w-0 flex-1">Switch to {swap === 'set' ? 'one set' : 'separate parts'}? The {rows.length} linked card{rows.length === 1 ? '' : 's'} will be unlinked.</span>
+                <button type="button" className="yago-btn yago-btn-secondary !h-[24px]" onClick={() => setSwap(null)}>Keep</button>
+                <button type="button" className="yago-btn yago-btn-danger !h-[24px]" onClick={() => { const m = swap; setSwap(null); setWant(m); setForm(null); setSetCode(null); void write(m, []); }} data-stock-swap-yes>Switch</button>
+              </div>)}
+            {!mode && <div className="yago-hint px-1">How do you buy {label}? Pick one — then link the stock cards.</div>}
+
+            {/* 2) AYRI PARÇALAR / PLAKALAR */}
+            {(mode === 'parts' || mode === 'sheets') && <>
+              {rows.map(r => (
+                <div key={r.id} className={STOCK_ROW} data-stock-row={r.code}>
+                  <span className="shrink-0 text-[11px] font-semibold text-stone-800 tabular-nums">{r.code}</span>
+                  {sheets && sheetTxt(r) && <span className="shrink-0 text-[11px] font-medium text-stone-700 tabular-nums">{sheetTxt(r)}</span>}
+                  <span className="min-w-0 flex-1 truncate text-[11px] text-stone-500" title={r.name}>{r.name}</span>
+                  {sizeSel(r)}
+                  {!sheets && <><span className="shrink-0 text-[10.5px] text-stone-400">×</span>
+                    <StockQty value={r.qty} data={r.code} title={`How many for ${LINK_USE[kind]} (${unitEn(r.unit)})`} onCommit={n => patch(r.id, { qty: n })} /></>}
+                  <button type="button" className={STOCK_X} title="Unlink this card (the card itself stays)" onClick={() => drop(r.id)} data-stock-unlink><X size={12} strokeWidth={2.2} /></button>
+                </div>))}
+              {form !== null ? <StockNewCard sheet={sheets} seed={form || (sheets ? name.trim() : '')} onMade={add} onCancel={() => setForm(null)} />
+                : <StockPicker cards={pool} skip={skip} onPick={add} onNew={setForm} placeholder={sheets ? 'Link a board card: code or name…' : 'Link a part: code or name…'} data={mode} />}
+              {sheets && <div className="yago-hint px-1">Link every board size and thickness this material is bought in. A panel uses the card of its own thickness.</div>}
+            </>}
+
+            {/* 3) TAKIM: kod addan / yeni kod → takım kartı → içindeki alt parçalar */}
+            {mode === 'set' && <>
+              {rows.map(r => (
+                <div key={r.id} className="flex flex-col gap-1" data-stock-set={r.code}>
+                  <div className={`${STOCK_ROW} is-accent`}>
+                    <Package size={12} strokeWidth={2} className="shrink-0 text-[#c2410c]" />
+                    <span className="shrink-0 text-[11px] font-bold text-stone-900 tabular-nums">{r.code}</span>
+                    <span className="min-w-0 flex-1 truncate text-[11px] text-stone-500" title={r.name}>{r.name}</span>
+                    {sizeSel(r)}
+                    <button type="button" className={STOCK_X} title="Unlink this set (the set card itself stays)" onClick={() => drop(r.id)} data-stock-unlink><X size={12} strokeWidth={2.2} /></button>
+                  </div>
+                  <StockSetParts card={r} cards={cards} />
+                </div>))}
+              {(!rows.length || setCode !== null) ? (
+                <div className="rounded-[9px] bg-[#fbfaf7] ring-1 ring-[#e9e2d8] p-1.5 flex flex-col gap-1" data-stock-set-new>
+                  <div className="flex items-center gap-1 flex-wrap">
+                    <span className="yago-label mr-1">Set code</span>
+                    <button type="button" className={STOCK_CHIP(setCode !== null && setCode !== '')} onClick={() => setSetCode(stockCodeFromName(name) || '')} title="Use the name of this item as the set code" data-stock-code="name">From the name</button>
+                    <button type="button" className={STOCK_CHIP(setCode === '')} onClick={() => setSetCode('')} title="Give the next free set code (TK-0001 …), or type your own" data-stock-code="new">New code</button>
+                  </div>
+                  {setCode !== null && <>
+                    <label className={STOCK_ROW} title="The stock code of the set — change it if you like">
+                      <span className="yago-label shrink-0">Code</span>
+                      <input type="text" value={setCode} placeholder="automatic (TK-0001 …)" spellCheck={false} onChange={e => setSetCode(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') void makeSet(); }}
+                        className="yago-field yago-field-text" style={{ flex: 1, minWidth: 0, width: 'auto', textAlign: 'left' }} data-stock-set-code />
+                    </label>
+                    <div className="flex items-center justify-end gap-1">
+                      {rows.length > 0 && <button type="button" className="yago-btn yago-btn-secondary !h-[26px]" onClick={() => setSetCode(null)}>Cancel</button>}
+                      <button type="button" className={`yago-btn yago-btn-primary !h-[26px]${busy ? ' is-off' : ''}`} disabled={busy} onClick={() => void makeSet()} data-stock-set-make>Open the set card</button>
+                    </div>
+                  </>}
+                  <StockPicker cards={pool} skip={skip} onPick={add} onNew={s => setSetCode(s || '')} placeholder="…or link a set card you already have" data="set" />
+                </div>
+              ) : variants?.length ? <button type="button" className="self-start yago-btn yago-btn-secondary !h-[26px] gap-1" onClick={() => setSetCode('')} title="Another set card — for example for another rail length" data-stock-set-more><Plus size={12} strokeWidth={2.2} />Another set</button> : null}
+            </>}
+            {err && <div className="text-[11px] text-red-600 px-1" role="alert" data-stock-error>{err}</div>}
+          </>}
+        </div>)}
     </div>
   );
 }
@@ -2076,6 +2335,7 @@ const SIDEBAR_CSS = `
   --bone-accent: #ea580c; --bone-accent-soft: #fff4ec; --bone-accent-bord: rgba(234,88,12,0.30);
   font-family: ${UI_FONT}; color: var(--bone-text); padding: 8px 6px 16px !important;
 }
+.bone-skin.yago-stock-host { padding: 0 !important; }
 /* YAZI ROLLERİ — kenar çubuğundaki tek tipografi ölçeği (Ui.TYPE ile aynı değerler). */
 .bone-skin .yago-section { font-size: 10px; font-weight: 600; letter-spacing: 0.09em; text-transform: uppercase; color: var(--bone-text-muted); white-space: nowrap; }
 .bone-skin .yago-label { font-size: 10.5px; font-weight: 500; letter-spacing: 0.045em; text-transform: uppercase; color: #8a8279; white-space: nowrap; }

@@ -5,14 +5,16 @@
      kullanıcılarını tanımlar.
    · Düzen: üstte Yago başlığı (CAD'dekiyle aynı şerit), solda başlıklar → alt seçenekler, sağda sayfa.
    · Ana liste: her satır bir iş (müşteri · proje · işin adı · miktar · süreç). Çizim satıra kaydolur; CAD'e satırdan girilir.
+   · CRM · stok · depo · satın alma · ihtiyaç planlama sayfaları ayrı dosyadadır (./Mrp.tsx; sayfa açılınca yüklenir) — ortak parçaları
+     (düğme, tablo, yan pencere …) buradan alır.
    CAD kodundan bağımsızdır (yalnız ../Cloud'u kullanır); CAD ekranını kök bileşen (main.tsx) açar. İstisna: Dağıtım Deposu sayfası listeleri ve
    resimleri açılınca yüklenen CadApp › readDepot'tan okur.
    ═══════════════════════════════════════════════════════════════════════════════════════════════════════════════ */
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { create } from 'zustand';
 import {
-  Check, ChevronDown, ChevronRight, UploadCloud, FileText, FolderOpen, HardDrive, History, KeyRound, LayoutDashboard, ListChecks, LogOut, Menu, Package, PencilLine, Plus,
-  RefreshCw, Ruler, Search, ShieldCheck, Trash2, UserPlus, Users, X,
+  Boxes, Check, ChevronDown, ChevronRight, ClipboardList, UploadCloud, FileText, FolderOpen, HardDrive, History, KeyRound, LayoutDashboard, ListChecks, LogOut, Menu, Package, PencilLine, Plus,
+  RefreshCw, Ruler, Search, ShieldCheck, ShoppingCart, Trash2, UserPlus, Users, X,
 } from 'lucide-react';
 import {
   type CloudFile, type StorageInfo, FOLDER_LABEL, api, cloudLib, dropFileUrl, errText, files, fileUrl, openCache, fmtBytes, isAdmin, lastLogin, login, logout, setupAdmin, syncHazir, useHazirSync, useLibSync, useSession,
@@ -21,24 +23,24 @@ import type { DepotCard, DepotData } from '../cad/CadApp';
 
 /* ───────────────────────────── tasarım jetonları (CAD başlığıyla aynı aile: kemik / fildişi, ölçülü turuncu) ───────────────────────────── */
 const FONT = "'Inter','SF Pro Text',system-ui,sans-serif";
-const C = {
+export const C = {
   page: '#f4f1eb', panel: '#fdfcfa', card: '#ffffff', line: '#e4dfd7', lineSoft: '#ece7e0', well: '#f7f4ef',
   text: '#292524', body: '#44403c', mute: '#78716c', faint: '#a39b91', accent: '#d9540a', accentBg: '#fff4ec', accentLine: 'rgba(217,84,10,0.32)',
   ok: '#3f7d58', warn: '#b45309', bad: '#b4372d',
 };
 const shadowCard = '0 1px 2px rgba(60,50,40,0.05),0 0 0 0.5px rgba(60,50,40,0.04)';
-const fmtDate = (v: number | string | null | undefined): string => {
+export const fmtDate = (v: number | string | null | undefined): string => {
   if (!v) return '—';
   const d = typeof v === 'number' ? new Date(v) : new Date(v.length === 10 ? `${v}T00:00:00` : v);
   return Number.isNaN(d.getTime()) ? '—' : d.toLocaleDateString('tr-TR', { day: '2-digit', month: '2-digit', year: 'numeric' });
 };
-const fmtDateTime = (v: number | null | undefined): string => (v ? new Date(v).toLocaleString('tr-TR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—');
-const fmtNum = (n: number | null | undefined): string => (n === null || n === undefined ? '—' : Number(n).toLocaleString('tr-TR', { maximumFractionDigits: 2 }));
+export const fmtDateTime = (v: number | null | undefined): string => (v ? new Date(v).toLocaleString('tr-TR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—');
+export const fmtNum = (n: number | null | undefined): string => (n === null || n === undefined ? '—' : Number(n).toLocaleString('tr-TR', { maximumFractionDigits: 2 }));
 const trKey = (s: string): string => s.toLocaleLowerCase('tr');
-const matches = (needle: string, ...hay: Array<string | number | null | undefined>): boolean => { const n = trKey(needle.trim()); return !n || hay.some(h => h !== null && h !== undefined && trKey(String(h)).includes(n)); };
+export const matches = (needle: string, ...hay: Array<string | number | null | undefined>): boolean => { const n = trKey(needle.trim()); return !n || hay.some(h => h !== null && h !== undefined && trKey(String(h)).includes(n)); };
 
 /* ───────────────────────────── süreçler (ana liste) ───────────────────────────── */
-const STATUS: Record<string, { label: string; short: string; fg: string; bg: string }> = {
+export const STATUS: Record<string, { label: string; short: string; fg: string; bg: string }> = {
   gorusme: { label: 'Görüşme yapılıyor', short: 'Görüşme', fg: '#57534e', bg: '#efebe4' },
   sunum: { label: 'Sunum yapılıyor', short: 'Sunum', fg: '#6b5b3e', bg: '#f1e9d8' },
   teklif_bekliyor: { label: 'Teklif dönüş bekliyor', short: 'Teklif bekliyor', fg: '#92600e', bg: '#fbefd3' },
@@ -51,7 +53,7 @@ const STATUS: Record<string, { label: string; short: string; fg: string; bg: str
   teslim: { label: 'Teslim edildi', short: 'Teslim edildi', fg: '#2f6b47', bg: '#dcefe3' },
   iptal: { label: 'İptal edildi', short: 'İptal', fg: '#9b2f27', bg: '#f6dfdc' },
 };
-const STATUS_ORDER = Object.keys(STATUS);
+export const STATUS_ORDER = Object.keys(STATUS);
 const UNITS = ['adet', 'takım', 'modül', 'm²', 'mtül'];
 
 /* ───────────────────────────── kayıt tipleri ───────────────────────────── */
@@ -76,15 +78,20 @@ interface Company {
 interface CompanyUser { id: string; company_id: string; username: string; display_name: string | null; role: 'owner' | 'user'; active: boolean; created_at: number; last_login: number | null }
 
 /* ───────────────────────────── gezinme durumu (CAD'e gidip dönünce sayfa korunur) ───────────────────────────── */
-type PageKey = 'ozet' | 'musteriler' | 'musteri-yeni' | 'projeler' | 'ana-liste' | 'is-yeni' | 'depolama' | 'kullanicilar' | 'sifre' | 'firmalar' | 'firma-yeni' | 'varsayilanlar';
+export type PageKey = 'ozet' | 'musteriler' | 'musteri-yeni' | 'projeler' | 'ana-liste' | 'is-yeni' | 'depolama' | 'kullanicilar' | 'sifre' | 'firmalar' | 'firma-yeni' | 'varsayilanlar'
+  | 'gorusmeler' | 'huni' | 'stok-kartlari' | 'stok-durumu' | 'stok-hareketleri' | 'depolar' | 'tedarikciler' | 'satin-alma' | 'ihtiyac';
+/** ./Mrp.tsx'in sayfaları (CRM · stok · depo · satın alma · planlama): ilk açılışta yüklenir. */
+const MRP_PAGES: PageKey[] = ['gorusmeler', 'huni', 'stok-kartlari', 'stok-durumu', 'stok-hareketleri', 'depolar', 'tedarikciler', 'satin-alma', 'ihtiyac'];
+const loadMrp = () => import('./Mrp');
+const MrpPage = lazy(loadMrp), JobNeeds = lazy(() => loadMrp().then(m => ({ default: m.JobNeeds }))), StockTiles = lazy(() => loadMrp().then(m => ({ default: m.StockTiles })));
 interface ErpNav { page: PageKey; open: Record<string, boolean>; go: (p: PageKey) => void; toggle: (g: string) => void; toast: { text: string; tone: 'ok' | 'err' } | null }
-const useErp = create<ErpNav>(set => ({
+export const useErp = create<ErpNav>(set => ({
   page: 'ana-liste', open: { isler: true }, toast: null,
   go: page => set(s => ({ page, open: { ...s.open, [NAV.find(g => g.items.some(i => i.key === page))?.key ?? '']: true } })),
   toggle: g => set(s => ({ open: { ...s.open, [g]: !s.open[g] } })),
 }));
 let toastT: ReturnType<typeof setTimeout> | null = null;
-function toast(text: string, tone: 'ok' | 'err' = 'ok'): void {
+export function toast(text: string, tone: 'ok' | 'err' = 'ok'): void {
   if (toastT) clearTimeout(toastT);
   useErp.setState({ toast: { text, tone } });
   toastT = setTimeout(() => useErp.setState({ toast: null }), tone === 'err' ? 7000 : 2800);
@@ -92,15 +99,18 @@ function toast(text: string, tone: 'ok' | 'err' = 'ok'): void {
 const NAV: Array<{ key: string; label: string; icon: React.ReactNode; admin?: boolean; items: Array<{ key: PageKey; label: string }> }> = [
   { key: 'yonetim', label: 'Yönetim', icon: <ShieldCheck size={15} />, admin: true, items: [{ key: 'firmalar', label: 'Firmalar ve Lisanslar' }, { key: 'firma-yeni', label: 'Yeni Firma' }, { key: 'varsayilanlar', label: 'Dağıtım Deposu' }] },
   { key: 'genel', label: 'Genel', icon: <LayoutDashboard size={15} />, items: [{ key: 'ozet', label: 'Özet' }] },
-  { key: 'musteri', label: 'Müşteriler', icon: <Users size={15} />, items: [{ key: 'musteriler', label: 'Müşteri Listesi' }, { key: 'musteri-yeni', label: 'Yeni Müşteri' }, { key: 'projeler', label: 'Projeler' }] },
+  { key: 'musteri', label: 'Müşteriler', icon: <Users size={15} />, items: [{ key: 'musteriler', label: 'Müşteri Listesi' }, { key: 'musteri-yeni', label: 'Yeni Müşteri' }, { key: 'projeler', label: 'Projeler' },
+    { key: 'gorusmeler', label: 'Görüşmeler ve Takip' }, { key: 'huni', label: 'Satış Hunisi' }] },
   { key: 'isler', label: 'İşler', icon: <ListChecks size={15} />, items: [{ key: 'ana-liste', label: 'Ana Liste' }, { key: 'is-yeni', label: 'Yeni İş' }] },
-  { key: 'depo', label: 'Depolama', icon: <HardDrive size={15} />, items: [{ key: 'depolama', label: 'Kullanım ve Dosyalar' }] },
+  { key: 'stok', label: 'Stok', icon: <Boxes size={15} />, items: [{ key: 'stok-kartlari', label: 'Stok Kartları' }, { key: 'stok-durumu', label: 'Stok Durumu' }, { key: 'stok-hareketleri', label: 'Stok Hareketleri' }, { key: 'depolar', label: 'Depolar ve Raf Planı' }] },
+  { key: 'satinalma', label: 'Planlama ve Satın Alma', icon: <ShoppingCart size={15} />, items: [{ key: 'ihtiyac', label: 'İhtiyaç Planlama' }, { key: 'satin-alma', label: 'Satın Alma Siparişleri' }, { key: 'tedarikciler', label: 'Tedarikçiler' }] },
+  { key: 'depo', label: 'Dosya Depolama', icon: <HardDrive size={15} />, items: [{ key: 'depolama', label: 'Kullanım ve Dosyalar' }] },
   { key: 'hesap', label: 'Hesap', icon: <KeyRound size={15} />, items: [{ key: 'kullanicilar', label: 'Kullanıcılar' }, { key: 'sifre', label: 'Şifre Değiştir' }] },
 ];
 const pageLabel = (p: PageKey): [string, string] => { const g = NAV.find(x => x.items.some(i => i.key === p))!; return [g.label, g.items.find(i => i.key === p)!.label]; };
 
 /* ───────────────────────────── ortak parçalar ───────────────────────────── */
-function useLoad<T>(fn: () => Promise<T>, deps: unknown[] = []): { data: T | null; loading: boolean; error: string | null; reload: () => void } {
+export function useLoad<T>(fn: () => Promise<T>, deps: unknown[] = []): { data: T | null; loading: boolean; error: string | null; reload: () => void } {
   const [st, setSt] = useState<{ data: T | null; loading: boolean; error: string | null }>({ data: null, loading: true, error: null });
   const [tick, setTick] = useState(0);
   useEffect(() => {
@@ -113,7 +123,7 @@ function useLoad<T>(fn: () => Promise<T>, deps: unknown[] = []): { data: T | nul
   return { ...st, reload: useCallback(() => setTick(t => t + 1), []) };
 }
 type BtnProps = React.ButtonHTMLAttributes<HTMLButtonElement> & { tone?: 'primary' | 'plain' | 'ghost' | 'danger'; icon?: React.ReactNode; small?: boolean };
-const Btn: React.FC<BtnProps> = ({ tone = 'plain', icon, small, children, style, ...rest }) => {
+export const Btn: React.FC<BtnProps> = ({ tone = 'plain', icon, small, children, style, ...rest }) => {
   const base: React.CSSProperties = {
     display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 6, height: small ? 26 : 32, padding: small ? '0 9px' : '0 13px', borderRadius: 7, fontFamily: FONT,
     fontSize: small ? 12 : 12.5, fontWeight: 550, letterSpacing: '0.005em', cursor: rest.disabled ? 'not-allowed' : 'pointer', opacity: rest.disabled ? 0.5 : 1, whiteSpace: 'nowrap',
@@ -131,7 +141,7 @@ const INPUT: React.CSSProperties = {
   width: '100%', height: 32, padding: '0 10px', borderRadius: 7, border: `1px solid ${C.line}`, background: '#fff', color: C.text, fontFamily: FONT, fontSize: 12.5,
   outline: 'none', boxShadow: 'inset 0 1px 1.5px rgba(60,50,40,0.04)', transition: 'border-color .12s,box-shadow .12s',
 };
-const Field: React.FC<{ label: string; required?: boolean; hint?: string; span?: number; children: React.ReactNode }> = ({ label, required, hint, span = 1, children }) => (
+export const Field: React.FC<{ label: string; required?: boolean; hint?: string; span?: number; children: React.ReactNode }> = ({ label, required, hint, span = 1, children }) => (
   <label style={{ display: 'flex', flexDirection: 'column', gap: 5, gridColumn: `span ${span}`, minWidth: 0 }}>
     <span style={{ fontSize: 11, fontWeight: 600, letterSpacing: '0.03em', color: C.mute }}>{label}{required && <span style={{ color: C.accent, marginLeft: 3 }}>*</span>}</span>
     {children}
@@ -139,31 +149,31 @@ const Field: React.FC<{ label: string; required?: boolean; hint?: string; span?:
   </label>
 );
 type InProps = Omit<React.InputHTMLAttributes<HTMLInputElement>, 'onChange' | 'value'> & { value: string; onChange: (v: string) => void };
-const In: React.FC<InProps> = ({ value, onChange, style, ...rest }) => <input {...rest} className="erp-in" value={value} onChange={e => onChange(e.target.value)} style={{ ...INPUT, ...style }} />;
-const Sel: React.FC<{ value: string; onChange: (v: string) => void; options: Array<[string, string]>; style?: React.CSSProperties; disabled?: boolean }> = ({ value, onChange, options, style, disabled }) => (
+export const In: React.FC<InProps> = ({ value, onChange, style, ...rest }) => <input {...rest} className="erp-in" value={value} onChange={e => onChange(e.target.value)} style={{ ...INPUT, ...style }} />;
+export const Sel: React.FC<{ value: string; onChange: (v: string) => void; options: Array<[string, string]>; style?: React.CSSProperties; disabled?: boolean }> = ({ value, onChange, options, style, disabled }) => (
   <select className="erp-in" value={value} disabled={disabled} onChange={e => onChange(e.target.value)} style={{ ...INPUT, paddingRight: 6, ...style }}>
     {options.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
   </select>
 );
-const Area: React.FC<{ value: string; onChange: (v: string) => void; rows?: number; placeholder?: string }> = ({ value, onChange, rows = 3, placeholder }) => (
+export const Area: React.FC<{ value: string; onChange: (v: string) => void; rows?: number; placeholder?: string }> = ({ value, onChange, rows = 3, placeholder }) => (
   <textarea className="erp-in" value={value} rows={rows} placeholder={placeholder} onChange={e => onChange(e.target.value)} style={{ ...INPUT, height: 'auto', padding: '8px 10px', resize: 'vertical', lineHeight: 1.45 }} />
 );
-const Grid: React.FC<{ cols?: number; children: React.ReactNode }> = ({ cols = 2, children }) => <div style={{ display: 'grid', gridTemplateColumns: `repeat(${cols}, minmax(0,1fr))`, gap: '12px 14px' }}>{children}</div>;
-const SectionTitle: React.FC<{ children: React.ReactNode }> = ({ children }) => (
+export const Grid: React.FC<{ cols?: number; children: React.ReactNode }> = ({ cols = 2, children }) => <div style={{ display: 'grid', gridTemplateColumns: `repeat(${cols}, minmax(0,1fr))`, gap: '12px 14px' }}>{children}</div>;
+export const SectionTitle: React.FC<{ children: React.ReactNode }> = ({ children }) => (
   <div style={{ display: 'flex', alignItems: 'center', gap: 10, margin: '18px 0 10px' }}>
     <span style={{ fontSize: 10.5, fontWeight: 650, letterSpacing: '0.1em', textTransform: 'uppercase', color: C.faint, whiteSpace: 'nowrap' }}>{children}</span>
     <span style={{ flex: 1, height: 1, background: C.lineSoft }} />
   </div>
 );
-const ErrorNote: React.FC<{ text: string | null }> = ({ text }) => (text
+export const ErrorNote: React.FC<{ text: string | null }> = ({ text }) => (text
   ? <div role="alert" style={{ padding: '8px 11px', borderRadius: 7, background: '#fbecea', border: '1px solid #efc9c4', color: C.bad, fontSize: 12.5, lineHeight: 1.4 }}>{text}</div> : null);
-const Badge: React.FC<{ fg: string; bg: string; children: React.ReactNode; title?: string }> = ({ fg, bg, children, title }) => (
+export const Badge: React.FC<{ fg: string; bg: string; children: React.ReactNode; title?: string }> = ({ fg, bg, children, title }) => (
   <span title={title} style={{ display: 'inline-flex', alignItems: 'center', height: 21, padding: '0 8px', borderRadius: 99, background: bg, color: fg, fontSize: 11.5, fontWeight: 600, whiteSpace: 'nowrap' }}>{children}</span>
 );
-const Card: React.FC<{ children: React.ReactNode; style?: React.CSSProperties; pad?: number }> = ({ children, style, pad = 16 }) => (
+export const Card: React.FC<{ children: React.ReactNode; style?: React.CSSProperties; pad?: number }> = ({ children, style, pad = 16 }) => (
   <div style={{ background: C.card, border: `1px solid ${C.line}`, borderRadius: 11, boxShadow: shadowCard, padding: pad, ...style }}>{children}</div>
 );
-const Empty: React.FC<{ icon?: React.ReactNode; title: string; text?: string; action?: React.ReactNode }> = ({ icon, title, text, action }) => (
+export const Empty: React.FC<{ icon?: React.ReactNode; title: string; text?: string; action?: React.ReactNode }> = ({ icon, title, text, action }) => (
   <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 8, padding: '46px 20px', textAlign: 'center' }}>
     {icon && <div style={{ color: C.faint }}>{icon}</div>}
     <div style={{ fontSize: 13.5, fontWeight: 600, color: C.text }}>{title}</div>
@@ -171,13 +181,13 @@ const Empty: React.FC<{ icon?: React.ReactNode; title: string; text?: string; ac
     {action && <div style={{ marginTop: 6 }}>{action}</div>}
   </div>
 );
-const Loading: React.FC<{ text?: string }> = ({ text = 'Yükleniyor…' }) => (
+export const Loading: React.FC<{ text?: string }> = ({ text = 'Yükleniyor…' }) => (
   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 10, padding: 40, color: C.mute, fontSize: 12.5 }}>
     <span className="erp-spin" style={{ width: 15, height: 15, borderRadius: 99, border: `2px solid ${C.line}`, borderTopColor: C.accent }} />{text}
   </div>
 );
 /** Yan pencere (form / ayrıntı): sağdan açılır, arka plan soluklaşır; Esc kapatır. */
-const Drawer: React.FC<{ title: string; sub?: string; width?: number; onClose: () => void; footer?: React.ReactNode; children: React.ReactNode }> = ({ title, sub, width = 560, onClose, footer, children }) => {
+export const Drawer: React.FC<{ title: string; sub?: string; width?: number; onClose: () => void; footer?: React.ReactNode; children: React.ReactNode }> = ({ title, sub, width = 560, onClose, footer, children }) => {
   useEffect(() => { const k = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); }; window.addEventListener('keydown', k); return () => window.removeEventListener('keydown', k); }, [onClose]);
   return (
     <div style={{ position: 'fixed', inset: 0, zIndex: 40, display: 'flex', justifyContent: 'flex-end' }}>
@@ -197,7 +207,7 @@ const Drawer: React.FC<{ title: string; sub?: string; width?: number; onClose: (
   );
 };
 /** Onay penceresi. `typeToConfirm` verilirse o metin yazılmadan onay düğmesi açılmaz (geri alınamayan işler). */
-const Confirm: React.FC<{ title: string; text: React.ReactNode; yes: string; danger?: boolean; typeToConfirm?: string; onYes: () => Promise<void> | void; onClose: () => void }> = ({ title, text, yes, danger, typeToConfirm, onYes, onClose }) => {
+export const Confirm: React.FC<{ title: string; text: React.ReactNode; yes: string; danger?: boolean; typeToConfirm?: string; onYes: () => Promise<void> | void; onClose: () => void }> = ({ title, text, yes, danger, typeToConfirm, onYes, onClose }) => {
   const [busy, setBusy] = useState(false), [err, setErr] = useState<string | null>(null), [typed, setTyped] = useState('');
   const run = async () => { setBusy(true); setErr(null); try { await onYes(); onClose(); } catch (e) { setErr(errText(e)); setBusy(false); } };
   return (
@@ -216,9 +226,9 @@ const Confirm: React.FC<{ title: string; text: React.ReactNode; yes: string; dan
     </div>
   );
 };
-const TH: React.CSSProperties = { textAlign: 'left', padding: '9px 12px', fontSize: 10.5, fontWeight: 650, letterSpacing: '0.08em', textTransform: 'uppercase', color: C.faint, borderBottom: `1px solid ${C.line}`, background: '#faf8f4', whiteSpace: 'nowrap', position: 'sticky', top: 0, zIndex: 1 };
-const TD: React.CSSProperties = { padding: '9px 12px', fontSize: 12.5, color: C.body, borderBottom: `1px solid ${C.lineSoft}`, verticalAlign: 'middle' };
-const PageHead: React.FC<{ title: string; sub?: string; children?: React.ReactNode }> = ({ title, sub, children }) => (
+export const TH: React.CSSProperties = { textAlign: 'left', padding: '9px 12px', fontSize: 10.5, fontWeight: 650, letterSpacing: '0.08em', textTransform: 'uppercase', color: C.faint, borderBottom: `1px solid ${C.line}`, background: '#faf8f4', whiteSpace: 'nowrap', position: 'sticky', top: 0, zIndex: 1 };
+export const TD: React.CSSProperties = { padding: '9px 12px', fontSize: 12.5, color: C.body, borderBottom: `1px solid ${C.lineSoft}`, verticalAlign: 'middle' };
+export const PageHead: React.FC<{ title: string; sub?: string; children?: React.ReactNode }> = ({ title, sub, children }) => (
   <div style={{ display: 'flex', alignItems: 'flex-end', gap: 14, marginBottom: 16, flexWrap: 'wrap' }}>
     <div style={{ flex: 1, minWidth: 220 }}>
       <h1 style={{ margin: 0, fontSize: 19, fontWeight: 650, letterSpacing: '-0.012em', color: C.text }}>{title}</h1>
@@ -227,7 +237,7 @@ const PageHead: React.FC<{ title: string; sub?: string; children?: React.ReactNo
     <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>{children}</div>
   </div>
 );
-const SearchBox: React.FC<{ value: string; onChange: (v: string) => void; placeholder: string; width?: number }> = ({ value, onChange, placeholder, width = 240 }) => (
+export const SearchBox: React.FC<{ value: string; onChange: (v: string) => void; placeholder: string; width?: number }> = ({ value, onChange, placeholder, width = 240 }) => (
   <div style={{ position: 'relative', width }}>
     <Search size={14} style={{ position: 'absolute', left: 10, top: 9, color: C.faint, pointerEvents: 'none' }} />
     <In value={value} onChange={onChange} placeholder={placeholder} style={{ paddingLeft: 30 }} />
@@ -332,7 +342,7 @@ export const Login: React.FC = () => {
 /* ═════════════════════════════════════════════ ÖZET ═════════════════════════════════════════════ */
 const Dashboard: React.FC = () => {
   const go = useErp(s => s.go), company = useSession(s => s.company)!;
-  const { data, loading, error } = useLoad(() => api<{ by_status: Record<string, number>; counts: { customers: number; projects: number; jobs: number }; recent: Array<JobEvent & { job_name: string; job_no: number }> }>('/dashboard'));
+  const { data, loading, error } = useLoad(() => api<{ by_status: Record<string, number>; counts: { customers: number; projects: number; jobs: number }; recent: Array<JobEvent & { job_name: string; job_no: number }>; stock?: { cards: number; low: number; open_purchases: number; due_activities: number } }>('/dashboard'));
   if (loading && !data) return <Loading />;
   if (error || !data) return <ErrorNote text={error} />;
   const total = STATUS_ORDER.reduce((a, k) => a + (data.by_status[k] ?? 0), 0);
@@ -351,6 +361,7 @@ const Dashboard: React.FC = () => {
       {tile('Projeler', fmtNum(data.counts.projects), 'müşteri projesi', () => go('projeler'))}
       {tile('Depolama', fmtBytes(company.used_bytes), `${fmtBytes(company.quota_bytes)} alanın içinden`, () => go('depolama'))}
     </div>
+    <div style={{ marginTop: 12 }}><Suspense fallback={null}><StockTiles stock={data.stock} /></Suspense></div>
     <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0,1.25fr) minmax(0,1fr)', gap: 12, marginTop: 12 }}>
       <Card>
         <div style={{ fontSize: 13, fontWeight: 650, marginBottom: 12 }}>Süreçlere göre işler</div>
@@ -633,11 +644,11 @@ const JobForm: React.FC<{ job: Job | null; onClose: () => void; onSaved: () => v
 /** Satır ayrıntısı: süreç geçmişi + çizim. */
 const JobDetail: React.FC<{ jobId: string; onClose: () => void; onOpen: (j: Job) => void; onEdit: (j: Job) => void }> = ({ jobId, onClose, onOpen, onEdit }) => {
   const { data, loading, error } = useLoad(() => api<{ job: Job; events: JobEvent[] }>(`/jobs/${jobId}`), [jobId]);
-  const j = data?.job;
+  const j = data?.job, [needs, setNeeds] = useState(false);
   const row = (l: string, v: React.ReactNode) => <div style={{ display: 'grid', gridTemplateColumns: '124px 1fr', gap: 10, padding: '6px 0', fontSize: 12.5 }}><span style={{ color: C.mute }}>{l}</span><span style={{ color: C.text, minWidth: 0 }}>{v}</span></div>;
   return (
     <Drawer title={j ? `#${j.no} · ${j.name}` : 'İş'} sub={j ? [j.customer_name, j.project_name].filter(Boolean).join(' · ') : undefined} width={520} onClose={onClose}
-      footer={j && <><Btn tone="plain" icon={<PencilLine size={13} />} onClick={() => onEdit(j)}>Düzenle</Btn><Btn tone="primary" icon={<Ruler size={14} />} onClick={() => onOpen(j)}>{j.drawing_path ? 'Çizimi aç' : 'Çizime başla'}</Btn></>}>
+      footer={j && <><Btn tone="plain" icon={<ClipboardList size={13} />} onClick={() => setNeeds(true)} title="Bu işin malzeme ve donanım ihtiyacı, maliyeti, üretime çıkış">Malzeme ihtiyacı</Btn><Btn tone="plain" icon={<PencilLine size={13} />} onClick={() => onEdit(j)}>Düzenle</Btn><Btn tone="primary" icon={<Ruler size={14} />} onClick={() => onOpen(j)}>{j.drawing_path ? 'Çizimi aç' : 'Çizime başla'}</Btn></>}>
       {loading && !data ? <Loading /> : error || !j ? <div style={{ marginTop: 14 }}><ErrorNote text={error} /></div> : <>
         <div style={{ marginTop: 16 }}><Thumb job={j} size={150} /></div>
         <SectionTitle>İş bilgileri</SectionTitle>
@@ -658,6 +669,7 @@ const JobDetail: React.FC<{ jobId: string; onClose: () => void; onOpen: (j: Job)
             </div>
           </div>))}
       </>}
+      {needs && <Suspense fallback={null}><JobNeeds jobId={jobId} onClose={() => setNeeds(false)} /></Suspense>}
     </Drawer>
   );
 };
@@ -1149,6 +1161,13 @@ const StorageChip: React.FC = () => {
   );
 };
 let landed = false;
+/** Sayfa kodu indirilemezse (bağlantı koptu / yeni yayın eski parçayı sildi) boş ekran yerine "yeniden yükle". */
+class LazyGuard extends React.Component<{ children: React.ReactNode }, { failed: boolean }> {
+  state = { failed: false };
+  static getDerivedStateFromError() { return { failed: true }; }
+  componentDidCatch(e: unknown) { console.warn('[YAGO][PANEL] sayfa açılamadı:', e); }
+  render() { return this.state.failed ? <Empty title="Sayfa açılamadı" text="Bağlantınızı denetleyin; sorun sürerse sayfayı yenileyin." action={<Btn tone="primary" onClick={() => window.location.reload()}>Sayfayı yenile</Btn>} /> : this.props.children; }
+}
 export const ErpShell: React.FC<{ onOpenJob: (job: Job) => void }> = ({ onOpenJob }) => {
   const { page, open, go, toggle } = useErp(), toastMsg = useErp(s => s.toast), admin = isAdmin(), { narrow, phone } = useErpWidth(), [navOpen, setNavOpen] = useState(false);
   useEffect(() => { setNavOpen(false); }, [page, narrow]);
@@ -1193,6 +1212,7 @@ export const ErpShell: React.FC<{ onOpenJob: (job: Job) => void }> = ({ onOpenJo
             {page === 'sifre' && <PasswordPage />}
             {admin && (page === 'firmalar' || page === 'firma-yeni') && <AdminCompanies key={page} autoNew={page === 'firma-yeni'} />}
             {admin && page === 'varsayilanlar' && <DepotPage />}
+            {MRP_PAGES.includes(page) && <LazyGuard key={page}><Suspense fallback={<Loading />}><MrpPage page={page} onOpenJob={onOpenJob} /></Suspense></LazyGuard>}
           </div>
         </main>
       </div>

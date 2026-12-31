@@ -20,7 +20,7 @@ import {
   type DrawerBayConfig,
   type Shape, childPanelsOf,
 } from './store';
-import { Icon, UI_FONT, useEscapeOwner, EditorBar, NavLevel, FrameDriver } from './Ui';
+import { Icon, UI_FONT, useEscapeOwner, EditorBar, NavLevel, FrameDriver, StockLink } from './Ui';
 import { useChrome } from './store';
 import { touchText, useTouch } from '../Input';
 import { type LegFifth, type PressAt, type Vec3, type NotchEndSide, type NotchFaceKey, listen, pressStart, pressStill, notchStateOf, outlineGeometry, round1, standardLegRules, toFacing, easeInOutCubic } from './Geometry';
@@ -3183,7 +3183,7 @@ function ConnectorEditor({ draft, setDraft, onSave, onCancel, layers }: {
     <>
       <div className="yago-pin sticky top-0 z-30 -mx-1.5 -mt-1.5 px-1.5 pt-1.5 pb-1.5 flex flex-col gap-1.5" onClick={stop}
         style={{ background: '#f8f6f2', boxShadow: '0 6px 10px -8px rgba(40,30,20,0.18)' }}>
-        <EditorBar kind="Connector" name={draft.name} placeholder="Connector" onName={v => patch({ name: v })} draft={draft}
+        <EditorBar kind="Connector" name={draft.name} placeholder="Connector" onName={v => patch({ name: v })} draft={draft} stock={{ kind: 'connector', id: draft.id }}
           onSave={onSave} onDiscard={onCancel} canSave={!busy} saveTitle={busy ? 'Wait — the model is still importing' : 'Save the connector to the library and close'} />
         {drawOp
           ? <SketchPad op={drawOp} conn={draft} tB={tB} onShapes={shapes => changeOp(drawOp.id, { shapes })} onDone={() => setDrawId(null)} />
@@ -3926,6 +3926,7 @@ function DrawerBoxEditor({ edit }: { edit: DrawerEdit }) {
               <span className="font-semibold text-stone-700">3 · The part you click</span> shows up here: its thickness, how it joins, and Resize · Move · Draw.
             </div>
           )}
+          <StockLink kind="box" id={edit.boxId} name={edit.name} />
           </div>
         </div>
       </div>
@@ -5099,7 +5100,7 @@ function DrawerRailEditor({ draft, setDraft, onSave, onCancel, layers }: {
   );
   const bar = (
     <div className={`shrink-0 p-1.5 bg-[#f7f4ef] border-b border-[#e6dfd5] ${wide ? '' : 'sticky top-0 z-30'}`} onClick={stop} data-rail-bar>
-      <EditorBar kind="Drawer rail" name={draft.name} placeholder="Rail name" onName={v => patch({ name: v })} draft={draft} nameData="rail-name"
+      <EditorBar kind="Drawer rail" name={draft.name} placeholder="Rail name" onName={v => patch({ name: v })} draft={draft} nameData="rail-name" stock={{ kind: 'rail', id: draft.id, variants: draft.sizes.map(z => z.length).sort((a, b) => a - b) }}
         onSave={onSave} onDiscard={onCancel} canSave={draft.sizes.length > 0} saveTitle={draft.sizes.length ? 'Save this rail to the library and close' : 'Add at least one length first'}
         extra={(() => {
           // GİZLİ ÇEKMECE EŞİ: bu rayla yerleşmiş çekmecenin kapağının arkasına gizli (kiler) çekmece eklenince İLK gelen ray (çekmece panelindeki "Inner").
@@ -5326,7 +5327,7 @@ function LiftEditor({ draft, setDraft, onSave, onCancel }: LiftEditorProps) {
     </div>
   );
   return stageShell({ wide, height, root }, 'lift', stage, guide,
-    <EditorBar kind="Lift system" name={draft.name} placeholder={LIFT_KIND_LABEL[draft.kind]} onName={v => patch({ name: v })} draft={draft} nameData="lift-name" onSave={onSave} onDiscard={onCancel} saveTitle="Save the lift system to the library and close" />);
+    <EditorBar kind="Lift system" name={draft.name} placeholder={LIFT_KIND_LABEL[draft.kind]} onName={v => patch({ name: v })} draft={draft} nameData="lift-name" stock={{ kind: 'lift', id: draft.id }} onSave={onSave} onDiscard={onCancel} saveTitle="Save the lift system to the library and close" />);
 }
 /* ═════════════════════════════════════════ ASKI APARATI DÜZENLEYİCİSİ (3B sahne + adımlar) ═════════════════════════════════════════
    Kalkar düzenleyicisinin düzeni: solda TEMSİLİ DOLABIN arka-üst köşesi, sağda numaralı adımlar (aynı anda biri açık). Sahne açık adımın yerine süzülür:
@@ -5467,7 +5468,7 @@ function HangerEditor({ draft, setDraft, onSave, onCancel }: HangerEditorProps) 
     </div>
   );
   return stageShell({ wide, height, root }, 'hanger', stage, guide,
-    <EditorBar kind="Hanger" name={draft.name} placeholder={HANGER_KIND_LABEL[draft.kind]} onName={v => patch({ name: v })} draft={draft} nameData="hanger-name" onSave={onSave} onDiscard={onCancel} saveTitle="Save the hanger to the library and close" />);
+    <EditorBar kind="Hanger" name={draft.name} placeholder={HANGER_KIND_LABEL[draft.kind]} onName={v => patch({ name: v })} draft={draft} nameData="hanger-name" stock={{ kind: 'hanger', id: draft.id }} onSave={onSave} onDiscard={onCancel} saveTitle="Save the hanger to the library and close" />);
 }
 /* ═════════════════════════════════════════ KULPLAR ("Handles" sekmesi · düzenleyici) ═════════════════════════════════════════
    Çekirdek: HingeService › KULPLAR · liste + adım ayarları: Hinges.tsx. Sahne çerçevesi = KULP ÇERÇEVESİ: x kulpun boyu · y eni · z kapaktan dışarı;
@@ -5608,7 +5609,7 @@ export function HandleEditor({ draft, setDraft, onSave }: HandleEditorProps) {
         </label>
       </div>
       <div className="shrink-0 px-1.5 pb-1.5" style={{ height: 268 }}>{stage}</div>
-      <div className="bone-skin custom-scrollbar flex-1 min-h-0 overflow-y-auto" data-handle-guide>{guide}</div>
+      <div className="bone-skin custom-scrollbar flex-1 min-h-0 overflow-y-auto" data-handle-guide>{guide}<div className="pt-1.5"><StockLink kind="handle" id={draft.id} name={draft.name} /></div></div>
     </>
   );
 }
@@ -5944,7 +5945,7 @@ function LegEditor({ draft, setDraft, onSave, onCancel, layers }: { draft: LegMo
     </div>
   );
   return stageShell({ wide, height, root }, 'leg', stage, guide,
-    <EditorBar kind="Leg" name={draft.name} placeholder={LEG_KIND_LABEL[legKindOf(draft)]} onName={v => patch({ name: v })} draft={draft} nameData="leg-name" onSave={onSave} onDiscard={onCancel} canSave={canSave}
+    <EditorBar kind="Leg" name={draft.name} placeholder={LEG_KIND_LABEL[legKindOf(draft)]} onName={v => patch({ name: v })} draft={draft} nameData="leg-name" stock={{ kind: 'leg', id: draft.id }} onSave={onSave} onDiscard={onCancel} canSave={canSave}
           saveTitle={canSave ? 'Save the leg to the library and close' : 'Load a model in step 2 first'} />);
 }
 /** AYAK LİSTESİ + yeni ayak (tip seçimi) · düzenleyici. Taslak dışarıda tutulur (açık taslağın modelleri budamada korunur). */

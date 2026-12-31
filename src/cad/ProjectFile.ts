@@ -15,18 +15,23 @@ import {
   type BackGroup, type DoorGroup, type DrawerUnit, type PanelGroup, type Shape, type VirtualFace, canvasSnapshot, childPanelsOf, engineLoad, entryGate, moduleIds, requestRebuild, sceneAtRest, sceneCaches,
   sceneSwap, shapeById, useAppStore,
 } from './store';
-import { type BodySnapshot, closeDrawerWorkshop, isBodySnapshot, restoreBody, snapshotBody, whenUnitsSynced } from './DrawerService';
+import { type BodySnapshot, closeDrawerWorkshop, isBodySnapshot, restoreBody, snapshotBody, solveDrawerUnit, whenUnitsSynced } from './DrawerService';
 import { type PlinthSet } from './PlinthService';
 import { type CustomParameter, type Vec3, applyBodyParams, liveSketchFeatures, cloneJson } from './Geometry';
 import { GROUND_PLANE, cancelCommand, useDraft } from './Draft';
 import { cancelDim, dimOutside, useDim } from './Dim';
 import { useSpace } from './Space';
 import { holdNotchSync } from './NotchService';
-import { loadMaterials, useMats } from './MaterialService';
+import { loadMaterials, matForChain, panelChain, useMats } from './MaterialService';
 import { formShopHooks, formShopOpen } from './DoorForms';
 import { type EngineMark, decorPending, engineMarkOf, setEngineMark, whenBodySettled, whenRebuildIdle, withEngineSession } from './PanelEngine';
 import { type BrepTriInfo, geometryFromMeshData, shapeFromBytes, shapeToBytes, startCutWorker, stopCutWorker } from './CutWorker';
-import { CloudError, FOLDERS, api, dropFileUrl, errText, files, openCache, useSession } from '../Cloud';
+import { type LinkKind, CloudError, FOLDERS, api, dropFileUrl, errText, files, openCache, useSession } from '../Cloud';
+import { bodyHandles, bodyHinges, bodyLifts } from './HingeService';
+import { bodyHangers } from './HangerService';
+import { bodyBandTotals, bodyBanding, bodyJoints } from './ConnectorService';
+import { bodyItemsOf } from './ItemService';
+import { resolveLeg } from './AccessoryService';
 
 /* ───────────────────────────── döküm biçimi ───────────────────────────── */
 /** Bir gövde + ona bağlı her şey (yeri, çekmeceleri, katman ve malzeme atamaları). Çizimde liste halinde, katalogda tek başına durur. */
@@ -486,6 +491,50 @@ export async function openJobDrawing(job: DocJob): Promise<void> {
   finally { rebase = true; dset({ loading: null, dirty: false }); poke(1500); }
 }
 /** KAYDET: çizim işin klasörüne yazılır, iş satırına bağlanır; önizleme görseli de güncellenir. */
+/* ───────────────────────────── işin ihtiyacı (stok) ─────────────────────────────
+   Çizim kaydedilince sahnedeki HAM kullanım sayılır ve işin satırına yazılır (PUT /jobs/<iş>/needs): hangi kayıttan (menteşe, ray, kasa, kalkar, askı,
+   kulp, ayak, bağlayıcı, sahne aksesuarı) kaç tane, hangi malzemeden hangi kalınlıkta kaç m², hangi kenar bandından kaç metre. Stok KARTINA çevirme
+   sunucudadır (kayıt ↔ stok kartı bağlantıları: Ui.StockLink, server/worker.js › expandNeeds) — bağlantı sonradan kurulsa da çizimi yeniden
+   kaydetmek gerekmez. Kütüphane kaydı olmayan iki satırın (kenar bandı, malzemesi seçilmemiş paneller) adı panelde göründüğü için Türkçedir. `variant`: rayda ray boyu (mm), malzemede panel kalınlığı (mm). Bir gövde sayılamazsa atlanır (kayıt yine tamamlanır). */
+export interface NeedRow { kind: LinkKind; ref_id: string; ref_name: string; variant: string; qty: number; unit: string }
+export function collectNeeds(): NeedRow[] {
+  const st = useAppStore.getState(), temp = st.tempBodyId, acc = new Map<string, NeedRow>();
+  const add = (kind: LinkKind, id: string | null | undefined, name: string, qty: number, unit: string, variant = '') => {
+    if (!id || !(qty > 0)) return;
+    const k = `${kind}|${id}|${variant}`, r = acc.get(k);
+    if (r) r.qty += qty; else acc.set(k, { kind, ref_id: id, ref_name: name, variant, qty, unit });
+  };
+  const safe = (what: string, id: string, run: () => void) => { try { run(); } catch (e) { console.warn(`[YAGO][İHTİYAÇ] ${what} sayılamadı:`, id, e); } };
+  for (const b of st.shapes) {
+    if (b.type === 'panel' || b.id === temp) continue;
+    // Levha ve kenar bandı: gövdenin (ve çekmece kasasının) bütün panelleri.
+    safe('levha', b.id, () => {
+      for (const p of bodyBanding(b.id, st)) {
+        if (!p.size) continue;
+        const m = matForChain(panelChain(p.vfId, st)), t = Math.round((p.tRange[1] - p.tRange[0]) * 10) / 10;
+        add('material', m ? m.id : '-', m ? m.name : 'Malzemesi seçilmemiş paneller', (p.size[0] * p.size[1]) / 1e6, 'm²', t > 0 ? String(t) : '');
+      }
+      for (const r of bodyBandTotals(b.id, st).rows) add('band', `${r.band}x${r.width}`, `Kenar bandı ${r.band} mm · ${r.width} mm kenar`, r.length / 1000, 'mt');
+    });
+    if (!isBody(b)) continue;
+    safe('menteşe', b.id, () => { for (const d of bodyHinges(b.id, st)) if (!d.off && !d.error && d.hinge) add('hinge', d.hinge.id, d.hinge.name, d.items.filter(i => i.ok).length, 'adet'); });
+    safe('kalkar', b.id, () => { for (const d of bodyLifts(b.id, st)) if (!d.off && !d.error && d.lift) add('lift', d.lift.id, d.lift.name, d.spots.filter(x => x.ok).length, 'adet'); });
+    safe('kulp', b.id, () => { for (const d of bodyHandles(b.id, st)) if (d.handle && !d.error) add('handle', d.handle.id, d.handle.name, d.spots.filter(x => !x.error).length, 'adet'); });
+    safe('askı', b.id, () => { for (const h of bodyHangers(b.id, st)) if (h.on && h.hanger && !h.error) add('hanger', h.hanger.id, h.hanger.name, h.spots.filter(x => x.ok).length, 'adet'); });
+    safe('çekmece', b.id, () => {
+      for (const u of st.drawerUnits) {
+        if (u.shapeId !== b.id) continue;
+        const rail = st.drawerRails.find(r => r.id === u.railId), box = st.drawerBoxes.find(x => x.id === u.boxId);
+        if (rail) { const len = solveDrawerUnit(u, st).length; add('rail', rail.id, rail.name, 1, 'takım', len > 0 ? String(Math.round(len)) : ''); }
+        if (box) add('box', box.id, box.name, 1, 'adet');
+      }
+    });
+    safe('ayak', b.id, () => { for (const s of st.plinthSets) if (s.shapeId === b.id) { const leg = resolveLeg(s.legs.legModelId, st); if (leg) add('leg', leg.id, leg.name, s.legs.count, 'adet'); } });
+    safe('bağlayıcı', b.id, () => { for (const j of bodyJoints(b.id, st)) add('connector', j.connector.id, j.connector.name, j.positions.length, 'adet'); });
+    safe('aksesuar', b.id, () => { for (const it of bodyItemsOf(b)) add('item', it.itemId, it.def?.name ?? 'Accessory', 1, 'adet'); });
+  }
+  return [...acc.values()].map(r => ({ ...r, qty: Math.round(r.qty * 1000) / 1000 }));
+}
 export async function saveProject(): Promise<boolean> {
   const { job, saving, loading } = dget();
   if (saving || loading) return false;
@@ -506,6 +555,8 @@ export async function saveProject(): Promise<boolean> {
       await files.put(at, th.blob, th.blob.type); patch.thumb_path = thumb = at; dropFileUrl(at);
     } catch (e) { console.warn('[YAGO][ÇİZİM] önizleme kaydedilemedi:', e); } }
     await api(`/jobs/${job.id}`, { method: 'PATCH', body: patch });
+    // İşin malzeme / donanım ihtiyacı (panel › İhtiyaç Planlama): yazılamazsa çizim yine kaydedilmiş sayılır.
+    try { await api(`/jobs/${job.id}/needs`, { method: 'PUT', body: { rows: collectNeeds() } }); } catch (e) { console.warn('[YAGO][İHTİYAÇ] işin ihtiyaç listesi yazılamadı:', e); }
     if (job.thumb_path && thumb && job.thumb_path !== thumb) { dropFileUrl(job.thumb_path); void files.remove(job.thumb_path).catch(() => undefined); }   // eski (büyük JPEG) önizleme yer kaplamasın
     const d = clone(doc) as Partial<ProjectDoc>; delete d.savedAt; baseSig = JSON.stringify(d); rebase = false;
     dset({ job: { ...job, drawing_path: path, thumb_path: thumb }, dirty: false, savedAt: doc.savedAt });

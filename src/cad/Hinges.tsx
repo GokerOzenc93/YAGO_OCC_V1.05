@@ -525,7 +525,7 @@ function HingeEditor({ draft, setDraft, onSave, onCancel }: { draft: Hinge; setD
   const set = (p: Partial<Hinge>) => setDraft({ ...draft, ...p }), cell = { hint, onHint: setHint };
   return (
     <div className="px-1.5 pt-1.5 pb-2 flex flex-col gap-1.5" style={{ fontFamily: UI_FONT }} data-hinge-editor data-editor-scope>
-      <EditorBar kind="Hinge" name={draft.name} placeholder={HINGE_KIND_LABEL[draft.kind]} onName={v => set({ name: v })} draft={draft} nameData="hinge-name"
+      <EditorBar kind="Hinge" name={draft.name} placeholder={HINGE_KIND_LABEL[draft.kind]} onName={v => set({ name: v })} draft={draft} nameData="hinge-name" stock={{ kind: 'hinge', id: draft.id }}
         onSave={onSave} onDiscard={onCancel} saveTitle="Save the hinge to the library and close"
         extra={<div className="grid grid-cols-[132px_minmax(0,1fr)] gap-1">
           <label className="yago-cell h-[28px] pl-2 pr-1 flex items-center gap-1.5" title="Maker of the hinge — the hinge list can be filtered by it">

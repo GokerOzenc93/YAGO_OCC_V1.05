@@ -26,7 +26,7 @@ import { AlertCircle, Archive, Check, Copy, CookingPot, Flower2, LampCeiling, Lo
 import { ACC_W, type CavityBox, PANEL_SLIDE, type SceneToolStatus, type Shape, ViewMode, onEngineIdle, playPanelEntrance, shapeById, useAppStore, useChrome } from './store';
 import { setAccOpen, useDraft } from './Draft';
 import { DockBar, P, PANEL_CSS, Section } from './DraftView';
-import { MONO_FONT, UI_FONT } from './Ui';
+import { MONO_FONT, UI_FONT, StockLink } from './Ui';
 import { type AxisDir, type Vec3, getShapeMatrix } from './Geometry';
 import { ACCESSORY_ACCEPT, UNIT_FACTOR, decorThumbUrl, importAccessoryFile, onAccessoryGeometry, updateAccessoryModel } from './AccessoryService';
 import { DimLabel, type OpeningFace, SinkCard, aimSink, deleteItem as deleteSpaceItem, openingFaces, placeSink, selectWall, sinkGhost, swapSink, useSpace, wallSnapFaces, worktopBoxes } from './Space';
@@ -644,6 +644,7 @@ function ItemEditor({ draft, setDraft, tick }: { draft: SceneItem; setDraft: (d:
       {draft.mode === 'sink' ? <SinkRows draft={draft} set={set} tick={tick} /> : <Section title="Cut-out shapes" count={draft.cuts.length || undefined}>
         <CutRows cuts={draft.cuts} onChange={cuts => set({ cuts })} />
       </Section>}
+      <StockLink kind="item" id={draft.id} name={draft.name} host />
     </div>
   );
 }

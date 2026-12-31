@@ -8,6 +8,8 @@
       DAĞITIM     Yago'nun klasörü DAĞITIM DEPOSUDUR: katalog, malzeme, aksesuar ve hazır modeller oradan bütün firmalara gider; Yago güncelleyince
                   firmalar programı bir sonraki açışında alır. Firma bir şeyi değiştirirse YALNIZ o değişiklik kendi klasörüne yazılır.
    4) KÜTÜPHANE   CAD'in tarayıcıdaki kütüphaneleri (IndexedDB) bulutla eşitlenir: açılışta buluttan çekilir, her kayıt buluta da yazılır.
+   5) STOK        stok kartları ve çizim programındaki kayıtların (menteşe, ray, malzeme …) stok kartı bağlantıları: panel (src/erp/Mrp.tsx) ve
+                  çizim programı (src/cad/Ui.tsx › StockLink) aynı listeyi kullanır. Veri sunucudadır (D1), tarayıcıda saklanmaz.
    Sunucu: server/worker.js (Cloudflare Worker + D1 + R2).
    ═══════════════════════════════════════════════════════════════════════════════════════════════════════════════ */
 import { create } from 'zustand';
@@ -654,3 +656,58 @@ export const cloudLib = {
   /** Bekleyen gönderimler bitsin (çıkış / sayfa kapanışı öncesi). */
   async flush(): Promise<void> { await new Promise(r => setTimeout(r, _pending.size ? 800 : 0)); await Promise.allSettled([..._uploads]); },
 };
+
+/* ───────────────────────────── 5) STOK (panel + çizim programı ortak) ─────────────────────────────
+   STOK KARTI   firmanın satın aldığı / stokta tuttuğu her şey: plaka, kenar bandı, aksesuar, hırdavat … ve TAKIM (is_set: içinde alt parçalar).
+   BAĞLANTI     çizim programındaki bir kayıt (kind + ref_id) → stok kartları. Üç biçim (mode):
+                  parts   ayrı parça kodları — her satır bir kart ve kaydın BİR kullanımındaki adedi
+                  set     tek takım kodu — satır bir takım kartıdır; alt parçaları kartın içindedir
+                  sheets  malzemenin plaka kartları — birden fazla olabilir, SEÇENEKTİR (panelin kalınlığındaki kart kullanılır)
+                variant: boş = her ölçü; çekmece rayında ray boyu (mm) — o boyun kodu.
+   İhtiyaç hesabı sunucudadır (server/worker.js › expandNeeds): çizim yalnız HAM kullanımı yazar (ProjectFile.ts › collectNeeds). */
+export type StockKind = 'plaka' | 'bant' | 'aksesuar' | 'hirdavat' | 'takim' | 'sarf' | 'diger';
+export type LinkKind = 'hinge' | 'rail' | 'lift' | 'hanger' | 'handle' | 'leg' | 'connector' | 'box' | 'item' | 'material' | 'band';
+export type LinkMode = 'parts' | 'set' | 'sheets';
+export interface StockCard {
+  id: string; code: string; name: string; kind: StockKind; unit: string; group_name: string | null; brand: string | null; supplier_id: string | null; supplier_name: string | null; supplier_code: string | null;
+  barcode: string | null; is_set: boolean; min_qty: number; reorder_qty: number; lead_days: number | null; buy_price: number | null; sale_price: number | null; currency: string | null; vat: number | null;
+  /** plaka: en · boy · kalınlık (mm) */ sheet_w: number | null; sheet_l: number | null; sheet_t: number | null;
+  warehouse_id: string | null; location_id: string | null; notes: string | null; active: boolean; updated_at: number;
+  /** eldeki (bütün depolar) · yoldaki (verilmiş siparişlerin kalanı) · kaç kayda bağlı · takımsa kaç alt parçası var */ on_hand: number; incoming: number; link_count: number; part_count: number;
+}
+export interface StockLinkRow {
+  id: string; kind: LinkKind; ref_id: string; ref_name: string | null; mode: LinkMode; variant: string; card_id: string; qty: number; ord: number;
+  code: string; name: string; unit: string; is_set: boolean; sheet_w: number | null; sheet_l: number | null; sheet_t: number | null;
+}
+export interface StockPart { part_id: string; qty: number; code: string; name: string; unit: string }
+export interface StockState { loaded: boolean; loading: boolean; error: string | null; cards: StockCard[]; links: StockLinkRow[] }
+export const useStock = create<StockState>(() => ({ loaded: false, loading: false, error: null, cards: [], links: [] }));
+let _stockLoad: Promise<void> | null = null;
+/** Kartlar + bağlantılar (ilk kullanımda; `force` = yeniden oku). Aynı anda tek istek. */
+export function loadStock(force = false): Promise<void> {
+  if (useStock.getState().loaded && !force) return Promise.resolve();
+  return (_stockLoad ??= (async () => {
+    useStock.setState({ loading: true, error: null });
+    try {
+      const [c, k] = await Promise.all([api<{ cards: StockCard[] }>('/stock/cards'), api<{ links: StockLinkRow[] }>('/stock/links')]);
+      useStock.setState({ loaded: true, loading: false, cards: c.cards, links: k.links });
+    } catch (e) { useStock.setState({ loading: false, error: errText(e) }); }
+  })().finally(() => { _stockLoad = null; }));
+}
+const putCard = (card: StockCard): void => useStock.setState(s => ({ cards: s.cards.some(c => c.id === card.id) ? s.cards.map(c => (c.id === card.id ? card : c)) : [...s.cards, card].sort((a, b) => a.code.localeCompare(b.code, 'tr')) }));
+/** Yeni kart (id yok) ya da düzenleme. `parts` verilirse takım içeriği de yazılır. Kod boşsa sunucu verir (STK-0001 · takımda TK-0001). */
+export async function saveStockCard(fields: Record<string, unknown>, id?: string): Promise<StockCard> {
+  const r = await api<{ card: StockCard }>(id ? `/stock/cards/${id}` : '/stock/cards', { method: id ? 'PATCH' : 'POST', body: fields });
+  putCard(r.card);
+  return r.card;
+}
+export async function stockParts(cardId: string): Promise<StockPart[]> { return (await api<{ parts: StockPart[] }>(`/stock/cards/${cardId}`)).parts; }
+export const stockLinksOf = (links: StockLinkRow[], kind: LinkKind, refId: string): StockLinkRow[] => links.filter(l => l.kind === kind && l.ref_id === refId);
+/** Bir kaydın bağlantıları (tamamı yeniden yazılır; boş liste = bağlantı kalkar). */
+export async function putStockLink(kind: LinkKind, refId: string, refName: string, mode: LinkMode, rows: Array<{ card_id: string; qty?: number; variant?: string }>): Promise<StockLinkRow[]> {
+  const r = await api<{ links: StockLinkRow[] }>('/stock/links', { method: 'PUT', body: { kind, ref_id: refId, ref_name: refName, mode, rows } });
+  useStock.setState(s => ({ links: [...s.links.filter(l => !(l.kind === kind && l.ref_id === refId)), ...r.links], cards: s.cards.map(c => { const n = r.links.filter(l => l.card_id === c.id).length, was = s.links.filter(l => l.kind === kind && l.ref_id === refId && l.card_id === c.id).length; return n === was ? c : { ...c, link_count: Math.max(0, c.link_count - was + n) }; }) }));
+  return r.links;
+}
+/** Adından stok kodu: "Blum Tandem 500" → "BLUM-TANDEM-500" (Türkçe harfler kalır). */
+export const stockCodeFromName = (name: string): string => name.trim().toLocaleUpperCase('tr').replace(/\s+/g, '-').replace(/[^0-9A-ZÇĞİÖŞÜ.\-_/+°]/g, '').replace(/-{2,}/g, '-').replace(/^-+|-+$/g, '').slice(0, 60);

@@ -12,7 +12,7 @@ import { AlertCircle, Check, ChevronRight, DownloadCloud, Copy, Eraser, External
 import { useAppStore, useChrome, MAT_W, PANEL_SLIDE, playPanelEntrance, inFocus, type SceneToolStatus } from './store';
 import { useDraft, setMatOpen } from './Draft';
 import { DockBar, P, PANEL_CSS } from './DraftView';
-import { UI_FONT, MONO_FONT } from './Ui';
+import { UI_FONT, MONO_FONT, StockLink } from './Ui';
 import {
   FINISHES, type Grain, type MatCategory, type MatMode, type YMat, addCategory, addMat, addType, assignMat, deleteCategory, deleteMat, duplicateMat, finishKey, importImage,
   loadMaterials, matFlat, matThumb, matUseCount, patchMat, renameCategory, rotateMat, selectMat, setBrush, setMatMode, setMatTool, setOpenCat, setPreview, solidHit, occludes, targetOf, useMats, type MatTarget,
@@ -495,6 +495,8 @@ function MatCard({ m, cats, x = '50%' }: { m: YMat; cats: MatCategory[]; x?: str
           </div>
         </div>
       )}
+
+      <StockLink kind="material" id={m.id} name={m.name} host />
 
       <div className="mt-foot">
         <span>{used ? `Used ${used}×` : 'Not used yet'}{m.net && <> · <a className="mt-src" href={NET_SRC[m.net.src].page(m.net.id)} target="_blank" rel="noreferrer" title="Source — CC0">{NET_SRC[m.net.src].label}</a></>}{m.srcId && srcOf(m.src) && <> · <a className="mt-src" href={NET_SRC[srcOf(m.src)!].page(m.srcId)} target="_blank" rel="noreferrer" title="Source — CC0">{m.src}</a></>}{m.srcId && m.src && !srcOf(m.src) && <> · {m.src} {m.srcId}</>}</span>

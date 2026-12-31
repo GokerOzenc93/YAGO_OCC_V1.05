@@ -2,7 +2,8 @@
    YAGO BULUT — Cloudflare Worker (tek dosya, bağımlılık yok)
    ───────────────────────────────────────────────────────────────────────────────────────────────────────────────
    Bağlamalar (wrangler.toml / panel › Settings › Bindings):
-     DB      D1 veritabanı  (zorunlu)   — firmalar, kullanıcılar, oturumlar, müşteri / proje / iş kayıtları, dosya dizini
+     DB      D1 veritabanı  (zorunlu)   — firmalar, kullanıcılar, oturumlar, müşteri / proje / iş kayıtları, dosya dizini,
+                                             stok kartları, depolar / raflar, stok hareketleri, tedarikçiler, satın alma, iş ihtiyaçları, görüşmeler
      BUCKET  R2 kovası      (isteğe bağlı) — dosya içerikleri. Bağlı değilse içerik D1'de parçalar halinde durur (başlangıç kipi);
                                              R2 bağlandıktan sonra Admin › Depolama'dan tek tuşla R2'ye taşınır.
      ASSETS  statik dosyalar (isteğe bağlı) — uygulamanın kendisi (vite build çıktısı); 25 MiB'ı aşan dosyalar parçalı (bkz. serveApp).
@@ -65,16 +66,81 @@ const SCHEMA = [
   /* programla gelen dosyanın depoya EN SON aktarılan sürümü (dosya sonradan silinse de satır durur → kendiliğinden geri gelmez) */
   `CREATE TABLE IF NOT EXISTS seed_files (path TEXT PRIMARY KEY, h TEXT NOT NULL, at INTEGER NOT NULL)`,
 ];
-const SCHEMA_V = '2';
+/* ŞEMA 3 — STOK · DEPO · SATIN ALMA · PLANLAMA · CRM. Ayrı liste: yükseltmede YALNIZ bunlar çalışır (bkz. ensureSchema). */
+const SCHEMA_3 = [
+  `CREATE TABLE IF NOT EXISTS suppliers (
+     id TEXT PRIMARY KEY, company_id TEXT NOT NULL, code TEXT NOT NULL, name TEXT NOT NULL, contact_name TEXT, phone TEXT, email TEXT, tax_office TEXT, tax_no TEXT,
+     address TEXT, city TEXT, payment_terms TEXT, currency TEXT, lead_days INTEGER, notes TEXT, active INTEGER NOT NULL DEFAULT 1, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)`,
+  `CREATE INDEX IF NOT EXISTS ix_suppliers_company ON suppliers(company_id, name)`,
+  /* STOK KARTI. kind: plaka · bant · aksesuar · hirdavat · takim · sarf · diger. is_set = takım kartı (içindeki alt parçalar: stock_parts). */
+  `CREATE TABLE IF NOT EXISTS stock_cards (
+     id TEXT PRIMARY KEY, company_id TEXT NOT NULL, code TEXT NOT NULL, name TEXT NOT NULL, kind TEXT NOT NULL DEFAULT 'aksesuar', unit TEXT NOT NULL DEFAULT 'adet',
+     group_name TEXT, brand TEXT, supplier_id TEXT, supplier_code TEXT, barcode TEXT, is_set INTEGER NOT NULL DEFAULT 0,
+     min_qty REAL NOT NULL DEFAULT 0, reorder_qty REAL NOT NULL DEFAULT 0, lead_days INTEGER, buy_price REAL, sale_price REAL, currency TEXT, vat REAL,
+     sheet_w REAL, sheet_l REAL, sheet_t REAL, warehouse_id TEXT, location_id TEXT, notes TEXT, active INTEGER NOT NULL DEFAULT 1,
+     created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, created_by TEXT, UNIQUE(company_id, code))`,
+  `CREATE TABLE IF NOT EXISTS stock_parts (set_id TEXT NOT NULL, part_id TEXT NOT NULL, company_id TEXT NOT NULL, qty REAL NOT NULL DEFAULT 1, ord INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(set_id, part_id))`,
+  /* BAĞLANTI: çizim programındaki bir kayıt (kind + ref_id: menteşe, ray, kalkar, askı, kulp, ayak, bağlayıcı, kasa, sahne aksesuarı, malzeme, bant)
+     → stok kartları. mode: parts = ayrı parça kodları · set = tek takım kodu · sheets = malzemenin plaka kartları (seçenek; toplanmaz).
+     variant: boş = her ölçü · rayda boy (mm). qty: kaydın BİR kullanımı için adet. */
+  `CREATE TABLE IF NOT EXISTS stock_links (
+     id TEXT PRIMARY KEY, company_id TEXT NOT NULL, kind TEXT NOT NULL, ref_id TEXT NOT NULL, ref_name TEXT, mode TEXT NOT NULL DEFAULT 'parts', variant TEXT NOT NULL DEFAULT '',
+     card_id TEXT NOT NULL, qty REAL NOT NULL DEFAULT 1, ord INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL)`,
+  `CREATE INDEX IF NOT EXISTS ix_stock_links ON stock_links(company_id, kind, ref_id)`,
+  `CREATE INDEX IF NOT EXISTS ix_stock_links_card ON stock_links(card_id)`,
+  `CREATE TABLE IF NOT EXISTS warehouses (
+     id TEXT PRIMARY KEY, company_id TEXT NOT NULL, code TEXT NOT NULL, name TEXT NOT NULL, kind TEXT NOT NULL DEFAULT 'ana', address TEXT, notes TEXT,
+     is_default INTEGER NOT NULL DEFAULT 0, active INTEGER NOT NULL DEFAULT 1, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)`,
+  /* RAF ADRESİ: koridor (aisle) · raf (rack) · kat (level). code = "A-03-2". kind: raf · zemin · plaka (dik levha stoğu) · sevk · kabul. */
+  `CREATE TABLE IF NOT EXISTS locations (
+     id TEXT PRIMARY KEY, company_id TEXT NOT NULL, warehouse_id TEXT NOT NULL, code TEXT NOT NULL, aisle TEXT, rack INTEGER, level INTEGER, kind TEXT NOT NULL DEFAULT 'raf',
+     capacity REAL, notes TEXT, UNIQUE(warehouse_id, code))`,
+  `CREATE TABLE IF NOT EXISTS stock_levels (company_id TEXT NOT NULL, card_id TEXT NOT NULL, warehouse_id TEXT NOT NULL, location_id TEXT NOT NULL DEFAULT '', qty REAL NOT NULL DEFAULT 0,
+     PRIMARY KEY(card_id, warehouse_id, location_id))`,
+  `CREATE INDEX IF NOT EXISTS ix_stock_levels ON stock_levels(company_id, warehouse_id)`,
+  /* HAREKET. type: giris · cikis · transfer · sayim (qty = sayım farkı). ref_type: purchase · job · null (elle). */
+  `CREATE TABLE IF NOT EXISTS stock_moves (
+     id TEXT PRIMARY KEY, company_id TEXT NOT NULL, no INTEGER NOT NULL, at INTEGER NOT NULL, type TEXT NOT NULL, card_id TEXT NOT NULL, qty REAL NOT NULL,
+     warehouse_id TEXT NOT NULL, location_id TEXT NOT NULL DEFAULT '', to_warehouse_id TEXT, to_location_id TEXT, unit_price REAL, ref_type TEXT, ref_id TEXT,
+     note TEXT, user_id TEXT, user_name TEXT)`,
+  `CREATE INDEX IF NOT EXISTS ix_stock_moves ON stock_moves(company_id, at)`,
+  `CREATE INDEX IF NOT EXISTS ix_stock_moves_card ON stock_moves(card_id, at)`,
+  /* SATIN ALMA. status: taslak · siparis · kismi · teslim · iptal. */
+  `CREATE TABLE IF NOT EXISTS purchases (
+     id TEXT PRIMARY KEY, company_id TEXT NOT NULL, no INTEGER NOT NULL, supplier_id TEXT, status TEXT NOT NULL DEFAULT 'taslak', order_date TEXT, due_date TEXT,
+     warehouse_id TEXT, currency TEXT, notes TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, created_by TEXT)`,
+  `CREATE INDEX IF NOT EXISTS ix_purchases_company ON purchases(company_id, no)`,
+  `CREATE TABLE IF NOT EXISTS purchase_lines (
+     id TEXT PRIMARY KEY, company_id TEXT NOT NULL, purchase_id TEXT NOT NULL, card_id TEXT NOT NULL, qty REAL NOT NULL, received REAL NOT NULL DEFAULT 0, unit_price REAL,
+     job_id TEXT, note TEXT, ord INTEGER NOT NULL DEFAULT 0)`,
+  `CREATE INDEX IF NOT EXISTS ix_purchase_lines ON purchase_lines(purchase_id)`,
+  `CREATE INDEX IF NOT EXISTS ix_purchase_lines_card ON purchase_lines(card_id)`,
+  /* İŞ İHTİYACI. source 'cad': çizim kaydedilince yazılan HAM kullanım (kind + ref_id + variant + qty) — stok kartına bağlantılardan OKURKEN çevrilir
+     (sonradan bağlanan kayıt çizim yeniden kaydedilmeden görünür). source 'manual': panelden elle eklenen satır (card_id dolu). */
+  `CREATE TABLE IF NOT EXISTS job_needs (
+     id TEXT PRIMARY KEY, company_id TEXT NOT NULL, job_id TEXT NOT NULL, source TEXT NOT NULL DEFAULT 'cad', kind TEXT, ref_id TEXT, ref_name TEXT, variant TEXT NOT NULL DEFAULT '',
+     card_id TEXT, qty REAL NOT NULL, unit TEXT, note TEXT, ord INTEGER NOT NULL DEFAULT 0)`,
+  `CREATE INDEX IF NOT EXISTS ix_job_needs ON job_needs(company_id, job_id)`,
+  /* CRM: görüşme / takip. type: arama · toplanti · ziyaret · eposta · teklif · gorev · not. due_at = yapılacağı gün; done_at doluysa tamamlandı. */
+  `CREATE TABLE IF NOT EXISTS activities (
+     id TEXT PRIMARY KEY, company_id TEXT NOT NULL, customer_id TEXT, job_id TEXT, type TEXT NOT NULL DEFAULT 'arama', subject TEXT NOT NULL, note TEXT,
+     due_at TEXT, done_at INTEGER, user_id TEXT, user_name TEXT, created_at INTEGER NOT NULL)`,
+  `CREATE INDEX IF NOT EXISTS ix_activities ON activities(company_id, due_at)`,
+];
+const SCHEMA_V = '3';
 let schemaReady = null;
+/** Şema adım adım kurulur, her istekte EN ÇOK BİR adım: D1'de istek başına sorgu sayısı sınırlıdır (ücretsiz planda 50) — bütün tabloları tek istekte
+ *  (yeniden) kurmak sınıra dayanır. Boş veritabanı / şema 1 → temel tablolar (şema 2); sonraki istek → şema 3 ekleri. Yarım kalan adım sonraki
+ *  istekte yeniden denenir (CREATE … IF NOT EXISTS). Adımlar arasında gelen istekler yalnız temel tabloları kullanır (durum, kurulum, giriş). */
 function ensureSchema(env) {
   return (schemaReady ??= (async () => {
-    try {
-      const row = await env.DB.prepare(`SELECT v FROM meta WHERE k='schema'`).first();
-      if (row && row.v === SCHEMA_V) return;
-    } catch { /* tablo yok: kurulacak */ }
-    await env.DB.batch(SCHEMA.map(s => env.DB.prepare(s)));
-    await env.DB.prepare(`INSERT INTO meta (k, v) VALUES ('schema', ?) ON CONFLICT(k) DO UPDATE SET v=excluded.v`).bind(SCHEMA_V).run();
+    let v = null;
+    try { v = (await env.DB.prepare(`SELECT v FROM meta WHERE k='schema'`).first())?.v ?? null; } catch { /* tablo yok: kurulacak */ }
+    if (v === SCHEMA_V) return;
+    const step = v === '2' ? [SCHEMA_3, '3'] : [SCHEMA, '2'];
+    await env.DB.batch(step[0].map(s => env.DB.prepare(s)));
+    await env.DB.prepare(`INSERT INTO meta (k, v) VALUES ('schema', ?) ON CONFLICT(k) DO UPDATE SET v=excluded.v`).bind(step[1]).run();
+    if (step[1] !== SCHEMA_V) schemaReady = null;   // sıradaki adım sonraki istekte
   })().catch(e => { schemaReady = null; throw e; }));
 }
 
@@ -437,7 +503,7 @@ async function adminCompanyDelete(env, id) {
   if (co.is_admin) fail(400, 'Yago firması silinemez.');
   const files = (await env.DB.prepare(`SELECT * FROM files WHERE company_id = ?`).bind(id).all()).results;
   await removeFiles(env, co, files);
-  await env.DB.batch(['job_events', 'jobs', 'projects', 'customers', 'sessions', 'users'].map(tb => env.DB.prepare(`DELETE FROM ${tb} WHERE company_id = ?`).bind(id)).concat(env.DB.prepare(`DELETE FROM companies WHERE id = ?`).bind(id)));
+  await env.DB.batch(['activities', 'job_needs', 'purchase_lines', 'purchases', 'stock_moves', 'stock_levels', 'locations', 'warehouses', 'stock_links', 'stock_parts', 'stock_cards', 'suppliers', 'job_events', 'jobs', 'projects', 'customers', 'sessions', 'users'].map(tb => env.DB.prepare(`DELETE FROM ${tb} WHERE company_id = ?`).bind(id)).concat(env.DB.prepare(`DELETE FROM companies WHERE id = ?`).bind(id)));
   return { ok: true, deleted_files: files.length };
 }
 async function adminUsers(env, companyId) {
@@ -619,7 +685,8 @@ async function jobDelete(env, me, id) {
   const drawings = `cizimler/${id}/`, thumbs = `gorseller/isler/${id}.`;
   const files = (await env.DB.prepare(`SELECT * FROM files WHERE company_id = ? AND (${PATH_STARTS} OR ${PATH_STARTS})`).bind(me.company_id, drawings, drawings, thumbs, thumbs).all()).results;
   await removeFiles(env, { id: me.company_id, folder: me.folder }, files);
-  await env.DB.batch([env.DB.prepare(`DELETE FROM job_events WHERE job_id = ?`).bind(id), env.DB.prepare(`DELETE FROM jobs WHERE id = ?`).bind(id)]);
+  await env.DB.batch([env.DB.prepare(`DELETE FROM job_events WHERE job_id = ?`).bind(id), env.DB.prepare(`DELETE FROM job_needs WHERE job_id = ?`).bind(id),
+    env.DB.prepare(`UPDATE activities SET job_id = NULL WHERE job_id = ?`).bind(id), env.DB.prepare(`DELETE FROM jobs WHERE id = ?`).bind(id)]);
   return { ok: true };
 }
 /** Panel özeti: süreç başına iş sayısı + son hareketler. */
@@ -629,7 +696,631 @@ async function dashboard(env, me) {
     env.DB.prepare(`SELECT (SELECT COUNT(*) FROM customers WHERE company_id = ?1) AS customers, (SELECT COUNT(*) FROM projects WHERE company_id = ?1) AS projects, (SELECT COUNT(*) FROM jobs WHERE company_id = ?1) AS jobs`).bind(me.company_id).first(),
     env.DB.prepare(`SELECT e.*, j.name AS job_name, j.no AS job_no FROM job_events e JOIN jobs j ON j.id = e.job_id WHERE e.company_id = ? ORDER BY e.at DESC LIMIT 12`).bind(me.company_id).all(),
   ]);
-  return { by_status: Object.fromEntries(byStatus.results.map(r => [r.status, r.n])), counts, recent: recent.results, statuses: JOB_STATUSES };
+  const today = new Date().toISOString().slice(0, 10);
+  const stock = await env.DB.prepare(
+    `SELECT (SELECT COUNT(*) FROM stock_cards WHERE company_id = ?1 AND active = 1) AS cards,
+            (SELECT COUNT(*) FROM stock_cards c WHERE c.company_id = ?1 AND c.active = 1 AND c.min_qty > 0 AND COALESCE((SELECT SUM(qty) FROM stock_levels l WHERE l.card_id = c.id), 0) < c.min_qty) AS low,
+            (SELECT COUNT(*) FROM purchases WHERE company_id = ?1 AND status IN ('siparis', 'kismi')) AS open_purchases,
+            (SELECT COUNT(*) FROM activities WHERE company_id = ?1 AND done_at IS NULL AND due_at IS NOT NULL AND due_at <= ?2) AS due_activities`).bind(me.company_id, today).first();
+  return { by_status: Object.fromEntries(byStatus.results.map(r => [r.status, r.n])), counts, recent: recent.results, statuses: JOB_STATUSES, stock };
+}
+
+/* ═════════════════════════════ STOK · DEPO · SATIN ALMA · PLANLAMA (MRP) · CRM ═════════════════════════════
+   AKIŞ: görüşme / teklif (activities + ana liste süreçleri) → sipariş → çizim kaydedilince işin HAM ihtiyacı (job_needs) → bağlantılarla (stock_links)
+   stok kartına çevrilir → İhtiyaç Planlama (mrpPlan: ihtiyaç − eldeki − yoldaki) → satın alma siparişi → mal kabul (giriş hareketi, raf adresiyle)
+   → üretime çıkış (jobIssue) → stok. Hepsi firmaya özeldir (company_id). */
+const CARD_KINDS = ['plaka', 'bant', 'aksesuar', 'hirdavat', 'takim', 'sarf', 'diger'];
+const LINK_KINDS = ['hinge', 'rail', 'lift', 'hanger', 'handle', 'leg', 'connector', 'box', 'item', 'material', 'band'];
+const LINK_MODES = ['parts', 'set', 'sheets'];
+const MOVE_TYPES = ['giris', 'cikis', 'transfer', 'sayim'];
+const PURCHASE_STATUSES = ['taslak', 'siparis', 'kismi', 'teslim', 'iptal'];
+const ACTIVITY_TYPES = ['arama', 'toplanti', 'ziyaret', 'eposta', 'teklif', 'gorev', 'not'];
+const LOCATION_KINDS = ['raf', 'zemin', 'plaka', 'kabul', 'sevk'];
+/** Plaka ihtiyacı: alan × fire payı / plaka alanı (kesim yerleşimi yapılmadan TAHMİN). */
+const SHEET_WASTE = 1.15;
+/** MRP'nin varsayılan süreçleri: onaylanmış ve üretimdeki işler. */
+const MRP_STATUSES = ['siparis_onay', 'uretim'];
+const CARD_TEXT = [['name', 200], ['unit', 20], ['group_name', 80], ['brand', 80], ['supplier_code', 80], ['barcode', 80], ['currency', 8], ['notes', 2000]];
+const CARD_NUM = ['min_qty', 'reorder_qty', 'lead_days', 'buy_price', 'sale_price', 'vat', 'sheet_w', 'sheet_l', 'sheet_t'];
+const SUPPLIER_FIELDS = [['name', 160], ['contact_name', 120], ['phone', 40], ['email', 160], ['tax_office', 80], ['tax_no', 30], ['address', 400], ['city', 60], ['payment_terms', 80], ['currency', 8], ['notes', 2000]];
+const WAREHOUSE_FIELDS = [['name', 120], ['address', 400], ['notes', 1000]];
+const r3 = n => Math.round(n * 1000) / 1000;
+const today = () => new Date().toISOString().slice(0, 10);
+/** Bölünmeyen birimler (adet, takım, plaka …): öneri miktarı yukarı yuvarlanır. */
+const wholeUnit = u => !['m', 'mt', 'mtül', 'm²', 'm2', 'kg', 'lt', 'gr'].includes(trLower(u || ''));
+async function ownRow(env, me, table, id, msg) {
+  const r = id ? await env.DB.prepare(`SELECT * FROM ${table} WHERE id = ? AND company_id = ?`).bind(String(id), me.company_id).first() : null;
+  if (!r) fail(400, msg);
+  return r;
+}
+const inList = n => Array.from({ length: n }, () => '?').join(',');
+async function runBatches(env, stmts, size = 40) { for (let i = 0; i < stmts.length; i += size) await env.DB.batch(stmts.slice(i, i + size)); }
+
+/* ───────── tedarikçiler ───────── */
+async function suppliersList(env, me) {
+  return { suppliers: (await env.DB.prepare(
+    `SELECT s.*, (SELECT COUNT(*) FROM stock_cards c WHERE c.supplier_id = s.id) AS card_count, (SELECT COUNT(*) FROM purchases p WHERE p.supplier_id = s.id) AS purchase_count
+     FROM suppliers s WHERE s.company_id = ? ORDER BY s.name COLLATE NOCASE`).bind(me.company_id).all()).results.map(s => ({ ...s, active: !!s.active })) };
+}
+function supplierCheck(x) { if ('name' in x && !x.name) fail(400, 'Tedarikçi adı zorunlu.'); if (x.email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(x.email)) fail(400, 'E-posta adresi geçersiz.'); }
+async function supplierCreate(req, env, me) {
+  const b = await body(req), x = pick(b, SUPPLIER_FIELDS); supplierCheck(x);
+  if (!x.name) fail(400, 'Tedarikçi adı zorunlu.');
+  const id = uid(), t = now(), code = str(b.code, 40) || await nextCode(env, 'suppliers', me.company_id, 'T');
+  if (await env.DB.prepare(`SELECT 1 FROM suppliers WHERE company_id = ? AND code = ?`).bind(me.company_id, code).first()) fail(409, 'Bu tedarikçi kodu kullanılıyor.');
+  const cols = ['id', 'company_id', 'code', 'lead_days', 'active', 'created_at', 'updated_at', ...Object.keys(x)];
+  await env.DB.prepare(`INSERT INTO suppliers (${cols.join(', ')}) VALUES (${inList(cols.length)})`).bind(id, me.company_id, code, num(b.lead_days), 1, t, t, ...Object.values(x)).run();
+  return { id, code };
+}
+async function supplierDelete(env, me, id) {
+  const n = await env.DB.prepare(`SELECT (SELECT COUNT(*) FROM purchases WHERE supplier_id = ?1 AND company_id = ?2) AS p, (SELECT COUNT(*) FROM stock_cards WHERE supplier_id = ?1 AND company_id = ?2) AS c`).bind(id, me.company_id).first();
+  if (n.p) fail(409, `Bu tedarikçinin ${n.p} satın alma siparişi var. Silmek yerine pasife alın.`);
+  await env.DB.batch([env.DB.prepare(`UPDATE stock_cards SET supplier_id = NULL WHERE supplier_id = ? AND company_id = ?`).bind(id, me.company_id), env.DB.prepare(`DELETE FROM suppliers WHERE id = ? AND company_id = ?`).bind(id, me.company_id)]);
+  return { ok: true };
+}
+
+/* ───────── stok kartları ───────── */
+const CARD_SELECT = `SELECT c.*, s.name AS supplier_name,
+    COALESCE((SELECT SUM(l.qty) FROM stock_levels l WHERE l.card_id = c.id), 0) AS on_hand,
+    COALESCE((SELECT SUM(pl.qty - pl.received) FROM purchase_lines pl JOIN purchases p ON p.id = pl.purchase_id WHERE pl.card_id = c.id AND p.status IN ('siparis', 'kismi') AND pl.qty > pl.received), 0) AS incoming,
+    (SELECT COUNT(*) FROM stock_links k WHERE k.card_id = c.id) AS link_count, (SELECT COUNT(*) FROM stock_parts sp WHERE sp.set_id = c.id) AS part_count
+  FROM stock_cards c LEFT JOIN suppliers s ON s.id = c.supplier_id`;
+const cardView = c => ({ ...c, is_set: !!c.is_set, active: !!c.active });
+async function cardsList(env, me) { return { cards: (await env.DB.prepare(`${CARD_SELECT} WHERE c.company_id = ? ORDER BY c.code COLLATE NOCASE`).bind(me.company_id).all()).results.map(cardView), kinds: CARD_KINDS }; }
+const PART_SELECT = `SELECT sp.part_id, sp.qty, sp.ord, c.code, c.name, c.unit FROM stock_parts sp JOIN stock_cards c ON c.id = sp.part_id`;
+const LINK_SELECT = `SELECT k.id, k.kind, k.ref_id, k.ref_name, k.mode, k.variant, k.card_id, k.qty, k.ord, c.code, c.name, c.unit, c.is_set, c.sheet_w, c.sheet_l, c.sheet_t
+  FROM stock_links k JOIN stock_cards c ON c.id = k.card_id`;
+const linkView = k => ({ ...k, is_set: !!k.is_set });
+const LEVEL_SELECT = `SELECT l.card_id, l.warehouse_id, l.location_id, l.qty, w.name AS warehouse_name, w.code AS warehouse_code, o.code AS location_code, c.code, c.name, c.unit, c.kind, c.min_qty
+  FROM stock_levels l JOIN stock_cards c ON c.id = l.card_id JOIN warehouses w ON w.id = l.warehouse_id LEFT JOIN locations o ON o.id = l.location_id`;
+const MOVE_SELECT = `SELECT m.*, c.code, c.name, c.unit, w.name AS warehouse_name, o.code AS location_code, tw.name AS to_warehouse_name, t.code AS to_location_code
+  FROM stock_moves m JOIN stock_cards c ON c.id = m.card_id LEFT JOIN warehouses w ON w.id = m.warehouse_id LEFT JOIN locations o ON o.id = m.location_id
+  LEFT JOIN warehouses tw ON tw.id = m.to_warehouse_id LEFT JOIN locations t ON t.id = m.to_location_id`;
+async function cardGet(env, me, id) {
+  const card = await env.DB.prepare(`${CARD_SELECT} WHERE c.id = ? AND c.company_id = ?`).bind(id, me.company_id).first();
+  if (!card) fail(404, 'Stok kartı bulunamadı.');
+  const [parts, levels, moves, links, inSets] = await Promise.all([
+    env.DB.prepare(`${PART_SELECT} WHERE sp.set_id = ? ORDER BY sp.ord`).bind(id).all(),
+    env.DB.prepare(`${LEVEL_SELECT} WHERE l.card_id = ? AND l.qty <> 0 ORDER BY w.name, o.code`).bind(id).all(),
+    env.DB.prepare(`${MOVE_SELECT} WHERE m.card_id = ? ORDER BY m.at DESC, m.no DESC LIMIT 40`).bind(id).all(),
+    env.DB.prepare(`${LINK_SELECT} WHERE k.card_id = ? ORDER BY k.kind, k.ref_name`).bind(id).all(),
+    env.DB.prepare(`SELECT c.id, c.code, c.name, sp.qty FROM stock_parts sp JOIN stock_cards c ON c.id = sp.set_id WHERE sp.part_id = ? ORDER BY c.code`).bind(id).all(),
+  ]);
+  return { card: cardView(card), parts: parts.results, levels: levels.results, moves: moves.results, links: links.results.map(linkView), in_sets: inSets.results };
+}
+async function cardFields(b, env, me) {
+  const set = pick(b, CARD_TEXT);
+  if ('name' in set && !set.name) fail(400, 'Stok adı zorunlu.');
+  if ('unit' in set && !set.unit) set.unit = 'adet';
+  for (const k of CARD_NUM) if (k in b) set[k] = num(b[k]);
+  for (const k of ['min_qty', 'reorder_qty']) if (k in set) set[k] = Math.max(0, set[k] ?? 0);
+  if ('kind' in b) { if (!CARD_KINDS.includes(b.kind)) fail(400, 'Stok türü geçersiz.'); set.kind = b.kind; }
+  if ('is_set' in b) set.is_set = b.is_set ? 1 : 0;
+  if (set.kind === 'takim') set.is_set = 1;
+  if ('active' in b) set.active = b.active ? 1 : 0;
+  if ('supplier_id' in b) set.supplier_id = b.supplier_id ? (await ownRow(env, me, 'suppliers', b.supplier_id, 'Tedarikçi bulunamadı.')).id : null;
+  if ('warehouse_id' in b) set.warehouse_id = b.warehouse_id ? (await ownRow(env, me, 'warehouses', b.warehouse_id, 'Depo bulunamadı.')).id : null;
+  if ('location_id' in b) set.location_id = b.location_id ? (await ownRow(env, me, 'locations', b.location_id, 'Raf adresi bulunamadı.')).id : null;
+  return set;
+}
+/** Takımın içindeki alt parçalar (tamamı yeniden yazılır). Takımın içine takım konmaz (iç içe açılım yok). */
+async function partsWrite(env, me, setId, rows) {
+  if (!Array.isArray(rows)) fail(400, 'Takım içeriği geçersiz.');
+  if (rows.length > 80) fail(400, 'Bir takımda en fazla 80 alt parça olabilir.');
+  const seen = new Set(), stmts = [env.DB.prepare(`DELETE FROM stock_parts WHERE set_id = ? AND company_id = ?`).bind(setId, me.company_id)];
+  let ord = 0;
+  for (const r of rows) {
+    const part = await ownRow(env, me, 'stock_cards', r && r.part_id, 'Alt parçanın stok kartı bulunamadı.');
+    if (part.id === setId) fail(400, 'Takım kendi içine eklenemez.');
+    if (part.is_set) fail(400, `“${part.code}” bir takım kartı: takımın içine başka takım eklenemez.`);
+    if (seen.has(part.id)) continue; seen.add(part.id);
+    const q = num(r.qty); if (q === null || q <= 0) fail(400, `“${part.code}” için miktar geçersiz.`);
+    stmts.push(env.DB.prepare(`INSERT INTO stock_parts (set_id, part_id, company_id, qty, ord) VALUES (?, ?, ?, ?, ?)`).bind(setId, part.id, me.company_id, q, ord++));
+  }
+  if (ord) stmts.push(env.DB.prepare(`UPDATE stock_cards SET is_set = 1 WHERE id = ? AND company_id = ?`).bind(setId, me.company_id));
+  await runBatches(env, stmts);
+}
+async function cardCreate(req, env, me) {
+  const b = await body(req), set = await cardFields(b, env, me);
+  if (!set.name) fail(400, 'Stok adı zorunlu.');
+  if (set.is_set && !set.kind) set.kind = 'takim';
+  if (set.is_set && !('unit' in set)) set.unit = 'takım';
+  const code = str(b.code, 60) || await nextCode(env, 'stock_cards', me.company_id, set.is_set ? 'TK' : 'STK');
+  if (await env.DB.prepare(`SELECT 1 FROM stock_cards WHERE company_id = ? AND code = ?`).bind(me.company_id, code).first()) fail(409, `Bu stok kodu kullanılıyor: ${code}`);
+  const id = uid(), t = now(), cols = ['id', 'company_id', 'code', 'created_at', 'updated_at', 'created_by', ...Object.keys(set)];
+  await env.DB.prepare(`INSERT INTO stock_cards (${cols.join(', ')}) VALUES (${inList(cols.length)})`).bind(id, me.company_id, code, t, t, me.user_id, ...Object.values(set)).run();
+  if (Array.isArray(b.parts)) await partsWrite(env, me, id, b.parts);
+  return { id, code, card: cardView(await env.DB.prepare(`${CARD_SELECT} WHERE c.id = ?`).bind(id).first()) };
+}
+async function cardPatch(req, env, me, id) {
+  const b = await body(req), card = await ownRow(env, me, 'stock_cards', id, 'Stok kartı bulunamadı.'), set = await cardFields(b, env, me);
+  if ('code' in b) {
+    const code = str(b.code, 60); if (!code) fail(400, 'Stok kodu boş olamaz.');
+    if (code !== card.code && await env.DB.prepare(`SELECT 1 FROM stock_cards WHERE company_id = ? AND code = ? AND id <> ?`).bind(me.company_id, code, id).first()) fail(409, `Bu stok kodu kullanılıyor: ${code}`);
+    set.code = code;
+  }
+  if (set.is_set === 0 && !Array.isArray(b.parts) && (await env.DB.prepare(`SELECT COUNT(*) AS n FROM stock_parts WHERE set_id = ?`).bind(id).first()).n) fail(400, 'Bu kartın içinde alt parçalar var. Önce takım içeriğini boşaltın.');
+  const keys = Object.keys(set);
+  if (keys.length) await env.DB.prepare(`UPDATE stock_cards SET ${keys.map(k => `${k} = ?`).join(', ')}, updated_at = ? WHERE id = ?`).bind(...keys.map(k => set[k]), now(), id).run();
+  if (Array.isArray(b.parts)) await partsWrite(env, me, id, b.parts);
+  return { ok: true, card: cardView(await env.DB.prepare(`${CARD_SELECT} WHERE c.id = ?`).bind(id).first()) };
+}
+async function cardDelete(env, me, id) {
+  await ownRow(env, me, 'stock_cards', id, 'Stok kartı bulunamadı.');
+  const n = await env.DB.prepare(
+    `SELECT (SELECT COUNT(*) FROM stock_moves WHERE card_id = ?1) AS moves, (SELECT COUNT(*) FROM purchase_lines WHERE card_id = ?1) AS lines, (SELECT COUNT(*) FROM stock_parts WHERE part_id = ?1) AS sets,
+            (SELECT COUNT(*) FROM job_needs WHERE card_id = ?1) AS needs`).bind(id).first();
+  if (n.moves || n.lines || n.needs) fail(409, 'Bu kartın stok hareketi, satın alma satırı ya da iş ihtiyacı var. Silmek yerine pasife alın.');
+  if (n.sets) fail(409, `Bu kart ${n.sets} takımın içinde. Önce o takımlardan çıkarın.`);
+  await env.DB.batch(['stock_links WHERE card_id', 'stock_parts WHERE set_id', 'stock_levels WHERE card_id', 'stock_cards WHERE id'].map(w => env.DB.prepare(`DELETE FROM ${w} = ? AND company_id = ?`).bind(id, me.company_id)));
+  return { ok: true };
+}
+
+/* ───────── bağlantılar (çizim programındaki kayıt → stok kartları) ───────── */
+async function linksList(url, env, me) {
+  const kind = url.searchParams.get('kind'), ref = url.searchParams.get('ref_id');
+  const rows = kind && ref
+    ? await env.DB.prepare(`${LINK_SELECT} WHERE k.company_id = ? AND k.kind = ? AND k.ref_id = ? ORDER BY k.ord`).bind(me.company_id, kind, ref).all()
+    : await env.DB.prepare(`${LINK_SELECT} WHERE k.company_id = ? ORDER BY k.kind, k.ref_id, k.ord`).bind(me.company_id).all();
+  return { links: rows.results.map(linkView) };
+}
+/** Bir kaydın bağlantıları tamamı yeniden yazılır. rows boşsa bağlantı kalkar. */
+async function linkPut(req, env, me) {
+  const b = await body(req), kind = String(b.kind ?? ''), ref = str(b.ref_id, 160), mode = LINK_MODES.includes(b.mode) ? b.mode : 'parts', rows = Array.isArray(b.rows) ? b.rows : [];
+  if (!LINK_KINDS.includes(kind) || !ref) fail(400, 'Bağlanacak kayıt geçersiz.');
+  if (rows.length > 120) fail(400, 'Bir kayda en fazla 120 stok satırı bağlanabilir.');
+  const t = now(), name = str(b.ref_name, 200), stmts = [env.DB.prepare(`DELETE FROM stock_links WHERE company_id = ? AND kind = ? AND ref_id = ?`).bind(me.company_id, kind, ref)];
+  const seen = new Set(); let ord = 0;
+  for (const r of rows) {
+    const card = await ownRow(env, me, 'stock_cards', r && r.card_id, 'Stok kartı bulunamadı.'), variant = str(r.variant, 24) ?? '';
+    if (mode === 'set' && !card.is_set) fail(400, `“${card.code}” takım kartı değil. Takım kodu için takım kartı seçin.`);
+    const key = `${card.id}|${variant}`; if (seen.has(key)) continue; seen.add(key);
+    const q = mode === 'sheets' ? 1 : num(r.qty) ?? 1; if (!(q > 0)) fail(400, `“${card.code}” için miktar geçersiz.`);
+    stmts.push(env.DB.prepare(`INSERT INTO stock_links (id, company_id, kind, ref_id, ref_name, mode, variant, card_id, qty, ord, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      .bind(uid(), me.company_id, kind, ref, name, mode, variant, card.id, q, ord++, t));
+  }
+  await runBatches(env, stmts);
+  return { links: (await env.DB.prepare(`${LINK_SELECT} WHERE k.company_id = ? AND k.kind = ? AND k.ref_id = ? ORDER BY k.ord`).bind(me.company_id, kind, ref).all()).results.map(linkView) };
+}
+
+/* ───────── depolar ve raf adresleri (depo planı) ───────── */
+async function warehousesList(env, me) {
+  return { warehouses: (await env.DB.prepare(
+    `SELECT w.*, (SELECT COUNT(*) FROM locations l WHERE l.warehouse_id = w.id) AS location_count,
+            (SELECT COUNT(DISTINCT s.card_id) FROM stock_levels s WHERE s.warehouse_id = w.id AND s.qty <> 0) AS card_count
+     FROM warehouses w WHERE w.company_id = ? ORDER BY w.is_default DESC, w.name COLLATE NOCASE`).bind(me.company_id).all()).results.map(w => ({ ...w, is_default: !!w.is_default, active: !!w.active })) };
+}
+async function warehouseCreate(req, env, me, preset) {
+  const b = preset ?? await body(req), x = pick(b, WAREHOUSE_FIELDS);
+  if (!x.name) fail(400, 'Depo adı zorunlu.');
+  const first = !(await env.DB.prepare(`SELECT 1 FROM warehouses WHERE company_id = ?`).bind(me.company_id).first());
+  const id = uid(), t = now(), code = str(b.code, 40) || await nextCode(env, 'warehouses', me.company_id, 'D');
+  if (await env.DB.prepare(`SELECT 1 FROM warehouses WHERE company_id = ? AND code = ?`).bind(me.company_id, code).first()) fail(409, 'Bu depo kodu kullanılıyor.');
+  const cols = ['id', 'company_id', 'code', 'kind', 'is_default', 'active', 'created_at', 'updated_at', ...Object.keys(x)];
+  await env.DB.prepare(`INSERT INTO warehouses (${cols.join(', ')}) VALUES (${inList(cols.length)})`).bind(id, me.company_id, code, str(b.kind, 20) || 'ana', first ? 1 : 0, 1, t, t, ...Object.values(x)).run();
+  return { id, code };
+}
+/** Depo seçilmeden yapılan işler varsayılan depoya gider; hiç depo yoksa "Ana Depo" kendiliğinden açılır. */
+async function defaultWarehouse(env, me) {
+  let w = await env.DB.prepare(`SELECT * FROM warehouses WHERE company_id = ? AND active = 1 ORDER BY is_default DESC, created_at LIMIT 1`).bind(me.company_id).first();
+  if (!w) { const r = await warehouseCreate(null, env, me, { name: 'Ana Depo' }); w = await env.DB.prepare(`SELECT * FROM warehouses WHERE id = ?`).bind(r.id).first(); }
+  return w;
+}
+async function warehousePatch(req, env, me, id) {
+  const b = await body(req); await ownRow(env, me, 'warehouses', id, 'Depo bulunamadı.');
+  const set = pick(b, WAREHOUSE_FIELDS);
+  if ('name' in set && !set.name) fail(400, 'Depo adı zorunlu.');
+  if ('kind' in b) set.kind = str(b.kind, 20) || 'ana';
+  if ('active' in b) set.active = b.active ? 1 : 0;
+  const stmts = [];
+  if (b.is_default) { set.is_default = 1; stmts.push(env.DB.prepare(`UPDATE warehouses SET is_default = 0 WHERE company_id = ?`).bind(me.company_id)); }
+  const keys = Object.keys(set);
+  if (keys.length) stmts.push(env.DB.prepare(`UPDATE warehouses SET ${keys.map(k => `${k} = ?`).join(', ')}, updated_at = ? WHERE id = ?`).bind(...keys.map(k => set[k]), now(), id));
+  if (stmts.length) await env.DB.batch(stmts);
+  return { ok: true };
+}
+async function warehouseDelete(env, me, id) {
+  const w = await ownRow(env, me, 'warehouses', id, 'Depo bulunamadı.');
+  const n = await env.DB.prepare(`SELECT (SELECT COUNT(*) FROM stock_levels WHERE warehouse_id = ?1 AND qty <> 0) AS stock, (SELECT COUNT(*) FROM stock_moves WHERE warehouse_id = ?1 OR to_warehouse_id = ?1) AS moves`).bind(id).first();
+  if (n.stock) fail(409, 'Bu depoda stok var. Önce başka depoya aktarın.');
+  if (n.moves) fail(409, 'Bu deponun stok hareketi var. Silmek yerine pasife alın.');
+  await env.DB.batch([env.DB.prepare(`DELETE FROM stock_levels WHERE warehouse_id = ?`).bind(id), env.DB.prepare(`DELETE FROM locations WHERE warehouse_id = ?`).bind(id), env.DB.prepare(`DELETE FROM warehouses WHERE id = ?`).bind(id)]);
+  if (w.is_default) await env.DB.prepare(`UPDATE warehouses SET is_default = 1 WHERE id = (SELECT id FROM warehouses WHERE company_id = ? ORDER BY created_at LIMIT 1)`).bind(me.company_id).run();
+  return { ok: true };
+}
+async function locationsList(env, me, whId) {
+  await ownRow(env, me, 'warehouses', whId, 'Depo bulunamadı.');
+  return { locations: (await env.DB.prepare(
+    `SELECT l.*, (SELECT COUNT(*) FROM stock_levels s WHERE s.location_id = l.id AND s.qty <> 0) AS card_count, COALESCE((SELECT SUM(s.qty) FROM stock_levels s WHERE s.location_id = l.id), 0) AS qty
+     FROM locations l WHERE l.warehouse_id = ? ORDER BY l.aisle, l.rack, l.level, l.code`).bind(whId).all()).results,
+    loose: (await env.DB.prepare(`SELECT COUNT(*) AS n FROM stock_levels WHERE warehouse_id = ? AND location_id = '' AND qty <> 0`).bind(whId).first()).n };
+}
+const pad2 = n => String(n).padStart(2, '0');
+/** Tek adres ya da toplu üretim: { generate: { aisles: "A,B,C", racks: 8, levels: 4, kind } } → A-01-1 … (var olan atlanır). */
+async function locationCreate(req, env, me, whId) {
+  const b = await body(req); await ownRow(env, me, 'warehouses', whId, 'Depo bulunamadı.');
+  const kindOf = k => (LOCATION_KINDS.includes(k) ? k : 'raf');
+  const have = new Set((await env.DB.prepare(`SELECT code FROM locations WHERE warehouse_id = ?`).bind(whId).all()).results.map(r => r.code));
+  const ins = (code, aisle, rack, level, kind, capacity, notes) => env.DB.prepare(`INSERT INTO locations (id, company_id, warehouse_id, code, aisle, rack, level, kind, capacity, notes) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+    .bind(uid(), me.company_id, whId, code, aisle, rack, level, kind, capacity, notes);
+  if (b.generate && typeof b.generate === 'object') {
+    const g = b.generate, aisles = String(g.aisles ?? '').split(/[,;\s]+/).map(a => a.trim().toLocaleUpperCase('tr').slice(0, 6)).filter(Boolean);
+    const racks = Math.round(num(g.racks) ?? 0), levels = Math.round(num(g.levels) ?? 0);
+    if (!aisles.length || racks < 1 || levels < 1) fail(400, 'Koridor adları, raf sayısı ve kat sayısı gerekli.');
+    if (aisles.length * racks * levels > 2000) fail(400, 'Bir seferde en fazla 2000 adres üretilebilir.');
+    const stmts = [];
+    for (const a of [...new Set(aisles)]) for (let r = 1; r <= racks; r++) for (let l = 1; l <= levels; l++) {
+      const code = `${a}-${pad2(r)}-${l}`; if (have.has(code)) continue; have.add(code);
+      stmts.push(ins(code, a, r, l, kindOf(g.kind), num(g.capacity), null));
+    }
+    await runBatches(env, stmts);
+    return { created: stmts.length };
+  }
+  const code = str(b.code, 40); if (!code) fail(400, 'Adres kodu zorunlu.');
+  if (have.has(code)) fail(409, 'Bu adres kodu bu depoda zaten var.');
+  await ins(code, str(b.aisle, 6), num(b.rack), num(b.level), kindOf(b.kind), num(b.capacity), str(b.notes, 400)).run();
+  return { created: 1 };
+}
+async function locationPatch(req, env, me, id) {
+  const b = await body(req), loc = await ownRow(env, me, 'locations', id, 'Raf adresi bulunamadı.'), set = {};
+  if ('code' in b) { const c = str(b.code, 40); if (!c) fail(400, 'Adres kodu zorunlu.'); if (c !== loc.code && await env.DB.prepare(`SELECT 1 FROM locations WHERE warehouse_id = ? AND code = ?`).bind(loc.warehouse_id, c).first()) fail(409, 'Bu adres kodu bu depoda zaten var.'); set.code = c; }
+  if ('kind' in b) set.kind = LOCATION_KINDS.includes(b.kind) ? b.kind : 'raf';
+  if ('capacity' in b) set.capacity = num(b.capacity);
+  if ('notes' in b) set.notes = str(b.notes, 400);
+  const keys = Object.keys(set);
+  if (keys.length) await env.DB.prepare(`UPDATE locations SET ${keys.map(k => `${k} = ?`).join(', ')} WHERE id = ?`).bind(...keys.map(k => set[k]), id).run();
+  return { ok: true };
+}
+async function locationDelete(env, me, id) {
+  await ownRow(env, me, 'locations', id, 'Raf adresi bulunamadı.');
+  if ((await env.DB.prepare(`SELECT COUNT(*) AS n FROM stock_levels WHERE location_id = ? AND qty <> 0`).bind(id).first()).n) fail(409, 'Bu adreste stok var. Önce başka adrese aktarın.');
+  await env.DB.batch([env.DB.prepare(`DELETE FROM stock_levels WHERE location_id = ?`).bind(id), env.DB.prepare(`UPDATE stock_cards SET location_id = NULL WHERE location_id = ?`).bind(id), env.DB.prepare(`DELETE FROM locations WHERE id = ?`).bind(id)]);
+  return { ok: true };
+}
+
+/* ───────── stok durumu ve hareketler ───────── */
+async function levelsList(url, env, me) {
+  const wh = url.searchParams.get('warehouse_id'), loc = url.searchParams.get('location_id');
+  const rows = await env.DB.prepare(`${LEVEL_SELECT} WHERE l.company_id = ?1 AND l.qty <> 0 AND (?2 IS NULL OR l.warehouse_id = ?2) AND (?3 IS NULL OR l.location_id = ?3) ORDER BY c.code COLLATE NOCASE, w.name, o.code LIMIT 5000`)
+    .bind(me.company_id, wh || null, loc === null ? null : loc).all();
+  return { levels: rows.results };
+}
+const levelStmt = (env, me, cardId, whId, locId, delta) => env.DB.prepare(
+  `INSERT INTO stock_levels (company_id, card_id, warehouse_id, location_id, qty) VALUES (?, ?, ?, ?, ?) ON CONFLICT(card_id, warehouse_id, location_id) DO UPDATE SET qty = ROUND(qty + excluded.qty, 4)`)
+  .bind(me.company_id, cardId, whId, locId || '', delta);
+const levelQty = async (env, cardId, whId, locId) => (await env.DB.prepare(`SELECT qty FROM stock_levels WHERE card_id = ? AND warehouse_id = ? AND location_id = ?`).bind(cardId, whId, locId || '').first())?.qty ?? 0;
+const nextMoveNo = async (env, me) => (await env.DB.prepare(`SELECT COALESCE(MAX(no), 0) + 1 AS no FROM stock_moves WHERE company_id = ?`).bind(me.company_id).first()).no;
+const moveStmt = (env, me, m) => env.DB.prepare(
+  `INSERT INTO stock_moves (id, company_id, no, at, type, card_id, qty, warehouse_id, location_id, to_warehouse_id, to_location_id, unit_price, ref_type, ref_id, note, user_id, user_name) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+  .bind(uid(), me.company_id, m.no, m.at ?? now(), m.type, m.card_id, m.qty, m.warehouse_id, m.location_id || '', m.to_warehouse_id ?? null, m.to_location_id ?? null, m.unit_price ?? null, m.ref_type ?? null, m.ref_id ?? null,
+    m.note ?? null, me.user_id, me.display_name || me.username);
+/** Adres deponun kendisine ait olmalı. Boş = depoda adressiz. */
+async function ownLocation(env, me, locId, whId) {
+  if (!locId) return '';
+  const l = await ownRow(env, me, 'locations', locId, 'Raf adresi bulunamadı.');
+  if (l.warehouse_id !== whId) fail(400, 'Seçilen raf adresi bu depoda değil.');
+  return l.id;
+}
+async function movesList(url, env, me) {
+  const g = k => url.searchParams.get(k) || null, limit = Math.min(1000, Math.max(1, Math.round(num(g('limit')) ?? 300)));
+  const rows = await env.DB.prepare(
+    `${MOVE_SELECT} WHERE m.company_id = ?1 AND (?2 IS NULL OR m.card_id = ?2) AND (?3 IS NULL OR m.warehouse_id = ?3 OR m.to_warehouse_id = ?3) AND (?4 IS NULL OR m.type = ?4) AND (?5 IS NULL OR m.ref_id = ?5)
+     ORDER BY m.at DESC, m.no DESC LIMIT ${limit}`).bind(me.company_id, g('card_id'), g('warehouse_id'), g('type'), g('ref_id')).all();
+  return { moves: rows.results, types: MOVE_TYPES };
+}
+async function moveCreate(req, env, me) {
+  const b = await body(req), type = String(b.type ?? '');
+  if (!MOVE_TYPES.includes(type)) fail(400, 'Hareket türü geçersiz.');
+  const card = await ownRow(env, me, 'stock_cards', b.card_id, 'Stok kartı seçilmeli.');
+  const wh = b.warehouse_id ? await ownRow(env, me, 'warehouses', b.warehouse_id, 'Depo bulunamadı.') : await defaultWarehouse(env, me);
+  const loc = await ownLocation(env, me, b.location_id, wh.id), q = num(b.qty), note = str(b.note, 400), price = num(b.unit_price);
+  if (q === null || (type === 'sayim' ? q < 0 : q <= 0)) fail(400, 'Miktar geçersiz.');
+  const have = await levelQty(env, card.id, wh.id, loc), no = await nextMoveNo(env, me), stmts = [];
+  const short = () => fail(409, `Yetersiz stok: ${card.code} · bu adreste ${r3(have)} ${card.unit} var.`);
+  if (type === 'giris') {
+    stmts.push(levelStmt(env, me, card.id, wh.id, loc, q), moveStmt(env, me, { no, type, card_id: card.id, qty: q, warehouse_id: wh.id, location_id: loc, unit_price: price, note }));
+    if (price !== null && price >= 0) stmts.push(env.DB.prepare(`UPDATE stock_cards SET buy_price = ? WHERE id = ?`).bind(price, card.id));
+  } else if (type === 'cikis') {
+    if (have + 1e-6 < q) short();
+    stmts.push(levelStmt(env, me, card.id, wh.id, loc, -q), moveStmt(env, me, { no, type, card_id: card.id, qty: q, warehouse_id: wh.id, location_id: loc, note, ref_type: b.ref_type === 'job' ? 'job' : null, ref_id: b.ref_type === 'job' ? str(b.ref_id, 60) : null }));
+  } else if (type === 'transfer') {
+    const to = b.to_warehouse_id ? await ownRow(env, me, 'warehouses', b.to_warehouse_id, 'Hedef depo bulunamadı.') : wh, toLoc = await ownLocation(env, me, b.to_location_id, to.id);
+    if (to.id === wh.id && toLoc === loc) fail(400, 'Kaynak ve hedef adres aynı.');
+    if (have + 1e-6 < q) short();
+    stmts.push(levelStmt(env, me, card.id, wh.id, loc, -q), levelStmt(env, me, card.id, to.id, toLoc, q),
+      moveStmt(env, me, { no, type, card_id: card.id, qty: q, warehouse_id: wh.id, location_id: loc, to_warehouse_id: to.id, to_location_id: toLoc, note }));
+  } else {
+    const delta = r3(q - have);
+    if (!delta) return { ok: true, same: true };
+    stmts.push(levelStmt(env, me, card.id, wh.id, loc, delta), moveStmt(env, me, { no, type, card_id: card.id, qty: delta, warehouse_id: wh.id, location_id: loc, note: note || `Sayım: ${r3(have)} → ${r3(q)}` }));
+  }
+  await env.DB.batch(stmts);
+  return { ok: true, no };
+}
+
+/* ───────── satın alma ───────── */
+const PURCHASE_SELECT = `SELECT p.*, s.name AS supplier_name, w.name AS warehouse_name,
+    (SELECT COUNT(*) FROM purchase_lines l WHERE l.purchase_id = p.id) AS line_count,
+    COALESCE((SELECT SUM(l.qty * COALESCE(l.unit_price, 0)) FROM purchase_lines l WHERE l.purchase_id = p.id), 0) AS total,
+    COALESCE((SELECT SUM(l.qty) FROM purchase_lines l WHERE l.purchase_id = p.id), 0) AS qty_total, COALESCE((SELECT SUM(l.received) FROM purchase_lines l WHERE l.purchase_id = p.id), 0) AS qty_received
+  FROM purchases p LEFT JOIN suppliers s ON s.id = p.supplier_id LEFT JOIN warehouses w ON w.id = p.warehouse_id`;
+const PLINE_SELECT = `SELECT l.*, c.code, c.name, c.unit, j.no AS job_no, j.name AS job_name FROM purchase_lines l JOIN stock_cards c ON c.id = l.card_id LEFT JOIN jobs j ON j.id = l.job_id`;
+async function purchasesList(env, me) { return { purchases: (await env.DB.prepare(`${PURCHASE_SELECT} WHERE p.company_id = ? ORDER BY p.no DESC LIMIT 2000`).bind(me.company_id).all()).results, statuses: PURCHASE_STATUSES }; }
+async function purchaseGet(env, me, id) {
+  const purchase = await env.DB.prepare(`${PURCHASE_SELECT} WHERE p.id = ? AND p.company_id = ?`).bind(id, me.company_id).first();
+  if (!purchase) fail(404, 'Satın alma siparişi bulunamadı.');
+  return { purchase, lines: (await env.DB.prepare(`${PLINE_SELECT} WHERE l.purchase_id = ? ORDER BY l.ord`).bind(id).all()).results };
+}
+async function purchaseHead(b, env, me) {
+  const set = {};
+  if ('supplier_id' in b) set.supplier_id = b.supplier_id ? (await ownRow(env, me, 'suppliers', b.supplier_id, 'Tedarikçi bulunamadı.')).id : null;
+  if ('warehouse_id' in b) set.warehouse_id = b.warehouse_id ? (await ownRow(env, me, 'warehouses', b.warehouse_id, 'Depo bulunamadı.')).id : null;
+  for (const k of ['order_date', 'due_date']) if (k in b) set[k] = str(b[k], 10);
+  if ('currency' in b) set.currency = str(b.currency, 8);
+  if ('notes' in b) set.notes = str(b.notes, 2000);
+  return set;
+}
+async function purchaseLineStmts(env, me, purchaseId, lines) {
+  if (!Array.isArray(lines) || !lines.length) fail(400, 'Siparişe en az bir satır ekleyin.');
+  if (lines.length > 300) fail(400, 'Bir siparişte en fazla 300 satır olabilir.');
+  const stmts = []; let ord = 0;
+  for (const l of lines) {
+    const card = await ownRow(env, me, 'stock_cards', l && l.card_id, 'Satırdaki stok kartı bulunamadı.'), q = num(l.qty);
+    if (q === null || q <= 0) fail(400, `“${card.code}” için miktar geçersiz.`);
+    const jobId = l.job_id ? (await ownRow(env, me, 'jobs', l.job_id, 'Satırdaki iş bulunamadı.')).id : null;
+    stmts.push(env.DB.prepare(`INSERT INTO purchase_lines (id, company_id, purchase_id, card_id, qty, received, unit_price, job_id, note, ord) VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, ?)`)
+      .bind(uid(), me.company_id, purchaseId, card.id, q, num(l.unit_price) ?? card.buy_price ?? null, jobId, str(l.note, 300), ord++));
+  }
+  return stmts;
+}
+async function purchaseCreate(req, env, me, preset) {
+  const b = preset ?? await body(req), set = await purchaseHead(b, env, me), id = uid(), t = now();
+  const lineStmts = await purchaseLineStmts(env, me, id, b.lines);
+  const r = await env.DB.prepare(`SELECT COALESCE(MAX(no), 0) + 1 AS no FROM purchases WHERE company_id = ?`).bind(me.company_id).first();
+  const status = b.status === 'siparis' ? 'siparis' : 'taslak';
+  await runBatches(env, [env.DB.prepare(`INSERT INTO purchases (id, company_id, no, supplier_id, status, order_date, due_date, warehouse_id, currency, notes, created_at, updated_at, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+    .bind(id, me.company_id, r.no, set.supplier_id ?? null, status, set.order_date ?? today(), set.due_date ?? null, set.warehouse_id ?? null, set.currency ?? null, set.notes ?? null, t, t, me.user_id), ...lineStmts]);
+  return { id, no: r.no };
+}
+async function purchasePatch(req, env, me, id) {
+  const b = await body(req), po = await ownRow(env, me, 'purchases', id, 'Satın alma siparişi bulunamadı.'), set = await purchaseHead(b, env, me), stmts = [];
+  const got = (await env.DB.prepare(`SELECT COALESCE(SUM(received), 0) AS n FROM purchase_lines WHERE purchase_id = ?`).bind(id).first()).n;
+  if ('status' in b) {
+    if (!PURCHASE_STATUSES.includes(b.status)) fail(400, 'Durum geçersiz.');
+    if (b.status === 'iptal' && got > 0) fail(409, 'Teslim alınmış satırı olan sipariş iptal edilemez.');
+    if (['kismi', 'teslim'].includes(b.status) && b.status !== po.status) fail(400, 'Teslim durumu mal kabul ile değişir.');
+    set.status = b.status;
+  }
+  if (Array.isArray(b.lines)) {
+    if (got > 0) fail(409, 'Teslim alınmış satırı olan siparişin satırları değiştirilemez.');
+    stmts.push(env.DB.prepare(`DELETE FROM purchase_lines WHERE purchase_id = ?`).bind(id), ...(await purchaseLineStmts(env, me, id, b.lines)));
+  }
+  const keys = Object.keys(set);
+  if (keys.length) stmts.unshift(env.DB.prepare(`UPDATE purchases SET ${keys.map(k => `${k} = ?`).join(', ')}, updated_at = ? WHERE id = ?`).bind(...keys.map(k => set[k]), now(), id));
+  await runBatches(env, stmts);
+  return { ok: true };
+}
+async function purchaseDelete(env, me, id) {
+  await ownRow(env, me, 'purchases', id, 'Satın alma siparişi bulunamadı.');
+  if ((await env.DB.prepare(`SELECT COALESCE(SUM(received), 0) AS n FROM purchase_lines WHERE purchase_id = ?`).bind(id).first()).n > 0) fail(409, 'Teslim alınmış satırı olan sipariş silinemez.');
+  await env.DB.batch([env.DB.prepare(`DELETE FROM purchase_lines WHERE purchase_id = ?`).bind(id), env.DB.prepare(`DELETE FROM purchases WHERE id = ?`).bind(id)]);
+  return { ok: true };
+}
+/** MAL KABUL: { warehouse_id?, location_id?, lines?: [{ line_id, qty, location_id? }] } — satır verilmezse kalanların tamamı. Stok girişi + alış fiyatı güncellenir. */
+async function purchaseReceive(req, env, me, id) {
+  const b = await body(req), po = await ownRow(env, me, 'purchases', id, 'Satın alma siparişi bulunamadı.');
+  if (['iptal', 'teslim'].includes(po.status)) fail(409, po.status === 'iptal' ? 'İptal edilmiş sipariş teslim alınamaz.' : 'Bu sipariş tamamen teslim alınmış.');
+  const wh = b.warehouse_id ? await ownRow(env, me, 'warehouses', b.warehouse_id, 'Depo bulunamadı.') : po.warehouse_id ? await ownRow(env, me, 'warehouses', po.warehouse_id, 'Depo bulunamadı.') : await defaultWarehouse(env, me);
+  const lines = (await env.DB.prepare(`SELECT l.*, c.code, c.location_id AS card_location FROM purchase_lines l JOIN stock_cards c ON c.id = l.card_id WHERE l.purchase_id = ?`).bind(id).all()).results;
+  const ask = Array.isArray(b.lines) ? new Map(b.lines.map(x => [String(x.line_id), x])) : null, stmts = [], t = now();
+  let no = await nextMoveNo(env, me), n = 0, open = 0;
+  for (const l of lines) {
+    const rest = r3(l.qty - l.received), a = ask ? ask.get(l.id) : { qty: rest };
+    const q = a ? num(a.qty) ?? 0 : 0;
+    if (q < 0) fail(400, `“${l.code}” için miktar geçersiz.`);
+    if (q > 0) {
+      // Adres: satırda verilen → istekte verilen → kartın varsayılan rafı (bu depodaysa) → adressiz.
+      let loc = '';
+      for (const cand of [a.location_id, b.location_id, l.card_location]) { if (!cand) continue; const o = await env.DB.prepare(`SELECT id FROM locations WHERE id = ? AND warehouse_id = ? AND company_id = ?`).bind(cand, wh.id, me.company_id).first(); if (o) { loc = o.id; break; } }
+      stmts.push(levelStmt(env, me, l.card_id, wh.id, loc, q),
+        moveStmt(env, me, { no: no++, at: t, type: 'giris', card_id: l.card_id, qty: q, warehouse_id: wh.id, location_id: loc, unit_price: l.unit_price, ref_type: 'purchase', ref_id: id, note: `Satın alma #${po.no}` }),
+        env.DB.prepare(`UPDATE purchase_lines SET received = ROUND(received + ?, 4) WHERE id = ?`).bind(q, l.id));
+      if (l.unit_price !== null && l.unit_price >= 0) stmts.push(env.DB.prepare(`UPDATE stock_cards SET buy_price = ? WHERE id = ?`).bind(l.unit_price, l.card_id));
+      n++;
+    }
+    if (rest - q > 1e-6) open++;
+  }
+  if (!n) fail(400, 'Teslim alınacak miktar girilmedi.');
+  stmts.push(env.DB.prepare(`UPDATE purchases SET status = ?, warehouse_id = COALESCE(warehouse_id, ?), updated_at = ? WHERE id = ?`).bind(open ? 'kismi' : 'teslim', wh.id, t, id));
+  await runBatches(env, stmts, 60);
+  return { ok: true, received: n, status: open ? 'kismi' : 'teslim' };
+}
+
+/* ───────── iş ihtiyaçları ve ihtiyaç planlama (MRP) ───────── */
+/** Çizim işin BİR tanesini anlatır: miktar "adet / takım" ise ihtiyaç miktarla çarpılır; m², mtül, modül gibi birimlerde çizim işin tamamıdır. */
+const jobMult = j => (['adet', 'takım', 'takim'].includes(trLower(j.unit || '')) ? Math.max(1, Number(j.quantity) || 1) : 1);
+async function linkIndex(env, me) {
+  const m = new Map();
+  for (const k of (await env.DB.prepare(`SELECT kind, ref_id, mode, variant, card_id, qty FROM stock_links WHERE company_id = ? ORDER BY ord`).bind(me.company_id).all()).results) {
+    const key = `${k.kind}|${k.ref_id}`; if (!m.has(key)) m.set(key, []); m.get(key).push(k);
+  }
+  return m;
+}
+async function cardIndex(env, me) { return new Map((await env.DB.prepare(`${CARD_SELECT} WHERE c.company_id = ?`).bind(me.company_id).all()).results.map(c => [c.id, c])); }
+/** HAM ihtiyaç satırları (bir işin) → stok kartı başına miktar + bağlanamayanlar. `mult` = işin çarpanı. */
+function expandNeeds(rows, mult, links, cards) {
+  const byCard = new Map(), unlinked = [];
+  const add = (cardId, q, from) => { const x = byCard.get(cardId) ?? { qty: 0, from: [] }; x.qty = r3(x.qty + q); if (from && !x.from.includes(from) && x.from.length < 6) x.from.push(from); byCard.set(cardId, x); };
+  const miss = (r, why) => unlinked.push({ kind: r.kind, ref_id: r.ref_id, ref_name: r.ref_name, variant: r.variant, qty: r3(r.qty * mult), unit: r.unit, why });
+  for (const r of rows) {
+    if (r.card_id) { if (cards.has(r.card_id)) add(r.card_id, r.qty * mult, r.note || 'Elle eklendi'); continue; }
+    const ls = (links.get(`${r.kind}|${r.ref_id}`) ?? []).filter(l => cards.has(l.card_id));
+    if (!ls.length) { miss(r, 'Stok kartına bağlı değil'); continue; }
+    if (r.kind === 'material') {
+      // Plaka kartları SEÇENEKTİR: panelin kalınlığındaki kart; yoksa kalınlığı yazılmamış ilk kart.
+      const t = Number(r.variant), cs = ls.map(l => cards.get(l.card_id));
+      const c = cs.find(x => x.sheet_t !== null && t > 0 && Math.abs(x.sheet_t - t) <= 0.6) ?? cs.find(x => x.sheet_t === null);
+      if (!c) { miss(r, `${r.variant} mm kalınlıkta plaka kartı bağlı değil`); continue; }
+      const area = r.qty * mult, sheet = (c.sheet_w ?? 0) * (c.sheet_l ?? 0) / 1e6;
+      add(c.id, sheet > 0 ? Math.ceil(area * SHEET_WASTE / sheet - 1e-9) : area, r.ref_name);
+      continue;
+    }
+    const fit = ls.filter(l => l.variant === '' || l.variant === (r.variant ?? ''));
+    if (!fit.length) { miss(r, `${r.variant} ölçüsü için kod bağlı değil`); continue; }
+    for (const l of fit) add(l.card_id, r.qty * mult * l.qty, r.ref_name);
+  }
+  return { byCard, unlinked };
+}
+async function jobNeedsGet(env, me, jobId) {
+  const job = await ownRow(env, me, 'jobs', jobId, 'İş bulunamadı.');
+  const [rows, links, cards, issued] = await Promise.all([
+    env.DB.prepare(`SELECT * FROM job_needs WHERE job_id = ? AND company_id = ? ORDER BY source, ord`).bind(jobId, me.company_id).all(), linkIndex(env, me), cardIndex(env, me),
+    env.DB.prepare(`SELECT card_id, SUM(qty) AS q FROM stock_moves WHERE company_id = ? AND ref_type = 'job' AND ref_id = ? AND type = 'cikis' GROUP BY card_id`).bind(me.company_id, jobId).all(),
+  ]);
+  const mult = jobMult(job), ex = expandNeeds(rows.results, mult, links, cards), out = new Map(issued.results.map(r => [r.card_id, r.q]));
+  const lines = [...ex.byCard].map(([id, x]) => { const c = cards.get(id); return { card_id: id, code: c.code, name: c.name, unit: c.unit, kind: c.kind, qty: x.qty, issued: r3(out.get(id) ?? 0), on_hand: c.on_hand, incoming: c.incoming,
+    buy_price: c.buy_price, currency: c.currency, cost: c.buy_price === null ? null : r3(c.buy_price * x.qty), from: x.from }; }).sort((a, b) => (a.code < b.code ? -1 : 1));
+  const cost = {}; for (const l of lines) if (l.cost !== null) { const k = l.currency || '—'; cost[k] = r3((cost[k] ?? 0) + l.cost); }
+  return { job: { id: job.id, no: job.no, name: job.name, quantity: job.quantity, unit: job.unit, status: job.status }, mult, lines, unlinked: ex.unlinked, cost,
+    manual: rows.results.filter(r => r.source === 'manual').map(r => ({ id: r.id, card_id: r.card_id, qty: r.qty, note: r.note })), cad_rows: rows.results.filter(r => r.source === 'cad').length, sheet_waste: SHEET_WASTE };
+}
+/** Çizim kaydedilince: işin ham kullanımı (çizim programı sayar). Elle eklenen satırlara dokunulmaz. */
+async function jobNeedsPut(req, env, me, jobId) {
+  const b = await body(req); await ownRow(env, me, 'jobs', jobId, 'İş bulunamadı.');
+  const rows = Array.isArray(b.rows) ? b.rows.slice(0, 3000) : [], stmts = [env.DB.prepare(`DELETE FROM job_needs WHERE job_id = ? AND company_id = ? AND source = 'cad'`).bind(jobId, me.company_id)];
+  let ord = 0;
+  for (const r of rows) {
+    const kind = String(r?.kind ?? ''), ref = str(r?.ref_id, 160), q = num(r?.qty);
+    if (!LINK_KINDS.includes(kind) || !ref || q === null || q <= 0) continue;
+    stmts.push(env.DB.prepare(`INSERT INTO job_needs (id, company_id, job_id, source, kind, ref_id, ref_name, variant, qty, unit, ord) VALUES (?, ?, ?, 'cad', ?, ?, ?, ?, ?, ?, ?)`)
+      .bind(uid(), me.company_id, jobId, kind, ref, str(r.ref_name, 200), str(r.variant, 24) ?? '', r3(q), str(r.unit, 20), ord++));
+  }
+  await runBatches(env, stmts);
+  return { ok: true, rows: ord };
+}
+async function jobNeedAdd(req, env, me, jobId) {
+  const b = await body(req); await ownRow(env, me, 'jobs', jobId, 'İş bulunamadı.');
+  const card = await ownRow(env, me, 'stock_cards', b.card_id, 'Stok kartı seçilmeli.'), q = num(b.qty);
+  if (q === null || q <= 0) fail(400, 'Miktar geçersiz.');
+  const id = uid();
+  await env.DB.prepare(`INSERT INTO job_needs (id, company_id, job_id, source, card_id, qty, unit, note, ord) VALUES (?, ?, ?, 'manual', ?, ?, ?, ?, 0)`).bind(id, me.company_id, jobId, card.id, q, card.unit, str(b.note, 300)).run();
+  return { id };
+}
+async function jobNeedDelete(env, me, jobId, id) {
+  await env.DB.prepare(`DELETE FROM job_needs WHERE id = ? AND job_id = ? AND company_id = ? AND source = 'manual'`).bind(id, jobId, me.company_id).run();
+  return { ok: true };
+}
+/** ÜRETİME ÇIKIŞ: işin kalan ihtiyacı depodan düşülür (dolu adreslerden sırayla). Yetmeyen kalemler `short` listesinde döner. */
+async function jobIssue(req, env, me, jobId) {
+  const b = await body(req), need = await jobNeedsGet(env, me, jobId);
+  const wh = b.warehouse_id ? await ownRow(env, me, 'warehouses', b.warehouse_id, 'Depo bulunamadı.') : await defaultWarehouse(env, me);
+  const only = Array.isArray(b.card_ids) ? new Set(b.card_ids.map(String)) : null, stmts = [], short = [];
+  let no = await nextMoveNo(env, me), done = 0;
+  for (const l of need.lines) {
+    if (only && !only.has(l.card_id)) continue;
+    let rest = r3(l.qty - l.issued); if (rest <= 0) continue;
+    const levels = (await env.DB.prepare(`SELECT location_id, qty FROM stock_levels WHERE card_id = ? AND warehouse_id = ? AND qty > 0 ORDER BY qty DESC`).bind(l.card_id, wh.id).all()).results;
+    let took = 0;
+    for (const lv of levels) {
+      if (rest <= 1e-6) break;
+      const q = r3(Math.min(rest, lv.qty));
+      stmts.push(levelStmt(env, me, l.card_id, wh.id, lv.location_id, -q), moveStmt(env, me, { no: no++, type: 'cikis', card_id: l.card_id, qty: q, warehouse_id: wh.id, location_id: lv.location_id, ref_type: 'job', ref_id: jobId, note: `İş #${need.job.no} · ${need.job.name}`.slice(0, 300) }));
+      rest = r3(rest - q); took = r3(took + q);
+    }
+    if (took > 0) done++;
+    if (rest > 1e-6) short.push({ card_id: l.card_id, code: l.code, name: l.name, unit: l.unit, missing: rest });
+  }
+  await runBatches(env, stmts, 60);
+  return { ok: true, issued: done, short, warehouse: wh.name };
+}
+/** İHTİYAÇ PLANLAMA: ?statuses=siparis_onay,uretim → kart başına ihtiyaç (kalan) · eldeki · yoldaki · eksik · öneri; + asgari stoğun altındaki kartlar. */
+async function mrpPlan(url, env, me) {
+  const asked = (url.searchParams.get('statuses') || '').split(',').filter(s => JOB_STATUSES.includes(s)), statuses = asked.length ? asked : MRP_STATUSES;
+  const jobs = (await env.DB.prepare(`${JOB_SELECT} WHERE j.company_id = ? AND j.status IN (${inList(statuses.length)}) ORDER BY j.due_date IS NULL, j.due_date, j.no`).bind(me.company_id, ...statuses).all()).results;
+  const [links, cards] = await Promise.all([linkIndex(env, me), cardIndex(env, me)]);
+  const needs = new Map(), issued = new Map();
+  for (let i = 0; i < jobs.length; i += 80) {
+    const ids = jobs.slice(i, i + 80).map(j => j.id);
+    for (const r of (await env.DB.prepare(`SELECT * FROM job_needs WHERE company_id = ? AND job_id IN (${inList(ids.length)}) ORDER BY ord`).bind(me.company_id, ...ids).all()).results) { if (!needs.has(r.job_id)) needs.set(r.job_id, []); needs.get(r.job_id).push(r); }
+    for (const r of (await env.DB.prepare(`SELECT ref_id, card_id, SUM(qty) AS q FROM stock_moves WHERE company_id = ? AND ref_type = 'job' AND type = 'cikis' AND ref_id IN (${inList(ids.length)}) GROUP BY ref_id, card_id`).bind(me.company_id, ...ids).all()).results) issued.set(`${r.ref_id}|${r.card_id}`, r.q);
+  }
+  const demand = new Map(), unlinked = [], jobRows = [];
+  for (const j of jobs) {
+    const rows = needs.get(j.id) ?? [], ex = expandNeeds(rows, jobMult(j), links, cards);
+    jobRows.push({ id: j.id, no: j.no, name: j.name, customer_name: j.customer_name, status: j.status, due_date: j.due_date, quantity: j.quantity, unit: j.unit, has_needs: rows.length > 0, unlinked: ex.unlinked.length });
+    for (const u of ex.unlinked) unlinked.push({ ...u, job_id: j.id, job_no: j.no, job_name: j.name });
+    for (const [cardId, x] of ex.byCard) {
+      const rest = r3(x.qty - (issued.get(`${j.id}|${cardId}`) ?? 0)); if (rest <= 0) continue;
+      const d = demand.get(cardId) ?? { qty: 0, jobs: [] }; d.qty = r3(d.qty + rest); d.jobs.push({ id: j.id, no: j.no, name: j.name, qty: rest, due_date: j.due_date }); demand.set(cardId, d);
+    }
+  }
+  const rows = [];
+  for (const c of cards.values()) {
+    if (!c.active) continue;
+    const d = demand.get(c.id), need = d ? d.qty : 0;
+    if (!need && !(c.min_qty > 0 && c.on_hand + c.incoming < c.min_qty)) continue;
+    let shortage = Math.max(0, r3(need + c.min_qty - c.on_hand - c.incoming)), suggest = shortage > 0 ? Math.max(shortage, c.reorder_qty || 0) : 0;
+    if (wholeUnit(c.unit)) { shortage = Math.ceil(shortage - 1e-9); suggest = Math.ceil(suggest - 1e-9); }
+    rows.push({ card_id: c.id, code: c.code, name: c.name, unit: c.unit, kind: c.kind, supplier_id: c.supplier_id, supplier_name: c.supplier_name, buy_price: c.buy_price, currency: c.currency, lead_days: c.lead_days,
+      demand: need, on_hand: c.on_hand, incoming: c.incoming, min_qty: c.min_qty, shortage, suggest, jobs: d ? d.jobs : [] });
+  }
+  rows.sort((a, b) => (b.shortage > 0) - (a.shortage > 0) || (a.code < b.code ? -1 : 1));
+  return { statuses, all_statuses: JOB_STATUSES, jobs: jobRows, rows, unlinked };
+}
+/** Seçilen eksikler için satın alma TASLAKLARI — tedarikçi başına bir sipariş. { lines: [{ card_id, qty }], warehouse_id? } */
+async function mrpOrder(req, env, me) {
+  const b = await body(req), lines = Array.isArray(b.lines) ? b.lines : [];
+  if (!lines.length) fail(400, 'Sipariş verilecek kalem seçilmedi.');
+  const wh = b.warehouse_id ? (await ownRow(env, me, 'warehouses', b.warehouse_id, 'Depo bulunamadı.')).id : (await defaultWarehouse(env, me)).id, groups = new Map();
+  for (const l of lines) {
+    const card = await ownRow(env, me, 'stock_cards', l && l.card_id, 'Stok kartı bulunamadı.'), q = num(l.qty);
+    if (q === null || q <= 0) continue;
+    const k = card.supplier_id || ''; if (!groups.has(k)) groups.set(k, { lead: 0, lines: [] });
+    const g = groups.get(k); g.lead = Math.max(g.lead, card.lead_days || 0); g.lines.push({ card_id: card.id, qty: q, unit_price: card.buy_price });
+  }
+  const made = [];
+  for (const [supplierId, g] of groups) {
+    const sup = supplierId ? await env.DB.prepare(`SELECT name, lead_days, currency FROM suppliers WHERE id = ?`).bind(supplierId).first() : null, lead = g.lead || sup?.lead_days || 0;
+    const r = await purchaseCreate(null, env, me, { supplier_id: supplierId || null, warehouse_id: wh, currency: sup?.currency ?? null, order_date: today(),
+      due_date: lead ? new Date(Date.now() + lead * 864e5).toISOString().slice(0, 10) : null, notes: 'İhtiyaç planlamadan oluşturuldu', lines: g.lines });
+    made.push({ ...r, supplier_name: sup?.name ?? null, lines: g.lines.length });
+  }
+  if (!made.length) fail(400, 'Sipariş verilecek miktar girilmedi.');
+  return { purchases: made };
+}
+
+/* ───────── CRM: görüşmeler ve takip ───────── */
+const ACTIVITY_SELECT = `SELECT a.*, c.name AS customer_name, j.no AS job_no, j.name AS job_name FROM activities a LEFT JOIN customers c ON c.id = a.customer_id LEFT JOIN jobs j ON j.id = a.job_id`;
+async function activitiesList(url, env, me) {
+  const g = k => url.searchParams.get(k) || null;
+  const rows = await env.DB.prepare(
+    `${ACTIVITY_SELECT} WHERE a.company_id = ?1 AND (?2 IS NULL OR a.customer_id = ?2) AND (?3 IS NULL OR a.job_id = ?3) AND (?4 IS NULL OR a.done_at IS NULL)
+     ORDER BY a.done_at IS NOT NULL, a.due_at IS NULL, a.due_at, a.created_at DESC LIMIT 1500`).bind(me.company_id, g('customer_id'), g('job_id'), g('open')).all();
+  return { activities: rows.results, types: ACTIVITY_TYPES, today: today() };
+}
+async function activityFields(b, env, me) {
+  const set = {};
+  if ('type' in b) set.type = ACTIVITY_TYPES.includes(b.type) ? b.type : 'not';
+  if ('subject' in b) { set.subject = str(b.subject, 200); if (!set.subject) fail(400, 'Konu zorunlu.'); }
+  if ('note' in b) set.note = str(b.note, 4000);
+  if ('due_at' in b) set.due_at = str(b.due_at, 10);
+  if ('customer_id' in b) set.customer_id = b.customer_id ? (await ownRow(env, me, 'customers', b.customer_id, 'Müşteri bulunamadı.')).id : null;
+  if ('job_id' in b) { const j = b.job_id ? await ownRow(env, me, 'jobs', b.job_id, 'İş bulunamadı.') : null; set.job_id = j ? j.id : null; if (j && !('customer_id' in set)) set.customer_id = j.customer_id; }
+  if ('done' in b) set.done_at = b.done ? now() : null;
+  return set;
+}
+async function activityCreate(req, env, me) {
+  const b = await body(req), set = await activityFields(b, env, me);
+  if (!set.subject) fail(400, 'Konu zorunlu.');
+  const id = uid(), cols = ['id', 'company_id', 'user_id', 'user_name', 'created_at', ...Object.keys(set)];
+  await env.DB.prepare(`INSERT INTO activities (${cols.join(', ')}) VALUES (${inList(cols.length)})`).bind(id, me.company_id, me.user_id, me.display_name || me.username, now(), ...Object.values(set)).run();
+  return { id };
+}
+async function activityPatch(req, env, me, id) {
+  const b = await body(req); await ownRow(env, me, 'activities', id, 'Kayıt bulunamadı.');
+  const set = await activityFields(b, env, me), keys = Object.keys(set);
+  if (keys.length) await env.DB.prepare(`UPDATE activities SET ${keys.map(k => `${k} = ?`).join(', ')} WHERE id = ?`).bind(...keys.map(k => set[k]), id).run();
+  return { ok: true };
 }
 
 /* ───────────────────────────── yönlendirme ───────────────────────────── */
@@ -669,6 +1360,47 @@ async function route(req, env) {
   if (at('jobs', '*') && m === 'GET') return jobGet(env, me, seg[1]);
   if (at('jobs', '*') && m === 'PATCH') return jobPatch(req, env, me, seg[1]);
   if (at('jobs', '*') && m === 'DELETE') return jobDelete(env, me, seg[1]);
+
+  // Stok · depo · satın alma · planlama · CRM
+  if (at('suppliers') && m === 'GET') return suppliersList(env, me);
+  if (at('suppliers') && m === 'POST') return supplierCreate(req, env, me);
+  if (at('suppliers', '*') && m === 'PATCH') return rowPatch(req, env, me, 'suppliers', seg[1], SUPPLIER_FIELDS, supplierCheck, b => ('lead_days' in b ? { lead_days: num(b.lead_days) } : {}));
+  if (at('suppliers', '*') && m === 'DELETE') return supplierDelete(env, me, seg[1]);
+  if (at('stock', 'cards') && m === 'GET') return cardsList(env, me);
+  if (at('stock', 'cards') && m === 'POST') return cardCreate(req, env, me);
+  if (at('stock', 'cards', '*') && m === 'GET') return cardGet(env, me, seg[2]);
+  if (at('stock', 'cards', '*') && m === 'PATCH') return cardPatch(req, env, me, seg[2]);
+  if (at('stock', 'cards', '*') && m === 'DELETE') return cardDelete(env, me, seg[2]);
+  if (at('stock', 'links') && m === 'GET') return linksList(url, env, me);
+  if (at('stock', 'links') && m === 'PUT') return linkPut(req, env, me);
+  if (at('stock', 'levels') && m === 'GET') return levelsList(url, env, me);
+  if (at('stock', 'moves') && m === 'GET') return movesList(url, env, me);
+  if (at('stock', 'moves') && m === 'POST') return moveCreate(req, env, me);
+  if (at('warehouses') && m === 'GET') return warehousesList(env, me);
+  if (at('warehouses') && m === 'POST') return warehouseCreate(req, env, me);
+  if (at('warehouses', '*') && m === 'PATCH') return warehousePatch(req, env, me, seg[1]);
+  if (at('warehouses', '*') && m === 'DELETE') return warehouseDelete(env, me, seg[1]);
+  if (at('warehouses', '*', 'locations') && m === 'GET') return locationsList(env, me, seg[1]);
+  if (at('warehouses', '*', 'locations') && m === 'POST') return locationCreate(req, env, me, seg[1]);
+  if (at('locations', '*') && m === 'PATCH') return locationPatch(req, env, me, seg[1]);
+  if (at('locations', '*') && m === 'DELETE') return locationDelete(env, me, seg[1]);
+  if (at('purchases') && m === 'GET') return purchasesList(env, me);
+  if (at('purchases') && m === 'POST') return purchaseCreate(req, env, me);
+  if (at('purchases', '*') && m === 'GET') return purchaseGet(env, me, seg[1]);
+  if (at('purchases', '*') && m === 'PATCH') return purchasePatch(req, env, me, seg[1]);
+  if (at('purchases', '*') && m === 'DELETE') return purchaseDelete(env, me, seg[1]);
+  if (at('purchases', '*', 'receive') && m === 'POST') return purchaseReceive(req, env, me, seg[1]);
+  if (at('jobs', '*', 'needs') && m === 'GET') return jobNeedsGet(env, me, seg[1]);
+  if (at('jobs', '*', 'needs') && m === 'PUT') return jobNeedsPut(req, env, me, seg[1]);
+  if (at('jobs', '*', 'needs') && m === 'POST') return jobNeedAdd(req, env, me, seg[1]);
+  if (at('jobs', '*', 'needs', '*') && m === 'DELETE') return jobNeedDelete(env, me, seg[1], seg[3]);
+  if (at('jobs', '*', 'issue') && m === 'POST') return jobIssue(req, env, me, seg[1]);
+  if (at('mrp') && m === 'GET') return mrpPlan(url, env, me);
+  if (at('mrp', 'order') && m === 'POST') return mrpOrder(req, env, me);
+  if (at('activities') && m === 'GET') return activitiesList(url, env, me);
+  if (at('activities') && m === 'POST') return activityCreate(req, env, me);
+  if (at('activities', '*') && m === 'PATCH') return activityPatch(req, env, me, seg[1]);
+  if (at('activities', '*') && m === 'DELETE') { await env.DB.prepare(`DELETE FROM activities WHERE id = ? AND company_id = ?`).bind(seg[1], me.company_id).run(); return { ok: true }; }
 
   if (seg[0] === 'admin') {
     requireAdmin(me);
