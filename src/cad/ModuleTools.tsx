@@ -27,17 +27,17 @@ import { create } from 'zustand';
 import { holdOff, useTouch } from '../Input';
 import { type RootState, useFrame, useThree } from '@react-three/fiber';
 import { Html } from '@react-three/drei/web/Html';
-import { type AppState, type FacePickList, type SceneToolStatus, type Shape, Tool, ViewMode, childPanelsOf, facePickGeo, escapeOwners, moduleIds, panelOfVf, requestRebuild, rigidXformMap, shapeById, useAppStore, useFaceRolePicking, focusBlurred, focusSoloed } from './store';
-import { type AxisDir, type AxisLetter, type Vec3, type PressAt, axisDirToVec, flatGroupOfFace, getFacesAndGroups, getShapeMatrix, groupIndexOfFace, listen, outlineGeometry, pressStart, pressStill } from './Geometry';
+import { type PanelSplit, type SplitAt, type SplitSpan, type VirtualFace, inFocus, sceneSwap, vfOfPanel, type AppState, type FacePickList, type SceneToolStatus, type Shape, Tool, ViewMode, childPanelsOf, facePickGeo, escapeOwners, moduleIds, panelOfVf, requestRebuild, rigidXformMap, shapeById, useAppStore, useFaceRolePicking, focusBlurred, focusSoloed } from './store';
+import { type ExtrudeStep, cloneJson, genId, largestFaceNormal, round1, splitRefCorners, type AxisDir, type AxisLetter, type Vec3, type PressAt, axisDirToVec, flatGroupOfFace, getFacesAndGroups, getShapeMatrix, groupIndexOfFace, listen, outlineGeometry, pressStart, pressStill } from './Geometry';
 import {
   AXIS_DISPLAY, AXIS_RGB, EDGE_ANGLE_THRESHOLD, EX_TEXT, EdgeLines, GizmoDot, SCENE_EX, SceneAngleSector, SceneExArrow, SceneNumInput, ScenePanelGhost, SceneRotateRing,
   enterBodyEdit, gk, numOf, parseNonZero, pickPos, safeEdgePoints, worldPerPixel,
 } from './Scene';
 import { Icon, type IconName, MONO_FONT, UI_FONT } from './Ui';
 import { SnapGlyph } from './DraftView';
-import { panelNameOf } from './ConnectorService';
+import { customPanelName, panelTypeOf, panelNameOf } from './ConnectorService';
 import { leftInsetNow } from './store';
-import { deleteDoorGroupWithMembers, doorGroupName } from './DoorService';
+import { type DoorRun, runAt, runNearest, runTo3, deleteDoorGroupWithMembers, doorGroupName } from './DoorService';
 import { backGroupName, deleteBackGroupWithMembers } from './BackService';
 import { deletePanelGroupWithMembers } from './PanelGroupService';
 import { bodyRoleFaces, deletePlinthSetAndSync, finishPlinthEdit, isPlinthRow } from './PlinthService';
@@ -45,9 +45,10 @@ import { removeDrawerBay } from './DrawerService';
 import { SNAP_LABEL, type SnapKind, enterKey, eraseSelection, useDraft } from './Draft';
 import { type Cursor, dimActive, dimDelete, rctx, scan, useDim } from './Dim';
 import { type WallFace, deleteItem, useSpace, wallSnapFaces } from './Space';
-import { useMats } from './MaterialService';
+import { occludes, solidHit, useMats } from './MaterialService';
 import { type ModBox, type Pose, bodyTransform, captureModule, rotXZ, sceneModBoxes, solvePose, startCopyPlacing, useCatalog, wrapPi } from './CatalogService';
 import { type NotchLive, beginNotchLive } from './NotchService';
+import { curvedRunOfVf, panelStepMatrix, runExtentOf, whenBodySettled } from './PanelEngine';
 
 // ═════════════════════════════════════════════════ 1. DURUM · HESAP ═════════════════════════════════════════════════
 type V = THREE.Vector3;
@@ -1350,4 +1351,583 @@ export function PanelPickStrip(): JSX.Element | null {
       </div>
     </div>
   );
+}
+
+// ═════════════════════════════════════════════════ PANEL BÖLME · BİRLEŞTİRME (Assembly rayı › Split · Union) ═════════════════════════════════════════════════
+/*
+   Goker, 31 Ara 2026: "bir paneli sonradan bölücü ekleyip bölmeye ihtiyacım var; sonradan bölünen paneller listede 2 satır eklensin; basan ve
+   basılan panelleri otomatik sırasına göre bulsun; bölünen yerine kenarbandı atamasın birbirine değiyorsa, ancak sonradan kısaldıysa otomatik
+   kenarbandı da yerleştirsin. Bu asıl oval bükülmüş panellerde lazım: bölünecek kenarı seçip ölçü gireyim, bükülmüş panelin mesafesinden sanal bir
+   çizgi götürerek bölünecek yeri seçeyim; düz panelde de aynı şekilde. Böldüğüm gibi 2 paneli union da yapabilirim."
+
+   MODEL (store.VirtualFace.split):
+     · Bölünen panelin her PARÇASI sıradan bir paneldir: kendi VF'si (→ listede kendi satırı, sıradaki yeri = basan / basılan), kendi adımları
+       (sonradan kısaltılır / taşınır), kendi bandı ve bağlayıcısı. Parçalar yalnız `split.root`u paylaşır.
+     · `split.spans`: parçanın payı. Kesim yeri GÖVDE YÜZÜNÜN o yöndeki ucundan mm olarak saklanır (SplitAt) — gövde ölçüsü değişince kesim o
+       uca bağlı kalır, kalan öteki parçaya gider; parçaların sıradaki yeri farklı olsa da (biri yan paneli geçer, öteki ona dayanır) kesim
+       çizgisi hepsinde aynı yerdedir. Araçta ölçü panelin GÖRÜNEN ucundan girilir, kayıt yüz ucuna çevrilir.
+     · DÜZ panel: motor bölünmemiş bölgeyi çözer, parçanın payına kırpar (Geometry.applySplitSpans). EĞRİ (bükümlü) panel: bütün katı kesit
+       çizgisinin YAY BOYUNA göre kesilir — ölçü açınım (kesim) ölçüsüdür, kesim yüzeye diktir (PanelEngine.curvedSplitPiece).
+     · KENAR BANDI: ayrı kural yok — birleşim algısı (ConnectorService › 8) parçalar değiyorsa kenarı birleşim sayar (bant yok); parçalardan biri
+       sonradan kısalırsa değme biter, kenar kendi rolünün bandını alır.
+     · UNION: aynı panelden bölünmüş, bir kenarı boydan boya paylaşan iki parça tek parçaya döner (aradaki kesim silinir; son kesim de silinince
+       panel bölünmemiş haline döner).
+   ARAÇ (PanelSplitLayer, sahnede): Split — imleç panelin üstünde gezerken en yakın kenar "bölünecek kenar"dır; kesim çizgisi o kenara dik, imleçle
+   birlikte kayar (bükümlü panelde yay boyunca). Tık çizgiyi tutar ve ölçü girişini açar (yakın uçtan; öteki ölçüye tık ucu değiştirir); Enter /
+   ✓ / sağ tık böler. Union — bir parçaya, sonra yanındaki parçaya tık. */
+// ── Hedef ve ölçüm ──
+type Target = { panel: Shape; vf: VirtualFace; body: Shape };
+/** Bölünebilir panel mi. Raf / dikme / kapak / arkalık üyeleri kendi gruplarının çözücüsüyle yaşar (kartlarında bölünürler). */
+function splitTargetOf(shapeId: string): Target | { why: string } | null {
+  const st = useAppStore.getState(), panel = shapeById(shapeId, st.shapes);
+  if (!panel || panel.type !== 'panel') return null;
+  const vf = vfOfPanel(panel, st.virtualFaces), body = shapeById(String(panel.parameters?.parentShapeId ?? ''), st.shapes);
+  if (!vf || !body) return null;
+  if (vf.interior || vf.doorGroupId || vf.backGroupId || vf.groupId) return { why: 'Shelves, dividers, doors and back panels are divided on their own card' };
+  if (vf.notch || vf.slopedBack || vf.plinthId || vf.drawerPart || vf.railStrip) return { why: 'This panel follows its own rule and cannot be split here' };
+  return { panel, vf, body };
+}
+/** Bölme çizgisinin durduğu yer. Ölçü ekseni: düz panelde `L` boyunca mm · 'arc' = kesit çizgisinde yay boyu · 'sweep' = süpürme ekseni.
+ *  `r0 … r1` = panelin GÖRÜNEN ucu … ucu, `pos` = çizgi, `from` = ölçünün okunduğu uç. Hepsi gövde-yerel. */
+interface Probe {
+  panelId: string; vfId: string; bodyId: string; geo: THREE.BufferGeometry; kind: 'flat' | 'arc' | 'sweep';
+  r0: number; r1: number; pos: number; from: 'lo' | 'hi';
+  /** düz: ölçü yönü · çizgi yönü · kalınlık yönü; `cr` = çizgi yönünde panelin aralığı, `tr` = kalınlık aralığı */
+  L?: THREE.Vector3; W?: THREE.Vector3; T?: THREE.Vector3;
+  /** çizginin öbür iki eksendeki aralığı: düz → [W], [T] · arc → [süpürme], [yüzeyden uzaklık] · sweep → [yay], [yüzeyden uzaklık] */
+  cr: [number, number]; tr: [number, number];
+  /** bölünecek kenarın (imlece yakın) tarafı: `cr` içinde */ side: number;
+  run?: DoorRun;
+}
+const distOf = (p: Probe): number => (p.from === 'lo' ? p.pos - p.r0 : p.r1 - p.pos);
+const withDist = (p: Probe, d: number, from = p.from): Probe => ({ ...p, from, pos: Math.min(p.r1 - 0.5, Math.max(p.r0 + 0.5, from === 'lo' ? p.r0 + d : p.r1 - d)) });
+const fmt = (v: number): string => String(round1(v));
+
+interface FlatFrame { T: THREE.Vector3; D1: THREE.Vector3; D2: THREE.Vector3; edges: Array<[THREE.Vector3, THREE.Vector3]> }
+const _flat = new WeakMap<THREE.BufferGeometry, FlatFrame | null>();
+/** Düz panelin çerçevesi: kalınlık yönü + geniş yüzün dış kenarları + kenarların baskın yönü (D1) ve ona dik yön (D2). */
+function flatFrameOf(geo: THREE.BufferGeometry): FlatFrame | null {
+  if (_flat.has(geo)) return _flat.get(geo)!;
+  let out: FlatFrame | null = null;
+  try {
+    const T = largestFaceNormal(geo)?.normalize();
+    if (T) {
+      const { faces, groups } = getFacesAndGroups(geo), once = new Map<string, [THREE.Vector3, THREE.Vector3] | null>();
+      const k = (p: THREE.Vector3) => `${Math.round(p.x * 20)},${Math.round(p.y * 20)},${Math.round(p.z * 20)}`;
+      for (const g of groups) {
+        if (g.isCurved || g.normal.clone().normalize().dot(T) < 0.95) continue;
+        for (const fi of g.faceIndices) for (let i = 0; i < 3; i++) {
+          const a = faces[fi].vertices[i], b = faces[fi].vertices[(i + 1) % 3], ka = k(a), kb = k(b), key = ka < kb ? `${ka}|${kb}` : `${kb}|${ka}`;
+          once.set(key, once.has(key) ? null : [a, b]);
+        }
+      }
+      const edges = [...once.values()].filter((e): e is [THREE.Vector3, THREE.Vector3] => !!e && e[0].distanceTo(e[1]) > 0.05);
+      if (edges.length) {
+        const u = (Math.abs(T.x) < 0.8 ? new THREE.Vector3(1, 0, 0) : new THREE.Vector3(0, 1, 0)).addScaledVector(T, -(Math.abs(T.x) < 0.8 ? T.x : T.y)).normalize();
+        const v = new THREE.Vector3().crossVectors(T, u), bins = new Float64Array(180);
+        const angOf = (e: [THREE.Vector3, THREE.Vector3]) => { const d = e[1].clone().sub(e[0]); return ((Math.atan2(d.dot(v), d.dot(u)) * 180) / Math.PI + 360) % 180; };
+        for (const e of edges) bins[Math.round(angOf(e)) % 180] += e[0].distanceTo(e[1]);
+        let best = 0;
+        for (let i = 1; i < 180; i++) if (bins[i] + bins[(i + 1) % 180] + bins[(i + 179) % 180] > bins[best] + bins[(best + 1) % 180] + bins[(best + 179) % 180]) best = i;
+        // ince ayar: o kovadaki kenarların boyla ağırlıklı açısı
+        let sw = 0, sa = 0;
+        for (const e of edges) { let d = angOf(e) - best; if (d > 90) d -= 180; if (d < -90) d += 180; if (Math.abs(d) <= 1.5) { const w = e[0].distanceTo(e[1]); sw += w; sa += d * w; } }
+        const th = ((best + (sw ? sa / sw : 0)) * Math.PI) / 180;
+        const D1 = u.clone().multiplyScalar(Math.cos(th)).addScaledVector(v, Math.sin(th)).normalize();
+        out = { T, D1, D2: new THREE.Vector3().crossVectors(T, D1).normalize(), edges };
+      }
+    }
+  } catch { out = null; }
+  _flat.set(geo, out);
+  return out;
+}
+function rangeAlong(geo: THREE.BufferGeometry, d: THREE.Vector3): [number, number] {
+  const pos = geo.getAttribute('position') as THREE.BufferAttribute;
+  let lo = Infinity, hi = -Infinity;
+  for (let i = 0; i < pos.count; i++) { const x = pos.getX(i) * d.x + pos.getY(i) * d.y + pos.getZ(i) * d.z; if (x < lo) lo = x; if (x > hi) hi = x; }
+  return [lo, hi];
+}
+function segDist(p: THREE.Vector3, a: THREE.Vector3, b: THREE.Vector3): number {
+  const ab = b.clone().sub(a), l2 = ab.lengthSq() || 1, t = Math.min(1, Math.max(0, p.clone().sub(a).dot(ab) / l2));
+  return p.distanceTo(a.clone().addScaledVector(ab, t));
+}
+const _curve = new WeakMap<THREE.BufferGeometry, { run: DoorRun; ex: NonNullable<ReturnType<typeof runExtentOf>> } | null>();
+function curveFrameOf(t: Target, geo: THREE.BufferGeometry) {
+  if (_curve.has(geo)) return _curve.get(geo)!;
+  let out: { run: DoorRun; ex: NonNullable<ReturnType<typeof runExtentOf>> } | null = null;
+  try { const run = curvedRunOfVf(t.body, t.vf), ex = run ? runExtentOf(run, geo) : null; if (run && ex) out = { run, ex }; } catch { out = null; }
+  _curve.set(geo, out);
+  return out;
+}
+/** Eğri panelde kesimin ölçüldüğü aralık: kesit çizgisinin kendisi (yay 0 … L) · yüzün süpürme eksenindeki uçları. */
+const curveRef = (run: DoorRun, k: 'arc' | 'sweep'): [number, number] => (k === 'arc' ? [0, run.L] : [run.w0, run.w1]);
+/** İmlecin panelde durduğu yer (gövde-yerel `h`) → bölme çizgisi. Ölçü yakın uçtan, tam mm'ye yuvarlanır. */
+function probeAt(t: Target, h: THREE.Vector3): Probe | { why: string } {
+  const geo = outlineGeometry(t.panel) ?? t.panel.geometry;
+  if (!geo?.getAttribute('position')) return { why: 'This panel is still being built' };
+  const base = { panelId: t.panel.id, vfId: t.vf.id, bodyId: t.body.id, geo };
+  const snap = (p: Probe): Probe => { const from: 'lo' | 'hi' = p.pos - p.r0 <= p.r1 - p.pos ? 'lo' : 'hi'; return withDist(p, Math.max(1, Math.round(from === 'lo' ? p.pos - p.r0 : p.r1 - p.pos)), from); };
+  if (t.vf.curved) {
+    if (panelStepMatrix(t.panel)) return { why: 'This bent panel was moved or turned — split it before moving it' };
+    const cf = curveFrameOf(t, geo);
+    if (!cf) return { why: 'The surface of this panel cannot be unrolled, so it cannot be split' };
+    // Parçanın ucu bir önceki kesimse ölçü KESİMİN yerinden okunur (ağdan okunan uç yay kirişleri yüzünden onda birkaç mm oynar);
+    // uç sonradan kısaltılmışsa (görünen uç kesimden uzakta) görünen uç geçerlidir.
+    const exact = (k: 'arc' | 'sweep', r: [number, number]): [number, number] => {
+      const sp = t.vf.split?.spans.find(x => x.dir === k), R = curveRef(cf.run, k);
+      if (!sp) return r;
+      const lo = sp.lo ? posOfAt(sp.lo, R) : r[0], hi = sp.hi ? posOfAt(sp.hi, R) : r[1];
+      return [Math.abs(lo - r[0]) < 0.6 ? lo : r[0], Math.abs(hi - r[1]) < 0.6 ? hi : r[1]];
+    };
+    const run = cf.run, ex = { ...cf.ex, s: exact('arc', cf.ex.s), w: exact('sweep', cf.ex.w) };
+    // Çevreyi saran yüzde DİKİŞİ aşan parça (alt kesim üst kesimden ileride): yay boyu dikişin ötesinde L eklenerek sürer (r0 … r1 kesintisiz).
+    const arcSp = t.vf.split?.spans.find(x => x.dir === 'arc'), wrapLo = run.closed && arcSp?.lo && arcSp.hi ? posOfAt(arcSp.lo, [0, run.L]) : null;
+    const wrapHi = wrapLo !== null ? posOfAt(arcSp!.hi!, [0, run.L]) : null, wrap = wrapLo !== null && wrapHi !== null && wrapLo > wrapHi + 0.5;
+    if (wrap) ex.s = [wrapLo!, wrapHi! + run.L];
+    else if (run.closed && arcSp) {
+      // Dikişe değen parça: dikişteki ağ köşeleri yay boyunda 0 ile L arasında kararsızdır → uçlar kesimlerden, açık uç dikişten okunur.
+      const seam = cf.ex.s[0] < run.L * 0.02 || cf.ex.s[1] > run.L * 0.98;
+      ex.s = [arcSp.lo ? posOfAt(arcSp.lo, [0, run.L]) : seam ? 0 : cf.ex.s[0], arcSp.hi ? posOfAt(arcSp.hi, [0, run.L]) : seam ? run.L : cf.ex.s[1]];
+    }
+    const near = runNearest(run, [h.x, h.y, h.z]), sRaw = wrap && near.s < wrapLo! - 1e-6 ? near.s + run.L : near.s;
+    const s = Math.min(ex.s[1], Math.max(ex.s[0], sRaw)), w = Math.min(ex.w[1], Math.max(ex.w[0], h.getComponent(run.e)));
+    // Bölünecek kenar = imlece en yakın kenar: yay kenarı (üst / alt) → yay boyunca ölçü; düz uç kenarı → süpürme ekseninde ölçü.
+    const arc = Math.min(w - ex.w[0], ex.w[1] - w) <= Math.min(s - ex.s[0], ex.s[1] - s);
+    if (arc ? ex.s[1] - ex.s[0] < 4 : ex.w[1] - ex.w[0] < 4) return { why: 'This panel is too small to split' };
+    return snap(arc
+      ? { ...base, kind: 'arc', run, r0: ex.s[0], r1: ex.s[1], pos: s, from: 'lo', cr: ex.w, tr: ex.off, side: w - ex.w[0] <= ex.w[1] - w ? ex.w[0] : ex.w[1] }
+      : { ...base, kind: 'sweep', run, r0: ex.w[0], r1: ex.w[1], pos: w, from: 'lo', cr: ex.s, tr: ex.off, side: s - ex.s[0] <= ex.s[1] - s ? ex.s[0] : ex.s[1] });
+  }
+  const fr = flatFrameOf(geo);
+  if (!fr) return { why: 'This panel cannot be split' };
+  let best = Infinity, dir = fr.D1;
+  for (const [a, b] of fr.edges) { const d = segDist(h, a, b); if (d < best) { best = d; dir = b.clone().sub(a).normalize(); } }
+  const L = Math.abs(dir.dot(fr.D1)) >= Math.abs(dir.dot(fr.D2)) ? fr.D1 : fr.D2, W = L === fr.D1 ? fr.D2 : fr.D1;
+  const lr = rangeAlong(geo, L), cr = rangeAlong(geo, W), tr = rangeAlong(geo, fr.T), hw = h.dot(W);
+  if (lr[1] - lr[0] < 4) return { why: 'This panel is too small to split' };
+  return snap({ ...base, kind: 'flat', L, W, T: fr.T, r0: lr[0], r1: lr[1], pos: Math.min(lr[1], Math.max(lr[0], h.dot(L))), from: 'lo', cr, tr, side: hw - cr[0] <= cr[1] - hw ? cr[0] : cr[1] });
+}
+
+/** Önizleme çizgileri (gövde-yerel, parça çiftleri): kesim çerçevesi · bölünecek kenarın ölçülen kısmı · kalanı; iki ölçünün yazı yerleri. */
+function previewOf(p: Probe): { cut: Vec3[]; a: Vec3[]; b: Vec3[]; atA: Vec3; atB: Vec3; lenA: number; lenB: number } {
+  const P = (x: number, c: number, t: number): Vec3 => {
+    if (p.kind === 'flat') { const q = new THREE.Vector3().addScaledVector(p.L!, x).addScaledVector(p.W!, c).addScaledVector(p.T!, t); return [q.x, q.y, q.z]; }
+    const s0 = p.kind === 'arc' ? x : c, w = p.kind === 'arc' ? c : x, L = p.run!.L, s = p.run!.closed && (s0 < 0 || s0 > L) ? ((s0 % L) + L) % L : s0, at = runAt(p.run!, s);
+    return runTo3(p.run!, { x: at.p.x + at.n.x * t, y: at.p.y + at.n.y * t }, w);
+  };
+  const pairs = (pts: Vec3[], close = false): Vec3[] => { const o: Vec3[] = []; for (let i = 0; i + 1 < pts.length; i++) o.push(pts[i], pts[i + 1]); if (close && pts.length > 2) o.push(pts[pts.length - 1], pts[0]); return o; };
+  // eğri eksende (yay) örnekleme: 'arc'ta ölçü ekseni, 'sweep'te çizgi ekseni
+  const steps = (a: number, b: number, curved: boolean): number[] => { const n = curved ? Math.max(8, Math.min(160, Math.ceil(Math.abs(b - a) / 12))) : 1; return Array.from({ length: n + 1 }, (_, i) => a + ((b - a) * i) / n); };
+  const [c0, c1] = p.cr, [t0, t1] = p.tr, top = p.kind === 'flat' ? t1 : t1 + 0.4;
+  const cutLoop = [...steps(c0, c1, p.kind === 'sweep').map(c => P(p.pos, c, t1)), ...steps(c1, c0, p.kind === 'sweep').map(c => P(p.pos, c, t0))];
+  const end = p.from === 'lo' ? p.r0 : p.r1, far = p.from === 'lo' ? p.r1 : p.r0, onEdge = (a: number, b: number) => pairs(steps(a, b, p.kind === 'arc').map(x => P(x, p.side, top)));
+  const flatBack = p.kind === 'flat' ? (a: number, b: number) => pairs([P(a, p.side, t0), P(b, p.side, t0)]) : () => [] as Vec3[];
+  return {
+    cut: pairs(cutLoop, true), a: [...onEdge(end, p.pos), ...flatBack(end, p.pos)], b: [...onEdge(p.pos, far), ...flatBack(p.pos, far)],
+    atA: P((end + p.pos) / 2, p.side, top), atB: P((p.pos + far) / 2, p.side, top), lenA: Math.abs(p.pos - end), lenB: Math.abs(far - p.pos),
+  };
+}
+
+// ── Bölme ──
+const sameDir = (a: SplitSpan['dir'], b: SplitSpan['dir']): boolean => (Array.isArray(a) && Array.isArray(b) ? a[0] * b[0] + a[1] * b[1] + a[2] * b[2] > 0.999 : a === b);
+const posOfAt = (a: SplitAt, r: [number, number]): number => (a.from === 'min' ? r[0] + a.at : r[1] - a.at);
+type Side = 'lo' | 'hi' | null;
+/** Extrude adımı bölme yönünde hangi uca bakıyor (o yönde değilse null). Düz: `Lc` = ölçü yönü (panelin şimdiki çerçevesinde). */
+function stepSideFn(kind: Probe['kind'], Lc: THREE.Vector3 | null, run: DoorRun | null): (st: ExtrudeStep) => Side {
+  return st => {
+    const n = new THREE.Vector3(...st.faceNormal).normalize();
+    let a = 0;
+    if (kind === 'flat' && Lc) a = n.dot(Lc);
+    else if (run && kind === 'sweep') a = n.getComponent(run.e);
+    else if (run) {
+      const s = runNearest(run, st.faceCenter).s, q0 = runAt(run, s - 1).p, q1 = runAt(run, s + 1).p, l = Math.hypot(q1.x - q0.x, q1.y - q0.y) || 1;
+      const t3 = new THREE.Vector3(); t3.setComponent((run.e + 1) % 3, (q1.x - q0.x) / l); t3.setComponent((run.e + 2) % 3, (q1.y - q0.y) / l);
+      a = n.dot(t3);
+    }
+    return a > 0.7 ? 'hi' : a < -0.7 ? 'lo' : null;
+  };
+}
+/** Panelin extrude adımlarını iki parçaya dağıtır: bölme yönündeki uç adımı yalnız o ucun parçasına gider, öteki adımlar ikisine de. Bölme
+ *  yönündeki SABİT ölçülü adım (panelin o eksendeki TOPLAM boyu) parçada anlamını yitirir → o uçtaki net farkı veren Dyn adımına çevrilir. */
+function dealSteps(steps: ExtrudeStep[] | undefined, side: (st: ExtrudeStep) => Side, net: { lo: number; hi: number } | null): { lo: ExtrudeStep[]; hi: ExtrudeStep[] } {
+  const out = { lo: [] as ExtrudeStep[], hi: [] as ExtrudeStep[] };
+  if (!steps?.length) return out;
+  const dyn = { lo: 0, hi: 0 }, fixedDone = { lo: false, hi: false };
+  for (const st of steps) { const sd = side(st); if (sd && !st.isFixed && !st.refShapeId) dyn[sd] += st.resolvedValue ?? st.value ?? 0; }
+  for (const st of steps) {
+    const sd = side(st);
+    if (!sd) { out.lo.push(st); out.hi.push({ ...cloneJson(st), id: genId('step') }); continue; }
+    if (st.isFixed && !st.refShapeId) {
+      if (fixedDone[sd]) continue;
+      fixedDone[sd] = true;
+      const amount = net ? net[sd] - dyn[sd] : st.resolvedValue ?? 0;
+      if (Math.abs(amount) > 0.01) out[sd].push({ ...st, isFixed: false, value: round1(amount), resolvedValue: undefined });
+      continue;
+    }
+    out[sd].push(st);
+  }
+  return out;
+}
+/** Çizgide böler: panel (alt uç tarafı) yerinde kalır, üst uç tarafı sıranın HEMEN ARDINA yeni panel olarak eklenir. Döner: hata metni ya da null. */
+async function applySplit(p: Probe): Promise<string | null> {
+  const st = useAppStore.getState(), panel = shapeById(p.panelId, st.shapes), vf = panel ? vfOfPanel(panel, st.virtualFaces) : undefined;
+  if (!panel || !vf || outlineGeometry(panel) !== p.geo && panel.geometry !== p.geo) return 'The panel changed — point at it again';
+  const body = shapeById(p.bodyId, st.shapes);
+  if (!body) return 'The panel changed — point at it again';
+  let dir: SplitSpan['dir'], range: [number, number], pos: number, fromLo: boolean, side: (s: ExtrudeStep) => Side, net: { lo: number; hi: number } | null = null;
+  const spans = vf.split?.spans ?? [];
+  if (p.kind === 'flat') {
+    // Çizgi panelin ADIMSIZ çerçevesine çevrilir (bölge orada çözülür); yön işareti sabitlenir (baskın bileşeni +).
+    const M = panelStepMatrix(panel), Mi = M ? M.clone().invert() : null, at = (x: number) => { const q = new THREE.Vector3().addScaledVector(p.L!, x).addScaledVector(p.W!, (p.cr[0] + p.cr[1]) / 2).addScaledVector(p.T!, p.tr[0]); return Mi ? q.applyMatrix4(Mi) : q; };
+    const L0 = Mi ? p.L!.clone().transformDirection(Mi) : p.L!.clone(), ax = [Math.abs(L0.x), Math.abs(L0.y), Math.abs(L0.z)], dom = ax.indexOf(Math.max(...ax));
+    const sign = L0.getComponent(dom) < 0 ? -1 : 1, d0 = L0.clone().multiplyScalar(sign);
+    dir = [d0.x, d0.y, d0.z];
+    pos = at(p.pos).dot(d0); fromLo = (p.from === 'lo') === (sign > 0);
+    const pr = vf.vertices.map(q => q[0] * d0.x + q[1] * d0.y + q[2] * d0.z), reg: [number, number] = [Math.min(...pr), Math.max(...pr)];
+    if (pos < reg[0] + 1 || pos > reg[1] - 1) return 'The line is on a part that was lengthened afterwards — move it toward the middle';
+    // Kesim gövde yüzünün kutusundan ölçülür (bkz. Geometry.applySplitSpans).
+    const rr = splitRefCorners(vf).map(q => q.dot(d0));
+    if (!rr.length) return 'This panel is still being built — try again in a moment';
+    range = [Math.min(...rr), Math.max(...rr)];
+    side = stepSideFn('flat', p.L!.clone().multiplyScalar(sign), null);
+    // o uçtaki net fark = panelin görünen ucu − bölgenin ucu
+    const v0 = at(p.r0).dot(d0), v1 = at(p.r1).dot(d0);
+    net = { lo: reg[0] - Math.min(v0, v1), hi: Math.max(v0, v1) - reg[1] };
+  } else {
+    const L = p.run!.L;
+    dir = p.kind; pos = p.kind === 'arc' && p.run!.closed && p.pos > L ? p.pos - L : p.pos; fromLo = p.from === 'lo';
+    range = curveRef(p.run!, p.kind);
+    side = stepSideFn(p.kind, null, p.run!);
+  }
+  const k = spans.findIndex(s => sameDir(s.dir, dir)), old: SplitSpan = k >= 0 ? spans[k] : { dir };
+  // Kesim, ölçünün okunduğu uçla aynı gövde ucuna bağlanır (o uç bir önceki kesimse onun bağlı olduğu uca).
+  const from: SplitAt['from'] = fromLo ? old.lo?.from ?? 'min' : old.hi?.from ?? 'max';
+  const cut: SplitAt = { from, at: round1(from === 'min' ? pos - range[0] : range[1] - pos) };
+  const lo: SplitSpan = { dir, ...(old.lo ? { lo: old.lo } : {}), hi: cut }, hi: SplitSpan = { dir, lo: cut, ...(old.hi ? { hi: old.hi } : {}) };
+  const put = (s: SplitSpan) => (k >= 0 ? spans.map((x, i) => (i === k ? s : x)) : [...spans, s]);
+  const root = vf.split?.root ?? vf.id, seed = vf.split?.seed ?? ([...vf.center] as Vec3);
+  const regen = vf.splitRegen ?? { whole: vf.vertices.map(q => [...q] as Vec3), lines: [], ranges: [] };
+  const splitLo: PanelSplit = { root, seed, spans: put(lo) }, splitHi: PanelSplit = { root, seed, spans: put(hi) };
+  const prm = panel.parameters as Record<string, unknown>, ext = dealSteps(prm.extrudeSteps as ExtrudeStep[] | undefined, side, net), post = dealSteps(prm.postExtrudeSteps as ExtrudeStep[] | undefined, side, null);
+  const twinVfId = genId('vf'), twinId = genId('panel-vf');
+  // Hızlı gövde anahtarı (yeniden uygulamada aynı VF'yi bulur) yalnız ilk parçada kalır. ROL iki parçada da bölünmeden önceki roldür (bant ve
+  // bağlayıcı kuralları role bakar; parçanın yeni yeri / ölçüsü otomatik rolü değiştirmesin); ad elle yazılmamışsa rolü izler.
+  const role = panelTypeOf(vf, st) ?? undefined, named = customPanelName(vf);
+  const twinVf: VirtualFace = { ...cloneJson(vf), id: twinVfId, split: splitHi, splitRegen: cloneJson(regen), quickBody: undefined, hasPanel: true, panelType: role, description: named };
+  const steps = (e: ExtrudeStep[], q: ExtrudeStep[]) => ({ extrudeSteps: e.length ? e : undefined, postExtrudeSteps: q.length ? q : undefined });
+  const twin: Shape = {
+    ...panel, id: twinId, replicadShape: undefined, ungroovedGeometry: undefined, shapedGeometry: undefined, holes: undefined,
+    parameters: { ...cloneJson(prm), ...steps(ext.hi, post.hi), virtualFaceId: twinVfId, faceIndex: -(st.virtualFaces.length + 1) },
+  } as Shape;
+  sceneSwap.still.add(twinId);   // yeni doğmadı: giriş animasyonu oynamaz, parça yerinde belirir
+  useAppStore.setState(s => ({
+    virtualFaces: s.virtualFaces.flatMap(f => (f.id === vf.id ? [{ ...f, split: splitLo, splitRegen: f.splitRegen ?? regen, panelType: f.panelType ?? role }, twinVf] : [f])),
+    shapes: [...s.shapes.map(x => (x.id === panel.id ? { ...x, parameters: { ...x.parameters, ...steps(ext.lo, post.lo) } } : x)), twin],
+  }));
+  // Üretimi panel kümesi izleyicisi ister (CadApp); burada bitmesi beklenir.
+  await new Promise(r => setTimeout(r, 0));
+  await whenBodySettled(body.id);
+  return null;
+}
+
+// ── Birleştirme ──
+const dirKey = (d: SplitSpan['dir']): string => (Array.isArray(d) ? d.map(x => x.toFixed(3)).join(',') : d);
+/** Parçanın açıklıklarının çözülmüş yerleri (yön anahtarı → { lo, hi }); aralığı henüz yazılmamış açıklık ham değeriyle karşılaştırılır. */
+function resolvedSpans(t: Target): Map<string, { span: SplitSpan; lo?: number; hi?: number }> {
+  const out = new Map<string, { span: SplitSpan; lo?: number; hi?: number }>(), vf = t.vf;
+  const ref = splitRefCorners(vf), run = vf.curved ? curvedRunOfVf(t.body, vf) : null;
+  (vf.split?.spans ?? []).forEach(sp => {
+    let r: [number, number] | undefined;
+    if (Array.isArray(sp.dir)) { const d = new THREE.Vector3(...sp.dir), rr = ref.map(q => q.dot(d)); if (rr.length) r = [Math.min(...rr), Math.max(...rr)]; }
+    else if (run) r = curveRef(run, sp.dir);
+    const at = (a?: SplitAt) => (a ? (r && r[1] - r[0] > 1 ? posOfAt(a, r) : a.from === 'min' ? a.at : -a.at) : undefined);
+    out.set(dirKey(sp.dir), { span: sp, lo: at(sp.lo), hi: at(sp.hi) });
+  });
+  return out;
+}
+const near = (x?: number, y?: number): boolean => (x === undefined || y === undefined ? x === y : Math.abs(x - y) < 0.6);
+/** İki parça birleşebilir mi: aynı panelden bölünmüş ve TEK yönde, uç uca (birinin üst kesimi ötekinin alt kesimi); öteki yönlerde payları aynı. */
+function unionPlan(a: Target, b: Target): { lo: Target; hi: Target; spans: SplitSpan[]; /** birleşimin yönü */ dir: SplitSpan['dir'] } | null {
+  if (a.vf.id === b.vf.id || !a.vf.split || !b.vf.split || a.vf.split.root !== b.vf.split.root || a.body.id !== b.body.id) return null;
+  const A = resolvedSpans(a), B = resolvedSpans(b), keys = [...new Set([...A.keys(), ...B.keys()])];
+  const diff = keys.filter(k => !(near(A.get(k)?.lo, B.get(k)?.lo) && near(A.get(k)?.hi, B.get(k)?.hi)));
+  if (diff.length !== 1) return null;
+  const k = diff[0], x = A.get(k), y = B.get(k);
+  type Pick = { t: Target; s: NonNullable<typeof x>; o: typeof y; ot: Target };
+  let lo: Pick | null = x?.hi !== undefined && near(x.hi, y?.lo) ? { t: a, s: x, o: y, ot: b } : y?.hi !== undefined && near(y.hi, x?.lo) ? { t: b, s: y, o: x, ot: a } : null;
+  // ÇEVREYİ SARAN yüz: dikişte biten parça (üst ucu açık) ile dikişte başlayan parça (alt ucu açık) dikişin üstünden birleşir → dikişi aşan tek parça.
+  const closed = k === 'arc' && !!curvedRunOfVf(a.body, a.vf)?.closed;
+  if (!lo && closed && x && y) lo = x.lo !== undefined && x.hi === undefined && y.lo === undefined && y.hi !== undefined ? { t: a, s: x, o: y, ot: b }
+    : y.lo !== undefined && y.hi === undefined && x.lo === undefined && x.hi !== undefined ? { t: b, s: y, o: x, ot: a } : null;
+  if (!lo) return null;
+  // Halkada alt ve üst kesim aynı yere geldiyse (son iki parça birleşti) parça bütün çevredir: kesim kalmaz.
+  const ring = closed && lo.s.lo !== undefined && near(lo.s.lo, lo.o?.hi);
+  const merged: SplitSpan = ring ? { dir: lo.s.span.dir } : { dir: lo.s.span.dir, ...(lo.s.span.lo ? { lo: lo.s.span.lo } : {}), ...(lo.o?.span.hi ? { hi: lo.o.span.hi } : {}) };
+  const spans = (lo.t.vf.split!.spans).flatMap(sp => (dirKey(sp.dir) === k ? (merged.lo || merged.hi ? [merged] : []) : [sp]));
+  return { lo: lo.t, hi: lo.ot, spans, dir: merged.dir };
+}
+/** Bu parçayla birleşebilecek parçalar (VF kimlikleri). */
+function unionMatesOf(vfId: string): string[] {
+  const st = useAppStore.getState(), vf = st.virtualFaces.find(f => f.id === vfId), me = vf ? targetOfVf(vf) : null;
+  if (!vf?.split || !me) return [];
+  return st.virtualFaces.filter(f => f.id !== vfId && f.shapeId === vf.shapeId && f.split?.root === vf.split!.root)
+    .filter(f => { const t = targetOfVf(f); return !!t && !!unionPlan(me, t); }).map(f => f.id);
+}
+function targetOfVf(vf: VirtualFace): Target | null {
+  const st = useAppStore.getState(), panel = st.shapes.find(s => s.type === 'panel' && s.parameters?.virtualFaceId === vf.id), body = shapeById(vf.shapeId, st.shapes);
+  return panel && body ? { panel, vf, body } : null;
+}
+/** İki parçayı tek parça yapar: alt uç tarafındaki parça kalır (satırı, adı, sırası), öteki silinir. Birleşim ucundaki kısaltmalar düşer;
+ *  silinen parçanın UZAK ucundaki adımları kalan parçaya geçer. Döner: hata metni ya da null. */
+async function applyUnion(vfA: string, vfB: string): Promise<string | null> {
+  const st = useAppStore.getState(), fa = st.virtualFaces.find(f => f.id === vfA), fb = st.virtualFaces.find(f => f.id === vfB);
+  const a = fa ? targetOfVf(fa) : null, b = fb ? targetOfVf(fb) : null, plan = a && b ? unionPlan(a, b) : null;
+  if (!plan) return 'These two pieces do not share a whole edge';
+  const { lo, hi, spans, dir: jd } = plan;
+  const kind: Probe['kind'] = Array.isArray(jd) ? 'flat' : jd, M = Array.isArray(jd) ? panelStepMatrix(lo.panel) : null;
+  const Lc = Array.isArray(jd) ? (M ? new THREE.Vector3(...jd).transformDirection(M) : new THREE.Vector3(...jd)) : null;
+  const run = Array.isArray(jd) ? null : curvedRunOfVf(lo.body, lo.vf), side = stepSideFn(kind, Lc, run);
+  const join = (key: 'extrudeSteps' | 'postExtrudeSteps'): ExtrudeStep[] | undefined => {
+    const mine = ((lo.panel.parameters as Record<string, ExtrudeStep[] | undefined>)[key] ?? []).filter(s => side(s) !== 'hi');
+    const far = ((hi.panel.parameters as Record<string, ExtrudeStep[] | undefined>)[key] ?? []).filter(s => side(s) === 'hi');
+    const all = [...mine, ...far];
+    return all.length ? all : undefined;
+  };
+  const split: PanelSplit | undefined = spans.length ? { ...lo.vf.split!, spans } : undefined;
+  useAppStore.setState(s => ({
+    virtualFaces: s.virtualFaces.filter(f => f.id !== hi.vf.id).map(f => (f.id === lo.vf.id ? { ...f, split, ...(split ? {} : { splitRegen: undefined }) } : f)),
+    shapes: s.shapes.filter(x => x.id !== hi.panel.id).map(x => (x.id === lo.panel.id ? { ...x, parameters: { ...x.parameters, extrudeSteps: join('extrudeSteps'), postExtrudeSteps: join('postExtrudeSteps') } } : x)),
+    selectedPanelRow: s.selectedPanelRow === `vf-${hi.vf.id}` ? null : s.selectedPanelRow,
+  }));
+  await new Promise(r => setTimeout(r, 0));
+  await whenBodySettled(lo.body.id);
+  return null;
+}
+
+// ── Sahne aracı ──
+type Hit = { t: Target; h: THREE.Vector3 } | { why: string } | null;
+/** Araç açıkken tuvalin fare olayları: üzerine gelme / tık (sürükleme değil) / sağ tık / tuşlar. Görünüm döndürme ve yakınlaştırma serbesttir;
+ *  tık sahnenin kendi seçimine gitmez. `key` true dönerse tuş araca aittir. */
+function usePanelPointer(h: { hover: (hit: Hit) => void; click: (hit: Hit) => void; context: () => boolean; key: (e: KeyboardEvent) => boolean }): void {
+  const gl = useThree(s => s.gl), camera = useThree(s => s.camera), scene = useThree(s => s.scene);
+  const live = useRef({ camera, scene, h }); live.current = { camera, scene, h };
+  useEffect(() => {
+    const el = gl.domElement, rc = new THREE.Raycaster(), ndc = new THREE.Vector2();
+    let raf = 0, last: PointerEvent | null = null, down: { x: number; y: number } | null = null, eatClick = false;
+    const hitAt = (e: { clientX: number; clientY: number }): Hit => {
+      const r = el.getBoundingClientRect();
+      ndc.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
+      rc.setFromCamera(ndc, live.current.camera);
+      for (const x of rc.intersectObjects(live.current.scene.children, true)) {
+        if (!solidHit(x.object) || !inFocus(x.object)) continue;
+        let id: string | null = null;
+        for (let o: THREE.Object3D | null = x.object; o; o = o.parent) if (o.name?.startsWith('shape-')) { id = o.name.slice(6); break; }
+        const t = id ? splitTargetOf(id) : null;
+        if (t && 'why' in t) return t;
+        if (t) return { t, h: x.point.clone().applyMatrix4(getShapeMatrix(t.body).invert()) };
+        if (occludes(x.object)) return null;
+      }
+      return null;
+    };
+    const move = (e: PointerEvent) => {
+      if (e.target !== el) { last = null; return; }
+      last = e;
+      if (e.buttons || raf) return;   // görünüm döndürülürken arama yok
+      raf = requestAnimationFrame(() => { raf = 0; if (last) live.current.h.hover(hitAt(last)); });
+    };
+    const pdown = (e: PointerEvent) => { down = e.target === el && e.button === 0 ? { x: e.clientX, y: e.clientY } : null; };
+    const pup = (e: PointerEvent) => {
+      const d = down; down = null;
+      if (!d || e.button !== 0 || Math.hypot(e.clientX - d.x, e.clientY - d.y) > 5) return;
+      eatClick = true; setTimeout(() => { eatClick = false; }, 400);
+      live.current.h.click(hitAt(e));
+    };
+    const click = (e: MouseEvent) => { if (eatClick && e.target === el) { eatClick = false; e.stopPropagation(); e.preventDefault(); } };
+    const dbl = (e: MouseEvent) => { if (e.target === el) { e.stopPropagation(); e.preventDefault(); } };
+    const ctx = (e: MouseEvent) => { if (e.target === el && live.current.h.context()) { e.stopPropagation(); e.preventDefault(); } };
+    const key = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement | null;
+      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return;
+      if (live.current.h.key(e)) { e.preventDefault(); e.stopImmediatePropagation(); }
+    };
+    const L: Array<[string, EventListener]> = [['pointermove', move as EventListener], ['pointerdown', pdown as EventListener], ['pointerup', pup as EventListener],
+      ['click', click as EventListener], ['dblclick', dbl as EventListener], ['contextmenu', ctx as EventListener], ['keydown', key as EventListener]];
+    for (const [n, f] of L) window.addEventListener(n, f, true);
+    escapeOwners.add('panel-split');
+    return () => {
+      for (const [n, f] of L) window.removeEventListener(n, f, true);
+      cancelAnimationFrame(raf);
+      escapeOwners.delete('panel-split');
+      el.style.cursor = '';
+      useAppStore.getState().setSceneExStatus(null);
+    };
+  }, [gl]);
+}
+const ORANGE = SCENE_EX.dyn.main, INK = '#44403c';
+/** Gövdenin dönüşümüyle çizen grup (içerik gövde-yerel). */
+function BodyFrame({ bodyId, children }: { bodyId: string; children: React.ReactNode }) {
+  const body = useAppStore(s => s.shapes.find(x => x.id === bodyId));
+  const m = useMemo(() => (body ? getShapeMatrix(body) : null), [body?.position, body?.rotation, body?.scale]);   // eslint-disable-line react-hooks/exhaustive-deps
+  return m ? <group matrix={m} matrixAutoUpdate={false}>{children}</group> : null;
+}
+function PanelOutline({ geo, color, width }: { geo: THREE.BufferGeometry | undefined; color: string; width: number }) {
+  const pts = useMemo(() => safeEdgePoints(geo, 15), [geo]);
+  return pts ? <EdgeLines points={pts} color={color} width={width} order={1012} /> : null;
+}
+const LABEL: React.CSSProperties = { ...EX_TEXT, fontSize: 12.5, padding: '0 3px' };
+const TOOL_BTN: React.CSSProperties = {
+  pointerEvents: 'auto', width: 22, height: 22, borderRadius: 6, border: '1px solid #d6cfc4', background: '#fffdf9', color: INK, fontSize: 13, fontWeight: 700,
+  lineHeight: '20px', padding: 0, cursor: 'pointer', boxShadow: '0 1px 2px rgba(41,37,36,0.12)',
+};
+
+function SplitTool() {
+  const [hover, setHover] = useState<Probe | null>(null), [armed, setArmed] = useState<{ p: Probe; at: Vec3; n: number } | null>(null);
+  const [note, setNote] = useState<string | null>(null), [busy, setBusy] = useState(false);
+  const gl = useThree(s => s.gl), invalidate = useThree(s => s.invalidate);
+  const live = useRef({ armed, busy }); live.current = { armed, busy };
+  const serial = useRef(0);
+  const arm = (p: Probe) => { setArmed({ p, at: previewOf(p).atA, n: ++serial.current }); setHover(null); setNote(null); };
+  const run = async (p: Probe) => {
+    if (live.current.busy) return;
+    setBusy(true); setNote('Splitting…');
+    let err: string | null = null;
+    try { err = await applySplit(p); } catch (e) { console.warn('[YAGO][BÖLME] bölünemedi:', e); err = 'Could not split this panel'; }
+    setBusy(false); setArmed(null); setHover(null);
+    setNote(err ?? '✓ Split — the two pieces are two rows in the list');
+  };
+  usePanelPointer({
+    hover: hit => {
+      if (live.current.busy || live.current.armed) return;
+      const p = hit && 't' in hit ? probeAt(hit.t, hit.h) : hit;
+      if (p && 'why' in p) { setHover(null); setNote(p.why); gl.domElement.style.cursor = 'not-allowed'; return; }
+      setHover(p); gl.domElement.style.cursor = p ? 'crosshair' : '';
+      if (p) setNote(null);
+    },
+    click: hit => {
+      if (live.current.busy) return;
+      const p = hit && 't' in hit ? probeAt(hit.t, hit.h) : hit;
+      if (p && 'why' in p) { setNote(p.why); return; }
+      if (p) arm(p); else setArmed(null);
+    },
+    context: () => { const a = live.current.armed; if (a) void run(a.p); return !!a; },
+    key: e => {
+      if (e.key === 'Escape') { if (live.current.armed) setArmed(null); else useAppStore.getState().setSplitTool(null); return true; }
+      if (e.key === 'Enter' && live.current.armed) { void run(live.current.armed.p); return true; }
+      return false;
+    },
+  });
+  // Tutulan çizginin paneli yeniden üretildiyse (başka bir işlem) çizgi bırakılır.
+  useEffect(() => useAppStore.subscribe(s => {
+    const a = live.current.armed; if (!a || live.current.busy) return;
+    const p = s.shapes.find(x => x.id === a.p.panelId);
+    if (!p || (outlineGeometry(p) !== a.p.geo && p.geometry !== a.p.geo)) setArmed(null);
+  }), []);
+  const shown = armed?.p ?? hover, pv = useMemo(() => (shown ? previewOf(shown) : null), [shown]);
+  useEffect(() => {
+    const kind = shown?.kind === 'arc' ? 'along the bend' : shown?.kind === 'sweep' ? 'across the bend' : null;
+    useAppStore.getState().setSceneExStatus({
+      label: 'Split', type: null, steps: ['Edge', 'Size'], step: armed ? 1 : 0,
+      text: armed ? 'Type the size and press Enter — click the other size to measure from that end' : 'Point at a panel near the edge to divide, then click',
+      note: note ?? (shown && !armed ? `${fmt(distOf(shown))} mm${kind ? ` ${kind}` : ''}` : null),
+      keys: armed ? [{ k: 'Enter', t: 'split' }, { k: 'Right-click', t: 'split' }, { k: 'Esc', t: 'back' }] : [{ k: 'Click', t: 'hold the line' }, { k: 'Esc', t: 'exit' }],
+    });
+    invalidate();
+  }, [shown, armed, note, invalidate]);
+  if (!shown || !pv) return null;
+  const range = shown.r1 - shown.r0, other: 'lo' | 'hi' = shown.from === 'lo' ? 'hi' : 'lo';
+  return (
+    <BodyFrame bodyId={shown.bodyId}>
+      <PanelOutline geo={shown.geo} color={ORANGE} width={1.2} />
+      <EdgeLines points={pv.b} color={INK} width={1.4} order={1013} />
+      <EdgeLines points={pv.a} color={ORANGE} width={3.2} order={1014} />
+      <EdgeLines points={pv.cut} color={ORANGE} width={armed ? 2.6 : 2} order={1015} />
+      {!armed && <Html position={pv.atA} center zIndexRange={[60, 90]} style={{ pointerEvents: 'none' }}><span style={{ ...LABEL, color: ORANGE }}>{fmt(pv.lenA)}</span></Html>}
+      <Html position={pv.atB} center zIndexRange={[60, 90]} style={{ pointerEvents: 'none' }}>
+        <span style={{ ...LABEL, color: '#6b645c', pointerEvents: armed ? 'auto' : 'none', cursor: armed ? 'pointer' : 'default', textDecoration: armed ? 'underline dotted' : 'none' }}
+          title="Measure from this end instead" data-split-other
+          onPointerDown={e => e.stopPropagation()} onClick={() => { if (armed && !busy) { const p = withDist(armed.p, pv.lenB, other); setArmed({ p, at: previewOf(p).atA, n: ++serial.current }); } }}>{fmt(pv.lenB)}</span>
+      </Html>
+      {armed && (
+        <Html key={armed.n} position={armed.at} center zIndexRange={[60, 90]} style={{ pointerEvents: 'none' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 5, opacity: busy ? 0.5 : 1 }} data-split-entry>
+            <SceneNumInput initial={fmt(distOf(armed.p))} placeholder={fmt(distOf(armed.p))} unit="mm" color={ORANGE} title="Size of this piece (mm) — Enter splits, Esc lets the line go"
+              parse={t => { const v = numOf(t); return { value: v, valid: v !== null && v >= 1 && v <= range - 1 }; }}
+              onText={t => { const v = numOf(t); if (v !== null && v >= 1 && v <= range - 1) setArmed(a => (a ? { ...a, p: withDist(a.p, v) } : a)); }}
+              onApply={v => { void run(withDist(armed.p, v)); }} onCancel={() => setArmed(null)} />
+            <button type="button" style={{ ...TOOL_BTN, color: '#fffdf9', background: ORANGE, borderColor: ORANGE }} title="Split here" data-split-ok
+              onPointerDown={e => e.stopPropagation()} onClick={() => { if (!busy) void run(armed.p); }}>✓</button>
+            <button type="button" style={TOOL_BTN} title="Let the line go" data-split-cancel onPointerDown={e => e.stopPropagation()} onClick={() => setArmed(null)}>✕</button>
+          </div>
+        </Html>
+      )}
+    </BodyFrame>
+  );
+}
+
+function UnionTool() {
+  const [first, setFirst] = useState<string | null>(null), [hover, setHover] = useState<string | null>(null);
+  const [note, setNote] = useState<string | null>(null), [busy, setBusy] = useState(false);
+  const gl = useThree(s => s.gl), invalidate = useThree(s => s.invalidate);
+  const vfs = useAppStore(s => s.virtualFaces), shapes = useAppStore(s => s.shapes);
+  const mates = useMemo(() => (first ? unionMatesOf(first) : []), [first, vfs, shapes]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const live = useRef({ first, mates, busy }); live.current = { first, mates, busy };
+  const pieceOf = (hit: Hit): { id: string } | { why: string } | null => {
+    if (!hit) return null;
+    if ('why' in hit) return hit;
+    return hit.t.vf.split ? { id: hit.t.vf.id } : { why: 'This panel was not split — Union joins the pieces of a panel you split' };
+  };
+  usePanelPointer({
+    hover: hit => {
+      if (live.current.busy) return;
+      const p = pieceOf(hit);
+      if (p && 'why' in p) { setHover(null); setNote(p.why); gl.domElement.style.cursor = 'not-allowed'; return; }
+      const f = live.current.first, ok = !!p && (!f || p.id === f || live.current.mates.includes(p.id));
+      setHover(p && ok ? p.id : null); setNote(p && !ok ? 'This piece does not share a whole edge with the first one' : null);
+      gl.domElement.style.cursor = p ? (ok ? 'pointer' : 'not-allowed') : '';
+    },
+    click: hit => {
+      if (live.current.busy) return;
+      const p = pieceOf(hit), f = live.current.first;
+      if (!p) { setFirst(null); return; }
+      if ('why' in p) { setNote(p.why); return; }
+      if (!f || p.id === f || !live.current.mates.includes(p.id)) { setFirst(p.id === f ? null : p.id); setNote(null); return; }
+      setBusy(true); setNote('Joining…');
+      void applyUnion(f, p.id).catch(e => { console.warn('[YAGO][BÖLME] birleştirilemedi:', e); return 'Could not join these pieces'; })
+        .then(err => { setBusy(false); setFirst(null); setHover(null); setNote(err ?? '✓ Joined — one row in the list'); });
+    },
+    context: () => false,
+    key: e => {
+      if (e.key !== 'Escape') return false;
+      if (live.current.first) setFirst(null); else useAppStore.getState().setSplitTool(null);
+      return true;
+    },
+  });
+  // Seçili parça silindiyse / artık parça değilse seçim düşer.
+  useEffect(() => { if (first && !vfs.some(f => f.id === first && f.split)) setFirst(null); }, [first, vfs]);
+  useEffect(() => {
+    useAppStore.getState().setSceneExStatus({
+      label: 'Union', type: null, steps: ['First piece', 'Next piece'], step: first ? 1 : 0,
+      text: first ? (mates.length ? 'Click the piece next to it' : 'No piece shares a whole edge with this one — click another piece') : 'Click one piece of a split panel',
+      note, keys: [{ k: 'Click', t: first ? 'join' : 'choose' }, { k: 'Esc', t: first ? 'back' : 'exit' }],
+    });
+    invalidate();
+  }, [first, mates, note, hover, invalidate]);
+  const panelOf = (vfId: string) => shapes.find(s => s.type === 'panel' && s.parameters?.virtualFaceId === vfId);
+  const ids = [...new Set([...(first ? [first, ...mates] : []), ...(hover ? [hover] : [])])];
+  const bodyId = ids.length ? String(panelOf(ids[0])?.parameters?.parentShapeId ?? '') : '';
+  if (!bodyId) return null;
+  return (
+    <BodyFrame bodyId={bodyId}>
+      {ids.map(id => {
+        const p = panelOf(id), main = id === first, hot = id === hover;
+        return p ? <PanelOutline key={id} geo={outlineGeometry(p) ?? p.geometry} color={main || hot ? ORANGE : INK} width={main ? 3 : hot ? 2.6 : 1.6} /> : null;
+      })}
+    </BodyFrame>
+  );
+}
+
+/** Sahne katmanı (CadApp, tuvalin içinde): araç kapalıyken hiçbir şey çizmez, dinlemez. */
+export function PanelSplitLayer(): React.ReactElement | null {
+  const tool = useAppStore(s => s.splitTool);
+  return tool === 'split' ? <SplitTool /> : tool === 'union' ? <UnionTool /> : null;
 }

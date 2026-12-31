@@ -3,7 +3,7 @@ import { Plane, type Shape3D, cast, draw, iterTopo, makePolygon, makeSolid, meas
 import { type BrepTriInfo, cutShape, geometryFromMeshData, initOpenCascade, meshDataOf } from './CutWorker';
 import {
   type VirtualFace, type FaceDescriptor, type Shape, shapeById, requestRebuild, sceneCaches, vfOfPanel, type RefFacePick,
-  type RailStripSpec, type RailExt, type RailExtTarget, type QuickBand, type QuickEdge, type SketchFeature, useAppStore,
+  type RailStripSpec, type RailExt, type RailExtTarget, type QuickBand, type QuickEdge, type SketchFeature, type PanelSplit, type SplitAt, useAppStore,
 } from './store';
 import {
   type Shape2, profileLoops, scaleShapeXY, moveShape, resolveParam, solveDimsX, hasDims, bindsOf, prefsOf, tessellate, useDraft, pointInPoly, signedArea,
@@ -1616,6 +1616,39 @@ export function applyQuickEdges(verts: THREE.Vector3[], edges: QuickEdge[] | und
     out = e.amount < 0 ? cutRegionEnd(out, d, mx + e.amount) : setPolygonEndAlong(out, d, mx + e.amount);
   }
   return out;
+}
+/** SONRADAN BÖLÜNMÜŞ PANEL (VirtualFace.split): çözülen (bölünmemiş) bölge parçanın payına kırpılır. Kesim yeri panelin kendi bölgesinden DEĞİL
+ *  gövde yüzünün kutusundan (`ref` = yüz konturunun sınır dikdörtgeninin köşeleri) ölçülür: parçaların sıradaki yeri farklıysa her biri başka
+ *  bölge çözer (biri yan paneli geçer, öteki ona dayanır) ama kesim çizgisi hepsinde AYNI yerdedir. Parçada en az 1 mm kalır (gövde küçülünce
+ *  parça yok olmaz). `lines` = parçayı ayıran çizgiler, `n` kalan tarafa bakar (motor: büyütülen / uzatılan levha da aynı çizgide kesilir);
+ *  `ranges` = her açıklığın ölçüldüğü aralık (araç yeni kesimi bundan yazar). Eğri panel açıklıkları burada işlenmez. */
+export function applySplitSpans(verts: THREE.Vector3[], split: PanelSplit | undefined, ref: THREE.Vector3[]): { verts: THREE.Vector3[]; lines: Array<{ p: Vec3; n: Vec3 }>; ranges: Array<[number, number]> } {
+  const lines: Array<{ p: Vec3; n: Vec3 }> = [], ranges: Array<[number, number]> = [];
+  let out = verts;
+  for (const sp of split?.spans ?? []) {
+    if (!Array.isArray(sp.dir) || out.length < 3 || !ref.length) { ranges.push([0, 0]); continue; }
+    const d = new THREE.Vector3(...sp.dir).normalize(), rr = ref.map(p => p.dot(d)), r0 = Math.min(...rr), r1 = Math.max(...rr);
+    ranges.push([r0, r1]);
+    const pr = out.map(p => p.dot(d)), mn = Math.min(...pr), mx = Math.max(...pr);
+    if (mx - mn < 2.5) continue;
+    const posOf = (a: SplitAt) => Math.min(mx - 1, Math.max(mn + 1, a.from === 'min' ? r0 + a.at : r1 - a.at));
+    const c = out.reduce((a, p) => a.add(p), new THREE.Vector3()).multiplyScalar(1 / out.length);
+    const cut = (pos: number, keep: 1 | -1) => {
+      // keep = +1: p·d ≥ pos kalır · −1: p·d ≤ pos kalır
+      out = cutRegionEnd(out, d.clone().multiplyScalar(-keep), -keep * pos);
+      lines.push({ p: vec3(c.clone().addScaledVector(d, pos - c.dot(d))), n: vec3(d.clone().multiplyScalar(keep)) });
+    };
+    if (sp.lo) cut(posOf(sp.lo), 1);
+    if (sp.hi) cut(posOf(sp.hi), -1);
+  }
+  return { verts: out, lines, ranges };
+}
+/** Bölme kesimlerinin ölçüldüğü köşeler: gövde yüzünün sınır dikdörtgeni (VirtualFace.rawFaceBBox), VF düzleminde. Yoksa boş. */
+export function splitRefCorners(vf: Pick<VirtualFace, 'normal' | 'vertices'> & { rawFaceBBox?: { xMin: number; xMax: number; yMin: number; yMax: number } }): THREE.Vector3[] {
+  const b = vf.rawFaceBBox;
+  if (!b || !vf.vertices?.length) return [];
+  const n = new THREE.Vector3(...vf.normal).normalize(), { u, v } = getFacePlaneAxes(n), d = new THREE.Vector3(...vf.vertices[0]).dot(n);
+  return [[b.xMin, b.yMin], [b.xMax, b.yMin], [b.xMax, b.yMax], [b.xMin, b.yMax]].map(([x, y]) => fromPlaneUV(u, v, n, x, y, d));
 }
 /** Tohumu bandın içine alır: `n` boyunca çokgenin aralığı dışındaysa aralığın ortasına taşınır (yanal konumu korunur) — sonraki regen'de
  *  tohum parçanın kendi bandında kalsın (gövde yükselince üst kayıt tohumu eski yükseklikte kalmasın). */

@@ -5724,13 +5724,16 @@ export function AssemblyPanel({ drawerStep: DrawerStep, hingeStep: HingeStep, ha
        başlığıyla TEK ÇERÇEVEDE — grubun nerede bittiği çerçevenin altından belli. Sıra elle değişip grup bölünürse her parça kendi çerçevesinde
        (başlık yalnız ilkinde). Sürükle-bırak aynen çalışır: çerçeve yalnız görünüştür, satırların sırası / bırakma alanları değişmez. */
     const quickSet = quickPlinthSetOf(sid, plinthSets)?.id ?? null, hasQuick = !!(quickParts && quickSaved);
+    // Sonradan bölünmüş hızlı gövde parçasının öteki parçaları (ModuleTools › Panel bölme) aynı çerçevede kalır.
+    const quickRoots = new Set(svf.filter(f => f.quickBody && f.split).map(f => f.split!.root));
     const segOf = (row: Row): string | null => {
       const bay = bayOfRow(row); if (bay) return `bay-${bay.id}`;
       // kertik panelleri (ve "arkalık" seçilen yüzün arkalığı) kendi kertiğinin çerçevesinde
       const nk = row.kind === 'vf' ? row.vf.notch?.id : row.kind === 'back' ? notchList.find(n => !!row.group.notchKey?.startsWith(`${n.id}:`))?.id : undefined;
       if (nk && notchList.some(n => n.id === nk)) return `notch-${nk}`;
       if (!hasQuick) return null;
-      return (row.kind === 'vf' && row.vf.quickBody) || (row.kind === 'back' && row.group.quickBody) || (row.kind === 'plinth' && row.set.id === quickSet) ? 'quick' : null;
+      return (row.kind === 'vf' && (row.vf.quickBody || (!!row.vf.split && quickRoots.has(row.vf.split.root)))) || (row.kind === 'back' && row.group.quickBody)
+        || (row.kind === 'plinth' && row.set.id === quickSet) ? 'quick' : null;
     };
     const runs: Array<{ seg: string | null; nodes: React.ReactElement[] }> = [], headDone = new Set<string>();
     const elements = { push: (seg: string | null, node: React.ReactElement) => { const last = runs[runs.length - 1]; if (last && last.seg === seg) last.nodes.push(node); else runs.push({ seg, nodes: [node] }); } };

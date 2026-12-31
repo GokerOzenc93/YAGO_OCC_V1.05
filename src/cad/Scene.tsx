@@ -267,7 +267,7 @@ const planarGroupOfFace = (groups: CoplanarFaceGroup[], faceIndex: number | unde
 export function enterBodyEdit(bodyId: string) {
   const st = useAppStore.getState();
   if (st.faceExtrudeMode || st.panelMoveMode || st.panelRotateMode || st.raycastMode || st.volumePickMode || st.doorPickMode || st.backPickMode
-    || st.plinthPickMode || st.quickBodyMode) return;
+    || st.plinthPickMode || st.quickBodyMode || st.splitTool) return;
   const d = useDraft.getState();
   if (d.isolate || d.bodyPreview || d.planePick) return;
   if (st.selectedShapeId !== bodyId) st.selectShape(bodyId);

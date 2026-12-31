@@ -912,7 +912,7 @@ function StockLinkBody({ kind, id, name, variants }: { kind: LinkKind; id: strin
 export const SidebarRail: React.FC<{ activeTab: SidebarTab; hasShape: boolean }> = ({ activeTab, hasShape }) => {
   const s = useStoreFields('showFaceRoles', 'setShowFaceRoles', 'accessoryCategory', 'setAccessoryCategory', 'raycastMode', 'setRaycastMode', 'volumePickMode', 'setVolumePickMode', 'volumePickGroupId', 'volumePickAdjustable', 'doorPickMode',
     'setDoorPickMode', 'backPickMode', 'setBackPickMode', 'plinthPickMode', 'setPlinthPickMode', 'quickBodyMode', 'setQuickBodyMode',
-    'selectedShapeId', 'shapes', 'virtualFaces', 'volumePickBay', 'bayDraft', 'setBayDraft');
+    'selectedShapeId', 'shapes', 'virtualFaces', 'volumePickBay', 'bayDraft', 'setBayDraft', 'splitTool', 'setSplitTool');
   const sel = shapeById(s.selectedShapeId, s.shapes);
   // Hızlı gövde yerleşmişse düğme pasif: paneller listedeki Body satırından düzenlenir; hepsi silinince yeniden etkin.
   const bodyPlaced = !!sel && s.virtualFaces.some(f => f.shapeId === sel.id && !!f.quickBody);
@@ -947,6 +947,11 @@ export const SidebarRail: React.FC<{ activeTab: SidebarTab; hasShape: boolean }>
       title: 'Back panel: mark back references on panels, then click the body — each click cycles the candidates, largest first' },
     { key: 'plinth', group: 'Base', label: 'Plinth', icon: 'plinth', ...toggle(s.plinthPickMode, s.setPlinthPickMode),
       title: 'Plinth leg set: click the body — the volume under the bottom panel / below the body is highlighted, click cycles, right-click places' },
+    // Sonradan bölme / birleştirme (Goker, 31 Ara 2026: "edit modunun assembly kısmındaki soldaki düğmelerde olsun, çekmecenin falan en altında").
+    { key: 'split', group: 'Pieces', label: 'Split', icon: 'panel-split', active: s.splitTool === 'split', onClick: () => s.setSplitTool(s.splitTool === 'split' ? null : 'split'),
+      title: 'Split a panel in two: point at the panel near the edge you want to divide — a line follows the pointer (along the bend on a bent panel) — click, type the size, Enter' },
+    { key: 'union', label: 'Union', icon: 'panel-union', active: s.splitTool === 'union', onClick: () => s.setSplitTool(s.splitTool === 'union' ? null : 'union'),
+      title: 'Join two pieces of a split panel back into one: click one piece, then the piece next to it' },
   ];
   // Aksesuar: kategori raydan seçilir (panelde ayrıca tip seçimi yok); kütüphane gövdeden bağımsız → şekil seçili olmasa da etkin.
   const accessories: RailSpec[] = [
@@ -1002,7 +1007,7 @@ export type IconName =
   | 'draw-rect-cen' | 'draw-rect-rot' | 'draw-rotate' | 'draw-scale' | 'draw-solo' | 'draw-stretch'
   | 'draw-trim' | 'edge-band' | 'exit' | 'export' | 'eye' | 'face-roles' | 'file-new' | 'float' | 'fullscreen' | 'grid' | 'grip' | 'help' | 'import'
   | 'handle' | 'hanger' | 'hinge' | 'hinge-set' | 'layers' | 'layout' | 'leg-layout' | 'legs' | 'lift' | 'light' | 'material' | 'monitor' | 'move' | 'move-p2p' | 'open' | 'ortho' | 'outlines' | 'panel'
-  | 'param-add' | 'params' | 'paste' | 'pin' | 'plinth' | 'polar' | 'redo' | 'report' | 'rotate' | 'ruler' | 'save' | 'save-as' | 'scale' | 'search'
+  | 'panel-split' | 'panel-union' | 'param-add' | 'params' | 'paste' | 'pin' | 'plinth' | 'polar' | 'redo' | 'report' | 'rotate' | 'ruler' | 'save' | 'save-as' | 'scale' | 'search'
   | 'select' | 'select-body' | 'select-panel' | 'settings' | 'shelf' | 'shelf-adj' | 'snap' | 'snap-center' | 'snap-endpoint' | 'snap-intersection'
   | 'snap-midpoint' | 'snap-nearest' | 'snap-perpendicular' | 'snap-quadrant' | 'snap-tangent' | 'undo' | 'unpin'
   | 'space' | 'space-wall' | 'space-column' | 'space-beam' | 'space-door' | 'space-window' | 'space-ledge' | 'space-niche' | 'space-split' | 'space-top' | 'space-tile'
@@ -2750,7 +2755,7 @@ export const Sidebar: React.FC<{ parametersContent: React.ReactNode; assemblyCon
       const st = useAppStore.getState();
       if (st.faceExtrudeMode || st.panelMoveMode || st.panelRotateMode || st.sceneExtrudePanelId || escapeOwners.size) return;
       // Yerleştirme / düzenleme kipinde Esc o kipi kapatır (Scene), şerit açık kalır.
-      if (st.raycastMode || st.volumePickMode || st.doorPickMode || st.backPickMode || st.plinthPickMode || st.quickBodyMode || st.drawerFit || st.hingeFit || st.liftFit || st.hangerFit) return;
+      if (st.raycastMode || st.volumePickMode || st.doorPickMode || st.backPickMode || st.plinthPickMode || st.quickBodyMode || st.drawerFit || st.hingeFit || st.liftFit || st.hangerFit || st.splitTool) return;
       // Çekmece atölyesi: kasanın ayarları bu şeritte — Esc yalnız seçili parçayı bırakır (Scene), şerit açık kalır.
       if (st.drawerEdit) return;
       // Açık bir alt seviye (satır kartı, düzenleyici …) varsa Esc bir üst seviyeye döner; şerit ancak en üstteyken kapanır.
@@ -2823,7 +2828,7 @@ export const Sidebar: React.FC<{ parametersContent: React.ReactNode; assemblyCon
     : activeTab === 'accessories' && accCategory === 'panelTypes' ? Math.max(SIDEBAR_WIDTH, Math.min(SIDEBAR_WIDE, winW - SIDEBAR_SCENE_MIN)) : SIDEBAR_WIDTH;
   // KÜÇÜK EKRAN (bkz. COMPACT_W)
   const navSlim = useSidebarNav(st => st.slim);
-  const picking = useAppStore(st => st.raycastMode || !!st.volumePickMode || st.doorPickMode || st.backPickMode || st.plinthPickMode);
+  const picking = useAppStore(st => st.raycastMode || !!st.volumePickMode || st.doorPickMode || st.backPickMode || st.plinthPickMode || !!st.splitTool);
   const sidePanel = useAppStore(st => !!st.drawerFit || !!st.hingeFit || !!st.liftFit || !!st.hangerFit || !!st.bayDraft);
   const compact = docked && winW < COMPACT_W && !drawerWin;
   const slim = compact && activeTab === 'assembly' && (!selectedShapeId || navSlim) && !sidePanel;

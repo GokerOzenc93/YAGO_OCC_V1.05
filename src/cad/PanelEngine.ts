@@ -9,7 +9,7 @@ import {
   applySketchFeatures, liveSketchFeatures, postExtrudeStepsOf, sketchFeaturesKey, sketchVarsOf, maxAxis, shapeMaxTolerance,
 } from './Geometry';
 import {
-  type RotOp, applyRailExt, applyQuickBand, applyQuickEdges, applyRegionClip, seedIntoBand, clipRegionToRailStrip, railLandingOnBody, computeFaceComponentContour, computeFreeRegionLocal, convexHull2D,
+  type RotOp, applyRailExt, applyQuickBand, applyQuickEdges, applyRegionClip, applySplitSpans, seedIntoBand, clipRegionToRailStrip, railLandingOnBody, computeFaceComponentContour, computeFreeRegionLocal, convexHull2D,
   footprintGeometry, panelBehindStackPlane, largestFaceNormal, panelHasRotation, panelInnerBigFace, panelIsTiltedSlab, toUV,
 } from './Geometry';
 import {
@@ -21,7 +21,7 @@ import {
   vfRawMinAlong, worldBboxOf, keepMainSolid, setSketchPockets, solidsOf, shadowPieces, outlineGeometry, setSketchFrameGeometry, solidFingerprint, SolidMemo,
 } from './Geometry';
 import { isInteriorPanel, isInteriorVf, makeInsideMeshTest, memberThicknessesOf, mergeRegionBoxes, recalculateInteriorVfs, syncPanelGroups } from './PanelGroupService';
-import { type CurvedChain, type DoorRun, curvedChainAt, doorRunOf, edgeGapsOf, isDoorPanel, isDoorVf, recalculateDoorVfs, runBand, runDistance, runNearest, runOffset, runTo3, syncDoorGroups } from './DoorService';
+import { type CurvedChain, type DoorRun, curvedChainAt, doorRunAt, doorRunOf, edgeGapsOf, isDoorPanel, isDoorVf, recalculateDoorVfs, runBand, runDistance, runNearest, runOffset, runTo3, syncDoorGroups } from './DoorService';
 import { backGrooveCuttersFor, backTiltedGroovesFor, backNailStampFor, backStackAt, isBackPanel, isBackVf, recalculateBackVfs, syncBackGroups } from './BackService';
 import { isPlinthVf, plinthBoxOf, plinthHoleCuttersFor, plinthLegBoxes, plinthSetsOf } from './PlinthService';
 import { drawerHoleCuttersFor, drawerThinCuttersFor, syncDrawerUnits } from './DrawerService';
@@ -171,6 +171,11 @@ export type StepOp =
   | { kind: 'refTranslate'; targetPanelId: string; sourceFrac?: Vec3; targetFrac?: Vec3; fallback: THREE.Vector3; stepId?: string; sourcePoint?: Vec3 }
   | { kind: 'rotate'; deg: number; pivot: THREE.Vector3; axis: THREE.Vector3 };
 
+/** BÖLÜNMÜŞ PANELİN PARÇASI: adımlar (oranlı taşıma, VF'ye oranlı pivot, sabit konum) parçanın kırpılmış çokgenine değil BÖLÜNMEMİŞ bölgeye göre
+ *  çözülür — bölünmeden önce verilen taşıma / dönüş iki parçada da aynı kalır. */
+const stepVfOf = (vf: VirtualFace): VirtualFace => (vf?.split && vf.splitRegen && vf.splitRegen.whole.length >= 3 ? { ...vf, vertices: vf.splitRegen.whole } : vf);
+/** Aynı panelden bölünmüş iki parça mı (birbirini damgalamaz / kesmez; uç uca değerler). */
+const splitTwins = (a: VirtualFace | undefined | null, b: VirtualFace | undefined | null): boolean => !!a?.split && !!b?.split && a.id !== b.id && a.shapeId === b.shapeId && a.split.root === b.split.root;
 // move o ANKİ dönüş çerçevesinde ilerler; REF taşıma katı mevcutken çözülsün diye 'refTranslate' döner.
 export function composeSteps(steps: TransformStep[], vf: VirtualFace): {
   quat: THREE.Quaternion;
@@ -180,6 +185,7 @@ export function composeSteps(steps: TransformStep[], vf: VirtualFace): {
   const ops: StepOp[] = [];
   const resolvedRotations: Array<{ id: string; value: number; contact?: RefContact; targetId?: string }> = [];
   const frame = new THREE.Quaternion();
+  vf = stepVfOf(vf);
   for (const s of steps) {
     const st: any = s;
     if (s.type === 'move') {
@@ -1390,6 +1396,93 @@ async function curvedPanelSolid(
   out = await intersectWithBody(out, parent, false);
   bucket.set(cacheKey, out);
   return deepCopyShape(out);
+}
+
+/* ───────── SONRADAN BÖLÜNMÜŞ PANEL (VirtualFace.split · ModuleTools › Panel bölme) ─────────
+   Goker, 31 Ara 2026: "bir paneli sonradan bölmeye ihtiyacım var … asıl oval bükülmüş panellerde lazım; bükülmüş panelin mesafesinden sanal bir
+   çizgi götürerek bölünecek yeri seçeyim." Parça sıradan bir paneldir (kendi VF'si, satırı, sırası, adımları).
+     · DÜZ panel  bölge düzeyinde: bölünmemiş bölge çözülür, parçanın payına kırpılır (Geometry.applySplitSpans). Levha büyütülüyor / kenarları
+       uzatılıyorsa aynı çizgide yarım-uzayla da kesilir (cutBySplitLines).
+     · EĞRİ panel katı düzeyinde: bütün katı (curvedPanelSolid, gövdeye ve önce gelen kardeşlere sığdırılmış) kesit çizgisinin YAY BOYUNA göre
+       şerit prizmasıyla kesilir — kesim yüzeye diktir, ölçü açınım (kesim) ölçüsüdür. Süpürme ekseninde kesim düz düzlemdir. */
+async function cutBySplitLines(rp: OccShape, vf: VirtualFace): Promise<OccShape> {
+  let out = rp;
+  for (const l of vf.splitRegen?.lines ?? []) {
+    try {
+      const n = toVector3(l.n).normalize(), half = await halfSpaceSlab(toVector3(l.p), n, n, 100000);
+      const cut = half ? out.cut(half) : out;
+      assertBounds(cut); out = cut;
+    } catch (e) { console.warn('[YAGO][BÖLME] levha bölme çizgisinde kesilemedi:', vf.id, errMsg(e)); }
+  }
+  return out;
+}
+/** Eğri panelin (zincir ya da tek yüzey) kesit çizgisi; çift eğrilikli yüzde yok. */
+export function curvedRunOfVf(parent: Shape, vf: VirtualFace): DoorRun | null {
+  return chainOfVf(parent, vf)?.run ?? doorRunAt(parent, vf.center as Vec3, false);
+}
+/** Katının kesit çizgisindeki payı: yay boyu, süpürme ekseni ve yüzeyden uzaklık (− içeri) aralıkları — ağ köşelerinden. */
+export function runExtentOf(run: DoorRun, geo: THREE.BufferGeometry): { s: [number, number]; w: [number, number]; off: [number, number] } | null {
+  const pts = uniqueMeshPoints(geo);
+  if (!pts.length) return null;
+  const r = { s: [Infinity, -Infinity], w: [Infinity, -Infinity], off: [Infinity, -Infinity] } as { s: [number, number]; w: [number, number]; off: [number, number] };
+  const put = (k: [number, number], x: number) => { if (x < k[0]) k[0] = x; if (x > k[1]) k[1] = x; };
+  for (const q of pts) { const p = vec3(q), near = runNearest(run, p); put(r.s, near.s); put(r.w, p[run.e]); put(r.off, near.off); }
+  // Çevreyi saran (halka) panel: dikişteki köşeler tek uca düşer (s = L), öbür uç bir ağ adımı içeride görünür → pay tam çevredir.
+  if (run.closed && r.s[0] < run.L * 0.02 && r.s[1] > run.L * 0.98) r.s = [0, run.L];
+  return r;
+}
+/** Parçanın şerit çokgeni (kesit düzleminde): s0 … s1 arası, yüzeyden d0 … d1; açık uç (`open`) kesit çizgisinin ucundan teğet yönde uzatılır
+ *  (panelin komşu yüze uzatılmış / gönyeli ucu parçada kalsın). Kesilen uçlar tam s'de, yüzeye dik. */
+export function splitBandOf(run: DoorRun, s0: number, s1: number, d0: number, d1: number, open0: boolean, open1: boolean, reach: number): Array<{ x: number; y: number }> {
+  const outer = runOffset(run, s0, s1, d1), inner = runOffset(run, s0, s1, d0), n = run.pts.length;
+  const ext = (list: Array<{ x: number; y: number }>, at: 'head' | 'tail', a: { x: number; y: number }, b: { x: number; y: number }) => {
+    const dx = a.x - b.x, dy = a.y - b.y, l = Math.hypot(dx, dy) || 1, q = at === 'head' ? list[0] : list[list.length - 1];
+    const p = { x: q.x + (dx / l) * reach, y: q.y + (dy / l) * reach };
+    if (at === 'head') list.unshift(p); else list.push(p);
+  };
+  if (!run.closed && n >= 2) {
+    if (open0) { ext(outer, 'head', run.pts[0], run.pts[1]); ext(inner, 'head', run.pts[0], run.pts[1]); }
+    if (open1) { ext(outer, 'tail', run.pts[n - 1], run.pts[n - 2]); ext(inner, 'tail', run.pts[n - 1], run.pts[n - 2]); }
+  }
+  return [...outer, ...inner.reverse()];
+}
+const _curvedSplitCache = new Map<string, { sig: string; rp: OccShape }>();
+sceneCaches.add(_curvedSplitCache);
+async function curvedSplitPiece(rp: OccShape, parent: Shape, vf: VirtualFace, t: number): Promise<OccShape> {
+  const spans = vf.split?.spans ?? [];
+  try {
+    const run = curvedRunOfVf(parent, vf), whole = run ? meshOf(rp) : null, ex = run && whole ? runExtentOf(run, whole) : null;
+    if (!run || !ex) return rp;
+    // Kesim yeri kesit çizgisinin KENDİ ucundan ölçülür (yay: 0 … L · süpürme: yüzün iki ucu) — parçaların sırası farklı olsa da (biri yan
+    // panele dayanır, öteki geçer) kesim aynı yerdedir. Parçada en az 1 mm kalır (`mine` = bu katının payı).
+    const pick = (kind: 'arc' | 'sweep', r: [number, number], mine: [number, number]): { lo?: number; hi?: number } => {
+      const sp = spans.find(x => x.dir === kind);
+      if (!sp || mine[1] - mine[0] < 2.5) return {};
+      const pos = (a: { from: 'min' | 'max'; at: number }) => Math.min(mine[1] - 1, Math.max(mine[0] + 1, a.from === 'min' ? r[0] + a.at : r[1] - a.at));
+      return { ...(sp.lo ? { lo: pos(sp.lo) } : {}), ...(sp.hi ? { hi: pos(sp.hi) } : {}) };
+    };
+    const a = pick('arc', [0, run.L], ex.s), w = pick('sweep', [run.w0, run.w1], ex.w);
+    if (a.lo === undefined && a.hi === undefined && w.lo === undefined && w.hi === undefined) return rp;
+    const sig = `${meshSignature(whole!)}|${[a.lo, a.hi, w.lo, w.hi].map(x => (x === undefined ? '-' : x.toFixed(3))).join(',')}|${t}`;
+    const hit = _curvedSplitCache.get(vf.id);
+    if (hit && hit.sig === sig) { try { return deepCopyShape(hit.rp); } catch { _curvedSplitCache.delete(vf.id); } }
+    const { measureVolume } = await import('replicad');
+    const reach = t * 6 + 20, pad = 3, W0 = w.lo ?? ex.w[0] - 50, W1 = w.hi ?? ex.w[1] + 50;
+    const n: Vec3 = [0, 0, 0]; n[run.e] = 1;
+    const prism = (s0: number, s1: number, open0: boolean, open1: boolean) =>
+      createPanelFromVirtualFace(splitBandOf(run, s0, s1, ex.off[0] - pad, ex.off[1] + pad, open0, open1, reach).map(p => runTo3(run, p, W1)), n, W1 - W0, 0);
+    // ÇEVREYİ SARAN yüz (yuvarlak / oval ada): alt kesim üst kesimden ilerideyse parça DİKİŞİ aşar → dikişin iki yanındaki paylar kaynatılır
+    // (tek katı; dikişte çizgi kalmaz). Halkada iki kesim iki parça verir — dikiş üçüncü bir ek olmaz.
+    const wrap = run.closed && a.lo !== undefined && a.hi !== undefined && a.lo > a.hi + 0.5;
+    const piece: OccShape = wrap
+      ? deepCopyShape(rp).intersect(await prism(a.lo!, run.L, false, false)).fuse(deepCopyShape(rp).intersect(await prism(0, a.hi!, false, false)))
+      : rp.intersect(await prism(a.lo ?? 0, a.hi ?? run.L, a.lo === undefined, a.hi === undefined));
+    if (!(measureVolume(piece) > 1)) { console.warn('[YAGO][BÖLME] eğri panel parçası boş çıktı, panel bütün bırakıldı:', vf.id); return rp; }
+    assertBounds(piece);
+    if (_curvedSplitCache.size > 200) _curvedSplitCache.clear();
+    _curvedSplitCache.set(vf.id, { sig, rp: deepCopyShape(piece) });
+    return piece;
+  } catch (e) { console.warn('[YAGO][BÖLME] eğri panel bölünemedi, panel bütün bırakıldı:', vf.id, errMsg(e)); return rp; }
 }
 
 // Dönmüş raf/dikme grubunun hacim KUTUSUYLA kesişir (L hacmin şekli kalınlığa geçmez).
@@ -2752,20 +2845,22 @@ async function rebuildOnce(parentShapeId: string, opts?: RebuildOpts): Promise<v
         steps = steps.map((st: any) => {
           if (st.type === 'rotate') { sawRotate = true; return st; }
           if (st.type === 'move' && st.isFixed && typeof st.fixedRef !== 'number' && !sawRotate && !st.refTargetPanelId && !st._refAxisVec) {
-            const ref = vfRawMinAlong(vf, st.axis);
+            const ref = vfRawMinAlong(stepVfOf(vf), st.axis);
             if (ref !== null) { stepsChanged = true; return { ...st, fixedRef: ref }; }
           }
           return st;
         });
       }
-      const buildVerts = cornerJoinedVertices(panel, vf, vfsIn, children, orderOf);
+      // BÖLÜNMÜŞ PANELİN PARÇASI: kardeş kesimlerine öteki parçalar girmez (uç uca değerler; eğri parçada bütün katı ikisi için aynı kurulur).
+      const sibs = vf.split ? children.filter(c => c.id === panel.id || !splitTwins(vfOfPanel(c, vfsIn), vf)) : children;
+      const buildVerts = cornerJoinedVertices(panel, vf, vfsIn, sibs, orderOf);
       const vfTilted = vfIsTilted(vf);
       /** Sırada bu panelden ÖNCE gelen eğri yüz panellerinin oturduğu gövde yüzeyleri. */
       let _earlierSids: Set<number> | null = null;
       const earlierCurvedSids = (): Set<number> => {
         if (!_earlierSids) {
           _earlierSids = new Set();
-          for (const c of children) {
+          for (const c of sibs) {
             if (c.id === panel.id || orderOf(c) >= orderOf(panel)) continue;
             for (const sid of curvedSurfaceIdsOf(parentFresh, vfOfPanel(c, vfsIn))) _earlierSids.add(sid);
           }
@@ -2777,7 +2872,7 @@ async function rebuildOnce(parentShapeId: string, opts?: RebuildOpts): Promise<v
       const neighbourSids = (): Set<number> => {
         if (!_panelSids) {
           _panelSids = new Set();
-          for (const c of children) {
+          for (const c of sibs) {
             const vc = c.id === panel.id ? undefined : vfOfPanel(c, vfsIn);
             if (vc && followsBodyFace(c, vc)) for (const s of panelSurfaceIds(parentFresh, vc)) _panelSids.add(s);
           }
@@ -2837,11 +2932,19 @@ async function rebuildOnce(parentShapeId: string, opts?: RebuildOpts): Promise<v
         try { rp = await applyEdgeLimit(rp, l, !!l.dip && !earlierCurvedSids().has(l.dip.sid)); }
         catch { /* sınır kesilemedi → panel uzatılmış haliyle gövdeyle kesilir */ }
       }
+      // BÖLÜNMÜŞ DÜZ PANEL: bölge zaten parçanın payıdır; büyütülen (dönmüş / eğik) ya da kenarları uzatılan levha bölme çizgisini aşar →
+      // aynı çizgide yarım-uzayla kesilir (adımlardan önce: çizgi panelin adımsız çerçevesindedir).
+      if (vf.split && !isCurved && (grow || genVerts !== buildVerts)) rp = await cutBySplitLines(rp, vf);
+      // BÖLÜNMÜŞ EĞRİ PANEL, taşınmış / döndürülmüş: pay adımlardan önce kesilir (kesit çizgisi gövdenin yüzündedir).
+      const curvedSplitLate = isCurved && !!vf.split && curvedFitted;
+      if (isCurved && vf.split && !curvedSplitLate) rp = await curvedSplitPiece(rp, parentFresh, vf, thickness);
 
       // Taşınmış düz panel: yumuşak kenarlardan uzatılmış çokgen (yeni yerinde eğri / eğik sınıra oturmak için; aşağıda `fitMovedToSoftEdges`).
       const softVerts = shaped && !isRotated && !isCurved && hasXform && !steps.some(st => st?.type === 'rotate')
         ? softGrownVerts(parentFresh, vf.normal, buildVerts, thickness) : null;
       const movedBy = new THREE.Vector3();
+      /** Adımların bileşik dönüşümü (bölünmüş panelin çizim çerçevesi bununla yerine taşınır). */
+      const opM = new THREE.Matrix4();
       const { ops, resolvedRotations, quat: stepRot } = composeSteps(steps, vf);
       const mergedRot = mergeResolved(steps, resolvedRotations);
       if (mergedRot) { steps = mergedRot as TransformStep[]; stepsChanged = true; }
@@ -2850,6 +2953,7 @@ async function rebuildOnce(parentShapeId: string, opts?: RebuildOpts): Promise<v
         if (op.kind === 'translate') {
           rp = rp.translate(op.d.x, op.d.y, op.d.z);
           movedBy.add(op.d);
+          opM.premultiply(new THREE.Matrix4().makeTranslation(op.d.x, op.d.y, op.d.z));
         } else if (op.kind === 'refTranslate') {
           let rpWorldBox: THREE.Box3;
           try { rpWorldBox = localBboxOf(meshOf(rp))!.translate(new THREE.Vector3(...parentPos)); }
@@ -2868,14 +2972,20 @@ async function rebuildOnce(parentShapeId: string, opts?: RebuildOpts): Promise<v
           refDeltaApplied = vec3(d);
           rp = rp.translate(d.x, d.y, d.z);
           movedBy.add(d);
+          opM.premultiply(new THREE.Matrix4().makeTranslation(d.x, d.y, d.z));
         } else {
           rp = rp.rotate(op.deg, vec3(op.pivot), vec3(op.axis));
+          opM.premultiply(new THREE.Matrix4().makeTranslation(op.pivot.x, op.pivot.y, op.pivot.z)
+            .multiply(new THREE.Matrix4().makeRotationAxis(op.axis.clone().normalize(), (op.deg * Math.PI) / 180))
+            .multiply(new THREE.Matrix4().makeTranslation(-op.pivot.x, -op.pivot.y, -op.pivot.z)));
         }
       }
       const refContacts = new Map<string, RefContact>();
       for (const r of resolvedRotations) if (r.targetId && r.contact) refContacts.set(r.targetId, r.contact);
       if (isRotated) {
-        rp = await fitRotatedPanel(rp, panel, parentFresh, children, orderOf, refContacts, curvedFitted);
+        rp = await fitRotatedPanel(rp, panel, parentFresh, sibs, orderOf, refContacts, curvedFitted);
+        // BÖLÜNMÜŞ EĞRİ PANEL: pay, gövdeye ve önce gelen kardeşlere sığdırılmış BÜTÜN katıdan kesilir — ölçü panelin görünen ucundan.
+        if (curvedSplitLate) rp = await curvedSplitPiece(rp, parentFresh, vf, thickness);
         if (isInteriorPanel(panel)) rp = await clipToGroupCavity(rp, panel);
         else if (grow) rp = await clipToOwnEnds(rp, vf);
         // GÖVDENİN EĞİK YÜZÜNE oturan panel tek parçadır (bölgesi tek çokgen). Büyütülmüş / kenarları uzatılmış levha kesilirken önce gelen
@@ -2907,6 +3017,7 @@ async function rebuildOnce(parentShapeId: string, opts?: RebuildOpts): Promise<v
       if (softVerts && movedBy.lengthSq() > 1e-6) {
         try {
           let ext = await createPanelFromVirtualFace(softVerts, vf.normal, thickness, 0);
+          if (ext && vf.split) ext = await cutBySplitLines(ext, vf);
           if (ext) {
             ext = ext.translate(movedBy.x, movedBy.y, movedBy.z);
             const { measureVolume } = await import('replicad');
@@ -3003,7 +3114,7 @@ async function rebuildOnce(parentShapeId: string, opts?: RebuildOpts): Promise<v
         }
       }
 
-      if (!turned && !isSheetPanel(panel) && !isCurved) rp = await cutByRotatedPressers(rp, panel, vf, children.filter(c => !miterJoined(parentFresh, panel, c, vfsIn)), vfsIn, orderOf);
+      if (!turned && !isSheetPanel(panel) && !isCurved) rp = await cutByRotatedPressers(rp, panel, vf, sibs.filter(c => !miterJoined(parentFresh, panel, c, vfsIn)), vfsIn, orderOf);
       await shapeRefRotateTargets(rp, panel, vf, children, orderOf, refContacts, updateShape);
       // İÇ İÇE GEÇME KORUMASI: son geçişte, sırada önce üretilen kardeşlerin katısı bu katıdan çıkarılır (gerçek çakışma varsa).
       // Üst üste panel yalnız biçimlenmiş gövdede ve yalnız BÖLGE DAMGALAMAYAN önceki kardeşlerle (eğri panel, eğik yüz paneli) kesilir:
@@ -3012,11 +3123,11 @@ async function rebuildOnce(parentShapeId: string, opts?: RebuildOpts): Promise<v
       // Sink çekmece kasasının parçaları (köşeleri hesaplanmış iç paneller) bu kesime girmez: U taban panellerin KANALINA bilerek girer —
       // komşunun kanalı o an açılmamışsa taban panelin iç yüzünde kesiliyordu (kanal açılınca geri geliyordu: iki üretimde iki ayrı sonuç).
       if (groove && !isRotated && !isSheetPanel(panel) && (!vf.stackBaseVfId || shaped) && !(vf.interior && vf.drawerPart)) {
-        const myIdx = children.findIndex(c => c.id === panel.id);
+        const myIdx = sibs.findIndex(c => c.id === panel.id);
         const now = useAppStore.getState().shapes;
         // Adımlı panel kendi kurallarıyla; yalnız önce gelen eğri panelle kesilir (eğri panel damgalamadığından tek kesişim yeri).
         const stepped = hasAnySteps(panel);
-        const earlier = children.slice(0, Math.max(0, myIdx)).map(c => shapeById(c.id, now))
+        const earlier = sibs.slice(0, Math.max(0, myIdx)).map(c => shapeById(c.id, now))
           .filter((c): c is Shape => !!c && !isSheetPanel(c) && (!stepped || isCurvedPanel(c)) && !miterJoined(parentFresh, panel, c, vfsIn)
             && (!vf.stackBaseVfId || !panelStampsRegions(c, parentFresh, vfsIn)));
         await jobBreath();   // levha kuruldu; kardeş kesimlerinden önce oynayan animasyona kare
@@ -3048,6 +3159,12 @@ async function rebuildOnce(parentShapeId: string, opts?: RebuildOpts): Promise<v
       let decor: { plan: DecorPlan; bytes: Uint8Array | null } | null = null;
       const feats = groove ? liveSketchFeatures(panel) : [];
       const postSteps = groove ? postExtrudeStepsOf(panel) : [];
+      // BÖLÜNMÜŞ PANELİN PARÇASI: çizim adımları bölünmeden önceki panelin çerçevesine bağlı kalır (parçanın kutusuna göre kaymaz / küçülmez) —
+      // çerçeve ağı = bölünmemiş bölgenin levhası, panelin adımlarıyla yerine taşınmış.
+      if (feats.length && vf.split && !isCurved && !fitFrameGeo && vf.splitRegen && vf.splitRegen.whole.length >= 3) {
+        const g = buildPrismFromVertices(vf.splitRegen.whole, vf.normal, thickness);
+        if (g) fitFrameGeo = g.applyMatrix4(opM);
+      }
       // Çizim adımları: yalnız son geçişte katının üstüne; ayak izi / damga / sıralama çizimden etkilenmez. Sonuç _sketchCache'te.
       let preGeo: THREE.BufferGeometry | null = null;
       let sketched: { rp: any; geometry: THREE.BufferGeometry } | null = null;
@@ -3591,7 +3708,7 @@ function mergeGrooveCutters(boxes: CavityBox[]): CavityBox[] {
 }
 
 /** VF yeniden hesabının sahip olduğu alanlar (geri kalanı kullanıcı verisidir). */
-const VF_REGEN_FIELDS = ['normal', 'center', 'vertices', 'rawFaceBBox', 'sideRelations', 'regionAnchor', 'stackDepth'] as const;
+const VF_REGEN_FIELDS = ['normal', 'center', 'vertices', 'rawFaceBBox', 'sideRelations', 'regionAnchor', 'stackDepth', 'splitRegen'] as const;
 
 // VF bölge yeniden hesabı: VF = gövde yüz konturu ∩ serbest bölge (yakalama ile aynı). Damga tek yönlü: yalnız önce gelen kardeşler;
 // istisna bu yüze ilerleten adımlar; datum onu referans alan panelce kırpılmaz.
@@ -4009,6 +4126,8 @@ function recalculateVirtualFacesForShape(shape: Shape, virtualFaces: VirtualFace
   };
   const stamps = (p: any, vfId: string, myPanel: any, myFaceNormal: THREE.Vector3 | null): boolean => {
     if (p.parameters?.virtualFaceId === vfId) return false;
+    // Aynı panelden bölünmüş parça: bölge bütün panel gibi çözülür, payı sonra kırpılır (bkz. applySplitSpans).
+    if (splitTwins(vfById.get(p.parameters?.virtualFaceId), vfById.get(vfId))) return false;
     // Eğri yüz paneli bölge damgalamaz: komşu yüz kenarına kadar çözülür, katı düzeyinde kesişir (ayak izi kama boşluk bırakıyordu).
     if (!panelStampsRegions(p, shape, virtualFaces)) return false;
     if (isBackPanel(p)) return !!backNailFor(p, vfId);
@@ -4217,7 +4336,8 @@ function regenerateParentFaceShapeVF(
   land?: (from: THREE.Vector3, dir: THREE.Vector3, to: RailExtTarget) => number | null,
 ): VirtualFace {
   const localNormal = matchedGroup.normal.clone().normalize();
-  const seed = toVector3(vf.center);
+  // Bölünmüş panelin parçası: bütün parçalar aynı tohumdan aynı (bölünmemiş) bölgeyi çözer.
+  const seed = toVector3(vf.split?.seed ?? vf.center);
   const { u, v } = getFacePlaneAxes(localNormal);
   const planeN = contour.corners[0].dot(localNormal);
   const uvOf = (p3: THREE.Vector3) => toUV(p3, u, v);
@@ -4227,7 +4347,8 @@ function regenerateParentFaceShapeVF(
   const newCenter = to3D({ x: Math.max(newB.xMin, Math.min(newB.xMax, cUV.x)), y: Math.max(newB.yMin, Math.min(newB.yMax, cUV.y)) });
 
   const storedRel = (vf as any).sideRelations as Record<string, number> | undefined;
-  const prevRegion = vf.vertices && vf.vertices.length >= 3 ? vf.vertices.map(([x, y, z]) => new THREE.Vector3(x, y, z)) : undefined;
+  const prevVerts = vf.split && vf.splitRegen && vf.splitRegen.whole.length >= 3 ? vf.splitRegen.whole : vf.vertices;
+  const prevRegion = prevVerts && prevVerts.length >= 3 ? prevVerts.map(([x, y, z]) => new THREE.Vector3(x, y, z)) : undefined;
   // Kayıt şeridi bölgenin TAM şeklinden kırpılır (L konturda yanlar / önceki kayıtlar kesin düşsün).
   const region = computeFreeRegionLocal(contour.corners, localNormal, seed, siblingPanels, worldToLocal, shapeId, prevRegion, storedRel, !!vf.fitFaceShape || !!vf.railStrip);
 
@@ -4247,8 +4368,17 @@ function regenerateParentFaceShapeVF(
   if (vf.quickBand) { cornersOut = applyQuickBand(cornersOut, contour.corners, vf.quickBand); centerOut = seedIntoBand(centerOut, cornersOut, vf.quickBand); }
   if (vf.regionClip) cornersOut = applyRegionClip(cornersOut, vf.regionClip);   // kertik paneli: kendi kertiğinin yüzü
   if (vf.quickEdges?.length) cornersOut = applyQuickEdges(cornersOut, vf.quickEdges);
+  // SONRADAN BÖLÜNMÜŞ PANEL: bölünmemiş bölge parçanın payına kırpılır; merkez parçanın içine alınır.
+  let splitRegen: VirtualFace['splitRegen'];
+  if (vf.split) {
+    const sp = applySplitSpans(cornersOut, vf.split, [[newB.xMin, newB.yMin], [newB.xMax, newB.yMin], [newB.xMax, newB.yMax], [newB.xMin, newB.yMax]].map(([x, y]) => to3D({ x, y })));
+    splitRegen = { whole: cornersOut.map(vec3), lines: sp.lines, ranges: sp.ranges };
+    cornersOut = sp.verts;
+    centerOut = cornersOut.reduce((a, p) => a.add(p), new THREE.Vector3()).multiplyScalar(1 / cornersOut.length);
+  }
 
-  const out: any = { ...vf, normal: vec3(localNormal), vertices: cornersOut.map(vec3), center: vec3(centerOut) };
+  // `splitRegen` anahtarı yalnız bölünmüş (ya da az önce birleştirilmiş) panelde yazılır — öteki VF'ler eskisiyle birebir aynı kalır.
+  const out: any = { ...vf, normal: vec3(localNormal), vertices: cornersOut.map(vec3), center: vec3(centerOut), ...(splitRegen || vf.splitRegen ? { splitRegen } : {}) };
   out.rawFaceBBox = { ...newB };
   out.sideRelations = { ...(region?.sideRelations || {}), ...(storedRel || {}) };
   if (region?.anchor) out.regionAnchor = vec3(to3D(region.anchor));
