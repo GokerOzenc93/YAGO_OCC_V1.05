@@ -14,7 +14,8 @@ import { SpacePanel, SideTabs } from './Space';
 import { MaterialsPanel } from './Materials';
 import { CatalogDock, ModuleEditBar } from './Catalog';
 import { ItemSceneLayer, ItemsDock, itemThumbUrl } from './Items';
-import { itemCatOf, sortedItemCats, useItems } from './ItemService';
+import { type ItemGroup, groupOfCat, itemByMetre, itemCatOf, sortedItemCats, useItems } from './ItemService';
+import { railBrandOf } from './DrawerService';
 import { loadMaterials, matThumb, useMats } from './MaterialService';
 import { catOf, codeOf, loadCatalog, previewUrl, useCatalog } from './CatalogService';
 import { useForms } from './DoorForms';
@@ -22,7 +23,7 @@ import { DeleteButton, FaceRolePick, ModuleRadialMenu, ModuleToolsLayer, PanelPi
 import { FormPaintLayer, FormShopChrome, FormShopLayer, FormsDock } from './DoorFormsView';
 import { setCatOpen, useDraft } from './Draft';
 import { type DocJob, closeDrawing, openJobDrawing, releaseDrawing, saveProject, useDoc } from './ProjectFile';
-import { cloudLib, useLibSync } from '../Cloud';
+import { type LibraryCard, type LibraryRef, type LinkKind, cloudLib, stockCodeFromName, useLibSync } from '../Cloud';
 // Yan etki: rebuild motoru store'a kaydolur (bkz. store.requestRebuild).
 import './PanelEngine';
 
@@ -62,6 +63,39 @@ export function readDepot(): DepotData {
     donanim: [['Ayak', s.legModels.length], ['Bağlayıcı', s.connectors.length], ['Çekmece kasası', s.drawerBoxes.length], ['Çekmece rayı', s.drawerRails.length], ['Menteşe', s.hinges.length], ['Kalkar kapak', s.lifts.length],
       ['Askı aparatı', s.hangers.length], ['Kulp', s.handles.length], ['Kapak formu', f.forms.length]],
   };
+}
+/* PANEL › STOK KARTLARI › "Kütüphaneden kart aç" (Goker, 31 Ara 2026: "askı borusu ve LED'lerin stok kartları bağlansın, edit barının içindeki tüm
+   aksesuarların stok kartları da açılsın"): kütüphanedeki her kayıt için hangi kart(lar) açılacak. Kod: üreticinin kodu varsa o ("A + B" iki ayrı kart), yoksa
+   kaydın adından. Ray: her BOY ayrı kart. Askı borusu: boru metreyle + iki yan ayak. LED: metreyle. Çekmece kasası yoktur: panelleri zaten levha sayılır. */
+export interface StockHead { id: string; name: string; group: string; /** kendiliğinden seçili gelir */ on: boolean; refs: LibraryRef[] }
+const HEAD_TR: Record<string, string> = { 'Hanging rails': 'Askı boruları', Lighting: 'LED ve spotlar', 'Inside cabinets': 'Dolap içi', 'Drawer inserts': 'Çekmece içi' };
+const GROUP_TR: Record<ItemGroup, string> = { cabinet: 'Dolap', kitchen: 'Mutfak', furniture: 'Mobilya', decor: 'Dekor', room: 'Mekân' };
+export async function readStockables(): Promise<StockHead[]> {
+  await cadReady();
+  const s = useAppStore.getState(), i = useItems.getState(), out: StockHead[] = [];
+  type Rec = { id: string; name: string; brand?: string; code?: string };
+  const own = (name: string, more: Partial<LibraryCard> = {}): LibraryCard => ({ code: stockCodeFromName(name).slice(0, 50) || 'KART', name, unit: 'adet', kind: 'aksesuar', ...more });
+  const byMaker = (kind: LibraryCard['kind']) => (r: Rec): LibraryCard[] => {
+    const codes = r.code && !r.code.includes('·') ? r.code.split(' + ').map(c => c.trim()).filter(Boolean) : [];
+    return codes.length ? codes.map(code => ({ code, share: true, name: codes.length > 1 ? `${r.name} · ${code}` : r.name, unit: 'adet', kind, brand: r.brand })) : [own(r.name, { kind, brand: r.brand })];
+  };
+  const head = <T extends { id: string; name: string }>(id: string, name: string, group: string, on: boolean, kind: LinkKind, list: T[], cards: (r: T) => LibraryCard[]) => {
+    const refs = list.filter(r => r.name.trim()).map((r): LibraryRef => ({ kind, ref_id: r.id, ref_name: r.name, head: name, cards: cards(r) }));
+    if (refs.length) out.push({ id, name, group, on, refs });
+  };
+  const E = 'Edit çubuğu', hw = byMaker('hirdavat');
+  head('hinge', 'Menteşe', E, true, 'hinge', s.hinges, hw);
+  head('rail', 'Çekmece rayı', E, true, 'rail', s.drawerRails, r => r.sizes.map(z => z.length).sort((a, b) => a - b).map(len => own(`${r.name} · ${len} mm`, { code: `${stockCodeFromName(r.name).slice(0, 48)}-${len}`, unit: 'takım', kind: 'hirdavat', brand: railBrandOf(r.name).brand || undefined, variant: String(len) })));
+  head('lift', 'Kalkar kapak', E, true, 'lift', s.lifts, hw);
+  head('hanger', 'Askı aparatı', E, true, 'hanger', s.hangers, hw);
+  head('leg', 'Baza ayağı', E, true, 'leg', s.legModels, hw);
+  head('connector', 'Bağlayıcı', E, true, 'connector', s.connectors, hw);
+  head('handle', 'Kulp', E, true, 'handle', s.handles, byMaker('aksesuar'));
+  for (const g of Object.keys(GROUP_TR) as ItemGroup[]) for (const c of sortedItemCats(i.cats).filter(x => groupOfCat(x) === g)) {
+    head(`item-${c.id}`, HEAD_TR[c.name] ?? c.name, `Sahne aksesuarları · ${GROUP_TR[g]}`, g === 'cabinet', 'item', i.list.filter(x => itemCatOf(x, i.cats) === c.id), x => (
+      x.mode === 'bar' ? [own(`${x.name} · boru`, { unit: 'mt', variant: 'm' }), own(`${x.name} · yan ayak`, { qty: 2 })] : itemByMetre(x) ? [own(x.name, { unit: 'mt', variant: 'm' })] : [own(x.name)]));
+  }
+  return out;
 }
 export function watchDepot(cb: () => void): () => void { const off = [useMats.subscribe(cb), useItems.subscribe(cb), useCatalog.subscribe(cb), onAccessoryGeometry(cb)]; return () => off.forEach(x => x()); }
 

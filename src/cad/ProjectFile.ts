@@ -30,7 +30,7 @@ import { type LinkKind, CloudError, FOLDERS, api, dropFileUrl, errText, files, o
 import { bodyHandles, bodyHinges, bodyLifts } from './HingeService';
 import { bodyHangers } from './HangerService';
 import { bodyBandTotals, bodyBanding, bodyJoints } from './ConnectorService';
-import { bodyItemsOf } from './ItemService';
+import { bodyItemsOf, itemByMetre, solveItem } from './ItemService';
 import { resolveLeg } from './AccessoryService';
 
 /* ───────────────────────────── döküm biçimi ───────────────────────────── */
@@ -495,7 +495,7 @@ export async function openJobDrawing(job: DocJob): Promise<void> {
    Çizim kaydedilince sahnedeki HAM kullanım sayılır ve işin satırına yazılır (PUT /jobs/<iş>/needs): hangi kayıttan (menteşe, ray, kasa, kalkar, askı,
    kulp, ayak, bağlayıcı, sahne aksesuarı) kaç tane, hangi malzemeden hangi kalınlıkta kaç m², hangi kenar bandından kaç metre. Stok KARTINA çevirme
    sunucudadır (kayıt ↔ stok kartı bağlantıları: Ui.StockLink, server/worker.js › expandNeeds) — bağlantı sonradan kurulsa da çizimi yeniden
-   kaydetmek gerekmez. Kütüphane kaydı olmayan iki satırın (kenar bandı, malzemesi seçilmemiş paneller) adı panelde göründüğü için Türkçedir. `variant`: rayda ray boyu (mm), malzemede panel kalınlığı (mm). Bir gövde sayılamazsa atlanır (kayıt yine tamamlanır). */
+   kaydetmek gerekmez. Kütüphane kaydı olmayan iki satırın (kenar bandı, malzemesi seçilmemiş paneller) adı panelde göründüğü için Türkçedir. `variant`: rayda ray boyu (mm), malzemede panel kalınlığı (mm), askı borusu / LED'de 'm' (satır metredir). Bir gövde sayılamazsa atlanır (kayıt yine tamamlanır). */
 export interface NeedRow { kind: LinkKind; ref_id: string; ref_name: string; variant: string; qty: number; unit: string }
 export function collectNeeds(): NeedRow[] {
   const st = useAppStore.getState(), temp = st.tempBodyId, acc = new Map<string, NeedRow>();
@@ -531,7 +531,13 @@ export function collectNeeds(): NeedRow[] {
     });
     safe('ayak', b.id, () => { for (const s of st.plinthSets) if (s.shapeId === b.id) { const leg = resolveLeg(s.legs.legModelId, st); if (leg) add('leg', leg.id, leg.name, s.legs.count, 'adet'); } });
     safe('bağlayıcı', b.id, () => { for (const j of bodyJoints(b.id, st)) add('connector', j.connector.id, j.connector.name, j.positions.length, 'adet'); });
-    safe('aksesuar', b.id, () => { for (const it of bodyItemsOf(b)) add('item', it.itemId, it.def?.name ?? 'Accessory', 1, 'adet'); });
+    safe('aksesuar', b.id, () => { 
+      for (const it of bodyItemsOf(b)) {
+        add('item', it.itemId, it.def?.name ?? 'Accessory', 1, 'adet');
+        // Askı borusu / LED: ayrıca toplam boyu ('m' = metre başına bağlanan kartlar bunu okur; uç parçaları adet satırını).
+        if (it.def && itemByMetre(it.def)) add('item', it.itemId, it.def.name, (solveItem(b, it, st)?.size[0] ?? it.def.size[0]) / 1000, 'mt', 'm');
+      }
+    });
   }
   return [...acc.values()].map(r => ({ ...r, qty: Math.round(r.qty * 1000) / 1000 }));
 }

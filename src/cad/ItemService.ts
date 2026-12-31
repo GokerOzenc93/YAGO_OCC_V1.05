@@ -1208,6 +1208,8 @@ export function bodyItemsOf(body: { parameters?: Record<string, unknown> } | nul
   const l = body?.parameters?.items;
   return Array.isArray(l) ? l as PlacedItem[] : NONE;
 }
+/** BOYLA ALINAN parça: askı borusu ve LED (tek ekseni uzar) — stokta metreyle sayılır (ProjectFile.collectNeeds, Ui.StockLink). */
+export const itemByMetre = (d: Pick<SceneItem, 'mode' | 'fit'>): boolean => d.mode === 'bar' || (d.mode === 'face' && d.fit[0].grow && !d.fit[2].grow);
 export const isItemBody = (s: { parameters?: Record<string, unknown> } | null | undefined): boolean => !!s?.parameters?.itemBody;
 export const placedOf = (shapeId: string | null | undefined, id: string | null | undefined, st = useAppStore.getState()): PlacedItem | null =>
   (shapeId && id ? bodyItemsOf(shapeById(shapeId, st.shapes)).find(p => p.id === id) ?? null : null);

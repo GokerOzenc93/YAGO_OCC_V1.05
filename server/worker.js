@@ -839,6 +839,7 @@ async function cardPatch(req, env, me, id) {
     if (code !== card.code && await env.DB.prepare(`SELECT 1 FROM stock_cards WHERE company_id = ? AND code = ? AND id <> ?`).bind(me.company_id, code, id).first()) fail(409, `Bu stok kodu kullanılıyor: ${code}`);
     set.code = code;
   }
+  if (set.is_set === 1 && !card.is_set && (await env.DB.prepare(`SELECT COUNT(*) AS n FROM stock_parts WHERE part_id = ?`).bind(id).first()).n) fail(400, `“${card.code}” başka bir takımın içinde: takıma çevrilemez.`);
   if (set.is_set === 0 && !Array.isArray(b.parts) && (await env.DB.prepare(`SELECT COUNT(*) AS n FROM stock_parts WHERE set_id = ?`).bind(id).first()).n) fail(400, 'Bu kartın içinde alt parçalar var. Önce takım içeriğini boşaltın.');
   const keys = Object.keys(set);
   if (keys.length) await env.DB.prepare(`UPDATE stock_cards SET ${keys.map(k => `${k} = ?`).join(', ')}, updated_at = ? WHERE id = ?`).bind(...keys.map(k => set[k]), now(), id).run();
@@ -881,6 +882,47 @@ async function linkPut(req, env, me) {
   }
   await runBatches(env, stmts);
   return { links: (await env.DB.prepare(`${LINK_SELECT} WHERE k.company_id = ? AND k.kind = ? AND k.ref_id = ? ORDER BY k.ord`).bind(me.company_id, kind, ref).all()).results.map(linkView) };
+}
+
+/* ───────── kütüphaneden toplu kart ─────────
+   POST /stock/library { rows: [{ kind, ref_id, ref_name, head, cards: [{ code, share, name, unit, kind, brand, variant, qty }] }] }: bağlantısı olmayan kayıtlara
+   stok kartı açar ve bağlar (hangi kart: CadApp.readStockables). Satır sayısı ne olursa olsun DÖRT sorgu: listeler json_each ile tek parametrede gider.
+   Kartın created_by'ı 'library': dokunulmamış olanlar başlığıyla geri kaldırılabilir (DELETE ?head=). */
+const LIBRARY = 'library';
+async function libraryCards(req, env, me) {
+  const b = await body(req), rows = Array.isArray(b.rows) ? b.rows.slice(0, 200) : [], cid = me.company_id, t = now();
+  const [have, linked] = await env.DB.batch([env.DB.prepare(`SELECT id, code FROM stock_cards WHERE company_id = ?`).bind(cid), env.DB.prepare(`SELECT DISTINCT kind, ref_id FROM stock_links WHERE company_id = ?`).bind(cid)]);
+  const codes = new Map(have.results.map(c => [c.code, c.id])), done = new Set(linked.results.map(l => `${l.kind}|${l.ref_id}`)), cards = [], links = [];
+  for (const r of rows) {
+    const kind = String(r?.kind ?? ''), ref = str(r?.ref_id, 160), key = `${kind}|${ref}`;
+    if (!LINK_KINDS.includes(kind) || !ref || done.has(key) || !Array.isArray(r.cards)) continue;
+    done.add(key);
+    r.cards.slice(0, 60).forEach((c, ord) => {
+      const name = str(c?.name, 200), base = str(c?.code, 54); if (!name || !base) return;
+      let code = base; if (!c.share) for (let n = 2; codes.has(code); n++) code = `${base}-${n}`;
+      let id = codes.get(code);
+      if (!id) { id = uid(); codes.set(code, id); cards.push([id, code, name, CARD_KINDS.includes(c.kind) ? c.kind : 'aksesuar', str(c.unit, 20) || 'adet', str(r.head, 80), str(c.brand, 80)]); }
+      const q = num(c.qty) ?? 1;
+      links.push([uid(), kind, ref, str(r.ref_name, 200), str(c.variant, 24) ?? '', id, q > 0 ? q : 1, ord]);
+    });
+  }
+  if (links.length) await env.DB.batch([
+    env.DB.prepare(`INSERT INTO stock_cards (id, company_id, code, name, kind, unit, group_name, brand, created_at, updated_at, created_by)
+      SELECT json_extract(value, '$[0]'), ?1, json_extract(value, '$[1]'), json_extract(value, '$[2]'), json_extract(value, '$[3]'), json_extract(value, '$[4]'), json_extract(value, '$[5]'), json_extract(value, '$[6]'), ?2, ?2, '${LIBRARY}' FROM json_each(?3)`)
+      .bind(cid, t, JSON.stringify(cards)),
+    env.DB.prepare(`INSERT INTO stock_links (id, company_id, kind, ref_id, ref_name, mode, variant, card_id, qty, ord, updated_at)
+      SELECT json_extract(value, '$[0]'), ?1, json_extract(value, '$[1]'), json_extract(value, '$[2]'), json_extract(value, '$[3]'), 'parts', json_extract(value, '$[4]'), json_extract(value, '$[5]'), json_extract(value, '$[6]'), json_extract(value, '$[7]'), ?2 FROM json_each(?3)`)
+      .bind(cid, t, JSON.stringify(links)),
+  ]);
+  return { cards: cards.length, links: links.length };
+}
+async function libraryDrop(url, env, me) {
+  const head = str(url.searchParams.get('head'), 80); if (!head) fail(400, 'Başlık gerekli.');
+  const untouched = `SELECT c.id FROM stock_cards c WHERE c.company_id = ?1 AND c.group_name = ?2 AND c.created_by = '${LIBRARY}' AND c.updated_at = c.created_at
+    AND NOT EXISTS (SELECT 1 FROM stock_moves m WHERE m.card_id = c.id) AND NOT EXISTS (SELECT 1 FROM purchase_lines l WHERE l.card_id = c.id)
+    AND c.id NOT IN (SELECT part_id FROM stock_parts WHERE company_id = ?1) AND c.id NOT IN (SELECT card_id FROM job_needs WHERE company_id = ?1 AND card_id IS NOT NULL)`;
+  const [, r] = await env.DB.batch([env.DB.prepare(`DELETE FROM stock_links WHERE company_id = ?1 AND card_id IN (${untouched})`).bind(me.company_id, head), env.DB.prepare(`DELETE FROM stock_cards WHERE id IN (${untouched})`).bind(me.company_id, head)]);
+  return { removed: r.meta?.changes ?? 0 };
 }
 
 /* ───────── depolar ve raf adresleri (depo planı) ───────── */
@@ -1155,6 +1197,14 @@ function expandNeeds(rows, mult, links, cards) {
   for (const r of rows) {
     if (r.card_id) { if (cards.has(r.card_id)) add(r.card_id, r.qty * mult, r.note || 'Elle eklendi'); continue; }
     const ls = (links.get(`${r.kind}|${r.ref_id}`) ?? []).filter(l => cards.has(l.card_id));
+    if (r.kind === 'item') {
+      // Askı borusu / LED iki satır yazar: adet ('') ve toplam boy ('m'). Metre başına bağlanan kart boyu, öteki adedi okur; bağlı değilse yalnız boy satırı görünür.
+      const metre = r.variant === 'm', pair = !metre && rows.some(x => x.kind === 'item' && x.ref_id === r.ref_id && x.variant === 'm'), fit = ls.filter(l => (l.variant === 'm') === metre);
+      if (!ls.length) { if (!pair) miss(r, 'Stok kartına bağlı değil'); }
+      else if (!fit.length) { if (!metre && !pair) miss(r, 'Boyu bilinmiyor: çizimi yeniden kaydedin'); }
+      else for (const l of fit) add(l.card_id, r.qty * mult * l.qty, r.ref_name);
+      continue;
+    }
     if (!ls.length) { miss(r, 'Stok kartına bağlı değil'); continue; }
     if (r.kind === 'material') {
       // Plaka kartları SEÇENEKTİR: panelin kalınlığındaki kart; yoksa kalınlığı yazılmamış ilk kart.
@@ -1373,6 +1423,8 @@ async function route(req, env) {
   if (at('stock', 'cards', '*') && m === 'DELETE') return cardDelete(env, me, seg[2]);
   if (at('stock', 'links') && m === 'GET') return linksList(url, env, me);
   if (at('stock', 'links') && m === 'PUT') return linkPut(req, env, me);
+  if (at('stock', 'library') && m === 'POST') return libraryCards(req, env, me);
+  if (at('stock', 'library') && m === 'DELETE') return libraryDrop(url, env, me);
   if (at('stock', 'levels') && m === 'GET') return levelsList(url, env, me);
   if (at('stock', 'moves') && m === 'GET') return movesList(url, env, me);
   if (at('stock', 'moves') && m === 'POST') return moveCreate(req, env, me);

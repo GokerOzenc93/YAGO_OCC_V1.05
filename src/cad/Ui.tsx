@@ -703,7 +703,7 @@ function StockPicker({ cards, skip, onPick, onNew, placeholder, data }: { cards:
           {hits.map(c => (
             <button key={c.id} type="button" onMouseDown={e => e.preventDefault()} onClick={e => { e.stopPropagation(); onPick(c); setQ(''); setOn(false); }} data-stock-hit={c.code}
               className="w-full h-[28px] px-2 flex items-center gap-2 text-left hover:bg-[#fff4ec] border-b border-[#f2ece4] last:border-b-0 transition-colors">
-              <span className="shrink-0 text-[11px] font-semibold text-stone-800 tabular-nums">{c.code}</span>
+              <span className="shrink-0 max-w-[62%] truncate text-[11px] font-semibold text-stone-800 tabular-nums" title={c.code}>{c.code}</span>
               <span className="min-w-0 flex-1 truncate text-[11px] text-stone-500">{c.name}{sheetTxt(c) ? ` · ${sheetTxt(c)}` : ''}</span>
               <span className="shrink-0 text-[10.5px] text-stone-400 tabular-nums">{Math.round(c.on_hand * 100) / 100} {unitEn(c.unit)}</span>
             </button>))}
@@ -713,8 +713,8 @@ function StockPicker({ cards, skip, onPick, onNew, placeholder, data }: { cards:
   );
 }
 /** Hızlı stok kartı: kod (boşsa kendiliğinden) · ad · birim; plakada en × boy × kalınlık. Kaydedince `onMade`. */
-function StockNewCard({ sheet, seed, onMade, onCancel }: { sheet: boolean; seed: string; onMade: (c: StockCard) => void; onCancel: () => void }) {
-  const [code, setCode] = useState(''), [name, setName] = useState(seed), [unit, setUnit] = useState(sheet ? 'plaka' : 'adet'), [w, setW] = useState(sheet ? '2100' : ''), [l, setL] = useState(sheet ? '2800' : ''), [t, setT] = useState(sheet ? '18' : '');
+function StockNewCard({ sheet, metre, seed, onMade, onCancel }: { sheet: boolean; metre?: boolean; seed: string; onMade: (c: StockCard) => void; onCancel: () => void }) {
+  const [code, setCode] = useState(''), [name, setName] = useState(seed), [unit, setUnit] = useState(sheet ? 'plaka' : metre ? 'mt' : 'adet'), [w, setW] = useState(sheet ? '2100' : ''), [l, setL] = useState(sheet ? '2800' : ''), [t, setT] = useState(sheet ? '18' : '');
   const [busy, setBusy] = useState(false), [err, setErr] = useState<string | null>(null);
   const save = async () => {
     if (!name.trim()) { setErr('Give the card a name.'); return; }
@@ -766,7 +766,7 @@ function StockSetParts({ card, cards }: { card: StockLinkRow; cards: StockCard[]
       <div className="flex items-center gap-1.5"><span className="yago-label">In the set</span><span className="yago-hint">{parts === null ? 'loading…' : parts.length ? `${parts.length} part${parts.length === 1 ? '' : 's'}` : 'no parts yet — add what is in the box'}</span></div>
       {(parts ?? []).map(p => (
         <div key={p.part_id} className={STOCK_ROW} data-stock-part={p.code}>
-          <span className="shrink-0 text-[11px] font-semibold text-stone-800 tabular-nums">{p.code}</span>
+          <span className="shrink-0 max-w-[62%] truncate text-[11px] font-semibold text-stone-800 tabular-nums" title={p.code}>{p.code}</span>
           <span className="min-w-0 flex-1 truncate text-[11px] text-stone-500" title={p.name}>{p.name}</span>
           <span className="shrink-0 text-[10.5px] text-stone-400">×</span>
           <StockQty value={p.qty} title={`How many in one set (${unitEn(p.unit)})`} onCommit={n => void write(parts!.map(x => (x.part_id === p.part_id ? { ...x, qty: n } : x)))} />
@@ -781,11 +781,11 @@ function StockSetParts({ card, cards }: { card: StockLinkRow; cards: StockCard[]
 const PicParts = () => <svg viewBox="0 0 56 34" width={56} height={34} fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinejoin="round" aria-hidden><rect x={4} y={12} width={12} height={12} rx={2} /><rect x={22} y={12} width={12} height={12} rx={2} /><rect x={40} y={12} width={12} height={12} rx={2} /></svg>;
 const PicSet = () => <svg viewBox="0 0 56 34" width={56} height={34} fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinejoin="round" aria-hidden><rect x={6} y={5} width={44} height={24} rx={3} /><rect x={12} y={13} width={8} height={8} rx={1.5} strokeWidth={1.2} /><rect x={24} y={13} width={8} height={8} rx={1.5} strokeWidth={1.2} /><rect x={36} y={13} width={8} height={8} rx={1.5} strokeWidth={1.2} /></svg>;
 
-export function StockLink(props: { kind: LinkKind; id: string; /** kaydın adı: bağlantıda görünen ad ve "takım kodu adından" */ name: string; /** ray boyları (mm): satır bir boya bağlanabilir */ variants?: number[];
+export function StockLink(props: { kind: LinkKind; id: string; /** kaydın adı: bağlantıda görünen ad ve "takım kodu adından" */ name: string; /** ray boyları (mm): satır bir boya bağlanabilir */ variants?: number[]; /** askı borusu / LED: adet metre başına da verilebilir */ metre?: boolean;
   /** kenar çubuğunun DIŞINDAKİ yuvalarda (Materials · Accessories · Handles): alan stillerini kendisi taşır */ host?: boolean }) {
   return props.host ? <div className="bone-skin yago-stock-host"><StockLinkBody {...props} /></div> : <StockLinkBody {...props} />;
 }
-function StockLinkBody({ kind, id, name, variants }: { kind: LinkKind; id: string; name: string; variants?: number[] }) {
+function StockLinkBody({ kind, id, name, variants, metre }: { kind: LinkKind; id: string; name: string; variants?: number[]; metre?: boolean }) {
   const { cards, links, loaded, error } = useStock();
   useEffect(() => { void loadStock(); }, []);
   const rows = useMemo(() => stockLinksOf(links, kind, id).slice().sort((a, b) => a.ord - b.ord), [links, kind, id]);
@@ -800,14 +800,16 @@ function StockLinkBody({ kind, id, name, variants }: { kind: LinkKind; id: strin
     try { await putStockLink(kind, id, name.trim(), m, next); } catch (e) { setErr(errText(e)); } finally { setBusy(false); }
   };
   const plain = rows.map(r => ({ card_id: r.card_id, qty: r.qty, variant: r.variant }));
-  const add = (c: StockCard) => { setForm(null); if (mode) void write(mode, [...plain, { card_id: c.id, qty: 1, variant: '' }]); };
+  const add = (c: StockCard) => { setForm(null); if (mode) void write(mode, [...plain, { card_id: c.id, qty: 1, variant: metre && c.unit === 'mt' ? 'm' : '' }]); };
   const patch = (rowId: string, p: { qty?: number; variant?: string }) => { if (mode) void write(mode, rows.map(r => ({ card_id: r.card_id, qty: r.qty, variant: r.variant, ...(r.id === rowId ? p : {}) }))); };
   const drop = (rowId: string) => { if (mode) void write(mode, rows.filter(r => r.id !== rowId).map(r => ({ card_id: r.card_id, qty: r.qty, variant: r.variant }))); };
   const pickMode = (m: LinkMode) => { if (m === mode) return; if (rows.length) setSwap(m); else { setWant(m); setForm(null); setSetCode(null); } };
   /** Takım kartı aç + bağla: kod kaydın adından ya da boş (sunucu sıradaki kodu verir). */
   const makeSet = async () => {
     setBusy(true); setErr(null);
-    try { const c = await saveStockCard({ code: (setCode ?? '').trim() || undefined, name: name.trim() || 'Set', is_set: true, kind: 'takim', unit: 'takım' }); await putStockLink(kind, id, name.trim(), 'set', [...plain, { card_id: c.id, qty: 1, variant: '' }]); setSetCode(null); }
+    // Bu adla açılmış kart zaten varsa (kütüphaneden toplu açılan) yenisi açılmaz: o kart takıma çevrilir.
+    const code = (setCode ?? '').trim(), had = code ? cards.find(c => c.code === code && (c.is_set || c.name === name.trim())) : undefined;
+    try { const c = had?.is_set ? had : await saveStockCard({ ...(had ? {} : { code: code || undefined, name: name.trim() || 'Set' }), is_set: true, kind: 'takim', unit: 'takım' }, had?.id); await putStockLink(kind, id, name.trim(), 'set', [...plain, { card_id: c.id, qty: 1, variant: '' }]); setSetCode(null); }
     catch (e) { setErr(errText(e)); } finally { setBusy(false); }
   };
   const skip = useMemo(() => new Set(variants?.length ? [] : rows.map(r => r.card_id)), [rows, variants]);
@@ -818,6 +820,10 @@ function StockLinkBody({ kind, id, name, variants }: { kind: LinkKind; id: strin
       className="shrink-0 h-[22px] max-w-[84px] rounded-[5px] bg-[#f6f3ee] text-[11px] font-semibold text-stone-700 outline-none cursor-pointer px-1">
       <option value="">all lengths</option>{variants.map(v => <option key={v} value={String(v)}>{v} mm</option>)}
       {r.variant && !variants.includes(Number(r.variant)) && <option value={r.variant}>{r.variant} mm</option>}
+    </select>) : metre ? (
+    <select value={r.variant} title="Is the quantity for one metre of its length, or for one piece (end brackets, caps …)?" onClick={e => e.stopPropagation()} onChange={e => patch(r.id, { variant: e.target.value })} data-stock-size
+      className="shrink-0 h-[22px] max-w-[84px] rounded-[5px] bg-[#f6f3ee] text-[11px] font-semibold text-stone-700 outline-none cursor-pointer px-1">
+      <option value="m">per metre</option><option value="">per piece</option>
     </select>) : null;
   return (
     <div className="rounded-[10px] ring-1 ring-[#ddd6cc] bg-white shadow-[0_1px_2px_rgba(40,30,20,0.04)]" style={{ fontFamily: UI_FONT }} data-stock-link={kind} data-stock-mode={mode ?? ''} onClick={e => e.stopPropagation()}>
@@ -854,15 +860,15 @@ function StockLinkBody({ kind, id, name, variants }: { kind: LinkKind; id: strin
             {(mode === 'parts' || mode === 'sheets') && <>
               {rows.map(r => (
                 <div key={r.id} className={STOCK_ROW} data-stock-row={r.code}>
-                  <span className="shrink-0 text-[11px] font-semibold text-stone-800 tabular-nums">{r.code}</span>
+                  <span className="shrink-0 max-w-[62%] truncate text-[11px] font-semibold text-stone-800 tabular-nums" title={r.code}>{r.code}</span>
                   {sheets && sheetTxt(r) && <span className="shrink-0 text-[11px] font-medium text-stone-700 tabular-nums">{sheetTxt(r)}</span>}
                   <span className="min-w-0 flex-1 truncate text-[11px] text-stone-500" title={r.name}>{r.name}</span>
                   {sizeSel(r)}
                   {!sheets && <><span className="shrink-0 text-[10.5px] text-stone-400">×</span>
-                    <StockQty value={r.qty} data={r.code} title={`How many for ${LINK_USE[kind]} (${unitEn(r.unit)})`} onCommit={n => patch(r.id, { qty: n })} /></>}
+                    <StockQty value={r.qty} data={r.code} title={`How many for ${r.variant === 'm' ? 'one metre' : LINK_USE[kind]} (${unitEn(r.unit)})`} onCommit={n => patch(r.id, { qty: n })} /></>}
                   <button type="button" className={STOCK_X} title="Unlink this card (the card itself stays)" onClick={() => drop(r.id)} data-stock-unlink><X size={12} strokeWidth={2.2} /></button>
                 </div>))}
-              {form !== null ? <StockNewCard sheet={sheets} seed={form || (sheets ? name.trim() : '')} onMade={add} onCancel={() => setForm(null)} />
+              {form !== null ? <StockNewCard sheet={sheets} metre={metre} seed={form || (sheets ? name.trim() : '')} onMade={add} onCancel={() => setForm(null)} />
                 : <StockPicker cards={pool} skip={skip} onPick={add} onNew={setForm} placeholder={sheets ? 'Link a board card: code or name…' : 'Link a part: code or name…'} data={mode} />}
               {sheets && <div className="yago-hint px-1">Link every board size and thickness this material is bought in. A panel uses the card of its own thickness.</div>}
             </>}
@@ -873,7 +879,7 @@ function StockLinkBody({ kind, id, name, variants }: { kind: LinkKind; id: strin
                 <div key={r.id} className="flex flex-col gap-1" data-stock-set={r.code}>
                   <div className={`${STOCK_ROW} is-accent`}>
                     <Package size={12} strokeWidth={2} className="shrink-0 text-[#c2410c]" />
-                    <span className="shrink-0 text-[11px] font-bold text-stone-900 tabular-nums">{r.code}</span>
+                    <span className="shrink-0 max-w-[62%] truncate text-[11px] font-bold text-stone-900 tabular-nums" title={r.code}>{r.code}</span>
                     <span className="min-w-0 flex-1 truncate text-[11px] text-stone-500" title={r.name}>{r.name}</span>
                     {sizeSel(r)}
                     <button type="button" className={STOCK_X} title="Unlink this set (the set card itself stays)" onClick={() => drop(r.id)} data-stock-unlink><X size={12} strokeWidth={2.2} /></button>

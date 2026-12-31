@@ -663,7 +663,7 @@ export const cloudLib = {
                   parts   ayrı parça kodları — her satır bir kart ve kaydın BİR kullanımındaki adedi
                   set     tek takım kodu — satır bir takım kartıdır; alt parçaları kartın içindedir
                   sheets  malzemenin plaka kartları — birden fazla olabilir, SEÇENEKTİR (panelin kalınlığındaki kart kullanılır)
-                variant: boş = her ölçü; çekmece rayında ray boyu (mm) — o boyun kodu.
+                variant: boş = her ölçü; çekmece rayında ray boyu (mm) — o boyun kodu; askı borusu / LED'de 'm' — adet METRE başınadır.
    İhtiyaç hesabı sunucudadır (server/worker.js › expandNeeds): çizim yalnız HAM kullanımı yazar (ProjectFile.ts › collectNeeds). */
 export type StockKind = 'plaka' | 'bant' | 'aksesuar' | 'hirdavat' | 'takim' | 'sarf' | 'diger';
 export type LinkKind = 'hinge' | 'rail' | 'lift' | 'hanger' | 'handle' | 'leg' | 'connector' | 'box' | 'item' | 'material' | 'band';
@@ -709,5 +709,26 @@ export async function putStockLink(kind: LinkKind, refId: string, refName: strin
   useStock.setState(s => ({ links: [...s.links.filter(l => !(l.kind === kind && l.ref_id === refId)), ...r.links], cards: s.cards.map(c => { const n = r.links.filter(l => l.card_id === c.id).length, was = s.links.filter(l => l.kind === kind && l.ref_id === refId && l.card_id === c.id).length; return n === was ? c : { ...c, link_count: Math.max(0, c.link_count - was + n) }; }) }));
   return r.links;
 }
-/** Adından stok kodu: "Blum Tandem 500" → "BLUM-TANDEM-500" (Türkçe harfler kalır). */
-export const stockCodeFromName = (name: string): string => name.trim().toLocaleUpperCase('tr').replace(/\s+/g, '-').replace(/[^0-9A-ZÇĞİÖŞÜ.\-_/+°]/g, '').replace(/-{2,}/g, '-').replace(/^-+|-+$/g, '').slice(0, 60);
+/** Adından stok kodu: "Blum Tandem 500" → "BLUM-TANDEM-500". Türkçe harfler kalır (i → İ yalnız Türkçe adda), öteki aksanlar düşer (Häfele → HAFELE). */
+export const stockCodeFromName = (name: string): string => (/[çğışöüÇĞİŞÖÜ]/.test(name) ? name.trim().toLocaleUpperCase('tr') : name.trim().toUpperCase())
+  .replace(/[^\x20-\x7eÇĞİÖŞÜ°]/g, c => c.normalize('NFD').replace(/[^\x20-\x7e]/g, '')).replace(/\s+/g, '-').replace(/[^0-9A-ZÇĞİÖŞÜ.\-_/+°]/g, '').replace(/-{2,}/g, '-').replace(/^-+|-+$/g, '').slice(0, 60);
+/** KÜTÜPHANEDEN TOPLU KART: programdaki bir kayıt + onun için açılacak kartlar (CadApp.readStockables). `share`: üreticinin kodu — aynı kodlu kart varsa o
+ *  bağlanır; değilse kod addan gelir ve doluysa sonuna -2, -3 … eklenir. */
+export interface LibraryCard { code: string; share?: boolean; name: string; unit: string; kind: StockKind; brand?: string; variant?: string; qty?: number }
+export interface LibraryRef { kind: LinkKind; ref_id: string; ref_name: string; /** başlık (kartın grubu) */ head: string; cards: LibraryCard[] }
+/** Bağlantısı OLMAYAN kayıtlara kart açar ve bağlar (bağlı olana dokunulmaz). Parti parti gider. */
+export async function openLibraryCards(refs: LibraryRef[], onStep?: (done: number) => void): Promise<{ cards: number; links: number }> {
+  const out = { cards: 0, links: 0 };
+  try {
+    for (let i = 0; i < refs.length; i += 60) {
+      const r = await api<{ cards: number; links: number }>('/stock/library', { method: 'POST', body: { rows: refs.slice(i, i + 60) } });
+      out.cards += r.cards; out.links += r.links; onStep?.(Math.min(refs.length, i + 60));
+    }
+  } finally { await loadStock(true); }
+  return out;
+}
+/** Bir başlıkta kütüphaneden açılıp hiç kullanılmamış (hareketi, siparişi, değişikliği olmayan) kartları kaldırır. */
+export async function dropLibraryCards(head: string): Promise<number> {
+  const r = await api<{ removed: number }>(`/stock/library?head=${encodeURIComponent(head)}`, { method: 'DELETE' });
+  await loadStock(true); return r.removed;
+}

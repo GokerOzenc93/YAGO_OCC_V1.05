@@ -1515,8 +1515,8 @@ function cylinderStl(name: string, r: number, h: number, seg = 36): string {
 }
 /** ÖRNEK kam bağlayıcı (minifix düzeni): B yüzünde Ø15 × 12,5 kam yuvası (birleşimden 34) · B ucunda Ø8 × 34 mil kanalı · A yüzünde Ø5 × 11 mil deliği;
  *  modeller: kam (yuvasında) + mil. Model üretilemezse yalnız deliklerle kaydedilir. */
-export async function addSampleConnector(name = 'Connector 1'): Promise<Connector> {
-  const c = newConnector(name);
+export async function addSampleConnector(name = 'Connector 1', id?: string): Promise<Connector> {
+  const c = newConnector(name); if (id) c.id = id;
   c.holes = [
     newConnHole({ surface: 'bFace', along: 0, across: 34, diameter: 15, depth: 12.5 }),
     newConnHole({ surface: 'bEdge', along: 0, across: 0, diameter: 8, depth: 34 }),
@@ -1624,7 +1624,7 @@ export async function seedConnectorSample(): Promise<void> {
   try {
     if (!localStorage.getItem(SAMPLE_SEEDED_KEY)) {
       localStorage.setItem(SAMPLE_SEEDED_KEY, '1');
-      if (!useAppStore.getState().connectors.some(c => c.name.trim().toLowerCase() === 'connector 1')) await addSampleConnector();
+      if (!useAppStore.getState().connectors.some(c => c.name.trim().toLowerCase() === 'connector 1')) await addSampleConnector('Connector 1', 'conn-std-sample');   // sabit kimlik: stok bağlantısı her cihazda aynı kayda gider
     }
     if (!localStorage.getItem(LAYOUT_SEEDED_KEY)) {
       // İşaret ancak karar verilebildiğinde konur: dizilim zaten varsa ya da örnek eklendiyse (bağlayıcı henüz yoksa sonraki açılışta denenir).

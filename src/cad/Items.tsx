@@ -35,7 +35,7 @@ import {
   FACE_SIDES, FACE_SIDE_LABEL, ITEM_MODES, ITEM_MODE_LABEL, ITEM_MODE_SUB, SIDE_LABEL, type FaceSide, type ItemCut, type ItemFit, type ItemFits, type ItemHole, type ItemHost, type ItemMode, type ItemPend,
   type ItemPart, type ItemSink, type ItemSlot, type SinkAsk, setSinkAsk, sinkInfo, sinkStart, type PlacedItem, type SceneItem, addItemCat, bodyItemsOf, bodyRay, cancelItemPlacing, cavityHost, defaultFits, deleteItem, deleteItemCat, dropItemModels, duplicateItem,
   ITEM_GROUPS, type ItemGroup, SHELF_FITS, canSwapItem, confirmItemPend, fitSpan, groupOfCat, setFitSpan, setItemPend, solveCeilingPose, standOnItem, isGenModel, isItemBody, isReadyModel, itemCatOf, itemNaturalSize, itemParts, newItem, ownMode, patchPlaced, pickCavityAt, pickDrawerAt, pickPanelFaceAt, pickPlacedAt, pickShelfAt, placeHostedItem, placeOwnItem, rayBox, refitBodyItems, removePlaced,
-  renameItemCat, resizeOwnItem, rotateItemPlacing, saveItem, setItemSide, sideAxes, slotOf, solveInSlot, solveItem, solveTopPose, axisEnds, sortedItemCats, startItemPlacing, swapPlaced, underHost, useItems, hostBodies,
+  renameItemCat, resizeOwnItem, rotateItemPlacing, saveItem, setItemSide, sideAxes, slotOf, solveInSlot, solveItem, solveTopPose, axisEnds, itemByMetre, sortedItemCats, startItemPlacing, swapPlaced, underHost, useItems, hostBodies,
 } from './ItemService';
 import { bodyLocalBox } from './PanelGroupService';
 import { getSharedPreviewRenderer } from './PanelSchematics';
@@ -644,7 +644,7 @@ function ItemEditor({ draft, setDraft, tick }: { draft: SceneItem; setDraft: (d:
       {draft.mode === 'sink' ? <SinkRows draft={draft} set={set} tick={tick} /> : <Section title="Cut-out shapes" count={draft.cuts.length || undefined}>
         <CutRows cuts={draft.cuts} onChange={cuts => set({ cuts })} />
       </Section>}
-      <StockLink kind="item" id={draft.id} name={draft.name} host />
+      <StockLink kind="item" id={draft.id} name={draft.name} metre={itemByMetre(draft)} host />
     </div>
   );
 }

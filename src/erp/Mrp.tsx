@@ -10,9 +10,10 @@
    ═══════════════════════════════════════════════════════════════════════════════════════════════════════════════ */
 import React, { useEffect, useMemo, useState } from 'react';
 import {
-  ArrowLeftRight, Boxes, CalendarClock, Check, ClipboardList, Link2, PackageMinus, PackagePlus, PencilLine, Phone, Plus, Search, ShoppingCart, Star, Trash2, Truck, Warehouse as WarehouseIcon, X,
+  ArrowLeftRight, BookOpen, Boxes, CalendarClock, Check, ClipboardList, Link2, PackageMinus, PackagePlus, PencilLine, Phone, Plus, Search, ShoppingCart, Star, Trash2, Truck, Warehouse as WarehouseIcon, X,
 } from 'lucide-react';
-import { type LinkKind, type StockCard, type StockKind, type StockLinkRow, type StockPart, api, errText, loadStock, putStockLink, saveStockCard, useStock } from '../Cloud';
+import { type LibraryRef, type LinkKind, type StockCard, type StockKind, type StockLinkRow, type StockPart, api, dropLibraryCards, errText, loadStock, openLibraryCards, putStockLink, saveStockCard, useStock } from '../Cloud';
+import type { StockHead } from '../cad/CadApp';
 import {
   type Job, type PageKey, Area, Badge, Btn, C, Card, Confirm, Drawer, Empty, ErrorNote, Field, Grid, In, Loading, PageHead, STATUS, STATUS_ORDER, SearchBox, SectionTitle, Sel, TD, TH,
   fmtDate, fmtDateTime, fmtNum, matches, toast, useErp, useLoad,
@@ -54,6 +55,8 @@ const s = (v: unknown): string => (v === null || v === undefined ? '' : String(v
 const q = (n: number, unit: string | null | undefined): string => `${fmtNum(n)}${unit ? ` ${unit}` : ''}`;
 const money = (n: number | null, cur: string | null | undefined): string => (n === null ? '—' : `${fmtNum(n)}${cur ? ` ${cur}` : ''}`);
 const sheetTxt = (c: { sheet_w: number | null; sheet_l: number | null; sheet_t: number | null }): string => [c.sheet_w && c.sheet_l ? `${fmtNum(c.sheet_w)} × ${fmtNum(c.sheet_l)}` : null, c.sheet_t ? `${fmtNum(c.sheet_t)} mm` : null].filter(Boolean).join(' · ');
+/** Bağlantının / ihtiyacın ölçüsü: 'm' = metreyle (askı borusu, LED) · sayı = mm (ray boyu, panel kalınlığı). */
+const variantTxt = (v: string): string => (v === 'm' ? 'metreyle' : v ? `${v} mm` : '');
 const R: React.CSSProperties = { textAlign: 'right', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' };
 const Table: React.FC<{ head: Array<string | [string, 'r']>; children: React.ReactNode }> = ({ head, children }) => (
   <div style={{ overflowX: 'auto' }}><table style={{ width: '100%', borderCollapse: 'collapse' }}>
@@ -178,7 +181,7 @@ export const CardForm: React.FC<{ card: StockCard | null; seed?: Partial<CardDra
           : <div style={{ fontSize: 12, color: C.mute }}>Stokta yok.</div>}
         <SectionTitle>Bağlı olduğu kayıtlar</SectionTitle>
         {x.links.length || x.in_sets.length ? <>
-          {x.links.map(l => <div key={l.id} style={{ display: 'flex', gap: 10, fontSize: 12.5, padding: '4px 0' }}><Badge fg={C.body} bg={C.well}>{LINK_LABEL[l.kind]}</Badge><span style={{ flex: 1, minWidth: 0 }}>{l.ref_name || l.ref_id}{l.variant ? ` · ${l.variant} mm` : ''}</span>{l.mode !== 'sheets' && <span style={{ color: C.mute }}>× {fmtNum(l.qty)}</span>}</div>)}
+          {x.links.map(l => <div key={l.id} style={{ display: 'flex', gap: 10, fontSize: 12.5, padding: '4px 0' }}><Badge fg={C.body} bg={C.well}>{LINK_LABEL[l.kind]}</Badge><span style={{ flex: 1, minWidth: 0 }}>{l.ref_name || l.ref_id}{l.variant ? ` · ${variantTxt(l.variant)}` : ''}</span>{l.mode !== 'sheets' && <span style={{ color: C.mute }}>× {fmtNum(l.qty)}</span>}</div>)}
           {x.in_sets.map(z => <div key={z.id} style={{ display: 'flex', gap: 10, fontSize: 12.5, padding: '4px 0' }}><Badge fg={C.body} bg={C.well}>Takım</Badge><span style={{ flex: 1 }}>{z.code} · {z.name}</span><span style={{ color: C.mute }}>× {fmtNum(z.qty)}</span></div>)}
         </> : <div style={{ fontSize: 12, color: C.mute }}>Çizim programında henüz bir kayda bağlanmamış. Menteşe, ray, malzeme gibi kayıtların düzenleyicisindeki “Stock” bölümünden bağlanır.</div>}
         <SectionTitle>Son hareketler</SectionTitle>
@@ -190,29 +193,67 @@ export const CardForm: React.FC<{ card: StockCard | null; seed?: Partial<CardDra
     </Drawer>);
 };
 
+/** KÜTÜPHANEDEN KART AÇ: programdaki menteşe, ray, askı borusu, LED … kayıtlarından kartı olmayanlara stok kartı açar ve bağlar. Bağlı olana dokunmaz, yeniden
+ *  çalıştırılabilir. Listeyi çizim programı verir (CadApp.readStockables; ilk açılışta program yüklenir). */
+const LibraryCards: React.FC<{ onClose: () => void }> = ({ onClose }) => {
+  const { cards, links, loaded } = useStock();
+  const lib = useLoad<StockHead[]>(() => import('../cad/CadApp').then(m => m.readStockables()));
+  const [off, setOff] = useState<Record<string, boolean>>({}), [busy, setBusy] = useState<string | null>(null), [err, setErr] = useState<string | null>(null), [drop, setDrop] = useState<StockHead | null>(null);
+  const linked = useMemo(() => new Set(links.map(l => `${l.kind}|${l.ref_id}`)), [links]);
+  const rows = useMemo(() => (lib.data ?? []).map(h => { const todo = h.refs.filter(r => !linked.has(`${r.kind}|${r.ref_id}`)); return { h, todo, n: todo.reduce((a, r) => a + r.cards.length, 0), opened: cards.filter(c => c.group_name === h.name).length }; }), [lib.data, linked, cards]);
+  const on = (h: StockHead) => !(off[h.id] ?? !h.on), pick = rows.filter(r => on(r.h) && r.todo.length), refs: LibraryRef[] = pick.flatMap(r => r.todo), total = pick.reduce((a, r) => a + r.n, 0);
+  const run = async () => {
+    setErr(null); setBusy('Kartlar açılıyor…');
+    try { const r = await openLibraryCards(refs, d => setBusy(`Kartlar açılıyor… ${d} / ${refs.length}`)); toast(`${fmtNum(r.cards)} stok kartı açıldı ve bağlandı`); } catch (e) { setErr(errText(e)); } finally { setBusy(null); }
+  };
+  const groups = [...new Set(rows.map(r => r.h.group))];
+  return (
+    <Drawer title="Kütüphaneden kart aç" sub="Çizim programındaki aksesuarlara stok kartı açar ve bağlar" width={620} onClose={onClose}
+      footer={<><span style={{ flex: 1, fontSize: 12, color: C.mute }}>{busy}</span><Btn tone="ghost" onClick={onClose} disabled={!!busy}>Kapat</Btn><Btn tone="primary" icon={<Check size={14} />} onClick={run} disabled={!!busy || !loaded || !total}>{total ? `${fmtNum(total)} kart aç` : 'Açılacak kart yok'}</Btn></>}>
+      <div style={{ fontSize: 12.5, color: C.body, lineHeight: 1.5, margin: '14px 0 4px' }}>Kod, üreticinin kodudur; yoksa addan verilir. Rayda her boya ayrı kart açılır. Askı borusu ve LED metreyle sayılır. Kartı olan kayda dokunulmaz.</div>
+      {lib.loading && !lib.data ? <Loading text="Kütüphane yükleniyor…" /> : lib.error ? <ErrorNote text={lib.error} /> : groups.map(g => (
+        <div key={g}><SectionTitle>{g}</SectionTitle>
+          {rows.filter(r => r.h.group === g).map(({ h, todo, n, opened }) => (
+            <label key={h.id} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '6px 2px', borderBottom: `1px solid ${C.lineSoft}`, fontSize: 12.5, cursor: todo.length ? 'pointer' : 'default' }} data-lib-head={h.id}>
+              <input type="checkbox" checked={todo.length > 0 && on(h)} disabled={!todo.length || !!busy} onChange={() => setOff(o => ({ ...o, [h.id]: on(h) }))} />
+              <b style={{ flex: 1, color: C.text }}>{h.name}</b>
+              <span style={{ color: C.mute }}>{fmtNum(h.refs.length)} kayıt</span>
+              <span style={{ width: 118, textAlign: 'right', color: todo.length ? C.accent : C.ok, fontWeight: 600 }}>{todo.length ? `${fmtNum(n)} kart açılacak` : 'hepsi bağlı'}</span>
+              <span style={{ width: 66, textAlign: 'right' }}>{opened > 0 && <Btn small tone="ghost" disabled={!!busy} title="Kütüphaneden açılıp kullanılmamış kartları kaldır" onClick={e => { e.preventDefault(); setDrop(h); }}>Kaldır</Btn>}</span>
+            </label>))}
+        </div>))}
+      <div style={{ marginTop: 12 }}><ErrorNote text={err} /></div>
+      {drop && <Confirm title="Kullanılmayan kartlar kaldırılsın mı?" danger yes="Kaldır" text={<><b>{drop.name}</b> başlığında kütüphaneden açılmış, hareketi, siparişi ya da değişikliği olmayan kartlar ve bağlantıları silinecek.</>}
+        onYes={async () => { const n = await dropLibraryCards(drop.name); toast(`${fmtNum(n)} kart kaldırıldı`); }} onClose={() => setDrop(null)} />}
+    </Drawer>);
+};
+const CARD_PAGE = 150;
 const StockCards: React.FC = () => {
   const { cards, loaded, loading, error } = useStock();
   useEffect(() => { void loadStock(true); }, []);
-  const [text, setText] = useState(''), [kind, setKind] = useState<'all' | 'low' | StockKind>('all'), [edit, setEdit] = useState<StockCard | 'new' | 'set' | null>(null), [del, setDel] = useState<StockCard | null>(null), [move, setMove] = useState<StockCard | null>(null);
+  const [text, setText] = useState(''), [kind, setKind] = useState<'all' | 'low' | StockKind>('all'), [edit, setEdit] = useState<StockCard | 'new' | 'set' | null>(null), [del, setDel] = useState<StockCard | null>(null), [move, setMove] = useState<StockCard | null>(null), [lib, setLib] = useState(false), [group, setGroup] = useState(''), [page, setPage] = useState(1);
+  const groups = useMemo(() => [...new Set(cards.map(c => c.group_name).filter((g): g is string => !!g))].sort((a, b) => a.localeCompare(b, 'tr')), [cards]);
+  useEffect(() => { setPage(1); }, [text, kind, group]);
   const low = (c: StockCard) => c.min_qty > 0 && c.on_hand < c.min_qty;
-  const list = useMemo(() => cards.filter(c => (kind === 'all' || (kind === 'low' ? low(c) : c.kind === kind)) && matches(text, c.code, c.name, c.brand, c.group_name, c.supplier_name, c.supplier_code, c.barcode)), [cards, text, kind]);
+  const list = useMemo(() => cards.filter(c => (kind === 'all' || (kind === 'low' ? low(c) : c.kind === kind)) && (!group || c.group_name === group) && matches(text, c.code, c.name, c.brand, c.group_name, c.supplier_name, c.supplier_code, c.barcode)), [cards, text, kind, group]);
   const nLow = cards.filter(low).length;
   return <>
     <PageHead title="Stok Kartları" sub="Satın aldığınız ve stokta tuttuğunuz her kalem: plaka, kenar bandı, aksesuar, hırdavat ve takımlar. Çizim programındaki kayıtlar bu kartlara bağlanır.">
       <SearchBox value={text} onChange={setText} placeholder="Kod, ad, marka, tedarikçi…" />
+      <Btn icon={<BookOpen size={14} />} onClick={() => setLib(true)}>Kütüphaneden kart aç</Btn>
       <Btn icon={<Boxes size={14} />} onClick={() => setEdit('set')}>Yeni takım</Btn>
       <Btn tone="primary" icon={<Plus size={14} />} onClick={() => setEdit('new')}>Yeni stok kartı</Btn>
     </PageHead>
-    <div style={{ marginBottom: 12 }}><Chips value={kind} onChange={setKind} options={[['all', `Tümü ${cards.length}`], ...(nLow ? [['low', `Asgari altı ${nLow}`] as ['low', string]] : []), ...CARD_KINDS.filter(k => cards.some(c => c.kind === k)).map(k => [k, CARD_KIND[k]] as [StockKind, string])]} /></div>
+    <div style={{ marginBottom: 12, display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>{groups.length > 1 && <Sel value={group} onChange={setGroup} options={[['', 'Bütün gruplar'], ...groups.map(g => [g, g] as [string, string])]} style={{ width: 170, height: 28, fontSize: 12 }} />}<Chips value={kind} onChange={setKind} options={[['all', `Tümü ${cards.length}`], ...(nLow ? [['low', `Asgari altı ${nLow}`] as ['low', string]] : []), ...CARD_KINDS.filter(k => cards.some(c => c.kind === k)).map(k => [k, CARD_KIND[k]] as [StockKind, string])]} /></div>
     <ErrorNote text={error} />
     <Card pad={0} style={{ overflow: 'hidden' }}>
       {!loaded && loading ? <Loading /> : !list.length ? <Empty icon={<Boxes size={26} />} title={cards.length ? 'Eşleşen stok kartı yok' : 'Henüz stok kartı yok'}
         text={cards.length ? undefined : 'İlk kartınızı açın. Kartları çizim programında menteşe, ray, malzeme gibi kayıtlara bağlayınca işlerin ihtiyacı kendiliğinden çıkar.'} action={!cards.length && <Btn tone="primary" icon={<Plus size={14} />} onClick={() => setEdit('new')}>Yeni stok kartı</Btn>} /> : (
         <Table head={['Kod', 'Ad', 'Tür', ['Eldeki', 'r'], ['Yoldaki', 'r'], ['Asgari', 'r'], ['Alış', 'r'], 'Tedarikçi', ['Bağlı', 'r'], '']}>
-          {list.map(c => (
+          {list.slice(0, page * CARD_PAGE).map(c => (
             <tr key={c.id} className="erp-row" style={{ cursor: 'pointer', opacity: c.active ? 1 : 0.55 }} onClick={() => setEdit(c)} data-card-row={c.code}>
-              <td style={{ ...TD, fontWeight: 650, color: C.text, whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}>{c.code}</td>
-              <td style={TD}><div style={{ fontWeight: 600, color: C.text }}>{c.name}</div><div style={{ fontSize: 11.5, color: C.faint }}>{[c.brand, c.group_name, sheetTxt(c), c.is_set ? `${c.part_count} alt parça` : null, c.active ? null : 'pasif'].filter(Boolean).join(' · ') || '—'}</div></td>
+              <td style={{ ...TD, fontWeight: 650, color: C.text, minWidth: 96, maxWidth: 190, overflowWrap: 'anywhere', fontVariantNumeric: 'tabular-nums' }}>{c.code}</td>
+              <td style={{ ...TD, minWidth: 220 }}><div style={{ fontWeight: 600, color: C.text }}>{c.name}</div><div style={{ fontSize: 11.5, color: C.faint }}>{[c.brand, c.group_name, sheetTxt(c), c.is_set ? `${c.part_count} alt parça` : null, c.active ? null : 'pasif'].filter(Boolean).join(' · ') || '—'}</div></td>
               <td style={{ ...TD, whiteSpace: 'nowrap' }}>{CARD_KIND[c.kind] ?? c.kind}</td>
               <td style={{ ...TD, ...R, fontWeight: 650, color: low(c) ? C.bad : C.text }}>{q(c.on_hand, c.unit)}</td>
               <td style={{ ...TD, ...R }}>{c.incoming ? fmtNum(c.incoming) : '—'}</td>
@@ -228,6 +269,8 @@ const StockCards: React.FC = () => {
             </tr>))}
         </Table>)}
     </Card>
+    {list.length > page * CARD_PAGE && <div style={{ textAlign: 'center', marginTop: 12 }}><Btn onClick={() => setPage(p => p + 1)}>Daha fazla göster ({fmtNum(list.length - page * CARD_PAGE)})</Btn></div>}
+    {lib && <LibraryCards onClose={() => setLib(false)} />}
     {edit && <CardForm card={typeof edit === 'string' ? null : edit} seed={edit === 'set' ? { kind: 'takim', is_set: true, unit: 'takım' } : undefined} onClose={() => setEdit(null)} onSaved={() => void loadStock(true)} />}
     {move && <MoveForm card={move} onClose={() => setMove(null)} onSaved={() => void loadStock(true)} />}
     {del && <Confirm title="Stok kartı silinsin mi?" danger yes="Sil" text={<><b>{del.code} · {del.name}</b> silinecek ve bağlantıları kalkacak. Hareketi olan kart silinemez; onu pasife alın.</>}
@@ -636,7 +679,7 @@ const LinkForm: React.FC<{ need: Unlinked; onClose: () => void; onSaved: () => v
   const { cards, links } = useStock();
   useEffect(() => { void loadStock(); }, []);
   const sheets = need.kind === 'material', cur = links.filter(l => l.kind === need.kind && l.ref_id === need.ref_id);
-  const [card, setCard] = useState<StockCard | null>(null), [qty, setQty] = useState('1'), [only, setOnly] = useState(!!need.variant && need.kind === 'rail'), [busy, setBusy] = useState(false), [err, setErr] = useState<string | null>(null), [sub, setSub] = useState<string | null>(null);
+  const [card, setCard] = useState<StockCard | null>(null), [qty, setQty] = useState('1'), [only, setOnly] = useState(!!need.variant && (need.kind === 'rail' || need.variant === 'm')), [busy, setBusy] = useState(false), [err, setErr] = useState<string | null>(null), [sub, setSub] = useState<string | null>(null);
   const save = async () => {
     if (!card) { setErr('Stok kartı seçin.'); return; }
     setBusy(true); setErr(null);
@@ -648,25 +691,26 @@ const LinkForm: React.FC<{ need: Unlinked; onClose: () => void; onSaved: () => v
     } catch (e) { setErr(errText(e)); setBusy(false); }
   };
   return (
-    <Drawer title="Stok kartına bağla" sub={`${LINK_LABEL[need.kind]} · ${need.ref_name ?? need.ref_id}${need.variant ? ` · ${need.variant} mm` : ''}`} width={500} onClose={onClose}
+    <Drawer title="Stok kartına bağla" sub={`${LINK_LABEL[need.kind]} · ${need.ref_name ?? need.ref_id}${need.variant ? ` · ${variantTxt(need.variant)}` : ''}`} width={500} onClose={onClose}
       footer={<><Btn tone="ghost" onClick={onClose} disabled={busy}>Vazgeç</Btn><Btn tone="primary" icon={<Link2 size={14} />} onClick={save} disabled={busy}>Bağla</Btn></>}>
       <div style={{ fontSize: 12.5, color: C.body, lineHeight: 1.5, margin: '14px 0 10px' }}>{sheets ? 'Bu malzemenin alındığı plaka kartını seçin. Kalınlığı yazılı kart yalnız o kalınlıktaki panellerde kullanılır; bir malzemeye birden fazla plaka kartı bağlanabilir.'
-        : `Bu kaydın bir kullanımında (${need.kind === 'band' ? '1 metre' : '1 adet'}) hangi stok kartından kaç tane gittiğini girin. Bağlantı bütün işlerde geçerlidir.`}</div>
+        : `Bu kaydın bir kullanımında (${need.kind === 'band' || (need.variant === 'm' && only) ? '1 metre' : '1 adet'}) hangi stok kartından kaç tane gittiğini girin. Bağlantı bütün işlerde geçerlidir.`}</div>
       {card ? <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '8px 11px', border: `1px solid ${C.line}`, borderRadius: 8, background: '#fff', fontSize: 12.5 }}><b>{card.code}</b><span style={{ flex: 1, minWidth: 0 }}>{card.name}{sheetTxt(card) ? ` · ${sheetTxt(card)}` : ''}</span><Btn small tone="ghost" onClick={() => setCard(null)}>Değiştir</Btn></div>
         : <CardPick cards={cards} only={sheets ? undefined : c => (cur[0]?.mode === 'set' ? c.is_set : true)} onPick={setCard} onNew={setSub} />}
       {!sheets && <div style={{ marginTop: 12 }}><Grid cols={2}>
-        <Field label={`Adet${card ? ` (${card.unit})` : ''}`} hint="Kaydın bir kullanımı için."><In value={qty} onChange={setQty} inputMode="decimal" /></Field>
+        <Field label={`Adet${card ? ` (${card.unit})` : ''}`} hint={need.variant === 'm' && only ? 'Bir metre için.' : 'Kaydın bir kullanımı için.'}><In value={qty} onChange={setQty} inputMode="decimal" /></Field>
         {need.kind === 'rail' && need.variant && <Field label="Geçerli olduğu boy"><Sel value={only ? '1' : '0'} onChange={v => setOnly(v === '1')} options={[['1', `Yalnız ${need.variant} mm`], ['0', 'Bütün boylar']]} /></Field>}
+        {need.variant === 'm' && <Field label="Nasıl sayılsın"><Sel value={only ? '1' : '0'} onChange={v => setOnly(v === '1')} options={[['1', 'Metreyle (boyu kadar)'], ['0', 'Adetle (parça başına)']]} /></Field>}
       </Grid></div>}
       <div style={{ marginTop: 12 }}><ErrorNote text={err} /></div>
-      {sub !== null && <CardForm card={null} seed={{ name: sub || (need.ref_name ?? ''), ...(sheets ? { kind: 'plaka', unit: 'plaka', sheet_t: need.variant } : need.kind === 'band' ? { kind: 'bant', unit: 'mt' } : {}) }} onClose={() => setSub(null)} onSaved={setCard} />}
+      {sub !== null && <CardForm card={null} seed={{ name: sub || (need.ref_name ?? ''), ...(sheets ? { kind: 'plaka', unit: 'plaka', sheet_t: need.variant } : need.kind === 'band' ? { kind: 'bant', unit: 'mt' } : need.variant === 'm' ? { unit: 'mt' } : {}) }} onClose={() => setSub(null)} onSaved={setCard} />}
     </Drawer>);
 };
 const UnlinkedList: React.FC<{ rows: Unlinked[]; showJob?: boolean; onLink: (u: Unlinked) => void }> = ({ rows, showJob, onLink }) => (
   <Table head={['Kayıt', 'Ad', 'Ölçü', ['Miktar', 'r'], ...(showJob ? ['İş'] : []), 'Neden', '']}>
     {rows.map((u, i) => (
       <tr key={i} className="erp-row" data-unlinked={u.ref_name ?? u.ref_id}>
-        <td style={TD}><Badge fg={C.body} bg={C.well}>{LINK_LABEL[u.kind] ?? u.kind}</Badge></td><td style={{ ...TD, fontWeight: 600, color: C.text }}>{u.ref_name ?? u.ref_id}</td><td style={{ ...TD, whiteSpace: 'nowrap' }}>{u.variant ? `${u.variant} mm` : '—'}</td>
+        <td style={TD}><Badge fg={C.body} bg={C.well}>{LINK_LABEL[u.kind] ?? u.kind}</Badge></td><td style={{ ...TD, fontWeight: 600, color: C.text }}>{u.ref_name ?? u.ref_id}</td><td style={{ ...TD, whiteSpace: 'nowrap' }}>{variantTxt(u.variant) || '—'}</td>
         <td style={{ ...TD, ...R }}>{q(u.qty, u.unit)}</td>{showJob && <td style={{ ...TD, whiteSpace: 'nowrap' }}>#{u.job_no} {u.job_name}</td>}<td style={{ ...TD, color: C.warn }}>{u.why}</td>
         <td style={{ ...TD, textAlign: 'right' }}><Btn small icon={<Link2 size={13} />} onClick={() => onLink(u)}>Kart bağla</Btn></td>
       </tr>))}
