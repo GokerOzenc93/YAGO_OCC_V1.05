@@ -18,7 +18,7 @@ import { itemCatOf, sortedItemCats, useItems } from './ItemService';
 import { loadMaterials, matThumb, useMats } from './MaterialService';
 import { catOf, codeOf, loadCatalog, previewUrl, useCatalog } from './CatalogService';
 import { useForms } from './DoorForms';
-import { DeleteButton, FaceRolePick, ModuleRadialMenu, ModuleToolsLayer, PanelPickStrip, PanelPickWatch } from './ModuleTools';
+import { DeleteButton, FaceRolePick, ModuleRadialMenu, ModuleToolsLayer, PanelPickStrip, PanelPickWatch, PanelSplitLayer } from './ModuleTools';
 import { FormPaintLayer, FormShopChrome, FormShopLayer, FormsDock } from './DoorFormsView';
 import { setCatOpen, useDraft } from './Draft';
 import { type DocJob, closeDrawing, openJobDrawing, releaseDrawing, saveProject, useDoc } from './ProjectFile';
@@ -149,7 +149,7 @@ export default function CadApp({ job, onExit }: { job: DocJob; onExit: () => voi
         {/* `clip`: içeride ekran dışında kalan bir öğeye odaklanılınca kap sessizce kayıp düğmeleri kaçırmasın. */}
         <div className="flex-1 min-h-0 overflow-clip relative" style={{ background: '#fdfcfa' }}>
           {/* Soldaki Space / Sketch paneli ya da kenar çubuğu açıkken 3B görünüm soldan daralır (DraftView). */}
-          <DraftViewport><Scene><ModuleToolsLayer /><FaceRolePick /><PanelPickWatch /><FormShopLayer /><FormPaintLayer /><ItemSceneLayer /></Scene></DraftViewport>
+          <DraftViewport><Scene><ModuleToolsLayer /><FaceRolePick /><PanelPickWatch /><FormShopLayer /><FormPaintLayer /><ItemSceneLayer /><PanelSplitLayer /></Scene></DraftViewport>
           {/* Çekmece kasası atölyesi açıkken: sahnenin üstünde "neredeyim / nasıl dönerim" şeridi. */}
           <DrawerWorkshopBar />
           <Sidebar parametersContent={<ParametersPanel />} assemblyContent={<AssemblyPanel drawerStep={DrawerDoorStep} hingeStep={HingeDoorStep} hangerStep={HangerBackStep} bayStage={BayStage} notchStage={NotchStage} quickStage={QuickBodyStage} />} accessoriesContent={<AccessoriesPanel />} topBar={<ModuleEditBar />} />

@@ -130,7 +130,21 @@ export interface VirtualFace {
   /** KENAR BANDI (elle, kenar rolü başına): bant kalınlığı mm · 0 = bu kenarda bant yok. Kayıt varsa tipin kuralını VE birleşim kuralını
    *  ("iki panelin birleştiği kenara bant atılmaz") ezer; yoksa kenar kuralı izler (ConnectorService.panelBanding). */
   edgeBands?: Partial<Record<PanelEdgeDir, number>>;
+  /** SONRADAN BÖLÜNMÜŞ PANELİN PARÇASI (ModuleTools › Panel bölme): parça kendi satırı / sırası / adımları olan sıradan bir paneldir; bölgesi (eğri panelde
+   *  katısı) bütün panel gibi çözülür, sonra `spans` ile kendi payına kırpılır. Aynı `root`u taşıyan parçalar birbirini damgalamaz / kesmez. */
+  split?: PanelSplit;
+  /** (motor yazar; düz panel) Bölünmemiş bölge · parçayı ayıran çizgiler (`n` = kalan taraf) · her açıklığın ölçüldüğü aralık. */
+  splitRegen?: { whole: Vec3[]; lines: Array<{ p: Vec3; n: Vec3 }>; ranges: Array<[number, number]> };
 }
+/** Kesim yeri: GÖVDE YÜZÜNÜN o yöndeki `from` ucundan `at` mm (düz panel: yüzün sınır dikdörtgeni · eğri panel: kesit çizgisinin ucu / yüzün
+ *  süpürme eksenindeki ucu). Panelin kendi ucundan değil: parçaların sıradaki yeri farklı olsa da kesim hepsinde aynı yerdedir; gövde ölçüsü
+ *  değişince kesim o uca bağlı kalır. */
+export interface SplitAt { from: 'min' | 'max'; at: number }
+/** Parçanın bir yöndeki payı. `dir`: düz panelde düzlem-içi birim yön (gövde-yerel, panelin adımsız çerçevesinde) · eğri panelde 'arc' = yay
+ *  boyu (kesit çizgisi boyunca, kesim yüzeye dik) / 'sweep' = süpürme ekseni. `lo` / `hi` yoksa parça o uçta panelin kendi kenarına kadardır. */
+export interface SplitSpan { dir: Vec3 | 'arc' | 'sweep'; lo?: SplitAt; hi?: SplitAt }
+/** `root` = bölünen panelin kimliği (parçaların ortak anahtarı) · `seed` = bölünmemiş bölgenin tohumu (bütün parçalar aynı bölgeyi çözer). */
+export interface PanelSplit { root: string; seed: Vec3; spans: SplitSpan[] }
 /** Bölge bandı: `n` = bandın bağlı olduğu uç (gövde-yerel birim yön). Uç, `from` 'contour' ise yüz konturunun, 'region' ise çözülen bölgenin
  *  `n` ucudur; bant oradan `skip` mm içeride başlar, `size` mm sürer (yoksa bölgenin öbür ucuna kadar). Bant yalnız kırpar, uzatmaz. */
 export interface QuickBand { n: Vec3; from: 'contour' | 'region'; skip: number; size?: number }
@@ -1441,6 +1455,8 @@ export interface AppState {
 
   /** HIZLI GÖVDE modu: köşe birleşimleri + taban (düz/ayaklı/bazalı) + arkalık tek seferde yerleştirilir. */
   quickBodyMode: boolean; setQuickBodyMode: (b: boolean) => void;
+  /** Panel bölme / birleştirme aracı (Assembly rayı › Split · Union; sahnede PanelSplitLayer). */
+  splitTool: 'split' | 'union' | null; setSplitTool: (t: 'split' | 'union' | null) => void;
   quickBodyConfig: QuickBodyConfig; setQuickBodyConfig: (patch: Partial<QuickBodyConfig>) => void;
   quickBodyBusy: boolean; setQuickBodyBusy: (b: boolean) => void;
   /** Motor uzun bir üretimde: ekran kilitli, bekleme penceresi açık (PanelEngine iş takibi yazar, Ui.BusyOverlay çizer). */
@@ -1836,7 +1852,7 @@ const pickModesOff = () => ({
   doorPickMode: false, doorPickCandidates: [], doorPickIndex: 0,
   backPickMode: false, backPickCandidates: [], backPickIndex: 0,
   plinthPickMode: false, plinthPickCandidates: [], plinthPickIndex: 0,
-  drawerFit: null, hingeFit: null, liftFit: null, hangerFit: null,
+  drawerFit: null, hingeFit: null, liftFit: null, hangerFit: null, splitTool: null,
 });
 /** Kimliğe göre ekle / değiştir (sıra korunur, yeni öğe sona). */
 const upsertById = <T extends { id: string }>(list: T[], item: T): T[] =>
@@ -2152,6 +2168,8 @@ const appApi = createStore<AppState>(followBody((set, get) => ({
 
   quickBodyMode: false,
   setQuickBodyMode: (b) => set({ ...(b ? pickModesOff() : {}), quickBodyMode: b }),
+  splitTool: null,
+  setSplitTool: (t) => set({ ...(t ? { ...pickModesOff(), ...NO_GROUP_SEL } : {}), splitTool: t }),
   quickBodyConfig: DEFAULT_QUICK_BODY,
   setQuickBodyConfig: (patch) => set((s) => ({ quickBodyConfig: { ...s.quickBodyConfig, ...patch } })),
   quickBodyBusy: false, setQuickBodyBusy: (b) => set({ quickBodyBusy: b }),

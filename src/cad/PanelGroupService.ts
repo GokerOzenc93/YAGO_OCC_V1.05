@@ -3145,14 +3145,20 @@ export const quickBodyVfsOf = (bodyId: string | null | undefined, vfs = useAppSt
 const quickBackGroupsOf = (bodyId: string) => useAppStore.getState().backGroups.filter(g => g.shapeId === bodyId && g.quickBody);
 
 /** Hızlı gövdenin kurduğu her şeyi kaldırır: parça panelleri + VF'leri, ayaklar, kurduğu arkalık. Ayarlar gövdede kalır. */
+/** `roots` içindeki bölünmüş hızlı gövde parçalarının anahtarsız öteki parçaları. */
+function splitTwinsOf(roots: VirtualFace[], all: VirtualFace[]): VirtualFace[] {
+  const keys = new Set(roots.filter(v => v.split).map(v => `${v.shapeId}|${v.split!.root}`));
+  return keys.size ? all.filter(f => !f.quickBody && !!f.split && keys.has(`${f.shapeId}|${f.split.root}`)) : [];
+}
 export function removeQuickBody(shapeId: string): void {
   const st = useAppStore.getState();
   const vfs = quickBodyVfsOf(shapeId, st.virtualFaces);
   for (const back of quickBackGroupsOf(shapeId)) deleteBackGroupWithMembers(back.id);
   removeQuickBodyPlinth(shapeId);
   if (!vfs.length) return;
-  const vfIds = new Set(vfs.map(v => v.id));
-  const panelIds = new Set(vfs.map(v => panelOfVf(v.id, st.shapes)?.id).filter((id): id is string => !!id));
+  // Sonradan bölünmüş parçanın öteki parçaları (ModuleTools › Panel bölme; hızlı gövde anahtarı taşımazlar) gövdeyle birlikte gider.
+  const vfIds = new Set([...vfs, ...splitTwinsOf(vfs, st.virtualFaces)].map(v => v.id));
+  const panelIds = new Set([...vfIds].map(id => panelOfVf(id, st.shapes)?.id).filter((id): id is string => !!id));
   useAppStore.setState(s => ({
     virtualFaces: s.virtualFaces.filter(f => !vfIds.has(f.id)),
     shapes: s.shapes.filter(x => !panelIds.has(x.id)),
@@ -3341,7 +3347,9 @@ async function applyQuickBodyInner(shapeId: string, cfg: QuickBodyConfig, opts: 
     const vf: VirtualFace = { ...fresh, id: old?.vf.id ?? fresh.id, quickBody: key, ...(old?.vf.fitFaceShape ? { fitFaceShape: true } : {}),
       ...(old?.vf.panelType ? { panelType: old.vf.panelType } : {}), ...(old?.vf.connectorSets ? { connectorSets: old.vf.connectorSets } : {}),
       ...(old?.vf.connectorFlip !== undefined ? { connectorFlip: old.vf.connectorFlip } : {}), ...(old?.vf.connectorEdges ? { connectorEdges: old.vf.connectorEdges } : {}),
-      ...(old?.vf.edgeBands ? { edgeBands: old.vf.edgeBands } : {}) };
+      ...(old?.vf.edgeBands ? { edgeBands: old.vf.edgeBands } : {}),
+      // Sonradan bölünmüş parça (ModuleTools › Panel bölme): revizyonda bölünmüş kalır — öteki parçalar ayrı panellerdir, motor payı yeniden kırpar.
+      ...(old?.vf.split ? { split: old.vf.split, splitRegen: old.vf.splitRegen } : {}) };
     if (opts.bound === false) { vf.doorBound = false; vf.backBound = false; }
     if (opts.doorBound !== undefined) vf.doorBound = opts.doorBound;
     if (opts.backBound !== undefined) vf.backBound = opts.backBound;
@@ -3650,6 +3658,11 @@ async function applyQuickBodyInner(shapeId: string, cfg: QuickBodyConfig, opts: 
   // Tek seferde yaz: yeni VF'ler sırayla gövdenin öteki VF'lerinin önüne; korunan paneller yerinde güncellenir. Ayarlar gövdeye.
   const dropVf = new Set(prevVfs.map(v => v.id)), keepPanel = new Map(newShapes.map(p => [p.id, p]));
   const dropPanel = new Set([...prevPanelIds].filter(id => !keepPanel.has(id)));
+  // Bu kurulumda artık olmayan parça sonradan bölünmüşse öteki parçaları da gider (sahipsiz parça kalmasın).
+  for (const tw of splitTwinsOf(prevVfs.filter(v => !newVfs.some(n => n.id === v.id)), st.virtualFaces)) {
+    dropVf.add(tw.id);
+    const tp = panelOfVf(tw.id, st.shapes); if (tp) dropPanel.add(tp.id);
+  }
   useAppStore.setState(s => {
     const rest = s.virtualFaces.filter(f => !dropVf.has(f.id));
     const at = rest.findIndex(f => f.shapeId === body.id);

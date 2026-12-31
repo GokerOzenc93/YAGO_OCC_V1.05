@@ -30,7 +30,7 @@ import { isDoorPanel } from './DoorService';
 import { backGrooveCuttersFor } from './BackService';
 import { bodyCurvedFaces, bodyFaceRolesOf, bodyFaces, bodyFrontAxis } from './PlinthService';
 import { geoAxes, panelFrameOf } from './PanelSchematics';
-import { QUICK_PANEL_NAME, QUICK_RAIL_NAME, groupName, groupPanelType, renameMemberVfs } from './PanelGroupService';
+import { QUICK_PANEL_NAME, QUICK_RAIL_NAME, groupName, groupPanelType, makeInsideMeshTest, renameMemberVfs } from './PanelGroupService';
 
 type St = ReturnType<typeof useAppStore.getState>;
 
@@ -2227,19 +2227,34 @@ function bandSlabOf(s: BandSource, st: St): BandSlab | null {
   }
   return tris.length ? { id: s.panel.id, name: panelNameOf(s.vf, st), uuid: s.geo.uuid, thin: s.thin, t0, t1, u, v, box: box.expandByScalar(1), tris } : null;
 }
+/** BÖLÜNMÜŞ EĞRİ PANELİN ÖTEKİ PARÇASI: eğri panelin tek bir kalınlık yönü olmadığından levha (BandSlab) olamaz → parçalar birbirine kapalı ağ
+ *  sınamasıyla bakar. Goker, 31 Ara 2026: "bölünen yerine kenarbandı atamasın birbirine değiyorsa; sonradan kısaldıysa otomatik yerleştirsin." */
+interface BandTwin { id: string; name: string; uuid: string; box: THREE.Box3; inside: (p: Vec3) => boolean }
+const _bandTwin = new WeakMap<THREE.BufferGeometry, BandTwin>();
+function bandTwinOf(s: BandSource, st: St): BandTwin {
+  let t = _bandTwin.get(s.geo);
+  if (!t || t.id !== s.panel.id) {
+    if (!s.geo.boundingBox) s.geo.computeBoundingBox();
+    t = { id: s.panel.id, name: '', uuid: s.geo.uuid, box: s.geo.boundingBox!.clone().expandByScalar(1), inside: makeInsideMeshTest(s.geo) };
+    _bandTwin.set(s.geo, t);
+  }
+  t.name = panelNameOf(s.vf, st);
+  return t;
+}
 /** Kenar yüzünün başka panellere dayanan boy oranı + dayandığı paneller. `cols` = boy boyunca örnek sütunları (her biri yüz üstünde noktalar). */
-function bandCoverOf(cols: THREE.Vector3[][], weights: number[] | null, slabs: BandSlab[], selfId: string): { cover: number; by: string[] } {
+function bandCoverOf(cols: THREE.Vector3[][], weights: number[] | null, slabs: BandSlab[], selfId: string, twins: BandTwin[] = []): { cover: number; by: string[] } {
   const hits = new Map<string, number>();
   let total = 0, covered = 0;
   cols.forEach((col, ci) => {
     const w = weights?.[ci] ?? 1; total += w;
     for (const p of col) {
-      let hit: BandSlab | null = null;
+      let hit: { name: string } | null = null;
       for (const s of slabs) {
         if (s.id === selfId || !s.box.containsPoint(p)) continue;
         const t = p.dot(s.thin); if (t < s.t0 - 0.05 || t > s.t1 + 0.05) continue;
         if (inTris(s.tris, p.dot(s.u), p.dot(s.v))) { hit = s; break; }
       }
+      if (!hit) for (const t of twins) if (t.box.containsPoint(p) && t.inside([p.x, p.y, p.z])) { hit = t; break; }
       if (hit) { covered += w; hits.set(hit.name, (hits.get(hit.name) ?? 0) + w); return; }
     }
   });
@@ -2256,7 +2271,7 @@ function wideFlatFace(tris: Array<{ vertices: THREE.Vector3[] }>, area: number, 
   for (const l of once.values()) if (l > 0) per += l;
   return per > 0 && area / (per / 2) > thick + 1;
 }
-function panelBandingOf(s: BandSource, body: Shape, slabs: BandSlab[], cfg: EdgeBandConfig, st: St): PanelBanding {
+function panelBandingOf(s: BandSource, body: Shape, slabs: BandSlab[], cfg: EdgeBandConfig, st: St, twins: BandTwin[] = []): PanelBanding {
   const { faces, groups } = getFacesAndGroups(s.geo), T = s.thin;
   let t0 = Infinity, t1 = -Infinity;
   if (T) for (const f of faces) for (const p of f.vertices) { const t = p.dot(T); if (t < t0) t0 = t; if (t > t1) t1 = t; }
@@ -2310,7 +2325,7 @@ function panelBandingOf(s: BandSource, body: Shape, slabs: BandSlab[], cfg: Edge
       Object.assign(paint, { d, L, l0, l1 });
     }
     // Kapak hiçbir panele dayanmaz (boşlukla çalışır): birleşim aranmaz.
-    const cv = s.door ? { cover: 0, by: [] as string[] } : bandCoverOf(cols, weights, slabs, s.panel.id);
+    const cv = s.door ? { cover: 0, by: [] as string[] } : bandCoverOf(cols, weights, slabs, s.panel.id, twins);
     const joint = cfg.skipJoints && cv.cover >= BAND_JOINT_COVER;
     const band = own !== undefined ? own : joint ? 0 : rule;
     paint.on = band > 0;
@@ -2382,12 +2397,15 @@ export function bodyBanding(bodyId: string, st: St = useAppStore.getState()): Pa
     if (!s.geo.boundingBox) s.geo.computeBoundingBox();
     const reach = s.geo.boundingBox!.clone().expandByScalar(BAND_REACH + 0.05);
     const near = s.door ? [] : slabs.filter(sl => sl.id !== s.panel.id && sl.box.intersectsBox(reach));
+    // Bölünmüş panelin levha olamayan (eğri) öteki parçaları.
+    const root = s.vf.split?.root;
+    const twins = root ? srcs.filter(o => o !== s && !o.thin && !o.door && o.vf.split?.root === root).map(o => bandTwinOf(o, st)).filter(t => t.box.intersectsBox(reach)) : [];
     const fr = panelFrameOf(s.panel);
     const k = `${s.geo.uuid}:${s.vf.id}:${s.type}:${s.vf.edgeBands ? JSON.stringify(s.vf.edgeBands) : ''}:${bandVecKey(s.thin)}:${s.door}:${fr ? fr.inv.toArray().map(x => x.toFixed(5)).join(',') : '-'}:${s.panel.parameters?.panelThickness ?? ''}`
-      + `|${near.map(n => `${n.id}:${n.uuid}:${n.name}:${bandVecKey(n.thin)}`).join(';')}${tail}`;
+      + `|${near.map(n => `${n.id}:${n.uuid}:${n.name}:${bandVecKey(n.thin)}`).join(';')}|${twins.map(t => `${t.id}:${t.uuid}:${t.name}`).join(';')}${tail}`;
     const hit = _bandPanel.get(s.panel.id);
     if (hit && hit.k === k) return hit.b;
-    const b = panelBandingOf(s, body, near, cfg, st);
+    const b = panelBandingOf(s, body, near, cfg, st, twins);
     _bandPanel.set(s.panel.id, { k, b });
     return b;
   })).filter((x): x is PanelBanding => !!x);
