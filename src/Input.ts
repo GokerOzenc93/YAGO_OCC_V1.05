@@ -17,7 +17,9 @@ import { create } from 'zustand';
    Ölçek 1 iken hiçbir şey değişmez. `--app-w / --app-h`: pencerenin ölçülmüş eni / boyu (stilde 100vw / 100vh yerine). */
 const FIT_W = 1180, FIT_H = 620, MIN_SCALE = 0.84;
 const scaleFor = (w: number, h: number) => { const f = Math.min(w / FIT_W, h / FIT_H); return f >= 1 ? 1 : Math.max(MIN_SCALE, Math.floor(f * 50) / 50); };
-let uiZoom = 1;
+let uiZoom = 1, fitK = 1;
+/** Küçük ekranda arayüzün o anki ölçeği (1 … MIN_SCALE; iki yolda da). Ekranda belli bir boyun altına inmemesi gereken yazı buna bölünür. */
+export const appScale = (): number => fitK;
 type Getter = (this: unknown) => number;
 const rawGet = (o: object, k: string): Getter => { const g = Object.getOwnPropertyDescriptor(o, k)?.get as Getter | undefined; return g ? () => g.call(o) : () => (o as Record<string, number>)[k]; };
 const rawW = rawGet(window, 'innerWidth'), rawH = rawGet(window, 'innerHeight');
@@ -62,7 +64,7 @@ const zoomWorks = (() => {
   const byZoom = () => {
     const w = rawW.call(window), h = rawH.call(window), z = scaleFor(w, h), s = z < 1 && zoomWorks() ? z : 1;
     if (s !== 1) readLocal();
-    uiZoom = s; de.style.zoom = s === 1 ? '' : String(s);
+    uiZoom = fitK = s; de.style.zoom = s === 1 ? '' : String(s);
     vars();
   };
   const fit = () => {
@@ -72,6 +74,7 @@ const zoomWorks = (() => {
     if (!(w === lastW && typing())) {
       lastW = w;
       const z = scaleFor(w, h), want = z === 1 ? 0 : Math.round(w / z);
+      fitK = z;
       if (want !== asked) {
         asked = want;
         meta!.content = want ? lock(String(want), z) : lock('device-width', 1);

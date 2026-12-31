@@ -1650,7 +1650,7 @@ export function useChrome(): { phone: boolean; top: number; bottom: number; w: n
    Açılışta panelin yazıları / bileşenleri rastgele bir gösteriyle gelir (playPanelEntrance). */
 export const PANEL_W = 268;
 /** Sol kenardaki dikey sekmelerin eni (Space.SideTabs). */
-export const SIDE_TAB_W = 26;
+export const SIDE_TAB_W = 34;
 /** Space paneli: solda araç rayı + yanında seçili aracın ayarları — Sketch'ten biraz geniş (iki sütun "ETİKET değer mm" hücresi sığar). */
 export const SPACE_W = 360;
 /** Materials (malzeme yöneticisi) paneli: kategori başlıkları + 3 sütun malzeme örneği. */

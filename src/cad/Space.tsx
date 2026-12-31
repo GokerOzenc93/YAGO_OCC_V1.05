@@ -1,8 +1,8 @@
 import * as THREE from 'three';
 import { mergeGeometries, toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { create } from 'zustand';
-import { backspaceBusy, openKeys, useTouch } from '../Input';
+import { appScale, backspaceBusy, openKeys, useTouch } from '../Input';
 import { Line } from '@react-three/drei/core/Line';
 import { Html } from '@react-three/drei/web/Html';
 import { useThree, useFrame } from '@react-three/fiber';
@@ -5477,70 +5477,113 @@ const AngleGlyph: React.FC<{ corner: boolean }> = ({ corner }) => (
   </svg>
 );
 
-/* SOL SEKMELER: yandan açılan panellerin dikey sekmeleri, sol kenarda ortada alt alta — açık panelin sağ kenarına yapışır, onunla kayar.
-   Aynı anda tek panel açık: biri açılınca öteki kapanır. Her sekmede küçük bir simge + dik yazı; açık sekme beyaz, panele bakan kenarında
-   parlayan accent çizgi. İlk açılışta sekmeler sırayla süzülerek gelir; üstüne gelince yaylanarak dışarı çıkar.
+/* SOL SEKMELER: yandan açılan panellerin dikey sekmeleri — sol kenarda, ortada, alt alta AYRI düğmeler (Goker, 31 Ara 2026: "bitişik olması
+   güzel olmamış, düğme gibi görünsün"); açık panelin sağ kenarında durur, onunla kayar. Aynı anda tek panel açık: biri açılınca öteki kapanır. Her sekme küçük bir simge + dik yazı; açık sekme araç çubuğundaki etkin düğme
+   gibi: açık şeftali zemin, accent kenar. Önce araçlar (Edit · Space · Sketch), biraz boşlukla ayrılmış olarak kitaplıklar.
+   KISA EKRAN (Goker, 31 Ara 2026: "ekran küçülünce düğmelerin yazıları çok küçülüyor, onun yerine slider ekle"): düğmeler yazılarına göre boy
+   alır, sıkışmaz; sığmayınca şerit kendi içinde kayar (tekerlek · parmak · kenarındaki ince kaydırma çubuğu), devamı olan uç solar.
+   Yazı yalnız ekran aşırı kısalınca (SIDE_TINY) bir kademe iner: 11.5 → 10.5 px, daha küçüğü yok. Bunlar EKRANDA görünen boylardır: küçük ekranda bütün arayüz küçültülür (Input.ts), --k ile geri çarpılır.
    Kenar çubuğunun yanına açılan paneller (çekmece · menteşe · kalkar · askı · iç çekmece sahnesi) açıkken sekmeler söner (o panellerin
    üstüne binmesin; yeri korunur — sahne kımıldamaz). Telefonda yuva ekranı kaplarsa sekmeler ekranın sağ kenarına yaslanır (aynada).
    İleride yeni yan panel eklemek = SIDE_TABS'a bir satır. Çekmece atölyesinde gizli (orada şerit atölyenin parçası). */
 type SideKey = 'edit' | 'space' | 'sketch' | 'materials' | 'catalog' | 'accessories' | 'handles' | 'forms';
-const SIDE_TABS: { key: SideKey; label: string; title: string; icon: React.ReactNode }[] = [
+const SIDE_TABS: { key: SideKey; label: string; title: string; icon: React.ReactNode; /** yeni grup: üstünde biraz geniş boşluk */ group?: boolean }[] = [
   { key: 'edit', label: 'Edit', title: 'Parameters, assembly and accessories',
     icon: <><path d="M2.5 4h3.2M8.8 4h4.7M2.5 8h7M12.6 8h.9M2.5 12h1.6M7.2 12h6.3" /><circle cx="7.2" cy="4" r="1.5" /><circle cx="11" cy="8" r="1.5" /><circle cx="5.6" cy="12" r="1.5" /></> },
   { key: 'space', label: 'Space', title: 'Space tools — walls, floor',
     icon: <><path d="M2.5 13.5v-11h11v11H9" /><path d="M2.5 8.2h4.2M9 13.5v-3.2" /></> },
   { key: 'sketch', label: 'Sketch', title: 'Sketch tools',
     icon: <><path d="M10.6 2.4l3 3-8.2 8.2H2.4v-3z" /><path d="M9 4l3 3" /></> },
-  { key: 'materials', label: 'Materials', title: 'Materials — pick one, then click parts, walls or the floor',
-    icon: <><circle cx="8" cy="8" r="5.6" /><path d="M3.2 10.6c2.6-1.9 6.9-1.9 9.6 0" /><path d="M5.2 4.4c1.4 1.2 4.2 1.2 5.6 0" /></> },
+  { key: 'materials', label: 'Materials', group: true, title: 'Materials — pick one, then click parts, walls or the floor',
+    icon: <><path d="M8 2.4l5.6 2.9L8 8.2 2.4 5.3z" /><path d="M2.4 8.1L8 11l5.6-2.9" /><path d="M2.4 10.8L8 13.7l5.6-2.9" /></> },
   { key: 'catalog', label: 'Catalog', title: 'Module catalog — double-click a module, then click in the scene to place it',
     icon: <><path d="M2.6 2.8h10.8v10.4H2.6z" /><path d="M8 2.8v10.4M2.6 8h5.4" /><path d="M10.2 6.6v2.2M5.8 5v.9M5.8 10.2v.9" /></> },
   { key: 'accessories', label: 'Accessories', title: 'Accessory catalog — hanging rails, appliances, lights, things on the wall and the worktop: double-click one, then click in the scene',
-    icon: <><path d="M2.6 13.4h10.8" /><path d="M4.2 13.4V8.6h7.6v4.8" /><path d="M6.4 8.6V6.2a1.6 1.6 0 0 1 3.2 0v2.4" /><circle cx="8" cy="3.2" r="1" /></> },
+    icon: <><path d="M8 2v3.4" /><path d="M5.9 5.4h4.2l3.1 5H2.8z" /><path d="M6.2 10.4a1.8 1.8 0 0 0 3.6 0" /></> },
   { key: 'handles', label: 'Handles', title: 'Handle catalog — pick a handle, then put it on the scene, a module or the selected fronts',
-    icon: <><path d="M4.2 13V5.6a3.8 3.8 0 0 1 7.6 0V13" /><path d="M2.6 13h3.2M10.2 13h3.2" /></> },
+    icon: <><rect x="2.2" y="4.6" width="11.6" height="2.8" rx="1.4" /><path d="M4.8 7.4v4M11.2 7.4v4M3.4 11.4h2.8M9.8 11.4h2.8" /></> },
   { key: 'forms', label: 'Door forms', title: 'Door form catalog — pick a form, then put it on the fronts; New / Edit opens the door form workshop',
     icon: <><path d="M3 2.4h10v11.2H3z" /><path d="M5.4 4.8h5.2v6.4H5.4z" /></> },
 ];
+/** Sahne payı (ekranda görünen px): bunun altında boşluklar daralır · bunun altında yazı da bir kademe iner. */
+const SIDE_ROOMY = 870, SIDE_TINY = 360;
 const SIDE_CSS = `
-  @keyframes sdTabIn{0%{opacity:0;transform:translateX(-22px) scale(.92)}60%{opacity:1}100%{opacity:1;transform:none}}
-  @keyframes sdTabInR{0%{opacity:0;transform:translateX(22px) scale(.92)}60%{opacity:1}100%{opacity:1;transform:none}}
-  @keyframes sdDot{0%,100%{transform:scale(.75);opacity:.55}50%{transform:scale(1);opacity:1}}
-  .sd-tabs{position:absolute;top:0;width:${SIDE_TAB_W + 6}px;display:flex;flex-direction:column;justify-content:center;gap:10px;pointer-events:none;
-    transition:left ${PANEL_SLIDE},opacity .25s ease}
+  @keyframes sdIn{from{opacity:0;transform:translateX(-10px)}to{opacity:1;transform:none}}
+  @keyframes sdInR{from{opacity:0;transform:translateX(10px)}to{opacity:1;transform:none}}
+  .sd-tabs{--fs:calc(11.5px / var(--k,1));--ic:calc(15px / var(--k,1));--pad:12px;--gap:8px;--sep:7px;position:absolute;top:0;width:${SIDE_TAB_W}px;box-sizing:border-box;padding:8px 0;display:flex;flex-direction:column;justify-content:center;
+    pointer-events:none;transition:left ${PANEL_SLIDE},opacity .25s ease}
+  .sd-tabs.tight{--pad:7px;--gap:6px;--sep:5px;padding:6px 0}
+  .sd-tabs.tiny{--fs:calc(10.5px / var(--k,1));--ic:calc(14px / var(--k,1));--pad:7px;--gap:5px;--sep:4px;padding:4px 0}
   .sd-tabs.off{opacity:0}
-  .sd-tabs.off .sd-tab{pointer-events:none}
-  .sd-tab{position:relative;width:${SIDE_TAB_W}px;flex:0 1 104px;min-height:62px;padding:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:9px;
-    pointer-events:auto;cursor:pointer;outline:none;border:1px solid rgba(60,50,40,0.13);border-left:none;border-radius:0 12px 12px 0;
-    background:linear-gradient(180deg,rgba(255,254,251,0.95) 0%,rgba(245,242,236,0.95) 100%);backdrop-filter:blur(10px) saturate(1.3);-webkit-backdrop-filter:blur(10px) saturate(1.3);
-    box-shadow:inset 0 1px 0 #fff,inset -1px 0 0 rgba(255,255,255,0.7),3px 6px 16px -8px rgba(40,30,20,0.32),1px 1px 3px rgba(40,30,20,0.07);
-    animation:sdTabIn .7s cubic-bezier(0.22,1,0.36,1) backwards;
-    transition:transform .5s cubic-bezier(0.34,1.56,0.64,1),box-shadow .3s ease,background .3s ease,border-color .3s ease}
-  .sd-tab:nth-child(3){animation-delay:.08s}.sd-tab:nth-child(4){animation-delay:.16s}.sd-tab:nth-child(5){animation-delay:.24s}.sd-tab:nth-child(6){animation-delay:.32s}.sd-tab:nth-child(7){animation-delay:.4s}.sd-tab:nth-child(8){animation-delay:.48s}.sd-tab:nth-child(9){animation-delay:.56s}.sd-tab:nth-child(10){animation-delay:.64s}
-  .sd-tab svg{width:13px;height:13px;flex-shrink:0;fill:none;stroke:currentColor;stroke-width:1.35;stroke-linecap:round;stroke-linejoin:round;color:#a39b91;
-    transition:color .25s ease,transform .5s cubic-bezier(0.34,1.56,0.64,1)}
-  .sd-tab span{writing-mode:vertical-rl;transform:rotate(180deg);font:620 9.5px ${UI_FONT};letter-spacing:0.24em;text-transform:uppercase;color:#6f675f;
-    transition:color .25s ease}
-  .sd-tab i{position:absolute;bottom:9px;width:5px;height:5px;border-radius:50%;background:${P.accent};box-shadow:0 0 0 3px rgba(234,88,12,0.16),0 0 8px rgba(249,115,22,0.6);
-    animation:sdDot 1.3s ease-in-out infinite}
-  .sd-tab:hover{transform:translateX(4px);box-shadow:inset 0 1px 0 #fff,inset -1px 0 0 rgba(255,255,255,0.7),6px 10px 22px -10px rgba(40,30,20,0.38),2px 2px 5px rgba(40,30,20,0.08)}
-  .sd-tab:hover span,.sd-tab:hover svg{color:${P.accent}}
-  .sd-tab:hover svg{transform:rotate(-8deg) scale(1.12)}
-  .sd-tab:active{transform:translateX(2px) scale(.97);transition-duration:.12s}
-  .sd-tab.open{background:#fffefc;border-color:rgba(234,88,12,0.26);
-    box-shadow:inset 0 1px 0 #fff,4px 8px 22px -10px rgba(194,65,12,0.38),1px 1px 3px rgba(40,30,20,0.07)}
-  .sd-tab.open span{color:#c2410c}
-  .sd-tab.open svg{color:${P.accent}}
-  .sd-tab.open::before{content:'';position:absolute;left:0;top:24px;bottom:24px;width:2.5px;border-radius:0 3px 3px 0;
-    background:linear-gradient(180deg,#fdba74,#f97316 40%,#ea580c);box-shadow:0 0 10px rgba(249,115,22,0.55)}
-  .sd-tab:focus-visible{box-shadow:0 0 0 2px rgba(234,88,12,0.35),3px 6px 16px -8px rgba(40,30,20,0.32)}
-  /* Kısa ekran (sahne payı sekmeye yetmiyor): önce boşluk ve simge gider, sonra yazı küçülür — sekmeler birbirine binmez, ekrandan taşmaz. */
-  .sd-tabs.short{gap:5px;padding:5px 0;box-sizing:border-box}.sd-tabs.short .sd-tab{min-height:0}.sd-tabs.short .sd-tab svg{display:none}.sd-tabs.short .sd-tab i{bottom:4px}
-  .sd-tabs.mini{gap:3px;padding:3px 0}.sd-tabs.mini .sd-tab span{font-size:8px;letter-spacing:0.06em}
-  .sd-tabs.cover .sd-tab{border-left:1px solid rgba(60,50,40,0.13);border-right:none;border-radius:12px 0 0 12px;animation-name:sdTabInR}
-  .sd-tabs.cover .sd-tab:hover{transform:translateX(-4px)}
-  .sd-tabs.cover .sd-tab.open::before{left:auto;right:0;border-radius:3px 0 0 3px}
+  .sd-strip{position:relative;flex:0 1 auto;min-height:0;display:flex;flex-direction:column;pointer-events:auto;animation:sdIn .42s cubic-bezier(0.22,1,0.36,1) backwards}
+  .sd-tabs.off .sd-strip{pointer-events:none}
+  .sd-scroll{flex:0 1 auto;min-height:0;display:flex;flex-direction:column;gap:var(--sep);box-sizing:border-box;padding:2px 5px 3px 3px;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;scrollbar-width:none}
+  .sd-scroll::-webkit-scrollbar{display:none}
+  .sd-tab{position:relative;flex:none;width:100%;box-sizing:border-box;padding:var(--pad) 0;display:flex;flex-direction:column;align-items:center;gap:var(--gap);cursor:pointer;outline:none;
+    border:1px solid rgba(60,50,40,0.16);border-radius:8px;background:#fffefc;box-shadow:0 1px 2.5px rgba(40,30,20,0.10);color:#57514a;transition:background .16s ease,color .16s ease,border-color .16s ease,box-shadow .16s ease}
+  .sd-tab svg{width:var(--ic);height:var(--ic);flex-shrink:0;fill:none;stroke:currentColor;stroke-width:1.2;stroke-linecap:round;stroke-linejoin:round;opacity:.78;transition:opacity .16s ease,color .16s ease}
+  .sd-tab span{writing-mode:vertical-rl;transform:rotate(180deg);white-space:nowrap;font:500 var(--fs)/1 ${UI_FONT};letter-spacing:0.015em}
+  .sd-tab.group{margin-top:var(--sep)}
+  .sd-tab:hover:not(:disabled){background:#fff;border-color:rgba(60,50,40,0.34);color:${P.ink};box-shadow:0 2px 6px -1px rgba(40,30,20,0.18)}
+  .sd-tab:hover:not(:disabled) svg{opacity:1}
+  .sd-tab:active:not(:disabled){background:#f1ede6;box-shadow:none}
+  .sd-tab:disabled{opacity:.38;cursor:default}
+  .sd-tab.open,.sd-tab.open:hover:not(:disabled){background:#fff1e7;border-color:rgba(234,88,12,0.42);color:#b93c0a;box-shadow:none}
+  .sd-tab.open span{font-weight:600}
+  .sd-tab.open svg{color:${P.accent};opacity:1}
+  .sd-tab:focus-visible{box-shadow:0 0 0 2px rgba(234,88,12,0.4)}
+  .sd-tab i{position:absolute;top:calc(var(--pad) - 3px);right:5px;width:5px;height:5px;border-radius:50%;background:${P.accent};box-shadow:0 0 0 1.5px #fffefc}
+  /* Kaydırma çubuğu: düğmelerin sahneye bakan yanındaki boşlukta ince tutamak. */
+  .sd-bar{position:absolute;right:-2px;top:4px;bottom:4px;width:7px;touch-action:none;cursor:default}
+  .sd-bar b{position:absolute;right:2.5px;width:3px;border-radius:3px;background:rgba(60,50,40,0.28);transition:background .16s ease,width .16s ease}
+  .sd-bar:hover b,.sd-bar.drag b{width:4px;background:rgba(60,50,40,0.5)}
+  .sd-tabs.cover .sd-strip{animation-name:sdInR}
+  .sd-tabs.cover .sd-scroll{padding:2px 3px 3px 5px}
+  .sd-tabs.cover .sd-bar{right:auto;left:-2px}.sd-tabs.cover .sd-bar b{right:auto;left:2.5px}
+  @media (prefers-reduced-motion:reduce){.sd-strip{animation:none}}
 `;
+/** Şeridin kayan gövdesi: sığmayınca kenarda sürüklenebilir çubuk, devamı olan uçta solma; açılan sekme görünür alana getirilir. */
+const SideStrip: React.FC<{ open: SideKey | null; children: React.ReactNode }> = ({ open, children }) => {
+  const ref = useRef<HTMLDivElement>(null), track = useRef<HTMLDivElement>(null), grab = useRef(0);
+  const [m, setM] = useState({ top: 0, view: 1, all: 1 }), [drag, setDrag] = useState(false);
+  const read = useCallback(() => { const el = ref.current; if (el) setM({ top: el.scrollTop, view: el.clientHeight, all: el.scrollHeight }); }, []);
+  const show = useCallback((smooth: boolean) => {
+    const el = ref.current, on = el?.querySelector<HTMLElement>('.sd-tab.open'); if (!el || !on) return;
+    const a = on.getBoundingClientRect().top - el.getBoundingClientRect().top, b = a + on.offsetHeight, edge = 26;
+    if (a < edge || b > el.clientHeight - edge) el.scrollTo({ top: el.scrollTop + a - (el.clientHeight - on.offsetHeight) / 2, behavior: smooth ? 'smooth' : 'auto' });
+  }, []);
+  useEffect(() => { show(true); }, [open, show]);
+  useEffect(() => {
+    const el = ref.current; if (!el) return;
+    const ro = new ResizeObserver(() => { show(false); read(); });
+    ro.observe(el); for (const c of Array.from(el.children)) ro.observe(c);   // yazı tipi sonradan yüklenince düğmelerin boyu değişir
+    return () => ro.disconnect();
+  }, [read, show]);
+  const max = m.all - m.view, over = max > 1, size = Math.max(0.16, m.view / m.all), at = over ? Math.min(1, m.top / max) * (1 - size) : 0;
+  const mask = over ? `linear-gradient(to bottom,${m.top > 1 ? 'transparent 0,#000 22px' : '#000 0'},${m.top < max - 1 ? '#000 calc(100% - 22px),transparent 100%' : '#000 100%'})` : undefined;
+  const slide = (y: number) => {
+    const el = ref.current, r = track.current?.getBoundingClientRect(); if (!el || !r) return;
+    el.scrollTop = ((y - r.top) / r.height - grab.current) / (1 - size) * max;
+  };
+  return (
+    <div className="sd-strip">
+      <div ref={ref} className="sd-scroll" onScroll={read} style={{ maskImage: mask, WebkitMaskImage: mask }}>{children}</div>
+      {over && (
+        <div ref={track} className={`sd-bar${drag ? ' drag' : ''}`} data-side-slider="" aria-hidden
+          onPointerDown={e => {
+            if (e.button !== 0) return;
+            const r = e.currentTarget.getBoundingClientRect(), f = (e.clientY - r.top) / r.height;
+            grab.current = f >= at && f <= at + size ? f - at : size / 2;   // tutamağın dışına basılınca oraya gelir
+            e.preventDefault(); e.currentTarget.setPointerCapture(e.pointerId); setDrag(true); slide(e.clientY);
+          }}
+          onPointerMove={e => { if (drag) slide(e.clientY); }} onPointerUp={() => setDrag(false)} onPointerCancel={() => setDrag(false)}
+          onWheel={e => { if (ref.current) ref.current.scrollTop += e.deltaY; }}>
+          <b style={{ top: `${at * 100}%`, height: `${size * 100}%` }} />
+        </div>
+      )}
+    </div>
+  );
+};
 export const SideTabs: React.FC = () => {
   const sb = useAppStore(s => s.sidebarInset), win = useAppStore(s => !!s.drawerEdit), temp = useAppStore(s => !!s.tempBodyId);   // katalog modülü sahnede düzenleniyor: mekân aracı kapalı
   // yanında sahne / panel açan arayüzler (çekmece · menteşe · kalkar · askı · iç çekmece · hızlı gövde): sekmeler sahnenin üstüne binmesin
@@ -5549,7 +5592,7 @@ export const SideTabs: React.FC = () => {
   const space = useDraft(s => s.spaceOpen), sketch = useDraft(s => s.panelOpen), mat = useDraft(s => s.matOpen), cat = useDraft(s => s.catOpen), hdl = useDraft(s => s.hdlOpen), frm = useDraft(s => s.frmOpen), acc = useDraft(s => s.accOpen);
   const formShop = useForms(s => !!s.edit);   // kapak formu atölyesi: sahne atölyenin, sekmeler gizli
   const sketchCmd = useDraft(s => !!s.cmd), spaceBusy = useSpace(s => !!s.tool || !!s.move), matBusy = useMats(s => !!s.tool), accBusy = useItems(s => !!s.placing), catBusy = useDraft(s => s.catPlacing) && !accBusy;
-  const { bottom: chromeBottom, top: chromeTop, h: vh, w: vw } = useChrome(), room = (vh - chromeTop - chromeBottom) / SIDE_TABS.length;
+  const { bottom: chromeBottom, top: chromeTop, h: vh, w: vw } = useChrome(), k = appScale(), room = (vh - chromeTop - chromeBottom) * k;
   const open: SideKey | null = sb > 0 ? 'edit' : space ? 'space' : sketch ? 'sketch' : mat ? 'materials' : cat ? 'catalog' : acc ? 'accessories' : hdl ? 'handles' : frm ? 'forms' : null;
   // Tek yuva: Space / Sketch / Materials açılınca sola yaslı şerit kapanır; şerit açılınca (sekme, gövdeye çift tık) onlar kapanır.
   // Çekmece atölyesinde dokunulmaz (Sketch orada atölyenin içinde, şerit atölyenin ayar sütunu).
@@ -5575,13 +5618,14 @@ export const SideTabs: React.FC = () => {
     else { if (sb > 0) st.requestSidebarClose(); if (k === 'space') setSpaceOpen(true); else if (k === 'sketch') setPanelOpen(true); else if (k === 'materials') setMatOpen(true); else if (k === 'catalog') setCatOpen(true); else if (k === 'handles') setHdlOpen(true); else if (k === 'accessories') setAccOpen(true); else setFrmOpen(true); }
   };
   return (
-    <div data-side-tabs="" className={`sd-tabs${room < 108 ? ' short' : ''}${room < 78 ? ' mini' : ''}${cover ? ' cover' : ''}${beside && open === 'edit' ? ' off' : ''}`}
-      style={{ left: cover ? `calc(100% - ${SIDE_TAB_W}px)` : left, bottom: chromeBottom, zIndex: 45 }}>
+    <div data-side-tabs="" className={`sd-tabs${room < SIDE_TINY ? ' tiny' : room < SIDE_ROOMY ? ' tight' : ''}${cover ? ' cover' : ''}${beside && open === 'edit' ? ' off' : ''}`}
+      style={{ left: cover ? `calc(100% - ${SIDE_TAB_W}px)` : left, bottom: chromeBottom, zIndex: 45, ['--k' as string]: k }}>
       <style>{SIDE_CSS}</style>
+      <SideStrip open={open}>
       {SIDE_TABS.map(t => {
         const on = t.key === open, busy = t.key === 'sketch' ? sketchCmd : t.key === 'space' ? spaceBusy : t.key === 'materials' ? matBusy : t.key === 'catalog' ? catBusy : t.key === 'accessories' ? accBusy : false;
         return (
-          <button key={t.key} type="button" className={`sd-tab ${on ? 'open' : 'shut'}`} onClick={() => click(t.key)} aria-expanded={on} disabled={temp && t.key === 'space'}
+          <button key={t.key} type="button" className={`sd-tab ${on ? 'open' : 'shut'}${t.group ? ' group' : ''}`} onClick={() => click(t.key)} aria-expanded={on} disabled={temp && t.key === 'space'}
             title={temp && t.key === 'space' ? 'Save or cancel the module first' : on ? `Close — ${t.title}` : t.title}>
             <svg viewBox="0 0 16 16" aria-hidden>{t.icon}</svg>
             <span>{t.label}</span>
@@ -5589,6 +5633,7 @@ export const SideTabs: React.FC = () => {
           </button>
         );
       })}
+      </SideStrip>
     </div>
   );
 };
