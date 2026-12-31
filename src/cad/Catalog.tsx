@@ -36,7 +36,7 @@ import { wallSnapFaces } from './Space';
 import {
   type CatCategory, type CatGroup, type CatModule, type ModBox, type Placement, type Pose, DESC_MAX, LINE_VIEW, PLACEMENTS,
   addCategory, addGroup, autoCode, cancelPlacing, catOf, catScene, closeModuleEdit, codeOf, deleteCategory, deleteGroup, deleteModule, drawModuleView, freeCode, insertModule, lineThumb, liveModule, liveParams, loadCatalog,
-  moduleEditDirty, moduleLocked, moduleParams, moveCategory, openModuleEdit, patchModule, patchModuleParam, placementOf, previewUrl, releaseModuleView, renameCategory, renameGroup, resetModuleValues, rotatePlacing, saveModule, sceneModBoxes, selectModule,
+  isYagoModule, moduleEditDirty, moduleParams, moveCategory, openModuleEdit, patchModule, patchModuleParam, placementOf, previewUrl, releaseModuleView, renameCategory, renameGroup, resetModuleValues, rotatePlacing, saveModule, sceneModBoxes, selectModule,
   setBodyPlacement, setModuleValue, setOpenCat, setWallBase, solvePose, sortedCats, sortedGroups, startPlacing, treeLocked, useCatalog,
 } from './CatalogService';
 import { errText } from '../Cloud';
@@ -403,11 +403,11 @@ function ModelStage({ m, onTurned }: { m: CatModule; onTurned: (b: boolean) => v
     </>
   );
 }
-function Preview({ m, off, onEdit, slim }: { m: CatModule | null; off: boolean; /** düzenleme sayfasında: yalnız küçük görünüş (yer parametrelere kalır) */ slim?: boolean; /** düzenleme sayfasını açar (yoksa / kilitliyse kalem çıkmaz) */ onEdit?: (desc: boolean) => void }) {
+function Preview({ m, off, onEdit, slim }: { m: CatModule | null; off: boolean; /** düzenleme sayfasında: yalnız küçük görünüş (yer parametrelere kalır) */ slim?: boolean; /** düzenleme sayfasını açar (yoksa kalem çıkmaz) */ onEdit?: (desc: boolean) => void }) {
   const [photo, setPhoto] = useState(false), [turned, setTurned] = useState(false), [reset, setReset] = useState(0);
   const vals = useCatalog(s => (m && s.draft?.id === m.id ? s.draft.vals : undefined)), live = useMemo(() => (m ? liveModule(m, vals) : null), [m, vals]);
   useEffect(() => { setPhoto(false); }, [m?.id]);
-  const can = !!m && !moduleLocked(m) && !!onEdit, hasPhoto = !!m && (!!m.preview || !!m.legacy?.img || !!(m as CatModule & { legacyImg?: string }).legacyImg);
+  const can = !!m && !!onEdit, hasPhoto = !!m && (!!m.preview || !!m.legacy?.img || !!(m as CatModule & { legacyImg?: string }).legacyImg);
   return (
     <div className="ct-prev" data-cat-preview={m?.id ?? ''} style={off ? { opacity: 0.55, pointerEvents: 'none' } : undefined}>
       <div className="yd-band">
@@ -419,7 +419,7 @@ function Preview({ m, off, onEdit, slim }: { m: CatModule | null; off: boolean; 
       </div>
       <div className="ct-stage" style={slim ? { height: 132 } : undefined}>
         {!live || !m ? <span className="msg">Select a module</span> : photo ? <Photo m={m} /> : <ModelStage key={reset} m={live} onTurned={setTurned} />}
-        {live && m && <span className={`ct-dim${live !== m ? ' mod' : ''}`}>{sizeTxt(live)} mm · {m.placement === 'wall' ? 'wall' : 'base'}{moduleLocked(m) ? ' · Yago' : ''}</span>}
+        {live && m && <span className={`ct-dim${live !== m ? ' mod' : ''}`}>{sizeTxt(live)} mm · {m.placement === 'wall' ? 'wall' : 'base'}{isYagoModule(m) ? ' · Yago' : m.over ? ' · Yago, edited' : ''}</span>}
         {m && !off && !slim && <button className="yd-btn pri" onClick={() => startPlacing(m.id)} title="Place it in the scene — or double-click the module" data-cat-place={m.id}><Check size={14} strokeWidth={2.6} />Place</button>}
         {m && (
           <div className="ct-sbtns">
@@ -459,8 +459,8 @@ function EditPage({ m, groups, cats, body, live, focusDesc }: { m: CatModule; gr
       {!live && <div className="ct-row" style={{ justifyContent: 'flex-end', padding: `12px ${PAD}px 0` }}>
         <button className="yd-btn sec" disabled={!body || !!busy} onClick={() => body && void saveModule(body.id, { name: m.name, code: m.code, cat: catOf(m, cats), replace: m.id })}
           title={body ? 'Replace this entry with the module selected in the scene (its parameters too)' : 'Select a module in the scene to replace this entry with it'} data-cat-update={m.id}><RefreshCw size={12} strokeWidth={2.2} />Update</button>
-        <button className="yd-btn sec del" onClick={() => (sure ? void deleteModule(m.id) : setSure(true))} title="Delete from the catalog" data-cat-delete={m.id}
-          style={sure ? { color: '#b91c1c', background: '#fef4f2', boxShadow: '0 0 0 1px #f1c7bd' } : undefined}><Trash2 size={12} strokeWidth={2.2} />{sure ? 'Sure?' : 'Delete'}</button>
+        {!isYagoModule(m) && <button className="yd-btn sec del" onClick={() => (sure ? void deleteModule(m.id) : setSure(true))} title={m.over ? 'Drop your changes and use the module as Yago made it' : 'Delete from the catalog'} data-cat-delete={m.id}
+          style={sure ? { color: '#b91c1c', background: '#fef4f2', boxShadow: '0 0 0 1px #f1c7bd' } : undefined}>{m.over ? <RotateCcw size={12} strokeWidth={2.2} /> : <Trash2 size={12} strokeWidth={2.2} />}{sure ? 'Sure?' : m.over ? 'Back to Yago’s' : 'Delete'}</button>}
       </div>}
     </div>
   );
@@ -587,7 +587,7 @@ export const CatalogDock: React.FC = () => {
   // Kopya yerleşirken (sahnedeki modülden — katalog kaydı değil) panelde ölçü şeridi / yerleştirme satırı açılmaz.
   const pm = placing && !placing.copyOf ? placing.item : null, pmBase = pm ? items.find(m => m.id === pm.id) ?? pm : null;
   // Sahnede düzenleme sürüyorsa panel yalnız o modülün Details sayfasını gösterir (kataloğa Save / Cancel ile dönülür).
-  const editId = session?.id ?? edit?.id ?? null, editing = !pm && !form && editId ? items.find(m => m.id === editId && !moduleLocked(m)) ?? null : null;
+  const editId = session?.id ?? edit?.id ?? null, editing = !pm && !form && editId ? items.find(m => m.id === editId) ?? null : null;
   const openEdit = (id: string, desc: boolean) => { if (desc) setEdit({ id, desc }); else void openModuleEdit(id).then(ok => { if (!ok && !useCatalog.getState().editing) setEdit({ id, desc: false }); }); };
   const barName = pm ? 'Place' : form ? 'Save module' : editing ? 'Edit module' : 'Catalog';
 
@@ -659,7 +659,7 @@ export const CatalogDock: React.FC = () => {
                 <div className="ct-grid" data-cat-grid="">
                   {shown.map((m, i) => (
                     <div key={m.id} role="button" tabIndex={0} className={`ct-tile${m.id === selId ? ' sel' : ''}`} style={{ ['--d' as string]: `${Math.min(i, 24) * 16}ms` }} data-mod={m.id} aria-pressed={m.id === selId}
-                      aria-label={`${codeOf(m)} — ${m.name}, ${sizeTxt(m)} mm`} draggable={!moduleLocked(m)}
+                      aria-label={`${codeOf(m)} — ${m.name}, ${sizeTxt(m)} mm`} draggable
                       onDragStart={e => { dragMod = m.id; setTip(null); e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', m.name); e.currentTarget.classList.add('dragging'); }}
                       onDragEnd={e => { dragMod = null; e.currentTarget.classList.remove('dragging'); setOver(null); }}
                       onClick={() => selectModule(m.id)} onDoubleClick={() => { setTip(null); startPlacing(m.id); }}

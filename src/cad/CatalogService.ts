@@ -12,7 +12,10 @@
      katalog/paket/<kayıt>.json    gövdenin TAM dökümü (ProjectFile.BodyPack: paneller, kapaklar, arkalıklar, bazalar, çekmeceler, delikler,
                                    katman ve malzeme atamaları) — yalnız yerleştirirken okunur
      katalog/onizleme/<kayıt>.webp stüdyo ışığında çizilmiş önizleme
-   Listede Yago'nun varsayılan kataloğu + firmanın kendi kayıtları birlikte görünür; varsayılanları yalnız Yago değiştirir.
+   Listede Yago'nun varsayılan kataloğu + firmanın kendi kayıtları birlikte görünür. Firma Yago'nun modülünü değiştirirse değişiklik kendi
+   klasöründe aynı yola yazılır ve Yago'nunkini örter (Yago'nunki olduğu gibi kalır; firmanınki silinince geri gelir):
+     yalnız kod / ad / başlık / parametre  → { v: 2, id, $yama: { değişen alanlar } } — gövdesi Yago'dan güncellenmeye devam eder
+     gövdenin kendisi (Edit module · Save) → kart + döküm + önizleme bütün hâliyle — o modül artık firmanındır
 
    KOD + ÇİZGİSEL GÖRSEL (Goker, 22 Ara 2026: "küçük görsellerin altında kodları yazsın, üzerine gelince açıklaması; küçük görseller atanmış
    malzemeye göre değil KAPAK ve GÖVDE katmanına göre, çizgileri çok net; altta dolabı büyük görüp çevirebileyim"): kartta kısa `code` +
@@ -48,6 +51,8 @@ export interface CatCategory { id: string; name: string; group: string; order: n
 interface Tree { v: 1; groups: CatGroup[]; cats: CatCategory[] }
 /** Silüet parçasının katmanı: b gövde (Body) · d kapak / çekmece (Door) · g cam · h donanım (ayak, kulp — panel olmayan parça). */
 export type PartKind = 'b' | 'd' | 'g' | 'h';
+/** Firmanın Yago modülünde değiştirdiği kart alanları (null = alan silindi). */
+type Yama = Partial<Record<'name' | 'code' | 'cat' | 'placement' | 'params' | 'updated_at', unknown>>;
 export interface CatModule {
   v: 2; id: string; /** açıklama (üzerine gelince / önizlemenin altında) */ name: string; cat: string; placement: Placement;
   /** kısa kod (kutucuğun altında): "B60", "W80-2D" … — eski kayıtta yok, `codeOf` ölçüden türetir */ code?: string;
@@ -60,7 +65,8 @@ export interface CatModule {
   /** parçaların katmanı — `parts` ile aynı sırada, parça başına bir harf (PartKind). Eski kayıtta yok: `kindsOf` konumdan tahmin eder. */ kinds?: string;
   /** önizleme dosyalarının yolu (büyük · kutucuk) + sürümü (yenilenince tarayıcı önbelleği aşılır) */ preview: string | null; thumb?: string | null; pv: number;
   created_at: string; updated_at: string;
-  /** Yago'nun varsayılan kataloğundan mı (firma değiştiremez) */ scope?: 'company' | 'default';
+  /** dosyanın durduğu klasör: firmanın kendisi / Yago'nun varsayılan kataloğu */ scope?: 'company' | 'default';
+  /** firmanın değiştirdiği Yago modülü */ over?: boolean; /** `over` iken yalnız bu alanlar firmanın (yoksa kaydın tamamı) */ yama?: Yama;
   /** eski biçim (v1) kayıt: döküm ve görsel kartın içinde */ legacy?: { pack?: BodyPack; img?: string };
 }
 /** Yerleştirme pozu. `wall` / `mod` = yapıştığı duvar yüzü / komşu modül (yoksa null). */
@@ -105,7 +111,8 @@ export function setWallBase(v: number): void {
 }
 export const setOpenCat = (id: string | null) => cset({ openCat: id });
 export const selectModule = (id: string | null) => cset(s => ({ selId: id, draft: s.draft?.id === id ? s.draft : null }));
-export const moduleLocked = (m: CatModule): boolean => m.scope === 'default' && !isAdmin();
+/** Yago'nun, firmanın dokunmadığı modülü mü (silinemez; değiştirilince firmaya özel hâli oluşur). */
+export const isYagoModule = (m: CatModule): boolean => m.scope === 'default' && !isAdmin();
 export const treeLocked = (id: string): boolean => !isAdmin() && cget().locked.includes(id);
 export const sortedGroups = (gs: CatGroup[]) => [...gs].sort((a, b) => a.order - b.order);
 export const sortedCats = (cs: CatCategory[]) => [...cs].sort((a, b) => a.order - b.order);
@@ -257,12 +264,15 @@ export function loadCatalog(force = false): Promise<void> {
       const metas = list.filter(f => META_RE.test(f.path) && f.path !== TREE_PATH), out: CatModule[] = [], seen = new Set<string>();
       for (let i = 0; i < metas.length; i += 6) {
         await Promise.all(metas.slice(i, i + 6).map(async f => {
-          const key = `${f.scope}|${f.path}`, tag = `${f.etag ?? ''}|${f.updated_at}|${f.size}`, hit = metaCache.get(key);
+          const key = `${f.scope}|${f.path}`, tag = `${f.etag ?? ''}|${f.updated_at}|${f.size}|${f.over ?? ''}`, hit = metaCache.get(key);
           seen.add(key);
           if (hit && hit.tag === tag) { out.push(hit.meta); return; }
-          const raw = await files.getJson<CatModule | V1>(f.path, f.scope).catch(() => null);
+          let raw = await files.getJson<CatModule | V1>(f.path, f.scope).catch(() => null);
+          const yama = (raw as { $yama?: Yama } | null)?.$yama;
+          if (yama) raw = await files.getJson<CatModule | V1>(f.path, 'default').catch(() => null);
           if (!raw || !raw.id) return;
-          const meta: CatModule = { ...(okMeta(raw) ? raw : fromV1(raw as V1)), scope: f.scope };
+          const base = okMeta(raw) ? raw : fromV1(raw as V1), meta: CatModule = { ...(yama ? withYama(base, yama) : base), scope: f.scope, ...(f.over ? { over: true } : {}) };
+          if (hit) packs.delete(meta.id);   // değişti: dökümü de yeniden iner
           metaCache.set(key, { tag, meta }); out.push(meta);
         }));
       }
@@ -276,10 +286,12 @@ export function loadCatalog(force = false): Promise<void> {
   })();
   return loadJob;
 }
+const withYama = (m: CatModule, y: Yama): CatModule => { const n = { ...m, yama: y } as unknown as Record<string, unknown>; for (const [k, v] of Object.entries(y)) if (v === null) delete n[k]; else n[k] = v; return n as unknown as CatModule; };
 /** Kartı (döküm / görsel olmadan) buluta yazar ve listede günceller. */
 async function writeMeta(m: CatModule): Promise<void> {
   const { legacy, ...rest } = m;
-  delete rest.scope;   // kapsam dosyanın durduğu klasörden okunur, karta yazılmaz
+  delete rest.scope; delete rest.over; delete rest.yama;   // kapsam dosyanın durduğu klasörden okunur, karta yazılmaz
+  if (m.yama) { await files.putJson(metaPath(m.id), { v: 2, id: m.id, $yama: m.yama }); return; }
   // Eski kayıt düzenlenince yeni biçime geçer: dökümü ayrı dosyaya yazılır.
   if (legacy?.pack) { await files.putJson(packPath(m.id), legacy.pack); packs.set(m.id, legacy.pack); }
   await files.putJson(metaPath(m.id), legacy?.img ? { ...rest, legacyImg: legacy.img } : rest);
@@ -288,20 +300,27 @@ const putItem = (m: CatModule) => cset(s => ({ items: s.items.some(x => x.id ===
 /** Kod · açıklama · başlık · yerleşim tipi · parametre (tip / açıklama) değişikliği. */
 export async function patchModule(id: string, patch: Partial<Pick<CatModule, 'name' | 'code' | 'cat' | 'placement' | 'params'>>): Promise<boolean> {
   const cur = cget().items.find(m => m.id === id);
-  if (!cur || moduleLocked(cur)) return false;
-  const next: CatModule = { ...cur, ...patch, name: patch.name != null ? cleanName(patch.name, cur.name, DESC_MAX) : cur.name, updated_at: new Date().toISOString() };
+  if (!cur) return false;
+  let next: CatModule = { ...cur, ...patch, name: patch.name != null ? cleanName(patch.name, cur.name, DESC_MAX) : cur.name, updated_at: new Date().toISOString() };
   if (patch.code != null) { const c = cleanCode(patch.code); if (c) next.code = c; else delete next.code; }
+  if (isYagoModule(cur) || cur.yama) {
+    const y: Yama = { ...cur.yama, updated_at: next.updated_at };
+    for (const k of Object.keys(patch) as Array<keyof typeof patch>) y[k] = next[k] ?? null;
+    next = { ...next, scope: 'company', over: true, yama: y };
+  }
   putItem(next);
-  try { await writeMeta(next); if (next.legacy) putItem({ ...next, legacy: { img: next.legacy.img } }); cset({ err: null }); return true; }
+  try { await writeMeta(next); if (next.legacy && !next.yama) putItem({ ...next, legacy: { img: next.legacy.img } }); cset({ err: null }); return true; }
   catch (e) { putItem(cur); cset({ err: `The change could not be saved — ${errText(e)}` }); return false; }
 }
+/** Modülü siler. Firmanın değiştirdiği Yago modülünde: değişiklik kalkar, Yago'nun hâli geri gelir. */
 export async function deleteModule(id: string): Promise<boolean> {
   const cur = cget().items.find(m => m.id === id);
-  if (!cur || moduleLocked(cur)) return false;
+  if (!cur || isYagoModule(cur)) return false;
   try {
     await files.remove(metaPath(id));
     await Promise.all([files.remove(packPath(id)).catch(() => undefined), ...[cur.preview, cur.thumb].map(p => (p ? files.remove(p).catch(() => undefined) : undefined))]);
     packs.delete(id);
+    if (cur.over) { await loadCatalog(true); return true; }   // firmanın hâli kalktı: Yago'nunki geri gelir
     cset(s => ({ items: s.items.filter(m => m.id !== id), selId: s.selId === id ? null : s.selId, err: null }));
     return true;
   } catch (e) { cset({ err: `The module could not be deleted — ${errText(e)}` }); return false; }
@@ -328,7 +347,6 @@ export async function saveModule(shapeId: string, opts: { name: string; code?: s
   const body = shapeById(shapeId);
   if (!body) { cset({ err: 'Select a module in the scene first.' }); return null; }
   const old = opts.replace ? cget().items.find(m => m.id === opts.replace) ?? null : null;
-  if (old && moduleLocked(old)) return null;
   cset({ busy: 'Rendering the preview…', err: null });
   try {
     await flushTree();
@@ -356,7 +374,7 @@ export async function saveModule(shapeId: string, opts: { name: string; code?: s
     };
     await files.putJson(metaPath(id), meta);
     packs.set(id, pack);
-    putItem({ ...meta, scope: isAdmin() ? 'default' : 'company' });
+    putItem({ ...meta, scope: isAdmin() ? 'default' : 'company', ...(!isAdmin() && old && (old.over || old.scope === 'default') ? { over: true } : {}) });
     cset({ busy: null, openCat: opts.cat, selId: id });
     return meta;
   } catch (e) {
@@ -1058,7 +1076,7 @@ const waitMs = (ms: number) => new Promise<void>(r => setTimeout(r, ms));
 /** Modülü sahnede düzenlemeye açar. Kaydı okunamazsa / kurulamazsa false (hata çubukta yazar). */
 export async function openModuleEdit(id: string): Promise<boolean> {
   const m = cget().items.find(x => x.id === id), app = useAppStore.getState();
-  if (!m || moduleLocked(m) || app.drawerEdit || cget().editing || cget().busy) return false;
+  if (!m || app.drawerEdit || cget().editing || cget().busy) return false;
   cancelPlacing();
   cset({ editing: { id, shapeId: null, phase: 'open', sig: '' }, err: null, draft: null, selId: id });
   try {

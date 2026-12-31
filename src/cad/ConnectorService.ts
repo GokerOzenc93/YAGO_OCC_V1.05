@@ -23,6 +23,7 @@ import {
 } from './store';
 import { type Vec3, genId, getFacesAndGroups, largestFaceNormal, localBboxOf, outlineGeometry, panelHasRotation, round1, isFaceKind, roleOfNormal, vdot } from './Geometry';
 import { type ToolSpec } from './CutWorker';
+import { hazirFetch } from '../Cloud';
 import { type HoleCutter, CONNECTOR_LAYOUTS_ID, EDGE_BAND_CONFIG_ID, PANEL_TYPE_CONFIG_ID, holeCutterBox, holeCutterOf, importAccessoryFile, libraryDelete, libraryPut } from './AccessoryService';
 import { isDoorPanel } from './DoorService';
 // BackService ↔ PanelGroupService ↔ ConnectorService döngüsel: yalnız fonksiyon içinde kullanılır (üst düzeyde okuma yok).
@@ -1928,7 +1929,7 @@ let _pack: Promise<{ index: Record<string, [number, number]>; bytes: ArrayBuffer
 function modelPack(): NonNullable<typeof _pack> {
   return (_pack ??= (async () => {
     try {
-      const res = await fetch(`${import.meta.env.BASE_URL}connector-models.pack`); if (!res.ok) return null;
+      const res = await hazirFetch('connector-models.pack'); if (!res.ok) return null;
       const bytes = await res.arrayBuffer(), n = new DataView(bytes).getUint32(0, true);
       return { index: JSON.parse(new TextDecoder().decode(new Uint8Array(bytes, 4, n))) as Record<string, [number, number]>, bytes, base: 4 + n };
     } catch (err) { console.warn('[YAGO][BAĞLAYICI] model paketi okunamadı:', err); return null; }

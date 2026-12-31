@@ -9,6 +9,7 @@
 
    Klasör düzeni (R2 anahtarı = klasör + '/' + yol):
      varsayilan/…                 Yago (admin firma) klasörü = programın varsayılan verileri; her firma OKUR, yalnız Yago yazar
+       └ hazir/…                  programla gelen modeller ve levha dokuları; yayından buraya aktarılır (bkz. HAZIR DOSYALAR), herkese buradan gider
      firmalar/<firma>/…           firmanın kendi alanı (tüm kullanıcılarının ortak kotası)
         cizimler/ · katalog/ · kutuphane/ · gorseller/ · belgeler/   ← dosya tipine göre alt klasörler (istemci belirler)
 
@@ -61,8 +62,10 @@ const SCHEMA = [
      id TEXT PRIMARY KEY, company_id TEXT NOT NULL, path TEXT NOT NULL, size INTEGER NOT NULL, content_type TEXT, storage TEXT NOT NULL, etag TEXT,
      created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, updated_by TEXT, UNIQUE(company_id, path))`,
   `CREATE TABLE IF NOT EXISTS file_chunks (file_id TEXT NOT NULL, idx INTEGER NOT NULL, data BLOB NOT NULL, PRIMARY KEY(file_id, idx))`,
+  /* programla gelen dosyanın depoya EN SON aktarılan sürümü (dosya sonradan silinse de satır durur → kendiliğinden geri gelmez) */
+  `CREATE TABLE IF NOT EXISTS seed_files (path TEXT PRIMARY KEY, h TEXT NOT NULL, at INTEGER NOT NULL)`,
 ];
-const SCHEMA_V = '1';
+const SCHEMA_V = '2';
 let schemaReady = null;
 function ensureSchema(env) {
   return (schemaReady ??= (async () => {
@@ -249,6 +252,7 @@ async function blobDelete(env, storage, folder, file) {
 }
 /** Varsayılan (Yago) klasörünün sahibi. */
 async function adminCompany(env) { return env.DB.prepare(`SELECT id, folder FROM companies WHERE is_admin = 1 ORDER BY created_at LIMIT 1`).first(); }
+/** Listede `over`: firmanın dosyası Yago'nun aynı yoldaki dosyasını örtüyor → Yago'nunkinin sürümü (firmanınki silinirse o geri görünür). */
 const fileView = (f, scope) => ({ path: f.path, size: f.size, content_type: f.content_type, etag: f.etag, updated_at: f.updated_at, scope });
 
 /** LİSTE: ?prefix=kutuphane/&scope=company|default|all  — "all": önce varsayılanlar, firmanın aynı yoldaki dosyası onu örter. */
@@ -261,7 +265,8 @@ async function filesList(url, env, me) {
   if (scope === 'company') return { files: await q(me.company_id, 'company') };
   const adm = await adminCompany(env), def = adm ? await q(adm.id, 'default') : [];
   if (scope === 'default') return { files: def };
-  const own = await q(me.company_id, 'company'), mine = new Set(own.map(f => f.path));
+  const own = await q(me.company_id, 'company'), mine = new Set(own.map(f => f.path)), base = new Map(def.map(f => [f.path, f]));
+  for (const f of own) { const b = base.get(f.path); if (b) f.over = `${b.etag || ''}|${b.updated_at}`; }
   return { files: [...def.filter(f => !mine.has(f.path)), ...own].sort((x, y) => (x.path < y.path ? -1 : x.path > y.path ? 1 : 0)) };
 }
 /** OKU: ?path=…&scope=company|default|all ("all": firmada yoksa varsayılandan). */
@@ -324,6 +329,66 @@ async function storageInfo(env, me) {
     `SELECT CASE WHEN instr(path, '/') > 0 THEN substr(path, 1, instr(path, '/') - 1) ELSE '' END AS folder, COUNT(*) AS n, SUM(size) AS bytes
      FROM files WHERE company_id = ? GROUP BY folder ORDER BY bytes DESC`).bind(me.company_id).all()).results;
   return { ...co, backend: backend(env), file_count: rows.reduce((a, r) => a + r.n, 0), folders: rows.map(r => ({ folder: r.folder, count: r.n, bytes: r.bytes || 0 })) };
+}
+/* ───────────────────────────── HAZIR DOSYALAR (dağıtım deposu) ─────────────────────────────
+   Programla gelen aksesuar modelleri ve levha dokuları (public/boards, public/decor, *.pack) Yago'nun deposunda durur: varsayilan/hazir/<yol>.
+   Yönetici depoda görür, bütün firmalar oradan okur. Yayının içindeki kopya yalnız KAYNAK ve YEDEKTİR: depoda olmayan dosya oradan verilir.
+   · Liste derlemede yazılır: dist/_hazir.json → [[yol, boy, md5], …] (vite.config.ts › hazirList).
+   · Aktarma: yönetici panele girince istemci POST /admin/hazir'i `remaining` 0 olana dek çağırır (Workers alt istek sınırı → her çağrıda birkaç dosya).
+   · Yeni yayında değişen dosya yeniden aktarılır; yöneticinin elle değiştirdiği (updated_by ≠ 'program') ya da sildiği dosyaya dokunulmaz. */
+const HAZIR = 'hazir/', HAZIR_BATCH = 12, PROGRAM = 'program';
+const HAZIR_MIME = { webp: 'image/webp', glb: 'model/gltf-binary', json: 'application/json', txt: 'text/plain; charset=utf-8' };
+const mimeOf = path => HAZIR_MIME[path.split('.').pop()] || 'application/octet-stream';
+let hazirList = null;
+const hazirManifest = (env, origin) => (hazirList ??= (env.ASSETS ? env.ASSETS.fetch(new URL('/_hazir.json', origin)).then(r => (r.ok ? r.json() : [])) : Promise.resolve([]))
+  .then(l => (Array.isArray(l) ? l : [])).catch(() => { hazirList = null; return []; }));
+const assetUrl = (path, origin) => new URL(`/${path.split('/').map(encodeURIComponent).join('/')}`, origin);
+/** Dizin: { yol: sürüm } — istemci adrese sürümü yazar, dosya tarayıcıda kalıcı saklanır (değişince adres de değişir). Yeni yayınla gelip henüz
+ *  aktarılmamış dosya dizine girmez: istemci onu yayının içinden okur (yeni program eski dosyayla karşılaşmasın). */
+async function hazirIndex(env, url) {
+  const adm = env.BUCKET ? await adminCompany(env) : null; if (!adm) return { files: {} };
+  const rows = (await env.DB.prepare(`SELECT path, etag, updated_by FROM files WHERE company_id = ? AND ${PATH_STARTS} AND storage = 'r2'`).bind(adm.id, HAZIR, HAZIR).all()).results;
+  const now_ = new Map((await hazirManifest(env, url)).map(([path, , h]) => [path, h]));
+  const fresh = f => { const h = now_.get(f.path.slice(HAZIR.length)); return f.updated_by !== PROGRAM || h === undefined || h === f.etag; };
+  return { files: Object.fromEntries(rows.filter(fresh).map(f => [f.path.slice(HAZIR.length), f.etag || ''])) };
+}
+/** Herkese açık okuma (yalnız hazir/): dosyalar zaten yayının içinde de açıktır; <img> ve doku yükleyicisi oturum başlığı gönderemez. */
+async function hazirGet(env, url, path) {
+  const head = v => ({ 'Content-Type': mimeOf(path), 'Cache-Control': v ? 'public, max-age=31536000, immutable' : 'no-cache', ...CORS });
+  const o = env.BUCKET ? await env.BUCKET.get(objectKey('varsayilan', HAZIR + path)) : null;
+  if (o) return new Response(o.body, { headers: { ...head(url.searchParams.get('v')), 'Content-Length': String(o.size) } });
+  if (env.ASSETS && (await hazirManifest(env, url)).some(f => f[0] === path)) { const a = await env.ASSETS.fetch(assetUrl(path, url)); if (a.ok) return new Response(a.body, { headers: head(false) }); }
+  fail(404, 'Dosya bulunamadı.');
+}
+/** Bir parti dosyayı yayından depoya aktarır. Döner: { total, moved, remaining }. */
+async function hazirSync(env, url, me) {
+  if (!env.BUCKET) fail(400, 'R2 kovası bağlı değil: hazır dosyalar depoya aktarılamaz.');
+  const list = await hazirManifest(env, url);
+  const seen = new Map((await env.DB.prepare(`SELECT path, h FROM seed_files`).all()).results.map(r => [r.path, r.h]));
+  const todo = list.filter(([path, , h]) => seen.get(path) !== h), part = todo.slice(0, HAZIR_BATCH);
+  if (part.length) {
+    const have = new Map((await env.DB.prepare(`SELECT * FROM files WHERE company_id = ? AND path IN (${part.map(() => '?').join(',')})`).bind(me.company_id, ...part.map(f => HAZIR + f[0])).all()).results.map(f => [f.path, f]));
+    const co = await env.DB.prepare(`SELECT quota_bytes, used_bytes FROM companies WHERE id = ?`).bind(me.company_id).first();
+    const need = part.reduce((a, [path, size]) => a + size - (have.get(HAZIR + path)?.size ?? 0), 0);
+    if (need > 0 && co.used_bytes + need > co.quota_bytes) fail(507, 'Dağıtım deposunun alanı doldu.');
+    const t = now(), stmts = []; let delta = 0;
+    await Promise.all(part.map(async ([path, size, h]) => {
+      const full = HAZIR + path, old = have.get(full);
+      if (!old || old.updated_by === PROGRAM) {
+        const a = await env.ASSETS.fetch(assetUrl(path, url)); if (!a.ok) throw new Error(`hazır dosya okunamadı: ${path} (${a.status})`);
+        const bytes = await a.arrayBuffer(); if (bytes.byteLength !== size) throw new Error(`hazır dosya eksik geldi: ${path}`);
+        await env.BUCKET.put(objectKey(me.folder, full), bytes, { httpMetadata: { contentType: mimeOf(path) } });
+        stmts.push(env.DB.prepare(`INSERT INTO files (id, company_id, path, size, content_type, storage, etag, created_at, updated_at, updated_by) VALUES (?, ?, ?, ?, ?, 'r2', ?, ?, ?, ?)
+          ON CONFLICT(company_id, path) DO UPDATE SET size = excluded.size, content_type = excluded.content_type, storage = 'r2', etag = excluded.etag, updated_at = excluded.updated_at, updated_by = excluded.updated_by`)
+          .bind(old ? old.id : uid(), me.company_id, full, size, mimeOf(path), h, t, t, PROGRAM));
+        delta += size - (old ? old.size : 0);
+      }
+      stmts.push(env.DB.prepare(`INSERT INTO seed_files (path, h, at) VALUES (?, ?, ?) ON CONFLICT(path) DO UPDATE SET h = excluded.h, at = excluded.at`).bind(path, h, t));
+    }));
+    await env.DB.batch([...stmts, env.DB.prepare(`UPDATE companies SET used_bytes = MAX(0, used_bytes + ?) WHERE id = ?`).bind(delta, me.company_id)]);
+  }
+  if (part.length && todo.length === part.length) await recountUsage(env, me.company_id);
+  return { total: list.length, moved: part.length, remaining: todo.length - part.length };
 }
 /** Sayaç onarımı: kullanılan alan dosya dizininden yeniden toplanır. */
 async function recountUsage(env, companyId) {
@@ -575,6 +640,8 @@ async function route(req, env) {
   if (at('health')) return { ok: true, version: VERSION, storage: backend(env), ...(await setupStatus(env)) };
   if (at('setup') && m === 'POST') return setup(req, env);
   if (at('auth', 'login') && m === 'POST') return login(req, env);
+  if (at('hazir') && m === 'GET') return hazirIndex(env, url);
+  if (seg[0] === 'hazir' && seg.length > 1 && m === 'GET') return hazirGet(env, url, cleanPath(seg.slice(1).map(decodeURIComponent).join('/')));
 
   const me = await auth(req, env);
   if (at('auth', 'me')) return sessionView(me);
@@ -614,6 +681,7 @@ async function route(req, env) {
     if (at('admin', 'companies', '*', 'recount') && m === 'POST') { await recountUsage(env, seg[2]); return { ok: true }; }
     if (at('admin', 'users', '*') && m === 'PATCH') return adminUserPatch(req, env, me, seg[2]);
     if (at('admin', 'users', '*') && m === 'DELETE') return adminUserDelete(env, me, seg[2]);
+    if (at('admin', 'hazir') && m === 'POST') return hazirSync(env, url, me);
     if (at('admin', 'migrate-storage') && m === 'POST') return adminMigrate(env);
   }
   fail(404, 'Bulunamadı.');

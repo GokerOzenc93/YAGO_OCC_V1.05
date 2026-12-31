@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import { readdirSync, statSync, readFileSync, writeFileSync, unlinkSync } from 'node:fs';
@@ -30,6 +31,24 @@ function splitBigAssets() {
   };
 }
 
+/* DAĞITIM DEPOSU: programla gelen model / levha dosyalarının listesi → dist/_hazir.json [[yol, boy, md5], …]. Sunucu (server/worker.js › HAZIR
+   DOSYALAR) bunları Yago'nun deposuna aktarır, firmalar oradan okur. public/ içine yeni bir model klasörü eklenince HAZIR_ROOTS'a da yazılır. */
+const HAZIR_ROOTS = ['boards', 'decor', 'appliance-models.pack', 'connector-models.pack'];
+function hazirList() {
+  return {
+    name: 'yago-hazir-list', apply: 'build' as const,
+    closeBundle() {
+      const root = join(process.cwd(), 'public'), out: Array<[string, number, string]> = [];
+      const add = (file: string) => {
+        if (statSync(file).isDirectory()) { for (const n of readdirSync(file).sort()) add(join(file, n)); return; }
+        const buf = readFileSync(file); out.push([relative(root, file).split(sep).join('/'), buf.length, createHash('md5').update(buf).digest('hex')]);
+      };
+      for (const r of HAZIR_ROOTS) add(join(root, r));
+      writeFileSync(join(process.cwd(), 'dist', '_hazir.json'), JSON.stringify(out));
+    },
+  };
+}
+
 /** İkonlar (src/cad/icons/*.svg) tek modülde: 'virtual:yago-icons' → { './icons/<ad>.svg': svg metni }. İkon değişince sayfa yenilenir. */
 function iconModule() {
   const id = '\0yago-icons', dir = join(process.cwd(), 'src/cad/icons');
@@ -51,6 +70,7 @@ export default defineConfig({
     // bileşen yerinde tazelenmez, sayfa yenilenir (açık çizim kaldığı yerden, son kayıttan açılır — main.tsx).
     react({ exclude: [/\/src\/(cad|erp)\//, /\/node_modules\//] }),
     iconModule(),
+    hazirList(),
     splitBigAssets(),
     {
       name: 'wasm-loader',

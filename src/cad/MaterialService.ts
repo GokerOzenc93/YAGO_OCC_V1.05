@@ -33,7 +33,7 @@ import * as THREE from 'three';
 import { create } from 'zustand';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { kickFrames, useAppStore, type Shape } from './store';
-import { LIB_DBS, cloudLib, libDbName } from '../Cloud';
+import { LIB_DBS, cloudLib, hazirFetch, libDbName } from '../Cloud';
 import { geoAxes, getSharedPreviewRenderer, panelFrameOf } from './PanelSchematics';
 
 // ═════════════════════════════════════════ TÜRLER ═════════════════════════════════════════
@@ -425,6 +425,8 @@ const getBlob = async (url: string): Promise<Blob> => {
   if (!r.ok) throw new Error(`download failed (${r.status})`);
   return r.blob();
 };
+/** Hazır levha dosyası (Yago'nun dağıtım deposundan). */
+const readyBlob = async (path: string): Promise<Blob> => { const r = await hazirFetch(path); if (!r.ok) throw new Error(`download failed (${r.status})`); return r.blob(); };
 const netLists = new Map<string, Promise<NetAsset[]>>();
 /** Kaynak kategorisinin dokuları ('' = hepsi; en çok indirilen önce). Oturumda bir kez indirilir. */
 export function netAssets(src: NetSrc, cat: string): Promise<NetAsset[]> {
@@ -1073,7 +1075,7 @@ function seedLibrary(): { groups: MatGroup[]; cats: MatCategory[]; mats: YMat[];
      büyümez; silinenler `gone` listesinde durur, geri gelmez.
    · Toplar önceden çizilmiş (b<sayfa>.webp, 8 × 5 top): ilk sayfa her başlığın ilk 4 topu (kapalı başlığın minikleri), sonrası başlık başına 40'ar.
      Bir başlık açılınca yüzlerce doku indirilip çizilmez; levhanın görünüşü değiştirilirse topu ötekiler gibi canlı çizilir. */
-const FILE_IMG = 'file:', BOARD_CAT = 'c-b-', BOARD_DIR = `${import.meta.env.BASE_URL}boards/`;
+const FILE_IMG = 'file:', BOARD_CAT = 'c-b-', BOARD_DIR = 'boards/';
 export const BALL = { cell: 220, cols: 8, n: 40, first: 4 };
 /** Kimlik → hazır levha (dosyadaki hâli). */
 const BOARDS = new Map<string, YMat>();
@@ -1082,7 +1084,7 @@ export const BALL_AT = new Map<string, { page: string; i: number }>();
 let goneIds = new Set<string>();
 async function readBoards(): Promise<MatCategory[]> {
   try {
-    const r = await fetch(`${BOARD_DIR}boards.json`); if (!r.ok) throw new Error(String(r.status));
+    const r = await hazirFetch(`${BOARD_DIR}boards.json`); if (!r.ok) throw new Error(String(r.status));
     const j = (await r.json()) as { cats: Array<[string, string]>; rows: string[] }, nth = j.cats.map(() => 0);
     j.rows.forEach((row, t) => {
       const [slug, name, c, skin, fin, ty, rot, along, across, g] = row.split('|'), ci = +c, id = `bd-${slug}`, k = nth[ci]++;
@@ -1128,7 +1130,7 @@ function boardBall(m: YMat, sig: string): boolean {
 /** Sayfalar birlikte iner, SIRAYLA açılır (açılmış sayfa ~9 MB: aramada onlarcası birden bellekte durmasın). */
 let ballTurn: Promise<void> = Promise.resolve();
 function cutBalls(page: string): void {
-  const file = getBlob(`${BOARD_DIR}b${page}.webp`).catch(() => null);
+  const file = readyBlob(`${BOARD_DIR}b${page}.webp`).catch(() => null);
   ballTurn = ballTurn.then(async () => cutPage(page, await file)).catch(e => console.warn('[YAGO] materials: board previews failed', e));
 }
 async function cutPage(page: string, file: Blob | null): Promise<void> {
@@ -1246,7 +1248,7 @@ const imgCache = new Map<string, HTMLCanvasElement>();
 async function loadImg(id: string): Promise<HTMLCanvasElement | null> {
   const hit = imgCache.get(id); if (hit) return hit;
   // `file:` = programla gelen levha dokusu (public/boards), ötekiler kütüphanenin görüntü deposunda
-  const blob = id.startsWith(FILE_IMG) ? await getBlob(`${BOARD_DIR}${id.slice(FILE_IMG.length)}.webp`) : (await idbGet<{ blob: Blob }>('imgs', id))?.blob;
+  const blob = id.startsWith(FILE_IMG) ? await readyBlob(`${BOARD_DIR}${id.slice(FILE_IMG.length)}.webp`) : (await idbGet<{ blob: Blob }>('imgs', id))?.blob;
   if (!blob) return null;
   const bmp = await createImageBitmap(blob);
   const c = document.createElement('canvas'); c.width = bmp.width; c.height = bmp.height;

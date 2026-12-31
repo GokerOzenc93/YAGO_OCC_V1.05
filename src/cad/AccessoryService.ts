@@ -5,7 +5,7 @@
       Hazır ayaklar üretici föylerinden (LEG_CATALOG). 4) AYAK DİZİLİMİ (Accessories › Leg layout; LegPreset) ayaktan bağımsızdır → `legsFromPreset`.
    5) Katmanlar: parça rengi. 6) Delik kesicileri (`holeCutterOf`): ayak · ray · menteşe · askı ortak kullanır. */
 import * as THREE from 'three';
-import { LIB_DBS, cloudLib, libDbName } from '../Cloud';
+import { LIB_DBS, cloudLib, hazirFetch, libDbName } from '../Cloud';
 import { mergeGeometries, toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import {
   type AccessoryLayer, type AccessoryModel, type AccessoryUnit, type CavityBox, type Connector, type HoleSpec, type LegHole, type LegKind, type LegModel, type LegModelPart, type LegRep,
@@ -463,7 +463,7 @@ export async function deleteAccessoryModel(id: string): Promise<void> {
   notify();
 }
 
-/* HAZIR MODELLER — kütüphaneye kopyalanmaz, buluta yazılmaz: çizimde yalnız adı durur, ağı her makinede programla gelir (metre, önü +Z).
+/* HAZIR MODELLER — kütüphaneye kopyalanmaz, buluta yazılmaz: çizimde yalnız adı durur, ağı Yago'nun dağıtım deposundan gelir (metre, önü +Z).
    `ap:<ad>` cihazlar: public/appliance-models.pack — [u32 başlık boyu][JSON {ad: [başlangıç, boy]}][GLB'ler]. Lisanslar: public/appliance-models-licenses.txt.
    `dc:<ad>` süs + tezgâh üstü: public/decor/<ad>.glb — yalnız kullanılan iner. Katalog resimleri modeli indirmeden public/decor/thumbs.pack'ten gelir
    (aynı paket biçimi, WebP). Lisanslar: public/decor/licenses.txt. */
@@ -474,7 +474,7 @@ const badPack = new Set<string>();
 export const packModelMissing = (id: string): boolean => badPack.has(id);
 type Pack = { index: Record<string, [number, number]>; bytes: ArrayBuffer; base: number };
 const _packs = new Map<string, Promise<Pack>>();
-const publicBytes = async (file: string): Promise<ArrayBuffer> => { const res = await fetch(`${import.meta.env.BASE_URL}${file}`); if (!res.ok) throw new Error(`HTTP ${res.status}`); return res.arrayBuffer(); };
+const publicBytes = async (file: string): Promise<ArrayBuffer> => { const res = await hazirFetch(file); if (!res.ok) throw new Error(`HTTP ${res.status}`); return res.arrayBuffer(); };
 function openPack(file: string): Promise<Pack> {
   let p = _packs.get(file);
   if (!p) {

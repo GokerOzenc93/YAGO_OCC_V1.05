@@ -5,17 +5,19 @@
      kullanıcılarını tanımlar.
    · Düzen: üstte Yago başlığı (CAD'dekiyle aynı şerit), solda başlıklar → alt seçenekler, sağda sayfa.
    · Ana liste: her satır bir iş (müşteri · proje · işin adı · miktar · süreç). Çizim satıra kaydolur; CAD'e satırdan girilir.
-   CAD kodundan bağımsızdır (yalnız ../Cloud'u kullanır); CAD ekranını kök bileşen (main.tsx) açar.
+   CAD kodundan bağımsızdır (yalnız ../Cloud'u kullanır); CAD ekranını kök bileşen (main.tsx) açar. İstisna: Dağıtım Deposu sayfası listeleri ve
+   resimleri açılınca yüklenen CadApp › readDepot'tan okur.
    ═══════════════════════════════════════════════════════════════════════════════════════════════════════════════ */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { create } from 'zustand';
 import {
-  Check, ChevronDown, ChevronRight, UploadCloud, FileText, FolderOpen, HardDrive, History, KeyRound, LayoutDashboard, ListChecks, LogOut, Menu, PencilLine, Plus,
+  Check, ChevronDown, ChevronRight, UploadCloud, FileText, FolderOpen, HardDrive, History, KeyRound, LayoutDashboard, ListChecks, LogOut, Menu, Package, PencilLine, Plus,
   RefreshCw, Ruler, Search, ShieldCheck, Trash2, UserPlus, Users, X,
 } from 'lucide-react';
 import {
-  type CloudFile, type StorageInfo, FOLDER_LABEL, api, cloudLib, dropFileUrl, errText, files, fileUrl, openCache, fmtBytes, isAdmin, lastLogin, login, logout, setupAdmin, useSession,
+  type CloudFile, type StorageInfo, FOLDER_LABEL, api, cloudLib, dropFileUrl, errText, files, fileUrl, openCache, fmtBytes, isAdmin, lastLogin, login, logout, setupAdmin, syncHazir, useHazirSync, useLibSync, useSession,
 } from '../Cloud';
+import type { DepotCard, DepotData } from '../cad/CadApp';
 
 /* ───────────────────────────── tasarım jetonları (CAD başlığıyla aynı aile: kemik / fildişi, ölçülü turuncu) ───────────────────────────── */
 const FONT = "'Inter','SF Pro Text',system-ui,sans-serif";
@@ -88,7 +90,7 @@ function toast(text: string, tone: 'ok' | 'err' = 'ok'): void {
   toastT = setTimeout(() => useErp.setState({ toast: null }), tone === 'err' ? 7000 : 2800);
 }
 const NAV: Array<{ key: string; label: string; icon: React.ReactNode; admin?: boolean; items: Array<{ key: PageKey; label: string }> }> = [
-  { key: 'yonetim', label: 'Yönetim', icon: <ShieldCheck size={15} />, admin: true, items: [{ key: 'firmalar', label: 'Firmalar ve Lisanslar' }, { key: 'firma-yeni', label: 'Yeni Firma' }, { key: 'varsayilanlar', label: 'Varsayılan Veriler' }] },
+  { key: 'yonetim', label: 'Yönetim', icon: <ShieldCheck size={15} />, admin: true, items: [{ key: 'firmalar', label: 'Firmalar ve Lisanslar' }, { key: 'firma-yeni', label: 'Yeni Firma' }, { key: 'varsayilanlar', label: 'Dağıtım Deposu' }] },
   { key: 'genel', label: 'Genel', icon: <LayoutDashboard size={15} />, items: [{ key: 'ozet', label: 'Özet' }] },
   { key: 'musteri', label: 'Müşteriler', icon: <Users size={15} />, items: [{ key: 'musteriler', label: 'Müşteri Listesi' }, { key: 'musteri-yeni', label: 'Yeni Müşteri' }, { key: 'projeler', label: 'Projeler' }] },
   { key: 'isler', label: 'İşler', icon: <ListChecks size={15} />, items: [{ key: 'ana-liste', label: 'Ana Liste' }, { key: 'is-yeni', label: 'Yeni İş' }] },
@@ -740,7 +742,15 @@ const MainList: React.FC<{ autoNew?: boolean; onOpenJob: (j: Job) => void }> = (
 };
 
 /* ═════════════════════════════════════════════ DEPOLAMA ═════════════════════════════════════════════ */
+/** Kütüphane kayıtlarının okunur adı (dosya adı → ad). */
+const LIB_NAME: Record<string, string> = {
+  sceneItems: 'Sahne aksesuarları', sceneItemCats: 'Aksesuar başlıkları', library: 'Malzemeler', panelTypes: 'Panel tipleri', connectorLayouts: 'Bağlayıcı dizilimleri', edgeBands: 'Kenar bandı kuralları', drawerBoxes: 'Çekmece kasaları',
+  drawerRails: 'Çekmece rayları', hinges: 'Menteşeler', hingeSets: 'Menteşe setleri', lifts: 'Kalkar kapaklar', hangers: 'Askı aparatları', handles: 'Kulplar', handlePlaces: 'Kulp yerleri', _gizli: 'Kaldırılan Yago kayıtları', _agac: 'Katalog başlıkları',
+};
+const fileName = (path: string): string => { const p = decodeURIComponent(path), n = LIB_NAME[p.slice(p.lastIndexOf('/') + 1).replace(/\.(ygr|json)$/, '')]; return n ? `${n} · ${p}` : p; };
+const ROWS = 200;
 const Storage: React.FC = () => {
+  const admin = isAdmin(), go = useErp(s => s.go), [rows, setRows] = useState(ROWS);
   const { data, loading, error, reload } = useLoad(() => files.usage());
   const [folder, setFolder] = useState<string | null>(null), [del, setDel] = useState<CloudFile | null>(null);
   const list = useLoad(async () => (folder === null ? [] : files.list(folder ? `${folder}/` : '', 'company')), [folder]);
@@ -750,6 +760,7 @@ const Storage: React.FC = () => {
   const shown = folder === null ? [] : (list.data ?? []).filter(x => (folder ? true : !x.path.includes('/')));
   return <>
     <PageHead title="Depolama" sub="Firmanızın bulut alanı. Bu alan firmanın tüm kullanıcılarının ortak alanıdır; her kayıt dosya tipine göre kendi klasörüne gider.">
+      {admin && <Btn icon={<Package size={13} />} onClick={() => go('varsayilanlar')}>Dağıtım deposu</Btn>}
       <Btn tone="plain" aria-label="Yenile" icon={<RefreshCw size={13} />} onClick={() => { reload(); list.reload(); }} />
     </PageHead>
     <Card>
@@ -766,7 +777,7 @@ const Storage: React.FC = () => {
         <div style={{ padding: '6px 8px 8px', fontSize: 10.5, fontWeight: 650, letterSpacing: '0.1em', textTransform: 'uppercase', color: C.faint }}>Klasörler · {info.file_count} dosya</div>
         {!info.folders.length && <div style={{ padding: '10px 8px 14px', fontSize: 12.5, color: C.mute }}>Henüz kayıt yok. Çizim kaydettiğinizde ya da kataloğa / kütüphaneye bir şey eklediğinizde burada görünür.</div>}
         {info.folders.map(x => { const on = folder === x.folder; return (
-          <button key={x.folder} type="button" onClick={() => setFolder(on ? null : x.folder)} className="erp-nav-item" aria-pressed={on}
+          <button key={x.folder} type="button" onClick={() => { setFolder(on ? null : x.folder); setRows(ROWS); }} className="erp-nav-item" aria-pressed={on}
             style={{ display: 'grid', gridTemplateColumns: '18px 1fr auto', alignItems: 'center', gap: 9, width: '100%', padding: '9px 8px', borderRadius: 8, border: 'none', cursor: 'pointer', textAlign: 'left', background: on ? C.accentBg : 'transparent' }}>
             <FolderOpen size={15} style={{ color: on ? C.accent : C.mute }} />
             <span style={{ minWidth: 0 }}>
@@ -782,14 +793,15 @@ const Storage: React.FC = () => {
             <div style={{ maxHeight: 520, overflow: 'auto' }}>
               <table style={{ width: '100%', borderCollapse: 'collapse' }}>
                 <thead><tr><th style={TH}>Dosya</th><th style={{ ...TH, textAlign: 'right' }}>Boyut</th><th style={TH}>Değişiklik</th><th style={TH} /></tr></thead>
-                <tbody>{shown.map(x => (
+                <tbody>{shown.slice(0, rows).map(x => (
                   <tr key={x.path} className="erp-row">
-                    <td style={{ ...TD, wordBreak: 'break-all' }}>{decodeURIComponent(x.path.slice(folder ? folder.length + 1 : 0))}</td>
+                    <td style={{ ...TD, wordBreak: 'break-all' }}>{fileName(x.path.slice(folder ? folder.length + 1 : 0))}</td>
                     <td style={{ ...TD, textAlign: 'right', whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}>{fmtBytes(x.size)}</td>
                     <td style={{ ...TD, whiteSpace: 'nowrap' }}>{fmtDateTime(x.updated_at)}</td>
-                    <td style={{ ...TD, textAlign: 'right' }}><Btn small tone="ghost" aria-label="Sil" icon={<Trash2 size={13} />} onClick={() => setDel(x)} /></td>
+                    <td style={{ ...TD, textAlign: 'right' }}>{folder !== 'hazir' && <Btn small tone="ghost" aria-label="Sil" icon={<Trash2 size={13} />} onClick={() => setDel(x)} />}</td>
                   </tr>))}</tbody>
               </table>
+              {shown.length > rows && <div style={{ textAlign: 'center', padding: 12 }}><Btn small onClick={() => setRows(n => n + ROWS)}>Daha fazla göster ({fmtNum(shown.length - rows)})</Btn></div>}
             </div>)}
       </Card>
     </div>
@@ -991,53 +1003,108 @@ const AdminCompanies: React.FC<{ autoNew?: boolean }> = ({ autoNew }) => {
       onYes={async () => { await api(`/admin/companies/${del.id}`, { method: 'DELETE' }); toast('Firma silindi'); reload(); }} onClose={() => setDel(null)} />}
   </>;
 };
-/** Varsayılan veriler: Yago'nun klasörü bütün firmaların başlangıç kütüphanesi / kataloğudur. */
-const AdminDefaults: React.FC = () => {
-  const backend = useSession(s => s.backend);
-  const usage = useLoad(() => files.usage());
-  const [push, setPush] = useState<{ done: number; total: number; label: string } | null>(null), [result, setResult] = useState<string | null>(null), [err, setErr] = useState<string | null>(null);
-  const [mig, setMig] = useState<string | null>(null);
+/* ═════════════════════════════════════════════ DAĞITIM DEPOSU (yalnız Yago) ═════════════════════════════════════════════ */
+type Depot = typeof import('../cad/CadApp');
+type ShelfKey = 'katalog' | 'aksesuar' | 'malzeme';
+const SHELF_PAGE = 60;
+const depotName = (n: number, one: string) => `${fmtNum(n)} ${one}`;
+/** Kartın resmi: hazır değilse `tick` değişince (model indi, top çizildi) yeniden istenir. */
+const DepotThumb: React.FC<{ card: DepotCard; tick: number }> = ({ card, tick }) => {
+  const [url, setUrl] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    void Promise.resolve().then(() => card.thumb()).then(u => { if (live && u) setUrl(u); }).catch(() => undefined);
+    return () => { live = false; };
+  }, [card, tick]);
+  return url ? <img src={url} alt="" loading="lazy" style={{ width: '100%', height: '100%', objectFit: 'contain' }} /> : <Package size={20} style={{ color: C.line }} />;
+};
+/** Yago'nun deposu: bütün firmalara varsayılan olarak giden her şey, resimleriyle. Ekleme ve düzenleme çizim programında yapılır, buraya kendiliğinden yazılır. */
+const DepotPage: React.FC = () => {
+  const hazir = useHazirSync(), sync = useLibSync(), backend = useSession(s => s.backend), used = useSession(s => s.company?.used_bytes ?? 0), go = useErp(s => s.go);
+  const cad = useRef<Depot | null>(null), [data, setData] = useState<DepotData | null>(null), [err, setErr] = useState<string | null>(null), [tick, setTick] = useState(0), [turn, setTurn] = useState(0);
+  const [shelf, setShelf] = useState<ShelfKey>('katalog'), [head, setHead] = useState(''), [q, setQ] = useState(''), [max, setMax] = useState(SHELF_PAGE), [push, setPush] = useState<string | null>(null);
+  const usage = useLoad(() => files.usage(), [turn, hazir.finished, sync.busy === 0]);
+  useEffect(() => {
+    let live = true, off: (() => void) | null = null, t: ReturnType<typeof setTimeout> | null = null;
+    setErr(null);
+    void (async () => {
+      const m = cad.current ??= await import('../cad/CadApp');
+      await m.openDepot(); if (!live) return;
+      setData(m.readDepot());
+      // Resimler teker teker hazır olur; ekran saniyede birkaç kezden çok tazelenmez.
+      off = m.watchDepot(() => { t ??= setTimeout(() => { t = null; if (live) { setData(m.readDepot()); setTick(n => n + 1); } }, 250); });
+    })().catch(e => { if (live) setErr(errText(e)); });
+    return () => { live = false; off?.(); if (t) clearTimeout(t); };
+  }, [turn]);
+  useEffect(() => { setMax(SHELF_PAGE); }, [shelf, head, q]);
+  const cur = data?.[shelf] ?? null;
+  const counts = useMemo(() => { const m = new Map<string, number>(); for (const c of cur?.cards ?? []) m.set(c.head, (m.get(c.head) ?? 0) + 1); return m; }, [cur]);
+  const names = useMemo(() => new Map((cur?.heads ?? []).map(h => [h.id, h.name])), [cur]);
+  const shown = useMemo(() => (cur?.cards ?? []).filter(c => (!head || c.head === head) && matches(q, c.name, names.get(c.head))), [cur, head, q, names]);
+  const ready = usage.data?.folders.find(f => f.folder === 'hazir');
   const publish = async () => {
-    setErr(null); setResult(null);
-    try {
-      let sent = 0, failed = 0, total = 0;
-      for (const [key, label] of [['aksesuar', 'Aksesuar kütüphanesi'], ['malzeme', 'Malzeme kütüphanesi']] as const) {
-        const r = await cloudLib.pushAll(key, (done, t) => setPush({ done, total: t, label }));
-        sent += r.sent; failed += r.failed; total += r.total;
-      }
-      setResult(total ? `${sent} kayıt yayınlandı${failed ? `, ${failed} kayıt gönderilemedi` : ''}.` : 'Bu tarayıcıda yayınlanacak kütüphane kaydı bulunamadı. Çizim ekranını bu tarayıcıda en az bir kez açın.');
-      usage.reload();
-    } catch (e) { setErr(errText(e)); } finally { setPush(null); }
+    setErr(null);
+    try { for (const [key, label] of [['aksesuar', 'Aksesuarlar'], ['malzeme', 'Malzemeler']] as const) { await cloudLib.pull(key); await cloudLib.pushAll(key, (d, t) => setPush(`${label} ${d} / ${t}`)); }
+      toast('Kütüphane depoya gönderildi'); setTurn(n => n + 1); }
+    catch (e) { setErr(errText(e)); } finally { setPush(null); }
   };
   const migrate = async () => {
     setErr(null);
-    try { for (;;) { const r = await api<{ moved: number; remaining: number }>('/admin/migrate-storage', { method: 'POST' }); setMig(`${r.remaining} dosya kaldı…`); if (!r.remaining || !r.moved) { setMig(r.remaining ? `${r.remaining} dosya taşınamadı.` : 'Tüm dosyalar R2\'de.'); break; } } }
-    catch (e) { setErr(errText(e)); setMig(null); }
+    try { for (;;) { const r = await api<{ moved: number; remaining: number }>('/admin/migrate-storage', { method: 'POST' }); setPush(`${r.remaining} dosya kaldı`); if (!r.remaining || !r.moved) { toast(r.remaining ? `${r.remaining} dosya taşınamadı` : 'Tüm dosyalar R2’de'); break; } } }
+    catch (e) { setErr(errText(e)); } finally { setPush(null); }
   };
+  const state = hazir.error || sync.error ? { c: C.bad, t: hazir.error || sync.error! } : hazir.running && hazir.total && hazir.done < hazir.total ? { c: C.warn, t: `Hazır modeller depoya aktarılıyor · ${hazir.done} / ${hazir.total}` }
+    : sync.busy ? { c: C.warn, t: 'Değişiklikler depoya gönderiliyor…' } : { c: C.ok, t: 'Depo güncel' };
+  const tab = (key: ShelfKey, label: string, n: number | null, one: string) => { const on = shelf === key; return (
+    <button key={key} type="button" aria-pressed={on} onClick={() => { setShelf(key); setHead(''); setQ(''); }} className={on ? undefined : 'erp-row'}
+      style={{ textAlign: 'left', padding: '12px 15px', borderRadius: 11, cursor: 'pointer', fontFamily: FONT, background: on ? C.accentBg : C.card, border: `1px solid ${on ? C.accentLine : C.line}`, boxShadow: shadowCard }}>
+      <span style={{ display: 'block', fontSize: 12, fontWeight: 600, color: on ? C.accent : C.mute }}>{label}</span>
+      <span style={{ display: 'block', marginTop: 4, fontSize: 19, fontWeight: 650, color: C.text, fontVariantNumeric: 'tabular-nums' }}>{n === null ? '…' : depotName(n, one)}</span>
+    </button>); };
   return <>
-    <PageHead title="Varsayılan Veriler" sub="Yago'nun bulut klasörü (varsayilan/) programın varsayılan verileridir: her firma bu kütüphaneyi ve kataloğu hazır bulur; kendi eklediği ya da değiştirdiği kayıt kendi klasörüne yazılır." />
-    <ErrorNote text={err} />
-    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(320px,1fr))', gap: 12, marginTop: err ? 12 : 0 }}>
-      <Card>
-        <div style={{ fontSize: 13, fontWeight: 650 }}>Kütüphaneyi yayınla</div>
-        <div style={{ fontSize: 12.5, color: C.mute, marginTop: 6, lineHeight: 1.55 }}>Bu tarayıcıdaki aksesuar (ayak, bağlayıcı, ray, menteşe, kalkar, askı, panel kuralları) ve malzeme kütüphanesinin tamamını varsayılanlar klasörüne gönderir. Yago hesabıyla çizim ekranında yaptığınız her kütüphane değişikliği zaten kendiliğinden yayınlanır; bu düğme ilk kurulum ve toplu eşitleme içindir.</div>
-        <div style={{ marginTop: 14, display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
-          <Btn tone="primary" icon={<UploadCloud size={14} />} disabled={!!push} onClick={publish}>{push ? 'Gönderiliyor…' : 'Bu tarayıcıdaki kütüphaneyi yayınla'}</Btn>
-          {push && <span style={{ fontSize: 12.5, color: C.mute }}>{push.label}: {push.done} / {push.total}</span>}
-        </div>
-        {result && <div style={{ marginTop: 10, fontSize: 12.5, color: C.ok }}>{result}</div>}
-      </Card>
-      <Card>
-        <div style={{ fontSize: 13, fontWeight: 650 }}>Depolama altyapısı</div>
-        <div style={{ fontSize: 12.5, color: C.mute, marginTop: 6, lineHeight: 1.55 }}>
-          {backend === 'r2' ? 'Dosyalar Cloudflare R2 kovasında duruyor.' : 'R2 henüz bağlı değil: dosyalar şimdilik veritabanında (D1) parçalı duruyor. Küçük ve orta ölçekte sorunsuz çalışır; firmalara 50–100 GB alan vermeden önce Cloudflare hesabında R2\'yi etkinleştirip Worker\'a BUCKET bağlamasını ekleyin, sonra aşağıdaki düğmeyle dosyaları taşıyın.'}
-        </div>
-        <div style={{ marginTop: 10, fontSize: 12.5, color: C.body }}>Varsayılanlar klasörü: <b>{usage.data ? `${fmtBytes(usage.data.used_bytes)} · ${usage.data.file_count} dosya` : '…'}</b></div>
-        <div style={{ marginTop: 14, display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
-          <Btn tone="plain" disabled={backend !== 'r2'} onClick={migrate}>Veritabanındaki dosyaları R2'ye taşı</Btn>
-          {mig && <span style={{ fontSize: 12.5, color: C.mute }}>{mig}</span>}
-        </div>
-      </Card>
+    <PageHead title="Dağıtım Deposu" sub="Buradaki her şey bütün firmalara varsayılan olarak gider. Çizim programında yaptığınız ekleme ve düzenlemeler kendiliğinden buraya yazılır; firmalar programı bir sonraki açışlarında alır.">
+      <Btn tone="plain" icon={<RefreshCw size={13} />} aria-label="Yenile" onClick={() => setTurn(n => n + 1)} />
+    </PageHead>
+    <Card pad={13} style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginBottom: 12 }}>
+      <span style={{ width: 8, height: 8, borderRadius: 99, background: state.c, flexShrink: 0 }} />
+      <span role="status" style={{ fontSize: 12.5, fontWeight: 600, color: state.c }}>{state.t}</span>
+      {hazir.error && <Btn small onClick={() => void syncHazir()}>Yeniden dene</Btn>}
+      {hazir.running && hazir.total > 0 && hazir.done < hazir.total && <div style={{ flex: '1 1 160px', maxWidth: 280 }}><Meter used={hazir.done} quota={hazir.total} /></div>}
+      <span style={{ marginLeft: 'auto', fontSize: 12.5, color: C.mute, fontVariantNumeric: 'tabular-nums' }}>{usage.data ? `${fmtBytes(used)} · ${fmtNum(usage.data.file_count)} dosya${ready ? ` · hazır modeller ${fmtBytes(ready.bytes)}` : ''}` : '…'}</span>
+      <Btn small onClick={() => go('depolama')} icon={<FolderOpen size={13} />}>Dosyalar</Btn>
+    </Card>
+    {err && <div style={{ marginBottom: 12 }}><ErrorNote text={err} /></div>}
+    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(170px,1fr))', gap: 12 }}>
+      {tab('katalog', 'Dolap kataloğu', data?.katalog.cards.length ?? null, 'dolap')}
+      {tab('aksesuar', 'Aksesuarlar', data?.aksesuar.cards.length ?? null, 'parça')}
+      {tab('malzeme', 'Malzemeler', data?.malzeme.cards.length ?? null, 'malzeme')}
+    </div>
+    <Card style={{ marginTop: 12 }}>
+      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+        <SearchBox value={q} onChange={setQ} placeholder="Ara" />
+        <Sel value={head} onChange={setHead} style={{ width: 250 }} options={[['', 'Bütün başlıklar'], ...(cur?.heads ?? []).filter(h => counts.has(h.id)).map(h => [h.id, `${h.name} (${counts.get(h.id)})`] as [string, string])]} />
+        <span style={{ marginLeft: 'auto', fontSize: 12, color: C.mute }}>{data ? `${fmtNum(shown.length)} kayıt` : ''}</span>
+      </div>
+      {!data ? (err ? null : <Loading text="Depo açılıyor…" />) : !shown.length ? <Empty title={q || head ? 'Eşleşen kayıt yok' : 'Burada henüz kayıt yok'} text={!q && !head && shelf === 'katalog' ? 'Çizim programında bir dolabı seçip Catalog › Save ile kaydedin; burada görünür ve bütün firmalara gider.' : undefined} />
+        : <div data-depot={shelf} style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill,minmax(128px,1fr))', gap: 10, marginTop: 14 }}>
+          {shown.slice(0, max).map(c => (
+            <div key={c.id} title={c.name} style={{ minWidth: 0 }}>
+              <div style={{ aspectRatio: '1', borderRadius: 9, background: C.well, border: `1px solid ${C.lineSoft}`, padding: 8, display: 'flex', alignItems: 'center', justifyContent: 'center' }}><DepotThumb card={c} tick={tick} /></div>
+              <div style={{ marginTop: 6, fontSize: 12, fontWeight: 600, color: C.text, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{c.name}</div>
+              <div style={{ fontSize: 11, color: C.faint, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{c.sub}</div>
+            </div>))}
+        </div>}
+      {shown.length > max && <div style={{ textAlign: 'center', marginTop: 16 }}><Btn onClick={() => setMax(n => n + SHELF_PAGE)}>Daha fazla göster ({fmtNum(shown.length - max)})</Btn></div>}
+    </Card>
+    {data && <Card style={{ marginTop: 12, display: 'flex', flexWrap: 'wrap', gap: 7, alignItems: 'center' }}>
+      <span style={{ fontSize: 12, fontWeight: 650, color: C.mute, marginRight: 4 }}>Donanım</span>
+      {data.donanim.map(([n, k]) => <Badge key={n} fg={C.body} bg={C.well}>{n} {fmtNum(k)}</Badge>)}
+    </Card>}
+    <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginTop: 14, fontSize: 12, color: C.mute }}>
+      <span style={{ flex: '1 1 300px', lineHeight: 1.5 }}>{backend === 'r2' ? 'Dosyalar Cloudflare R2’de duruyor.' : 'Cloudflare R2 bağlı değil: hazır modeller depoya aktarılamaz.'} Eksik görünen bir şey varsa bu bilgisayardaki kütüphanenin tamamını yeniden gönderebilirsiniz.</span>
+      {push && <span role="status">{push}</span>}
+      <Btn small tone="plain" disabled={!!push || !data} icon={<UploadCloud size={13} />} onClick={() => void publish()}>Tamamını yeniden gönder</Btn>
+      <Btn small tone="plain" disabled={!!push || backend !== 'r2'} onClick={() => void migrate()}>Eski dosyaları R2’ye taşı</Btn>
     </div>
   </>;
 };
@@ -1088,7 +1155,8 @@ export const ErpShell: React.FC<{ onOpenJob: (job: Job) => void }> = ({ onOpenJo
   const groups = NAV.filter(g => !g.admin || admin), [gLabel, pLabel] = pageLabel(page);
   // Yönetim sayfası açıkken yönetici olmayan biri (oturum değişti) ana listeye düşer.
   useEffect(() => { if (!admin && NAV.find(g => g.admin)?.items.some(i => i.key === page)) go('ana-liste'); }, [admin, page, go]);
-  useEffect(() => { void files.usage().catch(() => undefined); }, []);
+  // Yago girişi: yeni yayınla gelen hazır modeller / levhalar dağıtım deposuna aktarılır (değişen yoksa tek kısa istek).
+  useEffect(() => { void (admin ? syncHazir() : Promise.resolve()).then(() => files.usage()).catch(() => undefined); }, [admin]);
   // Yago yöneticisi ilk girişte firmalar sayfasında başlar.
   useEffect(() => { if (admin && !landed) go('firmalar'); landed = true; }, [admin, go]);
   return (
@@ -1124,7 +1192,7 @@ export const ErpShell: React.FC<{ onOpenJob: (job: Job) => void }> = ({ onOpenJo
             {page === 'kullanicilar' && <CompanyUsersPage />}
             {page === 'sifre' && <PasswordPage />}
             {admin && (page === 'firmalar' || page === 'firma-yeni') && <AdminCompanies key={page} autoNew={page === 'firma-yeni'} />}
-            {admin && page === 'varsayilanlar' && <AdminDefaults />}
+            {admin && page === 'varsayilanlar' && <DepotPage />}
           </div>
         </main>
       </div>

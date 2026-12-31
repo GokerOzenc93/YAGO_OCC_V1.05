@@ -21,7 +21,7 @@ database_name = "yago"
 database_id = "d95d7537-93c6-4342-922f-51167dc3576f"
 
 # Dosya depolama: R2 deposu "yago" (çizimler, katalog, görseller, kütüphane dosyaları). Bağlı değilken dosyalar D1'de parçalı durur;
-# D1'de kalmış eski dosyalar yönetim panelinden taşınır (Yönetim › Varsayılan Veriler › D1 → R2).
+# D1'de kalmış eski dosyalar yönetim panelinden taşınır (Yönetim › Dağıtım Deposu › Eski dosyaları R2’ye taşı).
 [[r2_buckets]]
 binding = "BUCKET"
 bucket_name = "yago"

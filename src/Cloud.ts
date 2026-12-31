@@ -5,6 +5,8 @@
    2) API         müşteri / proje / iş kayıtları ve admin uçları için tek `api()` çağrısı.
    3) DOSYALAR    firmanın bulut klasörü (kota: firmanın tüm kullanıcılarının ortak alanı). Alt klasörler dosya tipine göre (FOLDERS).
                   Okumada "varsayılan" katman (Yago'nun klasörü) firmanın altına serilir: firmada yoksa varsayılandan gelir.
+      DAĞITIM     Yago'nun klasörü DAĞITIM DEPOSUDUR: katalog, malzeme, aksesuar ve hazır modeller oradan bütün firmalara gider; Yago güncelleyince
+                  firmalar programı bir sonraki açışında alır. Firma bir şeyi değiştirirse YALNIZ o değişiklik kendi klasörüne yazılır.
    4) KÜTÜPHANE   CAD'in tarayıcıdaki kütüphaneleri (IndexedDB) bulutla eşitlenir: açılışta buluttan çekilir, her kayıt buluta da yazılır.
    Sunucu: server/worker.js (Cloudflare Worker + D1 + R2).
    ═══════════════════════════════════════════════════════════════════════════════════════════════════════════════ */
@@ -22,14 +24,15 @@ export const FOLDERS = {
   /** aksesuar / malzeme kütüphaneleri: kutuphane/<kütüphane>/<depo>/<kayıt>.ygr */ library: 'kutuphane',
   /** görseller (iş önizlemeleri …) */ images: 'gorseller',
   /** belgeler (teklif, sözleşme … — ileride) */ docs: 'belgeler',
+  /** programla gelen modeller ve levha dokuları: hazir/<yol> (yalnız Yago'nun deposunda) */ ready: 'hazir',
 } as const;
 export const FOLDER_LABEL: Record<string, string> = {
-  cizimler: 'Çizimler', katalog: 'Dolap kataloğu', kutuphane: 'Kütüphaneler', gorseller: 'Görseller', belgeler: 'Belgeler', '': 'Diğer',
+  cizimler: 'Çizimler', katalog: 'Dolap kataloğu', kutuphane: 'Kütüphaneler', gorseller: 'Görseller', belgeler: 'Belgeler', hazir: 'Hazır modeller ve levhalar', '': 'Diğer',
 };
 
 export interface CloudUser { id: string; username: string; display_name: string | null; role: 'owner' | 'user' }
 export interface CloudCompany { id: string; name: string; slug: string; is_admin: boolean; quota_bytes: number; used_bytes: number; license_until: string | null }
-export interface CloudFile { path: string; size: number; content_type: string | null; etag: string | null; updated_at: number; scope: 'company' | 'default' }
+export interface CloudFile { path: string; size: number; content_type: string | null; etag: string | null; updated_at: number; scope: 'company' | 'default'; /** firmanın dosyası Yago'nunkini örtüyor → Yago'nunkinin sürümü */ over?: string }
 export type FileScope = 'company' | 'default' | 'all';
 export class CloudError extends Error {
   status: number; data: Record<string, unknown> | null;
@@ -175,6 +178,38 @@ export function fileUrl(path: string, version: number | string = ''): Promise<st
 export function dropFileUrl(path: string): void {
   for (const [k, p] of _urls) if (k.split('|')[1] === path) { _urls.delete(k); void p.then(u => u && URL.revokeObjectURL(u)); }
 }
+/* HAZIR DOSYALAR (dağıtım deposu): programla gelen modeller / levha dokuları depodan okunur (server/worker.js › HAZIR DOSYALAR). Adresteki sürüm
+   dosyayı tarayıcıda kalıcı saklatır; Yago dosyayı değiştirince adres değişir. Depoda olmayan ya da okunamayan dosya yayının içinden gelir. */
+let _hazir: Promise<Record<string, string>> | null = null;
+const hazirIndex = (): Promise<Record<string, string>> => (_hazir ??= ENV.DEV ? Promise.resolve({}) /* geliştirmede eldeki dosyalar */ : call('/hazir').then(async r => (r.ok ? ((await r.json()) as { files: Record<string, string> }).files ?? {} : {})).catch(() => ({})));
+const hazirPath = (path: string) => path.split('/').map(encodeURIComponent).join('/');
+/** Dosyanın adresi (`<img src>` de olur). `path`: public/ altındaki yolu, ör. `decor/bed-01.glb`. */
+export async function hazirUrl(path: string): Promise<string> {
+  const v = (await hazirIndex())[path];
+  return v ? `${API_BASE}/hazir/${hazirPath(path)}?v=${encodeURIComponent(v)}` : `${import.meta.env.BASE_URL}${hazirPath(path)}`;
+}
+export async function hazirFetch(path: string): Promise<Response> {
+  const url = await hazirUrl(path), own = `${import.meta.env.BASE_URL}${hazirPath(path)}`;
+  if (url !== own) { try { const r = await fetch(url); if (r.ok) return r; } catch { /* yedeğe düş */ } }
+  return fetch(own);
+}
+export interface HazirSync { total: number; moved: number; remaining: number }
+/** Yago girişi: yeni yayındaki hazır dosyalar depoya aktarılır (değişmeyenler atlanır). Aynı anda tek aktarma sürer. */
+export const useHazirSync = create<{ running: boolean; done: number; total: number; error: string | null; finished: boolean }>(() => ({ running: false, done: 0, total: 0, error: null, finished: false }));
+export async function syncHazir(): Promise<void> {
+  if (!isAdmin() || useHazirSync.getState().running) return;
+  useHazirSync.setState({ running: true, error: null, finished: false });
+  try {
+    for (;;) {
+      const r = await api<HazirSync & Record<string, unknown>>('/admin/hazir', { method: 'POST' });
+      useHazirSync.setState({ total: r.total, done: r.total - r.remaining });
+      if (r.moved) _hazir = null;
+      if (!r.remaining || !r.moved) break;
+    }
+    useHazirSync.setState({ finished: true });
+  } catch (e) { useHazirSync.setState({ error: errText(e) }); }
+  finally { useHazirSync.setState({ running: false }); }
+}
 export function fmtBytes(n: number): string {
   if (!Number.isFinite(n) || n <= 0) return '0 B';
   const u = ['B', 'KB', 'MB', 'GB', 'TB'], i = Math.min(u.length - 1, Math.floor(Math.log(n) / Math.log(1024))), v = n / 1024 ** i;
@@ -230,6 +265,7 @@ async function dropOpen(db: IDBDatabase, ids: string[]): Promise<void> {
    CAD'in kütüphaneleri (aksesuar modelleri, ayaklar, bağlayıcılar, raylar, menteşeler, malzemeler …) tarayıcıda IndexedDB'de durur; bulut asıl
    kaynaktır, IndexedDB onun yerel önbelleği:
      ÇEK   (CAD açılırken)  bulutta değişen kayıtlar indirilir (önce varsayılanlar, firmanın aynı kaydı onu örter), bulutta silinen yerelde silinir.
+     LİSTE KAYITLARI        (sahne aksesuarları, raylar, menteşeler, malzemeler …) tek kayıtta durur; firma için FARK olarak yazılır — bkz. FARK.
      YAZ   (her kayıt)      kütüphane kaydı IndexedDB'ye yazılırken buluta da gönderilir → firma klasörü / kutuphane / <kütüphane> / <depo> / <kayıt>.ygr
    Hazır (koddan gelen) kayıtlar buluta gönderilmez (`quiet`): onlar her kurulumda zaten vardır. İstisna: Yago girişi — orada her kayıt
    varsayılanlar klasörüne gider, böylece Yago'nun kütüphanesi bütün firmaların başlangıç kütüphanesi olur.
@@ -299,8 +335,209 @@ const track = <T>(p: Promise<T>): Promise<T> => {
   void p.catch(() => undefined).finally(() => { _uploads.delete(p); useLibSync.setState({ busy: _uploads.size + _pending.size }); });
   return p;
 };
+
+/* ───────────────────────────── FARK: firmanın değişiklikleri ─────────────────────────────
+   Liste kayıtlarında (`settings/*`, malzeme `lib`) yüzlerce öğe TEK dosyadadır. Firma bir öğeyi değiştirince listenin tamamı kendi klasörüne
+   kopyalansaydı Yago'nun sonraki güncellemeleri o firmaya hiç ulaşmazdı. Bunun yerine firma dosyasında yalnız fark durur:
+     set    eklenen / içeriği değişen öğe (bütün hâliyle: o öğe artık firmanındır)
+     patch  yalnız yeri, adı, başlığı, yıldızı değişen öğe (geri kalanı Yago'dan güncellenmeye devam eder)
+     gone   firmanın sildiği öğe (Yago güncelleyince geri gelmez)
+   Açılışta: Yago'nun kaydı + firmanın farkı = yerel kayıt. Yago'nun kendi kaydı da fark olarak buluttaki SON hâlin üstüne yazılır → iki
+   cihazda açık eski sekme öbürünün eklediğini silmez. */
+type Rec = Record<string, unknown>;
+type Item = Rec & { id: string };
+interface ListFark { set: Record<string, Item>; patch: Record<string, Rec>; gone: string[]; /** firma sırayı değiştirdiyse yeni sıra */ ord?: string[] }
+export interface Fark { $fark: 1; id: string; f: Rec; lists: Record<string, ListFark>; strs: Record<string, { add: string[]; del: string[] }> }
+const emptyFark = (id: string): Fark => ({ $fark: 1, id, f: {}, lists: {}, strs: {} });
+const emptyList = (): ListFark => ({ set: {}, patch: {}, gone: [] });
+export const isFark = (v: unknown): v is Fark => !!v && (v as Fark).$fark === 1;
+const plain = <T,>(v: T): T => JSON.parse(JSON.stringify(v)) as T;
+const isItems = (v: unknown): v is Item[] => Array.isArray(v) && v.every(x => !!x && typeof x === 'object' && typeof (x as Item).id === 'string');
+const isStrs = (v: unknown): v is string[] => Array.isArray(v) && v.every(x => typeof x === 'string');
+/** Alan sırasından bağımsız eşitlik (tanımsız alan = yok). `skip`: hiçbir derinlikte bakılmayan alanlar. */
+function eq(a: unknown, b: unknown, skip?: ReadonlySet<string>): boolean {
+  if (a === b) return true;
+  if (!a || !b || typeof a !== 'object' || typeof b !== 'object' || Array.isArray(a) !== Array.isArray(b)) return false;
+  if (Array.isArray(a)) return a.length === (b as unknown[]).length && a.every((x, i) => eq(x, (b as unknown[])[i], skip));
+  const x = a as Rec, y = b as Rec;
+  for (const k of new Set([...Object.keys(x), ...Object.keys(y)])) if (!skip?.has(k) && !eq(x[k], y[k], skip)) return false;
+  return true;
+}
+/** Öğenin içeriğine dokunmayan alanlar: yalnız bunlar değiştiyse `patch`. */
+const LIGHT = new Set(['order', 'name', 'cat', 'group', 'isDefault', 'updatedAt']);
+/** Fark sayılmayan üst alanlar: programın kendi sürüm bilgisi (firmada donarsa Yago'nun yükseltmesi işlemez). */
+const VERSION_KEYS = new Set(['id', 'v', 'pack', 'rev']);
+const keysOf = (a: Rec, b: Rec) => [...new Set([...Object.keys(a), ...Object.keys(b)])].filter(k => !eq(a[k], b[k]));
+/** Öğelerine değişiklik damgası (`updatedAt`) yazılmayan kayıtlar: bunlarda yeni bir alan da kullanıcının değişikliğidir. */
+const UNSTAMPED = new Set(['library', 'panelTypes', 'edgeBands', 'sceneItemCats']);
+function diffItems(a: Item[], b: Item[], stamped: boolean): ListFark | null {
+  const was = new Map(a.map(x => [x.id, x])), now = new Set(b.map(x => x.id)), out = emptyList();
+  for (const x of b) {
+    const o = was.get(x.id);
+    if (!o) { out.set[x.id] = x; continue; }
+    const ks = keysOf(o, x); if (!ks.length) continue;
+    // Yeni sürümün okurken eklediği alanlar (eski kayıtta hiç yok, damga aynı) kullanıcının değişikliği değildir.
+    if (stamped && ks.every(k => o[k] === undefined && !LIGHT.has(k)) && o.updatedAt === x.updatedAt) continue;
+    if (ks.every(k => LIGHT.has(k))) out.patch[x.id] = Object.fromEntries(ks.map(k => [k, x[k] ?? null])); else out.set[x.id] = x;
+  }
+  out.gone = a.filter(x => !now.has(x.id)).map(x => x.id);
+  const both = a.filter(x => now.has(x.id)).map(x => x.id), order = b.filter(x => was.has(x.id)).map(x => x.id);
+  if (both.some((id, i) => id !== order[i])) out.ord = b.map(x => x.id);
+  return Object.keys(out.set).length || Object.keys(out.patch).length || out.gone.length || out.ord ? out : null;
+}
+/** a → b değişikliği; yoksa null. */
+export function diffRecord(a: Rec, b: Rec): Fark | null {
+  const out = emptyFark(String(b.id ?? a.id)), stamped = !UNSTAMPED.has(out.id);
+  for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) {
+    if (k === 'id' || eq(a[k], b[k])) continue;
+    const x = a[k] ?? [], y = b[k] ?? [];
+    if (isItems(x) && isItems(y)) { const d = diffItems(x, y, stamped); if (d) out.lists[k] = d; }
+    else if (isStrs(x) && isStrs(y)) { const add = y.filter(s => !x.includes(s)), del = x.filter(s => !y.includes(s)); if (add.length || del.length) out.strs[k] = { add, del }; }
+    else out.f[k] = b[k] ?? null;
+  }
+  return Object.keys(out.f).length || Object.keys(out.lists).length || Object.keys(out.strs).length ? out : null;
+}
+const patched = (x: Item, p: Rec): Item => { const n = { ...x } as Rec; for (const [k, v] of Object.entries(p)) if (v === null) delete n[k]; else n[k] = v; return n as Item; };
+/** Eski fark + yeni değişiklik → tek fark. */
+export function joinFark(a: Fark, b: Fark): Fark {
+  const o = plain(a); o.f = { ...o.f, ...b.f };
+  for (const [k, d] of Object.entries(b.lists)) {
+    const l = (o.lists[k] ??= emptyList()), gone = new Set(l.gone);
+    for (const [id, x] of Object.entries(d.set)) { l.set[id] = x; delete l.patch[id]; gone.delete(id); }
+    for (const [id, p] of Object.entries(d.patch)) { if (l.set[id]) l.set[id] = patched(l.set[id], p); else l.patch[id] = { ...l.patch[id], ...p }; }
+    for (const id of d.gone) { delete l.set[id]; delete l.patch[id]; gone.add(id); }
+    l.gone = [...gone]; if (d.ord) l.ord = d.ord;
+  }
+  for (const [k, d] of Object.entries(b.strs)) {
+    const s = (o.strs[k] ??= { add: [], del: [] });
+    o.strs[k] = { add: [...new Set([...s.add.filter(x => !d.del.includes(x)), ...d.add])], del: [...new Set([...s.del.filter(x => !d.add.includes(x)), ...d.del])] };
+  }
+  return o;
+}
+/** Kayıt + fark. */
+export function applyFark(base: Rec, d: Fark): Rec {
+  const o: Rec = { ...base };
+  for (const [k, v] of Object.entries(d.f)) if (v === null) delete o[k]; else o[k] = v;
+  for (const [k, l] of Object.entries(d.lists)) {
+    const from = isItems(o[k]) ? o[k] as Item[] : [], gone = new Set(l.gone), have = new Set(from.map(x => x.id));
+    let list = from.filter(x => !gone.has(x.id)).map(x => l.set[x.id] ?? (l.patch[x.id] ? patched(x, l.patch[x.id]) : x));
+    list.push(...Object.values(l.set).filter(x => !have.has(x.id)));
+    if (l.ord) { const at = new Map(l.ord.map((id, i) => [id, i])); list = list.map((x, i) => ({ x, k: at.get(x.id) ?? 1e6 + i })).sort((p, q2) => p.k - q2.k).map(p => p.x); }
+    o[k] = list;
+  }
+  for (const [k, s] of Object.entries(d.strs)) o[k] = [...new Set([...(isStrs(o[k]) ? o[k] as string[] : []).filter(x => !s.del.includes(x)), ...s.add])];
+  return o;
+}
+/** Eskiden listenin TAMAMI firmaya kopyalanmıştı: o kopyadan firmanın kendi değişiklikleri ayıklanır. Kopyada bulunmayan öğe "silinmiş" sayılmaz
+ *  (Yago sonradan eklemiş olabilir); içerik aynıysa ya da Yago'nunki daha yeniyse Yago'nunki geçerlidir. */
+export function farkOfCopy(def: Rec, own: Rec): Fark {
+  const noise = new Set(['createdAt', 'id']), d = diffRecord(def, own) ?? emptyFark(String(own.id));
+  for (const k of Object.keys(d.f)) if (VERSION_KEYS.has(k)) delete d.f[k];
+  for (const [k, l] of Object.entries(d.lists)) {
+    const defs = new Map((isItems(def[k]) ? def[k] as Item[] : []).map(x => [x.id, x])), stamped = [...defs.values(), ...Object.values(l.set)].some(x => !!x.updatedAt);
+    l.gone = []; delete l.ord;
+    for (const [id, x] of Object.entries(l.set)) { const o = defs.get(id); if (o && (eq(o, x, noise) || (stamped && Number(x.updatedAt ?? 0) <= Number(o.updatedAt ?? 0)))) delete l.set[id]; }
+  }
+  for (const s of Object.values(d.strs)) s.del = [];
+  return d;
+}
+
+/** Liste kaydı mı (fark olarak yazılır). */
+const isListRec = (key: LibKey, store: string): boolean => store === 'settings' || (key === 'malzeme' && store === 'lib');
+/** Liste kaydının bu tarayıcıdaki izi: hangi bulut sürümlerinden kurulduğu, son görülen hâli ve henüz gönderilemeyen değişiklik. */
+interface Trace { k: string; def: string; own: string; seen: Rec | null; pend: Fark | null; /** kayıt bulutta hiç yok: tamamı gönderilecek */ full?: boolean }
+const TRACE_DB = 'yago-dagitim';
+let _trace: Promise<IDBDatabase | null> | null = null;
+const traceDb = (): Promise<IDBDatabase | null> => (_trace ??= new Promise(res => {
+  try {
+    const r = indexedDB.open(TRACE_DB, 1);
+    r.onupgradeneeded = () => { r.result.createObjectStore('iz', { keyPath: 'k' }); };
+    r.onsuccess = () => res(r.result); r.onerror = () => res(null); r.onblocked = () => res(null);
+  } catch { res(null); }
+}));
+const traceKey = (path: string) => `${sget().company?.id}|${path}`;
+async function getTrace(path: string): Promise<Trace | null> { const d = await traceDb(); return d ? (await idbReq(d.transaction('iz').objectStore('iz').get(traceKey(path)) as IDBRequest<Trace | undefined>)) ?? null : null; }
+async function setTrace(path: string, t: Omit<Trace, 'k'>): Promise<void> { const d = await traceDb(); if (!d) return; const tx = d.transaction('iz', 'readwrite'); tx.objectStore('iz').put({ ...t, k: traceKey(path) }); await idbDone(tx); }
+/** Aynı kaydın okuma / yazma / gönderme işleri sırayla. */
+const _turn = new Map<string, Promise<unknown>>();
+function inTurn<T>(path: string, job: () => Promise<T>): Promise<T> {
+  const p = (_turn.get(path) ?? Promise.resolve()).catch(() => undefined).then(job);
+  _turn.set(path, p); return p;
+}
+const readCloud = async (path: string, scope: FileScope): Promise<Rec | null> => { const b = await files.get(path, scope); return b ? unpackRecord(b) as Rec : null; };
+/** Kullanıcının değiştirdiği liste kaydı: fark izde birikir, kısa gecikmeyle gönderilir. */
+function putListRec(path: string, raw: Rec, quiet: boolean): void {
+  const value = plain(raw);
+  void track(inTurn(path, async () => {
+    const t: Omit<Trace, 'k'> = await getTrace(path) ?? { def: '', own: '', seen: null, pend: null };
+    if (quiet) { await setTrace(path, { ...t, seen: value }); return; }
+    const d = t.seen ? diffRecord(t.seen, value) : null, full = t.full || !t.seen;
+    if (!d && !full) return;
+    await setTrace(path, { ...t, seen: value, full, pend: d ? (t.pend ? joinFark(t.pend, d) : d) : t.pend });
+    sendSoon(path);
+  }));
+}
+function sendSoon(path: string): void {
+  const old = _pending.get(path); if (old) clearTimeout(old);
+  _pending.set(path, setTimeout(() => {
+    _pending.delete(path);
+    void track(inTurn(path, () => sendListRec(path)).then(() => { if (useLibSync.getState().error) useLibSync.setState({ error: null }); })
+      .catch(e => { console.warn('[YAGO][BULUT] kütüphane değişikliği gönderilemedi (sonraki kayıtta / açılışta yeniden denenir):', path, e); useLibSync.setState({ error: errText(e) }); }));
+  }, 700));
+  useLibSync.setState({ busy: _uploads.size + _pending.size });
+}
+async function sendListRec(path: string): Promise<void> {
+  const t = await getTrace(path); if (!t?.seen || (!t.pend && !t.full)) return;
+  const admin = isAdmin(), cloud = await readCloud(path, admin ? 'default' : 'company'), def = admin ? null : await readCloud(path, 'default');
+  let out: Rec;
+  // Yago'nun kaydı · Yago'da karşılığı olmayan kayıt: tamamı. İzi olmayan tarayıcı buluttakini silmez, yalnız yeniliklerini ekler.
+  if (admin || !def) out = !cloud || isFark(cloud) ? t.seen : applyFark(cloud, t.pend ?? farkOfCopy(cloud, t.seen));
+  else {
+    const mine = isFark(cloud) ? cloud : cloud ? farkOfCopy(def, cloud) : emptyFark(String(t.seen.id));
+    out = (t.pend ? joinFark(mine, t.pend) : farkOfCopy(def, t.seen)) as unknown as Rec;
+  }
+  const f = await files.put(path, await packRecord(out), 'application/x-yago-record');
+  // Buluttaki kayıtta başka bir cihazın değişikliği de varsa buradaki hâl eksiktir: sürüm yazılmaz, bir sonraki açılışta yeniden indirilir.
+  const all = isFark(out) ? applyFark(def!, out) : out, tag = eq(all, t.seen) ? f.etag ?? '' : '';
+  await setTrace(path, { ...t, ...(admin ? { def: tag } : { own: tag }), pend: null, full: false });
+}
+/** Firmanın sildiği Yago kayıtları (tek dosyalı olanlar: bağlayıcı, model …) — sonraki açılışta geri gelmesin. */
+const hidePath = (key: LibKey) => `${FOLDERS.library}/${key}/_gizli.json`;
+const readHidden = async (key: LibKey): Promise<string[]> => { const h = await files.getJson<{ paths?: string[] }>(hidePath(key), 'company'); return Array.isArray(h?.paths) ? h!.paths! : []; };
+const setHidden = (key: LibKey, path: string, on: boolean): Promise<void> => inTurn(hidePath(key), async () => {
+  const was = await readHidden(key); if (was.includes(path) === on) return;
+  await files.putJson(hidePath(key), { paths: on ? [...was, path] : was.filter(p => p !== path) });
+});
+
 /** Kütüphane çekilirken aynı anda inen kayıt sayısı. */
 const PULL_AT_ONCE = 12;
+const _hidden: Partial<Record<LibKey, Set<string>>> = {};
+/** Liste kayıtları: Yago'nun kaydı + firmanın farkı → yerel kayıt (yalnız ikisinden biri değiştiyse). Gönderilememiş değişiklik korunur, yeniden gönderilir. */
+async function pullListRecs(db: IDBDatabase, def: CloudFile[], own: CloudFile[], m: Record<string, string>): Promise<number> {
+  const defs = new Map(def.map(f => [f.path, f])), owns = new Map(own.map(f => [f.path, f])), admin = isAdmin();
+  const one = async (path: string): Promise<number> => {
+    const seg = path.split('/'), store = seg[2], id = decodeURIComponent((seg[3] ?? '').replace(/\.ygr$/, ''));
+    const df = defs.get(path), of = owns.get(path), tag = { def: df?.etag ?? '', own: of?.etag ?? '' }, t = await getTrace(path);
+    if (t && t.def === tag.def && t.own === tag.own) { if (t.pend || t.full) sendSoon(path); return 0; }
+    const [d, o] = await Promise.all([df ? readCloud(path, 'default') : null, of ? readCloud(path, 'company') : null]);
+    const local = await idbReq(db.transaction(store).objectStore(store).get(id) as IDBRequest<Rec | undefined>) ?? null;
+    let value: Rec, pend = t?.pend ?? null, copy: Fark | null = null;
+    if (!d) { if (!o || isFark(o)) return 0; value = o; }
+    else if (admin) {
+      // Bu tarayıcı kaydı zaten eşitlemişti ama izi yok (fark düzeninden önce): yerelde kalmış değişiklik varsa korunur.
+      if (!t && local && [tag.def, `d:${tag.def}`].includes(m[path])) pend = diffRecord(d, plain(local));
+      value = d;
+    } else { if (o && !isFark(o)) copy = farkOfCopy(d, o); const f = copy ?? (o as Fark | null); value = f ? applyFark(d, f) : d; }
+    if (pend) value = applyFark(value, pend);
+    if (copy) tag.own = (await files.put(path, await packRecord(copy), 'application/x-yago-record')).etag ?? '';   // eski tam kopya → fark
+    const tx = db.transaction(store, 'readwrite'); tx.objectStore(store).put(value); await idbDone(tx);
+    await setTrace(path, { ...tag, seen: plain(value), pend });
+    if (pend) sendSoon(path);
+    return 1;
+  };
+  const n = await Promise.all([...new Set([...defs.keys(), ...owns.keys()])].map(p => inTurn(p, () => one(p)).catch(e => { console.warn('[YAGO][BULUT] kütüphane listesi indirilemedi:', p, e); return 0; })));
+  return n.reduce((a, x) => a + x, 0);
+}
 export const cloudLib = {
   /** Bu iş sürerken yazılan kütüphane kayıtları buluta gönderilmez (açılıştaki hazır kayıt ekleme / sürüm yükseltme yazıları). Yago'da hep gönderilir. */
   async quiet<T>(work: Promise<T> | (() => Promise<T>), graceMs = 900): Promise<T> {
@@ -311,7 +548,10 @@ export const cloudLib = {
   /** Kütüphane kaydı yazıldı → buluta (aynı kayda art arda yazımlar tek gönderime iner). */
   put(key: LibKey, store: string, value: unknown): void {
     const s = sget(), id = (value as { id?: unknown } | null)?.id;
-    if (s.phase !== 'in' || typeof id !== 'string' || (_quiet > 0 && !s.company?.is_admin)) return;
+    if (s.phase !== 'in' || typeof id !== 'string') return;
+    const quiet = _quiet > 0 && !s.company?.is_admin;
+    if (isListRec(key, store)) { putListRec(libPath(key, store, id), value as Rec, quiet); return; }
+    if (quiet) return;
     const path = libPath(key, store, id), old = _pending.get(path);
     if (old) clearTimeout(old);
     _pending.set(path, setTimeout(() => {
@@ -320,6 +560,7 @@ export const cloudLib = {
         try {
           const f = await files.put(path, await packRecord(value), 'application/x-yago-record');
           const m = readManifest(key); m[path] = f.etag ?? ''; writeManifest(key, m);
+          if (!isAdmin() && _hidden[key]?.has(path)) { await setHidden(key, path, false); _hidden[key]!.delete(path); }
           if (useLibSync.getState().error) useLibSync.setState({ error: null });
         } catch (e) { console.warn('[YAGO][BULUT] kütüphane kaydı gönderilemedi:', path, e); useLibSync.setState({ error: errText(e) }); }
       })());
@@ -332,25 +573,38 @@ export const cloudLib = {
     if (old) { clearTimeout(old); _pending.delete(path); }
     const m = readManifest(key);
     if (!(path in m)) return;   // bulutta hiç olmadı
-    void track(files.remove(path).then(() => { const mm = readManifest(key); delete mm[path]; writeManifest(key, mm); })
+    const mine = sget().company?.is_admin;
+    void track(files.remove(path).then(async () => {
+      const mm = readManifest(key); delete mm[path]; writeManifest(key, mm);
+      // Yago'nun kaydıysa dosyası Yago'nun deposunda durur: firma için gizlenir.
+      if (!mine && (await files.list(path, 'default')).some(f => f.path === path)) { await setHidden(key, path, true); (_hidden[key] ??= new Set()).add(path); }
+    })
       .catch(e => console.warn('[YAGO][BULUT] kütüphane kaydı silinemedi:', path, e)));
   },
   /** ÇEK: buluttaki kütüphaneyi yerel IndexedDB'ye indirir (yalnız değişenler). CAD kütüphaneleri YÜKLEMEDEN ÖNCE çağrılır. Döner: indirilen kayıt sayısı. */
   async pull(key: LibKey): Promise<number> {
     if (sget().phase !== 'in' || typeof indexedDB === 'undefined') return 0;
-    let list: CloudFile[];
-    try { list = await files.list(`${FOLDERS.library}/${key}/`, 'all'); } catch (e) { console.warn('[YAGO][BULUT] kütüphane listesi alınamadı:', e); return 0; }
+    const admin = isAdmin(), prefix = `${FOLDERS.library}/${key}/`;
+    let def: CloudFile[], own: CloudFile[], hidden: string[];
+    try {
+      [def, own] = await Promise.all([files.list(prefix, 'default'), admin ? [] : files.list(prefix, 'company')]);
+      hidden = own.some(f => f.path === hidePath(key)) ? await readHidden(key) : [];
+    } catch (e) { console.warn('[YAGO][BULUT] kütüphane listesi alınamadı:', e); return 0; }
+    _hidden[key] = new Set(hidden);
+    const listy = (p: string) => isListRec(key, p.split('/')[2]), mine = new Set(own.map(f => f.path)), skip = new Set([...hidden, hidePath(key)]);
+    const list = [...def.filter(f => !mine.has(f.path) && !skip.has(f.path)), ...own.filter(f => f.path !== hidePath(key))].filter(f => !listy(f.path));
     const m = readManifest(key), remote = new Map(list.map(f => [f.path, f]));
     // Sürüm = kapsam + etag: firmanın kaydı silinip varsayılana düşünce de (ya da tersi) yeniden iner.
     const ver = (f: CloudFile) => `${f.scope === 'default' ? 'd' : 'c'}:${f.etag ?? ''}`;
-    const changed = list.filter(f => m[f.path] !== ver(f) && m[f.path] !== (f.etag ?? '')), gone = Object.keys(m).filter(p => !remote.has(p));
-    if (!changed.length && !gone.length) return 0;
+    const changed = list.filter(f => m[f.path] !== ver(f) && m[f.path] !== (f.etag ?? '')), gone = Object.keys(m).filter(p => !remote.has(p) && !listy(p));
     const db = await openLibDb(key); if (!db) return 0;
     const parse = (p: string) => { const seg = p.split('/'); return { store: seg[2], id: decodeURIComponent((seg[3] ?? '').replace(/\.ygr$/, '')) }; };
     const stores = new Set<string>(LIB_DBS[key].stores);
     let done = 0;
-    useLibSync.setState({ pulling: { done: 0, total: changed.length } });
+    if (changed.length) useLibSync.setState({ pulling: { done: 0, total: changed.length } });
     try {
+      done += await pullListRecs(db, def.filter(f => listy(f.path)), own.filter(f => listy(f.path)), m);
+      let got = 0;
       // Gruplar halinde (hepsi birden değil): büyük modeller belleği şişirmesin.
       for (let i = 0; i < changed.length; i += PULL_AT_ONCE) {
         await Promise.all(changed.slice(i, i + PULL_AT_ONCE).map(async f => {
@@ -358,9 +612,9 @@ export const cloudLib = {
           try {
             const buf = await files.get(f.path, 'all'); if (!buf) return;
             const tx = db.transaction(store, 'readwrite'); tx.objectStore(store).put(unpackRecord(buf)); await idbDone(tx);
-            m[f.path] = ver(f); done++;
+            m[f.path] = ver(f); done++; got++;
           } catch (e) { console.warn('[YAGO][BULUT] kütüphane kaydı indirilemedi:', f.path, e); }
-          useLibSync.setState({ pulling: { done, total: changed.length } });
+          useLibSync.setState({ pulling: { done: got, total: changed.length } });
         }));
         writeManifest(key, m);
       }
@@ -385,7 +639,10 @@ export const cloudLib = {
       let i = 0;
       for (const r of recs) {
         const path = libPath(key, r.store, r.value.id);
-        try { const f = await files.put(path, await packRecord(r.value), 'application/x-yago-record'); m[path] = f.etag ?? ''; out.sent++; }
+        try {
+          const f = await files.put(path, await packRecord(r.value), 'application/x-yago-record'); m[path] = f.etag ?? ''; out.sent++;
+          if (isListRec(key, r.store)) await inTurn(path, () => setTrace(path, { def: f.etag ?? '', own: '', seen: plain(r.value), pend: null }));
+        }
         catch (e) { out.failed++; console.warn('[YAGO][BULUT] gönderilemedi:', path, e); if (e instanceof CloudError && e.status === 507) throw e; }
         onProgress?.(++i, recs.length);
         if (i % 10 === 0) writeManifest(key, m);

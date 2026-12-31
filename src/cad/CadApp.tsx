@@ -3,7 +3,7 @@ import { type Shape, useStoreFields, useAppStore, requestRebuild, sceneSwap } fr
 import { Toolbar, Sidebar, ParametersPanel, CommandKeys, StatusBar, ErrorBoundary, FaceRoleMenu } from './Ui';
 import { initReplicad, listen } from './Geometry';
 import { initMeshCut } from './CutWorker';
-import { loadAccessoryLibrary } from './AccessoryService';
+import { loadAccessoryLibrary, onAccessoryGeometry } from './AccessoryService';
 import { seedConnectorSample } from './ConnectorService';
 import Scene from './Scene';
 import { AssemblyPanel } from './Assembly';
@@ -13,7 +13,11 @@ import { DraftViewport, DrawingPanel } from './DraftView';
 import { SpacePanel, SideTabs } from './Space';
 import { MaterialsPanel } from './Materials';
 import { CatalogDock, ModuleEditBar } from './Catalog';
-import { ItemSceneLayer, ItemsDock } from './Items';
+import { ItemSceneLayer, ItemsDock, itemThumbUrl } from './Items';
+import { itemCatOf, sortedItemCats, useItems } from './ItemService';
+import { loadMaterials, matThumb, useMats } from './MaterialService';
+import { catOf, codeOf, loadCatalog, previewUrl, useCatalog } from './CatalogService';
+import { useForms } from './DoorForms';
 import { DeleteButton, FaceRolePick, ModuleRadialMenu, ModuleToolsLayer, PanelPickStrip, PanelPickWatch } from './ModuleTools';
 import { FormPaintLayer, FormShopChrome, FormShopLayer, FormsDock } from './DoorFormsView';
 import { setCatOpen, useDraft } from './Draft';
@@ -41,6 +45,25 @@ export function cadReady(): Promise<void> {
     st.setOpenCascadeLoading(false);
   })());
 }
+
+/* PANEL › DAĞITIM DEPOSU (Erp.tsx): Yago'nun kütüphanesi panelde, programdaki resimleriyle gösterilir. Panel CAD kodunu kendisi içe aktarmaz;
+   listeleri buradan okur. */
+export interface DepotCard { id: string; head: string; name: string; sub: string; /** resmi; null = daha hazır değil (`watchDepot` haber verir) */ thumb: () => string | null | Promise<string | null> }
+export interface DepotShelf { heads: Array<{ id: string; name: string }>; cards: DepotCard[] }
+export interface DepotData { katalog: DepotShelf; aksesuar: DepotShelf; malzeme: DepotShelf; /** donanım ve kurallar: ad → kayıt sayısı */ donanim: Array<[string, number]> }
+export async function openDepot(): Promise<void> { await cadReady(); await Promise.all([loadMaterials(), loadCatalog(true)]); }
+export function readDepot(): DepotData {
+  const c = useCatalog.getState(), i = useItems.getState(), m = useMats.getState(), s = useAppStore.getState(), f = useForms.getState();
+  const mm = (v: readonly number[]) => v.map(x => Math.round(x)).join(' × '), order = <T extends { order: number }>(l: T[]) => [...l].sort((a, b) => a.order - b.order);
+  return {
+    katalog: { heads: order(c.cats), cards: c.items.map(x => ({ id: x.id, head: catOf(x, c.cats), name: `${codeOf(x)} · ${x.name}`, sub: `${mm(x.size)} mm`, thumb: () => previewUrl(x, true) })) },
+    aksesuar: { heads: sortedItemCats(i.cats), cards: i.list.map(x => ({ id: x.id, head: itemCatOf(x, i.cats), name: x.name, sub: `${mm(x.size)} mm`, thumb: () => itemThumbUrl(x) })) },
+    malzeme: { heads: order(m.cats), cards: m.mats.map(x => ({ id: x.id, head: x.cat, name: x.name, sub: x.type, thumb: () => matThumb(x) })) },
+    donanim: [['Ayak', s.legModels.length], ['Bağlayıcı', s.connectors.length], ['Çekmece kasası', s.drawerBoxes.length], ['Çekmece rayı', s.drawerRails.length], ['Menteşe', s.hinges.length], ['Kalkar kapak', s.lifts.length],
+      ['Askı aparatı', s.hangers.length], ['Kulp', s.handles.length], ['Kapak formu', f.forms.length]],
+  };
+}
+export function watchDepot(cb: () => void): () => void { const off = [useMats.subscribe(cb), useItems.subscribe(cb), useCatalog.subscribe(cb), onAccessoryGeometry(cb)]; return () => off.forEach(x => x()); }
 
 const panelSetsByParent = (shapes: Shape[]) => {
   const m = new Map<string, Set<string>>();

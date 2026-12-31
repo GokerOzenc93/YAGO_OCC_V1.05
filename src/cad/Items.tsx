@@ -250,7 +250,7 @@ const elOf = (d: SceneItem): number => (d.mode === 'ceiling' ? -14 : VIEW.el);
 const _thumbs = new Map<string, string>();
 const shapeKey = (d: SceneItem) => JSON.stringify([d.modelId, d.leftId, d.rightId, d.turn, d.rep, d.size, d.mode]);
 /** Kutucuk resmi (parça başına bir kez çizilir; model yükleniyorsa null → hazır olunca yeniden denenir). */
-function itemThumbUrl(d: SceneItem): string | null {
+export function itemThumbUrl(d: SceneItem): string | null {
   const key = shapeKey(d), hit = _thumbs.get(key);
   if (hit) return hit;
   const ready = d.turn.some(Boolean) ? null : decorThumbUrl(d.modelId); if (ready !== null) return ready ?? null;
