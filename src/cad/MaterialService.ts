@@ -28,15 +28,15 @@ import { geoAxes, getSharedPreviewRenderer, panelFrameOf } from './PanelSchemati
 
 // ═════════════════════════════════════════ TÜRLER ═════════════════════════════════════════
 export type Grain = 'matters' | 'free';
-export type Rot = 0 | 90 | 180 | 270;
-export type ProcKind = 'wood' | 'planks' | 'marble' | 'concrete' | 'brushed' | 'tile' | 'fluted';
+type Rot = 0 | 90 | 180 | 270;
+type ProcKind = 'wood' | 'planks' | 'marble' | 'concrete' | 'brushed' | 'tile' | 'fluted';
 /** Kodla üretilen doku: tür + iki ton + tohum. */
-export interface ProcSpec { k: ProcKind; a: string; b: string; seed: number }
+interface ProcSpec { k: ProcKind; a: string; b: string; seed: number }
 /** Üst başlık (Panels · Glass · Space · Metal …). */
 export interface MatGroup { id: string; name: string; order: number }
 export interface MatCategory { id: string; name: string; order: number; /** üst başlık (grup) kimliği */ group?: string }
 /** Çevrimiçi kaynağa bağlı, henüz indirilmemiş doku. `key` = ambientCG CDN klasör anahtarı, `dims` = gerçek ölçü (mm), `tone` = renk önizlemeden alındı. */
-export interface NetLink { src: NetSrc; id: string; key?: string; dims?: [number, number]; tone?: 1 }
+interface NetLink { src: NetSrc; id: string; key?: string; dims?: [number, number]; tone?: 1 }
 export interface YMat {
   id: string; name: string;
   /** kategori (etiket) kimliği */ cat: string;
@@ -62,7 +62,7 @@ export const FINISHES: Array<{ key: string; label: string; v: number }> = [
   { key: 'matt', label: 'Matt', v: 0.85 }, { key: 'satin', label: 'Satin', v: 0.5 }, { key: 'gloss', label: 'Gloss', v: 0.2 }, { key: 'mirror', label: 'Mirror', v: 0.04 },
 ];
 export const finishKey = (v: number) => FINISHES.reduce((b, f) => (Math.abs(f.v - v) < Math.abs(b.v - v) ? f : b), FINISHES[0]).key;
-export const DEFAULT_TYPES = ['Board', 'Edge band', 'Veneer', 'Lacquer', 'Paint', 'Flooring', 'Wall', 'Tile', 'Countertop', 'Stone', 'Metal', 'Glass', 'Mirror', 'Fabric', 'Leather'];
+const DEFAULT_TYPES = ['Board', 'Edge band', 'Veneer', 'Lacquer', 'Paint', 'Flooring', 'Wall', 'Tile', 'Countertop', 'Stone', 'Metal', 'Glass', 'Mirror', 'Fabric', 'Leather'];
 
 // ═════════════════════════════════════════ DEPO ═════════════════════════════════════════
 /** UYGULAMA KİPİ: Nesneye ata (tıklanan tek nesne) · Modülün katmanına ata (o dolabın / kapı-pencerenin o katmandaki bütün
@@ -119,14 +119,11 @@ export function useMatChain(c: MatChain | string | null | undefined): YMat | nul
   return useMats(s => (k ? resolveChain(s, ch!) : null));
 }
 export function matForChain(c: MatChain | string): YMat | null { const ch = chainOf(c); CHAINS.set(ch[0], ch); return resolveChain(get(), ch); }
-export const matForNow = (key: string): YMat | null => resolveChain(get(), CHAINS.get(key) ?? [key, null, null]);
 /** Atama / önizleme / kütüphane / doku değişince yeniden çizim (birden çok anahtarı birlikte okuyan bileşenler). */
 export function useMatsTick(): void { useMats(s => s.assign); useMats(s => s.preview); useMats(s => s.mats); useMats(s => s.texVer); }
 /** Panelin malzeme anahtarı. */
-export const panelMatKey = (vfId: string) => `vf:${vfId}`;
+const panelMatKey = (vfId: string) => `vf:${vfId}`;
 const grainOfMat = (m: YMat | null | undefined): Grain | null => (m ? (m.surface === 'image' ? m.grain : 'free') : null);
-/** Panelin deseni: önemli / önemsiz (malzemesi yoksa null) — kesim yerleşimi bunu okuyacak. */
-export function panelGrain(vfId: string): Grain | null { return grainOfMat(matForNow(panelMatKey(vfId))); }
 /** Liste: panelin deseni (zincirle: nesne → modül → katman). */
 export function grainFrom(s: Pick<MatState, 'assign' | 'mats'>, vfId: string): Grain | null {
   const c = CHAINS.get(panelMatKey(vfId)) ?? [panelMatKey(vfId), null, null];
@@ -417,7 +414,7 @@ const getBlob = async (url: string): Promise<Blob> => {
 const readyBlob = async (path: string): Promise<Blob> => { const r = await hazirFetch(path); if (!r.ok) throw new Error(`download failed (${r.status})`); return r.blob(); };
 const netLists = new Map<string, Promise<NetAsset[]>>();
 /** Kaynak kategorisinin dokuları ('' = hepsi; en çok indirilen önce). Oturumda bir kez indirilir. */
-export function netAssets(src: NetSrc, cat: string): Promise<NetAsset[]> {
+function netAssets(src: NetSrc, cat: string): Promise<NetAsset[]> {
   const key = `${src}:${cat}`;
   let p = netLists.get(key);
   if (!p) {
@@ -445,18 +442,18 @@ export function netAssets(src: NetSrc, cat: string): Promise<NetAsset[]> {
 
 // ── başlık ↔ kaynak: sorgu + varsayılanlar ──
 /** Kaynak sorgusu: kaynağın kategorileri (boş = hepsi) · en az biri geçmeli (any) · hiçbiri geçmemeli (not) — ad, kimlik, etiket, kategoride. */
-export interface SrcQuery { cats: string[]; any?: string[]; not?: string[] }
+interface SrcQuery { cats: string[]; any?: string[]; not?: string[] }
 /** null = bu başlığın çevrimiçi karşılığı yok (lake, cam — düz renk / kodla üretilen). */
-export type CatNet = Partial<Record<NetSrc, SrcQuery>> | null;
+type CatNet = Partial<Record<NetSrc, SrcQuery>> | null;
 /** Başlığa gelen (yeni / indirilen) malzemenin varsayılanları. */
-export interface CatDefaults { type: string; finish: number; metal: boolean; grain: Grain; along: number; opacity?: number; sides?: 1 | 2 }
+interface CatDefaults { type: string; finish: number; metal: boolean; grain: Grain; along: number; opacity?: number; sides?: 1 | 2 }
 interface SeedCat { name: string; group: string; d: CatDefaults; net: CatNet }
 const D = (type: string, finish: number, grain: Grain, along: number, o: Partial<CatDefaults> = {}): CatDefaults => ({ type, finish, metal: false, grain, along, ...o });
 const NOT_BOARD = ['floor', 'plank', 'parquet', 'bark', 'log', 'wicker', 'bamboo', 'painted', 'rough', 'damaged', 'dirty'];
 const metalQ = (any: string[], not?: string[]): CatNet => ({ ph: { cats: ['metal'], any, not }, acg: { cats: ['metal'], any, not } });
-export const SEED_GROUPS: Array<[string, string]> = [['g-panels', 'Panels'], ['g-glass', 'Glass'], ['g-space', 'Space'], ['g-metal', 'Metal']];
+const SEED_GROUPS: Array<[string, string]> = [['g-panels', 'Panels'], ['g-glass', 'Glass'], ['g-space', 'Space'], ['g-metal', 'Metal']];
 /** Hazır başlıklar (sıra = görünüş sırası). Kimlikler kalıcı: kütüphane yükseltmesi ve çevrimiçi sorgu bunlara bağlı. */
-export const SEED_CATS: Record<string, SeedCat> = {
+const SEED_CATS: Record<string, SeedCat> = {
   'c-lacquer': { name: 'Single-sided lacquer', group: 'g-panels', d: D('Lacquer', 0.85, 'free', 1000, { sides: 1 }), net: null },
   'c-lacquer2': { name: 'Double-sided lacquer', group: 'g-panels', d: D('Lacquer', 0.85, 'free', 1000, { sides: 2 }), net: null },
   'c-melamine': { name: 'Melamine', group: 'g-panels', d: D('Board', 0.7, 'matters', 1000), net: {
@@ -513,7 +510,7 @@ function guessDefaults(name: string): CatDefaults {
   if (h('wall', 'plaster', 'concrete', 'brick', 'duvar')) return D('Wall', 0.9, 'free', 1500);
   return D('Board', 0.85, 'free', 1000);
 }
-export const catDefaults = (c: MatCategory): CatDefaults => SEED_CATS[c.id]?.d ?? guessDefaults(c.name);
+const catDefaults = (c: MatCategory): CatDefaults => SEED_CATS[c.id]?.d ?? guessDefaults(c.name);
 /** Başlığın çevrimiçi sorgusu: hazır başlıkta tablodan, kullanıcınınkinde adının kelimelerinden (bütün kaynak). */
 export function catNet(c: MatCategory): CatNet {
   const s = SEED_CATS[c.id]; if (s) return s.net;
@@ -1062,11 +1059,11 @@ function seedLibrary(): { groups: MatGroup[]; cats: MatCategory[]; mats: YMat[];
    · Toplar önceden çizilmiş (b<sayfa>.webp, 8 × 5 top): ilk sayfa her başlığın ilk 4 topu (kapalı başlığın minikleri), sonrası başlık başına 40'ar.
      Bir başlık açılınca yüzlerce doku indirilip çizilmez; levhanın görünüşü değiştirilirse topu ötekiler gibi canlı çizilir. */
 const FILE_IMG = 'file:', BOARD_CAT = 'c-b-', BOARD_DIR = 'boards/';
-export const BALL = { cell: 220, cols: 8, n: 40, first: 4 };
+const BALL = { cell: 220, cols: 8, n: 40, first: 4 };
 /** Kimlik → hazır levha (dosyadaki hâli). */
 const BOARDS = new Map<string, YMat>();
 /** Kimlik → topun sayfası ve sayfadaki sırası. */
-export const BALL_AT = new Map<string, { page: string; i: number }>();
+const BALL_AT = new Map<string, { page: string; i: number }>();
 let goneIds = new Set<string>();
 async function readBoards(): Promise<MatCategory[]> {
   try {
@@ -1260,7 +1257,7 @@ const texSig = (m: YMat) => (m.surface !== 'image' ? '' : m.img ? `i:${m.img}:${
    renk görüntüsü olan malzemede (yüklenen JPEG, üretilen desen) normal haritası renkten türetilir (parlaklık = yükseklik, Sobel). Bütün haritalar
    aynı sanal dönüşle çevrilir; normal haritasında dönüşle birlikte X / Y bileşenleri de döndürülür (yoksa ışık ters yönden vururmuş gibi olur).
    Kabartma şiddeti malzemede (Relief, 0 – 2). Dokular mm UV'li yüzeylerde tekrar = 1 / gerçek ölçü — bütün haritalarda aynı. */
-export type PbrSet = { color: THREE.CanvasTexture | null; normal: THREE.CanvasTexture | null; rough: THREE.CanvasTexture | null; ao: THREE.CanvasTexture | null };
+type PbrSet = { color: THREE.CanvasTexture | null; normal: THREE.CanvasTexture | null; rough: THREE.CanvasTexture | null; ao: THREE.CanvasTexture | null };
 type PbrCanvas = { color: HTMLCanvasElement | null; normal: HTMLCanvasElement | null; rough: HTMLCanvasElement | null; ao: HTMLCanvasElement | null };
 /** Kabartma şiddeti (varsayılan: gerçek normal haritası 1, renkten türetilen 0.5, düz renk 0). */
 const PROC_RELIEF: Record<string, number> = { wood: 0.45, planks: 0.7, tile: 0.9, concrete: 0.6, brushed: 0.35, marble: 0.15, fluted: 0.9 };
@@ -1525,7 +1522,7 @@ export function panelRtMat(m: YMat): THREE.MeshStandardMaterial {
 }
 
 /** Dokulu panelde ham (bantsız) kenar: köşe rengi ham olan yerde doku örneklenmez → MDF / yonga kahvesi kalır (kenar bandı dili). */
-export const RAW_EDGE_OBC = (sh: { fragmentShader: string }) => {
+const RAW_EDGE_OBC = (sh: { fragmentShader: string }) => {
   sh.fragmentShader = sh.fragmentShader.replace('#include <map_fragment>', `#ifdef USE_MAP
   vec4 sampledDiffuseColor = texture2D( map, vMapUv );
   #if defined( USE_COLOR ) || defined( USE_COLOR_ALPHA )
@@ -1534,7 +1531,7 @@ export const RAW_EDGE_OBC = (sh: { fragmentShader: string }) => {
   diffuseColor *= sampledDiffuseColor;
 #endif`);
 };
-export const RAW_EDGE_KEY = 'yago-raw-edge-v1';
+const RAW_EDGE_KEY = 'yago-raw-edge-v1';
 /** Malzemenin kendi derleme kancası (giriş animasyonunun gölgelendiricisi bunu zincirler, bitince geri koyar). */
 export const OWN_OBC = new WeakMap<THREE.Material, { obc: (sh: { fragmentShader: string }) => void; key: string }>();
 /** Panel malzemesi: dokuluysa ham kenar kancası takılır, değilse kaldırılır. */

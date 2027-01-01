@@ -3,14 +3,13 @@ import {
   type Point2D, type Vec3, panelHasRotation, largestFaceNormal, clipHalfPlane, frontHullOf, clipPolyToConvex, polyArea, genId, round1, localBboxOf,
   getFacesAndGroups, isFlatNormal, matchReferenceFace, getShapeMatrix, dominantAxisLabel, type FaceData, type CoplanarFaceGroup,
   computeFaceComponentContour, computeFreeRegionLocal, fromPlaneUV, vec3, createFaceDescriptor, createPanelFromVirtualFace, convertReplicadToThreeGeometry,
-  axisDirToVec, panelBehindStackPlane, clipRegionToRailStrip, toUV, applyRailExt, applyQuickBand, applyQuickEdges, applyRegionClip, seedIntoBand, initReplicad, rebuildBodySolid, createReplicadBoxAt,
-  panelFrontHull, isShapedBody, uniqueMeshPoints, projRange, type EdgeRole, type Pt, cleanPoly, edgeRoles, pointInPoly, sketchPocketsOf, vmid, vdot,
+  axisDirToVec, panelBehindStackPlane, clipRegionToRailStrip, toUV, applyRailExt, applyQuickBand, applyQuickEdges, applyRegionClip, seedIntoBand,   panelFrontHull, isShapedBody, uniqueMeshPoints, projRange, type EdgeRole, type Pt, cleanPoly, edgeRoles, pointInPoly, sketchPocketsOf, vmid, vdot,
 } from './Geometry';
 import {
   type CavityBox, type Shape, type VirtualFace, panelOfVf, type GapSpec, useAppStore, type PanelGroup, type CavityPick, type CavityStep, shapeById,
   requestRebuild, type PinRow, DEFAULT_PIN_ROW, type ShelfClearance, DEFAULT_SHELF_CLEARANCE, type RefFacePick, type CornerKey, type QuickBodyConfig, type JoinPass, type BodyLegs, childPanelsOf, type QuickBodyPart, type QuickBodyPartBase,
   type QuickBodyRails, type RailSpec, type RailBackRel, railsOf, type PanelEdgeDir, PANEL_EDGE_DIRS, panelEdgeOf, type QuickBackRefKey, type BackGroup,
-  type RailStripSpec, type RailExt, type RailExtTarget, type QuickBand, type QuickEdge, type PanelTypeId, DEFAULT_QUICK_BODY, DEFAULT_RAILS, cornerOf,
+  type RailStripSpec, type RailExt, type RailExtTarget, type QuickBand, type QuickEdge, type PanelTypeId, cornerOf,
   BAY_DEFAULTS, bayLast, sceneCaches,
 } from './store';
 import {
@@ -22,8 +21,7 @@ import { clampLegHeight, resolveLeg } from './AccessoryService';
 import { groupClearanceOf, groupPinDrop, isAdjustableShelfType, liveType, panelNameOf, panelTypeLabel, pinRowLevels, pinRowOf, refreshConnectorBodies, surfaceRuleOf, typeClearanceOf } from './ConnectorService';
 import {
   type BodyFace, type PlinthLegs, axisDirOfNormal, bodyFaceAt, bodyFaces, bodyFacesByRole, bodyFacesByRoleAll, bodyFrontAxis, plinthLegBoxes, plinthLegsOf,
-  plinthSetsOf, removeQuickBodyPlinth, syncQuickBodyPlinth, setBodyFaceRole, setBodyFrontAxis,
-} from './PlinthService';
+  plinthSetsOf, removeQuickBodyPlinth, syncQuickBodyPlinth, } from './PlinthService';
 
 /* PANEL GRUP SERVİSİ — 1) kapak / arkalık / raf-dikme ortak bölme yardımcıları · 2) raf / dikme grupları · 3) hızlı gövde. */
 
@@ -32,10 +30,10 @@ import {
 // Yardımcılar fonksiyon bildirimi → döngüsel importta TDZ yok.
 
 export type Pt2 = Point2D;
-export type Axis3 = 0 | 1 | 2;
+type Axis3 = 0 | 1 | 2;
 export type EdgeKey = 'uMin' | 'uMax' | 'vMin' | 'vMax';
-export type SlabPlacement = 'inner' | 'outer';
-export type JointAlign = 'min' | 'center' | 'max';
+type SlabPlacement = 'inner' | 'outer';
+type JointAlign = 'min' | 'center' | 'max';
 export interface PlaneRect { u0: number; u1: number; v0: number; v1: number }
 export const EDGE_KEYS: EdgeKey[] = ['uMin', 'uMax', 'vMin', 'vMax'];
 
@@ -257,7 +255,7 @@ export function cutsOfEdges(cuts: SlabCut[], l: EdgeInfo, r: EdgeInfo, b: EdgeIn
 }
 
 // Şemada açılı sınır levhası: levha düzlemindeki kesit bir şerit (dMin ≤ A·u + B·v + Na·front ≤ dMax), en az minT mm.
-export interface CutBand { cut: SlabCut; poly: Pt2[]; edge: EdgeKey | null; covered: boolean; dir: Pt2 }
+interface CutBand { cut: SlabCut; poly: Pt2[]; edge: EdgeKey | null; covered: boolean; dir: Pt2 }
 type BandGroup = { axis: Axis3; side: 1 | -1; placement: SlabPlacement; anchor?: [number, number] };
 export function cutBands(group: BandGroup, rect: PlaneRect & { front: number }, cuts: SlabCut[], area: Pt2[], minT: number): CutBand[] {
   const { u, v } = planeAxes(group.axis);
@@ -285,7 +283,7 @@ export function cutBands(group: BandGroup, rect: PlaneRect & { front: number }, 
 }
 
 // KENAR BİLGİSİ
-export type BoundRef = { vfId?: string; body?: boolean };
+type BoundRef = { vfId?: string; body?: boolean };
 /** Kenar: iç / dış yüz (ax ekseninde) + panelin levha düzlemine bakan yüzü (gövde kenarında null). */
 export type EdgeInfo = { ref: BoundRef; inner: number; outer: number; front: number | null; /** açılı panel: kutusunun levhaya bakan ucu */ near?: number };
 /** Açılı panelin iç / dış yüz düzleminin `ax` ekseninde, gövdenin boyu içinde vardığı uç (gövde kutusuna kıstırılmış). */
@@ -346,7 +344,7 @@ export function slabVfGeometry(axis: Axis3, side: 1 | -1, plane: number, m: Plan
 }
 
 // Bölme ağacı (kapak / arkalık): leaf = parça; split = u / v (üstten aşağı) eksende çocuklar; refs = levhaya bağlı derzler.
-export interface SplitFields<C> {
+interface SplitFields<C> {
   id: string; kind: 'split'; axis: 'u' | 'v'; sizes: GapSpec[]; gaps: number[]; children: C[];
   targetSize?: number; refs?: Record<number, { vfId: string }>;
 }
@@ -434,7 +432,7 @@ export function jointRefs<N extends TreeNode>(n: N): Array<{ splitId: string; k:
   const own = Object.entries(n.refs ?? {}).map(([k, ref]) => ({ splitId: n.id, k: +k, ref: ref as RefOf<N> }));
   return [...own, ...(n.children as N[]).flatMap(c => jointRefs(c))];
 }
-export function spacingNodes<N extends TreeNode>(n: N, axis: 'u' | 'v'): Array<SplitOf<N>> {
+function spacingNodes<N extends TreeNode>(n: N, axis: 'u' | 'v'): Array<SplitOf<N>> {
   if (n.kind !== 'split') return [];
   const own = n.axis === axis && n.targetSize ? [n as SplitOf<N>] : [];
   return [...own, ...(n.children as N[]).flatMap(c => spacingNodes(c, axis))];
@@ -507,7 +505,7 @@ export function splitGapsOf(n: { children: unknown[]; gaps: number[] }, gap: num
   return Array.from({ length: m }, (_, i) => (Number.isFinite(n.gaps[i]) && n.gaps[i] >= 0 ? n.gaps[i] : n.gaps.length ? n.gaps[0] : gap));
 }
 // Katsayı kuralı: kilitli ölçüler sabit, kalan alan kilitsizlere mevcut oranlarıyla dağılır.
-export function distributeSizes(specs: GapSpec[], L: number, gaps: number[]): GapSpec[] {
+function distributeSizes(specs: GapSpec[], L: number, gaps: number[]): GapSpec[] {
   const out = rescaleGaps(specs, L, gaps.length, gaps);
   const resid = round1(L - gaps.reduce((a, g) => a + g, 0) - out.reduce((a, g) => a + g.value, 0));
   if (Math.abs(resid) >= 0.05 && Math.abs(resid) < 1) {
@@ -520,7 +518,7 @@ export function distributeSizes(specs: GapSpec[], L: number, gaps: number[]): Ga
   return out;
 }
 // along[k] = k. derz merkezinin bölme başından uzaklığı (u soldan, v üstten). Bağ kilitli ölçüye de baskın; parçalar sığmazsa yok sayılır.
-export function distributeSizesWithJoints(specs: GapSpec[], L: number, gaps: number[], along: Map<number, number>): GapSpec[] {
+function distributeSizesWithJoints(specs: GapSpec[], L: number, gaps: number[], along: Map<number, number>): GapSpec[] {
   const n = gaps.length + 1;
   const base = Array.from({ length: n }, (_, i) => specs[i] ?? { value: 0, locked: false });
   const ks = [...along.keys()].filter(k => k >= 0 && k < n - 1).sort((a, b) => a - b);
@@ -654,7 +652,7 @@ const MIN_GAP = 0;
 
 export const isInteriorPanel = (p: any): boolean => !!p?.parameters?.panelGroupId;
 export const isInteriorVf = (vf: any): boolean => !!vf?.interior;
-export const groupKindLabel = (k: PanelGroup['kind']) => (k === 'shelf' ? 'Shelf' : 'Divider');
+const groupKindLabel = (k: PanelGroup['kind']) => (k === 'shelf' ? 'Shelf' : 'Divider');
 type EntryFace = { axis: 0 | 1 | 2; facing: 1 | -1 };
 /** Dizilim ekseni: raf daima Y; dikme oka paralel durur → boşluklar okun yatay diki boyunca (ok X → Z, ok Z → X). */
 const groupAxisOf = (k: PanelGroup['kind'], arrow?: EntryFace | null, dir?: Vec3): 0 | 1 | 2 => {
@@ -681,7 +679,7 @@ function rayEntryFace(o: Vec3, d: Vec3, b: CavityBox): EntryFace | null {
 const r1 = round1;
 const cloneBox = (b: CavityBox): CavityBox => ({ min: [...b.min] as Vec3, max: [...b.max] as Vec3 });
 export const boxSpan = (b: CavityBox, a: number) => b.max[a] - b.min[a];
-export const fmtBox = (b: CavityBox) => `${b.min.map(n => n.toFixed(0)).join(',')}..${b.max.map(n => n.toFixed(0)).join(',')}`;
+const fmtBox = (b: CavityBox) => `${b.min.map(n => n.toFixed(0)).join(',')}..${b.max.map(n => n.toFixed(0)).join(',')}`;
 export const boxCenter = (b: { min: Vec3; max: Vec3 }): Vec3 => vmid(b.min, b.max);
 const fracInCavity = (body: CavityBox, p: Vec3, clamp = false): Vec3 => [0, 1, 2].map(a => {
   const s = body.max[a] - body.min[a];
@@ -752,7 +750,7 @@ export function panelLocalBox(p: Shape, parent: Shape): CavityBox | null {
   return toCavityBox(bb.translate(new THREE.Vector3(d[0], d[1], d[2])));
 }
 
-export interface CavityGrid {
+interface CavityGrid {
   body: CavityBox;
   xs: number[]; ys: number[]; zs: number[];
   nx: number; ny: number; nz: number;
@@ -768,7 +766,7 @@ export interface CavityGrid {
   /** Çizim cepleri (çizimle panelden çıkarılan hacmin parça kutuları): hücreleri DEĞİŞTİRMEZ; adaylara "biçimi izleyen" eş seçenek ekler. */
   pockets?: SketchPocket[];
 }
-export interface SketchPocket { id: string; box: CavityBox }
+interface SketchPocket { id: string; box: CavityBox }
 
 // Eğri panel ızgarada kutu engeli değil katıdır: hücre ancak tamamı katının içindeyse dolu; açıklık katının gerçek yüzeyini okur.
 interface SolidObstacle { id: string; vfId?: string; key: string; bbox: CavityBox; inside: (p: Vec3) => boolean; /** mesh + gövde-yerel öteleme (sınır hücreleri için) */ geo?: THREE.BufferGeometry; d?: Vec3 }
@@ -1135,7 +1133,7 @@ for (const c of [_gridCache]) sceneCaches.add(c);
 const boxesKey = (bs: CavityBox[]) => bs.map(b => [...b.min, ...b.max].map(n => Math.round(n * 10)).join(',')).sort().join(';');
 
 /** Hacim adımlarının hedef düzlemleri ızgaraya eklenir ki kesim tam hücre sınırına düşsün. */
-export interface StepPlane { axis: number; coord: number }
+interface StepPlane { axis: number; coord: number }
 const hasPlane = (g: CavityGrid, pl: StepPlane) => axisPlanes(g, pl.axis).some(v => Math.abs(v - pl.coord) <= TOL);
 
 function buildCavityGrid(
@@ -1661,7 +1659,7 @@ export function memberThicknessesOf(group: Pick<PanelGroup, 'count' | 'thickness
 }
 const sumT = (ts: number[]) => ts.reduce((s, t) => s + t, 0);
 
-export function equalGaps(L: number, count: number, ts: number[]): GapSpec[] {
+function equalGaps(L: number, count: number, ts: number[]): GapSpec[] {
   const n = Math.max(0, count);
   const g = Math.max(MIN_GAP, (L - sumT(ts)) / (n + 1));
   return Array.from({ length: n + 1 }, () => ({ value: r1(g), locked: false }));
@@ -1716,9 +1714,9 @@ export function rescaleGaps(gaps: GapSpec[], L: number, count: number, ts: numbe
 }
 
 /** Ölçü modu: 'open' oranla, 'hold' alanla ölçeklenir, 'locked' sabit. n ölçüde en fazla n−1 kilitli (passiveGapIndex). */
-export type GapMode = 'open' | 'hold' | 'locked';
+type GapMode = 'open' | 'hold' | 'locked';
 export const gapMode = (g: GapSpec | undefined): GapMode => (g?.locked ? 'locked' : g?.edited ? 'hold' : 'open');
-export const nextGapMode = (m: GapMode): GapMode => (m === 'open' ? 'hold' : m === 'hold' ? 'locked' : 'open');
+const nextGapMode = (m: GapMode): GapMode => (m === 'open' ? 'hold' : m === 'hold' ? 'locked' : 'open');
 /** Pasif ölçü: ≥2 ölçüde tek açık kalan (yoksa tek kilitsiz) farkı toplar; girilemez/pinlenemez/kilitlenemez. Yoksa −1. */
 export function passiveGapIndex(gaps: ReadonlyArray<GapSpec | undefined>, count = gaps.length): number {
   if (count < 2) return -1;
@@ -2434,7 +2432,7 @@ export function startGroupRepick(groupId: string): void {
   st.setVolumePickMode(group.kind, groupId);
 }
 
-export async function relocatePanelGroup(groupId: string, pick: CavityPick): Promise<boolean> {
+async function relocatePanelGroup(groupId: string, pick: CavityPick): Promise<boolean> {
   const st = useAppStore.getState();
   const group = groupById(groupId);
   const parent = group ? shapeById(group.shapeId, st.shapes) : null;
@@ -2510,10 +2508,10 @@ export function confirmVolumePick(shapeId: string, kind: PanelGroup['kind'], pic
 }
 
 // HEDEF ARALIK → ADET: her rebuild sonrası (syncPanelGroups) yeniden türetilir; gövde büyüyünce üye eklenir, küçülünce silinir.
-export const MAX_GROUP_COUNT = 40;
+const MAX_GROUP_COUNT = 40;
 
 /** Eşit boşluğu `target`a en yakın yapan adet; eşitlikte az üye tercih edilir. */
-export function countForTargetGap(group: Pick<PanelGroup, 'count' | 'thickness' | 'memberThicknesses'>, L: number, target: number): number {
+function countForTargetGap(group: Pick<PanelGroup, 'count' | 'thickness' | 'memberThicknesses'>, L: number, target: number): number {
   let best = 1, bestErr = Infinity;
   for (let n = 1; n <= MAX_GROUP_COUNT; n++) {
     const ts = memberThicknessesOf(group, n);
@@ -2731,7 +2729,7 @@ function upsertCavityStepAt(steps: CavityStep[], step: CavityStep): CavityStep[]
   return steps.map((s, i) => (i === idx ? kept : s));
 }
 
-export async function executeCavityExtrude(groupId: string, faceNormal: Vec3, value: number, isFixed: boolean, anchor?: Vec3 | null): Promise<boolean> {
+async function executeCavityExtrude(groupId: string, faceNormal: Vec3, value: number, isFixed: boolean, anchor?: Vec3 | null): Promise<boolean> {
   const group = groupById(groupId);
   if (!group || !Number.isFinite(value)) return false;
   const n = axisNormal(faceNormal);
@@ -2874,7 +2872,7 @@ export function syncPanelGroups(parentShapeId: string): void {
    ADIM YOK: parçalara taşıma / extrude adımı yazılmaz. Konum = VF düzlemi (`stackDepth`: alt panel ayak / baza payı kadar yukarıda, çektirmeli
    kayıt / baza çektirme kadar içeride); boy = bölge kuralı (`quickBand`: ayak payı, baza ve dikey kayıt yüksekliği · `quickEdges`: panel uçları).
    Kurallar bölgeyle birlikte her regen'de çözülür → listede sıra değişince parça yeni bölgesine göre kurulur (sıra = birleşim). */
-export type QuickPanelKey = 'top' | 'left' | 'right' | 'bottom';
+type QuickPanelKey = 'top' | 'left' | 'right' | 'bottom';
 export const QUICK_PANEL_NAME: Record<QuickPanelKey, string> = { top: 'Top', left: 'Left', right: 'Right', bottom: 'Bottom' };
 /** Kayıt parçası adları (liste). */
 export const QUICK_RAIL_NAME = { topFront: 'Top front traverse', topRear: 'Top rear traverse', bottomFront: 'Bottom front traverse', bottomRear: 'Bottom rear traverse' } as const;
@@ -2886,7 +2884,7 @@ const CORNER_PANELS: Record<CornerKey, [QuickPanelKey, QuickPanelKey]> = {
 const PREFERRED: QuickPanelKey[] = ['left', 'right', 'top', 'bottom'];
 
 /** Yüzde tam panel var mı. */
-export const facePanelOn = (cfg: QuickBodyConfig, face: 'top' | 'bottom'): boolean => railsOf(cfg, face).panel;
+const facePanelOn = (cfg: QuickBodyConfig, face: 'top' | 'bottom'): boolean => railsOf(cfg, face).panel;
 /** Etkin arka kayıt ↔ arkalık ilişkisi: yalnız KANALLI arkalıkta seçilir; çakma / arkalıksız → kayıt arka yüzde, sınır (groove). */
 export const railBackRelOf = (cfg: QuickBodyConfig, face: 'top' | 'bottom'): RailBackRel =>
   cfg.back.enabled && cfg.back.placement === 'inner' ? railsOf(cfg, face).backRel : 'groove';
@@ -2895,7 +2893,7 @@ export const railCountOf = (r: QuickBodyRails): number => (r.front.kind !== 'non
 /** Yüzün parça sayısı: panel + kayıtlar. */
 export const facePartCountOf = (r: QuickBodyRails): number => (r.panel ? 1 : 0) + railCountOf(r);
 /** Panel + arka kayıt + kanallı arkalık + kanal ilişkisi → arkalık kayıta girer, panel arkalık sınırı DEĞİL. */
-export const panelYieldsBackTo = (cfg: QuickBodyConfig, face: 'top' | 'bottom'): boolean => {
+const panelYieldsBackTo = (cfg: QuickBodyConfig, face: 'top' | 'bottom'): boolean => {
   const r = railsOf(cfg, face);
   // Arka dikey kayıt paneli geçiyorsa panel arka kenarda değildir → sınır değil (arkalık kayıta ya da gövde kenarına).
   return r.panel && r.rear.kind !== 'none'
@@ -2905,7 +2903,7 @@ export const panelYieldsBackTo = (cfg: QuickBodyConfig, face: 'top' | 'bottom'):
 export const railPassesPanel = (r: QuickBodyRails, pos: 'front' | 'rear'): boolean => r.panel && r[pos].kind === 'vertical' && r[pos].join === 'rail';
 
 /** Panelsiz yüzde iki kayıt da yatay → köşe birleşimi seçilebilir; panel varsa köşeyi panel belirler. */
-export const railsBothHorizontal = (cfg: QuickBodyConfig, face: 'top' | 'bottom'): boolean => {
+const railsBothHorizontal = (cfg: QuickBodyConfig, face: 'top' | 'bottom'): boolean => {
   const r = railsOf(cfg, face);
   return !r.panel && r.front.kind === 'horizontal' && r.rear.kind === 'horizontal';
 };
@@ -3002,7 +3000,7 @@ export function quickLegsOf(cfg: QuickBodyConfig, st = useAppStore.getState()): 
 }
 
 /* ───────── Ayak yerleşimi (gövde-yerel; ön = +Z) ───────── */
-export interface LegSpot { x: number; z: number }
+interface LegSpot { x: number; z: number }
 /** 4 = köşeler; 5 = + merkez; 6 = + ön/arka ortası. `side/front/rear` = ayak MERKEZİNİN kenara mesafesi. */
 export function legSpots(legs: Pick<BodyLegs, 'count' | 'side' | 'front' | 'rear' | 'fifth'>, W: number, D: number): LegSpot[] {
   const xl = legs.side, xr = W - legs.side, zf = D - legs.front, zb = legs.rear;
@@ -3182,7 +3180,7 @@ function faceGroupBases(cfg: QuickBodyConfig, face: 'top' | 'bottom'): QuickBody
   return [face, ...(['front', 'rear'] as const).filter(p => railPassesPanel(r, p)).map(p => `${face}${p === 'front' ? 'Front' : 'Rear'}` as QuickBodyPartBase)];
 }
 /** Köşe birleşimleri LİSTEDEKİ sıradan: köşenin iki tarafı da kuruluysa önce gelen geçer. Kilitli köşe ve tarafı eksik köşe kayıtlı kalır. */
-export function joinsFromOrder(bodyId: string, cfg: QuickBodyConfig, vfs = useAppStore.getState().virtualFaces): Record<CornerKey, JoinPass> {
+function joinsFromOrder(bodyId: string, cfg: QuickBodyConfig, vfs = useAppStore.getState().virtualFaces): Record<CornerKey, JoinPass> {
   const out = { ...cfg.joins }, locked = lockedCorners(cfg);
   const list = quickBodyVfsOf(bodyId, vfs);
   const firstOf = (bases: QuickBodyPartBase[]) => { const i = list.findIndex(v => bases.includes(partBase(v.quickBody!))); return i < 0 ? null : i; };
@@ -3228,12 +3226,12 @@ function orderQuickParts(tmpl: QuickBodyPart[], prevOrder: QuickBodyPart[], must
 
 /* ───────── Ana akış ───────── */
 /** Gövdedeki kurulum işareti (`parameters.quickBodyRules`): 2 = adımsız şablon (kurallar VF'de). Yoksa eski, adımlı kurulum. */
-export const QUICK_BODY_RULES = 2;
-export interface QuickBodyResult { panelCount: number; backCreated: boolean; cyclic: boolean; warnings: string[] }
+const QUICK_BODY_RULES = 2;
+interface QuickBodyResult { panelCount: number; backCreated: boolean; cyclic: boolean; warnings: string[] }
 
 /** `keepParts` (kertik eşitlemesi — NotchService): yalnız ZATEN KURULU parçalar yeni gövde şekline oturtulur; kullanıcının sildiği parça / arkalık
  *  geri gelmez. */
-export interface QuickBodyApplyOpts { keepParts?: boolean }
+interface QuickBodyApplyOpts { keepParts?: boolean }
 export async function applyQuickBody(shapeId: string, cfg: QuickBodyConfig, opts: QuickBodyApplyOpts = {}): Promise<QuickBodyResult | null> {
   // Hızlı gövde birkaç zincirleme üretimden oluşur (paneller → arkalık → baza …): tek motor oturumu → durum çubuğu tek parça ilerler.
   const { withEngineSession, whenBodySettled } = await import('./PanelEngine');   // PanelEngine bu dosyayı içe aktarır → dinamik (döngü yok)
@@ -3838,151 +3836,4 @@ async function applyQuickBodyInner(shapeId: string, cfg: QuickBodyConfig, opts: 
     }
   }
   return { panelCount: newVfs.length, backCreated, cyclic, warnings };
-}
-
-/* ───────── Traverse (kayıt) senaryoları ─────────
-   Hızlı gövde kayıtlarının kutu / L gövdede yerini ölçer (gerçek OCC). Uygulama çağırmaz; harness / konsol çağırır.
-   Senaryo: box | L | L-corner | L-backnotch + parçalar (panel · bottom · back · legs · horiz · passes · sb · xfront) + -v / -h. */
-export interface RailsScenarioOptions {
-  /** Aynı ayarla ikinci kez uygula: parça kimlikleri korunuyor mu. */
-  reapply?: boolean;
-  /** Gövde derinliği +100: şerit kenarı izlemeli, genişlik sabit kalmalı. */
-  resize?: boolean;
-  /** İkinci tam rebuild'den sonra da döküm. */
-  dumpAfter?: boolean;
-}
-export interface RailsScenarioRow { name: string; key: string; min: Vec3; max: Vec3; verts: Vec3[] | null }
-export interface RailsScenarioResult {
-  lines: string[];
-  /** İkinci tam rebuild sonucu konum değiştiren parça sayısı (0 = kararlı). */
-  drift: number;
-  /** Son dökümdeki parçalar (gövde-yerel kutu + VF köşeleri). */
-  rows: RailsScenarioRow[];
-  W: number; H: number; D: number; notch: { x0: number; z0: number; w: number; d: number } | null;
-}
-export async function railsScenario(scen: string, opt: RailsScenarioOptions = {}): Promise<RailsScenarioResult> {
-  const { whenRebuildIdle } = await import('./PanelEngine');
-  const lines: string[] = [];
-  const say = (...a: unknown[]) => lines.push(a.map(x => (typeof x === 'string' ? x : String(x))).join(' '));
-  const r1 = (v: number) => Math.round(v * 10) / 10;
-  const fmt = (b: THREE.Box3) => `x ${r1(b.min.x)}..${r1(b.max.x)}  y ${r1(b.min.y)}..${r1(b.max.y)}  z ${r1(b.min.z)}..${r1(b.max.z)}`;
-  // Arkalık üyeleri: UI'daki "paneli olmayan VF'ye panel üret" efektinin (Assembly.tsx) karşılığı
-  const materializePending = async (bodyId: string) => {
-    const s0 = useAppStore.getState();
-    const pending = s0.virtualFaces.filter(vf => vf.shapeId === bodyId && !vf.hasPanel && !vf.plinthId && !s0.shapes.some(x => x.parameters?.virtualFaceId === vf.id));
-    for (const vf of pending) {
-      const bgrp = vf.backGroupId ? s0.backGroups.find(bg => bg.id === vf.backGroupId) : undefined;
-      const th = bgrp ? bgrp.thickness : 18;
-      const rp = await createPanelFromVirtualFace(vf.vertices, vf.normal, th); if (!rp) continue;
-      const g = convertReplicadToThreeGeometry(rp);
-      const body = s0.shapes.find(x => x.id === bodyId)!;
-      useAppStore.getState().addShape({
-        id: genId('panel-vf'), type: 'panel', position: [...body.position], rotation: body.rotation, scale: [...body.scale], color: '#fff', geometry: g, replicadShape: rp,
-        parameters: { width: 0, height: 0, depth: th, parentShapeId: bodyId, virtualFaceId: vf.id, panelThickness: th, ...(vf.backGroupId ? { backGroupId: vf.backGroupId } : {}) },
-      } as unknown as Shape);
-      useAppStore.getState().updateVirtualFace(vf.id, { hasPanel: true });
-    }
-    if (pending.length) { await requestRebuild(bodyId); await whenRebuildIdle(bodyId); }
-    return pending.length;
-  };
-  // L gövde: kutudan çentik kutusu doğrudan kesilir (test gövdesi; gövdeye kayıt yazılmaz, yeniden kurulmaz).
-  const makeBody = async (id: string, W: number, H: number, D: number, notch?: { x0: number; z0: number; w: number; d: number }): Promise<Shape> => {
-    const size = { width: W, height: H, depth: D };
-    let solid = (await rebuildBodySolid({ parameters: size }, size, false)).replicadShape;
-    if (notch) solid = solid.cut(await createReplicadBoxAt([notch.x0, -1, notch.z0], [notch.x0 + notch.w, H + 1, notch.z0 + notch.d]));
-    return {
-      id, type: 'box', geometry: convertReplicadToThreeGeometry(solid), replicadShape: solid, position: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1], color: '#fff',
-      parameters: { ...size },
-    } as unknown as Shape;
-  };
-  const rail = (kind: 'horizontal' | 'vertical' | 'none', size = 100, setback = 0) => ({ kind, size, setback }) as RailSpec;
-
-  await initReplicad();
-  const st = useAppStore.getState();
-  const W = 800, H = 720, D = 560;
-  const isL = scen.startsWith('L');
-  // L: ön-sağ köşede çentik (x 450..800, z 300..560 boş).
-  const notch = isL ? { x0: 450, z0: 300, w: 400, d: 300 } : null;
-  const body = await makeBody('body-1', W, H, D, notch ?? undefined);
-  st.addShape(body);
-  const faces = bodyFaces(body);
-  say(`[${scen}] gövde yüzleri:`, faces.map(f => `${f.role}${f.overridden ? '*' : ''}@${f.axis ?? 'tilt'} c=(${f.center.map(r1).join(',')})`).join(' | '));
-  const rolesNow = () => bodyFaces(useAppStore.getState().shapes.find(x => x.id === body.id)!).map(f => `${f.role}${f.overridden ? '*' : ''}@${f.axis}`).join(' | ');
-  if (scen.startsWith('L-corner')) {
-    // KÖŞE DOLABI: çentik yüzleri ÖN (x=450 → front), x=0 → rear, z=560 → left; z=0 rear, x=800 right otomatik
-    const by = (ax: string, pred: (c: Vec3) => boolean) => faces.find(f => f.axis === ax && pred(f.center));
-    const notchX = by('x+', c => c[0] < 500), leftX = by('x-', () => true), frontZ = by('z+', c => c[2] > 500);
-    if (notchX) setBodyFaceRole(body.id, notchX.gi, 'front');
-    if (leftX) setBodyFaceRole(body.id, leftX.gi, 'rear');
-    if (frontZ) setBodyFaceRole(body.id, frontZ.gi, 'left');
-    say(`[${scen}] roller:`, rolesNow());
-  }
-  if (scen === 'box-xfront-h') setBodyFrontAxis(body.id, 'x+');
-  if (scen.startsWith('L-backnotch')) {
-    // ARKA ÇENTİKLİ: ön −Z; x=450 duvarı 'rear' üstüne yazılır (z=560 / z=300 otomatik rear), x=0 / x=800 yanlar
-    setBodyFrontAxis(body.id, 'z-');
-    const wall = bodyFaces(useAppStore.getState().shapes.find(x => x.id === body.id)!).find(f => f.axis === 'x+' && f.center[0] < 500);
-    if (wall) setBodyFaceRole(body.id, wall.gi, 'rear');
-    say(`[${scen}] roller:`, rolesNow());
-  }
-  const k = scen.endsWith('-v') ? 'vertical' as const : 'horizontal' as const;
-  const cfg: QuickBodyConfig = JSON.parse(JSON.stringify({ ...DEFAULT_QUICK_BODY, top: { ...DEFAULT_RAILS }, bottom: { ...DEFAULT_RAILS } }));
-  cfg.base = 'plinth'; cfg.plinth = { height: 100, front: 0, rear: 50, rearPlinth: false }; cfg.legs.count = 0;
-  cfg.back = { ...cfg.back, enabled: scen.includes('back') };
-  const join = scen.includes('passes') ? 'rail' as const : undefined;
-  const rails = { panel: scen.includes('panel'), front: { ...rail(k, 100, scen.includes('sb') ? 20 : 0), join }, rear: { ...rail(k, 80, 0), join }, backRel: 'groove' as const } as QuickBodyRails;
-  const plain = { panel: true, front: rail('none'), rear: rail('none'), backRel: 'groove' as const } as QuickBodyRails;
-  if (scen.includes('bottom')) { cfg.bottom = rails; cfg.top = plain; } else { cfg.top = rails; cfg.bottom = plain; }
-  if (scen.includes('horiz')) cfg.joins = { tl: 'horiz', tr: 'horiz', bl: 'horiz', br: 'horiz' };
-  if (scen.includes('legs')) { cfg.base = 'legs'; cfg.legs = { ...cfg.legs, count: 4, height: 100 }; }
-  say(`[${scen}] cfg top:`, JSON.stringify(railsOf(cfg, 'top')));
-  const t0 = Date.now();
-  const res = await applyQuickBody(body.id, cfg);
-  await whenRebuildIdle(body.id);
-  const made = await materializePending(body.id);
-  say(`[${scen}] sonuç:`, JSON.stringify(res), `${Date.now() - t0} ms`, made ? `(+${made} arkalık paneli)` : '');
-  let rows: RailsScenarioRow[] = [];
-  const dump = (label: string) => {
-    const now = useAppStore.getState();
-    rows = [];
-    {
-      for (const p of now.shapes.filter(x => x.parameters?.parentShapeId === body.id)) {
-        const bb = localBboxOf(p.geometry); if (!bb) continue;
-        const vf = now.virtualFaces.find(f => f.id === p.parameters?.virtualFaceId);
-        rows.push({ name: vf?.description ?? p.id, key: vf?.quickBody ?? (vf?.backGroupId ? 'back' : '?'), min: [bb.min.x, bb.min.y, bb.min.z], max: [bb.max.x, bb.max.y, bb.max.z], verts: vf?.vertices ?? null });
-      }
-    }
-    for (const vf of quickBodyVfsOf(body.id, now.virtualFaces)) {
-      const p = now.shapes.find(x => x.parameters?.virtualFaceId === vf.id);
-      const bb = p ? localBboxOf(p.geometry) : null;
-      say(`  ${label}${String(vf.quickBody).padEnd(14)} ${vf.description.padEnd(24)} ${bb ? fmt(bb) : '—'}  köşe:${vf.vertices.length}${vf.railStrip ? ' strip' : ''}`);
-    }
-    for (const g of now.backGroups.filter(x => x.shapeId === body.id)) for (const mid of g.memberVfIds) {
-      const p = now.shapes.find(x => x.parameters?.virtualFaceId === mid); const bb = p ? localBboxOf(p.geometry) : null;
-      say(`  ${label}${'back'.padEnd(14)} ${(g.name ?? '').padEnd(24)} ${bb ? fmt(bb) : '—'}`);
-    }
-  };
-  dump('');
-  if (opt.reapply) {
-    const ids = new Set(useAppStore.getState().shapes.filter(x => x.parameters?.parentShapeId === body.id).map(x => x.id));
-    const res2 = await applyQuickBody(body.id, cfg); await whenRebuildIdle(body.id);
-    const ids2 = useAppStore.getState().shapes.filter(x => x.parameters?.parentShapeId === body.id).map(x => x.id);
-    say(`[${scen}] yeniden uygulama:`, JSON.stringify(res2), `id korunan ${ids2.filter(i => ids.has(i)).length}/${ids2.length}`);
-    dump('R ');
-  }
-  if (opt.resize) {
-    const nb = await makeBody(body.id, W, H, D + 100, isL ? { x0: 450, z0: 400, w: 400, d: 300 } : undefined);
-    useAppStore.getState().updateShape(body.id, { geometry: nb.geometry, replicadShape: nb.replicadShape, parameters: { ...body.parameters, depth: D + 100 } } as Partial<Shape>);
-    await requestRebuild(body.id); await whenRebuildIdle(body.id);
-    say(`[${scen}] RESIZE derinlik ${D} → ${D + 100}:`);
-    dump('S ');
-  }
-  // İkinci tam rebuild: kararlı mı?
-  const before = new Map(useAppStore.getState().shapes.filter(x => x.parameters?.parentShapeId === body.id).map(x => [x.id, fmt(localBboxOf(x.geometry)!)]));
-  await requestRebuild(body.id); await whenRebuildIdle(body.id);
-  const after = useAppStore.getState().shapes.filter(x => x.parameters?.parentShapeId === body.id);
-  const drifted = after.filter(x => before.get(x.id) !== fmt(localBboxOf(x.geometry)!));
-  say(`[${scen}] 2. rebuild: ${drifted.length ? 'DEĞİŞTİ → ' + drifted.map(x => `${x.id}: ${before.get(x.id)} → ${fmt(localBboxOf(x.geometry)!)}`).join('; ') : 'kararlı'}`);
-  if (opt.dumpAfter) dump('2 ');
-  return { lines, drift: drifted.length, rows, W, H, D, notch };
 }

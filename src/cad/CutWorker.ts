@@ -11,10 +11,10 @@ import { Plane, cast, draw, makeCylinder, setOC } from 'replicad';
 import ocFactory from 'replicad-opencascadejs/src/replicad_with_exceptions.js';
 import ocWasm from 'replicad-opencascadejs/src/replicad_with_exceptions.wasm?url';
 
-export type V3 = [number, number, number];
+type V3 = [number, number, number];
 /** OCC örneği ve replicad katısı tipsizdir (paket tipleri bu sürümde kullanılmıyor): tek yerde adlandırılır. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-export type Occ = any;
+type Occ = any;
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export type OccShape = any;
 /* OCC ÇEKİRDEĞİ — tek yükleme noktası (ana iş parçacığı: Geometry.initReplicad · kesim işçisi: bu dosyanın sonu).
@@ -61,7 +61,7 @@ export function surfaceKeyOf(oc: Occ, face: OccShape, type: string, index: numbe
   } catch { return `f${index}`; }
   finally { try { ad?.delete(); } catch { /* sarmalayıcı zaten bırakılmış */ } }
 }
-export function brepTriInfo(oc: Occ, shape: OccShape, mesh: { triangles: ArrayLike<number>; vertices: ArrayLike<number>; normals?: ArrayLike<number>; faceGroups?: Array<{ start: number; count: number; faceId: number }> }): BrepTriInfo | null {
+function brepTriInfo(oc: Occ, shape: OccShape, mesh: { triangles: ArrayLike<number>; vertices: ArrayLike<number>; normals?: ArrayLike<number>; faceGroups?: Array<{ start: number; count: number; faceId: number }> }): BrepTriInfo | null {
   const fg = mesh.faceGroups;
   if (!fg?.length) return null;
   try {
@@ -132,7 +132,7 @@ export function brepTriInfo(oc: Occ, shape: OccShape, mesh: { triangles: ArrayLi
 
 // ───────── Mesh: OCC → düz veri → three ─────────
 /** Görüntü ağı (düz veri): ana iş parçacığında da işçide de aynı tessellation + B-Rep yüz eşlemesi. */
-export interface MeshData { vertices: Float32Array; triangles: Uint32Array; brep: BrepTriInfo | null }
+interface MeshData { vertices: Float32Array; triangles: Uint32Array; brep: BrepTriInfo | null }
 export function meshDataOf(oc: Occ, shape: OccShape): MeshData {
   const mesh = shape.mesh({ tolerance: 0.1, angularTolerance: 30 });
   if (!mesh.vertices || !mesh.triangles) throw new Error('Invalid mesh data');
@@ -174,7 +174,7 @@ export function shapeFromBytes(oc: Occ, bytes: Uint8Array): OccShape {
 // ───────── Kesiciler ─────────
 /** Çokgen prizma kesici: düzlemsel kapalı çokgen (`pts`, gövde-yerel), yüzeyin DIŞ normali `nOut`; çokgen `lift` kadar dışarıdan başlar,
  *  malzemeye doğru `len` kadar iner. Ardışık aynı noktalar atılır; 3'ten az köşe → null. */
-export function prismTool(pts: V3[], nOut: V3, lift: number, len: number): OccShape {
+function prismTool(pts: V3[], nOut: V3, lift: number, len: number): OccShape {
   const n = new THREE.Vector3(...nOut).normalize(), P = pts.map(p => new THREE.Vector3(...p));
   const clean = P.filter((p, i) => p.distanceTo(P[(i + P.length - 1) % P.length]) > 1e-4);
   if (clean.length < 3) return null;
@@ -208,7 +208,7 @@ export function cutShape(oc: Occ, base: OccShape, tools: Array<{ wrapped: unknow
   } finally { args.delete(); list.delete(); op.delete(); progress.delete(); }
 }
 /** Araçları TEK katıda birleştirir (tek BRepAlgoAPI_Fuse; birbirine değmeyenler bileşik olarak kalır). Tek araç aynen döner. */
-export function fuseShapes(oc: Occ, tools: Array<{ wrapped: unknown }>): { wrapped: unknown } {
+function fuseShapes(oc: Occ, tools: Array<{ wrapped: unknown }>): { wrapped: unknown } {
   if (tools.length < 2) return tools[0];
   const args = new oc.TopTools_ListOfShape_1(); args.Append_1(tools[0].wrapped);
   const list = new oc.TopTools_ListOfShape_1(); for (const t of tools.slice(1)) list.Append_1(t.wrapped);
@@ -224,7 +224,7 @@ export function fuseShapes(oc: Occ, tools: Array<{ wrapped: unknown }>): { wrapp
   } finally { args.delete(); list.delete(); op.delete(); progress.delete(); }
 }
 /** Katının katı dönüşümle (3 × 4, satır satır) yerleştirilmiş DERİN kopyası — saklanan araca boolean dokunmaz (bkz. Geometry.deepCopyShape). */
-export function placeShapeBy(oc: Occ, shape: { wrapped: unknown }, m: number[]): { wrapped: unknown } {
+function placeShapeBy(oc: Occ, shape: { wrapped: unknown }, m: number[]): { wrapped: unknown } {
   const t = new oc.gp_Trsf_1();
   t.SetValues(m[0], m[1], m[2], m[3], m[4], m[5], m[6], m[7], m[8], m[9], m[10], m[11]);
   const tr = new oc.BRepBuilderAPI_Transform_2(shape.wrapped, t, true);
@@ -234,7 +234,7 @@ export function placeShapeBy(oc: Occ, shape: { wrapped: unknown }, m: number[]):
 /** Birim araç önbelleği (anahtar = kanonik geometri): her iş parçacığının kendi önbelleği vardır. null = kurulamadı. */
 export type UnitCache = Map<string, { wrapped: unknown } | null>;
 /** Tariften OCC aracı. Kurulamazsa null (çağıran atlar ya da birimde yedeğe düşer). */
-export function buildTool(oc: Occ, spec: ToolSpec, units: UnitCache): Array<{ wrapped: unknown }> {
+function buildTool(oc: Occ, spec: ToolSpec, units: UnitCache): Array<{ wrapped: unknown }> {
   try {
     switch (spec.k) {
       case 'box': return [boxTool(spec.min, spec.max)];
@@ -283,7 +283,7 @@ export function cutBySpecs(oc: Occ, rp: OccShape, specs: ToolSpec[], pb: CutBox,
   return n ? cut : null;
 }
 
-// ───────── HIZLI AĞ KESİMİ (yalnız ana iş parçacığı; çekirdek: MeshKernel) ─────────
+// ───────── HIZLI AĞ KESİMİ (yalnız ana iş parçacığı; çekirdek: Manifold) ─────────
 /* DELİKLER PANELLE AYNI ANDA. OCC boolean'ı panel başına 100–300 ms sürer: işçide de olsa delikler
    panelden 1–3 sn SONRA beliriyordu. Burada AYNI kesiciler panelin GÖRÜNTÜ AĞINDAN kesilir (üçgen ağ boolean'ı; ölçülen: panel başına 2–8 ms,
    80 delikli panel 36 ms — OCC'de 500 ms) → panel sahneye ilk yazımda delikleriyle girer. KESİN KATI (B-Rep) yolu değişmedi: aynı tek boolean arka planda işçide yapılır, sahne
@@ -292,11 +292,12 @@ export function cutBySpecs(oc: Occ, rp: OccShape, specs: ToolSpec[], pb: CutBox,
    yüz ayrılır (düz yüz keskin, silindir duvarı yumuşak — OCC ağındaki gibi); üçgen → yüzey eşlemesi (`BrepTriInfo`) de yazılır.
    Kesici yüzleri çekirdeğe yüz kimliğiyle verilir; çıkan her üçgenin hangi yüzden geldiği bu kimlikten okunur (geometriyle tahmin yok).
    null döner (panel eskisi gibi deliksiz yazılır, delikler işçiden gelir): çekirdek yüklenmedi · ağ kapalı değil · sonuç panel kutusundan saptı. */
-type MeshKernelApi = import('./MeshKernel').MeshKernel;
-let _mk: MeshKernelApi | null = null, _mkLoad: Promise<boolean> | null = null;
-/** Ağ çekirdeğini yükler (açılışta bir kez; 0,6 MB). Yüklenemezse false — program eski yolla çalışır. */
+type MeshKernel = Awaited<ReturnType<typeof import('manifold-3d')['default']>>;
+let _mk: MeshKernel | null = null, _mkLoad: Promise<boolean> | null = null;
+/** Ağ çekirdeğini (Manifold, wasm 0,6 MB) yükler: açılışta bir kez, tembel — paket yüklenemezse false döner, program eski yolla çalışır. */
 export function initMeshCut(): Promise<boolean> {
-  return (_mkLoad ??= import('./MeshKernel').then(m => m.default()).then(k => {
+  return (_mkLoad ??= Promise.all([import('manifold-3d'), import('manifold-3d/manifold.wasm?url')]).then(([m, wasm]) => m.default({ locateFile: () => wasm.default })).then(k => {
+    k.setup();
     _mk = k;
     // Isınma: ilk kesim derlenmemiş kodla ~25 ms sürer; küçük bir deneme kesimi açılışta, arka planda yapılır.
     cutMeshBySpecs(new THREE.BoxGeometry(20, 20, 20).translate(10, 10, 10), [{ k: 'cyl', start: [10, -1, 10], dir: [0, 1, 0], r: 3, len: 10 }], { min: [0, 0, 0], max: [20, 20, 20] })?.dispose();
@@ -504,7 +505,7 @@ export function meshRelation(a: THREE.BufferGeometry, b: THREE.BufferGeometry, b
   finally { for (const x of trash) { try { x.delete(); } catch { /* bırakılmış */ } } }
 }
 
-/** Prizma kesimi — duvar / kolon / kirişe çizilen Shape · Cut · Pocket (SketchHost). `loops` derinlik sırasıyla (çift: dolu, tek: delik), düzlem (x, y)
+/** Prizma kesimi — duvar / kolon / kirişe çizilen Shape · Cut · Pocket (DraftView). `loops` derinlik sırasıyla (çift: dolu, tek: delik), düzlem (x, y)
  *  koordinatında; `m` düzlem (x, y, dışa normal) → ağın koordinatı; depth: yüzden içeri kesim derinliği. `boxes`: kapı / pencere boşlukları.
  *  Çekirdek yüklenmediyse ya da ağ kapalı değilse null (çağıran kesilmemiş ağı gösterir). `bad`: hiçbir şey bırakmayan / kesmeyen adımların sırası. */
 export interface PrismCut { op: 'cut' | 'shape'; loops: { pts: { x: number; y: number }[]; depth: number }[]; m: THREE.Matrix4; depth: number }
@@ -527,7 +528,7 @@ export function cutMeshByPrisms(geo: THREE.BufferGeometry, boxes: { min: V3; max
         const one = keep(new mk.CrossSection([area < 0 ? pts.reverse() : pts]));
         cs = keep(l.depth % 2 ? cs.subtract(one) : cs.add(one));
       }
-      const tool = keep(keep(cs.extrude(c.depth + LIFT)).transform(c.m.clone().multiply(new THREE.Matrix4().makeTranslation(0, 0, -c.depth)).elements as unknown as Parameters<InstanceType<MeshKernelApi['Manifold']>['transform']>[0]));
+      const tool = keep(keep(cs.extrude(c.depth + LIFT)).transform(c.m.clone().multiply(new THREE.Matrix4().makeTranslation(0, 0, -c.depth)).elements as unknown as Parameters<InstanceType<MeshKernel['Manifold']>['transform']>[0]));
       const next = keep(c.op === 'shape' ? solid.intersect(tool) : solid.subtract(tool));
       if (next.isEmpty() || !(next.volume() > 1)) { bad.push(i); return; }
       solid = next;
@@ -544,7 +545,7 @@ export function cutMeshByPrisms(geo: THREE.BufferGeometry, boxes: { min: V3; max
 }
 
 // ───────── İşçi iletisi ─────────
-export interface CutJob { id: number; base: Uint8Array; specs: ToolSpec[]; pb: CutBox; simplify: boolean }
+interface CutJob { id: number; base: Uint8Array; specs: ToolSpec[]; pb: CutBox; simplify: boolean }
 export type CutReply =
   | { type: 'ready'; ms: number }
   | { type: 'failed'; msg: string }

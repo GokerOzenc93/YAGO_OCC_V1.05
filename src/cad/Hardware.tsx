@@ -1,4 +1,4 @@
-/* MENTEŞE ARAYÜZLERİ (çekirdek: HingeService). ÜÇ AYRI YER — her biri tek iş yapar:
+/* MENTEŞE ARAYÜZLERİ (çekirdek: HardwareService). ÜÇ AYRI YER — her biri tek iş yapar:
    1) Accessories › Hinges      — MENTEŞENİN KENDİSİ: tür (tam bini · yarım bini · içerlek · kör köşe · kırma · robot · açılı) + iki resim:
                                    KAPAK (tas kenardan A · tas ↔ vida B · iki vida arası C) ve GÖVDE (önden D · iki delik arası E; "I" tabanda
                                    delikler yataya döner). Üstte temsili 3B model (Hinge / Holes).
@@ -17,11 +17,11 @@ import { Canvas, useThree } from '@react-three/fiber';
 import { OrbitControls } from '@react-three/drei/core/OrbitControls';
 import { AlertTriangle, ArrowLeft, BookOpen, Check, ChevronRight, Copy, Lock, Minus, MousePointerClick, MoveHorizontal, MoveVertical, Pencil, Pin, Plus, RotateCcw, Star, Trash2, Unlock, X } from 'lucide-react';
 import {
-  type BackGroup, type DoorGroup, type GapSpec, type Handle, type HandleCat, type HandleHole, type Hanger, type HangerBackHole, type HangerCut, type HangerFit, type HangerKind, type HangerXRef, type Hinge, type HingeFit, type HingeHoles, type HingeKind, type HingeLayoutMode, type HingePlate, type HingeRange, type HingeSet, type Lift, type LiftFit,
-  type LiftHingeMode, type LiftHole, type LiftKind, useAppStore, useStoreFields,
+  type BackGroup, type DoorGroup, type GapSpec, type Handle, type HandleCat, type HandleHole, type Hanger, type HangerBackHole, type HangerCut, type HangerFit,
+  type HangerKind, type HangerXRef, type Hinge, type HingeFit, type HingeHoles, type HingeKind, type HingeLayoutMode, type HingePlate, type HingeRange, type HingeSet,
+  type Lift, type LiftFit, type LiftHingeMode, type LiftHole, type LiftKind, useAppStore, useStoreFields, HDL_W, PANEL_SLIDE, inFocus, playPanelEntrance, useChrome,
 } from './store';
 import { Icon, UI_FONT, useEscapeOwner, EditorBar, NavLevel  } from './Ui';
-import { HDL_W, PANEL_SLIDE, inFocus, playPanelEntrance, useChrome } from './store';
 import { occludes, solidHit } from './MaterialService';
 import { setHdlOpen, useDraft } from './Draft';
 import { DockBar, P, PANEL_CSS } from './DraftView';
@@ -33,22 +33,23 @@ import { gapMode, passiveGapIndex } from './PanelGroupService';
 import { panelNameOf } from './ConnectorService';
 import { DOOR_TYPE_LABEL } from './DoorService';
 import {
-  type HingeTone, HINGE_BRANDS, HINGE_GAP_MIN, HINGE_KINDS, HINGE_KIND_LABEL, HINGE_KIND_SUB, HINGE_MAX, HINGE_PLATE_LABEL, HINGE_PLATE_SUB, type HingeDoor, cycleDoorHingeGap, defaultHingeSet, deleteHinge,
-  deleteHingeSet, duplicateHinge, duplicateHingeSet, gapsFromSpots, groupHinges, hingeMesh, hingeParts, hingePrism, hingeRangeLabel, hingeRangePlan, hingeRangeRef, hingeRep, hingeScreen,
-  hingeSetSummary, hingeSetUseCount, hingeSummary, hingeTotals, hingeUseCount, hingeWithKind, newHinge, newHingeRange, newHingeSet, normalizeHinge, normalizeHingeSet, normalizeRanges,
-  openHingePanel, rangeWithCount, rangeWithDev, rangeWithGap, rangeWithGapMode, rangeWithMode, rangeWithRef, resetDoorHinge, saveHinge, saveHingeSet, setDefaultHingeSet, setDoorHingeCount,
-  setDoorHingeDev, setDoorHingeEnd, setDoorHingeGap, setDoorHingeKind, setDoorHingeMode, setDoorHingeModel, setDoorHingeOff, setDoorHingeSet, setDoorHingeSoft, softDefault,
-  LIFT_BRANDS, LIFT_HINGE_LABEL, LIFT_HOLE_MAX, liftSided, LIFT_KINDS, LIFT_KIND_LABEL, LIFT_KIND_SUB, type LiftDoor, defaultLiftFor, deleteLift, duplicateLift, groupLifts, liftDoorType, liftSummary, liftTotals, liftTrust, LIFT_TRUST_TITLE,
-  liftUseCount, liftWithKind, newLift, openLiftPanel, resetDoorLift, saveLift, setDefaultLift, setDoorLiftCount, setDoorLiftHinge, setDoorLiftModel, setDoorLiftOff, setDoorLiftSide,
-  HANDLE_CATS, HANDLE_CAT_LABEL, HANDLE_HOLE_MAX, HANDLE_PICKS, HANDLE_PICK_LABEL, HANDLE_PICK_SUB, HANDLE_SCOPES, HANDLE_SCOPE_LABEL, HANDLE_SCOPE_SUB, type HandleDoor, type HandlePick, type HandleScope, type HandleStep,
-  applyHandle, applyHandleToDoor, bodyHandles, defaultHandle, deleteHandle, duplicateHandle, groupHandles, handleHolesAbs, handleModelMatrix, handlePickOf, handlePlaceOf, handleRepMesh, handleScopeCount, handleSummary, handleTargetOfShape, handleWithKind, handleWithShape, newHandle,
-  saveHandle, saveHandleRule, setDoorHandleCount, setGroupHandleAll,
-} from './HingeService';
+  type HingeTone, HINGE_BRANDS, HINGE_GAP_MIN, HINGE_KINDS, HINGE_KIND_LABEL, HINGE_KIND_SUB, HINGE_MAX, HINGE_PLATE_LABEL, HINGE_PLATE_SUB, type HingeDoor,
+  cycleDoorHingeGap, defaultHingeSet, deleteHinge, deleteHingeSet, duplicateHinge, duplicateHingeSet, gapsFromSpots, groupHinges, hingeMesh, hingeParts, hingePrism,
+  hingeRangeLabel, hingeRangePlan, hingeRangeRef, hingeRep, hingeScreen, hingeSetSummary, hingeSetUseCount, hingeSummary, hingeTotals, hingeUseCount, hingeWithKind,
+  newHinge, newHingeRange, newHingeSet, normalizeHinge, normalizeHingeSet, normalizeRanges, openHingePanel, rangeWithCount, rangeWithDev, rangeWithGap,
+  rangeWithGapMode, rangeWithMode, rangeWithRef, resetDoorHinge, saveHinge, saveHingeSet, setDefaultHingeSet, setDoorHingeCount, setDoorHingeDev, setDoorHingeEnd,
+  setDoorHingeGap, setDoorHingeKind, setDoorHingeMode, setDoorHingeModel, setDoorHingeOff, setDoorHingeSet, setDoorHingeSoft, softDefault, LIFT_BRANDS,
+  LIFT_HINGE_LABEL, LIFT_HOLE_MAX, liftSided, LIFT_KINDS, LIFT_KIND_LABEL, LIFT_KIND_SUB, type LiftDoor, defaultLiftFor, deleteLift, duplicateLift, groupLifts,
+  liftDoorType, liftSummary, liftTotals, liftTrust, LIFT_TRUST_TITLE, liftUseCount, liftWithKind, newLift, openLiftPanel, resetDoorLift, saveLift, setDefaultLift,
+  setDoorLiftCount, setDoorLiftHinge, setDoorLiftModel, setDoorLiftOff, setDoorLiftSide, HANDLE_CATS, HANDLE_CAT_LABEL, HANDLE_HOLE_MAX, HANDLE_PICKS,
+  HANDLE_PICK_LABEL, HANDLE_PICK_SUB, HANDLE_SCOPES, HANDLE_SCOPE_LABEL, HANDLE_SCOPE_SUB, type HandleDoor, type HandlePick, type HandleScope, type HandleStep,
+  applyHandle, applyHandleToDoor, bodyHandles, defaultHandle, deleteHandle, duplicateHandle, groupHandles, handleHolesAbs, handleModelMatrix, handlePickOf,
+  handlePlaceOf, handleRepMesh, handleScopeCount, handleSummary, handleTargetOfShape, handleWithKind, handleWithShape, newHandle, saveHandle, saveHandleRule,
+  setDoorHandleCount, setGroupHandleAll, HANGER_BRANDS, HANGER_HOLE_MAX, HANGER_KINDS, HANGER_KIND_LABEL, HANGER_KIND_SUB, HANGER_SPOTS, HANGER_SPOT_LABEL,
+  HANGER_TRUST_TITLE, type BackHangers, defaultHanger, deleteHanger, duplicateHanger, groupHangers, hangerSpotOn, hangerSummary, hangerTotals, hangerTrust,
+  hangerUseCount, hangerWithKind, newHanger, openHangerPanel, saveHanger, setBackHanger, setBackHangerSpot, setDefaultHanger,
+} from './HardwareService';
 import { accessoryGeometryNow, deleteAccessoryModel, onAccessoryGeometry } from './AccessoryService';
-import {
-  HANGER_BRANDS, HANGER_HOLE_MAX, HANGER_KINDS, HANGER_KIND_LABEL, HANGER_KIND_SUB, HANGER_SPOTS, HANGER_SPOT_LABEL, HANGER_TRUST_TITLE, type BackHangers, defaultHanger, deleteHanger, duplicateHanger,
-  groupHangers, hangerSpotOn, hangerSummary, hangerTotals, hangerTrust, hangerUseCount, hangerWithKind, newHanger, openHangerPanel, saveHanger, setBackHanger, setBackHangerSpot, setDefaultHanger,
-} from './HangerService';
 
 type P2 = [number, number];
 const ICON_BTN = 'shrink-0 w-[24px] h-[24px] flex items-center justify-center rounded-[6px] text-stone-400 hover:text-stone-900 hover:bg-[#ece7e0] transition-colors';
@@ -324,7 +325,7 @@ const ART_VIEW: Record<HingeKind, string> = {
   full: '-64 -84 112 112', half: '-74 -84 112 112', inset: '-70 -84 112 112', wide: '-70 -86 116 116',
   blind: '-118 -52 150 82', fold: '-82 -34 122 130', angled: '-112 -88 150 118',
 };
-export function HingeArt({ hinge, kind, soft = false, className = 'w-full h-full' }: { hinge?: Hinge; kind?: HingeKind; soft?: boolean; className?: string }) {
+function HingeArt({ hinge, kind, soft = false, className = 'w-full h-full' }: { hinge?: Hinge; kind?: HingeKind; soft?: boolean; className?: string }) {
   const h = useMemo(() => hinge ?? normalizeHinge({ id: 'art', kind: kind ?? 'full' }), [hinge, kind]);
   const rep = hingeRep(h, soft), parts = hingeParts(h, rep.ctx), sw = 0.9;
   return (
@@ -1024,7 +1025,7 @@ export function HingeDoorStep({ group, label, leafIds, children }: { group: Door
 }
 
 // ═════════════════════════════════════════ 4. KALKAR KAPAK MEKANİZMALARI ═════════════════════════════════════════
-/* Çekirdek: HingeService › 7. İKİ YER:
+/* Çekirdek: HardwareService › 7. İKİ YER:
    a) Accessories › Lift systems — MEKANİZMANIN KENDİSİ: tip (katlanarak kalkar · piston / makas · tek kalkar) + delikler: YAN PANEL (önden · üstten ·
       Ø · derinlik), KAPAK (katlanırda ÜST ve ALT kapak ayrı ayrı) + menteşe (yalnız katlanırda sorulur: yok · setten · kendi delikleri) + kaç
       mekanizma (hangi genişlikten sonra iki; tekken sol / sağ). Yıldızlı mekanizma o tip kapakla kendiliğinden gelir.
@@ -1147,7 +1148,7 @@ const picSeat = (inset: boolean) => <>
 </>;
 /** GÜVEN ROZETİ (yazı okumayan kullanıcı için tek bakışta): yeşil ✓ = üreticinin 3B modeli + katalog tutuyor · sarı ! = delmeden önce şablonla
  *  karşılaştır (dolu ! = delik yerleri temsili). Kullanıcının kendi kaydında rozet yoktur. */
-export function LiftTrustMark({ lift, size = 20 }: { lift: Pick<Lift, 'id' | 'updatedAt'>; size?: number }) {
+function LiftTrustMark({ lift, size = 20 }: { lift: Pick<Lift, 'id' | 'updatedAt'>; size?: number }) {
   const t = liftTrust(lift); if (t == null) return null;
   const cls = t === 2 ? 'bg-[#e7f6ec] text-[#15803d] ring-[#b7e2c4]' : t === 1 ? 'bg-[#fff8e6] text-[#b45309] ring-[#f3d9a0]' : 'bg-[#f59e0b] text-white ring-[#d97706]';
   return <span data-lift-trust={t} title={LIFT_TRUST_TITLE[t]} className={`shrink-0 rounded-full ring-1 flex items-center justify-center ${cls}`} style={{ width: size, height: size }}>
@@ -1493,7 +1494,7 @@ function LiftDoorBar({ group, label }: { group: DoorGroup; label?: string }) {
 }
 
 // ═════════════════════════════════════════ 5. ASKI APARATLARI ═════════════════════════════════════════
-/* Çekirdek: HangerService. İKİ YER:
+/* Çekirdek: HardwareService. İKİ YER:
    a) Accessories › Hangers — APARATIN KENDİSİ: tip (iç · dış / gizli) + YAN PANEL delikleri (arkalıktan ya da arka kenardan · üstten · Ø · derinlik) +
       ARKALIK (yok · kertik: en × yükseklik · delikler: yandan · üstten · Ø · oval boyu). Yıldızlı aparat dolap asılınca kendiliğinden gelir.
       Düzenleyici 3B sahnelidir (Accessories.HangerEditor); adımların ayarları burada (`HangerStepBody`).
@@ -1542,7 +1543,7 @@ const picSlide = (down: boolean) => <>
   <rect x={12} y={down ? 15 : 13} width={9} height={12} rx={1.5} fill={HC.soft} stroke="#c2410c" strokeWidth={1} />
   <path d={down ? 'M32 6v14M28 16l4 4 4-4' : 'M32 34V20M28 24l4-4 4 4'} {...PO} />
 </>;
-export function HangerTrustMark({ hanger, size = 20 }: { hanger: Pick<Hanger, 'id' | 'updatedAt'>; size?: number }) {
+function HangerTrustMark({ hanger, size = 20 }: { hanger: Pick<Hanger, 'id' | 'updatedAt'>; size?: number }) {
   const t = hangerTrust(hanger); if (t == null) return null;
   const cls = t === 2 ? 'bg-[#e7f6ec] text-[#15803d] ring-[#b7e2c4]' : t === 1 ? 'bg-[#fff8e6] text-[#b45309] ring-[#f3d9a0]' : 'bg-[#f59e0b] text-white ring-[#d97706]';
   return <span data-hanger-trust={t} title={HANGER_TRUST_TITLE[t]} className={`shrink-0 rounded-full ring-1 flex items-center justify-center ${cls}`} style={{ width: size, height: size }}>
@@ -1814,14 +1815,14 @@ export function HangerBackStep({ group, label }: { group: BackGroup; label?: str
 }
 
 // ═════════════════════════════════════════ KULPLAR ═════════════════════════════════════════
-/* İki yer (çekirdek HingeService › KULPLAR):
+/* İki yer (çekirdek HardwareService › KULPLAR):
    1) "Handles" sekmesi (sol yuva; Space · Materials · Catalog gibi) — KULP KATALOĞU: küçük resimli kartlar. Altta NEREYE seçilir (tıkladığım
       kapaklar · modül · alt dolaplar · üst dolaplar · bütün sahne); karta ÇİFT TIK kulbu oraya takar. Yeni kulp, model yükleme (DWG · STL …),
       delikler ve kenar payları da buradadır ("Edit" düğmesi → düzenleyici Accessories.HandleEditor — 3B sahneli).
    2) Kapak kartı — "Handles" satırı (kaç tane: 0 · 1 · 2 · bütün noktalar) + kapağın ÖNDEN GÖRÜNÜŞÜNDE yedi nokta: açık noktaya tık
       = kulp oraya (PanelSchematics.DoorSchematic çizer). Kart modeli seçmez ve kataloğa götürmez; model seçilmemişken de yer ve sayı ayarlanır. */
 /** Kulp resmi (yeni kulp tipi seçimi · model yüklenmemiş kart): kapak parçası + kulp. */
-export function HandleArt({ pick, className = 'w-full h-full' }: { pick: HandlePick; className?: string }) {
+function HandleArt({ pick, className = 'w-full h-full' }: { pick: HandlePick; className?: string }) {
   return (
     <svg viewBox="0 0 56 40" className={className}>
       <rect x={6} y={4} width={44} height={32} rx={1.5} fill={HC.door} stroke={HC.line} strokeWidth={1} />

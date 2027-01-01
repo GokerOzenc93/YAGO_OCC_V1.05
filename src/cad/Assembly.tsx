@@ -8,7 +8,8 @@ import {
 import { type Box3, Vector3 } from 'three';
 import { create as createStore } from 'zustand';
 import { useTouchText } from '../Input';
-import { UI_FONT, INK, TYPE, CommandPanel, CmdGroup, MoreFold, OptionNest, NavLevel, Icon, useModeGuide, type IconName, usePopMenu, menuItemClass, MenuCheck } from './Ui';
+import { type IconName } from './Icons';
+import { UI_FONT, INK, TYPE, CommandPanel, CmdGroup, MoreFold, OptionNest, NavLevel, Icon, useModeGuide, usePopMenu, menuItemClass, MenuCheck } from './Ui';
 import {
   stop, parseNum, DoorTypeIcon, DoorTypeArt, SplitArt, BetweenArt, BayModeArt, type Kids, fmt1, panelDims, PREVIEW_FRAME, PREVIEW_HEIGHT, PREVIEW_BG, PanelPreview2D, BackTypeIcon,
   GroupSchematic, DoorSchematic, BackSchematic, panelFrameOf,
@@ -42,7 +43,7 @@ import {
   bayDraftOf, bayFill, baySideOn, bayFrameOf, bayLayout, drawerFrontsOf, hostLeafOf, normalizeBay, pickDrawerFront, placeDrawerBay, searchFold, solveDrawerFit, solveDrawerUnit,
   bayCarcass, bayDrawerDefault, bayDrawerEstimate, railIsInner, bayDrawerOf, bayPartRows, drawerSamplesNeeded, ensureDrawerSamples, railFixedBoxH, bayGap, RAIL_TYPE_LABEL as DRAWER_RAIL_LABEL, removeDrawerBay,
 } from './DrawerService';
-import { doorHandleCells, doorHingeMarks, pickDoorHandlePoint } from './HingeService';
+import { doorHandleCells, doorHingeMarks, pickDoorHandlePoint } from './HardwareService';
 import {
   round1, localBboxOf, type ExtrudeStep, type TransformStep, updateExtrudeStep, updateTransformStep, deleteExtrudeStep, deleteTransformStep,
   type Pt, type Vec3, type LegFifth, autoLegPoints, edgeRoles, polyExtent, rectPoly, toFacing, vmid, listen, type NotchEnd, type NotchFaceKey, type NotchOpts,
@@ -84,7 +85,7 @@ import { type NotchInfo, notchesOf, type NotchEndInfo, mergeNotchOpts, notchEndW
 /* ASSEMBLY — gövdenin parça listesi / ürün ağacı sekmesi. 1) şerit + satır parçaları · 2) kart blokları (ipucu hücresi, diyagramlar,
    hızlı gövde) · 3) şeritler, adım listeleri, yerleştirme · 4) parça listesi ve kartlar. Şemalar PanelSchematics.tsx'te. */
 
-export const AXIS_COLORS: Record<string, string> = {
+const AXIS_COLORS: Record<string, string> = {
   'x+': '#dc2626', 'x-': '#b91c1c', 'y+': '#16a34a', 'y-': '#15803d', 'z+': '#2563eb', 'z-': '#1d4ed8', x: '#dc2626', y: '#16a34a', z: '#2563eb',
 };
 export const SECTION_LABEL: React.CSSProperties = TYPE.section;
@@ -93,11 +94,11 @@ export const SECTION_LABEL: React.CSSProperties = TYPE.section;
 /* ───────────── ŞERİT (DOCK) ───────────── */
 
 /** Şerit başlık etiketi (DOOR · BACK · X …). */
-export const dockAxisTag = (color: string): React.CSSProperties => ({
+const dockAxisTag = (color: string): React.CSSProperties => ({
   flexShrink: 0, fontSize: 10, fontWeight: 700, fontFamily: UI_FONT, letterSpacing: '0.06em', color, height: 22, lineHeight: '22px', padding: '0 7px',
   borderRadius: 5, background: color === '#44403c' ? '#ece7e0' : '#f3f0ea',
 });
-export function DockStatus({ ready = false, text, title }: { ready?: boolean; text: string; title?: string }) {
+function DockStatus({ ready = false, text, title }: { ready?: boolean; text: string; title?: string }) {
   return (
     <div title={title} style={{
       flex: 1, minWidth: 0, display: 'flex', alignItems: 'center', gap: 7, height: 26, padding: '0 9px', borderRadius: 6,
@@ -110,7 +111,7 @@ export function DockStatus({ ready = false, text, title }: { ready?: boolean; te
     </div>
   );
 }
-export function ExitBtn({ onClick }: { onClick: () => void }) {
+function ExitBtn({ onClick }: { onClick: () => void }) {
   return (
     <button onClick={e => { stop(e); onClick(); }} title="Exit" className="hover:!bg-[#ece7e0] hover:!text-stone-700" style={{
       flexShrink: 0, width: 26, height: 26, display: 'flex', alignItems: 'center', justifyContent: 'center', borderRadius: 6, border: 'none',
@@ -118,7 +119,7 @@ export function ExitBtn({ onClick }: { onClick: () => void }) {
     }}><X size={13} strokeWidth={2} /></button>
   );
 }
-export const iconBtn = (color: string): React.CSSProperties => ({
+const iconBtn = (color: string): React.CSSProperties => ({
   width: 20, height: 20, display: 'flex', alignItems: 'center', justifyContent: 'center', borderRadius: 5, border: 'none',
   background: 'transparent', cursor: 'pointer', color, outline: 'none', padding: 0, transition: 'background 0.12s',
 });
@@ -156,14 +157,14 @@ export function Segmented({ items, active, onPick, height = 26, fit = false }: {
 
 /* Satır hizalama: tüm satır türleri aynı sabit sütunları kullanır; üye satırı kartta 8px içeride → sağ alan 8px dar. */
 const ROW_NUM_W = 28;              // "12" ve üye "3.12" rahat sığar
-export const ROW_BTN = 'w-[22px] h-[22px] shrink-0 rounded-md flex items-center justify-center transition-colors duration-150';
-export const ROW_SPACER = 'w-[22px] h-[22px] shrink-0';
-export const ROW_ICON = 13;
+const ROW_BTN = 'w-[22px] h-[22px] shrink-0 rounded-md flex items-center justify-center transition-colors duration-150';
+const ROW_SPACER = 'w-[22px] h-[22px] shrink-0';
+const ROW_ICON = 13;
 /* SATIR ARAÇLARI: dört anahtar — Fit · Door ·
    Back · Turn — her biri ROW_TOOL_W enli kendi SÜTUNUNDA; sütunların adı listenin başlık satırında (PartsHead) yazar. Ardından sil + aç/kapa
    (22'şer px). Araç sütunu boş kalan satırda (kapak / arkalık üyesi) aynı ende boşluk durur — sütunlar hep hizalı. */
-export const ROW_TOOL_W = 28;
-export const ROW_TOOL_SPACER = 'yago-tool-sp w-[28px] h-[22px] shrink-0';
+const ROW_TOOL_W = 28;
+const ROW_TOOL_SPACER = 'yago-tool-sp w-[28px] h-[22px] shrink-0';
 const ROW_TOOLS: Array<{ key: RowToolKind; label: string; title: string }> = [
   { key: 'fit', label: 'Fit', title: 'Fit — the panel takes the shape of its free region and extends into the cut-outs drawn on its neighbours' },
   { key: 'door', label: 'Door', title: 'Door reference — doors are built from the edges of the marked panels' },
@@ -171,18 +172,18 @@ const ROW_TOOLS: Array<{ key: RowToolKind; label: string; title: string }> = [
   { key: 'turn', label: 'Turn', title: 'Turn — the direction the panel is laid out in (its length runs the other way)' },
 ];
 // 4 araç sütunu + sil + aç/kapa oku + 5 × 1px aralık
-export const ROW_TRAIL_W = 4 * ROW_TOOL_W + 2 * 22 + 5;
+const ROW_TRAIL_W = 4 * ROW_TOOL_W + 2 * 22 + 5;
 /** Ölçü yazısının sütunu ("600 × 600 × 18" — sağa yaslı); dar kenar çubuğunda gizlenir. */
-export const ROW_INFO_W = 104;
+const ROW_INFO_W = 104;
 /* Seçili satır: sıcak kemik zemin + tek ince yumuşak turuncu çizgi; numara/rozet/ok nötr koyu taş. */
 export const ROW_SEL_HEAD = 'bg-[#fbf9f6]';
 /** Grup başlığı satırının tonu + grubun çerçevesi ("nerede bittiği belli olsun"). */
-export const ROW_HEAD_TONE = 'bg-[#eae3d7]';
-export const ROW_FRAME = 'rounded-[11px] p-[3px] space-y-[2px] bg-[#f3eee6] ring-1 ring-[#dad1c4] !mt-[6px] !mb-[6px]';
+const ROW_HEAD_TONE = 'bg-[#eae3d7]';
+const ROW_FRAME = 'rounded-[11px] p-[3px] space-y-[2px] bg-[#f3eee6] ring-1 ring-[#dad1c4] !mt-[6px] !mb-[6px]';
 export const ROW_SEL_BAR = 'pointer-events-none absolute left-0 top-[6px] bottom-[6px] w-[2px] rounded-r-full bg-orange-500/80';
-export const MEMBER_INSET = 8;           // grup kartı gövdesinin yatay dolgusu (px-2)
+const MEMBER_INSET = 8;           // grup kartı gövdesinin yatay dolgusu (px-2)
 /** Pasif/kapalı buton rengi (satır araçları). */
-export const ROW_IDLE = 'text-stone-400 hover:bg-[#ece7e0] hover:text-stone-900';
+const ROW_IDLE = 'text-stone-400 hover:bg-[#ece7e0] hover:text-stone-900';
 type RowKind = 'body' | 'shelf' | 'divider' | 'door' | 'back' | 'legs' | 'quick' | 'plinth' | 'bay' | 'notch';
 /** Kertik satırının simgesi: köşesi kertilmiş dolap (üstten) + köşedeki kolon. */
 const NotchIcon = (({ size = 13, strokeWidth = 2, className }: { size?: number; strokeWidth?: number; className?: string }) => (
@@ -204,17 +205,17 @@ export const rowCardClass = (open: boolean, dragging: boolean, armed: boolean) =
      : 'ring-[#e6e1d9] hover:ring-[#c4bcb0] hover:shadow-[0_3px_8px_-3px_rgba(40,30,20,0.16)]'}
    ${dragging ? 'opacity-40 scale-[0.99]' : ''}
    ${armed && !dragging ? '!ring-orange-300 shadow-[0_6px_16px_-8px_rgba(234,88,12,0.35)] scale-[1.006]' : ''}`;
-export const ROW_INPUT_CLASS = 'yago-row-note flex-1 min-w-0 h-[22px] px-[5px] text-[12px] text-stone-700 bg-transparent border border-transparent '
+const ROW_INPUT_CLASS = 'yago-row-note flex-1 min-w-0 h-[22px] px-[5px] text-[12px] text-stone-700 bg-transparent border border-transparent '
   + 'rounded-[5px] outline-none placeholder:text-stone-300 transition-colors';
-export const ROW_DEL_CLASS = `${ROW_BTN} text-stone-400 hover:bg-red-50 hover:text-red-500`;
-export const DROP_BAND = 'pointer-events-none h-[5px] mx-1 rounded-full bg-orange-400 shadow-[0_0_8px_rgba(234,88,12,0.45)]';
+const ROW_DEL_CLASS = `${ROW_BTN} text-stone-400 hover:bg-red-50 hover:text-red-500`;
+const DROP_BAND = 'pointer-events-none h-[5px] mx-1 rounded-full bg-orange-400 shadow-[0_0_8px_rgba(234,88,12,0.45)]';
 /** Kart gövdesi (açılınca). */
 export const CARD_BODY = 'yago-expand px-2 pt-2 pb-2';
 export const CARD_BODY_STYLE: React.CSSProperties = { borderTop: `1px solid ${INK.lineSoft}`, fontFamily: UI_FONT };
 /** Hücre etiketi (FieldBox / HintCell / salt-okunur hücre) — ortak yazı rolü (Ui.TYPE.label). */
-export const CELL_LABEL = 'yago-label';
+const CELL_LABEL = 'yago-label';
 /** Salt-okunur hücre zemini. */
-export const READ_CELL = 'yago-cell is-passive min-w-0 h-full pl-2 pr-1.5 flex items-center gap-1';
+const READ_CELL = 'yago-cell is-passive min-w-0 h-full pl-2 pr-1.5 flex items-center gap-1';
 
 /* Satır anahtarı: kendi çizimi (20 × 16 birim), durumu ÇİZİMİN KENDİSİ gösterir ve durum değişirken canlanır (LIST_CSS › .yago-tool):
    · fit  — panelin yanındaki kesikli çentik: AÇIK → panel çentiğe doğru uzar (dolar)
@@ -222,7 +223,7 @@ export const READ_CELL = 'yago-cell is-passive min-w-0 h-full pl-2 pr-1.5 flex i
    · back — panelin arkasındaki levha: AÇIK → levha arkadan yerine kayar
    · turn — ok: yön değişince yaylanarak 90° döner (kapalı = yatay, açık = dik)
    Kapalı = soluk çizgi · açık = turuncu çizgi + yumuşak zemin · üzerine gelince çizim bir kez kıpırdar. */
-export type RowToolKind = 'fit' | 'door' | 'back' | 'turn';
+type RowToolKind = 'fit' | 'door' | 'back' | 'turn';
 type ToggleProps = { checked: boolean; disabled?: boolean; onToggle: () => void };
 const ROW_TOOL_ART: Record<RowToolKind, React.ReactNode> = {
   fit: <>
@@ -249,7 +250,7 @@ function RowTool({ kind, checked, disabled, onToggle, title, grain }: ToggleProp
 }
 /* "Yüzeyin şeklini al": AÇIK → panel serbest bölgenin tam şeklini alır (L/U/çentik) ve önce gelen komşuların çizimle (Drawing › Cut / Shape)
    açılan boşluklarına uzar; KAPALI → kardeş kenarında düz kesilir. İç panelde (raf / dikme, `interior`) yalnız çizim boşlukları. */
-export const FitShapeToggle = ({ interior, ...p }: ToggleProps & { interior?: boolean }) => (
+const FitShapeToggle = ({ interior, ...p }: ToggleProps & { interior?: boolean }) => (
   <RowTool {...p} kind="fit" title={interior
     ? (p.checked
       ? 'Fit to face shape: ON — the panels of this group extend into the cut-outs drawn on the neighbouring panels. Click to end them at the neighbour\'s straight edge.'
@@ -258,22 +259,22 @@ export const FitShapeToggle = ({ interior, ...p }: ToggleProps & { interior?: bo
       ? 'Fit to face shape: ON — the panel takes the full shape of its free region (L / U / notch) and extends into the cut-outs drawn on the neighbouring panels. Click to cut straight at siblings.'
       : 'Fit to face shape: OFF — the panel is cut straight at the sibling edge. Click to follow the free region\'s full shape, including cut-outs drawn on the neighbouring panels.')} />
 );
-export const DoorRefToggle = (p: ToggleProps) => (
+const DoorRefToggle = (p: ToggleProps) => (
   <RowTool {...p} kind="door" title={p.checked ? 'Door reference: ON — doors are built from this panel\'s edges. Click to turn it off.' : 'Door reference: OFF — click to build doors from this panel\'s edges'} />
 );
 /* Arkalık sınırı: arkalık adayları bu panelin kenarlarından kurulur, arkalık bu panelde (Panel ref) bölünür. */
-export const BackRefToggle = (p: ToggleProps) => (
+const BackRefToggle = (p: ToggleProps) => (
   <RowTool {...p} kind="back" title={p.checked
     ? 'Back panel reference: ON — the back panel is built from this panel\'s edges and can be split at it. Click to turn it off.' : 'Back panel reference: OFF — click to build the back panel from this panel\'s edges'} />
 );
 /** Panelin yönü (ok): açık = çevrilmiş. */
-export const TurnToggle = ({ grain, ...p }: ToggleProps & { /** malzemenin deseni (Materials): free = yerleşimde ok önemsiz */ grain?: Grain | null }) => (
+const TurnToggle = ({ grain, ...p }: ToggleProps & { /** malzemenin deseni (Materials): free = yerleşimde ok önemsiz */ grain?: Grain | null }) => (
   <RowTool {...p} kind="turn" grain={grain ?? undefined} title={`${p.checked ? 'Turned — the panel is laid out the other way. Click to turn it back.' : 'Turn the panel — its length runs the other way'}${
     grain === 'matters' ? '\nGrain matters — the pattern runs along the arrow and the part is laid on the board along it.'
       : grain === 'free' ? '\nGrain free — the arrow sets the listed size and how the pattern starts; the cutting layout may turn the part.' : ''}`} />
 );
 
-export function RowTypeBadge({ kind, active, count }: { kind: RowKind; active: boolean; count?: number }) {
+function RowTypeBadge({ kind, active, count }: { kind: RowKind; active: boolean; count?: number }) {
   const Icon = ROW_KIND_ICON[kind];
   return (
     <span title={count != null ? `${ROW_KIND_TITLE[kind]} · ${count} panel${count === 1 ? '' : 's'}` : ROW_KIND_TITLE[kind]}
@@ -311,7 +312,7 @@ export function RowCells({ cells, title }: { cells: Array<[string, number | stri
 }
 /** Satırın BİLGİ yazısı: sağa yaslı tek soluk yazı —
  *  parçalar arasında ince "×" (ölçü) ya da "·" (öteki bilgi). Dar kenar çubuğunda gizlenir (LIST_CSS). */
-export function RowInfo({ parts, sep = '×', title }: { parts: Array<string | number | null | undefined>; sep?: '×' | '·'; title?: string }) {
+function RowInfo({ parts, sep = '×', title }: { parts: Array<string | number | null | undefined>; sep?: '×' | '·'; title?: string }) {
   const list = parts.filter(v => v != null && v !== '').map(v => (typeof v === 'number' ? fmtDim(v) : String(v)));
   return (
     <span onClick={stop} title={title} style={{ width: ROW_INFO_W }} className="yago-row-dims shrink-0 text-right whitespace-nowrap overflow-hidden text-[11px] font-medium leading-none tabular-nums text-stone-500 cursor-default">
@@ -319,10 +320,10 @@ export function RowInfo({ parts, sep = '×', title }: { parts: Array<string | nu
     </span>
   );
 }
-export const RowDims = ({ w, h, t, title }: { w?: number | null; h?: number | null; t?: number | null; tLetter?: string; title?: string }) => (
+const RowDims = ({ w, h, t, title }: { w?: number | null; h?: number | null; t?: number | null; tLetter?: string; title?: string }) => (
   <RowInfo title={title ?? `${fmtDim(w)} × ${fmtDim(h)} × ${fmtDim(t)} mm`} parts={[fmtDim(w), fmtDim(h), fmtDim(t)]} />
 );
-export const RowNum = ({ label, active, small }: { label: string; active: boolean; small?: boolean }) => (
+const RowNum = ({ label, active, small }: { label: string; active: boolean; small?: boolean }) => (
   <span style={{ width: ROW_NUM_W }} className={`shrink-0 ${small ? 'text-[11px] tracking-[-0.02em]' : 'text-[13px]'} text-center whitespace-nowrap font-semibold tabular-nums leading-none transition-colors duration-150
     ${active ? 'text-stone-800' : 'text-stone-400 group-hover/row:text-stone-600'}`}>{label}</span>
 );
@@ -366,14 +367,14 @@ export const FIELD_INPUT: React.CSSProperties = {
   fontFamily: UI_FONT, fontSize: 12.5, fontWeight: 600, fontVariantNumeric: 'tabular-nums', color: INK.text,
 };
 /** Pasif (girilemez) değer rengi. */
-export const PASSIVE_INPUT: React.CSSProperties = { color: '#b8b0a6', cursor: 'default' };
-export const StepBtn = ({ title, disabled, onClick, children }: { title: string; disabled?: boolean; onClick: () => void; children: React.ReactNode }) => (
+const PASSIVE_INPUT: React.CSSProperties = { color: '#b8b0a6', cursor: 'default' };
+const StepBtn = ({ title, disabled, onClick, children }: { title: string; disabled?: boolean; onClick: () => void; children: React.ReactNode }) => (
   <button type="button" title={title} disabled={disabled} onClick={e => { stop(e); if (!disabled) onClick(); }}
     className={`w-[20px] h-[20px] shrink-0 rounded-[5px] flex items-center justify-center transition-colors duration-150
       ${disabled ? 'text-stone-300 cursor-not-allowed' : 'text-stone-500 hover:bg-[#f3efe8] hover:text-stone-800'}`}>{children}</button>
 );
 /** Alan içindeki küçük temizle (×) düğmesi. */
-export const ClearBtn = ({ title, label, onClick }: { title: string; label: string; onClick: () => void }) => (
+const ClearBtn = ({ title, label, onClick }: { title: string; label: string; onClick: () => void }) => (
   <button type="button" title={title} aria-label={label} onClick={e => { stop(e); onClick(); }}
     className="shrink-0 w-[18px] h-[18px] rounded-md flex items-center justify-center text-stone-400 hover:bg-[#f5f2ec] hover:text-stone-700 transition-colors">
     <X size={11} strokeWidth={2.4} />
@@ -382,7 +383,7 @@ export const ClearBtn = ({ title, label, onClick }: { title: string; label: stri
 export const unitTxt = (u: string) => <span className="yago-unit shrink-0 pr-1">{u}</span>;
 
 /** Yerel metin taslağı: değer dışarıdan değişince taslak düşer. */
-export function useDraft(value: unknown) {
+function useDraft(value: unknown) {
   const [draft, setDraft] = useState<string | null>(null);
   useEffect(() => { setDraft(null); }, [value]);
   return [draft, setDraft] as const;
@@ -408,7 +409,7 @@ function useCountInput(value: number, max: number, onChange: (n: number) => void
   };
 }
 /** ADET KUTUSU: [Etiket] [−][n][+] — etiket yazılı (Columns / Rows / Quantity), ikon yok. */
-export function CountBox({ label, value, title, onChange, max = 12, className, lead }: {
+function CountBox({ label, value, title, onChange, max = 12, className, lead }: {
   icon?: LucideIcon; label: string; value: number; title: string; onChange: (n: number) => void; max?: number; className?: string; lead?: React.ReactNode;
 }) {
   const input = useCountInput(value, max, onChange);
@@ -422,7 +423,7 @@ export function CountBox({ label, value, title, onChange, max = 12, className, l
 }
 /** BÖLME KARTI (kapak kartı › Layout): büyük resim (kesim çizgileri turuncu,
  *  adet kadar) + ad + büyük − / + düğmeleri. `u` = DİKEY kesim (parçalar yan yana) · `v` = YATAY kesim (parçalar üst üste). */
-export function SplitCard({ axis, value, title, onChange, max = 12 }: { axis: 'u' | 'v'; value: number; title: string; onChange: (n: number) => void; max?: number }) {
+function SplitCard({ axis, value, title, onChange, max = 12 }: { axis: 'u' | 'v'; value: number; title: string; onChange: (n: number) => void; max?: number }) {
   const input = useCountInput(value, max, onChange), label = axis === 'u' ? 'Vertical split' : 'Horizontal split';
   const btn = 'h-[24px] w-[26px] shrink-0 rounded-[7px] bg-white ring-1 ring-[#ddd5ca] text-stone-700 flex items-center justify-center transition-colors '
     + 'hover:ring-[#ea580c] hover:text-[#c2410c] disabled:opacity-35 disabled:hover:ring-[#ddd5ca] disabled:hover:text-stone-700';
@@ -441,7 +442,7 @@ export function SplitCard({ axis, value, title, onChange, max = 12 }: { axis: 'u
   );
 }
 /** Spacing kutusu: hedef parça ölçüsü (mm); boş girilirse hedef kalkar (parçalar olduğu gibi kalır). */
-export function SizeBox({ label, value, title, onChange, className, lead }: {
+function SizeBox({ label, value, title, onChange, className, lead }: {
   icon?: LucideIcon; label: string; value: number | null; title: string; onChange: (mm: number | null) => void; className?: string; lead?: React.ReactNode;
 }) {
   const [draft, setDraft] = useDraft(value);
@@ -507,7 +508,7 @@ function EmptyLibSelect({ label, text, title }: { label?: string; text: string; 
   return label ? <FieldBox label={label} title={title}>{empty}</FieldBox> : empty;
 }
 /** AYAK seçici (Accessories › Legs): donanımın kendisi — model + paneldeki delikler. Seçilmemiş / silinmiş → yıldızlı ayak. */
-export function LegSelect({ value, onChange, label, title = 'Leg — the leg itself and its holes in the panel (Accessories › Legs)' }: {
+function LegSelect({ value, onChange, label, title = 'Leg — the leg itself and its holes in the panel (Accessories › Legs)' }: {
   value: string | null | undefined; onChange: (legId: string | null) => void; label?: string; title?: string;
 }) {
   const { legModels } = useStoreFields('legModels');
@@ -517,7 +518,7 @@ export function LegSelect({ value, onChange, label, title = 'Leg — the leg its
   return <SelectBox label={label} className={label ? 'flex-1' : undefined} value={cur.id} options={opts} title={title} onChange={v => onChange(v)} />;
 }
 /** DİZİLİM seçici (Accessories › Leg layout): kaç ayak + kenarlardan mesafeler — ayaktan bağımsız. Seçilmemiş / silinmiş → yıldızlı dizilim. */
-export function LegPresetSelect({ value, onChange, label, title = 'Leg layout — how many legs and how far from the side, the front and the rear (Accessories › Leg layout)' }: {
+function LegPresetSelect({ value, onChange, label, title = 'Leg layout — how many legs and how far from the side, the front and the rear (Accessories › Leg layout)' }: {
   value: string | null | undefined; onChange: (presetId: string | null) => void; label?: string; title?: string;
 }) {
   const { legPresets } = useStoreFields('legPresets');
@@ -529,19 +530,19 @@ export function LegPresetSelect({ value, onChange, label, title = 'Leg layout �
   });
   return <SelectBox label={label} className={label ? 'flex-1' : undefined} value={cur.id} options={opts} title={title} onChange={v => onChange(v)} />;
 }
-export type SplitMode = 'count' | 'ref' | 'spacing';
+type SplitMode = 'count' | 'ref' | 'spacing';
 /* YERLEŞİM (Layout) yöntemi: açılır liste yerine üç düğme — hepsi görünür, seçili olan koyu. */
 const SPLIT_SEG: SegItem[] = [
   { key: 'count', label: 'By count', title: 'By count — divide the area into equal pieces: vertical split = side by side, horizontal split = stacked' },
   { key: 'spacing', label: 'By size', title: 'By size — give the size one piece should have (mm); the number of pieces follows the opening and updates when the body is resized' },
   { key: 'ref', label: 'At a panel', title: 'At a panel — click a divider or shelf (3D view or the drawing below): the area is split through its middle and the gap follows that panel' },
 ];
-export const SplitModeBar = ({ value, onChange }: { value: SplitMode; onChange: (v: SplitMode) => void }) => (
+const SplitModeBar = ({ value, onChange }: { value: SplitMode; onChange: (v: SplitMode) => void }) => (
   <Segmented items={SPLIT_SEG} active={value} height={24} onPick={k => onChange(k as SplitMode)} />
 );
 
 /** BÖLÜM BAŞLIĞI: etiket · adet · açıklama · çizgi · sağ eklenti — tüm kartlarda aynı. */
-export const SectionHead = ({ label, count, hint, rule = true, right, className = 'px-1 pt-2 pb-1' }: {
+const SectionHead = ({ label, count, hint, rule = true, right, className = 'px-1 pt-2 pb-1' }: {
   label: string; count?: number; hint?: string; /** false = şeritsiz, sade etiket (resimli kart başlığı) */ rule?: boolean; right?: React.ReactNode; className?: string;
 }) => (
   // Kart içi bölüm başlığı: CmdGroup ile aynı BAŞLIK ŞERİDİ (Ui.SIDEBAR_CSS .yago-cmd-group-head).
@@ -559,7 +560,7 @@ export const SectionHead = ({ label, count, hint, rule = true, right, className 
 /* LİSTE STİLLERİ
    · DAR KENAR ÇUBUĞU (küçük ekran, yalnız liste — Ui.Sidebar `data-sb-slim`): ölçü yazısı GİZLENİR — satır tek satır: no · rozet · ad · araçlar. Küçük ekranda satır biraz yüksek (dokunma).
    · SATIR ANAHTARLARI (.yago-tool): bkz. RowTool. */
-export const LIST_CSS = `
+const LIST_CSS = `
 /* Kertik kartı: pay değeri iri okunsun (Notch › Gap) */
 .bone-skin .yago-notch-ext input[type="text"].yago-field, .yago-notch-ext input.yago-field { width: 44px !important; height: 26px !important; font-size: 15px !important; font-weight: 700 !important; text-align: right !important; color: #9a3412 !important; }
 .bone-skin .yago-notch-gap input[type="text"].yago-field, .yago-notch-gap input.yago-field { width: 64px !important; height: 34px !important; font-size: 20px !important; font-weight: 700 !important; text-align: right !important; color: #9a3412 !important; }
@@ -643,7 +644,7 @@ export const LIST_CSS = `
 `;
 /** KAPAK / ÇEKMECE TİPİ: on tip iki sıra kartta — resim üstte (DoorTypeArt), ad altta; seçili kart koyu. Üst sıra açılan kapaklar, alt sıra
  *  katlanır · çekmece · yönsüz · sabit · boş. `disabled[tip]` = o tip şu an verilemez (değer = nedeni, ipucunda yazar). */
-export function DoorTypeBar({ value, hint, disabled, onPick }: {
+function DoorTypeBar({ value, hint, disabled, onPick }: {
   value: DoorType | null; hint: string; disabled?: Partial<Record<DoorType, string>>; onPick: (t: DoorType) => void;
 }) {
   // Verilemeyen tip soluk ama OKUNUR durur (yeni kullanıcı düğmeyi görsün); tıklanınca nedeni başlık satırında turuncu yazar.
@@ -679,7 +680,7 @@ export function DoorTypeBar({ value, hint, disabled, onPick }: {
 // ══════════════════════════════════════════════════ 2. KART BLOKLARI ══════════════════════════════════════════════════
 /* Görsel ipucu: değer hücresi hover / odakta anahtarını yayar (onHint), diyagram o ölçüyü turuncu vurgular. Metin ipucu bilerek yok. */
 type HintProps = { hintKey: string; active: boolean; onHint: (k: string | null) => void };
-export function HintCell({ hintKey, active, onHint, label, accent, passive, children }: HintProps & {
+function HintCell({ hintKey, active, onHint, label, accent, passive, children }: HintProps & {
   label: string; accent?: boolean; passive?: boolean; children: React.ReactNode;
 }) {
   const emit = () => { if (!passive) onHint(hintKey); };
@@ -719,7 +720,7 @@ function diagramKit(active: string | null, { fs, noteFs, tick, wOn }: { fs: numb
 }
 
 /** Kanal kesit diyagramı (plan, ölçeksiz): arka üstte, ön altta; sınır paneli sağda. `inset` verilirse (hızlı gövde) In ölçekli. */
-export function BackGrooveDiagram({ active, grooved, t, setback, front, rear, depth, inset, sideGap, sideT = 18, className }: {
+function BackGrooveDiagram({ active, grooved, t, setback, front, rear, depth, inset, sideGap, sideT = 18, className }: {
   active: string | null; grooved: boolean; t: number; setback: number; front: number; rear: number; depth: number; inset?: number; className?: string;
   /** ÇAKMA: yan panelin dış yüzünden arkalığın ucuna boşluk (verilirse ölçüsüyle gösterilir) + yan panelin kalınlığı */ sideGap?: number; sideT?: number;
 }) {
@@ -775,9 +776,9 @@ export function BackGrooveDiagram({ active, grooved, t, setback, front, rear, de
   );
 }
 /** Arkalık kartı kanal bloğu: 4 eşit satır (satır yüksekliği BACK_ROW_H) — diyagram yüksekliği bloğun tamamı. */
-export const BACK_ROW_H = 28, BACK_ROW_GAP = 4, BACK_BLOCK_H = 4 * BACK_ROW_H + 3 * BACK_ROW_GAP;
+const BACK_ROW_H = 28, BACK_ROW_GAP = 4, BACK_BLOCK_H = 4 * BACK_ROW_H + 3 * BACK_ROW_GAP;
 /** Kesit diyagramı viewBox'ı: blok yüksekliğinde, GENİŞ (en-boy ≈ 1.8) — hücreler dar, diyagram geniş. */
-export const BACK_DIAGRAM_W = 224, BACK_DIAGRAM_H = BACK_BLOCK_H;
+const BACK_DIAGRAM_W = 224, BACK_DIAGRAM_H = BACK_BLOCK_H;
 
 /* KÜTÜPHANE SATIRI (Accessories listeleri: ayak · dizilim · bağlayıcı · ray · kasa · menteşe · set · kalkar · askı) Eski satır: küçük resim + teknik alt yazı + 3–5 etiketsiz gri ikon (uyarı · yıldız · kalem ·
    kopya · çöp) — her satırda, hepsi aynı ağırlıkta. Yeni satır KAPALIYKEN yalnız RESİM + AD (kullanılan satırda "✓ In use"). Satıra tıklanınca
@@ -941,7 +942,7 @@ export function QbSelect<T extends string>({ value, options, onChange, passive, 
   );
 }
 /** KATMAN SEÇİCİ (paneller / gruplar / yerleştirme): renk noktası + Auto (rolüne göre ya da grubundan) ya da katman yöneticisindeki katmanlar. */
-export function LayerPick({ value, effective, onChange, title, autoText = 'Auto' }: {
+function LayerPick({ value, effective, onChange, title, autoText = 'Auto' }: {
   value: string | null; /** şu an geçerli katman (Auto iken gösterilen) */ effective: string | null; onChange: (id: string | null) => void; title: string; autoText?: string;
 }) {
   const layers = useAppStore(st => st.accessoryLayers), eff = layers.find(l => l.id === (value ?? effective));
@@ -953,14 +954,14 @@ export function LayerPick({ value, effective, onChange, title, autoText = 'Auto'
     </span>
   );
 }
-export const ReadCell = ({ label, title, className = '', children }: Kids & { label: string; title?: string; className?: string }) => (
+const ReadCell = ({ label, title, className = '', children }: Kids & { label: string; title?: string; className?: string }) => (
   <div className={`${className} ${READ_CELL}`} title={title}>
     <span className={`flex-1 min-w-0 truncate ${CELL_LABEL}`}>{label}</span>
     {children}
   </div>
 );
 /** Giriş kutusu yazısıyla salt-okunur değer. */
-export const ReadValue = ({ color, title, className = 'whitespace-nowrap pr-1', children }: Kids & { color: string; title?: string; className?: string }) => (
+const ReadValue = ({ color, title, className = 'whitespace-nowrap pr-1', children }: Kids & { color: string; title?: string; className?: string }) => (
   <span className={className} style={{ ...FIELD_INPUT, width: 'auto', color }} title={title}>{children}</span>
 );
 /** Aynı ipucu durumuna bağlı hücreler: `cell` serbest içerik, `num` QbNum (pasiflik hücre ve giriş için ortak). */
@@ -975,7 +976,7 @@ export function hintCells(hint: string | null, onHint: (k: string | null) => voi
 }
 
 /* Üst / alt seçimi (None · Rails · Full) temsili dolabın kayıt etiketi satırında (RailCabinet.faceSeg). */
-export type FaceChoice = 'none' | 'rails' | 'panel';
+type FaceChoice = 'none' | 'rails' | 'panel';
 /** Yüzün seçimi: panel → Full panel; kayıt var ya da Rails seçildi (iki kayıt da "None" yapılsa bile) → Rails; yoksa None. */
 const faceChoiceOf = (r: QuickBodyRails, railsPicked = false): FaceChoice =>
   r.panel ? 'panel' : railCountOf(r) > 0 || railsPicked ? 'rails' : 'none';
@@ -985,7 +986,7 @@ const FACE_CHOICES: Array<{ key: FaceChoice; label: string; tip: (face: 'top' | 
   { key: 'panel', label: 'Full', tip: f => `One full ${f} panel — traverses can still be added ${f === 'top' ? 'under' : 'on'} it` },
 ];
 /** Yüz seçiminin kutu / yüz kısıtı (ör. ayaklıda alt None): yüz → seçenek → neden. */
-export type FaceChoiceDisabled = Partial<Record<'top' | 'bottom', Partial<Record<FaceChoice, string>>>>;
+type FaceChoiceDisabled = Partial<Record<'top' | 'bottom', Partial<Record<FaceChoice, string>>>>;
 
 /* Köşeler temsili dolap üzerinde: dört ön köşede rozet; hover iki parçayı vurgular, tık değiştirir. "None" yüzün köşesinde rozet yok. */
 type CornerTone = 'idle' | 'hot' | 'locked';
@@ -1834,7 +1835,7 @@ export function rectLegPoints(legs: Pick<LegDims, 'count' | 'side' | 'front' | '
 const LEG_COUNT_OPTS = [{ v: '4', label: '4 legs' }, { v: '5', label: '5 · + centre' }, { v: '5f', label: '5 · + front middle' }, { v: '6', label: '6 · + middles' }];
 const legCountKey = (L: Pick<LegDims, 'count' | 'fifth'>): string => ((L.count || 4) === 5 && L.fifth === 'front' ? '5f' : String(L.count || 4));
 const legCountFromKey = (v: string): { count: number; fifth: LegFifth } => ({ count: parseInt(v, 10), fifth: v === '5f' ? 'front' : 'centre' });
-export function LegLayoutCells({ legs, heightCell, diameter, onChange, hint, onHint }: {
+function LegLayoutCells({ legs, heightCell, diameter, onChange, hint, onHint }: {
   legs: Pick<LegDims, 'count' | 'side' | 'front' | 'rear' | 'fifth'>;
   /** yükseklik hücresi (çağıran kurar: okunur / düzenlenir) */ heightCell: React.ReactNode; diameter: number;
   onChange: (p: Partial<Pick<LegDims, 'count' | 'side' | 'front' | 'rear' | 'fifth'>>) => void; hint: string | null; onHint: (k: string | null) => void;
@@ -1852,7 +1853,7 @@ export function LegLayoutCells({ legs, heightCell, diameter, onChange, hint, onH
   );
 }
 /** Ayak listesi: ayak başına Δ (side, front, açık / kapalı); her zaman görünür, yalnız Custom'da etkin. */
-export function LegAdjustEditor({ count, adjust, onChange, active, onActive, passive }: {
+function LegAdjustEditor({ count, adjust, onChange, active, onActive, passive }: {
   count: number; adjust: LegAdjust[]; onChange: (a: LegAdjust[]) => void; active: number | null; onActive: (i: number | null) => void; passive?: boolean;
 }) {
   const at = (i: number): LegAdjust => adjust[i] ?? { du: 0, dv: 0 };
@@ -1889,7 +1890,7 @@ export function LegAdjustEditor({ count, adjust, onChange, active, onActive, pas
   );
 }
 /** Auto | Custom (Custom = ayak listesi etkin). */
-export const LegModeSegmented = ({ custom, onPick, height = 20 }: { custom: boolean; onPick: (custom: boolean) => void; height?: number }) => (
+const LegModeSegmented = ({ custom, onPick, height = 20 }: { custom: boolean; onPick: (custom: boolean) => void; height?: number }) => (
   <Segmented height={height} active={custom ? 'custom' : 'auto'} onPick={k => onPick(k === 'custom')}
     items={[
       { key: 'auto', label: 'Auto', title: 'Legs placed automatically from the offsets' },
@@ -1912,7 +1913,7 @@ function LegHeightCell({ legId, value, onCommit, hint, onHint, title }: {
   );
 }
 /** Ayağın ayar aralığı notu; `h` aralığın dışındaysa (alt panelden okunan yükseklik) uyarı. */
-export function LegRangeNote({ legId, h, fix }: { legId: string | null | undefined; h: number; fix?: string }) {
+function LegRangeNote({ legId, h, fix }: { legId: string | null | undefined; h: number; fix?: string }) {
   const { legModels } = useStoreFields('legModels');
   const leg = resolveLeg(legId, { ...useAppStore.getState(), legModels }), r = legHeightRange(leg);
   if (!leg || !r) return null;
@@ -1928,7 +1929,7 @@ export function LegRangeNote({ legId, h, fix }: { legId: string | null | undefin
 }
 
 /* Hızlı gövde ayak bloğu: AYAK seçici · DİZİLİM seçici (+ ↺) ayrı ayrı, plan diyagramı, ölçü hücreleri. */
-export function LegsBlock({ legs, W, D, facing, own, presetId, legId, heightReadout, heightEditable, onChange, onPreset, onLeg, onReset, hint, onHint }: {
+function LegsBlock({ legs, W, D, facing, own, presetId, legId, heightReadout, heightEditable, onChange, onPreset, onLeg, onReset, hint, onHint }: {
   legs: LegDims; W: number; D: number; facing: PlinthFacing; own: boolean; presetId: string | null | undefined; legId: string | null | undefined;
   heightReadout?: number; heightEditable?: boolean;
   onChange: (p: Partial<LegDims>) => void; onPreset: (id: string | null) => void; onLeg: (id: string | null) => void; onReset: () => void; hint: string | null; onHint: (k: string | null) => void;
@@ -2000,22 +2001,22 @@ export interface QuickStagePart {
   key: string; kind: 'side' | 'panel' | 'rail' | 'back' | 'plinth' | 'ghost'; min: Vec3; max: Vec3;
   /** tıklanır (seçilir) */ pick?: boolean; /** tip kartının üzerindeyken önizleme */ preview?: boolean; /** içi görünsün diye saydam */ soft?: boolean;
 }
-export interface QuickStageDim {
+interface QuickStageDim {
   key: string; label: string; value: number; a: Vec3; b: Vec3; off: Vec3; axis: 'x' | 'y' | 'z'; muted?: boolean; min?: number; max?: number; title?: string;
   /** yazılınca (yoksa salt okunur) */ set?: (v: number) => void;
 }
-export interface QuickStageCorner { key: CornerKey; at: Vec3; glyph: React.ReactNode; title: string; locked: boolean }
+interface QuickStageCorner { key: CornerKey; at: Vec3; glyph: React.ReactNode; title: string; locked: boolean }
 export interface QuickStageProps {
   W: number; H: number; D: number; parts: QuickStagePart[]; /** ayaklar: merkez (x, z), çap, boy */ legs: Array<{ x: number; z: number; d: number; h: number }>;
   dimsFor: (look: 'front' | 'side' | '3d') => QuickStageDim[]; sel: string | null; onSel: (k: string | null) => void;
   corners: QuickStageCorner[]; onCorner: (c: CornerKey) => void; /** seçili parçanın kartı (tuvalin üstünde) */ card?: React.ReactNode;
 }
-export type QuickStageComponent = React.ComponentType<QuickStageProps>;
+type QuickStageComponent = React.ComponentType<QuickStageProps>;
 const isQuickPanelKey = (k: string | null): k is QuickBodyPanelKey => k === 'left' || k === 'right' || k === 'top' || k === 'bottom';
 const SLOT_NAME: Record<string, string> = { 'top-front': 'Top front', 'top-rear': 'Top rear', 'bottom-front': 'Bottom front', 'bottom-rear': 'Bottom rear' };
 
 /* Hızlı gövde paneli: liste üstünde ya da Body satırında (`revise`: ✓ yerinde yeniden kurar). Solda resimli seçimler, yanında 3B sahne. */
-export function QuickBodyPanel({ shape, cfg, setCfg, busy, existingCount, onApply, onExit, revise, Stage }: {
+function QuickBodyPanel({ shape, cfg, setCfg, busy, existingCount, onApply, onExit, revise, Stage }: {
   shape: Shape; cfg: QuickBodyConfig; setCfg: (p: Partial<QuickBodyConfig>) => void; busy: boolean; existingCount: number; onApply: () => void;
   onExit: () => void; revise?: boolean; Stage?: QuickStageComponent;
 }) {
@@ -2502,8 +2503,8 @@ function NotchEndBlock({ e, at, onThrough, onExt, onPeek }: {
     </div>
   );
 }
-export type NotchStageComponent = React.ComponentType<NotchStageProps>;
-export function NotchCard({ shape, notch, Stage }: { shape: Shape; notch: NotchInfo; Stage?: NotchStageComponent }) {
+type NotchStageComponent = React.ComponentType<NotchStageProps>;
+function NotchCard({ shape, notch, Stage }: { shape: Shape; notch: NotchInfo; Stage?: NotchStageComponent }) {
   const [step0, setStep] = useState<NotchStep>('parts'), [sel0, setSel] = useState<NotchFaceKey | null>(null);
   /** `peek` = üzerine gelinen seçenek (yalnız sahne) · `wait` = tıklanan, motorun uygulamakta olduğu seçim (kart hemen onu gösterir). */
   const [peek, setPeek] = useState<Partial<NotchOpts> | null>(null), [wait, setWait] = useState<Partial<NotchOpts> | null>(null);
@@ -2752,14 +2753,14 @@ export function PanelSteps({ panel, ...edit }: StepEditProps & { panel?: Shape }
   return <StepList label="Steps" maxHeight={200} steps={[...steps, ...sk, ...postItems, ...bends]} {...edit} />;
 }
 /** Gövde adımları: gövde yüzüne uygulanan çizim kesimleri (liste başında; gövdede panel olmasa da görünür). */
-export function BodySketchSteps({ shape, ...edit }: StepEditProps & { shape: Shape }) {
+function BodySketchSteps({ shape, ...edit }: StepEditProps & { shape: Shape }) {
   const liveId = useSketch(s => s.session?.featureId ?? null);
   const steps = sketchStepItems(shape, liveId);
   if (!steps.length) return null;
   return <div className="px-0.5 pb-1.5"><StepList label="Body steps" maxHeight={160} steps={steps} {...edit} /></div>;
 }
 /** Hacim (cavity) adımları. */
-export function VolumeSteps({ group: g, ...edit }: StepEditProps & { group: PanelGroup }) {
+function VolumeSteps({ group: g, ...edit }: StepEditProps & { group: PanelGroup }) {
   const steps = g.cavitySteps || [];
   if (!steps.length) return null;
   const items: StepItem[] = [...steps].sort((a, b) => a.timestamp - b.timestamp).map(st => {
@@ -2778,7 +2779,7 @@ export function VolumeSteps({ group: g, ...edit }: StepEditProps & { group: Pane
 const rectTxt = (r: { u0: number; u1: number; v0: number; v1: number }) => `${Math.round(r.u1 - r.u0)}×${Math.round(r.v1 - r.v0)}`;
 
 /* ───────── AD = ROL ───────── */
-export type RoleChoice = { current: PanelTypeId; auto: PanelTypeId; options: PanelTypeId[] };
+type RoleChoice = { current: PanelTypeId; auto: PanelTypeId; options: PanelTypeId[] };
 /** ROL LİSTESİ (açılır, usePopMenu): küçük, arayüzün kendi yazısıyla — tarayıcının iri yerel listesi yerine. Geçerli rol işaretli, otomatik
  *  olanın yanında "auto". */
 function RoleMenu({ roles, manual, onPick }: { roles: RoleChoice; manual: boolean; onPick: (t: PanelTypeId) => void }) {
@@ -2806,7 +2807,7 @@ function RoleMenu({ roles, manual, onPick }: { roles: RoleChoice; manual: boolea
 }
 /** AD ALANI: elle ad yoksa ROLÜN adı yazılı gelir (gerçek değer — soluk ipucu değil); yazılan ad elle ad olur, silinince rolün adına döner.
  *  Yüzeyde alternatif rol varsa sağdaki okla açılır liste gelir: seçilen rol panele verilir, ad da onu izler. */
-export function RoleNameField({ name, auto, roles, onName, onRole, title, inputClass = '', inputStyle, autoFocus, onKeyDown, manual, noMenu }: {
+function RoleNameField({ name, auto, roles, onName, onRole, title, inputClass = '', inputStyle, autoFocus, onKeyDown, manual, noMenu }: {
   /** elle yazılmış ad (yoksa boş) */ name: string; /** ad yokken yazılan: rolün adı */ auto: string; roles?: RoleChoice | null;
   onName: (v: string) => void; onRole?: (t: PanelTypeId) => void; title: string; inputClass?: string; inputStyle?: React.CSSProperties;
   autoFocus?: boolean; onKeyDown?: (e: React.KeyboardEvent) => void; /** rol elle seçilmiş (otomatikten farklı): ok turuncu */ manual?: boolean;
@@ -3005,7 +3006,7 @@ const SET_DEFAULT = '', SET_NONE = '__none';
 /** PANELİN BAĞLAYICI SETİ (grup başına): yalnız o grubun setleri listelenir — Fixed kenarlar için Fixed setler, Movable kenarlar için Movable
  *  setler. "Default" = grubun varsayılan seti (Accessories › Layout'ta yıldızlı); "None" = bu panelde o grubun bağlayıcısı atılmaz. */
 /** Panel / grup satırındaki bağlayıcı seçimi (bkz. ConnectorPicker). */
-export function ConnectorSetSelect({ group, pick, onChange, scope = 'this panel', inherit }: {
+function ConnectorSetSelect({ group, pick, onChange, scope = 'this panel', inherit }: {
   group: ConnectorGroup; pick: string | null | undefined; onChange: (id: string | null | undefined) => void; scope?: string; inherit?: ConnInherit;
 }) {
   return <ConnectorPicker group={group} pick={pick} onChange={onChange} scope={scope} inherit={inherit} />;
@@ -3050,7 +3051,7 @@ function bodyInherit(shapeId: string | null | undefined, group: ConnectorGroup):
 const FROM_LABEL = { group: 'Group', body: 'Body', default: 'Default' } as const;
 /** Seçim yokken ne gelir: verilmezse grubun varsayılan seti. */
 interface ConnInherit { set: ConnectorLayoutSet | undefined; from: 'group' | 'body' | 'default'; none?: boolean }
-export function ConnectorPicker({ group, pick, onChange, scope = 'this panel', inherit, label, wide }: {
+function ConnectorPicker({ group, pick, onChange, scope = 'this panel', inherit, label, wide }: {
   group: ConnectorGroup; pick: string | null | undefined; onChange: (id: string | null | undefined) => void; scope?: string;
   inherit?: ConnInherit; /** kutunun etiketi (yoksa "Connector" / "Movable") */ label?: string; /** satırı boydan boya doldurur */ wide?: boolean;
 }) {
@@ -3197,7 +3198,7 @@ export function ConnectorPicker({ group, pick, onChange, scope = 'this panel', i
 }
 /** PANELİN DELİK YÜZÜ: bağlayıcıların yüz delikleri (ör. kam yuvası) panelin hangi geniş yüzüne delinecek. Tipin ayarını (Accessories › Panel rules)
  *  gösterir; öteki yüze tık = bu panel için TERSİNE çevir (turuncu çerçeve + geri al düğmesi). Tipin kenarları karışıksa hiçbiri seçili görünmez. */
-export function HoleFaceSelect({ type, plane, pick, onChange, scope = 'this panel' }: {
+function HoleFaceSelect({ type, plane, pick, onChange, scope = 'this panel' }: {
   type: PanelTypeId; plane: Exclude<PanelPlane, 'any'>; pick: boolean | undefined; onChange: (flip: boolean | undefined) => void; scope?: string;
 }) {
   const { panelTypeConfig } = useStoreFields('panelTypeConfig');
@@ -3217,7 +3218,7 @@ export function HoleFaceSelect({ type, plane, pick, onChange, scope = 'this pane
 const clampPx = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(Math.max(lo, hi), v));
 /* ───────── KENAR BANDI (ConnectorService › 8) ───────── */
 /** Bant işareti (küçük dikdörtgen): bantlı = bant rengi (mavi) · ham = kahverengi · birleşim = kesikli kahverengi çerçeve · karışık = yarı yarıya. */
-export function BandSwatch({ state, w = 12, h = 7 }: { state: 'band' | 'raw' | 'joint' | 'mixed'; w?: number; h?: number }) {
+function BandSwatch({ state, w = 12, h = 7 }: { state: 'band' | 'raw' | 'joint' | 'mixed'; w?: number; h?: number }) {
   const style: React.CSSProperties = state === 'band' ? { background: BAND_COLORS.band }
     : state === 'joint' ? { background: BAND_COLORS.rawSoft, border: `1px dashed ${BAND_COLORS.rawEdge}` }
     : state === 'mixed' ? { background: `linear-gradient(90deg, ${BAND_COLORS.band} 50%, ${BAND_COLORS.raw} 50%)` }
@@ -3229,7 +3230,7 @@ const roleBandState = (r: Pick<BandRoleSummary, 'band' | 'joint'>): 'band' | 'ra
 const roleBandText = (r: Pick<BandRoleSummary, 'band' | 'joint'>): string =>
   (r.band === null ? 'mixed' : r.band > 0 ? `${fmtBand(r.band)} mm` : r.joint === 'all' ? 'joint' : 'raw');
 /** Bant kalınlığı seçimi: "kural" (varsa) · bantsız · hazır kalınlıklar · elle değer. `value` undefined = kuralı izle. */
-export function BandPicker({ value, presets, ruleText, noNone, onChange }: {
+function BandPicker({ value, presets, ruleText, noNone, onChange }: {
   value: number | undefined; presets: number[]; /** verilirse başta "kuralı izle" çipi çıkar */ ruleText?: string;
   /** "None" çipi çıkmaz (kalınlık seçimi: bantsız anlamsız) */ noNone?: boolean; onChange: (mm: number | undefined) => void;
 }) {
@@ -3267,9 +3268,9 @@ export const ConnMark = ({ group, color = CONN_INK, size = 7 }: { group: Connect
 /** Bant işareti (yazı içinde): kısa kalın koyu çizgi. */
 export const BandMark = ({ color = '#2b2622', w = 10 }: { color?: string; w?: number }) => <span className="shrink-0 inline-block rounded-full" style={{ width: w, height: 2.5, background: color }} />;
 export interface EdgeRuleRow { role: PanelEdgeDir; notch: boolean }
-export type CellItem = { key: string; label: string; mark?: React.ReactNode; line?: boolean };
+type CellItem = { key: string; label: string; mark?: React.ReactNode; line?: boolean };
 /** TABLO HÜCRESİ: değer yalın yazı; tık → küçük liste (usePopMenu). */
-export function CellMenu({ tag, value, items, title, onPick, onOpen, children }: {
+function CellMenu({ tag, value, items, title, onPick, onOpen, children }: {
   tag: string; /** geçerli seçeneğin anahtarı (listede işaretlenir; karışıksa boş) */ value: string; items: CellItem[]; title: string; onPick: (k: string) => void;
   /** liste açılırken (satırını seçmek için) */ onOpen?: () => void; children: React.ReactNode;
 }) {
@@ -3838,7 +3839,7 @@ export function ClearanceRow({ value, onChange, title }: { value: ShelfClearance
   );
 }
 /** Pim sırası ayarı (yerleştirme şeridinde ve hareketli raf grubunun kartında). */
-export function PinRowEditor({ row, onChange }: { row: PinRow; onChange: (patch: Partial<PinRow>) => void }) {
+function PinRowEditor({ row, onChange }: { row: PinRow; onChange: (patch: Partial<PinRow>) => void }) {
   const span = row.mode === 'span';
   const n = (v: number) => Math.max(0, Math.min(40, Math.round(v)));
   return (
@@ -3899,8 +3900,8 @@ const railNote = (r: { type: keyof typeof DRAWER_RAIL_LABEL; sizes: Array<{ leng
   return `${DRAWER_RAIL_LABEL[r.type]}${L.length ? ` · ${L[0]}–${L[L.length - 1]} mm` : ''}`;
 };
 /** Sihirbazın 3B sahnesi (Accessories.BayStage) — döngüsel içe aktarma olmasın diye dışarıdan verilir (AssemblyPanel `bayStage`). */
-export type BayStageComponent = React.ComponentType<BayStageProps>;
-export function BayWizard({ draft, Stage }: { draft: BayDraft; Stage?: BayStageComponent }) {
+type BayStageComponent = React.ComponentType<BayStageProps>;
+function BayWizard({ draft, Stage }: { draft: BayDraft; Stage?: BayStageComponent }) {
   const [busy, setBusy] = useState(false), [err, setErr] = useState<string | null>(null), [hint, setHint] = useState<string | null>(null);
   const { drawerRails, drawerBoxes } = useStoreFields('drawerRails', 'drawerBoxes');
   const cfg = normalizeBay(draft.config), lay = bayLayout(draft.pick, cfg), fr = lay?.frame ?? null;
@@ -4168,7 +4169,7 @@ function useBayStage(): { left: number; top: number; height: number; width: numb
 }
 
 /** Liste üstüne yapışık yerleştirme şeritleri: panel yüzü · raf/dikme hacmi (ya da grubu yeniden konumlama) · kapak · arkalık. */
-export function PlacementDocks({ shape, bayStage }: { shape: Shape | undefined; bayStage?: BayStageComponent }) {
+function PlacementDocks({ shape, bayStage }: { shape: Shape | undefined; bayStage?: BayStageComponent }) {
   const {
     virtualFaces, panelGroups, raycastMode, raycastPendingVf, volumePickMode, volumePickGroupId, volumePickCandidates, volumePickIndex,
     doorPickMode, doorPickCandidates, doorPickIndex, doorPickPlacement, backPickMode, backPickCandidates, backPickIndex, backPickPlacement,
@@ -4302,21 +4303,21 @@ export function PlacementDocks({ shape, bayStage }: { shape: Shape | undefined; 
 
 /* ───────────── SATIR PARÇALARI ───────────── */
 
-export const RowDelBtn = ({ title, onClick }: { title: string; onClick: () => void }) => (
+const RowDelBtn = ({ title, onClick }: { title: string; onClick: () => void }) => (
   <button onClick={e => { stop(e); onClick(); }} title={title} className={ROW_DEL_CLASS}><Trash2 size={ROW_ICON - 1} strokeWidth={1.9} /></button>
 );
 /** Üye etiketi "satır.sıra": sıra = üyenin listedeki yeri; listede yoksa geometrik sıra (i). */
-export const memberLabel = (label: string, members: VirtualFace[], vfId: string | undefined, i: number) => {
+const memberLabel = (label: string, members: VirtualFace[], vfId: string | undefined, i: number) => {
   const mi = members.findIndex(m => m.id === vfId);
   return `${label}.${(mi >= 0 ? mi : i) + 1}`;
 };
 /* Şema sırası = geometrik sıra (memberVfIds); numara = listedeki sıra (members) — ikisi farklı olabilir. */
-export const memberLabels = (label: string, members: VirtualFace[], ids: string[]) => ids.map((id, i) => memberLabel(label, members, id, i));
+const memberLabels = (label: string, members: VirtualFace[], ids: string[]) => ids.map((id, i) => memberLabel(label, members, id, i));
 
 /* ───────────── KAPAK DERZİ ───────────── */
 
 /** Kapak derzine bağlı raf/dikme rozeti (grup kartı) + bağı çözme düğmesi. */
-export function DoorBondBadge({ g, onUnbind }: { g: PanelGroup; onUnbind: () => void }) {
+function DoorBondBadge({ g, onUnbind }: { g: PanelGroup; onUnbind: () => void }) {
   const b = g.doorBond;
   if (!b) return null;
   const how = b.align === 'center' ? 'Half overlay — centered on the joint'
@@ -4338,7 +4339,7 @@ export function DoorBondBadge({ g, onUnbind }: { g: PanelGroup; onUnbind: () => 
 /** Kapak kartı "Add between" bölümü: iki kapağın / çekmecenin arasındaki derzin arkasına DİKME (yan yana ikisinin arasına) ya da RAF (üst üste
  *  ikisinin arasına) ekleme kipi — yalnız dış kapakta. İki kart: resim (BetweenArt: iki kapak + aradaki panel) · ad · tek satır açıklama.
  *  (Çekmece buradan eklenmez: tipi Drawer olan kapağın üstündeki rozete tıklanır.) */
-export function JointPanelBar({ outer, pick, joints, added, freeParts, onToggle }: {
+function JointPanelBar({ outer, pick, joints, added, freeParts, onToggle }: {
   outer: boolean; pick: Ax | null; joints: Record<Ax, number>; added: number; freeParts: number; onToggle: (ax: Ax) => void;
 }) {
   const what = (ax: Ax) => (ax === 'u' ? 'divider' : 'shelf');
@@ -4390,13 +4391,13 @@ export function JointPanelBar({ outer, pick, joints, added, freeParts, onToggle 
 
 /* ───────────── ŞEMA BÖLGE SEÇİMİ (kapak / arkalık) ───────────── */
 
-export type NodeSel = { id: string; nodes: string[] } | null;
+type NodeSel = { id: string; nodes: string[] } | null;
 /** Verilen düğümlerin yaprak id'leri (sırayla; tekrar edebilir). */
-export const leafIdsUnder = (tree: TreeNode, ids: string[]) =>
+const leafIdsUnder = (tree: TreeNode, ids: string[]) =>
   ids.flatMap(id => { const n = findNode(tree, id); return n ? treeLeaves(n).map(l => l.id) : []; });
 
 /** Kapak ve arkalık kartının ortak bölge seçimi + bölmesi; yalnız ağaç, servis ve adlar farklı (`whole` / `one`: tüm alan / tek parça). */
-export function regionTools<N extends TreeNode>(o: {
+function regionTools<N extends TreeNode>(o: {
   gid: string; tree: N; sel: NodeSel; setSel: (s: NodeSel) => void; depthOf: (id: string) => number | undefined;
   split: (gid: string, nodeId: string, ax: Ax, n: number) => string | null; splitAt: (gid: string, vfId: string) => string[];
   live: () => N | undefined; endRefPick: () => void; whole: string; one: string;
@@ -4549,9 +4550,9 @@ function useScrollIntoView(rows: React.MutableRefObject<Map<number | string, HTM
 export function AssemblyPanel({ drawerStep: DrawerStep, hingeStep: HingeStep, hangerStep: HangerStep, bayStage, notchStage, quickStage }: {
   /** Kapak kartının çekmece adımı (Accessories.DrawerDoorStep): şemayı sarar, kartın sağında çekmece panelini açar. Döngüsel içe aktarma olmasın diye dışarıdan verilir. */
   drawerStep?: React.ComponentType<{ group: DoorGroup; label?: string; children: React.ReactNode }>;
-  /** Kapak kartının menteşe adımı (Hinges.HingeDoorStep): şemanın üstüne menteşe şeridini koyar, kartın sağında menteşe panelini açar. */
+  /** Kapak kartının menteşe adımı (Hardware.HingeDoorStep): şemanın üstüne menteşe şeridini koyar, kartın sağında menteşe panelini açar. */
   hingeStep?: React.ComponentType<{ group: DoorGroup; label?: string; leafIds?: string[]; children: React.ReactNode }>;
-  /** Arkalık kartının askı adımı (Hinges.HangerBackStep): kartın başına "Hang" şeridini koyar, kartın sağında askı panelini açar. */
+  /** Arkalık kartının askı adımı (Hardware.HangerBackStep): kartın başına "Hang" şeridini koyar, kartın sağında askı panelini açar. */
   hangerStep?: React.ComponentType<{ group: BackGroup; label?: string }>;
   /** İç çekmece sihirbazının 3B sahnesi (Accessories.BayStage). */
   bayStage?: BayStageComponent;

@@ -197,7 +197,7 @@ export interface DoorPick {
   faceBox?: CavityBox;
   inner: DoorRect; outer: DoorRect; area: number;
   /** Kapak düzleminin derinlik referansı + aynı dikdörtgendeki sırası. */
-  depth: DoorBoundRef; depthIndex: number; depthCount: number;
+  depth: DoorBoundRef;
   boundPanelCount: number;
   /** Açılı derinlik referansında panelin dönüşü (gövde-yerel Matrix4); inner/outer bu çerçevededir. Düz referansta yok. */
   rot?: number[];
@@ -266,14 +266,14 @@ export interface DoorGroup {
   thickness: number;
   /** Üye VF id'leri: ağacın DFS yaprak sırası, double/fold yaprakta kanatlar ardışık. Üye i ↔ VF.doorIndex = i. */
   memberVfIds: string[];
-  /** MENTEŞE SETİ (HingeService): alan yok = kütüphanenin VARSAYILAN seti (kapakla birlikte kendiliğinden gelir) · kimlik = o set · null = menteşe yok. */
+  /** MENTEŞE SETİ (HardwareService): alan yok = kütüphanenin VARSAYILAN seti (kapakla birlikte kendiliğinden gelir) · kimlik = o set · null = menteşe yok. */
   hingeSetId?: string | null;
   /** Kapak başına ELLE menteşe ayarı: anahtar `${yaprak}:${kanat}`; kaydı olmayan kapak setten gelir (tür, menteşe, adet, yerler, frenli). */
   hinges?: Record<string, DoorHingeSpec>;
   /** KALKAR KAPAK MEKANİZMASI — yaprak başına ELLE ayar (anahtar = yaprak kimliği); kaydı olmayan kalkar / katlanır kapak kütüphanenin o tipe
-   *  varsayılan mekanizmasıyla gelir (HingeService › bodyLifts). */
+   *  varsayılan mekanizmasıyla gelir (HardwareService › bodyLifts). */
   lifts?: Record<string, DoorLiftSpec>;
-  /** KULP (HingeService › KULPLAR): alan yok = SAHNENİN kulpu (yoksa kulpsuz) · kimlik = o kulp · null = kulp yok. */
+  /** KULP (HardwareService › KULPLAR): alan yok = SAHNENİN kulpu (yoksa kulpsuz) · kimlik = o kulp · null = kulp yok. */
   handleId?: string | null;
   /** Menteşe tarafındaki kulp noktaları da seçilebilsin (kartta "All points"). */
   handleAll?: boolean;
@@ -299,7 +299,7 @@ export type BayMode = 'upright' | 'cabinet';
 export type BaySides = 'left' | 'right' | 'both' | 'none';
 /** KAPAMANIN YERİ (kapamalı yanların hepsinde): between = dikme ile yan panelin ARASINA girer · front = önden, çekmece önleriyle AYNI HİZADA
  *  (dikmenin kenarını da örter). */
-export type BayFillerPlace = 'between' | 'front';
+type BayFillerPlace = 'between' | 'front';
 /** O YANIN KAPAMASI: none = yalnız boşluk ·
  *  flat = düz kapama · L = düz kapama + dönüş. Her yan ayrı seçilir (yalnız boşluklu yanlarda). */
 export type BayFillerShape = 'none' | 'flat' | 'L';
@@ -392,7 +392,7 @@ export interface BackPick {
   faceBox?: CavityBox;
   key: string; axis: 0 | 1 | 2; side: 1 | -1; bounds: BackBounds;
   inner: BackRect; outer: BackRect; area: number;
-  depth: BackBoundRef; depthIndex: number; depthCount: number;
+  depth: BackBoundRef;
   boundPanelCount: number;
   /** Tıklanan nokta (u,v): açılı sınır panelinde arkalığın hangi tarafta kalacağını belirler. */
   at?: [number, number];
@@ -442,7 +442,7 @@ export interface BackGroup {
   drawerBottom?: boolean;
   /** Seçildiği ARKA yüzün köşe kutusu (gövde-yerel; L gövdede çentikli yüz kutudan dar): gövde kenarı sınırları bu kutuyu okur. */
   faceBox?: CavityBox;
-  /** ASKI APARATI (HangerService): bu arkalığın köşelerine — yan panel ile arkalık arasına — yerleşen askı aparatları. Yoksa dolap asılmaz. */
+  /** ASKI APARATI (HardwareService): bu arkalığın köşelerine — yan panel ile arkalık arasına — yerleşen askı aparatları. Yoksa dolap asılmaz. */
   hanger?: BackHangerSpec;
 }
 
@@ -520,7 +520,7 @@ export const DEFAULT_PIN_ROW: PinRow = { mode: 'count', up: 2, down: 2, pitch: 3
 
 /* ───────── HIZLI GÖVDE (PanelGroupService › hızlı gövde) ───────── */
 /** Taban tipi: düz (yere oturur) / ayaklı (paneller ayak kadar yukarıda) / bazalı (yanlar yere iner, alt panel baza kadar yukarıda). */
-export type FaceExtrudeValueMode = 'fixed' | 'dyn' | 'ref';
+type FaceExtrudeValueMode = 'fixed' | 'dyn' | 'ref';
 export type QuickBodyBase = 'plain' | 'legs' | 'plinth';
 /** Hızlı gövde parçaları (VF.quickBody); aynı rolde birden çok yüz → `key#n`. topFront / … = üst / alt panel yerine kayıtlar. */
 export type QuickBodyPartBase = 'top' | 'left' | 'right' | 'bottom' | 'plinth' | 'rearPlinth' | 'topFront' | 'topRear' | 'bottomFront' | 'bottomRear' | 'cornerPost';
@@ -529,8 +529,8 @@ export type QuickBodyPartBase = 'top' | 'left' | 'right' | 'bottom' | 'plinth' |
    Duvar 'a' = büyük arka yüz (ilk arkalık "Back"), 'b' = öteki ("Back 2"). `post`: yok · yalnız a duvarında · yalnız b duvarında · ikisi de
    ('ab' = a'daki geçer, b'deki onun önüne dayanır · 'ba' = tersi). Köşeden büyük duvarın arkalığı geçer (arkalık servisinin kuralı). */
 export type CornerPostKind = 'none' | 'a' | 'b' | 'ab' | 'ba';
-export interface QuickCorner { post: CornerPostKind; width: number }
-export const DEFAULT_CORNER: QuickCorner = { post: 'none', width: 100 };
+interface QuickCorner { post: CornerPostKind; width: number }
+const DEFAULT_CORNER: QuickCorner = { post: 'none', width: 100 };
 export const cornerOf = (cfg: Pick<QuickBodyConfig, 'corner'>): QuickCorner => ({ ...DEFAULT_CORNER, ...(cfg.corner ?? {}) });
 export type QuickBodyPart = QuickBodyPartBase | `${QuickBodyPartBase}#${number}`;
 /* ───────── KAYITLAR ─────────
@@ -540,7 +540,7 @@ export type RailKind = 'none' | 'horizontal' | 'vertical';
 /** Arka kayıt ↔ kanallı arkalık: 'groove' = arkalık kayda kanal açar · 'infront' = kayıt arkalığın önünde. Çakma arkalıkta anlamsız. */
 export type RailBackRel = 'groove' | 'infront';
 /** Dikey kayıt ↔ aynı yüzdeki tam panel: 'panel' = panel geçer (varsayılan) · 'rail' = kayıt geçer, panel kısalır. */
-export type RailJoin = 'panel' | 'rail';
+type RailJoin = 'panel' | 'rail';
 export interface RailSpec { kind: RailKind; size: number; setback: number; join?: RailJoin }
 /** Üst ya da alt yüzün yapısı: tam panel ya da kayıtlar (ön + arka; ikisi de 'none' → açık). */
 /** Üst / alt yüz yapısı: tam panel ve ön / arka kayıtlar bağımsız; panel varken kayıtlar ona dayanır / istiflenir.
@@ -606,7 +606,7 @@ export interface QuickBodyConfig {
 export type QuickBackRefKey = QuickBodyPanelKey | 'topRear' | 'bottomRear';
 export type QuickBodyPanelKey = 'left' | 'right' | 'top' | 'bottom';
 export type PanelEdgeDir = 'front' | 'rear' | 'top' | 'bottom' | 'left' | 'right';
-export type PanelEdgeExt = Partial<Record<PanelEdgeDir, number>>;
+type PanelEdgeExt = Partial<Record<PanelEdgeDir, number>>;
 /** Panelin düzenlenebilen uçları: yanlarda ön / arka / üst / alt, üst / alt panelde ön / arka / sol / sağ. */
 export const PANEL_EDGE_DIRS: Record<QuickBodyPanelKey, PanelEdgeDir[]> = {
   left: ['front', 'rear', 'top', 'bottom'], right: ['front', 'rear', 'top', 'bottom'],
@@ -617,7 +617,7 @@ export const panelEdgeOf = (cfg: QuickBodyConfig, key: QuickBodyPanelKey, dir: P
 /* ───────── AKSESUAR KÜTÜPHANESİ (AccessoryService) ───────── */
 export type AccessoryUnit = 'mm' | 'cm' | 'm' | 'in';
 /** 'panelTypes' = Panel rules: kenar bandı + bağlayıcı kuralları tek ekranda (eski ayrı 'edgeBands' ekranı bununla birleşti). */
-export type AccessoryCategory = 'legs' | 'legLayouts' | 'rails' | 'hinges' | 'hingeSets' | 'lifts' | 'hangers' | 'layers' | 'connectors' | 'layouts' | 'panelTypes' | 'drawerBoxes';
+type AccessoryCategory = 'legs' | 'legLayouts' | 'rails' | 'hinges' | 'hingeSets' | 'lifts' | 'hangers' | 'layers' | 'connectors' | 'layouts' | 'panelTypes' | 'drawerBoxes';
 /** Aksesuar katmanı: kütüphane geneli liste; parça `layerId` ile bağlanır, katman rengi parçayı boyar. */
 export interface AccessoryLayer { id: string; name: string; color: string; createdAt: number }
 /** Delik (genel): aksesuar çerçevesinde silindir. `dir` delme yönü, `pos` ağız merkezi, `diameter` / `depth` mm.
@@ -706,7 +706,7 @@ export type PanelSurface = PanelEdgeDir | 'shelf' | 'divider' | 'back' | 'column
 export type ConnectorGroup = 'fixed' | 'movable';
 export type LayoutKind = 'ends' | 'grid' | 'steps' | 'list';
 /** 'steps' adımı: `d` mm ilerleyip delik koyar, `n` kez (0 = sığdığı kadar). (`c`: ESKİ, bkz. LayoutLine.connector2Id.) */
-export interface LayoutStep { d: number; n: number; c?: number }
+interface LayoutStep { d: number; n: number; c?: number }
 /** 'list' noktası: baştan ya da sondan `d` mm · 'mid' = birleşimin TAM ORTASINDAN `d` mm (0 = tam orta, eksi = öne, artı = arkaya). */
 /** Liste noktası: `from` ucundan (ya da ortadan) `d` mm. `frac` (yalnız ön / arka): ölçü o uçtan boyun KESRİNDEN başlar — ön: L·frac + d ·
  *  arka: L − (L·frac + d). Başka yazılımların dizilim dosyalarındaki "L/4 + 64", "L − (L/3)" böyle yazılır (orta = L/2 + d). */
@@ -900,9 +900,9 @@ export interface DrawerNotch {
 /** Köşeler (yukarıdan bakış, ön aşağıda): ön-sol · ön-sağ · arka-sol · arka-sağ. */
 export type DrawerCornerKey = 'fl' | 'fr' | 'bl' | 'br';
 /** Köşede hangi parça geçer: 'side' = yan boydan boya, ön / arka yanların arasında · 'cross' = ön / arka boydan boya, yan onların arasında. */
-export type DrawerJoin = 'side' | 'cross';
+type DrawerJoin = 'side' | 'cross';
 /** Eski (1. aşama) kayıtlarda tabanın tek bağlanışı — okunurken `rel`e çevrilir. */
-export type DrawerBottomMount = 'nailed' | 'grooved';
+type DrawerBottomMount = 'nailed' | 'grooved';
 /** Tabanın BİR kenardaki birleşimi: 'groove' = taban o parçanın kanalına girer · 'nail' = parça tabanın ÜSTÜNE oturur (kısalır, taban altını
  *  örter) · 'butt' = taban parçanın iç yüzünde biter (yalnız kapak; kapak kısaltılamaz). */
 export type DrawerBottomRel = 'groove' | 'nail' | 'butt';
@@ -991,7 +991,7 @@ export const DEFAULT_QUICK_BODY: QuickBodyConfig = {
 /** ÇEKMECE KASASI SAHNESİ: atölye açıkken 3B tuval ana ekrandan alınır, çekmece arayüzünün (kenar çubuğu) İÇİNDEKİ sahne yuvasına oturur —
  *  kasa yalnız orada çizilir, oklar / taşıma / çizim orada yapılır. Ana ekranda kullanıcının sahnesinin DONMUŞ resmi kalır (`drawerBackdrop`).
  *  Sayılar çalışma alanına (tuvalin üst öğesi) göre piksel: x,y,w,h = sahne yuvası · gx,gy,gw,gh = yanındaki kılavuz sütunu (çizim paneli onun yerine açılır). */
-export interface DrawerStage { x: number; y: number; w: number; h: number; gx: number; gy: number; gw: number; gh: number }
+interface DrawerStage { x: number; y: number; w: number; h: number; gx: number; gy: number; gw: number; gh: number }
 export interface DrawerBackdrop { url: string; x: number; y: number; w: number; h: number }
 
 /* ───────── ÇEKMECE RAYI (DrawerService · Accessories › Drawer rails) ─────────
@@ -1046,12 +1046,12 @@ export interface DrawerRail {
    *  seçilir (DrawerService.innerRailFor: aynı ailenin "inner drawer" rayı → kütüphanedeki ilk gizli ray → rayın kendisi). */
   innerRailId?: string | null;
 }
-export type RailInner = 'none' | 'front' | 'gallery';
-export type RailBackJoin = 'on' | 'behind';
+type RailInner = 'none' | 'front' | 'gallery';
+type RailBackJoin = 'on' | 'behind';
 export interface RailFrontHole { id: string; x: number; y: number }
-export interface RailGallery { id: string; y: number }
+interface RailGallery { id: string; y: number }
 /** Metal yanak alanlarının boş hâli (ahşap / teleskopik rayda okunmaz). */
-export const RAIL_METAL_NONE = {
+const RAIL_METAL_NONE = {
   sideH: 84, sideDrop: 0, backH: 84, backJoin: 'on' as RailBackJoin, frontHoles: [] as RailFrontHole[], frontD: 10, frontDepth: 12,
   galleries: [] as RailGallery[], galleryX: 15.5, galleryD: 10, galleryDepth: 12,
   fitT: 16, thinW: 12, inner: 'none' as RailInner, innerBack: 20, innerH: 84, innerT: 12,
@@ -1077,7 +1077,7 @@ export interface DrawerFit {
   /** kapak kartının satır numarası: çekmeceler önizlemedeki gibi adlanır (8.1, 8.2 …) */ label?: string;
   defaults: DrawerPlan; plans: Record<string, DrawerPlan>;
 }
-/* ───────── MENTEŞE (HingeService · Accessories › Hinges / Hinge sets) ─────────
+/* ───────── MENTEŞE (HardwareService · Accessories › Hinges / Hinge sets) ─────────
    MENTEŞE = tür (kapağın gövdeye göre durumu) + KAPAKTAKİ delikler (tas + iki vida) + GÖVDEDEKİ delikler (taban). Ray gibi hep TEMSİLİ
    modelle çizilir. FRENLİ / FRENSİZ menteşenin değil YERLEŞİMİN özelliğidir (aynı delikler; set dizilimde hangi menteşenin frenli olacağını söyler).
    SET = kurallar bütünü: hangi türe hangi menteşe + kapak boyuna göre kaç menteşe, nerelere, hangileri frenli. Kapak, kütüphanenin varsayılan
@@ -1114,14 +1114,14 @@ export interface HingeSet {
 /** Menteşenin kenar boyunca yeri: `e` = 0 alt (sol) uçtan · 1 üst (sağ) uçtan `d` mm. */
 export interface HingeSpot { e: 0 | 1; d: number }
 /** Kapak özelinde elle ayar (hepsi isteğe bağlı; olmayan setten gelir): menteşesiz · tür · menteşe · adet · yerler (null = kendiliğinden) · frenli ·
- *  DİZİLİM (`mode` yazılıysa kapağın kendi dizilimi: eşit + sapma `dev` ya da aralıklar `gaps`; aralıklar `gapsAt` boyunda yazılmıştır). */
+ *  DİZİLİM (`mode` yazılıysa kapağın kendi dizilimi: eşit + sapma `dev` ya da aralıklar `gaps`). */
 export interface DoorHingeSpec {
   off?: boolean; kind?: HingeKind; hingeId?: string; count?: number; pos?: Array<HingeSpot | null>; soft?: boolean[];
-  mode?: HingeLayoutMode; dev?: number[]; gaps?: GapSpec[]; gapsAt?: number;
+  mode?: HingeLayoutMode; dev?: number[]; gaps?: GapSpec[];
 }
 /** MENTEŞE PANELİ (kapak kartının sağından açılır): `pick` = üzerinde çalışılan kapak (`${yaprak}:${kanat}`). */
 export interface HingeFit { shapeId: string; groupId: string; label?: string; pick: string | null }
-/* ───────── KALKAR KAPAK MEKANİZMASI (HingeService › 7 · Accessories › Lift systems) ─────────
+/* ───────── KALKAR KAPAK MEKANİZMASI (HardwareService › 7 · Accessories › Lift systems) ─────────
    ÜÇ TİP — fold = KATLANARAK kalkar (iki parçalı ön: kol alt kapağa bağlanır; üst kapak menteşeli, iki kapak arası ara menteşe — bazı modellerde
    menteşe yok) · stay = PİSTON ve scissor = MAKAS (tek kapak; kapağı MENTEŞE taşır, menteşe bini durumuna göre setten gelir — ikisi yalnız
    doğru MODELE yönelsin diye ayrı tiptir) · lift = TEK KALKAR (mekanizma
@@ -1154,7 +1154,7 @@ export interface Lift {
 export interface DoorLiftSpec { off?: boolean; liftId?: string; count?: 1 | 2; side?: 'left' | 'right'; hinge?: LiftHingeMode }
 /** KALKAR PANELİ (kapak kartının sağından açılır): `pick` = üzerinde çalışılan yaprak. */
 export interface LiftFit { shapeId: string; groupId: string; label?: string; pick: string | null }
-/* ───────── KULPLAR (HingeService › KULPLAR · sol yuvada "Handles" sekmesi) ─────────
+/* ───────── KULPLAR (HardwareService › KULPLAR · sol yuvada "Handles" sekmesi) ─────────
    KULP = model + KAPAĞA açılan delikler. Model iki tip: 'rep' = TEMSİLİ (çubuk · köprü · düğme; yalnız ölçüler) · 'model' = KENDİ MODELİ (DWG / DXF /
    STL / STEP …). Kulp çerçevesi: x = kulpun BOYU, y = ENİ, z = kapaktan DIŞARI; orijin kulpun kapağa oturan yüzünün ortası.
    DELİKLER o yüzde: 1. delik BAŞVURU'dur (x, y kulpun ortasından), sonraki delikler 1. DELİKTEN ölçülür (ör. 128 mm aks). Ø · derinlik (0 = boydan boya).
@@ -1183,7 +1183,7 @@ export type HandleCat = 'door' | 'flap' | 'drawer';
 export interface HandlePlace { id: string; name: string; createdAt: number; updatedAt?: number; rules: Record<HandleCat, HandleRule> }
 /** Kapak özelinde: `n` kulp sayısı (yok = 1) · `pts` seçilen noktalar (yok = menteşe yönüne göre kendiliğinden) · `handleId` o kapağa başka kulp. */
 export interface DoorHandleSpec { n?: 0 | 1 | 2; pts?: HandlePoint[]; /** kapağa özel model; null = bu kapakta model yok (yeri durur) */ handleId?: string | null }
-/* ───────── ASKI APARATI (HangerService · Accessories › Hangers) ─────────
+/* ───────── ASKI APARATI (HardwareService · Accessories › Hangers) ─────────
    Dolabı duvara asan aparat; YAN PANEL ile ARKALIK arasındaki köşeye yerleşir (solda sol yan panel, sağda sağ yan panel).
    İKİ TİP — inner = İÇ: gövdesi dolabın içinde, arkalığın ÖNÜNDE durur; kancası arkalıktan geçer (arkalık KERTİLİR) ·
    outer = DIŞ (gizli): arkalığın ARKASINDA, arkalık ile duvar arasındaki payda durur; içeriden yalnız ayar delikleri görünür (arkalığa DELİK).
@@ -1276,7 +1276,7 @@ export type SceneToolStatus = {
 };
 export type RefFacePick = { panelId: string; faceGroupIndex: number; normalWorld: Vec3; pointWorld: Vec3; /** eğri (bombeli) yüz: yalnız panel Extrude / Dimensions edit referansı */ curved?: boolean };
 
-export interface PanelPick {
+interface PanelPick {
   shapeId: string; /** panel yüzleri (VF kimliği), ışın sırasıyla */ ids: string[]; /** seçili olan */ at: number;
   /** tıklanan nokta (dünya) */ p: [number, number, number];
   /** dolabın yanındaki resim şeridi görünüyor (boşluğa tıkta kapanır; listedeki çerçeveler kalır) */ open: boolean;
@@ -1289,7 +1289,7 @@ export interface FacePickList { /** modül (gövde) */ shapeId: string; ids: str
 /** Yüz adayının resimde boyanacak geometrisi: yüz (sahibinin yerelinde) + sahibinin dünya matrisi; gövde yüzünde kübün kendisi (kenarları çizilir). */
 export const facePickGeo = new Map<string, { face: THREE.BufferGeometry; matrix: THREE.Matrix4; cube?: THREE.BufferGeometry }>();
 
-export interface FaceRoleMenuAt { shapeId: string; gi: number; at: { left: number; right: number; top: number; bottom: number } }
+interface FaceRoleMenuAt { shapeId: string; gi: number; at: { left: number; right: number; top: number; bottom: number } }
 export interface AppState {
   shapes: Shape[];
   addShape: (shape: Shape) => void;
@@ -1449,7 +1449,7 @@ export interface AppState {
   drawerFitHint: string | null; setDrawerFitHint: (k: string | null) => void;
   /** Örnek ray + kasa kütüphaneye ekleniyor (ilk çekmece atamasında, kütüphane boşsa): kasa kısa süre ayrı bir dünyada kurulur. */
   drawerSampleBusy: boolean;
-  /* MENTEŞELER (HingeService): kütüphane (IndexedDB `settings`: menteşeler + setler) · kapak kartının yanındaki menteşe paneli. */
+  /* MENTEŞELER (HardwareService): kütüphane (IndexedDB `settings`: menteşeler + setler) · kapak kartının yanındaki menteşe paneli. */
   hinges: Hinge[]; setHinges: (list: Hinge[]) => void;
   hingeSets: HingeSet[]; setHingeSets: (list: HingeSet[]) => void;
   hingeFit: HingeFit | null; setHingeFit: (f: HingeFit | null) => void;
@@ -1673,7 +1673,7 @@ export const sceneCaches = new Set<{ clear: () => void }>();
 /* ───── KENAR ÇUBUĞU GEZİNTİSİ ─────
    İçeriğin üstündeki tek şerit (Ui.ContextBar): Sekme › seviye › seviye. Bileşenler seviyelerini `Ui.NavLevel` ile bildirir; ‹, Esc ve
    kırıntı tıkı en derin seviyenin `back`ini çağırır. Üç sekme aynı anda bağlı olduğundan seviyeler sekmeye göre süzülür. */
-export type SidebarTabKey = 'parameters' | 'assembly' | 'accessories';
+type SidebarTabKey = 'parameters' | 'assembly' | 'accessories';
 export type NavEntry = { id: string; tab: SidebarTabKey; depth: number; label: string; back?: () => void };
 /* EKRAN ŞERİTLERİ (üst: başlık · menü · araç satırı; alt: durum çubuğu) — Ui.Toolbar / StatusBar / Sidebar, DraftView.
    TELEFON KİPİ: pencere `phoneW`den dar YA DA `phoneH`den
@@ -1707,7 +1707,7 @@ export const HDL_W = 372;
 export const FRM_W = 372;
 /** Soldaki Accessories (sahne aksesuarları kataloğu) panelinin genişliği (px). */
 export const ACC_W = 372;
-export const PANEL_SLIDE_MS = 720;
+const PANEL_SLIDE_MS = 720;
 export const PANEL_SLIDE = `${PANEL_SLIDE_MS}ms cubic-bezier(0.22,1,0.36,1)`;
 const leftInsetOf = (sb: number, spaceOpen: boolean, panelOpen: boolean, matOpen = false, catOpen = false, hdlOpen = false, frmOpen = false, accOpen = false) => Math.max(sb, spaceOpen ? SPACE_W : panelOpen ? PANEL_W : matOpen ? MAT_W : catOpen ? CAT_W : hdlOpen ? HDL_W : frmOpen ? FRM_W : accOpen ? ACC_W : 0);
 /** Sol yuvanın sahneden aldığı HEDEF genişlik: açık panel (Edit şeridi · Space · Sketch). Sekmeler sahnenin üstünde durur. */
@@ -1816,9 +1816,6 @@ export function playPanelEntrance(root: HTMLElement | null, opts: { delay?: numb
 }
 
 /** `slim` = Assembly yalnız PARÇA LİSTESİNİ gösteriyor (açık kart / araç / sihirbaz yok): küçük ekranda kenar çubuğu daralır (Ui.Sidebar). */
-/** "Face roles" açık ve Parameters sayfası görünüyor: sahnede sol tık yüz rolü seçer (ModuleTools › FaceRolePick). Başka sayfada etiketler durur
- *  ama tıklama her zamanki gibi panel / modül seçer. */
-export const faceRolePicking = (): boolean => { const n = useSidebarNav.getState(), s = useAppStore.getState(); return s.showFaceRoles && !!s.selectedShapeId && n.visible && n.tab === 'parameters'; };
 export function useFaceRolePicking(): boolean { const on = useAppStore(s => s.showFaceRoles && !!s.selectedShapeId), nav = useSidebarNav(n => n.visible && n.tab === 'parameters'); return on && nav; }
 export const useSidebarNav = create<{ levels: NavEntry[]; tab: SidebarTabKey; visible: boolean; slim: boolean }>(() => ({ levels: [], tab: 'assembly', visible: false, slim: false }));
 export const navLevelsOf = (s: { levels: NavEntry[]; tab: SidebarTabKey }): NavEntry[] =>

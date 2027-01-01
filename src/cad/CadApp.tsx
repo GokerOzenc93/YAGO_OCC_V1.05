@@ -8,7 +8,7 @@ import { seedConnectorSample } from './ConnectorService';
 import Scene from './Scene';
 import { AssemblyPanel } from './Assembly';
 import { AccessoriesPanel, DrawerDoorStep, BayStage, NotchStage, QuickBodyStage, DrawerWorkshopBar, HandleEditor } from './Accessories';
-import { HandlesDock, HangerBackStep, HingeDoorStep } from './Hinges';
+import { HandlesDock, HangerBackStep, HingeDoorStep } from './Hardware';
 import { DraftViewport, DrawingPanel } from './DraftView';
 import { SpacePanel, SideTabs } from './Space';
 import { MaterialsPanel } from './Materials';
@@ -50,7 +50,7 @@ export function cadReady(): Promise<void> {
 /* PANEL › DAĞITIM DEPOSU (Erp.tsx): Yago'nun kütüphanesi panelde, programdaki resimleriyle gösterilir. Panel CAD kodunu kendisi içe aktarmaz;
    listeleri buradan okur. */
 export interface DepotCard { id: string; head: string; name: string; sub: string; /** resmi; null = daha hazır değil (`watchDepot` haber verir) */ thumb: () => string | null | Promise<string | null> }
-export interface DepotShelf { heads: Array<{ id: string; name: string }>; cards: DepotCard[] }
+interface DepotShelf { heads: Array<{ id: string; name: string }>; cards: DepotCard[] }
 export interface DepotData { katalog: DepotShelf; aksesuar: DepotShelf; malzeme: DepotShelf; /** donanım ve kurallar: ad → kayıt sayısı */ donanim: Array<[string, number]> }
 export async function openDepot(): Promise<void> { await cadReady(); await Promise.all([loadMaterials(), loadCatalog(true)]); }
 export function readDepot(): DepotData {

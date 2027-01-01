@@ -65,9 +65,9 @@ export interface PlinthPick {
   boxes?: CavityBox[]; poly?: Pt[];
 }
 /** Ok modu: dyn = her tık değer kadar; fixed = o eksendeki toplam ölçü = değer. */
-export type ArrowMode = 'dyn' | 'fixed';
+type ArrowMode = 'dyn' | 'fixed';
 
-export const DEFAULT_PLINTH_LEGS: PlinthLegs = { count: 4, diameter: 50, side: 60, front: 60, rear: 60 };
+const DEFAULT_PLINTH_LEGS: PlinthLegs = { count: 4, diameter: 50, side: 60, front: 60, rear: 60 };
 export const plinthRowKey = (id: string) => `plinth-${id}`;
 export const plinthSetsOf = (shapeId: string | null | undefined, sets = useAppStore.getState().plinthSets): PlinthSet[] =>
   shapeId ? sets.filter(s => s.shapeId === shapeId) : [];
@@ -78,7 +78,7 @@ export const plinthIsBound = (s: PlinthSet) => !!s.bottomVfId;
 export const isPlinthVf = (vf: unknown): boolean => !!(vf as { plinthId?: string } | null)?.plinthId;
 
 /** Setin VF sırası (basan/basılan); VF yoksa ∞ (herkesten sonra). */
-export function plinthVfIndex(s: PlinthSet, vfs = useAppStore.getState().virtualFaces): number {
+function plinthVfIndex(s: PlinthSet, vfs = useAppStore.getState().virtualFaces): number {
   const i = vfs.findIndex(f => f.id === s.vfId);
   return i < 0 ? Number.MAX_SAFE_INTEGER : i;
 }
@@ -86,8 +86,8 @@ export function plinthVfIndex(s: PlinthSet, vfs = useAppStore.getState().virtual
 /* ───────── GÖVDE YÜZ ROLLERİ (gövde parametresi `faceRoles`) ───────── */
 /** `role` yoksa yön rolü otomatik kalır; `kind` = kolon / kiriş görevi (yön rolünden bağımsız). İkisi de yoksa kayıt yalnız "bu yüz otomatik"
  *  demektir: yanındaki yüze verilen rol buraya sıçramasın (bkz. setBodyFaceRole). `curved`: eğri (bombe) yüzün kaydı. */
-export interface FaceRoleOverride { descriptor: FaceDescriptor; role?: FaceRole; kind?: FaceKind; curved?: boolean }
-export interface BodyFaceRoles { frontAxis?: PlinthFacing | null; overrides?: FaceRoleOverride[] }
+interface FaceRoleOverride { descriptor: FaceDescriptor; role?: FaceRole; kind?: FaceKind; curved?: boolean }
+interface BodyFaceRoles { frontAxis?: PlinthFacing | null; overrides?: FaceRoleOverride[] }
 export interface BodyFace {
   gi: number; normal: Vec3; center: Vec3; area: number; axis: AxisDir | null;
   /** Yüzün düzlem-içi ölçüleri (etiket) ve köşe kutusu (kenar eşlemesi). */
@@ -98,7 +98,7 @@ export interface BodyFace {
   /** Eğri (bombe) yüz: yalnız rol arayüzünde ve panel tipinde sayılır (bodyCurvedFaces); `bodyFaces` düz yüzlerdir. */
   curved?: boolean;
 }
-export const FACE_ROLE_ORDER: FaceRole[] = ['front', 'rear', 'left', 'right', 'top', 'bottom'];
+const FACE_ROLE_ORDER: FaceRole[] = ['front', 'rear', 'left', 'right', 'top', 'bottom'];
 export const bodyFaceRolesOf = (body: Shape | undefined | null): BodyFaceRoles => (body?.parameters?.faceRoles as BodyFaceRoles | undefined) ?? {};
 /** Ön yön: parametre, yoksa +Z. Kapaklardan çıkarılmaz (roller kübün ayarıdır, kapak rolleri izler). */
 export function bodyFrontAxis(body: Shape | undefined | null, _st = useAppStore.getState()): { facing: PlinthFacing; source: 'parameter' | 'default' } {
@@ -242,7 +242,7 @@ export function bodyFaceAt(body: Shape | undefined | null, p: Vec3, n: Pt, st = 
   return null;
 }
 /** Noktadan geçen eş-normalli gövde yüzünün rolü; yüz yoksa null (→ otomatik). */
-export const bodyFaceRoleAt = (body: Shape | undefined | null, p: Vec3, n: Pt, st = useAppStore.getState()): FaceRole | null =>
+const bodyFaceRoleAt = (body: Shape | undefined | null, p: Vec3, n: Pt, st = useAppStore.getState()): FaceRole | null =>
   bodyFaceAt(body, p, n, st)?.role ?? null;
 
 /* ───────── ETKİN HACİM: bölge ───────── */
@@ -296,7 +296,7 @@ function earlierSlabs(myIdx: number, box: CavityBox, body: Shape, shapes: Shape[
   }
   return out;
 }
-export interface PlinthRegion extends FreeRegion {
+interface PlinthRegion extends FreeRegion {
   /** Demirli kapsam kutusu (Volume düzenlemesinin okuduğu). */
   box: CavityBox;
   /** Bölgeyi kesen (kısmi) panel var mı — varsa taban çokgeni ızgaradan, yoksa gövde taban çevresinden (pah / eğik kenar tam). */
@@ -429,14 +429,14 @@ export function plinthFootprint(s: PlinthSet, shapes = useAppStore.getState().sh
   return plinthRegionOf(s, shapes).poly;
 }
 /** İz çokgeninin kenar rolleri: gövde yüzüne oturan kenar o yüzün rolünü (parametre dahil) taşır; panel kesiği / kapsam kenarı normalden. */
-export function plinthEdgeRoles(s: PlinthSet, shapes = useAppStore.getState().shapes, region = plinthRegionOf(s, shapes)): EdgeRole[] {
+function plinthEdgeRoles(s: PlinthSet, shapes = useAppStore.getState().shapes, region = plinthRegionOf(s, shapes)): EdgeRole[] {
   const body = shapeById(s.shapeId, shapes);
   const facing = plinthFacingOf(s, shapes);
   const yMid = (region.bbox.min[1] + region.bbox.max[1]) / 2;
   return edgeRoles(region.poly, facing, (mid, n) => bodyFaceRoleAt(body, [mid.x, yMid, mid.y], n));
 }
 /** OTOMATİK ayak merkezleri (gövde-yerel x/z; Δ düzeltme uygulanmamış): köşe düzeni (etkin düzen: Auto'da setten) + kenar rolleri. */
-export function plinthAutoLegSpots(s: PlinthSet, shapes = useAppStore.getState().shapes, region = plinthRegionOf(s, shapes)): Pt[] {
+function plinthAutoLegSpots(s: PlinthSet, shapes = useAppStore.getState().shapes, region = plinthRegionOf(s, shapes)): Pt[] {
   const L = plinthLegsOf(s.legs);
   return autoLegPoints(region.poly, plinthEdgeRoles(s, shapes, region), { count: L.count, side: L.side, front: L.front, rear: L.rear, inner: L.inner, fifth: L.fifth }, plinthFacingOf(s, shapes), legRadius(L));
 }
@@ -489,7 +489,7 @@ function bodyFloorOutline(body: Shape): Pt[] | null {
   return out;
 }
 /** `legSpots` ön = +Z varsayar; ön yöne göre döndürülür (W = x açıklığı, D = z açıklığı; sonuç kutu-yerel x/z). */
-export function legSpotsFacing(legs: Pick<PlinthLegs, 'count' | 'side' | 'front' | 'rear' | 'fifth'>, W: number, D: number, facing: PlinthFacing): Array<{ x: number; z: number }> {
+function legSpotsFacing(legs: Pick<PlinthLegs, 'count' | 'side' | 'front' | 'rear' | 'fifth'>, W: number, D: number, facing: PlinthFacing): Array<{ x: number; z: number }> {
   if (facing === 'z+') return legSpots(legs, W, D);
   if (facing === 'z-') return legSpots(legs, W, D).map(p => ({ x: p.x, z: D - p.z }));
   // Ön ±X: derinlik ekseni X — düzen (genişlik = D, derinlik = W) hesaplanıp eksenler takas edilir.
@@ -599,7 +599,7 @@ export function applyPlinthFace(id: string, normal: Vec3, value: number, mode: A
 const hostNow = (shapeId: string): Pick<PlinthSet, 'host'> => { const bb = localBboxOf(shapeById(shapeId)?.geometry); return bb ? { host: hostOf(bb) } : {}; };
 
 /** Set kurar (yerleştirme ve hızlı gövde ortak). */
-export function createPlinthSet(shapeId: string, box: CavityBox, legs: PlinthLegs, opts: { name?: string; bottomVfId?: string; quickBody?: boolean; facing?: PlinthFacing } = {}): PlinthSet {
+function createPlinthSet(shapeId: string, box: CavityBox, legs: PlinthLegs, opts: { name?: string; bottomVfId?: string; quickBody?: boolean; facing?: PlinthFacing } = {}): PlinthSet {
   const st = useAppStore.getState();
   const n = plinthSetsOf(shapeId, st.plinthSets).length + 1;
   const id = genId('plinth'), vfId = genId('vf');
@@ -719,7 +719,7 @@ export function setPlinthHeight(id: string, h: number): void {
 }
 
 /** Ok: X / Z o kutu yüzünü, Y yalnız üst yüzü oynatır (taban zeminde). dyn → `value` kadar, fixed → ölçü `value` olur (≥ 1 mm). */
-export function plinthBoxAfterArrow(box: CavityBox, axis: AxisDir, value: number, mode: ArrowMode): CavityBox {
+function plinthBoxAfterArrow(box: CavityBox, axis: AxisDir, value: number, mode: ArrowMode): CavityBox {
   const d = axisDirToVec(axis); const a = Math.abs(d.x) > 0.5 ? 0 : Math.abs(d.y) > 0.5 ? 1 : 2; const pos = d.getComponent(a) > 0;
   const min = [...box.min] as Vec3, max = [...box.max] as Vec3;
   const span = max[a] - min[a];
@@ -728,7 +728,7 @@ export function plinthBoxAfterArrow(box: CavityBox, axis: AxisDir, value: number
   if (a === 1 || pos) max[a] = round1(max[a] + delta); else min[a] = round1(min[a] - delta);
   return { min, max };
 }
-export function applyPlinthArrow(id: string, axis: AxisDir, value: number, mode: ArrowMode): boolean {
+function applyPlinthArrow(id: string, axis: AxisDir, value: number, mode: ArrowMode): boolean {
   const st = useAppStore.getState();
   const s = st.plinthSets.find(x => x.id === id); if (!s || !Number.isFinite(value) || Math.abs(value) < 1e-6) return false;
   const a = axisDirToVec(axis);

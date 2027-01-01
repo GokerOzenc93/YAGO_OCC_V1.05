@@ -12,16 +12,15 @@ import { Line } from '@react-three/drei/core/Line';
 import { OrbitControls } from '@react-three/drei/core/OrbitControls';
 import { AlertTriangle, BookOpen, Plus, Trash2, Upload, Pencil, RotateCcw, Drill, Check, Search, ChevronDown, ChevronLeft, ChevronRight, Copy, CopyPlus, ArrowLeft, RefreshCw, SlidersHorizontal, FlaskConical, Crosshair, Magnet, Maximize2, Minus, MousePointer2, PenLine, Scissors, Spline, Square, BoxSelect, Circle as CircleIcon, Move, MoveVertical, Eye, EyeOff, MousePointerClick, X, Wand2 } from 'lucide-react';
 import {
-  type AccessoryLayer, type AccessoryUnit, type ConnHole, type ConnOp, type ConnOpType, type ConnPart, type ConnShape, type ConnSurface, type Connector, type ConnectorGroup, type ConnectorLayoutSet,
-  type LayoutKind, type LayoutLine, type LegHole, type LegKind, type LegModel, type LegModelPart, type LegPartRole, type LegPlate, type LegPreset, type LegRep, type PanelEdgeDir, type PanelSurface,
-  type PanelTypeConfig, type PanelTypeId, type BasePanelTypeId, type StepEnds, type BandTypeId, useAppStore, useStoreFields,
-  type DrawerBoxConfig, type DrawerBoxKind, type DrawerBoxType, type DrawerBottomRel, type DrawerCornerKey, type DrawerEdit, type DrawerSlot, DRAWER_BOX_DEFAULTS,
-  type Handle, type Hanger, type HangerBackHole, type HangerHole, type Lift, type LiftHole, type DrawerRail, type DrawerRailType, type RailHole, type RailFrontHole, type RailSize, RAIL_LENGTHS, RAIL_LENGTHS_MORE, DRAWER_RAIL_DEFAULTS, type DoorGroup, type DrawerFit, railBoxType,
-  type DrawerBayConfig,
-  type Shape, childPanelsOf,
+  type AccessoryLayer, type AccessoryUnit, type ConnHole, type ConnOp, type ConnOpType, type ConnPart, type ConnShape, type ConnSurface, type Connector,
+  type ConnectorGroup, type ConnectorLayoutSet, type LayoutKind, type LayoutLine, type LegHole, type LegKind, type LegModel, type LegModelPart, type LegPartRole,
+  type LegPlate, type LegPreset, type LegRep, type PanelEdgeDir, type PanelSurface, type PanelTypeConfig, type PanelTypeId, type BasePanelTypeId, type StepEnds,
+  type BandTypeId, useAppStore, useStoreFields, type DrawerBoxConfig, type DrawerBoxKind, type DrawerBoxType, type DrawerBottomRel, type DrawerCornerKey,
+  type DrawerEdit, type DrawerSlot, DRAWER_BOX_DEFAULTS, type Handle, type Hanger, type HangerBackHole, type HangerHole, type Lift, type LiftHole, type DrawerRail,
+  type DrawerRailType, type RailHole, type RailFrontHole, type RailSize, RAIL_LENGTHS, RAIL_LENGTHS_MORE, DRAWER_RAIL_DEFAULTS, type DoorGroup, type DrawerFit,
+  railBoxType, type DrawerBayConfig, type Shape, childPanelsOf, useChrome,
 } from './store';
 import { Icon, UI_FONT, useEscapeOwner, EditorBar, NavLevel, FrameDriver, StockLink } from './Ui';
-import { useChrome } from './store';
 import { touchText, useTouch } from '../Input';
 import { type LegFifth, type PressAt, type Vec3, type NotchEndSide, type NotchFaceKey, listen, pressStart, pressStill, notchStateOf, outlineGeometry, round1, standardLegRules, toFacing, easeInOutCubic } from './Geometry';
 import { type NotchInfo, notchEndsOf, notchPassOrder, notchPlannedParts, notchRealParts } from './NotchService';
@@ -72,9 +71,11 @@ import { useDraft as useSketch } from './Draft';
 import { bodyFrontAxis, syncPlinthSetsUsingPreset } from './PlinthService';
 import { DrawerSideSchematic, fmt1, stop } from './PanelSchematics';
 import { createPortal } from 'react-dom';
-import { type HandleEditorProps, HandleStepBody, type HangerEditorProps, type HangerStep, HangerStepBody, HangersPanel, HingeSetsPanel, HingesPanel, type LiftEditorProps, type LiftStep, LiftStepBody, LiftsPanel, numCell, textCell, KindGrid, DefaultMoreRow } from './Hinges';
-import { HANGER_KIND_LABEL, HANGER_MAT, hangerFrame, hangerModel, hangerModelShift } from './HangerService';
-import { LIFT_KIND_LABEL, liftMesh, liftSided, liftModel, liftModelFrame, liftModelsVersion, onLiftModels, type HandleStep, HANDLE_PICK_LABEL, HANDLE_STEP_HINT, handleExtent, handleHolesAbs, handleModelMatrix, handlePickOf, handleRepMesh, nextHandleName } from './HingeService';
+import { type HandleEditorProps, HandleStepBody, type HangerEditorProps, type HangerStep, HangerStepBody, HangersPanel, HingeSetsPanel, HingesPanel, type LiftEditorProps, type LiftStep, LiftStepBody, LiftsPanel, numCell, textCell, KindGrid, DefaultMoreRow } from './Hardware';
+import {
+  HANGER_KIND_LABEL, HANGER_MAT, hangerFrame, hangerModel, hangerModelShift, LIFT_KIND_LABEL, liftMesh, liftSided, liftModelFrame,
+  type HandleStep, HANDLE_PICK_LABEL, HANDLE_STEP_HINT, handleExtent, handleHolesAbs, handleModelMatrix, handlePickOf, handleRepMesh, nextHandleName,
+} from './HardwareService';
 
 const UNIT_OPTS: Array<{ v: AccessoryUnit; label: string }> = [{ v: 'mm', label: 'mm' }, { v: 'cm', label: 'cm' }, { v: 'm', label: 'm' }, { v: 'in', label: 'in' }];
 const UP_OPTS: Array<{ v: 'y' | 'z'; label: string }> = [{ v: 'y', label: 'Y↑' }, { v: 'z', label: 'Z↑' }];
@@ -5142,12 +5143,11 @@ const RAIL_GUIDE_W = 332;
      Type → içeriden genel bakış · Cabinet side → yan panelin iç yüzü (ön kenar solda) · Door / Upper / Lower door → kapağın iç yüzü ·
      Hinges → üst kenar + katlanma çizgisi · How many → önden bakış (iki yan).
    Delikler sahnede numaralı noktalardır (tık = seç); seçili deliğin iki ölçüsü sahnede yazılır ve ROZETE TIKLANIP yerinde değiştirilir.
-   Mekanizma örnek DWG'den çizilir (HingeService.liftModel); delik adımlarında soluklaşır. Adım ayarları: Hinges.LiftStepBody.
+   Mekanizmayı HardwareService.liftMesh çizer; delik adımlarında soluklaşır. Adım ayarları: Hardware.LiftStepBody.
    Sahne çerçevesi: x = sol yan panelin İÇ yüzünden dolabın içine · y = üst panelin ALTINDAN yukarı (aşağısı eksi) · z = ön kenardan öne (içerisi eksi). */
 const LS = { T: 18, W: 600, D: 300, OV: 16.5 } as const;
 const liftStageH = (l: Lift) => (l.kind === 'fold' ? 720 : 440);
 function LiftStageScene({ lift, step, hint, onHint, onPatch }: { lift: Lift; step: LiftStep; hint: string | null; onHint: (id: string | null) => void; onPatch: (p: Partial<Lift>) => void }) {
-  React.useSyncExternalStore(onLiftModels, liftModelsVersion);
   const { T, W, D, OV } = LS, H = liftStageH(lift), IW = W - 2 * T, IH = H - 2 * T, fold = lift.kind === 'fold', mid = -IH / 2;
   const holeStep = step === 'body' || step === 'door' || step === 'door2', ghost = holeStep, doorOp = step === 'type' || step === 'count' ? 0.3 : 1;
   const two = !liftSided(lift.kind), showR = step !== 'body';
@@ -5161,8 +5161,7 @@ function LiftStageScene({ lift, step, hint, onHint, onPatch }: { lift: Lift; ste
   ];
   const cur = lists.find(l => l.key === step), sel = cur ? cur.holes.find(h => h.id === hint) ?? cur.holes[0] : undefined;
   const setHole = (key: 'body' | 'door' | 'door2', id: string, p: Partial<LiftHole>) => onPatch({ [key]: lift[key].map(h => (h.id === id ? { ...h, ...p } : h)) });
-  // TEMSİLİ MEKANİZMA: piston / tek kalkar örnek DWG'den (sağda aynalı); katlanırın kolu basit (DWG'de yok), menteşeleri DWG'den.
-  const topH = fold && lift.hinge !== 'none' ? liftModel('foldTop') : null, midH = fold && lift.hinge !== 'none' ? liftModel('foldMid') : null;
+  // TEMSİLİ MEKANİZMA (sağda aynalı).
   const frame = (o: Vec3, mirror = false) => new THREE.Matrix4().fromArray(liftModelFrame(o, [mirror ? -1 : 1, 0, 0], [0, 0, -1], [0, 1, 0]));
   const mesh = (m: { tone: 'nickel' | 'satin' | 'coat' | 'zinc'; geo: THREE.BufferGeometry }, faint: boolean) => (
     <mesh key={m.tone} geometry={m.geo} raycast={noRay} renderOrder={faint ? 3 : 0}>
@@ -5195,9 +5194,6 @@ function LiftStageScene({ lift, step, hint, onHint, onPatch }: { lift: Lift; ste
           </group>
         );
       })())}
-      {[topH, midH].map((mdl, i) => mdl && [100 - OV, ...(showR ? [IW + OV - 100] : [])].map(x => (
-        <group key={`${i}:${x}`} matrix={frame([x, i ? lowTop : OV, 0])} matrixAutoUpdate={false}>{mdl.map(m => mesh(m, step !== 'hinge' && step !== 'type' && step !== 'count'))}</group>
-      )))}
       {/* DELİKLER: açık adımınkiler her şeyin üstünde ve numaralı; ötekiler küçük ve soluk */}
       {lists.map(l => l.holes.map((h, i) => {
         const p = l.at(h), act = l.key === step, on = act && sel?.id === h.id, at: Vec3 = [p[0] + l.out[0], p[1] + l.out[1], p[2] + l.out[2]];
@@ -5333,7 +5329,7 @@ function LiftEditor({ draft, setDraft, onSave, onCancel }: LiftEditorProps) {
      Type → köşeye genel bakış (iç tipte içeriden, dış tipte arkadan) · Side panel → yan panelin iç yüzü (arka kenar sağda) ·
      Back panel → arkalığa içeriden bakış (yan panel solda).
    Delikler numaralı noktalardır (tık = seç); seçili deliğin iki ölçüsü ve kertiğin eni / yüksekliği sahnede yazılır, ROZETE TIKLANIP yerinde değişir.
-   Aparat örnek DWG'den çizilir (HangerService.hangerModel); delik adımlarında soluklaşır. Adım ayarları: Hinges.HangerStepBody.
+   Aparat örnek DWG'den çizilir (HardwareService.hangerModel); delik adımlarında soluklaşır. Adım ayarları: Hardware.HangerStepBody.
    Sahne çerçevesi: x = sol yan panelin İÇ yüzünden dolabın içine · y = üst panelin ALTINDAN yukarı (aşağısı eksi) · z = yan panelin ARKA kenarından öne. */
 const HGS = { T: 18, W: 600, D: 300, H: 440, BT: 8 } as const;
 /** Sahnedeki arkalığın arka kenardan payı: iç tipte örnek DWG'deki 12; dış tipte aparatın istediği pay (en az 16). */
@@ -5470,7 +5466,7 @@ function HangerEditor({ draft, setDraft, onSave, onCancel }: HangerEditorProps) 
     <EditorBar kind="Hanger" name={draft.name} placeholder={HANGER_KIND_LABEL[draft.kind]} onName={v => patch({ name: v })} draft={draft} nameData="hanger-name" stock={{ kind: 'hanger', id: draft.id }} onSave={onSave} onDiscard={onCancel} saveTitle="Save the hanger to the library and close" />);
 }
 /* ═════════════════════════════════════════ KULPLAR ("Handles" sekmesi · düzenleyici) ═════════════════════════════════════════
-   Çekirdek: HingeService › KULPLAR · liste + adım ayarları: Hinges.tsx. Sahne çerçevesi = KULP ÇERÇEVESİ: x kulpun boyu · y eni · z kapaktan dışarı;
+   Çekirdek: HardwareService › KULPLAR · liste + adım ayarları: Hardware.tsx. Sahne çerçevesi = KULP ÇERÇEVESİ: x kulpun boyu · y eni · z kapaktan dışarı;
    kapak parçası z ≤ 0'da. 1 Model (temsili: biçim + ölçü · kendi modeli: dosya + duruş) → 2 Holes: önden bakılır, kulp saydamlaşır; turuncu delik
    seçili deliktir — kapağa tıklanınca oraya gider. 1. delik kulpun ORTASINDAN, öbürleri 1. DELİKTEN ölçülür (ölçüler sahnede de yazılır). */
 function handleStageView(ext: [number, number, number], step: HandleStep): StageView {
@@ -5532,7 +5528,7 @@ function HandleStageScene({ handle: h, step, hint, onHint, onPatch, ext }: { han
 }
 /** KULP DÜZENLEYİCİSİ: solda sahne, sağda iki adım. Kendi modelinde dosya 1. adımda yüklenir (DWG / DXF tarayıcıda STL'ye çevrilir) ve kapağa
  *  nasıl oturacağı üç düğmeyle ayarlanır: hangi yüzü kapağa bakar · ters çevir · boyu / eni değiştir. */
-/** KULP DÜZENLEYİCİSİ — "Handles" sekmesinin içinde açılır (Hinges.HandlesDock; Kaydet / Vazgeç dokun çubuğunda): ad · sahne · adımlar. */
+/** KULP DÜZENLEYİCİSİ — "Handles" sekmesinin içinde açılır (Hardware.HandlesDock; Kaydet / Vazgeç dokun çubuğunda): ad · sahne · adımlar. */
 export function HandleEditor({ draft, setDraft, onSave }: HandleEditorProps) {
   const [step, setStep] = useState<HandleStep>('type'), [hint, setHint] = useState<string | null>(null);
   const [busy, setBusy] = useState(false), [error, setError] = useState<string | null>(null), [info, setInfo] = useState<string | null>(null);
@@ -6147,7 +6143,7 @@ function DrawerRailsPanel({ draft, setDraft }: { draft: DrawerRail | null; setDr
    kaldırmak = kapağın tipini değiştirmek (kapak kartında). Ray / kasa yoksa örnekleri kendiliğinden eklenir. */
 const PANEL_MS = 340;
 /** Panelin yerleşimi (ekran px): kenar çubuğu · sekme şeridi · kapak kartı · ön görünüş · kolonun üst / alt kapağının ön görünüşteki yeri. */
-interface PanelLayout { left: number; top: number; height: number; vw: number; headH: number; cardTop: number; prevTop: number; prevH: number; a: [number, number] | null; b: [number, number] | null }
+interface PanelLayout { left: number; top: number; height: number; vw: number; headH: number; prevTop: number; prevH: number; a: [number, number] | null; b: [number, number] | null }
 /** Her karede ölçer (kenar çubuğu sürüklenir / kayar, liste kaydırılır, kart değişir); değer değişince yeniden çizdirir. `leaves` = hizalanacak
  *  kolonun en üst ve en alt kapağı: [yaprak, 'c' (merkez) | 'e' (kenarlar)]. */
 function usePanelLayout(anchor: React.RefObject<HTMLDivElement>, leaves: React.MutableRefObject<{ top: string; bot: string } | null>): PanelLayout | null {
@@ -6159,13 +6155,13 @@ function usePanelLayout(anchor: React.RefObject<HTMLDivElement>, leaves: React.M
       const root = document.querySelector('[data-sidebar-root]'), wrap = anchor.current;
       if (!root || !wrap) return;
       const r = root.getBoundingClientRect(), head = root.querySelector('[data-sidebar-head]')?.getBoundingClientRect();
-      const card = wrap.closest('[data-row-card]')?.getBoundingClientRect(), pv = wrap.getBoundingClientRect(), lv = leaves.current;
+      const pv = wrap.getBoundingClientRect(), lv = leaves.current;
       const q = (id: string) => wrap.querySelector(`[data-leaf-shape="${id}"]`)?.getBoundingClientRect();
       const t = lv ? q(lv.top) : undefined, b = lv ? q(lv.bot) : undefined;
       const one = !!lv && lv.top === lv.bot;
       const n: PanelLayout = {
         left: Math.round(r.right), top: Math.round(r.top), height: Math.round(r.height), vw: window.innerWidth, headH: Math.round(head?.height ?? 40),
-        cardTop: Math.round(card?.top ?? pv.top), prevTop: Math.round(pv.top), prevH: Math.round(pv.height),
+        prevTop: Math.round(pv.top), prevH: Math.round(pv.height),
         a: t ? [Math.round(one ? t.top : (t.top + t.bottom) / 2), one ? 1 : 0] : null, b: b ? [Math.round(one ? b.bottom : (b.top + b.bottom) / 2), one ? 1 : 0] : null,
       };
       const key = JSON.stringify(n);
@@ -6449,7 +6445,7 @@ function DrawerPanel({ fit, open, anchor }: { fit: DrawerFit; open: boolean; anc
   }
 
   // ── YERLEŞİM (panelin üstüne göre px) ──
-  const L0 = lay ?? { left: 0, top: 0, height: 600, vw: 1200, headH: 40, cardTop: 60, prevTop: 260, prevH: 300, a: null, b: null };
+  const L0 = lay ?? { left: 0, top: 0, height: 600, vw: 1200, headH: 40, prevTop: 260, prevH: 300, a: null, b: null };
   // TELEFON + tam kaplama: panel üst şeritleri de örter (ekranın en üstünden) — kısa ekranda yan görünüşe yer kalsın; kenar çubuğuna hizalama yok,
   // seçim şeridi başlığın, yan görünüş şeridin hemen altında.
   const L = coverAll && phone ? { ...L0, top: 0, height: L0.top + L0.height, prevTop: 0, prevH: Math.max(200, L0.top + L0.height - L0.headH - optH - 30) } : L0;
@@ -6833,8 +6829,8 @@ const BAY_COL = 118, BAY_BOX_H = 26, BAY_BOX_GAP = 6, CARD_TOP = 38;
 /** Kamera: kaydırma YOK, sol sürükle döndürür; dolap + görünen ölçü çizgileri ekrana TAM sığar (üstte bakış
  *  düğmeleri, altta kip yazısı payı); tekerlek en çok 1.5 kat uzaklaştırır. */
 const BAY_FIT: StageFit = { inset: { t: 42, b: 30, l: 10, r: 10 }, zoom: [0.3, 1.5] };
-export type DimLook = 'front' | 'side' | '3d';
-export interface StageDim { key: string; label: string; value: number; a: Vec3; b: Vec3; off: Vec3; axis: 'x' | 'y' | 'z'; muted?: boolean; /** yazılan değerin sınırı (yoksa 0 … 1500) */ min?: number; max?: number; /** kutunun ipucu (yoksa adı) */ title?: string }
+type DimLook = 'front' | 'side' | '3d';
+interface StageDim { key: string; label: string; value: number; a: Vec3; b: Vec3; off: Vec3; axis: 'x' | 'y' | 'z'; muted?: boolean; /** yazılan değerin sınırı (yoksa 0 … 1500) */ min?: number; max?: number; /** kutunun ipucu (yoksa adı) */ title?: string }
 function DimStage<D extends StageDim>({ tag, look, onLook, lookTitle, view, viewKey, refitKey = '', R, cam, dims, hint, onHint, commitOf, leftFirst, card, onMiss, cursor, fit: fit0 = BAY_FIT, children }: {
   /** öznitelik öneki: data-<tag>-stage-3d · -look · -value · -leaders */ tag: string; look: DimLook; onLook: (l: DimLook) => void; lookTitle: Record<DimLook, string>;
   view: StageView; viewKey: string; /** bkz. StageRig.refitKey */ refitKey?: string; R: number; /** kameranın ilk yeri */ cam: Vec3; dims: D[]; hint: string | null; onHint: (k: string | null) => void;

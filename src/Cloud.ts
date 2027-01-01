@@ -17,7 +17,7 @@ import { create } from 'zustand';
 /** Yayındaki servis. Geliştirmede (StackBlitz / localhost) buraya bağlanılır; yayında uygulama ile API aynı adrestedir (/api). */
 const REMOTE_API = 'https://yago.gokeroznc.workers.dev/api';
 const ENV = import.meta.env as unknown as Record<string, string | boolean | undefined>;
-export const API_BASE = (typeof ENV.VITE_YAGO_API === 'string' && ENV.VITE_YAGO_API ? ENV.VITE_YAGO_API : ENV.DEV ? REMOTE_API : '/api').replace(/\/+$/, '');
+const API_BASE = (typeof ENV.VITE_YAGO_API === 'string' && ENV.VITE_YAGO_API ? ENV.VITE_YAGO_API : ENV.DEV ? REMOTE_API : '/api').replace(/\/+$/, '');
 
 /** Firma klasörünün alt klasörleri — her kayıt dosya tipine göre buralardan birine gider. */
 export const FOLDERS = {
@@ -32,10 +32,10 @@ export const FOLDER_LABEL: Record<string, string> = {
   cizimler: 'Çizimler', katalog: 'Dolap kataloğu', kutuphane: 'Kütüphaneler', gorseller: 'Görseller', belgeler: 'Belgeler', hazir: 'Hazır modeller ve levhalar', '': 'Diğer',
 };
 
-export interface CloudUser { id: string; username: string; display_name: string | null; role: 'owner' | 'user' }
-export interface CloudCompany { id: string; name: string; slug: string; is_admin: boolean; quota_bytes: number; used_bytes: number; license_until: string | null }
-export interface CloudFile { path: string; size: number; content_type: string | null; etag: string | null; updated_at: number; scope: 'company' | 'default'; /** firmanın dosyası Yago'nunkini örtüyor → Yago'nunkinin sürümü */ over?: string }
-export type FileScope = 'company' | 'default' | 'all';
+interface CloudUser { id: string; username: string; display_name: string | null; role: 'owner' | 'user' }
+interface CloudCompany { id: string; name: string; slug: string; is_admin: boolean; quota_bytes: number; used_bytes: number; license_until: string | null }
+export interface CloudFile { path: string; size: number; etag: string | null; updated_at: number; scope: 'company' | 'default'; /** firmanın dosyası Yago'nunkini örtüyor → Yago'nunkinin sürümü */ over?: string }
+type FileScope = 'company' | 'default' | 'all';
 export class CloudError extends Error {
   status: number; data: Record<string, unknown> | null;
   constructor(status: number, message: string, data: Record<string, unknown> | null = null) { super(message); this.status = status; this.data = data; }
@@ -43,7 +43,7 @@ export class CloudError extends Error {
 export const errText = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
 /* ───────────────────────────── 1. OTURUM ───────────────────────────── */
-export interface SessionState {
+interface SessionState {
   /** boot: açılışta oturum sınanıyor · out: giriş ekranı · in: içeride · offline: sunucuya ulaşılamadı */
   phase: 'boot' | 'out' | 'in' | 'offline';
   /** veritabanı boş: ilk kurulum (Yago yönetici hesabı) yapılacak */ needsSetup: boolean;
@@ -186,7 +186,7 @@ let _hazir: Promise<Record<string, string>> | null = null;
 const hazirIndex = (): Promise<Record<string, string>> => (_hazir ??= ENV.DEV ? Promise.resolve({}) /* geliştirmede eldeki dosyalar */ : call('/hazir').then(async r => (r.ok ? ((await r.json()) as { files: Record<string, string> }).files ?? {} : {})).catch(() => ({})));
 const hazirPath = (path: string) => path.split('/').map(encodeURIComponent).join('/');
 /** Dosyanın adresi (`<img src>` de olur). `path`: public/ altındaki yolu, ör. `decor/bed-01.glb`. */
-export async function hazirUrl(path: string): Promise<string> {
+async function hazirUrl(path: string): Promise<string> {
   const v = (await hazirIndex())[path];
   return v ? `${API_BASE}/hazir/${hazirPath(path)}?v=${encodeURIComponent(v)}` : `${import.meta.env.BASE_URL}${hazirPath(path)}`;
 }
@@ -195,7 +195,7 @@ export async function hazirFetch(path: string): Promise<Response> {
   if (url !== own) { try { const r = await fetch(url); if (r.ok) return r; } catch { /* yedeğe düş */ } }
   return fetch(own);
 }
-export interface HazirSync { total: number; moved: number; remaining: number }
+interface HazirSync { total: number; moved: number; remaining: number }
 /** Yago girişi: yeni yayındaki hazır dosyalar depoya aktarılır (değişmeyenler atlanır). Aynı anda tek aktarma sürer. */
 export const useHazirSync = create<{ running: boolean; done: number; total: number; error: string | null; finished: boolean }>(() => ({ running: false, done: 0, total: 0, error: null, finished: false }));
 export async function syncHazir(): Promise<void> {
@@ -276,7 +276,7 @@ export const LIB_DBS = {
   aksesuar: { name: 'yago-accessories', version: 3, stores: ['models', 'legModels', 'legPresets', 'layers', 'connectors', 'settings'] },
   malzeme: { name: 'yago-materials', version: 1, stores: ['lib', 'imgs'] },
 } as const;
-export type LibKey = keyof typeof LIB_DBS;
+type LibKey = keyof typeof LIB_DBS;
 export const libDbName = (key: LibKey): string => { const c = sget().company; return LIB_DBS[key].name + (c && !c.is_admin ? `@${c.id}` : ''); };
 const libPath = (key: LibKey, store: string, id: string) => `${FOLDERS.library}/${key}/${store}/${encodeURIComponent(id)}.ygr`;
 const manifestKey = (key: LibKey) => `yagocloud.lib.${sget().company?.id}.${key}`;
@@ -284,7 +284,7 @@ const readManifest = (key: LibKey): Record<string, string> => { try { return JSO
 const writeManifest = (key: LibKey, m: Record<string, string>) => ls.set(manifestKey(key), JSON.stringify(m));
 
 /** KAYIT PAKETİ (.ygr): JSON + içindeki ikili veriler (ArrayBuffer / Blob) tek dosyada. [4: "YGR1"] [4: başlık boyu] [başlık JSON] [ikililer…] */
-export async function packRecord(value: unknown): Promise<Blob> {
+async function packRecord(value: unknown): Promise<Blob> {
   const bins: Array<ArrayBuffer | Blob> = [], meta: Array<{ size: number; kind: 'ab' | 'u8' | 'blob'; type?: string }> = [];
   const walk = (v: unknown): unknown => {
     if (v instanceof ArrayBuffer) { bins.push(v); meta.push({ size: v.byteLength, kind: 'ab' }); return { $bin: bins.length - 1 }; }
@@ -298,7 +298,7 @@ export async function packRecord(value: unknown): Promise<Blob> {
   const pre = new Uint8Array(8); pre.set([0x59, 0x47, 0x52, 0x31]); new DataView(pre.buffer).setUint32(4, head.length, true);
   return new Blob([pre, head, ...bins], { type: 'application/x-yago-record' });
 }
-export function unpackRecord(buf: ArrayBuffer): unknown {
+function unpackRecord(buf: ArrayBuffer): unknown {
   const u8 = new Uint8Array(buf);
   if (u8.length < 8 || u8[0] !== 0x59 || u8[1] !== 0x47 || u8[2] !== 0x52 || u8[3] !== 0x31) return JSON.parse(new TextDecoder().decode(u8));   // düz JSON
   const n = new DataView(buf).getUint32(4, true), head = JSON.parse(new TextDecoder().decode(u8.subarray(8, 8 + n))) as { v: unknown; bins: Array<{ size: number; kind: string; type?: string }> };
@@ -330,7 +330,7 @@ const idbDone = (t: IDBTransaction): Promise<void> => new Promise(res => { t.onc
 let _quiet = 0;
 const _pending = new Map<string, ReturnType<typeof setTimeout>>();
 const _uploads = new Set<Promise<unknown>>();
-export interface LibSyncState { /** ÇEK sürüyor: i / n kayıt */ pulling: { done: number; total: number } | null; /** son yazma hatası (kota doldu …) */ error: string | null; /** bekleyen / süren gönderim sayısı */ busy: number }
+interface LibSyncState { /** ÇEK sürüyor: i / n kayıt */ pulling: { done: number; total: number } | null; /** son yazma hatası (kota doldu …) */ error: string | null; /** bekleyen / süren gönderim sayısı */ busy: number }
 export const useLibSync = create<LibSyncState>(() => ({ pulling: null, error: null, busy: 0 }));
 const track = <T>(p: Promise<T>): Promise<T> => {
   _uploads.add(p); useLibSync.setState({ busy: _uploads.size + _pending.size });
@@ -349,10 +349,10 @@ const track = <T>(p: Promise<T>): Promise<T> => {
 type Rec = Record<string, unknown>;
 type Item = Rec & { id: string };
 interface ListFark { set: Record<string, Item>; patch: Record<string, Rec>; gone: string[]; /** firma sırayı değiştirdiyse yeni sıra */ ord?: string[] }
-export interface Fark { $fark: 1; id: string; f: Rec; lists: Record<string, ListFark>; strs: Record<string, { add: string[]; del: string[] }> }
+interface Fark { $fark: 1; id: string; f: Rec; lists: Record<string, ListFark>; strs: Record<string, { add: string[]; del: string[] }> }
 const emptyFark = (id: string): Fark => ({ $fark: 1, id, f: {}, lists: {}, strs: {} });
 const emptyList = (): ListFark => ({ set: {}, patch: {}, gone: [] });
-export const isFark = (v: unknown): v is Fark => !!v && (v as Fark).$fark === 1;
+const isFark = (v: unknown): v is Fark => !!v && (v as Fark).$fark === 1;
 const plain = <T,>(v: T): T => JSON.parse(JSON.stringify(v)) as T;
 const isItems = (v: unknown): v is Item[] => Array.isArray(v) && v.every(x => !!x && typeof x === 'object' && typeof (x as Item).id === 'string');
 const isStrs = (v: unknown): v is string[] => Array.isArray(v) && v.every(x => typeof x === 'string');
@@ -388,7 +388,7 @@ function diffItems(a: Item[], b: Item[], stamped: boolean): ListFark | null {
   return Object.keys(out.set).length || Object.keys(out.patch).length || out.gone.length || out.ord ? out : null;
 }
 /** a → b değişikliği; yoksa null. */
-export function diffRecord(a: Rec, b: Rec): Fark | null {
+function diffRecord(a: Rec, b: Rec): Fark | null {
   const out = emptyFark(String(b.id ?? a.id)), stamped = !UNSTAMPED.has(out.id);
   for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) {
     if (k === 'id' || eq(a[k], b[k])) continue;
@@ -401,7 +401,7 @@ export function diffRecord(a: Rec, b: Rec): Fark | null {
 }
 const patched = (x: Item, p: Rec): Item => { const n = { ...x } as Rec; for (const [k, v] of Object.entries(p)) if (v === null) delete n[k]; else n[k] = v; return n as Item; };
 /** Eski fark + yeni değişiklik → tek fark. */
-export function joinFark(a: Fark, b: Fark): Fark {
+function joinFark(a: Fark, b: Fark): Fark {
   const o = plain(a); o.f = { ...o.f, ...b.f };
   for (const [k, d] of Object.entries(b.lists)) {
     const l = (o.lists[k] ??= emptyList()), gone = new Set(l.gone);
@@ -417,7 +417,7 @@ export function joinFark(a: Fark, b: Fark): Fark {
   return o;
 }
 /** Kayıt + fark. */
-export function applyFark(base: Rec, d: Fark): Rec {
+function applyFark(base: Rec, d: Fark): Rec {
   const o: Rec = { ...base };
   for (const [k, v] of Object.entries(d.f)) if (v === null) delete o[k]; else o[k] = v;
   for (const [k, l] of Object.entries(d.lists)) {
@@ -432,7 +432,7 @@ export function applyFark(base: Rec, d: Fark): Rec {
 }
 /** Eskiden listenin TAMAMI firmaya kopyalanmıştı: o kopyadan firmanın kendi değişiklikleri ayıklanır. Kopyada bulunmayan öğe "silinmiş" sayılmaz
  *  (Yago sonradan eklemiş olabilir); içerik aynıysa ya da Yago'nunki daha yeniyse Yago'nunki geçerlidir. */
-export function farkOfCopy(def: Rec, own: Rec): Fark {
+function farkOfCopy(def: Rec, own: Rec): Fark {
   const noise = new Set(['createdAt', 'id']), d = diffRecord(def, own) ?? emptyFark(String(own.id));
   for (const k of Object.keys(d.f)) if (VERSION_KEYS.has(k)) delete d.f[k];
   for (const [k, l] of Object.entries(d.lists)) {
@@ -680,7 +680,7 @@ export interface StockLinkRow {
   code: string; name: string; unit: string; is_set: boolean; sheet_w: number | null; sheet_l: number | null; sheet_t: number | null;
 }
 export interface StockPart { part_id: string; qty: number; code: string; name: string; unit: string }
-export interface StockState { loaded: boolean; loading: boolean; error: string | null; cards: StockCard[]; links: StockLinkRow[] }
+interface StockState { loaded: boolean; loading: boolean; error: string | null; cards: StockCard[]; links: StockLinkRow[] }
 export const useStock = create<StockState>(() => ({ loaded: false, loading: false, error: null, cards: [], links: [] }));
 let _stockLoad: Promise<void> | null = null;
 /** Kartlar + bağlantılar (ilk kullanımda; `force` = yeniden oku). Aynı anda tek istek. */

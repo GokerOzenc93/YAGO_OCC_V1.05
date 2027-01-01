@@ -36,7 +36,7 @@ import type { DrawerSideRect, DrawerSideScene } from './DrawerService';
 
 export const stop = (e: { stopPropagation: () => void }) => e.stopPropagation();
 
-export type Pt = { x: number; y: number };
+type Pt = { x: number; y: number };
 /** Ondalık giriş: virgül de kabul edilir. */
 export const parseNum = (s: string) => parseFloat(s.replace(',', '.'));
 export const fmt1 = (v: number) => String(round1(v));
@@ -44,24 +44,24 @@ export const fmt1 = (v: number) => String(round1(v));
 /* ───────────── ŞEMA GÖRSEL DİLİ ───────────── */
 
 /* Önizleme yazı ölçeği — kapak / arkalık / raf-dikme şemaları ve panel önizlemesi aynı ölçek. */
-export const schemFs = (w: number) => Math.max(10.5, Math.min(14, w * 0.0285));
-export const schemFsT = (fs: number) => Math.max(9.5, fs * 0.88);
+const schemFs = (w: number) => Math.max(10.5, Math.min(14, w * 0.0285));
+const schemFsT = (fs: number) => Math.max(9.5, fs * 0.88);
 /** Bant rozetleri (Full / Half / Split here / Groove / In …). */
-export const chipFs = (fsT: number) => fsT * 0.86;
+const chipFs = (fsT: number) => fsT * 0.86;
 /* Rozet dili: beyaz = seçenek, koyu taş = açık / seçili, turuncu çerçeve = seçili parçayı değiştirir, kırmızı = kaldır. */
 /* Önizleme dili: düz kâğıt zemin, gölgesiz düz parçalar, ince ölçü çizgileri; turuncu yalnız seçim (gradyan id'leri korunur). */
-export const CHIP = {
+const CHIP = {
   base: { fill: '#ffffff', stroke: '#d3ccc2', text: '#57534e' },
   on: { fill: '#292524', stroke: '#292524', text: '#ffffff' },
   accent: { fill: '#fff4ec', stroke: '#ea580c', text: '#c2410c' },
   danger: { fill: '#fef2f2', stroke: '#ef4444', text: '#b91c1c' },
 } as const;
-export type ChipTone = { fill: string; stroke: string; text: string };
-export const CHIP_SHADOW = 'none';
-export const pillSize = (txt: string, fs: number) => ({ pw: Math.max(txt.length * fs * 0.6 + 10, 26), ph: fs + 6 });
-export const DIM_LINE = '#9a928a';
-export const DIM_EXT = '#d3ccc2';
-export const SOFT = {
+type ChipTone = { fill: string; stroke: string; text: string };
+const CHIP_SHADOW = 'none';
+const pillSize = (txt: string, fs: number) => ({ pw: Math.max(txt.length * fs * 0.6 + 10, 26), ph: fs + 6 });
+const DIM_LINE = '#9a928a';
+const DIM_EXT = '#d3ccc2';
+const SOFT = {
   area: '#ffffff', areaStroke: '#ddd7ce',
   part0: '#f0ebe3', part1: '#f0ebe3', partStroke: '#a69d91',
   sel0: '#f7efe5', sel1: '#f7efe5', selStroke: '#d9a57a',
@@ -72,7 +72,7 @@ export const SOFT = {
 export const PREVIEW_BG = '#faf8f5';
 export const PREVIEW_FRAME = 'relative rounded-[9px] ring-1 ring-[#e3ddd4] overflow-hidden';
 export const PREVIEW_HEIGHT = 500;
-export const SCHEMATIC_CSS = [
+const SCHEMATIC_CSS = [
   '.yago-gap .lockbtn{transition:transform .12s;transform-box:fill-box;transform-origin:center}.yago-gap .lockbtn:hover{transform:scale(1.12)}',
   '.yago-band .chip{opacity:0;transition:opacity .15s}.yago-band.on .chip,.yago-band:hover .chip{opacity:1}',
   '.yago-band .hit{transition:fill .12s}.yago-band:hover .hit{fill:rgba(234,88,12,0.10)}.yago-band.pnl:hover .hit{fill:transparent}',
@@ -82,7 +82,7 @@ export const SCHEMATIC_CSS = [
   '.yago-side-pick{cursor:pointer}.yago-side-pick:hover{filter:brightness(.95)}',
 ].join('');
 
-export function DimArrows({ a, b, asz, color }: { a: Pt; b: Pt; asz: number; color: string }) {
+function DimArrows({ a, b, asz, color }: { a: Pt; b: Pt; asz: number; color: string }) {
   const dx = b.x - a.x, dy = b.y - a.y, L = Math.hypot(dx, dy) || 1;
   const ux = dx / L, uy = dy / L, px = -uy, py = ux;
   const k = 0.42, f = (n: number) => n.toFixed(1);
@@ -96,7 +96,7 @@ export function DimArrows({ a, b, asz, color }: { a: Pt; b: Pt; asz: number; col
     </>
   );
 }
-export function DimPill({ cx, cy, txt, fs, fill = '#ffffff', stroke = SOFT.pillStroke, strokeWidth = 0.7, color = '#57534e', hideText, onClick, title }: {
+function DimPill({ cx, cy, txt, fs, fill = '#ffffff', stroke = SOFT.pillStroke, strokeWidth = 0.7, color = '#57534e', hideText, onClick, title }: {
   cx: number; cy: number; txt: string; fs: number; fill?: string; stroke?: string; strokeWidth?: number; color?: string;
   hideText?: boolean; onClick?: (e: React.MouseEvent) => void; title?: string;
 }) {
@@ -113,15 +113,15 @@ export function DimPill({ cx, cy, txt, fs, fill = '#ffffff', stroke = SOFT.pillS
   );
 }
 /** Pasif ölçü (diğerleri pinli/kilitli, kalanı toplar): girilemez, rozetsiz. */
-export const PassivePill = (p: { cx: number; cy: number; txt: string; fs: number; title: string }) => (
+const PassivePill = (p: { cx: number; cy: number; txt: string; fs: number; title: string }) => (
   <DimPill {...p} fill="#f5f3ef" stroke="#d6cfc3" strokeWidth={0.9} color="#a8a29e" hideText={false} />
 );
-export const LOCK_R = 9;
+const LOCK_R = 9;
 /* Kilit rozeti pill'in ucuna 2px biner → hangi ölçüye ait olduğu belli olur. */
-export const LOCK_OFF = LOCK_R - 2;
-export const LOCK_EXT = LOCK_OFF + LOCK_R + 2;
+const LOCK_OFF = LOCK_R - 2;
+const LOCK_EXT = LOCK_OFF + LOCK_R + 2;
 /** `holdIcon`: ölçünün 'tut' modu — girilmiş değer raptiye ikonuyla gösterilir. */
-export function LockBadge({ cx, cy, locked, edited, onClick, title, holdIcon }: {
+function LockBadge({ cx, cy, locked, edited, onClick, title, holdIcon }: {
   cx: number; cy: number; locked: boolean; edited?: boolean; onClick: () => void; title?: string; holdIcon?: boolean;
 }) {
   const fill = locked ? '#ea580c' : edited ? '#fff7ed' : '#ffffff';
@@ -138,7 +138,7 @@ export function LockBadge({ cx, cy, locked, edited, onClick, title, holdIcon }: 
   );
 }
 /** Şema rozeti (CHIP tonlarıyla). `rot` verilirse (derece) rozet kendi merkezinde döner. */
-export function Chip({ cx, cy, txt, fs, tone, rot, className }: {
+function Chip({ cx, cy, txt, fs, tone, rot, className }: {
   cx: number; cy: number; txt: string; fs: number; tone: ChipTone; rot?: number | string; className?: string;
 }) {
   const { pw, ph } = pillSize(txt, fs);
@@ -151,11 +151,11 @@ export function Chip({ cx, cy, txt, fs, tone, rot, className }: {
   );
 }
 /** Dikey gradyan (üst → alt). */
-export const VGrad = ({ id, from, to }: { id: string; from: string; to: string }) => (
+const VGrad = ({ id, from, to }: { id: string; from: string; to: string }) => (
   <linearGradient id={id} x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor={from} /><stop offset="1" stopColor={to} /></linearGradient>
 );
 /** Parça gradyanları — her SVG kendi id'siyle bir kez tanımlar (aynı sayfada id çakışmasın). */
-export function SoftDefs({ id }: { id: string }) {
+function SoftDefs({ id }: { id: string }) {
   return (
     <defs>
       <VGrad id={`${id}-part`} from={SOFT.part0} to={SOFT.part1} />
@@ -164,12 +164,12 @@ export function SoftDefs({ id }: { id: string }) {
   );
 }
 /** SVG id'si için grup id'sinden güvenli önek. */
-export const svgId = (prefix: string, id: string) => `${prefix}-${id.replace(/[^a-zA-Z0-9_-]/g, '')}`;
+const svgId = (prefix: string, id: string) => `${prefix}-${id.replace(/[^a-zA-Z0-9_-]/g, '')}`;
 
 /* ───────────── ŞEMA KANCALARI ───────────── */
 
 /** Kabın genişliği (ResizeObserver). */
-export function useElementWidth(initial = 300) {
+function useElementWidth(initial = 300) {
   const ref = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(initial);
   useEffect(() => {
@@ -181,7 +181,7 @@ export function useElementWidth(initial = 300) {
   return [ref, width] as const;
 }
 /** Şema değer düzenleme oturumu: başta kayıt alınır (onBegin), Esc kaydı geri yükler (onCancel) ve sonraki blur onayını iptal eder. */
-export function useEditSession<E>(onBegin?: () => unknown, onCancel?: (snap: unknown) => void) {
+function useEditSession<E>(onBegin?: () => unknown, onCancel?: (snap: unknown) => void) {
   const [editing, setEditing] = useState<E | null>(null);
   const snapRef = useRef<unknown>(undefined);
   const cancelledRef = useRef(false);
@@ -196,7 +196,7 @@ export function useEditSession<E>(onBegin?: () => unknown, onCancel?: (snap: unk
   };
 }
 /** Pill'in üzerinde açılan değer kutusu: Enter / blur onaylar, Esc iptal eder. */
-export function PillEditInput({ at, fs, value, onChange, onCommit, onCancel }: {
+function PillEditInput({ at, fs, value, onChange, onCommit, onCancel }: {
   at: { cx: number; cy: number; pw: number; ph: number }; fs: number; value: string;
   onChange: (v: string) => void; onCommit: () => void; onCancel: () => void;
 }) {
@@ -215,23 +215,23 @@ export function PillEditInput({ at, fs, value, onChange, onCommit, onCancel }: {
 }
 
 /* Açılış işareti: menteşe kenarının köşelerinden KULP kenarının ortasına kesikli çizgi; sivri uç kulp tarafı (Geometry.SWING_APEX). */
-export type Hinge = 'L' | 'R' | 'T' | 'B';
+type Hinge = 'L' | 'R' | 'T' | 'B';
 const APEX_SIDE: Record<Hinge, Hinge> = SWING_APEX === 'handle' ? { L: 'R', R: 'L', T: 'B', B: 'T' } : { L: 'L', R: 'R', T: 'T', B: 'B' };
 const vPath = (...v: number[]) => { const s = v.map(n => n.toFixed(1)); return `M${s[0]},${s[1]} L${s[2]},${s[3]} L${s[4]},${s[5]}`; };
-export const swingPath = (x0: number, y0: number, x1: number, y1: number, hinge: Hinge) => {
+const swingPath = (x0: number, y0: number, x1: number, y1: number, hinge: Hinge) => {
   const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, h = APEX_SIDE[hinge];   // h = tepenin durduğu kenar
   return h === 'L' ? vPath(x1, y0, x0, cy, x1, y1) : h === 'R' ? vPath(x0, y0, x1, cy, x0, y1)
     : h === 'T' ? vPath(x0, y1, cx, y0, x1, y1) : vPath(x0, y0, cx, y1, x1, y0);
 };
 const HINGE_DIR: Record<Hinge, Pt> = { L: { x: -1, y: 0 }, R: { x: 1, y: 0 }, T: { x: 0, y: -1 }, B: { x: 0, y: 1 } };
 /** Çokgen kapakta açılış işareti (Geometry.swingPoints). */
-export const swingPathPoly = (pts: Pt[], h: Hinge, ins: number): string | null => {
+const swingPathPoly = (pts: Pt[], h: Hinge, ins: number): string | null => {
   const s = swingPoints(pts, HINGE_DIR[h], ins);
   return s ? vPath(s[0].x, s[0].y, s[1].x, s[1].y, s[2].x, s[2].y) : null;
 };
 /** Kanat sırası: double sol→sağ (bakan kişiye göre), fold üst→alt. */
 const LEAF_HINGES: Partial<Record<DoorType, Hinge[]>> = { left: ['L'], right: ['R'], up: ['T'], down: ['B'], double: ['L', 'R'], fold: ['T', 'T'] };
-export const leafHinges = (t: DoorType): Hinge[] => LEAF_HINGES[t] ?? [];
+const leafHinges = (t: DoorType): Hinge[] => LEAF_HINGES[t] ?? [];
 
 export type Kids = { children: React.ReactNode };
 type TypeIconProps = { size?: number; strokeWidth?: number };
@@ -322,7 +322,7 @@ export function SplitArt({ axis, count, mark = false, height = 20, accent = fals
   );
 }
 /* ───────── İÇ ÇEKMECE BÖLMESİ: tip kartının resmi (sihirbazın sahnesi 3B — Accessories.BayStage) ───────── */
-export type BayArtMode = 'upright' | 'cabinet';
+type BayArtMode = 'upright' | 'cabinet';
 /** Bölme tipi kartının resmi (40 × 28, üstten): iki yan panel + dikme(ler) / ilave kabin (vurgu rengi) + çekmece. Dikme yalnız boşluklu yanda
  *  (`sides`); ilave kabinin yanları her zaman, boşluksuz yanda dolabın yanına yaslı. */
 export function BayModeArt({ mode, sides = 'left', height = 28 }: { mode: BayArtMode; sides?: 'left' | 'right' | 'both' | 'none'; height?: number }) {
@@ -620,7 +620,7 @@ function fatLines(geometry: THREE.BufferGeometry, color: number, linewidth: numb
 }
 
 /** Önizlemede bir çapanın ekran yeri (px) + panelin ortasından dışarı doğru birim yön. */
-export interface PreviewAnchor { x: number; y: number; ox: number; oy: number }
+interface PreviewAnchor { x: number; y: number; ox: number; oy: number }
 /** `anchors`: panelin kendi çerçevesinde yönler (ör. kenarın dış yönü) → o yöndeki kenar ortasının ekran yeri hesaplanır ve `overlay`'e verilir
  *  (önizlemenin üstünde etkileşimli katman: kenar etiketleri vb. — katman işaretçiyi kendisi durdurur, yoksa sürükleme döndürür).
  *  `marks`: panelin kendi çerçevesinde NOKTALAR (kenar uçları, bağlayıcı yerleri) → ekran yerleri aynı kayıtla `overlay`'e verilir.
@@ -1104,35 +1104,35 @@ const CHAIN_STEP = 16;
 const PILL_LANE_GAP = 3;
 
 type Axis = 'u' | 'v';
-export type Box4 = { u0: number; u1: number; v0: number; v1: number };
+type Box4 = { u0: number; u1: number; v0: number; v1: number };
 type PxBox = { x0: number; y0: number; x1: number; y1: number };
 type Rect = { x: number; y: number; w: number; h: number };
 type SchemEdit = { key: string; v: string };
 /** Ölçü zinciri öğesi (a..b mm). `span`: boşluğun çapraz eksendeki gerçek uzunluğu — pill ortasına yerleşir. */
-export type ChainItem = {
+type ChainItem = {
   key: string; kind: 'size' | 'gap'; a: number; b: number; txt: string; title: string; locked?: boolean; edited?: boolean; passive?: boolean;
   onLock?: () => void; lockTitle?: string; commit: (v: number) => void; preview?: (v: number) => void; min: number; span?: [number, number];
 };
 type Chain = { horiz: boolean; pos: number; items: ChainItem[] };
 /** Düzenlenebilir değerin kutusu (pill / rozet). */
-export type EditTarget = { cx: number; cy: number; pw: number; ph: number; f: number; item: ChainItem };
+type EditTarget = { cx: number; cy: number; pw: number; ph: number; f: number; item: ChainItem };
 type Pill = EditTarget & { key: string; horiz: boolean; deg?: number; lock?: Pt };
 /** Rozet ekseni: merkez, birim yön ve yarı boy — rozet bu eksen boyunca kaydırılır. */
-export type ChipAxis = { cx: number; cy: number; ux: number; uy: number; half: number };
+type ChipAxis = { cx: number; cy: number; ux: number; uy: number; half: number };
 
-export const isAdditive = (e: React.MouseEvent) => e.shiftKey || e.ctrlKey || e.metaKey;
+const isAdditive = (e: React.MouseEvent) => e.shiftKey || e.ctrlKey || e.metaKey;
 const ptsPath = (pts: Pt[]) => pts.map((q, i) => `${i ? 'L' : 'M'}${q.x.toFixed(1)},${q.y.toFixed(1)}`).join(' ') + ' Z';
 const rectPts = (b: PxBox): Pt[] => [{ x: b.x0, y: b.y0 }, { x: b.x1, y: b.y0 }, { x: b.x1, y: b.y1 }, { x: b.x0, y: b.y1 }];
 /** Yazı okunur yönde (−90°..90°); % yerine döngü: JS % negatifte işaret korur. */
 const readableDeg = (deg: number) => { while (deg > 90) deg -= 180; while (deg < -90) deg += 180; return deg; };
 /** Aralık en az `min` (ortasından açılır). */
-export const widen = (lo: number, hi: number, min: number): [number, number] => (hi - lo < min ? [(lo + hi) / 2 - min / 2, (lo + hi) / 2 + min / 2] : [lo, hi]);
-export const crossOf = (r: Box4, ax: Axis): [number, number] => (ax === 'u' ? [r.v0, r.v1] : [r.u0, r.u1]);
+const widen = (lo: number, hi: number, min: number): [number, number] => (hi - lo < min ? [(lo + hi) / 2 - min / 2, (lo + hi) / 2 + min / 2] : [lo, hi]);
+const crossOf = (r: Box4, ax: Axis): [number, number] => (ax === 'u' ? [r.v0, r.v1] : [r.u0, r.u1]);
 
 /* ───────────── EKRAN HARİTASI ───────────── */
 
 /** mm (u, v) → px; eksenler ayrı ölçeklenir, aynalı görünüşte ters akar. x1 / y1 = çizim alanı sınırı. */
-export function schemView(rect: Box4, ox: number, oy: number, SW: number, SH: number, mirrorU: boolean, mirrorV: boolean, x1: number, y1: number) {
+function schemView(rect: Box4, ox: number, oy: number, SW: number, SH: number, mirrorU: boolean, mirrorV: boolean, x1: number, y1: number) {
   const duR = Math.max(1e-6, rect.u1 - rect.u0), dvR = Math.max(1e-6, rect.v1 - rect.v0);
   const sx = (u: number) => (mirrorU ? ox + SW - ((u - rect.u0) / duR) * SW : ox + ((u - rect.u0) / duR) * SW);
   const sy = (v: number) => (mirrorV ? oy + ((v - rect.v0) / dvR) * SH : oy + ((rect.v1 - v) / dvR) * SH);
@@ -1154,16 +1154,16 @@ export function schemView(rect: Box4, ox: number, oy: number, SW: number, SH: nu
     areaMm: [[2, 2], [x1, 2], [x1, y1], [2, y1]].map(toMm),
   };
 }
-export type SchemView = ReturnType<typeof schemView>;
+type SchemView = ReturnType<typeof schemView>;
 /** Açılı levha şeridinin en ince kalınlığı (mm) = BAND_MIN px. */
-export const cutMinMm = (v: SchemView) => BAND_MIN * v.dvR / v.SH;
+const cutMinMm = (v: SchemView) => BAND_MIN * v.dvR / v.SH;
 /** Ekrandaki yan adı (dikeyde Left / Right, yatayda Top / Bottom); `lead` = aynasız görünüşte sol / üst taraf. */
-export const sideLabel = (vertical: boolean, lead: boolean, v: SchemView) =>
+const sideLabel = (vertical: boolean, lead: boolean, v: SchemView) =>
   (vertical ? (lead !== v.mirrorU ? 'Left' : 'Right') : (lead !== v.mirrorV ? 'Top' : 'Bottom'));
-export const edgeLabel = (vertical: boolean, k: EdgeKey | undefined, v: SchemView) => sideLabel(vertical, vertical ? k === 'uMin' : k === 'vMax', v);
-export const leafIds = (n: SolvedNode): string[] => treeLeaves(n).map(l => l.id);
+const edgeLabel = (vertical: boolean, k: EdgeKey | undefined, v: SchemView) => sideLabel(vertical, vertical ? k === 'uMin' : k === 'vMax', v);
+const leafIds = (n: SolvedNode): string[] => treeLeaves(n).map(l => l.id);
 /** Kökten düğüme kimlik yolu. */
-export function nodePath(root: SolvedNode, id: string): string[] {
+function nodePath(root: SolvedNode, id: string): string[] {
   const out: string[] = [];
   const dfs = (n: SolvedNode): boolean => {
     out.push(n.id);
@@ -1179,7 +1179,7 @@ export function nodePath(root: SolvedNode, id: string): string[] {
 
 type NearLike = { kind: Axis; a0: number; a1: number; c0: number; c1: number; poly?: Pt[]; ref?: unknown; joint?: unknown };
 /** Sınır levhası bandı (px): kalınlık ≥ BAND_MIN; dikdörtgen olmayan levhada `pts` gerçek zarf. `aligned` = bağlı derz. */
-export function bandGeom(np: NearLike, v: SchemView) {
+function bandGeom(np: NearLike, v: SchemView) {
   const vertical = np.kind === 'u';
   const along = vertical ? v.sx : v.sy, across = vertical ? v.sy : v.sx, clamp = vertical ? v.clampY : v.clampX;
   const [a0, a1] = widen(Math.min(along(np.a0), along(np.a1)), Math.max(along(np.a0), along(np.a1)), BAND_MIN);
@@ -1194,15 +1194,15 @@ export function bandGeom(np: NearLike, v: SchemView) {
   }
   return { vertical, x, y, w, h, pts, aligned: !!np.ref && !!np.joint };
 }
-export const bandAxis = (b: Rect & { vertical: boolean }): ChipAxis =>
+const bandAxis = (b: Rect & { vertical: boolean }): ChipAxis =>
   ({ cx: b.x + b.w / 2, cy: b.y + b.h / 2, ux: b.vertical ? 0 : 1, uy: b.vertical ? 1 : 0, half: (b.vertical ? b.h : b.w) / 2 });
 /** Açılı levha şeridi (px): ağırlık merkezi ve okunur yöndeki açısı. */
-export function cutBandGeom(cb: { poly: Pt[]; dir: Pt }, v: SchemView) {
+function cutBandGeom(cb: { poly: Pt[]; dir: Pt }, v: SchemView) {
   const pts = cb.poly.map(v.toPx);
   const cx = pts.reduce((a, q) => a + q.x, 0) / pts.length, cy = pts.reduce((a, q) => a + q.y, 0) / pts.length;
   return { pts, cx, cy, deg: readableDeg(Math.atan2((v.mirrorV ? 1 : -1) * cb.dir.y, (v.mirrorU ? -1 : 1) * cb.dir.x) * 180 / Math.PI) };
 }
-export const cutAxis = (cb: { pts: Pt[]; cx: number; cy: number; deg: number }): ChipAxis => {
+const cutAxis = (cb: { pts: Pt[]; cx: number; cy: number; deg: number }): ChipAxis => {
   const rad = cb.deg * Math.PI / 180, ux = Math.cos(rad), uy = Math.sin(rad);
   return { cx: cb.cx, cy: cb.cy, ux, uy, half: Math.max(...cb.pts.map(q => Math.abs((q.x - cb.cx) * ux + (q.y - cb.cy) * uy))) };
 };
@@ -1214,7 +1214,7 @@ const hiddenParts = (pts: Pt[], members: Box4[], v: SchemView) => members.flatMa
   return part.length >= 3 && Math.abs(polyArea(part)) > 0.5 ? [part] : [];
 });
 /** Üyelerin `dir` yönündeki en uzun kenarı (eğik kenar). */
-export function longestEdgeAlong<M extends { poly?: Pt[] }>(members: M[], dir: Pt, keep: (m: M) => boolean = () => true) {
+function longestEdgeAlong<M extends { poly?: Pt[] }>(members: M[], dir: Pt, keep: (m: M) => boolean = () => true) {
   let best: { a: Pt; b: Pt; len: number; m: M } | null = null;
   for (const m of members) {
     if (!m.poly || !keep(m)) continue;
@@ -1228,14 +1228,14 @@ export function longestEdgeAlong<M extends { poly?: Pt[] }>(members: M[], dir: P
   return best;
 }
 /** Eğik kenarlar: kesilen kenarı olan her açılı şeridin, üyelerdeki en uzun eşyönlü kenarı. Düz kenar zincirlerinde o kenar GÖSTERİLMEZ. */
-export const slopeSegsOf = <C extends { edge: EdgeKey | null; dir: Pt }, M extends { poly?: Pt[] }>(cutBands: C[], members: M[]) =>
+const slopeSegsOf = <C extends { edge: EdgeKey | null; dir: Pt }, M extends { poly?: Pt[] }>(cutBands: C[], members: M[]) =>
   cutBands.flatMap(cb => {
     if (!cb.edge) return [];
     const best = longestEdgeAlong(members, cb.dir);
     return best ? [{ cb, edge: cb.edge, ...best }] : [];
   });
 /** Eğik kenar pill'i: kenarın ortasında, kenar yönünde döndürülmüş; `off` px parçanın içine (+) / dışına (−). */
-export function slopePill(sg: { a: Pt; b: Pt; m: { poly?: Pt[] } }, v: SchemView, fs: number, item: ChainItem, off: number): Pill {
+function slopePill(sg: { a: Pt; b: Pt; m: { poly?: Pt[] } }, v: SchemView, fs: number, item: ChainItem, off: number): Pill {
   const a = v.toPx(sg.a), b = v.toPx(sg.b), mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
   const L = Math.hypot(b.x - a.x, b.y - a.y) || 1, tx = (b.x - a.x) / L, ty = (b.y - a.y) / L;
   const poly = sg.m.poly!, cxm = poly.reduce((s0, q) => s0 + v.sx(q.x), 0) / poly.length, cym = poly.reduce((s0, q) => s0 + v.sy(q.y), 0) / poly.length;
@@ -1264,7 +1264,7 @@ const clampSpan = (sp: [number, number], c: [number, number]): [number, number] 
   return hi - lo > 1 ? [lo, hi] : sp;
 };
 /** Ölçü zincirleri + boşluk şeritleri; `outline` = kutunun (açılı) mm çokgeni. */
-export function chainKit(v: SchemView, outline: (r: Box4) => Pt[]) {
+function chainKit(v: SchemView, outline: (r: Box4) => Pt[]) {
   const chains: Chain[] = [], strips: Rect[] = [];
   const slots = new Map<string, { h: number; v: number }>();   // bölge başına aynı yöndeki zincir sayısı (kademe)
   const memo = new Map<string, Pt[]>();
@@ -1303,7 +1303,7 @@ export function chainKit(v: SchemView, outline: (r: Box4) => Pt[]) {
   };
 }
 type ChainKit = ReturnType<typeof chainKit>;
-export type ChainParts<N extends SolvedNode> = {
+type ChainParts<N extends SolvedNode> = {
   size: (P: SplitOf<N>, i: number, a: number, b: number, horiz: boolean) => ChainItem;
   /** Bölme yokken alanın tamamı (`ax` yönünde). */
   full: (ax: Axis, on: N) => ChainItem[];
@@ -1315,7 +1315,7 @@ export type ChainParts<N extends SolvedNode> = {
   edge?: (n: N, horiz: boolean, end: boolean, at: number, on?: N) => ChainItem | null;
 };
 /** Seçili bölgenin zincirleri: bölmede kendi ölçüleri, yaprakta üst bölmedeki yeri. */
-export function regionChains<N extends SolvedNode>(kit: ChainKit, root: N, n: N, parts: ChainParts<N>) {
+function regionChains<N extends SolvedNode>(kit: ChainKit, root: N, n: N, parts: ChainParts<N>) {
   const gap = (P: SplitOf<N>, k: number, a: number, b: number, on: N, clampOn?: N): ChainItem[] => {
     if (parts.hideGap?.(P, k)) return [];
     kit.strip(P.axis, a, b, crossOf(on, P.axis));
@@ -1368,7 +1368,7 @@ export function regionChains<N extends SolvedNode>(kit: ChainKit, root: N, n: N,
 
 /** Çakışma önlemi: ölçü pill'leri sabit boşluk pill'lerine çarpmayan ilk şeride, sonra boşluk pill'leri (hiçbiri gizlenmez).
  *  Kilit ölçünün ucunda, çarpıyorsa karşı uç / yanlar. */
-export function layoutPills(chains: Chain[], v: SchemView, fs: number, slopePills: Pill[], W: number, H: number): Pill[] {
+function layoutPills(chains: Chain[], v: SchemView, fs: number, slopePills: Pill[], W: number, H: number): Pill[] {
   type LanePill = Pill & { fixed: boolean };
   const chainPills = chains.map(ch => ({ ch, all: ch.items.map((it): LanePill => {
     const { pw, ph } = pillSize(it.txt, fs);
@@ -1425,7 +1425,7 @@ export function layoutPills(chains: Chain[], v: SchemView, fs: number, slopePill
   return pills;
 }
 /** Bant rozeti çarpıyorsa bant boyunca kaydırılır; parça etiket bloğu da engeldir. */
-export function chipPlacer(pills: Pill[], members: Box4[], v: SchemView, fsT: number) {
+function chipPlacer(pills: Pill[], members: Box4[], v: SchemView, fsT: number) {
   const obstacles = pills.flatMap(p => {
     const o = [{ x: p.cx, y: p.cy, r: Math.max(p.pw, p.ph) / 2 }];
     if (p.lock) o.push({ ...p.lock, r: LOCK_R });
@@ -1449,7 +1449,7 @@ export function chipPlacer(pills: Pill[], members: Box4[], v: SchemView, fsT: nu
 /* ───────────── DÜZENLEME ───────────── */
 
 /** Şema değer düzenleme oturumu: kutu grup / seçim değişince kapanır — ağaç değişince KAPANMAMALI (canlı önizleme her tuşta yazar). */
-export function useSchemEdit(
+function useSchemEdit(
   onBegin: (() => unknown) | undefined, onCancel: ((snap: unknown) => void) | undefined, groupId: string, hasSel: boolean, selKey: string,
 ) {
   const ed = useEditSession<SchemEdit>(onBegin, onCancel);
@@ -1459,7 +1459,7 @@ export function useSchemEdit(
 }
 type SchemEditSession = ReturnType<typeof useSchemEdit>;
 /** Değer kutusu: her tuşta canlı önizleme; Enter / blur onaylar (geçersiz → önizleme geri alınır), Esc iptal eder. */
-export function ChainEditInput({ ed, find }: { ed: SchemEditSession; find: (key: string) => EditTarget | undefined }) {
+function ChainEditInput({ ed, find }: { ed: SchemEditSession; find: (key: string) => EditTarget | undefined }) {
   const { editing, setEditing } = ed;
   const at = editing ? find(editing.key) : undefined;
   if (!editing || !at) return null;
@@ -1490,7 +1490,7 @@ const HatchDef = ({ id, stroke, w }: { id: string; stroke: string; w: number }) 
   </pattern>
 );
 /** Şema çerçevesi: önizleme kutusu, SVG (parça gradyanları, levha taramaları, alan zemini) ve SVG üstü katman (değer kutusu). */
-export function SchemFrame({ wrapRef, width, height, gid, view, overlay, children }: {
+function SchemFrame({ wrapRef, width, height, gid, view, overlay, children }: {
   wrapRef: React.RefObject<HTMLDivElement>; width: number; height: number; gid: string; view: SchemView; overlay: React.ReactNode; children: React.ReactNode;
 }) {
   return (
@@ -1512,7 +1512,7 @@ export function SchemFrame({ wrapRef, width, height, gid, view, overlay, childre
   );
 }
 /** Levha bandı (taralı); warm = sıcak ton (bini / bağlı derz). */
-export const BandFill = ({ gid, pts, warm }: { gid: string; pts: Pt[]; warm: boolean }) => (
+const BandFill = ({ gid, pts, warm }: { gid: string; pts: Pt[]; warm: boolean }) => (
   <g style={NO_PTR}>
     <path d={ptsPath(pts)} fill={warm ? '#fbe3d1' : '#e5dfd5'} />
     <path d={ptsPath(pts)} fill={hatch(gid, warm)} />
@@ -1520,7 +1520,7 @@ export const BandFill = ({ gid, pts, warm }: { gid: string; pts: Pt[]; warm: boo
   </g>
 );
 /** Bandın parçaların altında kalan kısımları (kesikli). */
-export const HiddenParts = ({ gid, pts, warm, members, view }: { gid: string; pts: Pt[]; warm: boolean; members: Box4[]; view: SchemView }) => (
+const HiddenParts = ({ gid, pts, warm, members, view }: { gid: string; pts: Pt[]; warm: boolean; members: Box4[]; view: SchemView }) => (
   <>{hiddenParts(pts, members, view).map((hp, k) => (
     <g key={k} style={NO_PTR}>
       <path d={ptsPath(hp)} fill={hatch(gid, warm)} opacity={0.4} />
@@ -1529,7 +1529,7 @@ export const HiddenParts = ({ gid, pts, warm, members, view }: { gid: string; pt
   ))}</>
 );
 /** Bant tık alanı + üzerine gelince koyu bant + rozet. `rect` yoksa tık alanı bandın kendi çokgeni. */
-export function BandHit({ gid, pts, rect, warm, onClick, chip, title }: {
+function BandHit({ gid, pts, rect, warm, onClick, chip, title }: {
   gid: string; pts: Pt[]; rect?: Rect; warm: boolean; onClick?: (e: React.MouseEvent) => void; chip?: React.ReactNode; title: string;
 }) {
   const d = ptsPath(pts);
@@ -1548,7 +1548,7 @@ export function BandHit({ gid, pts, rect, warm, onClick, chip, title }: {
   );
 }
 /** Boşluk şeritleri (turuncu); açılı kesimde alana kırpılır. */
-export const FocusStrips = ({ strips, clip }: { strips: Rect[]; clip: Pt[] | null }) => (
+const FocusStrips = ({ strips, clip }: { strips: Rect[]; clip: Pt[] | null }) => (
   <>{strips.map((r, i) => {
     const sp = [{ x: r.x, y: r.y }, { x: r.x + r.w, y: r.y }, { x: r.x + r.w, y: r.y + r.h }, { x: r.x, y: r.y + r.h }];
     const cl = clip ? clipPolyToConvex(sp, clip) : sp;
@@ -1557,7 +1557,7 @@ export const FocusStrips = ({ strips, clip }: { strips: Rect[]; clip: Pt[] | nul
   })}</>
 );
 /** Seçili bölge çerçevesi (bölme kesikli); açılı kesimle küçülmüş bölgede gerçek şekli (`shape`, mm). */
-export function SelOutline({ n, shape, view }: { n: Box4 & { kind: string }; shape: Pt[] | null; view: SchemView }) {
+function SelOutline({ n, shape, view }: { n: Box4 & { kind: string }; shape: Pt[] | null; view: SchemView }) {
   const split = n.kind === 'split';
   const line = { fill: '#ea580c', fillOpacity: split ? 0.05 : 0.0, stroke: '#ea580c', strokeWidth: 1.2, strokeDasharray: split ? '5 3' : undefined };
   if (shape && Math.abs(polyArea(shape)) < (n.u1 - n.u0) * (n.v1 - n.v0) - 1) {
@@ -1567,12 +1567,12 @@ export function SelOutline({ n, shape, view }: { n: Box4 & { kind: string }; sha
   return <g style={NO_PTR}><rect x={b.x0 - pad} y={b.y0 - pad} width={b.x1 - b.x0 + 2 * pad} height={b.y1 - b.y0 + 2 * pad} rx={3} {...line} /></g>;
 }
 /** Parça ipucu: başlık · W × H mm … — tık açıklaması · son. */
-export const memberTip = (head: string, m: Box4 & { poly?: Pt[] }, depth: number, tail: string) =>
+const memberTip = (head: string, m: Box4 & { poly?: Pt[] }, depth: number, tail: string) =>
   `${head} · ${Math.round(m.u1 - m.u0)} × ${Math.round(m.v1 - m.v0)} mm${m.poly ? ' · angled (cut by rotated reference)' : ''}`
   + ` — click: select the area, click again to go one level deeper (${depth} level${depth === 1 ? '' : 's'})`
   + ` · Shift/Ctrl+click: add another region · ${tail}`;
 /** Parça: kutu ya da açılı çokgen + no · W×H · tür; zincir pill'i yazıya biniyorsa W×H gizlenir. `extra` = açılım çizgisi. */
-export function MemberCell({ m, view, gid, on, inSel, lbl, tip, caption, fsT, pills, onPick, extra, badge, leafId, status, labelUp }: {
+function MemberCell({ m, view, gid, on, inSel, lbl, tip, caption, fsT, pills, onPick, extra, badge, leafId, status, labelUp }: {
   m: Box4 & { poly?: Pt[] }; view: SchemView; gid: string; on: boolean; inSel: boolean; lbl: string; tip: string; caption: string | null; fsT: number;
   pills: Pill[]; onPick: (additive: boolean) => void; extra?: (b: PxBox, pts: Pt[] | null) => React.ReactNode;
   /** Parçanın üstünde tıklanır rozet (tür yazısının yerinde, her zaman görünür) — çekmece kapağında "+ Drawer" / "✓ Rail 550". */
@@ -1634,7 +1634,7 @@ export function MemberCell({ m, view, gid, on, inSel, lbl, tip, caption, fsT, pi
   );
 }
 /** Zincir pill'leri: boşluk, pasif ölçü, ölçü + kilit. Alanın tamamı sınırlardan gelir (`bounds`). */
-export function ChainPills({ pills, ed, bounds }: { pills: Pill[]; ed: SchemEditSession; bounds: string }) {
+function ChainPills({ pills, ed, bounds }: { pills: Pill[]; ed: SchemEditSession; bounds: string }) {
   const edit = (p: Pill) => (e: React.MouseEvent) => { stop(e); ed.begin({ key: p.key, v: p.item.txt }); };
   return (
     <>{pills.map(p => {
@@ -1682,10 +1682,10 @@ export function DoorSchematic({
   addObstacles, onEditBegin, onEditCancel, drawerPick, hingeMarks, handleCells, onHandlePoint,
 }: {
   group: DoorGroup; selectedIndex: number; memberLabels: string[];
-  /** MENTEŞELER (HingeService.doorHingeMarks): kapak (`yaprak:kanat`) → menteşeler; `f` = menteşe kenarı boyunca EKRANDAKİ yeri (düşey kenarda
+  /** MENTEŞELER (HardwareService.doorHingeMarks): kapak (`yaprak:kanat`) → menteşeler; `f` = menteşe kenarı boyunca EKRANDAKİ yeri (düşey kenarda
    *  alttan, yatay kenarda soldan 0…1). Kapağın menteşe kenarında küçük nokta: turuncu dolu = frenli, içi boş = frensiz, kırmızı = yerleşmiyor. */
   hingeMarks?: Record<string, Array<{ f: number; soft: boolean; ok: boolean }>>;
-  /** KULPLAR (HingeService.doorHandleCells): kapak (`yaprak:kanat`) → takılı kulpların kutuları + yedi nokta, kapağın sol-alt köşesinden 0…1. */
+  /** KULPLAR (HardwareService.doorHandleCells): kapak (`yaprak:kanat`) → takılı kulpların kutuları + yedi nokta, kapağın sol-alt köşesinden 0…1. */
   handleCells?: Record<string, { n: number; marks: Array<{ x0: number; y0: number; x1: number; y1: number; ok: boolean; ghost?: boolean }>; points: Array<{ id: string; x: number; y: number; on: boolean; open: boolean }> }>;
   /** açık bir kulp noktasına tık: (yaprak:kanat, nokta) */
   onHandlePoint?: (key: string, point: string) => void;
@@ -2594,7 +2594,7 @@ const SIDE_TONE = {
   wood: { fill: '#f6ecd4', line: '#8a8073', bottom: '#e9dab8' }, metal: { fill: '#e9edf0', line: '#8b939b', bottom: '#f3e8cf' },
   rail: '#c7cdd3', carrier: '#8f979f', railLine: '#5f676f', hole: '#2b2622',
 } as const;
-export type DrawerSideKey = 'frontBottom' | 'boxHeight';
+type DrawerSideKey = 'frontBottom' | 'boxHeight';
 export function DrawerSideSchematic({ scene, height, hint, onHint, onPickDrawer, onEditA, onEditB, onDepth, onFix }: {
   scene: DrawerSideScene; /** kabın en çok yüksekliği (px) — resim çekmecelere odaklanır, gereken kadarını kullanır */ height: number;
   hint: string | null; onHint: (k: DrawerSideKey | null) => void;

@@ -11,15 +11,15 @@ const TAU = Math.PI * 2;
 const LEN_EPS = 1e-6;   // mm — bu kadar yakın iki nokta aynı sayılır
 const ANG_EPS = 1e-7;
 export const P = (x: number, y: number): P2 => ({ x, y });
-const add = (a: P2, b: P2): P2 => ({ x: a.x + b.x, y: a.y + b.y });
-const sub = (a: P2, b: P2): P2 => ({ x: a.x - b.x, y: a.y - b.y });
-const mul = (a: P2, k: number): P2 => ({ x: a.x * k, y: a.y * k });
-const dot = (a: P2, b: P2) => a.x * b.x + a.y * b.y;
-const cross = (a: P2, b: P2) => a.x * b.y - a.y * b.x;
+export const add = (a: P2, b: P2): P2 => ({ x: a.x + b.x, y: a.y + b.y });
+export const sub = (a: P2, b: P2): P2 => ({ x: a.x - b.x, y: a.y - b.y });
+export const mul = (a: P2, k: number): P2 => ({ x: a.x * k, y: a.y * k });
+export const dot = (a: P2, b: P2) => a.x * b.x + a.y * b.y;
+export const cross = (a: P2, b: P2) => a.x * b.y - a.y * b.x;
 const vlen = (a: P2) => Math.hypot(a.x, a.y);
 export const dist = (a: P2, b: P2) => Math.hypot(a.x - b.x, a.y - b.y);
 const unit = (a: P2): P2 => { const l = vlen(a); return l < 1e-12 ? { x: 1, y: 0 } : { x: a.x / l, y: a.y / l }; };
-const perp = (a: P2): P2 => ({ x: -a.y, y: a.x });           // +90° (sola)
+export const perp = (a: P2): P2 => ({ x: -a.y, y: a.x });           // +90° (sola)
 const angOf = (a: P2) => Math.atan2(a.y, a.x);
 const polar = (a: number, r = 1): P2 => ({ x: Math.cos(a) * r, y: Math.sin(a) * r });
 const lerp = (a: P2, b: P2, t: number): P2 => ({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t });
@@ -35,7 +35,7 @@ const rotAbout = (p: P2, c: P2, a: number): P2 => {
 };
 const same = (a: P2, b: P2, tol = LEN_EPS) => Math.abs(a.x - b.x) <= tol && Math.abs(a.y - b.y) <= tol;
 export const deg = (r: number) => r * 180 / Math.PI;
-export const rad = (d: number) => d * Math.PI / 180;
+const rad = (d: number) => d * Math.PI / 180;
 /** Komut satırı sayı biçimi: en çok 4 ondalık, sondaki sıfırlar atılır. */
 export const fmt = (n: number, d = 4) => { const s = (Math.abs(n) < 0.5 * 10 ** -d ? 0 : n).toFixed(d); return s.includes('.') ? s.replace(/\.?0+$/, '') : s; };
 
@@ -43,9 +43,9 @@ export const fmt = (n: number, d = 4) => { const s = (Math.abs(n) < 0.5 * 10 ** 
 export type LineS = { t: 'line'; a: P2; b: P2 };
 export type CircleS = { t: 'circle'; c: P2; r: number };
 /** Yay her zaman a0 → a1 saat yönünün tersine. */
-export type ArcS = { t: 'arc'; c: P2; r: number; a0: number; a1: number };
+type ArcS = { t: 'arc'; c: P2; r: number; a0: number; a1: number };
 /** mx: merkezden büyük eksen ucuna vektör; ratio = küçük/büyük; a0/a1 (parametre açısı) verilmişse elips yayı. */
-export type EllipseS = { t: 'ellipse'; c: P2; mx: P2; ratio: number; a0?: number; a1?: number };
+type EllipseS = { t: 'ellipse'; c: P2; mx: P2; ratio: number; a0?: number; a1?: number };
 /** b (bulge): bu köşeden sonrakine giden parçanın yay katsayısı = tan(açı/4); + saat yönünün tersi. */
 export type PV = { x: number; y: number; b?: number };
 export type PlineS = { t: 'pline'; v: PV[]; closed?: boolean };
@@ -256,7 +256,7 @@ function xPrim(p: Prim, q: Prim): P2[] {
   const A = p as Arc, B = q as Arc;
   return xCC(A.c, A.r, B.c, B.r).filter(pt => arcT(A, pt) !== null && arcT(B, pt) !== null);
 }
-export function intersectShapes(a: Shape2, b: Shape2): P2[] {
+function intersectShapes(a: Shape2, b: Shape2): P2[] {
   const out: P2[] = [];
   for (const p of primsOf(a)) for (const q of primsOf(b)) out.push(...xPrim(p, q));
   return dedupe(out);
@@ -294,7 +294,7 @@ export function tessellate(s: Shape2 | Geo, step = Math.PI / 36): P2[] {
   }
   return out;
 }
-export function bboxOf(s: Shape2): { min: P2; max: P2 } {
+function bboxOf(s: Shape2): { min: P2; max: P2 } {
   const pts = tessellate(s, Math.PI / 24);
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
   for (const p of pts) { x0 = Math.min(x0, p.x); y0 = Math.min(y0, p.y); x1 = Math.max(x1, p.x); y1 = Math.max(y1, p.y); }
@@ -320,7 +320,7 @@ const mMirror = (p: P2, q: P2): M2 => {
 };
 const mApply = (m: M2, p: P2): P2 => ({ x: m.a * p.x + m.c * p.y + m.e, y: m.b * p.x + m.d * p.y + m.f });
 const mVec = (m: M2, v: P2): P2 => ({ x: m.a * v.x + m.c * v.y, y: m.b * v.x + m.d * v.y });
-export function transformShape<T extends Shape2>(s: T, m: M2): T {
+function transformShape<T extends Shape2>(s: T, m: M2): T {
   const det = m.a * m.d - m.b * m.c, k = Math.sqrt(Math.abs(det)), flip = det < 0;
   switch (s.t) {
     case 'line': return { ...s, a: mApply(m, s.a), b: mApply(m, s.b) };
@@ -426,7 +426,7 @@ const sortedParams = (s: Shape2, cutters: Shape2[]): number[] => {
   return us.filter((u, i) => i === 0 || u - us[i - 1] > 1e-7);
 };
 /** Tıklanan parçayı en yakın kesişimler arasında keser. keep: kalan parçalar, cut: çıkan parça. Kesişim yoksa nesnenin tamamı çıkar. */
-export function trimAt(s: Shape2, pick: P2, cutters: Shape2[]): { keep: Shape2[]; cut: Shape2 } | null {
+function trimAt(s: Shape2, pick: P2, cutters: Shape2[]): { keep: Shape2[]; cut: Shape2 } | null {
   const n = primsOf(s).length;
   if (!n) return null;
   const us = sortedParams(s, cutters), u = closestOn(s, pick).u;
@@ -448,7 +448,7 @@ export function trimAt(s: Shape2, pick: P2, cutters: Shape2[]): { keep: Shape2[]
   return cut ? { keep, cut } : null;
 }
 /** Açık nesnenin tıklanan uca yakın ucunu en yakın sınıra kadar uzatır. */
-export function extendAt(s: Shape2, pick: P2, bounds: Shape2[]): Shape2 | null {
+function extendAt(s: Shape2, pick: P2, bounds: Shape2[]): Shape2 | null {
   if (isClosedShape(s)) return null;
   const ps = primsOf(s), n = ps.length;
   if (!n) return null;
@@ -487,7 +487,7 @@ function offsetPrim(p: Prim, d: number): Prim | null {
   return null;
 }
 /** side noktasının bulunduğu tarafa d kadar öteler (d verilmezse side'dan geçer). */
-export function offsetShape(s: Shape2, d: number | null, side: P2): Shape2 | null {
+function offsetShape(s: Shape2, d: number | null, side: P2): Shape2 | null {
   const ps = primsOf(s);
   if (!ps.length || ps.some(p => p.k === 'e')) return null;
   const c = closestOn(s, side), tan = primTan(ps[c.i], c.t);
@@ -688,7 +688,7 @@ export const pointInPoly = (p: P2, poly: P2[]) => {
   return inside;
 };
 /** Döngü parçası: `mid` varsa start→to arası yay o noktadan geçer; `bez` varsa kübik Bezier (iki kontrol noktası — elips yayı); yoksa doğru. */
-export type ProfileSeg = { to: P2; mid?: P2; bez?: [P2, P2] };
+type ProfileSeg = { to: P2; mid?: P2; bez?: [P2, P2] };
 /** Kapalı profil: saat yönünün tersine; depth = kaç döngünün içinde (çift = dolu bölge, tek = ada/delik). */
 export interface ProfileLoop { start: P2; segs: ProfileSeg[]; pts: P2[]; depth: number }
 /** Kapalı döngüler: kapalı nesneler doğrudan, açıklar uç uca zincirlenir (kapanmayan → `open`). Elips yayları ≤ 45° kübik Bezier'e bölünür:
@@ -773,12 +773,12 @@ export const moveShape = <T extends Shape2>(s: T, d: P2): T => transformShape(s,
 // ── PARAMETRİK NOKTALAR ──
 // Kontrol noktaları: doğru 2 uç · yay uçlar (açı korunur) · polyline köşeler · daire / elips merkez. X ve Y ayrı bağlanır:
 // L / R kenardan, C ortadan, P oran, F formül (W, H + çağıranın değişkenleri BW / BH / BD, özel parametreler).
-export type BindKind = 'L' | 'R' | 'C' | 'P';
+type BindKind = 'L' | 'R' | 'C' | 'P';
 export type SketchBind = { k: BindKind; v: number } | { k: 'F'; e: string };
 export interface PtBind { x: SketchBind; y: SketchBind }
 /** Düzenleyicide noktanın bağ TERCİHİ: yalnız tür saklanır, değer her zaman çizimdeki koordinattan türetilir (F'de ifade saklanır). */
-export type AxisPref = { k: BindKind } | { k: 'F'; e: string };
-export interface PtPref { x?: AxisPref; y?: AxisPref }
+type AxisPref = { k: BindKind } | { k: 'F'; e: string };
+interface PtPref { x?: AxisPref; y?: AxisPref }
 /** Bağlanmamış noktaların varsayılanı: kenar türü ya da 'A' = en yakın kenar. */
 export type BindDefault = 'L' | 'R' | 'C' | 'A';
 
@@ -840,7 +840,7 @@ export function bindCoord(b: SketchBind, size: number, vars: Record<string, numb
   }
 }
 /** Koordinattan bağ: tür verilir, değer o anki yüz ölçüsünden türetilir (nokta yerinde kalır). */
-export function bindFrom(k: BindKind, coord: number, size: number): SketchBind {
+function bindFrom(k: BindKind, coord: number, size: number): SketchBind {
   const r = (n: number, d: number) => Math.round(n * d) / d;
   return { k, v: k === 'L' ? r(coord, 1000) : k === 'R' ? r(size - coord, 1000) : k === 'C' ? r(coord - size / 2, 1000) : size > LEN_EPS ? r(coord / size, 1e6) : 0 };
 }
@@ -927,7 +927,7 @@ export const prefsOf = (pts: PtBind[] | undefined): PtPref[] | undefined =>
 // ölçüsüz yay rijittir. Uç uca değen nesneler tek çerçevedir; her çerçevenin SABİT noktası (pin; yoksa orijine en yakın köşe) yerinde kalır.
 /** Nesnenin ölçü alabilen parçaları (sıra = Entity.sd / adımın dims'i): doğru 1 · yay 1 · polyline kenarları. a / b: ctrlPoints sırası;
  *  sw: yay süpürmesi (işaretli; 0 = doğru). */
-export interface SegRef { a: number; b: number; sw: number }
+interface SegRef { a: number; b: number; sw: number }
 export function segsOf(s: Shape2): SegRef[] {
   if (s.t === 'line') return [{ a: 0, b: 1, sw: 0 }];
   if (s.t === 'arc') return [{ a: 0, b: 1, sw: ccwDelta(s.a0, s.a1) || TAU }];
@@ -986,14 +986,14 @@ function lexSolve(m: number, tiers: Tier[]): number[] {
   }
   return x;
 }
-export type DimList = ((string | null | undefined)[] | null | undefined)[];
+type DimList = ((string | null | undefined)[] | null | undefined)[];
 /** Kenarların TASARIM yönleri (radyan, sıra = segsOf): çözüm bir kenarı çizildiği yönden saptırdıysa asıl yönü burada saklanır, sonraki
  *  çözümler ona göre yapılır → ölçüler yeniden tutarlı olunca kenar çizildiği yöne döner (yön birikmez). null = şu anki yönü. */
-export type AngList = ((number | null | undefined)[] | null | undefined)[];
+type AngList = ((number | null | undefined)[] | null | undefined)[];
 export const hasDims = (dims: DimList | undefined | null) => !!dims?.some(d => d?.some(Boolean));
 /** Doğrusal çözümün karşılayamadığı ölçü kümesi (kapalı çevre fazla ölçülü / çelişik) — yönleri uyarlayan çözüme geçilir. */
 class DimConflict extends Error {}
-export interface DimSolve {
+interface DimSolve {
   shapes: Shape2[]; anchors: P2[];
   /** ölçüler köşe açıları değiştirilerek karşılandı */ tilted: boolean;
   /** ölçülü çevre kendini kesiyor (bu hâliyle adım olamaz — ölçü girmeye engel değildir) */ crossed: boolean;
@@ -1237,9 +1237,9 @@ export const SNAP_LABEL: Record<SnapKind, string> = {
   endpoint: 'Endpoint', midpoint: 'Midpoint', center: 'Center', quadrant: 'Quadrant', intersection: 'Intersection',
   perpendicular: 'Perpendicular', tangent: 'Tangent', nearest: 'Nearest',
 };
-export interface SnapHit { p: P2; kind: SnapKind }
+interface SnapHit { p: P2; kind: SnapKind }
 /** İmlece tol içinde en uygun yakalama noktası. from: son nokta (dik / teğet için). */
-export function findSnap(q: P2, tol: number, shapes: Shape2[], on: Record<SnapKind, boolean>, from: P2 | null): SnapHit | null {
+function findSnap(q: P2, tol: number, shapes: Shape2[], on: Record<SnapKind, boolean>, from: P2 | null): SnapHit | null {
   const near: { s: Shape2; ps: Prim[]; hit: boolean }[] = [];
   for (const s of shapes) {
     const ps = primsOf(s), hit = ps.some(p => primClosest(p, q).d <= tol);
@@ -1302,9 +1302,9 @@ export interface DraftPlane { id: string; kind: 'ground' | 'face'; shapeId?: str
 export const GROUND_PLANE: DraftPlane = { id: 'ground', kind: 'ground', origin: [0, 0, 0], u: [1, 0, 0], v: [0, 0, -1], n: [0, 1, 0], label: 'Ground' };
 
 export interface Opt { label: string; key: string }
-export interface Mods { shift: boolean; ctrl: boolean; ent: Entity | null }
+interface Mods { shift: boolean; ctrl: boolean; ent: Entity | null }
 /** Komutun beklediği girdi. point: nokta (yakalama + ortho/polar); pick: nesne; value: yalnız klavye. */
-export interface Req {
+interface Req {
   prompt: string; kind: 'point' | 'pick' | 'value';
   opts?: Opt[]; def?: string; base?: P2 | null;
   /** Yazılan sayı komuta verilir (yoksa base'den "doğrudan mesafe" noktasına çevrilir). */
@@ -1313,14 +1313,14 @@ export interface Req {
   filter?: (e: Entity) => boolean;
   preview?: (cur: P2, m: Mods) => Geo[];
 }
-export type Ev = { k: 'pt'; p: P2; ent: Entity | null; shift: boolean; ctrl: boolean } | { k: 'opt'; key: string } | { k: 'num'; v: number } | { k: 'enter' };
+type Ev = { k: 'pt'; p: P2; ent: Entity | null; shift: boolean; ctrl: boolean } | { k: 'opt'; key: string } | { k: 'num'; v: number } | { k: 'enter' };
 type G<T = void> = Generator<Req, T, Ev>;
 
-export interface CmdView { id: string; label: string; prompt: string; opts: Opt[]; def?: string; kind: Req['kind']; hasBase: boolean; num: boolean }
-export interface CursorView { p: P2; raw: P2; snap: SnapHit | null; track: { from: P2; ang: number; kind: 'ortho' | 'polar' | 'lock' } | null; base: P2 | null;
+export interface CmdView { id: string; label: string; prompt: string; opts: Opt[]; def?: string; kind: Req['kind']; num: boolean }
+interface CursorView { p: P2; raw: P2; snap: SnapHit | null; track: { from: P2; ang: number; kind: 'ortho' | 'polar' | 'lock' } | null; base: P2 | null;
   /** Sahnedeki başka bir nesneden yakalanan noktanın gerçek yeri (dünya); p onun düzleme izdüşümüdür. */ at?: V3 | null }
-export interface Aids { ortho: boolean; polar: boolean; polarStep: number; osnap: boolean; dyn: boolean; snaps: Record<SnapKind, boolean> }
-export interface DraftState {
+interface Aids { ortho: boolean; polar: boolean; polarStep: number; osnap: boolean; dyn: boolean; snaps: Record<SnapKind, boolean> }
+interface DraftState {
   planes: DraftPlane[]; activePlane: string; planePick: boolean;
   entities: Entity[]; selection: string[]; hoverId: string | null;
   undoStack: Entity[][]; redoStack: Entity[][];
@@ -1353,7 +1353,7 @@ export interface DraftState {
   /** Yüz çiziminde izolasyon: yalnız hedef (panel ya da gövde) çizilir, diğer paneller gizlenir. */
   isolate: DraftIsolate | null;
   /** Çizim adımı düzenleme oturumu: adımın nesneleri geçici olarak bu düzlemde durur. */
-  session: { targetId: string; featureId: string; name: string; planeId: string; /** hedef duvar / kolon / kiriş */ space?: boolean; /** duvar bloğunun planı düzenleniyor (SketchHost.WallPlan) */ walls?: boolean; /** tezgahın hattı düzenleniyor (SketchHost.TopPlan) */ top?: boolean; /** panelin büküm çizgisi çiziliyor (DraftView.editBendLine; hedef = panel) */ bend?: boolean } | null;
+  session: { targetId: string; featureId: string; name: string; planeId: string; /** hedef duvar / kolon / kiriş */ space?: boolean; /** duvar bloğunun planı düzenleniyor (DraftView.WallPlan) */ walls?: boolean; /** tezgahın hattı düzenleniyor (DraftView.TopPlan) */ top?: boolean; /** panelin büküm çizgisi çiziliyor (DraftView.editBendLine; hedef = panel) */ bend?: boolean } | null;
   /** Yeni çizilen nesneler REFERANS çizgi olur (Sketch panelindeki Line | Reference). */
   refLine: boolean;
   /** Çizim sürerken sahnenin gerisi: olduğu gibi · flu (Focus) · gizli (Isolate) — modül düzenlemesindeki düğmelerin aynısı (Scene.FocusControl). */
@@ -1575,7 +1575,7 @@ function resolve(m: NonNullable<typeof lastMove>): { cursor: CursorView; ent: En
 /** Depodaki komut görünümünü, imleci ve önizlemeyi yeniler. */
 function refresh() {
   const view: CmdView | null = gen && req && curDef
-    ? { id: curDef.id, label: curDef.label, prompt: req.prompt, opts: req.opts ?? [], def: req.def, kind: req.kind, hasBase: !!req.base, num: !!req.num } : null;
+    ? { id: curDef.id, label: curDef.label, prompt: req.prompt, opts: req.opts ?? [], def: req.def, kind: req.kind, num: !!req.num } : null;
   const r = lastMove ? resolve(lastMove) : null;
   const at = r?.cursor.p ?? vars.lastPoint ?? P(0, 0);
   let preview: Geo[] = [];
@@ -1864,7 +1864,7 @@ export function chainLines(lines: LineS[], tol = 0.05): PlineS[] {
   return out;
 }
 /** Bileşik çizgi: `start` ile uç uca bağlı doğru / yay / açık polyline'lar tek polyline; çatallanmada durur. Kapalı / tek nesnede null. */
-export function chainOf(ents: Entity[], start: Entity, tol = 0.01): { ids: string[]; shape: PlineS } | null {
+function chainOf(ents: Entity[], start: Entity, tol = 0.01): { ids: string[]; shape: PlineS } | null {
   const linear = (e: Entity) => !isClosedShape(e) && e.t !== 'ellipse' && e.t !== 'circle';
   if (!linear(start)) return null;
   const pool = ents.filter(e => e.id !== start.id && !!e.ref === !!start.ref && !!e.cl === !!start.cl && linear(e)).map(e => ({ id: e.id, ps: primsOf(e) })).filter(x => x.ps.length);
@@ -3052,10 +3052,10 @@ function* JOIN(c: Ctx): G {
 }
 
 // ── Kayıt ──
-export interface CmdDef { id: string; label: string; group: 'draw' | 'modify'; family?: string; aliases: string[]; run: (c: Ctx) => G }
+interface CmdDef { id: string; label: string; group: 'draw' | 'modify'; family?: string; aliases: string[]; run: (c: Ctx) => G }
 const D = (id: string, label: string, run: (c: Ctx) => G, aliases: string[] = [], family?: string): CmdDef => ({ id, label, group: 'draw', family, aliases, run });
 const M = (id: string, label: string, run: (c: Ctx) => G, aliases: string[] = [], family?: string): CmdDef => ({ id, label, group: 'modify', family, aliases, run });
-export const COMMANDS: CmdDef[] = [
+const COMMANDS: CmdDef[] = [
   D('LINE', 'Line', LINE, ['L']),
   D('PLINE', 'Polyline', PLINE, ['PL', 'POLYLINE']),
   D('CIRCLE', 'Center, Radius', c => circleCR(c, false), ['C'], 'circle'),

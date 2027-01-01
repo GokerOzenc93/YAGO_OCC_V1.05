@@ -47,9 +47,9 @@ import { cancelDim, useDim } from './Dim';
 /** Dört duvar (köşe birleşimi bunların arasında). */
 /** Metal rayın taşıyıcısının (kızağın) üstü, rayın sıfırından — modül başında: yanağın oturma yüksekliği bundan türer. */
 const RAIL_CARRIER_H_ = 12.6;
-export const DRAWER_PARTS: DrawerWallKey[] = ['left', 'right', 'front', 'back'];
-export const DRAWER_SLOTS: DrawerSlot[] = ['left', 'right', 'front', 'back', 'notch', 'bottom', 'door'];
-export const DRAWER_SLOT_LABEL: Record<DrawerSlot, string> = { left: 'Left side', right: 'Right side', front: 'Front', back: 'Back', notch: 'Notch walls', bottom: 'Bottom', door: 'Door' };
+const DRAWER_PARTS: DrawerWallKey[] = ['left', 'right', 'front', 'back'];
+const DRAWER_SLOTS: DrawerSlot[] = ['left', 'right', 'front', 'back', 'notch', 'bottom', 'door'];
+const DRAWER_SLOT_LABEL: Record<DrawerSlot, string> = { left: 'Left side', right: 'Right side', front: 'Front', back: 'Back', notch: 'Notch walls', bottom: 'Bottom', door: 'Door' };
 export const DRAWER_TYPE_LABEL: Record<DrawerBoxType, string> = { wood: 'Wood box', metal: 'Metal box' };
 export const DRAWER_TYPE_SUB: Record<DrawerBoxType, string> = {
   wood: 'Four wooden walls and a bottom',
@@ -63,7 +63,7 @@ export const DRAWER_KIND_SUB: Record<DrawerBoxKind, string> = {
   sink: 'a notch at the back for the sink trap',
 };
 /** Köşe → [yan, ön / arka] parçası. */
-export const DRAWER_CORNERS: Record<DrawerCornerKey, [DrawerWallKey, DrawerWallKey]> = { fl: ['left', 'front'], fr: ['right', 'front'], bl: ['left', 'back'], br: ['right', 'back'] };
+const DRAWER_CORNERS: Record<DrawerCornerKey, [DrawerWallKey, DrawerWallKey]> = { fl: ['left', 'front'], fr: ['right', 'front'], bl: ['left', 'back'], br: ['right', 'back'] };
 /** Gövde yüzüne oturan parçalar (yüz normali). Sink kasanın öteki parçaları yüze oturmaz — köşeleri burada hesaplanır. */
 type DrawerFaceKey = DrawerWallKey | 'door';
 const FACE_N: Record<DrawerFaceKey, Vec3> = { left: [-1, 0, 0], right: [1, 0, 0], front: [0, 0, 1], back: [0, 0, -1], door: [0, 0, 1] };
@@ -81,7 +81,7 @@ const WALL_REL = (v: unknown, d: DrawerBottomRel): DrawerBottomRel => (v === 'gr
 const r1 = (n: number): number => Math.round(n * 10) / 10;
 
 /** Kasa tipinde / türünde bu yuva var mı: metal kutuda yanlar metal profil (panel değil), tahta ön yok; kertik panelleri yalnız sink kasada. */
-export const drawerSlotAllowed = (type: DrawerBoxType, slot: DrawerSlot, kind: DrawerBoxKind = 'standard'): boolean =>
+const drawerSlotAllowed = (type: DrawerBoxType, slot: DrawerSlot, kind: DrawerBoxKind = 'standard'): boolean =>
   (slot === 'notch' ? kind === 'sink' : type !== 'metal' || slot === 'back' || slot === 'bottom' || slot === 'door');
 /** Bu kasanın yuvaları (arayüz sırası). */
 export const drawerSlotsOf = (cfg: Pick<DrawerBoxConfig, 'type' | 'kind'>): DrawerSlot[] => DRAWER_SLOTS.filter(s => drawerSlotAllowed(cfg.type, s, cfg.kind));
@@ -149,7 +149,7 @@ export function normalizeDrawerConfig(raw: Partial<DrawerBoxConfig> | null | und
    Yerler KASANIN ön yüzünde (kasa-yerel: x enine 0 … w, y yukarı 0 … h); kasa dolaba yerleşince aynı kural dolaptan gelen ölçüye uygulanır.
    Sütunlar: iki yandan `side` içeride (kasa dar kalırsa tek sütun, ortada) + kasa `midFrom`'dan genişse ortada bir sütun daha.
    Satırlar: alttan `bottom`, üstten `top` (`rows` 1 ya da araları 16 mm'den azsa tek satır, yüksekliğin ortasında). */
-export const drawerFrontFixOn = (cfg: DrawerBoxConfig): boolean => cfg.frontFix.on && cfg.type === 'wood' && cfg.parts.front.on;
+const drawerFrontFixOn = (cfg: DrawerBoxConfig): boolean => cfg.frontFix.on && cfg.type === 'wood' && cfg.parts.front.on;
 export function drawerFrontFixPoints(cfg: DrawerBoxConfig, size: { w: number; h: number }): Array<{ x: number; y: number }> {
   if (!drawerFrontFixOn(cfg)) return [];
   const f = cfg.frontFix, { w, h } = size;
@@ -164,13 +164,13 @@ export function drawerFrontFixNote(cfg: DrawerBoxConfig): string | null {
   if (cfg.door.on && cfg.frontFix.doorDepth > cfg.door.thickness - 1.5) return `The door hole (${cfg.frontFix.doorDepth}) goes through the ${cfg.door.thickness} mm door`;
   return null;
 }
-export const defaultDrawerConfig = (type: DrawerBoxType): DrawerBoxConfig => clone(DRAWER_BOX_DEFAULTS[type].config);
+const defaultDrawerConfig = (type: DrawerBoxType): DrawerBoxConfig => clone(DRAWER_BOX_DEFAULTS[type].config);
 /** Gövdede saklı kasa ayarı (yoksa null). */
 export const drawerConfigOf = (body: Shape | undefined | null): DrawerBoxConfig | null =>
   (body?.parameters?.drawerBox ? normalizeDrawerConfig(body.parameters.drawerBox as DrawerBoxConfig) : null);
 const drawerBottomsOf = (bodyId: string, st = useAppStore.getState()): BackGroup[] => st.backGroups.filter(g => g.shapeId === bodyId && g.drawerBottom);
 /** VF hangi yuvanın: parça işaretinden (sink kasada arka iki parça = arka, kertik panelleri = kertik), taban kasanın arkalık grubundan. */
-export function drawerSlotOfVf(vf: VirtualFace | undefined | null, st = useAppStore.getState()): DrawerSlot | null {
+function drawerSlotOfVf(vf: VirtualFace | undefined | null, st = useAppStore.getState()): DrawerSlot | null {
   if (!vf) return null;
   if (vf.drawerPart) return PIECE_SLOT[vf.drawerPart];
   return vf.backGroupId && st.backGroups.some(g => g.id === vf.backGroupId && g.drawerBottom) ? 'bottom' : null;
@@ -187,7 +187,7 @@ export const drawerSlotVf = (bodyId: string, slot: DrawerSlot, st = useAppStore.
 export const drawerSlotOn = (cfg: DrawerBoxConfig, slot: DrawerSlot): boolean =>
   (slot === 'bottom' ? cfg.bottom.on : slot === 'door' ? cfg.door.on : slot === 'notch' ? drawerNotchPieces(cfg).length > 0 : cfg.parts[slot].on);
 /** Sink kasada açık kertik parçaları (kertik panelleri kapalıysa boş). */
-export const drawerNotchPieces = (cfg: DrawerBoxConfig): Array<'left' | 'right' | 'front'> => {
+const drawerNotchPieces = (cfg: DrawerBoxConfig): Array<'left' | 'right' | 'front'> => {
   const n = cfg.notch;
   return cfg.kind === 'sink' && n.walls.on ? (['left', 'front', 'right'] as const).filter(k => n.walls.pieces[k]) : [];
 };
@@ -196,8 +196,8 @@ export const drawerSlotThickness = (cfg: DrawerBoxConfig, slot: DrawerSlot): num
 /** Kapağın küpte kapladığı derinlik (kapak yoksa 0). Küp derinliği = kasa derinliği + bu. */
 export const drawerDoorDepth = (cfg: DrawerBoxConfig): number => (cfg.door.on ? cfg.door.thickness : 0);
 /** Tabanın ön kenarı neye bakar: ön duvar, yoksa kapak, o da yoksa hiçbir şey (taban küpün önünde biter). */
-export const drawerFrontBound = (cfg: DrawerBoxConfig): 'front' | 'door' | null => (cfg.parts.front.on ? 'front' : cfg.door.on ? 'door' : null);
-export type DrawerEdgeKey = DrawerWallKey | 'door' | 'notch';
+const drawerFrontBound = (cfg: DrawerBoxConfig): 'front' | 'door' | null => (cfg.parts.front.on ? 'front' : cfg.door.on ? 'door' : null);
+type DrawerEdgeKey = DrawerWallKey | 'door' | 'notch';
 /** Tabanın sınırladığı kenarlar (var olan duvarlar + ön sınır + sink kasada kertik panelleri) ve her birinin birleşimi. */
 export function drawerBottomEdges(cfg: DrawerBoxConfig): Array<{ key: DrawerEdgeKey; rel: DrawerBottomRel }> {
   const fb = drawerFrontBound(cfg);
@@ -210,13 +210,13 @@ export function drawerBottomEdges(cfg: DrawerBoxConfig): Array<{ key: DrawerEdge
 export const drawerBottomGrooved = (cfg: DrawerBoxConfig): boolean => drawerBottomEdges(cfg).some(e => e.rel === 'groove');
 
 /** HAZIR KURULUŞLAR (özet satırı): bilinen birleşim takımlarının adı. Elle karışık seçimde hiçbiri değildir. */
-export type DrawerBottomPreset = 'groove' | 'frontBackOn' | 'under';
-export const DRAWER_BOTTOM_PRESETS: Array<{ key: DrawerBottomPreset; label: string; sub: string; rel: DrawerBoxConfig['bottom']['rel'] }> = [
+type DrawerBottomPreset = 'groove' | 'frontBackOn' | 'under';
+const DRAWER_BOTTOM_PRESETS: Array<{ key: DrawerBottomPreset; label: string; sub: string; rel: DrawerBoxConfig['bottom']['rel'] }> = [
   { key: 'groove', label: 'All in a groove', sub: 'every wall has a groove', rel: { left: 'groove', right: 'groove', front: 'groove', back: 'groove', door: 'groove', notch: 'groove' } },
   { key: 'frontBackOn', label: 'Front & back on top', sub: 'sides grooved', rel: { left: 'groove', right: 'groove', front: 'nail', back: 'nail', door: 'groove', notch: 'groove' } },
   { key: 'under', label: 'Under the walls', sub: 'walls stand on it', rel: { left: 'nail', right: 'nail', front: 'nail', back: 'nail', door: 'butt', notch: 'nail' } },
 ];
-export function drawerBottomPresetOf(cfg: DrawerBoxConfig): DrawerBottomPreset | null {
+function drawerBottomPresetOf(cfg: DrawerBoxConfig): DrawerBottomPreset | null {
   const keys = drawerBottomEdges(cfg).map(e => e.key);
   return DRAWER_BOTTOM_PRESETS.find(p => keys.every(k => p.rel[k] === cfg.bottom.rel[k]))?.key ?? null;
 }
@@ -229,7 +229,7 @@ function keepLiveDrawerConfig(id: string, patch: Partial<Shape>): void {
   useAppStore.getState().updateShape(id, keep ? { ...patch, parameters: { ...patch.parameters, ...keep } } : patch);
 }
 /** Köşe birleşimlerinden VF sırası (önce gelen geçer); kapak her zaman en önde. Fırıldak dizilişte (döngü) yanlar önce. */
-export function drawerOrderFor(cfg: DrawerBoxConfig): { order: DrawerFaceKey[]; cyclic: boolean } {
+function drawerOrderFor(cfg: DrawerBoxConfig): { order: DrawerFaceKey[]; cyclic: boolean } {
   const door: DrawerFaceKey[] = cfg.door.on ? ['door'] : [];
   // Sink kasada yüze oturan tek parça kapaktır; öteki parçaların köşeleri hesaplanır (döngü de kurulabilir).
   if (cfg.kind === 'sink') return { order: door, cyclic: false };
@@ -265,7 +265,7 @@ export function drawerNotchRect(cfg: DrawerBoxConfig, w: number, d: number): { a
   const a = r1((w - nw) / 2);
   return { a, b: r1(a + nw), nd, nw };
 }
-export interface DrawerSinkLayout {
+interface DrawerSinkLayout {
   notch: { a: number; b: number; nd: number; nw: number };
   /** parça → kutusu (kasa-yerel) */
   walls: Partial<Record<DrawerPartKey, Box3>>;
@@ -276,7 +276,7 @@ export interface DrawerSinkLayout {
 }
 const GROOVE_MOUTH = 1;
 /** Sink kasanın tüm parçaları. `size.d` = kasanın kendi derinliği (kapak hariç). Köşede kim geçer: `joins` (dış köşeler) + `notch.joins`. */
-export function drawerSinkLayout(cfg: DrawerBoxConfig, size: { w: number; h: number; d: number }): DrawerSinkLayout {
+function drawerSinkLayout(cfg: DrawerBoxConfig, size: { w: number; h: number; d: number }): DrawerSinkLayout {
   const { w, h, d } = size, p = cfg.parts, n = cfg.notch, b = cfg.bottom, j = cfg.joins;
   const t = (k: DrawerWallKey) => (p[k].on ? p[k].thickness : 0), tl = t('left'), tr = t('right'), tf = t('front'), tb = t('back');
   const notchOn = n.walls.on, tn = notchOn ? n.walls.thickness : 0, nr = drawerNotchRect(cfg, w, d), { a, b: bx, nd } = nr;
@@ -339,7 +339,7 @@ export function drawerSlotBoxes(cfg: DrawerBoxConfig, size: { w: number; h: numb
 }
 // ───────── KÖŞELER: sahnede köşenin üstündeki ⇄ işareti o köşede kimin geçtiğini değiştirir (yalnız o köşe). ─────────
 /** Dış köşeler (yan ↔ ön / arka) + sink kertiğinin köşeleri: `nbl/nbr` = arka parça ↔ kertik yanı · `nfl/nfr` = kertik önü ↔ kertik yanı. */
-export type DrawerCornerId = DrawerCornerKey | 'nbl' | 'nbr' | 'nfl' | 'nfr';
+type DrawerCornerId = DrawerCornerKey | 'nbl' | 'nbr' | 'nfl' | 'nfr';
 export interface DrawerCornerMark { key: DrawerCornerId; at: Vec3; runs: string; other: string; blocked: boolean }
 const CORNER_SLOTS: Record<DrawerCornerId, DrawerSlot[]> = {
   fl: ['left', 'front'], fr: ['right', 'front'], bl: ['left', 'back'], br: ['right', 'back'], nbl: ['back', 'notch'], nbr: ['back', 'notch'], nfl: ['notch'], nfr: ['notch'],
@@ -389,7 +389,7 @@ export function drawerCornersFor(cfg: DrawerBoxConfig, size: { w: number; h: num
 }
 
 /** Yuvanın TEMSİLİ kutusu — standart / kiler kasa (gövde-yerel). `size` = küp (kapak dahil). */
-export function drawerSlotBox(cfg: DrawerBoxConfig, size: { w: number; h: number; d: number }, slot: Exclude<DrawerSlot, 'notch'>): Box3 {
+function drawerSlotBox(cfg: DrawerBoxConfig, size: { w: number; h: number; d: number }, slot: Exclude<DrawerSlot, 'notch'>): Box3 {
   const { w, h } = size, dz = drawerDoorDepth(cfg), d = size.d - dz, j = drawerJoinsEffective(cfg), t = (k: DrawerWallKey) => (cfg.parts[k].on ? cfg.parts[k].thickness : 0);
   const b = cfg.bottom, grooved = drawerBottomGrooved(cfg), bt = b.thickness, base = grooved ? b.start : 0;
   const relOf = (k: DrawerWallKey | 'door') => b.rel[k];
@@ -445,7 +445,7 @@ function sinkPieces(L: DrawerSinkLayout): SinkPiece[] {
 }
 
 // ═════════════════════════════════════════════════ 2. KASA KURULUMU ═════════════════════════════════════════════════
-export interface DrawerApplyResult { panelCount: number; bottom: boolean; cyclic: boolean; warnings: string[] }
+interface DrawerApplyResult { panelCount: number; bottom: boolean; cyclic: boolean; warnings: string[] }
 type EdgeKey = 'uMin' | 'uMax' | 'vMin' | 'vMax';
 const EDGE_KEYS: EdgeKey[] = ['uMin', 'uMax', 'vMin', 'vMax'];
 /** Taban → arkalık grubu alanları. Her zaman İÇ parça; derinlik gövdenin altından (`depthRef: body` — kapağın alttan taşması tabanı aşağı
@@ -494,7 +494,7 @@ async function fitCubeToDoor(shapeId: string, cfg: DrawerBoxConfig): Promise<voi
 }
 /** Kasayı ayarlardan kurar / yeniden kurar. Aynı parça yerinde güncellenir (VF + panel kimliği, elle rol / bant / bağlayıcı seçimi, oklarla ve
  *  çizimle verilen adımlar korunur); kapatılan parça kalkar; taban yerinde güncellenir, sınırları değiştiyse yeniden kurulur. */
-export function applyDrawerBox(shapeId: string, cfgIn: DrawerBoxConfig): Promise<DrawerApplyResult | null> {
+function applyDrawerBox(shapeId: string, cfgIn: DrawerBoxConfig): Promise<DrawerApplyResult | null> {
   const cfg = normalizeDrawerConfig(cfgIn);
   return withEngineSession('Building drawer box', async () => {
     await fitCubeToDoor(shapeId, cfg);
@@ -716,7 +716,7 @@ export async function restoreBody(snapIn: BodySnapshot, at?: { position: Vec3; r
 }
 
 // ═════════════════════════════════════════════════ 4. KÜTÜPHANE ═════════════════════════════════════════════════
-export function saveDrawerBoxes(list: DrawerBox[]): Promise<void> {
+function saveDrawerBoxes(list: DrawerBox[]): Promise<void> {
   useAppStore.getState().setDrawerBoxes(list);
   return libraryPut('settings', { id: DRAWER_BOXES_ID, list });
 }
@@ -727,7 +727,7 @@ export function duplicateDrawerBox(id: string): Promise<void> {
   let n = 2; while (names.has(`${src.name} ${n}`)) n++;
   return saveDrawerBoxes([...list, { ...clone(src), id: genId('dbox'), name: `${src.name} ${n}`, createdAt: Date.now(), updatedAt: Date.now() }]);
 }
-export function nextDrawerBoxName(type: DrawerBoxType): string {
+function nextDrawerBoxName(type: DrawerBoxType): string {
   const names = new Set(useAppStore.getState().drawerBoxes.map(b => b.name)), base = DRAWER_TYPE_LABEL[type];
   if (!names.has(base)) return base;
   let n = 2; while (names.has(`${base} ${n}`)) n++;
@@ -853,7 +853,7 @@ export async function openDrawerWorkshop(target: { boxId: string } | { type: Dra
   } finally { busy = false; if (!useAppStore.getState().drawerEdit) dropBackdrop(); }
 }
 /** Atölyedeki kasayı kütüphaneye yazar (atölye açık kalır). */
-export async function saveDrawerWorkshop(): Promise<DrawerBox | null> {
+async function saveDrawerWorkshop(): Promise<DrawerBox | null> {
   const st = useAppStore.getState(), e = st.drawerEdit, body = editBody(); if (!e || !body) return null;
   await flushDrawerApply();
   await whenBodySettled(e.shapeId);
@@ -977,19 +977,19 @@ async function runApply(): Promise<void> {
   if (pending) { pending = false; await runApply(); }
 }
 /** Bekleyen / süren kurulumu bitirir (kaydetmeden, kapatmadan önce). */
-export async function flushDrawerApply(): Promise<void> {
+async function flushDrawerApply(): Promise<void> {
   if (applyTimer) { clearTimeout(applyTimer); applyTimer = null; await runApply(); }
   while (applying) await applying;
 }
 /** Kasa ayarını değiştir (atölye): arayüz hemen yeni değeri görür, paneller kısa bir beklemeden sonra yeniden kurulur. */
-export function setDrawerConfig(patch: Partial<DrawerBoxConfig> | ((c: DrawerBoxConfig) => DrawerBoxConfig), delayMs = 220): void {
+function setDrawerConfig(patch: Partial<DrawerBoxConfig> | ((c: DrawerBoxConfig) => DrawerBoxConfig), delayMs = 220): void {
   const body = editBody(), cur = drawerConfigOf(body); if (!body || !cur) return;
   const next = normalizeDrawerConfig(typeof patch === 'function' ? patch(cur) : { ...cur, ...patch });
   useAppStore.getState().updateShape(body.id, { parameters: { ...body.parameters, drawerBox: next } });
   if (applyTimer) clearTimeout(applyTimer);
   applyTimer = setTimeout(() => { applyTimer = null; void runApply(); }, delayMs);
 }
-export const setDrawerPart = (key: DrawerWallKey, patch: Partial<DrawerBoxConfig['parts'][DrawerWallKey]>, delayMs?: number) =>
+const setDrawerPart = (key: DrawerWallKey, patch: Partial<DrawerBoxConfig['parts'][DrawerWallKey]>, delayMs?: number) =>
   setDrawerConfig(c => ({ ...c, parts: { ...c.parts, [key]: { ...c.parts[key], ...patch } } }), delayMs);
 export const setDrawerBottom = (patch: Partial<DrawerBoxConfig['bottom']>, delayMs?: number) => setDrawerConfig(c => ({ ...c, bottom: { ...c.bottom, ...patch } }), delayMs);
 export const setDrawerDoor = (patch: Partial<Omit<DrawerBoxConfig['door'], 'overlay'>> & { overlay?: Partial<DrawerBoxConfig['door']['overlay']> }, delayMs?: number) =>
@@ -1052,7 +1052,7 @@ export async function setDrawerSize(patch: Partial<{ w: number; h: number; d: nu
   await resizeDrawerBody(body.id, patch);
 }
 /** Kasa gövdesini (atölyedeki ya da dolaba yerleşmiş) yeni ölçüye getirir; gövdenin yeri ve dönüşü korunur. Döner: ölçü değişti mi. */
-export async function resizeDrawerBody(shapeId: string, patch: Partial<{ w: number; h: number; d: number }>): Promise<boolean> {
+async function resizeDrawerBody(shapeId: string, patch: Partial<{ w: number; h: number; d: number }>): Promise<boolean> {
   const cur = shapeById(shapeId); if (!cur) return false;
   const p = cur.parameters as Record<string, number>, dz = appliedDoorDepth(cur);
   const width = num(patch.w, p.width, 60, 3000), height = num(patch.h, p.height, 30, 1500), depth = patch.d == null ? p.depth : num(patch.d, p.depth - dz, 60, 2000) + dz;
@@ -1128,7 +1128,7 @@ export const RAIL_TYPES: DrawerRailType[] = ['wood', 'telescopic', 'metal'];
      teleskopik ray            → başvuru = KASANIN ALTI; ray kasanın YANINDA, merkezi ya kasa yanının tam ortasında ya da kasanın altından
                                  `teleUp` yukarıda (kasa yüksekliği değişince kasanın altı yerinde kalır, ortalı ray yeni ortaya gelir).
    `railLift` = kasanın altı başvurudan ne kadar yukarıda · `railDrop` = rayın altı başvurudan ne kadar yukarıda (H = kasa yüksekliği). */
-export const railLift = (rail: Pick<DrawerRail, 'type' | 'lift'> & Partial<Pick<DrawerRail, 'bottomT' | 'fitT'>>): number =>
+const railLift = (rail: Pick<DrawerRail, 'type' | 'lift'> & Partial<Pick<DrawerRail, 'bottomT' | 'fitT'>>): number =>
   (rail.type === 'telescopic' ? 0 : rail.lift - railThin(rail));
 /** METAL: tabanın inceltme payı — taban yanağın kabul ettiğinden kalınsa fark (yan kenarlar alt yüzden bu kadar frezelenir; tabanın ortası
  *  yanaktaki oturma düzleminin bu kadar ALTINA sarkar). Ahşap / teleskopikte 0. */
@@ -1145,22 +1145,22 @@ export const railRuleOn = (r: Pick<RailHole, 'from' | 'to'>, length: number): bo
 /** DELİK BU BOYDA DELİNİR Mİ: boy koşulu tutuyor ve delik rayın boyu içinde (son 8 mm hariç). */
 export const railHoleOn = (h: RailHole, length: number): boolean => railRuleOn(h, length) && h.z <= length - 8 + 0.01;
 /** Delinecek delik (ray çerçevesinde): yer + rayın ortak yükseklik / çap / derinliği. */
-export interface RailHoleAt { id: string; z: number; y: number; diameter: number; depth: number }
+interface RailHoleAt { id: string; z: number; y: number; diameter: number; depth: number }
 /** Bir boyun vida delikleri (çözüm, kesiciler, önizleme hep bunu okur): hepsi rayın vida hattında (`screwY`). */
 export const railHolesFor = (rail: Pick<DrawerRail, 'type' | 'railH' | 'holes' | 'screwY' | 'holeD' | 'holeDepth'>, length: number): RailHoleAt[] =>
   rail.holes.filter(h => railHoleOn(h, length)).sort((a, b) => a.z - b.z).map(h => ({ id: h.id, z: h.z, y: railScrewY(rail), diameter: rail.holeD, depth: rail.holeDepth }));
 /** TELESKOPİK: iç rayın KASA YANINA vida delikleri (o boyda delinenler) — rayın merkez hattında, kasa yanının dış yüzünden içeri. */
-export const railBoxHolesFor = (rail: Pick<DrawerRail, 'type' | 'railH' | 'boxHoles' | 'boxHoleD' | 'boxHoleDepth'>, length: number): RailHoleAt[] =>
+const railBoxHolesFor = (rail: Pick<DrawerRail, 'type' | 'railH' | 'boxHoles' | 'boxHoleD' | 'boxHoleDepth'>, length: number): RailHoleAt[] =>
   (rail.type !== 'telescopic' ? [] : rail.boxHoles.filter(h => railHoleOn(h, length)).sort((a, b) => a.z - b.z)
     .map(h => ({ id: h.id, z: h.z, y: rail.railH / 2, diameter: rail.boxHoleD, depth: rail.boxHoleDepth })));
 /** Yeni teleskopik ailenin kasa yanı delikleri: kasanın önünden 37 · +96 · sonra 32'nin katları, arkadakiler "şu boydan uzunsa". */
-export function defaultBoxHoles(setback = 2): RailHole[] {
+function defaultBoxHoles(setback = 2): RailHole[] {
   const first = 37 - setback;
   return [[0, 0], [96, 0], [224, 300], [352, 450], [448, 550]].map(([dz, from]) => newRailHole({ z: first + dz, from }));
 }
 /** Yeni ailenin örnek delikleri: dolabın ön kenarından 37 mm çizgisi (rayın ön ucundan 37 − geri çekilme) + 32'nin katları. İlk ikisi her boyda,
  *  arkaya doğru her delik "şu boydan uzunsa" koşuluyla (350 / 450 / 550 ve üzeri). */
-export function defaultRailHoles(setback = 3): RailHole[] {
+function defaultRailHoles(setback = 3): RailHole[] {
   const first = 37 - setback;
   return [[0, 0], [128, 0], [256, 350], [352, 450], [448, 550]].map(([dz, from]) => newRailHole({ z: first + dz, from }));
 }
@@ -1256,7 +1256,7 @@ const metalSideX = (rail: { bottomGap: number }): { bG: number; xi: number; xo: 
   return { bG, xi, slim, xo: slim ? Math.max(2.2, xi - 12.5) : 4 };   // dar yanak rayın dik kanadına (0 … 1.6) girmez
 };
 /** BORDÜR borusunun yarı ölçüleri [en, yükseklik]: DİKDÖRTGEN kesit, dar × yüksek (örnek çizimlerde 14 × 23 mm) — ortası kapaktaki deliğin ekseni. */
-export const railGalleryHalf = (rail: { galleryD?: number }): [number, number] => { const hw = Math.max(4.5, (rail.galleryD ?? 10) / 2 + 1.5); return [hw, r1(hw * 1.6)]; };
+const railGalleryHalf = (rail: { galleryD?: number }): [number, number] => { const hw = Math.max(4.5, (rail.galleryD ?? 10) / 2 + 1.5); return [hw, r1(hw * 1.6)]; };
 /** TEMSİLİ PARÇALAR (ray çerçevesinde kutular; `lw` = iki yan panelin iç yüzleri arası, verilirse enine parçalar ortaya kadar uzar). Örnek
  *  çizimlerden (tek bordürlü · kiler bordürlü / bordürsüz · frenli mandallı ray) sadeleştirildi — delik, vida başı çizilmez:
  *    holder  = ARKA DİK PARÇA — yanağın arka ucunu saran, tabandan EN ÜSTTEKİ BORDÜRE kadar çıkan tek dikme (bordürler içine girer; bordür
@@ -1265,7 +1265,7 @@ export const railGalleryHalf = (rail: { galleryD?: number }): [number, number] =
  *    inner   = gizli (kiler) çekmecenin ÖN PARÇASI: boydan boya sac + köşe bloğu; 'gallery' ise köşe DİKMESİ bordüre kadar çıkar;
  *    cross   = gizli çekmecenin iki köşe dikmesi arasındaki ENİNE bordür;
  *    clip    = gizli (ahşap kasa) rayın MANDALI: kasayı raya kilitleyen klips — tabanın altında, ön uçta. */
-export interface RailExtra { key: string; kind: 'holder' | 'inner' | 'cross' | 'sleeve' | 'peg' | 'clip'; min: Vec3; max: Vec3 }
+interface RailExtra { key: string; kind: 'holder' | 'inner' | 'cross' | 'sleeve' | 'peg' | 'clip'; min: Vec3; max: Vec3 }
 export function railExtras(rail: DrawerRail, length: number, lw?: number): RailExtra[] {
   const sb = rail.setback, d = Math.max(20, length - rail.boxShorter), zB = sb - d, T = rail.panelT;
   if (rail.type === 'wood') {
@@ -1332,7 +1332,7 @@ export function railDoorHoles(rail: DrawerRail): Array<{ id: string; x: number; 
     ...rail.galleries.map(g => ({ id: g.id, x: rail.galleryX, y: r1(y0 + g.y), d: rail.galleryD, depth: rail.galleryDepth, kind: 'gallery' as const })),
   ];
 }
-export function nextRailName(type: DrawerRailType): string {
+function nextRailName(type: DrawerRailType): string {
   const names = new Set(useAppStore.getState().drawerRails.map(r => r.name)), base = `${RAIL_TYPE_LABEL[type]} rail`;
   if (!names.has(base)) return base;
   let n = 2; while (names.has(`${base} ${n}`)) n++;
@@ -1350,7 +1350,7 @@ export function railWithType(r: DrawerRail, type: DrawerRailType): DrawerRail {
   const d = DRAWER_RAIL_DEFAULTS[type];
   return normalizeRail({ ...r, ...d, name: auto ? nextRailName(type) : r.name, boxHoles: r.boxHoles.length ? r.boxHoles : defaultBoxHoles(d.setback) });
 }
-export function saveDrawerRails(list: DrawerRail[]): Promise<void> {
+function saveDrawerRails(list: DrawerRail[]): Promise<void> {
   useAppStore.getState().setDrawerRails(list);
   return libraryPut('settings', { id: DRAWER_RAILS_ID, list });
 }
@@ -1361,7 +1361,7 @@ export async function saveDrawerRail(rail: DrawerRail): Promise<void> {
   refreshDrawerHosts(u => u.railId === r.id);
 }
 /** Çekmeceyle GELEN ray: yıldızlı olan (yoksa null — yeni çekmece son kullanılan / ilk rayla başlar). */
-export const defaultDrawerRail = (st: Pick<ReturnType<typeof useAppStore.getState>, 'drawerRails'> = useAppStore.getState()): DrawerRail | null => st.drawerRails.find(r => r.isDefault) ?? null;
+const defaultDrawerRail = (st: Pick<ReturnType<typeof useAppStore.getState>, 'drawerRails'> = useAppStore.getState()): DrawerRail | null => st.drawerRails.find(r => r.isDefault) ?? null;
 /** Yıldız: bu ray çekmeceyle gelsin (ötekilerin işareti kalkar; tekrar tık = işaret kalkar). Rayın kendisi "düzenlenmiş" sayılmaz (katalog tazelemesi sürer). */
 export async function setDefaultDrawerRail(id: string | null): Promise<void> {
   await saveDrawerRails(useAppStore.getState().drawerRails.map(r => {
@@ -1424,7 +1424,7 @@ type CatalogPart = Pick<DrawerRail, 'railH' | 'screwY' | 'setback' | 'lift' | 'b
 /** Hazır rayların kasa panel kalınlığı (yan / ön / arka). */
 const CATALOG_PANEL_T = 18;
 /** Gizli (alttan) rayın dolap profilinin yan paneldeki sac kanadının boyu (rayın altından). Eski katalog değerleri: 21 · Hettich 26. */
-export const RAIL_CONCEALED_H = 38;
+const RAIL_CONCEALED_H = 38;
 const RAIL_CONCEALED_H_OLD = [21, 26];
 const BLUM: Omit<CatalogPart, 'grooveStart'> = { railH: RAIL_CONCEALED_H, screwY: 9, setback: 3, lift: 14, boxShorter: 10, safety: 0, sideGap: (49 / 2) - CATALOG_PANEL_T };
 const SAMET: CatalogPart = { railH: RAIL_CONCEALED_H, screwY: 9, setback: 3, lift: 14, boxShorter: 10, safety: 0, sideGap: (44.5 / 2) - CATALOG_PANEL_T, grooveStart: 10 };
@@ -1601,7 +1601,7 @@ const RAIL_OLD_NAMES: Record<string, string> = {
   'rail-cat-tele-minnes-43': 'Minnes H43 — telescopic, full extension',
   'rail-cat-tele-hettich-ka5632': 'Hettich KA 5632 (46) — telescopic, full extension',
 };
-export const CATALOG_RAILS: Array<{ id: string; name: string; lengths: number[]; holes: (nl: number) => number[]; p: CatalogPart | TelePart | MetalPart }> = [
+const CATALOG_RAILS: Array<{ id: string; name: string; lengths: number[]; holes: (nl: number) => number[]; p: CatalogPart | TelePart | MetalPart }> = [
   { id: 'rail-cat-samet-full', name: 'Samet Smart Slide', lengths: STEP50, holes: tandemHoles, p: SAMET },
   { id: 'rail-cat-samet-single', name: 'Samet Smart Slide · partial', lengths: STEP50, holes: tandemHoles, p: SAMET },
   { id: 'rail-cat-blum-560h', name: 'Blum TANDEM 560F', lengths: [250, 270, 300, 350, 400, 450, 500, 550, 600], holes: tandemHoles, p: { ...BLUM, grooveStart: 12 } },
@@ -1627,7 +1627,7 @@ export const CATALOG_RAILS: Array<{ id: string; name: string; lengths: number[];
   ...CATALOG_METAL,
 ];
 /** Bilinen ray markaları (adın başından tanınır): seçim listesi bunlarla gruplanır. Kullanıcının kendi rayları "My rails" altında. */
-export const RAIL_BRANDS = ['Samet', 'Blum', 'Hettich', 'Häfele', 'Grass', 'Yeniler', 'DTC', 'Array', 'Canex', 'Minnes'];
+const RAIL_BRANDS = ['Samet', 'Blum', 'Hettich', 'Häfele', 'Grass', 'Yeniler', 'DTC', 'Array', 'Canex', 'Minnes'];
 const foldTr = (t: string) => t.toLocaleLowerCase('tr').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/ı/g, 'i');
 /** Rayın markası ve marka adı çıkarılmış adı ("Blum TANDEM 560F — full" → Blum · "TANDEM 560F — full"). Marka yoksa null. */
 export function railBrandOf(name: string): { brand: string | null; model: string } {
@@ -1641,7 +1641,7 @@ export function railBrandOf(name: string): { brand: string | null; model: string
 /** Arama için katlanmış metin (Türkçe harfler, aksanlar, büyük-küçük harf farkı yok). */
 export const searchFold = foldTr;
 /** Hazır rayın kaydı: ahşap kasa varsayılanları + katalog ölçüleri; delikler boy başına verilip aile deliklerine çevrilir. İz deliği Ø3 × 2. */
-export function catalogRail(c: (typeof CATALOG_RAILS)[number], createdAt = Date.now()): DrawerRail {
+function catalogRail(c: (typeof CATALOG_RAILS)[number], createdAt = Date.now()): DrawerRail {
   if ('metal' in c.p) return catalogMetalRail(c as typeof c & { p: MetalPart }, createdAt);
   const lens = [...c.lengths].sort((a, b) => a - b), { tele, box, ...p } = c.p as CatalogPart & Partial<TelePart>, type: DrawerRailType = tele ? 'telescopic' : 'wood';
   const sizes = lens.map(length => ({ id: genId('rs'), length, holes: c.holes(length).map(q => ({ z: r1(q - p.setback) })) }));
@@ -1719,7 +1719,7 @@ function movedRails(): Record<string, string> {
 }
 /** Kaldırılmış örnek rayla yerleşmiş çekmeceler yerine geçen marka rayına alınır (o da silinmişse ilk ahşap-kasa rayı) ve yeni ölçüyle
  *  yeniden çözülür. Proje sonradan açılsa da çalışsın diye çekmece eşitlemesi de çağırır. true = çekmece değişti. */
-export function adoptMovedRails(): boolean {
+function adoptMovedRails(): boolean {
   const st = useAppStore.getState(), moved = movedRails();
   if (!st.drawerUnits.length || !st.drawerRails.length || !Object.keys(moved).length) return false;
   const ids = new Set(st.drawerRails.map(r => r.id)), changed = new Set<string>();
@@ -1783,7 +1783,7 @@ function strokePoly(pts: RailPt[], t: number, closed = false): { outer: RailPt[]
 type RailShape = Pick<DrawerRail, 'type' | 'railH' | 'lift' | 'grooveStart' | 'sideGap' | 'panelT' | 'bottomT' | 'bottomGap'>
   & Partial<Pick<DrawerRail, 'sideH' | 'sideDrop' | 'galleries' | 'galleryX' | 'galleryD' | 'setback' | 'boxShorter' | 'inner'>>;
 /** Taşıyıcının üstü (rayın altından). Ahşap: kasa tabanının altı (`lift` + taban kanalı) — kızak tabana dayanır. Metal: sabit (dil yanağın altında). */
-export const railCarrierTop = (rail: Pick<DrawerRail, 'type' | 'lift' | 'grooveStart' | 'railH'>): number =>
+const railCarrierTop = (rail: Pick<DrawerRail, 'type' | 'lift' | 'grooveStart' | 'railH'>): number =>
   rail.type === 'metal' ? RAIL_CARRIER_H : rail.type === 'telescopic' ? rail.railH : Math.max(10, rail.lift + rail.grooveStart);
 /** Taşıyıcının yatay yeri (x0 … x1): ahşapta kasa yanının iç yüzünün dibinde, metalde yan panelin yanında. */
 export function railCarrierX(rail: Pick<DrawerRail, 'type' | 'sideGap' | 'panelT' | 'bottomGap'>): [number, number] {
@@ -1847,8 +1847,8 @@ export function railPartGeometry(part: Pick<RailSectionPart, 'outer' | 'hole'>, 
   return g;
 }
 /** `geo` = hepsi tek ağ (hayalet / önizleme); `tones` = malzemesine göre ayrı ağlar: profil (galvaniz) · kızak · metal yanak · tutucu / ön parça. */
-export type RailTone = 'member' | 'slide' | 'side' | 'extra';
-export type RailGeo = { geo: THREE.BufferGeometry; box: CavityBox; tones: Record<RailTone, THREE.BufferGeometry | null> };
+type RailTone = 'member' | 'slide' | 'side' | 'extra';
+type RailGeo = { geo: THREE.BufferGeometry; box: CavityBox; tones: Record<RailTone, THREE.BufferGeometry | null> };
 const _railGeo = new Map<string, RailGeo>();
 /** Rayın ağı (ana sahne): dik kanat + taşıyıcı + kızak tek ağ. METAL YANAKLI rayda temsili YANAK ve BORDÜR çubukları da eklenir: kapağın iç
  *  yüzünden kasanın arkasına kadar (ray çerçevesinde z ∈ [setback − kasa boyu, setback]). `box` yalnız rayın kendisinin kutusudur. */
@@ -1901,10 +1901,10 @@ export interface DrawerFrontInfo {
    çekmece (gizli / kiler çekmecesi) yerleşebilir. Model: "sözde yaprak" — kimliği `yaprak~in`; ayarı (DrawerPlan) ve yerleşmiş birimi (DrawerUnit)
    sıradan çekmece gibidir, `drawerFrontsOf` onu ayarı / birimi OLDUĞU SÜRECE aynı kapağın ikinci önü olarak döndürür. Çözümde kapağın iç
    yüzünden geride başlar (gizli rayda `innerBack`, öteki raylarda INNER_SLOT_BACK), kapağa delik açmaz, ana çekmeceyle üst üste binemez. */
-export const INNER_TAG = '~in';
-export const isInnerLeaf = (leafId: string): boolean => leafId.endsWith(INNER_TAG);
+const INNER_TAG = '~in';
+const isInnerLeaf = (leafId: string): boolean => leafId.endsWith(INNER_TAG);
 export const hostLeafOf = (leafId: string): string => (isInnerLeaf(leafId) ? leafId.slice(0, -INNER_TAG.length) : leafId);
-export const innerLeafOf = (leafId: string): string => hostLeafOf(leafId) + INNER_TAG;
+const innerLeafOf = (leafId: string): string => hostLeafOf(leafId) + INNER_TAG;
 const INNER_SLOT_BACK = 22, INNER_SLOT_CLEAR = 8;
 /** Gizli çekmecede İLK gelen ray: rayın kendi eşi (`innerRailId`) → aynı ailenin "inner drawer" rayı (katalog `…-in`) → metal yanakta
  *  kütüphanedeki ilk gizli ray → rayın kendisi (ahşap / teleskopik: kasa kiler tipi seçilir). */
@@ -1946,7 +1946,7 @@ export function drawerFrontsOf(shapeId: string, st = useAppStore.getState()): Dr
 }
 /** BLOK: aynı kapak grubunda birbirine KOMŞU duran çekmece kapaklarının tamamı — üst üste de yan yana da (arada yalnız derz / dikme / raf
  *  kalınlığı kadar boşluk). Komşuluk zincirlenir: 2 kolon × 3 sıra tek bloktur. Arada başka tipte kapak varsa blok orada biter. */
-export function drawerFrontBlock(fronts: DrawerFrontInfo[], key: string): string[] {
+function drawerFrontBlock(fronts: DrawerFrontInfo[], key: string): string[] {
   const f = fronts.find(x => x.key === key); if (!f) return [];
   const u = planeAxes(f.axis).u, GAP = 45;
   const lap = (a: CavityBox, b: CavityBox, i: number) => Math.min(a.max[i], b.max[i]) - Math.max(a.min[i], b.min[i]);
@@ -1960,7 +1960,7 @@ const FIT_LAST_KEY = 'yago.drawerFit.last';
 function fitLast(): Partial<DrawerPlan> { try { return JSON.parse(localStorage.getItem(FIT_LAST_KEY) || '{}') as Partial<DrawerPlan>; } catch { return {}; } }
 /** NORMAL ÇEKMECENİN başlangıç rayı / kasası: ray yıldızlı → son kullanılan → ilk; GİZLİ (kiler) ray ve KİLER kasası hiçbir zaman ilk gelmez.
  *  Gizli çekmece rayını innerRailFor'dan alır. */
-export function drawerStartPick(st = useAppStore.getState()): { rail: DrawerRail | null; box: DrawerBox | null; last: Partial<DrawerPlan> } {
+function drawerStartPick(st = useAppStore.getState()): { rail: DrawerRail | null; box: DrawerBox | null; last: Partial<DrawerPlan> } {
   const last = fitLast(), normal = (r?: DrawerRail | null) => (r && !railIsInner(r) ? r : null);
   const rail = normal(defaultDrawerRail(st)) ?? normal(st.drawerRails.find(r => r.id === last.railId)) ?? st.drawerRails.find(r => !railIsInner(r)) ?? st.drawerRails[0] ?? null;
   const pool = rail ? st.drawerBoxes.filter(b => b.config.type === railBoxType(rail.type)) : [];
@@ -2007,9 +2007,9 @@ const pickedKeys = (fit: Pick<DrawerFit, 'picks'>) => fit.picks.map(p => drawerF
    KULLANICININ A'sı = RAYIN ALTINDAKİ BOŞLUK: rayın yerleşebileceği EN ALT yerden ölçülür — altında panel varsa o panelin üstü, yoksa
    kapağın alt kenarı (`drawerFloor`). A = frontBottom − taban; 0'ın altı yazılamaz, bu yüzden "ray panele giriyor / kapağın altında" uyarısı
    A'dan doğmaz. Yeni çekmece A = DRAWER_CLEAR ile başlar. */
-export const DRAWER_CLEAR = 4;
+const DRAWER_CLEAR = 4;
 const BOX_HEADROOM = 15;   // kasanın üstü ile kapağın üst kenarı arasında bırakılan pay (otomatik yükseklikte)
-export interface DrawerFix { /** düğmenin yazısı: "A 124 · B 57" */ label: string; frontBottom: number | null; boxHeight: number | null }
+interface DrawerFix { /** düğmenin yazısı: "A 124 · B 57" */ label: string; frontBottom: number | null; boxHeight: number | null }
 const planInput = (f: DrawerFrontInfo, p: DrawerPlan, st: ReturnType<typeof useAppStore.getState>): DrawerSolveInput | null => {
   const shapeId = st.doorGroups.find(g => g.id === f.groupId)?.shapeId; if (!shapeId) return null;
   return { shapeId, groupId: f.groupId, leafId: f.leafId, rail: st.drawerRails.find(r => r.id === p.railId), box: st.drawerBoxes.find(b => b.id === p.boxId),
@@ -2092,7 +2092,7 @@ function newPlanFor(f: DrawerFrontInfo, d: DrawerPlan, st = useAppStore.getState
 }
 /** YERLEŞMEYEN ÇEKMECEYE ÖNERİ — en az değişiklikle ilk kurtaran ayar: (1) yerinde kal, kasayı kısalt · (2) yukarı al · (3) yukarı al + kısalt ·
  *  (4) aşağı al. Öneri yoksa null (ör. kapak çok alçak). */
-export function drawerFixFor(f: DrawerFrontInfo, p: DrawerPlan, st = useAppStore.getState()): DrawerFix | null {
+function drawerFixFor(f: DrawerFrontInfo, p: DrawerPlan, st = useAppStore.getState()): DrawerFix | null {
   const inp = planInput(f, p, st), s0 = inp ? solveDrawer(inp, st) : null;
   if (!inp || !s0 || s0.ok || !inp.rail) return null;
   const search = startSearch(f, p, st); if (!search) return null;
@@ -2191,7 +2191,7 @@ function editFitPlans(fn: (p: DrawerPlan, st: ReturnType<typeof useAppStore.getS
   st.patchDrawerFit({ plans, defaults: a && plans[a.leafId] ? { ...plans[a.leafId], boxHeight: null } : fit.defaults });
 }
 /** Kasanın alt kenarı kapağın alt kenarından ne kadar yukarıda (saklanan değer rayın sıfırıdır; kasa rayın `lift`'i kadar üstünde durur). */
-export const planBoxRise = (p: Pick<DrawerPlan, 'frontBottom'>, rail: Pick<DrawerRail, 'type' | 'lift'> | null | undefined): number => r1(p.frontBottom + (rail ? railLift(rail) : 0));
+const planBoxRise = (p: Pick<DrawerPlan, 'frontBottom'>, rail: Pick<DrawerRail, 'type' | 'lift'> | null | undefined): number => r1(p.frontBottom + (rail ? railLift(rail) : 0));
 /** A girişi = RAYIN ALTINDAKİ BOŞLUK: her seçili çekmeceye KENDİ tabanından uygulanır (altında panel olan panelin üstünden, olmayan kapağın alt
  *  kenarından). 0'ın altı yazılamaz — taban rayın yerleşebileceği en alt yerdir. */
 export function setFitBoxRise(v: number): void {
@@ -2285,9 +2285,9 @@ export interface DrawerSolve {
   /** kasa gövdesinin yerel orijini (gövde-yerel) + Y dönüşü */
   bodyAt: { origin: Vec3; rotY: number } | null;
   /** ray çifti: ray çerçevesi → gövde-yerel matris (16 sayı) · sıfır noktası · çerçeve eksenleri */
-  rails: Array<{ m: number[]; zero: Vec3; ex: Vec3; ez: Vec3; mirrored: boolean }>;
+  rails: Array<{ m: number[]; zero: Vec3; ex: Vec3; ez: Vec3 }>;
 }
-export interface DrawerSolveInput {
+interface DrawerSolveInput {
   shapeId: string; groupId: string; leafId: string; rail: DrawerRail | null | undefined; box: DrawerBox | null | undefined;
   frontBottom: number; boxHeight: number | null; maxLength: number | null;
 }
@@ -2299,7 +2299,7 @@ const axisVec = (a: number, sign = 1): Vec3 => [a === 0 ? sign : 0, a === 1 ? si
 /** Dolabın kapak dışındaki panellerinin kutuları (gövde-yerel): boşluğun sınırları ve çarpma denetimi bunlardan okunur. */
 const cabinetBoxes = (parent: Shape, st: ReturnType<typeof useAppStore.getState>): CavityBox[] =>
   childPanelsOf(parent.id, st.shapes).filter(p => !isDoorPanel(p)).map(p => panelLocalBox(p, parent)).filter((b): b is CavityBox => !!b);
-export function solveDrawer(inp: DrawerSolveInput, st = useAppStore.getState(), /** eş çekmeceyle (ana ↔ gizli) çakışma denetimi yapılmaz */ skipMate = false): DrawerSolve {
+function solveDrawer(inp: DrawerSolveInput, st = useAppStore.getState(), /** eş çekmeceyle (ana ↔ gizli) çakışma denetimi yapılmaz */ skipMate = false): DrawerSolve {
   const parent = shapeById(inp.shapeId, st.shapes), body = parent ? bodyLocalBox(parent) : null;
   const front = drawerFrontsOf(inp.shapeId, st).find(f => f.groupId === inp.groupId && f.leafId === inp.leafId);
   if (!parent || !body || !front) return failSolve('The drawer front is gone');
@@ -2402,7 +2402,7 @@ export function solveDrawer(inp: DrawerSolveInput, st = useAppStore.getState(), 
     const ex = axisVec(u, k === 0 ? 1 : -1), zero: Vec3 = [0, y0, 0];
     zero[u] = at; zero[ax] = zr;
     const m = new THREE.Matrix4().makeBasis(new THREE.Vector3(...ex), new THREE.Vector3(0, 1, 0), new THREE.Vector3(...ez)).setPosition(zero[0], zero[1], zero[2]);
-    return { m: m.toArray(), zero, ex, ez, mirrored: m.determinant() < 0 };
+    return { m: m.toArray(), zero, ex, ez };
   });
   return {
     ok: !blocks.length, error: blocks[0] ?? null, warnings, block, axis: ax, side, u, front: fb, inner, left, right, back, lw, avail, y0, zr, size, length: L, free: r1(avail - L),
@@ -2428,7 +2428,7 @@ export function solveDrawerUnit(unit: DrawerUnit, st = useAppStore.getState()): 
 /** Akıştaki seçili kapakların çözümü (önizleme: kapak kartındaki yan görünüş + sahnedeki hayaletler). */
 /** Paneldeki çekmeceler: kapak grubunun ayarı olan (yerleşmiş ya da bekleyen) her kapağı, geçerli ayarıyla çözülmüş. `picked` = seçili ·
  *  `dirty` = bekleyen ayar (yeni ya da değişmiş): yan görünüşte ve sahnede (hayalet) gösterilir, "Apply" ile kurulur. */
-export interface DrawerFitRow { front: DrawerFrontInfo; plan: DrawerPlan; solve: DrawerSolve; picked: boolean; dirty: boolean }
+interface DrawerFitRow { front: DrawerFrontInfo; plan: DrawerPlan; solve: DrawerSolve; picked: boolean; dirty: boolean }
 export function solveDrawerFit(fit: DrawerFit, st = useAppStore.getState()): DrawerFitRow[] {
   const keys = pickedKeys(fit);
   return fitFrontsOf(fit, st).flatMap((front): DrawerFitRow[] => {
@@ -2447,8 +2447,8 @@ export function solveDrawerFit(fit: DrawerFit, st = useAppStore.getState()): Dra
    Saf veri (PanelSchematics.DrawerSideSchematic çizer): kolondaki bütün kapak kesitleri (çekmece olsun olmasın), kesit düzlemindeki paneller ve
    ayarı olan her çekmecenin rayı + kasası. Kapak boşlukları burada yok: kapak kartının ön görünüşünde yazılır (tek yer). */
 export interface DrawerSideRect { x0: number; x1: number; y0: number; y1: number }
-export interface DrawerSideDoor extends DrawerSideRect { leafId: string; /** çekmece kapağıysa anahtarı */ key: string | null; label: string; picked: boolean; height: number }
-export interface DrawerSideDrawer {
+interface DrawerSideDoor extends DrawerSideRect { leafId: string; /** çekmece kapağıysa anahtarı */ key: string | null; label: string; picked: boolean; height: number }
+interface DrawerSideDrawer {
   key: string; label: string; picked: boolean; /** bekleyen ayar (yeni / değişmiş): kurulacak */ dirty: boolean; /** dolapta yerleşmiş hali var */ fitted: boolean; ok: boolean;
   /** sığmama nedeni (ray / kasa seçilmemişse boş: o eksik kartta zaten yazar) */ error: string | null; type: DrawerRailType;
   /** kapağın alt kenarı */ frontY: number; /** A: RAYIN ALTINDAKİ BOŞLUK — `zeroY`'den (rayın yerleşebileceği en alt yer: alttaki panelin üstü, yoksa kapağın
@@ -2456,7 +2456,7 @@ export interface DrawerSideDrawer {
   /** B SABİT: metal yanaklı rayda yüksekliği ray takımı belirler — rozet yalnız gösterir, yazılamaz */ bFixed: boolean;
   /** rayın boyları (büyükten küçüğe) + seçili başlangıç derinliği (boş = sığan en uzun): kasanın üstündeki derinlik seçicisi */ sizes: number[]; maxLength: number | null;
   rail: (DrawerSideRect & { length: number; carrierY: number }) | null; holes: Array<{ x: number; y: number; r: number }>;
-  box: (DrawerSideRect & { wallT: number; bottom: [number, number] | null }) | null; free: number; backX: number;
+  box: (DrawerSideRect & { wallT: number; bottom: [number, number] | null }) | null; free: number;
   /** yerleşmeyen çekmeceye ÖNERİ: ilk kurtaran ayar (uyarının yanındaki düğme) */ fix: DrawerFix | null;
   /** yerleşmeyen çekmecede SORUNUN YERİ: kasanın / rayın kapaktan taşan kısmı ve kesitteki panellere giren kısımları (kırmızı çizilir) */ hits: DrawerSideRect[];
 }
@@ -2530,7 +2530,7 @@ export function drawerSideScene(fit: DrawerFit, st = useAppStore.getState()): Dr
       rail: rl ? { ...rl, length: s.length, carrierY: s.y0 + railCarrierTop(rail!) } : null,
       holes: rail && s.length > 0 ? [...s.holes, ...boxHoles].map(h => ({ x: rx + h.z, y: s.y0 + h.y, r: Math.max(0.5, h.diameter / 2) })) : [],
       box: bx && rail ? { ...bx, wallT: rail.panelT, bottom: cfg?.bottom.on ? [bx.y0 + start, bx.y0 + start + rail.bottomT] : null } : null,
-      free: s.free, backX: s.ok ? X(s.back) : x1, hits, fix: !s.ok && rail && dbox ? drawerFixFor(f, plan, st) : null,
+      free: s.free, hits, fix: !s.ok && rail && dbox ? drawerFixFor(f, plan, st) : null,
     };
   });
   const blockKeys = new Set(drawerFrontBlock(fronts, anchor.key));
@@ -2880,7 +2880,7 @@ function displayFix(unit: DrawerUnit, W0: THREE.Matrix4, dims: { w: number; h: n
   const M = W1.multiply(S).multiply(W0.clone().invert());
   return M.elements.every((v, i) => Math.abs(v - (i % 5 === 0 ? 1 : 0)) < 1e-6) ? null : M;
 }
-export interface DrawerDisplay {
+interface DrawerDisplay {
   /** çizilmeyecek kasa gövdeleri (ve panelleri): kurulumu süren çekmeceler */ hidden: Set<string>;
   /** kasa gövdesi → çizim matrisi (dünyada, gövdenin kendi dönüşümünün önüne) */ fix: Map<string, THREE.Matrix4>;
   /** kurulum sürerken gövdenin yerine çizilen bitmiş eski paneller */ frozen: Array<{ shape: Shape; fix: THREE.Matrix4 | null }>;
@@ -2948,8 +2948,8 @@ export function unitStandInDoorVfs(st = useAppStore.getState()): Set<string> {
 }
 /** Kasa gövdesinin (ya da panelinin) bağlı olduğu dolap: sahnede kasaya tık dolabı seçer. */
 export const drawerUnitHost = (s: { parameters?: Record<string, unknown> } | null | undefined): string | null => (s?.parameters?.drawerHost as string | undefined) ?? null;
-export const drawerUnitsOf = (shapeId: string, st = useAppStore.getState()): DrawerUnit[] => st.drawerUnits.filter(u => u.shapeId === shapeId);
-export async function removeDrawerUnit(unitId: string, rebuildHost = true): Promise<void> {
+const drawerUnitsOf = (shapeId: string, st = useAppStore.getState()): DrawerUnit[] => st.drawerUnits.filter(u => u.shapeId === shapeId);
+async function removeDrawerUnit(unitId: string, rebuildHost = true): Promise<void> {
   const st = useAppStore.getState(), unit = st.drawerUnits.find(u => u.id === unitId); if (!unit) return;
   dropUnitBody(unit.bodyId);
   useAppStore.setState(x => ({ drawerUnits: x.drawerUnits.filter(u => u.id !== unitId) }));
@@ -3084,7 +3084,7 @@ useAppStore.subscribe((st, prev) => {
   setTimeout(sweepOrphanUnits, 0);
 });
 /** Kütüphane değişti (ray / kasa): onu kullanan çekmecelerin dolapları yeniden üretilir → delikler + kasa gövdeleri güncellenir. */
-export function refreshDrawerHosts(match: (u: DrawerUnit) => boolean): void {
+function refreshDrawerHosts(match: (u: DrawerUnit) => boolean): void {
   const hosts = new Set(useAppStore.getState().drawerUnits.filter(match).map(u => u.shapeId));
   for (const id of hosts) if (shapeById(id)) void requestRebuild(id);
 }
@@ -3156,13 +3156,13 @@ export function bayCarcass(c: Pick<DrawerBayConfig, 'thickness' | 'joins' | 'top
  *  kurulum aynı listeyi okur. Kurallar hızlı gövdenin temsili dolabıyla aynıdır (miniCabinetModel): panelli yüzde kayıt panelin iç tarafına istiflenir;
  *  panelsiz yüzde iki kayıt da yataysa köşe birleşimi seçilir (kayıt yanların üstünden geçebilir); dikey kayıt `join: 'rail'` ile paneli geçer.
  *  `fix` = ölçüsü sabit kalan boyut (yatay kayıtta en, dikeyde yükseklik) · `hold` = o boyutta yerinde duran uç. */
-export interface BayCabPart {
+interface BayCabPart {
   key: string; name: string; type: PanelTypeId; /** shelf = yatay levha (kalınlık y) · cross = önde / arkada dik duran levha (kalınlık z) · side = kabin yanı (kalınlık x) */ orient: 'shelf' | 'cross' | 'side';
   x0: number; x1: number; y0: number; y1: number; z0: number; z1: number;
   fix?: { axis: 'x' | 'y' | 'z'; hold: 'min' | 'max'; value: number };
 }
-export interface BayCabinet { parts: BayCabPart[]; /** çekmece önlerinin alt / üst sınırı (y) · sınırı veren parçaların anahtarları */ yLo: number; yHi: number; bounds: string[] }
-export function bayCabinetParts(c: DrawerBayConfig, w: number, h: number, depth: number): BayCabinet {
+interface BayCabinet { parts: BayCabPart[]; /** çekmece önlerinin alt / üst sınırı (y) · sınırı veren parçaların anahtarları */ yLo: number; yHi: number; bounds: string[] }
+function bayCabinetParts(c: DrawerBayConfig, w: number, h: number, depth: number): BayCabinet {
   const t = c.thickness, j = effectiveJoins(bayCarcass(c));
   // overlay önde kabinin önü önün kalınlığı kadar GERİDE: önler kabinin yanlarına / altına / üstüne basar
   const X0 = bayGap(c, true), X1 = w - bayGap(c, false), Y0 = c.gapBottom, Y1 = h - c.gapTop, Z0 = c.recess + (c.front === 'overlay' ? BAY_FRONT_T : 0), Z1 = depth - c.backShort;
@@ -3230,7 +3230,7 @@ export function bayDrawerEstimate(c: DrawerBayConfig, depth: number, frontH: num
 /** Çekmece önünün (iç kapak) kalınlığı — önizleme tahmini için. */
 export const BAY_FRONT_T = 18;
 /** Hacmin eksenleri: `u` enine · `d` derinlik · `front` = ön yüzün dış yönü (d ekseninde) · `leftMin` = ÖNDEN bakışta sol, u'nun küçük ucu mu. */
-export interface BayFrame { u: 0 | 2; d: 0 | 2; front: 1 | -1; leftMin: boolean }
+interface BayFrame { u: 0 | 2; d: 0 | 2; front: 1 | -1; leftMin: boolean }
 export function bayFrameOf(pick: Pick<CavityPick, 'arrow'>): BayFrame | null {
   const d = pick.arrow.axis; if (d === 1) return null;
   const front = (pick.arrow.facing > 0 ? -1 : 1) as 1 | -1, mirrorU = (d === 2 && front < 0) || (d === 0 && front > 0);
@@ -3244,7 +3244,7 @@ export interface BayPlan {
   parts: BayCabPart[]; bounds: string[]; yLo: number; yHi: number; /** çekmece açıklığı (x) */ openL: number; openR: number;
   edge: { l: string | null; r: string | null; b: string | null; t: string | null };
 }
-export function bayPlan(config: DrawerBayConfig, w: number, h: number, depth: number): BayPlan {
+function bayPlan(config: DrawerBayConfig, w: number, h: number, depth: number): BayPlan {
   const c = normalizeBay(config), t = c.thickness, cab = c.mode === 'cabinet';
   /** o yanda önden (önlerle aynı hizada) kapama var mı · o yandaki dikmenin önü */
   // dikmenin önü: önden kapama varsa onun arkasında · OVERLAY önde önün kalınlığı kadar geride (ön dikmenin kenarına basar)
@@ -3285,14 +3285,14 @@ export function bayPlan(config: DrawerBayConfig, w: number, h: number, depth: nu
   return { parts, bounds, yLo: cabinet ? cabinet.yLo : 0, yHi: cabinet ? cabinet.yHi : h, openL: has(true) || cab ? Gs(true) + t : 0, openR: w - (has(false) || cab ? Gs(false) + t : 0), edge };
 }
 /** Parçanın listedeki adı ve ölçüsü (boy × en × kalınlık) — sihirbazın parça listesi. */
-export function bayPartSize(q: BayCabPart): [number, number, number] {
+function bayPartSize(q: BayCabPart): [number, number, number] {
   const d = [q.x1 - q.x0, q.y1 - q.y0, q.z1 - q.z0].map(r1).sort((a, b) => b - a);
   return [d[0], d[1], d[2]];
 }
 const BAY_PART_BOX = (q: BayCabPart): number[] => [q.x0, q.x1, q.y0, q.y1, q.z0, q.z1].map(r1);
 /** "NE DEĞİŞTİ" LİSTESİ: plan ↔ son kurulan kutular (DoorGroup.bay.partBoxes). Yeni bölmede hepsi 'new'. */
 /** `moved` = ölçüsü aynı, yeri değişti · `changed` = ölçüsü değişti (`was` = eski ölçü). */
-export interface BayPartRow { key: string; name: string; size: [number, number, number]; status: 'new' | 'changed' | 'moved' | 'same' | 'removed'; was?: [number, number, number] }
+interface BayPartRow { key: string; name: string; size: [number, number, number]; status: 'new' | 'changed' | 'moved' | 'same' | 'removed'; was?: [number, number, number] }
 const BAY_KEY_NAME = (key: string): string => (key.startsWith('up-') ? 'Inner upright' : key.startsWith('fil-') ? 'Filler' : key.startsWith('ret-') ? 'Filler return'
   : key === 'left' || key === 'right' ? 'Inner cabinet side' : `Inner cabinet ${key.replace('-', ' ')}${key.includes('-') ? ' traverse' : ''}`);
 const boxSize3 = (b: number[]): [number, number, number] => { const d = [b[1] - b[0], b[3] - b[2], b[5] - b[4]].map(r1).sort((x, y) => y - x); return [d[0], d[1], d[2]]; };
@@ -3306,7 +3306,7 @@ export function bayPartRows(plan: BayPlan, old?: Record<string, number[]> | null
   return rows;
 }
 /** Bölmenin ölçüleri (önizleme ve kurulum aynı hesabı okur): dikmelerin yanları, açıklık, önlerin hizası, sığıyor mu. */
-export interface BayLayout {
+interface BayLayout {
   frame: BayFrame; sides: Array<'min' | 'max'>; /** çekmece açıklığı (u) */ openMin: number; openMax: number; /** hacmin ön düzlemi · önlerin hizası · dikmenin önü */ F: number; zf: number; zu: number;
   /** çekmece önlerinin altı / üstü */ y0: number; y1: number; /** ilave kabinin parçaları (yalnız 'cabinet') */ cabinet: BayCabinet | null; /** bütün parçalar */ plan: BayPlan; error: string | null;
 }
@@ -3403,7 +3403,7 @@ function bayFitSame(g: PanelGroup, f: BayFit, t: number): boolean {
     && cs.every((x, i) => !!x.isFixed === !!f.steps[i].isFixed && Math.abs(x.value - f.steps[i].value) < 0.06 && x.faceNormal.every((v, k) => Math.abs(v - f.steps[i].faceNormal[k]) < 0.01));
 }
 let bayBusy = false;
-export interface BayResult { ok: boolean; error?: string; doorGroupId?: string }
+interface BayResult { ok: boolean; error?: string; doorGroupId?: string }
 /** Bölmeyi KURAR / YERİNDE REVİZE EDER (sihirbazın "Place" / "Rebuild"i). */
 export async function placeDrawerBay(draft: BayDraft): Promise<BayResult> {
   if (bayBusy) return { ok: false, error: 'Still building the last one' };
@@ -3501,7 +3501,7 @@ async function buildBay(draft: BayDraft): Promise<BayResult> {
     const dp: DoorPick = {
       key: `bay:${Date.now()}`, axis: d, side: front, inner: rect, outer: rect, area: (rect.u1 - rect.u0) * (rect.v1 - rect.v0), at: [mid[u], mid[1]],
       bounds: { uMin: ref(minKey, own?.bounds.uMin), uMax: ref(maxKey, own?.bounds.uMax), vMin: ref(plan.edge.b, faceRef(false) ?? own?.bounds.vMin), vMax: ref(plan.edge.t, faceRef(true) ?? own?.bounds.vMax) },
-      depth: ref(depthKey, own?.depth), depthIndex: 0, depthCount: 1, boundPanelCount: 4,
+      depth: ref(depthKey, own?.depth), boundPanelCount: 4,
     };
     // OVERLAY: önler dikmelerin / ilave kabinin kenarına basar ('outer'; kapak çözücüsü kenar kenar karar verir — derinlik başvurusunun önünde
     // duran dikme örtülür, öne taşan raf / taban örtülmez). Basacak dikme / kabin yoksa (boşluk yok) içte kalır.

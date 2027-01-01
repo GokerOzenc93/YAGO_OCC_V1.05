@@ -10,14 +10,19 @@ import { useAppStore, ViewMode, OrthoMode, SnapType, RT_EDGE, kickFrames, useChr
 import { useDraft, setSpaceOpen, setPanelOpen, setMatOpen, setCatOpen, setHdlOpen, setFrmOpen, setAccOpen, setAids, cancelCommand, commandActive, tessellate, SNAP_LABEL, type Entity, type Shape2, type SnapKind } from './Draft';
 import { dimActive } from './Dim';
 import { type PressAt, pressStart, pressStill, sketchFeaturesKey } from './Geometry';
-import { SnapGlyph, PANEL_CSS, P, Section, DockBar, TIP_BOX, tipField, beginFacePick, editSpaceSketch, editTopOutline } from './DraftView';
-import { type SolvedStep, type SpaceHost, carrySteps, cutEdges, cutHost, setSpaceHosts, setTopPlan, setWallPlan, spaceChanged, trimSegs } from './SketchHost';
-import { type RunEnv, type RunMod, type RunResult, type RunTarget, type SpaceTop, type TopEdge, moveTopEdge, polySh, restOn, runMods, shiftTop, solveRun, topArea, topEdges, topOutline, topParts, topSize,
-  type SinkSide, type TopSink, bowlWider, inPoly, sinkAxes, sinkBowls, sinkCuts, sinkFits, sinkGaps, sinkHoles, sinkRim, solveSink } from './Worktop';
-import { type SplashEnd, type SplashEnv, type SplashLine, type SplashOver, type SplashRun, type SplashSeg, type SplashSolved, type SpaceTile, type TileLook, type WallUnit, gapAround, overBase, solveRunTile, solveTiles, splashLines, splashMesh, splashNodes, unitSpan,
-  wallUnits } from './Splash';
+import {
+  SnapGlyph, PANEL_CSS, P, Section, DockBar, TIP_BOX, tipField, beginFacePick, editSpaceSketch, editTopOutline, type SolvedStep, type SpaceHost, carrySteps, cutEdges,
+  cutHost, setSpaceHosts, setTopPlan, setWallPlan, spaceChanged, trimSegs,
+} from './DraftView';
+import {
+  type RunEnv, type RunMod, type RunResult, type RunTarget, type SpaceTop, type TopEdge, moveTopEdge, polySh, restOn, runMods, shiftTop, solveRun, topArea, topEdges,
+  topOutline, topParts, topSize, type SinkSide, type TopSink, bowlWider, inPoly, sinkAxes, sinkBowls, sinkCuts, sinkFits, sinkGaps, sinkHoles, sinkRim, solveSink,
+  type SplashEnd, type SplashEnv, type SplashLine, type SplashOver, type SplashRun, type SplashSeg, type SplashSolved, type SpaceTile, type TileLook, type WallUnit,
+  gapAround, overBase, solveRunTile, solveTiles, splashLines, splashMesh, splashNodes, unitSpan, wallUnits,
+} from './Worktop';
 import { initMeshCut, meshCutReady } from './CutWorker';
-import { Icon, type IconName, useAutoDispose, useSelMark } from './Ui';
+import { type IconName } from './Icons';
+import { Icon, useAutoDispose, useSelMark } from './Ui';
 import { newAccessoryLayer, onAccessoryGeometry, saveAccessoryLayer } from './AccessoryService';
 import { useMats, useMatChain, useMatsTick, matForChain, skinMat, dressMat, ensureBoxUV, type MatChain } from './MaterialService';
 import { setNotchSource, requestNotchSync } from './NotchService';
@@ -91,11 +96,11 @@ function offsetPath(pts: P2[], ds: number[], closed: boolean): P2[] {
 
 // ═════════════════════════════════════════════════ 2. DUVAR GEOMETRİSİ ═════════════════════════════════════════════════
 /** inner: mekânın iç yüzünün tarafı (a → b yönüne göre +1 sol, −1 sağ) — çizilen noktalar o yüzdedir; ölçüler o yüzden alınır. */
-export interface SpaceWall {
+interface SpaceWall {
   id: string; a: string; b: string; t: number; h: number; inner?: 1 | -1;
   /** Eğimli duvar: a / b ucundaki üst kot (yoksa h). h her zaman ikisinin büyüğüdür (sınır yüksekliği: etiketler, kiriş desteği). */
   ha?: number; hb?: number;
-  /** Üzerine çizilen adımlar (Sketch: Shape · Cut · Pocket) — bkz. SketchHost. */ sk?: SketchFeature[];
+  /** Üzerine çizilen adımlar (Sketch: Shape · Cut · Pocket) — bkz. DraftView. */ sk?: SketchFeature[];
 }
 const endH = (w: SpaceWall, e: 'a' | 'b') => (e === 'a' ? w.ha : w.hb) ?? w.h;
 /** Uç kotlarını toparlar: h = büyük olan; iki uç eşitse eğim alanları silinir (düz duvar). */
@@ -221,8 +226,8 @@ function floorsOf(g: Graph, over: number, extra: P2[][] = []): P2[][] {
    Duvar / kolon / kiriş TEK KÜTLE gibi okunur: aynı sıva malzemesi,
    kontur çizgileri her nesnenin kendi kenarlarından değil birleşik kütlenin gerçek kenarlarından çıkarılır — aynı düzlemde devam eden yüzlerde
    (kolon duvarın yüzüyle aynı hizada, iki kolon yan yana, kiriş kolona oturuyor) çizgi çıkmaz; içe dönük köşeler ve basamaklar çizilir. */
-export interface SpaceColumn { id: string; c: P2; w: number; d: number; rot: number; h: number; sk?: SketchFeature[] }
-export interface SpaceBeam { id: string; a: P2; b: P2; w: number; d: number; top: number; sk?: SketchFeature[] }
+interface SpaceColumn { id: string; c: P2; w: number; d: number; rot: number; h: number; sk?: SketchFeature[] }
+interface SpaceBeam { id: string; a: P2; b: P2; w: number; d: number; top: number; sk?: SketchFeature[] }
 const colAxes = (rot: number) => { const ux = dirOf(rot * RAD); return { ux, uy: leftN(ux) }; };
 function colPoly(c: Pick<SpaceColumn, 'c' | 'w' | 'd' | 'rot'>): P2[] {
   const { ux, uy } = colAxes(c.rot), X = mul(ux, c.w / 2), Y = mul(uy, c.d / 2);
@@ -484,7 +489,7 @@ type Grab = { kind: 'col'; id: string; orig: SpaceColumn; drag: boolean } | { ki
   /** gap0 = başlarken referans karşı yüze iç mesafe (yoksa null) — yazılan değer o mesafedir; off = tutulan noktanın yüzden uzaklığı. */
   | { kind: 'wall'; id: string; n: P2; from: P2; d: number; typed: string; carry: Carry; orig: Pick<SpaceState, 'nodes' | 'cols' | 'beams' | 'opens'>; drag: boolean;
     gap0: number | null; off: number | null };
-export interface SpaceState {
+interface SpaceState {
   nodes: Record<string, P2>; walls: SpaceWall[]; cols: SpaceColumn[]; beams: SpaceBeam[];
   tool: Tool | null;
   /** Yeni duvar ayarları: yükseklik, kalınlık, referans çizgisi (sol yüz / eksen / sağ yüz), açı girişi (X ekseninden / iki duvar arası). */
@@ -526,7 +531,7 @@ export interface SpaceState {
    *  trun: gösterme kipi · tpts: serbest çizimin noktaları · tguide: taşırken yaslanılan çizgiler. */
   tops: SpaceTop[]; tcfg: { mode: 'run' | 'free'; t: number; front: number; side: number; back: boolean; top: number };
   trun: TopRun; tpts: P2[]; tguide: [P2, P2][];
-  /** Tezgah arası seramikler (Splash.ts) + yeni seramiğin ayarı: kip (noktadan noktaya · seramiğin üstüne) · sıranın yüksekliği (auto: üst dolaplara kadar) · üst parçanın eni ve boyu · görünüş. */
+  /** Tezgah arası seramikler (Worktop.ts) + yeni seramiğin ayarı: kip (noktadan noktaya · seramiğin üstüne) · sıranın yüksekliği (auto: üst dolaplara kadar) · üst parçanın eni ve boyu · görünüş. */
   tiles: SpaceTile[]; lcfg: { mode: 'run' | 'over'; h: number; auto: boolean; ow: number; oh: number } & TileLook; lrun: TileRun;
   undo: Snapshot[]; redo: Snapshot[];
 }
@@ -684,13 +689,13 @@ function restore(u: Snapshot, undo: Snapshot[], redo: Snapshot[]) {
   });
   refreshCursor();
 }
-export function spaceUndo(): boolean {
+function spaceUndo(): boolean {
   const s = get(), u = s.undo[s.undo.length - 1];
   if (!u) return false;
   restore(u, s.undo.slice(0, -1), [...s.redo, snapshot()]);
   return true;
 }
-export function spaceRedo(): boolean {
+function spaceRedo(): boolean {
   const s = get(), r = s.redo[s.redo.length - 1];
   if (!r) return false;
   restore(r, [...s.undo, snapshot()], s.redo.slice(0, -1));
@@ -1145,7 +1150,7 @@ function split(total: number, sizes: number[], gap: number): number[] {
   const free = total - gap * (sizes.length - 1), fixed = sizes.reduce((n, s) => n + (s > 2 ? s : 0), 0), wsum = sizes.reduce((n, s) => n + (s > 2 ? 0 : s), 0);
   return sizes.map(s => (s > 2 ? s : wsum ? ((free - fixed) * s) / wsum : 0));
 }
-interface WinSpec { lay: string; door?: boolean; arch?: 'fan' | 'plain' | 'split'; sill?: boolean; alu?: boolean; panel?: string }
+interface WinSpec { lay: string; door?: boolean; arch?: 'fan' | 'plain' | 'split'; sill?: boolean; panel?: string }
 /* PVC sistemi (DWG A_120x122x20 kesitinden): kasa 62 görünür × 67 derin, duvar tarafında 17'lik R3 burunlu dudak, ışık tarafı 5 geride;
    kayıt 76; kanat kasaya 12 biner, yüzü 50, kasadan 8,7 içeride, R3 burun; eğimli cam çıtası 20, siyah conta; çift cam 4-24-4 + ara çıta. */
 const FW = 62, MW = 76, OVL = 12;
@@ -1485,7 +1490,7 @@ const OMESH_SRC: Record<OMeshId, [string, string]> = {
 // ═════════════════════════════════════════════════ KAPI / PENCERE: DUVARA OTURAN BOŞLUK ═════════════════════════════════════════════════
 /* Kapı / pencere planda bir NOKTA (c, duvar ekseninde) + ev sahibi duvarla tutulur: duvar kayınca nokta da kayar (carryOf), düğüm
    taşınınca / duvar bölününce / birleşince nokta o anki eksene izdüşürülür (hostOf) — kimliği değişen duvarda da yerinde kalır. */
-export interface SpaceOpening {
+interface SpaceOpening {
   id: string; kind: OpenKind; model: string; wall: string; c: P2;
   /** Model (DWG) ölçüsü: dış en × boy, mm. */ w: number; h: number;
   /** Zeminden alt kot (pencere); kapıda 0. */ sill: number;
@@ -1588,7 +1593,7 @@ function wallCuts(wm: Mass, frs: OFrame[]): Mass[] {
   }
   return out;
 }
-// ── ÇİZİM TAŞIYAN NESNELER (SketchHost) ──
+// ── ÇİZİM TAŞIYAN NESNELER (DraftView) ──
 /** Nesnenin yerel ekseni (X = boyunca, Y = yukarı) → dünya. Duvar: a düğümünden b'ye · kolon: merkezinden eni boyunca · kiriş: a ucundan b'ye. */
 function hostMatrix(g: Graph, m: Mass, cols: SpaceColumn[], beams: SpaceBeam[]): { m: THREE.Matrix4; L: number; T: number } | null {
   let o: P2, d: P2, L: number, T: number;
@@ -1814,7 +1819,7 @@ function setOpenGap(id: string, side: -1 | 1, v: number) {
    yenisi için raydaki düğmeye yeniden basılır. İstisna: Split bir KİPtir (bölücüler ve köşe kotları yalnız o açıkken görünür) — açık kalır.
    Malzeme fırçası da açık kalır (Materials). */
 /** Mekân aracını başlatır (duvar / kolon / kiriş): çizim komutu ve taşımalar biter, görünüş plana (üstten) döner. */
-export function startSpaceTool(t: Tool) {
+function startSpaceTool(t: Tool) {
   if (commandActive()) cancelCommand();
   if (get().move) cancelMove();
   if (get().grab) cancelGrab();
@@ -1829,17 +1834,17 @@ export function startSpaceTool(t: Tool) {
   // Kapı / pencere perspektifte de yerleşir / kayar (imleç duvar yüzünden okunur) — plana zorlanmaz.
   if (!isOpenTool(t)) (window as unknown as { __snapView?: (d: THREE.Vector3, u: THREE.Vector3) => void }).__snapView?.(new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, 0, -1));
 }
-export function exitSpaceTool() {
+function exitSpaceTool() {
   finishChain();
   set({ tool: null, cursor: null, dyn: DYN0, ghost: null, bghost: null, sghost: null, styped: '', sflip: false, oghost: null, opend: false, otyped: '', oflip: false, trun: RUN0, tpts: [], lrun: TILE0 });
 }
-export function finishChain() {
+function finishChain() {
   const s = get(), ch = s.chain;
   if (!ch) return;
   if (ch.ids.length === 1) set({ nodes: prune(s.nodes, s.walls), chain: null, dyn: DYN0, undo: s.undo.slice(0, -1) });   // duvarsız başlangıç
   else set({ chain: null, dyn: DYN0 });
 }
-export function closeChain() {
+function closeChain() {
   const ch = get().chain;
   if (ch && ch.pts.length >= 3) addPoint({ ...ch.pts[0] }, null);
 }
@@ -1925,7 +1930,7 @@ function previewGraph(s: Pick<SpaceState, 'nodes' | 'walls' | 'chain' | 'cursor'
 let gripDown: { x: number; y: number } | null = null;
 /** Tık sayılan oynama (px): parmak fareden çok titrer. */
 const slop = () => (useTouch.getState().on ? 10 : 5);
-export function beginMove(nodeId: string, wallId: string, at?: { x: number; y: number }) {
+function beginMove(nodeId: string, wallId: string, at?: { x: number; y: number }) {
   const s = get(), w = s.walls.find(x => x.id === wallId);
   if (s.tool || !w || !s.nodes[nodeId]) return;
   pushUndo();
@@ -1933,7 +1938,7 @@ export function beginMove(nodeId: string, wallId: string, at?: { x: number; y: n
   gripDown = at ?? null;
   set({ move: { nodeId, wallId, orig: { ...s.nodes[nodeId] }, anchor: s.nodes[other] ? { ...s.nodes[other] } : null, drag: false }, dyn: DYN0, cursor: null, hover: null });
 }
-export function commitMove() {
+function commitMove() {
   const s = get(), m = s.move;
   if (!m) return;
   gripDown = null;
@@ -1946,7 +1951,7 @@ export function commitMove() {
   walls = cleanWalls(nodes, walls);
   set({ nodes: prune(nodes, walls), walls, move: null, dyn: DYN0, cursor: null, sel: walls.some(w => w.id === s.sel) ? s.sel : null });
 }
-export function cancelMove() {
+function cancelMove() {
   const s = get(), m = s.move;
   if (!m) return;
   gripDown = null;
@@ -1960,7 +1965,7 @@ function freeEnd(s: SpaceState, w: SpaceWall): { fixed: string; free: string } {
   return moveA ? { fixed: w.b, free: w.a } : { fixed: w.a, free: w.b };
 }
 /** Uzunluk = İÇ YÜZ uzunluğu (mekânın net ölçüsü); eksen boyu köşe farkı korunarak buna göre ayarlanır. */
-export function setWallLength(id: string, L: number) {
+function setWallLength(id: string, L: number) {
   const s = get(), w = s.walls.find(x => x.id === id);
   if (!w || !(L > 1)) return;
   const g = { nodes: s.nodes, walls: s.walls }, f0 = innerFace(g, w, outlines(g).get(w.id));
@@ -1983,7 +1988,7 @@ function wallLength(g: Graph, w: SpaceWall): number {
   return f ? f.L : g.nodes[w.a] && g.nodes[w.b] ? dist(g.nodes[w.a], g.nodes[w.b]) : 0;
 }
 /** Açı: a → b yönünün +X'ten açısı. */
-export function setWallAngle(id: string, deg: number) {
+function setWallAngle(id: string, deg: number) {
   const s = get(), w = s.walls.find(x => x.id === id);
   if (!w || !isFinite(deg)) return;
   const { fixed, free } = freeEnd(s, w), f = s.nodes[fixed], L = dist(s.nodes[w.a], s.nodes[w.b]);
@@ -1991,7 +1996,7 @@ export function setWallAngle(id: string, deg: number) {
   pushUndo();
   set({ nodes: { ...s.nodes, [free]: add(f, mul(dirOf(a), L)) } });
 }
-export function patchWall(id: string, p: Partial<Pick<SpaceWall, 't' | 'h'>>) {
+function patchWall(id: string, p: Partial<Pick<SpaceWall, 't' | 'h'>>) {
   const s = get();
   if (!s.walls.some(w => w.id === id)) return;
   pushUndo();
@@ -2075,7 +2080,7 @@ function placeSplit() {
   splitWall(nodes, walls, g.wall, g.at);
   set({ nodes, walls, sghost: null, styped: '', sflip: false });
 }
-export function deleteWall(id: string) {
+function deleteWall(id: string) {
   const s = get();
   if (!s.walls.some(w => w.id === id)) return;
   pushUndo();
@@ -2180,7 +2185,7 @@ function placeColumn() {
   set({ cols: [...s.cols, col], sel: col.id, hover: null });
   exitSpaceTool();   // tek seferlik: kolon yerleşti, komut biter (kolon seçili kalır)
 }
-export function patchColumn(id: string, p: Partial<Omit<SpaceColumn, 'id'>>) {
+function patchColumn(id: string, p: Partial<Omit<SpaceColumn, 'id'>>) {
   const s = get();
   if (!s.cols.some(c => c.id === id)) return;
   pushUndo();
@@ -2196,7 +2201,7 @@ function anchoredResize(c: SpaceColumn, axis: 'w' | 'd', v: number): P2 {
   const dv = (v - half * 2) / 2;
   return gp <= gn ? sub(c.c, mul(u, dv)) : add(c.c, mul(u, dv));   // + yüz sabit → merkez −u'ya kayar
 }
-export function setColumnSize(id: string, axis: 'w' | 'd', v: number) {
+function setColumnSize(id: string, axis: 'w' | 'd', v: number) {
   const c = get().cols.find(x => x.id === id);
   if (!c || !(v > 1)) return;
   patchColumn(id, { [axis]: v, c: anchoredResize(c, axis, v) });
@@ -2360,14 +2365,14 @@ function placeBeam() {
   set({ beams: [...s.beams, b], sel: b.id, hover: null });
   exitSpaceTool();   // tek seferlik: kiriş yerleşti, komut biter (kiriş seçili kalır)
 }
-export function patchBeam(id: string, p: Partial<Omit<SpaceBeam, 'id'>>) {
+function patchBeam(id: string, p: Partial<Omit<SpaceBeam, 'id'>>) {
   const s = get();
   if (!s.beams.some(b => b.id === id)) return;
   pushUndo();
   set({ beams: s.beams.map(b => (b.id === id ? { ...b, ...p } : b)) });
 }
 /** Kiriş genişliği: duvara (ya da başka kütleye) yaslı / yakın yan yüz yerinde kalır, öteki yana genişler — kiriş duvarın içine taşmaz. */
-export function setBeamWidth(id: string, v: number) {
+function setBeamWidth(id: string, v: number) {
   const s = get(), b = s.beams.find(x => x.id === id);
   if (!b || !(v > 1)) return;
   const gp = gapsOf(s, id), t = (k: string) => gp.find(g => g.key === k)?.t ?? Infinity, p = t('+n'), q = t('-n'), n = leftN(unit(sub(b.b, b.a)));
@@ -2375,7 +2380,7 @@ export function setBeamWidth(id: string, v: number) {
   patchBeam(id, { w: v, a: add(b.a, mv), b: add(b.b, mv) });
 }
 /** Kiriş boyu: duvara / kolona yaslı (ya da gömülü) uç yerinde kalır, öteki uç uzar. */
-export function setBeamLength(id: string, L: number) {
+function setBeamLength(id: string, L: number) {
   const s = get(), b = s.beams.find(x => x.id === id);
   if (!b || !(L > 1)) return;
   const d = unit(sub(b.b, b.a)), ms = massesOf({ nodes: s.nodes, walls: s.walls }, s.cols, []);
@@ -2386,7 +2391,7 @@ export function setBeamLength(id: string, L: number) {
 
 // ── Kolon / kiriş tutamakları ──
 let grabDown: { x: number; y: number } | null = null;
-export function beginGrab(g: { kind: 'col'; id: string } | { kind: 'beam'; id: string; end: 'a' | 'b' } | { kind: 'beamMove'; id: string } | { kind: 'wall'; id: string }
+function beginGrab(g: { kind: 'col'; id: string } | { kind: 'beam'; id: string; end: 'a' | 'b' } | { kind: 'beamMove'; id: string } | { kind: 'wall'; id: string }
   | { kind: 'open'; id: string } | { kind: 'top'; id: string; i: number | null } | { kind: 'sink'; id: string } | { kind: 'tile'; id: string; end: 'a' | 'b' | null },
   at?: { x: number; y: number }) {
   const s = get();
@@ -2413,7 +2418,7 @@ export function beginGrab(g: { kind: 'col'; id: string } | { kind: 'beam'; id: s
   else { const b = s.beams.find(x => x.id === g.id); if (b) set({ grab: { kind: 'beamMove', id: b.id, orig: b, drag: false }, hover: null, dyn: DYN0, cursor: null }); }
   if (!get().grab) set({ undo: get().undo.slice(0, -1) });
 }
-export function commitGrab() {
+function commitGrab() {
   grabDown = null;
   const g0 = get().grab;
   if (g0?.kind === 'open' && get().opens.find(o => o.id === g0.id) === g0.orig) set(st => ({ undo: st.undo.slice(0, -1) }));
@@ -2422,7 +2427,7 @@ export function commitGrab() {
   if (g0?.kind === 'top' && get().tops.find(t => t.id === g0.id) === g0.orig) set(st => ({ undo: st.undo.slice(0, -1) }));
   set({ grab: null, ghost: null, bghost: null, cursor: null, dyn: DYN0, tguide: [], ...(g0?.kind === 'tile' ? { lrun: TILE0 } : {}) });
 }
-export function cancelGrab() {
+function cancelGrab() {
   const s = get(), g = s.grab;
   if (!g) return;
   grabDown = null;
@@ -2613,7 +2618,7 @@ function gapsOf(s: Pick<SpaceState, 'nodes' | 'walls' | 'cols' | 'beams'>, id: s
   return out;
 }
 /** Açıklık ölçüsüne yazılan değer: nesne o yönde kayar (açıklık = yazılan). */
-export function setGap(id: string, key: string, v: number) {
+function setGap(id: string, key: string, v: number) {
   const s = get(), gp = gapsOf(s, id).find(x => x.key === key);
   if (!gp || !(gp.t > 0) || !(v >= 0)) return;
   const dv = mul(gp.u, gp.t - v);
@@ -2623,7 +2628,7 @@ export function setGap(id: string, key: string, v: number) {
   if (b) patchBeam(id, { a: add(b.a, dv), b: add(b.b, dv) });
 }
 /** Ayar değişimi: kalınlık / referans çizgisi dizinin ortasında değişirse dizi orada biter (eski duvarlar kaymasın). */
-export function setWallCfg(p: Partial<SpaceState['cfg']>) {
+function setWallCfg(p: Partial<SpaceState['cfg']>) {
   const s = get();
   if (s.chain && 't' in p && p.t !== s.cfg.t) finishChain();
   // Duvar yüksekliği değişince ona eşit duran kolon yüksekliği / kiriş üst kotu da izler (tavan aynı).
@@ -2634,8 +2639,8 @@ export function setWallCfg(p: Partial<SpaceState['cfg']>) {
   set({ cfg: { ...get().cfg, ...p } });
   refreshCursor();
 }
-export function setColumnCfg(p: Partial<SpaceState['ccfg']>) { set({ ccfg: { ...get().ccfg, ...p } }); refreshCursor(); }
-export function setBeamCfg(p: Partial<SpaceState['bcfg']>) { set({ bcfg: { ...get().bcfg, ...p } }); refreshCursor(); }
+function setColumnCfg(p: Partial<SpaceState['ccfg']>) { set({ ccfg: { ...get().ccfg, ...p } }); refreshCursor(); }
+function setBeamCfg(p: Partial<SpaceState['bcfg']>) { set({ bcfg: { ...get().bcfg, ...p } }); refreshCursor(); }
 
 // ── TEZGAH (geometrisi Worktop.ts) ──
 /* GÖSTEREREK: 1. tık başlangıç dolabı,
@@ -2683,13 +2688,13 @@ function finishTop() {
   if (tpts.length < 3 || Math.abs(areaOf(tpts)) < 100) { exitSpaceTool(); return; }
   addTop(tpts, freeZ(tpts), longDir(tpts));
 }
-export function setTopCfg(p: Partial<SpaceState['tcfg']>) {
+function setTopCfg(p: Partial<SpaceState['tcfg']>) {
   const s = get(), mode = p.mode !== undefined && p.mode !== s.tcfg.mode;
   set({ tcfg: { ...s.tcfg, ...p } });
   if (mode && s.tool === 'top') { startSpaceTool('top'); return; }
   aimRun(get().trun.over); refreshCursor();
 }
-export function patchTop(id: string, p: Partial<Omit<SpaceTop, 'id'>>) {
+function patchTop(id: string, p: Partial<Omit<SpaceTop, 'id'>>) {
   if (!get().tops.some(t => t.id === id)) return;
   pushUndo();
   set(s => ({ tops: s.tops.map(t => (t.id === id ? { ...t, ...p } : t)) }));
@@ -2757,7 +2762,7 @@ function topGrabCursor(raw: P2, tol: number, shift: boolean) {
   if (sh) { const next = sh; set(st => ({ tops: st.tops.map(t => (t.id === g.id ? { ...t, sh: next, sinks } : t)), tguide: guides })); }
 }
 const topCenter = (t: Pick<SpaceTop, 'sh'>): P2 => { const b = mass('', 'top', topOutline(t.sh).outer, 0, 0).bb; return v2((b[0] + b[2]) / 2, (b[1] + b[3]) / 2); };
-// ── TEZGAH ARASI SERAMİK (geometrisi Splash.ts) ──
+// ── TEZGAH ARASI SERAMİK (geometrisi Worktop.ts) ──
 /* 1. kip: iki nokta tıklanır, aradaki duvar kaplanır. 2. kip: ölçü yazılır, imleçteki parça seramiğin üstüne
    oturur (üst dolapların arasına / davlumbazın ortasına yakalanır). İkisi de tek seferliktir. */
 let unitCache: { shapes: unknown; units: WallUnit[] } | null = null;
@@ -2833,7 +2838,7 @@ function aimTileOver(ro: THREE.Vector3, rd: THREE.Vector3, tol: number, shift: b
   const p = add(host.a, mul(host.d, u)), b = overBase(done, p, host.n, W), next: SplashOver = { ...(o ?? { id: '__tile', kind: 'over' as const, ...tileLook(c) }), c: p, n: host.n, w: W, h: H, z: b?.z ?? host.z + host.h };
   if (g) set({ tiles: s.tiles.map(t => (t.id === g.id ? next : t)) }); else set({ lrun: { ...TILE0, ghost: next } });
 }
-export function setTileCfg(p: Partial<SpaceState['lcfg']>) {
+function setTileCfg(p: Partial<SpaceState['lcfg']>) {
   const s = get(), mode = p.mode !== undefined && p.mode !== s.lcfg.mode;
   set({ lcfg: { ...s.lcfg, ...p } });
   if (mode && s.tool === 'tile') startSpaceTool('tile'); else if (s.tool === 'tile' && s.lcfg.mode === 'run') aimTileRun(s.lrun.over);
@@ -2882,7 +2887,7 @@ function setSinkGap(id: string, k: SinkSide, v: number): boolean {
   pushUndo(); writeSink(id, () => next); return true;
 }
 /** Damlalığın yanı: tekne yerinde kalır, damlalık öteki yana geçer; sığmazsa evye yerinde aynalanır. */
-export function flipSink(id: string): boolean {
+function flipSink(id: string): boolean {
   const f = sinkOf(get(), id); if (!f) return false;
   const { d } = sinkAxes(f.sink.dir), B = sinkInfo(f.sink.def).bowls, off = (Math.min(...B.map(b => b.u - b.w / 2)) + Math.max(...B.map(b => b.u + b.w / 2))) / 2, k = f.sink.flip ? -1 : 1;
   for (const by of [2 * k * off, 0]) { const next: TopSink = { ...f.sink, flip: !f.sink.flip, p: add(f.sink.p, mul(d, by)) }; if (sinkFits(f.top, next, id)) { pushUndo(); writeSink(id, () => next); return true; } }
@@ -3818,7 +3823,7 @@ type Mats = {
   col: Record<PaintLook, THREE.MeshStandardMaterial>; colHatch: Record<PaintLook, THREE.ShaderMaterial>; beamHatch: Record<PaintLook, THREE.ShaderMaterial>;
 };
 let MATS: Mats | null = null;
-export function spaceMats(): Mats {
+function spaceMats(): Mats {
   if (MATS) return MATS;
   const tex = (c: HTMLCanvasElement, srgb: boolean, rep: number) => {
     const t = new THREE.CanvasTexture(c);

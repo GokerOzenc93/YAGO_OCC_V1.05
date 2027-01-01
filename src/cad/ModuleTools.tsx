@@ -21,16 +21,20 @@ import { create } from 'zustand';
 import { holdOff, useTouch } from '../Input';
 import { type RootState, useFrame, useThree } from '@react-three/fiber';
 import { Html } from '@react-three/drei/web/Html';
-import { type BendPoint, type BendStep, bendSteps, type PanelBend, type PanelSplit, type SplitAt, type SplitSpan, type VirtualFace, inFocus, sceneSwap, vfOfPanel, type AppState, type FacePickList, type SceneToolStatus, type Shape, Tool, ViewMode, childPanelsOf, facePickGeo, escapeOwners, moduleIds, panelOfVf, requestRebuild, rigidXformMap, shapeById, useAppStore, useFaceRolePicking, focusBlurred, focusSoloed } from './store';
+import {
+  type BendPoint, type BendStep, bendSteps, type PanelBend, type PanelSplit, type SplitAt, type SplitSpan, type VirtualFace, inFocus, sceneSwap, vfOfPanel,
+  type AppState, type FacePickList, type SceneToolStatus, type Shape, Tool, ViewMode, childPanelsOf, facePickGeo, escapeOwners, moduleIds, panelOfVf, requestRebuild,
+  rigidXformMap, shapeById, useAppStore, useFaceRolePicking, focusBlurred, focusSoloed, leftInsetNow,
+} from './store';
 import { type ExtrudeStep, cloneJson, genId, largestFaceNormal, round1, splitRefCorners, type AxisDir, type AxisLetter, type Vec3, type PressAt, axisDirToVec, flatGroupOfFace, getFacesAndGroups, getShapeMatrix, groupIndexOfFace, listen, outlineGeometry, flatOutlineGeometry, pressStart, pressStill, uniqueMeshPoints } from './Geometry';
 import {
   AXIS_DISPLAY, AXIS_RGB, EDGE_ANGLE_THRESHOLD, EX_TEXT, EdgeLines, GizmoDot, SCENE_EX, SceneAngleSector, SceneExArrow, SceneNumInput, ScenePanelGhost, SceneRotateRing,
   enterBodyEdit, gk, numOf, parseNonZero, pickPos, safeEdgePoints, worldPerPixel,
 } from './Scene';
-import { Icon, type IconName, MONO_FONT, UI_FONT } from './Ui';
+import { type IconName } from './Icons';
+import { Icon, MONO_FONT, UI_FONT } from './Ui';
 import { SnapGlyph, editBendLine } from './DraftView';
 import { customPanelName, panelTypeOf, panelNameOf } from './ConnectorService';
-import { leftInsetNow } from './store';
 import { type DoorRun, runAt, runNearest, runTo3, deleteDoorGroupWithMembers, doorGroupName } from './DoorService';
 import { backGroupName, deleteBackGroupWithMembers } from './BackService';
 import { deletePanelGroupWithMembers } from './PanelGroupService';
@@ -53,12 +57,12 @@ const fmtMm = (v: number) => String(Math.round(v * 10) / 10);
 const MOVE_DIRS: AxisDir[] = ['x+', 'x-', 'y+', 'y-', 'z+', 'z-'];
 const ROT_LETTERS: AxisLetter[] = ['x', 'y', 'z'];
 /** Süren sürükleme: eksen boyunca kaydırma ya da serbest (katalogdan yerleşir gibi) taşıma. */
-export interface ModDrag {
+interface ModDrag {
   kind: 'axis' | 'free'; axis: AxisDir | null; /** eksen boyunca gidilen yol (mm) */ dist: number;
   /** yakalandığı yer, cümle parçası olarak: "against a module", "on a wall" (durum çubuğu) */ snap: string | null; clash: boolean;
   /** serbest taşımada modülün o anki kutusu (kanonik çerçevede; bkz. CatalogService) */ pose: { o: Vec3; a: number; box: number[] } | null;
 }
-export interface ModMenu { x: number; y: number; /** imlecin altındaki modül */ shapeId: string }
+interface ModMenu { x: number; y: number; /** imlecin altındaki modül */ shapeId: string }
 interface ModToolState {
   /** taşıma: mesafe bekleyen ok */ axis: AxisDir | null;
   /** döndürme: açı bekleyen halka · eksen noktası (dünya; null = modülün ortası) */ rotAxis: AxisLetter | null; pivot: Vec3 | null;
@@ -67,9 +71,9 @@ interface ModToolState {
   menu: ModMenu | null;
   /** seçili modüle basılı tutuldu: sürüklenirse taşınacak (HoldMove) */ held: boolean;
 }
-export const useModTool = create<ModToolState>(() => ({ axis: null, rotAxis: null, pivot: null, drag: null, p2pFrom: null, p2pAt: null, menu: null, held: false }));
+const useModTool = create<ModToolState>(() => ({ axis: null, rotAxis: null, pivot: null, drag: null, p2pFrom: null, p2pAt: null, menu: null, held: false }));
 const mset = useModTool.setState, mget = useModTool.getState;
-export const closeModMenu = () => { if (mget().menu) mset({ menu: null }); };
+const closeModMenu = () => { if (mget().menu) mset({ menu: null }); };
 
 /** Depo başka bir sahne işindeyken (panel / raf / kapak yerleşimi, panel araçları, çekmece atölyesi …) modül araçları ve sağ tık menüsü beklemede. */
 const appBusy = (a: AppState): boolean => !!(a.raycastMode || a.volumePickMode || a.doorPickMode || a.backPickMode || a.plinthPickMode || a.quickBodyMode || a.drawerEdit
@@ -105,7 +109,7 @@ function geoBox(geo: THREE.BufferGeometry | undefined | null): THREE.Box3 | null
   return geo.boundingBox && !geo.boundingBox.isEmpty() ? geo.boundingBox : null;
 }
 /** Modülün GÖVDE-YEREL kutusu: gövdenin katısı + panelleri (panel geometrisi gövde-yereldir: kapaklar, taşmış paneller dahil). */
-export function moduleLocalBox(body: Shape, shapes: Shape[]): THREE.Box3 {
+function moduleLocalBox(body: Shape, shapes: Shape[]): THREE.Box3 {
   const out = new THREE.Box3(), b = geoBox(body.geometry);
   if (b) out.union(b);
   for (const p of childPanelsOf(body.id, shapes)) { const pb = geoBox(p.geometry); if (pb) out.union(pb); }
@@ -151,7 +155,7 @@ function modFrame(body: Shape, shapes: Shape[]): ModFrame {
 
 /* ───────── TEK YAZIM: modülün yeri / dönüşü ───────── */
 /** Modülü yeni yerine / dönüşüne alır: gövde, panelleri, yerleşmiş çekmece kasaları ve grup üyeleri aynı depo yazımında (store.updateShape). */
-export function placeModule(id: string, to: { position: Vec3; rotation?: Vec3 }): boolean {
+function placeModule(id: string, to: { position: Vec3; rotation?: Vec3 }): boolean {
   const st = useAppStore.getState(), body = shapeById(id, st.shapes);
   if (!isModule(body, st)) return false;
   const position = to.position.map(clean) as Vec3, rotation = (to.rotation ?? body.rotation).map(clean) as Vec3;
@@ -160,12 +164,12 @@ export function placeModule(id: string, to: { position: Vec3; rotation?: Vec3 })
   st.updateShape(id, { position, rotation });
   return true;
 }
-export function moveModuleBy(id: string, d: V): boolean {
+function moveModuleBy(id: string, d: V): boolean {
   const body = shapeById(id);
   return !!body && placeModule(id, { position: [body.position[0] + d.x, body.position[1] + d.y, body.position[2] + d.z] });
 }
 /** Modülü dünyadaki bir eksen (nokta + yön) etrafında döndürür. Yalnız düşey eksende dönen gövdenin dönüşü yalın kalır ([0, açı, 0]). */
-export function rotateModuleAbout(id: string, pivot: V, axis: V, deg: number): boolean {
+function rotateModuleAbout(id: string, pivot: V, axis: V, deg: number): boolean {
   const body = shapeById(id);
   if (!body) return false;
   const q = new THREE.Quaternion().setFromAxisAngle(axis.clone().normalize(), THREE.MathUtils.degToRad(deg));

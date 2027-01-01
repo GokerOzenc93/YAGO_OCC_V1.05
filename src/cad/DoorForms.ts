@@ -90,7 +90,7 @@ export function moveOp(ops: FormOp[], id: string, d: -1 | 1): FormOp[] {
 const num = (v: unknown, d: number, lo: number, hi: number) => { const n = typeof v === 'number' ? v : parseFloat(String(v ?? '').replace(',', '.')); return Number.isFinite(n) ? Math.max(lo, Math.min(hi, n)) : d; };
 const clone = <T,>(x: T): T => JSON.parse(JSON.stringify(x)) as T;
 /** Parametreler sırayla çözülür (bir parametre öncekileri kullanabilir); çözülemeyen 0 sayılır. */
-export function paramVars(params: FormParam[], base: Record<string, number>): Record<string, number> {
+function paramVars(params: FormParam[], base: Record<string, number>): Record<string, number> {
   const v = { ...base };
   for (const p of params) { const n = p.name.trim(); if (n) v[n] = evalExpr(p.expr, v) ?? 0; }
   return v;
@@ -340,7 +340,7 @@ function offsetPoly(src: Poly, d: number, all: Float64Array): Poly[] {
 /** KAPAĞIN BİÇİMİ: dikdörtgen olmayan
  *  kapağın / panelin ön yüzü, form çerçevesinde (0…W × 0…H kutusunun içinde). Form kutuda çözülür; kapağın kenarına paralel çerçeve çizimleri
  *  kutunun değil BİÇİMİN kenarından ötelenir (followOutline); ağ biçime kırpılır, yan yüzler biçimin kenarına kurulur (assemble). */
-export interface FormShape {
+interface FormShape {
   /** aynı biçim = aynı anahtar (ağ deposu) */ key: string;
   /** dışbükey parçalar (saat yönünün tersine): köşeler x0,y0,… · kenar başına dış sınır kenarının sırası (−1: iç kenar) · kutusu */
   pieces: { p: number[]; e: number[]; x0: number; y0: number; x1: number; y1: number }[];
@@ -351,7 +351,7 @@ export interface FormShape {
 }
 /** Ön yüzün üçgenlerinden (üçgen başına x0,y0,x1,y1,x2,y2 — form çerçevesinde) biçim. Yüz kutuyu dolduruyorsa (dikdörtgen; kulp deliği gibi küçük
  *  eksikler sayılmaz) null. */
-export function shapeOf(tris: ArrayLike<number>, W: number, H: number): FormShape | null {
+function shapeOf(tris: ArrayLike<number>, W: number, H: number): FormShape | null {
   const pieces: FormShape['pieces'] = [], Q = (v: number) => Math.round(v * 500), key = (ax: number, ay: number, bx: number, by: number) => `${Q(ax)},${Q(ay)},${Q(bx)},${Q(by)}`, have = new Set<string>();
   let area = 0;
   for (let i = 0; i + 5 < tris.length; i += 6) {
@@ -486,7 +486,7 @@ function mirrorPass(p: ToolPass, W: number): void {
 const OVERCUT = 40;
 /** Takım yolu geçişi: uç noktaları (x, y, z ≤ 0) — z değişiyorsa bıçak yükselerek / alçalarak gider (sivri köşe çıkışı). Arka yüzün geçişinde
  *  (`back`) noktalar yine ön yüzün çerçevesindedir, z arka yüzden içeri ölçülür. */
-export interface ToolPass { opId: string; lut: CutterLut; pts: Float32Array; len: number; back?: boolean; /** taramanın iç satırı (kenarı kenar geçişi çizer — ızgara bunun için sıklaşmaz) */ fill?: boolean;
+interface ToolPass { opId: string; lut: CutterLut; pts: Float32Array; len: number; back?: boolean; /** taramanın iç satırı (kenarı kenar geçişi çizer — ızgara bunun için sıklaşmaz) */ fill?: boolean;
   /** SİVRİ KÖŞE çıkışı: bıçak bu yolda yükselerek köşeye gider (simülasyon); kesimi yol bitince GÖNYE olarak işlenir — Cx,Cy,z, iki kenarın dış normali (carveCorner) */ corner?: number[] }
 const passOf = (opId: string, lut: CutterLut, xyz: number[]): ToolPass => {
   let len = 0;
@@ -729,12 +729,6 @@ function stampAt(f: Field, sid: number, x: number, y: number): void {
   _ev[3] = ux; _ev[4] = uy; _ev[5] = (up ? l.nw[k + 1] : l.nw[k]) - d; _ev[6] = up ? l.nws[k + 1] : l.nws[k];
   _ev[0] = v; _ev[1] = s * ux; _ev[2] = s * uy;
 }
-/** Alanın HERHANGİ bir noktadaki gerçek yüksekliği (bütün damgaların en alçağı) — sınama / ölçüm için; ağ kurulurken kullanılmaz. */
-export function fieldAt(f: Field, x: number, y: number): number {
-  let z = 0;
-  for (let s = 0; s < f.sl.length; s++) { stampAt(f, s, x, y); if (_ev[0] < z) z = _ev[0]; }
-  return Math.max(z, -f.T);
-}
 /** Geçişin `from`–`to` (mm, geçiş boyunca) arasını keser. */
 function carvePass(f0: Field, p: ToolPass, from = 0, to = Infinity): void {
   const f = p.back ? (f0.back ??= gridField(f0.W, f0.H, f0.T, f0.xs, f0.ys)) : f0;
@@ -751,7 +745,7 @@ function carvePass(f0: Field, p: ToolPass, from = 0, to = Infinity): void {
   }
 }
 /** Takım yolunun ilk `upto` mm'si kesilmiş alan (varsayılan: tamamı). */
-export function carveField(f: Field, s: FormSolve, upto = Infinity): Field {
+function carveField(f: Field, s: FormSolve, upto = Infinity): Field {
   let at = 0;
   for (const p of s.passes) { if (at >= upto) break; carvePass(f, p, 0, upto - at); at += p.len; }
   return f;
@@ -803,7 +797,7 @@ function eig3(a00: number, a01: number, a02: number, a11: number, a12: number, a
 }
 /** Ağ dizileri, formun kendi çerçevesinde: x sağa (0…W), y yukarı (0…H), z dışa (ön yüz 0, arka −T). İndekssiz üçgenler.
  *  `lines`: detay çizgileri — parça başına 6 sayı (x,y,z · x,y,z). */
-export interface FormMesh { pos: Float32Array; nrm: Float32Array; tris: number; ms: number; lines: Float32Array }
+interface FormMesh { pos: Float32Array; nrm: Float32Array; tris: number; ms: number; lines: Float32Array }
 const JUMP = 0.02;                                   // bundan yüksek sıçrama duvardır
 const KINK = 0.008;                                  // hücrenin düğümlerinde teğet düzlemler bundan çok ayrışıyorsa (1 − cos; ~7°) kırık aranır — azı eğri yüzeyin kendi dönüşüdür
 const SMOOTH_COS = Math.cos(13 * Math.PI / 180);     // köşe normali: yüzün normaline bundan yakın teğet düzlemlerin ortalaması
@@ -1501,7 +1495,7 @@ function lineGeometry(lines: Float32Array): THREE.BufferGeometry {
 export const FORM_LINE = { dark: '#2e261f', light: '#fff8ee', opacity: 0.2 } as const;
 /** Eşit aralıklı alanın hücre boyu: `sim` simülasyon (her karede yeniden) · `thumb` küçük resim. `fine` (atölyedeki sonuç) ve `scene` (sahnedeki
  *  kapaklar) uyarlanır ızgarayla kurulur (gridFor) — buradaki değerleri yalnız eşit aralıklı bir alan isteyenler içindir. */
-export type FormQuality = 'fine' | 'scene' | 'sim' | 'thumb';
+type FormQuality = 'fine' | 'scene' | 'sim' | 'thumb';
 export function cellOf(W: number, H: number, q: FormQuality, slow = false): number {
   const m = Math.max(W, H);
   if (q === 'thumb') return Math.max(1.2, m / 190);
@@ -1546,7 +1540,7 @@ function gridFor(s: FormSolve, W: number, H: number, T: number, q: 'fine' | 'sce
   for (let it = 0; it < 4 && xs.length * ys.length > cap && hf < hc; it++) { hf = Math.min(hc, hf * Math.sqrt(xs.length * ys.length / cap) * 1.03); xs = axis(W, bx, hf); ys = axis(H, by, hf); }
   return gridField(W, H, T, xs, ys);
 }
-export interface FormBuild { mesh: FormMesh; solve: FormSolve; field: Field; ms: number }
+interface FormBuild { mesh: FormMesh; solve: FormSolve; field: Field; ms: number }
 /** Form → ağ, verilen kapak ölçüsünde (tek çağrı: çöz + kes + ağ). */
 export function buildForm(form: DoorForm, W: number, H: number, T: number, cutters: FormCutter[], q: FormQuality, slow = false, shape: FormShape | null = null): FormBuild {
   const t0 = performance.now(), solve = solveForm(form, W, H, T, cutters, shape);
@@ -1555,7 +1549,7 @@ export function buildForm(form: DoorForm, W: number, H: number, T: number, cutte
   return { mesh, solve, field, ms: performance.now() - t0 };
 }
 /** KÜÇÜK RESİM: alanın üstten ışıklandırılmış görüntüsü (veri adresi). Tarayıcı dışında null. */
-export function shadeField(f: Field, px = 132): string | null {
+function shadeField(f: Field, px = 132): string | null {
   if (typeof document === 'undefined') return null;
   const k = px / Math.max(f.W, f.H), w = Math.max(8, Math.round(f.W * k)), h = Math.max(8, Math.round(f.H * k)), cv = document.createElement('canvas');
   cv.width = w; cv.height = h;
@@ -1602,10 +1596,10 @@ export const useForms = create<FormsState>(() => ({ loaded: false, forms: [], cu
 export const formShopHooks: { close: (() => Promise<void>) | null } = { close: null };
 export function formShopOpen(): boolean { return !!useForms.getState().edit; }
 const fget = useForms.getState, fset = useForms.setState;
-export const formById = (id: string | null | undefined, st = fget()): DoorForm | undefined => (id ? st.forms.find(f => f.id === id) : undefined);
+const formById = (id: string | null | undefined, st = fget()): DoorForm | undefined => (id ? st.forms.find(f => f.id === id) : undefined);
 export const setFormPaint = (p: FormsState['paint']) => fset({ paint: p });
-export function saveForms(list: DoorForm[]): Promise<void> { fset({ forms: list }); return libraryPut('settings', { id: DOOR_FORMS_ID, list }); }
-export function saveCutters(list: FormCutter[]): Promise<void> { fset({ cutters: list }); return libraryPut('settings', { id: FORM_CUTTERS_ID, list }); }
+function saveForms(list: DoorForm[]): Promise<void> { fset({ forms: list }); return libraryPut('settings', { id: DOOR_FORMS_ID, list }); }
+function saveCutters(list: FormCutter[]): Promise<void> { fset({ cutters: list }); return libraryPut('settings', { id: FORM_CUTTERS_ID, list }); }
 export function saveForm(f: DoorForm): Promise<void> {
   const list = fget().forms, next = { ...f, updatedAt: Date.now() };
   return saveForms(list.some(x => x.id === f.id) ? list.map(x => (x.id === f.id ? next : x)) : [...list, next]);
@@ -1688,7 +1682,7 @@ function doorVfs(st: St): Set<string> {
   if (_doorMemo?.groups !== st.doorGroups) _doorMemo = { groups: st.doorGroups, vfs: new Set(st.doorGroups.filter(g => !g.bay).flatMap(g => g.memberVfIds)) };
   return _doorMemo.vfs;
 }
-export const isDoorPanel = (p: Shape, st: St = useAppStore.getState()): boolean => p.type === 'panel' && doorVfs(st).has(String(p.parameters?.virtualFaceId ?? ''));
+const isDoorPanel = (p: Shape, st: St = useAppStore.getState()): boolean => p.type === 'panel' && doorVfs(st).has(String(p.parameters?.virtualFaceId ?? ''));
 /** FORM ALABİLİR: panelin kendi seçimi;
  *  seçilmemişse kapak / çekmece önünde açık, öbür panellerde kapalı. */
 export const takesForm = (p: Shape, st: St = useAppStore.getState()): boolean => (typeof p.parameters?.takesForm === 'boolean' ? p.parameters.takesForm : isDoorPanel(p, st));
@@ -1968,7 +1962,7 @@ function sliceLinesX(lines: Float32Array, cuts: Float64Array): Float32Array {
   return new Float32Array(out);
 }
 /** Panelin form ağı; form yoksa / panel form almıyorsa / yüzü okunamıyorsa / henüz hazır değilse null (levha çizilir). */
-export function panelFormGeometry(panel: Shape, st: St = useAppStore.getState()): THREE.BufferGeometry | null {
+function panelFormGeometry(panel: Shape, st: St = useAppStore.getState()): THREE.BufferGeometry | null {
   const F = fget(), form = formById(panelFormId(panel), F), src = panel.geometry as THREE.BufferGeometry | undefined;
   if (!form || !form.ops.length || !src || !takesForm(panel, st)) return null;
   const bb = localBboxOf(src), face = panelFace(panel, st); if (!bb || !face) return null;

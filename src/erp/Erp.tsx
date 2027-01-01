@@ -75,7 +75,7 @@ interface Company {
   contact_name: string | null; phone: string | null; email: string | null; tax_office: string | null; tax_no: string | null; address: string | null; city: string | null; notes: string | null;
   created_at: number; user_count: number; file_count: number; job_count: number; last_login: number | null;
 }
-interface CompanyUser { id: string; company_id: string; username: string; display_name: string | null; role: 'owner' | 'user'; active: boolean; created_at: number; last_login: number | null }
+interface CompanyUser { id: string; username: string; display_name: string | null; role: 'owner' | 'user'; active: boolean; created_at: number; last_login: number | null }
 
 /* ───────────────────────────── gezinme durumu (CAD'e gidip dönünce sayfa korunur) ───────────────────────────── */
 export type PageKey = 'ozet' | 'musteriler' | 'musteri-yeni' | 'projeler' | 'ana-liste' | 'is-yeni' | 'depolama' | 'kullanicilar' | 'sifre' | 'firmalar' | 'firma-yeni' | 'varsayilanlar'
@@ -286,7 +286,7 @@ const Crumb: React.FC<{ label: string; value: string; color: string }> = ({ labe
     <span style={{ fontSize: 12.5, fontWeight: 600, letterSpacing: '-0.005em', color, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{value}</span>
   </div>
 );
-export const YagoHeader: React.FC<{ crumbs?: Array<[string, string]>; /** dar ekranda logodan sonra (Menü düğmesi) */ lead?: React.ReactNode; children?: React.ReactNode }> = ({ crumbs = [], lead, children }) => {
+const YagoHeader: React.FC<{ crumbs?: Array<[string, string]>; /** dar ekranda logodan sonra (Menü düğmesi) */ lead?: React.ReactNode; children?: React.ReactNode }> = ({ crumbs = [], lead, children }) => {
   const company = useSession(s => s.company), { narrow, phone } = useErpWidth();
   return (
     <div style={{ position: 'relative', display: 'flex', alignItems: 'center', height: 54, padding: '0 18px', background: '#fdfcfa', borderBottom: '1px solid #e4dfd7', boxShadow: '0 1px 0 rgba(255,255,255,0.5)', gap: 12, flexShrink: 0, fontFamily: FONT }}>

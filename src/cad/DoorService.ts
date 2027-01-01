@@ -4,19 +4,15 @@ import {
   panelOfVf, requestRebuild, shapeById, useAppStore,
 } from './store';
 import type { BufferAttribute, BufferGeometry } from 'three';
-import { type BrepTriInfo, type Vec3, genId, round1 } from './Geometry';
-import { clipHalfPlane, panelHasRotation, polyArea } from './Geometry';
+import { type BrepTriInfo, type Vec3, genId, round1, clipHalfPlane, panelHasRotation, polyArea } from './Geometry';
 // DİKKAT: DoorService ↔ PanelGroupService döngüsel import — üst düzeyde PanelGroupService bağlarını okuma (TDZ); yalnız fonksiyon içinde.
 import {
-  GROUP_PANEL_THICKNESS, liveFaceBox, resplitNode, nearSlabsOf, adoptEdgeSlabs, applyGapEdit, applyGapEditProportional, bodyLocalBox, boxSpan,
-  collectObstacles, createPanelGroupFromCavity, cycleGapMode, editGroupGap, gridForObstacles, groupFacing, memberThicknessesOf, panelLocalBox,
-  passiveGapIndex, rayCavityCandidates, redistributeForThickness,
-} from './PanelGroupService';
-import {
-  type BoundPanel, type EdgeInfo, type JointTargets, type LeafOf, type PlaneRect, type Pt2, type SlabCut, type SolvedBox, type SplitJoint, EDGE_KEYS,
-  alignedMin, boundEdgeInfo, cloneTree, collectBoundPanels, collectRotatedCuts, cutBands, cutActsOnPanel, cutCoverFar, cutsActing, cutEdgeOf, cutsOfEdges, depthOptions, jointCenter,
-  jointKey, leavesSplittableAt, polyChanged, polyRect, pruneRefs, rayBoxEntry, rectKey, rectPoly, removeMemberVfs, renameMemberVfs, sameBounds,
-  sameTree, setMemberPanelThickness, slabVfGeometry, solveTree, spacingResize, splitGapsOf, unsolveTree, findNode as findDoorNode,
+  GROUP_PANEL_THICKNESS, liveFaceBox, resplitNode, nearSlabsOf, adoptEdgeSlabs, applyGapEdit, applyGapEditProportional, bodyLocalBox, boxSpan, collectObstacles,
+  createPanelGroupFromCavity, cycleGapMode, editGroupGap, gridForObstacles, groupFacing, memberThicknessesOf, panelLocalBox, passiveGapIndex, rayCavityCandidates,
+  redistributeForThickness, type BoundPanel, type EdgeInfo, type JointTargets, type LeafOf, type PlaneRect, type Pt2, type SlabCut, type SolvedBox, type SplitJoint,
+  EDGE_KEYS, alignedMin, boundEdgeInfo, cloneTree, collectBoundPanels, collectRotatedCuts, cutBands, cutActsOnPanel, cutCoverFar, cutsActing, cutEdgeOf, cutsOfEdges,
+  depthOptions, jointCenter, jointKey, leavesSplittableAt, polyChanged, polyRect, pruneRefs, rayBoxEntry, rectKey, rectPoly, removeMemberVfs, renameMemberVfs,
+  sameBounds, sameTree, setMemberPanelThickness, slabVfGeometry, solveTree, spacingResize, splitGapsOf, unsolveTree, findNode as findDoorNode,
   findNode as findSolvedNode, jointRefs as doorJointRefs, planeAxes as doorPlaneAxes, replaceNode as replaceDoorNode,
   spacingTargetsInScope as doorSpacingTargetsInScope, treeJoints as doorJoints, treeLeaves as doorLeaves,
 } from './PanelGroupService';
@@ -75,10 +71,10 @@ export const doorLeafMembers = (t: DoorType | undefined): 0 | 1 | 2 => (t === 'e
  *  kapak yönsüz kalır. Menteşeli kapak yan yana bölününce parçalar sırasına göre sol / sağ menteşe alır (eski davranış). */
 const keepsTypeOnSplit = (t: DoorType | undefined): t is 'plain' | 'empty' => t === 'plain' || t === 'empty';
 /** Varsayılan tip: sol yarı left, sağ yarı right (çift kapağın doğal menteşeleri). */
-export const defaultDoorType = (c: number, count: number): DoorType => (count >= 2 && c >= count / 2 ? 'right' : 'left');
+const defaultDoorType = (c: number, count: number): DoorType => (count >= 2 && c >= count / 2 ? 'right' : 'left');
 
 /** ÖN yüz adayı (PlinthService.bodyFacesByRole(body, 'front')): eksen, yön, köşe kutusu (eksen boyunca = yüz düzlemi). */
-export interface FrontFace { axis: 0 | 1 | 2; side: 1 | -1; bounds: { min: Vec3; max: Vec3 } }
+interface FrontFace { axis: 0 | 1 | 2; side: 1 | -1; bounds: { min: Vec3; max: Vec3 } }
 /** Tıklama önce front rolündeki yüzlere gider (L köşe dolabı); hiçbirini kesmiyorsa gövde kutusuna girdiği yüz. Kamera içerideyse null. */
 export function rayDoorEntry(o: Vec3, d: Vec3, b: CavityBox, fronts?: FrontFace[]): { axis: 0 | 1 | 2; side: 1 | -1; point: Vec3; faceBox?: CavityBox } | null {
   let best: { f: FrontFace; t: number } | null = null;
@@ -110,9 +106,9 @@ function doorBodyBox(group: Pick<DoorGroup, 'faceBox'> & Partial<Pick<DoorGroup,
   return { min: [...group.faceBox.min] as Vec3, max: [...group.faceBox.max] as Vec3 };
 }
 
-export type DoorBoundPanel = BoundPanel;
+type DoorBoundPanel = BoundPanel;
 /** Kapak sınırı panelleri (gövde-yerel kutu); kapaklar ve dönmüş paneller hariç. onlyBound=false: işaretsizler de (derz parçalama). */
-export function collectDoorBoundPanels(
+function collectDoorBoundPanels(
   parent: Shape, shapes: Shape[] = useAppStore.getState().shapes, vfs: VirtualFace[] = useAppStore.getState().virtualFaces, onlyBound = true,
 ): DoorBoundPanel[] {
   return collectBoundPanels(parent, shapes, vfs, vf => (!onlyBound || !!vf.doorBound) && !isDoorVf(vf));
@@ -250,13 +246,13 @@ export function doorCandidatesAt(parent: Shape, axis: 0 | 1 | 2, side: 1 | -1, c
     const depths = depthOptions([l, r, b, t], side, bodyFront);
     const boundsRef: DoorBounds = { uMin: l.ref, uMax: r.ref, vMin: b.ref, vMax: t.ref };
     const panelN = [l, r, b, t].filter(o => o.front != null).length;
-    depths.forEach((d, di) => {
+    depths.forEach(d => {
       const inner = shrink('inner', rectAtDepth(edges, side, 'inner', d.front)), outer = shrink('outer', rectAtDepth(edges, side, 'outer', d.front));
       out.push({
         key: `${axis}${side > 0 ? '+' : '-'}:${key}@${Math.round(d.front)}`, axis, side, bounds: boundsRef,
         inner, outer, at, ...(faceBox ? { faceBox: { min: [...faceBox.min] as Vec3, max: [...faceBox.max] as Vec3 } } : {}),
         area: (inner.u1 - inner.u0) * (inner.v1 - inner.v0), boundPanelCount: panelN,
-        depth: d.ref, depthIndex: di, depthCount: depths.length,
+        depth: d.ref,
       });
     });
   }
@@ -276,12 +272,12 @@ export type DoorNodeSolved =
     id: string; kind: 'split'; axis: 'u' | 'v'; sizes: GapSpec[]; gaps: number[]; children: DoorNodeSolved[];
     targetSize?: number; refs?: Record<number, DoorJointRef>; u0: number; u1: number; v0: number; v1: number; depth: number;
   };
-export interface DoorSolution { rect: DoorRect; tree: DoorNode; solved: DoorNodeSolved; members: DoorMemberRect[]; bounds?: DoorBounds; /** eğri yüzü izleyen grup: güncel kesit çizgisi */ run?: DoorRun }
+interface DoorSolution { rect: DoorRect; tree: DoorNode; solved: DoorNodeSolved; members: DoorMemberRect[]; bounds?: DoorBounds; /** eğri yüzü izleyen grup: güncel kesit çizgisi */ run?: DoorRun }
 /** `${splitId}:${k}` → bağlı derzin merkezi (bölmenin ekseninde). */
-export type DoorJointTargets = JointTargets;
-export type DoorLayout = Pick<DoorGroup, 'rect' | 'tree' | 'edgeGaps' | 'gap'>;
+type DoorJointTargets = JointTargets;
+type DoorLayout = Pick<DoorGroup, 'rect' | 'tree' | 'edgeGaps' | 'gap'>;
 
-export const makeDoorLeaf = (type: DoorType, leafSplit?: DoorLeafSplit): DoorNode =>
+const makeDoorLeaf = (type: DoorType, leafSplit?: DoorLeafSplit): DoorNode =>
   ({ id: genId('dl'), kind: 'leaf', type, ...(leafSplit ? { leafSplit } : {}) });
 /** Kenar boşlukları; NEGATİF değer = kenar panelinin içine giriş (kanallı arkalık). Kapak girişleri ≥ 0 tutulur (setDoorEdgeGap). */
 export function edgeGapsOf(g: Pick<DoorGroup, 'gap'> & { edgeGaps?: DoorEdgeGaps }): DoorEdgeGaps {
@@ -291,7 +287,7 @@ export function edgeGapsOf(g: Pick<DoorGroup, 'gap'> & { edgeGaps?: DoorEdgeGaps
 }
 export const doorMemberCount = (g: Pick<DoorGroup, 'tree'>) => doorLeaves(g.tree).reduce((a, l) => a + doorLeafMembers(l.type), 0);
 /** Alt ağacın yeni kimlikli kopyası; derz bağları da kopyalanır (levha parçayı kesmiyorsa doorJointTargets bağı yok sayar). */
-export function cloneDoorNode(n: DoorNode): DoorNode {
+function cloneDoorNode(n: DoorNode): DoorNode {
   return cloneTree(n, 'ds', l => {
     const ls = l.leafSplit;
     return { ...l, id: genId('dl'), ...(ls ? { leafSplit: { gap: ls.gap, leaves: ls.leaves.map(x => ({ ...x })) } } : {}) };
@@ -312,11 +308,11 @@ export function solveDoorTree(g: DoorLayout, rect: DoorRect = g.rect, targets?: 
   const r = { u0: rect.u0 + e.uMin, u1: rect.u1 - e.uMax, v0: rect.v0 + e.vMin, v1: rect.v1 - e.vMax };
   return solveTree(g.tree, r, g.gap, targets, (l, at) => solveDoorLeaf(l, at, g.gap));
 }
-export function solvedToTree(n: DoorNodeSolved): DoorNode {
+function solvedToTree(n: DoorNodeSolved): DoorNode {
   return unsolveTree(n, (l): DoorNode => ({ id: l.id, kind: 'leaf', type: l.type, ...(l.leafSplit ? { leafSplit: l.leafSplit } : {}) }));
 }
 // Bağlı derz merkezi levhanın güncel kutusundan ('center' / 'min' / 'max' + yarım derz). Levha yok / dönmüş / kalın → hedefsiz.
-export function doorJointTargets(group: DoorLayout & Pick<DoorGroup, 'axis'>, parent: Shape, shapes: Shape[]): DoorJointTargets {
+function doorJointTargets(group: DoorLayout & Pick<DoorGroup, 'axis'>, parent: Shape, shapes: Shape[]): DoorJointTargets {
   const out: DoorJointTargets = new Map();
   const refs = doorJointRefs(group.tree);
   if (!refs.length) return out;
@@ -375,7 +371,7 @@ export function doorEmptyRects(solved: DoorNodeSolved): Array<{ leafId: string; 
 }
 
 // Sonradan konan sınır levhası: gövde kenarına bağlı kapağın o kenarı levhaya geçer (yalnız gövde kenarları devralınır).
-export function resolveDoorBounds(
+function resolveDoorBounds(
   group: DoorGroup, parent: Shape, shapes: Shape[] = useAppStore.getState().shapes, vfs: VirtualFace[] = useAppStore.getState().virtualFaces,
 ): DoorBounds {
   if (group.curve || EDGE_KEYS.every(k => group.bounds[k]?.vfId)) return group.bounds;
@@ -417,7 +413,7 @@ export const pickRectFor = (pick: DoorPick, placement: DoorGroup['placement']): 
 
 export type DoorEdgeKey = keyof DoorBounds;
 
-export function solveDoorGroup(group: DoorGroup, parent: Shape, shapes: Shape[]): DoorSolution | null {
+function solveDoorGroup(group: DoorGroup, parent: Shape, shapes: Shape[]): DoorSolution | null {
   if (group.curve) return solveCurveGroup(group, parent, shapes);
   const s = solveDoorEdges(group, parent, shapes);
   if (!s) return null;
@@ -443,7 +439,7 @@ export function applyDoorCuts(group: DoorCutGroup & Pick<DoorGroup, 'id'>, rect:
 }
 
 // Açılı sınır panelinde kapak alanı çıpanın (tıklanan nokta) tarafına kırpılıp kutusuna daraltılır; eğik kenar applyDoorCuts'ta çokgen kalır.
-export function rectByCuts(
+function rectByCuts(
   group: Pick<DoorGroup, 'axis' | 'side' | 'placement' | 'thickness' | 'gap' | 'halfOverlay' | 'noOverlay'>, rect: DoorRect, cuts: DoorCut[], anchor?: [number, number],
 ): DoorRect {
   if (!anchor) cuts = cuts.filter(c => c.at);
@@ -563,7 +559,7 @@ export function doorJointParts(
   });
 }
 
-export function alignedPanelMin(np: Pick<DoorNearPanel, 'a0' | 'a1' | 'joint'>, align: DoorAlign): number | null {
+function alignedPanelMin(np: Pick<DoorNearPanel, 'a0' | 'a1' | 'joint'>, align: DoorAlign): number | null {
   return np.joint ? alignedMin(np.joint.p0, np.joint.p1, np.a1 - np.a0, align) : null;
 }
 
@@ -752,7 +748,7 @@ export function splitDoorAtPanel(groupId: string, vfId: string): string[] {
   return ids;
 }
 
-export const countForTargetSize = (L: number, size: number, g: number) =>
+const countForTargetSize = (L: number, size: number, g: number) =>
   Math.max(1, Math.min(MAX_DOOR_SPLIT, Math.round((L + g) / (Math.max(1, size) + g))));
 const withTargetSize = (tree: DoorNode, id: string, targetSize: number | undefined) =>
   replaceDoorNode(tree, id, old => ({ ...(old as any), targetSize }));
@@ -824,7 +820,7 @@ export async function setDoorLeafTypes(groupId: string, leafIds: string[], type:
   rebuildMembers(group, { ...group, tree }, restructured);
 }
 
-export type DoorEditOpts = { preview?: boolean };
+type DoorEditOpts = { preview?: boolean };
 const spanOf = (n: { axis: 'u' | 'v'; u0: number; u1: number; v0: number; v1: number }) => (n.axis === 'u' ? n.u1 - n.u0 : n.v1 - n.v0);
 /** Bölmenin ölçü / boşluk / bağ alanlarını yamalar. */
 const patchSplit = (tree: DoorNode, splitId: string, patch: object) => replaceDoorNode(tree, splitId, old => ({ ...(old as any), ...patch }));
@@ -930,7 +926,7 @@ export async function setDoorPlacement(groupId: string, placement: DoorGroup['pl
   await writeDoorGroup(group, clear ? { placement, halfOverlay: {}, noOverlay: {} } : { placement });
 }
 export type EdgeOverlayMode = 'full' | 'half' | 'none';
-export const edgeOverlayMode = (g: Pick<DoorGroup, 'halfOverlay' | 'noOverlay'>, edge: DoorEdgeKey): EdgeOverlayMode =>
+const edgeOverlayMode = (g: Pick<DoorGroup, 'halfOverlay' | 'noOverlay'>, edge: DoorEdgeKey): EdgeOverlayMode =>
   (g.noOverlay?.[edge] ? 'none' : g.halfOverlay?.[edge] ? 'half' : 'full');
 /** Kenar binisi değişince o eksendeki KÖK bölme yeniden eşit bölünür. */
 function resetRootSizesFor(tree: DoorNode, edge: DoorEdgeKey): DoorNode {
@@ -1191,7 +1187,7 @@ export function doorSlabPolygon(
      · ÜYE  VF = kiriş dörtgeni + `doorSpan` (açınımdaki yeri); katıyı motor yüzeyin kabuğundan keser (PanelEngine.curveDoorSolid).
      · DÜZ yüze tık eskisi gibidir (kapak o yüzün düzleminde); bu yol yalnız tık eğri yüze gelince çalışır.
    Yapılmayanlar: derz–levha bağı, derzin arkasına dikme / raf, şemada binme düğmeleri (levhanın gerçek yeri açınımla karşılaştırılmaz); menteşe,
-   kalkar mekanizma ve kulp (HingeService düz levha okur — nedeni kartta yazar); çekmece kutusu. */
+   kalkar mekanizma ve kulp (HardwareService düz levha okur — nedeni kartta yazar); çekmece kutusu. */
 export interface DoorRun {
   /** süpürme ekseni · kapağın baktığı baskın eksen + yön (tıklanan yerdeki dış normal) · açınımda yay boyuyla ölçülen eksen */
   e: Axis3; axis: Axis3; side: 1 | -1; ca: 'u' | 'v';
@@ -1246,7 +1242,7 @@ function runTriNormal(m: RunMesh, t: number): Vec3 {
   return [n[0] / l, n[1] / l, n[2] / l];
 }
 /** Işının gövde ağına İLK değdiği üçgen ve nokta (gövde-yerel) + üçgen eğri yüzde mi. Gövdede eğri yüz yoksa ya da ışın boşa gittiyse null. */
-export function doorCurveHit(parent: Shape, o: Vec3, d: Vec3): { tri: number; point: Vec3; curved: boolean } | null {
+function doorCurveHit(parent: Shape, o: Vec3, d: Vec3): { tri: number; point: Vec3; curved: boolean } | null {
   const m = runMeshOf(parent);
   if (!m || !m.brep.curved.some(Boolean)) return null;
   let best = Infinity, tri = -1;
@@ -1268,7 +1264,7 @@ export function doorCurveHit(parent: Shape, o: Vec3, d: Vec3): { tri: number; po
 }
 const _runCache = new WeakMap<object, Map<string, DoorRun | null>>();
 /** Tıklanan noktadaki eğri yüzün kesit çizgisi. `flats`: teğet süren DÜZ yüzler de zincire girer. `tri`: tıklanan üçgen (yoksa noktaya en yakın eğri yüz). */
-export type RunFlats = boolean | 'between';
+type RunFlats = boolean | 'between';
 /** `flats`: true = eğrinin teğet düz devamı da (kapak) · 'between' = yalnız iki eğri yüzün ARASINDA kalan düz parçalar (gövde paneli: uçtaki düz yüz
  *  ayrı paneldir) · false = yalnız eğri yüzler. */
 export function doorRunAt(parent: Shape, at: Vec3, flats: RunFlats, tri?: number, hand?: 1 | -1): DoorRun | null {
@@ -1577,7 +1573,7 @@ export function curvedChainAt(parent: Pick<Shape, 'geometry'>, at: Vec3, tri?: n
   return out;
 }
 /** Açınımdaki dikdörtgenin yay boyu (s) ve süpürme ekseni (w) aralıkları. */
-export const curveSpanOf = (ca: 'u' | 'v', r: PlaneRect): { s0: number; s1: number; w0: number; w1: number } =>
+const curveSpanOf = (ca: 'u' | 'v', r: PlaneRect): { s0: number; s1: number; w0: number; w1: number } =>
   (ca === 'u' ? { s0: r.u0, s1: r.u1, w0: r.v0, w1: r.v1 } : { s0: r.v0, s1: r.v1, w0: r.u0, w1: r.u1 });
 /** Grubun saklı çıpasından güncel kesit çizgisi (gövde ölçüsü / çizimi değişmişse yeni yerinde). */
 export function doorRunOf(parent: Shape, curve: DoorCurve): DoorRun | null {
@@ -1621,7 +1617,7 @@ function curveEdges(run: DoorRun, bounds: DoorBounds, parent: Shape, shapes: Sha
     : { l: slab(bounds.uMin, true), r: slab(bounds.uMax, false), b: end(bounds.vMin, true), t: end(bounds.vMax, false) };
 }
 /** Eğri yüz adayları: süpürme ekseninde sınır seçeneklerinin her çifti (üst / alt panel ya da yüzün kenarı); alan büyükten küçüğe. */
-export function doorCurveCandidates(parent: Shape, run: DoorRun, click: Vec3, shapes?: Shape[], vfs?: VirtualFace[]): DoorPick[] {
+function doorCurveCandidates(parent: Shape, run: DoorRun, click: Vec3, shapes?: Shape[], vfs?: VirtualFace[]): DoorPick[] {
   const body = bodyLocalBox(parent);
   if (!body) return [];
   const { e } = run, A = ((e + 1) % 3) as Axis3, B = ((e + 2) % 3) as Axis3, c = click[e];
@@ -1664,7 +1660,7 @@ export function doorCurveCandidates(parent: Shape, run: DoorRun, click: Vec3, sh
       key: `c${run.flats ? 'f' : ''}${run.axis}${run.side > 0 ? '+' : '-'}:${key}@${run.closed ? curve.at.map(x => x.toFixed(3)).join(',') : Math.round(run.L)}`,
       axis: run.axis, side: run.side, bounds, inner, outer, at, curve,
       area: (inner.u1 - inner.u0) * (inner.v1 - inner.v0), boundPanelCount: [lo, hi, sLo, sHi].filter(r => r.vfId).length,
-      depth: { body: true }, depthIndex: 0, depthCount: 1,
+      depth: { body: true },
     });
   }
   return out;
@@ -1702,7 +1698,7 @@ function curveMemberVfGeometry(group: Pick<DoorGroup, 'placement' | 'thickness'>
   return { normal: runTo3(run, n2, 0), vertices, center: runTo3(run, pm, (sp.w0 + sp.w1) / 2), doorSpan: sp };
 }
 /** Önizleme / işaret ağı: açınımdaki dikdörtgenin yüzeye sarılmış levhası (yüzeyden d0 … d1), üçgen çorbası. */
-export function doorCurveSoup(run: DoorRun, r: PlaneRect, d0: number, d1: number): Float32Array {
+function doorCurveSoup(run: DoorRun, r: PlaneRect, d0: number, d1: number): Float32Array {
   const sp = curveSpanOf(run.ca, r), inn = runOffset(run, sp.s0, sp.s1, d0), out = runOffset(run, sp.s0, sp.s1, d1), n = inn.length, tri: number[] = [];
   const quad = (a: Vec3, b: Vec3, c: Vec3, d: Vec3) => tri.push(...a, ...b, ...c, ...a, ...c, ...d);
   const P = (p: Pt2, w: number) => runTo3(run, p, w);

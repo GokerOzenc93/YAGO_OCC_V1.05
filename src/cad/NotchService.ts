@@ -28,23 +28,23 @@ import { backCandidatesAt, backPreviewStamp, createBackGroupFromPick, deleteBack
 import { bodyFrontAxis } from './PlinthService';
 
 /** Mekândaki engel (dünya): plan çokgeni (dünya X, Z) + kot aralığı. */
-export interface NotchObstacle { id: string; kind: NotchSrc; poly: Array<[number, number]>; y0: number; y1: number }
-export type NotchPartMode = 'panel' | 'back';
+interface NotchObstacle { id: string; kind: NotchSrc; poly: Array<[number, number]>; y0: number; y1: number }
+type NotchPartMode = 'panel' | 'back';
 /** Kertik yüzünün düzlemi: yan (cepheye dik düşey) · ön (cepheye paralel düşey) · yatay. */
-export type NotchPlane = 'side' | 'front' | 'horiz';
-export interface NotchFace { key: NotchFaceKey; axis: 0 | 1 | 2; sign: 1 | -1; plane: NotchPlane; mode: NotchPartMode }
+type NotchPlane = 'side' | 'front' | 'horiz';
+interface NotchFace { key: NotchFaceKey; axis: 0 | 1 | 2; sign: 1 | -1; plane: NotchPlane; mode: NotchPartMode }
 export interface NotchInfo {
   id: string; kind: NotchSrc; box: { min: Vec3; max: Vec3 }; opts: NotchOpts; gap: number; faces: NotchFace[];
   /** kertik panellerinin kalınlığı (hızlı gövdenin kalınlığı, yoksa 18) */ t: number;
 }
 type BackGroupClear = { front?: number; back?: number; depth?: number };
-export const NOTCH_THICKNESS = 18;
+const NOTCH_THICKNESS = 18;
 /** KURAL SÜRÜMÜ: kertiğin gövdeye uygulanışı değişince artar — eski kuralla kertilmiş kayıtlı dolap açılınca bir kez yeniden oturtulur.
  *  2: arka kayıt kertik panelinin iç yüzünde biter (arada), arkalık kertik paneline de kanal açar.
  *  3: ayak payı kontur köşesini kaydırmaz, keser ("Runs through"da üçgen çıkan yan panel).
  *  4: uçlar panel panel (alt / üst ayrı, uzatmalı); boydan boya geçen panel yalnız sorulan ucu geçer, dolabın yanlarını geçmez. */
 const NOTCH_RULES = 4;
-export const notchKey = (id: string, face: NotchFaceKey) => `${id}:${face}`;
+const notchKey = (id: string, face: NotchFaceKey) => `${id}:${face}`;
 const sizeOf = (body: Shape): BoxSize => ({ width: body.parameters?.width || 1, height: body.parameters?.height || 1, depth: body.parameters?.depth || 1 });
 const dirOf = (k: NotchFaceKey): Vec3 => { const d: Vec3 = [0, 0, 0]; d[axisIndexOf(k)] = k[1] === '+' ? 1 : -1; return d; };
 const planeOf = (body: Shape, axis: 0 | 1 | 2): NotchPlane =>
@@ -94,7 +94,7 @@ export const notchSignature = (body: Shape | undefined | null): string =>
 export interface NotchEndInfo {
   side: NotchEndSide; axis: 0 | 1 | 2; through: boolean; /** etkin uzatma */ ext: number; /** kendiliğinden atanan değer */ auto: number; isAuto: boolean; max: number;
 }
-export const NOTCH_EXT_MAX = 300;
+const NOTCH_EXT_MAX = 300;
 /** Uçların ekseni: kolonda düşey, kirişte dolabın eni. */
 const spanAxisOf = (body: Shape, n: Pick<NotchInfo, 'faces'>): 0 | 1 | 2 => (n.faces.some(f => f.plane === 'side') ? 1 : axisIndexOf(bodyFrontAxis(body).facing) === 2 ? 0 : 2);
 const liftOf = (body: Shape): number => { const q = quickBodyOf(body); return q && quickBodyVfsOf(body.id).length ? Math.max(0, baseLiftOf(q)) : 0; };
@@ -319,7 +319,7 @@ export async function placeNotchPanels(bodyId: string): Promise<boolean> {
 /* ───────── KART SAHNESİ İÇİN ÖLÇÜ ─────────
    Kart, seçimi motor bitirmeden gösterir (üzerine gelince / tıklayınca parça sahnede hemen kayar): kertik parçalarının yeri aynı kurallarla
    doğrudan hesaplanır. Motor bitince kart gerçek panellerin kutusunu çizer. */
-export interface NotchPart { key: NotchFaceKey; mode: NotchPartMode; min: Vec3; max: Vec3 }
+interface NotchPart { key: NotchFaceKey; mode: NotchPartMode; min: Vec3; max: Vec3 }
 /** Kertiğin, seçenekleri `opts` olsaydı alacağı hal. */
 export function notchWith(body: Shape, id: string, opts: NotchOpts): NotchInfo | null {
   const st = notchStateOf(body.parameters);
@@ -408,7 +408,7 @@ function markGroups(bodyId: string): void {
 }
 /** Gövdenin panellerini şimdiki kertiklere oturtur (gövde katısı önceden güncellenmiş olmalı). Tek motor oturumu, animasyonsuz.
  *  `light`: gövde ve kertik yüzleri aynı, yalnız kertik panellerinin birleşimi / sırası değişti → gövde parçalarına dokunulmaz. */
-export async function applyNotch(bodyId: string, light = false): Promise<void> {
+async function applyNotch(bodyId: string, light = false): Promise<void> {
   const { withEngineSession, whenBodySettled, whenRebuildIdle } = await import('./PanelEngine');
   // Saklı düz hal: son kertikten beri dolap elle değiştiyse (raf eklendi, ölçü değişti …) artık geçersiz.
   const snap0 = _plain.get(bodyId);
@@ -529,8 +529,6 @@ export function requestNotchSync(delay = 140): void {
     void import('./PanelEngine').then(E => { if (E.engineSessionOpen()) requestNotchSync(120); else void syncAll(); });
   }, delay);
 }
-/** Hemen eşitle ve bitmesini bekle (harness / çizim açılışı). */
-export const syncNotchesNow = (): Promise<void> => syncAll();
 // Gövde izleyicisi: yeri / dönüşü / ölçüsü değişen ya da yeni gelen gövde yeniden ölçülür. Kertiğin kendi yazdıkları (kayıt, geometri) eşitleme
 // sürerken gelir → `_running` sırasında istek birikir, sonda tek kez yeniden bakılır (kayıt aynıysa iş yapılmaz).
 /** Ölçüsü değişen kertikli gövdeler (bir sonraki eşitlemede kertik panelleri yeni ölçüye oturur). */
@@ -804,11 +802,6 @@ export class NotchLive {
     for (const m of this.own) m.dispose();
   }
 }
-/** Saklı düz hal var mı / güncel mi (canlı önizleme eski kertiği iyileştirebilecek mi) — tanılama ve sınama için. */
-export const notchLiveInfo = (bodyId: string): { plain: boolean; fresh: boolean } => {
-  const s = _plain.get(bodyId);
-  return { plain: !!s, fresh: !!s?.stamp && s.stamp === structSig(bodyId) };
-};
 /** Modül sürüklenmeye başladı (ModuleTools.LiveMove): mekânda kolon / kiriş yoksa ve dolap kertikli değilse önizleme açılmaz. */
 export function beginNotchLive(scene: THREE.Scene, bodyId: string): NotchLive | null {
   const st = useAppStore.getState(), body = shapeById(bodyId, st.shapes);
@@ -840,6 +833,6 @@ export async function setNotchOpts(bodyId: string, id: string, patch: Partial<No
 }
 const GAP_KEY = 'yago.notch.gap';
 /** Yeni kertiğin payı: en son girilen değer (yoksa NOTCH_GAP). */
-export function defaultNotchGap(): number {
+function defaultNotchGap(): number {
   try { const v = parseFloat(localStorage.getItem(GAP_KEY) ?? ''); return Number.isFinite(v) && v >= 0 ? v : NOTCH_GAP; } catch { return NOTCH_GAP; }
 }

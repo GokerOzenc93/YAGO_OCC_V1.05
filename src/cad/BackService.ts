@@ -5,19 +5,15 @@ import {
 } from './store';
 import * as THREE from 'three';
 import { type ToolSpec } from './CutWorker';
-import { type Vec3, genId, round1 } from './Geometry';
-import { clipHalfPlane, footprintGeometry, localBboxOf, panelHasRotation, polyArea } from './Geometry';
+import { type Vec3, genId, round1, clipHalfPlane, footprintGeometry, localBboxOf, panelHasRotation, polyArea } from './Geometry';
 // DİKKAT: BackService ↔ PanelGroupService döngüsel import (groupObstacles → backObstacleFor) — üst düzeyde okuma, yalnız fonksiyon içinde.
 import {
-  applyGapEditProportional, bodyLocalBox, resplitNode, nearSlabsOf, adoptEdgeSlabs, liveFaceBox, cycleGapMode, isInteriorPanel, panelLocalBox,
-  passiveGapIndex,
-} from './PanelGroupService';
-import {
-  type BoundPanel, type EdgeInfo, type JointTargets, type PlaneRect, type Pt2, type SlabCut, type SplitJoint, EDGE_KEYS, boundEdgeInfo, cloneTree,
-  collectBoundPanels, collectRotatedCuts, cutBands, cutActsOnPanel, cutCoverFar, cutsActing, cutEdgeOf, cutsOfEdges, depthOptions, jointCenter, jointKey, leavesSplittableAt, polyChanged,
-  polyRect, pruneRefs, rectKey, rectPoly, removeMemberVfs, renameMemberVfs, sameBounds, sameTree, setMemberPanelThickness, slabVfGeometry, solveTree,
-  spacingResize, splitGapsOf, unsolveTree, findNode as findBackNode, findNode as findSolvedBackNode, jointRefs as backJointRefs,
-  planeAxes as backPlaneAxes, replaceNode as replaceBackNode, treeJoints as backJoints, treeLeaves as backLeaves,
+  applyGapEditProportional, bodyLocalBox, resplitNode, nearSlabsOf, adoptEdgeSlabs, liveFaceBox, cycleGapMode, isInteriorPanel, panelLocalBox, passiveGapIndex,
+  type BoundPanel, type EdgeInfo, type JointTargets, type PlaneRect, type Pt2, type SlabCut, type SplitJoint, EDGE_KEYS, boundEdgeInfo, cloneTree, collectBoundPanels,
+  collectRotatedCuts, cutBands, cutActsOnPanel, cutCoverFar, cutsActing, cutEdgeOf, cutsOfEdges, depthOptions, jointCenter, jointKey, leavesSplittableAt, polyChanged,
+  polyRect, pruneRefs, rectKey, rectPoly, removeMemberVfs, renameMemberVfs, sameBounds, sameTree, setMemberPanelThickness, slabVfGeometry, solveTree, spacingResize,
+  splitGapsOf, unsolveTree, findNode as findBackNode, findNode as findSolvedBackNode, jointRefs as backJointRefs, planeAxes as backPlaneAxes,
+  replaceNode as replaceBackNode, treeJoints as backJoints, treeLeaves as backLeaves,
 } from './PanelGroupService';
 
 // ARKALIK — kapaktan bağımsız servis (ortak saf yardımcılar PanelGroupService'te).
@@ -46,8 +42,8 @@ export const BACK_TYPE_TITLE: Record<BackPlacement, string> = {
 };
 export const BACK_REL_LABEL: Record<BackEdgeRel, string> = { groove: 'Groove', nail: 'Nail' };
 /** Kanal bollaştırma varsayılanı (mm): parçanın önüne / arkasına ve kanal dibine (girişin ötesine). */
-export const BACK_GROOVE_CLEAR = { front: 0.5, back: 0.5, depth: 1 } as const;
-export type BackGrooveClear = { front: number; back: number; depth: number };
+const BACK_GROOVE_CLEAR = { front: 0.5, back: 0.5, depth: 1 } as const;
+type BackGrooveClear = { front: number; back: number; depth: number };
 /** Etkin bollaştırma: vfId verilirse o kenarın (sınır / derz paneli) kendi değerleri, girilmeyen alanlar grup değeri. */
 export const backGrooveClearOf = (g: Pick<BackGroup, 'grooveClear' | 'grooveClearBy'>, vfId?: string): BackGrooveClear => {
   const v = (x: number | undefined, d: number) => (Number.isFinite(x) && (x as number) >= 0 ? (x as number) : d);
@@ -74,7 +70,7 @@ const NEAR_EXTRA = 3;        // arkalık kenarı ile levha arasındaki "yaklaşm
 const THIN_PANEL = 60;       // levha sayılacak en büyük kalınlık (mm)
 const GROOVE_MOUTH = 5;      // kanal kesicisi panelin iç yüzünden dışa taşar: çakışık yüz olmasın (mm)
 const NEIGHBOR_SLACK = 20;   // komşu kapak panelin iç yüzü kanal çizgisinden en çok bu kadar boşluğa taşabilir (mm)
-export const BACK_JOINT_NEAR = 30;   // levha merkezi ile derz merkezi arası en büyük uzaklık (mm; + yarım kalınlık + yarım derz)
+const BACK_JOINT_NEAR = 30;   // levha merkezi ile derz merkezi arası en büyük uzaklık (mm; + yarım kalınlık + yarım derz)
 
 export const isBackPanel = (p: any): boolean => !!p?.parameters?.backGroupId;
 export const isBackVf = (vf: any): boolean => !!vf?.backGroupId;
@@ -84,7 +80,7 @@ export const vfBackBound = (vf: Pick<VirtualFace, 'backBound' | 'splitBack'> | u
 export type BackEdgeKey = keyof BackBounds;
 
 /** Arka yüz adayı: gövdenin rear rolündeki eksen-hizalı yüzü (L'de iki tane olabilir). `bounds` = yüzün kutusu (gövde-yerel). */
-export interface RearFace { axis: 0 | 1 | 2; side: 1 | -1; bounds: { min: Vec3; max: Vec3 } }
+interface RearFace { axis: 0 | 1 | 2; side: 1 | -1; bounds: { min: Vec3; max: Vec3 } }
 /** Tıklama bir rear yüze taşınır: ışının sınırları içinde önce kestiği yüz, yoksa ilk yüze kırpılmış izdüşüm. Liste yoksa −Z. */
 export function rayBackEntry(o: Vec3, d: Vec3, b: CavityBox, rears?: RearFace[]): { axis: 0 | 1 | 2; side: 1 | -1; point: Vec3; bounds: CavityBox } | null {
   const list: RearFace[] = rears && rears.length ? rears : [{ axis: BACK_AXIS, side: BACK_SIDE, bounds: { min: [...b.min] as Vec3, max: [...b.max] as Vec3 } }];
@@ -112,9 +108,9 @@ export function rayBackEntry(o: Vec3, d: Vec3, b: CavityBox, rears?: RearFace[])
   return { axis: r.axis, side: r.side, point, bounds: { min: [...r.bounds.min] as Vec3, max: [...r.bounds.max] as Vec3 } };
 }
 
-export type BackBoundPanel = BoundPanel;
+type BackBoundPanel = BoundPanel;
 /** Arkalık sınırı panelleri (gövde-yerel kutu); arkalıklar ve dönmüş paneller hariç. onlyBound=false: işaretsizler de. */
-export function collectBackBoundPanels(
+function collectBackBoundPanels(
   parent: Shape, shapes: Shape[] = useAppStore.getState().shapes, vfs: VirtualFace[] = useAppStore.getState().virtualFaces, onlyBound = true,
 ): BackBoundPanel[] {
   return collectBoundPanels(parent, shapes, vfs, vf => (!onlyBound || vfBackBound(vf)) && !isBackVf(vf));
@@ -219,7 +215,7 @@ function rectAtDepth(e: BackEdges, side: 1 | -1, placement: BackPlacement, P: nu
   return { u0: pick(e.l), u1: pick(e.r), v0: pick(e.b), v1: pick(e.t), front: P };
 }
 /** Kenar bilgisi: sınır kalınlığı, örtülebilirlik, ilişki; `nail` = çakma + sınır paneli + kenara değen iç parça (kısaltılır). */
-export type BackEdgeExt = Record<BackEdgeKey, { t: number; covered: boolean; rel: BackEdgeRel; nail: boolean }>;
+type BackEdgeExt = Record<BackEdgeKey, { t: number; covered: boolean; rel: BackEdgeRel; nail: boolean }>;
 const edgeExtOf = (e: BackEdges, side: 1 | -1, P: number, g: Pick<BackGroup, 'edgeRel'>, nailActive: Set<BackEdgeKey>): BackEdgeExt => {
   const one = (x: EdgeInfo, k: BackEdgeKey) => ({
     t: x.front == null ? 0 : Math.abs(x.outer - x.inner), covered: edgeCovered(x, side, P), rel: edgeRelOf(g, k), nail: nailActive.has(k),
@@ -231,7 +227,7 @@ const noExt = (): BackEdgeExt => {
   return { uMin: z(), uMax: z(), vMin: z(), vMax: z() };
 };
 /** Hücre iç dikdörtgenin o kenarına değiyor mu. */
-export const cellTouchesEdge = (c: PlaneRect, rect: BackRect, k: BackEdgeKey, tol = 0.05) => {
+const cellTouchesEdge = (c: PlaneRect, rect: BackRect, k: BackEdgeKey, tol = 0.05) => {
   const d = k === 'uMin' ? c.u0 - rect.u0 : k === 'uMax' ? c.u1 - rect.u1 : k === 'vMin' ? c.v0 - rect.v0 : c.v1 - rect.v1;
   return Math.abs(d) < tol;
 };
@@ -309,13 +305,13 @@ export function backCandidatesAt(parent: Shape, axis: 0 | 1 | 2, side: 1 | -1, c
     const depths = depthOptions([l, r, b, t], side, bodyFront);
     const boundsRef: BackBounds = { uMin: l.ref, uMax: r.ref, vMin: b.ref, vMax: t.ref };
     const panelN = [l, r, b, t].filter(o => o.front != null).length;
-    depths.forEach((d, di) => {
+    depths.forEach(d => {
       const inner = shrink('inner', rectAtDepth(edges, side, 'inner', d.front)), outer = shrink('outer', rectAtDepth(edges, side, 'outer', d.front));
       out.push({
         key: `${axis}${side > 0 ? '+' : '-'}:${key}@${Math.round(d.front)}`, axis, side, bounds: boundsRef,
         inner, outer, at, ...(faceBoxOut ? { faceBox: faceBoxOut } : {}),
         area: (inner.u1 - inner.u0) * (inner.v1 - inner.v0), boundPanelCount: panelN,
-        depth: d.ref, depthIndex: di, depthCount: depths.length,
+        depth: d.ref,
       });
     });
   }
@@ -334,14 +330,14 @@ export function backPickRect(pick: BackPick, placement: BackPlacement): BackRect
 }
 
 /** PARÇA (yaprak) etkin değerleri: yaprak değeri, yoksa grup varsayılanı. inset yalnız panel kenarında (gövde kenarı 0). */
-export interface BackPiece {
+interface BackPiece {
   placement: BackPlacement; setback: number; inset: BackEdgeGaps;
   /** Çakma: sınır paneline binme — yalnız GİRİLMİŞ değerler (mm); girilmeyen kenar paneli tamamen örter. */
   cover: Partial<BackEdgeGaps>;
   /** İç levhaya (dikme/raf) binme — yalnız GİRİLMİŞ değerler; girilmeyen kenar levhanın ortasına kadar (bkz. backJointSides). */
   jointIn: Partial<BackEdgeGaps>;
 }
-export type BackLeaf = Extract<BackNode, { kind: 'leaf' }>;
+type BackLeaf = Extract<BackNode, { kind: 'leaf' }>;
 export function backPieceOf(g: Pick<BackGroup, 'placement' | 'setback' | 'inset' | 'bounds'>, leaf: BackLeaf | null | undefined): BackPiece {
   const placement = leaf?.placement ?? g.placement;
   const setback = Number.isFinite(leaf?.setback) && (leaf!.setback as number) >= 0 ? (leaf!.setback as number) : backSetbackOf(g);
@@ -362,7 +358,7 @@ const pieceFront = (P: number, side: 1 | -1, placement: BackPlacement, setback: 
 const piecePlane = (front: number, side: 1 | -1, placement: BackPlacement, thickness: number) => (placement === 'outer' ? front + side * thickness : front);
 
 /** Üye = yaprak hücresi + kenar uzantıları; front/plane parçanın kendi tipinden. */
-export interface BackMemberRect {
+interface BackMemberRect {
   u0: number; u1: number; v0: number; v1: number; leafId: string; piece: BackPiece; front: number; plane: number; poly?: Pt2[];
 }
 export type BackNodeSolved =
@@ -376,19 +372,19 @@ export interface BackSolution {
   rect: BackRect; tree: BackNode; solved: BackNodeSolved; members: BackMemberRect[]; bounds?: BackBounds; ext: BackEdgeExt; sides: BackJointSides;
 }
 /** `${splitId}:${k}` → bağlı derzin merkezi (bölmenin ekseninde). */
-export type BackJointTargets = JointTargets;
-export type BackLayout = Pick<BackGroup, 'rect' | 'tree' | 'gap'>;
+type BackJointTargets = JointTargets;
+type BackLayout = Pick<BackGroup, 'rect' | 'tree' | 'gap'>;
 
 export const makeBackLeaf = (): BackNode => ({ id: genId('bl'), kind: 'leaf' });
 export const backMemberCount = (g: Pick<BackGroup, 'tree'>) => backLeaves(g.tree).length;
 /** Alt ağacın yeni kimlikli kopyası; derz bağları da kopyalanır. */
-export const cloneBackNode = (n: BackNode): BackNode => cloneTree(n, 'bs', l => ({ ...l, id: genId('bl') }));
+const cloneBackNode = (n: BackNode): BackNode => cloneTree(n, 'bs', l => ({ ...l, id: genId('bl') }));
 
 /** Ağaç çözümü: split alanını çocuklarına dağıtır (u: soldan sağa, v: ÜSTTEN aşağı); toplam her zaman üst alan. */
-export function solveBackTree(g: BackLayout, rect: BackRect = g.rect, targets?: BackJointTargets): BackNodeSolved {
+function solveBackTree(g: BackLayout, rect: BackRect = g.rect, targets?: BackJointTargets): BackNodeSolved {
   return solveTree(g.tree, rect, g.gap, targets, (l, at): BackNodeSolved => ({ ...l, ...at }));
 }
-export function solvedToBackTree(n: BackNodeSolved): BackNode {
+function solvedToBackTree(n: BackNodeSolved): BackNode {
   // Yaprak parça değerleri (tip / setback / inset / bini) çözümden geri yazılırken KORUNUR.
   return unsolveTree(n, (l): BackNode => {
     const { u0: _u0, u1: _u1, v0: _v0, v1: _v1, depth: _d, ...leaf } = l;
@@ -396,8 +392,8 @@ export function solvedToBackTree(n: BackNodeSolved): BackNode {
   });
 }
 /** Bağlı derzin levhası: bölme ekseninde levhanın iki yüzü (a0 < a1, iç dikdörtgen koordinatı) + adı. */
-export interface BackJointFace { a0: number; a1: number; vfId: string; align: BackAlign; rel: BackEdgeRel }
-export function backJointFaces(group: Pick<BackGroup, 'tree' | 'axis'>, parent: Shape, shapes: Shape[]): Map<string, BackJointFace> {
+interface BackJointFace { a0: number; a1: number; vfId: string; align: BackAlign; rel: BackEdgeRel }
+function backJointFaces(group: Pick<BackGroup, 'tree' | 'axis'>, parent: Shape, shapes: Shape[]): Map<string, BackJointFace> {
   const out = new Map<string, BackJointFace>();
   const refs = backJointRefs(group.tree);
   if (!refs.length) return out;
@@ -417,7 +413,7 @@ export function backJointFaces(group: Pick<BackGroup, 'tree' | 'axis'>, parent: 
   return out;
 }
 // Bağlı derz merkezi levhanın GÜNCEL kutusundan: 'center' → levha ortası, 'min' → max yüz + yarım derz, 'max' → min yüz − yarım derz.
-export function backJointTargets(
+function backJointTargets(
   group: BackLayout & Pick<BackGroup, 'axis'>, parent: Shape, shapes: Shape[], faces = backJointFaces(group, parent, shapes),
 ): BackJointTargets {
   const out: BackJointTargets = new Map();
@@ -431,10 +427,10 @@ export function backJointTargets(
   return out;
 }
 /** Parçanın bağlı derzdeki kenarı: levhanın yüzleri, kalınlığı ve etkin binme (girilmemişse kalınlık/2 = levhanın ortası). */
-export interface BackJointSide { splitId: string; k: number; vfId: string; a0: number; a1: number; t: number; in: number; entered: boolean; rel: BackEdgeRel }
-export type BackJointSides = Record<string, Partial<Record<BackEdgeKey, BackJointSide>>>;
+interface BackJointSide { splitId: string; k: number; vfId: string; a0: number; a1: number; t: number; in: number; entered: boolean; rel: BackEdgeRel }
+type BackJointSides = Record<string, Partial<Record<BackEdgeKey, BackJointSide>>>;
 /** Yaprak → bağlı derze değen kenarları (v bölmesi üstten dizilir); dış kenar bilgisi alt düğümlere aktarılır. */
-export function backJointSides(solved: BackNodeSolved, faces: Map<string, BackJointFace>, tree: BackNode): BackJointSides {
+function backJointSides(solved: BackNodeSolved, faces: Map<string, BackJointFace>, tree: BackNode): BackJointSides {
   const out: BackJointSides = {};
   if (!faces.size) return out;
   type Raw = Omit<BackJointSide, 'in' | 'entered'>;
@@ -469,8 +465,8 @@ export function backJointSides(solved: BackNodeSolved, faces: Map<string, BackJo
   return out;
 }
 /** Yaprak HÜCRELERİ (DFS yaprak sırası = VF.backIndex), iç dikdörtgen çerçevesinde. */
-export interface BackCell { u0: number; u1: number; v0: number; v1: number; leafId: string }
-export function backCells(solved: BackNodeSolved): BackCell[] {
+interface BackCell { u0: number; u1: number; v0: number; v1: number; leafId: string }
+function backCells(solved: BackNodeSolved): BackCell[] {
   const out: BackCell[] = [];
   const walk = (n: BackNodeSolved) => {
     if (n.kind === 'split') { n.children.forEach(walk); return; }
@@ -481,7 +477,7 @@ export function backCells(solved: BackNodeSolved): BackCell[] {
 }
 /** Hücre → parça: kenar tipine göre uzar — kanallı+groove `inset` girer; kanallı+nail ucuna `cover` biner; çakma panelin üstüne `cover`.
  *  Sayı derzinde uzama yok; levhaya bağlı derzde levha yüzünden `jointIn` kadar. */
-export function placeBackPieces(
+function placeBackPieces(
   g: Pick<BackGroup, 'placement' | 'setback' | 'inset' | 'bounds' | 'tree' | 'side' | 'thickness'>, cells: BackCell[], rect: BackRect,
   ext: BackEdgeExt, sides: BackJointSides = {},
 ): BackMemberRect[] {
@@ -520,7 +516,7 @@ function backBodyBox(group: Pick<BackGroup, 'faceBox' | 'axis'> & Partial<Pick<B
   if (group.side != null) return liveFaceBox(parent, group.axis, group.side, group.faceBox);
   return { min: [...group.faceBox.min] as Vec3, max: [...group.faceBox.max] as Vec3 };
 }
-export function resolveBackBounds(
+function resolveBackBounds(
   group: BackGroup, parent: Shape, shapes: Shape[] = useAppStore.getState().shapes, vfs: VirtualFace[] = useAppStore.getState().virtualFaces,
 ): BackBounds {
   if (EDGE_KEYS.every(k => group.bounds[k]?.vfId)) return group.bounds;
@@ -1047,7 +1043,7 @@ function jointCutOf(c: BackCut, m: BackMemberRect, group: CutGroup): { cut: Back
 }
 const polyBox = (p: Pt2[]): PlaneRect => ({ u0: Math.min(...p.map(q => q.x)), u1: Math.max(...p.map(q => q.x)), v0: Math.min(...p.map(q => q.y)), v1: Math.max(...p.map(q => q.y)) });
 /** Açılı sınır kesimi parça başına: kanallı parça eğik panele inset kadar girer (negatif boşluk), çakma parça binisine göre örter. */
-export function applyBackCuts(group: CutGroup, members: BackMemberRect[], cuts: BackCut[], /** iç dikdörtgen */ rect?: BackRect, jointCuts: BackCut[] = []): BackMemberRect[] {
+function applyBackCuts(group: CutGroup, members: BackMemberRect[], cuts: BackCut[], /** iç dikdörtgen */ rect?: BackRect, jointCuts: BackCut[] = []): BackMemberRect[] {
   if (!cuts.length && !jointCuts.length) return members;
   return members.map(m0 => {
     const { placement, inset, cover } = m0.piece;
@@ -1070,7 +1066,7 @@ export function applyBackCuts(group: CutGroup, members: BackMemberRect[], cuts: 
 }
 
 // Açılı sınır panelinde alan çıpanın (tıklanan nokta) tarafına kırpılıp kutusuna daraltılır; eğik kenar applyBackCuts'ta çokgen kalır.
-export function backRectByCuts(
+function backRectByCuts(
   group: Pick<BackGroup, 'axis' | 'side' | 'placement' | 'thickness' | 'gap'>, rect: BackRect, cuts: BackCut[], anchor?: [number, number],
 ): BackRect {
   if (!anchor) cuts = cuts.filter(c => c.at);
@@ -1117,7 +1113,7 @@ export function recalculateBackVfs(parent: Shape, vfs: VirtualFace[], shapes: Sh
 }
 
 /** Derz: iki parça arası boşluk [p0, p1], çapraz eksende [c0, c1]. */
-export type BackJoint = SplitJoint;
+type BackJoint = SplitJoint;
 
 export interface BackNearPanel {
   vfId: string; panelId: string; name: string;
@@ -1324,10 +1320,10 @@ export function splitBackAtPanel(groupId: string, vfId: string): string[] {
   return ids;
 }
 
-export const backCountForTargetSize = (L: number, size: number, g: number) =>
+const backCountForTargetSize = (L: number, size: number, g: number) =>
   Math.max(1, Math.min(MAX_BACK_SPLIT, Math.round((L + g) / (Math.max(1, size) + g))));
 
-export type BackEditOpts = { preview?: boolean };
+type BackEditOpts = { preview?: boolean };
 /** k. ölçünün bitişik derzi (k ya da k−1) levhaya bağlı mı → ölçü levhadan türetilir, girilemez. */
 export const backSizeBoundByJoint = (sn: Pick<Extract<BackNodeSolved, { kind: 'split' }>, 'refs'>, k: number): boolean => !!(sn.refs?.[k] || sn.refs?.[k - 1]);
 /** Ölçü girişi. Pasif ölçü (kalanı toplar) ve levhaya bağlı derze bitişik ölçü (değeri levhanın konumu belirler) girilemez. */

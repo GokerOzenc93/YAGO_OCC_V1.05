@@ -15,7 +15,7 @@ import { type AxisDir, type Vec3, convertReplicadToThreeGeometry, genId, initRep
 
 /* ───────────────────────────── Biçimler ───────────────────────────── */
 /** Desteklenen uzantılar (küçük harf, noktasız) → yükleyici anahtarı. */
-export const ACCESSORY_FORMATS: Record<string, { loader: string; label: string }> = {
+const ACCESSORY_FORMATS: Record<string, { loader: string; label: string }> = {
   glb: { loader: 'gltf', label: 'glTF binary' }, gltf: { loader: 'gltf', label: 'glTF' },
   obj: { loader: 'obj', label: 'Wavefront OBJ' }, stl: { loader: 'stl', label: 'STL' },
   fbx: { loader: 'fbx', label: 'Autodesk FBX' }, dae: { loader: 'dae', label: 'Collada' },
@@ -24,21 +24,21 @@ export const ACCESSORY_FORMATS: Record<string, { loader: string; label: string }
   step: { loader: 'step', label: 'STEP' }, stp: { loader: 'step', label: 'STEP' },
 };
 /** İçe aktarırken STL'ye ÇEVRİLEN çizim biçimleri (ayrıştırıcıları yok: kütüphaneye STL baytları yazılır). */
-export const CAD_CONVERT_EXTS = ['dwg', 'dxf'];
+const CAD_CONVERT_EXTS = ['dwg', 'dxf'];
 export const ACCESSORY_ACCEPT = [...Object.keys(ACCESSORY_FORMATS), ...CAD_CONVERT_EXTS].map(e => `.${e}`).join(',');
 /** Biçimin olağan yukarı ekseni: CAD / baskı biçimleri Z-yukarı (AutoCAD STLOUT dahil), diğerleri Y-yukarı. */
-export const defaultUpAxis = (fileName: string): 'y' | 'z' => (['stl', 'step', 'stp', '3mf', 'amf', 'ply'].includes(extOf(fileName)) ? 'z' : 'y');
+const defaultUpAxis = (fileName: string): 'y' | 'z' => (['stl', 'step', 'stp', '3mf', 'amf', 'ply'].includes(extOf(fileName)) ? 'z' : 'y');
 export const UNIT_FACTOR: Record<AccessoryUnit, number> = { mm: 1, cm: 10, m: 1000, in: 25.4 };
 const ROLE_ORDER: Record<LegPartRole, number> = { base: 0, stem: 1, top: 2 };
-export const extOf = (fileName: string) => (fileName.split('.').pop() || '').toLowerCase();
-export const isSupportedAccessoryFile = (fileName: string) => !!ACCESSORY_FORMATS[extOf(fileName)] || CAD_CONVERT_EXTS.includes(extOf(fileName));
+const extOf = (fileName: string) => (fileName.split('.').pop() || '').toLowerCase();
+const isSupportedAccessoryFile = (fileName: string) => !!ACCESSORY_FORMATS[extOf(fileName)] || CAD_CONVERT_EXTS.includes(extOf(fileName));
 
 /* ───────────────────────────── Dosya → geometri ───────────────────────────── */
 const textOf = (buf: ArrayBuffer) => new TextDecoder().decode(buf);
 
 /** MODELİN KENDİ MALZEMESİ: `geo` = normalize ağın aynı köşeleri + doku koordinatı + malzeme grupları; `mats[grup.materialIndex]`.
  *  Yalnız dosyada gerçekten renk / doku varsa gelir (STL · STEP · DWG'de yok → parça tek renk çizilir). */
-export interface AccessoryLook { geo: THREE.BufferGeometry; mats: THREE.Material[] }
+interface AccessoryLook { geo: THREE.BufferGeometry; mats: THREE.Material[] }
 type RawLook = { uv: Float32Array; groups: Array<{ start: number; count: number; mat: number }>; mats: THREE.Material[] };
 const plainMat = (m: THREE.Material): boolean => { const a = m as THREE.MeshStandardMaterial; return !a.map && !(a.metalness > 0.5 && a.metalnessMap) && (!a.color || (a.color.r > 0.79 && a.color.g > 0.79 && a.color.b > 0.79)); };
 /** Dosyadaki malzeme → fiziksel tabanlı eşi (OBJ / FBX / DAE / 3DS Phong ya da Lambert verir). Ayna kopyalı parçalarda içi dışına dönmesin: iki yüzlü. */
@@ -117,7 +117,7 @@ function flattenObject(root: THREE.Object3D): THREE.BufferGeometry | null {
 /** Gömülü dokusu sonradan çözülen biçimlerde (FBX · DAE · 3DS) doku gelince sahne yeniden çizilsin. */
 const lateTextures = (): THREE.LoadingManager => { const m = new THREE.LoadingManager(); m.onLoad = () => notify(); return m; };
 /** Ham bayt dizisini biçimine göre çözer → ham (birimsiz, normalize edilmemiş) geometri. */
-export async function parseAccessoryBytes(bytes: ArrayBuffer, fileName: string): Promise<THREE.BufferGeometry> {
+async function parseAccessoryBytes(bytes: ArrayBuffer, fileName: string): Promise<THREE.BufferGeometry> {
   const ext = extOf(fileName);
   const fmt = ACCESSORY_FORMATS[ext];
   if (!fmt) throw new Error(`Unsupported file type: .${ext}`);
@@ -177,8 +177,8 @@ export async function parseAccessoryBytes(bytes: ArrayBuffer, fileName: string):
 const need = (g: THREE.BufferGeometry | null): THREE.BufferGeometry => { if (!g) throw new Error('The file has no mesh geometry'); return g; };
 
 /** NORMALİZE: birim ölçeği, yukarı ekseni (Z-yukarı → Y-yukarı), XZ'de merkez, taban y = 0. Döner: geometri + ölçü (mm). */
-export interface AccessoryMesh { geo: THREE.BufferGeometry; size: Vec3; look?: AccessoryLook }
-export function normalizeAccessoryGeometry(raw: THREE.BufferGeometry, unit: AccessoryUnit, upAxis: 'y' | 'z'): AccessoryMesh {
+interface AccessoryMesh { geo: THREE.BufferGeometry; size: Vec3; look?: AccessoryLook }
+function normalizeAccessoryGeometry(raw: THREE.BufferGeometry, unit: AccessoryUnit, upAxis: 'y' | 'z'): AccessoryMesh {
   const rl = raw.userData.look as RawLook | undefined;
   const geo = raw.clone(); geo.userData = {};
   const k = UNIT_FACTOR[unit];
@@ -202,7 +202,7 @@ export function normalizeAccessoryGeometry(raw: THREE.BufferGeometry, unit: Acce
 
 /* ───────────────────────────── DWG / DXF → STL (dwg2stl.wasm) ───────────────────────────── */
 /** Dönüştürücü raporu. `units` = çizimin $INSUNITS değeri; `approxFaces` = tam çözülemeyip sınırından düz yama ile kapatılan yüzler. */
-export interface DwgReport { units: number; solids: number; faces: number; approxFaces: number; meshes: number; triangles: number; notes: string[]; error: string | null }
+interface DwgReport { units: number; solids: number; faces: number; approxFaces: number; meshes: number; triangles: number; notes: string[]; error: string | null }
 /** $INSUNITS → kütüphane birimi (tanımadığı / birimsiz çizimde mm varsayılır). */
 const DWG_UNIT: Record<number, AccessoryUnit> = { 1: 'in', 4: 'mm', 5: 'cm', 6: 'm' };
 let dwgModule: Promise<WebAssembly.Module> | null = null;
@@ -219,7 +219,7 @@ function loadDwgModule(): Promise<WebAssembly.Module> {
 }
 /** DWG / DXF → ikili STL, tamamen tarayıcıda. Her çağrı taze WASM örneği: dönüştürücü belleği bırakmaz, tuzak sonrakini etkilemesin.
  *  WASI vekili yalnız saat / rastgele / yazı çıktısı. */
-export async function convertDwgToStl(bytes: ArrayBuffer): Promise<{ stl: ArrayBuffer; report: DwgReport }> {
+async function convertDwgToStl(bytes: ArrayBuffer): Promise<{ stl: ArrayBuffer; report: DwgReport }> {
   const mod = await loadDwgModule();
   let mem!: WebAssembly.Memory;
   const view = () => new DataView(mem.buffer);
@@ -309,14 +309,14 @@ export const EDGE_BAND_CONFIG_ID = 'edgeBands';
 export const DRAWER_BOXES_ID = 'drawerBoxes';
 /** `settings` deposundaki çekmece rayları kaydı: `{ id, list }` (DrawerService). */
 export const DRAWER_RAILS_ID = 'drawerRails';
-/** `settings` deposundaki menteşeler ve menteşe setleri: `{ id, list }` (HingeService). */
+/** `settings` deposundaki menteşeler ve menteşe setleri: `{ id, list }` (HardwareService). */
 export const HINGES_ID = 'hinges';
 export const HINGE_SETS_ID = 'hingeSets';
-/** `settings` deposundaki kalkar kapak mekanizmaları: `{ id, list }` (HingeService › 7). */
+/** `settings` deposundaki kalkar kapak mekanizmaları: `{ id, list }` (HardwareService › 7). */
 export const LIFTS_ID = 'lifts';
-/** `settings` deposundaki askı aparatları: `{ id, list }` (HangerService). */
+/** `settings` deposundaki askı aparatları: `{ id, list }` (HardwareService). */
 export const HANGERS_ID = 'hangers';
-/** Kulplar + kulp yeri şablonları (HingeService › KULPLAR). */
+/** Kulplar + kulp yeri şablonları (HardwareService › KULPLAR). */
 export const HANDLES_ID = 'handles';
 export const HANDLE_PLACES_ID = 'handlePlaces';
 
@@ -371,16 +371,16 @@ async function readAccessoryLibrary(): Promise<void> {
   const DS = await import('./DrawerService');
   useAppStore.getState().setDrawerRails(railList.length ? railList.map(DS.normalizeRail) : []);
   await DS.seedCatalogRails();   // hazır raylar (Samet · Blum · Hettich) bir kez eklenir
-  // Menteşeler + setler (HingeService bu dosyayı içe aktarır → burada gerektiğinde yüklenir). İlk açılışta her türden bir menteşe + varsayılan set gelir.
+  // Menteşeler + setler (HardwareService bu dosyayı içe aktarır → burada gerektiğinde yüklenir). İlk açılışta her türden bir menteşe + varsayılan set gelir.
   const recs = settings as unknown as Array<{ id: string; list?: unknown[] }>;
-  const HS = await import('./HingeService');
+  const HS = await import('./HardwareService');
   await HS.loadHingeLibrary(recs.find(x => x.id === HINGES_ID) as { list?: Hinge[] } | undefined, recs.find(x => x.id === HINGE_SETS_ID) as { list?: HingeSet[] } | undefined);
   // Kalkar kapak mekanizmaları: ilk açılışta her tipten bir örnek + hazır (katalog) kayıtlar.
   await HS.loadLiftLibrary(recs.find(x => x.id === LIFTS_ID) as { list?: Lift[] } | undefined);
   // Kulplar: ilk açılışta üç temsili kulp (hiçbiri yıldızlı değil → kapaklar kulpsuz başlar) + bir yer şablonu.
   await HS.loadHandleLibrary(recs.find(x => x.id === HANDLES_ID) as { list?: Handle[] } | undefined, recs.find(x => x.id === HANDLE_PLACES_ID) as { list?: HandlePlace[] } | undefined);
   // Askı aparatları: ilk açılışta iki örnek (iç · dış) + hazır (katalog) kayıtlar; iç örnek varsayılandır.
-  await (await import('./HangerService')).loadHangerLibrary(recs.find(x => x.id === HANGERS_ID) as { list?: Hanger[] } | undefined);
+  await (await import('./HardwareService')).loadHangerLibrary(recs.find(x => x.id === HANGERS_ID) as { list?: Hanger[] } | undefined);
   // Kapak formları + bıçakları: ilk açılışta hazır beş bıçak ve dört form (DoorForms bu dosyayı içe aktarır → burada gerektiğinde yüklenir).
   const DF = await import('./DoorForms');
   await DF.loadFormLibrary(recs.find(x => x.id === DF.DOOR_FORMS_ID) as Parameters<typeof DF.loadFormLibrary>[0], recs.find(x => x.id === DF.FORM_CUTTERS_ID) as Parameters<typeof DF.loadFormLibrary>[1]);
@@ -508,7 +508,7 @@ function packGeometry(id: string): Promise<AccessoryMesh> | null {
   return p;
 }
 /** Modelin normalize geometrisi (önbellek; gerekirse baytlardan çözer). */
-export function accessoryGeometry(modelId: string): Promise<AccessoryMesh> | null {
+function accessoryGeometry(modelId: string): Promise<AccessoryMesh> | null {
   const hit = geoCache.get(modelId);
   if (hit) return hit;
   if (isPackModel(modelId)) return packGeometry(modelId);
@@ -531,7 +531,7 @@ export function accessoryGeometryNow(modelId: string): AccessoryMesh | null {
 const dropGeo = (id: string) => { geoCache.delete(id); readyGeo.delete(id); };
 
 /* ───────────────────────────── Ayak modelleri / setleri ───────────────────────────── */
-export async function saveLegModel(m: LegModel): Promise<void> {
+async function saveLegModel(m: LegModel): Promise<void> {
   useAppStore.getState().upsertLegModel(m);
   await idbPut('legModels', m);
 }
@@ -570,10 +570,10 @@ export const newLegPreset = (name = 'Leg layout'): LegPreset =>
   ({ id: genId('legset'), name, legModelId: null, count: 4, side: 60, front: 60, rear: 60, height: 100, rules: standardLegRules(4, 60, 60, 60), createdAt: Date.now() });
 
 /** Parçalar rol sırasına (taban → mil → tabla) dizilir; aynı rolde ekleme sırası korunur. */
-export const orderedParts = (parts: LegModelPart[]): LegModelPart[] => parts.map((p, i) => ({ p, i })).sort((a, b) => ROLE_ORDER[a.p.role] - ROLE_ORDER[b.p.role] || a.i - b.i).map(x => x.p);
+const orderedParts = (parts: LegModelPart[]): LegModelPart[] => parts.map((p, i) => ({ p, i })).sort((a, b) => ROLE_ORDER[a.p.role] - ROLE_ORDER[b.p.role] || a.i - b.i).map(x => x.p);
 
 /** Montajdaki parçanın YERİ: konum (x, y, z — parça yerel orijini: XZ merkezi, tabanı) + ölçek (model ölçüsüne göre çarpan) + katman. */
-export interface LegPartPlacement {
+interface LegPartPlacement {
   modelId: string; role: LegPartRole; stretch: boolean; x: number; y: number; z: number; scaleX: number; scaleY: number; scaleZ: number;
   size: Vec3; layerId: string | null;
   /** Temas düzleminin üstünde kalan (panele giren) kısım, mm — yalnız en üst parçada > 0. */
@@ -583,7 +583,7 @@ export interface LegPartPlacement {
 export interface LegAssemblyPart extends LegPartPlacement { geo: THREE.BufferGeometry }
 /** Ayak montaj düzeni (geometrisiz): parçalar alttan üste nihai ölçüde; uzayan parçalar kalan boyu oranla paylaşır, yoksa doğal boy.
  *  Y taşıma istifi kaydırır. Ölçüsü bilinmeyen parça varsa null. */
-export function legLayout(leg: LegModel, h: number, sizeOf: (id: string) => Vec3 | null = modelSizeNow): LegPartPlacement[] | null {
+function legLayout(leg: LegModel, h: number, sizeOf: (id: string) => Vec3 | null = modelSizeNow): LegPartPlacement[] | null {
   const parts = orderedParts(leg.parts);
   if (!parts.length) return null;
   const resolved = parts.map(p => ({ p, size: sizeOf(p.modelId) }));
@@ -660,7 +660,7 @@ export function legModelDims(leg: LegModel | undefined, models = useAppStore.get
 /** Ayak boyla değişir mi (en az bir uzayan parça). */
 export const legModelHasStem = (leg: LegModel | undefined) => !!leg && leg.parts.some(legPartStretches);
 
-export type LegLayoutValues = { count: 4 | 5 | 6; side: number; front: number; rear: number; fifth?: LegFifth };
+type LegLayoutValues = { count: 4 | 5 | 6; side: number; front: number; rear: number; fifth?: LegFifth };
 /** Setin köşe düzeni; eski ayak ayak kurallar standart düzene denkse oradan okunur. `fifth` yalnız 5 ayakta anlamlı ('front' = ön orta). */
 export function presetLayout(p: Pick<LegPreset, 'rules' | 'count' | 'side' | 'front' | 'rear' | 'fifth'>): LegLayoutValues {
   const std = p.rules && p.rules.length ? standardOf(p.rules) : null;
@@ -675,7 +675,7 @@ export function legsFromPreset(preset: LegPreset): LegLayoutValues & { presetId:
 /** Dizilimin kısa adı: "4 legs" · "5 legs · centre" · "5 legs · front middle" · "6 legs". */
 export const legCountText = (L: Pick<LegLayoutValues, 'count' | 'fifth'>): string =>
   L.count === 5 ? `5 legs · ${L.fifth === 'front' ? 'front middle' : 'centre'}` : `${L.count} legs`;
-export const legPresetById = (id: string | null | undefined, st = useAppStore.getState()) => (id ? st.legPresets.find(p => p.id === id) : undefined);
+const legPresetById = (id: string | null | undefined, st = useAppStore.getState()) => (id ? st.legPresets.find(p => p.id === id) : undefined);
 /** Kendiliğinden gelen DİZİLİM: yıldızlı olan, yoksa ilki. */
 export const defaultLegPreset = (st: Pick<ReturnType<typeof useAppStore.getState>, 'legPresets'> = useAppStore.getState()): LegPreset | undefined =>
   st.legPresets.find(p => p.isDefault) ?? st.legPresets[0];
@@ -698,7 +698,7 @@ const copyName = (name: string, used: string[]): string => {
   for (let i = 2; used.includes(n); i++) n = `${name} copy ${i}`;
   return n;
 };
-export const legModelById = (id: string | null | undefined, st = useAppStore.getState()) => (id ? st.legModels.find(p => p.id === id) : undefined);
+const legModelById = (id: string | null | undefined, st = useAppStore.getState()) => (id ? st.legModels.find(p => p.id === id) : undefined);
 
 /* ═════════════════════════════ AYAKLAR (Accessories › Legs) ═════════════════════════════
    Ayak = donanımın kendisi + PANELE açılan delikler (dizilim ayrı kayıt: LegPreset). İki tip (LegKind):
@@ -728,7 +728,7 @@ const normLegHoles = (raw: unknown): LegHole[] => (Array.isArray(raw) ? (raw as 
   id: h?.id || genId('lgh'), x: lnum(h?.x, 0, -500, 500), z: lnum(h?.z, 0, -500, 500), d: lnum(h?.d, 3, 0.5, 80), depth: lnum(h?.depth, 10, 0, 80),
 }));
 /** Kayıt bugünkü biçime: tip, temsili ölçüler, paneldeki delikler, boy aralığı. Eski `holes` (modelin üstündeki delikler) açılışta çevrilene kadar taşınır. */
-export function normalizeLeg(raw: Partial<LegModel> & { id: string }): LegModel {
+function normalizeLeg(raw: Partial<LegModel> & { id: string }): LegModel {
   const parts = Array.isArray(raw.parts) ? raw.parts : [];
   const kind: LegKind = raw.kind === 'rep' || raw.kind === 'model' ? raw.kind : parts.length ? 'model' : 'rep';
   const r = { ...LEG_REP_DEFAULT, ...(raw.rep ?? {}) };
@@ -745,7 +745,7 @@ export function normalizeLeg(raw: Partial<LegModel> & { id: string }): LegModel 
     ...(raw.panelHoles === undefined && raw.holes?.length ? { holes: raw.holes } : {}),
   };
 }
-export function nextLegName(base: string, list = useAppStore.getState().legModels): string {
+function nextLegName(base: string, list = useAppStore.getState().legModels): string {
   const used = new Set(list.map(l => l.name));
   if (!used.has(base)) return base;
   for (let i = 2; ; i++) if (!used.has(`${base} ${i}`)) return `${base} ${i}`;
@@ -829,7 +829,7 @@ export function legPanelHoleCutters(leg: LegModel, top: Vec3, ex: [number, numbe
 /* ───────── TEMSİLİ AYAK GEOMETRİSİ ─────────
    Yerel çerçeve: orijin zeminde ayak ekseni, +Y yukarı, +X sağ, +Z ön; tablanın üstü y = h (panelin altı). Parçalar tona göre birleşik ağ. */
 export type LegTone = 'foot' | 'tube' | 'collar' | 'plate' | 'pin';
-export interface LegRepPart { tone: LegTone; geo: THREE.BufferGeometry }
+interface LegRepPart { tone: LegTone; geo: THREE.BufferGeometry }
 const latheOf = (profile: Array<[number, number]>, seg = 48): THREE.BufferGeometry => new THREE.LatheGeometry(profile.map(([r, y]) => new THREE.Vector2(Math.max(0, r), y)), seg);
 /** Yiv: yarıçapı `from`dan büyük köşeler çevrede `n` dişle `depth` kadar içeri girip çıkar (elle tutma yivi / dişli taban). */
 function flute(geo: THREE.BufferGeometry, from: number, n: number, depth: number): THREE.BufferGeometry {
@@ -981,7 +981,7 @@ function holeLegPos(hole: HoleSpec, parts: LegPartPlacement[] | null): Vec3 {
 /** KÜTÜPHANE AÇILIŞI (store'a yüklenen kayıtlar üstünde): eski ayak modelleri bugünkü biçime (delikler panele, aynasız, tip 'model');
  *  hiç ayak yoksa ÖRNEK ayak gelir (varsayılan); hazır ayaklar bir kez eklenir (silinen geri gelmez, sürüm artınca dokunulmamışlar yenilenir);
  *  yıldızlı ayak / dizilim yoksa eski varsayılan setin modeli ve ilk dizilim yıldızlanır; hiç dizilim yoksa iki dizilim gelir. */
-export async function loadLegLibrary(): Promise<void> {
+async function loadLegLibrary(): Promise<void> {
   const st = useAppStore.getState();
   let seen: { v: number; ids: string[] } = { v: 0, ids: [] };
   try { const raw = JSON.parse(localStorage.getItem(LEG_CATALOG_KEY) ?? 'null') as typeof seen | null; if (raw && typeof raw === 'object') seen = { v: Number(raw.v) || 0, ids: Array.isArray(raw.ids) ? raw.ids : [] }; } catch { /* ilk kez */ }
@@ -1022,12 +1022,12 @@ export async function loadLegLibrary(): Promise<void> {
 }
 /* ───────────────────────────── Katmanlar ─────────────────────────────
    Parça → katman bağı parçada (`layerId`); katman silinince bağ düşer. */
-export const LAYER_PALETTE = ['#8a8f99', '#3f3f46', '#b45309', '#0f766e', '#2563eb', '#be123c', '#4d7c0f', '#7c3aed', '#a16207', '#57534e'];
+const LAYER_PALETTE = ['#8a8f99', '#3f3f46', '#b45309', '#0f766e', '#2563eb', '#be123c', '#4d7c0f', '#7c3aed', '#a16207', '#57534e'];
 const DEFAULT_LAYERS: Array<Pick<AccessoryLayer, 'name' | 'color'>> = [{ name: 'Metal', color: '#9aa0a8' }, { name: 'Plastic', color: '#56534f' }];
 /** DOLAP KATMANLARI: gövde panelleri "Body", kapaklar ve çekmeceler "Door" katmanında yerleşir. Katman yöneticisinde
  *  yoksa adıyla oluşturulur (silinmişse yeniden) — malzeme "katmana ata" bu katmanlarla çalışır. */
 export const CABINET_LAYERS = [{ k: 'body', name: 'Body', color: '#c8b496' }, { k: 'door', name: 'Door', color: '#9b7754' }] as const;
-export function ensureCabinetLayers(): void {
+function ensureCabinetLayers(): void {
   const st = useAppStore.getState();
   for (const L of CABINET_LAYERS) {
     if (st.accessoryLayers.some(l => l.name.trim().toLowerCase() === L.k)) continue;
@@ -1037,7 +1037,7 @@ export function ensureCabinetLayers(): void {
 /** Katmansız parçanın rengi (eski kayıtlar / katman silinmiş). */
 export const LAYER_DEFAULT_COLOR = '#4a4542';
 /** Listede kullanılmayan ilk palet rengi (hepsi kullanıldıysa sıradaki). */
-export function nextLayerColor(layers = useAppStore.getState().accessoryLayers): string {
+function nextLayerColor(layers = useAppStore.getState().accessoryLayers): string {
   const used = new Set(layers.map(l => l.color.toLowerCase()));
   return LAYER_PALETTE.find(c => !used.has(c)) ?? LAYER_PALETTE[layers.length % LAYER_PALETTE.length];
 }
@@ -1068,7 +1068,7 @@ export const layerUseCount = (id: string, legModels = useAppStore.getState().leg
 /** Ağız payı (mm): silindir ağızdan bu kadar geride başlar. */
 export const HOLE_MOUTH = 1;
 /** Yön eksen-hizalıysa (|c| > 0.95) ekseni, değilse null. */
-export const holeAxisOf = (dir: Vec3): AxisDir | null => {
+const holeAxisOf = (dir: Vec3): AxisDir | null => {
   for (const [i, l] of [[0, 'x'], [1, 'y'], [2, 'z']] as Array<[number, string]>) { if (dir[i] > 0.95) return `${l}+` as AxisDir; if (dir[i] < -0.95) return `${l}-` as AxisDir; }
   return null;
 };

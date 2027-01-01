@@ -59,11 +59,11 @@ export type ItemFits = [ItemFit, ItemFit, ItemFit];
 export interface ItemHole { id: string; side: AxisDir; u: number; v: number; d: number; depth: number; both?: boolean }
 /** Cep (çizilen şekil): dikdörtgen (w × h) ya da daire (w = çap), yüzün ortasından (u, v); `depth` kadar boşaltılır (0 = boydan boya). */
 export interface ItemCut { id: string; side: AxisDir; shape: 'rect' | 'circle'; u: number; v: number; w: number; h: number; depth: number; both?: boolean; /** KANAL: parçanın boyunca (uzadıkça uzar), parçanın gömüldüğü kadar derin — gömme LED profili */ full?: boolean; /** köşe yarıçapı (evyenin tezgahta açtığı yer) */ r?: number }
-export type ItemRep = 'box' | 'cylX' | 'cylY' | 'cylZ';
+type ItemRep = 'box' | 'cylX' | 'cylY' | 'cylZ';
 /** Perde / jaluzi: pencereye göre ölçülenir — iki yandan (x) ve üstten taşma; `floor` yere kadar iner. */
-export interface ItemDress { x: number; top: number; floor: boolean }
+interface ItemDress { x: number; top: number; floor: boolean }
 /** Ankastre payı: önün gövdeden taşması — her yanda (x) · altta (b) · üstte (t) · dolabın ön kenarından dışarı çıkan kısım, kulp dahil (z). */
-export interface ItemLip { x: number; b: number; t: number; z: number }
+interface ItemLip { x: number; b: number; t: number; z: number }
 /** EVYE (`mode: 'sink'`): tezgahta açılacak yer `cuts`'taki alt yüz (`y-`) şekilleridir. `above` = tezgah yüzünün üstünde kalan kısım (kenar + batarya) · `hand` = damlalığı
  *  var: yerleşince sağ / sol sorulur (kayıt damlalık SAĞDA durur, solu aynasıdır) · `under` = tezgahın altından takılır · u, w = teknenin ortadan kayması ve eni
  *  (dolaba ortalanan ve dolabın üst panelinde / kayıtında yer açan kısım; hazır evyede ölçüsünden bulunur). */
@@ -84,7 +84,7 @@ export interface SceneItem {
   /** mobilya: dolaplara / öteki eşyalara yapışmaz, iç içe konabilir (sandalye masanın altına girer); duvara yine dayanır */ free?: boolean;
   /** modelin kaynağı / lisansı (önizlemenin altında yazar) */ credit?: string;
 }
-export interface ItemCat { id: string; name: string; order: number; /** üst başlık (kullanıcının açtığı başlıkta; hazır başlıklarınki CAT_GROUP'ta) */ group?: ItemGroup }
+interface ItemCat { id: string; name: string; order: number; /** üst başlık (kullanıcının açtığı başlıkta; hazır başlıklarınki CAT_GROUP'ta) */ group?: ItemGroup }
 /** Katalogun üst başlıkları. */
 export type ItemGroup = 'cabinet' | 'kitchen' | 'furniture' | 'decor' | 'room';
 export const ITEM_GROUPS: Array<[ItemGroup, string]> = [['cabinet', 'Cabinet'], ['kitchen', 'Kitchen'], ['furniture', 'Furniture'], ['decor', 'Decor'], ['room', 'Room']];
@@ -92,7 +92,7 @@ export const ITEM_GROUPS: Array<[ItemGroup, string]> = [['cabinet', 'Cabinet'], 
 export type FaceSide = 'pick' | 'under' | 'top' | 'bottom' | 'left' | 'right' | 'back';
 export const FACE_SIDES: FaceSide[] = ['pick', 'under', 'top', 'bottom', 'left', 'right', 'back'];
 export const FACE_SIDE_LABEL: Record<FaceSide, string> = { pick: 'Where I click', under: 'Under the cabinet', top: 'Inside · top', bottom: 'Inside · bottom', left: 'Inside · left', right: 'Inside · right', back: 'Inside · back' };
-export type ItemFrame = [AxisDir, AxisDir, AxisDir];
+type ItemFrame = [AxisDir, AxisDir, AxisDir];
 /** Yerleşmiş parçanın YUVASI. `own` = gövdenin tamamı · `slot` = gövde-yerel kutu + eksenler (`frac` = hacmin gövde kutusundaki çıpası: gövde
  *  ölçüsü değişince hacim bu noktadan yeniden bulunur; `side` yüzey modunun seçimi) · `drawer` = o çekmece kasasının içi. */
 export type ItemHost =
@@ -102,7 +102,7 @@ export type ItemHost =
 export interface PlacedItem { id: string; itemId: string; def: SceneItem; host: ItemHost; /** yerleşimde / kartta değişen kural (yoksa kayıttaki) */ fit?: ItemFits; spin?: number }
 export interface ItemSlot { box: CavityBox; f: ItemFrame }
 export interface ItemPart { key: string; geo: THREE.BufferGeometry; m: THREE.Matrix4; mirror?: boolean; /** modelin kendi malzemeleri (ağın gruplarına göre) */ mats?: THREE.Material[] }
-export interface ItemSolve {
+interface ItemSolve {
   slot: ItemSlot; f: ItemFrame; size: Vec3; center: Vec3; /** yuvaya giren kısım (ankastre payı düşülmüş): sığma denetimi */ inner: Vec3;
   /** parça çerçevesi (orijin = kutunun ortası) → gövde-yerel */ m: THREE.Matrix4;
   /** gövde-yerel sınır kutusu */ box: CavityBox; fits: ItemFits;
@@ -119,12 +119,12 @@ function crossDir(a: AxisDir, b: AxisDir): AxisDir {
   return dirOf(k < 0 ? 0 : k, k < 0 ? 1 : c[k]);
 }
 /** Gövdenin ön / sağ yönü (gövde-yerel): ön = gövdenin ön ekseni (olağan +Z), sağ = öne bakınca sağ. */
-export function bodyDirs(body: Shape | null | undefined): { front: AxisDir; right: AxisDir } {
+function bodyDirs(body: Shape | null | undefined): { front: AxisDir; right: AxisDir } {
   const f = bodyFrontAxis(body).facing, front: AxisDir = f === 'z-' || f === 'x+' || f === 'x-' ? f : 'z+';
   return { front, right: front === 'z+' ? 'x+' : front === 'z-' ? 'x-' : front === 'x+' ? 'z-' : 'z+' };
 }
 /** Y çevresinde çeyrek tur (k kez): parçanın X ekseni eski −Z'ye, Z ekseni eski X'e gelir. */
-export function spinFrame(f: ItemFrame, k = 0): ItemFrame {
+function spinFrame(f: ItemFrame, k = 0): ItemFrame {
   let out: ItemFrame = [...f] as ItemFrame;
   for (let i = 0; i < (((k % 4) + 4) % 4); i++) out = [neg(out[2]), out[1], out[0]];
   return out;
@@ -178,7 +178,7 @@ function normFits(raw: unknown, mode: ItemMode): ItemFits {
   return [0, 1, 2].map(i => ({ grow: a[i]?.grow ?? d[i].grow, at: a[i]?.at === -1 || a[i]?.at === 1 ? a[i]!.at! : a[i]?.at === 0 ? 0 : d[i].at, off: num(a[i]?.off, d[i].off), gap: num(a[i]?.gap, d[i].gap, 0, 2000) })) as ItemFits;
 }
 /** Kayıt bugünkü biçime (eksik alanlar modun başlangıç değeriyle). */
-export function normalizeItem(raw: Partial<SceneItem> & { id: string }): SceneItem {
+function normalizeItem(raw: Partial<SceneItem> & { id: string }): SceneItem {
   const mode: ItemMode = ITEM_MODES.includes(raw.mode as ItemMode) ? raw.mode as ItemMode : 'volume', sz = Array.isArray(raw.size) ? raw.size : [400, 400, 400];
   return {
     id: raw.id, name: String(raw.name ?? '').trim() || 'Accessory', cat: String(raw.cat ?? ''), mode, createdAt: raw.createdAt ?? Date.now(), ...(raw.updatedAt ? { updatedAt: raw.updatedAt } : {}),
@@ -201,7 +201,7 @@ export interface ItemPend { shapeId: string; host: Extract<ItemHost, { kind: 'sl
 /** EVYE YÖN BEKLİYOR: dolap gösterildi, damlalığın yanı sorulur. Sığmayan yan null (nedeni `why`). */
 export interface SinkPose { topId: string; p: { x: number; y: number }; dir: number; flip: boolean }
 export interface SinkAsk { l: SinkPose | null; r: SinkPose | null; why: string | null; /** üstüne gelinen düğme: önizleme o yana döner */ show: 'l' | 'r' }
-export interface ItemPlacing { item: SceneItem; busy: boolean; pend?: ItemPend | null; ask?: SinkAsk | null }
+interface ItemPlacing { item: SceneItem; busy: boolean; pend?: ItemPend | null; ask?: SinkAsk | null }
 interface ItemsState {
   loaded: boolean; cats: ItemCat[]; list: SceneItem[]; openCat: string | null; selId: string | null;
   placing: ItemPlacing | null;
@@ -1150,7 +1150,7 @@ function repGeo(k: ItemRep): THREE.BufferGeometry {
   return _rep[k];
 }
 /** Model ağı (taban y = 0, XZ ortalı) → duruşu uygulanmış, ORTASI orijinde kutu: matris + duruştaki ölçü. */
-export function orientModel(turn: Vec3, msize: Vec3): { m: THREE.Matrix4; size: Vec3 } {
+function orientModel(turn: Vec3, msize: Vec3): { m: THREE.Matrix4; size: Vec3 } {
   const q = Math.PI / 2, R = new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(turn[0] * q, turn[1] * q, turn[2] * q, 'ZYX'));
   const s = new THREE.Vector3(...msize).applyMatrix4(R);
   return { m: R.multiply(new THREE.Matrix4().makeTranslation(0, -msize[1] / 2, 0)), size: [Math.abs(s.x), Math.abs(s.y), Math.abs(s.z)].map(r1) as Vec3 };
@@ -1203,8 +1203,6 @@ export function bodyItemsOf(body: { parameters?: Record<string, unknown> } | nul
 /** BOYLA ALINAN parça: askı borusu ve LED (tek ekseni uzar) — stokta metreyle sayılır (ProjectFile.collectNeeds, Ui.StockLink). */
 export const itemByMetre = (d: Pick<SceneItem, 'mode' | 'fit'>): boolean => d.mode === 'bar' || (d.mode === 'face' && d.fit[0].grow && !d.fit[2].grow);
 export const isItemBody = (s: { parameters?: Record<string, unknown> } | null | undefined): boolean => !!s?.parameters?.itemBody;
-export const placedOf = (shapeId: string | null | undefined, id: string | null | undefined, st = useAppStore.getState()): PlacedItem | null =>
-  (shapeId && id ? bodyItemsOf(shapeById(shapeId, st.shapes)).find(p => p.id === id) ?? null : null);
 /** Çekmece kasasının İÇİ (dolabın gövde-yerelinde): kasanın kutusu − duvar kalınlıkları − taban. */
 function drawerSlot(body: Shape, h: Extract<ItemHost, { kind: 'drawer' }>, st = useAppStore.getState()): ItemSlot | null {
   const unit = st.drawerUnits.find(u => u.shapeId === body.id && u.doorGroupId === h.groupId && u.leafId === h.leafId); if (!unit) return null;
@@ -1264,7 +1262,7 @@ function sidePoint(size: Vec3, side: AxisDir, u: number, v: number): { p: V; n: 
 }
 const sidesOf = (side: AxisDir, both?: boolean): AxisDir[] => (both ? [side, neg(side)] : [side]);
 /** Yerleşmiş parçanın delikleri ve cepleri, GÖVDE-YEREL kesiciler olarak. */
-export function placedCuts(shapeId: string, it: PlacedItem, s: ItemSolve): { holes: HoleCutter[]; solids: ConnSolidCut[] } {
+function placedCuts(shapeId: string, it: PlacedItem, s: ItemSolve): { holes: HoleCutter[]; solids: ConnSolidCut[] } {
   const holes: HoleCutter[] = [], solids: ConnSolidCut[] = [], R = new THREE.Matrix3().setFromMatrix4(s.m);
   const at = (q: V) => q.clone().applyMatrix4(s.m), dir = (q: V) => q.clone().applyMatrix3(R).normalize();
   for (const h of it.def.holes) for (const sd of sidesOf(h.side, h.both)) {
@@ -1346,7 +1344,7 @@ export function itemCutSig(panel: { parameters?: Record<string, unknown>; geomet
 }
 
 // ═════════════════════════════════════════ SAHNEDE SEÇME HESABI (ışın → hacim · panel yüzü · çekmece · yerleşmiş parça) ═════════════════════════════════════════
-export interface LocalRay { o: Vec3; d: Vec3 }
+interface LocalRay { o: Vec3; d: Vec3 }
 export function bodyRay(body: Shape, ro: Vec3, rd: Vec3): LocalRay {
   const inv = getShapeMatrix(body).invert(), o = new THREE.Vector3(...ro).applyMatrix4(inv), d = new THREE.Vector3(...ro).add(new THREE.Vector3(...rd)).applyMatrix4(inv).sub(o).normalize();
   return { o: v3(o), d: v3(d) };
@@ -1386,7 +1384,7 @@ function nearestBody(ro: Vec3, rd: Vec3, st = useAppStore.getState()): { body: S
   }
   return best;
 }
-export interface CavityHit { shapeId: string; cands: CavityPick[]; /** ışının hacme girdiği nokta (gövde-yerel) */ at: Vec3 }
+interface CavityHit { shapeId: string; cands: CavityPick[]; /** ışının hacme girdiği nokta (gövde-yerel) */ at: Vec3 }
 /** İmlecin altındaki dolabın serbest hacimleri (ışın boyunca, kutu biçimli adaylar). */
 export function pickCavityAt(ro: Vec3, rd: Vec3, st = useAppStore.getState()): CavityHit | null {
   const hit = nearestBody(ro, rd, st); if (!hit) return null;
@@ -1410,7 +1408,7 @@ export function underHost(body: Shape): Extract<ItemHost, { kind: 'slot' }> | nu
   const { front, right } = bodyDirs(body);
   return { kind: 'slot', box: boxOf([bb.min[0], bb.min[1] - 400, bb.min[2]], [bb.max[0], bb.min[1], bb.max[2]]), f: [neg(right), 'y-', front], side: 'under' };
 }
-export interface FaceHit { shapeId: string; host: Extract<ItemHost, { kind: 'slot' }>; /** tıklanan nokta (gövde-yerel) */ at: Vec3; label: string }
+interface FaceHit { shapeId: string; host: Extract<ItemHost, { kind: 'slot' }>; /** tıklanan nokta (gövde-yerel) */ at: Vec3; label: string }
 /** İmlecin altındaki PANEL YÜZÜ (kapaklar sayılmaz: kapalı kapağın arkasındaki yüze de tıklanır). Yuva = yüzün dikdörtgeni, dışarı doğru 400 mm. */
 export function pickPanelFaceAt(ro: Vec3, rd: Vec3, long_ = true, st = useAppStore.getState()): FaceHit | null {
   let best: { body: Shape; box: CavityBox; t: number; axis: 0 | 1 | 2; sign: 1 | -1; ray: LocalRay; name: string; vf: string } | null = null;
@@ -1432,7 +1430,7 @@ export function pickPanelFaceAt(ro: Vec3, rd: Vec3, long_ = true, st = useAppSto
   const y = dirOf(a, s), { front, right } = bodyDirs(best.body), f: ItemFrame = long_ || a !== 1 ? [dirOf(long, 1), y, crossDir(dirOf(long, 1), y)] : [s > 0 ? right : neg(right), y, front];
   return { shapeId: best.body.id, host: { kind: 'slot', box: faceSlotBox(box, a, s), f, side: 'pick', ...(best.vf ? { face: { vf: best.vf, a, s } } : {}) }, at, label: best.name };
 }
-export interface DrawerHit { shapeId: string; groupId: string; leafId: string; label: string; ok: boolean }
+interface DrawerHit { shapeId: string; groupId: string; leafId: string; label: string; ok: boolean }
 /** İmlecin altındaki ÇEKMECE (önüne tıklanır). Kasası yerleşmemiş çekmecede `ok` kapalı. */
 export function pickDrawerAt(ro: Vec3, rd: Vec3, st = useAppStore.getState()): DrawerHit | null {
   let best: (DrawerHit & { t: number }) | null = null;
@@ -1564,7 +1562,7 @@ export function cancelItemPlacing(): void { if (iget().placing) iset({ placing: 
 export const rotateItemPlacing = (): void => iset(s => ({ alpha: ((Math.round(s.alpha / (Math.PI / 2)) + 1) % 4) * (Math.PI / 2), spin: (s.spin + 1) % 4 }));
 const hasCuts = (d: SceneItem): boolean => d.holes.length > 0 || d.cuts.length > 0;
 /** Gövdenin parça listesini yazar; deliği / cebi olan parça eklendi / değişti / kalktıysa yalnız kesicisi değişen paneller yenilenir. */
-export function writeBodyItems(shapeId: string, next: PlacedItem[], recut = true): void {
+function writeBodyItems(shapeId: string, next: PlacedItem[], recut = true): void {
   const st = useAppStore.getState(), body = shapeById(shapeId, st.shapes); if (!body) return;
   const was = bodyItemsOf(body), params = { ...body.parameters } as Record<string, unknown>;
   if (next.length) params.items = next; else delete params.items;

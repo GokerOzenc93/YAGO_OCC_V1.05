@@ -51,8 +51,10 @@ import {
   toggleDrawerTool, type DrawerFrontInfo, type DrawerSolve, drawerFrontKey, fitFrontsOf, drawerUnitHost, railProfileNow, solveDrawerFit, solveDrawerUnit, RAIL_SHEET,
   unitStandInDoorVfs, drawerDisplay, useDrawerFreeze,
 } from './DrawerService';
-import { HANGER_MAT, bodyHangers, hangerModel } from './HangerService';
-import { type HingeTone, bodyHandles, bodyHinges, bodyLifts, handleMatrix, handleModelMatrix, handleRepMesh, hingeCtxOf, hingeMatrix, hingeMesh, liftInputOf, liftMesh, liftModel, liftModelFrame, liftModelsVersion, onLiftModels } from './HingeService';
+import {
+  HANGER_MAT, bodyHangers, hangerModel, type HingeTone, bodyHandles, bodyHinges, bodyLifts, handleMatrix, handleModelMatrix, handleRepMesh, hingeCtxOf, hingeMatrix,
+  hingeMesh, liftInputOf, liftMesh,
+} from './HardwareService';
 import { ErrorBoundary, FrameDriver, MONO_FONT, UI_FONT, selMarks, useAutoDispose, useLiveFrames, useSelMark } from './Ui';
 import { DimLayer, DraftLayer, setSketchAround, sketchScene } from './DraftView';
 import { SpaceLayer } from './Space';
@@ -61,7 +63,7 @@ import { RenderLayer, RenderBadge } from './RenderMode';
 import { setAccOpen, setCatOpen, setSpaceOpen, useDraft } from './Draft';
 import { OWN_OBC, ensurePanelUV, matMaps, matTexture, panelRtMat, reliefOf, setRawEdge, useMatChain, useMats, usePanelChain, usePanelLayer } from './MaterialService';
 import { MaterialPaintLayer } from './Materials';
-import { HandlePaintLayer } from './Hinges';
+import { HandlePaintLayer } from './Hardware';
 import { bodyItemsOf, isItemBody, itemParts, solveItem, useItems } from './ItemService';
 import { CatalogSceneLayer } from './Catalog';
 import { frontYaw } from './CatalogService';
@@ -222,10 +224,10 @@ const MESH_OFFSET = 1.0, EDGE_OFFSET_FACTOR = 0, EDGE_OFFSET_UNITS = -1.0, EDGE_
 /** Görünüm kipi çizgileri: wireframe'de tek renk (seçim kalınlıkla); X-ray'de kenarlar saydam dolguların ardından, koyu ve kalın. */
 const WIRE_COLOR = '#3f4650';
 const XRAY_EDGE = { color: '#39414c', extra: 0.2, order: 30 };
-export const EDGE_LINE_WIDTH = 1.0;
+const EDGE_LINE_WIDTH = 1.0;
 export const EDGE_ANGLE_THRESHOLD = 15;
 
-export const HitMaterial = () => <meshBasicMaterial transparent opacity={0.01} side={THREE.DoubleSide} depthTest={false} depthWrite={false} />;
+const HitMaterial = () => <meshBasicMaterial transparent opacity={0.01} side={THREE.DoubleSide} depthTest={false} depthWrite={false} />;
 const OverlayMat = ({ color, opacity }: { color: number; opacity: number }) =>
   <meshBasicMaterial color={color} transparent opacity={opacity} side={THREE.DoubleSide} depthTest={false} depthWrite={false} />;
 /** Yarı saydam dolgu (derinlik yazmaz, derinlik testli): hacim / levha önizlemeleri. */
@@ -746,7 +748,7 @@ const PICK_THROUGH = { ...RT_EDGE, pickThrough: true } as const;
  *  ~300–500 ms; yazılımsal GPU'da). Panel malzemesiyle aynı tür ve ayarlar (Lambert, iki yüz, gölge) → program önbelleğine aynı anahtar.
  *  Bağlayıcı modellerinin (örneklemeli çelik + plastik — ConnInstances) programları da burada derlenir: modeller panelle birlikte, animasyon
  *  sürerken sahneye girer; ilk dolapta derleme o ana denk gelip yerleşmeyi bekletmesin. */
-export function RevealShaderWarmup() {
+function RevealShaderWarmup() {
   const gl = useThree(st => st.gl), scene = useThree(st => st.scene), camera = useThree(st => st.camera);
   const env = useMetalEnv();
   useEffect(() => {
@@ -780,7 +782,7 @@ export function RevealShaderWarmup() {
   return null;
 }
 
-export const PanelDrawing: React.FC<{ shape: any; isSelected: boolean }> = React.memo(({ shape, isSelected }) => {
+const PanelDrawing: React.FC<{ shape: any; isSelected: boolean }> = React.memo(({ shape, isSelected }) => {
   const meshRef = useRef<THREE.Mesh>(null);
   const animRef = useRef<THREE.Group>(null);
   const edgeRef = useRef<any>(null);
@@ -1120,7 +1122,7 @@ export function confirmBodyPanelPlacement(vf: VirtualFace | null | undefined): v
 interface PendingPreview { geo: THREE.BufferGeometry; edgeGeo: THREE.BufferGeometry; virtualFace: VirtualFace }
 
 /** ÜST ÜSTE PANEL isteği: yüzün `depth` mm içindeki düzlem (altındaki panelin iç yüzü); altındaki panel bölgede yok sayılır. */
-export interface StackSpec {
+interface StackSpec {
   depth: number; baseVfId: string; basePanelId: string;
   /** Eğimli taban: düzlem = tabanın büyük yüzü (`face` verilmezse boşluğa bakan). */
   onPanel?: any; face?: CoplanarFaceGroup;
@@ -1130,7 +1132,7 @@ export interface StackSpec {
   onPlinth?: string;
 }
 /** Tıklanan yüzün serbest bölgesi ve VF'si: bölge tek kaynaktan (computeFreeRegionLocal), yerel uzayda. */
-export function buildFacePreview(
+function buildFacePreview(
   clickWorld: THREE.Vector3, group: CoplanarFaceGroup, faces: FaceData[], worldToLocal: THREE.Matrix4,
   shapeId: string, geometry?: THREE.BufferGeometry, childPanels: any[] = [], stack?: StackSpec
 ): PendingPreview | null {
@@ -1241,7 +1243,7 @@ const curvedFaceSplitters = (panels: Shape[]): SlabFrame[] =>
 /** Eğri yüz adayı: vurgu yüzün TIKLANAN parçası (yüzü boydan boya kesen kardeş levhalar onu böler — Geometry.curvedFacePart; kesen yoksa tamamı);
  *  VF `curved`, merkezi = tık (motor kesimlerden sonra o noktadaki parçayı tutar). Panel yüzün içe kalınlaştırılmışı; bölge çözülmez, katı
  *  düzeyinde sıraya göre kesişir. */
-export function buildCurvedFacePreview(
+function buildCurvedFacePreview(
   clickWorld: THREE.Vector3, group: CoplanarFaceGroup, faces: FaceData[], worldToLocal: THREE.Matrix4, shapeId: string, geometry?: THREE.BufferGeometry,
   childPanels: Shape[] = [], /** tıklanan üçgen (eğri yüzdeyse zincirin tohumu) */ seedTri?: number,
 ): PendingPreview | null {
@@ -1312,7 +1314,7 @@ function buildSurfaceMeshes(vf: VirtualFace): { geo: THREE.BufferGeometry; edgeG
 }
 
 
-export const VirtualFaceOverlay: React.FC<{ shape: any }> = ({ shape }) => {
+const VirtualFaceOverlay: React.FC<{ shape: any }> = ({ shape }) => {
   const { virtualFaces, setSelectedPanelRow, panelSelectMode } = useStoreFields('virtualFaces', 'setSelectedPanelRow', 'panelSelectMode');
   const [hoveredId, setHoveredId] = useState<string | null>(null);
   const shapeFaces = useMemo(() => virtualFaces.filter(f => f.shapeId === shape.id && !f.hasPanel && !f.plinthId), [virtualFaces, shape.id]);
@@ -1344,7 +1346,7 @@ export const VirtualFaceOverlay: React.FC<{ shape: any }> = ({ shape }) => {
 const isSpecialPanel = (p: any) => isInteriorPanel(p) || isDoorPanel(p) || isBackPanel(p);
 type FaceCandidate = { index: number; depth: number; hitPoint: THREE.Vector3; stack?: StackSpec };
 
-export const FaceRaycastOverlay: React.FC<{ shape: any; allShapes?: any[] }> = ({ shape, allShapes = [] }) => {
+const FaceRaycastOverlay: React.FC<{ shape: any; allShapes?: any[] }> = ({ shape, allShapes = [] }) => {
   const { raycastMode, virtualFaces, setSelectedPanelRow, setRaycastPendingVf, plinthSets } = useStoreFields('raycastMode', 'virtualFaces', 'setSelectedPanelRow',
     'setRaycastPendingVf', 'plinthSets');
   const [hoveredGroupIndex, setHoveredGroupIndex] = useState<number | null>(null);
@@ -1734,7 +1736,7 @@ const FACING_ARROW_GEO: THREE.BufferGeometry = (() => {
 })();
 const FACING_ARROW_EDGES = new THREE.EdgesGeometry(FACING_ARROW_GEO, 25);
 
-export const FacingArrow: React.FC<{ box: { min: Vec3; max: Vec3 }; axis: 0 | 1 | 2; facing: 1 | -1; label?: string }> = ({ box, axis, facing, label }) => {
+const FacingArrow: React.FC<{ box: { min: Vec3; max: Vec3 }; axis: 0 | 1 | 2; facing: 1 | -1; label?: string }> = ({ box, axis, facing, label }) => {
   const ref = useRef<THREE.Group>(null);
   const faceCenter = useMemo<Vec3>(() => {
     const c = boxCenter(box); c[axis] = facing > 0 ? box.min[axis] : box.max[axis]; return c;
@@ -1848,7 +1850,7 @@ const PickHitBox = ({ geometry, cycle }: { geometry: THREE.BufferGeometry; cycle
 );
 const useDisposable = <T extends { dispose: () => void } | null | undefined>(x: T) => { useEffect(() => () => { x?.dispose(); }, [x]); };
 
-export const VolumePickOverlay: React.FC<{ shape: any; allShapes: any[] }> = ({ shape, allShapes }) => {
+const VolumePickOverlay: React.FC<{ shape: any; allShapes: any[] }> = ({ shape, allShapes }) => {
   const { volumePickMode, volumePickGroupId, volumePickCandidates, volumePickIndex, setVolumePick, panelGroups } =
     useStoreFields('volumePickMode', 'volumePickGroupId', 'volumePickCandidates', 'volumePickIndex', 'setVolumePick', 'panelGroups');
   // Yeniden seçim: ızgara yalnız gruptan ÖNCEKİ panellerle kurulur (sonrakiler + üyeler engel değil).
@@ -1998,7 +2000,7 @@ const grownBox = (b: BodyBox, m: number): BodyBox => ({
   min: [b.min[0] - m, b.min[1] - m, b.min[2] - m], max: [b.max[0] + m, b.max[1] + m, b.max[2] + m],
 });
 
-export const DoorPickOverlay: React.FC<{ shape: any }> = ({ shape }) => {
+const DoorPickOverlay: React.FC<{ shape: any }> = ({ shape }) => {
   const s = useStoreFields('doorPickMode', 'doorPickCandidates', 'doorPickIndex', 'setDoorPick', 'doorPickPlacement', 'shapes', 'virtualFaces');
   const { doorPickMode, doorPickPlacement: placement, shapes, virtualFaces } = s;
   const cuts = useMemo(() => (doorPickMode ? collectDoorCuts(shape, shapes, virtualFaces) : []), [doorPickMode, shape, shapes, virtualFaces]);
@@ -2064,7 +2066,7 @@ function slopedBackPick(shape: Shape, o: Vec3, d: Vec3, shapes: Shape[] = useApp
   const key = `sloped:${best.gi}:${vf.vertices.map(q => q.map(x => Math.round(x)).join(',')).join(';')}`;
   const pick: BackPick = {
     key, axis, side, sloped: vf, bounds: { uMin: { body: true }, uMax: { body: true }, vMin: { body: true }, vMax: { body: true } }, inner: rect, outer: rect,
-    area: (rect.u1 - rect.u0) * (rect.v1 - rect.v0), depth: { body: true }, depthIndex: 0, depthCount: 1, boundPanelCount: 0, at: [best.p.getComponent(u), best.p.getComponent(v)],
+    area: (rect.u1 - rect.u0) * (rect.v1 - rect.v0), depth: { body: true }, boundPanelCount: 0, at: [best.p.getComponent(u), best.p.getComponent(v)],
   };
   _slopedLast = { geo: shape.geometry, shapes, gi: best.gi, pick, poly: vf.vertices.map(q => { const p3 = new THREE.Vector3(...q); return { x: p3.dot(ax.u), y: p3.dot(ax.v) }; }) };
   return pick;
@@ -2074,7 +2076,7 @@ let _slopedLast: { geo: THREE.BufferGeometry; shapes: Shape[]; gi: number; pick:
 slopedBackTool.pick = slopedBackPick;
 
 // ARKALIK SEÇME (BackService): kapak akışıyla aynı — tıklama gövdenin ARKA yüzüne taşınır (rayBackEntry).
-export const BackPickOverlay: React.FC<{ shape: any }> = ({ shape }) => {
+const BackPickOverlay: React.FC<{ shape: any }> = ({ shape }) => {
   const s = useStoreFields('backPickMode', 'backPickCandidates', 'backPickIndex', 'setBackPick', 'backPickPlacement', 'shapes', 'virtualFaces');
   const { backPickMode, backPickPlacement: placement, shapes, virtualFaces } = s;
   const cuts = useMemo(() => (backPickMode ? collectBackCuts(shape, shapes, virtualFaces) : []), [backPickMode, shape, shapes, virtualFaces]);
@@ -2101,7 +2103,7 @@ export const BackPickOverlay: React.FC<{ shape: any }> = ({ shape }) => {
 };
 
 // Hacim düzenleme: grubun şekilli hacmi çizilir; seçilen yüzün normali + tıklama noktası (çıpa) store'a yazılır.
-export const CavityEditOverlay: React.FC<{ shape: any }> = ({ shape }) => {
+const CavityEditOverlay: React.FC<{ shape: any }> = ({ shape }) => {
   const S = useStoreFields('panelGroups', 'faceExtrudeCavityGroupId');
   const group = S.panelGroups.find(g => g.id === S.faceExtrudeCavityGroupId);
   const active = !!group && group.shapeId === shape.id;
@@ -2110,7 +2112,7 @@ export const CavityEditOverlay: React.FC<{ shape: any }> = ({ shape }) => {
   return <BoxFacePickOverlay shape={shape} active={active} boxes={boxes} />;
 };
 // Baza seti hacim düzenleme (Volume): set kutusu — aynı yüz seçimi, yalnız Fixed / Dyn (şerit uygular).
-export const PlinthEditOverlay: React.FC<{ shape: any }> = ({ shape }) => {
+const PlinthEditOverlay: React.FC<{ shape: any }> = ({ shape }) => {
   const S = useStoreFields('plinthSets', 'faceExtrudePlinthId', 'shapes');
   const set = S.plinthSets.find(x => x.id === S.faceExtrudePlinthId);
   const active = !!set && set.shapeId === shape.id;
@@ -2165,7 +2167,7 @@ const deltaOf = (from: Xform, to: Xform): XformDelta => ({
   sd: [0, 1, 2].map(i => to.scale[i] / from.scale[i]),
 });
 
-export const ShapeWithTransform: React.FC<{ shape: any; isSelected: boolean; orbitControlsRef: any }> = React.memo(({ shape, isSelected, orbitControlsRef }) => {
+const ShapeWithTransform: React.FC<{ shape: any; isSelected: boolean; orbitControlsRef: any }> = React.memo(({ shape, isSelected, orbitControlsRef }) => {
   const S = useStoreFields('selectShape', 'selectSecondaryShape', 'secondarySelectedShapeId', 'selectedShapeId', 'activeTool', 'viewMode',
     'showOutlines', 'setSelectedPanelRow', 'panelSelectMode', 'raycastMode', 'shapes', 'faceExtrudeMode',
     'faceExtrudeValueMode', 'faceExtrudeTargetPanelId', 'faceExtrudeSelectedFace', 'faceExtrudeRefCandidate', 'setFaceExtrudeRefCandidate',
@@ -2415,7 +2417,7 @@ ShapeWithTransform.displayName = 'ShapeWithTransform';
 /* Sahne — gizmolar, ViewCube, kamera denetimi, ref-akış onayları ve ana Canvas. */
 
 const RENDER_ORDER = 999;
-export const DOT_RENDER_ORDER = 1009;
+const DOT_RENDER_ORDER = 1009;
 const DOT_UNIT = new THREE.CircleGeometry(1, 32);
 const DOT_IVORY = '#fffdf9';
 const FONT = '"Inter", "SF Pro Display", system-ui, sans-serif';
@@ -2493,7 +2495,7 @@ export function GizmoDot({ position, isSelected, accent = '#44403c', onClick, gr
 /** Gerçek köşeler (dünya) — taşıma / döndürme referans noktaları. Panelin BİÇİM ağından okunur (Geometry.outlineGeometry): çizimin verdiği
  *  şekil dahil, kanal / delik / bağlayıcı kesimleri HARİÇ (her delik çemberi onlarca nokta ekliyordu). Eğri kenarın (yay, daire, radüs)
  *  ara noktaları da köşe değildir: yalnız yayın düz kenarla buluştuğu uçlar kalır. */
-export function computeRealCorners(panelShape: Shape): Vec3[] {
+function computeRealCorners(panelShape: Shape): Vec3[] {
   const geo = outlineGeometry(panelShape) ?? panelShape.geometry;
   if (!geo) return [];
   const edges = new THREE.EdgesGeometry(geo, 1);
@@ -2586,7 +2588,7 @@ export const AXIS_DISPLAY: Record<string, string> = { 'x+': '+X', 'x-': '−X', 
 
 /* BAZA AYAĞI SETİ (PlinthService) — seçme kaplaması, çizim ve ok gizmosu. */
 /** Seçme: gövde + altındaki varsayılan yükseklik tıklanır; adaylar (alt panelin altı · gövdenin altı) raf/dikme gibi döner, sağ tık yerleştirir. */
-export const PlinthPickOverlay: React.FC<{ shape: any }> = ({ shape }) => {
+const PlinthPickOverlay: React.FC<{ shape: any }> = ({ shape }) => {
   const s = useStoreFields('plinthPickMode', 'plinthPickCandidates', 'plinthPickIndex', 'setPlinthPick', 'plinthPickHeight', 'shapes', 'virtualFaces');
   const { plinthPickMode: active, plinthPickHeight: H, shapes, virtualFaces } = s;
   const hitBox = useMemo(() => (active ? plinthPickBox(shape) : null), [active, shape]);
@@ -2682,7 +2684,7 @@ function PlinthFoot({ h, d, xray, onClick, pickable = true }: { h: number; d: nu
 /** Seçilince içindekiler ortak konturla çevrilen grup. */
 const MarkedGroup: React.FC<{ on: boolean; children: React.ReactNode }> = ({ on, children }) => <group ref={useSelMark(on)}>{children}</group>;
 /** Setler (gövde-yerel çerçevede): plastik baza ayakları; tık satırı seçer, seçili setin ayakları konturlanır. Bölge yalnız hacim düzenlemede (PlinthEditOverlay). */
-export const PlinthSets: React.FC<{ shape: any }> = ({ shape }) => {
+const PlinthSets: React.FC<{ shape: any }> = ({ shape }) => {
   const { plinthSets, selectedPanelRow, setSelectedPanelRow, viewMode, shapes, raycastMode, legPresets, legModels, accessoryModels } =
     useStoreFields('plinthSets', 'selectedPanelRow', 'setSelectedPanelRow', 'viewMode', 'shapes', 'raycastMode',
       'legPresets', 'legModels', 'accessoryModels');
@@ -2729,7 +2731,7 @@ const REP_FOOT: Record<LegTone, { color: string; rough: number; metal: number }>
 };
 /** SETİN AYAĞI: seçili ayak kaydına göre — temsili ayak (AccessoryService.legRepParts; pimleri paneldeki deliklere girer) ya da kendi modeli
  *  (ImportedFoot). Kayıt yoksa yerleşik ayak. */
-export function LegFoot({ legModelId, h, d, xray, onClick, pickable = true }: Parameters<typeof PlinthFoot>[0] & { legModelId: string | null | undefined }) {
+function LegFoot({ legModelId, h, d, xray, onClick, pickable = true }: Parameters<typeof PlinthFoot>[0] & { legModelId: string | null | undefined }) {
   const { legModels } = useStoreFields('legModels');
   const leg = legModelId ? legModels.find(x => x.id === legModelId) : undefined;
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -2748,7 +2750,7 @@ export function LegFoot({ legModelId, h, d, xray, onClick, pickable = true }: Pa
   );
 }
 /* Aksesuar kütüphanesinden ayak: parçalar alt alta, `stem` set yüksekliğine göre ölçeklenir; geometri yoksa yerleşik ayak. */
-export function useLegAssembly(legModelId: string | null | undefined, h: number): LegAssemblyPart[] | null {
+function useLegAssembly(legModelId: string | null | undefined, h: number): LegAssemblyPart[] | null {
   const { legModels } = useStoreFields('legModels');
   const [tick, setTick] = useState(0);
   useEffect(() => onAccessoryGeometry(() => setTick(t => t + 1)), []);
@@ -2830,7 +2832,7 @@ function ConnInstances({ b, xray }: { b: ConnBatch; xray: boolean }) {
     </instancedMesh>
   );
 }
-export function ImportedFoot({ legModelId, h, d, xray, onClick, pickable = true }: {
+function ImportedFoot({ legModelId, h, d, xray, onClick, pickable = true }: {
   legModelId: string; h: number; d: number; xray: boolean; onClick: (e: any) => void; pickable?: boolean;
 }) {
   const parts = useLegAssembly(legModelId, h);
@@ -4189,7 +4191,8 @@ function pickSceneFace(panel: Shape, f: SceneFace, type: SceneExMode) {
 
 /** Tıklama önceliği: vuruş mesafesi 0 → derinlik testsiz çizilen işaret, önündeki panelden önce yakalanır. Gizli işaret yakalanmaz. */
 function frontHitRaycast(this: THREE.Mesh, rc: THREE.Raycaster, hits: THREE.Intersection[]) {
-  for (let o: THREE.Object3D | null = this; o; o = o.parent) if (!o.visible) return;
+  if (!this.visible) return;
+  for (let o = this.parent; o; o = o.parent) if (!o.visible) return;
   const before = hits.length;
   THREE.Mesh.prototype.raycast.call(this, rc, hits);
   for (let i = before; i < hits.length; i++) hits[i].distance = 0;
@@ -4728,7 +4731,7 @@ const useFaceDisposal = (faces: SceneFace[]) => useEffect(() => () => { for (con
 const sceneExBase = (maxDim: number) => THREE.MathUtils.clamp(maxDim * 0.12, 34, 96);
 
 /** PANEL: kenar okları. Adım motoru aynı (executeFaceExtrude / ref onayı). */
-export function PanelSceneExtrude({ panel }: { panel: Shape }) {
+function PanelSceneExtrude({ panel }: { panel: Shape }) {
   const S = useStoreFields('faceExtrudeMode', 'faceExtrudeTargetPanelId', 'faceExtrudeSelectedFace', 'sceneExtrudePlane');
   const plane = S.sceneExtrudePlane;   // Dimensions edit: aynı oklar; adım düzlem kaydırma, Fixed ölçüsü yüz normali boyunca
   const all = useMemo(() => sceneFacesOf(panel), [panel.geometry, panel.ungroovedGeometry]);   // eslint-disable-line react-hooks/exhaustive-deps
@@ -4884,7 +4887,7 @@ function SceneTypeSwitch({ position, shift, type, onCycle, onHover }: {
 const MOVE_DIRS: AxisDir[] = ['x+', 'x-', 'y+', 'y-', 'z+', 'z-'];
 const MOVE_TYPES: SceneExMode[] = ['dyn', 'fixed', 'ref'];
 let _sceneMoveBusy = false;
-export function PanelMoveGizmo({ panelShape }: { panelShape: Shape }) {
+function PanelMoveGizmo({ panelShape }: { panelShape: Shape }) {
   const s = useStoreFields('panelMoveAxis', 'setPanelMoveAxis', 'panelMoveValueMode', 'setPanelMoveValueMode', 'panelMoveRefSourceVertex',
     'setPanelMoveRefSourceVertex', 'panelMoveRefTargetPanelId', 'setPanelMoveRefTargetPanelId', 'panelMoveRefTargetVertex', 'setPanelMoveRefTargetVertex',
     'shapes', 'virtualFaces');
@@ -5125,7 +5128,7 @@ type PivotKind = 'vertex' | 'center';
 const ROTATE_TYPES: SceneExMode[] = ['dyn', 'ref'];
 const ROT_LETTERS: AxisLetter[] = ['x', 'y', 'z'];
 let _sceneRotateBusy = false;
-export function PanelRotateGizmo({ panelShape }: { panelShape: Shape }) {
+function PanelRotateGizmo({ panelShape }: { panelShape: Shape }) {
   const s = useStoreFields('panelRotatePivot', 'setPanelRotatePivot', 'panelRotateAxis', 'setPanelRotateAxis', 'panelRotateValueMode', 'setPanelRotateValueMode',
     'panelRotateRefArmVertex', 'setPanelRotateRefArmVertex', 'panelRotateRefFace', 'setPanelRotateRefFace', 'virtualFaces', 'refPickNote');
   const { panelRotatePivot: pivot, panelRotateRefArmVertex: arm, panelRotateRefFace: refFace, refPickNote: refNote } = s;
@@ -5281,7 +5284,7 @@ export function PanelRotateGizmo({ panelShape }: { panelShape: Shape }) {
   );
 }
 
-export function PanelGizmos({ shapes }: { shapes: any[] }) {
+function PanelGizmos({ shapes }: { shapes: any[] }) {
   const s = useStoreFields('panelMoveMode', 'panelMoveTargetPanelId', 'panelRotateMode', 'panelRotateTargetPanelId', 'faceExtrudeMode',
     'faceExtrudeCavityGroupId', 'faceExtrudePlinthId', 'panelGroups', 'plinthSets');
   const rp = useRefPick();
@@ -5640,7 +5643,7 @@ function RailPair({ rail, size, rails, color, ghost, holes }: {
   );
 }
 /** Gövdeye yerleşmiş çekmecelerin rayları (gövdenin grubunda, gövde-yerel). Panelde ayarı değişmiş (bekleyen) çekmecenin rayı gizlenir (hayaleti çizilir). */
-export const DrawerUnitRails: React.FC<{ shape: { id: string } }> = ({ shape }) => {
+const DrawerUnitRails: React.FC<{ shape: { id: string } }> = ({ shape }) => {
   const { drawerUnits, drawerRails, accessoryLayers, drawerFit } = useStoreFields('drawerUnits', 'drawerRails', 'accessoryLayers', 'drawerFit');
   useStoreFields('shapes', 'doorGroups', 'drawerBoxes');   // çözüm bunlara bağlı
   const [, setTick] = useState(0);
@@ -5661,15 +5664,14 @@ export const DrawerUnitRails: React.FC<{ shape: { id: string } }> = ({ shape }) 
   );
 };
 /** MENTEŞELER (gövdenin grubunda, gövde-yerel): menteşeli her kapağın TEMSİLİ menteşeleri — tas kapağın içinde, kol + taban bağlandığı parçada
- *  (HingeService çözümü; delikleri motor keser). Frenli menteşenin pistonu turuncu. Menteşe paneli açıkken üzerinde çalışılan kapağınkiler
+ *  (HardwareService çözümü; delikleri motor keser). Frenli menteşenin pistonu turuncu. Menteşe paneli açıkken üzerinde çalışılan kapağınkiler
  *  panellerin üstünde (derinlik testi kapalı) turuncu çizilir; arkasında parça olmayan menteşe kırmızı. */
 /** Menteşe tonu → donanım malzemesi. */
 const HINGE_MAT: Record<HingeTone, MetalKind> = { metal: 'nickel', dark: 'satin', screw: 'zinc', soft: 'damper' };
 const HINGE_TONES: HingeTone[] = ['metal', 'dark', 'screw', 'soft'];
-export const DoorHinges: React.FC<{ shape: { id: string } }> = ({ shape }) => {
+const DoorHinges: React.FC<{ shape: { id: string } }> = ({ shape }) => {
   const { doorGroups, hinges, hingeFit, accessoryLayers } = useStoreFields('doorGroups', 'hinges', 'hingeFit', 'accessoryLayers');
   useStoreFields('shapes', 'hingeSets', 'lifts');   // çözüm bunlara bağlı
-  React.useSyncExternalStore(onLiftModels, liftModelsVersion);
   if (!hinges.length || !doorGroups.some(g => g.shapeId === shape.id)) return null;
   const picked = hingeFit && hingeFit.shapeId === shape.id ? `${hingeFit.groupId}:${hingeFit.pick}` : null;
   return (
@@ -5680,18 +5682,6 @@ export const DoorHinges: React.FC<{ shape: { id: string } }> = ({ shape }) => {
         return d.items.map(it => {
           const ctx = hingeCtxOf(d, it.soft); if (!ctx) return null;
           const bad = !it.ok;
-          // Katlanır mekanizmanın KENDİ menteşesi: örnek DWG'deki üst / ara menteşe modeli (orijin: menteşe ekseni · kapağın arka yüzü · menteşe kenarı).
-          const own = d.byLift === 'own' ? liftModel(d.leaf === 1 ? 'foldMid' : 'foldTop') : null;
-          if (own && !bad) {
-            const o: [number, number, number] = [0, 0, 0], ex: [number, number, number] = [0, 0, 0], ey: [number, number, number] = [0, 0, 0], ez: [number, number, number] = [0, 0, 0];
-            o[d.ea] = d.box.min[d.ea] + it.at; o[d.na] = d.inner; o[d.wa] = d.edge; ex[d.ea] = 1; ey[d.na] = -d.ns; ez[d.wa] = -d.ws;
-            return (
-              <group key={`${d.groupId}:${d.key}:${it.i}`} matrix={new THREE.Matrix4().fromArray(liftModelFrame(o, ex, ey, ez))} matrixAutoUpdate={false}>
-                {own.map(m => <mesh key={m.tone} geometry={m.geo} raycast={noRaycast} castShadow={!on} renderOrder={on ? XRAY_EDGE.order + 2 : 0}>
-                  {on ? <meshStandardMaterial color="#f59e0b" roughness={0.45} metalness={0} side={THREE.DoubleSide} transparent opacity={0.92} depthTest={false} depthWrite={false} /> : <MetalMat kind={m.tone} side={THREE.DoubleSide} />}</mesh>)}
-              </group>
-            );
-          }
           const mesh = hingeMesh(d.hinge!, ctx);
           // üzerinde çalışılan kapağınkiler turuncu ve panellerin üstünde; yerleşmeyen kırmızı; ötekiler gerçek malzemesiyle (nikel, döküm, çinko)
           const mat = (tone: HingeTone) => (bad || on
@@ -5711,9 +5701,9 @@ export const DoorHinges: React.FC<{ shape: { id: string } }> = ({ shape }) => {
   );
 };
 /** KALKAR KAPAK MEKANİZMALARI (gövdenin grubunda, gövde-yerel): kalkar / katlanır her kapağın TEMSİLİ mekanizması — tipine göre ayrıntılı model
- *  (HingeService.liftMesh: piston · makas · tek kalkar · katlanır), DELİKLERE bağlı: gövde yan paneldeki deliklerin üstünde, kol / piston
+ *  (HardwareService.liftMesh: piston · makas · tek kalkar · katlanır), DELİKLERE bağlı: gövde yan paneldeki deliklerin üstünde, kol / piston
  *  kapaktaki bağlantıya uzanır; sağ uçta çerçeve aynalıdır. Kalkar paneli açıkken üzerinde çalışılan kapağınki panellerin üstünde turuncu çizilir. */
-export const DoorLifts: React.FC<{ shape: { id: string } }> = ({ shape }) => {
+const DoorLifts: React.FC<{ shape: { id: string } }> = ({ shape }) => {
   const { doorGroups, lifts, liftFit, accessoryLayers } = useStoreFields('doorGroups', 'lifts', 'liftFit', 'accessoryLayers');
   useStoreFields('shapes');   // çözüm buna bağlı
   if (!lifts.length || !doorGroups.some(g => g.shapeId === shape.id)) return null;
@@ -5739,9 +5729,9 @@ export const DoorLifts: React.FC<{ shape: { id: string } }> = ({ shape }) => {
   );
 };
 /** ASKI APARATLARI (gövdenin grubunda, gövde-yerel): asılı her arkalığın köşelerindeki TEMSİLİ aparat — örnek DWG modelleri
- *  (HangerService.hangerModel: iç · dış), çözümün verdiği çerçevede; sağ uçta aynalı. Askı paneli açıkken o arkalığınkiler panellerin üstünde
+ *  (HardwareService.hangerModel: iç · dış), çözümün verdiği çerçevede; sağ uçta aynalı. Askı paneli açıkken o arkalığınkiler panellerin üstünde
  *  turuncu çizilir (dış tip arkalığın arkasında kaldığı için içeriden böyle görünür). */
-export const BackHangers: React.FC<{ shape: { id: string } }> = ({ shape }) => {
+const BackHangers: React.FC<{ shape: { id: string } }> = ({ shape }) => {
   const { backGroups, hangers, hangerFit, accessoryLayers } = useStoreFields('backGroups', 'hangers', 'hangerFit', 'accessoryLayers');
   useStoreFields('shapes');   // çözüm buna bağlı
   if (!hangers.length || !backGroups.some(g => g.shapeId === shape.id && g.hanger)) return null;
@@ -5762,8 +5752,8 @@ export const BackHangers: React.FC<{ shape: { id: string } }> = ({ shape }) => {
   );
 };
 /** KULPLAR (gövdenin grubunda, gövde-yerel): kulbu olan her kapağın / çekmece önünün DIŞ yüzünde kulp modeli — temsili ağ ya da içe aktarılan
- *  dosya (HingeService çözümü; delikleri motor keser). Kulp paneli açıkken üzerinde çalışılan kapağınki turuncu ve panellerin üstünde çizilir. */
-export const DoorHandles: React.FC<{ shape: { id: string } }> = ({ shape }) => {
+ *  dosya (HardwareService çözümü; delikleri motor keser). Kulp paneli açıkken üzerinde çalışılan kapağınki turuncu ve panellerin üstünde çizilir. */
+const DoorHandles: React.FC<{ shape: { id: string } }> = ({ shape }) => {
   const { doorGroups, handles, accessoryLayers } = useStoreFields('doorGroups', 'handles', 'accessoryLayers');
   useStoreFields('shapes', 'handlePlaces', 'accessoryModels');   // çözüm bunlara bağlı
   const [, setTick] = useState(0);
@@ -5802,7 +5792,7 @@ function litMat(m: THREE.Material, env: THREE.Texture): THREE.Material {
   if (c.envMap !== env) { c.envMap = env; c.envMapIntensity = 0.75; c.needsUpdate = true; }
   return c;
 }
-export const BodyItems: React.FC<{ shape: Shape }> = ({ shape }) => {
+const BodyItems: React.FC<{ shape: Shape }> = ({ shape }) => {
   const { accessoryLayers } = useStoreFields('accessoryLayers', 'drawerUnits', 'drawerBoxes', 'accessoryModels', 'doorGroups');   // çekmece yuvası / model kaydı bunlara bağlı
   const picked = useItems(s => s.picked), env = useMetalEnv();
   const [, setTick] = useState(0);

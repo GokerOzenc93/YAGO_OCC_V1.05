@@ -27,8 +27,7 @@ import { formShopHooks, formShopOpen } from './DoorForms';
 import { type EngineMark, decorPending, engineMarkOf, setEngineMark, whenBodySettled, whenRebuildIdle, withEngineSession } from './PanelEngine';
 import { type BrepTriInfo, geometryFromMeshData, shapeFromBytes, shapeToBytes, startCutWorker, stopCutWorker } from './CutWorker';
 import { type LinkKind, CloudError, FOLDERS, api, dropFileUrl, errText, files, openCache, useSession } from '../Cloud';
-import { bodyHandles, bodyHinges, bodyLifts } from './HingeService';
-import { bodyHangers } from './HangerService';
+import { bodyHandles, bodyHinges, bodyLifts, bodyHangers } from './HardwareService';
 import { bodyBandTotals, bodyBanding, bodyJoints } from './ConnectorService';
 import { bodyItemsOf, itemByMetre, solveItem } from './ItemService';
 import { resolveLeg } from './AccessoryService';
@@ -42,7 +41,7 @@ export interface BodyPack {
   layers: Record<string, string>;
   mats: Record<string, string>;
 }
-export interface ProjectDoc {
+interface ProjectDoc {
   app: 'yago-cad'; v: 1; savedAt: number;
   bodies: BodyPack[];
   /** gövdeye bağlı olmayan katman / malzeme atamaları (duvar, zemin, katman geneli …) */ layers: Record<string, string>; mats: Record<string, string>;
@@ -70,7 +69,7 @@ export function packBody(shapeId: string): BodyPack | null {
     layers: keysOf(st.objectLayers, ids), mats: keysOf(useMats.getState().assign, ids),
   });
 }
-export function serializeProject(): ProjectDoc {
+function serializeProject(): ProjectDoc {
   const st = useAppStore.getState(), sp = useSpace.getState() as unknown as Record<string, unknown>, d = useDraft.getState(), dm = useDim.getState();
   // Katalogdan "Edit module" ile açılan geçici gövde çizimin parçası değildir: ne kendisi ne de katman / malzeme / ölçü kayıtları yazılır.
   const temp = st.tempBodyId, tp = temp ? packBody(temp) : null, tempIds = temp ? moduleIds(temp, st.shapes) : null;
@@ -106,7 +105,7 @@ export async function quiesce(): Promise<void> {
   for (const b of useAppStore.getState().shapes) if (b.type !== 'panel') await whenRebuildIdle(b.id, 20000);
 }
 /** Sahneyi tümüyle boşaltır (yeni / başka çizim açılmadan önce). */
-export async function clearScene(): Promise<void> { await quiesce(); wipeScene(); }
+async function clearScene(): Promise<void> { await quiesce(); wipeScene(); }
 function wipeScene(): void {
   sceneSwap.muted = true;
   try { useAppStore.setState({ shapes: [], virtualFaces: [], panelGroups: [], doorGroups: [], backGroups: [], plinthSets: [], drawerUnits: [], objectLayers: {}, focusId: null, tempBodyId: null }); }
@@ -137,7 +136,7 @@ export async function placePack(pack: BodyPack, title: string, resize?: { W: num
 }
 /** Çizimi kurar. Gövdeler GİZLİ üretilir ve hepsi hazır olunca birlikte, yerlerinde görünür (yerleşme animasyonu yok). `ready`: bu dosyanın bu
  *  tarayıcıda saklı üretilmiş sahnesi — ondaki gövdeler için motor hiç çalışmaz. */
-export async function restoreProject(doc: ProjectDoc, onProgress?: (done: number, total: number) => void, ready?: ReadyScene | null): Promise<{ bodies: number; failed: number }> {
+async function restoreProject(doc: ProjectDoc, onProgress?: (done: number, total: number) => void, ready?: ReadyScene | null): Promise<{ bodies: number; failed: number }> {
   if (!doc || doc.app !== 'yago-cad' || !Array.isArray(doc.bodies)) throw new Error('This file is not a Yago drawing.');
   await clearScene();
   useAppStore.setState({ sceneHidden: true });
@@ -180,7 +179,7 @@ export async function restoreProject(doc: ProjectDoc, onProgress?: (done: number
    bağlı) — o gövde her açılışta üretilir. */
 interface MeshRec { p: Float32Array; i: Uint32Array; b: BrepTriInfo | null }
 interface ShapeRec { s: Omit<Shape, 'geometry' | 'replicadShape' | 'ungroovedGeometry'>; g: number; u: number; /** kesilmemiş ağ görüntülenenle eşleşiyor */ link: boolean; r: number; m: EngineMark | null }
-export interface ReadyScene {
+interface ReadyScene {
   doc: string; bodies: string[]; shapes: ShapeRec[]; meshes: MeshRec[]; solids: Uint8Array[];
   vfs: VirtualFace[]; panelGroups: PanelGroup[]; doorGroups: DoorGroup[]; backGroups: BackGroup[]; plinthSets: PlinthSet[]; units: DrawerUnit[];
 }
@@ -241,7 +240,7 @@ async function readyScene(): Promise<{ data: ReadyScene; size: number } | null> 
 const digest = async (data: BufferSource): Promise<string> => [...new Uint8Array(await crypto.subtle.digest('SHA-256', data))].slice(0, 16).map(b => b.toString(16).padStart(2, '0')).join('');
 /** Program sürümü: yayında paketin adı (içeriğe göre değişir); geliştirmede motor dosyalarının özeti. */
 let _build: Promise<string> | null = null;
-const ENGINE_FILES = ['PanelEngine', 'Geometry', 'CutWorker', 'ConnectorService', 'PanelGroupService', 'DoorService', 'BackService', 'DrawerService', 'HingeService', 'HangerService', 'PlinthService', 'ProjectFile'];
+const ENGINE_FILES = ['PanelEngine', 'Geometry', 'CutWorker', 'ConnectorService', 'PanelGroupService', 'DoorService', 'BackService', 'DrawerService', 'HardwareService', 'PlinthService', 'ProjectFile'];
 const buildId = (): Promise<string> => (_build ??= !import.meta.env.DEV ? Promise.resolve(import.meta.url.split('/').pop() ?? '')
   : Promise.all(ENGINE_FILES.map(n => fetch(`/src/cad/${n}.ts`).then(r => r.text()))).then(t => digest(new TextEncoder().encode(t.join('\n')))));
 async function readySig(file: Uint8Array): Promise<string> {
@@ -363,7 +362,7 @@ function makeModel(buf: Uint8Array) {
 const PRIME = () => new TextEncoder().encode(PACK_PRIME);
 const split = (lo: number, hi: number, p: number): number => { const r = hi - lo; return lo + Math.floor(r / 65536) * p + Math.floor((r % 65536) * p / 65536); };
 const breathe = async (t: { at: number }): Promise<void> => { if (performance.now() - t.at > 24) { await new Promise(r => setTimeout(r, 0)); t.at = performance.now(); } };
-export async function packBytes(src: Uint8Array): Promise<Uint8Array> {
+async function packBytes(src: Uint8Array): Promise<Uint8Array> {
   const n = src.length, m = makeModel(new Uint8Array(PRIME().length + n + 1)), out: number[] = [...PACK_MAGIC, n & 255, n >>> 8 & 255, n >>> 16 & 255, n >>> 24];
   const tick = { at: performance.now() };
   let lo = 0, hi = 0xffffffff;
@@ -377,7 +376,7 @@ export async function packBytes(src: Uint8Array): Promise<Uint8Array> {
   while (out.length > 8 && out[out.length - 1] === 0) out.pop();
   return Uint8Array.from(out);
 }
-export async function unpackBytes(u8: Uint8Array): Promise<Uint8Array> {
+async function unpackBytes(u8: Uint8Array): Promise<Uint8Array> {
   const n = (u8[4] | u8[5] << 8 | u8[6] << 16 | u8[7] << 24) >>> 0, base = PRIME().length, all = new Uint8Array(base + n + 1), m = makeModel(all);
   const tick = { at: performance.now() };
   let at = 8, lo = 0, hi = 0xffffffff, x = 0;
@@ -407,7 +406,7 @@ async function decodeDoc(u8: Uint8Array): Promise<string> {
   return new Response(new Blob([u8 as BlobPart]).stream().pipeThrough(new DecompressionStream('gzip'))).text();
 }
 /** Sahnenin o anki görüntüsü, küçültülmüş WebP (ana listedeki önizleme); tarayıcı WebP yazamıyorsa JPEG. */
-export async function sceneThumb(maxW = 360, quality = 0.7): Promise<{ blob: Blob; ext: 'webp' | 'jpg' } | null> {
+async function sceneThumb(maxW = 360, quality = 0.7): Promise<{ blob: Blob; ext: 'webp' | 'jpg' } | null> {
   try {
     const url = canvasSnapshot.fn?.('image/jpeg', 0.95); if (!url) return null;
     const img = new Image(); img.src = url; await img.decode();
@@ -423,7 +422,7 @@ export async function sceneThumb(maxW = 360, quality = 0.7): Promise<{ blob: Blo
 /* ───────────────────────────── AÇIK ÇİZİM (iş satırına bağlı) ───────────────────────────── */
 /** ERP'deki ana liste satırı — çizim buna kaydolur. */
 export interface DocJob { id: string; no: number; name: string; customer_name: string | null; project_name: string | null; drawing_path: string | null; thumb_path?: string | null }
-export interface DocState {
+interface DocState {
   job: DocJob | null;
   /** açılıyor / kaydediliyor (ekran kilidi + başlıkta durum) */ loading: string | null; saving: boolean;
   /** kaydedilmemiş değişiklik var */ dirty: boolean; savedAt: number | null;
@@ -438,7 +437,7 @@ function say(text: string, tone: 'ok' | 'err' = 'ok'): void {
   dset({ note: { text, tone } });
   noteT = setTimeout(() => dset({ note: null }), tone === 'err' ? 9000 : 3500);
 }
-export const drawingPath = (jobId: string): string => `${FOLDERS.drawings}/${jobId}/cizim.yago`;
+const drawingPath = (jobId: string): string => `${FOLDERS.drawings}/${jobId}/cizim.yago`;
 const thumbPath = (jobId: string, ext: string): string => `${FOLDERS.images}/isler/${jobId}.${ext}`;
 
 /* KAYDEDİLMEMİŞ DEĞİŞİKLİK: sahnenin dökümü, son kayıt / açılıştaki dökümle karşılaştırılır (geometri değil veri — motorun kendi yazıları sayılmaz).
@@ -496,8 +495,8 @@ export async function openJobDrawing(job: DocJob): Promise<void> {
    kulp, ayak, bağlayıcı, sahne aksesuarı) kaç tane, hangi malzemeden hangi kalınlıkta kaç m², hangi kenar bandından kaç metre. Stok KARTINA çevirme
    sunucudadır (kayıt ↔ stok kartı bağlantıları: Ui.StockLink, server/worker.js › expandNeeds) — bağlantı sonradan kurulsa da çizimi yeniden
    kaydetmek gerekmez. Kütüphane kaydı olmayan iki satırın (kenar bandı, malzemesi seçilmemiş paneller) adı panelde göründüğü için Türkçedir. `variant`: rayda ray boyu (mm), malzemede panel kalınlığı (mm), askı borusu / LED'de 'm' (satır metredir). Bir gövde sayılamazsa atlanır (kayıt yine tamamlanır). */
-export interface NeedRow { kind: LinkKind; ref_id: string; ref_name: string; variant: string; qty: number; unit: string }
-export function collectNeeds(): NeedRow[] {
+interface NeedRow { kind: LinkKind; ref_id: string; ref_name: string; variant: string; qty: number; unit: string }
+function collectNeeds(): NeedRow[] {
   const st = useAppStore.getState(), temp = st.tempBodyId, acc = new Map<string, NeedRow>();
   const add = (kind: LinkKind, id: string | null | undefined, name: string, qty: number, unit: string, variant = '') => {
     if (!id || !(qty > 0)) return;

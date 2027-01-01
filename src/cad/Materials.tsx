@@ -22,7 +22,7 @@ import {
 
 // ═════════════════════════════════════════ STİL ═════════════════════════════════════════
 const EASE = 'cubic-bezier(.22,1,.36,1)', SPRING = 'cubic-bezier(.34,1.56,.64,1)';
-export const MAT_CSS = `
+const MAT_CSS = `
 .mt{--ink:${P.ink};--body:${P.body};--mute:${P.mute};--faint:${P.faint};--acc:${P.accent};--line:#ebe6de}
 .mt-search{display:flex;align-items:center;gap:7px;margin:0 10px 10px;height:32px;padding:0 10px;border-radius:9px;background:#fff;box-shadow:0 0 0 1px var(--line);color:var(--faint);
   animation:mtDrop .28s ${EASE}}
@@ -630,7 +630,7 @@ function GroupBlock({ g, count, open, onToggle, onAdd, canDelete, renaming, setR
 }
 
 /** Kaydırınca efekt: görünüme giren kutucuk süzülerek gelir, çıkan geri çekilir (IntersectionObserver; kaydırma kabı kök). */
-export function useReveal(root: React.RefObject<HTMLDivElement>, dep: unknown): void {
+function useReveal(root: React.RefObject<HTMLDivElement>, dep: unknown): void {
   useLayoutEffect(() => {
     const el = root.current; if (!el) return;
     const io = new IntersectionObserver(es => { for (const e of es) e.target.toggleAttribute('data-in', e.isIntersecting); }, { root: el, rootMargin: '0px 0px -18px 0px', threshold: 0.08 });

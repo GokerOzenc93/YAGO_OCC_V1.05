@@ -5,20 +5,16 @@ import {
   camNav, engineLoad, engineIdleNotify, entryGate, kickFrames, onSceneRest, sceneAtRest, sceneCaches, sceneRestCheck, shapeById, uiGate, useAppStore, vfOfPanel,
 } from './store';
 import {
-  type AxisLetter, type ExtrudeStep, type RotateTransformStep, type TransformStep, applyExtrudeSteps, mapAxisToVfLocal, applyTransformSteps, getUnifiedSteps, matchReferenceFace, resolveReferenceFacePlane, stepRefTargets,
-  applySketchFeatures, liveSketchFeatures, postExtrudeStepsOf, sketchFeaturesKey, sketchVarsOf, maxAxis, shapeMaxTolerance,
-} from './Geometry';
-import {
-  type RotOp, applyRailExt, applyQuickBand, applyQuickEdges, applyRegionClip, applySplitSpans, seedIntoBand, clipRegionToRailStrip, railLandingOnBody, computeFaceComponentContour, computeFreeRegionLocal, convexHull2D,
-  footprintGeometry, panelBehindStackPlane, largestFaceNormal, panelHasRotation, panelInnerBigFace, panelIsTiltedSlab, toUV,
-} from './Geometry';
-import {
-  type BrepTriInfo, type CoplanarFaceGroup, type FaceData, type Vec3, initReplicad, isShapedBody, matchCurvedFaceGroup, closestPointOnFaces, slabFrameOf, slabCrosses, SLAB_REACH, overlapVolumeByCut, surfaceKeyOf,
-  angleToTouchPlane, assertBounds, axisDirToVec, axisIndexOf, boundsOverlapBox, convertReplicadToThreeGeometry,
-  createPanelFromVirtualFace, createReplicadBox, createReplicadBoxAt, cutWithTools, deepCopyShape, dot3, errMsg, findFaceByDescriptor, genId,
-  fromPlaneUV, getFacePlaneAxes, getFacesAndGroups, getShapeMatrix, halfSpaceSlab, isFlatNormal, localBboxOf, normDeg, panelThickness,
-  pointFromFracBox, projRange, resolveVfFracPoint, rotateAboutAxis, round1, round3, spanAlong, toVector3, uniqueMeshPoints, uniquePoints, vec3,
-  vfRawMinAlong, worldBboxOf, keepMainSolid, setSketchPockets, solidsOf, shadowPieces, outlineGeometry, setSketchFrameGeometry, solidFingerprint, SolidMemo,
+  type AxisLetter, type ExtrudeStep, type RotateTransformStep, type TransformStep, applyExtrudeSteps, mapAxisToVfLocal, applyTransformSteps, getUnifiedSteps,
+  matchReferenceFace, resolveReferenceFacePlane, stepRefTargets, applySketchFeatures, liveSketchFeatures, postExtrudeStepsOf, sketchFeaturesKey, sketchVarsOf,
+  maxAxis, shapeMaxTolerance, type RotOp, applyRailExt, applyQuickBand, applyQuickEdges, applyRegionClip, applySplitSpans, seedIntoBand, clipRegionToRailStrip,
+  railLandingOnBody, computeFaceComponentContour, computeFreeRegionLocal, convexHull2D, footprintGeometry, panelBehindStackPlane, largestFaceNormal, panelHasRotation,
+  panelInnerBigFace, panelIsTiltedSlab, toUV, type BrepTriInfo, type CoplanarFaceGroup, type FaceData, type Vec3, initReplicad, isShapedBody, matchCurvedFaceGroup,
+  closestPointOnFaces, slabFrameOf, slabCrosses, SLAB_REACH, overlapVolumeByCut, surfaceKeyOf, angleToTouchPlane, assertBounds, axisDirToVec, axisIndexOf,
+  boundsOverlapBox, convertReplicadToThreeGeometry, createPanelFromVirtualFace, createReplicadBox, createReplicadBoxAt, cutWithTools, deepCopyShape, dot3, errMsg,
+  findFaceByDescriptor, genId, fromPlaneUV, getFacePlaneAxes, getFacesAndGroups, getShapeMatrix, halfSpaceSlab, isFlatNormal, localBboxOf, normDeg, panelThickness,
+  pointFromFracBox, projRange, resolveVfFracPoint, rotateAboutAxis, round1, round3, spanAlong, toVector3, uniqueMeshPoints, uniquePoints, vec3, vfRawMinAlong,
+  worldBboxOf, keepMainSolid, setSketchPockets, solidsOf, shadowPieces, outlineGeometry, setSketchFrameGeometry, solidFingerprint, SolidMemo,
 } from './Geometry';
 import { type P2, isClosedShape, primsOf, tessellate } from './Draft';
 import { isInteriorPanel, isInteriorVf, makeInsideMeshTest, memberThicknessesOf, mergeRegionBoxes, recalculateInteriorVfs, syncPanelGroups } from './PanelGroupService';
@@ -26,9 +22,8 @@ import { type CurvedChain, type DoorRun, curvedChainAt, doorRunAt, doorRunOf, ed
 import { backGrooveCuttersFor, backTiltedGroovesFor, backNailStampFor, backStackAt, isBackPanel, isBackVf, recalculateBackVfs, syncBackGroups } from './BackService';
 import { isPlinthVf, plinthBoxOf, plinthHoleCuttersFor, plinthLegBoxes, plinthSetsOf } from './PlinthService';
 import { drawerHoleCuttersFor, drawerThinCuttersFor, syncDrawerUnits } from './DrawerService';
-import { handleHoleCuttersFor, hingeHoleCuttersFor, liftHoleCuttersFor } from './HingeService';
+import { handleHoleCuttersFor, hingeHoleCuttersFor, liftHoleCuttersFor, hangerBoxCuttersFor, hangerBoxSig, hangerHoleCuttersFor } from './HardwareService';
 import { itemCutSig, itemHoleCuttersFor, itemSolidCutsFor } from './ItemService';
-import { hangerBoxCuttersFor, hangerBoxSig, hangerHoleCuttersFor } from './HangerService';
 import { type HoleCutter, holeCutterBox, panelHoleRecord } from './AccessoryService';
 import { type ConnSolidCut, type ConnUnitCut, connectorCutSig, connectorCutsFor, holeSpec, panelNameOf, unitSpec } from './ConnectorService';
 import {
@@ -44,7 +39,7 @@ const isSheetVf = (vf: any): boolean => isDoorVf(vf) || isBackVf(vf) || isPlinth
 // Basan / basılan = virtualFaces sırası. Hat: VF çokgeni → adımlar → dönmüş: büyüt & sığdır → extrude → basan kesimi → ref-dönüş pahı.
 
 type UpdateShape = (id: string, u: Partial<Shape>) => void;
-export type RefContact = 'arm' | 'rest';
+type RefContact = 'arm' | 'rest';
 
 const vfNormal = (vf: VirtualFace) => new THREE.Vector3(...(vf.normal as Vec3)).normalize();
 
@@ -167,7 +162,7 @@ function resolveRefRotateDeg(
   } catch { return { deg: frozen }; }
 }
 
-export type StepOp =
+type StepOp =
   | { kind: 'translate'; d: THREE.Vector3 }
   | { kind: 'refTranslate'; targetPanelId: string; sourceFrac?: Vec3; targetFrac?: Vec3; fallback: THREE.Vector3; stepId?: string; sourcePoint?: Vec3 }
   | { kind: 'rotate'; deg: number; pivot: THREE.Vector3; axis: THREE.Vector3 };
@@ -178,7 +173,7 @@ const stepVfOf = (vf: VirtualFace): VirtualFace => (vf?.split && vf.splitRegen &
 /** Aynı panelden bölünmüş iki parça mı (birbirini damgalamaz / kesmez; uç uca değerler). */
 const splitTwins = (a: VirtualFace | undefined | null, b: VirtualFace | undefined | null): boolean => !!a?.split && !!b?.split && a.id !== b.id && a.shapeId === b.shapeId && a.split.root === b.split.root;
 // move o ANKİ dönüş çerçevesinde ilerler; REF taşıma katı mevcutken çözülsün diye 'refTranslate' döner.
-export function composeSteps(steps: TransformStep[], vf: VirtualFace): {
+function composeSteps(steps: TransformStep[], vf: VirtualFace): {
   quat: THREE.Quaternion;
   ops: StepOp[];
   resolvedRotations: Array<{ id: string; value: number; contact?: RefContact; targetId?: string }>;
@@ -233,7 +228,7 @@ export function panelStepRotation(panel: Shape, vfs: VirtualFace[] = useAppStore
   try { return composeSteps(getUnifiedSteps(panel), vf).quat.clone(); } catch { return new THREE.Quaternion(); }
 }
 
-export function resolveRefTranslateDelta(op: any, rpWorldBox: THREE.Box3): THREE.Vector3 {
+function resolveRefTranslateDelta(op: any, rpWorldBox: THREE.Box3): THREE.Vector3 {
   if (!op.sourceFrac || !op.targetFrac) return op.fallback.clone();
   const target = shapeById(op.targetPanelId);
   const tgtBox = target?.geometry ? worldBboxOf(target, target.geometry) : null;
@@ -575,7 +570,7 @@ async function fillSketchPockets(rp: Shape3D, panel: Shape, parent: Shape, earli
 const _overlapMemo = new SolidMemo<Shape3D | 'none'>(192);
 /** Ağla elemede "yok" eşiği (mm³): OCC yolundaki 1 mm³ eşiğinin altında, ağın yuvarlama payının üstünde. */
 const MESH_NONE = 0.2;
-export async function cutByEarlierOverlaps(rp: any, panel: Shape, earlier: Shape[], /** bükülmüş komşuya oturtulmadan ÖNCEKİ (düz haldeki) ağ buraya yazılır */ meta?: { flat?: THREE.BufferGeometry }): Promise<any> {
+async function cutByEarlierOverlaps(rp: any, panel: Shape, earlier: Shape[], /** bükülmüş komşuya oturtulmadan ÖNCEKİ (düz haldeki) ağ buraya yazılır */ meta?: { flat?: THREE.BufferGeometry }): Promise<any> {
   if (!earlier.length) return rp;
   const mine = _overlapBox(rp);
   if (!mine) return rp;
@@ -1444,7 +1439,7 @@ export function runExtentOf(run: DoorRun, geo: THREE.BufferGeometry): { s: [numb
 }
 /** Parçanın şerit çokgeni (kesit düzleminde): s0 … s1 arası, yüzeyden d0 … d1; açık uç (`open`) kesit çizgisinin ucundan teğet yönde uzatılır
  *  (panelin komşu yüze uzatılmış / gönyeli ucu parçada kalsın). Kesilen uçlar tam s'de, yüzeye dik. */
-export function splitBandOf(run: DoorRun, s0: number, s1: number, d0: number, d1: number, open0: boolean, open1: boolean, reach: number): Array<{ x: number; y: number }> {
+function splitBandOf(run: DoorRun, s0: number, s1: number, d0: number, d1: number, open0: boolean, open1: boolean, reach: number): Array<{ x: number; y: number }> {
   const outer = runOffset(run, s0, s1, d1), inner = runOffset(run, s0, s1, d0), n = run.pts.length;
   const ext = (list: Array<{ x: number; y: number }>, at: 'head' | 'tail', a: { x: number; y: number }, b: { x: number; y: number }) => {
     const dx = a.x - b.x, dy = a.y - b.y, l = Math.hypot(dx, dy) || 1, q = at === 'head' ? list[0] : list[list.length - 1];
@@ -1507,7 +1502,7 @@ async function curvedSplitPiece(rp: OccShape, parent: Shape, vf: VirtualFace, t:
      · Panele `parameters.curved` yazılır: uygulamanın geri kalanı onu eğri yüz paneli gibi görür (bölge damgalamaz; düz levha sayan her yer atlar).
      · KOMŞULAR: sırada SONRA gelen panel bükülmüş panelin İÇ yüzünde biter — dışa bombede oraya kadar uzar, içe bombede kesilir
        (`fitToBentSibling`: kesici = şerit + şeridin dışında kalan her şey). Sırada ÖNCE gelen panel yerinde kalır, bükülen panel ondan kesilir. */
-export type BendSeg = { a: P2; b: P2; /** yay: merkez + dönüş yönü (saat yönünün tersi) */ c?: P2; ccw?: boolean };
+type BendSeg = { a: P2; b: P2; /** yay: merkez + dönüş yönü (saat yönünün tersi) */ c?: P2; ccw?: boolean };
 /** Çözülmüş kesit çizgisi: x = panelin alt ucundan büküm yönünde mm (0 … len), y = dış yüzden dışa mm. `r` = yay kipinde dış yüzün yarıçapı. */
 export interface BendPath { segs: BendSeg[]; yMin: number; yMax: number; arc: number; r?: number }
 const TAU2 = Math.PI * 2, ccwSweep = (a0: number, a1: number): number => { const d = (((a1 - a0) % TAU2) + TAU2) % TAU2; return d < 1e-9 ? TAU2 : d; };
@@ -1519,7 +1514,7 @@ const segSweep = (s: BendSeg): { a0: number; sw: number } => {
 };
 const segLen = (s: BendSeg): number => (s.c ? segR(s) * Math.abs(segSweep(s).sw) : Math.hypot(s.b.x - s.a.x, s.b.y - s.a.y));
 /** Parçanın k (0 … 1) yerindeki noktası, `off` kadar İÇE (malzeme yanına = gidiş yönünün sağına) ötelenmiş; `n` = o yerdeki iç normal, `t` = teğet. */
-export function bendSegAt(s: BendSeg, k: number, off = 0): { p: P2; n: P2; t: P2 } {
+function bendSegAt(s: BendSeg, k: number, off = 0): { p: P2; n: P2; t: P2 } {
   if (!s.c) {
     const l = Math.hypot(s.b.x - s.a.x, s.b.y - s.a.y) || 1, t = { x: (s.b.x - s.a.x) / l, y: (s.b.y - s.a.y) / l }, n = { x: t.y, y: -t.x };
     return { p: { x: s.a.x + (s.b.x - s.a.x) * k + n.x * off, y: s.a.y + (s.b.y - s.a.y) * k + n.y * off }, n, t };
@@ -1535,7 +1530,7 @@ export const bendAtOf = (bend: Pick<PanelBend, 'at'>, len: number): number => {
 };
 /** REFERANS NOKTALARI (büküm adımları): panelin alt ucundan `x` mm, düz panelden `y` mm; x sırasıyla. `i` = `pts`'teki sıra (eski tek noktalı
  *  kayıtta 0). Aynı yere (0,5 mm) düşen iki noktadan sonra yazılan geçerlidir. */
-export function bendPointsOf(bend: Pick<PanelBend, 'at' | 'pull' | 'pts'>, len: number): Array<{ x: number; y: number; i: number }> {
+function bendPointsOf(bend: Pick<PanelBend, 'at' | 'pull' | 'pts'>, len: number): Array<{ x: number; y: number; i: number }> {
   const list: BendPoint[] = bend.pts ?? (bend.pull !== undefined || bend.at ? [{ from: bend.at?.from ?? 'mid', at: bend.at?.at ?? 0, pull: bend.pull ?? 0 }] : []);
   const out: Array<{ x: number; y: number; i: number }> = [];
   list.forEach((p, i) => {
@@ -1682,7 +1677,7 @@ export function bendPolyline(path: BendPath, off = 0, step = 8): P2[] {
   return out;
 }
 /** Panelin büküm çerçevesi (gövde-yerel, adımlar uygulanmış): N = dış normal, L = büküm yönü, W = süpürme; kapsam düz ağdan. */
-export interface BendFrame { N: THREE.Vector3; L: THREE.Vector3; W: THREE.Vector3; x0: number; x1: number; w0: number; w1: number; h0: number; h1: number;
+interface BendFrame { N: THREE.Vector3; L: THREE.Vector3; W: THREE.Vector3; x0: number; x1: number; w0: number; w1: number; h0: number; h1: number;
   /** kesit çizgisinin aralığı: panelin kendi boyu; bölünmüş bükülmüş parçada (`bend.of`) BÖLÜNMEMİŞ panelin boyu; bükülmüş panelin üstüne
    *  yaslanan panelde (`bend.ride`) O panelin boyu */ X0: number; X1: number;
   /** yaslanılan bükülmüş panelin düz dış yüzünden bu panelin düz dış yüzüne (mm, içe); kendi bükümünde 0 → `bendPath(…, off)` */ off: number }
@@ -2892,7 +2887,7 @@ async function flatSiblingHalfSpace(out: any, sib: Shape, panel: Shape, /** Yar�
   return halfSpaceSlab(n.clone().multiplyScalar(keepPlus ? dMax : dMin), n, toward, 100000);
 }
 
-export interface RebuildOpts {
+interface RebuildOpts {
   /** Yalnız bu panel işlem gördü ve sıralama DEĞİŞMEDİ → mümkünse tek-panel modu. */
   changedPanelId?: string;
   orderChanged?: boolean;
@@ -3768,12 +3763,12 @@ async function rebuildOnce(parentShapeId: string, opts?: RebuildOpts): Promise<v
         if (sketched) rp = sketched.rp;   // delikler çizimli katıdan kesilir
       }
       // Arkalık da: kalın arkalığın düz birleşiminde bağlayıcı delikleri (kanalı yok — `backGrooveCuttersFor` arkalığa boş döner). Kapak hariç.
-      // KAPAK: kanal / bağlayıcı almaz; yalnız çekmece kapağının VİDA DELİKLERİ (DrawerService) ve MENTEŞE delikleri (tas + vida — HingeService) kesilir.
+      // KAPAK: kanal / bağlayıcı almaz; yalnız çekmece kapağının VİDA DELİKLERİ (DrawerService) ve MENTEŞE delikleri (tas + vida — HardwareService) kesilir.
       const doorOnly = isDoorPanel(panel), doorHoles = groove && doorOnly ? [...drawerHoleCuttersFor(panel), ...hingeHoleCuttersFor(panel), ...liftHoleCuttersFor(panel), ...handleHoleCuttersFor(panel)] : [];
       if (groove && doorOnly && !doorHoles.length) _accSig.set(panel.id, { sig: '', pb: null });
       if (groove && (doorOnly ? doorHoles.length > 0 : !isSheetPanel(panel) || isBackPanel(panel))) {
         // + çekmece tabanının inceltme kademesi (metal yanaklı ray, taban yanağın kabul ettiğinden kalın)
-        // + askı aparatının arkalıktaki kertiği / oval deliği (HangerService; yalnız arkalık parçasına döner)
+        // + askı aparatının arkalıktaki kertiği / oval deliği (HardwareService; yalnız arkalık parçasına döner)
         if (!doorOnly) _grooveSig.set(panel.id, grooveSigOf(shapeById(panel.id) ?? panel));
         const allBoxes = isRotated || doorOnly || isBent ? [] : stretchBoxesToBent(mergeGrooveCutters([...backGrooveCuttersFor(shapeById(panel.id) ?? panel), ...drawerThinCuttersFor(panel), ...hangerBoxCuttersFor(panel)]), panel.id, children);
         // BÜKÜLMÜŞ ARKALIĞIN kanalı bükümü izler: o kutular düz kesilmez, arkalığın kesit çizgisine göre kabuk olarak burada kesilir.

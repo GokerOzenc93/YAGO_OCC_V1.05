@@ -1,4 +1,3 @@
-import iconFiles from 'virtual:yago-icons';
 import React, { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo } from 'react';
 import { ChevronRight, ChevronLeft, ChevronDown, Trash2, X, Check, Package, Plus, Search } from 'lucide-react';
 import { createPortal } from 'react-dom';
@@ -23,6 +22,7 @@ import { DraftStatus, SnapGlyph, exitFace, sessionDirty, setSketchAround } from 
 import {
   useDim, dimActive, dimRoute, dimEscape, dimDelete, dimUndo, dimTextEntry, dimWantsEnter, isDimCommand, startDim, cancelDim, useDimCommandStatus, useDimIdleStatus,
 } from './Dim';
+import { ICONS, type IconName } from './Icons';
 import { saveProject, useDoc } from './ProjectFile';
 import { formShopOpen } from './DoorForms';
 import { type LinkKind, type LinkMode, type StockCard, type StockLinkRow, type StockPart, errText, loadStock, putStockLink, saveStockCard, stockCodeFromName, stockLinksOf, stockParts, useSession, useStock } from '../Cloud';
@@ -31,9 +31,9 @@ import { type LinkKind, type LinkMode, type StockCard, type StockLinkRow, type S
 
 export const UI_FONT = "'Inter','SF Pro Text',system-ui,sans-serif";
 export const MONO_FONT = "'SF Mono','Fira Code','Cascadia Code',monospace";
-export const hairline = (opacity = 0.14, dir: 'bottom' | 'right' = 'bottom') =>
+const hairline = (opacity = 0.14, dir: 'bottom' | 'right' = 'bottom') =>
   `linear-gradient(to ${dir},transparent,rgba(60,50,40,${opacity}) 30%,rgba(60,50,40,${opacity}) 70%,transparent)`;
-export const TOKENS = {
+const TOKENS = {
   bg: 'linear-gradient(180deg,#faf9f6 0%,#f4f2ee 100%)',
   border: '#e4dfd7',
   topShine: 'inset 0 1px 0 rgba(255,255,255,0.7)',
@@ -74,7 +74,7 @@ const vline = (h: number, o = 0.14, margin?: string): React.CSSProperties =>
   ({ width: '1px', height: `${h}px`, flexShrink: 0, margin, background: hairline(o) });
 
 type LabelValueProps = { label: string; value: React.ReactNode; valueColor?: string; mono?: boolean; small?: boolean };
-export const LabelValue: React.FC<LabelValueProps> = ({ label, value, valueColor = TOKENS.valueClr, mono = false, small = false }) => (
+const LabelValue: React.FC<LabelValueProps> = ({ label, value, valueColor = TOKENS.valueClr, mono = false, small = false }) => (
   <div style={{ display: 'flex', alignItems: 'center', gap: '5px', flexShrink: 0 }}>
     <span style={{
       color: TOKENS.labelClr, fontSize: small ? '10.5px' : '11px', fontWeight: 420, letterSpacing: small ? '0.05em' : '0.04em',
@@ -86,7 +86,7 @@ export const LabelValue: React.FC<LabelValueProps> = ({ label, value, valueColor
     }}>{value}</span>
   </div>
 );
-export const VSep: React.FC<{ opacity?: number }> = ({ opacity = 0.14 }) => <div style={vline(14, opacity)} />;
+const VSep: React.FC<{ opacity?: number }> = ({ opacity = 0.14 }) => <div style={vline(14, opacity)} />;
 
 interface ErrorBoundaryState { hasError: boolean; error: Error | null }
 export class ErrorBoundary extends React.Component<{ children: React.ReactNode; fallback?: React.ReactNode }, ErrorBoundaryState> {
@@ -110,7 +110,7 @@ export class ErrorBoundary extends React.Component<{ children: React.ReactNode; 
 }
 
 /* Dikey araç rayı: ikon + kısa etiket; yalnız etkin sekmenin grubu çizilir, şekil seçili değilken Parameters / Assembly pasif. */
-export const RAIL_W = 60;
+const RAIL_W = 60;
 type SidebarTab = 'parameters' | 'assembly' | 'accessories';
 type RailSpec = {
   key: string; label: string; icon: IconName; title: string; active?: boolean; badge?: string | number; onClick: () => void;
@@ -118,7 +118,7 @@ type RailSpec = {
   /** Sekme açıkken de pasif (ör. hızlı gövde zaten yerleşmiş). */ disabled?: boolean;
 };
 /* Panelin YEREL durumuna bağlı ray eylemleri buraya kaydolur (ParametersPanel → özel parametre ekleme). */
-export const railActions: { addCustomParameter: (() => void) | null } = { addCustomParameter: null };
+const railActions: { addCustomParameter: (() => void) | null } = { addCustomParameter: null };
 
 const RAIL_BTN: React.CSSProperties = {
   // Yükseklik etikete göre: tek satır 52 px, iki satırlık etiket ("Connector\nlayout") kendiliğinden uzar. İkon düğme genişliğini doldurur (28 px).
@@ -470,10 +470,10 @@ function CommitFeedback() {
 }
 
 /* ───── KOMUT PANELİ ───── */
-export type CmdAction = { label: string; onClick: () => void; enabled?: boolean; title?: string };
+type CmdAction = { label: string; onClick: () => void; enabled?: boolean; title?: string };
 /** Standart düğme: birincil (koyu, ✓) uygular / yerleştirir / kaydeder; ikincil (çerçeveli) kapatır / vazgeçer. Pasif birincile tık, panelin
  *  "şimdi ne yapılacak" satırını kısa bir titreşimle gösterir (neden pasif olduğu orada yazar). */
-export function CmdBtn({ tone, label, onClick, enabled = true, title, onBlocked }: CmdAction & { tone: 'primary' | 'secondary'; onBlocked?: () => void }) {
+function CmdBtn({ tone, label, onClick, enabled = true, title, onBlocked }: CmdAction & { tone: 'primary' | 'secondary'; onBlocked?: () => void }) {
   return (
     <button type="button" data-cmd-btn={tone} aria-disabled={!enabled} title={title}
       onClick={e => { e.stopPropagation(); if (enabled) onClick(); else onBlocked?.(); }}
@@ -551,7 +551,7 @@ export function CommandPanel({ icon, kind, sub, guide, primary, secondary, statu
    ve düğme grupları katlanmaz. Katlama bir kez açılınca açık kalır
    (tarayıcıda saklanır). */
 const FOLD_KEY = 'yago.fold.';
-export function useFold(id: string | undefined, initial = false): [boolean, () => void] {
+function useFold(id: string | undefined, initial = false): [boolean, () => void] {
   const [open, setOpen] = useState<boolean>(() => { if (!id) return true; try { const v = localStorage.getItem(FOLD_KEY + id); return v === null ? initial : v === '1'; } catch { return initial; } });
   const toggle = useCallback(() => setOpen(o => { if (id) { try { localStorage.setItem(FOLD_KEY + id, o ? '0' : '1'); } catch { /* özel kip */ } } return !o; }), [id]);
   return [open, toggle];
@@ -914,7 +914,7 @@ function StockLinkBody({ kind, id, name, variants, metre }: { kind: LinkKind; id
   );
 }
 
-export const SidebarRail: React.FC<{ activeTab: SidebarTab; hasShape: boolean }> = ({ activeTab, hasShape }) => {
+const SidebarRail: React.FC<{ activeTab: SidebarTab; hasShape: boolean }> = ({ activeTab, hasShape }) => {
   const s = useStoreFields('showFaceRoles', 'setShowFaceRoles', 'accessoryCategory', 'setAccessoryCategory', 'raycastMode', 'setRaycastMode', 'volumePickMode', 'setVolumePickMode', 'volumePickGroupId', 'volumePickAdjustable', 'doorPickMode',
     'setDoorPickMode', 'backPickMode', 'setBackPickMode', 'plinthPickMode', 'setPlinthPickMode', 'quickBodyMode', 'setQuickBodyMode',
     'selectedShapeId', 'shapes', 'virtualFaces', 'volumePickBay', 'bayDraft', 'setBayDraft', 'splitTool', 'setSplitTool');
@@ -1000,32 +1000,8 @@ export const SidebarRail: React.FC<{ activeTab: SidebarTab; hasShape: boolean }>
 };
 
 /* ───────── İKONLAR ─────────
-   Tüm düğme ikonları src/cad/icons/<ad>.svg dosyalarıdır (24 birimlik ızgara, stroke="currentColor"); derlemede metin olarak gömülür —
-   ağ isteği yok, eksik dosyada boş düğme yok. Çizgi kalınlığı ekran pikseline göre (--sw) hesaplanır: her boyutta aynı ince/kalın denge.
+   SVG gövdeleri Icons.ts'tedir. Çizgi kalınlığı ekran pikseline göre (--sw) hesaplanır: her boyutta aynı ince/kalın denge.
    SVG içi sınıflar: b = kalın, t = ince, r = kırmızı (kritik / yıkıcı), o = turuncu (ekleme); .mute (pasif düğme) renkleri siyaha indirir. */
-export type IconName =
-  | 'accessories' | 'add-box' | 'area' | 'assembly' | 'back' | 'body' | 'cam-persp' | 'caret' | 'catalog' | 'check' | 'chevron-right'
-  | 'close' | 'connector' | 'connector-layout' | 'connector-rules' | 'copy' | 'cut' | 'cutlist' | 'cylinder' | 'delete' | 'dim-angular'
-  | 'dim-distance' | 'dim-hole' | 'dim-linear' | 'divider' | 'door' | 'drawer-box' | 'drawer-rail' | 'draw-arc-3p' | 'draw-arc-cont' | 'draw-arc-csa' | 'draw-arc-cse'
-  | 'draw-arc-csl' | 'draw-arc-sca' | 'draw-arc-sce' | 'draw-arc-scl' | 'draw-arc-sea' | 'draw-arc-sed' | 'draw-arc-ser' | 'draw-arraypath'
-  | 'draw-arraypolar' | 'draw-arrayrect' | 'draw-auto' | 'draw-chamfer' | 'draw-circle' | 'draw-circle-2p' | 'draw-circle-3p' | 'draw-circle-cd'
-  | 'draw-circle-ttr' | 'draw-circle-ttt' | 'draw-copy' | 'draw-drawing' | 'draw-dyn' | 'draw-ellipse' | 'draw-ellipse-arc'
-  | 'draw-ellipse-axis' | 'draw-erase' | 'draw-explode' | 'draw-extend' | 'draw-face' | 'draw-fillet' | 'draw-join' | 'draw-line' | 'draw-mirror'
-  | 'draw-move' | 'draw-offset' | 'draw-pline' | 'draw-poly' | 'draw-poly-c' | 'draw-poly-e' | 'draw-rect'
-  | 'draw-rect-cen' | 'draw-rect-rot' | 'draw-rotate' | 'draw-scale' | 'draw-solo' | 'draw-stretch'
-  | 'draw-trim' | 'edge-band' | 'exit' | 'export' | 'eye' | 'face-roles' | 'file-new' | 'float' | 'fullscreen' | 'grid' | 'grip' | 'help' | 'import'
-  | 'handle' | 'hanger' | 'hinge' | 'hinge-set' | 'layers' | 'layout' | 'leg-layout' | 'legs' | 'lift' | 'light' | 'material' | 'monitor' | 'move' | 'move-p2p' | 'open' | 'ortho' | 'outlines' | 'panel'
-  | 'panel-bend' | 'panel-split' | 'panel-union' | 'param-add' | 'params' | 'paste' | 'pin' | 'plinth' | 'polar' | 'redo' | 'report' | 'rotate' | 'ruler' | 'save' | 'save-as' | 'scale' | 'search'
-  | 'select' | 'select-body' | 'select-panel' | 'settings' | 'shelf' | 'shelf-adj' | 'snap' | 'snap-center' | 'snap-endpoint' | 'snap-intersection'
-  | 'snap-midpoint' | 'snap-nearest' | 'snap-perpendicular' | 'snap-quadrant' | 'snap-tangent' | 'undo' | 'unpin'
-  | 'space' | 'space-wall' | 'space-column' | 'space-beam' | 'space-door' | 'space-window' | 'space-ledge' | 'space-niche' | 'space-split' | 'space-top' | 'space-tile'
-  | 'view-solid' | 'view-wireframe' | 'view-xray' | 'view-render' | 'window';
-// Tek modül olarak gelir (vite.config.ts › yago-icons): her ikon ayrı dosya isteği olsaydı geliştirme sunucusunda açılışa 160'tan çok istek eklerdi.
-const ICON_FILES: Record<string, string> = iconFiles;
-const ICON_SRC: Record<string, { svg: string; vb: number }> = {};
-for (const [path, svg] of Object.entries(ICON_FILES)) {
-  ICON_SRC[path.slice(path.lastIndexOf('/') + 1, -4)] = { svg, vb: Number(/viewBox="0 0 ([\d.]+)/.exec(svg)?.[1] ?? 24) };
-}
 /* Hover animasyonları: SVG içindeki <g class="a a-<ad>"> katmanı, düğmenin üzerine gelince BİR KEZ oynar (dönen dişli, açılan kapak,
    yerine inen raf, kendini çizen çizgi …). Merkez varsayılan 12,12; dosyada style="transform-origin:…" ile değişir. Pasif düğmede ve
    "hareketi azalt" ayarında oynamaz. */
@@ -1085,9 +1061,8 @@ interface IconProps {
   /** Çizgi kalınlığı, ekran pikseli. */ stroke?: number; /** Pasif: kırmızı / turuncu vurgular da siyaha döner. */ muted?: boolean; color?: string;
 }
 export const Icon: React.FC<IconProps> = ({ name, size = 16, className = '', style, stroke, muted = false, color }) => {
-  const src = ICON_SRC[name];
-  const sw = ((stroke ?? iconStrokePx(size)) * (src?.vb ?? 24)) / size;
-  // SVG içeriği derlemeye gömülü yerel dosyalardan gelir (src/icons) — enjeksiyon güvenli.
+  const src = ICONS[name];
+  const sw = ((stroke ?? iconStrokePx(size)) * (src?.grid ?? 24)) / size;
   return (
     <span role="img" aria-label={name} className={`yi${muted ? ' mute' : ''}${className ? ` ${className}` : ''}`} dangerouslySetInnerHTML={{ __html: src?.svg ?? '' }}
       style={{ width: size, height: size, color, ['--sw' as string]: sw.toFixed(3), ...style }} />
@@ -1100,7 +1075,7 @@ interface IconButtonProps {
   icon: IconName; title: string; onClick?: () => void; disabled?: boolean; className?: string; size?: number; iconSize?: number; tone?: 'default' | 'exit';
 }
 /** İkon düğmesi: ikon düğme alanını doldurur (30 px düğmede 26 px ikon). */
-export const IconButton: React.FC<IconButtonProps> = ({ icon, title, onClick, disabled = false, className = '', size = 30, iconSize, tone }) => {
+const IconButton: React.FC<IconButtonProps> = ({ icon, title, onClick, disabled = false, className = '', size = 30, iconSize, tone }) => {
   const toneCls = tone === 'exit' ? 'text-stone-800 hover:bg-red-50' : 'text-stone-800 hover:bg-stone-100 hover:text-black';
   return (
     <button onClick={onClick} disabled={disabled} style={{ width: size, height: size }} title={title}
@@ -1111,7 +1086,7 @@ export const IconButton: React.FC<IconButtonProps> = ({ icon, title, onClick, di
 };
 /** Açık/kapalı ikon düğmesi — IconButton ile aynı ölçü; açıkken açık turuncu zemin + turuncu ikon. */
 type ToggleIconButtonProps = { active: boolean; onClick: () => void; title: string; icon: IconName; size?: number };
-export const ToggleIconButton: React.FC<ToggleIconButtonProps> = ({ active, onClick, title, icon, size = 30 }) => (
+const ToggleIconButton: React.FC<ToggleIconButtonProps> = ({ active, onClick, title, icon, size = 30 }) => (
   <button onClick={onClick} title={title} aria-pressed={active} style={{ width: size, height: size }}
     className={`${ICON_BTN} cursor-pointer ${active
       ? 'bg-[#fff1e6] text-[#ea580c] shadow-[inset_0_0_0_1px_rgba(234,88,12,0.28)]' : 'text-stone-800 hover:bg-stone-100 hover:text-black'}`}>
@@ -1120,7 +1095,7 @@ export const ToggleIconButton: React.FC<ToggleIconButtonProps> = ({ active, onCl
 );
 type PresetProps = Omit<IconButtonProps, 'icon' | 'title'>;
 const preset = (icon: IconName, title: string): React.FC<PresetProps> => (props) => <IconButton icon={icon} title={title} {...props} />;
-export const AddBoxButton = preset('add-box', 'Add Box (B)');
+const AddBoxButton = preset('add-box', 'Add Box (B)');
 
 const STATUS_BAR: React.CSSProperties = {
   bottom: 0, height: '26px', display: 'flex', alignItems: 'center', padding: '0 14px', gap: '10px', background: TOKENS.bg,
@@ -2258,7 +2233,7 @@ const SIDEBAR_WIDE = 760 + RAIL_W, SIDEBAR_SCENE_MIN = 380;
    · bir kart / araç / düzenleyici açılınca olağan enine döner; yanında `COVER_MIN`den az sahne kalacaksa ekranı TAM kaplar;
    · sahnede tıklama bekleyen araçta (Panel, Shelf …) sahneye en az `COVER_MIN` bırakır;
    · sağa açılan panel (çekmece · menteşe · iç çekmece sahnesi) varken araç rayı gizlenir, panel kalan ekranı tam kaplar. */
-export const COMPACT_W = 1200;
+const COMPACT_W = 1200;
 const SIDEBAR_SLIM = 356 + RAIL_W, COVER_MIN = 260, SIDE_PANEL_MIN = 460, SIDE_DOCK_MIN = 480;
 /** Çekmece kasası arayüzü (içinde kasanın sahnesiyle) bu enle açılır. Ekran darsa DARALAN ana sahnedir (yalnız donmuş resmi durur):
  *  arayüz ve kasanın sahnesi küçülmez; ekran bu enden de darsa arayüz ekranın tamamını alır. */
@@ -2322,7 +2297,6 @@ const EmptyState: React.FC<{ icon: React.ReactNode; title: string; description: 
 );
 
 const SIDEBAR_CSS = `
-@keyframes ls-glow-in { from { opacity: 0; } to { opacity: 1; } }
 @keyframes ls-empty-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); } }
 /* Sol araç rayı kendi içinde kayar: yerli kaydırma çubuğu gizli (oklar + konum çizgisi var). */
 .yago-rail-scroll { scrollbar-width: none; -ms-overflow-style: none; }
@@ -2550,8 +2524,8 @@ const HeaderToggle: React.FC<HeaderToggleProps> = ({ active, onClick, title, ico
     </button>
   );
 };
-/* Kenar çubuğu yerleşimi: 'docked' kayan şerit, 'floating' sürüklenen panel, 'window' ayrı pencere (portal); içerik üçünde aynı. */
-type SidebarMode = 'docked' | 'floating' | 'window';
+/* Kenar çubuğu yerleşimi: 'docked' kayan şerit, 'floating' sürüklenen panel; içerik ikisinde aynı. */
+type SidebarMode = 'docked' | 'floating';
 type FloatRect = { x: number; y: number; w: number; h: number };
 const SIDEBAR_LAYOUT_KEY = 'yago.sidebar.layout';
 const SIDEBAR_HEADER_H = 40;
@@ -2559,9 +2533,6 @@ const FLOAT_MIN_W = 460;
 const FLOAT_MIN_H = 280;
 const FLOAT_SHADOW = '0 22px 56px -14px rgba(40,30,20,0.30),0 8px 20px -6px rgba(40,30,20,0.16),0 0 0 0.5px rgba(60,50,40,0.10),'
   + 'inset 0 0.5px 0 rgba(255,255,255,0.95)';
-const SIDEBAR_WINDOW_NAME = 'yago-sidebar';
-/** Ayrı tarayıcı penceresi düğmesi şimdilik arayüzde GİZLİ; kod yolu duruyor — true yapınca geri gelir. */
-const SIDEBAR_WINDOW_ENABLED = false;
 
 const defaultFloatRect = (): FloatRect => {
   const vw = window.innerWidth, vh = window.innerHeight;
@@ -2578,7 +2549,7 @@ const clampFloatRect = (r: FloatRect): FloatRect => {
   const y = Math.max(0, Math.min(r.y, vh - SIDEBAR_HEADER_H));
   return { x: Math.round(x), y: Math.round(y), w: Math.round(w), h: Math.round(h) };
 };
-const readSidebarLayout = (): { mode: 'docked' | 'floating'; rect: FloatRect | null } => {
+const readSidebarLayout = (): { mode: SidebarMode; rect: FloatRect | null } => {
   try {
     const raw = localStorage.getItem(SIDEBAR_LAYOUT_KEY);
     if (!raw) return { mode: 'docked', rect: null };
@@ -2588,61 +2559,8 @@ const readSidebarLayout = (): { mode: 'docked' | 'floating'; rect: FloatRect | n
     return { mode: j.mode === 'floating' ? 'floating' : 'docked', rect: ok ? (r as FloatRect) : null };
   } catch { return { mode: 'docked', rect: null }; }
 };
-const writeSidebarLayout = (mode: 'docked' | 'floating', rect: FloatRect) => {
+const writeSidebarLayout = (mode: SidebarMode, rect: FloatRect) => {
   try { localStorage.setItem(SIDEBAR_LAYOUT_KEY, JSON.stringify({ mode, rect })); } catch { /* depolama yok: yalnız oturum içi */ }
-};
-
-/* Ana belgedeki stil kaynaklarını (Tailwind/Vite stilleri, Google Fonts bağlantısı) açılır pencereye kopyalar. */
-const copyStyleNode = (dst: Document, n: Node) => {
-  if (n instanceof HTMLLinkElement) {
-    if (!/\bstylesheet\b/.test(n.rel)) return;
-    const c = dst.createElement('link'); c.rel = 'stylesheet'; c.href = n.href; dst.head.appendChild(c);
-  } else if (n instanceof HTMLStyleElement) {
-    const c = dst.createElement('style');
-    let css = n.textContent ?? '';
-    if (!css.trim() && n.sheet) { try { css = Array.from(n.sheet.cssRules).map(r => r.cssText).join('\n'); } catch { /* çapraz kaynak */ } }
-    c.textContent = css; dst.head.appendChild(c);
-  }
-};
-/* Ayrı pencere about:blank yerine aynı kaynaktan kabuk sayfası açar: COOP/COEP yalıtımında about:blank'e yazılan içerik silinir. */
-const SIDEBAR_WINDOW_URL = `${import.meta.env.BASE_URL}sidebar-window.html`;
-const SIDEBAR_WINDOW_ROOT_ID = 'yago-sidebar-root';
-const SIDEBAR_WINDOW_TIMEOUT_MS = 8000;
-type SidebarWindowHandle = { win: Window; root: HTMLElement; dispose: () => void };
-/** Pencereyi açar; kabuk yüklenince `onReady`, engellenirse / zaman aşımında `onFail`. Dönen işlev açılışı iptal eder. */
-const openSidebarWindow = (rect: FloatRect, onReady: (h: SidebarWindowHandle) => void, onFail: () => void): (() => void) => {
-  const left = Math.round(window.screenX + rect.x + 40), top = Math.round(window.screenY + rect.y + 40);
-  let win: Window | null = null;
-  const features = `popup=yes,width=${rect.w},height=${rect.h},left=${left},top=${top}`;
-  try { win = window.open(SIDEBAR_WINDOW_URL, SIDEBAR_WINDOW_NAME, features); } catch { win = null; }
-  if (!win) { onFail(); return () => {}; }
-  const w = win;
-  const t0 = performance.now();
-  let timer = 0, cancelled = false;
-  const attach = (doc: Document, root: HTMLElement) => {
-    document.head.querySelectorAll('link, style').forEach(n => copyStyleNode(doc, n));
-    // Sonradan eklenen stiller (Vite HMR, tembel yüklenen parçalar) de aktarılsın.
-    const mo = new MutationObserver(muts => { for (const m of muts) m.addedNodes.forEach(n => copyStyleNode(doc, n)); });
-    mo.observe(document.head, { childList: true });
-    doc.body.className = document.body.className;
-    onReady({ win: w, root, dispose: () => mo.disconnect() });
-  };
-  const fail = () => { attempt(() => w.close()); onFail(); };
-  const poll = () => {
-    if (cancelled) return;
-    let doc: Document | null = null;
-    try {
-      if (w.closed) { onFail(); return; }
-      doc = w.document;
-    } catch { fail(); return; }   // çapraz-kaynak yalıtımı: pencereye erişilemiyor
-    // Geçici about:blank değil, kabuk sayfanın kendisi yüklendi mi?
-    const root = doc.getElementById(SIDEBAR_WINDOW_ROOT_ID);
-    if (root && doc.readyState !== 'loading') { attach(doc, root); return; }
-    if (performance.now() - t0 > SIDEBAR_WINDOW_TIMEOUT_MS) { fail(); return; }
-    timer = window.setTimeout(poll, 40);
-  };
-  poll();
-  return () => { cancelled = true; window.clearTimeout(timer); attempt(() => w.close()); };
 };
 
 const SIDEBAR_HEADER: React.CSSProperties = {
@@ -2652,24 +2570,6 @@ const SIDEBAR_HEADER: React.CSSProperties = {
 const HEADER_SIDE: React.CSSProperties = { display: 'flex', alignItems: 'center', height: '100%', flexShrink: 0, cursor: 'default' };
 const SIDEBAR_SCROLL: React.CSSProperties = {
   flex: 1, minWidth: 0, overflowY: 'auto', overflowX: 'hidden', background: SB.contentBg,
-};
-const EDGE_LINE: React.CSSProperties = {
-  position: 'absolute', left: 0, top: 0, bottom: 0, width: '1px', pointerEvents: 'none',
-  background: 'linear-gradient(to bottom,transparent,rgba(60,50,40,0.10) 20%,rgba(60,50,40,0.10) 80%,transparent)',
-};
-const EDGE_BTN: React.CSSProperties = {
-  position: 'absolute', top: '50%', left: '0', width: '24px', height: '72px', padding: 0, borderRadius: '0 11px 11px 0', background: SB.contentBg,
-  border: `1px solid ${SB.groupBorder}`, borderLeft: 'none', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center',
-  gap: '5px', cursor: 'pointer', outline: 'none', transition: 'transform 0.22s cubic-bezier(0.4,0,0.2,1),box-shadow 0.22s', pointerEvents: 'auto',
-};
-const EDGE_SHADOW_HOVER = '4px 3px 16px rgba(40,30,20,0.16),1.5px 0 4px rgba(40,30,20,0.10),0 0 0 0.5px rgba(60,50,40,0.08),'
-  + 'inset 0 0.5px 0 rgba(255,255,255,0.95),inset 0 -0.5px 0 rgba(140,120,100,0.08)';
-const EDGE_SHADOW = '2px 1px 8px rgba(40,30,20,0.09),0.5px 0 1px rgba(40,30,20,0.05),0 0 0 0.5px rgba(60,50,40,0.07),'
-  + 'inset 0 0.5px 0 rgba(255,255,255,0.95),inset 0 -0.5px 0 rgba(140,120,100,0.06)';
-const EDGE_GLOW: React.CSSProperties = {
-  position: 'absolute', top: '50%', left: '0', transform: 'translateY(-50%)', width: '48px', height: '110px', borderRadius: '0 50% 50% 0',
-  background: 'radial-gradient(ellipse at left center,rgba(249,115,22,0.12),transparent 70%)', pointerEvents: 'none',
-  animation: 'ls-glow-in 0.25s ease-out forwards',
 };
 const RESIZE_GRIP_BG = 'linear-gradient(135deg,transparent 50%,rgba(60,50,40,0.22) 50%,rgba(60,50,40,0.22) 58%,transparent 58%,'
   + 'transparent 72%,rgba(60,50,40,0.22) 72%,rgba(60,50,40,0.22) 80%,transparent 80%)';
@@ -2686,65 +2586,12 @@ export const Sidebar: React.FC<{ parametersContent: React.ReactNode; assemblyCon
   const [isPinned, setIsPinned] = useState(false);
   const [activeTab, setActiveTab] = useState<SidebarTab>('assembly');
   const [pinHover, pinHoverProps] = useHover();
-  const [handleHover, handleHoverProps] = useHover();
-  const [popupRoot, setPopupRoot] = useState<HTMLElement | null>(null);
-  const popupRef = useRef<{ win: Window; dispose: () => void } | null>(null);
-  const popupPendingRef = useRef<(() => void) | null>(null);
   const sidebarRef = useRef<HTMLDivElement>(null);
-  const handleRef = useRef<HTMLDivElement>(null);
   const dragRef = useRef<{ kind: 'move' | 'resize'; dx: boolean; dy: boolean; sx: number; sy: number; start: FloatRect; live: FloatRect } | null>(null);
-  const showDocked = useCallback(() => {
-    setMode('docked'); setIsPinned(true); setIsOpen(true); writeSidebarLayout('docked', rectRef.current);
-  }, []);
-
   /* ---- kip geçişleri ---- */
-  const closePopup = useCallback(() => {
-    popupPendingRef.current?.(); popupPendingRef.current = null;
-    const p = popupRef.current; popupRef.current = null;
-    setPopupRoot(null);
-    if (!p) return;
-    p.dispose();
-    // Portal önce sökülsün (React commit), pencere sonra kapansın.
-    window.setTimeout(() => attempt(() => { if (!p.win.closed) p.win.close(); }), 0);
-  }, []);
-  const dockSidebar = useCallback(() => { closePopup(); showDocked(); }, [closePopup, showDocked]);
-  const floatSidebar = useCallback(() => {
-    closePopup(); setMode('floating'); writeSidebarLayout('floating', rectRef.current);
-  }, [closePopup]);
-  const popOutSidebar = useCallback(() => {
-    if (popupRef.current) { const p = popupRef.current; attempt(() => p.win.focus()); return; }
-    if (popupPendingRef.current) return; // açılış sürüyor
-    // Pencere yüklenene kadar panel olduğu yerde kalır; hazır olunca portal oraya taşınır; açılamazsa yüzen panele düşer.
-    popupPendingRef.current = openSidebarWindow(rectRef.current,
-      h => {
-        popupPendingRef.current = null;
-        popupRef.current = { win: h.win, dispose: h.dispose };
-        setPopupRoot(h.root); setMode('window');
-        writeSidebarLayout('floating', rectRef.current); // yeniden yüklemede en yakın kip: yüzen
-      },
-      () => { popupPendingRef.current = null; floatSidebar(); });
-  }, [floatSidebar]);
+  const dockSidebar = useCallback(() => { setMode('docked'); setIsPinned(true); setIsOpen(true); writeSidebarLayout('docked', rectRef.current); }, []);
+  const floatSidebar = useCallback(() => { setMode('floating'); writeSidebarLayout('floating', rectRef.current); }, []);
 
-  /* Kullanıcı ayrı pencereyi kapatırsa panel ana pencereye (sabitli) döner. */
-  useEffect(() => {
-    const p = popupRef.current;
-    if (!popupRoot || !p) return;
-    let done = false;
-    const back = () => {
-      if (done || popupRef.current !== p) return;
-      done = true; popupRef.current = null; p.dispose();
-      setPopupRoot(null); showDocked();
-    };
-    attempt(() => p.win.addEventListener('pagehide', back));
-    const iv = window.setInterval(() => { try { if (p.win.closed) back(); } catch { back(); } }, 500);
-    return () => { window.clearInterval(iv); attempt(() => p.win.removeEventListener('pagehide', back)); };
-  }, [popupRoot]);
-  /* Ana sayfa kapanır / yenilenirse yetim pencere kalmasın. */
-  useEffect(() => {
-    const bye = () => { popupPendingRef.current?.(); const p = popupRef.current; if (p) attempt(() => p.win.close()); };
-    window.addEventListener('pagehide', bye);
-    return () => { window.removeEventListener('pagehide', bye); bye(); };
-  }, []);
   /* Pencere boyutu değişince yüzen panel görünür alanda kalsın. */
   useEffect(() => {
     if (mode !== 'floating') return;
@@ -2778,7 +2625,7 @@ export const Sidebar: React.FC<{ parametersContent: React.ReactNode; assemblyCon
     if (mode !== 'docked' || !isOpen || isPinned) return;
     const onPointerDown = (e: PointerEvent) => {
       const target = e.target as Node | null;
-      if (!target || sidebarRef.current?.contains(target) || handleRef.current?.contains(target)) return;
+      if (!target || sidebarRef.current?.contains(target)) return;
       if ((target as Element).closest?.('[data-side-tabs]')) return;   // sol sekme şeridi kendi işini görür
       setIsOpen(false);
     };
@@ -2884,7 +2731,7 @@ export const Sidebar: React.FC<{ parametersContent: React.ReactNode; assemblyCon
   );
   const togglePin = () => { if (isPinned) { setIsPinned(false); setIsOpen(false); } else setIsPinned(true); };
 
-  /* Sekme şeridi + içerik: üç kipte de aynı ağaç (docked ↔ floating geçişinde içerik yeniden kurulmaz). */
+  /* Sekme şeridi + içerik: iki kipte de aynı ağaç (docked ↔ floating geçişinde içerik yeniden kurulmaz). */
   const panelBody = (
     <div style={{
       display: 'flex', flexDirection: 'column', width: '100%', height: '100%', background: SB.bg, fontFamily: UI_FONT,
@@ -2914,15 +2761,10 @@ export const Sidebar: React.FC<{ parametersContent: React.ReactNode; assemblyCon
         </div>
         <div style={HEADER_SIDE}>
           <div style={VSEP} />
-          {/* Yerleşim: yüzen panel ↔ sol şerit; ayrı pencere ↔ ana pencere. Etkin olan düğmeye basmak sola yaslar. */}
+          {/* Yerleşim: yüzen panel ↔ sol şerit. */}
           <HeaderToggle active={floating} onClick={floating ? dockSidebar : floatSidebar}
             title={floating ? 'Dock the panel back to the left edge' : 'Undock — floating panel you can drag and resize'}
             icon={<Icon name="float" size={22} />} />
-          {(SIDEBAR_WINDOW_ENABLED || mode === 'window') && (
-            <HeaderToggle active={mode === 'window'} onClick={mode === 'window' ? dockSidebar : popOutSidebar}
-              title={mode === 'window' ? 'Return the panel to the main window' : 'Open the panel in a separate browser window'}
-              icon={<Icon name="window" size={22} />} />
-          )}
           {docked && (
             <>
               <div style={VSEP} />
@@ -2962,60 +2804,27 @@ export const Sidebar: React.FC<{ parametersContent: React.ReactNode; assemblyCon
     </div>
   );
 
-  /* Sol kenar tutamağı: kapalı şeridi açar; ayrı pencere kipinde o pencereyi öne getirir. */
-  const edgeHandle = (icon: React.ReactNode, label: string, onClick: () => void) => (
-    <div ref={handleRef} className="fixed left-0 z-40" style={{ top: `${chrome.top}px`, bottom: `${chrome.bottom}px`, width: '24px', pointerEvents: 'none' }}>
-      <div style={EDGE_LINE} />
-      <button type="button" onClick={onClick} {...handleHoverProps} aria-label={label} title={label}
-        style={{
-          ...EDGE_BTN, transform: `translateY(-50%) translateX(${handleHover ? '3px' : '0'})`, boxShadow: handleHover ? EDGE_SHADOW_HOVER : EDGE_SHADOW,
-        }}>
-        {icon}
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '3px', alignItems: 'center' }}>
-          {[0, 1, 2].map(i => (
-            <div key={i} style={{
-              width: '2.5px', height: '2.5px', borderRadius: '50%', background: handleHover ? SB.accent : SB.textMuted, transition: 'background 0.15s',
-              opacity: handleHover ? 0.95 : 0.65,
-            }} />
-          ))}
-        </div>
-      </button>
-      {handleHover && <div style={EDGE_GLOW} />}
-    </div>
-  );
-  const handleInk = handleHover ? SB.accent : SB.textSecondary;
-
+  // Tek çerçeve, iki görünüm: docked ↔ floating geçişinde içerik yeniden kurulmaz. Kapalı şeridi sol sekmelerdeki "Edit" açar (Space.SideTabs).
   return (
-    <>
-      {/* Kapalı sola yaslı şerit: açma düğmesi artık sol sekme şeridindeki "Edit" sekmesi (DraftView.SideTabs). */}
-      {mode === 'window' && edgeHandle(
-        <Icon name="window" size={18} style={{ color: handleInk, transition: 'color 0.15s' }} />,
-        'Panel is open in a separate window — click to bring it to front', popOutSidebar)}
-
-      {/* Tek çerçeve, iki görünüm: aynı ağaç yuvası → docked ↔ floating geçişinde içerik yeniden kurulmaz. */}
-      {mode !== 'window' && (
-        <div ref={sidebarRef} data-yago-dock={docked ? '' : undefined}
-          data-sidebar-root data-sb-slim={slim ? '' : undefined} data-sb-compact={compact ? '' : undefined} data-sb-narrow={narrow ? '' : undefined} data-sb-cover={compact && dockW >= winW - SIDE_TAB_W ? '' : undefined}
-          className="fixed z-40 flex"
-          style={docked
-            ? { top: `${chrome.top}px`, bottom: `${chrome.bottom}px`, left: 0, width: `${dockW}px`, transform: isVisible ? 'translateX(0)' : `translateX(-${dockW}px)`,
-              transition: `transform ${PANEL_SLIDE},width ${PANEL_SLIDE}` }
-            : {
-              left: `${rect.x}px`, top: `${rect.y}px`, width: `${rect.w}px`, height: `${rect.h}px`, borderRadius: '10px', overflow: 'hidden',
-              border: `1px solid ${SB.border}`, boxShadow: FLOAT_SHADOW, background: SB.bg,
-            }}>
-          {panelBody}
-          {floating && (
-            <>
-              {resizeHandle({ top: 0, right: 0, width: '6px', height: '100%', cursor: 'ew-resize' }, true, false)}
-              {resizeHandle({ left: 0, bottom: 0, width: '100%', height: '6px', cursor: 'ns-resize' }, false, true)}
-              {resizeHandle({ right: 0, bottom: 0, width: '16px', height: '16px', cursor: 'nwse-resize', background: RESIZE_GRIP_BG }, true, true)}
-            </>
-          )}
-        </div>
+    <div ref={sidebarRef} data-yago-dock={docked ? '' : undefined}
+      data-sidebar-root data-sb-slim={slim ? '' : undefined} data-sb-compact={compact ? '' : undefined} data-sb-narrow={narrow ? '' : undefined} data-sb-cover={compact && dockW >= winW - SIDE_TAB_W ? '' : undefined}
+      className="fixed z-40 flex"
+      style={docked
+        ? { top: `${chrome.top}px`, bottom: `${chrome.bottom}px`, left: 0, width: `${dockW}px`, transform: isVisible ? 'translateX(0)' : `translateX(-${dockW}px)`,
+          transition: `transform ${PANEL_SLIDE},width ${PANEL_SLIDE}` }
+        : {
+          left: `${rect.x}px`, top: `${rect.y}px`, width: `${rect.w}px`, height: `${rect.h}px`, borderRadius: '10px', overflow: 'hidden',
+          border: `1px solid ${SB.border}`, boxShadow: FLOAT_SHADOW, background: SB.bg,
+        }}>
+      {panelBody}
+      {floating && (
+        <>
+          {resizeHandle({ top: 0, right: 0, width: '6px', height: '100%', cursor: 'ew-resize' }, true, false)}
+          {resizeHandle({ left: 0, bottom: 0, width: '100%', height: '6px', cursor: 'ns-resize' }, false, true)}
+          {resizeHandle({ right: 0, bottom: 0, width: '16px', height: '16px', cursor: 'nwse-resize', background: RESIZE_GRIP_BG }, true, true)}
+        </>
       )}
-      {mode === 'window' && popupRoot && createPortal(panelBody, popupRoot)}
-    </>
+    </div>
   );
 };
 
@@ -3233,7 +3042,7 @@ export function ParamList({ items, onRule, onDesc, onValue, onName, onDelete, co
     </div>
   );
 }
-export interface PopRect { left: number; right: number; top: number; bottom: number }
+interface PopRect { left: number; right: number; top: number; bottom: number }
 /** AÇILIR LİSTE (rol listesi · tablo hücresi): kenar çubuğunun içine (sabit şeritte) ya da sayfaya eklenir — satır kartlarının taşma kırpmasından
  *  etkilenmez; düğmenin altında (yer yoksa üstünde) açılır. Dışarı tık, Esc ya da kaydırma kapatır. `cap` = liste en çok bu kadar uzar.
  *  `open(kutu)`: düğme yerine ekrandaki bir yerden açılır (sahnede tıklanan yüz, küpteki etiket). */

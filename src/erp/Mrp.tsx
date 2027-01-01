@@ -39,14 +39,14 @@ interface Supplier { id: string; code: string; name: string; contact_name: strin
 interface Wh { id: string; code: string; name: string; kind: string; address: string | null; notes: string | null; is_default: boolean; active: boolean; location_count: number; card_count: number }
 interface Loc { id: string; warehouse_id: string; code: string; aisle: string | null; rack: number | null; level: number | null; kind: string; capacity: number | null; notes: string | null; card_count: number; qty: number }
 interface Level { card_id: string; warehouse_id: string; location_id: string; qty: number; warehouse_name: string; location_code: string | null; code: string; name: string; unit: string; kind: StockKind; min_qty: number }
-interface Move { id: string; no: number; at: number; type: string; card_id: string; qty: number; code: string; name: string; unit: string; warehouse_name: string | null; location_code: string | null; to_warehouse_name: string | null; to_location_code: string | null; unit_price: number | null; ref_type: string | null; note: string | null; user_name: string | null }
+interface Move { id: string; no: number; at: number; type: string; card_id: string; qty: number; code: string; name: string; unit: string; warehouse_name: string | null; location_code: string | null; to_warehouse_name: string | null; to_location_code: string | null; unit_price: number | null; note: string | null; user_name: string | null }
 interface Purchase { id: string; no: number; supplier_id: string | null; supplier_name: string | null; status: string; order_date: string | null; due_date: string | null; warehouse_id: string | null; warehouse_name: string | null; currency: string | null; notes: string | null; line_count: number; total: number; qty_total: number; qty_received: number }
 interface PLine { id: string; card_id: string; qty: number; received: number; unit_price: number | null; code: string; name: string; unit: string; job_no: number | null; job_name: string | null }
 interface NeedLine { card_id: string; code: string; name: string; unit: string; kind: StockKind; qty: number; issued: number; on_hand: number; incoming: number; buy_price: number | null; currency: string | null; cost: number | null; from: string[] }
 interface Unlinked { kind: LinkKind; ref_id: string; ref_name: string | null; variant: string; qty: number; unit: string | null; why: string; job_id?: string; job_no?: number; job_name?: string }
 interface JobNeed { job: { id: string; no: number; name: string; quantity: number; unit: string; status: string }; mult: number; lines: NeedLine[]; unlinked: Unlinked[]; cost: Record<string, number>; manual: Array<{ id: string; card_id: string; qty: number; note: string | null }>; cad_rows: number; sheet_waste: number }
 interface MrpRow { card_id: string; code: string; name: string; unit: string; kind: StockKind; supplier_id: string | null; supplier_name: string | null; buy_price: number | null; currency: string | null; demand: number; on_hand: number; incoming: number; min_qty: number; shortage: number; suggest: number; jobs: Array<{ id: string; no: number; name: string; qty: number; due_date: string | null }> }
-interface MrpPlan { statuses: string[]; all_statuses: string[]; jobs: Array<{ id: string; no: number; name: string; customer_name: string | null; status: string; due_date: string | null; quantity: number; unit: string; has_needs: boolean; unlinked: number }>; rows: MrpRow[]; unlinked: Unlinked[] }
+interface MrpPlan { statuses: string[]; jobs: Array<{ id: string; no: number; name: string; customer_name: string | null; status: string; due_date: string | null; quantity: number; unit: string; has_needs: boolean; unlinked: number }>; rows: MrpRow[]; unlinked: Unlinked[] }
 interface Activity { id: string; customer_id: string | null; customer_name: string | null; job_id: string | null; job_no: number | null; job_name: string | null; type: string; subject: string; note: string | null; due_at: string | null; done_at: number | null; user_name: string | null; created_at: number }
 interface Customer { id: string; name: string; code: string }
 
@@ -108,7 +108,7 @@ const cardDraft = (c: StockCard | null, seed?: Partial<CardDraft>): CardDraft =>
 });
 interface CardDetail { parts: StockPart[]; levels: Level[]; moves: Move[]; links: StockLinkRow[]; in_sets: Array<{ id: string; code: string; name: string; qty: number }> }
 /** Stok kartı: yeni ya da düzenleme. Takımda içindeki alt parçalar; düzenlemede depodaki yeri, bağlı kayıtlar ve son hareketler. */
-export const CardForm: React.FC<{ card: StockCard | null; seed?: Partial<CardDraft>; onClose: () => void; onSaved?: (c: StockCard) => void }> = ({ card, seed, onClose, onSaved }) => {
+const CardForm: React.FC<{ card: StockCard | null; seed?: Partial<CardDraft>; onClose: () => void; onSaved?: (c: StockCard) => void }> = ({ card, seed, onClose, onSaved }) => {
   const cards = useStock(st => st.cards);
   const [d, setD] = useState<CardDraft>(() => cardDraft(card, seed)), [parts, setParts] = useState<StockPart[]>([]), [busy, setBusy] = useState(false), [err, setErr] = useState<string | null>(null), [sub, setSub] = useState<string | null>(null);
   const sup = useLoad(() => api<{ suppliers: Supplier[] }>('/suppliers')), wh = useLoad(() => api<{ warehouses: Wh[] }>('/warehouses'));
@@ -281,7 +281,7 @@ const StockCards: React.FC = () => {
 /* ═════════════════════════════════════════════ STOK HAREKETİ ═════════════════════════════════════════════ */
 type MoveType = 'giris' | 'cikis' | 'transfer' | 'sayim';
 /** Giriş · Çıkış · Transfer · Sayım. Depo seçilmezse varsayılan depo; raf adresi isteğe bağlı. */
-export const MoveForm: React.FC<{ card?: StockCard | null; type?: MoveType; from?: { warehouse_id: string; location_id: string }; onClose: () => void; onSaved: () => void }> = ({ card: card0, type: type0 = 'giris', from, onClose, onSaved }) => {
+const MoveForm: React.FC<{ card?: StockCard | null; type?: MoveType; from?: { warehouse_id: string; location_id: string }; onClose: () => void; onSaved: () => void }> = ({ card: card0, type: type0 = 'giris', from, onClose, onSaved }) => {
   const cards = useStock(st => st.cards);
   useEffect(() => { void loadStock(); }, []);
   const [type, setType] = useState<MoveType>(type0), [card, setCard] = useState<StockCard | null>(card0 ?? null), [qty, setQty] = useState(''), [price, setPrice] = useState(''), [note, setNote] = useState('');

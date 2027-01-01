@@ -13,7 +13,7 @@ import { panelStepMatrix } from './PanelEngine';
    kenar noktası → kenar, yüzey noktası → yüzey): motor dönen paneli gövdeye sığdırırken büyütüp kırpar, salt adım dönüşümü yetmez. */
 
 type V = THREE.Vector3;
-export type T3 = [number, number, number];
+type T3 = [number, number, number];
 const V3 = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
 const t3 = (v: V): T3 => [v.x, v.y, v.z];
 const vt = (t: T3 | number[]) => new THREE.Vector3(t[0], t[1], t[2]);
@@ -25,9 +25,9 @@ const rotAbout = (p: V, axis: V, ang: number) => p.clone().applyAxisAngle(axis, 
 
 // ═════════════════════════════════════════════════ 1. KENAR · YAY ÇIKARIMI ════════════════════════════════════════════
 /** Mesh'in keskin kenarları: birleştirilmiş doğrular ve daire yayları (üçgenlenmiş yay zinciri → merkez / yarıçap). Şeklin YEREL koordinatı. */
-export interface LineC { t: 'l'; a: V; b: V }
-export interface ArcC { t: 'a'; c: V; n: V; r: number; a: V; b: V; sweep: number; closed: boolean; pts: V[] }
-export type Curve = LineC | ArcC;
+interface LineC { t: 'l'; a: V; b: V }
+interface ArcC { t: 'a'; c: V; n: V; r: number; a: V; b: V; sweep: number; closed: boolean; pts: V[] }
+type Curve = LineC | ArcC;
 
 function circle3(a: V, b: V, c: V): { c: V; n: V; r: number } | null {
   const ab = b.clone().sub(a), ac = c.clone().sub(a), bc = c.clone().sub(b);
@@ -100,7 +100,7 @@ function splitChain(P: V[], closed: boolean, out: Curve[]) {
   }
 }
 const curveCache = new WeakMap<THREE.BufferGeometry, Curve[]>();
-export function curvesOf(geo: THREE.BufferGeometry): Curve[] {
+function curvesOf(geo: THREE.BufferGeometry): Curve[] {
   const hit = curveCache.get(geo);
   if (hit) return hit;
   const out: Curve[] = [];
@@ -161,7 +161,7 @@ export function curvesOf(geo: THREE.BufferGeometry): Curve[] {
 }
 
 // ═════════════════════════════════════════════════ 2. KAYNAKLAR · 3B NESNE YAKALAMA ═══════════════════════════════════
-export interface View { cam: THREE.Camera; w: number; h: number }
+interface View { cam: THREE.Camera; w: number; h: number }
 /** İmleç: tuval pikseli + dünya ışını + kamera. */
 export interface Cursor { x: number; y: number; ray: THREE.Ray; view: View }
 export interface Src {
@@ -173,7 +173,7 @@ export interface Src {
 const RAY_MAT = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide });
 const meshCache = new WeakMap<THREE.BufferGeometry, THREE.Mesh>();
 /** Şeklin dünya kenarları (tembel; gövde matrisi uygulanmış). */
-export function worldCurves(s: Src): Curve[] {
+function worldCurves(s: Src): Curve[] {
   if (s._wc) return s._wc;
   const p = (v: V) => v.clone().applyMatrix4(s.m), k = s.m.getMaxScaleOnAxis();
   s._wc = curvesOf(s.geo).map((c): Curve => (c.t === 'l' ? { t: 'l', a: p(c.a), b: p(c.b) }
@@ -261,7 +261,7 @@ export function rctx(shapes: Shape[] = useAppStore.getState().shapes): RCtx {
   _rctx = { shapes, all, srcs }; _rctxIso = iso; _rctxFocus = focus;
   return _rctx;
 }
-/** Şekil OLMAYAN bir ağın (duvar, kolon, kiriş — SketchHost) yakalama kaynağı. */
+/** Şekil OLMAYAN bir ağın (duvar, kolon, kiriş — DraftView) yakalama kaynağı. */
 export function srcOfMesh(id: string, geo: THREE.BufferGeometry, m: THREE.Matrix4): Src {
   if (!geo.boundingSphere) geo.computeBoundingSphere();
   let mesh = meshCache.get(geo);
@@ -289,7 +289,7 @@ export function wppAt(v: View, p: V): number {
   const o = v.cam as THREE.OrthographicCamera;
   return (o.top - o.bottom) / (o.zoom || 1) / Math.max(v.h, 1);
 }
-export const viewDirOf = (v: View) => v.cam.getWorldDirection(V3());
+const viewDirOf = (v: View) => v.cam.getWorldDirection(V3());
 const segDist2 = (px: number, py: number, a: P2, b: P2) => {
   const dx = b.x - a.x, dy = b.y - a.y, l2 = dx * dx + dy * dy;
   const t = l2 < 1e-9 ? 0 : Math.max(0, Math.min(1, ((px - a.x) * dx + (py - a.y) * dy) / l2));
@@ -336,7 +336,7 @@ const arcAngle = (a: ArcC, p: V) => {
   return t < -1e-6 ? t + TAU : Math.max(0, t);
 };
 const onArc = (a: ArcC, p: V) => a.closed || arcAngle(a, p) <= a.sweep + 1e-4;
-export const arcPoint = (a: ArcC, t: number) => a.c.clone().add(rotAbout(a.a.clone().sub(a.c), a.n, t));
+const arcPoint = (a: ArcC, t: number) => a.c.clone().add(rotAbout(a.a.clone().sub(a.c), a.n, t));
 const axesOfQ = (q: THREE.Quaternion): [V, V, V] => [V3(1, 0, 0).applyQuaternion(q), V3(0, 1, 0).applyQuaternion(q), V3(0, 0, 1).applyQuaternion(q)];
 /** Yay düzleminin tabanı: düzleme en yatkın gövde ekseni u, v = n × u. n'nin işaretinden bağımsız seçilir (yeniden çözümde aynı kalsın). */
 function planeBasis(n: V, axes: V[]): { u: V; v: V } {
@@ -345,8 +345,8 @@ function planeBasis(n: V, axes: V[]): { u: V; v: V } {
   const u = best.clone().addScaledVector(n, -best.dot(n)).normalize();
   return { u, v: V3().crossVectors(n, u).normalize() };
 }
-export interface SnapHit3 { p: V; kind: SnapKind; src: Src }
-export interface CurveHit { src: Src; c: Curve; p: V }
+interface SnapHit3 { p: V; kind: SnapKind; src: Src }
+interface CurveHit { src: Src; c: Curve; p: V }
 type Scan = { snap: SnapHit3 | null; curve: CurveHit | null };
 /** 3B nesne yakalama + imlecin altındaki kenar. Mesafeler ekran pikselinde ölçülür; `from` dik / teğet için son noktadır. */
 export function scan(cur: Cursor, R: RCtx, on: Record<SnapKind, boolean> | null, from: V | null, pick: 'curve' | 'arc' | 'line' | null): Scan {
@@ -463,13 +463,13 @@ function rayPlane(ray: THREE.Ray, point: V, normal: V): V | null {
 /** Ölçülen nokta. sid: ait olduğu şekil · w: alındığı andaki dünya noktası (şekil silinirse ölçü orada kalır) · k: yakalama türü.
  *  l / bb: şeklin geometri koordinatındaki nokta ve kutu (geometri aynı kaldıysa nokta aynen budur).
  *  u / uf / ub: panelin ADIMSIZ çerçevesindeki nokta, kutu oranı ve kutu (adımsız şekilde l / f / bb ile aynı, yazılmaz) · sk: o anki adım dönüşümünün anahtarı. */
-export interface Anchor { sid: string | null; w: T3; l?: T3; f?: T3; bb?: number[]; k: SnapKind | 'free'; u?: T3; uf?: T3; ub?: number[]; sk?: string }
+interface Anchor { sid: string | null; w: T3; l?: T3; f?: T3; bb?: number[]; k: SnapKind | 'free'; u?: T3; uf?: T3; ub?: number[]; sk?: string }
 const stepKey = (S: THREE.Matrix4 | null) => (S ? S.elements.map(x => x.toFixed(4)).join(',') : '');
 const fracIn = (p: V, bb: THREE.Box3): T3 => {
   const sz = bb.getSize(V3()), fr = (v: number, mn: number, s: number) => (s < 1e-9 ? 0.5 : (v - mn) / s);
   return [fr(p.x, bb.min.x, sz.x), fr(p.y, bb.min.y, sz.y), fr(p.z, bb.min.z, sz.z)];
 };
-export function makeAnchor(p: V, src: Src | null, k: Anchor['k']): Anchor {
+function makeAnchor(p: V, src: Src | null, k: Anchor['k']): Anchor {
   if (!src) return { sid: null, w: t3(p), k };
   const l = p.clone().applyMatrix4(src.inv), bb = src.geo.boundingBox!;
   const a: Anchor = { sid: src.shape.id, w: t3(p), l: t3(l), f: fracIn(l, bb), bb: [...t3(bb.min), ...t3(bb.max)], k, sk: stepKey(src.S) };
@@ -511,7 +511,7 @@ function localOf(a: Anchor, s: Src): V {
   localCache.set(a, { geo, S: s.S, p });
   return p;
 }
-export function anchorPoint(a: Anchor, R: RCtx): V {
+function anchorPoint(a: Anchor, R: RCtx): V {
   const s = a.sid ? R.all.get(a.sid) : undefined;
   if (!s || !a.l || !a.f || !a.bb) return vt(a.w);
   return localOf(a, s).clone().applyMatrix4(s.m);
@@ -522,13 +522,13 @@ const quatOf = (sid: string | null, R: RCtx) => (sid ? R.all.get(sid)?.q : undef
 /** Doğrusal ölçünün yönünün saklandığı çerçeve = gövde ekseni: CAD'deki gibi yatay ölçü, ölçülen panel dönse de yatay kalır (uçlar panelle gider). */
 const frameOf = quatOf;
 /** Yaya bağlı ölçülerin kaynağı: merkez çapası + alındığı andaki yarıçap ve (gövde yerelinde) düzlem normali. */
-export interface ArcRef { c: Anchor; r: number; n: T3 }
-export interface ArcRes { c: V; n: V; r: number; a: V; b: V; sweep: number; closed: boolean; u: V; v: V }
+interface ArcRef { c: Anchor; r: number; n: T3 }
+interface ArcRes { c: V; n: V; r: number; a: V; b: V; sweep: number; closed: boolean; u: V; v: V }
 const makeArcRef = (h: CurveHit): ArcRef => {
   const a = h.c as ArcC;
   return { c: makeAnchor(a.c, h.src, 'center'), r: a.r, n: t3(a.n.clone().applyQuaternion(h.src.q.clone().invert())) };
 };
-export function resolveArc(ref: ArcRef, R: RCtx): ArcRes {
+function resolveArc(ref: ArcRef, R: RCtx): ArcRes {
   const C = anchorPoint(ref.c, R), s = ref.c.sid ? R.all.get(ref.c.sid) : undefined, axes = axesOfQ(quatOf(ref.c.sid, R));
   let found: ArcC | null = null;
   if (s) for (const c of worldCurves(s)) if (c.t === 'a' && c.c.distanceTo(C) < 0.05 && (!found || Math.abs(c.r - ref.r) < Math.abs(found.r - ref.r))) found = c;
@@ -544,11 +544,11 @@ export function resolveArc(ref: ArcRef, R: RCtx): ArcRes {
 
 // ── DELİK: çap + derinlik ──
 /** Deliğin ölçüsü. through: boydan boya · depth: kör delikte derinlik (bulunamadıysa null) · from: panelin delik kaydı mı, geometriden mi. */
-export interface HoleInfo { d: number; depth: number | null; through: boolean; from: 'record' | 'shape' }
+interface HoleInfo { d: number; depth: number | null; through: boolean; from: 'record' | 'shape' }
 const holeCache = new WeakMap<THREE.BufferGeometry, Map<string, HoleInfo | null>>();
 /** Ağzının (ya da dibinin) dairesi verilen deliğin çapı ve derinliği (dünya koordinatında daire). Önce panelin delik kaydı (motorun yazdığı:
  *  bağlayıcı, ayak delikleri — üretimdeki değer), yoksa geometride aynı eksende aynı çaplı dairelerin eksen boyunca açıklığı. */
-export function holeInfo(s: Src, cW: V, nW: V, rW: number): HoleInfo | null {
+function holeInfo(s: Src, cW: V, nW: V, rW: number): HoleInfo | null {
   const k = s.m.getMaxScaleOnAxis() || 1, C = cW.clone().applyMatrix4(s.inv), N = nW.clone().transformDirection(s.inv).normalize(), r = rW / k;
   const recs = (s.shape as Shape & { holes?: { id: string; entry: number[]; dir: number[]; diameter: number; depth: number; through: boolean }[] }).holes ?? [];
   const key = `${C.toArray().map(v => v.toFixed(2)).join(',')}|${N.toArray().map(v => Math.abs(v).toFixed(3)).join(',')}|${r.toFixed(2)}|${recs.map(h => `${h.id}:${h.diameter}:${h.depth}:${h.through}`).join(';')}`;
@@ -586,14 +586,14 @@ export function holeInfo(s: Src, cW: V, nW: V, rW: number): HoleInfo | null {
 }
 const hd = (v: number) => fmt(v, get().style.prec);
 /** Delik yazısı — ölçü etiketi (CAD dili): "Ø 35 ↧ 13" · "Ø 8 THRU" · derinlik yoksa "Ø 8". */
-export const holeLabel = (h: HoleInfo) => `Ø ${hd(h.d)}${h.through ? ' THRU' : h.depth !== null ? ` ↧ ${hd(h.depth)}` : ''}`;
+const holeLabel = (h: HoleInfo) => `Ø ${hd(h.d)}${h.through ? ' THRU' : h.depth !== null ? ` ↧ ${hd(h.depth)}` : ''}`;
 /** Delik — düz dille (durum çubuğu, okuma kutusu). */
-export const holeWords = (h: HoleInfo) =>
+const holeWords = (h: HoleInfo) =>
   `Ø ${hd(h.d)} · ${h.through ? `through${h.depth !== null ? ` (${hd(h.depth)} mm)` : ''}` : h.depth !== null ? `depth ${hd(h.depth)}` : 'depth unknown'}`;
 const holeOfHit = (h: CurveHit) => (h.c.t === 'a' && h.c.closed ? holeInfo(h.src, h.c.c, h.c.n, h.c.r) : null);
 
 // ═════════════════════════════════════════════════ 4. ÖLÇÜ MODELİ · ÇİZİMİ ════════════════════════════════════════════
-export type AngSrc = { k: '3p'; v: Anchor; p1: Anchor; p2: Anchor } | { k: 'll'; a1: Anchor; b1: Anchor; a2: Anchor; b2: Anchor } | { k: 'arc'; arc: ArcRef };
+type AngSrc = { k: '3p'; v: Anchor; p1: Anchor; p2: Anchor } | { k: 'll'; a1: Anchor; b1: Anchor; a2: Anchor; b2: Anchor } | { k: 'arc'; arc: ArcRef };
 /** lin: ax = ölçülen yön (a'nın gövde yerelinde; null → hizalı), e = ölçü çizgisinin kaçıklık yönü, off = a'dan ölçü çizgisine uzaklık.
  *  ang: r = ölçü yayının yarıçapı; sa / sb = iki doğruda hangi yarı (dört açıdan biri); reflex = geniş taraf.
  *  rad / dia / arc / jog: ang = yay düzleminde yön, len = merkeze uzaklık. ord: axis = gösterilen koordinat, end = kılavuz ucu (gövde yerelinde). */
@@ -611,8 +611,8 @@ type NewDim = DistOmit<Dim, 'id'>;
 export type ArrowKind = 'open' | 'closed' | 'tick' | 'dot';
 /** Ölçü stili — boylar ekran pikselidir (yakınlaşınca yazı ve oklar aynı boyda kalır). */
 export interface DimStyle { text: number; arrow: number; arrowKind: ArrowKind; gap: number; over: number; prec: number; aprec: number; color: string; spacing: number }
-export const DEFAULT_STYLE: DimStyle = { text: 12, arrow: 9, arrowKind: 'open', gap: 5, over: 7, prec: 1, aprec: 1, color: '#1c1917', spacing: 26 };
-export interface DimDraw { lines: V[][]; arrows: { tip: V; dir: V }[]; text: string; at: V; value: number }
+const DEFAULT_STYLE: DimStyle = { text: 12, arrow: 9, arrowKind: 'open', gap: 5, over: 7, prec: 1, aprec: 1, color: '#1c1917', spacing: 26 };
+interface DimDraw { lines: V[][]; arrows: { tip: V; dir: V }[]; text: string; at: V; value: number }
 const AXIS = ['X', 'Y', 'Z'] as const;
 const label = (txt: string | undefined, measured: string) => (txt?.trim() ? txt.replace(/<>/g, measured) : measured);
 
@@ -774,11 +774,11 @@ function offsetFrame(d: V, axes: V[], view: V): { e: V; n: V } {
   const e = anyPerp(d);
   return { e, n: V3().crossVectors(d, e) };
 }
-export type LinLock = 0 | 1 | 2 | 'ali' | null;
+type LinLock = 0 | 1 | 2 | 'ali' | null;
 /** Doğrusal / hizalı ölçünün yönü ve yeri. Kilit yoksa kameraya dönük eksen düzleminde: imleç noktaların üstünde / altındaysa yatay,
  *  yanındaysa dikey ölçü (2B'deki kural); iki nokta yalnız derinlikte ayrılıyorsa derinlik ekseni. `allowAli` (DIM — CAD'deki gibi):
  *  imleç iki noktanın kutusunun KÖŞE bölgesinde ve iki noktayı birleştiren çizgiye dik doğrultudaysa (izdüşümü çizginin içinde) hizalı ölçü. */
-export function placeLinear(A: V, B: V, axes: V[], cur: Cursor, lock: LinLock, prevAxis: number | null, allowAli = false): { d: V; e: V; off: number; axis: number | null; ali: boolean } {
+function placeLinear(A: V, B: V, axes: V[], cur: Cursor, lock: LinLock, prevAxis: number | null, allowAli = false): { d: V; e: V; off: number; axis: number | null; ali: boolean } {
   const view = viewDirOf(cur.view), AB = B.clone().sub(A);
   let d: V, axis: number | null = null, ali = lock === 'ali';
   if (lock === 'ali') d = AB.lengthSq() < 1e-10 ? axes[0].clone() : AB.clone().normalize();
@@ -805,7 +805,7 @@ export function placeLinear(A: V, B: V, axes: V[], cur: Cursor, lock: LinLock, p
 // ═════════════════════════════════════════════════ 5. DEPO · SÜRÜCÜ ═══════════════════════════════════════════════════
 type PickKind = 'curve' | 'arc' | 'line' | 'dim' | 'lindim' | 'face';
 /** İmlecin çözülmüş hâli: nokta (+ çapası), yakalama türü, altındaki kenar / ölçü / yüz. */
-export interface Hit {
+interface Hit {
   p: V; anchor: Anchor; snap: SnapKind | null; /** yakalanan nokta imlecin dibinde mi (eğri üstündeyken gelen merkez / teğet değil) */ snapNear: boolean;
   src: Src | null; curve: CurveHit | null; dimId: string | null;
   face: { src: Src; faceIndex: number; p: V } | null; cur: Cursor; wpp: number;
@@ -820,8 +820,8 @@ interface Req {
 }
 type Ev = { k: 'pt'; h: Hit } | { k: 'opt'; key: string } | { k: 'num'; v: number } | { k: 'text'; s: string } | { k: 'enter' };
 type G<T = void> = Generator<Req, T, Ev>;
-export interface DimCursor { p: T3; snap: SnapKind | null; pick: boolean; wpp: number }
-export interface DimState {
+interface DimCursor { p: T3; snap: SnapKind | null; pick: boolean; wpp: number }
+interface DimState {
   dims: Dim[]; selection: string[]; visible: boolean; style: DimStyle; styleOpen: boolean;
   cmd: CmdView | null; cursor: DimCursor | null; preview: Preview | null;
   /** Ölçme komutlarının (DIST, AREA …) sahnede kalan sonucu — sonraki komuta / Esc'ye kadar. */
@@ -865,7 +865,7 @@ function dimAt(cur: Cursor, R: RCtx, only: (d: Dim) => boolean, tol = SNAP_PX + 
   return best;
 }
 /** İmleci isteğe göre çözer: yakalama → yüzey noktası → (hiçbiri yoksa) son noktadan / orijinden geçen, kameraya dönük düzlem. */
-export function resolveHit(cur: Cursor, r: Req | null): Hit {
+function resolveHit(cur: Cursor, r: Req | null): Hit {
   const R = rctx(), wantPt = !r || r.kind === 'point', pick = r?.pick ?? null;
   const curvePick = pick === 'curve' || pick === 'arc' || pick === 'line' ? pick : null;
   const sc = scan(cur, R, wantPt && !r?.noSnap ? snapsOn() : null, r?.from ?? null, curvePick);
@@ -888,7 +888,7 @@ const curvePts = (c: Curve): V[] => (c.t === 'l' ? [c.a, c.b] : c.pts);
 const objectFirst = (h: Hit) => !!h.curve && !(h.snapNear && (h.snap === 'endpoint' || h.snap === 'intersection' || h.snap === 'center'));
 function refresh() {
   const view: CmdView | null = gen && req && curDef
-    ? { id: curDef.id, label: curDef.label, prompt: req.prompt, opts: req.opts ?? [], def: req.def, kind: req.kind === 'text' ? 'value' : req.kind, hasBase: !!req.from, num: !!req.num } : null;
+    ? { id: curDef.id, label: curDef.label, prompt: req.prompt, opts: req.opts ?? [], def: req.def, kind: req.kind === 'text' ? 'value' : req.kind, num: !!req.num } : null;
   let cursor: DimCursor | null = null, preview: Preview | null = null;
   if (gen && req && lastCur && req.kind !== 'value' && req.kind !== 'text') {
     const h = lastHit = resolveHit(lastCur, req);
@@ -989,7 +989,7 @@ export function dimDelete(): boolean {
   set({ dims: st.dims.filter(d => !st.selection.includes(d.id)), selection: [] });
   return true;
 }
-export function eraseAllDims() { if (!get().dims.length) return; cancelDim(); pushUndo(); set({ dims: [], selection: [], result: null }); }
+function eraseAllDims() { if (!get().dims.length) return; cancelDim(); pushUndo(); set({ dims: [], selection: [], result: null }); }
 export function selectDim(id: string | null, additive = false) {
   if (gen) return;
   set(s => ({ selection: id === null ? [] : additive ? (s.selection.includes(id) ? s.selection.filter(x => x !== id) : [...s.selection, id]) : [id] }));
@@ -1602,10 +1602,10 @@ function* visCmd(): G { const v = !get().visible; set({ visible: v }); say(v ? '
 function* clearCmd(): G { const n = get().dims.length; eraseAllDims(); say(n ? `${n} dimension${n > 1 ? 's' : ''} erased.` : 'No dimensions to erase.'); }
 /* eslint-enable require-yield */
 
-export interface DimCmd { id: string; label: string; group: 'dim' | 'series' | 'measure' | 'edit'; aliases: string[]; tip: string; run: (c: Ctx) => G; /** durum çubuğundaki adım adları */ steps?: string[] }
+interface DimCmd { id: string; label: string; group: 'dim' | 'series' | 'measure' | 'edit'; aliases: string[]; tip: string; run: (c: Ctx) => G; /** durum çubuğundaki adım adları */ steps?: string[] }
 const C = (id: string, label: string, group: DimCmd['group'], tip: string, run: (c: Ctx) => G, aliases: string[] = [], steps?: string[]): DimCmd => ({ id, label, group, tip, run, aliases, steps });
 const PTS = ['First point', 'Second point', 'Place'];
-export const DIM_COMMANDS: DimCmd[] = [
+const DIM_COMMANDS: DimCmd[] = [
   C('DIM', 'Dimension', 'dim', 'One tool for all — click an edge, a circle or two points', dimCmd, [], ['Edge or corner', 'Place']),
   C('DIMLINEAR', 'Linear', 'dim', 'Distance along X, Y or Z', linearCmd('DIMLINEAR', 'lin'), ['DLI', 'DIMLIN'], PTS),
   C('DIMALIGNED', 'Aligned', 'dim', 'True distance between two points', linearCmd('DIMALIGNED', 'ali'), ['DAL'], PTS),
@@ -1631,4 +1631,4 @@ export const DIM_COMMANDS: DimCmd[] = [
   C('DIMVIS', 'Show / hide', 'edit', 'Show or hide all dimensions', visCmd, ['DIMHIDE', 'DIMSHOW']),
   C('DIMCLEAR', 'Erase all', 'edit', 'Erase every dimension', clearCmd),
 ];
-export const dimCommandById = (id: string) => DIM_COMMANDS.find(c => c.id === id);
+const dimCommandById = (id: string) => DIM_COMMANDS.find(c => c.id === id);

@@ -41,10 +41,10 @@ export type PanelPlane = 'side' | 'horizontal' | 'frontal' | 'any';
 /** Yüzeydeki yeri: otomatik tip seçimi bununla ayırır (üst yüzde öndeki dar şerit = ön kayıt gibi). */
 type PanelZone = 'full' | 'front' | 'rear' | 'top' | 'bottom' | /** otomatik seçilmez: yalnız elle (ya da hızlı gövdenin kendi parçası) */ 'pick';
 type PanelTypeGroup = 'carcass' | 'interior' | 'traverse' | 'plinth' | 'boxing' | 'corner' | 'drawer' | 'bay' | 'free';
-export interface PanelTypeDef { id: PanelTypeId; label: string; short: string; code: string; group: PanelTypeGroup; plane: PanelPlane; zone?: PanelZone; /** kopyada: çoğaltıldığı yerleşik tip */ base?: BasePanelTypeId }
+interface PanelTypeDef { id: PanelTypeId; label: string; short: string; code: string; group: PanelTypeGroup; plane: PanelPlane; zone?: PanelZone; /** kopyada: çoğaltıldığı yerleşik tip */ base?: BasePanelTypeId }
 
 /** Yerleşik tipler (kopyalar hariç — hepsi için `allPanelTypes`). */
-export const PANEL_TYPES: PanelTypeDef[] = [
+const PANEL_TYPES: PanelTypeDef[] = [
   { id: 'leftSide', label: 'Left side', short: 'Left side', code: 'LS', group: 'carcass', plane: 'side' },
   { id: 'rightSide', label: 'Right side', short: 'Right side', code: 'RS', group: 'carcass', plane: 'side' },
   { id: 'top', label: 'Top panel', short: 'Top', code: 'TP', group: 'carcass', plane: 'horizontal' },
@@ -99,7 +99,7 @@ const TYPE_BY_ID = new Map<string, PanelTypeDef>(PANEL_TYPES.map(t => [t.id, t])
 /** Kopyanın (ya da yerleşik tipin kendisinin) yerleşik tipi. */
 export const baseTypeOf = (id: PanelTypeId): BasePanelTypeId => id.split('~')[0] as BasePanelTypeId;
 export const isTypeCopy = (id: PanelTypeId | 'door' | null | undefined): boolean => !!id && id.includes('~');
-export const panelTypeCopies = (cfg: PanelTypeConfig = useAppStore.getState().panelTypeConfig): PanelTypeCopy[] => cfg.copies ?? [];
+const panelTypeCopies = (cfg: PanelTypeConfig = useAppStore.getState().panelTypeConfig): PanelTypeCopy[] => cfg.copies ?? [];
 /** Yerleşik tipin kopyaları (oluşturulma sırasıyla). */
 export const copiesOf = (base: BasePanelTypeId, cfg?: PanelTypeConfig): PanelTypeCopy[] => panelTypeCopies(cfg).filter(c => c.base === base);
 /** Tip tanımı. Kopya: tabanının tanımı + kendi adı (kod = taban kodu + sıra: FS2). Silinmiş kopya → undefined. */
@@ -302,7 +302,7 @@ export function panelTypeOf(vf: VirtualFace | undefined | null, st: St = useAppS
   if (!vf) return null;
   return liveType(vf.panelType, st.panelTypeConfig) ?? liveType(groupOfVf(vf, st)?.panelType, st.panelTypeConfig) ?? autoPanelType(vf, st);
 }
-export interface PanelTypeChoice { surface: PanelSurface; current: PanelTypeId; auto: PanelTypeId; manual: boolean; options: PanelTypeId[] }
+interface PanelTypeChoice { surface: PanelSurface; current: PanelTypeId; auto: PanelTypeId; manual: boolean; options: PanelTypeId[] }
 /** Satırdaki tip seçimi: yalnız o yüzeyin izinli tipleri (geçerli tip listede yoksa başa eklenir). */
 export function panelTypeChoice(vf: VirtualFace, st: St = useAppStore.getState()): PanelTypeChoice | null {
   const surface = surfaceOfVf(vf, st); if (!surface) return null;
@@ -360,8 +360,8 @@ export function setGroupPanelType(groupId: string, type: PanelTypeId | null): vo
 }
 
 // ═════════════════════════════════════════════════ 3. KENAR ROLLERİ ═════════════════════════════════════════════════
-export interface PanelEdgeInfo { role: PanelEdgeDir; dir: Vec3; length: number }
-export interface PanelOrientation {
+interface PanelEdgeInfo { role: PanelEdgeDir; dir: Vec3; length: number }
+interface PanelOrientation {
   plane: Exclude<PanelPlane, 'any'>; thickness: number;
   /** Geniş yüzlerin baktığı roller (kalınlık ekseninin + ve − ucu). */
   faces: [PanelEdgeDir, PanelEdgeDir];
@@ -437,7 +437,7 @@ export const defaultSetOf = (group: ConnectorGroup, sets: ConnectorLayoutSet[] =
 export const bodySetPick = (shapeId: string | null | undefined, group: ConnectorGroup, st: St = useAppStore.getState()): string | null | undefined =>
   (shapeById(shapeId, st.shapes)?.parameters?.quickBody as { connectorSets?: Partial<Record<ConnectorGroup, string | null>> } | undefined)?.connectorSets?.[group];
 /** Panelin ELLE seçimi: panelin kendi kaydı → raf / dikme grubunun kaydı → gövdenin seçimi. undefined = seçim yok (varsayılan) · null = yok. */
-export const panelSetPick = (vf: VirtualFace, group: ConnectorGroup, st: St = useAppStore.getState()): string | null | undefined => {
+const panelSetPick = (vf: VirtualFace, group: ConnectorGroup, st: St = useAppStore.getState()): string | null | undefined => {
   if (vf.connectorSets?.[group] !== undefined) return vf.connectorSets[group];
   const g = groupOfVf(vf, st)?.connectorSets?.[group];
   return g !== undefined ? g : bodySetPick(vf.shapeId, group, st);
@@ -516,7 +516,7 @@ export const panelEdgeFlip = (vf: VirtualFace, edge: PanelEdgeDir, ruleFlip: boo
 /* ───────── DELİK YÜZÜ (bağlayıcının yönü) ─────────
    Yüz delikleri (bağlayıcının "B face" işlemleri — ör. kam yuvası) dayanan panelin iki geniş yüzünden birine delinir. Tipin kenarı yüzü söyler
    (`flipFace`: false = varsayılan / görünmeyen yüz, bkz. hiddenFaceRole); panel kendi kaydıyla (`connectorFlip`) bütün kenarları için değiştirir. */
-export interface HoleFaceOption { flip: boolean; label: string }
+interface HoleFaceOption { flip: boolean; label: string }
 /** Tipin iki geniş yüzü, doğal sırayla (üst / alt · dış / iç · ön / arka) + her birinin `flipFace` karşılığı. */
 export function holeFaceOptions(type: PanelTypeId, plane: Exclude<PanelPlane, 'any'>): [HoleFaceOption, HoleFaceOption] {
   if (TYPE_BY_ID.get(baseTypeOf(type))?.group === 'boxing') return [{ flip: true, label: 'Visible face' }, { flip: false, label: 'Hidden face' }];
@@ -985,7 +985,7 @@ export const connectorUseCount = (id: string, sets: ConnectorLayoutSet[] = useAp
    boyunca bağlayıcı noktaları dizilir; her noktada bağlayıcının delikleri / operasyonları B'ye (yüz + uç) ve A'ya (temas yüzü) kesilir, modeli
    sahneye konur. Yalnız eksene hizalı (dönmemiş, düz) paneller; kapaklar birleşime girmez. Okunan geometri panelin BİÇİM ağıdır
    (Geometry.outlineGeometry: çizim uygulanmış, kanal / delik kesilmemiş). */
-export interface PanelJoint {
+interface PanelJoint {
   key: string; bId: string; aId: string; connector: Connector;
   /** Temas düzleminde, B kalınlığının ortasında, temasın BAŞLANGIÇ ucundaki nokta (gövde-yerel). */
   o: Vec3;
@@ -1002,7 +1002,7 @@ export interface PanelJoint {
 }
 /** Bükülmüş panelin (VF.bend) kayması: düz haldeki bir nokta, panelin dış normali `N` yönünde, o yerdeki ve o derinlikteki kesit çizgisinin
  *  kalkması kadar ötelenir. İki panelin delikleri AYNI ötelemeyi alır (karşılıklı hizalı kalır); yönleri değişmez. */
-export interface BendWarp { N: Vec3; L: Vec3; X0: number; h1: number; t: number; /** derinlik (mm, 1'e yuvarlı) → kesit çizgisi örnekleri */ at: (depth: number) => Array<{ x: number; y: number }> }
+interface BendWarp { N: Vec3; L: Vec3; X0: number; h1: number; t: number; /** derinlik (mm, 1'e yuvarlı) → kesit çizgisi örnekleri */ at: (depth: number) => Array<{ x: number; y: number }> }
 const _warps = new WeakMap<THREE.BufferGeometry, { key: string; w: BendWarp | null }>();
 function bendWarpOf(panel: Shape, vf0: VirtualFace, flat: THREE.BufferGeometry): BendWarp | null {
   const vf = bentVfOf(vf0);   // kendi bükümü ya da üstüne yaslandığı bükülmüş panelinki
@@ -1061,7 +1061,7 @@ function bentDelta(j: PanelJoint, s: number, off = 0, /** B'nin yüzündeki işl
 }
 /** Bükülmüş panelin birleşim / rol / bant hesaplarındaki DÜZ görünüşü: düz ayak izi geometri olarak, `curved` işareti olmadan. Öteki paneller
  *  aynen döner. (Bükme panelin katısını değiştirir; kenarları, rolleri ve komşuları düz paneldeki gibidir.) */
-export function flatPanelOf<T extends Shape | undefined | null>(panel: T, st: St = useAppStore.getState()): T {
+function flatPanelOf<T extends Shape | undefined | null>(panel: T, st: St = useAppStore.getState()): T {
   if (panel && !panel.parameters?.curved) {
     // Bükülmüş komşuya oturtulmuş panel: birleşim oturtulmadan önceki (düz) halinden okunur — iki panel düz halde yüz yüzedir.
     const fit = flatFitGeometry(panel);
@@ -1239,7 +1239,7 @@ function hiddenFaceRole(type: PanelTypeId, plane: Exclude<PanelPlane, 'any'>, bo
 }
 const _jointCache = new Map<string, { sig: string; joints: PanelJoint[] }>();
 /** Arkalıkla birleşimde bağlayıcı yalnız KALIN arkalıkta (mm; 18'lik levha — ölçü yuvarlaması payıyla). İnce arkalık çakılır / kanala girer. */
-export const BACK_CONNECTOR_MIN_T = 17.5;
+const BACK_CONNECTOR_MIN_T = 17.5;
 /** İki kutu gerçekten kesişiyor mu (her eksende `tol`'dan fazla). */
 const boxesCut = (a: CavityBox, b: CavityBox, tol = 0.05): boolean => [0, 1, 2].every(k => Math.min(a.max[k], b.max[k]) - Math.max(a.min[k], b.min[k]) > tol);
 /** Gövdenin tüm birleşimleri (kural + temas). Sonuç panel geometrileri / tipler / kütüphane değişene kadar saklanır. */
@@ -1349,7 +1349,7 @@ export function bodyJoints(bodyId: string, st: St = useAppStore.getState()): Pan
   return joints;
 }
 /** Bağlayıcı yüzey noktası → gövde-yerel konum + yüzeyin DIŞ normali (`s` = birleşim başlangıcından bağlayıcı noktasına mm). */
-export function jointSurfacePoint(j: PanelJoint, s: number, surface: ConnSurface, along: number, across: number, fromFace = false): { pos: Vec3; normal: Vec3 } {
+function jointSurfacePoint(j: PanelJoint, s: number, surface: ConnSurface, along: number, across: number, fromFace = false): { pos: Vec3; normal: Vec3 } {
   const k = s + along, off = surface === 'bFace' ? j.tB / 2 : fromFace ? j.tB / 2 - across : across, into = surface === 'bFace' ? across : 0;
   const pos = [0, 1, 2].map(x => j.o[x] + j.along[x] * k + j.t[x] * off + j.nIn[x] * into) as Vec3;
   // B'nin yüzündeki işlem (kam yuvası) birleşimin ekseniyle, ötekiler kendi yerleriyle kayar (karşılıklı delikler aynı `off`'tadır).
@@ -1456,7 +1456,7 @@ export const unitSpec = (u: ConnUnitCut): ToolSpec => ({
   k: 'unit', key: u.key, m: u.m,
   parts: [...u.canon.holes.map(holeSpec), ...u.canon.solids.map(c => c.spec)], fallback: [...u.real.holes.map(holeSpec), ...u.real.solids.map(c => c.spec)],
 });
-export interface PanelConnectorCuts {
+interface PanelConnectorCuts {
   /** Tüm delikler (delik kaydı + imza) ve tüm pocket / line katıları (imza). */
   holes: HoleCutter[]; solids: ConnSolidCut[];
   /** KESİM ARAÇLARI: çok parçalı noktalar birim olarak, tek parçalı noktalar `loose` içinde tek tek. */
@@ -1630,7 +1630,7 @@ export async function addSampleConnector(name = 'Connector 1', id?: string): Pro
   return c;
 }
 /** ÖRNEK dizilim: verilen bağlayıcı baştan + sondan 50 mm, 600 mm'den sonra ortaya. */
-export async function addSampleLayout(connectorId: string | null, name = 'Layout 1'): Promise<ConnectorLayoutSet> {
+async function addSampleLayout(connectorId: string | null, name = 'Layout 1'): Promise<ConnectorLayoutSet> {
   const set = newLayoutSet(name, connectorId);
   await saveLayoutSet(set);
   return set;
@@ -1653,7 +1653,7 @@ function legacyLines(lay: LegacyLayout | undefined, connectorId: string): Layout
   });
 }
 /** Açılışta bir kez: eski kenar kuralları (bağlayıcı + gömülü dizilim) dizilim kayıtlarına çevrilir; aynı içerik tek dizilim olur. */
-export async function migrateLegacyLayouts(): Promise<void> {
+async function migrateLegacyLayouts(): Promise<void> {
   const st = useAppStore.getState(), sets = [...st.connectorLayouts], byBody = new Map<string, string>();
   const next = mapEdgeRules(st.panelTypeConfig, list => {
     const old = (list as unknown as LegacyEdgeRule[]).filter(r => !(r as unknown as EdgeConnectorRule).layoutId && !!r.connectorId);
@@ -1687,7 +1687,7 @@ function splitTwoConnectorLine(l: LayoutLine): LayoutLine[] {
 const isLegacyLine = (l: LayoutLine): boolean => l.connector2Id !== undefined || l.use !== undefined || l.steps.some(s => s.c !== undefined) || l.points.some(p => p.c !== undefined);
 /** Açılışta bir kez: (a) iki bağlayıcılı eski satırlar ayrılır · (b) kenara ATANMIŞ dizilim (eski kayıt) → kenarın GRUBU; en çok kenarda
  *  kullanılan dizilim grubunun varsayılanı olur (panellerde elle seçim yokken önceki sonuca en yakın). */
-export async function migrateConnectorGroups(): Promise<void> {
+async function migrateConnectorGroups(): Promise<void> {
   const st = useAppStore.getState();
   let sets = st.connectorLayouts, setsTouched = false;
   if (sets.some(s => s.lines.some(isLegacyLine))) { sets = sets.map(s => (s.lines.some(isLegacyLine) ? { ...s, lines: s.lines.flatMap(splitTwoConnectorLine) } : s)); setsTouched = true; }
@@ -1915,7 +1915,7 @@ const catConnId = (key: string) => `conn-cat-${key}`, catSetId = (key: string) =
    Konum L'li basit ifade: 100 · L/2 · L/4+64 · L-(L/3) · L-((L/4)+64) · L-100-64 … ("L-" = arkadan). Bizde her eşik aralığı bir BOY ARALIĞI,
    her bölüm o aralıkta bir LİSTE satırı olur (ön / arka / orta + kesir: L/4 → ön, kesir 1/4). Bölümlerin eşikleri farklıysa aralıklar
    birleşik kesimlerine bölünür (aynı aralıkta iki bağlayıcı = iki satır). */
-export interface ArrSection { name: string; rows: Array<{ min: number; exprs: string[] }> }
+interface ArrSection { name: string; rows: Array<{ min: number; exprs: string[] }> }
 export function parseArr(text: string): ArrSection[] {
   const out: ArrSection[] = [];
   for (const raw of text.split(/\r?\n/)) {
@@ -1931,7 +1931,7 @@ export function parseArr(text: string): ArrSection[] {
   return out.filter(s => s.rows.length);
 }
 /** L'li ifade → a·L + b (yalnız + − × / ve parantez; L ile çarpılan / bölünen sayı). Okunamazsa null. */
-export function arrLinear(expr: string): { a: number; b: number } | null {
+function arrLinear(expr: string): { a: number; b: number } | null {
   const s = expr.replace(/\s+/g, '').toUpperCase(); let i = 0;
   type Lin = { a: number; b: number };
   const num = (): Lin | null => {
@@ -1959,7 +1959,7 @@ export function arrLinear(expr: string): { a: number; b: number } | null {
   return v && i === s.length ? v : null;
 }
 /** a·L + b → liste noktası: a = 0 önden · 1 arkadan · ½ ortadan · arası önden / arkadan kesir (L/4 → ön ¼ · L−(L/4) → arka ¼). */
-export function arrPoint(expr: string): LayoutPoint | null {
+function arrPoint(expr: string): LayoutPoint | null {
   const v = arrLinear(expr); if (!v || v.a < -1e-9 || v.a > 1 + 1e-9) return null;
   const r = (x: number) => Math.round(x * 10) / 10, a = v.a;
   if (Math.abs(a) < 1e-9) return { from: 'start', d: r(v.b) };
@@ -2046,7 +2046,7 @@ async function ensureCatModel(m: string): Promise<string | null> {
 }
 const CONN_CATALOG_KEY = 'yago.connectors.catalog', CONN_CATALOG_V = 5;
 /** Hazır bağlayıcılar + setleri. Sürüm değişmedikçe bir şey yapmaz. Bütün modeller eklenebildiyse sürüm yazılır (paket okunamadıysa yeniden denenir). */
-export async function seedCatalogConnectors(): Promise<void> {
+async function seedCatalogConnectors(): Promise<void> {
   let mark: { v?: number; ids?: string[] } = {};
   try { mark = JSON.parse(localStorage.getItem(CONN_CATALOG_KEY) ?? '{}') as typeof mark; } catch { /* bozuk kayıt: baştan */ }
   if ((mark.v ?? 0) >= CONN_CATALOG_V) return;
@@ -2204,11 +2204,11 @@ async function seedRecommendedRules(): Promise<void> {
  *  `band` = panel önizlemesinde BANTLI kenarın rengi (kenarın tam üstünde ince çizgi; etiket ve göstergedeki işaret de bu renk). */
 export const BAND_COLORS = { raw: '#b0855a', rawEdge: '#7f5b36', rawSoft: '#d9bf9f', rawPaint: '#6f4f31', band: '#2563eb' } as const;
 /** Kenar boyunun bu oranı başka panele dayanıyorsa kenar BİRLEŞİMDİR (bant atılmaz). */
-export const BAND_JOINT_COVER = 0.9;
+const BAND_JOINT_COVER = 0.9;
 /** Temas payı (mm): kenarla komşu panel arasındaki bu kadar boşluk dayanma sayılır (arkalık boşluğu 0,5 dahil). */
 const BAND_REACH = 0.75;
-export interface BandTypeDef { id: BandTypeId; label: string; short: string; group: PanelTypeGroup | 'door'; plane: PanelPlane }
-export const BAND_TYPES: BandTypeDef[] = [...PANEL_TYPES.map(({ id, label, short, group, plane }) => ({ id, label, short, group, plane })),
+interface BandTypeDef { id: BandTypeId; label: string; short: string; group: PanelTypeGroup | 'door'; plane: PanelPlane }
+const BAND_TYPES: BandTypeDef[] = [...PANEL_TYPES.map(({ id, label, short, group, plane }) => ({ id, label, short, group, plane })),
   { id: 'door', label: 'Door', short: 'Door', group: 'door', plane: 'frontal' }];
 export const bandTypeDef = (id: BandTypeId | null | undefined, cfg?: PanelTypeConfig): BandTypeDef | undefined => {
   const own = BAND_TYPES.find(t => t.id === id); if (own || !id || id === 'door') return own;
@@ -2216,7 +2216,7 @@ export const bandTypeDef = (id: BandTypeId | null | undefined, cfg?: PanelTypeCo
   return d && { id: d.id, label: d.label, short: d.short, group: d.group, plane: d.plane };
 };
 /** Panelin bant tipi: kapak → 'door' · baza seti → yok · ötekiler panel tipi. */
-export function bandTypeOf(vf: VirtualFace | undefined | null, st: St = useAppStore.getState()): BandTypeId | null {
+function bandTypeOf(vf: VirtualFace | undefined | null, st: St = useAppStore.getState()): BandTypeId | null {
   if (!vf || vf.plinthId) return null;
   return vf.doorGroupId ? 'door' : panelTypeOf(vf, st);
 }
@@ -2231,7 +2231,7 @@ export function bandRuleOf(type: BandTypeId | null | undefined, role: PanelEdgeD
 export const bandMm = (v: number): number => (Number.isFinite(v) && v > 0 ? Math.min(10, Math.round(v * 100) / 100) : 0);
 /** Bant kalınlığı yazısı (iki ondalığa kadar: 0.45 · 1 · 2). */
 export const fmtBand = (mm: number): string => String(Math.round(mm * 100) / 100);
-export function saveEdgeBandConfig(cfg: EdgeBandConfig): Promise<void> {
+function saveEdgeBandConfig(cfg: EdgeBandConfig): Promise<void> {
   useAppStore.getState().setEdgeBandConfig(cfg);
   return libraryPut('settings', { id: EDGE_BAND_CONFIG_ID, ...cfg });
 }
@@ -2262,7 +2262,7 @@ export function setVfEdgeBand(vfId: string, role: PanelEdgeDir, mm: number | und
 export const clearVfEdgeBands = (vfId: string): void => useAppStore.getState().updateVirtualFace(vfId, { edgeBands: undefined });
 
 /** Panelin bir kenarı (kalınlık yüzü). Konumlar gövde-yerel. */
-export interface BandEdge {
+interface BandEdge {
   /** `rol#sıra` (aynı role bakan yüzler dıştan içe sıralı). */
   key: string; role: PanelEdgeDir; curved: boolean;
   /** ÇENTİK kenarı: yüz, panelin o yöndeki en dış hizasından içeride (kolon / kiriş çentiği, L panelin iç köşesi). */
@@ -2275,7 +2275,7 @@ export interface BandEdge {
   band: number; source: 'manual' | 'joint' | 'rule' | 'none';
 }
 interface BandPaintEdge { n: THREE.Vector3; d: number; L: THREE.Vector3; l0: number; l1: number; on: boolean; cents: Array<{ c: THREE.Vector3; n: THREE.Vector3; r: number }> | null }
-export interface PanelBanding {
+interface PanelBanding {
   /** İçerik imzası: değişince görünüm (3B renkler, önizleme) yenilenir. */
   key: string; panelId: string; vfId: string; type: BandTypeId | null; edges: BandEdge[];
   /** Bitmiş ölçü ve KESİM ölçüsü (bant düşülmüş) — panelin kendi çerçevesinde [küçük eksen, büyük eksen] sırasıyla (önizlemenin en / boy sırası). */
@@ -2568,7 +2568,7 @@ export function bandRoles(b: PanelBanding | null): BandRoleSummary[] {
   return out;
 }
 /** Gövdenin bant toplamı: bant kalınlığı × kenar eni (panel kalınlığı) başına toplam boy (mm) ve kenar sayısı — kalın bant önce. */
-export interface BandTotal { band: number; width: number; length: number; edges: number }
+interface BandTotal { band: number; width: number; length: number; edges: number }
 export function bodyBandTotals(bodyId: string, st: St = useAppStore.getState()): { rows: BandTotal[]; joints: number; manual: number } {
   const rows: BandTotal[] = [];
   let joints = 0, manual = 0;

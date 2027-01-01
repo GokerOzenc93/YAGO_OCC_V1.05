@@ -42,7 +42,7 @@ export interface CatGroup { id: string; name: string; order: number }
 export interface CatCategory { id: string; name: string; group: string; order: number }
 interface Tree { v: 1; groups: CatGroup[]; cats: CatCategory[] }
 /** Silüet parçasının katmanı: b gövde (Body) · d kapak / çekmece (Door) · g cam · h donanım (ayak, kulp — panel olmayan parça). */
-export type PartKind = 'b' | 'd' | 'g' | 'h';
+type PartKind = 'b' | 'd' | 'g' | 'h';
 /** Firmanın Yago modülünde değiştirdiği kart alanları (null = alan silindi). */
 type Yama = Partial<Record<'name' | 'code' | 'cat' | 'placement' | 'params' | 'updated_at', unknown>>;
 export interface CatModule {
@@ -64,14 +64,14 @@ export interface CatModule {
 /** Yerleştirme pozu. `wall` / `mod` = yapıştığı duvar yüzü / komşu modül (yoksa null). */
 export interface Pose { o: Vec3; a: number; wall: string | null; mod: string | null; clash: boolean }
 export interface ModBox { id: string; o: Vec3; a: number; box: number[] }
-export interface Placing {
+interface Placing {
   /** silüeti gezen modül — girilen ölçüye göre boyutlanmış */ item: CatModule; busy: boolean; snap: 'wall' | 'module' | 'both' | null; clash: boolean;
   /** KOPYA: sahnedeki bu modülün kopyası yerleşiyor (katalog kaydı değil — bkz. startCopyPlacing) */ copyOf?: string;
   /** kopyada kutunun altının yerden yüksekliği (kaynağınki); katalogda yok: alt dolap zeminde, üst dolap `wallBase`te */ base?: number;
 }
 
 /** `shapeId`: sahnedeki geçici gövde (kurulurken null) · `sig`: açılıştaki dökümü (değişti mi diye). */
-export interface ModuleEdit { id: string; shapeId: string | null; phase: 'open' | 'ready' | 'close'; sig: string }
+interface ModuleEdit { id: string; shapeId: string | null; phase: 'open' | 'ready' | 'close'; sig: string }
 interface CatalogState {
   loaded: boolean; loading: boolean; err: string | null;
   groups: CatGroup[]; cats: CatCategory[];
@@ -175,7 +175,7 @@ async function writeTree(): Promise<void> {
   catch (e) { cset({ err: `The headings could not be saved — ${errText(e)}` }); }
 }
 /** Bekleyen ağaç yazımı bitene kadar bekler (modül kaydından önce: kart başlığından önce ağaç yazılmış olsun). */
-export async function flushTree(): Promise<void> {
+async function flushTree(): Promise<void> {
   if (treeTimer) { clearTimeout(treeTimer); treeTimer = 0; treeJob = treeJob.then(writeTree); }
   await treeJob;
 }
@@ -319,7 +319,7 @@ export async function deleteModule(id: string): Promise<boolean> {
 }
 /** Modülün tam dökümü (yerleştirirken; bir kez iner). */
 const packs = new Map<string, BodyPack>();
-export async function loadPack(m: CatModule): Promise<BodyPack | null> {
+async function loadPack(m: CatModule): Promise<BodyPack | null> {
   const hit = packs.get(m.id) ?? m.legacy?.pack;
   if (hit) return hit;
   const p = await files.getJson<BodyPack>(packPath(m.id), 'all');
@@ -503,7 +503,7 @@ export function sceneModBoxes(kind: 'snap' | 'stand' = 'snap'): ModBox[] {
    bir kez kurulur — kapatılmaz (bkz. RenderMode › TEK MOTOR: çizici silmek bazı sürücülerde GPU sürecini kilitliyor). */
 const STAGE_BG = '#efebe4';   // katalog kutucuğunun zemini (Materials ile aynı) — görsel kutucuğa kenarsız oturur
 /** Büyük önizleme (ayar kartı) ve kutucuk görseli (panelde ~147 px; 1× – 2× ekranlarda en az 1,5 kat küçültülerek gösterilir). */
-export const PREVIEW_PX = 1024, THUMB_PX = 448;
+const PREVIEW_PX = 1024, THUMB_PX = 448;
 type PostLibs = {
   EffectComposer: typeof import('three/examples/jsm/postprocessing/EffectComposer.js').EffectComposer;
   RenderPass: typeof import('three/examples/jsm/postprocessing/RenderPass.js').RenderPass;
@@ -595,7 +595,7 @@ function frameCamera(box: THREE.Box3, fill = 0.84): THREE.PerspectiveCamera {
  *  NETLİK: zemin DÜZ (kutucuğun rengi, kararma yok); panellerin
  *  kenarları ince koyu çizgiyle çizilir (beyaz levha açık zeminde kaybolmaz); her boy KENDİ çözünürlüğünde çizilir (çizgi 1 piksel kalır,
  *  küçültmeyle bulanmaz) — kenar yumuşatma çoklu örneklemeyle. */
-export async function renderPreview(cap: Capture): Promise<{ full: Blob; thumb: Blob } | null> {
+async function renderPreview(cap: Capture): Promise<{ full: Blob; thumb: Blob } | null> {
   if (!cap.pieces.length) return null;
   const { gl, L } = await getStudio(), T = STUDIO, env = studioEnv(T);
   if (gl.getContext().isContextLost()) { studio = null; return null; }
@@ -699,7 +699,7 @@ function guessAxes(m: CatModule): Vec3 {
   return xd[0] + zw[0] + 100 < xw[0] + zd[0] ? [zw[1] * 3, 2, xd[1]] as Vec3 : [xw[1], 2, zd[1] * 3] as Vec3;
 }
 /** Silüeti yeni ölçüye taşır (motor çalışmadan): iki uçtaki kenarlar yerinde kalır, arası orantılı uzar; levha ve donanım kalınlığını korur. */
-export function resizeModule(m: CatModule, size: Vec3): CatModule {
+function resizeModule(m: CatModule, size: Vec3): CatModule {
   if (size.every((v, i) => Math.abs(v - m.size[i]) < 1e-6) || !m.size.every(v => v > 0) || !size.every(v => v > 0)) return m;
   const axes = m.axes ?? guessAxes(m), kinds = kindsOf(m);
   const maps = [0, 1, 2].map(ax => {
@@ -770,15 +770,15 @@ function guessKinds(m: CatModule): string {
     return 'b';
   }).join('');
 }
-export function kindsOf(m: CatModule): string {
+function kindsOf(m: CatModule): string {
   const n = m.parts.length || 1;
   return m.kinds && m.kinds.length === n ? m.kinds : guessKinds(m);
 }
-export interface LineColours { b: string; d: string; g: string; h: string; line: string }
+interface LineColours { b: string; d: string; g: string; h: string; line: string }
 const mixHex = (hex: string, k: number): string => { const c = new THREE.Color(hex), w = new THREE.Color('#ffffff'); return `#${c.lerp(w, k).getHexString()}`; };
 /** Katman renkleri: katman yöneticisindeki Body / Door (/ Glass) katmanlarının rengi, çizgiler okunaklı kalsın diye beyaza doğru açılır
  *  (gövde çok açık, kapak belirgin). Katman yoksa hazır dolap katmanı renkleri. */
-export function lineColours(): LineColours {
+function lineColours(): LineColours {
   const ls = useAppStore.getState().accessoryLayers, of = (n: string, d: string) => ls.find(l => l.name.trim().toLowerCase() === n)?.color ?? d;
   const body = of('body', CABINET_LAYERS[0].color), door = of('door', CABINET_LAYERS[1].color), glass = of('glass', '#7fa6bd');
   return { b: mixHex(body, 0.78), d: mixHex(door, 0.34), g: mixHex(glass, 0.5), h: '#6f675f', line: '#2b2622' };
@@ -903,14 +903,14 @@ export function releaseModuleView(): void { stageModel?.dispose(); stageModel = 
 
 // ═════════════════════════════════════════ YERLEŞTİRME HESABI (duvara / dolaba yapışma) ═════════════════════════════════════════
 /** Duvara yapışma: modülün arkası duvara bu kadar yaklaşınca yapışır, bu kadar açılınca kopar (mm). */
-export const WALL_STICK = 220, WALL_RELEASE = 420;
+const WALL_STICK = 220, WALL_RELEASE = 420;
 /** Komşu dolaba yapışma: yan yüzler arası boşluk (mm) ve ön-arka hizada hoşgörü. */
-export const MOD_SNAP = 160, MOD_REACH = 140;
+const MOD_SNAP = 160, MOD_REACH = 140;
 /** Kanonik (x, z) → dünya, önü `a` açısına bakan çerçevede (three'nin Ry'siyle aynı). */
 export const rotXZ = (a: number, x: number, z: number): [number, number] => { const c = Math.cos(a), s = Math.sin(a); return [x * c + z * s, -x * s + z * c]; };
 const angDiff = (a: number, b: number) => { let d = (a - b) % (Math.PI * 2); if (d > Math.PI) d -= Math.PI * 2; if (d < -Math.PI) d += Math.PI * 2; return Math.abs(d); };
-export const faceKey = (f: WallFace) => `${f.id}:${Math.round(f.a[0])},${Math.round(f.a[1])}`;
-export interface PoseInput {
+const faceKey = (f: WallFace) => `${f.id}:${Math.round(f.a[0])},${Math.round(f.a[1])}`;
+interface PoseInput {
   box: number[]; placement: Placement; wallBase: number; alpha: number;
   /** imleçten sahneye ışın */ ro: Vec3; rd: Vec3;
   faces: WallFace[]; mods: ModBox[];

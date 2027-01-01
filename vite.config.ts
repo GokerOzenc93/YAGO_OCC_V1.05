@@ -1,6 +1,8 @@
 import { createHash } from 'node:crypto';
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
+import autoprefixer from 'autoprefixer';
+import tailwindcss from 'tailwindcss';
 import { readdirSync, statSync, readFileSync, writeFileSync, unlinkSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 
@@ -49,38 +51,15 @@ function hazirList() {
   };
 }
 
-/** İkonlar (src/cad/icons/*.svg) tek modülde: 'virtual:yago-icons' → { './icons/<ad>.svg': svg metni }. İkon değişince sayfa yenilenir. */
-function iconModule() {
-  const id = '\0yago-icons', dir = join(process.cwd(), 'src/cad/icons');
-  return {
-    name: 'yago-icons',
-    resolveId(s: string) { return s === 'virtual:yago-icons' ? id : null; },
-    load(this: { addWatchFile: (f: string) => void }, s: string) {
-      if (s !== id) return null;
-      const out: Record<string, string> = {};
-      for (const f of readdirSync(dir).filter(n => n.endsWith('.svg')).sort()) { const p = join(dir, f); this.addWatchFile(p); out[`./icons/${f}`] = readFileSync(p, 'utf8'); }
-      return `export default ${JSON.stringify(out)}`;
-    },
-  };
-}
-
 export default defineConfig({
   plugins: [
     // Büyük ekran dosyaları (200–600 KB) Babel'den geçmez: JSX'i esbuild çevirir, hazırlık ~10 kat kısalır. Karşılığı: bu dosyalar değişince
     // bileşen yerinde tazelenmez, sayfa yenilenir (açık çizim kaldığı yerden, son kayıttan açılır — main.tsx).
     react({ exclude: [/\/src\/(cad|erp)\//, /\/node_modules\//] }),
-    iconModule(),
     hazirList(),
     splitBigAssets(),
-    {
-      name: 'wasm-loader',
-      load(id) {
-        if (id.endsWith('.wasm')) {
-          return null;
-        }
-      }
-    }
   ],
+  css: { postcss: { plugins: [tailwindcss({ content: ['./index.html', './src/**/*.{ts,tsx}'] }), autoprefixer()] } },
   optimizeDeps: {
     exclude: ['replicad-opencascadejs', 'replicad'],
     /* BÜTÜN kütüphaneler sunucu açılışında, ADLARIYLA paketlenir (tarama sonucuna bırakılmaz). Çizim ekranı panelden tembel (lazy) açılır;
@@ -89,7 +68,7 @@ export default defineConfig({
        da yazılır. drei'den yalnız kullanılan bileşenlerin kendi dosyaları alınır: bütün paket (video, yüz izleme, istatistik …) paketlenmez. */
     include: [
       'react', 'react/jsx-runtime', 'react/jsx-dev-runtime', 'react-dom', 'react-dom/client', 'zustand', 'zustand/react/shallow', 'lucide-react',
-      // Ağ çekirdeği (delikleri görüntü ağından keser — src/cad/MeshKernel.ts): çizim açılırken yüklenir.
+      // Ağ çekirdeği (delikleri görüntü ağından keser — src/cad/CutWorker.ts): çizim açılırken yüklenir.
       'manifold-3d',
       'three', '@react-three/fiber',
       '@react-three/drei/core/Line', '@react-three/drei/web/Html', '@react-three/drei/core/OrbitControls', '@react-three/drei/core/GizmoHelper',
@@ -111,14 +90,7 @@ export default defineConfig({
       'three/examples/jsm/postprocessing/Pass.js'
     ]
   },
-  build: {
-    target: 'esnext',
-    rollupOptions: {
-      output: {
-        manualChunks: undefined
-      }
-    }
-  },
+  build: { target: 'esnext' },
   assetsInclude: ['**/*.wasm'],
   // Kesim işçisi (src/cad/CutWorker.ts) ES modülü olarak paketlenir: OCC paketini içe aktarır.
   worker: { format: 'es' },

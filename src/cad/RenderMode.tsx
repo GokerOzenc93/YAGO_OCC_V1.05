@@ -49,7 +49,7 @@ const denoiseSigma = (n: number) => (n < 1 ? 0 : Math.max(0, 2.6 * Math.sqrt(16 
 
 // ── durum (rozet + yürüme) ──
 type RenderStatus = { phase: 'off' | 'loading' | 'live' | 'refining' | 'done' | 'failed'; samples: number; note: string; walk: boolean; tracer: boolean };
-export const useRenderStatus = create<RenderStatus>(() => ({ phase: 'off', samples: 0, note: '', walk: false, tracer: true }));
+const useRenderStatus = create<RenderStatus>(() => ({ phase: 'off', samples: 0, note: '', walk: false, tracer: true }));
 const setStatus = (p: Partial<RenderStatus>) => {
   const s = useRenderStatus.getState();
   if (Object.entries(p).some(([k, v]) => s[k as keyof RenderStatus] !== v)) useRenderStatus.setState(p);
@@ -460,7 +460,7 @@ const walk = {
 };
 type Controls = { enabled: boolean; target: THREE.Vector3; update(): void } | null;
 /** Yürüme kipini açar / kapatır (rozet düğmesi, Esc). Gerekirse önce perspektif kameraya geçilir. */
-export function setWalk(on: boolean) {
+function setWalk(on: boolean) {
   if (on === walk.want) return;
   walk.want = on;
   setStatus({ walk: on });

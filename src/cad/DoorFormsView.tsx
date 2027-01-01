@@ -170,7 +170,7 @@ useDraft.subscribe((s, p) => {
 });
 
 // ── İşlem çizimi ──
-export function beginDraw(opId: string): void {
+function beginDraw(opId: string): void {
   const e = fget().edit; if (!e || live) return;
   const op = e.form.ops.find(o => o.id === opId); if (!op) return;
   patchEdit({ opId, back: op.face === 'back' });
@@ -212,7 +212,7 @@ function dropCut(opId: string): void {
   patchForm({ ops: removeOp(e.form.ops, opId) });
   if (e.opId === opId) patchEdit({ opId: live ? rest[0].id : null });
 }
-export function finishDraw(keep: boolean): void {
+function finishDraw(keep: boolean): void {
   if (!live || live.kind !== 'op') return;
   closePlane(keep);
   patchEdit({ stage: 'view', planeId: null });
@@ -221,7 +221,7 @@ export function finishDraw(keep: boolean): void {
   status('Turn the door to look at it · press Play to watch the knife');
 }
 // ── Bıçak ──
-export function beginKnife(cutter: FormCutter | null): void {
+function beginKnife(cutter: FormCutter | null): void {
   const e = fget().edit; if (!e || live) return;
   const knife = cutter ? clone(cutter) : newCutter();
   patchEdit({ knife, knifeFresh: !cutter });
@@ -229,7 +229,7 @@ export function beginKnife(cutter: FormCutter | null): void {
   status('Draw the outline of the knife: the dashed line is its centre, the bottom is its tip.', 'Knife');
 }
 /** `keep`: bıçak kütüphaneye yazılır (yeni bıçak seçili işleme takılır). */
-export async function finishKnife(keep: boolean): Promise<void> {
+async function finishKnife(keep: boolean): Promise<void> {
   if (!live || live.kind !== 'knife') return;
   closePlane(keep);
   const e = fget().edit, k = e?.knife;
@@ -245,7 +245,7 @@ export async function finishKnife(keep: boolean): Promise<void> {
 
 // ── Atölyeyi aç / kapat ──
 /** Sahne atölyeye çevrilir: açık araçlar kapanır, seçim bırakılır (gizli sahnede bir şey silinmesin), kamera kapağa gider. */
-export async function openFormShop(formId: string | null, cat = ''): Promise<void> {
+async function openFormShop(formId: string | null, cat = ''): Promise<void> {
   if (fget().edit) return;
   const src = formId ? fget().forms.find(f => f.id === formId) : undefined;
   if (formId && !src) return;
@@ -267,7 +267,7 @@ export async function openFormShop(formId: string | null, cat = ''): Promise<voi
   requestAnimationFrame(() => requestAnimationFrame(lookAtResult));
   status('Turn the door to look at it · press Play to watch the knife');
 }
-export async function closeFormShop(save: boolean): Promise<void> {
+async function closeFormShop(save: boolean): Promise<void> {
   const e = fget().edit; if (!e) return;
   if (live) { if (live.kind === 'knife') await finishKnife(save); else finishDraw(true); }
   const cur = fget().edit;

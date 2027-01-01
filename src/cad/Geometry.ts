@@ -84,7 +84,7 @@ export function axisDirToVec(a: string): THREE.Vector3 {
   return v;
 }
 
-export function axisLetterVec(axis: string): THREE.Vector3 {
+function axisLetterVec(axis: string): THREE.Vector3 {
   return new THREE.Vector3(axis === 'x' ? 1 : 0, axis === 'y' ? 1 : 0, axis === 'z' ? 1 : 0);
 }
 
@@ -95,7 +95,7 @@ export function dominantAxisLabel(v: { x: number; y: number; z: number }): strin
   return i === 0 ? (v.x > 0 ? 'X+' : 'X-') : i === 1 ? (v.y > 0 ? 'Y+' : 'Y-') : (v.z > 0 ? 'Z+' : 'Z-');
 }
 
-export const FLAT_NORMAL_THRESHOLD = 0.999;
+const FLAT_NORMAL_THRESHOLD = 0.999;
 export const isFlatNormal = (n: { x: number; y: number; z: number }, tol = FLAT_NORMAL_THRESHOLD) =>
   Math.abs(n.x) > tol || Math.abs(n.y) > tol || Math.abs(n.z) > tol;
 
@@ -129,7 +129,7 @@ export function getFacePlaneAxes(normal: THREE.Vector3): { u: THREE.Vector3; v: 
 }
 
 /** Düzlem üzerinde merkezli, 2H×2H köşe listesi (yarım-uzay kesicileri için). */
-export function hugeRectOnPlane(center: THREE.Vector3, n: THREE.Vector3, H: number): Vec3[] {
+function hugeRectOnPlane(center: THREE.Vector3, n: THREE.Vector3, H: number): Vec3[] {
   const { u, v } = getFacePlaneAxes(n);
   return [[-H, -H], [H, -H], [H, H], [-H, H]].map(([a, b]) => vec3(center.clone().addScaledVector(u, a).addScaledVector(v, b)));
 }
@@ -144,7 +144,7 @@ export function projRange(pts: Iterable<THREE.Vector3>, dir: THREE.Vector3): { m
   return { min, max };
 }
 
-export function fracInBox(box: THREE.Box3, p: Vec3): Vec3 {
+function fracInBox(box: THREE.Box3, p: Vec3): Vec3 {
   const fr = (a: number, b: number, x: number) => (Math.abs(b - a) < 1e-9 ? 0 : (x - a) / (b - a));
   const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
   return [clamp01(fr(box.min.x, box.max.x, p[0])), clamp01(fr(box.min.y, box.max.y, p[1])), clamp01(fr(box.min.z, box.max.z, p[2]))];
@@ -215,7 +215,7 @@ function vfUvBox(vf: VfLike) {
   return { n, u, v, uMin, uMax, vMin, vMax, nOff };
 }
 
-export function vfFracOfPoint(vf: VfLike | undefined | null, point: Vec3): Vec3 | undefined {
+function vfFracOfPoint(vf: VfLike | undefined | null, point: Vec3): Vec3 | undefined {
   if (!vf?.normal || !Array.isArray(vf.vertices) || vf.vertices.length < 3) return undefined;
   const b = vfUvBox(vf);
   const pw = new THREE.Vector3(...point);
@@ -320,7 +320,7 @@ export interface CoplanarFaceGroup {
 
 const angleDeg = (a: THREE.Vector3, b: THREE.Vector3) => Math.acos(Math.min(1, Math.max(-1, a.dot(b)))) * (180 / Math.PI);
 
-export function extractFacesFromGeometry(geometry: THREE.BufferGeometry): FaceData[] {
+function extractFacesFromGeometry(geometry: THREE.BufferGeometry): FaceData[] {
   const faces: FaceData[] = [];
   const positionAttribute = geometry.getAttribute('position');
   if (!positionAttribute) return faces;
@@ -459,7 +459,7 @@ export function groupIndexOfFace(groups: CoplanarFaceGroup[], faceIndex: number 
 }
 
 /** Yalnız gerçekten eğri (isCurved) gruplar en yakın aynı-eksenli düz gruba çekilir; coplanar eğik gruplar olduğu gibi kalır. */
-export function snapToFlatGroup(gi: number, groups: CoplanarFaceGroup[]): number {
+function snapToFlatGroup(gi: number, groups: CoplanarFaceGroup[]): number {
   if (gi < 0 || gi >= groups.length) return gi;
   const group = groups[gi];
   const n = group.normal.clone().normalize();
@@ -1084,7 +1084,7 @@ export const createPanelFromVirtualFace = async (
 export const halfSpaceSlab = (center: THREE.Vector3, planeN: THREE.Vector3, keepN: THREE.Vector3, H: number) =>
   createPanelFromVirtualFace(hugeRectOnPlane(center, planeN, H), vec3(keepN), H, 0);
 
-export function evaluateExpression(expression: string, context: Record<string, number>, fallback = 0): number {
+function evaluateExpression(expression: string, context: Record<string, number>, fallback = 0): number {
   try {
     let expr = expression.trim();
     Object.entries(context).forEach(([key, value]) => { expr = expr.replace(new RegExp(`\\b${key}\\b`, 'g'), value.toString()); });
@@ -1099,9 +1099,9 @@ export function evaluateExpression(expression: string, context: Record<string, n
 export type ParamType = 'free' | 'range' | 'list' | 'fixed';
 export interface ParamRule { type: ParamType; min?: number; max?: number; /** açılır listenin değerleri (küçükten büyüğe) */ options?: number[]; /** W / H / D açıklaması (özel parametreninki kendi `description`ı) */ desc?: string }
 export interface CustomParameter { id: string; name: string; expression: string; result: number; description: string; rule?: ParamRule }
-export type DimKey = 'W' | 'H' | 'D';
+type DimKey = 'W' | 'H' | 'D';
 export const DIM_KEYS: DimKey[] = ['W', 'H', 'D'];
-export const DIM_FIELD: Record<DimKey, 'width' | 'height' | 'depth'> = { W: 'width', H: 'height', D: 'depth' };
+const DIM_FIELD: Record<DimKey, 'width' | 'height' | 'depth'> = { W: 'width', H: 'height', D: 'depth' };
 export const DIM_DESC: Record<DimKey, string> = { W: 'Width', H: 'Height', D: 'Depth' };
 export const FREE_RULE: ParamRule = { type: 'free' };
 /** Arayüzde (Parameters · katalog kaydı · katalog kartı) tek satır parametre. `key`: W / H / D ya da özel parametrenin kimliği. */
@@ -1119,7 +1119,7 @@ export function solveCustomParams(list: CustomParameter[], dims: Record<DimKey, 
   return list.map(q => { const result = ruleValue(q.rule, evaluateExpression(q.expression, ctx)); if (q.name) ctx[q.name] = result; return q.result === result ? q : { ...q, result }; });
 }
 export const customParamsOf = (p: Record<string, unknown> | undefined | null): CustomParameter[] => (Array.isArray(p?.customParameters) ? p!.customParameters as CustomParameter[] : []);
-export const dimRulesOf = (p: Record<string, unknown> | undefined | null): Partial<Record<DimKey, ParamRule>> => (p?.paramRules as Partial<Record<DimKey, ParamRule>> | undefined) ?? {};
+const dimRulesOf = (p: Record<string, unknown> | undefined | null): Partial<Record<DimKey, ParamRule>> => (p?.paramRules as Partial<Record<DimKey, ParamRule>> | undefined) ?? {};
 /** "12,5" → "12.5" (ondalık virgül); ifadeye dokunmaz. */
 export const plainNum = (t: string): string => (/^\s*-?\d+,\d+\s*$/.test(t) ? t.replace(',', '.').trim() : t.trim());
 /** Gövdenin bütün parametreleri: W · H · D, sonra özel parametreler. */
@@ -1175,7 +1175,7 @@ export function removeBodyParam(id: string, key: string): void {
   if (P) useAppStore.getState().updateShape(id, { parameters: { ...P, customParameters: solveCustomParams(customParamsOf(P).filter(q => q.id !== key), { W: P.width || 0, H: P.height || 0, D: P.depth || 0 }) } });
 }
 
-export interface RebuiltBody {
+interface RebuiltBody {
   replicadShape: any; geometry: THREE.BufferGeometry;
   /** Çizim adımı olan gövdede: adımlar uygulanmadan ÖNCEKİ mesh (yüz çerçevesinin okunduğu) ve uygulanamayan adımlar. */
   sketchBase?: THREE.BufferGeometry; sketchErrors?: Record<string, string>;
@@ -1188,7 +1188,7 @@ export interface RebuiltBody {
 export type NotchSrc = 'col' | 'beam';
 /** Boşluğun yüzü: eksen + yön (boşluktan DIŞARI). Gövdenin o yüzdeki dış normali bunun tersidir. */
 export type NotchFaceKey = 'x-' | 'x+' | 'y-' | 'y+' | 'z-' | 'z+';
-export const NOTCH_FACE_KEYS: NotchFaceKey[] = ['x-', 'x+', 'y-', 'y+', 'z-', 'z+'];
+const NOTCH_FACE_KEYS: NotchFaceKey[] = ['x-', 'x+', 'y-', 'y+', 'z-', 'z+'];
 export interface NotchVoid { id: string; kind: NotchSrc; min: Vec3; max: Vec3 }
 export type NotchEndSide = 'lo' | 'hi';
 /** Ucun gövde paneliyle birleşimi: `through` = paneli geçer (yoksa arada biter); `ext` = geçtikten sonra dış yüzden öteye uzatma (mm) — yoksa
@@ -1204,7 +1204,7 @@ export interface NotchOpts {
 export interface NotchState { voids: NotchVoid[]; opts?: Record<string, NotchOpts>; /** hangi kural sürümüyle uygulandı (NotchService.NOTCH_RULES) */ rev?: number }
 export const NOTCH_GAP = 10;
 /** Boşluk gövde kenarına bundan yakın biterse kenara kadar açılır (arada panel sığmayan ince dilim kalmasın). */
-export const NOTCH_KEEP = 40;
+const NOTCH_KEEP = 40;
 export const notchStateOf = (p: Record<string, unknown> | undefined | null): NotchState => {
   const n = p?.notch as NotchState | undefined;
   return n && Array.isArray(n.voids) ? n : { voids: [] };
@@ -1262,7 +1262,7 @@ export async function rebuildBodySolid(body: { parameters?: any }, size?: BoxSiz
   return { replicadShape: shape, geometry: convertReplicadToThreeGeometry(shape), sketchBase, sketchErrors };
 }
 
-export interface ApplyShapeChangesParams {
+interface ApplyShapeChangesParams {
   selectedShape: any;
   width: number; height: number; depth: number;
   rotX: number; rotY: number; rotZ: number;
@@ -1417,7 +1417,7 @@ export function swingPoints(pts: Point2D[], hinge: Point2D, ins: number, minLen 
 /* ───────── KAYIT ŞERİDİ (VirtualFace.railStrip) ─────────
    Yatay kayıt yüz konturunun bir kenarına bağlı şerittir: dış normali `n`, tohuma en yakın kenar; `setback`..`setback+size` içeri,
    kenar boyunca uçlar (+ `ext`). Serbest bölge bu şeride kırpılır. Kenar her regen'de yeniden bulunur (L konturda doğru yüz). */
-export interface RailStripClip { polygon: Point2D[]; center: Point2D; edge: { a: Point2D; b: Point2D } }
+interface RailStripClip { polygon: Point2D[]; center: Point2D; edge: { a: Point2D; b: Point2D } }
 /** `resolveExt` (motor regen'i): hedefli uzatmanın miktarını yeniden ölçer — `fromUV` = kenarın o ucunda bandın ortası (düzlem koord.). */
 export function clipRegionToRailStrip(
   polygon: Point2D[], ring2D: Point2D[], strip: RailStripSpec, u: THREE.Vector3, v: THREE.Vector3, seedUV: Point2D,
@@ -1506,7 +1506,7 @@ export function railLandingOnBody(faces: FaceData[], groups: CoplanarFaceGroup[]
   return best == null ? null : best - Math.max(0, to.depth) / dn;
 }
 /** Çokgenin `dir` ucunu T düzlemine getirir: ötedeyse kırpar, berideyse uç köşeleri taşır. */
-export function setPolygonEndAlong(verts: THREE.Vector3[], dir: THREE.Vector3, T: number): THREE.Vector3[] {
+function setPolygonEndAlong(verts: THREE.Vector3[], dir: THREE.Vector3, T: number): THREE.Vector3[] {
   if (verts.length < 3) return verts;
   const d = dir.clone().normalize();
   const pr = verts.map(p => p.dot(d)), mx = Math.max(...pr);
@@ -1521,7 +1521,7 @@ export function setPolygonEndAlong(verts: THREE.Vector3[], dir: THREE.Vector3, T
   return out.length >= 3 ? out : verts;
 }
 /** Dikey kayıt uç ölçüm noktası: yüz konturunun `dir` uç köşelerinin ortası (köşe çizgisi), VF düzleminden bant ortası kadar içeri. */
-export function railExtOrigin(contour: THREE.Vector3[], dir: THREE.Vector3, normal: THREE.Vector3, band: [number, number]): THREE.Vector3 {
+function railExtOrigin(contour: THREE.Vector3[], dir: THREE.Vector3, normal: THREE.Vector3, band: [number, number]): THREE.Vector3 {
   const d = dir.clone().normalize();
   const pr = contour.map(p => p.dot(d)), mx = Math.max(...pr);
   const ends = contour.filter((_, i) => pr[i] >= mx - 0.01);
@@ -2590,7 +2590,7 @@ export function panelHasRotation(panel: any): boolean {
 
 // Serbest bölge: geometri tam çokgen farkından (tırtıksız), grid yalnız karar verir.
 
-export interface FreeRegionResult {
+interface FreeRegionResult {
   u: THREE.Vector3; v: THREE.Vector3; planeN: number;
   ring2D: Point2D[]; footprints: Point2D[][]; touchingSiblingIds: string[];
   uMin: number; vMin: number; cw: number; ch: number; nx: number; ny: number;
@@ -3008,7 +3008,7 @@ function solveFreeRegion(q: FreeRegionInput): FreeRegionResult {
 
 type UpdateShape = (id: string, updates: Partial<Shape>) => void;
 
-export interface MoveTransformStep {
+interface MoveTransformStep {
   id: string;
   type: 'move';
   axis: AxisDir;
@@ -3144,7 +3144,7 @@ export function applyTransformSteps(basePosition: Vec3, baseRotation: Vec3, step
   return { position: vec3(pos), rotation: vec3(new THREE.Euler().setFromQuaternion(quat, 'XYZ')) };
 }
 
-export interface PanelMoveParams { panelShape: Shape; axis: AxisDir; value: number; updateShape: UpdateShape }
+interface PanelMoveParams { panelShape: Shape; axis: AxisDir; value: number; updateShape: UpdateShape }
 
 /** DYN: yüze göre ofset, yüz büyüyünce açıklık oranında ölçeklenir. FIXED: parent çerçevesinde MUTLAK konum. */
 export const executePanelMove = (p: PanelMoveParams) => addMoveStep(p, false);
@@ -3197,7 +3197,7 @@ async function executePanelMoveRef(
   return appendStep(fresh, step, updateShape);
 }
 
-export interface PanelRotateParams { panelShape: Shape; axis: AxisLetter; value: number; pivot: Vec3; updateShape: UpdateShape }
+interface PanelRotateParams { panelShape: Shape; axis: AxisLetter; value: number; pivot: Vec3; updateShape: UpdateShape }
 
 export async function executePanelRotate({ panelShape, axis, value, pivot, updateShape }: PanelRotateParams): Promise<boolean> {
   if (Math.abs(value) < 0.001) return false;
@@ -3441,7 +3441,7 @@ export function keepMainSolid<T>(shape: T, near?: THREE.Vector3): T {
 
 /** DÜZLEM KAYDIRMA — köşenin birim kayması: yüz düzlemi normali `n` boyunca 1 mm oynarken, iki komşu düzlemin (normalleri `ma`, `mb`) arakesiti
  *  üzerinde kalan köşe ne kadar kayar. Komşular yüze dikse sonuç `n` (düz extrude). Bozuksa (komşular paralel / yüze neredeyse paralel) null. */
-export function planeVertexShift(n: THREE.Vector3, ma: THREE.Vector3, mb: THREE.Vector3): THREE.Vector3 | null {
+function planeVertexShift(n: THREE.Vector3, ma: THREE.Vector3, mb: THREE.Vector3): THREE.Vector3 | null {
   const c = new THREE.Vector3().crossVectors(ma, mb), k = c.dot(n);
   if (Math.abs(k) < 1e-6) return null;
   return c.multiplyScalar(1 / k);
@@ -3879,7 +3879,7 @@ function upsertFaceStep(
   return { steps: idx >= 0 ? steps.map((s, i) => (i === idx ? step : s)) : [...steps, step], existed: idx >= 0, key };
 }
 
-export interface FaceExtrudeParams {
+interface FaceExtrudeParams {
   panelShape: Shape; faceGroupIndex: number; value: number; isFixed: boolean; updateShape: UpdateShape;
   clickPoint?: Vec3;
   /** Dimensions edit: düzlem kaydırma adımı (`ExtrudeStep.plane`). */ plane?: boolean;
@@ -3915,14 +3915,14 @@ export const REF_COLORS = {
    Kural (LegRule): her eksende çapa + mm öteleme, hacmin ön yönüne göre (u sağa, v öne). resolveLegRules çapayı iz çokgeninin
    gerçek kenarlarına göre düzeltir (L / pahlı / çukur şekiller), ayağı çokgenin içinde kıstırır. autoLegPoints köşelere rolüne göre ayak koyar. */
 export { pointInPoly, signedArea };
-export type LegAnchorX = 'left' | 'center' | 'right';
-export type LegAnchorZ = 'front' | 'center' | 'rear';
+type LegAnchorX = 'left' | 'center' | 'right';
+type LegAnchorZ = 'front' | 'center' | 'rear';
 export interface LegRule { ax: LegAnchorX; dx: number; az: LegAnchorZ; dz: number }
 export type Pt = { x: number; y: number };
-export type Facing = AxisDir;
+type Facing = AxisDir;
 
 const r1 = (v: number) => Math.round(v * 10) / 10;
-export const sameRule = (a: LegRule, b: LegRule) => a.ax === b.ax && a.az === b.az && Math.abs(a.dx - b.dx) < 0.05 && Math.abs(a.dz - b.dz) < 0.05;
+const sameRule = (a: LegRule, b: LegRule) => a.ax === b.ax && a.az === b.az && Math.abs(a.dx - b.dx) < 0.05 && Math.abs(a.dz - b.dz) < 0.05;
 
 /** 5 AYAKTA 5. AYAĞIN YERİ: 'centre' = gövdenin ortası (varsayılan, eski kayıtlar) · 'front' = ön kenarın ortası (önden mesafeyle). */
 export type LegFifth = 'centre' | 'front';
@@ -4005,7 +4005,7 @@ const clampIn = (v: number, lo: number, hi: number, R: number) => {
 };
 
 /** TEK KURAL → ön çerçevede nokta. `R` = ayak yarıçapı (iz içinde kalma payı). */
-export function resolveLegRule(rule: LegRule, poly: Pt[], R: number): Pt {
+function resolveLegRule(rule: LegRule, poly: Pt[], R: number): Pt {
   const e = polyExtent(poly);
   let u = along(rule.ax, e.x0, e.x1, rule.dx);
   let v = along(rule.az, e.y0, e.y1, rule.dz);
@@ -4047,7 +4047,7 @@ export const isFaceKind = (v: unknown): v is FaceKind => FACE_KINDS.includes(v a
 /** Yüz seçiminde gösterilen ad: özel görev varsa o, yoksa yön rolü. */
 export const faceRoleText = (f: { role: FaceRole; kind?: FaceKind }): string => (f.kind ? FACE_KIND_LABEL[f.kind] : FACE_ROLE_LABEL[f.role]);
 /** Ön yön vektörü (gövde-yerel x,z) ve sağ = up × front (önde durup gövdeye bakanın sağı). toFacing ile aynı çerçeve. */
-export function facingVectors(facing: Facing): { front: Pt; right: Pt } {
+function facingVectors(facing: Facing): { front: Pt; right: Pt } {
   switch (facing) {
     case 'z-': return { front: { x: 0, y: -1 }, right: { x: -1, y: 0 } };
     case 'x+': return { front: { x: 1, y: 0 }, right: { x: 0, y: -1 } };
@@ -4056,7 +4056,7 @@ export function facingVectors(facing: Facing): { front: Pt; right: Pt } {
   }
 }
 /** Yatay DIŞ normal (gövde-yerel x,z) → rol; eşitlikte (45°) ön/arka kazanır. */
-export function roleOfHorizontal(n: Pt, facing: Facing): FaceRole {
+function roleOfHorizontal(n: Pt, facing: Facing): FaceRole {
   const { front, right } = facingVectors(facing);
   const df = n.x * front.x + n.y * front.y, dr = n.x * right.x + n.y * right.y;
   return Math.abs(df) >= Math.abs(dr) - 1e-9 ? (df >= 0 ? 'front' : 'rear') : (dr > 0 ? 'right' : 'left');
@@ -4084,9 +4084,9 @@ export function cleanPoly(poly: Pt[], tol = 1e-3): Pt[] {
   }
   return out;
 }
-export interface PolyEdge { i: number; a: Pt; b: Pt; mid: Pt; d: Pt; n: Pt; len: number }
+interface PolyEdge { i: number; a: Pt; b: Pt; mid: Pt; d: Pt; n: Pt; len: number }
 /** Kenarlar (a→b), birim yön d ve birim DIŞ normal n (yönelim imzalı alandan). */
-export function polygonEdges(poly: Pt[]): PolyEdge[] {
+function polygonEdges(poly: Pt[]): PolyEdge[] {
   const ccw = signedArea(poly) > 0;
   const out: PolyEdge[] = [];
   for (let i = 0; i < poly.length; i++) {
@@ -4116,8 +4116,8 @@ const segDist = (q: Pt, a: Pt, b: Pt): number => {
 /* ───────── OTOMATİK KÖŞE DÜZENİ ─────────
    Her köşeyi kuran iki kenar kendi rolünün mesafesi kadar içeri ötelenir; kesişim ayak merkezidir (açıdan bağımsız: pah, L, U).
    5 = + merkez (fifth 'front' → ön kenar ortası), 6 = + ön / arka kenar ortası. Dikdörtgende eski legSpots düzeniyle birebir. */
-export interface AutoLegCfg { count: 4 | 5 | 6; side: number; front: number; rear: number; inner?: boolean; fifth?: LegFifth }
-export const offsetForRole = (r: FaceRole, cfg: Pick<AutoLegCfg, 'side' | 'front' | 'rear'>): number =>
+interface AutoLegCfg { count: 4 | 5 | 6; side: number; front: number; rear: number; inner?: boolean; fifth?: LegFifth }
+const offsetForRole = (r: FaceRole, cfg: Pick<AutoLegCfg, 'side' | 'front' | 'rear'>): number =>
   r === 'front' ? cfg.front : r === 'rear' ? cfg.rear : cfg.side;
 export function autoLegPoints(poly: Pt[], edges: EdgeRole[], cfg: AutoLegCfg, facing: Facing, R: number): Pt[] {
   const n = edges.length; if (n < 3) return [];
