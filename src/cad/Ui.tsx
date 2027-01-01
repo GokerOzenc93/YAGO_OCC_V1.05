@@ -917,7 +917,7 @@ function StockLinkBody({ kind, id, name, variants, metre }: { kind: LinkKind; id
 const SidebarRail: React.FC<{ activeTab: SidebarTab; hasShape: boolean }> = ({ activeTab, hasShape }) => {
   const s = useStoreFields('showFaceRoles', 'setShowFaceRoles', 'accessoryCategory', 'setAccessoryCategory', 'raycastMode', 'setRaycastMode', 'volumePickMode', 'setVolumePickMode', 'volumePickGroupId', 'volumePickAdjustable', 'doorPickMode',
     'setDoorPickMode', 'backPickMode', 'setBackPickMode', 'plinthPickMode', 'setPlinthPickMode', 'quickBodyMode', 'setQuickBodyMode',
-    'selectedShapeId', 'shapes', 'virtualFaces', 'volumePickBay', 'bayDraft', 'setBayDraft', 'splitTool', 'setSplitTool');
+    'selectedShapeId', 'shapes', 'virtualFaces', 'volumePickBay', 'bayDraft', 'setBayDraft', 'splitTool', 'setSplitTool', 'joinMode', 'setJoinMode');
   const sel = shapeById(s.selectedShapeId, s.shapes);
   // Hızlı gövde yerleşmişse düğme pasif: paneller listedeki Body satırından düzenlenir; hepsi silinince yeniden etkin.
   const bodyPlaced = !!sel && s.virtualFaces.some(f => f.shapeId === sel.id && !!f.quickBody);
@@ -938,6 +938,8 @@ const SidebarRail: React.FC<{ activeTab: SidebarTab; hasShape: boolean }> = ({ a
       title: bodyPlaced ? 'Body panels are already placed — open the Body row at the top of the list to revise them, or delete them to place again'
         : 'Quick body: corner joints, base (plain / legs / plinth) and back panel placed in one step' },
     { key: 'panel', label: 'Panel', icon: 'panel', title: 'Body panel: click a body face in the 3D view', ...toggle(s.raycastMode, s.setRaycastMode) },
+    { key: 'join', label: 'Join', icon: 'corner-join', ...toggle(s.joinMode, s.setJoinMode),
+      title: 'the corner pictures in the 3D view: click one and the other panel passes at that corner. Click here to hide or show them' },
     { key: 'shelf', group: 'Interior', label: 'Shelf', icon: 'shelf', title: 'Fixed shelf: click inside a cavity in the 3D view', ...volume('shelf') },
     { key: 'shelf-adj', label: 'Adjustable\nshelf', icon: 'shelf-adj', ...volume('shelf', true),
       title: 'Adjustable shelf: click inside a cavity — it rests on shelf pins (Movable connectors); choose the extra pin holes above / below on the left' },
@@ -989,7 +991,7 @@ const SidebarRail: React.FC<{ activeTab: SidebarTab; hasShape: boolean }> = ({ a
         <RailTool {...t} passive={(needShape && !hasShape) || !!disabled} />
       </React.Fragment>
     )) : null;
-  const active = (activeTab === 'parameters' ? params : activeTab === 'assembly' ? panels : accessories).find(t => t.active)?.key ?? '';
+  const active = (activeTab === 'parameters' ? params : activeTab === 'assembly' ? panels : accessories).find(t => t.active && t.key !== 'join')?.key ?? '';   // Join araç değil anahtardır: ray ona kaymaz
   return (
     <RailScroller watch={`${activeTab}:${active}`}>
       {group(params, 'parameters')}

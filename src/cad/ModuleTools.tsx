@@ -2460,7 +2460,7 @@ export function PanelSplitLayer(): React.ReactElement | null {
   return tool === 'split' ? <SplitTool /> : tool === 'union' ? <UnionTool /> : tool === 'bend' ? <BendTool /> : null;
 }
 
-// ═════════════════════════════════════════════════ KÖŞE DÜĞMELERİ (Edit › Assembly açıkken sahnede) ═════════════════════════════════════════════════
+// ═════════════════════════════════════════════════ KÖŞE DÜĞMELERİ (Assembly rayı › Join; Edit › Assembly açıkken sahnede) ═════════════════════════════════════════════════
 /* İki panelin buluştuğu her köşede bir düğme: üstünde köşenin resmi (turuncu = geçen parça). Tık → öteki parça geçer; sırayı ve uçları
    PanelGroupService › KÖŞE DEĞİŞTİRME hesaplar. Yazı yok: köşe düğmede, sahnede (yeni geçen panel yanıp söner, köşeye doğru uzar) ve parça
    listesinde (yer değiştiren satırlar kayar, ok ve turuncu çerçeveyle işaretlenir) görünür. */
@@ -2536,11 +2536,11 @@ const nextFrames = () => new Promise<void>(r => { const t = setTimeout(r, 200); 
 
 /** Köşe düğmeleri katmanı (CadApp, tuvalin içinde). Panel / raf / dikme satırı açıksa yalnız onun köşeleri; başka bir kart ya da araç açıksa hiçbiri. */
 export function CornerSwapLayer(): React.ReactElement | null {
-  const s = useStoreFields('selectedShapeId', 'shapes', 'virtualFaces', 'selectedPanelRow', 'selectedPanelGroupId', 'selectedDoorGroupId', 'selectedBackGroupId', 'splitTool', 'engineBusy');
+  const s = useStoreFields('selectedShapeId', 'shapes', 'virtualFaces', 'selectedPanelRow', 'selectedPanelGroupId', 'selectedDoorGroupId', 'selectedBackGroupId', 'splitTool', 'joinMode', 'engineBusy');
   const open = useSidebarNav(n => n.visible && n.tab === 'assembly'), busy = useSceneBusy();
   const [turn, setTurn] = useState<CornerJoint | null>(null), [fail, setFail] = useState<string | null>(null), [flash, setFlash] = useState<{ joint: CornerJoint; n: number } | null>(null), [hot, setHot] = useState<string | null>(null);
   const body = shapeById(s.selectedShapeId, s.shapes), id = body && body.type !== 'panel' ? body.id : null, row = s.selectedPanelRow === null ? null : rowVfId(s.selectedPanelRow);
-  const on = !!id && open && !busy && !s.splitTool && !s.selectedDoorGroupId && !s.selectedBackGroupId && (s.selectedPanelRow === null || !!row);
+  const on = s.joinMode && !!id && open && !busy && !s.splitTool && !s.selectedDoorGroupId && !s.selectedBackGroupId && (s.selectedPanelRow === null || !!row);
   const shown = useRef<CornerJoint[]>([]);
   const joints = useMemo(() => {
     if (!on) return [];

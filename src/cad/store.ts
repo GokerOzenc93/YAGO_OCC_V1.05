@@ -1489,6 +1489,8 @@ export interface AppState {
   /** HIZLI GÖVDE modu: köşe birleşimleri + taban (düz/ayaklı/bazalı) + arkalık tek seferde yerleştirilir. */
   quickBodyMode: boolean; setQuickBodyMode: (b: boolean) => void;
   /** Panel bölme / birleştirme / bükme aracı (Assembly rayı › Split · Union · Bend; sahnede PanelSplitLayer). */
+  /** JOIN: Assembly açıkken sahnedeki köşe düğmeleri (ModuleTools.CornerSwapLayer). Her açılışta açık gelir. */
+  joinMode: boolean; setJoinMode: (b: boolean) => void;
   splitTool: 'split' | 'union' | 'bend' | null; setSplitTool: (t: 'split' | 'union' | 'bend' | null) => void;
   /** Araç açılırken Panel kipinde seçili olan panel satırı (`vf-…`): araç seçimi temizler, Bend o panelle açılır (1. adımı yapılmış sayar). */
   splitSeed: string | null;
@@ -2202,6 +2204,7 @@ const appApi = createStore<AppState>(followBody((set, get) => ({
 
   quickBodyMode: false,
   setQuickBodyMode: (b) => set({ ...(b ? pickModesOff() : {}), quickBodyMode: b }),
+  joinMode: true, setJoinMode: (b) => set({ joinMode: b }),
   splitTool: null,
   splitSeed: null,
   setSplitTool: (t) => set(s => ({ ...(t ? { ...pickModesOff(), ...NO_GROUP_SEL } : {}), splitTool: t, splitSeed: t && typeof s.selectedPanelRow === 'string' ? s.selectedPanelRow : null })),

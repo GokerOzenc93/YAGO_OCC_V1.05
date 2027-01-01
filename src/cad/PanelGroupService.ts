@@ -3307,8 +3307,11 @@ function orderForCorner(bodyId: string, first: string[], second: string[], st = 
   /** [önce, sonra]: istenen köşe + değen çiftlerin bugünkü sırası. `turned` = sırası köşe ucu kaydıyla ters çevrilmiş çiftler: yeni sıra onları da
    *  karşılayabiliyorsa karşılar, yoksa kayıtları yeter. */
   const pairs: Array<[string, string]> = [...A].flatMap(a => [...B].map((b): [string, string] => [a, b])), turned: Array<[string, string]> = [];
+  // Hızlı gövdenin köşe çifti (yan ↔ üst / alt) uç payı yüzünden değmese de çifttir: sırası dönerse kayıtlı köşe ayarı da dönerdi.
+  const side = (f: VirtualFace) => /^(left|right)/.test(f.quickBody!), quickPair = (a: VirtualFace, b: VirtualFace) => !!a.quickBody && !!b.quickBody && side(a) !== side(b);
   for (const x of boxes) for (const y of boxes) {
-    if (rank.get(x.u)! >= rank.get(y.u)! || ![0, 1, 2].every(k => Math.min(x.b.max[k], y.b.max[k]) - Math.max(x.b.min[k], y.b.min[k]) > -0.6)) continue;
+    if (rank.get(x.u)! >= rank.get(y.u)!) continue;
+    if (!quickPair(x.f, y.f) && ![0, 1, 2].every(k => Math.min(x.b.max[k], y.b.max[k]) - Math.max(x.b.min[k], y.b.min[k]) > -0.6)) continue;
     if ((A.has(x.u) && B.has(y.u)) || (B.has(x.u) && A.has(y.u))) {
       // Gruptaki ÖTEKİ raf / dikme de bu panele değiyor: satır yer değiştirse o da bozulurdu → yalnız bu köşenin uçları yazılır.
       if (![x.f.id, y.f.id].every(id => first.includes(id) || second.includes(id))) return null;
