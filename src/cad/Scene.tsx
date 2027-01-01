@@ -61,7 +61,7 @@ import { SpaceLayer } from './Space';
 import { FORM_LINE, useForms, usePanelFormGeometry } from './DoorForms';
 import { RenderLayer, RenderBadge } from './RenderMode';
 import { setAccOpen, setCatOpen, setSpaceOpen, useDraft } from './Draft';
-import { OWN_OBC, ensurePanelUV, matMaps, matTexture, panelRtMat, reliefOf, setRawEdge, useMatChain, useMats, usePanelChain, usePanelLayer } from './MaterialService';
+import { studioCopy, OWN_OBC, ensurePanelUV, matMaps, matTexture, panelRtMat, reliefOf, setRawEdge, useMatChain, useMats, usePanelChain, usePanelLayer } from './MaterialService';
 import { MaterialPaintLayer } from './Materials';
 import { HandlePaintLayer } from './Hardware';
 import { bodyItemsOf, isItemBody, itemParts, solveItem, useItems } from './ItemService';
@@ -5786,12 +5786,7 @@ const ITEM_COLOR = '#b8bcc2';
 /** Modelin kendi malzemesinin SAHNE kopyası: donanım metalleriyle aynı stüdyoyu yansıtır (parlak cam / inox düz gri kalmasın). Dokular ortaktır;
  *  katalog resimleri ve render kipi asıl malzemeyi okur. */
 const _litMats = new WeakMap<THREE.Material, THREE.Material>();
-function litMat(m: THREE.Material, env: THREE.Texture): THREE.Material {
-  let c = _litMats.get(m) as THREE.MeshStandardMaterial | undefined;
-  if (!c) { c = m.clone() as THREE.MeshStandardMaterial; _litMats.set(m, c); }
-  if (c.envMap !== env) { c.envMap = env; c.envMapIntensity = 0.75; c.needsUpdate = true; }
-  return c;
-}
+const litMat = (m: THREE.Material, env: THREE.Texture): THREE.Material => studioCopy(_litMats, m, env, 0.75);
 const BodyItems: React.FC<{ shape: Shape }> = ({ shape }) => {
   const { accessoryLayers } = useStoreFields('accessoryLayers', 'drawerUnits', 'drawerBoxes', 'accessoryModels', 'doorGroups');   // çekmece yuvası / model kaydı bunlara bağlı
   const picked = useItems(s => s.picked), env = useMetalEnv();

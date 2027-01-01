@@ -1621,3 +1621,11 @@ export function targetOf(obj: THREE.Object3D): MatTarget | null {
   }
   return null;
 }
+
+/** Modelin kendi malzemesinin, verilen stüdyoyu yansıtan kopyası (asıl malzeme değişmez; dokular ortaktır). `cache` aynı kullanımın kopyalarını tutar. */
+export function studioCopy(cache: WeakMap<THREE.Material, THREE.Material>, m: THREE.Material, env: THREE.Texture, intensity: number): THREE.Material {
+  let c = cache.get(m) as THREE.MeshStandardMaterial | undefined;
+  if (!c) { c = m.clone() as THREE.MeshStandardMaterial; cache.set(m, c); }
+  if (c.envMap !== env) { c.envMap = env; c.envMapIntensity = intensity; c.needsUpdate = true; }
+  return c;
+}

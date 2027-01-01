@@ -1116,6 +1116,16 @@ function slabInfo(geo: THREE.BufferGeometry | undefined): SlabInfo | null {
    çentik dahil). Kapsam aralığı (köşelerin en küçük / en büyük değeri) yüzün İÇİNDEKİ boşluğu görmez: yan panelin köşesine radüs verilince
    ona dayanan üst panelin ucu önde artık boşa bakar, ama yan panelin yüzü hâlâ "boydan boya" görünürdü → bağlayıcı yerinde kalıyordu.
    Temas, birleşim çizgisi boyunca TAM olduğu aralıklara bölünür; her aralık kendi boyuyla ayrı dizilir. */
+/** Ağın k. üçgeni `ax = c` düzleminde mi; köşeleri `P`ye yazar. Pay dar: yayın teğetten çıkan ilk şeridi (köşeleri düzleme 0,2 mm) düzlemde
+ *  sayılırsa temas teğetin ötesine taşar. */
+function triOnPlane(pos: THREE.BufferAttribute, idx: THREE.BufferAttribute | null, k: number, ax: number, c: number, P: number[]): boolean {
+  for (let v = 0; v < 3; v++) {
+    const vi = idx ? idx.getX(k + v) : k + v;
+    P[v * 3] = pos.getX(vi); P[v * 3 + 1] = pos.getY(vi); P[v * 3 + 2] = pos.getZ(vi);
+    if (Math.abs(P[v * 3 + ax] - c) > 0.05) return false;
+  }
+  return true;
+}
 const _planeTris = new WeakMap<THREE.BufferGeometry, Map<string, Float64Array>>();
 /** Ağın `ax = c` düzlemindeki üçgenleri (üç köşesi de düzlemde), birleşim düzleminin 2B çerçevesinde: [boy, kalınlık] × 3 köşe. */
 function planeTris(geo: THREE.BufferGeometry, ax: number, c: number, a: number, t: number): Float64Array {
@@ -1126,14 +1136,7 @@ function planeTris(geo: THREE.BufferGeometry, ax: number, c: number, a: number, 
   const pos = geo.getAttribute('position') as THREE.BufferAttribute, idx = geo.getIndex(), n = idx ? idx.count : pos.count, out: number[] = [];
   const P = [0, 0, 0, 0, 0, 0, 0, 0, 0];
   for (let k = 0; k + 2 < n; k += 3) {
-    let on = true;
-    for (let v = 0; v < 3 && on; v++) {
-      const vi = idx ? idx.getX(k + v) : k + v;
-      P[v * 3] = pos.getX(vi); P[v * 3 + 1] = pos.getY(vi); P[v * 3 + 2] = pos.getZ(vi);
-      // Pay dar: yayın teğetten çıkan ilk şeridi (köşeleri düzleme 0,2 mm) düzlemde sayılırsa temas teğetin ötesine taşar.
-      if (Math.abs(P[v * 3 + ax] - c) > 0.05) on = false;
-    }
-    if (on) for (let v = 0; v < 3; v++) out.push(P[v * 3 + a], P[v * 3 + t]);
+    if (triOnPlane(pos, idx, k, ax, c, P)) for (let v = 0; v < 3; v++) out.push(P[v * 3 + a], P[v * 3 + t]);
   }
   const arr = new Float64Array(out);
   m.set(key, arr);
@@ -1211,13 +1214,7 @@ function endRangeAt(geo: THREE.BufferGeometry, ax: number, c: number, s: number)
   const pos = geo.getAttribute('position') as THREE.BufferAttribute, idx = geo.getIndex(), n = idx ? idx.count : pos.count;
   const P = [0, 0, 0, 0, 0, 0, 0, 0, 0], u = (ax + 1) % 3, w = (ax + 2) % 3;
   for (let k = 0; k + 2 < n; k += 3) {
-    let on = true;
-    for (let v = 0; v < 3 && on; v++) {
-      const vi = idx ? idx.getX(k + v) : k + v;
-      P[v * 3] = pos.getX(vi); P[v * 3 + 1] = pos.getY(vi); P[v * 3 + 2] = pos.getZ(vi);
-      if (Math.abs(P[v * 3 + ax] - c) > 0.05) on = false;
-    }
-    if (!on) continue;
+    if (!triOnPlane(pos, idx, k, ax, c, P)) continue;
     // Üçgenin dış yönü (sarım): yalnız `s` yönüne bakan yüz uçtur (aynı düzlemdeki ters yüz — çentik tavanı — sayılmaz).
     const nrm = (P[3 + u] - P[u]) * (P[6 + w] - P[w]) - (P[3 + w] - P[w]) * (P[6 + u] - P[u]);
     if (nrm * s <= 0) continue;

@@ -496,6 +496,13 @@ const KnifePick: React.FC<{ value: string; onPick: (id: string) => void; edit?: 
 };
 
 // ═════════════════════════════════════════ 4. SKETCH PANELİNDEKİ BLOKLAR (çizim sürerken) ═════════════════════════════════════════
+/** Kesimin derinliği; cepte (tarama) ayrıca iki geçiş arası. */
+const DepthCells: React.FC<{ op: FormOp }> = ({ op }) => (
+  <div className="fm-row">
+    <Cell label="Deep" value={op.depth} unit="mm" data="depth" title="How deep the tip of the knife goes — a number or a formula (T = thickness)" onCommit={v => patchOp(op.id, { depth: v.trim() || '0' })} />
+    {op.mode === 'pocket' && <Cell label="Step" value={String(op.step ?? 45)} unit="%" data="step" title="Distance between two passes, in percent of the knife's width" onCommit={v => patchOp(op.id, { step: mm(v, op.step ?? 45, 5, 100) })} />}
+  </div>
+);
 /** İşlem çiziliyor:
  *  bıçak (seçilir) · kesit (o bıçağın o derinlikte bıraktığı biçim) · nasıl · derinlik — değiştikçe sahnedeki sonuç da değişir — + parametreler (burada
  *  açılır / değiştirilir: çizim yeni değerlerle yeniden çözülür) + parametre adları (seçili çizgiye ölçü) + Bitti. */
@@ -563,10 +570,7 @@ const DrawHost: React.FC<{ tip: TipFn }> = () => {
         <div><div className="fm-cap">Knife</div><KnifePick value={op.cutterId} onPick={id => patchOp(op.id, { cutterId: id })} /></div>
         <CutSection cutter={cutter} depth={evalExpr(op.depth, vars)} t={form.t} mode={op.mode} />
         <div><div className="fm-cap">How</div><ModePick value={op.mode} onPick={m => patchOp(op.id, { mode: m })} /></div>
-        <div className="fm-row">
-          <Cell label="Deep" value={op.depth} unit="mm" data="depth" title="How deep the tip of the knife goes — a number or a formula (T = thickness)" onCommit={v => patchOp(op.id, { depth: v.trim() || '0' })} />
-          {op.mode === 'pocket' && <Cell label="Step" value={String(op.step ?? 45)} unit="%" data="step" title="Distance between two passes, in percent of the knife's width" onCommit={v => patchOp(op.id, { step: mm(v, op.step ?? 45, 5, 100) })} />}
-        </div>
+        <DepthCells op={op} />
         {err && opSketch(form.ops, op) && <div className="fm-err">{err}</div>}
         <div>
           <div className="fm-cap">Numbers</div>
@@ -699,10 +703,7 @@ const ShopPanel: React.FC<{ edit: FormEdit }> = ({ edit }) => {
                       <div><div className="fm-cap">How</div><ModePick value={op.mode} onPick={m => patchOp(op.id, { mode: m })} /></div>
                       <div><div className="fm-cap">Knife</div><KnifePick value={op.cutterId} onPick={id => patchOp(op.id, { cutterId: id })} edit /></div>
                       <CutSection cutter={cutter} depth={evalExpr(op.depth, vars)} t={form.t} mode={op.mode} />
-                      <div className="fm-row">
-                        <Cell label="Deep" value={op.depth} unit="mm" data="depth" title="How deep the tip of the knife goes — a number or a formula (T = thickness)" onCommit={v => patchOp(op.id, { depth: v.trim() || '0' })} />
-                        {op.mode === 'pocket' && <Cell label="Step" value={String(op.step ?? 45)} unit="%" data="step" title="Distance between two passes, in percent of the knife's width" onCommit={v => patchOp(op.id, { step: mm(v, op.step ?? 45, 5, 100) })} />}
-                      </div>
+                      <DepthCells op={op} />
                       <div className="fm-row" style={{ justifyContent: 'flex-end', gap: 2 }}>
                         {cutter && <button type="button" className="yd-btn sec" style={{ marginRight: 'auto' }} data-form-knife-open="" title="Change the shape of this knife" onClick={() => beginKnife(cutter)}><Pencil size={12} />Knife</button>}
                         <button type="button" className="yd-ib" title="Earlier" aria-label="Earlier" disabled={i === 0} onClick={() => move(op.id, -1)}><ChevronUp size={15} /></button>

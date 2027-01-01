@@ -2033,17 +2033,7 @@ export const Toolbar: React.FC<{ onOpenCatalog: () => void; edit?: React.ReactNo
                 </button>
                 {on && (
                   <div className="tb-drop" onMouseLeave={() => setActiveMenu(null)} style={MENU_DROP}>
-                    {menu.items.map((item, i) => item === '-'
-                      ? <div key={i} style={{ height: '1px', background: '#f0ede8', margin: '3px 0' }} />
-                      : (
-                        <button key={i} className="tb-mi" style={MENU_ITEM}
-                          onClick={() => { runMenu(item[1]); setActiveMenu(null); }}>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                            <span style={{ width: 16, display: 'inline-flex', color: T.textStrong }}>{item[0] && <Icon name={item[0]} size={16} />}</span><span>{item[1]}</span>
-                          </div>
-                          <span style={MENU_SHORTCUT}>{item[2]}</span>
-                        </button>
-                      ))}
+                    <MenuItems items={menu.items} onRun={name => { runMenu(name); setActiveMenu(null); }} />
                   </div>
                 )}
               </div>
@@ -2107,6 +2097,27 @@ const SelectModeSeg: React.FC<{ panel: boolean; compact: boolean; onPick: (panel
     })}
   </div>
 );
+/** Menü kartının satırları (masaüstü menüsü ve telefon menüsü): ikon · ad · kısayol; '-' ayraç. */
+const MenuItems: React.FC<{ items: MenuItem[]; onRun: (name: string) => void }> = ({ items, onRun }) => <>
+  {items.map((item, i) => (item === '-' ? <div key={i} style={{ height: '1px', background: '#f0ede8', margin: '3px 0' }} /> : (
+    <button key={i} className="tb-mi" style={MENU_ITEM} onClick={() => onRun(item[1])}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+        <span style={{ width: 16, display: 'inline-flex', color: T.textStrong }}>{item[0] && <Icon name={item[0]} size={16} />}</span><span>{item[1]}</span>
+      </div>
+      <span style={MENU_SHORTCUT}>{item[2]}</span>
+    </button>)))}
+</>;
+/** Açılır kartın kapanışı: dışına basınca, Esc ile ve pencere boyu değişince. `inside`: kartın ve düğmesinin seçicisi. */
+function useMenuDismiss(owner: string, open: boolean, inside: string, setOpen: (on: boolean) => void): void {
+  useEscapeOwner(owner, open);
+  useEffect(() => {
+    if (!open) return;
+    const down = (e: PointerEvent) => { const t = e.target as HTMLElement | null; if (!t?.closest?.(inside)) setOpen(false); };
+    const key = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); setOpen(false); } };
+    const offA = listen(window, { pointerdown: down, keydown: key }, true), offB = listen(window, { resize: () => setOpen(false) });
+    return () => { offA(); offB(); };
+  }, [open, inside, setOpen]);
+}
 /** GÖRÜNÜM KİPİ MENÜSÜ: düğme etkin kipin ikonunu gösterir; basınca aşağı doğru dört kip açılır (dolu · tel · X-ray · gerçek zamanlı render). */
 const VIEW_MODES: [ViewMode, IconName, string, string][] = [
   [ViewMode.SOLID, 'view-solid', 'Solid', 'Shaded panels with edges'],
@@ -2117,14 +2128,7 @@ const VIEW_MODES: [ViewMode, IconName, string, string][] = [
 const ViewModeMenu: React.FC<{ mode: ViewMode; onPick: (m: ViewMode) => void }> = ({ mode, onPick }) => {
   const [open, setOpen] = useState(false), btn = useRef<HTMLButtonElement>(null), [pos, setPos] = useState({ left: 0, top: 0 });
   const cur = VIEW_MODES.find(v => v[0] === mode) ?? VIEW_MODES[0];
-  useEscapeOwner('view-mode-menu', open);
-  useEffect(() => {
-    if (!open) return;
-    const down = (e: PointerEvent) => { const t = e.target as HTMLElement | null; if (!t?.closest?.('[data-view-menu]')) setOpen(false); };
-    const key = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); setOpen(false); } };
-    const offA = listen(window, { pointerdown: down, keydown: key }, true), offB = listen(window, { resize: () => setOpen(false) });
-    return () => { offA(); offB(); };
-  }, [open]);
+  useMenuDismiss('view-mode-menu', open, '[data-view-menu]', setOpen);
   const W = 236;
   return <>
     <button ref={btn} type="button" data-view-menu="btn" aria-haspopup="menu" aria-expanded={open} title={`View: ${cur[2]} — click to change`}
@@ -2162,14 +2166,7 @@ const ViewModeMenu: React.FC<{ mode: ViewMode; onPick: (m: ViewMode) => void }> 
 const PhoneMenu: React.FC<{ run: (label: string) => void }> = ({ run }) => {
   const [open, setOpen] = useState(false), [sec, setSec] = useState<string | null>(null), btn = useRef<HTMLButtonElement>(null);
   const [pos, setPos] = useState({ left: 8, top: PH_HEADER_H });
-  useEscapeOwner('phone-menu', open);
-  useEffect(() => {
-    if (!open) return;
-    const down = (e: PointerEvent) => { const t = e.target as HTMLElement | null; if (!t?.closest?.('[data-phone-menu]')) setOpen(false); };
-    const key = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); setOpen(false); } };
-    const offA = listen(window, { pointerdown: down, keydown: key }, true), offB = listen(window, { resize: () => setOpen(false) });
-    return () => { offA(); offB(); };
-  }, [open]);
+  useMenuDismiss('phone-menu', open, '[data-phone-menu]', setOpen);
   return <>
     <button ref={btn} type="button" data-phone-menu="btn" aria-expanded={open} aria-label="Menu" title="Menu — File · Edit · View · Place · Modify · Snap · Measure · Display · Settings · Report · Window · Help"
       onClick={() => { if (!open) { const r = btn.current!.getBoundingClientRect(); setPos({ left: Math.max(6, Math.round(r.left)), top: Math.round(r.bottom + 6) }); } setOpen(!open); }}
@@ -2189,16 +2186,7 @@ const PhoneMenu: React.FC<{ run: (label: string) => void }> = ({ run }) => {
                 <ChevronRight size={13} strokeWidth={2.2} style={{ transform: on ? 'rotate(90deg)' : 'none', transition: 'transform .16s', color: on ? '#ea580c' : '#a8a29e' }} />
               </button>
               {on && <div style={{ padding: '2px 0 4px 8px' }}>
-                {m.items.map((item, i) => item === '-'
-                  ? <div key={i} style={{ height: '1px', background: '#f0ede8', margin: '3px 0' }} />
-                  : (
-                    <button key={i} className="tb-mi" style={MENU_ITEM} onClick={() => { run(item[1]); setOpen(false); }}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                        <span style={{ width: 16, display: 'inline-flex', color: T.textStrong }}>{item[0] && <Icon name={item[0]} size={16} />}</span><span>{item[1]}</span>
-                      </div>
-                      <span style={MENU_SHORTCUT}>{item[2]}</span>
-                    </button>
-                  ))}
+                <MenuItems items={m.items} onRun={name => { run(name); setOpen(false); }} />
               </div>}
             </div>
           );

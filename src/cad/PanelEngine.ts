@@ -1805,28 +1805,26 @@ async function bendPanel(panelId: string, rp: OccShape, flat: THREE.BufferGeomet
     let yTop = path.yMax, yBot = path.yMin;
     for (const s of segs) for (const q of [s.a, s.b]) { if (q.y > yTop) yTop = q.y; if (q.y < yBot) yBot = q.y; }
     const far = yTop + 40, deep = t - yBot + 8;
-    let tall: OccShape = null;
-    for (const f of rp.faces as OccShape[]) {
-      if (String(f.geomType) !== 'PLANE') continue;
-      const nv = f.normalAt(), cv = f.center;
-      if (new THREE.Vector3(nv.x, nv.y, nv.z).normalize().dot(fr.N) < 0.999 || Math.abs(new THREE.Vector3(cv.x, cv.y, cv.z).dot(fr.N) - fr.h1) > 0.05) continue;
-      const pr = basicFaceExtrusion(f.clone().translate(vec3(fr.N.clone().multiplyScalar(far))), new Vector(vec3(fr.N.clone().multiplyScalar(-(far + deep)))));
-      tall = tall ? tall.fuse(pr) : pr;
-    }
+    /** Düz dış yüzün prizması: `far` kadar dışarıdan, düz dış yüzün `depth` kadar içine. */
+    const outerPrism = (depth: number): OccShape => {
+      let out: OccShape = null;
+      for (const f of rp.faces as OccShape[]) {
+        if (String(f.geomType) !== 'PLANE') continue;
+        const nv = f.normalAt(), cv = f.center;
+        if (new THREE.Vector3(nv.x, nv.y, nv.z).normalize().dot(fr.N) < 0.999 || Math.abs(new THREE.Vector3(cv.x, cv.y, cv.z).dot(fr.N) - fr.h1) > 0.05) continue;
+        const pr = basicFaceExtrusion(f.clone().translate(vec3(fr.N.clone().multiplyScalar(far))), new Vector(vec3(fr.N.clone().multiplyScalar(-(far + depth)))));
+        out = out ? out.fuse(pr) : pr;
+      }
+      return out;
+    };
+    const tall = outerPrism(deep);
     if (!tall) { console.warn('[YAGO][BÜKME] panelin düz dış yüzü bulunamadı, panel düz bırakıldı:', panelId); return null; }
     let out: OccShape = deepCopyShape(band).intersect(deepCopyShape(tall));
     // KAPAK, dışa bombe: uçlarda kesit eğik olduğundan iç köşe düz iç yüzün gerisine sarkar (t ÷ cos − t) ve gövdenin ön kenarına girer →
     // kapak düz iç yüzünün gerisine geçmez (yalnız o ince kama alınır; içe dönen çizimde dokunulmaz).
     if (door && path.yMin > -0.05) {
       try {
-        let front: OccShape = null;
-        for (const f of rp.faces as OccShape[]) {
-          if (String(f.geomType) !== 'PLANE') continue;
-          const nv = f.normalAt(), cv = f.center;
-          if (new THREE.Vector3(nv.x, nv.y, nv.z).normalize().dot(fr.N) < 0.999 || Math.abs(new THREE.Vector3(cv.x, cv.y, cv.z).dot(fr.N) - fr.h1) > 0.05) continue;
-          const pr = basicFaceExtrusion(f.clone().translate(vec3(fr.N.clone().multiplyScalar(far))), new Vector(vec3(fr.N.clone().multiplyScalar(-(far + t)))));
-          front = front ? front.fuse(pr) : pr;
-        }
+        const front = outerPrism(t);
         const clipped = front ? deepCopyShape(out).intersect(front) : null;
         if (clipped && measureVolume(clipped) > measureVolume(out) * 0.9) out = clipped;
       } catch (e) { console.warn('[YAGO][BÜKME] kapağın iç köşesi düzlenemedi:', panelId, errMsg(e)); }
@@ -3715,6 +3713,20 @@ async function rebuildOnce(parentShapeId: string, opts?: RebuildOpts): Promise<v
       let sketched: { rp: any; geometry: THREE.BufferGeometry } | null = null;
       let sketchErrors: Record<string, string> = {};
       let sketchArgs: { baseGeo: THREE.BufferGeometry; vars: Record<string, number> } | null = null;
+      /** Çizim adımlarını `rp`ye uygular. Sonuç saklanır: girdi katısı (`inputSig`), çerçeve ağı, adımlar ve formül değişkenleri (üst gövdenin
+       *  ölçüleri + özel parametreleri) aynıysa yeniden uygulanmaz. */
+      const runSketch = async (baseGeo: THREE.BufferGeometry, inputSig: string) => {
+        const vars = feats.some(f => f.mode === 'points') ? sketchVarsOf((shapeById(parentShapeId) ?? parentFresh)?.parameters) : {};
+        const sig = `${inputSig}|${meshSignature(baseGeo)}|${stepRot.toArray().map(x => x.toFixed(5)).join(',')}|${sketchFeaturesKey(feats)}|${JSON.stringify(vars)}`;
+        let hit = _sketchCache.get(panel.id);
+        if (!hit || hit.sig !== sig) {
+          const res = await applySketchFeatures(rp, baseGeo, feats, stepRot, vars);
+          hit = { sig, rp: res.applied ? res.shape : null, geometry: res.applied ? convertReplicadToThreeGeometry(res.shape) : null, errors: res.errors };
+          if (_sketchCache.size > 200) _sketchCache.clear();
+          _sketchCache.set(panel.id, hit);
+        }
+        return { sketched: hit.rp ? { rp: hit.rp, geometry: hit.geometry! } : null, sketchErrors: hit.errors, sketchArgs: { baseGeo, vars } };
+      };
       /* ÇİZİM ÖNCE, DELİK SONRA (çizim sonrası extrude'u olmayan çizimli panel): eskiden kanal / delikler önce kesilip çizim delikli katıya
          uygulanıyordu → (1) bağlayıcı / delik her değiştiğinde çizim de yeniden uygulanıyordu (imza delikli ağa bağlıydı), (2) delikler
          işçiye verilemiyordu (kesimden sonra katıya çizim uygulanacaktı) — çizimli panelde her bağlayıcı değişimi ana iş parçacığında
@@ -3728,18 +3740,7 @@ async function rebuildOnce(parentShapeId: string, opts?: RebuildOpts): Promise<v
         bareRp = rp;
         // Çerçeve ağı: kesilmemiş mesh; komşunun boşluğundan geçmiş panelde uzantı öncesi levha.
         const baseGeo = fitFrameGeo ?? bareGeo;
-        const vars = feats.some(f => f.mode === 'points') ? sketchVarsOf((shapeById(parentShapeId) ?? parentFresh)?.parameters) : {};
-        sketchArgs = { baseGeo, vars };
-        const sig = `S|${meshSignature(bareGeo)}|${meshSignature(baseGeo)}|${stepRot.toArray().map(x => x.toFixed(5)).join(',')}|${sketchFeaturesKey(feats)}|${JSON.stringify(vars)}`;
-        const hit = _sketchCache.get(panel.id);
-        if (hit && hit.sig === sig) { sketched = hit.rp ? { rp: hit.rp, geometry: hit.geometry! } : null; sketchErrors = hit.errors; }
-        else {
-          const res = await applySketchFeatures(rp, baseGeo, feats, stepRot, vars);
-          sketched = res.applied ? { rp: res.shape, geometry: convertReplicadToThreeGeometry(res.shape) } : null;
-          sketchErrors = res.errors;
-          if (_sketchCache.size > 200) _sketchCache.clear();
-          _sketchCache.set(panel.id, { sig, rp: sketched?.rp ?? null, geometry: sketched?.geometry ?? null, errors: sketchErrors });
-        }
+        ({ sketched, sketchErrors, sketchArgs } = await runSketch(baseGeo, `S|${meshSignature(bareGeo)}`));
         if (sketched) rp = sketched.rp;   // delikler çizimli katıdan kesilir
       }
       // Arkalık da: kalın arkalığın düz birleşiminde bağlayıcı delikleri (kanalı yok — `backGrooveCuttersFor` arkalığa boş döner). Kapak hariç.
@@ -3827,19 +3828,7 @@ async function rebuildOnce(parentShapeId: string, opts?: RebuildOpts): Promise<v
         preGeo = grooved ? grooved.geometry : meshed && meshed.shape === rp ? meshed.geometry : meshOf(rp);
         // Çerçeve ağı: kesilmemiş mesh; komşunun boşluğundan geçmiş panelde uzantı öncesi levha.
         const baseGeo = fitFrameGeo ?? ungrooved ?? preGeo;
-        // Parametric adımların formül değişkenleri üst gövdeden okunur (ölçüler + özel parametreler); değerleri önbellek anahtarına girer.
-        const vars = feats.some(f => f.mode === 'points') ? sketchVarsOf((shapeById(parentShapeId) ?? parentFresh)?.parameters) : {};
-        sketchArgs = { baseGeo, vars };
-        const sig = `${meshSignature(preGeo)}|${meshSignature(baseGeo)}|${stepRot.toArray().map(x => x.toFixed(5)).join(',')}|${sketchFeaturesKey(feats)}|${JSON.stringify(vars)}`;
-        const hit = _sketchCache.get(panel.id);
-        if (hit && hit.sig === sig) { sketched = hit.rp ? { rp: hit.rp, geometry: hit.geometry! } : null; sketchErrors = hit.errors; }
-        else {
-          const res = await applySketchFeatures(rp, baseGeo, feats, stepRot, vars);
-          sketched = res.applied ? { rp: res.shape, geometry: convertReplicadToThreeGeometry(res.shape) } : null;
-          sketchErrors = res.errors;
-          if (_sketchCache.size > 200) _sketchCache.clear();
-          _sketchCache.set(panel.id, { sig, rp: sketched?.rp ?? null, geometry: sketched?.geometry ?? null, errors: sketchErrors });
-        }
+        ({ sketched, sketchErrors, sketchArgs } = await runSketch(baseGeo, meshSignature(preGeo)));
         if (sketched) { ungrooved = ungrooved ?? preGeo; rp = sketched.rp; }
       }
 

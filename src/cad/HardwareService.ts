@@ -1317,14 +1317,18 @@ export function liftTrust(l: Pick<Lift, 'id' | 'updatedAt'>): 0 | 1 | 2 | null {
   return seed ? SEED_INFO[seed[0]][0] : null;
 }
 export const LIFT_TRUST_TITLE = TRUST_NOTE;
+/** Bu tarayıcıda daha önce eklenmiş hazır kayıtlar (kimlikleri + katalog sürümü): silinen hazır kayıt geri gelmesin diye tutulur. */
+function readSeen(key: string): { v: number; ids: string[] } {
+  try { const r = JSON.parse(localStorage.getItem(key) ?? 'null'); if (r && typeof r === 'object') return { v: Number(r.v) || 0, ids: Array.isArray(r.ids) ? r.ids : [] }; } catch { /* ilk kez */ }
+  return { v: 0, ids: [] };
+}
 /** KÜTÜPHANE AÇILIŞI: kayıt hiç yoksa her tipten bir örnek gelir (katlanır ve pistonlu örnek o kapak tipinin varsayılanı — menteşeler setten
  *  gelmeye devam eder); ardından hazır mekanizmalar bir kez eklenir (silinen geri gelmez, sürüm artınca dokunulmamışlar yenilenir). */
 export async function loadLiftLibrary(rec: { list?: Lift[] } | undefined): Promise<void> {
   let lifts = Array.isArray(rec?.list) ? rec!.list!.filter(l => l && l.id).map(normalizeLift) : null;
   const first = !lifts;
   if (!lifts) lifts = LIFT_SEED.map(([k, name, def], i) => seedLift(k, name, def, Date.now() + i));
-  let seen: { v: number; ids: string[] } = { v: 0, ids: [] };
-  try { const raw = JSON.parse(localStorage.getItem(LIFT_CATALOG_KEY) ?? 'null') as typeof seen | null; if (raw && typeof raw === 'object') seen = { v: Number(raw.v) || 0, ids: Array.isArray(raw.ids) ? raw.ids : [] }; } catch { /* ilk kez */ }
+  const seen = readSeen(LIFT_CATALOG_KEY);
   const stale = seen.v < LIFT_CATALOG_V;
   lifts = lifts.map(l => {
     if (!stale || l.updatedAt) return l;
@@ -2376,8 +2380,7 @@ export async function loadHangerLibrary(rec: { list?: Hanger[] } | undefined): P
   let list = Array.isArray(rec?.list) ? rec!.list!.filter(h => h && h.id).map(normalizeHanger) : null;
   const first = !list;
   if (!list) list = HANGER_SEED.map(([k, name, def], i) => seedHanger(k, name, def, Date.now() + i));
-  let seen: { v: number; ids: string[] } = { v: 0, ids: [] };
-  try { const raw = JSON.parse(localStorage.getItem(HANGER_CATALOG_KEY) ?? 'null') as typeof seen | null; if (raw && typeof raw === 'object') seen = { v: Number(raw.v) || 0, ids: Array.isArray(raw.ids) ? raw.ids : [] }; } catch { /* ilk kez */ }
+  const seen = readSeen(HANGER_CATALOG_KEY);
   const stale = seen.v < HANGER_CATALOG_V;
   list = list.map(h => {
     if (!stale || h.updatedAt) return h;

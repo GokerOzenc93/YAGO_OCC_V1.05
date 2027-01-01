@@ -24,7 +24,7 @@ import { initMeshCut, meshCutReady } from './CutWorker';
 import { type IconName } from './Icons';
 import { Icon, useAutoDispose, useSelMark } from './Ui';
 import { newAccessoryLayer, onAccessoryGeometry, saveAccessoryLayer } from './AccessoryService';
-import { useMats, useMatChain, useMatsTick, matForChain, skinMat, dressMat, ensureBoxUV, type MatChain } from './MaterialService';
+import { studioCopy, useMats, useMatChain, useMatsTick, matForChain, skinMat, dressMat, ensureBoxUV, type MatChain } from './MaterialService';
 import { setNotchSource, requestNotchSync } from './NotchService';
 import { useForms } from './DoorForms';
 import { type SceneItem, type SinkAsk, type SinkPose, type SinkWell, itemParts, setTopSinkSource, sinkInfo, useItems, wellCuts } from './ItemService';
@@ -4083,12 +4083,7 @@ const TileMesh: React.FC<{ s: SplashSolved; look: WallLook }> = React.memo(({ s,
 });
 /** Evye: kendi malzemesiyle (stüdyo yansımalı kopya). Tıklanınca evye seçilir; sığmıyorsa kırmızı çerçeve. */
 const _sinkMats = new WeakMap<THREE.Material, THREE.Material>();
-function sinkMat(m: THREE.Material, env: THREE.Texture): THREE.Material {
-  let c = _sinkMats.get(m) as THREE.MeshStandardMaterial | undefined;
-  if (!c) { c = m.clone() as THREE.MeshStandardMaterial; _sinkMats.set(m, c); }
-  if (c.envMap !== env) { c.envMap = env; c.envMapIntensity = 1; c.needsUpdate = true; }
-  return c;
-}
+const sinkMat = (m: THREE.Material, env: THREE.Texture): THREE.Material => studioCopy(_sinkMats, m, env, 1);
 const SINK_PLAIN = new THREE.MeshStandardMaterial({ color: '#b8bcc2', roughness: 0.4, metalness: 0.3, side: THREE.DoubleSide });
 const SinkMesh: React.FC<{ t: SpaceTop; s: TopSink; look: WallLook; bad: boolean }> = React.memo(({ t, s, look, bad }) => {
   const gl = useThree(x => x.gl), env = useMemo(() => spaceEnv(gl), [gl]), wire = useWire(), mark = useSelMark(look === 'sel'), [tick, setTick] = useState(0);

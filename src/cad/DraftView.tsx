@@ -21,7 +21,7 @@ import {
   pointerMove, profileLoops, selectEntity, setAids, setApply, setBodyPreview, setExtraSnap, setIsolate, setPanelOpen, setPlaneCandidate, setPlaneConfirm, setPlaneNeeded, setPlanePick, setSession,
   startCommand, stripEnt, takeEntities, tessellate, useDraft, chainLines,
   autoKind, bindCoord, bindText, bindsOf, ctrlPoints, withCtrl, evalExpr, movePointsTo, paramTargets, parseBind, pointAt, prefsOf, ptKey,
-  segmentAt, selectPoints, setCircleRadius, setFace, setPHover, setPointPrefs, setRefEdges, togglePoint, convertSelection, resolveParam, setAround, setMake, setRefLine, wantsPoint,
+  pointInPoly, segmentAt, selectPoints, setCircleRadius, setFace, setPHover, setPointPrefs, setRefEdges, togglePoint, convertSelection, resolveParam, setAround, setMake, setRefLine, wantsPoint,
   pinKey, resolveDims, segMid, segValue, segsOf, setPin, setSegDim, solveDimsX, splitSegKey,
 } from './Draft';
 import {
@@ -125,13 +125,8 @@ const loopHit = (p: P2, a: P2, b: P2): number => {   // p'nin a–b parçasına 
   const dx = b.x - a.x, dy = b.y - a.y, l2 = dx * dx + dy * dy, t = l2 < 1e-12 ? 0 : Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / l2));
   return Math.hypot(p.x - a.x - dx * t, p.y - a.y - dy * t);
 };
-const insidePoly = (p: P2, poly: P2[]): boolean => {
-  let c = false;
-  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) { const a = poly[i], b = poly[j]; if ((a.y > p.y) !== (b.y > p.y) && p.x < ((b.x - a.x) * (p.y - a.y)) / (b.y - a.y) + a.x) c = !c; }
-  return c;
-};
 /** Nokta profilin dolu bölgesinde mi (içindeki en derin döngünün derinliği çift). */
-const inRegion = (p: P2, loops: PrismCut['loops']): boolean => { let d = -1; for (const l of loops) if (l.depth > d && insidePoly(p, l.pts)) d = l.depth; return d >= 0 && d % 2 === 0; };
+const inRegion = (p: P2, loops: PrismCut['loops']): boolean => { let d = -1; for (const l of loops) if (l.depth > d && pointInPoly(p, l.pts)) d = l.depth; return d >= 0 && d % 2 === 0; };
 /** Parçaların (nesne yerelinde) kesimden sonra KALAN kısımları. `core`: nesnenin iç noktası — çizgi malzemenin kenarında olduğundan yoklama
  *  noktası içeriye doğru kıl payı kaydırılır (profil yüzün kenarına yaslandığında çizgi tam sınırda kalırdı). */
 export function trimSegs(segs: Seg3[], steps: SolvedStep[], core: THREE.Vector3): Seg3[] {
@@ -1184,13 +1179,12 @@ function bodyGroups(use: Entity[]): Entity[][] {
   const outer = profileLoops(use.map(stripEnt)).loops.filter(l => l.depth === 0);
   if (outer.length < 2) return [use];
   const near = (p: P2, poly: P2[]) => poly.some((a, i) => distToLine(p, { t: 'line', a, b: poly[(i + 1) % poly.length] }) < 0.1);
-  const inside = (p: P2, poly: P2[]) => { let c = false; for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) { const a = poly[i], b = poly[j]; if ((a.y > p.y) !== (b.y > p.y) && p.x < ((b.x - a.x) * (p.y - a.y)) / (b.y - a.y) + a.x) c = !c; } return c; };
   // Birbirine giren çevreler tek gövdedir.
   const head = outer.map((_, i) => i), root = (i: number): number => (head[i] === i ? i : root(head[i]));
-  outer.forEach((a, i) => outer.forEach((b, j) => { if (j > i && (a.pts.some(p => inside(p, b.pts)) || b.pts.some(p => inside(p, a.pts)))) head[root(j)] = root(i); }));
+  outer.forEach((a, i) => outer.forEach((b, j) => { if (j > i && (a.pts.some(p => pointInPoly(p, b.pts)) || b.pts.some(p => pointInPoly(p, a.pts)))) head[root(j)] = root(i); }));
   const by = new Map<number, Entity[]>();
   for (const e of use) {
-    const t = tessellate(e), p = t.length > 1 ? { x: (t[0].x + t[1].x) / 2, y: (t[0].y + t[1].y) / 2 } : t[0], i = p ? outer.findIndex(l => near(p, l.pts) || inside(p, l.pts)) : -1;
+    const t = tessellate(e), p = t.length > 1 ? { x: (t[0].x + t[1].x) / 2, y: (t[0].y + t[1].y) / 2 } : t[0], i = p ? outer.findIndex(l => near(p, l.pts) || pointInPoly(p, l.pts)) : -1;
     if (i >= 0) by.set(root(i), [...(by.get(root(i)) ?? []), e]);
   }
   return [...by.values()];
