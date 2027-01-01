@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { Shape3D, Face } from 'replicad';
+import { type Shape3D, type Face, assembleWire, basicFaceExtrusion, cast, makeFace, makeLine, makeThreePointArc, measureArea, measureShapeVolumeProperties, measureVolume, Vector } from 'replicad';
 import {
   type CavityBox, type DoorGroup, type BendPoint, type PanelBend, type PanelGroup, type PanelHole, type RailExt, type RailExtTarget, type Shape, type VirtualFace, childPanelsOf, panelOfVf,
   camNav, engineLoad, engineIdleNotify, entryGate, kickFrames, onSceneRest, sceneAtRest, sceneCaches, sceneRestCheck, shapeById, uiGate, useAppStore, vfOfPanel,
@@ -319,10 +319,10 @@ function probesInside(aGeo: THREE.BufferGeometry, bGeo: THREE.BufferGeometry): {
   if (bb) for (const q of probes) if (q[0] > bb.min.x && q[0] < bb.max.x && q[1] > bb.min.y && q[1] < bb.max.y && q[2] > bb.min.z && q[2] < bb.max.z && test(q)) inside++;
   return { inside, total: probes.length };
 }
-const volOf = (measureVolume: (s: any) => number, x: any): number => { try { return measureVolume(x); } catch { return NaN; } };
+const volOf = (x: any): number => { try { return measureVolume(x); } catch { return NaN; } };
 /** Katının "kiri": en büyük köşe / kenar / yüz toleransı (mm); sıfır alanlı (dejenere) yüzü varsa 1000 eklenir. ≤ CLEAN_TOL → temiz. */
 const CLEAN_TOL = 0.05;
-function shapeDirt(x: any, measureArea: (f: any) => number): number {
+function shapeDirt(x: any): number {
   const tol = shapeMaxTolerance(x);
   let degenerate = false;
   try { for (const f of x.faces as any[]) if (!(measureArea(f) > 0.01)) { degenerate = true; break; } } catch { degenerate = true; }
@@ -350,8 +350,7 @@ async function robustCut(out: Shape3D, tool: Shape3D, toolGeo: THREE.BufferGeome
   return r;
 }
 async function robustCutRaw(out: any, tool: any, toolGeo: THREE.BufferGeometry | null, label: string): Promise<{ rp: any; removed: number }> {
-  const { measureVolume } = await import('replicad');
-  const v0 = volOf(measureVolume, out);
+  const v0 = volOf(out);
   // Kabul: hacim azalmış VE sonuç `out`un kutusunu aşmıyor (bozuk girdide Cut, aracın yüzlerini sonuca çöp olarak katabiliyor).
   // Pay 10 mm: OCC kutusu eğri yüzde sıkı değildir (kesilmiş silindirde ~1 mm taşar); çöp sonuç aracın tüm kutusu kadar taşar.
   const b0 = _overlapBox(out);
@@ -364,7 +363,7 @@ async function robustCutRaw(out: any, tool: any, toolGeo: THREE.BufferGeometry |
     // içinde kalıyordu. Taşma görünürse katı ağlanır (birkaç ms) ve kutu ağdan yeniden okunur; gerçek çöp ağda da taşar.
     if (spills(b)) { try { x.mesh({ tolerance: 0.5, angularTolerance: 30 }); b = _overlapBox(x); } catch { /* ağlanamadı → ilk kutu geçerli */ } }
     if (spills(b)) return NaN;
-    const v = volOf(measureVolume, x);
+    const v = volOf(x);
     return v > 1 && v < v0 - 1 ? v : NaN;
   };
   // Her deneme derin kopyalarla (başarısız boolean girdilerin toleransını kirletir; saklanan kardeş katısı da bozulmasın).
@@ -391,7 +390,7 @@ async function robustCutRaw(out: any, tool: any, toolGeo: THREE.BufferGeometry |
 }
 const _curvedCutCache = new Map<string, any>();
 /** Katıda sıfır alanlı (yozlaşmış) yüz var mı — eş-düzlemli yüzlerin mikron farkla kesilmesinden kalan yaprağın izi. */
-function hasSliverFace(x: Shape3D, measureArea: (f: Face) => number): boolean {
+function hasSliverFace(x: Shape3D): boolean {
   try { return x.faces.some(f => { try { return !(measureArea(f) > 1e-3); } catch { return false; } }); } catch { return false; }
 }
 const _bodyClipCache = new WeakMap<THREE.BufferGeometry, Map<string, any>>();
@@ -499,7 +498,6 @@ const _fitShadow = new WeakMap<SketchPocket, Map<string, Shape3D[]>>();
 async function fillSketchPockets(rp: Shape3D, panel: Shape, parent: Shape, earlier: Shape[], axis: number, near: THREE.Vector3): Promise<Shape3D> {
   const live = earlier.filter(t => _sketchPockets.get(t.id)?.uuid === t.geometry?.uuid);
   if (!live.length) return rp;
-  const { measureVolume } = await import('replicad');
   const [lo, hi] = rp.boundingBox.bounds as number[][];
   const bodyBox = localBboxOf(parent.geometry);
   if (!bodyBox) return rp;
@@ -538,7 +536,7 @@ async function fillSketchPockets(rp: Shape3D, panel: Shape, parent: Shape, earli
         if (shi[axis] < lo[axis] + 0.01 || slo[axis] > hi[axis] - 0.01) continue;
         await jobBreath();
         let add = piece.intersect(await createReplicadBoxAt(mn, mx)) as Shape3D;
-        const alive = () => volOf(measureVolume, add) > 1;
+        const alive = () => volOf(add) > 1;
         if (!alive()) continue;
         if (cutSibling) {
           add = (await robustCut(add, deepCopyShape(pk.shaped), outlineGeometry(t) ?? null, `${panel.id} gölge − ${t.id}`)).rp;
@@ -574,7 +572,6 @@ async function cutByEarlierOverlaps(rp: any, panel: Shape, earlier: Shape[], /**
   if (!earlier.length) return rp;
   const mine = _overlapBox(rp);
   if (!mine) return rp;
-  let measureVolume: ((s: any) => number) | null = null;
   let out = rp;
   const bentFits: { bc: BendCut; id: string }[] = [];
   for (const e of earlier) {
@@ -588,8 +585,6 @@ async function cutByEarlierOverlaps(rp: any, panel: Shape, earlier: Shape[], /**
     if ([0, 1, 2].some(k => Math.min(mine.max[k], eb.max[k]) - Math.max(mine.min[k], eb.min[k]) < 0.5)) continue;
     const es = deepCopyShape(es0);   // saklanan kardeş katısı kesimde kirlenmesin
     try {
-      if (!measureVolume) measureVolume = (await import('replicad')).measureVolume;
-      const { measureShapeVolumeProperties } = await import('replicad');
       if (bent) { bentFits.push({ bc: bent, id: e.id }); continue; }   // bükülmüş komşuya oturtma en sonda (düz haldeki katı ayrı kalsın)
       if (isCurvedPanel(e)) {
         // Eğri panelle tek kesim, hacim azaldıysa kabul. Sonuç iki katının imzasıyla saklanır (elips panelde kesim ≈ 2,5 s).
@@ -608,12 +603,11 @@ async function cutByEarlierOverlaps(rp: any, panel: Shape, earlier: Shape[], /**
           // KANATÇIK: iki katının yüzü aynı düzlemde ama mikron farkla duruyorsa (ikisi de aynı eğimli arkalığa dayanır; biri onun ağından,
           // öbürü bölge çözümünden kesilmiştir) kesim araya SIFIR KALINLIKTA bir yaprak bırakır → panelin kutusu (ölçüsü) eski boyunda kalır.
           // Sıfır alanlı yüz onun izidir; görülürse kesim toleranslı yinelenir, yapraksız ve aynı hacimli sonuç alınır.
-          const { measureArea } = await import('replicad');
-          if (cut !== out && hasSliverFace(cut, measureArea)) {
+          if (cut !== out && hasSliverFace(cut)) {
             try {
               const again = await cutWithTools(deepCopyShape(out), [deepCopyShape(es)], false, 1e-2);
               assertBounds(again);
-              if (Math.abs(measureVolume(again) - measureVolume(cut)) < 50 && !hasSliverFace(again, measureArea)) cut = again;
+              if (Math.abs(measureVolume(again) - measureVolume(cut)) < 50 && !hasSliverFace(again)) cut = again;
             } catch { /* toleranslı kesim kurulamadı → ilk sonuç */ }
           }
           if (_curvedCutCache.size > 24) _curvedCutCache.delete(_curvedCutCache.keys().next().value as string);
@@ -1248,7 +1242,6 @@ async function curvedPanelSolid(
   for (const fi of hit.group.faceIndices) for (const p of faces[fi]?.vertices ?? []) gb.expandByPoint(p);
   gb.expandByScalar(1);
   const oc = await initReplicad();
-  const { cast, measureVolume } = await import('replicad');
   // Uçlar: kalınlaştırılmış yüzün ucu yüzeye diktir; teğet olmayan komşuyla kama boşluk kalır → komşu normali okunur
   // (fitVertsToBodyEdges ile aynı kural): dışbükey + dışa yatıkta uç t·(m·n)/(m·o) uzar, içbükey eğikte komşu katmanın dibine.
   // Sınır yalnız o ucun UZANTISINA uygulanır (prizma eklenmeden önce). Eskiden bütün katıya sonsuz yarım-uzay olarak uygulanıyordu:
@@ -1472,7 +1465,6 @@ async function curvedSplitPiece(rp: OccShape, parent: Shape, vf: VirtualFace, t:
     const sig = `${meshSignature(whole!)}|${[a.lo, a.hi, w.lo, w.hi].map(x => (x === undefined ? '-' : x.toFixed(3))).join(',')}|${t}`;
     const hit = _curvedSplitCache.get(vf.id);
     if (hit && hit.sig === sig) { try { return deepCopyShape(hit.rp); } catch { _curvedSplitCache.delete(vf.id); } }
-    const { measureVolume } = await import('replicad');
     const reach = t * 6 + 20, pad = 3, W0 = w.lo ?? ex.w[0] - 50, W1 = w.hi ?? ex.w[1] + 50;
     const n: Vec3 = [0, 0, 0]; n[run.e] = 1;
     const prism = (s0: number, s1: number, open0: boolean, open1: boolean) =>
@@ -1784,7 +1776,6 @@ async function bendPanel(panelId: string, rp: OccShape, flat: THREE.BufferGeomet
     const hit = _bendCache.get(panelId);
     if (hit && hit.sig === sig) { try { const out = deepCopyShape(hit.rp); _bendCut.set(panelId, hit.cut); return out; } catch { _bendCache.delete(panelId); } }
     await initReplicad();
-    const { assembleWire, makeFace, makeLine, makeThreePointArc, basicFaceExtrusion, Vector, measureVolume } = await import('replicad');
     const pad = 4, O = new THREE.Vector3().addScaledVector(fr.L, fr.X0).addScaledVector(fr.N, fr.h1).addScaledVector(fr.W, fr.w0 - pad);
     const to3 = (p: P2): Vec3 => vec3(O.clone().addScaledVector(fr.L, p.x).addScaledVector(fr.N, p.y));
     const sweep = () => new Vector(vec3(fr.W.clone().multiplyScalar(wid + 2 * pad)));
@@ -1896,7 +1887,6 @@ async function fitDoorToBent(rp: OccShape, panel: Shape, vf: VirtualFace, childr
       // Kapak panelin önünde / arkasında (ya da içinde) olmalı: yüzünün baktığı yönde 60 mm'den uzak değil, öteki yönde panelle örtüşüyor.
       const [da0, da1, ba0, ba1, db0, db1, bb0, bb1] = atEnd ? [dl0, dl1, bl0, bl1, dw0, dw1, bw0, bw1] : [dw0, dw1, bw0, bw1, dl0, dl1, bl0, bl1];
       if (da0 > ba1 + 60 || da1 < ba0 - 60 || db1 < bb0 + 1 || db0 > bb1 - 1) continue;
-      const { basicFaceExtrusion, Vector, measureVolume } = await import('replicad');
       // Kapağın panele paralel, DIŞA bakan kenar yüzü: panelin düz dış yüzüyle iç yüzünün biraz gerisi arasında (tam / yarım bindirme, içe gömme).
       let edge: OccShape = null, drop = 0, at = 0;
       for (const f of out.faces as OccShape[]) {
@@ -1933,7 +1923,6 @@ async function fitDoorToBent(rp: OccShape, panel: Shape, vf: VirtualFace, childr
  *  (yalnız komşunun izdüşümü içinde), sonra komşunun kesicisi çıkarılır. Sonuç boşsa / kurulamadıysa panel olduğu gibi kalır. */
 async function fitToBentSibling(out: OccShape, bc: BendCut, label: string, enter = 0): Promise<OccShape> {
   try {
-    const { basicFaceExtrusion, Vector, measureVolume } = await import('replicad');
     const N = toVector3(bc.N), flatIn = bc.h1 - bc.t, grow = bc.yMax > 0.05 || enter > 0.05;
     let base: OccShape = out, gap = 0;
     const zone = bc.tall.boundingBox.bounds as number[][];
@@ -1964,7 +1953,6 @@ async function cutBentGrooves(rp: OccShape, bc: BendCut, boxes: CavityBox[], lab
   if (!boxes.length) return rp;
   let out: OccShape = rp, done = 0;
   try {
-    const { assembleWire, makeFace, makeLine, basicFaceExtrusion, Vector, measureVolume } = await import('replicad');
     const N = toVector3(bc.N), L = toVector3(bc.L), W = toVector3(bc.W), far = Math.max(bc.yMax, 0) + 60, drop = far + (bc.h1 - bc.lo) + 60;
     for (const b of boxes) {
       try {
@@ -2056,12 +2044,11 @@ async function intersectWithBodyRaw(rp: any, parent: Shape, fallbackBox: boolean
     assertBounds(rp);
     // Biçimlenmiş gövde: sonuç boolean'dan bağımsız doğrulanır (hacim artmamış, iç örnekler gövdede); Common paneli aynen döndürebilir.
     if (parent.geometry && bodyIsShaped(parent)) {
-      const { measureVolume } = await import('replicad');
-      const v0 = volOf(measureVolume, rp), bodyGeo = parent.geometry;
+      const v0 = volOf(rp), bodyGeo = parent.geometry;
       const valid = (x: any): boolean => {
         try {
           assertBounds(x);
-          const v = volOf(measureVolume, x);
+          const v = volOf(x);
           if (!(v > 1) || v > v0 + 0.5) return false;
           const g = convertReplicadToThreeGeometry(x), r = probesInside(g, bodyGeo);
           g.dispose();
@@ -2072,21 +2059,20 @@ async function intersectWithBodyRaw(rp: any, parent: Shape, fallbackBox: boolean
         // Her deneme kendi derin kopyalarıyla: boolean girdilerinin toleransını yerinde büyütebilir, kirlenen girdi sonraki denemeyi de bozar.
         // A − (A − B) kuruluşunda iki adım AYNI kopyayı paylaşır (ortak alt şekiller kesimi sağlam kılar).
         () => deepCopyShape(rp).intersect(deepCopyShape(body)),
-        () => { const r = deepCopyShape(rp), outside = r.clone().cut(deepCopyShape(body)); return volOf(measureVolume, outside) > 0.5 ? r.clone().cut(outside) : rp; },
+        () => { const r = deepCopyShape(rp), outside = r.clone().cut(deepCopyShape(body)); return volOf(outside) > 0.5 ? r.clone().cut(outside) : rp; },
         async () => { const r = deepCopyShape(rp), outside = await cutWithTools(r.clone(), [deepCopyShape(body)], false, 1e-3); return cutWithTools(r.clone(), [outside], false, 1e-3); },
         () => deepCopyShape(body).intersect(deepCopyShape(rp)),
       ];
       // Geçerli sonuçlardan TEMİZ olan seçilir. Common, kenarı gövdenin eğri yüzeyine değen panelde sıfır alanlı yüz bırakabiliyor, teğete
       // yakın kesişimde de köşe toleransını mm'lere çıkarabiliyor (7,4 mm ölçüldü): katı geometrik olarak doğru ama sonraki kesimler onunla
       // sessizce boş dönüyor / çöp yüz üretiyor (sonra gelen panel iç içe kalıyordu). Öbür kuruluşlar aynı katıyı temiz üretir.
-      const { measureArea } = await import('replicad');
       let best: any = null, bestDirt = Infinity;
       for (let i = 0; i < tries.length; i++) {
         let x: any = null;
         await jobBreath();   // her deneme tek boolean: arada oynayan animasyona kare
         try { x = await tries[i](); } catch { x = null; }
         if (!x || !valid(x)) continue;
-        const dirt = shapeDirt(x, measureArea);
+        const dirt = shapeDirt(x);
         if (dirt <= CLEAN_TOL) { if (status) status.ok = true; return x; }
         if (dirt < bestDirt) { best = x; bestDirt = dirt; }
       }
@@ -2101,7 +2087,6 @@ async function intersectWithBodyRaw(rp: any, parent: Shape, fallbackBox: boolean
       return out;
     } catch {
       // Common boş / fırlattı: kesişim kesmeyle kurulur (rp − (rp − gövde)); tümüyle içerideyse aynen, tümüyle dışarıdaysa kırpma atlanır.
-      const { measureVolume } = await import('replicad');
       const outside = rp.clone().cut(body.clone());
       let vo = 0; try { vo = measureVolume(outside); } catch { vo = 0; }
       if (!(vo > 1)) return rp;
@@ -2117,8 +2102,7 @@ async function intersectWithBodyRaw(rp: any, parent: Shape, fallbackBox: boolean
  *  (neredeyse bütün levha ya da hiç) → kapak maskeyle kırpılmadan kalıyordu. Sonuç boolean'dan bağımsız sınanır: iç örnekleri aracın
  *  içinde olmalı; olmuyorsa bulanık toleransla (1e-3, 1e-2) yeniden kurulur. Hiçbiri doğrulanamazsa ilk kuruluş (eski davranış). */
 async function intersectByCut(rp: any, tool: any): Promise<any | null> {
-  const { measureVolume } = await import('replicad');
-  const v0 = volOf(measureVolume, rp);
+  const v0 = volOf(rp);
   let toolGeo: THREE.BufferGeometry | null = null;
   /** Katının iç örneklerinden kaçı aracın içinde. */
   const probe = (x: any): { inside: number; total: number } => {
@@ -2143,11 +2127,11 @@ async function intersectByCut(rp: any, tool: any): Promise<any | null> {
       try {
         const r = deepCopyShape(rp);
         const outside = fuzzy ? await cutWithTools(r.clone(), [deepCopyShape(tool)], false, fuzzy) : r.clone().cut(deepCopyShape(tool));
-        const vo = volOf(measureVolume, outside);
+        const vo = volOf(outside);
         if (!(vo > 0.5)) { res = rp; ok = verified(rp, null, v0, 0); }
         else {
           const inside = fuzzy ? await cutWithTools(r.clone(), [outside], false, fuzzy) : r.clone().cut(outside);
-          const vi = volOf(measureVolume, inside);
+          const vi = volOf(inside);
           res = vi > 1 ? inside : null;
           ok = res ? verified(inside, outside, vi, vo) : verified(null, outside, 0, vo);
         }
@@ -2172,7 +2156,6 @@ async function bodyFaceMask(parent: Shape, axis: 0 | 1 | 2, side: 1 | -1, box: T
   if (!bucket) { bucket = new Map(); _faceMaskCache.set(geo, bucket); }
   const cached = bucket.get(key);
   if (cached) { try { return deepCopyShape(cached); } catch { bucket.delete(key); } }
-  const { makeFace, basicFaceExtrusion, measureArea, Vector } = await import('replicad');
   // Kapağın baktığı düzlemsel gövde yüzleri (normal = eksen·yön, izdüşümü kapakla örtüşen); birden çok derinlik varsa kapağa en yakını.
   const front = side > 0 ? lo[axis] : hi[axis];
   const cands: Array<{ f: any; at: number }> = [];
@@ -2228,15 +2211,15 @@ const bentBucket = (geo: THREE.BufferGeometry): Map<string, OccShape> => {
   return bucket;
 };
 /** Gövde yüzünün t kalınlığında kabuğu: iç kapakta malzemenin içine, dış kapakta dışına. */
-function thickenFace(oc: OccShape, kit: { cast: OccShape; measureVolume: OccShape }, face: OccShape, t: number, inner: boolean): OccShape | null {
+function thickenFace(oc: OccShape, face: OccShape, t: number, inner: boolean): OccShape | null {
   // Olağan işaret önce denenir (içe −t, dışa +t): serbest eğri yüzde her deneme saniyeler sürer.
   for (const off of inner ? [-t, t] : [t, -t]) {
     const mk = new oc.BRepOffsetAPI_MakeThickSolid();
     try {
       mk.MakeThickSolidBySimple(face.wrapped, off);
-      const made = deepCopyShape(kit.cast(mk.Shape())) as OccShape, vol = kit.measureVolume(made);
+      const made = deepCopyShape(cast(mk.Shape())) as OccShape, vol = measureVolume(made);
       // içe: hacim artı · dışa: hacim eksi (ters dönmüş katı)
-      if (inner ? vol > 1 : vol < -1) { const piece = inner ? made : kit.cast(made.wrapped.Reversed()); if (inner || kit.measureVolume(piece) > 1) return piece; }
+      if (inner ? vol > 1 : vol < -1) { const piece = inner ? made : cast(made.wrapped.Reversed()); if (inner || measureVolume(piece) > 1) return piece; }
     } catch { /* bu işaretle kalınlaşmadı */ } finally { mk.delete(); }
   }
   return null;
@@ -2262,7 +2245,7 @@ async function bentSlabSolid(parent: Shape, group: Pick<DoorGroup, 'axis' | 'sid
     return over([b.min.toArray(), b.max.toArray()], 5);
   })());
   if (!facing.length) return null;
-  const oc = await initReplicad(), kit = await import('replicad'), { measureVolume } = kit;
+  const oc = await initReplicad();
   const inner = group.placement === 'inner', key = `${a}${sgn}|${inner ? 'i' : 'o'}|${t}|${[lo[ua], hi[ua], lo[va], hi[va]].map(x => x.toFixed(1)).join(',')}`;
   const bucket = bentBucket(geo), cached = bucket.get(key);
   if (cached) { try { return deepCopyShape(cached); } catch { bucket.delete(key); } }
@@ -2280,7 +2263,7 @@ async function bentSlabSolid(parent: Shape, group: Pick<DoorGroup, 'axis' | 'sid
   for (const c of cand) if (!c.curved && use.some(k => k.curved && k.box.clone().expandByScalar(1).intersectsBox(c.box))) use.push(c);
   let shell: OccShape = null, zlo = Infinity, zhi = -Infinity;
   for (const c of use) {
-    const piece = thickenFace(oc, kit, c.face, t, inner);
+    const piece = thickenFace(oc, c.face, t, inner);
     if (!piece) continue;
     zlo = Math.min(zlo, c.box.min.getComponent(a)); zhi = Math.max(zhi, c.box.max.getComponent(a));
     try { shell = shell ? shell.fuse(piece) : piece; } catch { /* parça eklenemedi */ }
@@ -2321,7 +2304,7 @@ function faceOnRun(face: OccShape, run: DoorRun): boolean {
  *  `pad`: süpürme ekseninde iki uçtan taşma (eğri gövde paneli: eğik komşuya dayanan uç — fazlasını gövde kesişimi atar). */
 async function runShell(parent: Shape, run: DoorRun, d: number, pad = 0): Promise<OccShape | null> {
   const solid = parent.replicadShape as OccShape;
-  const oc = await initReplicad(), kit = await import('replicad'), { assembleWire, makeFace, makeLine, basicFaceExtrusion, Vector, cast, measureVolume } = kit;
+  const oc = await initReplicad();
   const faces: OccShape[] = (solid.faces as OccShape[]).filter(f => faceOnRun(f, run));
   if (!faces.length) return null;
   const v3 = (q: OccShape): Vec3 => [q.x, q.y, q.z];
@@ -2382,7 +2365,7 @@ async function runShell(parent: Shape, run: DoorRun, d: number, pad = 0): Promis
   // eski yol: yüz yüz kalınlaştır, kaynat, kırıkları doldur
   let shell: OccShape = null;
   for (const f of faces) {
-    try { const piece = thickenFace(oc, kit, f, Math.abs(d), d < 0); if (piece) shell = shell ? shell.fuse(piece) : piece; } catch { /* kalınlaşmadı */ }
+    try { const piece = thickenFace(oc, f, Math.abs(d), d < 0); if (piece) shell = shell ? shell.fuse(piece) : piece; } catch { /* kalınlaşmadı */ }
   }
   return shell ? fillRunKinks(shell, run, d) : null;
 }
@@ -2407,7 +2390,6 @@ async function curveDoorSolid(parent: Shape, group: Pick<DoorGroup, 'curve' | 'p
   const key = `curve|${sig}|${[span.s0, span.s1, span.w0, span.w1].map(x => x.toFixed(2)).join(',')}`;
   const bucket = bentBucket(geo), cached = bucket.get(key);
   if (cached) { try { return deepCopyShape(cached); } catch { bucket.delete(key); } }
-  const { measureVolume } = await import('replicad');
   // 1) kabuk — kesit başına bir kez
   let shells = _curveShell.get(geo);
   if (!shells) { shells = new Map(); _curveShell.set(geo, shells); }
@@ -2699,7 +2681,6 @@ async function fitRotatedPanel(
       if (half === 'skip') continue;
       if (half && solidCut) {
         // Kapsamla sınırlı araç gerçek kesişimi almalı; Cut eş-düzlemde sessizce boş kalırsa sonsuz yarım-uzaya dönülür.
-        const { measureVolume } = await import('replicad');
         const v0 = measureVolume(out);
         let cut: any = null;
         try { cut = out.clone().cut(half); assertBounds(cut); if (!(measureVolume(cut) < v0 - 1)) cut = null; } catch { cut = null; }
@@ -3537,7 +3518,6 @@ async function rebuildOnce(parentShapeId: string, opts?: RebuildOpts): Promise<v
           if (ext && vf.split) ext = await cutBySplitLines(ext, vf);
           if (ext) {
             ext = ext.translate(movedBy.x, movedBy.y, movedBy.z);
-            const { measureVolume } = await import('replicad');
             const status = { ok: true };
             let extra = ext.cut(deepCopyShape(rp));
             // Uzantının gövde içinde kalan kısmı yoksa (panel yeni yerinde de gövde sınırında) gövde kesişimi hiç denenmez.
@@ -3928,9 +3908,8 @@ async function rebuildOnce(parentShapeId: string, opts?: RebuildOpts): Promise<v
               let shapedSolid: Shape3D | null = sketched.rp;
               if (grooved && !sketchFirst) { const res = await applySketchFeatures(rpBare, sketchArgs.baseGeo, feats, stepRot, sketchArgs.vars); shapedSolid = res.applied ? res.shape : null; }
               const pocket: Shape3D | null = shapedSolid ? deepCopyShape(rpBare).cut(deepCopyShape(shapedSolid)) : null;
-              const { measureVolume } = await import('replicad');
-              if (pocket && volOf(measureVolume, pocket) > 1) {
-                const pieces = solidsOf(pocket).filter(x => volOf(measureVolume, x) > 1).map(x => convertReplicadToThreeGeometry(x));
+              if (pocket && volOf(pocket) > 1) {
+                const pieces = solidsOf(pocket).filter(x => volOf(x) > 1).map(x => convertReplicadToThreeGeometry(x));
                 pk = { sig, uuid: geometry.uuid, rp: pocket, shaped: shapedSolid!, n: [...vf.normal] as Vec3, pieces };
                 if (_sketchPockets.size > 200) _sketchPockets.clear();
                 _sketchPockets.set(panel.id, pk);

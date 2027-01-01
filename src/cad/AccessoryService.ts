@@ -380,7 +380,7 @@ async function readAccessoryLibrary(): Promise<void> {
   // Kulplar: ilk açılışta üç temsili kulp (hiçbiri yıldızlı değil → kapaklar kulpsuz başlar) + bir yer şablonu.
   await HS.loadHandleLibrary(recs.find(x => x.id === HANDLES_ID) as { list?: Handle[] } | undefined, recs.find(x => x.id === HANDLE_PLACES_ID) as { list?: HandlePlace[] } | undefined);
   // Askı aparatları: ilk açılışta iki örnek (iç · dış) + hazır (katalog) kayıtlar; iç örnek varsayılandır.
-  await (await import('./HardwareService')).loadHangerLibrary(recs.find(x => x.id === HANGERS_ID) as { list?: Hanger[] } | undefined);
+  await HS.loadHangerLibrary(recs.find(x => x.id === HANGERS_ID) as { list?: Hanger[] } | undefined);
   // Kapak formları + bıçakları: ilk açılışta hazır beş bıçak ve dört form (DoorForms bu dosyayı içe aktarır → burada gerektiğinde yüklenir).
   const DF = await import('./DoorForms');
   await DF.loadFormLibrary(recs.find(x => x.id === DF.DOOR_FORMS_ID) as Parameters<typeof DF.loadFormLibrary>[0], recs.find(x => x.id === DF.FORM_CUTTERS_ID) as Parameters<typeof DF.loadFormLibrary>[1]);

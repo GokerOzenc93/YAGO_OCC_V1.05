@@ -833,7 +833,6 @@ export class SolidMemo<V> {
 }
 export async function overlapVolumeByCut(a: any, b: any): Promise<number> {
   try {
-    const { measureVolume } = await import('replicad');
     const v0 = measureVolume(a);
     const rest = a.clone().cut(b.clone());
     let v1 = 0; try { v1 = measureVolume(rest); } catch { v1 = 0; }
