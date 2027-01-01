@@ -1,23 +1,20 @@
-/* ═══════════════════════════════════════════════════════════════════════════════════════════════════════════════
-   YAGO PANEL — CRM · STOK · DEPO · SATIN ALMA · İHTİYAÇ PLANLAMA
-   ───────────────────────────────────────────────────────────────────────────────────────────────────────────────
-   AKIŞ   görüşme / takip → satış hunisi (ana listedeki süreçler) → sipariş onayı → çizim kaydedilince işin ihtiyacı kendiliğinden çıkar →
-          İhtiyaç Planlama (ihtiyaç − eldeki − yoldaki = eksik) → satın alma siparişi → mal kabul (raf adresine) → üretime çıkış.
+/* STOK VE SATIN ALMA — stok kartları · depodaki stok · giriş / çıkış · depolar ve raflar · eksik malzemeler · siparişler · tedarikçiler.
+   AKIŞ   çizim kaydedilince işin malzeme ihtiyacı kendiliğinden çıkar → Eksik Malzemeler (ihtiyaç − depodaki − yoldaki = eksik) → satın alma
+          siparişi → teslim alma (rafına) → üretime verme.
    STOK KARTI  satın alınan / stokta tutulan her şey. TAKIM kartının içinde alt parçalar vardır. Çizim programındaki her kayıt (menteşe, ray,
           malzeme …) kendi düzenleyicisindeki "Stock" bölümünden stok kartlarına bağlanır (src/cad/Ui.tsx › StockLink); bağlanmamış ihtiyaç
           buradan da bağlanabilir (LinkForm).
-   Erp.tsx bu dosyayı sayfa açılınca yükler (lazy); ortak parçalar (düğme, tablo, yan pencere …) Erp.tsx'tendir. Sunucu: server/worker.js.
-   ═══════════════════════════════════════════════════════════════════════════════════════════════════════════════ */
+   Office.tsx bu dosyayı sayfa açılınca yükler; ortak parçalar (düğme, tablo, yan pencere …) Office.tsx'tendir. Sunucu: server/worker.js. */
 import React, { useEffect, useMemo, useState } from 'react';
 import {
-  ArrowLeftRight, BookOpen, Boxes, CalendarClock, Check, ClipboardList, Link2, PackageMinus, PackagePlus, PencilLine, Phone, Plus, Search, ShoppingCart, Star, Trash2, Truck, Warehouse as WarehouseIcon, X,
+  ArrowLeftRight, BookOpen, Boxes, Check, ClipboardList, Link2, PackageMinus, PackagePlus, PencilLine, Phone, Plus, Search, ShoppingCart, Star, Trash2, Truck, Warehouse as WarehouseIcon, X,
 } from 'lucide-react';
 import { type LibraryRef, type LinkKind, type StockCard, type StockKind, type StockLinkRow, type StockPart, api, dropLibraryCards, errText, loadStock, openLibraryCards, putStockLink, saveStockCard, useStock } from '../Cloud';
 import type { StockHead } from '../cad/CadApp';
 import {
-  type Job, type PageKey, Area, Badge, Btn, C, Card, Confirm, Drawer, Empty, ErrorNote, Field, Grid, In, Loading, PageHead, STATUS, STATUS_ORDER, SearchBox, SectionTitle, Sel, TD, TH,
-  fmtDate, fmtDateTime, fmtNum, matches, toast, useErp, useLoad,
-} from './Erp';
+  type PageKey, Area, Badge, Btn, C, Card, Chips, Confirm, Drawer, Empty, ErrorNote, Field, Grid, In, Loading, NUM, PageHead, RowActions, STATUS, STATUS_ORDER, SearchBox, SectionTitle, Sel, TD, Table,
+  fmtDate, fmtDateTime, fmtNum, matches, money, toast, useOffice, useLoad,
+} from './Office';
 
 /* ───────────────────────────── sözlükler ───────────────────────────── */
 const CARD_KIND: Record<StockKind, string> = { plaka: 'Plaka / levha', bant: 'Kenar bandı', aksesuar: 'Aksesuar', hirdavat: 'Hırdavat', takim: 'Takım', sarf: 'Sarf malzeme', diger: 'Diğer' };
@@ -31,8 +28,7 @@ const PO: Record<string, { label: string; fg: string; bg: string }> = {
   taslak: { label: 'Taslak', fg: '#57534e', bg: '#efebe4' }, siparis: { label: 'Sipariş verildi', fg: '#274f79', bg: '#dde7f4' }, kismi: { label: 'Kısmen teslim', fg: '#92600e', bg: '#fbefd3' },
   teslim: { label: 'Teslim alındı', fg: '#2f6b47', bg: '#dcefe3' }, iptal: { label: 'İptal', fg: '#9b2f27', bg: '#f6dfdc' },
 };
-const ACT: Record<string, string> = { arama: 'Telefon', toplanti: 'Toplantı', ziyaret: 'Ziyaret', eposta: 'E-posta', teklif: 'Teklif', gorev: 'Görev', not: 'Not' };
-const LOC_KIND: Record<string, string> = { raf: 'Raf', zemin: 'Zemin', plaka: 'Plaka sehpası', kabul: 'Mal kabul', sevk: 'Sevkiyat' };
+const LOC_KIND: Record<string, string> = { raf: 'Raf', zemin: 'Zemin', plaka: 'Plaka sehpası', kabul: 'Teslim alma yeri', sevk: 'Sevkiyat' };
 const CUR: Array<[string, string]> = [['', '—'], ['TRY', 'TRY'], ['USD', 'USD'], ['EUR', 'EUR']];
 
 interface Supplier { id: string; code: string; name: string; contact_name: string | null; phone: string | null; email: string | null; tax_office: string | null; tax_no: string | null; address: string | null; city: string | null; payment_terms: string | null; currency: string | null; lead_days: number | null; notes: string | null; active: boolean; card_count: number; purchase_count: number }
@@ -45,31 +41,17 @@ interface PLine { id: string; card_id: string; qty: number; received: number; un
 interface NeedLine { card_id: string; code: string; name: string; unit: string; kind: StockKind; qty: number; issued: number; on_hand: number; incoming: number; buy_price: number | null; currency: string | null; cost: number | null; from: string[] }
 interface Unlinked { kind: LinkKind; ref_id: string; ref_name: string | null; variant: string; qty: number; unit: string | null; why: string; job_id?: string; job_no?: number; job_name?: string }
 interface JobNeed { job: { id: string; no: number; name: string; quantity: number; unit: string; status: string }; mult: number; lines: NeedLine[]; unlinked: Unlinked[]; cost: Record<string, number>; manual: Array<{ id: string; card_id: string; qty: number; note: string | null }>; cad_rows: number; sheet_waste: number }
-interface MrpRow { card_id: string; code: string; name: string; unit: string; kind: StockKind; supplier_id: string | null; supplier_name: string | null; buy_price: number | null; currency: string | null; demand: number; on_hand: number; incoming: number; min_qty: number; shortage: number; suggest: number; jobs: Array<{ id: string; no: number; name: string; qty: number; due_date: string | null }> }
-interface MrpPlan { statuses: string[]; jobs: Array<{ id: string; no: number; name: string; customer_name: string | null; status: string; due_date: string | null; quantity: number; unit: string; has_needs: boolean; unlinked: number }>; rows: MrpRow[]; unlinked: Unlinked[] }
-interface Activity { id: string; customer_id: string | null; customer_name: string | null; job_id: string | null; job_no: number | null; job_name: string | null; type: string; subject: string; note: string | null; due_at: string | null; done_at: number | null; user_name: string | null; created_at: number }
-interface Customer { id: string; name: string; code: string }
+interface ShortageRow { card_id: string; code: string; name: string; unit: string; kind: StockKind; supplier_id: string | null; supplier_name: string | null; buy_price: number | null; currency: string | null; demand: number; on_hand: number; incoming: number; min_qty: number; shortage: number; suggest: number; jobs: Array<{ id: string; no: number; name: string; qty: number; due_date: string | null }> }
+interface ShortagePlan { statuses: string[]; jobs: Array<{ id: string; no: number; name: string; customer_name: string | null; status: string; due_date: string | null; quantity: number; unit: string; has_needs: boolean; unlinked: number }>; rows: ShortageRow[]; unlinked: Unlinked[] }
 
 const numOf = (v: string): number | null => { const n = Number(v.replace(',', '.')); return v.trim() && Number.isFinite(n) ? n : null; };
 const s = (v: unknown): string => (v === null || v === undefined ? '' : String(v));
 const q = (n: number, unit: string | null | undefined): string => `${fmtNum(n)}${unit ? ` ${unit}` : ''}`;
-const money = (n: number | null, cur: string | null | undefined): string => (n === null ? '—' : `${fmtNum(n)}${cur ? ` ${cur}` : ''}`);
 const sheetTxt = (c: { sheet_w: number | null; sheet_l: number | null; sheet_t: number | null }): string => [c.sheet_w && c.sheet_l ? `${fmtNum(c.sheet_w)} × ${fmtNum(c.sheet_l)}` : null, c.sheet_t ? `${fmtNum(c.sheet_t)} mm` : null].filter(Boolean).join(' · ');
 /** Bağlantının / ihtiyacın ölçüsü: 'm' = metreyle (askı borusu, LED) · sayı = mm (ray boyu, panel kalınlığı). */
 const variantTxt = (v: string): string => (v === 'm' ? 'metreyle' : v ? `${v} mm` : '');
-const R: React.CSSProperties = { textAlign: 'right', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' };
-const Table: React.FC<{ head: Array<string | [string, 'r']>; children: React.ReactNode }> = ({ head, children }) => (
-  <div style={{ overflowX: 'auto' }}><table style={{ width: '100%', borderCollapse: 'collapse' }}>
-    <thead><tr>{head.map((h, i) => <th key={i} style={{ ...TH, ...(Array.isArray(h) ? { textAlign: 'right' } : null) }}>{Array.isArray(h) ? h[0] : h}</th>)}</tr></thead><tbody>{children}</tbody>
-  </table></div>);
-/** Seçenek şeridi (tür / süzgeç). */
-function Chips<T extends string>({ value, options, onChange }: { value: T; options: Array<[T, string]>; onChange: (v: T) => void }) {
-  return <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>{options.map(([v, l]) => { const on = v === value; return (
-    <button key={v} type="button" aria-pressed={on} onClick={() => onChange(v)} className={on ? undefined : 'erp-nav-item'}
-      style={{ height: 28, padding: '0 11px', borderRadius: 99, border: 'none', cursor: 'pointer', fontSize: 12, fontWeight: on ? 650 : 500, fontFamily: 'inherit', color: on ? C.accent : C.body, background: on ? C.accentBg : '#fff', boxShadow: `inset 0 0 0 1px ${on ? C.accentLine : C.line}` }}>{l}</button>); })}</div>;
-}
 const Stat: React.FC<{ label: string; value: React.ReactNode; tone?: 'bad' | 'warn' | 'ok'; onClick?: () => void }> = ({ label, value, tone, onClick }) => (
-  <button type="button" onClick={onClick} disabled={!onClick} className={onClick ? 'erp-row' : undefined} style={{ textAlign: 'left', background: C.card, border: `1px solid ${C.line}`, borderRadius: 11, padding: '11px 14px', cursor: onClick ? 'pointer' : 'default', fontFamily: 'inherit', minWidth: 0 }}>
+  <button type="button" onClick={onClick} disabled={!onClick} className={onClick ? 'office-row' : undefined} style={{ textAlign: 'left', background: C.card, border: `1px solid ${C.line}`, borderRadius: 11, padding: '11px 14px', cursor: onClick ? 'pointer' : 'default', fontFamily: 'inherit', minWidth: 0 }}>
     <div style={{ fontSize: 10.5, fontWeight: 650, letterSpacing: '0.08em', textTransform: 'uppercase', color: C.faint }}>{label}</div>
     <div style={{ fontSize: 21, fontWeight: 650, marginTop: 3, color: tone === 'bad' ? C.bad : tone === 'warn' ? C.warn : tone === 'ok' ? C.ok : C.text, fontVariantNumeric: 'tabular-nums' }}>{value}</div>
   </button>);
@@ -87,7 +69,7 @@ const CardPick: React.FC<{ cards: StockCard[]; onPick: (c: StockCard) => void; s
           onKeyDown={e => { if (e.key === 'Enter' && hits[0]) { e.preventDefault(); onPick(hits[0]); setText(''); } }} />
         {open && <div style={{ position: 'absolute', left: 0, right: 0, top: 35, zIndex: 5, background: '#fff', border: `1px solid ${C.line}`, borderRadius: 9, boxShadow: '0 14px 30px -12px rgba(40,30,20,0.28)', overflow: 'hidden' }}>
           {hits.length ? hits.map(c => (
-            <button key={c.id} type="button" className="erp-row" onMouseDown={e => { e.preventDefault(); onPick(c); setText(''); setOpen(false); }} data-card-hit={c.code}
+            <button key={c.id} type="button" className="office-row" onMouseDown={e => { e.preventDefault(); onPick(c); setText(''); setOpen(false); }} data-card-hit={c.code}
               style={{ display: 'flex', gap: 10, alignItems: 'center', width: '100%', padding: '7px 11px', border: 'none', borderBottom: `1px solid ${C.lineSoft}`, background: '#fff', cursor: 'pointer', textAlign: 'left', fontFamily: 'inherit', fontSize: 12.5 }}>
               <b style={{ color: C.text, fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>{c.code}</b>
               <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: C.body }}>{c.name}{sheetTxt(c) ? ` · ${sheetTxt(c)}` : ''}</span>
@@ -166,9 +148,9 @@ const CardForm: React.FC<{ card: StockCard | null; seed?: Partial<CardDraft>; on
         <Field label="Alış fiyatı"><In value={d.buy_price} onChange={set('buy_price')} inputMode="decimal" /></Field>
         <Field label="Satış fiyatı"><In value={d.sale_price} onChange={set('sale_price')} inputMode="decimal" /></Field>
         <Field label="Para birimi"><Sel value={d.currency} onChange={set('currency')} options={CUR} /></Field>
-        <Field label="Asgari stok" hint="Altına düşünce planlamada görünür."><In value={d.min_qty} onChange={set('min_qty')} inputMode="decimal" /></Field>
+        <Field label="En az stok" hint="Altına düşünce Eksik Malzemeler’de görünür."><In value={d.min_qty} onChange={set('min_qty')} inputMode="decimal" /></Field>
         <Field label="Sipariş miktarı" hint="Eksik çıkınca en az bu kadar önerilir."><In value={d.reorder_qty} onChange={set('reorder_qty')} inputMode="decimal" /></Field>
-        <Field label="Temin süresi (gün)"><In value={d.lead_days} onChange={set('lead_days')} inputMode="numeric" /></Field>
+        <Field label="Teslim süresi (gün)"><In value={d.lead_days} onChange={set('lead_days')} inputMode="numeric" /></Field>
         <Field label="Varsayılan depo"><Sel value={d.warehouse_id} onChange={set('warehouse_id')} options={[['', '—'], ...(wh.data?.warehouses ?? []).map(z => [z.id, z.name] as [string, string])]} /></Field>
         <Field label="Barkod"><In value={d.barcode} onChange={set('barcode')} /></Field>
         <Field label="Durum"><Sel value={d.active ? '1' : '0'} onChange={v => setD(z => ({ ...z, active: v === '1' }))} options={[['1', 'Kullanımda'], ['0', 'Pasif']]} /></Field>
@@ -177,7 +159,7 @@ const CardForm: React.FC<{ card: StockCard | null; seed?: Partial<CardDraft>; on
       <div style={{ marginTop: 12 }}><ErrorNote text={err} /></div>
       {card && x && <>
         <SectionTitle>Depodaki yeri</SectionTitle>
-        {x.levels.length ? x.levels.map(l => <div key={l.warehouse_id + l.location_id} style={{ display: 'flex', gap: 10, fontSize: 12.5, padding: '4px 0' }}><span style={{ flex: 1 }}>{l.warehouse_name}{l.location_code ? ` · ${l.location_code}` : ' · adressiz'}</span><b style={R}>{q(l.qty, l.unit)}</b></div>)
+        {x.levels.length ? x.levels.map(l => <div key={l.warehouse_id + l.location_id} style={{ display: 'flex', gap: 10, fontSize: 12.5, padding: '4px 0' }}><span style={{ flex: 1 }}>{l.warehouse_name}{l.location_code ? ` · ${l.location_code}` : ' · rafı yok'}</span><b style={NUM}>{q(l.qty, l.unit)}</b></div>)
           : <div style={{ fontSize: 12, color: C.mute }}>Stokta yok.</div>}
         <SectionTitle>Bağlı olduğu kayıtlar</SectionTitle>
         {x.links.length || x.in_sets.length ? <>
@@ -186,7 +168,7 @@ const CardForm: React.FC<{ card: StockCard | null; seed?: Partial<CardDraft>; on
         </> : <div style={{ fontSize: 12, color: C.mute }}>Çizim programında henüz bir kayda bağlanmamış. Menteşe, ray, malzeme gibi kayıtların düzenleyicisindeki “Stock” bölümünden bağlanır.</div>}
         <SectionTitle>Son hareketler</SectionTitle>
         {x.moves.length ? x.moves.slice(0, 12).map(m => <div key={m.id} style={{ display: 'flex', gap: 10, alignItems: 'center', fontSize: 12.5, padding: '4px 0' }}>
-          <Badge {...MOVE[m.type]}>{MOVE[m.type]?.label ?? m.type}</Badge><span style={{ flex: 1, minWidth: 0, color: C.mute, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{fmtDateTime(m.at)}{m.note ? ` · ${m.note}` : ''}</span><b style={R}>{m.type === 'cikis' ? '−' : m.type === 'giris' ? '+' : ''}{q(m.qty, m.unit)}</b></div>)
+          <Badge {...MOVE[m.type]}>{MOVE[m.type]?.label ?? m.type}</Badge><span style={{ flex: 1, minWidth: 0, color: C.mute, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{fmtDateTime(m.at)}{m.note ? ` · ${m.note}` : ''}</span><b style={NUM}>{m.type === 'cikis' ? '−' : m.type === 'giris' ? '+' : ''}{q(m.qty, m.unit)}</b></div>)
           : <div style={{ fontSize: 12, color: C.mute }}>Hareket yok.</div>}
       </>}
       {sub !== null && <CardForm card={null} seed={{ name: sub }} onClose={() => setSub(null)} onSaved={c => setParts(l => [...l, { part_id: c.id, qty: 1, code: c.code, name: c.name, unit: c.unit }])} />}
@@ -249,23 +231,19 @@ const StockCards: React.FC = () => {
     <Card pad={0} style={{ overflow: 'hidden' }}>
       {!loaded && loading ? <Loading /> : !list.length ? <Empty icon={<Boxes size={26} />} title={cards.length ? 'Eşleşen stok kartı yok' : 'Henüz stok kartı yok'}
         text={cards.length ? undefined : 'İlk kartınızı açın. Kartları çizim programında menteşe, ray, malzeme gibi kayıtlara bağlayınca işlerin ihtiyacı kendiliğinden çıkar.'} action={!cards.length && <Btn tone="primary" icon={<Plus size={14} />} onClick={() => setEdit('new')}>Yeni stok kartı</Btn>} /> : (
-        <Table head={['Kod', 'Ad', 'Tür', ['Eldeki', 'r'], ['Yoldaki', 'r'], ['Asgari', 'r'], ['Alış', 'r'], 'Tedarikçi', ['Bağlı', 'r'], '']}>
+        <Table head={['Kod', 'Ad', 'Tür', ['Eldeki', 'r'], ['Yoldaki', 'r'], ['En az', 'r'], ['Alış', 'r'], 'Tedarikçi', ['Bağlı', 'r'], '']}>
           {list.slice(0, page * CARD_PAGE).map(c => (
-            <tr key={c.id} className="erp-row" style={{ cursor: 'pointer', opacity: c.active ? 1 : 0.55 }} onClick={() => setEdit(c)} data-card-row={c.code}>
+            <tr key={c.id} className="office-row" style={{ cursor: 'pointer', opacity: c.active ? 1 : 0.55 }} onClick={() => setEdit(c)} data-card-row={c.code}>
               <td style={{ ...TD, fontWeight: 650, color: C.text, minWidth: 96, maxWidth: 190, overflowWrap: 'anywhere', fontVariantNumeric: 'tabular-nums' }}>{c.code}</td>
               <td style={{ ...TD, minWidth: 220 }}><div style={{ fontWeight: 600, color: C.text }}>{c.name}</div><div style={{ fontSize: 11.5, color: C.faint }}>{[c.brand, c.group_name, sheetTxt(c), c.is_set ? `${c.part_count} alt parça` : null, c.active ? null : 'pasif'].filter(Boolean).join(' · ') || '—'}</div></td>
               <td style={{ ...TD, whiteSpace: 'nowrap' }}>{CARD_KIND[c.kind] ?? c.kind}</td>
-              <td style={{ ...TD, ...R, fontWeight: 650, color: low(c) ? C.bad : C.text }}>{q(c.on_hand, c.unit)}</td>
-              <td style={{ ...TD, ...R }}>{c.incoming ? fmtNum(c.incoming) : '—'}</td>
-              <td style={{ ...TD, ...R }}>{c.min_qty ? fmtNum(c.min_qty) : '—'}</td>
-              <td style={{ ...TD, ...R }}>{money(c.buy_price, c.currency)}</td>
+              <td style={{ ...TD, ...NUM, fontWeight: 650, color: low(c) ? C.bad : C.text }}>{q(c.on_hand, c.unit)}</td>
+              <td style={{ ...TD, ...NUM }}>{c.incoming ? fmtNum(c.incoming) : '—'}</td>
+              <td style={{ ...TD, ...NUM }}>{c.min_qty ? fmtNum(c.min_qty) : '—'}</td>
+              <td style={{ ...TD, ...NUM }}>{money(c.buy_price, c.currency)}</td>
               <td style={TD}>{c.supplier_name ?? '—'}</td>
-              <td style={{ ...TD, ...R }}>{c.link_count || '—'}</td>
-              <td style={{ ...TD, textAlign: 'right', whiteSpace: 'nowrap' }} onClick={e => e.stopPropagation()}>
-                <Btn small tone="ghost" icon={<ArrowLeftRight size={13} />} onClick={() => setMove(c)}>Hareket</Btn>
-                <Btn small tone="ghost" aria-label="Düzenle" icon={<PencilLine size={13} />} onClick={() => setEdit(c)} />
-                <Btn small tone="ghost" aria-label="Sil" icon={<Trash2 size={13} />} onClick={() => setDel(c)} />
-              </td>
+              <td style={{ ...TD, ...NUM }}>{c.link_count || '—'}</td>
+              <RowActions onEdit={() => setEdit(c)} onDelete={() => setDel(c)}><Btn small tone="ghost" icon={<ArrowLeftRight size={13} />} onClick={() => setMove(c)}>Hareket</Btn></RowActions>
             </tr>))}
         </Table>)}
     </Card>
@@ -280,7 +258,7 @@ const StockCards: React.FC = () => {
 
 /* ═════════════════════════════════════════════ STOK HAREKETİ ═════════════════════════════════════════════ */
 type MoveType = 'giris' | 'cikis' | 'transfer' | 'sayim';
-/** Giriş · Çıkış · Transfer · Sayım. Depo seçilmezse varsayılan depo; raf adresi isteğe bağlı. */
+/** Giriş · Çıkış · Transfer · Sayım. Depo seçilmezse varsayılan depo; raf isteğe bağlı. */
 const MoveForm: React.FC<{ card?: StockCard | null; type?: MoveType; from?: { warehouse_id: string; location_id: string }; onClose: () => void; onSaved: () => void }> = ({ card: card0, type: type0 = 'giris', from, onClose, onSaved }) => {
   const cards = useStock(st => st.cards);
   useEffect(() => { void loadStock(); }, []);
@@ -313,16 +291,16 @@ const MoveForm: React.FC<{ card?: StockCard | null; type?: MoveType; from?: { wa
       <SectionTitle>{type === 'transfer' ? 'Nereden' : 'Nerede'}</SectionTitle>
       <Grid cols={2}>
         <Field label="Depo"><Sel value={srcWh} onChange={v => { setWhId(v); setLocId(''); }} options={list.length ? list.map(w => [w.id, w.name] as [string, string]) : [['', 'Ana Depo (kendiliğinden açılır)']]} /></Field>
-        <Field label="Raf adresi"><Sel value={locId} onChange={setLocId} options={locOpts(locs.data?.locations)} /></Field>
+        <Field label="Raf"><Sel value={locId} onChange={setLocId} options={locOpts(locs.data?.locations)} /></Field>
       </Grid>
       {type === 'transfer' && <><SectionTitle>Nereye</SectionTitle>
         <Grid cols={2}>
           <Field label="Depo"><Sel value={dstWh} onChange={v => { setToWh(v); setToLoc(''); }} options={list.map(w => [w.id, w.name] as [string, string])} /></Field>
-          <Field label="Raf adresi"><Sel value={toLoc} onChange={setToLoc} options={locOpts(toLocs.data?.locations)} /></Field>
+          <Field label="Raf"><Sel value={toLoc} onChange={setToLoc} options={locOpts(toLocs.data?.locations)} /></Field>
         </Grid></>}
       <SectionTitle>Miktar</SectionTitle>
       <Grid cols={2}>
-        <Field label={type === 'sayim' ? `Sayılan miktar${card ? ` (${card.unit})` : ''}` : `Miktar${card ? ` (${card.unit})` : ''}`} required hint={type === 'sayim' ? 'Bu adreste saydığınız miktar: stok buna eşitlenir.' : undefined}><In value={qty} onChange={setQty} inputMode="decimal" autoFocus={!!card} /></Field>
+        <Field label={type === 'sayim' ? `Sayılan miktar${card ? ` (${card.unit})` : ''}` : `Miktar${card ? ` (${card.unit})` : ''}`} required hint={type === 'sayim' ? 'Bu rafta saydığınız miktar: stok buna eşitlenir.' : undefined}><In value={qty} onChange={setQty} inputMode="decimal" autoFocus={!!card} /></Field>
         {type === 'giris' && <Field label="Birim fiyat" hint="Girilirse kartın alış fiyatı güncellenir."><In value={price} onChange={setPrice} inputMode="decimal" /></Field>}
         <Field label="Açıklama" span={2}><In value={note} onChange={setNote} placeholder="İrsaliye no, neden…" /></Field>
       </Grid>
@@ -335,7 +313,7 @@ const Moves: React.FC = () => {
   const { data, loading, error, reload } = useLoad(() => api<{ moves: Move[] }>(`/stock/moves?limit=500${type === 'all' ? '' : `&type=${type}`}`), [type]);
   const list = useMemo(() => (data?.moves ?? []).filter(m => matches(text, m.code, m.name, m.note, m.user_name, m.warehouse_name, m.location_code)), [data, text]);
   return <>
-    <PageHead title="Stok Hareketleri" sub="Giriş, çıkış, transfer ve sayım kayıtları. Mal kabul ve üretime çıkış buraya kendiliğinden yazılır.">
+    <PageHead title="Giriş ve Çıkışlar" sub="Depoya giren ve çıkan her şey, transfer ve sayımlar. Teslim alınan sipariş ve üretime verilen malzeme buraya kendiliğinden yazılır.">
       <SearchBox value={text} onChange={setText} placeholder="Kod, ad, açıklama…" />
       <Btn tone="primary" icon={<Plus size={14} />} onClick={() => setForm(true)}>Yeni hareket</Btn>
     </PageHead>
@@ -345,12 +323,12 @@ const Moves: React.FC = () => {
       {loading && !data ? <Loading /> : !list.length ? <Empty icon={<ArrowLeftRight size={26} />} title="Hareket yok" text="İlk stok girişinizi yapın." action={<Btn tone="primary" icon={<Plus size={14} />} onClick={() => setForm(true)}>Yeni hareket</Btn>} /> : (
         <Table head={['Fiş', 'Tarih', 'Tür', 'Kalem', ['Miktar', 'r'], 'Yer', 'Açıklama', 'Kullanıcı']}>
           {list.map(m => (
-            <tr key={m.id} className="erp-row">
+            <tr key={m.id} className="office-row">
               <td style={{ ...TD, color: C.mute, fontVariantNumeric: 'tabular-nums' }}>{m.no}</td>
               <td style={{ ...TD, whiteSpace: 'nowrap' }}>{fmtDateTime(m.at)}</td>
               <td style={TD}><Badge {...MOVE[m.type]}>{MOVE[m.type]?.label ?? m.type}</Badge></td>
               <td style={TD}><b style={{ color: C.text }}>{m.code}</b> <span style={{ color: C.body }}>{m.name}</span></td>
-              <td style={{ ...TD, ...R, fontWeight: 650 }}>{m.type === 'cikis' ? '−' : m.type === 'giris' || (m.type === 'sayim' && m.qty > 0) ? '+' : ''}{q(m.qty, m.unit)}</td>
+              <td style={{ ...TD, ...NUM, fontWeight: 650 }}>{m.type === 'cikis' ? '−' : m.type === 'giris' || (m.type === 'sayim' && m.qty > 0) ? '+' : ''}{q(m.qty, m.unit)}</td>
               <td style={{ ...TD, whiteSpace: 'nowrap' }}>{m.warehouse_name}{m.location_code ? ` · ${m.location_code}` : ''}{m.type === 'transfer' ? ` → ${m.to_warehouse_name ?? ''}${m.to_location_code ? ` · ${m.to_location_code}` : ''}` : ''}</td>
               <td style={{ ...TD, color: C.mute }}>{m.note ?? '—'}</td>
               <td style={{ ...TD, color: C.mute, whiteSpace: 'nowrap' }}>{m.user_name ?? '—'}</td>
@@ -383,7 +361,7 @@ const WhForm: React.FC<{ wh: Wh | null; onClose: () => void; onSaved: () => void
       <div style={{ marginTop: 12 }}><ErrorNote text={err} /></div>
     </Drawer>);
 };
-/** Raf adresinin içi: o adresteki stok + tür / kapasite / not. */
+/** Rafın içi: o raftaki stok + tür / kapasite / not. */
 const LocDrawer: React.FC<{ loc: Loc; wh: Wh; onClose: () => void; onChanged: () => void }> = ({ loc, wh, onClose, onChanged }) => {
   const lv = useLoad(() => api<{ levels: Level[] }>(`/stock/levels?warehouse_id=${wh.id}&location_id=${loc.id}`), [loc.id]);
   const [kind, setKind] = useState(loc.kind), [cap, setCap] = useState(s(loc.capacity)), [notes, setNotes] = useState(s(loc.notes)), [move, setMove] = useState<MoveType | null>(null), [del, setDel] = useState(false);
@@ -391,10 +369,10 @@ const LocDrawer: React.FC<{ loc: Loc; wh: Wh; onClose: () => void; onChanged: ()
   return (
     <Drawer title={`${loc.code}`} sub={`${wh.name} · ${LOC_KIND[loc.kind] ?? loc.kind}`} width={480} onClose={onClose}
       footer={<><Btn tone="danger" icon={<Trash2 size={13} />} onClick={() => setDel(true)}>Adresi sil</Btn><span style={{ flex: 1 }} /><Btn tone="primary" icon={<Check size={14} />} onClick={save}>Kaydet</Btn></>}>
-      <SectionTitle>Bu adresteki stok</SectionTitle>
+      <SectionTitle>Bu raftaki stok</SectionTitle>
       {lv.loading && !lv.data ? <Loading /> : lv.data?.levels.length ? lv.data.levels.map(l => (
-        <div key={l.card_id} style={{ display: 'flex', gap: 10, fontSize: 12.5, padding: '5px 0', borderBottom: `1px solid ${C.lineSoft}` }}><b>{l.code}</b><span style={{ flex: 1, minWidth: 0 }}>{l.name}</span><b style={R}>{q(l.qty, l.unit)}</b></div>))
-        : <div style={{ fontSize: 12, color: C.mute }}>Bu adres boş.</div>}
+        <div key={l.card_id} style={{ display: 'flex', gap: 10, fontSize: 12.5, padding: '5px 0', borderBottom: `1px solid ${C.lineSoft}` }}><b>{l.code}</b><span style={{ flex: 1, minWidth: 0 }}>{l.name}</span><b style={NUM}>{q(l.qty, l.unit)}</b></div>))
+        : <div style={{ fontSize: 12, color: C.mute }}>Bu raf boş.</div>}
       <div style={{ display: 'flex', gap: 8, marginTop: 12 }}><Btn icon={<PackagePlus size={13} />} onClick={() => setMove('giris')}>Buraya giriş</Btn><Btn icon={<ArrowLeftRight size={13} />} onClick={() => setMove('transfer')}>Buradan transfer</Btn><Btn icon={<ClipboardList size={13} />} onClick={() => setMove('sayim')}>Sayım</Btn></div>
       <SectionTitle>Adres</SectionTitle>
       <Grid cols={2}>
@@ -403,7 +381,7 @@ const LocDrawer: React.FC<{ loc: Loc; wh: Wh; onClose: () => void; onChanged: ()
         <Field label="Not" span={2}><In value={notes} onChange={setNotes} placeholder="Ağır yük, üst kat, forklift gerekir…" /></Field>
       </Grid>
       {move && <MoveForm type={move} from={{ warehouse_id: wh.id, location_id: loc.id }} onClose={() => setMove(null)} onSaved={() => { lv.reload(); onChanged(); void loadStock(true); }} />}
-      {del && <Confirm title="Raf adresi silinsin mi?" danger yes="Sil" text={<><b>{loc.code}</b> silinecek. İçinde stok olan adres silinemez.</>} onYes={async () => { await api(`/locations/${loc.id}`, { method: 'DELETE' }); toast('Adres silindi'); onChanged(); onClose(); }} onClose={() => setDel(false)} />}
+      {del && <Confirm title="Raf silinsin mi?" danger yes="Sil" text={<><b>{loc.code}</b> silinecek. İçinde stok olan raf silinemez.</>} onYes={async () => { await api(`/locations/${loc.id}`, { method: 'DELETE' }); toast('Adres silindi'); onChanged(); onClose(); }} onClose={() => setDel(false)} />}
     </Drawer>);
 };
 const Warehouses: React.FC = () => {
@@ -415,7 +393,7 @@ const Warehouses: React.FC = () => {
   const [aisles, setAisles] = useState('A, B, C'), [racks, setRacks] = useState('6'), [levels, setLevels] = useState('4'), [gKind, setGKind] = useState('raf'), [busy, setBusy] = useState(false);
   const generate = async () => {
     if (!cur) return; setBusy(true);
-    try { const r = await api<{ created: number }>(`/warehouses/${cur.id}/locations`, { method: 'POST', body: { generate: { aisles, racks, levels, kind: gKind } } }); toast(r.created ? `${r.created} raf adresi açıldı` : 'Bu adresler zaten var'); locs.reload(); whs.reload(); }
+    try { const r = await api<{ created: number }>(`/warehouses/${cur.id}/locations`, { method: 'POST', body: { generate: { aisles, racks, levels, kind: gKind } } }); toast(r.created ? `${r.created} raf açıldı` : 'Bu raflar zaten var'); locs.reload(); whs.reload(); }
     catch (e) { toast(errText(e), 'err'); } finally { setBusy(false); }
   };
   // Plan: koridor → raf (sütun) → kat (alttan üste). Koridoru olmayan adresler "Diğer" satırında.
@@ -432,7 +410,7 @@ const Warehouses: React.FC = () => {
     <button key={l.id} type="button" onClick={() => setLoc(l)} title={`${l.code} · ${l.card_count ? `${l.card_count} kalem` : 'boş'}`} data-loc={l.code}
       style={{ width: 46, height: 24, borderRadius: 5, border: `1px solid ${l.card_count ? C.accentLine : C.line}`, background: l.card_count ? C.accentBg : '#fff', color: l.card_count ? C.accent : C.faint, fontSize: 10.5, fontWeight: 650, cursor: 'pointer', fontFamily: 'inherit', padding: 0 }}>{label}</button>);
   return <>
-    <PageHead title="Depolar ve Raf Planı" sub="Depolarınız ve içlerindeki raf adresleri (koridor · raf · kat). Dolu adresler turuncudur; adrese tıklayınca içindeki stok açılır.">
+    <PageHead title="Depolar ve Raflar" sub="Depolarınız ve içlerindeki raflar (koridor · raf · kat). Dolu raflar turuncudur; rafa tıklayınca içindeki stok açılır.">
       <Btn tone="primary" icon={<Plus size={14} />} onClick={() => setForm('new')}>Yeni depo</Btn>
     </PageHead>
     <ErrorNote text={whs.error} />
@@ -447,7 +425,7 @@ const Warehouses: React.FC = () => {
                 <WarehouseIcon size={14} style={{ color: on ? C.accent : C.mute }} /><b style={{ flex: 1, fontSize: 13, color: C.text }}>{w.name}</b>
                 {w.is_default && <span title="Varsayılan depo" style={{ color: C.accent, display: 'inline-flex' }}><Star size={13} fill="currentColor" /></span>}
               </div>
-              <div style={{ fontSize: 11.5, color: C.mute, marginTop: 4 }}>{w.code} · {w.location_count} adres · {w.card_count} kalem stokta</div>
+              <div style={{ fontSize: 11.5, color: C.mute, marginTop: 4 }}>{w.code} · {w.location_count} raf · {w.card_count} kalem stokta</div>
               {on && <div style={{ display: 'flex', gap: 4, marginTop: 8 }} onClick={e => e.stopPropagation()}>
                 <Btn small tone="ghost" icon={<PencilLine size={13} />} onClick={() => setForm(w)}>Düzenle</Btn>
                 <Btn small tone="ghost" icon={<Trash2 size={13} />} onClick={() => setDel(w)}>Sil</Btn>
@@ -460,10 +438,10 @@ const Warehouses: React.FC = () => {
             <div style={{ width: 92 }}><Field label="Raf sayısı" hint="Koridor başına"><In value={racks} onChange={setRacks} inputMode="numeric" /></Field></div>
             <div style={{ width: 92 }}><Field label="Kat sayısı" hint="Raf başına"><In value={levels} onChange={setLevels} inputMode="numeric" /></Field></div>
             <div style={{ width: 140 }}><Field label="Tür" hint="Adreslerin türü"><Sel value={gKind} onChange={setGKind} options={Object.entries(LOC_KIND)} /></Field></div>
-            <div style={{ paddingBottom: 21 }}><Btn tone="primary" icon={<Plus size={14} />} onClick={generate} disabled={busy}>Raf adreslerini üret</Btn></div>
+            <div style={{ paddingBottom: 21 }}><Btn tone="primary" icon={<Plus size={14} />} onClick={generate} disabled={busy}>Rafları oluştur</Btn></div>
           </div>
           <SectionTitle>{cur.name} · raf planı</SectionTitle>
-          {locs.loading && !locs.data ? <Loading /> : !locs.data?.locations.length ? <div style={{ fontSize: 12.5, color: C.mute, lineHeight: 1.5 }}>Bu depoda henüz raf adresi yok. Yukarıdan koridor, raf ve kat sayısını girip adresleri üretin (A-01-1 gibi). Adres açmadan da stok tutabilirsiniz: kalemler “adressiz” durur.</div> : <>
+          {locs.loading && !locs.data ? <Loading /> : !locs.data?.locations.length ? <div style={{ fontSize: 12.5, color: C.mute, lineHeight: 1.5 }}>Bu depoda henüz raf yok. Yukarıdan koridor, raf ve kat sayısını girip rafları üretin (A-01-1 gibi). Adres açmadan da stok tutabilirsiniz: kalemler “adressiz” durur.</div> : <>
             {plan.aisles.map(({ a, racks: rs }) => (
               <div key={a} style={{ display: 'flex', gap: 10, alignItems: 'flex-end', marginBottom: 12 }} data-aisle={a}>
                 <div style={{ width: 30, height: 30, borderRadius: 8, background: C.well, border: `1px solid ${C.line}`, display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, fontSize: 13, color: C.body, flexShrink: 0 }}>{a}</div>
@@ -475,13 +453,13 @@ const Warehouses: React.FC = () => {
                 </div>
               </div>))}
             {plan.other.length > 0 && <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 4 }}>{plan.other.map(l => <span key={l.id}>{cell(l, l.code.slice(0, 6))}</span>)}</div>}
-            <div style={{ fontSize: 11.5, color: C.mute, marginTop: 8 }}>{locs.data.locations.length} adres · {locs.data.locations.filter(l => l.card_count).length} dolu{locs.data.loose ? ` · ${locs.data.loose} kalem adressiz duruyor` : ''}</div>
+            <div style={{ fontSize: 11.5, color: C.mute, marginTop: 8 }}>{locs.data.locations.length} raf · {locs.data.locations.filter(l => l.card_count).length} dolu{locs.data.loose ? ` · ${locs.data.loose} kalem rafa konmamış` : ''}</div>
           </>}
         </Card>}
       </div>)}
     {form && <WhForm wh={form === 'new' ? null : form} onClose={() => setForm(null)} onSaved={whs.reload} />}
     {loc && cur && <LocDrawer loc={loc} wh={cur} onClose={() => setLoc(null)} onChanged={() => { locs.reload(); whs.reload(); }} />}
-    {del && <Confirm title="Depo silinsin mi?" danger yes="Sil" text={<><b>{del.name}</b> ve raf adresleri silinecek. Stoğu ya da hareketi olan depo silinemez.</>}
+    {del && <Confirm title="Depo silinsin mi?" danger yes="Sil" text={<><b>{del.name}</b> ve rafları silinecek. Stoğu ya da hareketi olan depo silinemez.</>}
       onYes={async () => { await api(`/warehouses/${del.id}`, { method: 'DELETE' }); toast('Depo silindi'); setSel(null); whs.reload(); }} onClose={() => setDel(null)} />}
   </>;
 };
@@ -493,19 +471,19 @@ const Levels: React.FC = () => {
   useEffect(() => { void loadStock(); }, []);
   const list = useMemo(() => (data?.levels ?? []).filter(l => matches(text, l.code, l.name, l.location_code, l.warehouse_name)), [data, text]);
   return <>
-    <PageHead title="Stok Durumu" sub="Hangi kalem hangi depoda, hangi raf adresinde, ne kadar. Sayım ve transfer satırdan yapılır.">
+    <PageHead title="Depodaki Stok" sub="Hangi kalem hangi depoda, hangi rafta, ne kadar. Sayım ve transfer satırdan yapılır.">
       <Sel value={whId} onChange={setWhId} options={[['', 'Bütün depolar'], ...(whs.data?.warehouses ?? []).map(w => [w.id, w.name] as [string, string])]} style={{ width: 180 }} />
       <SearchBox value={text} onChange={setText} placeholder="Kod, ad, raf…" />
     </PageHead>
     <ErrorNote text={error} />
     <Card pad={0} style={{ overflow: 'hidden' }}>
-      {loading && !data ? <Loading /> : !list.length ? <Empty icon={<Boxes size={26} />} title="Stokta kalem yok" text="Stok girişi ya da mal kabul yapınca kalemler burada görünür." /> : (
-        <Table head={['Kod', 'Ad', 'Depo', 'Raf adresi', ['Miktar', 'r'], '']}>
+      {loading && !data ? <Loading /> : !list.length ? <Empty icon={<Boxes size={26} />} title="Stokta kalem yok" text="Stok girişi yapınca ya da sipariş teslim alınca kalemler burada görünür." /> : (
+        <Table head={['Kod', 'Ad', 'Depo', 'Raf', ['Miktar', 'r'], '']}>
           {list.map(l => (
-            <tr key={l.card_id + l.warehouse_id + l.location_id} className="erp-row">
+            <tr key={l.card_id + l.warehouse_id + l.location_id} className="office-row">
               <td style={{ ...TD, fontWeight: 650, color: C.text, whiteSpace: 'nowrap' }}>{l.code}</td><td style={TD}>{l.name}</td><td style={TD}>{l.warehouse_name}</td>
-              <td style={TD}>{l.location_code ?? <span style={{ color: C.faint }}>adressiz</span>}</td>
-              <td style={{ ...TD, ...R, fontWeight: 650, color: l.qty < 0 ? C.bad : C.text }}>{q(l.qty, l.unit)}</td>
+              <td style={TD}>{l.location_code ?? <span style={{ color: C.faint }}>rafı yok</span>}</td>
+              <td style={{ ...TD, ...NUM, fontWeight: 650, color: l.qty < 0 ? C.bad : C.text }}>{q(l.qty, l.unit)}</td>
               <td style={{ ...TD, textAlign: 'right', whiteSpace: 'nowrap' }}>
                 <Btn small tone="ghost" icon={<ArrowLeftRight size={13} />} onClick={() => setMove({ l, type: 'transfer' })}>Transfer</Btn>
                 <Btn small tone="ghost" icon={<ClipboardList size={13} />} onClick={() => setMove({ l, type: 'sayim' })}>Sayım</Btn>
@@ -544,7 +522,7 @@ const SupplierForm: React.FC<{ sup: Supplier | null; onClose: () => void; onSave
         <Field label="İl"><In value={d.city} onChange={set('city')} /></Field>
         <Field label="Ödeme koşulu"><In value={d.payment_terms} onChange={set('payment_terms')} placeholder="30 gün vadeli…" /></Field>
         <Field label="Para birimi"><Sel value={d.currency} onChange={set('currency')} options={CUR} /></Field>
-        <Field label="Temin süresi (gün)" hint="Siparişin termin tarihi bundan hesaplanır."><In value={d.lead_days} onChange={set('lead_days')} inputMode="numeric" /></Field>
+        <Field label="Teslim süresi (gün)" hint="Siparişin termin tarihi bundan hesaplanır."><In value={d.lead_days} onChange={set('lead_days')} inputMode="numeric" /></Field>
         <Field label="Notlar" span={2}><Area value={d.notes} onChange={set('notes')} rows={2} /></Field>
       </Grid>
       <div style={{ marginTop: 12 }}><ErrorNote text={err} /></div>
@@ -562,11 +540,11 @@ const Suppliers: React.FC = () => {
     <ErrorNote text={error} />
     <Card pad={0} style={{ overflow: 'hidden' }}>
       {loading && !data ? <Loading /> : !list.length ? <Empty icon={<Truck size={26} />} title="Henüz tedarikçi yok" action={<Btn tone="primary" icon={<Plus size={14} />} onClick={() => setEdit('new')}>Yeni tedarikçi</Btn>} /> : (
-        <Table head={['Kod', 'Ad / unvan', 'Yetkili', 'Telefon', 'İl', ['Temin (gün)', 'r'], ['Kart', 'r'], ['Sipariş', 'r'], '']}>
+        <Table head={['Kod', 'Ad / unvan', 'Yetkili', 'Telefon', 'İl', ['Teslim (gün)', 'r'], ['Kart', 'r'], ['Sipariş', 'r'], '']}>
           {list.map(x => (
-            <tr key={x.id} className="erp-row" style={{ cursor: 'pointer' }} onClick={() => setEdit(x)}>
+            <tr key={x.id} className="office-row" style={{ cursor: 'pointer' }} onClick={() => setEdit(x)}>
               <td style={{ ...TD, color: C.mute, whiteSpace: 'nowrap' }}>{x.code}</td><td style={{ ...TD, fontWeight: 600, color: C.text }}>{x.name}</td><td style={TD}>{x.contact_name ?? '—'}</td><td style={{ ...TD, whiteSpace: 'nowrap' }}>{x.phone ?? '—'}</td><td style={TD}>{x.city ?? '—'}</td>
-              <td style={{ ...TD, ...R }}>{x.lead_days ?? '—'}</td><td style={{ ...TD, ...R }}>{x.card_count}</td><td style={{ ...TD, ...R }}>{x.purchase_count}</td>
+              <td style={{ ...TD, ...NUM }}>{x.lead_days ?? '—'}</td><td style={{ ...TD, ...NUM }}>{x.card_count}</td><td style={{ ...TD, ...NUM }}>{x.purchase_count}</td>
               <td style={{ ...TD, textAlign: 'right' }} onClick={e => e.stopPropagation()}><Btn small tone="ghost" aria-label="Sil" icon={<Trash2 size={13} />} onClick={() => setDel(x)} /></td>
             </tr>))}
         </Table>)}
@@ -578,7 +556,7 @@ const Suppliers: React.FC = () => {
 
 /* ═════════════════════════════════════════════ SATIN ALMA ═════════════════════════════════════════════ */
 interface PDraftLine { card_id: string; code: string; name: string; unit: string; qty: string; price: string }
-/** Sipariş: taslakken satırlar düzenlenir; "Siparişi ver" → yolda sayılır; "Mal kabul" → stok girişi (kısmi olabilir). */
+/** Sipariş: taslakken satırlar düzenlenir; "Siparişi ver" → yolda sayılır; "Teslim al" → stok girişi (kısmi olabilir). */
 const PurchaseForm: React.FC<{ id: string | null; onClose: () => void; onSaved: () => void }> = ({ id, onClose, onSaved }) => {
   const cards = useStock(st => st.cards);
   useEffect(() => { void loadStock(); }, []);
@@ -598,7 +576,7 @@ const PurchaseForm: React.FC<{ id: string | null; onClose: () => void; onSaved: 
   const head = () => ({ supplier_id: supId || null, warehouse_id: whId || null, due_date: due || null, currency: cur || null, notes });
   const body = () => ({ ...head(), lines: lines.map(l => ({ card_id: l.card_id, qty: numOf(l.qty) ?? 0, unit_price: numOf(l.price) })) });
   const save = (status?: string) => run(() => (id ? api(`/purchases/${id}`, { method: 'PATCH', body: { ...(locked ? head() : body()), ...(status ? { status } : {}) } }) : api('/purchases', { method: 'POST', body: { ...body(), ...(status ? { status } : {}) } })), status === 'siparis' ? 'Sipariş verildi' : status === 'iptal' ? 'Sipariş iptal edildi' : 'Sipariş kaydedildi');
-  const receive = () => run(() => api(`/purchases/${id}/receive`, { method: 'POST', body: { warehouse_id: whId || undefined, lines: det.data!.lines.map(l => ({ line_id: l.id, qty: numOf(recv![l.id] ?? '') ?? 0 })) } }), 'Mal kabul yapıldı: stok girişi yazıldı', false);
+  const receive = () => run(() => api(`/purchases/${id}/receive`, { method: 'POST', body: { warehouse_id: whId || undefined, lines: det.data!.lines.map(l => ({ line_id: l.id, qty: numOf(recv![l.id] ?? '') ?? 0 })) } }), 'Teslim alındı: stoğa eklendi', false);
   const skip = useMemo(() => new Set(lines.map(l => l.card_id)), [lines]);
   return (
     <Drawer title={p ? `Satın alma #${p.no}` : 'Yeni satın alma siparişi'} sub={p ? `${p.supplier_name ?? 'Tedarikçi seçilmedi'} · ${PO[p.status]?.label ?? p.status}` : 'Tedarikçiye verilecek sipariş'} width={680} onClose={onClose}
@@ -607,10 +585,10 @@ const PurchaseForm: React.FC<{ id: string | null; onClose: () => void; onSaved: 
         <span style={{ flex: 1 }} />
         <Btn tone={p && p.status !== 'taslak' ? 'primary' : 'plain'} onClick={() => save()} disabled={busy}>Kaydet</Btn>
         {(!p || p.status === 'taslak') && <Btn tone="primary" icon={<ShoppingCart size={14} />} onClick={() => save('siparis')} disabled={busy || !lines.length}>Siparişi ver</Btn>}
-        {p && (p.status === 'siparis' || p.status === 'kismi') && <Btn tone="primary" icon={<PackagePlus size={14} />} disabled={busy} onClick={() => setRecv(Object.fromEntries(det.data!.lines.map(l => [l.id, s(Math.max(0, Math.round((l.qty - l.received) * 1000) / 1000))])))}>Mal kabul</Btn>}
+        {p && (p.status === 'siparis' || p.status === 'kismi') && <Btn tone="primary" icon={<PackagePlus size={14} />} disabled={busy} onClick={() => setRecv(Object.fromEntries(det.data!.lines.map(l => [l.id, s(Math.max(0, Math.round((l.qty - l.received) * 1000) / 1000))])))}>Teslim al</Btn>}
       </>}>
       {id && det.loading && !det.data ? <Loading /> : recv && det.data ? <>
-        <SectionTitle>Mal kabul · gelen miktarlar</SectionTitle>
+        <SectionTitle>Teslim alma · gelen miktarlar</SectionTitle>
         <div style={{ fontSize: 12, color: C.mute, marginBottom: 10 }}>Gelen miktarı yazın (eksik geldiyse az yazın: kalan sonra alınır). Stok {wh.data?.warehouses.find(w => w.id === whId)?.name ?? 'varsayılan depo'}ya girer; kartın varsayılan rafı varsa oraya.</div>
         {det.data.lines.map(l => (
           <div key={l.id} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '6px 0', borderBottom: `1px solid ${C.lineSoft}`, fontSize: 12.5 }}>
@@ -649,21 +627,21 @@ const Purchases: React.FC = () => {
   const [text, setText] = useState(''), [st, setSt] = useState('open'), [open, setOpen] = useState<string | 'new' | null>(null), [del, setDel] = useState<Purchase | null>(null);
   const list = useMemo(() => (data?.purchases ?? []).filter(p => (st === 'all' || (st === 'open' ? !['teslim', 'iptal'].includes(p.status) : p.status === st)) && matches(text, p.no, p.supplier_name, p.notes)), [data, text, st]);
   return <>
-    <PageHead title="Satın Alma Siparişleri" sub="Tedarikçiye verilen siparişler. Verilen sipariş “yolda” sayılır; mal kabul yapılınca stoğa girer.">
+    <PageHead title="Siparişler" sub="Tedarikçiye verilen siparişler. Verilen sipariş “yolda” sayılır; teslim alınınca stoğa girer.">
       <SearchBox value={text} onChange={setText} placeholder="No, tedarikçi…" />
       <Btn tone="primary" icon={<Plus size={14} />} onClick={() => setOpen('new')}>Yeni sipariş</Btn>
     </PageHead>
     <div style={{ marginBottom: 12 }}><Chips value={st} onChange={setSt} options={[['open', 'Açık'], ['all', 'Tümü'], ...Object.entries(PO).map(([k, v]) => [k, v.label] as [string, string])]} /></div>
     <ErrorNote text={error} />
     <Card pad={0} style={{ overflow: 'hidden' }}>
-      {loading && !data ? <Loading /> : !list.length ? <Empty icon={<ShoppingCart size={26} />} title="Sipariş yok" text="Elle açabilir ya da İhtiyaç Planlama’dan eksikler için kendiliğinden oluşturabilirsiniz." action={<Btn tone="primary" icon={<Plus size={14} />} onClick={() => setOpen('new')}>Yeni sipariş</Btn>} /> : (
+      {loading && !data ? <Loading /> : !list.length ? <Empty icon={<ShoppingCart size={26} />} title="Sipariş yok" text="Elle açabilir ya da Eksik Malzemeler’den eksikler için kendiliğinden oluşturabilirsiniz." action={<Btn tone="primary" icon={<Plus size={14} />} onClick={() => setOpen('new')}>Yeni sipariş</Btn>} /> : (
         <Table head={['No', 'Tedarikçi', 'Durum', 'Sipariş', 'Termin', ['Kalem', 'r'], ['Tutar', 'r'], ['Teslim', 'r'], '']}>
           {list.map(p => (
-            <tr key={p.id} className="erp-row" style={{ cursor: 'pointer' }} onClick={() => setOpen(p.id)} data-po-row={p.no}>
+            <tr key={p.id} className="office-row" style={{ cursor: 'pointer' }} onClick={() => setOpen(p.id)} data-po-row={p.no}>
               <td style={{ ...TD, fontWeight: 650, color: C.text }}>#{p.no}</td><td style={TD}>{p.supplier_name ?? <span style={{ color: C.warn }}>Tedarikçi seçilmedi</span>}</td>
               <td style={TD}><Badge {...PO[p.status]}>{PO[p.status]?.label ?? p.status}</Badge></td><td style={{ ...TD, whiteSpace: 'nowrap' }}>{fmtDate(p.order_date)}</td><td style={{ ...TD, whiteSpace: 'nowrap' }}>{fmtDate(p.due_date)}</td>
-              <td style={{ ...TD, ...R }}>{p.line_count}</td><td style={{ ...TD, ...R }}>{money(Math.round(p.total * 100) / 100, p.currency)}</td>
-              <td style={{ ...TD, ...R }}>{p.qty_total ? `%${Math.round((p.qty_received / p.qty_total) * 100)}` : '—'}</td>
+              <td style={{ ...TD, ...NUM }}>{p.line_count}</td><td style={{ ...TD, ...NUM }}>{money(Math.round(p.total * 100) / 100, p.currency)}</td>
+              <td style={{ ...TD, ...NUM }}>{p.qty_total ? `%${Math.round((p.qty_received / p.qty_total) * 100)}` : '—'}</td>
               <td style={{ ...TD, textAlign: 'right' }} onClick={e => e.stopPropagation()}>{p.qty_received === 0 && <Btn small tone="ghost" aria-label="Sil" icon={<Trash2 size={13} />} onClick={() => setDel(p)} />}</td>
             </tr>))}
         </Table>)}
@@ -673,7 +651,7 @@ const Purchases: React.FC = () => {
   </>;
 };
 
-/* ═════════════════════════════════════════════ İHTİYAÇ (iş + planlama) ═════════════════════════════════════════════ */
+/* ═════════════════════════════════════════════ EKSİK MALZEMELER (iş + bütün işler) ═════════════════════════════════════════════ */
 /** Bağlanmamış ihtiyacı stok kartına bağlar (çizim programındaki "Stock" bölümünün panel karşılığı). Malzemede plaka kartı; ötekilerde parça + adet. */
 const LinkForm: React.FC<{ need: Unlinked; onClose: () => void; onSaved: () => void }> = ({ need, onClose, onSaved }) => {
   const { cards, links } = useStock();
@@ -709,13 +687,13 @@ const LinkForm: React.FC<{ need: Unlinked; onClose: () => void; onSaved: () => v
 const UnlinkedList: React.FC<{ rows: Unlinked[]; showJob?: boolean; onLink: (u: Unlinked) => void }> = ({ rows, showJob, onLink }) => (
   <Table head={['Kayıt', 'Ad', 'Ölçü', ['Miktar', 'r'], ...(showJob ? ['İş'] : []), 'Neden', '']}>
     {rows.map((u, i) => (
-      <tr key={i} className="erp-row" data-unlinked={u.ref_name ?? u.ref_id}>
+      <tr key={i} className="office-row" data-unlinked={u.ref_name ?? u.ref_id}>
         <td style={TD}><Badge fg={C.body} bg={C.well}>{LINK_LABEL[u.kind] ?? u.kind}</Badge></td><td style={{ ...TD, fontWeight: 600, color: C.text }}>{u.ref_name ?? u.ref_id}</td><td style={{ ...TD, whiteSpace: 'nowrap' }}>{variantTxt(u.variant) || '—'}</td>
-        <td style={{ ...TD, ...R }}>{q(u.qty, u.unit)}</td>{showJob && <td style={{ ...TD, whiteSpace: 'nowrap' }}>#{u.job_no} {u.job_name}</td>}<td style={{ ...TD, color: C.warn }}>{u.why}</td>
+        <td style={{ ...TD, ...NUM }}>{q(u.qty, u.unit)}</td>{showJob && <td style={{ ...TD, whiteSpace: 'nowrap' }}>#{u.job_no} {u.job_name}</td>}<td style={{ ...TD, color: C.warn }}>{u.why}</td>
         <td style={{ ...TD, textAlign: 'right' }}><Btn small icon={<Link2 size={13} />} onClick={() => onLink(u)}>Kart bağla</Btn></td>
       </tr>))}
   </Table>);
-/** İşin malzeme ve donanım ihtiyacı (ana listedeki iş satırından açılır): çizimden gelen + elle eklenen; maliyet; üretime çıkış. */
+/** İşin malzeme ve donanım ihtiyacı (ana listedeki iş satırından açılır): çizimden gelen + elle eklenen; maliyet; üretime verme. */
 export const JobNeeds: React.FC<{ jobId: string; onClose: () => void }> = ({ jobId, onClose }) => {
   const cards = useStock(st => st.cards);
   useEffect(() => { void loadStock(); }, []);
@@ -725,54 +703,54 @@ export const JobNeeds: React.FC<{ jobId: string; onClose: () => void }> = ({ job
   const addNeed = async () => { if (!add) return; setBusy(true); try { await api(`/jobs/${jobId}/needs`, { method: 'POST', body: { card_id: add.id, qty: numOf(addQty) ?? 0 } }); setAdd(null); setAddQty('1'); reload(); } catch (e) { toast(errText(e), 'err'); } finally { setBusy(false); } };
   const issue = async () => {
     const r = await api<{ issued: number; short: Array<{ code: string; missing: number; unit: string }>; warehouse: string }>(`/jobs/${jobId}/issue`, { method: 'POST', body: {} });
-    toast(r.short.length ? `${r.issued} kalem çıkıldı; ${r.short.length} kalem stokta yetmedi` : `${r.issued} kalem ${r.warehouse} deposundan çıkıldı`, r.short.length && !r.issued ? 'err' : 'ok'); reload(); void loadStock(true);
+    toast(r.short.length ? `${r.issued} kalem üretime verildi; ${r.short.length} kalem stokta yetmedi` : `${r.issued} kalem ${r.warehouse} deposundan üretime verildi`, r.short.length && !r.issued ? 'err' : 'ok'); reload(); void loadStock(true);
   };
   const j = data?.job;
   return (
     <Drawer title={j ? `#${j.no} · ${j.name} — ihtiyaç` : 'İş ihtiyacı'} sub={j ? `${STATUS[j.status]?.label ?? j.status}${data!.mult > 1 ? ` · çizim × ${fmtNum(data!.mult)} ${j.unit}` : ''}` : undefined} width={760} onClose={onClose}
       footer={<><span style={{ flex: 1, fontSize: 12, color: C.mute }}>{data && Object.keys(data.cost).length ? <>Malzeme maliyeti: <b style={{ color: C.text }}>{Object.entries(data.cost).map(([k, v]) => money(Math.round(v * 100) / 100, k === '—' ? '' : k)).join(' + ')}</b></> : null}</span>
-        <Btn tone="primary" icon={<PackageMinus size={14} />} disabled={!open.length} onClick={() => setAsk(true)}>Üretime çıkış yap</Btn></>}>
+        <Btn tone="primary" icon={<PackageMinus size={14} />} disabled={!open.length} onClick={() => setAsk(true)}>Üretime ver</Btn></>}>
       {loading && !data ? <Loading /> : error || !data ? <div style={{ marginTop: 14 }}><ErrorNote text={error} /></div> : <>
         {!data.cad_rows && <div style={{ margin: '14px 0 0', padding: '9px 12px', borderRadius: 8, background: '#fbf3dd', color: '#7a5a12', fontSize: 12.5, lineHeight: 1.45 }}>Bu işin çiziminden ihtiyaç çıkmamış. Çizimi açıp <b>kaydedin</b>: menteşe, ray, levha, kenar bandı ve aksesuarlar kendiliğinden sayılır.</div>}
         <SectionTitle>Stok kartlarına göre ihtiyaç</SectionTitle>
         {data.lines.length ? <Table head={['Kod', 'Ad', ['İhtiyaç', 'r'], ['Verilen', 'r'], ['Eldeki', 'r'], ['Yoldaki', 'r'], ['Maliyet', 'r']]}>
           {data.lines.map(l => { const rest = l.qty - l.issued, lack = rest > 0.0005 && l.on_hand + 0.0005 < rest; return (
-            <tr key={l.card_id} className="erp-row" data-need-row={l.code}>
+            <tr key={l.card_id} className="office-row" data-need-row={l.code}>
               <td style={{ ...TD, fontWeight: 650, color: C.text, whiteSpace: 'nowrap' }}>{l.code}</td>
               <td style={TD}><div>{l.name}</div><div style={{ fontSize: 11.5, color: C.faint }}>{l.from.join(' · ')}{l.kind === 'plaka' ? ` · tahmini (%${Math.round((data.sheet_waste - 1) * 100)} fire payı)` : ''}</div></td>
-              <td style={{ ...TD, ...R, fontWeight: 650 }}>{q(l.qty, l.unit)}</td><td style={{ ...TD, ...R, color: rest <= 0.0005 ? C.ok : C.body }}>{l.issued ? fmtNum(l.issued) : '—'}</td>
-              <td style={{ ...TD, ...R, color: lack ? C.bad : C.body, fontWeight: lack ? 650 : 400 }}>{fmtNum(l.on_hand)}</td><td style={{ ...TD, ...R }}>{l.incoming ? fmtNum(l.incoming) : '—'}</td><td style={{ ...TD, ...R }}>{money(l.cost, l.currency)}</td>
+              <td style={{ ...TD, ...NUM, fontWeight: 650 }}>{q(l.qty, l.unit)}</td><td style={{ ...TD, ...NUM, color: rest <= 0.0005 ? C.ok : C.body }}>{l.issued ? fmtNum(l.issued) : '—'}</td>
+              <td style={{ ...TD, ...NUM, color: lack ? C.bad : C.body, fontWeight: lack ? 650 : 400 }}>{fmtNum(l.on_hand)}</td><td style={{ ...TD, ...NUM }}>{l.incoming ? fmtNum(l.incoming) : '—'}</td><td style={{ ...TD, ...NUM }}>{money(l.cost, l.currency)}</td>
             </tr>); })}
         </Table> : <div style={{ fontSize: 12.5, color: C.mute }}>Stok kartına bağlı ihtiyaç yok.</div>}
         {data.unlinked.length > 0 && <><SectionTitle>Stok kartına bağlı olmayanlar</SectionTitle><UnlinkedList rows={data.unlinked} onLink={setLink} /></>}
         <SectionTitle>Elle ekle</SectionTitle>
         {data.manual.map(m => { const c = cards.find(z => z.id === m.card_id); return (
-          <div key={m.id} style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: 12.5, padding: '4px 0' }}><b>{c?.code ?? '—'}</b><span style={{ flex: 1 }}>{c?.name}</span><span style={R}>{q(m.qty, c?.unit)}{data.mult > 1 ? ` × ${fmtNum(data.mult)}` : ''}</span>
+          <div key={m.id} style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: 12.5, padding: '4px 0' }}><b>{c?.code ?? '—'}</b><span style={{ flex: 1 }}>{c?.name}</span><span style={NUM}>{q(m.qty, c?.unit)}{data.mult > 1 ? ` × ${fmtNum(data.mult)}` : ''}</span>
             <Btn small tone="ghost" aria-label="Sil" icon={<X size={13} />} onClick={async () => { await api(`/jobs/${jobId}/needs/${m.id}`, { method: 'DELETE' }); reload(); }} /></div>); })}
         {add ? <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12.5 }}><b>{add.code}</b><span style={{ flex: 1, minWidth: 0 }}>{add.name}</span>
           <In value={addQty} onChange={setAddQty} inputMode="decimal" style={{ width: 80, textAlign: 'right' }} aria-label="Miktar" /><span style={{ color: C.mute }}>{add.unit}</span><Btn tone="primary" onClick={addNeed} disabled={busy}>Ekle</Btn><Btn tone="ghost" onClick={() => setAdd(null)}>Vazgeç</Btn></div>
           : <CardPick cards={cards} onPick={setAdd} placeholder="Çizimde olmayan bir kalem ekle (silikon, vida, nakliye ambalajı…)" />}
       </>}
       {link && <LinkForm need={link} onClose={() => setLink(null)} onSaved={reload} />}
-      {ask && <Confirm title="Üretime çıkış yapılsın mı?" yes="Çıkışı yap" text={<>Bu işin kalan ihtiyacı varsayılan depodan düşülecek ({open.length} kalem). {canAll ? 'Stok hepsine yetiyor.' : <b style={{ color: C.bad }}>Bazı kalemler stokta yetmiyor: olanı kadar çıkılır, kalanı eksik kalır.</b>}</>} onYes={issue} onClose={() => setAsk(false)} />}
+      {ask && <Confirm title="Malzeme üretime verilsin mi?" yes="Üretime ver" text={<>Bu işin kalan ihtiyacı varsayılan depodan düşülecek ({open.length} kalem). {canAll ? 'Stok hepsine yetiyor.' : <b style={{ color: C.bad }}>Bazı kalemler stokta yetmiyor: olanı kadar çıkılır, kalanı eksik kalır.</b>}</>} onYes={issue} onClose={() => setAsk(false)} />}
     </Drawer>);
 };
-const MrpPlanPage: React.FC = () => {
-  const go = useErp(st => st.go);
+const ShortagePage: React.FC = () => {
+  const go = useOffice(st => st.go);
   const [statuses, setStatuses] = useState<string[]>(['siparis_onay', 'uretim']);
-  const { data, loading, error, reload } = useLoad(() => api<MrpPlan>(`/mrp?statuses=${statuses.join(',')}`), [statuses.join(',')]);
+  const { data, loading, error, reload } = useLoad(() => api<ShortagePlan>(`/shortages?statuses=${statuses.join(',')}`), [statuses.join(',')]);
   const [pick, setPick] = useState<Record<string, string>>({}), [link, setLink] = useState<Unlinked | null>(null), [busy, setBusy] = useState(false), [needs, setNeeds] = useState<string | null>(null), [text, setText] = useState('');
   useEffect(() => { setPick(Object.fromEntries((data?.rows ?? []).filter(r => r.suggest > 0).map(r => [r.card_id, s(r.suggest)]))); }, [data]);
   const rows = useMemo(() => (data?.rows ?? []).filter(r => matches(text, r.code, r.name, r.supplier_name)), [data, text]);
   const chosen = Object.entries(pick).filter(([, v]) => (numOf(v) ?? 0) > 0), short = (data?.rows ?? []).filter(r => r.shortage > 0).length;
   const order = async () => {
     setBusy(true);
-    try { const r = await api<{ purchases: Array<{ no: number; supplier_name: string | null }> }>('/mrp/order', { method: 'POST', body: { lines: chosen.map(([card_id, v]) => ({ card_id, qty: numOf(v) })) } }); toast(`${r.purchases.length} satın alma taslağı açıldı: ${r.purchases.map(p => `#${p.no}`).join(', ')}`); go('satin-alma'); }
+    try { const r = await api<{ purchases: Array<{ no: number; supplier_name: string | null }> }>('/shortages/order', { method: 'POST', body: { lines: chosen.map(([card_id, v]) => ({ card_id, qty: numOf(v) })) } }); toast(`${r.purchases.length} sipariş taslağı açıldı: ${r.purchases.map(p => `#${p.no}`).join(', ')}`); go('satin-alma'); }
     catch (e) { toast(errText(e), 'err'); } finally { setBusy(false); }
   };
   const toggle = (k: string) => setStatuses(l => (l.includes(k) ? (l.length > 1 ? l.filter(x => x !== k) : l) : [...l, k]));
   return <>
-    <PageHead title="İhtiyaç Planlama" sub="Seçili süreçlerdeki işlerin ihtiyacı, eldeki ve yoldaki stokla karşılaştırılır. Eksikler için satın alma siparişi tek tuşla açılır.">
+    <PageHead title="Eksik Malzemeler" sub="Seçili süreçlerdeki işlere ne gerektiği, depoda ve yolda ne olduğu. Eksikler için sipariş tek tuşla açılır.">
       <SearchBox value={text} onChange={setText} placeholder="Kod, ad, tedarikçi…" />
       <Btn tone="primary" icon={<ShoppingCart size={14} />} disabled={busy || !chosen.length} onClick={order}>{chosen.length ? `${chosen.length} kalem için sipariş oluştur` : 'Sipariş oluştur'}</Btn>
     </PageHead>
@@ -790,15 +768,15 @@ const MrpPlanPage: React.FC = () => {
       </div>
       <Card pad={0} style={{ overflow: 'hidden' }}>
         {!rows.length ? <Empty icon={<ClipboardList size={26} />} title={data.jobs.length ? 'İhtiyaç yok' : 'Bu süreçlerde iş yok'} text={data.jobs.length ? 'İşlerin çizimi kaydedilince ve kayıtlar stok kartlarına bağlanınca ihtiyaç burada çıkar.' : 'Yukarıdan hesaba girecek süreçleri seçin (ör. Sipariş onayı, Üretim).'} /> : (
-          <Table head={['', 'Kod', 'Ad', ['İhtiyaç', 'r'], ['Eldeki', 'r'], ['Yoldaki', 'r'], ['Asgari', 'r'], ['Eksik', 'r'], ['Sipariş', 'r'], 'Tedarikçi']}>
+          <Table head={['', 'Kod', 'Ad', ['İhtiyaç', 'r'], ['Eldeki', 'r'], ['Yoldaki', 'r'], ['En az', 'r'], ['Eksik', 'r'], ['Sipariş', 'r'], 'Tedarikçi']}>
             {rows.map(r => { const on = r.card_id in pick; return (
-              <tr key={r.card_id} className="erp-row" data-mrp-row={r.code}>
+              <tr key={r.card_id} className="office-row" data-shortage-row={r.code}>
                 <td style={{ ...TD, width: 30 }}><input type="checkbox" checked={on} aria-label={`${r.code} siparişe ekle`} onChange={() => setPick(p => { const n = { ...p }; if (on) delete n[r.card_id]; else n[r.card_id] = s(r.suggest || r.shortage || 1); return n; })} /></td>
                 <td style={{ ...TD, fontWeight: 650, color: C.text, whiteSpace: 'nowrap' }}>{r.code}</td>
                 <td style={TD}><div>{r.name}</div>{r.jobs.length > 0 && <div style={{ fontSize: 11.5, color: C.faint }}>{r.jobs.slice(0, 4).map(j => `#${j.no} ${fmtNum(j.qty)}`).join(' · ')}{r.jobs.length > 4 ? ` · +${r.jobs.length - 4}` : ''}</div>}</td>
-                <td style={{ ...TD, ...R }}>{r.demand ? q(r.demand, r.unit) : '—'}</td><td style={{ ...TD, ...R }}>{fmtNum(r.on_hand)}</td><td style={{ ...TD, ...R }}>{r.incoming ? fmtNum(r.incoming) : '—'}</td><td style={{ ...TD, ...R }}>{r.min_qty ? fmtNum(r.min_qty) : '—'}</td>
-                <td style={{ ...TD, ...R, fontWeight: 650, color: r.shortage > 0 ? C.bad : C.ok }}>{r.shortage > 0 ? fmtNum(r.shortage) : 'yeterli'}</td>
-                <td style={{ ...TD, ...R }}>{on ? <In value={pick[r.card_id]} onChange={v => setPick(p => ({ ...p, [r.card_id]: v }))} inputMode="decimal" style={{ width: 76, height: 28, textAlign: 'right' }} aria-label={`${r.code} sipariş miktarı`} /> : '—'}</td>
+                <td style={{ ...TD, ...NUM }}>{r.demand ? q(r.demand, r.unit) : '—'}</td><td style={{ ...TD, ...NUM }}>{fmtNum(r.on_hand)}</td><td style={{ ...TD, ...NUM }}>{r.incoming ? fmtNum(r.incoming) : '—'}</td><td style={{ ...TD, ...NUM }}>{r.min_qty ? fmtNum(r.min_qty) : '—'}</td>
+                <td style={{ ...TD, ...NUM, fontWeight: 650, color: r.shortage > 0 ? C.bad : C.ok }}>{r.shortage > 0 ? fmtNum(r.shortage) : 'yeterli'}</td>
+                <td style={{ ...TD, ...NUM }}>{on ? <In value={pick[r.card_id]} onChange={v => setPick(p => ({ ...p, [r.card_id]: v }))} inputMode="decimal" style={{ width: 76, height: 28, textAlign: 'right' }} aria-label={`${r.code} sipariş miktarı`} /> : '—'}</td>
                 <td style={TD}>{r.supplier_name ?? <span style={{ color: C.faint }}>—</span>}</td>
               </tr>); })}
           </Table>)}
@@ -812,9 +790,9 @@ const MrpPlanPage: React.FC = () => {
         <Card pad={0} style={{ overflow: 'hidden' }}>
           <Table head={['İş', 'Müşteri', 'Süreç', 'Termin', ['Miktar', 'r'], 'İhtiyaç', '']}>
             {data.jobs.map(j => (
-              <tr key={j.id} className="erp-row" style={{ cursor: 'pointer' }} onClick={() => setNeeds(j.id)}>
+              <tr key={j.id} className="office-row" style={{ cursor: 'pointer' }} onClick={() => setNeeds(j.id)}>
                 <td style={{ ...TD, fontWeight: 600, color: C.text }}>#{j.no} {j.name}</td><td style={TD}>{j.customer_name ?? '—'}</td><td style={TD}><Badge fg={STATUS[j.status]?.fg ?? C.body} bg={STATUS[j.status]?.bg ?? C.well}>{STATUS[j.status]?.short ?? j.status}</Badge></td>
-                <td style={{ ...TD, whiteSpace: 'nowrap' }}>{fmtDate(j.due_date)}</td><td style={{ ...TD, ...R }}>{q(j.quantity, j.unit)}</td>
+                <td style={{ ...TD, whiteSpace: 'nowrap' }}>{fmtDate(j.due_date)}</td><td style={{ ...TD, ...NUM }}>{q(j.quantity, j.unit)}</td>
                 <td style={{ ...TD, color: j.has_needs ? (j.unlinked ? C.warn : C.ok) : C.warn }}>{j.has_needs ? (j.unlinked ? `${j.unlinked} kalem bağlı değil` : 'hazır') : 'çizim kaydedilmemiş'}</td>
                 <td style={{ ...TD, textAlign: 'right' }}><Btn small tone="ghost" icon={<ClipboardList size={13} />}>İhtiyaç</Btn></td>
               </tr>))}
@@ -827,111 +805,21 @@ const MrpPlanPage: React.FC = () => {
   </>;
 };
 
-/* ═════════════════════════════════════════════ CRM: görüşmeler · satış hunisi ═════════════════════════════════════════════ */
-const ActivityForm: React.FC<{ act: Activity | null; customers: Customer[]; jobs: Job[]; onClose: () => void; onSaved: () => void }> = ({ act, customers, jobs, onClose, onSaved }) => {
-  const [type, setType] = useState(act?.type ?? 'arama'), [subject, setSubject] = useState(act?.subject ?? ''), [note, setNote] = useState(s(act?.note)), [due, setDue] = useState(act?.due_at ?? new Date().toISOString().slice(0, 10));
-  const [cus, setCus] = useState(s(act?.customer_id)), [job, setJob] = useState(s(act?.job_id)), [busy, setBusy] = useState(false), [err, setErr] = useState<string | null>(null);
-  const save = async () => {
-    setBusy(true); setErr(null);
-    try { await api(act ? `/activities/${act.id}` : '/activities', { method: act ? 'PATCH' : 'POST', body: { type, subject, note, due_at: due || null, customer_id: cus || null, job_id: job || null } }); toast(act ? 'Kayıt güncellendi' : 'Kayıt eklendi'); onSaved(); onClose(); }
-    catch (e) { setErr(errText(e)); setBusy(false); }
-  };
-  return (
-    <Drawer title={act ? act.subject : 'Yeni görüşme / takip'} sub="Müşteriyle yapılan ya da yapılacak iş: arama, toplantı, teklif takibi…" width={500} onClose={onClose}
-      footer={<><Btn tone="ghost" onClick={onClose} disabled={busy}>Vazgeç</Btn><Btn tone="primary" icon={<Check size={14} />} onClick={save} disabled={busy}>Kaydet</Btn></>}>
-      <div style={{ margin: '16px 0 12px' }}><Chips value={type} onChange={setType} options={Object.entries(ACT)} /></div>
-      <Grid cols={2}>
-        <Field label="Konu" required span={2}><In value={subject} onChange={setSubject} autoFocus placeholder="Teklif dönüşünü sor, keşfe git…" /></Field>
-        <Field label="Müşteri"><Sel value={cus} onChange={v => { setCus(v); setJob(''); }} options={[['', '—'], ...customers.map(c => [c.id, c.name] as [string, string])]} /></Field>
-        <Field label="İş"><Sel value={job} onChange={v => { setJob(v); const j = jobs.find(z => z.id === v); if (j) setCus(j.customer_id); }} options={[['', '—'], ...jobs.filter(j => !cus || j.customer_id === cus).map(j => [j.id, `#${j.no} ${j.name}`] as [string, string])]} /></Field>
-        <Field label="Tarih" hint="Yapılacağı gün; geçince “geciken” olur."><In type="date" value={due} onChange={setDue} /></Field>
-        <Field label="Not" span={2}><Area value={note} onChange={setNote} rows={3} /></Field>
-      </Grid>
-      <div style={{ marginTop: 12 }}><ErrorNote text={err} /></div>
-    </Drawer>);
-};
-const Activities: React.FC = () => {
-  const { data, loading, error, reload } = useLoad(() => api<{ activities: Activity[]; today: string }>('/activities'));
-  const cus = useLoad(() => api<{ customers: Customer[] }>('/customers')), jobs = useLoad(() => api<{ jobs: Job[] }>('/jobs'));
-  const [f, setF] = useState<'open' | 'late' | 'done' | 'all'>('open'), [text, setText] = useState(''), [edit, setEdit] = useState<Activity | 'new' | null>(null);
-  const today = data?.today ?? '', late = (a: Activity) => !a.done_at && !!a.due_at && a.due_at < today;
-  const list = useMemo(() => (data?.activities ?? []).filter(a => (f === 'all' || (f === 'open' ? !a.done_at : f === 'late' ? late(a) : !!a.done_at)) && matches(text, a.subject, a.customer_name, a.job_name, a.note)), [data, f, text]);   // eslint-disable-line react-hooks/exhaustive-deps
-  const done = async (a: Activity) => { try { await api(`/activities/${a.id}`, { method: 'PATCH', body: { done: !a.done_at } }); reload(); } catch (e) { toast(errText(e), 'err'); } };
-  const nLate = (data?.activities ?? []).filter(late).length;
-  return <>
-    <PageHead title="Görüşmeler ve Takip" sub="Müşterilerle yapılan ve yapılacak işler: arama, toplantı, keşif, teklif takibi. Tamamlananı işaretleyin.">
-      <SearchBox value={text} onChange={setText} placeholder="Konu, müşteri, iş…" />
-      <Btn tone="primary" icon={<Plus size={14} />} onClick={() => setEdit('new')}>Yeni kayıt</Btn>
-    </PageHead>
-    <div style={{ marginBottom: 12 }}><Chips value={f} onChange={setF} options={[['open', 'Yapılacak'], ['late', `Geciken${nLate ? ` ${nLate}` : ''}`], ['done', 'Tamamlanan'], ['all', 'Tümü']]} /></div>
-    <ErrorNote text={error} />
-    <Card pad={0} style={{ overflow: 'hidden' }}>
-      {loading && !data ? <Loading /> : !list.length ? <Empty icon={<CalendarClock size={26} />} title={f === 'open' ? 'Yapılacak iş yok' : 'Kayıt yok'} text="Bir görüşmeyi ya da yapılacak takibi kaydedin; günü gelince burada görünür." action={<Btn tone="primary" icon={<Plus size={14} />} onClick={() => setEdit('new')}>Yeni kayıt</Btn>} /> : (
-        <Table head={['', 'Tarih', 'Tür', 'Konu', 'Müşteri', 'İş', 'Kullanıcı', '']}>
-          {list.map(a => (
-            <tr key={a.id} className="erp-row" style={{ cursor: 'pointer', opacity: a.done_at ? 0.6 : 1 }} onClick={() => setEdit(a)} data-act-row={a.subject}>
-              <td style={{ ...TD, width: 30 }} onClick={e => e.stopPropagation()}><input type="checkbox" checked={!!a.done_at} aria-label="Tamamlandı" onChange={() => void done(a)} /></td>
-              <td style={{ ...TD, whiteSpace: 'nowrap', color: late(a) ? C.bad : C.body, fontWeight: late(a) ? 650 : 400 }}>{fmtDate(a.due_at)}</td>
-              <td style={TD}><Badge fg={C.body} bg={C.well}>{ACT[a.type] ?? a.type}</Badge></td>
-              <td style={TD}><div style={{ fontWeight: 600, color: C.text, textDecoration: a.done_at ? 'line-through' : 'none' }}>{a.subject}</div>{a.note && <div style={{ fontSize: 11.5, color: C.faint, maxWidth: 360, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{a.note}</div>}</td>
-              <td style={TD}>{a.customer_name ?? '—'}</td><td style={{ ...TD, whiteSpace: 'nowrap' }}>{a.job_no ? `#${a.job_no} ${a.job_name}` : '—'}</td><td style={{ ...TD, color: C.mute }}>{a.user_name ?? '—'}</td>
-              <td style={{ ...TD, textAlign: 'right' }} onClick={e => e.stopPropagation()}><Btn small tone="ghost" aria-label="Sil" icon={<Trash2 size={13} />} onClick={async () => { await api(`/activities/${a.id}`, { method: 'DELETE' }); reload(); }} /></td>
-            </tr>))}
-        </Table>)}
-    </Card>
-    {edit && <ActivityForm act={edit === 'new' ? null : edit} customers={cus.data?.customers ?? []} jobs={jobs.data?.jobs ?? []} onClose={() => setEdit(null)} onSaved={reload} />}
-  </>;
-};
-/** Satış hunisi: ana listedeki işler süreç sütunlarında (görüşme → sipariş onayı). Kartın sürecini sütundan seçerek ilerletin. */
-const Pipeline: React.FC<{ onOpenJob: (j: Job) => void }> = ({ onOpenJob }) => {
-  const { data, loading, error, reload } = useLoad(() => api<{ jobs: Job[] }>('/jobs'));
-  const cols = ['gorusme', 'sunum', 'teklif_bekliyor', 'teklif_onay', 'siparis', 'siparis_onay'];
-  const [needs, setNeeds] = useState<string | null>(null);
-  const move = async (j: Job, status: string) => { try { await api(`/jobs/${j.id}`, { method: 'PATCH', body: { status } }); toast(`#${j.no} → ${STATUS[status].label}`); reload(); } catch (e) { toast(errText(e), 'err'); } };
-  const sum = (l: Job[]) => { const by: Record<string, number> = {}; for (const j of l) if (j.amount) by[j.currency || ''] = (by[j.currency || ''] ?? 0) + j.amount; return Object.entries(by).map(([k, v]) => money(v, k)).join(' + '); };
-  return <>
-    <PageHead title="Satış Hunisi" sub="Görüşmeden sipariş onayına kadar işler. Kartın altındaki listeden süreci ilerletin; onaylanan iş İhtiyaç Planlama’ya düşer." />
-    <ErrorNote text={error} />
-    {loading && !data ? <Card><Loading /></Card> : (
-      <div style={{ display: 'grid', gridAutoFlow: 'column', gridAutoColumns: 'minmax(210px, 1fr)', gap: 10, overflowX: 'auto', paddingBottom: 6, alignItems: 'start' }}>
-        {cols.map(k => { const l = (data?.jobs ?? []).filter(j => j.status === k); return (
-          <div key={k} style={{ background: C.well, border: `1px solid ${C.line}`, borderRadius: 11, padding: 8, minHeight: 120 }} data-pipe={k}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '2px 4px 8px' }}><Badge fg={STATUS[k].fg} bg={STATUS[k].bg}>{STATUS[k].short}</Badge><span style={{ flex: 1 }} /><b style={{ fontSize: 12, color: C.mute }}>{l.length}</b></div>
-            {sum(l) && <div style={{ fontSize: 11.5, color: C.mute, padding: '0 4px 8px' }}>{sum(l)}</div>}
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-              {l.map(j => (
-                <div key={j.id} style={{ background: '#fff', border: `1px solid ${C.line}`, borderRadius: 9, padding: '8px 9px' }}>
-                  <div style={{ fontSize: 12.5, fontWeight: 650, color: C.text }}>#{j.no} {j.name}</div>
-                  <div style={{ fontSize: 11.5, color: C.mute, marginTop: 2 }}>{j.customer_name ?? '—'}{j.amount ? ` · ${money(j.amount, j.currency)}` : ''}{j.due_date ? ` · ${fmtDate(j.due_date)}` : ''}</div>
-                  <div style={{ display: 'flex', gap: 4, marginTop: 7 }}>
-                    <Sel value={j.status} onChange={v => void move(j, v)} options={STATUS_ORDER.map(x => [x, STATUS[x].short] as [string, string])} style={{ height: 26, fontSize: 11.5, flex: 1 }} />
-                    <Btn small tone="ghost" aria-label="Çizimi aç" title="Çizimi aç" icon={<PencilLine size={13} />} onClick={() => onOpenJob(j)} />
-                    <Btn small tone="ghost" aria-label="İhtiyaç" title="Malzeme ihtiyacı" icon={<ClipboardList size={13} />} onClick={() => setNeeds(j.id)} />
-                  </div>
-                </div>))}
-              {!l.length && <div style={{ fontSize: 11.5, color: C.faint, padding: '6px 4px' }}>—</div>}
-            </div>
-          </div>); })}
-      </div>)}
-    {needs && <JobNeeds jobId={needs} onClose={() => setNeeds(null)} />}
-  </>;
-};
-
 /** Özet sayfasındaki stok / takip kutuları. */
 export const StockTiles: React.FC<{ stock: { cards: number; low: number; open_purchases: number; due_activities: number } | undefined }> = ({ stock }) => {
-  const go = useErp(st => st.go);
+  const go = useOffice(st => st.go);
   if (!stock) return null;
   return (
     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 10, marginBottom: 14 }} data-stock-tiles>
       <Stat label="Bugüne kalan takip" value={<span style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}><Phone size={15} />{stock.due_activities}</span>} tone={stock.due_activities ? 'warn' : undefined} onClick={() => go('gorusmeler')} />
       <Stat label="Stok kartı" value={stock.cards} onClick={() => go('stok-kartlari')} />
-      <Stat label="Asgari altı" value={stock.low} tone={stock.low ? 'bad' : 'ok'} onClick={() => go('ihtiyac')} />
+      <Stat label="Azalan stok" value={stock.low} tone={stock.low ? 'bad' : 'ok'} onClick={() => go('ihtiyac')} />
       <Stat label="Yoldaki sipariş" value={stock.open_purchases} onClick={() => go('satin-alma')} />
     </div>);
 };
 
-/** Sayfa anahtarı → sayfa (Erp.tsx › ErpShell). */
-const MrpPage: React.FC<{ page: PageKey; onOpenJob: (j: Job) => void }> = ({ page, onOpenJob }) => (
-  page === 'gorusmeler' ? <Activities /> : page === 'huni' ? <Pipeline onOpenJob={onOpenJob} /> : page === 'stok-kartlari' ? <StockCards /> : page === 'stok-durumu' ? <Levels /> : page === 'stok-hareketleri' ? <Moves />
-    : page === 'depolar' ? <Warehouses /> : page === 'tedarikciler' ? <Suppliers /> : page === 'satin-alma' ? <Purchases /> : page === 'ihtiyac' ? <MrpPlanPage /> : null);
-export default MrpPage;
+/** Sayfa anahtarı → sayfa (Office.tsx › OfficeShell). */
+const StockPage: React.FC<{ page: PageKey }> = ({ page }) => (
+  page === 'stok-kartlari' ? <StockCards /> : page === 'stok-durumu' ? <Levels /> : page === 'stok-hareketleri' ? <Moves />
+    : page === 'depolar' ? <Warehouses /> : page === 'tedarikciler' ? <Suppliers /> : page === 'satin-alma' ? <Purchases /> : page === 'ihtiyac' ? <ShortagePage /> : null);
+export default StockPage;

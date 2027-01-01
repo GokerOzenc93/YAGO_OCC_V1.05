@@ -1,5 +1,5 @@
 /* ═══════════════════════════════════════════════════════════════════════════════════════════════════════════════
-   YAGO BULUT — kayıt mekanizmasının istemci tarafı (CAD ve ERP ortak kullanır)
+   YAGO BULUT — kayıt mekanizmasının istemci tarafı (çizim programı ve panel ortak kullanır)
    ───────────────────────────────────────────────────────────────────────────────────────────────────────────────
    1) OTURUM      firma adı + kullanıcı adı + şifre → belirteç (token). Yago firması = yönetici (admin).
    2) API         müşteri / proje / iş kayıtları ve admin uçları için tek `api()` çağrısı.
@@ -8,7 +8,7 @@
       DAĞITIM     Yago'nun klasörü DAĞITIM DEPOSUDUR: katalog, malzeme, aksesuar ve hazır modeller oradan bütün firmalara gider; Yago güncelleyince
                   firmalar programı bir sonraki açışında alır. Firma bir şeyi değiştirirse YALNIZ o değişiklik kendi klasörüne yazılır.
    4) KÜTÜPHANE   CAD'in tarayıcıdaki kütüphaneleri (IndexedDB) bulutla eşitlenir: açılışta buluttan çekilir, her kayıt buluta da yazılır.
-   5) STOK        stok kartları ve çizim programındaki kayıtların (menteşe, ray, malzeme …) stok kartı bağlantıları: panel (src/erp/Mrp.tsx) ve
+   5) STOK        stok kartları ve çizim programındaki kayıtların (menteşe, ray, malzeme …) stok kartı bağlantıları: panel (src/office/Stock.tsx) ve
                   çizim programı (src/cad/Ui.tsx › StockLink) aynı listeyi kullanır. Veri sunucudadır (D1), tarayıcıda saklanmaz.
    Sunucu: server/worker.js (Cloudflare Worker + D1 + R2).
    ═══════════════════════════════════════════════════════════════════════════════════════════════════════════════ */

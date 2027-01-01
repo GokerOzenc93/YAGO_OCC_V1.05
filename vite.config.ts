@@ -55,7 +55,7 @@ export default defineConfig({
   plugins: [
     // Büyük ekran dosyaları (200–600 KB) Babel'den geçmez: JSX'i esbuild çevirir, hazırlık ~10 kat kısalır. Karşılığı: bu dosyalar değişince
     // bileşen yerinde tazelenmez, sayfa yenilenir (açık çizim kaldığı yerden, son kayıttan açılır — main.tsx).
-    react({ exclude: [/\/src\/(cad|erp)\//, /\/node_modules\//] }),
+    react({ exclude: [/\/src\/(cad|office)\//, /\/node_modules\//] }),
     hazirList(),
     splitBigAssets(),
   ],
@@ -96,7 +96,7 @@ export default defineConfig({
   worker: { format: 'es' },
   server: {
     // Çizim ekranının dosyaları sunucu açılınca, kullanıcı giriş yaparken hazırlanır.
-    warmup: { clientFiles: ['./src/main.tsx', './src/erp/*.tsx', './src/cad/*.ts', './src/cad/*.tsx'] },
+    warmup: { clientFiles: ['./src/main.tsx', './src/office/*.tsx', './src/cad/*.ts', './src/cad/*.tsx'] },
     headers: {
       'Cross-Origin-Opener-Policy': 'same-origin',
       'Cross-Origin-Embedder-Policy': 'require-corp'

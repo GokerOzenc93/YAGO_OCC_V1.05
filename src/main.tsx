@@ -1,5 +1,5 @@
-/* UYGULAMA KÖKÜ: oturum → giriş ekranı · panel (ERP) · çizim ekranı (CAD).
-   Klasörler:  src/erp  panel (giriş, müşteriler, projeler, ana liste, depolama, yönetim)
+/* UYGULAMA KÖKÜ: oturum → giriş ekranı · panel · çizim ekranı (CAD).
+   Klasörler:  src/office  panel (giriş, müşteriler, projeler, ana liste, depolama, yönetim)
                src/cad  çizim programı (panelden, ana listedeki iş satırından açılır; ilk açılışta yüklenir)
                src/Input.ts  ekran ölçeği, dokunmatik ekran, Backspace = Esc
                src/Cloud.ts  ikisinin ortak kayıt mekanizması (oturum, bulut dosyaları, kütüphane eşitleme) — sunucu: server/worker.js
@@ -14,7 +14,7 @@ import './Input';   // ilk sırada: ekran ölçeği + dokunmatik / Backspace çe
 import { useCallback, useEffect, useState, type ComponentType } from 'react';
 import { createRoot } from 'react-dom/client';
 import { api, bootSession, useLibSync, useSession } from './Cloud';
-import { ErpShell, Login, type Job } from './erp/Erp';
+import { OfficeShell, Login, type Job } from './office/Office';
 import './index.css';
 
 // CAD (OpenCascade + 3B sahne) ağırdır: panelden ayrı yüklenir.
@@ -102,7 +102,7 @@ function Root() {
   if (phase === 'out') return <Login />;
   if (job) return <CadScreen job={job} onExit={exitCad} />;
   if (resume) return <Splash text="Çizim açılıyor…" />;
-  return <ErpShell onOpenJob={openJob} />;
+  return <OfficeShell onOpenJob={openJob} />;
 }
 
 // Açılış bekçisine haber (index.html): uygulama başladı, sayfa yenilenmesin.

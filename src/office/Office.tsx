@@ -1,19 +1,15 @@
-/* ═══════════════════════════════════════════════════════════════════════════════════════════════════════════════
-   YAGO PANEL (ERP) — CAD'den önceki ekran: giriş, müşteriler, projeler, ANA LİSTE (işler ve süreçleri), depolama, yönetim.
-   ───────────────────────────────────────────────────────────────────────────────────────────────────────────────
+/* YAGO PANELİ — çizim programından önceki ekran: giriş, müşteriler ve takip, projeler, ANA LİSTE (işler ve süreçleri), dosya depolama, yönetim.
    · Giriş: firma adı + kullanıcı adı + şifre. Yago firmasıyla giren yöneticidir: firmaları (lisans, kullanıcı hakkı, depolama alanı) ve
      kullanıcılarını tanımlar.
-   · Düzen: üstte Yago başlığı (CAD'dekiyle aynı şerit), solda başlıklar → alt seçenekler, sağda sayfa.
-   · Ana liste: her satır bir iş (müşteri · proje · işin adı · miktar · süreç). Çizim satıra kaydolur; CAD'e satırdan girilir.
-   · CRM · stok · depo · satın alma · ihtiyaç planlama sayfaları ayrı dosyadadır (./Mrp.tsx; sayfa açılınca yüklenir) — ortak parçaları
-     (düğme, tablo, yan pencere …) buradan alır.
-   CAD kodundan bağımsızdır (yalnız ../Cloud'u kullanır); CAD ekranını kök bileşen (main.tsx) açar. İstisna: Dağıtım Deposu sayfası listeleri ve
-   resimleri açılınca yüklenen CadApp › readDepot'tan okur.
-   ═══════════════════════════════════════════════════════════════════════════════════════════════════════════════ */
+   · Düzen: üstte Yago başlığı (çizim programındakiyle aynı şerit), solda başlıklar → alt seçenekler, sağda sayfa.
+   · Ana liste: her satır bir iş (müşteri · proje · işin adı · miktar · süreç). Çizim satıra kaydolur; çizime satırdan girilir.
+   · Stok ve satın alma sayfaları Stock.tsx'tedir (sayfa açılınca yüklenir); ortak parçaları (düğme, tablo, yan pencere …) buradan alır.
+   Çizim kodundan bağımsızdır (yalnız ../Cloud'u kullanır); çizim ekranını kök bileşen (main.tsx) açar. İstisna: Dağıtım Deposu sayfası
+   listeleri ve resimleri açılınca yüklenen CadApp › readDepot'tan okur. */
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { create } from 'zustand';
 import {
-  Boxes, Check, ChevronDown, ChevronRight, ClipboardList, UploadCloud, FileText, FolderOpen, HardDrive, History, KeyRound, LayoutDashboard, ListChecks, LogOut, Menu, Package, PencilLine, Plus,
+  Boxes, CalendarClock, Check, ChevronDown, ChevronRight, ClipboardList, UploadCloud, FileText, FolderOpen, HardDrive, History, KeyRound, LayoutDashboard, ListChecks, LogOut, Menu, Package, PencilLine, Plus,
   RefreshCw, Ruler, Search, ShieldCheck, ShoppingCart, Trash2, UserPlus, Users, X,
 } from 'lucide-react';
 import {
@@ -56,6 +52,9 @@ export const STATUS: Record<string, { label: string; short: string; fg: string; 
 export const STATUS_ORDER = Object.keys(STATUS);
 const UNITS = ['adet', 'takım', 'modül', 'm²', 'mtül'];
 
+/** Görüşme / takip türleri. */
+const ACT: Record<string, string> = { arama: 'Telefon', toplanti: 'Toplantı', ziyaret: 'Ziyaret', eposta: 'E-posta', teklif: 'Teklif', gorev: 'Görev', not: 'Not' };
+
 /* ───────────────────────────── kayıt tipleri ───────────────────────────── */
 interface Customer {
   id: string; code: string; type: 'kurumsal' | 'bireysel'; name: string; contact_name: string | null; phone: string | null; phone2: string | null; email: string | null;
@@ -75,17 +74,18 @@ interface Company {
   contact_name: string | null; phone: string | null; email: string | null; tax_office: string | null; tax_no: string | null; address: string | null; city: string | null; notes: string | null;
   created_at: number; user_count: number; file_count: number; job_count: number; last_login: number | null;
 }
+interface Activity { id: string; customer_id: string | null; customer_name: string | null; job_id: string | null; job_no: number | null; job_name: string | null; type: string; subject: string; note: string | null; due_at: string | null; done_at: number | null; user_name: string | null; created_at: number }
 interface CompanyUser { id: string; username: string; display_name: string | null; role: 'owner' | 'user'; active: boolean; created_at: number; last_login: number | null }
 
 /* ───────────────────────────── gezinme durumu (CAD'e gidip dönünce sayfa korunur) ───────────────────────────── */
 export type PageKey = 'ozet' | 'musteriler' | 'musteri-yeni' | 'projeler' | 'ana-liste' | 'is-yeni' | 'depolama' | 'kullanicilar' | 'sifre' | 'firmalar' | 'firma-yeni' | 'varsayilanlar'
-  | 'gorusmeler' | 'huni' | 'stok-kartlari' | 'stok-durumu' | 'stok-hareketleri' | 'depolar' | 'tedarikciler' | 'satin-alma' | 'ihtiyac';
-/** ./Mrp.tsx'in sayfaları (CRM · stok · depo · satın alma · planlama): ilk açılışta yüklenir. */
-const MRP_PAGES: PageKey[] = ['gorusmeler', 'huni', 'stok-kartlari', 'stok-durumu', 'stok-hareketleri', 'depolar', 'tedarikciler', 'satin-alma', 'ihtiyac'];
-const loadMrp = () => import('./Mrp');
-const MrpPage = lazy(loadMrp), JobNeeds = lazy(() => loadMrp().then(m => ({ default: m.JobNeeds }))), StockTiles = lazy(() => loadMrp().then(m => ({ default: m.StockTiles })));
-interface ErpNav { page: PageKey; open: Record<string, boolean>; go: (p: PageKey) => void; toggle: (g: string) => void; toast: { text: string; tone: 'ok' | 'err' } | null }
-export const useErp = create<ErpNav>(set => ({
+  | 'gorusmeler' | 'satis' | 'stok-kartlari' | 'stok-durumu' | 'stok-hareketleri' | 'depolar' | 'tedarikciler' | 'satin-alma' | 'ihtiyac';
+/** Stock.tsx'in sayfaları (stok · depo · satın alma): ilk açılışta yüklenir. */
+const STOCK_PAGES: PageKey[] = ['stok-kartlari', 'stok-durumu', 'stok-hareketleri', 'depolar', 'tedarikciler', 'satin-alma', 'ihtiyac'];
+const loadStockPages = () => import('./Stock');
+const StockPage = lazy(loadStockPages), JobNeeds = lazy(() => loadStockPages().then(m => ({ default: m.JobNeeds }))), StockTiles = lazy(() => loadStockPages().then(m => ({ default: m.StockTiles })));
+interface OfficeNav { page: PageKey; open: Record<string, boolean>; go: (p: PageKey) => void; toggle: (g: string) => void; toast: { text: string; tone: 'ok' | 'err' } | null }
+export const useOffice = create<OfficeNav>(set => ({
   page: 'ana-liste', open: { isler: true }, toast: null,
   go: page => set(s => ({ page, open: { ...s.open, [NAV.find(g => g.items.some(i => i.key === page))?.key ?? '']: true } })),
   toggle: g => set(s => ({ open: { ...s.open, [g]: !s.open[g] } })),
@@ -93,17 +93,17 @@ export const useErp = create<ErpNav>(set => ({
 let toastT: ReturnType<typeof setTimeout> | null = null;
 export function toast(text: string, tone: 'ok' | 'err' = 'ok'): void {
   if (toastT) clearTimeout(toastT);
-  useErp.setState({ toast: { text, tone } });
-  toastT = setTimeout(() => useErp.setState({ toast: null }), tone === 'err' ? 7000 : 2800);
+  useOffice.setState({ toast: { text, tone } });
+  toastT = setTimeout(() => useOffice.setState({ toast: null }), tone === 'err' ? 7000 : 2800);
 }
 const NAV: Array<{ key: string; label: string; icon: React.ReactNode; admin?: boolean; items: Array<{ key: PageKey; label: string }> }> = [
   { key: 'yonetim', label: 'Yönetim', icon: <ShieldCheck size={15} />, admin: true, items: [{ key: 'firmalar', label: 'Firmalar ve Lisanslar' }, { key: 'firma-yeni', label: 'Yeni Firma' }, { key: 'varsayilanlar', label: 'Dağıtım Deposu' }] },
   { key: 'genel', label: 'Genel', icon: <LayoutDashboard size={15} />, items: [{ key: 'ozet', label: 'Özet' }] },
   { key: 'musteri', label: 'Müşteriler', icon: <Users size={15} />, items: [{ key: 'musteriler', label: 'Müşteri Listesi' }, { key: 'musteri-yeni', label: 'Yeni Müşteri' }, { key: 'projeler', label: 'Projeler' },
-    { key: 'gorusmeler', label: 'Görüşmeler ve Takip' }, { key: 'huni', label: 'Satış Hunisi' }] },
+    { key: 'gorusmeler', label: 'Görüşmeler ve Takip' }, { key: 'satis', label: 'Satış Aşamaları' }] },
   { key: 'isler', label: 'İşler', icon: <ListChecks size={15} />, items: [{ key: 'ana-liste', label: 'Ana Liste' }, { key: 'is-yeni', label: 'Yeni İş' }] },
-  { key: 'stok', label: 'Stok', icon: <Boxes size={15} />, items: [{ key: 'stok-kartlari', label: 'Stok Kartları' }, { key: 'stok-durumu', label: 'Stok Durumu' }, { key: 'stok-hareketleri', label: 'Stok Hareketleri' }, { key: 'depolar', label: 'Depolar ve Raf Planı' }] },
-  { key: 'satinalma', label: 'Planlama ve Satın Alma', icon: <ShoppingCart size={15} />, items: [{ key: 'ihtiyac', label: 'İhtiyaç Planlama' }, { key: 'satin-alma', label: 'Satın Alma Siparişleri' }, { key: 'tedarikciler', label: 'Tedarikçiler' }] },
+  { key: 'stok', label: 'Stok', icon: <Boxes size={15} />, items: [{ key: 'stok-kartlari', label: 'Stok Kartları' }, { key: 'stok-durumu', label: 'Depodaki Stok' }, { key: 'stok-hareketleri', label: 'Giriş ve Çıkışlar' }, { key: 'depolar', label: 'Depolar ve Raflar' }] },
+  { key: 'satinalma', label: 'Satın Alma', icon: <ShoppingCart size={15} />, items: [{ key: 'ihtiyac', label: 'Eksik Malzemeler' }, { key: 'satin-alma', label: 'Siparişler' }, { key: 'tedarikciler', label: 'Tedarikçiler' }] },
   { key: 'depo', label: 'Dosya Depolama', icon: <HardDrive size={15} />, items: [{ key: 'depolama', label: 'Kullanım ve Dosyalar' }] },
   { key: 'hesap', label: 'Hesap', icon: <KeyRound size={15} />, items: [{ key: 'kullanicilar', label: 'Kullanıcılar' }, { key: 'sifre', label: 'Şifre Değiştir' }] },
 ];
@@ -135,7 +135,7 @@ export const Btn: React.FC<BtnProps> = ({ tone = 'plain', icon, small, children,
     ghost: { background: 'transparent', color: C.body, border: '1px solid transparent' },
     danger: { background: '#fff', color: C.bad, border: '1px solid #e9c9c5' },
   };
-  return <button type="button" {...rest} className={`erp-btn erp-btn-${tone} ${rest.className ?? ''}`} style={{ ...base, ...look[tone], ...style }}>{icon}{children}</button>;
+  return <button type="button" {...rest} className={`office-btn office-btn-${tone} ${rest.className ?? ''}`} style={{ ...base, ...look[tone], ...style }}>{icon}{children}</button>;
 };
 const INPUT: React.CSSProperties = {
   width: '100%', height: 32, padding: '0 10px', borderRadius: 7, border: `1px solid ${C.line}`, background: '#fff', color: C.text, fontFamily: FONT, fontSize: 12.5,
@@ -149,14 +149,14 @@ export const Field: React.FC<{ label: string; required?: boolean; hint?: string;
   </label>
 );
 type InProps = Omit<React.InputHTMLAttributes<HTMLInputElement>, 'onChange' | 'value'> & { value: string; onChange: (v: string) => void };
-export const In: React.FC<InProps> = ({ value, onChange, style, ...rest }) => <input {...rest} className="erp-in" value={value} onChange={e => onChange(e.target.value)} style={{ ...INPUT, ...style }} />;
+export const In: React.FC<InProps> = ({ value, onChange, style, ...rest }) => <input {...rest} className="office-in" value={value} onChange={e => onChange(e.target.value)} style={{ ...INPUT, ...style }} />;
 export const Sel: React.FC<{ value: string; onChange: (v: string) => void; options: Array<[string, string]>; style?: React.CSSProperties; disabled?: boolean }> = ({ value, onChange, options, style, disabled }) => (
-  <select className="erp-in" value={value} disabled={disabled} onChange={e => onChange(e.target.value)} style={{ ...INPUT, paddingRight: 6, ...style }}>
+  <select className="office-in" value={value} disabled={disabled} onChange={e => onChange(e.target.value)} style={{ ...INPUT, paddingRight: 6, ...style }}>
     {options.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
   </select>
 );
 export const Area: React.FC<{ value: string; onChange: (v: string) => void; rows?: number; placeholder?: string }> = ({ value, onChange, rows = 3, placeholder }) => (
-  <textarea className="erp-in" value={value} rows={rows} placeholder={placeholder} onChange={e => onChange(e.target.value)} style={{ ...INPUT, height: 'auto', padding: '8px 10px', resize: 'vertical', lineHeight: 1.45 }} />
+  <textarea className="office-in" value={value} rows={rows} placeholder={placeholder} onChange={e => onChange(e.target.value)} style={{ ...INPUT, height: 'auto', padding: '8px 10px', resize: 'vertical', lineHeight: 1.45 }} />
 );
 export const Grid: React.FC<{ cols?: number; children: React.ReactNode }> = ({ cols = 2, children }) => <div style={{ display: 'grid', gridTemplateColumns: `repeat(${cols}, minmax(0,1fr))`, gap: '12px 14px' }}>{children}</div>;
 export const SectionTitle: React.FC<{ children: React.ReactNode }> = ({ children }) => (
@@ -183,7 +183,7 @@ export const Empty: React.FC<{ icon?: React.ReactNode; title: string; text?: str
 );
 export const Loading: React.FC<{ text?: string }> = ({ text = 'Yükleniyor…' }) => (
   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 10, padding: 40, color: C.mute, fontSize: 12.5 }}>
-    <span className="erp-spin" style={{ width: 15, height: 15, borderRadius: 99, border: `2px solid ${C.line}`, borderTopColor: C.accent }} />{text}
+    <span className="office-spin" style={{ width: 15, height: 15, borderRadius: 99, border: `2px solid ${C.line}`, borderTopColor: C.accent }} />{text}
   </div>
 );
 /** Yan pencere (form / ayrıntı): sağdan açılır, arka plan soluklaşır; Esc kapatır. */
@@ -191,8 +191,8 @@ export const Drawer: React.FC<{ title: string; sub?: string; width?: number; onC
   useEffect(() => { const k = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); }; window.addEventListener('keydown', k); return () => window.removeEventListener('keydown', k); }, [onClose]);
   return (
     <div style={{ position: 'fixed', inset: 0, zIndex: 40, display: 'flex', justifyContent: 'flex-end' }}>
-      <div onClick={onClose} className="erp-fade" style={{ position: 'absolute', inset: 0, background: 'rgba(41,37,36,0.28)' }} />
-      <div className="erp-slide" role="dialog" aria-label={title} style={{ position: 'relative', width, maxWidth: '100%', height: '100%', background: C.panel, borderLeft: `1px solid ${C.line}`, boxShadow: '-18px 0 44px -18px rgba(40,30,20,0.25)', display: 'flex', flexDirection: 'column' }}>
+      <div onClick={onClose} className="office-fade" style={{ position: 'absolute', inset: 0, background: 'rgba(41,37,36,0.28)' }} />
+      <div className="office-slide" role="dialog" aria-label={title} style={{ position: 'relative', width, maxWidth: '100%', height: '100%', background: C.panel, borderLeft: `1px solid ${C.line}`, boxShadow: '-18px 0 44px -18px rgba(40,30,20,0.25)', display: 'flex', flexDirection: 'column' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '15px 20px', borderBottom: `1px solid ${C.line}` }}>
           <div style={{ minWidth: 0, flex: 1 }}>
             <div style={{ fontSize: 14.5, fontWeight: 650, color: C.text, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{title}</div>
@@ -212,8 +212,8 @@ export const Confirm: React.FC<{ title: string; text: React.ReactNode; yes: stri
   const run = async () => { setBusy(true); setErr(null); try { await onYes(); onClose(); } catch (e) { setErr(errText(e)); setBusy(false); } };
   return (
     <div style={{ position: 'fixed', inset: 0, zIndex: 60, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-      <div onClick={busy ? undefined : onClose} className="erp-fade" style={{ position: 'absolute', inset: 0, background: 'rgba(41,37,36,0.34)' }} />
-      <div role="alertdialog" aria-label={title} className="erp-pop" style={{ position: 'relative', width: 420, maxWidth: 'calc(100% - 32px)', background: C.panel, border: `1px solid ${C.line}`, borderRadius: 13, boxShadow: '0 24px 60px -16px rgba(40,30,20,0.35)', padding: 20 }}>
+      <div onClick={busy ? undefined : onClose} className="office-fade" style={{ position: 'absolute', inset: 0, background: 'rgba(41,37,36,0.34)' }} />
+      <div role="alertdialog" aria-label={title} className="office-pop" style={{ position: 'relative', width: 420, maxWidth: 'calc(100% - 32px)', background: C.panel, border: `1px solid ${C.line}`, borderRadius: 13, boxShadow: '0 24px 60px -16px rgba(40,30,20,0.35)', padding: 20 }}>
         <div style={{ fontSize: 14.5, fontWeight: 650, color: C.text }}>{title}</div>
         <div style={{ fontSize: 12.5, color: C.body, marginTop: 8, lineHeight: 1.55 }}>{text}</div>
         {typeToConfirm && <div style={{ marginTop: 12 }}><In value={typed} onChange={setTyped} placeholder={`Onaylamak için yazın: ${typeToConfirm}`} autoFocus /></div>}
@@ -249,30 +249,30 @@ const Meter: React.FC<{ used: number; quota: number; height?: number }> = ({ use
   return <div style={{ height, borderRadius: 99, background: '#ebe6de', overflow: 'hidden' }} role="progressbar" aria-valuenow={Math.round(f * 100)} aria-valuemin={0} aria-valuemax={100}>
     <div style={{ width: `${Math.max(f * 100, used > 0 ? 1.5 : 0)}%`, height: '100%', borderRadius: 99, background: col, transition: 'width .4s' }} /></div>;
 };
-const ERP_CSS = `
-  .erp-root, .erp-root input, .erp-root select, .erp-root textarea, .erp-root button { font-family: ${FONT}; }
-  .erp-in:focus { border-color: ${C.accent} !important; box-shadow: 0 0 0 3px rgba(217,84,10,0.13), inset 0 1px 1.5px rgba(60,50,40,0.04) !important; }
-  .erp-btn:focus-visible { box-shadow: 0 0 0 3px rgba(217,84,10,0.22) !important; }
-  .erp-btn-plain:not(:disabled):hover { border-color: #cfc8bd !important; background: #fff !important; }
-  .erp-btn-primary:not(:disabled):hover { background: #c24a08 !important; }
-  .erp-btn-ghost:not(:disabled):hover { background: rgba(60,50,40,0.06) !important; }
-  .erp-btn-danger:not(:disabled):hover { background: #fdf1ef !important; }
-  .erp-row { transition: background .1s; } .erp-row:hover { background: #fbf8f3; }
+const OFFICE_CSS = `
+  .office-root, .office-root input, .office-root select, .office-root textarea, .office-root button { font-family: ${FONT}; }
+  .office-in:focus { border-color: ${C.accent} !important; box-shadow: 0 0 0 3px rgba(217,84,10,0.13), inset 0 1px 1.5px rgba(60,50,40,0.04) !important; }
+  .office-btn:focus-visible { box-shadow: 0 0 0 3px rgba(217,84,10,0.22) !important; }
+  .office-btn-plain:not(:disabled):hover { border-color: #cfc8bd !important; background: #fff !important; }
+  .office-btn-primary:not(:disabled):hover { background: #c24a08 !important; }
+  .office-btn-ghost:not(:disabled):hover { background: rgba(60,50,40,0.06) !important; }
+  .office-btn-danger:not(:disabled):hover { background: #fdf1ef !important; }
+  .office-row { transition: background .1s; } .office-row:hover { background: #fbf8f3; }
   /* Tablo ekrandan genişse satırın düğmeleri sağda sabit durur, hep görünür. */
-  .erp-root tr > :last-child { position: sticky; right: 0; } .erp-row > td:last-child { background: #fff; transition: background .1s; } .erp-row:hover > td:last-child { background: #fbf8f3; }
-  .erp-nav-item:hover { background: rgba(60,50,40,0.05); }
-  .erp-spin { animation: erp-spin .8s linear infinite; display: inline-block; }
-  @keyframes erp-spin { to { transform: rotate(360deg); } }
-  .erp-fade { animation: erp-fade .16s ease-out; } @keyframes erp-fade { from { opacity: 0; } }
-  .erp-slide { animation: erp-slide .22s cubic-bezier(0.22,1,0.36,1); } @keyframes erp-slide { from { transform: translateX(28px); opacity: 0; } }
-  .erp-pop { animation: erp-pop .16s ease-out; } @keyframes erp-pop { from { transform: translateY(6px) scale(0.985); opacity: 0; } }
-  @media (prefers-reduced-motion: reduce) { .erp-fade, .erp-slide, .erp-pop { animation: none; } }
+  .office-root tr > :last-child { position: sticky; right: 0; } .office-row > td:last-child { background: #fff; transition: background .1s; } .office-row:hover > td:last-child { background: #fbf8f3; }
+  .office-nav-item:hover { background: rgba(60,50,40,0.05); }
+  .office-spin { animation: office-spin .8s linear infinite; display: inline-block; }
+  @keyframes office-spin { to { transform: rotate(360deg); } }
+  .office-fade { animation: office-fade .16s ease-out; } @keyframes office-fade { from { opacity: 0; } }
+  .office-slide { animation: office-slide .22s cubic-bezier(0.22,1,0.36,1); } @keyframes office-slide { from { transform: translateX(28px); opacity: 0; } }
+  .office-pop { animation: office-pop .16s ease-out; } @keyframes office-pop { from { transform: translateY(6px) scale(0.985); opacity: 0; } }
+  @media (prefers-reduced-motion: reduce) { .office-fade, .office-slide, .office-pop { animation: none; } }
 `;
 
 /* KÜÇÜK EKRAN (8" tablet): ölçek uygulanmış piksel (main.tsx › EKRAN ÖLÇEĞİ). `tight` yatay tablet: iş listesinde küçük resim
    çekilir · `narrow` dikey tablet / telefon: sol menü başlıktaki "Menü" düğmesine girer, listede proje / miktar / termin ad altına iner —
    "Çizime başla" ve satır düğmeleri yana kaydırmadan hep görünür. */
-const useErpWidth = () => {
+const useOfficeWidth = () => {
   const [w, setW] = useState(() => window.innerWidth);
   useEffect(() => { const f = () => setW(window.innerWidth); window.addEventListener('resize', f); return () => window.removeEventListener('resize', f); }, []);
   return { tight: w < 1200, narrow: w < 900, phone: w < 600 };
@@ -287,7 +287,7 @@ const Crumb: React.FC<{ label: string; value: string; color: string }> = ({ labe
   </div>
 );
 const YagoHeader: React.FC<{ crumbs?: Array<[string, string]>; /** dar ekranda logodan sonra (Menü düğmesi) */ lead?: React.ReactNode; children?: React.ReactNode }> = ({ crumbs = [], lead, children }) => {
-  const company = useSession(s => s.company), { narrow, phone } = useErpWidth();
+  const company = useSession(s => s.company), { narrow, phone } = useOfficeWidth();
   return (
     <div style={{ position: 'relative', display: 'flex', alignItems: 'center', height: 54, padding: '0 18px', background: '#fdfcfa', borderBottom: '1px solid #e4dfd7', boxShadow: '0 1px 0 rgba(255,255,255,0.5)', gap: 12, flexShrink: 0, fontFamily: FONT }}>
       <img src="/yago_logo.png" alt="YAGO" style={{ height: 26, width: 'auto', objectFit: 'contain', flexShrink: 0 }} />
@@ -314,10 +314,10 @@ export const Login: React.FC = () => {
     catch (x) { setErr(errText(x)); setBusy(false); }
   };
   return (
-    <div className="erp-root" lang="tr" style={{ height: '100%', overflowY: 'auto', display: 'flex', flexDirection: 'column', background: `radial-gradient(1200px 600px at 50% -10%, #fffdf9 0%, ${C.page} 60%)`, color: C.text }}>
-      <style>{ERP_CSS}</style>
+    <div className="office-root" lang="tr" style={{ height: '100%', overflowY: 'auto', display: 'flex', flexDirection: 'column', background: `radial-gradient(1200px 600px at 50% -10%, #fffdf9 0%, ${C.page} 60%)`, color: C.text }}>
+      <style>{OFFICE_CSS}</style>
       <div style={{ flex: '1 0 auto', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 24 }}>
-        <form onSubmit={submit} className="erp-pop" style={{ width: 380, maxWidth: '100%', background: C.panel, border: `1px solid ${C.line}`, borderRadius: 16, padding: '30px 30px 26px', boxShadow: '0 30px 70px -30px rgba(60,45,30,0.35),0 2px 6px rgba(60,45,30,0.05)' }}>
+        <form onSubmit={submit} className="office-pop" style={{ width: 380, maxWidth: '100%', background: C.panel, border: `1px solid ${C.line}`, borderRadius: 16, padding: '30px 30px 26px', boxShadow: '0 30px 70px -30px rgba(60,45,30,0.35),0 2px 6px rgba(60,45,30,0.05)' }}>
           <img src="/yago_logo.png" alt="YAGO" style={{ height: 34, display: 'block', marginBottom: 22 }} />
           <div style={{ fontSize: 17, fontWeight: 650, letterSpacing: '-0.01em' }}>{needsSetup ? 'İlk kurulum' : 'Hesabınıza giriş yapın'}</div>
           <div style={{ fontSize: 12.5, color: C.mute, marginTop: 5, marginBottom: 20, lineHeight: 1.5 }}>
@@ -339,15 +339,38 @@ export const Login: React.FC = () => {
   );
 };
 
+/** Sağa yaslı sayı hücresi. */
+export const NUM: React.CSSProperties = { textAlign: 'right', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' };
+/** Liste tablosu; `[ad, 'r']` başlık sağa yaslanır. */
+export const Table: React.FC<{ head: Array<string | [string, 'r']>; children: React.ReactNode }> = ({ head, children }) => (
+  <div style={{ overflowX: 'auto' }}><table style={{ width: '100%', borderCollapse: 'collapse' }}>
+    <thead><tr>{head.map((h, i) => <th key={i} style={{ ...TH, ...(Array.isArray(h) ? { textAlign: 'right' } : null) }}>{Array.isArray(h) ? h[0] : h}</th>)}</tr></thead><tbody>{children}</tbody>
+  </table></div>);
+/** Seçenek şeridi (tür / süzgeç). */
+export function Chips<T extends string>({ value, options, onChange }: { value: T; options: Array<[T, string]>; onChange: (v: T) => void }) {
+  return <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>{options.map(([v, l]) => { const on = v === value; return (
+    <button key={v} type="button" aria-pressed={on} onClick={() => onChange(v)} className={on ? undefined : 'office-nav-item'}
+      style={{ height: 28, padding: '0 11px', borderRadius: 99, border: 'none', cursor: 'pointer', fontSize: 12, fontWeight: on ? 650 : 500, fontFamily: 'inherit', color: on ? C.accent : C.body, background: on ? C.accentBg : '#fff', boxShadow: `inset 0 0 0 1px ${on ? C.accentLine : C.line}` }}>{l}</button>); })}</div>;
+}
+export const money = (n: number | null, cur: string | null | undefined): string => (n === null ? '—' : `${fmtNum(n)}${cur ? ` ${cur}` : ''}`);
+/** Liste satırının sonundaki düğmeler: isteğe bağlı ek düğme · düzenle · sil. */
+export const RowActions: React.FC<{ onEdit: () => void; onDelete: () => void; children?: React.ReactNode }> = ({ onEdit, onDelete, children }) => (
+  <td style={{ ...TD, textAlign: 'right', whiteSpace: 'nowrap' }} onClick={e => e.stopPropagation()}>
+    {children}
+    <Btn small tone="ghost" aria-label="Düzenle" icon={<PencilLine size={13} />} onClick={onEdit} />
+    <Btn small tone="ghost" aria-label="Sil" icon={<Trash2 size={13} />} onClick={onDelete} />
+  </td>
+);
+
 /* ═════════════════════════════════════════════ ÖZET ═════════════════════════════════════════════ */
 const Dashboard: React.FC = () => {
-  const go = useErp(s => s.go), company = useSession(s => s.company)!;
+  const go = useOffice(s => s.go), company = useSession(s => s.company)!;
   const { data, loading, error } = useLoad(() => api<{ by_status: Record<string, number>; counts: { customers: number; projects: number; jobs: number }; recent: Array<JobEvent & { job_name: string; job_no: number }>; stock?: { cards: number; low: number; open_purchases: number; due_activities: number } }>('/dashboard'));
   if (loading && !data) return <Loading />;
   if (error || !data) return <ErrorNote text={error} />;
   const total = STATUS_ORDER.reduce((a, k) => a + (data.by_status[k] ?? 0), 0);
   const tile = (label: string, value: string, sub: string, onClick: () => void) => (
-    <button type="button" onClick={onClick} className="erp-row" style={{ textAlign: 'left', background: C.card, border: `1px solid ${C.line}`, borderRadius: 11, boxShadow: shadowCard, padding: '14px 16px', cursor: 'pointer' }}>
+    <button type="button" onClick={onClick} className="office-row" style={{ textAlign: 'left', background: C.card, border: `1px solid ${C.line}`, borderRadius: 11, boxShadow: shadowCard, padding: '14px 16px', cursor: 'pointer' }}>
       <div style={{ fontSize: 10.5, fontWeight: 650, letterSpacing: '0.1em', textTransform: 'uppercase', color: C.faint }}>{label}</div>
       <div style={{ fontSize: 25, fontWeight: 650, letterSpacing: '-0.02em', color: C.text, marginTop: 6, fontVariantNumeric: 'tabular-nums' }}>{value}</div>
       <div style={{ fontSize: 12, color: C.mute, marginTop: 2 }}>{sub}</div>
@@ -487,7 +510,7 @@ const ProjectForm: React.FC<{ project: Project | null; customers: Customer[]; cu
   );
 };
 const Customers: React.FC<{ autoNew?: boolean }> = ({ autoNew }) => {
-  const go = useErp(s => s.go);
+  const go = useOffice(s => s.go);
   const { data, loading, error, reload } = useLoad(() => api<{ customers: Customer[] }>('/customers'));
   const [q, setQ] = useState(''), [edit, setEdit] = useState<Customer | 'new' | null>(autoNew ? 'new' : null), [del, setDel] = useState<Customer | null>(null), [proj, setProj] = useState<Customer | null>(null);
   const list = useMemo(() => (data?.customers ?? []).filter(c => matches(q, c.name, c.code, c.contact_name, c.phone, c.city, c.tax_no, c.group_code)), [data, q]);
@@ -505,7 +528,7 @@ const Customers: React.FC<{ autoNew?: boolean }> = ({ autoNew }) => {
           <table style={{ width: '100%', borderCollapse: 'collapse' }}>
             <thead><tr><th style={TH}>Kod</th><th style={TH}>Ad / unvan</th><th style={TH}>Yetkili</th><th style={TH}>Telefon</th><th style={TH}>İl</th><th style={{ ...TH, textAlign: 'right' }}>Proje</th><th style={{ ...TH, textAlign: 'right' }}>İş</th><th style={TH} /></tr></thead>
             <tbody>{list.map(c => (
-              <tr key={c.id} className="erp-row" style={{ cursor: 'pointer' }} onClick={() => setEdit(c)}>
+              <tr key={c.id} className="office-row" style={{ cursor: 'pointer' }} onClick={() => setEdit(c)}>
                 <td style={{ ...TD, fontVariantNumeric: 'tabular-nums', color: C.mute, whiteSpace: 'nowrap' }}>{c.code}</td>
                 <td style={TD}><div style={{ fontWeight: 600, color: C.text }}>{c.name}</div><div style={{ fontSize: 11.5, color: C.faint }}>{c.type === 'kurumsal' ? 'Kurumsal' : 'Bireysel'}{c.group_code ? ` · ${c.group_code}` : ''}</div></td>
                 <td style={TD}>{c.contact_name ?? '—'}</td>
@@ -513,11 +536,7 @@ const Customers: React.FC<{ autoNew?: boolean }> = ({ autoNew }) => {
                 <td style={TD}>{[c.district, c.city].filter(Boolean).join(' / ') || '—'}</td>
                 <td style={{ ...TD, textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{c.project_count}</td>
                 <td style={{ ...TD, textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{c.job_count}</td>
-                <td style={{ ...TD, textAlign: 'right', whiteSpace: 'nowrap' }} onClick={e => e.stopPropagation()}>
-                  <Btn small tone="ghost" icon={<FolderOpen size={13} />} onClick={() => setProj(c)}>Proje aç</Btn>
-                  <Btn small tone="ghost" aria-label="Düzenle" icon={<PencilLine size={13} />} onClick={() => setEdit(c)} />
-                  <Btn small tone="ghost" aria-label="Sil" icon={<Trash2 size={13} />} onClick={() => setDel(c)} />
-                </td>
+                <RowActions onEdit={() => setEdit(c)} onDelete={() => setDel(c)}><Btn small tone="ghost" icon={<FolderOpen size={13} />} onClick={() => setProj(c)}>Proje aç</Btn></RowActions>
               </tr>))}</tbody>
           </table>
         </div>)}
@@ -550,16 +569,13 @@ const Projects: React.FC = () => {
           <table style={{ width: '100%', borderCollapse: 'collapse' }}>
             <thead><tr><th style={TH}>Kod</th><th style={TH}>Proje adı</th><th style={TH}>Müşteri</th><th style={TH}>İl</th><th style={{ ...TH, textAlign: 'right' }}>İş</th><th style={TH}>Açılış</th><th style={TH} /></tr></thead>
             <tbody>{list.map(p => (
-              <tr key={p.id} className="erp-row" style={{ cursor: 'pointer' }} onClick={() => setEdit(p)}>
+              <tr key={p.id} className="office-row" style={{ cursor: 'pointer' }} onClick={() => setEdit(p)}>
                 <td style={{ ...TD, color: C.mute, whiteSpace: 'nowrap' }}>{p.code ?? '—'}</td>
                 <td style={{ ...TD, fontWeight: 600, color: C.text }}>{p.name}</td>
                 <td style={TD}>{p.customer_name ?? '—'}</td><td style={TD}>{p.city ?? '—'}</td>
                 <td style={{ ...TD, textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{p.job_count}</td>
                 <td style={{ ...TD, whiteSpace: 'nowrap' }}>{fmtDate(p.created_at)}</td>
-                <td style={{ ...TD, textAlign: 'right', whiteSpace: 'nowrap' }} onClick={e => e.stopPropagation()}>
-                  <Btn small tone="ghost" aria-label="Düzenle" icon={<PencilLine size={13} />} onClick={() => setEdit(p)} />
-                  <Btn small tone="ghost" aria-label="Sil" icon={<Trash2 size={13} />} onClick={() => setDel(p)} />
-                </td>
+                <RowActions onEdit={() => setEdit(p)} onDelete={() => setDel(p)} />
               </tr>))}</tbody>
           </table>
         </div>)}
@@ -648,7 +664,7 @@ const JobDetail: React.FC<{ jobId: string; onClose: () => void; onOpen: (j: Job)
   const row = (l: string, v: React.ReactNode) => <div style={{ display: 'grid', gridTemplateColumns: '124px 1fr', gap: 10, padding: '6px 0', fontSize: 12.5 }}><span style={{ color: C.mute }}>{l}</span><span style={{ color: C.text, minWidth: 0 }}>{v}</span></div>;
   return (
     <Drawer title={j ? `#${j.no} · ${j.name}` : 'İş'} sub={j ? [j.customer_name, j.project_name].filter(Boolean).join(' · ') : undefined} width={520} onClose={onClose}
-      footer={j && <><Btn tone="plain" icon={<ClipboardList size={13} />} onClick={() => setNeeds(true)} title="Bu işin malzeme ve donanım ihtiyacı, maliyeti, üretime çıkış">Malzeme ihtiyacı</Btn><Btn tone="plain" icon={<PencilLine size={13} />} onClick={() => onEdit(j)}>Düzenle</Btn><Btn tone="primary" icon={<Ruler size={14} />} onClick={() => onOpen(j)}>{j.drawing_path ? 'Çizimi aç' : 'Çizime başla'}</Btn></>}>
+      footer={j && <><Btn tone="plain" icon={<ClipboardList size={13} />} onClick={() => setNeeds(true)} title="Bu işin malzeme ve donanım ihtiyacı, maliyeti, üretime verme">Malzeme ihtiyacı</Btn><Btn tone="plain" icon={<PencilLine size={13} />} onClick={() => onEdit(j)}>Düzenle</Btn><Btn tone="primary" icon={<Ruler size={14} />} onClick={() => onOpen(j)}>{j.drawing_path ? 'Çizimi aç' : 'Çizime başla'}</Btn></>}>
       {loading && !data ? <Loading /> : error || !j ? <div style={{ marginTop: 14 }}><ErrorNote text={error} /></div> : <>
         <div style={{ marginTop: 16 }}><Thumb job={j} size={150} /></div>
         <SectionTitle>İş bilgileri</SectionTitle>
@@ -674,8 +690,8 @@ const JobDetail: React.FC<{ jobId: string; onClose: () => void; onOpen: (j: Job)
   );
 };
 const MainList: React.FC<{ autoNew?: boolean; onOpenJob: (j: Job) => void }> = ({ autoNew, onOpenJob }) => {
-  const go = useErp(s => s.go);
-  const { tight, narrow } = useErpWidth();
+  const go = useOffice(s => s.go);
+  const { tight, narrow } = useOfficeWidth();
   const { data, loading, error, reload } = useLoad(() => api<{ jobs: Job[] }>('/jobs'));
   // Başka bilgisayardan silinmiş işlerin bu tarayıcıdaki hazır sahneleri de kalkar.
   useEffect(() => { if (data) void openCache.keepOnly(data.jobs.map(j => j.id)); }, [data]);
@@ -719,7 +735,7 @@ const MainList: React.FC<{ autoNew?: boolean; onOpenJob: (j: Job) => void }> = (
           <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: tight ? undefined : 940 }}>
             <thead><tr><th style={{ ...TH, width: 44 }}>No</th>{!tight && <th style={{ ...TH, width: 78 }} />}<th style={TH}>İşin adı</th><th style={TH}>Müşteri</th>{!narrow && <><th style={TH}>Proje</th><th style={{ ...TH, textAlign: 'right' }}>Miktar</th></>}<th style={TH}>Süreç</th>{!narrow && <th style={TH}>Termin</th>}<th style={TH}>Çizim</th><th style={TH} /></tr></thead>
             <tbody>{list.map(j => { const late = !!j.due_date && j.status !== 'teslim' && j.status !== 'iptal' && new Date(`${j.due_date}T23:59:59`).getTime() < Date.now(); return (
-              <tr key={j.id} className="erp-row" style={{ cursor: 'pointer' }} onClick={() => setDetail(j.id)}>
+              <tr key={j.id} className="office-row" style={{ cursor: 'pointer' }} onClick={() => setDetail(j.id)}>
                 <td style={{ ...TD, color: C.mute, fontVariantNumeric: 'tabular-nums' }}>{j.no}</td>
                 {!tight && <td style={{ ...TD, paddingRight: 0 }}><Thumb job={j} size={40} /></td>}
                 <td style={{ ...TD, fontWeight: 600, color: C.text }}>{j.name}{narrow && <div style={{ fontSize: 11.5, fontWeight: 400, color: late ? C.bad : C.mute, marginTop: 1 }}>{fmtNum(j.quantity)} {j.unit}{j.due_date ? ` · ${fmtDate(j.due_date)}` : ''}</div>}</td>
@@ -731,10 +747,7 @@ const MainList: React.FC<{ autoNew?: boolean; onOpenJob: (j: Job) => void }> = (
                 <td style={{ ...TD, whiteSpace: 'nowrap' }} onClick={e => e.stopPropagation()}>
                   <Btn small tone={j.drawing_path ? 'plain' : 'ghost'} icon={<Ruler size={13} />} onClick={() => onOpenJob(j)} title={j.drawing_path ? `Son kayıt: ${fmtDateTime(j.drawing_at)}` : 'Bu iş için çizime başla'}>{j.drawing_path ? 'Çizimi aç' : 'Çizime başla'}</Btn>
                 </td>
-                <td style={{ ...TD, textAlign: 'right', whiteSpace: 'nowrap' }} onClick={e => e.stopPropagation()}>
-                  <Btn small tone="ghost" aria-label="Düzenle" icon={<PencilLine size={13} />} onClick={() => setEdit(j)} />
-                  <Btn small tone="ghost" aria-label="Sil" icon={<Trash2 size={13} />} onClick={() => setDel(j)} />
-                </td>
+                <RowActions onEdit={() => setEdit(j)} onDelete={() => setDel(j)} />
               </tr>); })}</tbody>
           </table>
         </div>)}
@@ -753,6 +766,96 @@ const MainList: React.FC<{ autoNew?: boolean; onOpenJob: (j: Job) => void }> = (
   </>;
 };
 
+/* ═════════════════════════════════════════════ MÜŞTERİ TAKİBİ: görüşmeler · satış aşamaları ═════════════════════════════════════════════ */
+const ActivityForm: React.FC<{ act: Activity | null; customers: Customer[]; jobs: Job[]; onClose: () => void; onSaved: () => void }> = ({ act, customers, jobs, onClose, onSaved }) => {
+  const [type, setType] = useState(act?.type ?? 'arama'), [subject, setSubject] = useState(act?.subject ?? ''), [note, setNote] = useState(act?.note ?? ''), [due, setDue] = useState(act?.due_at ?? new Date().toISOString().slice(0, 10));
+  const [cus, setCus] = useState(act?.customer_id ?? ''), [job, setJob] = useState(act?.job_id ?? ''), [busy, setBusy] = useState(false), [err, setErr] = useState<string | null>(null);
+  const save = async () => {
+    setBusy(true); setErr(null);
+    try { await api(act ? `/activities/${act.id}` : '/activities', { method: act ? 'PATCH' : 'POST', body: { type, subject, note, due_at: due || null, customer_id: cus || null, job_id: job || null } }); toast(act ? 'Kayıt güncellendi' : 'Kayıt eklendi'); onSaved(); onClose(); }
+    catch (e) { setErr(errText(e)); setBusy(false); }
+  };
+  return (
+    <Drawer title={act ? act.subject : 'Yeni görüşme / takip'} sub="Müşteriyle yapılan ya da yapılacak iş: arama, toplantı, teklif takibi…" width={500} onClose={onClose}
+      footer={<><Btn tone="ghost" onClick={onClose} disabled={busy}>Vazgeç</Btn><Btn tone="primary" icon={<Check size={14} />} onClick={save} disabled={busy}>Kaydet</Btn></>}>
+      <div style={{ margin: '16px 0 12px' }}><Chips value={type} onChange={setType} options={Object.entries(ACT)} /></div>
+      <Grid cols={2}>
+        <Field label="Konu" required span={2}><In value={subject} onChange={setSubject} autoFocus placeholder="Teklif dönüşünü sor, keşfe git…" /></Field>
+        <Field label="Müşteri"><Sel value={cus} onChange={v => { setCus(v); setJob(''); }} options={[['', '—'], ...customers.map(c => [c.id, c.name] as [string, string])]} /></Field>
+        <Field label="İş"><Sel value={job} onChange={v => { setJob(v); const j = jobs.find(z => z.id === v); if (j) setCus(j.customer_id); }} options={[['', '—'], ...jobs.filter(j => !cus || j.customer_id === cus).map(j => [j.id, `#${j.no} ${j.name}`] as [string, string])]} /></Field>
+        <Field label="Tarih" hint="Yapılacağı gün; geçince “geciken” olur."><In type="date" value={due} onChange={setDue} /></Field>
+        <Field label="Not" span={2}><Area value={note} onChange={setNote} rows={3} /></Field>
+      </Grid>
+      <div style={{ marginTop: 12 }}><ErrorNote text={err} /></div>
+    </Drawer>);
+};
+const Activities: React.FC = () => {
+  const { data, loading, error, reload } = useLoad(() => api<{ activities: Activity[]; today: string }>('/activities'));
+  const cus = useLoad(() => api<{ customers: Customer[] }>('/customers')), jobs = useLoad(() => api<{ jobs: Job[] }>('/jobs'));
+  const [f, setF] = useState<'open' | 'late' | 'done' | 'all'>('open'), [text, setText] = useState(''), [edit, setEdit] = useState<Activity | 'new' | null>(null);
+  const today = data?.today ?? '', late = (a: Activity) => !a.done_at && !!a.due_at && a.due_at < today;
+  const list = useMemo(() => (data?.activities ?? []).filter(a => (f === 'all' || (f === 'open' ? !a.done_at : f === 'late' ? late(a) : !!a.done_at)) && matches(text, a.subject, a.customer_name, a.job_name, a.note)), [data, f, text]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const done = async (a: Activity) => { try { await api(`/activities/${a.id}`, { method: 'PATCH', body: { done: !a.done_at } }); reload(); } catch (e) { toast(errText(e), 'err'); } };
+  const nLate = (data?.activities ?? []).filter(late).length;
+  return <>
+    <PageHead title="Görüşmeler ve Takip" sub="Müşterilerle yapılan ve yapılacak işler: arama, toplantı, keşif, teklif takibi. Tamamlananı işaretleyin.">
+      <SearchBox value={text} onChange={setText} placeholder="Konu, müşteri, iş…" />
+      <Btn tone="primary" icon={<Plus size={14} />} onClick={() => setEdit('new')}>Yeni kayıt</Btn>
+    </PageHead>
+    <div style={{ marginBottom: 12 }}><Chips value={f} onChange={setF} options={[['open', 'Yapılacak'], ['late', `Geciken${nLate ? ` ${nLate}` : ''}`], ['done', 'Tamamlanan'], ['all', 'Tümü']]} /></div>
+    <ErrorNote text={error} />
+    <Card pad={0} style={{ overflow: 'hidden' }}>
+      {loading && !data ? <Loading /> : !list.length ? <Empty icon={<CalendarClock size={26} />} title={f === 'open' ? 'Yapılacak iş yok' : 'Kayıt yok'} text="Bir görüşmeyi ya da yapılacak takibi kaydedin; günü gelince burada görünür." action={<Btn tone="primary" icon={<Plus size={14} />} onClick={() => setEdit('new')}>Yeni kayıt</Btn>} /> : (
+        <Table head={['', 'Tarih', 'Tür', 'Konu', 'Müşteri', 'İş', 'Kullanıcı', '']}>
+          {list.map(a => (
+            <tr key={a.id} className="office-row" style={{ cursor: 'pointer', opacity: a.done_at ? 0.6 : 1 }} onClick={() => setEdit(a)} data-act-row={a.subject}>
+              <td style={{ ...TD, width: 30 }} onClick={e => e.stopPropagation()}><input type="checkbox" checked={!!a.done_at} aria-label="Tamamlandı" onChange={() => void done(a)} /></td>
+              <td style={{ ...TD, whiteSpace: 'nowrap', color: late(a) ? C.bad : C.body, fontWeight: late(a) ? 650 : 400 }}>{fmtDate(a.due_at)}</td>
+              <td style={TD}><Badge fg={C.body} bg={C.well}>{ACT[a.type] ?? a.type}</Badge></td>
+              <td style={TD}><div style={{ fontWeight: 600, color: C.text, textDecoration: a.done_at ? 'line-through' : 'none' }}>{a.subject}</div>{a.note && <div style={{ fontSize: 11.5, color: C.faint, maxWidth: 360, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{a.note}</div>}</td>
+              <td style={TD}>{a.customer_name ?? '—'}</td><td style={{ ...TD, whiteSpace: 'nowrap' }}>{a.job_no ? `#${a.job_no} ${a.job_name}` : '—'}</td><td style={{ ...TD, color: C.mute }}>{a.user_name ?? '—'}</td>
+              <td style={{ ...TD, textAlign: 'right' }} onClick={e => e.stopPropagation()}><Btn small tone="ghost" aria-label="Sil" icon={<Trash2 size={13} />} onClick={async () => { await api(`/activities/${a.id}`, { method: 'DELETE' }); reload(); }} /></td>
+            </tr>))}
+        </Table>)}
+    </Card>
+    {edit && <ActivityForm act={edit === 'new' ? null : edit} customers={cus.data?.customers ?? []} jobs={jobs.data?.jobs ?? []} onClose={() => setEdit(null)} onSaved={reload} />}
+  </>;
+};
+/** Satış aşamaları: ana listedeki işler süreç sütunlarında (görüşme → sipariş onayı). Kartın sürecini sütundan seçerek ilerletin. */
+const Pipeline: React.FC<{ onOpenJob: (j: Job) => void }> = ({ onOpenJob }) => {
+  const { data, loading, error, reload } = useLoad(() => api<{ jobs: Job[] }>('/jobs'));
+  const cols = ['gorusme', 'sunum', 'teklif_bekliyor', 'teklif_onay', 'siparis', 'siparis_onay'];
+  const [needs, setNeeds] = useState<string | null>(null);
+  const move = async (j: Job, status: string) => { try { await api(`/jobs/${j.id}`, { method: 'PATCH', body: { status } }); toast(`#${j.no} → ${STATUS[status].label}`); reload(); } catch (e) { toast(errText(e), 'err'); } };
+  const sum = (l: Job[]) => { const by: Record<string, number> = {}; for (const j of l) if (j.amount) by[j.currency || ''] = (by[j.currency || ''] ?? 0) + j.amount; return Object.entries(by).map(([k, v]) => money(v, k)).join(' + '); };
+  return <>
+    <PageHead title="Satış Aşamaları" sub="Görüşmeden sipariş onayına kadar işler. Kartın altındaki listeden süreci ilerletin; onaylanan işin malzemesi Eksik Malzemeler’de hesaba girer." />
+    <ErrorNote text={error} />
+    {loading && !data ? <Card><Loading /></Card> : (
+      <div style={{ display: 'grid', gridAutoFlow: 'column', gridAutoColumns: 'minmax(210px, 1fr)', gap: 10, overflowX: 'auto', paddingBottom: 6, alignItems: 'start' }}>
+        {cols.map(k => { const l = (data?.jobs ?? []).filter(j => j.status === k); return (
+          <div key={k} style={{ background: C.well, border: `1px solid ${C.line}`, borderRadius: 11, padding: 8, minHeight: 120 }} data-pipe={k}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '2px 4px 8px' }}><Badge fg={STATUS[k].fg} bg={STATUS[k].bg}>{STATUS[k].short}</Badge><span style={{ flex: 1 }} /><b style={{ fontSize: 12, color: C.mute }}>{l.length}</b></div>
+            {sum(l) && <div style={{ fontSize: 11.5, color: C.mute, padding: '0 4px 8px' }}>{sum(l)}</div>}
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+              {l.map(j => (
+                <div key={j.id} style={{ background: '#fff', border: `1px solid ${C.line}`, borderRadius: 9, padding: '8px 9px' }}>
+                  <div style={{ fontSize: 12.5, fontWeight: 650, color: C.text }}>#{j.no} {j.name}</div>
+                  <div style={{ fontSize: 11.5, color: C.mute, marginTop: 2 }}>{j.customer_name ?? '—'}{j.amount ? ` · ${money(j.amount, j.currency)}` : ''}{j.due_date ? ` · ${fmtDate(j.due_date)}` : ''}</div>
+                  <div style={{ display: 'flex', gap: 4, marginTop: 7 }}>
+                    <Sel value={j.status} onChange={v => void move(j, v)} options={STATUS_ORDER.map(x => [x, STATUS[x].short] as [string, string])} style={{ height: 26, fontSize: 11.5, flex: 1 }} />
+                    <Btn small tone="ghost" aria-label="Çizimi aç" title="Çizimi aç" icon={<PencilLine size={13} />} onClick={() => onOpenJob(j)} />
+                    <Btn small tone="ghost" aria-label="İhtiyaç" title="Malzeme ihtiyacı" icon={<ClipboardList size={13} />} onClick={() => setNeeds(j.id)} />
+                  </div>
+                </div>))}
+              {!l.length && <div style={{ fontSize: 11.5, color: C.faint, padding: '6px 4px' }}>—</div>}
+            </div>
+          </div>); })}
+      </div>)}
+    {needs && <Suspense fallback={null}><JobNeeds jobId={needs} onClose={() => setNeeds(null)} /></Suspense>}
+  </>;
+};
+
 /* ═════════════════════════════════════════════ DEPOLAMA ═════════════════════════════════════════════ */
 /** Kütüphane kayıtlarının okunur adı (dosya adı → ad). */
 const LIB_NAME: Record<string, string> = {
@@ -762,7 +865,7 @@ const LIB_NAME: Record<string, string> = {
 const fileName = (path: string): string => { const p = decodeURIComponent(path), n = LIB_NAME[p.slice(p.lastIndexOf('/') + 1).replace(/\.(ygr|json)$/, '')]; return n ? `${n} · ${p}` : p; };
 const ROWS = 200;
 const Storage: React.FC = () => {
-  const admin = isAdmin(), go = useErp(s => s.go), [rows, setRows] = useState(ROWS);
+  const admin = isAdmin(), go = useOffice(s => s.go), [rows, setRows] = useState(ROWS);
   const { data, loading, error, reload } = useLoad(() => files.usage());
   const [folder, setFolder] = useState<string | null>(null), [del, setDel] = useState<CloudFile | null>(null);
   const list = useLoad(async () => (folder === null ? [] : files.list(folder ? `${folder}/` : '', 'company')), [folder]);
@@ -789,7 +892,7 @@ const Storage: React.FC = () => {
         <div style={{ padding: '6px 8px 8px', fontSize: 10.5, fontWeight: 650, letterSpacing: '0.1em', textTransform: 'uppercase', color: C.faint }}>Klasörler · {info.file_count} dosya</div>
         {!info.folders.length && <div style={{ padding: '10px 8px 14px', fontSize: 12.5, color: C.mute }}>Henüz kayıt yok. Çizim kaydettiğinizde ya da kataloğa / kütüphaneye bir şey eklediğinizde burada görünür.</div>}
         {info.folders.map(x => { const on = folder === x.folder; return (
-          <button key={x.folder} type="button" onClick={() => { setFolder(on ? null : x.folder); setRows(ROWS); }} className="erp-nav-item" aria-pressed={on}
+          <button key={x.folder} type="button" onClick={() => { setFolder(on ? null : x.folder); setRows(ROWS); }} className="office-nav-item" aria-pressed={on}
             style={{ display: 'grid', gridTemplateColumns: '18px 1fr auto', alignItems: 'center', gap: 9, width: '100%', padding: '9px 8px', borderRadius: 8, border: 'none', cursor: 'pointer', textAlign: 'left', background: on ? C.accentBg : 'transparent' }}>
             <FolderOpen size={15} style={{ color: on ? C.accent : C.mute }} />
             <span style={{ minWidth: 0 }}>
@@ -806,7 +909,7 @@ const Storage: React.FC = () => {
               <table style={{ width: '100%', borderCollapse: 'collapse' }}>
                 <thead><tr><th style={TH}>Dosya</th><th style={{ ...TH, textAlign: 'right' }}>Boyut</th><th style={TH}>Değişiklik</th><th style={TH} /></tr></thead>
                 <tbody>{shown.slice(0, rows).map(x => (
-                  <tr key={x.path} className="erp-row">
+                  <tr key={x.path} className="office-row">
                     <td style={{ ...TD, wordBreak: 'break-all' }}>{fileName(x.path.slice(folder ? folder.length + 1 : 0))}</td>
                     <td style={{ ...TD, textAlign: 'right', whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}>{fmtBytes(x.size)}</td>
                     <td style={{ ...TD, whiteSpace: 'nowrap' }}>{fmtDateTime(x.updated_at)}</td>
@@ -835,7 +938,7 @@ const CompanyUsersPage: React.FC = () => {
         <table style={{ width: '100%', borderCollapse: 'collapse' }}>
           <thead><tr><th style={TH}>Kullanıcı adı</th><th style={TH}>Ad soyad</th><th style={TH}>Yetki</th><th style={TH}>Durum</th><th style={TH}>Son giriş</th></tr></thead>
           <tbody>{(data?.users ?? []).map(u => (
-            <tr key={u.id} className="erp-row"><td style={{ ...TD, fontWeight: 600, color: C.text }}>{u.username}{u.id === me.id && <span style={{ color: C.faint, fontWeight: 400 }}> (siz)</span>}</td><td style={TD}>{u.display_name ?? '—'}</td>
+            <tr key={u.id} className="office-row"><td style={{ ...TD, fontWeight: 600, color: C.text }}>{u.username}{u.id === me.id && <span style={{ color: C.faint, fontWeight: 400 }}> (siz)</span>}</td><td style={TD}>{u.display_name ?? '—'}</td>
               <td style={TD}>{roleLabel(u.role)}</td><td style={TD}>{u.active ? <Badge fg={C.ok} bg="#e3efe7">Açık</Badge> : <Badge fg={C.mute} bg={C.well}>Kapalı</Badge>}</td><td style={{ ...TD, whiteSpace: 'nowrap' }}>{fmtDateTime(u.last_login)}</td></tr>))}</tbody>
         </table>)}
     </Card>
@@ -971,7 +1074,7 @@ const CompanyUsers: React.FC<{ company: Company; onClose: () => void; onChanged:
   );
 };
 const AdminCompanies: React.FC<{ autoNew?: boolean }> = ({ autoNew }) => {
-  const go = useErp(s => s.go);
+  const go = useOffice(s => s.go);
   const { data, loading, error, reload } = useLoad(() => api<{ companies: Company[] }>('/admin/companies'));
   const [q, setQ] = useState(''), [edit, setEdit] = useState<Company | 'new' | null>(autoNew ? 'new' : null), [users, setUsers] = useState<Company | null>(null), [del, setDel] = useState<Company | null>(null);
   const list = useMemo(() => (data?.companies ?? []).filter(c => matches(q, c.name, c.contact_name, c.city, c.email)), [data, q]);
@@ -992,7 +1095,7 @@ const AdminCompanies: React.FC<{ autoNew?: boolean }> = ({ autoNew }) => {
           <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: 840 }}>
             <thead><tr><th style={TH}>Firma</th><th style={TH}>Durum</th><th style={TH}>Kullanıcı</th><th style={{ ...TH, width: 210 }}>Depolama</th><th style={TH}>Lisans bitişi</th><th style={TH}>Son giriş</th><th style={TH} /></tr></thead>
             <tbody>{list.map(c => (
-              <tr key={c.id} className="erp-row" style={{ cursor: 'pointer' }} onClick={() => setEdit(c)}>
+              <tr key={c.id} className="office-row" style={{ cursor: 'pointer' }} onClick={() => setEdit(c)}>
                 <td style={TD}><div style={{ fontWeight: 600, color: C.text }}>{c.name}{c.is_admin && <span style={{ marginLeft: 7 }}><Badge fg={C.accent} bg={C.accentBg}>Yönetici</Badge></span>}</div><div style={{ fontSize: 11.5, color: C.faint }}>{c.folder}/ · {c.job_count} iş · {c.file_count} dosya</div></td>
                 <td style={TD}>{!c.active ? <Badge fg={C.mute} bg={C.well}>Kapalı</Badge> : expired(c) ? <Badge fg={C.bad} bg="#f6dfdc">Lisans doldu</Badge> : <Badge fg={C.ok} bg="#e3efe7">Açık</Badge>}</td>
                 <td style={{ ...TD, fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>{c.user_count} / {c.max_users}</td>
@@ -1032,7 +1135,7 @@ const DepotThumb: React.FC<{ card: DepotCard; tick: number }> = ({ card, tick })
 };
 /** Yago'nun deposu: bütün firmalara varsayılan olarak giden her şey, resimleriyle. Ekleme ve düzenleme çizim programında yapılır, buraya kendiliğinden yazılır. */
 const DepotPage: React.FC = () => {
-  const hazir = useHazirSync(), sync = useLibSync(), backend = useSession(s => s.backend), used = useSession(s => s.company?.used_bytes ?? 0), go = useErp(s => s.go);
+  const hazir = useHazirSync(), sync = useLibSync(), backend = useSession(s => s.backend), used = useSession(s => s.company?.used_bytes ?? 0), go = useOffice(s => s.go);
   const cad = useRef<Depot | null>(null), [data, setData] = useState<DepotData | null>(null), [err, setErr] = useState<string | null>(null), [tick, setTick] = useState(0), [turn, setTurn] = useState(0);
   const [shelf, setShelf] = useState<ShelfKey>('katalog'), [head, setHead] = useState(''), [q, setQ] = useState(''), [max, setMax] = useState(SHELF_PAGE), [push, setPush] = useState<string | null>(null);
   const usage = useLoad(() => files.usage(), [turn, hazir.finished, sync.busy === 0]);
@@ -1068,7 +1171,7 @@ const DepotPage: React.FC = () => {
   const state = hazir.error || sync.error ? { c: C.bad, t: hazir.error || sync.error! } : hazir.running && hazir.total && hazir.done < hazir.total ? { c: C.warn, t: `Hazır modeller depoya aktarılıyor · ${hazir.done} / ${hazir.total}` }
     : sync.busy ? { c: C.warn, t: 'Değişiklikler depoya gönderiliyor…' } : { c: C.ok, t: 'Depo güncel' };
   const tab = (key: ShelfKey, label: string, n: number | null, one: string) => { const on = shelf === key; return (
-    <button key={key} type="button" aria-pressed={on} onClick={() => { setShelf(key); setHead(''); setQ(''); }} className={on ? undefined : 'erp-row'}
+    <button key={key} type="button" aria-pressed={on} onClick={() => { setShelf(key); setHead(''); setQ(''); }} className={on ? undefined : 'office-row'}
       style={{ textAlign: 'left', padding: '12px 15px', borderRadius: 11, cursor: 'pointer', fontFamily: FONT, background: on ? C.accentBg : C.card, border: `1px solid ${on ? C.accentLine : C.line}`, boxShadow: shadowCard }}>
       <span style={{ display: 'block', fontSize: 12, fontWeight: 600, color: on ? C.accent : C.mute }}>{label}</span>
       <span style={{ display: 'block', marginTop: 4, fontSize: 19, fontWeight: 650, color: C.text, fontVariantNumeric: 'tabular-nums' }}>{n === null ? '…' : depotName(n, one)}</span>
@@ -1123,7 +1226,7 @@ const DepotPage: React.FC = () => {
 
 /* ═════════════════════════════════════════════ KABUK: başlık + sol menü + sayfa ═════════════════════════════════════════════ */
 const UserMenu: React.FC = () => {
-  const user = useSession(s => s.user)!, go = useErp(s => s.go);
+  const user = useSession(s => s.user)!, go = useOffice(s => s.go);
   const [open, setOpen] = useState(false), ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!open) return;
@@ -1135,25 +1238,25 @@ const UserMenu: React.FC = () => {
   const name = user.display_name || user.username, item: React.CSSProperties = { display: 'flex', alignItems: 'center', gap: 8, width: '100%', height: 32, padding: '0 10px', border: 'none', background: 'transparent', borderRadius: 6, cursor: 'pointer', fontSize: 12.5, color: C.body, fontFamily: FONT, textAlign: 'left' };
   return (
     <div ref={ref} style={{ position: 'relative' }}>
-      <button type="button" onClick={() => setOpen(o => !o)} aria-haspopup="menu" aria-expanded={open} className="erp-nav-item"
+      <button type="button" onClick={() => setOpen(o => !o)} aria-haspopup="menu" aria-expanded={open} className="office-nav-item"
         style={{ display: 'flex', alignItems: 'center', gap: 8, height: 34, padding: '0 8px 0 5px', borderRadius: 8, border: `1px solid ${open ? C.accentLine : 'transparent'}`, background: 'transparent', cursor: 'pointer', fontFamily: FONT }}>
         <span style={{ width: 25, height: 25, borderRadius: 99, background: '#efe9df', color: C.body, fontSize: 11.5, fontWeight: 650, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>{name.slice(0, 1).toLocaleUpperCase('tr')}</span>
         <span style={{ fontSize: 12.5, fontWeight: 550, color: C.text, maxWidth: 150, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{name}</span>
         <ChevronDown size={12} style={{ color: C.faint }} />
       </button>
-      {open && <div role="menu" className="erp-pop" style={{ position: 'absolute', right: 0, top: 'calc(100% + 6px)', width: 210, background: '#fff', border: `1px solid ${C.line}`, borderRadius: 10, padding: 5, zIndex: 30, boxShadow: '0 12px 36px -4px rgba(40,30,20,0.16)' }}>
+      {open && <div role="menu" className="office-pop" style={{ position: 'absolute', right: 0, top: 'calc(100% + 6px)', width: 210, background: '#fff', border: `1px solid ${C.line}`, borderRadius: 10, padding: 5, zIndex: 30, boxShadow: '0 12px 36px -4px rgba(40,30,20,0.16)' }}>
         <div style={{ padding: '7px 10px 8px', borderBottom: `1px solid ${C.lineSoft}`, marginBottom: 4 }}><div style={{ fontSize: 12.5, fontWeight: 600, color: C.text }}>{name}</div><div style={{ fontSize: 11.5, color: C.faint }}>{user.username} · {roleLabel(user.role)}</div></div>
-        <button type="button" role="menuitem" className="erp-nav-item" style={item} onClick={() => { setOpen(false); go('sifre'); }}><KeyRound size={14} />Şifre değiştir</button>
-        <button type="button" role="menuitem" className="erp-nav-item" style={{ ...item, color: C.bad }} onClick={() => void logout()}><LogOut size={14} />Çıkış yap</button>
+        <button type="button" role="menuitem" className="office-nav-item" style={item} onClick={() => { setOpen(false); go('sifre'); }}><KeyRound size={14} />Şifre değiştir</button>
+        <button type="button" role="menuitem" className="office-nav-item" style={{ ...item, color: C.bad }} onClick={() => void logout()}><LogOut size={14} />Çıkış yap</button>
       </div>}
     </div>
   );
 };
 /** Başlıktaki küçük depolama göstergesi (tıklanınca Depolama sayfası). */
 const StorageChip: React.FC = () => {
-  const c = useSession(s => s.company)!, go = useErp(s => s.go);
+  const c = useSession(s => s.company)!, go = useOffice(s => s.go);
   return (
-    <button type="button" onClick={() => go('depolama')} title="Firmanızın ortak depolama alanı" className="erp-nav-item"
+    <button type="button" onClick={() => go('depolama')} title="Firmanızın ortak depolama alanı" className="office-nav-item"
       style={{ display: 'flex', flexDirection: 'column', gap: 4, minWidth: 190, padding: '6px 9px', borderRadius: 8, border: 'none', background: 'transparent', cursor: 'pointer', fontFamily: FONT }}>
       <span style={{ display: 'flex', justifyContent: 'space-between', gap: 14, fontSize: 11, color: C.mute, fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}><span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}><HardDrive size={11} />Depolama</span><span>{fmtBytes(c.used_bytes)} / {fmtBytes(c.quota_bytes)}</span></span>
       <Meter used={c.used_bytes} quota={c.quota_bytes} height={4} />
@@ -1168,8 +1271,8 @@ class LazyGuard extends React.Component<{ children: React.ReactNode }, { failed:
   componentDidCatch(e: unknown) { console.warn('[YAGO][PANEL] sayfa açılamadı:', e); }
   render() { return this.state.failed ? <Empty title="Sayfa açılamadı" text="Bağlantınızı denetleyin; sorun sürerse sayfayı yenileyin." action={<Btn tone="primary" onClick={() => window.location.reload()}>Sayfayı yenile</Btn>} /> : this.props.children; }
 }
-export const ErpShell: React.FC<{ onOpenJob: (job: Job) => void }> = ({ onOpenJob }) => {
-  const { page, open, go, toggle } = useErp(), toastMsg = useErp(s => s.toast), admin = isAdmin(), { narrow, phone } = useErpWidth(), [navOpen, setNavOpen] = useState(false);
+export const OfficeShell: React.FC<{ onOpenJob: (job: Job) => void }> = ({ onOpenJob }) => {
+  const { page, open, go, toggle } = useOffice(), toastMsg = useOffice(s => s.toast), admin = isAdmin(), { narrow, phone } = useOfficeWidth(), [navOpen, setNavOpen] = useState(false);
   useEffect(() => { setNavOpen(false); }, [page, narrow]);
   const groups = NAV.filter(g => !g.admin || admin), [gLabel, pLabel] = pageLabel(page);
   // Yönetim sayfası açıkken yönetici olmayan biri (oturum değişti) ana listeye düşer.
@@ -1179,15 +1282,15 @@ export const ErpShell: React.FC<{ onOpenJob: (job: Job) => void }> = ({ onOpenJo
   // Yago yöneticisi ilk girişte firmalar sayfasında başlar.
   useEffect(() => { if (admin && !landed) go('firmalar'); landed = true; }, [admin, go]);
   return (
-    <div className="erp-root" lang="tr" style={{ display: 'flex', flexDirection: 'column', height: '100%', background: C.page, color: C.text, fontFamily: FONT }}>
-      <style>{ERP_CSS}</style>
+    <div className="office-root" lang="tr" style={{ display: 'flex', flexDirection: 'column', height: '100%', background: C.page, color: C.text, fontFamily: FONT }}>
+      <style>{OFFICE_CSS}</style>
       <YagoHeader crumbs={[[gLabel, pLabel]]} lead={narrow && <Btn small tone="plain" icon={<Menu size={14} />} aria-expanded={navOpen} onClick={() => setNavOpen(o => !o)}>Menü</Btn>}>{!phone && <><StorageChip /><VLine /></>}<UserMenu /></YagoHeader>
       <div style={{ flex: 1, display: 'flex', minHeight: 0, position: 'relative' }}>
-        {narrow && navOpen && <div className="erp-fade" onClick={() => setNavOpen(false)} style={{ position: 'absolute', inset: 0, zIndex: 29, background: 'rgba(41,37,36,0.22)' }} />}
+        {narrow && navOpen && <div className="office-fade" onClick={() => setNavOpen(false)} style={{ position: 'absolute', inset: 0, zIndex: 29, background: 'rgba(41,37,36,0.22)' }} />}
         <nav aria-label="Panel menüsü" style={{ width: 232, flexShrink: 0, ...(narrow ? { display: navOpen ? 'block' : 'none', position: 'absolute', left: 0, top: 0, bottom: 0, zIndex: 30, boxShadow: '18px 0 44px -18px rgba(40,30,20,0.3)' } as const : null), background: 'linear-gradient(180deg,#f9f7f2 0%,#f3f0ea 100%)', borderRight: `1px solid ${C.line}`, padding: '12px 10px', overflowY: 'auto' }}>
           {groups.map(g => { const isOpen = !!open[g.key] || g.items.some(i => i.key === page); return (
             <div key={g.key} style={{ marginBottom: 4 }}>
-              <button type="button" onClick={() => toggle(g.key)} aria-expanded={isOpen} className="erp-nav-item"
+              <button type="button" onClick={() => toggle(g.key)} aria-expanded={isOpen} className="office-nav-item"
                 style={{ display: 'flex', alignItems: 'center', gap: 9, width: '100%', height: 34, padding: '0 9px', border: 'none', borderRadius: 8, background: 'transparent', cursor: 'pointer', color: C.text, fontSize: 12.5, fontWeight: 650, fontFamily: FONT }}>
                 <span style={{ color: g.admin ? C.accent : C.mute, display: 'inline-flex' }}>{g.icon}</span>
                 <span style={{ flex: 1, textAlign: 'left' }}>{g.label}</span>
@@ -1195,7 +1298,7 @@ export const ErpShell: React.FC<{ onOpenJob: (job: Job) => void }> = ({ onOpenJo
               </button>
               {isOpen && <div style={{ margin: '2px 0 6px 16px', paddingLeft: 9, borderLeft: `1px solid ${C.line}` }}>
                 {g.items.map(i => { const on = i.key === page; return (
-                  <button key={i.key} type="button" onClick={() => { go(i.key); setNavOpen(false); }} aria-current={on ? 'page' : undefined} className={on ? undefined : 'erp-nav-item'}
+                  <button key={i.key} type="button" onClick={() => { go(i.key); setNavOpen(false); }} aria-current={on ? 'page' : undefined} className={on ? undefined : 'office-nav-item'}
                     style={{ display: 'block', width: '100%', height: 30, padding: '0 10px', border: 'none', borderRadius: 7, cursor: 'pointer', textAlign: 'left', fontFamily: FONT, fontSize: 12.5,
                       fontWeight: on ? 650 : 450, color: on ? C.accent : C.body, background: on ? C.accentBg : 'transparent', boxShadow: on ? `inset 0 0 0 1px ${C.accentLine}` : 'none' }}>{i.label}</button>); })}
               </div>}
@@ -1206,17 +1309,19 @@ export const ErpShell: React.FC<{ onOpenJob: (job: Job) => void }> = ({ onOpenJo
             {page === 'ozet' && <Dashboard />}
             {(page === 'musteriler' || page === 'musteri-yeni') && <Customers key={page} autoNew={page === 'musteri-yeni'} />}
             {page === 'projeler' && <Projects />}
+            {page === 'gorusmeler' && <Activities />}
+            {page === 'satis' && <Pipeline onOpenJob={onOpenJob} />}
             {(page === 'ana-liste' || page === 'is-yeni') && <MainList key={page} autoNew={page === 'is-yeni'} onOpenJob={onOpenJob} />}
             {page === 'depolama' && <Storage />}
             {page === 'kullanicilar' && <CompanyUsersPage />}
             {page === 'sifre' && <PasswordPage />}
             {admin && (page === 'firmalar' || page === 'firma-yeni') && <AdminCompanies key={page} autoNew={page === 'firma-yeni'} />}
             {admin && page === 'varsayilanlar' && <DepotPage />}
-            {MRP_PAGES.includes(page) && <LazyGuard key={page}><Suspense fallback={<Loading />}><MrpPage page={page} onOpenJob={onOpenJob} /></Suspense></LazyGuard>}
+            {STOCK_PAGES.includes(page) && <LazyGuard key={page}><Suspense fallback={<Loading />}><StockPage page={page} /></Suspense></LazyGuard>}
           </div>
         </main>
       </div>
-      {toastMsg && <div role="status" className="erp-pop" style={{ position: 'fixed', left: '50%', bottom: 26, transform: 'translateX(-50%)', zIndex: 80, padding: '9px 15px', borderRadius: 9, fontSize: 12.5, fontWeight: 550,
+      {toastMsg && <div role="status" className="office-pop" style={{ position: 'fixed', left: '50%', bottom: 26, transform: 'translateX(-50%)', zIndex: 80, padding: '9px 15px', borderRadius: 9, fontSize: 12.5, fontWeight: 550,
         background: toastMsg.tone === 'err' ? '#7f1d1d' : '#292524', color: '#fff', boxShadow: '0 12px 30px -8px rgba(0,0,0,0.4)', maxWidth: 'min(560px, calc(100% - 40px))' }}>{toastMsg.text}</div>}
     </div>
   );

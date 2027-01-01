@@ -3,7 +3,7 @@
    ───────────────────────────────────────────────────────────────────────────────────────────────────────────────
    ÇİZİM (.yago)  Sahnenin saf veri dökümü: gövdeler (DrawerService.BodySnapshot — geometri yazılmaz, açılışta paneller VF'den kurulur ve
                   motor üretir), yerleşmiş çekmeceler, katmanlar, malzeme atamaları, mekân (Space), 2B çizim (Draft) ve ölçüler (Dim).
-                  Çizim ERP'deki ANA LİSTE satırına (iş) bağlıdır: firma klasörü / cizimler / <iş> / cizim.yago  (SIKI PAKET, bkz. packBytes; eski gzip'li dosyalar da okunur).
+                  Çizim paneldeki ANA LİSTE satırına (iş) bağlıdır: firma klasörü / cizimler / <iş> / cizim.yago  (SIKI PAKET, bkz. packBytes; eski gzip'li dosyalar da okunur).
    KATALOG        Modül kataloğu ayrı dosyada (CatalogService.ts): seçili gövde buradaki `packBody` dökümüyle kataloğa yazılır, katalogdan
                   gelen döküm `placePack` ile sahneye kurulur.
    Çekmece kasaları dökülmez: yerleşmiş çekmecenin kaydı (ray + kasa kimliği) yazılır, kasa gövdesi açılışta kütüphaneden yeniden kurulur
@@ -420,7 +420,7 @@ async function sceneThumb(maxW = 360, quality = 0.7): Promise<{ blob: Blob; ext:
 }
 
 /* ───────────────────────────── AÇIK ÇİZİM (iş satırına bağlı) ───────────────────────────── */
-/** ERP'deki ana liste satırı — çizim buna kaydolur. */
+/** Paneldeki ana liste satırı — çizim buna kaydolur. */
 export interface DocJob { id: string; no: number; name: string; customer_name: string | null; project_name: string | null; drawing_path: string | null; thumb_path?: string | null }
 interface DocState {
   job: DocJob | null;

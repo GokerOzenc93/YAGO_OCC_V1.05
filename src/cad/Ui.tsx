@@ -1960,7 +1960,7 @@ export const Toolbar: React.FC<{ onOpenCatalog: () => void; edit?: React.ReactNo
     const vm = MENU_ACTIONS[label], dc = MENU_COMMANDS[label]; if (vm) s.setViewMode(vm); if (dc) dimRoute(dc);
     if (label === 'Save') void saveProject();
   };
-  // Açık çizim (ERP'deki ana liste satırı) ve firma — başlıktaki yol + kayıt durumu.
+  // Açık çizim (paneldeki ana liste satırı) ve firma — başlıktaki yol + kayıt durumu.
   const companyName = useSession(x => x.company?.name) ?? '—';
   const doc = useDoc();
   const docTitle = doc.job ? `#${doc.job.no} · ${doc.job.name}` : 'Untitled';

@@ -47,7 +47,7 @@ export function cadReady(): Promise<void> {
   })());
 }
 
-/* PANEL › DAĞITIM DEPOSU (Erp.tsx): Yago'nun kütüphanesi panelde, programdaki resimleriyle gösterilir. Panel CAD kodunu kendisi içe aktarmaz;
+/* PANEL › DAĞITIM DEPOSU (Office.tsx): Yago'nun kütüphanesi panelde, programdaki resimleriyle gösterilir. Panel CAD kodunu kendisi içe aktarmaz;
    listeleri buradan okur. */
 export interface DepotCard { id: string; head: string; name: string; sub: string; /** resmi; null = daha hazır değil (`watchDepot` haber verir) */ thumb: () => string | null | Promise<string | null> }
 interface DepotShelf { heads: Array<{ id: string; name: string }>; cards: DepotCard[] }
@@ -107,7 +107,7 @@ const panelSetsByParent = (shapes: Shape[]) => {
   return m;
 };
 
-/** CAD ekranı. `job` = ERP'deki ana liste satırı: çizim ona açılır ve ona kaydedilir; `onExit` panele döner. */
+/** CAD ekranı. `job` = paneldeki ana liste satırı: çizim ona açılır ve ona kaydedilir; `onExit` panele döner. */
 export default function CadApp({ job, onExit }: { job: DocJob; onExit: () => void }) {
   const { opencascadeLoading } = useStoreFields('opencascadeLoading');
   const [askExit, setAskExit] = useState(false);
