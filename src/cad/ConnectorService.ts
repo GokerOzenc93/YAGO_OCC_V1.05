@@ -1044,7 +1044,7 @@ function bentLength(w: BendWarp, a: number, b: number): number {
 /** Birleşimin temas düzlemindeki (`s` boyunca, `off` enine) noktasının bükümle kayması. Aynı (s, off)'taki işlemler — iki paneldeki karşılıklı
  *  delikler, cep, donanım — tek parça olarak aynı kadar kayar; birleşimden UZAKTAKİ delik (hareketli rafın pim sırası: rafın üstünde / altında
  *  32 mm aralıklı delikler) kendi yerindeki bombeyle kayar. (Hepsi rafın hizasındaki bombeyle kayınca sıranın uçları panelin arkasından
- *  deliniyordu — Goker, 1 Oca 2027.) */
+ *  deliniyordu) */
 function bentDelta(j: PanelJoint, s: number, off = 0, /** B'nin yüzündeki işlem: birleşimden B'nin içine mm */ into = 0): Vec3 {
   const base = [0, 1, 2].map(x => j.o[x] + j.along[x] * s + j.t[x] * off) as Vec3, p = [...base] as Vec3, own: Vec3 = [0, 0, 0];
   for (const w of j.bend ?? []) {
@@ -1668,7 +1668,7 @@ export async function migrateLegacyLayouts(): Promise<void> {
   await saveLayoutSets(sets);
   await savePanelTypeConfig(next);
 }
-/** ESKİ iki bağlayıcılı satır (8. tur: `connector2Id` + nokta başına 1 / 2 / 1+2 seçimi) → her bağlayıcıya kendi satırı, aynı kuralda.
+/** ESKİ iki bağlayıcılı satır (`connector2Id` + nokta başına 1 / 2 / 1+2 seçimi) → her bağlayıcıya kendi satırı, aynı kuralda.
  *  Listede her bağlayıcı kendi noktalarını alır (birebir); öteki kurallarda iki satır da aynı ölçülerle gelir (nokta seçimi yeni düzende yok). */
 function splitTwoConnectorLine(l: LayoutLine): LayoutLine[] {
   const { connector2Id, use, ...rest } = l, two = connector2Id !== undefined && connector2Id !== l.connectorId, rule = ruleIdOf(l);
@@ -1685,7 +1685,7 @@ function splitTwoConnectorLine(l: LayoutLine): LayoutLine[] {
   return out.length ? out : [part(1)];
 }
 const isLegacyLine = (l: LayoutLine): boolean => l.connector2Id !== undefined || l.use !== undefined || l.steps.some(s => s.c !== undefined) || l.points.some(p => p.c !== undefined);
-/** Açılışta bir kez: (a) iki bağlayıcılı eski satırlar ayrılır · (b) kenara ATANMIŞ dizilim (7. – 8. tur) → kenarın GRUBU; en çok kenarda
+/** Açılışta bir kez: (a) iki bağlayıcılı eski satırlar ayrılır · (b) kenara ATANMIŞ dizilim (eski kayıt) → kenarın GRUBU; en çok kenarda
  *  kullanılan dizilim grubunun varsayılanı olur (panellerde elle seçim yokken önceki sonuca en yakın). */
 export async function migrateConnectorGroups(): Promise<void> {
   const st = useAppStore.getState();
@@ -1737,7 +1737,7 @@ export async function seedConnectorSample(): Promise<void> {
 // ═════════════════════════════════════════════════ 7b. HAZIR BAĞLAYICILAR (katalog) ═════════════════════════════════════════════════
 /* Piyasadaki bağlayıcılar hazır gelir: kam + mil (Minifix), kavela, kuyruklu rafix, toplama vidası; yüzden frezelenen gövdeli bağlayıcılar
    (Mesan Linco 34 / 24 · Lamello Cabineo 8 / 12 / 8 M6 / X · Ofix · Infix) ve Moparsa'nın Fixt · Fixt vidalı · Unifixt · Unifixt Plus'ı.
-   ÖLÇÜLERİN KAYNAĞI: üretici föyleri (Häfele Minifix 15 + Rafix 20, Lamello Cabineo teknik bilgi, Moparsa Fixt uygulama) + Goker'in verdiği
+   ÖLÇÜLERİN KAYNAĞI: üretici föyleri (Häfele Minifix 15 + Rafix 20, Lamello Cabineo teknik bilgi, Moparsa Fixt uygulama) + örnek
    DWG modelleri (gövde eni / boyu / derinliği, flanş kalınlığı, mil ekseni modelden ölçüldü); föyü bulunamayan ölçü `note`'ta yazılı.
    MODELLER: public/connector-models.pack (DWG → STL, tek dosya: [u32 başlık boyu][JSON {ad: [başlangıç, boy]}][STL'ler]). Gövdeli bağlayıcıların
    bütün parçaları B YÜZÜ çerçevesinde durur (flanş kapanınca hep birlikte yükselirler); Minifix mili ve vida A yüzünden, kalınlığın ortasından.
@@ -1787,7 +1787,7 @@ type CatPartRef = string | [model: string, patch: Partial<CatModel>];
 interface CatConnector {
   key: string; brand: string; name: string; code?: string; note: string; flange?: number;
   holes: CatHole[]; ops?: Array<Omit<ConnOp, 'id'>>; parts: CatPartRef[];
-  /** dizilim: bağlayıcının kendi seti (ad = bağlayıcının adı) — Goker'in verdiği dizilim dosyalarından: 'minifix' = MINIFIX bölümü (kam, vida,
+  /** dizilim: bağlayıcının kendi seti (ad = bağlayıcının adı) — örnek dizilim dosyalarından: 'minifix' = MINIFIX bölümü (kam, vida,
    *  kavela — yan delikli tek bağlayıcılar) · 'cabineo' = CABINEO bölümü (yüzden yuvalı, yan deliği olmayanlar: Linco, Cabineo, Ofix, Fixt, Rafix …) */
   arr: 'minifix' | 'cabineo';
   /** Set grubu (varsayılan sabit) · `def` = grubunun varsayılan seti olarak gelir (grupta başka yıldızlı set yoksa). */
@@ -1869,7 +1869,7 @@ const CONN_CATALOG: CatConnector[] = [
     note: 'Measured on the model (no data sheet found): keyhole pocket — neck 15.4 mm wide from the edge, Ø20 plunge centred 27.7 mm in, 12.5 mm deep; bolt Ø7.5 × 7 with its axis 6 mm below the face. On the model the body is wider at the bottom than at the top; if it needs an undercut (T) cutter, enter that in your CAM — the pocket here is the top outline.',
     ops: [catSlot(15.4, 27.7, 12.5), catCircle(10, 27.7, 12.5)], holes: [['aFace', 6, 7.5, 7, true]], parts: ['unifixtplus-body', 'unifixtplus-cam', 'unifixtplus-bolt'] },
   // Butterfly: 4 mm kalınlığında iki kelebek kanadı (dik açılı, köşede 45° payandalı) — biri B'nin yüzüne, biri A'nın yüzüne gömülür. Kanat çevresi
-  // DWG modelinden (12 Ara 2026); yuvalar 4 mm (kanatla sıfır). A yüzündeki yuva B'nin yüzünden 4 mm aşağı iner (köşe bloğu A'da kalır).
+  // DWG modelinden; yuvalar 4 mm (kanatla sıfır). A yüzündeki yuva B'nin yüzünden 4 mm aşağı iner (köşe bloğu A'da kalır).
   { key: 'butterfly', arr: 'cabineo', brand: 'Generic', name: 'Butterfly',
     note: 'Corner connector with two butterfly-shaped wings, 4 mm thick, at a right angle with a 45° web in the corner: one wing is recessed into the face of this panel, the other into the face of the panel it meets (both pockets 4 mm, flush with the wing). Outline and thickness measured on the DWG model; no catalogue sheet was found. The A-face pocket assumes 18 mm panels (it starts 4 mm below this panel’s face). The small hole in the corner web is not machined.',
     holes: [], ops: [catPoly(BUTTERFLY_WING.map(([u, w]) => [u - 4, w] as [number, number]), 4), catPoly(BUTTERFLY_WING.map(([u, w]) => [u + 5, w] as [number, number]), 4, false, 'aFace')],
@@ -1879,7 +1879,7 @@ const CONN_CATALOG: CatConnector[] = [
     note: 'Housing Ø25 × 12 recessed into the face of the panel this one meets, its centre 7.4 mm above this panel’s mid-thickness (toward the connector face) so the slot stays reachable above the panel; Ø8 bolt bore 26 mm deep in this panel’s edge. All sizes measured on the DWG model; no catalogue sheet was found.',
     holes: [['aFace', 7.4, 25, 12], ['bEdge', 0, 8, 26]], parts: ['montefix'] },
   // RAF PİMLERİ (hareketli raf · Movable): pim deliği yan panelde (A yüzü), rafın ALTINDA — ölçüler rafın alt yüzünden (işlenen yüz), kalınlıktan
-  // bağımsız. Goker'in DWG modellerinden (12 Ara 2026); föy bulunamadı. Delik sırası (yukarı / aşağı ek delikler) raf grubunun ayarıdır.
+  // bağımsız. Örnek DWG modellerinden; föy bulunamadı. Delik sırası (yukarı / aşağı ek delikler) raf grubunun ayarıdır.
   { key: 'pin-5', arr: 'cabineo', group: 'movable', def: true, brand: 'Generic', name: 'Shelf pin Ø5',
     note: 'Plain shelf pin: Ø5 × 9 shank in a Ø5 × 10 hole in the side panel, Ø6 head 10 mm long under the shelf; the hole centre is 3 mm below the shelf (measured on the DWG model).',
     holes: [['aFace', -3, 5, 10, true]], parts: ['pin'] },
@@ -1980,7 +1980,7 @@ export function arrLines(sections: Array<{ connectorId: string | null; section: 
   });
   return out;
 }
-/* Goker'in dizilim dosyaları (12 Ara 2026): minifix.arr (MINIFIX + DOWEL — kavela kamın / vidanın hemen yanında) · cabineo.arr. */
+/* Örnek dizilim dosyaları: minifix.arr (MINIFIX + DOWEL — kavela kamın / vidanın hemen yanında) · cabineo.arr. */
 const ARR_MINIFIX = `[MINIFIX]
 1950=100;L/4;L/2;L-(L/4);L-100
 1200=60;L/3;L-(L/3);L-60
@@ -2017,7 +2017,7 @@ function catalogSets(): ConnectorLayoutSet[] {
     lines: arrLines([{ connectorId: catConnId(conn), section: arrSection('minifix', 'MINIFIX') }, dowel]) });
   return [...own, combo('minifix-dowel', 'Minifix 15 + dowel 8 × 30', 'minifix-34', 0), combo('screw-dowel', 'Screw 4 × 50 + dowel 8 × 30', 'screw-4x50', 1)];
 }
-/** v2'de katalogdan çıkan kayıtlar (kavelalardan yalnız 8 × 30 kaldı — Goker): elle değiştirilmemiş ve başka sette kullanılmıyorsa silinir. */
+/** v2'de katalogdan çıkan kayıtlar (kavelalardan yalnız 8 × 30 kaldı): elle değiştirilmemiş ve başka sette kullanılmıyorsa silinir. */
 const CAT_RETIRED = ['dowel-8x35', 'dowel-6x30', 'dowel-10x40'];
 let _pack: Promise<{ index: Record<string, [number, number]>; bytes: ArrayBuffer; base: number } | null> | null = null;
 /** Model paketi (bir kez indirilir); okunamazsa null — bağlayıcılar modelsiz eklenir, sonraki açılışta yeniden denenir. */
@@ -2096,7 +2096,7 @@ export async function seedCatalogConnectors(): Promise<void> {
 }
 
 /* ───────── ÖNERİLEN PANEL KURALLARI ─────────
-   BAĞLAYICI HEP DOLABIN İÇİNE BAKAR (Goker): gövdeli bağlayıcının yuvası / kam deliği panelin dolabın içine bakan yüzüne açılır — üst panelde
+   BAĞLAYICI HEP DOLABIN İÇİNE BAKAR: gövdeli bağlayıcının yuvası / kam deliği panelin dolabın içine bakan yüzüne açılır — üst panelde
    alt yüz, alt panelde üst yüz, yanlarda iç yüz, arka panelde ön yüz, ön parçalarda arka yüz; raf ve dikmede iki yüz de içeridedir (raf: alt yüz).
    Hangi kenara bağlayıcı: panelin başka panele UCUYLA dayanabileceği kenarlar (gerçekten dayanmıyorsa birleşim oluşmaz, bağlayıcı da atılmaz).
    KENAR BANDI buna göre: görünen ön kenar 1 mm; öbür panele dayanabilen kenarlara ince bant (0,4) yazılır ama birleşim olan kenarda bant
@@ -2120,7 +2120,7 @@ const RECOMMENDED: Partial<Record<BasePanelTypeId, RecRule>> = {
   bayCabTop: { edges: lr, flip: false, both: true, band: { front: 1 } }, bayCabBottom: { edges: lr, flip: false, both: true, band: { front: 1 } },
   // ilave kabinin kayıtları: hızlı gövdenin kayıtları gibi (sol + sağ)
   bayCabRailH: { edges: lr, flip: true, band: { front: 1 } }, bayCabRailV: { edges: lr, flip: false },
-  // köşe dolapları (Goker, 17 Aralık 2026 — "kenarbandı ve bağlayıcı kuralları panellere default ayarlı gelsin"): ön parçalar (kör kapak, ekstra
+  // köşe dolapları: ön parçalar (kör kapak, ekstra
   // parça) görünen dört kenarından bantlı; iç ekstra parça ve köşe dikmesinin dolabın içinden görünen ön kenarı. Bağlayıcı, parçanın başka
   // panele UCUYLA dayanabileceği bütün kenarlarında — gerçekten dayanmayan kenarda birleşim oluşmaz, bağlayıcı da atılmaz. Delik yüzü içe.
   blindDoor: { edges: [...lr, ...tb], flip: false, band: { top: 1, bottom: 1, left: 1, right: 1 } },
@@ -2169,7 +2169,7 @@ export async function applyRecommendedPanelRules(force = false, only?: (id: Pane
 }
 async function seedRecommendedRules(): Promise<void> {
   try {
-    // Sürüm 2 (17 Aralık 2026): köşe + çekmece kasası rolleri eklendi; önceden kurulmuş kütüphanede HİÇ kuralı olmayan bütün roller (bağlayıcı
+    // Sürüm 2: köşe + çekmece kasası rolleri eklendi; önceden kurulmuş kütüphanede HİÇ kuralı olmayan bütün roller (bağlayıcı
     // ve bant ayrı ayrı) bir kez doldurulur — girilmiş ayarlara dokunulmaz.
     const was = Number(localStorage.getItem(REC_RULES_KEY) ?? 0);
     if (was >= 1 && was < REC_RULES_V) {
@@ -2332,7 +2332,7 @@ function bandSlabOf(s: BandSource, st: St): BandSlab | null {
   return tris.length ? { id: s.panel.id, name: panelNameOf(s.vf, st), uuid: s.geo.uuid, thin: s.thin, t0, t1, u, v, box: box.expandByScalar(1), tris } : null;
 }
 /** BÖLÜNMÜŞ EĞRİ PANELİN ÖTEKİ PARÇASI: eğri panelin tek bir kalınlık yönü olmadığından levha (BandSlab) olamaz → parçalar birbirine kapalı ağ
- *  sınamasıyla bakar. Goker, 31 Ara 2026: "bölünen yerine kenarbandı atamasın birbirine değiyorsa; sonradan kısaldıysa otomatik yerleştirsin." */
+ *  sınamasıyla bakar. */
 interface BandTwin { id: string; name: string; uuid: string; box: THREE.Box3; inside: (p: Vec3) => boolean }
 const _bandTwin = new WeakMap<THREE.BufferGeometry, BandTwin>();
 function bandTwinOf(s: BandSource, st: St): BandTwin {

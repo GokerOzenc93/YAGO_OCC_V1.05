@@ -156,8 +156,7 @@ export interface PanelSplit { root: string; seed: Vec3; spans: SplitSpan[] }
  *  çizildiği andaki panel boyu — boy değişince çizim orantıyla büyür.
  *  BÖLÜNMÜŞ bükülmüş panel: parçalar AYNI kesit çizgisini paylaşır — `of` varsa çizgi parçanın değil BÖLÜNMEMİŞ panelin boyuncadır
  *  (`of.lo` / `of.hi` = bölünürken panelin o yöndeki ucunun bölge ucundan taşması, mm); parçanın kendi ucu sonradan kısalsa da yay değişmez.
- *  ADIMLAR (Goker, 1 Oca 2027: "bükülmeyi panel üzerine bir adım olarak ekle, sonradan değerini değiştirebileyim; bükülmüş bir panelin üzerinden
- *  bir referans daha alıp yeniden bükebileyim"): `pts` = REFERANS NOKTALARI, her biri bir büküm adımı. Panel iki ucundan ve bütün noktalardan
+ *  ADIMLAR: `pts` = REFERANS NOKTALARI, her biri bir büküm adımı. Panel iki ucundan ve bütün noktalardan
  *  geçen kesintisiz (teğet sürekli) yay zinciridir; büküm SEÇİLEN YERDEN itilir: tepe / çukur olan noktada bombe tam oradadır (PanelEngine ›
  *  bendPath). Noktanın `pull`'u DÜZ panelden uzaklığıdır (öteki noktalar yerinde kalır).
  *  Eski kayıt (`at` + `pull`, `pts` yok) tek nokta olarak okunur. */
@@ -289,19 +288,19 @@ export interface DoorGroup {
   name?: string;
   createdAt: number;
 }
-/* ───────── İÇ ÇEKMECE BÖLMESİ — hacimden çekmece (Goker, 13 Ara 2026) ─────────
+/* ───────── İÇ ÇEKMECE BÖLMESİ — hacimden çekmece ─────────
    Menteşeli kapağın arkasındaki hacme çekmece: ray dolabın yanına değil, menteşe payı kadar içeride duran DİKMEYE (ya da İLAVE KABİNE) bağlanır;
    dikme ile yan panel arasında kalan boşluğu KAPAMA kapatır. Parçalar sıradan dikme / raf gruplarıdır (rolleri Panel rules › Inner drawers);
    çekmece önleri iç kapak grubudur (DoorGroup.bay). */
 /** MENTEŞE PAYINI NE VERİR: upright = boşluk olan yana dikme · cabinet = ilave kabin (iki yan + üst / alt). Boşluğun yanı ayrı seçilir (BaySides). */
 export type BayMode = 'upright' | 'cabinet';
-/** BOŞLUK HANGİ YANDA (önden bakışa göre; Goker, 14 Ara 2026 — menteşe payından ayrı, esnek): sol · sağ · iki yan · yok. Dikmede dikme yalnız
+/** BOŞLUK HANGİ YANDA (önden bakışa göre): sol · sağ · iki yan · yok. Dikmede dikme yalnız
  *  boşluklu yanda durur; ilave kabinde kabinin yanı boşluksuz yanda dolabın yanına yaslanır. */
 export type BaySides = 'left' | 'right' | 'both' | 'none';
 /** KAPAMANIN YERİ (kapamalı yanların hepsinde): between = dikme ile yan panelin ARASINA girer · front = önden, çekmece önleriyle AYNI HİZADA
  *  (dikmenin kenarını da örter). */
 export type BayFillerPlace = 'between' | 'front';
-/** O YANIN KAPAMASI (Goker, 14 Ara 2026: "bir yer kapamasız, sadece boşluk olabilir · sağ L sol düz olabilir"): none = yalnız boşluk ·
+/** O YANIN KAPAMASI: none = yalnız boşluk ·
  *  flat = düz kapama · L = düz kapama + dönüş. Her yan ayrı seçilir (yalnız boşluklu yanlarda). */
 export type BayFillerShape = 'none' | 'flat' | 'L';
 /** Sihirbazda girilen ÇEKMECE AYARI (kurulumda bütün çekmecelere uygulanır; sonradan çekmece panelinden tek tek değişir):
@@ -323,7 +322,7 @@ export interface DrawerBayConfig {
   top: QuickBodyRails; bottom: QuickBodyRails; joins: Record<CornerKey, JoinPass>;
   /** İLAVE KABİN: hacmin üstünden / altından boşluk */ gapTop: number; gapBottom: number;
   /** çekmece adedi (üst üste) */ count: number;
-  /** ÇEKMECE ÖNLERİ (Goker, 14 Ara 2026): 'overlay' = dikmelerin / ilave kabinin önüne basar (dikmeler önün kalınlığı kadar geride) ·
+  /** ÇEKMECE ÖNLERİ: 'overlay' = dikmelerin / ilave kabinin önüne basar (dikmeler önün kalınlığı kadar geride) ·
    *  'inset' = aralarına girer. Yeni bölme 'overlay'; alanı olmayan eski kayıt 'inset' kalır (Update yerleşmiş önleri değiştirmesin). */
   front: BayFront;
   /** çekmecelerin ayarı: dolu ise "Place" çekmeceleri de kurar (ray + kasa seçilmişse) */ drawer: BayDrawerPlan | null;
@@ -513,7 +512,7 @@ export interface PanelGroup {
   clearance?: ShelfClearance;
   createdAt: number;
 }
-/** HAREKETLİ RAF PİM SIRASI (Goker, 12 Ara 2026): rafın pim deliğinin üstüne / altına ek delikler.
+/** HAREKETLİ RAF PİM SIRASI: rafın pim deliğinin üstüne / altına ek delikler.
  *  'count' = her rafın kendi deliğinden yukarı `up`, aşağı `down` delik, `pitch` aralıkla ·
  *  'span' = hacmin altından `bottom`, üstünden `top` pay bırakılıp arası `pitch` aralıkla delinir; raflar YALNIZ bu deliklere oturur. */
 export interface PinRow { mode: 'count' | 'span'; up: number; down: number; pitch: number; top: number; bottom: number }
@@ -727,9 +726,9 @@ export interface LayoutLine {
    *  (`points` saklanır, elle kipe dönülünce geri gelir). */
   /** 'gap' = uçlar yine SABİT, adet OTOMATİK: aralık `gap`'e (yaklaşık) en yakın çıkacak kadar bağlayıcı, aralar eşit. */
   listMode?: 'hand' | 'equal' | 'gap'; count?: number; gap?: number;
-  /** ESKİ (16. tur): `true` = 'both'. Okurken `stepEndsOf` çevirir; arayüz seçince silinir. */
+  /** ESKİ KAYIT: `true` = 'both'. Okurken `stepEndsOf` çevirir; arayüz seçince silinir. */
   endFixed?: boolean;
-  /** ESKİ (8. tur): satırda 2. bağlayıcı + nokta başına seçim. Açılışta ayrı satırlara çevrilir (ConnectorService.migrateConnectorGroups). */
+  /** ESKİ KAYIT: satırda 2. bağlayıcı + nokta başına seçim. Açılışta ayrı satırlara çevrilir (ConnectorService.migrateConnectorGroups). */
   connector2Id?: string | null; use?: { start?: number; mid?: number; end?: number };
 }
 export interface ConnectorLayoutSet {
@@ -740,7 +739,7 @@ export interface ConnectorLayoutSet {
   group?: ConnectorGroup; isDefault?: boolean;
 }
 /** Kenar kuralı: o kenara atılacak bağlayıcı GRUBU + DELİK YÜZÜ: `flipFace` → B yüzündeki işlemler (ör. kam yuvası) panelin öteki geniş yüzüne
- *  (varsayılan: görünmeyen yüz — bkz. ConnectorService.hiddenFaceRole / holeFaceOptions). Panel bunu kendi kaydıyla ezebilir (connectorFlip). `layoutId`: ESKİ (7. – 8. tur, kenara atanmış dizilim) — açılışta gruba çevrilir. */
+ *  (varsayılan: görünmeyen yüz — bkz. ConnectorService.hiddenFaceRole / holeFaceOptions). Panel bunu kendi kaydıyla ezebilir (connectorFlip). `layoutId`: ESKİ KAYIT (kenara atanmış dizilim) — açılışta gruba çevrilir. */
 export interface EdgeConnectorRule { group?: ConnectorGroup; flipFace?: boolean; layoutId?: string }
 /** ESKİ kayıt (6. tura kadar): dizilim bağlayıcının / kenar kuralının içindeydi. Yalnız açılışta yeni dizilimlere çevrilirken okunur
  *  (ConnectorService.migrateLegacyLayouts). */
@@ -1125,10 +1124,10 @@ export interface HingeFit { shapeId: string; groupId: string; label?: string; pi
 /* ───────── KALKAR KAPAK MEKANİZMASI (HingeService › 7 · Accessories › Lift systems) ─────────
    ÜÇ TİP — fold = KATLANARAK kalkar (iki parçalı ön: kol alt kapağa bağlanır; üst kapak menteşeli, iki kapak arası ara menteşe — bazı modellerde
    menteşe yok) · stay = PİSTON ve scissor = MAKAS (tek kapak; kapağı MENTEŞE taşır, menteşe bini durumuna göre setten gelir — ikisi yalnız
-   doğru MODELE yönelsin diye ayrı tiptir; Goker, 15 Ara 2026) · lift = TEK KALKAR (mekanizma
+   doğru MODELE yönelsin diye ayrı tiptir) · lift = TEK KALKAR (mekanizma
    menteşe görevi görür: menteşe yok, sorulmaz).
    DELİKLER: gövdede YAN PANELİN iç yüzünde (`x` ön kenardan içeri · `y` üst panelin ALTINDAN aşağı — HER ZAMAN dolabın üstüne göre: dolap
-   uzayınca mekanizma üstteki mesafesini korur; Goker, 15 Ara 2026), kapakta İÇ yüzde (`x` yandan · `y` üstten). Kapak deliklerinin başvurusu eksen başına seçilir:
+   uzayınca mekanizma üstteki mesafesini korur), kapakta İÇ yüzde (`x` yandan · `y` üstten). Kapak deliklerinin başvurusu eksen başına seçilir:
    'cabinet' = kabinin iç köşesinden (yan panelin iç yüzü / üst panelin altı — bini değişse de mekanizmayla hizalı kalır; kataloglar böyle verir:
    "18 + bini") · 'door' = kapağın kendi kenarından. Katlanırda `door` ÜST kapak, `door2` ALT kapak (y: alt kapağın üst ya da alt kenarından). */
 export type LiftKind = 'fold' | 'stay' | 'scissor' | 'lift';
@@ -1283,7 +1282,7 @@ export interface PanelPick {
   /** dolabın yanındaki resim şeridi görünüyor (boşluğa tıkta kapanır; listedeki çerçeveler kalır) */ open: boolean;
 }
 
-/** SKETCH YÜZ SEÇİMİ (Goker, 26 Ara 2026: "alternatif seçim modu burada da aktif kalsın … referans küp de dahil"): tıklanan noktanın altındaki
+/** SKETCH YÜZ SEÇİMİ: tıklanan noktanın altındaki
  *  YÜZLER — önce panel yüzleri (önden arkaya), sonra gövdenin (referans kübün) yüzleri. Resimleri Panel kipindeki şeritte çizilir
  *  (ModuleTools.PanelPickStrip). Burada yalnız kimlik + ad durur; boyanacak geometri `facePickGeo`da (DraftView yazar). */
 export interface FacePickList { /** modül (gövde) */ shapeId: string; ids: string[]; names: string[]; at: number; p: [number, number, number] }
@@ -1545,7 +1544,7 @@ export interface AppState {
 
 export const shapeById = (id: string | null | undefined, shapes: Shape[] = useAppStore.getState().shapes): Shape | undefined =>
   id ? shapes.find(s => s.id === id) : undefined;
-/** MODÜLÜN YERLEŞİM TİPİ (Goker, 20 Ara 2026: "kaydedilecek modülün yerleşim tipi olsun; şu anda alt / üst dolap"): gövdenin
+/** MODÜLÜN YERLEŞİM TİPİ: gövdenin
  *  `parameters.placement` alanı. Katalogdan yerleştirirken alt dolap zemine oturur, üst dolap askı yüksekliğine çıkar (CatalogService). */
 export type Placement = 'base' | 'wall';
 export const PLACEMENTS: Array<{ k: Placement; label: string; short: string; title: string }> = [
@@ -1614,8 +1613,7 @@ export interface EngineBusy {
 }
 /** Motor oturumu sürüyor mu (tepkisiz bayrak — her karede okunur; zincirleme üretimleri kapsar). */
 export const engineLoad = { active: false };
-/** Panel giriş animasyonu ↔ motor (tepkisiz, her karede okunur). HESAP ÖNCE, ANİMASYON SONRA (Goker, 23 Ara 2026: "takılarak yerleşiyormuş
- *  izlenimi vermesin"): animasyon motorun ana iş parçacığındaki işi bitince başlar, oynarken sahneye hiçbir ağır yazım girmez → kare düşmez.
+/** Panel giriş animasyonu ↔ motor (tepkisiz, her karede okunur). HESAP ÖNCE, ANİMASYON SONRA: animasyon motorun ana iş parçacığındaki işi bitince başlar, oynarken sahneye hiçbir ağır yazım girmez → kare düşmez.
  *  Bağlayıcı / kanal kesimleri animasyon SÜRERKEN kesim işçisinde yapılır; sonuçları animasyonlar bitince tek yazımla yerine konur.
  *  `ready`   — motorun son geçişte ürettiği paneller (animasyon panelin SON geometrisini bekler).
  *  `busy`    — motorun ana iş parçacığındaki işi sürüyor (açık oturum dahil).
@@ -1639,8 +1637,7 @@ export function sceneRestCheck(ms = 0): void {
 /** SAHNE DEĞİŞİMİ (çekmece atölyesi): `muted` iken panel kümesi değişimi yeniden üretim İSTEMEZ (asıl sahne olduğu gibi geri konur);
  *  `still` = geri konan paneller — giriş animasyonu oynamaz (yeni doğmadılar). */
 /* ───── KARE SÜRÜCÜSÜ (Ui.FrameDriver) ─────
-   Goker (18 Ara 2026: "sahnem yüklendikten sonra program çok bellek harcıyor; program akıcı olsun, performansta zaafiyet yaratacak her şeyi bir
-   özellikten vazgeçmeden düzelt"). Tuvaller artık sürekli (saniyede 60 kez) çizilmez: `frameloop="demand"` — yalnız bir şey değişince
+   Tuvaller sürekli (saniyede 60 kez) çizilmez: `frameloop="demand"` — yalnız bir şey değişince
    (fare / klavye / tekerlek, store değişimi, React güncellemesi, kamera) ve değişimden sonra kısa bir kuyrukta çizilir. Sürekli kare isteyen
    canlı animasyonlar (nabız, ok salınımı, yankı) `useLiveFrames` ile kayıt olur; panel giriş animasyonu `entryGate` sayaçlarıyla. */
 /** Son karelerin zaman damgaları (ms, halka) — Ui.FpsMeter okur. */
@@ -1678,8 +1675,8 @@ export const sceneCaches = new Set<{ clear: () => void }>();
    kırıntı tıkı en derin seviyenin `back`ini çağırır. Üç sekme aynı anda bağlı olduğundan seviyeler sekmeye göre süzülür. */
 export type SidebarTabKey = 'parameters' | 'assembly' | 'accessories';
 export type NavEntry = { id: string; tab: SidebarTabKey; depth: number; label: string; back?: () => void };
-/* EKRAN ŞERİTLERİ (üst: başlık · menü · araç satırı; alt: durum çubuğu — komut satırı 18 Ara 2026'da kaldırıldı, yankısı durum çubuğunda) — Ui.Toolbar / StatusBar / Sidebar, DraftView.
-   TELEFON KİPİ (Goker, 15 Ara 2026: "ekran en az 5 inch'e kadar küçülebilsin, hem enden hem boydan"): pencere `phoneW`den dar YA DA `phoneH`den
+/* EKRAN ŞERİTLERİ (üst: başlık · menü · araç satırı; alt: durum çubuğu) — Ui.Toolbar / StatusBar / Sidebar, DraftView.
+   TELEFON KİPİ: pencere `phoneW`den dar YA DA `phoneH`den
    kısaysa üst şeritler ikiye iner — menü satırı başlıktaki "Menu" düğmesine girer, grup yazıları gizlenir, başlık / araç satırı sığmazsa yana
    kayar (kaydırma çubuğu gizli); durum çubuğu incelir, nesne yakalama şeridinde yalnız ana anahtar kalır. 360 × 640 / 640 × 360'a kadar.
    Ölçüler EKRAN ÖLÇEĞİ uygulanmış pikseldir (main.tsx): küçük ekranda önce her şey küçülür, yine sığmazsa bu kipler devreye girer.
@@ -1702,7 +1699,7 @@ export const SIDE_TAB_W = 34;
 export const SPACE_W = 360;
 /** Materials (malzeme yöneticisi) paneli: kategori başlıkları + 3 sütun malzeme örneği. */
 export const MAT_W = 328;
-/** Sol yuvadaki Catalog (modül kataloğu) panelinin genişliği — Materials'tan biraz geniş: satırda BEŞ küçük kutucuk (Goker, 22 Ara 2026). */
+/** Sol yuvadaki Catalog (modül kataloğu) panelinin genişliği — Materials'tan biraz geniş: satırda BEŞ küçük kutucuk. */
 export const CAT_W = 372;
 /** Sol yuvadaki Handles (kulp kataloğu) paneli. */
 export const HDL_W = 372;
@@ -1729,7 +1726,7 @@ export function leftVisualInset(parentRect: DOMRect): number | null {
   return r === -Infinity ? null : Math.max(0, Math.min(parentRect.width, r - parentRect.left));
 }
 
-/* AÇILIŞ GÖSTERİSİ (Goker, 18 Ara 2026: "yazılar ve bileşenler havada uçuşuyormuş gibi, bazen diziliyormuş gibi gelsin — rastgele"):
+/* AÇILIŞ GÖSTERİSİ:
    panel açılınca görünen satırlar / düğmeler toplanır, her açılışta rastgele seçilen bir gösteriyle yerlerine gelir. Web Animations ile —
    React'in stillerine dokunmaz, iz bırakmaz (bekleme süresince başlangıç hâlinde, bitince öğenin kendi hâline döner). Panelin üstünden bir
    ışık süzülür, kenarında accent bir çizgi yanıp söner. "Hareketi azalt" açıksa yapılmaz. */
@@ -1893,7 +1890,7 @@ const NO_GROUP_SEL = { selectedPanelRow: null, selectedPanelGroupId: null, selec
 
 /** PANEL GÖVDESİNDEN AYRILMAZ. Panel geometrisi gövde-yereldir: dönüşümü her zaman gövdesininkidir (sahne zaten gövdeninkiyle çizer; motor, menteşe,
  *  ray, bağlayıcı hesapları iki konumun FARKINI okur). Kural burada, depoya her yazımda uygulanır — yazanın elindeki konum eski olabilir: üretim
- *  sürerken dolap taşınınca motor başladığı andaki yeri geri yazıyordu, panel hesapta küpten kopuyor ve yanlış ölçüyle kuruluyordu (27 Ara 2026). */
+ *  sürerken dolap taşınınca motor başladığı andaki yeri geri yazıyordu, panel hesapta küpten kopuyor ve yanlış ölçüyle kuruluyordu. */
 const sameV = (a: Vec3, b: Vec3) => a === b || (a[0] === b[0] && a[1] === b[1] && a[2] === b[2]);
 function panelsOnBody(shapes: Shape[]): Shape[] {
   const bodies = new Map<string, Shape>();
@@ -1984,7 +1981,7 @@ const appApi = createStore<AppState>(followBody((set, get) => ({
   exitIsolation: () => set((s) => ({ shapes: s.shapes.map(x => ({ ...x, isolated: undefined })) })),
 
   selectedShapeId: null,
-  // Yeni seçim hep Select aracıyla gelir (Goker, 27 Ara 2026: "nesne seçiliyken otomatik move modunda değil sadece select modunda gelsin"); Move istenince açılır.
+  // Yeni seçim hep Select aracıyla gelir; Move istenince açılır.
   selectShape: (id) => set(s => (id === s.selectedShapeId ? { selectedShapeId: id } : { selectedShapeId: id, activeTool: Tool.SELECT })),
   secondarySelectedShapeId: null,
   selectSecondaryShape: (id) => set({ secondarySelectedShapeId: id }),
@@ -2296,7 +2293,7 @@ const appApi = createStore<AppState>(followBody((set, get) => ({
     requestRebuild(shapeId);
   },
 })));
-/* ───── ARAYÜZ KAPISI (27 Ara 2026 — düşük özellikli cihaz) ─────
+/* ───── ARAYÜZ KAPISI (düşük özellikli cihaz) ─────
    Motor bir dolabı üretirken depoya panel başına, geçiş başına yazar (sonraki panel güncel ayak izini depodan okur). Eskiden HER yazım bütün
    arayüzü (parça listesi, kartlar, sahne bileşenleri) yeniden çizdiriyordu: ara geçişlerin hemen değişecek geometrisi için kenar çizgileri
    çıkarılıyor, ekran kartına yükleniyor, liste baştan kuruluyordu — ölçümde bir işlemin CPU süresinin %25–40'ı. Kapı kapalıyken (`held`) depo
@@ -2336,7 +2333,7 @@ export function useStoreFields<K extends keyof AppState>(...keys: K[]): Pick<App
   }));
 }
 
-/* GEOMETRİ ÇÖPÜ (Goker, 18 Ara 2026 — bellek). Panel / gövde yeniden üretilince eski BufferGeometry yalnız JS'ten düşürülüyordu; three, dispose()
+/* GEOMETRİ ÇÖPÜ (bellek). Panel / gövde yeniden üretilince eski BufferGeometry yalnız JS'ten düşürülüyordu; three, dispose()
    çağrılmadan GPU tamponlarını ve köşe dizisi durumunu (VAO) bırakmaz → her yeniden üretimde (ölçü değişimi, taşıma, bağlayıcı) GPU ve JS belleği
    büyüyordu (ölçüm: 7 panellik gövdede yeniden üretim başına +8 geometri). Şekil listesinden düşen geometri, kısa bir bekleme sonrası hâlâ hiçbir
    şekilde (geometry / ungroovedGeometry) kullanılmıyorsa dispose edilir. Dispose yalnız GPU kopyasını bırakır: aynı geometri sonradan yeniden

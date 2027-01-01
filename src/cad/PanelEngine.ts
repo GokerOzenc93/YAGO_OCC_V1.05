@@ -840,7 +840,7 @@ const bodySolidOf = (parent: Shape): any | null => (parent.replicadShape ? deepC
 
 // ── BİÇİMLENMİŞ GÖVDE (çizimle Shape / Cut) — panel gövde yüzüne oturur ──
 // Komşuluk mesh'in kıvrım kenarlarından okunur: VF kenarının öbür yanındaki yüz normali (m) → kenar gerektiği kadar dışarı alınır,
-// katı gövdeyle kesişir; içbükey eğik kenarda komşunun panel katmanına (m·p ≥ d − t) uzar. 
+// katı gövdeyle kesişir; içbükey eğik kenarda komşunun panel katmanına (m·p ≥ d − t) uzar.
 interface Crease { a: THREE.Vector3; b: THREE.Vector3; n: [THREE.Vector3, THREE.Vector3]; curved: [boolean, boolean]; /** iki yanın yüzey kimliği (BrepTriInfo.tri) */ s: [number, number]; /** iki yandaki üçgenin merkezi */ c: [THREE.Vector3, THREE.Vector3] }
 const _creaseCache = new WeakMap<THREE.BufferGeometry, Crease[]>();
 /** Gövde mesh'inin kıvrım kenarları: iki yanı FARKLI gerçek yüzeye (B-Rep) ait üçgen kenarları. B-Rep bilgisi yoksa boş. */
@@ -952,7 +952,7 @@ async function applyEdgeLimit(rp: any, l: EdgeLimit, dip: boolean): Promise<any>
   assertBounds(cut);
   return cut;
 }
-/** GÖNYE birleşim (Goker, Kas 2026 — "panel diğerinin içine girmiş", "ucu hatalı"): iki gövde yüzü arasındaki kırık 75°'den azsa
+/** GÖNYE birleşim: iki gövde yüzü arasındaki kırık 75°'den azsa
  *  (normaller arası açı; m·n > cos 75°) iki panel de kırık çizgisinden geçen AÇIORTAY düzleminde biter — sıradan bağımsız, iç ve dış
  *  yüzeyler tek çizgide buluşur. "Önce gelen geçer" kuralı bu açılarda geçen panele kırık açısı kadar sivri bir uç veriyor (dışbükeyde
  *  ucu öbür panelin yüzeyinde şerit olarak görünüyor, içbükeyde öbür panelin katmanına giriyor), öbürünü de onun altına pahlıyordu.
@@ -1411,8 +1411,7 @@ async function curvedPanelSolid(
 }
 
 /* ───────── SONRADAN BÖLÜNMÜŞ PANEL (VirtualFace.split · ModuleTools › Panel bölme) ─────────
-   Goker, 31 Ara 2026: "bir paneli sonradan bölmeye ihtiyacım var … asıl oval bükülmüş panellerde lazım; bükülmüş panelin mesafesinden sanal bir
-   çizgi götürerek bölünecek yeri seçeyim." Parça sıradan bir paneldir (kendi VF'si, satırı, sırası, adımları).
+   Parça sıradan bir paneldir (kendi VF'si, satırı, sırası, adımları).
      · DÜZ panel  bölge düzeyinde: bölünmemiş bölge çözülür, parçanın payına kırpılır (Geometry.applySplitSpans). Levha büyütülüyor / kenarları
        uzatılıyorsa aynı çizgide yarım-uzayla da kesilir (cutBySplitLines).
      · EĞRİ panel katı düzeyinde: bütün katı (curvedPanelSolid, gövdeye ve önce gelen kardeşlere sığdırılmış) kesit çizgisinin YAY BOYUNA göre
@@ -1498,8 +1497,7 @@ async function curvedSplitPiece(rp: OccShape, parent: Shape, vf: VirtualFace, t:
 }
 
 /* ───────── SONRADAN BÜKÜLEN DÜZ PANEL (VirtualFace.bend · ModuleTools › Panel bükme) ─────────
-   Goker, 31 Ara 2026: "düz bir paneli sonradan bükebileyim … büküm noktasını seçeyim ve bir ölçüde çekiştireyim; ölçü ile ya da bir noktaya
-   tıklayarak snap ile bükebileyim. 2. mod bükümün çizerek olsun, sketch ile." Kararları: panel YAY (bombe) olur — seçilen nokta çekilir, panel iki
+   Panel YAY (bombe) olur — seçilen nokta çekilir, panel iki
    ucundan ve o noktadan geçer · UÇLAR YERİNDE KALIR (komşularına dayalı kalır; kesim boyu = açınım uzar).
      · Panel DÜZ çözülür: bölgesi, bölünmesi, taşıma / döndürme / extrude adımları düz paneldeki gibidir. Katı en son bükülür:
          bükülmüş katı = ŞERİT (kesit çizgisi + panelin kalınlığı, büküm yönüne dik eksende süpürülmüş) ∩ düz panelin geniş yüzünün uzun prizması.
@@ -1628,8 +1626,7 @@ export function bendPath(bend: PanelBend, len: number, t: number, off = 0): Bend
   } else {
     const pts = bendPointsOf(bend, len);
     if (!pts.some(q => Math.abs(q.y) >= 0.05)) return null;
-    /* Goker, 1 Oca 2027: "seçilen yerden ittirerek bükmüyor, panelin her zaman ortasından büküyor … alttan 200 de alsam 400 de desem büküm aynı
-       oluyor." (Üç noktadan geçen tek çember hep ortaya göre simetriktir: tepe ortada kalıyordu.) Artık büküm SEÇİLEN YERDEN itilir:
+    /* Üç noktadan geçen tek çemberin tepesi hep ortadadır; bu yüzden büküm SEÇİLEN YERDEN itilir:
          · Referans noktası komşularına göre tepe / çukur ise (iki yanındaki eğimler ters işaretli ya da biri sıfır) oradaki teğet panele
            PARALELdir → bombe tam o yerde en yüksektir, ötesine taşmaz. Tek noktada: uçtan noktaya bir yay, noktadan öbür uca bir yay
            (nokta ortadaysa ikisi aynı çember = eski sonuç).
@@ -1707,8 +1704,7 @@ export function bendFrameOf(vf: Pick<VirtualFace, 'normal'> & Partial<Pick<Virtu
   if (ride) { X0 = ride.x0; X1 = ride.x1; }
   return { N, L, W, x0: rx.min, x1: rx.max, w0: rw.min, w1: rw.max, h0: rh.min, h1: rh.max, X0, X1, off: ride ? Math.max(0, ride.h - rh.max) : 0 };
 }
-/* ÜSTÜNE YASLANAN PANEL BÜKÜMÜ İZLER — Goker, 1 Oca 2027: "panel bükülünce, bükülmeden önceki yüzüne panel atılınca yeniden bükülmeden önceki
-   hali gibi görünüyor." (Bükülmüş panelin yüzüne atılan ikinci panel düz çıkıyor, eski düz panelin yerinde duruyordu: bombeyle arasında boşluk
+/* ÜSTÜNE YASLANAN PANEL BÜKÜMÜ İZLER (Bükülmüş panelin yüzüne atılan ikinci panel düz çıkıyor, eski düz panelin yerinde duruyordu: bombeyle arasında boşluk
    kalıyor ya da içe bombede panelin içinden geçiyordu.) Üst üste panel (`stackBaseVfId`; eğimli taban `stackOnPanel` değil) tabanı bükülmüşse
    tabanın çizgisini izler: çizgi aynı çizgidir, iki panelin düz dış yüzleri arasındaki mesafe kadar İÇE ötelenmiştir (yay aynı merkezli) →
    panel tabanın iç yüzüne boşluksuz yaslanır, uçları kendi düz yerinde kalır. Kendi bükümü olan panel kendi bükümünü kullanır.
@@ -2226,8 +2222,7 @@ async function bodyFaceMask(parent: Shape, axis: 0 | 1 | 2, side: 1 | -1, box: T
   return mask;
 }
 
-/** BÜKÜMLÜ KAPAK (Goker, 29 Ara 2026: "panel radüslü, eğimli dolap kapağı falansa … şu anda kapak bile yerleşmiyor öyle yerlere, bükümlü kapak
- *  oluşmuyor"): kapağın oturduğu gövde yüzü EĞRİYSE (bombeli / radüslü ön) kapak düz levha değil o yüzün kabuğudur — dış kapakta yüzün DIŞA,
+/** BÜKÜMLÜ KAPAK: kapağın oturduğu gövde yüzü EĞRİYSE (bombeli / radüslü ön) kapak düz levha değil o yüzün kabuğudur — dış kapakta yüzün DIŞA,
  *  iç kapakta İÇE kalınlaştırılmışı, kapağın kendi dikdörtgeniyle (kapak ekseni boyunca uzatılmış prizması) kesişimi. Bölme ve derzler düz
  *  kapaktaki gibi kapak düzleminde ölçülür. Eğri yüz yoksa null (kapak düz kalır).
  *  Kalınlaştırma: MakeThickSolidBySimple yüz normalinin tersine (içe) düzgün katı, normal yönünde (dışa) ters dönmüş katı verir → o çevrilir. */
@@ -2327,8 +2322,7 @@ function faceOnRun(face: OccShape, run: DoorRun): boolean {
 /** KESİT ÇİZGİSİNİN KABUĞU: zincirdeki gövde yüzlerinin `d` kalınlığında (+ dışa, − içe) tek katısı.
  *  Önce KESİTTEN: yüzlerin alt (yoksa üst) kenarları tek tel yapılır, tel kesit düzleminde `d` ötelenir (yay yay kalır; teğet olmayan köşede dışa
  *  yay, içe kesişim), iki telin arası yüz olur ve süpürme ekseninde uzatılır. Tek katı çıkar: yüz başına kalınlaştırıp kaynatmak teğet olmayan
- *  komşuda kama boşluk / üst üste binen uç bırakıyor, kaynak onları tek katı yapamıyordu — kapakta kırık yerlerinde çizgi (Goker, 29 Ara 2026:
- *  "kapak tek panel ancak üzerinde çizgi var"; gövde kutusunun kırptığı daire = yay + dar düz + yay). Kesitten kurulamazsa eski yol.
+ *  komşuda kama boşluk / üst üste binen uç bırakıyor, kaynak onları tek katı yapamıyordu — kapakta kırık yerlerinde çizgi (gövde kutusunun kırptığı daire = yay + dar düz + yay). Kesitten kurulamazsa eski yol.
  *  `pad`: süpürme ekseninde iki uçtan taşma (eğri gövde paneli: eğik komşuya dayanan uç — fazlasını gövde kesişimi atar). */
 async function runShell(parent: Shape, run: DoorRun, d: number, pad = 0): Promise<OccShape | null> {
   const solid = parent.replicadShape as OccShape;
@@ -2398,7 +2392,7 @@ async function runShell(parent: Shape, run: DoorRun, d: number, pad = 0): Promis
   return shell ? fillRunKinks(shell, run, d) : null;
 }
 /** KIRIK DOLGUSU (kabuk kesitten kurulamadığında): teğet olmayan iki komşu yüzün kabukları (her biri kendi yüzeyine dik biter) kırıkta kama boşlukla ayrılır — kapak tek katı
- *  olmaz, sahnede derz gibi çizgi çıkar (Goker, 29 Ara 2026: "kapak tek panel ancak üzerinde çizgi var" — gövde kutusunun kırptığı daire).
+ *  olmaz, sahnede derz gibi çizgi çıkar (gövde kutusunun kırptığı daire).
  *  Her kırığa, köşe + iki yanın `d` ötelenmiş ucundan oluşan üçgen prizma kaynatılır (kabuklar örtüşüyorsa üçgen zaten içlerindedir). */
 async function fillRunKinks(shell: OccShape, run: DoorRun, d: number): Promise<OccShape> {
   let out = shell;
@@ -2916,7 +2910,7 @@ const pending = new Map<string, RebuildOpts | undefined>();
    2) İLERLEME — iş 280 ms'yi geçer ya da kalan tahmin 450 ms'den uzunsa durum çubuğu ilerleme çubuğuna döner (store.engineBusy).
       Süreye göre: her adımın (panel × geçiş) ve işçideki her delik işinin süresi önceki üretimden hatırlanır.
    Motor oturumu (`engineLoad.active`) zincirleme üretimleri kapsar (160 ms ara); ilerleme işçideki delik işleri de bitince kapanır.
-   DÜŞÜK ÖZELLİKLİ CİHAZ (27 Ara 2026):
+   DÜŞÜK ÖZELLİKLİ CİHAZ:
    · Üretim sürerken arayüze haber toplu gider (store.uiGate): bileşenler ara geçişleri değil, kare verildiğindeki durumu çizer.
    · Kare payı aralığı karenin maliyetine uyar (`paintGap`): kare pahalıysa motor arada daha uzun çalışır.
    · İlerleme, üretilen dolabın üstünde de görünür (`engineBusy.bodies` → Scene.BuildBars); kilitliyken bakış serbesttir (`lockedNav`). */
@@ -2982,7 +2976,7 @@ const nextPaint = (): Promise<void> => new Promise(res => {
  *  takılmasın). Dinleyiciler pencerede, yakalama aşamasında. İmleç "progress". */
 let _locked = false, _lockInstalled = false;
 const LOCK_EVENTS = ['pointerdown', 'mousedown', 'click', 'dblclick', 'contextmenu', 'wheel', 'keydown', 'keypress', 'touchstart', 'pointermove', 'mousemove', 'dragstart'];
-/** KİLİTLİYKEN BAKIŞ (Goker, 27 Ara 2026: "dolap yüklenirken başka işlem yapabileyim"): olay yine yutulur (araçlara ulaşmaz, sahne değişmez),
+/** KİLİTLİYKEN BAKIŞ: olay yine yutulur (araçlara ulaşmaz, sahne değişmez),
  *  ama tuvaldeki sürükleme görünümü döndürür, tekerlek / iki parmak yakınlaştırır (store.camNav — depoya dokunmaz). */
 let _navDrag: { id: number; x: number; y: number } | null = null;
 function lockedNav(type: string, e: Event): void {
@@ -3923,7 +3917,6 @@ async function rebuildOnce(parentShapeId: string, opts?: RebuildOpts): Promise<v
       }
       // BÜKÜLMÜŞ panelin biçim ağı bükülmüş (kanalsız, deliksiz) ağıdır: taşıma / döndürme referans noktaları, modül hayaleti ve seçim çerçevesi
       // panelin bükülmüş köşelerini gösterir. Ayak izi düz kalır (bölge çözümü, bölme / bükme araçları: Geometry.flatOutlineGeometry).
-      // (Goker, 1 Oca 2027: "bükülmüş panelin move ederken noktaları bükülmemiş halindeki noktalar görünüyor".)
       if (isBent && bentOutline && !shapedGeo) { shapedGeo = bentOutline; if (shapedGeo !== geometry) shapedGeo.userData.shapedFor = geometry.uuid; }
       // ÇİZİM CEBİ kaydı: çizimin bu panelden çıkardığı hacim (çizim öncesi katı − biçim katısı). Sonra gelen "yüzeyin şeklini al" açık
       // kardeş ona uzar (fillSketchPockets); hacim seçimi de parçalarını okur (Geometry.sketchPocketsOf). Çizim değişmedikçe yeniden kurulmaz.

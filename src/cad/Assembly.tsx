@@ -159,7 +159,7 @@ const ROW_NUM_W = 28;              // "12" ve üye "3.12" rahat sığar
 export const ROW_BTN = 'w-[22px] h-[22px] shrink-0 rounded-md flex items-center justify-center transition-colors duration-150';
 export const ROW_SPACER = 'w-[22px] h-[22px] shrink-0';
 export const ROW_ICON = 13;
-/* SATIR ARAÇLARI (Goker, 15 Ara 2026: "düğmeleri yeniden, animasyonlu tasarla · ne olduklarını başlıktan göreyim"): dört anahtar — Fit · Door ·
+/* SATIR ARAÇLARI: dört anahtar — Fit · Door ·
    Back · Turn — her biri ROW_TOOL_W enli kendi SÜTUNUNDA; sütunların adı listenin başlık satırında (PartsHead) yazar. Ardından sil + aç/kapa
    (22'şer px). Araç sütunu boş kalan satırda (kapak / arkalık üyesi) aynı ende boşluk durur — sütunlar hep hizalı. */
 export const ROW_TOOL_W = 28;
@@ -176,7 +176,7 @@ export const ROW_TRAIL_W = 4 * ROW_TOOL_W + 2 * 22 + 5;
 export const ROW_INFO_W = 104;
 /* Seçili satır: sıcak kemik zemin + tek ince yumuşak turuncu çizgi; numara/rozet/ok nötr koyu taş. */
 export const ROW_SEL_HEAD = 'bg-[#fbf9f6]';
-/** Grup başlığı satırının tonu (Goker, 14 Ara 2026: "başlığını ayrı bir tonda hafifçe vurgula") + grubun çerçevesi ("nerede bittiği belli olsun"). */
+/** Grup başlığı satırının tonu + grubun çerçevesi ("nerede bittiği belli olsun"). */
 export const ROW_HEAD_TONE = 'bg-[#eae3d7]';
 export const ROW_FRAME = 'rounded-[11px] p-[3px] space-y-[2px] bg-[#f3eee6] ring-1 ring-[#dad1c4] !mt-[6px] !mb-[6px]';
 export const ROW_SEL_BAR = 'pointer-events-none absolute left-0 top-[6px] bottom-[6px] w-[2px] rounded-r-full bg-orange-500/80';
@@ -309,7 +309,7 @@ export function RowCells({ cells, title }: { cells: Array<[string, number | stri
     </span>
   );
 }
-/** Satırın BİLGİ yazısı (Goker, 15 Ara 2026: "W H T yazmaya gerek yok · ölçü bilgi amaçlı, boşluklu boşluklu yazma"): sağa yaslı tek soluk yazı —
+/** Satırın BİLGİ yazısı: sağa yaslı tek soluk yazı —
  *  parçalar arasında ince "×" (ölçü) ya da "·" (öteki bilgi). Dar kenar çubuğunda gizlenir (LIST_CSS). */
 export function RowInfo({ parts, sep = '×', title }: { parts: Array<string | number | null | undefined>; sep?: '×' | '·'; title?: string }) {
   const list = parts.filter(v => v != null && v !== '').map(v => (typeof v === 'number' ? fmtDim(v) : String(v)));
@@ -420,7 +420,7 @@ export function CountBox({ label, value, title, onChange, max = 12, className, l
     </FieldBox>
   );
 }
-/** BÖLME KARTI (kapak kartı › Layout — Goker, 13 Ara 2026: "dikey ve yatay bölme düğmelerden anlaşılmıyor"): büyük resim (kesim çizgileri turuncu,
+/** BÖLME KARTI (kapak kartı › Layout): büyük resim (kesim çizgileri turuncu,
  *  adet kadar) + ad + büyük − / + düğmeleri. `u` = DİKEY kesim (parçalar yan yana) · `v` = YATAY kesim (parçalar üst üste). */
 export function SplitCard({ axis, value, title, onChange, max = 12 }: { axis: 'u' | 'v'; value: number; title: string; onChange: (n: number) => void; max?: number }) {
   const input = useCountInput(value, max, onChange), label = axis === 'u' ? 'Vertical split' : 'Horizontal split';
@@ -557,8 +557,7 @@ export const SectionHead = ({ label, count, hint, rule = true, right, className 
 
 /** Liste CSS'i — kart açılış animasyonu Ui.SIDEBAR_CSS'te (.yago-expand); burada yalnız sürükleme imleci kalır. */
 /* LİSTE STİLLERİ
-   · DAR KENAR ÇUBUĞU (küçük ekran, yalnız liste — Ui.Sidebar `data-sb-slim`): ölçü yazısı GİZLENİR (Goker, 15 Ara 2026: "ekran daralınca ölçülere
-     gerek kalmıyor · ölçüler ve düğmeler iç içe geçmişti") — satır tek satır: no · rozet · ad · araçlar. Küçük ekranda satır biraz yüksek (dokunma).
+   · DAR KENAR ÇUBUĞU (küçük ekran, yalnız liste — Ui.Sidebar `data-sb-slim`): ölçü yazısı GİZLENİR — satır tek satır: no · rozet · ad · araçlar. Küçük ekranda satır biraz yüksek (dokunma).
    · SATIR ANAHTARLARI (.yago-tool): bkz. RowTool. */
 export const LIST_CSS = `
 /* Kertik kartı: pay değeri iri okunsun (Notch › Gap) */
@@ -780,8 +779,7 @@ export const BACK_ROW_H = 28, BACK_ROW_GAP = 4, BACK_BLOCK_H = 4 * BACK_ROW_H + 
 /** Kesit diyagramı viewBox'ı: blok yüksekliğinde, GENİŞ (en-boy ≈ 1.8) — hücreler dar, diyagram geniş. */
 export const BACK_DIAGRAM_W = 224, BACK_DIAGRAM_H = BACK_BLOCK_H;
 
-/* KÜTÜPHANE SATIRI (Accessories listeleri: ayak · dizilim · bağlayıcı · ray · kasa · menteşe · set · kalkar · askı) — Goker, 24 Ara 2026:
-   "liste halinde olan arayüzler çok karışık". Eski satır: küçük resim + teknik alt yazı + 3–5 etiketsiz gri ikon (uyarı · yıldız · kalem ·
+/* KÜTÜPHANE SATIRI (Accessories listeleri: ayak · dizilim · bağlayıcı · ray · kasa · menteşe · set · kalkar · askı) Eski satır: küçük resim + teknik alt yazı + 3–5 etiketsiz gri ikon (uyarı · yıldız · kalem ·
    kopya · çöp) — her satırda, hepsi aynı ağırlıkta. Yeni satır KAPALIYKEN yalnız RESİM + AD (kullanılan satırda "✓ In use"). Satıra tıklanınca
    YALNIZ o satır açılır: teknik özet + YAZILI düğmeler (Use this · Edit · Copy · Delete). Aynı anda tek satır açık; çift tık doğrudan düzenler. */
 const useLibRow = createStore<{ open: string | null }>(() => ({ open: null }));
@@ -1831,8 +1829,8 @@ export function rectLegPoints(legs: Pick<LegDims, 'count' | 'side' | 'front' | '
 }
 
 /* Ayak düzeni hücreleri: her zaman düzenlenir; elle girilen değer sette kalır, setten gelen soluk. */
-// Seçenek adı AYAK SAYISIDIR ("Corners" köşe dolabı / köşe ayağı sanılıyordu — Goker, 16 Ara 2026).
-// 5 ayakta 5. ayak ortada ya da önde ortada ('5f' — Goker, 16 Ara 2026).
+// Seçenek adı AYAK SAYISIDIR ("Corners" köşe dolabı / köşe ayağı sanılıyordu).
+// 5 ayakta 5. ayak ortada ya da önde ortada ('5f').
 const LEG_COUNT_OPTS = [{ v: '4', label: '4 legs' }, { v: '5', label: '5 · + centre' }, { v: '5f', label: '5 · + front middle' }, { v: '6', label: '6 · + middles' }];
 const legCountKey = (L: Pick<LegDims, 'count' | 'fifth'>): string => ((L.count || 4) === 5 && L.fifth === 'front' ? '5f' : String(L.count || 4));
 const legCountFromKey = (v: string): { count: number; fifth: LegFifth } => ({ count: parseInt(v, 10), fifth: v === '5f' ? 'front' : 'centre' });
@@ -1996,7 +1994,6 @@ function BodyConnectors({ shape, cfg, setCfg, revise }: { shape: Shape; cfg: Qui
   );
 }
 /* ───────── HIZLI GÖVDE SAHNESİ (3B; Accessories.QuickBodyStage — döngüsel içe aktarma olmasın diye AssemblyPanel `quickStage` ile verilir) ─────────
-   Goker, 25 Ara 2026: "hızlı gövde arayüzünü iç çekmece gibi dinamik yap; değişiklikleri onun üzerinden yapayım — aynı ayarlar, görsel, sade".
    KURAL: kenar çubuğunda yalnız RESİMLİ SEÇİMLER (taban · üst / alt · arkalık); bütün ÖLÇÜLER dolabın 3B temsilinde, kutusuna tıklanıp yazılır.
    Sahnede seçilenler: boş traverse yuvası (+) / traverse → tipi · panel → uçları · köşe rozeti → birleşim. Her ayar TEK yerde. */
 export interface QuickStagePart {
@@ -2242,7 +2239,7 @@ export function QuickBodyPanel({ shape, cfg, setCfg, busy, existingCount, onAppl
             <div style={{ height: 'min(380px, 48vh)', minHeight: 190 }}>{scene}</div>
           </div>
         )}
-        {/* 1 · TABAN — ilk soru, resimle (Goker: "ilk temel seçenek sönük kalmasın"). Yükseklik ve çektirmeler sahnede. */}
+        {/* 1 · TABAN — ilk soru, resimle. Yükseklik ve çektirmeler sahnede. */}
         <CmdGroup title="1 · Base" desc={isPlinth ? 'sides reach the floor, bottom raised on a plinth — sizes on the model' : isLegs ? 'raised on legs — the height includes them' : 'sits on the floor'}>
           <PicPick data="qb-base" value={cfg.base} h={46} onPick={k => setBase(k)} options={QB_BASE_ITEMS.map(it => ({ v: it.key as QuickBodyBase, label: it.label, title: it.title, art: qbBaseArt(it.key as QuickBodyBase) }))} />
           {isPlinth && <>
@@ -2254,7 +2251,7 @@ export function QuickBodyPanel({ shape, cfg, setCfg, busy, existingCount, onAppl
           </>}
           {isLegs && <OptionNest label="Legs" desc="the leg (model + holes) and the leg layout (count + distances) are chosen separately">{legsBlock}</OptionNest>}
         </CmdGroup>
-        {/* GÖVDE: 2. sırada ve hep açık (Goker, 24 Ara: "önemli düğme grupları kapanmasın · karkas 2. sırada"). Üst / alt resimle seçilir;
+        {/* GÖVDE: 2. sırada ve hep açık. Üst / alt resimle seçilir;
             traverse'ler, köşe birleşimleri, panel uçları ve kalınlık sahnede. */}
         <CmdGroup title="2 · Carcass" desc="top and bottom: open, traverses or a full panel · traverses, corner joints, panel ends and thickness: on the model">
           <div className="grid grid-cols-2 gap-x-2.5">
@@ -2389,7 +2386,7 @@ function CornerPostArt({ kind, on }: { kind: CornerPostKind; on: boolean }) {
 
 /* ───────────────────────────── KERTİK (Notch) ─────────────────────────────
    Kolon / kiriş kertiğinin kartı (parça listesindeki "Notch" satırı açılınca). Kertik otomatik kurulur; kart yalnız SEÇENEKLERİ sorar.
-   Ray / ayak / iç çekmece kartlarının dili (Goker, 24 Ara 2026: "dinamik, tek bakışta anlaşılır, kullanıcılarım eğitimsiz"):
+   Ray / ayak / iç çekmece kartlarının dili:
    · üstte SAHNE — dolabın kendisi 3B, kolon gri, kertik panelleri turuncu (Accessories.NotchStage; döngüsel içe aktarma olmasın diye dışarıdan verilir)
    · altında en çok dört RESİM DÜĞMESİ: panel mi arkalık mı · köşe · uçlar · pay — her biri ŞİMDİKİ halin resmi; basınca kamera oraya uçar
    · onun altında tek soru, iki büyük resim. Üzerine gelince sahne sonucu gösterir, basınca uygulanır. */
@@ -2853,7 +2850,7 @@ function PlacementDock({ icon, kind, sub, defaultName, showName = true, ready, s
     <CommandPanel data={kind} icon={<Icon name={icon} size={20} />} kind={kind} sub={sub} status={{ text: status, ready }}
       primary={{ label: confirmLabel, onClick: onConfirm, enabled: ready, title: ready ? `${confirmTitle} — Enter, or right-click in the 3D view` : 'Pick a place in the 3D view first' }}
       secondary={{ label: 'Close', onClick: onExit, title: 'Close this tool without placing anything (Esc)' }}>
-      {/* İLK BAKIŞTA TEK İŞ (Goker, 24 Ara 2026): panelin başında ne yapılacağı resimli tek satırda — "sahnede tıkla" → "hazır, Place". Ad · bağlayıcı ·
+      {/* İLK BAKIŞTA TEK İŞ: panelin başında ne yapılacağı resimli tek satırda — "sahnede tıkla" → "hazır, Place". Ad · bağlayıcı ·
           katman çoğu yerleştirmede olduğu gibi kalır → kapalı katlama (bir kez açan ustada açık kalır; adsız serbest panelde kendiliğinden açık). */}
       <div data-place-hint={ready ? 'ready' : 'pick'} className={`mt-2 px-2.5 py-2 rounded-[10px] flex items-center gap-2.5 ring-1 ${ready ? 'bg-[#eaf7ee] ring-[#b7e2c4]' : 'bg-[#fff5ec] ring-[#f6cfae]'}`}>
         <span className={`shrink-0 w-[30px] h-[30px] rounded-full bg-white flex items-center justify-center ring-1 ${ready ? 'ring-[#b7e2c4] text-[#15803d]' : 'ring-[#f6cfae] text-[#ea580c]'}`}>
@@ -2900,7 +2897,7 @@ function PanelLayerRow({ vf }: { vf: VirtualFace }) {
     </div>
   );
 }
-/** Panel kartında KAPAK FORMU (Goker, 28 Ara 2026: "bütün panellerde form alabilir seçeneği olsun, door panel tipinde default seçili gelmeli"):
+/** Panel kartında KAPAK FORMU:
  *  panel form alabilir mi (kapak / çekmece önünde açık gelir) + taşıdığı form. Formu seçmek kataloğun işi (sol yuva › Door forms). */
 function PanelFormRow({ panel }: { panel: Shape | undefined }) {
   const on = useAppStore(st => (panel ? takesForm(panel, st) : false)), fid = panelFormId(panel), name = useForms(s => (fid ? s.forms.find(f => f.id === fid)?.name ?? null : null));
@@ -3786,7 +3783,7 @@ function PanelTypeStrip({ vf, panel }: { vf: VirtualFace; panel: Shape | undefin
   );
 }
 /* ───────── HAREKETLİ RAF · PİM DELİĞİ SIRASI ─────────
-   İki tip (Goker, 12 Ara 2026): "Around each shelf" = her rafın kendi pim deliğinden yukarı / aşağı kaç delik, aralık · "Full row" = hacmin
+   İki tip: "Around each shelf" = her rafın kendi pim deliğinden yukarı / aşağı kaç delik, aralık · "Full row" = hacmin
    üstünden ve altından pay, arası aralıkla tam sıra — raflar yalnız bu deliklere oturur. Solda yan panelin resmi: delikler, raf, paylar. */
 const PIN_MODES: SegItem[] = [
   { key: 'count', label: 'Around each shelf', title: 'Every shelf gets its own pin hole plus the holes you set above and below it' },
@@ -3874,7 +3871,7 @@ const BAY_MODES: Array<{ key: BayMode; label: string; title: string }> = [
   { key: 'upright', label: 'Upright', title: 'An upright on each side that has a gap: the rail on that side is fixed to it instead of the cabinet side' },
   { key: 'cabinet', label: 'Extra cabinet', title: 'A complete inner cabinet (two sides + top / bottom) set into the volume; the drawers run inside it' },
 ];
-/** BOŞLUĞUN YANI — menteşe payından ayrı seçilir (Goker, 14 Ara 2026). */
+/** BOŞLUĞUN YANI — menteşe payından ayrı seçilir. */
 const BAY_SIDES: Array<{ key: BaySides; label: string; title: string }> = [
   { key: 'left', label: 'Left', title: 'A gap on the left only (hinge on the left)' },
   { key: 'right', label: 'Right', title: 'A gap on the right only (hinge on the right)' },
@@ -3929,7 +3926,7 @@ export function BayWizard({ draft, Stage }: { draft: BayDraft; Stage?: BayStageC
   }, [draft, hinge]);
   // Çekmece: kütüphane boşsa örnek ray / kasa eklenir (çekmece panelindeki gibi); ayar henüz seçilmemişse ya da rayı silinmişse başlangıç ayarı gelir.
   useEffect(() => { if (drawerSamplesNeeded()) void ensureDrawerSamples(); }, [drawerRails.length, drawerBoxes.length]);
-  // İÇ ÇEKMECE = hacmin içine, kapağın arkasına yerleşen NORMAL çekmece (Goker, 14 Ara 2026) — gizli (kiler) ray / kiler kasası değil: yeni
+  // İÇ ÇEKMECE = hacmin içine, kapağın arkasına yerleşen NORMAL çekmece — gizli (kiler) ray / kiler kasası değil: yeni
   // taslak öyle bir ayarla başladıysa (eski kayıt, son kullanılan) normal başlangıca döner; yerleşmiş bölmenin düzenlemesine dokunulmaz.
   useEffect(() => {
     const d = useAppStore.getState().bayDraft, cur = d?.config.drawer, def = bayDrawerDefault();
@@ -4007,7 +4004,7 @@ export function BayWizard({ draft, Stage }: { draft: BayDraft; Stage?: BayStageC
           title: edit ? 'Update the panels that changed — the others stay as they are (Enter)' : `Place the ${cab ? 'extra cabinet' : 'uprights'}, filler and drawer fronts${dp ? ' — the drawers come with them' : ''} (Enter)` }}
         secondary={{ label: 'Close', onClick: close, title: 'Close without placing (Esc)' }}
         status={{ text: problem ?? (edit ? (nChanged ? `${nChanged} panel${nChanged === 1 ? '' : 's'} will change` : 'No change') : 'Ready'), ready: !problem }}>
-        {/* dar ekranda çizim burada (yanda sahneye yer yok). SAHNE SABİT (Goker, 14 Ara 2026: "sahne sabit kalsın, altındaki yazılar kaysın"):
+        {/* dar ekranda çizim burada (yanda sahneye yer yok). SAHNE SABİT:
             kenar çubuğu kaydırılırken çizim üstte yapışık kalır, seçenekler altından geçer; kısa ekranda yüksekliğin en çok %46'sı. */}
         {!stage && scene && (
           // top −8: kenar çubuğunun kaydırma kutusunun üst dolgusu (8 px) — yoksa kayan yazılar çizimin üstündeki şeritten görünür
@@ -4084,7 +4081,7 @@ export function BayWizard({ draft, Stage }: { draft: BayDraft; Stage?: BayStageC
             </div>
           </CmdGroup>
         )}
-        {/* KAPAMA HER YANDA AYRI (Goker, 14 Ara 2026: "bir yer kapamasız, sadece boşluk olabilir · sağ L sol düz olabilir"): boşluklu her yan için
+        {/* KAPAMA HER YANDA AYRI: boşluklu her yan için
             None (yalnız boşluk) · Flat · L; kapamalı yan varsa yeri, L'li yan varsa L'nin yönü (ikisi bütün kapamalarda ortak). */}
         {(() => {
           const gapSides = ([true, false] as const).filter(l => baySideOn(cfg, l));
@@ -4153,7 +4150,7 @@ function useBayStage(): { left: number; top: number; height: number; width: numb
       const root = document.querySelector('[data-sidebar-root]');
       if (!root) { setL(null); return; }
       const r = root.getBoundingClientRect(), headH = root.querySelector('[data-sidebar-head]')?.getBoundingClientRect().height ?? 40;
-      // EN DAR SAHNE (Goker, 14 Ara 2026 akşam: "çok geniş kalmış, düğmeleri sıkıntıya sokmayacak şekilde en dar"): iki değer sütunu
+      // EN DAR SAHNE: iki değer sütunu
       // (2 × 118) + çizim ~300 (üstte Front · Side · 3D, altta Perspective + yön küpü sığar) + iç pay 24 = 560 px.
       // KÜÇÜK EKRAN ("kaplayacaksa tam kaplasın"): yanında 560 + 120 yoksa sahne kalan ekranı TAM kaplar (ince şerit bırakmaz); 460'tan azsa
       // sahne sihirbazın içinde çizilir.
@@ -5673,7 +5670,7 @@ export function AssemblyPanel({ drawerStep: DrawerStep, hingeStep: HingeStep, ha
       });
     };
 
-    /* İÇ ÇEKMECE KUTUSU satırı (Goker, 14 Ara 2026: "quick body gibi ayrı bir adım"): bölmenin parçalarının hemen önünde; tıklayınca bölmenin
+    /* İÇ ÇEKMECE KUTUSU satırı: bölmenin parçalarının hemen önünde; tıklayınca bölmenin
        sihirbazı (ayar + 3B sahne) açılır, Update yalnız değişen panelleri revize eder. × = bölmenin hepsi (parçalar, önler, çekmeceler). */
     const bayRow = (door: DoorGroup) => {
       const b = door.bay!, cfg = normalizeBay(b.config), key = `bay-${door.id}`, sel = bayEditing?.editOf === door.id;
@@ -5732,7 +5729,7 @@ export function AssemblyPanel({ drawerStep: DrawerStep, hingeStep: HingeStep, ha
       }
     }
 
-    /* GRUP ÇERÇEVELERİ (Goker, 14 Ara 2026): hızlı gövdenin yerleştirdiği parçalar "Body" başlığıyla, iç çekmece kutusunun parçaları kendi
+    /* GRUP ÇERÇEVELERİ: hızlı gövdenin yerleştirdiği parçalar "Body" başlığıyla, iç çekmece kutusunun parçaları kendi
        başlığıyla TEK ÇERÇEVEDE — grubun nerede bittiği çerçevenin altından belli. Sıra elle değişip grup bölünürse her parça kendi çerçevesinde
        (başlık yalnız ilkinde). Sürükle-bırak aynen çalışır: çerçeve yalnız görünüştür, satırların sırası / bırakma alanları değişmez. */
     const quickSet = quickPlinthSetOf(sid, plinthSets)?.id ?? null, hasQuick = !!(quickParts && quickSaved);
@@ -5809,8 +5806,7 @@ export function AssemblyPanel({ drawerStep: DrawerStep, hingeStep: HingeStep, ha
   };
 
   const faceList = selectedShape && (!pickActive || partsInCmd) ? renderFaceList() : null;
-  /* DAR KİP (küçük ekran): kenar çubuğu PARÇA LİSTESİNİN genişliğinde kalır (Goker, 15 Ara 2026: "panel, raf ve dikme atarken sol bar gereksiz
-     genişliyor; mümkün oldukça arayüz genişliğini panel listesindeki gibi tut"). Panel / raf / dikme / kapak / arkalık / baza yerleştirmesi ve
+  /* DAR KİP (küçük ekran): kenar çubuğu PARÇA LİSTESİNİN genişliğinde kalır. Panel / raf / dikme / kapak / arkalık / baza yerleştirmesi ve
      panel · raf · dikme · baza kartları dar kalır; yalnız geniş alan isteyenler genişler: hızlı gövde, iç çekmece sihirbazı, kapak ve arkalık
      kartları (resimli seçenek kartları), çekmece atölyesi. */
   const slimList = !!selectedShape && !quickBodyMode && !bayOpen && !focusWide && !drawerSampleBusy;

@@ -1,12 +1,11 @@
 /* KAPAK FORMLARI — ARAYÜZ (motor + kütüphane: DoorForms.ts).
    KATALOG   Sol yuvanın "Door forms" sekmesi: üstte başlıklar (kategori), altında küçük resimli kutucuklar, en altta NEREYE (tıklanan · modül · alt ·
              üst · hepsi). Çift tık formu o kapsama koyar; "tıklanan"da form ele alınır, sahnede tıklanan kapağa yerleşir (FormPaintLayer).
-   ATÖLYE    New / Edit ana sahneyi atölyeye çevirir (Goker, 28 Ara 2026: "soldaki menübarda bir sahne değil ana sahneyi kullanalım … edit veya yeni
-             dediğimde sahne değişsin"): kullanıcının sahnesi depoda aynen durur, yalnız çizilmez (Scene); atölye kendi katmanını çizer (FormShopLayer).
+   ATÖLYE    New / Edit ana sahneyi atölyeye çevirir: kullanıcının sahnesi depoda aynen durur, yalnız çizilmez (Scene); atölye kendi katmanını çizer (FormShopLayer).
              Çizim, Sketch'in araçlarıyla ÇERÇEVELİ düzlemde yapılır (Draft.DraftPlane.frame): noktalar temsili panelin kenarlarına / formüle bağlanır,
              kenarlara ölçü / parametre verilir → form her kapak ölçüsünde yeniden çözülür. Çizilen her şey ANINDA panelde görünür (canlı eşitleme);
              ayrıca "uygula" yoktur. Bir çizime birden çok kesim bağlanır; her kesim çizimin istediği çizgilerinde gider (JobList). Bıçak kesiti de aynı yolla, kendi kutusunda çizilir; yanında dönmüş hali durur.
-   Yazı az, resim çok (Goker: "en cahil ve ekrandan bir şey okumayı sevmeyen birisi için"): her seçenek bir resimdir, sonucu sahne gösterir. */
+   Yazı az, resim çok: her seçenek bir resimdir, sonucu sahne gösterir. */
 import * as THREE from 'three';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useThree } from '@react-three/fiber';
@@ -178,7 +177,7 @@ export function beginDraw(opId: string): void {
   openPlane('op', e.form.w, e.form.h, formVars(e.form, e.form.w, e.form.h, e.form.t), opSketch(e.form.ops, op), 'Door', { ops: e.form.ops, params: e.form.params, opId });
   status('Draw where the knife goes — every line is cut as you draw it. Click a line to give it a size or its own cut.', 'Draw');
 }
-/** YÜZ (Goker, 29 Ara 2026: "ön tarafına bir model, arka tarafına başka bir model yapabileyim"): çizim kapağın hangi yüzündeyse o çizimin bütün
+/** YÜZ: çizim kapağın hangi yüzündeyse o çizimin bütün
  *  kesimleri oradadır. Arka yüz seçilince atölyede kapak döner: çizim kapağa arkadan bakarak çizilir. */
 function setFace(opId: string, back: boolean): void {
   if (live) syncPlane();
@@ -311,7 +310,7 @@ const KnifeArt: React.FC<{ cutter: FormCutter | undefined; size?: number }> = ({
     </svg>
   );
 };
-/** KESİT (Goker, 28 Ara 2026: "çizim sırasında bıçağı da seçebileyim … o çizgiden bıçağın ne şekil vereceğini o an görmeliyim"): seçili bıçağın o derinlikte
+/** KESİT: seçili bıçağın o derinlikte
  *  panelde bırakacağı biçim, yandan — levha, kanal, kanalın içinde bıçak, çizginin bıçağa göre yeri (mavi). Bıçak / derinlik / nasıl değiştikçe anında değişir. */
 const CutSection: React.FC<{ cutter: FormCutter | undefined; depth: number | null; t: number; mode: FormMode }> = ({ cutter, depth, t, mode }) => {
   const lut = cutter ? cutterLut(cutter) : 'Pick a knife';
@@ -497,11 +496,10 @@ const KnifePick: React.FC<{ value: string; onPick: (id: string) => void; edit?: 
 };
 
 // ═════════════════════════════════════════ 4. SKETCH PANELİNDEKİ BLOKLAR (çizim sürerken) ═════════════════════════════════════════
-/** İşlem çiziliyor (Goker, 28 Ara 2026: "çizim sırasında bıçağı da seçebileyim … ne şekil vereceğini o an görmeliyim, ayrıca parametre de açabileyim"):
+/** İşlem çiziliyor:
  *  bıçak (seçilir) · kesit (o bıçağın o derinlikte bıraktığı biçim) · nasıl · derinlik — değiştikçe sahnedeki sonuç da değişir — + parametreler (burada
  *  açılır / değiştirilir: çizim yeni değerlerle yeniden çözülür) + parametre adları (seçili çizgiye ölçü) + Bitti. */
-/** ÇİZİMİN KESİMLERİ (Goker, 28 Ara 2026: "bir ofsetim var diyelim, o ofsete hem tarama işlemi hem çizgi merkezinden git diyebileyim, ayrı bıçakla ayrı
- *  derinliklerde"): her satır bir kesim (nasıl · bıçak · kaç çizgi · derinlik). Tık → altta o düzenlenir, çizgileri sahnede turuncu durur; numarası mavi
+/** ÇİZİMİN KESİMLERİ: her satır bir kesim (nasıl · bıçak · kaç çizgi · derinlik). Tık → altta o düzenlenir, çizgileri sahnede turuncu durur; numarası mavi
  *  çerçeveli satırlar seçili çizgide giden kesimlerdir. Altta: yeni kesim · eldeki kesimin çizgileri (hepsi / yalnız seçilenler). */
 const JobList: React.FC<{ form: DoorForm; op: FormOp; cutters: FormCutter[]; vars: Record<string, number>; errors: Record<string, string> }> = ({ form, op, cutters, vars, errors }) => {
   const selection = useDraft(s => s.selection), entities = useDraft(s => s.entities), [msg, setMsg] = useState<string | null>(null);

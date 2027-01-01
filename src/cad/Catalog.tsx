@@ -2,10 +2,7 @@
    MODÜL KATALOĞU — sol yuvadaki panel (Edit · Space · Sketch · Materials'ın yanında) + sahnedeki yerleştirme katmanı.
    Veri, bulut kaydı, çizgisel model / önizleme çizimi ve yapışma hesabı: CatalogService.ts.
    ───────────────────────────────────────────────────────────────────────────────────────
-   PANEL   (Goker, 22 Ara 2026: "başlıklar bir yerde dizili olsun, alt başlığa tıklayınca altındaki dolaplar görünsün; bir sırada 5 modül;
-           arayüz çok hafif büyüsün ama görseller küçülsün; küçük görselin altında kodu, üzerine gelince açıklaması; altta dolabı büyük görüp
-           çevirebileyim; küçük görseller malzemeye göre değil kapak ve gövde katmanına göre, çizgileri çok net — profesyonel bir CAD / mobilya
-           programının kataloğu gibi, arayüzümün tasarımına sadık")
+   PANEL
            Yukarıdan aşağı üç bölge:
              1 BAŞLIKLAR   üst başlıklar (grup) tek satırda sekme olarak dizili — seçili olan başlık bandı tonunda; altında o başlığın alt başlıkları
                            çip olarak. Az yer tutar: modül ızgarasına ve önizlemeye yer kalır.

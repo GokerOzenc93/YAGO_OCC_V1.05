@@ -291,7 +291,7 @@ export async function loadHingeLibrary(hingeRec: { list?: Hinge[] } | undefined,
    Her marka için yedi türün karşılığı + o markanın seti ("Blum set" …; varsayılan değil). Kütüphane yüklenince eklenir; kullanıcı silerse geri
    gelmez, düzenlerse düzenlemesi kalır (katalog sürümü artınca yalnız DOKUNULMAMIŞ hazır menteşeler / setler yenilenir). Rayların deseni
    (DrawerService.seedCatalogRails).
-   ORTAK OKUMA (11 Ara 2026):
+   ORTAK OKUMA:
      · Tas Ø35 hepsinde. "Kenardan" (cupEdge) = katalogdaki C / K / E / TB (kapak kenarı ↔ tas KENARI) + 17.5. C bir ARALIK verilir (3–7 vb.);
        Blum / Grass / Häfele / DTC / Samet'te ortadaki 5 → 22.5; Hettich'in planlama örneklerinde C 4.5 → 22.
      · Vida deseni "aralık / kaçıklık": Blum ve Grass 45 / 9.5, Hettich TH 52 / 5.5, Häfele Metalla 310 ve Samet "48 eksen" 48 / 6, DTC C80
@@ -1084,8 +1084,7 @@ export function hingeRep(h: Pick<Hinge, 'kind' | 'cupEdge'>, soft = false, T = 1
      stay — piston / makas: kapağı menteşe taşır; menteşe bini durumuna göre SETTEN kendiliğinden gelir (sorulmaz).
      lift — tek kalkar: mekanizma menteşe görevi görür; menteşe atılmaz, hiçbir yerde sorulmaz.
    KAÇ MEKANİZMA: katlanır ve tek kalkar HER ZAMAN iki yanda (sorulmaz). Piston / makas: kapak genişliği `twoFrom`dan itibaren iki yanda, altında
-   tek — `single` yanında (önden bakışa göre sol / sağ); `twoFrom` zorunlu kuraldır (Goker, 15 Ara 2026: "sağ sol sorunca diğer kalkar kapağı
-   hangi genişlikten sonra atacağını kural olarak belirlemem gerekiyor").
+   tek — `single` yanında (önden bakışa göre sol / sağ); `twoFrom` zorunlu kuraldır.
    Yan panel: kapağın ucunda, arkasında duran DİK parça (yan / dikme). Üst başvuru: üst panelin ALTI (yoksa kapağın üst kenarı). */
 export const LIFT_KINDS: LiftKind[] = ['fold', 'stay', 'scissor', 'lift'];
 export const LIFT_KIND_LABEL: Record<LiftKind, string> = { fold: 'Bi-fold lift', stay: 'Gas piston', scissor: 'Scissor stay', lift: 'Lift mechanism' };
@@ -1105,9 +1104,9 @@ const lh = (x: number, y: number, d = 5, depth = 12): LiftHole => ({ id: genId('
 type LiftNums = Omit<Lift, 'id' | 'name' | 'kind' | 'createdAt' | 'updatedAt' | 'layerId' | 'brand' | 'code' | 'note' | 'isDefault' | 'topHinge' | 'midHinge'>;
 const holesOf = ({ cupEdge, cupD, cupDepth, screwOff, screwGap, screwD, screwDepth, plate, bodyFront, bodyGap, bodyD, bodyDepth }: HingeHoles): HingeHoles =>
   ({ cupEdge, cupD, cupDepth, screwOff, screwGap, screwD, screwDepth, plate, bodyFront, bodyGap, bodyD, bodyDepth });
-/* Varsayılanlar = ÖRNEK kayıtların ölçüleri (her biri düzenleyicide değişir). Kaynaklar (15 Ara 2026, 7. tur):
+/* Varsayılanlar = ÖRNEK kayıtların ölçüleri (her biri düzenleyicide değişir). Kaynaklar:
      fold    — Blum AVENTOS HF top, sistem vidası: Ø5 × 11.5 · üst panelin 116 altı (KH 520–1200) + 64 altında ikinci sıra · önden 101 ve 229.
-     stay    — Goker'in pistonlu DWG'si = 90° açılış: yan paneldeki bilyalı pim önden 30, üst panelin 239 altı (Häfele gazlı piston 90° örneği:
+     stay    — örnek pistonlu DWG = 90° açılış: yan paneldeki bilyalı pim önden 30, üst panelin 239 altı (Häfele gazlı piston 90° örneği:
                X 25 · Y 238 · Z 80); kapaktaki bağlantı yandan 13.5, üst panelin 50 / 82 altı.
      scissor — Blum AVENTOS HK-XS (DWG + katalog): gövde önden 37, üstten 137 ve 169 (H = 137 + D + K); kapak yandan 15.5, üstten 126 / 158.
      lift    — Blum AVENTOS HK top, sunta vidalı (DWG + katalog): gövde önden 28 / 39 / 130 / 141, üstten 33 / 33 / 42 / 42; kapakta yandan 12.5,
@@ -1195,9 +1194,9 @@ export function duplicateLift(id: string): Promise<void> {
 export const liftUseCount = (id: string, groups = useAppStore.getState().doorGroups): number =>
   groups.reduce((a, g) => a + Object.values(g.lifts ?? {}).filter(s => s.liftId === id).length, 0);
 
-/* HAZIR MEKANİZMALAR — üretici kataloglarından (15 Ara 2026, 7. tur: bütün delikler elden geçti). Yalnız NORMAL (kulplu) sürümler; bas-aç
+/* HAZIR MEKANİZMALAR — üretici kataloglarından. Yalnız NORMAL (kulplu) sürümler; bas-aç
    (TIP-ON / push) kayıtları yok. Her kaydın GÜVEN düzeyi vardır (`trust`, arayüzde rozet):
-     2 = üreticinin 3B modeli (Goker'in DWG'si) + katalog ölçüsü birbirini tutuyor (yeşil ✓);
+     2 = üreticinin 3B modeli (DWG) + katalog ölçüsü birbirini tutuyor (yeşil ✓);
      1 = katalogdaki sayılar; çizim GÖRÜLEMEDİ (yalnız metni okunabildi), deliklerin dizilişi sayılardan çıkarıldı (sarı !);
      0 = temsili: tip / menteşe / çap doğru, delik YERLERİ şablondan girilmeli (sarı !).
    `seen` = katalogdan okunan, `guess` = doğrulanamayan (ikisi de kaydın notunda yazar).
@@ -1560,7 +1559,7 @@ export function openLiftPanel(g: Pick<DoorGroup, 'id' | 'shapeId'>, label?: stri
   st.setLiftFit({ shapeId: g.shapeId, groupId: g.id, label, pick: pick ?? doors[0]?.key ?? null });
 }
 
-/* ───────── TEMSİLİ MODELLER: Goker'in örnek DWG'leri (public/lift-models.pack) ─────────
+/* ───────── TEMSİLİ MODELLER: örnek DWG'ler (public/lift-models.pack) ─────────
    Üç DWG (pistonlu kalkar · tek kalkar · katlanarak kalkar) reponun dwg2stl koduyla çevrildi; kapak, kulp ve vidalar atıldı, kalan parçalar
    KANONİK çerçeveye taşındı ve tona göre birleştirildi (paket biçimi connector-models.pack ile aynı: [u32 başlık boyu][JSON {ad: [başlangıç, boy]}][STL'ler]).
      stay / lift  — SOL takım: x = yan panelin iç yüzünden içeri · y = kapağın arka yüzünden dolabın içine · z = yukarı (0 = üst panelin altı).
@@ -1683,7 +1682,7 @@ export function foldLiftMesh(inp: FoldLiftInput): Record<LiftTone, THREE.BufferG
 }
 
 /* ───────── PİSTON · MAKAS · TEK KALKAR (ayrıntılı, deliklere bağlı; kanonik çerçeve — bkz. foldLiftMesh) ─────────
-   Goker'in örnek DWG'lerindeki parçalar referans alınarak çizilir (paket dosyasına bağlı değildir — her ortamda aynı görünür):
+   Örnek DWG'lerdeki parçalar referans alınarak çizilir (paket dosyasına bağlı değildir — her ortamda aynı görünür):
      stay (PİSTON)  — yan panelde küçük plaka + bilyalı pim · kapakta L bağlantı + bilyalı pim · aralarında gazlı piston (uç yuvaları, gövde
                       borusu, bilezikler, mil). Örnek: pistonlu kalkar DWG'si (piston kapağın hemen arkasında, neredeyse dik durur).
      scissor (MAKAS) — yan panelde yaylı gövde · kapakta bağlantı · iki yassı kol dirsekte perçinle birleşir (kapak kapalıyken katlı durur).
@@ -1736,7 +1735,7 @@ export function liftMesh(kind: LiftKind, inp: FoldLiftInput): Record<LiftTone, T
       out.nickel.push(cyl(at(tube), at(L - 16), 4.1, 20));                                                   // mil
     }
   } else if (kind === 'scissor') {
-    /* MAKAS / YAYLI KOL — Blum AVENTOS HK-XS'in DWG'sinden (Goker, 15 Ara 2026): yan panelde DİK bağlantı plakası (iki vida alt alta; altında
+    /* MAKAS / YAYLI KOL — Blum AVENTOS HK-XS'in DWG'sinden: yan panelde DİK bağlantı plakası (iki vida alt alta; altında
        pim) · pimden yukarı-arkaya YATIK duran yaylı gövde (kartuş, ~157 boy) · kartuşun üst ucundaki pimden öne-aşağı inen KOL · kolun ucundaki
        mafsal, kapaktaki dik plakanın pimine takılır. Hepsi deliklere bağlıdır: plaka gövde deliklerinin, kapak plakası kapak deliklerinin üstünde. */
     const by = avg(bys, 38.5), zT = hi(bzs, -137), zB = lo(bzs, -169), dp = doorPlate(0), dz = (dp.z0 + dp.z1) / 2, xc = Math.max(13, dp.x);

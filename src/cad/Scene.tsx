@@ -75,13 +75,12 @@ const PANEL_COLORS = {
   edge: { default: '#5b6470' },
 } as const;
 
-/** SEÇİM = KONTUR, BOYAMA YOK (Goker, 25 Ara 2026: "dış hatlarına kalın bir kontur atarak göster … turuncuya boyanınca üzerindeki bantların detayı, panel
- *  rengi görünmüyor; aynısını panel seçiminde yapalım"): seçili modülün / panelin ekrandaki DIŞ hattı kalın, malzemeye zıt renkte çizilir (SELECT_LINE · contrastHue; MainPass ›
+/** SEÇİM = KONTUR, BOYAMA YOK: seçili modülün / panelin ekrandaki DIŞ hattı kalın, malzemeye zıt renkte çizilir (SELECT_LINE · contrastHue; MainPass ›
  *  drawSelMask + SelOutline), rengi, deseni ve bandı olduğu gibi kalır. Tel kafeste yüzey yoktur → seçim eskisi gibi turuncu kenarlarla.
  *  `through`: listede / resimde üzerine gelinen aday öndekilerin arkasından görünür (dolgu + kenar, derinlik testsiz). */
-// KOYU MALZEME (Goker, 25 Ara 2026: "daha koyu materiallerde çizgisel seçim belli olmuyor"): turuncunun iki yanında beyaz şerit (`rim`; dışta komşudan,
+// KOYU MALZEME: turuncunun iki yanında beyaz şerit (`rim`; dışta komşudan,
 // içte parçanın kendi yüzünden ayırır). Açık zeminde beyaz kaybolur, yalnız turuncu kalır.
-// İNCE AMA BELİRGİN (Goker, 25 Ara 2026 akşam: "çizgiler çok rahatsız edici şekilde kalın olmuş … ince görünsün ama belirgin olsun"): 5 / 4,5 / 2 idi.
+// İNCE AMA BELİRGİN: 5 / 4,5 / 2 idi.
 const SELECT_LINE = { /** kalınlık (CSS px) */ module: 2, panel: 2, rim: 1 } as const;
 const PANEL_SELECT = {
   tint: '#dd6420', edge: '#b4460f', edgeExtra: 0.8, through: { hoverFill: 0.2, line: '#ea580c', width: 2.2 },
@@ -123,8 +122,7 @@ const DOOR_COLORS = { boundEdge: '#d97706', boundEmissive: '#6b4a10' } as const;
 
 /** Yüz-extrude'da hedef dışı paneller: X-ray opaklığı; kenarlar derinlik testli — arkadakiler öndekini delmez. */
 const XRAY_PANEL_OPACITY = 0.35;
-/** X-ray kipinde panel dolgusu: KATMAN rengiyle koyu perde (Goker, 22 Ara 2026: "dolaplar daha koyu xray olsun, panellerin rengi katmanına göre
- *  ayrı olsun"). Üst üste binen yüzler (bir bakışta 6–8 yüz) koyulaşır ama donanım (menteşe, ray) arkada seçilir kalır. Duvarlar X-ray olmaz. */
+/** X-ray kipinde panel dolgusu: KATMAN rengiyle koyu perde. Üst üste binen yüzler (bir bakışta 6–8 yüz) koyulaşır ama donanım (menteşe, ray) arkada seçilir kalır. Duvarlar X-ray olmaz. */
 const XRAY_MODE_PANEL_OPACITY = 0.27;
 /** Katmanın X-ray tonu. Body / Door'un hazır renkleri birbirine çok yakın iki kahverengi → saydamken ayrılmazlar: hazır renkte duran katman
  *  buradaki koyu tonu alır; katman yöneticisinde rengi DEĞİŞTİRİLMİŞ katman kendi renginin koyusunu. */
@@ -276,7 +274,7 @@ export function enterBodyEdit(bodyId: string) {
   if (!st.drawerEdit && st.viewMode !== ViewMode.RENDER) { setSpaceOpen(false); setCatOpen(false); st.setFocus(bodyId); }
   st.requestSidebarOpen();
 }
-/** TIKLANAN YERİN ALTINDAKİ PARÇALAR (Goker, 23 Ara 2026): ışının geçtiği, aynı modüle ait bütün paneller önden arkaya sıralanır. İlk tık en öndekini
+/** TIKLANAN YERİN ALTINDAKİ PARÇALAR: ışının geçtiği, aynı modüle ait bütün paneller önden arkaya sıralanır. İlk tık en öndekini
  *  seçer; aynı yere tıklamaya devam ettikçe bir arkadakine geçilir, sondan başa döner. Resimleri dolabın yanında (ModuleTools.PanelPickStrip),
  *  çerçeveleri parça listesinde (Assembly). */
 export const pickPos = { /** tıklanan noktanın ekrandaki şimdiki yeri (PanelPickWatch günceller) */ x: 0, y: 0 };
@@ -353,7 +351,7 @@ interface EntryFx {
 const _recentFx: string[] = [];
 const _burst = { t: -1e9, n: 0 };
 /** YAVAŞ CİHAZDA (store.slowDevice — kare 38 ms'den uzun) giriş animasyonu kısalır: süre ve dalga aralığı %55. Her kare pahalıyken uzun animasyon
- *  yalnız beklemedir (Goker, 27 Ara 2026: "tablette çok bekliyor; programın hızlı çalışması şart"). Hızlı cihazda 1. */
+ *  yalnız beklemedir. Hızlı cihazda 1. */
 const entryPace = (): number => (slowDevice() ? 0.55 : 1);
 /** Animasyon saatinin bir karede en çok ilerleyeceği süre (sn). Hızlı cihazda 1/30: ana iş parçacığı bir an dolu kalınca animasyon zıplamaz.
  *  Kareler SÜREKLİ uzunsa (yavaş ekran kartı) saat gerçek süreyi izler — eskiden 100 ms'lik karede saat 33 ms ilerliyor, 1 sn'lik animasyon
@@ -610,7 +608,7 @@ function entryCtxOf(shape: any): EntryCtx | null {
 }
 /** Hazır panelin, motorun kalan işini en çok bekleyeceği süre (ms). */
 const HOLD_MAX = 1100;
-/* BAĞLAYICI PANELLE BİRLİKTE GELİR (Goker, 23 Ara 2026: "bağlayıcı panelle beraber, hissedilmeyecek şekilde yerleşsin"). Bağlayıcı modelleri eskiden
+/* BAĞLAYICI PANELLE BİRLİKTE GELİR. Bağlayıcı modelleri eskiden
    bütün giriş animasyonları bitince (sahne durulunca) beliriyordu: panel yerine oturur, bağlayıcısı sonradan "düşerdi". Artık giriş animasyonu
    süren panel burada kayıtlıdır; o panele (ya da birleşimin öteki paneline) ait bağlayıcı örnekleri izleyici olarak eklenir ve panel her karede
    kendi durumunu onlara verir: uçarak gelen panelde bağlayıcı da onunla uçar; yerinde oluşan panelde oluşma cephesi bağlayıcının yerinden
@@ -1867,8 +1865,7 @@ export const VolumePickOverlay: React.FC<{ shape: any; allShapes: any[] }> = ({ 
   useDisposable(pickGeo);
   const selected = volumePickCandidates[volumePickIndex] || null;
   // İÇ ÇEKMECE: yalnız DÜZ KUTU hacimler (tıklanan yerin kutusu). Hareketli raf ön / yan payı kadar kısa olduğundan altı ile üstü birleşik bir
-  // "sarmal" bölge olur — dikme için doğru (dikme hareketli raftan geçer), bölme için yanlış: dolabın bütün iç boşluğu seçiliyordu
-  // (Goker, 14 Ara 2026: "rafın alt hacmi seçilmesine rağmen dolabın iç tüm boşluğuna yerleşiyor").
+  // "sarmal" bölge olur — dikme için doğru (dikme hareketli raftan geçer), bölme için yanlış: dolabın bütün iç boşluğu seçilir.
   const bayPick = useAppStore(s => s.volumePickBay);
   const cycle = usePickCycle<CavityPick>(!!volumePickMode,
     e => {
@@ -2206,18 +2203,15 @@ export const ShapeWithTransform: React.FC<{ shape: any; isSelected: boolean; orb
   useEffect(() => () => { ownGeo.current?.dispose(); ownGeo.current = null; }, []);
 
   // Gövde grubu HER ZAMAN depodaki dönüşümde durur; tek istisna süren ölçek sürüklemesi (nesneyi TransformControls oynatır).
-  // KÖK NEDEN (Goker, 22 Ara 2026: "dolabı taşıdığımda aksesuarlar yerinde kalabiliyor; bir keresinde paneller başka yerde küp başka yerde"):
-  // eski taşıma (TransformControls) sahne gruplarını elle oynatıp depoya BIRAKINCA yazıyordu; "güncelleniyor" bayrağı açıkken bu eşitleme
-  // atlanıyordu. Sürükleme yarıda kesilince (sürüklerken Esc / seçim ya da araç değişimi → gizmo kalkar, "bırakıldı" olayı hiç gelmez) bayrak açık
-  // kalıyordu: küp ve İÇİNE çizilen aksesuarlar (ayak, menteşe, ray, bağlayıcı) sürüklenen yerde donuyor, yerini depodan okuyan paneller ise
-  // depoyla birlikte başka yere gidiyordu. Artık bayrak yok: eşitleme yalnız SÜREN ölçek sürüklemesinde bekler, o da kesilirse sahne depoya döner.
+  // Sahne grubu hep depodaki dönüşüme eşitlenir; yalnız SÜREN ölçek sürüklemesinde beklenir, o da kesilirse sahne depoya döner.
+  // (Eşitleme bir bayrakla atlanırsa yarıda kesilen sürüklemede küp ve içindeki aksesuarlar donar, paneller depoyla başka yere gider.)
   const placeGroup = (g: THREE.Group, at: Xform) => { g.position.set(...at.position); g.rotation.set(...at.rotation); g.scale.set(...at.scale); };
   useEffect(() => {
     if (groupRef.current && !initialRef.current) placeGroup(groupRef.current, shape);
   }, [shape.position, shape.rotation, shape.scale, shape.id]);   // eslint-disable-line react-hooks/exhaustive-deps
   // Grup, gövde gizlenince sahneden kalkar (başka modülün yüzünde çizim, yalnız bırakılmış referans) ve YENİDEN kurulur: depodaki dönüşüm o an
-  // değişmediği için yukarıdaki eşitleme çalışmaz, küp ve içindeki bağlayıcı / ayak / menteşe sahnenin sıfırında kalırdı (Goker, 27 Ara 2026:
-  // "paneller başka yerde referans küp başka yerde"). Bu yüzden grup kurulduğu anda da yerine konur.
+  // değişmediği için yukarıdaki eşitleme çalışmaz, küp ve içindeki bağlayıcı / ayak / menteşe sahnenin sıfırında kalırdı.
+  // Bu yüzden grup kurulduğu anda da yerine konur.
   const xform = useRef<Xform>(shape);
   xform.current = shape;
   const attachGroup = useCallback((g: THREE.Group | null) => { groupRef.current = g; if (g) placeGroup(g, xform.current); }, []);
@@ -2324,8 +2318,7 @@ export const ShapeWithTransform: React.FC<{ shape: any; isSelected: boolean; orb
     onPointerOut: () => { if (moveRefHover) setMoveRefHover(false); },
   } : {};
   // Çekmece kasasının örnek küpü: hacmin çerçeve çizgileri çizilmez (kasa parçalarıyla görünür).
-  // Çerçeve OTOMATİK (Goker, 22 Ara 2026: "bir panel varsa referans kübün outline çizgileri otomatik iptal olsun … açılırsa özellikle açık tutalım kapatana
-  // kadar"): gövdenin paneli olunca küpün çizgileri kalkar; araç çubuğundaki düğme açıksa (showOutlines) hep çizilir.
+  // Çerçeve OTOMATİK: gövdenin paneli olunca küpün çizgileri kalkar; araç çubuğundaki düğme açıksa (showOutlines) hep çizilir.
   // Aksesuarın KENDİ gövdesi (bulaşık makinesi, tablo …): kutusu yalnız seçim içindir — çerçevesi çizilmez (araç çubuğundaki düğme açıksa çizilir).
   const itemBody = isItemBody(shape);
   const outlinesVisible = !unitHost && S.drawerEdit?.shapeId !== shape.id && (S.showOutlines || (!hasPanels && !itemBody) || S.raycastMode || !!S.volumePickMode || S.doorPickMode || S.backPickMode || S.plinthPickMode || isoBody);
@@ -2765,7 +2758,7 @@ export function useLegAssembly(legModelId: string | null | undefined, h: number)
 }
 const IMPORTED_FOOT_COLORS: Record<string, string> = { base: FOOT_COLORS.plastic, stem: FOOT_COLORS.housing, top: FOOT_COLORS.plate };
 /** BAĞLAYICI MODELLERİ: gövdenin birleşim noktalarında (gövde-yerel), bağlayıcı editöründeki duruşuyla. Tıklanmaz; rengi katmanından.
- *  ÖRNEKLEMELİ ÇİZİM (Goker, 18 Ara 2026 — performans): aynı model + aynı malzemedeki bütün parçalar TEK InstancedMesh, tek çizim çağrısı
+ *  ÖRNEKLEMELİ ÇİZİM (performans): aynı model + aynı malzemedeki bütün parçalar TEK InstancedMesh, tek çizim çağrısı
  *  ve ortak malzeme. Eskiden her parça ayrı ağ + ayrı malzeme idi (4 dolapta 100 ağ, 100 malzeme → gölge geçişiyle kare başına ~200 çağrı). */
 type ConnBatch = { key: string; geo: THREE.BufferGeometry; metal: boolean; color: string; mats: THREE.Matrix4[]; /** örnek başına: takıldığı panel · birleşimin öteki paneli */ owners: string[]; mates: string[] };
 const CONN_HIDDEN = new THREE.Matrix4().makeScale(0, 0, 0), _connM = new THREE.Matrix4(), _connS = new THREE.Matrix4();
@@ -2926,10 +2919,7 @@ const FaceRoleHighlight: React.FC<{ shape: any; faces: FaceData[]; groups: Copla
   );
 };
 /* ───────── GÖRÜNÜŞ GİZMOSU (dışa adı `ViewCube` kalır; küp yok) ─────────
-   Goker, 15 Ara 2026: "profesyonel CAD gizmosu gibi — ortada sandalye, kimsede olmayan, turuncu–beyaz temamda, animasyonlu". 2. tur (22:20):
-   "sandalyenin ZEMİNİNDE çizgiler olsun, bakışları oradan döndürelim: ön / arka / sol / sağ ve güneydoğu gibi çapraz çizgiler; çaprazlara basınca
-   kamera ÜSTTEN dönsün (sağ ön üst, sol ön üst, sağ arka üst, sol arka üst) — alttan çapraz bakış gerekmez; sandalyenin tepesine tıklayınca
-   plandan (üstten) bak."
+   Ortada sandalye, zemininde bakış çizgileri:
      • zemin diskinde 8 çizgi: F / R / B / L uzun çizgi + harfli pul → yan görünüş · 4 çapraz kısa çizgi + nokta → ÜSTTEN izometrik görünüş;
      • sandalye → plan görünüşü (üstten); alttan görünüş yok;
      • gizmo HİÇBİR ZAMAN zemine yatay bakmaz: eğimi en az `GZ_MIN_EL` (yan görünüşte zemin çizgileri tıklanabilir kalsın), yönü kameranınki;
@@ -2948,8 +2938,7 @@ function canvasTexture(S: number, draw: (ctx: CanvasRenderingContext2D) => void)
 }
 type GzV3 = [number, number, number];
 interface GzSpot { dir: GzV3; up: GzV3; kind: 'side' | 'iso' | 'top'; letter?: string; az: number; out: number; tip: number; r: number }
-/* 3. tur (22:44): "zemindeki yuvarlak daha kibar olsun; CAD aracı gibi; sandalye belirgin ve ön planda; çevresindeki şerit çizgisel, minimal".
-   Zemin = ince tek halka + çok soluk dolgu (iç halka / koyu disk yok) · yön çizgileri ince, sandalyeden uzakta başlar · pullar küçük ·
+/* Zemin = ince tek halka + çok soluk dolgu (iç halka / koyu disk yok) · yön çizgileri ince, sandalyeden uzakta başlar · pullar küçük ·
    sandalye 1.3 kat, koyu ayaklar + ince koyu kenar çizgileri (CAD tel çerçevesi gibi). */
 const GZ = { ivory: '#fffdf9', dot: '#ffffff', line: '#cfc6b9', rim: '#bdb2a4', ink: '#4a453f', accent: '#ea580c', deep: '#c2410c', seat: '#e8692c', wood: '#f1e7d7', leg: '#b8a68c', edge: '#6f6457', hot: '#fbd2b4', floor: '#f7f3ed' } as const;
 const GZ_MIN_EL = THREE.MathUtils.degToRad(24), GZ_Y = -0.56, GZ_IN = 0.66, GZ_ISO = 1 / Math.sqrt(3), GZ_CHAIR_S = 1.3;
@@ -3001,8 +2990,7 @@ const gzLift = (() => {
     return out.premultiply(r);
   };
 })();
-/* KÖŞEYE OTURMA (Goker, 18 Ara 2026: "gizmo biraz daha sağa ve alta — en dış kısmından, altındaki yuvarlağın kapladığı alandan 10 mm sağa,
-   10 mm alta pay kalsın"). Gizmonun ekrandaki en dış noktası her karede hesaplanır: zemin halkası (eğik bakışta elips) ve halkanın üstündeki
+/* KÖŞEYE OTURMA. Gizmonun ekrandaki en dış noktası her karede hesaplanır: zemin halkası (eğik bakışta elips) ve halkanın üstündeki
    pullar (ekrana dönük daireler). Gövde, sağdaki en dış nokta görünür alanın sağ kenarından, alttaki en dış nokta durum çubuğunun üstünden
    tam GZ_GAP_PX uzakta kalacak kadar kaydırılır (bakış eğildikçe elips büyür / küçülür; pay hep aynı kalır). 10 mm = 37,8 CSS piksel. */
 const GZ_GAP_PX = 38, GZ_FLOOR_R = 1.12;
@@ -3057,7 +3045,7 @@ export const ViewCube: React.FC<{ onSnap?: (dir: THREE.Vector3, up: THREE.Vector
           // Ekrandaki dış sınır (gövde merkezine göre, gizmo birimi): GizmoHelper'ın sanal kamerası 1 birim = 1 CSS px, x sağa, y yukarı.
           wq.copy(pq).multiply(this.quaternion);
           ex.set(1, 0, 0).applyQuaternion(wq); ez.set(0, 0, 1).applyQuaternion(wq); pv.set(0, GZ_Y, 0).applyQuaternion(wq);
-          // DÖNÜŞTE KIMILDAMAZ (Goker, 18 Ara 2026: "gizmo dönerken hafif hareket ederek dönüyor sağa sola"). Kök: dış sınır, uç noktaların
+          // DÖNÜŞTE KIMILDAMAZ. Kök: dış sınır, uç noktaların
           // O ANKİ yerlerinin en dışından alınıyordu; kamera dönünce en dıştaki uç değişip içeri / dışarı kaydıkça gizmo yana kayıyordu.
           // Şimdi sınır, uçların dolaştığı ÇEMBERİN izdüşümüdür: zemin düzleminde dönme (yatay döndürme) izdüşüm genişliğini değiştirmez →
           // gizmo yatay dönüşte yerinde döner; yalnız eğim değişince (elips basıklığı) yumuşakça ayarlanır. Boşluk yine en dış parçadan 10 mm.
@@ -3184,7 +3172,7 @@ export const ViewCube: React.FC<{ onSnap?: (dir: THREE.Vector3, up: THREE.Vector
           {s.letter
             ? <mesh geometry={geo.glyph} renderOrder={23}><meshBasicMaterial map={gzLetter(s.letter)} transparent depthTest={false} depthWrite={false} toneMapped={false} /></mesh>
             : null}
-          {/* GENİŞ TIKLAMA ALANI (Goker 22:54: "sol çaprazdayken sağ arka çapraz düğmesine tıklayamıyorum, üst bakışa tıklatıyor"): uç sandalyenin
+          {/* GENİŞ TIKLAMA ALANI: uç sandalyenin
               üstüne düştüğünde ~5 px'lik hedef ıskalanınca tık sandalyeye (plana) gidiyordu. Alan ~12 px; sandalye ışında pul varsa olayı bırakır. */}
           <mesh geometry={geo.disc} scale={s.kind === 'iso' ? 5.4 : 1.9} userData={{ gzTip: i }}><meshBasicMaterial {...hit} /></mesh>
         </group>
@@ -3280,7 +3268,7 @@ const CameraController: React.FC<{ controlsRef: React.RefObject<any>; cameraType
   const blendUp = useRef(new THREE.Vector3(0, 1, 0));
   const blendM = useRef(new THREE.Matrix4());
   const epochRef = useRef(0);          // her geçiş bir kuşak: üst üste gelen geçişte eski animasyon döngüsü kendini bırakır
-  /* GEÇİŞ BELLİ OLMASIN (Goker, 15 Ara 2026: "ortografikten perspektife geçerken kamera sonradan genişlediği çok belli"): projeksiyon artık
+  /* GEÇİŞ BELLİ OLMASIN: projeksiyon artık
      dönüşten SONRA değil dönüşle BİRLİKTE değişir. `poseRef` = o an istenen bakış yönü / up; açılma-daralma döngüleri yönü buradan okur:
        • gizmo tıkı: dönüş pose'u yürütür, projeksiyon aynı anda açılır / daralır;
        • ortografik görünüşü fareyle döndürmek: dönme başlar başlamaz perspektif kameraya geçilir (kamera değişince OrbitControls yeniden
@@ -3756,7 +3744,7 @@ function RotateRefConfirmOnRightClick() {
 }
 
 /* ─────────────────────────── REFERANS SEÇİMİ ───────────────────────────
-   Extrude · hacim · döndürme · taşıma ortak akışı (Goker): ÖNCE PANEL tıklanır → o panel YALNIZ bırakılır (öteki her şey gizlenir, çevresinde
+   Extrude · hacim · döndürme · taşıma ortak akışı: ÖNCE PANEL tıklanır → o panel YALNIZ bırakılır (öteki her şey gizlenir, çevresinde
    dönülebilir) → YÜZÜ seçilir (taşımada köşesi) → sahne geri gelir, seçilen yüz vurgulu kalır → sağ tık onaylar.
    Eski akışta yüz doğrudan ışınla seçiliyordu: gövde yüzüyle aynı düzlemdeki panellerde tıklama yutuluyor, panelde seçilen yüz hiç
    vurgulanmıyordu ("neresi seçili anlamadım"). Yalnız bırakılan panelde HER yüz tıklanabilir; referans olamayan yüz (extrude yönüne paralel,
@@ -5750,7 +5738,7 @@ export const DoorLifts: React.FC<{ shape: { id: string } }> = ({ shape }) => {
     </>
   );
 };
-/** ASKI APARATLARI (gövdenin grubunda, gövde-yerel): asılı her arkalığın köşelerindeki TEMSİLİ aparat — Goker'in örnek DWG modelleri
+/** ASKI APARATLARI (gövdenin grubunda, gövde-yerel): asılı her arkalığın köşelerindeki TEMSİLİ aparat — örnek DWG modelleri
  *  (HangerService.hangerModel: iç · dış), çözümün verdiği çerçevede; sağ uçta aynalı. Askı paneli açıkken o arkalığınkiler panellerin üstünde
  *  turuncu çizilir (dış tip arkalığın arkasında kaldığı için içeriden böyle görünür). */
 export const BackHangers: React.FC<{ shape: { id: string } }> = ({ shape }) => {
@@ -5960,7 +5948,7 @@ function useMetalEnv(): THREE.Texture {
 /** Donanım yüzeyleri: nikel kaplama (menteşe kolu / tas) · saten döküm (taban) · çinko (vida, pim) · galvaniz (ray profili) · kızak ·
  *  toz boya (metal çekmece yanağı) · plastik (tutucu). */
 const METAL = {
-  // Gri tonlar (Goker: "ray ve menteşe renkleri daha grimsi olsun"): parlak beyazımsı nikel yerine orta gri çelik; yansıma biraz kısık, sert parlama az.
+  // Gri tonlar: parlak beyazımsı nikel yerine orta gri çelik; yansıma biraz kısık, sert parlama az.
   nickel: { color: '#9ea3a8', roughness: 0.28, metalness: 1, env: 0.85 },
   satin: { color: '#878c92', roughness: 0.42, metalness: 1, env: 0.8 },
   zinc: { color: '#a8a7a2', roughness: 0.24, metalness: 1, env: 0.9 },
@@ -6033,21 +6021,19 @@ function SceneShapes({ controlsRef }: { controlsRef: React.ComponentProps<typeof
 }
 
 // ═════════════════════════════════════════════════ ODAK (tek modül + flu sahne) ═════════════════════════
-/* Goker, 22 Ara 2026: "çift tık yapınca … diğer sahnedeki diğer şeyleri izole et ama efektli, soft bir geçişi olsun, arka planı da flu olsun, tam
-   dolaba odaklanayım". Ana tuvali her zaman MainPass çizer (öncelik 1; görünüş küpü 2'de üstüne basar, render kipinde yerini RenderLayer alır).
+/* Ana tuvali her zaman MainPass çizer (öncelik 1; görünüş küpü 2'de üstüne basar, render kipinde yerini RenderLayer alır).
      ODAK YOK   tek geçiş, eskisiyle aynı.
      ODAK       1 arka plan (öteki modüller, mekân, zemin gölgesi) küçük bir dokuya, derinliğiyle birlikte çizilir → MERCEK bulanıklığı + loş ışık
                 2 bulanık resim ekrana, üstüne yalnız odaktaki modül (ve onun araçları) tam keskinlikte — önünde duran şeyler onu ÖRTMEZ.
                 Her şey bir kez çizilir: çizim yükü odaksız sahneyle aynı.
      GEÇİŞ      ~0,5 sn, yalnız o sürede sahnenin olağan hali de çizilir ve odaklı görüntüyle çapraz karışır (modül ikisinde de aynı yerde → kımıldamaz).
-   MERCEK (Goker, 22 Ara 2026: "sanki kamera arka planı fokuslayamamış gibi"): buğulu cam gibi yayılan Gauss yerine objektifin daire biçimli
+   MERCEK: buğulu cam gibi yayılan Gauss yerine objektifin daire biçimli
    dağılımı; ışık doğrusal uzayda toplanır, modülün odak düzleminden uzaklaştıkça daire büyür.
-   VURGU (Goker, 22 Ara 2026: "bembeyaz dolap parlıyor, onu istemiyorum; seçili modülü farklı şekilde vurgula … yoğunluğunu bir slider ve içindeki
-   değer kutucuğu ile revize et, en son değerde kalsın"): modül karanlık zeminde parlatılarak DEĞİL, arka plan geri çekilerek ayrılır — flu, soluk,
+   VURGU: modül karanlık zeminde parlatılarak DEĞİL, arka plan geri çekilerek ayrılır — flu, soluk,
    yalnız hafifçe loş; modülün çevresine yumuşak bir ayrılma gölgesi düşer (modülün silüeti küçük bir maskeye çizilip yumuşatılır). Hepsinin gücü
    tek değerdir: `focusLevel` 1…100 (FocusControl: kaydırıcı + değer kutusu; saklanır).
    TAM SAHNE  F9 / düğme (`focusBlur`) ya da kaydırıcı 0: modül düzenlemesi açık kalır, sahnenin gerisi yerinde ve net çizilir; tıklama yine yalnız modülde.
-   İZOLE  Shift+F9 / düğme (`focusSolo`, Goker, 22 Ara 2026: "focus yanına bir düğme koy her şeyi izole etsin sadece seçili olan kalsın"): arka plan sahnenin
+   İZOLE  Shift+F9 / düğme (`focusSolo`): arka plan sahnenin
               boş rengine yumuşakça erir; geçiş bitince yalnız modül, tek geçişte çizilir (öteki modüllerin gölgesi de kalkar).
    Dokular yalnız odaktayken vardır; çıkınca bırakılır. Tıklama: odakta arka plandaki nesneler olay almaz (R3F `events.filter`). */
 const FOCUS = { ms: 520, camMs: 720, /** odaktaki modülün ekranda bırakacağı pay */ pad: 1.24, /** modülle aynı uzaklıktaki komşunun payı (0…1) */ near: 0.6,
@@ -6058,8 +6044,7 @@ interface FocusTargets { full: THREE.WebGLRenderTarget | null; bg: THREE.WebGLRe
 /** Sketch sürerken (Focus / Isolate): keskin kalan "modül" yerine çizimin kendisi — `own`: çizilen yüzün modülü (serbest çizimde boş). */
 const SKETCH_FX = '@sketch';
 const focusFx = { own: new Set<string>(), id: null as string | null, k: 0, /** izole oranı (0…1) */ s: 0, /** gölge haritası yalnız modülle çizildi */ alone: false, t: 0, bg: new Set<THREE.Object3D>(), mod: [] as THREE.Object3D[] };
-/* DÖNDÜRME ≠ TIKLAMA (Goker, 22 Ara 2026: "panel moduna geçince … basılı tutuyorsam farenin sol tıkıyla paneli seçme, döndürme hareketi yaptığını
-   ayrıştır"). Tarayıcı, sürükleyip bıraktıktan sonra da `click` yollar → döndürme biterken imlecin altındaki panel seçiliyordu. Tuvalde basılan fare
+/* DÖNDÜRME ≠ TIKLAMA. Tarayıcı, sürükleyip bıraktıktan sonra da `click` yollar → döndürme biterken imlecin altındaki panel seçiliyordu. Tuvalde basılan fare
    birkaç pikselden fazla oynarsa ya da (Panel kipinde) uzun basılırsa bu bir kamera hareketidir: bırakılana dek sahne nesneleri olay almaz (ne seçim ne
    üzerine gelme vurgusu). Tutamaklar / kendi sürüklemesini yapan araçlar işaretçiyi yakalar ya da pencereyi dinler: etkilenmez. */
 const PRESS = { on: false, turned: false, x: 0, y: 0, t: 0, slop: 4 };
@@ -6200,7 +6185,7 @@ const selOutlineMat = () => new THREE.ShaderMaterial({
       gl_FragColor = vec4((mix(vec3(1.0), c, a) * outA + vec3(1.0) * inA) / k, k);
     }`,
 });
-/* ZIT RENK (Goker, 25 Ara 2026: "her renkte bir zıt renk olacak şekilde; sarıda çok belirgin olmamış"): kontur, modülün malzemelerine ve boş zemine EN UZAK
+/* ZIT RENK: kontur, modülün malzemelerine ve boş zemine EN UZAK
    tondadır (OKLab). Modülün bütün panelleri sayılır (panel konturu komşularının üstüne düşer), seçili parça daha ağır. Beyaz / gri / siyahta turuncu. */
 const SEL_HUES = ['#ff5a00', '#e6007e', '#8a1fff', '#0050ff', '#0090ff', '#00a39b', '#00a33a'].map(c => ({ rgb: encoded(new THREE.Color(c)), lab: okLab(new THREE.Color(c)) }));   // ilki: renksiz malzemenin turuncusu
 const SEL_GROUND = okLab(new THREE.Color('#fdfcfa'));
@@ -6224,7 +6209,7 @@ function meanOf(t: THREE.Texture): THREE.Color {
 }
 let selHue = { sig: '', rgb: SEL_HUES[0].rgb };
 function contrastHue(nodes: THREE.Object3D[], chosen: Set<THREE.Object3D>): THREE.Color {
-  if (useAppStore.getState().viewMode === ViewMode.XRAY) return SEL_HUES[0].rgb;   // X-ray: panel renkleri katman tonu — kontur hep turuncu (Goker, 25 Ara 2026)
+  if (useAppStore.getState().viewMode === ViewMode.XRAY) return SEL_HUES[0].rgb;   // X-ray: panel renkleri katman tonu — kontur hep turuncu
   const own: Array<{ color: string; map: THREE.Texture | null; w: number }> = [];
   for (const n of nodes) n.traverse(o => {
     const m = o as THREE.Mesh; if (!m.isMesh || isFatLine(o)) return;
@@ -6465,7 +6450,7 @@ function MainPass() {
   }, 1);
   return <mesh ref={selQuad} visible={false} frustumCulled={false} raycast={noRaycast} renderOrder={SEL_ORDER} material={selMat}><planeGeometry args={[1, 1]} /></mesh>;
 }
-/* ───────── DOLABIN ÜSTÜNDE İLERLEME (Goker, 27 Ara 2026: "dolabın hâlâ yerleşmeye devam ettiğini kendi üzerindeki bir bar üzerinden göreyim") ─────────
+/* ───────── DOLABIN ÜSTÜNDE İLERLEME ─────────
    Motor bir dolabı üretirken (store.engineBusy.bodies) o dolabın üstünde (ortasında) küçük bir etiket durur: yüzde + ince çubuk. Dolgu durum çubuğundakiyle
    aynı oranı, aynı yöntemle gösterir (yalnız transform — ana iş parçacığı OCC ile doluyken de akar). Çekmece kasası kendi etiketini almaz
    (dolabınınki yeter), panelsiz aksesuar gövdesi de (üretilecek bir şeyi yok). İş bitince etiket kısa bir süre dolu kalıp söner. */
@@ -6593,7 +6578,7 @@ function FocusCamera() {
 /** Odaktayken görünümün altında — vurgunun gücü: düğme (F9: aç / kapat) + içinde değer kutusu olan kaydırıcı. 0 = tam sahne (arka plan net).
  *  Son ayarlanan değer saklanır. Kaydırıcı klavye odağı almaz (Esc / Delete sahnede kalır). Katalogdan açılan geçici modülde yok. */
 function FocusControl() {
-  // Sketch sürerken aynı çubuk ÇİZİM için çalışır (Goker, 26 Ara 2026: "modülün edit modundaki gibi … aynısı olsun"): açık / kapalı hâli çizimindir
+  // Sketch sürerken aynı çubuk ÇİZİM için çalışır: açık / kapalı hâli çizimindir
   // (modülün tercihi değişmez), vurgunun gücü ortaktır.
   const sk = useDraft(s => s.panelOpen && s.activePlane !== 'ground' && !s.planes.some(p => p.id === s.activePlane && !!p.frame)), around = useDraft(s => s.around);   // çerçeveli düzlemde (kapak formu atölyesi) gerisi yok
   const on = useAppStore(s => (sk || (!!s.focusId && !s.tempBodyId)) && !s.drawerEdit && s.viewMode !== ViewMode.RENDER);

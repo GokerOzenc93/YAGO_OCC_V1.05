@@ -2,13 +2,6 @@
    SAHNE AKSESUARLARI — sahneye / dolabın içine yerleşen hazır parçalar (askı borusu, tablo, priz, kahve makinesi, bulaşık makinesi, fırın,
    çöp kovası, LED, spot, kaşıklık …). Katalog + yerleşim hesabı + deliklerin / ceplerin kesicileri. (Panel + sahne katmanı: Items.tsx)
    ───────────────────────────────────────────────────────────────────────────────────────────────────────────────
-   Goker, 29 Ara 2026: "soldaki menülere sahneye yerleşecek aksesuar menüsü de olsun; DWG / STL dosyasını alayım, kategorilerine göre katalog
-   oluşturayım; yerleşim modları olsun: (1) askı borusu gibi dolabın içine — içinde uzayan parça + sağına / soluna gelen parçalar · (2) duvarın
-   üzerine tablo, saat, priz; yerden kot vereyim · (3) tezgâh üzerine tabak, kahve makinesi (şimdilik dolabın üstüne; yan yana dolapların üstünde)
-   · (4) modül gibi: bulaşık makinesi, buzdolabı · (5) hacim içine, raf / dikme gibi: çöp kovası, fırın — sonradan sahnede değiştireyim, hangi
-   eksende büyüyeceğini, pozisyonunu ayarlayayım · (6) dolabın altına / içine soluna, sağına, üstüne, altına ya da panel yüzünü seçerek: LED, spot
-   · (7) çekmece kasasının içine. Bütün aksesuarlara delik ekleyeyim — panele değiyorsa delsin; geometrik şekiller de çizeyim."
-
    KATALOG KAYDI (`SceneItem`)  ad · başlık · YERLEŞİM MODU · model dosyası (+ çeyrek tur duruşu; yoksa temsili kutu / silindir) · ölçü · eksen
                                 başına yerleşim kuralı (`ItemFit`: alanı doldurur / sabit ölçü + hiza + mesafe) · delikler · cepler.
                                 Kütüphanede durur (IndexedDB `yago-accessories` › settings › sceneItems; buluta kütüphaneyle birlikte gider).
@@ -29,8 +22,7 @@
                                 Tezgâh modu dolabın üstüne (kendi gövdesi) ya da açık rafına (dolabın hacmine, `SHELF_FITS`) koyar: `solveTopPose` · `pickShelfAt`.
    MOBİLYA + MEKÂN (`ROOM`)     koltuk · masa · sandalye · avize · halı · ayna · davlumbaz · ocak: `dc:` modelleri. Mobilya (`free`) iç içe konabilir; üstüne konan süs gerçek
                                 yüzeye oturur (`standOnItem`). Tavan modu: `solveCeilingPose`. Perde / stor (`CURTAINS`, `gen:`) imlecin altındaki pencereye göre ölçülenir (`dress`).
-   EVYE (`mode: 'sink'`)        Goker, 30 Ara 2026: "tezgâh üzerine mutfak evyesi: dolabı göstereyim, dolabın üzerindeki tezgâh yerini kert, evye oyulacak boşluğa girsin; evyeyi
-                                eklerken de oyulacak yeri belirleyeyim; yerleştikten sonra yön sorsun, sağ mı sol mu". Tezgâhın kendisinde durur (Worktop.TopSink), kesimi `cuts`'tır.
+   EVYE (`mode: 'sink'`)         Tezgâhın kendisinde durur (Worktop.TopSink), kesimi `cuts`'tır.
    ONAYLI YÜZEY YERLEŞİMİ       LED · spot · ocak tek tıkla yüze konur, ölçüleri (`fitSpan` · `setFitSpan`) sahnede ayarlanır, `confirmItemPend` ile kurulur.
    İÇE AKTARMA: bu dosyayı motor (PanelEngine), sahne (Scene) ve sekme şeridi (Space) okur → yalnız motorun zaten okuduğu çekirdek modülleri içe
    aktarır (Draft / DraftView / Space / CatalogService DEĞER olarak alınmaz: yükleme sırası bozulur, "Cannot access before initialization").
@@ -206,7 +198,7 @@ export function normalizeItem(raw: Partial<SceneItem> & { id: string }): SceneIt
 }
 /** ONAY BEKLEYEN yüzey parçası (LED · spot · ocak …): tek tıkla yüze konur, ölçüleri sahnede / kartta ayarlanır, "Place" ile kurulur ve paneli keser. */
 export interface ItemPend { shapeId: string; host: Extract<ItemHost, { kind: 'slot' }>; fit: ItemFits; size: Vec3; spin: number }
-/** EVYE YÖN BEKLİYOR (Goker: "eviye yerleştikten sonra yön sorsun, sağ mı sol mu"): dolap gösterildi, damlalığın yanı sorulur. Sığmayan yan null (nedeni `why`). */
+/** EVYE YÖN BEKLİYOR: dolap gösterildi, damlalığın yanı sorulur. Sığmayan yan null (nedeni `why`). */
 export interface SinkPose { topId: string; p: { x: number; y: number }; dir: number; flip: boolean }
 export interface SinkAsk { l: SinkPose | null; r: SinkPose | null; why: string | null; /** üstüne gelinen düğme: önizleme o yana döner */ show: 'l' | 'r' }
 export interface ItemPlacing { item: SceneItem; busy: boolean; pend?: ItemPend | null; ask?: SinkAsk | null }
@@ -1612,7 +1604,7 @@ export function removePlaced(shapeId: string, id: string): void {
   if (isItemBody(body)) { st.deleteShape(shapeId); if (st.selectedShapeId === shapeId) st.selectShape(null); return; }
   writeBodyItems(shapeId, bodyItemsOf(body).filter(p => p.id !== id));
 }
-/** SAHNEDE DEĞİŞTİR (Goker: "sonradan değiştireyim sahnede — bu çok kritik"): yerleşmiş parçanın yerine katalogdaki başka parça gelir; yuvası ve
+/** SAHNEDE DEĞİŞTİR: yerleşmiş parçanın yerine katalogdaki başka parça gelir; yuvası ve
  *  çeyrek turu kalır, kuralları yeni parçanınkidir. Kendi gövdesiyle gelen parçada gövde yeni ölçüye geçer (yeri aynı). */
 export async function swapPlaced(shapeId: string, id: string, def0: SceneItem): Promise<void> {
   const body = shapeById(shapeId); if (!body) return;

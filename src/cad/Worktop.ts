@@ -1,9 +1,6 @@
-/* TEZGAH (Goker, 30 Ara 2026: "en çok kullanılacak olan: başlangıç modülünü göstereyim; bitişini duvar, modül ya da diğer tezgah gösterebileyim ·
-   dolap gösteriyorsam o dolapta bitsin · duvarı gösteriyorsam dolap duvardan boşluklu dursa bile duvara dayansın · L mutfakta bir tezgah diğerine
-   dayanıyorsa diğer yönden tezgahı göstermem yeterli olsun · ölçüsünü sonradan revize edeyim, Sketch'te noktalarını değiştirip kırpayım · 2. kip serbest çizim").
+/* TEZGAH.
    Bu dosya yalnız GEOMETRİDİR (React yok): dolapların plandaki izi, "başlangıç → bitiş" çözümü, tezgah hattı işlemleri. Araç, sahne ve panel Space.tsx'tedir.
    Plan koordinatı Space ile aynı: x = dünya X, y = dünya −Z.
-
    ÇÖZÜM  Tezgah, başlangıç dolabının ÖN yüzüne dik bir şerittir (yön `d` = dolabın eni boyunca, `n` = öne doğru):
      ön     sıradaki dolapların (kapak dahil) en öndeki yüzü + çıkıntı        arka   dolapların arkası; arkada yakın duvar varsa DUVAR YÜZÜ
      baş    başlangıç dolabının dış kenarı                                     bitiş  duvar / kolon yüzü · dolabın dış kenarı · tezgahın ön kenarı
@@ -295,8 +292,7 @@ export function solveRun(a: RunTarget, b: RunTarget, cfg: RunCfg, env: RunEnv): 
 }
 
 // ═════════════════════════════════════════ EVYE ═════════════════════════════════════════
-/* Goker, 30 Ara 2026: "tezgah üzerine mutfak evyesi: dolabı göstereyim, dolabın üzerindeki tezgah yerini kert, evye oyulacak boşluğa girsin · evyeyi eklerken de oyulacak
-   yeri belirleyeyim · yerleştikten sonra yön sorsun, sağ mı sol mu". Evye TEZGAHIN parçasıdır: tezgahla taşınır, geri alınır, kaydedilir; kesimi (kayıttaki alt yüz
+/* Evye TEZGAHIN parçasıdır: tezgahla taşınır, geri alınır, kaydedilir; kesimi (kayıttaki alt yüz
    şekilleri) tezgahın deliği olur, dolabın üst panelinde / kayıtında teknenin yeri açılır (ItemService.wellCuts). Kesim tezgahın dışına taşarsa delik açılmaz, evye
    "sığmıyor" görünür.
    YER   tekne dolaba ortalanır, damlalık seçilen yana (komşu dolabın üstüne) uzar; bütünü dolaba sığıyorsa evye ortalanır. Önden 60 (dar tezgahta ortada). Tezgahın

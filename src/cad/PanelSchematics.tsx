@@ -2606,7 +2606,7 @@ export function DrawerSideSchematic({ scene, height, hint, onHint, onPickDrawer,
   const [wrapRef, width] = useElementWidth();
   const [editing, setEditing] = useState<{ id: string; v: string } | null>(null);
   const cancelled = useRef(false);
-  // ODAK (Goker, 12 Ara): yalnız çekmece kapaklarının boyu çizilir — üstteki kapak / boş bölme yan görünüşte yer kaplamaz. Tek ölçek (oranlar
+  // ODAK: yalnız çekmece kapaklarının boyu çizilir — üstteki kapak / boş bölme yan görünüşte yer kaplamaz. Tek ölçek (oranlar
   // gerçek), kaba sığan en büyüğü, üste yaslı; kap resmin gerektirdiği kadar uzar (boş alt kısım kalmaz).
   const keyed = scene.doors.filter(d => d.key);
   const vy0 = keyed.length ? Math.max(scene.y0, Math.min(...keyed.map(d => d.y0)) - 24) : scene.y0;

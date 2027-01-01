@@ -1,8 +1,5 @@
-/* TEZGAH ARASI SERAMİK (Goker, 30 Ara 2026: "tezgah atandıysa tezgahın duvarla ilişkili olan kenarlarına, kullanıcı tezgahın noktalarına tıklayarak seramik atasın ·
-   davlumbaz gelen yere de seramik atamak için seramik üzerine seramik yerleştiren bir tip olsun; genişliğini ve yüksekliğini verdikten sonra seramiğin üstüne yerleştirsin,
-   çünkü davlumbaz boşluğu gibi boşluklar olabiliyor").
+/* TEZGAH ARASI SERAMİK.
    Bu dosya yalnız GEOMETRİDİR (React yok). Araç, sahne ve panel Space.tsx'tedir. Plan koordinatı Space ile aynı: x = dünya X, y = dünya −Z.
-
    DUVAR HATTI (`splashLines`)  Duvar / kolon yüzlerinin tezgahın üstünde kalan parçaları (tezgahla duvar arasında 45 mm'ye kadar boşluk olabilir; kolonun yanları ve önü de
                                 hattır). Aynı duvarda iki tezgahın arası (solo ocak, buzdolabı) KÖPRÜDÜR: yalnız iki yanı seçilirse kaplanır.
    SIRA (`kind: 'run'`)         İki nokta arasındaki en kısa hat; köşeleri döner. Noktalar tezgahın köşesiyse ona bağlıdır: tezgah uzayınca seramik de uzar. Alt kotu tezgahın

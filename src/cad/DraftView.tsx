@@ -39,8 +39,8 @@ const LIFT = 0.3;        // mm — çizgiler yüzeyle çakışıp titremesin
 /** Sağ alttaki görünüm küpü kendi tıklamalarını alır (çizim ve ölçü katmanı oraya dokunmaz). */
 const overViewCube = (el: HTMLElement, e: MouseEvent) => { const r = el.getBoundingClientRect(); return Math.hypot(e.clientX - (r.right - 125), e.clientY - (r.bottom - 155)) < 80; };
 const PICK_PX = 9;       // seçim / yakalama açıklığı (piksel)
-/* ÇİZGİ DİLİ (Goker, 26 Ara 2026: "hangi çizgi eski yüzeyden geliyor, hangisi yeni çizilen çizgi karışıyor … kalınlaştır ve ayrı renklendir"):
-   yüzün KENDİ kenarı KIRMIZI (Goker, 26 Ara 2026: "face edge rengi farklı olsun, gri değil kırmızı") · REFERANS çizgi çok saydam gri (yalnız yakalanır, sonuca girmez) · ÇİZİLEN çizgi mürekkep mavisi ve daha kalın · seçili turuncu · imlecin altındaki yeşil · kırpılacak parça siyah kesikli (kırmızı kenarın üstünde de okunur). */
+/* ÇİZGİ DİLİ:
+   yüzün KENDİ kenarı KIRMIZI · REFERANS çizgi çok saydam gri (yalnız yakalanır, sonuca girmez) · ÇİZİLEN çizgi mürekkep mavisi ve daha kalın · seçili turuncu · imlecin altındaki yeşil · kırpılacak parça siyah kesikli (kırmızı kenarın üstünde de okunur). */
 const COL = { face: '#dc2626', floor: '#57534e', guide: '#6b7280', ink: '#1d4ed8', sel: '#ea580c', hi: '#0f766e', ghost: '#ea580c', rubber: '#8a8580', del: '#111827', track: '#0f766e', axisX: '#b91c1c', axisY: '#15803d', hover: '#c2410c', result: '#0f766e' };
 const LW = { guide: 1.7, face: 2.2, ink: 2.8, sel: 3.4, hi: 3.6 };
 const UI_FONT = "'Inter','SF Pro Text',system-ui,sans-serif";
@@ -133,7 +133,7 @@ function spacePickOf(h: SpaceHost, hit: THREE.Intersection): FacePick | null {
   return pickOn(hit, { id: h.id, kind: 'space', bodyId: h.id, hostM: h.m, frame: h.whole, ref: { spaceId: h.id }, label: n => `${hostName(h.kind)} · ${side(n)}`, cube: h.geo });
 }
 const PLAN_PLANE = { kind: 'face' as const, free: 'ground' as const, origin: [0, 0, 0] as V3, u: [1, 0, 0] as V3, v: [0, 0, -1] as V3, n: [0, 1, 0] as V3 };
-/** Duvarın ÜSTÜNE tıklandı: birbirine bağlı duvarların tümü tek aday (Goker, 27 Ara 2026: "tüm duvar bloğunu tek sefer seçip düzenleyebileyim"). */
+/** Duvarın ÜSTÜNE tıklandı: birbirine bağlı duvarların tümü tek aday. */
 function wallsPickOf(id: string, at: THREE.Vector3): FacePick | null {
   const b = wallPlan().block(id);
   return b && { plane: { ...PLAN_PLANE, label: 'Walls' }, shapeId: b.id, kind: 'space', bodyId: b.id, label: b.ids.length > 1 ? 'All walls' : 'Wall plan', key: `@walls|${b.id}`, center: b.center, normal: new THREE.Vector3(0, 1, 0), up: new THREE.Vector3(0, 0, -1),
@@ -146,7 +146,7 @@ function topPickOf(id: string, at: THREE.Vector3): FacePick | null {
     extent: b.size * 0.95, highlight: b.geo, hostM: new THREE.Matrix4(), at: at.clone(), cube: b.wire, top: id };
 }
 const topPlane = (y: number) => ({ ...PLAN_PLANE, origin: [0, y, 0] as V3, label: 'Worktop' });
-/** SERBEST ÇİZİMİN DÜZLEMİ (Goker, 27 Ara 2026: "ground, front demeye gerek yok"): adı sorulmaz, bakıştan bulunur — tam karşıdan (ön, arka, yan)
+/** SERBEST ÇİZİMİN DÜZLEMİ: adı sorulmaz, bakıştan bulunur — tam karşıdan (ön, arka, yan)
  *  bakılıyorsa görülen cephe, bütün öteki bakışlarda zemin. Hep dünya sıfırından geçer: yarım kalan çizim aynı düzlemde bulunur. */
 function freePlane(): Omit<DraftPlane, 'id'> {
   const pose = sceneApi.pose?.(), d = pose ? pose.pos.clone().sub(pose.target).normalize() : new THREE.Vector3(0, 1, 0), base = { ...PLAN_PLANE, label: 'Free drawing' };
@@ -390,8 +390,7 @@ const PlaneEntities: React.FC<{ matrix: THREE.Matrix4; ents: Entity[]; faceLines
     );
   });
 // ── SONUÇ ÖNİZLEMESİ: yüze uygulanınca ne olacağı TARANARAK gösterilir ──
-/* Goker, 26 Ara 2026: "panele şekil verirsem ne olacağını bana tarayarak göster, nasıl bir şekil çıkacağını; pocket olacaksa ayrı göster".
-   KALAN şekil yeşil eğik tarama · KESİLİP GİDEN kırmızı ters tarama · CEP kehribar çapraz tarama + derinliği. Bölgeler üretimin kuralıyla bulunur
+/* KALAN şekil yeşil eğik tarama · KESİLİP GİDEN kırmızı ters tarama · CEP kehribar çapraz tarama + derinliği. Bölgeler üretimin kuralıyla bulunur
    (Geometry.applySketchFeatures: Shape = yüz ∩ profil · Cut = yüz − profil; iç içe döngüde tek sıra ada / delik, aynı sıradakiler birleşir):
    döngüler dışbükey parçalara ayrılır, parçalar birbirine kırpılır — şablon tamponu gerekmez (odak geçişinin hedeflerinde şablon yok). */
 type Poly = { p: number[]; b: [number, number, number, number] };   // dışbükey, saat yönünün tersine: x0,y0,x1,y1,…
@@ -1177,7 +1176,7 @@ function finishTopOutline(save: boolean): string | null {
   return null;
 }
 // ── PANELİN BÜKÜM ÇİZGİSİ (ModuleTools › Panel bükme › Draw) ──
-/* Goker, 31 Ara 2026: "2. mod bükümün çizerek olsun, sketch ile". Tezgah hattıyla aynı düzen: panel KENARDAN (kesit) açılır — x = panel boyunca,
+/* Tezgah hattıyla aynı düzen: panel KENARDAN (kesit) açılır — x = panel boyunca,
    y = dış yüzden dışa. Panelin düz kesiti referans çizgi olarak durur (yakalanır, sonuca girmez); çizilen TEK sürekli çizgi panelin dış yüzünün
    yeni hattıdır (uçlara varmıyorsa ucundan teğet sürer). Update paneli büker; düz tek çizgi paneli düzleştirir. Sahibi ModuleTools'tur. */
 export interface BendDraw {
@@ -2159,8 +2158,7 @@ export const PANEL_CSS = `
   .dp-root{font-family:${UI_FONT};color:${P.ink};user-select:none}
   .dp-scroll::-webkit-scrollbar{width:10px}
   .dp-scroll::-webkit-scrollbar-thumb{background:rgba(60,50,40,0.18);border-radius:99px;border:2.5px solid transparent;background-clip:padding-box}
-  /* YUVA STANDARDI (Goker, 22 Ara 2026: "duvar çizmek, malzeme yöneticisi gibi yeni arayüzlerde başlıklar hızlı gövde / aksesuar arayüzleri
-     gibi olsun"): sol yuvadaki paneller (Space · Sketch · Materials · Catalog) Edit kenar çubuğunun diliyle konuşur — üstte EYLEM ÇUBUĞU
+  /* YUVA STANDARDI: sol yuvadaki paneller (Space · Sketch · Materials · Catalog) Edit kenar çubuğunun diliyle konuşur — üstte EYLEM ÇUBUĞU
      (şeftali kutuda simge + BÜYÜK HARF ad, sağda düğmeler), altında BAŞLIK BANTLARI (orta ton bant, solda çizgi), bantların altında yumuşak
      hücreler. Değerler Ui.tsx'teki .yago-actbar / .yago-cmd-group-head / .yago-cell ile aynıdır. */
   .yd-bar{display:flex;align-items:center;gap:6px;min-height:44px;padding:6px 6px 6px 10px;box-sizing:border-box;background:#fbfaf7;

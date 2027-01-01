@@ -269,7 +269,7 @@ const ERP_CSS = `
   @media (prefers-reduced-motion: reduce) { .erp-fade, .erp-slide, .erp-pop { animation: none; } }
 `;
 
-/* KÜÇÜK EKRAN (8" tablet — Goker, 26 Ara 2026): ölçek uygulanmış piksel (main.tsx › EKRAN ÖLÇEĞİ). `tight` yatay tablet: iş listesinde küçük resim
+/* KÜÇÜK EKRAN (8" tablet): ölçek uygulanmış piksel (main.tsx › EKRAN ÖLÇEĞİ). `tight` yatay tablet: iş listesinde küçük resim
    çekilir · `narrow` dikey tablet / telefon: sol menü başlıktaki "Menü" düğmesine girer, listede proje / miktar / termin ad altına iner —
    "Çizime başla" ve satır düğmeleri yana kaydırmadan hep görünür. */
 const useErpWidth = () => {

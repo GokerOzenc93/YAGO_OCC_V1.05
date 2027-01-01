@@ -58,8 +58,7 @@ export type Shape2 = LineS | CircleS | ArcS | EllipseS | PlineS;
 /** sa: çözümün çizildiği yönden saptırdığı kenarların TASARIM yönü (radyan, sıra = segsOf) — ölçüler tutarlı olunca kenar o yöne döner. */
 export type Entity = Shape2 & { id: string; plane: string; pb?: (PtPref | undefined)[]; re?: string; ref?: boolean; sd?: (string | undefined)[]; fx?: number;
   sa?: (number | null | undefined)[]; cl?: boolean };
-/** cl: REFERANS (yardımcı) ÇİZGİ — Goker, 26 Ara 2026: "referans çizgi de çizebileyim, çok şeffaf gri; tüm çizim araçlarını kullandır; sonucu etkilemesin,
- *  sadece kesişimlerini yakalayabileyim". Profile, sonuç taramasına, ölçü çözümüne girmez; yakalanır ve kırpmada kesen kenar olur; adımla birlikte
+/** cl: REFERANS (yardımcı) ÇİZGİ Profile, sonuç taramasına, ölçü çözümüne girmez; yakalanır ve kırpmada kesen kenar olur; adımla birlikte
  *  saklanır (SketchFeature.guides). */
 export type GeoStyle = 'ghost' | 'rubber' | 'hi' | 'del' | 'track';
 /** Geçici çizim (önizleme): nesne biçimi + stil, veya seçim penceresi. */
@@ -1384,8 +1383,7 @@ export interface DraftState {
 export interface DraftFace { planeId: string; dx: number; dy: number; w: number; h: number; vars: Record<string, number>; /** serbest düzlem: bağlanacak yüz kenarı yok (w = h = 0) */ free?: boolean }
 export interface DraftIsolate { targetId: string; bodyId: string; kind: 'panel' | 'body' }
 /** Yüze uygulama: Shape (profil kalır) · Cut (boydan boya) · Pocket (cut + derinlik). Çizim hep PARAMETRİKtir: her nokta kenara / formüle,
- *  her kenar ölçüye bağlanabilir (Goker, 26 Ara 2026: "parametrik mod, noktalı olan kalsın sadece" — tek çapa + uzama kipi arayüzden kalktı;
- *  o kipte saklı eski adımlar üretimde aynen çalışır, düzenlenip kaydedilince parametrik olur). */
+ *  her kenar ölçüye bağlanabilir (tek çapa + uzama kipi arayüzden kalktı; o kipte saklı eski adımlar üretimde aynen çalışır, düzenlenip kaydedilince parametrik olur). */
 /** body: profilden yeni gövde (referans küp) — serbest düzlemde ve duvar / kolon / kiriş yüzünde. */
 export interface SketchApply { op: 'cut' | 'shape' | 'body'; through: boolean; depth: number }
 const DYN0 = { len: null, ang: null, field: 'len' as const };

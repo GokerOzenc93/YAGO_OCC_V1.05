@@ -6,7 +6,6 @@
 import { create } from 'zustand';
 
 /* ───────────────────────────── EKRAN ÖLÇEĞİ ─────────────────────────────
-   Goker, 26 Ara 2026: "8 inç tablete kadar desteklesin; 10,5 inç altına düşünce her şey bir tık daha küçülsün; web sayfasına sığsın".
    Pencere `FIT_W` × `FIT_H`den küçükse arayüzün TAMAMI (yazı, düğme, panel, sahne) orantılı küçülür — en çok `MIN_SCALE`e kadar. Ondan da darsa
    düzen değişir (store.useChrome: başlık sadeleşir → telefon kipi; Ui › COMPACT_W: kenar çubuğu incelir).
    İki yol, aynı sonuç:
@@ -95,7 +94,6 @@ const zoomWorks = (() => {
 })();
 
 /* ───────────────────────────── DOKUNMATİK EKRAN ─────────────────────────────
-   Goker, 26 Ara 2026: "fareyle yapılan şeyleri dokunmatik ekranda da yapabileyim".
      tek dokunma            sol tık (önce imleç oraya "gelir": yalnız üzerine gelince hesaplanan önizleme / yakalama da çalışır)
      tek parmakla sürükleme görünümü döndürür (OrbitControls)
      iki parmak             kaydırır + yakınlaşır; bırakınca hiçbir şey SEÇİLMEZ
@@ -320,7 +318,7 @@ export function openKeys(): void {
 }
 
 /* ───────────────────────────── BACKSPACE = ESC ─────────────────────────────
-   Goker, 26 Ara 2026: "esc yerine backspace'e basınca da esc görevi görsün, bazı tablet klavyelerinde esc yok". Yazı yazılan kutuda ve araca yazılmış
+   Yazı yazılan kutuda ve araca yazılmış
    bir değer varken Backspace karakter siler; silinecek bir şey yoksa Esc'tir. Sahnenin üstündeki değer kutusunda (ok, ölçü) kutu boşsa yine Esc. */
 /** Backspace'in o an kendi işi olan yerler (yazılmış değer, geri alınacak duvar noktası). */
 export const backspaceBusy = new Set<() => boolean>();

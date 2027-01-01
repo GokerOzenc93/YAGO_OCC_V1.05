@@ -1,4 +1,4 @@
-/* DUVAR · KOLON · KİRİŞ ÜZERİNE ÇİZİM (Goker, 26 Ara 2026: "sketch sadece referans küpe değil duvar, kolon, kirişe de yapılabilsin").
+/* DUVAR · KOLON · KİRİŞ ÜZERİNE ÇİZİM.
    Adım, gövde / paneldekiyle AYNI biçimdedir (`SketchFeature`: yüz yönü + yüz çerçevesinde nesneler + bağlar) ve nesnenin kendisinde durur
    (`SpaceWall.sk` …) → geri alma, kayıt ve kopyalama ayrıca iş istemez. Yüz çerçevesi her üretimde nesnenin KESİLMEMİŞ ağından okunur: duvar
    uzayınca / taşınınca çizim bağlı olduğu kenara göre yerini korur. Katı burada ağ çekirdeğiyle kesilir (CutWorker.cutMeshByPrisms, birkaç ms).

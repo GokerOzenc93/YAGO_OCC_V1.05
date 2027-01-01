@@ -1,5 +1,5 @@
 /* ═══════════════════════════════════════════════════════════════════════════════════════════════════════════════
-   YAGO PANEL — CRM · STOK · DEPO · SATIN ALMA · İHTİYAÇ PLANLAMA (Goker, 31 Ara 2026: "CRM sürecinden stok yönetimine kadar")
+   YAGO PANEL — CRM · STOK · DEPO · SATIN ALMA · İHTİYAÇ PLANLAMA
    ───────────────────────────────────────────────────────────────────────────────────────────────────────────────
    AKIŞ   görüşme / takip → satış hunisi (ana listedeki süreçler) → sipariş onayı → çizim kaydedilince işin ihtiyacı kendiliğinden çıkar →
           İhtiyaç Planlama (ihtiyaç − eldeki − yoldaki = eksik) → satın alma siparişi → mal kabul (raf adresine) → üretime çıkış.

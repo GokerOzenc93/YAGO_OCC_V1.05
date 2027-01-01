@@ -1,11 +1,6 @@
 /* ═══════════════════════════════════════════════════════════════════════════════════════════════════════════════
    MODÜL ARAÇLARI — sahnedeki dolabın (modülün) taşıma · döndürme · noktadan noktaya · kopyalama araçları ve sağ tık menüsü.
    ───────────────────────────────────────────────────────────────────────────────────────────────────────────────
-   Goker, 22 Ara 2026: "dolabın taşıma modunda okların ucuna tıklayınca aynı panelde olduğu gibi gideceği yeri efektle göster; rotate edince de;
-   gizmo ile move ettiğimde yöne tıklayıp değer gireyim; sol tık ile basılı tutarsam taşıdığım eksen yönünde snap etsin; tam ortasına bir düğme
-   daha koy — ona basılı tutarsam baştan modül yerleşiyormuş gibi snap modu aktif olsun; copy, move, point to point, dimensions gibi düğmeleri
-   sağ tık menüsüne çıkar; menü yuvarlak, dağılan düğmeler olsun."
-
    TAŞIMA (Move)        altı ok (modülün kendi eksenlerinde). OKA TIK → mesafe yazılır, gideceği yer akan hayalet çizgilerle görünür, Enter uygular.
                         OKU SÜRÜKLE → modül o eksende kayar; komşu modülün yüzüne / hizasına, duvara, zemine yakalanır.
                         ORTADAKİ DÜĞMEYİ SÜRÜKLE → katalogdan yerleşir gibi: imleci izler, duvara ve komşu dolaba yapışır (CatalogService.solvePose).
@@ -15,7 +10,6 @@
    BASILI TUTUP TAŞIMA  araç seçmeden: seçili modüle basılı tut + sürükle (HoldMove · freeDrag); beklemeden sürüklemek görünümü döndürür.
    SEÇİLENİ SİL         araç çubuğundaki çöp kutusu + Delete tuşu (deleteTarget).
    SAĞ TIK MENÜSÜ       modül kipinde modülün üstünde, sürüklemeden sağ tık: imlecin çevresine dağılan yuvarlak düğmeler (ModuleRadialMenu — CadApp'te, tuvalin dışında).
-
    TEK YAZIM: modülün yeri / dönüşü yalnız `placeModule` → store.updateShape ile değişir (gövde + panelleri + yerleşmiş çekmece kasaları + grup
    üyeleri AYNI yazımda). Sürükleme sırasında sahne grupları canlı oynatılır (LiveMove); bırakınca da vazgeçince de gruplar depodaki dönüşüme
    geri alınır — yarım hareket sahnede kalmaz (eski TransformControls taşımasında sürükleme yarıda kesilince küp ve aksesuarları bir yerde,
@@ -443,7 +437,7 @@ const dragGuide = (drag: ModDrag): SceneToolStatus => ({
     : drag.kind === 'axis' ? `sliding along ${AXIS_DISPLAY[drag.axis ?? 'x+']} — it snaps to modules, walls and the floor` : 'following the pointer — near a wall or a module it snaps, as when it is placed'),
   keys: [gk('Release', 'place'), gk('Esc', 'cancel')],
 });
-/* ───────── BASILI TUTUP TAŞIMA (Goker, 27 Ara 2026: "modüle basılı tutup sol tıkla modülü snapleyebileyim") ─────────
+/* ───────── BASILI TUTUP TAŞIMA ─────────
    Araç seçmeden: SEÇİLİ modüle sol tuşla `HOLD_MOVE_MS` basılı tutulur (kutusu turuncu yanar), sürüklenince katalogdan yerleşir gibi gider.
    Beklemeden sürüklemek eskisi gibi görünümü döndürür — kamera çevrilirken dolap yanlışlıkla kaymaz. */
 const HOLD_MOVE_MS = 220;
@@ -810,7 +804,7 @@ export function FaceRolePick(): null {
   }, [on, gl, get]);
   return null;
 }
-/** PANEL KİPİNDE SAĞ TIK = DÜZENLE (Goker, 23 Ara 2026: "menü açılmasın, soldaki bardan edit demek olsun"): seçili (turuncu) parça imlecin altındaysa o,
+/** PANEL KİPİNDE SAĞ TIK = DÜZENLE: seçili (turuncu) parça imlecin altındaysa o,
  *  değilse en öndeki parça sol bardaki kartında açılır. Altta panel yoksa bir şey olmaz. */
 function editPanelUnder(three: Three, x: number, y: number): void {
   const rc = new THREE.Raycaster(); rc.camera = three.camera;
@@ -901,7 +895,7 @@ export function ModuleToolsLayer(): JSX.Element | null {
         if (!d || e.button !== 2 || Math.hypot(e.clientX - d.x, e.clientY - d.y) > 4 || taken()) return;
         const st = useAppStore.getState();
         if (st.panelSelectMode) { editPanelUnder(get(), e.clientX, e.clientY); return; }
-        // Menü YALNIZ modül kipinde, bir modülün üstünde açılır (Goker, 25 Ara 2026: "context menü sadece modül seçiminde sağ tık yapınca olsun").
+        // Menü YALNIZ modül kipinde, bir modülün üstünde açılır.
         const id = moduleUnder(get(), e.clientX, e.clientY); if (!id) return;
         // Menünün hedefi seçilir (hangi dolap olduğu sahnede görünsün).
         if (st.selectedShapeId !== id) { st.selectShape(id); st.selectSecondaryShape(null); }
@@ -932,9 +926,9 @@ export function ModuleToolsLayer(): JSX.Element | null {
 }
 
 // ═════════════════════════════════════════════════ 3. SAĞ TIK MENÜSÜ ═════════════════════════════════════════════════
-/* İmlecin çevresine DAĞILAN yuvarlak düğmeler (Goker: "yuvarlak gibi dağınık düğmeler, alphacam sağ tık menüsü gibi"). Düğmeler tıklanan
+/* İmlecin çevresine DAĞILAN yuvarlak düğmeler. Düğmeler tıklanan
    noktadan sırayla fırlar; adı düğmenin dış yanında durur (ikon tek başına anlaşılmıyor), üzerine gelinince açıklaması durum çubuğunda.
-   Modülün üstünde: Move · Rotate · Turn 90° · Copy · Point to point · Edit · Delete. Ölçü araçları üst çubukta (Goker, 25 Ara 2026: menüden kalktı). */
+   Modülün üstünde: Move · Rotate · Turn 90° · Copy · Point to point · Edit · Delete. Ölçü araçları üst çubukta (menüden kalktı). */
 interface MenuItem { id: string; label: string; icon: IconName; hint: string; tone?: 'danger'; /** iki basışta çalışır (geri alınamayan iş) */ confirm?: boolean; run: () => void }
 function toModule(id: string, tool: Tool): void {
   const st = useAppStore.getState();
@@ -1022,7 +1016,7 @@ export function ModuleRadialMenu(): JSX.Element | null {
 }
 
 // ═════════════════════════════════════════════════ SEÇİLENİ SİL ══════════════════════════════════════════════════════
-/* Goker, 27 Ara 2026: "seçilen şeyi silmek için delete yerine bir düğme daha koyalım" (bazı tablet klavyelerinde Delete yok). Düğme ve Delete tuşu AYNI şeyi
+/* (bazı tablet klavyelerinde Delete yok). Düğme ve Delete tuşu AYNI şeyi
    siler: gerçekten seçili olanı. Panel kipinde seçili PANEL silinir (eskiden Delete bütün dolabı siliyordu); hiçbir parça seçili değilse dolaba dokunulmaz. */
 interface DelTarget { key: string; label: string; run: () => void }
 function deleteTarget(): DelTarget | null {
@@ -1073,10 +1067,7 @@ export function DeleteButton(): JSX.Element {
 }
 
 // ═════════════════════════════════════════════════ 4. TIKLANAN YERİN ALTINDAKİLER ═════════════════════════════════════════════════
-/* Goker, 23 Ara 2026: "sol tıkla tıklamaya devam ettiğimde alternatif panelleri gezsin; seçenekler kullanıcı dostu olsun — kullanıcılarım
-   ekrandakileri okumayan, bilgisayar bilgisi zayıf insanlar." · "gerçek dolabın dinamik görüntüsü üzerinden olsun, dolabın üzerinde değil kenara
-   doğru kaçsın, fare düğmesi koymaya gerek yok."
-   Her aday DOLABIN GERÇEK GÖRÜNTÜSÜDÜR: sahnedeki geometri ve malzemeyle, o anki bakıştan çizilir (PieceShots), yalnız o parça turuncu; görünüm
+/* Her aday DOLABIN GERÇEK GÖRÜNTÜSÜDÜR: sahnedeki geometri ve malzemeyle, o anki bakıştan çizilir (PieceShots), yalnız o parça turuncu; görünüm
    çevrildikçe resimler de döner. Önden arkaya dizilir, seçili olan turuncu çerçeveli. Şerit dolabın YANINDA durur (yer yoksa kenara yaslanır).
    Resme tık doğrudan seçer; seçilinin kalemi (ya da ona tık) kartını açar. */
 const SHOT = { w: 124, h: 100, wS: 92, hS: 76, pad: 7, bg: '#f7f4ee', fill: '#d9430b', edge: '#8f340a', veil: 0.2, ms: 90 } as const;
@@ -1354,13 +1345,7 @@ export function PanelPickStrip(): JSX.Element | null {
 }
 
 // ═════════════════════════════════════════════════ PANEL BÖLME · BİRLEŞTİRME · BÜKME (Assembly rayı › Split · Union · Bend) ═════════════════════════════════════════════════
-/*
-   Goker, 31 Ara 2026: "bir paneli sonradan bölücü ekleyip bölmeye ihtiyacım var; sonradan bölünen paneller listede 2 satır eklensin; basan ve
-   basılan panelleri otomatik sırasına göre bulsun; bölünen yerine kenarbandı atamasın birbirine değiyorsa, ancak sonradan kısaldıysa otomatik
-   kenarbandı da yerleştirsin. Bu asıl oval bükülmüş panellerde lazım: bölünecek kenarı seçip ölçü gireyim, bükülmüş panelin mesafesinden sanal bir
-   çizgi götürerek bölünecek yeri seçeyim; düz panelde de aynı şekilde. Böldüğüm gibi 2 paneli union da yapabilirim."
-
-   MODEL (store.VirtualFace.split):
+/* MODEL (store.VirtualFace.split):
      · Bölünen panelin her PARÇASI sıradan bir paneldir: kendi VF'si (→ listede kendi satırı, sıradaki yeri = basan / basılan), kendi adımları
        (sonradan kısaltılır / taşınır), kendi bandı ve bağlayıcısı. Parçalar yalnız `split.root`u paylaşır.
      · `split.spans`: parçanın payı. Kesim yeri GÖVDE YÜZÜNÜN o yöndeki ucundan mm olarak saklanır (SplitAt) — gövde ölçüsü değişince kesim o
@@ -1986,8 +1971,7 @@ function UnionTool() {
   );
 }
 
-// ── Bükme (Goker, 31 Ara 2026: "düz bir paneli sonradan bükebileyim … büküm noktasını seçeyim ve bir ölçüde çekiştireyim; ölçü ile ya da bir
-//    noktaya tıklayarak snap ile. 2. mod bükümün çizerek olsun, sketch ile") ──
+// ── Bükme ──
 /* MODEL ve motor: store.PanelBend · PanelEngine › SONRADAN BÜKÜLEN DÜZ PANEL. ARAÇ (üç adım, aşağıda BendTool): önce panel seçilir; sonra o
    panelde imleç gezerken en yakın kenar büküm YÖNÜdür, büküm çizgisi o kenara dik, imleçle kayar (ortaya yaklaşınca ortaya oturur); tık çizgiyi
    tutar → imleç paneli ÇEKER (dış yüzün o noktadaki yeri): ölçü yazılır, ya da sahnede bir köşeye / kenar ortasına gelince oraya oturur; tık /
@@ -2153,7 +2137,7 @@ function beginBendDraw(a: BendAim, eye: V | null): string | null {
   return ok ? null : 'Finish the drawing that is open first';
 }
 
-// ── BÜKÜM ADIMLARI (Goker, 1 Oca 2027: "bükülmeyi panel üzerine bir adım olarak ekle, sonradan değerini değiştirebileyim") — panelin adım
+// ── BÜKÜM ADIMLARI — panelin adım
 //    listesinde (Assembly › PanelSteps) her referans noktası bir satırdır: ölçüsü orada değişir, satır silinince o büküm kalkar. ──
 function bendStepsOf(vf: VirtualFace | undefined | null): BendStep[] {
   const b = vf?.bend;
@@ -2225,7 +2209,7 @@ function BendField({ shown, follow, color, line, name, title, auto, onText, onEn
 }
 type BendSel = { panelId: string; vfId: string; bodyId: string };
 const bendSelOf = (t: Target): BendSel => ({ panelId: t.panel.id, vfId: t.vf.id, bodyId: t.body.id });
-/* ARAÇ — ÜÇ ADIM (Goker, 1 Oca 2027: "önce bükülecek paneli seçtir, sonra bükülecek yeri seçtirmeyi aktif et"):
+/* ARAÇ — ÜÇ ADIM:
      1) PANEL: imlecin altındaki panel çerçevelenir, tık onu seçer (Panel kipinde seçili panel varsa araç onunla açılır).
      2) YER: büküm çizgisi yalnız seçili panelin üstünde imleci izler (önünde başka panel olsa da); kayıtlı bir büküm noktasına yaklaşınca ona
         oturur. Tık o yeri tutar. Bükülmüş panelde yeni yer = yeni referans (panel öncekilerden de geçer), kayıtlı yer = o adımın ölçüsü.

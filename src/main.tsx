@@ -3,8 +3,7 @@
                src/cad  çizim programı (panelden, ana listedeki iş satırından açılır; ilk açılışta yüklenir)
                src/Input.ts  ekran ölçeği, dokunmatik ekran, Backspace = Esc
                src/Cloud.ts  ikisinin ortak kayıt mekanizması (oturum, bulut dosyaları, kütüphane eşitleme) — sunucu: server/worker.js
-
-   ÇİZİM EKRANININ AÇILIŞI (Goker, 22 Ara 2026: "bazen çizim açılmıyor, önizlemeyi yeniden yükleyince açılıyor; açılma süresini kısaltalım"):
+   ÇİZİM EKRANININ AÇILIŞI:
    · ÖN YÜKLEME   Giriş yapılınca hemen çizim programının kodu ve OpenCascade çekirdeği ARKA PLANDA yüklenir; "Çizimi aç"a
                   basıldığında hazırdır.
    · DAYANIKLILIK Kod indirilemezse (geliştirme sunucusu o an paketleri yeniliyor, bağlantı koptu …) birkaç kez yeniden denenir; yine olmazsa sayfa

@@ -1,6 +1,4 @@
-/* KAPAK FORMLARI (Goker, 28 Ara 2026: "kapak formlarını detaylı parametrik şekilde tasarlamak … bıçağı süpürme işlemi olabildiğince optimize
-   ve hızlı olmalı, bir kere modeli oluşturunca model hızlı bir şekilde parametrik davranmalı").
-
+/* KAPAK FORMLARI.
    BIÇAK   Kesiti çizilir (temsili kutunun ön yüzünde; eksen = kutunun dikey ortası, uç = çizimin en alt noktası). Döndüğü için panelde bıraktığı iz
            yalnız eksene uzaklığa bağlıdır: h(r) = o yarıçapta bıçağın en alt noktası (dıştan içe en küçük → oyuk bıçak da doğru iz bırakır).
    İŞLEM   Çizim (Sketch adımı biçiminde: nokta bağları + kenar ölçüleri → her kapak ölçüsünde yeniden çözülür) + bıçak + derinlik + NASIL:
@@ -48,12 +46,12 @@ export const FORM_MODE_SUB: Record<FormMode, string> = {
 /** İŞLEM: çizim + bıçak + derinlik (ifade olabilir) + nasıl. `step`: taramada geçişler arası adım (bıçak çapının yüzdesi). */
 export interface FormOp {
   id: string; cutterId: string; mode: FormMode; depth: string; step?: number; sk: SketchFeature | null;
-  /** ORTAK ÇİZİM (Goker, 28 Ara 2026: "bir çizgiye birden fazla işlem atayabileyim … ayrı bıçakla ayrı derinliklerde"): çizimi taşıyan işlemin kimliği —
+  /** ORTAK ÇİZİM: çizimi taşıyan işlemin kimliği —
    *  bu işlemin kendi `sk`si yoktur (null), o işlemin çizimiyle çalışır. Çizimin sahibinde alan yoktur. */
   from?: string;
   /** Çizimin hangi çizgilerinde gider (çizgi kimlikleri — sketchLineIds). Yoksa: hepsinde, sonradan çizilenler dahil. */
   lines?: string[];
-  /** HANGİ YÜZ (Goker, 29 Ara 2026: "bir kapağın her yüzüne işlem yapabileyim, ön tarafına bir model arka tarafına başka bir model"): yoksa ön yüz.
+  /** HANGİ YÜZ: yoksa ön yüz.
    *  Arka yüzün çizimi kapağa ARKADAN bakarak çizilir (x sağa: önden bakınca sola); derinlik arka yüzden içeri ölçülür. */
   face?: 'back';
 }
@@ -339,7 +337,7 @@ function offsetPoly(src: Poly, d: number, all: Float64Array): Poly[] {
   return runs;
 }
 // ───────── KAPAĞIN BİÇİMİ ─────────
-/** KAPAĞIN BİÇİMİ (Goker, 29 Ara 2026: "kapak şekilli olsa bile modeli parametrik yaptıysam her türlü şekle uyum sağlamalı"): dikdörtgen olmayan
+/** KAPAĞIN BİÇİMİ: dikdörtgen olmayan
  *  kapağın / panelin ön yüzü, form çerçevesinde (0…W × 0…H kutusunun içinde). Form kutuda çözülür; kapağın kenarına paralel çerçeve çizimleri
  *  kutunun değil BİÇİMİN kenarından ötelenir (followOutline); ağ biçime kırpılır, yan yüzler biçimin kenarına kurulur (assemble). */
 export interface FormShape {
@@ -776,7 +774,7 @@ export function advanceField(f: Field, s: FormSolve, done: number, upto: number)
 }
 
 // ═════════════════════════════════════════ 5. AĞ ═════════════════════════════════════════
-/* KESKİN AĞ (Goker, 28 Ara 2026: "yaklaşınca piramit gibi kademe kademe görüyorum … daha kaliteli, net bir sonuç").
+/* KESKİN AĞ.
    Eski ağın köşeleri ızgara düğümleriydi: eksene paralel olmayan her kırık çizgi (gönye birleşimi, yay, çapraz) hücre hücre basamak yapıyordu.
    Şimdi köşeler HÜCRELERİN İÇİNDEDİR (dual contouring): her hücrede bir köşe, hücrenin dört düğümündeki teğet düzlemlerin kesiştiği yere konur →
    · düz / tek düzlemli hücrede köşe ortadadır;
@@ -812,7 +810,7 @@ const SMOOTH_COS = Math.cos(13 * Math.PI / 180);     // köşe normali: yüzün 
 /** BİR YÜZÜN AĞI (ön ya da arka), o yüzün kendi çerçevesinde (z: yüzden içeri ≤ 0): yüzey üçgenleri + iç duvarlar (`cls`: 0 yüzey · 1 duvar), detay
  *  çizgileri ve panelin dikdörtgen kenarındaki sınır parçaları (`rim`: x0,y0,z0,x1,y1,z1,kenar — 0 alt · 1 üst · 2 sol · 3 sağ). Yan yüzleri ve
  *  karşı yüzü `assemble` kurar.
- *  TABAN (Goker, 29 Ara 2026: "operasyon kapak kalınlığı kadar veya daha fazlaysa panel oradan kopacağı için o bölümlerin arkasını boş göster"):
+ *  TABAN:
  *  kesim, karşı yüzün yüzeyine (`other`; yoksa düz arka yüz) ulaştığı yerde biter — orası deliktir. Taban sabit bir düzlem değil karşı yüzün
  *  KENDİ YÜZEYİDİR: iki yüzden açılan oyuklar birbirine kavuşunca delik, ikisinin arakesitinde tam yerinde açılır (kırık çizgi / duvar olarak
  *  çözülür — basamaksız). Tabanda kalan üçgenler yazılmaz; karşı yüzün dik kenarı (taban oradan sıçrar) yüzeyin sınırını tam çizer. */
@@ -1434,7 +1432,7 @@ export function fieldMesh(f: Field, tol = 0.02, shape: FormShape | null = null):
   const t0 = performance.now(), b = f.back && f.back.sl.length ? f.back : null, dead = looseParts(f, b);
   return assemble(f, sideMesh(f, tol, b, dead), b ? sideMesh(b, tol, f, dead) : null, shape, t0);
 }
-/** KOPAN PARÇALAR (Goker, 29 Ara 2026: "operasyon kapak kalınlığı kadar ya da fazlaysa panel oradan kopar"): boydan boya kesim kapağı parçalara
+/** KOPAN PARÇALAR: boydan boya kesim kapağı parçalara
  *  ayırmışsa kapağın kenarına bağlı kalan parça(lar) kapaktır; ortada kalıp düşen parça (çerçevenin içinden kesilen cam yeri gibi) gösterilmez.
  *  Hiçbir parça kenara değmiyorsa (kapak çepeçevre kesilip küçültülmüş) en büyük parça kalır. Döner: düşen düğümler (yoksa null). */
 function looseParts(f: Field, b: Field | null): Uint8Array | null {
@@ -1492,8 +1490,7 @@ export function meshGeometry(m: FormMesh, T = 0): THREE.BufferGeometry {
   g.userData.lines = lineGeometry(m.lines);
   return g;
 }
-/** DETAY ÇİZGİLERİ (Goker, 28 Ara 2026: "çıkan şeklin detayına göre çok ama çok ince bir çizgi at ki model kendini hafifçe belli etsin … ultra ince,
- *  belli belirsiz"): ağın kırık çizgileri ve duvar kenarları, çizgi geometrisi olarak. Sahne bunları tek piksel, çok düşük yoğunlukta çizer (FORM_LINE). */
+/** DETAY ÇİZGİLERİ: ağın kırık çizgileri ve duvar kenarları, çizgi geometrisi olarak. Sahne bunları tek piksel, çok düşük yoğunlukta çizer (FORM_LINE). */
 function lineGeometry(lines: Float32Array): THREE.BufferGeometry {
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.BufferAttribute(lines, 3));
@@ -1579,7 +1576,7 @@ export function shadeField(f: Field, px = 132): string | null {
 // ═════════════════════════════════════════ 6. KÜTÜPHANE ═════════════════════════════════════════
 export const DOOR_FORMS_ID = 'doorForms';
 export const FORM_CUTTERS_ID = 'formCutters';
-/** NEREYE: tıklanan kapaklar · modül · alt dolaplar · üst dolaplar · bütün sahne (Goker: "materialdeki gibi seçileni, alt dolapları, üst dolapları"). */
+/** NEREYE: tıklanan kapaklar · modül · alt dolaplar · üst dolaplar · bütün sahne. */
 export type FormScope = 'click' | 'module' | 'base' | 'wall' | 'scene';
 export const FORM_SCOPES: FormScope[] = ['click', 'module', 'base', 'wall', 'scene'];
 export const FORM_SCOPE_LABEL: Record<FormScope, string> = { click: 'Click', module: 'Module', base: 'Base', wall: 'Wall', scene: 'All' };
@@ -1692,7 +1689,7 @@ function doorVfs(st: St): Set<string> {
   return _doorMemo.vfs;
 }
 export const isDoorPanel = (p: Shape, st: St = useAppStore.getState()): boolean => p.type === 'panel' && doorVfs(st).has(String(p.parameters?.virtualFaceId ?? ''));
-/** FORM ALABİLİR (Goker: "bütün panellerde form alabilir seçeneği olsun, door panel tipinde default seçili gelmeli"): panelin kendi seçimi;
+/** FORM ALABİLİR: panelin kendi seçimi;
  *  seçilmemişse kapak / çekmece önünde açık, öbür panellerde kapalı. */
 export const takesForm = (p: Shape, st: St = useAppStore.getState()): boolean => (typeof p.parameters?.takesForm === 'boolean' ? p.parameters.takesForm : isDoorPanel(p, st));
 export const panelFormId = (p: Shape | undefined | null): string | null => (typeof p?.parameters?.formId === 'string' ? p.parameters.formId : null);
@@ -1754,8 +1751,7 @@ function pump(): void {
   setTimeout(tick, 0);
 }
 const _panelGeo = new WeakMap<THREE.BufferGeometry, { key: string; geo: THREE.BufferGeometry }>();
-/** PANELİN FORM ALAN YÜZÜ, form çerçevesine açılmış (Goker, 29 Ara 2026: "kapak şekilli olsa bile … her türlü şekle uyum sağlamalı; panel büküldüyse
- *  de o şekli sağlamalı; panel radüslü, eğimli dolap kapağı falansa her türlü model uygulanmalı"):
+/** PANELİN FORM ALAN YÜZÜ, form çerçevesine açılmış:
  *  · DÜZ yüz (eksene hizalı ya da eğik duran levha): P = O + x·u + y·v + z·n — n dışa, v yukarı (yatay panelde arkaya), u = v × n (önden bakınca sağa).
  *    Yüz dikdörtgen değilse (gövdenin biçimine kesilmiş kapak, çentikli / eğik kenarlı panel) biçimi `shape`tir; form kutusu yüzün dış kutusudur.
  *  · BÜKÜMLÜ yüz (eğri gövde yüzünün paneli, bombeli kapak): yüz bir doğrultuda (v) düz, ona dik kesitte eğridir → kesit eğrisi yay boyunca AÇILIR:

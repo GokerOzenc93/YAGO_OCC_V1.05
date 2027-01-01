@@ -174,7 +174,7 @@ export async function restoreProject(doc: ProjectDoc, onProgress?: (done: number
 }
 
 /* ───────────────────────────── HAZIR SAHNE (bu tarayıcıda; Cloud.openCache) ─────────────────────────────
-   Goker, 23 Ara 2026: "kaydedilen proje açılırken de hızlı açılsın". Kayıttan ve motorla açılıştan sonra, sahne durulunca, üretilmiş gövdeler
+   Kayıttan ve motorla açılıştan sonra, sahne durulunca, üretilmiş gövdeler
    (ağ + B-Rep baytları + motorun kesici işaretleri) tarayıcıya yazılır. Aynı dosya yeniden açılınca doğrudan sahneye konur. İmza = dosyanın özeti +
    kütüphaneler + program sürümü; biri değiştiyse motor yeniden üretir. Çizim adımı olan panelli gövde saklanmaz (motorun çizim cebi kayıtlarına
    bağlı) — o gövde her açılışta üretilir. */
@@ -269,7 +269,7 @@ async function keepReady(jobId: string, file: Uint8Array): Promise<void> {
 }
 
 /* ───────────────────────────── SIKI PAKET (.yago) + küçük resim ─────────────────────────────
-   Goker, 23 Ara 2026: "proje boyutu minimumda olsun, en sıkı şekilde saklansın". Dosya, çizim dökümüne ÖZEL bir modelle paketlenir: her bitin
+   Dosya, çizim dökümüne ÖZEL bir modelle paketlenir: her bitin
    olasılığı karakter bağlamlarından, JSON'un yapısından (hangi alan, dizinin kaçıncı sayısı, aynı alanın önceki değeri) ve en uzun tekrardan
    kestirilir, aritmetik kodlanır (PAQ ailesi). Ölçüm: gzip'in yaklaşık üçte biri – yarısı. Kayıpsızdır; kayıttan önce geri açılıp karşılaştırılır,
    tutmazsa gzip yazılır. Biçim: "YGO2" + 4 bayt boy + akış. MODELİN HİÇBİR SABİTİ DEĞİŞTİRİLEMEZ (eski dosyalar açılmaz) — gerekirse YGO3 eklenir. */

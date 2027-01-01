@@ -31,8 +31,7 @@ import { wallCollisionSegments } from './Space';
    Çizim sırası: bu katman useFrame önceliği 1 ile ekranı kendisi çizer; görünüş küpü (GizmoHelper) bu kipte önceliği 2 alır ve yalnız
    kendi HUD'unu üstüne basar. Işın izleme kurulamazsa kip raster katmanıyla çalışmayı sürdürür; o da kurulamazsa normal görünüm çizilir. */
 
-/* NETLEŞME (Goker, 18 Ara 2026: "kamerayı sabit bırakıp beklesem bile görüntü pütürlü ve bulanık, netleşmiyor; ne kadar beklersem o kadar
-   fotoğraf kalitesinde olsun"). Bulanıklığın kökü: ışın izleme ekranın ~1,3 MP'lik küçültülmüş kopyasında yapılıp büyütülüyordu (yüksek DPI
+/* NETLEŞME. Bulanıklığın kökü: ışın izleme ekranın ~1,3 MP'lik küçültülmüş kopyasında yapılıp büyütülüyordu (yüksek DPI
    ekranda %50–65 ölçek), dokular 1024 px'e indiriliyordu, kontur tamponu da raster tavanında kalıyordu. Pütürün kökü: 640 örnekte durmak
    (iç mekânda pencereden gelen ışık bu sayıda temizlenmez). Şimdi: tam çözünürlük (iş karolara bölünür, kare kısa kalır), 2048 px doku,
    tam çözünürlük kontur; örnek tavanı 8192 (gürültü √n ile düşer: 640 → 8192 ≈ 3,6 kat temiz); erken örneklerde kenar koruyan gürültü
@@ -239,9 +238,8 @@ type Raster = {
   rig: Rig; edges: Edges;
 };
 /* KONTUR — her iki katmanın da üstüne ince, KESİNTİSİZ hat çizgisi.
-   Goker (18 Ara 2026, 2. tur: "render alırken çizgiler kesik kesik görünüyor; renderda daha net, kusursuz, kaliteli görünsün"). Kök: kontur
-   ekran uzayında, kenar yumuşatmasız (en yakın komşu) normal + derinlik tamponundan 1 piksellik eşikle ÇIKARILIYORDU → eğik kenarda
-   basamak basamak kopan tireler, uzakta eşik altına düşüp kaybolan parçalar. Şimdi çizgiler TÜRETİLMEZ: sahnenin GERÇEK kenar çizgileri
+   Kontur ekran uzayında, kenar yumuşatmasız (en yakın komşu) normal + derinlik tamponundan 1 piksellik eşikle çıkarılırsa eğik kenarda
+   basamak basamak kopan tireler, uzakta eşik altına düşüp kaybolan parçalar. Bu yüzden çizgiler TÜRETİLMEZ: sahnenin GERÇEK kenar çizgileri
    (panel kenarı, duvar hattı — canlı sahnede `userData.rtEdge` işaretli Line2) vektör olarak, çok örnekli (MSAA) bir tampona, vekil sahnenin
    derinliğine göre gizlenerek (arkada kalan kenar çizilmez) çizilir; tampon görüntünün (raster ya da ışın izleme) üstüne basılır.
    Sonuç: kenar yumuşatmalı, her çözünürlükte keskin, kopuksuz çizgi. Tampon yalnız kamera / sahne / boyut değişince yeniden çizilir. */

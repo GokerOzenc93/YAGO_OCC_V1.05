@@ -2505,7 +2505,7 @@ export function confirmVolumePick(shapeId: string, kind: PanelGroup['kind'], pic
     ...(Object.keys(st.placementConnectorSets).length ? { connectorSets: { ...st.placementConnectorSets } } : {}),
   });
   st.setVolumePickMode(null);
-  // Raf / dikme atılınca kartı (raf araları çizimiyle) kendiliğinden açılır (Goker, 12 Ara 2026).
+  // Raf / dikme atılınca kartı (raf araları çizimiyle) kendiliğinden açılır.
   if (made) useAppStore.getState().setSelectedPanelGroupId(made.id);
 }
 
@@ -2984,7 +2984,7 @@ export function panelOrderFor(joins: Record<CornerKey, JoinPass>): { order: Quic
 }
 
 /** Tabanın alt panelin altında bıraktığı yükseklik (ayak / baza); düzde 0. AYAK VARSA (ayaklı taban ya da bazanın altında ayak) yükseklik
- *  ayağın AYAR ARALIĞINA kıstırılır — kütüphanede aralık sonradan değişse de Rebuild aralığın dışına çıkmaz (Goker, 16 Ara 2026). */
+ *  ayağın AYAR ARALIĞINA kıstırılır — kütüphanede aralık sonradan değişse de Rebuild aralığın dışına çıkmaz. */
 export function baseLiftOf(cfg: QuickBodyConfig): number {
   const h = cfg.base === 'plinth' ? cfg.plinth.height : cfg.base === 'legs' ? cfg.legs.height : 0;
   const legs = cfg.base === 'legs' || (cfg.base === 'plinth' && cfg.legs.count > 0);
@@ -3419,7 +3419,7 @@ async function applyQuickBodyInner(shapeId: string, cfg: QuickBodyConfig, opts: 
     };
     // Yerleşim sırası: önce ön kayıtlar, sonra arka; aynı tarafta kontur sırası. Çok kısa kenar kayıt almaz.
     const perFace = faceList.map(f => railEdgesOf(ctx, f.n, f.seed));
-    // KERTİK KENARI kayıt almaz (Goker, 24 Ara 2026: "kertik panelinin önünde kayıt olmamalı"): kolonun / kirişin önündeki kenarda zaten kertik
+    // KERTİK KENARI kayıt almaz: kolonun / kirişin önündeki kenarda zaten kertik
     // paneli durur — arka kayıt kertiğin iki yanında kalır, önüne dolanmaz.
     const onNotchEdge = (e: EdgeRole): boolean => { const f = (e as Partial<RailEdge>).face; return !!f && onNotch(f); };
     /** Komşu kenarda kertik PANELİ mi duruyor (arkalığa çevrilmiş yüz kaydı kısaltmaz). */
@@ -3481,7 +3481,7 @@ async function applyQuickBodyInner(shapeId: string, cfg: QuickBodyConfig, opts: 
       const nb = edges.find(f => f.i === (atStart ? e.prev.i : e.next.i));
       if (!nb) return null;
       if (!(atStart ? e.startConcave : e.endConcave)) {
-        // KERTİK YANI: kayıt hep ARADA durur (Goker, 24 Ara 2026) — kertik paneli dolabın yanı gibi arkaya kadar geçer, kayıt onun iç yüzünde biter
+        // KERTİK YANI: kayıt hep ARADA durur — kertik paneli dolabın yanı gibi arkaya kadar geçer, kayıt onun iç yüzünde biter
         // ve arkalık da kertik paneline (yan panele açtığı gibi) kanal açar. Kural kayıttadır; sıra (baskınlık) değişmez.
         if (onNotchSide(nb)) return { amount: -t };
         const back = reachOf(nb);
@@ -3752,8 +3752,8 @@ async function applyQuickBodyInner(shapeId: string, cfg: QuickBodyConfig, opts: 
   }).join('|');
   // Silinip yeniden kurulan arkalık askı ayarını (aparat + köşeler + kaydırma) kaybetmesin: sırayla yeni arkalığa taşınır.
   const carryHanger = live.map(g => g.hanger);
-  // KERTİK yüzünden yeniden kurulan arkalık DOLABIN ARKALIK AYARINI korur (Goker, 24 Ara 2026: "dolabın arkalık ayarı neyse kertildikten sonraki
-  // arkalık da o ayarda gelsin"): tip, kalınlık, kanal ölçüleri, kenar ilişkileri, ad; arkalık sayısı aynıysa bölmeleri de. Ayar kullanıcının
+  // KERTİK yüzünden yeniden kurulan arkalık DOLABIN ARKALIK AYARINI korur:
+  // tip, kalınlık, kanal ölçüleri, kenar ilişkileri, ad; arkalık sayısı aynıysa bölmeleri de. Ayar kullanıcının
   // arkalık kartında değiştirdiği haliyle gruptadır — hızlı gövde ayarındaki (cfg.back) ilk değerlere dönülmez.
   const carryBack = opts.keepParts ? live.map(g => ({
     placement: g.placement, thickness: g.thickness, setback: g.setback, inset: g.inset, gap: g.gap, name: g.name,

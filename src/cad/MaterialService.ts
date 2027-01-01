@@ -1,10 +1,4 @@
 /* MALZEME YÖNETİCİSİ — çekirdek (arayüz: Materials.tsx).
-   Goker (19 Ara 2026): "panellere, zemine, duvara ya da katmanı farklı herhangi bir nesneye tıklayıp yüzeyinin malzemesini değiştireyim.
-   Her malzeme bir etiketle (başlık) bağlı; başlığa tıklayınca altındaki malzemeler görünsün. Malzemede type bilgisi olsun (ileride type'lara
-   roller atanacak, şimdilik alan açılsın). Desen yönü: önemli / önemsiz — önemliyse parça plakaya o eksende yerleşir (ileride). Yüklenen
-   JPEG'in deseni dikse program içinde sanal olarak X eksenine yatırılsın. Panel okları: desen okun yönünde görünür (ilk atışta doğru gelir);
-   desen önemsizse ok yerleştirmede önemsizleşir ama ölçü listelerinde yönü yine belirler."
-
    VERİ
    · Kategori (etiket / başlık) · malzeme (ad, kategori, type, yüzey = renk | doku, sanal dönüş, gerçek ölçü, desen yönü, yüzey bitişi).
    · Doku her zaman "desen X ekseninde" hâline getirilir: görüntü yüklenince desen yönü kendiliğinden kestirilir (gradyan enerjisi),
@@ -14,15 +8,11 @@
      kiriş `wall:<id>`, zemin `floor`, kapı / pencere parçası `open:<id>:<parça>`.
    · Kütüphane IndexedDB'de (`yago-materials`): `lib` (listeler) + `imgs` (görüntü Blob'ları). İlk açılışta hazır kütüphane gelir (kodla
      üretilen ahşap / mermer / beton / fırçalanmış metal dokuları — dosya / ağ yok, yayında sorun çıkarmaz).
-
    PANEL DESENİ: panel çerçevesinde (dönmüş panel kendi çerçevesine çevrilir) desen ekseni = panelin OK ekseni (liste satırının ilk ölçüsü;
    Turn ile değişir). Kutu izdüşümü: geniş yüzler ve uzun kenarlar desen boyunca, uç kenarlar enine. Her panele kimliğinden türeyen küçük
    bir kaydırma verilir (yan yana iki panel aynı deseni tekrarlamasın). Bantsız (ham) kenarlar dokulu panelde de MDF / yonga kahvesidir:
    köşe rengi ham olan yerlerde doku örneklenmez (RAW_EDGE_OBC).
-
-   ÜST BAŞLIKLAR (Goker, 20 Ara 2026): "My library'deki başlıkları bir üst başlık içine toplayabileyim. Lakeleri normal malzeme gibi ekle — lakeye
-   özel yapı kurma; temel kullanılan lakeleri al, tek yüz / çift yüz ayır. Üst başlıklar: Paneller · Cam · Mekan (zemin, duvar, tezgah, duvar
-   seramiği, yer seramiği) · Metal — hepsinin içi dolu olsun. API ile bağlı kütüphanelerin başlıkları da My library'ninkilerle aynı olsun."
+   ÜST BAŞLIKLAR:
    · Grup (üst başlık) → kategori (başlık) → malzeme. Kategori sürüklenip başka gruba bırakılabilir.
    · Hazır kütüphanedeki dokuların çoğu ÇEVRİMİÇİ BAĞLI (`net`): kutucukta kaynağın önizlemesi (ambientCG topu / Poly Haven karesi), yüzeyde
      önizlemenin ortalama rengi. İlk kullanımda (fırça / Edit / boyama) 1K renk + normal + pürüzlülük + AO indirilir ve malzeme tam doku olur —
@@ -75,7 +65,7 @@ export const finishKey = (v: number) => FINISHES.reduce((b, f) => (Math.abs(f.v 
 export const DEFAULT_TYPES = ['Board', 'Edge band', 'Veneer', 'Lacquer', 'Paint', 'Flooring', 'Wall', 'Tile', 'Countertop', 'Stone', 'Metal', 'Glass', 'Mirror', 'Fabric', 'Leather'];
 
 // ═════════════════════════════════════════ DEPO ═════════════════════════════════════════
-/** UYGULAMA KİPİ (Goker, 19 Ara 2026): Nesneye ata (tıklanan tek nesne) · Modülün katmanına ata (o dolabın / kapı-pencerenin o katmandaki bütün
+/** UYGULAMA KİPİ: Nesneye ata (tıklanan tek nesne) · Modülün katmanına ata (o dolabın / kapı-pencerenin o katmandaki bütün
  *  parçaları) · Katmana ata (sahnede o katmandaki her şey — tek seferde). */
 export type MatMode = 'object' | 'module' | 'layer';
 interface MatState {
@@ -380,8 +370,7 @@ export function rotateMat(id: string): void {
 }
 
 // ═════════════════════════════════════════ ÇEVRİMİÇİ KÜTÜPHANELER (Poly Haven · ambientCG) ═════════════════════════════════════════
-/* Goker (19–20 Ara 2026): "Poly Haven kütüphanesini kur" → "Poly Haven gibi başka ne kullanabiliyorsam API yöntemiyle ekleyelim" → "API ile
-   bağladığım başlıklar da My library başlıklarıyla aynı olsun". Anahtarsız, herkese açık iki CC0 kaynak: Poly Haven (api.polyhaven.com) ve
+/* Anahtarsız, herkese açık iki CC0 kaynak: Poly Haven (api.polyhaven.com) ve
    ambientCG. Sekmeler My library'nin üst başlık / başlıklarını gösterir; başlığın dokuları kaynağın kategorilerinden ve anahtar kelimelerden
    süzülür (`catNet`). Dokuya tık → 1K renk + normal + pürüzlülük + AO indirilir, gerçek ölçüsüyle O BAŞLIĞA malzeme olur; desen yönü
    kendiliğinden X'e yatırılır. ambientCG haritaları tek ZIP'te gelir (tarayıcının DecompressionStream'i ile açılır — ek kütüphane yok). */
@@ -392,8 +381,7 @@ export const NET_SRC: Record<NetSrc, { label: string; page: (id: string) => stri
   acg: { label: 'ambientCG', page: id => `https://ambientcg.com/view?id=${id}`, home: 'https://ambientcg.com/list?type=material' },
 };
 const PH_API = 'https://api.polyhaven.com';
-/* ambientCG: ambientcg.com (API ve /get indirme adresi) tarayıcıya CORS izni VERMİYOR ("MissingAllowOriginHeader" — Goker'in Chrome'unda
-   20 Ara 2026'da denendi). StackBlitz'te Vite proxy de işe yaramaz: WebContainer'ın sunucu istekleri de tarayıcının fetch'inden geçer.
+/* ambientCG: ambientcg.com (API ve /get indirme adresi) tarayıcıya CORS izni VERMİYOR ("MissingAllowOriginHeader"). StackBlitz'te Vite proxy de işe yaramaz: WebContainer'ın sunucu istekleri de tarayıcının fetch'inden geçer.
    İzin veren yalnız CDN'ler: küçük resimler acg-media…, ZIP'ler acg-download… (/get bunlara yönlendirir; klasör adı = <id>_<anahtar>).
    Bu yüzden katalog uygulamayla gelir: public/ambientcg.json (popüler sırada 311 doku, Chrome'da ambientCG sayfasından derlendi) — ızgara ve
    indirme ambientcg.com'a hiç gitmeden CDN'den çalışır. Satır: id | indirme anahtarı | çipler | etiketler | gerçek genişlik (cm, 0 = yok). */
@@ -671,8 +659,7 @@ export function setNetTone(id: string, hex: string): void {
 }
 
 // ═════════════════════════════════════════ LAKE — temel renkler ═════════════════════════════════════════
-/* Goker (20 Ara 2026): "lakeleri normal malzeme gibi ekle, lakeye özel yapı kurma; piyasada temel kullanılanları al, tek yüz / çift yüz ayır".
-   Mobilyada en çok kullanılan RAL Classic tonları (ekran rengi yaklaşık — Wikipedia "List of RAL colours"; bağlayıcı olan RAL kartelasıdır).
+/* Mobilyada en çok kullanılan RAL Classic tonları (ekran rengi yaklaşık — Wikipedia "List of RAL colours"; bağlayıcı olan RAL kartelasıdır).
    Aynı liste iki başlıkta: Single-sided lacquer (yalnız ön yüz lake, `sides: 1`) · Double-sided lacquer (iki yüz lake, `sides: 2`). */
 const LACQUER_RAL: Array<[string, string, string]> = [
   ['9010', 'Pure white', 'F7F9EF'], ['9016', 'Traffic white', 'F7FBF5'], ['9003', 'Signal white', 'F4F8F4'], ['9001', 'Cream', 'EFEBDC'],
@@ -966,7 +953,7 @@ const ACG_SEED: Record<string, AcgRow[]> = {
   ],
 
 };
-/** Poly Haven satırı: kimlik · ad · gerçek ölçü (mm) · ton (api.polyhaven.com'dan doğrulandı, 20 Ara 2026). */
+/** Poly Haven satırı: kimlik · ad · gerçek ölçü (mm) · ton (api.polyhaven.com). */
 const PH_SEED: Record<string, Array<[string, string, number, string]>> = {
   'c-veneer': [['plywood', 'Plywood', 500, '#c8a77c']],
   'c-floor': [['laminate_floor_02', 'Laminate Floor 02', 1700, '#9a7553']],
@@ -1067,8 +1054,7 @@ function seedLibrary(): { groups: MatGroup[]; cats: MatCategory[]; mats: YMat[];
 }
 
 // ═════════════════════════════════════════ HAZIR LEVHALAR (public/boards) ═════════════════════════════════════════
-/* Goker (30 Ara 2026): "bu klasördeki malzemeleri json'daki kategorisine göre bizim programda bir kategori açıp görselleriyle ekle."
-   Dosyadaki 9 kategori (Egger · Kastamonu Entegre · Yıldız Entegre parlak / mat · AGT · Orma · Gizir matte / polyac · RAL) Panels altında birer başlık.
+/* Dosyadaki 9 kategori (Egger · Kastamonu Entegre · Yıldız Entegre parlak / mat · AGT · Orma · Gizir matte / polyac · RAL) Panels altında birer başlık.
    · boards.json: `cats` [kimlik, ad] + satırlar "kimlik|ad|başlık no|#renk ya da @doku|bitiş|B(oard) / L(acquer)[|dönüş|along|across|desen önemli]".
      Düz renkli levhanın görseli yok (yalnız renk); dokular tek tek webp, ilk kullanımda iner.
    · Kütüphane kaydına YALNIZ kullanıcının değiştirdiği levha yazılır (değişmeyen = BOARDS'taki nesnenin kendisi) → kayıt ve bulut eşitlemesi
@@ -1269,7 +1255,7 @@ function rotated(src: HTMLCanvasElement, rot: Rot, max: number): HTMLCanvasEleme
 }
 /** Malzemenin doku kaynağının imzası (değişince doku yeniden kurulur). */
 const texSig = (m: YMat) => (m.surface !== 'image' ? '' : m.img ? `i:${m.img}:${m.rot}` : m.proc ? `p:${JSON.stringify(m.proc)}:${m.rot}:${Math.round(m.along / m.across * 100)}` : '');
-/* PBR HARİTALARI (Goker, 20 Ara 2026: "uygulanan dokuların derinlikleri de olsun — bump haritası ya da başka detaylar, en profesyonel nasılsa"):
+/* PBR HARİTALARI:
    renk + NORMAL (kabartma / derinlik) + PÜRÜZLÜLÜK + AO (gölgelenme). İndirilen dokuda (Poly Haven / ambientCG) gerçek haritalar gelir; yalnız
    renk görüntüsü olan malzemede (yüklenen JPEG, üretilen desen) normal haritası renkten türetilir (parlaklık = yükseklik, Sobel). Bütün haritalar
    aynı sanal dönüşle çevrilir; normal haritasında dönüşle birlikte X / Y bileşenleri de döndürülür (yoksa ışık ters yönden vururmuş gibi olur).
@@ -1455,7 +1441,7 @@ async function renderThumb(m: YMat): Promise<string | null> {
   const rim = new THREE.DirectionalLight(0xfff1e0, 0.9); rim.position.set(2.0, 0.6, -1.4); scene.add(rim);
   scene.add(new THREE.AmbientLight(0xffffff, 0.18));
   const cam = new THREE.PerspectiveCamera(27, TW / TH, 0.1, 20);
-  // Top kareyi ~%92 doldurur — çevrimiçi kütüphanelerin (Poly Haven / ambientCG) önizlemeleriyle aynı ölçek (Goker, 20 Ara 2026).
+  // Top kareyi ~%92 doldurur — çevrimiçi kütüphanelerin (Poly Haven / ambientCG) önizlemeleriyle aynı ölçek.
   cam.position.set(0, 0.06, 2.25); cam.lookAt(0, 0, 0);
   const prev = { tm: r.toneMapping, te: r.toneMappingExposure, pr: r.getPixelRatio() };
   r.toneMapping = THREE.ACESFilmicToneMapping; r.toneMappingExposure = 1.05;

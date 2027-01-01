@@ -506,8 +506,7 @@ function cabSceneOf(template: CabTemplate, legs: boolean): CabScene {
     };
   }
   if (template === 'bay') {
-    // İÇ ÇEKMECE BÖLMESİ (Assembly › Inner drawers) — sihirbazın sahnesindeki gibi (Goker, 14 Ara 2026: "panel tanımlarında da benzer kabin
-    // üzerinden gidelim"): ortadan dikmeyle bölünmüş dolap — SOL gözde iki yanda boşluk + dikme; solda DÜZ kapama, sağda L kapama (düz parça +
+    // İÇ ÇEKMECE BÖLMESİ (Assembly › Inner drawers) — sihirbazın sahnesindeki gibi: ortadan dikmeyle bölünmüş dolap — SOL gözde iki yanda boşluk + dikme; solda DÜZ kapama, sağda L kapama (düz parça +
     // gözün yanına yaslı dönüş). SAĞ gözde ilave kabin (iki yan + üst + alt + kayıtlar). Önler / çekmeceler çizilmez: kuralları kapak ve çekmece
     // kasası sayfalarında.
     const yB = PL + T, yU = H - T, xd = 441, g = 40, rc = 50, zf = D - rc, y0 = legs ? PL : 0, xa = xd + T + 30, xb = W - T - 30, yc = yU - 40;
@@ -4140,7 +4139,7 @@ function StageRig({ api, view, viewKey, refitKey = '', R, onOrtho, fit }: { api:
     const target = right.clone().multiplyScalar(a).addScaledVector(up, b).addScaledVector(dd, dc), half = (hi - dc) * tan;
     return { target, half };
   };
-  /** DÖNERKEN DE SIĞAR (Goker, 25 Ara 2026: "dolap dönerken sahnenin dışına çıkıyor"): sürüklemenin her karesinde o anki yönden yeniden tam
+  /** DÖNERKEN DE SIĞAR: sürüklemenin her karesinde o anki yönden yeniden tam
    *  sığdırılır; yönü OrbitControls yürütür, kullanıcının tekerlekle verdiği yakınlık (sığan kadrajın katı) korunur. */
   const keepFit = (s: RigState, tan: number): RigState => {
     const pts = live.current.view.pts;
@@ -5143,7 +5142,7 @@ const RAIL_GUIDE_W = 332;
      Type → içeriden genel bakış · Cabinet side → yan panelin iç yüzü (ön kenar solda) · Door / Upper / Lower door → kapağın iç yüzü ·
      Hinges → üst kenar + katlanma çizgisi · How many → önden bakış (iki yan).
    Delikler sahnede numaralı noktalardır (tık = seç); seçili deliğin iki ölçüsü sahnede yazılır ve ROZETE TIKLANIP yerinde değiştirilir.
-   Mekanizma Goker'in örnek DWG'sinden çizilir (HingeService.liftModel); delik adımlarında soluklaşır. Adım ayarları: Hinges.LiftStepBody.
+   Mekanizma örnek DWG'den çizilir (HingeService.liftModel); delik adımlarında soluklaşır. Adım ayarları: Hinges.LiftStepBody.
    Sahne çerçevesi: x = sol yan panelin İÇ yüzünden dolabın içine · y = üst panelin ALTINDAN yukarı (aşağısı eksi) · z = ön kenardan öne (içerisi eksi). */
 const LS = { T: 18, W: 600, D: 300, OV: 16.5 } as const;
 const liftStageH = (l: Lift) => (l.kind === 'fold' ? 720 : 440);
@@ -5334,7 +5333,7 @@ function LiftEditor({ draft, setDraft, onSave, onCancel }: LiftEditorProps) {
      Type → köşeye genel bakış (iç tipte içeriden, dış tipte arkadan) · Side panel → yan panelin iç yüzü (arka kenar sağda) ·
      Back panel → arkalığa içeriden bakış (yan panel solda).
    Delikler numaralı noktalardır (tık = seç); seçili deliğin iki ölçüsü ve kertiğin eni / yüksekliği sahnede yazılır, ROZETE TIKLANIP yerinde değişir.
-   Aparat Goker'in örnek DWG'sinden çizilir (HangerService.hangerModel); delik adımlarında soluklaşır. Adım ayarları: Hinges.HangerStepBody.
+   Aparat örnek DWG'den çizilir (HangerService.hangerModel); delik adımlarında soluklaşır. Adım ayarları: Hinges.HangerStepBody.
    Sahne çerçevesi: x = sol yan panelin İÇ yüzünden dolabın içine · y = üst panelin ALTINDAN yukarı (aşağısı eksi) · z = yan panelin ARKA kenarından öne. */
 const HGS = { T: 18, W: 600, D: 300, H: 440, BT: 8 } as const;
 /** Sahnedeki arkalığın arka kenardan payı: iç tipte örnek DWG'deki 12; dış tipte aparatın istediği pay (en az 16). */
@@ -6416,7 +6415,7 @@ function DrawerPanel({ fit, open, anchor }: { fit: DrawerFit; open: boolean; anc
   const rail = plan ? drawerRails.find(r => r.id === plan.railId) : undefined;
   const boxes = rail ? drawerBoxes.filter(b => b.config.type === railBoxType(rail.type)) : [];
   const n = fit.picks.filter(p => fronts.some(f => f.leafId === p.leafId)).length;
-  // ONAYLA UYGULA (Goker: ölçü yazarken her değişiklikte kurmak yavaşlatıyordu): değişiklik anında yan görünüşte ve sahnede HAYALET olarak
+  // ONAYLA UYGULA (ölçü yazarken her değişiklikte kurmak yavaşlatıyordu): değişiklik anında yan görünüşte ve sahnede HAYALET olarak
   // görünür; dolaba kurulum yalnız "Apply" (ya da Enter) ile. "Discard" bekleyenleri bırakır. Paneli kapatmak da bekleyenleri bırakır.
   const pendRows = rows.filter(r => r.dirty), pend = pendRows.filter(r => r.solve.ok && drawerRails.some(x => x.id === r.plan.railId) && drawerBoxes.some(x => x.id === r.plan.boxId));
   const pendKey = pend.map(r => `${r.front.leafId}:${JSON.stringify(r.plan)}`).join('|');
@@ -6459,7 +6458,7 @@ function DrawerPanel({ fit, open, anchor }: { fit: DrawerFit; open: boolean; anc
   const kY = L.a && L.b && side && side.doors.length ? Math.abs(L.b[0] - L.a[0]) / Math.max(1, (L.a[1] ? side.doors[0].y1 : (side.doors[0].y0 + side.doors[0].y1) / 2)
     - (L.b[1] ? side.doors[side.doors.length - 1].y0 : (side.doors[side.doors.length - 1].y0 + side.doors[side.doors.length - 1].y1) / 2)) : 0.8;
   const sideNeed = side ? 80 + 12 + (side.x1 - side.x0) * kY + 8 : 560;
-  // KÜÇÜK EKRAN (Goker, 14 Ara 2026: "kaplayacaksa tam kaplasın"): istenen en sığmıyorsa ya da yanında 120 px'ten ince şerit kalacaksa panel
+  // KÜÇÜK EKRAN: istenen en sığmıyorsa ya da yanında 120 px'ten ince şerit kalacaksa panel
   // kalan ekranı TAM kaplar (sağ kenara kadar).
   const availW = L.vw - L.left, wantW = Math.min(900, Math.max(460, sideNeed + 2 * PADX));
   const W = coverAll ? L.vw : Math.max(200, wantW > availW - 120 ? availW : wantW);
@@ -6662,10 +6661,9 @@ export function AccessoriesPanel() {
 }
 
 /* ═════════════════════════════════ İÇ ÇEKMECE BÖLMESİ SAHNESİ (Assembly › Inner drawers) ═════════════════════════════════
-   Ray düzenleyicisinin sahnesiyle aynı dil (Goker, 13 Ara 2026: "ray gibi bir sahne koy, çekmeceyi önden yandan göstererek dinamik"): seçilen
+   Ray düzenleyicisinin sahnesiyle aynı dil: seçilen
    hacim 3B olarak — dolabın yanları, altı, arkası; dikme / ilave kabin / kapamalar / L dönüşleri (bölmenin PLANI: DrawerService.bayPlan);
-   çekmece önleri; seçilen rayın temsili profili ve kasa. KAPAK ve MENTEŞE ÇİZİLMEZ (Goker, 14 Ara 2026: "kapak görünümüne gerek yok, menteşe
-   koymaya gerek yok"). Front · Side · 3D bakışları (Side = açıklığın ortasından kesit). Ölçüler sahnenin İÇİNDE durur, rozetine tıklanıp yazılır: sol / sağ boşluk, geri çekme, kapamanın geriliği, L dönüşü,
+   çekmece önleri; seçilen rayın temsili profili ve kasa. KAPAK ve MENTEŞE ÇİZİLMEZ. Front · Side · 3D bakışları (Side = açıklığın ortasından kesit). Ölçüler sahnenin İÇİNDE durur, rozetine tıklanıp yazılır: sol / sağ boşluk, geri çekme, kapamanın geriliği, L dönüşü,
    ilave kabinde arka / üst / alt boşluk. Yalnız ATANMIŞ parçalar çizilir (boşluksuz yana hayalet dikme konmaz — kafa karıştırıyordu).
    Sahne koordinatı: x = önden bakışta soldan (0..w) · y = alttan · z = ÖN 0, içeri doğru eksi (ray sahnesiyle aynı: ön +z'ye bakar). */
 export interface BayStageProps {
@@ -6676,8 +6674,7 @@ export interface BayStageProps {
 const BAY_C = { part: '#fbd9bd', partLine: '#c2410c', filler: '#fde3cc', front: '#efe5d3', frontLine: '#a8987f' } as const;
 type BayLook = DimLook;
 /* ÖLÇÜLER — eksenine göre bakışta gösterilir (önden: enine / düşey · yandan: derinlik / düşey · 3B: hepsi). Değer kutuları sahnenin İÇİNDE
-   değil iki yandaki sütunlarda durur, ince bir çizgiyle ölçüye bağlanır (Goker, 14 Ara 2026: "yazılar iç içe, kutucukları başka yere koy, çizgiyle
-   ayrıştır") — sahnede yalnız ölçü çizgisi kalır. */
+   değil iki yandaki sütunlarda durur, ince bir çizgiyle ölçüye bağlanır — sahnede yalnız ölçü çizgisi kalır. */
 type BayDim = StageDim & { patch?: (v: number) => Partial<DrawerBayConfig> };
 function bayStageDims({ w, h, depth, cfg, plan }: BayStageProps, look: BayLook, hint: string | null): BayDim[] {
   const cab = cfg.mode === 'cabinet', t = cfg.thickness, ff = cfg.filler === 'front' && (bayFill(cfg, true) !== 'none' || bayFill(cfg, false) !== 'none'), zu = cfg.recess + (ff ? t : 0);
@@ -6833,8 +6830,7 @@ function DimValueBox({ tag, d, on, onHover, onCommit }: { tag: string; d: StageD
  *  Sahnenin içeriği (ışık, parçalar) `children`; ölçü çizgilerini ve kutuları kabuk çizer. `card` = tuvalin üstüne binen kart (seçili parçanın
  *  seçenekleri): kart açılınca kadraj onun altına iner. */
 const BAY_COL = 118, BAY_BOX_H = 26, BAY_BOX_GAP = 6, CARD_TOP = 38;
-/** Kamera (Goker, 14 Ara 2026: "pan yapamayayım, bir yere kadar uzaklaştırabileyim, temsili küp tam fokuslansın, maksimum oranda sığsın" ·
- *  akşam: "kamerayı döndüremiyorum"): kaydırma YOK, sol sürükle döndürür; dolap + görünen ölçü çizgileri ekrana TAM sığar (üstte bakış
+/** Kamera: kaydırma YOK, sol sürükle döndürür; dolap + görünen ölçü çizgileri ekrana TAM sığar (üstte bakış
  *  düğmeleri, altta kip yazısı payı); tekerlek en çok 1.5 kat uzaklaştırır. */
 const BAY_FIT: StageFit = { inset: { t: 42, b: 30, l: 10, r: 10 }, zoom: [0.3, 1.5] };
 export type DimLook = 'front' | 'side' | '3d';
@@ -6956,7 +6952,6 @@ export function BayStage(props: BayStageProps) {
 }
 
 /* ═════════════════════════════════ HIZLI GÖVDE SAHNESİ (Assembly › QuickBodyPanel) ═════════════════════════════════
-   Goker, 25 Ara 2026: "hızlı gövde arayüzünü iç çekmece gibi dinamik yap; değişiklikleri onun üzerinden yapayım — aynı ayarlar, görsel, sade".
    Dolabın kurulacak hali 3B: yanlar · üst / alt panel ya da traverse'ler · baza · ayaklar · arkalık (kutular Assembly.miniCabinetModel `real`:
    kenar çubuğundaki eski çizimle AYNI kural, gerçek ölçüde). Ölçüler iki yandaki kutularda, tıklanıp yazılır. Parçaya tık = seç (panel → uçları,
    traverse → tipi + ölçüsü); boş traverse yuvasında "+", dört ön köşede birleşim rozeti (tık = değiştir). Parça değişince eski yerinden yenisine
@@ -7024,7 +7019,7 @@ export function QuickBodyStage({ W, H, D, parts, legs, dimsFor, sel, onSel, corn
 }
 
 /* ═════════════════════════════════ KERTİK SAHNESİ (Assembly › NotchCard) ═════════════════════════════════
-   Goker, 24 Ara 2026: "çekmece rayı, ayak ve ilave kabin gibi dinamik, tek bakışta anlaşılır" — kullanıcı okumaz, GÖRÜR: dolabın kendisi 3B,
+   Kullanıcı okumaz, GÖRÜR: dolabın kendisi 3B,
    kolon / kiriş gri, kertik panelleri turuncu. Kamera sorulan yere uçar (NotchStep), seçenek üzerine gelince / tıklanınca parçalar yeni yerine
    KAYAR (NotchService.notchPlannedParts: motorla aynı kural); motor bitince gerçek kutular çizilir. Parçaya dokunmak onu seçer.
    Sahne koordinatı: gövde-yerel, ön hep +z'ye çevrilmiş. */

@@ -64,8 +64,7 @@ export function readDepot(): DepotData {
       ['Askı aparatı', s.hangers.length], ['Kulp', s.handles.length], ['Kapak formu', f.forms.length]],
   };
 }
-/* PANEL › STOK KARTLARI › "Kütüphaneden kart aç" (Goker, 31 Ara 2026: "askı borusu ve LED'lerin stok kartları bağlansın, edit barının içindeki tüm
-   aksesuarların stok kartları da açılsın"): kütüphanedeki her kayıt için hangi kart(lar) açılacak. Kod: üreticinin kodu varsa o ("A + B" iki ayrı kart), yoksa
+/* PANEL › STOK KARTLARI › "Kütüphaneden kart aç": kütüphanedeki her kayıt için hangi kart(lar) açılacak. Kod: üreticinin kodu varsa o ("A + B" iki ayrı kart), yoksa
    kaydın adından. Ray: her BOY ayrı kart. Askı borusu: boru metreyle + iki yan ayak. LED: metreyle. Çekmece kasası yoktur: panelleri zaten levha sayılır. */
 export interface StockHead { id: string; name: string; group: string; /** kendiliğinden seçili gelir */ on: boolean; refs: LibraryRef[] }
 const HEAD_TR: Record<string, string> = { 'Hanging rails': 'Askı boruları', Lighting: 'LED ve spotlar', 'Inside cabinets': 'Dolap içi', 'Drawer inserts': 'Çekmece içi' };

@@ -280,7 +280,7 @@ export function useEscapeOwner(key: string, active: boolean): void {
 }
 
 /* ═════════════════════════════════════ KENAR ÇUBUĞU STANDARDI ═════════════════════════════════════
-   Tek dil, her sekmede aynı (Goker, 12 Ara 2026 — "programı ilk kez kullanan biri anlasın"):
+   Tek dil, her sekmede aynı:
    · GEZİNTİ     — içeriğin üstünde tek şerit (ContextBar): Sekme › seviye › seviye. ‹, Esc ve kırıntı tıkı bir üst seviyeye döner (NavLevel).
    · KOMUT       — 3B'de bir şey bekleyen her araç (yerleştirme, Extrude, Move …) aynı başlıkla açılır (CommandPanel): ne · nerede ·
                    numaralı adımlar · şimdi ne yapılacak · sağda [Close] [✓ Place / Done]. Enter = birincil, Esc = kapat, sahnede sağ tık = birincil.
@@ -330,15 +330,14 @@ const CTX_CSS = `
 @keyframes yagoActBtnsIn{from{opacity:0;transform:translateX(8px)}to{opacity:1;transform:none}}
 @media (prefers-reduced-motion: reduce){.yago-act-title,.yago-act-btns{animation:none}}
 `;
-/* EYLEM YUVASI: komut panelinin / düzenleyicinin onay düğmeleri kenar çubuğunun EN ÜSTÜNDEKİ çubuğa taşınır (Goker, 12 Ara 2026 — başlık
-   yerine "bütün arayüzü onaylayan" düğmeler). Çubuk yoksa (ayrı pencere) düğmeler panelin kendi başlığında kalır. */
+/* EYLEM YUVASI: komut panelinin / düzenleyicinin onay düğmeleri kenar çubuğunun EN ÜSTÜNDEKİ çubuğa taşınır (başlık yerine düğmeler). Çubuk yoksa (ayrı pencere) düğmeler panelin kendi başlığında kalır. */
 let actionSlotEl: HTMLElement | null = null;
 const actionSlotSubs = new Set<() => void>();
 const setActionSlot = (el: HTMLElement | null) => { if (actionSlotEl === el) return; actionSlotEl = el; actionSlotSubs.forEach(f => f()); };
 function useActionSlot(): HTMLElement | null {
   return React.useSyncExternalStore(cb => { actionSlotSubs.add(cb); return () => { actionSlotSubs.delete(cb); }; }, () => actionSlotEl);
 }
-/** ÜST ÇUBUK (Goker, 12 Ara 2026): kırıntı başlığı yok — soldaki düğmeler nerede olunduğunu zaten gösterir. Solda ‹ (bir üst seviye, Esc),
+/** ÜST ÇUBUK: kırıntı başlığı yok — soldaki düğmeler nerede olunduğunu zaten gösterir. Solda ‹ (bir üst seviye, Esc),
  *  sağda o an açık komutun / düzenleyicinin onay düğmeleri (Close · ✓ Place body …). İkisi de yoksa çubuk hiç yer kaplamaz. */
 function ContextBar() {
   const nav = useSidebarNav();
@@ -491,7 +490,7 @@ export function CommandPanel({ icon, kind, sub, guide, primary, secondary, statu
   /** seçili olan (ör. "Volume 2/3 · Box"); `ready` = birincil uygulanabilir */ status?: { text: string; ready?: boolean; title?: string } | null;
   children?: React.ReactNode; data?: string; /** yalnız başlıktan oluşan kısa panel (3B araçları): kaydırırken hep üstte */ sticky?: boolean;
 }) {
-  // Yönerge (adımlar · şimdi ne yapılacak · tuşlar) DURUM ÇUBUĞUNDA (Goker, 12 Ara 2026); burada yalnız tip rozeti için okunur.
+  // Yönerge (adımlar · şimdi ne yapılacak · tuşlar) DURUM ÇUBUĞUNDA; burada yalnız tip rozeti için okunur.
   const modeGuide = useModeGuide();
   const g = guide === undefined ? modeGuide : guide;
   const [nudge, setNudge] = useState(0);
@@ -538,7 +537,7 @@ export function CommandPanel({ icon, kind, sub, guide, primary, secondary, statu
     <div className="yago-cmd" data-command-panel={data ?? kind} onClick={e => e.stopPropagation()} style={sticky ? { position: 'sticky', top: 0, zIndex: 30 } : undefined}>
       <div className="yago-cmd-head">
         {icon && <span className="yago-cmd-icon">{icon}</span>}
-        {/* Açıklama yazısı yok (Goker): ne olduğu ipucunda; seçili olan / ne yapılacak durum çubuğunda. */}
+        {/* Açıklama yazısı yok: ne olduğu ipucunda; seçili olan / ne yapılacak durum çubuğunda. */}
         <div className="yago-cmd-kind" style={{ flex: 1, minWidth: 0 }} title={typeof sub === 'string' ? sub : undefined}>
           {kind}{g?.type && <span style={{ color: GUIDE_CLR[g.type], marginLeft: 6, letterSpacing: '0.02em' }}>{GUIDE_TYPE[g.type]}</span>}
         </div>
@@ -549,7 +548,7 @@ export function CommandPanel({ icon, kind, sub, guide, primary, secondary, statu
   );
 }
 /* İNCE AYAR KATLAMASI: yalnız ÖLÇÜ satırları içindir (hızlı gövdede baza / arkalık kanal ölçüleri, yerleştirmede ad + seçenekler). SEÇİM DÜĞMELERİ
-   ve düğme grupları katlanmaz (Goker, 24 Ara 2026 akşam: "önemli düğme grupları kapanıyor, bunu yapmayalım"). Katlama bir kez açılınca açık kalır
+   ve düğme grupları katlanmaz. Katlama bir kez açılınca açık kalır
    (tarayıcıda saklanır). */
 const FOLD_KEY = 'yago.fold.';
 export function useFold(id: string | undefined, initial = false): [boolean, () => void] {
@@ -652,7 +651,7 @@ export function EditorBar({ kind, name, placeholder, onName, draft, onSave, onDi
   </>);
 }
 
-/* ───────── STOK BAĞLANTISI (Goker, 31 Ara 2026) ─────────
+/* ───────── STOK BAĞLANTISI ─────────
    Kütüphanedeki her kayıt (menteşe, ray, kalkar, askı, kulp, ayak, bağlayıcı, çekmece kasası, sahne aksesuarı, malzeme) panelin STOK KARTLARINA
    buradan bağlanır. İlk soru: "ayrı parça kodları mı, tek takım kodu mu?"
      · Separate parts → stok kartları satır satır (adet: kaydın BİR kullanımı için) — kart seçilir ya da "New card" ile hemen açılır.
@@ -923,13 +922,13 @@ export const SidebarRail: React.FC<{ activeTab: SidebarTab; hasShape: boolean }>
   // Hızlı gövde yerleşmişse düğme pasif: paneller listedeki Body satırından düzenlenir; hepsi silinince yeniden etkin.
   const bodyPlaced = !!sel && s.virtualFaces.some(f => f.shapeId === sel.id && !!f.quickBody);
   const toggle = (on: boolean, set: (b: boolean) => void) => ({ active: on, onClick: () => set(!on) });
-  // Vertex / Subtract / Fillet düğmeleri kaldırıldı (Goker, 27 Kas 2026): gövdenin biçimi Drawing kipinde (Shape / Cut, radüs) verilir.
+  // Vertex / Subtract / Fillet düğmeleri kaldırıldı: gövdenin biçimi Drawing kipinde (Shape / Cut, radüs) verilir.
   const params: RailSpec[] = [
     { key: 'roles', group: 'Faces', label: 'Face\nroles', icon: 'face-roles', active: s.showFaceRoles, onClick: () => s.setShowFaceRoles(!s.showFaceRoles),
       title: 'Show the role of every face on the body (front, rear, left, right, top, bottom, column / beam) — click a face or its label in the 3D view to change it. Panel edges, edge banding and connectors follow these roles' },
     { key: 'param', group: 'Data', label: 'Param', icon: 'param-add', title: 'Add a custom parameter', onClick: () => railActions.addCustomParameter?.() },
   ];
-  // Raf aracı ikiye ayrıldı (Goker, 12 Ara 2026): Shelf = sabit raflar · Adjustable shelf = hareketli raf (pim deliği sırası şeritte).
+  // Raf aracı ikiye ayrıldı: Shelf = sabit raflar · Adjustable shelf = hareketli raf (pim deliği sırası şeritte).
   const vp = (m: 'shelf' | 'divider', adj = false) => s.volumePickMode === m && !s.volumePickGroupId && s.volumePickAdjustable === adj && !s.volumePickBay;
   // İç çekmece bölmesi (hacimden çekmece): hacim seçimi (dikme kipinde, `volumePickBay`) → sihirbaz (`bayDraft`).
   const bayOn = (s.volumePickMode === 'divider' && s.volumePickBay) || !!s.bayDraft;
@@ -946,19 +945,19 @@ export const SidebarRail: React.FC<{ activeTab: SidebarTab; hasShape: boolean }>
     { key: 'bay', label: 'Inner\ndrawers', icon: 'drawer-box', active: bayOn,
       onClick: () => { if (bayOn) { s.setBayDraft(null); s.setVolumePickMode(null); } else s.setVolumePickMode('divider', null, false, true); },
       title: 'Drawers inside a volume behind a hinged door: click the volume, then choose how the hinge is cleared (upright, both sides or an extra cabinet), the filler and the number of drawers' },
-    // "Door" değil: aynı araç çekmece kapaklarını ve boş bölmeleri de yerleştirir (Goker, 10 Ara 2026)
+    // "Door" değil: aynı araç çekmece kapaklarını ve boş bölmeleri de yerleştirir
     { key: 'door', group: 'Covers', label: 'Doors &\ndrawers', icon: 'door', ...toggle(s.doorPickMode, s.setDoorPickMode),
       title: 'click a body face, then divide it and choose a door, a drawer or nothing for each piece (mark door references on panels first to bound it)' },
     { key: 'back', label: 'Back', icon: 'back', ...toggle(s.backPickMode, s.setBackPickMode),
       title: 'Back panel: mark back references on panels, then click the body — each click cycles the candidates, largest first' },
     { key: 'plinth', group: 'Base', label: 'Plinth', icon: 'plinth', ...toggle(s.plinthPickMode, s.setPlinthPickMode),
       title: 'Plinth leg set: click the body — the volume under the bottom panel / below the body is highlighted, click cycles, right-click places' },
-    // Sonradan bölme / birleştirme (Goker, 31 Ara 2026: "edit modunun assembly kısmındaki soldaki düğmelerde olsun, çekmecenin falan en altında").
+    // Sonradan bölme / birleştirme.
     { key: 'split', group: 'Pieces', label: 'Split', icon: 'panel-split', active: s.splitTool === 'split', onClick: () => s.setSplitTool(s.splitTool === 'split' ? null : 'split'),
       title: 'Split a panel in two: point at the panel near the edge you want to divide — a line follows the pointer (along the bend on a bent panel) — click, type the size, Enter' },
     { key: 'union', label: 'Union', icon: 'panel-union', active: s.splitTool === 'union', onClick: () => s.setSplitTool(s.splitTool === 'union' ? null : 'union'),
       title: 'Join two pieces of a split panel back into one: click one piece, then the piece next to it' },
-    // Sonradan bükme (Goker, 31 Ara 2026: "panel bölme ve union ardına panel bükme olsun").
+    // Sonradan bükme.
     { key: 'bend', label: 'Bend', icon: 'panel-bend', active: s.splitTool === 'bend', onClick: () => s.setSplitTool(s.splitTool === 'bend' ? null : 'bend'),
       title: 'Bend a panel: click the panel, click the place to bend, then pull it — type the size or click a corner in the scene. On a bent panel click another place to bend it there too. Draw opens the panel in Sketch to draw the bend' },
   ];
@@ -1193,7 +1192,7 @@ const KEYCAP: React.CSSProperties = {
 };
 
 const KEYCAP_ON: React.CSSProperties = { ...KEYCAP, color: '#9a3412', background: '#fffdf9', border: '1px solid rgba(124,45,18,0.28)', borderBottomWidth: 2 };
-/* TUŞ DÜĞMELERİ (Goker, 26 Ara 2026: dokunmatik): durum çubuğundaki tuş ipuçlarına basılabilir — klavyesiz tablette Esc, Enter, Tab … buradan; fareyle de
+/* TUŞ DÜĞMELERİ (dokunmatik): durum çubuğundaki tuş ipuçlarına basılabilir — klavyesiz tablette Esc, Enter, Tab … buradan; fareyle de
    çalışır. "Press and hold" son dokunulan yerde sağ tıktır; Shift açılıp kapanır (çoklu seçim). "Click", "Drag" gibi hareketler yalnız yazıdır. */
 const KEY_OF: Record<string, string> = { Esc: 'Escape', Enter: 'Enter', Tab: 'Tab', Backspace: 'Backspace', Delete: 'Delete' };
 function KeyHint({ k, t, on }: { k: string; t: string; on: boolean }) {
@@ -1413,7 +1412,7 @@ const OptLabel: React.FC<{ label: string; k: string }> = ({ label, k }) => {
   return <>{label.slice(0, i)}<b style={{ color: '#d9540a', fontWeight: 700 }}>{label.slice(i, i + k.length)}</b>{label.slice(i + k.length)}</>;
 };
 
-/* KOMUT SATIRI KALDIRILDI (Goker, 18 Ara 2026: "komut satırını projemden kaldır, gereksiz çok alan kaplıyor"). Alttaki 38 px'lik şerit yok;
+/* KOMUT SATIRI KALDIRILDI. Alttaki 38 px'lik şerit yok;
    işlevi yerinde: klavye (komut adı / değer yazma, Enter / Boşluk onay ve son komutu yineleme, Esc, Tab, F3 / F8 / F10, Ctrl+Z / Y, Delete)
    görünmez `CommandKeys` dinleyicisinde; yazılan metin, etkin komutun istemi ve seçenekleri durum çubuğunda (`CmdEcho`), nesne yakalama
    düğmeleri durum çubuğunun sağında (`SnapStrip`). Çizimde değer imlecin yanındaki dinamik girişte de görünür (Draft.setTyped). */
@@ -1579,7 +1578,7 @@ export function useAutoDispose(...xs: Array<{ dispose(): void } | null | undefin
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => () => { for (const x of xs) if (x) x.dispose(); }, xs);
 }
-/** SEÇİM KONTURU (Goker, 25 Ara 2026: "duvar, kolon, kiriş, her şey böyle kontur çizgisel seçilsin"): `on` iken grubun içindeki görünen yüzeyler ana sahnede
+/** SEÇİM KONTURU: `on` iken grubun içindeki görünen yüzeyler ana sahnede
  *  ortak konturla çevrilir (Scene.prepareSelection). Paneller ve modüller kendi `userData.sel` işaretiyle gelir. */
 export const selMarks = new Set<THREE.Object3D>();
 export function useSelMark(on: boolean): React.RefObject<THREE.Group> {
@@ -1649,7 +1648,7 @@ const setCmdText = (t: string | ((prev: string) => string)) => {
   if (text !== useCmdLine.getState().text) { useCmdLine.setState({ text }); setTyped(text); }
 };
 // Seçili nesne varken ve yazı bekleyen bir komut yokken Backspace harf silmez, Esc'tir: farkında olmadan basılan harfler (M, V, R …) burada birikiyor,
-// Backspace seçimi ancak hepsi silinince bırakıyordu (Goker, 27 Ara 2026: "ard arda basınca çalıştı").
+// Backspace seçimi ancak hepsi silinince bırakıyordu.
 backspaceBusy.add(() => {
   if (!useCmdLine.getState().text) return false;
   const d = useDraft.getState();
@@ -2110,7 +2109,7 @@ export const Toolbar: React.FC<{ onOpenCatalog: () => void; edit?: React.ReactNo
     </CapHideCtx.Provider>
   );
 };
-/** SEÇİM KİPİ (Goker, 22 Ara 2026: "panel seçim ve modül seçim modunun düğmesini daha anlaşılır hale getir"): iki kip yan yana, adlarıyla. Etkin olan
+/** SEÇİM KİPİ: iki kip yan yana, adlarıyla. Etkin olan
  *  sahnedeki seçim rengini taşır — Module turuncu (bütün blok), Panel çelik mavisi (tek panel). Resim: aynı küp; bütünü dolu / yalnız bir yüzü dolu. */
 const SelectModeSeg: React.FC<{ panel: boolean; compact: boolean; onPick: (panel: boolean) => void }> = ({ panel, compact, onPick }) => (
   <div role="radiogroup" aria-label="What a click selects" style={{ display: 'flex', gap: 2 }}>
@@ -2254,8 +2253,7 @@ const SIDEBAR_WIDTH = 528 + RAIL_W;   // içerik + dikey araç rayı (480'de pan
 /** Accessories › Panel rules açıkken sabit şerit bu genişliğe açılır (büyük dolap görünümü + kenar tablosu); pencere darsa sahneye en az
  *  `SIDEBAR_SCENE_MIN` px kalacak kadar. Başka sekmeye / kategoriye geçince eski genişliğe döner. */
 const SIDEBAR_WIDE = 760 + RAIL_W, SIDEBAR_SCENE_MIN = 380;
-/* KÜÇÜK EKRAN (8" tablet — Goker, 14 Ara 2026: "soldaki bar ekranı tam kaplamasın, panel listesi varken ekranı görebileyim; kaplayacaksa da tam
-   kaplasın"). Pencere `COMPACT_W`den darsa:
+/* KÜÇÜK EKRAN (8" tablet). Pencere `COMPACT_W`den darsa:
    · yalnız PARÇA LİSTESİ görünürken çubuk `SIDEBAR_SLIM` olur (satırda ölçü yazısı gizlenir — Assembly.LIST_CSS) → sahne listenin yanında görünür;
    · bir kart / araç / düzenleyici açılınca olağan enine döner; yanında `COVER_MIN`den az sahne kalacaksa ekranı TAM kaplar;
    · sahnede tıklama bekleyen araçta (Panel, Shelf …) sahneye en az `COVER_MIN` bırakır;
@@ -2474,7 +2472,7 @@ const SIDEBAR_CSS = `
 .bone-skin .yago-cmd-status.is-nudge { color: #c2410c; animation: yagoNudge .42s ease-in-out; }
 .bone-skin .yago-cmd-body { padding: 0 10px 10px 12px; }
 .bone-skin .yago-cmd-bare > .yago-cmd-body { padding-top: 2px; }
-/* GİRİŞ EFEKTLERİ (Goker, 12 Ara 2026): panel aşağıdan gelir; her başlık bandı soldan açılır, altındaki seçenekler sırayla yukarı kayarak dolar.
+/* GİRİŞ EFEKTLERİ: panel aşağıdan gelir; her başlık bandı soldan açılır, altındaki seçenekler sırayla yukarı kayarak dolar.
    Yalnız ilk görünüşte (CSS animasyonu bağlanınca bir kez) — değer değiştikçe tekrarlanmaz. */
 @keyframes yagoPanelIn { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
 @keyframes yagoBandIn { from { clip-path: inset(0 100% 0 0 round 6px); opacity: .4; } to { clip-path: inset(0 0 0 0 round 6px); opacity: 1; } }
@@ -3265,7 +3263,6 @@ export const menuItemClass = (on: boolean) => `w-full h-[24px] pl-2 pr-2.5 flex 
 export const MenuCheck = ({ on }: { on: boolean }) => <Check size={11} strokeWidth={2.4} className={`shrink-0 ${on ? 'text-orange-600' : 'opacity-0'}`} />;
 
 /* ───────── YÜZ ROLLERİ ─────────
-   Goker, 29 Ara 2026: "yüzey rollerini verdiğim arayüzü diğer arayüzlere benzet; sahnede yüzeye ne seçilecek seçememeye başladım, bu özellik çok kritik".
    Tarayıcının yerel açılır kutusu kalktı: rol her yerde AYNI küçük listeden seçilir (Assembly'deki panel rolü listesiyle aynı görünüş) —
      · soldaki satıra tık (bütün satır düğmedir)  · küpteki etikete tık  · "Face roles" açıkken yüzün KENDİSİNE tık (ModuleTools › FaceRolePick).
    Kolon / kiriş seçenekleri yüzün yön rolünü değiştirmez, yalnız o yüze konan panelin tipini belirler. "auto" yazan = otomatik rol (elle seçim kalkar). */

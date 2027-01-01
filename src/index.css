@@ -2,7 +2,7 @@
 @tailwind components;
 @tailwind utilities;
 
-/* SAYFA KAYMAZ (Goker, 26 Ara 2026: "web sayfasına sığmadığı için slider ile hareket ediyor, düğmeler görünmüyor; önüne geçelim"):
+/* SAYFA KAYMAZ:
    uygulama pencerenin tamamını kaplar, sayfanın kendisi hiçbir yönde kaymaz — yalnız kendi içinde kayan listeler kayar.
    Yükseklik 100vh DEĞİL %100: tablette 100vh adres çubuğunun arkasında kalan kısmı da sayar, alt şerit ekranın dışına düşer. */
 html, body, #root { width: 100%; height: 100%; margin: 0; overflow: hidden; overscroll-behavior: none; }

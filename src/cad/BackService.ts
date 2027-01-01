@@ -1222,7 +1222,7 @@ export function confirmBackPick(shapeId: string, pick: BackPick | undefined): vo
   st.setBackPickMode(false);
 }
 
-/* EĞİMLİ ARKA YÜZ (Goker, 27 Ara 2026: "x ile işaretli yere arkalık yerleştiremiyorum … açılı arkalık da panel de yerleşmiyor o arkadaki eğimli yere").
+/* EĞİMLİ ARKA YÜZ.
    Arkalık GRUBU eksene hizalı düzlemde çözülür: levhası, kanal / baskı / sıra kutuları hep o eksenin dikdörtgenidir. Gövdenin arka yüzü eğimliyse
    levha o düzlemde durmaz — dik kurulup gövdeyle kesişince tepede bir şerit kalıyor, çakmada gövdenin arkasında boşlukta duruyordu.
    Eğimli arka yüzde arkalık, YÜZÜN KENDİ DÜZLEMİNDE çözülen ince paneldir (`VF.slopedBack`): bölgesi gövde paneli gibi çözülür (önce gelen

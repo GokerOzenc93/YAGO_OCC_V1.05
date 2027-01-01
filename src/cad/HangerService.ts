@@ -11,7 +11,7 @@
       delikler aynı sonucu okur.
    3) KESİCİLER: yan panele delik silindirleri (`hangerHoleCuttersFor`), arkalığa delik + kertik / oval kutuları (`hangerBoxCuttersFor`).
    4) ARKALIK özelinde ayar (BackGroup.hanger): aparat · köşeler · kaydırma — arkalık kartının yanındaki panelden.
-   Temsili modeller Goker'in örnek DWG'lerindendir (iç · dış askı aparatı): ağ bu dosyada gömülüdür (ayrı paket dosyası yok).
+   Temsili modeller örnek DWG'lerdendir (iç · dış askı aparatı): ağ bu dosyada gömülüdür (ayrı paket dosyası yok).
    Kısıt: dik duran arkalık (dolabın arka yüzü); kutular eksen-hizalı okunur. */
 import * as THREE from 'three';
 import { toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
@@ -42,7 +42,7 @@ export const HANGER_HOLE_MAX = 8;
 const sh = (x: number, y: number, d = 10, depth = 12.5): HangerHole => ({ id: genId('hh'), x, y, d, depth });
 const bh = (x: number, y: number, d: number, len = 0): HangerBackHole => ({ id: genId('hb'), x, y, d, len });
 type HangerNums = Omit<Hanger, 'id' | 'name' | 'kind' | 'createdAt' | 'updatedAt' | 'layerId' | 'brand' | 'code' | 'note' | 'isDefault'>;
-/* Varsayılanlar = ÖRNEK kayıtların ölçüleri (Goker'in iki DWG'si; her biri düzenleyicide değişir):
+/* Varsayılanlar = ÖRNEK kayıtların ölçüleri (iki örnek DWG; her biri düzenleyicide değişir):
      inner — "iç askı aparatı": gövde 61.4 × 41 × 23, üst panele ve arkalığın ön yüzüne dayalı; yan yüzünde iki vida deliği arkalıktan 21 ve 53.4,
              üst panelin 30 altında. Kanca 17.5 genişliğinde, üstten 24'e iniyor → kertik 20 × 30 (DWG'de arkalık kertilmemiş).
      outer — "dış askı aparatı" (Hettich SAH 215 yapısında): 159 boyunda sac, yan panele üç Ø10 pim 32 arayla (üst panelin 69 / 101 / 133 altı).
@@ -107,7 +107,7 @@ export function duplicateHanger(id: string): Promise<void> {
 /** Aparatı ELLE seçmiş arkalık sayısı (varsayılanla gelenler sayılmaz). */
 export const hangerUseCount = (id: string, groups = useAppStore.getState().backGroups): number => groups.filter(g => g.hanger?.hangerId === id).length;
 
-/* HAZIR APARATLAR — üretici kataloglarından (16 Ara 2026). Bu kez föylerin ÇİZİMLERİ görüldü (tarayıcıda, büyütülerek); her kaydın GÜVEN düzeyi:
+/* HAZIR APARATLAR — üretici kataloglarından. Ölçüler föylerin çizimlerinden okundu; her kaydın GÜVEN düzeyi:
      2 = bütün değerler üreticinin çiziminden (yeşil ✓) · 1 = çizimden; bir değer föyde yok, tahmin edildi (sarı !) · 0 = temsili.
    `seen` = çizimden okunan, `guess` = föyde olmayan (ikisi de kaydın notunda yazar).
    Blum — katalog 2022/23 s. 586, "Wall hanging bracket" (gövde 57 × 41 × 18): vidalı 48N0510 — iki vida arkalıktan 14 ve 46 (yan panelin arka
@@ -473,7 +473,7 @@ export function openHangerPanel(g: Pick<BackGroup, 'id' | 'shapeId' | 'hanger'>,
   useAppStore.getState().setHangerFit({ shapeId: g.shapeId, groupId: g.id, label });
 }
 
-// ═════════════════════════════════════════ 5. TEMSİLİ MODELLER (Goker'in örnek DWG'leri) ═════════════════════════════════════════
+// ═════════════════════════════════════════ 5. TEMSİLİ MODELLER (örnek DWG'lerden) ═════════════════════════════════════════
 /* İki DWG'nin (iç_askı_aparatı · askı_aparatı_dış) aparat ağları, kanonik çerçevede: x yan panelin iç yüzünden dolabın içine · y arkalık yüzünden
    dolabın önüne (iç tipte arkalığın ÖN yüzü, dış tipte ARKA yüzü; arkası eksi) · z üst panelin altından yukarı (aşağısı eksi). Köşe noktaları
    0.01 mm adımlı int16, üçgenler uint16 dizin; base64. Ağ küçük olduğu için (3 500 üçgen) kaynakta durur: ayrı paket dosyası yüklenmez. */

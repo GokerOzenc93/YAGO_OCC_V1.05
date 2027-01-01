@@ -702,7 +702,7 @@ export const legModelById = (id: string | null | undefined, st = useAppStore.get
 
 /* ═════════════════════════════ AYAKLAR (Accessories › Legs) ═════════════════════════════
    Ayak = donanımın kendisi + PANELE açılan delikler (dizilim ayrı kayıt: LegPreset). İki tip (LegKind):
-     'rep'   TEMSİLİ ayak — Goker'in örnek DWG'sindeki yapı: yivli taban + ayar mili + boru + kovan + tabla (kare / yuvarlak) + panele giren
+     'rep'   TEMSİLİ ayak — örnek DWG'deki yapı: yivli taban + ayar mili + boru + kovan + tabla (kare / yuvarlak) + panele giren
              pimler; ölçüler `LegRep`, geometri `legRepParts` (sahne ve düzenleyici aynı ağı çizer).
      'model' KENDİ MODELİ — DWG / STL, 3 yuva (Top · Middle · Bottom; `legAssembly`).
    İkisinde de delikler PANELDE girilir (`panelHoles`: ayak ekseninden sağa x, öne z; ön-sol ayak için). `mirror` açıkken sağdaki ayaklarda x,
@@ -785,7 +785,7 @@ export function legDiameter(leg: LegModel | undefined, st: Pick<ReturnType<typeo
   const r = leg.rep ?? LEG_REP_DEFAULT;
   return round1(Math.max(r.footD, r.plateW, r.plate === 'round' ? r.plateW : r.plateD));
 }
-/** AYAR ARALIĞI (Goker, 16 Ara 2026): ayak seçiliyse dolap çizerken ayak yüksekliği [hMin, hMax] dışına çıkamaz — hızlı gövde, serbest ayak
+/** AYAR ARALIĞI: ayak seçiliyse dolap çizerken ayak yüksekliği [hMin, hMax] dışına çıkamaz — hızlı gövde, serbest ayak
  *  seti, Volume okları ve yerleştirme şeridi bununla kıstırır. Ayak yoksa sınır yok (null). */
 export function legHeightRange(leg: LegModel | undefined): { min: number; max: number } | null {
   if (!leg) return null;
@@ -886,7 +886,7 @@ export function legRepParts(repIn: LegRep | undefined, h: number, holes: LegHole
   return out;
 }
 
-/* ───────── HAZIR AYAKLAR — üretici föylerinden (16 Ara 2026; föylerin ÇİZİMLERİ tarayıcıda büyütülerek görüldü) ─────────
+/* ───────── HAZIR AYAKLAR — üretici föylerinin çizimlerinden ─────────
    GÜVEN: 2 = bütün değerler üreticinin çiziminden (yeşil ✓) · 1 = çizimden; bir değer föyde yok (sarı !). Föyde ölçüsü OLMAYAN delik yeri
    uydurulmaz: o kayıt deliksiz gelir, not delikleri numuneden girmeyi söyler.
    Mesan (mesan.com.tr ürün föyleri): Master Baza Ayak 104-01-80 + üst 104-01-68 — üst Ø60 × 22, dört vida deliği Ø4.3, eksenin çevresinde 34 × 34
@@ -1024,7 +1024,7 @@ export async function loadLegLibrary(): Promise<void> {
    Parça → katman bağı parçada (`layerId`); katman silinince bağ düşer. */
 export const LAYER_PALETTE = ['#8a8f99', '#3f3f46', '#b45309', '#0f766e', '#2563eb', '#be123c', '#4d7c0f', '#7c3aed', '#a16207', '#57534e'];
 const DEFAULT_LAYERS: Array<Pick<AccessoryLayer, 'name' | 'color'>> = [{ name: 'Metal', color: '#9aa0a8' }, { name: 'Plastic', color: '#56534f' }];
-/** DOLAP KATMANLARI (Goker, 19 Ara 2026): gövde panelleri "Body", kapaklar ve çekmeceler "Door" katmanında yerleşir. Katman yöneticisinde
+/** DOLAP KATMANLARI: gövde panelleri "Body", kapaklar ve çekmeceler "Door" katmanında yerleşir. Katman yöneticisinde
  *  yoksa adıyla oluşturulur (silinmişse yeniden) — malzeme "katmana ata" bu katmanlarla çalışır. */
 export const CABINET_LAYERS = [{ k: 'body', name: 'Body', color: '#c8b496' }, { k: 'door', name: 'Door', color: '#9b7754' }] as const;
 export function ensureCabinetLayers(): void {

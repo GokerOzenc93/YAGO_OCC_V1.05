@@ -43,8 +43,7 @@ export function listen(target: EventTarget, handlers: Record<string, (e: any) =>
   for (const [t, h] of list) target.addEventListener(t, h, opts);
   return () => { for (const [t, h] of list) target.removeEventListener(t, h, opts); };
 }
-/* TIK ≠ SÜRÜKLEME (Goker, 25 Ara 2026: "fare tıklamalarında döndürme ile seçme davranışlarını aynı tık olmasına rağmen ayıralım … point to point
-   taşımada kamerayı çevirmek istiyorum ama sol tıka basılı tutarken 2. nokta seçiliyor"). KURAL — sahnede nokta / yüz / hacim seçen her araçta:
+/* TIK ≠ SÜRÜKLEME. KURAL — sahnede nokta / yüz / hacim seçen her araçta:
    sol tuş BASILDIĞINDA hiçbir şey seçilmez; birkaç pikselden az oynayıp BIRAKILIRSA tıktır (seçer), sürüklenirse görünüm döner (OrbitControls).
    Araç basışı `pressStart` ile alır (basış kameraya gider, sahne nesnelerine gitmez: Scene › events.filter `pressOwned`), bırakışta `pressStill` sorar. */
 export interface PressAt { x: number; y: number; slop: number }
@@ -497,8 +496,7 @@ export function matchCurvedFaceGroup(center: THREE.Vector3, normal: THREE.Vector
   return best;
 }
 
-/* EĞRİ YÜZÜN BÖLÜNMESİ (Goker, 27 Ara 2026: "önce dikme atıp sonra bombe paneli yerleştirirken dikme o bombe yeri 2'ye bölemiyor, dikmenin içinden
-   geçiyor"). Sırada ÖNCE gelen düz levha (dikme / raf / gövde paneli) eğri yüzü boydan boya kesiyorsa yüz parçalara ayrılır; eğri panel yalnız
+/* EĞRİ YÜZÜN BÖLÜNMESİ. Sırada ÖNCE gelen düz levha (dikme / raf / gövde paneli) eğri yüzü boydan boya kesiyorsa yüz parçalara ayrılır; eğri panel yalnız
    TIKLANAN parçaya yerleşir — düz yüzdeki "tıklanan bölmede kal" kuralının eğri yüzdeki karşılığı. Kararı motor katıda verir (kardeş kesimlerinden
    sonra çıpaya yakın parça — PanelEngine.fitRotatedPanel); buradaki ağ çözümü önizleme ve "bu parça dolu mu" sorusu içindir. Çıpa = VF.center = TIK. */
 /** Düz levhanın kendi çerçevesi (gövde-yerel): kalınlık normali `n` (en büyük yüz), düzlem-içi u / v ve üç eksendeki kapsamı. */
@@ -780,7 +778,7 @@ export async function cutWithTools(base: any, tools: any[], simplify = false, /*
    ATALET, orijinden geçen ALTI eksene göre momentle okunur (X · Y · Z · XY · XZ · YZ köşegenleri = atalet matrisinin altı bileşeni).
    Eskiden `MatrixOfInertia` okunuyordu: küçük OCC derlemesinde (CutWorker › initOpenCascade) `gp_Mat` bağlı değil → çağrı fırlatıyor, iz hep
    null dönüyor, BÜTÜN sonuç depoları (gövde kesişimi, kardeş kesimi, çizim cebi) sessizce boşa çalışıyordu: her üretim her boolean'ı yeniden
-   yapıyordu (27 Ara 2026). İz okunamazsa artık bir kez uyarı yazılır. */
+   yapıyordu. İz okunamazsa artık bir kez uyarı yazılır. */
 interface OcPnt { X(): number; Y(): number; Z(): number; delete(): void }
 interface OcGProps { Mass(): number; CentreOfMass(): OcPnt; MomentOfInertia(axis: unknown): number; delete(): void }
 interface OcExplorer { More(): boolean; Next(): void; Current(): unknown; delete(): void }
@@ -1096,8 +1094,7 @@ export function evaluateExpression(expression: string, context: Record<string, n
 }
 
 // ── GÖVDE PARAMETRELERİ (tip · sınır · seçenek) ──
-/* Goker, 22 Ara 2026: "parametrenin bir tipi olsun — serbest, max-min, açılır liste ve sabit; bu tip modülün parametresi olarak da kaydolsun."
-   W / H / D'nin kuralı `parameters.paramRules`ta, özel parametrenin kuralı kendi kaydında (`rule`) durur; kataloğa modülle birlikte yazılır.
+/* W / H / D'nin kuralı `parameters.paramRules`ta, özel parametrenin kuralı kendi kaydında (`rule`) durur; kataloğa modülle birlikte yazılır.
    Kural TEK yerde uygulanır (applyShapeChanges): Parameters sayfası, katalog önizlemesi ve yerleştirme aynı sonucu verir. */
 export type ParamType = 'free' | 'range' | 'list' | 'fixed';
 export interface ParamRule { type: ParamType; min?: number; max?: number; /** açılır listenin değerleri (küçükten büyüğe) */ options?: number[]; /** W / H / D açıklaması (özel parametreninki kendi `description`ı) */ desc?: string }
@@ -1386,7 +1383,7 @@ export function clipHalfPlane(poly: Point2D[], A: number, B: number, C: number):
   return out;
 }
 export const polyArea = (p: Point2D[]) => signedArea2(p) / 2;
-/** AÇILIŞ İŞARETİNİN SİVRİ UCU nerede (Goker, 13 Ara 2026: eski "uç menteşede" sektör alışkanlığına TERS bulundu): 'handle' = uç KULP
+/** AÇILIŞ İŞARETİNİN SİVRİ UCU nerede (eski kural sektör alışkanlığının tersiydi): 'handle' = uç KULP
  *  kenarında, açık ağız menteşe kenarında (menteşe noktaları da orada durur) · 'hinge' = eski kural. Şema, tip kartları ve 3B işaret bunu okur. */
 export const SWING_APEX: 'handle' | 'hinge' = 'handle';
 /** Kapak açılış işareti noktaları [köşe, tepe, köşe]: menteşe kenarı = dış normali `hinge` yönüne en çok bakan (eşitlikte en uzun) kenar, kulp
@@ -1552,7 +1549,7 @@ export function applyRailExt(
 /* ───────── HIZLI GÖVDE DOĞAL KURALLARI (VirtualFace.quickBand / quickEdges) ─────────
    Parçaya taşıma / extrude adımı yazılmaz: bölge sıradan çözülür, şablonun kuralı çözülen bölgenin kendisine uygulanır. */
 /** Kendi üstüne katlanan (gidip aynı doğrudan geri dönen) köşeleri ve üst üste düşen köşeleri siler. Böyle bir köşe kalırsa kontur dört köşeli
- *  görünmez: üçgenleyici yüzün yarısını atlar, panel ÜÇGEN çizilir (Goker, 24 Ara 2026: kertikte "Runs through"). */
+ *  görünmez: üçgenleyici yüzün yarısını atlar, panel ÜÇGEN çizilir. */
 function dropFolds(verts: THREE.Vector3[]): THREE.Vector3[] {
   const out = [...verts], a = new THREE.Vector3(), b = new THREE.Vector3();
   for (let i = 0, still = 0; out.length > 3 && still < out.length;) {
@@ -2305,8 +2302,6 @@ function canonicalStripFrame(fp: Point2D[]): { c: Point2D; p: Point2D } {
 const stripSide = (pt: Point2D, fr: { c: Point2D; p: Point2D }) => (pt.x - fr.c.x) * fr.p.x + (pt.y - fr.c.y) * fr.p.y;
 
 /* ── KESİN SERBEST BÖLGE — HER BİÇİMDE KONTUR ───────────────────────────────────────────────────────────────────────────────────────
-   Goker, 29 Ara 2026 (iç bükey yay önlü köşe dolabının tabanı): "doğru highlight ediyor ancak panel böyle yerleşiyor ... yüzeye fit edince
-   bari o yüze yayılmalı ... panelin içine de girebiliyor parça ... highlight edilen yüzey de kırık kırık görünüyor".
    Kesin çözüm yalnız eksen-hizalı kontur + dikdörtgen izler içindi (rectilinearFreeRegion). Eğri / eğik konturda bölge IZGARADAN okunuyordu
    (hücre 2 – 20 mm): vurgu basamaklı, "yüzeyin şeklini al" çokgeni basamaklardan oturtma — büyük yüzde hücre panel kalınlığına yaklaşınca
    panel yüze yayılmıyor (2,4 m'lik tabanda %3,4 eksik) ya da komşunun izini atlıyordu; içbükey konturda basma düzlemi kesimini geri alan

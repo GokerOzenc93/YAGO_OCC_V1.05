@@ -189,7 +189,7 @@ export function setBodyFrontAxis(shapeId: string, facing: PlinthFacing | null): 
 }
 /** Yüz rolü üstüne yazma (parametre). Yön rolü (ön / arka / …): otomatiğe eşitse ya da null ise kayıt silinir (yüz otomatiğe döner), özel
  *  görev kalkar. Özel görev (kolon / kiriş): yüzün yön rolü olduğu gibi kalır, yalnız görev yazılır.
- *  HER YÜZ KENDİ KAYDINI TUTAR (Goker, 29 Ara 2026: "yüzeye ne seçilecek seçememeye başladım"): kayıt yüze yön + en yakın merkezle bağlanır. Küçük
+ *  HER YÜZ KENDİ KAYDINI TUTAR: kayıt yüze yön + en yakın merkezle bağlanır. Küçük
  *  basamaklarda (kolon çentiği, iki kademeli köşe) aynı yöne bakan komşu yüz de o kayda yakındır: rol komşuya sıçrıyor, komşuya rol verilince
  *  ilkininki siliniyordu. Artık yazarken bütün yüzlerin bugünkü rolü kendi yerine yeniden yazılır; komşunun kaydına yakın duran otomatik yüz
  *  "otomatik" diye işaretlenir. */

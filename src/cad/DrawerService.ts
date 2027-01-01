@@ -1307,8 +1307,7 @@ export function railExtras(rail: DrawerRail, length: number, lw?: number): RailE
   }
   return out;
 }
-/* METAL YANAK RAYIN KIZAĞINA TAKILIR (10 Ara 2026, Goker: "metal yanak rayın sıfır noktasının, kızağın altında kalıyor; yanak kızağın
-   üzerine takılıyor, bunun mümkünatı yok"): yanağın alt kenarı HER ZAMAN kızağın (taşıyıcının) üstündedir — `RAIL_METAL_SEAT`, rayın
+/* METAL YANAK RAYIN KIZAĞINA TAKILIR: yanağın alt kenarı HER ZAMAN kızağın (taşıyıcının) üstündedir — `RAIL_METAL_SEAT`, rayın
    sıfırından. Serbest ölçü tabanın yanak içindeki yeridir (`sideDrop` ≥ 0); tabanın altı (`lift`) ondan türer: lift = oturma + sideDrop.
    Eski kayıtlarda `lift` ile `sideDrop` bağımsızdı: sideDrop > lift olan ailelerde (MERIVOBOX, LEGRABOX, SmartBox, AlphaBox, FlowBox,
    Vionaro, Nova Pro, Matrix Box) yanak kızağın altına, FlowBox'ta rayın sıfırının da altına iniyordu. */
@@ -1389,12 +1388,11 @@ export function duplicateDrawerRail(id: string): Promise<void> {
    `normalizeRail` içinde "şu boydan şu boya" aralıklarına iner.
    KASA ARALIKLARI: katalog bir ARALIK veriyorsa en küçüğü alınır — yan boşluk (iç genişlik toleransının kasayı en geniş yaptığı uç) ve taban
    girintisi (kanal başlangıcı = yan panelin alt kenarından tabanın altına).
-   DÜŞEY ÖLÇÜLER (9 Ara 2026 yeniden okundu): alt boşluk (kasa yanının altı ↔ rayın altı) 14 ve vida hattı 9 Blum föylerinde açık yazılı;
+   DÜŞEY ÖLÇÜLER: alt boşluk (kasa yanının altı ↔ rayın altı) 14 ve vida hattı 9 Blum föylerinde açık yazılı;
    taban girintisi + 14 = kasa tabanının altı (Blum 560F 26, Samet 24, Hettich 26) — taşıyıcı çizimde tam buraya dayanır. Hettich Quadro'nun
    oluklu taban resminde 26.5 / 12–13 / 9.5 aynı düzeni verir. Dik kanadın (railH) boyu ise hiçbir föyde ETİKETLİ ölçü değil (Blum kesitindeki
    21 / 24.5 yan kalınlığıyla değişir — 16 mm yanda 21, 19 mm yanda 24.5 — yani YÜKSEKLİK DEĞİL, yan panelden kasa yanının içine olan mesafe).
-   10 Ara 2026 (Goker: "rayın demirleri çok kısa, normalde bu demir büyük oluyor"): önceki 21 / 26 bu yanlış okumadan geliyordu. Gizli rayların
-   dolap profili yan panele vidalanan YÜKSEK bir sac kanattır: vidalar alt kısımda (9 / 9.5), kanat kasa yanının alt kenarını (14) bolca geçer.
+   Gizli rayların dolap profili yan panele vidalanan YÜKSEK bir sac kanattır: vidalar alt kısımda (9 / 9.5), kanat kasa yanının alt kenarını (14) bolca geçer.
    Grass Dynapro kesitindeki "min. 38" ve profillerin görünüşü → `RAIL_CONCEALED_H` 38 (T — tahmin; ray düzenleyiciden değişir).
    KAYNAKLAR VE KESİNLİK
      Blum TANDEM 19 mm (17–19 mm yan; 16 mm'lik 550H/560H 18 mm yanı taşımaz): iç genişlik SKW = LW − 49 (+0 / −1.5) → 18 mm yanda yan boşluk
@@ -1447,7 +1445,7 @@ const HAFELE: CatalogPart = { ...ASSUMED, boxShorter: 0, safety: 15, sideGap: (4
 const ARRAY: CatalogPart = { ...ASSUMED, sideGap: 4.5 };
 const DTC: CatalogPart = { ...ASSUMED, sideGap: 21 - CATALOG_PANEL_T };
 const STEP50 = [250, 300, 350, 400, 450, 500, 550, 600];
-/* ARKA KANCA DELİĞİ (gizli raylar; 9 Ara 2026): Blum TANDEM föyleri "Ø6 × 10 bore for hook", yanın iç yüzünden 7, düşeyde 11 (13'lük taban
+/* ARKA KANCA DELİĞİ (gizli raylar): Blum TANDEM föyleri "Ø6 × 10 bore for hook", yanın iç yüzünden 7, düşeyde 11 (13'lük taban
      girintisinin yanında çizili: tabanın altından, yani arka paneldeki çentiğin üstünden); delik arka panelin ARKA yüzüne delinir. Hettich Quadro
      föyünde aynı delik "ø 6 × 10" ve 11 ile geçer (C kancası). Samet, Grass, Häfele, DTC, Array, Yeniler föylerinde ölçü metinden okunamadı:
      aynı platform ölçüsü (Ø6 × 10 · 7 · 11) alındı — `DRAWER_RAIL_DEFAULTS.wood.hook`. Ray düzenleyicide 6. adımdan değişir / kapatılır.
@@ -1478,7 +1476,7 @@ const teleBoxHoles = (nl: number): number[] => TELE_BOX.filter(p => p <= nl - 8)
 type TelePart = CatalogPart & { tele: true; box: (nl: number) => number[] };
 const TELE = (railH: number, sideGap = 13, safety = 1, box = teleBoxHoles): TelePart => ({ tele: true, box, railH, screwY: railH / 2, setback: 2, lift: 0, boxShorter: 0, safety, sideGap, grooveStart: 13 });
 const STEP50_300 = [300, 350, 400, 450, 500, 550, 600], STEP50_700 = [250, 300, 350, 400, 450, 500, 550, 600, 650, 700];
-/* METAL YANAKLI HAZIR RAYLAR (9 Ara 2026) — kaynak ve kesinlik. "K" = üretici föyünden okundu · "T" = föyden okunamadı, benzer sistemden TAHMİN
+/* METAL YANAKLI HAZIR RAYLAR — kaynak ve kesinlik. "K" = üretici föyünden okundu · "T" = föyden okunamadı, benzer sistemden TAHMİN
    (üretimden önce doğrulanmalı; hepsi ray düzenleyiciden değişir). Yükseklikler YANAĞIN ALT KENARINDAN, yandan mesafe dolabın yan panelinin
    iç yüzünden. Çekmece yüksekliği sabittir: arka panel yüksekliği rayın ölçüsüdür.
      Blum TANDEMBOX (antaro / plus): taban LW − 75, arka LW − 87, taban boyu NL − 24 (K); yanak N 68.5 · M 83.6 · K 115.6 (K); sunta arka N 69 ·
@@ -1578,8 +1576,7 @@ const CATALOG_METAL = withInner([
     ['92', 'H 92', 92, 84, [40, 72]], ['115', 'H 115', 115, 107, [40, 72]], ['92g', 'H 92 · railing', 92, 157, [40, 72], [141]], ['115g', 'H 115 · railing', 115, 180, [40, 72], [164]],
   ]),
 ]);
-/** Hazır rayların ESKİ uzun adları ("— telescopic, soft-close, full extension"): kayıtlı raylar bu addaysa kısa ada geçer (Goker, 14 Ara 2026:
- *  "so class dediğimizde belli, isimleri kısa tut"). Kullanıcının değiştirdiği ad korunur. */
+/** Hazır rayların ESKİ uzun adları ("— telescopic, soft-close, full extension"): kayıtlı raylar bu addaysa kısa ada geçer. Kullanıcının değiştirdiği ad korunur. */
 const RAIL_OLD_NAMES: Record<string, string> = {
   'rail-cat-samet-full': 'Samet Smart Slide — full extension',
   'rail-cat-samet-single': 'Samet Smart Slide — partial extension',
@@ -1899,7 +1896,7 @@ export interface DrawerFrontInfo {
   /** kapak grubundaki üye sırası (1'den; önizlemedeki 8.1, 8.2 …'nin ikinci sayısı) */ num: number;
   /** GİZLİ ÇEKMECE YUVASI: aynı kapağın arkasındaki ikinci (kapağa bağlı olmayan) çekmece — `leafId` = kapağın yaprağı + INNER_TAG. */ inner?: boolean;
 }
-/* ───────── GİZLİ (KİLER) ÇEKMECE — çekmecenin İÇİNDE (Goker, 13 Ara 2026) ─────────
+/* ───────── GİZLİ (KİLER) ÇEKMECE — çekmecenin İÇİNDE ─────────
    Bir çekmece kapağına normal ray bağlanır; aynı kapağın arkasına, kapakla ana çekmecenin üstünde kalan boşluğa KAPAĞA BAĞLI OLMAYAN ikinci bir
    çekmece (gizli / kiler çekmecesi) yerleşebilir. Model: "sözde yaprak" — kimliği `yaprak~in`; ayarı (DrawerPlan) ve yerleşmiş birimi (DrawerUnit)
    sıradan çekmece gibidir, `drawerFrontsOf` onu ayarı / birimi OLDUĞU SÜRECE aynı kapağın ikinci önü olarak döndürür. Çözümde kapağın iç
@@ -1961,8 +1958,8 @@ export function drawerFrontBlock(fronts: DrawerFrontInfo[], key: string): string
 /** Son yerleştirmede kullanılan ayar (tarayıcıda saklanır): yeni çekmece bununla başlar — aynı ray / kasa tekrar tekrar seçilmesin. */
 const FIT_LAST_KEY = 'yago.drawerFit.last';
 function fitLast(): Partial<DrawerPlan> { try { return JSON.parse(localStorage.getItem(FIT_LAST_KEY) || '{}') as Partial<DrawerPlan>; } catch { return {}; } }
-/** NORMAL ÇEKMECENİN başlangıç rayı / kasası: ray yıldızlı → son kullanılan → ilk; GİZLİ (kiler) ray ve KİLER kasası hiçbir zaman ilk gelmez
- *  (Goker, 14 Ara 2026: "inner drawers default kiler gizli çekmecesi yerleştiriyor — default çekmece at"). Gizli çekmece rayını innerRailFor'dan alır. */
+/** NORMAL ÇEKMECENİN başlangıç rayı / kasası: ray yıldızlı → son kullanılan → ilk; GİZLİ (kiler) ray ve KİLER kasası hiçbir zaman ilk gelmez.
+ *  Gizli çekmece rayını innerRailFor'dan alır. */
 export function drawerStartPick(st = useAppStore.getState()): { rail: DrawerRail | null; box: DrawerBox | null; last: Partial<DrawerPlan> } {
   const last = fitLast(), normal = (r?: DrawerRail | null) => (r && !railIsInner(r) ? r : null);
   const rail = normal(defaultDrawerRail(st)) ?? normal(st.drawerRails.find(r => r.id === last.railId)) ?? st.drawerRails.find(r => !railIsInner(r)) ?? st.drawerRails[0] ?? null;
@@ -2003,11 +2000,11 @@ const pickedKeys = (fit: Pick<DrawerFit, 'picks'>) => fit.picks.map(p => drawerF
    `frontBottom` = rayın altı kapağın alt kenarından ne kadar yukarıda. Her çekmecede rayın altındaki boşluk aynıdır (DRAWER_CLEAR, 4 mm):
    rayın / kasanın geldiği yerde panel varsa (alt çekmecenin altındaki taban, araya giren raf / kayıt) rayın altı o panelin üstünden 4 mm
    yukarıda, panel yoksa (üstteki çekmeceler) kapağın alt kenarından 4 mm yukarıda. Örnek: 18 mm taban kapağın altıyla aynı hizada → en alttaki
-   22'den, üsttekiler 4'ten başlar (önce hepsi 22'den başlıyordu; üsttekilerde 18 mm boşa gidiyordu — Goker). Üstte panel varsa (tavan, üst kayıt)
+   22'den, üsttekiler 4'ten başlar (önce hepsi 22'den başlıyordu; üsttekilerde 18 mm boşa gidiyordu). Üstte panel varsa (tavan, üst kayıt)
    kasa yüksekliği onun DRAWER_CLEAR altına kadar kısalır; aynı boydaki kapakların kasaları aynı yükseklikte olur (`evenBoxHeights`). Hiçbir yer
    kurtarmıyorsa ilk başlangıçta kalır — çekmece yerleşmez, yan görünüş nedenini yazar. Aynı arama yerleşmeyen çekmeceye DÜZELTME ÖNERİR
    (`drawerFixFor`).
-   KULLANICININ A'sı = RAYIN ALTINDAKİ BOŞLUK (Goker): rayın yerleşebileceği EN ALT yerden ölçülür — altında panel varsa o panelin üstü, yoksa
+   KULLANICININ A'sı = RAYIN ALTINDAKİ BOŞLUK: rayın yerleşebileceği EN ALT yerden ölçülür — altında panel varsa o panelin üstü, yoksa
    kapağın alt kenarı (`drawerFloor`). A = frontBottom − taban; 0'ın altı yazılamaz, bu yüzden "ray panele giriyor / kapağın altında" uyarısı
    A'dan doğmaz. Yeni çekmece A = DRAWER_CLEAR ile başlar. */
 export const DRAWER_CLEAR = 4;
@@ -2038,8 +2035,8 @@ function drawerObstacles(s: DrawerSolve, all: CavityBox[]): { boxObs: YSpan[]; r
 const FLOOR_REACH = 10;
 function drawerFloor(f: DrawerFrontInfo, rail: DrawerRail, h: number, obs: { boxObs: YSpan[]; railObs: YSpan[] }): number {
   const fmin = f.box.min[1], half = (f.box.max[1] - fmin) / 2, lift = railLift(rail), drop = railDrop(rail, h);
-  // TABAN = alttaki panelin üstü — önün alt kenarının ALTINDA da olabilir (Goker, 14 Ara 2026: "kasa kapak boşluğuna göre panelden ilk kurtaran
-  // ölçüde gelsin"): eskiden 0'a (önün altına) kırpılıyordu → ray panelden 4 yerine 4 + kapak boşluğu yukarıda duruyordu.
+  // TABAN = alttaki panelin üstü — önün alt kenarının ALTINDA da olabilir: 0'a (önün altına)
+  // kırpılırsa ray panelden 4 yerine 4 + kapak boşluğu yukarıda durur.
   const near = [...obs.railObs.map(o => o[1] - drop - fmin).filter(v => v + drop < half), ...obs.boxObs.map(o => o[1] - lift - fmin).filter(v => v + lift < half)]
     .filter(v => v >= -FLOOR_REACH);
   return r1(near.length ? Math.max(...near) : 0);
@@ -2118,8 +2115,7 @@ export function applyDrawerFix(key: string, fix: DrawerFix): void {
   setFitPicks(key, false);
   editFitPlans(p => ({ ...p, frontBottom: fix.frontBottom ?? p.frontBottom, boxHeight: fix.boxHeight ?? p.boxHeight }));
 }
-/** AYNI BOYDAKİ KAPAKLARIN KASALARI AYNI YÜKSEKLİKTE (Goker: "tüm çekmeceler aynı yükseklikte olsun" — en üstteki tavan yüzünden kısa
- *  kalıyordu): kapak yüksekliği ±1 mm aynı olan çekmeceler, aralarında SIĞAN en kısa kasa yüksekliğini alır. Otomatik yükseklik (null) önce
+/** AYNI BOYDAKİ KAPAKLARIN KASALARI AYNI YÜKSEKLİKTE (en üstteki tavan yüzünden kısa kalıyordu): kapak yüksekliği ±1 mm aynı olan çekmeceler, aralarında SIĞAN en kısa kasa yüksekliğini alır. Otomatik yükseklik (null) önce
  *  kapağa / üstteki panele sığdırılır. `plans` yerinde değişir. */
 function evenBoxHeights(fs: DrawerFrontInfo[], plans: Record<string, DrawerPlan>, st = useAppStore.getState()): void {
   const fitted = (f: DrawerFrontInfo): number | null => {
@@ -2961,7 +2957,7 @@ export async function removeDrawerUnit(unitId: string, rebuildHost = true): Prom
 }
 let fitBusy = false;
 /** AYARLARI UYGULA: bekleyen (yeni / değişmiş) her çekmecenin ray çifti + kasası kurulur. Yalnız kullanıcı onaylayınca çağrılır (paneldeki
- *  "Apply" / Enter — Goker: ölçü yazarken her değişiklikte kurmak yavaşlatıyordu; önizleme anlık, sahneye uygulama onayla). Kasa en
+ *  "Apply" / Enter). Kasa en
  *  ucuz yoldan gelir (`settleUnitBody`); ray delikleri için dolabın YALNIZ deliği değişen panelleri (iki yan) yenilenir — bütün dolap değil. */
 export async function placeDrawers(): Promise<{ placed: number; errors: string[] }> {
   const st0 = useAppStore.getState(), fit = st0.drawerFit;
@@ -3094,7 +3090,7 @@ export function refreshDrawerHosts(match: (u: DrawerUnit) => boolean): void {
 }
 
 // ═════════════════════════════════════ İÇ ÇEKMECE BÖLMESİ — hacimden çekmece (Assembly › Inner drawers) ═════════════════════════════════════
-/* Menteşeli kapağın arkasındaki hacme çekmece (Goker, 13 Ara 2026). Ray dolabın yan paneline bağlanırsa kasa menteşeye / açık kapağın kenarına
+/* Menteşeli kapağın arkasındaki hacme çekmece. Ray dolabın yan paneline bağlanırsa kasa menteşeye / açık kapağın kenarına
    takılır; sektörde çözüm rayı menteşe payı kadar içeri almaktır: ara parça (25 mm), DİKME ya da hacme oturan İLAVE KABİN; kalan boşluğu önden
    KAPAMA kapatır. Bölme sıradan parçalardan KURULUR (her biri listede kendi satırı, kendi kartı; rolleri Panel rules › Inner drawers):
      dikme / ilave kabin yanı  — dikme grubu (1 üye): yan panelden `gap` içeride (kilitli boşluk), önü `recess` geride, arkası `backShort` kısa
@@ -3350,8 +3346,7 @@ function bayCavity(shapeId: string, p: Vec3, axis: 0 | 1 | 2, sign: 1 | -1, kind
 const settleBay = async (shapeId: string): Promise<void> => { await requestRebuild(shapeId); await whenBodySettled(shapeId); };
 const lockGap = (value: number): GapSpec => ({ value: Math.max(0, r1(value)), locked: true, edited: true });
 const openGap = (value: number): GapSpec => ({ value: Math.max(0, r1(value)), locked: false });
-/* ───────── TOPLU KURULUM / YERİNDE REVİZYON (Goker, 13 Ara 2026: "paneller tek tek çok yavaş yerleşiyor · quick body gibi sonradan değiştireyim,
-   yalnız o paneller revize olsun") ─────────
+/* ───────── TOPLU KURULUM / YERİNDE REVİZYON ─────────
    Bütün parçaların kutusu PLANDAN bellidir (bayPlan). Her parçanın serbest hacmi gerçek üretimi beklemeden bulunur: ızgaraya dolabın panelleri +
    sırada ondan ÖNCE gelen bölme parçalarının PLAN kutuları engel olarak verilir. Sonra bütün gruplar (ve çekmece önleri) art arda yazılır,
    dolap BİR KEZ üretilir. Yeniden düzenlemede aynı anahtarın grubu YERİNDE güncellenir (satır, panel, kimlik korunur), ayarı değişmeyen parçaya
@@ -3488,7 +3483,7 @@ async function buildBay(draft: BayDraft): Promise<BayResult> {
     const ref = (key: string | null, fallback: DoorPick['depth'] | undefined): DoorPick['depth'] => { const id = vfOf(key); return id ? { vfId: id } : fallback ?? { body: true }; };
     // ÖNLERİN ALTI / ÜSTÜ = SEÇİLEN HACMİN alt / üst paneli (raf, taban): yüzü hacmin alt / üst düzleminde duran ve açıklığın altını / üstünü
     // kaplayan panel. Önden geri çekilmiş (hareketli) raf ön düzlemde açıklık kurmaz → `own` tabandan tavana uzanıyor, önler rafın üstüne
-    // de taşıyordu (Goker, 14 Ara 2026). Böyle panel yoksa eski davranış (ön düzlemin açıklığı).
+    // de taşıyordu. Böyle panel yoksa eski davranış (ön düzlemin açıklığı).
     const faceRef = (top: boolean): DoorPick['depth'] | undefined => {
       const y = top ? V.max[1] : V.min[1], dIn = Math.min(V.min[d], V.max[d]), dOut = Math.max(V.min[d], V.max[d]);
       const hit = childPanelsOf(parent.id, S().shapes).find(p => {

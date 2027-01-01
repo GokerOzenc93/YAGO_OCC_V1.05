@@ -284,8 +284,7 @@ export function cutBySpecs(oc: Occ, rp: OccShape, specs: ToolSpec[], pb: CutBox,
 }
 
 // ───────── HIZLI AĞ KESİMİ (yalnız ana iş parçacığı; çekirdek: MeshKernel) ─────────
-/* DELİKLER PANELLE AYNI ANDA (Goker, 23 Ara 2026: "delik yerlerini oluşturacağım diye bağlayıcılar ve paneller epey yavaş yerleşiyor; bağlayıcı
-   panelle beraber, yavaş olduğunu anlamayacağım şekilde yerleşsin"). OCC boolean'ı panel başına 100–300 ms sürer: işçide de olsa delikler
+/* DELİKLER PANELLE AYNI ANDA. OCC boolean'ı panel başına 100–300 ms sürer: işçide de olsa delikler
    panelden 1–3 sn SONRA beliriyordu. Burada AYNI kesiciler panelin GÖRÜNTÜ AĞINDAN kesilir (üçgen ağ boolean'ı; ölçülen: panel başına 2–8 ms,
    80 delikli panel 36 ms — OCC'de 500 ms) → panel sahneye ilk yazımda delikleriyle girer. KESİN KATI (B-Rep) yolu değişmedi: aynı tek boolean arka planda işçide yapılır, sahne
    durulunca yerine konur — son durum eskisiyle birebir aynıdır.
@@ -466,7 +465,7 @@ export function cutMeshBySpecs(geo: THREE.BufferGeometry, specs: ToolSpec[], pb:
   } finally { for (const x of trash) { try { x.delete(); } catch { /* bırakılmış */ } } }
 }
 
-/* ───────── AĞLA HIZLI ELEME (27 Ara 2026) ─────────
+/* ───────── AĞLA HIZLI ELEME ─────────
    Motorun en sık sorduğu iki soru "bu iki katı iç içe mi?" ve "bu levha gövdenin dışına taşıyor mu?" — yanıt çoğu zaman HAYIR'dır, ama OCC'de
    sormak bile bir Common + bir Cut'tır (panel başına 40–400 ms; düşük özellikli cihazda 5 katı). Aynı ilişki görüntü ağlarından, ağ çekirdeğinde
    1–3 ms'de ölçülür: `common` = a ∩ b, `outside` = a − b (mm³).
@@ -558,8 +557,8 @@ type Waiter = { job: CutJob; key: string; resolve: (r: CutReply) => void };
 let _worker: Worker | null = null, _ready = false, _broken = false, _busy: Waiter | null = null;
 const _queue: Waiter[] = [];
 let _seq = 0;
-/* BELLEK (Goker, 18 Ara 2026: "program çok bellek harcıyor"). İşçinin kendi OCC örneği ~200 MB tutar: açılışta yüklenmez, IDLE_MS boyunca iş
-   gelmezse kapanır. HIZ (23 Ara 2026: "bağlayıcılar yerleşirken takılıyor"): işçi kapalıyken ilk kesimler ana iş parçacığında yapılıyordu
+/* BELLEK. İşçinin kendi OCC örneği ~200 MB tutar: açılışta yüklenmez, IDLE_MS boyunca iş
+   gelmezse kapanır. HIZ: işçi kapalıyken ilk kesimler ana iş parçacığında yapılıyordu
    (ölçüm: tek seferde ~1 sn donma — her 90 sn'lik aradan sonra yeniden). Artık bir yerleştirme aracı açılınca işçi önden başlar (PanelEngine)
    ve kesim, işçi hazır olana dek kuyrukta bekler: delikler biraz geç gelir, ekran donmaz. */
 const IDLE_MS = 90_000;

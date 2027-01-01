@@ -1,6 +1,6 @@
 /* MATERIALS — malzeme yöneticisi arayüzü (çekirdek: MaterialService). Sol yuvanın dördüncü paneli (Edit · Space · Sketch · Materials).
-   3. tur: üzerine gelince önizleme YOK — malzeme yalnız sol tıkla uygulanır.
-   2. tur (Goker, 19 Ara 2026): sade ve şık; kategoride TEK SÜTUN büyük kutucuk (3. tur: ikiliden teke), malzeme havada duran bir TOP (küre) üzerinde 3B görünür;
+   Üzerine gelince önizleme YOK — malzeme yalnız sol tıkla uygulanır.
+   Kategoride TEK SÜTUN büyük kutucuk, malzeme havada duran bir TOP (küre) üzerinde 3B görünür;
    aşağı kaydırınca kutucuklar efektle gelir. Uygulama kipi: NESNEYE ata (tıklanan tek nesne) · MODÜLÜN KATMANINA ata (o dolabın / kapı-
    pencerenin o katmandaki parçaları) · KATMANA ata (o katmandaki her şey, tek seferde). Sol tık = uygula (bırakışta; sürükleme = görünüm).
    Tek bakışta: üstte FIRÇA (seçili top + Paint / Pick / Remove) ve kip şeridi, altında kategoriler. Malzemeye tık → fırça olur, ayarları
@@ -77,7 +77,7 @@ export const MAT_CSS = `
 .mt-hb.del:hover{background:#fef2f2;color:#dc2626}
 .mt-ch input{flex:1;min-width:0;height:28px;border:none;outline:none;border-radius:7px;padding:0 8px;background:#fff;box-shadow:0 0 0 1px rgba(234,88,12,.5);font:600 12.5px ${UI_FONT};color:var(--ink)}
 .mt-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;padding:2px 0 14px}
-/* kutucuk: Poly Haven / ambientCG ızgarasıyla aynı görünüm (Goker, 20 Ara 2026: "benim toplarım da onlar gibi olsun") —
+/* kutucuk: Poly Haven / ambientCG ızgarasıyla aynı görünüm —
    kare önizleme alanı, top alanı doldurur; altında ad + tip · ölçü. Tık = fırça (boya), Edit = ayarlar altta açılır. */
 .mt-tile{position:relative;display:flex;flex-direction:column;align-items:stretch;min-width:0;border:none;padding:0;background:#fff;border-radius:12px;cursor:pointer;text-align:left;outline:none;
   overflow:hidden;box-shadow:0 0 0 1px var(--line);opacity:0;transform:translateY(14px) scale(.96);
@@ -641,8 +641,7 @@ export function useReveal(root: React.RefObject<HTMLDivElement>, dep: unknown): 
 }
 
 // ═════════════════════════════════════════ ÇEVRİMİÇİ KÜTÜPHANE (Poly Haven · ambientCG) ═════════════════════════════════════════
-/** Çevrimiçi kütüphane — My library'nin üst başlık / başlıklarıyla (Goker, 20 Ara 2026: "API ile bağladığım başlıklar my lib başlıklarıyla aynı
- *  olsun"). Üstte grup sekmeleri, altında o grubun başlık çipleri; çevrimiçi karşılığı olmayan başlık (lake, cam) gösterilmez. Tık → renk +
+/** Çevrimiçi kütüphane — My library'nin üst başlık / başlıklarıyla. Üstte grup sekmeleri, altında o grubun başlık çipleri; çevrimiçi karşılığı olmayan başlık (lake, cam) gösterilmez. Tık → renk +
  *  normal + pürüzlülük + AO indirilir, seçili başlığa malzeme olur. */
 const PH_PAGE = 40;
 function OnlineView({ src, start, onShow }: { src: NetSrc; start: string | null; onShow: (id: string) => void }) {
@@ -931,7 +930,7 @@ export function MaterialPaintLayer(): null {
     const refresh = () => {
       const s = useMats.getState(), t = hover;
       el.style.cursor = t ? (s.tool === 'pick' ? 'copy' : 'pointer') : '';
-      // Üzerine gelmek BOYAMAZ (Goker: "sol tıkla tıklandığında boyansın") — imleç + durum çubuğu neyin boyanacağını söyler.
+      // Üzerine gelmek BOYAMAZ — imleç + durum çubuğu neyin boyanacağını söyler.
       setPreview(null);
       status();
     };

@@ -1170,7 +1170,7 @@ export function ItemSceneLayer(): JSX.Element | null {
     const commit = async (more: boolean) => {
       const s = useItems.getState(), p = s.placing, at = target;
       if (!p || p.busy || !at || (at.kind === 'host' && at.bad)) return;
-      // Evye: damlalığı varsa önce yönü sorulur (Goker: "yön sorsun, sağ mı sol mu"); yoksa hemen yerine oturur.
+      // Evye: damlalığı varsa önce yönü sorulur; yoksa hemen yerine oturur.
       if (at.kind === 'sink') { useItems.setState({ placing: { ...p, ask: at.ask } }); if (!item.sink?.hand) finishSink('r', more); else useAppStore.getState().selectShape(null); return; }
       // Yüzey parçası (LED · spot · ocak) hemen kurulmaz: ölçüleri ayarlanıp onaylanır. Onay beklerken aynı yüze yeniden tık = oraya taşı.
       if (item.mode === 'face' && at.kind === 'host' && at.host.kind === 'slot') {

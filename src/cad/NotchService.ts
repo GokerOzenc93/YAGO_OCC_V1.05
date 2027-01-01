@@ -1,7 +1,5 @@
 /* KERTİK (Notch) — mekândaki KOLON / KİRİŞ dolabın içine giriyorsa dolap kendiliğinden kertilir, kolonun / kirişin geldiği yer kertik
-   panelleriyle örülür (Goker, 24 Ara 2026 — "dolap ne olursa olsun kertik olmalı, kertik panelleri örülsün mutlaka; animasyonla yerleştirme,
-   direkt akıcı şekilde kertikli panelleri göreyim").
-
+   panelleriyle örülür.
    AKIŞ (hepsi otomatik; kullanıcı yalnız seçenek değiştirir):
    1) Engel kaynağı (Space: kolonlar + kirişler) ya da bir gövdenin yeri / ölçüsü değişince `requestNotchSync` → her gövde için engellerin
       gövde-yerel kutusu çıkarılır, gövdeyle kesişenler `parameters.notch.voids`e yazılır (Geometry › KERTİK: kayıt + etkin boşluk).
@@ -9,7 +7,6 @@
       yeni şekle oturur (üst / alt L olur, yan kısalır, raf kertilir …). Hızlı gövde varsa ayarı yerinde yeniden uygulanır.
    3) `placeNotchPanels`: boşluğun gövde içinde kalan her yüzüne bir kertik paneli (VirtualFace.notch) — rolü Panel rules'taki hazır roller:
       Column side · Column front · Beam front · Beam horizontal (ConnectorService.notchTypeOf) → kenar bandı ve bağlayıcı kuralları oradan.
-
    BİRLEŞİMLER = VF SIRASI + UÇ KURALI (motorun kendi yolu; panele adım yazılmaz):
    · Kertik paneli ↔ gövde panelleri: varsayılan ARADA (kertik panelleri gövde panellerinden SONRA sıralanır → üst / alt / yan onları keser);
      seçim PANEL PANEL, uç uçtur (`ends`): geçen uç gövde panelinden önce sıralanır → o panel kertik paneline dayanır; altta ayak / baza
@@ -93,8 +90,7 @@ export const notchSignature = (body: Shape | undefined | null): string =>
   notchesOf(body).map(n => `${n.id}[${n.box.min.map(Math.round)}|${n.box.max.map(Math.round)}]${n.faces.map(f => f.key + f.mode[0]).join('')}`).join(';');
 
 /* ───────── UÇLAR (panel panel) ─────────
-   Goker, 24 Ara 2026: "seçenekler panel panel yapılsın, her kenar için aşağı ve yukarı uzatma değeri olsun; ayaklı veya bazalıysa uzatmayı kendisi
-   atasın, sonradan da değiştirilsin." Her kertik panelinin iki ucu ayrı: arada / geçer + dış yüzden öteye uzatma. */
+   Her kertik panelinin iki ucu ayrı: arada / geçer + dış yüzden öteye uzatma. */
 export interface NotchEndInfo {
   side: NotchEndSide; axis: 0 | 1 | 2; through: boolean; /** etkin uzatma */ ext: number; /** kendiliğinden atanan değer */ auto: number; isAuto: boolean; max: number;
 }
@@ -511,7 +507,7 @@ async function syncAll(): Promise<void> {
  *  bırakılınca hemen eşitlenir. */
 let _down = false;
 /** Gövde KURULURKEN (katalogdan yerleşim, kopya, çizim açılışı — ProjectFile.placePack) eşitleme bekler: yarı kurulmuş gövde kertilmez, kurulum
- *  biter bitmez eşitlenir (Goker, 24 Ara 2026: "kertik dolabı ilk yerleştirdiğimde uygulanmıyor, move edince devreye girdi"). */
+ *  biter bitmez eşitlenir. */
 let _hold = 0;
 export function holdNotchSync(): () => void {
   _hold++;
@@ -556,7 +552,6 @@ useAppStore.subscribe((s, p) => {
 });
 
 /* ───────── CANLI ÖNİZLEME (modül sürüklenirken) ─────────
-   Goker, 24 Ara 2026: "kertiği dolap üzerinde realtime, hareket ettikçe güncellendiğini göreyim — dolabın hareket halindeyken kertildiğini".
    Gerçek kertik motorun işi (gövde katısı kesilir, bütün paneller yeniden çözülür ≈ 1 sn) — her karede yapılamaz. Sürüklerken GÖRÜNTÜ kertilir:
    · modülün panelleri ve çizgileri, kolonun / kirişin o anki yerine göre gövde-yerel kutularla ekran kartında kırpılır (parça gölgelendiricisi;
      depo ve geometri değişmez), kutular her karede yeniden ölçülür;

@@ -1,11 +1,6 @@
 /* ═══════════════════════════════════════════════════════════════════════════════════════
    MODÜL KATALOĞU — veri, bulut kaydı, önizleme çizimi ve yerleştirme hesabı.  (Panel + sahne katmanı: Catalog.tsx)
    ───────────────────────────────────────────────────────────────────────────────────────
-   Goker, 20 Ara 2026: "malzeme yöneticisi gibi kategorilerim, üst kategorilerim olsun; bir sırada 2 modül; kaydettiğim modül tüm
-   değişiklikleriyle eksiksiz kataloğa yazılsın; önizleme çok kaliteli, ultra gerçekçi olsun; çift tıkla silüet imlece gelsin, tıkla yerleşsin;
-   duvara yakınsa duvara yapışarak gezsin, biraz açınca kopsun; başka dolabın yanına gelirse değdiği yere göre yapışsın; modülün yerleşim tipi
-   (alt / üst dolap) Parameters'ta olsun, kayıtla birlikte saklansın."
-
    BULUTTA (firma klasörü / katalog — Yago girişinde varsayılanlar klasörü):
      katalog/_agac.json            üst başlıklar (grup) + başlıklar (kategori)
      katalog/<kayıt>.json          modül kartı: ad, başlık, yerleşim tipi, ölçü, kutu, silüet parçaları   (küçük — liste yalnız bunları okur)
@@ -16,12 +11,9 @@
    klasöründe aynı yola yazılır ve Yago'nunkini örter (Yago'nunki olduğu gibi kalır; firmanınki silinince geri gelir):
      yalnız kod / ad / başlık / parametre  → { v: 2, id, $yama: { değişen alanlar } } — gövdesi Yago'dan güncellenmeye devam eder
      gövdenin kendisi (Edit module · Save) → kart + döküm + önizleme bütün hâliyle — o modül artık firmanındır
-
-   KOD + ÇİZGİSEL GÖRSEL (Goker, 22 Ara 2026: "küçük görsellerin altında kodları yazsın, üzerine gelince açıklaması; küçük görseller atanmış
-   malzemeye göre değil KAPAK ve GÖVDE katmanına göre, çizgileri çok net; altta dolabı büyük görüp çevirebileyim"): kartta kısa `code` +
+   KOD + ÇİZGİSEL GÖRSEL: kartta kısa `code` +
    açıklama (`name`) ve her silüet parçasının katmanı (`kinds`) durur. Kutucuk görseli ve alttaki döndürülebilir önizleme bu parça kutularından
    ÇİZİLİR (bkz. ÇİZGİSEL MODEL) — buluttan görsel inmez, katman renkleri katman yöneticisinden gelir. Stüdyo fotoğrafı (onizleme) yine kaydedilir.
-
    KANONİK ÇERÇEVE: modülün kutusu ve silüeti, başlangıcı gövdenin konumunda olan ve ÖNÜ +Z'ye bakan çerçevede saklanır (`yaw` = kayıt anında
    önün dünyadaki açısı). Yerleştirirken poz = { o: çerçevenin dünyadaki başlangıcı, a: önün baktığı açı } → gövdenin dönüşü Ry(a − yaw) · R₀.
    ═══════════════════════════════════════════════════════════════════════════════════════ */
@@ -600,7 +592,7 @@ function frameCamera(box: THREE.Box3, fill = 0.84): THREE.PerspectiveCamera {
   return cam;
 }
 /** Modülün stüdyo önizlemesi — iki boy: kart için büyük, kutucuk için küçük (WebP; desteklenmiyorsa JPEG).
- *  NETLİK (Goker, 21 Ara 2026: "dolaplar daha net görünsün, arka planı düzgün olsun"): zemin DÜZ (kutucuğun rengi, kararma yok); panellerin
+ *  NETLİK: zemin DÜZ (kutucuğun rengi, kararma yok); panellerin
  *  kenarları ince koyu çizgiyle çizilir (beyaz levha açık zeminde kaybolmaz); her boy KENDİ çözünürlüğünde çizilir (çizgi 1 piksel kalır,
  *  küçültmeyle bulanmaz) — kenar yumuşatma çoklu örneklemeyle. */
 export async function renderPreview(cap: Capture): Promise<{ full: Blob; thumb: Blob } | null> {
@@ -681,8 +673,7 @@ export async function renderPreview(cap: Capture): Promise<{ full: Blob; thumb: 
 }
 
 // ═════════════════════════════════════════ MODÜLÜN PARAMETRELERİ + ÖLÇÜYE GÖRE SİLÜET ═════════════════════════════════════════
-/* Goker, 22 Ara 2026: "modül ölçüsünü sahneye yerleştirmeden büyüteyim; yerleştirirken de ölçüsünü gireyim; dolabın muhtemel alabileceği
-   genişlikleri de girmiş olayım." Girilen değerler `draft`ta durur (kayıt değişmez); önizleme, imleçteki silüet ve kurulan gövde aynı değerleri
+/* Girilen değerler `draft`ta durur (kayıt değişmez); önizleme, imleçteki silüet ve kurulan gövde aynı değerleri
    kullanır. Kuralı KART belirler: katalogdan sonradan değiştirilen tip / seçenek de yerleşen gövdeye yazılır. */
 export function moduleParams(m: CatModule): ModParam[] {
   return m.params?.length ? m.params : DIM_KEYS.map((k, i) => ({ key: k, name: k, desc: DIM_DESC[k], expr: String(m.size[i]), value: m.size[i], rule: FREE_RULE }));
@@ -1018,7 +1009,7 @@ export function startPlacing(id: string): void {
   void loadPack(m).catch(() => null);
 }
 export function cancelPlacing(): void { if (cget().placing) cset({ placing: null }); }
-/** KOPYALA (Goker, 22 Ara 2026: "copy … sağ tık menüsüne"): sahnedeki modülün kopyasının silüeti imlece gelir — katalogdan yerleştirmeyle aynı akış
+/** KOPYALA: sahnedeki modülün kopyasının silüeti imlece gelir — katalogdan yerleştirmeyle aynı akış
  *  (duvara / dolaba yapışır, tık yerleştirir, Shift = birkaç tane, R = çevir). Döküm o anki gövdeden alınır (paneller, kapaklar, arkalık, baza,
  *  çekmeceler, katman / malzeme atamaları); kimlikler yerleşirken yenilenir, kaynak değişmez. Kopya kaynağın yerden yüksekliğinde gezer. */
 const COPY_ID = 'copy:';
@@ -1063,8 +1054,7 @@ export async function insertModule(live: CatModule, pose: Pose, onId?: (id: stri
 }
 
 // ═════════════════════════════════════════ SAHNEDE DÜZENLEME ("Edit module") ═════════════════════════════════════════
-/* Goker, 22 Ara 2026: "modül önizlemesinde dolabı yerleştirmeden de edit modül dediğimde sanki sahnede düzenleme yapıyormuşum gibi görünsün".
-   Kayıtlı modül, bakılan yere GEÇİCİ bir gövde olarak kurulur ve odak görünüşünde (sahnenin gerisi flu — Scene.MainPass) panel kipiyle açılır:
+/* Kayıtlı modül, bakılan yere GEÇİCİ bir gövde olarak kurulur ve odak görünüşünde (sahnenin gerisi flu — Scene.MainPass) panel kipiyle açılır:
    sahnedeki dolapla aynı araçlar, aynı Edit şeridi. Şeridin başındaki çubuk: Details (kod · başlık · açıklama) · Cancel · Save.
      Save    modülün kaydını (paneller, parametreler, önizleme) günceller · Cancel  hiçbir şey yazmadan kapatır.
    Gövde çizimin parçası DEĞİLDİR: `store.tempBodyId` → çizim dosyasına yazılmaz (ProjectFile), silinmez / taşınmaz (Scene), çıkışta bütün izleriyle

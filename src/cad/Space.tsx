@@ -152,7 +152,7 @@ function outlines(g: Graph): Map<string, Ol> {
   olCache.set(g.walls, { nodes: g.nodes, map });
   return map;
 }
-/** Zeminler: HER ZAMAN DİKDÖRTGEN (Goker, 17 Aralık 2026 — "zemin her zaman dikdörtgen olsun, duvarın anlık en dış sınırlarını görsün").
+/** Zeminler: HER ZAMAN DİKDÖRTGEN.
  *  Her bağlı duvar grubunun konturlarının en dış sınırı (plan X / Y'ye hizalı kutu) taşma kadar büyütülür; üst üste binen kutular birleşir
  *  (aynı düzlemde iki zemin z-fight yapmasın). Çizim sürerken imleçteki geçici duvar da sayılır → zemin canlı büyür. */
 /** Yürüme kipi (RenderMode) çarpışması: duvarların dış hat parçaları, dünya XZ düzleminde [x1, z1, x2, z2] (plan y → dünya −z). */
@@ -218,7 +218,7 @@ function floorsOf(g: Graph, over: number, extra: P2[][] = []): P2[][] {
 // ═════════════════════════════════════════════════ 2b. KOLON, KİRİŞ VE BİRLEŞİK KÜTLE ═════════════════════════════════════════════════
 /* Kolon = plan dikdörtgeni (merkez, en w yerel X boyunca, derinlik d yerel Y boyunca, dönüş) zeminden h yüksekliğe.
    Kiriş = eksen (a → b) boyunca genişliği w olan şerit, üstü `top` kotunda, d kadar sarkar (alt yüzü top − d).
-   Duvar / kolon / kiriş TEK KÜTLE gibi okunur (Goker, 17 Aralık 2026 — "kolon duvarla birleştiği zaman ek gibi olmasın"): aynı sıva malzemesi,
+   Duvar / kolon / kiriş TEK KÜTLE gibi okunur: aynı sıva malzemesi,
    kontur çizgileri her nesnenin kendi kenarlarından değil birleşik kütlenin gerçek kenarlarından çıkarılır — aynı düzlemde devam eden yüzlerde
    (kolon duvarın yüzüyle aynı hizada, iki kolon yan yana, kiriş kolona oturuyor) çizgi çıkmaz; içe dönük köşeler ve basamaklar çizilir. */
 export interface SpaceColumn { id: string; c: P2; w: number; d: number; rot: number; h: number; sk?: SketchFeature[] }
@@ -551,8 +551,7 @@ export const useSpace = create<SpaceState>(() => ({
 const get = useSpace.getState, set = useSpace.setState;
 let seq = 0;
 const uid = (p: string) => `${p}${Date.now().toString(36)}${(seq++).toString(36)}`;
-/** Çizilen noktalar MEKÂNIN İÇ YÜZÜDÜR, kalınlık arkaya (dışa) gider (Goker, 17 Aralık 2026 — "mekânın içi her zaman net kalır; iç / dış /
- *  merkez sormaya gerek yok"). İç taraf dizinin dönüş yönünden çıkar: saat yönünün tersine (alan > 0) iç sol, duvar gövdesi sağda → eksen
+/** Çizilen noktalar MEKÂNIN İÇ YÜZÜDÜR, kalınlık arkaya (dışa) gider. İç taraf dizinin dönüş yönünden çıkar: saat yönünün tersine (alan > 0) iç sol, duvar gövdesi sağda → eksen
  *  sağa kayar (−t/2); saat yönünde tersi. Düz dizide iç taraf, öteki duvarların bulunduğu taraftır; hiçbiri yoksa sol. Dizi döndükçe
  *  (yeni nokta, imleç) taraf yeniden çözülür ve dizinin kendi düğümleri yeni eksene taşınır. */
 function faceOff(pts: P2[], t: number, others: P2[]): number {
@@ -585,8 +584,7 @@ function innerFace(g: Graph, w: SpaceWall, o: Ol | undefined): { p: P2; q: P2; L
 }
 const chainD = (nodes: Record<string, P2>, ch: Pick<Chain, 'ids' | 'lock' | 'd'>, pts: P2[], t: number) =>
   (ch.lock ? ch.d : faceOff(pts, t, Object.entries(nodes).filter(([id]) => !ch.ids.includes(id) && id !== '__tmpn').map(([, p]) => p)));
-/** Uç uca birleştirme (Goker, 17 Aralık 2026 — "sonradan uç uca eklenen duvarlar yaklaşınca işaretlensin, tıklayınca yakalansın, taşımak
- *  için bütünleşsin; açılı olsa bile açıları tam düzelsin"): yeni duvarın `drop` ucu, var olan duvarın serbest `keep` ucuyla tek düğüm olur.
+/** Uç uca birleştirme: yeni duvarın `drop` ucu, var olan duvarın serbest `keep` ucuyla tek düğüm olur.
  *  Ortak düğüm iki duvarın EKSEN çizgilerinin kesişimine taşınır → ikisinin de yönü korunur, iç yüzler tıklanan iç köşede buluşur, köşeyi
  *  `outlines` gönyeler. Düz devamda (aynı eksen) düğüm yerinde kalır; paralel ama kaçık eksenlerde (farklı kalınlık) birleşmez. */
 function mergeEnds(nodes: Record<string, P2>, walls: SpaceWall[], keep: string, drop: string): boolean {
@@ -762,7 +760,7 @@ export function spaceLayerUse(layerId: string): string | null {
 }
 
 // ═════════════════════════════════════════════════ KAPI / PENCERE MODELLERİ ═════════════════════════════════════════════════
-/* Goker'in DWG kitaplığından (WallObjects: Door 73, window 41 model) elden geçirilip PARAMETRİK yeniden çizildi — DWG'nin kendisi okunmaz.
+/* DWG kitaplığından (WallObjects: Door 73, window 41 model) elden geçirilip PARAMETRİK yeniden çizildi — DWG'nin kendisi okunmaz.
    Varsayılan ölçüler DWG adından (cm → mm): en × boy × derinlik. Profil / kasa / pervaz genişlikleri, kol ve menteşe ölçüleri SABİT mm'dir
    (DWG'den ölçüldü): ölçü değişince yalnız paneller, camlar ve aralıklar uzar — kol, kulp, menteşe bozulmaz.
    Model koordinatı (mm): x = duvar boşluğunun solundan sağa (İÇERİDEN bakınca), z = boşluk tabanından yukarı, y = iç yüzden (0) dış yüze (T).
@@ -815,8 +813,7 @@ function spanAt(P: OP[], z: number): [number, number] | null {
   return lo < hi ? [lo, hi] : null;
 }
 // ── Detay: profil süpürme ve DWG ağları ──
-/* Goker, 18 Aralık 2026 — "dwgleri aç, çizimler çok detaysız, daha detaylı çiz": kasa, pervaz, kanat, çıta, PVC kasa / kanat, denizlik artık
-   kutu değil — kesit PROFİLİ yol boyunca süpürülür (köşelerde gönyeli, eğride kemer boyunca). Profiller DWG kesitlerinden ölçüldü
+/* Kasa, pervaz, kanat, çıta, PVC kasa / kanat ve denizlik kutu değildir — kesit PROFİLİ yol boyunca süpürülür (köşelerde gönyeli, eğride kemer boyunca). Profiller DWG kesitlerinden ölçüldü
    (01LR201C kasa / pervaz / cam çıtası, 02D1 oluklu pervaz, A_120x122x20 PVC kasa / kanat). Kapı kolu, rozet, anahtar rozeti, pencere kolu
    ve pencere menteşesi DWG'deki ağların kendisidir (0,1 mm'ye yuvarlanıp gömüldü) — ölçü değişse de sabit kalır. */
 /** Süpürme: yol x-z düzleminde; profil [n, y] — n yolun SAĞINA (kapalı yol saat yönü tersine çevrilir → n > 0 dışa), y derinlik. */
@@ -1432,7 +1429,7 @@ const OPEN_MODELS: OModel[] = [
   w('Z59', 'Louvre vent', [60, 60, 20], { lay: 'V', sill: false }, 'Accent'),
 ];
 const openModel = (id: string): OModel => OPEN_MODELS.find(x => x.id === id) ?? OPEN_MODELS[0];
-/** Kapı / pencere parçalarının katmanları (Goker, 18 Aralık 2026 — "cam cam katmanında, pencereler plastikse plastik katmanında"): cam →
+/** Kapı / pencere parçalarının katmanları: cam →
  *  Glass, PVC doğrama → Plastic, ahşap kapı kasa / kanat / pervaz → Door, kol / menteşe → Metal, denizlik → Sill. Plastic ve Metal
  *  katman yöneticisinde zaten varsa (adıyla) onlar kullanılır; yoksa oluşturulur. Kemer köşe dolgusu duvardır. */
 type OLayer = 'glass' | 'pvc' | 'door' | 'hw' | 'sill';
@@ -1486,10 +1483,7 @@ const OMESH_SRC: Record<OMeshId, [string, string]> = {
 };
 
 // ═════════════════════════════════════════════════ KAPI / PENCERE: DUVARA OTURAN BOŞLUK ═════════════════════════════════════════════════
-/* Goker, 17 Aralık 2026 — "kapıyı duvara yerleştirdikten sonra kapının boşluğunu duvardan çıkarsın, sonradan taşınabilsin, ölçüsü
-   değiştirilebilsin (kolon / kiriş gibi sahnede dinamik); kapının açılış yönünü sorsun (içeri / dışarı), onayladıktan sonra yerleşsin;
-   pencere alttan yüksekliğini de sorsun; DWG'deki ölçüler varsayılan gelsin; ölçü değişince kol / kulp bozulmasın".
-   Kapı / pencere planda bir NOKTA (c, duvar ekseninde) + ev sahibi duvarla tutulur: duvar kayınca nokta da kayar (carryOf), düğüm
+/* Kapı / pencere planda bir NOKTA (c, duvar ekseninde) + ev sahibi duvarla tutulur: duvar kayınca nokta da kayar (carryOf), düğüm
    taşınınca / duvar bölününce / birleşince nokta o anki eksene izdüşürülür (hostOf) — kimliği değişen duvarda da yerinde kalır. */
 export interface SpaceOpening {
   id: string; kind: OpenKind; model: string; wall: string; c: P2;
@@ -1733,7 +1727,7 @@ function openCursor(raw: P2, tol: number, shift: boolean) {
   if (mv) { if (ok) set({ opens: s.opens.map(x => (x.id === mv.id ? o : x)) }); return; }
   set({ oghost: { o, ok, from } });
 }
-/** Tıklama: yer uygunsa aday donar; seçimler ve onay (✕ Back · ✓ Place) SOL PANELDE — sahnede kart / düğme yok (Goker, 22 Ara 2026).
+/** Tıklama: yer uygunsa aday donar; seçimler ve onay (✕ Back · ✓ Place) SOL PANELDE — sahnede kart / düğme yok.
  *  Panel kapalıysa açılır (kapı: içeri / dışarı + menteşe, pencere: alttan yükseklik). */
 function placeOpen() {
   const s = get();
@@ -1815,7 +1809,7 @@ function setOpenGap(id: string, side: -1 | 1, v: number) {
 }
 
 // ── Araç ──
-/* TEK SEFERLİK KOMUT (Goker, 22 Ara 2026: "işlem yapıldıktan sonra komuttan çık — her seferinde araçta kalmasın"): duvar dizisi bitince (oda
+/* TEK SEFERLİK KOMUT: duvar dizisi bitince (oda
    kapandı · Enter / sağ tık · başka duvarın ucuna bağlandı), kolon / kiriş yerleşince, kapı / pencere onaylanınca araç kendiliğinden kapanır;
    yenisi için raydaki düğmeye yeniden basılır. İstisna: Split bir KİPtir (bölücüler ve köşe kotları yalnız o açıkken görünür) — açık kalır.
    Malzeme fırçası da açık kalır (Materials). */
@@ -2006,7 +2000,7 @@ export function patchWall(id: string, p: Partial<Pick<SpaceWall, 't' | 'h'>>) {
 }
 /** Düğümdeki duvar uçlarının üst kotu (köşe / bölücü yüksekliği); uçlar farklıysa en büyüğü. */
 const nodeH = (walls: SpaceWall[], id: string) => Math.max(0, ...walls.flatMap(w => [...(w.a === id ? [endH(w, 'a')] : []), ...(w.b === id ? [endH(w, 'b')] : [])]));
-/** Köşe / bölücü kotu (Goker, 17 Aralık 2026 — "bölücüden itibaren duvarları köşelerinden yukarıya aşağıya ölçülü eğimli yapabileyim"): düğümdeki
+/** Köşe / bölücü kotu: düğümdeki
  *  BÜTÜN duvar uçları aynı kota gelir (köşe kesintisiz kalır); öteki uçlar yerinde durur → duvarın üstü o uca doğru eğilir. */
 function setNodeHeight(id: string, v: number) {
   const s = get(), h = clamp(Math.round(v), 100, 20000);
@@ -2041,7 +2035,7 @@ function removeDivider(id: string) {
   }
   set({ walls, nodes: prune(s.nodes, walls), sel: s.sel === w2.id ? w1.id : s.sel });
 }
-/** Bölücü aracı (Goker, 17 Aralık 2026 — "duvara bir ölçü girerek bölücü atabileyim; bölücü yalnız bölücü modunda görünsün"): imlecin altındaki
+/** Bölücü aracı: imlecin altındaki
  *  duvarda bölme yeri. Mesafe İÇ YÜZDEN, imlece yakın uçtan ölçülür (Tab: öteki uç), 10 mm adımla (Shift: 1 mm); orta noktaya yakalanır;
  *  yazılan değer mesafeyi sabitler. İmleç var olan bir bölücünün üstündeyse tık onu kaldırır. */
 function splitCursor(raw: P2, tol: number, shift: boolean) {
@@ -2209,8 +2203,7 @@ export function setColumnSize(id: string, axis: 'w' | 'd', v: number) {
 }
 
 // ── Kiriş ──
-/** İmleçteki kiriş (Goker, 17 Aralık 2026 — "kiriş de kolon gibi nereye yerleşecekse uzunluğunu otomatik algılasın, tıklanınca yerleşsin";
- *  "duvarlara tıklamadan, farenin durduğu yere göre hesaplansın"). Fare nerede durursa kiriş orada, açıklığı kendiliğinden bulur:
+/** İmleçteki kiriş. Fare nerede durursa kiriş orada, açıklığı kendiliğinden bulur:
  *  - ODA İÇİ: kiriş kotuna uzanan desteklere (duvar / kolon / öteki kiriş) iki yana ışın atılır; yön adayları duvar / kolon / kiriş yönleri
  *    ve X / Y. Öncelik: iki ucu desteğe değen > tek ucu değen; sonra kolona oturan uç sayısı; sonra en kısa açıklık (R: ona dik olan,
  *    taşırken kendi yönüne en yakın olan). Bir yanda destek yoksa en yakın duvar yüzünün DOĞRULTUSUNA (izdüşüm) kadar uzanır; o da
@@ -2240,7 +2233,7 @@ function beamAt(raw: P2, tol: number, free: boolean, cfg: { w: number; d: number
     return { tp, tn, cols: (cp ? 1 : 0) + (cn ? 1 : 0) };
   };
 
-  // ── Duvarın üstü: kiriş duvarın İÇ yüzüne yaslanır (Goker: "kirişi her zaman duvarın içine doğru snaple, duvara geçmesin") ──
+  // ── Duvarın üstü: kiriş duvarın İÇ yüzüne yaslanır ──
   // İç taraf: duvarların ağırlık merkezinin bulunduğu yan (tek duvarda imlecin bulunduğu yan). Kiriş o yüzün önünde, duvar yönünde
   // uzanır; boyunu oda içindeki gibi destekler (dik duvarların iç yüzü, kolon, kiriş) ya da izdüşüm belirler.
   const onWall = all.find(m => m.kind === 'wall' && inMass(m, raw));
@@ -2266,7 +2259,7 @@ function beamAt(raw: P2, tol: number, free: boolean, cfg: { w: number; d: number
   for (const c of s.cols) { addA(c.rot); addA(c.rot + 90); }
   for (const b of s.beams) if (b.id !== exId && dist(b.a, b.b) > 1) { const g = Math.atan2(b.b.y - b.a.y, b.b.x - b.a.x) / RAD; addA(g); addA(g + 90); }
   const gap = (x: number, y: number) => { const k = Math.abs(normDeg(x - y) % 180); return Math.min(k, 180 - k); };
-  // Karşıda duvar yoksa (Goker: "en mantıklı duvarın izdüşümünü al"): o yöne bakan duvar yüzlerinin SONSUZ doğrultuları — kirişe dik
+  // Karşıda duvar yoksa: o yöne bakan duvar yüzlerinin SONSUZ doğrultuları — kirişe dik
   // duran yüzlerden ileride ilk kesileni. Kiriş oraya dek uzanır (L oda, girintili oda, kısa duvar karşısı).
   const faces: [P2, P2][] = [];
   for (const o of outlines({ nodes: s.nodes, walls: s.walls }).values()) for (const e of o.edges) if (dist(e[0], e[1]) > 1) faces.push(e);
@@ -2445,8 +2438,7 @@ export function cancelGrab() {
   });
 }
 
-// ── Duvarı paralel kaydırma (Goker, 17 Aralık 2026 — "duvar olduğu gibi taşınabilsin, bağlı duvarlar, kolon, kiriş de taşınsın; ok çıksın,
-//    değer girerek de kısaltabileyim; düğüm noktaları kalsın") ──
+// ── Duvarı paralel kaydırma ──
 /** Duvarla birlikte gidenler: kendi iki düğümü + bu duvara (düğüm paylaşmadan) dayanan duvarların değen uç düğümleri → bağlı duvarlar
  *  uzar / kısalır; duvara değen / gömülü kolonlar ve paralel yaslı kirişler kayar; duvara dayanan kiriş ucu uzar / kısalır. */
 type Carry = { nodes: string[]; cols: string[]; beams: { id: string; ends: ('a' | 'b')[] }[]; /** Birlikte kayan duvarlar: seçili duvar + düz devamları. */ run: string[];
@@ -2506,8 +2498,7 @@ function shiftFrame(s: Pick<SpaceState, 'nodes' | 'walls'>, w: SpaceWall): { mid
   // Yüzün ortası değil %30'u: ortada uzunluk ölçüsünün etiketi var.
   return { mid: add(f.p, mul(sub(f.q, f.p), 0.3)), n: mul(leftN(unit(sub(b, a))), innerSide(g, w)) };
 }
-/** Duvarın KARŞISI (Goker, 17 Aralık 2026 — "duvarın karşısında ne varsa mesafesini göstererek kaydır; farklı mesafelerde birden fazla duvar
- *  varsa oka tıklatarak referansı seçtir; iç mesafe dinamik güncellensin, ölçüden de değiştirilebilsin"): iç yüz boyunca sık aralıkla odaya
+/** Duvarın KARŞISI: iç yüz boyunca sık aralıkla odaya
  *  doğru ışın atılır; ilk değilen duvar / kolon yüzleri (duvarla birlikte taşınan kolonlar hariç) mesafeye göre gruplanır — her farklı
  *  mesafe bir ölçü okudur, ok o yüzün karşısına denk gelen en uzun kesitin içinden çıkar. Eğik (paralel olmayan) yüzler sayılmaz. */
 type WallGap = { t: number; o: P2; ids: string[]; span: number };
@@ -2647,7 +2638,7 @@ export function setColumnCfg(p: Partial<SpaceState['ccfg']>) { set({ ccfg: { ...
 export function setBeamCfg(p: Partial<SpaceState['bcfg']>) { set({ bcfg: { ...get().bcfg, ...p } }); refreshCursor(); }
 
 // ── TEZGAH (geometrisi Worktop.ts) ──
-/* GÖSTEREREK (Goker, 30 Ara 2026: "başlangıç modülü göstereyim, bitişini duvar / modül / diğer tezgah gösterebileyim"): 1. tık başlangıç dolabı,
+/* GÖSTEREREK: 1. tık başlangıç dolabı,
    2. tık bitiş; aradaki tezgah imleç gezerken görünür. SERBEST: noktalar tıklanır, ilk noktaya dönüş / C / Enter kapatır. İkisi de tek seferliktir. */
 let modCache: { shapes: unknown; mods: RunMod[] } | null = null;
 const modsNow = (): RunMod[] => { const { shapes } = useAppStore.getState(); if (modCache?.shapes !== shapes) modCache = { shapes, mods: runMods() }; return modCache!.mods; };
@@ -2767,8 +2758,7 @@ function topGrabCursor(raw: P2, tol: number, shift: boolean) {
 }
 const topCenter = (t: Pick<SpaceTop, 'sh'>): P2 => { const b = mass('', 'top', topOutline(t.sh).outer, 0, 0).bb; return v2((b[0] + b[2]) / 2, (b[1] + b[3]) / 2); };
 // ── TEZGAH ARASI SERAMİK (geometrisi Splash.ts) ──
-/* Goker, 30 Ara 2026: "tezgahın duvarla ilişkili kenarlarına, tezgahın noktalarına tıklayarak seramik atasın · davlumbaz gelen yere seramik üzerine seramik: genişliğini ve
-   yüksekliğini verdikten sonra seramiğin üstüne yerleştirsin". 1. kip: iki nokta tıklanır, aradaki duvar kaplanır. 2. kip: ölçü yazılır, imleçteki parça seramiğin üstüne
+/* 1. kip: iki nokta tıklanır, aradaki duvar kaplanır. 2. kip: ölçü yazılır, imleçteki parça seramiğin üstüne
    oturur (üst dolapların arasına / davlumbazın ortasına yakalanır). İkisi de tek seferliktir. */
 let unitCache: { shapes: unknown; units: WallUnit[] } | null = null;
 const unitsNow = (): WallUnit[] => { const { shapes } = useAppStore.getState(); if (unitCache?.shapes !== shapes) unitCache = { shapes, units: wallUnits() }; return unitCache!.units; };
@@ -3349,8 +3339,7 @@ useSpace.subscribe((a, b) => {
 /* KERTİK (NotchService): kolon / kiriş dolabın içine giriyorsa dolap kendiliğinden kertilir. Mekân engelleri dünya koordinatında verir
    (plan y → dünya −z); kolon / kiriş eklenince, taşınınca, ölçüsü değişince, silinince (geri al / yinele dahil) kertikler yeniden eşitlenir.
    Tutamakla taşınırken beklenir, yerine konunca hemen (fare tuşu basılıyken de eşitleme başlamaz — NotchService.requestNotchSync). */
-// ── DUVAR BLOĞUNUN PLANI (Goker, 27 Ara 2026: "duvarı üstten Sketch modunda tüm duvar bloğunu tek sefer seçip düzenleyebileyim, noktalardan
-//    sketch kullanabileyim") ──
+// ── DUVAR BLOĞUNUN PLANI ──
 /* Çizim, duvarların İÇ YÜZ çizgileridir (kural: çizilen nokta mekânın içi, kalınlık arkaya). Her değişiklikte duvarlar BAŞLANGIÇ hâlinden yeniden
    kurulur: çizgi → duvar eşlemesi (kimlik, kalınlık, yükseklik, adımlar korunur) → iç taraf → eksen → ortak uçlar düğüm → dayanan uç T birleşimi.
    Kapı / pencere, kolon ve kirişler duvarlarıyla birlikte gider. Kaydedince tek geri alma adımıdır. */
@@ -3600,7 +3589,7 @@ setSpaceHosts({
 useSpace.subscribe((a, b) => {
   if (a.nodes !== b.nodes || a.walls !== b.walls || a.cols !== b.cols || a.beams !== b.beams || a.opens !== b.opens || a.tops !== b.tops || a.show !== b.show || a.skHide !== b.skHide || a.skTick !== b.skTick) spaceChanged();
 });
-/* TEZGAHIN HATTI Sketch'te (Goker: "skecht modundan noktalarını değiştirip kırpıp özel bir şekil de verebileyim"): hat ve delikler çizim olarak açılır; nokta /
+/* TEZGAHIN HATTI Sketch'te: hat ve delikler çizim olarak açılır; nokta /
    kenar sürükleme, ölçü yazma, Trim, Fillet … hepsi onlarda çalışır. İçine çizilen kapalı şekil deliktir; hat ikiye bölünürse iki tezgah olur. */
 let tplan: { id: string; ids: string[]; base: Snapshot; patched: boolean } | null = null;
 const planTops = () => get().tops.filter(t => tplan?.ids.includes(t.id));
@@ -3791,7 +3780,7 @@ function oakFill(S: number): { strength: number; fill: Fill } {
 const HATCH_U = { uGap: { value: 7 }, uW: { value: 0.6 } };
 /** Üstten bakışta duvar kesiti: ekran uzayında 45° tarama (yakınlaştırmayla sıklaşmaz, CAD'deki gibi). */
 /** Plan taraması. col = kolon kesiti (betonarme): çapraz tarama, duvar taramasının ÜSTÜNDE; beam = kiriş: ters yönde seyrek tarama,
- *  hepsinin üstünde (Goker: "kiriş de taranmış olsun, üst görünüşten belli olmuyor"). */
+ *  hepsinin üstünde. */
 function hatchMat(ink: string, fill: string, kind: 'wall' | 'col' | 'beam' = 'wall') {
   const cross = kind === 'col';
   return new THREE.ShaderMaterial({
@@ -3983,7 +3972,7 @@ function wallGeometry(poly: P2[], h: number, z0 = 0, H = h + z0, vz?: number[], 
   g.setAttribute('color', new THREE.BufferAttribute(col, 3));
   return g;
 }
-/** TEL GÖRÜNÜŞ: duvar, kolon, kiriş, zemin, kapı ve pencere de dolaplar gibi yalnız kenarlarıyla çizilir (Goker, 22 Ara 2026). Ağlar gizlenir ama
+/** TEL GÖRÜNÜŞ: duvar, kolon, kiriş, zemin, kapı ve pencere de dolaplar gibi yalnız kenarlarıyla çizilir. Ağlar gizlenir ama
  *  sahnede kalır → tıklama / üzerine gelme aynen çalışır (ışın görünürlüğe bakmaz). X-ray'de mekân dolu kalır. */
 const useWire = (): boolean => useAppStore(s => s.viewMode === ViewMode.WIREFRAME);
 const WIRE_INK = '#3f4650';
@@ -4285,8 +4274,7 @@ function setOpenEnv(env: THREE.Texture) {
 }
 /** Kapı / pencere malzemeleri (kanat / panel rengi modele göre). Tonlar bilerek ayrık: kasa / pervaz, kanat, PVC, çıta / oluk birbirinden
  *  ve duvardan ayrılsın. Kemer köşesi dolgusu duvar malzemesini kullanır.
- *  Goker (20 Ara 2026): "pencere ve kapılar renderlı görünümde duvarlar ve paneller kadar net çıkmıyor; plastik, cam ve kulplara güzel,
- *  kaliteli malzeme ata". Hepsi fiziksel malzeme (MeshPhysical): PVC = saten plastik + ince vernik tabakası (clearcoat) — ışığı yumuşak
+ *  Hepsi fiziksel malzeme (MeshPhysical): PVC = saten plastik + ince vernik tabakası (clearcoat) — ışığı yumuşak
  *  toplar, saf beyaz değil (render'da güneşte kireç gibi patlamasın, profil hatları okunsun); kanat / pervaz = saten boya; kollar = gerçek
  *  metal (krom ayna gibi, siyah saten eloksal, fırçalı pirinç). Cam: görünüşte saydam ince levha; RENDER EŞİ (`userData.rtBase`) gerçek
  *  cam — ışık geçirgen (transmission), kırılma indisi 1,52, kenarda hafif yeşil — ışın izlemede yansıma + kırılma, rasterde de geçirgen. */
@@ -4453,7 +4441,7 @@ const OpeningMesh: React.FC<{ f: OFrame; look: WallLook; bad?: boolean; show: Re
   const parts = useMemo(() => openGeometry(md.build({ hw, hh, T, swing: sw, hand })), [md, hw, hh, T, sw, hand]);
   useEffect(() => () => parts.forEach(p => p.geo.dispose()), [parts]);
   const { p, q, s, M } = openPose(f), mk = M.elements.map(x => x.toFixed(2)).join(',');
-  // Kontur (Goker, 18 Aralık 2026 — "kapının şekli şemali belli olmuyor, kireç gibi"): her parçanın kenarları belirgin koyu çizgi →
+  // Kontur: her parçanın kenarları belirgin koyu çizgi →
   // kasa, pervaz, kanat, panel çıtası, oluk, cam çıtası, kol seçilir. Duvar dolgusu hariç; cam kenarı daha soluk. Katmana göre süzülür.
   const shown = parts.filter(x => x.lay === 'wall' || show[x.lay]);
   const edges = useMemo(() => {
@@ -4623,8 +4611,7 @@ export const SpaceLayer: React.FC = () => {
       return v2(w.x, -w.z);
     };
     const tol = () => 10 * live.current.wpp;
-    /** Kapı / pencere (araç ya da taşıma) perspektifteyken imleç DUVARDAN okunur (Goker, 18 Aralık 2026 — "perspektif kameradan da sağa sola
-     *  kaydırabileyim, illa üstten kaydırmaya zorlama"): önce şu anki ev sahibi duvarın eksen düzlemi (imleç o duvarın boyunda / yüksekliğinde
+    /** Kapı / pencere (araç ya da taşıma) perspektifteyken imleç DUVARDAN okunur: önce şu anki ev sahibi duvarın eksen düzlemi (imleç o duvarın boyunda / yüksekliğinde
      *  kaldıkça kapı onda kayar — boşluktan arkadaki duvara atlamaz), değilse imlecin altındaki duvar; planda zemin. */
     const dirTmp = new THREE.Vector3();
     const pick = (e: MouseEvent): P2 | null => {
@@ -5342,12 +5329,10 @@ if (typeof document !== 'undefined') {
   if (!el.parentNode) document.head.appendChild(el);
 }
 
-/* Space paneli = Edit kenar çubuğu düzeni (Goker, 17 Aralık 2026 — "düğmeleri edit moddaki gibi ayrı tut, seçili düğmenin ayarları yanında
-   gelsin; kullanıcılar ekrandakini okumaya üşenir, ilk bakışta anlaşılsın"): solda dikey ray (ikon + kısa ad, gruplu), sağda YALNIZ seçili
+/* Space paneli = Edit kenar çubuğu düzeni: solda dikey ray (ikon + kısa ad, gruplu), sağda YALNIZ seçili
    düğmenin sayfası. Çizim araçları rayda seçilince hemen başlar (çalışan düğmede nabız atan nokta; yönerge durum çubuğunda), işlem bitince
    kendiliğinden kapanır; Floor / Layers / Aids yalnız sayfa açar. Sahnede bir duvar / kolon / kiriş seçilince ray o sayfaya geçer.
-   GÖRÜNÜM (Goker, 22 Ara 2026: "duvar çizdiğini gösteren kocaman düğmeleri kaldır, hiç tarzım değil; başlıklar hızlı gövde / aksesuar
-   arayüzleri gibi olsun"): büyük başlık + cümle + turuncu başlat / durdur düğmesi YOK. En üstte eylem çubuğu (seçili düğmenin simgesi +
+   GÖRÜNÜM: büyük başlık + cümle + turuncu başlat / durdur düğmesi YOK. En üstte eylem çubuğu (seçili düğmenin simgesi +
    BÜYÜK HARF adı — DraftView.DockBar), altında başlık bantları (Section) ve etiket solda / değer sağda hücreler; cümle başlığın ipucunda. */
 type Page = 'wall' | 'column' | 'beam' | 'split' | 'door' | 'window' | 'top' | 'tile' | 'floor' | 'layers' | 'aids';
 type RailItem = { id: Page | 'door' | 'window' | 'ledge' | 'niche'; icon: IconName; label: string; desc: string; soon?: boolean };
@@ -5477,10 +5462,9 @@ const AngleGlyph: React.FC<{ corner: boolean }> = ({ corner }) => (
   </svg>
 );
 
-/* SOL SEKMELER: yandan açılan panellerin dikey sekmeleri — sol kenarda, ortada, alt alta AYRI düğmeler (Goker, 31 Ara 2026: "bitişik olması
-   güzel olmamış, düğme gibi görünsün"); açık panelin sağ kenarında durur, onunla kayar. Aynı anda tek panel açık: biri açılınca öteki kapanır. Her sekme küçük bir simge + dik yazı; açık sekme araç çubuğundaki etkin düğme
+/* SOL SEKMELER: yandan açılan panellerin dikey sekmeleri — sol kenarda, ortada, alt alta AYRI düğmeler; açık panelin sağ kenarında durur, onunla kayar. Aynı anda tek panel açık: biri açılınca öteki kapanır. Her sekme küçük bir simge + dik yazı; açık sekme araç çubuğundaki etkin düğme
    gibi: açık şeftali zemin, accent kenar. Önce araçlar (Edit · Space · Sketch), biraz boşlukla ayrılmış olarak kitaplıklar.
-   KISA EKRAN (Goker, 31 Ara 2026: "ekran küçülünce düğmelerin yazıları çok küçülüyor, onun yerine slider ekle"): düğmeler yazılarına göre boy
+   KISA EKRAN: düğmeler yazılarına göre boy
    alır, sıkışmaz; sığmayınca şerit kendi içinde kayar (tekerlek · parmak · kenarındaki ince kaydırma çubuğu), devamı olan uç solar.
    Yazı yalnız ekran aşırı kısalınca (SIDE_TINY) bir kademe iner: 11.5 → 10.5 px, daha küçüğü yok. Bunlar EKRANDA görünen boylardır: küçük ekranda bütün arayüz küçültülür (Input.ts), --k ile geri çarpılır.
    Kenar çubuğunun yanına açılan paneller (çekmece · menteşe · kalkar · askı · iç çekmece sahnesi) açıkken sekmeler söner (o panellerin

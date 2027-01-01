@@ -1179,8 +1179,7 @@ export function doorSlabPolygon(
 }
 
 // ───────── EĞRİ YÜZDE KAPAK ─────────
-/* (Goker, 29 Ara 2026: "böyle yüzeylere kapak yerleştirirken doğru yeri highlight etmiyor, yerleşirse de hatalı yerleşiyor" — S önlü dolap,
-   yuvarlak ada, iç bükey köşe dolabı.) Tık gövdenin EĞRİ bir yüzüne geldiyse kapak grubu gövde kutusunun ön düzleminde değil o yüzün AÇINIMINDA
+/* (S önlü dolap, yuvarlak ada, iç bükey köşe dolabı.) Tık gövdenin EĞRİ bir yüzüne geldiyse kapak grubu gövde kutusunun ön düzleminde değil o yüzün AÇINIMINDA
    yaşar (DoorGroup.curve):
      · KESİT ÇİZGİSİ (DoorRun)  Eğri yüz bir profilin süpürülmüşüdür (çizim adımı). Ağda yüzün alt kenarındaki kenarlar tıklanan yerden iki yana
        yürünür; komşu yüze yalnız TEĞET geçişte geçilir (yay + yay S'yi verir; yan yüzün köşesinde durur). Kapalı çevrede (yuvarlak ada) dikiş
@@ -1549,8 +1548,7 @@ export function runNearest(run: DoorRun, p: Vec3): { s: number; off: number } {
   return { s, off };
 }
 /* ── EĞRİ GÖVDE PANELİ: YÜZ ZİNCİRİ ─────────────────────────────────────────────────────────────────────────────────────────────────
-   Goker, 29 Ara 2026: "tam yuvarlağa yakın fazla radüslü şeylerde ... panelde de aynı durum söz konusu, radüsü fazla olan panelleri tek panel
-   yerleştirebileyim". Eğri gövde paneli yalnız TIKLANAN yüzeyi kaplıyordu; büyük radüslü bir ön çoğu zaman tek yüzey değildir (iki yay uç uca,
+   Eğri gövde paneli yalnız TIKLANAN yüzeyi kaplıyordu; büyük radüslü bir ön çoğu zaman tek yüzey değildir (iki yay uç uca,
    gövde kutusunun kırptığı daire: yay + dar düz + yay …) → her parçaya ayrı panel gerekiyordu. Zincir = tıklanan eğri yüz + ona teğet süren
    (arasına kenar çizgisi çizilmeyen) eğri komşuları + iki eğrinin ARASINDA kalan düz parçalar; kapağın kesit çizgisiyle aynı yürüyüş
    (doorRunAt, 'between'). Tek yüzeyde null → eski davranış (yüzün kendisi). */
@@ -1672,7 +1670,7 @@ export function doorCurveCandidates(parent: Shape, run: DoorRun, click: Vec3, sh
   return out;
 }
 /** Işının değdiği yüz bir eğri ön yüzse (eğri yüzün kendisi ya da onun teğet süren düz devamı) o yüzün adayları — yüz TEK parçadır: neresine
- *  gelinirse gelinsin aynı aday (Goker, 29 Ara 2026: "kavisli yüzey tek olmasına rağmen parça parça seçiliyor"). Değilse boş (düz kapak yolu). */
+ *  gelinirse gelinsin aynı aday. Değilse boş (düz kapak yolu). */
 export function doorCurveCandidatesAt(parent: Shape, o: Vec3, d: Vec3, shapes?: Shape[], vfs?: VirtualFace[]): DoorPick[] {
   const hit = doorCurveHit(parent, o, d);
   if (!hit) return [];
