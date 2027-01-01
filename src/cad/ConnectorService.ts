@@ -1038,9 +1038,12 @@ function bentLength(w: BendWarp, a: number, b: number): number {
   for (let i = 1; i < n; i++) { const lo = Math.max(u0, pts[i - 1].x), hi = Math.min(u1, pts[i].x); if (hi > lo) len += (hi - lo) * slope(i); }
   return len;
 }
-/** Birleşimin `s` noktasının kayması: noktanın BÜTÜN işlemleri (iki paneldeki delikler, cep, donanım) tek parça olarak aynı kadar kayar. */
-function bentDelta(j: PanelJoint, s: number): Vec3 {
-  const base = [0, 1, 2].map(x => j.o[x] + j.along[x] * s) as Vec3, p = [...base] as Vec3;
+/** Birleşimin temas düzlemindeki (`s` boyunca, `off` enine) noktasının bükümle kayması. Aynı (s, off)'taki işlemler — iki paneldeki karşılıklı
+ *  delikler, cep, donanım — tek parça olarak aynı kadar kayar; birleşimden UZAKTAKİ delik (hareketli rafın pim sırası: rafın üstünde / altında
+ *  32 mm aralıklı delikler) kendi yerindeki bombeyle kayar. (Hepsi rafın hizasındaki bombeyle kayınca sıranın uçları panelin arkasından
+ *  deliniyordu — Goker, 1 Oca 2027.) */
+function bentDelta(j: PanelJoint, s: number, off = 0): Vec3 {
+  const base = [0, 1, 2].map(x => j.o[x] + j.along[x] * s + j.t[x] * off) as Vec3, p = [...base] as Vec3;
   for (const w of j.bend ?? []) bentShift(p, w);
   return [p[0] - base[0], p[1] - base[1], p[2] - base[2]];
 }
@@ -1337,7 +1340,8 @@ export function bodyJoints(bodyId: string, st: St = useAppStore.getState()): Pan
 export function jointSurfacePoint(j: PanelJoint, s: number, surface: ConnSurface, along: number, across: number, fromFace = false): { pos: Vec3; normal: Vec3 } {
   const k = s + along, off = surface === 'bFace' ? j.tB / 2 : fromFace ? j.tB / 2 - across : across, into = surface === 'bFace' ? across : 0;
   const pos = [0, 1, 2].map(x => j.o[x] + j.along[x] * k + j.t[x] * off + j.nIn[x] * into) as Vec3;
-  if (j.bend) { const d = bentDelta(j, s); pos[0] += d[0]; pos[1] += d[1]; pos[2] += d[2]; }
+  // B'nin yüzündeki işlem (kam yuvası) birleşimin ekseniyle, ötekiler kendi yerleriyle kayar (karşılıklı delikler aynı `off`'tadır).
+  if (j.bend) { const d = bentDelta(j, k, surface === 'bFace' ? 0 : off); pos[0] += d[0]; pos[1] += d[1]; pos[2] += d[2]; }
   return { pos, normal: surface === 'bFace' ? j.t : surface === 'bEdge' ? (j.nIn.map(v => -v) as Vec3) : j.nIn };
 }
 /** Kesici katı (pocket / line): anahtar (önbellek imzası), kaba kutu (eleme) ve tembel kurucu. */

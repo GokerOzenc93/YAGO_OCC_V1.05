@@ -1795,8 +1795,9 @@ async function bendPanel(panelId: string, rp: OccShape, flat: THREE.BufferGeomet
     };
     const atCache = new Map<number, OccShape>();
     const cutterAt = (enter: number): OccShape => {
-      const e = Math.round(Math.min(t - 2, Math.max(0, enter)) * 10) / 10;
-      if (e < 0.05) return cutter;
+      // enter > 0: komşu panele o kadar girer (kanallı arkalık) · enter < 0: iç yüzden o kadar AÇIKTA kalır (hareketli rafın yan boşluğu)
+      const e = Math.round(Math.min(t - 2, Math.max(-6, enter)) * 10) / 10;
+      if (Math.abs(e) < 0.05) return cutter;
       let c = atCache.get(e);
       if (!c) { c = ring(0, t - e).fuse(deepCopyShape(outside)).intersect(deepCopyShape(tall)); atCache.set(e, c); }
       return c;
@@ -1873,23 +1874,25 @@ async function fitDoorToBent(rp: OccShape, panel: Shape, vf: VirtualFace, childr
 async function fitToBentSibling(out: OccShape, bc: BendCut, label: string, enter = 0): Promise<OccShape> {
   try {
     const { basicFaceExtrusion, Vector, measureVolume } = await import('replicad');
-    const N = toVector3(bc.N);
-    let base: OccShape = out;
-    if (bc.yMax > 0.05 || enter > 0.05) {
-      const zone = bc.tall.boundingBox.bounds as number[][];
-      for (const f of out.faces as OccShape[]) {
-        try {
-          if (String(f.geomType) !== 'PLANE' || !boundsOverlapBox(f.boundingBox.bounds, new THREE.Box3(new THREE.Vector3(...zone[0]), new THREE.Vector3(...zone[1])))) continue;
-          const nv = f.normalAt(), cv = f.center, d = new THREE.Vector3(cv.x, cv.y, cv.z).dot(N);
-          // komşunun bükülen panele bakan yüzü: panelin düz iç yüzünde (bölge oraya kadar çözülür), kanalındaysa ya da içe bombenin dibindeyse
-          // (arkalık grubu panelin KUTUSUNA göre yerleşir) — hepsi düz dış yüz ile bükülmüş katının en derin yeri arasındadır
-          if (new THREE.Vector3(nv.x, nv.y, nv.z).normalize().dot(N) < 0.999 || d > bc.h1 + 0.1 || d < bc.lo - 0.1) continue;
-          const ext: OccShape = basicFaceExtrusion(f.clone(), new Vector(vec3(N.clone().multiplyScalar(bc.h1 + Math.max(bc.yMax, 0) + 2 - d)))).intersect(deepCopyShape(bc.tall));
-          if (measureVolume(ext) > 0.5) base = base.fuse(ext);
-        } catch { /* bu yüz uzatılamadı */ }
-      }
+    const N = toVector3(bc.N), flatIn = bc.h1 - bc.t, grow = bc.yMax > 0.05 || enter > 0.05;
+    let base: OccShape = out, gap = 0;
+    const zone = bc.tall.boundingBox.bounds as number[][];
+    for (const f of out.faces as OccShape[]) {
+      try {
+        if (String(f.geomType) !== 'PLANE' || !boundsOverlapBox(f.boundingBox.bounds, new THREE.Box3(new THREE.Vector3(...zone[0]), new THREE.Vector3(...zone[1])))) continue;
+        const nv = f.normalAt(), cv = f.center, d = new THREE.Vector3(cv.x, cv.y, cv.z).dot(N);
+        // komşunun bükülen panele bakan yüzü: panelin düz iç yüzünde (bölge oraya kadar çözülür), kanalındaysa ya da içe bombenin dibindeyse,
+        // ya da iç yüzden birkaç mm AÇIKTA (hareketli rafın yan boşluğu) — hepsi düz dış yüz ile bükülmüş katının en derin yeri arasındadır
+        if (new THREE.Vector3(nv.x, nv.y, nv.z).normalize().dot(N) < 0.999 || d > bc.h1 + 0.1 || d < Math.min(bc.lo, flatIn - 6) - 0.1) continue;
+        // YAN BOŞLUK: yüz düz iç yüzün 6 mm'ye kadar gerisindeyse (hareketli raf yana 1 mm boşlukla durur) boşluk bombe boyunca korunur —
+        // yoksa raf içe bombede yana yapışıyor, dışa bombede bombeyi hiç izlemiyordu (yüzü bükülmüş katının kutusunun dışında kalıyordu).
+        if (d < flatIn - 0.05 && d >= flatIn - 6.05) gap = Math.max(gap, flatIn - d);
+        if (!grow) continue;
+        const ext: OccShape = basicFaceExtrusion(f.clone(), new Vector(vec3(N.clone().multiplyScalar(bc.h1 + Math.max(bc.yMax, 0) + 2 - d)))).intersect(deepCopyShape(bc.tall));
+        if (measureVolume(ext) > 0.5) base = base.fuse(ext);
+      } catch { /* bu yüz uzatılamadı */ }
     }
-    const cut: OccShape = base.cut(deepCopyShape(bc.cutterAt(enter)));
+    const cut: OccShape = base.cut(deepCopyShape(bc.cutterAt(enter > 0.05 ? enter : -gap)));
     assertBounds(cut);
     return measureVolume(cut) > 1 ? cut : out;
   } catch (e) { console.warn('[YAGO][BÜKME] panel bükülmüş komşusuna oturtulamadı:', label, errMsg(e)); return out; }
