@@ -19,6 +19,7 @@ import {
   type QuickBackRefKey, type ConnectorGroup, type Connector, type ConnectorLayoutSet,
   type PinRow, type ShelfClearance,
   type BayDraft, type BayFillerShape, type BayFront, type BayMode, type BaySides, type DrawerBayConfig, type BayDrawerPlan, railBoxType, useSidebarNav,
+  bendSteps,
 } from './store';
 import {
   BACK_TYPE_TITLE, BACK_TYPE_LABEL, vfBackBound, isBackVf, confirmBackPick, backLeaves, backPieceOf, backLeafOfMember, backGroupName, setVfBackBound, backPlaneAxes,
@@ -2641,6 +2642,7 @@ const STEP_BADGE: Record<string, StepItem['badge']> = {
   rotate: { label: 'Rotate', bg: 'rgba(37,99,235,0.08)', color: '#1d4ed8' },
   extrude: { label: 'Ext', bg: 'rgba(217,119,6,0.09)', color: '#b45309' },
   dims: { label: 'Dim', bg: 'rgba(13,148,136,0.10)', color: '#0f766e' },   // Dimensions edit adımı (düzlem kaydırma)
+  bend: { label: 'Bend', bg: 'rgba(234,88,12,0.09)', color: '#c2410c' },   // büküm referans noktası (ModuleTools › BÜKÜM ADIMLARI)
 };
 const VOL_BADGE = { label: 'Vol', bg: 'rgba(14,116,144,0.09)', color: '#0e7490' };
 const SKETCH_BADGE: Record<'cut' | 'shape', StepItem['badge']> = {
@@ -2721,7 +2723,17 @@ export function PanelSteps({ panel, ...edit }: StepEditProps & { panel?: Shape }
   // Çizim SONRASI extrude adımları (çizimin açtığı yüzlere): motor sırasıyla — çizim adımlarından sonra listelenir.
   const post: ExtrudeStep[] = panel?.parameters?.postExtrudeSteps || [];
   const sk = panel ? sketchStepItems(panel, liveId) : [];
-  if (!panel || (!ext.length && !tr.length && !sk.length && !post.length)) return null;
+  // BÜKÜM ADIMLARI (panel en son bükülür → listenin sonunda): her referans noktası bir satır — ölçüsü burada değişir, satır silinince o büküm kalkar.
+  const vfId = panel?.parameters?.virtualFaceId as string | undefined, bendVf = useAppStore(s => (vfId ? s.virtualFaces.find(f => f.id === vfId) : undefined));
+  const [bendErr, setBendErr] = useState<Record<string, string>>({});
+  const bendSet = (key: string, v: number | null) => { if (panel) void bendSteps.set(panel.id, key, v).then(err => setBendErr(err ? { [`${panel.id}|${key}`]: err } : {})); };
+  const bends: StepItem[] = panel ? bendSteps.of(bendVf).map(b => ({
+    id: `bend-${b.key}`, badge: STEP_BADGE.bend, axis: b.at, axisColor: '#57534e', value: b.pull ?? 0, text: b.pull === null ? 'Drawn line' : undefined, title: b.title, editable: true,
+    save: (v: number) => { bendSet(b.key, v); edit.setEdit(null); },
+    onEdit: b.pull === null ? () => { bendSteps.draw(panel.id); } : undefined,
+    remove: () => bendSet(b.key, null), error: bendErr[`${panel.id}|${b.key}`],
+  })) : [];
+  if (!panel || (!ext.length && !tr.length && !sk.length && !post.length && !bends.length)) return null;
   const { updateShape } = useAppStore.getState();
   const item = (s: { id: string; timestamp: number; plane?: boolean }, type: string, axis: string, value: number, isRef: boolean, tag: string | undefined) => {
     const isExt = type === 'extrude';
@@ -2740,7 +2752,7 @@ export function PanelSteps({ panel, ...edit }: StepEditProps & { panel?: Shape }
   ].sort((a, b) => a.ts - b.ts);
   const postItems = post.map(s => item(s, 'extrude', s.axisLabel, s.resolvedValue != null ? s.resolvedValue : s.value, !!s.refShapeId,
     s.refShapeId ? 'R' : s.isFixed ? 'F' : 'D')).sort((a, b) => a.ts - b.ts);
-  return <StepList label="Steps" maxHeight={200} steps={[...steps, ...sk, ...postItems]} {...edit} />;
+  return <StepList label="Steps" maxHeight={200} steps={[...steps, ...sk, ...postItems, ...bends]} {...edit} />;
 }
 /** Gövde adımları: gövde yüzüne uygulanan çizim kesimleri (liste başında; gövdede panel olmasa da görünür). */
 export function BodySketchSteps({ shape, ...edit }: StepEditProps & { shape: Shape }) {

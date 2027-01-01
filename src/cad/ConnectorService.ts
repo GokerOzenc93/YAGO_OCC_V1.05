@@ -2294,6 +2294,9 @@ function inTris(tris: number[], x: number, y: number, eps = 0.02): boolean {
   }
   return false;
 }
+/** Bant kaynağının imzası: düz ağ + oturtulmuş komşuda gerçek ağ + bükülmüş panelde bükümün kendisi. Düz ağ bellekten aynı nesne olarak
+ *  dönebilir (kanalsız raf / kapak bükülünce ayak izi AYNI ağdır) → büküm imzada yoksa düz haldeki bant (ve boya) geri geliyordu. */
+const bandSrcSig = (s: BandSource): string => `${s.geo.uuid}${s.real ? `~${s.real.uuid}` : ''}${s.warp ? `^${JSON.stringify(s.vf.bend)}` : ''}`;
 interface BandSource {
   panel: Shape; vf: VirtualFace; geo: THREE.BufferGeometry; type: BandTypeId | null; thin: THREE.Vector3 | null; door: boolean;
   /** SONRADAN BÜKÜLMÜŞ panel: bant düz halinden hesaplanır (`geo` düz ayak izi); büküm yönündeki boylar açınımdır, boyama eğri panel gibi. */
@@ -2412,9 +2415,10 @@ function panelBandingOf(s: BandSource, body: Shape, slabs: BandSlab[], cfg: Edge
       if (cols.length < 3) byCentroid();
       // Bükülmüş komşuya oturtulmuş panel: kenar bombeyle birlikte uzamış / kısalmış olabilir → boya aralığı ve boy gerçek ağın ucuna kadar.
       if (realExt) {
-        const [r0, r1] = realExt(L, n, d), [f0, f1] = flatExt!(L);
-        if (r0 <= r1 && Math.abs(l0 - f0) < 0.6 && Math.abs(r0 - l0) > 0.05) { length += l0 - r0; l0 = r0; }
-        if (r0 <= r1 && Math.abs(l1 - f1) < 0.6 && Math.abs(r1 - l1) > 0.05) { length += r1 - l1; l1 = r1; }
+        // (yalnız kenarın çoğu gerçek ağda da o düzlemdeyse: bükülmüş komşuya DAYANAN uç eğridir, düzleminde birkaç köşesi kalır — o kenar düz halindeki boyuyla kalır)
+        const [r0, r1] = realExt(L, n, d), [f0, f1] = flatExt!(L), ok = r1 - r0 > (l1 - l0) * 0.5;
+        if (ok && Math.abs(l0 - f0) < 0.6 && Math.abs(r0 - l0) > 0.05) { length += l0 - r0; l0 = r0; }
+        if (ok && Math.abs(l1 - f1) < 0.6 && Math.abs(r1 - l1) > 0.05) { length += r1 - l1; l1 = r1; }
       }
       // Bükülmüş panelin büküm yönündeki kenarı: boy açınımdır.
       if (s.warp && Math.abs(L.x * s.warp.L[0] + L.y * s.warp.L[1] + L.z * s.warp.L[2]) > 0.9) length = bentLength(s.warp, l0 * Math.sign(L.x * s.warp.L[0] + L.y * s.warp.L[1] + L.z * s.warp.L[2]), l1 * Math.sign(L.x * s.warp.L[0] + L.y * s.warp.L[1] + L.z * s.warp.L[2]));
@@ -2457,7 +2461,7 @@ function panelBandingOf(s: BandSource, body: Shape, slabs: BandSlab[], cfg: Edge
     size = [round1(dims[0][0]), round1(dims[1][0])];
     cut = cfg.deduct ? [Math.round(dims[0][1] * 100) / 100, Math.round(dims[1][1] * 100) / 100] : size;
   }
-  const key = `${s.geo.uuid}${s.real ? `~${s.real.uuid}` : ''}|${edges.map(e => `${e.key}:${e.band}:${e.source[0]}:${e.cover}:${e.length}`).join(',')}|${cut?.join('x') ?? ''}`;
+  const key = `${bandSrcSig(s)}|${edges.map(e => `${e.key}:${e.band}:${e.source[0]}:${e.cover}:${e.length}`).join(',')}|${cut?.join('x') ?? ''}`;
   // Bükülmüş panel eğri panel gibi boyanır (geniş yüzü tek düzlemde değil): kalınlık yönü verilmez.
   return { key, panelId: s.panel.id, vfId: s.vf.id, type: s.type, edges, size, cut, thin: s.warp ? null : T, tRange: [t0, t1], paint: raws.map(r => r.paint) };
 }
@@ -2483,7 +2487,7 @@ export function bodyBanding(bodyId: string, st: St = useAppStore.getState()): Pa
     srcs.push(src);
   }
   const tail = `#${JSON.stringify(cfg.rules)}#${JSON.stringify(cfg.notch ?? {})}#${cfg.skipJoints}${cfg.deduct}#${bodyFrontAxis(body, st).facing}#${body.geometry.uuid}#${JSON.stringify(bodyFaceRolesOf(body))}`;
-  const sig = `${srcs.map(s => `${s.panel.id}:${s.geo.uuid}${s.real ? `~${s.real.uuid}` : ''}:${s.type}:${s.vf.edgeBands ? JSON.stringify(s.vf.edgeBands) : ''}`).join('|')}${tail}`;
+  const sig = `${srcs.map(s => `${s.panel.id}:${bandSrcSig(s)}:${s.type}:${s.vf.edgeBands ? JSON.stringify(s.vf.edgeBands) : ''}`).join('|')}${tail}`;
   const hit = _bandBody.get(bodyId);
   if (hit && hit.sig === sig) return hit.list;
   // Panel başına korumalı: beklenmedik bir ağ yalnız o paneli bantsız (boyasız) bırakır, gövdenin kalanı etkilenmez.
@@ -2505,7 +2509,7 @@ export function bodyBanding(bodyId: string, st: St = useAppStore.getState()): Pa
     const root = s.vf.split?.root;
     const twins = root ? srcs.filter(o => o !== s && !o.thin && !o.door && o.vf.split?.root === root).map(o => bandTwinOf(o, st)).filter(t => t.box.intersectsBox(reach)) : [];
     const fr = panelFrameOf(s.panel);
-    const k = `${s.geo.uuid}${s.real ? `~${s.real.uuid}` : ''}:${s.vf.id}:${s.type}:${s.vf.edgeBands ? JSON.stringify(s.vf.edgeBands) : ''}:${bandVecKey(s.thin)}:${s.door}:${fr ? fr.inv.toArray().map(x => x.toFixed(5)).join(',') : '-'}:${s.panel.parameters?.panelThickness ?? ''}`
+    const k = `${bandSrcSig(s)}:${s.vf.id}:${s.type}:${s.vf.edgeBands ? JSON.stringify(s.vf.edgeBands) : ''}:${bandVecKey(s.thin)}:${s.door}:${fr ? fr.inv.toArray().map(x => x.toFixed(5)).join(',') : '-'}:${s.panel.parameters?.panelThickness ?? ''}`
       + `|${near.map(n => `${n.id}:${n.uuid}:${n.name}:${bandVecKey(n.thin)}`).join(';')}|${twins.map(t => `${t.id}:${t.uuid}:${t.name}`).join(';')}${tail}`;
     const hit = _bandPanel.get(s.panel.id);
     if (hit && hit.k === k) return hit.b;

@@ -743,7 +743,9 @@ export function liveFaceBox(parent: Shape, axis: 0 | 1 | 2, side: 1 | -1, stored
 /** Panel geometrisi gövde çerçevesindedir; yalnız konum farkı eklenir. */
 export function panelLocalBox(p: Shape, parent: Shape): CavityBox | null {
   // "Yüzeyin şeklini al" ile komşunun çizim boşluğundan geçmiş panel LEVHASIYLA sınırlar (motorun yazdığı uzantı öncesi kutu).
-  const fb = (p.parameters as { _fitBase?: CavityBox } | undefined)?._fitBase;
+  // SONRADAN BÜKÜLMÜŞ panel (VF.bend) DÜZ kutusuyla sınırlar (`_bendBase`, motor yazar): komşu bölgeler panel düzken neyse odur, katıları
+  // bükülmüş yüze sonra oturtulur (PanelEngine › fitToBentSibling / fitDoorToBent).
+  const pp = p.parameters as { _fitBase?: CavityBox; _bendBase?: CavityBox } | undefined, fb = pp?._bendBase ?? pp?._fitBase;
   const bb = fb ? new THREE.Box3(new THREE.Vector3(...fb.min), new THREE.Vector3(...fb.max)) : localBboxOf(p.geometry);
   if (!bb || (p.geometry.getAttribute('position') as THREE.BufferAttribute).count === 0) return null;
   const d = [0, 1, 2].map(i => (p.position?.[i] ?? 0) - (parent.position?.[i] ?? 0));
@@ -782,7 +784,7 @@ function solidObstacleOf(p: Shape, parent: Shape, bbox: CavityBox): SolidObstacl
   };
   return { id: p.id, vfId: (p.parameters as any)?.virtualFaceId, key: `${p.id}:${p.geometry.uuid}:${d.map(x => x.toFixed(1)).join(',')}`, bbox, inside, geo: p.geometry, d: d as Vec3 };
 }
-const isCurvedBodyPanel = (p: Shape): boolean => !!(p.parameters as any)?.curved;
+const isCurvedBodyPanel = (p: Shape): boolean => { const q = p.parameters as any; return !!q?.curved && !q?._bendBase; };   // sonradan bükülmüş panel düz levha gibi engeldir
 
 // Eğik paneller: ızgarada engel değil, tohuma bakan yüzün yarım-uzayıyla kırpılır. Önce geliyorsa üye uzak yüze, sonraysa yakın yüze.
 interface TiltFace {

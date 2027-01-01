@@ -960,7 +960,7 @@ export const SidebarRail: React.FC<{ activeTab: SidebarTab; hasShape: boolean }>
       title: 'Join two pieces of a split panel back into one: click one piece, then the piece next to it' },
     // Sonradan bükme (Goker, 31 Ara 2026: "panel bölme ve union ardına panel bükme olsun").
     { key: 'bend', label: 'Bend', icon: 'panel-bend', active: s.splitTool === 'bend', onClick: () => s.setSplitTool(s.splitTool === 'bend' ? null : 'bend'),
-      title: 'Bend a flat panel: point at the panel near the edge it should bend along and click the bend point, then pull it — type the size or click a corner in the scene. Draw opens the panel in Sketch to draw the bend' },
+      title: 'Bend a panel: click the panel, click the place to bend, then pull it — type the size or click a corner in the scene. On a bent panel click another place to bend it there too. Draw opens the panel in Sketch to draw the bend' },
   ];
   // Aksesuar: kategori raydan seçilir (panelde ayrıca tip seçimi yok); kütüphane gövdeden bağımsız → şekil seçili olmasa da etkin.
   const accessories: RailSpec[] = [

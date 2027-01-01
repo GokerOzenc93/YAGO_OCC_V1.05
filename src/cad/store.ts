@@ -155,8 +155,21 @@ export interface PanelSplit { root: string; seed: Vec3; spans: SplitSpan[] }
  *  ÇİZİM (Sketch ile): `shapes` = kesit çizgisi (x = panelin alt ucundan `dir` boyunca mm, y = dış yüzden vf.normal yönünde mm); `len` =
  *  çizildiği andaki panel boyu — boy değişince çizim orantıyla büyür.
  *  BÖLÜNMÜŞ bükülmüş panel: parçalar AYNI kesit çizgisini paylaşır — `of` varsa çizgi parçanın değil BÖLÜNMEMİŞ panelin boyuncadır
- *  (`of.lo` / `of.hi` = bölünürken panelin o yöndeki ucunun bölge ucundan taşması, mm); parçanın kendi ucu sonradan kısalsa da yay değişmez. */
-export interface PanelBend { dir: Vec3; at?: { from: 'min' | 'max' | 'mid'; at: number }; pull?: number; shapes?: Shape2[]; len?: number; of?: { lo: number; hi: number } }
+ *  (`of.lo` / `of.hi` = bölünürken panelin o yöndeki ucunun bölge ucundan taşması, mm); parçanın kendi ucu sonradan kısalsa da yay değişmez.
+ *  ADIMLAR (Goker, 1 Oca 2027: "bükülmeyi panel üzerine bir adım olarak ekle, sonradan değerini değiştirebileyim; bükülmüş bir panelin üzerinden
+ *  bir referans daha alıp yeniden bükebileyim"): `pts` = REFERANS NOKTALARI, her biri bir büküm adımı. Panel iki ucundan ve bütün noktalardan
+ *  geçen kesintisiz (teğet sürekli) yay zinciridir; tek noktada tek yay. Noktanın `pull`'u DÜZ panelden uzaklığıdır (öteki noktalar yerinde kalır).
+ *  Eski kayıt (`at` + `pull`, `pts` yok) tek nokta olarak okunur. */
+export interface BendPoint { from: 'min' | 'max' | 'mid'; at: number; pull: number }
+export interface PanelBend { dir: Vec3; at?: { from: 'min' | 'max' | 'mid'; at: number }; pull?: number; pts?: BendPoint[]; shapes?: Shape2[]; len?: number; of?: { lo: number; hi: number } }
+/** BÜKÜM ADIMI (panelin adım listesindeki satır): yeri (`at`: ucundan mm ya da 'mid'), düz panelden uzaklığı (`pull`; null = çizimle bükülmüş). */
+export interface BendStep { key: string; at: string; pull: number | null; title: string }
+/** Adım listesi (Assembly › PanelSteps) ↔ araç (ModuleTools › BÜKÜM ADIMLARI) köprüsü. Assembly ModuleTools'u içe AKTARAMAZ (Scene ↔ Assembly ↔
+ *  ModuleTools döngüsünde modül sırası bozulur: "Cannot access SCENE_EX before initialization") → işlevleri ModuleTools yüklenince buraya yazar.
+ *  `set`: adımın ölçüsü (null = adımı sil; dönen metin = neden olmadı) · `draw`: çizimle bükülmüş panelin çizimini açar. */
+export const bendSteps: {
+  of: (vf: VirtualFace | undefined | null) => BendStep[]; set: (panelId: string, key: string, pull: number | null) => Promise<string | null>; draw: (panelId: string) => string | null;
+} = { of: () => [], set: async () => null, draw: () => null };
 /** Bölge bandı: `n` = bandın bağlı olduğu uç (gövde-yerel birim yön). Uç, `from` 'contour' ise yüz konturunun, 'region' ise çözülen bölgenin
  *  `n` ucudur; bant oradan `skip` mm içeride başlar, `size` mm sürer (yoksa bölgenin öbür ucuna kadar). Bant yalnız kırpar, uzatmaz. */
 export interface QuickBand { n: Vec3; from: 'contour' | 'region'; skip: number; size?: number }
@@ -1469,6 +1482,8 @@ export interface AppState {
   quickBodyMode: boolean; setQuickBodyMode: (b: boolean) => void;
   /** Panel bölme / birleştirme / bükme aracı (Assembly rayı › Split · Union · Bend; sahnede PanelSplitLayer). */
   splitTool: 'split' | 'union' | 'bend' | null; setSplitTool: (t: 'split' | 'union' | 'bend' | null) => void;
+  /** Araç açılırken Panel kipinde seçili olan panel satırı (`vf-…`): araç seçimi temizler, Bend o panelle açılır (1. adımı yapılmış sayar). */
+  splitSeed: string | null;
   quickBodyConfig: QuickBodyConfig; setQuickBodyConfig: (patch: Partial<QuickBodyConfig>) => void;
   quickBodyBusy: boolean; setQuickBodyBusy: (b: boolean) => void;
   /** Motor uzun bir üretimde: ekran kilitli, bekleme penceresi açık (PanelEngine iş takibi yazar, Ui.BusyOverlay çizer). */
@@ -2181,7 +2196,8 @@ const appApi = createStore<AppState>(followBody((set, get) => ({
   quickBodyMode: false,
   setQuickBodyMode: (b) => set({ ...(b ? pickModesOff() : {}), quickBodyMode: b }),
   splitTool: null,
-  setSplitTool: (t) => set({ ...(t ? { ...pickModesOff(), ...NO_GROUP_SEL } : {}), splitTool: t }),
+  splitSeed: null,
+  setSplitTool: (t) => set(s => ({ ...(t ? { ...pickModesOff(), ...NO_GROUP_SEL } : {}), splitTool: t, splitSeed: t && typeof s.selectedPanelRow === 'string' ? s.selectedPanelRow : null })),
   quickBodyConfig: DEFAULT_QUICK_BODY,
   setQuickBodyConfig: (patch) => set((s) => ({ quickBodyConfig: { ...s.quickBodyConfig, ...patch } })),
   quickBodyBusy: false, setQuickBodyBusy: (b) => set({ quickBodyBusy: b }),

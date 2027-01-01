@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import type { Shape3D, Face } from 'replicad';
 import {
-  type CavityBox, type DoorGroup, type PanelBend, type PanelGroup, type PanelHole, type RailExt, type RailExtTarget, type Shape, type VirtualFace, childPanelsOf, panelOfVf,
+  type CavityBox, type DoorGroup, type BendPoint, type PanelBend, type PanelGroup, type PanelHole, type RailExt, type RailExtTarget, type Shape, type VirtualFace, childPanelsOf, panelOfVf,
   camNav, engineLoad, engineIdleNotify, entryGate, kickFrames, onSceneRest, sceneAtRest, sceneCaches, sceneRestCheck, shapeById, uiGate, useAppStore, vfOfPanel,
 } from './store';
 import {
@@ -1534,6 +1534,45 @@ export const bendAtOf = (bend: Pick<PanelBend, 'at'>, len: number): number => {
   const a = bend.at, x = !a || a.from === 'mid' ? len / 2 : a.from === 'min' ? a.at : len - a.at;
   return Math.min(len - 1, Math.max(1, x));
 };
+/** REFERANS NOKTALARI (büküm adımları): panelin alt ucundan `x` mm, düz panelden `y` mm; x sırasıyla. `i` = `pts`'teki sıra (eski tek noktalı
+ *  kayıtta 0). Aynı yere (0,5 mm) düşen iki noktadan sonra yazılan geçerlidir. */
+export function bendPointsOf(bend: Pick<PanelBend, 'at' | 'pull' | 'pts'>, len: number): Array<{ x: number; y: number; i: number }> {
+  const list: BendPoint[] = bend.pts ?? (bend.pull !== undefined || bend.at ? [{ from: bend.at?.from ?? 'mid', at: bend.at?.at ?? 0, pull: bend.pull ?? 0 }] : []);
+  const out: Array<{ x: number; y: number; i: number }> = [];
+  list.forEach((p, i) => {
+    const x = bendAtOf({ at: p }, len), j = out.findIndex(o => Math.abs(o.x - x) < 0.5);
+    if (j >= 0) out[j] = { x, y: p.pull, i }; else out.push({ x, y: p.pull, i });
+  });
+  return out.sort((a, b) => a.x - b.x);
+}
+/** A → B → C'den geçen çemberin `at` noktasındaki (0 = A, 1 = B, 2 = C) gidiş yönündeki birim teğeti; noktalar doğrusalsa A → C yönü. */
+function circleTangent(A: P2, B: P2, C: P2, at: 0 | 1 | 2): P2 {
+  const d = 2 * (A.x * (B.y - C.y) + B.x * (C.y - A.y) + C.x * (A.y - B.y)), sc = Math.hypot(C.x - A.x, C.y - A.y) || 1;
+  if (Math.abs(d) < 1e-7 * sc * sc) return { x: (C.x - A.x) / sc, y: (C.y - A.y) / sc };
+  const a2 = A.x * A.x + A.y * A.y, b2 = B.x * B.x + B.y * B.y, c2 = C.x * C.x + C.y * C.y;
+  const ox = (a2 * (B.y - C.y) + b2 * (C.y - A.y) + c2 * (A.y - B.y)) / d, oy = (a2 * (C.x - B.x) + b2 * (A.x - C.x) + c2 * (B.x - A.x)) / d;
+  const Q = at === 0 ? A : at === 1 ? B : C, rx = Q.x - ox, ry = Q.y - oy, r = Math.hypot(rx, ry) || 1, ccw = (B.x - A.x) * (C.y - B.y) - (B.y - A.y) * (C.x - B.x) > 0 ? 1 : -1;
+  return { x: (-ry / r) * ccw, y: (rx / r) * ccw };
+}
+/** A'dan `T` teğetiyle çıkıp B'ye varan yay (teğet kirişe paralelse doğru). */
+function arcFrom(A: P2, T: P2, B: P2): BendSeg {
+  const vx = B.x - A.x, vy = B.y - A.y, k = vx * -T.y + vy * T.x, l2 = vx * vx + vy * vy;
+  if (Math.abs(k) < 1e-7 * Math.sqrt(l2)) return { a: A, b: B };
+  const rho = l2 / (2 * k);
+  return { a: A, b: B, c: { x: A.x - T.y * rho, y: A.y + T.x * rho }, ccw: rho > 0 };
+}
+/** İKİ YAYLI GEÇİŞ (biarc): P'den T0 teğetiyle çıkar, Q'ya T1 teğetiyle varır; iki yay birleşim noktasında teğettir. Dört uç aynı çemberdeyse
+ *  iki yay da o çemberdir (tek noktalı büküm = tek yay sonucu değişmez). */
+function biarc(P: P2, T0: P2, Q: P2, T1: P2): BendSeg[] {
+  const vx = Q.x - P.x, vy = Q.y - P.y, vv = vx * vx + vy * vy, vt = vx * (T0.x + T1.x) + vy * (T0.y + T1.y), den = 2 * (1 - (T0.x * T1.x + T0.y * T1.y));
+  let d: number;
+  if (den < 1e-9) { const q = 4 * (vx * T1.x + vy * T1.y); d = Math.abs(q) < 1e-9 ? NaN : vv / q; }
+  else d = (-vt + Math.sqrt(vt * vt + den * vv)) / den;
+  if (!(d > 1e-6) || !isFinite(d)) return [{ a: P, b: Q }];
+  const J: P2 = { x: (P.x + d * T0.x + Q.x - d * T1.x) / 2, y: (P.y + d * T0.y + Q.y - d * T1.y) / 2 };
+  const s1 = arcFrom(P, T0, J), back = arcFrom(Q, { x: -T1.x, y: -T1.y }, J);
+  return [s1, { a: J, b: Q, ...(back.c ? { c: back.c, ccw: !back.ccw } : {}) }];
+}
 /** Kesit çizgisi (`len` = panelin büküm yönündeki boyu, `t` = kalınlık). Metin = neden bükülemediği (kullanıcıya gösterilir); null = panel düz. */
 export function bendPath(bend: PanelBend, len: number, t: number): BendPath | string | null {
   if (!(len > 4)) return 'This panel is too short to bend';
@@ -1569,12 +1608,23 @@ export function bendPath(bend: PanelBend, len: number, t: number): BendPath | st
     if (live.length) return 'The bend line must be one continuous line from one end of the panel to the other';
     if (!(segs[segs.length - 1].b.x > segs[0].a.x + 1)) return 'Draw the bend line along the panel, from one end to the other';
   } else {
-    const p = bend.pull ?? 0;
-    if (Math.abs(p) < 0.05) return null;
-    const a = bendAtOf(bend, len), cx = len / 2, cy = (a * a - a * len + p * p) / (2 * p);
-    if (cy * p >= 0) return 'The pull is too deep here — the panel would turn more than half a circle';
-    r = Math.hypot(cx, cy);
-    segs = [{ a: { x: 0, y: 0 }, b: { x: len, y: 0 }, c: { x: cx, y: cy }, ccw: p < 0 }];
+    const pts = bendPointsOf(bend, len);
+    if (!pts.some(q => Math.abs(q.y) >= 0.05)) return null;
+    if (pts.length === 1) {
+      const p = pts[0].y, a = pts[0].x, cx = len / 2, cy = (a * a - a * len + p * p) / (2 * p);
+      if (cy * p >= 0) return 'The pull is too deep here — the panel would turn more than half a circle';
+      r = Math.hypot(cx, cy);
+      segs = [{ a: { x: 0, y: 0 }, b: { x: len, y: 0 }, c: { x: cx, y: cy }, ccw: p < 0 }];
+    } else {
+      // ÇOK NOKTA: uçlar + referans noktaları. Her noktadaki teğet, o noktadan ve iki komşusundan geçen çemberinkidir (uçta: komşu çemberin);
+      // komşu noktalar arası iki yaylı geçişle bağlanır → çizgi her yerde teğet süreklidir, bir noktayı oynatmak yalnız komşu aralıkları değiştirir.
+      const P: P2[] = [{ x: 0, y: 0 }, ...pts.map(q => ({ x: q.x, y: q.y })), { x: len, y: 0 }], n = P.length;
+      const T = P.map((_q, i) => (i === 0 ? circleTangent(P[0], P[1], P[2], 0) : i === n - 1 ? circleTangent(P[n - 3], P[n - 2], P[n - 1], 2) : circleTangent(P[i - 1], P[i], P[i + 1], 1)));
+      for (let i = 0; i + 1 < n; i++) for (const sg of biarc(P[i], T[i], P[i + 1], T[i + 1])) if (segLen(sg) > 0.05) segs.push(sg);
+      // Çizgi panel boyunca hep ileri gitmeli: geri dönen (katlanan) çizgiden panel çıkmaz.
+      let lastX = -1e-3;
+      for (const sg of segs) for (let i = 0; i <= 8; i++) { const x = bendSegAt(sg, i / 8).p.x; if (x < lastX - 0.02) return 'These bend points are too close or too deep together — the panel would fold back. Move one, or pull less'; lastX = Math.max(lastX, x); }
+    }
   }
   let yMin = 0, yMax = 0, arc = 0;
   for (const s of segs) {
@@ -3507,10 +3557,12 @@ async function rebuildOnce(parentShapeId: string, opts?: RebuildOpts): Promise<v
       }
 
       // SONRADAN BÜKÜLEN PANEL: düz katı (adımları ve extrude'ları uygulanmış) kesit çizgisine göre bükülür; kardeş kesimleri bükülmüş katıya.
-      let isBent = false, flatGeo: THREE.BufferGeometry | null = null;
+      let isBent = false, flatGeo: THREE.BufferGeometry | null = null, bendBase: CavityBox | null = null;
       if (vf.bend && !isCurved) {
         flatGeo = meshed && meshed.shape === rp ? meshed.geometry : meshOf(rp);
+        const fb0 = rp.boundingBox.bounds as number[][];
         const bentRp = await bendPanel(panel.id, rp, flatGeo, vf, opM, isDoorPanel(panel));
+        if (bentRp) bendBase = { min: fb0[0].map(round1) as Vec3, max: fb0[1].map(round1) as Vec3 };
         if (bentRp) { rp = bentRp; meshed = null; isBent = true; }
         // DÖNMÜŞ raf / dikme: uçları grubun hacim kutusuyla kesiktir (panele dik değil) → bükülmüş katı o kesimi yitirir, yeniden kesilir.
         if (isBent && isRotated && isInteriorPanel(panel)) rp = await clipToGroupCavity(rp, panel);
@@ -3803,6 +3855,9 @@ async function rebuildOnce(parentShapeId: string, opts?: RebuildOpts): Promise<v
       if (resolvedPostUpdate) paramPatch.postExtrudeSteps = resolvedPostUpdate;
       if (refDeltaApplied) paramPatch._refDeltaApplied = refDeltaApplied;
       if (groove && JSON.stringify((panel.parameters as { _fitBase?: CavityBox } | undefined)?._fitBase ?? null) !== JSON.stringify(fitBase)) paramPatch._fitBase = fitBase ?? undefined;
+      // BÜKÜLMÜŞ panelin DÜZ kutusu (her geçişte): raf / arkalık / kapak bölgeleri panel düzken neyse odur (PanelGroupService.panelLocalBox bunu
+      // okur), katıları sonra bükülmüş yüze oturtulur. Bükülmüş katının kutusuyla sınırlansalardı içe bombede raf ve arkalık uçlarda kısa kalıyordu.
+      if (JSON.stringify((panel.parameters as { _bendBase?: CavityBox } | undefined)?._bendBase ?? null) !== JSON.stringify(isBent ? bendBase : null)) paramPatch._bendBase = (isBent && bendBase) || undefined;
       if (stepsChanged) paramPatch.transformSteps = steps;
       // GEÇİŞ ARASINDA DELİKLER KAYBOLMASIN: ara geçiş paneli kesilmemiş yazar, delikler son geçişte gelir — arada çizilen karede panel
       // deliksiz (çizimli panelde çizimsiz) görünüp geri geliyordu; komşusuna raf konan yan panelin mevcut delikleri de yenileri gelene dek
