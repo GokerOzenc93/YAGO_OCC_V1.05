@@ -45,7 +45,7 @@ import {
   vfBackBound, isBackPanel, splitBackAtPanel, backPreviewStamp, slopedBackTool, backPickObstacle, collectBackCuts, BACK_THICKNESS, confirmBackPick, backSlabPolygon,
   BACK_GAP, backPickRect, rayBackEntry, backCandidatesAt, backStackAt,
 } from './BackService';
-import { bendRefPoints, panelStampsRegions, panelStepRotation } from './PanelEngine';
+import { bendRefPoints, flatStampPanel, panelStampsRegions, panelStepRotation } from './PanelEngine';
 import {
   drawerActiveVf, drawerConfigOf, drawerCornersFor, drawerDoorStandIn, swapDrawerCorner, type DrawerCornerMark, drawerSlotBoxes, drawerSlotLabel, drawerSlotOn, drawerSlotVf, drawerSlotVfs, drawerSlotsOf, selectedDrawerSlot, setDrawerSlotOn, selectDrawerSlot,
   toggleDrawerTool, type DrawerFrontInfo, type DrawerSolve, drawerFrontKey, fitFrontsOf, drawerUnitHost, railProfileNow, solveDrawerFit, solveDrawerUnit, RAIL_SHEET,
@@ -1159,9 +1159,10 @@ export function buildFacePreview(
   // Yığındaki paneller kardeş değil; düzlemi aşanlar delen-engel. Arkalık damgası gerçek parçasıyla sınanır (bolluk bölgeyi silmesin).
   const stackPlane = clickLocal.dot(nrm.clone().multiplyScalar(-1));
   const realOf = (p: any) => (isBackPanel(p) ? shapeById(p.id) ?? p : p);
+  // (bükülmüş komşusuna oturtulmuş panel düz haliyle damgalar — motorla aynı kural, bkz. PanelEngine.flatStampPanel)
   const siblings = stack
-    ? childPanels.filter(p => !panelBehindStackPlane(realOf(p), nrm, stackPlane)).map(p => ({ ...p, __pierceObstacle: true }))
-    : childPanels;
+    ? childPanels.filter(p => !panelBehindStackPlane(realOf(p), nrm, stackPlane)).map(p => ({ ...flatStampPanel(p), __pierceObstacle: true }))
+    : childPanels.map(flatStampPanel);
   // Eğri yüz paneli bölge damgalamaz (motorla aynı kural: komşusuyla katı düzeyinde kesişir).
   const region = computeFreeRegionLocal(corners, nrm, clickLocal, siblings.filter(p => panelStampsRegions(p, shapeById(shapeId))), worldToLocal, shapeId);
   if (!region) return null;
@@ -1455,7 +1456,10 @@ export const FaceRaycastOverlay: React.FC<{ shape: any; allShapes?: any[] }> = (
     for (const p of childPanels) {
       if (isSpecialPanel(p) || panelHasRotation(p)) continue;
       const pvf = vfOfPanel(p); if (!pvf || new THREE.Vector3(...pvf.normal).normalize().dot(nL) < 0.95) continue;
-      const bb = localBboxOf(p.geometry); if (!bb) continue;
+      // Bükülmüş panel DÜZ kutusuyla ölçülür (`_bendBase`): üstüne atılan panel düz derinliğe oturur, sonra bombeyi izler (PanelEngine.bentVfOf).
+      // (Bombeli ağın kutusundan ölçülünce derinlik bombe kadar şaşıyordu: içe bombede panel çok içeride, dışa bombede 1 mm açıkta.)
+      const fb = p.parameters?._bendBase as { min: number[]; max: number[] } | undefined;
+      const bb = fb ? new THREE.Box3(new THREE.Vector3(...fb.min), new THREE.Vector3(...fb.max)) : localBboxOf(p.geometry); if (!bb) continue;
       const inside = (['x', 'y', 'z'] as const).every(a => a === k || (hitL[a] >= bb.min[a] - 0.5 && hitL[a] <= bb.max[a] + 0.5));
       if (!inside) continue;
       const d = Math.abs((nL[k] < 0 ? bb.max[k] : bb.min[k]) - plane);

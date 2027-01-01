@@ -162,7 +162,10 @@ export interface PanelSplit { root: string; seed: Vec3; spans: SplitSpan[] }
  *  bendPath). Noktanın `pull`'u DÜZ panelden uzaklığıdır (öteki noktalar yerinde kalır).
  *  Eski kayıt (`at` + `pull`, `pts` yok) tek nokta olarak okunur. */
 export interface BendPoint { from: 'min' | 'max' | 'mid'; at: number; pull: number }
-export interface PanelBend { dir: Vec3; at?: { from: 'min' | 'max' | 'mid'; at: number }; pull?: number; pts?: BendPoint[]; shapes?: Shape2[]; len?: number; of?: { lo: number; hi: number } }
+export interface PanelBend { dir: Vec3; at?: { from: 'min' | 'max' | 'mid'; at: number }; pull?: number; pts?: BendPoint[]; shapes?: Shape2[]; len?: number; of?: { lo: number; hi: number };
+  /** YALNIZ ÇÖZÜLMÜŞ bükümde (PanelEngine.bentVfOf; VF'ye yazılmaz): bu panel bükülmüş bir panelin ÜSTÜNE yaslanır ve onun çizgisini izler —
+   *  çizginin gövde-yerel aralığı (`x0` … `x1`, büküm yönünde) ve o panelin düz dış yüzünün düzlemi (`h`, dış normal yönünde). */
+  ride?: { x0: number; x1: number; h: number } }
 /** BÜKÜM ADIMI (panelin adım listesindeki satır): yeri (`at`: ucundan mm ya da 'mid'), düz panelden uzaklığı (`pull`; null = çizimle bükülmüş). */
 export interface BendStep { key: string; at: string; pull: number | null; title: string }
 /** Adım listesi (Assembly › PanelSteps) ↔ araç (ModuleTools › BÜKÜM ADIMLARI) köprüsü. Assembly ModuleTools'u içe AKTARAMAZ (Scene ↔ Assembly ↔

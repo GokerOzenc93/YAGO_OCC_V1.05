@@ -48,7 +48,7 @@ import { type WallFace, deleteItem, useSpace, wallSnapFaces } from './Space';
 import { occludes, solidHit, useMats } from './MaterialService';
 import { type ModBox, type Pose, bodyTransform, captureModule, rotXZ, sceneModBoxes, solvePose, startCopyPlacing, useCatalog, wrapPi } from './CatalogService';
 import { type NotchLive, beginNotchLive } from './NotchService';
-import { type BendPath, bendAtOf, bendFrameOf, bendPath, bendPolyline, curvedRunOfVf, panelStepMatrix, runExtentOf, whenBodySettled } from './PanelEngine';
+import { type BendPath, bendAtOf, bendFrameOf, bendPath, bendPolyline, bentVfOf, curvedRunOfVf, panelStepMatrix, runExtentOf, whenBodySettled } from './PanelEngine';
 
 // ═════════════════════════════════════════════════ 1. DURUM · HESAP ═════════════════════════════════════════════════
 type V = THREE.Vector3;
@@ -2344,6 +2344,8 @@ function BendTool() {
       if (!s) {
         if (hit && 'why' in hit) { setNote(hit.why); return; }
         if (t?.vf.curved) { setNote('This panel already follows a curved face'); return; }
+        // Bükülmüş panelin üstüne yaslanan panel onun bombesini izler (PanelEngine.bentVfOf): ayrıca bükülürse tabanından ayrılır / içine girer.
+        if (t && !t.vf.bend && bentVfOf(t.vf)?.bend) { setNote('This panel lies on a bent panel and follows it — bend that panel instead'); return; }
         if (t) { setSel(bendSelOf(t)); setOver(null); setHover(null); setNote(null); }
         return;
       }

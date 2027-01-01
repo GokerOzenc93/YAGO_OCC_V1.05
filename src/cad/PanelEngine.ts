@@ -679,7 +679,8 @@ function vfIsTilted(vf: VirtualFace | undefined | null): boolean {
 export function panelStampsRegions(p: any, parent: Shape | undefined | null, vfs: VirtualFace[] = useAppStore.getState().virtualFaces): boolean {
   // Sonradan bükülmüş düz panel (VF.bend) DÜZ haliyle damgalar: komşularının bölgesi panel düzken neyse odur (ayak izi = düz ağ), katıları
   // sonra bükülmüş yüzeye oturur (fitToBentSibling).
-  if (isCurvedPanel(p)) return !!vfs.find(f => f.id === p?.parameters?.virtualFaceId)?.bend;
+  // (bükülmüş panelin üstüne yaslanıp onu izleyen panel de öyle: kendi VF'sinde büküm yok, motor `_bendBase` yazar)
+  if (isCurvedPanel(p)) return !!p?.parameters?._bendBase || !!vfs.find(f => f.id === p?.parameters?.virtualFaceId)?.bend;
   if (!parent || !bodyIsShaped(parent) || hasAnySteps(p) || isInteriorPanel(p) || isSheetPanel(p)) return true;
   return !vfIsTilted(vfs.find(f => f.id === p?.parameters?.virtualFaceId));
 }
@@ -1564,8 +1565,34 @@ function biarc(P: P2, T0: P2, Q: P2, T1: P2): BendSeg[] {
   const s1 = arcFrom(P, T0, J), back = arcFrom(Q, { x: -T1.x, y: -T1.y }, J);
   return [s1, { a: J, b: Q, ...(back.c ? { c: back.c, ccw: !back.ccw } : {}) }];
 }
-/** Kesit çizgisi (`len` = panelin büküm yönündeki boyu, `t` = kalınlık). Metin = neden bükülemediği (kullanıcıya gösterilir); null = panel düz. */
-export function bendPath(bend: PanelBend, len: number, t: number): BendPath | string | null {
+/** Çizginin `off` kadar İÇE ötelenmiş paraleli = bükülmüş panelin üstüne yaslanan panelin dış yüzü, o panelin KENDİ dış yüzüne göre (y + off).
+ *  Yay aynı merkezle daralır / genişler; sola dönen köşede iç yan açılır → köşe çevresinde `off` yarıçaplı yay; sağa dönen köşede iki doğru
+ *  kesişim yerinde budanır. */
+function offsetBendSegs(segs: BendSeg[], off: number): BendSeg[] | string {
+  const up = (p: P2): P2 => ({ x: p.x, y: p.y + off }), out: BendSeg[] = [];
+  for (let i = 0; i < segs.length; i++) {
+    const s = segs[i];
+    if (s.c && !s.ccw && segR(s) - off < 2) return 'The bend is too tight for the panel lying on this one';
+    const seg: BendSeg = { a: up(bendSegAt(s, 0, off).p), b: up(bendSegAt(s, 1, off).p), ...(s.c ? { c: up(s.c), ccw: s.ccw } : {}) };
+    const prev = out[out.length - 1], ps = segs[i - 1];
+    if (prev && ps) {
+      const e = bendSegAt(ps, 1), f = bendSegAt(s, 0), turn = e.t.x * f.t.y - e.t.y * f.t.x;
+      if (turn > 0.009) out.push({ a: prev.b, b: seg.a, c: up(s.a), ccw: true });
+      else if (turn < -0.009 && !prev.c && !seg.c) {
+        const dx = prev.b.x - prev.a.x, dy = prev.b.y - prev.a.y, ex = seg.b.x - seg.a.x, ey = seg.b.y - seg.a.y, den = dx * ey - dy * ex;
+        if (Math.abs(den) > 1e-9) {
+          const k = ((seg.a.x - prev.a.x) * ey - (seg.a.y - prev.a.y) * ex) / den, X = { x: prev.a.x + dx * k, y: prev.a.y + dy * k };
+          prev.b = X; seg.a = X;
+        }
+      } else if (Math.abs(turn) <= 0.009) seg.a = prev.b;
+    }
+    out.push(seg);
+  }
+  return out.filter(g => segLen(g) > 0.02);
+}
+/** Kesit çizgisi (`len` = panelin büküm yönündeki boyu, `t` = kalınlık). Metin = neden bükülemediği (kullanıcıya gösterilir); null = panel düz.
+ *  `off` > 0: çizginin o kadar içe ötelenmişi (bükülmüş panelin üstüne yaslanan panel; `len` o panelin boyudur, bkz. `bentVfOf`). */
+export function bendPath(bend: PanelBend, len: number, t: number, off = 0): BendPath | string | null {
   if (!(len > 4)) return 'This panel is too short to bend';
   let segs: BendSeg[] = [], r: number | undefined;
   if (bend.shapes?.length) {
@@ -1635,6 +1662,11 @@ export function bendPath(bend: PanelBend, len: number, t: number): BendPath | st
     }
     if (segs.length === 1 && segs[0].c) r = segR(segs[0]);
   }
+  if (off > 0.01) {
+    const o = offsetBendSegs(segs, off);
+    if (typeof o === 'string') return o;
+    segs = o; r = segs.length === 1 && segs[0].c ? segR(segs[0]) : undefined;
+  }
   let yMin = 0, yMax = 0, arc = 0;
   for (const s of segs) {
     if (s.c && !s.ccw && segR(s) - t < 2) return 'The bend is tighter than the panel is thick';
@@ -1654,7 +1686,9 @@ export function bendPolyline(path: BendPath, off = 0, step = 8): P2[] {
 }
 /** Panelin büküm çerçevesi (gövde-yerel, adımlar uygulanmış): N = dış normal, L = büküm yönü, W = süpürme; kapsam düz ağdan. */
 export interface BendFrame { N: THREE.Vector3; L: THREE.Vector3; W: THREE.Vector3; x0: number; x1: number; w0: number; w1: number; h0: number; h1: number;
-  /** kesit çizgisinin aralığı: panelin kendi boyu; bölünmüş bükülmüş parçada (`bend.of`) BÖLÜNMEMİŞ panelin boyu */ X0: number; X1: number }
+  /** kesit çizgisinin aralığı: panelin kendi boyu; bölünmüş bükülmüş parçada (`bend.of`) BÖLÜNMEMİŞ panelin boyu; bükülmüş panelin üstüne
+   *  yaslanan panelde (`bend.ride`) O panelin boyu */ X0: number; X1: number;
+  /** yaslanılan bükülmüş panelin düz dış yüzünden bu panelin düz dış yüzüne (mm, içe); kendi bükümünde 0 → `bendPath(…, off)` */ off: number }
 export function bendFrameOf(vf: Pick<VirtualFace, 'normal'> & Partial<Pick<VirtualFace, 'bend' | 'split' | 'splitRegen' | 'vertices'>>, dir: Vec3, flat: THREE.BufferGeometry, M: THREE.Matrix4 | null): BendFrame | null {
   const n0 = new THREE.Vector3(...vf.normal).normalize(), l0 = new THREE.Vector3(...dir);
   l0.addScaledVector(n0, -l0.dot(n0));
@@ -1669,17 +1703,45 @@ export function bendFrameOf(vf: Pick<VirtualFace, 'normal'> & Partial<Pick<Virtu
     const pr = whole.map(q => { const v = new THREE.Vector3(...q); return (M ? v.applyMatrix4(M) : v).dot(L); });
     X0 = Math.min(...pr) - of.lo; X1 = Math.max(...pr) + of.hi;
   }
-  return { N, L, W, x0: rx.min, x1: rx.max, w0: rw.min, w1: rw.max, h0: rh.min, h1: rh.max, X0, X1 };
+  const ride = vf.bend?.ride;
+  if (ride) { X0 = ride.x0; X1 = ride.x1; }
+  return { N, L, W, x0: rx.min, x1: rx.max, w0: rw.min, w1: rw.max, h0: rh.min, h1: rh.max, X0, X1, off: ride ? Math.max(0, ride.h - rh.max) : 0 };
+}
+/* ÜSTÜNE YASLANAN PANEL BÜKÜMÜ İZLER — Goker, 1 Oca 2027: "panel bükülünce, bükülmeden önceki yüzüne panel atılınca yeniden bükülmeden önceki
+   hali gibi görünüyor." (Bükülmüş panelin yüzüne atılan ikinci panel düz çıkıyor, eski düz panelin yerinde duruyordu: bombeyle arasında boşluk
+   kalıyor ya da içe bombede panelin içinden geçiyordu.) Üst üste panel (`stackBaseVfId`; eğimli taban `stackOnPanel` değil) tabanı bükülmüşse
+   tabanın çizgisini izler: çizgi aynı çizgidir, iki panelin düz dış yüzleri arasındaki mesafe kadar İÇE ötelenmiştir (yay aynı merkezli) →
+   panel tabanın iç yüzüne boşluksuz yaslanır, uçları kendi düz yerinde kalır. Kendi bükümü olan panel kendi bükümünü kullanır.
+   Çözülmüş VF döner (`bend.ride` dolu); VF'ye yazılmaz: tabanın bükümü değişince / düzleşince panel kendiliğinden izler. */
+const _rideCache = new WeakMap<VirtualFace, { key: string; out: VirtualFace }>();
+export function bentVfOf<T extends VirtualFace>(vf: T | undefined | null, vfs: VirtualFace[] = useAppStore.getState().virtualFaces, shapes: Shape[] = useAppStore.getState().shapes, hop = 0): T | undefined {
+  if (!vf) return undefined;
+  if (vf.bend || !vf.stackBaseVfId || vf.stackOnPanel || hop > 8) return vf;
+  const base0 = vfs.find(f => f.id === vf.stackBaseVfId), base = base0 ? bentVfOf(base0, vfs, shapes, hop + 1) : undefined;
+  if (!base?.bend || vfNormal(base).dot(vfNormal(vf)) < 0.999) return vf;
+  let ride = base.bend.ride;
+  if (!ride) {
+    const bp = shapes.find(p => p.type === 'panel' && p.parameters?.virtualFaceId === base.id), flat = bp ? footprintGeometry(bp) as THREE.BufferGeometry | undefined : undefined;
+    if (!bp?.parameters?._bendBase || !flat?.getAttribute('position')) return vf;   // taban (henüz) bükülmedi / bükülemedi
+    const fr = bendFrameOf(base, base.bend.dir, flat, panelStepMatrix(bp));
+    if (!fr) return vf;
+    ride = { x0: Math.round(fr.X0 * 100) / 100, x1: Math.round(fr.X1 * 100) / 100, h: Math.round(fr.h1 * 100) / 100 };
+  }
+  const line: PanelBend = { ...base.bend, of: undefined }, key = JSON.stringify(line) + JSON.stringify(ride), hit = _rideCache.get(vf);
+  if (hit && hit.key === key) return hit.out as T;
+  const out = { ...vf, bend: { ...line, ride } } as T;
+  _rideCache.set(vf, { key, out });
+  return out;
 }
 /** Bükülmüş panelin BÜKÜM NOKTALARINDAKİ köşeleri (gövde-yerel): her referans noktasında panelin iki kenarında, dış ve iç yüzde birer nokta.
  *  Taşıma / döndürme referans noktalarına eklenir (Scene.computeRealCorners): yayın ara noktaları köşe sayılmadığından bombenin tepesi
  *  tutulamıyordu. Çizimle bükülmüş panelde çizginin en dış ve en iç yeri. */
 export function bendRefPoints(panel: Shape, vfs: VirtualFace[] = useAppStore.getState().virtualFaces): Vec3[] {
-  const vf = vfs.find(f => f.id === panel.parameters?.virtualFaceId), bend = vf?.bend, flat = footprintGeometry(panel) as THREE.BufferGeometry | undefined;
+  const vf = bentVfOf(vfs.find(f => f.id === panel.parameters?.virtualFaceId), vfs), bend = vf?.bend, flat = footprintGeometry(panel) as THREE.BufferGeometry | undefined;
   if (!vf || !bend || !panel.parameters?._bendBase || !flat?.getAttribute('position')) return [];
   const fr = bendFrameOf(vf, bend.dir, flat, panelStepMatrix(panel));
   if (!fr) return [];
-  const len = fr.X1 - fr.X0, t = fr.h1 - fr.h0, path = bendPath(bend, len, t);
+  const len = fr.X1 - fr.X0, t = fr.h1 - fr.h0, path = bendPath(bend, len, t, fr.off);
   if (!path || typeof path === 'string') return [];
   const outer = bendPolyline(path, 0, 2), inner = bendPolyline(path, t, 2);
   let xs = bend.shapes?.length ? [] : bendPointsOf(bend, len).map(q => q.x);
@@ -1713,12 +1775,19 @@ export function flatFitGeometry(panel: Shape | undefined | null): THREE.BufferGe
   const g = panel?.id ? _flatFit.get(panel.id) : undefined, geo = panel?.geometry as THREE.BufferGeometry | undefined, cur = (panel?.ungroovedGeometry ?? geo) as THREE.BufferGeometry | undefined;
   return g && cur && (g.userData.fitFor === cur.uuid || g.userData.fitFor === geo?.uuid) ? g : undefined;
 }
+/** BÖLGE DAMGASI için panel: bükülmüş komşusuna oturtulmuş panel OTURTULMADAN önceki (düz) ağıyla damgalar — bölgeler panel düzken neyse odur.
+ *  (İçe bombede alt / üst panel bombeye kadar KISALIR: bükülmüş yanın yüzüne atılan panelin düzlemine artık ulaşmadığından o panelin bölgesi
+ *  alt panelin ötesine, zemine kadar taşıyordu.) */
+export function flatStampPanel<T extends { geometry?: unknown }>(p: T): T {
+  const ff = flatFitGeometry(p as unknown as Shape);
+  return ff ? ({ ...p, geometry: ff, ungroovedGeometry: undefined, shapedGeometry: undefined } as T) : p;
+}
 async function bendPanel(panelId: string, rp: OccShape, flat: THREE.BufferGeometry, vf: VirtualFace, opM: THREE.Matrix4, door = false): Promise<OccShape | null> {
   const bend = vf.bend!;
   try {
     const fr = bendFrameOf(vf, bend.dir, flat, opM);
     if (!fr) return null;
-    const len = fr.X1 - fr.X0, wid = fr.w1 - fr.w0, t = fr.h1 - fr.h0, path = bendPath(bend, len, t);
+    const len = fr.X1 - fr.X0, wid = fr.w1 - fr.w0, t = fr.h1 - fr.h0, path = bendPath(bend, len, t, fr.off);
     if (!path || typeof path === 'string') { if (path) console.warn('[YAGO][BÜKME] panel bükülemedi, düz bırakıldı:', panelId, path); return null; }
     const sig = `${meshSignature(flat)}|${JSON.stringify(bend)}|${[fr.N, fr.L].map(v => v.toArray().map(x => x.toFixed(5)).join(',')).join('|')}|${fr.X0.toFixed(2)},${fr.X1.toFixed(2)}|${door}`;
     const hit = _bendCache.get(panelId);
@@ -3592,10 +3661,12 @@ async function rebuildOnce(parentShapeId: string, opts?: RebuildOpts): Promise<v
 
       // SONRADAN BÜKÜLEN PANEL: düz katı (adımları ve extrude'ları uygulanmış) kesit çizgisine göre bükülür; kardeş kesimleri bükülmüş katıya.
       let isBent = false, flatGeo: THREE.BufferGeometry | null = null, bendBase: CavityBox | null = null, bentOutline: THREE.BufferGeometry | null = null;
-      if (vf.bend && !isCurved) {
+      // (kendi bükümü ya da üstüne yaslandığı bükülmüş panelinki — bkz. bentVfOf)
+      const bvf = isCurved ? vf : bentVfOf(vf, vfsIn) ?? vf;
+      if (bvf.bend && !isCurved) {
         flatGeo = meshed && meshed.shape === rp ? meshed.geometry : meshOf(rp);
         const fb0 = rp.boundingBox.bounds as number[][];
-        const bentRp = await bendPanel(panel.id, rp, flatGeo, vf, opM, isDoorPanel(panel));
+        const bentRp = await bendPanel(panel.id, rp, flatGeo, bvf, opM, isDoorPanel(panel));
         if (bentRp) bendBase = { min: fb0[0].map(round1) as Vec3, max: fb0[1].map(round1) as Vec3 };
         if (bentRp) { rp = bentRp; meshed = null; isBent = true; }
         // DÖNMÜŞ raf / dikme: uçları grubun hacim kutusuyla kesiktir (panele dik değil) → bükülmüş katı o kesimi yitirir, yeniden kesilir.
@@ -4704,7 +4775,7 @@ function recalculateVirtualFacesForShape(shape: Shape, virtualFaces: VirtualFace
   };
   const buildStamp = (p: any, myFaceNormal: THREE.Vector3 | null): any => {
     // Eğri yüz paneli: damga = gerçek katının mesh'i (VF köşe dörtgeninden prizma kirişi basardı).
-    if (isCurvedPanel(p) && !vfById.get(p.parameters?.virtualFaceId)?.bend) return p;
+    if (isCurvedPanel(p) && !p.parameters?._bendBase && !vfById.get(p.parameters?.virtualFaceId)?.bend) return p;
     // İç panel (düz): damga bu geçişte çözülen grup VF'sinden — store mesh'i bir rebuild geride olabilir.
     if (isInteriorPanel(p) && !isRotatedPanel(p)) {
       const ivf = interiorMap.get(p.parameters?.virtualFaceId) || vfById.get(p.parameters?.virtualFaceId);
@@ -4761,7 +4832,7 @@ function recalculateVirtualFacesForShape(shape: Shape, virtualFaces: VirtualFace
           return { ...p, geometry: scaled };
         }
       }
-      return p;
+      return flatStampPanel(p);
     }
     // Dönmüş panel: store geometrisi ZATEN dönmüş/sığdırılmış → ops'suz gerçek geometri.
     return { ...p, __isRotatedPanel: true, __rotatedRealGeom: true, __composedOps: [] };

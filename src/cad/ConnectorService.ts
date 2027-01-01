@@ -23,7 +23,7 @@ import {
 } from './store';
 import { type Vec3, genId, getFacesAndGroups, largestFaceNormal, localBboxOf, outlineGeometry, panelHasRotation, round1, isFaceKind, roleOfNormal, vdot } from './Geometry';
 import { type ToolSpec } from './CutWorker';
-import { bendFrameOf, bendPath, bendPolyline, flatFitGeometry, panelStepMatrix } from './PanelEngine';
+import { bendFrameOf, bendPath, bendPolyline, bentVfOf, flatFitGeometry, panelStepMatrix } from './PanelEngine';
 import { hazirFetch } from '../Cloud';
 import { type HoleCutter, CONNECTOR_LAYOUTS_ID, EDGE_BAND_CONFIG_ID, PANEL_TYPE_CONFIG_ID, holeCutterBox, holeCutterOf, importAccessoryFile, libraryDelete, libraryPut } from './AccessoryService';
 import { isDoorPanel } from './DoorService';
@@ -997,19 +997,22 @@ export interface PanelJoint {
   notch?: boolean;
   /** SONRADAN BÜKÜLMÜŞ panel(ler) bu birleşimde: birleşim düz halde bulunur, noktaları bükülmüş yüzeyle birlikte kayar (bkz. bentShift). */
   bend?: BendWarp[];
+  /** B'nin (kenarı birleşen panelin) KENDİ bükümü — `bend`'in içinde de vardır; B'nin yüzündeki işlem onunla kendi yerinde kayar */
+  bendB?: BendWarp;
 }
 /** Bükülmüş panelin (VF.bend) kayması: düz haldeki bir nokta, panelin dış normali `N` yönünde, o yerdeki ve o derinlikteki kesit çizgisinin
  *  kalkması kadar ötelenir. İki panelin delikleri AYNI ötelemeyi alır (karşılıklı hizalı kalır); yönleri değişmez. */
 export interface BendWarp { N: Vec3; L: Vec3; X0: number; h1: number; t: number; /** derinlik (mm, 1'e yuvarlı) → kesit çizgisi örnekleri */ at: (depth: number) => Array<{ x: number; y: number }> }
 const _warps = new WeakMap<THREE.BufferGeometry, { key: string; w: BendWarp | null }>();
-function bendWarpOf(panel: Shape, vf: VirtualFace, flat: THREE.BufferGeometry): BendWarp | null {
-  if (!vf.bend) return null;
+function bendWarpOf(panel: Shape, vf0: VirtualFace, flat: THREE.BufferGeometry): BendWarp | null {
+  const vf = bentVfOf(vf0);   // kendi bükümü ya da üstüne yaslandığı bükülmüş panelinki
+  if (!vf?.bend) return null;
   const M = panelStepMatrix(panel), key = `${JSON.stringify(vf.bend)}|${M ? M.elements.map(v => v.toFixed(3)).join(',') : ''}|${vf.split ? JSON.stringify(vf.splitRegen?.whole ?? '') : ''}`;
   const hit = _warps.get(flat);
   if (hit && hit.key === key) return hit.w;
   let w: BendWarp | null = null;
   try {
-    const fr = bendFrameOf(vf, vf.bend.dir, flat, M), t = fr ? fr.h1 - fr.h0 : 0, path = fr ? bendPath(vf.bend, fr.X1 - fr.X0, t) : null;
+    const fr = bendFrameOf(vf, vf.bend.dir, flat, M), t = fr ? fr.h1 - fr.h0 : 0, path = fr ? bendPath(vf.bend, fr.X1 - fr.X0, t, fr.off) : null;
     if (fr && path && typeof path !== 'string') {
       const cache = new Map<number, Array<{ x: number; y: number }>>();
       w = { N: [fr.N.x, fr.N.y, fr.N.z], L: [fr.L.x, fr.L.y, fr.L.z], X0: fr.X0, h1: fr.h1, t,
@@ -1042,10 +1045,19 @@ function bentLength(w: BendWarp, a: number, b: number): number {
  *  delikler, cep, donanım — tek parça olarak aynı kadar kayar; birleşimden UZAKTAKİ delik (hareketli rafın pim sırası: rafın üstünde / altında
  *  32 mm aralıklı delikler) kendi yerindeki bombeyle kayar. (Hepsi rafın hizasındaki bombeyle kayınca sıranın uçları panelin arkasından
  *  deliniyordu — Goker, 1 Oca 2027.) */
-function bentDelta(j: PanelJoint, s: number, off = 0): Vec3 {
-  const base = [0, 1, 2].map(x => j.o[x] + j.along[x] * s + j.t[x] * off) as Vec3, p = [...base] as Vec3;
-  for (const w of j.bend ?? []) bentShift(p, w);
-  return [p[0] - base[0], p[1] - base[1], p[2] - base[2]];
+function bentDelta(j: PanelJoint, s: number, off = 0, /** B'nin yüzündeki işlem: birleşimden B'nin içine mm */ into = 0): Vec3 {
+  const base = [0, 1, 2].map(x => j.o[x] + j.along[x] * s + j.t[x] * off) as Vec3, p = [...base] as Vec3, own: Vec3 = [0, 0, 0];
+  for (const w of j.bend ?? []) {
+    // B'nin KENDİ bükümü (üst panel yanların arasında, boyu yönünde bükülmüş; bükülmüş panelin üstüne yaslanan panel): yüzündeki kam yuvası
+    // birleşimden `into` kadar içeridedir ve orada bombe başkadır → kendi yerinde, delindiği yüzün derinliğinde kayar. (Birleşimin
+    // hizasındaki bombeyle kayınca yuva panelin yüzeyinden açıkta / içeride kalıyordu.)
+    if (into > 0.01 && w === j.bendB) {
+      const q0 = [0, 1, 2].map(x => j.o[x] + j.along[x] * s + j.t[x] * j.tB + j.nIn[x] * into) as Vec3, q = [...q0] as Vec3;
+      bentShift(q, w);
+      for (let x = 0; x < 3; x++) own[x] += q[x] - q0[x];
+    } else bentShift(p, w);
+  }
+  return [p[0] - base[0] + own[0], p[1] - base[1] + own[1], p[2] - base[2] + own[2]];
 }
 /** Bükülmüş panelin birleşim / rol / bant hesaplarındaki DÜZ görünüşü: düz ayak izi geometri olarak, `curved` işareti olmadan. Öteki paneller
  *  aynen döner. (Bükme panelin katısını değiştirir; kenarları, rolleri ve komşuları düz paneldeki gibidir.) */
@@ -1055,14 +1067,14 @@ export function flatPanelOf<T extends Shape | undefined | null>(panel: T, st: St
     const fit = flatFitGeometry(panel);
     return fit ? ({ ...panel, geometry: fit, ungroovedGeometry: undefined, shapedGeometry: undefined } as T) : panel;
   }
-  if (!panel?.parameters?.curved || !vfOfPanel(panel, st.virtualFaces)?.bend) return panel;
+  if (!panel?.parameters?.curved || !bentVfOf(vfOfPanel(panel, st.virtualFaces), st.virtualFaces, st.shapes)?.bend) return panel;
   return { ...panel, geometry: panel.ungroovedGeometry ?? panel.geometry, shapedGeometry: undefined, parameters: { ...panel.parameters, curved: undefined, _bendBase: undefined } } as T;
 }
 /** BÜKÜLMÜŞ PANELİN ÖLÇÜSÜ (liste satırı, önizleme): büküm yönünde açınım (`arc`), en yönünde düz ölçü (`length`), `axis` = en yönü.
  *  Kesit çizgisinden hesaplanır — ağdan değil: köşeli (çoklu çizgi) bükümde ağın yan yüzü tek eğri yüz olmadığından ağ ölçüsü çıkmıyordu. */
 export function bentPanelDims(panel: Shape | undefined | null, st: St = useAppStore.getState()): { arc: number; length: number; axis: THREE.Vector3 } | null {
   if (!panel?.parameters?.curved) return null;
-  const vf = vfOfPanel(panel, st.virtualFaces); if (!vf?.bend) return null;
+  const vf = bentVfOf(vfOfPanel(panel, st.virtualFaces), st.virtualFaces, st.shapes); if (!vf?.bend) return null;
   const flat = flatPanelOf(panel, st), geo = flat.geometry as THREE.BufferGeometry | undefined, pos = geo?.getAttribute('position') as THREE.BufferAttribute | undefined;
   if (flat === panel || !geo || !pos) return null;
   const w = bendWarpOf(flat, vf, geo); if (!w) return null;
@@ -1251,7 +1263,7 @@ export function bodyJoints(bodyId: string, st: St = useAppStore.getState()): Pan
   const groovesOf = (p: Shape): CavityBox[] => grooves.get(p.id) ?? grooves.set(p.id, backGrooveCuttersFor(p)).get(p.id)!;
   // İmzada panelin elle set seçimi de var (setlerin içeriği ve varsayılanı `connectorLayouts` ile zaten imzada).
   const picks = (vf: VirtualFace) => `${CONNECTOR_GROUPS.map(g => panelSetPick(vf, g.key, st) ?? (panelSetPick(vf, g.key, st) === null ? '-' : '')).join('/')}/${panelFlipPick(vf, st) ?? ''}/${vf.connectorEdges ? JSON.stringify(vf.connectorEdges) : ''}`;
-  const sig = `${slabs.map(s => `${s.p.id}:${s.uuid}:${s.type}:${picks(s.vf)}:${s.gap}${s.vf.bend ? `:${JSON.stringify(s.vf.bend)}` : ''}`).join('|')}#${JSON.stringify(cfg.rules ?? {})}#${st.connectors.map(c => c.id).join(',')}#${JSON.stringify(st.connectorLayouts)}#${bodyFrontAxis(body, st).facing}#${JSON.stringify(bodyFaceRolesOf(body))}#${JSON.stringify(st.backGroups.filter(g => g.shapeId === bodyId))}`;
+  const sig = `${slabs.map(s => `${s.p.id}:${s.uuid}:${s.type}:${picks(s.vf)}:${s.gap}${s.warp ? `:${JSON.stringify(bentVfOf(s.vf)?.bend)}` : ''}`).join('|')}#${JSON.stringify(cfg.rules ?? {})}#${st.connectors.map(c => c.id).join(',')}#${JSON.stringify(st.connectorLayouts)}#${bodyFrontAxis(body, st).facing}#${JSON.stringify(bodyFaceRolesOf(body))}#${JSON.stringify(st.backGroups.filter(g => g.shapeId === bodyId))}`;
   const hit = _jointCache.get(bodyId);
   if (hit && hit.sig === sig) {
     // Bağlayıcının içeriği (delik / model) değişmiş olabilir: nesne güncel listeden yeniden bağlanır.
@@ -1325,7 +1337,7 @@ export function bodyJoints(bodyId: string, st: St = useAppStore.getState()): Pan
             joints.push({
               key: `${B.p.id}|${role}|${A.p.id}|${line.id}${n ? `~${n}` : ''}`, bId: B.p.id, aId: A.p.id, connector: conn!, o, along: unit(a, aSign), nIn: unit(i, -s),
               t: unit(B.thin, hidden * (panelEdgeFlip(B.vf, role, !!rule.flipFace, st) ? -1 : 1)), length, tB: round1(tB), tA: round1(A.info.size[i]), positions, ...(inner ? { notch: true } : {}),
-              ...(A.warp || B.warp ? { bend: [A.warp, B.warp].filter((w): w is BendWarp => !!w) } : {}),
+              ...(A.warp || B.warp ? { bend: [A.warp, B.warp].filter((w): w is BendWarp => !!w) } : {}), ...(B.warp ? { bendB: B.warp } : {}),
             });
           }
         });
@@ -1341,7 +1353,7 @@ export function jointSurfacePoint(j: PanelJoint, s: number, surface: ConnSurface
   const k = s + along, off = surface === 'bFace' ? j.tB / 2 : fromFace ? j.tB / 2 - across : across, into = surface === 'bFace' ? across : 0;
   const pos = [0, 1, 2].map(x => j.o[x] + j.along[x] * k + j.t[x] * off + j.nIn[x] * into) as Vec3;
   // B'nin yüzündeki işlem (kam yuvası) birleşimin ekseniyle, ötekiler kendi yerleriyle kayar (karşılıklı delikler aynı `off`'tadır).
-  if (j.bend) { const d = bentDelta(j, k, surface === 'bFace' ? 0 : off); pos[0] += d[0]; pos[1] += d[1]; pos[2] += d[2]; }
+  if (j.bend) { const d = bentDelta(j, k, surface === 'bFace' ? 0 : off, surface === 'bFace' ? into : 0); pos[0] += d[0]; pos[1] += d[1]; pos[2] += d[2]; }
   return { pos, normal: surface === 'bFace' ? j.t : surface === 'bEdge' ? (j.nIn.map(v => -v) as Vec3) : j.nIn };
 }
 /** Kesici katı (pocket / line): anahtar (önbellek imzası), kaba kutu (eleme) ve tembel kurucu. */
@@ -1430,7 +1442,7 @@ function canonUnit(j: PanelJoint, isB: boolean, hand: 1 | -1): CanonUnit {
   const id = `${isB ? 'B' : 'A'}|${hand}|${j.tB}|${j.tA}`;
   let u = byConn.get(id);
   if (!u) {
-    const jc: PanelJoint = { ...j, key: 'u', o: [0, 0, 0], along: [hand, 0, 0], t: [0, 1, 0], nIn: [0, 0, 1], bend: undefined };
+    const jc: PanelJoint = { ...j, key: 'u', o: [0, 0, 0], along: [hand, 0, 0], t: [0, 1, 0], nIn: [0, 0, 1], bend: undefined, bendB: undefined };
     const parts = { holes: [] as HoleCutter[], solids: [] as ConnSolidCut[] };
     pointCuts(jc, 0, 0, isB, !isB, parts);
     u = { key: `${parts.holes.map(h => h.key).join(';')}~${parts.solids.map(c => c.key).join(';')}`, ...parts };
@@ -2300,7 +2312,7 @@ function inTris(tris: number[], x: number, y: number, eps = 0.02): boolean {
 }
 /** Bant kaynağının imzası: düz ağ + oturtulmuş komşuda gerçek ağ + bükülmüş panelde bükümün kendisi. Düz ağ bellekten aynı nesne olarak
  *  dönebilir (kanalsız raf / kapak bükülünce ayak izi AYNI ağdır) → büküm imzada yoksa düz haldeki bant (ve boya) geri geliyordu. */
-const bandSrcSig = (s: BandSource): string => `${s.geo.uuid}${s.real ? `~${s.real.uuid}` : ''}${s.warp ? `^${JSON.stringify(s.vf.bend)}` : ''}`;
+const bandSrcSig = (s: BandSource): string => `${s.geo.uuid}${s.real ? `~${s.real.uuid}` : ''}${s.warp ? `^${JSON.stringify(bentVfOf(s.vf)?.bend)}` : ''}`;
 interface BandSource {
   panel: Shape; vf: VirtualFace; geo: THREE.BufferGeometry; type: BandTypeId | null; thin: THREE.Vector3 | null; door: boolean;
   /** SONRADAN BÜKÜLMÜŞ panel: bant düz halinden hesaplanır (`geo` düz ayak izi); büküm yönündeki boylar açınımdır, boyama eğri panel gibi. */
