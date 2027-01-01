@@ -158,7 +158,8 @@ export interface PanelSplit { root: string; seed: Vec3; spans: SplitSpan[] }
  *  (`of.lo` / `of.hi` = bölünürken panelin o yöndeki ucunun bölge ucundan taşması, mm); parçanın kendi ucu sonradan kısalsa da yay değişmez.
  *  ADIMLAR (Goker, 1 Oca 2027: "bükülmeyi panel üzerine bir adım olarak ekle, sonradan değerini değiştirebileyim; bükülmüş bir panelin üzerinden
  *  bir referans daha alıp yeniden bükebileyim"): `pts` = REFERANS NOKTALARI, her biri bir büküm adımı. Panel iki ucundan ve bütün noktalardan
- *  geçen kesintisiz (teğet sürekli) yay zinciridir; tek noktada tek yay. Noktanın `pull`'u DÜZ panelden uzaklığıdır (öteki noktalar yerinde kalır).
+ *  geçen kesintisiz (teğet sürekli) yay zinciridir; büküm SEÇİLEN YERDEN itilir: tepe / çukur olan noktada bombe tam oradadır (PanelEngine ›
+ *  bendPath). Noktanın `pull`'u DÜZ panelden uzaklığıdır (öteki noktalar yerinde kalır).
  *  Eski kayıt (`at` + `pull`, `pts` yok) tek nokta olarak okunur. */
 export interface BendPoint { from: 'min' | 'max' | 'mid'; at: number; pull: number }
 export interface PanelBend { dir: Vec3; at?: { from: 'min' | 'max' | 'mid'; at: number }; pull?: number; pts?: BendPoint[]; shapes?: Shape2[]; len?: number; of?: { lo: number; hi: number } }

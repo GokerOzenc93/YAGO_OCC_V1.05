@@ -1053,7 +1053,7 @@ export function flatPanelOf<T extends Shape | undefined | null>(panel: T, st: St
     return fit ? ({ ...panel, geometry: fit, ungroovedGeometry: undefined, shapedGeometry: undefined } as T) : panel;
   }
   if (!panel?.parameters?.curved || !vfOfPanel(panel, st.virtualFaces)?.bend) return panel;
-  return { ...panel, geometry: panel.ungroovedGeometry ?? panel.geometry, parameters: { ...panel.parameters, curved: undefined } } as T;
+  return { ...panel, geometry: panel.ungroovedGeometry ?? panel.geometry, shapedGeometry: undefined, parameters: { ...panel.parameters, curved: undefined, _bendBase: undefined } } as T;
 }
 /** BÜKÜLMÜŞ PANELİN ÖLÇÜSÜ (liste satırı, önizleme): büküm yönünde açınım (`arc`), en yönünde düz ölçü (`length`), `axis` = en yönü.
  *  Kesit çizgisinden hesaplanır — ağdan değil: köşeli (çoklu çizgi) bükümde ağın yan yüzü tek eğri yüz olmadığından ağ ölçüsü çıkmıyordu. */

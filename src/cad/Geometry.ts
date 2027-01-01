@@ -1860,7 +1860,14 @@ export function footprintGeometry(panel: any): THREE.BufferGeometry | undefined 
  *  kalır. Çizimsiz panelde ayak izi ağının kendisi. */
 export function outlineGeometry(panel: any): THREE.BufferGeometry | undefined {
   const sg = panel?.shapedGeometry as THREE.BufferGeometry | undefined, g = panel?.geometry as THREE.BufferGeometry | undefined;
-  return sg && g && (sg === g || sg.userData?.shapedFor === g.uuid) ? sg : footprintGeometry(panel);
+  if (sg && g && (sg === g || sg.userData?.shapedFor === g.uuid)) return sg;
+  // Sonradan bükülmüş panelin ayak izi DÜZ ağıdır: biçim ağı yoksa (dosyadan yeni açıldı) görünen bükülmüş ağ okunur, düz ayak izi değil.
+  return panel?.parameters?._bendBase && g ? g : footprintGeometry(panel);
+}
+/** Panelin DÜZ biçim ağı: sonradan bükülmüş panelde (VF.bend; motor `_bendBase` yazar) düz ayak izi, ötekilerde biçim ağı. Bölme / bükme
+ *  araçları ve birleşim / bant hesapları paneli düz haliyle okur; gösterim ve referans noktaları `outlineGeometry` ile bükülmüş ağı. */
+export function flatOutlineGeometry(panel: Parameters<typeof outlineGeometry>[0]): THREE.BufferGeometry | undefined {
+  return panel?.parameters?._bendBase ? footprintGeometry(panel) : outlineGeometry(panel);
 }
 /* ÇİZİM ÇERÇEVESİ AĞI: çizim adımının yüz çerçevesi (çapa kutusu) bu ağdan okunur — motor da çizim arayüzü de. Normalde ayak izi ağı;
    "yüzeyin şeklini al" ile komşunun boşluğundan geçmiş panelde UZANTI ÖNCESİ levha (dil / sütun kutuyu büyütüp çapayı kaydırmasın: komşu

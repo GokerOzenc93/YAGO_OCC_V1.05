@@ -28,7 +28,7 @@ import { holdOff, useTouch } from '../Input';
 import { type RootState, useFrame, useThree } from '@react-three/fiber';
 import { Html } from '@react-three/drei/web/Html';
 import { type BendPoint, type BendStep, bendSteps, type PanelBend, type PanelSplit, type SplitAt, type SplitSpan, type VirtualFace, inFocus, sceneSwap, vfOfPanel, type AppState, type FacePickList, type SceneToolStatus, type Shape, Tool, ViewMode, childPanelsOf, facePickGeo, escapeOwners, moduleIds, panelOfVf, requestRebuild, rigidXformMap, shapeById, useAppStore, useFaceRolePicking, focusBlurred, focusSoloed } from './store';
-import { type ExtrudeStep, cloneJson, genId, largestFaceNormal, round1, splitRefCorners, type AxisDir, type AxisLetter, type Vec3, type PressAt, axisDirToVec, flatGroupOfFace, getFacesAndGroups, getShapeMatrix, groupIndexOfFace, listen, outlineGeometry, pressStart, pressStill, uniqueMeshPoints } from './Geometry';
+import { type ExtrudeStep, cloneJson, genId, largestFaceNormal, round1, splitRefCorners, type AxisDir, type AxisLetter, type Vec3, type PressAt, axisDirToVec, flatGroupOfFace, getFacesAndGroups, getShapeMatrix, groupIndexOfFace, listen, outlineGeometry, flatOutlineGeometry, pressStart, pressStill, uniqueMeshPoints } from './Geometry';
 import {
   AXIS_DISPLAY, AXIS_RGB, EDGE_ANGLE_THRESHOLD, EX_TEXT, EdgeLines, GizmoDot, SCENE_EX, SceneAngleSector, SceneExArrow, SceneNumInput, ScenePanelGhost, SceneRotateRing,
   enterBodyEdit, gk, numOf, parseNonZero, pickPos, safeEdgePoints, worldPerPixel,
@@ -1495,7 +1495,7 @@ function curveFrameOf(t: Target, geo: THREE.BufferGeometry) {
 const curveRef = (run: DoorRun, k: 'arc' | 'sweep'): [number, number] => (k === 'arc' ? [0, run.L] : [run.w0, run.w1]);
 /** İmlecin panelde durduğu yer (gövde-yerel `h`) → bölme çizgisi. Ölçü yakın uçtan, tam mm'ye yuvarlanır. */
 function probeAt(t: Target, h: THREE.Vector3): Probe | { why: string } {
-  const geo = outlineGeometry(t.panel) ?? t.panel.geometry;
+  const geo = flatOutlineGeometry(t.panel) ?? t.panel.geometry;
   if (!geo?.getAttribute('position')) return { why: 'This panel is still being built' };
   const base = { panelId: t.panel.id, vfId: t.vf.id, bodyId: t.body.id, geo };
   const snap = (p: Probe): Probe => { const from: 'lo' | 'hi' = p.pos - p.r0 <= p.r1 - p.pos ? 'lo' : 'hi'; return withDist(p, Math.max(1, Math.round(lenOf(p, from === 'lo' ? p.r0 : p.r1, p.pos))), from); };
@@ -1616,7 +1616,7 @@ function dealSteps(steps: ExtrudeStep[] | undefined, side: (st: ExtrudeStep) => 
 /** Çizgide böler: panel (alt uç tarafı) yerinde kalır, üst uç tarafı sıranın HEMEN ARDINA yeni panel olarak eklenir. Döner: hata metni ya da null. */
 async function applySplit(p: Probe): Promise<string | null> {
   const st = useAppStore.getState(), panel = shapeById(p.panelId, st.shapes), vf = panel ? vfOfPanel(panel, st.virtualFaces) : undefined;
-  if (!panel || !vf || outlineGeometry(panel) !== p.geo && panel.geometry !== p.geo) return 'The panel changed — point at it again';
+  if (!panel || !vf || flatOutlineGeometry(panel) !== p.geo && panel.geometry !== p.geo) return 'The panel changed — point at it again';
   const body = shapeById(p.bodyId, st.shapes);
   if (!body) return 'The panel changed — point at it again';
   let dir: SplitSpan['dir'], range: [number, number], pos: number, fromLo: boolean, side: (s: ExtrudeStep) => Side, net: { lo: number; hi: number } | null = null;
@@ -1880,7 +1880,7 @@ function SplitTool() {
   useEffect(() => useAppStore.subscribe(s => {
     const a = live.current.armed; if (!a || live.current.busy) return;
     const p = s.shapes.find(x => x.id === a.p.panelId);
-    if (!p || (outlineGeometry(p) !== a.p.geo && p.geometry !== a.p.geo)) setArmed(null);
+    if (!p || (flatOutlineGeometry(p) !== a.p.geo && p.geometry !== a.p.geo)) setArmed(null);
   }), []);
   const shown = armed?.p ?? hover, pv = useMemo(() => (shown ? previewOf(shown) : null), [shown]);
   useEffect(() => {
@@ -2025,7 +2025,7 @@ function pathYAt(path: BendPath | string | null | undefined, u: number): number 
  *  noktasının yakınındaysa ona oturur (`idx`: o adım değiştirilir), değilse yeni bir referans noktasıdır. */
 function bendAimAt(t: Target, h: V): BendAim | { why: string } {
   if (t.vf.curved) return { why: 'This panel already follows a curved face' };
-  const geo = outlineGeometry(t.panel) ?? t.panel.geometry;
+  const geo = flatOutlineGeometry(t.panel) ?? t.panel.geometry;
   if (!geo?.getAttribute('position')) return { why: 'This panel is still being built' };
   const M = panelStepMatrix(t.panel), had = t.vf.bend;
   let dir: Vec3;
@@ -2166,7 +2166,7 @@ function bendStepsOf(vf: VirtualFace | undefined | null): BendStep[] {
 function bendAimOfPanel(panelId: string): BendAim | null {
   const t = bendTargetOf(panelId);
   if (!t || 'why' in t) return null;
-  const geo = outlineGeometry(t.panel) ?? t.panel.geometry;
+  const geo = flatOutlineGeometry(t.panel) ?? t.panel.geometry;
   if (!geo?.getAttribute('position')) return null;
   if (!geo.boundingBox) geo.computeBoundingBox();
   const a = bendAimAt(t, geo.boundingBox!.getCenter(V3()));
@@ -2374,7 +2374,7 @@ function BendTool() {
   useEffect(() => useAppStore.subscribe(s => {
     const m = live.current.armed; if (!m || live.current.busy) return;
     const p = s.shapes.find(x => x.id === m.a.panelId);
-    if (!p || (outlineGeometry(p) !== m.a.geo && p.geometry !== m.a.geo)) setArmed(null);
+    if (!p || (flatOutlineGeometry(p) !== m.a.geo && p.geometry !== m.a.geo)) setArmed(null);
   }), []);
   // Seçili panel bükülmüşse imleç üstünde değilken de çerçevesi (referans noktaları görünsün).
   const idle = useMemo(() => (sel && selPanel && selVf?.bend ? bendAimOfPanel(sel.panelId) : null), [sel, selPanel, selVf]);

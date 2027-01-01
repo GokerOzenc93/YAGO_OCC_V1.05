@@ -45,7 +45,7 @@ import {
   vfBackBound, isBackPanel, splitBackAtPanel, backPreviewStamp, slopedBackTool, backPickObstacle, collectBackCuts, BACK_THICKNESS, confirmBackPick, backSlabPolygon,
   BACK_GAP, backPickRect, rayBackEntry, backCandidatesAt, backStackAt,
 } from './BackService';
-import { panelStampsRegions, panelStepRotation } from './PanelEngine';
+import { bendRefPoints, panelStampsRegions, panelStepRotation } from './PanelEngine';
 import {
   drawerActiveVf, drawerConfigOf, drawerCornersFor, drawerDoorStandIn, swapDrawerCorner, type DrawerCornerMark, drawerSlotBoxes, drawerSlotLabel, drawerSlotOn, drawerSlotVf, drawerSlotVfs, drawerSlotsOf, selectedDrawerSlot, setDrawerSlotOn, selectDrawerSlot,
   toggleDrawerTool, type DrawerFrontInfo, type DrawerSolve, drawerFrontKey, fitFrontsOf, drawerUnitHost, railProfileNow, solveDrawerFit, solveDrawerUnit, RAIL_SHEET,
@@ -2534,6 +2534,8 @@ export function computeRealCorners(panelShape: Shape): Vec3[] {
     if (curve) continue;
     result.push(worldOf(v, mat));
   }
+  // Sonradan bükülmüş panel: büküm noktalarındaki (bombenin tepesi / çukuru) kenar noktaları da tutulabilir.
+  if (panelShape.parameters?._bendBase) for (const q of bendRefPoints(panelShape)) result.push(worldOf(new THREE.Vector3(...q), mat));
   return result;
 }
 
@@ -5097,7 +5099,10 @@ export function SceneAngleSector({ center, normal, toward, fallback, radius, deg
 }
 
 function computeFaceCenters(panelShape: Shape): Vec3[] {
-  const geo = outlineGeometry(panelShape) ?? panelShape.geometry;   // delik / kanal köşeleri merkezi kaydırmasın
+  // Sonradan bükülmüş panel: iki geniş yüzün ortası düz ayak izinden bulunur, sonra BÜKÜLMÜŞ yüzeye taşınır (kalınlık yönündeki ışının
+  // bükülmüş ağa girdiği ve çıktığı yer) — yoksa orta noktalar panelin bükülmemiş halindeki yerinde, boşlukta duruyordu.
+  const bent = !!panelShape.parameters?._bendBase;
+  const geo = (bent ? footprintGeometry(panelShape) : outlineGeometry(panelShape)) ?? panelShape.geometry;   // delik / kanal köşeleri merkezi kaydırmasın
   if (!geo) return [];
   const corners = uniqueMeshPoints(geo, 100);
   if (corners.length < 8) return [];
@@ -5113,8 +5118,16 @@ function computeFaceCenters(panelShape: Shape): Vec3[] {
   corners.forEach((c, i) => (projs[i] <= mid ? g1 : g2).push(c));
   const avg = (pts: THREE.Vector3[]) => { const c = new THREE.Vector3(); for (const p of pts) c.add(p); return c.divideScalar(pts.length || 1); };
   const mat = getShapeMatrix(panelShape);
-  return [avg(g1), avg(g2)].map(p => worldOf(p, mat));
+  let centers = [avg(g1), avg(g2)];
+  const real = bent ? outlineGeometry(panelShape) ?? panelShape.geometry : null;
+  if (real && real !== geo) {
+    const mesh = new THREE.Mesh(real, _centerMat), rc = new THREE.Raycaster(centers[0].clone().addScaledVector(thickDir, -5000), thickDir.clone());
+    const hits = rc.intersectObject(mesh, false);
+    if (hits.length >= 2) centers = [hits[0].point, hits[hits.length - 1].point];
+  }
+  return centers.map(p => worldOf(p, mat));
 }
+const _centerMat = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide });
 
 type PivotKind = 'vertex' | 'center';
 const ROTATE_TYPES: SceneExMode[] = ['dyn', 'ref'];
