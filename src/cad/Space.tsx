@@ -6,7 +6,7 @@ import { appScale, backspaceBusy, openKeys, useTouch } from '../Input';
 import { Line } from '@react-three/drei/core/Line';
 import { Html } from '@react-three/drei/web/Html';
 import { useThree, useFrame } from '@react-three/fiber';
-import { useAppStore, ViewMode, OrthoMode, SnapType, RT_EDGE, kickFrames, useChrome, PANEL_W, SIDE_TAB_W, SPACE_W, MAT_W, CAT_W, HDL_W, FRM_W, ACC_W, PANEL_SLIDE, playPanelEntrance, requestRebuild, type SceneToolStatus, type SketchFeature } from './store';
+import { useAppStore, ViewMode, OrthoMode, SnapType, RT_EDGE, kickFrames, useChrome, PANEL_W, SIDE_TAB_W, SPACE_W, MAT_W, CAT_W, HDL_W, FRM_W, ACC_W, PANEL_SLIDE, playPanelEntrance, requestRebuild, quickBodyOpen, type SceneToolStatus, type SketchFeature } from './store';
 import { useDraft, setSpaceOpen, setPanelOpen, setMatOpen, setCatOpen, setHdlOpen, setFrmOpen, setAccOpen, setAids, cancelCommand, commandActive, tessellate, SNAP_LABEL, type Entity, type Shape2, type SnapKind } from './Draft';
 import { dimActive } from './Dim';
 import { type PressAt, pressStart, pressStill, sketchFeaturesKey } from './Geometry';
@@ -5571,8 +5571,7 @@ const SideStrip: React.FC<{ open: SideKey | null; children: React.ReactNode }> =
 export const SideTabs: React.FC = () => {
   const sb = useAppStore(s => s.sidebarInset), win = useAppStore(s => !!s.drawerEdit), temp = useAppStore(s => !!s.tempBodyId);   // katalog modülü sahnede düzenleniyor: mekân aracı kapalı
   // yanında sahne / panel açan arayüzler (çekmece · menteşe · kalkar · askı · iç çekmece · hızlı gövde): sekmeler sahnenin üstüne binmesin
-  const beside = useAppStore(s => !!s.drawerFit || !!s.hingeFit || !!s.liftFit || !!s.hangerFit || !!s.bayDraft || s.quickBodyMode
-    || (typeof s.selectedPanelRow === 'string' && s.selectedPanelRow.startsWith('quick-')));
+  const beside = useAppStore(s => !!s.drawerFit || !!s.hingeFit || !!s.liftFit || !!s.hangerFit || !!s.bayDraft || quickBodyOpen(s));
   const space = useDraft(s => s.spaceOpen), sketch = useDraft(s => s.panelOpen), mat = useDraft(s => s.matOpen), cat = useDraft(s => s.catOpen), hdl = useDraft(s => s.hdlOpen), frm = useDraft(s => s.frmOpen), acc = useDraft(s => s.accOpen);
   const formShop = useForms(s => !!s.edit);   // kapak formu atölyesi: sahne atölyenin, sekmeler gizli
   const sketchCmd = useDraft(s => !!s.cmd), spaceBusy = useSpace(s => !!s.tool || !!s.move), matBusy = useMats(s => !!s.tool), accBusy = useItems(s => !!s.placing), catBusy = useDraft(s => s.catPlacing) && !accBusy;

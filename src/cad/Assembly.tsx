@@ -470,7 +470,7 @@ function SizeBox({ label, value, title, onChange, className, lead }: {
 const SELECT_CLASS = 'h-[28px] pl-2.5 pr-7 rounded-[7px] bg-white ring-1 ring-[#e3ddd4] text-[11.5px] font-semibold '
   + 'text-stone-700 appearance-none outline-none cursor-pointer hover:ring-[#cfc7bc] hover:text-stone-900 focus:ring-orange-400/60 transition-shadow duration-150';
 /** Çıplak seçim kutusu (etiketli hücre içinde): çerçevesiz, sağa yaslı, ince ok. */
-const BARE_SELECT = 'h-[22px] pl-1 pr-5 rounded-[5px] bg-transparent text-[12px] font-semibold text-stone-800 appearance-none outline-none cursor-pointer '
+const BARE_SELECT = 'h-[22px] max-w-full truncate pl-1 pr-5 rounded-[5px] bg-transparent text-[12px] font-semibold text-stone-800 appearance-none outline-none cursor-pointer '
   + 'hover:bg-[#f6f3ee] focus:bg-white transition-colors duration-150';
 /** Seçim kutusu: `label` verilirse etiketli hücre ([Etiket] …… [Seçim ▾]); yoksa bağımsız kutu. */
 export function SelectBox<T extends string>({ value, options, title, onChange, label, className }: {
@@ -1842,7 +1842,7 @@ function LegLayoutCells({ legs, heightCell, diameter, onChange, hint, onHint }: 
 }) {
   const { cell, num } = hintCells(hint, onHint);
   return (
-    <div className="grid grid-cols-3 gap-x-1" style={QB_CELL_ROW} onMouseLeave={() => onHint(null)}>
+    <div className="grid gap-x-1" style={{ ...QB_CELL_ROW, gridTemplateColumns: 'repeat(auto-fit, minmax(145px, 1fr))' }} onMouseLeave={() => onHint(null)}>
       {cell('Legs', 'lc', <QbSelect value={legCountKey(legs)} options={LEG_COUNT_OPTS} w={104} onChange={v => onChange(legCountFromKey(v))} />)}
       {heightCell}
       <ReadCell label="Leg Ø" title="Leg diameter — from the leg"><ReadValue color={INK.soft}>{fmt1(diameter)}</ReadValue>{unitTxt('mm')}</ReadCell>
@@ -2279,8 +2279,8 @@ function QuickBodyPanel({ shape, cfg, setCfg, busy, existingCount, onApply, onEx
                   sideGap={b.sideGap ?? 0} sideT={cfg.thickness} className="w-full h-full" />
               </div>
               <div className="grid grid-cols-2 gap-x-1" style={QB_CELL_ROW} data-qb-side-gap>
-                {cell('Gap from the sides', 'bsg', <><QbNum value={b.sideGap ?? 0} max={cfg.thickness} onCommit={v => setBack({ sideGap: v })} />{unitTxt('mm')}</>)}
-                <ReadCell label="On the side panel" title="How much of the side panel's rear edge the back covers">
+                {cell('Side gap', 'bsg', <><QbNum value={b.sideGap ?? 0} max={cfg.thickness} onCommit={v => setBack({ sideGap: v })} />{unitTxt('mm')}</>)}
+                <ReadCell label="Covers" title="How much of the side panel's rear edge the back covers">
                   <ReadValue color="#57534e">{fmt1(Math.max(0, cfg.thickness - (b.sideGap ?? 0)))}</ReadValue>{unitTxt('mm')}
                 </ReadCell>
               </div>
@@ -2293,10 +2293,10 @@ function QuickBodyPanel({ shape, cfg, setCfg, busy, existingCount, onApply, onEx
                   setback={b.setback} front={b.clear.front} rear={b.clear.back} depth={b.clear.depth} inset={b.inset} className="w-full h-full" />
               </div>
               <div className="grid grid-cols-2 gap-x-1" style={QB_CELL_ROW}>
-                {num('Groove entry (In)', 'bi', b.inset, v => setBack({ inset: v }))}
-                {num('Groove bottom gap', 'bgd', b.clear.depth, v => setClear({ depth: v }))}
-                {num('Groove gap · front', 'bgf', b.clear.front, v => setClear({ front: v }))}
-                {num('Groove gap · rear', 'bgb', b.clear.back, v => setClear({ back: v }))}
+                {num('Entry (In)', 'bi', b.inset, v => setBack({ inset: v }))}
+                {num('Bottom gap', 'bgd', b.clear.depth, v => setClear({ depth: v }))}
+                {num('Front gap', 'bgf', b.clear.front, v => setClear({ front: v }))}
+                {num('Rear gap', 'bgb', b.clear.back, v => setClear({ back: v }))}
                 <ReadCell label="Groove width × depth" className="col-span-2">
                   <ReadValue color="#57534e" className="whitespace-nowrap">
                     {fmt1(b.thickness + b.clear.front + b.clear.back)}{sub(' × ')}{fmt1(b.inset + b.clear.depth)}
@@ -3183,10 +3183,12 @@ function ConnectorPicker({ group, pick, onChange, scope = 'this panel', inherit,
           {pick === null || (!manual && inh.none) ? <span className="w-full h-full flex items-center justify-center"><X size={13} strokeWidth={2} className="text-stone-400" /></span> : <ConnGlyph conn={firstConn(shown)} w={38} h={28} />}
         </span>
         <span className="min-w-0 flex-1 flex flex-col leading-none gap-[3px]">
-          <span className="text-[9px] font-semibold tracking-[0.08em] uppercase text-stone-400 whitespace-nowrap">
-            {label ?? (group === 'fixed' ? 'Connector' : name)}{!manual && <span className="normal-case tracking-normal font-medium"> · {FROM_LABEL[inh.from].toLowerCase()}</span>}
+          <span className="text-[9px] font-semibold tracking-[0.08em] uppercase text-stone-400 whitespace-nowrap">{label ?? (group === 'fixed' ? 'Connector' : name)}</span>
+          {/* "· default" sığmazsa alt satıra düşer ve görünmez: ad tam okunur */}
+          <span className={`flex flex-wrap gap-x-1 h-[13px] leading-[13px] overflow-hidden text-[11.5px] font-semibold ${manual ? 'text-[#9a3412]' : 'text-stone-700'}`}>
+            <span className="truncate max-w-full">{pick === null ? 'None' : shown?.name ?? (inh.none ? 'None' : '—')}</span>
+            {!manual && <span className="text-[10.5px] font-medium text-stone-400">· {FROM_LABEL[inh.from].toLowerCase()}</span>}
           </span>
-          <span className={`truncate text-[11.5px] font-semibold ${manual ? 'text-[#9a3412]' : 'text-stone-700'}`}>{pick === null ? 'None' : shown?.name ?? (inh.none ? 'None' : '—')}</span>
         </span>
         {manual && <span role="button" tabIndex={-1} title={`Back to the ${FROM_LABEL[inh.from].toLowerCase()} (${inhTxt})`} onClick={e => { stop(e); onChange(undefined); }}
           className="shrink-0 w-[18px] h-[18px] rounded-[5px] flex items-center justify-center text-stone-400 hover:text-stone-700 hover:bg-[#f1ede6]"><X size={11} strokeWidth={2.2} /></span>}

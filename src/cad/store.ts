@@ -1815,6 +1815,9 @@ export function playPanelEntrance(root: HTMLElement | null, opts: { delay?: numb
   return kind;
 }
 
+/** Hızlı gövde arayüzü açık mı (ilk kurulum ya da listedeki Body satırı). */
+export const quickBodyOpen = (s: { quickBodyMode: boolean; selectedPanelRow: string | number | null }): boolean =>
+  s.quickBodyMode || (typeof s.selectedPanelRow === 'string' && s.selectedPanelRow.startsWith('quick-'));
 /** `slim` = Assembly yalnız PARÇA LİSTESİNİ gösteriyor (açık kart / araç / sihirbaz yok): küçük ekranda kenar çubuğu daralır (Ui.Sidebar). */
 export function useFaceRolePicking(): boolean { const on = useAppStore(s => s.showFaceRoles && !!s.selectedShapeId), nav = useSidebarNav(n => n.visible && n.tab === 'parameters'); return on && nav; }
 export const useSidebarNav = create<{ levels: NavEntry[]; tab: SidebarTabKey; visible: boolean; slim: boolean }>(() => ({ levels: [], tab: 'assembly', visible: false, slim: false }));

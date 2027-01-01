@@ -6,7 +6,7 @@ import { backspaceBusy, rightClickAgain, sendKey, touchText, useTouch, useTouchT
 import * as THREE from 'three';
 import { useFrame, useThree } from '@react-three/fiber';
 import {
-  useStoreFields, shapeById, ViewMode, type Shape, Tool, useAppStore, type SceneToolStatus, type NavEntry, useSidebarNav, useFaceRolePicking, navLevelsOf,
+  useStoreFields, shapeById, ViewMode, type Shape, Tool, useAppStore, type SceneToolStatus, type NavEntry, useSidebarNav, quickBodyOpen, useFaceRolePicking, navLevelsOf,
   sidebarNavBack, escapeOwners, CHROME_H, useChrome, SIDE_TAB_W, PANEL_SLIDE, playPanelEntrance, frameStats, slowDevice, liveFrames, frameKicks, canvasSnapshot, leaveFocus, moduleIds, entryGate, PLACEMENTS, placementOf, setBodyPlacement,
 } from './store';
 import {
@@ -2213,6 +2213,9 @@ const SB = {
   accentGradient:'linear-gradient(90deg,transparent,#f97316 50%,transparent)',
 };
 const SIDEBAR_WIDTH = 528 + RAIL_W;   // içerik + dikey araç rayı (480'de panel adı sütunu ~57 px'e düşüyordu)
+/** HIZLI GÖVDE: yalnız resimli seçimler var (ölçüler yandaki sahnede), bu yüzden şerit bu ene iner — "Traverse" kartının adı sığan en dar en.
+ *  Henüz parçası olmayan gövdede de aynı en: "Start with Quick body"ye basınca şerit oynamaz. */
+const SIDEBAR_QUICK = 380 + RAIL_W;
 /** Accessories › Panel rules açıkken sabit şerit bu genişliğe açılır (büyük dolap görünümü + kenar tablosu); pencere darsa sahneye en az
  *  `SIDEBAR_SCENE_MIN` px kalacak kadar. Başka sekmeye / kategoriye geçince eski genişliğe döner. */
 const SIDEBAR_WIDE = 760 + RAIL_W, SIDEBAR_SCENE_MIN = 380;
@@ -2664,10 +2667,13 @@ export const Sidebar: React.FC<{ parametersContent: React.ReactNode; assemblyCon
   const opening = useAppStore(st => !!st.tempBodyId && !st.selectedShapeId);   // katalog modülü sahneye kuruluyor
   useEffect(() => { if (drawerWin) { dockSidebar(); setActiveTab('accessories'); } }, [drawerWin, dockSidebar]);
   const railWin = useAppStore(st => st.railEditOpen);
+  // Hızlı gövde dar açılır; yanında kendi sahnesine yer yoksa (sahne o zaman şeridin içinde çizilir) olağan en kalır.
+  const quick = useAppStore(st => quickBodyOpen(st) || (!!st.selectedShapeId && !st.bayDraft && !st.virtualFaces.some(f => f.shapeId === st.selectedShapeId)))
+    && activeTab === 'assembly' && winW - SIDEBAR_QUICK >= SIDE_PANEL_MIN;
   const baseW = drawerWin ? (winW - DRAWER_DOCK_W < COVER_MIN ? winW : DRAWER_DOCK_W)   // yanında işe yaramaz bir şerit kalacaksa ekranı tam kaplar
    
     : activeTab === 'accessories' && (accCategory === 'rails' || accCategory === 'lifts' || accCategory === 'hangers' || accCategory === 'legs') && railWin ? Math.max(SIDEBAR_WIDTH, Math.min(RAIL_DOCK_W, winW - SIDEBAR_SCENE_MIN))
-    : activeTab === 'accessories' && accCategory === 'panelTypes' ? Math.max(SIDEBAR_WIDTH, Math.min(SIDEBAR_WIDE, winW - SIDEBAR_SCENE_MIN)) : SIDEBAR_WIDTH;
+    : activeTab === 'accessories' && accCategory === 'panelTypes' ? Math.max(SIDEBAR_WIDTH, Math.min(SIDEBAR_WIDE, winW - SIDEBAR_SCENE_MIN)) : quick ? SIDEBAR_QUICK : SIDEBAR_WIDTH;
   // KÜÇÜK EKRAN (bkz. COMPACT_W)
   const navSlim = useSidebarNav(st => st.slim);
   const picking = useAppStore(st => st.raycastMode || !!st.volumePickMode || st.doorPickMode || st.backPickMode || st.plinthPickMode || !!st.splitTool);
@@ -2681,7 +2687,7 @@ export const Sidebar: React.FC<{ parametersContent: React.ReactNode; assemblyCon
     // sağa açılan panel varken: panele en az SIDE_PANEL_MIN kalsın (çubuk biraz daralır) — ikisi birlikte ekranı tam kaplar
     : sidePanel && activeTab === 'assembly' ? (() => { const w = Math.max(SIDE_DOCK_MIN, Math.min(baseW - RAIL_W, winW - SIDE_PANEL_MIN)); return winW - w < COVER_MIN ? winW : w; })()
     : winW - baseW < COVER_MIN ? winW - SIDE_TAB_W : baseW;   // tam kaplarken sekmelerin payı kalır: sekmeler kartın sağındaki düğmelerin üstüne binmesin
-  const tightTabs = docked && dockW < 500;
+  const tightTabs = docked && dockW < 440;
   // DAR İÇERİK (telefon dikey): liste satırı sıkışır — Assembly.LIST_CSS `[data-sb-narrow]`
   const narrow = docked && dockW - (railOff ? 0 : RAIL_W) < 380;
   // Sahneden açma isteği (gövdeye çift tık): sola yaslı şerit sabitlenerek açılır; gövde sekmesi değilse Assembly'ye geçilir.
@@ -2795,7 +2801,7 @@ export const Sidebar: React.FC<{ parametersContent: React.ReactNode; assemblyCon
   // Tek çerçeve, iki görünüm: docked ↔ floating geçişinde içerik yeniden kurulmaz. Kapalı şeridi sol sekmelerdeki "Edit" açar (Space.SideTabs).
   return (
     <div ref={sidebarRef} data-yago-dock={docked ? '' : undefined}
-      data-sidebar-root data-sb-slim={slim ? '' : undefined} data-sb-compact={compact ? '' : undefined} data-sb-narrow={narrow ? '' : undefined} data-sb-cover={compact && dockW >= winW - SIDE_TAB_W ? '' : undefined}
+      data-sidebar-root data-sb-slim={slim || (docked && quick) ? '' : undefined} data-sb-compact={compact ? '' : undefined} data-sb-narrow={narrow ? '' : undefined} data-sb-cover={compact && dockW >= winW - SIDE_TAB_W ? '' : undefined}
       className="fixed z-40 flex"
       style={docked
         ? { top: `${chrome.top}px`, bottom: `${chrome.bottom}px`, left: 0, width: `${dockW}px`, transform: isVisible ? 'translateX(0)' : `translateX(-${dockW}px)`,
