@@ -441,7 +441,7 @@ const Warehouses: React.FC = () => {
             <div style={{ paddingBottom: 21 }}><Btn tone="primary" icon={<Plus size={14} />} onClick={generate} disabled={busy}>Rafları oluştur</Btn></div>
           </div>
           <SectionTitle>{cur.name} · raf planı</SectionTitle>
-          {locs.loading && !locs.data ? <Loading /> : !locs.data?.locations.length ? <div style={{ fontSize: 12.5, color: C.mute, lineHeight: 1.5 }}>Bu depoda henüz raf yok. Yukarıdan koridor, raf ve kat sayısını girip rafları üretin (A-01-1 gibi). Adres açmadan da stok tutabilirsiniz: kalemler “adressiz” durur.</div> : <>
+          {locs.loading && !locs.data ? <Loading /> : !locs.data?.locations.length ? <div style={{ fontSize: 12.5, color: C.mute, lineHeight: 1.5 }}>Bu depoda henüz raf yok. Yukarıdan koridor, raf ve kat sayısını girip rafları üretin (A-01-1 gibi). Raf açmadan da stok tutabilirsiniz.</div> : <>
             {plan.aisles.map(({ a, racks: rs }) => (
               <div key={a} style={{ display: 'flex', gap: 10, alignItems: 'flex-end', marginBottom: 12 }} data-aisle={a}>
                 <div style={{ width: 30, height: 30, borderRadius: 8, background: C.well, border: `1px solid ${C.line}`, display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, fontSize: 13, color: C.body, flexShrink: 0 }}>{a}</div>
