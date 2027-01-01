@@ -113,6 +113,8 @@ export interface VirtualFace {
   /** HIZLI GÖVDE DOĞAL KURALI — UÇLAR: panel uç değerleri (cfg.ext) ve paneli geçen kaydın köşe payı; çözülen bölgenin o ucu `amount`
    *  kadar uzar (+) / kısalır (−) (Geometry.applyQuickEdges). */
   quickEdges?: QuickEdge[];
+  /** KÖŞE UÇLARI (PanelGroupService › KÖŞE DEĞİŞTİRME): yalnız sıranın tek başına veremediği köşede yazılır (Geometry.applyCornerEnds). */
+  cornerEnds?: CornerEnd[];
   /** BÖLGE KUTUSU (kertik paneli): çözülen bölge her regen'de bu gövde-yerel kutuya kırpılır (Geometry.applyRegionClip), uç kurallarından önce.
    *  Sınırsız eksen ±Infinity yerine büyük sayıyla yazılır (JSON). */
   regionClip?: { min: [number, number, number]; max: [number, number, number] };
@@ -178,6 +180,9 @@ export const bendSteps: {
 export interface QuickBand { n: Vec3; from: 'contour' | 'region'; skip: number; size?: number }
 /** Bölge ucu ayarı: `dir` = uç yönü (gövde-yerel birim yön), `amount` mm (+ uzatır, − kısaltır). */
 export interface QuickEdge { dir: Vec3; amount: number }
+/** Panelin `dir` ucu `at` panelinde (VF kimliği) biter: `pass` = onun dış yüzünde (köşeden geçer) · yoksa iç yüzünde (ona dayanır). Yeri her
+ *  regen'de o panelden okunur; o panel silindiyse kayıt etkisizdir. */
+export interface CornerEnd { dir: Vec3; at: string; pass: boolean }
 /** İç köşe uzatmasının hedefi: dış normali `n` olan gövde yüzü; uzatma o düzlemden `depth` önce biter. Her regen'de yeniden ölçülür. */
 export interface RailExtTarget { n: Vec3; depth: number }
 /** Kayıt ucu uzatması: `dir` kenar boyunca o uca doğru birim yön, `amount` mm (kuruluşta ölçülen; `to` yoksa sabit). */
@@ -1540,6 +1545,8 @@ export interface AppState {
   deleteVirtualFace: (id: string) => void;
   /** Sıra = basan/basılan önceliği; değişince paneller yeniden üretilir. */
   reorderVirtualFaceGroup: (shapeId: string, fromIds: string[], toGroupFirstId: string | null) => void;
+  /** Gövdenin VF sırasını bütünüyle yazar (`ids` = bütün VF'leri). Üretimi çağıran ister. */
+  setVirtualFaceOrder: (shapeId: string, ids: string[]) => void;
 }
 
 export const shapeById = (id: string | null | undefined, shapes: Shape[] = useAppStore.getState().shapes): Shape | undefined =>
@@ -1600,6 +1607,8 @@ export function leaveFocus(): boolean {
 }
 export const panelOfVf = (vfId: string | undefined, shapes: Shape[] = useAppStore.getState().shapes): Shape | undefined =>
   vfId ? shapes.find(s => s.type === 'panel' && s.parameters?.virtualFaceId === vfId) : undefined;
+/** Seçili liste satırı bir panelse VF kimliği (`vf-<id>`), değilse null. */
+export const rowVfId = (row: number | string | null) => (typeof row === 'string' && row.startsWith('vf-') ? row.slice(3) : null);
 export const vfOfPanel = (panel: Shape | undefined, vfs: VirtualFace[] = useAppStore.getState().virtualFaces): VirtualFace | undefined =>
   vfs.find(f => f.id === (panel?.parameters as any)?.virtualFaceId);
 /** Bekleme penceresinin durumu. İlerleme SÜREYE göre: `frac` = biten adımların tahmini süresi / toplam tahmin; `fracTo` = şimdiki adım
@@ -2276,19 +2285,27 @@ const appApi = createStore<AppState>(followBody((set, get) => ({
   deleteVirtualFace: (id) => set((s) => ({ virtualFaces: s.virtualFaces.filter(f => f.id !== id) })),
   // Sürüklenen grup hedefin ÖNCESİNE (null = sona) taşınır; diğer şekillerin VF'leri yerinde kalır.
   reorderVirtualFaceGroup: (shapeId, fromIds, toGroupFirstId) => {
-    set((s) => {
-      const shapeFaces = s.virtualFaces.filter(f => f.shapeId === shapeId);
-      const fromSet = new Set(fromIds);
-      const group = shapeFaces.filter(f => fromSet.has(f.id));
-      const rest = shapeFaces.filter(f => !fromSet.has(f.id));
-      const insertIdx = toGroupFirstId === null ? rest.length : rest.findIndex(f => f.id === toGroupFirstId);
-      if (insertIdx < 0) return {};
-      rest.splice(insertIdx, 0, ...group);
-      const queue = [...rest];
-      return { virtualFaces: s.virtualFaces.map(f => (f.shapeId === shapeId ? queue.shift()! : f)) };
-    });
+    const ids = get().virtualFaces.filter(f => f.shapeId === shapeId).map(f => f.id), moved = new Set(fromIds), rest = ids.filter(id => !moved.has(id));
+    const at = toGroupFirstId === null ? rest.length : rest.indexOf(toGroupFirstId);
+    if (at >= 0) get().setVirtualFaceOrder(shapeId, [...rest.slice(0, at), ...ids.filter(id => moved.has(id)), ...rest.slice(at)]);
     requestRebuild(shapeId);
   },
+  setVirtualFaceOrder: (shapeId, ids) => set((s) => {
+    const was = s.virtualFaces.filter(f => f.shapeId === shapeId), now = new Map(ids.map((id, i) => [id, i])), old = new Map(was.map((f, i) => [f.id, i]));
+    if (ids.length !== was.length || was.some(f => !now.has(f.id))) return {};
+    const turned = (a: string, b: string) => now.has(b) && (now.get(a)! < now.get(b)!) !== (old.get(a)! < old.get(b)!);
+    // Köşe ucu kaydı eski sıraya göreydi: çiftin sırası döndüyse düşer, köşeyi yeni sıra belirler.
+    const queue = [...was].sort((a, b) => now.get(a.id)! - now.get(b.id)!)
+      .map(f => (f.cornerEnds?.some(e => turned(f.id, e.at)) ? { ...f, cornerEnds: f.cornerEnds.filter(e => !turned(f.id, e.at)) } : f));
+    // Raf / dikme grupları birbirini `createdAt` sırasıyla sınırlar: sıraları değiştiyse o da listeye uyar.
+    const order = [...new Set(queue.map(f => f.groupId).filter((g): g is string => !!g))], before = [...new Set(was.map(f => f.groupId).filter(Boolean))];
+    const times = order.map(id => s.panelGroups.find(g => g.id === id)?.createdAt ?? 0).sort((a, b) => a - b);
+    for (let i = 1; i < times.length; i++) times[i] = Math.max(times[i], times[i - 1] + 1);
+    return {
+      virtualFaces: s.virtualFaces.map(f => (f.shapeId === shapeId ? queue.shift()! : f)),
+      ...(order.some((id, i) => id !== before[i]) ? { panelGroups: s.panelGroups.map(g => (order.includes(g.id) ? { ...g, createdAt: times[order.indexOf(g.id)] } : g)) } : {}),
+    };
+  }),
 })));
 /* ───── ARAYÜZ KAPISI (düşük özellikli cihaz) ─────
    Motor bir dolabı üretirken depoya panel başına, geçiş başına yazar (sonraki panel güncel ayak izini depodan okur). Eskiden HER yazım bütün

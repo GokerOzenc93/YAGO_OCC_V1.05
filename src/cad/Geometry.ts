@@ -3,7 +3,7 @@ import { Plane, type Shape3D, cast, draw, iterTopo, makePolygon, makeSolid, meas
 import { type BrepTriInfo, cutShape, geometryFromMeshData, initOpenCascade, meshDataOf } from './CutWorker';
 import {
   type VirtualFace, type FaceDescriptor, type Shape, shapeById, requestRebuild, sceneCaches, vfOfPanel, type RefFacePick,
-  type RailStripSpec, type RailExt, type RailExtTarget, type QuickBand, type QuickEdge, type SketchFeature, type PanelSplit, type SplitAt, useAppStore,
+  type RailStripSpec, type RailExt, type RailExtTarget, type QuickBand, type QuickEdge, type CornerEnd, type SketchFeature, type PanelSplit, type SplitAt, useAppStore,
 } from './store';
 import {
   type Shape2, profileLoops, scaleShapeXY, moveShape, resolveParam, solveDimsX, hasDims, bindsOf, prefsOf, tessellate, useDraft, pointInPoly, signedArea,
@@ -1610,6 +1610,18 @@ export function applyQuickEdges(verts: THREE.Vector3[], edges: QuickEdge[] | und
     const mx = Math.max(...pr), mn = Math.min(...pr);
     if (e.amount < 0 && mx + e.amount < mn + 0.5) continue;
     out = e.amount < 0 ? cutRegionEnd(out, d, mx + e.amount) : setPolygonEndAlong(out, d, mx + e.amount);
+  }
+  return out;
+}
+/** KÖŞE UÇLARI (VirtualFace.cornerEnds): bölgenin ucu komşu panelin yüzüne alınır. `at` = o yüzün `dir` boyunca yeri (null = komşu yok → atlanır).
+ *  Uzama en çok komşunun kalınlığı kadardır (`reach`): komşu sonradan uzağa taşındıysa panel peşinden gitmez. */
+export function applyCornerEnds(verts: THREE.Vector3[], ends: CornerEnd[] | undefined, at: (e: CornerEnd) => { to: number; reach: number } | null): THREE.Vector3[] {
+  let out = verts;
+  for (const e of ends ?? []) {
+    const t = at(e); if (!t) continue;
+    const d = new THREE.Vector3(...e.dir), pr = out.map(p => p.dot(d)), mx = Math.max(...pr), grow = t.to - mx;
+    if (Math.abs(grow) < 0.01 || grow > t.reach + 1 || t.to < Math.min(...pr) + 1) continue;
+    out = grow < 0 ? cutRegionEnd(out, d, t.to) : setPolygonEndAlong(out, d, t.to);
   }
   return out;
 }

@@ -24,7 +24,7 @@ import { Html } from '@react-three/drei/web/Html';
 import {
   type BendPoint, type BendStep, bendSteps, type PanelBend, type PanelSplit, type SplitAt, type SplitSpan, type VirtualFace, inFocus, sceneSwap, vfOfPanel,
   type AppState, type FacePickList, type SceneToolStatus, type Shape, Tool, ViewMode, childPanelsOf, facePickGeo, escapeOwners, moduleIds, panelOfVf, requestRebuild,
-  rigidXformMap, shapeById, useAppStore, useFaceRolePicking, focusBlurred, focusSoloed, leftInsetNow,
+  rigidXformMap, rowVfId, shapeById, useAppStore, useFaceRolePicking, useSidebarNav, useStoreFields, focusBlurred, focusSoloed, leftInsetNow,
 } from './store';
 import { type ExtrudeStep, cloneJson, genId, largestFaceNormal, round1, splitRefCorners, type AxisDir, type AxisLetter, type Vec3, type PressAt, axisDirToVec, flatGroupOfFace, getFacesAndGroups, getShapeMatrix, groupIndexOfFace, listen, outlineGeometry, flatOutlineGeometry, pressStart, pressStill, uniqueMeshPoints } from './Geometry';
 import {
@@ -37,8 +37,8 @@ import { SnapGlyph, editBendLine } from './DraftView';
 import { customPanelName, panelTypeOf, panelNameOf } from './ConnectorService';
 import { type DoorRun, runAt, runNearest, runTo3, deleteDoorGroupWithMembers, doorGroupName } from './DoorService';
 import { backGroupName, deleteBackGroupWithMembers } from './BackService';
-import { deletePanelGroupWithMembers } from './PanelGroupService';
-import { bodyRoleFaces, deletePlinthSetAndSync, finishPlinthEdit, isPlinthRow } from './PlinthService';
+import { type CornerJoint, cornerJointsOf, deletePanelGroupWithMembers, swapCornerJoint } from './PanelGroupService';
+import { bodyFrontAxis, bodyRoleFaces, deletePlinthSetAndSync, finishPlinthEdit, isPlinthRow } from './PlinthService';
 import { removeDrawerBay } from './DrawerService';
 import { SNAP_LABEL, type Shape2, type SnapKind, enterKey, eraseSelection, useDraft } from './Draft';
 import { type Cursor, dimActive, dimDelete, rctx, scan, useDim } from './Dim';
@@ -2458,4 +2458,143 @@ function BendTool() {
 export function PanelSplitLayer(): React.ReactElement | null {
   const tool = useAppStore(s => s.splitTool);
   return tool === 'split' ? <SplitTool /> : tool === 'union' ? <UnionTool /> : tool === 'bend' ? <BendTool /> : null;
+}
+
+// ═════════════════════════════════════════════════ KÖŞE DÜĞMELERİ (Edit › Assembly açıkken sahnede) ═════════════════════════════════════════════════
+/* İki panelin buluştuğu her köşede bir düğme: üstünde köşenin resmi (turuncu = geçen parça). Tık → öteki parça geçer; sırayı ve uçları
+   PanelGroupService › KÖŞE DEĞİŞTİRME hesaplar. Yazı yok: köşe düğmede, sahnede (yeni geçen panel yanıp söner, köşeye doğru uzar) ve parça
+   listesinde (yer değiştiren satırlar kayar, ok ve turuncu çerçeveyle işaretlenir) görünür. */
+const CORNER_BTN: React.CSSProperties = {
+  position: 'relative', width: 42, height: 42, padding: 0, borderRadius: 12, borderWidth: 1.5, borderStyle: 'solid', borderColor: '#e9c9a6', background: '#fffdf9', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center',
+  boxShadow: '0 2px 8px -2px rgba(40,30,20,0.45)', transition: 'transform 140ms ease, border-color 140ms ease, background 140ms ease, opacity 200ms ease',
+};
+type P2D = { x: number; y: number };
+/** Köşenin resmi: dolaba önden bakılan yönde iki parça; geçen turuncu ve boydan boya. Durum değişince parçalar yerine kayar. */
+function CornerGlyph({ pass, butt }: { pass: P2D; butt: P2D }) {
+  const S = 28, T = 9, right = pass.x + butt.x > 0, top = pass.y + butt.y > 0, flat = Math.abs(pass.x) > 0.5, move = { transition: 'all 320ms cubic-bezier(.3,.8,.3,1)' };
+  const tone = (on: boolean) => ({ fill: on ? '#f97316' : '#eee6d9', stroke: on ? '#9a3412' : '#8d8171', strokeWidth: 1.2 });
+  const c = (S - T) / 2, ax = right ? c : T + c, ay = top ? T + c : c;
+  return (
+    <svg viewBox="-1 -1 30 30" width={32} height={32} aria-hidden>
+      <rect style={move} x={flat || right ? 0 : T} y={top ? 0 : S - T} width={flat ? S : S - T} height={T} rx={1} {...tone(flat)} />
+      <rect style={move} x={right ? S - T : 0} y={flat && top ? T : 0} width={T} height={flat ? S - T : S} rx={1} {...tone(!flat)} />
+      {/* boş köşede "yer değiştir" okları */}
+      <g transform={`translate(${ax} ${ay})`} fill="none" stroke="#44403c" strokeWidth={1.7} strokeLinecap="round" strokeLinejoin="round">
+        <path d="M-5.6 -1.2A5.8 5.8 0 0 1 5 -3M5.4 -6.2V-2.7H1.9" /><path d="M5.6 1.2A5.8 5.8 0 0 1 -5 3M-5.4 6.2V2.7H-1.9" />
+      </g>
+    </svg>
+  );
+}
+/** Değişen köşe sahnede: geçen panel turuncu, dayanan kahverengi yanıp söner; geçen parçanın ucu köşeye doğru dolar. */
+function CornerFlash({ joint, geos, onEnd }: { joint: CornerJoint; geos: Array<{ geo: THREE.BufferGeometry; pass: boolean }>; onEnd: () => void }) {
+  const invalidate = useThree(s => s.invalidate), t0 = useRef(performance.now()), block = useRef<THREE.Mesh>(null), mats = useRef<THREE.MeshBasicMaterial[]>([]);
+  const { min, max } = joint.box, k = joint.passDir.findIndex(v => Math.abs(v) > 0.5);
+  useFrame(() => {
+    const t = (performance.now() - t0.current) / 1700;
+    if (t >= 1) { onEnd(); return; }
+    const grow = Math.max(0.02, 1 - (1 - Math.min(1, t * 3.4)) ** 3), size = [0, 1, 2].map(i => max[i] - min[i]), c = [0, 1, 2].map(i => (min[i] + max[i]) / 2);
+    c[k] -= joint.passDir[k] * size[k] * (1 - grow) / 2; size[k] *= grow;
+    block.current?.position.set(c[0], c[1], c[2]); block.current?.scale.set(size[0], size[1], size[2]);
+    const fade = Math.min(1, (1 - t) * 2.2);
+    mats.current.forEach((m, i) => { if (m) m.opacity = fade * (i === geos.length ? 0.95 : (geos[i].pass ? 0.5 : 0.3) * (0.65 + 0.35 * Math.cos(t * Math.PI * 6))); });
+    invalidate();
+  });
+  const mat = (i: number, color: string, depthTest: boolean) => <meshBasicMaterial ref={m => { if (m) mats.current[i] = m; }} color={color} transparent opacity={0} depthTest={depthTest} depthWrite={false} toneMapped={false} side={THREE.DoubleSide} polygonOffset polygonOffsetFactor={-3} polygonOffsetUnits={-3} />;
+  return <>
+    {geos.map((g, i) => <mesh key={i} geometry={g.geo} raycast={() => null} renderOrder={1010}>{mat(i, g.pass ? ORANGE : '#78716c', true)}</mesh>)}
+    <mesh ref={block} raycast={() => null} renderOrder={1011}><boxGeometry />{mat(geos.length, ORANGE, false)}</mesh>
+  </>;
+}
+type RowSpot = { el: HTMLElement; top: number };
+/** Parça listesindeki satırların yerleri (kaydırmadan bağımsız). */
+function rowSpots(): Map<string, RowSpot> {
+  const out = new Map<string, RowSpot>();
+  for (const el of document.querySelectorAll<HTMLElement>('[data-row-card]')) {
+    let y = el.getBoundingClientRect().top;
+    for (let p = el.parentElement; p; p = p.parentElement) y += p.scrollTop;
+    out.set(el.dataset.rowCard!, { el, top: y });
+  }
+  return out;
+}
+/** Satırlar eski yerlerinden yeni yerlerine kayar; köşenin iki paneli çerçeve + yön okuyla işaretlenir. */
+function slideRows(was: Map<string, RowSpot>, pass: string[], butt: string[]): void {
+  const now = rowSpots(), first = now.get(pass[0]) ?? now.get(butt[0]);
+  first?.el.scrollIntoView({ block: 'nearest' });
+  for (const [key, { el, top }] of now) {
+    const old = was.get(key), dy = old ? old.top - top : 0, mine = pass.includes(key) || butt.includes(key);
+    if (Math.abs(dy) > 1) el.animate([{ transform: `translateY(${dy}px)` }, { transform: 'none' }], { duration: 750, easing: 'cubic-bezier(.3,.9,.3,1)' });
+    if (!mine) continue;
+    const over = pass.includes(key), tone = over ? '#ea580c' : '#8d8171', mark = document.createElement('div');
+    mark.setAttribute('aria-hidden', 'true'); mark.dataset.rowSwapped = over ? 'pass' : 'butt';
+    mark.style.cssText = `position:absolute;inset:0;border-radius:inherit;border:2px solid ${tone};background:${over ? 'rgba(249,115,22,.16)' : 'rgba(141,129,113,.12)'};pointer-events:none;z-index:3;display:flex;align-items:center;padding-left:39px`;
+    if (Math.abs(dy) > 1) mark.innerHTML = `<span style="width:22px;height:22px;border-radius:11px;background:${tone};color:#fff;font:700 14px/22px ${UI_FONT};text-align:center">${dy > 0 ? '↑' : '↓'}</span>`;
+    el.append(mark);
+    mark.animate([{ opacity: 0 }, { opacity: 1, offset: 0.08 }, { opacity: 0.45, offset: 0.25 }, { opacity: 1, offset: 0.42 }, { opacity: 1, offset: 0.8 }, { opacity: 0 }], { duration: 4200, fill: 'both' }).onfinish = () => mark.remove();
+  }
+}
+const nextFrames = () => new Promise<void>(r => { const t = setTimeout(r, 200); requestAnimationFrame(() => requestAnimationFrame(() => { clearTimeout(t); r(); })); });
+
+/** Köşe düğmeleri katmanı (CadApp, tuvalin içinde). Panel / raf / dikme satırı açıksa yalnız onun köşeleri; başka bir kart ya da araç açıksa hiçbiri. */
+export function CornerSwapLayer(): React.ReactElement | null {
+  const s = useStoreFields('selectedShapeId', 'shapes', 'virtualFaces', 'selectedPanelRow', 'selectedPanelGroupId', 'selectedDoorGroupId', 'selectedBackGroupId', 'splitTool', 'engineBusy');
+  const open = useSidebarNav(n => n.visible && n.tab === 'assembly'), busy = useSceneBusy();
+  const [turn, setTurn] = useState<CornerJoint | null>(null), [fail, setFail] = useState<string | null>(null), [flash, setFlash] = useState<{ joint: CornerJoint; n: number } | null>(null), [hot, setHot] = useState<string | null>(null);
+  const body = shapeById(s.selectedShapeId, s.shapes), id = body && body.type !== 'panel' ? body.id : null, row = s.selectedPanelRow === null ? null : rowVfId(s.selectedPanelRow);
+  const on = !!id && open && !busy && !s.splitTool && !s.selectedDoorGroupId && !s.selectedBackGroupId && (s.selectedPanelRow === null || !!row);
+  const shown = useRef<CornerJoint[]>([]);
+  const joints = useMemo(() => {
+    if (!on) return [];
+    if (turn) return shown.current;   // değişirken ara geçişler gösterilmez
+    const ofGroup = s.selectedPanelGroupId ? new Set(s.virtualFaces.filter(f => f.groupId === s.selectedPanelGroupId).map(f => f.id)) : null;
+    return (shown.current = cornerJointsOf(id, s).filter(j => { const ids = [...j.pass, ...j.butt]; return row ? ids.includes(row) : !ofGroup || ids.some(x => ofGroup.has(x)); }));
+  }, [on, id, turn, row, s.shapes, s.virtualFaces, s.selectedPanelGroupId]);   // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!hot) return;
+    const say = useAppStore.getState().setSceneExStatus;
+    say({ label: 'Corner', type: null, steps: ['Click the picture'], step: 0, text: 'Click — the orange panel passes at this corner, the other one ends at it', keys: [], calm: true });
+    return () => say(null);
+  }, [hot]);
+  useEffect(() => { if (fail === null) return; const t = setTimeout(() => setFail(null), 2600); return () => clearTimeout(t); }, [fail]);
+  if (!on && !flash) return null;
+  if (!id) return null;
+  const facing = bodyFrontAxis(body).facing, fa = 'xyz'.indexOf(facing[0]), fs = facing[1] === '-' ? -1 : 1;
+  const F = V3().setComponent(fa, fs), R = V3(0, 1, 0).cross(F);
+  /** Resmin düzlemi: birleşim derinlik boyuncaysa önden, dikeyse üstten (arka yukarıda), enineyse sağdan bakılır. */
+  const flatten = (d: Vec3, along: number): P2D => { const v = V3(...d); return along === fa ? { x: v.dot(R), y: v.y } : along === 1 ? { x: v.dot(R), y: -v.dot(F) } : { x: -v.dot(F), y: v.y }; };
+  const panelsOf = (ids: string[], pass: boolean) => ids.flatMap(v => { const geo = outlineGeometry(panelOfVf(v, s.shapes)); return geo ? [{ geo, pass }] : []; });
+  const rowKey = (v: string) => { const g = s.virtualFaces.find(f => f.id === v)?.groupId; return g ? `grp-${g}` : v; };
+  const swap = async (j: CornerJoint) => {
+    if (turn || s.engineBusy) return;
+    setTurn(j); setFail(null); setHot(null);
+    const was = rowSpots(), pass = j.butt.map(rowKey), butt = j.pass.map(rowKey);
+    let ok = false;
+    try { ok = await swapCornerJoint(id, j, async () => { await nextFrames(); slideRows(was, pass, butt); }); } catch (e) { console.error('[YAGO][KÖŞE] değiştirilemedi:', e); }
+    if (ok) setFlash({ joint: { ...j, pass: j.butt, butt: j.pass, passDir: j.buttDir, buttDir: j.passDir }, n: Date.now() }); else setFail(j.key);
+    setTurn(null);
+  };
+  const hotJoint = !turn && joints.find(j => j.key === hot);
+  return (
+    <BodyFrame bodyId={id}>
+      {flash && <CornerFlash key={flash.n} joint={flash.joint} geos={[...panelsOf(flash.joint.pass, true), ...panelsOf(flash.joint.butt, false)]} onEnd={() => setFlash(null)} />}
+      {/* üzerine gelince: hangi iki panel (turuncu = tıklanınca geçecek olan) */}
+      {hotJoint && [...panelsOf(hotJoint.pass, false), ...panelsOf(hotJoint.butt, true)].map((g, i) => <PanelOutline key={i} geo={g.geo} color={g.pass ? ORANGE : '#8d8171'} width={g.pass ? 2.4 : 1.6} />)}
+      {joints.map(j => {
+        const along = [0, 1, 2].find(k => !j.passDir[k] && !j.buttDir[k])!, turning = turn?.key === j.key;
+        const at = [0, 1, 2].map(k => (k === along && k === fa ? (fs > 0 ? j.box.max[k] : j.box.min[k]) : (j.box.min[k] + j.box.max[k]) / 2)) as Vec3;
+        const a = flatten(j.passDir, along), b = flatten(j.buttDir, along), out = { x: a.x + b.x, y: a.y + b.y };
+        return (
+          <Html key={j.key} position={at} center zIndexRange={[24, 20]}>
+            <div style={{ transform: `translate(${out.x * 25}px, ${-out.y * 25}px)` }}>
+              <button type="button" data-corner-swap={j.key} aria-label="Change which panel passes at this corner" title={turn ? undefined : 'Click — the other panel passes'} disabled={!!turn}
+                onPointerDown={e => e.stopPropagation()} onClick={e => { e.stopPropagation(); void swap(j); }} onPointerEnter={e => { if (e.pointerType !== 'touch') setHot(j.key); }} onPointerLeave={() => setHot(null)}
+                style={{ ...CORNER_BTN, ...(turning || hot === j.key ? { transform: 'scale(1.12)', borderColor: ORANGE, background: '#fff4ec' } : {}), ...(fail === j.key ? { borderColor: '#dc2626' } : {}), opacity: turn && !turning ? 0.45 : 1 }}>
+                <CornerGlyph pass={turning ? b : a} butt={turning ? a : b} />
+              </button>
+              {fail === j.key && <div style={{ ...LABEL, position: 'absolute', top: 46, left: '50%', transform: 'translateX(-50%)', whiteSpace: 'nowrap', color: '#b91c1c', background: '#fffdf9', borderRadius: 6, padding: '3px 7px', fontSize: 11.5 }}>This corner stays as it is</div>}
+            </div>
+          </Html>
+        );
+      })}
+    </BodyFrame>
+  );
 }

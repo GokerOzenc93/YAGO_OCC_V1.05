@@ -15,7 +15,7 @@ import {
   GroupSchematic, DoorSchematic, BackSchematic, panelFrameOf,
 } from './PanelSchematics';
 import {
-  type BackPlacement, type DoorType, type CornerKey, type Shape, type QuickBodyConfig, type QuickBodyBase, type PanelGroup,   useStoreFields, useAppStore, type VirtualFace, type DoorGroup, type BackGroup, shapeById, childPanelsOf, panelOfVf, vfOfPanel, requestRebuild,
+  type BackPlacement, type DoorType, type CornerKey, type Shape, type QuickBodyConfig, type QuickBodyBase, type PanelGroup,   useStoreFields, useAppStore, type VirtualFace, type DoorGroup, type BackGroup, shapeById, childPanelsOf, panelOfVf, rowVfId, vfOfPanel, requestRebuild,
   type QuickBodyRails, type RailKind, type RailSpec, type RailBackRel, railsOf, type CornerPostKind, cornerOf, type QuickBodyPanelKey, type PanelEdgeDir, type PanelTypeId, PANEL_EDGE_DIRS,
   type QuickBackRefKey, type ConnectorGroup, type Connector, type ConnectorLayoutSet,
   type PinRow, type ShelfClearance,
@@ -49,7 +49,7 @@ import {
   type Pt, type Vec3, type LegFifth, autoLegPoints, edgeRoles, polyExtent, rectPoly, toFacing, vmid, listen, type NotchEnd, type NotchFaceKey, type NotchOpts,
 } from './Geometry';
 import {
-  effectiveJoins, panelOrderFor, baseLiftOf, updateCavityStep, deleteCavityStep, groupName,
+  effectiveJoins, baseLiftOf, updateCavityStep, deleteCavityStep, groupName,
   confirmVolumePick, type TreeNode, findNode, treeLeaves, boxSpan, customGroupName, groupPanelType,
   renamePanelGroup, deletePanelGroupWithMembers, setGroupCount, startCavityEdit, startGroupRepick, setGroupTargetGap, equalizeGroupGaps,
   previewGroupGap, editGroupGap, toggleGroupGapLock, groupLayoutSnapshot, restoreGroupLayout, type GroupLayoutSnap, previewGroupMemberThickness,
@@ -2059,7 +2059,6 @@ function QuickBodyPanel({ shape, cfg, setCfg, busy, existingCount, onApply, onEx
     setRailsPicked(p => ({ ...p, [face]: c === 'rails' }));
     setPeek(null); setSel(c === 'rails' && !railCountOf(r) ? `${face}-front` : null);
   };
-  const { cyclic } = panelOrderFor(joins);
   const b = cfg.back, grooved = b.placement === 'inner';
   const setPlinth = (p: Partial<QuickBodyConfig['plinth']>) => setCfg({ plinth: { ...cfg.plinth, ...p } });
   const setLegs = (p: Partial<QuickBodyConfig['legs']>) => setCfg({ legs: { ...cfg.legs, ...p } });
@@ -2078,7 +2077,7 @@ function QuickBodyPanel({ shape, cfg, setCfg, busy, existingCount, onApply, onEx
     : legCount > 0 ? { bottom: { none: 'Legs need a bottom to sit under — choose Traverse or Full' } } : undefined;
   const summary = `${panelCount} panels${b.enabled ? ` + ${BACK_TYPE_LABEL[b.placement].toLowerCase()} back` : ''}${legCount ? ` + ${legCount} legs` : ''}`;
   const existing = existingCount ? `${existingCount} panel${existingCount === 1 ? '' : 's'} already on the body · ` : '';
-  const status = busy ? 'Building panels…' : cyclic ? 'Corner joints form a cycle — sides will pass first' : revise ? `Rebuild: ${summary}` : `${existing}${summary}`;
+  const status = busy ? 'Building panels…' : revise ? `Rebuild: ${summary}` : `${existing}${summary}`;
   const statusTitle = revise
     ? 'Re-applies these settings to the body panels placed by Quick body: the same rows are updated in place (same order, first in the list), '
       + 'parts that no longer apply are removed, the back panel and legs follow. Shelves, dividers and doors are kept; manual steps on the body panels are reset.'
@@ -2232,7 +2231,7 @@ function QuickBodyPanel({ shape, cfg, setCfg, busy, existingCount, onApply, onEx
         sub={revise ? 'the body panels Quick body placed — change, then Rebuild' : 'the whole carcass in one step: panels, base and back'}
         primary={{ label: revise ? 'Rebuild' : 'Place body', onClick: onApply, enabled: !busy, title: revise ? 'Rebuild the body panels with these settings (Enter)' : 'Place the body panels (Enter)' }}
         secondary={{ label: 'Close', onClick: onExit, title: revise ? 'Close without rebuilding (Esc)' : 'Close Quick body without placing (Esc)' }}
-        status={{ text: status, ready: !busy && !cyclic, title: statusTitle }}>
+        status={{ text: status, ready: !busy, title: statusTitle }}>
         {/* dar ekranda (yanında sahneye yer yok) çizim burada, üstte yapışık: seçenekler altından kayar. Çok kısa ekranda (telefon, yatay)
             yapışmaz — yoksa seçeneklere yer kalmaz; çizim seçeneklerle birlikte kayar. */}
         {!stage && scene && (
@@ -4528,8 +4527,6 @@ type VfOpts = { member?: boolean; group?: PanelGroup; door?: DoorGroup; back?: B
 type BackField = 't' | 'setback' | 'gf' | 'gb' | 'gd';
 const GROOVE_KEY = { gf: 'front', gb: 'back', gd: 'depth' } as const;
 
-/** Seçili satır bir VF satırıysa ('vf-<id>') VF id'si. */
-const rowVfId = (row: number | string | null) => (typeof row === 'string' && row.startsWith('vf-') ? row.slice(3) : null);
 /** Kertik satırının anahtarı (selectedPanelRow): gövde + mekândaki kolon / kiriş kimliği. */
 const notchRowKey = (sid: string, id: string) => `notch-${sid}-${id}`;
 /** VF'nin grubu (raf/dikme · kapak · arkalık). */

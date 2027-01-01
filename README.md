@@ -49,7 +49,7 @@ public/             hazır modeller, levha ve doku görselleri
 | Mekân: duvar, kolon, tezgâh, seramik | `Worktop.ts` | `Space.tsx` |
 | 2B çizim · ölçü | `Draft.ts` · `Dim.ts` | `DraftView.tsx` |
 | Malzeme · modül kataloğu | `MaterialService.ts` · `CatalogService.ts` | `Materials.tsx` · `Catalog.tsx` |
-| Modül taşıma, panel bölme ve bükme | — | `ModuleTools.tsx` |
+| Modül taşıma, panel bölme ve bükme, köşe düğmeleri | — | `ModuleTools.tsx` |
 | Ortak parçalar · ikonlar | — | `Ui.tsx` · `Icons.ts` |
 | Çizim dosyası (`.yago`) | `ProjectFile.ts` | `CadApp.tsx` (çizim ekranının kökü) |
 

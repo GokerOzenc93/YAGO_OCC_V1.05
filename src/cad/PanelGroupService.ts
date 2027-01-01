@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import {
   type Point2D, type Vec3, panelHasRotation, largestFaceNormal, clipHalfPlane, frontHullOf, clipPolyToConvex, polyArea, genId, round1, localBboxOf,
   getFacesAndGroups, isFlatNormal, matchReferenceFace, getShapeMatrix, dominantAxisLabel, type FaceData, type CoplanarFaceGroup,
-  computeFaceComponentContour, computeFreeRegionLocal, fromPlaneUV, vec3, createFaceDescriptor, createPanelFromVirtualFace, convertReplicadToThreeGeometry,
+  computeFaceComponentContour, computeFreeRegionLocal, fromPlaneUV, vec3, outlineGeometry, createFaceDescriptor, createPanelFromVirtualFace, convertReplicadToThreeGeometry,
   axisDirToVec, panelBehindStackPlane, clipRegionToRailStrip, toUV, applyRailExt, applyQuickBand, applyQuickEdges, applyRegionClip, seedIntoBand,   panelFrontHull, isShapedBody, uniqueMeshPoints, projRange, type EdgeRole, type Pt, cleanPoly, edgeRoles, pointInPoly, sketchPocketsOf, vmid, vdot,
 } from './Geometry';
 import {
@@ -10,7 +10,7 @@ import {
   requestRebuild, type PinRow, DEFAULT_PIN_ROW, type ShelfClearance, DEFAULT_SHELF_CLEARANCE, type RefFacePick, type CornerKey, type QuickBodyConfig, type JoinPass, type BodyLegs, childPanelsOf, type QuickBodyPart, type QuickBodyPartBase,
   type QuickBodyRails, type RailSpec, type RailBackRel, railsOf, type PanelEdgeDir, PANEL_EDGE_DIRS, panelEdgeOf, type QuickBackRefKey, type BackGroup,
   type RailStripSpec, type RailExt, type RailExtTarget, type QuickBand, type QuickEdge, type PanelTypeId, cornerOf,
-  BAY_DEFAULTS, bayLast, sceneCaches,
+  BAY_DEFAULTS, bayLast, sceneCaches, type CornerEnd, vfOfPanel,
 } from './store';
 import {
   backObstacleFor, backMemberCutFor, isBackPanel, backPreviewStamp, backCandidatesAt, BACK_AXIS, BACK_SIDE, createBackGroupFromPick, slopedBackVf, slopedBackTool, setBackDefaults, setBackEdgeCover, makeBackLeaf,
@@ -2963,22 +2963,22 @@ export function lockedCorners(cfg: QuickBodyConfig): Partial<Record<CornerKey, s
   return out;
 }
 
-/** Köşe kısıtlarından panel sırası (Kahn; eşitlikte PREFERRED). Çevrim → kalanlar tercih sırasıyla eklenir ve `cyclic` işaretlenir. */
-export function panelOrderFor(joins: Record<CornerKey, JoinPass>): { order: QuickPanelKey[]; cyclic: boolean } {
+/** Köşe kısıtlarından panel sırası (Kahn; eşitlikte PREFERRED). Çevrim (fırıldak: her panel
+ *  bir köşede geçer) → kalanlar tercih sırasıyla eklenir; sıranın veremediği köşeyi köşe ucu kaydı verir (bkz. KÖŞE DEĞİŞTİRME). */
+function panelOrderFor(joins: Record<CornerKey, JoinPass>): QuickPanelKey[] {
   const before = new Map<QuickPanelKey, Set<QuickPanelKey>>(PREFERRED.map(k => [k, new Set<QuickPanelKey>()]));
   for (const c of Object.keys(CORNER_PANELS) as CornerKey[]) {
     const [h, s] = CORNER_PANELS[c];
     const [first, second] = joins[c] === 'side' ? [s, h] : [h, s];
     before.get(second)!.add(first);
   }
-  const order: QuickPanelKey[] = []; const done = new Set<QuickPanelKey>(); let cyclic = false;
+  const order: QuickPanelKey[] = []; const done = new Set<QuickPanelKey>();
   while (order.length < PREFERRED.length) {
     const next = PREFERRED.find(k => !done.has(k) && [...before.get(k)!].every(b => done.has(b)));
     if (next) { order.push(next); done.add(next); continue; }
-    cyclic = true;
     const k = PREFERRED.find(x => !done.has(x))!; order.push(k); done.add(k);
   }
-  return { order, cyclic };
+  return order;
 }
 
 /** Tabanın alt panelin altında bıraktığı yükseklik (ayak / baza); düzde 0. AYAK VARSA (ayaklı taban ya da bazanın altında ayak) yükseklik
@@ -3190,7 +3190,8 @@ function joinsFromOrder(bodyId: string, cfg: QuickBodyConfig, vfs = useAppStore.
     // Yüzün temsilcisi: panel varsa panelin kendisi (paneli geçen kayıt panelden önce durur ama köşeyi panel belirler).
     const hi = firstOf(railsOf(cfg, h as 'top' | 'bottom').panel ? [h] : faceGroupBases(cfg, h as 'top' | 'bottom')), si = firstOf([sd]);
     if (hi == null || si == null) continue;
-    out[c] = hi < si ? 'horiz' : 'side';
+    const over = list[hi].cornerEnds?.find(e => e.at === list[si].id);   // köşe ucu kaydı sıradan önce gelir
+    out[c] = (over ? over.pass : hi < si) ? 'horiz' : 'side';
   }
   return out;
 }
@@ -3224,10 +3225,161 @@ function orderQuickParts(tmpl: QuickBodyPart[], prevOrder: QuickBodyPart[], must
   return out;
 }
 
+/* ───────── KÖŞE DEĞİŞTİRME ─────────
+   İki panel L köşede buluşuyorsa (hiçbiri ötekinin dış yüzünü aşmıyor) hangisinin GEÇTİĞİ sonradan değişebilir: sahnedeki köşe düğmesi
+   (ModuleTools › CornerSwapLayer). Panelin nasıl yerleştiği önemsizdir: hızlı gövde, elle panel, raf, dikme. Biri ötekinin yüzünü aşıyorsa
+   (T birleşim: dikme rafın üstüne de çıkıyor) köşe değildir.
+   YOL: 1) listedeki sıra değişir — birbirine değen öteki çiftlerin sırası korunur, yalnız bu köşe döner; 2) sonuç ölçülür: köşe istenen gibi
+   çıkmadıysa (panelin doğal ucu daha uzakta; dört köşe fırıldak gibi döndüğü için tek sıraya sığmıyor) iki uca `cornerEnds` yazılır;
+   3) o da olmadıysa her şey eski haline döner. */
+const withCornerEnd = (vf: VirtualFace, e: CornerEnd): VirtualFace => ({ ...vf, cornerEnds: [...(vf.cornerEnds ?? []).filter(x => x.at !== e.at), e] });
+export interface CornerJoint {
+  key: string;
+  /** köşeden geçen · ona dayanan parça (VF kimlikleri; panelsiz üst / altta ön + arka kayıt birlikte) */ pass: string[]; butt: string[];
+  /** geçenin · dayananın köşedeki uç yönü (gövde-yerel birim yön) */ passDir: Vec3; buttDir: Vec3;
+  /** köşe bloğu: iki kalınlığın kesişimi, birleşim boyunca */ box: CavityBox;
+}
+interface SlabEnd { axis: number; side: 1 | -1; at: number; lo: Vec3; hi: Vec3 }
+const _slabEnds = new WeakMap<THREE.BufferGeometry, SlabEnd[]>();
+/** Levhanın eksene dik düz yüzleri (uçları ve iki geniş yüzü), köşe kapsamlarıyla. */
+function slabEndsOf(geo: THREE.BufferGeometry): SlabEnd[] {
+  let out = _slabEnds.get(geo);
+  if (out) return out;
+  const { faces, groups } = getFacesAndGroups(geo);
+  out = groups.flatMap(g => {
+    const axis = g.isCurved || !isFlatNormal(g.normal) ? -1 : maxAbsAxis(vec3(g.normal)), b = new THREE.Box3();
+    if (axis < 0) return [];
+    for (const i of g.faceIndices) for (const v of faces[i].vertices) b.expandByPoint(v);
+    return [{ axis, side: g.normal.getComponent(axis) > 0 ? 1 : -1, at: g.center.getComponent(axis), lo: vec3(b.min), hi: vec3(b.max) } as SlabEnd];
+  });
+  _slabEnds.set(geo, out);
+  return out;
+}
+/** Köşesi değiştirilebilen panel: düz duran gövde paneli ya da raf / dikme. Kendi kuralıyla biçimlenenler (kertik, baza, kayıt, çekmece) girmez. */
+const swappable = (p: Shape, vf: VirtualFace | undefined, rails: boolean): vf is VirtualFace => !!vf && !isDoorPanel(p) && !isBackPanel(p) && !p.parameters?.curved
+  && !panelHasRotation(p) && !vf.notch && !vf.slopedBack && !vf.drawerPart && (!vf.quickBody || vf.quickBody.split('#')[0] in QUICK_PANEL_NAME || (rails && !!vf.railStrip));
+/** Gövdenin değiştirilebilir köşeleri. */
+export function cornerJointsOf(bodyId: string, st: Pick<ReturnType<typeof useAppStore.getState>, 'shapes' | 'virtualFaces'> = useAppStore.getState()): CornerJoint[] {
+  const cfg = quickBodyOf(shapeById(bodyId, st.shapes)), locked = cfg ? lockedCorners(cfg) : {}, tol = 0.6;
+  const slabs = childPanelsOf(bodyId, st.shapes).flatMap(p => {
+    const vf = vfOfPanel(p, st.virtualFaces), geo = outlineGeometry(p);
+    if (!geo || !swappable(p, vf, true)) return [];
+    const ends = slabEndsOf(geo), thin = maxAbsAxis(vf.normal), of = (s: 1 | -1) => ends.filter(e => e.axis === thin && e.side === s).map(e => e.at);
+    return ends.length ? [{ vf, thin, t0: Math.min(...of(-1)), t1: Math.max(...of(1)), ends: ends.filter(e => e.axis !== thin), rail: !!vf.railStrip }] : [];
+  });
+  const out: CornerJoint[] = [];
+  for (const P of slabs) for (const e of P.ends) for (const Q of slabs) {
+    if (Q === P || Q.thin !== e.axis || Q.thin === P.thin || Math.abs(e.at - (e.side > 0 ? Q.t1 : Q.t0)) > tol) continue;
+    for (const q of Q.ends) {
+      if (q.axis !== P.thin || Math.abs(q.at - (q.side > 0 ? P.t0 : P.t1)) > tol) continue;
+      const a = 3 - e.axis - q.axis, lo = Math.max(e.lo[a], q.lo[a]), hi = Math.min(e.hi[a], q.hi[a]), long = Math.max(e.hi[a] - e.lo[a], q.hi[a] - q.lo[a]);
+      const rails = P.rail || Q.rail;
+      if (hi - lo < 10 || (!rails && hi - lo < 0.6 * long)) continue;   // kısa bir kenar boyunca değiyor: köşe değil, çentik
+      const box: CavityBox = { min: [0, 0, 0], max: [0, 0, 0] };
+      box.min[a] = lo; box.max[a] = hi;
+      box.min[P.thin] = P.t0; box.max[P.thin] = P.t1; box.min[Q.thin] = Q.t0; box.max[Q.thin] = Q.t1;
+      const dir = (x: SlabEnd): Vec3 => { const v: Vec3 = [0, 0, 0]; v[x.axis] = x.side; return v; };
+      out.push({ key: `${[P.vf.id, Q.vf.id].sort().join('|')}|${dir(e).map((v, k) => v + dir(q)[k]).join()}`, pass: [P.vf.id], butt: [Q.vf.id], passDir: dir(e), buttDir: dir(q), box });
+    }
+  }
+  if (!cfg) return out.filter(j => ![...j.pass, ...j.butt].some(id => slabs.find(s => s.vf.id === id)!.rail));
+  // KAYITLI YÜZ (panelsiz): ön ve arka kayıt köşeyi birlikte tutar, tek düğme; kilitli köşede (ayar izin vermiyor) düğme yok.
+  const railOf = (ids: string[]) => slabs.find(s => s.vf.id === ids[0] && s.rail), merged = new Map<string, CornerJoint>();
+  return out.filter(j => {
+    const r = railOf(j.pass) ?? railOf(j.butt); if (!r) return true;
+    const face = String(r.vf.quickBody).startsWith('top') ? 'top' : 'bottom', side = railOf(j.pass) ? 'butt' : 'pass', rail = side === 'butt' ? 'pass' : 'butt';
+    const sideKey = slabs.find(s => s.vf.id === j[side][0])!.vf.quickBody?.split('#')[0];
+    if ((sideKey !== 'left' && sideKey !== 'right') || !railsBothHorizontal(cfg, face) || locked[`${face[0]}${sideKey[0]}` as CornerKey]) return false;
+    const key = `${face}|${j[side][0]}`, had = merged.get(key);
+    if (!had) { j.key = `rails|${key}`; merged.set(key, j); return true; }
+    had[rail].push(...j[rail]);
+    for (const k of [0, 1, 2]) { had.box.min[k] = Math.min(had.box.min[k], j.box.min[k]); had.box.max[k] = Math.max(had.box.max[k], j.box.max[k]); }
+    return false;
+  });
+}
+/** Köşede `first` geçsin diye yeni liste sırası (VF kimlikleri); öteki değen çiftler bozulmadan olmuyorsa null. Satır = grup ya da panel. */
+function orderForCorner(bodyId: string, first: string[], second: string[], st = useAppStore.getState()): string[] | null {
+  const body = shapeById(bodyId, st.shapes)!, vfs = st.virtualFaces.filter(f => f.shapeId === bodyId);
+  const unitOf = (f: VirtualFace) => f.groupId ?? f.doorGroupId ?? f.backGroupId ?? f.id, units = [...new Set(vfs.map(unitOf))], rank = new Map(units.map((u, i) => [u, i]));
+  const unitOfId = new Map(vfs.map(f => [f.id, unitOf(f)])), A = new Set(first.map(id => unitOfId.get(id)!)), B = new Set(second.map(id => unitOfId.get(id)!));
+  if ([...A].some(u => B.has(u))) return null;
+  const boxes = vfs.flatMap(f => { const p = f.doorGroupId ? undefined : panelOfVf(f.id, st.shapes), b = p && panelLocalBox(p, body); return b ? [{ f, u: unitOf(f), b }] : []; });
+  /** [önce, sonra]: istenen köşe + değen çiftlerin bugünkü sırası. `turned` = sırası köşe ucu kaydıyla ters çevrilmiş çiftler: yeni sıra onları da
+   *  karşılayabiliyorsa karşılar, yoksa kayıtları yeter. */
+  const pairs: Array<[string, string]> = [...A].flatMap(a => [...B].map((b): [string, string] => [a, b])), turned: Array<[string, string]> = [];
+  for (const x of boxes) for (const y of boxes) {
+    if (rank.get(x.u)! >= rank.get(y.u)! || ![0, 1, 2].every(k => Math.min(x.b.max[k], y.b.max[k]) - Math.max(x.b.min[k], y.b.min[k]) > -0.6)) continue;
+    if ((A.has(x.u) && B.has(y.u)) || (B.has(x.u) && A.has(y.u))) {
+      // Gruptaki ÖTEKİ raf / dikme de bu panele değiyor: satır yer değiştirse o da bozulurdu → yalnız bu köşenin uçları yazılır.
+      if (![x.f.id, y.f.id].every(id => first.includes(id) || second.includes(id))) return null;
+      continue;
+    }
+    if (x.f.cornerEnds?.find(e => e.at === y.f.id)?.pass === false) turned.push([y.u, x.u]); else pairs.push([x.u, y.u]);
+  }
+  const without = (s: Set<string>) => units.filter(u => !s.has(u)), put = (rest: string[], at: number, s: Set<string>) => [...rest.slice(0, at), ...units.filter(u => s.has(u)), ...rest.slice(at)];
+  // Önce tek hareket: geçen, dayananın hemen önüne · ya da dayanan, geçenin hemen ardına. Olmuyorsa ilişkilerden yeni sıra (Kahn).
+  const ra = without(A), rb = without(B);
+  const moves = [put(ra, Math.min(...[...B].map(u => ra.indexOf(u))), A), put(rb, Math.max(...[...A].map(u => rb.indexOf(u))) + 1, B)];
+  const solve = (rules: Array<[string, string]>): string[] | null => {
+    const easy = moves.find(o => rules.every(([a, b]) => o.indexOf(a) < o.indexOf(b))); if (easy) return easy;
+    const left = [...units], got: string[] = [];
+    while (left.length) {
+      const i = left.findIndex(u => !rules.some(([a, b]) => b === u && left.includes(a)));
+      if (i < 0) return null;
+      got.push(...left.splice(i, 1));
+    }
+    return got;
+  };
+  const order = solve([...pairs, ...turned]) ?? solve(pairs); if (!order) return null;
+  return order.flatMap(u => vfs.filter(f => unitOf(f) === u).map(f => f.id));
+}
+/** Köşeyi değiştirir: dayanan parça geçer. `onOrder` = yeni sıra yazıldı (üretim sürüyor). Olmadıysa dolap eski halindedir → false. */
+export async function swapCornerJoint(bodyId: string, j: CornerJoint, onOrder?: () => Promise<void>): Promise<boolean> {
+  const { withEngineSession, whenBodySettled } = await import('./PanelEngine');   // PanelEngine bu dosyayı içe aktarır → dinamik (döngü yok)
+  return withEngineSession('Changing the corner', async () => {
+    const { virtualFaces: vfs0, panelGroups: groups0, shapes: shapes0 } = useAppStore.getState(), first = j.butt, second = j.pass;
+    const build = async () => { await requestRebuild(bodyId); await whenBodySettled(bodyId); };
+    const done = () => cornerJointsOf(bodyId).some(x => first.every(id => x.pass.includes(id)) && second.every(id => x.butt.includes(id)) && vdot(x.passDir, j.buttDir) > 0.9 && vdot(x.buttDir, j.passDir) > 0.9);
+    const dirOf = (id: unknown): Vec3 | null => (first.includes(id as string) ? j.buttDir : second.includes(id as string) ? j.passDir : null);
+    /** Köşenin iki ucunun kaydı: `on` → yazılır, değilse silinir. Ucu artık köşe belirler: o uca verilmiş uzatma / kısaltma adımı düşer. */
+    const writeEnds = (on: boolean) => useAppStore.setState(s => ({
+      virtualFaces: s.virtualFaces.map(f => {
+        const dir = dirOf(f.id), pass = first.includes(f.id), others = pass ? second : first;
+        if (dir && on) return others.reduce((v: VirtualFace, at) => withCornerEnd(v, { dir: [...dir], at, pass }), f);
+        return dir && f.cornerEnds?.some(e => others.includes(e.at)) ? { ...f, cornerEnds: f.cornerEnds.filter(e => !others.includes(e.at)) } : f;
+      }),
+      ...(on ? { shapes: s.shapes.map(p => {
+        const dir = dirOf(p.parameters?.virtualFaceId), steps = p.parameters?.extrudeSteps as Array<{ faceNormal: Vec3 }> | undefined;
+        const keep = dir && steps?.filter(x => vdot(x.faceNormal, dir) < 0.9);
+        return keep && keep.length < steps!.length ? { ...p, parameters: { ...p.parameters, extrudeSteps: keep } } : p;
+      }) } : {}),
+    }));
+    const order = orderForCorner(bodyId, first, second);
+    writeEnds(!order);
+    if (order) useAppStore.getState().setVirtualFaceOrder(bodyId, order);
+    await onOrder?.();
+    await build();
+    if (order && !done()) { writeEnds(true); await build(); }
+    const ok = done();
+    if (ok) syncQuickBodyJoins(bodyId);
+    else {
+      const old = new Map(vfs0.map(f => [f.id, f])), ids = vfs0.filter(f => f.shapeId === bodyId).map(f => f.id);
+      useAppStore.getState().setVirtualFaceOrder(bodyId, ids);
+      useAppStore.setState(s => ({
+        virtualFaces: s.virtualFaces.map(f => (f.shapeId === bodyId ? { ...f, cornerEnds: old.get(f.id)?.cornerEnds } : f)),
+        panelGroups: s.panelGroups.map(g => ({ ...g, createdAt: groups0.find(x => x.id === g.id)?.createdAt ?? g.createdAt })),
+        shapes: s.shapes.map(p => (dirOf(p.parameters?.virtualFaceId) ? { ...p, parameters: shapeById(p.id, shapes0)?.parameters ?? p.parameters } : p)),
+      }));
+      await build();
+    }
+    return ok;
+  });
+}
+
 /* ───────── Ana akış ───────── */
 /** Gövdedeki kurulum işareti (`parameters.quickBodyRules`): 2 = adımsız şablon (kurallar VF'de). Yoksa eski, adımlı kurulum. */
 const QUICK_BODY_RULES = 2;
-interface QuickBodyResult { panelCount: number; backCreated: boolean; cyclic: boolean; warnings: string[] }
+interface QuickBodyResult { panelCount: number; backCreated: boolean; warnings: string[] }
 
 /** `keepParts` (kertik eşitlemesi — NotchService): yalnız ZATEN KURULU parçalar yeni gövde şekline oturtulur; kullanıcının sildiği parça / arkalık
  *  geri gelmez. */
@@ -3278,8 +3430,7 @@ async function applyQuickBodyInner(shapeId: string, cfg: QuickBodyConfig, opts: 
   const t = Math.max(1, cfg.thickness);
   const warnings: string[] = [];
   const joins = effectiveJoins(cfg);
-  const { order, cyclic } = panelOrderFor(joins);
-  if (cyclic) warnings.push('Corner joints form a cycle — resolved as sides first.');
+  const order = panelOrderFor(joins);
   const lift = Math.min(Math.max(0, baseLiftOf(cfg)), Math.max(0, H - 3 * t));
 
   // YENİDEN UYGULAMA: önceki parçalar (anahtar → VF + panel) yerinde güncellenir; kurulu arkalık yerinde güncellenir.
@@ -3287,7 +3438,7 @@ async function applyQuickBodyInner(shapeId: string, cfg: QuickBodyConfig, opts: 
   const prevVfs = quickBodyVfsOf(body.id, st.virtualFaces);
   const prev = new Map<QuickBodyPart, { vf: VirtualFace; panel: Shape | undefined }>(
     prevVfs.map(v => [v.quickBody!, { vf: v, panel: panelOfVf(v.id, st.shapes) }]),
-  );
+  ), prevIds = new Set(prevVfs.map(v => v.id));
   const prevPanelIds = new Set([...prev.values()].map(p => p.panel?.id).filter((id): id is string => !!id));
   const prevBackVfIds = new Set(quickBackGroupsOf(body.id).flatMap(g => g.memberVfIds));
   const isPrevBackPanel = (p: Shape) => prevBackVfIds.has(p.parameters?.virtualFaceId);
@@ -3351,7 +3502,9 @@ async function applyQuickBodyInner(shapeId: string, cfg: QuickBodyConfig, opts: 
       // Sonradan bölünmüş parça (ModuleTools › Panel bölme): revizyonda bölünmüş kalır — öteki parçalar ayrı panellerdir, motor payı yeniden kırpar.
       ...(old?.vf.split ? { split: old.vf.split, splitRegen: old.vf.splitRegen } : {}),
       // Sonradan bükülmüş panel (ModuleTools › Panel bükme): revizyonda bükülmüş kalır.
-      ...(old?.vf.bend ? { bend: old.vf.bend } : {}) };
+      ...(old?.vf.bend ? { bend: old.vf.bend } : {}),
+      // Hızlı gövde köşelerinin uçları aşağıda ayardan yeniden yazılır; öteki panellerle olan köşeler korunur.
+      ...(old?.vf.cornerEnds?.some(e => !prevIds.has(e.at)) ? { cornerEnds: old.vf.cornerEnds.filter(e => !prevIds.has(e.at)) } : {}) };
     if (opts.bound === false) { vf.doorBound = false; vf.backBound = false; }
     if (opts.doorBound !== undefined) vf.doorBound = opts.doorBound;
     if (opts.backBound !== undefined) vf.backBound = opts.backBound;
@@ -3655,7 +3808,16 @@ async function applyQuickBodyInner(shapeId: string, cfg: QuickBodyConfig, opts: 
     }
   }
 
-  if (!newVfs.length) return { panelCount: 0, backCreated: false, cyclic, warnings };
+  // FIRILDAK köşeler: dört köşe tek bir sıraya sığmıyorsa sıranın ters kaldığı köşe uç kaydıyla kurulur.
+  for (const c of Object.keys(CORNER_PANELS) as CornerKey[]) {
+    const [h, sd] = CORNER_PANELS[c], hi = newVfs.findIndex(v => v.quickBody === h), si = newVfs.findIndex(v => v.quickBody === sd);
+    if (hi < 0 || si < 0 || (joins[c] === 'horiz') === (hi < si) || ![hi, si].every(i => axisDirOfNormal(newVfs[i].normal))) continue;
+    const over = joins[c] === 'horiz';
+    newVfs[hi] = withCornerEnd(newVfs[hi], { dir: [...newVfs[si].normal], at: newVfs[si].id, pass: over });
+    newVfs[si] = withCornerEnd(newVfs[si], { dir: [...newVfs[hi].normal], at: newVfs[hi].id, pass: !over });
+  }
+
+  if (!newVfs.length) return { panelCount: 0, backCreated: false, warnings };
 
   // Tek seferde yaz: yeni VF'ler sırayla gövdenin öteki VF'lerinin önüne; korunan paneller yerinde güncellenir. Ayarlar gövdeye.
   const dropVf = new Set(prevVfs.map(v => v.id)), keepPanel = new Map(newShapes.map(p => [p.id, p]));
@@ -3770,7 +3932,7 @@ async function applyQuickBodyInner(shapeId: string, cfg: QuickBodyConfig, opts: 
     for (const g of live) deleteBackGroupWithMembers(g.id);
     live = [];
   }
-  if (opts.keepParts && !hadBack) return { panelCount: newVfs.length, backCreated, cyclic, warnings };   // kullanıcı arkalığı kaldırmış: geri gelmez
+  if (opts.keepParts && !hadBack) return { panelCount: newVfs.length, backCreated, warnings };   // kullanıcı arkalığı kaldırmış: geri gelmez
   if (!b.enabled) {
     for (const g of live) deleteBackGroupWithMembers(g.id);
   } else if (live.length) {
@@ -3787,7 +3949,7 @@ async function applyQuickBodyInner(shapeId: string, cfg: QuickBodyConfig, opts: 
     }
     backCreated = true;
   } else {
-    const fresh = shapeById(body.id); if (!fresh) return { panelCount: newVfs.length, backCreated, cyclic, warnings };
+    const fresh = shapeById(body.id); if (!fresh) return { panelCount: newVfs.length, backCreated, warnings };
     const cy = (y0 + lift + t + (y1 - t)) / 2;
     // Eğimli arka yüz buraya girmez: orada arkalık yüzün kendi panelidir (aşağıda `slopedQuickBack`); dik levha eğimli yüzde durmaz.
     const rears = roleFaces('rear').filter(flatRear);
@@ -3835,5 +3997,5 @@ async function applyQuickBodyInner(shapeId: string, cfg: QuickBodyConfig, opts: 
       });
     }
   }
-  return { panelCount: newVfs.length, backCreated, cyclic, warnings };
+  return { panelCount: newVfs.length, backCreated, warnings };
 }

@@ -1,13 +1,13 @@
 import * as THREE from 'three';
 import { type Shape3D, type Face, assembleWire, basicFaceExtrusion, cast, makeFace, makeLine, makeThreePointArc, measureArea, measureShapeVolumeProperties, measureVolume, Vector } from 'replicad';
 import {
-  type CavityBox, type DoorGroup, type BendPoint, type PanelBend, type PanelGroup, type PanelHole, type RailExt, type RailExtTarget, type Shape, type VirtualFace, childPanelsOf, panelOfVf,
+  type CavityBox, type CornerEnd, type DoorGroup, type BendPoint, type PanelBend, type PanelGroup, type PanelHole, type RailExt, type RailExtTarget, type Shape, type VirtualFace, childPanelsOf, panelOfVf,
   camNav, engineLoad, engineIdleNotify, entryGate, kickFrames, onSceneRest, sceneAtRest, sceneCaches, sceneRestCheck, shapeById, uiGate, useAppStore, vfOfPanel,
 } from './store';
 import {
   type AxisLetter, type ExtrudeStep, type RotateTransformStep, type TransformStep, applyExtrudeSteps, mapAxisToVfLocal, applyTransformSteps, getUnifiedSteps,
   matchReferenceFace, resolveReferenceFacePlane, stepRefTargets, applySketchFeatures, liveSketchFeatures, postExtrudeStepsOf, sketchFeaturesKey, sketchVarsOf,
-  maxAxis, shapeMaxTolerance, type RotOp, applyRailExt, applyQuickBand, applyQuickEdges, applyRegionClip, applySplitSpans, seedIntoBand, clipRegionToRailStrip,
+  maxAxis, shapeMaxTolerance, type RotOp, applyRailExt, applyCornerEnds, applyQuickBand, applyQuickEdges, applyRegionClip, applySplitSpans, seedIntoBand, clipRegionToRailStrip,
   railLandingOnBody, computeFaceComponentContour, computeFreeRegionLocal, convexHull2D, footprintGeometry, panelBehindStackPlane, largestFaceNormal, panelHasRotation,
   panelInnerBigFace, panelIsTiltedSlab, toUV, type BrepTriInfo, type CoplanarFaceGroup, type FaceData, type Vec3, initReplicad, isShapedBody, matchCurvedFaceGroup,
   closestPointOnFaces, slabFrameOf, slabCrosses, SLAB_REACH, overlapVolumeByCut, surfaceKeyOf, angleToTouchPlane, assertBounds, axisDirToVec, axisIndexOf,
@@ -17,7 +17,7 @@ import {
   worldBboxOf, keepMainSolid, setSketchPockets, solidsOf, shadowPieces, outlineGeometry, setSketchFrameGeometry, solidFingerprint, SolidMemo,
 } from './Geometry';
 import { type P2, isClosedShape, primsOf, tessellate } from './Draft';
-import { isInteriorPanel, isInteriorVf, makeInsideMeshTest, memberThicknessesOf, mergeRegionBoxes, recalculateInteriorVfs, syncPanelGroups } from './PanelGroupService';
+import { isInteriorPanel, isInteriorVf, makeInsideMeshTest, memberThicknessesOf, mergeRegionBoxes, panelLocalBox, recalculateInteriorVfs, syncPanelGroups } from './PanelGroupService';
 import { type CurvedChain, type DoorRun, curvedChainAt, doorRunAt, doorRunOf, edgeGapsOf, isDoorPanel, isDoorVf, recalculateDoorVfs, runBand, runDistance, runNearest, runOffset, runTo3, syncDoorGroups } from './DoorService';
 import { backGrooveCuttersFor, backTiltedGroovesFor, backNailStampFor, backStackAt, isBackPanel, isBackVf, recalculateBackVfs, syncBackGroups } from './BackService';
 import { isPlinthVf, plinthBoxOf, plinthHoleCuttersFor, plinthLegBoxes, plinthSetsOf } from './PlinthService';
@@ -40,6 +40,16 @@ const isSheetVf = (vf: any): boolean => isDoorVf(vf) || isBackVf(vf) || isPlinth
 
 type UpdateShape = (id: string, u: Partial<Shape>) => void;
 type RefContact = 'arm' | 'rest';
+
+/** Köşe ucunun (VirtualFace.cornerEnds) yeri: dayandığı / geçtiği panelin güncel levhasından, `dir` boyunca. `own` = panelin kendi ötelemesi.
+ *  İki panel artık yan yana değilse (biri taşındı, ölçüyle ayrıldılar) köşe yoktur → null, uç doğal yerinde kalır. */
+function cornerEndAt(e: CornerEnd, vf: VirtualFace, body: Shape, shapes: Shape[], own?: THREE.Vector3 | null): { to: number; reach: number } | null {
+  const p = panelOfVf(e.at, shapes), b = p && !panelHasRotation(p) ? panelLocalBox(p, body) : null;
+  if (!b) return null;
+  const a = maxAxis(e.dir), s = Math.sign(e.dir[a]), k = maxAxis(vf.normal), t = panelThickness(panelOfVf(vf.id, shapes)), face = vf.vertices[0][k] + (own?.getComponent(k) ?? 0), back = face - Math.sign(vf.normal[k]) * t;
+  if (Math.max(face, back) < b.min[k] - 1 || Math.min(face, back) > b.max[k] + 1) return null;
+  return { to: (s > 0) === e.pass ? s * b.max[a] : s * b.min[a], reach: b.max[a] - b.min[a] };
+}
 
 const vfNormal = (vf: VirtualFace) => new THREE.Vector3(...(vf.normal as Vec3)).normalize();
 
@@ -4544,6 +4554,8 @@ function recalculateVirtualFacesForShape(shape: Shape, virtualFaces: VirtualFace
   for (const [id, vf] of doorVfs) interiorMap.set(id, vf);
   const backVfs = recalculateBackVfs(shape, allShapeFaces.filter(isBackVf), shapesArr, useAppStore.getState().backGroups);
   for (const [id, vf] of backVfs) interiorMap.set(id, vf);
+  for (const [id, vf] of interiorMap) if (vf.cornerEnds?.length)
+    interiorMap.set(id, { ...vf, vertices: applyCornerEnds(vf.vertices.map(toVector3), vf.cornerEnds, e => cornerEndAt(e, vf, shape, shapesArr)).map(vec3) });
   if (shapeFaces.length === 0) return virtualFaces.map(vf => interiorMap.get(vf.id) || vf);
 
   const { faces, groups: faceGroups } = getFacesAndGroups(shape.geometry);
@@ -4879,7 +4891,10 @@ function recalculateVirtualFacesForShape(shape: Shape, virtualFaces: VirtualFace
   const updatedMap = new Map<string, VirtualFace>();
   for (const vf of shapeFaces) {
     const m = matchOf.get(vf.id);
-    const regen = m && m.contour ? regenerateParentFaceShapeVF(vf, shape.id, m.group, m.contour, worldToLocal, stampingPanelsFor(vf.id), land) : null;
+    // Köşe ucu panelin SON yerinde ölçülür; bölge taşımadan önceki düzlemde çözülür → kendi ötelemesi düşülür.
+    const own = vf.cornerEnds?.length ? ownShiftOf(childPanels.find(p => p.parameters?.virtualFaceId === vf.id), vf) : null;
+    const endAt = (e: CornerEnd) => { const t = cornerEndAt(e, { ...vf, vertices: freshVfVertices.get(vf.id) ?? vf.vertices }, shape, shapesArr, own); return t && own ? { ...t, to: t.to - own.dot(new THREE.Vector3(...e.dir)) } : t; };
+    const regen = m && m.contour ? regenerateParentFaceShapeVF(vf, shape.id, m.group, m.contour, worldToLocal, stampingPanelsFor(vf.id), land, endAt) : null;
     const sdNew = regen ? freshStackDepth.get(vf.id) : undefined;
     updatedMap.set(vf.id, regen ? (sdNew !== undefined ? { ...regen, stackDepth: sdNew } : regen) : curvedRegen.get(vf.id) ?? vf);
   }
@@ -4894,7 +4909,7 @@ function regenerateParentFaceShapeVF(
   vf: VirtualFace, shapeId: string, matchedGroup: CoplanarFaceGroup,
   contour: NonNullable<ReturnType<typeof computeFaceComponentContour>>,
   worldToLocal: THREE.Matrix4, siblingPanels: any[],
-  land?: (from: THREE.Vector3, dir: THREE.Vector3, to: RailExtTarget) => number | null,
+  land?: (from: THREE.Vector3, dir: THREE.Vector3, to: RailExtTarget) => number | null, endAt?: Parameters<typeof applyCornerEnds>[2],
 ): VirtualFace {
   const localNormal = matchedGroup.normal.clone().normalize();
   // Bölünmüş panelin parçası: bütün parçalar aynı tohumdan aynı (bölünmemiş) bölgeyi çözer.
@@ -4929,6 +4944,7 @@ function regenerateParentFaceShapeVF(
   if (vf.quickBand) { cornersOut = applyQuickBand(cornersOut, contour.corners, vf.quickBand); centerOut = seedIntoBand(centerOut, cornersOut, vf.quickBand); }
   if (vf.regionClip) cornersOut = applyRegionClip(cornersOut, vf.regionClip);   // kertik paneli: kendi kertiğinin yüzü
   if (vf.quickEdges?.length) cornersOut = applyQuickEdges(cornersOut, vf.quickEdges);
+  if (endAt) cornersOut = applyCornerEnds(cornersOut, vf.cornerEnds, endAt);
   // SONRADAN BÖLÜNMÜŞ PANEL: bölünmemiş bölge parçanın payına kırpılır; merkez parçanın içine alınır.
   let splitRegen: VirtualFace['splitRegen'];
   if (vf.split) {
