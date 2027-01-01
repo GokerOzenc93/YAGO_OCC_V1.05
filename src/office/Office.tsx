@@ -292,7 +292,7 @@ const YagoHeader: React.FC<{ crumbs?: Array<[string, string]>; /** dar ekranda l
     <div style={{ position: 'relative', display: 'flex', alignItems: 'center', height: 54, padding: '0 18px', background: '#fdfcfa', borderBottom: '1px solid #e4dfd7', boxShadow: '0 1px 0 rgba(255,255,255,0.5)', gap: 12, flexShrink: 0, fontFamily: FONT }}>
       <img src="/yago_logo.png" alt="YAGO" style={{ height: 26, width: 'auto', objectFit: 'contain', flexShrink: 0 }} />
       {lead}
-      {company && !narrow && <><VLine /><Crumb label="Company" value={company.name} color="#d9540a" /></>}
+      {company && !narrow && <><VLine /><Crumb label="Firma" value={company.name} color="#d9540a" /></>}
       {!phone && crumbs.map(([l, v]) => <React.Fragment key={l}><VLine /><Crumb label={l} value={v} color="#292524" /></React.Fragment>)}
       <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 10, flexShrink: 0 }}>{children}</div>
     </div>

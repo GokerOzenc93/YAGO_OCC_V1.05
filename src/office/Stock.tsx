@@ -226,7 +226,7 @@ const StockCards: React.FC = () => {
       <Btn icon={<Boxes size={14} />} onClick={() => setEdit('set')}>Yeni takım</Btn>
       <Btn tone="primary" icon={<Plus size={14} />} onClick={() => setEdit('new')}>Yeni stok kartı</Btn>
     </PageHead>
-    <div style={{ marginBottom: 12, display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>{groups.length > 1 && <Sel value={group} onChange={setGroup} options={[['', 'Bütün gruplar'], ...groups.map(g => [g, g] as [string, string])]} style={{ width: 170, height: 28, fontSize: 12 }} />}<Chips value={kind} onChange={setKind} options={[['all', `Tümü ${cards.length}`], ...(nLow ? [['low', `Asgari altı ${nLow}`] as ['low', string]] : []), ...CARD_KINDS.filter(k => cards.some(c => c.kind === k)).map(k => [k, CARD_KIND[k]] as [StockKind, string])]} /></div>
+    <div style={{ marginBottom: 12, display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>{groups.length > 1 && <Sel value={group} onChange={setGroup} options={[['', 'Bütün gruplar'], ...groups.map(g => [g, g] as [string, string])]} style={{ width: 170, height: 28, fontSize: 12 }} />}<Chips value={kind} onChange={setKind} options={[['all', `Tümü ${cards.length}`], ...(nLow ? [['low', `Azalan ${nLow}`] as ['low', string]] : []), ...CARD_KINDS.filter(k => cards.some(c => c.kind === k)).map(k => [k, CARD_KIND[k]] as [StockKind, string])]} /></div>
     <ErrorNote text={error} />
     <Card pad={0} style={{ overflow: 'hidden' }}>
       {!loaded && loading ? <Loading /> : !list.length ? <Empty icon={<Boxes size={26} />} title={cards.length ? 'Eşleşen stok kartı yok' : 'Henüz stok kartı yok'}
